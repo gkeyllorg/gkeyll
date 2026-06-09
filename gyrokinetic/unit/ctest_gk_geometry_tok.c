@@ -3224,7 +3224,74 @@ test_tok_separatrix_arc_ho(void)
   gkyl_tok_geo_release(tok);
 }
 
+// Exercise the R-Z metric with two almost parallel, but linearly independent, tangents.
+static void
+test_tok_sheared_jacobian_ho(void)
+{
+  struct gkyl_gk_geometry_inp inp = {.geometry_id = GKYL_GEOMETRY_MAPC2P};
+  gkyl_rect_grid_init(&inp.grid, 3, (double[]){0, 0, 0}, (double[]){1, 1, 1}, (int[]){1, 1, 1});
+  gkyl_cart_modal_serendip(&inp.basis, 3, 1);
+  gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+  inp.global = inp.local;
+  inp.global_ext = inp.local_ext;
+  struct gk_geometry *geo = gkyl_gk_geometry_new(NULL, &inp, false);
+  gkyl_calc_metric *metric = gkyl_calc_metric_new(
+    &inp.basis, &inp.grid, &inp.global, &inp.global_ext, &inp.local, &inp.local_ext, true, false
+  );
+
+  // At R=2 the tangents s*(1,1) and s*(1,1+gap) give exactly J=2*gap for either flux sign s.
+  // Use binary fractions so even the one-sided radial stencil recovers its tangent exactly.
+  const double gap = 0x1p-27, dr = 0x1p-10;
+  geo->dzc[0] = dr;
+  for (int sign = -1; sign <= 1; sign += 2) {
+    for (int dir = -1; dir < 3; ++dir) {
+      const struct gkyl_range *range = dir < 0 ? &geo->nrange_int : &geo->nrange_surf[dir];
+      struct gkyl_array *fd = dir < 0 ? geo->geo_int.mc2p_nodal_fd :
+                                        geo->geo_surf[dir].mc2p_nodal_fd;
+      struct gkyl_array *theta = dir < 0 ? geo->geo_int.ddtheta_nodal :
+                                           geo->geo_surf[dir].ddtheta_nodal;
+      struct gkyl_array *slope = dir < 0 ? geo->geo_int.ddpsi_nodal :
+                                           geo->geo_surf[dir].ddpsi_nodal;
+      struct gkyl_array *bmag = dir < 0 ? geo->geo_int.bmag_nodal : geo->geo_surf[dir].bmag_nodal;
+      gkyl_array_clear(slope, gap);
+      // Choose R*dphi/dtheta=1 and |B| consistent with the prescribed tangents.
+      gkyl_array_clear(bmag, sqrt(2 + (1 + gap) * (1 + gap)) / 2);
+      for (long loc = 0; loc < range->volume; ++loc) {
+        double *rzphi = gkyl_array_fetch(fd, loc), *t = gkyl_array_fetch(theta, loc);
+        const int offset[] = {0, -1, 1, -2, 2};
+        for (int i = 0; i < 5; ++i) {
+          rzphi[3 * i] = 2 + sign * offset[i] * dr;
+          rzphi[3 * i + 1] = sign * offset[i] * dr;
+        }
+        t[0] = sign;
+        t[1] = sign * (1 + gap);
+        t[2] = 0.5;
+      }
+
+      // Check the production volume and face updaters, including the neutral inverse metric.
+      if (dir < 0) {
+        gkyl_calc_metric_advance_rz_interior(metric, geo);
+        gkyl_calc_metric_advance_rz_neut_interior(metric, geo);
+        const double *gij = gkyl_array_cfetch(geo->geo_int.gij_neut_nodal, 0);
+        TEST_CHECK(gij[5] == 2 / (gap * gap));
+      } else {
+        gkyl_calc_metric_advance_rz_surface(metric, dir, geo);
+      }
+      const struct gkyl_array *jac = dir < 0 ? geo->geo_int.jacobgeo_nodal :
+                                               geo->geo_surf[dir].jacobgeo_nodal;
+      for (long loc = 0; loc < range->volume; ++loc) {
+        const double *j = gkyl_array_cfetch(jac, loc);
+        TEST_CHECK(j[0] == 2 * gap);
+        TEST_MSG("sign %d, face %d, J %.17g, expected %.17g", sign, dir, j[0], 2 * gap);
+      }
+    }
+  }
+  gkyl_calc_metric_release(metric);
+  gkyl_gk_geometry_release(geo);
+}
+
 TEST_LIST = {
+  {"test_tok_sheared_jacobian_ho", test_tok_sheared_jacobian_ho},
   {"test_tok_separatrix_arc_ho", test_tok_separatrix_arc_ho},
   {"test_tok_block_relative_theta_ho", test_tok_block_relative_theta_ho},
   {"test_tok_lsn_sol_arc_ho", test_tok_lsn_sol_arc_ho},

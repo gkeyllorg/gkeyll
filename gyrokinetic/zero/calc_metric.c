@@ -47,6 +47,38 @@ calc_metric(double dxdz[3][3], int i, int j)
   return sum;
 }
 
+/**
+ * Evaluate the signed cylindrical volume factor before forming any squared products.
+ *
+ * @param R Major radius [m].
+ * @param dxdz Cylindrical map derivatives; rows R,Z and columns radial,theta enter the determinant.
+ * @return Signed R-Z Jacobian including the cylindrical radius factor.
+ */
+static inline double
+calc_metric_signed_jacobian_rz(double R, const double dxdz[3][3])
+{
+  return R * (dxdz[0][0] * dxdz[1][2] - dxdz[0][2] * dxdz[1][0]);
+}
+
+/**
+ * Check the positive orientation of the field-aligned tokamak map before using its volume factor.
+ *
+ * @param jac Signed R-Z Jacobian at the node.
+ * @param dir Surface normal direction, or -1 for an interior quadrature node.
+ * @param idx Nodal indices in radial, alpha and theta order.
+ */
+static inline void
+calc_metric_check_tok_jacobian(double jac, int dir, const int idx[3])
+{
+  if (!gkyl_is_dfinite(jac) || !(jac > 0.0)) {
+    fprintf(
+      stderr, "TOKAMAK: invalid R-Z Jacobian %.17g at %s node (%d,%d,%d), dir=%d.\n", jac,
+      dir < 0 ? "interior" : "surface", idx[0], idx[1], idx[2], dir
+    );
+    abort();
+  }
+}
+
 static inline double
 calc_bimpactangle(double g33, double dual3)
 {
@@ -348,12 +380,7 @@ gkyl_calc_metric_advance_rz(
         // J = R(dR/dpsi*dZ/dtheta - dR/dtheta*dZ/dpsi)
         double *jFld_n = gkyl_array_fetch(jFld_nodal, gkyl_range_idx(nrange, cidx));
         double R = mc2p_n[R_IDX];
-        jFld_n[0] = sqrt(
-          R * R *
-          (dxdz[0][0] * dxdz[0][0] * dxdz[1][2] * dxdz[1][2] +
-           dxdz[0][2] * dxdz[0][2] * dxdz[1][0] * dxdz[1][0] -
-           2 * dxdz[0][0] * dxdz[0][2] * dxdz[1][0] * dxdz[1][2])
-        );
+        jFld_n[0] = fabs(calc_metric_signed_jacobian_rz(R, dxdz));
 
         // Calculate dphi/dtheta based on the divergence free condition
         // on B: 1 = J*B/sqrt(g_33)
@@ -531,19 +558,9 @@ gkyl_calc_metric_advance_rz_interior(gkyl_calc_metric *up, struct gk_geometry *g
           gk_geom->geo_int.jacobgeo_nodal, gkyl_range_idx(&gk_geom->nrange_int, cidx)
         );
         double R = mc2p_n[R_IDX];
-        // Field-aligned theta and increasing computational psi give a positive
-        // signed determinant. An absolute value must not hide a reversed map.
-        double signed_jacobian = R * (dxdz[0][0] * dxdz[1][2] - dxdz[0][2] * dxdz[1][0]);
-        if (!(signed_jacobian > 0)) {
-          fprintf(stderr, "TOKAMAK: nonpositive coordinate Jacobian.\n");
-          abort();
-        }
-        jFld_n[0] = sqrt(
-          R * R *
-          (dxdz[0][0] * dxdz[0][0] * dxdz[1][2] * dxdz[1][2] +
-           dxdz[0][2] * dxdz[0][2] * dxdz[1][0] * dxdz[1][0] -
-           2 * dxdz[0][0] * dxdz[0][2] * dxdz[1][0] * dxdz[1][2])
-        );
+        double J = calc_metric_signed_jacobian_rz(R, dxdz);
+        calc_metric_check_tok_jacobian(J, -1, cidx);
+        jFld_n[0] = J;
 
         // Calculate dphi/dtheta based on the divergence free condition
         // on B: 1 = J*B/sqrt(g_33)
@@ -588,7 +605,6 @@ gkyl_calc_metric_advance_rz_interior(gkyl_calc_metric *up, struct gk_geometry *g
 
         // Set cartesian components of tangents and duals
         double Z = mc2p_n[Z_IDX];
-        double J = jFld_n[0];
         double *tanvecFld_n =
           gkyl_array_fetch(gk_geom->geo_int.dxdz_nodal, gkyl_range_idx(&gk_geom->nrange_int, cidx));
         tanvecFld_n[0] = dxdz[0][0] * cos(phi) - R * sin(phi) * dxdz[2][0];
@@ -819,19 +835,9 @@ gkyl_calc_metric_advance_rz_surface(gkyl_calc_metric *up, int dir, struct gk_geo
           gk_geom->geo_surf[dir].jacobgeo_nodal, gkyl_range_idx(&gk_geom->nrange_surf[dir], cidx)
         );
         double R = mc2p_n[R_IDX];
-        // Field-aligned theta and increasing computational psi give a positive
-        // signed determinant. An absolute value must not hide a reversed map.
-        double signed_jacobian = R * (dxdz[0][0] * dxdz[1][2] - dxdz[0][2] * dxdz[1][0]);
-        if (!(signed_jacobian > 0)) {
-          fprintf(stderr, "TOKAMAK: nonpositive coordinate Jacobian.\n");
-          abort();
-        }
-        jFld_n[0] = sqrt(
-          R * R *
-          (dxdz[0][0] * dxdz[0][0] * dxdz[1][2] * dxdz[1][2] +
-           dxdz[0][2] * dxdz[0][2] * dxdz[1][0] * dxdz[1][0] -
-           2 * dxdz[0][0] * dxdz[0][2] * dxdz[1][0] * dxdz[1][2])
-        );
+        double J = calc_metric_signed_jacobian_rz(R, dxdz);
+        calc_metric_check_tok_jacobian(J, dir, cidx);
+        jFld_n[0] = J;
 
         // Calculate dphi/dtheta based on the divergence free condition
         // on B: 1 = J*B/sqrt(g_33)
@@ -892,7 +898,6 @@ gkyl_calc_metric_advance_rz_surface(gkyl_calc_metric *up, int dir, struct gk_geo
 
         // Set cartesian components of tangents and duals
         double Z = mc2p_n[Z_IDX];
-        double J = jFld_n[0];
         double *tanvecFld_n = gkyl_array_fetch(
           gk_geom->geo_surf[dir].dxdz_nodal, gkyl_range_idx(&gk_geom->nrange_surf[dir], cidx)
         );
@@ -1037,12 +1042,7 @@ gkyl_calc_metric_advance_rz_neut_interior(gkyl_calc_metric *up, struct gk_geomet
         // dxdz is in cylindrical coords, calculate J as
         // J = R(dR/dpsi*dZ/dtheta - dR/dtheta*dZ/dpsi)
         double R = mc2p_n[R_IDX];
-        double jac = sqrt(
-          R * R *
-          (dxdz[0][0] * dxdz[0][0] * dxdz[1][2] * dxdz[1][2] +
-           dxdz[0][2] * dxdz[0][2] * dxdz[1][0] * dxdz[1][0] -
-           2 * dxdz[0][0] * dxdz[0][2] * dxdz[1][0] * dxdz[1][2])
-        );
+        double jac = fabs(calc_metric_signed_jacobian_rz(R, dxdz));
 
         double *gFld_n = gkyl_array_fetch(
           gk_geom->geo_int.g_ij_neut_nodal, gkyl_range_idx(&gk_geom->nrange_int, cidx)
