@@ -1,6 +1,29 @@
 #include <gkyl_efit_priv.h>
 #include <float.h>
+#include <math.h>
 #include <string.h>
+
+static bool newton_raphson_seed(
+  struct gkyl_efit *up, const double *coeffs, const double *xinit, double *xsol, bool cubics
+);
+
+static inline double
+efit_sq(double x)
+{
+  return x * x;
+}
+
+static inline double
+efit_dist2(double R0, double Z0, double R1, double Z1)
+{
+  return efit_sq(R0 - R1) + efit_sq(Z0 - Z1);
+}
+
+static inline double
+efit_clamp(double x, double lo, double hi)
+{
+  return x < lo ? lo : (x > hi ? hi : x);
+}
 
 static double
 eval_laplacian_expand_2d_tensor_p2(int dir, const double *z, const double *f)
@@ -52,8 +75,16 @@ print_result(int n, double x[], double dx[], double errx, double errf, int niter
 bool
 newton_raphson(struct gkyl_efit *up, const double *coeffs, double *xsol, bool cubics)
 {
+  return newton_raphson_seed(up, coeffs, (double[2]){0.0, 0.0}, xsol, cubics);
+}
+
+static bool
+newton_raphson_seed(
+  struct gkyl_efit *up, const double *coeffs, const double *xinit, double *xsol, bool cubics
+)
+{
   int n = 2;
-  double x[2] = {0.0, 0.0};
+  double x[2] = {xinit[0], xinit[1]};
   double dx[2] = {0.0, 0.0};
   double fjac[2][2];
   double fjac_inv[2][2];
@@ -124,51 +155,224 @@ newton_raphson(struct gkyl_efit *up, const double *coeffs, double *xsol, bool cu
   return false;
 }
 
-int
-find_xpts(gkyl_efit *up, double *Rxpt, double *Zxpt)
+static bool
+find_quadratic_xpt_near_target(
+  gkyl_efit *up, double Rtar, double Ztar, double *Rout, double *Zout, double *psiout,
+  double *metric_out
+)
 {
-  bool found_xpt = false;
-  double Rsep, Zsep;
-  double psisep = DBL_MAX;
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, &up->rzlocal);
-  while (gkyl_range_iter_next(&iter)) {
-    if ((iter.idx[1] < gkyl_range_shape(&up->rzlocal, 1) / 2 + 1) || (!up->reflect)) {
+  const double eps_ref = 1e-10;
+
+  double point[2] = {Rtar, Ztar};
+  bool pick_lower[2] = {true, true};
+  int base_idx[2] = {0, 0};
+  gkyl_rect_grid_find_cell(&up->rzgrid, point, pick_lower, (int[2]){-1, -1}, base_idx);
+
+  bool found = false;
+  double best_m = DBL_MAX;
+  double best_R = 0.0, best_Z = 0.0, best_psi = DBL_MAX;
+
+  for (int dR = -2; dR <= 2; dR++) {
+    for (int dZ = -2; dZ <= 2; dZ++) {
+      int idx[2] = {base_idx[0] + dR, base_idx[1] + dZ};
+      if (!gkyl_range_contains_idx(&up->rzlocal, idx)) {
+        continue;
+      }
+
+      const double *psi = gkyl_array_cfetch(up->psizr, gkyl_range_idx(&up->rzlocal, idx));
+
+      double xc[2];
+      gkyl_rect_grid_cell_center(&up->rzgrid, idx, xc);
+
+      double xinit[2] = {
+        2.0 * (Rtar - xc[0]) / up->rzgrid.dx[0], 2.0 * (Ztar - xc[1]) / up->rzgrid.dx[1]
+      };
+      xinit[0] = efit_clamp(xinit[0], -0.9, 0.9);
+      xinit[1] = efit_clamp(xinit[1], -0.9, 0.9);
+
+      double xsol[2];
+      bool status = newton_raphson_seed(up, psi, xinit, xsol, false);
+      double xr = xsol[0];
+      double zr = xsol[1];
+      if (!(status && xr >= -1.0 - eps_ref && xr <= 1.0 + eps_ref && zr >= -1.0 - eps_ref &&
+            zr <= 1.0 + eps_ref)) {
+        continue;
+      }
+
+      xr = efit_clamp(xr, -1.0, 1.0);
+      zr = efit_clamp(zr, -1.0, 1.0);
+      double xrz[2] = {xr, zr};
+      double R0 = up->rzgrid.dx[0] * xr / 2.0 + xc[0];
+      double Z0 = up->rzgrid.dx[1] * zr / 2.0 + xc[1];
+      double psi0 = up->rzbasis.eval_expand(xrz, psi);
+      double m = efit_dist2(R0, Z0, Rtar, Ztar);
+
+      if (m < best_m) {
+        best_m = m;
+        best_R = R0;
+        best_Z = Z0;
+        best_psi = psi0;
+        found = true;
+      }
+    }
+  }
+
+  if (found) {
+    *Rout = best_R;
+    *Zout = best_Z;
+    *psiout = best_psi;
+    *metric_out = best_m;
+  }
+  return found;
+}
+
+int
+find_xpts(
+  gkyl_efit *up, int num_cubic_xpts, const double *Rxpt_cubic, const double *Zxpt_cubic,
+  double *Rxpt, double *Zxpt
+)
+{
+  bool have_cubic = num_cubic_xpts > 0;
+  double Rtarget_top = 0.0, Ztarget_top = 0.0;
+  double Rtarget_bot = 0.0, Ztarget_bot = 0.0;
+
+  if (have_cubic) {
+    Rtarget_top = Rxpt_cubic[0];
+    Ztarget_top = up->reflect ? fabs(Zxpt_cubic[0]) : Zxpt_cubic[0];
+    Rtarget_bot = Rtarget_top;
+    Ztarget_bot = -Ztarget_top;
+  }
+
+  bool found_any = false;
+  bool found_top = false, found_bot = false;
+  double Rbest = 0.0, Zbest = 0.0, psibest = DBL_MAX, metric_best = DBL_MAX;
+  double Rtop = 0.0, Ztop = 0.0, psitop = DBL_MAX, metric_top = DBL_MAX;
+  double Rbot = 0.0, Zbot = 0.0, psibot = DBL_MAX, metric_bot = DBL_MAX;
+
+  if (have_cubic) {
+    if (up->reflect) {
+      found_top = find_quadratic_xpt_near_target(
+        up, Rtarget_top, Ztarget_top, &Rtop, &Ztop, &psitop, &metric_top
+      );
+      found_bot = find_quadratic_xpt_near_target(
+        up, Rtarget_bot, Ztarget_bot, &Rbot, &Zbot, &psibot, &metric_bot
+      );
+      found_any = found_top || found_bot;
+    } else {
+      found_any = find_quadratic_xpt_near_target(
+        up, Rtarget_top, Ztarget_top, &Rbest, &Zbest, &psibest, &metric_best
+      );
+    }
+  }
+
+  if (!found_any) {
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &up->rzlocal);
+    while (gkyl_range_iter_next(&iter)) {
       const double *psi = gkyl_array_cfetch(up->psizr, gkyl_range_idx(&up->rzlocal, iter.idx));
       double xsol[2];
       bool status = newton_raphson(up, psi, xsol, false);
       double x0 = xsol[0];
       double y0 = xsol[1];
+      if (!(status && x0 >= -1 && x0 <= 1 && y0 >= -1 && y0 <= 1)) {
+        continue;
+      }
+
       double psi0 = up->rzbasis.eval_expand(xsol, psi);
-      if (x0 >= -1 && x0 <= 1 && y0 >= -1 && y0 <= 1 && status) {
-        found_xpt = true;
-        double xc[2];
-        gkyl_rect_grid_cell_center(&up->rzgrid, iter.idx, xc);
-        double R0 = up->rzgrid.dx[0] * x0 / 2.0 + xc[0];
-        double Z0 = up->rzgrid.dx[1] * y0 / 2.0 + xc[1];
-        if (fabs(psi0 - up->sibry) <= fabs(psisep - up->sibry)) {
-          Rsep = R0;
-          Zsep = Z0;
-          psisep = psi0;
+      double xc[2];
+      gkyl_rect_grid_cell_center(&up->rzgrid, iter.idx, xc);
+      double R0 = up->rzgrid.dx[0] * x0 / 2.0 + xc[0];
+      double Z0 = up->rzgrid.dx[1] * y0 / 2.0 + xc[1];
+
+      double metric = fabs(psi0 - up->sibry);
+      if (have_cubic) {
+        if (up->reflect) {
+          metric = Z0 >= 0.0 ? efit_dist2(R0, Z0, Rtarget_top, Ztarget_top) :
+                               efit_dist2(R0, Z0, Rtarget_bot, Ztarget_bot);
+        } else {
+          metric = efit_dist2(R0, Z0, Rtarget_top, Ztarget_top);
+        }
+      }
+
+      found_any = true;
+      if (!up->reflect) {
+        if (metric < metric_best) {
+          Rbest = R0;
+          Zbest = Z0;
+          psibest = psi0;
+          metric_best = metric;
+        }
+      } else if (Z0 >= 0.0) {
+        if (metric < metric_top) {
+          Rtop = R0;
+          Ztop = Z0;
+          psitop = psi0;
+          metric_top = metric;
+          found_top = true;
+        }
+      } else {
+        if (metric < metric_bot) {
+          Rbot = R0;
+          Zbot = Z0;
+          psibot = psi0;
+          metric_bot = metric;
+          found_bot = true;
         }
       }
     }
   }
 
   int num_xpts = 0;
-  if (found_xpt) {
+  if (found_any) {
     if (up->reflect) {
-      num_xpts = 2;
-      Rxpt[0] = Rsep;
-      Rxpt[1] = Rsep;
-      Zxpt[0] = Zsep;
-      Zxpt[1] = -Zsep;
-      up->psisep = psisep;
+      if (found_top || found_bot) {
+        double Rsel = 0.0, Zsel = 0.0, psisel = DBL_MAX, msel = DBL_MAX;
+        if (found_top) {
+          Rsel = Rtop;
+          Zsel = Ztop;
+          psisel = psitop;
+          msel = metric_top;
+        }
+        if (found_bot && (!found_top || metric_bot < msel)) {
+          Rsel = Rbot;
+          Zsel = Zbot;
+          psisel = psibot;
+          msel = metric_bot;
+        }
+
+        double absZ = fabs(Zsel);
+        if (have_cubic) {
+          double tol2 = efit_sq(0.25 * up->rzgrid.dx[0]) + efit_sq(0.25 * up->rzgrid.dx[1]);
+          double d2 = efit_dist2(Rsel, absZ, Rtarget_top, Ztarget_top);
+          if (d2 > tol2) {
+            Rsel = Rtarget_top;
+            absZ = Ztarget_top;
+            psisel = up->psisep_cubic;
+          }
+        }
+
+        num_xpts = 2;
+        Rxpt[0] = Rsel;
+        Rxpt[1] = Rsel;
+        Zxpt[0] = -absZ;
+        Zxpt[1] = absZ;
+        up->psisep = psisel;
+      }
     } else {
+      if (have_cubic) {
+        double tol2 = efit_sq(0.25 * up->rzgrid.dx[0]) + efit_sq(0.25 * up->rzgrid.dx[1]);
+        double d2 = efit_dist2(Rbest, Zbest, Rtarget_top, Ztarget_top);
+        if (d2 > tol2) {
+          Rbest = Rtarget_top;
+          Zbest = Ztarget_top;
+          psibest = up->psisep_cubic;
+        }
+      }
+
       num_xpts = 1;
-      Rxpt[0] = Rsep;
-      Zxpt[0] = Zsep;
-      up->psisep = psisep;
+      Rxpt[0] = Rbest;
+      Zxpt[0] = Zbest;
+      up->psisep = psibest;
     }
   }
   return num_xpts;
