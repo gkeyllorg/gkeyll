@@ -15,6 +15,7 @@
 #include <gkyl_nodal_ops.h>
 #include <assert.h>
 #include <ctype.h>
+#include <float.h>
 
 // SI equilibrium transformation to the fixed internal COCOS 3 convention.
 static bool
@@ -49,6 +50,75 @@ efit_cocos_factors(int index, double *psi_factor, double *f_factor, double *q_fa
   return true;
 }
 
+static double
+efit_xpt_value(const double *arr, int n, int idx)
+{
+  return idx < n ? arr[idx] : DBL_MAX;
+}
+
+static void
+write_xpt_diag_once(const struct gkyl_efit *up)
+{
+  // Each output once per file; a quiet construction does not use up the
+  // verbose report.
+  static char last_printed[1024] = {0}, last_written[1024] = {0};
+  const char *csv_path = getenv("GKYL_EFIT_XPT_DIAG_CSV");
+  bool print = up->is_verbose && strncmp(last_printed, up->filepath, sizeof(last_printed)) != 0;
+  bool append_csv = csv_path && csv_path[0] &&
+                    strncmp(last_written, up->filepath, sizeof(last_written)) != 0;
+  if (!print && !append_csv) {
+    return;
+  }
+
+  double cubic_R0 = efit_xpt_value(up->Rxpt_cubic, up->num_xpts_cubic, 0);
+  double cubic_Z0 = efit_xpt_value(up->Zxpt_cubic, up->num_xpts_cubic, 0);
+  double cubic_R1 = efit_xpt_value(up->Rxpt_cubic, up->num_xpts_cubic, 1);
+  double cubic_Z1 = efit_xpt_value(up->Zxpt_cubic, up->num_xpts_cubic, 1);
+  double quad_R0 = efit_xpt_value(up->Rxpt, up->num_xpts, 0);
+  double quad_Z0 = efit_xpt_value(up->Zxpt, up->num_xpts, 0);
+  double quad_R1 = efit_xpt_value(up->Rxpt, up->num_xpts, 1);
+  double quad_Z1 = efit_xpt_value(up->Zxpt, up->num_xpts, 1);
+
+  if (print) {
+    strncpy(last_printed, up->filepath, sizeof(last_printed) - 1);
+    last_printed[sizeof(last_printed) - 1] = '\0';
+    fprintf(
+      stderr,
+      "XPT_DIAG name=%s filepath=%s reflect=%d cubic_n=%d cubic_psisep=%.16e "
+      "cubic0=(%.16e,%.16e) cubic1=(%.16e,%.16e) quad_n=%d quad_psisep=%.16e "
+      "quad0=(%.16e,%.16e) quad1=(%.16e,%.16e) raw_quad_found=%d "
+      "raw_quad=(%.16e,%.16e) raw_quad_psi=%.16e raw_quad_dist_cell=%.16e "
+      "fallback_to_cubic=%d\n",
+      up->name, up->filepath, up->reflect, up->num_xpts_cubic, up->psisep_cubic, cubic_R0, cubic_Z0,
+      cubic_R1, cubic_Z1, up->num_xpts, up->psisep, quad_R0, quad_Z0, quad_R1, quad_Z1,
+      up->xpt_diag_quadratic_found, up->xpt_diag_quad_R, up->xpt_diag_quad_Z, up->xpt_diag_quad_psi,
+      up->xpt_diag_quad_dist_cell, up->xpt_diag_fallback_to_cubic
+    );
+  }
+
+  if (!append_csv) {
+    return;
+  }
+  strncpy(last_written, up->filepath, sizeof(last_written) - 1);
+  last_written[sizeof(last_written) - 1] = '\0';
+
+  FILE *csv = fopen(csv_path, "a");
+  if (!csv) {
+    fprintf(stderr, "XPT_DIAG failed_to_open_csv=%s\n", csv_path);
+    return;
+  }
+
+  fprintf(
+    csv,
+    "%s,%s,%d,%d,%.16e,%.16e,%.16e,%.16e,%.16e,%d,%.16e,%.16e,%.16e,%.16e,%.16e,%d,%.16e,%.16e,%.16e,%.16e,%d\n",
+    up->name, up->filepath, up->reflect, up->num_xpts_cubic, up->psisep_cubic, cubic_R0, cubic_Z0,
+    cubic_R1, cubic_Z1, up->num_xpts, up->psisep, quad_R0, quad_Z0, quad_R1, quad_Z1,
+    up->xpt_diag_quadratic_found, up->xpt_diag_quad_R, up->xpt_diag_quad_Z, up->xpt_diag_quad_psi,
+    up->xpt_diag_quad_dist_cell, up->xpt_diag_fallback_to_cubic
+  );
+  fclose(csv);
+}
+
 gkyl_efit *
 gkyl_efit_new(const struct gkyl_efit_inp *inp)
 {
@@ -66,6 +136,7 @@ gkyl_efit_new(const struct gkyl_efit_inp *inp)
   up->eqdsk_cocos_index = cocos_index;
   up->reflect = inp->reflect;
   up->use_gpu = inp->use_gpu;
+  up->is_verbose = inp->is_verbose;
   up->filepath = inp->filepath;
   get_stripped_filename(up->filepath, up->name);
 
@@ -484,7 +555,20 @@ gkyl_efit_new(const struct gkyl_efit_inp *inp)
     //  printf("Rxpt[%d] = %1.16f, Zxpt[%d] = %1.16f | psisep = %1.16f\n", i, up->Rxpt[i], i, up->Zxpt[i], up->psisep);
   }
 
+  write_xpt_diag_once(up);
+
   return up;
+}
+
+void
+gkyl_efit_get_psi_bounds(const gkyl_efit *up, double *simag, double *psisep)
+{
+  if (simag) {
+    *simag = up->simag;
+  }
+  if (psisep) {
+    *psisep = up->psisep;
+  }
 }
 
 void
