@@ -63,6 +63,13 @@ struct gkyl_efit {
   double *Rxpt_cubic; // R coordinates of X points of cubic rep
   double *Zxpt_cubic; // Z coordinates of X-points of cubic rep
 
+  bool xpt_diag_quadratic_found;
+  bool xpt_diag_fallback_to_cubic;
+  double xpt_diag_quad_R;
+  double xpt_diag_quad_Z;
+  double xpt_diag_quad_psi;
+  double xpt_diag_quad_dist_cell;
+
   bool reflect;
   bool use_gpu;
 };
