@@ -19,6 +19,7 @@ struct gkyl_efit_inp {
   int flux_poly_order; // poly order to use for DG rep of F(psi)
   bool reflect; // whether to reflect across R axis to preserve symmetry
   bool use_gpu; // whether to use the GPU
+  bool is_verbose; // Print X-point and equilibrium diagnostics to stderr (default off).
 };
 
 struct gkyl_efit {
@@ -72,6 +73,7 @@ struct gkyl_efit {
 
   bool reflect;
   bool use_gpu;
+  bool is_verbose; // Print X-point and equilibrium diagnostics (gkyl_efit_inp.is_verbose).
 };
 
 /**
@@ -87,5 +89,14 @@ struct gkyl_efit {
  */
 
 gkyl_efit *gkyl_efit_new(const struct gkyl_efit_inp *inp);
+
+/**
+ * Fetch magnetic-axis and separatrix psi from an EFIT object.
+ *
+ * @param up EFIT object
+ * @param simag On output, magnetic-axis psi
+ * @param psisep On output, separatrix psi for the DG representation
+ */
+void gkyl_efit_get_psi_bounds(const gkyl_efit *up, double *simag, double *psisep);
 
 void gkyl_efit_release(gkyl_efit *up);
