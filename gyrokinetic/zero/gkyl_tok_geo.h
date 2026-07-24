@@ -195,6 +195,8 @@ struct gkyl_tok_geo_grid_inp {
     int max_levels; // typically 6-7
     double eps; // typically 1e-10
   } quad_param;
+  bool
+    straight_core_xpt_ray; // Place CORE_L and CORE_R interfaces on straight rays from their X-points.
 };
 
 /**

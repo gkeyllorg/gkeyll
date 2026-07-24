@@ -8,7 +8,10 @@
 struct arc_length_ctx {
   const struct gkyl_tok_geo *geo;
   double rplate; // Major radius at the lower divertor end of this block.
-  struct tok_sep_trace *sep_trace; // Half-domain separatrix, owned by this geometry pass.
+  struct tok_flux_trace *sep_trace; // Half-domain separatrix, owned by this geometry pass.
+  struct tok_core_map
+    *core_map; // Opt-in split-core rays and current row, owned by this geometry pass.
+  bool trace_sweep_r; // Coordinate held fixed when projecting the current ordered node.
   double *arc_memo;
   double *arc_memo_left;
   double *arc_memo_right;
