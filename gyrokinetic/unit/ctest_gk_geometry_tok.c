@@ -2986,6 +2986,16 @@ test_tok_core_ray_placement_ho(void)
           x = node_coordinate(0, inp.grid.dx[0], it.idx[0] - range->lower[0], dir != 0);
         quadratic_map(0, &x, &psi, &radial);
         tok_test_flux_gradient(tok, rz, flux);
+        // On both radial ends, compare the stored J and pitch with the independent EFIT field.
+        if (dir == 0 && (it.idx[0] == range->lower[0] || it.idx[0] == range->upper[0])) {
+          double grad = hypot(flux[1], flux[2]), fpol = tok_test_fpol(tok, psi);
+          double speed = hypot(t[0], t[1]), pitch = speed * fpol / (rz[0] * grad);
+          double bmag = hypot(grad, fpol) / rz[0];
+          const double *jac = gkyl_array_cfetch(geo->geo_surf[dir].jacobgeo_nodal, loc);
+          const double *g = gkyl_array_cfetch(geo->geo_surf[dir].g_ij_nodal, loc);
+          TEST_CHECK(fabs(jac[0] * bmag / (radial.scale * hypot(speed, rz[0] * pitch)) - 1) < 1e-9);
+          TEST_CHECK(fabs(g[4] / (rz[0] * rz[0]) - pitch) < 1e-9 * fmax(1., fabs(pitch)));
+        }
         if (it.idx[0] == range->lower[0] + 1 && it.idx[1] == range->lower[1] &&
             it.idx[2] == range->lower[2] + 2) {
           // Check arc spacing at the actual Gauss or face abscissae on this flux surface.
@@ -3290,7 +3300,75 @@ test_tok_sheared_jacobian_ho(void)
   gkyl_gk_geometry_release(geo);
 }
 
+// Check the normal correction on both physical radial ends and both copies of a partition face.
+static void
+test_tok_radial_face_metric_ho(void)
+{
+  struct gkyl_gk_geometry_inp inp = {.geometry_id = GKYL_GEOMETRY_MAPC2P};
+  gkyl_rect_grid_init(&inp.grid, 3, (double[]){0, 0, 0}, (double[]){1, 1, 1}, (int[]){2, 1, 1});
+  gkyl_cart_modal_serendip(&inp.basis, 3, 1);
+  gkyl_create_grid_ranges(&inp.grid, (int[]){0, 0, 0}, &inp.global_ext, &inp.global);
+
+  for (int part = 0; part < 2; ++part) {
+    int cell[] = {inp.global.lower[0] + part, inp.global.lower[1], inp.global.lower[2]};
+    gkyl_range_init(&inp.local, 3, cell, cell);
+    inp.local_ext = inp.local;
+    struct gk_geometry *geo = gkyl_gk_geometry_new(NULL, &inp, false);
+    gkyl_calc_metric *metric = gkyl_calc_metric_new(
+      &inp.basis, &inp.grid, &inp.global, &inp.global_ext, &inp.local, &inp.local_ext, true, false
+    );
+    const struct gkyl_range *range = &geo->nrange_surf[0];
+    const double dr = 0x1p-10;
+    geo->dzc[0] = dr;
+
+    // At R=2 choose |grad psi|=1, F=±3/4, dpsi/dx=5, and poloidal theta tangent ±(3,4).
+    // The equilibrium then gives |B|=5/8, dphi/dtheta=±15/8 and the physical face J=50.
+    gkyl_array_clear(geo->geo_surf[0].bmag_nodal, 5. / 8);
+    gkyl_array_clear(geo->geo_surf[0].ddpsi_nodal, 5.);
+    for (int sign = -1; sign <= 1; sign += 2) {
+      TEST_CASE_("radial partition %d, field sign %d", part, sign);
+      struct gkyl_range_iter it;
+      gkyl_range_iter_init(&it, range);
+      while (gkyl_range_iter_next(&it)) {
+        long loc = gkyl_range_idx(range, it.idx);
+        bool boundary = it.idx[0] == (part == 0 ? range->lower[0] : range->upper[0]);
+        // Give the physical stencil a reversed normal and the internal stencil twice the true normal.
+        // Both have the same projection along the poloidal tangent.
+        double k = boundary ? -1. : 2.;
+        double *pos = gkyl_array_fetch(geo->geo_surf[0].mc2p_nodal_fd, loc);
+        const int offset[] = {0, -1, 1, -2, 2};
+        for (int i = 0; i < 5; ++i) {
+          pos[3 * i] = 2 + offset[i] * dr * sign * (3 + 4 * k);
+          pos[3 * i + 1] = offset[i] * dr * sign * (4 - 3 * k);
+        }
+        double *t = gkyl_array_fetch(geo->geo_surf[0].ddtheta_nodal, loc);
+        t[0] = 3 * sign;
+        t[1] = 4 * sign;
+        t[2] = sign * 15. / 8;
+      }
+      gkyl_calc_metric_advance_rz_surface(metric, 0, geo);
+
+      gkyl_range_iter_init(&it, range);
+      while (gkyl_range_iter_next(&it)) {
+        long loc = gkyl_range_idx(range, it.idx);
+        bool boundary = it.idx[0] == (part == 0 ? range->lower[0] : range->upper[0]);
+        const double *jac = gkyl_array_cfetch(geo->geo_surf[0].jacobgeo_nodal, loc);
+        const double *basis = gkyl_array_cfetch(geo->geo_surf[0].dxdz_nodal, loc);
+        TEST_CHECK(fabs(jac[0] - (boundary ? 50. : 100.)) < 1e-12);
+        TEST_CHECK(fabs(basis[0] - sign * (boundary ? 7. : 11.)) < 1e-13);
+        TEST_CHECK(fabs(basis[2] - sign * (boundary ? 1. : -2.)) < 1e-13);
+        if (boundary) {
+          TEST_CHECK(fabs(basis[7] - sign * 15. / 4) < 1e-13);
+        }
+      }
+    }
+    gkyl_calc_metric_release(metric);
+    gkyl_gk_geometry_release(geo);
+  }
+}
+
 TEST_LIST = {
+  {"test_tok_radial_face_metric_ho", test_tok_radial_face_metric_ho},
   {"test_tok_sheared_jacobian_ho", test_tok_sheared_jacobian_ho},
   {"test_tok_separatrix_arc_ho", test_tok_separatrix_arc_ho},
   {"test_tok_block_relative_theta_ho", test_tok_block_relative_theta_ho},

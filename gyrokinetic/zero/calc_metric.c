@@ -790,15 +790,17 @@ gkyl_calc_metric_advance_rz_surface(gkyl_calc_metric *up, int dir, struct gk_geo
         );
         double dxdz[3][3];
 
-        if ((ip == gk_geom->nrange_surf[dir].lower[PSI_IDX]) &&
-            (up->local.lower[PSI_IDX] == up->global.lower[PSI_IDX]) && dir == 0) {
+        bool lower_face = dir == PSI_IDX && ip == gk_geom->nrange_surf[dir].lower[PSI_IDX] &&
+                          up->local.lower[PSI_IDX] == up->global.lower[PSI_IDX];
+        bool upper_face = dir == PSI_IDX && ip == gk_geom->nrange_surf[dir].upper[PSI_IDX] &&
+                          up->local.upper[PSI_IDX] == up->global.upper[PSI_IDX];
+        if (lower_face) {
           dxdz[0][0] =
             (-3 * mc2p_n[R_IDX] + 4 * mc2p_n[6 + R_IDX] - mc2p_n[12 + R_IDX]) / gk_geom->dzc[0] / 2;
           dxdz[1][0] =
             (-3 * mc2p_n[Z_IDX] + 4 * mc2p_n[6 + Z_IDX] - mc2p_n[12 + Z_IDX]) / gk_geom->dzc[0] / 2;
           dxdz[2][0] = (-3 * mc2p_n[PHI_IDX] + 4 * mc2p_n[6 + PHI_IDX] - mc2p_n[12 + PHI_IDX]);
-        } else if ((ip == gk_geom->nrange_surf[dir].upper[PSI_IDX]) &&
-                   (up->local.upper[PSI_IDX] == up->global.upper[PSI_IDX]) && dir == 0) {
+        } else if (upper_face) {
           dxdz[0][0] =
             (3 * mc2p_n[R_IDX] - 4 * mc2p_n[3 + R_IDX] + mc2p_n[9 + R_IDX]) / gk_geom->dzc[0] / 2;
           dxdz[1][0] =
@@ -829,30 +831,51 @@ gkyl_calc_metric_advance_rz_surface(gkyl_calc_metric *up, int dir, struct gk_geo
           gk_geom->geo_surf[dir].ddpsi_nodal, gkyl_range_idx(&gk_geom->nrange_surf[dir], cidx)
         );
 
-        // dxdz is in cylindrical coords, calculate J as
-        // J = R(dR/dpsi*dZ/dtheta - dR/dtheta*dZ/dpsi)
+        const double *bmag_n = gkyl_array_cfetch(
+          gk_geom->geo_surf[dir].bmag_nodal, gkyl_range_idx(&gk_geom->nrange_surf[dir], cidx)
+        );
+        double R = mc2p_n[R_IDX], dphidtheta = ddtheta_n[2];
+        bool radial_boundary = lower_face || upper_face;
+        if (radial_boundary) {
+          // The one-sided stencil sets the along-contour displacement. Correct only its normal
+          // component so J |B| = |dPsi/dx| |dX/dtheta|, with the positive interior orientation.
+          // With theta along B_p and phi increasing with alpha, dPsi/dx must be positive even
+          // on equilibria whose physical flux decreases outward.
+          double tr = dxdz[0][2], tz = dxdz[1][2], poloidal_sq = tr * tr + tz * tz;
+          if (!(poloidal_sq > 0 && R > 0 && bmag_n[0] > 0) || !gkyl_is_dfinite(poloidal_sq) ||
+              !gkyl_is_dfinite(R) || !gkyl_is_dfinite(bmag_n[0]) || !gkyl_is_dfinite(ddpsi_n[0]) ||
+              !(ddpsi_n[0] > 0) || !gkyl_is_dfinite(dphidtheta)) {
+            fprintf(
+              stderr,
+              "TOKAMAK: invalid radial-face metric at node (%d,%d,%d): "
+              "R=%g, |B|=%g, dPsi/dx=%g, poloidal tangent squared=%g, dphi/dtheta=%g.\n",
+              ip, ia, it, R, bmag_n[0], ddpsi_n[0], poloidal_sq, dphidtheta
+            );
+            abort();
+          }
+          double length = hypot(sqrt(poloidal_sq), R * dphidtheta);
+          double cross_exact = ddpsi_n[0] * length / (R * bmag_n[0]);
+          double along = (dxdz[0][0] * tr + dxdz[1][0] * tz) / poloidal_sq;
+          double normal = cross_exact / poloidal_sq;
+          dxdz[0][0] = along * tr + normal * tz;
+          dxdz[1][0] = along * tz - normal * tr;
+        }
+
+        double J = calc_metric_signed_jacobian_rz(R, dxdz);
+        calc_metric_check_tok_jacobian(J, dir, cidx);
         double *jFld_n = gkyl_array_fetch(
           gk_geom->geo_surf[dir].jacobgeo_nodal, gkyl_range_idx(&gk_geom->nrange_surf[dir], cidx)
         );
-        double R = mc2p_n[R_IDX];
-        double J = calc_metric_signed_jacobian_rz(R, dxdz);
-        calc_metric_check_tok_jacobian(J, dir, cidx);
         jFld_n[0] = J;
-
-        // Calculate dphi/dtheta based on the divergence free condition
-        // on B: 1 = J*B/sqrt(g_33)
-        double *bmag_n = gkyl_array_fetch(
-          gk_geom->geo_surf[dir].bmag_nodal, gkyl_range_idx(&gk_geom->nrange_surf[dir], cidx)
-        );
-        double dphidtheta =
-          (jFld_n[0] * jFld_n[0] * bmag_n[0] * bmag_n[0] / ddpsi_n[0] / ddpsi_n[0] -
-           dxdz[0][2] * dxdz[0][2] - dxdz[1][2] * dxdz[1][2]) /
-          R / R;
-        // Argument is >= 0 analytically; clamp away roundoff so sqrt does not return NaN.
-        dphidtheta = sqrt(fmax(0.0, dphidtheta));
-        // Recover sign from exact dphidtheta = F(psi)/R/\grad(psi).
-        if (ddtheta_n[2] < 0) {
-          dphidtheta = -dphidtheta;
+        if (!radial_boundary) {
+          // Reconstruct the pitch from the discrete volume factor and retain its field-line sign.
+          double pitch_sq = (J * J * bmag_n[0] * bmag_n[0] / ddpsi_n[0] / ddpsi_n[0] -
+                             dxdz[0][2] * dxdz[0][2] - dxdz[1][2] * dxdz[1][2]) /
+                            R / R;
+          dphidtheta = sqrt(fmax(0.0, pitch_sq));
+          if (ddtheta_n[2] < 0) {
+            dphidtheta = -dphidtheta;
+          }
         }
 
         double *gFld_n = gkyl_array_fetch(
