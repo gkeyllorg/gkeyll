@@ -1591,136 +1591,213 @@ tok_inner_upper_plate(double s, double *rz)
   rz[1] = -rz[1];
 }
 
-// Adjacent half-domain SOL blocks must share the entire ray from the lower null to the far surface.
+// Evaluate the toroidal field function for an independent phase integral along the stored map.
+static double
+tok_test_fpol(const struct gkyl_tok_geo *tok, double psi)
+{
+  int fi = get_idx(0, psi, &tok->fgrid, &tok->frange);
+  double center;
+  gkyl_rect_grid_cell_center(&tok->fgrid, &fi, &center);
+  double eta = 2 * (psi - center) / tok->fgrid.dx[0];
+  return tok->fbasis.eval_expand(
+    &eta, gkyl_array_cfetch(tok->fpoldg, gkyl_range_idx(&tok->frange, &fi))
+  );
+}
+
+// Check a pair of adjacent leg blocks from the lower null to the far surface.
+static void
+tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type second, bool half)
+{
+  bool pf = first == GKYL_GEOMETRY_TOKAMAK_PF_LO_L,
+       outer = first == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID;
+  for (int cocos = 1; cocos <= 3; cocos += 2) {
+    double seam[3][2];
+    for (int leg = 0; leg <= 1; ++leg) {
+      struct gkyl_gk_geometry_inp inp = {
+        .geometry_id = GKYL_GEOMETRY_TOKAMAK,
+        .efit_info =
+          {
+            .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+            .rz_poly_order = 2,
+            .flux_poly_order = 1,
+            .reflect = true,
+            .eqdsk_cocos_index = cocos,
+          },
+        .tok_grid_info =
+          {
+            .ftype = leg ? second : first,
+            .zmin_left = -1.4,
+            .zmin_right = -1.4,
+            .rmin = 0.1,
+            .rmax = 2.,
+            .rleft = 0.2,
+            .rright = 1.5,
+            .rclose = outer ? 1.5 : 0.2,
+            .zmin = cocos == 3 ? -0.2 : -1.4,
+            .zmax = 1.4,
+            .half_domain = half,
+            .use_cubics = cocos == 3,
+            .straight_xpt_ray = true,
+            .plate_spec = cocos == 3,
+            .plate_func_lower = pf || outer ? tok_outer_plate : tok_inner_plate,
+            .plate_func_upper = pf ? tok_inner_plate :
+                                     (outer ? tok_outer_upper_plate : tok_inner_upper_plate),
+            .quad_param = {.max_levels = 3, .eps = 1e-7},
+          },
+      };
+      const double bound_r[] = {0.58, 0.60, 0.60, 0.58}, bound_z[] = {-1.12, -1.12, -1.08, -1.08};
+      // On a full grid, supply only the lower null to the PF construction.
+      if (pf && !half) {
+        inp.efit_info.reflect = false;
+        inp.efit_info.xpt_bound_n = 4;
+        inp.efit_info.xpt_bound_R = bound_r;
+        inp.efit_info.xpt_bound_Z = bound_z;
+      }
+      TEST_CASE_("block %d, half %d, COCOS %d", inp.tok_grid_info.ftype, half, cocos);
+      struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, &inp.tok_grid_info);
+      if (pf && !half) {
+        TEST_ASSERT((tok->use_cubics ? tok->efit->num_xpts_cubic : tok->efit->num_xpts) == 1);
+      }
+      double sep = tok->psisep, far = sep + tok->theta_orientation * (pf ? -0.002 : 0.002);
+      double lower[] = {sep, -0.01, 0}, upper[] = {far, 0.01, 0};
+      gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &lower[2], &upper[2]);
+      gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){2, 1, pf ? 32 : 8});
+      gkyl_cart_modal_serendip(&inp.basis, 3, 1);
+      gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+      inp.global = inp.geo_local = inp.geo_global = inp.local;
+      inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
+      inp.geo_grid = inp.grid;
+      inp.geo_basis = inp.basis;
+      inp.position_map = gkyl_position_map_null_new();
+      struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
+
+      // Check flux, traversal and both endpoints on each stored radial row.
+      const struct gkyl_range *range = &geo->nrange_corn;
+      bool seam_first = (pf ? !leg : (outer != leg)) == (tok->theta_orientation > 0);
+      for (int row = 0; row <= 2; ++row) {
+        const double *prev = NULL;
+        double phase = 0, phi_start = 0;
+        for (int it = range->lower[2]; it <= range->upper[2]; ++it) {
+          int idx[] = {range->lower[0] + row, range->lower[1], it};
+          const double *rz =
+            gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(range, idx));
+          double flux[4];
+          tok_test_flux_gradient(tok, rz, flux);
+          TEST_CHECK(fabs(flux[0] - (sep + 0.5 * row * (far - sep))) < 1e-9);
+          if (prev) {
+            double mid[] = {0.5 * (rz[0] + prev[0]), 0.5 * (rz[1] + prev[1])};
+            tok_test_flux_gradient(tok, mid, flux);
+            if (pf && row == 2) {
+              phase += tok_test_fpol(tok, far) * hypot(rz[0] - prev[0], rz[1] - prev[1]) /
+                       (mid[0] * hypot(flux[1], flux[2]));
+              TEST_CHECK(fabs(rz[2] - phi_start - phase) < 0.01 * fabs(phase) + 1e-4);
+              TEST_MSG("theta node %d, phase %g, expected %g", it, rz[2] - phi_start, phase);
+            }
+            TEST_CHECK(-(rz[0] - prev[0]) * flux[2] + (rz[1] - prev[1]) * flux[1] > 0);
+          } else {
+            phi_start = rz[2];
+          }
+          prev = rz;
+          if (it == (seam_first ? range->lower[2] : range->upper[2])) {
+            if (!leg) {
+              memcpy(seam[row], rz, sizeof seam[row]);
+            } else {
+              TEST_CHECK(hypot(seam[row][0] - rz[0], seam[row][1] - rz[1]) < 1e-12);
+            }
+          }
+          if (it == (seam_first ? range->upper[2] : range->lower[2])) {
+            TEST_CHECK(fabs(rz[1] - ((pf || leg) ? -1.4 : tok->zmaxis)) < 1e-12);
+          }
+        }
+      }
+
+      // The middle intersection must lie strictly between the two ends of the same straight ray.
+      double dr = seam[2][0] - seam[0][0], dz = seam[2][1] - seam[0][1];
+      double r = seam[1][0] - seam[0][0], z = seam[1][1] - seam[0][1];
+      TEST_CHECK(fabs(r * dz - z * dr) < 1e-12);
+      TEST_CHECK(r * dr + z * dz > 0 && r * dr + z * dz < dr * dr + dz * dz);
+      const double *rx = tok->use_cubics ? tok->efit->Rxpt_cubic : tok->efit->Rxpt;
+      const double *zx = tok->use_cubics ? tok->efit->Zxpt_cubic : tok->efit->Zxpt;
+      TEST_CHECK(hypot(seam[0][0] - rx[0], seam[0][1] - zx[0]) < 1e-12);
+      if (pf) {
+        TEST_CHECK(seam[2][1] < zx[0]);
+      } else {
+        TEST_CHECK(outer == (seam[2][0] > rx[0]));
+      }
+
+      // Cross-check the far endpoint. Vertical slices resolve the top of the PF contour.
+      if (!leg && pf) {
+        double best = DBL_MAX;
+        for (int k = 0; k <= 2048; ++k) {
+          double rr = 0.11 + (0.9 - 0.11) * k / 2048., lo = -1.4, hi = zx[0], flux[4];
+          tok_test_flux_gradient(tok, (double[]){rr, lo}, flux);
+          bool below = flux[0] < far;
+          tok_test_flux_gradient(tok, (double[]){rr, hi}, flux);
+          if ((flux[0] < far) == below) {
+            continue;
+          }
+          for (int j = 0; j < 48; ++j) {
+            double mid = (lo + hi) / 2;
+            tok_test_flux_gradient(tok, (double[]){rr, mid}, flux);
+            if ((flux[0] < far) == below) {
+              lo = mid;
+            } else {
+              hi = mid;
+            }
+          }
+          best = fmin(best, hypot(rr - rx[0], 0.5 * (lo + hi) - zx[0]));
+        }
+        TEST_CHECK(fabs(hypot(dr, dz) - best) < 1e-4);
+      } else if (!leg) {
+        double best = DBL_MAX;
+        for (int k = 0; k <= 1024; ++k) {
+          double ztrial = -1.4 + (tok->zmaxis + 1.4) * k / 1024., roots[16], slope[16], gr[16],
+                 gz[16];
+          int nr = gkyl_tok_geo_R_psiZ(tok, far, ztrial, 16, roots, slope, gr, gz);
+          if (nr > 0) {
+            double radius = choose_closest(inp.tok_grid_info.rclose, roots, roots, nr);
+            best = fmin(best, hypot(radius - rx[0], ztrial - zx[0]));
+          }
+        }
+        TEST_CHECK(fabs(hypot(dr, dz) - best) < 1e-4);
+      }
+
+      // Theta-face quadrature uses intermediate flux levels distinct from all three corner rows.
+      const struct gkyl_range *face = &geo->nrange_surf[2];
+      for (int ip = face->lower[0]; ip <= face->upper[0]; ++ip) {
+        int idx[] = {ip, face->lower[1], seam_first ? face->lower[2] : face->upper[2]};
+        const double *rz =
+          gkyl_array_cfetch(geo->geo_surf[2].mc2p_nodal_fd, gkyl_range_idx(face, idx));
+        double flux[4], psi = node_coordinate(sep, inp.grid.dx[0], ip - face->lower[0], true);
+        tok_test_flux_gradient(tok, rz, flux);
+        TEST_CHECK(fabs(flux[0] - psi) < 1e-9);
+        TEST_CHECK(fabs((rz[0] - rx[0]) * dz - (rz[1] - zx[0]) * dr) < 1e-12);
+      }
+
+      gkyl_gk_geometry_release(geo);
+      gkyl_position_map_release(inp.position_map);
+      gkyl_tok_geo_release(tok);
+    }
+  }
+}
+
 static void
 test_tok_sol_ray_placement_ho(void)
 {
-  for (int side = 0; side < 2; ++side) {
-    bool outer = side == 0;
-    for (int cocos = 1; cocos <= 3; cocos += 2) {
-      double seam[3][2];
-      for (int leg = 0; leg <= 1; ++leg) {
-        struct gkyl_gk_geometry_inp inp = {
-          .geometry_id = GKYL_GEOMETRY_TOKAMAK,
-          .efit_info =
-            {
-              .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
-              .rz_poly_order = 2,
-              .flux_poly_order = 1,
-              .reflect = true,
-              .eqdsk_cocos_index = cocos,
-            },
-          .tok_grid_info =
-            {
-              .ftype = outer ? (leg ? GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO :
-                                      GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID) :
-                               (leg ? GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO :
-                                      GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID),
-              .rmin = 0.1,
-              .rmax = 2.,
-              .rleft = 0.2,
-              .rright = 1.5,
-              .rclose = outer ? 1.5 : 0.2,
-              .zmin = cocos == 3 ? -0.2 : -1.4,
-              .zmax = 1.4,
-              .half_domain = true,
-              .use_cubics = cocos == 3,
-              .straight_xpt_ray = true,
-              .plate_spec = cocos == 3,
-              .plate_func_lower = outer ? tok_outer_plate : tok_inner_plate,
-              .plate_func_upper = outer ? tok_outer_upper_plate : tok_inner_upper_plate,
-              .quad_param = {.max_levels = 3, .eps = 1e-7},
-            },
-        };
-        TEST_CASE_("SOL %s %s COCOS %d", outer ? "OUT" : "IN", leg ? "LO" : "MID", cocos);
-        struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, &inp.tok_grid_info);
-        double sep = tok->psisep, far = sep + tok->theta_orientation * 0.002;
-        double lower[] = {sep, -0.01, 0}, upper[] = {far, 0.01, 0};
-        gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &lower[2], &upper[2]);
-        gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){2, 1, 8});
-        gkyl_cart_modal_serendip(&inp.basis, 3, 1);
-        gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
-        inp.global = inp.geo_local = inp.geo_global = inp.local;
-        inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
-        inp.geo_grid = inp.grid;
-        inp.geo_basis = inp.basis;
-        inp.position_map = gkyl_position_map_null_new();
-        struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
+  tok_check_leg_ray_pair(
+    GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID, GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO, true
+  );
+  tok_check_leg_ray_pair(
+    GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID, GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO, true
+  );
+}
 
-        // Check flux, traversal and both endpoints on each stored radial row.
-        const struct gkyl_range *range = &geo->nrange_corn;
-        bool seam_first = (outer != leg) == (tok->theta_orientation > 0);
-        for (int row = 0; row <= 2; ++row) {
-          const double *prev = NULL;
-          for (int it = range->lower[2]; it <= range->upper[2]; ++it) {
-            int idx[] = {range->lower[0] + row, range->lower[1], it};
-            const double *rz =
-              gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(range, idx));
-            double flux[4];
-            tok_test_flux_gradient(tok, rz, flux);
-            TEST_CHECK(fabs(flux[0] - (sep + 0.5 * row * (far - sep))) < 1e-9);
-            if (prev) {
-              double mid[] = {0.5 * (rz[0] + prev[0]), 0.5 * (rz[1] + prev[1])};
-              tok_test_flux_gradient(tok, mid, flux);
-              TEST_CHECK(-(rz[0] - prev[0]) * flux[2] + (rz[1] - prev[1]) * flux[1] > 0);
-            }
-            prev = rz;
-            if (it == (seam_first ? range->lower[2] : range->upper[2])) {
-              if (!leg) {
-                memcpy(seam[row], rz, sizeof seam[row]);
-              } else {
-                TEST_CHECK(hypot(seam[row][0] - rz[0], seam[row][1] - rz[1]) < 1e-12);
-              }
-            }
-            if (it == (seam_first ? range->upper[2] : range->lower[2])) {
-              TEST_CHECK(fabs(rz[1] - (leg ? -1.4 : tok->zmaxis)) < 1e-12);
-            }
-          }
-        }
-
-        // The middle intersection must lie strictly between the two ends of the same straight ray.
-        double dr = seam[2][0] - seam[0][0], dz = seam[2][1] - seam[0][1];
-        double r = seam[1][0] - seam[0][0], z = seam[1][1] - seam[0][1];
-        TEST_CHECK(fabs(r * dz - z * dr) < 1e-12);
-        TEST_CHECK(r * dr + z * dz > 0 && r * dr + z * dz < dr * dr + dz * dz);
-        const double *rx = tok->use_cubics ? tok->efit->Rxpt_cubic : tok->efit->Rxpt;
-        const double *zx = tok->use_cubics ? tok->efit->Zxpt_cubic : tok->efit->Zxpt;
-        TEST_CHECK(hypot(seam[0][0] - rx[0], seam[0][1] - zx[0]) < 1e-12);
-        TEST_CHECK(outer == (seam[2][0] > rx[0]));
-
-        // Check the far endpoint against a separate scan of the whole branch from plate to midplane.
-        if (!leg) {
-          double best = DBL_MAX;
-          for (int k = 0; k <= 1024; ++k) {
-            double ztrial = -1.4 + (tok->zmaxis + 1.4) * k / 1024., roots[16], slope[16], gr[16],
-                   gz[16];
-            int nr = gkyl_tok_geo_R_psiZ(tok, far, ztrial, 16, roots, slope, gr, gz);
-            if (nr > 0) {
-              double radius = choose_closest(inp.tok_grid_info.rclose, roots, roots, nr);
-              best = fmin(best, hypot(radius - rx[0], ztrial - zx[0]));
-            }
-          }
-          TEST_CHECK(fabs(hypot(dr, dz) - best) < 1e-4);
-        }
-
-        // Theta-face quadrature uses intermediate flux levels distinct from all three corner rows.
-        const struct gkyl_range *face = &geo->nrange_surf[2];
-        for (int ip = face->lower[0]; ip <= face->upper[0]; ++ip) {
-          int idx[] = {ip, face->lower[1], seam_first ? face->lower[2] : face->upper[2]};
-          const double *rz =
-            gkyl_array_cfetch(geo->geo_surf[2].mc2p_nodal_fd, gkyl_range_idx(face, idx));
-          double flux[4], psi = node_coordinate(sep, inp.grid.dx[0], ip - face->lower[0], true);
-          tok_test_flux_gradient(tok, rz, flux);
-          TEST_CHECK(fabs(flux[0] - psi) < 1e-9);
-          TEST_CHECK(fabs((rz[0] - rx[0]) * dz - (rz[1] - zx[0]) * dr) < 1e-12);
-        }
-
-        gkyl_gk_geometry_release(geo);
-        gkyl_position_map_release(inp.position_map);
-        gkyl_tok_geo_release(tok);
-      }
-    }
-  }
+// The two lower PF plates share a ray on both full-domain and half-domain grids.
+static void
+test_tok_pf_ray_placement_ho(void)
+{
+  tok_check_leg_ray_pair(GKYL_GEOMETRY_TOKAMAK_PF_LO_L, GKYL_GEOMETRY_TOKAMAK_PF_LO_R, true);
+  tok_check_leg_ray_pair(GKYL_GEOMETRY_TOKAMAK_PF_LO_L, GKYL_GEOMETRY_TOKAMAK_PF_LO_R, false);
 }
 
 // Compare the stored split-core nodes with the straight ray cuts and with the local COCOS 3 field.
@@ -1816,13 +1893,7 @@ test_tok_core_ray_placement_ho(void)
     TEST_ASSERT(tok_build_core_block_trace(
       tok, &inp.tok_grid_info, &rays[0], half ? NULL : &rays[1], far, zl, zu, nfine, radius, height
     ));
-    int fi = get_idx(0, far, &tok->fgrid, &tok->frange);
-    double center;
-    gkyl_rect_grid_cell_center(&tok->fgrid, &fi, &center);
-    double eta = 2 * (far - center) / tok->fgrid.dx[0];
-    double fpol = tok->fbasis.eval_expand(
-      &eta, gkyl_array_cfetch(tok->fpoldg, gkyl_range_idx(&tok->frange, &fi))
-    );
+    double fpol = tok_test_fpol(tok, far);
     int idx[] = {far < near ? corn->lower[0] : corn->upper[0], corn->lower[1], corn->lower[2]};
     const double *start = gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(corn, idx));
     const double *previous = start;
@@ -1913,6 +1984,7 @@ test_tok_core_ray_placement_ho(void)
 }
 
 TEST_LIST = {
+  {"test_tok_pf_ray_placement_ho", test_tok_pf_ray_placement_ho},
   {"test_tok_sol_ray_placement_ho", test_tok_sol_ray_placement_ho},
   {"test_tok_core_ray_placement_ho", test_tok_core_ray_placement_ho},
   {"test_tok_half_domain_sep_trace_ho", test_tok_half_domain_sep_trace_ho},

@@ -1896,21 +1896,22 @@ struct tok_flux_trace {
 struct tok_ray_map {
   struct tok_core_ray lower, upper;
   struct tok_flux_trace row;
-  bool sol, use_row;
+  enum { TOK_RAY_CORE, TOK_RAY_SOL, TOK_RAY_PF } region;
+  bool use_row;
 };
 
 /**
- * Find the far-surface crossing on the requested SOL branch at a trial height.
+ * Measure the distance from the null to the selected far-surface crossing at a trial height.
  *
  * @param geo Active equilibrium.
- * @param ref Branch reference radius [m].
+ * @param ref SOL branch reference radius, or the X-point radius to search both PF legs [m].
  * @param z Trial height [m].
  * @param ray X-point and far flux, updated if the trial improves the far endpoint.
  * @param best Smallest distance found so far [m].
  * @return Distance to the X-point [m], or DBL_MAX if there is no crossing.
  */
 static double
-tok_sol_ray_distance(
+tok_leg_ray_distance(
   const struct gkyl_tok_geo *geo, double ref, double z, struct tok_core_ray *ray, double *best
 )
 {
@@ -1928,22 +1929,27 @@ tok_sol_ray_distance(
 }
 
 /**
- * Choose the point closest to the lower X-point on one SOL branch from the target to the midplane.
+ * Choose the point closest to the lower X-point on the far SOL or private-flux surface.
  *
  * @param geo Equilibrium supplying the contour crossings and magnetic-axis height.
- * @param inp SOL block with either a fixed lower height or a prescribed plate.
- * @param ref Reference radius for the inboard or outboard branch [m].
+ * @param inp Block with either fixed divertor heights or prescribed plates.
+ * @param pf True to search both private-flux legs below the lower X-point.
+ * @param ref Radius used to select the crossing at each height [m].
  * @param ray Lower X-point and far flux, receives the straight ray endpoint.
  * @return True if the far surface was found on the branch.
  */
 static bool
-tok_init_sol_ray(
-  struct gkyl_tok_geo *geo, const struct gkyl_tok_geo_grid_inp *inp, double ref,
+tok_init_leg_ray(
+  struct gkyl_tok_geo *geo, const struct gkyl_tok_geo_grid_inp *inp, bool pf, double ref,
   struct tok_core_ray *ray
 )
 {
   double zlo = inp->zmin, zhi = geo->zmaxis;
-  if (geo->plate_spec) {
+  if (pf) {
+    // Both blocks search the same two legs, regardless of which plate anchors their row.
+    zlo = fmax(geo->rzgrid.lower[1], fmin(inp->zmin_left, inp->zmin_right));
+    zhi = ray->xpt[1];
+  } else if (geo->plate_spec) {
     struct arc_length_ctx plate = {0};
     struct plate_ctx pctx = {.geo = geo};
     set_lower_plate(geo, &plate, &pctx, ray->psi_far);
@@ -1957,11 +1963,11 @@ tok_init_sol_ray(
   if (!(zlo < zhi)) {
     return false;
   }
-  // Search the entire physical leg, including the part below the X-point.
+  // Both incident blocks must minimize distance on the same far surface.
   int intervals = 4 * geo->rzgrid.cells[1];
   double dz = (zhi - zlo) / intervals, best = DBL_MAX;
   for (int i = 0; i <= intervals; ++i) {
-    tok_sol_ray_distance(geo, ref, zlo + i * dz, ray, &best);
+    tok_leg_ray_distance(geo, ref, zlo + i * dz, ray, &best);
   }
   if (best == DBL_MAX) {
     return false;
@@ -1973,8 +1979,8 @@ tok_init_sol_ray(
     if (a <= lo || b >= hi || a >= b) {
       break;
     }
-    double da = tok_sol_ray_distance(geo, ref, a, ray, &best);
-    double db = tok_sol_ray_distance(geo, ref, b, ray, &best);
+    double da = tok_leg_ray_distance(geo, ref, a, ray, &best);
+    double db = tok_leg_ray_distance(geo, ref, b, ray, &best);
     if (da <= db) {
       hi = b;
     } else {
@@ -2005,7 +2011,9 @@ tok_init_ray_map(
                inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID;
   bool sol = inp->half_domain && (outer || inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO ||
                                   inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID);
-  if (!(inp->straight_xpt_ray && (split_core || sol)) &&
+  bool pf = inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_LO_R ||
+            inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_LO_L;
+  if (!(inp->straight_xpt_ray && (split_core || sol || pf)) &&
       !(inp->straight_core_xpt_ray && split_core)) {
     return NULL;
   }
@@ -2017,17 +2025,22 @@ tok_init_ray_map(
   double frac = (far - geo->efit->simag) / span;
   const double *rx, *zx;
   int nx = tok_geo_xpts(geo, &rx, &zx);
-  if (!gkyl_is_dfinite(lo) || !gkyl_is_dfinite(hi) || !gkyl_is_dfinite(frac) ||
-      (sol ? frac <= 1 : !(frac > 0 && frac < 1)) || nx < (inp->half_domain ? 1 : 2)) {
+  bool valid_flux = sol ? frac > 1 : frac < 1 && (!split_core || frac > 0);
+  if (!gkyl_is_dfinite(lo) || !gkyl_is_dfinite(hi) || !gkyl_is_dfinite(frac) || !valid_flux ||
+      nx < (split_core && !inp->half_domain ? 2 : 1)) {
     gkyl_exit("Cannot identify the far flux or required X-points for straight ray mapping.");
   }
   struct tok_ray_map *map = gkyl_malloc(sizeof *map);
-  map->sol = sol;
-  if (sol) {
+  map->region = split_core ? TOK_RAY_CORE : (pf ? TOK_RAY_PF : TOK_RAY_SOL);
+  if (!split_core) {
     int lower = nx > 1 && zx[1] < zx[0] ? 1 : 0;
     map->lower = (struct tok_core_ray){.xpt = {rx[lower], zx[lower]}, .psi_far = far};
-    if (!tok_init_sol_ray(geo, inp, outer ? inp->rright : inp->rleft, &map->lower)) {
-      gkyl_exit("Cannot locate the straight SOL ray on the far radial boundary.");
+    if (pf && zx[lower] >= geo->zmaxis) {
+      gkyl_exit("A straight lower private-flux ray requires an X-point below the magnetic axis.");
+    }
+    double ref = pf ? rx[lower] : (outer ? inp->rright : inp->rleft);
+    if (!tok_init_leg_ray(geo, inp, pf, ref, &map->lower)) {
+      gkyl_exit("Cannot locate the straight divertor ray on the far radial boundary.");
     }
   } else {
     double zlo = nx > 1 ? fmin(zx[0], zx[1]) : zx[0],
@@ -2122,7 +2135,7 @@ tok_trace_segment(
 }
 
 /**
- * Build the ordered half-domain segment, caching the separatrix and reusing row storage for SOL rays.
+ * Build the segment from a fixed end to an X-point or a ray. Reuse the separatrix on later visits.
  *
  * @param inp Block topology, branch reference radii and computational grid.
  * @param geo Equilibrium supplying the active separatrix flux, X-point and contour crossings.
@@ -2130,12 +2143,13 @@ tok_trace_segment(
  * @return True if the current row uses the ordered trace, false if it uses the full-contour mapper.
  */
 static bool
-tok_prepare_half_trace(
+tok_prepare_segment_trace(
   struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, struct arc_length_ctx *ctx
 )
 {
-  bool regular = ctx->ray_map && ctx->ray_map->sol && ctx->psi != geo->psisep;
-  if (!inp->half_domain || (!regular && ctx->psi != geo->psisep)) {
+  bool leg_ray = ctx->ray_map && ctx->ray_map->region != TOK_RAY_CORE;
+  bool regular = leg_ray && ctx->psi != geo->psisep;
+  if (!leg_ray && (!inp->half_domain || ctx->psi != geo->psisep)) {
     return false;
   }
   if (!regular && ctx->sep_trace) {
@@ -2196,14 +2210,12 @@ tok_prepare_half_trace(
        !tok_nearest_contour_crossing(
          geo, ctx->psi, false, zfixed, outer ? inp->rright : inp->rleft, &rfixed
        ))) {
-    gkyl_exit("Cannot locate the endpoints of the half-domain contour.");
+    gkyl_exit("Cannot locate the endpoints of the contour segment.");
   }
-  if (regular) {
+  if (leg_ray) {
     if (!tok_core_ray_endpoint(geo, &ctx->ray_map->lower, ctx->psi, end)) {
-      gkyl_exit("Cannot intersect the SOL row with its straight ray.");
+      gkyl_exit("Cannot intersect the divertor row with its straight ray.");
     }
-  } else if (ctx->ray_map && ctx->ray_map->sol) {
-    memcpy(end, ctx->ray_map->lower.xpt, sizeof end);
   } else {
     end[0] = rx[0];
     end[1] = zx[0];
@@ -2239,11 +2251,11 @@ tok_prepare_node_trace(
 )
 {
   struct tok_ray_map *map = ctx->ray_map;
-  if (!map || map->sol || (inp->half_domain && ctx->psi == geo->psisep)) {
+  if (!map || map->region != TOK_RAY_CORE || (inp->half_domain && ctx->psi == geo->psisep)) {
     if (map) {
-      map->use_row = map->sol && ctx->psi != geo->psisep;
+      map->use_row = map->region != TOK_RAY_CORE && ctx->psi != geo->psisep;
     }
-    return tok_prepare_half_trace(inp, geo, ctx);
+    return tok_prepare_segment_trace(inp, geo, ctx);
   }
   map->use_row = true;
   struct tok_flux_trace *row = &map->row;
@@ -2374,7 +2386,7 @@ tok_poloidal_tangent(const struct gkyl_tok_geo *geo, double r, double z, double 
 }
 
 /**
- * Evaluate the node phase from the block's reference midplane along the selected contour.
+ * Evaluate the node phase from the block's reference plate or midplane along the selected contour.
  *
  * @param alpha Field-line label [rad].
  * @param r Node major radius [m].
@@ -2385,11 +2397,12 @@ tok_poloidal_tangent(const struct gkyl_tok_geo *geo, double r, double z, double 
 static double
 tok_node_phi(double alpha, double r, double z, struct arc_length_ctx *ctx)
 {
-  if (!ctx->ray_map || ctx->ray_map->sol || !ctx->ray_map->use_row ||
+  if (!ctx->ray_map || ctx->ray_map->region == TOK_RAY_SOL || !ctx->ray_map->use_row ||
       ctx->psi == ctx->geo->psisep) {
     return phi_func(alpha, z, ctx);
   }
-  bool outer = ctx->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R;
+  bool outer = ctx->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R ||
+               ctx->ftype == GKYL_GEOMETRY_TOKAMAK_PF_LO_R;
   double field[2];
   tok_poloidal_tangent(ctx->geo, r, z, field);
   if ((field[1] * ctx->geo->theta_orientation >= 0) == outer) {
@@ -2398,13 +2411,14 @@ tok_node_phi(double alpha, double r, double z, struct arc_length_ctx *ctx)
 
   // This node lies beyond a turn. Integrate to the turn on the reference flank,
   // then back to the node on the other flank. Both pieces advance in the same direction.
-  double turn = z < ctx->zmaxis ? ctx->zmin : ctx->zmax;
+  bool upper_turn = ctx->ray_map->region == TOK_RAY_PF || z >= ctx->zmaxis;
+  double turn = upper_turn ? ctx->zmax : ctx->zmin;
   double phase = phi_func(alpha, turn, ctx);
   double other = outer ? ctx->rleft : ctx->rright;
   double leg = integrate_phi_along_psi_contour_memo(
     ctx->geo, ctx->psi, fmin(turn, z), fmax(turn, z), other, false, false, NULL
   );
-  double sign = (outer == (turn > ctx->zmaxis)) ? 1.0 : -1.0;
+  double sign = (outer == upper_turn) ? 1.0 : -1.0;
   return phase + sign * ctx->geo->theta_orientation * tok_fpol_at_psi(ctx->geo, ctx->psi) * leg;
 }
 
