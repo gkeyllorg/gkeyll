@@ -18,6 +18,29 @@
 #include <math.h>
 #include <string.h>
 
+// Evaluate the active equilibrium polynomial at a physical point in the poloidal plane.
+static double
+tok_eval_psi_rz(const struct gkyl_tok_geo *geo, double R, double Z)
+{
+  double rz[] = {R, Z};
+  if (geo->use_cubics) {
+    double psi;
+    geo->efit->evf->eval_cubic(0.0, rz, &psi, geo->efit->evf->ctx);
+    return psi;
+  }
+  int idx[2];
+  for (int d = 0; d < 2; ++d) {
+    idx[d] = GKYL_MAX2(geo->rzlocal.lower[d], get_idx(d, rz[d], &geo->rzgrid, &geo->rzlocal));
+  }
+  double xc[2], eta[2];
+  gkyl_rect_grid_cell_center(&geo->rzgrid, idx, xc);
+  for (int d = 0; d < 2; ++d) {
+    eta[d] = (rz[d] - xc[d]) / (0.5 * geo->rzgrid.dx[d]);
+  }
+  const double *coeff = gkyl_array_cfetch(geo->psiRZ, gkyl_range_idx(&geo->rzlocal, idx));
+  return geo->rzbasis.eval_expand(eta, coeff);
+}
+
 double
 tok_plate_psi_func(double s, void *ctx)
 {
@@ -33,38 +56,7 @@ tok_plate_psi_func(double s, void *ctx)
     gc->geo->plate_func_upper(s, RZ);
   }
 
-  double R = RZ[0];
-  double Z = RZ[1];
-
-  // Now find the cell where this R and Z is
-  if (gc->geo->use_cubics) {
-    double xn[2] = {R, Z};
-    double psi;
-    gc->geo->efit->evf->eval_cubic(0.0, xn, &psi, gc->geo->efit->evf->ctx);
-    return psi - gc->psi_curr;
-  } else {
-    int rzidx[2];
-    rzidx[0] = fmin(
-      gc->geo->rzlocal.lower[0] +
-        (int)floor((R - gc->geo->rzgrid.lower[0]) / gc->geo->rzgrid.dx[0]),
-      gc->geo->rzlocal.upper[0]
-    );
-    rzidx[1] = fmin(
-      gc->geo->rzlocal.lower[1] +
-        (int)floor((Z - gc->geo->rzgrid.lower[1]) / gc->geo->rzgrid.dx[1]),
-      gc->geo->rzlocal.upper[1]
-    );
-    long loc = gkyl_range_idx(&gc->geo->rzlocal, rzidx);
-    const double *coeffs = gkyl_array_cfetch(gc->geo->psiRZ, loc);
-
-    double xc[2];
-    gkyl_rect_grid_cell_center(&gc->geo->rzgrid, rzidx, xc);
-    double xy[2];
-    xy[0] = (R - xc[0]) / (gc->geo->rzgrid.dx[0] * 0.5);
-    xy[1] = (Z - xc[1]) / (gc->geo->rzgrid.dx[1] * 0.5);
-    double psi = gc->geo->rzbasis.eval_expand(xy, coeffs);
-    return psi - gc->psi_curr;
-  }
+  return tok_eval_psi_rz(gc->geo, RZ[0], RZ[1]) - gc->psi_curr;
 }
 
 // Function to pass to root-finder to find Z location for given arc-length
@@ -1102,15 +1094,6 @@ gkyl_tok_geo_new(const struct gkyl_efit_inp *inp, const struct gkyl_tok_geo_grid
   return geo;
 }
 
-// Evaluate the cubic poloidal flux at (R, Z) for the vertical scan fallback.
-static double
-tok_cubic_flux_at(const struct gkyl_tok_geo *geo, double R, double Z)
-{
-  double rz[] = {R, Z}, psi;
-  geo->efit->evf->eval_cubic(0.0, rz, &psi, geo->efit->evf->ctx);
-  return psi;
-}
-
 int
 tok_geo_Z_psiR_cubic(const struct gkyl_tok_geo *geo, double psi, double R, int nmax, double *Z)
 {
@@ -1152,11 +1135,11 @@ tok_geo_Z_psiR_cubic(const struct gkyl_tok_geo *geo, double psi, double R, int n
   // Without a basis permutation, bracket sign-changing roots by sampling in Z.
   const struct gkyl_rect_grid *grid = &geo->rzgrid_cubic;
   const int nsamp = 8 * grid->cells[1];
-  double z0 = grid->lower[1], f0 = tok_cubic_flux_at(geo, R, z0) - psi;
+  double z0 = grid->lower[1], f0 = tok_eval_psi_rz(geo, R, z0) - psi;
   double previous = f0;
   for (int i = 1; i <= nsamp && nr < nmax; ++i) {
     double z1 = grid->lower[1] + (grid->upper[1] - grid->lower[1]) * i / nsamp;
-    double f1 = tok_cubic_flux_at(geo, R, z1) - psi;
+    double f1 = tok_eval_psi_rz(geo, R, z1) - psi;
     if (f0 == 0.0 && f1 != 0.0) {
       if (i == 1) {
         double rz[] = {R, z0}, grad[4];
@@ -1174,7 +1157,7 @@ tok_geo_Z_psiR_cubic(const struct gkyl_tok_geo *geo, double psi, double R, int n
         if (mid == lo || mid == hi) {
           break;
         }
-        double fm = tok_cubic_flux_at(geo, R, mid) - psi;
+        double fm = tok_eval_psi_rz(geo, R, mid) - psi;
         if (fm == 0.0) {
           lo = hi = mid;
           break;
@@ -1192,6 +1175,182 @@ tok_geo_Z_psiR_cubic(const struct gkyl_tok_geo *geo, double psi, double R, int n
     f0 = f1;
   }
   return nr;
+}
+
+// Find vertical roots in the active flux representation, scanning from bottom to top.
+static int
+tok_geo_Z_psiR(const struct gkyl_tok_geo *geo, double psi, double R, int nmax, double *Z)
+{
+  if (geo->use_cubics) {
+    return tok_geo_Z_psiR_cubic(geo, psi, R, nmax, Z);
+  }
+  int nr = 0;
+  int ridx = GKYL_MAX2(geo->rzlocal.lower[0], get_idx(0, R, &geo->rzgrid, &geo->rzlocal));
+  for (int iz = geo->rzlocal.lower[1]; iz <= geo->rzlocal.upper[1] && nr < nmax; ++iz) {
+    int idx[2] = {ridx, iz};
+    long loc = gkyl_range_idx(&geo->rzlocal, idx);
+    const double *p = gkyl_array_cfetch(geo->psiRZ, loc);
+
+    // Skip cells whose flux bounds exclude this level.
+    if (geo->psi_cell_bounds && R >= geo->rzgrid.lower[0] && R <= geo->rzgrid.upper[0]) {
+      const double *pbound = gkyl_array_cfetch(geo->psi_cell_bounds, loc);
+      if (psi < pbound[0] || psi > pbound[1]) {
+        continue;
+      }
+    }
+
+    double xc[2];
+    gkyl_rect_grid_cell_center(&geo->rzgrid, idx, xc);
+    double x = (R - xc[0]) / (0.5 * geo->rzgrid.dx[0]);
+    double roots[2] = {0.0, 0.0};
+    int ncell = 0;
+
+    if (geo->rzbasis.poly_order == 1) {
+      double den = 3.0 * p[3] * x + 1.732050807568877 * p[2];
+      double num = (2.0 * psi - p[0]) - 1.732050807568877 * p[1] * x;
+      if (den != 0.0) {
+        roots[ncell++] = num / den;
+      }
+    } else {
+      double a = 0.125 * (45.0 * p[8] * x * x + 23.2379000772445 * p[7] * x - 15.0 * p[8] +
+                          13.41640786499874 * p[5]);
+      double b = 0.125 * (23.2379000772445 * p[6] * x * x + 12.0 * p[3] * x -
+                          7.745966692414834 * p[6] + 6.928203230275509 * p[2]);
+      double c =
+        0.125 * ((13.41640786499874 * p[4] - 15.0 * p[8]) * x * x +
+                 (6.928203230275509 * p[1] - 7.745966692414834 * p[7]) * x + 5.0 * p[8] -
+                 4.47213595499958 * p[4] - 4.47213595499958 * p[5] + 4.0 * (p[0] - 2.0 * psi));
+      double coeff_scale = fmax(fabs(a), fmax(fabs(b), fabs(c)));
+      if (fabs(a) <= 64.0 * DBL_EPSILON * coeff_scale) {
+        if (fabs(b) > 64.0 * DBL_EPSILON * coeff_scale) {
+          roots[ncell++] = -c / b;
+        }
+      } else {
+        double disc = b * b - 4.0 * a * c;
+        double disc_tol = 256.0 * DBL_EPSILON * (b * b + fabs(4.0 * a * c));
+        if (disc >= -disc_tol) {
+          disc = fmax(0.0, disc);
+          double sd = sqrt(disc);
+          if (sd == 0.0) {
+            roots[ncell++] = -0.5 * b / a;
+          } else {
+            double q = -0.5 * (b + copysign(sd, b));
+            roots[ncell++] = q / a;
+            roots[ncell++] = c / q;
+          }
+        }
+      }
+    }
+
+    if (ncell == 2 && roots[0] > roots[1]) {
+      double tmp = roots[0];
+      roots[0] = roots[1];
+      roots[1] = tmp;
+    }
+    for (int k = 0; k < ncell && nr < nmax; ++k) {
+      double y = roots[k];
+      if (gkyl_is_dfinite(y) && y >= -1.0 - 2e-12 && y <= 1.0 + 2e-12) {
+        double z = xc[1] + 0.5 * geo->rzgrid.dx[1] * fmin(1.0, fmax(-1.0, y));
+        if (nr == 0 || fabs(z - Z[nr - 1]) > 8 * DBL_EPSILON * fmax(geo->rzgrid.dx[1], fabs(z))) {
+          Z[nr++] = z;
+        }
+      }
+    }
+  }
+  return nr;
+}
+
+// Select the crossing nearest the previous sample. If a scan fills the local
+// buffer, repeat it with room for all roots of the active grid along that line.
+static bool
+tok_nearest_contour_crossing(
+  const struct gkyl_tok_geo *geo, double psi, bool sweep_r, double coord, double previous,
+  double *next
+)
+{
+  enum { local_capacity = 16 };
+  double local[4 * local_capacity], *buffer = local;
+  const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
+  int max_roots = (geo->use_cubics ? 3 : geo->rzbasis.poly_order) * grid->cells[sweep_r ? 1 : 0];
+  int capacity = local_capacity, nr;
+  for (;;) {
+    nr = sweep_r ? tok_geo_Z_psiR(geo, psi, coord, capacity, buffer) :
+                   gkyl_tok_geo_R_psiZ(
+                     geo, psi, coord, capacity, buffer, buffer + capacity, buffer + 2 * capacity,
+                     buffer + 3 * capacity
+                   );
+    if (nr < capacity || capacity >= max_roots) {
+      break;
+    }
+    capacity = max_roots;
+    buffer = gkyl_malloc((sweep_r ? 1u : 4u) * capacity * sizeof *buffer);
+  }
+  if (nr > 0) {
+    *next = choose_closest(previous, buffer, buffer, nr);
+  }
+  if (buffer != local) {
+    gkyl_free(buffer);
+  }
+  return nr > 0;
+}
+
+bool
+tok_build_contour_candidate(
+  const struct gkyl_tok_geo *geo, double psi, bool param_is_r, double rfixed, double zfixed,
+  double rx, double zx, int n, double *r, double *z, double *score
+)
+{
+  const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
+  if (n < 3 || !gkyl_is_dfinite(psi) || !gkyl_is_dfinite(rfixed) || !gkyl_is_dfinite(zfixed) ||
+      !gkyl_is_dfinite(rx) || !gkyl_is_dfinite(zx) || (param_is_r ? rfixed == rx : zfixed == zx) ||
+      fmin(rfixed, rx) < grid->lower[0] || fmax(rfixed, rx) > grid->upper[0] ||
+      fmin(zfixed, zx) < grid->lower[1] || fmax(zfixed, zx) > grid->upper[1]) {
+    return false;
+  }
+  r[0] = rfixed;
+  z[0] = zfixed;
+  r[n - 1] = rx;
+  z[n - 1] = zx;
+  double total = 0.0, max_step = 0.0, ds = 0.0;
+  for (int i = 0; i < n; ++i) {
+    if (i > 0 && i < n - 1) {
+      double f = i / (double)(n - 1);
+      if (param_is_r) {
+        r[i] = rfixed + f * (rx - rfixed);
+        if (!tok_nearest_contour_crossing(geo, psi, true, r[i], z[i - 1], &z[i])) {
+          return false;
+        }
+      } else {
+        z[i] = zfixed + f * (zx - zfixed);
+        if (!tok_nearest_contour_crossing(geo, psi, false, z[i], r[i - 1], &r[i])) {
+          return false;
+        }
+      }
+    }
+    if (!gkyl_is_dfinite(r[i]) || !gkyl_is_dfinite(z[i])) {
+      return false;
+    }
+    double residual = tok_eval_psi_rz(geo, r[i], z[i]) - psi;
+    if (!gkyl_is_dfinite(residual) || fabs(residual) > 1e-9 * fmax(1.0, fabs(psi))) {
+      return false;
+    }
+    if (i > 0) {
+      ds = hypot(r[i] - r[i - 1], z[i] - z[i - 1]);
+      if (!(ds > 0.0) || !gkyl_is_dfinite(ds)) {
+        return false;
+      }
+      total += ds;
+      max_step = fmax(max_step, ds);
+    }
+  }
+  // A branch jump can reach the right flux at every sample but leave a long chord.
+  double mean = total / (n - 1);
+  double cell_diag = hypot(grid->dx[0], grid->dx[1]);
+  if (max_step > 2.0 * cell_diag || (max_step > 16.0 * mean && max_step > 0.5 * cell_diag)) {
+    return false;
+  }
+  *score = (max_step + 4.0 * ds) / mean;
+  return gkyl_is_dfinite(*score);
 }
 
 double

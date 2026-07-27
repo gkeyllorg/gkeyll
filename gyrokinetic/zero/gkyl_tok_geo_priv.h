@@ -1329,3 +1329,25 @@ void tok_set_ridders(
  * @return Number of crossings written.
  */
 int tok_geo_Z_psiR_cubic(const struct gkyl_tok_geo *geo, double psi, double R, int nmax, double *Z);
+
+/**
+ * Follow a single contour branch between two known points on the requested surface.
+ * At each interior sample, choose the crossing closest to the previous point.
+ *
+ * @param geo Tokamak equilibrium and active flux representation.
+ * @param psi Requested poloidal flux.
+ * @param param_is_r True to sweep R and solve for Z, false to sweep Z and solve for R.
+ * @param rfixed Starting major radius [m].
+ * @param zfixed Starting height [m].
+ * @param rx Ending major radius [m].
+ * @param zx Ending height [m].
+ * @param n Number of samples including both endpoints (at least three).
+ * @param r Output major radii [m], in traversal order, valid on success.
+ * @param z Output heights [m], in traversal order, valid on success.
+ * @param score Output dimensionless step-size score on success. Smaller is smoother.
+ * @return True if the candidate resolves the branch and passes the continuity checks.
+ */
+bool tok_build_contour_candidate(
+  const struct gkyl_tok_geo *geo, double psi, bool param_is_r, double rfixed, double zfixed,
+  double rx, double zx, int n, double *r, double *z, double *score
+);

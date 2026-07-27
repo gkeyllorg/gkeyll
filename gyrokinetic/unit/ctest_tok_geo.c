@@ -738,7 +738,116 @@ test_tok_cubic_cell_crossings_ho(void)
   }
 }
 
+// Trace across the top and outboard extrema of a closed surface in the COCOS 3 field direction.
+static void
+test_tok_ordered_contour_candidate_ho(void)
+{
+  char path[] = "/tmp/gkyl_tok_trace_XXXXXX";
+  int fd = mkstemp(path);
+  TEST_ASSERT(fd >= 0);
+  FILE *stream = fdopen(fd, "w");
+  TEST_ASSERT(stream != NULL);
+  tok_write_equilibrium(stream, &(struct tok_field_ctx){.psi_sign = 1, .tor_sign = 1});
+  TEST_ASSERT(fclose(stream) == 0);
+
+  for (int order = 1; order <= 3; ++order) {
+    for (int sign = 1; sign >= -1; sign -= 2) {
+      struct gkyl_efit_inp einp = {
+        .rz_poly_order = order == 3 ? 2 : order,
+        .flux_poly_order = 1,
+        .eqdsk_cocos_index = sign > 0 ? 3 : 1,
+      };
+      snprintf(einp.filepath, sizeof einp.filepath, "%s", path);
+      struct gkyl_tok_geo *geo =
+        gkyl_tok_geo_new(&einp, &(struct gkyl_tok_geo_grid_inp){.use_cubics = order == 3});
+      geo->rmin = 1;
+      geo->rmax = 3;
+      const double psi = sign * 0.125, height = 0.25;
+      double roots[4], slope[4], tr[4], tz[4];
+      int nr = gkyl_tok_geo_R_psiZ(geo, psi, height, 4, roots, slope, tr, tz);
+      TEST_ASSERT(nr == 2);
+      double inner = fmin(roots[0], roots[1]), outer = fmax(roots[0], roots[1]);
+      enum { n = 65 };
+      double radius[n], z[n], score;
+      for (int sweep_r = 0; sweep_r <= 1; ++sweep_r) {
+        // Each arc crosses an extremum of the coordinate solved for. Reversing
+        // the flux reverses the physical traversal of the same analytic arc.
+        double start_r = sweep_r && sign < 0 ? inner : outer;
+        double end_r = sweep_r && sign > 0 ? inner : outer;
+        double start_z = sweep_r ? height : -sign * height;
+        double end_z = sweep_r ? height : sign * height;
+        TEST_ASSERT(tok_build_contour_candidate(
+          geo, psi, sweep_r, start_r, start_z, end_r, end_z, n, radius, z, &score
+        ));
+        TEST_CHECK(radius[0] == start_r && z[0] == start_z);
+        TEST_CHECK(radius[n - 1] == end_r && z[n - 1] == end_z);
+        TEST_CHECK(score > 0 && gkyl_is_dfinite(score));
+        TEST_CHECK(sweep_r ? z[n / 2] > height : radius[n / 2] > outer);
+        for (int k = 1; k < n - 1; ++k) {
+          double off = radius[k] - 2;
+          double flux = 0.5 * (off * off + z[k] * z[k]) + 0.05 * off * off * off;
+          TEST_CHECK(fabs(flux - 0.125) < (order == 1 ? 4e-4 : 1e-6));
+          double dr = radius[k + 1] - radius[k - 1], dz = z[k + 1] - z[k - 1];
+          double br = -sign * z[k], bz = sign * (off + 0.15 * off * off);
+          TEST_CHECK((dr * br + dz * bz) > 0.995 * hypot(dr, dz) * hypot(br, bz));
+        }
+      }
+      // The final point is on the opposite branch. Reaching it would require a jump.
+      TEST_CHECK(!tok_build_contour_candidate(
+        geo, psi, true, outer, height, inner, -height, n, radius, z, &score
+      ));
+      TEST_CHECK(!tok_build_contour_candidate(
+        geo, psi, false, outer, -height, inner, height, n, radius, z, &score
+      ));
+      // A small off-surface displacement can pass the step-size check at either end.
+      TEST_CHECK(!tok_build_contour_candidate(
+        geo, psi, true, outer, height + 1e-3, inner, height, n, radius, z, &score
+      ));
+      TEST_CHECK(!tok_build_contour_candidate(
+        geo, psi, true, outer, height, inner, height + 1e-3, n, radius, z, &score
+      ));
+      gkyl_tok_geo_release(geo);
+    }
+  }
+  TEST_CHECK(unlink(path) == 0);
+}
+
+// Keep the selected branch when a line intersects more contours than fit in the local root buffer.
+static void
+test_tok_ordered_contour_many_roots_ho(void)
+{
+  enum { cells = 24, n = 65 };
+  struct gkyl_tok_geo geo = {.rmin = 1, .rmax = 2, .calc_roots = calc_RdR_p1};
+  gkyl_rect_grid_init(&geo.rzgrid, 2, (double[]){1, 0}, (double[]){2, 1}, (int[]){cells, cells});
+  gkyl_range_init(&geo.rzlocal, 2, (int[]){1, 1}, (int[]){cells, cells});
+  gkyl_cart_modal_tensor(&geo.rzbasis, 2, 1);
+  struct gkyl_array *flux = gkyl_array_new(GKYL_DOUBLE, 4, geo.rzlocal.volume);
+  geo.psiRZ = flux;
+  for (int dir = 0; dir < 2; ++dir) {
+    // A continuous triangular wave has one zero in the center of each cell.
+    gkyl_array_clear(flux, 0.0);
+    struct gkyl_range_iter it;
+    gkyl_range_iter_init(&it, &geo.rzlocal);
+    while (gkyl_range_iter_next(&it)) {
+      double *coeff = gkyl_array_fetch(flux, gkyl_range_idx(&geo.rzlocal, it.idx));
+      coeff[1 + dir] = it.idx[dir] % 2 ? 1 : -1;
+    }
+    double top = 1 - 0.5 / cells;
+    double r0 = dir ? 1.25 : 1 + top, r1 = dir ? 1.75 : 1 + top;
+    double z0 = dir ? top : 0.25, z1 = dir ? top : 0.75;
+    double radius[n], z[n], score;
+    TEST_ASSERT(tok_build_contour_candidate(&geo, 0, dir == 1, r0, z0, r1, z1, n, radius, z, &score)
+    );
+    for (int k = 0; k < n; ++k) {
+      TEST_CHECK(fabs(dir ? z[k] - top : radius[k] - (1 + top)) < 1e-14);
+    }
+  }
+  gkyl_array_release(flux);
+}
+
 TEST_LIST = {
+  {"test_tok_ordered_contour_many_roots_ho", test_tok_ordered_contour_many_roots_ho},
+  {"test_tok_ordered_contour_candidate_ho", test_tok_ordered_contour_candidate_ho},
   {"test_tok_cubic_cell_crossings_ho", test_tok_cubic_cell_crossings_ho},
   {"test_tok_flux_cell_bounds_ho", test_tok_flux_cell_bounds_ho},
   {"test_tok_separatrix_flux_ho", test_tok_separatrix_flux_ho},
