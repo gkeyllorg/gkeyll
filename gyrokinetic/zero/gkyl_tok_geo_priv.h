@@ -9,8 +9,7 @@ struct arc_length_ctx {
   const struct gkyl_tok_geo *geo;
   double rplate; // Major radius at the lower divertor end of this block.
   struct tok_flux_trace *sep_trace; // Half-domain separatrix, owned by this geometry pass.
-  struct tok_core_map
-    *core_map; // Opt-in split-core rays and current row, owned by this geometry pass.
+  struct tok_ray_map *ray_map; // Opt-in X-point rays and current row, owned by this geometry pass.
   bool trace_sweep_r; // Coordinate held fixed when projecting the current ordered node.
   double *arc_memo;
   double *arc_memo_left;
@@ -1356,6 +1355,18 @@ integrate_phi_along_psi_contour_memo(
 
 double phi_func(double alpha_curr, double Z, void *ctx);
 double tok_plate_psi_func(double s, void *ctx);
+
+/**
+ * Set the lower plate intersection for a flux row.
+ *
+ * @param geo Equilibrium and prescribed lower plate.
+ * @param arc_ctx Receives the plate radius and height [m].
+ * @param pctx Context for the plate flux solve.
+ * @param psi_curr Physical flux of the row.
+ */
+void set_lower_plate(
+  struct gkyl_tok_geo *geo, struct arc_length_ctx *arc_ctx, struct plate_ctx *pctx, double psi_curr
+);
 
 /*
  * Used to set zmin and zmax and attributes of arc_ctx before looping over arc length

@@ -197,6 +197,8 @@ struct gkyl_tok_geo_grid_inp {
   } quad_param;
   bool
     straight_core_xpt_ray; // Place CORE_L and CORE_R interfaces on straight rays from their X-points.
+  bool
+    straight_xpt_ray; // Place split-core and half-domain DN SOL (LO/MID) interfaces on straight X-point rays.
 };
 
 /**
