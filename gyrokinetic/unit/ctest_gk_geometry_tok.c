@@ -12,6 +12,7 @@
 #include <gkyl_calc_bmag.h>
 #include <gkyl_calc_derived_geo.h>
 #include <gkyl_calc_metric.h>
+#include <gkyl_dg_basis_ops.h>
 #include <gkyl_efit.h>
 #include <gkyl_eval_on_nodes.h>
 #include <gkyl_gk_geometry.h>
@@ -955,6 +956,8 @@ test_tok_radial_map_slope_ho(void)
     inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
     inp.geo_basis = inp.basis;
     inp.geo_grid = inp.grid;
+
+    // The quadratic map gives an analytic slope at every radial node.
     struct quadratic_map_ctx radial = {0, 0.8, 0.2};
     struct gkyl_position_map_inp map = {
       .id = GKYL_PMAP_USER_INPUT,
@@ -984,6 +987,7 @@ test_tok_radial_map_slope_ho(void)
         const double *dpsi = gkyl_array_cfetch(slope, loc);
         const double *rzphi = gkyl_array_cfetch(pos, loc);
         const double *b = gkyl_array_cfetch(bhat, loc);
+
         TEST_CHECK(fabs(dpsi[0] - (radial.scale + 2 * radial.curvature * x)) < 1e-11);
         TEST_CHECK(
           fabs(sign * rzphi[0] * rzphi[0] / 4 - x * (radial.scale + radial.curvature * x)) < 1e-8
@@ -993,6 +997,7 @@ test_tok_radial_map_slope_ho(void)
         TEST_MSG("orientation %d face %d x %.17g b_z %.17g", sign, face, x, b[2]);
       }
     }
+
     gkyl_gk_geometry_release(geo);
     gkyl_position_map_release(inp.position_map);
   }
@@ -1362,7 +1367,217 @@ test_tok_compressed_xpts_ho(void)
   gkyl_tok_geo_release(tok);
 }
 
+// Prescribe separate outer and inner divertor targets on the lower horizontal cut.
+static void
+tok_outer_plate(double s, double *rz)
+{
+  rz[0] = 0.5 + 0.4 * s;
+  rz[1] = -1.4;
+}
+
+// Cover only the inboard flux crossing with the inner divertor plate.
+static void
+tok_inner_plate(double s, double *rz)
+{
+  rz[0] = 0.11 + 0.29 * s;
+  rz[1] = -1.4;
+}
+
+// Evaluate the flux and its physical gradient independently at a stored node.
+static void
+tok_test_flux_gradient(const struct gkyl_tok_geo *tok, const double *rz, double *flux)
+{
+  if (tok->use_cubics) {
+    tok->efit->evf->eval_cubic_wgrad(0, rz, flux, tok->efit->evf->ctx);
+    return;
+  }
+  int idx[2];
+  gkyl_rect_grid_coord_idx(&tok->rzgrid, rz, idx);
+  double center[2], eta[2];
+  gkyl_rect_grid_cell_center(&tok->rzgrid, idx, center);
+  for (int d = 0; d < 2; ++d) {
+    eta[d] = 2 * (rz[d] - center[d]) / tok->rzgrid.dx[d];
+  }
+  const double *coeff = gkyl_array_cfetch(tok->psiRZ, gkyl_range_idx(&tok->rzlocal, idx));
+  flux[0] = tok->rzbasis.eval_expand(eta, coeff);
+  for (int d = 0; d < 2; ++d) {
+    flux[1 + d] = 2 * tok->rzbasis.eval_grad_expand(d, eta, coeff) / tok->rzgrid.dx[d];
+  }
+}
+
+// Check the physical ends, flux and field direction of a stored half-domain separatrix row.
+static void
+test_tok_half_domain_sep_trace_ho(void)
+{
+  // Expected fixed end, side, and reference ordering for each physical segment.
+  const struct {
+    enum gkyl_tok_geo_type type;
+    bool midplane, outboard, fixed_first, inside_sep, use_dg;
+  } cases[] = {
+    {GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID, true, true, false, false},
+    {GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID, true, false, true, false},
+    {GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO, false, true, true, false},
+    {GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO, false, false, false, false},
+    {GKYL_GEOMETRY_TOKAMAK_CORE_R, true, true, false, true},
+    {GKYL_GEOMETRY_TOKAMAK_CORE_L, true, false, true, true},
+    {GKYL_GEOMETRY_TOKAMAK_PF_LO_R, false, true, true, true},
+    {GKYL_GEOMETRY_TOKAMAK_PF_LO_L, false, false, false, true},
+    {GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID, true, true, false, false, true}
+  };
+
+  for (size_t c = 0; c < sizeof cases / sizeof cases[0]; ++c) {
+    double lo_ref = 0, hi_ref = 0;
+    for (int cocos = 3; cocos >= 1; cocos -= 2) {
+      struct gkyl_gk_geometry_inp inp = {
+        .geometry_id = GKYL_GEOMETRY_TOKAMAK,
+        .efit_info =
+          {
+            .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+            .rz_poly_order = 2,
+            .flux_poly_order = 1,
+            .reflect = true,
+            .eqdsk_cocos_index = cocos,
+          },
+        .tok_grid_info =
+          {
+            .ftype = cases[c].type,
+            .use_cubics = !cases[c].use_dg,
+            .plate_spec = cases[c].inside_sep && !cases[c].midplane,
+            .plate_func_lower = tok_outer_plate,
+            .plate_func_upper = tok_inner_plate,
+            .half_domain = true,
+            .rleft = 0.2,
+            .quad_param = {.max_levels = 3, .eps = 1e-7},
+            .rmin = 0.1,
+            .rmax = 2.0,
+            .rright = 1.5,
+            .rclose = 1.5,
+            .zmin = -1.4,
+            .zmax = cases[c].midplane && cases[c].inside_sep ? 0 : 1.4,
+            .zmin_left = -1.4,
+            .zmin_right = -1.4,
+          },
+      };
+      TEST_CASE_("block %d cocos %d", cases[c].type, cocos);
+
+      struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, &inp.tok_grid_info);
+      TEST_ASSERT((tok->use_cubics ? tok->efit->num_xpts_cubic : tok->efit->num_xpts) == 2);
+      double rx = tok->use_cubics ? tok->efit->Rxpt_cubic[0] : tok->efit->Rxpt[0];
+      double zx = tok->use_cubics ? tok->efit->Zxpt_cubic[0] : tok->efit->Zxpt[0];
+      double sep = tok->psisep;
+
+      double lower[] = {sep, -0.01, 0},
+             upper[] = {
+               sep + tok->theta_orientation * (cases[c].inside_sep ? -0.001 : 0.001), 0.01, 0
+             };
+      gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &lower[2], &upper[2]);
+      gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){1, 1, 8});
+      gkyl_cart_modal_serendip(&inp.basis, 3, 1);
+      gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+      inp.global = inp.geo_local = inp.geo_global = inp.local;
+      inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
+      inp.geo_grid = inp.grid;
+      inp.geo_basis = inp.basis;
+
+      // Reversing the flux exchanges the signed theta bounds of the same block.
+      if (cocos == 3) {
+        lo_ref = lower[2];
+        hi_ref = upper[2];
+      } else {
+        TEST_CHECK(fabs(lower[2] + hi_ref) < 1e-10 && fabs(upper[2] + lo_ref) < 1e-10);
+      }
+
+      inp.position_map = gkyl_position_map_null_new();
+      struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
+
+      // Follow the corner nodes from one physical end of the separatrix segment to the other.
+      const struct gkyl_range *corners = &geo->nrange_corn;
+      const double *prev = NULL;
+      for (int it = corners->lower[2]; it <= corners->upper[2]; ++it) {
+        int idx[] = {corners->lower[0], corners->lower[1], it};
+        const double *rz =
+          gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(corners, idx));
+        double flux[4];
+        tok_test_flux_gradient(tok, rz, flux);
+        TEST_CHECK(fabs(flux[0] - sep) < 1e-9);
+
+        bool at_low = it == corners->lower[2], at_up = it == corners->upper[2];
+        bool fixed_first = tok->theta_orientation > 0 ? cases[c].fixed_first :
+                                                        !cases[c].fixed_first;
+        if (fixed_first ? at_up : at_low) {
+          TEST_CHECK(fabs(rz[0] - rx) < 1e-12);
+          TEST_CHECK(fabs(rz[1] - zx) < 1e-12);
+        }
+        if (fixed_first ? at_low : at_up) {
+          TEST_CHECK(fabs(rz[1] - (cases[c].midplane ? tok->zmaxis : -1.4)) < 1e-12);
+          if (cases[c].midplane) {
+            TEST_CHECK(cases[c].outboard == (rz[0] > tok->efit->rmaxis));
+          } else if (inp.tok_grid_info.plate_spec) {
+            TEST_CHECK(
+              cases[c].outboard ? rz[0] >= 0.5 && rz[0] <= 0.9 : rz[0] >= 0.11 && rz[0] <= 0.4
+            );
+          }
+        }
+
+        // Each chord should point along the poloidal field evaluated at its midpoint.
+        if (prev) {
+          double mid[] = {0.5 * (prev[0] + rz[0]), 0.5 * (prev[1] + rz[1])};
+          tok_test_flux_gradient(tok, mid, flux);
+          double dr = rz[0] - prev[0], dz = rz[1] - prev[1];
+          TEST_CHECK(-dr * flux[2] + dz * flux[1] > 0.98 * hypot(dr, dz) * hypot(flux[1], flux[2]));
+        }
+        prev = rz;
+      }
+
+      // Radial-face Gauss nodes sample the tangent away from the singular X-point.
+      const struct gkyl_range *face = &geo->nrange_surf[0];
+      for (int it = face->lower[2]; it <= face->upper[2]; ++it) {
+        int idx[] = {face->lower[0], face->lower[1], it};
+        long loc = gkyl_range_idx(face, idx);
+        const double *rz = gkyl_array_cfetch(geo->geo_surf[0].mc2p_nodal_fd, loc);
+        const double *tan = gkyl_array_cfetch(geo->geo_surf[0].ddtheta_nodal, loc);
+        double flux[4];
+        tok_test_flux_gradient(tok, rz, flux);
+        TEST_CHECK(fabs(flux[0] - sep) < 1e-9);
+        TEST_CHECK(fabs(rz[1] - zx) > 1e-6);
+        TEST_CHECK(
+          -tan[0] * flux[2] + tan[1] * flux[1] >
+          0.999999 * hypot(tan[0], tan[1]) * hypot(flux[1], flux[2])
+        );
+      }
+
+      if (c == 0) {
+        // Crop both theta ends while preserving the original cell spacing.
+        // The remaining corners must keep their physical positions.
+        double dx = inp.grid.dx[2];
+        lower[2] += 2 * dx;
+        upper[2] -= 2 * dx;
+        gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){1, 1, 4});
+        gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+        inp.global = inp.geo_local = inp.geo_global = inp.local;
+        inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
+        inp.geo_grid = inp.grid;
+        struct gk_geometry *cropped = gkyl_gk_geometry_tok_new(&inp);
+        for (int k = 0; k <= 4; ++k) {
+          int i[] = {corners->lower[0], corners->lower[1], corners->lower[2] + k + 2};
+          const struct gkyl_range *cr = &cropped->nrange_corn;
+          int j[] = {cr->lower[0], cr->lower[1], cr->lower[2] + k};
+          const double *a = gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(corners, i));
+          const double *b = gkyl_array_cfetch(cropped->geo_corn.mc2p_nodal, gkyl_range_idx(cr, j));
+          TEST_CHECK(hypot(a[0] - b[0], a[1] - b[1]) < 1e-12);
+        }
+        gkyl_gk_geometry_release(cropped);
+      }
+
+      gkyl_gk_geometry_release(geo);
+      gkyl_position_map_release(inp.position_map);
+      gkyl_tok_geo_release(tok);
+    }
+  }
+}
+
 TEST_LIST = {
+  {"test_tok_half_domain_sep_trace_ho", test_tok_half_domain_sep_trace_ho},
   {"test_tok_radial_map_slope_ho", test_tok_radial_map_slope_ho},
   {"test_tok_compressed_xpts_ho", test_tok_compressed_xpts_ho},
   {"gk_geo_tok_world_slice", test_tok_world_slice},

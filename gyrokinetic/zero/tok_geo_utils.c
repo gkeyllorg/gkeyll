@@ -203,6 +203,7 @@ set_lower_plate(
     gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
   double smin = res.res;
   geo->plate_func_lower(smin, rzplate);
+  arc_ctx->rplate = rzplate[0];
   arc_ctx->zmin = rzplate[1];
 }
 
@@ -766,6 +767,9 @@ tok_find_endpoints(
         gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
       double smax = res.res;
       geo->plate_func_upper(smax, rzplate);
+      if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_LO_L) {
+        arc_ctx->rplate = rzplate[0];
+      }
       arc_ctx->zmin_left = rzplate[1];
 
       pctx->lower = true;
@@ -776,6 +780,9 @@ tok_find_endpoints(
       res = gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
       double smin = res.res;
       geo->plate_func_lower(smin, rzplate);
+      if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_LO_R) {
+        arc_ctx->rplate = rzplate[0];
+      }
       arc_ctx->zmin_right = rzplate[1];
     } else {
       arc_ctx->zmin_left = inp->zmin_left;

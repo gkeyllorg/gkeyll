@@ -7,6 +7,8 @@
 // Function context to pass to root finder
 struct arc_length_ctx {
   const struct gkyl_tok_geo *geo;
+  double rplate; // Major radius at the lower divertor end of this block.
+  struct tok_sep_trace *sep_trace; // Half-domain separatrix, owned by this geometry pass.
   double *arc_memo;
   double *arc_memo_left;
   double *arc_memo_right;
@@ -344,23 +346,42 @@ calc_RdR_p2_tensor_with_tolerance(
 // agree with it to 6e-13 m, none is gained or lost, and this is 11x faster
 // per cell.
 
-// Evaluate the cubic at cell coordinate x using Horner's rule.
+/**
+ * Evaluate a cubic by Horner’s rule.
+ *
+ * @param c Polynomial coefficients in ascending powers of the reference coordinate.
+ * @param x Reference-cell coordinate.
+ * @return Polynomial value at x.
+ */
 static inline double
 tok_cubic_eval(const double c[4], double x)
 {
   return ((c[3] * x + c[2]) * x + c[1]) * x + c[0];
 }
 
-// Evaluate the derivative with respect to x for the bracketed Newton step.
+/**
+ * Evaluate the cubic derivative for the bracketed Newton step.
+ *
+ * @param c Polynomial coefficients in ascending powers of the reference coordinate.
+ * @param x Reference-cell coordinate.
+ * @return Derivative of the polynomial with respect to x.
+ */
 static inline double
 tok_cubic_deriv(const double c[4], double x)
 {
   return (3.0 * c[3] * x + 2.0 * c[2]) * x + c[1];
 }
 
-// Bound on the rounding error of tok_cubic_eval (Higham 2002, eq. 5.3:
-// gamma_2n times the polynomial with |c_i| at |x|, n = 3), plus cerr, the
-// absolute error the coefficients carry before evaluation.
+/**
+ * Bound on the rounding error of tok_cubic_eval (Higham 2002, eq. 5.3:
+ * gamma_2n times the polynomial with |c_i| at |x|, n = 3), plus cerr, the
+ * absolute error the coefficients carry before evaluation.
+ *
+ * @param c Polynomial coefficients in ascending powers of the reference coordinate.
+ * @param x Reference-cell coordinate at which the cubic is evaluated.
+ * @param cerr Absolute error bound from assembling the polynomial coefficients.
+ * @return Absolute error bound for the evaluated polynomial value.
+ */
 static inline double
 tok_cubic_eval_err(const double c[4], double x, double cerr)
 {
@@ -369,12 +390,21 @@ tok_cubic_eval_err(const double c[4], double x, double cerr)
   return g6 * (((fabs(c[3]) * ax + fabs(c[2])) * ax + fabs(c[1])) * ax + fabs(c[0])) + cerr;
 }
 
-// The one root of p in (lo, hi), where p is monotone and p(lo) = flo and
-// p(hi) = fhi differ in sign. Newton from the secant point until its step is
-// at the resolution of x in [-1, 1]; a step that would leave the bracket
-// becomes a bisection. (Stopping instead when
-// |p| enters its rounding bound stops early: that bound is a guarantee, far
-// wider than the actual noise, and it is for classifying breakpoints.)
+/**
+ * The one root of p in (lo, hi), where p is monotone and p(lo) = flo and
+ * p(hi) = fhi differ in sign. Newton from the secant point until its step is
+ * at the resolution of x in [-1, 1]; a step that would leave the bracket
+ * becomes a bisection. (Stopping instead when
+ * |p| enters its rounding bound stops early: that bound is a guarantee, far
+ * wider than the actual noise, and it is for classifying breakpoints.)
+ *
+ * @param c Polynomial coefficients in ascending powers of the reference coordinate.
+ * @param lo Lower end of a bracket on which the polynomial is monotone.
+ * @param hi Upper end of the bracket in reference-cell coordinates.
+ * @param flo Polynomial value at lo.
+ * @param fhi Polynomial value at hi, of opposite sign to flo.
+ * @return Reference-cell coordinate of the bracketed root.
+ */
 static inline double
 tok_cubic_bracketed_root(const double c[4], double lo, double hi, double flo, double fhi)
 {
@@ -406,21 +436,28 @@ tok_cubic_bracketed_root(const double c[4], double lo, double hi, double flo, do
   return x;
 }
 
-// Real roots of the cubic c on the cell [-1, 1), ascending; returns how many
-// (at most 3). cerr is the absolute error the coefficients carry.
-//
-// Each breakpoint (the cell ends and the critical points inside) is
-// classified by the sign of p there, or as zero when |p| is within its
-// rounding error. Every piece between two signed breakpoints of opposite sign
-// holds one root. A run of zero breakpoints is where the cubic meets the
-// level within rounding: it crosses it (one root, at the run) when the values
-// on either side differ in sign, and only touches it when they agree. A touch
-// is a tangency, where dpsi/dx = 0 and dR/dZ is unbounded; it is reported as
-// no root, as calc_RdR_p2_tensor_nrc does (it requires a strictly positive
-// discriminant) and as the Durand-Kerner version did in effect. The cell is
-// half open like the quadratic ones: a run at the lower end belongs to this
-// cell and one at the upper end to the next, so a root on a shared edge is
-// reported once.
+/**
+ * Real roots of the cubic c on the cell [-1, 1), ascending; returns how many
+ * (at most 3). cerr is the absolute error the coefficients carry.
+ *
+ * Each breakpoint (the cell ends and the critical points inside) is
+ * classified by the sign of p there, or as zero when |p| is within its
+ * rounding error. Every piece between two signed breakpoints of opposite sign
+ * holds one root. A run of zero breakpoints is where the cubic meets the
+ * level within rounding: it crosses it (one root, at the run) when the values
+ * on either side differ in sign, and only touches it when they agree. A touch
+ * is a tangency, where dpsi/dx = 0 and dR/dZ is unbounded; it is reported as
+ * no root, as calc_RdR_p2_tensor_nrc does (it requires a strictly positive
+ * discriminant) and as the Durand-Kerner version did in effect. The cell is
+ * half open like the quadratic ones: a run at the lower end belongs to this
+ * cell and one at the upper end to the next, so a root on a shared edge is
+ * reported once.
+ *
+ * @param c Polynomial coefficients in ascending powers of the reference coordinate.
+ * @param cerr Absolute error bound from assembling the polynomial coefficients.
+ * @param x Output reference coordinates of the crossings, in ascending order.
+ * @return Number of crossings written in the half-open cell [-1, 1), from zero to three.
+ */
 static inline int
 tok_cubic_cell_roots(const double c[4], double cerr, double x[3])
 {
@@ -497,8 +534,15 @@ tok_cubic_cell_roots(const double c[4], double cerr, double x[3])
   return n;
 }
 
-// psi(x, y) - psi0 at fixed y as a cubic in x, coefficients [x^0 .. x^3], for
-// the p=3 tensor basis on the reference cell.
+/**
+ * psi(x, y) - psi0 at fixed y as a cubic in x, coefficients [x^0 .. x^3], for
+ * the p=3 tensor basis on the reference cell.
+ *
+ * @param psi Sixteen tensor P3 modal coefficients of the cell flux.
+ * @param psi0 Poloidal flux level to subtract.
+ * @param y Fixed transverse reference-cell coordinate.
+ * @param coeffs Output coefficients of psi(x, y) - psi0 in ascending powers of x.
+ */
 static inline void
 tok_p3_row_coeffs(const double *psi, double psi0, double y, double coeffs[4])
 {
@@ -524,12 +568,19 @@ tok_p3_row_coeffs(const double *psi, double psi0, double y, double coeffs[4])
               (0.5 * psi[0] - psi0);
 }
 
-// Absolute error the coefficients of tok_p3_row_coeffs carry. Each term
-// psi_k b_k expands into monomials whose coefficients sum in magnitude to at
-// most (4 sqrt(7/2))^2 = 56 -- the orthonormal p=3 Legendre polynomial's, the
-// largest -- for |x|, |y| <= 1. For an extrapolated row the nonconstant
-// terms can grow by up to |y|^3. The longest path through
-// the formulas above rounds fewer than 16 times; 32 is used.
+/**
+ * Absolute error the coefficients of tok_p3_row_coeffs carry. Each term
+ * psi_k b_k expands into monomials whose coefficients sum in magnitude to at
+ * most (4 sqrt(7/2))^2 = 56 -- the orthonormal p=3 Legendre polynomial's, the
+ * largest -- for |x|, |y| <= 1. For an extrapolated row the nonconstant
+ * terms can grow by up to |y|^3. The longest path through
+ * the formulas above rounds fewer than 16 times; 32 is used.
+ *
+ * @param psi Sixteen tensor P3 modal coefficients of the cell flux.
+ * @param psi0 Poloidal flux level subtracted from the expansion.
+ * @param y Fixed transverse reference-cell coordinate, including extrapolated values.
+ * @return Absolute roundoff bound for assembling the row polynomial.
+ */
 static inline double
 tok_p3_coeff_err(const double *psi, double psi0, double y)
 {
@@ -542,7 +593,16 @@ tok_p3_coeff_err(const double *psi, double psi0, double y)
   return 32.0 * DBL_EPSILON / (1.0 - 32.0 * DBL_EPSILON) * s;
 }
 
-// Compute roots R(psi,Z) and dR/dZ(psi,Z) in a p=3 DG cell with tensor basis
+/**
+ * Find radial crossings of a tensor P3 flux surface within one cell.
+ *
+ * @param psi Sixteen modal flux coefficients of the R-Z cell.
+ * @param psi0 Requested poloidal flux.
+ * @param Z Physical height of the search line [m].
+ * @param xc Cell center (R, Z) [m].
+ * @param dx Cell widths in R and Z [m].
+ * @return Radial crossings, their dR/dZ slopes and unnormalized tangent components.
+ */
 static inline struct RdRdZ_sol
 calc_RdR_p3(const double *psi, double psi0, double Z, double xc[2], double dx[2])
 {
@@ -1344,10 +1404,11 @@ int tok_geo_Z_psiR_cubic(const struct gkyl_tok_geo *geo, double psi, double R, i
  * @param n Number of samples including both endpoints (at least three).
  * @param r Output major radii [m], in traversal order, valid on success.
  * @param z Output heights [m], in traversal order, valid on success.
+ * @param cluster_fixed_endpoint Use quadratic R spacing near a midplane turning point.
  * @param score Output dimensionless step-size score on success. Smaller is smoother.
  * @return True if the candidate resolves the branch and passes the continuity checks.
  */
 bool tok_build_contour_candidate(
   const struct gkyl_tok_geo *geo, double psi, bool param_is_r, double rfixed, double zfixed,
-  double rx, double zx, int n, double *r, double *z, double *score
+  double rx, double zx, int n, double *r, double *z, bool cluster_fixed_endpoint, double *score
 );

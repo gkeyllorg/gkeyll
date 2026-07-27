@@ -638,6 +638,8 @@ test_tok_flux_cell_bounds_ho(void)
         order == 3 ? geo->psi_cell_bounds_cubic && geo->psi_num_blocks_cubic > 1 :
                      geo->psi_cell_bounds && geo->psi_num_blocks > 1
       );
+
+      // Use the same equilibrium with cell bounds disabled as the reference scan.
       struct gkyl_tok_geo exhaustive = *geo;
       exhaustive.psi_cell_bounds = NULL;
       exhaustive.psi_cell_bounds_cubic = NULL;
@@ -665,6 +667,8 @@ test_tok_flux_cell_bounds_ho(void)
           }
         }
       }
+
+      // At fixed R the analytic surface intersects the column at both signs of height.
       if (order == 3) {
         TEST_ASSERT(geo->cubic_transpose_ok);
         const double radius = 2.125, offset = radius - 2, height = 0.35;
@@ -675,9 +679,12 @@ test_tok_flux_cell_bounds_ho(void)
         TEST_CHECK(fabs(direct[0] + height) < 1e-8 && fabs(direct[1] - height) < 1e-8);
         TEST_ASSERT(tok_geo_Z_psiR_cubic(&exhaustive, psi, radius, 2, scan) == 2);
         TEST_CHECK(scan[0] == direct[0] && scan[1] == direct[1]);
+
         exhaustive.cubic_transpose_ok = false;
         TEST_ASSERT(tok_geo_Z_psiR_cubic(&exhaustive, psi, radius, 2, scan) == 2);
         TEST_CHECK(fabs(scan[0] - direct[0]) < 1e-12 && fabs(scan[1] - direct[1]) < 1e-12);
+
+        // A one-root buffer must leave the second slot untouched.
         direct[1] = 99;
         TEST_CHECK(tok_geo_Z_psiR_cubic(geo, psi, radius, 1, direct) == 1 && direct[1] == 99);
       }
@@ -706,6 +713,7 @@ test_tok_cubic_cell_crossings_ho(void)
     {{0, -0.25, 0, 1}, 3, {-0.5, 0, 0.5}},
     {{0, 0, -0.5, 1}, 1, {0.5}} // Double root and one crossing.
   };
+
   for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
     double roots[3];
     int n = tok_cubic_cell_roots(cases[i].coeff, 0, roots);
@@ -725,6 +733,7 @@ test_tok_cubic_cell_crossings_ho(void)
       modal[8] = sign * 4 / (5 * sqrt(7.0));
       modal[1] = sign * (0.6 - 0.25) * 2 / sqrt(3.0);
       modal[2] = sign * 2 / sqrt(3.0);
+
       struct RdRdZ_sol roots = calc_RdR_p3(modal, level, 0, center, spacing);
       TEST_ASSERT(roots.nsol == 3);
       for (int k = 0; k < 3; ++k) {
@@ -762,11 +771,14 @@ test_tok_ordered_contour_candidate_ho(void)
         gkyl_tok_geo_new(&einp, &(struct gkyl_tok_geo_grid_inp){.use_cubics = order == 3});
       geo->rmin = 1;
       geo->rmax = 3;
+
+      // Use the two radial crossings at this height to locate the arc endpoints.
       const double psi = sign * 0.125, height = 0.25;
       double roots[4], slope[4], tr[4], tz[4];
       int nr = gkyl_tok_geo_R_psiZ(geo, psi, height, 4, roots, slope, tr, tz);
       TEST_ASSERT(nr == 2);
       double inner = fmin(roots[0], roots[1]), outer = fmax(roots[0], roots[1]);
+
       enum { n = 65 };
       double radius[n], z[n], score;
       for (int sweep_r = 0; sweep_r <= 1; ++sweep_r) {
@@ -777,12 +789,14 @@ test_tok_ordered_contour_candidate_ho(void)
         double start_z = sweep_r ? height : -sign * height;
         double end_z = sweep_r ? height : sign * height;
         TEST_ASSERT(tok_build_contour_candidate(
-          geo, psi, sweep_r, start_r, start_z, end_r, end_z, n, radius, z, &score
+          geo, psi, sweep_r, start_r, start_z, end_r, end_z, n, radius, z, false, &score
         ));
         TEST_CHECK(radius[0] == start_r && z[0] == start_z);
         TEST_CHECK(radius[n - 1] == end_r && z[n - 1] == end_z);
         TEST_CHECK(score > 0 && gkyl_is_dfinite(score));
         TEST_CHECK(sweep_r ? z[n / 2] > height : radius[n / 2] > outer);
+
+        // Check flux along the arc and compare its centered chord with the analytic field.
         for (int k = 1; k < n - 1; ++k) {
           double off = radius[k] - 2;
           double flux = 0.5 * (off * off + z[k] * z[k]) + 0.05 * off * off * off;
@@ -792,19 +806,21 @@ test_tok_ordered_contour_candidate_ho(void)
           TEST_CHECK((dr * br + dz * bz) > 0.995 * hypot(dr, dz) * hypot(br, bz));
         }
       }
+
       // The final point is on the opposite branch. Reaching it would require a jump.
       TEST_CHECK(!tok_build_contour_candidate(
-        geo, psi, true, outer, height, inner, -height, n, radius, z, &score
+        geo, psi, true, outer, height, inner, -height, n, radius, z, false, &score
       ));
       TEST_CHECK(!tok_build_contour_candidate(
-        geo, psi, false, outer, -height, inner, height, n, radius, z, &score
+        geo, psi, false, outer, -height, inner, height, n, radius, z, false, &score
       ));
+
       // A small off-surface displacement can pass the step-size check at either end.
       TEST_CHECK(!tok_build_contour_candidate(
-        geo, psi, true, outer, height + 1e-3, inner, height, n, radius, z, &score
+        geo, psi, true, outer, height + 1e-3, inner, height, n, radius, z, false, &score
       ));
       TEST_CHECK(!tok_build_contour_candidate(
-        geo, psi, true, outer, height, inner, height + 1e-3, n, radius, z, &score
+        geo, psi, true, outer, height, inner, height + 1e-3, n, radius, z, false, &score
       ));
       gkyl_tok_geo_release(geo);
     }
@@ -823,6 +839,7 @@ test_tok_ordered_contour_many_roots_ho(void)
   gkyl_cart_modal_tensor(&geo.rzbasis, 2, 1);
   struct gkyl_array *flux = gkyl_array_new(GKYL_DOUBLE, 4, geo.rzlocal.volume);
   geo.psiRZ = flux;
+
   for (int dir = 0; dir < 2; ++dir) {
     // A continuous triangular wave has one zero in the center of each cell.
     gkyl_array_clear(flux, 0.0);
@@ -832,11 +849,14 @@ test_tok_ordered_contour_many_roots_ho(void)
       double *coeff = gkyl_array_fetch(flux, gkyl_range_idx(&geo.rzlocal, it.idx));
       coeff[1 + dir] = it.idx[dir] % 2 ? 1 : -1;
     }
+
+    // Select the last of the 24 crossings so a truncated search would miss the branch.
     double top = 1 - 0.5 / cells;
     double r0 = dir ? 1.25 : 1 + top, r1 = dir ? 1.75 : 1 + top;
     double z0 = dir ? top : 0.25, z1 = dir ? top : 0.75;
     double radius[n], z[n], score;
-    TEST_ASSERT(tok_build_contour_candidate(&geo, 0, dir == 1, r0, z0, r1, z1, n, radius, z, &score)
+    TEST_ASSERT(
+      tok_build_contour_candidate(&geo, 0, dir == 1, r0, z0, r1, z1, n, radius, z, false, &score)
     );
     for (int k = 0; k < n; ++k) {
       TEST_CHECK(fabs(dir ? z[k] - top : radius[k] - (1 + top)) < 1e-14);
@@ -845,7 +865,44 @@ test_tok_ordered_contour_many_roots_ho(void)
   gkyl_array_release(flux);
 }
 
+// Resolve a lower-half parabola whose first uniform R step jumps beyond the cell-size limit.
+static void
+test_tok_midplane_clustered_trace_ho(void)
+{
+  enum { n = 33 };
+  struct gkyl_tok_geo geo = {0};
+  gkyl_rect_grid_init(&geo.rzgrid, 2, (double[]){1.69, -0.51}, (double[]){2.01, 0}, (int[]){64, 16});
+  gkyl_range_init(&geo.rzlocal, 2, (int[]){1, 1}, (int[]){64, 16});
+  gkyl_cart_modal_tensor(&geo.rzbasis, 2, 2);
+  struct gkyl_array *flux = gkyl_array_new(GKYL_DOUBLE, 9, geo.rzlocal.volume);
+  geo.psiRZ = flux;
+
+  double hr = geo.rzgrid.dx[0] / 2, hz = geo.rzgrid.dx[1] / 2;
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, &geo.rzlocal);
+  while (gkyl_range_iter_next(&it)) {
+    // Modal expansion of psi = R - 2 + Z^2 on this cell.
+    double xc[2];
+    gkyl_rect_grid_cell_center(&geo.rzgrid, it.idx, xc);
+    double *p = gkyl_array_fetch(flux, gkyl_range_idx(&geo.rzlocal, it.idx));
+    p[0] = 2 * (xc[0] - 2 + xc[1] * xc[1] + hz * hz / 3);
+    p[1] = 2 * hr / sqrt(3);
+    p[2] = 4 * xc[1] * hz / sqrt(3);
+    p[5] = 4 * hz * hz / (3 * sqrt(5));
+  }
+
+  // On the lower branch, quadratic spacing in R gives uniform spacing in Z.
+  double r[n], z[n], score;
+  TEST_CHECK(!tok_build_contour_candidate(&geo, 0, true, 2, 0, 1.75, -0.5, n, r, z, false, &score));
+  TEST_ASSERT(tok_build_contour_candidate(&geo, 0, true, 2, 0, 1.75, -0.5, n, r, z, true, &score));
+  for (int i = 0; i < n; ++i) {
+    TEST_CHECK(fabs(z[i] + 0.5 * i / (n - 1)) < 1e-12);
+  }
+  gkyl_array_release(flux);
+}
+
 TEST_LIST = {
+  {"test_tok_midplane_clustered_trace_ho", test_tok_midplane_clustered_trace_ho},
   {"test_tok_ordered_contour_many_roots_ho", test_tok_ordered_contour_many_roots_ho},
   {"test_tok_ordered_contour_candidate_ho", test_tok_ordered_contour_candidate_ho},
   {"test_tok_cubic_cell_crossings_ho", test_tok_cubic_cell_crossings_ho},
