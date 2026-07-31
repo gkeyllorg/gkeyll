@@ -39,7 +39,9 @@ struct gk_geom_surf {
   struct gkyl_array *bmag_nodal; // 1 component. B Magnitude of magnetic field.
   struct gkyl_array *curlbhat_nodal; // Cartesian components of curl(bhat).
   struct gkyl_array *normcurlbhat_nodal; // 1 component, n^m \dot curl(bhat).
-  struct gkyl_array *jacobgeo_nodal; // 1 component. Configuration space jacobian J.
+  struct gkyl_array *jacobgeo_nodal; // 1 component. Physical volume factor |J|.
+  struct gkyl_array *
+    jacobgeo_signed_nodal; // Signed R-Z determinant from tokamak metric construction (zero if unavailable).
   struct gkyl_array
     *b_i_nodal; // 3 components. Covariant components of magnetic field unit vector b_1, b_2, b_3.
   struct gkyl_array *b_i_nodal_fd; // 3 components. b_i at surf quad nodes and nodes epsilon away.

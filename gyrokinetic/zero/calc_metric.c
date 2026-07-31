@@ -921,9 +921,12 @@ gkyl_calc_metric_advance_rz_surface(gkyl_calc_metric *up, int dir, struct gk_geo
 
         double J = calc_metric_signed_jacobian_rz(R, dxdz);
         calc_metric_check_tok_jacobian(J, dir, cidx);
-        double *jFld_n = gkyl_array_fetch(
-          gk_geom->geo_surf[dir].jacobgeo_nodal, gkyl_range_idx(&gk_geom->nrange_surf[dir], cidx)
-        );
+        long surf_idx = gkyl_range_idx(&gk_geom->nrange_surf[dir], cidx);
+        double *jFld_n = gkyl_array_fetch(gk_geom->geo_surf[dir].jacobgeo_nodal, surf_idx);
+        double *jSignedFld_n =
+          gkyl_array_fetch(gk_geom->geo_surf[dir].jacobgeo_signed_nodal, surf_idx);
+        // Record the determinant of the final map, including the physical radial-face correction.
+        jSignedFld_n[0] = J;
         jFld_n[0] = J;
         if (!radial_boundary) {
           // Reconstruct the pitch from the discrete volume factor and retain its field-line sign.

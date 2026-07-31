@@ -927,6 +927,10 @@ gkyl_gk_geometry_deflate(const struct gk_geometry *up_3d, struct gkyl_gk_geometr
       );
       gkyl_deflate_geo_surf_advance_nodal(
         deflator_surf, &up_3d->nrange_surf[dir], &up->nrange_surf[count],
+        up_3d->geo_surf[dir].jacobgeo_signed_nodal, up->geo_surf[count].jacobgeo_signed_nodal, 1
+      );
+      gkyl_deflate_geo_surf_advance_nodal(
+        deflator_surf, &up_3d->nrange_surf[dir], &up->nrange_surf[count],
         up_3d->geo_surf[dir].B3_nodal, up->geo_surf[count].B3_nodal, 1
       );
       gkyl_deflate_geo_surf_advance_nodal(

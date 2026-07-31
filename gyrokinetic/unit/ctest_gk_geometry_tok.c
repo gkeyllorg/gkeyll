@@ -1258,7 +1258,21 @@ test_tok_world_slice(void)
     inp.geo_global_ext = inp.geo_local_ext;
     inp.position_map = gkyl_position_map_null_new();
     struct gk_geometry *full = gkyl_gk_geometry_tok_new(&inp);
+    // Give each source face a distinct signed diagnostic to check its direction after deflation.
+    for (int dir = 0; dir < 3; ++dir) {
+      gkyl_array_scale(full->geo_surf[dir].jacobgeo_signed_nodal, -(dir + 1.0));
+    }
     struct gk_geometry *geo = gkyl_gk_geometry_deflate(full, &inp);
+    for (int dir = 0; dir < ndim; ++dir) {
+      int source_dir = dir == ndim - 1 ? 2 : 0; // Keep theta in 1D and radial/theta in 2D.
+      for (long loc = 0; loc < geo->nrange_surf[dir].volume; ++loc) {
+        const double *jac = gkyl_array_cfetch(geo->geo_surf[dir].jacobgeo_nodal, loc);
+        const double *signed_jac = gkyl_array_cfetch(geo->geo_surf[dir].jacobgeo_signed_nodal, loc);
+        TEST_CHECK(jac[0] > 0.0);
+        TEST_CHECK(gkyl_compare(signed_jac[0], -(source_dir + 1.0) * jac[0], 1e-14));
+      }
+    }
+
     TEST_CHECK(
       gkyl_msgpack_map_elem_get_uint(
         geo->io_meta_basic_len, geo->io_meta_basic, "equilibrium_cocos"
@@ -3291,6 +3305,11 @@ test_tok_sheared_jacobian_ho(void)
                                                geo->geo_surf[dir].jacobgeo_nodal;
       for (long loc = 0; loc < range->volume; ++loc) {
         const double *j = gkyl_array_cfetch(jac, loc);
+        if (dir >= 0) {
+          const double *signed_jac =
+            gkyl_array_cfetch(geo->geo_surf[dir].jacobgeo_signed_nodal, loc);
+          TEST_CHECK(signed_jac[0] == 2 * gap);
+        }
         TEST_CHECK(j[0] == 2 * gap);
         TEST_MSG("sign %d, face %d, J %.17g, expected %.17g", sign, dir, j[0], 2 * gap);
       }
@@ -3354,6 +3373,8 @@ test_tok_radial_face_metric_ho(void)
         bool boundary = it.idx[0] == (part == 0 ? range->lower[0] : range->upper[0]);
         const double *jac = gkyl_array_cfetch(geo->geo_surf[0].jacobgeo_nodal, loc);
         const double *basis = gkyl_array_cfetch(geo->geo_surf[0].dxdz_nodal, loc);
+        const double *signed_jac = gkyl_array_cfetch(geo->geo_surf[0].jacobgeo_signed_nodal, loc);
+        TEST_CHECK(signed_jac[0] == jac[0]);
         TEST_CHECK(fabs(jac[0] - (boundary ? 50. : 100.)) < 1e-12);
         TEST_CHECK(fabs(basis[0] - sign * (boundary ? 7. : 11.)) < 1e-13);
         TEST_CHECK(fabs(basis[2] - sign * (boundary ? 1. : -2.)) < 1e-13);
@@ -3406,7 +3427,46 @@ test_tok_metric_duality_ho(void)
   TEST_CHECK(gkyl_calc_metric_duality_residual(cart, cart, 0.0, pair, &product) < 0.0);
 }
 
+#ifdef GKYL_HAVE_CUDA
+// Verify the signed face array is copied and attached to the device geometry in each direction.
+static void
+test_tok_signed_face_jacobian_dev(void)
+{
+  struct gkyl_gk_geometry_inp inp = {.geometry_id = GKYL_GEOMETRY_MAPC2P};
+  gkyl_rect_grid_init(&inp.grid, 3, (double[]){0, 0, 0}, (double[]){1, 1, 1}, (int[]){1, 1, 1});
+  gkyl_cart_modal_serendip(&inp.basis, 3, 1);
+  gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+  inp.global = inp.local;
+  inp.global_ext = inp.local_ext;
+  struct gk_geometry *host = gkyl_gk_geometry_new(NULL, &inp, false);
+
+  // Distinct signed values detect either a swapped face or a copy from the volume-factor array.
+  for (int dir = 0; dir < 3; ++dir) {
+    gkyl_array_clear(host->geo_surf[dir].jacobgeo_signed_nodal, -(dir + 1.0));
+  }
+  struct gk_geometry *dev = gkyl_gk_geometry_new(host, &inp, true);
+  struct gk_geometry device_header;
+  gkyl_cu_memcpy(&device_header, dev->on_dev, sizeof device_header, GKYL_CU_MEMCPY_D2H);
+  for (int dir = 0; dir < 3; ++dir) {
+    struct gkyl_array *src = dev->geo_surf[dir].jacobgeo_signed_nodal;
+    struct gkyl_array *dst = host->geo_surf[dir].jacobgeo_signed_nodal;
+    TEST_CHECK(device_header.geo_surf[dir].jacobgeo_signed_nodal == src->on_dev);
+    gkyl_array_clear(dst, 0.0);
+    gkyl_array_copy(dst, src);
+    for (long loc = 0; loc < host->nrange_surf[dir].volume; ++loc) {
+      const double *jac = gkyl_array_cfetch(dst, loc);
+      TEST_CHECK(jac[0] == -(dir + 1.0));
+    }
+  }
+  gkyl_gk_geometry_release(dev);
+  gkyl_gk_geometry_release(host);
+}
+#endif
+
 TEST_LIST = {
+#ifdef GKYL_HAVE_CUDA
+  {"test_tok_signed_face_jacobian_dev", test_tok_signed_face_jacobian_dev},
+#endif
   {"test_tok_metric_duality_ho", test_tok_metric_duality_ho},
   {"test_tok_radial_face_metric_ho", test_tok_radial_face_metric_ho},
   {"test_tok_sheared_jacobian_ho", test_tok_sheared_jacobian_ho},
