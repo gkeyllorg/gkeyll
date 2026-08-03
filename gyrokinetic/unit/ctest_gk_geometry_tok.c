@@ -2112,6 +2112,129 @@ test_tok_upper_pf_ray_placement_ho(void)
   tok_check_leg_ray_pair(GKYL_GEOMETRY_TOKAMAK_PF_UP_L, GKYL_GEOMETRY_TOKAMAK_PF_UP_R, true);
 }
 
+// Follow a complete core circuit and compare its two copies of the straight-ray seam.
+static void
+test_tok_lsn_core_seam_ho(void)
+{
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    for (int cocos = 1; cocos <= 3; cocos += 2) {
+      struct gkyl_gk_geometry_inp inp = {
+        .geometry_id = GKYL_GEOMETRY_TOKAMAK,
+        .efit_info =
+          {
+            .filepath = "gyrokinetic/data/eqdsk/asdex.geqdsk",
+            .rz_poly_order = 2,
+            .flux_poly_order = 1,
+            .eqdsk_cocos_index = cocos,
+          },
+        .tok_grid_info =
+          {
+            .ftype = GKYL_GEOMETRY_TOKAMAK_CORE,
+            .straight_xpt_ray = true,
+            .use_cubics = cubic,
+            .rmin = 0.75,
+            .rmax = 2.65,
+            .rleft = 0.8,
+            .rright = 2.5,
+            .rclose = 2.5,
+            .zmax = 1.0,
+          },
+      };
+      TEST_CASE_("cubic %d, COCOS %d", cubic, cocos);
+      struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, &inp.tok_grid_info);
+      TEST_ASSERT((cubic ? tok->efit->num_xpts_cubic : tok->efit->num_xpts) == 1);
+      double far = tok->efit->simag + 0.65 * (tok->psisep - tok->efit->simag);
+      double lo[] = {far, -0.01, 0}, hi[] = {tok->psisep, 0.01, 0};
+      gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &lo[2], &hi[2]);
+      gkyl_rect_grid_init(&inp.grid, 3, lo, hi, (int[]){2, 1, 64});
+      gkyl_cart_modal_serendip(&inp.basis, 3, 1);
+      gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+      inp.global = inp.geo_local = inp.geo_global = inp.local;
+      inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
+      inp.geo_grid = inp.grid;
+      inp.geo_basis = inp.basis;
+      inp.position_map = gkyl_position_map_null_new();
+      struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
+
+      // The lower ray fixes both ends of every row, including the saddle on the separatrix.
+      double zlo = (cubic ? tok->efit->Zxpt_cubic : tok->efit->Zxpt)[0],
+             zup = inp.tok_grid_info.zmax;
+      tok_core_turning_points(tok, far, &zlo, &zup);
+      struct tok_core_ray ray;
+      TEST_ASSERT(tok_init_core_ray(tok, false, far, zlo, zup, &ray));
+      const struct gkyl_range *corn = &geo->nrange_corn;
+      for (int ip = corn->lower[0]; ip <= corn->upper[0]; ++ip) {
+        bool regular = ip < corn->upper[0];
+        double psi = regular ? far + (ip - corn->lower[0]) * inp.grid.dx[0] : tok->psisep;
+        double end[2], winding = 0, phase = 0, phi0 = 0;
+        TEST_ASSERT(tok_core_ray_endpoint(tok, &ray, psi, end));
+        const double *prev = NULL;
+        bool found_reference = false;
+        for (int it = corn->lower[2]; it <= corn->upper[2]; ++it) {
+          int idx[] = {ip, corn->lower[1], it};
+          const double *rz = gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(corn, idx));
+          double flux[4];
+          tok_test_flux_gradient(tok, rz, flux);
+          TEST_CHECK(fabs(flux[0] - psi) < 1e-9);
+          if (!prev || it == corn->upper[2]) {
+            TEST_CHECK(hypot(rz[0] - end[0], rz[1] - end[1]) < 1e-10);
+          }
+          if (prev) {
+            double dr = rz[0] - prev[0], dz = rz[1] - prev[1];
+            double x = prev[0] - tok->efit->rmaxis, y = prev[1] - tok->zmaxis;
+            winding += atan2(x * dz - y * dr, x * (x + dr) + y * (y + dz));
+            double mid[] = {rz[0] - dr / 2, rz[1] - dz / 2};
+            tok_test_flux_gradient(tok, mid, flux);
+            TEST_CHECK(-dr * flux[2] + dz * flux[1] > 0);
+            if (regular) {
+              // Check phase along both turns, including the short arc between the lower turn and seam.
+              phase += tok_test_fpol(tok, psi) * hypot(dr, dz) / (mid[0] * hypot(flux[1], flux[2]));
+              TEST_CHECK(fabs(rz[2] - phi0 - phase) < 0.015 * fabs(phase) + 1e-3);
+              TEST_MSG("row %d station %d: phase %g, expected %g", ip, it, rz[2] - phi0, phase);
+              if (mid[0] > tok->efit->rmaxis && y * (y + dz) <= 0) {
+                double phi_mid = prev[2] - y / dz * (rz[2] - prev[2]);
+                TEST_CHECK(fabs(phi_mid - lo[1]) < 3e-3);
+                found_reference = true;
+              }
+            }
+          } else {
+            phi0 = rz[2];
+          }
+          prev = rz;
+        }
+        TEST_CHECK(fabs(winding - tok->theta_orientation * 2 * M_PI) < 1e-10);
+        TEST_CHECK(!regular || found_reference);
+      }
+
+      // The seam winding at the face quadrature fluxes must reproduce the signed safety factor.
+      tok_check_q_phase(geo);
+      if (cubic && cocos == 1) {
+        // Cropping theta must preserve the phase on the overlapping part of each full circuit.
+        int trim = 8;
+        lo[2] += trim * inp.grid.dx[2];
+        hi[2] -= trim * inp.grid.dx[2];
+        gkyl_rect_grid_init(&inp.grid, 3, lo, hi, (int[]){2, 1, 64 - 2 * trim});
+        gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+        inp.global = inp.geo_local = inp.geo_global = inp.local;
+        inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
+        inp.geo_grid = inp.grid;
+        struct gk_geometry *crop = gkyl_gk_geometry_tok_new(&inp);
+        double error = 0;
+        compare_nodes(
+          crop->geo_corn.mc2p_nodal, geo->geo_corn.mc2p_nodal, &crop->nrange_corn, corn, 2, trim,
+          &error, "cropped closed-core corners"
+        );
+        TEST_CHECK(error < 1e-9);
+        gkyl_gk_geometry_release(crop);
+      }
+
+      gkyl_gk_geometry_release(geo);
+      gkyl_position_map_release(inp.position_map);
+      gkyl_tok_geo_release(tok);
+    }
+  }
+}
+
 // Compare the stored split-core nodes with the straight ray cuts and with the local COCOS 3 field.
 static void
 test_tok_core_ray_placement_ho(void)
@@ -2296,6 +2419,7 @@ test_tok_core_ray_placement_ho(void)
 }
 
 TEST_LIST = {
+  {"test_tok_lsn_core_seam_ho", test_tok_lsn_core_seam_ho},
   {"test_tok_upper_pf_ray_placement_ho", test_tok_upper_pf_ray_placement_ho},
   {"test_tok_pf_ray_placement_ho", test_tok_pf_ray_placement_ho},
   {"test_tok_lsn_upper_trace_ho", test_tok_lsn_upper_trace_ho},

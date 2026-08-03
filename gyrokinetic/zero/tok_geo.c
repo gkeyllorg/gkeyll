@@ -1944,7 +1944,12 @@ tok_build_core_block_trace(
 {
   bool right = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R;
   bool full = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE;
-  if ((!full && !right && inp->ftype != GKYL_GEOMETRY_TOKAMAK_CORE_L) || psi == geo->psisep) {
+  if (psi == geo->psisep) {
+    // The lower saddle closes the separatrix. Both flanks meet at the regular upper turn.
+    return full && !inp->half_domain &&
+           tok_build_lsn_upper_trace(geo, psi, zup, n, lower->xpt, lower->xpt, r, z);
+  }
+  if (!full && !right && inp->ftype != GKYL_GEOMETRY_TOKAMAK_CORE_L) {
     return false;
   }
   double low[2], other[2];
@@ -1987,6 +1992,7 @@ struct tok_ray_map {
   struct tok_flux_trace row;
   enum tok_ray_region region;
   bool use_row;
+  double upper_theta, phase_period; // Upper turn and signed toroidal winding of a closed core row.
 };
 
 /**
@@ -2104,6 +2110,8 @@ tok_init_ray_map(
 {
   bool split_core = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R ||
                     inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_L;
+  bool closed_core = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE && !inp->half_domain;
+  bool core = split_core || closed_core;
   bool upper_sol = !inp->half_domain && (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP ||
                                          inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP);
   bool mid_sol = inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID ||
@@ -2117,8 +2125,13 @@ tok_init_ray_map(
                   inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_UP_L;
   bool pf = upper_pf || inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_LO_R ||
             inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_LO_L;
-  if (!(inp->straight_xpt_ray && (split_core || sol || pf)) &&
+  if (!(inp->straight_xpt_ray && (core || sol || pf)) &&
       !(inp->straight_core_xpt_ray && split_core)) {
+    return NULL;
+  }
+  const double *rx, *zx;
+  int nx = tok_geo_xpts(geo, &rx, &zx);
+  if (closed_core && (nx != 1 || !(zx[0] < geo->zmaxis))) {
     return NULL;
   }
   double lo, hi;
@@ -2127,16 +2140,14 @@ tok_init_ray_map(
   double far = fabs(lo - geo->psisep) > fabs(hi - geo->psisep) ? lo : hi;
   double span = geo->psisep - geo->efit->simag;
   double frac = (far - geo->efit->simag) / span;
-  const double *rx, *zx;
-  int nx = tok_geo_xpts(geo, &rx, &zx);
-  bool valid_flux = sol ? frac > 1 : frac < 1 && (!split_core || frac > 0);
+  bool valid_flux = sol ? frac > 1 : frac < 1 && (!core || frac > 0);
   if (!gkyl_is_dfinite(lo) || !gkyl_is_dfinite(hi) || !gkyl_is_dfinite(frac) || !valid_flux ||
       nx < (upper_pf || ((split_core || sol) && !inp->half_domain) ? 2 : 1)) {
     gkyl_exit("Cannot identify the far flux or required X-points for straight ray mapping.");
   }
   struct tok_ray_map *map = gkyl_malloc(sizeof *map);
-  map->region = split_core ? TOK_RAY_CORE : TOK_RAY_SOL;
-  if (!split_core) {
+  map->region = core ? TOK_RAY_CORE : TOK_RAY_SOL;
+  if (!core) {
     int lower = nx > 1 && zx[1] < zx[0] ? 1 : 0;
     int xpt = upper_pf || upper_sol ? 1 - lower : lower;
     map->first = (struct tok_core_ray){.xpt = {rx[xpt], zx[xpt]}, .psi_far = far};
@@ -2166,7 +2177,8 @@ tok_init_ray_map(
            zup = inp->zmax ? inp->zmax : (nx > 1 ? fmax(zx[0], zx[1]) : geo->rzgrid.upper[1]);
     tok_core_turning_points(geo, far, &zlo, &zup);
     if (!tok_init_core_ray(geo, false, far, zlo, zup, &map->first) ||
-        (!inp->half_domain && !tok_init_core_ray(geo, true, far, zlo, zup, &map->upper))) {
+        (split_core && !inp->half_domain &&
+         !tok_init_core_ray(geo, true, far, zlo, zup, &map->upper))) {
       gkyl_exit("Cannot locate the straight core ray on the far radial boundary.");
     }
   }
@@ -2402,7 +2414,8 @@ tok_prepare_node_trace(
   }
   map->use_row = true;
   struct tok_flux_trace *row = &map->row;
-  if (mid_sol || ctx->psi == geo->psisep) {
+  bool closed_core = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE;
+  if (mid_sol || (!closed_core && ctx->psi == geo->psisep)) {
     // Trace each half from the same midplane crossing to stay on this block's flank.
     bool right = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R ||
                  inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID;
@@ -2440,12 +2453,20 @@ tok_prepare_node_trace(
     );
     abort();
   }
-  row->s[0] = 0;
-  for (int i = 1; i < row->n; ++i) {
-    row->s[i] = row->s[i - 1] + hypot(row->r[i] - row->r[i - 1], row->z[i] - row->z[i - 1]);
-    if (!(row->s[i] > row->s[i - 1])) {
-      gkyl_exit("Degenerate chord in straight-ray block.");
+  if (!tok_trace_chord_lengths(row->n, row->r, row->z, row->s)) {
+    gkyl_exit("Degenerate chord in straight-ray block.");
+  }
+  if (closed_core) {
+    // Both ends of a regular row have identical (R,Z), one toroidal winding apart.
+    int top = 0;
+    for (int i = 1; i < row->n; ++i) {
+      if (row->z[i] > row->z[top]) {
+        top = i;
+      }
     }
+    map->upper_theta =
+      row->theta_lo + (row->theta_up - row->theta_lo) * row->s[top] / row->s[row->n - 1];
+    map->phase_period = ctx->psi == geo->psisep ? 0 : 2 * M_PI * qprofile_func(ctx);
   }
   return true;
 }
@@ -2532,17 +2553,53 @@ tok_poloidal_tangent(const struct gkyl_tok_geo *geo, double r, double z, double 
 }
 
 /**
+ * Evaluate the unwrapped phase on a closed core row with its seam on the lower X-point ray.
+ *
+ * @param alpha Toroidal angle at the outboard magnetic-axis midplane [rad].
+ * @param r Node major radius [m].
+ * @param z Node height [m].
+ * @param theta Position-mapped poloidal coordinate of this copy of the node [rad].
+ * @param ctx Current row and its two radial branches.
+ * @return Toroidal phase continuous along the ordered row [rad].
+ */
+static double
+tok_closed_core_phi(double alpha, double r, double z, double theta, struct arc_length_ctx *ctx)
+{
+  const struct gkyl_tok_geo *geo = ctx->geo;
+  bool past_top = geo->theta_orientation * (theta - ctx->ray_map->upper_theta) > 0;
+  // At the saddle the gradient vanishes. The two ends approach it on different flanks.
+  if (ctx->psi == geo->psisep && z <= geo->zmaxis) {
+    ctx->right = !past_top;
+  } else {
+    double field[2];
+    tok_poloidal_tangent(geo, r, z, field);
+    ctx->right = geo->theta_orientation * field[1] >= 0;
+  }
+  ctx->rclose = ctx->right ? ctx->rright : ctx->rleft;
+  double phi = phi_func(alpha, z, ctx);
+  // phi_func wraps at the lower turn. Continue its phase to the actual seam on this flank.
+  if (z <= geo->zmaxis && ctx->right == past_top) {
+    phi += past_top ? ctx->ray_map->phase_period : -ctx->ray_map->phase_period;
+  }
+  return phi;
+}
+
+/**
  * Evaluate the node phase from the block's reference plate or midplane along the selected contour.
  *
  * @param alpha Field-line label [rad].
  * @param r Node major radius [m].
  * @param z Node height [m].
+ * @param theta Position-mapped poloidal coordinate [rad].
  * @param ctx Current block, flux row, and turning heights.
  * @return Unwrapped toroidal angle [rad].
  */
 static double
-tok_node_phi(double alpha, double r, double z, struct arc_length_ctx *ctx)
+tok_node_phi(double alpha, double r, double z, double theta, struct arc_length_ctx *ctx)
 {
+  if (ctx->ray_map && ctx->ftype == GKYL_GEOMETRY_TOKAMAK_CORE) {
+    return tok_closed_core_phi(alpha, r, z, theta, ctx);
+  }
   if (!ctx->ray_map || ctx->ray_map->region == TOK_RAY_SOL ||
       ctx->ray_map->region == TOK_RAY_SOL_MID || !ctx->ray_map->use_row ||
       ctx->psi == ctx->geo->psisep) {
@@ -2879,7 +2936,7 @@ gkyl_tok_geo_calc(
         cidx[TH_IDX] = it;
         int lidx = 0;
 
-        double phi_curr = tok_node_phi(alpha_curr, r_curr, z_curr, &arc_ctx);
+        double phi_curr = tok_node_phi(alpha_curr, r_curr, z_curr, theta_curr, &arc_ctx);
         double *mc2p_n = gkyl_array_fetch(up->geo_corn.mc2p_nodal, gkyl_range_idx(nrange, cidx));
         double *mc2nu_n =
           gkyl_array_fetch(up->geo_corn.mc2nu_pos_nodal, gkyl_range_idx(nrange, cidx));
@@ -3129,7 +3186,7 @@ gkyl_tok_geo_calc_interior(
             lidx = 3 + 3 * (ip_delta - 1);
           }
 
-          double phi_curr = tok_node_phi(alpha_curr, r_curr, z_curr, &arc_ctx);
+          double phi_curr = tok_node_phi(alpha_curr, r_curr, z_curr, theta_curr, &arc_ctx);
           double *mc2p_fd_n =
             gkyl_array_fetch(up->geo_int.mc2p_nodal_fd, gkyl_range_idx(nrange, cidx));
           double *ddtheta_n =
@@ -3436,7 +3493,7 @@ gkyl_tok_geo_calc_surface(
             lidx = 3 + 3 * (ip_delta - 1);
           }
 
-          double phi_curr = tok_node_phi(alpha_curr, r_curr, z_curr, &arc_ctx);
+          double phi_curr = tok_node_phi(alpha_curr, r_curr, z_curr, theta_curr, &arc_ctx);
           double *mc2p_fd_n =
             gkyl_array_fetch(up->geo_surf[dir].mc2p_nodal_fd, gkyl_range_idx(nrange, cidx));
           double *ddtheta_n =

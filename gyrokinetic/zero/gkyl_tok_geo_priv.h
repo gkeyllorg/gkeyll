@@ -1512,13 +1512,13 @@ bool tok_core_ray_endpoint(
 );
 
 /**
- * Trace the portion of a regular core surface covered by a full or split core block.
+ * Trace a regular full or split core row, or the complete single-null separatrix.
  *
  * @param geo Equilibrium used to prepare the rays.
  * @param inp Core block type and half-domain selection.
  * @param lower Prepared ray from the lower null.
  * @param upper Prepared ray from the upper null. May be NULL for a full core or a half-domain block.
- * @param psi Requested regular core flux on both applicable rays.
+ * @param psi Requested core flux on the applicable rays.
  * @param zlo Lower turn of the requested row [m].
  * @param zup Upper turn of the requested row [m].
  * @param n Output node count including both endpoints, at least five.
