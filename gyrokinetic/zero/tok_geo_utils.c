@@ -190,6 +190,7 @@ set_upper_plate(
     gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
   double smax = res.res;
   geo->plate_func_upper(smax, rzplate);
+  arc_ctx->rplate_upper = rzplate[0];
   arc_ctx->zmax = rzplate[1];
 }
 
