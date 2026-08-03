@@ -836,6 +836,9 @@ tok_find_endpoints(
         gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
       double smax = res.res;
       geo->plate_func_upper(smax, rzplate);
+      if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_UP_R) {
+        arc_ctx->rplate = rzplate[0];
+      }
       arc_ctx->zmax_right = rzplate[1];
 
       pctx->lower = true;
@@ -846,6 +849,9 @@ tok_find_endpoints(
       res = gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
       double smin = res.res;
       geo->plate_func_lower(smin, rzplate);
+      if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_UP_L) {
+        arc_ctx->rplate = rzplate[0];
+      }
       arc_ctx->zmax_left = rzplate[1];
     } else {
       arc_ctx->zmax_left = inp->zmax_left;

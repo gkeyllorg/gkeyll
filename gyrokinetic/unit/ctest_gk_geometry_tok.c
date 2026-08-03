@@ -1591,6 +1591,14 @@ tok_inner_upper_plate(double s, double *rz)
   rz[1] = -rz[1];
 }
 
+// Give the inboard upper PF plate a sloped face so that its strike height varies with flux.
+static void
+tok_upper_pf_inner_plate(double s, double *rz)
+{
+  tok_inner_upper_plate(s, rz);
+  rz[1] = 1.38 + 0.05 * s;
+}
+
 // Evaluate the toroidal field function for an independent phase integral along the stored map.
 static double
 tok_test_fpol(const struct gkyl_tok_geo *tok, double psi)
@@ -1604,12 +1612,14 @@ tok_test_fpol(const struct gkyl_tok_geo *tok, double psi)
   );
 }
 
-// Check a pair of adjacent leg blocks from the lower null to the far surface.
+// Check a pair of adjacent leg blocks from their shared null to the far surface.
 static void
 tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type second, bool half)
 {
-  bool pf = first == GKYL_GEOMETRY_TOKAMAK_PF_LO_L,
+  bool upper_pf = first == GKYL_GEOMETRY_TOKAMAK_PF_UP_L;
+  bool pf = upper_pf || first == GKYL_GEOMETRY_TOKAMAK_PF_LO_L,
        outer = first == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID;
+  double plate_z = upper_pf ? 1.4 : -1.4;
   for (int cocos = 1; cocos <= 3; cocos += 2) {
     double seam[3][2];
     for (int leg = 0; leg <= 1; ++leg) {
@@ -1628,6 +1638,8 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
             .ftype = leg ? second : first,
             .zmin_left = -1.4,
             .zmin_right = -1.4,
+            .zmax_left = 1.37,
+            .zmax_right = 1.4,
             .rmin = 0.1,
             .rmax = 2.,
             .rleft = 0.2,
@@ -1645,9 +1657,16 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
             .quad_param = {.max_levels = 3, .eps = 1e-7},
           },
       };
+      if (upper_pf) {
+        inp.tok_grid_info.plate_func_lower = tok_upper_pf_inner_plate;
+        // Use production quadrature for the phase integral near the lower turn of the upper PF row.
+        inp.tok_grid_info.quad_param.max_levels = 0;
+        inp.tok_grid_info.quad_param.eps = 0;
+        inp.tok_grid_info.plate_func_upper = tok_outer_upper_plate;
+      }
       const double bound_r[] = {0.58, 0.60, 0.60, 0.58}, bound_z[] = {-1.12, -1.12, -1.08, -1.08};
       // On a full grid, supply only the lower null to the PF construction.
-      if (pf && !half) {
+      if (first == GKYL_GEOMETRY_TOKAMAK_PF_LO_L && !half) {
         inp.efit_info.reflect = false;
         inp.efit_info.xpt_bound_n = 4;
         inp.efit_info.xpt_bound_R = bound_r;
@@ -1655,7 +1674,7 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
       }
       TEST_CASE_("block %d, half %d, COCOS %d", inp.tok_grid_info.ftype, half, cocos);
       struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, &inp.tok_grid_info);
-      if (pf && !half) {
+      if (first == GKYL_GEOMETRY_TOKAMAK_PF_LO_L && !half) {
         TEST_ASSERT((tok->use_cubics ? tok->efit->num_xpts_cubic : tok->efit->num_xpts) == 1);
       }
       double sep = tok->psisep, far = sep + tok->theta_orientation * (pf ? -0.002 : 0.002);
@@ -1673,7 +1692,8 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
 
       // Check flux, traversal and both endpoints on each stored radial row.
       const struct gkyl_range *range = &geo->nrange_corn;
-      bool seam_first = (pf ? !leg : (outer != leg)) == (tok->theta_orientation > 0);
+      bool seam_first = (pf ? (upper_pf == (bool)leg) : (outer != leg)) ==
+                        (tok->theta_orientation > 0);
       for (int row = 0; row <= 2; ++row) {
         const double *prev = NULL;
         double phase = 0, phi_start = 0;
@@ -1706,7 +1726,20 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
             }
           }
           if (it == (seam_first ? range->upper[2] : range->lower[2])) {
-            TEST_CHECK(fabs(rz[1] - ((pf || leg) ? -1.4 : tok->zmaxis)) < 1e-12);
+            double end_z = (pf || leg) ? plate_z : tok->zmaxis;
+            if (upper_pf && !leg) {
+              end_z = inp.tok_grid_info.zmax_left;
+              if (inp.tok_grid_info.plate_spec) {
+                TEST_CHECK(rz[0] >= 0.11 && rz[0] <= 0.40);
+                double plate[2];
+                tok_upper_pf_inner_plate((rz[0] - 0.11) / 0.29, plate);
+                end_z = plate[1];
+              }
+            }
+            TEST_CHECK(fabs(rz[1] - end_z) < 1e-12);
+            if (upper_pf) {
+              TEST_CHECK(fabs(rz[2] - lower[1]) < 1e-11);
+            }
           }
         }
       }
@@ -1718,18 +1751,20 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
       TEST_CHECK(r * dr + z * dz > 0 && r * dr + z * dz < dr * dr + dz * dz);
       const double *rx = tok->use_cubics ? tok->efit->Rxpt_cubic : tok->efit->Rxpt;
       const double *zx = tok->use_cubics ? tok->efit->Zxpt_cubic : tok->efit->Zxpt;
-      TEST_CHECK(hypot(seam[0][0] - rx[0], seam[0][1] - zx[0]) < 1e-12);
+      int null = upper_pf ? 1 : 0;
+      TEST_CHECK(hypot(seam[0][0] - rx[null], seam[0][1] - zx[null]) < 1e-12);
       if (pf) {
-        TEST_CHECK(seam[2][1] < zx[0]);
+        TEST_CHECK(upper_pf ? seam[2][1] > zx[null] : seam[2][1] < zx[null]);
       } else {
-        TEST_CHECK(outer == (seam[2][0] > rx[0]));
+        TEST_CHECK(outer == (seam[2][0] > rx[null]));
       }
 
-      // Cross-check the far endpoint. Vertical slices resolve the top of the PF contour.
+      // Cross-check the far endpoint. Vertical slices resolve the vertical turn of the PF contour.
       if (!leg && pf) {
         double best = DBL_MAX;
         for (int k = 0; k <= 2048; ++k) {
-          double rr = 0.11 + (0.9 - 0.11) * k / 2048., lo = -1.4, hi = zx[0], flux[4];
+          double rr = 0.11 + (0.9 - 0.11) * k / 2048., lo = fmin(plate_z, zx[null]),
+                 hi = fmax(plate_z, zx[null]), flux[4];
           tok_test_flux_gradient(tok, (double[]){rr, lo}, flux);
           bool below = flux[0] < far;
           tok_test_flux_gradient(tok, (double[]){rr, hi}, flux);
@@ -1745,7 +1780,7 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
               hi = mid;
             }
           }
-          best = fmin(best, hypot(rr - rx[0], 0.5 * (lo + hi) - zx[0]));
+          best = fmin(best, hypot(rr - rx[null], 0.5 * (lo + hi) - zx[null]));
         }
         TEST_CHECK(fabs(hypot(dr, dz) - best) < 1e-4);
       } else if (!leg) {
@@ -1756,7 +1791,7 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
           int nr = gkyl_tok_geo_R_psiZ(tok, far, ztrial, 16, roots, slope, gr, gz);
           if (nr > 0) {
             double radius = choose_closest(inp.tok_grid_info.rclose, roots, roots, nr);
-            best = fmin(best, hypot(radius - rx[0], ztrial - zx[0]));
+            best = fmin(best, hypot(radius - rx[null], ztrial - zx[null]));
           }
         }
         TEST_CHECK(fabs(hypot(dr, dz) - best) < 1e-4);
@@ -1771,7 +1806,7 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
         double flux[4], psi = node_coordinate(sep, inp.grid.dx[0], ip - face->lower[0], true);
         tok_test_flux_gradient(tok, rz, flux);
         TEST_CHECK(fabs(flux[0] - psi) < 1e-9);
-        TEST_CHECK(fabs((rz[0] - rx[0]) * dz - (rz[1] - zx[0]) * dr) < 1e-12);
+        TEST_CHECK(fabs((rz[0] - rx[null]) * dz - (rz[1] - zx[null]) * dr) < 1e-12);
       }
 
       gkyl_gk_geometry_release(geo);
@@ -1798,6 +1833,14 @@ test_tok_pf_ray_placement_ho(void)
 {
   tok_check_leg_ray_pair(GKYL_GEOMETRY_TOKAMAK_PF_LO_L, GKYL_GEOMETRY_TOKAMAK_PF_LO_R, true);
   tok_check_leg_ray_pair(GKYL_GEOMETRY_TOKAMAK_PF_LO_L, GKYL_GEOMETRY_TOKAMAK_PF_LO_R, false);
+}
+
+// Both upper legs share the cut above the upper X-point and keep their own plate as phase origin.
+static void
+test_tok_upper_pf_ray_placement_ho(void)
+{
+  tok_check_leg_ray_pair(GKYL_GEOMETRY_TOKAMAK_PF_UP_L, GKYL_GEOMETRY_TOKAMAK_PF_UP_R, false);
+  tok_check_leg_ray_pair(GKYL_GEOMETRY_TOKAMAK_PF_UP_L, GKYL_GEOMETRY_TOKAMAK_PF_UP_R, true);
 }
 
 // Compare the stored split-core nodes with the straight ray cuts and with the local COCOS 3 field.
@@ -1984,6 +2027,7 @@ test_tok_core_ray_placement_ho(void)
 }
 
 TEST_LIST = {
+  {"test_tok_upper_pf_ray_placement_ho", test_tok_upper_pf_ray_placement_ho},
   {"test_tok_pf_ray_placement_ho", test_tok_pf_ray_placement_ho},
   {"test_tok_sol_ray_placement_ho", test_tok_sol_ray_placement_ho},
   {"test_tok_core_ray_placement_ho", test_tok_core_ray_placement_ho},

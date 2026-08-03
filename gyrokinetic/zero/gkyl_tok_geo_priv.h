@@ -7,7 +7,7 @@
 // Function context to pass to root finder
 struct arc_length_ctx {
   const struct gkyl_tok_geo *geo;
-  double rplate; // Major radius at the lower divertor end of this block.
+  double rplate; // Major radius at the selected divertor plate of this block.
   struct tok_flux_trace *sep_trace; // Half-domain separatrix, owned by this geometry pass.
   struct tok_ray_map *ray_map; // Opt-in X-point rays and current row, owned by this geometry pass.
   bool trace_sweep_r; // Coordinate held fixed when projecting the current ordered node.
