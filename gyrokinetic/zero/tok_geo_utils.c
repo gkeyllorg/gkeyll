@@ -80,6 +80,13 @@ find_lower_turning_point(
   }
 }
 
+void
+tok_core_turning_points(struct gkyl_tok_geo *geo, double psi, double *zlo, double *zup)
+{
+  find_upper_turning_point(geo, psi, geo->zmaxis, zup, 0);
+  find_lower_turning_point(geo, psi, geo->zmaxis, zlo, 0);
+}
+
 // This function will set zmin to be the upper lower point location
 void
 find_lower_turning_point_pf_up(struct gkyl_tok_geo *geo, double psi_curr, double zup, double *zmin)
@@ -423,14 +430,9 @@ tok_geo_set_extent(
 
     double zxpt_up = geo->use_cubics ? geo->efit->Zxpt_cubic[1] : geo->efit->Zxpt[1];
     double zxpt_lo = geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0];
-    arc_ctx.zmax = inp->zmax ? inp->zmax : zxpt_up; // Initial guess.
-    // zmax is specified for single null full core
-    double zlo = geo->zmaxis;
-    find_upper_turning_point(geo, geo->psisep, zlo, &arc_ctx.zmax, 0);
-    arc_ctx.zmin = zxpt_lo; // Initial guess
-    double zup = geo->zmaxis;
-    find_lower_turning_point(geo, geo->psisep, zup, &arc_ctx.zmin, 0);
-    // Done finding turning points
+    arc_ctx.zmax = inp->zmax ? inp->zmax : zxpt_up; // Upper bracket for a single-null core.
+    arc_ctx.zmin = zxpt_lo;
+    tok_core_turning_points(geo, geo->psisep, &arc_ctx.zmin, &arc_ctx.zmax);
     arc_ctx.right = true;
     double arcL_r = integrate_psi_contour_memo(
       geo, geo->psisep, arc_ctx.zmin, arc_ctx.zmax, arc_ctx.rright, false, false, arc_memo_right
@@ -694,14 +696,9 @@ tok_find_endpoints(
 
     double zxpt_up = geo->use_cubics ? geo->efit->Zxpt_cubic[1] : geo->efit->Zxpt[1];
     double zxpt_lo = geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0];
-    arc_ctx->zmax = inp->zmax ? inp->zmax : zxpt_up; // Initial guess.
-    // zmax is specified for single null full core
-    double zlo = geo->zmaxis;
-    find_upper_turning_point(geo, psi_curr, zlo, &arc_ctx->zmax, 0);
-    arc_ctx->zmin = zxpt_lo; // Initial guess
-    double zup = geo->zmaxis;
-    find_lower_turning_point(geo, psi_curr, zup, &arc_ctx->zmin, 0);
-    // Done finding turning points
+    arc_ctx->zmax = inp->zmax ? inp->zmax : zxpt_up; // Upper bracket for a single-null core.
+    arc_ctx->zmin = zxpt_lo;
+    tok_core_turning_points(geo, psi_curr, &arc_ctx->zmin, &arc_ctx->zmax);
     arc_ctx->arcL_right = integrate_psi_contour_memo(
       geo, psi_curr, arc_ctx->zmin, arc_ctx->zmax, arc_ctx->rright, true, true, arc_memo_right
     );

@@ -828,6 +828,83 @@ test_tok_ordered_contour_candidate_ho(void)
   TEST_CHECK(unlink(path) == 0);
 }
 
+// Follow a complete regular core loop from an off-midplane seam in both field directions.
+static void
+test_tok_closed_core_trace_ho(void)
+{
+  char path[] = "/tmp/gkyl_tok_closed_XXXXXX";
+  int fd = mkstemp(path);
+  TEST_ASSERT(fd >= 0);
+  FILE *stream = fdopen(fd, "w");
+  TEST_ASSERT(stream != NULL);
+  tok_write_equilibrium(stream, &(struct tok_field_ctx){.psi_sign = 1, .tor_sign = 1});
+  TEST_ASSERT(fclose(stream) == 0);
+
+  enum { n = 129 };
+  for (int order = 1; order <= 3; ++order) {
+    double forward_r[n], forward_z[n];
+    for (int sign = 1; sign >= -1; sign -= 2) {
+      struct gkyl_efit_inp einp = {
+        .rz_poly_order = order == 3 ? 2 : order,
+        .flux_poly_order = 1,
+        .eqdsk_cocos_index = sign > 0 ? 3 : 1,
+      };
+      snprintf(einp.filepath, sizeof einp.filepath, "%s", path);
+      struct gkyl_tok_geo *geo =
+        gkyl_tok_geo_new(&einp, &(struct gkyl_tok_geo_grid_inp){.use_cubics = order == 3});
+      geo->rleft = geo->rmin = 1;
+      geo->rright = geo->rmax = 3;
+
+      // Locate the seam on the outboard branch. Use the same turning-point brackets as the core mapper.
+      double zturn = 0.375, psi = sign * 0.5 * zturn * zturn, zseam = 0.125;
+      double roots[4], slope[4], tr[4], tz[4];
+      TEST_ASSERT(gkyl_tok_geo_R_psiZ(geo, psi, zseam, 4, roots, slope, tr, tz) == 2);
+      double rseam = fmax(roots[0], roots[1]);
+      double r[n], z[n];
+      // The core endpoint solver returns a height on the side where roots still exist.
+      double zlo = -0.6, zup = 0.6;
+      tok_core_turning_points(geo, psi, &zlo, &zup);
+      TEST_ASSERT(tok_ext_build_closed_core_trace(geo, psi, zlo, zup, n, rseam, zseam, r, z));
+      TEST_CHECK(r[0] == rseam && r[n - 1] == rseam && z[0] == zseam && z[n - 1] == zseam);
+
+      double zmin = z[0], zmax = z[0], winding = 0;
+      for (int k = 0; k < n - 1; ++k) {
+        double off = r[k] - 2;
+        double flux = 0.5 * (off * off + z[k] * z[k]) + 0.05 * off * off * off;
+        TEST_CHECK(fabs(flux - fabs(psi)) < (order == 1 ? 4e-4 : 1e-6));
+        zmin = fmin(zmin, z[k]);
+        zmax = fmax(zmax, z[k]);
+
+        // Each chord follows the COCOS 3 field, including the closing chord at the seam.
+        double dr = r[k + 1] - r[k], dz = z[k + 1] - z[k];
+        double offmid = off + 0.5 * dr, br = -sign * (z[k] + 0.5 * dz);
+        double bz = sign * (offmid + 0.15 * offmid * offmid);
+        TEST_CHECK(dr * br + dz * bz > 0.99 * hypot(dr, dz) * hypot(br, bz));
+        winding +=
+          atan2(off * z[k + 1] - z[k] * (r[k + 1] - 2), off * (r[k + 1] - 2) + z[k] * z[k + 1]);
+      }
+      TEST_CHECK(zmin < -zturn + 3e-4 && zmax > zturn - 3e-4);
+      TEST_CHECK(fabs(winding - sign * 2 * M_PI) < 1e-12);
+
+      if (sign > 0) {
+        memcpy(forward_r, r, sizeof r);
+        memcpy(forward_z, z, sizeof z);
+      } else {
+        for (int k = 0; k < n; ++k) {
+          TEST_CHECK(hypot(r[k] - forward_r[n - 1 - k], z[k] - forward_z[n - 1 - k]) < 1e-10);
+        }
+      }
+
+      // A cropped vertical interval has two distinct branches at its end and cannot close.
+      TEST_CHECK(!tok_ext_build_closed_core_trace(geo, psi, zlo, 0.25, n, rseam, zseam, r, z));
+      TEST_CHECK(!tok_ext_build_closed_core_trace(geo, psi, zlo, zup, n, rseam + 1e-3, zseam, r, z)
+      );
+      gkyl_tok_geo_release(geo);
+    }
+  }
+  TEST_CHECK(unlink(path) == 0);
+}
+
 // Keep the selected branch when a line intersects more contours than fit in the local root buffer.
 static void
 test_tok_ordered_contour_many_roots_ho(void)
@@ -902,6 +979,7 @@ test_tok_midplane_clustered_trace_ho(void)
 }
 
 TEST_LIST = {
+  {"test_tok_closed_core_trace_ho", test_tok_closed_core_trace_ho},
   {"test_tok_midplane_clustered_trace_ho", test_tok_midplane_clustered_trace_ho},
   {"test_tok_ordered_contour_many_roots_ho", test_tok_ordered_contour_many_roots_ho},
   {"test_tok_ordered_contour_candidate_ho", test_tok_ordered_contour_candidate_ho},

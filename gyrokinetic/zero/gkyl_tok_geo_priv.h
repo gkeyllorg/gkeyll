@@ -1412,3 +1412,33 @@ bool tok_build_contour_candidate(
   const struct gkyl_tok_geo *geo, double psi, bool param_is_r, double rfixed, double zfixed,
   double rx, double zx, int n, double *r, double *z, bool cluster_fixed_endpoint, double *score
 );
+
+/**
+ * Locate the lower and upper vertical turns of a core contour using the magnetic-axis midplane.
+ *
+ * @param geo Tokamak equilibrium with the core radial search bounds.
+ * @param psi Poloidal flux of a contour crossing the midplane.
+ * @param zlo Lower bracketing height [m], replaced by the lower turn.
+ * @param zup Upper bracketing height [m], replaced by the upper turn.
+ */
+void tok_core_turning_points(struct gkyl_tok_geo *geo, double psi, double *zlo, double *zup);
+
+/**
+ * Trace one regular closed core surface through both vertical turning points.
+ * Sample a full revolution from the supplied seam in the COCOS 3 poloidal field direction.
+ *
+ * @param geo Equilibrium with the radial bounds and side references set for the core block.
+ * @param psi Poloidal flux of the regular closed surface.
+ * @param zlo Lower turning-point height from the core endpoint solver [m].
+ * @param zup Upper turning-point height from the core endpoint solver [m].
+ * @param n Number of output nodes including the repeated seam, at least five.
+ * @param rseam Major radius of the seam on the requested surface [m].
+ * @param zseam Height of the seam [m].
+ * @param r Output major radii [m], of length n and valid on success.
+ * @param z Output heights [m], of length n and valid on success.
+ * @return True if the two branches close and all samples can be placed on the surface.
+ */
+bool tok_ext_build_closed_core_trace(
+  const struct gkyl_tok_geo *geo, double psi, double zlo, double zup, int n, double rseam,
+  double zseam, double *r, double *z
+);

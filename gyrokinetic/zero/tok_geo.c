@@ -15,6 +15,7 @@
 #include <gkyl_dg_bin_ops.h>
 
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <string.h>
 
@@ -1397,6 +1398,171 @@ tok_build_contour_candidate(
   }
   *score = (max_step + 4.0 * ds) / mean;
   return gkyl_is_dfinite(*score);
+}
+
+/**
+ * Follow the two midplane crossings to one vertical turning point of a regular core surface.
+ * Store the outboard and inboard branches in opposite order around the closed loop.
+ *
+ * @param geo Equilibrium with the block's inboard and outboard radial references.
+ * @param psi Poloidal flux of the closed surface.
+ * @param zturn Height of the turning point from the core endpoint solver [m].
+ * @param nside Number of stations from the lower to the upper turn on one side.
+ * @param turn Index of the requested turn, zero for lower and nside-1 for upper.
+ * @param radius Output radii of the closed loop [m], capacity 2*nside-1.
+ * @param height Output heights of the closed loop [m], capacity 2*nside-1.
+ * @return True if both branches reach the same turning point.
+ */
+static bool
+tok_core_trace_to_turn(
+  const struct gkyl_tok_geo *geo, double psi, double zturn, int nside, int turn, double *radius,
+  double *height
+)
+{
+  int mid = (nside - 1) / 2, last = 2 * (nside - 1);
+  double inner = geo->rleft, outer = geo->rright;
+  const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
+  double cell_diag = hypot(grid->dx[0], grid->dx[1]);
+  int count = abs(turn - mid);
+  for (int k = 0; k <= count; ++k) {
+    int i = mid + (turn > mid ? k : -k);
+    // Cluster samples near the turn, where R varies as the square root of the distance in Z.
+    double f = (count - k) / (double)count;
+    double z = k == 0 ? geo->zmaxis : zturn + f * f * (geo->zmaxis - zturn);
+    double rin, rout;
+    if (!tok_nearest_contour_crossing(geo, psi, false, z, inner, &rin) ||
+        !tok_nearest_contour_crossing(geo, psi, false, z, outer, &rout)) {
+      return false;
+    }
+    if (k == 0 && !(rin < geo->efit->rmaxis && geo->efit->rmaxis < rout)) {
+      return false;
+    }
+    if (k > 0 && fmax(fabs(rin - inner), fabs(rout - outer)) > 2 * cell_diag) {
+      return false;
+    }
+    if (k == count) {
+      // A cropped branch pair also has two roots at its last Z. At a true turn
+      // the height between the roots agrees with the bracketed extremum.
+      double apex_z;
+      double ztol = 2e-12 + 64 * DBL_EPSILON * fabs(zturn);
+      if (!tok_nearest_contour_crossing(geo, psi, true, 0.5 * (rout + rin), zturn, &apex_z) ||
+          fabs(apex_z - zturn) > ztol) {
+        return false;
+      }
+      rin = rout;
+    } else if (!(rin < rout)) {
+      return false;
+    }
+    radius[i] = outer = rout;
+    radius[last - i] = inner = rin;
+    height[i] = height[last - i] = z;
+  }
+  return true;
+}
+
+/**
+ * Sample the closed reference path by periodic chord length and project onto the flux surface.
+ *
+ * @param geo Tokamak equilibrium supplying contour crossings.
+ * @param psi Poloidal flux of the surface.
+ * @param br Reference radii [m] including the duplicated endpoint.
+ * @param bz Reference heights [m] including the duplicated endpoint.
+ * @param bs Cumulative reference chord lengths [m].
+ * @param nb Number of reference nodes including the duplicated endpoint.
+ * @param target Signed chord distance from the lower turn [m].
+ * @param r Output major radius [m].
+ * @param z Output height [m].
+ * @return True if the interpolated point can be projected onto the local contour.
+ */
+static bool
+tok_ext_sample_closed_base(
+  const struct gkyl_tok_geo *geo, double psi, const double *br, const double *bz, const double *bs,
+  int nb, double target, double *r, double *z
+)
+{
+  double total = bs[nb - 1];
+  if (target < 0) {
+    target += total;
+  }
+  if (target >= total) {
+    target -= total;
+  }
+  int lo = 0, hi = nb - 1;
+  while (hi - lo > 1) {
+    int mid = lo + (hi - lo) / 2;
+    if (bs[mid] <= target) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  double w = (target - bs[lo]) / (bs[hi] - bs[lo]);
+  double dr = br[hi] - br[lo], dz = bz[hi] - bz[lo];
+  *r = br[lo] + w * dr;
+  *z = bz[lo] + w * dz;
+  // Hold the better-resolved coordinate fixed, including across a Z turning point.
+  bool sweep_r = fabs(dr) > fabs(dz);
+  double previous = sweep_r ? *z : *r;
+  if (!tok_nearest_contour_crossing(
+        geo, psi, sweep_r, sweep_r ? *r : *z, previous, sweep_r ? z : r
+      ) ||
+      fabs((sweep_r ? *z : *r) - previous) > bs[hi] - bs[lo]) {
+    return false;
+  }
+  double residual = tok_eval_psi_rz(geo, *r, *z) - psi;
+  return gkyl_is_dfinite(residual) && fabs(residual) <= 1e-9 * fmax(1.0, fabs(psi));
+}
+
+bool
+tok_ext_build_closed_core_trace(
+  const struct gkyl_tok_geo *geo, double psi, double zlo, double zup, int n, double rseam,
+  double zseam, double *r, double *z
+)
+{
+  const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
+  if (n < 5 || n > INT_MAX / 2 || !gkyl_is_dfinite(psi) ||
+      !(grid->lower[1] <= zlo && zlo < geo->zmaxis && geo->zmaxis < zup && zup <= grid->upper[1]) ||
+      !(grid->lower[0] <= rseam && rseam <= grid->upper[0] && zlo <= zseam && zseam <= zup)) {
+    return false;
+  }
+  double residual = tok_eval_psi_rz(geo, rseam, zseam) - psi;
+  if (!gkyl_is_dfinite(residual) || fabs(residual) > 1e-9 * fmax(1.0, fabs(psi))) {
+    return false;
+  }
+
+  int nb = 2 * n - 1;
+  double *br = gkyl_malloc(3 * (size_t)nb * sizeof *br), *bz = br + nb, *bs = bz + nb;
+  bool ok = tok_core_trace_to_turn(geo, psi, zlo, n, 0, br, bz) &&
+            tok_core_trace_to_turn(geo, psi, zup, n, n - 1, br, bz);
+
+  // Locate the seam on the reference loop before sampling one signed revolution.
+  double seam_s = 0, best_d2 = DBL_MAX;
+  bs[0] = 0;
+  for (int i = 0; ok && i < nb - 1; ++i) {
+    double dr = br[i + 1] - br[i], dz = bz[i + 1] - bz[i];
+    double den = dr * dr + dz * dz;
+    if (!(den > 0) || !gkyl_is_dfinite(den)) {
+      ok = false;
+      break;
+    }
+    bs[i + 1] = bs[i] + sqrt(den);
+    double t = ((rseam - br[i]) * dr + (zseam - bz[i]) * dz) / den;
+    t = fmin(1.0, fmax(0.0, t));
+    double d2 = SQ(rseam - (br[i] + t * dr)) + SQ(zseam - (bz[i] + t * dz));
+    if (d2 < best_d2) {
+      best_d2 = d2;
+      seam_s = bs[i] + t * (bs[i + 1] - bs[i]);
+    }
+  }
+  ok = ok && sqrt(best_d2) <= 2 * hypot(grid->dx[0], grid->dx[1]);
+  for (int i = 1; ok && i < n - 1; ++i) {
+    double target = seam_s + geo->theta_orientation * bs[nb - 1] * i / (double)(n - 1);
+    ok = tok_ext_sample_closed_base(geo, psi, br, bz, bs, nb, target, &r[i], &z[i]);
+  }
+  r[0] = r[n - 1] = rseam;
+  z[0] = z[n - 1] = zseam;
+  gkyl_free(br);
+  return ok;
 }
 
 double
