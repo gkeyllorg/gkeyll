@@ -608,7 +608,65 @@ test_tok_extent_missing_xpts_ho(void)
   }
 }
 
+// Compare filtered and exhaustive scans on a two-branch equilibrium, including a Z extrapolation.
+static void
+test_tok_flux_cell_bounds_ho(void)
+{
+  struct tok_field_ctx ctx = {.psi_sign = 1, .tor_sign = 1};
+  char path[] = "/tmp/gkyl_tok_bounds_XXXXXX";
+  int fd = mkstemp(path);
+  TEST_ASSERT(fd >= 0);
+  FILE *stream = fdopen(fd, "w");
+  TEST_ASSERT(stream != NULL);
+  tok_write_equilibrium(stream, &ctx);
+  TEST_ASSERT(fclose(stream) == 0);
+
+  for (int order = 1; order <= 2; ++order) {
+    for (int sign = 1; sign >= -1; sign -= 2) {
+      struct gkyl_efit_inp inp = {
+        .rz_poly_order = order,
+        .flux_poly_order = 1,
+        .eqdsk_cocos_index = sign > 0 ? 3 : 1,
+      };
+      snprintf(inp.filepath, sizeof inp.filepath, "%s", path);
+      struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&inp, &(struct gkyl_tok_geo_grid_inp){0});
+      geo->rmin = 1;
+      geo->rmax = 3;
+      TEST_ASSERT(geo->psi_cell_bounds && geo->psi_num_blocks > 1);
+      struct gkyl_tok_geo exhaustive = *geo;
+      exhaustive.psi_cell_bounds = NULL;
+
+      const double heights[] = {-0.21, 0, 0.21, 1.35};
+      for (int h = 0; h < 4; ++h) {
+        double z = heights[h];
+        for (int level = 0; level <= 2; ++level) {
+          // The last level has no crossing, while the other two cross both branches.
+          double psi = sign * (0.5 * z * z + (level == 2 ? -0.05 : 0.08 + level * 0.04));
+          double actual[4][4], reference[4][4];
+          int count =
+            gkyl_tok_geo_R_psiZ(geo, psi, z, 4, actual[0], actual[1], actual[2], actual[3]);
+          int ref = gkyl_tok_geo_R_psiZ(
+            &exhaustive, psi, z, 4, reference[0], reference[1], reference[2], reference[3]
+          );
+          TEST_CHECK(count == ref);
+          if (h < 3 || order == 2) {
+            TEST_CHECK(ref == (level == 2 ? 0 : 2));
+          }
+          for (int i = 0; i < count && i < ref; ++i) {
+            for (int j = 0; j < 4; ++j) {
+              TEST_CHECK(actual[j][i] == reference[j][i]);
+            }
+          }
+        }
+      }
+      gkyl_tok_geo_release(geo);
+    }
+  }
+  TEST_CHECK(unlink(path) == 0);
+}
+
 TEST_LIST = {
+  {"test_tok_flux_cell_bounds_ho", test_tok_flux_cell_bounds_ho},
   {"test_tok_separatrix_flux_ho", test_tok_separatrix_flux_ho},
   {"test_tok_extent_missing_xpts_ho", test_tok_extent_missing_xpts_ho},
   {"tok_qprofile_branches", test_tok_qprofile_branches},
