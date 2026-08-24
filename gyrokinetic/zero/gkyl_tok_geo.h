@@ -126,8 +126,7 @@ struct gkyl_tok_geo {
 
   bool inexact_roots; // If true we will allow approximate roots when no root is found
   bool use_cubics; // If true will use the cubic rep of psi rather than the quadratic representation
-  bool
-    use_hyperbolic_numbers; // If true will use the hyperbolic numbers to do cubic root finding (much faster)
+  bool use_hyperbolic_numbers; // Select the hyperbolic radial solver instead of bracketed Newton.
 
   // pointer to root finder (depends on polyorder)
   struct RdRdZ_sol (*calc_roots)(
@@ -140,6 +139,20 @@ struct gkyl_tok_geo {
   struct gkyl_array *mc2p_nodal_fd;
   struct gkyl_range *nrange;
   double *dzc;
+
+  // The enclosures above (psi_cell_bounds, psi_block_*) for the cubic
+  // representation psiRZ_cubic on rzgrid_cubic. Built only with use_cubics;
+  // NULL otherwise.
+  struct gkyl_array *psi_cell_bounds_cubic;
+  double *psi_block_bounds_cubic;
+  int psi_block_size_cubic;
+  int psi_num_blocks_cubic;
+  // The cubic tensor basis under exchange of its coordinates:
+  // b_k(x, y) = b_{cubic_transpose[k]}(y, x). Lets the Z-root solve at fixed R
+  // reuse the R-root coefficients. cubic_transpose_ok is false if no such
+  // permutation was found, and the Z solve then keeps its sampling scan.
+  int cubic_transpose[16];
+  bool cubic_transpose_ok;
 };
 
 // Inputs to create a new GK geometry creation object
@@ -170,8 +183,7 @@ struct gkyl_tok_geo_grid_inp {
 
   bool inexact_roots; // If true we will allow approximate roots when no root is found
   bool use_cubics; // If true will use the cubic rep of psi rather than the quadratic representation
-  bool
-    use_hyperbolic_numbers; // If true will use the hyperbolic numbers to do cubic root finding (much faster)
+  bool use_hyperbolic_numbers; // Select the hyperbolic radial solver instead of bracketed Newton.
 
   // Parameters for root finder: leave unset to use defaults
   struct {

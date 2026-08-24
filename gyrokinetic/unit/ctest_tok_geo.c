@@ -310,7 +310,8 @@ tok_check_curl(bool cubic)
               .zmin = -1,
               .zmax = 1,
               .use_cubics = cubic,
-              .use_hyperbolic_numbers = true,
+              // Exercise both cubic solvers for each flux and toroidal-field orientation.
+              .use_hyperbolic_numbers = !varying,
             },
           .position_map = gkyl_position_map_null_new(),
         };
@@ -621,20 +622,25 @@ test_tok_flux_cell_bounds_ho(void)
   tok_write_equilibrium(stream, &ctx);
   TEST_ASSERT(fclose(stream) == 0);
 
-  for (int order = 1; order <= 2; ++order) {
+  for (int order = 1; order <= 3; ++order) {
     for (int sign = 1; sign >= -1; sign -= 2) {
       struct gkyl_efit_inp inp = {
-        .rz_poly_order = order,
+        .rz_poly_order = order == 3 ? 2 : order,
         .flux_poly_order = 1,
         .eqdsk_cocos_index = sign > 0 ? 3 : 1,
       };
       snprintf(inp.filepath, sizeof inp.filepath, "%s", path);
-      struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&inp, &(struct gkyl_tok_geo_grid_inp){0});
+      struct gkyl_tok_geo *geo =
+        gkyl_tok_geo_new(&inp, &(struct gkyl_tok_geo_grid_inp){.use_cubics = order == 3});
       geo->rmin = 1;
       geo->rmax = 3;
-      TEST_ASSERT(geo->psi_cell_bounds && geo->psi_num_blocks > 1);
+      TEST_ASSERT(
+        order == 3 ? geo->psi_cell_bounds_cubic && geo->psi_num_blocks_cubic > 1 :
+                     geo->psi_cell_bounds && geo->psi_num_blocks > 1
+      );
       struct gkyl_tok_geo exhaustive = *geo;
       exhaustive.psi_cell_bounds = NULL;
+      exhaustive.psi_cell_bounds_cubic = NULL;
 
       const double heights[] = {-0.21, 0, 0.21, 1.35};
       for (int h = 0; h < 4; ++h) {
@@ -659,13 +665,81 @@ test_tok_flux_cell_bounds_ho(void)
           }
         }
       }
+      if (order == 3) {
+        TEST_ASSERT(geo->cubic_transpose_ok);
+        const double radius = 2.125, offset = radius - 2, height = 0.35;
+        double psi =
+          sign * (0.5 * (offset * offset + height * height) + 0.05 * offset * offset * offset);
+        double direct[2], scan[2];
+        TEST_ASSERT(tok_geo_Z_psiR_cubic(geo, psi, radius, 2, direct) == 2);
+        TEST_CHECK(fabs(direct[0] + height) < 1e-8 && fabs(direct[1] - height) < 1e-8);
+        TEST_ASSERT(tok_geo_Z_psiR_cubic(&exhaustive, psi, radius, 2, scan) == 2);
+        TEST_CHECK(scan[0] == direct[0] && scan[1] == direct[1]);
+        exhaustive.cubic_transpose_ok = false;
+        TEST_ASSERT(tok_geo_Z_psiR_cubic(&exhaustive, psi, radius, 2, scan) == 2);
+        TEST_CHECK(fabs(scan[0] - direct[0]) < 1e-12 && fabs(scan[1] - direct[1]) < 1e-12);
+        direct[1] = 99;
+        TEST_CHECK(tok_geo_Z_psiR_cubic(geo, psi, radius, 1, direct) == 1 && direct[1] == 99);
+      }
       gkyl_tok_geo_release(geo);
     }
   }
   TEST_CHECK(unlink(path) == 0);
 }
 
+// Check real crossings of a single cell and ownership of the shared face.
+static void
+test_tok_cubic_cell_crossings_ho(void)
+{
+  const struct {
+    double coeff[4];
+    int count;
+    double roots[3];
+  } cases[] = {
+    {{1, 0, 1, 0}, 0}, // No real crossing.
+    {{0, 0, 1, 0}, 0}, // Interior tangency.
+    {{1, 2, 1, 0}, 0}, // Tangency at lower face.
+    {{1, 3, 3, 1}, 1, {-1}}, // A triple root crosses at the lower face.
+    {{-1, 1, 0, 0}, 0},
+    {{1, 1, 0, 0}, 1, {-1}}, // Shared face.
+    {{-0.25, 0, 1, 1e-18}, 2, {-0.5, 0.5}}, // Nearly quadratic.
+    {{0, -0.25, 0, 1}, 3, {-0.5, 0, 0.5}},
+    {{0, 0, -0.5, 1}, 1, {0.5}} // Double root and one crossing.
+  };
+  for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+    double roots[3];
+    int n = tok_cubic_cell_roots(cases[i].coeff, 0, roots);
+    TEST_ASSERT(n == cases[i].count);
+    for (int k = 0; k < n; ++k) {
+      TEST_CHECK(fabs(roots[k] - cases[i].roots[k]) < 1e-13);
+    }
+  }
+
+  // psi-psi0 = sign * (x^3-x/4+y). A constant offset must leave both the
+  // crossings and the COCOS tangent (-psi_y, psi_x) intact.
+  double center[] = {0, 0}, spacing[] = {2, 2};
+  for (int sign = -1; sign <= 1; sign += 2) {
+    for (int shift = 0; shift < 2; ++shift) {
+      double level = shift ? 0x1p42 : 0;
+      double modal[16] = {2 * level};
+      modal[8] = sign * 4 / (5 * sqrt(7.0));
+      modal[1] = sign * (0.6 - 0.25) * 2 / sqrt(3.0);
+      modal[2] = sign * 2 / sqrt(3.0);
+      struct RdRdZ_sol roots = calc_RdR_p3(modal, level, 0, center, spacing);
+      TEST_ASSERT(roots.nsol == 3);
+      for (int k = 0; k < 3; ++k) {
+        double x = 0.5 * (k - 1), grad = 3 * x * x - 0.25;
+        TEST_CHECK(fabs(roots.R[k] - x) < 1e-13);
+        TEST_CHECK(fabs(roots.dRdZ[k] + 1 / grad) < 1e-12);
+        TEST_CHECK(fabs(roots.dR[k] + 2 * sign) < 1e-13);
+        TEST_CHECK(fabs(roots.dZ[k] - 2 * sign * grad) < 1e-13);
+      }
+    }
+  }
+}
+
 TEST_LIST = {
+  {"test_tok_cubic_cell_crossings_ho", test_tok_cubic_cell_crossings_ho},
   {"test_tok_flux_cell_bounds_ho", test_tok_flux_cell_bounds_ho},
   {"test_tok_separatrix_flux_ho", test_tok_separatrix_flux_ho},
   {"test_tok_extent_missing_xpts_ho", test_tok_extent_missing_xpts_ho},
