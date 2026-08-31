@@ -2375,6 +2375,84 @@ test_tok_lsn_sol_arc_ho(void)
   }
 }
 
+// Build the two sides of a radial separatrix independently and compare their common physical row.
+static void
+tok_check_shared_separatrix(
+  const struct gkyl_gk_geometry_inp inputs[2], double flux_width, int ntheta
+)
+{
+  struct gk_geometry *blocks[2];
+  double width[2];
+  struct gkyl_position_map *position_map = gkyl_position_map_null_new();
+  for (int side = 0; side < 2; ++side) {
+    struct gkyl_gk_geometry_inp inp = inputs[side];
+    inp.position_map = position_map;
+    struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, &inp.tok_grid_info);
+    double sep = tok->psisep, gap = flux_width * tok->theta_orientation;
+    double lo[] = {side ? sep : sep - gap, -.01, 0}, hi[] = {side ? sep + gap : sep, .01, 0};
+    gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &lo[2], &hi[2]);
+    width[side] = hi[2] - lo[2];
+    gkyl_tok_geo_release(tok);
+    gkyl_rect_grid_init(&inp.grid, 3, lo, hi, (int[]){1, 1, ntheta});
+    gkyl_cart_modal_serendip(&inp.basis, 3, 1);
+    gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+    inp.global = inp.geo_local = inp.geo_global = inp.local;
+    inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
+    inp.geo_grid = inp.grid;
+    inp.geo_basis = inp.basis;
+    blocks[side] = gkyl_gk_geometry_tok_new(&inp);
+  }
+
+  // At equal fractions of each block, compare the endpoints, corners and radial-face quadrature nodes.
+  for (int face = 0; face < 2; ++face) {
+    const struct gkyl_range *inside = face ? &blocks[0]->nrange_surf[0] : &blocks[0]->nrange_corn;
+    const struct gkyl_range *sol = face ? &blocks[1]->nrange_surf[0] : &blocks[1]->nrange_corn;
+    const struct gkyl_array *pos[2];
+    for (int side = 0; side < 2; ++side) {
+      pos[side] = face ? blocks[side]->geo_surf[0].mc2p_nodal_fd :
+                         blocks[side]->geo_corn.mc2p_nodal;
+    }
+    TEST_ASSERT(gkyl_range_shape(inside, 2) == gkyl_range_shape(sol, 2));
+    double max_rz = 0, max_phi = 0;
+    for (int it = 0; it < gkyl_range_shape(inside, 2); ++it) {
+      int ic[] = {inside->upper[0], inside->lower[1], inside->lower[2] + it};
+      int is[] = {sol->lower[0], sol->lower[1], sol->lower[2] + it};
+      long lc = gkyl_range_idx(inside, ic), ls = gkyl_range_idx(sol, is);
+      const double *a = gkyl_array_cfetch(pos[0], lc), *b = gkyl_array_cfetch(pos[1], ls);
+      for (int k = 0; k < 3; ++k) {
+        TEST_ASSERT(gkyl_is_dfinite(a[k]) && gkyl_is_dfinite(b[k]));
+      }
+      max_rz = fmax(max_rz, hypot(a[0] - b[0], a[1] - b[1]));
+      max_phi = fmax(max_phi, fabs(a[2] - b[2]));
+
+      // Each block has its own theta span. Compare the signed tangent per unit block fraction.
+      if (face) {
+        const double *tc = gkyl_array_cfetch(blocks[0]->geo_surf[0].ddtheta_nodal, lc);
+        const double *ts = gkyl_array_cfetch(blocks[1]->geo_surf[0].ddtheta_nodal, ls);
+        double inner_speed = hypot(tc[0], tc[1]), sol_speed = hypot(ts[0], ts[1]);
+        TEST_ASSERT(inner_speed > 0 && sol_speed > 0);
+        // Speed uses the local chord of each independently refined trace.
+        TEST_CHECK(fabs(inner_speed * width[0] / (sol_speed * width[1]) - 1) < 1e-7);
+        for (int k = 0; k < 3; ++k) {
+          double component = tc[k] / inner_speed, other = ts[k] / sol_speed;
+          TEST_CHECK(fabs(component - other) < 1e-10 * fmax(1., fabs(component)));
+          TEST_MSG(
+            "theta station %d, component %d per unit arc: %.12g and %.12g", it, k, component, other
+          );
+        }
+      }
+    }
+    TEST_CHECK(max_rz < 1e-12);
+    TEST_MSG("face %d: largest R-Z gap %.12g m", face, max_rz);
+    TEST_CHECK(max_phi < 1e-10);
+    TEST_MSG("face %d: largest unwrapped phase gap %.12g rad", face, max_phi);
+  }
+  for (int side = 0; side < 2; ++side) {
+    gkyl_gk_geometry_release(blocks[side]);
+  }
+  gkyl_position_map_release(position_map);
+}
+
 // Compare the two independently constructed sides of the radial core/middle-SOL interface.
 static void
 test_tok_lsn_shared_separatrix_ho(void)
@@ -2403,80 +2481,72 @@ test_tok_lsn_shared_separatrix_ho(void)
           },
       };
       TEST_CASE_("cubic %d COCOS %d", cubic, cocos);
-      struct gk_geometry *blocks[2];
-      double width[2];
-      inp.position_map = gkyl_position_map_null_new();
-      for (int side = 0; side < 2; ++side) {
-        inp.tok_grid_info.ftype = side ? GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID :
-                                         GKYL_GEOMETRY_TOKAMAK_CORE;
-        inp.tok_grid_info.straight_xpt_ray = !side;
-        // The two block inputs can bracket the same upper turn at different heights.
-        inp.tok_grid_info.zmax = side ? 1.04 : 1.0;
-        struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, &inp.tok_grid_info);
-        double sep = tok->psisep, gap = .015 * tok->theta_orientation;
-        double lo[] = {side ? sep : sep - gap, -.01, 0}, hi[] = {side ? sep + gap : sep, .01, 0};
-        gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &lo[2], &hi[2]);
-        width[side] = hi[2] - lo[2];
-        gkyl_tok_geo_release(tok);
-        gkyl_rect_grid_init(&inp.grid, 3, lo, hi, (int[]){1, 1, 24});
-        gkyl_cart_modal_serendip(&inp.basis, 3, 1);
-        gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
-        inp.global = inp.geo_local = inp.geo_global = inp.local;
-        inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
-        inp.geo_grid = inp.grid;
-        inp.geo_basis = inp.basis;
-        blocks[side] = gkyl_gk_geometry_tok_new(&inp);
-      }
+      struct gkyl_gk_geometry_inp pair[] = {inp, inp};
+      pair[0].tok_grid_info.ftype = GKYL_GEOMETRY_TOKAMAK_CORE;
+      pair[0].tok_grid_info.straight_xpt_ray = true;
+      pair[1].tok_grid_info.ftype = GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID;
+      // Each block can bracket the same upper turn at a different height.
+      pair[0].tok_grid_info.zmax = 1.0;
+      pair[1].tok_grid_info.zmax = 1.04;
+      tok_check_shared_separatrix(pair, .015, 24);
+    }
+  }
+}
 
-      // At equal fractions of each block, compare both seam copies and the face quadrature nodes.
-      for (int face = 0; face < 2; ++face) {
-        const struct gkyl_range *core = face ? &blocks[0]->nrange_surf[0] : &blocks[0]->nrange_corn;
-        const struct gkyl_range *sol = face ? &blocks[1]->nrange_surf[0] : &blocks[1]->nrange_corn;
-        const struct gkyl_array *pos[2];
-        for (int side = 0; side < 2; ++side) {
-          pos[side] = face ? blocks[side]->geo_surf[0].mc2p_nodal_fd :
-                             blocks[side]->geo_corn.mc2p_nodal;
+// The midplane-to-null and plate-to-null rows are shared across a half-domain radial interface.
+static void
+test_tok_half_dn_shared_separatrix_ho(void)
+{
+  const enum gkyl_tok_geo_type interfaces[][2] = {
+    {GKYL_GEOMETRY_TOKAMAK_CORE_R, GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID},
+    {GKYL_GEOMETRY_TOKAMAK_CORE_L, GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID},
+    {GKYL_GEOMETRY_TOKAMAK_PF_LO_R, GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO},
+    {GKYL_GEOMETRY_TOKAMAK_PF_LO_L, GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO}
+  };
+  for (int pair_idx = 0; pair_idx < 4; ++pair_idx) {
+    bool middle = pair_idx < 2, outer = pair_idx == 0 || pair_idx == 2;
+    for (int cubic = 0; cubic <= 1; ++cubic) {
+      for (int cocos = 1; cocos <= 3; cocos += 2) {
+        struct gkyl_gk_geometry_inp inp = {
+          .geometry_id = GKYL_GEOMETRY_TOKAMAK,
+          .efit_info =
+            {
+              .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+              .reflect = true,
+              .rz_poly_order = 2,
+              .flux_poly_order = 1,
+              .eqdsk_cocos_index = cocos,
+            },
+          .tok_grid_info =
+            {
+              .half_domain = true,
+              .use_cubics = cubic,
+              .rmin = .1,
+              .rmax = 2.,
+              .rleft = .2,
+              .rright = 1.5,
+              .rclose = outer ? 1.5 : .2,
+              .zmin = -1.4,
+              .zmax = 1.4,
+              .zmin_left = -1.4,
+              .zmin_right = -1.4,
+            },
+        };
+        TEST_CASE_(
+          "blocks %d/%d, cubic %d COCOS %d", interfaces[pair_idx][0], interfaces[pair_idx][1],
+          cubic, cocos
+        );
+        struct gkyl_gk_geometry_inp pair[] = {inp, inp};
+        pair[0].tok_grid_info.ftype = interfaces[pair_idx][0];
+        pair[1].tok_grid_info.ftype = interfaces[pair_idx][1];
+        if (middle) {
+          pair[0].tok_grid_info.zmax = 0.;
         }
-        TEST_ASSERT(gkyl_range_shape(core, 2) == gkyl_range_shape(sol, 2));
-        double max_rz = 0, max_phi = 0;
-        for (int it = 0; it < gkyl_range_shape(core, 2); ++it) {
-          int ic[] = {core->upper[0], core->lower[1], core->lower[2] + it};
-          int is[] = {sol->lower[0], sol->lower[1], sol->lower[2] + it};
-          long lc = gkyl_range_idx(core, ic), ls = gkyl_range_idx(sol, is);
-          const double *a = gkyl_array_cfetch(pos[0], lc), *b = gkyl_array_cfetch(pos[1], ls);
-          for (int k = 0; k < 3; ++k) {
-            TEST_ASSERT(gkyl_is_dfinite(a[k]) && gkyl_is_dfinite(b[k]));
-          }
-          max_rz = fmax(max_rz, hypot(a[0] - b[0], a[1] - b[1]));
-          max_phi = fmax(max_phi, fabs(a[2] - b[2]));
-
-          // Each block has its own theta span. Compare the signed tangent per unit block fraction.
-          if (face) {
-            const double *tc = gkyl_array_cfetch(blocks[0]->geo_surf[0].ddtheta_nodal, lc);
-            const double *ts = gkyl_array_cfetch(blocks[1]->geo_surf[0].ddtheta_nodal, ls);
-            double core_speed = hypot(tc[0], tc[1]), sol_speed = hypot(ts[0], ts[1]);
-            TEST_ASSERT(core_speed > 0 && sol_speed > 0);
-            // Speed uses the local chord of each independently refined trace.
-            TEST_CHECK(fabs(core_speed * width[0] / (sol_speed * width[1]) - 1) < 1e-7);
-            for (int k = 0; k < 3; ++k) {
-              double component = tc[k] / core_speed, other = ts[k] / sol_speed;
-              TEST_CHECK(fabs(component - other) < 1e-10 * fmax(1., fabs(component)));
-              TEST_MSG(
-                "theta station %d, component %d per unit arc: %.12g and %.12g", it, k, component,
-                other
-              );
-            }
-          }
-        }
-        TEST_CHECK(max_rz < 1e-12);
-        TEST_MSG("face %d: largest R-Z gap %.12g m", face, max_rz);
-        TEST_CHECK(max_phi < 1e-10);
-        TEST_MSG("face %d: largest unwrapped phase gap %.12g rad", face, max_phi);
+        // Swap which neighbor uses straight rays when reversing the flux.
+        pair[0].tok_grid_info.straight_xpt_ray = cocos == 1;
+        pair[1].tok_grid_info.straight_xpt_ray = cocos == 3;
+        tok_check_shared_separatrix(pair, .001, 8);
       }
-      for (int side = 0; side < 2; ++side) {
-        gkyl_gk_geometry_release(blocks[side]);
-      }
-      gkyl_position_map_release(inp.position_map);
     }
   }
 }
@@ -2793,6 +2863,7 @@ test_tok_core_ray_placement_ho(void)
 TEST_LIST = {
   {"test_tok_lsn_sol_arc_ho", test_tok_lsn_sol_arc_ho},
   {"test_tok_lsn_shared_separatrix_ho", test_tok_lsn_shared_separatrix_ho},
+  {"test_tok_half_dn_shared_separatrix_ho", test_tok_half_dn_shared_separatrix_ho},
   {"test_tok_lsn_core_seam_ho", test_tok_lsn_core_seam_ho},
   {"test_tok_upper_pf_ray_placement_ho", test_tok_upper_pf_ray_placement_ho},
   {"test_tok_pf_ray_placement_ho", test_tok_pf_ray_placement_ho},

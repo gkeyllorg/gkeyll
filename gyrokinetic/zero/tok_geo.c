@@ -3065,7 +3065,7 @@ tok_prepare_segment_trace(
     return false;
   }
   if (!regular && ctx->node_trace) {
-    if (ctx->ray_map && ctx->node_trace->n > 0) {
+    if (ctx->node_trace->n > 0) {
       tok_prepare_row_phase(ctx, ctx->node_trace, false);
     }
     return ctx->node_trace->n > 0;
@@ -3165,9 +3165,9 @@ tok_prepare_segment_trace(
   trace->n = n;
   tok_measure_trace(geo, ctx->psi, trace);
   trace->fixed_first = geo->theta_orientation > 0 ? fixed_first : !fixed_first;
-  if (ctx->ray_map) {
-    tok_prepare_row_phase(ctx, trace, false);
-  }
+  // Both neighbors reference this segment to its first point (the plate or midplane),
+  // including on the separatrix when only one block uses straight rays on its regular rows.
+  tok_prepare_row_phase(ctx, trace, false);
 
   return true;
 }
