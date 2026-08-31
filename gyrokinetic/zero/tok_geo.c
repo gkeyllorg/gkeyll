@@ -877,7 +877,7 @@ gkyl_tok_geo_new(const struct gkyl_efit_inp *inp, const struct gkyl_tok_geo_grid
   geo->fpolprimedg = gkyl_array_acquire(geo->efit->fpolprimeflux);
   geo->qdg = gkyl_array_acquire(geo->efit->qflux);
   geo->sibry = geo->efit->sibry;
-  geo->psisep = geo->efit->psisep;
+  geo->psisep = ginp->use_cubics ? geo->efit->psisep_cubic : geo->efit->psisep;
   geo->zmaxis = geo->efit->zmaxis;
 
   geo->use_cubics = ginp->use_cubics;
