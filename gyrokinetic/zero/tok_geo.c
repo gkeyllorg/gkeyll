@@ -3047,7 +3047,50 @@ tok_prepare_row_phase(struct arc_length_ctx *ctx, const struct tok_flux_trace *r
 }
 
 /**
- * Build the segment from a fixed end to an X-point or a ray. Reuse the separatrix on later visits.
+ * Trace a full double-null flank from both endpoints through its common midplane crossing.
+ *
+ * @param inp Block topology and inboard/outboard radius references.
+ * @param ctx Current flux row and active equilibrium.
+ * @param ends Lower and upper endpoint coordinates (R, Z) in metres, in physical height order.
+ * @param row Output reference points in increasing COCOS 3 theta order.
+ */
+static void
+tok_trace_midplane_row(
+  const struct gkyl_tok_geo_grid_inp *inp, const struct arc_length_ctx *ctx,
+  const double ends[2][2], struct tok_flux_trace *row
+)
+{
+  const struct gkyl_tok_geo *geo = ctx->geo;
+  // Trace each half from the same midplane crossing to stay on this block's flank.
+  bool right = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R ||
+               inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID;
+  double rm;
+  if (!tok_nearest_contour_crossing(
+        geo, ctx->psi, false, geo->zmaxis, right ? geo->rright : geo->rleft, &rm
+      )) {
+    gkyl_exit("Missing midplane crossing on the full double-null contour.");
+  }
+  row->n = TOK_SEP_TRACE_N;
+  row->fixed_first = true;
+  int half = (row->n - 1) / 2;
+  bool lower_first = right == (geo->theta_orientation > 0);
+  for (int side = 0; side < 2; ++side) {
+    double r[TOK_SEP_TRACE_N / 2 + 1], z[TOK_SEP_TRACE_N / 2 + 1];
+    bool sweep_r;
+    tok_trace_segment(
+      inp, geo, ctx->psi, rm, geo->zmaxis, ends[side][0], ends[side][1], true, half + 1, r, z,
+      &sweep_r
+    );
+    int step = (side == 0) == lower_first ? -1 : 1;
+    for (int k = 0; k <= half; ++k) {
+      row->r[half + step * k] = r[k];
+      row->z[half + step * k] = z[k];
+    }
+  }
+}
+
+/**
+ * Trace a block segment between its physical endpoints and reuse the separatrix on later visits.
  *
  * @param inp Block topology, branch reference radii and computational grid.
  * @param geo Equilibrium supplying the active separatrix flux, X-point and contour crossings.
@@ -3061,17 +3104,26 @@ tok_prepare_segment_trace(
 {
   bool leg_ray = ctx->ray_map && ctx->ray_map->region != TOK_RAY_CORE;
   bool regular = leg_ray && ctx->psi != geo->psisep;
-  if (!leg_ray && (!inp->half_domain || ctx->psi != geo->psisep)) {
+  if (!leg_ray && ctx->psi != geo->psisep) {
     return false;
   }
   if (!regular && ctx->node_trace) {
     if (ctx->node_trace->n > 0) {
-      tok_prepare_row_phase(ctx, ctx->node_trace, false);
+      tok_prepare_row_phase(ctx, ctx->node_trace, ctx->node_trace->through_midplane);
     }
     return ctx->node_trace->n > 0;
   }
+  const double *rx, *zx;
+  int nx = tok_geo_xpts(geo, &rx, &zx);
+  int lower = nx > 1 && zx[1] < zx[0] ? 1 : 0, upper = 1 - lower;
+  // Full-domain split cores and lower private-flux legs can also describe a single-null equilibrium.
+  if (!leg_ray && !inp->half_domain &&
+      (nx != 2 || !(zx[lower] < geo->zmaxis && geo->zmaxis < zx[upper]))) {
+    return false;
+  }
   bool outer, midplane, fixed_first;
   double zfixed, rfixed = ctx->rplate;
+  int null_idx = lower;
   switch (inp->ftype) {
     case GKYL_GEOMETRY_TOKAMAK_CORE_R:
     case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID:
@@ -3103,23 +3155,25 @@ tok_prepare_segment_trace(
       break;
     case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP:
     case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP:
-      if (!leg_ray) {
+      if (!leg_ray && inp->half_domain) {
         return false;
       }
       outer = inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP;
       midplane = false;
       fixed_first = !outer;
+      null_idx = upper;
       rfixed = ctx->rplate_upper;
       zfixed = ctx->zmax;
       break;
     case GKYL_GEOMETRY_TOKAMAK_PF_UP_R:
     case GKYL_GEOMETRY_TOKAMAK_PF_UP_L:
-      if (!leg_ray) {
+      if (!leg_ray && inp->half_domain) {
         return false;
       }
       outer = inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_UP_R;
       midplane = false;
       fixed_first = !outer;
+      null_idx = upper;
       zfixed = outer ? ctx->zmax_right : ctx->zmax_left;
       break;
     default:
@@ -3139,13 +3193,20 @@ tok_prepare_segment_trace(
       return false;
     }
   }
-  const double *rx, *zx;
+  if (midplane && !inp->half_domain) {
+    const double ends[2][2] = {{rx[lower], zx[lower]}, {rx[upper], zx[upper]}};
+    trace->through_midplane = true;
+    tok_trace_midplane_row(inp, ctx, ends, trace);
+    tok_measure_trace(geo, ctx->psi, trace);
+    tok_prepare_row_phase(ctx, trace, true);
+    return true;
+  }
+
   double end[2];
-  if (tok_geo_xpts(geo, &rx, &zx) < 1 ||
-      ((midplane || !geo->plate_spec) &&
-       !tok_nearest_contour_crossing(
-         geo, ctx->psi, false, zfixed, outer ? inp->rright : inp->rleft, &rfixed
-       ))) {
+  if (nx < 1 || ((midplane || !geo->plate_spec) &&
+                 !tok_nearest_contour_crossing(
+                   geo, ctx->psi, false, zfixed, outer ? inp->rright : inp->rleft, &rfixed
+                 ))) {
     gkyl_exit("Cannot locate the endpoints of the contour segment.");
   }
   if (leg_ray) {
@@ -3153,8 +3214,8 @@ tok_prepare_segment_trace(
       gkyl_exit("Cannot intersect the divertor row with its straight ray.");
     }
   } else {
-    end[0] = rx[0];
-    end[1] = zx[0];
+    end[0] = rx[null_idx];
+    end[1] = zx[null_idx];
   }
   const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
   int n = GKYL_MIN2(TOK_SEP_TRACE_N, 16 * grid->cells[1] + 1);
@@ -3220,7 +3281,7 @@ tok_prepare_core_phase(struct arc_length_ctx *ctx, const struct tok_flux_trace *
 }
 
 /**
- * Prepare the ordered row for an LSN SOL block, a straight ray or a half-domain separatrix.
+ * Prepare the ordered row for an LSN SOL block, a straight ray or a shared separatrix.
  *
  * @param inp Block topology and geometry inputs.
  * @param geo Active equilibrium.
@@ -3270,33 +3331,12 @@ tok_prepare_node_trace(
   row->fixed_first = true;
   row->n = TOK_SEP_TRACE_N;
   if (mid_sol || (!closed_core && ctx->psi == geo->psisep)) {
-    // Trace each half from the same midplane crossing to stay on this block's flank.
-    bool right = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R ||
-                 inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID;
-    double rm;
-    if (!tok_nearest_contour_crossing(
-          geo, ctx->psi, false, geo->zmaxis, right ? geo->rright : geo->rleft, &rm
-        )) {
-      gkyl_exit("Missing midplane crossing between the two straight rays.");
+    double ends[2][2];
+    if (!tok_core_ray_endpoint(geo, &map->first, ctx->psi, ends[0]) ||
+        !tok_core_ray_endpoint(geo, &map->upper, ctx->psi, ends[1])) {
+      gkyl_exit("Cannot intersect the flux row with its straight ray.");
     }
-    int half = (row->n - 1) / 2;
-    bool lower_first = right == (geo->theta_orientation > 0);
-    for (int side = 0; side < 2; ++side) {
-      double end[2];
-      if (!tok_core_ray_endpoint(geo, side ? &map->upper : &map->first, ctx->psi, end)) {
-        gkyl_exit("Cannot intersect the flux row with its straight ray.");
-      }
-      double r[TOK_SEP_TRACE_N / 2 + 1], z[TOK_SEP_TRACE_N / 2 + 1];
-      bool sweep_r;
-      tok_trace_segment(
-        inp, geo, ctx->psi, rm, geo->zmaxis, end[0], end[1], true, half + 1, r, z, &sweep_r
-      );
-      int step = (side == 0) == lower_first ? -1 : 1;
-      for (int k = 0; k <= half; ++k) {
-        row->r[half + step * k] = r[k];
-        row->z[half + step * k] = z[k];
-      }
-    }
+    tok_trace_midplane_row(inp, ctx, ends, row);
   } else if (!tok_build_core_block_trace(
                geo, inp, &map->first, &map->upper, ctx->psi, ctx->zmin, ctx->zmax, row->n, row->r,
                row->z
@@ -3361,7 +3401,7 @@ tok_sample_node_trace(
   }
   const struct tok_arc_point *a = &t->points[lo], *b = &t->points[hi];
   double dr = b->r - a->r, dz = b->z - a->z, ds = b->arc - a->arc;
-  ctx->trace_sweep_r = (ray_row || lsn) ? fabs(dr) > fabs(dz) : t->sweep_r;
+  ctx->trace_sweep_r = (ray_row || lsn || t->through_midplane) ? fabs(dr) > fabs(dz) : t->sweep_r;
   *dcoord_dtheta = (ctx->trace_sweep_r ? dr : dz) / ds * (t->fixed_first ? total : -total) / width;
   if (landmark >= 0 || frac <= 0 || frac >= 1) {
     int end = landmark >= 0 ? landmark : (frac <= 0 ? 0 : t->n - 1);

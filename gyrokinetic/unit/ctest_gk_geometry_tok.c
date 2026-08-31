@@ -2493,18 +2493,20 @@ test_tok_lsn_shared_separatrix_ho(void)
   }
 }
 
-// The midplane-to-null and plate-to-null rows are shared across a half-domain radial interface.
+// Compare the shared core/SOL and private-flux/SOL segments on each flank.
 static void
-test_tok_half_dn_shared_separatrix_ho(void)
+tok_check_dn_shared_separatrices(bool half)
 {
   const enum gkyl_tok_geo_type interfaces[][2] = {
     {GKYL_GEOMETRY_TOKAMAK_CORE_R, GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID},
     {GKYL_GEOMETRY_TOKAMAK_CORE_L, GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID},
     {GKYL_GEOMETRY_TOKAMAK_PF_LO_R, GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO},
-    {GKYL_GEOMETRY_TOKAMAK_PF_LO_L, GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO}
+    {GKYL_GEOMETRY_TOKAMAK_PF_LO_L, GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO},
+    {GKYL_GEOMETRY_TOKAMAK_PF_UP_R, GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP},
+    {GKYL_GEOMETRY_TOKAMAK_PF_UP_L, GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP}
   };
-  for (int pair_idx = 0; pair_idx < 4; ++pair_idx) {
-    bool middle = pair_idx < 2, outer = pair_idx == 0 || pair_idx == 2;
+  for (int pair_idx = 0; pair_idx < (half ? 4 : 6); ++pair_idx) {
+    bool middle = pair_idx < 2, outer = pair_idx % 2 == 0;
     for (int cubic = 0; cubic <= 1; ++cubic) {
       for (int cocos = 1; cocos <= 3; cocos += 2) {
         struct gkyl_gk_geometry_inp inp = {
@@ -2519,7 +2521,7 @@ test_tok_half_dn_shared_separatrix_ho(void)
             },
           .tok_grid_info =
             {
-              .half_domain = true,
+              .half_domain = half,
               .use_cubics = cubic,
               .rmin = .1,
               .rmax = 2.,
@@ -2530,6 +2532,8 @@ test_tok_half_dn_shared_separatrix_ho(void)
               .zmax = 1.4,
               .zmin_left = -1.4,
               .zmin_right = -1.4,
+              .zmax_left = 1.4,
+              .zmax_right = 1.4,
             },
         };
         TEST_CASE_(
@@ -2542,13 +2546,36 @@ test_tok_half_dn_shared_separatrix_ho(void)
         if (middle) {
           pair[0].tok_grid_info.zmax = 0.;
         }
+        // Use prescribed strike points for the cubic divertor legs, including a sloped upper plate.
+        if (!half && !middle && cubic) {
+          bool upper = pair_idx >= 4;
+          pair[0].tok_grid_info.plate_spec = pair[1].tok_grid_info.plate_spec = true;
+          pair[0].tok_grid_info.plate_func_lower = upper ? tok_upper_pf_inner_plate :
+                                                           tok_outer_plate;
+          pair[0].tok_grid_info.plate_func_upper = upper ? tok_outer_upper_plate : tok_inner_plate;
+          pair[1].tok_grid_info.plate_func_lower = outer ? tok_outer_plate : tok_inner_plate;
+          pair[1].tok_grid_info.plate_func_upper = outer ? tok_outer_upper_plate :
+                                                           tok_upper_pf_inner_plate;
+        }
         // Swap which neighbor uses straight rays when reversing the flux.
         pair[0].tok_grid_info.straight_xpt_ray = cocos == 1;
         pair[1].tok_grid_info.straight_xpt_ray = cocos == 3;
-        tok_check_shared_separatrix(pair, .001, 8);
+        tok_check_shared_separatrix(pair, half ? .001 : .002, 8);
       }
     }
   }
+}
+
+static void
+test_tok_half_dn_shared_separatrix_ho(void)
+{
+  tok_check_dn_shared_separatrices(true);
+}
+
+static void
+test_tok_full_dn_shared_separatrix_ho(void)
+{
+  tok_check_dn_shared_separatrices(false);
 }
 
 // Follow a complete core circuit and compare its two copies of the straight-ray seam.
@@ -2864,6 +2891,7 @@ TEST_LIST = {
   {"test_tok_lsn_sol_arc_ho", test_tok_lsn_sol_arc_ho},
   {"test_tok_lsn_shared_separatrix_ho", test_tok_lsn_shared_separatrix_ho},
   {"test_tok_half_dn_shared_separatrix_ho", test_tok_half_dn_shared_separatrix_ho},
+  {"test_tok_full_dn_shared_separatrix_ho", test_tok_full_dn_shared_separatrix_ho},
   {"test_tok_lsn_core_seam_ho", test_tok_lsn_core_seam_ho},
   {"test_tok_upper_pf_ray_placement_ho", test_tok_upper_pf_ray_placement_ho},
   {"test_tok_pf_ray_placement_ho", test_tok_pf_ray_placement_ho},

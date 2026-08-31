@@ -24,6 +24,7 @@ struct tok_flux_trace {
   double theta_up; // Upper poloidal coordinate of the full block segment [rad].
   int n; // Number of reference points in the row.
   bool sweep_r; // True if the segment was traced at fixed R, false for fixed Z.
+  bool through_midplane; // For a cached separatrix, the midplane phase reference lies inside the row.
   bool fixed_first; // True if the first reference point is at theta_lo, false for theta_up.
   struct tok_arc_point *points; // Row-owned buffer of refined points in traversal order.
   size_t count; // Number of refined points in the buffer.
@@ -42,7 +43,7 @@ struct arc_length_ctx {
   const struct gkyl_tok_geo *geo;
   double rplate; // Major radius at the selected divertor plate of this block.
   double rplate_upper; // Upper SOL strike radius when both plate intersections are prescribed.
-  struct tok_flux_trace *node_trace; // Pass-owned half-domain separatrix or LSN SOL row.
+  struct tok_flux_trace *node_trace; // Pass-owned separatrix segment or LSN SOL row.
   struct tok_ray_map *ray_map; // Opt-in X-point rays and current row, owned by this geometry pass.
   struct tok_phase_station *phase; // Pass-owned buffer, reused across radial rows.
   size_t phase_count, phase_capacity; // Valid angle stations and allocated station count.
