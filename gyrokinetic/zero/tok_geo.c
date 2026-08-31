@@ -2534,29 +2534,31 @@ bool
 tok_lsn_exact_row(const struct arc_length_ctx *ctx, struct tok_flux_trace *row)
 {
   const struct gkyl_tok_geo *geo = ctx->geo;
-  if (!(ctx->zmax > ctx->zmin_left && ctx->zmax > ctx->zmin_right)) {
+  bool core = ctx->ftype == GKYL_GEOMETRY_TOKAMAK_CORE, sep = ctx->psi == geo->psisep;
+  if (core && !sep) {
+    return false;
+  }
+  if (!core && !(ctx->zmax > ctx->zmin_left && ctx->zmax > ctx->zmin_right)) {
     return false;
   }
   const double *rx, *zx;
-  bool sep = ctx->psi == geo->psisep;
-  if (sep && (tok_geo_xpts(geo, &rx, &zx) < 1 || zx[0] < fmax(ctx->zmin_left, ctx->zmin_right) ||
-              zx[0] >= geo->zmaxis || zx[0] >= ctx->zmax)) {
+  if (sep && (tok_geo_xpts(geo, &rx, &zx) < 1 || zx[0] >= geo->zmaxis || zx[0] >= ctx->zmax ||
+              (!core && zx[0] < fmax(ctx->zmin_left, ctx->zmin_right)))) {
     return false;
   }
 
-  // Store the outer strike, both flanks of the upper turn, and the inner strike.
-  // On the separatrix the row visits the same saddle once on each flank.
-  row->n = sep ? 6 : 4;
+  // The closed core uses the segment between the SOL row's two visits to the lower saddle.
+  // Both traverse the outboard flank first, cross the upper turn, and return on the inboard flank.
+  row->n = sep && !core ? 6 : 4;
   int top = row->n / 2 - 1, last = row->n - 1;
   row->z[0] = ctx->zmin_right;
   row->z[top] = row->z[top + 1] = ctx->zmax;
   row->z[last] = ctx->zmin_left;
-  if (sep) {
-    row->r[1] = row->r[last - 1] = rx[0];
-    row->z[1] = row->z[last - 1] = zx[0];
-  }
+  int saddle = core ? 0 : 1;
   for (int i = 0; i < row->n; ++i) {
-    if (sep && (i == 1 || i == last - 1)) {
+    if (sep && (i == saddle || i == last - saddle)) {
+      row->r[i] = rx[0];
+      row->z[i] = zx[0];
       continue;
     }
     if (!tok_nearest_contour_crossing(
@@ -2581,8 +2583,10 @@ tok_lsn_exact_row(const struct arc_length_ctx *ctx, struct tok_flux_trace *row)
     }
     row->s[i] = row->points[row->count - 1].arc;
   }
-  row->theta_lo = -M_PI;
-  row->theta_up = M_PI;
+  if (!core) {
+    row->theta_lo = -M_PI;
+    row->theta_up = M_PI;
+  }
   row->fixed_first = geo->theta_orientation > 0;
   return row->s[top] > 0 && row->s[last] > row->s[top];
 }
@@ -2974,9 +2978,10 @@ tok_midplane_phase(
 static void
 tok_prepare_row_phase(struct arc_length_ctx *ctx, const struct tok_flux_trace *row, bool midplane)
 {
-  bool lsn = tok_is_lsn_sol(ctx->ftype);
+  // LSN traces mark their grid-height crossings and turning points when measuring the arc.
+  bool use_marked = row->points[0].phase_station;
   size_t n = row->n;
-  if (lsn) {
+  if (use_marked) {
     n = 0;
     for (size_t j = 0; j < row->count; ++j) {
       n += row->points[j].phase_station;
@@ -2990,7 +2995,7 @@ tok_prepare_row_phase(struct arc_length_ctx *ctx, const struct tok_flux_trace *r
   size_t j = 0;
   for (size_t i = 0; i < n; ++i) {
     struct tok_phase_station *s = &ctx->phase[i];
-    if (lsn) {
+    if (use_marked) {
       while (!row->points[j].phase_station) {
         ++j;
       }
@@ -3187,6 +3192,34 @@ tok_release_node_traces(struct arc_length_ctx *ctx)
 }
 
 /**
+ * Reference the closed core phase to its outboard midplane. Locate the upper turn for the
+ * Z-based phase evaluator if the contour integral could not be prepared.
+ *
+ * @param ctx Current core flux and phase buffer.
+ * @param row Measured core row, in its stored traversal order.
+ */
+static void
+tok_prepare_core_phase(struct arc_length_ctx *ctx, const struct tok_flux_trace *row)
+{
+  tok_prepare_row_phase(ctx, row, true);
+  if (ctx->phase_count) {
+    return;
+  }
+
+  int top = 0;
+  for (int i = 1; i < row->n; ++i) {
+    if (row->z[i] > row->z[top]) {
+      top = i;
+    }
+  }
+  double fraction = row->s[top] / row->s[row->n - 1];
+  double width = row->theta_up - row->theta_lo;
+  ctx->ray_map->upper_theta = row->fixed_first ? row->theta_lo + fraction * width :
+                                                 row->theta_up - fraction * width;
+  ctx->ray_map->phase_period = ctx->psi == ctx->geo->psisep ? 0 : 2 * M_PI * qprofile_func(ctx);
+}
+
+/**
  * Prepare the ordered row for an LSN SOL block, a straight ray or a half-domain separatrix.
  *
  * @param inp Block topology and geometry inputs.
@@ -3229,6 +3262,13 @@ tok_prepare_node_trace(
   map->use_row = true;
   struct tok_flux_trace *row = &map->row;
   bool closed_core = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE;
+  if (closed_core && ctx->psi == geo->psisep && tok_lsn_exact_row(ctx, row)) {
+    tok_prepare_core_phase(ctx, row);
+    return true;
+  }
+  // Regular ray traces are stored in increasing theta. Restore their layout after a separatrix visit.
+  row->fixed_first = true;
+  row->n = TOK_SEP_TRACE_N;
   if (mid_sol || (!closed_core && ctx->psi == geo->psisep)) {
     // Trace each half from the same midplane crossing to stay on this block's flank.
     bool right = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R ||
@@ -3268,18 +3308,10 @@ tok_prepare_node_trace(
     abort();
   }
   tok_measure_trace(geo, ctx->psi, row);
-  tok_prepare_row_phase(ctx, row, true);
-  if (closed_core && !ctx->phase_count) {
-    // Both ends of a regular row have identical (R,Z), one toroidal winding apart.
-    int top = 0;
-    for (int i = 1; i < row->n; ++i) {
-      if (row->z[i] > row->z[top]) {
-        top = i;
-      }
-    }
-    map->upper_theta =
-      row->theta_lo + (row->theta_up - row->theta_lo) * row->s[top] / row->s[row->n - 1];
-    map->phase_period = ctx->psi == geo->psisep ? 0 : 2 * M_PI * qprofile_func(ctx);
+  if (closed_core) {
+    tok_prepare_core_phase(ctx, row);
+  } else {
+    tok_prepare_row_phase(ctx, row, true);
   }
   return true;
 }

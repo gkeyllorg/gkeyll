@@ -1485,13 +1485,13 @@ bool tok_phi_integral(
 );
 
 /**
- * Trace a lower-single-null SOL row at the equilibrium grid heights and measure its poloidal arc.
+ * Measure the lower-single-null SOL trace or its closed core separatrix at equilibrium grid heights.
  *
  * @param ctx Current flux, branch radii, strike heights and upper turning height.
  * @param row Reusable trace, zero-initialized on first use. On success its reference points are
- *   the two strikes, the two sides of the upper turn, and both visits to the saddle on the separatrix.
+ *   the two sides of the upper turn, both saddle visits on the separatrix, and the strikes for SOL rows.
  *   The caller owns row->points, including after failure.
- * @return True if the complete plate-to-plate row was measured.
+ * @return True if the complete requested row was measured.
  */
 bool tok_lsn_exact_row(const struct arc_length_ctx *ctx, struct tok_flux_trace *row);
 
