@@ -199,6 +199,10 @@ struct gkyl_tok_geo_grid_inp {
     straight_core_xpt_ray; // Place CORE_L and CORE_R interfaces on straight rays from their X-points.
   bool
     straight_xpt_ray; // Place the closed LSN core seam and split-core, PF, and split DN SOL interfaces on straight X-point rays.
+
+  // Normalized separatrix interval assigned by the extent query, ordered as for outward-increasing psi.
+  double arc_frac_lo, arc_frac_hi;
+  bool arc_frac_valid; // True when the query returned a finite, increasing interval.
 };
 
 /**
@@ -340,14 +344,14 @@ void gkyl_tok_geo_calc_surface(
   struct gkyl_position_map *position_map
 );
 
-/*
- * Get grid extents for a block type based on a global normalization factor
- * and a cut at the arc length of the X-point on the separatrix
- * @param inp grid input
- * @param geo tokamak geometry object
- * @param theta_lo on output the lower grid extent
- * @param theta_up on output the upper grid extent
- * */
+/**
+ * Compute the poloidal bounds of a block and record the normalized separatrix interval they assign.
+ *
+ * @param inp Block configuration. Receives arc_frac_lo, arc_frac_hi and arc_frac_valid.
+ * @param geo Tokamak geometry supplying the active equilibrium and traversal direction.
+ * @param theta_lo Output lower computational poloidal bound [rad].
+ * @param theta_up Output upper computational poloidal bound [rad].
+ */
 void gkyl_tok_geo_set_extent(
   struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo, double *theta_up
 );

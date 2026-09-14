@@ -4561,6 +4561,13 @@ gkyl_tok_geo_set_extent(
 )
 {
   tok_geo_set_extent(inp, geo, theta_lo, theta_up);
+  // Reversing B_p exchanges the computational endpoints of the same physical segment.
+  double ref_lo = geo->theta_orientation > 0 ? *theta_lo : -*theta_up;
+  double ref_hi = geo->theta_orientation > 0 ? *theta_up : -*theta_lo;
+  inp->arc_frac_lo = (ref_lo + M_PI) / (2.0 * M_PI);
+  inp->arc_frac_hi = (ref_hi + M_PI) / (2.0 * M_PI);
+  inp->arc_frac_valid = gkyl_is_dfinite(inp->arc_frac_lo) && gkyl_is_dfinite(inp->arc_frac_hi) &&
+                        inp->arc_frac_hi > inp->arc_frac_lo;
 }
 
 struct gkyl_tok_geo_stat

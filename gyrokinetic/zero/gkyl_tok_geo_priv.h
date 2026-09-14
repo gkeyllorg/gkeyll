@@ -1442,11 +1442,17 @@ void tok_find_endpoints(
   double *arc_memo_left, double *arc_memo_right
 );
 
-/*
- * Used to set theta extents when using a global normalization factor
- * */
+/**
+ * Find the reference block's computational bounds for use in tracing or in a public extent query.
+ *
+ * @param inp Block configuration.
+ * @param geo Tokamak geometry supplying the active equilibrium and traversal direction.
+ * @param theta_lo Output lower computational poloidal bound [rad].
+ * @param theta_up Output upper computational poloidal bound [rad].
+ */
 void tok_geo_set_extent(
-  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo, double *theta_up
+  const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo,
+  double *theta_up
 );
 
 /*

@@ -310,7 +310,8 @@ tok_require_xpts(const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_
 
 void
 tok_geo_set_extent(
-  struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo, double *theta_up
+  const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo,
+  double *theta_up
 )
 {
   geo->rleft = inp->rleft;
@@ -644,6 +645,8 @@ tok_geo_set_extent(
       *theta_lo = M_PI - del - arcL_r / arcL_tot * 2.0 * M_PI;
       *theta_up = M_PI - del;
     }
+  } else {
+    gkyl_exit("No poloidal extent is defined for this tokamak block type.");
   }
 
   // Computational theta increases along B_p. Reverse bounds without exchanging

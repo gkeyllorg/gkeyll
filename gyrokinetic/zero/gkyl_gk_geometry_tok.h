@@ -8,15 +8,15 @@
  */
 struct gk_geometry *gkyl_gk_geometry_tok_new(struct gkyl_gk_geometry_inp *geometry_inp);
 
-/*
- * Set the lower and upper z-direction grid extents of a tokamak block
+/**
+ * Compute a tokamak block's poloidal bounds and the normalized separatrix interval they assign.
  *
- * @param efit info efit input info
- * @param grid_info computational grid input info
- * @param theta_lo on output lower extent in z direction
- * @param theta_up on output upper extent in z direction
- * */
+ * @param efit_info Equilibrium input used to locate the block.
+ * @param grid_info Block configuration. Receives arc_frac_lo, arc_frac_hi and arc_frac_valid.
+ * @param theta_lo Output lower computational poloidal bound [rad].
+ * @param theta_up Output upper computational poloidal bound [rad].
+ */
 void gkyl_gk_geometry_tok_set_grid_extents(
-  struct gkyl_efit_inp efit_info, struct gkyl_tok_geo_grid_inp grid_info, double *theta_lo,
+  struct gkyl_efit_inp efit_info, struct gkyl_tok_geo_grid_inp *grid_info, double *theta_lo,
   double *theta_up
 );
