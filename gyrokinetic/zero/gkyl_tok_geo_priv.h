@@ -38,9 +38,17 @@ struct tok_phase_station {
   double phi; // Toroidal angle from the row's reference [rad].
 };
 
+// Affine map from the block's theta labels to the theta used to trace its physical arc.
+struct tok_theta_map {
+  double block_lo; // Origin in computational theta [rad].
+  double contour_lo; // Corresponding origin in contour theta [rad].
+  double slope; // Positive derivative of contour theta with respect to block theta.
+};
+
 // Function context to pass to root finder
 struct arc_length_ctx {
   const struct gkyl_tok_geo *geo;
+  struct tok_theta_map theta_map; // Shared by all flux rows in this geometry pass.
   double rplate; // Major radius at the selected divertor plate of this block.
   double rplate_upper; // Upper SOL strike radius when both plate intersections are prescribed.
   struct tok_flux_trace *node_trace; // Pass-owned separatrix segment or LSN SOL row.

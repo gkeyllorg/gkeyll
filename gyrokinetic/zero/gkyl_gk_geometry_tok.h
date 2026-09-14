@@ -12,7 +12,7 @@ struct gk_geometry *gkyl_gk_geometry_tok_new(struct gkyl_gk_geometry_inp *geomet
  * Compute a tokamak block's poloidal bounds and the normalized separatrix interval they assign.
  *
  * @param efit_info Equilibrium input used to locate the block.
- * @param grid_info Block configuration. Receives arc_frac_lo, arc_frac_hi and arc_frac_valid.
+ * @param grid_info Block configuration. Receives the arc fractions, their validity and the complete block theta bounds.
  * @param theta_lo Output lower computational poloidal bound [rad].
  * @param theta_up Output upper computational poloidal bound [rad].
  */

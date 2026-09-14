@@ -2887,7 +2887,118 @@ test_tok_core_ray_placement_ho(void)
   }
 }
 
+// Relabel a split SOL block and compare its physical nodes and tangents at equal cell fractions.
+static void
+test_tok_block_relative_theta_ho(void)
+{
+  for (int cocos = 1; cocos <= 3; cocos += 2) {
+    for (int ray = 0; ray <= 1; ++ray) {
+      TEST_CASE_("COCOS %d, straight ray %d", cocos, ray);
+      struct gkyl_gk_geometry_inp inp = {
+        .geometry_id = GKYL_GEOMETRY_TOKAMAK,
+        .efit_info =
+          {
+            .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+            .rz_poly_order = 2,
+            .flux_poly_order = 1,
+            .reflect = true,
+            .eqdsk_cocos_index = cocos,
+          },
+        .tok_grid_info =
+          {
+            .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID,
+            .straight_xpt_ray = ray,
+            .rmin = 0.1,
+            .rmax = 2.,
+            .rleft = 0.2,
+            .rright = 1.5,
+            .rclose = 1.5,
+            .zmin = -1.4,
+            .zmax = 1.4,
+            .use_cubics = cocos == 3,
+          },
+      };
+      struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, &inp.tok_grid_info);
+      double lo[] = {tok->psisep, -0.01, 0},
+             hi[] = {tok->psisep + tok->theta_orientation * 0.002, 0.01, 0};
+      gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &lo[2], &hi[2]);
+      gkyl_tok_geo_release(tok);
+      gkyl_cart_modal_serendip(&inp.basis, 3, 1);
+
+      // Give the same physical arc half as much computational theta, with a shifted origin.
+      double width = hi[2] - lo[2];
+      struct gk_geometry *geom[3];
+      struct gkyl_position_map_inp map = {
+        .id = cocos == 1 ? GKYL_PMAP_USER_INPUT_W_DERIVATIVE : GKYL_PMAP_XPT_COMPRESSION,
+        .compression_factor = 0.8,
+      };
+      for (int i = 0; i < 3; ++i) {
+        if (i == 1) {
+          lo[2] += 2 * width;
+          hi[2] = lo[2] + width / 2;
+          inp.tok_grid_info.block_theta_lo = lo[2];
+          inp.tok_grid_info.block_theta_up = hi[2];
+        } else if (i == 2) {
+          // Crop one cell from each end of the relabeled grid, keeping its full-block bounds.
+          lo[2] += inp.grid.dx[2];
+          hi[2] -= inp.grid.dx[2];
+        }
+        gkyl_rect_grid_init(&inp.grid, 3, lo, hi, (int[]){1, 1, i == 2 ? 4 : 6});
+        gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+        inp.global = inp.geo_local = inp.geo_global = inp.local;
+        inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
+        inp.geo_grid = inp.grid;
+        inp.geo_basis = inp.basis;
+        // Exercise the position-map chain rule as well as uniform theta.
+        inp.position_map = gkyl_position_map_new(
+          map, inp.grid, inp.local, inp.local_ext, inp.global, inp.global_ext, inp.basis
+        );
+        geom[i] = gkyl_gk_geometry_tok_new(&inp);
+        gkyl_position_map_release(inp.position_map);
+      }
+
+      // Corners, volume nodes and all face directions must retain R, Z and unwrapped phase.
+      double error = 0;
+      compare_nodes(
+        geom[1]->geo_corn.mc2p_nodal, geom[0]->geo_corn.mc2p_nodal, &geom[1]->nrange_corn,
+        &geom[0]->nrange_corn, 2, 0, &error, "relabeled corners"
+      );
+      compare_nodes(
+        geom[2]->geo_corn.mc2p_nodal, geom[1]->geo_corn.mc2p_nodal, &geom[2]->nrange_corn,
+        &geom[1]->nrange_corn, 2, 1, &error, "cropped relabeled corners"
+      );
+      TEST_CHECK(error < 1e-8);
+      TEST_MSG("Maximum relative corner error %.12g", error);
+      for (int dir = -1; dir < 3; ++dir) {
+        const struct gkyl_range *range = dir < 0 ? &geom[0]->nrange_int :
+                                                   &geom[0]->nrange_surf[dir];
+        const struct gkyl_array *pos[2], *tan[2];
+        for (int i = 0; i < 2; ++i) {
+          pos[i] = dir < 0 ? geom[i]->geo_int.mc2p_nodal : geom[i]->geo_surf[dir].mc2p_nodal_fd;
+          tan[i] = dir < 0 ? geom[i]->geo_int.ddtheta_nodal : geom[i]->geo_surf[dir].ddtheta_nodal;
+        }
+        struct gkyl_range_iter iter;
+        gkyl_range_iter_init(&iter, range);
+        while (gkyl_range_iter_next(&iter)) {
+          long loc = gkyl_range_idx(range, iter.idx);
+          const double *a = gkyl_array_cfetch(pos[0], loc), *b = gkyl_array_cfetch(pos[1], loc);
+          const double *da = gkyl_array_cfetch(tan[0], loc), *db = gkyl_array_cfetch(tan[1], loc);
+          for (int k = 0; k < 3; ++k) {
+            TEST_CHECK(fabs(a[k] - b[k]) < 1e-8);
+            // Halving the theta width doubles each component of the physical tangent.
+            TEST_CHECK(fabs(db[k] / 2 - da[k]) < 1e-8 * fmax(1., fabs(da[k])));
+          }
+        }
+      }
+      gkyl_gk_geometry_release(geom[2]);
+      gkyl_gk_geometry_release(geom[1]);
+      gkyl_gk_geometry_release(geom[0]);
+    }
+  }
+}
+
 TEST_LIST = {
+  {"test_tok_block_relative_theta_ho", test_tok_block_relative_theta_ho},
   {"test_tok_lsn_sol_arc_ho", test_tok_lsn_sol_arc_ho},
   {"test_tok_lsn_shared_separatrix_ho", test_tok_lsn_shared_separatrix_ho},
   {"test_tok_half_dn_shared_separatrix_ho", test_tok_half_dn_shared_separatrix_ho},

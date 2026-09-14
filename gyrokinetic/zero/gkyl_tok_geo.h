@@ -203,6 +203,9 @@ struct gkyl_tok_geo_grid_inp {
   // Normalized separatrix interval assigned by the extent query, ordered as for outward-increasing psi.
   double arc_frac_lo, arc_frac_hi;
   bool arc_frac_valid; // True when the query returned a finite, increasing interval.
+  // Computational theta bounds of the complete block. Keep these when cropping the grid.
+  // To relabel the block, change these bounds and retain the assigned arc fractions.
+  double block_theta_lo, block_theta_up;
 };
 
 /**
@@ -347,7 +350,7 @@ void gkyl_tok_geo_calc_surface(
 /**
  * Compute the poloidal bounds of a block and record the normalized separatrix interval they assign.
  *
- * @param inp Block configuration. Receives arc_frac_lo, arc_frac_hi and arc_frac_valid.
+ * @param inp Block configuration. Receives the arc fractions, their validity and the complete block theta bounds.
  * @param geo Tokamak geometry supplying the active equilibrium and traversal direction.
  * @param theta_lo Output lower computational poloidal bound [rad].
  * @param theta_up Output upper computational poloidal bound [rad].

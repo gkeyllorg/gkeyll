@@ -3090,6 +3090,47 @@ tok_trace_midplane_row(
 }
 
 /**
+ * Pair a complete block's computational bounds with its assigned separatrix arc.
+ *
+ * @param inp Block configuration and arc fractions returned by the extent query.
+ * @param orientation Sign of the outward flux change in the internal COCOS 3 convention.
+ * @return Affine theta map, or the identity for a block with the original labeling.
+ */
+static struct tok_theta_map
+tok_block_theta_map(const struct gkyl_tok_geo_grid_inp *inp, int orientation)
+{
+  double lo = inp->block_theta_lo, up = inp->block_theta_up;
+  double frac_lo = inp->arc_frac_lo, frac_hi = inp->arc_frac_hi;
+  // Compare in fraction space so the default labels retain their exact endpoints.
+  if (!inp->arc_frac_valid || (frac_lo == ((orientation > 0 ? lo : -up) + M_PI) / (2 * M_PI) &&
+                               frac_hi == ((orientation > 0 ? up : -lo) + M_PI) / (2 * M_PI))) {
+    return (struct tok_theta_map){.slope = 1.0};
+  }
+
+  if (!(up > lo && frac_hi > frac_lo)) {
+    gkyl_exit("Tokamak block theta and arc intervals must have positive width.");
+  }
+  return (struct tok_theta_map){
+    .block_lo = lo,
+    .contour_lo = orientation > 0 ? (2 * frac_lo - 1) * M_PI : (1 - 2 * frac_hi) * M_PI,
+    .slope = (2 * M_PI) * (frac_hi - frac_lo) / (up - lo),
+  };
+}
+
+/**
+ * Convert a position-mapped theta label to the coordinate used for arc inversion and tracing.
+ *
+ * @param map Affine theta map for the complete block.
+ * @param theta Position-mapped block coordinate [rad].
+ * @return Coordinate on the reference contour [rad].
+ */
+static inline double
+tok_contour_theta(const struct tok_theta_map *map, double theta)
+{
+  return map->contour_lo + (theta - map->block_lo) * map->slope;
+}
+
+/**
  * Trace a block segment between its physical endpoints and reuse the separatrix on later visits.
  *
  * @param inp Block topology, branch reference radii and computational grid.
@@ -3187,8 +3228,8 @@ tok_prepare_segment_trace(
     // A grid spanning more than this segment still needs the full-contour mapper.
     tok_geo_set_extent(inp, geo, &trace->theta_lo, &trace->theta_up);
     const double tol = 64 * DBL_EPSILON * M_PI;
-    if (inp->cgrid.lower[2] < trace->theta_lo - tol ||
-        inp->cgrid.upper[2] > trace->theta_up + tol) {
+    if (tok_contour_theta(&ctx->theta_map, inp->cgrid.lower[2]) < trace->theta_lo - tol ||
+        tok_contour_theta(&ctx->theta_map, inp->cgrid.upper[2]) > trace->theta_up + tol) {
       trace->n = 0;
       return false;
     }
@@ -3357,6 +3398,24 @@ tok_prepare_node_trace(
 }
 
 /**
+ * Locate a contour sample as a fraction of the ordered trace, snapping roundoff at the endpoints.
+ *
+ * @param row Ordered trace with its reference theta bounds and traversal direction.
+ * @param theta Contour theta of the sample [rad].
+ * @return Fraction measured from the first trace point.
+ */
+static inline double
+tok_trace_fraction(const struct tok_flux_trace *row, double theta)
+{
+  double f = (row->fixed_first ? theta - row->theta_lo : row->theta_up - theta) /
+             (row->theta_up - row->theta_lo);
+  if (fabs(f) <= 64 * DBL_EPSILON) {
+    return 0;
+  }
+  return fabs(1 - f) <= 64 * DBL_EPSILON ? 1 : f;
+}
+
+/**
  * Locate a node by poloidal arc length and project it back onto the selected flux contour.
  *
  * @param ctx Flux row with its prepared trace. Receives the local sweep direction.
@@ -3373,7 +3432,7 @@ tok_sample_node_trace(
   bool ray_row = ctx->ray_map && ctx->ray_map->use_row;
   const struct tok_flux_trace *t = ray_row ? &ctx->ray_map->row : ctx->node_trace;
   double width = t->theta_up - t->theta_lo, total = t->s[t->n - 1];
-  double frac = t->fixed_first ? (theta - t->theta_lo) / width : (t->theta_up - theta) / width;
+  double frac = tok_trace_fraction(t, theta);
   if (ray_row && (frac < -64 * DBL_EPSILON || frac > 1 + 64 * DBL_EPSILON)) {
     gkyl_exit("Mapped theta is outside the straight-ray block extent.");
   }
@@ -3476,8 +3535,7 @@ tok_row_phase(const struct arc_length_ctx *ctx, double r, double z, double theta
   const struct tok_flux_trace *row = ctx->ray_map && ctx->ray_map->use_row ? &ctx->ray_map->row :
                                                                              ctx->node_trace;
   size_t lo = 0, hi = ctx->phase_count - 1;
-  double width = row->theta_up - row->theta_lo;
-  double frac = (row->fixed_first ? theta - row->theta_lo : row->theta_up - theta) / width;
+  double frac = tok_trace_fraction(row, theta);
   double target = frac * ctx->phase[hi].arc;
   while (hi - lo > 1) {
     size_t mid = lo + (hi - lo) / 2;
@@ -3705,6 +3763,7 @@ gkyl_tok_geo_calc(
 
   struct arc_length_ctx arc_ctx = {
     .geo = geo,
+    .theta_map = tok_block_theta_map(inp, geo->theta_orientation),
     .arc_memo = arc_memo,
     .arc_memo_right = arc_memo_right,
     .arc_memo_left = arc_memo_left,
@@ -3766,7 +3825,7 @@ gkyl_tok_geo_calc(
         // Non-uniform theta
         double Theta_curr;
         position_map->maps[2](0.0, &theta_curr, &Theta_curr, position_map->ctxs[2]);
-        theta_curr = Theta_curr;
+        theta_curr = tok_contour_theta(&arc_ctx.theta_map, Theta_curr);
         arcL_curr = (geo->theta_orientation * theta_curr + M_PI) / (2 * M_PI / arc_ctx.arcL_tot);
 
         double r_curr = 0.0, trace_dcoord = 0.0;
@@ -3876,7 +3935,7 @@ gkyl_tok_geo_calc(
         mc2p_n[Z_IDX] = phi_curr;
         mc2nu_n[X_IDX] = psi_curr;
         mc2nu_n[Y_IDX] = alpha_curr;
-        mc2nu_n[Z_IDX] = theta_curr;
+        mc2nu_n[Z_IDX] = Theta_curr;
         bmag_n[0] = bmag_func(r_curr, z_curr, &arc_ctx);
       }
     }
@@ -4017,6 +4076,7 @@ gkyl_tok_geo_calc_interior(
 
   struct arc_length_ctx arc_ctx = {
     .geo = geo,
+    .theta_map = tok_block_theta_map(inp, geo->theta_orientation),
     .arc_memo = arc_memo,
     .arc_memo_right = arc_memo_right,
     .arc_memo_left = arc_memo_left,
@@ -4093,7 +4153,8 @@ gkyl_tok_geo_calc_interior(
           double dTheta_dtheta = tok_position_map_slope(
             position_map, 2, theta_curr, delta_theta, up->grid.lower[2], up->grid.upper[2]
           );
-          theta_curr = Theta_curr;
+          dTheta_dtheta *= arc_ctx.theta_map.slope;
+          theta_curr = tok_contour_theta(&arc_ctx.theta_map, Theta_curr);
           arcL_curr = (geo->theta_orientation * theta_curr + M_PI) / (2 * M_PI / arc_ctx.arcL_tot);
 
           double r_curr = 0.0, trace_dcoord = 0.0;
@@ -4303,6 +4364,7 @@ gkyl_tok_geo_calc_surface(
 
   struct arc_length_ctx arc_ctx = {
     .geo = geo,
+    .theta_map = tok_block_theta_map(inp, geo->theta_orientation),
     .arc_memo = arc_memo,
     .arc_memo_right = arc_memo_right,
     .arc_memo_left = arc_memo_left,
@@ -4387,7 +4449,8 @@ gkyl_tok_geo_calc_surface(
           double dTheta_dtheta = tok_position_map_slope(
             position_map, 2, theta_curr, delta_theta, up->grid.lower[2], up->grid.upper[2]
           );
-          theta_curr = Theta_curr;
+          dTheta_dtheta *= arc_ctx.theta_map.slope;
+          theta_curr = tok_contour_theta(&arc_ctx.theta_map, Theta_curr);
           arcL_curr = (geo->theta_orientation * theta_curr + M_PI) / (2 * M_PI / arc_ctx.arcL_tot);
 
           double r_curr = 0.0, trace_dcoord = 0.0;
@@ -4562,6 +4625,8 @@ gkyl_tok_geo_set_extent(
 {
   tok_geo_set_extent(inp, geo, theta_lo, theta_up);
   // Reversing B_p exchanges the computational endpoints of the same physical segment.
+  inp->block_theta_lo = *theta_lo;
+  inp->block_theta_up = *theta_up;
   double ref_lo = geo->theta_orientation > 0 ? *theta_lo : -*theta_up;
   double ref_hi = geo->theta_orientation > 0 ? *theta_up : -*theta_lo;
   inp->arc_frac_lo = (ref_lo + M_PI) / (2.0 * M_PI);

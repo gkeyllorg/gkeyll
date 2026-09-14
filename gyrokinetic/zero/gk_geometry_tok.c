@@ -180,30 +180,35 @@ gkyl_gk_geometry_tok_new(struct gkyl_gk_geometry_inp *geometry_inp)
   struct gk_geometry *gk_geom;
 
   if (geometry_inp->position_map->id == GKYL_PMAP_XPT_COMPRESSION) {
+    struct gkyl_efit *efit = gkyl_efit_new(&geometry_inp->efit_info);
+    const struct gkyl_tok_geo_grid_inp *block = &geometry_inp->tok_grid_info;
+    // Compression acts on the complete block, including when the simulation grids only part of it.
+    double lo = block->arc_frac_valid ? block->block_theta_lo : geometry_inp->geo_grid.lower[2];
+    double up = block->arc_frac_valid ? block->block_theta_up : geometry_inp->geo_grid.upper[2];
     double zcenter, zcut, len;
-    switch (geometry_inp->tok_grid_info.ftype) {
+    switch (block->ftype) {
       case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID:
       case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID:
-        len = geometry_inp->tok_grid_info.half_domain ?
-                2.0 * (geometry_inp->geo_grid.upper[2] - geometry_inp->geo_grid.lower[2]) :
-                geometry_inp->geo_grid.upper[2] - geometry_inp->geo_grid.lower[2];
+        len = block->half_domain ? 2.0 * (up - lo) : up - lo;
         zcut = len / 2.0;
-        zcenter = 0.0;
+        // On a half block the midplane is one endpoint. A full block compresses both X-points.
+        bool midplane_at_upper = (block->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID) ==
+                                 (efit->sibry > efit->simag);
+        zcenter = block->half_domain ? (midplane_at_upper ? up : lo) : lo + zcut;
+        if (!block->arc_frac_valid) {
+          zcenter = 0.0;
+        }
         break;
       case GKYL_GEOMETRY_TOKAMAK_CORE_R:
       case GKYL_GEOMETRY_TOKAMAK_CORE:
       case GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID:
-        len = geometry_inp->tok_grid_info.half_domain ?
-                2.0 * (geometry_inp->geo_grid.upper[2] - geometry_inp->geo_grid.lower[2]) :
-                geometry_inp->geo_grid.upper[2] - geometry_inp->geo_grid.lower[2];
-        zcenter = geometry_inp->geo_grid.lower[2] + len / 2.0;
+        len = block->half_domain ? 2.0 * (up - lo) : up - lo;
+        zcenter = lo + len / 2.0;
         zcut = len / 2.0;
         break;
       case GKYL_GEOMETRY_TOKAMAK_CORE_L:
-        len = geometry_inp->tok_grid_info.half_domain ?
-                2.0 * (geometry_inp->geo_grid.upper[2] - geometry_inp->geo_grid.lower[2]) :
-                geometry_inp->geo_grid.upper[2] - geometry_inp->geo_grid.lower[2];
-        zcenter = geometry_inp->geo_grid.upper[2] - len / 2.0;
+        len = block->half_domain ? 2.0 * (up - lo) : up - lo;
+        zcenter = up - len / 2.0;
         zcut = len / 2.0;
         break;
       case GKYL_GEOMETRY_TOKAMAK_PF_LO_R:
@@ -211,10 +216,8 @@ gkyl_gk_geometry_tok_new(struct gkyl_gk_geometry_inp *geometry_inp)
       case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO:
       case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP:
       case GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO:
-        len = geometry_inp->geo_grid.upper[2] - geometry_inp->geo_grid.lower[2];
-        zcenter = geometry_inp->position_map->xpt_ctx->compress_divertor ?
-                    geometry_inp->geo_grid.lower[2] + len / 2.0 :
-                    geometry_inp->geo_grid.lower[2];
+        len = up - lo;
+        zcenter = geometry_inp->position_map->xpt_ctx->compress_divertor ? lo + len / 2.0 : lo;
         zcut = geometry_inp->position_map->xpt_ctx->compress_divertor ? len / 2.0 : len;
         break;
       case GKYL_GEOMETRY_TOKAMAK_PF_LO_L:
@@ -222,10 +225,8 @@ gkyl_gk_geometry_tok_new(struct gkyl_gk_geometry_inp *geometry_inp)
       case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP:
       case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO:
       case GKYL_GEOMETRY_TOKAMAK_LSN_SOL_UP:
-        len = geometry_inp->geo_grid.upper[2] - geometry_inp->geo_grid.lower[2];
-        zcenter = geometry_inp->position_map->xpt_ctx->compress_divertor ?
-                    geometry_inp->geo_grid.upper[2] - len / 2.0 :
-                    geometry_inp->geo_grid.upper[2];
+        len = up - lo;
+        zcenter = geometry_inp->position_map->xpt_ctx->compress_divertor ? up - len / 2.0 : up;
         zcut = geometry_inp->position_map->xpt_ctx->compress_divertor ? len / 2.0 : len;
         break;
       default:
@@ -233,7 +234,6 @@ gkyl_gk_geometry_tok_new(struct gkyl_gk_geometry_inp *geometry_inp)
     }
 
     double w = geometry_inp->geo_grid.upper[0] - geometry_inp->geo_grid.lower[0];
-    struct gkyl_efit *efit = gkyl_efit_new(&geometry_inp->efit_info);
     double psisep = geometry_inp->tok_grid_info.use_cubics ? efit->psisep_cubic : efit->psisep;
     gkyl_efit_release(efit);
     gkyl_position_map_set_compression(geometry_inp->position_map, zcut, zcenter, w, psisep);
