@@ -1513,56 +1513,159 @@ tok_ext_sample_closed_base(
   return gkyl_is_dfinite(residual) && fabs(residual) <= 1e-9 * fmax(1.0, fabs(psi));
 }
 
+/**
+ * Build the closed core reference loop in geometric order, starting at the lower turn.
+ *
+ * @param geo Equilibrium with core branch references.
+ * @param psi Flux of the regular surface.
+ * @param zlo Lower turning height [m].
+ * @param zup Upper turning height [m].
+ * @param n Number of stations per flank.
+ * @param br Output reference radii [m], length 2*n-1.
+ * @param bz Output reference heights [m], length 2*n-1.
+ * @param bs Output cumulative chord lengths [m], length 2*n-1.
+ * @return True when both flanks close and each chord has positive length.
+ */
+static bool
+tok_closed_core_base(
+  const struct gkyl_tok_geo *geo, double psi, double zlo, double zup, int n, double *br, double *bz,
+  double *bs
+)
+{
+  const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
+  if (!(grid->lower[1] <= zlo && zlo < geo->zmaxis && geo->zmaxis < zup && zup <= grid->upper[1]) ||
+      !tok_core_trace_to_turn(geo, psi, zlo, n, 0, br, bz) ||
+      !tok_core_trace_to_turn(geo, psi, zup, n, n - 1, br, bz)) {
+    return false;
+  }
+  bs[0] = 0;
+  for (int i = 1; i < 2 * n - 1; ++i) {
+    bs[i] = bs[i - 1] + hypot(br[i] - br[i - 1], bz[i] - bz[i - 1]);
+    if (!gkyl_is_dfinite(bs[i]) || !(bs[i] > bs[i - 1])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Locate a core block endpoint on its reference flank using the crossings at the endpoint height.
+ *
+ * @param geo Tokamak equilibrium.
+ * @param psi Requested surface flux.
+ * @param n Number of reference stations per flank.
+ * @param br Reference loop radii [m].
+ * @param bz Reference loop heights [m].
+ * @param bs Cumulative chord lengths [m].
+ * @param end Physical endpoint (R,Z) [m].
+ * @param arc Output distance from the lower turn [m].
+ * @return True if the endpoint belongs to this loop.
+ */
+static bool
+tok_core_cut_arc(
+  const struct gkyl_tok_geo *geo, double psi, int n, const double *br, const double *bz,
+  const double *bs, const double end[2], double *arc
+)
+{
+  const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
+  if (!gkyl_is_dfinite(end[0]) || !gkyl_is_dfinite(end[1]) || end[0] < grid->lower[0] ||
+      end[0] > grid->upper[0] || end[1] < bz[0] || end[1] > bz[n - 1]) {
+    return false;
+  }
+  double residual = tok_eval_psi_rz(geo, end[0], end[1]) - psi;
+  if (!gkyl_is_dfinite(residual) || fabs(residual) > 1e-9 * fmax(1., fabs(psi))) {
+    return false;
+  }
+
+  double best = DBL_MAX;
+  for (int i = 0; i < 2 * n - 2; ++i) {
+    if (end[1] < fmin(bz[i], bz[i + 1]) || end[1] > fmax(bz[i], bz[i + 1])) {
+      continue;
+    }
+    double dr = br[i + 1] - br[i], dz = bz[i + 1] - bz[i], ds = bs[i + 1] - bs[i];
+    double f = ((end[0] - br[i]) * dr + (end[1] - bz[i]) * dz) / (ds * ds);
+    f = fmin(1., fmax(0., f));
+    double rlin = br[i] + f * dr, zlin = bz[i] + f * dz, d = hypot(end[0] - rlin, end[1] - zlin);
+    if (d >= best || d > ds) {
+      continue;
+    }
+    // Check the branch in its better-conditioned coordinate near a turn.
+    bool sweep_r = fabs(dr) > fabs(dz);
+    double root;
+    if (tok_nearest_contour_crossing(
+          geo, psi, sweep_r, sweep_r ? end[0] : end[1], sweep_r ? zlin : rlin, &root
+        ) &&
+        fabs(root - end[sweep_r ? 1 : 0]) <= 1e-8 * fmax(1., fabs(root))) {
+      best = d;
+      *arc = bs[i] + f * ds;
+    }
+  }
+  return best < DBL_MAX;
+}
+
+/**
+ * Sample the directed arc between two cuts on a regular core loop.
+ *
+ * @param geo Equilibrium in the internal COCOS 3 convention.
+ * @param psi Flux of the regular core surface.
+ * @param zlo Lower turning height [m].
+ * @param zup Upper turning height [m].
+ * @param n Number of output stations including both endpoints.
+ * @param first Starting cut (R,Z) [m] for outward-increasing flux.
+ * @param last Ending cut (R,Z) [m] for outward-increasing flux, or NULL for a complete revolution.
+ * @param r Output major radii [m].
+ * @param z Output heights [m].
+ * @return True when the cuts belong to the same loop and the directed arc can be sampled.
+ */
+static bool
+tok_core_trace_between_cuts(
+  const struct gkyl_tok_geo *geo, double psi, double zlo, double zup, int n, const double first[2],
+  const double *last, double *r, double *z
+)
+{
+  if (n < 5 || n > INT_MAX / 2 || !gkyl_is_dfinite(psi)) {
+    return false;
+  }
+  int nb = 2 * n - 1;
+  double *br = gkyl_malloc(3 * (size_t)nb * sizeof *br), *bz = br + nb, *bs = bz + nb;
+  double start = 0, end = 0;
+  bool ok = tok_closed_core_base(geo, psi, zlo, zup, n, br, bz, bs) &&
+            tok_core_cut_arc(geo, psi, n, br, bz, bs, first, &start);
+  if (ok && last) {
+    ok = tok_core_cut_arc(geo, psi, n, br, bz, bs, last, &end);
+  }
+  if (ok) {
+    double total = bs[nb - 1], arc = total;
+    if (last) {
+      arc = end - start;
+      if (arc < 0) {
+        arc += total;
+      }
+      ok = arc > 0 && arc < total;
+    }
+    // Reversing psi reverses traversal of the same physical segment.
+    for (int i = 1; ok && i < n - 1; ++i) {
+      double target = start + arc * i / (double)(n - 1);
+      int k = geo->theta_orientation > 0 ? i : n - 1 - i;
+      ok = tok_ext_sample_closed_base(geo, psi, br, bz, bs, nb, target, &r[k], &z[k]);
+    }
+    int a = geo->theta_orientation > 0 ? 0 : n - 1, b = n - 1 - a;
+    r[a] = first[0];
+    z[a] = first[1];
+    r[b] = last ? last[0] : first[0];
+    z[b] = last ? last[1] : first[1];
+  }
+  gkyl_free(br);
+  return ok;
+}
+
 bool
 tok_ext_build_closed_core_trace(
   const struct gkyl_tok_geo *geo, double psi, double zlo, double zup, int n, double rseam,
   double zseam, double *r, double *z
 )
 {
-  const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
-  if (n < 5 || n > INT_MAX / 2 || !gkyl_is_dfinite(psi) ||
-      !(grid->lower[1] <= zlo && zlo < geo->zmaxis && geo->zmaxis < zup && zup <= grid->upper[1]) ||
-      !(grid->lower[0] <= rseam && rseam <= grid->upper[0] && zlo <= zseam && zseam <= zup)) {
-    return false;
-  }
-  double residual = tok_eval_psi_rz(geo, rseam, zseam) - psi;
-  if (!gkyl_is_dfinite(residual) || fabs(residual) > 1e-9 * fmax(1.0, fabs(psi))) {
-    return false;
-  }
-
-  int nb = 2 * n - 1;
-  double *br = gkyl_malloc(3 * (size_t)nb * sizeof *br), *bz = br + nb, *bs = bz + nb;
-  bool ok = tok_core_trace_to_turn(geo, psi, zlo, n, 0, br, bz) &&
-            tok_core_trace_to_turn(geo, psi, zup, n, n - 1, br, bz);
-
-  // Locate the seam on the reference loop before sampling one signed revolution.
-  double seam_s = 0, best_d2 = DBL_MAX;
-  bs[0] = 0;
-  for (int i = 0; ok && i < nb - 1; ++i) {
-    double dr = br[i + 1] - br[i], dz = bz[i + 1] - bz[i];
-    double den = dr * dr + dz * dz;
-    if (!(den > 0) || !gkyl_is_dfinite(den)) {
-      ok = false;
-      break;
-    }
-    bs[i + 1] = bs[i] + sqrt(den);
-    double t = ((rseam - br[i]) * dr + (zseam - bz[i]) * dz) / den;
-    t = fmin(1.0, fmax(0.0, t));
-    double d2 = SQ(rseam - (br[i] + t * dr)) + SQ(zseam - (bz[i] + t * dz));
-    if (d2 < best_d2) {
-      best_d2 = d2;
-      seam_s = bs[i] + t * (bs[i + 1] - bs[i]);
-    }
-  }
-  ok = ok && sqrt(best_d2) <= 2 * hypot(grid->dx[0], grid->dx[1]);
-  for (int i = 1; ok && i < n - 1; ++i) {
-    double target = seam_s + geo->theta_orientation * bs[nb - 1] * i / (double)(n - 1);
-    ok = tok_ext_sample_closed_base(geo, psi, br, bz, bs, nb, target, &r[i], &z[i]);
-  }
-  r[0] = r[n - 1] = rseam;
-  z[0] = z[n - 1] = zseam;
-  gkyl_free(br);
-  return ok;
+  return tok_core_trace_between_cuts(geo, psi, zlo, zup, n, (double[]){rseam, zseam}, NULL, r, z);
 }
 
 double
@@ -1593,6 +1696,191 @@ tok_geo_xpts(const struct gkyl_tok_geo *geo, const double **r, const double **z)
   *r = geo->use_cubics ? geo->efit->Rxpt_cubic : geo->efit->Rxpt;
   *z = geo->use_cubics ? geo->efit->Zxpt_cubic : geo->efit->Zxpt;
   return geo->use_cubics ? geo->efit->num_xpts_cubic : geo->efit->num_xpts;
+}
+
+bool
+tok_init_core_ray(
+  const struct gkyl_tok_geo *geo, bool upper, double psi_far, double zlo, double zup,
+  struct tok_core_ray *ray
+)
+{
+  const double *rx, *zx;
+  int nx = tok_geo_xpts(geo, &rx, &zx);
+  if (nx < (upper ? 2 : 1)) {
+    return false;
+  }
+  double fraction = (psi_far - geo->efit->simag) / (geo->psisep - geo->efit->simag);
+  if (!gkyl_is_dfinite(fraction) || !(fraction > 0 && fraction < 1)) {
+    return false;
+  }
+  int index = nx > 1 && zx[0] > zx[1] ? !upper : upper;
+  double rnull = rx[index], znull = zx[index];
+  if (!gkyl_is_dfinite(rnull) || !gkyl_is_dfinite(znull)) {
+    return false;
+  }
+  double null_residual = tok_eval_psi_rz(geo, rnull, znull) - geo->psisep;
+  if (!gkyl_is_dfinite(null_residual) ||
+      fabs(null_residual) > 1e-9 * fmax(1.0, fabs(geo->psisep))) {
+    return false;
+  }
+
+  // Search only the corresponding half of the closed far surface. The starting
+  // sample for the lower half wraps through zero at the bottom of the loop.
+  enum { n = 257, last = 2 * (n - 1), mid = (n - 1) / 2 };
+  double br[last + 1], bz[last + 1], bs[last + 1];
+  if (!tok_closed_core_base(geo, psi_far, zlo, zup, n, br, bz, bs)) {
+    return false;
+  }
+  int first = upper ? mid : -mid, final = upper ? last - mid : mid, best = first;
+  double dmin = DBL_MAX, rf = 0, zf = 0;
+  for (int j = first; j <= final; ++j) {
+    int k = j < 0 ? j + last : j;
+    double d = hypot(br[k] - rnull, bz[k] - znull);
+    if (d < dmin) {
+      best = j;
+      dmin = d;
+      rf = br[k];
+      zf = bz[k];
+    }
+  }
+  // Refine the closest point between the adjacent stations on the flux surface.
+  int left = GKYL_MAX2(first, best - 1), right = GKYL_MIN2(final, best + 1);
+  double lo = left < 0 ? bs[left + last] - bs[last] : bs[left];
+  double hi = right < 0 ? bs[right + last] - bs[last] : bs[right];
+  const double gr = 0.6180339887498948482;
+  for (int iter = 0; iter < 64; ++iter) {
+    double a = hi - gr * (hi - lo), b = lo + gr * (hi - lo);
+    if (a >= b || a <= lo || b >= hi) {
+      break;
+    }
+    double targets[] = {a, b}, dist[2];
+    for (int j = 0; j < 2; ++j) {
+      double rt, zt;
+      if (!tok_ext_sample_closed_base(geo, psi_far, br, bz, bs, last + 1, targets[j], &rt, &zt)) {
+        return false;
+      }
+      dist[j] = hypot(rt - rnull, zt - znull);
+      if (dist[j] < dmin) {
+        dmin = dist[j];
+        rf = rt;
+        zf = zt;
+      }
+    }
+    if (dist[0] <= dist[1]) {
+      hi = b;
+    } else {
+      lo = a;
+    }
+  }
+  double far_residual = tok_eval_psi_rz(geo, rf, zf) - psi_far;
+  if (!gkyl_is_dfinite(far_residual) || fabs(far_residual) > 1e-9 * fmax(1.0, fabs(psi_far))) {
+    return false;
+  }
+  *ray = (struct tok_core_ray){.xpt = {rnull, znull}, .far = {rf, zf}, .psi_far = psi_far};
+  return true;
+}
+
+bool
+tok_core_ray_endpoint(
+  const struct gkyl_tok_geo *geo, const struct tok_core_ray *ray, double psi, double end[2]
+)
+{
+  double delta = ray->psi_far - geo->psisep, q = (psi - geo->psisep) / delta;
+  if (!gkyl_is_dfinite(q) || q < 0 || q > 1) {
+    return false;
+  }
+  if (psi == geo->psisep || psi == ray->psi_far) {
+    memcpy(end, psi == geo->psisep ? ray->xpt : ray->far, 2 * sizeof *end);
+    return true;
+  }
+  const int nsamp = 512;
+  double dr = ray->far[0] - ray->xpt[0], dz = ray->far[1] - ray->xpt[1];
+  double prev = (tok_eval_psi_rz(geo, ray->xpt[0], ray->xpt[1]) - geo->psisep) / delta;
+  double min_before = fmin(0.0, prev), lo = 0, hi = 0;
+  int crossings = 0, downward = 0;
+  for (int i = 1; i <= nsamp; ++i) {
+    double t = i / (double)nsamp;
+    double value =
+      (tok_eval_psi_rz(geo, ray->xpt[0] + t * dr, ray->xpt[1] + t * dz) - geo->psisep) / delta;
+    if (!gkyl_is_dfinite(value)) {
+      return false;
+    }
+    if (prev < q && value >= q) {
+      if (crossings == 0) {
+        lo = (i - 1) / (double)nsamp;
+        hi = t;
+      }
+      ++crossings;
+    }
+    if (prev >= q && value < q) {
+      ++downward;
+    }
+    if (!crossings) {
+      min_before = fmin(min_before, value);
+    }
+    prev = value;
+  }
+  // Keep the crossing connected to the null when a small representation ripple
+  // crosses the requested flux twice more. Reject a fold outside the flux band.
+  if (!crossings || (crossings == 1 && downward) ||
+      (crossings > 1 && min_before < -fmax(1e-13, 0.05 * q))) {
+    return false;
+  }
+  for (int i = 0; i < 70; ++i) {
+    double t = 0.5 * (lo + hi);
+    if (t == lo || t == hi) {
+      break;
+    }
+    double value =
+      (tok_eval_psi_rz(geo, ray->xpt[0] + t * dr, ray->xpt[1] + t * dz) - geo->psisep) / delta;
+    if (!gkyl_is_dfinite(value)) {
+      return false;
+    }
+    if (value < q) {
+      lo = t;
+    } else {
+      hi = t;
+    }
+  }
+  double t = 0.5 * (lo + hi);
+  end[0] = ray->xpt[0] + t * dr;
+  end[1] = ray->xpt[1] + t * dz;
+  double residual = tok_eval_psi_rz(geo, end[0], end[1]) - psi;
+  return gkyl_is_dfinite(residual) && fabs(residual) <= 1e-9 * fmax(1., fabs(psi));
+}
+
+bool
+tok_build_core_block_trace(
+  const struct gkyl_tok_geo *geo, const struct gkyl_tok_geo_grid_inp *inp,
+  const struct tok_core_ray *lower, const struct tok_core_ray *upper, double psi, double zlo,
+  double zup, int n, double *r, double *z
+)
+{
+  bool right = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R;
+  bool full = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE;
+  if ((!full && !right && inp->ftype != GKYL_GEOMETRY_TOKAMAK_CORE_L) || psi == geo->psisep) {
+    return false;
+  }
+  double low[2], other[2];
+  if (!tok_core_ray_endpoint(geo, lower, psi, low)) {
+    return false;
+  }
+  if (full) {
+    return tok_ext_build_closed_core_trace(geo, psi, zlo, zup, n, low[0], low[1], r, z);
+  }
+  if (inp->half_domain) {
+    other[1] = geo->zmaxis;
+    if (!tok_nearest_contour_crossing(
+          geo, psi, false, other[1], right ? geo->rright : geo->rleft, &other[0]
+        )) {
+      return false;
+    }
+  } else if (!upper || !tok_core_ray_endpoint(geo, upper, psi, other)) {
+    return false;
+  }
+  return tok_core_trace_between_cuts(
+    geo, psi, zlo, zup, n, right ? low : other, right ? other : low, r, z
+  );
 }
 
 // One reference trace per geometry pass. Store nodes from the fixed end toward the lower X-point.

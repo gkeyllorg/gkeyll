@@ -1442,3 +1442,58 @@ bool tok_ext_build_closed_core_trace(
   const struct gkyl_tok_geo *geo, double psi, double zlo, double zup, int n, double rseam,
   double zseam, double *r, double *z
 );
+
+struct tok_core_ray {
+  double xpt[2], far[2]; // Endpoints (R,Z) [m], at the active X-point and on the far core surface.
+  double psi_far; // Physical poloidal flux at the far radial boundary.
+};
+
+/**
+ * Aim a straight core ray from the selected null at the nearest point on the far core loop.
+ *
+ * @param geo Equilibrium with core radial search bounds and branch references.
+ * @param upper Select the upper null of a double-null equilibrium, or false for the lower null.
+ * @param psi_far Mapped physical flux of the block boundary farthest from the separatrix.
+ * @param zlo Lower turning height of that far surface [m].
+ * @param zup Upper turning height of that far surface [m].
+ * @param ray Output ray, valid on success and reusable for every radial row of the block.
+ * @return True if the selected null exists and the far core surface can be traced.
+ */
+bool tok_init_core_ray(
+  const struct gkyl_tok_geo *geo, bool upper, double psi_far, double zlo, double zup,
+  struct tok_core_ray *ray
+);
+
+/**
+ * Intersect a flux surface with a prepared straight core ray.
+ *
+ * @param geo Equilibrium used to prepare the ray.
+ * @param ray Core ray with both physical endpoints.
+ * @param psi Requested flux between the separatrix and far boundary, inclusive.
+ * @param end Output intersection (R,Z) [m], valid on success.
+ * @return True if a crossing connected to the X-point can be located.
+ */
+bool tok_core_ray_endpoint(
+  const struct gkyl_tok_geo *geo, const struct tok_core_ray *ray, double psi, double end[2]
+);
+
+/**
+ * Trace the portion of a regular core surface covered by a full or split core block.
+ *
+ * @param geo Equilibrium used to prepare the rays.
+ * @param inp Core block type and half-domain selection.
+ * @param lower Prepared ray from the lower null.
+ * @param upper Prepared ray from the upper null. May be NULL for a full core or a half-domain block.
+ * @param psi Requested regular core flux on both applicable rays.
+ * @param zlo Lower turn of the requested row [m].
+ * @param zup Upper turn of the requested row [m].
+ * @param n Output node count including both endpoints, at least five.
+ * @param r Output major radii [m] in the poloidal field direction, valid on success.
+ * @param z Output heights [m] in the poloidal field direction, valid on success.
+ * @return True if the selected arc was traced between the physical block endpoints.
+ */
+bool tok_build_core_block_trace(
+  const struct gkyl_tok_geo *geo, const struct gkyl_tok_geo_grid_inp *inp,
+  const struct tok_core_ray *lower, const struct tok_core_ray *upper, double psi, double zlo,
+  double zup, int n, double *r, double *z
+);

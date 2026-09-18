@@ -905,6 +905,183 @@ test_tok_closed_core_trace_ho(void)
   TEST_CHECK(unlink(path) == 0);
 }
 
+// Cut real core surfaces at the straight rays and check which part of the loop each block owns.
+static void
+test_tok_core_ray_cuts_ho(void)
+{
+  enum { n = 257 };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    for (int dn = 0; dn <= 1; ++dn) {
+      double reference_r[3][n], reference_z[3][n];
+      for (int cocos = 3; cocos >= 1; cocos -= 2) {
+        struct gkyl_efit_inp eq = {
+          .rz_poly_order = 2,
+          .flux_poly_order = 1,
+          .reflect = dn,
+          .eqdsk_cocos_index = cocos,
+        };
+        snprintf(
+          eq.filepath, sizeof eq.filepath, "gyrokinetic/data/eqdsk/%s",
+          dn ? "nstxu_DN.geqdsk" : "asdex.geqdsk"
+        );
+        struct gkyl_tok_geo_grid_inp inp = {
+          .use_cubics = cubic,
+          .rleft = dn ? 0.2 : 0.7,
+          .rright = dn ? 1.5 : 2.5,
+        };
+        struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&eq, &inp);
+        geo->rmin = geo->rzgrid.lower[0];
+        geo->rmax = geo->rzgrid.upper[0];
+        geo->rleft = inp.rleft;
+        geo->rright = inp.rright;
+        TEST_CASE_("file %s, cubic %d, COCOS %d", eq.filepath, cubic, cocos);
+
+        // Fix the rays on the halfway surface, then reuse them on a row nearer the separatrix.
+        double span = geo->psisep - geo->efit->simag, far = geo->efit->simag + 0.5 * span;
+        double psi = geo->efit->simag + 0.85 * span;
+        const double *zx = cubic ? geo->efit->Zxpt_cubic : geo->efit->Zxpt;
+        double bound = dn ? zx[1] : geo->rzgrid.upper[1], zlo = zx[0], zup = bound;
+        tok_core_turning_points(geo, far, &zlo, &zup);
+        struct tok_core_ray rays[2];
+        double cuts[2][2];
+        if (!dn) {
+          TEST_CHECK(!tok_init_core_ray(geo, true, far, zlo, zup, &rays[1]));
+        }
+        for (int j = 0; j <= dn; ++j) {
+          TEST_ASSERT(tok_init_core_ray(geo, j, far, zlo, zup, &rays[j]));
+          double end[2];
+          TEST_ASSERT(tok_core_ray_endpoint(geo, &rays[j], geo->psisep, end));
+          TEST_CHECK(end[0] == rays[j].xpt[0] && end[1] == rays[j].xpt[1]);
+          TEST_ASSERT(tok_core_ray_endpoint(geo, &rays[j], far, end));
+          TEST_CHECK(end[0] == rays[j].far[0] && end[1] == rays[j].far[1]);
+          TEST_CHECK(!tok_core_ray_endpoint(geo, &rays[j], far - 0.1 * span, end));
+          TEST_ASSERT(tok_core_ray_endpoint(geo, &rays[j], psi, cuts[j]));
+          double dr = rays[j].far[0] - rays[j].xpt[0], dz = rays[j].far[1] - rays[j].xpt[1];
+          TEST_CHECK(
+            fabs((cuts[j][0] - rays[j].xpt[0]) * dz - (cuts[j][1] - rays[j].xpt[1]) * dr) < 1e-13
+          );
+          TEST_CHECK(
+            (cuts[j][1] - rays[j].xpt[1]) / dz > 0 && (cuts[j][1] - rays[j].xpt[1]) / dz < 1
+          );
+        }
+
+        // The ray target must also be a usable seam on the far row itself.
+        inp.ftype = GKYL_GEOMETRY_TOKAMAK_CORE;
+        double far_r[n], far_z[n];
+        TEST_ASSERT(
+          tok_build_core_block_trace(geo, &inp, &rays[0], NULL, far, zlo, zup, n, far_r, far_z)
+        );
+        for (int j = 0; j <= dn; ++j) {
+          double target_dist =
+            hypot(rays[j].far[0] - rays[j].xpt[0], rays[j].far[1] - rays[j].xpt[1]);
+          for (int k = 0; k < n; ++k) {
+            double sampled_dist = hypot(far_r[k] - rays[j].xpt[0], far_z[k] - rays[j].xpt[1]);
+            TEST_CHECK(target_dist <= sampled_dist + 1e-8);
+          }
+        }
+
+        zlo = zx[0];
+        zup = bound;
+        tok_core_turning_points(geo, psi, &zlo, &zup);
+        const enum gkyl_tok_geo_type types[] = {
+          GKYL_GEOMETRY_TOKAMAK_CORE, GKYL_GEOMETRY_TOKAMAK_CORE_R, GKYL_GEOMETRY_TOKAMAK_CORE_L
+        };
+        double length[3] = {0};
+        for (int block = 0; block < (dn ? 3 : 1); ++block) {
+          inp.ftype = types[block];
+          double r[n], z[n];
+          TEST_ASSERT(tok_build_core_block_trace(
+            geo, &inp, &rays[0], dn ? &rays[1] : NULL, psi, zlo, zup, n, r, z
+          ));
+          int a = geo->theta_orientation > 0 ? 0 : n - 1, b = n - 1 - a;
+          int first = block == 2, last = block == 1;
+          TEST_CHECK(r[a] == cuts[first][0] && z[a] == cuts[first][1]);
+          TEST_CHECK(r[b] == cuts[last][0] && z[b] == cuts[last][1]);
+
+          // Sum the winding about the magnetic axis and compare the two halves with a full turn.
+          double winding = 0;
+          for (int k = 1; k < n; ++k) {
+            double x = r[k - 1] - geo->efit->rmaxis, y = z[k - 1] - geo->zmaxis;
+            double xx = r[k] - geo->efit->rmaxis, yy = z[k] - geo->zmaxis;
+            winding += atan2(x * yy - y * xx, x * xx + y * yy);
+            length[block] += hypot(r[k] - r[k - 1], z[k] - z[k - 1]);
+          }
+          if (!block) {
+            TEST_CHECK(fabs(winding - geo->theta_orientation * 2 * M_PI) < 1e-11);
+          } else {
+            TEST_CHECK(winding * geo->theta_orientation > 0);
+            TEST_CHECK(block == 1 ? r[n / 2] > geo->efit->rmaxis : r[n / 2] < geo->efit->rmaxis);
+          }
+          if (cocos == 3) {
+            memcpy(reference_r[block], r, sizeof r);
+            memcpy(reference_z[block], z, sizeof z);
+          } else {
+            for (int k = 0; k < n; ++k) {
+              TEST_CHECK(
+                hypot(r[k] - reference_r[block][n - 1 - k], z[k] - reference_z[block][n - 1 - k]) <
+                1e-8
+              );
+            }
+          }
+
+          if (block) {
+            // In a lower-half grid the other end is the appropriate magnetic-axis midplane crossing.
+            inp.half_domain = true;
+            TEST_ASSERT(
+              tok_build_core_block_trace(geo, &inp, &rays[0], NULL, psi, zlo, zup, n, r, z)
+            );
+            int m = block == 1 ? b : a;
+            TEST_CHECK(z[m] == geo->zmaxis);
+            TEST_CHECK(block == 1 ? r[m] > geo->efit->rmaxis : r[m] < geo->efit->rmaxis);
+            TEST_CHECK(r[n - 1 - m] == cuts[0][0] && z[n - 1 - m] == cuts[0][1]);
+            inp.half_domain = false;
+          }
+        }
+        if (dn) {
+          TEST_CHECK(fabs(length[1] + length[2] - length[0]) < 1e-4 * length[0]);
+        }
+        gkyl_tok_geo_release(geo);
+      }
+    }
+  }
+}
+
+// Distinguish a repeated crossing connected to the X-point from one preceded by a deep flux reversal.
+static void
+test_tok_core_ray_fold_ho(void)
+{
+  enum { cells = 4 };
+  struct gkyl_tok_geo geo = {0};
+  gkyl_rect_grid_init(&geo.rzgrid, 2, (double[]){1, 0}, (double[]){2, 1}, (int[]){cells, 1});
+  gkyl_range_init(&geo.rzlocal, 2, (int[]){1, 1}, (int[]){cells, 1});
+  gkyl_cart_modal_tensor(&geo.rzbasis, 2, 1);
+  geo.psiRZ = gkyl_array_new(GKYL_DOUBLE, 4, geo.rzlocal.volume);
+  gkyl_array_clear(geo.psiRZ, 0);
+
+  for (int sign = 1; sign >= -1; sign -= 2) {
+    struct tok_core_ray ray = {.xpt = {1, 0.5}, .far = {2, 0.5}, .psi_far = sign};
+    for (int deep = 0; deep <= 1; ++deep) {
+      // The piecewise-linear profile crosses q=1/2 three times. Vary only the initial dip.
+      double q[] = {0, deep ? -0.1 : -0.01, 0.75, 0.25, 1};
+      for (int k = 0; k < cells; ++k) {
+        int idx[] = {k + 1, 1};
+        double *coeff = gkyl_array_fetch(geo.psiRZ, gkyl_range_idx(&geo.rzlocal, idx));
+        coeff[0] = sign * (q[k] + q[k + 1]);
+        coeff[1] = sign * (q[k + 1] - q[k]) / sqrt(3.);
+      }
+
+      double end[2];
+      bool ok = tok_core_ray_endpoint(&geo, &ray, sign * 0.5, end);
+      TEST_CHECK(ok == !deep);
+      if (ok) {
+        double first = 1.25 + 0.25 * (0.5 - q[1]) / (q[2] - q[1]);
+        TEST_CHECK(fabs(end[0] - first) < 1e-14 && end[1] == 0.5);
+      }
+    }
+  }
+  gkyl_array_release(geo.psiRZ);
+}
+
 // Keep the selected branch when a line intersects more contours than fit in the local root buffer.
 static void
 test_tok_ordered_contour_many_roots_ho(void)
@@ -979,6 +1156,8 @@ test_tok_midplane_clustered_trace_ho(void)
 }
 
 TEST_LIST = {
+  {"test_tok_core_ray_fold_ho", test_tok_core_ray_fold_ho},
+  {"test_tok_core_ray_cuts_ho", test_tok_core_ray_cuts_ho},
   {"test_tok_closed_core_trace_ho", test_tok_closed_core_trace_ho},
   {"test_tok_midplane_clustered_trace_ho", test_tok_midplane_clustered_trace_ho},
   {"test_tok_ordered_contour_many_roots_ho", test_tok_ordered_contour_many_roots_ho},
