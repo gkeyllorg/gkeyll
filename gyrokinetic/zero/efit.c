@@ -109,8 +109,8 @@ write_xpt_diag_once(const struct gkyl_efit *up)
   snprintf(last_written, sizeof(last_written), "%s", up->filepath);
 }
 
-gkyl_efit *
-gkyl_efit_new(const struct gkyl_efit_inp *inp)
+static gkyl_efit *
+efit_new_impl(const struct gkyl_efit_inp *inp, bool flip_z)
 {
   int cocos_index = inp->eqdsk_cocos_index ? inp->eqdsk_cocos_index : 3;
   double psi_factor, f_factor, q_factor;
@@ -385,6 +385,43 @@ gkyl_efit_new(const struct gkyl_efit_inp *inp)
     }
   }
 
+  if (flip_z) {
+    // Mirror the nodal flux in Z about the middle of the file's box, BEFORE
+    // anything is derived from it, so the DG and cubic representations, the
+    // field and the X-point search all see one consistent equilibrium.
+    for (int iz = 0; iz < up->nz / 2; iz++) {
+      for (int ir = 0; ir < up->nr; ir++) {
+        int ia[2] = {ir, iz}, ib[2] = {ir, up->nz - 1 - iz};
+        double *a = gkyl_array_fetch(psizr_n, gkyl_range_idx(&nrange, ia));
+        double *b = gkyl_array_fetch(psizr_n, gkyl_range_idx(&nrange, ib));
+        double t = a[0];
+        a[0] = b[0];
+        b[0] = t;
+      }
+    }
+  }
+  if (up->reflect) {
+    // The reflected (double-null) equilibrium: the LOWER half is the
+    // equilibrium, the upper half is its mirror image.  The quadratic DG
+    // coefficients get that mirroring below (the flip_odd_sign block), but
+    // until 2026-10-02 the cubic interpolator and psizr_cubic were fitted to
+    // this nodal array as read, i.e. to the file's REAL upper half, whose
+    // separatrix is a different flux.  Measured on NSTX-U 204046: on the
+    // cubic psi the inboard upper leg of the separatrix integrated to zero
+    // arc (0.178 m on the lower leg) and the outboard legs differed by 16%,
+    // where the quadratic's are mirror-equal; DN_SOL_IN_LO's theta range
+    // then collapsed to zero.  Mirror the nodal values the same way, so
+    // both representations describe the same equilibrium.
+    for (int iz = 0; iz < up->nz / 2; iz++) {
+      for (int ir = 0; ir < up->nr; ir++) {
+        int ia[2] = {ir, iz}, ib[2] = {ir, up->nz - 1 - iz};
+        const double *a = gkyl_array_cfetch(psizr_n, gkyl_range_idx(&nrange, ia));
+        double *b = gkyl_array_fetch(psizr_n, gkyl_range_idx(&nrange, ib));
+        b[0] = a[0];
+      }
+    }
+  }
+
   // We filled psizr_nodal
   struct gkyl_nodal_ops *n2m_rz = gkyl_nodal_ops_new(&up->rzbasis, &up->rzgrid, false);
   gkyl_nodal_ops_n2m(
@@ -574,9 +611,71 @@ gkyl_efit_new(const struct gkyl_efit_inp *inp)
     //  printf("Rxpt[%d] = %1.16f, Zxpt[%d] = %1.16f | psisep = %1.16f\n", i, up->Rxpt[i], i, up->Zxpt[i], up->psisep);
   }
 
-  write_xpt_diag_once(up);
-
   return up;
+}
+
+gkyl_efit *
+gkyl_efit_new(const struct gkyl_efit_inp *inp)
+{
+  gkyl_efit *lo = efit_new_impl(inp, false);
+  if (!lo) {
+    return NULL;
+  }
+  if (!inp->reflect) {
+    write_xpt_diag_once(lo);
+    return lo;
+  }
+
+  gkyl_efit *hi = efit_new_impl(inp, true);
+  if (!hi) {
+    gkyl_efit_release(lo);
+    return NULL;
+  }
+
+  bool lo_ok = lo->num_xpts_cubic > 0 || lo->num_xpts > 0;
+  bool hi_ok = hi->num_xpts_cubic > 0 || hi->num_xpts > 0;
+  double psi_lo = lo->num_xpts_cubic > 0 ? lo->psisep_cubic : lo->psisep;
+  double psi_hi = hi->num_xpts_cubic > 0 ? hi->psisep_cubic : hi->psisep;
+  // Nearer the axis flux = the first separatrix met going outward.  A tie
+  // keeps the lower half, which is what the reader always did.
+  //
+  // What counts as a tie (2026-10-05, user decision): a difference the data do
+  // not resolve.  Each half's X-point flux is known only as well as the two
+  // representations of the same flux agree on it -- |psisep_cubic - psisep|,
+  // quadratic against cubic -- so halves whose fluxes differ by no more than
+  // the larger of those disagreements are a tie.  Before this, "strictly
+  // nearer" let roundoff choose: STEP's reflected double null differs by
+  // 4.9e-6 against a representation disagreement of 1.1e-5, and kept the
+  // upper half; 9 NSTX-U shots are near-balanced double nulls the same way.
+  // No threshold is set by hand; a half missing either X point has no
+  // measured uncertainty and contributes none.
+  double unc_lo = lo->num_xpts_cubic > 0 && lo->num_xpts > 0 ? fabs(lo->psisep_cubic - lo->psisep) :
+                                                               0.0;
+  double unc_hi = hi->num_xpts_cubic > 0 && hi->num_xpts > 0 ? fabs(hi->psisep_cubic - hi->psisep) :
+                                                               0.0;
+  bool tie = lo_ok && hi_ok &&
+             fabs(fabs(psi_hi - hi->simag) - fabs(psi_lo - lo->simag)) <= fmax(unc_lo, unc_hi);
+  bool use_hi = hi_ok && !tie && (!lo_ok || fabs(psi_hi - hi->simag) < fabs(psi_lo - lo->simag));
+
+  static char last_filepath[1024] = {0};
+  if (inp->is_verbose && strncmp(last_filepath, inp->filepath, sizeof(last_filepath)) != 0) {
+    strncpy(last_filepath, inp->filepath, sizeof(last_filepath) - 1);
+    last_filepath[sizeof(last_filepath) - 1] = '\0';
+    fprintf(
+      stderr,
+      "EFIT_ACTIVE_HALF name=%s kept=%s mirrored_in_z=%d psi_axis=%.16e "
+      "psi_xpt_lower=%.16e psi_xpt_upper=%.16e psi_boundary_file=%.16e "
+      "xpt_found_lower=%d xpt_found_upper=%d unc_lower=%.3e unc_upper=%.3e tie=%d\n",
+      lo->name, use_hi ? "upper" : "lower", use_hi ? 1 : 0, lo->simag, psi_lo, psi_hi, lo->sibry,
+      lo_ok ? 1 : 0, hi_ok ? 1 : 0, unc_lo, unc_hi, tie ? 1 : 0
+    );
+    fflush(stderr);
+  }
+
+  gkyl_efit *keep = use_hi ? hi : lo;
+  gkyl_efit_release(use_hi ? lo : hi);
+  write_xpt_diag_once(keep);
+  return keep;
 }
 
 void
