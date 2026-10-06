@@ -929,12 +929,23 @@ gkyl_tok_geo_R_psiZ(
   }
 }
 
+// Use the nulls of the same reconstruction that supplies the contour roots.
+static int
+tok_geo_xpts(const struct gkyl_tok_geo *geo, const double **r, const double **z)
+{
+  *r = geo->use_cubics ? geo->efit->Rxpt_cubic : geo->efit->Rxpt;
+  *z = geo->use_cubics ? geo->efit->Zxpt_cubic : geo->efit->Zxpt;
+  return geo->use_cubics ? geo->efit->num_xpts_cubic : geo->efit->num_xpts;
+}
+
 void
 gkyl_tok_geo_calc(
   struct gk_geometry *up, struct gkyl_range *nrange, struct gkyl_tok_geo *geo,
   struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map
 )
 {
+  const double *rxpt, *zxpt;
+  const int num_xpts = tok_geo_xpts(geo, &rxpt, &zxpt);
   geo->rleft = inp->rleft;
   geo->rright = inp->rright;
 
@@ -1048,11 +1059,11 @@ gkyl_tok_geo_calc(
                   inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_L ||
                   inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO ||
                   inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID) {
-                z_curr = geo->efit->Zxpt[0];
+                z_curr = zxpt[0];
               } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO ||
                          inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID ||
                          inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE) {
-                z_curr = geo->efit->Zxpt[0];
+                z_curr = zxpt[0];
               }
             }
             if (at_ref_lower) {
@@ -1060,11 +1071,11 @@ gkyl_tok_geo_calc(
                   inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R ||
                   inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID ||
                   inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO) {
-                z_curr = geo->efit->Zxpt[0];
+                z_curr = zxpt[0];
               } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_UP ||
                          inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID ||
                          inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE) {
-                z_curr = geo->efit->Zxpt[0];
+                z_curr = zxpt[0];
               }
             }
           }
@@ -1072,36 +1083,36 @@ gkyl_tok_geo_calc(
           if (psi_curr == geo->psisep) {
             if (at_ref_upper) {
               if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_UP_L ||
-                  (geo->efit->num_xpts > 1 && inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R) ||
+                  (num_xpts > 1 && inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R) ||
                   inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID ||
                   inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP) {
-                z_curr = geo->efit->Zxpt[1];
+                z_curr = zxpt[1];
               } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_LO_R ||
                          inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_L ||
                          inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO ||
                          inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID) {
-                z_curr = geo->efit->Zxpt[0];
+                z_curr = zxpt[0];
               } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO ||
                          inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID ||
                          inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE) {
-                z_curr = geo->efit->Zxpt[0];
+                z_curr = zxpt[0];
               }
             }
             if (at_ref_lower) {
               if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_UP_R ||
-                  (geo->efit->num_xpts > 1 && inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_L) ||
+                  (num_xpts > 1 && inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_L) ||
                   inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP ||
                   inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID) {
-                z_curr = geo->efit->Zxpt[1];
+                z_curr = zxpt[1];
               } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_LO_L ||
                          inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R ||
                          inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID ||
                          inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO) {
-                z_curr = geo->efit->Zxpt[0];
+                z_curr = zxpt[0];
               } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_UP ||
                          inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID ||
                          inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE) {
-                z_curr = geo->efit->Zxpt[0];
+                z_curr = zxpt[0];
               }
             }
           }
@@ -1126,13 +1137,13 @@ gkyl_tok_geo_calc(
         double dz_curr = choose_closest(rclose, R, dZ, nr);
 
         if (psi_curr == geo->psisep) {
-          if (geo->efit->num_xpts > 0 && z_curr == geo->efit->Zxpt[0]) {
+          if (num_xpts > 0 && z_curr == zxpt[0]) {
             nr = 1;
-            r_curr = geo->efit->Rxpt[0];
+            r_curr = rxpt[0];
           }
-          if (geo->efit->num_xpts > 1 && z_curr == geo->efit->Zxpt[1]) {
+          if (num_xpts > 1 && z_curr == zxpt[1]) {
             nr = 1;
-            r_curr = geo->efit->Rxpt[1];
+            r_curr = rxpt[1];
           }
         }
 
@@ -1238,6 +1249,8 @@ gkyl_tok_geo_calc_interior(
   struct gkyl_tok_geo_grid_inp *inp, struct gkyl_position_map *position_map
 )
 {
+  const double *rxpt, *zxpt;
+  const int num_xpts = tok_geo_xpts(geo, &rxpt, &zxpt);
   geo->rleft = inp->rleft;
   geo->rright = inp->rright;
 
@@ -1373,13 +1386,13 @@ gkyl_tok_geo_calc_interior(
           double dz_curr = choose_closest(rclose, R, dZ, nr);
 
           if (psi_curr == geo->psisep && ip_delta == 0) {
-            if (geo->efit->num_xpts > 0 && z_curr == geo->efit->Zxpt[0]) {
+            if (num_xpts > 0 && z_curr == zxpt[0]) {
               nr = 1;
-              r_curr = geo->efit->Rxpt[0];
+              r_curr = rxpt[0];
             }
-            if (geo->efit->num_xpts > 1 && z_curr == geo->efit->Zxpt[1]) {
+            if (num_xpts > 1 && z_curr == zxpt[1]) {
               nr = 1;
-              r_curr = geo->efit->Rxpt[1];
+              r_curr = rxpt[1];
             }
           }
 
@@ -1541,6 +1554,8 @@ gkyl_tok_geo_calc_surface(
   struct gkyl_position_map *position_map
 )
 {
+  const double *rxpt, *zxpt;
+  const int num_xpts = tok_geo_xpts(geo, &rxpt, &zxpt);
   geo->rleft = inp->rleft;
   geo->rright = inp->rright;
 
@@ -1696,13 +1711,13 @@ gkyl_tok_geo_calc_surface(
           double dz_curr = choose_closest(rclose, R, dZ, nr);
 
           if (psi_curr == geo->psisep && ip_delta == 0) {
-            if (geo->efit->num_xpts > 0 && z_curr == geo->efit->Zxpt[0]) {
+            if (num_xpts > 0 && z_curr == zxpt[0]) {
               nr = 1;
-              r_curr = geo->efit->Rxpt[0];
+              r_curr = rxpt[0];
             }
-            if (geo->efit->num_xpts > 1 && z_curr == geo->efit->Zxpt[1]) {
+            if (num_xpts > 1 && z_curr == zxpt[1]) {
               nr = 1;
-              r_curr = geo->efit->Rxpt[1];
+              r_curr = rxpt[1];
             }
           }
 
