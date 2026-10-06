@@ -1401,6 +1401,26 @@ tok_build_contour_candidate(
 }
 
 /**
+ * Check that the height between the two radial roots agrees with the proposed turn.
+ *
+ * @param geo Equilibrium supplying the active flux reconstruction.
+ * @param psi Poloidal flux of the row.
+ * @param rin Inboard root at the proposed turn [m].
+ * @param rout Outboard root at the proposed turn [m].
+ * @param zturn Bracketed turning height [m].
+ * @return True if the flanks meet at this height.
+ */
+static bool
+tok_flanks_meet_at_turn(
+  const struct gkyl_tok_geo *geo, double psi, double rin, double rout, double zturn
+)
+{
+  double apex;
+  return tok_nearest_contour_crossing(geo, psi, true, 0.5 * (rout + rin), zturn, &apex) &&
+         fabs(apex - zturn) <= 2e-12 + 64 * DBL_EPSILON * fabs(zturn);
+}
+
+/**
  * Follow the inboard and outboard midplane crossings to their common vertical turning point.
  * Store the flanks in opposite order on either side of the turn.
  *
@@ -1443,10 +1463,7 @@ tok_trace_flanks_to_turn(
     if (k == count) {
       // A cropped branch pair also has two roots at its last Z. At a true turn
       // the height between the roots agrees with the bracketed extremum.
-      double apex_z;
-      double ztol = 2e-12 + 64 * DBL_EPSILON * fabs(zturn);
-      if (!tok_nearest_contour_crossing(geo, psi, true, 0.5 * (rout + rin), zturn, &apex_z) ||
-          fabs(apex_z - zturn) > ztol) {
+      if (!tok_flanks_meet_at_turn(geo, psi, rin, rout, zturn)) {
         return false;
       }
       rin = rout;
@@ -2234,6 +2251,116 @@ tok_measure_trace(const struct gkyl_tok_geo *geo, double psi, struct tok_flux_tr
   }
 }
 
+/**
+ * Identify the plate-to-plate lower-single-null SOL contour and its three segments.
+ *
+ * @param type Tokamak block type.
+ * @return True when nodes use the LSN SOL arc from the outer strike to the inner strike.
+ */
+static bool
+tok_is_lsn_sol(enum gkyl_tok_geo_type type)
+{
+  return type == GKYL_GEOMETRY_TOKAMAK_LSN_SOL || type == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO ||
+         type == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID || type == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_UP;
+}
+
+/**
+ * Extend the refined trace from its last point to the next known point on this flank.
+ *
+ * @param ctx Equilibrium and flux of the current row.
+ * @param ref Radius selecting the inboard or outboard branch [m].
+ * @param r End radius [m].
+ * @param z End height [m].
+ * @param row Refined trace, already seeded with the starting point.
+ * @return True when the contour reaches the endpoint through each intervening grid height.
+ */
+static bool
+tok_lsn_trace_span(
+  const struct arc_length_ctx *ctx, double ref, double r, double z, struct tok_flux_trace *row
+)
+{
+  const struct gkyl_tok_geo *geo = ctx->geo;
+  const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
+  struct tok_arc_point prev = row->points[row->count - 1];
+  // Visit grid heights in traversal order, leaving the two endpoints to their own solves.
+  int step = z > prev.z ? 1 : -1;
+  double cell = (prev.z - grid->lower[1]) / grid->dx[1];
+  int face = step > 0 ? (int)floor(cell) + 1 : (int)ceil(cell) - 1;
+  for (; face >= 0 && face <= grid->cells[1]; face += step) {
+    double height = grid->lower[1] + face * grid->dx[1];
+    if (step * (height - z) >= 0) {
+      break;
+    }
+    if (step * (height - prev.z) <= 0) {
+      continue;
+    }
+    double radius;
+    if (!tok_nearest_contour_crossing(geo, ctx->psi, false, height, ref, &radius) ||
+        !tok_contour_leaves(geo, ctx->psi, prev.r, prev.z, radius, height, 0, row)) {
+      return false;
+    }
+    prev = row->points[row->count - 1];
+  }
+  return (prev.r == r && prev.z == z) ||
+         tok_contour_leaves(geo, ctx->psi, prev.r, prev.z, r, z, 0, row);
+}
+
+bool
+tok_lsn_exact_row(const struct arc_length_ctx *ctx, struct tok_flux_trace *row)
+{
+  const struct gkyl_tok_geo *geo = ctx->geo;
+  if (!(ctx->zmax > ctx->zmin_left && ctx->zmax > ctx->zmin_right)) {
+    return false;
+  }
+  const double *rx, *zx;
+  bool sep = ctx->psi == geo->psisep;
+  if (sep && (tok_geo_xpts(geo, &rx, &zx) < 1 || zx[0] < fmax(ctx->zmin_left, ctx->zmin_right) ||
+              zx[0] >= geo->zmaxis || zx[0] >= ctx->zmax)) {
+    return false;
+  }
+
+  // Store the outer strike, both flanks of the upper turn, and the inner strike.
+  // On the separatrix the row visits the same saddle once on each flank.
+  row->n = sep ? 6 : 4;
+  int top = row->n / 2 - 1, last = row->n - 1;
+  row->z[0] = ctx->zmin_right;
+  row->z[top] = row->z[top + 1] = ctx->zmax;
+  row->z[last] = ctx->zmin_left;
+  if (sep) {
+    row->r[1] = row->r[last - 1] = rx[0];
+    row->z[1] = row->z[last - 1] = zx[0];
+  }
+  for (int i = 0; i < row->n; ++i) {
+    if (sep && (i == 1 || i == last - 1)) {
+      continue;
+    }
+    if (!tok_nearest_contour_crossing(
+          geo, ctx->psi, false, row->z[i], i <= top ? ctx->rright : ctx->rleft, &row->r[i]
+        )) {
+      return false;
+    }
+  }
+
+  // A cropped upper bracket can still have two distant roots. Check that they meet at a turn.
+  if (!tok_flanks_meet_at_turn(geo, ctx->psi, row->r[top + 1], row->r[top], ctx->zmax)) {
+    return false;
+  }
+
+  row->count = 0;
+  row->s[0] = 0;
+  tok_append_arc(row, row->r[0], row->z[0], 0);
+  for (int i = 1; i < row->n; ++i) {
+    if (!tok_lsn_trace_span(ctx, i <= top ? ctx->rright : ctx->rleft, row->r[i], row->z[i], row)) {
+      return false;
+    }
+    row->s[i] = row->points[row->count - 1].arc;
+  }
+  row->theta_lo = -M_PI;
+  row->theta_up = M_PI;
+  row->fixed_first = geo->theta_orientation > 0;
+  return row->s[top] > 0 && row->s[last] > row->s[top];
+}
+
 enum tok_ray_region { TOK_RAY_CORE, TOK_RAY_SOL, TOK_RAY_SOL_MID, TOK_RAY_PF_LO, TOK_RAY_PF_UP };
 
 // Prepared once per geometry pass; the row storage is reused for each radial stencil point.
@@ -2456,6 +2583,10 @@ tok_node_flux(
 {
   double psi;
   position_map->maps[0](0., &x, &psi, position_map->ctxs[0]);
+  if (tok_is_lsn_sol(ctx->ftype) &&
+      fabs(psi - ctx->geo->psisep) <= 8 * DBL_EPSILON * fabs(ctx->geo->psisep)) {
+    return ctx->geo->psisep;
+  }
   if (ctx->ray_map) {
     double far = ctx->ray_map->first.psi_far, sep = ctx->geo->psisep;
     double tol = 8 * DBL_EPSILON * fmax(fabs(far), fabs(sep));
@@ -2534,8 +2665,8 @@ tok_prepare_segment_trace(
   if (!leg_ray && (!inp->half_domain || ctx->psi != geo->psisep)) {
     return false;
   }
-  if (!regular && ctx->sep_trace) {
-    return ctx->sep_trace->n > 0;
+  if (!regular && ctx->node_trace) {
+    return ctx->node_trace->n > 0;
   }
   bool outer, midplane, fixed_first;
   double zfixed, rfixed = ctx->rplate;
@@ -2595,7 +2726,7 @@ tok_prepare_segment_trace(
 
   struct tok_flux_trace *trace = regular ? &ctx->ray_map->row : gkyl_calloc(1, sizeof *trace);
   if (!regular) {
-    ctx->sep_trace = trace;
+    ctx->node_trace = trace;
     // Normalize by the physical segment even when the user grids only part of it.
     // A grid spanning more than this segment still needs the full-contour mapper.
     tok_geo_set_extent(inp, geo, &trace->theta_lo, &trace->theta_up);
@@ -2647,15 +2778,15 @@ tok_release_node_traces(struct arc_length_ctx *ctx)
   if (ctx->ray_map) {
     gkyl_free(ctx->ray_map->row.points);
   }
-  if (ctx->sep_trace) {
-    gkyl_free(ctx->sep_trace->points);
+  if (ctx->node_trace) {
+    gkyl_free(ctx->node_trace->points);
   }
   gkyl_free(ctx->ray_map);
-  gkyl_free(ctx->sep_trace);
+  gkyl_free(ctx->node_trace);
 }
 
 /**
- * Prepare the ordered row for a straight X-point ray or a half-domain separatrix.
+ * Prepare the ordered row for an LSN SOL block, a straight ray or a half-domain separatrix.
  *
  * @param inp Block topology and geometry inputs.
  * @param geo Active equilibrium.
@@ -2668,6 +2799,18 @@ tok_prepare_node_trace(
 )
 {
   struct tok_ray_map *map = ctx->ray_map;
+  if (tok_is_lsn_sol(inp->ftype)) {
+    if (!ctx->node_trace) {
+      ctx->node_trace = gkyl_calloc(1, sizeof *ctx->node_trace);
+    }
+    struct tok_flux_trace *row = ctx->node_trace;
+    if (!tok_lsn_exact_row(ctx, row)) {
+      return false;
+    }
+    ctx->arcL_right = row->s[row->n / 2 - 1];
+    ctx->arcL_tot = row->s[row->n - 1];
+    return true;
+  }
   if (!map) {
     return tok_prepare_segment_trace(inp, geo, ctx);
   }
@@ -2749,13 +2892,25 @@ tok_sample_node_trace(
 )
 {
   bool ray_row = ctx->ray_map && ctx->ray_map->use_row;
-  const struct tok_flux_trace *t = ray_row ? &ctx->ray_map->row : ctx->sep_trace;
+  const struct tok_flux_trace *t = ray_row ? &ctx->ray_map->row : ctx->node_trace;
   double width = t->theta_up - t->theta_lo, total = t->s[t->n - 1];
   double frac = t->fixed_first ? (theta - t->theta_lo) / width : (t->theta_up - theta) / width;
   if (ray_row && (frac < -64 * DBL_EPSILON || frac > 1 + 64 * DBL_EPSILON)) {
     gkyl_exit("Mapped theta is outside the straight-ray block extent.");
   }
   double target = frac * total;
+  bool lsn = tok_is_lsn_sol(ctx->ftype);
+  // Block extents are offset from +/-pi by roundoff. Pin coincident strikes and saddles.
+  int landmark = -1;
+  if (lsn) {
+    for (int i = 0; i < t->n; ++i) {
+      if (fabs(target - t->s[i]) <= 64 * DBL_EPSILON * total) {
+        landmark = i;
+        target = t->s[i];
+        break;
+      }
+    }
+  }
   size_t lo = 0, hi = t->count - 1;
   while (hi - lo > 1) {
     size_t mid = lo + (hi - lo) / 2;
@@ -2767,10 +2922,10 @@ tok_sample_node_trace(
   }
   const struct tok_arc_point *a = &t->points[lo], *b = &t->points[hi];
   double dr = b->r - a->r, dz = b->z - a->z, ds = b->arc - a->arc;
-  ctx->trace_sweep_r = ray_row ? fabs(dr) > fabs(dz) : t->sweep_r;
+  ctx->trace_sweep_r = (ray_row || lsn) ? fabs(dr) > fabs(dz) : t->sweep_r;
   *dcoord_dtheta = (ctx->trace_sweep_r ? dr : dz) / ds * (t->fixed_first ? total : -total) / width;
-  if (frac <= 0 || frac >= 1) {
-    int end = frac <= 0 ? 0 : t->n - 1;
+  if (landmark >= 0 || frac <= 0 || frac >= 1) {
+    int end = landmark >= 0 ? landmark : (frac <= 0 ? 0 : t->n - 1);
     *r = t->r[end];
     *z = t->z[end];
     return;
@@ -2953,6 +3108,11 @@ tok_node_height(
       ctx->zmax = ctx->zmax_right;
     } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_UP_L) {
       ctx->zmax = ctx->zmax_left;
+    }
+    if (tok_is_lsn_sol(ctx->ftype)) {
+      ctx->right = arc <= ctx->arcL_right;
+      ctx->rclose = ctx->right ? ctx->rright : ctx->rleft;
+      ctx->zmin = ctx->right ? ctx->zmin_right : ctx->zmin_left;
     }
     double z;
     tok_sample_node_trace(ctx, theta, r, &z, dcoord);

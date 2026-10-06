@@ -498,24 +498,35 @@ tok_geo_set_extent(
       arc_ctx.zmin_right = inp->zmin_right;
     }
 
-    // Done finding turning points
-    double zxpt = geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0];
+    // Cut all three blocks at the two separatrix visits to the lower saddle.
+    arc_ctx.psi = geo->psisep;
+    struct tok_flux_trace row = {0};
+    double arcL_lo, arcL_up, arcL_tot;
+    if (tok_lsn_exact_row(&arc_ctx, &row)) {
+      arcL_tot = row.s[row.n - 1];
+      arcL_lo = row.s[1];
+      arcL_up = arcL_tot - row.s[row.n - 2];
+    } else {
+      // Keep the integrated cuts when the full contour cannot be traced.
+      double zxpt = geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0];
 
-    arc_ctx.right = true;
-    double arcL_mid_r = integrate_psi_contour_memo(
-      geo, geo->psisep, zxpt, arc_ctx.zmax, arc_ctx.rright, false, false, arc_memo_right
-    );
-    double arcL_lo = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin_right, zxpt, arc_ctx.rright, false, false, arc_memo_right
-    );
-    arc_ctx.right = false;
-    double arcL_mid_l = integrate_psi_contour_memo(
-      geo, geo->psisep, zxpt, arc_ctx.zmax, arc_ctx.rleft, false, false, arc_memo_right
-    );
-    double arcL_up = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin_left, zxpt, arc_ctx.rleft, false, false, arc_memo_left
-    );
-    double arcL_tot = arcL_lo + arcL_mid_l + arcL_mid_r + arcL_up;
+      arc_ctx.right = true;
+      double arcL_mid_r = integrate_psi_contour_memo(
+        geo, geo->psisep, zxpt, arc_ctx.zmax, arc_ctx.rright, false, false, arc_memo_right
+      );
+      arcL_lo = integrate_psi_contour_memo(
+        geo, geo->psisep, arc_ctx.zmin_right, zxpt, arc_ctx.rright, false, false, arc_memo_right
+      );
+      arc_ctx.right = false;
+      double arcL_mid_l = integrate_psi_contour_memo(
+        geo, geo->psisep, zxpt, arc_ctx.zmax, arc_ctx.rleft, false, false, arc_memo_right
+      );
+      arcL_up = integrate_psi_contour_memo(
+        geo, geo->psisep, arc_ctx.zmin_left, zxpt, arc_ctx.rleft, false, false, arc_memo_left
+      );
+      arcL_tot = arcL_lo + arcL_mid_l + arcL_mid_r + arcL_up;
+    }
+    gkyl_free(row.points);
 
     if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO) {
       *theta_lo = -M_PI + del;

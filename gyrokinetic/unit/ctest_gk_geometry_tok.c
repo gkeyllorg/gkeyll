@@ -2063,7 +2063,7 @@ test_tok_lsn_upper_trace_ho(void)
             tok_test_flux_gradient(tok, (double[]){r[i] - dr / 2, z[i] - dz / 2}, flux);
             TEST_CHECK(-dr * flux[2] + dz * flux[1] > 0);
           }
-          // The production mapper inverts the arc integral independently at these nodes.
+          // Compare the independent upper-turn trace with the production corner nodes.
           if (i % ((n - 1) / ntheta) == 0) {
             int idx[] = {ip, corn->lower[1], corn->lower[2] + i / ((n - 1) / ntheta)};
             const double *rz =
@@ -2115,13 +2115,14 @@ test_tok_upper_pf_ray_placement_ho(void)
 // Measure the arc between two regular neighbors by integrating many short chords.
 // Hold the better-resolved coordinate fixed and solve for the other one.
 static double
-tok_test_cell_arc(const struct gkyl_tok_geo *tok, double psi, const double *start, const double *end)
+tok_test_cell_arc(
+  const struct gkyl_tok_geo *tok, double psi, const double *start, const double *end, int count
+)
 {
   double dr = end[0] - start[0], dz = end[1] - start[1];
   int solve = fabs(dr) > fabs(dz) ? 1 : 0;
   double prev[2] = {start[0], start[1]}, even[2] = {start[0], start[1]};
   double fine = 0, coarse = 0;
-  enum { count = 128 };
   for (int i = 1; i <= count; ++i) {
     double f = i / (double)count, point[2] = {start[0] + f * dr, start[1] + f * dz};
     double flux[4];
@@ -2142,6 +2143,104 @@ tok_test_cell_arc(const struct gkyl_tok_geo *tok, double psi, const double *star
   }
   // Remove the leading chord error from the independently sampled cell.
   return fine + (fine - coarse) / 3;
+}
+
+// Compare the separatrix cuts and the arc per radian on the three legacy LSN SOL blocks.
+static void
+test_tok_lsn_sol_arc_ho(void)
+{
+  const enum gkyl_tok_geo_type blocks[] = {
+    GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO, GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID,
+    GKYL_GEOMETRY_TOKAMAK_LSN_SOL_UP
+  };
+  enum { ntheta = 32 };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    for (int cocos = 1; cocos <= 3; cocos += 2) {
+      struct gkyl_gk_geometry_inp inp = {
+        .geometry_id = GKYL_GEOMETRY_TOKAMAK,
+        .efit_info =
+          {
+            .filepath = "gyrokinetic/data/eqdsk/asdex.geqdsk",
+            .rz_poly_order = 2,
+            .flux_poly_order = 1,
+            .eqdsk_cocos_index = cocos,
+          },
+        .tok_grid_info =
+          {
+            .use_cubics = cubic,
+            .ftype = blocks[0],
+            .rmin = .75,
+            .rmax = 2.65,
+            .rleft = .8,
+            .rright = 2.5,
+            .rclose = 2.5,
+            .zmin_left = -1.2,
+            .zmin_right = -1.0,
+            .zmax = 1.0,
+          },
+      };
+      struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, &inp.tok_grid_info);
+      double sep = tok->psisep, far = sep + tok->theta_orientation * 0.015;
+      double rx = (cubic ? tok->efit->Rxpt_cubic : tok->efit->Rxpt)[0];
+      double zx = (cubic ? tok->efit->Zxpt_cubic : tok->efit->Zxpt)[0];
+      double min_speed = DBL_MAX, max_speed = 0, previous_end[2] = {0};
+
+      for (int block = 0; block < 3; ++block) {
+        TEST_CASE_("block %d cubic %d COCOS %d", block, cubic, cocos);
+        inp.tok_grid_info.ftype = blocks[block];
+        double lo[] = {sep, -.01, 0}, hi[] = {far, .01, 0};
+        gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &lo[2], &hi[2]);
+        gkyl_rect_grid_init(&inp.grid, 3, lo, hi, (int[]){1, 1, ntheta});
+        gkyl_cart_modal_serendip(&inp.basis, 3, 1);
+        gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+        inp.global = inp.geo_local = inp.geo_global = inp.local;
+        inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
+        inp.geo_grid = inp.grid;
+        inp.geo_basis = inp.basis;
+        inp.position_map = gkyl_position_map_null_new();
+        struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
+
+        // Walk each block from the outer towards the inner strike, including for reversed flux.
+        const struct gkyl_range *corn = &geo->nrange_corn;
+        // The long cells in the middle DG block cross several changes in contour slope.
+        int subdivisions = block == 1 && !cubic ? 4096 : 128;
+        const double *prev = NULL;
+        for (int i = 0; i <= ntheta; ++i) {
+          int it = tok->theta_orientation > 0 ? corn->lower[2] + i : corn->upper[2] - i;
+          int idx[] = {corn->upper[0], corn->lower[1], it};
+          const double *rz = gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(corn, idx));
+          if (prev) {
+            double speed = tok_test_cell_arc(tok, far, prev, rz, subdivisions) / inp.grid.dx[2];
+            min_speed = fmin(min_speed, speed);
+            max_speed = fmax(max_speed, speed);
+          }
+          if (i == 0 && block > 0) {
+            TEST_CHECK(hypot(rz[0] - previous_end[0], rz[1] - previous_end[1]) < 1e-10);
+          }
+          if (i == ntheta) {
+            memcpy(previous_end, rz, sizeof previous_end);
+          }
+          prev = rz;
+
+          // The two internal cuts meet the active X-point only on the separatrix.
+          if ((i == 0 && block > 0) || (i == ntheta && block < 2)) {
+            idx[0] = corn->lower[0];
+            const double *cut =
+              gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(corn, idx));
+            TEST_CHECK(hypot(cut[0] - rx, cut[1] - zx) < 1e-10);
+          }
+        }
+        gkyl_gk_geometry_release(geo);
+        gkyl_position_map_release(inp.position_map);
+      }
+
+      // Every regular block uses the same total plate-to-plate arc to normalize theta.
+      TEST_CASE_("all three blocks, cubic %d COCOS %d", cubic, cocos);
+      TEST_CHECK(max_speed - min_speed < 5e-8);
+      TEST_MSG("spread in poloidal arc per radian %.12g m/rad", max_speed - min_speed);
+      gkyl_tok_geo_release(tok);
+    }
+  }
 }
 
 // Follow a complete core circuit and compare its two copies of the straight-ray seam.
@@ -2220,7 +2319,7 @@ test_tok_lsn_core_seam_ho(void)
             tok_test_flux_gradient(tok, mid, flux);
             TEST_CHECK(-dr * flux[2] + dz * flux[1] > 0);
             if (regular) {
-              double arc = tok_test_cell_arc(tok, psi, prev, rz);
+              double arc = tok_test_cell_arc(tok, psi, prev, rz, 128);
               min_arc = fmin(min_arc, arc);
               max_arc = fmax(max_arc, arc);
               // Check phase along both turns, including the short arc between the lower turn and seam.
@@ -2460,6 +2559,7 @@ test_tok_core_ray_placement_ho(void)
 }
 
 TEST_LIST = {
+  {"test_tok_lsn_sol_arc_ho", test_tok_lsn_sol_arc_ho},
   {"test_tok_lsn_core_seam_ho", test_tok_lsn_core_seam_ho},
   {"test_tok_upper_pf_ray_placement_ho", test_tok_upper_pf_ray_placement_ho},
   {"test_tok_pf_ray_placement_ho", test_tok_pf_ray_placement_ho},

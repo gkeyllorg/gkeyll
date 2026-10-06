@@ -34,7 +34,7 @@ struct arc_length_ctx {
   const struct gkyl_tok_geo *geo;
   double rplate; // Major radius at the selected divertor plate of this block.
   double rplate_upper; // Upper SOL strike radius when both plate intersections are prescribed.
-  struct tok_flux_trace *sep_trace; // Half-domain separatrix, owned by this geometry pass.
+  struct tok_flux_trace *node_trace; // Pass-owned half-domain separatrix or LSN SOL row.
   struct tok_ray_map *ray_map; // Opt-in X-point rays and current row, owned by this geometry pass.
   bool trace_sweep_r; // Coordinate held fixed when projecting the current ordered node.
   double *arc_memo;
@@ -1429,6 +1429,17 @@ void tok_set_ridders(
  * @return Number of crossings written.
  */
 int tok_geo_Z_psiR_cubic(const struct gkyl_tok_geo *geo, double psi, double R, int nmax, double *Z);
+
+/**
+ * Trace a lower-single-null SOL row at the equilibrium grid heights and measure its poloidal arc.
+ *
+ * @param ctx Current flux, branch radii, strike heights and upper turning height.
+ * @param row Reusable trace, zero-initialized on first use. On success its reference points are
+ *   the two strikes, the two sides of the upper turn, and both visits to the saddle on the separatrix.
+ *   The caller owns row->points, including after failure.
+ * @return True if the complete plate-to-plate row was measured.
+ */
+bool tok_lsn_exact_row(const struct arc_length_ctx *ctx, struct tok_flux_trace *row);
 
 /**
  * Measure a prepared row once for all the nodes sampled on it.
