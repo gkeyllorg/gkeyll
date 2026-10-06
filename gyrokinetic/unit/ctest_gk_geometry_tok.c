@@ -1625,7 +1625,7 @@ tok_test_cell_phase(
   double dr = b[0] - a[0], dz = b[1] - a[1];
   int solve = fabs(dr) > fabs(dz) ? 1 : 0;
   // DG cell faces can introduce a jump in the gradient sampled by the midpoint rule.
-  int count = tok->use_cubics ? 256 : 4096;
+  int count = tok->use_cubics ? 1024 : 4096;
   double sum = 0, max_residual = 0;
   for (int i = 0; i < count; ++i) {
     double t = (i + 0.5) / count, rz[] = {a[0] + t * dr, a[1] + t * dz}, flux[4];
@@ -1641,6 +1641,57 @@ tok_test_cell_phase(
   }
   TEST_CHECK(max_residual < 1e-14);
   return fpol * fabs(solve ? dr : dz) * sum / count;
+}
+
+/**
+ * Recover the field-line label from two consecutive nodes spanning the magnetic-axis midplane.
+ *
+ * @param tok Equilibrium used to find the crossing and integrate the phase.
+ * @param psi Flux of the test row.
+ * @param alpha Expected field-line label [rad].
+ * @param prev First node in the poloidal field direction, in (R,Z,phi).
+ * @param next Second node in the poloidal field direction, in (R,Z,phi).
+ */
+static void
+tok_check_midplane_phase(
+  const struct gkyl_tok_geo *tok, double psi, double alpha, const double *prev, const double *next
+)
+{
+  double roots[16], slopes[16], gr[16], gz[16];
+  int nr = gkyl_tok_geo_R_psiZ(tok, psi, tok->zmaxis, 16, roots, slopes, gr, gz);
+  TEST_ASSERT(nr > 0);
+  double radius = choose_closest(0.5 * (prev[0] + next[0]), roots, roots, nr);
+  double mid[] = {radius, tok->zmaxis};
+  double phase = prev[2] + tok_test_cell_phase(tok, psi, tok_test_fpol(tok, psi), prev, mid);
+  TEST_CHECK(fabs(phase - alpha) < 2e-5);
+  TEST_MSG("midplane phase %.12g, field-line label %.12g", phase, alpha);
+}
+
+// Reproduce a short quadrature interval on the outboard flank of a regular STEP core row.
+static void
+test_tok_step_midplane_phase_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/step.geqdsk",
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+    .reflect = true,
+  };
+  struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &(struct gkyl_tok_geo_grid_inp){0});
+  double psi = 1.5145896635326983;
+  double a[] = {5.6188895146739153, 0}, b[] = {5.6188895146739357, -3.1600402587846187e-10};
+
+  // Over this short interval dphi = |dZ|/(R |psi_R|) to leading order for F=1.
+  double mid[] = {0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])}, flux[4], angle;
+  tok_test_flux_gradient(tok, mid, flux);
+  double expected = fabs(b[1] - a[1]) / (mid[0] * fabs(flux[1]));
+  TEST_ASSERT(tok_phi_integral(tok, psi, 1., a, b, &angle));
+  TEST_CHECK(fabs(angle - expected) < 1e-6 * expected);
+  TEST_MSG("angle %.16g, local field predicts %.16g", angle, expected);
+
+  // The same short normal cannot reach a genuinely different flux surface.
+  TEST_CHECK(!tok_phi_integral(tok, psi + 1e-5, 1., a, b, &angle));
+  gkyl_tok_geo_release(tok);
 }
 
 // Independently sample the far SOL surface at evenly spaced heights on the requested flank.
@@ -1948,8 +1999,8 @@ test_tok_full_dn_sol_rays_ho(void)
               double mid[] = {0.5 * (rz[0] + prev[0]), 0.5 * (rz[1] + prev[1])};
               tok_test_flux_gradient(tok, mid, flux);
               TEST_CHECK(-(rz[0] - prev[0]) * flux[2] + (rz[1] - prev[1]) * flux[1] > 0);
-              if (block > 0 && row == 2) {
-                // Compare the phase between consecutive nodes on both plate-ended SOL legs.
+              if (row == 2) {
+                // Compare the phase between consecutive nodes on all three SOL blocks.
                 double phase = tok_test_cell_phase(tok, far, far_fpol, prev, rz);
                 TEST_CHECK(fabs((rz[2] - prev[2]) - phase) < 2e-5);
                 TEST_MSG(
@@ -1959,6 +2010,9 @@ test_tok_full_dn_sol_rays_ho(void)
               if ((rz[1] - tok->zmaxis) * (prev[1] - tok->zmaxis) <= 0) {
                 crossed_midplane = true;
                 TEST_CHECK(outer == (mid[0] > tok->efit->rmaxis));
+                if (row == 2) {
+                  tok_check_midplane_phase(tok, far, lower[1], prev, rz);
+                }
               }
             }
             prev = rz;
@@ -2362,13 +2416,14 @@ test_tok_lsn_core_seam_ho(void)
               double arc = tok_test_cell_arc(tok, psi, prev, rz, 128);
               min_arc = fmin(min_arc, arc);
               max_arc = fmax(max_arc, arc);
-              // Check phase along both turns, including the short arc between the lower turn and seam.
-              phase += tok_test_fpol(tok, psi) * hypot(dr, dz) / (mid[0] * hypot(flux[1], flux[2]));
-              TEST_CHECK(fabs(rz[2] - phi0 - phase) < 0.015 * fabs(phase) + 1e-3);
-              TEST_MSG("row %d station %d: phase %g, expected %g", ip, it, rz[2] - phi0, phase);
+              // Integrate through both turns and recover the label at the outboard crossing.
+              phase += tok_test_cell_phase(tok, psi, tok_test_fpol(tok, psi), prev, rz);
+              TEST_CHECK(fabs(rz[2] - phi0 - phase) < 2e-5);
+              TEST_MSG(
+                "row %d station %d: phase %.12g, expected %.12g", ip, it, rz[2] - phi0, phase
+              );
               if (mid[0] > tok->efit->rmaxis && y * (y + dz) <= 0) {
-                double phi_mid = prev[2] - y / dz * (rz[2] - prev[2]);
-                TEST_CHECK(fabs(phi_mid - lo[1]) < 3e-3);
+                tok_check_midplane_phase(tok, psi, lo[1], prev, rz);
                 found_reference = true;
               }
             }
@@ -2501,38 +2556,31 @@ test_tok_core_ray_placement_ho(void)
       }
     }
 
-    // Integrate F ds/(R |grad psi|) along an independent, finely sampled far row.
-    // The comparison includes the portions beyond a vertical turning point.
-    enum { nfine = 513 };
-    double radius[nfine], height[nfine], phase = 0;
-    TEST_ASSERT(tok_build_core_block_trace(
-      tok, &inp.tok_grid_info, &rays[0], half ? NULL : &rays[1], far, zl, zu, nfine, radius, height
-    ));
+    // Check each far-row angle against an independent integral through the two ray cuts.
     double fpol = tok_test_fpol(tok, far);
     int idx[] = {far < near ? corn->lower[0] : corn->upper[0], corn->lower[1], corn->lower[2]};
-    const double *start = gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(corn, idx));
-    const double *previous = start;
-    for (int k = 1; k < nfine; ++k) {
-      double mid[] = {0.5 * (radius[k] + radius[k - 1]), 0.5 * (height[k] + height[k - 1])},
-             flux[4];
+    const double *prev = gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(corn, idx));
+    bool found_reference = false;
+    for (++idx[2]; idx[2] <= corn->upper[2]; ++idx[2]) {
+      const double *node = gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(corn, idx));
+      double mid[] = {0.5 * (prev[0] + node[0]), 0.5 * (prev[1] + node[1])}, flux[4];
       tok_test_flux_gradient(tok, mid, flux);
-      phase += fpol * hypot(radius[k] - radius[k - 1], height[k] - height[k - 1]) /
-               (mid[0] * hypot(flux[1], flux[2]));
-      if (k % 32 == 0) {
-        idx[2] = corn->lower[2] + k / 32;
-        const double *node = gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(corn, idx));
-        // Check the direction of the actual stored chord on both sides of the turn.
-        double midpoint[] = {0.5 * (previous[0] + node[0]), 0.5 * (previous[1] + node[1])};
-        tok_test_flux_gradient(tok, midpoint, flux);
-        double dr = node[0] - previous[0], dz = node[1] - previous[1];
-        TEST_CHECK(-dr * flux[2] + dz * flux[1] > 0.98 * hypot(dr, dz) * hypot(flux[1], flux[2]));
-        previous = node;
-        TEST_CHECK(fabs((node[2] - start[2]) - phase) < 0.005 * fabs(phase) + 1e-5);
-        TEST_MSG("k=%d expected %g measured %g", k, phase, node[2] - start[2]);
+      double dr = node[0] - prev[0], dz = node[1] - prev[1];
+      TEST_CHECK(-dr * flux[2] + dz * flux[1] > 0.98 * hypot(dr, dz) * hypot(flux[1], flux[2]));
+      double phase = tok_test_cell_phase(tok, far, fpol, prev, node);
+      TEST_CHECK(fabs((node[2] - prev[2]) - phase) < 2e-5);
+      TEST_MSG("theta %d: phase increment %.12g, expected %.12g", idx[2], node[2] - prev[2], phase);
+      if ((node[1] - tok->zmaxis) * (prev[1] - tok->zmaxis) <= 0) {
+        tok_check_midplane_phase(tok, far, lower[1], prev, node);
+        found_reference = true;
       }
+      prev = node;
     }
+    TEST_CHECK(found_reference);
 
     // Volume and all three face orientations must use the same mapped flux and field direction.
+    enum { nfine = 513 };
+    double radius[nfine], height[nfine];
     for (int dir = -1; dir < 3; ++dir) {
       const struct gkyl_range *range = dir < 0 ? &geo->nrange_int : &geo->nrange_surf[dir];
       const struct gkyl_array *pos = dir < 0 ? geo->geo_int.mc2p_nodal :
@@ -2606,6 +2654,7 @@ TEST_LIST = {
   {"test_tok_lsn_upper_trace_ho", test_tok_lsn_upper_trace_ho},
   {"test_tok_full_dn_sol_rays_ho", test_tok_full_dn_sol_rays_ho},
   {"test_tok_sol_ray_placement_ho", test_tok_sol_ray_placement_ho},
+  {"test_tok_step_midplane_phase_ho", test_tok_step_midplane_phase_ho},
   {"test_tok_core_ray_placement_ho", test_tok_core_ray_placement_ho},
   {"test_tok_half_domain_sep_trace_ho", test_tok_half_domain_sep_trace_ho},
   {"test_tok_radial_map_slope_ho", test_tok_radial_map_slope_ho},
