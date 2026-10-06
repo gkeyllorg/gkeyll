@@ -2112,6 +2112,38 @@ test_tok_upper_pf_ray_placement_ho(void)
   tok_check_leg_ray_pair(GKYL_GEOMETRY_TOKAMAK_PF_UP_L, GKYL_GEOMETRY_TOKAMAK_PF_UP_R, true);
 }
 
+// Measure the arc between two regular neighbors by integrating many short chords.
+// Hold the better-resolved coordinate fixed and solve for the other one.
+static double
+tok_test_cell_arc(const struct gkyl_tok_geo *tok, double psi, const double *start, const double *end)
+{
+  double dr = end[0] - start[0], dz = end[1] - start[1];
+  int solve = fabs(dr) > fabs(dz) ? 1 : 0;
+  double prev[2] = {start[0], start[1]}, even[2] = {start[0], start[1]};
+  double fine = 0, coarse = 0;
+  enum { count = 128 };
+  for (int i = 1; i <= count; ++i) {
+    double f = i / (double)count, point[2] = {start[0] + f * dr, start[1] + f * dz};
+    double flux[4];
+    for (int iter = 0; iter < 8; ++iter) {
+      tok_test_flux_gradient(tok, point, flux);
+      if (fabs(flux[0] - psi) < 1e-14) {
+        break;
+      }
+      point[solve] -= (flux[0] - psi) / flux[1 + solve];
+    }
+    TEST_CHECK(fabs(flux[0] - psi) < 1e-14);
+    fine += hypot(point[0] - prev[0], point[1] - prev[1]);
+    memcpy(prev, point, sizeof prev);
+    if (i % 2 == 0) {
+      coarse += hypot(point[0] - even[0], point[1] - even[1]);
+      memcpy(even, point, sizeof even);
+    }
+  }
+  // Remove the leading chord error from the independently sampled cell.
+  return fine + (fine - coarse) / 3;
+}
+
 // Follow a complete core circuit and compare its two copies of the straight-ray seam.
 static void
 test_tok_lsn_core_seam_ho(void)
@@ -2170,6 +2202,7 @@ test_tok_lsn_core_seam_ho(void)
         TEST_ASSERT(tok_core_ray_endpoint(tok, &ray, psi, end));
         const double *prev = NULL;
         bool found_reference = false;
+        double min_arc = DBL_MAX, max_arc = 0;
         for (int it = corn->lower[2]; it <= corn->upper[2]; ++it) {
           int idx[] = {ip, corn->lower[1], it};
           const double *rz = gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(corn, idx));
@@ -2187,6 +2220,9 @@ test_tok_lsn_core_seam_ho(void)
             tok_test_flux_gradient(tok, mid, flux);
             TEST_CHECK(-dr * flux[2] + dz * flux[1] > 0);
             if (regular) {
+              double arc = tok_test_cell_arc(tok, psi, prev, rz);
+              min_arc = fmin(min_arc, arc);
+              max_arc = fmax(max_arc, arc);
               // Check phase along both turns, including the short arc between the lower turn and seam.
               phase += tok_test_fpol(tok, psi) * hypot(dr, dz) / (mid[0] * hypot(flux[1], flux[2]));
               TEST_CHECK(fabs(rz[2] - phi0 - phase) < 0.015 * fabs(phase) + 1e-3);
@@ -2204,6 +2240,11 @@ test_tok_lsn_core_seam_ho(void)
         }
         TEST_CHECK(fabs(winding - tok->theta_orientation * 2 * M_PI) < 1e-10);
         TEST_CHECK(!regular || found_reference);
+        if (regular) {
+          // Uniform theta cells cover equal poloidal arcs even across the two turns.
+          TEST_CHECK(max_arc - min_arc < 1e-8);
+          TEST_MSG("row %d, spread in poloidal cell length %.12g m", ip, max_arc - min_arc);
+        }
       }
 
       // The seam winding at the face quadrature fluxes must reproduce the signed safety factor.

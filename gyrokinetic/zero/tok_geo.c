@@ -1974,14 +1974,207 @@ tok_build_core_block_trace(
   );
 }
 
-// A flux row in traversal order, with cumulative chord length and its physical theta bounds.
+// A flux row in traversal order, with cumulative poloidal arc and physical theta bounds.
+struct tok_arc_point {
+  double r, z, arc;
+};
 enum { TOK_SEP_TRACE_N = 257 };
 struct tok_flux_trace {
   double r[TOK_SEP_TRACE_N], z[TOK_SEP_TRACE_N], s[TOK_SEP_TRACE_N];
   double theta_lo, theta_up;
   int n;
   bool sweep_r, fixed_first;
+  struct tok_arc_point *points;
+  size_t count, capacity;
 };
+
+/**
+ * Intersect the local chord normal with the requested flux surface.
+ *
+ * @param geo Equilibrium supplying the active flux.
+ * @param psi Requested flux.
+ * @param r0 Radius of the starting point on the chord [m].
+ * @param z0 Height of the starting point on the chord [m].
+ * @param dr Radial chord component [m].
+ * @param dz Vertical chord component [m].
+ * @param r Output radius [m].
+ * @param z Output height [m].
+ * @return True if the local normal intersects the contour within half a chord.
+ */
+static bool
+tok_chord_normal_solve(
+  const struct gkyl_tok_geo *geo, double psi, double r0, double z0, double dr, double dz, double *r,
+  double *z
+)
+{
+  const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
+  double residual = tok_eval_psi_rz(geo, r0, z0) - psi;
+  double tol = 4 * DBL_EPSILON * fmax(1., fabs(psi));
+  if (!gkyl_is_dfinite(residual)) {
+    return false;
+  }
+  if (fabs(residual) <= tol) {
+    *r = r0;
+    *z = z0;
+    return true;
+  }
+
+  // Search both sides at each distance so a nearby branch wins over a distant one.
+  double prev[2] = {residual, residual}, prev_step = 0;
+  for (double step = 0.5 / 1024; step <= 0.5; step *= 2) {
+    for (int side = 0; side < 2; ++side) {
+      double sign = side ? -1. : 1.;
+      double rr = r0 - sign * step * dz, zz = z0 + sign * step * dr;
+      if (rr < grid->lower[0] || rr > grid->upper[0] || zz < grid->lower[1] ||
+          zz > grid->upper[1]) {
+        continue;
+      }
+      double value = tok_eval_psi_rz(geo, rr, zz) - psi;
+      if (!gkyl_is_dfinite(value)) {
+        return false;
+      }
+      if (fabs(value) <= tol) {
+        *r = rr;
+        *z = zz;
+        return true;
+      }
+      if ((value < 0) != (prev[side] < 0)) {
+        double a = sign * prev_step, b = sign * step, fa = prev[side], fb = value;
+        // Illinois regula falsi keeps the root bracketed at equilibrium-cell edges.
+        int last = 0;
+        for (int i = 0; i < 64; ++i) {
+          double t = (a * fb - b * fa) / (fb - fa);
+          if (!(t > fmin(a, b) && t < fmax(a, b))) {
+            t = 0.5 * (a + b);
+          }
+          *r = r0 - t * dz;
+          *z = z0 + t * dr;
+          double f = tok_eval_psi_rz(geo, *r, *z) - psi;
+          if (!gkyl_is_dfinite(f)) {
+            return false;
+          }
+          if (fabs(f) <= tol) {
+            return true;
+          }
+          if (t == a || t == b || (r0 - a * dz == r0 - b * dz && z0 + a * dr == z0 + b * dr)) {
+            return fabs(f) <= 1e-9 * fmax(1., fabs(psi));
+          }
+          if ((f < 0) == (fa < 0)) {
+            a = t;
+            fa = f;
+            if (last == -1) {
+              fb *= 0.5;
+            }
+            last = -1;
+          } else {
+            b = t;
+            fb = f;
+            if (last == 1) {
+              fa *= 0.5;
+            }
+            last = 1;
+          }
+        }
+        return false;
+      }
+      prev[side] = value;
+    }
+    prev_step = step;
+  }
+  return false;
+}
+
+/**
+ * Append an endpoint and accumulate its distance along the contour.
+ *
+ * @param row Trace owning the reusable point buffer.
+ * @param r Endpoint radius [m].
+ * @param z Endpoint height [m].
+ * @param length Arc measured from the preceding endpoint [m].
+ */
+static void
+tok_append_arc(struct tok_flux_trace *row, double r, double z, double length)
+{
+  double arc = length;
+  if (row->count) {
+    arc += row->points[row->count - 1].arc;
+    if (arc == row->points[row->count - 1].arc) {
+      return;
+    }
+  }
+  if (row->count == row->capacity) {
+    row->capacity = row->capacity ? 2 * row->capacity : TOK_SEP_TRACE_N;
+    row->points = gkyl_realloc(row->points, row->capacity * sizeof *row->points);
+  }
+  row->points[row->count++] = (struct tok_arc_point){r, z, arc};
+}
+
+/**
+ * Bisect a contour piece and estimate its arc from the change in chord length.
+ *
+ * @param geo Equilibrium supplying the active flux.
+ * @param psi Requested flux.
+ * @param r0 Starting radius [m].
+ * @param z0 Starting height [m].
+ * @param r1 End radius [m].
+ * @param z1 End height [m].
+ * @param depth Number of bisections from the reference chord.
+ * @param row Receives the refined stations in traversal order.
+ * @return True if the midpoint projections succeeded.
+ */
+static bool
+tok_contour_leaves(
+  const struct gkyl_tok_geo *geo, double psi, double r0, double z0, double r1, double z1, int depth,
+  struct tok_flux_trace *row
+)
+{
+  double dr = r1 - r0, dz = z1 - z0, chord = hypot(dr, dz);
+  double mr, mz;
+  if (!tok_chord_normal_solve(geo, psi, r0 + 0.5 * dr, z0 + 0.5 * dz, dr, dz, &mr, &mz)) {
+    return false;
+  }
+  double first = hypot(mr - r0, mz - z0), second = hypot(r1 - mr, z1 - mz), halves = first + second;
+  double resolution = 4 * DBL_EPSILON * fmax(1., fmax(fabs(mr), fabs(mz)));
+  if (halves - chord <= sqrt(DBL_EPSILON) * halves || chord <= resolution ||
+      depth >= DBL_MANT_DIG) {
+    // The leading chord error falls by four on halving. Share its correction between the halves.
+    double factor = halves > 0 ? 1 + (halves - chord) / (3 * halves) : 1;
+    tok_append_arc(row, mr, mz, first * factor);
+    tok_append_arc(row, r1, z1, second * factor);
+    return true;
+  }
+  return tok_contour_leaves(geo, psi, r0, z0, mr, mz, depth + 1, row) &&
+         tok_contour_leaves(geo, psi, mr, mz, r1, z1, depth + 1, row);
+}
+
+/**
+ * Measure a prepared row once for all the nodes sampled on it.
+ *
+ * @param geo Equilibrium supplying the active flux.
+ * @param psi Requested flux.
+ * @param row Reference stations. Receives cumulative arc at each original and refined station.
+ */
+static void
+tok_measure_trace(const struct gkyl_tok_geo *geo, double psi, struct tok_flux_trace *row)
+{
+  row->count = 0;
+  tok_append_arc(row, row->r[0], row->z[0], 0);
+  row->s[0] = 0;
+  for (int i = 1; i < row->n; ++i) {
+    size_t start = row->count;
+    if (!tok_contour_leaves(geo, psi, row->r[i - 1], row->z[i - 1], row->r[i], row->z[i], 0, row)) {
+      // A local normal can miss the contour beside a saddle. Keep the original bracket there.
+      row->count = start;
+      tok_append_arc(
+        row, row->r[i], row->z[i], hypot(row->r[i] - row->r[i - 1], row->z[i] - row->z[i - 1])
+      );
+    }
+    row->s[i] = row->points[row->count - 1].arc;
+  }
+  if (row->count < 2) {
+    gkyl_exit("Degenerate ordered flux contour.");
+  }
+}
 
 enum tok_ray_region { TOK_RAY_CORE, TOK_RAY_SOL, TOK_RAY_SOL_MID, TOK_RAY_PF_LO, TOK_RAY_PF_UP };
 
@@ -2145,7 +2338,7 @@ tok_init_ray_map(
       nx < (upper_pf || ((split_core || sol) && !inp->half_domain) ? 2 : 1)) {
     gkyl_exit("Cannot identify the far flux or required X-points for straight ray mapping.");
   }
-  struct tok_ray_map *map = gkyl_malloc(sizeof *map);
+  struct tok_ray_map *map = gkyl_calloc(1, sizeof *map);
   map->region = core ? TOK_RAY_CORE : TOK_RAY_SOL;
   if (!core) {
     int lower = nx > 1 && zx[1] < zx[0] ? 1 : 0;
@@ -2342,7 +2535,7 @@ tok_prepare_segment_trace(
       return false;
   }
 
-  struct tok_flux_trace *trace = regular ? &ctx->ray_map->row : gkyl_malloc(sizeof *trace);
+  struct tok_flux_trace *trace = regular ? &ctx->ray_map->row : gkyl_calloc(1, sizeof *trace);
   if (!regular) {
     ctx->sep_trace = trace;
     // Normalize by the physical segment even when the user grids only part of it.
@@ -2378,15 +2571,29 @@ tok_prepare_segment_trace(
     inp, geo, ctx->psi, rfixed, zfixed, end[0], end[1], midplane, n, trace->r, trace->z,
     &trace->sweep_r
   );
-  trace->s[0] = 0;
-  for (int i = 1; i < n; ++i) {
-    trace->s[i] =
-      trace->s[i - 1] + hypot(trace->r[i] - trace->r[i - 1], trace->z[i] - trace->z[i - 1]);
-  }
   trace->n = n;
+  tok_measure_trace(geo, ctx->psi, trace);
   trace->fixed_first = geo->theta_orientation > 0 ? fixed_first : !fixed_first;
 
   return true;
+}
+
+/**
+ * Release both row buffers owned by a geometry pass.
+ *
+ * @param ctx Geometry pass with optional ray and separatrix traces.
+ */
+static void
+tok_release_node_traces(struct arc_length_ctx *ctx)
+{
+  if (ctx->ray_map) {
+    gkyl_free(ctx->ray_map->row.points);
+  }
+  if (ctx->sep_trace) {
+    gkyl_free(ctx->sep_trace->points);
+  }
+  gkyl_free(ctx->ray_map);
+  gkyl_free(ctx->sep_trace);
 }
 
 /**
@@ -2453,9 +2660,7 @@ tok_prepare_node_trace(
     );
     abort();
   }
-  if (!tok_trace_chord_lengths(row->n, row->r, row->z, row->s)) {
-    gkyl_exit("Degenerate chord in straight-ray block.");
-  }
+  tok_measure_trace(geo, ctx->psi, row);
   if (closed_core) {
     // Both ends of a regular row have identical (R,Z), one toroidal winding apart.
     int top = 0;
@@ -2472,7 +2677,7 @@ tok_prepare_node_trace(
 }
 
 /**
- * Locate a node by chord length and project it back onto the selected flux contour.
+ * Locate a node by poloidal arc length and project it back onto the selected flux contour.
  *
  * @param ctx Flux row with its prepared trace. Receives the local sweep direction.
  * @param theta Position-mapped poloidal coordinate [rad].
@@ -2493,28 +2698,32 @@ tok_sample_node_trace(
     gkyl_exit("Mapped theta is outside the straight-ray block extent.");
   }
   double target = frac * total;
-  int lo = 0, hi = t->n - 1;
+  size_t lo = 0, hi = t->count - 1;
   while (hi - lo > 1) {
-    int mid = (lo + hi) / 2;
-    if (t->s[mid] < target) {
+    size_t mid = lo + (hi - lo) / 2;
+    if (t->points[mid].arc < target) {
       lo = mid;
     } else {
       hi = mid;
     }
   }
-  ctx->trace_sweep_r = ray_row ? fabs(t->r[hi] - t->r[lo]) > fabs(t->z[hi] - t->z[lo]) : t->sweep_r;
-  const double *coord = ctx->trace_sweep_r ? t->r : t->z;
-  double ds = t->s[hi] - t->s[lo];
-  *dcoord_dtheta = (coord[hi] - coord[lo]) / ds * (t->fixed_first ? total : -total) / width;
+  const struct tok_arc_point *a = &t->points[lo], *b = &t->points[hi];
+  double dr = b->r - a->r, dz = b->z - a->z, ds = b->arc - a->arc;
+  ctx->trace_sweep_r = ray_row ? fabs(dr) > fabs(dz) : t->sweep_r;
+  *dcoord_dtheta = (ctx->trace_sweep_r ? dr : dz) / ds * (t->fixed_first ? total : -total) / width;
   if (frac <= 0 || frac >= 1) {
     int end = frac <= 0 ? 0 : t->n - 1;
     *r = t->r[end];
     *z = t->z[end];
     return;
   }
-  double w = (target - t->s[lo]) / ds;
-  *r = t->r[lo] + w * (t->r[hi] - t->r[lo]);
-  *z = t->z[lo] + w * (t->z[hi] - t->z[lo]);
+  double w = (target - a->arc) / ds;
+  double rlin = a->r + w * dr, zlin = a->z + w * dz;
+  if (tok_chord_normal_solve(ctx->geo, ctx->psi, rlin, zlin, dr, dz, r, z)) {
+    return;
+  }
+  *r = rlin;
+  *z = zlin;
   if (!tok_nearest_contour_crossing(
         ctx->geo, ctx->psi, ctx->trace_sweep_r, ctx->trace_sweep_r ? *r : *z,
         ctx->trace_sweep_r ? *z : *r, ctx->trace_sweep_r ? z : r
@@ -3015,8 +3224,7 @@ gkyl_tok_geo_calc(
   // Need 1/B for LBO collisions, computed weakly.
   gkyl_dg_inv_op_range(&inp->cbasis, 0, up->geo_corn.bmag_inv, 0, up->geo_corn.bmag, &up->local);
 
-  gkyl_free(arc_ctx.ray_map);
-  gkyl_free(arc_ctx.sep_trace);
+  tok_release_node_traces(&arc_ctx);
   gkyl_free(arc_memo);
   gkyl_free(arc_memo_left);
   gkyl_free(arc_memo_right);
@@ -3323,8 +3531,7 @@ gkyl_tok_geo_calc_interior(
   gkyl_nodal_ops_release(n2m);
   gkyl_array_release(qprofile_nodal);
 
-  gkyl_free(arc_ctx.ray_map);
-  gkyl_free(arc_ctx.sep_trace);
+  tok_release_node_traces(&arc_ctx);
   gkyl_free(arc_memo);
   gkyl_free(arc_memo_left);
   gkyl_free(arc_memo_right);
@@ -3622,8 +3829,7 @@ gkyl_tok_geo_calc_surface(
     }
   }
 
-  gkyl_free(arc_ctx.ray_map);
-  gkyl_free(arc_ctx.sep_trace);
+  tok_release_node_traces(&arc_ctx);
   gkyl_free(arc_memo);
   gkyl_free(arc_memo_left);
   gkyl_free(arc_memo_right);
