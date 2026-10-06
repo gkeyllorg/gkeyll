@@ -903,6 +903,53 @@ test_tok_cell_face_arc_ho(void)
   gkyl_free(row.points);
 }
 
+// On psi = +/- (Z - h(R)), ds/|grad psi| = |dR| even where the contour bends.
+static void
+test_tok_contour_angle_ho(void)
+{
+  struct tok_face_test_ctx ctx = {.dir = 0};
+  struct gkyl_basis_ops_evalf eval = {.eval_cubic = tok_test_face_flux, .ctx = &ctx};
+  struct gkyl_efit efit = {.evf = &eval};
+  struct gkyl_tok_geo geo = {.efit = &efit};
+  int cells[] = {2, 1};
+  gkyl_rect_grid_init(&geo.rzgrid, 2, (double[]){1, -1}, (double[]){3, 1}, cells);
+  gkyl_range_init(&geo.rzlocal, 2, (int[]){1, 1}, cells);
+  geo.rzgrid_cubic = geo.rzgrid;
+  geo.rzlocal_cubic = geo.rzlocal;
+
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    geo.use_cubics = cubic;
+    struct gkyl_basis *basis = cubic ? &geo.rzbasis_cubic : &geo.rzbasis;
+    gkyl_cart_modal_tensor(basis, 2, cubic ? 3 : 2);
+    struct gkyl_array *coeff = gkyl_array_new(GKYL_DOUBLE, basis->num_basis, geo.rzlocal.volume);
+    if (cubic) {
+      geo.psiRZ_cubic = coeff;
+    } else {
+      geo.psiRZ = coeff;
+    }
+    gkyl_eval_on_nodes *project =
+      gkyl_eval_on_nodes_new(&geo.rzgrid, basis, 1, tok_test_face_flux, &ctx);
+
+    for (ctx.sign = -1; ctx.sign <= 1; ctx.sign += 2) {
+      gkyl_eval_on_nodes_advance(project, 0, &geo.rzlocal, coeff);
+      // Traverse along (-psi_Z,psi_R) and cross the face at R=2.
+      double a[] = {1.25, 0.125 - 0.25 * 0.75}, b[] = {2.6, 0.125 + 0.25 * 0.6 + 0.5 * 0.6 * 0.6};
+      const double *first = ctx.sign > 0 ? b : a, *last = ctx.sign > 0 ? a : b;
+      for (int fpol = -2; fpol <= 2; fpol += 2) {
+        double angle, expected = fpol * log(b[0] / a[0]);
+        TEST_CASE_("cubic %d, flux sign %d, F %d", cubic, ctx.sign, fpol);
+        TEST_ASSERT(tok_phi_integral(&geo, 0, fpol, first, last, &angle));
+        TEST_CHECK(fabs(angle - expected) < 2e-8);
+        TEST_MSG("angle %.15g, expected %.15g", angle, expected);
+        TEST_ASSERT(tok_phi_integral(&geo, 0, fpol, first, first, &angle));
+        TEST_CHECK(angle == 0);
+      }
+    }
+    gkyl_eval_on_nodes_release(project);
+    gkyl_array_release(coeff);
+  }
+}
+
 // Trace across the top and outboard extrema of a closed surface in the COCOS 3 field direction.
 static void
 test_tok_ordered_contour_candidate_ho(void)
@@ -1378,6 +1425,7 @@ test_tok_midplane_clustered_trace_ho(void)
 }
 
 TEST_LIST = {
+  {"test_tok_contour_angle_ho", test_tok_contour_angle_ho},
   {"test_tok_cell_face_arc_ho", test_tok_cell_face_arc_ho},
   {"test_tok_inflected_arc_ho", test_tok_inflected_arc_ho},
   {"test_tok_lsn_middle_trace_ho", test_tok_lsn_middle_trace_ho},

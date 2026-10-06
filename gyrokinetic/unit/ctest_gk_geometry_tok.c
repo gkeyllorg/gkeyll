@@ -1603,6 +1603,9 @@ tok_upper_pf_inner_plate(double s, double *rz)
 static double
 tok_test_fpol(const struct gkyl_tok_geo *tok, double psi)
 {
+  if (psi < tok->fgrid.lower[0] || psi > tok->fgrid.upper[0]) {
+    psi = tok->sibry;
+  }
   int fi = get_idx(0, psi, &tok->fgrid, &tok->frange);
   double center;
   gkyl_rect_grid_cell_center(&tok->fgrid, &fi, &center);
@@ -1610,6 +1613,34 @@ tok_test_fpol(const struct gkyl_tok_geo *tok, double psi)
   return tok->fbasis.eval_expand(
     &eta, gkyl_array_cfetch(tok->fpoldg, gkyl_range_idx(&tok->frange, &fi))
   );
+}
+
+// Independently integrate a regular cell on evenly spaced R or Z lines using the other
+// coordinate's flux derivative. The two endpoints are ordered along the poloidal field.
+static double
+tok_test_cell_phase(
+  const struct gkyl_tok_geo *tok, double psi, double fpol, const double *a, const double *b
+)
+{
+  double dr = b[0] - a[0], dz = b[1] - a[1];
+  int solve = fabs(dr) > fabs(dz) ? 1 : 0;
+  // DG cell faces can introduce a jump in the gradient sampled by the midpoint rule.
+  int count = tok->use_cubics ? 256 : 4096;
+  double sum = 0, max_residual = 0;
+  for (int i = 0; i < count; ++i) {
+    double t = (i + 0.5) / count, rz[] = {a[0] + t * dr, a[1] + t * dz}, flux[4];
+    for (int iter = 0; iter < 8; ++iter) {
+      tok_test_flux_gradient(tok, rz, flux);
+      if (fabs(flux[0] - psi) < 1e-14) {
+        break;
+      }
+      rz[solve] -= (flux[0] - psi) / flux[1 + solve];
+    }
+    max_residual = fmax(max_residual, fabs(flux[0] - psi));
+    sum += 1 / (rz[0] * fabs(flux[1 + solve]));
+  }
+  TEST_CHECK(max_residual < 1e-14);
+  return fpol * fabs(solve ? dr : dz) * sum / count;
 }
 
 // Independently sample the far SOL surface at evenly spaced heights on the requested flank.
@@ -1678,7 +1709,7 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
       };
       if (upper_pf) {
         inp.tok_grid_info.plate_func_lower = tok_upper_pf_inner_plate;
-        // Use production quadrature for the phase integral near the lower turn of the upper PF row.
+        // Use production Z quadrature on the upper private-flux separatrix.
         inp.tok_grid_info.quad_param.max_levels = 0;
         inp.tok_grid_info.quad_param.eps = 0;
         inp.tok_grid_info.plate_func_upper = tok_outer_upper_plate;
@@ -1697,6 +1728,7 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
         TEST_ASSERT((tok->use_cubics ? tok->efit->num_xpts_cubic : tok->efit->num_xpts) == 1);
       }
       double sep = tok->psisep, far = sep + tok->theta_orientation * (pf ? -0.002 : 0.002);
+      double far_fpol = tok_test_fpol(tok, far);
       double lower[] = {sep, -0.01, 0}, upper[] = {far, 0.01, 0};
       gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &lower[2], &upper[2]);
       gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){2, 1, pf ? 32 : 8});
@@ -1726,10 +1758,9 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
           if (prev) {
             double mid[] = {0.5 * (rz[0] + prev[0]), 0.5 * (rz[1] + prev[1])};
             tok_test_flux_gradient(tok, mid, flux);
-            if (pf && row == 2) {
-              phase += tok_test_fpol(tok, far) * hypot(rz[0] - prev[0], rz[1] - prev[1]) /
-                       (mid[0] * hypot(flux[1], flux[2]));
-              TEST_CHECK(fabs(rz[2] - phi_start - phase) < 0.01 * fabs(phase) + 1e-4);
+            if (row == 2) {
+              phase += tok_test_cell_phase(tok, far, far_fpol, prev, rz);
+              TEST_CHECK(fabs(rz[2] - phi_start - phase) < 2e-5);
               TEST_MSG("theta node %d, phase %g, expected %g", it, rz[2] - phi_start, phase);
             }
             TEST_CHECK(-(rz[0] - prev[0]) * flux[2] + (rz[1] - prev[1]) * flux[1] > 0);
@@ -1756,7 +1787,7 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
               }
             }
             TEST_CHECK(fabs(rz[1] - end_z) < 1e-12);
-            if (upper_pf) {
+            if (row == 2 || upper_pf) {
               TEST_CHECK(fabs(rz[2] - lower[1]) < 1e-11);
             }
           }
@@ -1887,6 +1918,7 @@ test_tok_full_dn_sol_rays_ho(void)
         TEST_CASE_("block %d, COCOS %d", blocks[outer][block], cocos);
         struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, &inp.tok_grid_info);
         double sep = tok->psisep, far = sep + tok->theta_orientation * 0.002;
+        double far_fpol = tok_test_fpol(tok, far);
         double lower[] = {sep, -0.01, 0}, upper[] = {far, 0.01, 0};
         gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &lower[2], &upper[2]);
         gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){2, 1, 12});
@@ -1916,6 +1948,14 @@ test_tok_full_dn_sol_rays_ho(void)
               double mid[] = {0.5 * (rz[0] + prev[0]), 0.5 * (rz[1] + prev[1])};
               tok_test_flux_gradient(tok, mid, flux);
               TEST_CHECK(-(rz[0] - prev[0]) * flux[2] + (rz[1] - prev[1]) * flux[1] > 0);
+              if (block > 0 && row == 2) {
+                // Compare the phase between consecutive nodes on both plate-ended SOL legs.
+                double phase = tok_test_cell_phase(tok, far, far_fpol, prev, rz);
+                TEST_CHECK(fabs((rz[2] - prev[2]) - phase) < 2e-5);
+                TEST_MSG(
+                  "theta node %d, angle increment %.12g, expected %.12g", it, rz[2] - prev[2], phase
+                );
+              }
               if ((rz[1] - tok->zmaxis) * (prev[1] - tok->zmaxis) <= 0) {
                 crossed_midplane = true;
                 TEST_CHECK(outer == (mid[0] > tok->efit->rmaxis));

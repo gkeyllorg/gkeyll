@@ -1431,6 +1431,22 @@ void tok_set_ridders(
 int tok_geo_Z_psiR_cubic(const struct gkyl_tok_geo *geo, double psi, double R, int nmax, double *Z);
 
 /**
+ * Integrate F/(R |grad psi|) over the poloidal arc of one regular contour bracket.
+ *
+ * @param geo Equilibrium supplying the active flux and gradient.
+ * @param psi Flux of the two endpoints.
+ * @param fpol Signed toroidal field function R B_phi.
+ * @param a Starting (R,Z) coordinates [m].
+ * @param b Ending (R,Z) coordinates [m], on the same local branch.
+ * @param angle Output increment for traversal along the poloidal field [rad].
+ * @return True when both quadrature and contour projection succeed.
+ */
+bool tok_phi_integral(
+  const struct gkyl_tok_geo *geo, double psi, double fpol, const double a[2], const double b[2],
+  double *angle
+);
+
+/**
  * Trace a lower-single-null SOL row at the equilibrium grid heights and measure its poloidal arc.
  *
  * @param ctx Current flux, branch radii, strike heights and upper turning height.

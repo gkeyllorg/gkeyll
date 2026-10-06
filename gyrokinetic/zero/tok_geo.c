@@ -2161,6 +2161,145 @@ tok_contour_face_crossing(
 }
 
 /**
+ * Evaluate the COCOS 3 poloidal tangent (-psi_Z, psi_R) in the active reconstruction.
+ *
+ * @param geo Equilibrium and flux basis.
+ * @param r Major radius [m].
+ * @param z Height [m].
+ * @param field Output R and Z components of R times the poloidal field.
+ */
+static void
+tok_poloidal_tangent(const struct gkyl_tok_geo *geo, double r, double z, double field[2])
+{
+  const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
+  const struct gkyl_range *range = geo->use_cubics ? &geo->rzlocal_cubic : &geo->rzlocal;
+  const struct gkyl_basis *basis = geo->use_cubics ? &geo->rzbasis_cubic : &geo->rzbasis;
+  int idx[] = {get_idx(0, r, grid, range), get_idx(1, z, grid, range)};
+  double xc[2];
+  gkyl_rect_grid_cell_center(grid, idx, xc);
+  double eta[] = {2 * (r - xc[0]) / grid->dx[0], 2 * (z - xc[1]) / grid->dx[1]};
+  const double *coeffs =
+    gkyl_array_cfetch(geo->use_cubics ? geo->psiRZ_cubic : geo->psiRZ, gkyl_range_idx(range, idx));
+  field[0] = -2 * basis->eval_grad_expand(1, eta, coeffs) / grid->dx[1];
+  field[1] = 2 * basis->eval_grad_expand(0, eta, coeffs) / grid->dx[0];
+}
+
+// Two-point Gauss estimate for one chord projected onto a flux surface.
+struct tok_phi_piece {
+  double mid[2]; // Projected midpoint (R,Z) used to bisect the piece [m].
+  double angle; // Toroidal angle gained along the piece in the poloidal field direction [rad].
+};
+
+/**
+ * Project the midpoint and the two Gauss nodes, and estimate the field-line angle on one piece.
+ *
+ * @param geo Equilibrium supplying the active flux and gradient.
+ * @param psi Poloidal flux of the contour.
+ * @param fpol Signed toroidal field function R B_phi on this surface.
+ * @param a Starting (R,Z) coordinates [m].
+ * @param b Ending (R,Z) coordinates [m].
+ * @param piece Projected midpoint and two-point angle estimate.
+ * @return True when all quadrature points can be evaluated on the contour.
+ */
+static bool
+tok_phi_piece_eval(
+  const struct gkyl_tok_geo *geo, double psi, double fpol, const double a[2], const double b[2],
+  struct tok_phi_piece *piece
+)
+{
+  double dr = b[0] - a[0], dz = b[1] - a[1], chord = hypot(dr, dz);
+  if (!tok_chord_normal_solve(
+        geo, psi, a[0] + 0.5 * dr, a[1] + 0.5 * dz, dr, dz, &piece->mid[0], &piece->mid[1]
+      )) {
+    return false;
+  }
+  double halves = hypot(piece->mid[0] - a[0], piece->mid[1] - a[1]) +
+                  hypot(b[0] - piece->mid[0], b[1] - piece->mid[1]);
+  double arc = halves + (halves - chord) / 3;
+  double sum = 0;
+  for (int k = 0; k < 2; ++k) {
+    double t = 0.5 * (1 + gkyl_gauss_ordinates[2][k]), r, z, field[2];
+    if (!tok_chord_normal_solve(geo, psi, a[0] + t * dr, a[1] + t * dz, dr, dz, &r, &z)) {
+      return false;
+    }
+    tok_poloidal_tangent(geo, r, z, field);
+    double grad = hypot(field[0], field[1]);
+    if (!(r > 0 && grad > 0)) {
+      return false;
+    }
+    sum += fpol / (r * grad);
+  }
+  piece->angle = 0.5 * arc * sum;
+  return gkyl_is_dfinite(piece->angle);
+}
+
+/**
+ * Refine the Gauss estimate until the two halves resolve the local toroidal angle.
+ *
+ * @param geo Equilibrium supplying the active flux and gradient.
+ * @param psi Poloidal flux of the contour.
+ * @param fpol Signed toroidal field function on the row.
+ * @param a Starting (R,Z) coordinates [m].
+ * @param b Ending (R,Z) coordinates [m].
+ * @param whole Gauss estimate and midpoint on the parent piece.
+ * @param depth Number of preceding bisections.
+ * @param angle Output toroidal angle increment [rad].
+ * @return True if the two subarcs can be integrated.
+ */
+static bool
+tok_phi_integral_rec(
+  const struct gkyl_tok_geo *geo, double psi, double fpol, const double a[2], const double b[2],
+  const struct tok_phi_piece *whole, int depth, double *angle
+)
+{
+  struct tok_phi_piece left, right;
+  if (!tok_phi_piece_eval(geo, psi, fpol, a, whole->mid, &left) ||
+      !tok_phi_piece_eval(geo, psi, fpol, whole->mid, b, &right)) {
+    return false;
+  }
+  double halves = left.angle + right.angle, change = halves - whole->angle;
+  if (fabs(change) <= sqrt(DBL_EPSILON) * fabs(halves) || depth >= DBL_MANT_DIG ||
+      (whole->mid[0] == a[0] && whole->mid[1] == a[1]) ||
+      (whole->mid[0] == b[0] && whole->mid[1] == b[1])) {
+    *angle = halves + change / 15;
+    return gkyl_is_dfinite(*angle);
+  }
+  double x, y;
+  if (!tok_phi_integral_rec(geo, psi, fpol, a, whole->mid, &left, depth + 1, &x) ||
+      !tok_phi_integral_rec(geo, psi, fpol, whole->mid, b, &right, depth + 1, &y)) {
+    return false;
+  }
+  *angle = x + y;
+  return gkyl_is_dfinite(*angle);
+}
+
+bool
+tok_phi_integral(
+  const struct gkyl_tok_geo *geo, double psi, double fpol, const double a[2], const double b[2],
+  double *angle
+)
+{
+  if ((a[0] == b[0] && a[1] == b[1]) || fpol == 0) {
+    *angle = 0;
+    return true;
+  }
+  // A DG gradient can jump at a cell face. Keep each Gauss rule on its own side.
+  double split[2];
+  if (tok_contour_face_crossing(geo, psi, a, b, hypot(b[0] - a[0], b[1] - a[1]), split)) {
+    double x, y;
+    if (!tok_phi_integral(geo, psi, fpol, a, split, &x) ||
+        !tok_phi_integral(geo, psi, fpol, split, b, &y)) {
+      return false;
+    }
+    *angle = x + y;
+    return gkyl_is_dfinite(*angle);
+  }
+  struct tok_phi_piece whole;
+  return tok_phi_piece_eval(geo, psi, fpol, a, b, &whole) &&
+         tok_phi_integral_rec(geo, psi, fpol, a, b, &whole, 0, angle);
+}
+
+/**
  * Bisect a contour piece and estimate its arc from the change in chord length.
  *
  * @param geo Equilibrium supplying the active flux.
@@ -2370,6 +2509,10 @@ struct tok_ray_map {
   struct tok_flux_trace row;
   enum tok_ray_region region;
   bool use_row;
+  bool have_phase; // True when the regular row has a cumulative toroidal angle.
+  double
+    phase[TOK_SEP_TRACE_N]; // Angle relative to the fixed plate or midplane at each station [rad].
+  double fpol; // Signed R B_phi on the current row.
   double upper_theta, phase_period; // Upper turn and signed toroidal winding of a closed core row.
 };
 
@@ -2648,6 +2791,39 @@ tok_trace_segment(
 }
 
 /**
+ * Accumulate the signed field-line angle from the fixed end of a regular ray segment.
+ *
+ * @param ctx Current flux row, with stations stored from the phase reference towards the ray.
+ * @return True if every interval was integrated. Otherwise the row uses its existing phase evaluator.
+ */
+static bool
+tok_prepare_leg_phase(struct arc_length_ctx *ctx)
+{
+  struct tok_ray_map *map = ctx->ray_map;
+  const struct tok_flux_trace *row = &map->row;
+  map->fpol = tok_fpol_at_psi(ctx->geo, ctx->psi);
+  map->phase[0] = 0;
+  for (int i = 1; i < row->n; ++i) {
+    double angle;
+    if (!tok_phi_integral(
+          ctx->geo, ctx->psi, map->fpol, (double[]){row->r[i - 1], row->z[i - 1]},
+          (double[]){row->r[i], row->z[i]}, &angle
+        )) {
+      if (ctx->geo->efit->is_verbose) {
+        fprintf(
+          stderr,
+          "Tokamak block %d, psi %.16g: using the integrated-in-Z angle after projection failed on interval %d.\n",
+          ctx->ftype, ctx->psi, i
+        );
+      }
+      return false;
+    }
+    map->phase[i] = map->phase[i - 1] + (row->fixed_first ? angle : -angle);
+  }
+  return true;
+}
+
+/**
  * Build the segment from a fixed end to an X-point or a ray. Reuse the separatrix on later visits.
  *
  * @param inp Block topology, branch reference radii and computational grid.
@@ -2763,6 +2939,9 @@ tok_prepare_segment_trace(
   trace->n = n;
   tok_measure_trace(geo, ctx->psi, trace);
   trace->fixed_first = geo->theta_orientation > 0 ? fixed_first : !fixed_first;
+  if (regular) {
+    ctx->ray_map->have_phase = tok_prepare_leg_phase(ctx);
+  }
 
   return true;
 }
@@ -2814,6 +2993,7 @@ tok_prepare_node_trace(
   if (!map) {
     return tok_prepare_segment_trace(inp, geo, ctx);
   }
+  map->have_phase = false;
   bool mid_sol = map->region == TOK_RAY_SOL_MID;
   bool core_row = map->region == TOK_RAY_CORE && (!inp->half_domain || ctx->psi != geo->psisep);
   if (!mid_sol && !core_row) {
@@ -2951,30 +3131,6 @@ tok_sample_node_trace(
 }
 
 /**
- * Evaluate the COCOS 3 poloidal tangent (-psi_Z, psi_R) in the active reconstruction.
- *
- * @param geo Equilibrium and flux basis.
- * @param r Major radius [m].
- * @param z Height [m].
- * @param field Output R and Z components of R times the poloidal field.
- */
-static void
-tok_poloidal_tangent(const struct gkyl_tok_geo *geo, double r, double z, double field[2])
-{
-  const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
-  const struct gkyl_range *range = geo->use_cubics ? &geo->rzlocal_cubic : &geo->rzlocal;
-  const struct gkyl_basis *basis = geo->use_cubics ? &geo->rzbasis_cubic : &geo->rzbasis;
-  int idx[] = {get_idx(0, r, grid, range), get_idx(1, z, grid, range)};
-  double xc[2];
-  gkyl_rect_grid_cell_center(grid, idx, xc);
-  double eta[] = {2 * (r - xc[0]) / grid->dx[0], 2 * (z - xc[1]) / grid->dx[1]};
-  const double *coeffs =
-    gkyl_array_cfetch(geo->use_cubics ? geo->psiRZ_cubic : geo->psiRZ, gkyl_range_idx(range, idx));
-  field[0] = -2 * basis->eval_grad_expand(1, eta, coeffs) / grid->dx[1];
-  field[1] = 2 * basis->eval_grad_expand(0, eta, coeffs) / grid->dx[0];
-}
-
-/**
  * Evaluate the unwrapped phase on a closed core row with its seam on the lower X-point ray.
  *
  * @param alpha Toroidal angle at the outboard magnetic-axis midplane [rad].
@@ -3007,6 +3163,57 @@ tok_closed_core_phi(double alpha, double r, double z, double theta, struct arc_l
 }
 
 /**
+ * Evaluate the phase at the projected node using its arc-length bracket on the regular row.
+ *
+ * @param ctx Row with cumulative phase from the fixed plate or midplane.
+ * @param r Node major radius [m].
+ * @param z Node vertical coordinate [m].
+ * @param theta Mapped poloidal coordinate [rad].
+ * @return Toroidal angle relative to the fixed end [rad].
+ */
+static double
+tok_leg_phase(const struct arc_length_ctx *ctx, double r, double z, double theta)
+{
+  const struct tok_ray_map *map = ctx->ray_map;
+  const struct tok_flux_trace *row = &map->row;
+  int lo = 0, hi = row->n - 1;
+  double width = row->theta_up - row->theta_lo;
+  double frac = (row->fixed_first ? theta - row->theta_lo : row->theta_up - theta) / width;
+  double target = frac * row->s[hi];
+  while (hi - lo > 1) {
+    int mid = lo + (hi - lo) / 2;
+    if (row->s[mid] < target) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  if (target <= row->s[lo]) {
+    return map->phase[lo];
+  }
+  if (target >= row->s[hi]) {
+    return map->phase[hi];
+  }
+
+  double angle;
+  if (tok_phi_integral(
+        ctx->geo, ctx->psi, map->fpol, (double[]){row->r[lo], row->z[lo]}, (double[]){r, z}, &angle
+      )) {
+    return map->phase[lo] + (row->fixed_first ? angle : -angle);
+  }
+  if (ctx->geo->efit->is_verbose) {
+    fprintf(
+      stderr,
+      "Tokamak block %d, psi %.16g: interpolating the angle within interval %d at theta %.16g.\n",
+      ctx->ftype, ctx->psi, lo + 1, theta
+    );
+  }
+  // Preserve the integrated phase at both ends if a short partial chord cannot be projected.
+  double w = (target - row->s[lo]) / (row->s[hi] - row->s[lo]);
+  return map->phase[lo] + w * (map->phase[hi] - map->phase[lo]);
+}
+
+/**
  * Evaluate the node phase from the block's reference plate or midplane along the selected contour.
  *
  * @param alpha Field-line label [rad].
@@ -3019,6 +3226,9 @@ tok_closed_core_phi(double alpha, double r, double z, double theta, struct arc_l
 static double
 tok_node_phi(double alpha, double r, double z, double theta, struct arc_length_ctx *ctx)
 {
+  if (ctx->ray_map && ctx->ray_map->have_phase) {
+    return alpha + tok_leg_phase(ctx, r, z, theta);
+  }
   if (ctx->ray_map && ctx->ftype == GKYL_GEOMETRY_TOKAMAK_CORE) {
     return tok_closed_core_phi(alpha, r, z, theta, ctx);
   }
