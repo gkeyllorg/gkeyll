@@ -687,6 +687,11 @@ position_map_constB_z_numeric(double t, const double *xn, double *fout, void *ct
     position_map_numeric_optimization_function, &ridders_ctx, interval_lower, interval_upper,
     interval_lower_eval, interval_upper_eval, 100, 1e-12
   );
+  if (res.status || !gkyl_is_dfinite(res.res) || res.res < interval_lower ||
+      res.res > interval_upper) {
+    fout[0] = theta;
+    return;
+  }
   Theta = res.res;
 map_value:
   fout[0] = Theta * gpm->constB_ctx->map_strength + theta * (1 - gpm->constB_ctx->map_strength);

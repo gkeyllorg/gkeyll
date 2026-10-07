@@ -903,6 +903,74 @@ test_tok_cell_face_arc_ho(void)
   gkyl_free(row.points);
 }
 
+// Reproduce the CBC Miller endpoint and then request an arc outside the same bracket.
+static void
+test_tok_arc_root_ho(void)
+{
+  struct gkyl_tok_geo geo = {.root_param.max_iter = 100};
+  struct arc_length_ctx ctx = {
+    .geo = &geo,
+    .zmin = -0.4,
+    .zmax = 0.1,
+    .arcL_tot = 0.36168980392589628,
+  };
+  struct gkyl_qr_res res = tok_arc_root(&ctx, -ctx.arcL_tot, -5.5511151231257827e-17);
+  TEST_CHECK(res.res == ctx.zmax && res.nevals == 0);
+
+  // No equilibrium arrays are installed. Rejection must precede the first field lookup.
+  fflush(NULL);
+  pid_t child = fork();
+  TEST_ASSERT(child >= 0);
+  if (child == 0) {
+    tok_arc_root(&ctx, -ctx.arcL_tot, -0.01);
+    _exit(EXIT_SUCCESS);
+  }
+  int status;
+  TEST_ASSERT(waitpid(child, &status, 0) == child);
+  TEST_CHECK(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_FAILURE);
+}
+
+// The branch R=2 of psi=(R-2)Z has dphi/dZ = F/(2Z) above its saddle.
+static void
+tok_test_saddle_flux(double time, const double *rz, double *flux, void *ctx)
+{
+  flux[0] = (rz[0] - 2) * rz[1];
+}
+
+static void
+test_tok_saddle_phase_ho(void)
+{
+  double rx = 2, zx = 0;
+  struct gkyl_efit efit = {.num_xpts = 1, .Rxpt = &rx, .Zxpt = &zx};
+  struct gkyl_tok_geo geo = {.efit = &efit};
+  struct arc_length_ctx ctx = {.geo = &geo, .phase_fpol = 1};
+  int cells[] = {1, 1};
+  gkyl_rect_grid_init(&geo.rzgrid, 2, (double[]){1, -1}, (double[]){3, 1}, cells);
+  gkyl_range_init(&geo.rzlocal, 2, (int[]){1, 1}, cells);
+  gkyl_cart_modal_tensor(&geo.rzbasis, 2, 2);
+  struct gkyl_array *coeff = gkyl_array_new(GKYL_DOUBLE, geo.rzbasis.num_basis, 1);
+  geo.psiRZ = coeff;
+  gkyl_eval_on_nodes *project =
+    gkyl_eval_on_nodes_new(&geo.rzgrid, &geo.rzbasis, 1, tok_test_saddle_flux, 0);
+  gkyl_eval_on_nodes_advance(project, 0, &geo.rzlocal, coeff);
+
+  // A change to the numerical phase assigned at the saddle cannot move a regular node.
+  struct tok_phase_station null = {.rz = {2, 0}}, reg = {.rz = {2, 0.5}, .phi = 1.25};
+  for (int reverse = 0; reverse < 2; ++reverse) {
+    struct tok_flux_trace row = {.fixed_first = !reverse};
+    for (int cutoff = 0; cutoff < 2; ++cutoff) {
+      null.phi = cutoff ? -100 : -20;
+      double phase;
+      TEST_ASSERT(tok_phase_in_bracket(
+        &ctx, &row, reverse ? &reg : &null, reverse ? &null : &reg, (double[]){2, 0.125}, &phase
+      ));
+      TEST_CHECK(fabs(phase - (reg.phi - 0.5 * log(4.))) < 1e-10);
+    }
+  }
+  gkyl_eval_on_nodes_release(project);
+  gkyl_array_release(coeff);
+}
+
 // On psi = +/- (Z - h(R)), ds/|grad psi| = |dR| even where the contour bends.
 static void
 test_tok_contour_angle_ho(void)
@@ -1425,6 +1493,8 @@ test_tok_midplane_clustered_trace_ho(void)
 }
 
 TEST_LIST = {
+  {"test_tok_saddle_phase_ho", test_tok_saddle_phase_ho},
+  {"test_tok_arc_root_ho", test_tok_arc_root_ho},
   {"test_tok_contour_angle_ho", test_tok_contour_angle_ho},
   {"test_tok_cell_face_arc_ho", test_tok_cell_face_arc_ho},
   {"test_tok_inflected_arc_ho", test_tok_inflected_arc_ho},

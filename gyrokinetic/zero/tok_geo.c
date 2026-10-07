@@ -189,6 +189,41 @@ arc_length_func(double Z, void *ctx)
   return ival;
 }
 
+struct gkyl_qr_res
+tok_arc_root(struct arc_length_ctx *ctx, double flo, double fhi)
+{
+  double tol = 16 * DBL_EPSILON * fabs(ctx->arcL_tot);
+  // Only snap roundoff when it would otherwise lose an endpoint bracket.
+  if ((flo > 0 && fhi > 0) || (flo < 0 && fhi < 0)) {
+    if (fabs(flo) <= fabs(fhi) && fabs(flo) <= tol) {
+      flo = 0;
+    } else if (fabs(fhi) <= tol) {
+      fhi = 0;
+    }
+  }
+  struct gkyl_qr_res root = gkyl_ridders(
+    arc_length_func, ctx, ctx->zmin, ctx->zmax, flo, fhi, ctx->geo->root_param.max_iter, 1e-10
+  );
+  bool in_range = gkyl_is_dfinite(root.res) && root.res >= ctx->zmin && root.res <= ctx->zmax;
+  if (in_range && root.status == 1) {
+    // The arc quadrature can reach its accuracy limit before the height iterates converge.
+    double residual = arc_length_func(root.res, ctx);
+    if (gkyl_is_dfinite(residual) &&
+        fabs(residual) <= ctx->geo->quad_param.eps * fabs(ctx->arcL_tot) + tol) {
+      return root;
+    }
+  }
+  if (!in_range || root.status) {
+    fprintf(
+      stderr,
+      "Cannot invert tokamak arc for block %d at psi %.16g: Z=[%.16g, %.16g], residuals %.16g, %.16g.\n",
+      ctx->ftype, ctx->psi, ctx->zmin, ctx->zmax, flo, fhi
+    );
+    gkyl_exit("Invalid tokamak arc-length root.");
+  }
+  return root;
+}
+
 // Once contour's end points and branch (i.e. left or right branch of psi) are
 // chosen, this function verifies traversal against the local flux gradient on a regular branch.
 // This includes private-flux contours: a global outward-flux flag alone is not a
@@ -199,9 +234,7 @@ tok_verify_contour_orientation(struct gkyl_tok_geo_grid_inp *inp, struct arc_len
   struct arc_length_ctx probe = *ctx;
   double close, flo, fhi;
   tok_set_ridders(inp, &probe, probe.psi, 0.371 * probe.arcL_tot, &close, &flo, &fhi);
-  struct gkyl_qr_res root = gkyl_ridders(
-    arc_length_func, &probe, probe.zmin, probe.zmax, flo, fhi, probe.geo->root_param.max_iter, 1e-10
-  );
+  struct gkyl_qr_res root = tok_arc_root(&probe, flo, fhi);
   double radius[4], slope[4], tangent_R[4], tangent_Z[4];
   int count =
     gkyl_tok_geo_R_psiZ(probe.geo, probe.psi, root.res, 4, radius, slope, tangent_R, tangent_Z);
@@ -2059,7 +2092,8 @@ tok_chord_normal_solve(
           if (fabs(f) <= tol) {
             return true;
           }
-          if (t == a || t == b || (r0 - a * dz == r0 - b * dz && z0 + a * dr == z0 + b * dr)) {
+          double spatial_tol = 4 * DBL_EPSILON * fmax(1., fmax(fabs(*r), fabs(*z)));
+          if (t == a || t == b || fabs(b - a) * hypot(dr, dz) <= spatial_tol) {
             return fabs(f) <= 1e-9 * fmax(1., fabs(psi));
           }
           if ((f < 0) == (fa < 0)) {
@@ -2109,7 +2143,7 @@ tok_append_arc(struct tok_flux_trace *row, double r, double z, double length)
     row->capacity = row->capacity ? 2 * row->capacity : TOK_SEP_TRACE_N;
     row->points = gkyl_realloc(row->points, row->capacity * sizeof *row->points);
   }
-  row->points[row->count++] = (struct tok_arc_point){r, z, arc};
+  row->points[row->count++] = (struct tok_arc_point){.r = r, .z = z, .arc = arc};
 }
 
 /**
@@ -2225,6 +2259,7 @@ tok_phi_project(
 // Two-point Gauss estimate for one chord projected onto a flux surface.
 struct tok_phi_piece {
   double mid[2]; // Projected midpoint (R,Z) used to bisect the piece [m].
+  double resolution; // Local contour position uncertainty [m].
   double angle; // Toroidal angle gained along the piece in the poloidal field direction [rad].
 };
 
@@ -2250,6 +2285,13 @@ tok_phi_piece_eval(
         geo, psi, a[0] + 0.5 * dr, a[1] + 0.5 * dz, dr, dz, &piece->mid[0], &piece->mid[1]
       )) {
     return false;
+  }
+  double tangent[2];
+  tok_poloidal_tangent(geo, piece->mid[0], piece->mid[1], tangent);
+  double grad_mid = hypot(tangent[0], tangent[1]);
+  piece->resolution = 4 * DBL_EPSILON * fmax(1., fmax(fabs(piece->mid[0]), fabs(piece->mid[1])));
+  if (grad_mid > 0) {
+    piece->resolution = fmax(piece->resolution, 4 * DBL_EPSILON * fmax(1., fabs(psi)) / grad_mid);
   }
   double halves = hypot(piece->mid[0] - a[0], piece->mid[1] - a[1]) +
                   hypot(b[0] - piece->mid[0], b[1] - piece->mid[1]);
@@ -2296,7 +2338,8 @@ tok_phi_integral_rec(
     return false;
   }
   double halves = left.angle + right.angle, change = halves - whole->angle;
-  if (fabs(change) <= sqrt(DBL_EPSILON) * fabs(halves) || depth >= DBL_MANT_DIG ||
+  if (fabs(change) <= sqrt(DBL_EPSILON) * fabs(halves) ||
+      hypot(b[0] - a[0], b[1] - a[1]) <= whole->resolution || depth >= DBL_MANT_DIG ||
       (whole->mid[0] == a[0] && whole->mid[1] == a[1]) ||
       (whole->mid[0] == b[0] && whole->mid[1] == b[1])) {
     *angle = halves + change / 15;
@@ -2476,10 +2519,15 @@ tok_lsn_trace_span(
         !tok_contour_leaves(geo, ctx->psi, prev.r, prev.z, radius, height, 0, row)) {
       return false;
     }
+    row->points[row->count - 1].phase_station = true;
     prev = row->points[row->count - 1];
   }
-  return (prev.r == r && prev.z == z) ||
-         tok_contour_leaves(geo, ctx->psi, prev.r, prev.z, r, z, 0, row);
+  if ((prev.r != r || prev.z != z) &&
+      !tok_contour_leaves(geo, ctx->psi, prev.r, prev.z, r, z, 0, row)) {
+    return false;
+  }
+  row->points[row->count - 1].phase_station = true;
+  return true;
 }
 
 bool
@@ -2526,6 +2574,7 @@ tok_lsn_exact_row(const struct arc_length_ctx *ctx, struct tok_flux_trace *row)
   row->count = 0;
   row->s[0] = 0;
   tok_append_arc(row, row->r[0], row->z[0], 0);
+  row->points[0].phase_station = true;
   for (int i = 1; i < row->n; ++i) {
     if (!tok_lsn_trace_span(ctx, i <= top ? ctx->rright : ctx->rleft, row->r[i], row->z[i], row)) {
       return false;
@@ -2547,10 +2596,6 @@ struct tok_ray_map {
   struct tok_flux_trace row;
   enum tok_ray_region region;
   bool use_row;
-  bool have_phase; // True when the regular row has a cumulative toroidal angle.
-  double
-    phase[TOK_SEP_TRACE_N]; // Angle relative to the fixed plate or midplane at each station [rad].
-  double fpol; // Signed R B_phi on the current row.
   double upper_theta, phase_period; // Upper turn and signed toroidal winding of a closed core row.
 };
 
@@ -2829,88 +2874,171 @@ tok_trace_segment(
 }
 
 /**
- * Accumulate the signed field-line angle from the first station of a regular ray row.
+ * Identify the singular endpoint of an interval on the active separatrix.
  *
- * @param ctx Flux row with reference stations in traversal order.
- * @return True if every interval was integrated. Otherwise the row uses its existing phase evaluator.
+ * @param ctx Current row and equilibrium.
+ * @param rz Station coordinates [m].
+ * @return True at an X-point of the active flux reconstruction.
  */
 static bool
-tok_prepare_row_phase(struct arc_length_ctx *ctx)
+tok_phase_at_xpt(const struct arc_length_ctx *ctx, const double rz[2])
 {
-  struct tok_ray_map *map = ctx->ray_map;
-  const struct tok_flux_trace *row = &map->row;
-  map->fpol = tok_fpol_at_psi(ctx->geo, ctx->psi);
-  map->phase[0] = 0;
-  for (int i = 1; i < row->n; ++i) {
-    double angle;
-    if (!tok_phi_integral(
-          ctx->geo, ctx->psi, map->fpol, (double[]){row->r[i - 1], row->z[i - 1]},
-          (double[]){row->r[i], row->z[i]}, &angle
-        )) {
-      if (ctx->geo->efit->is_verbose) {
-        fprintf(
-          stderr,
-          "Tokamak block %d, psi %.16g: using the integrated-in-Z angle after projection failed on interval %d.\n",
-          ctx->ftype, ctx->psi, i
-        );
-      }
-      return false;
-    }
-    map->phase[i] = map->phase[i - 1] + (row->fixed_first ? angle : -angle);
-  }
-  return true;
-}
-
-/**
- * Find the phase at the inboard or outboard magnetic-axis midplane crossing of a core row.
- *
- * @param ctx Regular core row with phase accumulated from its first station.
- * @param reference Output phase at the selected crossing, relative to the first station [rad].
- * @return True when the crossing lies on the trace and its phase is resolved.
- */
-static bool
-tok_core_midplane_phase(const struct arc_length_ctx *ctx, double *reference)
-{
-  const struct tok_ray_map *map = ctx->ray_map;
-  const struct tok_flux_trace *row = &map->row;
-  double zmid = ctx->geo->zmaxis;
-  bool outer = ctx->ftype != GKYL_GEOMETRY_TOKAMAK_CORE_L;
-
-  // A closed row visits both flanks. Seed the root from this row's outermost or innermost crossing.
-  int station = -1;
-  double seed = 0;
-  for (int i = 0; i < row->n - 1; ++i) {
-    double z0 = row->z[i], z1 = row->z[i + 1];
-    if (zmid < fmin(z0, z1) || zmid > fmax(z0, z1) || z0 == z1) {
-      continue;
-    }
-    double fraction = (zmid - z0) / (z1 - z0);
-    double radius = row->r[i] + fraction * (row->r[i + 1] - row->r[i]);
-    if (station < 0 || (outer ? radius > seed : radius < seed)) {
-      seed = radius;
-      station = i;
-    }
-  }
-  if (station < 0 || (outer ? seed <= ctx->geo->efit->rmaxis : seed >= ctx->geo->efit->rmaxis)) {
+  if (ctx->psi != ctx->geo->psisep) {
     return false;
   }
-
-  // A half-domain row already has a station at its midplane endpoint.
-  for (int i = station; i <= station + 1; ++i) {
-    if (row->z[i] == zmid) {
-      *reference = map->phase[i];
+  const double *rx, *zx;
+  int n = tok_geo_xpts(ctx->geo, &rx, &zx);
+  for (int i = 0; i < n; ++i) {
+    if (rz[0] == rx[i] && rz[1] == zx[i]) {
       return true;
     }
   }
-  double a[] = {row->r[station], row->z[station]}, cross[2], angle;
-  double chord = hypot(row->r[station + 1] - a[0], row->z[station + 1] - a[1]);
-  if (!tok_chord_normal_solve(ctx->geo, ctx->psi, seed, zmid, 0, chord, &cross[0], &cross[1]) ||
-      !tok_phi_integral(ctx->geo, ctx->psi, map->fpol, a, cross, &angle)) {
+  return false;
+}
+
+bool
+tok_phase_in_bracket(
+  const struct arc_length_ctx *ctx, const struct tok_flux_trace *row,
+  const struct tok_phase_station *lo, const struct tok_phase_station *hi, const double rz[2],
+  double *phi
+)
+{
+  const struct tok_phase_station *ends[] = {lo, hi};
+  for (int i = 0; i < 2; ++i) {
+    if (rz[0] == ends[i]->rz[0] && rz[1] == ends[i]->rz[1]) {
+      *phi = ends[i]->phi;
+      return true;
+    }
+  }
+  for (int i = 0; i < 2; ++i) {
+    // Integrating out of a saddle would introduce a second, node-dependent logarithmic cutoff.
+    double delta;
+    if (!tok_phase_at_xpt(ctx, ends[i]->rz) &&
+        tok_phi_integral(ctx->geo, ctx->psi, ctx->phase_fpol, ends[i]->rz, rz, &delta)) {
+      *phi = ends[i]->phi + ((i == 0) == row->fixed_first ? delta : -delta);
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Locate the phase reference at the magnetic-axis height on the selected flank.
+ *
+ * @param ctx Current row with phase measured from its first station.
+ * @param row Ordered spatial trace.
+ * @param n Number of phase stations.
+ * @param outer Select the outboard midplane.
+ * @param reference Output signed phase at the crossing [rad].
+ * @return True when the crossing lies on this trace and can be integrated.
+ */
+static bool
+tok_midplane_phase(
+  const struct arc_length_ctx *ctx, const struct tok_flux_trace *row, size_t n, bool outer,
+  double *reference
+)
+{
+  double zmid = ctx->geo->zmaxis, seed = 0;
+  const struct tok_phase_station *lo = NULL;
+  for (size_t i = 1; i < n; ++i) {
+    const double *a = ctx->phase[i - 1].rz, *b = ctx->phase[i].rz;
+    if (zmid < fmin(a[1], b[1]) || zmid > fmax(a[1], b[1]) || a[1] == b[1]) {
+      continue;
+    }
+    double radius = a[0] + (zmid - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+    if (!lo || (outer ? radius > seed : radius < seed)) {
+      lo = &ctx->phase[i - 1];
+      seed = radius;
+    }
+  }
+  if (!lo || (outer ? seed <= ctx->geo->efit->rmaxis : seed >= ctx->geo->efit->rmaxis)) {
     return false;
   }
-  // Core stations advance in increasing theta along the internal poloidal field.
-  *reference = map->phase[station] + angle;
-  return true;
+  const struct tok_phase_station *hi = lo + 1;
+  if (lo->rz[1] == zmid || hi->rz[1] == zmid) {
+    *reference = lo->rz[1] == zmid ? lo->phi : hi->phi;
+    return true;
+  }
+  double cross[2], chord = hypot(hi->rz[0] - lo->rz[0], hi->rz[1] - lo->rz[1]);
+  return tok_phi_project(ctx->geo, ctx->psi, seed, zmid, 0, chord, &cross[0], &cross[1]) &&
+         tok_phase_in_bracket(ctx, row, lo, hi, cross, reference);
+}
+
+/**
+ * Integrate once per flux row and shift the cumulative angle to the block's reference.
+ *
+ * @param ctx Geometry pass that owns the reusable phase buffer.
+ * @param row Current ordered trace with measured arcs.
+ * @param midplane Find the inboard or outboard crossing if the reference is interior.
+ */
+static void
+tok_prepare_row_phase(struct arc_length_ctx *ctx, const struct tok_flux_trace *row, bool midplane)
+{
+  bool lsn = tok_is_lsn_sol(ctx->ftype);
+  size_t n = row->n;
+  if (lsn) {
+    n = 0;
+    for (size_t j = 0; j < row->count; ++j) {
+      n += row->points[j].phase_station;
+    }
+  }
+  if (n > ctx->phase_capacity) {
+    ctx->phase = gkyl_realloc(ctx->phase, n * sizeof *ctx->phase);
+    ctx->phase_capacity = n;
+  }
+  ctx->phase_fpol = tok_fpol_at_psi(ctx->geo, ctx->psi);
+  size_t j = 0;
+  for (size_t i = 0; i < n; ++i) {
+    struct tok_phase_station *s = &ctx->phase[i];
+    if (lsn) {
+      while (!row->points[j].phase_station) {
+        ++j;
+      }
+      const struct tok_arc_point *point = &row->points[j++];
+      s->rz[0] = point->r;
+      s->rz[1] = point->z;
+      s->arc = point->arc;
+    } else {
+      s->rz[0] = row->r[i];
+      s->rz[1] = row->z[i];
+      s->arc = row->s[i];
+    }
+    s->phi = 0;
+    if (i > 0) {
+      double angle;
+      if (!tok_phi_integral(ctx->geo, ctx->psi, ctx->phase_fpol, (s - 1)->rz, s->rz, &angle)) {
+        if (ctx->geo->efit->is_verbose) {
+          fprintf(
+            stderr,
+            "Cannot integrate tokamak block %d, psi %.16g, phase interval %zu. Using the Z integral.\n",
+            ctx->ftype, ctx->psi, i
+          );
+        }
+        return;
+      }
+      s->phi = (s - 1)->phi + (row->fixed_first ? angle : -angle);
+    }
+  }
+  double reference = ctx->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_UP ? ctx->phase[n - 1].phi : 0;
+  if (midplane && !tok_midplane_phase(
+                    ctx, row, n,
+                    ctx->ftype != GKYL_GEOMETRY_TOKAMAK_CORE_L &&
+                      ctx->ftype != GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID,
+                    &reference
+                  )) {
+    if (ctx->geo->efit->is_verbose) {
+      fprintf(
+        stderr,
+        "Cannot locate midplane phase on tokamak block %d, psi %.16g. Using the Z integral.\n",
+        ctx->ftype, ctx->psi
+      );
+    }
+    return;
+  }
+  for (size_t i = 0; i < n; ++i) {
+    ctx->phase[i].phi -= reference;
+  }
+  ctx->phase_count = n;
 }
 
 /**
@@ -2932,6 +3060,9 @@ tok_prepare_segment_trace(
     return false;
   }
   if (!regular && ctx->node_trace) {
+    if (ctx->ray_map && ctx->node_trace->n > 0) {
+      tok_prepare_row_phase(ctx, ctx->node_trace, false);
+    }
     return ctx->node_trace->n > 0;
   }
   bool outer, midplane, fixed_first;
@@ -3029,8 +3160,8 @@ tok_prepare_segment_trace(
   trace->n = n;
   tok_measure_trace(geo, ctx->psi, trace);
   trace->fixed_first = geo->theta_orientation > 0 ? fixed_first : !fixed_first;
-  if (regular) {
-    ctx->ray_map->have_phase = tok_prepare_row_phase(ctx);
+  if (ctx->ray_map) {
+    tok_prepare_row_phase(ctx, trace, false);
   }
 
   return true;
@@ -3050,6 +3181,7 @@ tok_release_node_traces(struct arc_length_ctx *ctx)
   if (ctx->node_trace) {
     gkyl_free(ctx->node_trace->points);
   }
+  gkyl_free(ctx->phase);
   gkyl_free(ctx->ray_map);
   gkyl_free(ctx->node_trace);
 }
@@ -3067,6 +3199,7 @@ tok_prepare_node_trace(
   struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, struct arc_length_ctx *ctx
 )
 {
+  ctx->phase_count = 0;
   struct tok_ray_map *map = ctx->ray_map;
   if (tok_is_lsn_sol(inp->ftype)) {
     if (!ctx->node_trace) {
@@ -3078,12 +3211,15 @@ tok_prepare_node_trace(
     }
     ctx->arcL_right = row->s[row->n / 2 - 1];
     ctx->arcL_tot = row->s[row->n - 1];
+    tok_prepare_row_phase(
+      ctx, row,
+      inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL || inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID
+    );
     return true;
   }
   if (!map) {
     return tok_prepare_segment_trace(inp, geo, ctx);
   }
-  map->have_phase = false;
   bool mid_sol = map->region == TOK_RAY_SOL_MID;
   bool core_row = map->region == TOK_RAY_CORE && (!inp->half_domain || ctx->psi != geo->psisep);
   if (!mid_sol && !core_row) {
@@ -3132,29 +3268,8 @@ tok_prepare_node_trace(
     abort();
   }
   tok_measure_trace(geo, ctx->psi, row);
-  if (ctx->psi != geo->psisep && tok_prepare_row_phase(ctx)) {
-    double reference = 0;
-    if (mid_sol) {
-      // Both halves were traced from the same midplane station.
-      reference = map->phase[(row->n - 1) / 2];
-      map->have_phase = true;
-    } else {
-      map->have_phase = tok_core_midplane_phase(ctx, &reference);
-      if (!map->have_phase && geo->efit->is_verbose) {
-        fprintf(
-          stderr,
-          "Unresolved midplane phase for tokamak block %d at psi %.16g. Using the Z integral.\n",
-          inp->ftype, ctx->psi
-        );
-      }
-    }
-    if (map->have_phase) {
-      for (int i = 0; i < row->n; ++i) {
-        map->phase[i] -= reference;
-      }
-    }
-  }
-  if (closed_core && !map->have_phase) {
+  tok_prepare_row_phase(ctx, row, true);
+  if (closed_core && !ctx->phase_count) {
     // Both ends of a regular row have identical (R,Z), one toroidal winding apart.
     int top = 0;
     for (int i = 1; i < row->n; ++i) {
@@ -3286,49 +3401,38 @@ tok_closed_core_phi(double alpha, double r, double z, double theta, struct arc_l
 static double
 tok_row_phase(const struct arc_length_ctx *ctx, double r, double z, double theta)
 {
-  const struct tok_ray_map *map = ctx->ray_map;
-  const struct tok_flux_trace *row = &map->row;
-  int lo = 0, hi = row->n - 1;
+  const struct tok_flux_trace *row = ctx->ray_map && ctx->ray_map->use_row ? &ctx->ray_map->row :
+                                                                             ctx->node_trace;
+  size_t lo = 0, hi = ctx->phase_count - 1;
   double width = row->theta_up - row->theta_lo;
   double frac = (row->fixed_first ? theta - row->theta_lo : row->theta_up - theta) / width;
-  double target = frac * row->s[hi];
+  double target = frac * ctx->phase[hi].arc;
   while (hi - lo > 1) {
-    int mid = lo + (hi - lo) / 2;
-    if (row->s[mid] < target) {
+    size_t mid = lo + (hi - lo) / 2;
+    if (ctx->phase[mid].arc < target) {
       lo = mid;
     } else {
       hi = mid;
     }
   }
-  if (target <= row->s[lo]) {
-    return map->phase[lo];
+  const struct tok_phase_station *a = &ctx->phase[lo], *b = &ctx->phase[hi];
+  if (target <= a->arc) {
+    return a->phi;
   }
-  if (target >= row->s[hi]) {
-    return map->phase[hi];
+  if (target >= b->arc) {
+    return b->phi;
   }
-
-  double angle;
-  if (tok_phi_integral(
-        ctx->geo, ctx->psi, map->fpol, (double[]){row->r[lo], row->z[lo]}, (double[]){r, z}, &angle
-      )) {
-    return map->phase[lo] + (row->fixed_first ? angle : -angle);
-  }
-  // A node can round onto the lower station. Approach it from the other end of the interval.
-  if (tok_phi_integral(
-        ctx->geo, ctx->psi, map->fpol, (double[]){row->r[hi], row->z[hi]}, (double[]){r, z}, &angle
-      )) {
-    return map->phase[hi] - (row->fixed_first ? angle : -angle);
+  double phi;
+  if (tok_phase_in_bracket(ctx, row, a, b, (double[]){r, z}, &phi)) {
+    return phi;
   }
   if (ctx->geo->efit->is_verbose) {
     fprintf(
-      stderr,
-      "Tokamak block %d, psi %.16g: interpolating the angle within interval %d at theta %.16g.\n",
-      ctx->ftype, ctx->psi, lo + 1, theta
+      stderr, "Interpolating phase in tokamak block %d, psi %.16g, interval %zu.\n", ctx->ftype,
+      ctx->psi, hi
     );
   }
-  // Preserve the integrated phase at both ends if a short partial chord cannot be projected.
-  double w = (target - row->s[lo]) / (row->s[hi] - row->s[lo]);
-  return map->phase[lo] + w * (map->phase[hi] - map->phase[lo]);
+  return a->phi + (target - a->arc) / (b->arc - a->arc) * (b->phi - a->phi);
 }
 
 /**
@@ -3344,7 +3448,7 @@ tok_row_phase(const struct arc_length_ctx *ctx, double r, double z, double theta
 static double
 tok_node_phi(double alpha, double r, double z, double theta, struct arc_length_ctx *ctx)
 {
-  if (ctx->ray_map && ctx->ray_map->have_phase) {
+  if (ctx->phase_count) {
     return alpha + tok_row_phase(ctx, r, z, theta);
   }
   if (ctx->ray_map && ctx->ftype == GKYL_GEOMETRY_TOKAMAK_CORE) {
@@ -3448,9 +3552,7 @@ tok_node_height(
   }
   double flo, fhi;
   tok_set_ridders(inp, ctx, ctx->psi, arc, rclose, &flo, &fhi);
-  struct gkyl_qr_res res = gkyl_ridders(
-    arc_length_func, ctx, ctx->zmin, ctx->zmax, flo, fhi, geo->root_param.max_iter, 1e-10
-  );
+  struct gkyl_qr_res res = tok_arc_root(ctx, flo, fhi);
   geo->stat.nroot_cont_calls += res.nevals;
   return res.res;
 }

@@ -2147,6 +2147,7 @@ test_tok_lsn_upper_trace_ho(void)
         TEST_ASSERT(tok_build_lsn_upper_trace(tok, psi, zup, n, ends[0], ends[1], r, z));
         double max_error = 0, max_z = -DBL_MAX;
         const double *previous = NULL;
+        bool found_reference = false;
         for (int i = 0; i < n; ++i) {
           double flux[4];
           tok_test_flux_gradient(tok, (double[]){r[i], z[i]}, flux);
@@ -2169,10 +2170,16 @@ test_tok_lsn_upper_trace_ho(void)
               TEST_CHECK(
                 -dr * flux[2] + dz * flux[1] > 0.95 * hypot(dr, dz) * hypot(flux[1], flux[2])
               );
+              if (rz[0] > tok->efit->rmaxis &&
+                  (rz[1] - tok->zmaxis) * (previous[1] - tok->zmaxis) <= 0) {
+                tok_check_midplane_phase(tok, psi, lo[1], previous, rz);
+                found_reference = true;
+              }
             }
             previous = rz;
           }
         }
+        TEST_CHECK(found_reference);
         TEST_CHECK(fabs(max_z - zup) < 1e-4);
         TEST_CHECK(max_error < 5e-5);
         TEST_MSG("maximum distance from production corners %g m", max_error);
@@ -2298,7 +2305,9 @@ test_tok_lsn_sol_arc_ho(void)
         const struct gkyl_range *corn = &geo->nrange_corn;
         // The long cells in the middle DG block cross several changes in contour slope.
         int subdivisions = block == 1 && !cubic ? 4096 : 128;
-        const double *prev = NULL;
+        const double *prev = NULL, *prev_sep = NULL;
+        double fpol = tok_test_fpol(tok, far), fsep = tok_test_fpol(tok, sep);
+        bool midplane_checked = false;
         for (int i = 0; i <= ntheta; ++i) {
           int it = tok->theta_orientation > 0 ? corn->lower[2] + i : corn->upper[2] - i;
           int idx[] = {corn->upper[0], corn->lower[1], it};
@@ -2308,6 +2317,34 @@ test_tok_lsn_sol_arc_ho(void)
             min_speed = fmin(min_speed, speed);
             max_speed = fmax(max_speed, speed);
           }
+          // The field-line label is fixed at the plate on a leg and at the outboard midplane in MID.
+          if ((block == 0 && i == 0) || (block == 2 && i == ntheta)) {
+            TEST_CHECK(fabs(rz[2] - lo[1]) < 1e-10);
+          }
+          if (prev) {
+            const double *first = tok->theta_orientation > 0 ? prev : rz,
+                         *last = first == prev ? rz : prev;
+            double delta = tok_test_cell_phase(tok, far, fpol, first, last);
+            TEST_CHECK(fabs(last[2] - first[2] - delta) < 2e-5);
+            TEST_MSG("regular LSN phase error %.12g", last[2] - first[2] - delta);
+            if (block == 1 && first[0] > tok->efit->rmaxis &&
+                (first[1] - tok->zmaxis) * (last[1] - tok->zmaxis) <= 0) {
+              tok_check_midplane_phase(tok, far, lo[1], first, last);
+              midplane_checked = true;
+            }
+          }
+
+          // Compare finite phase increments between regular nodes next to each separatrix cut.
+          int sep_idx[] = {corn->lower[0], idx[1], idx[2]};
+          const double *node_sep =
+            gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(corn, sep_idx));
+          if ((block != 0 && i == 2) || (block != 2 && i == ntheta - 1)) {
+            double delta =
+              tok_test_cell_phase(tok, sep, fsep, prev_sep, node_sep) * tok->theta_orientation;
+            TEST_CHECK(fabs(node_sep[2] - prev_sep[2] - delta) < 2e-4);
+            TEST_MSG("separatrix LSN phase error %.12g", node_sep[2] - prev_sep[2] - delta);
+          }
+          prev_sep = node_sep;
           if (i == 0 && block > 0) {
             TEST_CHECK(hypot(rz[0] - previous_end[0], rz[1] - previous_end[1]) < 1e-10);
           }
@@ -2324,6 +2361,7 @@ test_tok_lsn_sol_arc_ho(void)
             TEST_CHECK(hypot(cut[0] - rx, cut[1] - zx) < 1e-10);
           }
         }
+        TEST_CHECK(block != 1 || midplane_checked);
         gkyl_gk_geometry_release(geo);
         gkyl_position_map_release(inp.position_map);
       }

@@ -9,6 +9,7 @@ struct tok_arc_point {
   double r; // Major radius [m].
   double z; // Vertical coordinate [m].
   double arc; // Poloidal arc length from the first point in the trace [m].
+  bool phase_station; // Use this grid-height crossing or LSN landmark for phase quadrature.
 };
 
 // Maximum number of reference points per flux row, including both endpoints.
@@ -29,6 +30,13 @@ struct tok_flux_trace {
   size_t capacity; // Number of refined points the buffer can hold.
 };
 
+// One station used to integrate and reference the field-line angle on a measured row.
+struct tok_phase_station {
+  double rz[2]; // Physical (R,Z) on the selected flux surface [m].
+  double arc; // Poloidal length from the first station [m].
+  double phi; // Toroidal angle from the row's reference [rad].
+};
+
 // Function context to pass to root finder
 struct arc_length_ctx {
   const struct gkyl_tok_geo *geo;
@@ -36,6 +44,9 @@ struct arc_length_ctx {
   double rplate_upper; // Upper SOL strike radius when both plate intersections are prescribed.
   struct tok_flux_trace *node_trace; // Pass-owned half-domain separatrix or LSN SOL row.
   struct tok_ray_map *ray_map; // Opt-in X-point rays and current row, owned by this geometry pass.
+  struct tok_phase_station *phase; // Pass-owned buffer, reused across radial rows.
+  size_t phase_count, phase_capacity; // Valid angle stations and allocated station count.
+  double phase_fpol; // Signed R B_phi of this row.
   bool trace_sweep_r; // Coordinate held fixed when projecting the current ordered node.
   double *arc_memo;
   double *arc_memo_left;
@@ -1378,6 +1389,33 @@ integrate_phi_along_psi_contour_memo(
   ((struct gkyl_tok_geo *)geo)->stat.nquad_cont_calls += ctx.ncall;
   return res;
 }
+
+/**
+ * Integrate to an interior node from a regular station of its bracket (PR #1168, 21296c927).
+ *
+ * @param ctx Current flux row.
+ * @param row Ordered spatial trace.
+ * @param lo Station preceding the node.
+ * @param hi Station following the node.
+ * @param rz Physical node coordinates [m].
+ * @param phi Output signed toroidal phase [rad].
+ * @return True if the node coincides with a station or the finite partial integral succeeds.
+ */
+bool tok_phase_in_bracket(
+  const struct arc_length_ctx *ctx, const struct tok_flux_trace *row,
+  const struct tok_phase_station *lo, const struct tok_phase_station *hi, const double rz[2],
+  double *phi
+);
+
+/**
+ * Invert the poloidal arc, accepting endpoint residuals at the resolution of the row length.
+ *
+ * @param ctx Prepared flux row and selected height bracket.
+ * @param flo Arc residual at the lower height [m].
+ * @param fhi Arc residual at the upper height [m].
+ * @return Root inside the height bracket. Stops on failure before any equilibrium lookup.
+ */
+struct gkyl_qr_res tok_arc_root(struct arc_length_ctx *ctx, double flo, double fhi);
 
 double phi_func(double alpha_curr, double Z, void *ctx);
 double tok_plate_psi_func(double s, void *ctx);

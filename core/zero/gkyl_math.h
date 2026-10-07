@@ -283,7 +283,7 @@ struct gkyl_qr_res gkyl_dbl_exp(
  * root must be inside the interval specified, and there must only be
  * one such root in the interval.
  *
- * @param func Function to integrate
+ * @param func Function whose zero is sought
  * @param ctx Context to pass to function
  * @param x1 Lower limit of interval
  * @param x2 Upper limit of interval
@@ -291,7 +291,8 @@ struct gkyl_qr_res gkyl_dbl_exp(
  * @param f2 Function at x2
  * @param max_iter Maximum number of iterations
  * @param eps Desired error bound
- * @return Result of root finder
+ * @return Status 0 on convergence (including an exact endpoint), 1 at the iteration limit,
+ *    or 2 for an invalid bracket or unusable update. The result is DBL_MAX until an iterate exists.
  */
 struct gkyl_qr_res gkyl_ridders(
   double (*func)(double, void *), void *ctx, double x1, double x2, double f1, double f2,

@@ -173,6 +173,37 @@ find_upper_turning_point_pf_lo(struct gkyl_tok_geo *geo, double psi_curr, double
   }
 }
 
+/**
+ * Locate the requested flux on the selected plate before evaluating its coordinates.
+ *
+ * @param pctx Plate, equilibrium and target flux.
+ * @return Plate parameter in [0,1]. Stops if the plate does not intersect the row.
+ */
+static double
+tok_plate_param(struct plate_ctx *pctx)
+{
+  double flo = tok_plate_psi_func(0, pctx), fhi = tok_plate_psi_func(1, pctx);
+  double tol = 8 * DBL_EPSILON * fmax(fabs(pctx->psi_curr), fmax(fabs(flo), fabs(fhi)));
+  if (gkyl_is_dfinite(flo) && gkyl_is_dfinite(fhi)) {
+    if (fabs(flo) <= tol) {
+      return 0;
+    }
+    if (fabs(fhi) <= tol) {
+      return 1;
+    }
+  }
+  struct gkyl_qr_res root =
+    gkyl_ridders(tok_plate_psi_func, pctx, 0, 1, flo, fhi, pctx->geo->root_param.max_iter, 1e-10);
+  if (root.status || !gkyl_is_dfinite(root.res) || root.res < 0 || root.res > 1) {
+    fprintf(
+      stderr, "Cannot locate %s plate at psi %.16g (endpoint residuals %.16g, %.16g).\n",
+      pctx->lower ? "lower" : "upper", pctx->psi_curr, flo, fhi
+    );
+    gkyl_exit("Invalid tokamak plate intersection.");
+  }
+  return root.res;
+}
+
 // Sets zmax if plate is specified
 void
 set_upper_plate(
@@ -182,13 +213,7 @@ set_upper_plate(
   double rzplate[2];
   pctx->psi_curr = psi_curr;
   pctx->lower = false;
-  double a = 0;
-  double b = 1;
-  double fa = tok_plate_psi_func(a, pctx);
-  double fb = tok_plate_psi_func(b, pctx);
-  struct gkyl_qr_res res =
-    gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-  double smax = res.res;
+  double smax = tok_plate_param(pctx);
   geo->plate_func_upper(smax, rzplate);
   arc_ctx->rplate_upper = rzplate[0];
   arc_ctx->zmax = rzplate[1];
@@ -203,13 +228,7 @@ set_lower_plate(
   double rzplate[2];
   pctx->psi_curr = psi_curr;
   pctx->lower = true;
-  double a = 0;
-  double b = 1;
-  double fa = tok_plate_psi_func(a, pctx);
-  double fb = tok_plate_psi_func(b, pctx);
-  struct gkyl_qr_res res =
-    gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-  double smin = res.res;
+  double smin = tok_plate_param(pctx);
   geo->plate_func_lower(smin, rzplate);
   arc_ctx->rplate = rzplate[0];
   arc_ctx->zmin = rzplate[1];
@@ -224,13 +243,7 @@ set_upper_iwl_plate(
   double rzplate[2];
   pctx->psi_curr = psi_curr;
   pctx->lower = false;
-  double a = 0;
-  double b = 1;
-  double fa = tok_plate_psi_func(a, pctx);
-  double fb = tok_plate_psi_func(b, pctx);
-  struct gkyl_qr_res res =
-    gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-  double smax = res.res;
+  double smax = tok_plate_param(pctx);
   geo->plate_func_upper(smax, rzplate);
   arc_ctx->zmax_iwl_plate = rzplate[1];
   geo->rmin = rzplate[0];
@@ -245,13 +258,7 @@ set_lower_iwl_plate(
   double rzplate[2];
   pctx->psi_curr = psi_curr;
   pctx->lower = true;
-  double a = 0;
-  double b = 1;
-  double fa = tok_plate_psi_func(a, pctx);
-  double fb = tok_plate_psi_func(b, pctx);
-  struct gkyl_qr_res res =
-    gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-  double smin = res.res;
+  double smin = tok_plate_param(pctx);
   geo->plate_func_lower(smin, rzplate);
   arc_ctx->zmin_iwl_plate = rzplate[1];
   geo->rmin = rzplate[0];
@@ -474,23 +481,12 @@ tok_geo_set_extent(
       double rzplate[2];
       pctx.psi_curr = geo->psisep;
       pctx.lower = false;
-      double a = 0;
-      double b = 1;
-      double fa = tok_plate_psi_func(a, &pctx);
-      double fb = tok_plate_psi_func(b, &pctx);
-      struct gkyl_qr_res res =
-        gkyl_ridders(tok_plate_psi_func, &pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smax = res.res;
+      double smax = tok_plate_param(&pctx);
       geo->plate_func_upper(smax, rzplate);
       arc_ctx.zmin_left = rzplate[1];
 
       pctx.lower = true;
-      a = 0;
-      b = 1;
-      fa = tok_plate_psi_func(a, &pctx);
-      fb = tok_plate_psi_func(b, &pctx);
-      res = gkyl_ridders(tok_plate_psi_func, &pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smin = res.res;
+      double smin = tok_plate_param(&pctx);
       geo->plate_func_lower(smin, rzplate);
       arc_ctx.zmin_right = rzplate[1];
     } else {
@@ -557,23 +553,12 @@ tok_geo_set_extent(
       double rzplate[2];
       pctx.psi_curr = geo->psisep;
       pctx.lower = false;
-      double a = 0;
-      double b = 1;
-      double fa = tok_plate_psi_func(a, &pctx);
-      double fb = tok_plate_psi_func(b, &pctx);
-      struct gkyl_qr_res res =
-        gkyl_ridders(tok_plate_psi_func, &pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smax = res.res;
+      double smax = tok_plate_param(&pctx);
       geo->plate_func_upper(smax, rzplate);
       arc_ctx.zmin_left = rzplate[1];
 
       pctx.lower = true;
-      a = 0;
-      b = 1;
-      fa = tok_plate_psi_func(a, &pctx);
-      fb = tok_plate_psi_func(b, &pctx);
-      res = gkyl_ridders(tok_plate_psi_func, &pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smin = res.res;
+      double smin = tok_plate_param(&pctx);
       geo->plate_func_lower(smin, rzplate);
       arc_ctx.zmin_right = rzplate[1];
     } else {
@@ -623,23 +608,12 @@ tok_geo_set_extent(
       double rzplate[2];
       pctx.psi_curr = geo->psisep;
       pctx.lower = false;
-      double a = 0;
-      double b = 1;
-      double fa = tok_plate_psi_func(a, &pctx);
-      double fb = tok_plate_psi_func(b, &pctx);
-      struct gkyl_qr_res res =
-        gkyl_ridders(tok_plate_psi_func, &pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smax = res.res;
+      double smax = tok_plate_param(&pctx);
       geo->plate_func_upper(smax, rzplate);
       arc_ctx.zmax_right = rzplate[1];
 
       pctx.lower = true;
-      a = 0;
-      b = 1;
-      fa = tok_plate_psi_func(a, &pctx);
-      fb = tok_plate_psi_func(b, &pctx);
-      res = gkyl_ridders(tok_plate_psi_func, &pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smin = res.res;
+      double smin = tok_plate_param(&pctx);
       geo->plate_func_lower(smin, rzplate);
       arc_ctx.zmax_left = rzplate[1];
     } else {
@@ -768,13 +742,7 @@ tok_find_endpoints(
       double rzplate[2];
       pctx->psi_curr = psi_curr;
       pctx->lower = false;
-      double a = 0;
-      double b = 1;
-      double fa = tok_plate_psi_func(a, pctx);
-      double fb = tok_plate_psi_func(b, pctx);
-      struct gkyl_qr_res res =
-        gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smax = res.res;
+      double smax = tok_plate_param(pctx);
       geo->plate_func_upper(smax, rzplate);
       if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_LO_L) {
         arc_ctx->rplate = rzplate[0];
@@ -782,12 +750,7 @@ tok_find_endpoints(
       arc_ctx->zmin_left = rzplate[1];
 
       pctx->lower = true;
-      a = 0;
-      b = 1;
-      fa = tok_plate_psi_func(a, pctx);
-      fb = tok_plate_psi_func(b, pctx);
-      res = gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smin = res.res;
+      double smin = tok_plate_param(pctx);
       geo->plate_func_lower(smin, rzplate);
       if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_LO_R) {
         arc_ctx->rplate = rzplate[0];
@@ -840,13 +803,7 @@ tok_find_endpoints(
       double rzplate[2];
       pctx->psi_curr = psi_curr;
       pctx->lower = false;
-      double a = 0;
-      double b = 1;
-      double fa = tok_plate_psi_func(a, pctx);
-      double fb = tok_plate_psi_func(b, pctx);
-      struct gkyl_qr_res res =
-        gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smax = res.res;
+      double smax = tok_plate_param(pctx);
       geo->plate_func_upper(smax, rzplate);
       if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_UP_R) {
         arc_ctx->rplate = rzplate[0];
@@ -854,12 +811,7 @@ tok_find_endpoints(
       arc_ctx->zmax_right = rzplate[1];
 
       pctx->lower = true;
-      a = 0;
-      b = 1;
-      fa = tok_plate_psi_func(a, pctx);
-      fb = tok_plate_psi_func(b, pctx);
-      res = gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smin = res.res;
+      double smin = tok_plate_param(pctx);
       geo->plate_func_lower(smin, rzplate);
       if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_UP_L) {
         arc_ctx->rplate = rzplate[0];
@@ -952,23 +904,12 @@ tok_find_endpoints(
       double rzplate[2];
       pctx->psi_curr = psi_curr;
       pctx->lower = false;
-      double a = 0;
-      double b = 1;
-      double fa = tok_plate_psi_func(a, pctx);
-      double fb = tok_plate_psi_func(b, pctx);
-      struct gkyl_qr_res res =
-        gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smax = res.res;
+      double smax = tok_plate_param(pctx);
       geo->plate_func_upper(smax, rzplate);
       arc_ctx->zmin_left = rzplate[1];
 
       pctx->lower = true;
-      a = 0;
-      b = 1;
-      fa = tok_plate_psi_func(a, pctx);
-      fb = tok_plate_psi_func(b, pctx);
-      res = gkyl_ridders(tok_plate_psi_func, pctx, a, b, fa, fb, geo->root_param.max_iter, 1e-10);
-      double smin = res.res;
+      double smin = tok_plate_param(pctx);
       geo->plate_func_lower(smin, rzplate);
       arc_ctx->zmin_right = rzplate[1];
     } else {
