@@ -11,7 +11,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_calc_bmag.h>
 #include <gkyl_calc_derived_geo.h>
-#include <gkyl_calc_metric.h>
+#include <gkyl_calc_metric_priv.h>
 #include <gkyl_dg_basis_ops.h>
 #include <gkyl_efit.h>
 #include <gkyl_eval_on_nodes.h>
@@ -3367,7 +3367,47 @@ test_tok_radial_face_metric_ho(void)
   }
 }
 
+// Check the local roundoff criterion for well-conditioned and nearly parallel tangents.
+static void
+test_tok_metric_duality_ho(void)
+{
+  const double cart[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+  double dual[9], product;
+  int pair[2];
+
+  // On an orthogonal unit grid a wrong scale or shear is visible in every entry.
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      memcpy(dual, cart, sizeof dual);
+      dual[3 * j + i] += 0x1p-30;
+      TEST_CHECK(gkyl_calc_metric_duality_residual(cart, dual, 1.0, pair, &product) > 1.0);
+      TEST_CHECK(pair[0] == i && pair[1] == j && product == dual[3 * j + i]);
+    }
+  }
+
+  // Almost parallel unit-scale tangents have duals of order 2^34. Perturb one dual
+  // component by one ulp: an absolute tolerance of 1e-6 would reject this basis.
+  const double large = 0x1p34, jac = 1.0 / large;
+  const double tan[9] = {1, 1, 0, 1, 1 + jac, 0, 0, 0, 1};
+  double sheared_dual[9] = {large + 1, -large, 0, -large, large, 0, 0, 0, 1};
+  TEST_CHECK(gkyl_calc_metric_duality_residual(tan, sheared_dual, jac, pair, &product) == 0.0);
+  sheared_dual[4] = nextafter(large, 2.0 * large);
+  double residual = gkyl_calc_metric_duality_residual(tan, sheared_dual, jac, pair, &product);
+  TEST_CHECK(residual > 0.0 && residual < 1.0);
+  TEST_CHECK(fabs(product - (pair[0] == pair[1])) > 1e-6);
+
+  // Invalid bases still fail under the production fast-math flags.
+  memcpy(dual, cart, sizeof dual);
+  dual[0] = -1.0;
+  TEST_CHECK(gkyl_calc_metric_duality_residual(cart, dual, 1.0, pair, &product) < 0.0);
+  const uint64_t nan_bits = UINT64_C(0x7ff8000000000000);
+  memcpy(dual, &nan_bits, sizeof nan_bits);
+  TEST_CHECK(gkyl_calc_metric_duality_residual(cart, dual, 1.0, pair, &product) < 0.0);
+  TEST_CHECK(gkyl_calc_metric_duality_residual(cart, cart, 0.0, pair, &product) < 0.0);
+}
+
 TEST_LIST = {
+  {"test_tok_metric_duality_ho", test_tok_metric_duality_ho},
   {"test_tok_radial_face_metric_ho", test_tok_radial_face_metric_ho},
   {"test_tok_sheared_jacobian_ho", test_tok_sheared_jacobian_ho},
   {"test_tok_separatrix_arc_ho", test_tok_separatrix_arc_ho},

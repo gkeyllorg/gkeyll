@@ -127,31 +127,87 @@ cross(const double a[3], const double b[3], double c[3])
   c[2] = a[0] * b[1] - a[1] * b[0];
 }
 
-static inline void
-check_orthonormality(const double tan[9], const double dual[9], bool exit_at_check)
+double
+gkyl_calc_metric_duality_residual(
+  const double tan[9], const double dual[9], double jac, int pair[2], double *product
+)
 {
-  // Check that the coordinate system has tangent/dual vectors
-  // satisfying orthonormality.
-
-  // Calculate e_i \dot e^j.
-  double prod[3][3];
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      prod[i][j] = tan[3 * i + 0] * dual[3 * j + 0] + tan[3 * i + 1] * dual[3 * j + 1] +
-                   tan[3 * i + 2] * dual[3 * j + 2];
-    }
+  pair[0] = pair[1] = 0;
+  *product = dot(tan, dual);
+  if (!gkyl_is_dfinite(jac) || jac == 0.0) {
+    return -1.0;
+  }
+  double norm[3];
+  for (int i = 0; i < 3; ++i) {
+    norm[i] = sqrt(dot(&tan[3 * i], &tan[3 * i]));
   }
 
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      if (i == j && prod[i][j] < 0) {
-        fprintf(
-          stderr, "calc_metric.c: Orthonormality violated : e_%d . e^%d = %.6e\n", i + 1, j + 1,
-          prod[i][j]
-        );
-        assert(!exit_at_check);
+  double worst = 0.0;
+  for (int j = 0; j < 3; ++j) {
+    // e^j = (e_a x e_b)/J. Allow for rounding in the cross product, division and dot products.
+    double scale = 9.0 * DBL_EPSILON * norm[(j + 1) % 3] * norm[(j + 2) % 3] / fabs(jac);
+    for (int i = 0; i < 3; ++i) {
+      double prod = dot(&tan[3 * i], &dual[3 * j]);
+      double bound = scale * norm[i];
+      double error = fabs(prod - (i == j ? 1.0 : 0.0));
+      // A negative diagonal or invalid basis is a hard failure even on a highly sheared grid.
+      if (!gkyl_is_dfinite(prod) || !gkyl_is_dfinite(bound) || !(bound > 0.0) ||
+          (i == j && prod < 0.0)) {
+        pair[0] = i;
+        pair[1] = j;
+        *product = prod;
+        return -1.0;
+      }
+      double scaled = error / bound;
+      if (scaled > worst) {
+        worst = scaled;
+        pair[0] = i;
+        pair[1] = j;
+        *product = prod;
       }
     }
+  }
+  return worst;
+}
+
+/**
+ * Report a new above-roundoff maximum for this sweep and enforce the existing basis sign check.
+ *
+ * @param tan Cartesian tangent vectors at the node.
+ * @param dual Cartesian dual vectors at the node.
+ * @param jac Volume factor used to form the dual basis.
+ * @param dir Surface direction, or -1 for interior quadrature.
+ * @param idx Nodal indices.
+ * @param max_residual Largest reported residual in roundoff units, initialized to one per sweep.
+ * @param exit_at_check Whether an invalid basis terminates geometry construction.
+ */
+static inline void
+check_orthonormality(
+  const double tan[9], const double dual[9], double jac, int dir, const int idx[3],
+  double *max_residual, bool exit_at_check
+)
+{
+  int pair[2];
+  double product;
+  double residual = gkyl_calc_metric_duality_residual(tan, dual, jac, pair, &product);
+  if (residual < 0.0) {
+    fprintf(
+      stderr,
+      "calc_metric.c: invalid tangent-dual basis at node (%d,%d,%d), dir=%d: "
+      "J = %.17g, e_%d . e^%d = %.17g.\n",
+      idx[0], idx[1], idx[2], dir, jac, pair[0] + 1, pair[1] + 1, product
+    );
+    if (exit_at_check) {
+      abort();
+    }
+  } else if (residual > *max_residual) {
+    fprintf(
+      stderr,
+      "calc_metric.c: tangent-dual identity at node (%d,%d,%d), dir=%d: "
+      "e_%d . e^%d = %.17g, residual = %.6g roundoff bounds.\n",
+      idx[0], idx[1], idx[2], dir, pair[0] + 1, pair[1] + 1, product, residual
+    );
+    *max_residual = residual;
   }
 }
 
@@ -515,6 +571,7 @@ gkyl_calc_metric_advance_rz_interior(gkyl_calc_metric *up, struct gk_geometry *g
   enum { PSI_IDX, AL_IDX, TH_IDX }; // arrangement of computational coordinates
   enum { R_IDX, Z_IDX, PHI_IDX }; // arrangement of cartesian coordinates
   int cidx[3];
+  double max_residual = 1.0;
   for (int ia = gk_geom->nrange_int.lower[AL_IDX]; ia <= gk_geom->nrange_int.upper[AL_IDX]; ++ia) {
     for (int ip = gk_geom->nrange_int.lower[PSI_IDX]; ip <= gk_geom->nrange_int.upper[PSI_IDX];
          ++ip) {
@@ -641,7 +698,7 @@ gkyl_calc_metric_advance_rz_interior(gkyl_calc_metric *up, struct gk_geometry *g
 
         // Check that the coordinate system has tangent/dual vectors
         // satisfying orthonormality, and that it's right handed.
-        check_orthonormality(tanvecFld_n, dualFld_n, up->exit_at_checks);
+        check_orthonormality(tanvecFld_n, dualFld_n, J, -1, cidx, &max_residual, up->exit_at_checks);
         check_right_handed(tanvecFld_n, dualFld_n, up->exit_at_checks);
 
         double norm1 = sqrt(
@@ -776,6 +833,7 @@ gkyl_calc_metric_advance_rz_surface(gkyl_calc_metric *up, int dir, struct gk_geo
   enum { PSI_IDX, AL_IDX, TH_IDX }; // arrangement of computational coordinates
   enum { R_IDX, Z_IDX, PHI_IDX }; // arrangement of cartesian coordinates
   int cidx[3];
+  double max_residual = 1.0;
   for (int ia = gk_geom->nrange_surf[dir].lower[AL_IDX];
        ia <= gk_geom->nrange_surf[dir].upper[AL_IDX]; ++ia) {
     for (int ip = gk_geom->nrange_surf[dir].lower[PSI_IDX];
@@ -959,7 +1017,9 @@ gkyl_calc_metric_advance_rz_surface(gkyl_calc_metric *up, int dir, struct gk_geo
 
         // Check that the coordinate system has tangent/dual vectors
         // satisfying orthonormality, and that it's right handed.
-        check_orthonormality(tanvecFld_n, dualFld_n, up->exit_at_checks);
+        check_orthonormality(
+          tanvecFld_n, dualFld_n, J, dir, cidx, &max_residual, up->exit_at_checks
+        );
         check_right_handed(tanvecFld_n, dualFld_n, up->exit_at_checks);
 
         double norm1 = sqrt(
@@ -1775,6 +1835,7 @@ gkyl_calc_metric_advance_interior(gkyl_calc_metric *up, struct gk_geometry *gk_g
   enum { PSI_IDX, AL_IDX, TH_IDX }; // arrangement of computational coordinates
   enum { X_IDX, Y_IDX, Z_IDX }; // arrangement of cartesian coordinates
   int cidx[3];
+  double max_residual = 1.0;
 
   for (int ia = gk_geom->nrange_int.lower[AL_IDX]; ia <= gk_geom->nrange_int.upper[AL_IDX]; ++ia) {
     for (int ip = gk_geom->nrange_int.lower[PSI_IDX]; ip <= gk_geom->nrange_int.upper[PSI_IDX];
@@ -1872,7 +1933,7 @@ gkyl_calc_metric_advance_interior(gkyl_calc_metric *up, struct gk_geometry *gk_g
 
         // Check that the coordinate system has tangent/dual vectors
         // satisfying orthonormality, and that it's right handed.
-        check_orthonormality(tanvecFld_n, dualFld_n, up->exit_at_checks);
+        check_orthonormality(tanvecFld_n, dualFld_n, J, -1, cidx, &max_residual, up->exit_at_checks);
         check_right_handed(tanvecFld_n, dualFld_n, up->exit_at_checks);
 
         // Check if bhat and e_3 are parallel.
@@ -2032,6 +2093,7 @@ gkyl_calc_metric_advance_surface(gkyl_calc_metric *up, int dir, struct gk_geomet
   // One-sided stencils are used at domain boundaries except in periodic directions.
   // One-sided stencils are used at domain boundaries except in periodic directions.
   int cidx[3];
+  double max_residual = 1.0;
 
   for (int ia = gk_geom->nrange_surf[dir].lower[AL_IDX];
        ia <= gk_geom->nrange_surf[dir].upper[AL_IDX]; ++ia) {
@@ -2263,7 +2325,9 @@ gkyl_calc_metric_advance_surface(gkyl_calc_metric *up, int dir, struct gk_geomet
 
         // Check that the coordinate system has tangent/dual vectors
         // satisfying orthonormality, and that it's right handed.
-        check_orthonormality(tanvecFld_n, dualFld_n, up->exit_at_checks);
+        check_orthonormality(
+          tanvecFld_n, dualFld_n, J, dir, cidx, &max_residual, up->exit_at_checks
+        );
         check_right_handed(tanvecFld_n, dualFld_n, up->exit_at_checks);
 
         double norm1 = sqrt(

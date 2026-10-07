@@ -19,3 +19,17 @@ struct gkyl_calc_metric {
   struct gkyl_range local;
   struct gkyl_range local_ext;
 };
+
+/**
+ * Measure the largest tangent–dual identity error in units of its local roundoff bound.
+ *
+ * @param tan Three Cartesian tangent vectors, stored consecutively.
+ * @param dual Three Cartesian dual vectors, stored consecutively.
+ * @param jac Volume factor used to form the duals.
+ * @param pair Output tangent and dual indices of the largest scaled error (zero based).
+ * @param product Output dot product for that pair.
+ * @return Maximum scaled error, or -1 for an invalid basis or negative diagonal product.
+ */
+double gkyl_calc_metric_duality_residual(
+  const double tan[9], const double dual[9], double jac, int pair[2], double *product
+);
