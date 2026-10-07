@@ -1974,20 +1974,6 @@ tok_build_core_block_trace(
   );
 }
 
-// A flux row in traversal order, with cumulative poloidal arc and physical theta bounds.
-struct tok_arc_point {
-  double r, z, arc;
-};
-enum { TOK_SEP_TRACE_N = 257 };
-struct tok_flux_trace {
-  double r[TOK_SEP_TRACE_N], z[TOK_SEP_TRACE_N], s[TOK_SEP_TRACE_N];
-  double theta_lo, theta_up;
-  int n;
-  bool sweep_r, fixed_first;
-  struct tok_arc_point *points;
-  size_t count, capacity;
-};
-
 /**
  * Intersect the local chord normal with the requested flux surface.
  *
@@ -2135,26 +2121,43 @@ tok_contour_leaves(
   }
   double first = hypot(mr - r0, mz - z0), second = hypot(r1 - mr, z1 - mz), halves = first + second;
   double resolution = 4 * DBL_EPSILON * fmax(1., fmax(fabs(mr), fabs(mz)));
-  if (halves - chord <= sqrt(DBL_EPSILON) * halves || chord <= resolution ||
-      depth >= DBL_MANT_DIG) {
+  if (chord <= resolution || depth >= DBL_MANT_DIG) {
     // The leading chord error falls by four on halving. Share its correction between the halves.
     double factor = halves > 0 ? 1 + (halves - chord) / (3 * halves) : 1;
     tok_append_arc(row, mr, mz, first * factor);
     tok_append_arc(row, r1, z1, second * factor);
     return true;
   }
+
+  // A midpoint on the chord can hide an inflection. Check the two quarter points as well.
+  // Limit the chord length to the grid spacing so these checks resolve cell-scale bends.
+  const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
+  if (chord <= fmin(grid->dx[0], grid->dx[1]) && halves - chord <= sqrt(DBL_EPSILON) * halves) {
+    double ar, az, br, bz;
+    if (tok_chord_normal_solve(
+          geo, psi, 0.5 * (r0 + mr), 0.5 * (z0 + mz), mr - r0, mz - z0, &ar, &az
+        ) &&
+        tok_chord_normal_solve(
+          geo, psi, 0.5 * (mr + r1), 0.5 * (mz + z1), r1 - mr, z1 - mz, &br, &bz
+        )) {
+      double c1 = hypot(ar - r0, az - z0), c2 = hypot(mr - ar, mz - az);
+      double c3 = hypot(br - mr, bz - mz), c4 = hypot(r1 - br, z1 - bz);
+      double quarters = c1 + c2 + c3 + c4;
+      if (quarters - halves <= sqrt(DBL_EPSILON) * quarters) {
+        double factor = 1 + (quarters - halves) / (3 * quarters);
+        tok_append_arc(row, ar, az, c1 * factor);
+        tok_append_arc(row, mr, mz, c2 * factor);
+        tok_append_arc(row, br, bz, c3 * factor);
+        tok_append_arc(row, r1, z1, c4 * factor);
+        return true;
+      }
+    }
+  }
   return tok_contour_leaves(geo, psi, r0, z0, mr, mz, depth + 1, row) &&
          tok_contour_leaves(geo, psi, mr, mz, r1, z1, depth + 1, row);
 }
 
-/**
- * Measure a prepared row once for all the nodes sampled on it.
- *
- * @param geo Equilibrium supplying the active flux.
- * @param psi Requested flux.
- * @param row Reference stations. Receives cumulative arc at each original and refined station.
- */
-static void
+void
 tok_measure_trace(const struct gkyl_tok_geo *geo, double psi, struct tok_flux_trace *row)
 {
   row->count = 0;

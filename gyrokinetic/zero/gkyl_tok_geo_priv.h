@@ -4,6 +4,31 @@
 #include <gkyl_efit.h>
 #include <complex.h>
 
+// One point on a refined poloidal flux contour.
+struct tok_arc_point {
+  double r; // Major radius [m].
+  double z; // Vertical coordinate [m].
+  double arc; // Poloidal arc length from the first point in the trace [m].
+};
+
+// Maximum number of reference points per flux row, including both endpoints.
+enum { TOK_SEP_TRACE_N = 257 };
+
+// Reference points and refined arc lengths used to place nodes along one flux row.
+struct tok_flux_trace {
+  double r[TOK_SEP_TRACE_N]; // Major radius of each reference point [m].
+  double z[TOK_SEP_TRACE_N]; // Vertical coordinate of each reference point [m].
+  double s[TOK_SEP_TRACE_N]; // Cumulative poloidal arc length at each reference point [m].
+  double theta_lo; // Lower poloidal coordinate of the full block segment [rad].
+  double theta_up; // Upper poloidal coordinate of the full block segment [rad].
+  int n; // Number of reference points in the row.
+  bool sweep_r; // True if the segment was traced at fixed R, false for fixed Z.
+  bool fixed_first; // True if the first reference point is at theta_lo, false for theta_up.
+  struct tok_arc_point *points; // Row-owned buffer of refined points in traversal order.
+  size_t count; // Number of refined points in the buffer.
+  size_t capacity; // Number of refined points the buffer can hold.
+};
+
 // Function context to pass to root finder
 struct arc_length_ctx {
   const struct gkyl_tok_geo *geo;
@@ -1404,6 +1429,16 @@ void tok_set_ridders(
  * @return Number of crossings written.
  */
 int tok_geo_Z_psiR_cubic(const struct gkyl_tok_geo *geo, double psi, double R, int nmax, double *Z);
+
+/**
+ * Measure a prepared row once for all the nodes sampled on it.
+ *
+ * @param geo Equilibrium supplying the active flux.
+ * @param psi Requested flux.
+ * @param row Reference stations. Receives cumulative arc at each original and refined station.
+ *   Initialize the point buffer to zero on first use and free row->points after the last call.
+ */
+void tok_measure_trace(const struct gkyl_tok_geo *geo, double psi, struct tok_flux_trace *row);
 
 /**
  * Follow a single contour branch between two known points on the requested surface.

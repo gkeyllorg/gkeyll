@@ -747,6 +747,76 @@ test_tok_cubic_cell_crossings_ho(void)
   }
 }
 
+// Parameters for the analytic flux contour used to test poloidal arc length.
+struct tok_arc_test_ctx {
+  int sign; // Sign of dpsi/dZ (+1 or -1), which sets the field-line traversal direction.
+  bool multicell; // True for four joined parabolic arcs, false for a single-cell cubic.
+};
+
+// Each zero-flux contour meets the straight chord at both ends and at its midpoint.
+static void
+tok_test_inflected_flux(double time, const double *rz, double *flux, void *ctx)
+{
+  const struct tok_arc_test_ctx *inp = ctx;
+  double x = rz[0] - 2, height = x * (x * x - 0.25);
+  if (inp->multicell) {
+    // Four parabolic arcs meet with continuous slopes at the quarter points.
+    double u = 4 * (rz[0] - 1.5);
+    int cell = (int)floor(u);
+    double t = u - cell;
+    height = (cell % 2 ? -0.125 : 0.125) * t * (1 - t);
+  }
+  flux[0] = inp->sign * (rz[1] - height);
+}
+
+static void
+test_tok_inflected_arc_ho(void)
+{
+  struct tok_arc_test_ctx ctx;
+  struct gkyl_basis_ops_evalf eval = {.eval_cubic = tok_test_inflected_flux, .ctx = &ctx};
+  struct gkyl_efit efit = {.evf = &eval};
+  struct gkyl_tok_geo geo = {.use_cubics = true, .efit = &efit};
+
+  // Integrate sqrt(1+(dZ/dR)^2) independently for the single cubic.
+  double cubic_arc = 0;
+  enum { intervals = 1024 };
+  for (int i = 0; i <= intervals; ++i) {
+    double x = i / (double)intervals - 0.5;
+    int weight = i == 0 || i == intervals ? 1 : (i % 2 ? 4 : 2);
+    cubic_arc += weight * hypot(1, 3 * x * x - 0.25);
+  }
+  cubic_arc /= 3 * intervals;
+  // On each parabolic arc dZ/dR ranges linearly between -1/2 and 1/2.
+  double parabola_arc = 0.5 * hypot(1, 0.5) + asinh(0.5);
+
+  struct tok_flux_trace row = {.n = 2};
+  for (int multi = 0; multi <= 1; ++multi) {
+    ctx.multicell = multi;
+    gkyl_rect_grid_init(
+      &geo.rzgrid_cubic, 2, (double[]){1, -1}, (double[]){3, 1}, (int[]){multi ? 8 : 1, 1}
+    );
+    for (ctx.sign = -1; ctx.sign <= 1; ctx.sign += 2) {
+      // Order the endpoints along B_R = -psi_Z/R.
+      row.r[0] = 2 + ctx.sign * 0.5;
+      row.r[1] = 2 - ctx.sign * 0.5;
+      tok_measure_trace(&geo, 0, &row);
+      double expected = multi ? parabola_arc : cubic_arc;
+      TEST_CHECK(fabs(row.s[1] - expected) < 1e-10);
+      TEST_MSG(
+        "multicell %d, sign %d: measured %.15g, expected %.15g", multi, ctx.sign, row.s[1], expected
+      );
+
+      for (size_t k = 1; k < row.count; ++k) {
+        double flux, rz[] = {row.points[k].r, row.points[k].z};
+        tok_test_inflected_flux(0, rz, &flux, &ctx);
+        TEST_CHECK(fabs(flux) < 1e-12);
+        TEST_CHECK((row.points[k - 1].r - row.points[k].r) * ctx.sign > 0);
+      }
+    }
+  }
+  gkyl_free(row.points);
+}
+
 // Trace across the top and outboard extrema of a closed surface in the COCOS 3 field direction.
 static void
 test_tok_ordered_contour_candidate_ho(void)
@@ -1222,6 +1292,7 @@ test_tok_midplane_clustered_trace_ho(void)
 }
 
 TEST_LIST = {
+  {"test_tok_inflected_arc_ho", test_tok_inflected_arc_ho},
   {"test_tok_lsn_middle_trace_ho", test_tok_lsn_middle_trace_ho},
   {"test_tok_core_ray_fold_ho", test_tok_core_ray_fold_ho},
   {"test_tok_core_ray_cuts_ho", test_tok_core_ray_cuts_ho},
