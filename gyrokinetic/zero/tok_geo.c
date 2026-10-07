@@ -2096,6 +2096,54 @@ tok_append_arc(struct tok_flux_trace *row, double r, double z, double length)
 }
 
 /**
+ * Locate a flux-contour crossing on an interior equilibrium-cell face crossed by the chord.
+ *
+ * @param geo Equilibrium supplying the active flux and its R-Z grid.
+ * @param psi Requested flux.
+ * @param start Starting (R,Z) coordinates [m].
+ * @param end Ending (R,Z) coordinates [m].
+ * @param chord Distance between the endpoints [m].
+ * @param split Output (R,Z) coordinates of the crossing [m].
+ * @return True if a crossing along the face lies inside the chord's bounding box.
+ */
+static bool
+tok_contour_face_crossing(
+  const struct gkyl_tok_geo *geo, double psi, const double start[2], const double end[2],
+  double chord, double split[2]
+)
+{
+  const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
+  for (int dir = 0; dir < 2; ++dir) {
+    double lo = fmin(start[dir], end[dir]), hi = fmax(start[dir], end[dir]);
+    if (lo == hi) {
+      continue;
+    }
+    // Compare in physical coordinates as an endpoint may already lie on the face.
+    int k = GKYL_MAX2(1, (int)floor((lo - grid->lower[dir]) / grid->dx[dir]));
+    while (k < grid->cells[dir] && grid->lower[dir] + k * grid->dx[dir] <= lo) {
+      ++k;
+    }
+    double face = grid->lower[dir] + k * grid->dx[dir];
+    if (k >= grid->cells[dir] || face >= hi) {
+      continue;
+    }
+
+    int along = 1 - dir;
+    double t = (face - start[dir]) / (end[dir] - start[dir]);
+    double guess = start[along] + t * (end[along] - start[along]);
+    // Hold the face coordinate fixed and search along it within half a chord.
+    bool found = dir == 0 ?
+                   tok_chord_normal_solve(geo, psi, face, guess, chord, 0, &split[0], &split[1]) :
+                   tok_chord_normal_solve(geo, psi, guess, face, 0, chord, &split[0], &split[1]);
+    if (found && split[along] >= fmin(start[along], end[along]) &&
+        split[along] <= fmax(start[along], end[along])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Bisect a contour piece and estimate its arc from the change in chord length.
  *
  * @param geo Equilibrium supplying the active flux.
@@ -2104,7 +2152,7 @@ tok_append_arc(struct tok_flux_trace *row, double r, double z, double length)
  * @param z0 Starting height [m].
  * @param r1 End radius [m].
  * @param z1 End height [m].
- * @param depth Number of bisections from the reference chord.
+ * @param depth Number of subdivisions from the reference chord.
  * @param row Receives the refined stations in traversal order.
  * @return True if the midpoint projections succeeded.
  */
@@ -2115,6 +2163,13 @@ tok_contour_leaves(
 )
 {
   double dr = r1 - r0, dz = z1 - z0, chord = hypot(dr, dz);
+  // Curvature can jump across a cell face. Measure the pieces on either side separately.
+  double split[2];
+  if (depth < DBL_MANT_DIG &&
+      tok_contour_face_crossing(geo, psi, (double[]){r0, z0}, (double[]){r1, z1}, chord, split)) {
+    return tok_contour_leaves(geo, psi, r0, z0, split[0], split[1], depth + 1, row) &&
+           tok_contour_leaves(geo, psi, split[0], split[1], r1, z1, depth + 1, row);
+  }
   double mr, mz;
   if (!tok_chord_normal_solve(geo, psi, r0 + 0.5 * dr, z0 + 0.5 * dz, dr, dz, &mr, &mz)) {
     return false;

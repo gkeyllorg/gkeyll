@@ -1,4 +1,5 @@
 #include <acutest.h>
+#include <gkyl_eval_on_nodes.h>
 #include <gkyl_gk_geometry_tok.h>
 #include <gkyl_gk_geometry_priv.h>
 #include <gkyl_position_map.h>
@@ -817,6 +818,91 @@ test_tok_inflected_arc_ho(void)
   gkyl_free(row.points);
 }
 
+// Parameters of the test contour that changes curvature at an equilibrium-cell face.
+struct tok_face_test_ctx {
+  int dir; // Direction normal to the face, 0 for R and 1 for Z.
+  int sign; // Sign multiplying the poloidal flux.
+};
+
+// The zero-flux curve joins a straight line to a parabola with the same tangent at x=0.
+static void
+tok_test_face_flux(double time, const double *rz, double *flux, void *ctx)
+{
+  const struct tok_face_test_ctx *inp = ctx;
+  double local[] = {rz[0] - 2, rz[1]}, x = local[inp->dir], bend = fmax(0., x);
+  flux[0] = inp->sign * (local[1 - inp->dir] - (0.125 + 0.25 * x + 0.5 * bend * bend));
+}
+
+static void
+test_tok_cell_face_arc_ho(void)
+{
+  struct tok_face_test_ctx ctx;
+  struct gkyl_basis_ops_evalf eval = {.eval_cubic = tok_test_face_flux, .ctx = &ctx};
+  struct gkyl_efit efit = {.evf = &eval};
+  struct gkyl_tok_geo geo = {.efit = &efit};
+  gkyl_cart_modal_tensor(&geo.rzbasis, 2, 2);
+  struct tok_flux_trace row = {.n = 2};
+
+  // Integrate ds/dx = hypot(1,0.25+max(0,x)) on [-0.8,0.02].
+  const double slope0 = 0.25, slope1 = 0.27;
+  double expected = 0.8 * hypot(1, slope0) + 0.5 * (slope1 * hypot(1, slope1) + asinh(slope1) -
+                                                    slope0 * hypot(1, slope0) - asinh(slope0));
+
+  // Put the curvature change on the shared face of two cells, first in R and then in Z.
+  for (ctx.dir = 0; ctx.dir < 2; ++ctx.dir) {
+    int cells[] = {1, 1};
+    cells[ctx.dir] = 2;
+    gkyl_rect_grid_init(&geo.rzgrid, 2, (double[]){1, -1}, (double[]){3, 1}, cells);
+    geo.rzgrid_cubic = geo.rzgrid;
+    gkyl_range_init(&geo.rzlocal, 2, (int[]){1, 1}, cells);
+
+    // Project the same analytic flux used by the cubic evaluator onto the DG basis.
+    struct gkyl_array *coeff =
+      gkyl_array_new(GKYL_DOUBLE, geo.rzbasis.num_basis, geo.rzlocal.volume);
+    geo.psiRZ = coeff;
+    gkyl_eval_on_nodes *project =
+      gkyl_eval_on_nodes_new(&geo.rzgrid, &geo.rzbasis, 1, tok_test_face_flux, &ctx);
+
+    for (ctx.sign = -1; ctx.sign <= 1; ctx.sign += 2) {
+      gkyl_eval_on_nodes_advance(project, 0, &geo.rzlocal, coeff);
+
+      // Order the endpoints along the COCOS 3 poloidal field (-psi_Z, psi_R).
+      int first = (ctx.dir == 0) == (ctx.sign > 0) ? 1 : 0;
+      double *normal = ctx.dir == 0 ? row.r : row.z, *along = ctx.dir == 0 ? row.z : row.r;
+      double face = ctx.dir == 0 ? 2 : 0, offset = ctx.dir == 0 ? 0 : 2;
+      normal[first] = face - 0.8;
+      along[first] = offset + 0.125 - 0.25 * 0.8;
+      normal[1 - first] = face + 0.02;
+      along[1 - first] = offset + 0.125 + 0.25 * 0.02 + 0.5 * 0.02 * 0.02;
+
+      for (int cubic = 0; cubic <= 1; ++cubic) {
+        geo.use_cubics = cubic;
+        TEST_CASE_("face %d sign %d cubic %d", ctx.dir, ctx.sign, cubic);
+
+        // Compare each representation's measured arc with the analytic integral.
+        tok_measure_trace(&geo, 0, &row);
+        TEST_CHECK(fabs(row.s[1] - expected) < 1e-12);
+        TEST_MSG("arc %.16g m, expected %.16g m", row.s[1], expected);
+
+        // The crossing belongs to both pieces and appears once in the ordered trace.
+        int crossings = 0;
+        for (size_t i = 0; i < row.count; ++i) {
+          double rz[] = {row.points[i].r, row.points[i].z};
+          if (rz[ctx.dir] == face) {
+            ++crossings;
+            TEST_CHECK(fabs(rz[1 - ctx.dir] - (offset + 0.125)) < 1e-13);
+          }
+        }
+        TEST_CHECK(crossings == 1);
+      }
+    }
+
+    gkyl_eval_on_nodes_release(project);
+    gkyl_array_release(coeff);
+  }
+  gkyl_free(row.points);
+}
+
 // Trace across the top and outboard extrema of a closed surface in the COCOS 3 field direction.
 static void
 test_tok_ordered_contour_candidate_ho(void)
@@ -1292,6 +1378,7 @@ test_tok_midplane_clustered_trace_ho(void)
 }
 
 TEST_LIST = {
+  {"test_tok_cell_face_arc_ho", test_tok_cell_face_arc_ho},
   {"test_tok_inflected_arc_ho", test_tok_inflected_arc_ho},
   {"test_tok_lsn_middle_trace_ho", test_tok_lsn_middle_trace_ho},
   {"test_tok_core_ray_fold_ho", test_tok_core_ray_fold_ho},
