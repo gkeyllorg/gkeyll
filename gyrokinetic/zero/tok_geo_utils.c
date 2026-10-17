@@ -368,10 +368,15 @@ tok_geo_set_extent(
     gkyl_free(row.points);
     return;
   }
-  if (inp->straight_xpt_ray && tok_dn_sol_segment(inp) >= 0) {
+  bool pf = tok_pf_segment(inp->ftype) >= 0;
+  if (inp->straight_xpt_ray && (pf || tok_dn_sol_segment(inp) >= 0)) {
     struct tok_flux_trace row = {0};
     double extent[2];
-    tok_split_sol_extent(inp, geo, &row, extent);
+    if (pf) {
+      tok_pf_extent(inp, geo, &row, extent);
+    } else {
+      tok_split_sol_extent(inp, geo, &row, extent);
+    }
     *theta_lo = extent[0];
     *theta_up = extent[1];
     gkyl_free(row.points);

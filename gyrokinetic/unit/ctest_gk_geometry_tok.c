@@ -1709,7 +1709,7 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
   for (int cocos = 1; cocos <= 3; cocos += 2) {
     enum { npsi = 2 };
     double seam[npsi + 1][2], face_seam[2 * npsi][2], length[2][npsi + 1] = {0};
-    double width[2], middle_cut = 0;
+    double width[2], shared_theta = 0;
     for (int leg = 0; leg <= 1; ++leg) {
       struct gkyl_gk_geometry_inp inp = {
         .geometry_id = GKYL_GEOMETRY_TOKAMAK,
@@ -1769,18 +1769,23 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
       double far_fpol = tok_test_fpol(tok, far);
       double lower[] = {sep, -0.01, 0}, upper[] = {far, 0.01, 0};
       gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &lower[2], &upper[2]);
-      if (!pf) {
-        // A half chain ends at the midplane even with asymmetric plate heights.
-        bool upward = outer == (tok->theta_orientation > 0);
-        width[leg] = upper[2] - lower[2];
-        if (leg == 0) {
-          middle_cut = upward ? lower[2] : upper[2];
-          TEST_CHECK((upward ? upper[2] : lower[2]) == 0);
-        } else {
-          TEST_CHECK((upward ? upper[2] : lower[2]) == middle_cut);
-          TEST_CHECK(fabs(fabs(upward ? lower[2] : upper[2]) - M_PI) < 2e-14);
-        }
+
+      // Both legs must report the same theta at the cut. The other end is a plate or the SOL midplane.
+      bool seam_first = (pf ? (upper_pf == (bool)leg) : (outer != leg)) ==
+                        (tok->theta_orientation > 0);
+      width[leg] = upper[2] - lower[2];
+      double cut = seam_first ? lower[2] : upper[2], fixed = seam_first ? upper[2] : lower[2];
+      if (!leg) {
+        shared_theta = cut;
+      } else {
+        TEST_CHECK(cut == shared_theta);
       }
+      if (!pf && !leg) {
+        TEST_CHECK(fixed == 0);
+      } else {
+        TEST_CHECK(fabs(fixed - (seam_first ? M_PI : -M_PI)) < 2e-14);
+      }
+
       gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){npsi, 1, pf ? 32 : 8});
       gkyl_cart_modal_serendip(&inp.basis, 3, 1);
       gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
@@ -1793,11 +1798,9 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
 
       // Check flux, traversal and both endpoints on each stored radial row.
       const struct gkyl_range *range = &geo->nrange_corn;
-      bool seam_first = (pf ? (upper_pf == (bool)leg) : (outer != leg)) ==
-                        (tok->theta_orientation > 0);
       for (int row = 0; row <= 2; ++row) {
         // Resolve DG cell-face crossings more finely for the measured separatrix width.
-        int subdivisions = tok->use_cubics ? 256 : (!pf && row == 0 ? 65536 : 4096);
+        int subdivisions = tok->use_cubics ? 256 : (row == 0 ? 65536 : 4096);
         const double *prev = NULL;
         double phase = 0, phi_start = 0;
         for (int it = range->lower[2]; it <= range->upper[2]; ++it) {
@@ -1885,13 +1888,9 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
 
     // Each regular flux surface gives the plate leg the same share as the separatrix.
     double fraction = length[1][0] / (length[0][0] + length[1][0]);
-    if (!pf) {
-      double theta_share = width[1] / (width[0] + width[1]);
-      TEST_CHECK(fabs(theta_share - fraction) < (cocos == 3 ? 5e-9 : 5e-8));
-      TEST_MSG(
-        "lower-leg theta share %.12g, measured separatrix share %.12g", theta_share, fraction
-      );
-    }
+    double theta_share = width[1] / (width[0] + width[1]);
+    TEST_CHECK(fabs(theta_share - fraction) < (cocos == 3 ? 5e-9 : 5e-8));
+    TEST_MSG("leg theta share %.12g, measured separatrix share %.12g", theta_share, fraction);
     for (int row = 1; row <= 2; ++row) {
       double actual = length[1][row] / (length[0][row] + length[1][row]);
       TEST_CHECK(fabs(actual - fraction) < 2e-6);
@@ -2249,7 +2248,11 @@ tok_test_cell_arc(
     double flux[4];
     for (int iter = 0; iter < 8; ++iter) {
       tok_test_flux_gradient(tok, point, flux);
-      if (fabs(flux[0] - psi) < 1e-14) {
+      // Near a saddle, a small flux residual can still give a large position error.
+      // Keep the supplied endpoint when it is on the surface to flux tolerance.
+      double dx_tol = 4 * DBL_EPSILON * fmax(1., fabs(point[solve]));
+      double flux_tol = i == count ? 1e-14 : dx_tol * fabs(flux[1 + solve]);
+      if (fabs(flux[0] - psi) <= flux_tol) {
         break;
       }
       point[solve] -= (flux[0] - psi) / flux[1 + solve];

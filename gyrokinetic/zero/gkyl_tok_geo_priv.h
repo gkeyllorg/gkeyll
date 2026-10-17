@@ -1501,6 +1501,40 @@ tok_dn_sol_segment(const struct gkyl_tok_geo_grid_inp *inp)
 }
 
 /**
+ * Locate a private-flux leg in the chain starting at the first plate callback.
+ *
+ * @param type Tokamak block type.
+ * @return 0 for the first leg, 1 for the second, or -1 outside a private-flux pair.
+ */
+static inline int
+tok_pf_segment(enum gkyl_tok_geo_type type)
+{
+  switch (type) {
+    case GKYL_GEOMETRY_TOKAMAK_PF_LO_R:
+    case GKYL_GEOMETRY_TOKAMAK_PF_UP_L:
+      return 0;
+    case GKYL_GEOMETRY_TOKAMAK_PF_LO_L:
+    case GKYL_GEOMETRY_TOKAMAK_PF_UP_R:
+      return 1;
+    default:
+      return -1;
+  }
+}
+
+/**
+ * Measure a private-flux leg's theta interval on the plate-to-plate separatrix.
+ *
+ * @param inp Private-flux topology, plate heights and flank reference radii.
+ * @param geo Equilibrium supplying the X-point, flux and plate callbacks.
+ * @param row Reusable trace storage. Its theta bounds cover the full chain for regular rows.
+ * @param extent Output lower and upper theta labels of the requested leg [rad].
+ */
+void tok_pf_extent(
+  const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, struct tok_flux_trace *row,
+  double extent[2]
+);
+
+/**
  * Measure a split double-null SOL block's theta interval on its separatrix chain.
  *
  * @param inp Block topology, plate heights and flank reference radii.
