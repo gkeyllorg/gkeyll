@@ -2689,7 +2689,7 @@ test_tok_lsn_core_seam_ho(void)
   }
 }
 
-// Compare the stored split-core nodes with the straight ray cuts and with the local COCOS 3 field.
+// Check split-core arc shares, the periodic cuts, and the local COCOS 3 field.
 static void
 test_tok_core_ray_placement_ho(void)
 {
@@ -2756,24 +2756,97 @@ test_tok_core_ray_placement_ho(void)
       TEST_ASSERT(tok_init_core_ray(tok, true, far, zl, zu, &rays[1]));
     }
 
-    // Both theta ends of every regular corner row must lie on the declared ray or midplane.
+    // Build the other flank independently with the same mapped radial grid.
+    struct gkyl_gk_geometry_inp peer = inp;
+    peer.tok_grid_info.ftype = right ? GKYL_GEOMETRY_TOKAMAK_CORE_L : GKYL_GEOMETRY_TOKAMAK_CORE_R;
+    peer.tok_grid_info.rclose = right ? peer.tok_grid_info.rleft : peer.tok_grid_info.rright;
+    double plo[] = {0, lower[1], 0}, phi[] = {1, upper[1], 0};
+    gkyl_tok_geo_set_extent(&peer.tok_grid_info, tok, &plo[2], &phi[2]);
+    gkyl_rect_grid_init(&peer.grid, 3, plo, phi, inp.grid.cells);
+    peer.geo_grid = peer.grid;
+    struct gk_geometry *neighbor = gkyl_gk_geometry_tok_new(&peer);
+
     const struct gkyl_range *corn = &geo->nrange_corn;
-    for (int ip = corn->lower[0]; ip <= corn->upper[0]; ++ip) {
-      double x = (ip - corn->lower[0]) * inp.grid.dx[0], psi;
+    double fraction[3];
+    for (int row = 0; row < 3; ++row) {
+      int ip = corn->lower[0] + row;
+      double x = row * inp.grid.dx[0], psi;
       quadratic_map(0, &x, &psi, &radial);
+      double length[2] = {0}, slide[2] = {0};
+      // Sum the signed phase changes from both midplane origins around a regular full loop.
+      bool circuit = !half && psi != tok->psisep;
+      double winding = 0, integral = 0, fpol = tok_test_fpol(tok, psi);
+      const struct gk_geometry *blocks[] = {geo, neighbor};
+      for (int block = 0; block < 2; ++block) {
+        const struct gkyl_array *nodes = blocks[block]->geo_corn.mc2p_nodal;
+        const double *prev = NULL;
+        for (int it = corn->lower[2]; it <= corn->upper[2]; ++it) {
+          int idx[] = {ip, corn->lower[1], it};
+          const double *pos = gkyl_array_cfetch(nodes, gkyl_range_idx(corn, idx));
+          if (prev) {
+            length[block] += tok_test_cell_arc(tok, psi, prev, pos, tok->use_cubics ? 256 : 4096);
+            if (circuit) {
+              winding += pos[2] - prev[2];
+              integral += tok_test_cell_phase(tok, psi, fpol, prev, pos);
+            }
+          }
+          prev = pos;
+        }
+      }
+      if (circuit) {
+        TEST_CHECK(fabs(winding - integral) < 2e-5);
+        TEST_MSG("full split-core winding %.12g, contour integral %.12g", winding, integral);
+      }
+      fraction[row] = length[0] / (length[0] + length[1]);
+
+      // On a full loop the two cuts move equal arc distances in opposite directions.
       for (int e = 0; e < 2; ++e) {
         int idx[] = {ip, corn->lower[1], e ? corn->upper[2] : corn->lower[2]};
         const double *pos = gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(corn, idx));
-        bool at_lower_ray = (e == 0) == (right == (tok->theta_orientation > 0));
-        if (half && !at_lower_ray) {
+        bool lower_ray = (e == 0) == (right == (tok->theta_orientation > 0));
+        if (half && !lower_ray) {
           TEST_CHECK(fabs(pos[1] - tok->zmaxis) < 1e-12);
-        } else {
-          double end[2];
-          TEST_ASSERT(tok_core_ray_endpoint(tok, &rays[!at_lower_ray], psi, end));
+          continue;
+        }
+        idx[2] = e ? corn->lower[2] : corn->upper[2];
+        const double *match =
+          gkyl_array_cfetch(neighbor->geo_corn.mc2p_nodal, gkyl_range_idx(corn, idx));
+        TEST_CHECK(hypot(pos[0] - match[0], pos[1] - match[1]) < 1e-10);
+        double end[2];
+        TEST_ASSERT(tok_core_ray_endpoint(tok, &rays[!lower_ray], psi, end));
+        if (psi == tok->psisep) {
           TEST_CHECK(hypot(pos[0] - end[0], pos[1] - end[1]) < 1e-10);
+        } else if (!half) {
+          double grad[4];
+          tok_test_flux_gradient(tok, end, grad);
+          double direction = -(pos[0] - end[0]) * grad[2] + (pos[1] - end[1]) * grad[1];
+          slide[e] = copysign(tok_test_cell_arc(tok, psi, end, pos, 1024), direction);
         }
       }
+      TEST_CHECK(fabs(slide[0] + slide[1]) < 2e-6);
     }
+    // Even the cropped radial case, which excludes the separatrix, has a constant block share.
+    for (int row = 1; row < 3; ++row) {
+      TEST_CHECK(fabs(fraction[row] - fraction[0]) < 2e-6);
+      TEST_MSG("row %d fraction %.12g, first row %.12g", row, fraction[row], fraction[0]);
+    }
+    // The two mappings must meet at the intermediate fluxes used by the theta-face quadrature.
+    const struct gkyl_range *face = &geo->nrange_surf[2];
+    for (int e = 0; e < 2; ++e) {
+      if (half && ((e == 0) != (right == (tok->theta_orientation > 0)))) {
+        continue;
+      }
+      for (int ip = face->lower[0]; ip <= face->upper[0]; ++ip) {
+        int idx[] = {ip, face->lower[1], e ? face->upper[2] : face->lower[2]};
+        const double *pos =
+          gkyl_array_cfetch(geo->geo_surf[2].mc2p_nodal_fd, gkyl_range_idx(face, idx));
+        idx[2] = e ? face->lower[2] : face->upper[2];
+        const double *match =
+          gkyl_array_cfetch(neighbor->geo_surf[2].mc2p_nodal_fd, gkyl_range_idx(face, idx));
+        TEST_CHECK(hypot(pos[0] - match[0], pos[1] - match[1]) < 1e-10);
+      }
+    }
+    gkyl_gk_geometry_release(neighbor);
 
     // Check each far-row angle against an independent integral through the two ray cuts.
     double fpol = tok_test_fpol(tok, far);
@@ -2798,8 +2871,6 @@ test_tok_core_ray_placement_ho(void)
     TEST_CHECK(found_reference);
 
     // Volume and all three face orientations must use the same mapped flux and field direction.
-    enum { nfine = 513 };
-    double radius[nfine], height[nfine];
     for (int dir = -1; dir < 3; ++dir) {
       const struct gkyl_range *range = dir < 0 ? &geo->nrange_int : &geo->nrange_surf[dir];
       const struct gkyl_array *pos = dir < 0 ? geo->geo_int.mc2p_nodal :
@@ -2817,20 +2888,16 @@ test_tok_core_ray_placement_ho(void)
         tok_test_flux_gradient(tok, rz, flux);
         if (it.idx[0] == range->lower[0] + 1 && it.idx[1] == range->lower[1] &&
             it.idx[2] == range->lower[2] + 2) {
-          // Compare an interior sample of each node family with the independently cut row.
-          double low = zx[0], high = zx[1];
-          tok_core_turning_points(tok, psi, &low, &high);
-          TEST_ASSERT(tok_build_core_block_trace(
-            tok, &inp.tok_grid_info, &rays[0], half ? NULL : &rays[1], psi, low, high, nfine,
-            radius, height
-          ));
-          double theta = node_coordinate(lower[2], inp.grid.dx[2], 2, dir != 2);
-          double u = (nfine - 1) * (theta - lower[2]) / (upper[2] - lower[2]);
-          int k = (int)u;
-          double w = u - k;
-          double rr = radius[k] + w * (radius[k + 1] - radius[k]),
-                 zz = height[k] + w * (height[k + 1] - height[k]);
-          TEST_CHECK(hypot(rz[0] - rr, rz[1] - zz) < 2e-4);
+          // Check arc spacing at the actual Gauss or face abscissae on this flux surface.
+          int idx[] = {it.idx[0], it.idx[1], it.idx[2] - 1};
+          const double *before = gkyl_array_cfetch(pos, gkyl_range_idx(range, idx));
+          idx[2] += 2;
+          const double *after = gkyl_array_cfetch(pos, gkyl_range_idx(range, idx));
+          double a = tok_test_cell_arc(tok, psi, before, rz, 1024);
+          double b = tok_test_cell_arc(tok, psi, rz, after, 1024);
+          double t0 = node_coordinate(0, 1, 1, dir != 2), t1 = node_coordinate(0, 1, 2, dir != 2);
+          double t2 = node_coordinate(0, 1, 3, dir != 2);
+          TEST_CHECK(fabs(a / (a + b) - (t1 - t0) / (t2 - t0)) < 2e-5);
         }
         TEST_CHECK(fabs(flux[0] - psi) < 1e-9);
         TEST_CHECK(gkyl_is_dfinite(rz[2]) && gkyl_is_dfinite(t[2]));

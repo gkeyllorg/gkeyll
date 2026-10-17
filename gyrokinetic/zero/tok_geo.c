@@ -2602,6 +2602,7 @@ struct tok_ray_map {
   bool use_row;
   double
     plate_arc_fraction; // Arc fraction from the first plate to the first X-point on the separatrix.
+  double core_arc_fraction; // First flank's share of the split-core separatrix chain.
   double upper_theta, phase_period; // Upper turn and signed toroidal winding of a closed core row.
 };
 
@@ -3311,23 +3312,23 @@ tok_prepare_row_phase(struct arc_length_ctx *ctx, const struct tok_flux_trace *r
  * Trace a full double-null flank from both endpoints through its common midplane crossing.
  *
  * @param inp Block topology and inboard/outboard radius references.
- * @param ctx Current flux row and active equilibrium.
+ * @param geo Active equilibrium.
+ * @param psi Flux of the flank.
  * @param ends Lower and upper endpoint coordinates (R, Z) in metres, in physical height order.
  * @param row Output reference points in increasing COCOS 3 theta order.
  */
 static void
 tok_trace_midplane_row(
-  const struct gkyl_tok_geo_grid_inp *inp, const struct arc_length_ctx *ctx,
+  const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo, double psi,
   const double ends[2][2], struct tok_flux_trace *row
 )
 {
-  const struct gkyl_tok_geo *geo = ctx->geo;
   // Trace each half from the same midplane crossing to stay on this block's flank.
   bool right = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R ||
                inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID;
   double rm;
   if (!tok_nearest_contour_crossing(
-        geo, ctx->psi, false, geo->zmaxis, right ? geo->rright : geo->rleft, &rm
+        geo, psi, false, geo->zmaxis, right ? geo->rright : geo->rleft, &rm
       )) {
     gkyl_exit("Missing midplane crossing on the full double-null contour.");
   }
@@ -3339,8 +3340,7 @@ tok_trace_midplane_row(
     double r[TOK_SEP_TRACE_N / 2 + 1], z[TOK_SEP_TRACE_N / 2 + 1];
     bool sweep_r;
     tok_trace_segment(
-      inp, geo, ctx->psi, rm, geo->zmaxis, ends[side][0], ends[side][1], true, half + 1, r, z,
-      &sweep_r
+      inp, geo, psi, rm, geo->zmaxis, ends[side][0], ends[side][1], true, half + 1, r, z, &sweep_r
     );
     int step = (side == 0) == lower_first ? -1 : 1;
     for (int k = 0; k <= half; ++k) {
@@ -3502,7 +3502,7 @@ tok_prepare_segment_trace(
   if (midplane && !inp->half_domain) {
     const double ends[2][2] = {{rx[lower], zx[lower]}, {rx[upper], zx[upper]}};
     trace->through_midplane = true;
-    tok_trace_midplane_row(inp, ctx, ends, trace);
+    tok_trace_midplane_row(inp, geo, ctx->psi, ends, trace);
     tok_measure_trace(geo, ctx->psi, trace);
     tok_prepare_row_phase(ctx, trace, true);
     return true;
@@ -3590,6 +3590,169 @@ tok_prepare_core_phase(struct arc_length_ctx *ctx, const struct tok_flux_trace *
 }
 
 /**
+ * Measure one side of the split-core separatrix between its physical endpoints.
+ *
+ * @param inp Core flank, domain selection and radial references.
+ * @param ctx Geometry pass providing the active equilibrium and X-point rays.
+ * @param row Reusable trace storage.
+ * @return Poloidal length of the flank [m].
+ */
+static double
+tok_core_sep_length(
+  const struct gkyl_tok_geo_grid_inp *inp, const struct arc_length_ctx *ctx,
+  struct tok_flux_trace *row
+)
+{
+  const struct gkyl_tok_geo *geo = ctx->geo;
+  const struct tok_ray_map *map = ctx->ray_map;
+  if (inp->half_domain) {
+    double rm, ref = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R ? inp->rright : inp->rleft;
+    if (!tok_nearest_contour_crossing(geo, geo->psisep, false, geo->zmaxis, ref, &rm)) {
+      gkyl_exit("Missing midplane crossing on the split-core separatrix.");
+    }
+    row->n = TOK_SEP_TRACE_N;
+    tok_trace_segment(
+      inp, geo, geo->psisep, rm, geo->zmaxis, map->first.xpt[0], map->first.xpt[1], true, row->n,
+      row->r, row->z, &row->sweep_r
+    );
+  } else {
+    const double ends[][2] = {
+      {map->first.xpt[0], map->first.xpt[1]}, {map->upper.xpt[0], map->upper.xpt[1]}
+    };
+    tok_trace_midplane_row(inp, geo, geo->psisep, ends, row);
+  }
+  tok_measure_trace(geo, geo->psisep, row);
+  return row->s[row->n - 1];
+}
+
+/**
+ * Trace the complete split-core chain through its ray crossings or fixed midplane ends.
+ *
+ * @param inp Split-core topology and domain selection.
+ * @param ctx Regular flux row with its ray map and physical turning heights.
+ * @param row Receives the reference stations and their refined poloidal arc lengths.
+ * @return Index of the crossing between the two flanks.
+ */
+static int
+tok_measure_core_chain(
+  const struct gkyl_tok_geo_grid_inp *inp, const struct arc_length_ctx *ctx,
+  struct tok_flux_trace *row
+)
+{
+  const struct tok_ray_map *map = ctx->ray_map;
+  enum { half = (TOK_SEP_TRACE_N - 1) / 2 };
+  // Build the regular reference loop once. The ray positions locate the cuts on that loop.
+  enum { nbase = 2 * TOK_SEP_TRACE_N - 1 };
+  double br[nbase], bz[nbase], bs[nbase];
+  if (!tok_closed_core_base(ctx->geo, ctx->psi, ctx->zmin, ctx->zmax, TOK_SEP_TRACE_N, br, bz, bs)) {
+    gkyl_exit("Cannot trace the split-core reference loop.");
+  }
+  double ends[3][2], arc[3];
+  for (int e = 0; e < 3; ++e) {
+    if (inp->half_domain && e != 1) {
+      // The reference loop visits the outboard midplane first and the inboard one last.
+      int mid = e == 0 ? 3 * half : half;
+      ends[e][0] = br[mid];
+      ends[e][1] = bz[mid];
+      arc[e] = bs[mid];
+    } else if (e == 2) {
+      memcpy(ends[e], ends[0], sizeof ends[e]);
+      arc[e] = arc[0];
+    } else {
+      const struct tok_core_ray *ray = e == 1 && !inp->half_domain ? &map->upper : &map->first;
+      if (!tok_core_ray_endpoint(ctx->geo, ray, ctx->psi, ends[e]) ||
+          !tok_core_cut_arc(ctx->geo, ctx->psi, TOK_SEP_TRACE_N, br, bz, bs, ends[e], &arc[e])) {
+        gkyl_exit("Cannot locate the ray crossing on the split-core reference loop.");
+      }
+    }
+  }
+
+  // Include the exact crossings when measuring the two arcs. Chord lengths only seed the trace.
+  row->n = 2 * half + 1;
+  for (int side = 0; side < 2; ++side) {
+    double span = arc[side + 1] - arc[side];
+    if (span < 0) {
+      span += bs[nbase - 1];
+    }
+    if (!(span > 0 && span < bs[nbase - 1])) {
+      gkyl_exit("Coincident cuts on the split-core reference loop.");
+    }
+    int start_idx = side * half;
+    row->r[start_idx] = ends[side][0];
+    row->z[start_idx] = ends[side][1];
+    for (int k = 1; k < half; ++k) {
+      double target = arc[side] + span * k / half;
+      if (!tok_sample_trace_at_arc(
+            ctx->geo, ctx->psi, br, bz, bs, nbase, target, &row->r[start_idx + k],
+            &row->z[start_idx + k]
+          )) {
+        gkyl_exit("Cannot sample the split-core reference loop.");
+      }
+    }
+  }
+  row->r[row->n - 1] = ends[2][0];
+  row->z[row->n - 1] = ends[2][1];
+  tok_measure_trace(ctx->geo, ctx->psi, row);
+  return half;
+}
+
+/**
+ * Place both split-core cuts at their separatrix arc fractions and sample this block's interval.
+ *
+ * @param inp Split core block with its radial references and domain selection.
+ * @param ctx Regular flux row, turning heights and pass-owned ray map.
+ */
+static void
+tok_prepare_split_core(const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *ctx)
+{
+  struct tok_ray_map *map = ctx->ray_map;
+  struct tok_flux_trace *row = &map->row;
+  // The half chain runs from the inboard to the outboard midplane through the lower cut.
+  // The full loop starts at the lower ray and traverses the outboard flank first.
+  bool first_right = !inp->half_domain;
+  if (map->core_arc_fraction == 0) {
+    struct gkyl_tok_geo_grid_inp flank = *inp;
+    flank.ftype = GKYL_GEOMETRY_TOKAMAK_CORE_R;
+    double right = tok_core_sep_length(&flank, ctx, row);
+    flank.ftype = GKYL_GEOMETRY_TOKAMAK_CORE_L;
+    double left = tok_core_sep_length(&flank, ctx, row);
+    map->core_arc_fraction = (first_right ? right : left) / (right + left);
+    if (!(map->core_arc_fraction > 0 && map->core_arc_fraction < 1)) {
+      gkyl_exit("Degenerate split-core separatrix.");
+    }
+  }
+
+  int crossing = tok_measure_core_chain(inp, ctx, row);
+  double total = row->s[row->n - 1], share = map->core_arc_fraction * total;
+  // On the closed loop, slide the two ray crossings by equal and opposite distances.
+  // On the open half chain both midplane crossings stay fixed.
+  double start = inp->half_domain ? 0 : 0.5 * (row->s[crossing] - share);
+  double cut = start + share;
+  bool first = (inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R) == first_right;
+  double lo = first ? start : cut, hi = first ? cut : total + start;
+
+  bool forward = ctx->geo->theta_orientation > 0;
+  // Sample in field order before reusing the refined arc buffer for this block's phase and metrics.
+  for (int k = 0; k < TOK_SEP_TRACE_N; ++k) {
+    double s = k == TOK_SEP_TRACE_N - 1 ? hi : lo + (hi - lo) * k / (TOK_SEP_TRACE_N - 1);
+    int j = forward ? k : TOK_SEP_TRACE_N - 1 - k;
+    if (s < 0) {
+      s += total;
+    } else if (s > total) {
+      s -= total;
+    }
+    size_t idx = tok_arc_bracket(row, s);
+    if (!tok_arc_point_at(ctx->geo, ctx->psi, &row->points[idx], s, &row->r[j], &row->z[j])) {
+      gkyl_exit("Cannot project a split-core arc coordinate onto its surface.");
+    }
+  }
+  row->fixed_first = true;
+  row->n = TOK_SEP_TRACE_N;
+  tok_measure_trace(ctx->geo, ctx->psi, row);
+  tok_prepare_row_phase(ctx, row, true);
+}
+
+/**
  * Prepare the ordered row for an LSN SOL block, a straight ray or a shared separatrix.
  *
  * @param inp Block topology and geometry inputs.
@@ -3640,6 +3803,10 @@ tok_prepare_node_trace(
   map->use_row = true;
   struct tok_flux_trace *row = &map->row;
   bool closed_core = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE;
+  if (!closed_core && ctx->psi != geo->psisep) {
+    tok_prepare_split_core(inp, ctx);
+    return true;
+  }
   if (closed_core && ctx->psi == geo->psisep && tok_lsn_exact_row(ctx, row)) {
     tok_prepare_core_phase(ctx, row);
     return true;
@@ -3647,13 +3814,13 @@ tok_prepare_node_trace(
   // Regular ray traces are stored in increasing theta. Restore their layout after a separatrix visit.
   row->fixed_first = true;
   row->n = TOK_SEP_TRACE_N;
-  if (!closed_core && ctx->psi == geo->psisep) {
+  if (!closed_core) {
     double ends[2][2];
     if (!tok_core_ray_endpoint(geo, &map->first, ctx->psi, ends[0]) ||
         !tok_core_ray_endpoint(geo, &map->upper, ctx->psi, ends[1])) {
       gkyl_exit("Cannot intersect the flux row with its straight ray.");
     }
-    tok_trace_midplane_row(inp, ctx, ends, row);
+    tok_trace_midplane_row(inp, geo, ctx->psi, ends, row);
   } else if (!tok_build_core_block_trace(
                geo, inp, &map->first, &map->upper, ctx->psi, ctx->zmin, ctx->zmax, row->n, row->r,
                row->z
