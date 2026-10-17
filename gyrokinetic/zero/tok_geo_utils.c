@@ -204,6 +204,33 @@ tok_plate_param(struct plate_ctx *pctx)
   return root.res;
 }
 
+void
+tok_set_pf_plates(
+  const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *ctx, struct plate_ctx *pctx,
+  double psi, bool upper
+)
+{
+  double *left = upper ? &ctx->zmax_left : &ctx->zmin_left;
+  double *right = upper ? &ctx->zmax_right : &ctx->zmin_right;
+  if (!pctx->geo->plate_spec) {
+    *left = upper ? inp->zmax_left : inp->zmin_left;
+    *right = upper ? inp->zmax_right : inp->zmin_right;
+    return;
+  }
+
+  // The lower callback supplies the outboard strike below the axis and the inboard strike above it.
+  double first[2], last[2];
+  pctx->psi_curr = psi;
+  pctx->lower = false;
+  pctx->geo->plate_func_upper(tok_plate_param(pctx), last);
+  pctx->lower = true;
+  pctx->geo->plate_func_lower(tok_plate_param(pctx), first);
+  ctx->rplate = first[0];
+  ctx->rplate_upper = last[0];
+  *left = upper ? first[1] : last[1];
+  *right = upper ? last[1] : first[1];
+}
+
 // Sets zmax if plate is specified
 void
 set_upper_plate(
@@ -548,24 +575,7 @@ tok_geo_set_extent(
     double zlo = fmin(inp->zmin_left, inp->zmin_right);
     find_upper_turning_point(geo, geo->psisep, zlo, &arc_ctx.zmax, 1e-15);
 
-    // Set zmin left and zmin right wither with plate or fixed
-    // This one can't be used with the general func for setting upper and lower plates because it uses zmin left and zmin right
-    if (geo->plate_spec) {
-      double rzplate[2];
-      pctx.psi_curr = geo->psisep;
-      pctx.lower = false;
-      double smax = tok_plate_param(&pctx);
-      geo->plate_func_upper(smax, rzplate);
-      arc_ctx.zmin_left = rzplate[1];
-
-      pctx.lower = true;
-      double smin = tok_plate_param(&pctx);
-      geo->plate_func_lower(smin, rzplate);
-      arc_ctx.zmin_right = rzplate[1];
-    } else {
-      arc_ctx.zmin_left = inp->zmin_left;
-      arc_ctx.zmin_right = inp->zmin_right;
-    }
+    tok_set_pf_plates(inp, &arc_ctx, &pctx, geo->psisep, false);
 
     // Set arc length
     arc_ctx.rclose = inp->rright;
@@ -603,24 +613,7 @@ tok_geo_set_extent(
     find_lower_turning_point(geo, geo->psisep, zup, &arc_ctx.zmin, 1e-15);
     // Done finding turning point
 
-    // Set zmax left and zmax right wither with plate or fixed
-    // This one can't be used with the general func for setting upper and lower plates because it uses zmax left and zmax right
-    if (geo->plate_spec) {
-      double rzplate[2];
-      pctx.psi_curr = geo->psisep;
-      pctx.lower = false;
-      double smax = tok_plate_param(&pctx);
-      geo->plate_func_upper(smax, rzplate);
-      arc_ctx.zmax_right = rzplate[1];
-
-      pctx.lower = true;
-      double smin = tok_plate_param(&pctx);
-      geo->plate_func_lower(smin, rzplate);
-      arc_ctx.zmax_left = rzplate[1];
-    } else {
-      arc_ctx.zmax_left = inp->zmax_left;
-      arc_ctx.zmax_right = inp->zmax_right;
-    }
+    tok_set_pf_plates(inp, &arc_ctx, &pctx, geo->psisep, true);
 
     // Immediately set rclose
     arc_ctx.rclose = inp->rleft;
@@ -739,30 +732,7 @@ tok_find_endpoints(
     double zlo = fmin(inp->zmin_left, inp->zmin_right);
     find_upper_turning_point(geo, psi_curr, zlo, &arc_ctx->zmax, 1e-15);
 
-    // Set zmin left and zmin right wither with plate or fixed
-    // This one can't be used with the general func for setting upper and lower plates because it uses zmin left and zmin right
-    if (geo->plate_spec) {
-      double rzplate[2];
-      pctx->psi_curr = psi_curr;
-      pctx->lower = false;
-      double smax = tok_plate_param(pctx);
-      geo->plate_func_upper(smax, rzplate);
-      if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_LO_L) {
-        arc_ctx->rplate = rzplate[0];
-      }
-      arc_ctx->zmin_left = rzplate[1];
-
-      pctx->lower = true;
-      double smin = tok_plate_param(pctx);
-      geo->plate_func_lower(smin, rzplate);
-      if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_LO_R) {
-        arc_ctx->rplate = rzplate[0];
-      }
-      arc_ctx->zmin_right = rzplate[1];
-    } else {
-      arc_ctx->zmin_left = inp->zmin_left;
-      arc_ctx->zmin_right = inp->zmin_right;
-    }
+    tok_set_pf_plates(inp, arc_ctx, pctx, psi_curr, false);
 
     // Immediately set rclose
     arc_ctx->rclose = inp->rright;
@@ -800,30 +770,7 @@ tok_find_endpoints(
     find_lower_turning_point(geo, psi_curr, zup, &arc_ctx->zmin, 1e-15);
     // Done finding turning point
 
-    // Set zmax left and zmax right wither with plate or fixed
-    // This one can't be used with the general func for setting upper and lower plates because it uses zmax left and zmax right
-    if (geo->plate_spec) {
-      double rzplate[2];
-      pctx->psi_curr = psi_curr;
-      pctx->lower = false;
-      double smax = tok_plate_param(pctx);
-      geo->plate_func_upper(smax, rzplate);
-      if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_UP_R) {
-        arc_ctx->rplate = rzplate[0];
-      }
-      arc_ctx->zmax_right = rzplate[1];
-
-      pctx->lower = true;
-      double smin = tok_plate_param(pctx);
-      geo->plate_func_lower(smin, rzplate);
-      if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_UP_L) {
-        arc_ctx->rplate = rzplate[0];
-      }
-      arc_ctx->zmax_left = rzplate[1];
-    } else {
-      arc_ctx->zmax_left = inp->zmax_left;
-      arc_ctx->zmax_right = inp->zmax_right;
-    }
+    tok_set_pf_plates(inp, arc_ctx, pctx, psi_curr, true);
 
     // Immediately set rclose
     arc_ctx->rclose = inp->rleft;

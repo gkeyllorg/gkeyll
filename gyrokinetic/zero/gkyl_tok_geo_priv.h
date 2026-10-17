@@ -49,8 +49,8 @@ struct tok_theta_map {
 struct arc_length_ctx {
   const struct gkyl_tok_geo *geo;
   struct tok_theta_map theta_map; // Shared by all flux rows in this geometry pass.
-  double rplate; // Major radius at the selected divertor plate of this block.
-  double rplate_upper; // Upper SOL strike radius when both plate intersections are prescribed.
+  double rplate; // Strike radius from plate_func_lower [m].
+  double rplate_upper; // Strike radius from plate_func_upper [m].
   struct tok_flux_trace *node_trace; // Pass-owned separatrix segment or LSN SOL row.
   struct tok_ray_map *ray_map; // Opt-in X-point rays and current row, owned by this geometry pass.
   struct tok_phase_station *phase; // Pass-owned buffer, reused across radial rows.
@@ -1428,6 +1428,20 @@ struct gkyl_qr_res tok_arc_root(struct arc_length_ctx *ctx, double flo, double f
 
 double phi_func(double alpha_curr, double Z, void *ctx);
 double tok_plate_psi_func(double s, void *ctx);
+
+/**
+ * Find both private-flux strike heights and the radii on prescribed plates.
+ *
+ * @param inp Block input with the fixed plate heights.
+ * @param ctx Receives the left and right strike heights and prescribed strike radii [m].
+ * @param pctx Plate solver with the active equilibrium.
+ * @param psi Flux of the requested surface.
+ * @param upper True for the upper private-flux pair.
+ */
+void tok_set_pf_plates(
+  const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *ctx, struct plate_ctx *pctx,
+  double psi, bool upper
+);
 
 /**
  * Set the lower plate intersection for a flux row.
