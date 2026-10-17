@@ -198,7 +198,8 @@ struct gkyl_tok_geo_grid_inp {
   bool
     straight_core_xpt_ray; // Place CORE_L and CORE_R interfaces on straight rays from their X-points.
   bool
-    straight_xpt_ray; // Place the closed LSN core seam and split-core, PF, and split DN SOL interfaces on straight X-point rays.
+    straight_xpt_ray; // Use straight X-point rays for the LSN core seam and split core, PF and DN SOL blocks.
+  // Half-domain DN SOL uses the ray to trace each row and places its cut at the separatrix arc fraction.
 
   // Normalized separatrix interval assigned by the extent query, ordered as for outward-increasing psi.
   double arc_frac_lo, arc_frac_hi;

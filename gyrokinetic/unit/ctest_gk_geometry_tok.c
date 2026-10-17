@@ -1713,6 +1713,10 @@ tok_test_sol_min_distance(
   return best;
 }
 
+static double tok_test_cell_arc(
+  const struct gkyl_tok_geo *tok, double psi, const double *start, const double *end, int count
+);
+
 // Check a pair of adjacent leg blocks from their shared null to the far surface.
 static void
 tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type second, bool half)
@@ -1722,7 +1726,8 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
        outer = first == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID;
   double plate_z = upper_pf ? 1.4 : -1.4;
   for (int cocos = 1; cocos <= 3; cocos += 2) {
-    double seam[3][2];
+    enum { npsi = 2 };
+    double seam[npsi + 1][2], face_seam[2 * npsi][2], length[2][npsi + 1] = {0};
     for (int leg = 0; leg <= 1; ++leg) {
       struct gkyl_gk_geometry_inp inp = {
         .geometry_id = GKYL_GEOMETRY_TOKAMAK,
@@ -1782,7 +1787,7 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
       double far_fpol = tok_test_fpol(tok, far);
       double lower[] = {sep, -0.01, 0}, upper[] = {far, 0.01, 0};
       gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &lower[2], &upper[2]);
-      gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){2, 1, pf ? 32 : 8});
+      gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){npsi, 1, pf ? 32 : 8});
       gkyl_cart_modal_serendip(&inp.basis, 3, 1);
       gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
       inp.global = inp.geo_local = inp.geo_global = inp.local;
@@ -1809,6 +1814,12 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
           if (prev) {
             double mid[] = {0.5 * (rz[0] + prev[0]), 0.5 * (rz[1] + prev[1])};
             tok_test_flux_gradient(tok, mid, flux);
+            if (!pf) {
+              double psi = sep + 0.5 * row * (far - sep);
+              // The DG gradient jumps at cell faces. Resolve them in this independent arc estimate.
+              length[leg][row] +=
+                tok_test_cell_arc(tok, psi, prev, rz, tok->use_cubics ? 256 : 4096);
+            }
             if (row == 2) {
               phase += tok_test_cell_phase(tok, far, far_fpol, prev, rz);
               TEST_CHECK(fabs(rz[2] - phi_start - phase) < 2e-5);
@@ -1845,11 +1856,13 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
         }
       }
 
-      // The middle intersection must lie strictly between the two ends of the same straight ray.
+      // The private-flux interface follows its straight ray through the intermediate row.
       double dr = seam[2][0] - seam[0][0], dz = seam[2][1] - seam[0][1];
       double r = seam[1][0] - seam[0][0], z = seam[1][1] - seam[0][1];
-      TEST_CHECK(fabs(r * dz - z * dr) < 1e-12);
-      TEST_CHECK(r * dr + z * dz > 0 && r * dr + z * dz < dr * dr + dz * dz);
+      if (pf) {
+        TEST_CHECK(fabs(r * dz - z * dr) < 1e-12);
+        TEST_CHECK(r * dr + z * dz > 0 && r * dr + z * dz < dr * dr + dz * dz);
+      }
       const double *rx = tok->use_cubics ? tok->efit->Rxpt_cubic : tok->efit->Rxpt;
       const double *zx = tok->use_cubics ? tok->efit->Zxpt_cubic : tok->efit->Zxpt;
       int null = upper_pf ? 1 : 0;
@@ -1884,15 +1897,6 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
           best = fmin(best, hypot(rr - rx[null], 0.5 * (lo + hi) - zx[null]));
         }
         TEST_CHECK(fabs(hypot(dr, dz) - best) < 1e-4);
-      } else if (!leg) {
-        TEST_CHECK(
-          fabs(
-            hypot(dr, dz) -
-            tok_test_sol_min_distance(
-              tok, far, inp.tok_grid_info.rclose, -1.4, tok->zmaxis, rx[null], zx[null]
-            )
-          ) < 1e-4
-        );
       }
 
       // Theta-face quadrature uses intermediate flux levels distinct from all three corner rows.
@@ -1904,12 +1908,31 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
         double flux[4], psi = node_coordinate(sep, inp.grid.dx[0], ip - face->lower[0], true);
         tok_test_flux_gradient(tok, rz, flux);
         TEST_CHECK(fabs(flux[0] - psi) < 1e-9);
-        TEST_CHECK(fabs((rz[0] - rx[null]) * dz - (rz[1] - zx[null]) * dr) < 1e-12);
+        if (pf) {
+          TEST_CHECK(fabs((rz[0] - rx[null]) * dz - (rz[1] - zx[null]) * dr) < 1e-12);
+        } else {
+          int k = ip - face->lower[0];
+          TEST_ASSERT(k < 2 * npsi);
+          if (!leg) {
+            memcpy(face_seam[k], rz, sizeof face_seam[k]);
+          } else {
+            TEST_CHECK(hypot(rz[0] - face_seam[k][0], rz[1] - face_seam[k][1]) < 1e-11);
+          }
+        }
       }
 
       gkyl_gk_geometry_release(geo);
       gkyl_position_map_release(inp.position_map);
       gkyl_tok_geo_release(tok);
+    }
+    if (!pf) {
+      // Each regular flux surface gives the plate leg the same share as the separatrix.
+      double fraction = length[1][0] / (length[0][0] + length[1][0]);
+      for (int row = 1; row <= 2; ++row) {
+        double actual = length[1][row] / (length[0][row] + length[1][row]);
+        TEST_CHECK(fabs(actual - fraction) < 2e-6);
+        TEST_MSG("row %d leg fraction %.12g, separatrix %.12g", row, actual, fraction);
+      }
     }
   }
 }

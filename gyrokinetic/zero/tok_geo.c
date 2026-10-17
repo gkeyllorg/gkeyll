@@ -2600,6 +2600,7 @@ struct tok_ray_map {
   struct tok_flux_trace row;
   enum tok_ray_region region;
   bool use_row;
+  double plate_arc_fraction; // Plate-to-X-point share of the half-domain SOL separatrix.
   double upper_theta, phase_period; // Upper turn and signed toroidal winding of a closed core row.
 };
 
@@ -2874,6 +2875,146 @@ tok_trace_segment(
   if (!*sweep_r) {
     memcpy(r, rz, n * sizeof(double));
     memcpy(z, zz, n * sizeof(double));
+  }
+}
+
+/**
+ * Find the refined chord containing a cumulative poloidal arc.
+ *
+ * @param row Measured row with at least two points.
+ * @param arc Distance from the first trace point [m].
+ * @return Index of the starting point of the chord.
+ */
+static size_t
+tok_arc_bracket(const struct tok_flux_trace *row, double arc)
+{
+  size_t lo = 0, hi = row->count - 1;
+  while (hi - lo > 1) {
+    size_t mid = lo + (hi - lo) / 2;
+    if (row->points[mid].arc < arc) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+/**
+ * Project the chord interpolant at a requested arc distance back onto the flux surface.
+ *
+ * @param geo Equilibrium supplying the flux and its contour.
+ * @param psi Row flux.
+ * @param a First of two consecutive points bracketing the requested arc.
+ * @param target Cumulative poloidal arc from the start of the measured row [m].
+ * @param r Output major radius, or the chord interpolant if projection fails [m].
+ * @param z Output height, or the chord interpolant if projection fails [m].
+ * @return True if the chord-normal projection succeeded.
+ */
+static bool
+tok_arc_point_at(
+  const struct gkyl_tok_geo *geo, double psi, const struct tok_arc_point *a, double target,
+  double *r, double *z
+)
+{
+  const struct tok_arc_point *b = a + 1;
+  double w = (target - a->arc) / (b->arc - a->arc), dr = b->r - a->r, dz = b->z - a->z;
+  double rlin = a->r + w * dr, zlin = a->z + w * dz;
+  if (tok_chord_normal_solve(geo, psi, rlin, zlin, dr, dz, r, z)) {
+    return true;
+  }
+  *r = rlin;
+  *z = zlin;
+  return false;
+}
+
+/**
+ * Trace the half-domain SOL from the lower plate through the ray crossing to the midplane.
+ *
+ * @param inp Block with the branch radius and plate specification.
+ * @param geo Equilibrium used to project the trace onto the requested flux.
+ * @param psi Flux of the row.
+ * @param plate Lower strike coordinates (R,Z) [m].
+ * @param crossing Lower X-point on the separatrix or its ray crossing on a regular row [m].
+ * @param row Reusable storage for the complete chain.
+ * @return Fraction of the measured chain from the plate to the crossing.
+ */
+static double
+tok_half_sol_chain(
+  const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo, double psi,
+  const double plate[2], const double crossing[2], struct tok_flux_trace *row
+)
+{
+  bool outer = inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO ||
+               inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID;
+  double ref = outer ? inp->rright : inp->rleft, rm;
+  if (!tok_nearest_contour_crossing(geo, psi, false, geo->zmaxis, ref, &rm)) {
+    gkyl_exit("Missing midplane crossing on a half-domain SOL chain.");
+  }
+  // Trace both segments toward the crossing, then store them in plate-to-midplane order.
+  enum { n = TOK_SEP_TRACE_N / 2 + 1 };
+  double r[n], z[n];
+  bool sweep_r;
+  tok_trace_segment(
+    inp, geo, psi, plate[0], plate[1], crossing[0], crossing[1], false, n, row->r, row->z, &sweep_r
+  );
+  tok_trace_segment(
+    inp, geo, psi, rm, geo->zmaxis, crossing[0], crossing[1], true, n, r, z, &sweep_r
+  );
+  row->n = 2 * n - 1;
+  for (int i = 1; i < n; ++i) {
+    row->r[n - 1 + i] = r[n - 1 - i];
+    row->z[n - 1 + i] = z[n - 1 - i];
+  }
+  tok_measure_trace(geo, psi, row);
+  return row->s[n - 1] / row->s[row->n - 1];
+}
+
+/**
+ * Move a regular row's ray crossing to the separatrix fraction of the plate-to-midplane arc.
+ *
+ * @param inp Half-domain SOL block and plate configuration.
+ * @param geo Equilibrium supplying the separatrix and plate intersection.
+ * @param ctx Current flux row with its lower strike and pass-owned ray map.
+ * @param end On input the ray crossing, on output the common cut of the two SOL blocks [m].
+ */
+static void
+tok_half_sol_cut(
+  const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, struct arc_length_ctx *ctx,
+  double end[2]
+)
+{
+  struct tok_ray_map *map = ctx->ray_map;
+  struct tok_flux_trace *row = &map->row;
+  if (map->plate_arc_fraction == 0) {
+    // A volume or face pass may start off the separatrix. Measure its reference independently.
+    struct arc_length_ctx strike = {.zmin = inp->zmin};
+    if (geo->plate_spec) {
+      struct plate_ctx pctx = {.geo = geo};
+      set_lower_plate(geo, &strike, &pctx, geo->psisep);
+    } else if (!tok_nearest_contour_crossing(
+                 geo, geo->psisep, false, strike.zmin, ctx->rclose, &strike.rplate
+               )) {
+      gkyl_exit("Missing lower strike on the half-domain SOL separatrix.");
+    }
+    map->plate_arc_fraction = tok_half_sol_chain(
+      inp, geo, geo->psisep, (double[]){strike.rplate, strike.zmin}, map->first.xpt, row
+    );
+    if (!(map->plate_arc_fraction > 0 && map->plate_arc_fraction < 1)) {
+      gkyl_exit("Degenerate half-domain SOL separatrix chain.");
+    }
+  }
+
+  double plate[] = {ctx->rplate, ctx->zmin};
+  if (!geo->plate_spec &&
+      !tok_nearest_contour_crossing(geo, ctx->psi, false, plate[1], ctx->rclose, &plate[0])) {
+    gkyl_exit("Missing lower strike on a half-domain SOL row.");
+  }
+  tok_half_sol_chain(inp, geo, ctx->psi, plate, end, row);
+  double target = map->plate_arc_fraction * row->s[row->n - 1];
+  size_t i = tok_arc_bracket(row, target);
+  if (!tok_arc_point_at(geo, ctx->psi, &row->points[i], target, &end[0], &end[1])) {
+    gkyl_exit("Cannot project the half-domain SOL arc cut onto its flux surface.");
   }
 }
 
@@ -3254,6 +3395,9 @@ tok_prepare_segment_trace(
     if (!tok_core_ray_endpoint(geo, &ctx->ray_map->first, ctx->psi, end)) {
       gkyl_exit("Cannot intersect the divertor row with its straight ray.");
     }
+    if (regular && inp->half_domain && ctx->ray_map->region == TOK_RAY_SOL) {
+      tok_half_sol_cut(inp, geo, ctx, end);
+    }
   } else {
     end[0] = rx[null_idx];
     end[1] = zx[null_idx];
@@ -3449,16 +3593,8 @@ tok_sample_node_trace(
       }
     }
   }
-  size_t lo = 0, hi = t->count - 1;
-  while (hi - lo > 1) {
-    size_t mid = lo + (hi - lo) / 2;
-    if (t->points[mid].arc < target) {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-  const struct tok_arc_point *a = &t->points[lo], *b = &t->points[hi];
+  size_t lo = tok_arc_bracket(t, target);
+  const struct tok_arc_point *a = &t->points[lo], *b = a + 1;
   double dr = b->r - a->r, dz = b->z - a->z, ds = b->arc - a->arc;
   ctx->trace_sweep_r = (ray_row || lsn || t->through_midplane) ? fabs(dr) > fabs(dz) : t->sweep_r;
   *dcoord_dtheta = (ctx->trace_sweep_r ? dr : dz) / ds * (t->fixed_first ? total : -total) / width;
@@ -3468,13 +3604,9 @@ tok_sample_node_trace(
     *z = t->z[end];
     return;
   }
-  double w = (target - a->arc) / ds;
-  double rlin = a->r + w * dr, zlin = a->z + w * dz;
-  if (tok_chord_normal_solve(ctx->geo, ctx->psi, rlin, zlin, dr, dz, r, z)) {
+  if (tok_arc_point_at(ctx->geo, ctx->psi, a, target, r, z)) {
     return;
   }
-  *r = rlin;
-  *z = zlin;
   if (!tok_nearest_contour_crossing(
         ctx->geo, ctx->psi, ctx->trace_sweep_r, ctx->trace_sweep_r ? *r : *z,
         ctx->trace_sweep_r ? *z : *r, ctx->trace_sweep_r ? z : r
