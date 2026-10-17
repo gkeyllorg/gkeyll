@@ -1625,7 +1625,7 @@ tok_test_cell_phase(
   double dr = b[0] - a[0], dz = b[1] - a[1];
   int solve = fabs(dr) > fabs(dz) ? 1 : 0;
   // DG cell faces can introduce a jump in the gradient sampled by the midpoint rule.
-  int count = tok->use_cubics ? 1024 : 4096;
+  int count = tok->use_cubics ? 1024 : 16384;
   double sum = 0, max_residual = 0;
   for (int i = 0; i < count; ++i) {
     double t = (i + 0.5) / count, rz[] = {a[0] + t * dr, a[1] + t * dz}, flux[4];
@@ -1692,25 +1692,6 @@ test_tok_step_midplane_phase_ho(void)
   // The same short normal cannot reach a genuinely different flux surface.
   TEST_CHECK(!tok_phi_integral(tok, psi + 1e-5, 1., a, b, &angle));
   gkyl_tok_geo_release(tok);
-}
-
-// Independently sample the far SOL surface at evenly spaced heights on the requested flank.
-static double
-tok_test_sol_min_distance(
-  const struct gkyl_tok_geo *tok, double psi, double ref, double zlo, double zhi, double rx,
-  double zx
-)
-{
-  double best = DBL_MAX;
-  for (int k = 0; k <= 1024; ++k) {
-    double z = zlo + (zhi - zlo) * k / 1024., roots[16], slope[16], gr[16], gz[16];
-    int nr = gkyl_tok_geo_R_psiZ(tok, psi, z, 16, roots, slope, gr, gz);
-    if (nr > 0) {
-      double r = choose_closest(ref, roots, roots, nr);
-      best = fmin(best, hypot(r - rx, z - zx));
-    }
-  }
-  return best;
 }
 
 static double tok_test_cell_arc(
@@ -1960,7 +1941,7 @@ test_tok_full_dn_sol_rays_ho(void)
   };
   for (int outer = 0; outer <= 1; ++outer) {
     for (int cocos = 1; cocos <= 3; cocos += 2) {
-      double seam[2][3][2];
+      double seam[2][3][2], face_seam[2][4][2], length[3][3] = {0};
       for (int block = 0; block < 3; ++block) {
         struct gkyl_gk_geometry_inp inp = {
           .geometry_id = GKYL_GEOMETRY_TOKAMAK,
@@ -1981,7 +1962,7 @@ test_tok_full_dn_sol_rays_ho(void)
               .rleft = 0.2,
               .rright = 1.5,
               .rclose = outer ? 1.5 : 0.2,
-              .zmin = -1.4,
+              .zmin = cocos == 3 ? -1.4 : -1.35,
               .zmax = 1.4,
               .use_cubics = cocos == 3,
               .plate_spec = cocos == 3,
@@ -2019,6 +2000,9 @@ test_tok_full_dn_sol_rays_ho(void)
             tok_test_flux_gradient(tok, rz, flux);
             TEST_CHECK(fabs(flux[0] - (sep + 0.5 * row * (far - sep))) < 1e-9);
             if (prev) {
+              double psi = sep + 0.5 * row * (far - sep);
+              length[block][row] +=
+                tok_test_cell_arc(tok, psi, prev, rz, tok->use_cubics ? 256 : 4096);
               double mid[] = {0.5 * (rz[0] + prev[0]), 0.5 * (rz[1] + prev[1])};
               tok_test_flux_gradient(tok, mid, flux);
               TEST_CHECK(-(rz[0] - prev[0]) * flux[2] + (rz[1] - prev[1]) * flux[1] > 0);
@@ -2064,25 +2048,15 @@ test_tok_full_dn_sol_rays_ho(void)
           TEST_CHECK(crossed_midplane == (block == 0));
         }
 
-        // Each theta face intersects the same straight line at its own quadrature flux.
+        // Each pair of blocks must agree at the X-point and at intermediate face fluxes.
         for (int side = 0; side < 2; ++side) {
           if (block && side != block - 1) {
             continue;
           }
-          double *x = seam[side][0], *far_end = seam[side][2];
+          double *x = seam[side][0];
           const double *rx = tok->use_cubics ? tok->efit->Rxpt_cubic : tok->efit->Rxpt;
           const double *zx = tok->use_cubics ? tok->efit->Zxpt_cubic : tok->efit->Zxpt;
           TEST_CHECK(hypot(x[0] - rx[side], x[1] - zx[side]) < 1e-12);
-          double dr = far_end[0] - x[0], dz = far_end[1] - x[1];
-          TEST_CHECK(outer == (dr > 0));
-          if (block == 0) {
-            double zlo = side ? tok->zmaxis : tok->rzgrid.lower[1];
-            double zhi = side ? tok->rzgrid.upper[1] : tok->zmaxis;
-            double dist =
-              tok_test_sol_min_distance(tok, far, inp.tok_grid_info.rclose, zlo, zhi, x[0], x[1]);
-            TEST_CHECK(fabs(hypot(dr, dz) - dist) < 1e-4);
-          }
-          TEST_CHECK(fabs((seam[side][1][0] - x[0]) * dz - (seam[side][1][1] - x[1]) * dr) < 1e-12);
           const struct gkyl_range *face = &geo->nrange_surf[2];
           bool last = (block ? !side : side) == upward;
           for (int ip = face->lower[0]; ip <= face->upper[0]; ++ip) {
@@ -2092,13 +2066,34 @@ test_tok_full_dn_sol_rays_ho(void)
             double flux[4], psi = node_coordinate(sep, inp.grid.dx[0], ip - face->lower[0], true);
             tok_test_flux_gradient(tok, rz, flux);
             TEST_CHECK(fabs(flux[0] - psi) < 1e-9);
-            TEST_CHECK(fabs((rz[0] - x[0]) * dz - (rz[1] - x[1]) * dr) < 1e-12);
+            int k = ip - face->lower[0];
+            TEST_ASSERT(k < 4);
+            if (block == 0) {
+              memcpy(face_seam[side][k], rz, sizeof face_seam[side][k]);
+            } else {
+              const double *cut = face_seam[side][k];
+              TEST_CHECK(hypot(rz[0] - cut[0], rz[1] - cut[1]) < 1e-11);
+            }
           }
         }
 
         gkyl_gk_geometry_release(geo);
         gkyl_position_map_release(inp.position_map);
         gkyl_tok_geo_release(tok);
+      }
+
+      // Check both leg shares against independent integrals along the entire plate-to-plate chain.
+      double sep_total = length[0][0] + length[1][0] + length[2][0];
+      for (int row = 1; row <= 2; ++row) {
+        double total = length[0][row] + length[1][row] + length[2][row];
+        for (int leg = 1; leg <= 2; ++leg) {
+          double ref = length[leg][0] / sep_total, actual = length[leg][row] / total;
+          TEST_CHECK(fabs(actual - ref) < 2e-6);
+          TEST_MSG(
+            "outer %d COCOS %d leg %d row %d fraction %.12g, expected %.12g", outer, cocos, leg,
+            row, actual, ref
+          );
+        }
       }
     }
   }

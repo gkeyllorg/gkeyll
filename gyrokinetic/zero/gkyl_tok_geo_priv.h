@@ -20,8 +20,8 @@ struct tok_flux_trace {
   double r[TOK_SEP_TRACE_N]; // Major radius of each reference point [m].
   double z[TOK_SEP_TRACE_N]; // Vertical coordinate of each reference point [m].
   double s[TOK_SEP_TRACE_N]; // Cumulative poloidal arc length at each reference point [m].
-  double theta_lo; // Lower poloidal coordinate of the full block segment [rad].
-  double theta_up; // Upper poloidal coordinate of the full block segment [rad].
+  double theta_lo; // Lower poloidal coordinate of the stored trace [rad].
+  double theta_up; // Upper poloidal coordinate of the stored trace [rad].
   int n; // Number of reference points in the row.
   bool sweep_r; // True if the segment was traced at fixed R, false for fixed Z.
   bool through_midplane; // For a cached separatrix, the midplane phase reference lies inside the row.
@@ -1438,6 +1438,18 @@ double tok_plate_psi_func(double s, void *ctx);
  * @param psi_curr Physical flux of the row.
  */
 void set_lower_plate(
+  struct gkyl_tok_geo *geo, struct arc_length_ctx *arc_ctx, struct plate_ctx *pctx, double psi_curr
+);
+
+/**
+ * Set the upper plate intersection for a flux row.
+ *
+ * @param geo Equilibrium and prescribed upper plate.
+ * @param arc_ctx Receives the plate radius and height [m].
+ * @param pctx Context for the plate flux solve.
+ * @param psi_curr Physical flux of the row.
+ */
+void set_upper_plate(
   struct gkyl_tok_geo *geo, struct arc_length_ctx *arc_ctx, struct plate_ctx *pctx, double psi_curr
 );
 

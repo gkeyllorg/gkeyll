@@ -2591,16 +2591,16 @@ tok_lsn_exact_row(const struct arc_length_ctx *ctx, struct tok_flux_trace *row)
   return row->s[top] > 0 && row->s[last] > row->s[top];
 }
 
-enum tok_ray_region { TOK_RAY_CORE, TOK_RAY_SOL, TOK_RAY_SOL_MID, TOK_RAY_PF_LO, TOK_RAY_PF_UP };
+enum tok_ray_region { TOK_RAY_CORE, TOK_RAY_SOL, TOK_RAY_PF_LO, TOK_RAY_PF_UP };
 
 // Prepared once per geometry pass; the row storage is reused for each radial stencil point.
 struct tok_ray_map {
-  // A leg has one ray. A block spanning both nulls has a lower and an upper ray.
+  // Every block on a full DN SOL flank uses the same lower and upper rays.
   struct tok_core_ray first, upper;
   struct tok_flux_trace row;
   enum tok_ray_region region;
   bool use_row;
-  double plate_arc_fraction; // Plate-to-X-point share of the half-domain SOL separatrix.
+  double plate_arc_fraction; // Lower plate-to-X-point share of the SOL separatrix chain.
   double upper_theta, phase_period; // Upper turn and signed toroidal winding of a closed core row.
 };
 
@@ -2758,7 +2758,7 @@ tok_init_ray_map(
   map->region = core ? TOK_RAY_CORE : TOK_RAY_SOL;
   if (!core) {
     int lower = nx > 1 && zx[1] < zx[0] ? 1 : 0;
-    int xpt = upper_pf || upper_sol ? 1 - lower : lower;
+    int xpt = upper_pf ? 1 - lower : lower;
     map->first = (struct tok_core_ray){.xpt = {rx[xpt], zx[xpt]}, .psi_far = far};
     if (pf) {
       map->region = upper_pf ? TOK_RAY_PF_UP : TOK_RAY_PF_LO;
@@ -2770,15 +2770,11 @@ tok_init_ray_map(
       if (!(zx[lower] < geo->zmaxis && zx[1 - lower] > geo->zmaxis)) {
         gkyl_exit("Full-domain double-null SOL rays require an X-point on each side of the axis.");
       }
-      if (mid_sol) {
-        map->region = TOK_RAY_SOL_MID;
-        map->upper = (struct tok_core_ray){.xpt = {rx[1 - lower], zx[1 - lower]}, .psi_far = far};
-      }
+      map->upper = (struct tok_core_ray){.xpt = {rx[1 - lower], zx[1 - lower]}, .psi_far = far};
     }
     double ref = pf ? rx[xpt] : (outer ? inp->rright : inp->rleft);
     if (!tok_init_leg_ray(geo, inp, map->region, ref, &map->first) ||
-        (map->region == TOK_RAY_SOL_MID &&
-         !tok_init_leg_ray(geo, inp, map->region, ref, &map->upper))) {
+        (sol && !inp->half_domain && !tok_init_leg_ray(geo, inp, map->region, ref, &map->upper))) {
       gkyl_exit("Cannot locate the straight divertor ray on the far radial boundary.");
     }
   } else {
@@ -2929,93 +2925,125 @@ tok_arc_point_at(
 }
 
 /**
- * Trace the half-domain SOL from the lower plate through the ray crossing to the midplane.
+ * Measure an ordered SOL chain from the lower plate to the midplane or upper plate.
  *
- * @param inp Block with the branch radius and plate specification.
- * @param geo Equilibrium used to project the trace onto the requested flux.
- * @param psi Flux of the row.
- * @param plate Lower strike coordinates (R,Z) [m].
- * @param crossing Lower X-point on the separatrix or its ray crossing on a regular row [m].
- * @param row Reusable storage for the complete chain.
- * @return Fraction of the measured chain from the plate to the crossing.
+ * @param inp Block supplying the plate heights and half-domain selection.
+ * @param geo Equilibrium for the requested flux.
+ * @param ctx Current row with its strikes, flank radius and pass-owned ray map.
+ * @param psi Flux to trace, including the separatrix before the first regular row.
+ * @return Reference index of the lower ray crossing. On a full chain the upper index is three times this index.
  */
-static double
-tok_half_sol_chain(
-  const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo, double psi,
-  const double plate[2], const double crossing[2], struct tok_flux_trace *row
+static int
+tok_sol_chain(
+  const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo,
+  const struct arc_length_ctx *ctx, double psi
 )
 {
-  bool outer = inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO ||
-               inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID;
-  double ref = outer ? inp->rright : inp->rleft, rm;
-  if (!tok_nearest_contour_crossing(geo, psi, false, geo->zmaxis, ref, &rm)) {
-    gkyl_exit("Missing midplane crossing on a half-domain SOL chain.");
+  struct tok_ray_map *map = ctx->ray_map;
+  struct tok_flux_trace *row = &map->row;
+  double rm;
+  if (!tok_nearest_contour_crossing(geo, psi, false, geo->zmaxis, ctx->rclose, &rm)) {
+    gkyl_exit("Missing midplane crossing on a double-null SOL chain.");
   }
-  // Trace both segments toward the crossing, then store them in plate-to-midplane order.
-  enum { n = TOK_SEP_TRACE_N / 2 + 1 };
-  double r[n], z[n];
-  bool sweep_r;
-  tok_trace_segment(
-    inp, geo, psi, plate[0], plate[1], crossing[0], crossing[1], false, n, row->r, row->z, &sweep_r
-  );
-  tok_trace_segment(
-    inp, geo, psi, rm, geo->zmaxis, crossing[0], crossing[1], true, n, r, z, &sweep_r
-  );
-  row->n = 2 * n - 1;
-  for (int i = 1; i < n; ++i) {
-    row->r[n - 1 + i] = r[n - 1 - i];
-    row->z[n - 1 + i] = z[n - 1 - i];
+  // The first stencil row can lie off the separatrix. Find the reference strikes at its own flux.
+  struct arc_length_ctx sep = {.zmin = inp->zmin, .zmax = inp->zmax};
+  const struct arc_length_ctx *strike = ctx;
+  if (psi != ctx->psi) {
+    if (geo->plate_spec) {
+      struct plate_ctx pctx = {.geo = geo};
+      set_lower_plate(geo, &sep, &pctx, psi);
+      if (!inp->half_domain) {
+        set_upper_plate(geo, &sep, &pctx, psi);
+      }
+    }
+    strike = &sep;
+  }
+
+  // Trace from each plate and from the midplane toward the crossing on that side.
+  // Store the pieces in a common order for independent constructions by all incident blocks.
+  int sides = inp->half_domain ? 1 : 2, intervals = (TOK_SEP_TRACE_N - 1) / (2 * sides);
+  row->n = 2 * sides * intervals + 1;
+  for (int side = 0; side < sides; ++side) {
+    double plate[] = {
+      side ? strike->rplate_upper : strike->rplate, side ? strike->zmax : strike->zmin
+    };
+    double end[2];
+    if ((!geo->plate_spec &&
+         !tok_nearest_contour_crossing(geo, psi, false, plate[1], ctx->rclose, &plate[0])) ||
+        !tok_core_ray_endpoint(geo, side ? &map->upper : &map->first, psi, end)) {
+      gkyl_exit("Missing strike or ray crossing on a double-null SOL chain.");
+    }
+    double r[TOK_SEP_TRACE_N / 2 + 1], z[TOK_SEP_TRACE_N / 2 + 1];
+    bool sweep_r;
+    int start = side ? row->n - 1 : 0, step = side ? -1 : 1;
+    tok_trace_segment(
+      inp, geo, psi, plate[0], plate[1], end[0], end[1], false, intervals + 1, r, z, &sweep_r
+    );
+    for (int k = 0; k <= intervals; ++k) {
+      row->r[start + step * k] = r[k];
+      row->z[start + step * k] = z[k];
+    }
+    tok_trace_segment(
+      inp, geo, psi, rm, geo->zmaxis, end[0], end[1], true, intervals + 1, r, z, &sweep_r
+    );
+    int mid = 2 * intervals;
+    for (int k = 0; k < intervals; ++k) {
+      row->r[mid - step * k] = r[k];
+      row->z[mid - step * k] = z[k];
+    }
   }
   tok_measure_trace(geo, psi, row);
-  return row->s[n - 1] / row->s[row->n - 1];
+  return intervals;
 }
 
 /**
- * Move a regular row's ray crossing to the separatrix fraction of the plate-to-midplane arc.
+ * Set the block's interval on the measured chain, then trace the current regular flux row.
  *
- * @param inp Half-domain SOL block and plate configuration.
- * @param geo Equilibrium supplying the separatrix and plate intersection.
- * @param ctx Current flux row with its lower strike and pass-owned ray map.
- * @param end On input the ray crossing, on output the common cut of the two SOL blocks [m].
+ * @param inp Split double-null SOL block and computational extent.
+ * @param geo Equilibrium used to compute the separatrix cuts.
+ * @param ctx Current regular flux row and pass-owned mapping.
  */
 static void
-tok_half_sol_cut(
-  const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, struct arc_length_ctx *ctx,
-  double end[2]
+tok_prepare_sol_chain(
+  const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, struct arc_length_ctx *ctx
 )
 {
   struct tok_ray_map *map = ctx->ray_map;
   struct tok_flux_trace *row = &map->row;
   if (map->plate_arc_fraction == 0) {
-    // A volume or face pass may start off the separatrix. Measure its reference independently.
-    struct arc_length_ctx strike = {.zmin = inp->zmin};
-    if (geo->plate_spec) {
-      struct plate_ctx pctx = {.geo = geo};
-      set_lower_plate(geo, &strike, &pctx, geo->psisep);
-    } else if (!tok_nearest_contour_crossing(
-                 geo, geo->psisep, false, strike.zmin, ctx->rclose, &strike.rplate
-               )) {
-      gkyl_exit("Missing lower strike on the half-domain SOL separatrix.");
+    int ix = tok_sol_chain(inp, geo, ctx, geo->psisep);
+    double total = row->s[row->n - 1];
+    double cuts[] = {row->s[ix] / total, inp->half_domain ? 1 : row->s[3 * ix] / total};
+    if (!(0 < cuts[0] && cuts[0] < cuts[1] && (inp->half_domain || cuts[1] < 1))) {
+      gkyl_exit("Degenerate double-null SOL separatrix chain.");
     }
-    map->plate_arc_fraction = tok_half_sol_chain(
-      inp, geo, geo->psisep, (double[]){strike.rplate, strike.zmin}, map->first.xpt, row
-    );
-    if (!(map->plate_arc_fraction > 0 && map->plate_arc_fraction < 1)) {
-      gkyl_exit("Degenerate half-domain SOL separatrix chain.");
-    }
-  }
+    map->plate_arc_fraction = cuts[0];
+    if (!inp->half_domain) {
+      bool lower = inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO ||
+                   inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO;
+      bool upper = inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP ||
+                   inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP;
+      double from = cuts[0], to = cuts[1];
+      if (lower) {
+        from = 0;
+        to = cuts[0];
+      } else if (upper) {
+        from = cuts[1];
+        to = 1;
+      }
 
-  double plate[] = {ctx->rplate, ctx->zmin};
-  if (!geo->plate_spec &&
-      !tok_nearest_contour_crossing(geo, ctx->psi, false, plate[1], ctx->rclose, &plate[0])) {
-    gkyl_exit("Missing lower strike on a half-domain SOL row.");
+      // Extend this block's theta interval to the whole chain. Sampling the block then uses
+      // exactly its separatrix share of each row, including for reversed flux or a cropped grid.
+      bool outer = inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO ||
+                   inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID ||
+                   inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP;
+      row->fixed_first = outer == (geo->theta_orientation > 0);
+      double width = (row->theta_up - row->theta_lo) / (to - from);
+      row->theta_lo -= width * (row->fixed_first ? from : 1 - to);
+      row->theta_up = row->theta_lo + width;
+    }
   }
-  tok_half_sol_chain(inp, geo, ctx->psi, plate, end, row);
-  double target = map->plate_arc_fraction * row->s[row->n - 1];
-  size_t i = tok_arc_bracket(row, target);
-  if (!tok_arc_point_at(geo, ctx->psi, &row->points[i], target, &end[0], &end[1])) {
-    gkyl_exit("Cannot project the half-domain SOL arc cut onto its flux surface.");
-  }
+  tok_sol_chain(inp, geo, ctx, ctx->psi);
 }
 
 /**
@@ -3165,7 +3193,11 @@ tok_prepare_row_phase(struct arc_length_ctx *ctx, const struct tok_flux_trace *r
       s->phi = (s - 1)->phi + (row->fixed_first ? angle : -angle);
     }
   }
-  double reference = ctx->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_UP ? ctx->phase[n - 1].phi : 0;
+  bool upper_strike = ctx->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_UP ||
+                      (ctx->ray_map && ctx->ray_map->use_row &&
+                       (ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP ||
+                        ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP));
+  double reference = upper_strike ? ctx->phase[n - 1].phi : 0;
   if (midplane && !tok_midplane_phase(
                     ctx, row, n,
                     ctx->ftype != GKYL_GEOMETRY_TOKAMAK_CORE_L &&
@@ -3391,12 +3423,16 @@ tok_prepare_segment_trace(
                  ))) {
     gkyl_exit("Cannot locate the endpoints of the contour segment.");
   }
-  if (leg_ray) {
+  if (regular && inp->half_domain && ctx->ray_map->region == TOK_RAY_SOL) {
+    tok_prepare_sol_chain(inp, geo, ctx);
+    double target = ctx->ray_map->plate_arc_fraction * trace->s[trace->n - 1];
+    size_t i = tok_arc_bracket(trace, target);
+    if (!tok_arc_point_at(geo, ctx->psi, &trace->points[i], target, &end[0], &end[1])) {
+      gkyl_exit("Cannot project the half-domain SOL arc cut onto its flux surface.");
+    }
+  } else if (regular) {
     if (!tok_core_ray_endpoint(geo, &ctx->ray_map->first, ctx->psi, end)) {
       gkyl_exit("Cannot intersect the divertor row with its straight ray.");
-    }
-    if (regular && inp->half_domain && ctx->ray_map->region == TOK_RAY_SOL) {
-      tok_half_sol_cut(inp, geo, ctx, end);
     }
   } else {
     end[0] = rx[null_idx];
@@ -3499,9 +3535,16 @@ tok_prepare_node_trace(
   if (!map) {
     return tok_prepare_segment_trace(inp, geo, ctx);
   }
-  bool mid_sol = map->region == TOK_RAY_SOL_MID;
+  if (map->region == TOK_RAY_SOL && !inp->half_domain && ctx->psi != geo->psisep) {
+    map->use_row = true;
+    tok_prepare_sol_chain(inp, geo, ctx);
+    bool middle = inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID ||
+                  inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID;
+    tok_prepare_row_phase(ctx, &map->row, middle);
+    return true;
+  }
   bool core_row = map->region == TOK_RAY_CORE && (!inp->half_domain || ctx->psi != geo->psisep);
-  if (!mid_sol && !core_row) {
+  if (!core_row) {
     map->use_row = map->region != TOK_RAY_CORE && ctx->psi != geo->psisep;
     return tok_prepare_segment_trace(inp, geo, ctx);
   }
@@ -3515,7 +3558,7 @@ tok_prepare_node_trace(
   // Regular ray traces are stored in increasing theta. Restore their layout after a separatrix visit.
   row->fixed_first = true;
   row->n = TOK_SEP_TRACE_N;
-  if (mid_sol || (!closed_core && ctx->psi == geo->psisep)) {
+  if (!closed_core && ctx->psi == geo->psisep) {
     double ends[2][2];
     if (!tok_core_ray_endpoint(geo, &map->first, ctx->psi, ends[0]) ||
         !tok_core_ray_endpoint(geo, &map->upper, ctx->psi, ends[1])) {
@@ -3716,8 +3759,7 @@ tok_node_phi(double alpha, double r, double z, double theta, struct arc_length_c
   if (ctx->ray_map && ctx->ftype == GKYL_GEOMETRY_TOKAMAK_CORE) {
     return tok_closed_core_phi(alpha, r, z, theta, ctx);
   }
-  if (!ctx->ray_map || ctx->ray_map->region == TOK_RAY_SOL ||
-      ctx->ray_map->region == TOK_RAY_SOL_MID || !ctx->ray_map->use_row ||
+  if (!ctx->ray_map || ctx->ray_map->region == TOK_RAY_SOL || !ctx->ray_map->use_row ||
       ctx->psi == ctx->geo->psisep) {
     return phi_func(alpha, z, ctx);
   }
