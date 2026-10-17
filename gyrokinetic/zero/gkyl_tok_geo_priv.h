@@ -1477,6 +1477,44 @@ void tok_find_endpoints(
 );
 
 /**
+ * Identify a block's position along a split double-null SOL flank from the lower plate.
+ *
+ * @param inp Block topology and half-domain selection.
+ * @return 0 for the lower leg, 1 for the middle, 2 for the upper leg, or -1 outside this chain.
+ */
+static inline int
+tok_dn_sol_segment(const struct gkyl_tok_geo_grid_inp *inp)
+{
+  switch (inp->ftype) {
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO:
+      return 0;
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID:
+      return 1;
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP:
+      return inp->half_domain ? -1 : 2;
+    default:
+      return -1;
+  }
+}
+
+/**
+ * Measure a split double-null SOL block's theta interval on its separatrix chain.
+ *
+ * @param inp Block topology, plate heights and flank reference radii.
+ * @param geo Equilibrium with its plate callbacks and COCOS 3 traversal direction.
+ * @param row Reusable trace storage. Its theta bounds cover the path sampled on regular rows.
+ * @param extent Output lower and upper theta labels of this block [rad].
+ * @return Fraction of the chain from the lower strike to the lower X-point.
+ */
+double tok_split_sol_extent(
+  const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, struct tok_flux_trace *row,
+  double extent[2]
+);
+
+/**
  * Set a split-core ray block's theta bounds from the measured separatrix arcs.
  *
  * @param inp Core flank, domain selection and midplane reference radii.

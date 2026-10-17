@@ -1709,6 +1709,7 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
   for (int cocos = 1; cocos <= 3; cocos += 2) {
     enum { npsi = 2 };
     double seam[npsi + 1][2], face_seam[2 * npsi][2], length[2][npsi + 1] = {0};
+    double width[2], middle_cut = 0;
     for (int leg = 0; leg <= 1; ++leg) {
       struct gkyl_gk_geometry_inp inp = {
         .geometry_id = GKYL_GEOMETRY_TOKAMAK,
@@ -1733,7 +1734,7 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
             .rright = 1.5,
             .rclose = outer ? 1.5 : 0.2,
             .zmin = cocos == 3 ? -0.2 : -1.4,
-            .zmax = 1.4,
+            .zmax = !pf && cocos == 1 ? 1.35 : 1.4,
             .half_domain = half,
             .use_cubics = cocos == 3,
             .straight_xpt_ray = true,
@@ -1768,6 +1769,18 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
       double far_fpol = tok_test_fpol(tok, far);
       double lower[] = {sep, -0.01, 0}, upper[] = {far, 0.01, 0};
       gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &lower[2], &upper[2]);
+      if (!pf) {
+        // A half chain ends at the midplane even with asymmetric plate heights.
+        bool upward = outer == (tok->theta_orientation > 0);
+        width[leg] = upper[2] - lower[2];
+        if (leg == 0) {
+          middle_cut = upward ? lower[2] : upper[2];
+          TEST_CHECK((upward ? upper[2] : lower[2]) == 0);
+        } else {
+          TEST_CHECK((upward ? upper[2] : lower[2]) == middle_cut);
+          TEST_CHECK(fabs(fabs(upward ? lower[2] : upper[2]) - M_PI) < 2e-14);
+        }
+      }
       gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){npsi, 1, pf ? 32 : 8});
       gkyl_cart_modal_serendip(&inp.basis, 3, 1);
       gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
@@ -1783,6 +1796,8 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
       bool seam_first = (pf ? (upper_pf == (bool)leg) : (outer != leg)) ==
                         (tok->theta_orientation > 0);
       for (int row = 0; row <= 2; ++row) {
+        // Resolve DG cell-face crossings more finely for the measured separatrix width.
+        int subdivisions = tok->use_cubics ? 256 : (!pf && row == 0 ? 65536 : 4096);
         const double *prev = NULL;
         double phase = 0, phi_start = 0;
         for (int it = range->lower[2]; it <= range->upper[2]; ++it) {
@@ -1797,7 +1812,7 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
             tok_test_flux_gradient(tok, mid, flux);
             double psi = sep + 0.5 * row * (far - sep);
             // Independently resolve the DG cell faces when measuring the two leg arcs.
-            length[leg][row] += tok_test_cell_arc(tok, psi, prev, rz, tok->use_cubics ? 256 : 4096);
+            length[leg][row] += tok_test_cell_arc(tok, psi, prev, rz, subdivisions);
             if (row == 2) {
               phase += tok_test_cell_phase(tok, far, far_fpol, prev, rz);
               TEST_CHECK(fabs(rz[2] - phi_start - phase) < 2e-5);
@@ -1870,6 +1885,13 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
 
     // Each regular flux surface gives the plate leg the same share as the separatrix.
     double fraction = length[1][0] / (length[0][0] + length[1][0]);
+    if (!pf) {
+      double theta_share = width[1] / (width[0] + width[1]);
+      TEST_CHECK(fabs(theta_share - fraction) < (cocos == 3 ? 5e-9 : 5e-8));
+      TEST_MSG(
+        "lower-leg theta share %.12g, measured separatrix share %.12g", theta_share, fraction
+      );
+    }
     for (int row = 1; row <= 2; ++row) {
       double actual = length[1][row] / (length[0][row] + length[1][row]);
       TEST_CHECK(fabs(actual - fraction) < 2e-6);
@@ -1902,6 +1924,7 @@ test_tok_full_dn_sol_rays_ho(void)
   for (int outer = 0; outer <= 1; ++outer) {
     for (int cocos = 1; cocos <= 3; cocos += 2) {
       double seam[2][3][2], face_seam[2][4][2], length[3][3] = {0};
+      double width[3], middle_cut[2];
       for (int block = 0; block < 3; ++block) {
         struct gkyl_gk_geometry_inp inp = {
           .geometry_id = GKYL_GEOMETRY_TOKAMAK,
@@ -1936,6 +1959,17 @@ test_tok_full_dn_sol_rays_ho(void)
         double far_fpol = tok_test_fpol(tok, far);
         double lower[] = {sep, -0.01, 0}, upper[] = {far, 0.01, 0};
         gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &lower[2], &upper[2]);
+        // Each independently queried leg meets the middle block at the same theta.
+        bool upward = outer == (tok->theta_orientation > 0);
+        width[block] = upper[2] - lower[2];
+        if (block == 0) {
+          middle_cut[0] = upward ? lower[2] : upper[2];
+          middle_cut[1] = upward ? upper[2] : lower[2];
+        } else {
+          bool cut_at_end = (block == 1) == upward;
+          TEST_CHECK((cut_at_end ? upper[2] : lower[2]) == middle_cut[block - 1]);
+          TEST_CHECK(fabs(fabs(cut_at_end ? lower[2] : upper[2]) - M_PI) < 2e-14);
+        }
         gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){2, 1, 12});
         gkyl_cart_modal_serendip(&inp.basis, 3, 1);
         gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
@@ -1948,8 +1982,8 @@ test_tok_full_dn_sol_rays_ho(void)
 
         // Walk each physical row in increasing theta and check traversal against the COCOS 3 field.
         const struct gkyl_range *range = &geo->nrange_corn;
-        bool upward = outer == (tok->theta_orientation > 0);
         for (int row = 0; row <= 2; ++row) {
+          int subdivisions = tok->use_cubics ? 256 : (row == 0 ? 65536 : 4096);
           const double *prev = NULL;
           bool crossed_midplane = false;
           for (int it = range->lower[2]; it <= range->upper[2]; ++it) {
@@ -1961,8 +1995,7 @@ test_tok_full_dn_sol_rays_ho(void)
             TEST_CHECK(fabs(flux[0] - (sep + 0.5 * row * (far - sep))) < 1e-9);
             if (prev) {
               double psi = sep + 0.5 * row * (far - sep);
-              length[block][row] +=
-                tok_test_cell_arc(tok, psi, prev, rz, tok->use_cubics ? 256 : 4096);
+              length[block][row] += tok_test_cell_arc(tok, psi, prev, rz, subdivisions);
               double mid[] = {0.5 * (rz[0] + prev[0]), 0.5 * (rz[1] + prev[1])};
               tok_test_flux_gradient(tok, mid, flux);
               TEST_CHECK(-(rz[0] - prev[0]) * flux[2] + (rz[1] - prev[1]) * flux[1] > 0);
@@ -2044,6 +2077,15 @@ test_tok_full_dn_sol_rays_ho(void)
 
       // Check both leg shares against independent integrals along the entire plate-to-plate chain.
       double sep_total = length[0][0] + length[1][0] + length[2][0];
+      double span = width[0] + width[1] + width[2];
+      for (int block = 0; block < 3; ++block) {
+        double theta_share = width[block] / span, measured = length[block][0] / sep_total;
+        TEST_CHECK(fabs(theta_share - measured) < (cocos == 3 ? 5e-9 : 5e-8));
+        TEST_MSG(
+          "block %d theta share %.12g, measured separatrix share %.12g", block, theta_share,
+          measured
+        );
+      }
       for (int row = 1; row <= 2; ++row) {
         double total = length[0][row] + length[1][row] + length[2][row];
         for (int leg = 1; leg <= 2; ++leg) {
