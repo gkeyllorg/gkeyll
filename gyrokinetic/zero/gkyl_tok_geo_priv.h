@@ -1477,6 +1477,19 @@ void tok_find_endpoints(
 );
 
 /**
+ * Set a split-core ray block's theta bounds from the measured separatrix arcs.
+ *
+ * @param inp Core flank, domain selection and midplane reference radii.
+ * @param geo Equilibrium with the active flux representation and COCOS 3 orientation.
+ * @param row Reusable trace storage. Receives theta_lo and theta_up in radians.
+ * @return First flank's arc fraction in chain order (inboard on a half core, outboard on a full core).
+ */
+double tok_split_core_extent(
+  const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo,
+  struct tok_flux_trace *row
+);
+
+/**
  * Find the reference block's computational bounds for use in tracing or in a public extent query.
  *
  * @param inp Block configuration.

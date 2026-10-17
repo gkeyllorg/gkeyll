@@ -359,6 +359,15 @@ tok_geo_set_extent(
     return;
   }
   tok_require_xpts(inp, geo);
+  if ((inp->straight_xpt_ray || inp->straight_core_xpt_ray) &&
+      (inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R || inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_L)) {
+    struct tok_flux_trace row = {0};
+    tok_split_core_extent(inp, geo, &row);
+    *theta_lo = row.theta_lo;
+    *theta_up = row.theta_up;
+    gkyl_free(row.points);
+    return;
+  }
   int nzcells;
   if (geo->use_cubics) {
     nzcells = geo->rzgrid_cubic.cells[1];

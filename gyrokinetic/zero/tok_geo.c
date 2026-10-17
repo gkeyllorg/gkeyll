@@ -2789,7 +2789,11 @@ tok_init_ray_map(
       gkyl_exit("Cannot locate the straight core ray on the far radial boundary.");
     }
   }
-  tok_geo_set_extent(inp, geo, &map->row.theta_lo, &map->row.theta_up);
+  if (split_core) {
+    map->core_arc_fraction = tok_split_core_extent(inp, geo, &map->row);
+  } else {
+    tok_geo_set_extent(inp, geo, &map->row.theta_lo, &map->row.theta_up);
+  }
   map->row.fixed_first = true;
   map->row.n = TOK_SEP_TRACE_N;
   map->use_row = false;
@@ -3491,7 +3495,12 @@ tok_prepare_segment_trace(
     ctx->node_trace = trace;
     // Normalize by the physical segment even when the user grids only part of it.
     // A grid spanning more than this segment still needs the full-contour mapper.
-    tok_geo_set_extent(inp, geo, &trace->theta_lo, &trace->theta_up);
+    if (ctx->ray_map && ctx->ray_map->region == TOK_RAY_CORE) {
+      trace->theta_lo = ctx->ray_map->row.theta_lo;
+      trace->theta_up = ctx->ray_map->row.theta_up;
+    } else {
+      tok_geo_set_extent(inp, geo, &trace->theta_lo, &trace->theta_up);
+    }
     const double tol = 64 * DBL_EPSILON * M_PI;
     if (tok_contour_theta(&ctx->theta_map, inp->cgrid.lower[2]) < trace->theta_lo - tol ||
         tok_contour_theta(&ctx->theta_map, inp->cgrid.upper[2]) > trace->theta_up + tol) {
@@ -3593,18 +3602,17 @@ tok_prepare_core_phase(struct arc_length_ctx *ctx, const struct tok_flux_trace *
  * Measure one side of the split-core separatrix between its physical endpoints.
  *
  * @param inp Core flank, domain selection and radial references.
- * @param ctx Geometry pass providing the active equilibrium and X-point rays.
+ * @param geo Active equilibrium and separatrix flux.
+ * @param ends Lower and upper X-point coordinates [m]. Only the lower one is used on a half core.
  * @param row Reusable trace storage.
  * @return Poloidal length of the flank [m].
  */
 static double
 tok_core_sep_length(
-  const struct gkyl_tok_geo_grid_inp *inp, const struct arc_length_ctx *ctx,
+  const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo, const double ends[2][2],
   struct tok_flux_trace *row
 )
 {
-  const struct gkyl_tok_geo *geo = ctx->geo;
-  const struct tok_ray_map *map = ctx->ray_map;
   if (inp->half_domain) {
     double rm, ref = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R ? inp->rright : inp->rleft;
     if (!tok_nearest_contour_crossing(geo, geo->psisep, false, geo->zmaxis, ref, &rm)) {
@@ -3612,17 +3620,53 @@ tok_core_sep_length(
     }
     row->n = TOK_SEP_TRACE_N;
     tok_trace_segment(
-      inp, geo, geo->psisep, rm, geo->zmaxis, map->first.xpt[0], map->first.xpt[1], true, row->n,
-      row->r, row->z, &row->sweep_r
+      inp, geo, geo->psisep, rm, geo->zmaxis, ends[0][0], ends[0][1], true, row->n, row->r, row->z,
+      &row->sweep_r
     );
   } else {
-    const double ends[][2] = {
-      {map->first.xpt[0], map->first.xpt[1]}, {map->upper.xpt[0], map->upper.xpt[1]}
-    };
     tok_trace_midplane_row(inp, geo, geo->psisep, ends, row);
   }
   tok_measure_trace(geo, geo->psisep, row);
   return row->s[row->n - 1];
+}
+
+double
+tok_split_core_extent(
+  const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo,
+  struct tok_flux_trace *row
+)
+{
+  const double *rx, *zx;
+  int nx = tok_geo_xpts(geo, &rx, &zx);
+  if (nx < (inp->half_domain ? 1 : 2)) {
+    gkyl_exit("Missing X-point for the split-core separatrix.");
+  }
+  int lower = nx > 1 && zx[1] < zx[0] ? 1 : 0, upper = nx == 1 ? lower : 1 - lower;
+  const double ends[][2] = {{rx[lower], zx[lower]}, {rx[upper], zx[upper]}};
+  struct gkyl_tok_geo_grid_inp flank = *inp;
+  flank.ftype = GKYL_GEOMETRY_TOKAMAK_CORE_R;
+  double right = tok_core_sep_length(&flank, geo, ends, row);
+  flank.ftype = GKYL_GEOMETRY_TOKAMAK_CORE_L;
+  double left = tok_core_sep_length(&flank, geo, ends, row);
+  double total = right + left;
+  if (!(right > 0 && left > 0 && gkyl_is_dfinite(total))) {
+    gkyl_exit("Degenerate split-core separatrix.");
+  }
+
+  // Anchor the lower X-point at the wrap. A full core shares the upper cut;
+  // a half core has two separate ends at the inboard and outboard midplanes.
+  const double edge = M_PI - 1e-14;
+  double span = inp->half_domain ? M_PI : 2 * edge;
+  double right_end = -edge + span * (right / total);
+  double left_start = inp->half_domain ? edge - span * (left / total) : right_end;
+  if (!(right_end > -edge && left_start < edge)) {
+    gkyl_exit("Degenerate split-core theta interval.");
+  }
+  bool outboard = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R;
+  double lo = outboard ? -edge : left_start, up = outboard ? right_end : edge;
+  row->theta_lo = geo->theta_orientation > 0 ? lo : -up;
+  row->theta_up = geo->theta_orientation > 0 ? up : -lo;
+  return (inp->half_domain ? left : right) / total;
 }
 
 /**
@@ -3710,18 +3754,6 @@ tok_prepare_split_core(const struct gkyl_tok_geo_grid_inp *inp, struct arc_lengt
   // The half chain runs from the inboard to the outboard midplane through the lower cut.
   // The full loop starts at the lower ray and traverses the outboard flank first.
   bool first_right = !inp->half_domain;
-  if (map->core_arc_fraction == 0) {
-    struct gkyl_tok_geo_grid_inp flank = *inp;
-    flank.ftype = GKYL_GEOMETRY_TOKAMAK_CORE_R;
-    double right = tok_core_sep_length(&flank, ctx, row);
-    flank.ftype = GKYL_GEOMETRY_TOKAMAK_CORE_L;
-    double left = tok_core_sep_length(&flank, ctx, row);
-    map->core_arc_fraction = (first_right ? right : left) / (right + left);
-    if (!(map->core_arc_fraction > 0 && map->core_arc_fraction < 1)) {
-      gkyl_exit("Degenerate split-core separatrix.");
-    }
-  }
-
   int crossing = tok_measure_core_chain(inp, ctx, row);
   double total = row->s[row->n - 1], share = map->core_arc_fraction * total;
   // On the closed loop, slide the two ray crossings by equal and opposite distances.

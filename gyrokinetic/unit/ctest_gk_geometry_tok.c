@@ -2693,7 +2693,7 @@ test_tok_lsn_core_seam_ho(void)
 static void
 test_tok_core_ray_placement_ho(void)
 {
-  for (int c = 0; c < 4; ++c) {
+  for (int c = 0; c < 5; ++c) {
     bool right = c % 2 == 0, half = c >= 2;
     struct gkyl_gk_geometry_inp inp = {
       .geometry_id = GKYL_GEOMETRY_TOKAMAK,
@@ -2719,8 +2719,17 @@ test_tok_core_ray_placement_ho(void)
           .straight_xpt_ray = c == 2,
         },
     };
+    // The lower half of an unreflected single-null core has a different share from the full loop.
+    if (c == 4) {
+      strcpy(inp.efit_info.filepath, "gyrokinetic/data/eqdsk/asdex.geqdsk");
+      inp.efit_info.reflect = false;
+      inp.tok_grid_info.rmin = inp.tok_grid_info.rleft = 0.8;
+      inp.tok_grid_info.rmax = inp.tok_grid_info.rright = inp.tok_grid_info.rclose = 2.5;
+      inp.tok_grid_info.zmax = 1.0;
+    }
     TEST_CASE_(
-      "CORE_%s, half domain %d, COCOS %d", right ? "R" : "L", half, inp.efit_info.eqdsk_cocos_index
+      "%s CORE_%s, half domain %d, COCOS %d", inp.efit_info.filepath, right ? "R" : "L", half,
+      inp.efit_info.eqdsk_cocos_index
     );
     struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, &inp.tok_grid_info);
     double lower[] = {0, -0.01, 0}, upper[] = {1, 0.01, 0};
@@ -2748,7 +2757,7 @@ test_tok_core_ray_placement_ho(void)
     struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
 
     const double *zx = tok->use_cubics ? tok->efit->Zxpt_cubic : tok->efit->Zxpt;
-    double zl = zx[0], zu = zx[1];
+    double zl = zx[0], zu = inp.tok_grid_info.zmax ? inp.tok_grid_info.zmax : zx[1];
     tok_core_turning_points(tok, far, &zl, &zu);
     struct tok_core_ray rays[2];
     TEST_ASSERT(tok_init_core_ray(tok, false, far, zl, zu, &rays[0]));
@@ -2765,6 +2774,17 @@ test_tok_core_ray_placement_ho(void)
     gkyl_rect_grid_init(&peer.grid, 3, plo, phi, inp.grid.cells);
     peer.geo_grid = peer.grid;
     struct gk_geometry *neighbor = gkyl_gk_geometry_tok_new(&peer);
+
+    // Both flanks share one poloidal scale. The lower X-point stays at the periodic wrap.
+    double width = upper[2] - lower[2], span_theta = width + (phi[2] - plo[2]);
+    bool starts_at_wrap = right == (tok->theta_orientation > 0);
+    TEST_CHECK(fabs(span_theta - (half ? M_PI : 2 * M_PI)) < 5e-14);
+    TEST_CHECK(
+      fabs((starts_at_wrap ? lower[2] : upper[2]) - (starts_at_wrap ? -M_PI : M_PI)) < 2e-14
+    );
+    if (!half) {
+      TEST_CHECK((starts_at_wrap ? upper[2] : phi[2]) == (starts_at_wrap ? plo[2] : lower[2]));
+    }
 
     const struct gkyl_range *corn = &geo->nrange_corn;
     double fraction[3];
@@ -2798,6 +2818,10 @@ test_tok_core_ray_placement_ho(void)
         TEST_MSG("full split-core winding %.12g, contour integral %.12g", winding, integral);
       }
       fraction[row] = length[0] / (length[0] + length[1]);
+      TEST_CHECK(fabs(width / span_theta - fraction[row]) < 5e-9);
+      TEST_MSG(
+        "row %d theta share %.12g, measured arc share %.12g", row, width / span_theta, fraction[row]
+      );
 
       // On a full loop the two cuts move equal arc distances in opposite directions.
       for (int e = 0; e < 2; ++e) {
