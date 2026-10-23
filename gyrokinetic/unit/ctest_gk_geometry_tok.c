@@ -926,6 +926,78 @@ node_coordinate(double lower, double dx, int node, bool quadrature)
          dx * (quadrature ? node / 2 + 0.5 * (1.0 + (node % 2 ? 1.0 : -1.0) / sqrt(3.0)) : node);
 }
 
+// Check the numerical radial slope and COCOS 3 field on both orientations of the cylinder.
+static void
+test_tok_radial_map_slope_ho(void)
+{
+  for (int sign = 1; sign >= -1; sign -= 2) {
+    struct gkyl_gk_geometry_inp inp = {
+      .geometry_id = GKYL_GEOMETRY_TOKAMAK,
+      .efit_info =
+        {
+          .filepath = "gyrokinetic/data/eqdsk/straight_cylinder.geqdsk",
+          .rz_poly_order = 2,
+          .flux_poly_order = 1,
+          .reflect = true,
+          // Reading the same numbers as COCOS 1 reverses psi in internal COCOS 3.
+          .eqdsk_cocos_index = sign > 0 ? 3 : 1,
+        },
+      .tok_grid_info =
+        {.rclose = 0.5, .zmin = -1, .zmax = 1, .rleft = 0.001, .rmax = 1, .rright = 1},
+    };
+    gkyl_rect_grid_init(
+      &inp.grid, 3, (double[]){sign * 0.1, -0.4, -1}, (double[]){sign * 0.2, 0.4, 1},
+      (int[]){2, 1, 2}
+    );
+    gkyl_cart_modal_serendip(&inp.basis, 3, 1);
+    gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+    inp.global = inp.geo_local = inp.geo_global = inp.local;
+    inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
+    inp.geo_basis = inp.basis;
+    inp.geo_grid = inp.grid;
+    struct quadratic_map_ctx radial = {0, 0.8, 0.2};
+    struct gkyl_position_map_inp map = {
+      .id = GKYL_PMAP_USER_INPUT,
+      .maps = {quadratic_map},
+      .ctxs = {&radial},
+    };
+    inp.position_map = gkyl_position_map_new(
+      map, inp.grid, inp.local, inp.local_ext, inp.global, inp.global_ext, inp.basis
+    );
+    struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
+
+    // Radial faces include both endpoints; interior nodes use Gauss points.
+    for (int face = 0; face <= 1; ++face) {
+      const struct gkyl_range *nodes = face ? &geo->nrange_surf[0] : &geo->nrange_int;
+      const struct gkyl_array *slope = face ? geo->geo_surf[0].ddpsi_nodal :
+                                              geo->geo_int.ddpsi_nodal;
+      const struct gkyl_array *pos = face ? geo->geo_surf[0].mc2p_nodal_fd :
+                                            geo->geo_int.mc2p_nodal;
+      const struct gkyl_array *bhat = face ? geo->geo_surf[0].bcart_nodal :
+                                             geo->geo_int.bcart_nodal;
+      struct gkyl_range_iter iter;
+      gkyl_range_iter_init(&iter, nodes);
+      while (gkyl_range_iter_next(&iter)) {
+        long loc = gkyl_range_idx(nodes, iter.idx);
+        double x =
+          node_coordinate(inp.grid.lower[0], inp.grid.dx[0], iter.idx[0] - nodes->lower[0], !face);
+        const double *dpsi = gkyl_array_cfetch(slope, loc);
+        const double *rzphi = gkyl_array_cfetch(pos, loc);
+        const double *b = gkyl_array_cfetch(bhat, loc);
+        TEST_CHECK(fabs(dpsi[0] - (radial.scale + 2 * radial.curvature * x)) < 1e-11);
+        TEST_CHECK(
+          fabs(sign * rzphi[0] * rzphi[0] / 4 - x * (radial.scale + radial.curvature * x)) < 1e-8
+        );
+        // The metric uses a finite-difference radial tangent on this coarse grid.
+        TEST_CHECK(fabs(b[2] - sign) < 1e-5);
+        TEST_MSG("orientation %d face %d x %.17g b_z %.17g", sign, face, x, b[2]);
+      }
+    }
+    gkyl_gk_geometry_release(geo);
+    gkyl_position_map_release(inp.position_map);
+  }
+}
+
 static void
 compare_nodes(
   const struct gkyl_array *actual, const struct gkyl_array *expected,
@@ -1291,6 +1363,7 @@ test_tok_compressed_xpts_ho(void)
 }
 
 TEST_LIST = {
+  {"test_tok_radial_map_slope_ho", test_tok_radial_map_slope_ho},
   {"test_tok_compressed_xpts_ho", test_tok_compressed_xpts_ho},
   {"gk_geo_tok_world_slice", test_tok_world_slice},
   {"gk_geo_tok_partitions_numeric", test_tok_partitions_numeric},
