@@ -1430,6 +1430,31 @@ double phi_func(double alpha_curr, double Z, void *ctx);
 double tok_plate_psi_func(double s, void *ctx);
 
 /**
+ * Locate a prescribed strike without terminating on a missing intersection.
+ *
+ * @param pctx Equilibrium and target flux.
+ * @param lower Select the first plate callback.
+ * @param rz Output strike position (R,Z) [m].
+ * @return True if the plate intersects the requested flux.
+ */
+bool tok_try_plate_point(struct plate_ctx *pctx, bool lower, double rz[2]);
+
+/**
+ * Find both private-flux strike heights and the radii on prescribed plates.
+ *
+ * @param inp Block input with the fixed plate heights.
+ * @param ctx Receives the left and right strike heights and prescribed strike radii [m].
+ * @param pctx Plate solver with the active equilibrium.
+ * @param psi Flux of the requested surface.
+ * @param upper True for the upper private-flux pair.
+ * @return True if both strikes are available.
+ */
+bool tok_try_set_pf_plates(
+  const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *ctx, struct plate_ctx *pctx,
+  double psi, bool upper
+);
+
+/**
  * Find both private-flux strike heights and the radii on prescribed plates.
  *
  * @param inp Block input with the fixed plate heights.
@@ -1528,8 +1553,9 @@ tok_pf_segment(enum gkyl_tok_geo_type type)
  * @param geo Equilibrium supplying the X-point, flux and plate callbacks.
  * @param row Reusable trace storage. Its theta bounds cover the full chain for regular rows.
  * @param extent Output lower and upper theta labels of the requested leg [rad].
+ * @return Arc length [m], or -1 if the chain cannot be traced.
  */
-void tok_pf_extent(
+double tok_pf_extent(
   const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, struct tok_flux_trace *row,
   double extent[2]
 );
@@ -1652,6 +1678,19 @@ void tok_measure_trace(const struct gkyl_tok_geo *geo, double psi, struct tok_fl
 bool tok_build_contour_candidate(
   const struct gkyl_tok_geo *geo, double psi, bool param_is_r, double rfixed, double zfixed,
   double rx, double zx, int n, double *r, double *z, bool cluster_fixed_endpoint, double *score
+);
+
+/**
+ * Locate the upper turn of a flux surface by bisecting from a known crossing.
+ *
+ * @param geo Equilibrium supplying the radial roots.
+ * @param psi_curr Flux of the contour.
+ * @param zlo Height with a known radial crossing [m].
+ * @param zmax Upper height bracket [m], replaced by the upper turn.
+ * @param tolerance Height tolerance [m], or zero for the default.
+ */
+void find_upper_turning_point(
+  struct gkyl_tok_geo *geo, double psi_curr, double zlo, double *zmax, double tolerance
 );
 
 /**

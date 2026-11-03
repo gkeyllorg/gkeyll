@@ -1852,6 +1852,11 @@ tok_check_leg_ray_pair(enum gkyl_tok_geo_type first, enum gkyl_tok_geo_type seco
         }
       }
 
+      // Compare the public length in metres with the independently integrated separatrix.
+      double arc = gkyl_tok_geo_separatrix_arc(&inp.tok_grid_info, tok);
+      TEST_CHECK(fabs(arc - length[leg][0]) < 2e-6);
+      TEST_MSG("queried arc %.12g m, measured %.12g m", arc, length[leg][0]);
+
       // Both legs meet at the physical X-point on the separatrix.
       const double *rx = tok->use_cubics ? tok->efit->Rxpt_cubic : tok->efit->Rxpt;
       const double *zx = tok->use_cubics ? tok->efit->Zxpt_cubic : tok->efit->Zxpt;
@@ -2039,6 +2044,10 @@ test_tok_full_dn_sol_rays_ho(void)
           }
           TEST_CHECK(crossed_midplane == (block == 0));
         }
+
+        double arc = gkyl_tok_geo_separatrix_arc(&inp.tok_grid_info, tok);
+        TEST_CHECK(fabs(arc - length[block][0]) < 2e-6);
+        TEST_MSG("queried arc %.12g m, measured %.12g m", arc, length[block][0]);
 
         // Each pair of blocks must agree at the X-point and at intermediate face fluxes.
         for (int side = 0; side < 2; ++side) {
@@ -2330,6 +2339,7 @@ test_tok_lsn_sol_arc_ho(void)
         int subdivisions = block == 1 && !cubic ? 4096 : 128;
         const double *prev = NULL, *prev_sep = NULL;
         double fpol = tok_test_fpol(tok, far), fsep = tok_test_fpol(tok, sep);
+        double sep_length = 0;
         bool midplane_checked = false;
         for (int i = 0; i <= ntheta; ++i) {
           int it = tok->theta_orientation > 0 ? corn->lower[2] + i : corn->upper[2] - i;
@@ -2361,6 +2371,9 @@ test_tok_lsn_sol_arc_ho(void)
           int sep_idx[] = {corn->lower[0], idx[1], idx[2]};
           const double *node_sep =
             gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(corn, sep_idx));
+          if (prev_sep) {
+            sep_length += tok_test_cell_arc(tok, sep, prev_sep, node_sep, cubic ? 256 : 4096);
+          }
           if ((block != 0 && i == 2) || (block != 2 && i == ntheta - 1)) {
             double delta =
               tok_test_cell_phase(tok, sep, fsep, prev_sep, node_sep) * tok->theta_orientation;
@@ -2385,6 +2398,19 @@ test_tok_lsn_sol_arc_ho(void)
           }
         }
         TEST_CHECK(block != 1 || midplane_checked);
+
+        struct gkyl_tok_geo_grid_inp query = inp.tok_grid_info;
+        query.straight_xpt_ray = true;
+        double arc = gkyl_tok_geo_separatrix_arc(&query, tok);
+        TEST_CHECK(fabs(arc - sep_length) < 2e-6);
+        TEST_MSG("queried LSN arc %.12g m, measured %.12g m", arc, sep_length);
+        if (block == 1) {
+          query.ftype = GKYL_GEOMETRY_TOKAMAK_CORE;
+          double core_arc = gkyl_gk_geometry_tok_separatrix_arc(inp.efit_info, &query);
+          TEST_CHECK(fabs(core_arc - arc) < 2e-9);
+          TEST_MSG("closed core %.12g m, middle SOL %.12g m", core_arc, arc);
+        }
+
         gkyl_gk_geometry_release(geo);
         gkyl_position_map_release(inp.position_map);
       }
@@ -2858,6 +2884,11 @@ test_tok_core_ray_placement_ho(void)
           prev = pos;
         }
       }
+      if (psi == tok->psisep) {
+        double arc = gkyl_tok_geo_separatrix_arc(&inp.tok_grid_info, tok);
+        TEST_CHECK(fabs(arc - length[0]) < 2e-6);
+        TEST_MSG("queried core arc %.12g m, measured %.12g m", arc, length[0]);
+      }
       if (circuit) {
         TEST_CHECK(fabs(winding - integral) < 2e-5);
         TEST_MSG("full split-core winding %.12g, contour integral %.12g", winding, integral);
@@ -3111,7 +3142,90 @@ test_tok_block_relative_theta_ho(void)
   }
 }
 
+// Short target wholly inside the NSTX-U separatrix at the magnetic-axis midplane.
+static void
+tok_interior_plate(double s, double *rz)
+{
+  rz[0] = 1.0 + 0.01 * s;
+  rz[1] = 0;
+}
+
+// Check queries before grid setup, including a failed trace between two successful queries.
+static void
+test_tok_separatrix_arc_ho(void)
+{
+  struct gkyl_efit_inp efit = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp inp = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO,
+    .half_domain = true,
+    .straight_xpt_ray = true,
+    .rmin = 0.1,
+    .rmax = 2.,
+    .rleft = 0.2,
+    .rright = 1.5,
+    .zmin = -1.4,
+    .zmax = 1.4,
+  };
+  struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&efit, &inp);
+  double arc = gkyl_tok_geo_separatrix_arc(&inp, tok);
+  TEST_CHECK(arc > 0);
+  TEST_CHECK(gkyl_gk_geometry_tok_separatrix_arc(efit, &inp) == arc);
+
+  // Neither a different theta label nor a cropped computational grid changes the complete block arc.
+  inp.block_theta_lo = -0.5;
+  inp.block_theta_up = 0.5;
+  inp.cgrid.lower[2] = -0.25;
+  inp.cgrid.upper[2] = 0.25;
+  TEST_CHECK(gkyl_tok_geo_separatrix_arc(&inp, tok) == arc);
+
+  // Exclude the separatrix crossings from the radial search, then request an unspecified plate.
+  struct gkyl_tok_geo_grid_inp bad = inp;
+  bad.rmin = 1.8;
+  TEST_CHECK(gkyl_tok_geo_separatrix_arc(&bad, tok) < 0);
+  bad = inp;
+  bad.plate_spec = true;
+  TEST_CHECK(gkyl_tok_geo_separatrix_arc(&bad, tok) < 0);
+  bad = inp;
+  bad.plate_spec = true;
+  bad.plate_func_lower = tok_interior_plate;
+  TEST_CHECK(gkyl_tok_geo_separatrix_arc(&bad, tok) < 0);
+  bad = inp;
+  bad.ftype = GKYL_GEOMETRY_TOKAMAK_IWL;
+  TEST_CHECK(gkyl_tok_geo_separatrix_arc(&bad, tok) < 0);
+  bad = inp;
+  bad.straight_xpt_ray = false;
+  TEST_CHECK(gkyl_tok_geo_separatrix_arc(&bad, tok) < 0);
+  // Interleave distinct equilibria and compare both with independent constructions.
+  struct gkyl_efit_inp asdex = {
+    .filepath = "gyrokinetic/data/eqdsk/asdex.geqdsk",
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp core = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_CORE,
+    .straight_xpt_ray = true,
+    .rmin = .75,
+    .rmax = 2.65,
+    .rleft = .8,
+    .rright = 2.5,
+    .zmax = 1.,
+  };
+  double closed = gkyl_gk_geometry_tok_separatrix_arc(asdex, &core);
+  TEST_CHECK(closed > arc);
+  struct gkyl_tok_geo *second = gkyl_tok_geo_new(&asdex, &core);
+  TEST_CHECK(gkyl_tok_geo_separatrix_arc(&core, second) == closed);
+  gkyl_tok_geo_release(second);
+  TEST_CHECK(gkyl_tok_geo_separatrix_arc(&inp, tok) == arc);
+  gkyl_tok_geo_release(tok);
+}
+
 TEST_LIST = {
+  {"test_tok_separatrix_arc_ho", test_tok_separatrix_arc_ho},
   {"test_tok_block_relative_theta_ho", test_tok_block_relative_theta_ho},
   {"test_tok_lsn_sol_arc_ho", test_tok_lsn_sol_arc_ho},
   {"test_tok_lsn_shared_separatrix_ho", test_tok_lsn_shared_separatrix_ho},

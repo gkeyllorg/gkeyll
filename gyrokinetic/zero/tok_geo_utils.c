@@ -177,10 +177,10 @@ find_upper_turning_point_pf_lo(struct gkyl_tok_geo *geo, double psi_curr, double
  * Locate the requested flux on the selected plate before evaluating its coordinates.
  *
  * @param pctx Plate, equilibrium and target flux.
- * @return Plate parameter in [0,1]. Stops if the plate does not intersect the row.
+ * @return Plate parameter in [0,1], or -1 if the row does not intersect the plate.
  */
 static double
-tok_plate_param(struct plate_ctx *pctx)
+tok_try_plate_param(struct plate_ctx *pctx)
 {
   double flo = tok_plate_psi_func(0, pctx), fhi = tok_plate_psi_func(1, pctx);
   double tol = 8 * DBL_EPSILON * fmax(fabs(pctx->psi_curr), fmax(fabs(flo), fabs(fhi)));
@@ -199,13 +199,45 @@ tok_plate_param(struct plate_ctx *pctx)
       stderr, "Cannot locate %s plate at psi %.16g (endpoint residuals %.16g, %.16g).\n",
       pctx->lower ? "lower" : "upper", pctx->psi_curr, flo, fhi
     );
-    gkyl_exit("Invalid tokamak plate intersection.");
+    return -1;
   }
   return root.res;
 }
 
-void
-tok_set_pf_plates(
+/**
+ * Find the plate parameter required for simulation geometry.
+ *
+ * @param pctx Plate, equilibrium and target flux.
+ * @return Parameter in [0,1]. Stops if the plate does not intersect the row.
+ */
+static double
+tok_plate_param(struct plate_ctx *pctx)
+{
+  double param = tok_try_plate_param(pctx);
+  if (param < 0) {
+    gkyl_exit("Invalid tokamak plate intersection.");
+  }
+  return param;
+}
+
+bool
+tok_try_plate_point(struct plate_ctx *pctx, bool lower, double rz[2])
+{
+  plate_func plate = lower ? pctx->geo->plate_func_lower : pctx->geo->plate_func_upper;
+  if (!plate) {
+    return false;
+  }
+  pctx->lower = lower;
+  double param = tok_try_plate_param(pctx);
+  if (param < 0) {
+    return false;
+  }
+  plate(param, rz);
+  return true;
+}
+
+bool
+tok_try_set_pf_plates(
   const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *ctx, struct plate_ctx *pctx,
   double psi, bool upper
 )
@@ -215,20 +247,31 @@ tok_set_pf_plates(
   if (!pctx->geo->plate_spec) {
     *left = upper ? inp->zmax_left : inp->zmin_left;
     *right = upper ? inp->zmax_right : inp->zmin_right;
-    return;
+    return true;
   }
 
   // The lower callback supplies the outboard strike below the axis and the inboard strike above it.
   double first[2], last[2];
   pctx->psi_curr = psi;
-  pctx->lower = false;
-  pctx->geo->plate_func_upper(tok_plate_param(pctx), last);
-  pctx->lower = true;
-  pctx->geo->plate_func_lower(tok_plate_param(pctx), first);
+  if (!tok_try_plate_point(pctx, false, last) || !tok_try_plate_point(pctx, true, first)) {
+    return false;
+  }
   ctx->rplate = first[0];
   ctx->rplate_upper = last[0];
   *left = upper ? first[1] : last[1];
   *right = upper ? last[1] : first[1];
+  return true;
+}
+
+void
+tok_set_pf_plates(
+  const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *ctx, struct plate_ctx *pctx,
+  double psi, bool upper
+)
+{
+  if (!tok_try_set_pf_plates(inp, ctx, pctx, psi, upper)) {
+    gkyl_exit("Invalid private-flux plate intersection.");
+  }
 }
 
 // Sets zmax if plate is specified
@@ -373,7 +416,9 @@ tok_geo_set_extent(
     struct tok_flux_trace row = {0};
     double extent[2];
     if (pf) {
-      tok_pf_extent(inp, geo, &row, extent);
+      if (!(tok_pf_extent(inp, geo, &row, extent) > 0)) {
+        gkyl_exit("Cannot measure the private-flux separatrix chain.");
+      }
     } else {
       tok_split_sol_extent(inp, geo, &row, extent);
     }
