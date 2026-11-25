@@ -54,7 +54,7 @@ gk_species_kinetic_rhs_dynamic(
   gkyl_array_clear(rhs, 0.0);
 
   // Collisionless terms.
-  gk_species_collisionless_rhs(app, species, &species->collisionless, fin, rhs);
+  gk_species_collisionless_rhs(app, species, &species->collisionless, fin, rhs, species->cflrate);
 
   // Damping term.
   gk_species_damping_advance(
@@ -63,16 +63,16 @@ gk_species_kinetic_rhs_dynamic(
   );
 
   // LBO Collisions.
-  gk_species_lbo_rhs(app, species, &species->lbo, fin, rhs);
+  gk_species_lbo_rhs(app, species, &species->lbo, fin, rhs, species->cflrate);
 
   // BGK collisions.
-  gk_species_bgk_rhs(app, species, &species->bgk, fin, rhs);
+  gk_species_bgk_rhs(app, species, &species->bgk, fin, rhs, species->cflrate);
 
   // Anomalous diffusion.
-  gk_species_anomalous_diff_rhs(app, species, &species->anom_diff, fin, rhs);
+  gk_species_anomalous_diff_rhs(app, species, &species->anom_diff, fin, rhs, species->cflrate);
 
   // Line radiation.
-  gk_species_radiation_rhs(app, species, &species->rad, fin, rhs);
+  gk_species_radiation_rhs(app, species, &species->rad, fin, rhs, species->cflrate);
 
   // Reactions with charged species.
   gk_species_react_rhs(app, species, &species->react, fin, rhs);
@@ -81,7 +81,9 @@ gk_species_kinetic_rhs_dynamic(
   gk_species_react_rhs(app, species, &species->react_neut, fin, rhs);
 
   // BGK source.
-  gk_species_source_bgk_rhs(app, species, &species->bgk_src, fin, rhs, step_moms_out);
+  gk_species_source_bgk_rhs(
+    app, species, &species->bgk_src, fin, rhs, step_moms_out, species->cflrate
+  );
 
   // Compute and store (in the ghost cell of rhs and in an array in bflux) the boundary fluxes.
   gk_species_bflux_rhs(app, &species->bflux, fin, rhs);
@@ -129,7 +131,7 @@ gk_species_kinetic_rhs_implicit_dynamic(
   gkyl_array_clear(rhs, 0.0);
 
   // Compute implicit update and update rhs to new time step
-  gk_species_bgk_rhs_implicit(app, species, &species->bgk, fin, dt, rhs);
+  gk_species_bgk_rhs_implicit(app, species, &species->bgk, fin, dt, rhs, species->cflrate);
 
   gkyl_array_accumulate(gkyl_array_scale(rhs, dt), 1.0, fin);
 

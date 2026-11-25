@@ -81,7 +81,9 @@ gk_eirene_rhs(
     struct gk_species *gks = eirene->coupling_species[i];
     struct gk_source_bgk *bgk_src = &eirene->bgk_src[i];
     int sidx = gk_find_species_idx(app, gks->info.name);
-    gk_species_source_bgk_rhs(app, gks, bgk_src, fin[sidx], rhs[sidx], step_moms_out[sidx]);
+    gk_species_source_bgk_rhs(
+      app, gks, bgk_src, fin[sidx], rhs[sidx], step_moms_out[sidx], gks->cflrate
+    );
   }
 }
 

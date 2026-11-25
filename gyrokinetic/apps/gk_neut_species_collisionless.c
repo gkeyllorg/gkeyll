@@ -4,7 +4,7 @@
 static void
 gk_neut_species_collisionless_rhs_disabled(
   gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_collisionless *gkcls,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
+  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
 )
 {
 }
@@ -12,7 +12,7 @@ gk_neut_species_collisionless_rhs_disabled(
 static void
 gk_neut_species_collisionless_rhs_enabled(
   gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_collisionless *gkcls,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
+  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
 )
 {
   struct timespec wst = gkyl_wall_clock();
@@ -25,16 +25,16 @@ gk_neut_species_collisionless_rhs_enabled(
   // Compute the surface expansion of the phase space flux in configuration space.
   gkyl_dg_vlasov_conf_flux_surf_advance(
     gkcls->calc_conf_flux, &app->local, &gkns->local, &gkns->local_ext,
-    gkns->conf_poisson_tensor_surf, gkns->hamil, fin, gkns->cflrate, gkcls->conf_flux_surf
+    gkns->conf_poisson_tensor_surf, gkns->hamil, fin, cflrate, gkcls->conf_flux_surf
   );
 
   // Compute the surface expansion of the phase space flux in velocity space.
   gkyl_dg_vlasov_vel_flux_surf_advance(
     gkcls->calc_vel_flux, &app->local, &gkns->local, gkns->conf_poisson_tensor, gkns->hamil, 0, 0,
-    0, gkns->f_no_J, gkns->cflrate, gkcls->vel_flux_surf
+    0, gkns->f_no_J, cflrate, gkcls->vel_flux_surf
   );
 
-  gkyl_hyper_dg_advance(gkcls->slvr_vlasov, &gkns->local, fin, gkns->cflrate, rhs);
+  gkyl_hyper_dg_advance(gkcls->slvr_vlasov, &gkns->local, fin, cflrate, rhs);
 
   app->stat.neut_species_collisionless_tm += gkyl_time_diff_now_sec(wst);
 }
@@ -167,10 +167,10 @@ gk_neut_species_collisionless_init(
 void
 gk_neut_species_collisionless_rhs(
   gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_collisionless *gkcls,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
+  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
 )
 {
-  gkcls->rhs_func_neut(app, gkns, gkcls, fin, rhs);
+  gkcls->rhs_func_neut(app, gkns, gkcls, fin, rhs, cflrate);
 }
 
 void

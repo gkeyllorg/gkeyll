@@ -1635,7 +1635,7 @@ gkyl_gyrokinetic_app_apply_ic(gkyl_gyrokinetic_app *app, double t0)
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *gks = &app->species[i];
     gks->gyroaverage(app, gks, app->field->phi_smooth, gks->gyro_phi);
-    gk_species_collisionless_flux(app, gks, &gks->collisionless, distf[i]);
+    gk_species_collisionless_flux(app, gks, &gks->collisionless, distf[i], gks->cflrate);
     gk_species_bflux_rhs(app, &gks->bflux, distf[i], gks->f1);
     gk_species_bflux_calc_moms(app, &gks->bflux, gks->f1, bflux[i]);
   }
@@ -4954,7 +4954,7 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
     for (int i = 0; i < app->num_species; ++i) {
       struct gk_species *gks = &app->species[i];
       gks->gyroaverage(app, gks, app->field->phi_smooth, gks->gyro_phi);
-      gk_species_collisionless_flux(app, gks, &gks->collisionless, distf[i]);
+      gk_species_collisionless_flux(app, gks, &gks->collisionless, distf[i], gks->cflrate);
       gk_species_bflux_rhs(app, &gks->bflux, distf[i], gks->f1);
       gk_species_bflux_calc_moms(app, &gks->bflux, gks->f1, bflux[i]);
     }

@@ -327,7 +327,7 @@ struct gk_rad_drag {
   );
   void (*rhs_func)(
     gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_rad_drag *rad,
-    const struct gkyl_array *fin, struct gkyl_array *rhs
+    const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
   );
   void (*write_drag_func)(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame);
   void (*write_emissivity_func)(
@@ -363,7 +363,7 @@ struct gk_collisionless {
       // Methods chosen at runtime.
       void (*flux_func)(
         gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
-        const struct gkyl_array *fin
+        const struct gkyl_array *fin, struct gkyl_array *cflrate
       );
     };
     // Neutral (Vlasov) species ............................................ //
@@ -385,7 +385,7 @@ struct gk_collisionless {
   };
   void (*rhs_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_collisionless *gkcls,
-    const struct gkyl_array *fin, struct gkyl_array *rhs
+    const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
   );
   void (*fdot_scaling)(
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_collisionless *gkcls,
@@ -398,7 +398,7 @@ struct gk_collisionless {
   // Methods for neutral species.
   void (*rhs_func_neut)(
     gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_collisionless *gkcls,
-    const struct gkyl_array *fin, struct gkyl_array *rhs
+    const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
   );
   void (*write_diags_func_neut)(
     gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_collisionless *gkcls,
@@ -471,7 +471,7 @@ struct gk_lbo_collisions {
   );
   void (*rhs_func)(
     gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_lbo_collisions *lbo,
-    const struct gkyl_array *fin, struct gkyl_array *rhs
+    const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
   );
   void (*write_mom_func)(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame);
 };
@@ -539,11 +539,11 @@ struct gk_bgk_collisions {
   void (*cross_moms_method_implicit_func)(gkyl_gyrokinetic_app *, const struct gk_species *, struct gk_bgk_collisions *, const struct gkyl_array *);
   void (*rhs_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_bgk_collisions *bgk,
-    const struct gkyl_array *fin, double dt, struct gkyl_array *rhs
+    const struct gkyl_array *fin, double dt, struct gkyl_array *rhs, struct gkyl_array *cflrate
   );
   void (*rhs_func_implicit)(
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_bgk_collisions *bgk,
-    const struct gkyl_array *fin, double dt, struct gkyl_array *rhs
+    const struct gkyl_array *fin, double dt, struct gkyl_array *rhs, struct gkyl_array *cflrate
   );
   void (*write_mom_func)(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame);
   // For neutral species (will hopefully remove when we unify species types).
@@ -572,11 +572,11 @@ struct gk_bgk_collisions {
   );
   void (*rhs_func_neut)(
     gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_bgk_collisions *bgk,
-    const struct gkyl_array *fin, double dt, struct gkyl_array *rhs
+    const struct gkyl_array *fin, double dt, struct gkyl_array *rhs, struct gkyl_array *cflrate
   );
   void (*rhs_func_implicit_neut)(
     gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_bgk_collisions *bgk,
-    const struct gkyl_array *fin, double dt, struct gkyl_array *rhs
+    const struct gkyl_array *fin, double dt, struct gkyl_array *rhs, struct gkyl_array *cflrate
   );
   void (*write_mom_func_neut)(
     gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double tm, int frame
@@ -591,7 +591,7 @@ struct gk_anomalous_diff {
   // Methods chosen at runtime.
   void (*rhs_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_anomalous_diff *gkad,
-    const struct gkyl_array *fin, struct gkyl_array *rhs
+    const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
   );
   void (*write_diags_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_anomalous_diff *gkad, double tm,
@@ -1153,7 +1153,8 @@ struct gk_source_bgk {
   // Methods chosen at runtime.
   void (*rhs_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_source_bgk *src,
-    const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array **step_moms_out
+    const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array **step_moms_out,
+    struct gkyl_array *cflrate
   );
   void (*write_diags_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source_bgk *src, double tm,
@@ -2692,10 +2693,11 @@ void gk_species_collisionless_init(
  * @param gks Pointer to species.
  * @param gkcls Species collisionless object.
  * @param fin Input distribution function.
+ * @param cflrate Output cellwise CFL rates to accumulate.
  */
 void gk_species_collisionless_flux(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
-  const struct gkyl_array *fin
+  const struct gkyl_array *fin, struct gkyl_array *cflrate
 );
 
 /**
@@ -2706,10 +2708,11 @@ void gk_species_collisionless_flux(
  * @param gkcls Species collisionless object.
  * @param fin Input distribution function.
  * @param rhs collisionless contribution to df/dt.
+ * @param cflrate Output cellwise CFL rates to accumulate.
  */
 void gk_species_collisionless_rhs(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_collisionless *gkcls,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
+  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
 );
 
 /**
@@ -2783,10 +2786,11 @@ void gk_neut_species_collisionless_flux(
  * @param gkcls Species collisionless object.
  * @param fin Input distribution function.
  * @param rhs collisionless contribution to df/dt.
+ * @param cflrate Output cellwise CFL rates to accumulate.
  */
 void gk_neut_species_collisionless_rhs(
   gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_collisionless *gkcls,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
+  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
 );
 
 /**
@@ -2848,10 +2852,11 @@ void gk_species_radiation_moms(
  * @param rad Species radiation drag object
  * @param fin Input distribution function
  * @param rhs On output, the RHS from LBO
+ * @param cflrate Output cellwise CFL rates to accumulate.
  */
 void gk_species_radiation_rhs(
   gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_rad_drag *rad,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
+  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
 );
 
 /**
@@ -2966,10 +2971,11 @@ void gk_species_lbo_cross_moms(
  * @param lbo Pointer to LBO.
  * @param fin Input distribution function.
  * @param rhs On output, the RHS from LBO.
+ * @param cflrate Output cellwise CFL rates to accumulate.
  */
 void gk_species_lbo_rhs(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_lbo_collisions *lbo,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
+  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
 );
 
 /**
@@ -3063,10 +3069,11 @@ void gk_species_bgk_cross_moms_implicit(
  * @param bgk Pointer to BGK.
  * @param fin Input distribution function.
  * @param rhs On output, the RHS from BGK.
+ * @param cflrate Output cellwise CFL rates to accumulate.
  */
 void gk_species_bgk_rhs(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_bgk_collisions *bgk,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
+  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
 );
 
 /**
@@ -3078,10 +3085,11 @@ void gk_species_bgk_rhs(
  * @param fin Input distribution function.
  * @param dt Time step.
  * @param rhs On output, the RHS from BGK.
+ * @param cflrate Output cellwise CFL rates to accumulate.
  */
 void gk_species_bgk_rhs_implicit(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_bgk_collisions *bgk,
-  const struct gkyl_array *fin, double dt, struct gkyl_array *rhs
+  const struct gkyl_array *fin, double dt, struct gkyl_array *rhs, struct gkyl_array *cflrate
 );
 
 /**
@@ -3781,10 +3789,11 @@ void gk_species_anomalous_diff_init(
  * @param gkad Species anomalous diffusion object.
  * @param fin Input distribution function.
  * @param rhs Anomalous diffusion contribution to df/dt.
+ * @param cflrate Output cellwise CFL rates to accumulate.
  */
 void gk_species_anomalous_diff_rhs(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_anomalous_diff *gkad,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
+  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
 );
 
 /**
@@ -3834,10 +3843,12 @@ void gk_species_source_bgk_init(
  * @param rhs source_bgk contribution to df/dt.
  * @param step_moms_out Stepped moments of the species, where the integrated moments
  *   of the source term are put (if computed).
+ * @param cflrate Output cellwise CFL rates to accumulate.
  */
 void gk_species_source_bgk_rhs(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_source_bgk *src,
-  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array **step_moms_out
+  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array **step_moms_out,
+  struct gkyl_array *cflrate
 );
 
 /**
@@ -4329,10 +4340,11 @@ void gk_neut_species_bgk_cross_moms_implicit(
  * @param bgk Pointer to BGK.
  * @param fin Input distribution function.
  * @param rhs On output, the RHS from BGK.
+ * @param cflrate Output cellwise CFL rates to accumulate.
  */
 void gk_neut_species_bgk_rhs(
   gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_bgk_collisions *bgk,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
+  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
 );
 
 /**
@@ -4344,10 +4356,11 @@ void gk_neut_species_bgk_rhs(
  * @param fin Input distribution function.
  * @param dt Time step.
  * @param rhs On output, the RHS from BGK.
+ * @param cflrate Output cellwise CFL rates to accumulate.
  */
 void gk_neut_species_bgk_rhs_implicit(
   gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_bgk_collisions *bgk,
-  const struct gkyl_array *fin, double dt, struct gkyl_array *rhs
+  const struct gkyl_array *fin, double dt, struct gkyl_array *rhs, struct gkyl_array *cflrate
 );
 
 /**

@@ -11,10 +11,10 @@ gk_neut_species_kinetic_rhs_dynamic(
   gkyl_array_clear(rhs, 0.0);
 
   // Collisionless terms.
-  gk_neut_species_collisionless_rhs(app, gkns, &gkns->collisionless, fin, rhs);
+  gk_neut_species_collisionless_rhs(app, gkns, &gkns->collisionless, fin, rhs, gkns->cflrate);
 
   // Elastic collisions.
-  gk_neut_species_bgk_rhs(app, gkns, &gkns->bgk, fin, rhs);
+  gk_neut_species_bgk_rhs(app, gkns, &gkns->bgk, fin, rhs, gkns->cflrate);
 
   // Reactions with charged species.
   gk_neut_species_react_rhs(app, gkns, &gkns->react_neut, fin, rhs);
@@ -52,7 +52,7 @@ gk_neut_species_kinetic_rhs_implicit_dynamic(
   gkyl_array_clear(rhs, 0.0);
 
   // Compute implicit update and update rhs to new time step.
-  gk_neut_species_bgk_rhs_implicit(app, gkns, &gkns->bgk, fin, dt, rhs);
+  gk_neut_species_bgk_rhs_implicit(app, gkns, &gkns->bgk, fin, dt, rhs, gkns->cflrate);
 
   gkyl_array_accumulate(gkyl_array_scale(rhs, dt), 1.0, fin);
 

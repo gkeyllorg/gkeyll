@@ -30,7 +30,8 @@ gk_species_source_bgk_volume_integrate(
 static void
 gk_species_source_bgk_rhs_disabled(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_source_bgk *src,
-  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array **step_moms_out
+  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array **step_moms_out,
+  struct gkyl_array *cflrate
 )
 {
 }
@@ -38,7 +39,8 @@ gk_species_source_bgk_rhs_disabled(
 static void
 gk_species_source_bgk_rhs_feq_enabled(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_source_bgk *src,
-  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array **step_moms_out
+  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array **step_moms_out,
+  struct gkyl_array *cflrate
 )
 {
   // compute -nu * (f - feq) and add to the rhs.
@@ -49,7 +51,7 @@ gk_species_source_bgk_rhs_feq_enabled(
   gkyl_array_clear(src->Jrate_df, 0.0);
   gkyl_bgk_collisions_advance(
     src->bgk_op, &app->local, &species->local, src->rate, species->lte.f_lte, fin,
-    src->implicit_step, src->dt_implicit, src->Jrate_df, species->cflrate
+    src->implicit_step, src->dt_implicit, src->Jrate_df, cflrate
   );
   // Add to the rhs.
   gkyl_array_accumulate(rhs, 1.0, src->Jrate_df);
@@ -63,7 +65,8 @@ gk_species_source_bgk_rhs_feq_enabled(
 static void
 gk_species_source_bgk_rhs_heating_enabled(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_source_bgk *src,
-  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array **step_moms_out
+  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array **step_moms_out,
+  struct gkyl_array *cflrate
 )
 {
   struct timespec wst = gkyl_wall_clock();
@@ -112,7 +115,7 @@ gk_species_source_bgk_rhs_heating_enabled(
   gkyl_array_clear(src->Jrate_df, 0.0);
   gkyl_bgk_collisions_advance(
     src->bgk_op, &app->local, &species->local, src->rate, species->lte.f_lte, fin,
-    src->implicit_step, src->dt_implicit, src->Jrate_df, species->cflrate
+    src->implicit_step, src->dt_implicit, src->Jrate_df, cflrate
   );
   gkyl_array_accumulate(rhs, 1.0, src->Jrate_df);
   src->update_integrated_diags_rhs_func(app, species, src, step_moms_out);
@@ -219,7 +222,8 @@ gk_species_source_bgk_rhs_accumulate_maxwellian(
 static void
 gk_species_source_bgk_rhs_external_enabled(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_source_bgk *src,
-  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array **step_moms_out
+  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array **step_moms_out,
+  struct gkyl_array *cflrate
 )
 {
   gkyl_array_clear(src->Jrate_df, 0.0);
@@ -235,7 +239,7 @@ gk_species_source_bgk_rhs_external_enabled(
   gkyl_array_clear(src->Jrate_df, 0.0);
   gkyl_bgk_collisions_advance(
     src->bgk_op, &app->local, &species->local, src->rate, species->lte.f_lte, fin,
-    src->implicit_step, src->dt_implicit, src->Jrate_df, species->cflrate
+    src->implicit_step, src->dt_implicit, src->Jrate_df, cflrate
   );
   gkyl_array_accumulate(rhs, 1.0, src->Jrate_df);
   src->update_integrated_diags_rhs_func(app, species, src, step_moms_out);
@@ -698,10 +702,11 @@ gk_species_source_bgk_init(
 void
 gk_species_source_bgk_rhs(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_source_bgk *src,
-  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array **step_moms_out
+  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array **step_moms_out,
+  struct gkyl_array *cflrate
 )
 {
-  src->rhs_func(app, species, src, fin, rhs, step_moms_out);
+  src->rhs_func(app, species, src, fin, rhs, step_moms_out, cflrate);
 }
 
 void
