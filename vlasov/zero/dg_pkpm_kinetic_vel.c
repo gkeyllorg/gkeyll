@@ -27,6 +27,7 @@ gkyl_dg_pkpm_kinetic_vel_free(const struct gkyl_ref_count *ref)
   gkyl_array_release(pkpm->c_h);
   gkyl_array_release(pkpm->a_perp);
   gkyl_array_release(pkpm->vel_flux_surf);
+  pkpm_vel_map_release(&pkpm->vel_map);
   gkyl_free(pkpm);
 }
 
@@ -61,6 +62,7 @@ gkyl_dg_pkpm_kinetic_vel_inew(const struct gkyl_dg_pkpm_kinetic_vel_inp *inp)
   pkpm->vel_flux_surf = gkyl_array_acquire(inp->vel_flux_surf);
   pkpm->conf_range = *inp->conf_range;
   pkpm->phase_range = *inp->phase_range;
+  pkpm->vel_map = pkpm_vel_map_host(inp->vel_range, inp->vel_map);
 
   pkpm->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(pkpm->eqn.flags);

@@ -17,7 +17,7 @@ extern "C" {
 __global__ void
 gkyl_dg_calc_pkpm_vars_closure_cu_kernel(
   struct gkyl_dg_calc_pkpm_vars *up, struct gkyl_range conf_range, struct gkyl_range phase_range,
-  double w_lo, double w_up, double dv, const struct gkyl_array *norm_moms,
+  double w_lo, double w_up, struct pkpm_vel_map vm, const struct gkyl_array *norm_moms,
   const struct gkyl_array *rhs_moms, const struct gkyl_array *bvar, const struct gkyl_array *wnode,
   const struct gkyl_array *theta, const struct gkyl_array *fin, struct gkyl_array *c_0,
   struct gkyl_array *alpha_0, struct gkyl_array *c_h, struct gkyl_array *a_perp,
@@ -26,8 +26,13 @@ gkyl_dg_calc_pkpm_vars_closure_cu_kernel(
 )
 {
   int cdim = conf_range.ndim;
+  int v_lo = phase_range.lower[cdim], v_up = phase_range.upper[cdim];
+  int num_nodes = 1;
+  for (int d = 0; d < cdim; ++d) {
+    num_nodes *= 5;
+  }
   int idx[GKYL_MAX_DIM];
-  double cfl[2], cond[1];
+  double rate_coef[PKPM_CLOSURE_RATE_COEF], cond[1];
   for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
        linc1 += gridDim.x * blockDim.x) {
     gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
@@ -38,8 +43,10 @@ gkyl_dg_calc_pkpm_vars_closure_cu_kernel(
     long pup = gkyl_range_idx(&phase_range, idx);
     idx[cdim] = phase_range.upper[cdim] + 1; // velocity ghost cell: its slot is the upper edge face
     long pgh = gkyl_range_idx(&phase_range, idx);
+    // an edge trace is divided by the Jacobian of its own velocity cell
     int null = up->pkpm_closure(
-      w_lo, w_up, dv, (const double *)gkyl_array_cfetch(norm_moms, loc),
+      w_lo, w_up, pkpm_vel_map_jacob(&vm, v_lo), pkpm_vel_map_jacob(&vm, v_up),
+      (const double *)gkyl_array_cfetch(norm_moms, loc),
       (const double *)gkyl_array_cfetch(rhs_moms, loc),
       (const double *)gkyl_array_cfetch(bvar, loc), (const double *)gkyl_array_cfetch(wnode, loc),
       (const double *)gkyl_array_cfetch(theta, loc),
@@ -48,13 +55,13 @@ gkyl_dg_calc_pkpm_vars_closure_cu_kernel(
       (double *)gkyl_array_fetch(c_0, loc), (double *)gkyl_array_fetch(alpha_0, loc),
       (double *)gkyl_array_fetch(c_h, loc), (double *)gkyl_array_fetch(a_perp, loc),
       (double *)gkyl_array_fetch(vel_flux_surf, plo),
-      (double *)gkyl_array_fetch(vel_flux_surf, pgh), cfl, cond
+      (double *)gkyl_array_fetch(vel_flux_surf, pgh), rate_coef, cond
     );
-    // the column rate of the velocity-space terms, the same in every cell of the column
-    for (int v = phase_range.lower[cdim]; v <= phase_range.upper[cdim]; ++v) {
+    // the rate of the velocity-space terms in every cell of the column, at its own width
+    for (int v = v_lo; v <= v_up; ++v) {
       idx[cdim] = v;
       double *c = (double *)gkyl_array_fetch(cflrate, gkyl_range_idx(&phase_range, idx));
-      c[0] += cfl[0];
+      c[0] += pkpm_closure_cell_rate(rate_coef, num_nodes, pkpm_vel_map_vmap(&vm, v));
     }
     if (null > 0) {
       atomicAdd(num_null, null);
@@ -70,7 +77,7 @@ gkyl_dg_calc_pkpm_vars_closure_cu_kernel(
 int
 gkyl_dg_calc_pkpm_vars_closure_cu(
   struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,
-  const struct gkyl_range *phase_range, const struct gkyl_rect_grid *phase_grid,
+  const struct gkyl_range *phase_range, const struct gkyl_vlasov_velocity_map *vel_map,
   const struct gkyl_array *norm_moms, const struct gkyl_array *rhs_moms,
   const struct gkyl_array *bvar, const struct gkyl_array *wnode, const struct gkyl_array *theta,
   const struct gkyl_array *fin, struct gkyl_array *c_0, struct gkyl_array *alpha_0,
@@ -78,13 +85,15 @@ gkyl_dg_calc_pkpm_vars_closure_cu(
   struct gkyl_array *cflrate
 )
 {
-  int cdim = conf_range->ndim;
+  double w_lo, w_up;
+  pkpm_vel_map_bounds(vel_map, &w_lo, &w_up);
   gkyl_cu_memset(up->num_null_rho_dev, 0, sizeof(int));
   unsigned long long one = 0x3FF0000000000000ULL; // bit pattern of 1.0
   gkyl_cu_memcpy(up->closure_cond_min_dev, &one, sizeof(unsigned long long), GKYL_CU_MEMCPY_H2D);
   gkyl_dg_calc_pkpm_vars_closure_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
-    up->on_dev, *conf_range, *phase_range, phase_grid->lower[cdim], phase_grid->upper[cdim],
-    phase_grid->dx[cdim], norm_moms->on_dev, rhs_moms->on_dev, bvar->on_dev, wnode->on_dev,
+    up->on_dev, *conf_range, *phase_range, w_lo, w_up,
+    pkpm_vel_map_dev(&vel_map->local_vel, vel_map), norm_moms->on_dev, rhs_moms->on_dev,
+    bvar->on_dev, wnode->on_dev,
     theta->on_dev, fin->on_dev, c_0->on_dev, alpha_0->on_dev, c_h->on_dev, a_perp->on_dev,
     vel_flux_surf->on_dev, cflrate->on_dev, up->num_null_rho_dev, up->closure_cond_min_dev
   );

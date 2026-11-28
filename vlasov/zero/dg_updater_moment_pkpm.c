@@ -31,6 +31,8 @@ gkyl_dg_updater_moment_pkpm_inew(const struct gkyl_dg_updater_moment_pkpm_inp *i
   up->type = gkyl_mom_pkpm_inew(&(struct gkyl_mom_pkpm_inp){
     .conf_basis = inp->conf_basis,
     .phase_basis = inp->phase_basis,
+    .vel_range = inp->vel_range,
+    .vel_map = inp->vel_map,
     .mass = inp->mass,
     .is_diag = inp->is_diag,
     .use_gpu = inp->use_gpu,

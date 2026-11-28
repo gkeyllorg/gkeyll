@@ -3,13 +3,15 @@
 #include <gkyl_array.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
+#include <gkyl_vlasov_velocity_map.h>
 
 // Object type
 typedef struct gkyl_pkpm_lte gkyl_pkpm_lte;
 
 // Input of the updater, packaged as a struct.
 struct gkyl_pkpm_lte_inp {
-  const struct gkyl_rect_grid *vel_grid; // 1V grid of the normalized velocity w
+  const struct gkyl_vlasov_velocity_map
+    *vel_map; // velocity map of the normalized velocity w (the identity map on a uniform grid)
   const struct gkyl_range *vel_range; // velocity range of the output arrays
   int num_quad; // quadrature points per velocity cell
   double eps; // tolerance of the correction (relative error of the moments)
@@ -25,7 +27,9 @@ struct gkyl_pkpm_lte_status {
 
 /**
  * Create an updater for a Maxwellian in w at one configuration-space node: its projection on the
- * p=2 velocity basis, its moments and the correction of those moments.
+ * p=2 velocity basis, its moments and the correction of those moments. The cells are the
+ * physical ones of the velocity map and the output is the Maxwellian itself, without the
+ * velocity-space Jacobian of the stored distributions.
  *
  * @param inp Input parameters.
  * @return New updater pointer.

@@ -13,6 +13,11 @@
 //    values: the nodes of a cell do not couple.
 // 3. In 1x, convergence to the operator applied to smooth distributions as the velocity grid is
 //    refined.
+// 4. In 1x, blocks that are quadratic in w, which the velocity basis holds: away from the two
+//    ends of the grid the operator is the projection of the exact one, to round-off.
+// Every check runs on a uniform velocity grid (the identity velocity map) and on cells of unequal
+// width (a continuous map, linear in each cell). The arrays hold the stored blocks, the velocity
+// Jacobian of the cell times h; the checks are on h and on its rate, in the physical velocity.
 #include <math.h>
 #include <stdlib.h>
 
@@ -26,6 +31,7 @@
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_util.h>
+#include <gkyl_vlasov_velocity_map.h>
 
 #define NB 8 // blocks of the distribution functions
 #define NVM 3 // velocity modes of a node
@@ -61,19 +67,33 @@ coupling(int c, double nu, double vtsq, const double *h)
   return 4.0 * nu * vtsq * h[c - 3] - 3.0 * nu * h[c];
 }
 
+// A velocity map with cells of unequal width, narrowest at zero: w = zeta (0.4 + 0.6 |zeta| / zeta_max).
+static void
+eval_stretched_vmap(double t, const double *zc, double *restrict vp, void *ctx)
+{
+  double zeta_max = *(double *)ctx;
+  vp[0] = zc[0] * (0.4 + 0.6 * fabs(zc[0]) / zeta_max);
+}
+
 // One application of the operator on a grid of num_cells^cdim configuration cells and num_vel
-// velocity cells: the node values of nu and [u, vtsq], the nodal form of the distributions and the
-// outputs.
+// velocity cells: the node values of nu and [u, vtsq], the nodal form of the stored distributions
+// and the outputs. The velocity cells are the image of a uniform grid on [w_lo, w_up] under the
+// velocity map; w_ends are the physical ends of the grid.
 struct lbo_case {
   int cdim, num_nodes, num_basis, num_vel;
   struct gkyl_basis cbasis, pbasis;
   struct gkyl_rect_grid phase_grid;
-  struct gkyl_range crange, crange_ext, prange, prange_ext;
+  struct gkyl_range crange, crange_ext, prange, prange_ext, vrange;
+  struct gkyl_vlasov_velocity_map *vel_map;
+  double zeta_max, w_ends[2];
   struct gkyl_array *nu, *prim, *fnodal, *rhs, *cfl;
 };
 
+// stretched: the map eval_stretched_vmap in place of the identity map.
 static void
-case_init(struct lbo_case *s, int cdim, int num_cells, int num_vel, double w_lo, double w_up)
+case_init(
+  struct lbo_case *s, int cdim, int num_cells, int num_vel, double w_lo, double w_up, bool stretched
+)
 {
   s->cdim = cdim;
   s->num_nodes = 1 << cdim;
@@ -100,6 +120,21 @@ case_init(struct lbo_case *s, int cdim, int num_cells, int num_vel, double w_lo,
   gkyl_create_grid_ranges(&conf_grid, ghost, &s->crange_ext, &s->crange);
   gkyl_create_grid_ranges(&s->phase_grid, ghost, &s->prange_ext, &s->prange);
 
+  struct gkyl_rect_grid vel_grid;
+  gkyl_rect_grid_init(&vel_grid, 1, &lower[cdim], &upper[cdim], &cells[cdim]);
+  struct gkyl_range vrange_ext;
+  gkyl_create_grid_ranges(&vel_grid, &ghost[cdim], &vrange_ext, &s->vrange);
+  struct gkyl_basis vel_basis;
+  gkyl_cart_modal_serendip(&vel_basis, 1, 2);
+  s->zeta_max = fmax(fabs(w_lo), fabs(w_up));
+  struct gkyl_vlasov_velocity_map_inp inp_vmap[GKYL_MAX_CDIM] = {
+    {.eval_vmap = stretched ? eval_stretched_vmap : 0, .ctx = &s->zeta_max},
+  };
+  s->vel_map =
+    gkyl_vlasov_velocity_map_new(&vel_grid, &s->vrange, &vel_basis, inp_vmap, false, false);
+  gkyl_vlasov_velocity_map_eval_c2p(s->vel_map, &w_lo, &s->w_ends[0]);
+  gkyl_vlasov_velocity_map_eval_c2p(s->vel_map, &w_up, &s->w_ends[1]);
+
   s->nu = gkyl_array_new(GKYL_DOUBLE, s->num_nodes, s->crange_ext.volume);
   s->prim = gkyl_array_new(GKYL_DOUBLE, 2 * s->num_nodes, s->crange_ext.volume);
   s->fnodal = gkyl_array_new(GKYL_DOUBLE, NB * s->num_basis, s->prange_ext.volume);
@@ -108,6 +143,17 @@ case_init(struct lbo_case *s, int cdim, int num_cells, int num_vel, double w_lo,
   gkyl_array_clear(s->nu, 0.0);
   gkyl_array_clear(s->prim, 0.0);
   gkyl_array_clear(s->fnodal, 0.0);
+}
+
+// The physical centre and width of velocity cell vel_idx and its Jacobian.
+static void
+case_vel_cell(const struct lbo_case *s, int vel_idx, double *w_cell, double *dw, double *jacob)
+{
+  long vloc = gkyl_range_idx(&s->vrange, &vel_idx);
+  const double *vmap = gkyl_array_cfetch(s->vel_map->vmap, vloc);
+  *w_cell = sqrt(0.5) * vmap[0];
+  *dw = sqrt(6.0) * vmap[1];
+  *jacob = ((const double *)gkyl_array_cfetch(s->vel_map->jacob_vel, vloc))[0];
 }
 
 static void
@@ -119,6 +165,8 @@ case_advance(struct lbo_case *s)
       .conf_basis = &s->cbasis,
       .phase_basis = &s->pbasis,
       .conf_range = &s->crange,
+      .vel_range = &s->vrange,
+      .vel_map = s->vel_map,
       .nu = s->nu,
       .prim_moms = s->prim,
       .use_gpu = false,
@@ -132,6 +180,7 @@ case_advance(struct lbo_case *s)
 static void
 case_release(struct lbo_case *s)
 {
+  gkyl_vlasov_velocity_map_release(s->vel_map);
   gkyl_array_release(s->nu);
   gkyl_array_release(s->prim);
   gkyl_array_release(s->fnodal);
@@ -164,9 +213,9 @@ case_randomize(struct lbo_case *s)
   }
 }
 
-// Moments [int g dw, int w g dw, int w^2 g dw] over the velocity grid of the eight blocks of an
-// array in the nodal form at node q of a configuration cell, and the block values at the two ends
-// of the velocity grid.
+// Moments [int g dw, int w g dw, int w^2 g dw] over the velocity grid of the eight blocks g of an
+// array of stored blocks (the Jacobian times g) in the nodal form at node q of a configuration
+// cell, and the values of g at the two ends of the velocity grid.
 static void
 node_moments(
   const struct lbo_case *s, const struct gkyl_array *arr, const int *conf_idx, int q,
@@ -180,17 +229,17 @@ node_moments(
   for (int c = 0; c < NB; ++c) {
     moms[c][0] = moms[c][1] = moms[c][2] = 0.0;
   }
-  double dw = s->phase_grid.dx[cdim], xc[GKYL_MAX_DIM], modes[NVM];
+  double w_cell, dw, jacob, modes[NVM];
   for (int k = s->prange.lower[cdim]; k <= s->prange.upper[cdim]; ++k) {
     idx[cdim] = k;
-    gkyl_rect_grid_cell_center(&s->phase_grid, idx, xc);
+    case_vel_cell(s, k, &w_cell, &dw, &jacob);
     const double *arr_d = gkyl_array_cfetch(arr, gkyl_range_idx(&s->prange, idx));
     for (int c = 0; c < NB; ++c) {
       const double *coef = &arr_d[c * s->num_basis + q * NVM];
       for (int g = 0; g < 3; ++g) {
-        double eta = gkyl_gauss_ordinates_3[g], w = xc[cdim] + 0.5 * dw * eta;
+        double eta = gkyl_gauss_ordinates_3[g], w = w_cell + 0.5 * dw * eta;
         vel_modes(eta, modes);
-        double val = coef[0] * modes[0] + coef[1] * modes[1] + coef[2] * modes[2];
+        double val = (coef[0] * modes[0] + coef[1] * modes[1] + coef[2] * modes[2]) / jacob;
         double wt = 0.5 * dw * gkyl_gauss_weights_3[g];
         moms[c][0] += wt * val;
         moms[c][1] += wt * w * val;
@@ -198,22 +247,23 @@ node_moments(
       }
       if (k == s->prange.lower[cdim]) {
         vel_modes(-1.0, modes);
-        ends[c][0] = coef[0] * modes[0] + coef[1] * modes[1] + coef[2] * modes[2];
+        ends[c][0] = (coef[0] * modes[0] + coef[1] * modes[1] + coef[2] * modes[2]) / jacob;
       }
       if (k == s->prange.upper[cdim]) {
         vel_modes(1.0, modes);
-        ends[c][1] = coef[0] * modes[0] + coef[1] * modes[1] + coef[2] * modes[2];
+        ends[c][1] = (coef[0] * modes[0] + coef[1] * modes[1] + coef[2] * modes[2]) / jacob;
       }
     }
   }
 }
 
 static void
-test_moments(int cdim)
+test_moments(int cdim, bool stretched)
 {
   struct lbo_case s;
-  double w_lo = -2.0, w_up = 2.5;
-  case_init(&s, cdim, 2, 6, w_lo, w_up);
+  case_init(&s, cdim, 2, 6, -2.0, 2.5, stretched);
+  TEST_CHECK(s.vel_map->is_identity == !stretched);
+  double w_lo = s.w_ends[0], w_up = s.w_ends[1];
   case_randomize(&s);
   case_advance(&s);
   int nn = s.num_nodes;
@@ -255,16 +305,18 @@ test_moments(int cdim)
   TEST_CHECK(err_mom < 1.0e-13 * max_mom);
   TEST_MSG("cdim %d: moments of the operator off by %g (largest %g)", cdim, err_mom, max_mom);
 
-  // largest node rate: 2.5 (2/dv) nu |u - w_c| + 3 nu + 9 (2/dv)^2 nu vtsq
+  // largest node rate: 2.5 (2/dw) nu |u - w_c| + 3 nu + 9 (2/dw)^2 nu vtsq, with the physical
+  // centre and width of the velocity cell
   double err_cfl = 0.0, max_cfl = 0.0;
   gkyl_range_iter_init(&iter, &s.prange);
   while (gkyl_range_iter_next(&iter)) {
     long cloc = gkyl_range_idx(&s.crange, iter.idx);
     const double *nu_d = gkyl_array_cfetch(s.nu, cloc), *prim_d = gkyl_array_cfetch(s.prim, cloc);
-    double xc[GKYL_MAX_DIM], rdv = 2.0 / s.phase_grid.dx[cdim], rate_max = 0.0;
-    gkyl_rect_grid_cell_center(&s.phase_grid, iter.idx, xc);
+    double w_cell, dw, jacob, rate_max = 0.0;
+    case_vel_cell(&s, iter.idx[cdim], &w_cell, &dw, &jacob);
+    double rdv = 2.0 / dw;
     for (int q = 0; q < nn; ++q) {
-      double rate = 2.5 * rdv * nu_d[q] * fabs(prim_d[q] - xc[cdim]) + 3.0 * nu_d[q] +
+      double rate = 2.5 * rdv * nu_d[q] * fabs(prim_d[q] - w_cell) + 3.0 * nu_d[q] +
                     9.0 * rdv * rdv * nu_d[q] * prim_d[nn + q];
       rate_max = fmax(rate_max, rate);
     }
@@ -281,15 +333,15 @@ test_moments(int cdim)
 // The nodes of the cells of a cdim-dimensional case, numbered cell by cell, laid out as the nodes
 // of a 1x case with the same velocity grid: node g is node g % 2 of the 1x cell g / 2.
 static void
-test_nodes_uncoupled(int cdim)
+test_nodes_uncoupled(int cdim, bool stretched)
 {
   struct lbo_case s, s1;
   double w_lo = -2.0, w_up = 2.5;
   int num_vel = 6;
-  case_init(&s, cdim, 2, num_vel, w_lo, w_up);
+  case_init(&s, cdim, 2, num_vel, w_lo, w_up, stretched);
   case_randomize(&s);
   int nn = s.num_nodes, num_cells_1x = (int)s.crange.volume * nn / 2;
-  case_init(&s1, 1, num_cells_1x, num_vel, w_lo, w_up);
+  case_init(&s1, 1, num_cells_1x, num_vel, w_lo, w_up, stretched);
 
   struct gkyl_range_iter iter;
   long cell = 0;
@@ -380,14 +432,29 @@ smooth_block(int c, double w, double *h, double *dh, double *ddh)
   *ddh = ((w - center) * (w - center) / (var * var) - 1.0 / var) * val;
 }
 
-// Largest difference, over the velocity modes of all cells, nodes and blocks, between the operator
-// and the projection of d_w[nu (w - u) h + nu vtsq d_w h] + S for the smooth state.
+// Block c of the quadratic state, with its first two derivatives.
+static void
+quadratic_block(int c, double w, double *h, double *dh, double *ddh)
+{
+  double coef[3] = {1.0 + 0.3 * c, 0.4 - 0.2 * c, 0.5 + 0.1 * c * (c - 4)};
+  *h = coef[0] + coef[1] * w + coef[2] * w * w;
+  *dh = coef[1] + 2.0 * coef[2] * w;
+  *ddh = 2.0 * coef[2];
+}
+
+typedef void (*block_func_t)(int c, double w, double *h, double *dh, double *ddh);
+
+// Largest difference, over the velocity modes of the cells, nodes and blocks, between the operator
+// and the projection of d_w[nu (w - u) h + nu vtsq d_w h] + S for the state block_func on a grid
+// of num_vel cells to w_max; skip_ends leaves out the two cells at the ends of the grid.
 static double
-smooth_error(int num_vel, double *max_val)
+operator_error(
+  int num_vel, double w_max, bool stretched, block_func_t block_func, bool skip_ends,
+  double *max_val
+)
 {
   struct lbo_case s;
-  double w_lo = -7.0, w_up = 7.0;
-  case_init(&s, 1, 1, num_vel, w_lo, w_up);
+  case_init(&s, 1, 1, num_vel, -w_max, w_max, stretched);
   const double nu_n[2] = {2.0, 1.3}, u_n[2] = {0.3, -0.4}, vtsq_n[2] = {1.2, 0.8};
   int cidx[1] = {s.crange.lower[0]};
   long cloc = gkyl_range_idx(&s.crange, cidx);
@@ -400,26 +467,26 @@ smooth_error(int num_vel, double *max_val)
 
   struct gkyl_array *ref = gkyl_array_new(GKYL_DOUBLE, NB * s.num_basis, s.prange_ext.volume);
   gkyl_array_clear(ref, 0.0);
-  double dw = s.phase_grid.dx[1], xc[2], modes[NVM];
+  double w_cell, dw, jacob, modes[NVM];
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &s.prange);
   while (gkyl_range_iter_next(&iter)) {
     long ploc = gkyl_range_idx(&s.prange, iter.idx);
     double *f_d = gkyl_array_fetch(s.fnodal, ploc), *ref_d = gkyl_array_fetch(ref, ploc);
-    gkyl_rect_grid_cell_center(&s.phase_grid, iter.idx, xc);
+    case_vel_cell(&s, iter.idx[1], &w_cell, &dw, &jacob);
     for (int g = 0; g < 5; ++g) {
-      double eta = gkyl_gauss_ordinates_5[g], w = xc[1] + 0.5 * dw * eta;
+      double eta = gkyl_gauss_ordinates_5[g], w = w_cell + 0.5 * dw * eta;
       vel_modes(eta, modes);
       double h[NB], dh[NB], ddh[NB];
       for (int c = 0; c < NB; ++c) {
-        smooth_block(c, w, &h[c], &dh[c], &ddh[c]);
+        block_func(c, w, &h[c], &dh[c], &ddh[c]);
       }
       for (int q = 0; q < 2; ++q) {
         for (int c = 0; c < NB; ++c) {
           double op = nu_n[q] * (h[c] + (w - u_n[q]) * dh[c]) + nu_n[q] * vtsq_n[q] * ddh[c] +
                       coupling(c, nu_n[q], vtsq_n[q], h);
           for (int j = 0; j < NVM; ++j) {
-            f_d[c * s.num_basis + q * NVM + j] += gkyl_gauss_weights_5[g] * modes[j] * h[c];
+            f_d[c * s.num_basis + q * NVM + j] += jacob * gkyl_gauss_weights_5[g] * modes[j] * h[c];
             ref_d[c * s.num_basis + q * NVM + j] += gkyl_gauss_weights_5[g] * modes[j] * op;
           }
         }
@@ -434,8 +501,10 @@ smooth_error(int num_vel, double *max_val)
   while (gkyl_range_iter_next(&iter)) {
     long ploc = gkyl_range_idx(&s.prange, iter.idx);
     const double *rhs_d = gkyl_array_cfetch(s.rhs, ploc), *ref_d = gkyl_array_cfetch(ref, ploc);
-    for (int i = 0; i < NB * s.num_basis; ++i) {
-      err = fmax(err, fabs(rhs_d[i] - ref_d[i]));
+    case_vel_cell(&s, iter.idx[1], &w_cell, &dw, &jacob);
+    bool is_end = iter.idx[1] == s.prange.lower[1] || iter.idx[1] == s.prange.upper[1];
+    for (int i = 0; i < (skip_ends && is_end ? 0 : NB * s.num_basis); ++i) {
+      err = fmax(err, fabs(rhs_d[i] / jacob - ref_d[i]));
       *max_val = fmax(*max_val, fabs(ref_d[i]));
     }
   }
@@ -444,12 +513,17 @@ smooth_error(int num_vel, double *max_val)
   return err;
 }
 
+// The largest difference of a mode falls by a factor near 4 when the cells are halved, on the
+// uniform grid and on the cells of unequal width alike (which needs the recovery on the physical
+// cells: one in the computational coordinate conserves but does not converge).
 static void
-test_smooth(void)
+test_smooth(bool stretched)
 {
   double max_val[3];
   double err[3] = {
-    smooth_error(56, &max_val[0]), smooth_error(112, &max_val[1]), smooth_error(224, &max_val[2])
+    operator_error(56, 7.0, stretched, smooth_block, false, &max_val[0]),
+    operator_error(112, 7.0, stretched, smooth_block, false, &max_val[1]),
+    operator_error(224, 7.0, stretched, smooth_block, false, &max_val[2])
   };
   TEST_CHECK(err[0] / err[1] > 3.0 && err[1] / err[2] > 3.0);
   TEST_MSG(
@@ -459,42 +533,108 @@ test_smooth(void)
   TEST_CHECK(err[2] < 1.0e-3 * max_val[2]);
 }
 
+// The drag changes direction inside the grid (the node flows are 0.3 and -0.4), so both upwind
+// choices are in the check.
+static void
+test_quadratic(bool stretched)
+{
+  double max_val, err = operator_error(12, 4.0, stretched, quadratic_block, true, &max_val);
+  TEST_CHECK(max_val > 1.0);
+  TEST_CHECK(err < 1.0e-12 * max_val);
+  TEST_MSG("operator on quadratic blocks off by %g (largest %g)", err, max_val);
+}
+
 static void
 test_moments_1x(void)
 {
-  test_moments(1);
+  test_moments(1, false);
 }
 
 static void
 test_moments_2x(void)
 {
-  test_moments(2);
+  test_moments(2, false);
 }
 
 static void
 test_moments_3x(void)
 {
-  test_moments(3);
+  test_moments(3, false);
+}
+
+static void
+test_moments_vmap_1x(void)
+{
+  test_moments(1, true);
+}
+
+static void
+test_moments_vmap_2x(void)
+{
+  test_moments(2, true);
+}
+
+static void
+test_moments_vmap_3x(void)
+{
+  test_moments(3, true);
 }
 
 static void
 test_nodes_uncoupled_2x(void)
 {
-  test_nodes_uncoupled(2);
+  test_nodes_uncoupled(2, false);
 }
 
 static void
 test_nodes_uncoupled_3x(void)
 {
-  test_nodes_uncoupled(3);
+  test_nodes_uncoupled(3, false);
+}
+
+static void
+test_nodes_uncoupled_vmap_2x(void)
+{
+  test_nodes_uncoupled(2, true);
+}
+
+static void
+test_smooth_uniform(void)
+{
+  test_smooth(false);
+}
+
+static void
+test_smooth_vmap(void)
+{
+  test_smooth(true);
+}
+
+static void
+test_quadratic_uniform(void)
+{
+  test_quadratic(false);
+}
+
+static void
+test_quadratic_vmap(void)
+{
+  test_quadratic(true);
 }
 
 TEST_LIST = {
   {"moments_1x", test_moments_1x},
   {"moments_2x", test_moments_2x},
   {"moments_3x", test_moments_3x},
+  {"moments_vmap_1x", test_moments_vmap_1x},
+  {"moments_vmap_2x", test_moments_vmap_2x},
+  {"moments_vmap_3x", test_moments_vmap_3x},
   {"nodes_uncoupled_2x", test_nodes_uncoupled_2x},
   {"nodes_uncoupled_3x", test_nodes_uncoupled_3x},
-  {"smooth", test_smooth},
+  {"nodes_uncoupled_vmap_2x", test_nodes_uncoupled_vmap_2x},
+  {"smooth", test_smooth_uniform},
+  {"smooth_vmap", test_smooth_vmap},
+  {"quadratic", test_quadratic_uniform},
+  {"quadratic_vmap", test_quadratic_vmap},
   {NULL, NULL}
 };

@@ -23,6 +23,7 @@ gkyl_dg_pkpm_kinetic_conf_free(const struct gkyl_ref_count *ref)
 
   struct dg_pkpm_kinetic_conf *pkpm = container_of(base, struct dg_pkpm_kinetic_conf, eqn);
   gkyl_vlasov_position_map_release(pkpm->pos_map);
+  pkpm_vel_map_release(&pkpm->vel_map);
   gkyl_array_release(pkpm->bvar);
   gkyl_array_release(pkpm->u);
   gkyl_array_release(pkpm->xi);
@@ -68,6 +69,7 @@ gkyl_dg_pkpm_kinetic_conf_inew(const struct gkyl_dg_pkpm_kinetic_conf_inp *inp)
   assert(inp->pos_map);
   pkpm->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
   pkpm->jacob_pos = inp->pos_map->jacob_pos;
+  pkpm->vel_map = pkpm_vel_map_host(inp->vel_range, inp->vel_map);
 
   pkpm->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(pkpm->eqn.flags);

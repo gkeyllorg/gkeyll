@@ -26,20 +26,49 @@ mkarr(long nc, long size)
   return gkyl_array_new(GKYL_DOUBLE, nc, size);
 }
 
+// A velocity map with cells of unequal width, narrowest at zero: w = zeta (0.4 + 0.6 |zeta| / 12)
+// (the grids of the tests that use it end at 12).
+static void
+eval_stretched_vmap(double t, const double *zc, double *restrict vp, void *ctx)
+{
+  vp[0] = zc[0] * (0.4 + 0.6 * fabs(zc[0]) / 12.0);
+}
+
+// The velocity map of the velocity direction of a phase grid, with its range: vmap, or the
+// identity map (a uniform grid of the normalized velocity) without one.
+static struct gkyl_vlasov_velocity_map *
+make_vel_map(const struct gkyl_rect_grid *pgrid, struct gkyl_range *vlocal, evalf_t vmap)
+{
+  int cdim = pgrid->ndim - 1;
+  struct gkyl_rect_grid vgrid;
+  gkyl_rect_grid_init(&vgrid, 1, &pgrid->lower[cdim], &pgrid->upper[cdim], &pgrid->cells[cdim]);
+  int vghost[] = {0};
+  struct gkyl_range vlocal_ext;
+  gkyl_create_grid_ranges(&vgrid, vghost, &vlocal_ext, vlocal);
+  struct gkyl_basis vbasis;
+  gkyl_cart_modal_serendip(&vbasis, 1, 2);
+  struct gkyl_vlasov_velocity_map_inp inp_vmap[GKYL_MAX_CDIM] = {{.eval_vmap = vmap}};
+  return gkyl_vlasov_velocity_map_new(&vgrid, vlocal, &vbasis, inp_vmap, false, false);
+}
+
 struct test_setup {
   int cdim, pdim, nv, nc, np, nk, na;
   struct gkyl_vlasov_position_map *pos_map;
   struct gkyl_rect_grid cgrid, pgrid;
   struct gkyl_basis cbasis, pbasis;
-  struct gkyl_range clocal, clocal_ext, plocal, plocal_ext;
+  struct gkyl_range clocal, clocal_ext, plocal, plocal_ext, vlocal;
+  struct gkyl_vlasov_velocity_map *vel_map;
   struct gkyl_array *bvar, *fluid, *u, *xi, *theta, *f, *flux, *fluid_flux, *rate_f, *rate_fluid,
     *cfl_f, *cfl_fluid, *blend;
   struct gkyl_dg_pkpm_remap_flux_surf *up;
 };
 
-// Setup with a position map in every direction (pmap = NULL: the identity map).
+// Setup with a position map in every direction and a velocity map (pmap, vmap = NULL: the
+// identity maps).
 static void
-setup_cells_map(struct test_setup *s, int cdim, int nv, double wmax, const int *nx, evalf_t pmap)
+setup_cells_maps(
+  struct test_setup *s, int cdim, int nv, double wmax, const int *nx, evalf_t pmap, evalf_t vmap
+)
 {
   int pdim = cdim + 1;
   s->cdim = cdim;
@@ -92,11 +121,14 @@ setup_cells_map(struct test_setup *s, int cdim, int nv, double wmax, const int *
   gkyl_array_clear(s->cfl_f, 0.0);
   gkyl_array_clear(s->cfl_fluid, 0.0);
 
+  s->vel_map = make_vel_map(&s->pgrid, &s->vlocal, vmap);
   struct gkyl_dg_pkpm_remap_flux_surf_inp inp = {
     .phase_grid = &s->pgrid,
     .conf_basis = &s->cbasis,
     .phase_basis = &s->pbasis,
     .pos_map = s->pos_map,
+    .vel_range = &s->vlocal,
+    .vel_map = s->vel_map,
     .num_face_nodes = 5,
     .use_gpu = false,
   };
@@ -111,9 +143,26 @@ setup_cells_map(struct test_setup *s, int cdim, int nv, double wmax, const int *
 }
 
 static void
+setup_cells_map(struct test_setup *s, int cdim, int nv, double wmax, const int *nx, evalf_t pmap)
+{
+  setup_cells_maps(s, cdim, nv, wmax, nx, pmap, NULL);
+}
+
+static void
 setup_cells(struct test_setup *s, int cdim, int nv, double wmax, const int *nx)
 {
   setup_cells_map(s, cdim, nv, wmax, nx, NULL);
+}
+
+// The physical centre and width of velocity cell vel_idx and its Jacobian.
+static void
+vel_cell(const struct test_setup *s, int vel_idx, double *w_cell, double *dw, double *jacob)
+{
+  long vloc = gkyl_range_idx(&s->vlocal, &vel_idx);
+  const double *vmap = gkyl_array_cfetch(s->vel_map->vmap, vloc);
+  *w_cell = sqrt(0.5) * vmap[0];
+  *dw = sqrt(6.0) * vmap[1];
+  *jacob = ((const double *)gkyl_array_cfetch(s->vel_map->jacob_vel, vloc))[0];
 }
 
 static void
@@ -128,6 +177,7 @@ teardown(struct test_setup *s)
 {
   gkyl_dg_pkpm_remap_flux_surf_release(s->up);
   gkyl_vlasov_position_map_release(s->pos_map);
+  gkyl_vlasov_velocity_map_release(s->vel_map);
   gkyl_array_release(s->bvar);
   gkyl_array_release(s->fluid);
   gkyl_array_release(s->u);
@@ -468,12 +518,16 @@ test_steady_shift(void)
 }
 
 // 3. With no flux outside either grid, each side's kinetic flux has the moments of the fluid flux
-// when mapped with that side's own frame.
-void
-test_moments(void)
+// when mapped with that side's own frame. With vmap the velocity cells are of unequal width: the
+// blocks and the flux are stored with the velocity Jacobian of their cell, and the moments are
+// those of the flux over that Jacobian in the physical velocity.
+static void
+test_moments_on(evalf_t vmap)
 {
   struct test_setup s;
-  setup(&s, 1, 24, 12.0);
+  const int nx[3] = {4, 3, 3};
+  setup_cells_maps(&s, 1, 24, 12.0, nx, NULL, vmap);
+  TEST_CHECK(s.vel_map->is_identity == (vmap == NULL));
   const double rho[2] = {1.0, 3.0}, xi[2] = {1.0, 1.7};
   const double us[2][3] = {{0.2, 0.4, -0.3}, {1.3, -0.5, 0.6}};
   double b[3] = {1.0, 0.0, 0.0};
@@ -484,13 +538,13 @@ test_moments(void)
     set_frame(&s, gkyl_range_idx(&s.clocal_ext, iter.idx), rho[par], us[par], xi[par], b, 1.0);
   }
   srand(99);
-  double xc[2];
+  double w_cell, dw, jacob;
   gkyl_range_iter_init(&iter, &s.plocal_ext);
   while (gkyl_range_iter_next(&iter)) {
     double *f = gkyl_array_fetch(s.f, gkyl_range_idx(&s.plocal_ext, iter.idx));
-    gkyl_rect_grid_cell_center(&s.pgrid, iter.idx, xc);
+    vel_cell(&s, iter.idx[1], &w_cell, &dw, &jacob);
     for (int k = 0; k < 8 * s.np; ++k) {
-      f[k] = fabs(xc[1]) < 3.0 ? 2.0 * rand() / RAND_MAX - 1.0 : 0.0;
+      f[k] = fabs(w_cell) < 3.0 ? 2.0 * rand() / RAND_MAX - 1.0 : 0.0;
     }
     // the first-harmonic blocks are perpendicular to b = e_x
     for (int k = 0; k < s.np; ++k) {
@@ -508,7 +562,7 @@ test_moments(void)
     leg[j][1] = 1.224744871391589 * gn[j];
     leg[j][2] = 0.7905694150420949 * (3.0 * gn[j] * gn[j] - 1.0);
   }
-  double dw = s.pgrid.dx[1], max_err = 0.0, max_val = 0.0;
+  double max_err = 0.0, max_val = 0.0;
   for (int ix = s.clocal.lower[0]; ix <= s.clocal.upper[0]; ++ix) {
     // the face between ix - 1 and ix: sides 0 and 1
     long cloc = gkyl_range_idx(&s.clocal_ext, &ix);
@@ -519,14 +573,14 @@ test_moments(void)
       double mom[7] = {0.0};
       for (int k = s.plocal.lower[1]; k <= s.plocal.upper[1]; ++k) {
         int pidx[2] = {ix, k};
-        gkyl_rect_grid_cell_center(&s.pgrid, pidx, xc);
+        vel_cell(&s, k, &w_cell, &dw, &jacob);
         const double *flux = gkyl_array_cfetch(s.flux, gkyl_range_idx(&s.plocal_ext, pidx));
         double cc[8][3];
         for (int c = 0; c < 8; ++c) {
           stored_to_legendre_1x(&flux[side * 8 * s.nk + c * s.nk], cc[c]);
         }
         for (int j = 0; j < 3; ++j) {
-          double wq = xc[1] + 0.5 * dw * gn[j], wgt = 0.5 * dw * gw[j], val[8];
+          double wq = w_cell + 0.5 * dw * gn[j], wgt = 0.5 * dw * gw[j] / jacob, val[8];
           for (int c = 0; c < 8; ++c) {
             val[c] = cc[c][0] * leg[j][0] + cc[c][1] * leg[j][1] + cc[c][2] * leg[j][2];
           }
@@ -551,6 +605,18 @@ test_moments(void)
   TEST_CHECK(max_err < 1e-12 * max_val);
   TEST_MSG("moments: %g of %g", max_err, max_val);
   teardown(&s);
+}
+
+void
+test_moments(void)
+{
+  test_moments_on(NULL);
+}
+
+void
+test_moments_vmap(void)
+{
+  test_moments_on(eval_stretched_vmap);
 }
 
 // 4. A reflecting wall (mirror ghost: u_n reversed, f(x, w) -> f(-x, -w)) has no normal mass flux.
@@ -947,7 +1013,8 @@ test_rate_larger_face(void)
 {
   enum { NUM_CELLS = 6, NUM_LO = 3, NV = 8 };
   struct rate_frame frames[2] = {
-    {.rho = 1.0, .u = {0.4, 0.0, 0.0}, .xi = 1.0}, {.rho = 0.5, .u = {-2.6, 0.0, 0.0}, .xi = 0.7}
+    {.rho = 1.0, .u = {0.4, 0.0, 0.0}, .xi = 1.0},
+    {.rho = 0.5, .u = {-2.6, 0.0, 0.0}, .xi = 0.7},
   };
   struct rate_frame frames_lo[2] = {frames[0], frames[0]}, frames_up[2] = {frames[1], frames[1]};
   double kin_lo[NUM_CELLS * NV], fluid_lo[NUM_CELLS], kin_up[NUM_CELLS * NV], fluid_up[NUM_CELLS];
@@ -1216,7 +1283,7 @@ test_interval_kernel_dir(int dir)
   const double ends[3][2] = {
     {kinks[0] - 1.3, kinks[0] - 0.2},
     {kinks[0] + 0.1 * span, kinks[1] - 0.15 * span},
-    {kinks[1] + 0.2, kinks[1] + 1.5},
+    {kinks[1] + 0.2, kinks[1] + 1.5}
   };
   // maps of the sides (r, c), and the cell of each side (center, width)
   const double map[2][2] = {{1.2, 0.3}, {0.85, -0.2}}, vcell[2][2] = {{0.4, 1.5}, {-0.3, 1.1}};
@@ -1261,8 +1328,7 @@ test_interval_kernel_dir(int dir)
         for (int s = 0; s < 2; ++s) {
           eta[s] = 2.0 * (map[s][0] * wb + map[s][1] - vcell[s][0]) / vcell[s][1];
           for (int c = 0; c < 8; ++c) {
-            X[s][c] =
-              Y[s][c] + Y[s][8 + c] * eta[s] + Y[s][16 + c] * (3.0 * eta[s] * eta[s] - 1.0);
+            X[s][c] = Y[s][c] + Y[s][8 + c] * eta[s] + Y[s][16 + c] * (3.0 * eta[s] * eta[s] - 1.0);
           }
         }
         pkpm_harm_conf_flux(dir, X[0], X[1], wb, fc, 1, phi_l, phi_r, sb);
@@ -1291,11 +1357,10 @@ test_interval_kernel_dir(int dir)
             double w_s = map[s][0] * wb + map[s][1];
             double cM = ci[0] * flux[2] + ci[1] * flux[3] + ci[2] * flux[4];
             double y_f = side[s][PKPM_RF_SIDE_KINV] * flux[0];
-            double y_g = side[s][PKPM_RF_SIDE_EG] *
-                         (flux[1] - cM + 0.5 * side[s][PKPM_RF_SIDE_CC] * flux[0]);
+            double y_g =
+              side[s][PKPM_RF_SIDE_EG] * (flux[1] - cM + 0.5 * side[s][PKPM_RF_SIDE_CC] * flux[0]);
             share_ref[PKPM_RF_SHARE_MOM_TOT + s] += om * fabs(flux[0]) * fabs(w_s);
-            share_ref[PKPM_RF_SHARE_EN_TOT + s] +=
-              om * (fabs(y_f) * w_s * w_s + 2.0 * fabs(y_g));
+            share_ref[PKPM_RF_SHARE_EN_TOT + s] += om * (fabs(y_f) * w_s * w_s + 2.0 * fabs(y_g));
           }
         }
       }
@@ -1320,7 +1385,9 @@ test_interval_kernel_dir(int dir)
     }
     TEST_CHECK(max_val > 0.1);
     TEST_CHECK(max_err < 1e-13 * max_val);
-    TEST_MSG("dir %d regime %d: projection and moments off by %g of %g", dir, regime, max_err, max_val);
+    TEST_MSG(
+      "dir %d regime %d: projection and moments off by %g of %g", dir, regime, max_err, max_val
+    );
     TEST_CHECK(max_share > 0.0);
     TEST_CHECK(max_share_err < 1e-13 * max_share);
     TEST_MSG("dir %d regime %d: shares off by %g of %g", dir, regime, max_share_err, max_share);
@@ -1392,7 +1459,9 @@ test_label_kernel_dir(int dir)
   TEST_CHECK(speed_ref[0] > 0.0 && speed_ref[1] > 0.0);
   TEST_CHECK(fabs(speed[0] - speed_ref[0]) < 1e-14 * speed_ref[0]);
   TEST_CHECK(fabs(speed[1] - speed_ref[1]) < 1e-14 * speed_ref[1]);
-  TEST_MSG("dir %d: speeds %g %g, expected %g %g", dir, speed[0], speed[1], speed_ref[0], speed_ref[1]);
+  TEST_MSG(
+    "dir %d: speeds %g %g, expected %g %g", dir, speed[0], speed[1], speed_ref[0], speed_ref[1]
+  );
   double speed_high[2] = {10.0 * speed_ref[0], 10.0 * speed_ref[1]};
   label_kernels[dir](fc, w_center, dw, X[0], X[1], proj, mom_side[0], mom_side[1], speed_high);
   TEST_CHECK(speed_high[0] == 10.0 * speed_ref[0] && speed_high[1] == 10.0 * speed_ref[1]);
@@ -1500,6 +1569,7 @@ TEST_LIST = {
   {"test_steady_dilation", test_steady_dilation},
   {"test_steady_shift", test_steady_shift},
   {"test_moments", test_moments},
+  {"test_moments_vmap", test_moments_vmap},
   {"test_reflecting_wall", test_reflecting_wall},
   {"test_disjoint_beams", test_disjoint_beams},
   {"test_axis_all", test_axis_all},

@@ -38,6 +38,7 @@ gkyl_dg_pkpm_vel_flux_surf_inew(const struct gkyl_dg_pkpm_vel_flux_surf_inp *inp
 #endif
   struct gkyl_dg_pkpm_vel_flux_surf *up = gkyl_malloc(sizeof(*up));
   gkyl_dg_pkpm_vel_flux_surf_setup(up, inp);
+  up->vel_map = pkpm_vel_map_host(inp->vel_range, inp->vel_map);
   up->vel_nodes = ser_pkpm_vel_flux_nodes_kernels[up->cdim - 1];
   up->vel_flux =
     choose_pkpm_vel_flux_kern(inp->conf_basis->b_type, up->cdim, inp->conf_basis->poly_order);
@@ -83,8 +84,11 @@ gkyl_dg_pkpm_vel_flux_surf_advance(
       idx_l[cdim] = v - 1;
       long pidx = gkyl_range_idx(phase_range, idx), pidx_l = gkyl_range_idx(phase_range, idx_l);
       gkyl_rect_grid_cell_center(&up->phase_grid, idx, xc);
+      // each trace is divided by the Jacobian of its own velocity cell
       up->vel_flux(
-        xc, up->phase_grid.dx, nv, gkyl_array_cfetch(fin, pidx_l), gkyl_array_cfetch(fin, pidx),
+        xc, up->phase_grid.dx, pkpm_vel_map_vmap(&up->vel_map, v),
+        pkpm_vel_map_jacob(&up->vel_map, v - 1), pkpm_vel_map_jacob(&up->vel_map, v), nv,
+        gkyl_array_cfetch(fin, pidx_l), gkyl_array_cfetch(fin, pidx),
         gkyl_array_fetch(vel_flux_surf, pidx)
       );
     }
@@ -100,6 +104,7 @@ gkyl_dg_pkpm_vel_flux_surf_num_surf_basis(const struct gkyl_dg_pkpm_vel_flux_sur
 void
 gkyl_dg_pkpm_vel_flux_surf_release(struct gkyl_dg_pkpm_vel_flux_surf *up)
 {
+  pkpm_vel_map_release(&up->vel_map);
   if (GKYL_IS_CU_ALLOC(up->flags)) {
     gkyl_cu_free(up->on_dev);
   }

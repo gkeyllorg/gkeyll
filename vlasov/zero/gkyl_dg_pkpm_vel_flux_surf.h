@@ -4,6 +4,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
+#include <gkyl_vlasov_velocity_map.h>
 
 // Object type
 typedef struct gkyl_dg_pkpm_vel_flux_surf gkyl_dg_pkpm_vel_flux_surf;
@@ -13,6 +14,9 @@ struct gkyl_dg_pkpm_vel_flux_surf_inp {
   const struct gkyl_rect_grid *phase_grid; // Phase-space grid.
   const struct gkyl_basis *conf_basis; // Configuration-space basis functions (p=1 serendipity).
   const struct gkyl_basis *phase_basis; // Phase-space basis functions (p=1 hybrid, one velocity dimension).
+  const struct gkyl_range *vel_range; // Velocity-space range of the velocity map.
+  const struct gkyl_vlasov_velocity_map
+    *vel_map; // Velocity map of the normalized velocity (the identity map on a uniform grid).
   bool use_gpu; // bool to determine if on GPU.
 };
 

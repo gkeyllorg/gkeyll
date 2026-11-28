@@ -15,6 +15,7 @@ vm_pkpm_species_moment_init_mass(
     .phase_basis = &s->kinetic->basis,
     .conf_range = &app->local,
     .vel_range = &s->kinetic->local_vel,
+    .vel_map = s->kinetic->vel_map,
     .mass = mass,
     .is_diag = is_diag,
     .use_gpu = app->use_gpu,

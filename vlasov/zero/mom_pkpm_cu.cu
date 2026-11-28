@@ -71,6 +71,9 @@ gkyl_mom_pkpm_cu_dev_inew(const struct gkyl_mom_pkpm_inp *inp)
     mom_pkpm->momt.num_mom = 18;
   }
   mom_pkpm->mass = inp->mass;
+  // The device copy of the struct holds the device pointers of the velocity map; its lifetime is
+  // guaranteed by acquiring the object on the host side below.
+  mom_pkpm->vel_map = pkpm_vel_map_dev(inp->vel_range, inp->vel_map);
 
   mom_pkpm->momt.flags = 0;
   GKYL_SET_CU_ALLOC(mom_pkpm->momt.flags);
@@ -82,6 +85,9 @@ gkyl_mom_pkpm_cu_dev_inew(const struct gkyl_mom_pkpm_inp *inp)
   gkyl_cu_memcpy(mom_pkpm_cu, mom_pkpm, sizeof(struct mom_type_pkpm), GKYL_CU_MEMCPY_H2D);
 
   set_cu_ptrs<<<1, 1>>>(mom_pkpm_cu, inp->conf_basis->b_type, cdim, poly_order, inp->is_diag);
+
+  // The host copy keeps the acquired object and the host arrays.
+  mom_pkpm->vel_map = pkpm_vel_map_host(inp->vel_range, inp->vel_map);
 
   mom_pkpm->momt.on_dev = &mom_pkpm_cu->momt;
 

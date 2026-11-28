@@ -7,19 +7,19 @@
 -- LBO collisions act on both species, self- and cross-collisions, at the frequencies the app
 -- computes from the local moments (Spitzer: nu_sr = nu_frac alpha_E (m_s + m_r) / (2 m_s) n_r /
 -- (vtsq_s + vtsq_r)^(3/2), so that m_e n_e nu_ei = m_i n_i nu_ie at every point), with nu_frac =
--- 1.8046e-8 as in the PKPM tests of this problem (vlasov/luareg/rt_pkpm_buneman_1x.lua and
--- rt_pkpm_buneman_explicit_1x.lua). At t = 0 the formula gives nu_ei = 1.000e-4 omega_pe, nu_ie =
--- (m_e/m_i) nu_ei, nu_ee = 5.93e-5 and nu_ii = 3.33e-4; the kinetic operator floors vtsq at dv^2/6
--- of the velocity grid when it forms the frequencies, and the ion cells are 4 vti wide (without the
--- floor, as in the PKPM tests, the formula gives nu_ei = 1.006e-4 and nu_ii = 1.45e-3). The
--- friction slows the drift by 0.32% up to t = 40 (it decays at 8.93e-5 over t <= 20; by the formula
--- nu_ei + nu_ie falls from 1.040e-4 as the electrons heat, to nu_ei = 6.22e-5 with the temperatures
--- of the run at t = 40) and raises the electron temperature by 37.4%, as the formulas d(u_e -
--- u_i)/dt = -(nu_ei + nu_ie) (u_e - u_i) and dT_e/dt = 2 (m_i/(m_e + m_i)) nu_ei m_e (u_e - u_i)^2
--- integrated with these rates give (0.32%, 8.93e-5 and 37.4%): with one velocity dimension the
--- frictional heat goes into one degree of freedom. A PKPM species has three (2/3 in place of 2:
--- 14.6% in those tests), so the figures of this test are not the values the PKPM tests should
--- reproduce.
+-- 1.8046e-8 as in the PKPM tests of this problem (vlasov/luareg/rt_pkpm_nonuniformv_buneman_1x.lua
+-- and rt_pkpm_nonuniformv_buneman_explicit_1x.lua). At t = 0 the formula gives nu_ei = 1.000e-4
+-- omega_pe, nu_ie = (m_e/m_i) nu_ei, nu_ee = 5.93e-5 and nu_ii = 3.33e-4; the kinetic operator
+-- floors vtsq at dv^2/6 of the velocity grid when it forms the frequencies, and the ion cells are 4
+-- vti wide (without the floor, as in the PKPM tests, the formula gives nu_ei = 1.006e-4 and nu_ii =
+-- 1.45e-3). The friction slows the drift by 0.32% up to t = 40 (it decays at 8.93e-5 over t <= 20;
+-- by the formula nu_ei + nu_ie falls from 1.040e-4 as the electrons heat, to nu_ei = 6.22e-5 with
+-- the temperatures of the run at t = 40) and raises the electron temperature by 37.4%, as the
+-- formulas d(u_e - u_i)/dt = -(nu_ei + nu_ie) (u_e - u_i) and dT_e/dt = 2 (m_i/(m_e + m_i)) nu_ei
+-- m_e (u_e - u_i)^2 integrated with these rates give (0.32%, 8.93e-5 and 37.4%): with one velocity
+-- dimension the frictional heat goes into one degree of freedom. A PKPM species has three (2/3 in
+-- place of 2: 14.6% in those tests), so the figures of this test are not the values the PKPM tests
+-- should reproduce.
 -- Collisionless kinetic linear theory at k = 2 pi: gamma = 0.1976 omega_pe, omega_r = 0.1425
 -- omega_pe (cold-beam maximum 0.235).
 -- Figures of merit (tensor p2, 16 x 64 cells): the field energy W_E grows as exp(2 gamma t) with

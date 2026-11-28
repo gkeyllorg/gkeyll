@@ -29,6 +29,26 @@
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
+#include <gkyl_vlasov_velocity_map.h>
+
+// Velocity grid, range and map of a moment test (the identity map without a function).
+struct test_vel_map {
+  struct gkyl_rect_grid grid;
+  struct gkyl_range range, range_ext;
+  struct gkyl_basis basis;
+  struct gkyl_vlasov_velocity_map *map;
+};
+
+static void
+test_vel_map_init(struct test_vel_map *vm, double lower, double upper, int cells, evalf_t func)
+{
+  gkyl_rect_grid_init(&vm->grid, 1, &lower, &upper, &cells);
+  int ghost[] = {0};
+  gkyl_create_grid_ranges(&vm->grid, ghost, &vm->range_ext, &vm->range);
+  gkyl_cart_modal_serendip(&vm->basis, 1, 2);
+  struct gkyl_vlasov_velocity_map_inp inp[GKYL_MAX_CDIM] = {{.eval_vmap = func}};
+  vm->map = gkyl_vlasov_velocity_map_new(&vm->grid, &vm->range, &vm->basis, inp, false, false);
+}
 
 static const double AVAL = 0.75; // F amplitude
 static const double BVAL = 0.40; // G amplitude
@@ -91,9 +111,14 @@ test_mom_pkpm_calc_1x1v_p1()
   struct gkyl_array *distf = mkarr(8 * basis.num_basis, local_ext.volume);
   gkyl_proj_on_basis_advance(proj, 0.0, &local, distf);
 
+  struct test_vel_map vm;
+  test_vel_map_init(&vm, lower[1], upper[1], cells[1], 0);
+
   struct gkyl_mom_type *mt = gkyl_mom_pkpm_inew(&(struct gkyl_mom_pkpm_inp){
     .conf_basis = &confBasis,
     .phase_basis = &basis,
+    .vel_range = &vm.range,
+    .vel_map = vm.map,
     .mass = mass,
     .is_diag = false,
     .use_gpu = false,
@@ -143,7 +168,160 @@ test_mom_pkpm_calc_1x1v_p1()
   gkyl_array_release(distf);
   gkyl_mom_calc_release(mcalc);
   gkyl_mom_type_release(mt);
+  gkyl_vlasov_velocity_map_release(vm.map);
   gkyl_proj_on_basis_release(proj);
 }
 
-TEST_LIST = {{"mom_pkpm_calc_1x1v_p1", test_mom_pkpm_calc_1x1v_p1}, {NULL, NULL}};
+// The stored distributions on a mapped velocity grid: the Jacobian of the continuous
+// piecewise-linear map times distributions that are polynomials of the physical w,
+//   F = a0 + a1 w + a2 w^2,  G = b0 + b1 w,  M0_perp = c (1 + w),  N_perp = d,
+// which the p=2 basis holds exactly in every cell. The moments are the exact integrals over
+// the physical extent [-V, V].
+static const double V_LIN = 1.5, V_MAX = 6.0; // the map w = V_LIN z + (V_MAX - V_LIN) z |z|
+static const double A_POLY[3] = {0.75, -0.2, 0.05};
+static const double B_POLY[2] = {0.40, 0.1};
+
+static void
+eval_vmap(double t, const double *zc, double *restrict vp, void *ctx)
+{
+  vp[0] = V_LIN * zc[0] + (V_MAX - V_LIN) * zc[0] * fabs(zc[0]);
+}
+
+static void
+eval_distf_poly(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  double w = xn[1];
+  fout[0] = A_POLY[0] + A_POLY[1] * w + A_POLY[2] * w * w;
+  fout[1] = B_POLY[0] + B_POLY[1] * w;
+  for (int i = 0; i < 3; ++i) {
+    fout[2 + i] = CVAL[i] * (1.0 + w);
+    fout[5 + i] = 10.0 * (i + 1);
+  }
+}
+
+// Computational to physical coordinates of the projection: the velocity map in w.
+static void
+c2p_vmap(const double *xc, double *xp, void *ctx)
+{
+  const struct gkyl_vlasov_velocity_map *map = ctx;
+  double wp;
+  gkyl_vlasov_velocity_map_eval_c2p(map, &xc[1], &wp);
+  xp[0] = xc[0];
+  xp[1] = wp;
+}
+
+void
+test_mom_pkpm_calc_vmap_1x1v_p1()
+{
+  int poly_order = 1;
+  double mass = 1.5;
+  double lower[] = {-2.0, -1.0}, upper[] = {2.0, 1.0};
+  int cells[] = {4, 8};
+  int cdim = 1, vdim = 1;
+  int pdim = cdim + vdim;
+
+  double confLower[] = {lower[0]}, confUpper[] = {upper[0]};
+  int confCells[] = {cells[0]};
+
+  struct gkyl_rect_grid grid, confGrid;
+  gkyl_rect_grid_init(&grid, pdim, lower, upper, cells);
+  gkyl_rect_grid_init(&confGrid, cdim, confLower, confUpper, confCells);
+
+  struct gkyl_basis basis, confBasis;
+  gkyl_cart_modal_hybrid(&basis, cdim, vdim);
+  gkyl_cart_modal_serendip(&confBasis, cdim, poly_order);
+
+  int confGhost[] = {1};
+  struct gkyl_range confLocal, confLocal_ext;
+  gkyl_create_grid_ranges(&confGrid, confGhost, &confLocal_ext, &confLocal);
+
+  int ghost[] = {confGhost[0], 0};
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+
+  struct test_vel_map vm;
+  test_vel_map_init(&vm, lower[1], upper[1], cells[1], eval_vmap);
+  TEST_CHECK(!vm.map->is_identity);
+  TEST_CHECK(vm.map->rep == GKYL_VLASOV_VMAP_C0_LINEAR);
+
+  // The distributions at the physical w of the map, then times the Jacobian of the velocity cell.
+  gkyl_proj_on_basis *proj = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
+    .grid = &grid,
+    .basis = &basis,
+    .num_quad = 4,
+    .num_ret_vals = 8,
+    .eval = eval_distf_poly,
+    .c2p_func = c2p_vmap,
+    .c2p_func_ctx = vm.map,
+  });
+  struct gkyl_array *distf = mkarr(8 * basis.num_basis, local_ext.volume);
+  gkyl_proj_on_basis_advance(proj, 0.0, &local, distf);
+  double jacob_min = 1.0e30, jacob_max = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local);
+  while (gkyl_range_iter_next(&iter)) {
+    const double *jacob_vel = gkyl_array_cfetch(vm.map->jacob_vel, gkyl_range_idx(&vm.range, &iter.idx[cdim]));
+    double *distf_d = gkyl_array_fetch(distf, gkyl_range_idx(&local, iter.idx));
+    for (int k = 0; k < 8 * basis.num_basis; ++k) {
+      distf_d[k] *= jacob_vel[0];
+    }
+    jacob_min = fmin(jacob_min, jacob_vel[0]);
+    jacob_max = fmax(jacob_max, jacob_vel[0]);
+  }
+  TEST_CHECK(jacob_max > 3.0 * jacob_min); // the cells differ in width
+
+  struct gkyl_mom_type *mt = gkyl_mom_pkpm_inew(&(struct gkyl_mom_pkpm_inp){
+    .conf_basis = &confBasis,
+    .phase_basis = &basis,
+    .vel_range = &vm.range,
+    .vel_map = vm.map,
+    .mass = mass,
+    .is_diag = false,
+    .use_gpu = false,
+  });
+  gkyl_mom_calc *mcalc = gkyl_mom_calc_new(&grid, mt, false);
+  struct gkyl_array *mom = mkarr(mt->num_mom * confBasis.num_basis, confLocal_ext.volume);
+  gkyl_mom_calc_advance(mcalc, &local, &confLocal, distf, mom);
+
+  // int_{-V}^{V} w^k dw for k = 0..5
+  double V = V_MAX, wk[6];
+  for (int k = 0; k < 6; ++k) {
+    wk[k] = (k % 2 == 0) ? 2.0 * pow(V, k + 1) / (k + 1) : 0.0;
+  }
+  double sqrt2 = sqrt(2.0);
+  double m0_exp = mass * (A_POLY[0] * wk[0] + A_POLY[2] * wk[2]);
+  double m1_exp = mass * A_POLY[1] * wk[2];
+  double m2_exp = mass * (A_POLY[0] * wk[2] + A_POLY[2] * wk[4]);
+  double m3_exp = mass * A_POLY[1] * wk[4];
+  double m0g_exp = mass * B_POLY[0] * wk[0];
+  double m1g_exp = mass * B_POLY[1] * wk[2];
+  for (int i = 1; i <= cells[0]; ++i) {
+    int cidx[] = {i};
+    const double *m = gkyl_array_cfetch(mom, gkyl_range_idx(&confLocal, cidx));
+    TEST_CHECK(gkyl_compare(m0_exp, m[0] / sqrt2, 1e-12));
+    TEST_CHECK(gkyl_compare(m2_exp, m[2] / sqrt2, 1e-12));
+    TEST_CHECK(gkyl_compare(m0g_exp, m[4] / sqrt2, 1e-12));
+    TEST_CHECK(gkyl_compare(m1_exp, m[6] / sqrt2, 1e-12));
+    TEST_CHECK(gkyl_compare(m3_exp, m[8] / sqrt2, 1e-12));
+    TEST_CHECK(gkyl_compare(m1g_exp, m[10] / sqrt2, 1e-12));
+    for (int c = 0; c < 3; ++c) {
+      TEST_CHECK(gkyl_compare(mass * CVAL[c] * wk[0], m[12 + 2 * c] / sqrt2, 1e-12)); // int M0_perp
+      TEST_CHECK(gkyl_compare(mass * CVAL[c] * wk[2], m[18 + 2 * c] / sqrt2, 1e-12)); // int w M0_perp
+      TEST_CHECK(gkyl_compare(mass * CVAL[c] * wk[2], m[24 + 2 * c] / sqrt2, 1e-12)); // int w^2 M0_perp
+      TEST_CHECK(gkyl_compare(mass * 10.0 * (c + 1) * wk[0], m[30 + 2 * c] / sqrt2, 1e-12)); // int N_perp
+    }
+  }
+
+  gkyl_array_release(mom);
+  gkyl_array_release(distf);
+  gkyl_mom_calc_release(mcalc);
+  gkyl_mom_type_release(mt);
+  gkyl_vlasov_velocity_map_release(vm.map);
+  gkyl_proj_on_basis_release(proj);
+}
+
+TEST_LIST = {
+  {"mom_pkpm_calc_1x1v_p1", test_mom_pkpm_calc_1x1v_p1},
+  {"mom_pkpm_calc_vmap_1x1v_p1", test_mom_pkpm_calc_vmap_1x1v_p1},
+  {NULL, NULL},
+};

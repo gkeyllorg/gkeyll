@@ -24,13 +24,19 @@ lte_setup_new(double w_max, int num_cells)
   gkyl_rect_grid_init(&s.grid, 1, lower, upper, cells);
   gkyl_range_init(&s.range, 1, lo, up);
   s.f = gkyl_array_new(GKYL_DOUBLE, 3, s.range.volume);
+  struct gkyl_basis vbasis;
+  gkyl_cart_modal_serendip(&vbasis, 1, 2);
+  struct gkyl_vlasov_velocity_map_inp inp_vmap[GKYL_MAX_CDIM] = {0};
+  struct gkyl_vlasov_velocity_map *vel_map =
+    gkyl_vlasov_velocity_map_new(&s.grid, &s.range, &vbasis, inp_vmap, false, false);
   s.up = gkyl_pkpm_lte_inew(&(struct gkyl_pkpm_lte_inp){
-    .vel_grid = &s.grid,
+    .vel_map = vel_map,
     .vel_range = &s.range,
     .num_quad = 4,
     .eps = 1.0e-14,
     .max_iter = 100,
   });
+  gkyl_vlasov_velocity_map_release(vel_map);
   return s;
 }
 

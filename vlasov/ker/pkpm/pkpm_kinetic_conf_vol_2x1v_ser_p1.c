@@ -23,11 +23,13 @@ GKYL_CU_DH static inline void pkpm_kinetic_conf_vol_2x1v_ser_p1_block(const doub
   out[11] += (0.7745966692414833*xby[5]*X[11]+0.8660254037844386*xby[3]*X[11]+0.8660254037844387*xby[4]*X[10]+0.7745966692414834*xby[2]*X[9]+0.8660254037844387*xby[0]*X[9]+0.8660254037844386*xby[1]*X[7])*dx11*wvpar+(0.7745966692414833*xbx[7]*X[11]+0.8660254037844386*xbx[1]*X[11]+0.7745966692414834*xbx[6]*X[10]+0.8660254037844387*xbx[0]*X[10]+0.8660254037844387*xbx[4]*X[9]+0.8660254037844386*xbx[3]*X[7])*dx10*wvpar+(0.2*xby[5]*X[8]+0.22360679774997896*xby[3]*X[8]+0.22360679774997896*xby[4]*X[6]+0.2*xby[2]*X[5]+0.22360679774997896*xby[0]*X[5]+0.22360679774997896*xby[1]*X[3])*dvpar*dx11+(0.8660254037844386*uy[2]*X[11]+0.8660254037844387*uy[3]*X[10]+0.8660254037844387*uy[0]*X[9]+0.8660254037844386*uy[1]*X[7])*dx11+(0.2*xbx[7]*X[8]+0.22360679774997896*xbx[1]*X[8]+0.2*X[6]*xbx[6]+0.22360679774997896*xbx[0]*X[6]+0.22360679774997896*xbx[4]*X[5]+0.22360679774997896*X[3]*xbx[3])*dvpar*dx10+(0.8660254037844386*ux[1]*X[11]+0.8660254037844387*ux[0]*X[10]+0.8660254037844387*ux[3]*X[9]+0.8660254037844386*ux[2]*X[7])*dx10; 
 } 
 
-GKYL_CU_DH double pkpm_kinetic_conf_vol_2x1v_ser_p1(const double *w, const double *dxv, const double *jacob_pos,
-  const double *bvar, const double *u, const double *xi, const double *f, double* GKYL_RESTRICT out) 
+GKYL_CU_DH double pkpm_kinetic_conf_vol_2x1v_ser_p1(const double *w, const double *dxv, const double *vmap,
+  const double *jacob_pos, const double *bvar, const double *u, const double *xi, const double *f,
+  double* GKYL_RESTRICT out) 
 { 
   // w[NDIM]:      Cell-center coordinates (computational). 
   // dxv[NDIM]:    Cell spacing (computational). 
+  // vmap:         Velocity map of the cell (linear: w = vmap[0]/sqrt(2) + sqrt(3/2) vmap[1] eta). 
   // jacob_pos:    Position-map Jacobian per configuration direction (cdim blocks of 2 equal 
   //               entries); the streaming divergence in direction d carries 1/J_d. 
   // bvar:         Magnetic field unit vector [bx, by, bz]. 
@@ -63,8 +65,9 @@ GKYL_CU_DH double pkpm_kinetic_conf_vol_2x1v_ser_p1(const double *w, const doubl
   xb[15] = 0.4472135954999579*by[3]*xi_1[3]+0.4472135954999579*by[2]*xi_1[2]; 
   xb[16] = 0.4472135954999579*by[2]*xi_1[3]+0.4472135954999579*xi_1[2]*by[3]; 
   xb[17] = 0.4*by[3]*xi_1[3]; 
+  const double wvpar = 0.7071067811865475*vmap[0], dvpar = 2.449489742783178*vmap[1]; 
   for (int c = 0; c < 8; ++c) { 
-    pkpm_kinetic_conf_vol_2x1v_ser_p1_block(dx1, w[2], dxv[2], xb, u, &f[c*12], &out[c*12]); 
+    pkpm_kinetic_conf_vol_2x1v_ser_p1_block(dx1, wvpar, dvpar, xb, u, &f[c*12], &out[c*12]); 
   } 
   return 0.0; 
 } 

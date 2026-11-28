@@ -15,11 +15,13 @@ GKYL_CU_DH static inline void pkpm_kinetic_conf_vol_1x1v_ser_p1_block(const doub
   out[5] += (1.224744871391589*xbx[1]*X[5]+1.224744871391589*xbx[0]*X[4])*dx10*wvpar+(0.31622776601683794*xbx[1]*X[3]+0.31622776601683794*xbx[0]*X[2])*dvpar*dx10+(1.224744871391589*ux[1]*X[5]+1.224744871391589*ux[0]*X[4])*dx10; 
 } 
 
-GKYL_CU_DH double pkpm_kinetic_conf_vol_1x1v_ser_p1(const double *w, const double *dxv, const double *jacob_pos,
-  const double *bvar, const double *u, const double *xi, const double *f, double* GKYL_RESTRICT out) 
+GKYL_CU_DH double pkpm_kinetic_conf_vol_1x1v_ser_p1(const double *w, const double *dxv, const double *vmap,
+  const double *jacob_pos, const double *bvar, const double *u, const double *xi, const double *f,
+  double* GKYL_RESTRICT out) 
 { 
   // w[NDIM]:      Cell-center coordinates (computational). 
   // dxv[NDIM]:    Cell spacing (computational). 
+  // vmap:         Velocity map of the cell (linear: w = vmap[0]/sqrt(2) + sqrt(3/2) vmap[1] eta). 
   // jacob_pos:    Position-map Jacobian per configuration direction (cdim blocks of 2 equal 
   //               entries); the streaming divergence in direction d carries 1/J_d. 
   // bvar:         Magnetic field unit vector [bx, by, bz]. 
@@ -39,8 +41,9 @@ GKYL_CU_DH double pkpm_kinetic_conf_vol_1x1v_ser_p1(const double *w, const doubl
   xb[0] = 0.7071067811865475*bx[1]*xi_1[1]+0.7071067811865475*bx[0]*xi_1[0]; 
   xb[1] = 0.7071067811865475*bx[0]*xi_1[1]+0.7071067811865475*xi_1[0]*bx[1]; 
   xb[2] = 0.6324555320336759*bx[1]*xi_1[1]; 
+  const double wvpar = 0.7071067811865475*vmap[0], dvpar = 2.449489742783178*vmap[1]; 
   for (int c = 0; c < 8; ++c) { 
-    pkpm_kinetic_conf_vol_1x1v_ser_p1_block(dx1, w[1], dxv[1], xb, u, &f[c*6], &out[c*6]); 
+    pkpm_kinetic_conf_vol_1x1v_ser_p1_block(dx1, wvpar, dvpar, xb, u, &f[c*6], &out[c*6]); 
   } 
   return 0.0; 
 } 

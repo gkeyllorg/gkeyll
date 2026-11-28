@@ -63,31 +63,34 @@ GKYL_CU_DH static inline void pkpm_vars_closure_2x_ser_p1_prj(const double *v, d
   out[3] = 0.26295072534780084*pr1[9]+0.31564963775813704*pr1[8]-0.31564963775813704*pr1[6]-0.26295072534780084*pr1[5]; 
 } 
 
-GKYL_CU_DH int pkpm_vars_closure_2x_ser_p1(double w_lo, double w_up, double dv, const double *norm_moms, const double *rhs_moms,
+GKYL_CU_DH int pkpm_vars_closure_2x_ser_p1(double w_lo, double w_up, const double *jacob_vel_lo, const double *jacob_vel_up,
+  const double *norm_moms, const double *rhs_moms,
   const double *bvar, const double *wn, const double *theta, const double *alpha_0_prev, const double *c_h_prev,
   const double *f_lo, const double *f_up,
   double* GKYL_RESTRICT c_0, double* alpha_0, double* c_h, double* GKYL_RESTRICT a_perp,
-  double* GKYL_RESTRICT flux_lo, double* GKYL_RESTRICT flux_up, double* GKYL_RESTRICT cfl,
+  double* GKYL_RESTRICT flux_lo, double* GKYL_RESTRICT flux_up, double* GKYL_RESTRICT rate_coef,
   double* GKYL_RESTRICT cond) 
 { 
-  // w_lo, w_up:   Velocity domain edges; dv: velocity cell size. 
+  // w_lo, w_up:   Velocity domain edges (physical). 
+  // jacob_vel_lo, jacob_vel_up: Velocity-space Jacobian of the lowest and of the uppermost velocity cell. 
   // norm_moms:    Input [M0, M2, M0_G, M1, M3, M1_G, mu (x, y, z)] moments of the normalized distributions (stage state). 
   // rhs_moms:     Input moments of the right-hand sides of the configuration-space pass, same layout. 
   // bvar:         Magnetic field unit vector [bx, by, bz]. 
   // wn:           Raw w-flux values at the 25 w-face nodes [node][PKPM_HS_W_END] (the build of the stored operator). 
   // theta:        T_perp/T. 
   // alpha_0_prev, c_h_prev: closures of the previous stage (may alias the outputs), for the edge speeds. 
-  // f_lo, f_up:   [F, G, M0_perp, N_perp] of the lowest and uppermost velocity cells of this configuration cell. 
+  // f_lo, f_up:   Stored [F, G, M0_perp, N_perp] (velocity-space Jacobian included) of the lowest and 
+  //               uppermost velocity cells of this configuration cell. 
   // c_0, alpha_0, c_h, a_perp: Output closures at the 4 Gauss-Legendre nodes, interpolated to p=1. 
   // flux_lo, flux_up: Output edge fluxes [8 blocks] in the stored face format. 
-  // cfl:          Output [0]: the time-step rate of the w fluxes and closure sources of the whole column 
-  //               (absolute coefficients at the larger |w| edge); [1] = 0. 
+  // rate_coef:    Output [25 nodes][3]: the bound q0 + q1 W + q2 W^2 of the w-flux speed at |w| <= W, per w-face 
+  //               node; then [75]: the rate of the closure sources. 
   // cond:         Output [1]: the smallest determinant of the 3x3 system over the nodes relative to 
   //               its edge-free value (1 when the edge terms vanish; small or negative when the 
   //               velocity-domain edges carry a non-negligible trace: too small velocity extents). 
   // Returns the number of nodes where the closures are undefined (everything is zero in the cell then). 
  
-  const double dv1 = 2.0/dv; 
+  const double jlo_inv = 1.0/jacob_vel_lo[0], jup_inv = 1.0/jacob_vel_up[0]; 
   const double *n0 = &norm_moms[0]; 
   const double *n2 = &norm_moms[4]; 
   const double *nG = &norm_moms[8]; 
@@ -202,8 +205,7 @@ GKYL_CU_DH int pkpm_vars_closure_2x_ser_p1(double w_lo, double w_up, double dv, 
   pkpm_vars_closure_2x_ser_p1_p1(alpha_0_prev, a0_n); 
   double ch_n[25]; 
   pkpm_vars_closure_2x_ser_p1_p1(c_h_prev, ch_n); 
-  double Kn[2][8][25], gn[2][8][25], kw[25], rest[25]; 
-  const double wm = fmax(fabs(w_lo), fabs(w_up)); 
+  double Kn[2][8][25], gn[2][8][25], kw[25], rest[25][3]; 
   for (int n = 0; n < 25; ++n) { 
     double nv[PKPM_HS_NODE_NV]; 
     for (int s = 0; s < PKPM_HS_W_END; ++s) nv[s] = wn[n*PKPM_HS_W_END + s]; 
@@ -212,11 +214,11 @@ GKYL_CU_DH int pkpm_vars_closure_2x_ser_p1(double w_lo, double w_up, double dv, 
     nv[PKPM_HS_NODE_A0] = a0_n[n]; nv[PKPM_HS_NODE_CH] = ch_n[n]; 
     pkpm_harm_node_spec(nv); 
     kw[n] = nv[PKPM_HS_KW]; 
-    rest[n] = pkpm_harm_node_speed_rest(nv, wm); 
+    pkpm_harm_node_speed_rest_coeffs(nv, rest[n]); 
     for (int e = 0; e < 2; ++e) { 
       const double w = e == 0 ? w_lo : w_up; 
       double U[8], T[8], lo, hi; 
-      for (int c = 0; c < 8; ++c) U[c] = e == 0 ? ulo[c][n] : uup[c][n]; 
+      for (int c = 0; c < 8; ++c) U[c] = e == 0 ? jlo_inv*ulo[c][n] : jup_inv*uup[c][n]; 
       pkpm_harm_node_coupling(nv, w, U, T); 
       pkpm_harm_node_bounds(nv, w, &lo, &hi); 
       const double k = pkpm_harm_node_alpha_k(nv, w); 
@@ -551,11 +553,12 @@ GKYL_CU_DH int pkpm_vars_closure_2x_ser_p1(double w_lo, double w_up, double dv, 
   if (num_null > 0) { 
     // a node with M0 <= 0 or a non-positive determinant zeroes everything in the cell (the 
     // closures it would have needed are not applied); the rate is that of the known w fluxes 
-    double rate = 0.0; 
     for (int n = 0; n < 25; ++n) { 
-      rate = fmax(rate, fabs(kw[n])*wm + rest[n]); 
+      rate_coef[3*n] = rest[n][0]; 
+      rate_coef[3*n + 1] = fabs(kw[n]) + rest[n][1]; 
+      rate_coef[3*n + 2] = rest[n][2]; 
     } 
-    cfl[0] = 2.5*dv1*rate; cfl[1] = 0.0; 
+    rate_coef[75] = 0.0; 
     for (int k = 0; k < 4; ++k) { 
       c_0[k] = 0.0; alpha_0[k] = 0.0; c_h[k] = 0.0; 
     } 
@@ -598,21 +601,21 @@ GKYL_CU_DH int pkpm_vars_closure_2x_ser_p1(double w_lo, double w_up, double dv, 
     flux_up[c*4 + 3] = (2.0833333333333335)*fup_s[c][0] + (-2.0833333333333335)*fup_s[c][1] + (-2.0833333333333335)*fup_s[c][2] + (2.0833333333333335)*fup_s[c][3]; 
   } 
  
-  // the column time-step rate with the new closures 
+  // the bound of the w-flux speed at the nodes and the source rate, with the new closures 
   double a0f[25], cf[25]; 
   pkpm_vars_closure_2x_ser_p1_p1(alpha_0, a0f); 
   pkpm_vars_closure_2x_ser_p1_p1(c_h, cf); 
-  double rate = 0.0; 
   for (int n = 0; n < 25; ++n) { 
-    rate = fmax(rate, fabs(a0f[n]) + fabs(cf[n] + kw[n])*wm + rest[n]); 
+    rate_coef[3*n] = fabs(a0f[n]) + rest[n][0]; 
+    rate_coef[3*n + 1] = fabs(cf[n] + kw[n]) + rest[n][1]; 
+    rate_coef[3*n + 2] = rest[n][2]; 
   } 
   double src = 0.0; 
   src += 0.5*(fabs(c_0[0]) + 3.0*fabs(c_h[0])); 
   src += 0.8660254037844386*(fabs(c_0[1]) + 3.0*fabs(c_h[1])); 
   src += 0.8660254037844386*(fabs(c_0[2]) + 3.0*fabs(c_h[2])); 
   src += 1.5*(fabs(c_0[3]) + 3.0*fabs(c_h[3])); 
-  cfl[0] = 2.5*dv1*rate + src; 
-  cfl[1] = 0.0; 
+  rate_coef[75] = src; 
  
   return 0; 
 } 

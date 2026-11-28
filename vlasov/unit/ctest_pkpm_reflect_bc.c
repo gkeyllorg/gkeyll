@@ -27,6 +27,23 @@
 
 enum { NUM_BLOCKS = 8 };
 
+// The identity velocity map of the velocity direction of a phase grid (a uniform grid of the
+// normalized velocity), with its range.
+static struct gkyl_vlasov_velocity_map *
+identity_vel_map(const struct gkyl_rect_grid *pgrid, struct gkyl_range *vlocal)
+{
+  int cdim = pgrid->ndim - 1;
+  struct gkyl_rect_grid vgrid;
+  gkyl_rect_grid_init(&vgrid, 1, &pgrid->lower[cdim], &pgrid->upper[cdim], &pgrid->cells[cdim]);
+  int vghost[] = {0};
+  struct gkyl_range vlocal_ext;
+  gkyl_create_grid_ranges(&vgrid, vghost, &vlocal_ext, vlocal);
+  struct gkyl_basis vbasis;
+  gkyl_cart_modal_serendip(&vbasis, 1, 2);
+  struct gkyl_vlasov_velocity_map_inp inp_vmap[GKYL_MAX_CDIM] = {0};
+  return gkyl_vlasov_velocity_map_new(&vgrid, vlocal, &vbasis, inp_vmap, false, false);
+}
+
 static struct gkyl_array *
 mkarr(long nc, long size)
 {
@@ -295,15 +312,20 @@ pkpm_reflect_wall_flux(double angle, int image, bool absorb, double *out)
     gkyl_bc_pkpm_species_reflect_release(bc);
   }
 
+  struct gkyl_range vlocal;
+  struct gkyl_vlasov_velocity_map *vel_map = identity_vel_map(&pgrid, &vlocal);
   struct gkyl_dg_pkpm_remap_flux_surf *up =
     gkyl_dg_pkpm_remap_flux_surf_inew(&(struct gkyl_dg_pkpm_remap_flux_surf_inp){
       .phase_grid = &pgrid,
       .conf_basis = &cbasis,
       .phase_basis = &pbasis,
       .pos_map = pm,
+      .vel_range = &vlocal,
+      .vel_map = vel_map,
       .num_face_nodes = 3,
       .use_gpu = false,
     });
+  gkyl_vlasov_velocity_map_release(vel_map);
   int nk = gkyl_dg_pkpm_remap_flux_surf_num_surf_basis(up);
   struct gkyl_array *flux = mkarr(5, clocal_ext.volume), *cfl = mkarr(1, clocal_ext.volume);
   // the kinetic flux, the kinetic rate and the blend weight are computed alongside (not checked)

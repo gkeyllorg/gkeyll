@@ -39,8 +39,11 @@ gkyl_dg_pkpm_vel_flux_surf_advance_cu_kernel(
       idx_l[cdim] = v - 1;
       long pidx = gkyl_range_idx(&phase_range, idx), pidx_l = gkyl_range_idx(&phase_range, idx_l);
       gkyl_rect_grid_cell_center(&up->phase_grid, idx, xc);
-      up->vel_flux(xc, up->phase_grid.dx, nv, (const double *)gkyl_array_cfetch(fin, pidx_l),
-        (const double *)gkyl_array_cfetch(fin, pidx), (double *)gkyl_array_fetch(vel_flux_surf, pidx));
+      // each trace is divided by the Jacobian of its own velocity cell
+      up->vel_flux(xc, up->phase_grid.dx, pkpm_vel_map_vmap(&up->vel_map, v),
+        pkpm_vel_map_jacob(&up->vel_map, v - 1), pkpm_vel_map_jacob(&up->vel_map, v), nv,
+        (const double *)gkyl_array_cfetch(fin, pidx_l), (const double *)gkyl_array_cfetch(fin, pidx),
+        (double *)gkyl_array_fetch(vel_flux_surf, pidx));
     }
   }
 }
@@ -74,6 +77,8 @@ gkyl_dg_pkpm_vel_flux_surf_cu_dev_inew(const struct gkyl_dg_pkpm_vel_flux_surf_i
   struct gkyl_dg_pkpm_vel_flux_surf *up =
     (struct gkyl_dg_pkpm_vel_flux_surf *)gkyl_malloc(sizeof(*up));
   gkyl_dg_pkpm_vel_flux_surf_setup(up, inp);
+  // The device copy holds the device pointers of the velocity map; the host copy the object.
+  up->vel_map = pkpm_vel_map_dev(inp->vel_range, inp->vel_map);
 
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
@@ -87,5 +92,6 @@ gkyl_dg_pkpm_vel_flux_surf_cu_dev_inew(const struct gkyl_dg_pkpm_vel_flux_surf_i
   );
 
   up->on_dev = up_cu;
+  up->vel_map = pkpm_vel_map_host(inp->vel_range, inp->vel_map);
   return up;
 }

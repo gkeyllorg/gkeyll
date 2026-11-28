@@ -188,8 +188,9 @@ struct sim {
   double scale[3];
   struct gkyl_rect_grid cgrid, pgrid;
   struct gkyl_basis cbasis, pbasis;
-  struct gkyl_range clocal, clocal_ext, plocal, plocal_ext, plocal_ext_conf;
+  struct gkyl_range clocal, clocal_ext, plocal, plocal_ext, plocal_ext_conf, vlocal, vlocal_ext;
   struct gkyl_vlasov_position_map *pos_map;
+  struct gkyl_vlasov_velocity_map *vel_map; // identity velocity map
   // intensive fields
   struct gkyl_array *em, *dtb, *bvar, *grad_b, *u, *grad_u, *xi, *grad_xi, *rho, *rho3, *grad_rho, *grad_ln_n, *theta;
   // physical fluid state and the J-weighted evolved quantities
@@ -303,6 +304,15 @@ setup(struct sim *s, int cdim, enum map_kind kind)
   gkyl_create_grid_ranges(&s->cgrid, cghost, &s->clocal_ext, &s->clocal);
   phase_ranges(s);
   s->pos_map = gkyl_vlasov_position_map_new(&s->cgrid, &s->clocal, &s->clocal_ext, &s->cbasis, inp_pmap, false);
+  // the velocity map of the normalized velocity: the identity map (a uniform grid)
+  struct gkyl_rect_grid vgrid;
+  gkyl_rect_grid_init(&vgrid, 1, &lower[cdim], &upper[cdim], &cells[cdim]);
+  int vghost[] = {0};
+  gkyl_create_grid_ranges(&vgrid, vghost, &s->vlocal_ext, &s->vlocal);
+  struct gkyl_basis vbasis;
+  gkyl_cart_modal_serendip(&vbasis, 1, 2);
+  struct gkyl_vlasov_velocity_map_inp inp_vmap[GKYL_MAX_CDIM] = {0};
+  s->vel_map = gkyl_vlasov_velocity_map_new(&vgrid, &s->vlocal, &vbasis, inp_vmap, false, false);
 
   int nc = s->cbasis.num_basis, np = s->pbasis.num_basis;
   long cvol = s->clocal_ext.volume, pvol = s->plocal_ext.volume;
@@ -394,6 +404,8 @@ advance(struct sim *s)
   // Face fluxes of the eight blocks and of the fluid, which take the physical fluid state and the
   // weighted distribution.
   struct gkyl_dg_pkpm_remap_flux_surf_inp flux_inp = {
+    .vel_range = &s->vlocal,
+    .vel_map = s->vel_map,
     .phase_grid = &s->pgrid,
     .conf_basis = &s->cbasis,
     .phase_basis = &s->pbasis,
@@ -427,7 +439,7 @@ advance(struct sim *s)
   );
   struct gkyl_dg_pkpm_kinetic_conf_inp kin_eqn_inp = {
     .conf_basis = &s->cbasis,
-    .phase_basis = &s->pbasis,
+    .phase_basis = &s->pbasis, .vel_range = &s->vlocal, .vel_map = s->vel_map,
     .conf_range = &s->clocal,
     .phase_range = &s->plocal,
     .bvar = s->bvar,
@@ -445,7 +457,7 @@ advance(struct sim *s)
   gkyl_dg_eqn_release(kin_eqn);
   // the first-harmonic terms of the pass (their configuration-flux couplings carry 1/J_d)
   struct gkyl_dg_pkpm_harm_vol *harm = gkyl_dg_pkpm_harm_vol_inew(&(struct gkyl_dg_pkpm_harm_vol_inp){
-    .phase_grid = &s->pgrid, .conf_basis = &s->cbasis, .phase_basis = &s->pbasis, .qbym = 1.0,
+    .phase_grid = &s->pgrid, .conf_basis = &s->cbasis, .phase_basis = &s->pbasis, .vel_range = &s->vlocal, .vel_map = s->vel_map, .qbym = 1.0,
     .pos_map = s->pos_map, .use_gpu = false});
   {
     struct gkyl_array *hcoef = mkarr(gkyl_dg_pkpm_harm_vol_num_coef(harm), s->clocal_ext.volume);
@@ -480,6 +492,7 @@ teardown(struct sim *s)
   gkyl_dg_calc_pkpm_vars_release(s->vars);
   gkyl_dg_calc_pkpm_bvar_release(s->calc_b);
   gkyl_vlasov_position_map_release(s->pos_map);
+  gkyl_vlasov_velocity_map_release(s->vel_map);
   struct gkyl_array *arrs[] = {s->em, s->dtb, s->bvar, s->grad_b, s->u, s->grad_u, s->xi, s->grad_xi, s->rho, s->rho3,
     s->grad_rho, s->grad_ln_n, s->theta, s->fluid_phys, s->fluid, s->cmoms, s->f, s->kin_flux, s->kin_cfl,
     s->kin_rhs, s->fl_flux, s->fl_cfl, s->fl_rhs, s->blend, s->kin_rate, s->fl_rate};

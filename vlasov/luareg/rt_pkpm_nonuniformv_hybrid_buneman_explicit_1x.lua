@@ -1,5 +1,6 @@
--- Buneman instability with PKPM electrons and a DG Euler fluid for the ions (1x), the mixed
--- counterpart of vlasov/creg/rt_pkpm_buneman_1x.c (both species PKPM) and
+-- Buneman instability with PKPM electrons and a DG Euler fluid for the ions (1x) on a nonuniform
+-- velocity grid of the electrons, the mixed counterpart of
+-- vlasov/creg/rt_pkpm_nonuniformv_buneman_explicit_1x.c (both species PKPM) and
 -- vlasov/creg/rt_vlasov_hybrid_buneman_1x1v.c (kinetic electrons in one velocity dimension with the
 -- same ion fluid and the same electron self-collisions; collisions between a kinetic and a fluid
 -- species are not supported, so that test has no electron-ion exchange). Parameters follow entry
@@ -20,20 +21,28 @@
 -- and raises the electron temperature by 14.6%, as the formulas d(u_e - u_i)/dt = -(nu_ei + nu_ie)
 -- (u_e - u_i) and dT_e/dt = (2/3) (m_i/(m_e + m_i)) nu_ei m_e (u_e - u_i)^2 integrated with these
 -- rates give (0.38%, 9.88e-5 and 14.6%).
--- The fluid-field coupling is the staggered operator split with the implicit fluid-Maxwell source
--- step, which solves the momenta of both species with E and the ghost current that keeps the mean
--- of E_x over the step; rt_pkpm_hybrid_buneman_explicit_1x.lua is the same problem with the
--- coupling advanced explicitly within the SSP-RK3 step.
+-- The w grid of the electrons is the computational grid z in [-1, 1] with the linear-to-exponential
+-- velocity map of vlasov/luareg/rt_vlasov_sr_nonuniformv_pulsar_discharge_1x1v_ser_p2.lua, w =
+-- vx_lin Nvx z + sign(z) (vx_exp^|z| - 1): vx_lin = 0.0875, and the base vx_exp = vx_max + 1 -
+-- vx_lin Nvx = 11.4 makes the grid end at vx_max = 16. The 64 cells are 0.25 wide at the origin,
+-- 0.34 at |w| = 3 and 1.01 at |w| = 16 (a uniform grid of the central width would need 126 cells to
+-- reach 16). The map is continuous and linear in each cell, the distributions are stored with its
+-- Jacobian, and the LBO recovers across cells of unequal width.
+-- The fluid-field coupling is advanced explicitly within the SSP-RK3 step (use_explicit_sources):
+-- the Lorentz force is in the right-hand side of both species and their currents are on the Ampere
+-- right-hand side of every stage; rt_pkpm_nonuniformv_hybrid_buneman_1x.lua is the same problem
+-- with the staggered operator split.
 -- Collisionless linear theory with kinetic electrons and the adiabatic ion fluid at k = 2 pi: gamma
 -- = 0.19764 omega_pe, omega_r = 0.14251 omega_pe (0.19758 and 0.14254 with kinetic ions).
--- Figures of merit (16 cells, 64 in w): the field-energy history int E_x^2 dx grows at gamma =
--- 0.1876 over t = 20-65 (both species PKPM: 0.1876; the test with kinetic electrons and the same
--- ion fluid, which has no friction and no frictional heating: 0.1946). It peaks at 3.5e-3 at t =
--- 72.2 (both PKPM: 3.4e-3 at t = 72.2) and is 1.8e-3 at t = 80; the growth rate and the peak are
--- figures of this w grid (64 cells from -8 to 8). Electron and ion number are conserved to 1.2e-12.
--- The total energy (field and the fluid energies of both species from the histories) changes by at
--- most 5e-13 of itself up to t = 40 and by at most 6e-12 up to t = 80. The mean of E_x is at
--- round-off (1e-15) at t = 80, where the largest cell average of E_x is 0.087.
+-- Figures of merit (48 cells, 64 in w): the field-energy history int E_x^2 dx grows at gamma =
+-- 0.1922 over t = 20-65 (both species PKPM: 0.1921; the test with kinetic electrons and the same
+-- ion fluid, 16 x 64 cells, which has no friction and no frictional heating: 0.1946). It peaks at
+-- 7.1e-3 at t = 72.6 (both PKPM: 7.0e-3 at t = 72.6) and is 1.2e-3 at t = 80. At t = 80 the cell
+-- averages of F in the two end cells of the electron w grid are at most 6e-5 of the largest cell
+-- average. Electron and ion number are conserved to 1.7e-12. The total energy (field and the fluid
+-- energies of both species from the histories) changes by at most 5e-13 of itself up to t = 40 and
+-- by at most 3e-11 up to t = 80. The mean of E_x is at round-off (1e-14) at t = 80, where the
+-- largest cell average of E_x is 0.074.
 
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
@@ -64,9 +73,10 @@ kx = 2.0 * pi / Lx -- Perturbed wave number (x-direction).
 omega_pe = math.sqrt(n0 * charge_ion * charge_ion / (epsilon0 * mass_elc)) -- Electron plasma frequency.
 
 -- Simulation parameters.
-Nx = 16 -- Cell count (configuration space: x-direction).
+Nx = 48 -- Cell count (configuration space: x-direction).
 Nvx = 64 -- Cell count (electron velocity space: normalized parallel velocity w).
-vx_max_elc = 8.0 -- Domain boundary (electron velocity space: w = v_par/xi).
+vx_max_elc = 16.0 -- Domain boundary (electron velocity space: w = v_par/xi).
+vx_lin_elc = 0.0875 -- Velocity map: cell size of the linear part at the origin.
 poly_order = 1 -- Polynomial order.
 basis_type = "serendipity" -- Basis function set.
 time_stepper = "rk3" -- Time integrator.
@@ -79,6 +89,19 @@ integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated m
 integrated_L2_f_calcs = GKYL_MAX_INT -- Number of times to calculate integrated L2 norm of distribution function.
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
+
+-- Linear-to-exponential velocity map: cells of size vx_lin at the origin, growing exponentially
+-- to the domain boundary vx_max.
+local function mapc2p_vx(wc, vx_max, vx_lin)
+  -- Base of the exponential part, so that the grid ends at vx_max.
+  local vx_exp = vx_max + 1.0 - (vx_lin * Nvx)
+
+  if wc < 0.0 then
+    return (vx_lin * wc * Nvx) - math.exp(-wc * math.log(vx_exp)) + 1.0
+  else
+    return (vx_lin * wc * Nvx) + math.exp(wc * math.log(vx_exp)) - 1.0
+  end
+end
 
 vlasovApp = Vlasov.App.new {
 
@@ -93,6 +116,8 @@ vlasovApp = Vlasov.App.new {
   upper = { Lx },
   cells = { Nx },
   cflFrac = cfl_frac,
+
+  useExplicitSources = true,
 
   basis = basis_type,
   polyOrder = poly_order,
@@ -109,10 +134,18 @@ vlasovApp = Vlasov.App.new {
     charge = charge_elc, mass = mass_elc,
 
     kinetic = {
-      -- Velocity space grid.
-      lower = { -vx_max_elc },
-      upper = { vx_max_elc },
+      -- Velocity space grid (computational).
+      lower = { -1.0 },
+      upper = { 1.0 },
       cells = { Nvx },
+
+      mapc2pVel = {
+        {
+          vmap = function (t, xn)
+            return mapc2p_vx(xn[1], vx_max_elc, vx_lin_elc)
+          end
+        }
+      },
 
       -- Initial conditions.
       numInit = 1,

@@ -45,6 +45,7 @@ gkyl_dg_pkpm_kinetic_vel_cu_dev_inew(const struct gkyl_dg_pkpm_kinetic_vel_inp *
   pkpm->c_h = c_h_ho->on_dev;
   pkpm->a_perp = a_perp_ho->on_dev;
   pkpm->vel_flux_surf = vel_flux_surf_ho->on_dev;
+  pkpm->vel_map = pkpm_vel_map_dev(inp->vel_range, inp->vel_map);
 
   pkpm->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(pkpm->eqn.flags);
@@ -66,5 +67,6 @@ gkyl_dg_pkpm_kinetic_vel_cu_dev_inew(const struct gkyl_dg_pkpm_kinetic_vel_inp *
   pkpm->c_h = c_h_ho;
   pkpm->a_perp = a_perp_ho;
   pkpm->vel_flux_surf = vel_flux_surf_ho;
+  pkpm->vel_map = pkpm_vel_map_host(inp->vel_range, inp->vel_map);
   return &pkpm->eqn;
 }

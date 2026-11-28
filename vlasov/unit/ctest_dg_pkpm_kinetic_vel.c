@@ -215,6 +215,7 @@ phase_ranges(
 
 struct test_setup {
   struct gkyl_vlasov_position_map *pos_map; // identity configuration-space map
+  struct gkyl_vlasov_velocity_map *vel_map; // identity velocity map
   int cdim, pdim;
   struct gkyl_rect_grid cgrid, pgrid;
   struct gkyl_basis cbasis, pbasis;
@@ -232,7 +233,7 @@ static void
 build_coef(struct test_setup *s)
 {
   struct gkyl_dg_pkpm_harm_vol_inp hinp = {.phase_grid = &s->pgrid, .conf_basis = &s->cbasis,
-    .phase_basis = &s->pbasis, .qbym = qbym_test, .pos_map = s->pos_map, .use_gpu = false};
+    .phase_basis = &s->pbasis, .vel_range = &s->vlocal, .vel_map = s->vel_map, .qbym = qbym_test, .pos_map = s->pos_map, .use_gpu = false};
   struct gkyl_dg_pkpm_harm_vol *harm = gkyl_dg_pkpm_harm_vol_inew(&hinp);
   if (!s->hcoef) {
     s->hcoef = mkarr(gkyl_dg_pkpm_harm_vol_num_coef(harm), s->clocal_ext.volume);
@@ -265,8 +266,19 @@ compute_grad_u(struct test_setup *s)
   gkyl_dg_calc_pkpm_vars_release(vars);
 }
 
+// A velocity map on the computational grid [-4, 4]: linear near w = 0 and quadratic towards the
+// ends, w = 4 (0.4 z + 0.6 z |z|) with z = zc/4 (the cells at the ends are 2.8 times wider than
+// those at the centre of an 8-cell grid).
 static void
-setup(struct test_setup *s, int cdim)
+eval_stretched_vmap(double t, const double *zc, double *restrict vp, void *ctx)
+{
+  double z = zc[0] / 4.0;
+  vp[0] = 4.0 * (0.4 * z + 0.6 * z * fabs(z));
+}
+
+// Grids, bases, maps and fields of a test; vmap is the velocity map (0: the identity map).
+static void
+setup_vmap(struct test_setup *s, int cdim, evalf_t vmap)
 {
   int pdim = cdim + 1;
   s->cdim = cdim;
@@ -290,6 +302,11 @@ setup(struct test_setup *s, int cdim)
   struct gkyl_rect_grid vgrid;
   gkyl_rect_grid_init(&vgrid, 1, &lower[cdim], &upper[cdim], &cells[cdim]);
   gkyl_create_grid_ranges(&vgrid, vghost, &s->vlocal_ext, &s->vlocal);
+  // the velocity map of the normalized velocity (without a function: the identity map)
+  struct gkyl_basis vbasis;
+  gkyl_cart_modal_serendip(&vbasis, 1, 2);
+  struct gkyl_vlasov_velocity_map_inp inp_vmap[GKYL_MAX_CDIM] = {{.eval_vmap = vmap}};
+  s->vel_map = gkyl_vlasov_velocity_map_new(&vgrid, &s->vlocal, &vbasis, inp_vmap, false, false);
 
   int nc = s->cbasis.num_basis, np = s->pbasis.num_basis;
   s->em = mkarr(8 * nc, s->clocal_ext.volume);
@@ -361,9 +378,16 @@ setup(struct test_setup *s, int cdim)
 }
 
 static void
+setup(struct test_setup *s, int cdim)
+{
+  setup_vmap(s, cdim, 0);
+}
+
+static void
 teardown(struct test_setup *s)
 {
   gkyl_vlasov_position_map_release(s->pos_map);
+  gkyl_vlasov_velocity_map_release(s->vel_map);
   gkyl_dg_calc_pkpm_bvar_release(s->calc_b);
   gkyl_array_release(s->grad_b);
   gkyl_array_release(s->grad_u);
@@ -579,7 +603,7 @@ test_vel_flux(int cdim)
   struct gkyl_dg_pkpm_vel_flux_surf_inp inp = {
     .phase_grid = &s.pgrid,
     .conf_basis = &s.cbasis,
-    .phase_basis = &s.pbasis,
+    .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map,
     .use_gpu = false,
   };
   struct gkyl_dg_pkpm_vel_flux_surf *up = gkyl_dg_pkpm_vel_flux_surf_inew(&inp);
@@ -646,7 +670,7 @@ test_vel_flux_exact(int cdim)
   gkyl_array_clear(s.c_h, 0.0);
 
   struct gkyl_dg_pkpm_vel_flux_surf_inp inp = {
-    .phase_grid = &s.pgrid, .conf_basis = &s.cbasis, .phase_basis = &s.pbasis, .use_gpu = false};
+    .phase_grid = &s.pgrid, .conf_basis = &s.cbasis, .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map, .use_gpu = false};
   struct gkyl_dg_pkpm_vel_flux_surf *up = gkyl_dg_pkpm_vel_flux_surf_inew(&inp);
   struct gkyl_array *flux = mkarr(8 * nc, s.plocal_ext.volume), *cflrate = mkarr(1, s.plocal_ext.volume);
   gkyl_array_clear(flux, 0.0);
@@ -747,6 +771,7 @@ test_edge_flux_exact(int cdim)
     .phase_basis = &s.pbasis,
     .conf_range = &s.clocal,
     .vel_range = &s.vlocal,
+    .vel_map = s.vel_map,
     .mass = 1.0,
     .is_diag = false,
     .use_gpu = false,
@@ -764,7 +789,7 @@ test_edge_flux_exact(int cdim)
   struct gkyl_array *vflux = mkarr(8 * nc, s.plocal_ext.volume), *cflrate = mkarr(1, s.plocal_ext.volume);
   gkyl_array_clear(vflux, 0.0);
   gkyl_array_clear(cflrate, 0.0);
-  int num_null = gkyl_dg_calc_pkpm_vars_closure(vars, &s.clocal, &s.plocal, &s.pgrid, moms, rhs_moms, s.bvar,
+  int num_null = gkyl_dg_calc_pkpm_vars_closure(vars, &s.clocal, &s.plocal, s.vel_map, moms, rhs_moms, s.bvar,
     s.hwn, s.theta, s.f, s.c_0, s.alpha_0, s.c_h, s.a_perp, vflux, cflrate);
   TEST_CHECK(num_null == 0);
 
@@ -849,7 +874,7 @@ test_vel_vol(int cdim)
   struct gkyl_array *vflux = mkarr(8 * s.cbasis.num_basis, s.plocal_ext.volume);
   struct gkyl_dg_pkpm_kinetic_vel_inp inp = {
     .conf_basis = &s.cbasis,
-    .phase_basis = &s.pbasis,
+    .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map,
     .conf_range = &s.clocal,
     .phase_range = &s.plocal,
     .c_0 = s.c_0, .alpha_0 = s.alpha_0, .c_h = s.c_h, .a_perp = s.a_perp, .vel_flux_surf = vflux,
@@ -962,17 +987,22 @@ perp_moment_max(struct test_setup *s, long cidx, const struct gkyl_array *mom)
 // The complete two-pass right-hand side: configuration fluxes, the configuration-space pass,
 // closures, w fluxes, the velocity-space pass. The zeroth and first moments of the total and its
 // scalar second moment M2(F) + 2 M0(G) must vanish in every cell and configuration mode, to
-// round-off relative to the cancelling moments of the configuration-space pass.
+// round-off relative to the cancelling moments of the configuration-space pass. With a velocity
+// map (vmap) the arrays are the stored distributions on velocity cells of unequal width: the
+// w faces must still cancel and the closure must still find the same rows.
 static void
-test_m1_invariant(int cdim)
+test_m1_invariant_vmap(int cdim, evalf_t vmap)
 {
   struct test_setup s;
-  setup(&s, cdim);
+  setup_vmap(&s, cdim, vmap);
+  TEST_CHECK(s.vel_map->is_identity == (vmap == 0));
   int nc = s.cbasis.num_basis, np = s.pbasis.num_basis;
 
   // Configuration-space pass.
   // Face fluxes of the eight blocks (the fluid flux and the blend weight are not used here).
   struct gkyl_dg_pkpm_remap_flux_surf_inp cinp = {
+    .vel_range = &s.vlocal,
+    .vel_map = s.vel_map,
     .phase_grid = &s.pgrid,
     .conf_basis = &s.cbasis,
     .phase_basis = &s.pbasis,
@@ -1009,7 +1039,7 @@ test_m1_invariant(int cdim)
   );
   struct gkyl_dg_pkpm_kinetic_conf_inp ainp = {
     .conf_basis = &s.cbasis,
-    .phase_basis = &s.pbasis,
+    .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map,
     .conf_range = &s.clocal,
     .phase_range = &s.plocal,
     .bvar = s.bvar,
@@ -1024,7 +1054,7 @@ test_m1_invariant(int cdim)
     gkyl_hyper_dg_new(&s.pgrid, &s.pbasis, eqn_a, cdim, up_dirs_a, zero_flux_a, 1, false);
   gkyl_hyper_dg_advance(slvr_a, &s.plocal, s.f, cflrate, rhs);
   struct gkyl_dg_pkpm_harm_vol_inp hinp = {
-    .phase_grid = &s.pgrid, .conf_basis = &s.cbasis, .phase_basis = &s.pbasis, .qbym = qbym_test, .pos_map = s.pos_map, .use_gpu = false};
+    .phase_grid = &s.pgrid, .conf_basis = &s.cbasis, .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map, .qbym = qbym_test, .pos_map = s.pos_map, .use_gpu = false};
   struct gkyl_dg_pkpm_harm_vol *harm = gkyl_dg_pkpm_harm_vol_inew(&hinp);
   {
     gkyl_dg_pkpm_harm_vol_advance(harm, &s.clocal, &s.plocal, s.hcoef, s.f, cflrate, rhs);
@@ -1039,6 +1069,7 @@ test_m1_invariant(int cdim)
     .phase_basis = &s.pbasis,
     .conf_range = &s.clocal,
     .vel_range = &s.vlocal,
+    .vel_map = s.vel_map,
     .mass = mass,
     .is_diag = false,
     .use_gpu = false,
@@ -1050,7 +1081,7 @@ test_m1_invariant(int cdim)
   gkyl_dg_updater_moment_pkpm_advance(mcalc, &s.plocal, &s.clocal, s.f, moms);
   gkyl_dg_updater_moment_pkpm_advance(mcalc, &s.plocal, &s.clocal, rhs, rhs_moms);
   struct gkyl_dg_pkpm_vel_flux_surf_inp vinp = {
-    .phase_grid = &s.pgrid, .conf_basis = &s.cbasis, .phase_basis = &s.pbasis, .use_gpu = false};
+    .phase_grid = &s.pgrid, .conf_basis = &s.cbasis, .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map, .use_gpu = false};
   struct gkyl_dg_pkpm_vel_flux_surf *calc_vflux = gkyl_dg_pkpm_vel_flux_surf_inew(&vinp);
   struct gkyl_array *vflux = mkarr(8 * nc, s.plocal_ext.volume);
   gkyl_array_clear(vflux, 0.0);
@@ -1071,7 +1102,7 @@ test_m1_invariant(int cdim)
   gkyl_array_copy(c_h, s.c_h);
   gkyl_array_clear(c_0, 0.0);
   int num_null = gkyl_dg_calc_pkpm_vars_closure(
-    vars, &s.clocal, &s.plocal, &s.pgrid, moms, rhs_moms, s.bvar, s.hwn, s.theta, s.f, c_0, a_P, c_h, a_perp,
+    vars, &s.clocal, &s.plocal, s.vel_map, moms, rhs_moms, s.bvar, s.hwn, s.theta, s.f, c_0, a_P, c_h, a_perp,
     vflux, cflrate
   );
   TEST_CHECK(num_null == 0);
@@ -1098,7 +1129,7 @@ test_m1_invariant(int cdim)
   );
   struct gkyl_dg_pkpm_kinetic_vel_inp binp = {
     .conf_basis = &s.cbasis,
-    .phase_basis = &s.pbasis,
+    .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map,
     .conf_range = &s.clocal,
     .phase_range = &s.plocal,
     .c_0 = c_0, .alpha_0 = a_P, .c_h = c_h, .a_perp = a_perp, .vel_flux_surf = vflux,
@@ -1189,9 +1220,12 @@ void test_vel_flux_3x() { test_vel_flux(3); }
 void test_vel_vol_1x() { test_vel_vol(1); }
 void test_vel_vol_2x() { test_vel_vol(2); }
 void test_vel_vol_3x() { test_vel_vol(3); }
-void test_m1_invariant_1x() { test_m1_invariant(1); }
-void test_m1_invariant_2x() { test_m1_invariant(2); }
-void test_m1_invariant_3x() { test_m1_invariant(3); }
+void test_m1_invariant_1x() { test_m1_invariant_vmap(1, 0); }
+void test_m1_invariant_2x() { test_m1_invariant_vmap(2, 0); }
+void test_m1_invariant_3x() { test_m1_invariant_vmap(3, 0); }
+void test_m1_invariant_vmap_1x() { test_m1_invariant_vmap(1, eval_stretched_vmap); }
+void test_m1_invariant_vmap_2x() { test_m1_invariant_vmap(2, eval_stretched_vmap); }
+void test_m1_invariant_vmap_3x() { test_m1_invariant_vmap(3, eval_stretched_vmap); }
 
 // Characteristic condition at the velocity domain edges inside the closure: a uniform state
 // whose distribution is concentrated near the upper edge w = 4, a prescribed energy residual
@@ -1250,6 +1284,7 @@ test_edge_closure(int cdim)
     .phase_basis = &s.pbasis,
     .conf_range = &s.clocal,
     .vel_range = &s.vlocal,
+    .vel_map = s.vel_map,
     .mass = 1.0,
     .is_diag = false,
     .use_gpu = false,
@@ -1266,12 +1301,12 @@ test_edge_closure(int cdim)
   });
   struct gkyl_array *rhs = mkarr(8 * np, s.plocal_ext.volume), *cflrate = mkarr(1, s.plocal_ext.volume);
   struct gkyl_dg_pkpm_vel_flux_surf_inp vinp = {
-    .phase_grid = &s.pgrid, .conf_basis = &s.cbasis, .phase_basis = &s.pbasis, .use_gpu = false};
+    .phase_grid = &s.pgrid, .conf_basis = &s.cbasis, .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map, .use_gpu = false};
   struct gkyl_dg_pkpm_vel_flux_surf *calc_vflux = gkyl_dg_pkpm_vel_flux_surf_inew(&vinp);
   struct gkyl_array *vflux = mkarr(8 * nc, s.plocal_ext.volume);
   struct gkyl_dg_pkpm_kinetic_vel_inp binp = {
     .conf_basis = &s.cbasis,
-    .phase_basis = &s.pbasis,
+    .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map,
     .conf_range = &s.clocal,
     .phase_range = &s.plocal,
     .c_0 = s.c_0, .alpha_0 = s.alpha_0, .c_h = s.c_h, .a_perp = s.a_perp, .vel_flux_surf = vflux,
@@ -1295,7 +1330,7 @@ test_edge_closure(int cdim)
     gkyl_array_clear(vflux, 0.0);
     gkyl_array_clear(cflrate, 0.0);
     int num_null = gkyl_dg_calc_pkpm_vars_closure(
-      vars, &s.clocal, &s.plocal, &s.pgrid, moms, rhs_moms, s.bvar, s.hwn, s.theta, s.f, s.c_0, s.alpha_0,
+      vars, &s.clocal, &s.plocal, s.vel_map, moms, rhs_moms, s.bvar, s.hwn, s.theta, s.f, s.c_0, s.alpha_0,
       s.c_h, s.a_perp, vflux, cflrate
     );
     TEST_CHECK(num_null == 0);
@@ -1472,6 +1507,9 @@ TEST_LIST = {
   {"test_m1_invariant_1x", test_m1_invariant_1x},
   {"test_m1_invariant_2x", test_m1_invariant_2x},
   {"test_m1_invariant_3x", test_m1_invariant_3x},
+  {"test_m1_invariant_vmap_1x", test_m1_invariant_vmap_1x},
+  {"test_m1_invariant_vmap_2x", test_m1_invariant_vmap_2x},
+  {"test_m1_invariant_vmap_3x", test_m1_invariant_vmap_3x},
   {"test_transverse_1x", test_transverse_1x},
   {"test_transverse_2x", test_transverse_2x},
   {"test_transverse_3x", test_transverse_3x},

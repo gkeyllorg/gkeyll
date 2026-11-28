@@ -7,12 +7,13 @@
 #include <gkyl_dg_eqn.h>
 #include <gkyl_dg_pkpm_kinetic_vel.h>
 #include <gkyl_pkpm_kinetic_kernels.h>
+#include <gkyl_pkpm_vel_map_priv.h>
 #include <gkyl_range.h>
 #include <gkyl_util.h>
 
 typedef double (*pkpm_kinetic_vel_vol_t)(
-  const double *w, const double *dxv, const double *c_0, const double *alpha_0, const double *c_h,
-  const double *a_perp, const double *f, double *GKYL_RESTRICT out
+  const double *w, const double *dxv, const double *vmap, const double *c_0, const double *alpha_0,
+  const double *c_h, const double *a_perp, const double *f, double *GKYL_RESTRICT out
 );
 
 typedef double (*pkpm_accel_surf_t)(
@@ -28,6 +29,7 @@ struct dg_pkpm_kinetic_vel {
   pkpm_accel_surf_t accel_surf; // Surface kernel scattering stored v_par fluxes
   struct gkyl_range conf_range; // Configuration-space range
   struct gkyl_range phase_range; // Phase-space range
+  struct pkpm_vel_map vel_map; // Velocity map of the normalized velocity.
   // Arrays the terms read (acquired; device pointers on the device copy).
   const struct gkyl_array *c_0;
   const struct gkyl_array *alpha_0;
@@ -81,7 +83,8 @@ vol(
   struct dg_pkpm_kinetic_vel *pkpm = container_of(eqn, struct dg_pkpm_kinetic_vel, eqn);
   long cidx = gkyl_range_idx(&pkpm->conf_range, idx);
   return pkpm->vol_kern(
-    xc, dx, (const double *)gkyl_array_cfetch(pkpm->c_0, cidx),
+    xc, dx, pkpm_vel_map_vmap(&pkpm->vel_map, idx[pkpm->cdim]),
+    (const double *)gkyl_array_cfetch(pkpm->c_0, cidx),
     (const double *)gkyl_array_cfetch(pkpm->alpha_0, cidx),
     (const double *)gkyl_array_cfetch(pkpm->c_h, cidx),
     (const double *)gkyl_array_cfetch(pkpm->a_perp, cidx), qIn, qRhsOut

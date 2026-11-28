@@ -3,6 +3,7 @@
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
 #include <gkyl_range.h>
+#include <gkyl_vlasov_velocity_map.h>
 
 // Object type
 typedef struct gkyl_pkpm_lbo_moms gkyl_pkpm_lbo_moms;
@@ -11,7 +12,8 @@ typedef struct gkyl_pkpm_lbo_moms gkyl_pkpm_lbo_moms;
 struct gkyl_pkpm_lbo_moms_inp {
   const struct gkyl_basis *conf_basis; // Configuration-space basis functions (p=1 serendipity).
   const struct gkyl_basis *phase_basis; // Phase-space basis functions (p=1 x p=2 hybrid).
-  const double *vel_bounds; // Lower and upper bound of the velocity grid, [w_min, w_max].
+  const struct gkyl_vlasov_velocity_map
+    *vel_map; // Velocity map of the normalized velocity (the identity map on a uniform grid).
   bool use_gpu; // bool to determine if on GPU.
 };
 
@@ -29,7 +31,9 @@ struct gkyl_pkpm_lbo_moms_inp {
  * p=1 the node values equal those of the Galerkin solve of the same system.
  *
  * The moments and the distributions may carry the position-map Jacobian, which is constant in a
- * cell: the primitive moments are homogeneous in it.
+ * cell: the primitive moments are homogeneous in it. The distributions are stored with the
+ * Jacobian of the velocity map, a constant of each velocity cell: F at an end of the grid is the
+ * stored value over the Jacobian of the cell at that end, and w_min, w_max are the physical ends.
  *
  * The determinant, M0 (3 M0 - cE) + cM M1, is positive as long as F is small at the edges of the
  * velocity grid; the solve has no guard.

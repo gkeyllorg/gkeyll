@@ -5,6 +5,7 @@
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_vlasov_position_map.h>
+#include <gkyl_vlasov_velocity_map.h>
 
 // Object type
 typedef struct gkyl_dg_pkpm_harm_vol gkyl_dg_pkpm_harm_vol;
@@ -16,6 +17,9 @@ struct gkyl_dg_pkpm_harm_vol_inp {
   const struct gkyl_basis *phase_basis; // Phase-space basis (p=1 hybrid, one velocity dimension).
   double qbym; // Charge to mass ratio of the species (gyration of the first harmonic).
   const struct gkyl_vlasov_position_map *pos_map; // Configuration-space position map (REQUIRED; the flux divergence carries 1/J_d).
+  const struct gkyl_range *vel_range; // Velocity-space range of the velocity map.
+  const struct gkyl_vlasov_velocity_map
+    *vel_map; // Velocity map of the normalized velocity (the identity map on a uniform grid).
   bool use_gpu; // Whether to run on the GPU.
 };
 

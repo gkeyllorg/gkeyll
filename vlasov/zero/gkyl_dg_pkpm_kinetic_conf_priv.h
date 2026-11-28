@@ -8,12 +8,13 @@
 #include <gkyl_dg_pkpm_kinetic_conf.h>
 #include <gkyl_pkpm_kinetic_kernels.h>
 #include <gkyl_pkpm_layout.h>
+#include <gkyl_pkpm_vel_map_priv.h>
 #include <gkyl_range.h>
 #include <gkyl_util.h>
 
 typedef double (*pkpm_kinetic_conf_vol_t)(
-  const double *w, const double *dxv, const double *jacob_pos, const double *bvar, const double *u,
-  const double *xi, const double *f, double *GKYL_RESTRICT out
+  const double *w, const double *dxv, const double *vmap, const double *jacob_pos,
+  const double *bvar, const double *u, const double *xi, const double *f, double *GKYL_RESTRICT out
 );
 
 typedef double (*pkpm_stream_surf_t)(
@@ -39,6 +40,7 @@ struct dg_pkpm_kinetic_conf {
     *pos_map; // Position map (acquired; host pointer, 0 on the device copy)
   const struct gkyl_array
     *jacob_pos; // Per-direction Jacobians (borrowed from pos_map; device pointer on device)
+  struct pkpm_vel_map vel_map; // Velocity map of the normalized velocity.
   // Arrays the terms read (acquired; device pointers on the device copy).
   const struct gkyl_array *bvar;
   const struct gkyl_array *u;
@@ -108,7 +110,8 @@ vol(
   struct dg_pkpm_kinetic_conf *pkpm = container_of(eqn, struct dg_pkpm_kinetic_conf, eqn);
   long cidx = gkyl_range_idx(&pkpm->conf_range, idx);
   return pkpm->vol_kern(
-    xc, dx, (const double *)gkyl_array_cfetch(pkpm->jacob_pos, cidx),
+    xc, dx, pkpm_vel_map_vmap(&pkpm->vel_map, idx[pkpm->cdim]),
+    (const double *)gkyl_array_cfetch(pkpm->jacob_pos, cidx),
     (const double *)gkyl_array_cfetch(pkpm->bvar, cidx),
     (const double *)gkyl_array_cfetch(pkpm->u, cidx),
     (const double *)gkyl_array_cfetch(pkpm->xi, cidx), qIn, qRhsOut

@@ -206,6 +206,7 @@ phase_ranges(
 
 struct test_setup {
   struct gkyl_vlasov_position_map *pos_map; // identity configuration-space map
+  struct gkyl_vlasov_velocity_map *vel_map; // identity velocity map
   int cdim, pdim;
   struct gkyl_rect_grid cgrid, pgrid;
   struct gkyl_basis cbasis, pbasis;
@@ -278,6 +279,11 @@ setup(struct test_setup *s, int cdim)
   struct gkyl_rect_grid vgrid;
   gkyl_rect_grid_init(&vgrid, 1, &lower[cdim], &upper[cdim], &cells[cdim]);
   gkyl_create_grid_ranges(&vgrid, vghost, &s->vlocal_ext, &s->vlocal);
+  // the velocity map of the normalized velocity: the identity map (a uniform grid)
+  struct gkyl_basis vbasis;
+  gkyl_cart_modal_serendip(&vbasis, 1, 2);
+  struct gkyl_vlasov_velocity_map_inp inp_vmap[GKYL_MAX_CDIM] = {0};
+  s->vel_map = gkyl_vlasov_velocity_map_new(&vgrid, &s->vlocal, &vbasis, inp_vmap, false, false);
 
   int nc = s->cbasis.num_basis, np = s->pbasis.num_basis;
   s->em = mkarr(8 * nc, s->clocal_ext.volume);
@@ -338,6 +344,7 @@ static void
 teardown(struct test_setup *s)
 {
   gkyl_vlasov_position_map_release(s->pos_map);
+  gkyl_vlasov_velocity_map_release(s->vel_map);
   gkyl_dg_calc_pkpm_bvar_release(s->calc_b);
   gkyl_array_release(s->grad_b);
   gkyl_array_release(s->grad_u);
@@ -357,7 +364,7 @@ make_eqn(struct test_setup *s, const struct gkyl_array *flux)
 {
   struct gkyl_dg_pkpm_kinetic_conf_inp inp = {
     .conf_basis = &s->cbasis,
-    .phase_basis = &s->pbasis,
+    .phase_basis = &s->pbasis, .vel_range = &s->vlocal, .vel_map = s->vel_map,
     .conf_range = &s->clocal,
     .phase_range = &s->plocal,
     .bvar = s->bvar,
@@ -556,7 +563,7 @@ test_harm_vol(int cdim)
   setup(&s, cdim);
   int np = s.pbasis.num_basis;
   struct gkyl_dg_pkpm_harm_vol_inp hinp = {
-    .phase_grid = &s.pgrid, .conf_basis = &s.cbasis, .phase_basis = &s.pbasis, .qbym = qbym_test, .pos_map = s.pos_map, .use_gpu = false};
+    .phase_grid = &s.pgrid, .conf_basis = &s.cbasis, .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map, .qbym = qbym_test, .pos_map = s.pos_map, .use_gpu = false};
   struct gkyl_dg_pkpm_harm_vol *harm = gkyl_dg_pkpm_harm_vol_inew(&hinp);
   struct gkyl_array *rhs = mkarr(8 * np, s.plocal_ext.volume), *cflrate = mkarr(1, s.plocal_ext.volume);
   gkyl_array_clear(rhs, 0.0);
@@ -688,6 +695,8 @@ test_closure(int cdim)
 
   // Face fluxes of the eight blocks (the fluid flux and the blend weight are not used here).
   struct gkyl_dg_pkpm_remap_flux_surf_inp finp = {
+    .vel_range = &s.vlocal,
+    .vel_map = s.vel_map,
     .phase_grid = &s.pgrid,
     .conf_basis = &s.cbasis,
     .phase_basis = &s.pbasis,
@@ -728,7 +737,7 @@ test_closure(int cdim)
   gkyl_array_clear(rhs, 0.0);
   gkyl_hyper_dg_advance(slvr, &s.plocal, s.f, cflrate, rhs);
   struct gkyl_dg_pkpm_harm_vol_inp hinp = {
-    .phase_grid = &s.pgrid, .conf_basis = &s.cbasis, .phase_basis = &s.pbasis, .qbym = qbym_test, .pos_map = s.pos_map, .use_gpu = false};
+    .phase_grid = &s.pgrid, .conf_basis = &s.cbasis, .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map, .qbym = qbym_test, .pos_map = s.pos_map, .use_gpu = false};
   struct gkyl_dg_pkpm_harm_vol *harm = gkyl_dg_pkpm_harm_vol_inew(&hinp);
   struct gkyl_array *hcoef = mkarr(gkyl_dg_pkpm_harm_vol_num_coef(harm), s.clocal_ext.volume);
   struct gkyl_array *hwn = mkarr(gkyl_dg_pkpm_harm_vol_num_wnode(harm), s.clocal_ext.volume);
@@ -745,6 +754,7 @@ test_closure(int cdim)
     .phase_basis = &s.pbasis,
     .conf_range = &s.clocal,
     .vel_range = &s.vlocal,
+    .vel_map = s.vel_map,
     .mass = mass,
     .is_diag = false,
     .use_gpu = false,
@@ -777,7 +787,7 @@ test_closure(int cdim)
   struct gkyl_array *vflux = mkarr(8 * nc, s.plocal_ext.volume);
   gkyl_array_clear(vflux, 0.0);
   int num_null = gkyl_dg_calc_pkpm_vars_closure(
-    vars, &s.clocal, &s.plocal, &s.pgrid, moms, rhs_moms, s.bvar, hwn, s.theta, s.f, c_0, a_P, c_h, a_perp,
+    vars, &s.clocal, &s.plocal, s.vel_map, moms, rhs_moms, s.bvar, hwn, s.theta, s.f, c_0, a_P, c_h, a_perp,
     vflux, cflrate
   );
   gkyl_array_release(hcoef);

@@ -5,6 +5,7 @@
 #include <gkyl_eqn_type.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
+#include <gkyl_vlasov_velocity_map.h>
 
 // Object type (defined in gkyl_dg_updater_moment_priv.h)
 typedef struct gkyl_dg_updater_moment gkyl_dg_updater_moment;
@@ -18,7 +19,9 @@ struct gkyl_dg_updater_moment_pkpm_inp {
   const struct gkyl_basis *conf_basis; // Configuration-space basis functions (p=1 serendipity).
   const struct gkyl_basis *phase_basis; // Phase-space basis functions (p=1 x p=2 hybrid).
   const struct gkyl_range *conf_range; // Configuration-space range (not read by the updater).
-  const struct gkyl_range *vel_range; // Velocity-space range (not read by the updater).
+  const struct gkyl_range *vel_range; // Velocity-space range of the velocity map.
+  const struct gkyl_vlasov_velocity_map
+    *vel_map; // Velocity map of the normalized velocity (the identity map on a uniform grid).
   double mass; // Mass of species (the moments are mass weighted).
   bool is_diag; // bool to determine if computing the diagnostic moments.
   bool use_gpu; // bool to determine if on GPU.

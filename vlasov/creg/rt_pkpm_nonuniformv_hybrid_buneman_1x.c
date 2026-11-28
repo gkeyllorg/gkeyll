@@ -1,36 +1,48 @@
-// Buneman instability with the PKPM system of equations (1x, normalized parallel velocity w =
-// v_par/xi), the counterpart of vlasov/creg/rt_vlasov_buneman_1x1v.c (kinetic species in one
-// velocity dimension, collisions with the same nu_frac). Parameters follow entry JE33 of Ammar's
-// Simulation Journal (https://ammar-hakim.org/sj/je/je33/je33-buneman.html): m_i/m_e = 25, electron
-// drift 0.159 so that k v_d = omega_pe for the box mode k = 2 pi, vte = 0.02, vti = 0.001, density
-// perturbation 1e-5 with the electric field from Gauss's law. The ghost current cancels the net
-// current of the drifting electrons, so that Ampere's law equals the periodic Poisson solve. In the
-// PKPM variables the drift is the electron fluid velocity and F is a Maxwellian in w. A uniform
-// magnetic field along x sets the field direction. LBO collisions act on both species, self- and
-// cross-collisions, at the frequencies the app computes from the local moments (Spitzer: nu_sr =
-// nu_frac alpha_E (m_s + m_r) / (2 m_s) n_r / (vtsq_s + vtsq_r)^(3/2), so that m_e n_e nu_ei = m_i
-// n_i nu_ie at every point), with nu_frac = 1.8046e-8: at t = 0 the formula gives nu_ei = 1.006e-4
-// omega_pe, nu_ie = (m_e/m_i) nu_ei, nu_ee = 5.93e-5 and nu_ii = 1.45e-3 (the kinetic operator of
-// the Vlasov test floors the ion vtsq at dv^2/6 of its velocity grid: nu_ei = 1.000e-4 and nu_ii =
-// 3.33e-4 there). The friction slows the drift by 0.38% up to t = 40 (it decays at 9.88e-5 over t
-// <= 20; by the formula nu_ei + nu_ie falls from 1.047e-4 as the electrons heat, to nu_ei = 8.21e-5
-// with the temperatures of the run at t = 40) and raises the electron temperature by 14.6%, as the
-// formulas d(u_e - u_i)/dt = -(nu_ei + nu_ie) (u_e - u_i) and dT_e/dt = (2/3) (m_i/(m_e + m_i))
-// nu_ei m_e (u_e - u_i)^2 integrated with these rates give (0.38%, 9.88e-5 and 14.6%).
+// Buneman instability with PKPM electrons and a DG Euler fluid for the ions (1x) on a nonuniform
+// velocity grid of the electrons, the mixed counterpart of
+// vlasov/creg/rt_pkpm_nonuniformv_buneman_1x.c (both species PKPM) and
+// vlasov/creg/rt_vlasov_hybrid_buneman_1x1v.c (kinetic electrons in one velocity dimension with the
+// same ion fluid and the same electron self-collisions; collisions between a kinetic and a fluid
+// species are not supported, so that test has no electron-ion exchange). Parameters follow entry
+// JE33 of Ammar's Simulation Journal (https://ammar-hakim.org/sj/je/je33/je33-buneman.html):
+// m_i/m_e = 25, electron drift 0.159 so that k v_d = omega_pe for the box mode k = 2 pi, vte =
+// 0.02, vti = 0.001, density perturbation 1e-5 of the electrons with the electric field from
+// Gauss's law. The electrons are a PKPM species: the drift is their fluid velocity and F is a
+// Maxwellian in w = v_par/xi; a uniform magnetic field along x sets the field direction. The ions
+// are a fluid (gamma = 5/3, HLLC flux) with the temperature of the kinetic test. The ghost current
+// of each species cancels its mean current, so that Ampere's law equals the periodic Poisson solve.
+// LBO self-collisions act on the electrons, and the electrons and the ion fluid exchange momentum
+// and energy, at the frequencies the app computes from the local moments (Spitzer: nu_sr = nu_frac
+// alpha_E (m_s + m_r) / (2 m_s) n_r / (vtsq_s + vtsq_r)^(3/2), so that m_e n_e nu_ei = m_i n_i
+// nu_ie at every point), with nu_frac = 1.8046e-8 on both species: at t = 0 the formula gives nu_ee
+// = 5.93e-5 omega_pe, nu_ei = 1.006e-4 and nu_ie = (m_e/m_i) nu_ei. The friction slows the drift by
+// 0.38% up to t = 40 (it decays at 9.88e-5 over t <= 20; by the formula nu_ei + nu_ie falls from
+// 1.047e-4 as the electrons heat, to nu_ei = 8.21e-5 with the temperatures of the run at t = 40)
+// and raises the electron temperature by 14.6%, as the formulas d(u_e - u_i)/dt = -(nu_ei + nu_ie)
+// (u_e - u_i) and dT_e/dt = (2/3) (m_i/(m_e + m_i)) nu_ei m_e (u_e - u_i)^2 integrated with these
+// rates give (0.38%, 9.88e-5 and 14.6%).
+// The w grid of the electrons is the computational grid z in [-1, 1] with the linear-to-exponential
+// velocity map of vlasov/creg/rt_vlasov_sr_nonuniformv_pulsar_discharge_1x1v.c, w = vx_lin Nvx z +
+// sign(z) (vx_exp^|z| - 1): vx_lin = 0.0875, and the base vx_exp = vx_max + 1 - vx_lin Nvx = 11.4
+// makes the grid end at vx_max = 16. The 64 cells are 0.25 wide at the origin, 0.34 at |w| = 3 and
+// 1.01 at |w| = 16 (a uniform grid of the central width would need 126 cells to reach 16). The map
+// is continuous and linear in each cell, the distributions are stored with its Jacobian, and the
+// LBO recovers across cells of unequal width.
 // The fluid-field coupling is the staggered operator split with the implicit fluid-Maxwell source
-// step, which solves for the ghost current that keeps the mean of E_x over the step;
-// rt_pkpm_buneman_explicit_1x.c is the same problem with the coupling advanced explicitly within
-// the SSP-RK3 step.
-// Collisionless kinetic linear theory at k = 2 pi: gamma = 0.1976 omega_pe, omega_r = 0.1425
-// omega_pe (cold-beam maximum 0.235).
-// Figures of merit (16 x 64 cells): the field energy grows at gamma = 0.1876 over t = 20-65,
-// saturates at 3.4e-3 at t = 72.2 and is 1.4e-3 at t = 80; the growth rate and the saturation level
-// are figures of this w grid (64 cells from -8 to 8). The Vlasov test (serendipity p2 on the same
-// grid) gives 0.1916, 7.0e-3 at t = 72.9 and 1.1e-3. It has one velocity dimension, which takes all
-// of the frictional heat (electron temperature +37.4% up to t = 40, +14.6% here), and its figures
-// are quoted as they are, not as the values to reproduce here. Electron and ion number are
-// conserved to 1.2e-12. The mean of E_x is at round-off (1e-15) at t = 80, where the largest cell
-// average of E_x is 0.072.
+// step, which solves the momenta of both species with E and the ghost current that keeps the mean
+// of E_x over the step; rt_pkpm_nonuniformv_hybrid_buneman_explicit_1x.c is the same problem with
+// the coupling advanced explicitly within the SSP-RK3 step.
+// Collisionless linear theory with kinetic electrons and the adiabatic ion fluid at k = 2 pi: gamma
+// = 0.19764 omega_pe, omega_r = 0.14251 omega_pe (0.19758 and 0.14254 with kinetic ions).
+// Figures of merit (48 cells, 64 in w): the field-energy history int E_x^2 dx grows at gamma =
+// 0.1922 over t = 20-65 (both species PKPM: 0.1921; the test with kinetic electrons and the same
+// ion fluid, 16 x 64 cells, which has no friction and no frictional heating: 0.1946). It peaks at
+// 7.1e-3 at t = 72.6 (both PKPM: 7.0e-3 at t = 72.6) and is 1.2e-3 at t = 80. At t = 80 the cell
+// averages of F in the two end cells of the electron w grid are at most 6e-5 of the largest cell
+// average. Electron and ion number are conserved to 1.7e-12. The total energy (field and the fluid
+// energies of both species from the histories) changes by at most 2e-12 of itself up to t = 40 and
+// by at most 9e-12 up to t = 80. The mean of E_x is at round-off (1e-14) at t = 80, where the
+// largest cell average of E_x is 0.074.
 
 #include <math.h>
 #include <stdio.h>
@@ -39,6 +51,7 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_vlasov.h>
+#include <gkyl_wv_euler.h>
 #include <gkyl_util.h>
 
 #include <gkyl_null_comm.h>
@@ -70,6 +83,7 @@ struct buneman_ctx {
   double Vx_drift_ion; // Ion drift velocity (x-direction).
   double vte; // Electron thermal velocity.
   double vti; // Ion thermal velocity.
+  double gas_gamma; // Adiabatic index of the ion fluid.
   double alpha; // Applied perturbation amplitude.
   double B0; // Magnetic field along x (sets the field direction b).
   double nu_frac; // Scaling of the computed (Spitzer) collision frequencies.
@@ -80,9 +94,9 @@ struct buneman_ctx {
 
   // Simulation parameters.
   int Nx; // Cell count (configuration space: x-direction).
-  int Nvx; // Cell count (velocity space: normalized parallel velocity w).
+  int Nvx; // Cell count (electron velocity space: normalized parallel velocity w).
   double vx_max_elc; // Domain boundary (electron velocity space: w = v_par/xi).
-  double vx_max_ion; // Domain boundary (ion velocity space: w = v_par/xi).
+  double vx_lin_elc; // Velocity map: cell size of the linear part at the origin.
   int poly_order; // Polynomial order.
   double cfl_frac; // CFL coefficient.
 
@@ -114,6 +128,7 @@ create_ctx(void)
   double Vx_drift_ion = 0.0; // Ion drift velocity (x-direction).
   double vte = 0.02; // Electron thermal velocity.
   double vti = 0.001; // Ion thermal velocity.
+  double gas_gamma = 5.0 / 3.0; // Adiabatic index of the ion fluid.
   double alpha = 1.0e-5; // Applied perturbation amplitude.
   double B0 = 1.0; // Magnetic field along x (sets the field direction b).
   double nu_frac = 1.8046e-8; // Scaling of the computed (Spitzer) collision frequencies.
@@ -124,10 +139,10 @@ create_ctx(void)
     sqrt(n0 * charge_ion * charge_ion / (epsilon0 * mass_elc)); // Electron plasma frequency.
 
   // Simulation parameters.
-  int Nx = 16; // Cell count (configuration space: x-direction).
-  int Nvx = 64; // Cell count (velocity space: normalized parallel velocity w).
-  double vx_max_elc = 8.0; // Domain boundary (electron velocity space: w = v_par/xi).
-  double vx_max_ion = 8.0; // Domain boundary (ion velocity space: w = v_par/xi).
+  int Nx = 48; // Cell count (configuration space: x-direction).
+  int Nvx = 64; // Cell count (electron velocity space: normalized parallel velocity w).
+  double vx_max_elc = 16.0; // Domain boundary (electron velocity space: w = v_par/xi).
+  double vx_lin_elc = 0.0875; // Velocity map: cell size of the linear part at the origin.
   int poly_order = 1; // Polynomial order.
   double cfl_frac = 1.0; // CFL coefficient.
 
@@ -153,6 +168,7 @@ create_ctx(void)
     .Vx_drift_ion = Vx_drift_ion,
     .vte = vte,
     .vti = vti,
+    .gas_gamma = gas_gamma,
     .alpha = alpha,
     .B0 = B0,
     .nu_frac = nu_frac,
@@ -162,7 +178,7 @@ create_ctx(void)
     .Nx = Nx,
     .Nvx = Nvx,
     .vx_max_elc = vx_max_elc,
-    .vx_max_ion = vx_max_ion,
+    .vx_lin_elc = vx_lin_elc,
     .poly_order = poly_order,
     .cfl_frac = cfl_frac,
     .t_end = t_end,
@@ -226,29 +242,6 @@ evalElcFluidInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT
 }
 
 void
-evalIonDistInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct buneman_ctx *app = ctx;
-  double w = xn[1];
-
-  double pi = app->pi;
-
-  double F = exp(-0.5 * w * w) / sqrt(2.0 * pi); // Normalized Maxwellian in w = v_par/xi.
-
-  // Set normalized ion distribution functions [F, G] (G = (T_perp/T) F = F).
-  fout[0] = F;
-  fout[1] = F;
-
-  // No first harmonic: the blocks [M0_perp (x, y, z), N_perp (x, y, z)] vanish.
-  fout[2] = 0.0;
-  fout[3] = 0.0;
-  fout[4] = 0.0;
-  fout[5] = 0.0;
-  fout[6] = 0.0;
-  fout[7] = 0.0;
-}
-
-void
 evalIonFluidInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   struct buneman_ctx *app = ctx;
@@ -260,7 +253,8 @@ evalIonFluidInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT
 
   double rho = mass_ion * n0; // Ion mass density.
   double ux = Vx_drift_ion; // Ion drift.
-  double E = 0.5 * rho * ux * ux + 1.5 * rho * vti * vti; // Ion total energy density.
+  // Ion total energy density.
+  double E = 0.5 * rho * ux * ux + rho * vti * vti / (app->gas_gamma - 1.0);
 
   // Set ion fluid state [rho, rho ux, rho uy, rho uz, E].
   fout[0] = rho;
@@ -308,6 +302,33 @@ evalExternalFieldInit(
   fout[3] = B0;
   fout[4] = 0.0;
   fout[5] = 0.0;
+}
+
+// Linear-to-exponential velocity map: cells of size vx_lin at the origin, growing exponentially
+// to the domain boundary vx_max.
+static double
+mapc2p_lin_exp(double w_c, double vx_max, double vx_lin, int Nvx)
+{
+  // Base of the exponential part, so that the grid ends at vx_max.
+  volatile double lin_max = vx_lin * Nvx;
+  double vx_exp = vx_max + 1.0 - lin_max;
+
+  volatile double lin = vx_lin * w_c * Nvx;
+  if (w_c < 0.0) {
+    volatile double ex = exp(-w_c * log(vx_exp));
+    return lin - ex + 1.0;
+  } else {
+    volatile double ex = exp(w_c * log(vx_exp));
+    return lin + ex - 1.0;
+  }
+}
+
+void
+mapc2p_vx_elc(double t, const double *GKYL_RESTRICT wc, double *GKYL_RESTRICT wp, void *ctx)
+{
+  struct buneman_ctx *app = ctx;
+
+  wp[0] = mapc2p_lin_exp(wc[0], app->vx_max_elc, app->vx_lin_elc, app->Nvx);
 }
 
 // Snap a trigger whose next time exceeds t_end only by round-off back to t_end.
@@ -384,6 +405,7 @@ main(int argc, char **argv)
 
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
   int NVX = APP_ARGS_CHOOSE(app_args.vcells[0], ctx.Nvx);
+  ctx.Nvx = NVX; // The velocity map uses the cell count.
 
   int nrank = 1; // Number of processors in simulation.
 #ifdef GKYL_HAVE_MPI
@@ -448,9 +470,10 @@ main(int argc, char **argv)
 
   // Electrons.
   struct gkyl_vlasov_kinetic_species elc_kinetic = {
-    .lower = {-ctx.vx_max_elc},
-    .upper = {ctx.vx_max_elc},
+    .lower = {-1.0},
+    .upper = {1.0},
     .cells = {NVX},
+    .mapc2p_vel = {{.mapc2p_vel_func = mapc2p_vx_elc, .mapc2p_vel_ctx = &ctx}},
 
     .num_init = 1,
     .projection[0] = {.proj_id = GKYL_PROJ_FUNC, .func = evalElcDistInit, .ctx_func = &ctx},
@@ -466,25 +489,20 @@ main(int argc, char **argv)
 
   struct gkyl_vlasov_fluid_species elc_fluid = {.init = evalElcFluidInit, .ctx = &ctx};
 
-  // Ions.
-  struct gkyl_vlasov_kinetic_species ion_kinetic = {
-    .lower = {-ctx.vx_max_ion},
-    .upper = {ctx.vx_max_ion},
-    .cells = {NVX},
-
-    .num_init = 1,
-    .projection[0] = {.proj_id = GKYL_PROJ_FUNC, .func = evalIonDistInit, .ctx_func = &ctx},
-
-    .collisions =
-      {
-        .collision_id = GKYL_LBO_COLLISIONS,
-        .nu_frac = ctx.nu_frac,
-        .num_cross_collisions = 1,
-        .collide_with = {"elc"},
-      },
+  // Ions (adiabatic fluid, HLLC fluxes): they collide with the electrons through the exchange.
+  struct gkyl_wv_euler_inp euler_inp = {
+    .gas_gamma = ctx.gas_gamma,
+    .rp_type = WV_EULER_RP_HLLC,
+    .use_gpu = app_args.use_gpu,
   };
+  struct gkyl_wv_eqn *ion_euler = gkyl_wv_euler_inew(&euler_inp);
+  struct gkyl_vlasov_fluid_species ion_fluid = {
+    .equation = ion_euler,
+    .init = evalIonFluidInit,
+    .ctx = &ctx,
 
-  struct gkyl_vlasov_fluid_species ion_fluid = {.init = evalIonFluidInit, .ctx = &ctx};
+    .collisions = {.nu_frac = ctx.nu_frac, .num_cross_collisions = 1, .collide_with = {"elc"}},
+  };
 
   // Field.
   struct gkyl_vlasov_field field = {
@@ -502,7 +520,7 @@ main(int argc, char **argv)
     .use_ghost_current = true,
   };
 
-  // PKPM app.
+  // Vlasov app with a PKPM species (electrons) and a fluid species (ions).
   struct gkyl_vm app_inp = {
 
     .cdim = 1,
@@ -520,22 +538,23 @@ main(int argc, char **argv)
 
     .num_species = 2,
     .species =
-      {{
-         .name = "elc",
-         .charge = ctx.charge_elc,
-         .mass = ctx.mass_elc,
-         .type = GKYL_SPECIES_PKPM,
-         .kinetic = elc_kinetic,
-         .fluid = elc_fluid,
-       },
-       {
-         .name = "ion",
-         .charge = ctx.charge_ion,
-         .mass = ctx.mass_ion,
-         .type = GKYL_SPECIES_PKPM,
-         .kinetic = ion_kinetic,
-         .fluid = ion_fluid,
-       }},
+      {
+        {
+          .name = "elc",
+          .charge = ctx.charge_elc,
+          .mass = ctx.mass_elc,
+          .type = GKYL_SPECIES_PKPM,
+          .kinetic = elc_kinetic,
+          .fluid = elc_fluid,
+        },
+        {
+          .name = "ion",
+          .charge = ctx.charge_ion,
+          .mass = ctx.mass_ion,
+          .type = GKYL_SPECIES_FLUID,
+          .fluid = ion_fluid,
+        },
+      },
 
     .field = field,
 
@@ -748,6 +767,7 @@ freeresources:
   // Free resources after simulation completion.
   gkyl_comm_release(comm);
   gkyl_vlasov_app_release(app);
+  gkyl_wv_eqn_release(ion_euler);
 
 mpifinalize:
 #ifdef GKYL_HAVE_MPI

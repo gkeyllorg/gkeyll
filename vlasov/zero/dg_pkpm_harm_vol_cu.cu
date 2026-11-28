@@ -73,8 +73,8 @@ gkyl_dg_pkpm_harm_vol_advance_cu_kernel(
       long pidx = gkyl_range_idx(&phase_range, idx);
       double xc[GKYL_MAX_DIM];
       gkyl_rect_grid_cell_center(&up->phase_grid, idx, xc);
-      up->vol_kern(xc, up->phase_grid.dx, mat, (const double *)gkyl_array_cfetch(fin, pidx),
-        (double *)gkyl_array_fetch(rhs, pidx));
+      up->vol_kern(xc, up->phase_grid.dx, pkpm_vel_map_vmap(&up->vel_map, v), mat,
+        (const double *)gkyl_array_cfetch(fin, pidx), (double *)gkyl_array_fetch(rhs, pidx));
       double *cfl = (double *)gkyl_array_fetch(cflrate, pidx);
       cfl[0] += rate;
     }
@@ -112,6 +112,7 @@ gkyl_dg_pkpm_harm_vol_cu_dev_inew(const struct gkyl_dg_pkpm_harm_vol_inp *inp)
   // The device copy needs the device pointer of the Jacobian array; the host object keeps the
   // acquired map for its own lifetime management.
   up->jacob_pos = inp->pos_map->jacob_pos->on_dev;
+  up->vel_map = pkpm_vel_map_dev(inp->vel_range, inp->vel_map);
   struct gkyl_dg_pkpm_harm_vol *up_cu =
     (struct gkyl_dg_pkpm_harm_vol *)gkyl_cu_malloc(sizeof(*up_cu));
   gkyl_cu_memcpy(up_cu, up, sizeof(*up), GKYL_CU_MEMCPY_H2D);
@@ -119,5 +120,6 @@ gkyl_dg_pkpm_harm_vol_cu_dev_inew(const struct gkyl_dg_pkpm_harm_vol_inp *inp)
   up->on_dev = up_cu;
   up->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
   up->jacob_pos = inp->pos_map->jacob_pos;
+  up->vel_map = pkpm_vel_map_host(inp->vel_range, inp->vel_map);
   return up;
 }

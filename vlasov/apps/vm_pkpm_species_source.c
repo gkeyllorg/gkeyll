@@ -36,7 +36,9 @@ eval_source_dist(double t, const double *xn, double *restrict fout, void *ctx)
 {
   struct vm_pkpm_source_eval_ctx *c = ctx;
   int cdim = c->cdim;
-  double w = xn[cdim];
+  // the physical w of the computational velocity coordinate of the point
+  double w;
+  gkyl_vlasov_velocity_map_eval_c2p(c->vel_map, &xn[cdim], &w);
   double n_s = eval_conf_field(c, c->prof, 0, xn), T_s = eval_conf_field(c, c->prof, 1, xn);
   double us[3], u[3], b[3];
   for (int i = 0; i < 3; ++i) {
@@ -112,6 +114,7 @@ vm_pkpm_species_source_init(
     src->scale = 0.0;
   }
   src->eval_ctx = (struct vm_pkpm_source_eval_ctx){
+    .vel_map = s->kinetic->vel_map,
     .cdim = app->cdim,
     .mass = s->mass,
     .conf_grid = &app->grid,
@@ -269,6 +272,10 @@ vm_pkpm_species_source_calc_dist(
   }
   src->eval_ctx.prof = src->prof_host;
   gkyl_proj_on_basis_advance(src->proj_f, app->tcurr, &s->kinetic->local, src->f_src_host);
+  // the source of the stored distributions carries the velocity-space Jacobian
+  vm_pkpm_species_scale_jacobvel(
+    s->kinetic, &s->kinetic->local, false, src->f_src_host, src->f_src_host
+  );
   if (app->use_gpu) {
     gkyl_array_copy(src->f_src, src->f_src_host);
   }

@@ -49,19 +49,33 @@ gkyl_dg_pkpm_remap_flux_surf_inew(const struct gkyl_dg_pkpm_remap_flux_surf_inp 
   }
 
   int nv = up->num_vel_cells, nn = up->num_nodes, na = up->num_trans_modes;
-  double wmin = inp->phase_grid->lower[cdim], dw = inp->phase_grid->dx[cdim];
+  // The physical edges of the velocity cells from the (continuous, piecewise-linear) velocity
+  // map, w = vmap[0]/sqrt(2) + sqrt(3/2) vmap[1] eta in a cell: the lower edge of every cell
+  // and the upper edge of the last. The Jacobian of a cell is constant in it.
+  assert(inp->vel_range->upper[0] - inp->vel_range->lower[0] + 1 == nv);
+  struct pkpm_vel_map vm = pkpm_vel_map_borrow(inp->vel_map);
   up->vel_edges = gkyl_malloc((nv + 1) * sizeof(double));
-  for (int k = 0; k <= nv; ++k) {
-    up->vel_edges[k] = wmin + k * dw;
+  up->vel_jacob = gkyl_malloc(nv * sizeof(double));
+  for (int k = 0; k < nv; ++k) {
+    const double *vmap = pkpm_vel_map_vmap(&vm, inp->vel_range->lower[0] + k);
+    double w_center = 0.7071067811865475 * vmap[0], half_dw = 1.224744871391589 * vmap[1];
+    up->vel_edges[k] = w_center - half_dw;
+    if (k == nv - 1) {
+      up->vel_edges[nv] = w_center + half_dw;
+    }
+    up->vel_jacob[k] = pkpm_vel_map_jacob(&vm, inp->vel_range->lower[0] + k)[0];
   }
   up->vel_center = gkyl_malloc(nv * sizeof(double));
   up->vel_dw = gkyl_malloc(nv * sizeof(double));
   up->vel_rdw2 = gkyl_malloc(nv * sizeof(double));
+  double dw_min = up->vel_edges[1] - up->vel_edges[0];
   for (int k = 0; k < nv; ++k) {
     up->vel_center[k] = 0.5 * (up->vel_edges[k + 1] + up->vel_edges[k]);
     up->vel_dw[k] = up->vel_edges[k + 1] - up->vel_edges[k];
     up->vel_rdw2[k] = 2.0 / up->vel_dw[k];
+    dw_min = fmin(dw_min, up->vel_dw[k]);
   }
+  up->vel_tol = 1e-13 * dw_min;
 
   // The kernels take the velocity modes of the basis to be the p=2 Legendre functions
   // [1, eta, 3 eta^2 - 1] times the factors pkpmRemapFluxVelNorm of their generator: checked
@@ -251,10 +265,12 @@ remap_flux_face(
     }
   }
 
-  // 1. The modal block traces of both velocity columns, once per face.
+  // 1. The modal block traces of both velocity columns, once per face. The stored blocks carry
+  // the velocity-space Jacobian of their velocity cell, divided out here with the position one.
   for (int k = 0; k < nv; ++k) {
+    double jvinv = 1.0 / up->vel_jacob[k];
     up->trace[dir](
-      jdinv[0], jdinv[1], gkyl_array_cfetch(fin, up->column[k]),
+      jdinv[0] * jvinv, jdinv[1] * jvinv, gkyl_array_cfetch(fin, up->column[k]),
       gkyl_array_cfetch(fin, up->column[nv + k]), &up->block_traces[k * nflux],
       &up->block_traces[(nv + k) * nflux]
     );
@@ -323,7 +339,8 @@ remap_flux_face(
 
   // 5. The blend: the largest share of the remap flux outside the receiving grid, and 1 on a face
   // that is not admissible. The flux is (1 - blend) remap + blend label-paired; both sides'
-  // kinetic fluxes go on the owning cell of the face.
+  // kinetic fluxes go on the owning cell of the face, times the velocity-space Jacobian of the
+  // velocity cell that receives them (the flux of the stored blocks).
   double face_blend = admissible ? pkpm_remap_flux_blend(share) : 1.0;
   double remap_weight = 1.0 - face_blend;
   double *fluid_flux = &((double *)gkyl_array_fetch(fluid_flux_surf, cloc[1]))[dir * num_fluid];
@@ -337,7 +354,7 @@ remap_flux_face(
     for (int s = 0; s < 2; ++s) {
       const double *remap = &up->remap_flux[(s * nv + k) * nflux];
       for (int m = 0; m < nflux; ++m) {
-        out[s * nflux + m] = remap_weight * remap[m] + face_blend * label[m];
+        out[s * nflux + m] = up->vel_jacob[k] * (remap_weight * remap[m] + face_blend * label[m]);
       }
     }
   }
@@ -432,6 +449,7 @@ gkyl_dg_pkpm_remap_flux_surf_release(struct gkyl_dg_pkpm_remap_flux_surf *up)
   gkyl_free(up->vel_center);
   gkyl_free(up->vel_dw);
   gkyl_free(up->vel_rdw2);
+  gkyl_free(up->vel_jacob);
   gkyl_free(up->psi);
   gkyl_free(up->wpsi);
   for (int d = 0; d < up->cdim; ++d) {
