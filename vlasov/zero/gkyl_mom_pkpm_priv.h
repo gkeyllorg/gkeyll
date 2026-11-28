@@ -6,13 +6,22 @@
 #include <gkyl_mom_type.h>
 #include <gkyl_ref_count.h>
 #include <gkyl_mom_pkpm_kernels.h>
+#include <gkyl_pkpm_vel_map_priv.h>
 #include <gkyl_range.h>
 #include <gkyl_util.h>
 
 struct mom_type_pkpm {
   struct gkyl_mom_type momt;
   double mass; // mass of species
+  struct pkpm_vel_map vel_map; // Velocity map of the normalized velocity.
 };
+
+// The velocity map of the velocity cell of the phase-space index idx.
+GKYL_CU_DH static inline const double *
+mom_pkpm_vmap(const struct mom_type_pkpm *mom_pkpm, const int *idx)
+{
+  return pkpm_vel_map_vmap(&mom_pkpm->vel_map, idx[mom_pkpm->momt.cdim]);
+}
 
 // for use in kernel tables
 typedef struct {
@@ -27,7 +36,7 @@ kernel_mom_pkpm_1x1v_ser_p1(
 {
   struct mom_type_pkpm *mom_pkpm = container_of(momt, struct mom_type_pkpm, momt);
 
-  return mom_pkpm_1x1v_ser_p1(xc, dx, idx, mom_pkpm->mass, f, out);
+  return mom_pkpm_1x1v_ser_p1(xc, dx, idx, mom_pkpm_vmap(mom_pkpm, idx), mom_pkpm->mass, f, out);
 }
 
 GKYL_CU_DH static void
@@ -38,7 +47,7 @@ kernel_mom_pkpm_2x1v_ser_p1(
 {
   struct mom_type_pkpm *mom_pkpm = container_of(momt, struct mom_type_pkpm, momt);
 
-  return mom_pkpm_2x1v_ser_p1(xc, dx, idx, mom_pkpm->mass, f, out);
+  return mom_pkpm_2x1v_ser_p1(xc, dx, idx, mom_pkpm_vmap(mom_pkpm, idx), mom_pkpm->mass, f, out);
 }
 
 GKYL_CU_DH static void
@@ -49,7 +58,7 @@ kernel_mom_pkpm_3x1v_ser_p1(
 {
   struct mom_type_pkpm *mom_pkpm = container_of(momt, struct mom_type_pkpm, momt);
 
-  return mom_pkpm_3x1v_ser_p1(xc, dx, idx, mom_pkpm->mass, f, out);
+  return mom_pkpm_3x1v_ser_p1(xc, dx, idx, mom_pkpm_vmap(mom_pkpm, idx), mom_pkpm->mass, f, out);
 }
 
 // PKPM coupling moment kernel list (Serendipity basis)
@@ -70,7 +79,9 @@ kernel_mom_pkpm_diag_1x1v_ser_p1(
 {
   struct mom_type_pkpm *mom_pkpm = container_of(momt, struct mom_type_pkpm, momt);
 
-  return mom_pkpm_diag_1x1v_ser_p1(xc, dx, idx, mom_pkpm->mass, f, out);
+  return mom_pkpm_diag_1x1v_ser_p1(
+    xc, dx, idx, mom_pkpm_vmap(mom_pkpm, idx), mom_pkpm->mass, f, out
+  );
 }
 
 GKYL_CU_DH static void
@@ -81,7 +92,9 @@ kernel_mom_pkpm_diag_2x1v_ser_p1(
 {
   struct mom_type_pkpm *mom_pkpm = container_of(momt, struct mom_type_pkpm, momt);
 
-  return mom_pkpm_diag_2x1v_ser_p1(xc, dx, idx, mom_pkpm->mass, f, out);
+  return mom_pkpm_diag_2x1v_ser_p1(
+    xc, dx, idx, mom_pkpm_vmap(mom_pkpm, idx), mom_pkpm->mass, f, out
+  );
 }
 
 GKYL_CU_DH static void
@@ -92,7 +105,9 @@ kernel_mom_pkpm_diag_3x1v_ser_p1(
 {
   struct mom_type_pkpm *mom_pkpm = container_of(momt, struct mom_type_pkpm, momt);
 
-  return mom_pkpm_diag_3x1v_ser_p1(xc, dx, idx, mom_pkpm->mass, f, out);
+  return mom_pkpm_diag_3x1v_ser_p1(
+    xc, dx, idx, mom_pkpm_vmap(mom_pkpm, idx), mom_pkpm->mass, f, out
+  );
 }
 
 // PKPM diagnostic kernel list (Serendipity basis)

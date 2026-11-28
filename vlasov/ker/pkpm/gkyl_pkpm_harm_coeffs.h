@@ -387,6 +387,24 @@ pkpm_harm_node_speed_rest(const double *nv, double W)
 }
 
 /**
+ * The same bound as the coefficients of 1, W and W^2 (all non-negative):
+ * pkpm_harm_node_speed_rest(nv, W) = rest[0] + rest[1] W + rest[2] W^2.
+ */
+GKYL_CU_DH static inline void
+pkpm_harm_node_speed_rest_coeffs(const double *nv, double *rest)
+{
+  double t0[3], t1[3];
+  for (int a = 0; a < 3; ++a) {
+    t0[a] = nv[PKPM_HS_TF(a, 0)];
+    t1[a] = nv[PKPM_HS_TF(a, 1)];
+  }
+  rest[0] = fmax(fabs(nv[PKPM_HS_NODE_SLO]), fabs(nv[PKPM_HS_NODE_SHI]))
+    + sqrt(pkpm_harm_dot(t0, t0)) * nv[PKPM_HS_NODE_ST];
+  rest[1] = sqrt(pkpm_harm_dot(t1, t1)) * nv[PKPM_HS_NODE_ST];
+  rest[2] = fabs(nv[PKPM_HS_BG]);
+}
+
+/**
  * HLL flux of the eight blocks at a w face, at a node: the flux alpha U + T(U) with the speeds
  * S_L, S_R = alpha + the bounds of T's spectrum, exact upwinding when S_L >= 0 (left state) or
  * S_R <= 0 (right state), the HLL average otherwise. T is linear, so the HLL average is

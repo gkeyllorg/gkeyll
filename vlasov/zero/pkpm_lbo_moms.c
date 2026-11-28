@@ -5,15 +5,17 @@
 #include <gkyl_pkpm_lbo_moms_priv.h>
 
 // F at a velocity edge of a cell at each node, from the nodal form of its leading block,
-// fnodal[q*3 + j]: the three velocity modes times their values edge_modes at that edge.
+// fnodal[q*3 + j]: the three velocity modes times their values edge_modes at that edge, over
+// the velocity Jacobian of the cell.
 static inline void
 pkpm_lbo_moms_edge_values(
-  int num_nodes, const double *edge_modes, const double *fnodal, double *edge
+  int num_nodes, const double *edge_modes, double jacob_inv, const double *fnodal, double *edge
 )
 {
   for (int q = 0; q < num_nodes; ++q) {
     const double *mode = &fnodal[q * PKPM_NUM_VEL_MODES];
-    edge[q] = edge_modes[0] * mode[0] + edge_modes[1] * mode[1] + edge_modes[2] * mode[2];
+    edge[q] =
+      jacob_inv * (edge_modes[0] * mode[0] + edge_modes[1] * mode[1] + edge_modes[2] * mode[2]);
   }
 }
 
@@ -33,8 +35,10 @@ gkyl_pkpm_lbo_moms_inew(const struct gkyl_pkpm_lbo_moms_inp *inp)
   struct gkyl_pkpm_lbo_moms *up = gkyl_malloc(sizeof(*up));
   up->cdim = inp->conf_basis->ndim;
   up->num_nodes = inp->conf_basis->num_basis;
-  up->vel_bounds[0] = inp->vel_bounds[0];
-  up->vel_bounds[1] = inp->vel_bounds[1];
+  pkpm_vel_map_bounds(inp->vel_map, &up->vel_bounds[0], &up->vel_bounds[1]);
+  struct pkpm_vel_map vel_map = pkpm_vel_map_borrow(inp->vel_map);
+  up->edge_jacob_inv[0] = 1.0 / pkpm_vel_map_jacob(&vel_map, vel_map.vel_range.lower[0])[0];
+  up->edge_jacob_inv[1] = 1.0 / pkpm_vel_map_jacob(&vel_map, vel_map.vel_range.upper[0])[0];
   up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_kernels.kernels[up->cdim - 1];
 
   // The velocity modes of the basis (p=2 Legendre) at the lower and upper edge of a cell.
@@ -81,13 +85,13 @@ gkyl_pkpm_lbo_moms_advance(
     }
     pidx[cdim] = phase_range->lower[cdim];
     pkpm_lbo_moms_edge_values(
-      num_nodes, up->edge_modes[0], gkyl_array_cfetch(fnodal, gkyl_range_idx(phase_range, pidx)),
-      f_lower
+      num_nodes, up->edge_modes[0], up->edge_jacob_inv[0],
+      gkyl_array_cfetch(fnodal, gkyl_range_idx(phase_range, pidx)), f_lower
     );
     pidx[cdim] = phase_range->upper[cdim];
     pkpm_lbo_moms_edge_values(
-      num_nodes, up->edge_modes[1], gkyl_array_cfetch(fnodal, gkyl_range_idx(phase_range, pidx)),
-      f_upper
+      num_nodes, up->edge_modes[1], up->edge_jacob_inv[1],
+      gkyl_array_cfetch(fnodal, gkyl_range_idx(phase_range, pidx)), f_upper
     );
 
     for (int q = 0; q < num_nodes; ++q) {

@@ -6,6 +6,7 @@
 #include <gkyl_dg_eqn.h>
 #include <gkyl_eqn_type.h>
 #include <gkyl_range.h>
+#include <gkyl_vlasov_velocity_map.h>
 
 // Input packaged as a struct
 struct gkyl_dg_pkpm_kinetic_vel_inp {
@@ -13,6 +14,9 @@ struct gkyl_dg_pkpm_kinetic_vel_inp {
   const struct gkyl_basis *phase_basis; // Phase-space basis functions.
   const struct gkyl_range *conf_range; // Configuration-space range for indexing the configuration-space arrays.
   const struct gkyl_range *phase_range; // Phase-space range for indexing the stored fluxes.
+  const struct gkyl_range *vel_range; // Velocity-space range of the velocity map.
+  const struct gkyl_vlasov_velocity_map
+    *vel_map; // Velocity map of the normalized velocity (the identity map on a uniform grid).
   const struct gkyl_array *c_0; // Normalization closure c_0 (source c_0 U on every block).
   const struct gkyl_array *alpha_0; // Pressure force a_P/xi closing the first moment.
   const struct gkyl_array *c_h; // Heating rate closing the scalar second moment.

@@ -9,13 +9,13 @@
 -- electrons and of the ion fluid, so that Ampere's law reduces to the periodic Poisson problem (see
 -- JE33). LBO self-collisions act on the electrons at the frequency the app computes from the local
 -- moments (Spitzer: nu_ee = nu_frac alpha_E n_e / (2 vtsq_e)^(3/2)), with nu_frac = 1.8046e-8 as in
--- the PKPM tests of this problem (vlasov/luareg/rt_pkpm_hybrid_buneman_1x.lua and
--- rt_pkpm_hybrid_buneman_explicit_1x.lua): the formula gives nu_ee = 5.93e-5 omega_pe at t = 0.
--- Collisions between a kinetic species and a fluid species are not supported, so there is no
--- electron-ion friction here, while the PKPM electrons also exchange momentum and energy with the
--- ion fluid (by the formula nu_ei = 1.006e-4 omega_pe at t = 0), which heats them by 14.6% up to t
--- = 40. In one velocity dimension the self-collisions conserve the drift and the temperature of the
--- electrons: the figures below are not the values the PKPM tests should reproduce.
+-- the PKPM tests of this problem (vlasov/luareg/rt_pkpm_nonuniformv_hybrid_buneman_1x.lua and
+-- rt_pkpm_nonuniformv_hybrid_buneman_explicit_1x.lua): the formula gives nu_ee = 5.93e-5 omega_pe
+-- at t = 0. Collisions between a kinetic species and a fluid species are not supported, so there is
+-- no electron-ion friction here, while the PKPM electrons also exchange momentum and energy with
+-- the ion fluid (by the formula nu_ei = 1.006e-4 omega_pe at t = 0), which heats them by 14.6% up
+-- to t = 40. In one velocity dimension the self-collisions conserve the drift and the temperature
+-- of the electrons: the figures below are not the values the PKPM tests should reproduce.
 --
 -- Collisionless linear theory: 1 + chi_e + chi_i = 0 with chi_e = (1 + zeta Z(zeta)) / (k vte /
 -- omega_pe)^2, zeta = (omega - k v_d) / (sqrt(2) k vte), of the drifting Maxwellian and chi_i =

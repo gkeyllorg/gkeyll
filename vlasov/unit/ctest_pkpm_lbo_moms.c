@@ -4,7 +4,9 @@
 //   M1 u + (3 M0 - cE) vtsq = M2 + 2 M0_G,
 // with cM = F(w_max) - F(w_min) and cE = w_max F(w_max) - w_min F(w_min). The coefficients are
 // evaluated here from the modal expansions at the node, whose position in the cell is read off the
-// nodal form of the coordinates.
+// nodal form of the coordinates. Checked on a uniform velocity grid and on velocity cells of unequal
+// width, where F at an end is the stored value over the velocity Jacobian of the end cell and
+// w_min, w_max are the physical ends.
 #include <math.h>
 #include <stdlib.h>
 
@@ -16,8 +18,10 @@
 #include <gkyl_gauss_quad_data.h>
 #include <gkyl_pkpm_lbo_moms.h>
 #include <gkyl_range.h>
+#include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_util.h>
+#include <gkyl_vlasov_velocity_map.h>
 
 #define NB 8 // blocks of the distribution functions
 #define NM 6 // moments [M0, M2, M0_G, M1, M3, M1_G]
@@ -30,12 +34,22 @@ rnd(void)
   return 2.0 * rand() / (double)RAND_MAX - 1.0;
 }
 
+// A velocity map with cells of unequal width: w = zeta (0.5 + 0.125 |zeta|).
 static void
-test_moms(int cdim)
+eval_stretched_vmap(double t, const double *zc, double *restrict vp, void *ctx)
+{
+  vp[0] = zc[0] * (0.5 + 0.125 * fabs(zc[0]));
+}
+
+// stretched: the velocity cells are the image of the uniform grid under eval_stretched_vmap (the
+// distributions are then stored with the velocity Jacobian of their cell); otherwise the identity
+// map.
+static void
+test_moms(int cdim, bool stretched)
 {
   int pdim = cdim + 1, nc = 1 << cdim, np = 3 * nc;
   double mean = pow(sqrt(2.0), cdim); // expansion coefficient of the constant 1
-  double vel_bounds[2] = {-3.0, 4.0};
+  double comp_bounds[2] = {-3.0, 4.0};
 
   struct gkyl_basis cbasis, pbasis;
   gkyl_cart_modal_serendip(&cbasis, cdim, 1);
@@ -50,8 +64,8 @@ test_moms(int cdim)
     clo[d] = 1;
     cup[d] = NCELL;
   }
-  lower[cdim] = vel_bounds[0];
-  upper[cdim] = vel_bounds[1];
+  lower[cdim] = comp_bounds[0];
+  upper[cdim] = comp_bounds[1];
   cells[cdim] = NVEL;
   clo[cdim] = 1;
   cup[cdim] = NVEL;
@@ -117,12 +131,37 @@ test_moms(int cdim)
     }
   }
 
+  // The velocity map, the physical ends of the grid and the Jacobians of the two end cells.
+  struct gkyl_rect_grid vel_grid;
+  gkyl_rect_grid_init(&vel_grid, 1, &lower[cdim], &upper[cdim], &cells[cdim]);
+  int vel_ghost[] = {0};
+  struct gkyl_range vrange, vrange_ext;
+  gkyl_create_grid_ranges(&vel_grid, vel_ghost, &vrange_ext, &vrange);
+  struct gkyl_basis vel_basis;
+  gkyl_cart_modal_serendip(&vel_basis, 1, 2);
+  struct gkyl_vlasov_velocity_map_inp inp_vmap[GKYL_MAX_CDIM] = {
+    {.eval_vmap = stretched ? eval_stretched_vmap : 0},
+  };
+  struct gkyl_vlasov_velocity_map *vel_map =
+    gkyl_vlasov_velocity_map_new(&vel_grid, &vrange, &vel_basis, inp_vmap, false, false);
+  TEST_CHECK(vel_map->is_identity == !stretched);
+  double vel_bounds[2], edge_jacob[2];
+  for (int e = 0; e < 2; ++e) {
+    gkyl_vlasov_velocity_map_eval_c2p(vel_map, &comp_bounds[e], &vel_bounds[e]);
+    int vel_idx = e == 0 ? vrange.lower[0] : vrange.upper[0];
+    const double *jacob_d =
+      gkyl_array_cfetch(vel_map->jacob_vel, gkyl_range_idx(&vrange, &vel_idx));
+    edge_jacob[e] = jacob_d[0];
+  }
+  TEST_CHECK(stretched == (fabs(edge_jacob[0] - edge_jacob[1]) > 0.1));
+
   struct gkyl_pkpm_lbo_moms *up = gkyl_pkpm_lbo_moms_inew(&(struct gkyl_pkpm_lbo_moms_inp){
     .conf_basis = &cbasis,
     .phase_basis = &pbasis,
-    .vel_bounds = vel_bounds,
+    .vel_map = vel_map,
     .use_gpu = false,
   });
+  gkyl_vlasov_velocity_map_release(vel_map);
   struct gkyl_dg_conf_nodal *conf_nodal = gkyl_dg_conf_nodal_inew(&(struct gkyl_dg_conf_nodal_inp){
     .conf_basis = &cbasis,
     .phase_basis = &pbasis,
@@ -139,7 +178,7 @@ test_moms(int cdim)
     const double *moms_d = gkyl_array_cfetch(moms, loc);
     const double *prim_d = gkyl_array_cfetch(prim, loc);
     const double *coord_d = gkyl_array_cfetch(coord_nodal, loc);
-    // F in the lowest and the highest velocity cell of this configuration cell
+    // stored F in the lowest and the highest velocity cell of this configuration cell
     int pidx[GKYL_MAX_DIM];
     for (int d = 0; d < cdim; ++d) {
       pidx[d] = iter.idx[d];
@@ -157,9 +196,9 @@ test_moms(int cdim)
       double m0_g = cbasis.eval_expand(z, &moms_d[2 * nc]);
       double m1 = cbasis.eval_expand(z, &moms_d[3 * nc]);
       z[cdim] = -1.0;
-      double edge_lo = pbasis.eval_expand(z, f_lo);
+      double edge_lo = pbasis.eval_expand(z, f_lo) / edge_jacob[0];
       z[cdim] = 1.0;
-      double edge_up = pbasis.eval_expand(z, f_up);
+      double edge_up = pbasis.eval_expand(z, f_up) / edge_jacob[1];
       double corr_m = edge_up - edge_lo;
       double corr_e = vel_bounds[1] * edge_up - vel_bounds[0] * edge_lo;
       double u = prim_d[q], vtsq = prim_d[nc + q];
@@ -186,20 +225,45 @@ test_moms(int cdim)
 static void
 test_moms_1x(void)
 {
-  test_moms(1);
+  test_moms(1, false);
 }
 
 static void
 test_moms_2x(void)
 {
-  test_moms(2);
+  test_moms(2, false);
 }
 
 static void
 test_moms_3x(void)
 {
-  test_moms(3);
+  test_moms(3, false);
 }
 
-TEST_LIST =
-  {{"moms_1x", test_moms_1x}, {"moms_2x", test_moms_2x}, {"moms_3x", test_moms_3x}, {NULL, NULL}};
+static void
+test_moms_vmap_1x(void)
+{
+  test_moms(1, true);
+}
+
+static void
+test_moms_vmap_2x(void)
+{
+  test_moms(2, true);
+}
+
+static void
+test_moms_vmap_3x(void)
+{
+  test_moms(3, true);
+}
+
+TEST_LIST = {
+  {"moms_1x", test_moms_1x},
+  {"moms_2x", test_moms_2x},
+  {"moms_3x", test_moms_3x},
+  {"moms_vmap_1x", test_moms_vmap_1x},
+  {"moms_vmap_2x", test_moms_vmap_2x},
+  {"moms_vmap_3x", test_moms_vmap_3x},
+  {NULL, NULL}
+};

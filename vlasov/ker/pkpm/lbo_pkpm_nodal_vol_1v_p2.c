@@ -1,16 +1,17 @@
 #include <gkyl_lbo_pkpm_nodal_kernels.h> 
-GKYL_CU_DH void lbo_pkpm_nodal_vol_1v_p2(const double *w, const double *dxv, double nu, double nu_u, double nu_vtsq, int stride, const double *f, double* GKYL_RESTRICT out) 
+GKYL_CU_DH void lbo_pkpm_nodal_vol_1v_p2(const double *w, const double *dxv, const double *vmap, double nu, double nu_u, double nu_vtsq, int stride, const double *f, double* GKYL_RESTRICT out) 
 { 
-  // w[1]:    Velocity cell centre. 
-  // dxv[1]:  Velocity cell width. 
+  // w[1]:    Computational velocity cell centre. 
+  // dxv[1]:  Computational velocity cell width. 
+  // vmap:    Velocity map of the cell. 
   // nu:      Collision frequency at the node. 
   // nu_u:    Collision frequency times the drag velocity at the node. 
   // nu_vtsq: Collision frequency times the thermal speed squared at the node. 
-  // stride:  Offset between the blocks [F_0, G_1, M0_perp (3), N_perp (3)] of a cell. 
+  // stride:  Offset between the blocks [F_0, G_1, M0_perp (3), N_perp (3)] of a cell (stored with the velocity Jacobian). 
   // f:       Velocity expansions of the blocks at the node. 
   // out:     Incremented output. 
-  const double rdv = 2.0/dxv[0]; 
-  const double a0 = rdv*(nu*w[0] - nu_u), a1 = nu, d2 = nu_vtsq*rdv*rdv; 
+  const double wc = 0.7071067811865475*vmap[0], rdv = 2.0/(2.449489742783178*vmap[1]); 
+  const double a0 = rdv*(nu*wc - nu_u), a1 = nu, d2 = nu_vtsq*rdv*rdv; 
   for (int b = 0; b < 8; ++b) { 
     const double *h = &f[b*stride]; 
     double *o = &out[b*stride]; 

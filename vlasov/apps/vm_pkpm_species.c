@@ -25,12 +25,54 @@
 // The collision operators, the sources and the moments are in vm_pkpm_species_*.c; the implicit
 // operators of a stage in vlasov_update_implicit.c.
 
-// Reflecting wall of the distributions on the lower or upper edge of direction dir.
+void
+vm_pkpm_species_scale_jacobvel(
+  const struct vm_species *kin, const struct gkyl_range *phase_range, bool divide,
+  const struct gkyl_array *fin, struct gkyl_array *fout
+)
+{
+  int cdim = phase_range->ndim - 1;
+  const struct gkyl_array *jacob_vel = kin->vel_map->jacob_vel_host;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, phase_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long pidx = gkyl_range_idx(phase_range, iter.idx);
+    const double *jacob_d =
+      gkyl_array_cfetch(jacob_vel, gkyl_range_idx(&kin->local_vel, &iter.idx[cdim]));
+    double fac = divide ? 1.0 / jacob_d[0] : jacob_d[0];
+    const double *fin_d = gkyl_array_cfetch(fin, pidx);
+    double *fout_d = gkyl_array_fetch(fout, pidx);
+    for (int k = 0; k < fin->ncomp; ++k) {
+      fout_d[k] = fac * fin_d[k];
+    }
+  }
+}
+
+// Reflecting wall of the distributions on the lower or upper edge of direction dir. The image
+// flips the normalized velocity cell for cell, so the edges of the mapped velocity cells must
+// come in mirrored pairs about w = 0.
 static struct gkyl_bc_pkpm_species_reflect *
 vm_pkpm_species_reflect_new(
   gkyl_vlasov_app *app, struct vlasov_species *s, int dir, enum gkyl_edge_loc edge
 )
 {
+  const struct vm_species *kin = s->kinetic;
+  int num_vel = kin->grid_vel.cells[0];
+  double w_lower, w_upper;
+  gkyl_vlasov_velocity_map_eval_c2p(kin->vel_map, kin->grid_vel.lower, &w_lower);
+  gkyl_vlasov_velocity_map_eval_c2p(kin->vel_map, kin->grid_vel.upper, &w_upper);
+  for (int i = 0; i <= num_vel / 2; ++i) {
+    double z_lo = kin->grid_vel.lower[0] + i * kin->grid_vel.dx[0];
+    double z_up = kin->grid_vel.upper[0] - i * kin->grid_vel.dx[0];
+    double w_lo, w_up;
+    gkyl_vlasov_velocity_map_eval_c2p(kin->vel_map, &z_lo, &w_lo);
+    gkyl_vlasov_velocity_map_eval_c2p(kin->vel_map, &z_up, &w_up);
+    if (fabs(w_lo + w_up) > 1.0e-12 * (w_upper - w_lower)) {
+      gkyl_exit(
+        "vm_pkpm_species: a reflecting boundary needs a grid of the normalized velocity whose mapped cell edges are symmetric about zero."
+      );
+    }
+  }
   return gkyl_bc_pkpm_species_reflect_inew(&(struct gkyl_bc_pkpm_species_reflect_inp){
     .dir = dir,
     .edge = edge,
@@ -411,6 +453,21 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   // phase-space communicator
   s->kinetic->comm = gkyl_comm_extend_comm(app->comm, &s->kinetic->local_vel);
 
+  // Velocity-space mapping object of the normalized parallel velocity, as for a kinetic species:
+  // always created (the identity map without a user function) and written once. The velocity
+  // basis is Serendipity, which selects the continuous piecewise-linear representation.
+  struct gkyl_vlasov_velocity_map_inp inp_vmap[GKYL_MAX_CDIM] = {0};
+  for (int d = 0; d < vdim; ++d) {
+    inp_vmap[d].eval_vmap = s->kinetic->info.mapc2p_vel[d].mapc2p_vel_func;
+    inp_vmap[d].ctx = s->kinetic->info.mapc2p_vel[d].mapc2p_vel_ctx;
+  }
+  s->kinetic->vel_map = gkyl_vlasov_velocity_map_new(
+    &s->kinetic->grid_vel, &s->kinetic->local_vel, &s->kinetic->basis_vel, inp_vmap, false,
+    app->use_gpu
+  );
+  assert(s->kinetic->vel_map->rep == GKYL_VLASOV_VMAP_C0_LINEAR);
+  gkyl_vlasov_velocity_map_write(s->kinetic->vel_map, s->kinetic->comm, app->name, s->name);
+
   // create local and local_ext from app local range: local = conf-local X local_vel.
   // The extended range has the configuration ghost cells and ONE velocity ghost cell
   // above w_max: the empty state beyond the characteristic velocity edge, whose face slot
@@ -593,6 +650,8 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   // The configuration-space face flux updater and the stored modal fluxes (each cell owns its
   // lower faces, and stores the flux each of the two sides of the face receives).
   struct gkyl_dg_pkpm_remap_flux_surf_inp face_flux_inp = {
+    .vel_range = &s->kinetic->local_vel,
+    .vel_map = s->kinetic->vel_map,
     .phase_grid = &s->kinetic->grid,
     .conf_basis = &app->basis,
     .phase_basis = &s->kinetic->basis,
@@ -615,6 +674,8 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
     .phase_grid = &s->kinetic->grid,
     .conf_basis = &app->basis,
     .phase_basis = &s->kinetic->basis,
+    .vel_range = &s->kinetic->local_vel,
+    .vel_map = s->kinetic->vel_map,
     .use_gpu = app->use_gpu,
   };
   s->kinetic->pkpm.calc_vel_flux = gkyl_dg_pkpm_vel_flux_surf_inew(&vel_flux_inp);
@@ -634,6 +695,8 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
     .conf_range = &app->local,
     .phase_range = &s->kinetic->local,
     .pos_map = app->pos_map,
+    .vel_range = &s->kinetic->local_vel,
+    .vel_map = s->kinetic->vel_map,
     .bvar = app->field->bvar,
     .u = s->kinetic->pkpm.u,
     .xi = s->kinetic->pkpm.xi,
@@ -647,6 +710,8 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
     .phase_basis = &s->kinetic->basis,
     .qbym = s->charge / s->mass,
     .pos_map = app->pos_map,
+    .vel_range = &s->kinetic->local_vel,
+    .vel_map = s->kinetic->vel_map,
     .use_gpu = app->use_gpu,
   };
   s->kinetic->pkpm.harm_vol = gkyl_dg_pkpm_harm_vol_inew(&harm_vol_inp);
@@ -681,6 +746,8 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
     .phase_basis = &s->kinetic->basis,
     .conf_range = &app->local,
     .phase_range = &s->kinetic->local,
+    .vel_range = &s->kinetic->local_vel,
+    .vel_map = s->kinetic->vel_map,
     .c_0 = s->kinetic->pkpm.c_0,
     .alpha_0 = s->kinetic->pkpm.alpha_0,
     .c_h = s->kinetic->pkpm.c_h,
@@ -1036,12 +1103,17 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
 // M0_perp, N_perp] on the normalized velocity grid (w = v_par/xi; F a probability density in w, G
 // its perpendicular-energy partner so that M0(F) = 1, M1(F) = 0 and M2(F) + 2 M0(G) = 3; the
 // first-harmonic blocks are zero for a gyrotropic start), sampled at the physical coordinates of
-// the position map (identity: unchanged).
+// the position map and of the velocity map (identity: unchanged).
 void
 vm_pkpm_kinetic_species_project(
   gkyl_vlasov_app *app, struct vm_species *kin, evalf_t func, void *ctx, double t0
 )
 {
+  struct vm_proj_c2p_ctx c2p_ctx = {
+    .cdim = app->cdim,
+    .pos_map = app->pos_map,
+    .vel_map = kin->vel_map,
+  };
   gkyl_proj_on_basis *proj_dist = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
     .grid = &kin->grid,
     .basis = &kin->basis,
@@ -1049,8 +1121,8 @@ vm_pkpm_kinetic_species_project(
     .num_ret_vals = PKPM_DIST_NUM_BLOCKS,
     .eval = func,
     .ctx = ctx,
-    .c2p_func = vm_pos_c2p,
-    .c2p_func_ctx = app->pos_map,
+    .c2p_func = vm_proj_c2p_phase,
+    .c2p_func_ctx = &c2p_ctx,
   });
 
   // run updater; need to project onto extended range for ease of handling
@@ -1061,6 +1133,9 @@ vm_pkpm_kinetic_species_project(
   gkyl_array_clear(kin->f_host, 0.0);
   gkyl_proj_on_basis_advance(proj_dist, t0, &kin->pkpm.local_ext_conf, kin->f_host);
   gkyl_proj_on_basis_release(proj_dist);
+  // The function is evaluated at physical velocities; the stored distributions carry the
+  // velocity-space Jacobian, which the moments of the normalization below integrate.
+  vm_pkpm_species_scale_jacobvel(kin, &kin->pkpm.local_ext_conf, false, kin->f_host, kin->f_host);
 
   // note: f_host is the same as f when not on GPUs
   if (app->use_gpu) {
@@ -1484,7 +1559,7 @@ vm_pkpm_species_kinetic_closure(
     &kin->pkpm.nmoms, kin->local, app->local, rhs, kin->pkpm.rhs_moms
   );
   return gkyl_dg_calc_pkpm_vars_closure(
-    kin->pkpm.calc_pkpm_vars, &app->local, &kin->local, &kin->grid, kin->pkpm.nmoms.marr,
+    kin->pkpm.calc_pkpm_vars, &app->local, &kin->local, kin->vel_map, kin->pkpm.nmoms.marr,
     kin->pkpm.rhs_moms, app->field->bvar, kin->pkpm.harm_wnode, kin->pkpm.theta, fin, kin->pkpm.c_0,
     kin->pkpm.alpha_0, kin->pkpm.c_h, kin->pkpm.a_perp, kin->pkpm.vel_flux_surf, kin->cflrate
   );
@@ -1873,10 +1948,12 @@ static void
 vm_pkpm_kinetic_species_calc_L2(gkyl_vlasov_app *app, struct vm_species *kin, double tm)
 {
   struct timespec wst = gkyl_wall_clock();
-  // The evolved f carries the position-map Jacobian: int f^2 dx = int (f/J) f dxi.
+  // The evolved f carries the position-map and velocity-map Jacobians J:
+  // int f^2 dx dw = int (f/J) f dxi dzeta.
   gkyl_vlasov_position_map_divide_jacobpos(
     app->pos_map, &kin->basis, &kin->local, kin->f, kin->f_no_J
   );
+  vm_pkpm_species_scale_jacobvel(kin, &kin->local, true, kin->f_no_J, kin->f_no_J);
   gkyl_dg_calc_prod_op_range(kin->basis, 0, kin->L2_f, 0, kin->f_no_J, 0, kin->f, kin->local);
   gkyl_array_scale_range(kin->L2_f, kin->grid.cellVolume, &kin->local);
 
@@ -1945,9 +2022,13 @@ vm_pkpm_species_write(gkyl_vlasov_app *app, struct vlasov_species *s, double tm,
   char fileNm[sz + 1]; // ensures no buffer overflow
   snprintf(fileNm, sizeof fileNm, fmt, app->name, s->name, frame);
 
-  // The evolved distributions carry the position-map Jacobian; write the physical ones.
+  // The evolved distributions carry the position-map and velocity-map Jacobians; write the
+  // physical ones.
   gkyl_vlasov_position_map_divide_jacobpos(
     app->pos_map, &s->kinetic->basis, &s->kinetic->local, s->kinetic->f, s->kinetic->f_no_J
+  );
+  vm_pkpm_species_scale_jacobvel(
+    s->kinetic, &s->kinetic->local, true, s->kinetic->f_no_J, s->kinetic->f_no_J
   );
   if (app->use_gpu) {
     // copy data from device to host before writing it out
@@ -2260,10 +2341,11 @@ vm_pkpm_kinetic_species_from_file(gkyl_vlasov_app *app, struct vm_species *kin, 
       gkyl_array_copy(kin->f, kin->f_host);
     }
     if (GKYL_ARRAY_RIO_SUCCESS == rstat.io_status) {
-      // The file holds the physical distributions; the evolved ones carry the Jacobian.
+      // The file holds the physical distributions; the evolved ones carry the Jacobians.
       gkyl_vlasov_position_map_rescale_jacobpos(
         app->pos_map, &kin->basis, &kin->local, kin->f, kin->f
       );
+      vm_pkpm_species_scale_jacobvel(kin, &kin->local, false, kin->f, kin->f);
       vm_pkpm_species_apply_bc(app, kin, kin->f);
     }
   }
@@ -2423,6 +2505,7 @@ vm_pkpm_species_release(const gkyl_vlasov_app *app, struct vlasov_species *s)
 
   gkyl_array_release(s->kinetic->cflrate);
   gkyl_array_release(s->fluid->cflrate);
+  gkyl_vlasov_velocity_map_release(s->kinetic->vel_map);
 
   gkyl_array_release(s->kinetic->bc_buffer);
   gkyl_array_release(s->fluid->bc_buffer);

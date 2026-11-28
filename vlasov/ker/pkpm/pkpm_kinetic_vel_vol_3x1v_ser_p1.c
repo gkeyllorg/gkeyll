@@ -1,19 +1,20 @@
 #include <gkyl_pkpm_kinetic_kernels.h> 
-GKYL_CU_DH double pkpm_kinetic_vel_vol_3x1v_ser_p1(const double *w, const double *dxv,
+GKYL_CU_DH double pkpm_kinetic_vel_vol_3x1v_ser_p1(const double *w, const double *dxv, const double *vmap,
   const double *c_0, const double *alpha_0, const double *c_h, const double *a_perp,
   const double *f, double* GKYL_RESTRICT out) 
 { 
-  // w[NDIM]:   Cell-center coordinates. 
-  // dxv[NDIM]: Cell spacing. 
+  // w[NDIM]:   Cell-center coordinates (computational). 
+  // dxv[NDIM]: Cell spacing (computational). 
+  // vmap:      Velocity map of the cell (linear: w = vmap[0]/sqrt(2) + sqrt(3/2) vmap[1] eta). 
   // c_0:       Normalization closure (c_0 [F, G] source). 
   // alpha_0:   Pressure force a_P/xi closing the first moment. 
   // c_h:       Heating rate closing the scalar second moment (force c w, source k c per block). 
   // a_perp:    Perpendicular force closing int M0_perp dw [x, y, z]. 
-  // f:         Input normalized distribution functions [F, G, M0_perp, N_perp]. 
-  // out:       Incremented output [F, G, M0_perp, N_perp]. 
+  // f:         Input stored distributions [F, G, M0_perp, N_perp] (velocity-space Jacobian included). 
+  // out:       Incremented output, the rate of the stored distributions. 
   // Returns 0: the closure rates enter the column rate of the closure kernel. 
-  const double dv1 = 2.0/dxv[3]; 
-  const double dvpar = dxv[3], wvpar = w[3]; 
+  const double wvpar = 0.7071067811865475*vmap[0], dvpar = 2.449489742783178*vmap[1]; 
+  const double dv1 = 2.0/dvpar; 
   const double *F_0 = &f[0]; 
   const double *G_1 = &f[24]; 
   double *out_F_0 = &out[0]; 

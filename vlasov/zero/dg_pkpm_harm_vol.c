@@ -37,7 +37,9 @@ gkyl_dg_pkpm_harm_vol_setup(
       up->bmax[k] *= m1[kk % 3];
     }
   }
-  up->wmax = fmax(fabs(inp->phase_grid->lower[cdim]), fabs(inp->phase_grid->upper[cdim]));
+  double w_lower, w_upper;
+  pkpm_vel_map_bounds(inp->vel_map, &w_lower, &w_upper);
+  up->wmax = fmax(fabs(w_lower), fabs(w_upper));
   // the source pairs of the rate estimate
   up->nsrc = 0;
   for (int e = 0; e < PKPM_HO_NENT; ++e) {
@@ -74,6 +76,7 @@ gkyl_dg_pkpm_harm_vol_inew(const struct gkyl_dg_pkpm_harm_vol_inp *inp)
   up->mat_kern = ser_pkpm_harm_mat_kernels[up->cdim - 1];
   up->vol_kern = ser_pkpm_harm_vol_kernels[up->cdim - 1];
   up->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
+  up->vel_map = pkpm_vel_map_host(inp->vel_range, inp->vel_map);
   up->flags = 0;
   GKYL_CLEAR_CU_ALLOC(up->flags);
   up->on_dev = up; // self-reference on host
@@ -160,7 +163,8 @@ gkyl_dg_pkpm_harm_vol_advance(
       double xc[GKYL_MAX_DIM];
       gkyl_rect_grid_cell_center(&up->phase_grid, idx, xc);
       up->vol_kern(
-        xc, up->phase_grid.dx, mat, gkyl_array_cfetch(fin, pidx), gkyl_array_fetch(rhs, pidx)
+        xc, up->phase_grid.dx, pkpm_vel_map_vmap(&up->vel_map, v), mat,
+        gkyl_array_cfetch(fin, pidx), gkyl_array_fetch(rhs, pidx)
       );
       double *cfl = gkyl_array_fetch(cflrate, pidx);
       cfl[0] += rate;
@@ -172,6 +176,7 @@ void
 gkyl_dg_pkpm_harm_vol_release(struct gkyl_dg_pkpm_harm_vol *up)
 {
   gkyl_vlasov_position_map_release(up->pos_map);
+  pkpm_vel_map_release(&up->vel_map);
   if (GKYL_IS_CU_ALLOC(up->flags)) {
     gkyl_cu_free(up->on_dev);
   }

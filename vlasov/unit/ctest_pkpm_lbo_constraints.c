@@ -4,7 +4,9 @@
 // gkyl_pkpm_lbo_moms at the nodes. The moments [M0, M1, M2 + 2 M0_G] of its right-hand side
 // vanish cell by cell to round-off for an anisotropic, non-Maxwellian F and G with a varying
 // collisionality, and the w-moments of its first-harmonic part obey their relaxation
-// identities.
+// identities. Both are checked on a uniform velocity grid and on velocity cells of unequal width
+// (a continuous velocity map, linear in each cell), where the distributions are stored with the
+// velocity Jacobian of their cell.
 #include <math.h>
 
 #include <acutest.h>
@@ -33,7 +35,57 @@ mkarr(long nc, long size)
 struct lbo_ctx {
   int cdim;
   double nu_amp; // relative amplitude of the collisionality variation
+  bool stretched; // velocity cells of unequal width (the identity map otherwise)
+  double wmax; // largest velocity of the grid
 };
+
+// The velocity of a computational coordinate: the identity, or a map with cells narrowest at
+// zero, w = zeta (0.4 + 0.6 |zeta| / wmax).
+static double
+vel_coord(const struct lbo_ctx *c, double zeta)
+{
+  return c->stretched ? zeta * (0.4 + 0.6 * fabs(zeta) / c->wmax) : zeta;
+}
+
+static void
+eval_vmap(double t, const double *zc, double *restrict vp, void *ctx)
+{
+  vp[0] = vel_coord(ctx, zc[0]);
+}
+
+// The velocity map of the normalized velocity on the velocity grid of a test.
+static struct gkyl_vlasov_velocity_map *
+make_vel_map(struct lbo_ctx *c, const struct gkyl_rect_grid *vgrid, const struct gkyl_range *vlocal)
+{
+  struct gkyl_basis vbasis;
+  gkyl_cart_modal_serendip(&vbasis, 1, 2);
+  struct gkyl_vlasov_velocity_map_inp inp_vmap[GKYL_MAX_CDIM] = {
+    {.eval_vmap = c->stretched ? eval_vmap : 0, .ctx = c},
+  };
+  struct gkyl_vlasov_velocity_map *vel_map =
+    gkyl_vlasov_velocity_map_new(vgrid, vlocal, &vbasis, inp_vmap, false, false);
+  TEST_CHECK(vel_map->is_identity == !c->stretched);
+  return vel_map;
+}
+
+// The stored distributions: the projected ones times the velocity Jacobian of their cell.
+static void
+scale_by_vel_jacobian(
+  const struct gkyl_vlasov_velocity_map *vel_map, int cdim, const struct gkyl_range *vlocal,
+  const struct gkyl_range *plocal, struct gkyl_array *f
+)
+{
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, plocal);
+  while (gkyl_range_iter_next(&iter)) {
+    const double *jacob_d =
+      gkyl_array_cfetch(vel_map->jacob_vel, gkyl_range_idx(vlocal, &iter.idx[cdim]));
+    double *f_d = gkyl_array_fetch(f, gkyl_range_idx(plocal, iter.idx));
+    for (int i = 0; i < f->ncomp; ++i) {
+      f_d[i] *= jacob_d[0];
+    }
+  }
+}
 
 // A two-stream, anisotropic state with M0(F) = 1: F a weighted pair of shifted Gaussians,
 // G = theta(x) F with theta != 1 (perpendicular temperature differs from the parallel one).
@@ -41,7 +93,7 @@ static void
 eval_f(double t, const double *xn, double *restrict fout, void *ctx)
 {
   struct lbo_ctx *c = ctx;
-  double x = xn[0], w = xn[c->cdim];
+  double x = xn[0], w = vel_coord(c, xn[c->cdim]);
   double a = 0.7 + 0.2 * sin(M_PI * x), s1 = 0.8, s2 = 1.3;
   double F = a * exp(-0.5 * (w - 0.6) * (w - 0.6) / (s1 * s1)) / (s1 * sqrt(2.0 * M_PI)) +
              (1.0 - a) * exp(-0.5 * (w + 1.1) * (w + 1.1) / (s2 * s2)) / (s2 * sqrt(2.0 * M_PI));
@@ -58,12 +110,12 @@ eval_nu(double t, const double *xn, double *restrict fout, void *ctx)
 }
 
 static void
-test_lbo_constraints(int cdim, double nu_amp)
+test_lbo_constraints(int cdim, double nu_amp, bool stretched)
 {
-  struct lbo_ctx ctx = {.cdim = cdim, .nu_amp = nu_amp};
   // The velocity domain holds the tails of the state to below round-off, so the boundary terms
   // of the operator do not enter the moments.
   double wmax = 12.0;
+  struct lbo_ctx ctx = {.cdim = cdim, .nu_amp = nu_amp, .stretched = stretched, .wmax = wmax};
   double lower[4] = {-1.0, -1.0, -1.0, 0.0}, upper[4] = {1.0, 1.0, 1.0, 0.0};
   int cells[4] = {4, 3, 2, 0}, ghost[4] = {1, 1, 1, 0};
   lower[cdim] = -wmax;
@@ -81,6 +133,7 @@ test_lbo_constraints(int cdim, double nu_amp)
   gkyl_create_grid_ranges(&cgrid, ghost, &clocal_ext, &clocal);
   gkyl_create_grid_ranges(&pgrid, ghost, &plocal_ext, &plocal);
   gkyl_create_grid_ranges(&vgrid, &ghost[cdim], &vlocal_ext, &vlocal);
+  struct gkyl_vlasov_velocity_map *vel_map = make_vel_map(&ctx, &vgrid, &vlocal);
   int nc = cbasis.num_basis, np = pbasis.num_basis;
 
   // eight blocks [F, G, M0_perp, N_perp]; the LBO acts on [F, G] (the first harmonic is zero here)
@@ -100,6 +153,7 @@ test_lbo_constraints(int cdim, double nu_amp)
   gkyl_proj_on_basis *proj = gkyl_proj_on_basis_new(&pgrid, &pbasis, 8, 2, eval_f, &ctx);
   gkyl_proj_on_basis_advance(proj, 0.0, &plocal_ext, f);
   gkyl_proj_on_basis_release(proj);
+  scale_by_vel_jacobian(vel_map, cdim, &vlocal, &plocal, f);
   proj = gkyl_proj_on_basis_new(&cgrid, &cbasis, 8, 1, eval_nu, &ctx);
   gkyl_proj_on_basis_advance(proj, 0.0, &clocal_ext, nu);
   gkyl_proj_on_basis_release(proj);
@@ -113,13 +167,13 @@ test_lbo_constraints(int cdim, double nu_amp)
       .phase_basis = &pbasis,
       .conf_range = &clocal_ext,
       .vel_range = &vlocal,
+      .vel_map = vel_map,
       .mass = 1.0,
       .is_diag = false,
       .use_gpu = false,
     });
   gkyl_array_clear(nmoms, 0.0);
   gkyl_dg_updater_moment_pkpm_advance(mcalc, &plocal, &clocal, f, nmoms);
-  double v_bounds[2] = {-wmax, wmax};
   struct gkyl_dg_conf_nodal *conf_nodal = gkyl_dg_conf_nodal_inew(&(struct gkyl_dg_conf_nodal_inp){
     .conf_basis = &cbasis,
     .phase_basis = &pbasis,
@@ -130,7 +184,7 @@ test_lbo_constraints(int cdim, double nu_amp)
   struct gkyl_pkpm_lbo_moms *pcalc = gkyl_pkpm_lbo_moms_inew(&(struct gkyl_pkpm_lbo_moms_inp){
     .conf_basis = &cbasis,
     .phase_basis = &pbasis,
-    .vel_bounds = v_bounds,
+    .vel_map = vel_map,
     .use_gpu = false,
   });
   gkyl_pkpm_lbo_moms_advance(pcalc, &clocal, &plocal, nmoms, fnodal, prim);
@@ -141,6 +195,8 @@ test_lbo_constraints(int cdim, double nu_amp)
       .conf_basis = &cbasis,
       .phase_basis = &pbasis,
       .conf_range = &clocal,
+      .vel_range = &vlocal,
+      .vel_map = vel_map,
       .nu = nu_nodal,
       .prim_moms = prim,
       .use_gpu = false,
@@ -181,6 +237,7 @@ test_lbo_constraints(int cdim, double nu_amp)
   gkyl_pkpm_lbo_moms_release(pcalc);
   gkyl_dg_conf_nodal_release(conf_nodal);
   gkyl_dg_updater_moment_pkpm_release(mcalc);
+  gkyl_vlasov_velocity_map_release(vel_map);
   gkyl_array_release(prim);
   gkyl_array_release(nu_nodal);
   gkyl_array_release(rhs_nodal);
@@ -200,7 +257,7 @@ static void
 eval_f_harm(double t, const double *xn, double *restrict fout, void *ctx)
 {
   struct lbo_ctx *c = ctx;
-  double x = xn[0], w = xn[c->cdim];
+  double x = xn[0], w = vel_coord(c, xn[c->cdim]);
   double F = exp(-0.5 * w * w) / sqrt(2.0 * M_PI);
   double a[3] = {0.3 + 0.1 * cos(M_PI * x), -0.2, 0.0}, b[3] = {0.05, 0.1 * sin(M_PI * x), 0.0};
   double cn[3] = {0.4, -0.1 + 0.05 * cos(M_PI * x), 0.0};
@@ -219,10 +276,10 @@ eval_f_harm(double t, const double *xn, double *restrict fout, void *ctx)
 //   d/dt q_perp = -3 nu q_perp,  q_perp = int (w^2/2 M0 + N),
 // for int M0 = 0, u_par = 0 and negligible tails (the boundary flux terms).
 static void
-test_lbo_first_harmonic(int cdim, double nu_amp)
+test_lbo_first_harmonic(int cdim, double nu_amp, bool stretched)
 {
-  struct lbo_ctx ctx = {.cdim = cdim, .nu_amp = nu_amp};
   double wmax = 12.0;
+  struct lbo_ctx ctx = {.cdim = cdim, .nu_amp = nu_amp, .stretched = stretched, .wmax = wmax};
   double lower[4] = {-1.0, -1.0, -1.0, 0.0}, upper[4] = {1.0, 1.0, 1.0, 0.0};
   int cells[4] = {4, 3, 2, 0}, ghost[4] = {1, 1, 1, 0};
   lower[cdim] = -wmax;
@@ -240,6 +297,7 @@ test_lbo_first_harmonic(int cdim, double nu_amp)
   gkyl_create_grid_ranges(&cgrid, ghost, &clocal_ext, &clocal);
   gkyl_create_grid_ranges(&pgrid, ghost, &plocal_ext, &plocal);
   gkyl_create_grid_ranges(&vgrid, &ghost[cdim], &vlocal_ext, &vlocal);
+  struct gkyl_vlasov_velocity_map *vel_map = make_vel_map(&ctx, &vgrid, &vlocal);
   int nc = cbasis.num_basis, np = pbasis.num_basis;
 
   struct gkyl_array *f = mkarr(8 * np, plocal_ext.volume), *rhs = mkarr(8 * np, plocal_ext.volume);
@@ -260,6 +318,7 @@ test_lbo_first_harmonic(int cdim, double nu_amp)
   gkyl_proj_on_basis *proj = gkyl_proj_on_basis_new(&pgrid, &pbasis, 8, 8, eval_f_harm, &ctx);
   gkyl_proj_on_basis_advance(proj, 0.0, &plocal_ext, f);
   gkyl_proj_on_basis_release(proj);
+  scale_by_vel_jacobian(vel_map, cdim, &vlocal, &plocal, f);
   proj = gkyl_proj_on_basis_new(&cgrid, &cbasis, 8, 1, eval_nu, &ctx);
   gkyl_proj_on_basis_advance(proj, 0.0, &clocal_ext, nu);
   gkyl_proj_on_basis_release(proj);
@@ -271,13 +330,13 @@ test_lbo_first_harmonic(int cdim, double nu_amp)
       .phase_basis = &pbasis,
       .conf_range = &clocal_ext,
       .vel_range = &vlocal,
+      .vel_map = vel_map,
       .mass = 1.0,
       .is_diag = false,
       .use_gpu = false,
     });
   gkyl_array_clear(nmoms, 0.0);
   gkyl_dg_updater_moment_pkpm_advance(mcalc, &plocal, &clocal, f, nmoms);
-  double v_bounds[2] = {-wmax, wmax};
   struct gkyl_dg_conf_nodal *conf_nodal = gkyl_dg_conf_nodal_inew(&(struct gkyl_dg_conf_nodal_inp){
     .conf_basis = &cbasis,
     .phase_basis = &pbasis,
@@ -288,7 +347,7 @@ test_lbo_first_harmonic(int cdim, double nu_amp)
   struct gkyl_pkpm_lbo_moms *pcalc = gkyl_pkpm_lbo_moms_inew(&(struct gkyl_pkpm_lbo_moms_inp){
     .conf_basis = &cbasis,
     .phase_basis = &pbasis,
-    .vel_bounds = v_bounds,
+    .vel_map = vel_map,
     .use_gpu = false,
   });
   gkyl_pkpm_lbo_moms_advance(pcalc, &clocal, &plocal, nmoms, fnodal, prim);
@@ -299,6 +358,8 @@ test_lbo_first_harmonic(int cdim, double nu_amp)
       .conf_basis = &cbasis,
       .phase_basis = &pbasis,
       .conf_range = &clocal,
+      .vel_range = &vlocal,
+      .vel_map = vel_map,
       .nu = nu_nodal,
       .prim_moms = prim,
       .use_gpu = false,
@@ -363,6 +424,7 @@ test_lbo_first_harmonic(int cdim, double nu_amp)
   gkyl_pkpm_lbo_moms_release(pcalc);
   gkyl_dg_conf_nodal_release(conf_nodal);
   gkyl_dg_updater_moment_pkpm_release(mcalc);
+  gkyl_vlasov_velocity_map_release(vel_map);
   gkyl_array_release(moms);
   gkyl_array_release(nu_moms);
   gkyl_array_release(prim);
@@ -377,35 +439,70 @@ test_lbo_first_harmonic(int cdim, double nu_amp)
   gkyl_array_release(f);
 }
 
-void
-test_lbo_constraints_1x()
+static void
+test_lbo_constraints_1x(void)
 {
-  test_lbo_constraints(1, 0.0);
-  test_lbo_constraints(1, 0.5);
+  test_lbo_constraints(1, 0.0, false);
+  test_lbo_constraints(1, 0.5, false);
 }
-void
-test_lbo_constraints_2x()
+
+static void
+test_lbo_constraints_2x(void)
 {
-  test_lbo_constraints(2, 0.0);
-  test_lbo_constraints(2, 0.5);
+  test_lbo_constraints(2, 0.0, false);
+  test_lbo_constraints(2, 0.5, false);
 }
-void
-test_lbo_first_harmonic_1x()
+
+static void
+test_lbo_constraints_vmap_1x(void)
 {
-  test_lbo_first_harmonic(1, 0.0);
-  test_lbo_first_harmonic(1, 0.5);
+  test_lbo_constraints(1, 0.0, true);
+  test_lbo_constraints(1, 0.5, true);
 }
-void
-test_lbo_first_harmonic_2x()
+
+static void
+test_lbo_constraints_vmap_2x(void)
 {
-  test_lbo_first_harmonic(2, 0.0);
-  test_lbo_first_harmonic(2, 0.5);
+  test_lbo_constraints(2, 0.0, true);
+  test_lbo_constraints(2, 0.5, true);
+}
+
+static void
+test_lbo_first_harmonic_1x(void)
+{
+  test_lbo_first_harmonic(1, 0.0, false);
+  test_lbo_first_harmonic(1, 0.5, false);
+}
+
+static void
+test_lbo_first_harmonic_2x(void)
+{
+  test_lbo_first_harmonic(2, 0.0, false);
+  test_lbo_first_harmonic(2, 0.5, false);
+}
+
+static void
+test_lbo_first_harmonic_vmap_1x(void)
+{
+  test_lbo_first_harmonic(1, 0.0, true);
+  test_lbo_first_harmonic(1, 0.5, true);
+}
+
+static void
+test_lbo_first_harmonic_vmap_2x(void)
+{
+  test_lbo_first_harmonic(2, 0.0, true);
+  test_lbo_first_harmonic(2, 0.5, true);
 }
 
 TEST_LIST = {
   {"test_lbo_constraints_1x", test_lbo_constraints_1x},
   {"test_lbo_constraints_2x", test_lbo_constraints_2x},
+  {"test_lbo_constraints_vmap_1x", test_lbo_constraints_vmap_1x},
+  {"test_lbo_constraints_vmap_2x", test_lbo_constraints_vmap_2x},
   {"test_lbo_first_harmonic_1x", test_lbo_first_harmonic_1x},
   {"test_lbo_first_harmonic_2x", test_lbo_first_harmonic_2x},
+  {"test_lbo_first_harmonic_vmap_1x", test_lbo_first_harmonic_vmap_1x},
+  {"test_lbo_first_harmonic_vmap_2x", test_lbo_first_harmonic_vmap_2x},
   {NULL, NULL}
 };

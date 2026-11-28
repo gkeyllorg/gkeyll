@@ -7,6 +7,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_pkpm_harm_slots.h>
 #include <gkyl_pkpm_kinetic_kernels.h>
+#include <gkyl_pkpm_vel_map_priv.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_util.h>
@@ -19,7 +20,8 @@ typedef void (*pkpm_vel_flux_nodes_t)(
   const double *c_h, double *GKYL_RESTRICT nv
 );
 typedef void (*pkpm_vel_flux_t)(
-  const double *w, const double *dxv, const double *nv, const double *f_l, const double *f_r,
+  const double *w, const double *dxv, const double *vmap, const double *jacob_vel_l,
+  const double *jacob_vel_r, const double *nv, const double *f_l, const double *f_r,
   double *GKYL_RESTRICT flux
 );
 
@@ -28,6 +30,7 @@ struct gkyl_dg_pkpm_vel_flux_surf {
   int cdim; // Configuration-space dimensions.
   int pdim; // Phase-space dimensions.
   int num_surf_basis; // Surface modal basis size per component.
+  struct pkpm_vel_map vel_map; // Velocity map of the normalized velocity.
   bool use_gpu; // bool to determine if on GPU.
   pkpm_vel_flux_nodes_t vel_nodes; // Node values of the w flux of a configuration cell.
   pkpm_vel_flux_t vel_flux; // Flux kernel on the v_par face.

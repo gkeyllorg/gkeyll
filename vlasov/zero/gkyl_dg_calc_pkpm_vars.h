@@ -5,6 +5,7 @@
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_vlasov_position_map.h>
+#include <gkyl_vlasov_velocity_map.h>
 
 // Object type
 typedef struct gkyl_dg_calc_pkpm_vars gkyl_dg_calc_pkpm_vars;
@@ -87,14 +88,15 @@ void gkyl_dg_calc_pkpm_vars_in_cell_grad(
  * @param up            Updater for computing pkpm variables
  * @param conf_range    Configuration space range
  * @param phase_range   Phase-space range (its velocity extent locates the edge cells)
- * @param phase_grid    Phase-space grid (velocity extent and cell size)
+ * @param vel_map       Velocity map of the normalized velocity (the physical ends of the grid,
+ *                      the Jacobians of the edge cells, the extent and width of every cell)
  * @param norm_moms     Raw moments [M0, M2, M0_G, M1, M3, M1_G, int M0_perp dw] of the normalized
  *                      distributions
  * @param rhs_moms      The same moments of the configuration-pass right-hand side
  * @param bvar          Magnetic field unit vector
  * @param wnode         Raw w-flux values at the w-face nodes (gkyl_dg_pkpm_harm_vol_coef)
  * @param theta         T_perp/T
- * @param fin           Normalized distributions [F, G, M0_perp, N_perp]
+ * @param fin           Stored distributions [F, G, M0_perp, N_perp] (velocity-space Jacobian included)
  * @param c_0           Output normalization closure (input: previous stage)
  * @param alpha_0       Output pressure force a_P/xi (input: previous stage)
  * @param c_h           Output heating rate (input: previous stage)
@@ -103,12 +105,13 @@ void gkyl_dg_calc_pkpm_vars_in_cell_grad(
  *                      edge) and of the velocity ghost cells above the uppermost cells
  *                      (upper edge) are written; phase_range must be laid out with that
  *                      ghost cell
- * @param cflrate       Phase-space time-step rates, incremented in every cell of each column
+ * @param cflrate       Phase-space time-step rates, incremented in every cell of each column by
+ *                      the rate of the velocity-space terms at the cell's width and largest |w|
  * @return Number of nodes where the closures are undefined
  */
 int gkyl_dg_calc_pkpm_vars_closure(
   struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,
-  const struct gkyl_range *phase_range, const struct gkyl_rect_grid *phase_grid,
+  const struct gkyl_range *phase_range, const struct gkyl_vlasov_velocity_map *vel_map,
   const struct gkyl_array *norm_moms, const struct gkyl_array *rhs_moms,
   const struct gkyl_array *bvar, const struct gkyl_array *wnode, const struct gkyl_array *theta,
   const struct gkyl_array *fin, struct gkyl_array *c_0, struct gkyl_array *alpha_0,
@@ -333,7 +336,7 @@ void gkyl_dg_calc_pkpm_vars_release(struct gkyl_dg_calc_pkpm_vars *up);
 
 int gkyl_dg_calc_pkpm_vars_closure_cu(
   struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,
-  const struct gkyl_range *phase_range, const struct gkyl_rect_grid *phase_grid,
+  const struct gkyl_range *phase_range, const struct gkyl_vlasov_velocity_map *vel_map,
   const struct gkyl_array *norm_moms, const struct gkyl_array *rhs_moms,
   const struct gkyl_array *bvar, const struct gkyl_array *wnode, const struct gkyl_array *theta,
   const struct gkyl_array *fin, struct gkyl_array *c_0, struct gkyl_array *alpha_0,

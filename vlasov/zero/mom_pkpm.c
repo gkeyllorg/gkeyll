@@ -18,7 +18,9 @@ gkyl_mom_pkpm_free(const struct gkyl_ref_count *ref)
   if (GKYL_IS_CU_ALLOC(momt->flags)) {
     gkyl_cu_free(momt->on_dev);
   }
-  gkyl_free(momt);
+  struct mom_type_pkpm *mom_pkpm = container_of(momt, struct mom_type_pkpm, momt);
+  pkpm_vel_map_release(&mom_pkpm->vel_map);
+  gkyl_free(mom_pkpm);
 }
 
 struct gkyl_mom_type *
@@ -68,6 +70,7 @@ gkyl_mom_pkpm_inew(const struct gkyl_mom_pkpm_inp *inp)
   }
 
   mom_pkpm->mass = inp->mass;
+  mom_pkpm->vel_map = pkpm_vel_map_host(inp->vel_range, inp->vel_map);
 
   mom_pkpm->momt.flags = 0;
   GKYL_CLEAR_CU_ALLOC(mom_pkpm->momt.flags);

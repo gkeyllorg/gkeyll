@@ -46,12 +46,14 @@ vm_pkpm_species_coll_self_nu_new(
   return nu;
 }
 
+// The target of the relaxation in w, as the stored distributions hold it: the corrected unit
+// Maxwellian times the velocity-space Jacobian of every velocity cell.
 struct gkyl_array *
 vm_pkpm_species_bgk_target_new(gkyl_vlasov_app *app, struct vlasov_species *s)
 {
   struct gkyl_array *f_lte = mkarr(false, 3, s->kinetic->local_ext_vel.volume);
   gkyl_pkpm_lte *lte = gkyl_pkpm_lte_inew(&(struct gkyl_pkpm_lte_inp){
-    .vel_grid = &s->kinetic->grid_vel,
+    .vel_map = s->kinetic->vel_map,
     .vel_range = &s->kinetic->local_vel,
     .num_quad = 4,
     .eps = 1.0e-14,
@@ -65,6 +67,16 @@ vm_pkpm_species_bgk_target_new(gkyl_vlasov_app *app, struct vlasov_species *s)
       app, stderr, "WARNING: species %s: the BGK target moments reached a relative error of %g\n",
       s->name, status.error
     );
+  }
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s->kinetic->local_vel);
+  while (gkyl_range_iter_next(&iter)) {
+    long vidx = gkyl_range_idx(&s->kinetic->local_vel, iter.idx);
+    const double *jacob_d = gkyl_array_cfetch(s->kinetic->vel_map->jacob_vel_host, vidx);
+    double *f_d = gkyl_array_fetch(f_lte, vidx);
+    for (int k = 0; k < 3; ++k) {
+      f_d[k] *= jacob_d[0];
+    }
   }
   return f_lte;
 }
@@ -199,6 +211,13 @@ vm_pkpm_species_bgk_init_modal(
   int num_blocks = 2, cdim = app->cdim;
   struct gkyl_array *f_target_host =
     mkarr(false, num_blocks * s->kinetic->basis.num_basis, s->kinetic->local_ext.volume);
+  // The target at the physical w of the velocity map, then times the velocity-space Jacobian
+  // of the stored distributions.
+  struct vm_proj_c2p_ctx c2p_ctx = {
+    .cdim = cdim,
+    .pos_map = app->pos_map,
+    .vel_map = s->kinetic->vel_map,
+  };
   gkyl_proj_on_basis *proj = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
     .grid = &s->kinetic->grid,
     .basis = &s->kinetic->basis,
@@ -206,10 +225,15 @@ vm_pkpm_species_bgk_init_modal(
     .num_ret_vals = num_blocks,
     .eval = eval_bgk_target,
     .ctx = &cdim,
+    .c2p_func = vm_proj_c2p_phase,
+    .c2p_func_ctx = &c2p_ctx,
   });
   gkyl_array_clear(f_target_host, 0.0);
   gkyl_proj_on_basis_advance(proj, 0.0, &s->kinetic->local, f_target_host);
   gkyl_proj_on_basis_release(proj);
+  vm_pkpm_species_scale_jacobvel(
+    s->kinetic, &s->kinetic->local, false, f_target_host, f_target_host
+  );
   bgk->f_target = mkarr(app->use_gpu, f_target_host->ncomp, f_target_host->size);
   gkyl_array_copy(bgk->f_target, f_target_host);
   gkyl_array_release(f_target_host);

@@ -1964,6 +1964,10 @@ struct vlasov_pkpm_species_lw {
   bool has_fluid_init_func; // Is there a fluid initialization function?
   struct lua_func_ctx fluid_init_func_ref; // Lua registry reference to fluid initialization function.
 
+  bool has_mapc2p_vel_func[GKYL_MAX_CDIM]; // Is there a velocity-space mapping?
+  struct lua_func_ctx
+    mapc2p_vel_func_ref[GKYL_MAX_CDIM]; // Lua registry reference to velocity-space mapping function.
+
   struct vm_lw_projection dist_background; // Background distributions of a held species.
   bool has_fluid_background_func; // Is there a fluid background function (a held species)?
   struct lua_func_ctx fluid_background_func_ref; // Lua registry reference to it.
@@ -2022,6 +2026,12 @@ vlasov_pkpm_species_lw_new(lua_State *L)
 
   bool has_dist_init_func = false;
   int dist_init_func_ref = LUA_NOREF;
+  bool has_mapc2p_vel_func[GKYL_MAX_CDIM];
+  int mapc2p_vel_func_ref[GKYL_MAX_CDIM];
+  for (int d = 0; d < GKYL_MAX_CDIM; d++) {
+    has_mapc2p_vel_func[d] = false;
+    mapc2p_vel_func_ref[d] = LUA_NOREF;
+  }
   struct vm_lw_projection dist_background = {.is_set = false};
   bool has_fluid_background_func = false;
   int fluid_background_func_ref = LUA_NOREF;
@@ -2082,6 +2092,20 @@ vlasov_pkpm_species_lw_new(lua_State *L)
     {
       for (int d = 0; d < vdim; d++) {
         pkpm_species.kinetic.upper[d] = glua_tbl_iget_number(L, d + 1, 0);
+      }
+    }
+
+    // Mapping of the normalized velocity, as for a kinetic species.
+    with_lua_tbl_tbl(L, "mapc2pVel")
+    {
+      for (int d = 0; d < vdim; d++) {
+        if (glua_tbl_iget_tbl(L, d + 1)) {
+          if (glua_tbl_get_func(L, "vmap")) {
+            has_mapc2p_vel_func[d] = true;
+            mapc2p_vel_func_ref[d] = luaL_ref(L, LUA_REGISTRYINDEX);
+          }
+        }
+        lua_pop(L, 1);
       }
     }
 
@@ -2319,6 +2343,16 @@ vlasov_pkpm_species_lw_new(lua_State *L)
     .nret = 5,
     .L = L,
   };
+
+  for (int d = 0; d < GKYL_MAX_CDIM; d++) {
+    pkpm_s_lw->has_mapc2p_vel_func[d] = has_mapc2p_vel_func[d];
+    pkpm_s_lw->mapc2p_vel_func_ref[d] = (struct lua_func_ctx){
+      .func_ref = mapc2p_vel_func_ref[d],
+      .ndim = 0, // Set by the app.
+      .nret = 1,
+      .L = L,
+    };
+  }
 
   pkpm_s_lw->dist_background = dist_background;
   pkpm_s_lw->has_fluid_background_func = has_fluid_background_func;
@@ -4089,6 +4123,15 @@ vm_app_new(lua_State *L)
     if (ps->has_fluid_init_func) {
       sp->fluid.init = gkyl_lw_eval_cb;
       sp->fluid.ctx = vm_app_ctx(app_lw, &ps->fluid_init_func_ref, cdim);
+    }
+    for (int i = 0; i < ps->vdim; i++) {
+      if (ps->has_mapc2p_vel_func[i]) {
+        sp->kinetic.mapc2p_vel[i].mapc2p_vel_func = gkyl_lw_eval_cb;
+        // Per-direction map: the velocity map evaluates it on a 1D grid with a
+        // one-component coordinate, so the callback must read a single input.
+        sp->kinetic.mapc2p_vel[i].mapc2p_vel_ctx =
+          vm_app_ctx(app_lw, &ps->mapc2p_vel_func_ref[i], 1);
+      }
     }
     if (ps->dist_background.is_set) {
       vm_lw_projection_set(app_lw, &ps->dist_background, cdim, pdim, &sp->kinetic.background);

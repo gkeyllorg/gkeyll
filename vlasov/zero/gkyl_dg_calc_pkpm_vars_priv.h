@@ -8,6 +8,7 @@
 #include <gkyl_euler_kernels.h>
 #include <gkyl_pkpm_vars_kernels.h>
 #include <gkyl_pkpm_kinetic_kernels.h>
+#include <gkyl_pkpm_vel_map_priv.h>
 #include <gkyl_range.h>
 #include <gkyl_util.h>
 #include <assert.h>
@@ -28,12 +29,35 @@ typedef void (*pkpm_diag_t)(
 );
 
 typedef int (*pkpm_closure_t)(
-  double w_lo, double w_up, double dv, const double *norm_moms, const double *rhs_moms,
-  const double *bvar, const double *wn, const double *theta, const double *alpha_0_prev,
-  const double *c_h_prev, const double *f_lo, const double *f_up, double *GKYL_RESTRICT c_0,
-  double *alpha_0, double *c_h, double *GKYL_RESTRICT a_perp, double *GKYL_RESTRICT flux_lo,
-  double *GKYL_RESTRICT flux_up, double *GKYL_RESTRICT cfl, double *GKYL_RESTRICT cond
+  double w_lo, double w_up, const double *jacob_vel_lo, const double *jacob_vel_up,
+  const double *norm_moms, const double *rhs_moms, const double *bvar, const double *wn,
+  const double *theta, const double *alpha_0_prev, const double *c_h_prev, const double *f_lo,
+  const double *f_up, double *GKYL_RESTRICT c_0, double *alpha_0, double *c_h,
+  double *GKYL_RESTRICT a_perp, double *GKYL_RESTRICT flux_lo, double *GKYL_RESTRICT flux_up,
+  double *GKYL_RESTRICT rate_coef, double *GKYL_RESTRICT cond
 );
+
+// Largest number of w-face nodes of a configuration cell (5^cdim) and the size of the rate
+// coefficients of the closure kernel ([node][3] and the source rate).
+#define PKPM_CLOSURE_MAX_NODES 125
+#define PKPM_CLOSURE_RATE_COEF (3 * PKPM_CLOSURE_MAX_NODES + 1)
+
+// Time-step rate of the velocity-space terms in the velocity cell of map vmap, from the rate
+// coefficients of the closure kernel: (2 p_v + 1)/2 (2/dw) times the largest bound of the w-flux
+// speed over the w-face nodes at the largest |w| of the cell, plus the rate of the closure
+// sources. Each cell covers its two faces at its own width.
+GKYL_CU_DH static inline double
+pkpm_closure_cell_rate(const double *rate_coef, int num_nodes, const double *vmap)
+{
+  double w_abs, rdw;
+  pkpm_vel_map_cell_extent(vmap, &w_abs, &rdw);
+  double speed = 0.0;
+  for (int n = 0; n < num_nodes; ++n) {
+    const double *q = &rate_coef[3 * n];
+    speed = fmax(speed, q[0] + (q[1] + q[2] * w_abs) * w_abs);
+  }
+  return 2.5 * rdw * speed + rate_coef[3 * num_nodes];
+}
 typedef int (*pkpm_prim_t)(const double *fluid, double *GKYL_RESTRICT u, double *GKYL_RESTRICT xi);
 typedef void (*pkpm_int_t)(
   const double *fluid, const double *vlasov_pkpm_moms, const double *u,

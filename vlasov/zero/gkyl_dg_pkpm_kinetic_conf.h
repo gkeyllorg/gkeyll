@@ -7,6 +7,7 @@
 #include <gkyl_eqn_type.h>
 #include <gkyl_range.h>
 #include <gkyl_vlasov_position_map.h>
+#include <gkyl_vlasov_velocity_map.h>
 
 // Input packaged as a struct
 struct gkyl_dg_pkpm_kinetic_conf_inp {
@@ -15,6 +16,9 @@ struct gkyl_dg_pkpm_kinetic_conf_inp {
   const struct gkyl_range *conf_range; // Configuration-space range for indexing the configuration-space arrays.
   const struct gkyl_range *phase_range; // Phase-space range for indexing the stored fluxes.
   const struct gkyl_vlasov_position_map *pos_map; // Configuration-space position map (REQUIRED; the streaming divergence carries 1/J_d).
+  const struct gkyl_range *vel_range; // Velocity-space range of the velocity map.
+  const struct gkyl_vlasov_velocity_map
+    *vel_map; // Velocity map of the normalized velocity (the identity map on a uniform grid).
   const struct gkyl_array *bvar; // Magnetic field unit vector [bx, by, bz].
   const struct gkyl_array *u; // Flow velocity [ux, uy, uz].
   const struct gkyl_array *xi; // Thermal speed [xi, xi^2, p] (gkyl_dg_calc_pkpm_vars_prim).

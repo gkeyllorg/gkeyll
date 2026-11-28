@@ -47,11 +47,10 @@ vm_pkpm_species_lbo_init_nodal(
     lbo->nu = gkyl_array_acquire(lbo->nu_self);
   }
 
-  double vel_bounds[2] = {s->kinetic->info.lower[0], s->kinetic->info.upper[0]};
   lbo->up_moms = gkyl_pkpm_lbo_moms_inew(&(struct gkyl_pkpm_lbo_moms_inp){
     .conf_basis = &app->basis,
     .phase_basis = &s->kinetic->basis,
-    .vel_bounds = vel_bounds,
+    .vel_map = s->kinetic->vel_map,
     .use_gpu = false,
   });
   lbo->up_coll = gkyl_dg_updater_lbo_pkpm_nodal_inew(&(struct gkyl_dg_updater_lbo_pkpm_nodal_inp){
@@ -59,6 +58,8 @@ vm_pkpm_species_lbo_init_nodal(
     .conf_basis = &app->basis,
     .phase_basis = &s->kinetic->basis,
     .conf_range = &app->local,
+    .vel_range = &s->kinetic->local_vel,
+    .vel_map = s->kinetic->vel_map,
     .nu = lbo->nu,
     .prim_moms = lbo->prim_moms,
     .use_gpu = false,

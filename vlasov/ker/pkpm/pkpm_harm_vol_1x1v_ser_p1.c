@@ -66,15 +66,16 @@ GKYL_CU_DH static inline void pkpm_harm_vol_1x1v_ser_p1_blk2(double* GKYL_RESTRI
   } 
 } 
 
-GKYL_CU_DH void pkpm_harm_vol_1x1v_ser_p1(const double *w, const double *dxv, const double *mat, const double *f,
-  double* GKYL_RESTRICT out) 
+GKYL_CU_DH void pkpm_harm_vol_1x1v_ser_p1(const double *w, const double *dxv, const double *vmap, const double *mat,
+  const double *f, double* GKYL_RESTRICT out) 
 { 
   // w[NDIM]:   Cell-center coordinates (computational). 
   // dxv[NDIM]: Cell spacing (computational). 
+  // vmap:      Velocity map of the cell (linear: w = vmap[0]/sqrt(2) + sqrt(3/2) vmap[1] eta). 
   // mat:       Matrices of the stored operator of the configuration cell (pkpm_harm_mat_1x_ser_p1). 
   // f:         Input Jacobian-weighted distributions J [F, G, M0_perp, N_perp]. 
   // out:       Incremented output. 
-  const double wvpar = w[1], dvpar = dxv[1]; 
+  const double wvpar = 0.7071067811865475*vmap[0], dvpar = 2.449489742783178*vmap[1]; 
  
   // w tables of the shifted powers of w (int P_m (w_c + dv eta/2)^j P_l and its d_w form) 
   const double tS100 = wvpar; 

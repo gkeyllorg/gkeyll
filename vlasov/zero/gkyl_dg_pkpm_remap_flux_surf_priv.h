@@ -10,6 +10,7 @@
 #include <gkyl_pkpm_harm_coeffs.h>
 #include <gkyl_pkpm_layout.h>
 #include <gkyl_pkpm_remap_flux_kernels.h>
+#include <gkyl_pkpm_vel_map_priv.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_supermesh_1d.h>
@@ -153,6 +154,8 @@ struct gkyl_dg_pkpm_remap_flux_surf {
   double *vel_center; // Center of each velocity cell.
   double *vel_dw; // Width of each velocity cell.
   double *vel_rdw2; // 2/width of each velocity cell.
+  double *vel_jacob; // Velocity-space Jacobian of each velocity cell (the stored blocks carry it).
+  double vel_tol; // Tolerance of the merge of the velocity edges (from the narrowest cell).
 
   // Gauss-Legendre nodes of a cell (those of gkyl_dg_conf_nodal).
   dg_conf_nodal_kern_t conf_to_nodal; // Expansion to node values.
@@ -387,10 +390,9 @@ pkpm_remap_flux_node_remap(
     }
   }
 
-  double tol = 1e-13 * up->phase_grid.dx[up->cdim];
   int num_intervals = gkyl_supermesh_1d_merge(
     nv + 1, up->vel_edges, nd->side[0].map.r, nd->side[0].map.c_par, nv + 1, up->vel_edges,
-    nd->side[1].map.r, nd->side[1].map.c_par, nd->num_kinks, nd->kinks, tol, up->mesh
+    nd->side[1].map.r, nd->side[1].map.c_par, nd->num_kinks, nd->kinks, up->vel_tol, up->mesh
   );
   for (int m = 0; m < PKPM_RF_NUM_MOMS; ++m) {
     mom[m] = 0.0;

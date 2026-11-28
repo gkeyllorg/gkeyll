@@ -16,6 +16,26 @@
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
+#include <gkyl_vlasov_velocity_map.h>
+
+// Velocity grid, range and map of a moment test (the identity map without a function).
+struct test_vel_map {
+  struct gkyl_rect_grid grid;
+  struct gkyl_range range, range_ext;
+  struct gkyl_basis basis;
+  struct gkyl_vlasov_velocity_map *map;
+};
+
+static void
+test_vel_map_init(struct test_vel_map *vm, double lower, double upper, int cells, evalf_t func)
+{
+  gkyl_rect_grid_init(&vm->grid, 1, &lower, &upper, &cells);
+  int ghost[] = {0};
+  gkyl_create_grid_ranges(&vm->grid, ghost, &vm->range_ext, &vm->range);
+  gkyl_cart_modal_serendip(&vm->basis, 1, 2);
+  struct gkyl_vlasov_velocity_map_inp inp[GKYL_MAX_CDIM] = {{.eval_vmap = func}};
+  vm->map = gkyl_vlasov_velocity_map_new(&vm->grid, &vm->range, &vm->basis, inp, false, false);
+}
 
 static const double AVAL = 1.25;
 static const double BVAL = 0.60;
@@ -70,9 +90,14 @@ test_mom_pkpm_diag_calc_1x1v_p1()
   struct gkyl_array *distf = mkarr(2 * basis.num_basis, local_ext.volume);
   gkyl_proj_on_basis_advance(proj, 0.0, &local, distf);
 
+  struct test_vel_map vm;
+  test_vel_map_init(&vm, lower[1], upper[1], cells[1], 0);
+
   struct gkyl_mom_type *mt = gkyl_mom_pkpm_inew(&(struct gkyl_mom_pkpm_inp){
     .conf_basis = &confBasis,
     .phase_basis = &basis,
+    .vel_range = &vm.range,
+    .vel_map = vm.map,
     .mass = mass,
     .is_diag = true,
     .use_gpu = false,
@@ -117,6 +142,7 @@ test_mom_pkpm_diag_calc_1x1v_p1()
   gkyl_array_release(distf);
   gkyl_mom_calc_release(mcalc);
   gkyl_mom_type_release(mt);
+  gkyl_vlasov_velocity_map_release(vm.map);
   gkyl_proj_on_basis_release(proj);
 }
 

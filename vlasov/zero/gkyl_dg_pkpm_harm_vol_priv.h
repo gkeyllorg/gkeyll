@@ -9,6 +9,7 @@
 #include <gkyl_pkpm_harm_slots.h>
 #include <gkyl_pkpm_kinetic_kernels.h>
 #include <gkyl_pkpm_layout.h>
+#include <gkyl_pkpm_vel_map_priv.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_util.h>
@@ -32,7 +33,8 @@ typedef void (*pkpm_harm_mat_t)(
   const double *dxv, const double *jacob_pos, const double *ho, double *GKYL_RESTRICT mat
 );
 typedef void (*pkpm_harm_vol_t)(
-  const double *w, const double *dxv, const double *mat, const double *f, double *GKYL_RESTRICT out
+  const double *w, const double *dxv, const double *vmap, const double *mat, const double *f,
+  double *GKYL_RESTRICT out
 );
 
 struct gkyl_dg_pkpm_harm_vol {
@@ -42,7 +44,7 @@ struct gkyl_dg_pkpm_harm_vol {
   int nop; // Number of entries of the stored operator (gkyl_pkpm_harm_ops.h).
   double qbym; // Charge to mass ratio (gyration).
   double bmax[PKPM_HM_N2]; // Largest |value| over the cell of each degree <= 2 mode.
-  double wmax; // Larger |w| edge of the velocity domain.
+  double wmax; // Larger |w| edge of the velocity domain (physical).
   // the (output, input) source pairs of the rate estimate: the source entry of each power of w
   // (-1 if absent); the gyration is rated apart (pkpm_hm_src_bound)
   int nsrc, src_o[PKPM_HM_MAXSRC], src_i[PKPM_HM_MAXSRC], src_ent[PKPM_HM_MAXSRC][3];
@@ -53,6 +55,7 @@ struct gkyl_dg_pkpm_harm_vol {
     *pos_map; // Position map (acquired; host pointer, 0 on the device copy).
   const struct gkyl_array
     *jacob_pos; // Per-direction Jacobians (borrowed from pos_map; device pointer on device).
+  struct pkpm_vel_map vel_map; // Velocity map of the normalized velocity.
   bool use_gpu; // Whether the updater runs on the GPU.
   uint32_t flags;
   struct gkyl_dg_pkpm_harm_vol *on_dev; // pointer to itself or device data

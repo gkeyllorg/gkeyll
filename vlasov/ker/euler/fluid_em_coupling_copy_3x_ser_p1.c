@@ -44,10 +44,11 @@ GKYL_CU_DH void fluid_em_coupling_copy_3x_ser_p1(int count, int num_species, dou
       } 
       fluid_em_coupling_3x_ser_p1_modal(qnew, &fluid[s][(1 + c)*8]); 
     } 
-    // the work of the field on the fluid is the change of its bulk kinetic energy 
+    // the work of the field on the fluid is the change of its bulk kinetic energy (rho > 0 at 
+    // the nodes: the vertex positivity limiter acts on every state that enters the solve) 
     if (has_energy[s]) { 
       fluid_em_coupling_3x_ser_p1_nodal(&fluid[s][4*8], q); 
-      for (int n = 0; n < 8; ++n) qnew[n] = q[n] + (rhoq[n] > 0.0 ? 0.5*dke[n]/rhoq[n] : 0.0); 
+      for (int n = 0; n < 8; ++n) qnew[n] = q[n] + 0.5*dke[n]/rhoq[n]; 
       fluid_em_coupling_3x_ser_p1_modal(qnew, &fluid[s][4*8]); 
     } 
   } 

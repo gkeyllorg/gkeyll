@@ -1,8 +1,14 @@
 #include <gkyl_mom_pkpm_kernels.h> 
-GKYL_CU_DH void mom_pkpm_2x1v_ser_p1(const double *w, const double *dxv, const int *idx, double mass, const double *f, double* GKYL_RESTRICT out) 
+GKYL_CU_DH void mom_pkpm_2x1v_ser_p1(const double *w, const double *dxv, const int *idx, const double *vmap, double mass, const double *f, double* GKYL_RESTRICT out) 
 { 
+  // w[NDIM]:   Cell-center coordinates (computational). 
+  // dxv[NDIM]: Cell spacing (computational). 
+  // vmap:      Velocity map of the cell (linear: w = vmap[0]/sqrt(2) + sqrt(3/2) vmap[1] eta). 
+  // mass:      Mass of the species (the moments are mass weighted). 
+  // f:         Stored distributions [F, G, M0_perp, N_perp] (velocity-space Jacobian included). 
+  // out:       Incremented moments. 
   const double volFact = dxv[2]/2.0; 
-  const double wvpar = w[2], dvpar = dxv[2]; 
+  const double wvpar = 0.7071067811865475*vmap[0], dvpar = 2.449489742783178*vmap[1]; 
   const double wvpar_sq = wvpar*wvpar, dvpar_sq = dvpar*dvpar; 
   const double wvpar_cu = wvpar*wvpar*wvpar, dvpar_cu = dvpar*dvpar*dvpar; 
 
@@ -87,10 +93,16 @@ GKYL_CU_DH void mom_pkpm_2x1v_ser_p1(const double *w, const double *dxv, const i
   out[70] += 1.4142135623730951*Nz[2]*mass*volFact; 
   out[71] += 1.4142135623730951*Nz[4]*mass*volFact; 
 } 
-GKYL_CU_DH void mom_pkpm_diag_2x1v_ser_p1(const double *w, const double *dxv, const int *idx, double mass, const double *f, double* GKYL_RESTRICT out) 
+GKYL_CU_DH void mom_pkpm_diag_2x1v_ser_p1(const double *w, const double *dxv, const int *idx, const double *vmap, double mass, const double *f, double* GKYL_RESTRICT out) 
 { 
+  // w[NDIM]:   Cell-center coordinates (computational). 
+  // dxv[NDIM]: Cell spacing (computational). 
+  // vmap:      Velocity map of the cell (linear: w = vmap[0]/sqrt(2) + sqrt(3/2) vmap[1] eta). 
+  // mass:      Mass of the species (the moments are mass weighted). 
+  // f:         Stored distributions [F, G, M0_perp, N_perp] (velocity-space Jacobian included). 
+  // out:       Incremented moments. 
   const double volFact = dxv[2]/2.0; 
-  const double wvpar = w[2], dvpar = dxv[2]; 
+  const double wvpar = 0.7071067811865475*vmap[0], dvpar = 2.449489742783178*vmap[1]; 
   const double wvpar_sq = wvpar*wvpar, dvpar_sq = dvpar*dvpar; 
   const double wvpar_cu = wvpar*wvpar*wvpar, dvpar_cu = dvpar*dvpar*dvpar; 
   const double wvpar_qu = wvpar*wvpar*wvpar*wvpar, dvpar_qu = dvpar*dvpar*dvpar*dvpar; 

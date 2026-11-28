@@ -653,6 +653,7 @@ struct vm_pkpm_species_moment {
 struct vm_pkpm_source_eval_ctx {
   int cdim;
   double mass;
+  const struct gkyl_vlasov_velocity_map *vel_map; // velocity map of the species (physical w)
   const struct gkyl_rect_grid *conf_grid;
   const struct gkyl_basis *conf_basis;
   const struct gkyl_range *local_ext;
@@ -4041,8 +4042,18 @@ void vm_pkpm_species_background_init(struct gkyl_vlasov_app *app, struct vlasov_
 // constraints at the nodes, and the fluid state, limited as the initial condition is.
 void vm_pkpm_species_background_project(gkyl_vlasov_app *app, struct vlasov_species *s, double t0);
 
+// Multiply (divide = false) or divide (divide = true) every block of the phase-space expansions
+// of fin by the velocity-space Jacobian of its velocity cell, into fout (which may be fin). The
+// Jacobian of the continuous piecewise-linear velocity map is one number per velocity cell, so
+// this is exact: from the distributions to the stored ones and back. Host arrays.
+void vm_pkpm_species_scale_jacobvel(
+  const struct vm_species *kin, const struct gkyl_range *phase_range, bool divide,
+  const struct gkyl_array *fin, struct gkyl_array *fout
+);
+
 // The eight distributions given by func into the state of the kinetic aspect (projected, rescaled
-// to the constraints at the nodes, with the position-map Jacobian); f1 is used as a buffer.
+// to the constraints at the nodes, with the velocity-map and position-map Jacobians); f1 is used
+// as a buffer.
 void vm_pkpm_kinetic_species_project(
   gkyl_vlasov_app *app, struct vm_species *kin, evalf_t func, void *ctx, double t0
 );
