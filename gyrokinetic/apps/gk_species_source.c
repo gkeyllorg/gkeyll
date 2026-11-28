@@ -409,6 +409,20 @@ gk_species_source_adapt_after_first_step(
   src->adapt_func = gk_species_source_adapt_enabled;
 }
 
+// Prepare and evaluate this module using the supplied trial state.
+static void
+gk_species_source_eval(
+  gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
+  const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
+)
+{
+  int idx = op->species_idx;
+  struct gk_species *gks = &app->species[idx];
+  struct gk_source *src = op->ctx;
+
+  gk_species_source_rhs(app, gks, src, args->fin[idx], args->fout[idx]);
+}
+
 void
 gk_species_source_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source *src
@@ -601,6 +615,11 @@ gk_species_source_init(
       }
     }
   }
+
+  gk_rhs_operator_init(
+    &src->rhs_op, src, gks - app->species, gks->info.name, "gk_species_source", src->source_id,
+    gks->info.source.time_stepping_type, GK_TIME_EXPLICIT_METHODS, gk_species_source_eval
+  );
 }
 
 void

@@ -473,6 +473,21 @@ gks_react_write_enabled(
   }
 }
 
+// Prepare and evaluate this module using the supplied trial state.
+static void
+gk_species_react_eval(
+  gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
+  const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
+)
+{
+  int idx = op->species_idx;
+  struct gk_species *gks = &app->species[idx];
+  struct gk_react *react = op->ctx;
+
+  gk_species_react_cross_moms(app, gks, react, args->fin, args->fin_neut);
+  gk_species_react_rhs(app, gks, react, args->fin[idx], args->fout[idx]);
+}
+
 void
 gk_species_react_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gkyl_gyrokinetic_react inp,
@@ -500,6 +515,11 @@ gk_species_react_init(
       react->write_func = gks_react_write_enabled;
     }
   }
+
+  gk_rhs_operator_init(
+    &react->rhs_op, react, gks - app->species, gks->info.name, "gk_species_react", react->num_react,
+    inp.time_stepping_type, GK_TIME_EXPLICIT_METHODS, gk_species_react_eval
+  );
 }
 
 static double

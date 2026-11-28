@@ -72,18 +72,15 @@ gk_eirene_gyrokinetic_str_ends_in_b1011(char *name)
 
 void
 gk_eirene_rhs(
-  gkyl_gyrokinetic_app *app, const struct gkyl_array *fin[], struct gkyl_array *rhs[],
-  struct gkyl_array **step_moms_out[]
+  gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods,
+  struct gkyl_array *cflrate[]
 )
 {
   struct gk_eirene *eirene = app->eirene;
   for (int i = 0; i < eirene->info.num_coupling_species; ++i) {
     struct gk_species *gks = eirene->coupling_species[i];
-    struct gk_source_bgk *bgk_src = &eirene->bgk_src[i];
     int sidx = gk_find_species_idx(app, gks->info.name);
-    gk_species_source_bgk_rhs(
-      app, gks, bgk_src, fin[sidx], rhs[sidx], step_moms_out[sidx], gks->cflrate
-    );
+    gk_rhs_operator_advance(app, &eirene->bgk_src[i].rhs_op, args, methods, 0.0, cflrate[sidx]);
   }
 }
 
@@ -200,6 +197,7 @@ gk_eirene_init(struct gkyl_gyrokinetic_app *app, struct gkyl_gk *gk)
     }
     eirene->bgk_src[i].injection_time = eirene->info.injection_time[i] / coll_factor;
     eirene->bgk_src[i].damping_factor = eirene->info.damping_factor[i];
+    eirene->bgk_src[i].time_stepping_type = eirene->info.time_stepping_type[i];
     eirene->bgk_src[i].source_bgk_id = GKYL_SOURCE_BGK_EXTERNAL;
     eirene->bgk_src[i].write_diagnostics = true;
     gk_species_source_bgk_init(app, gks, &eirene->bgk_src[i]);

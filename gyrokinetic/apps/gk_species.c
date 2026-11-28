@@ -102,23 +102,25 @@ gk_species_gyroaverage_enabled(
 }
 
 double
-gk_species_rhs_static(
+gk_species_rhs_cfl_static(
   gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
+  uint64_t methods, struct gkyl_array *cflrate, bool combined
 )
 {
-  double omega_cfl = 1 / DBL_MAX;
-  return app->cfl / omega_cfl;
+  return DBL_MAX;
 }
 
-double
-gk_species_rhs_implicit_static(
-  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms, double dt
+void
+gk_species_rhs_static(
+  gkyl_gyrokinetic_app *app, struct gk_species *species,
+  const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods, double dt,
+  struct gkyl_array *cflrate
 )
 {
-  double omega_cfl = 1 / DBL_MAX;
-  return app->cfl / omega_cfl;
+  int idx = species - app->species;
+  if (methods & GK_TIME_EXPLICIT_METHODS) {
+    gk_stepped_moms_clear(&species->step_moms, args->smom_out[idx], 0.0);
+  }
 }
 
 static void
@@ -629,8 +631,8 @@ gk_species_init_static(
   gks->fnew = gks->f;
 
   // Set function pointers.
+  gks->rhs_cfl_func = gk_species_rhs_cfl_static;
   gks->rhs_func = gk_species_rhs_static;
-  gks->rhs_implicit_func = gk_species_rhs_implicit_static;
   gks->bc_func = gk_species_apply_bc_static;
   gks->release_func = gk_species_release_static;
   gks->step_f_func = gk_species_step_f_static;
@@ -709,21 +711,22 @@ gk_species_apply_ic_cross(gkyl_gyrokinetic_app *app, struct gk_species *gks_self
 }
 
 double
-gk_species_rhs(
+gk_species_rhs_cfl(
   gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
+  uint64_t methods, struct gkyl_array *cflrate, bool combined
 )
 {
-  return species->rhs_func(app, species, fin, rhs, bflux_moms);
+  return species->rhs_cfl_func(app, species, fin, methods, cflrate, combined);
 }
 
-double
-gk_species_rhs_implicit(
-  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms, double dt
+void
+gk_species_rhs(
+  gkyl_gyrokinetic_app *app, struct gk_species *species,
+  const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods, double dt,
+  struct gkyl_array *cflrate
 )
 {
-  return species->rhs_implicit_func(app, species, fin, rhs, bflux_moms, dt);
+  species->rhs_func(app, species, args, methods, dt, cflrate);
 }
 
 void

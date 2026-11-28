@@ -265,7 +265,7 @@ main(int argc, char **argv)
         .collision_id = GKYL_BGK_COLLISIONS,
         .self_nu = evalNu,
         .self_nu_ctx = &ctx,
-        .is_implicit = true,
+        .time_stepping_type = GKYL_TIME_STEPPING_TYPE_IMPLICIT,
       },
 
     .num_diag_moments = 6,

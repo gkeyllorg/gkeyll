@@ -58,6 +58,24 @@ gk_neut_species_collisionless_write_diags_enabled(
   app->stat.species_diag_io_tm += gkyl_time_diff_now_sec(wst);
 }
 
+// Prepare and evaluate this module using the supplied trial state.
+static void
+gk_neut_species_collisionless_eval(
+  gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
+  const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
+)
+{
+  int idx = op->species_idx;
+  struct gk_neut_species *gkns = &app->neut_species[idx];
+  struct gk_collisionless *gkcls = op->ctx;
+
+  gk_neut_species_collisionless_rhs(
+    app, gkns, gkcls, args->fin_neut[idx], args->fout_neut[idx], cflrate
+  );
+  gk_neut_species_bflux_rhs(app, &gkns->bflux, args->fin_neut[idx], args->fout_neut[idx]);
+  gk_neut_species_bflux_calc_moms(app, &gkns->bflux, args->fout_neut[idx], args->smom_out_neut[idx]);
+}
+
 void
 gk_neut_species_collisionless_init(
   struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_collisionless *gkcls
@@ -162,6 +180,13 @@ gk_neut_species_collisionless_init(
       gkcls->write_diags_func_neut = gk_neut_species_collisionless_write_diags_enabled;
     }
   }
+
+  gk_rhs_operator_init(
+    &gkcls->rhs_op, gkcls, gkns - app->neut_species, gkns->info.name,
+    "gk_neut_species_collisionless", gkns->info.collisionless.type,
+    gkns->info.collisionless.time_stepping_type, GK_TIME_EXPLICIT_METHODS,
+    gk_neut_species_collisionless_eval
+  );
 }
 
 void

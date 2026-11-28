@@ -98,6 +98,20 @@ eval_on_nodes_c2p_position_func(const double *xcomp, double *xphys, void *ctx)
   gkyl_position_map_eval_mc2nu(gpm, xcomp, xphys);
 }
 
+// Prepare and evaluate this module using the supplied trial state.
+static void
+gk_species_anomalous_diff_eval(
+  gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
+  const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
+)
+{
+  int idx = op->species_idx;
+  struct gk_species *gks = &app->species[idx];
+  struct gk_anomalous_diff *gkad = op->ctx;
+
+  gk_species_anomalous_diff_rhs(app, gks, gkad, args->fin[idx], args->fout[idx], cflrate);
+}
+
 void
 gk_species_anomalous_diff_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_anomalous_diff *gkad
@@ -190,6 +204,13 @@ gk_species_anomalous_diff_init(
       gkad->write_diags_func = gk_species_anomalous_diff_write_diags_enabled;
     }
   }
+
+  gk_rhs_operator_init(
+    &gkad->rhs_op, gkad, gks - app->species, gks->info.name, "gk_species_anomalous_diff",
+    gks->info.anomalous_diffusion.anomalous_diff_id,
+    gks->info.anomalous_diffusion.time_stepping_type, GK_TIME_EXPLICIT_METHODS,
+    gk_species_anomalous_diff_eval
+  );
 }
 
 void

@@ -2,6 +2,18 @@
 #include <gkyl_gyrokinetic_priv.h>
 
 void
+gk_species_lte_moms(
+  gkyl_gyrokinetic_app *app, const struct gk_species *gks, const struct gkyl_array *fin
+)
+{
+  gk_species_moment_calc(app, &gks->lte.moms, gks->local, app->local, fin);
+  gkyl_dg_div_op_range(
+    gks->lte.moms.mem_geo, &app->basis, 0, gks->lte.moms.marr, 0, gks->lte.moms.marr, 0,
+    app->gk_geom->geo_int.jacobgeo, &app->local
+  );
+}
+
+void
 gk_species_lte_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_lte *lte,
   struct correct_all_moms_inp corr_inp

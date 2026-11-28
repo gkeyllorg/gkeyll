@@ -445,6 +445,22 @@ gk_species_source_bgk_write_array(
   gkyl_array_release(arr_ho);
 }
 
+// Prepare and evaluate this module using the supplied trial state.
+static void
+gk_species_source_bgk_eval(
+  gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
+  const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
+)
+{
+  int idx = op->species_idx;
+  struct gk_species *gks = &app->species[idx];
+  struct gk_source_bgk *src = op->ctx;
+
+  gk_species_source_bgk_rhs(
+    app, gks, src, args->fin[idx], args->fout[idx], args->smom_out[idx], cflrate
+  );
+}
+
 void
 gk_species_source_bgk_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source_bgk *src
@@ -697,6 +713,13 @@ gk_species_source_bgk_init(
       }
     }
   }
+
+  gk_rhs_operator_init(
+    &src->rhs_op, src, gks - app->species, gks->info.name, "gk_species_source_bgk",
+    src->source_bgk_id,
+    src == &gks->bgk_src ? gks->info.source_bgk.time_stepping_type : src->time_stepping_type,
+    GK_TIME_EXPLICIT_METHODS, gk_species_source_bgk_eval
+  );
 }
 
 void

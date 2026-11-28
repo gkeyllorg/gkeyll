@@ -1,70 +1,5 @@
 #include <gkyl_gk_neut_species_priv.h>
 
-static double
-gk_neut_species_fluid_rhs_dynamic(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
-)
-{
-  double omega_cfl = 1 / DBL_MAX;
-  gkyl_array_clear(gkns->cflrate, 0.0);
-  gkyl_array_clear(rhs, 0.0);
-
-  // Collisionless terms.
-  struct timespec wst = gkyl_wall_clock();
-  // Not ready.
-  app->stat.neut_species_collisionless_tm += gkyl_time_diff_now_sec(wst);
-
-  // Compute volume-integrated reactions in sca.
-  gk_neut_species_scaling_rhs(app, gkns, &gkns->sca, fin, rhs);
-
-  app->stat.n_neut_species_omega_cfl += 1;
-  struct timespec tm = gkyl_wall_clock();
-  gkyl_array_reduce_range(gkns->omega_cfl, gkns->cflrate, GKYL_MAX, &gkns->local);
-
-  double omega_cfl_ho[1];
-  if (app->use_gpu) {
-    gkyl_cu_memcpy(omega_cfl_ho, gkns->omega_cfl, sizeof(double), GKYL_CU_MEMCPY_D2H);
-  } else {
-    omega_cfl_ho[0] = gkns->omega_cfl[0];
-  }
-
-  omega_cfl = omega_cfl_ho[0];
-
-  app->stat.neut_species_omega_cfl_tm += gkyl_time_diff_now_sec(tm);
-  return app->cfl / omega_cfl;
-}
-
-static double
-gk_neut_species_fluid_rhs_implicit_dynamic(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms, double dt
-)
-{
-  double omega_cfl = 1 / DBL_MAX;
-  gkyl_array_clear(gkns->cflrate, 0.0);
-  gkyl_array_clear(rhs, 0.0);
-
-  // No implicit terms yet.
-
-  gkyl_array_accumulate(gkyl_array_scale(rhs, dt), 1.0, fin);
-
-  app->stat.n_neut_species_omega_cfl += 1;
-  struct timespec tm = gkyl_wall_clock();
-  gkyl_array_reduce_range(gkns->omega_cfl, gkns->cflrate, GKYL_MAX, &gkns->local);
-
-  double omega_cfl_ho[1];
-  if (app->use_gpu) {
-    gkyl_cu_memcpy(omega_cfl_ho, gkns->omega_cfl, sizeof(double), GKYL_CU_MEMCPY_D2H);
-  } else {
-    omega_cfl_ho[0] = gkns->omega_cfl[0];
-  }
-  omega_cfl = omega_cfl_ho[0];
-
-  app->stat.neut_species_omega_cfl_tm += gkyl_time_diff_now_sec(tm);
-  return app->cfl / omega_cfl;
-}
-
 static void
 gk_neut_species_fluid_release_dynamic(
   const gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns
@@ -72,6 +7,11 @@ gk_neut_species_fluid_release_dynamic(
 {
   // Release memory allocated for dynamic neutrals.
   gkyl_array_release(gkns->cflrate);
+  for (int m = 0; m < GKYL_TIME_STEPPING_TYPE_COUNT; ++m) {
+    if (gkns->cflrate_method[m]) {
+      gkyl_array_release(gkns->cflrate_method[m]);
+    }
+  }
 
   gkyl_free_hodev(app->use_gpu, gkns->omega_cfl);
 
@@ -152,8 +92,8 @@ gk_neut_species_fluid_init_dynamic(
   gkns->is_first_integ_write_call = true;
 
   // Set function pointers
-  gkns->rhs_func = gk_neut_species_fluid_rhs_dynamic;
-  gkns->rhs_implicit_func = gk_neut_species_fluid_rhs_implicit_dynamic;
+  gkns->rhs_cfl_func = gk_neut_species_rhs_cfl_dynamic;
+  gkns->rhs_func = gk_neut_species_rhs_dynamic;
   gkns->bc_func = gk_neut_species_apply_bc_static; // Not ready.
   gkns->release_func = gk_neut_species_fluid_release;
   gkns->release_is_static_func = gk_neut_species_fluid_release_dynamic;
@@ -180,8 +120,8 @@ gk_neut_species_fluid_init_static(
   gkns->fnew = gkyl_array_acquire(gkns->f);
 
   // Set function pointers
+  gkns->rhs_cfl_func = gk_neut_species_rhs_cfl_static;
   gkns->rhs_func = gk_neut_species_rhs_static;
-  gkns->rhs_implicit_func = gk_neut_species_rhs_implicit_static;
   gkns->bc_func = gk_neut_species_apply_bc_static;
   gkns->release_func = gk_neut_species_fluid_release;
   gkns->release_is_static_func = gk_neut_species_release_static;
@@ -375,9 +315,8 @@ gk_neut_species_fluid_init(
   gkns->sca = (struct gk_scaling){};
   gk_neut_species_scaling_init(app, gkns, &gkns->sca);
 
-  // Initialize BGK collisions with null type (not applicable to fluids).
+  // Initialize BGK moments so this fluid can supply a kinetic collision partner.
   gkns->bgk = (struct gk_bgk_collisions){};
-  gkns->info.collisions.collision_id = 0;
   gk_neut_species_bgk_init(app, gkns, &gkns->bgk);
 
   // Initialize reactions with charged species (NYI for fluids).

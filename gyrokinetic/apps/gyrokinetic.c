@@ -1409,6 +1409,7 @@ gkyl_gyrokinetic_app_new_solver(struct gkyl_gk *gk, gkyl_gyrokinetic_app *app)
     // Initialize neutral species cross-species reactions with charged species.
     struct gk_neut_species *gkns = &app->neut_species[i];
 
+    gk_neut_species_bgk_cross_init(app, gkns, &gkns->bgk);
     gk_neut_species_react_cross_init(app, gkns, &gkns->react_neut);
 
     // Initialize cross-species part of the object that scales the species.
@@ -1436,21 +1437,18 @@ gkyl_gyrokinetic_app_new_solver(struct gkyl_gk *gk, gkyl_gyrokinetic_app *app)
     gk_neut_species_source_init(app, &app->neut_species[i], &app->neut_species[i].src);
   }
 
-  // Use implicit BGK collisions if specified
-  bool has_implicit_coll_scheme = false;
+  // Initialize EIRENE before allocating active method destinations.
+  app->eirene = gk_eirene_init(app, gk);
+
+  gk_rhs_init(app);
+  uint64_t methods = 0;
   for (int i = 0; i < ns; ++i) {
-    if (gk->species[i].collisions.is_implicit) {
-      has_implicit_coll_scheme = true;
-    }
+    methods |= app->species[i].rhs_methods;
   }
   for (int i = 0; i < neuts; ++i) {
-    if (gk->neut_species[i].collisions.is_implicit) {
-      has_implicit_coll_scheme = true;
-    }
+    methods |= app->neut_species[i].rhs_methods;
   }
-
-  // Initialize EIRENE.
-  app->eirene = gk_eirene_init(app, gk);
+  bool has_implicit_coll_scheme = methods & GK_TIME_METHOD_BIT(GKYL_TIME_STEPPING_TYPE_IMPLICIT);
 
   // Set the appropriate update function for taking a single time step
   // If we have implicit BGK collisions for either the gyrokinetic or neutral species,
@@ -3075,92 +3073,184 @@ gkyl_gyrokinetic_app_write(gkyl_gyrokinetic_app *app, double tm, int frame)
 // ............. End of write functions ............... //
 //
 
-double
-gyrokinetic_dfdt(
-  gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_gyrokinetic_fdot_args *fdot_args
+// Prepare dependencies shared across species before any species RHS runs.
+// Currently collisions require this pass; other modules prepare moments at their point of use.
+static void
+gyrokinetic_dfdt_pre_species_rhs(
+  gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods
 )
 {
-  const struct gkyl_array **fin = fdot_args->fin;
-  const struct gkyl_array **fin_neut = fdot_args->fin_neut;
-  struct gkyl_array **fout = fdot_args->fout;
-  struct gkyl_array **fout_neut = fdot_args->fout_neut;
-  struct gkyl_array ***smom_out = fdot_args->smom_out;
-  struct gkyl_array ***smom_out_neut = fdot_args->smom_out_neut;
+  bool lbo_moms[GKYL_MAX_SPECIES] = {false}, bgk_moms[GKYL_MAX_SPECIES] = {false};
+  bool lbo_rhs[GKYL_MAX_SPECIES] = {false}, bgk_rhs[GKYL_MAX_SPECIES] = {false};
+  bool bgk_moms_neut[GKYL_MAX_SPECIES] = {false}, bgk_rhs_neut[GKYL_MAX_SPECIES] = {false};
 
-  double dtmin = DBL_MAX;
-
-  // Compute moments needed by various modules.
-  for (int i = 0; i < app->num_species; ++i) {
-    struct gk_species *gk_s = &app->species[i];
-    gk_species_lbo_moms(app, gk_s, &gk_s->lbo, fin[i]);
-    gk_species_bgk_moms(app, gk_s, &gk_s->bgk, fin[i]);
-  }
-  for (int i = 0; i < app->num_neut_species; ++i) {
-    struct gk_neut_species *gkns = &app->neut_species[i];
-    gk_neut_species_bgk_moms(app, gkns, &gkns->bgk, fin_neut[i]);
-  }
-
-  // Compute cross-species moments needed by various modules.
-  for (int i = 0; i < app->num_species; ++i) {
-    struct gk_species *gk_s = &app->species[i];
-
-    // Elastic collisions.
-    gk_species_lbo_cross_moms(app, gk_s, &gk_s->lbo, fin[i]);
-    gk_species_bgk_cross_moms(app, gk_s, &gk_s->bgk, fin[i]);
-
-    // Reactions (e.g. ionization, recombination charge exchange).
-    gk_species_react_cross_moms(app, gk_s, &gk_s->react, fin, fin_neut);
-    gk_species_react_cross_moms(app, gk_s, &gk_s->react_neut, fin, fin_neut);
-
-    // Line radiation.
-    gk_species_radiation_moms(app, gk_s, &gk_s->rad, fin, fin_neut);
-
-    // Scaling.
-    gk_species_scaling_cross_moms(app, gk_s, &gk_s->sca, fin, fin_neut);
-  }
-  for (int i = 0; i < app->num_neut_species; ++i) {
-    struct gk_neut_species *gkns = &app->neut_species[i];
-
-    // Reactions (e.g. ionization, recombination charge exchange).
-    gk_neut_species_react_cross_moms(app, gkns, &gkns->react_neut, fin, fin_neut);
-
-    // Scaling.
-    gk_neut_species_scaling_cross_moms(app, gkns, &gkns->sca, fin, fin_neut);
-  }
-
-  // Compute df/dt (not including sources).
-  for (int i = 0; i < app->num_species; ++i) {
-    struct gk_species *gk_s = &app->species[i];
-    double dt1 = gk_species_rhs(app, gk_s, fin[i], fout[i], smom_out[i]);
-    dtmin = fmin(dtmin, dt1);
-  }
-  for (int i = 0; i < app->num_neut_species; ++i) {
-    struct gk_neut_species *gkns = &app->neut_species[i];
-    double dt1 = gk_neut_species_rhs(app, gkns, fin_neut[i], fout_neut[i], smom_out_neut[i]);
-    dtmin = fmin(dtmin, dt1);
-  }
-
-  gk_eirene_rhs(app, fin, fout, smom_out);
-
-  // Sources. Done after df/dt in case boundary fluxes are needed.
-  for (int i = 0; i < app->num_species; ++i) {
-    gk_species_source_rhs(app, &app->species[i], &app->species[i].src, fin[i], fout[i]);
-  }
-  for (int i = 0; i < app->num_neut_species; ++i) {
-    gk_neut_species_source_rhs(
-      app, &app->neut_species[i], &app->neut_species[i].src, fin_neut[i], fout_neut[i]
-    );
-  }
-
-  // Multiply dfdt (fout) by a factor.
+  // Include partners even when their own collision RHS is disabled or their state is static.
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *gks = &app->species[i];
-    gk_species_fdot_multiplier_advance_times_rate(
-      app, gks, &gks->fdot_mult, app->field->phi_smooth, fin[i], fout[i]
-    );
+    uint64_t selected = methods & gks->rhs_methods;
+    lbo_rhs[i] = selected & gks->lbo.rhs_op.methods;
+    bgk_rhs[i] = selected & gks->bgk.rhs_op.methods;
+    if (lbo_rhs[i]) {
+      lbo_moms[i] = true;
+      for (int k = 0; k < gks->lbo.num_cross_collisions; ++k) {
+        lbo_moms[gks->lbo.collide_with_idx[k]] = true;
+      }
+    }
+    if (bgk_rhs[i]) {
+      bgk_moms[i] = true;
+      for (int k = 0; k < gks->bgk.num_cross_collisions; ++k) {
+        bgk_moms[gks->bgk.collide_with_idx[k]] = true;
+      }
+    }
   }
 
+  // Prepare each required species once from this call's trial distribution.
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gks = &app->species[i];
+    if (lbo_moms[i]) {
+      gk_species_lbo_moms(app, gks, &gks->lbo, args->fin[i]);
+    }
+    if (bgk_moms[i]) {
+      gk_species_bgk_moms(app, gks, &gks->bgk, args->fin[i]);
+    }
+  }
+  for (int i = 0; i < app->num_neut_species; ++i) {
+    struct gk_neut_species *gkns = &app->neut_species[i];
+    bgk_rhs_neut[i] = methods & gkns->rhs_methods & gkns->bgk.rhs_op.methods;
+    if (bgk_rhs_neut[i]) {
+      bgk_moms_neut[i] = true;
+      for (int k = 0; k < gkns->bgk.num_cross_collisions; ++k) {
+        bgk_moms_neut[gkns->bgk.collide_with_idx[k]] = true;
+      }
+    }
+  }
+  for (int i = 0; i < app->num_neut_species; ++i) {
+    if (bgk_moms_neut[i]) {
+      struct gk_neut_species *gkns = &app->neut_species[i];
+      gk_neut_species_bgk_moms(app, gkns, &gkns->bgk, args->fin_neut[i]);
+    }
+  }
+
+  // Store collision sums and nu*f_M in module-owned arrays. Later RHS operators may
+  // overwrite shared LTE moments without changing these prepared collision inputs.
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gks = &app->species[i];
+    if (lbo_rhs[i]) {
+      gk_species_lbo_cross_moms(app, gks, &gks->lbo, args->fin[i]);
+    }
+    if (bgk_rhs[i]) {
+      gk_species_bgk_cross_moms(app, gks, &gks->bgk);
+    }
+  }
+  for (int i = 0; i < app->num_neut_species; ++i) {
+    if (bgk_rhs_neut[i]) {
+      struct gk_neut_species *gkns = &app->neut_species[i];
+      gk_neut_species_bgk_cross_moms(app, gkns, &gkns->bgk);
+    }
+  }
+}
+
+/**
+ * Evaluate the selected RHS groups and their rank-local timestep bound.
+ * The caller prepares fields and boundary conditions for the trial state.
+ *
+ * @param app Gyrokinetic app.
+ * @param tcurr Evaluation time (currently unused here).
+ * @param args Borrowed trial states and output distribution/moment rates.
+ * @param methods Bitmask selecting the time-stepping groups to evaluate.
+ * @param cflrate Per-charged-species CFL outputs; individual entries may be NULL.
+ * @param cflrate_neut Per-neutral-species CFL outputs; entries may be NULL.
+ * @param combined Whether to update the combined timestep diagnostics.
+ * @return Minimum rank-local stable timestep, or DBL_MAX if unconstrained.
+ */
+static double
+gyrokinetic_dfdt_selected(
+  gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_gyrokinetic_fdot_args *args,
+  uint64_t methods, struct gkyl_array *cflrate[], struct gkyl_array *cflrate_neut[], bool combined
+)
+{
+  gyrokinetic_dfdt_pre_species_rhs(app, args, methods);
+  // Other operators prepare their own moments immediately before consuming them.
+  for (int i = 0; i < app->num_species; ++i) {
+    if (cflrate[i]) {
+      gkyl_array_clear(cflrate[i], 0.0);
+    }
+    gk_species_rhs(app, &app->species[i], args, methods, 0.0, cflrate[i]);
+  }
+  for (int i = 0; i < app->num_neut_species; ++i) {
+    if (cflrate_neut[i]) {
+      gkyl_array_clear(cflrate_neut[i], 0.0);
+    }
+    gk_neut_species_rhs(app, &app->neut_species[i], args, methods, 0.0, cflrate_neut[i]);
+  }
+  gk_eirene_rhs(app, args, methods, cflrate);
+
+  // Include all sources in the CFL sum; retain ordering for timestep-dependent multipliers.
+  double dtmin = DBL_MAX;
+  for (int i = 0; i < app->num_species; ++i) {
+    double dtmin_s =
+      gk_species_rhs_cfl(app, &app->species[i], args->fin[i], methods, cflrate[i], combined);
+    dtmin = fmin(dtmin, dtmin_s);
+  }
+  for (int i = 0; i < app->num_neut_species; ++i) {
+    double dtmin_s = gk_neut_species_rhs_cfl(
+      app, &app->neut_species[i], args->fin_neut[i], methods, cflrate_neut[i], combined
+    );
+    dtmin = fmin(dtmin, dtmin_s);
+  }
+
+  // Ordinary sources may consume another species' boundary fluxes and have no CFL rate.
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gks = &app->species[i];
+    gk_rhs_operator_advance(app, &gks->src.rhs_op, args, methods, 0.0, cflrate[i]);
+    gk_species_fdot_multiplier_advance_times_rate(
+      app, gks, &gks->fdot_mult, app->field->phi_smooth, args->fin[i], args->fout[i]
+    );
+  }
+  for (int i = 0; i < app->num_neut_species; ++i) {
+    gk_rhs_operator_advance(
+      app, &app->neut_species[i].src.rhs_op, args, methods, 0.0, cflrate_neut[i]
+    );
+  }
   return dtmin;
+}
+
+double
+gyrokinetic_dfdt(gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_gyrokinetic_fdot_args *args)
+{
+  struct gkyl_array *cflrate[GKYL_MAX_SPECIES], *cflrate_neut[GKYL_MAX_SPECIES];
+  for (int i = 0; i < app->num_species; ++i) {
+    cflrate[i] = app->species[i].cflrate;
+  }
+  for (int i = 0; i < app->num_neut_species; ++i) {
+    cflrate_neut[i] = app->neut_species[i].cflrate;
+  }
+  return gyrokinetic_dfdt_selected(
+    app, tcurr, args, GK_TIME_EXPLICIT_METHODS, cflrate, cflrate_neut, true
+  );
+}
+
+double
+gyrokinetic_dfdt_method(
+  gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_gyrokinetic_fdot_args *args,
+  enum gkyl_time_stepping_type method
+)
+{
+  if (method < 0 || method >= GKYL_TIME_STEPPING_TYPE_COUNT ||
+      !(GK_TIME_EXPLICIT_METHODS & GK_TIME_METHOD_BIT(method))) {
+    gkyl_exit("Requested method has no ordinary derivative evaluator.");
+  }
+  struct gkyl_array *cflrate[GKYL_MAX_SPECIES], *cflrate_neut[GKYL_MAX_SPECIES];
+  for (int i = 0; i < app->num_species; ++i) {
+    app->species[i].fdot_mult.check_split_func();
+    cflrate[i] = app->species[i].cflrate_method[method];
+  }
+  for (int i = 0; i < app->num_neut_species; ++i) {
+    cflrate_neut[i] = app->neut_species[i].cflrate_method[method];
+  }
+  return gyrokinetic_dfdt_selected(
+    app, tcurr, args, GK_TIME_METHOD_BIT(method), cflrate, cflrate_neut, false
+  );
 }
 
 void
@@ -3193,42 +3283,35 @@ gyrokinetic_rhs(
 
 void
 gyrokinetic_rhs_implicit(
-  gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *fdot_args,
+  gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *args,
   struct gkyl_update_status *st
 )
 {
-  const struct gkyl_array **fin = fdot_args->fin;
-  const struct gkyl_array **fin_neut = fdot_args->fin_neut;
-  struct gkyl_array **fout = fdot_args->fout;
-  struct gkyl_array **fout_neut = fdot_args->fout_neut;
-  struct gkyl_array ***smom_out = fdot_args->smom_out;
-  struct gkyl_array ***smom_out_neut = fdot_args->smom_out_neut;
-
-  // Compute moments needed by various modules.
+  // Implicit callbacks return dt-dependent rates; this is not an ordinary df/dt.
+  uint64_t methods = GK_TIME_METHOD_BIT(GKYL_TIME_STEPPING_TYPE_IMPLICIT);
+  gyrokinetic_dfdt_pre_species_rhs(app, args, methods);
   for (int i = 0; i < app->num_species; ++i) {
-    struct gk_species *gk_s = &app->species[i];
-    gk_species_bgk_moms_implicit(app, gk_s, &gk_s->bgk, fin[i]);
+    struct gk_species *gks = &app->species[i];
+    if (gks->cflrate) {
+      gkyl_array_clear(gks->cflrate, 0.0);
+    }
+    gk_species_rhs(app, gks, args, methods, dt, gks->cflrate);
   }
   for (int i = 0; i < app->num_neut_species; ++i) {
     struct gk_neut_species *gkns = &app->neut_species[i];
-    gk_neut_species_bgk_moms_implicit(app, gkns, &gkns->bgk, fin_neut[i]);
+    if (gkns->cflrate) {
+      gkyl_array_clear(gkns->cflrate, 0.0);
+    }
+    gk_neut_species_rhs(app, gkns, args, methods, dt, gkns->cflrate);
   }
-
-  // Compute cross-species moments needed by various modules.
+  // Finish all dependencies before advancing any state, including static aliases.
   for (int i = 0; i < app->num_species; ++i) {
-    struct gk_species *gk_s = &app->species[i];
-    // Elastic collisions.
-    gk_species_bgk_cross_moms_implicit(app, gk_s, &gk_s->bgk, fin[i]);
-  }
-
-  // Compute df/dt from implicit terms (not including sources).
-  for (int i = 0; i < app->num_species; ++i) {
-    struct gk_species *gk_s = &app->species[i];
-    gk_species_rhs_implicit(app, gk_s, fin[i], fout[i], smom_out[i], dt);
+    struct gk_species *gks = &app->species[i];
+    gk_species_step_f(gks, args->fout[i], dt, args->fin[i]);
   }
   for (int i = 0; i < app->num_neut_species; ++i) {
     struct gk_neut_species *gkns = &app->neut_species[i];
-    gk_neut_species_rhs_implicit(app, gkns, fin_neut[i], fout_neut[i], smom_out_neut[i], dt);
+    gk_neut_species_step_f(gkns, args->fout_neut[i], dt, args->fin_neut[i]);
   }
 }
 

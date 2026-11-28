@@ -341,6 +341,21 @@ gkns_react_write_enabled(
   app->stat.neut_species_diag_io_tm += gkyl_time_diff_now_sec(wtm);
 }
 
+// Prepare and evaluate this module using the supplied trial state.
+static void
+gk_neut_species_react_eval(
+  gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
+  const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
+)
+{
+  int idx = op->species_idx;
+  struct gk_neut_species *gkns = &app->neut_species[idx];
+  struct gk_react *react = op->ctx;
+
+  gk_neut_species_react_cross_moms(app, gkns, react, args->fin, args->fin_neut);
+  gk_neut_species_react_rhs(app, gkns, react, args->fin_neut[idx], args->fout_neut[idx]);
+}
+
 void
 gk_neut_species_react_init(
   struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gkyl_gyrokinetic_react inp,
@@ -367,6 +382,11 @@ gk_neut_species_react_init(
       react->write_func_neut = gkns_react_write_enabled;
     }
   }
+
+  gk_rhs_operator_init(
+    &react->rhs_op, react, gkns - app->neut_species, gkns->info.name, "gk_neut_species_react",
+    react->num_react, inp.time_stepping_type, GK_TIME_EXPLICIT_METHODS, gk_neut_species_react_eval
+  );
 }
 
 static double

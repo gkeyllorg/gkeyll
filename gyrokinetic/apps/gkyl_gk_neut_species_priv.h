@@ -44,14 +44,10 @@ void gk_neut_species_kinetic_init(
  *
  */
 
-double gk_neut_species_rhs_static(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
-);
-
-double gk_neut_species_rhs_implicit_static(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms, double dt
+void gk_neut_species_rhs_static(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *species,
+  const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods, double dt,
+  struct gkyl_array *cflrate
 );
 
 void gk_neut_species_apply_bc_static(
@@ -130,4 +126,63 @@ void gk_neut_species_n_iter_corr_disabled(
 
 void gk_neut_species_release_static(
   const gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns
+);
+
+/**
+ * Reduce neutral CFL rates to a rank-local stable timestep.
+ *
+ * @param app Gyrokinetic app.
+ * @param gkns Neutral species.
+ * @param cflrate Cellwise CFL frequency.
+ * @return Stable timestep; DBL_MAX if there is no constraint.
+ */
+double gk_neut_species_cfl_dt(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *cflrate
+);
+
+/**
+ * Clear and accumulate selected neutral operators from the trial states.
+ * @param app Gyrokinetic app.
+ * @param gkns Neutral species.
+ * @param args Trial inputs and derivative outputs.
+ * @param methods Selected method mask.
+ * @param dt Implicit timestep; zero for ordinary derivatives.
+ * @param cflrate Selected cellwise CFL output.
+ */
+void gk_neut_species_rhs_dynamic(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns,
+  const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods, double dt,
+  struct gkyl_array *cflrate
+);
+
+/**
+ * Finalize CFL accounting for static species.
+ *
+ * @param app Gyrokinetic app.
+ * @param gkns Species object.
+ * @param fin Input state used for the RHS.
+ * @param methods Selected method mask.
+ * @param cflrate Accumulated cellwise CFL rates, or NULL for an empty group.
+ * @param combined Whether to update saved combined timestep diagnostics.
+ * @return Rank-local stable timestep; DBL_MAX for no constraint.
+ */
+double gk_neut_species_rhs_cfl_static(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
+  uint64_t methods, struct gkyl_array *cflrate, bool combined
+);
+
+/**
+ * Finalize CFL accounting for dynamic species.
+ *
+ * @param app Gyrokinetic app.
+ * @param gkns Species object.
+ * @param fin Input state used for the RHS.
+ * @param methods Selected method mask.
+ * @param cflrate Accumulated cellwise CFL rates, or NULL for an empty group.
+ * @param combined Whether to update saved combined timestep diagnostics.
+ * @return Rank-local stable timestep; DBL_MAX for no constraint.
+ */
+double gk_neut_species_rhs_cfl_dynamic(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
+  uint64_t methods, struct gkyl_array *cflrate, bool combined
 );

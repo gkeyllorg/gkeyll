@@ -5,6 +5,9 @@ gk_neut_species_init(
   struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns
 )
 {
+  struct gkyl_gyrokinetic_neut_species info = gkns->info;
+  memset(gkns, 0, sizeof *gkns);
+  gkns->info = info;
   if (gkns->info.cells[0] == 0) {
     // Fluid neutrals.
     gk_neut_species_fluid_init(gk, app, gkns);
@@ -35,23 +38,66 @@ gk_neut_species_apply_ic_cross(
 }
 
 double
-gk_neut_species_rhs(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
+gk_neut_species_cfl_dt(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *cflrate
 )
 {
-  // Compute the RHS for species update, returning maximum stable time-step.
-  return gkns->rhs_func(app, gkns, fin, rhs, bflux_moms);
+  app->stat.n_neut_species_omega_cfl += 1;
+  struct timespec tm = gkyl_wall_clock();
+  gkyl_array_reduce_range(gkns->omega_cfl, cflrate, GKYL_MAX, &gkns->local);
+  double omega_cfl_ho;
+  if (app->use_gpu) {
+    gkyl_cu_memcpy(&omega_cfl_ho, gkns->omega_cfl, sizeof(double), GKYL_CU_MEMCPY_D2H);
+  } else {
+    omega_cfl_ho = gkns->omega_cfl[0];
+  }
+  app->stat.neut_species_omega_cfl_tm += gkyl_time_diff_now_sec(tm);
+  return omega_cfl_ho > 0.0 ? app->cfl / omega_cfl_ho : DBL_MAX;
 }
 
 double
-gk_neut_species_rhs_implicit(
+gk_neut_species_rhs_cfl_dynamic(
   gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms, double dt
+  uint64_t methods, struct gkyl_array *cflrate, bool combined
 )
 {
-  // Compute the implicit RHS for species update, returning maximum stable time-step.
-  return gkns->rhs_implicit_func(app, gkns, fin, rhs, bflux_moms, dt);
+  return cflrate ? gk_neut_species_cfl_dt(app, gkns, cflrate) : DBL_MAX;
+}
+
+void
+gk_neut_species_rhs_dynamic(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns,
+  const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods, double dt,
+  struct gkyl_array *cflrate
+)
+{
+  int idx = gkns - app->neut_species;
+  gkyl_array_clear(args->fout_neut[idx], 0.0);
+  if (methods & GK_TIME_EXPLICIT_METHODS) {
+    gk_stepped_moms_clear(&gkns->step_moms, args->smom_out_neut[idx], 0.0);
+  }
+  for (int i = 0; i < gkns->num_rhs_ops; ++i) {
+    gk_rhs_operator_advance(app, gkns->rhs_ops[i], args, methods, dt, cflrate);
+  }
+}
+
+double
+gk_neut_species_rhs_cfl(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
+  uint64_t methods, struct gkyl_array *cflrate, bool combined
+)
+{
+  return gkns->rhs_cfl_func(app, gkns, fin, methods, cflrate, combined);
+}
+
+void
+gk_neut_species_rhs(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns,
+  const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods, double dt,
+  struct gkyl_array *cflrate
+)
+{
+  gkns->rhs_func(app, gkns, args, methods, dt, cflrate);
 }
 
 void
@@ -138,23 +184,25 @@ gk_neut_species_release(const gkyl_gyrokinetic_app *app, const struct gk_neut_sp
  */
 
 double
-gk_neut_species_rhs_static(
+gk_neut_species_rhs_cfl_static(
   gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
+  uint64_t methods, struct gkyl_array *cflrate, bool combined
 )
 {
-  double omega_cfl = 1 / DBL_MAX;
-  return app->cfl / omega_cfl;
+  return DBL_MAX;
 }
 
-double
-gk_neut_species_rhs_implicit_static(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms, double dt
+void
+gk_neut_species_rhs_static(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns,
+  const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods, double dt,
+  struct gkyl_array *cflrate
 )
 {
-  double omega_cfl = 1 / DBL_MAX;
-  return app->cfl / omega_cfl;
+  int idx = gkns - app->neut_species;
+  if (methods & GK_TIME_EXPLICIT_METHODS) {
+    gk_stepped_moms_clear(&gkns->step_moms, args->smom_out_neut[idx], 0.0);
+  }
 }
 
 void

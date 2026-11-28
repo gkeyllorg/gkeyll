@@ -29,14 +29,10 @@ void gk_species_gyroaverage_enabled(
   struct gkyl_array *field_gyroavg
 );
 
-double gk_species_rhs_static(
-  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
-);
-
-double gk_species_rhs_implicit_static(
-  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms, double dt
+void gk_species_rhs_static(
+  gkyl_gyrokinetic_app *app, struct gk_species *species,
+  const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods, double dt,
+  struct gkyl_array *cflrate
 );
 
 void gk_species_apply_bc_static(
@@ -169,14 +165,10 @@ void gk_species_fluid_file_import_init(
 
 void gk_species_apply_ic_cross(gkyl_gyrokinetic_app *app, struct gk_species *gks_self, double t0);
 
-double gk_species_rhs(
-  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
-);
-
-double gk_species_rhs_implicit(
-  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms, double dt
+void gk_species_rhs(
+  gkyl_gyrokinetic_app *app, struct gk_species *species,
+  const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods, double dt,
+  struct gkyl_array *cflrate
 );
 
 void gk_species_step_f(
@@ -222,3 +214,19 @@ void gk_species_release_integrated_mom(
 void gk_species_kinetic_init(struct gkyl_gk *, struct gkyl_gyrokinetic_app *, struct gk_species *);
 void gk_species_fluid_init(struct gkyl_gk *, struct gkyl_gyrokinetic_app *, struct gk_species *);
 void gk_species_kinetic_release(const gkyl_gyrokinetic_app *, const struct gk_species *);
+
+/**
+ * Finalize CFL accounting for static species.
+ *
+ * @param app Gyrokinetic app.
+ * @param species Species object.
+ * @param fin Input state used for the RHS.
+ * @param methods Selected method mask.
+ * @param cflrate Accumulated cellwise CFL rates, or NULL for an empty group.
+ * @param combined Whether to update saved combined timestep diagnostics.
+ * @return Rank-local stable timestep; DBL_MAX for no constraint.
+ */
+double gk_species_rhs_cfl_static(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+  uint64_t methods, struct gkyl_array *cflrate, bool combined
+);

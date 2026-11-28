@@ -42,64 +42,14 @@ gk_species_kinetic_omegaH_dt(
 }
 
 static double
-gk_species_kinetic_rhs_dynamic(
-  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **step_moms_out
+gk_species_kinetic_cfl_dt(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *cflrate
 )
 {
-  // Gyroaverage the potential if needed.
-  species->gyroaverage(app, species, app->field->phi_smooth, species->gyro_phi);
-
-  gkyl_array_clear(species->cflrate, 0.0);
-  gkyl_array_clear(rhs, 0.0);
-
-  // Collisionless terms.
-  gk_species_collisionless_rhs(app, species, &species->collisionless, fin, rhs, species->cflrate);
-
-  // Damping term.
-  gk_species_damping_advance(
-    app, species, &species->damping, app->field->phi_smooth, fin, species->lte.f_lte, rhs,
-    species->cflrate
-  );
-
-  // LBO Collisions.
-  gk_species_lbo_rhs(app, species, &species->lbo, fin, rhs, species->cflrate);
-
-  // BGK collisions.
-  gk_species_bgk_rhs(app, species, &species->bgk, fin, rhs, species->cflrate);
-
-  // Anomalous diffusion.
-  gk_species_anomalous_diff_rhs(app, species, &species->anom_diff, fin, rhs, species->cflrate);
-
-  // Line radiation.
-  gk_species_radiation_rhs(app, species, &species->rad, fin, rhs, species->cflrate);
-
-  // Reactions with charged species.
-  gk_species_react_rhs(app, species, &species->react, fin, rhs);
-
-  // Reactions with neutral species.
-  gk_species_react_rhs(app, species, &species->react_neut, fin, rhs);
-
-  // BGK source.
-  gk_species_source_bgk_rhs(
-    app, species, &species->bgk_src, fin, rhs, step_moms_out, species->cflrate
-  );
-
-  // Compute and store (in the ghost cell of rhs and in an array in bflux) the boundary fluxes.
-  gk_species_bflux_rhs(app, &species->bflux, fin, rhs);
-
-  // Compute moments of the boundary fluxes.
-  gk_species_bflux_calc_moms(app, &species->bflux, rhs, step_moms_out);
-
-  // Multiply CFL rate by the df/dt multiplier.
-  gk_species_fdot_multiplier_advance_times_cfl(
-    app, species, &species->fdot_mult, app->field->phi_smooth, fin, species->cflrate
-  );
-
   // Reduce the CFL frequency and compute stable dt needed by this species.
   app->stat.n_species_omega_cfl += 1;
   struct timespec tm = gkyl_wall_clock();
-  gkyl_array_reduce_range(species->omega_cfl, species->cflrate, GKYL_MAX, &species->local);
+  gkyl_array_reduce_range(species->omega_cfl, cflrate, GKYL_MAX, &species->local);
 
   double omega_cfl_ho[1];
   if (app->use_gpu) {
@@ -108,47 +58,57 @@ gk_species_kinetic_rhs_dynamic(
     omega_cfl_ho[0] = species->omega_cfl[0];
   }
 
-  double dt_out = app->cfl / omega_cfl_ho[0];
-
-  // Apply omega_H constraint on dt.
-  species->dt_omegaH = gk_species_kinetic_omegaH_dt(app, species, fin);
-  dt_out = fmin(dt_out, species->dt_omegaH);
-
-  species->dt_cfl_global_ho = dt_out;
-
   app->stat.species_omega_cfl_tm += gkyl_time_diff_now_sec(tm);
+  return omega_cfl_ho[0] > 0.0 ? app->cfl / omega_cfl_ho[0] : DBL_MAX;
+}
+
+// Finalize only after all species operators and app-level sources have accumulated.
+static double
+gk_species_kinetic_rhs_cfl(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+  uint64_t methods, struct gkyl_array *cflrate, bool combined
+)
+{
+  if (!cflrate) {
+    return DBL_MAX;
+  }
+  // Compute the multiplier once from the selected CFL sum, before reducing it.
+  gk_species_fdot_multiplier_advance_times_cfl(
+    app, species, &species->fdot_mult, app->field->phi_smooth, fin, cflrate
+  );
+  double dt_out = gk_species_kinetic_cfl_dt(app, species, cflrate);
+  if (combined) {
+    species->dt_omegaH = DBL_MAX;
+  }
+  if (methods & species->collisionless.rhs_op.methods) {
+    double dt_omegaH = gk_species_kinetic_omegaH_dt(app, species, fin);
+    dt_out = fmin(dt_out, dt_omegaH);
+    if (combined) {
+      species->dt_omegaH = dt_omegaH;
+    }
+  }
+  // Split calls must not replace the combined timestep used by other species.
+  if (combined) {
+    species->dt_cfl_global_ho = dt_out;
+  }
   return dt_out;
 }
 
-static double
-gk_species_kinetic_rhs_implicit_dynamic(
-  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms, double dt
+static void
+gk_species_kinetic_rhs_dynamic(
+  gkyl_gyrokinetic_app *app, struct gk_species *species,
+  const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods, double dt,
+  struct gkyl_array *cflrate
 )
 {
-  double omega_cfl = 1 / DBL_MAX;
-  gkyl_array_clear(species->cflrate, 0.0);
-  gkyl_array_clear(rhs, 0.0);
-
-  // Compute implicit update and update rhs to new time step
-  gk_species_bgk_rhs_implicit(app, species, &species->bgk, fin, dt, rhs, species->cflrate);
-
-  gkyl_array_accumulate(gkyl_array_scale(rhs, dt), 1.0, fin);
-
-  app->stat.n_species_omega_cfl += 1;
-  struct timespec tm = gkyl_wall_clock();
-  gkyl_array_reduce_range(species->omega_cfl, species->cflrate, GKYL_MAX, &species->local);
-
-  double omega_cfl_ho[1];
-  if (app->use_gpu) {
-    gkyl_cu_memcpy(omega_cfl_ho, species->omega_cfl, sizeof(double), GKYL_CU_MEMCPY_D2H);
-  } else {
-    omega_cfl_ho[0] = species->omega_cfl[0];
+  int idx = species - app->species;
+  gkyl_array_clear(args->fout[idx], 0.0);
+  if (methods & GK_TIME_EXPLICIT_METHODS) {
+    gk_stepped_moms_clear(&species->step_moms, args->smom_out[idx], 0.0);
   }
-  omega_cfl = omega_cfl_ho[0];
-
-  app->stat.species_omega_cfl_tm += gkyl_time_diff_now_sec(tm);
-  return app->cfl / omega_cfl;
+  for (int i = 0; i < species->num_rhs_ops; ++i) {
+    gk_rhs_operator_advance(app, species->rhs_ops[i], args, methods, dt, cflrate);
+  }
 }
 
 static void
@@ -269,6 +229,11 @@ gk_species_kinetic_apply_bc_dynamic(
 static void
 gk_species_kinetic_release_dynamic(const gkyl_gyrokinetic_app *app, const struct gk_species *gks)
 {
+  for (int m = 0; m < GKYL_TIME_STEPPING_TYPE_COUNT; ++m) {
+    if (gks->cflrate_method[m]) {
+      gkyl_array_release(gks->cflrate_method[m]);
+    }
+  }
   // Release various arrays and objects for a dynamic species.
   gkyl_array_release(gks->f1);
   gkyl_array_release(gks->fnew);
@@ -661,8 +626,8 @@ gk_species_kinetic_init_dynamic(
   }
 
   // Set function pointers.
+  gks->rhs_cfl_func = gk_species_kinetic_rhs_cfl;
   gks->rhs_func = gk_species_kinetic_rhs_dynamic;
-  gks->rhs_implicit_func = gk_species_kinetic_rhs_implicit_dynamic;
   gks->bc_func = gk_species_kinetic_apply_bc_dynamic;
   gks->release_func = gk_species_kinetic_release_dynamic;
   gks->step_f_func = gk_species_step_f_dynamic;

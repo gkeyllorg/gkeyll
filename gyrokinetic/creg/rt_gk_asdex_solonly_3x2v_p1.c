@@ -474,7 +474,7 @@ main(int argc, char **argv)
         .temp_ref = ctx.Te0, // Temperature used to calculate coulomb logarithm
         .num_cross_collisions = 1,
         .collide_with = {"ion"},
-        .is_implicit = true,
+        .time_stepping_type = GKYL_TIME_STEPPING_TYPE_IMPLICIT,
       },
 
     .source =
@@ -606,7 +606,7 @@ main(int argc, char **argv)
         .temp_ref = ctx.Ti0, // Temperature used to calculate coulomb logarithm
         .num_cross_collisions = 1,
         .collide_with = {"elc"},
-        .is_implicit = true,
+        .time_stepping_type = GKYL_TIME_STEPPING_TYPE_IMPLICIT,
       },
 
     .source =

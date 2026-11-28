@@ -1,77 +1,5 @@
 #include <gkyl_gk_neut_species_priv.h>
 
-static double
-gk_neut_species_kinetic_rhs_dynamic(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
-)
-{
-  double omega_cfl = 1 / DBL_MAX;
-  gkyl_array_clear(gkns->cflrate, 0.0);
-  gkyl_array_clear(rhs, 0.0);
-
-  // Collisionless terms.
-  gk_neut_species_collisionless_rhs(app, gkns, &gkns->collisionless, fin, rhs, gkns->cflrate);
-
-  // Elastic collisions.
-  gk_neut_species_bgk_rhs(app, gkns, &gkns->bgk, fin, rhs, gkns->cflrate);
-
-  // Reactions with charged species.
-  gk_neut_species_react_rhs(app, gkns, &gkns->react_neut, fin, rhs);
-
-  // Compute and store (in the ghost cell of rhs) the boundary fluxes.
-  gk_neut_species_bflux_rhs(app, &gkns->bflux, fin, rhs);
-
-  // Compute diagnostic moments of the boundary fluxes.
-  gk_neut_species_bflux_calc_moms(app, &gkns->bflux, rhs, bflux_moms);
-
-  app->stat.n_neut_species_omega_cfl += 1;
-  struct timespec tm = gkyl_wall_clock();
-  gkyl_array_reduce_range(gkns->omega_cfl, gkns->cflrate, GKYL_MAX, &gkns->local);
-
-  double omega_cfl_ho[1];
-  if (app->use_gpu) {
-    gkyl_cu_memcpy(omega_cfl_ho, gkns->omega_cfl, sizeof(double), GKYL_CU_MEMCPY_D2H);
-  } else {
-    omega_cfl_ho[0] = gkns->omega_cfl[0];
-  }
-  omega_cfl = omega_cfl_ho[0];
-
-  app->stat.neut_species_omega_cfl_tm += gkyl_time_diff_now_sec(tm);
-  return app->cfl / omega_cfl;
-}
-
-static double
-gk_neut_species_kinetic_rhs_implicit_dynamic(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms, double dt
-)
-{
-  double omega_cfl = 1 / DBL_MAX;
-  gkyl_array_clear(gkns->cflrate, 0.0);
-  gkyl_array_clear(rhs, 0.0);
-
-  // Compute implicit update and update rhs to new time step.
-  gk_neut_species_bgk_rhs_implicit(app, gkns, &gkns->bgk, fin, dt, rhs, gkns->cflrate);
-
-  gkyl_array_accumulate(gkyl_array_scale(rhs, dt), 1.0, fin);
-
-  app->stat.n_neut_species_omega_cfl += 1;
-  struct timespec tm = gkyl_wall_clock();
-  gkyl_array_reduce_range(gkns->omega_cfl, gkns->cflrate, GKYL_MAX, &gkns->local);
-
-  double omega_cfl_ho[1];
-  if (app->use_gpu) {
-    gkyl_cu_memcpy(omega_cfl_ho, gkns->omega_cfl, sizeof(double), GKYL_CU_MEMCPY_D2H);
-  } else {
-    omega_cfl_ho[0] = gkns->omega_cfl[0];
-  }
-  omega_cfl = omega_cfl_ho[0];
-
-  app->stat.neut_species_omega_cfl_tm += gkyl_time_diff_now_sec(tm);
-  return app->cfl / omega_cfl;
-}
-
 static void
 gk_neut_species_kinetic_apply_bc_dynamic(
   gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gkyl_array *f
@@ -143,6 +71,11 @@ gk_neut_species_kinetic_release_dynamic(
   gkyl_array_release(gkns->f1);
   gkyl_array_release(gkns->fnew);
   gkyl_array_release(gkns->cflrate);
+  for (int m = 0; m < GKYL_TIME_STEPPING_TYPE_COUNT; ++m) {
+    if (gkns->cflrate_method[m]) {
+      gkyl_array_release(gkns->cflrate_method[m]);
+    }
+  }
 
   gkyl_free_hodev(app->use_gpu, gkns->omega_cfl);
 
@@ -353,8 +286,8 @@ gk_neut_species_kinetic_init_dynamic(
   }
 
   // Set function pointers
-  gkns->rhs_func = gk_neut_species_kinetic_rhs_dynamic;
-  gkns->rhs_implicit_func = gk_neut_species_kinetic_rhs_implicit_dynamic;
+  gkns->rhs_cfl_func = gk_neut_species_rhs_cfl_dynamic;
+  gkns->rhs_func = gk_neut_species_rhs_dynamic;
   gkns->bc_func = gk_neut_species_kinetic_apply_bc_dynamic;
   gkns->release_func = gk_neut_species_kinetic_release;
   gkns->release_is_static_func = gk_neut_species_kinetic_release_dynamic;
@@ -378,8 +311,8 @@ gk_neut_species_kinetic_init_static(
   gkns->fnew = gkns->f;
 
   // Set function pointers
+  gkns->rhs_cfl_func = gk_neut_species_rhs_cfl_static;
   gkns->rhs_func = gk_neut_species_rhs_static;
-  gkns->rhs_implicit_func = gk_neut_species_rhs_implicit_static;
   gkns->bc_func = gk_neut_species_apply_bc_static;
   gkns->release_func = gk_neut_species_kinetic_release;
   gkns->release_is_static_func = gk_neut_species_release_static;

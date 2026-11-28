@@ -1,5 +1,7 @@
 #pragma once
 
+#include <gkyl_time_stepping_type.h>
+
 #include <gkyl_app.h>
 #include <gkyl_basis.h>
 #include <gkyl_eqn_type.h>
@@ -122,6 +124,7 @@ struct gkyl_phase_diagnostics_inp {
 
 // Parameters for collisionless terms.
 struct gkyl_gyrokinetic_collisionless {
+  enum gkyl_time_stepping_type time_stepping_type; // Method advancing this operator (default RKSSP).
   enum gkyl_gk_collisionless_type type; // Type of collisionless terms.
   bool write_diagnostics; // Whether to output diagnostics.
   double scale_factor; // Factor multiplying collisionless terms (should be > 0).
@@ -133,6 +136,7 @@ struct gkyl_gyrokinetic_collisionless {
 
 // Parameters for species collisions
 struct gkyl_gyrokinetic_collisions {
+  enum gkyl_time_stepping_type time_stepping_type; // Method advancing this operator (default RKSSP).
   enum gkyl_collision_id collision_id; // type of collisions (see gkyl_eqn_type.h)
   bool write_diagnostics; // Whether to output diagnostics.
   bool not_in_dfdt; // If true, the collision operator will not be added to df/dt.
@@ -156,9 +160,6 @@ struct gkyl_gyrokinetic_collisions {
   double temp_ref; // Regerence temperature.
   double bmag_ref; // Reference magnetic field magnitude.
   double hbar, eps0; // Planck's constant/2 pi, vacuum permittivity.
-
-  // Boolean for using implicit BGK collisions (replaces rk3).
-  bool is_implicit;
 };
 
 // Parameters for species diffusion.
@@ -188,6 +189,7 @@ struct gkyl_gyrokinetic_adapt_source {
 
 // Parameters for species source
 struct gkyl_gyrokinetic_source {
+  enum gkyl_time_stepping_type time_stepping_type; // Method advancing this operator (default RKSSP).
   enum gkyl_source_id source_id; // Type of source.
   int num_sources;
   bool evolve; // Whether the source is time dependent.
@@ -203,6 +205,7 @@ struct gkyl_gyrokinetic_source {
 
 // Parameters for the anomalous diffusion term, d/dx D(x) df/dx.
 struct gkyl_gyrokinetic_anomalous_diffusion {
+  enum gkyl_time_stepping_type time_stepping_type; // Method advancing this operator (default RKSSP).
   enum gkyl_gk_anomalous_diff_id anomalous_diff_id; // Type of diffusion term.
   void (*D_profile)(double t, const double *xn, double *fout, void *ctx); // D(x).
   void *D_profile_ctx;
@@ -217,6 +220,7 @@ struct gkyl_gyrokinetic_anomalous_diffusion {
 //    nu(x)*(f_M(n,upar,T_S) - f)
 //    for external model
 struct gkyl_gyrokinetic_source_bgk {
+  enum gkyl_time_stepping_type time_stepping_type; // Method advancing this operator (default RKSSP).
   enum gkyl_source_bgk_id source_bgk_id; // Type of BGK source  term.
   void (*rate_profile)(double t, const double *xn, double *fout, void *ctx); // nu_Q(x,y,z).
   void *rate_profile_ctx;
@@ -316,6 +320,7 @@ struct gkyl_gyrokinetic_geometry {
 
 // Parameters for species radiation.
 struct gkyl_gyrokinetic_radiation {
+  enum gkyl_time_stepping_type time_stepping_type; // Method advancing this operator (default RKSSP).
   enum gkyl_radiation_id radiation_id; // Type of radiation.
 
   int num_cross_collisions; // Number of species to cross-collide with.
@@ -354,6 +359,7 @@ struct gkyl_gyrokinetic_react_type {
 
 // Parameters for species reaction
 struct gkyl_gyrokinetic_react {
+  enum gkyl_time_stepping_type time_stepping_type; // Method advancing this operator (default RKSSP).
   int num_react; // number of reactions
   // 3 types of reactions supported currently
   // Ionization, Charge exchange, and Recombination
@@ -423,6 +429,7 @@ struct gkyl_gyrokinetic_positivity {
 enum gkyl_gyrokinetic_damping_type { GKYL_GK_DAMPING_NONE = 0, GKYL_GK_DAMPING_USER_INPUT };
 
 struct gkyl_gyrokinetic_damping {
+  enum gkyl_time_stepping_type time_stepping_type; // Method advancing this operator (default RKSSP).
   // Add a damping term to the RHS of the gyrokinetic equation
   //   df/dt = - rate(z) * f
   // with the function rate(z) being:
@@ -588,7 +595,7 @@ struct gkyl_gyrokinetic_neut_species {
   // This projection operator is used by BGK collisions and all reactions.
   struct gkyl_gyrokinetic_correct_inp correct;
 
-  // Elastic collisions.
+  // Neutral-neutral BGK collisions; prescribe self_nu and each cross_nu.
   struct gkyl_gyrokinetic_collisions collisions;
 
   // Source of particles/momentum/energy.
@@ -638,6 +645,8 @@ struct gkyl_gyrokinetic_field {
 };
 
 struct gkyl_gyrokinetic_eirene {
+  enum gkyl_time_stepping_type
+    time_stepping_type[GKYL_MAX_SPECIES]; // Method for each coupled source.
   char input_data_path[128]; // Path to EIRENE data
   char output_data_path[128]; // Path to EIRENE data
   double injection_time[GKYL_MAX_SPECIES]; // Injection time for each species

@@ -1,6 +1,20 @@
 #include <assert.h>
 #include <gkyl_gyrokinetic_priv.h>
 
+// Prepare and evaluate this module using the supplied trial state.
+static void
+gk_neut_species_source_eval(
+  gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
+  const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
+)
+{
+  int idx = op->species_idx;
+  struct gk_neut_species *gkns = &app->neut_species[idx];
+  struct gk_source *src = op->ctx;
+
+  gk_neut_species_source_rhs(app, gkns, src, args->fin_neut[idx], args->fout_neut[idx]);
+}
+
 void
 gk_neut_species_source_init(
   struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_source *src
@@ -53,6 +67,12 @@ gk_neut_species_source_init(
     enum gkyl_distribution_moments integ_mom_types[] = {GKYL_F_MOMENT_M0M1M2};
     gk_integ_moms_neut_init(app, gkns, &gkns->src.integ_moms, 1, integ_mom_types);
   }
+
+  gk_rhs_operator_init(
+    &src->rhs_op, src, gkns - app->neut_species, gkns->info.name, "gk_neut_species_source",
+    src->source_id, gkns->info.source.time_stepping_type, GK_TIME_EXPLICIT_METHODS,
+    gk_neut_species_source_eval
+  );
 }
 
 void

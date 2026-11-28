@@ -53,6 +53,15 @@ static const struct gkyl_str_int_pair position_map_type[] = {
   {0, 0}
 };
 
+// Operator time-stepping method -> enum map.
+static const struct gkyl_str_int_pair gk_time_stepping_type[] = {
+  {"RKSSP_3_3", GKYL_TIME_STEPPING_TYPE_RKSSP_3_3},
+  {"Implicit", GKYL_TIME_STEPPING_TYPE_IMPLICIT},
+  {"RKC_2", GKYL_TIME_STEPPING_TYPE_RKC_2},
+  {"None", GKYL_TIME_STEPPING_NONE},
+  {NULL, 0}
+};
+
 // Gyrokinetic collisionless type -> enum map.
 static const struct gkyl_str_int_pair gk_collisionless_type[] = {
   {"None", GKYL_GK_COLLISIONLESS_NONE},
@@ -529,6 +538,8 @@ gyrokinetic_species_lw_new(lua_State *L)
 
   with_lua_tbl_tbl(L, "collisionless")
   {
+    gk_species.collisionless.time_stepping_type =
+      glua_tbl_get_integer(L, "timeSteppingType", GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
     collisionless_type = glua_tbl_get_integer(L, "type", 0);
   }
 
@@ -553,6 +564,8 @@ gyrokinetic_species_lw_new(lua_State *L)
 
   with_lua_tbl_tbl(L, "collisions")
   {
+    gk_species.collisions.time_stepping_type =
+      glua_tbl_get_integer(L, "timeSteppingType", GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
     collision_id = glua_tbl_get_integer(L, "collisionID", 0);
 
     if (glua_tbl_get_func(L, "selfNu")) {
@@ -595,6 +608,8 @@ gyrokinetic_species_lw_new(lua_State *L)
 
   with_lua_tbl_tbl(L, "source")
   {
+    gk_species.source.time_stepping_type =
+      glua_tbl_get_integer(L, "timeSteppingType", GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
     source_id = glua_tbl_get_integer(L, "sourceID", 0);
     num_sources = glua_tbl_get_integer(L, "numSources", 0);
 
@@ -652,6 +667,8 @@ gyrokinetic_species_lw_new(lua_State *L)
 
   with_lua_tbl_tbl(L, "radiation")
   {
+    gk_species.radiation.time_stepping_type =
+      glua_tbl_get_integer(L, "timeSteppingType", GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
     radiation_id = glua_tbl_get_integer(L, "radiationID", GKYL_NO_RADIATION);
 
     radiation_num_cross_collisions = glua_tbl_get_integer(L, "numCrossCollisions", 0);
@@ -702,6 +719,8 @@ gyrokinetic_species_lw_new(lua_State *L)
 
   with_lua_tbl_tbl(L, "reaction")
   {
+    gk_species.react.time_stepping_type =
+      glua_tbl_get_integer(L, "timeSteppingType", GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
     num_react = glua_tbl_get_integer(L, "numReactions", 0);
 
     with_lua_tbl_tbl(L, "reactionTypes")
@@ -751,6 +770,8 @@ gyrokinetic_species_lw_new(lua_State *L)
 
   with_lua_tbl_tbl(L, "neutralReaction")
   {
+    gk_species.react_neut.time_stepping_type =
+      glua_tbl_get_integer(L, "timeSteppingType", GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
     num_neut_react = glua_tbl_get_integer(L, "numReactions", 0);
 
     with_lua_tbl_tbl(L, "reactionTypes")
@@ -2836,6 +2857,7 @@ gkyl_gyrokinetic_lw_openlibs(lua_State *L)
   gkyl_register_gyrokinetic_fem_bc_types(L);
   gkyl_register_gyrokinetic_geometry_types(L);
   gkyl_register_gyrokinetic_position_map_types(L);
+  register_types(L, gk_time_stepping_type, "TimeStepping");
   gkyl_register_gyrokinetic_collisionless_types(L);
   register_types(L, gk_species_scaling_type, "GKSpeciesScaling");
   gkyl_register_gyrokinetic_field_types(L);

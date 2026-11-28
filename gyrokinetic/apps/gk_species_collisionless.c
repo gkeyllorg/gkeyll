@@ -239,6 +239,23 @@ gk_species_collisionless_init_passive(
   gkcls->rhs_func = gk_species_collisionless_passive_rhs;
 }
 
+// Prepare and evaluate this module using the supplied trial state.
+static void
+gk_species_collisionless_eval(
+  gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
+  const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
+)
+{
+  int idx = op->species_idx;
+  struct gk_species *gks = &app->species[idx];
+  struct gk_collisionless *gkcls = op->ctx;
+
+  gks->gyroaverage(app, gks, app->field->phi_smooth, gks->gyro_phi);
+  gk_species_collisionless_rhs(app, gks, gkcls, args->fin[idx], args->fout[idx], cflrate);
+  gk_species_bflux_rhs(app, &gks->bflux, args->fin[idx], args->fout[idx]);
+  gk_species_bflux_calc_moms(app, &gks->bflux, args->fout[idx], args->smom_out[idx]);
+}
+
 void
 gk_species_collisionless_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_collisionless *gkcls
@@ -340,6 +357,12 @@ gk_species_collisionless_init(
       gkcls->write_diags_func = gk_species_collisionless_write_diags_enabled;
     }
   }
+
+  gk_rhs_operator_init(
+    &gkcls->rhs_op, gkcls, gks - app->species, gks->info.name, "gk_species_collisionless",
+    gks->info.collisionless.type, gks->info.collisionless.time_stepping_type,
+    GK_TIME_EXPLICIT_METHODS, gks->is_fluid ? NULL : gk_species_collisionless_eval
+  );
 }
 
 void

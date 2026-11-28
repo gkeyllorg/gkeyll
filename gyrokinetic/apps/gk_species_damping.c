@@ -69,6 +69,22 @@ proj_on_basis_c2p_phase_func(const double *xcomp, double *xphys, void *ctx)
   gkyl_velocity_map_eval_c2p(c2p_ctx->vel_map, &xcomp[cdim], &xphys[cdim]);
 }
 
+// Prepare and evaluate this module using the supplied trial state.
+static void
+gk_species_damping_eval(
+  gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
+  const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
+)
+{
+  int idx = op->species_idx;
+  struct gk_species *gks = &app->species[idx];
+  struct gk_damping *damp = op->ctx;
+
+  gk_species_damping_advance(
+    app, gks, damp, app->field->phi_smooth, args->fin[idx], gks->lte.f_lte, args->fout[idx], cflrate
+  );
+}
+
 void
 gk_species_damping_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_damping *damp
@@ -124,6 +140,12 @@ gk_species_damping_init(
       damp->write_func = gk_species_damping_write_init_only;
     }
   }
+
+  gk_rhs_operator_init(
+    &damp->rhs_op, damp, gks - app->species, gks->info.name, "gk_species_damping",
+    gks->info.damping.type, gks->info.damping.time_stepping_type, GK_TIME_EXPLICIT_METHODS,
+    gk_species_damping_eval
+  );
 }
 
 void

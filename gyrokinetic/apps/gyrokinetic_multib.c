@@ -482,6 +482,17 @@ singleb_app_new_solver(
   memcpy(&app_inp.field, &field_inp, sizeof(struct gkyl_gyrokinetic_field));
 
   gkyl_gyrokinetic_app_new_solver(&app_inp, app);
+  // The multiblock driver currently advances only the RKSSP group.
+  for (int i = 0; i < app->num_species; ++i) {
+    if (app->species[i].rhs_methods & ~GK_TIME_EXPLICIT_METHODS) {
+      gkyl_exit("Multiblock time stepping does not yet support implicit operator groups.");
+    }
+  }
+  for (int i = 0; i < app->num_neut_species; ++i) {
+    if (app->neut_species[i].rhs_methods & ~GK_TIME_EXPLICIT_METHODS) {
+      gkyl_exit("Multiblock time stepping does not yet support implicit operator groups.");
+    }
+  }
 }
 
 // Both public construction paths pass the same validated metadata to child blocks.

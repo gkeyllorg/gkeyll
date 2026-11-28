@@ -187,6 +187,21 @@ gk_neut_species_scaling_write_disabled(
   // Do nothing
 }
 
+// Prepare and evaluate this module using the supplied trial state.
+static void
+gk_neut_species_scaling_eval(
+  gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
+  const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
+)
+{
+  int idx = op->species_idx;
+  struct gk_neut_species *gkns = &app->neut_species[idx];
+  struct gk_scaling *sca = op->ctx;
+
+  gk_neut_species_scaling_cross_moms(app, gkns, sca, args->fin, args->fin_neut);
+  gk_neut_species_scaling_rhs(app, gkns, sca, args->fin_neut[idx], args->fout_neut[idx]);
+}
+
 void
 gk_neut_species_scaling_init(
   struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_scaling *sca
@@ -230,6 +245,12 @@ gk_neut_species_scaling_init(
       sca->write_func_neut = gk_neut_species_scaling_write_disabled;
     }
   }
+
+  gk_rhs_operator_init(
+    &sca->rhs_op, sca, gkns - app->neut_species, gkns->info.name, "gk_neut_species_scaling",
+    gkns->info.cells[0] == 0 && gkns->info.scaling.type, GKYL_TIME_STEPPING_TYPE_RKSSP_3_3,
+    GK_TIME_EXPLICIT_METHODS, gk_neut_species_scaling_eval
+  );
 }
 
 void

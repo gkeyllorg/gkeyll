@@ -22,7 +22,8 @@ gks_rad_moms_enabled(
   struct timespec wst = gkyl_wall_clock();
 
   // Compute Maxwellian moments (n, u_par, T/m) (without Jacobian).
-  gk_species_moment_calc(app, &rad->prim_moms, species->local, app->local, species->f);
+  int sidx = gk_find_species_idx(app, species->info.name);
+  gk_species_moment_calc(app, &rad->prim_moms, species->local, app->local, fin[sidx]);
 
   gkyl_array_set_offset(rad->m0, 1.0, rad->prim_moms.marr, 0 * app->basis.num_basis);
   gkyl_array_set_offset(rad->vtsq, 1.0, rad->prim_moms.marr, 2 * app->basis.num_basis);
@@ -487,6 +488,21 @@ gks_rad_write_integrated_mom_enabled(gkyl_gyrokinetic_app *app, struct gk_specie
   app->stat.n_diag_io += 1;
 }
 
+// Prepare and evaluate this module using the supplied trial state.
+static void
+gk_species_radiation_eval(
+  gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
+  const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
+)
+{
+  int idx = op->species_idx;
+  struct gk_species *gks = &app->species[idx];
+  struct gk_rad_drag *rad = op->ctx;
+
+  gk_species_radiation_moms(app, gks, rad, args->fin, args->fin_neut);
+  gk_species_radiation_rhs(app, gks, rad, args->fin[idx], args->fout[idx], cflrate);
+}
+
 void
 gk_species_radiation_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_rad_drag *rad
@@ -775,6 +791,12 @@ gk_species_radiation_init(
       rad->write_integrated_mom_func = gks_rad_write_integrated_mom_enabled;
     }
   }
+
+  gk_rhs_operator_init(
+    &rad->rhs_op, rad, gks - app->species, gks->info.name, "gk_species_radiation",
+    gks->info.radiation.radiation_id, gks->info.radiation.time_stepping_type,
+    GK_TIME_EXPLICIT_METHODS, gk_species_radiation_eval
+  );
 }
 
 void

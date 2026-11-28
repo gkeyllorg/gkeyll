@@ -20,25 +20,17 @@ gk_species_fluid_file_import_init(
 }
 
 // No explicit fluid evolution equations are implemented yet: df/dt = 0.
-static double
+static void
 gk_species_fluid_rhs_dynamic(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_gyrokinetic_fdot_args *args,
+  uint64_t methods, double dt, struct gkyl_array *cflrate
 )
 {
-  gkyl_array_clear(rhs, 0.0);
-  return DBL_MAX;
-}
-
-// No implicit fluid terms are implemented yet: f_new = f_in.
-static double
-gk_species_fluid_rhs_implicit_dynamic(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms, double dt
-)
-{
-  gkyl_array_copy(rhs, fin);
-  return DBL_MAX;
+  int idx = gks - app->species;
+  gkyl_array_clear(args->fout[idx], 0.0);
+  if (methods & GK_TIME_EXPLICIT_METHODS) {
+    gk_stepped_moms_clear(&gks->step_moms, args->smom_out[idx], 0.0);
+  }
 }
 
 // Release the independently allocated stage arrays and dynamic diagnostics.
@@ -59,8 +51,8 @@ gk_species_fluid_init_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks)
 
   gk_species_init_integrated_mom(app, gks);
 
+  gks->rhs_cfl_func = gk_species_rhs_cfl_static;
   gks->rhs_func = gk_species_fluid_rhs_dynamic;
-  gks->rhs_implicit_func = gk_species_fluid_rhs_implicit_dynamic;
   gks->bc_func = gk_species_apply_bc_static; // No spatial fluid operators yet.
   gks->release_func = gk_species_fluid_release_dynamic;
   gks->step_f_func = gk_species_step_f_dynamic;
