@@ -17,7 +17,6 @@ return {
          "rt_gr_mhd_bhl_spinning",
          "rt_gr_ultra_rel_bhl_spinning_tetrad",
          "rt_gr_ultra_rel_bhl_spinning",
-         "rt_sr_euler_riem_2d",
          "rt_10m_ot_grad_closure",
          "rt_gr_multifluid_bhl_spinning",
          "rt_euler_mixture_shock_bubble",

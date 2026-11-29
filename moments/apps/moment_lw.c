@@ -83,6 +83,18 @@ static const struct gkyl_str_int_pair euler_rp_type[] = {
   {0, 0}
 };
 
+// SR Euler Riemann problem -> enum map.
+static const struct gkyl_str_int_pair sr_euler_rp_type[] =
+  {{"HLLC", WV_SR_EULER_RP_HLLC}, {"HLL", WV_SR_EULER_RP_HLL}, {"Lax", WV_SR_EULER_RP_LAX}, {0, 0}};
+
+// SR Euler equation of state -> enum map.
+static const struct gkyl_str_int_pair sr_euler_eos_type[] = {
+  {"Ideal", WV_SR_EULER_EOS_IDEAL},
+  {"RC", WV_SR_EULER_EOS_RC},
+  {"Synge", WV_SR_EULER_EOS_SYNGE},
+  {0, 0}
+};
+
 // MHD Riemann problem -> enum map.
 static const struct gkyl_str_int_pair mhd_rp_type[] =
   {{"Roe", WV_MHD_RP_ROE}, {"HLLD", WV_MHD_RP_HLLD}, {"Lax", WV_MHD_RP_LAX}, {0, 0}};
@@ -141,6 +153,13 @@ void
 gkyl_register_euler_rp_types(lua_State *L)
 {
   register_types(L, euler_rp_type, "EulerRP");
+}
+
+void
+gkyl_register_sr_euler_types(lua_State *L)
+{
+  register_types(L, sr_euler_rp_type, "SrEulerRP");
+  register_types(L, sr_euler_eos_type, "SrEulerEOS");
 }
 
 void
@@ -401,16 +420,28 @@ static struct luaL_Reg eqn_iso_euler_ctor[] = {{"new", eqn_iso_euler_lw_new}, {0
 /* Special Relativistic Euler Equations */
 /* ************************************ */
 
-// SrEuler.new { gasgamma = 1.4 }
+// SrEuler.new { eos = G0.SrEulerEOS.Ideal, gasGamma = 5/3, vdim = 3, rpType = G0.SrEulerRP.HLLC }
+// where eos is one of G0.SrEulerEOS.Ideal (with gasGamma), G0.SrEulerEOS.RC or
+// G0.SrEulerEOS.Synge (with vdim), and rpType one of G0.SrEulerRP.HLLC, G0.SrEulerRP.HLL or
+// G0.SrEulerRP.Lax.
 static int
 eqn_sr_euler_lw_new(lua_State *L)
 {
   struct wv_eqn_lw *sr_euler_lw = gkyl_malloc(sizeof(*sr_euler_lw));
 
+  enum gkyl_wv_sr_euler_eos eos = glua_tbl_get_integer(L, "eos", WV_SR_EULER_EOS_IDEAL);
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 5.0 / 3.0);
+  int vdim = glua_tbl_get_integer(L, "vdim", 3);
+  enum gkyl_wv_sr_euler_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_SR_EULER_RP_HLLC);
 
   sr_euler_lw->magic = MOMENT_EQN_DEFAULT;
-  sr_euler_lw->eqn = gkyl_wv_sr_euler_new(gas_gamma);
+  sr_euler_lw->eqn = gkyl_wv_sr_euler_inew(&(struct gkyl_wv_sr_euler_inp){
+    .eos = eos,
+    .gas_gamma = gas_gamma,
+    .vdim = vdim,
+    .rp_type = rp_type,
+    .use_gpu = false,
+  });
   sr_euler_lw->has_nn = false;
   sr_euler_lw->ann = 0;
   sr_euler_lw->has_spacetime = false;
@@ -427,8 +458,56 @@ eqn_sr_euler_lw_new(lua_State *L)
   return 1;
 }
 
-// Equation constructor.
-static struct luaL_Reg eqn_sr_euler_ctor[] = {{"new", eqn_sr_euler_lw_new}, {0, 0}};
+// The SR Euler equation object at Lua stack index 1.
+static const struct gkyl_wv_eqn *
+eqn_sr_euler_lw_get(lua_State *L)
+{
+  struct wv_eqn_lw **l_wv_lw = luaL_checkudata(L, 1, MOMENT_WAVE_EQN_METATABLE_NM);
+  const struct gkyl_wv_eqn *eqn = (*l_wv_lw)->eqn;
+  if (eqn->type != GKYL_EQN_SR_EULER) {
+    luaL_error(L, "SrEuler: the equation object is not an SR Euler object!");
+  }
+  return eqn;
+}
+
+// SrEuler.consVars(eqn, rho, theta, ux, uy, uz) returns D, Sx, Sy, Sz, tau: the conserved state
+// of rest-frame density rho, Theta = p/rho and four-velocity u with the equation of state of eqn.
+static int
+eqn_sr_euler_lw_cons_vars(lua_State *L)
+{
+  const struct gkyl_wv_eqn *eqn = eqn_sr_euler_lw_get(L);
+  double u[3] = {luaL_checknumber(L, 4), luaL_checknumber(L, 5), luaL_checknumber(L, 6)};
+  double q[5];
+  gkyl_wv_sr_euler_cons_vars(eqn, luaL_checknumber(L, 2), luaL_checknumber(L, 3), u, q);
+  for (int i = 0; i < 5; ++i) {
+    lua_pushnumber(L, q[i]);
+  }
+  return 5;
+}
+
+// SrEuler.primVars(eqn, D, Sx, Sy, Sz, tau) returns rho, theta, ux, uy, uz.
+static int
+eqn_sr_euler_lw_prim_vars(lua_State *L)
+{
+  const struct gkyl_wv_eqn *eqn = eqn_sr_euler_lw_get(L);
+  double q[5], v[5];
+  for (int i = 0; i < 5; ++i) {
+    q[i] = luaL_checknumber(L, 2 + i);
+  }
+  gkyl_wv_sr_euler_prim_vars(eqn, q, v);
+  for (int i = 0; i < 5; ++i) {
+    lua_pushnumber(L, v[i]);
+  }
+  return 5;
+}
+
+// Equation constructor and state maps.
+static struct luaL_Reg eqn_sr_euler_ctor[] = {
+  {"new", eqn_sr_euler_lw_new},
+  {"consVars", eqn_sr_euler_lw_cons_vars},
+  {"primVars", eqn_sr_euler_lw_prim_vars},
+  {0, 0}
+};
 
 /* ******************** */
 /* Cold Fluid Equations */
@@ -6229,6 +6308,7 @@ gkyl_moment_lw_openlibs(lua_State *L)
 
   // Register types for Riemann solvers and Braginskii types.
   gkyl_register_euler_rp_types(L);
+  gkyl_register_sr_euler_types(L);
   gkyl_register_mhd_rp_types(L);
   gkyl_register_mhd_divb_types(L);
   gkyl_register_braginskii_types(L);

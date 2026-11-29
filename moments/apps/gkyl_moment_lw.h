@@ -33,6 +33,13 @@ void gkyl_register_wave_limiter_types(lua_State *L);
 void gkyl_register_euler_rp_types(lua_State *L);
 
 /**
+* Add Riemann problem and equation of state type flags for SR Euler equations into Lua interpreter.
+*
+* @param L Lua state to use.
+ */
+void gkyl_register_sr_euler_types(lua_State *L);
+
+/**
 * Add Riemann problem type flags for MHD equations into Lua interpreter.
 *
 * @param L Lua state to use.
