@@ -103,6 +103,17 @@ write_pair_dynvec(const char *name, const double *values)
 }
 
 static void
+write_balance(const char *name, int ncomp, const double *values)
+{
+  gkyl_dynvec v = gkyl_dynvec_new(GKYL_DOUBLE, ncomp);
+  double initial[8] = {0};
+  gkyl_dynvec_append(v, 0, initial);
+  gkyl_dynvec_append(v, 1, values);
+  gkyl_dynvec_write(v, name);
+  gkyl_dynvec_release(v);
+}
+
+static void
 test_scale_aware_comparison(void)
 {
   char dir[] = "/tmp/gkeyll-scale-diagnostic-XXXXXX";
@@ -158,6 +169,17 @@ test_scale_aware_comparison(void)
   write_pair_dynvec("mixed-base-dyn.gkyl", mixed_base);
   write_pair_dynvec("mixed-close-dyn.gkyl", mixed_close);
   write_pair_dynvec("mixed-far-dyn.gkyl", mixed_far);
+  write_balance("balance-base.gkyl", 6, (double[]){1e9, 1e-16, -1e21, 0, 0, 1e21});
+  write_balance("balance-roundoff.gkyl", 6, (double[]){2e9, 2e-16, -1e21, 0, 0, 1e21});
+  write_balance("balance-raw-drift.gkyl", 6, (double[]){1e16, 1e-16, -1e21, 0, 0, 1e21});
+  write_balance("balance-norm-drift.gkyl", 6, (double[]){1e9, 1e-8, -1e21, 0, 0, 1e21});
+  write_balance("balance-rate-drift.gkyl", 6, (double[]){1e9, 1e-16, -1.001e21, 0, 0, 1e21});
+  write_balance("balance-nonfinite.gkyl", 6, (double[]){1e9, nan_value, -1e21, 0, 0, 1e21});
+  write_balance("balance-energy.gkyl", 8, (double[]){1e9, 0.1, -1e21, 0, 0, 1e21, 0, 0});
+  write_balance(
+    "balance-energy-close.gkyl", 8, (double[]){2e9, 0.100000001, -1e21, 0, 0, 1e21, 0, 0}
+  );
+  write_balance("balance-energy-far.gkyl", 8, (double[]){1e9, 0.2, -1e21, 0, 0, 1e21, 0, 0});
 
   lua_State *L = luaL_newstate();
   luaL_openlibs(L);
@@ -228,6 +250,15 @@ test_scale_aware_comparison(void)
     "local yd=z.dynvecDiff('mixed-base-dyn.gkyl','mixed-close-dyn.gkyl',1e-7,1e-7)\n"
     "assert(yd.is_compatible and math.abs(yd.min_abs_diff)>1e-7 and yd.max_rel_diff==1 and yd.within_combined_tol)\n"
     "assert(not z.dynvecDiff('mixed-base-dyn.gkyl','mixed-far-dyn.gkyl',1e-7,1e-7).within_combined_tol)\n"
+    "assert(z.scaledGyrokineticBalanceDiff('balance-base.gkyl','balance-roundoff.gkyl',1e-7,1e-7))\n"
+    "assert(not z.scaledGyrokineticBalanceDiff('balance-base.gkyl','balance-raw-drift.gkyl',1e-7,1e-7))\n"
+    "assert(z.dynvecDiff('balance-base.gkyl','balance-norm-drift.gkyl',1e-7,1e-7).within_combined_tol)\n"
+    "assert(not z.scaledGyrokineticBalanceDiff('balance-base.gkyl','balance-norm-drift.gkyl',1e-7,1e-7))\n"
+    "assert(not z.scaledGyrokineticBalanceDiff('balance-base.gkyl','balance-rate-drift.gkyl',1e-7,1e-7))\n"
+    "assert(not z.scaledGyrokineticBalanceDiff('balance-base.gkyl','balance-nonfinite.gkyl',1e-7,1e-7))\n"
+    "assert(z.scaledGyrokineticBalanceDiff('balance-energy.gkyl','balance-energy-close.gkyl',1e-7,1e-7))\n"
+    "assert(not z.scaledGyrokineticBalanceDiff('balance-energy.gkyl','balance-energy-far.gkyl',1e-7,1e-7))\n"
+    "assert(z.scaledGyrokineticBalanceDiff('balance-base.gkyl','balance-energy.gkyl',1e-7,1e-7)==nil)\n"
   );
   TEST_CHECK(status == 0);
   TEST_MSG("%s", status ? lua_tostring(L, -1) : "");
@@ -256,6 +287,14 @@ test_scale_aware_comparison(void)
   remove("mixed-base-dyn.gkyl");
   remove("mixed-close-dyn.gkyl");
   remove("mixed-far-dyn.gkyl");
+  const char *balance_files[] = {"balance-base.gkyl",       "balance-roundoff.gkyl",
+                                 "balance-raw-drift.gkyl",  "balance-norm-drift.gkyl",
+                                 "balance-rate-drift.gkyl", "balance-nonfinite.gkyl",
+                                 "balance-energy.gkyl",     "balance-energy-close.gkyl",
+                                 "balance-energy-far.gkyl"};
+  for (size_t i = 0; i < sizeof(balance_files) / sizeof(balance_files[0]); ++i) {
+    remove(balance_files[i]);
+  }
   const char *vlasov_files[] = {"vlasov-M0.gkyl",           "vlasov-M2.gkyl",
                                 "vlasov-M1.gkyl",           "vlasov-M1-small.gkyl",
                                 "vlasov-M1-large.gkyl",     "vlasov-LTE.gkyl",
