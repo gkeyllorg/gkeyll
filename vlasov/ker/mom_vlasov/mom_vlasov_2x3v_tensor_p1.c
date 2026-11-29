@@ -194,25 +194,25 @@ GKYL_CU_DH void mom_vlasov_hamil_vel_dense_five_moments_2x3v_tensor_p1(const dou
   const double *vmap_vy = &vmap[4]; 
   const double *vmap_vz = &vmap[8]; 
   out[0] += 2.8284271247461907*f[0]*volFact; 
+  out[4] += 2.0*vmap_vx[2]*f[16]*volFact+2.0*vmap_vx[1]*f[3]*volFact+2.0*f[0]*vmap_vx[0]*volFact; 
+  out[8] += 2.0*vmap_vy[2]*f[17]*volFact+2.0*vmap_vy[1]*f[4]*volFact+2.0*f[0]*vmap_vy[0]*volFact; 
+  out[12] += 2.0*vmap_vz[2]*f[18]*volFact+2.0*vmap_vz[1]*f[5]*volFact+2.0*f[0]*vmap_vz[0]*volFact; 
+  out[16] += hamil[26]*f[101]*volFact+hamil[25]*f[88]*volFact+hamil[24]*f[85]*volFact+hamil[23]*f[82]*volFact+hamil[22]*f[66]*volFact+hamil[21]*f[65]*volFact+hamil[20]*f[64]*volFact+hamil[19]*f[63]*volFact+hamil[18]*f[57]*volFact+hamil[17]*f[54]*volFact+hamil[16]*f[40]*volFact+hamil[15]*f[39]*volFact+hamil[14]*f[36]*volFact+hamil[13]*f[35]*volFact+hamil[12]*f[34]*volFact+hamil[11]*f[31]*volFact+hamil[10]*f[28]*volFact+hamil[9]*f[18]*volFact+hamil[8]*f[17]*volFact+hamil[7]*f[16]*volFact+hamil[6]*f[15]*volFact+hamil[5]*f[14]*volFact+hamil[4]*f[11]*volFact+hamil[3]*f[5]*volFact+hamil[2]*f[4]*volFact+hamil[1]*f[3]*volFact+f[0]*hamil[0]*volFact; 
   out[1] += 2.8284271247461907*f[1]*volFact; 
+  out[5] += 2.0*vmap_vx[2]*f[29]*volFact+2.0*vmap_vx[1]*f[7]*volFact+2.0*vmap_vx[0]*f[1]*volFact; 
+  out[9] += 2.0*vmap_vy[2]*f[32]*volFact+2.0*vmap_vy[1]*f[9]*volFact+2.0*vmap_vy[0]*f[1]*volFact; 
+  out[13] += 2.0*vmap_vz[2]*f[37]*volFact+2.0*vmap_vz[1]*f[12]*volFact+2.0*vmap_vz[0]*f[1]*volFact; 
+  out[17] += hamil[26]*f[105]*volFact+hamil[25]*f[99]*volFact+hamil[24]*f[96]*volFact+hamil[23]*f[93]*volFact+hamil[22]*f[86]*volFact+hamil[21]*f[83]*volFact+hamil[20]*f[80]*volFact+hamil[19]*f[78]*volFact+hamil[18]*f[74]*volFact+hamil[17]*f[71]*volFact+hamil[16]*f[61]*volFact+hamil[15]*f[59]*volFact+hamil[14]*f[55]*volFact+hamil[13]*f[52]*volFact+hamil[12]*f[50]*volFact+hamil[11]*f[47]*volFact+hamil[10]*f[44]*volFact+hamil[9]*f[37]*volFact+hamil[8]*f[32]*volFact+hamil[7]*f[29]*volFact+hamil[6]*f[26]*volFact+hamil[5]*f[24]*volFact+hamil[4]*f[21]*volFact+hamil[3]*f[12]*volFact+hamil[2]*f[9]*volFact+hamil[1]*f[7]*volFact+hamil[0]*f[1]*volFact; 
   out[2] += 2.8284271247461907*f[2]*volFact; 
+  out[6] += 2.0*vmap_vx[2]*f[30]*volFact+2.0*vmap_vx[1]*f[8]*volFact+2.0*vmap_vx[0]*f[2]*volFact; 
+  out[10] += 2.0*vmap_vy[2]*f[33]*volFact+2.0*vmap_vy[1]*f[10]*volFact+2.0*vmap_vy[0]*f[2]*volFact; 
+  out[14] += 2.0*vmap_vz[2]*f[38]*volFact+2.0*vmap_vz[1]*f[13]*volFact+2.0*vmap_vz[0]*f[2]*volFact; 
+  out[18] += hamil[26]*f[106]*volFact+hamil[25]*f[100]*volFact+hamil[24]*f[97]*volFact+hamil[23]*f[94]*volFact+hamil[22]*f[87]*volFact+hamil[21]*f[84]*volFact+hamil[20]*f[81]*volFact+hamil[19]*f[79]*volFact+hamil[18]*f[75]*volFact+hamil[17]*f[72]*volFact+hamil[16]*f[62]*volFact+hamil[15]*f[60]*volFact+hamil[14]*f[56]*volFact+hamil[13]*f[53]*volFact+hamil[12]*f[51]*volFact+hamil[11]*f[48]*volFact+hamil[10]*f[45]*volFact+hamil[9]*f[38]*volFact+hamil[8]*f[33]*volFact+hamil[7]*f[30]*volFact+hamil[6]*f[27]*volFact+hamil[5]*f[25]*volFact+hamil[4]*f[22]*volFact+hamil[3]*f[13]*volFact+hamil[2]*f[10]*volFact+hamil[1]*f[8]*volFact+hamil[0]*f[2]*volFact; 
   out[3] += 2.8284271247461907*f[6]*volFact; 
-  out[4] += (2.0*vmap_vx[2]*f[16]+2.0*vmap_vx[1]*f[3]+2.0*f[0]*vmap_vx[0])*volFact; 
-  out[5] += (2.0000000000000004*vmap_vx[2]*f[29]+2.0*vmap_vx[1]*f[7]+2.0*vmap_vx[0]*f[1])*volFact; 
-  out[6] += (2.0000000000000004*vmap_vx[2]*f[30]+2.0*vmap_vx[1]*f[8]+2.0*vmap_vx[0]*f[2])*volFact; 
-  out[7] += (2.0*vmap_vx[2]*f[46]+2.0*vmap_vx[1]*f[19]+2.0*vmap_vx[0]*f[6])*volFact; 
-  out[8] += (2.0*vmap_vy[2]*f[17]+2.0*vmap_vy[1]*f[4]+2.0*f[0]*vmap_vy[0])*volFact; 
-  out[9] += (2.0000000000000004*vmap_vy[2]*f[32]+2.0*vmap_vy[1]*f[9]+2.0*vmap_vy[0]*f[1])*volFact; 
-  out[10] += (2.0000000000000004*vmap_vy[2]*f[33]+2.0*vmap_vy[1]*f[10]+2.0*vmap_vy[0]*f[2])*volFact; 
-  out[11] += (2.0*vmap_vy[2]*f[49]+2.0*vmap_vy[1]*f[20]+2.0*vmap_vy[0]*f[6])*volFact; 
-  out[12] += (2.0*vmap_vz[2]*f[18]+2.0*vmap_vz[1]*f[5]+2.0*f[0]*vmap_vz[0])*volFact; 
-  out[13] += (2.0000000000000004*vmap_vz[2]*f[37]+2.0*vmap_vz[1]*f[12]+2.0*vmap_vz[0]*f[1])*volFact; 
-  out[14] += (2.0000000000000004*vmap_vz[2]*f[38]+2.0*vmap_vz[1]*f[13]+2.0*vmap_vz[0]*f[2])*volFact; 
-  out[15] += (2.0*vmap_vz[2]*f[58]+2.0*vmap_vz[1]*f[23]+2.0*vmap_vz[0]*f[6])*volFact; 
-  out[16] += (hamil[26]*f[101]+hamil[25]*f[88]+hamil[24]*f[85]+hamil[23]*f[82]+hamil[22]*f[66]+hamil[21]*f[65]+hamil[20]*f[64]+hamil[19]*f[63]+hamil[18]*f[57]+hamil[17]*f[54]+hamil[16]*f[40]+hamil[15]*f[39]+hamil[14]*f[36]+hamil[13]*f[35]+hamil[12]*f[34]+hamil[11]*f[31]+hamil[10]*f[28]+hamil[9]*f[18]+hamil[8]*f[17]+hamil[7]*f[16]+hamil[6]*f[15]+hamil[5]*f[14]+hamil[4]*f[11]+hamil[3]*f[5]+hamil[2]*f[4]+hamil[1]*f[3]+f[0]*hamil[0])*volFact; 
-  out[17] += (1.0000000000000002*hamil[26]*f[105]+hamil[25]*f[99]+hamil[24]*f[96]+hamil[23]*f[93]+hamil[22]*f[86]+hamil[21]*f[83]+hamil[20]*f[80]+1.0000000000000002*hamil[19]*f[78]+1.0000000000000002*hamil[18]*f[74]+1.0000000000000002*hamil[17]*f[71]+1.0000000000000002*hamil[16]*f[61]+1.0000000000000002*hamil[15]*f[59]+1.0000000000000002*hamil[14]*f[55]+1.0000000000000002*hamil[13]*f[52]+1.0000000000000002*hamil[12]*f[50]+1.0000000000000002*hamil[11]*f[47]+hamil[10]*f[44]+1.0000000000000002*hamil[9]*f[37]+1.0000000000000002*hamil[8]*f[32]+1.0000000000000002*hamil[7]*f[29]+hamil[6]*f[26]+hamil[5]*f[24]+hamil[4]*f[21]+hamil[3]*f[12]+hamil[2]*f[9]+hamil[1]*f[7]+hamil[0]*f[1])*volFact; 
-  out[18] += (1.0000000000000002*hamil[26]*f[106]+hamil[25]*f[100]+hamil[24]*f[97]+hamil[23]*f[94]+hamil[22]*f[87]+hamil[21]*f[84]+hamil[20]*f[81]+1.0000000000000002*hamil[19]*f[79]+1.0000000000000002*hamil[18]*f[75]+1.0000000000000002*hamil[17]*f[72]+1.0000000000000002*hamil[16]*f[62]+1.0000000000000002*hamil[15]*f[60]+1.0000000000000002*hamil[14]*f[56]+1.0000000000000002*hamil[13]*f[53]+1.0000000000000002*hamil[12]*f[51]+1.0000000000000002*hamil[11]*f[48]+hamil[10]*f[45]+1.0000000000000002*hamil[9]*f[38]+1.0000000000000002*hamil[8]*f[33]+1.0000000000000002*hamil[7]*f[30]+hamil[6]*f[27]+hamil[5]*f[25]+hamil[4]*f[22]+hamil[3]*f[13]+hamil[2]*f[10]+hamil[1]*f[8]+hamil[0]*f[2])*volFact; 
-  out[19] += (hamil[26]*f[107]+hamil[25]*f[104]+hamil[24]*f[103]+hamil[23]*f[102]+hamil[22]*f[98]+hamil[21]*f[95]+hamil[20]*f[92]+hamil[19]*f[91]+hamil[18]*f[90]+hamil[17]*f[89]+hamil[16]*f[77]+hamil[15]*f[76]+hamil[14]*f[73]+hamil[13]*f[70]+hamil[12]*f[69]+hamil[11]*f[68]+hamil[10]*f[67]+hamil[9]*f[58]+hamil[8]*f[49]+hamil[7]*f[46]+hamil[6]*f[43]+hamil[5]*f[42]+hamil[4]*f[41]+hamil[3]*f[23]+hamil[2]*f[20]+hamil[1]*f[19]+hamil[0]*f[6])*volFact; 
+  out[7] += 2.0*vmap_vx[2]*f[46]*volFact+2.0*vmap_vx[1]*f[19]*volFact+2.0*vmap_vx[0]*f[6]*volFact; 
+  out[11] += 2.0*vmap_vy[2]*f[49]*volFact+2.0*vmap_vy[1]*f[20]*volFact+2.0*vmap_vy[0]*f[6]*volFact; 
+  out[15] += 2.0*vmap_vz[2]*f[58]*volFact+2.0*vmap_vz[1]*f[23]*volFact+2.0*vmap_vz[0]*f[6]*volFact; 
+  out[19] += hamil[26]*f[107]*volFact+hamil[25]*f[104]*volFact+hamil[24]*f[103]*volFact+hamil[23]*f[102]*volFact+hamil[22]*f[98]*volFact+hamil[21]*f[95]*volFact+hamil[20]*f[92]*volFact+hamil[19]*f[91]*volFact+hamil[18]*f[90]*volFact+hamil[17]*f[89]*volFact+hamil[16]*f[77]*volFact+hamil[15]*f[76]*volFact+hamil[14]*f[73]*volFact+hamil[13]*f[70]*volFact+hamil[12]*f[69]*volFact+hamil[11]*f[68]*volFact+hamil[10]*f[67]*volFact+hamil[9]*f[58]*volFact+hamil[8]*f[49]*volFact+hamil[7]*f[46]*volFact+hamil[6]*f[43]*volFact+hamil[5]*f[42]*volFact+hamil[4]*f[41]*volFact+hamil[3]*f[23]*volFact+hamil[2]*f[20]*volFact+hamil[1]*f[19]*volFact+hamil[0]*f[6]*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_vel_dense_int_five_moments_2x3v_tensor_p1(const double *w, const double *dxv, const int *idx, 
     const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
@@ -222,10 +222,10 @@ GKYL_CU_DH void mom_vlasov_hamil_vel_dense_int_five_moments_2x3v_tensor_p1(const
   const double *vmap_vy = &vmap[4]; 
   const double *vmap_vz = &vmap[8]; 
   out[0] += 5.656854249492382*f[0]*volFact; 
-  out[1] += (4.0*vmap_vx[2]*f[16]+4.0*vmap_vx[1]*f[3]+4.0*f[0]*vmap_vx[0])*volFact; 
-  out[2] += (4.0*vmap_vy[2]*f[17]+4.0*vmap_vy[1]*f[4]+4.0*f[0]*vmap_vy[0])*volFact; 
-  out[3] += (4.0*vmap_vz[2]*f[18]+4.0*vmap_vz[1]*f[5]+4.0*f[0]*vmap_vz[0])*volFact; 
-  out[4] += (2.0*hamil[26]*f[101]+2.0*hamil[25]*f[88]+2.0*hamil[24]*f[85]+2.0*hamil[23]*f[82]+2.0*hamil[22]*f[66]+2.0*hamil[21]*f[65]+2.0*hamil[20]*f[64]+2.0*hamil[19]*f[63]+2.0*hamil[18]*f[57]+2.0*hamil[17]*f[54]+2.0*hamil[16]*f[40]+2.0*hamil[15]*f[39]+2.0*hamil[14]*f[36]+2.0*hamil[13]*f[35]+2.0*hamil[12]*f[34]+2.0*hamil[11]*f[31]+2.0*hamil[10]*f[28]+2.0*hamil[9]*f[18]+2.0*hamil[8]*f[17]+2.0*hamil[7]*f[16]+2.0*hamil[6]*f[15]+2.0*hamil[5]*f[14]+2.0*hamil[4]*f[11]+2.0*hamil[3]*f[5]+2.0*hamil[2]*f[4]+2.0*hamil[1]*f[3]+2.0*f[0]*hamil[0])*volFact; 
+  out[1] += 4.0*vmap_vx[2]*f[16]*volFact+4.0*vmap_vx[1]*f[3]*volFact+4.0*f[0]*vmap_vx[0]*volFact; 
+  out[2] += 4.0*vmap_vy[2]*f[17]*volFact+4.0*vmap_vy[1]*f[4]*volFact+4.0*f[0]*vmap_vy[0]*volFact; 
+  out[3] += 4.0*vmap_vz[2]*f[18]*volFact+4.0*vmap_vz[1]*f[5]*volFact+4.0*f[0]*vmap_vz[0]*volFact; 
+  out[4] += 2.0*hamil[26]*f[101]*volFact+2.0*hamil[25]*f[88]*volFact+2.0*hamil[24]*f[85]*volFact+2.0*hamil[23]*f[82]*volFact+2.0*hamil[22]*f[66]*volFact+2.0*hamil[21]*f[65]*volFact+2.0*hamil[20]*f[64]*volFact+2.0*hamil[19]*f[63]*volFact+2.0*hamil[18]*f[57]*volFact+2.0*hamil[17]*f[54]*volFact+2.0*hamil[16]*f[40]*volFact+2.0*hamil[15]*f[39]*volFact+2.0*hamil[14]*f[36]*volFact+2.0*hamil[13]*f[35]*volFact+2.0*hamil[12]*f[34]*volFact+2.0*hamil[11]*f[31]*volFact+2.0*hamil[10]*f[28]*volFact+2.0*hamil[9]*f[18]*volFact+2.0*hamil[8]*f[17]*volFact+2.0*hamil[7]*f[16]*volFact+2.0*hamil[6]*f[15]*volFact+2.0*hamil[5]*f[14]*volFact+2.0*hamil[4]*f[11]*volFact+2.0*hamil[3]*f[5]*volFact+2.0*hamil[2]*f[4]*volFact+2.0*hamil[1]*f[3]*volFact+2.0*f[0]*hamil[0]*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_vel_sparse_M1i_2x3v_tensor_p1(const double *w, const double *dxv, const int *idx, 
     const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
@@ -297,25 +297,25 @@ GKYL_CU_DH void mom_vlasov_hamil_vel_sparse_five_moments_2x3v_tensor_p1(const do
   const double *vmap_vy = &vmap[4]; 
   const double *vmap_vz = &vmap[8]; 
   out[0] += 2.8284271247461907*f[0]*volFact; 
+  out[4] += 2.0*vmap_vx[2]*f[16]*volFact+2.0*vmap_vx[1]*f[3]*volFact+2.0*f[0]*vmap_vx[0]*volFact; 
+  out[8] += 2.0*vmap_vy[2]*f[17]*volFact+2.0*vmap_vy[1]*f[4]*volFact+2.0*f[0]*vmap_vy[0]*volFact; 
+  out[12] += 2.0*vmap_vz[2]*f[18]*volFact+2.0*vmap_vz[1]*f[5]*volFact+2.0*f[0]*vmap_vz[0]*volFact; 
+  out[16] += hamil[9]*f[18]*volFact+hamil[8]*f[17]*volFact+hamil[7]*f[16]*volFact+hamil[3]*f[5]*volFact+hamil[2]*f[4]*volFact+hamil[1]*f[3]*volFact+f[0]*hamil[0]*volFact; 
   out[1] += 2.8284271247461907*f[1]*volFact; 
+  out[5] += 2.0*vmap_vx[2]*f[29]*volFact+2.0*vmap_vx[1]*f[7]*volFact+2.0*vmap_vx[0]*f[1]*volFact; 
+  out[9] += 2.0*vmap_vy[2]*f[32]*volFact+2.0*vmap_vy[1]*f[9]*volFact+2.0*vmap_vy[0]*f[1]*volFact; 
+  out[13] += 2.0*vmap_vz[2]*f[37]*volFact+2.0*vmap_vz[1]*f[12]*volFact+2.0*vmap_vz[0]*f[1]*volFact; 
+  out[17] += hamil[9]*f[37]*volFact+hamil[8]*f[32]*volFact+hamil[7]*f[29]*volFact+hamil[3]*f[12]*volFact+hamil[2]*f[9]*volFact+hamil[1]*f[7]*volFact+hamil[0]*f[1]*volFact; 
   out[2] += 2.8284271247461907*f[2]*volFact; 
+  out[6] += 2.0*vmap_vx[2]*f[30]*volFact+2.0*vmap_vx[1]*f[8]*volFact+2.0*vmap_vx[0]*f[2]*volFact; 
+  out[10] += 2.0*vmap_vy[2]*f[33]*volFact+2.0*vmap_vy[1]*f[10]*volFact+2.0*vmap_vy[0]*f[2]*volFact; 
+  out[14] += 2.0*vmap_vz[2]*f[38]*volFact+2.0*vmap_vz[1]*f[13]*volFact+2.0*vmap_vz[0]*f[2]*volFact; 
+  out[18] += hamil[9]*f[38]*volFact+hamil[8]*f[33]*volFact+hamil[7]*f[30]*volFact+hamil[3]*f[13]*volFact+hamil[2]*f[10]*volFact+hamil[1]*f[8]*volFact+hamil[0]*f[2]*volFact; 
   out[3] += 2.8284271247461907*f[6]*volFact; 
-  out[4] += (2.0*vmap_vx[2]*f[16]+2.0*vmap_vx[1]*f[3]+2.0*f[0]*vmap_vx[0])*volFact; 
-  out[5] += (2.0000000000000004*vmap_vx[2]*f[29]+2.0*vmap_vx[1]*f[7]+2.0*vmap_vx[0]*f[1])*volFact; 
-  out[6] += (2.0000000000000004*vmap_vx[2]*f[30]+2.0*vmap_vx[1]*f[8]+2.0*vmap_vx[0]*f[2])*volFact; 
-  out[7] += (2.0*vmap_vx[2]*f[46]+2.0*vmap_vx[1]*f[19]+2.0*vmap_vx[0]*f[6])*volFact; 
-  out[8] += (2.0*vmap_vy[2]*f[17]+2.0*vmap_vy[1]*f[4]+2.0*f[0]*vmap_vy[0])*volFact; 
-  out[9] += (2.0000000000000004*vmap_vy[2]*f[32]+2.0*vmap_vy[1]*f[9]+2.0*vmap_vy[0]*f[1])*volFact; 
-  out[10] += (2.0000000000000004*vmap_vy[2]*f[33]+2.0*vmap_vy[1]*f[10]+2.0*vmap_vy[0]*f[2])*volFact; 
-  out[11] += (2.0*vmap_vy[2]*f[49]+2.0*vmap_vy[1]*f[20]+2.0*vmap_vy[0]*f[6])*volFact; 
-  out[12] += (2.0*vmap_vz[2]*f[18]+2.0*vmap_vz[1]*f[5]+2.0*f[0]*vmap_vz[0])*volFact; 
-  out[13] += (2.0000000000000004*vmap_vz[2]*f[37]+2.0*vmap_vz[1]*f[12]+2.0*vmap_vz[0]*f[1])*volFact; 
-  out[14] += (2.0000000000000004*vmap_vz[2]*f[38]+2.0*vmap_vz[1]*f[13]+2.0*vmap_vz[0]*f[2])*volFact; 
-  out[15] += (2.0*vmap_vz[2]*f[58]+2.0*vmap_vz[1]*f[23]+2.0*vmap_vz[0]*f[6])*volFact; 
-  out[16] += (hamil[9]*f[18]+hamil[8]*f[17]+hamil[7]*f[16]+hamil[3]*f[5]+hamil[2]*f[4]+hamil[1]*f[3]+f[0]*hamil[0])*volFact; 
-  out[17] += (1.0000000000000002*hamil[9]*f[37]+1.0000000000000002*hamil[8]*f[32]+1.0000000000000002*hamil[7]*f[29]+hamil[3]*f[12]+hamil[2]*f[9]+hamil[1]*f[7]+hamil[0]*f[1])*volFact; 
-  out[18] += (1.0000000000000002*hamil[9]*f[38]+1.0000000000000002*hamil[8]*f[33]+1.0000000000000002*hamil[7]*f[30]+hamil[3]*f[13]+hamil[2]*f[10]+hamil[1]*f[8]+hamil[0]*f[2])*volFact; 
-  out[19] += (hamil[9]*f[58]+hamil[8]*f[49]+hamil[7]*f[46]+hamil[3]*f[23]+hamil[2]*f[20]+hamil[1]*f[19]+hamil[0]*f[6])*volFact; 
+  out[7] += 2.0*vmap_vx[2]*f[46]*volFact+2.0*vmap_vx[1]*f[19]*volFact+2.0*vmap_vx[0]*f[6]*volFact; 
+  out[11] += 2.0*vmap_vy[2]*f[49]*volFact+2.0*vmap_vy[1]*f[20]*volFact+2.0*vmap_vy[0]*f[6]*volFact; 
+  out[15] += 2.0*vmap_vz[2]*f[58]*volFact+2.0*vmap_vz[1]*f[23]*volFact+2.0*vmap_vz[0]*f[6]*volFact; 
+  out[19] += hamil[9]*f[58]*volFact+hamil[8]*f[49]*volFact+hamil[7]*f[46]*volFact+hamil[3]*f[23]*volFact+hamil[2]*f[20]*volFact+hamil[1]*f[19]*volFact+hamil[0]*f[6]*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_vel_sparse_int_five_moments_2x3v_tensor_p1(const double *w, const double *dxv, const int *idx, 
     const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
@@ -325,10 +325,10 @@ GKYL_CU_DH void mom_vlasov_hamil_vel_sparse_int_five_moments_2x3v_tensor_p1(cons
   const double *vmap_vy = &vmap[4]; 
   const double *vmap_vz = &vmap[8]; 
   out[0] += 5.656854249492382*f[0]*volFact; 
-  out[1] += (4.0*vmap_vx[2]*f[16]+4.0*vmap_vx[1]*f[3]+4.0*f[0]*vmap_vx[0])*volFact; 
-  out[2] += (4.0*vmap_vy[2]*f[17]+4.0*vmap_vy[1]*f[4]+4.0*f[0]*vmap_vy[0])*volFact; 
-  out[3] += (4.0*vmap_vz[2]*f[18]+4.0*vmap_vz[1]*f[5]+4.0*f[0]*vmap_vz[0])*volFact; 
-  out[4] += (2.0*hamil[9]*f[18]+2.0*hamil[8]*f[17]+2.0*hamil[7]*f[16]+2.0*hamil[3]*f[5]+2.0*hamil[2]*f[4]+2.0*hamil[1]*f[3]+2.0*f[0]*hamil[0])*volFact; 
+  out[1] += 4.0*vmap_vx[2]*f[16]*volFact+4.0*vmap_vx[1]*f[3]*volFact+4.0*f[0]*vmap_vx[0]*volFact; 
+  out[2] += 4.0*vmap_vy[2]*f[17]*volFact+4.0*vmap_vy[1]*f[4]*volFact+4.0*f[0]*vmap_vy[0]*volFact; 
+  out[3] += 4.0*vmap_vz[2]*f[18]*volFact+4.0*vmap_vz[1]*f[5]*volFact+4.0*f[0]*vmap_vz[0]*volFact; 
+  out[4] += 2.0*hamil[9]*f[18]*volFact+2.0*hamil[8]*f[17]*volFact+2.0*hamil[7]*f[16]*volFact+2.0*hamil[3]*f[5]*volFact+2.0*hamil[2]*f[4]*volFact+2.0*hamil[1]*f[3]*volFact+2.0*f[0]*hamil[0]*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_phase_M1i_2x3v_tensor_p1(const double *w, const double *dxv, const int *idx, 
     const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
@@ -465,22 +465,82 @@ GKYL_CU_DH void mom_vlasov_hamil_phase_five_moments_2x3v_tensor_p1(const double 
   out[1] += 2.8284271247461907*f[1]*volFact; 
   out[2] += 2.8284271247461907*f[2]*volFact; 
   out[3] += 2.8284271247461907*f[6]*volFact; 
-  out[4] += (2.0*vmap_vx[2]*f[16]+2.0*vmap_vx[1]*f[3]+2.0*f[0]*vmap_vx[0])*volFact; 
-  out[5] += (2.0000000000000004*vmap_vx[2]*f[29]+2.0*vmap_vx[1]*f[7]+2.0*vmap_vx[0]*f[1])*volFact; 
-  out[6] += (2.0000000000000004*vmap_vx[2]*f[30]+2.0*vmap_vx[1]*f[8]+2.0*vmap_vx[0]*f[2])*volFact; 
-  out[7] += (2.0*vmap_vx[2]*f[46]+2.0*vmap_vx[1]*f[19]+2.0*vmap_vx[0]*f[6])*volFact; 
-  out[8] += (2.0*vmap_vy[2]*f[17]+2.0*vmap_vy[1]*f[4]+2.0*f[0]*vmap_vy[0])*volFact; 
-  out[9] += (2.0000000000000004*vmap_vy[2]*f[32]+2.0*vmap_vy[1]*f[9]+2.0*vmap_vy[0]*f[1])*volFact; 
-  out[10] += (2.0000000000000004*vmap_vy[2]*f[33]+2.0*vmap_vy[1]*f[10]+2.0*vmap_vy[0]*f[2])*volFact; 
-  out[11] += (2.0*vmap_vy[2]*f[49]+2.0*vmap_vy[1]*f[20]+2.0*vmap_vy[0]*f[6])*volFact; 
-  out[12] += (2.0*vmap_vz[2]*f[18]+2.0*vmap_vz[1]*f[5]+2.0*f[0]*vmap_vz[0])*volFact; 
-  out[13] += (2.0000000000000004*vmap_vz[2]*f[37]+2.0*vmap_vz[1]*f[12]+2.0*vmap_vz[0]*f[1])*volFact; 
-  out[14] += (2.0000000000000004*vmap_vz[2]*f[38]+2.0*vmap_vz[1]*f[13]+2.0*vmap_vz[0]*f[2])*volFact; 
-  out[15] += (2.0*vmap_vz[2]*f[58]+2.0*vmap_vz[1]*f[23]+2.0*vmap_vz[0]*f[6])*volFact; 
-  out[16] += (0.5*f[107]*hamil[107]+0.5*f[106]*hamil[106]+0.5*f[105]*hamil[105]+0.5*f[104]*hamil[104]+0.5*f[103]*hamil[103]+0.5*f[102]*hamil[102]+0.5*f[101]*hamil[101]+0.5*f[100]*hamil[100]+0.5*f[99]*hamil[99]+0.5*f[98]*hamil[98]+0.5*f[97]*hamil[97]+0.5*f[96]*hamil[96]+0.5*f[95]*hamil[95]+0.5*f[94]*hamil[94]+0.5*f[93]*hamil[93]+0.5*f[92]*hamil[92]+0.5*f[91]*hamil[91]+0.5*f[90]*hamil[90]+0.5*f[89]*hamil[89]+0.5*f[88]*hamil[88]+0.5*f[87]*hamil[87]+0.5*f[86]*hamil[86]+0.5*f[85]*hamil[85]+0.5*f[84]*hamil[84]+0.5*f[83]*hamil[83]+0.5*f[82]*hamil[82]+0.5*f[81]*hamil[81]+0.5*f[80]*hamil[80]+0.5*f[79]*hamil[79]+0.5*f[78]*hamil[78]+0.5*f[77]*hamil[77]+0.5*f[76]*hamil[76]+0.5*f[75]*hamil[75]+0.5*f[74]*hamil[74]+0.5*f[73]*hamil[73]+0.5*f[72]*hamil[72]+0.5*f[71]*hamil[71]+0.5*f[70]*hamil[70]+0.5*f[69]*hamil[69]+0.5*f[68]*hamil[68]+0.5*f[67]*hamil[67]+0.5*f[66]*hamil[66]+0.5*f[65]*hamil[65]+0.5*f[64]*hamil[64]+0.5*f[63]*hamil[63]+0.5*f[62]*hamil[62]+0.5*f[61]*hamil[61]+0.5*f[60]*hamil[60]+0.5*f[59]*hamil[59]+0.5*f[58]*hamil[58]+0.5*f[57]*hamil[57]+0.5*f[56]*hamil[56]+0.5*f[55]*hamil[55]+0.5*f[54]*hamil[54]+0.5*f[53]*hamil[53]+0.5*f[52]*hamil[52]+0.5*f[51]*hamil[51]+0.5*f[50]*hamil[50]+0.5*f[49]*hamil[49]+0.5*f[48]*hamil[48]+0.5*f[47]*hamil[47]+0.5*f[46]*hamil[46]+0.5*f[45]*hamil[45]+0.5*f[44]*hamil[44]+0.5*f[43]*hamil[43]+0.5*f[42]*hamil[42]+0.5*f[41]*hamil[41]+0.5*f[40]*hamil[40]+0.5*f[39]*hamil[39]+0.5*f[38]*hamil[38]+0.5*f[37]*hamil[37]+0.5*f[36]*hamil[36]+0.5*f[35]*hamil[35]+0.5*f[34]*hamil[34]+0.5*f[33]*hamil[33]+0.5*f[32]*hamil[32]+0.5*f[31]*hamil[31]+0.5*f[30]*hamil[30]+0.5*f[29]*hamil[29]+0.5*f[28]*hamil[28]+0.5*f[27]*hamil[27]+0.5*f[26]*hamil[26]+0.5*f[25]*hamil[25]+0.5*f[24]*hamil[24]+0.5*f[23]*hamil[23]+0.5*f[22]*hamil[22]+0.5*f[21]*hamil[21]+0.5*f[20]*hamil[20]+0.5*f[19]*hamil[19]+0.5*f[18]*hamil[18]+0.5*f[17]*hamil[17]+0.5*f[16]*hamil[16]+0.5*f[15]*hamil[15]+0.5*f[14]*hamil[14]+0.5*f[13]*hamil[13]+0.5*f[12]*hamil[12]+0.5*f[11]*hamil[11]+0.5*f[10]*hamil[10]+0.5*f[9]*hamil[9]+0.5*f[8]*hamil[8]+0.5*f[7]*hamil[7]+0.5*f[6]*hamil[6]+0.5*f[5]*hamil[5]+0.5*f[4]*hamil[4]+0.5*f[3]*hamil[3]+0.5*f[2]*hamil[2]+0.5*f[1]*hamil[1]+0.5*f[0]*hamil[0])*volFact; 
-  out[17] += (0.5000000000000001*f[106]*hamil[107]+0.5000000000000001*hamil[106]*f[107]+0.5000000000000001*f[101]*hamil[105]+0.5000000000000001*hamil[101]*f[105]+0.5*f[100]*hamil[104]+0.5*hamil[100]*f[104]+0.5*f[97]*hamil[103]+0.5*hamil[97]*f[103]+0.5*f[94]*hamil[102]+0.5*hamil[94]*f[102]+0.5*f[88]*hamil[99]+0.5*hamil[88]*f[99]+0.5*f[87]*hamil[98]+0.5*hamil[87]*f[98]+0.5*f[85]*hamil[96]+0.5*hamil[85]*f[96]+0.5*f[84]*hamil[95]+0.5*hamil[84]*f[95]+0.5*f[82]*hamil[93]+0.5*hamil[82]*f[93]+0.5*f[81]*hamil[92]+0.5*hamil[81]*f[92]+0.5000000000000001*f[79]*hamil[91]+0.5000000000000001*hamil[79]*f[91]+0.5000000000000001*f[75]*hamil[90]+0.5000000000000001*hamil[75]*f[90]+0.5000000000000001*f[72]*hamil[89]+0.5000000000000001*hamil[72]*f[89]+0.5*f[66]*hamil[86]+0.5*hamil[66]*f[86]+0.5*f[65]*hamil[83]+0.5*hamil[65]*f[83]+0.5*f[64]*hamil[80]+0.5*hamil[64]*f[80]+0.5000000000000001*f[63]*hamil[78]+0.5000000000000001*hamil[63]*f[78]+0.5000000000000001*f[62]*hamil[77]+0.5000000000000001*hamil[62]*f[77]+0.5000000000000001*f[60]*hamil[76]+0.5000000000000001*hamil[60]*f[76]+0.5000000000000001*f[57]*hamil[74]+0.5000000000000001*hamil[57]*f[74]+0.5000000000000001*f[56]*hamil[73]+0.5000000000000001*hamil[56]*f[73]+0.5000000000000001*f[54]*hamil[71]+0.5000000000000001*hamil[54]*f[71]+0.5000000000000001*f[53]*hamil[70]+0.5000000000000001*hamil[53]*f[70]+0.5000000000000001*f[51]*hamil[69]+0.5000000000000001*hamil[51]*f[69]+0.5000000000000001*f[48]*hamil[68]+0.5000000000000001*hamil[48]*f[68]+0.5*f[45]*hamil[67]+0.5*hamil[45]*f[67]+0.5000000000000001*f[40]*hamil[61]+0.5000000000000001*hamil[40]*f[61]+0.5000000000000001*f[39]*hamil[59]+0.5000000000000001*hamil[39]*f[59]+0.5000000000000001*f[38]*hamil[58]+0.5000000000000001*hamil[38]*f[58]+0.5000000000000001*f[36]*hamil[55]+0.5000000000000001*hamil[36]*f[55]+0.5000000000000001*f[35]*hamil[52]+0.5000000000000001*hamil[35]*f[52]+0.5000000000000001*f[34]*hamil[50]+0.5000000000000001*hamil[34]*f[50]+0.5000000000000001*f[33]*hamil[49]+0.5000000000000001*hamil[33]*f[49]+0.5000000000000001*f[31]*hamil[47]+0.5000000000000001*hamil[31]*f[47]+0.5000000000000001*f[30]*hamil[46]+0.5000000000000001*hamil[30]*f[46]+0.5*f[28]*hamil[44]+0.5*hamil[28]*f[44]+0.5*f[27]*hamil[43]+0.5*hamil[27]*f[43]+0.5*f[25]*hamil[42]+0.5*hamil[25]*f[42]+0.5*f[22]*hamil[41]+0.5*hamil[22]*f[41]+0.5000000000000001*f[18]*hamil[37]+0.5000000000000001*hamil[18]*f[37]+0.5000000000000001*f[17]*hamil[32]+0.5000000000000001*hamil[17]*f[32]+0.5000000000000001*f[16]*hamil[29]+0.5000000000000001*hamil[16]*f[29]+0.5*f[15]*hamil[26]+0.5*hamil[15]*f[26]+0.5*f[14]*hamil[24]+0.5*hamil[14]*f[24]+0.5*f[13]*hamil[23]+0.5*hamil[13]*f[23]+0.5*f[11]*hamil[21]+0.5*hamil[11]*f[21]+0.5*f[10]*hamil[20]+0.5*hamil[10]*f[20]+0.5*f[8]*hamil[19]+0.5*hamil[8]*f[19]+0.5*f[5]*hamil[12]+0.5*hamil[5]*f[12]+0.5*f[4]*hamil[9]+0.5*hamil[4]*f[9]+0.5*f[3]*hamil[7]+0.5*hamil[3]*f[7]+0.5*f[2]*hamil[6]+0.5*hamil[2]*f[6]+0.5*f[0]*hamil[1]+0.5*hamil[0]*f[1])*volFact; 
-  out[18] += (0.5000000000000001*f[105]*hamil[107]+0.5000000000000001*hamil[105]*f[107]+0.5000000000000001*f[101]*hamil[106]+0.5000000000000001*hamil[101]*f[106]+0.5*f[99]*hamil[104]+0.5*hamil[99]*f[104]+0.5*f[96]*hamil[103]+0.5*hamil[96]*f[103]+0.5*f[93]*hamil[102]+0.5*hamil[93]*f[102]+0.5*f[88]*hamil[100]+0.5*hamil[88]*f[100]+0.5*f[86]*hamil[98]+0.5*hamil[86]*f[98]+0.5*f[85]*hamil[97]+0.5*hamil[85]*f[97]+0.5*f[83]*hamil[95]+0.5*hamil[83]*f[95]+0.5*f[82]*hamil[94]+0.5*hamil[82]*f[94]+0.5*f[80]*hamil[92]+0.5*hamil[80]*f[92]+0.5000000000000001*f[78]*hamil[91]+0.5000000000000001*hamil[78]*f[91]+0.5000000000000001*f[74]*hamil[90]+0.5000000000000001*hamil[74]*f[90]+0.5000000000000001*f[71]*hamil[89]+0.5000000000000001*hamil[71]*f[89]+0.5*f[66]*hamil[87]+0.5*hamil[66]*f[87]+0.5*f[65]*hamil[84]+0.5*hamil[65]*f[84]+0.5*f[64]*hamil[81]+0.5*hamil[64]*f[81]+0.5000000000000001*f[63]*hamil[79]+0.5000000000000001*hamil[63]*f[79]+0.5000000000000001*f[61]*hamil[77]+0.5000000000000001*hamil[61]*f[77]+0.5000000000000001*f[59]*hamil[76]+0.5000000000000001*hamil[59]*f[76]+0.5000000000000001*f[57]*hamil[75]+0.5000000000000001*hamil[57]*f[75]+0.5000000000000001*f[55]*hamil[73]+0.5000000000000001*hamil[55]*f[73]+0.5000000000000001*f[54]*hamil[72]+0.5000000000000001*hamil[54]*f[72]+0.5000000000000001*f[52]*hamil[70]+0.5000000000000001*hamil[52]*f[70]+0.5000000000000001*f[50]*hamil[69]+0.5000000000000001*hamil[50]*f[69]+0.5000000000000001*f[47]*hamil[68]+0.5000000000000001*hamil[47]*f[68]+0.5*f[44]*hamil[67]+0.5*hamil[44]*f[67]+0.5000000000000001*f[40]*hamil[62]+0.5000000000000001*hamil[40]*f[62]+0.5000000000000001*f[39]*hamil[60]+0.5000000000000001*hamil[39]*f[60]+0.5000000000000001*f[37]*hamil[58]+0.5000000000000001*hamil[37]*f[58]+0.5000000000000001*f[36]*hamil[56]+0.5000000000000001*hamil[36]*f[56]+0.5000000000000001*f[35]*hamil[53]+0.5000000000000001*hamil[35]*f[53]+0.5000000000000001*f[34]*hamil[51]+0.5000000000000001*hamil[34]*f[51]+0.5000000000000001*f[32]*hamil[49]+0.5000000000000001*hamil[32]*f[49]+0.5000000000000001*f[31]*hamil[48]+0.5000000000000001*hamil[31]*f[48]+0.5000000000000001*f[29]*hamil[46]+0.5000000000000001*hamil[29]*f[46]+0.5*f[28]*hamil[45]+0.5*hamil[28]*f[45]+0.5*f[26]*hamil[43]+0.5*hamil[26]*f[43]+0.5*f[24]*hamil[42]+0.5*hamil[24]*f[42]+0.5*f[21]*hamil[41]+0.5*hamil[21]*f[41]+0.5000000000000001*f[18]*hamil[38]+0.5000000000000001*hamil[18]*f[38]+0.5000000000000001*f[17]*hamil[33]+0.5000000000000001*hamil[17]*f[33]+0.5000000000000001*f[16]*hamil[30]+0.5000000000000001*hamil[16]*f[30]+0.5*f[15]*hamil[27]+0.5*hamil[15]*f[27]+0.5*f[14]*hamil[25]+0.5*hamil[14]*f[25]+0.5*f[12]*hamil[23]+0.5*hamil[12]*f[23]+0.5*f[11]*hamil[22]+0.5*hamil[11]*f[22]+0.5*f[9]*hamil[20]+0.5*hamil[9]*f[20]+0.5*f[7]*hamil[19]+0.5*hamil[7]*f[19]+0.5*f[5]*hamil[13]+0.5*hamil[5]*f[13]+0.5*f[4]*hamil[10]+0.5*hamil[4]*f[10]+0.5*f[3]*hamil[8]+0.5*hamil[3]*f[8]+0.5*f[1]*hamil[6]+0.5*hamil[1]*f[6]+0.5*f[0]*hamil[2]+0.5*hamil[0]*f[2])*volFact; 
-  out[19] += (0.5*f[101]*hamil[107]+0.5*hamil[101]*f[107]+0.5*f[105]*hamil[106]+0.5*hamil[105]*f[106]+0.5*f[88]*hamil[104]+0.5*hamil[88]*f[104]+0.5*f[85]*hamil[103]+0.5*hamil[85]*f[103]+0.5*f[82]*hamil[102]+0.5*hamil[82]*f[102]+0.5*f[99]*hamil[100]+0.5*hamil[99]*f[100]+0.5*f[66]*hamil[98]+0.5*hamil[66]*f[98]+0.5*f[96]*hamil[97]+0.5*hamil[96]*f[97]+0.5*f[65]*hamil[95]+0.5*hamil[65]*f[95]+0.5*f[93]*hamil[94]+0.5*hamil[93]*f[94]+0.5*f[64]*hamil[92]+0.5*hamil[64]*f[92]+0.5*f[63]*hamil[91]+0.5*hamil[63]*f[91]+0.5*f[57]*hamil[90]+0.5*hamil[57]*f[90]+0.5*f[54]*hamil[89]+0.5*hamil[54]*f[89]+0.5*f[86]*hamil[87]+0.5*hamil[86]*f[87]+0.5*f[83]*hamil[84]+0.5*hamil[83]*f[84]+0.5*f[80]*hamil[81]+0.5*hamil[80]*f[81]+0.5*f[78]*hamil[79]+0.5*hamil[78]*f[79]+0.5*f[40]*hamil[77]+0.5*hamil[40]*f[77]+0.5*f[39]*hamil[76]+0.5*hamil[39]*f[76]+0.5*f[74]*hamil[75]+0.5*hamil[74]*f[75]+0.5*f[36]*hamil[73]+0.5*hamil[36]*f[73]+0.5*f[71]*hamil[72]+0.5*hamil[71]*f[72]+0.5*f[35]*hamil[70]+0.5*hamil[35]*f[70]+0.5*f[34]*hamil[69]+0.5*hamil[34]*f[69]+0.5*f[31]*hamil[68]+0.5*hamil[31]*f[68]+0.5*f[28]*hamil[67]+0.5*hamil[28]*f[67]+0.5*f[61]*hamil[62]+0.5*hamil[61]*f[62]+0.5*f[59]*hamil[60]+0.5*hamil[59]*f[60]+0.5*f[18]*hamil[58]+0.5*hamil[18]*f[58]+0.5*f[55]*hamil[56]+0.5*hamil[55]*f[56]+0.5*f[52]*hamil[53]+0.5*hamil[52]*f[53]+0.5*f[50]*hamil[51]+0.5*hamil[50]*f[51]+0.5*f[17]*hamil[49]+0.5*hamil[17]*f[49]+0.5*f[47]*hamil[48]+0.5*hamil[47]*f[48]+0.5*f[16]*hamil[46]+0.5*hamil[16]*f[46]+0.5*f[44]*hamil[45]+0.5*hamil[44]*f[45]+0.5*f[15]*hamil[43]+0.5*hamil[15]*f[43]+0.5*f[14]*hamil[42]+0.5*hamil[14]*f[42]+0.5*f[11]*hamil[41]+0.5*hamil[11]*f[41]+0.5*f[37]*hamil[38]+0.5*hamil[37]*f[38]+0.5*f[32]*hamil[33]+0.5*hamil[32]*f[33]+0.5*f[29]*hamil[30]+0.5*hamil[29]*f[30]+0.5*f[26]*hamil[27]+0.5*hamil[26]*f[27]+0.5*f[24]*hamil[25]+0.5*hamil[24]*f[25]+0.5*f[5]*hamil[23]+0.5*hamil[5]*f[23]+0.5*f[21]*hamil[22]+0.5*hamil[21]*f[22]+0.5*f[4]*hamil[20]+0.5*hamil[4]*f[20]+0.5*f[3]*hamil[19]+0.5*hamil[3]*f[19]+0.5*f[12]*hamil[13]+0.5*hamil[12]*f[13]+0.5*f[9]*hamil[10]+0.5*hamil[9]*f[10]+0.5*f[7]*hamil[8]+0.5*hamil[7]*f[8]+0.5*f[0]*hamil[6]+0.5*hamil[0]*f[6]+0.5*f[1]*hamil[2]+0.5*hamil[1]*f[2])*volFact; 
+  out[4] += 2.0*vmap_vx[2]*f[16]*volFact+2.0*vmap_vx[1]*f[3]*volFact+2.0*f[0]*vmap_vx[0]*volFact; 
+  out[8] += 2.0*vmap_vy[2]*f[17]*volFact+2.0*vmap_vy[1]*f[4]*volFact+2.0*f[0]*vmap_vy[0]*volFact; 
+  out[12] += 2.0*vmap_vz[2]*f[18]*volFact+2.0*vmap_vz[1]*f[5]*volFact+2.0*f[0]*vmap_vz[0]*volFact; 
+  out[5] += 2.0*vmap_vx[2]*f[29]*volFact+2.0*vmap_vx[1]*f[7]*volFact+2.0*vmap_vx[0]*f[1]*volFact; 
+  out[9] += 2.0*vmap_vy[2]*f[32]*volFact+2.0*vmap_vy[1]*f[9]*volFact+2.0*vmap_vy[0]*f[1]*volFact; 
+  out[13] += 2.0*vmap_vz[2]*f[37]*volFact+2.0*vmap_vz[1]*f[12]*volFact+2.0*vmap_vz[0]*f[1]*volFact; 
+  out[6] += 2.0*vmap_vx[2]*f[30]*volFact+2.0*vmap_vx[1]*f[8]*volFact+2.0*vmap_vx[0]*f[2]*volFact; 
+  out[10] += 2.0*vmap_vy[2]*f[33]*volFact+2.0*vmap_vy[1]*f[10]*volFact+2.0*vmap_vy[0]*f[2]*volFact; 
+  out[14] += 2.0*vmap_vz[2]*f[38]*volFact+2.0*vmap_vz[1]*f[13]*volFact+2.0*vmap_vz[0]*f[2]*volFact; 
+  out[7] += 2.0*vmap_vx[2]*f[46]*volFact+2.0*vmap_vx[1]*f[19]*volFact+2.0*vmap_vx[0]*f[6]*volFact; 
+  out[11] += 2.0*vmap_vy[2]*f[49]*volFact+2.0*vmap_vy[1]*f[20]*volFact+2.0*vmap_vy[0]*f[6]*volFact; 
+  out[15] += 2.0*vmap_vz[2]*f[58]*volFact+2.0*vmap_vz[1]*f[23]*volFact+2.0*vmap_vz[0]*f[6]*volFact; 
+  for (int q = 0; q < 4; ++q) { 
+  const double s0 = ((q >> 1) & 1) ? 1.0 : -1.0; 
+  const double s1 = ((q >> 0) & 1) ? 1.0 : -1.0; 
+  double f_node[27], h_node[27]; 
+  f_node[0] = 0.5*f[6]*s0*s1+0.5*f[2]*s1+0.5*f[1]*s0+0.5*f[0]; 
+  f_node[1] = 0.5*f[23]*s0*s1+0.5*f[13]*s1+0.5*f[12]*s0+0.5*f[5]; 
+  f_node[2] = 0.5*f[58]*s0*s1+0.5*f[38]*s1+0.5*f[37]*s0+0.5*f[18]; 
+  f_node[3] = 0.5*f[20]*s0*s1+0.5*f[10]*s1+0.5*f[9]*s0+0.5*f[4]; 
+  f_node[4] = 0.5*f[43]*s0*s1+0.5*f[27]*s1+0.5*f[26]*s0+0.5*f[15]; 
+  f_node[5] = 0.5*f[77]*s0*s1+0.5*f[62]*s1+0.5*f[61]*s0+0.5*f[40]; 
+  f_node[6] = 0.5*f[49]*s0*s1+0.5*f[33]*s1+0.5*f[32]*s0+0.5*f[17]; 
+  f_node[7] = 0.5*f[73]*s0*s1+0.5*f[56]*s1+0.5*f[55]*s0+0.5*f[36]; 
+  f_node[8] = 0.5*f[98]*s0*s1+0.5*f[87]*s1+0.5*f[86]*s0+0.5*f[66]; 
+  f_node[9] = 0.5*f[19]*s0*s1+0.5*f[8]*s1+0.5*f[7]*s0+0.5*f[3]; 
+  f_node[10] = 0.5*f[42]*s0*s1+0.5*f[25]*s1+0.5*f[24]*s0+0.5*f[14]; 
+  f_node[11] = 0.5*f[76]*s0*s1+0.5*f[60]*s1+0.5*f[59]*s0+0.5*f[39]; 
+  f_node[12] = 0.5*f[41]*s0*s1+0.5*f[22]*s1+0.5*f[21]*s0+0.5*f[11]; 
+  f_node[13] = 0.5*f[67]*s0*s1+0.5*f[45]*s1+0.5*f[44]*s0+0.5*f[28]; 
+  f_node[14] = 0.5*f[91]*s0*s1+0.5*f[79]*s1+0.5*f[78]*s0+0.5*f[63]; 
+  f_node[15] = 0.5*f[69]*s0*s1+0.5*f[51]*s1+0.5*f[50]*s0+0.5*f[34]; 
+  f_node[16] = 0.5*f[90]*s0*s1+0.5*f[75]*s1+0.5*f[74]*s0+0.5*f[57]; 
+  f_node[17] = 0.5*f[104]*s0*s1+0.5*f[100]*s1+0.5*f[99]*s0+0.5*f[88]; 
+  f_node[18] = 0.5*f[46]*s0*s1+0.5*f[30]*s1+0.5*f[29]*s0+0.5*f[16]; 
+  f_node[19] = 0.5*f[70]*s0*s1+0.5*f[53]*s1+0.5*f[52]*s0+0.5*f[35]; 
+  f_node[20] = 0.5*f[95]*s0*s1+0.5*f[84]*s1+0.5*f[83]*s0+0.5*f[65]; 
+  f_node[21] = 0.5*f[68]*s0*s1+0.5*f[48]*s1+0.5*f[47]*s0+0.5*f[31]; 
+  f_node[22] = 0.5*f[89]*s0*s1+0.5*f[72]*s1+0.5*f[71]*s0+0.5*f[54]; 
+  f_node[23] = 0.5*f[103]*s0*s1+0.5*f[97]*s1+0.5*f[96]*s0+0.5*f[85]; 
+  f_node[24] = 0.5*f[92]*s0*s1+0.5*f[81]*s1+0.5*f[80]*s0+0.5*f[64]; 
+  f_node[25] = 0.5*f[102]*s0*s1+0.5*f[94]*s1+0.5*f[93]*s0+0.5*f[82]; 
+  f_node[26] = 0.5*f[107]*s0*s1+0.5*f[106]*s1+0.5*f[105]*s0+0.5*f[101]; 
+  h_node[0] = 0.5*hamil[6]*s0*s1+0.5*hamil[2]*s1+0.5*hamil[1]*s0+0.5*hamil[0]; 
+  h_node[1] = 0.5*hamil[23]*s0*s1+0.5*hamil[13]*s1+0.5*hamil[12]*s0+0.5*hamil[5]; 
+  h_node[2] = 0.5*hamil[58]*s0*s1+0.5*hamil[38]*s1+0.5*hamil[37]*s0+0.5*hamil[18]; 
+  h_node[3] = 0.5*hamil[20]*s0*s1+0.5*hamil[10]*s1+0.5*hamil[9]*s0+0.5*hamil[4]; 
+  h_node[4] = 0.5*hamil[43]*s0*s1+0.5*hamil[27]*s1+0.5*hamil[26]*s0+0.5*hamil[15]; 
+  h_node[5] = 0.5*hamil[77]*s0*s1+0.5*hamil[62]*s1+0.5*hamil[61]*s0+0.5*hamil[40]; 
+  h_node[6] = 0.5*hamil[49]*s0*s1+0.5*hamil[33]*s1+0.5*hamil[32]*s0+0.5*hamil[17]; 
+  h_node[7] = 0.5*hamil[73]*s0*s1+0.5*hamil[56]*s1+0.5*hamil[55]*s0+0.5*hamil[36]; 
+  h_node[8] = 0.5*hamil[98]*s0*s1+0.5*hamil[87]*s1+0.5*hamil[86]*s0+0.5*hamil[66]; 
+  h_node[9] = 0.5*hamil[19]*s0*s1+0.5*hamil[8]*s1+0.5*hamil[7]*s0+0.5*hamil[3]; 
+  h_node[10] = 0.5*hamil[42]*s0*s1+0.5*hamil[25]*s1+0.5*hamil[24]*s0+0.5*hamil[14]; 
+  h_node[11] = 0.5*hamil[76]*s0*s1+0.5*hamil[60]*s1+0.5*hamil[59]*s0+0.5*hamil[39]; 
+  h_node[12] = 0.5*hamil[41]*s0*s1+0.5*hamil[22]*s1+0.5*hamil[21]*s0+0.5*hamil[11]; 
+  h_node[13] = 0.5*hamil[67]*s0*s1+0.5*hamil[45]*s1+0.5*hamil[44]*s0+0.5*hamil[28]; 
+  h_node[14] = 0.5*hamil[91]*s0*s1+0.5*hamil[79]*s1+0.5*hamil[78]*s0+0.5*hamil[63]; 
+  h_node[15] = 0.5*hamil[69]*s0*s1+0.5*hamil[51]*s1+0.5*hamil[50]*s0+0.5*hamil[34]; 
+  h_node[16] = 0.5*hamil[90]*s0*s1+0.5*hamil[75]*s1+0.5*hamil[74]*s0+0.5*hamil[57]; 
+  h_node[17] = 0.5*hamil[104]*s0*s1+0.5*hamil[100]*s1+0.5*hamil[99]*s0+0.5*hamil[88]; 
+  h_node[18] = 0.5*hamil[46]*s0*s1+0.5*hamil[30]*s1+0.5*hamil[29]*s0+0.5*hamil[16]; 
+  h_node[19] = 0.5*hamil[70]*s0*s1+0.5*hamil[53]*s1+0.5*hamil[52]*s0+0.5*hamil[35]; 
+  h_node[20] = 0.5*hamil[95]*s0*s1+0.5*hamil[84]*s1+0.5*hamil[83]*s0+0.5*hamil[65]; 
+  h_node[21] = 0.5*hamil[68]*s0*s1+0.5*hamil[48]*s1+0.5*hamil[47]*s0+0.5*hamil[31]; 
+  h_node[22] = 0.5*hamil[89]*s0*s1+0.5*hamil[72]*s1+0.5*hamil[71]*s0+0.5*hamil[54]; 
+  h_node[23] = 0.5*hamil[103]*s0*s1+0.5*hamil[97]*s1+0.5*hamil[96]*s0+0.5*hamil[85]; 
+  h_node[24] = 0.5*hamil[92]*s0*s1+0.5*hamil[81]*s1+0.5*hamil[80]*s0+0.5*hamil[64]; 
+  h_node[25] = 0.5*hamil[102]*s0*s1+0.5*hamil[94]*s1+0.5*hamil[93]*s0+0.5*hamil[82]; 
+  h_node[26] = 0.5*hamil[107]*s0*s1+0.5*hamil[106]*s1+0.5*hamil[105]*s0+0.5*hamil[101]; 
+  const double m2q = f_node[26]*h_node[26]+f_node[25]*h_node[25]+f_node[24]*h_node[24]+f_node[23]*h_node[23]+f_node[22]*h_node[22]+f_node[21]*h_node[21]+f_node[20]*h_node[20]+f_node[19]*h_node[19]+f_node[18]*h_node[18]+f_node[17]*h_node[17]+f_node[16]*h_node[16]+f_node[15]*h_node[15]+f_node[14]*h_node[14]+f_node[13]*h_node[13]+f_node[12]*h_node[12]+f_node[11]*h_node[11]+f_node[10]*h_node[10]+f_node[9]*h_node[9]+f_node[8]*h_node[8]+f_node[7]*h_node[7]+f_node[6]*h_node[6]+f_node[5]*h_node[5]+f_node[4]*h_node[4]+f_node[3]*h_node[3]+f_node[2]*h_node[2]+f_node[1]*h_node[1]+f_node[0]*h_node[0]; 
+  out[16] += 0.5*m2q*volFact; 
+  out[17] += 0.5*m2q*s0*volFact; 
+  out[18] += 0.5*m2q*s1*volFact; 
+  out[19] += 0.5*m2q*s0*s1*volFact; 
+  } 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_phase_int_five_moments_2x3v_tensor_p1(const double *w, const double *dxv, const int *idx, 
     const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
@@ -490,8 +550,8 @@ GKYL_CU_DH void mom_vlasov_hamil_phase_int_five_moments_2x3v_tensor_p1(const dou
   const double *vmap_vy = &vmap[4]; 
   const double *vmap_vz = &vmap[8]; 
   out[0] += 5.656854249492382*f[0]*volFact; 
-  out[1] += (4.0*vmap_vx[2]*f[16]+4.0*vmap_vx[1]*f[3]+4.0*f[0]*vmap_vx[0])*volFact; 
-  out[2] += (4.0*vmap_vy[2]*f[17]+4.0*vmap_vy[1]*f[4]+4.0*f[0]*vmap_vy[0])*volFact; 
-  out[3] += (4.0*vmap_vz[2]*f[18]+4.0*vmap_vz[1]*f[5]+4.0*f[0]*vmap_vz[0])*volFact; 
-  out[4] += (f[107]*hamil[107]+f[106]*hamil[106]+f[105]*hamil[105]+f[104]*hamil[104]+f[103]*hamil[103]+f[102]*hamil[102]+f[101]*hamil[101]+f[100]*hamil[100]+f[99]*hamil[99]+f[98]*hamil[98]+f[97]*hamil[97]+f[96]*hamil[96]+f[95]*hamil[95]+f[94]*hamil[94]+f[93]*hamil[93]+f[92]*hamil[92]+f[91]*hamil[91]+f[90]*hamil[90]+f[89]*hamil[89]+f[88]*hamil[88]+f[87]*hamil[87]+f[86]*hamil[86]+f[85]*hamil[85]+f[84]*hamil[84]+f[83]*hamil[83]+f[82]*hamil[82]+f[81]*hamil[81]+f[80]*hamil[80]+f[79]*hamil[79]+f[78]*hamil[78]+f[77]*hamil[77]+f[76]*hamil[76]+f[75]*hamil[75]+f[74]*hamil[74]+f[73]*hamil[73]+f[72]*hamil[72]+f[71]*hamil[71]+f[70]*hamil[70]+f[69]*hamil[69]+f[68]*hamil[68]+f[67]*hamil[67]+f[66]*hamil[66]+f[65]*hamil[65]+f[64]*hamil[64]+f[63]*hamil[63]+f[62]*hamil[62]+f[61]*hamil[61]+f[60]*hamil[60]+f[59]*hamil[59]+f[58]*hamil[58]+f[57]*hamil[57]+f[56]*hamil[56]+f[55]*hamil[55]+f[54]*hamil[54]+f[53]*hamil[53]+f[52]*hamil[52]+f[51]*hamil[51]+f[50]*hamil[50]+f[49]*hamil[49]+f[48]*hamil[48]+f[47]*hamil[47]+f[46]*hamil[46]+f[45]*hamil[45]+f[44]*hamil[44]+f[43]*hamil[43]+f[42]*hamil[42]+f[41]*hamil[41]+f[40]*hamil[40]+f[39]*hamil[39]+f[38]*hamil[38]+f[37]*hamil[37]+f[36]*hamil[36]+f[35]*hamil[35]+f[34]*hamil[34]+f[33]*hamil[33]+f[32]*hamil[32]+f[31]*hamil[31]+f[30]*hamil[30]+f[29]*hamil[29]+f[28]*hamil[28]+f[27]*hamil[27]+f[26]*hamil[26]+f[25]*hamil[25]+f[24]*hamil[24]+f[23]*hamil[23]+f[22]*hamil[22]+f[21]*hamil[21]+f[20]*hamil[20]+f[19]*hamil[19]+f[18]*hamil[18]+f[17]*hamil[17]+f[16]*hamil[16]+f[15]*hamil[15]+f[14]*hamil[14]+f[13]*hamil[13]+f[12]*hamil[12]+f[11]*hamil[11]+f[10]*hamil[10]+f[9]*hamil[9]+f[8]*hamil[8]+f[7]*hamil[7]+f[6]*hamil[6]+f[5]*hamil[5]+f[4]*hamil[4]+f[3]*hamil[3]+f[2]*hamil[2]+f[1]*hamil[1]+f[0]*hamil[0])*volFact; 
+  out[1] += 4.0*vmap_vx[2]*f[16]*volFact+4.0*vmap_vx[1]*f[3]*volFact+4.0*f[0]*vmap_vx[0]*volFact; 
+  out[2] += 4.0*vmap_vy[2]*f[17]*volFact+4.0*vmap_vy[1]*f[4]*volFact+4.0*f[0]*vmap_vy[0]*volFact; 
+  out[3] += 4.0*vmap_vz[2]*f[18]*volFact+4.0*vmap_vz[1]*f[5]*volFact+4.0*f[0]*vmap_vz[0]*volFact; 
+  out[4] += f[107]*hamil[107]*volFact+f[106]*hamil[106]*volFact+f[105]*hamil[105]*volFact+f[104]*hamil[104]*volFact+f[103]*hamil[103]*volFact+f[102]*hamil[102]*volFact+f[101]*hamil[101]*volFact+f[100]*hamil[100]*volFact+f[99]*hamil[99]*volFact+f[98]*hamil[98]*volFact+f[97]*hamil[97]*volFact+f[96]*hamil[96]*volFact+f[95]*hamil[95]*volFact+f[94]*hamil[94]*volFact+f[93]*hamil[93]*volFact+f[92]*hamil[92]*volFact+f[91]*hamil[91]*volFact+f[90]*hamil[90]*volFact+f[89]*hamil[89]*volFact+f[88]*hamil[88]*volFact+f[87]*hamil[87]*volFact+f[86]*hamil[86]*volFact+f[85]*hamil[85]*volFact+f[84]*hamil[84]*volFact+f[83]*hamil[83]*volFact+f[82]*hamil[82]*volFact+f[81]*hamil[81]*volFact+f[80]*hamil[80]*volFact+f[79]*hamil[79]*volFact+f[78]*hamil[78]*volFact+f[77]*hamil[77]*volFact+f[76]*hamil[76]*volFact+f[75]*hamil[75]*volFact+f[74]*hamil[74]*volFact+f[73]*hamil[73]*volFact+f[72]*hamil[72]*volFact+f[71]*hamil[71]*volFact+f[70]*hamil[70]*volFact+f[69]*hamil[69]*volFact+f[68]*hamil[68]*volFact+f[67]*hamil[67]*volFact+f[66]*hamil[66]*volFact+f[65]*hamil[65]*volFact+f[64]*hamil[64]*volFact+f[63]*hamil[63]*volFact+f[62]*hamil[62]*volFact+f[61]*hamil[61]*volFact+f[60]*hamil[60]*volFact+f[59]*hamil[59]*volFact+f[58]*hamil[58]*volFact+f[57]*hamil[57]*volFact+f[56]*hamil[56]*volFact+f[55]*hamil[55]*volFact+f[54]*hamil[54]*volFact+f[53]*hamil[53]*volFact+f[52]*hamil[52]*volFact+f[51]*hamil[51]*volFact+f[50]*hamil[50]*volFact+f[49]*hamil[49]*volFact+f[48]*hamil[48]*volFact+f[47]*hamil[47]*volFact+f[46]*hamil[46]*volFact+f[45]*hamil[45]*volFact+f[44]*hamil[44]*volFact+f[43]*hamil[43]*volFact+f[42]*hamil[42]*volFact+f[41]*hamil[41]*volFact+f[40]*hamil[40]*volFact+f[39]*hamil[39]*volFact+f[38]*hamil[38]*volFact+f[37]*hamil[37]*volFact+f[36]*hamil[36]*volFact+f[35]*hamil[35]*volFact+f[34]*hamil[34]*volFact+f[33]*hamil[33]*volFact+f[32]*hamil[32]*volFact+f[31]*hamil[31]*volFact+f[30]*hamil[30]*volFact+f[29]*hamil[29]*volFact+f[28]*hamil[28]*volFact+f[27]*hamil[27]*volFact+f[26]*hamil[26]*volFact+f[25]*hamil[25]*volFact+f[24]*hamil[24]*volFact+f[23]*hamil[23]*volFact+f[22]*hamil[22]*volFact+f[21]*hamil[21]*volFact+f[20]*hamil[20]*volFact+f[19]*hamil[19]*volFact+f[18]*hamil[18]*volFact+f[17]*hamil[17]*volFact+f[16]*hamil[16]*volFact+f[15]*hamil[15]*volFact+f[14]*hamil[14]*volFact+f[13]*hamil[13]*volFact+f[12]*hamil[12]*volFact+f[11]*hamil[11]*volFact+f[10]*hamil[10]*volFact+f[9]*hamil[9]*volFact+f[8]*hamil[8]*volFact+f[7]*hamil[7]*volFact+f[6]*hamil[6]*volFact+f[5]*hamil[5]*volFact+f[4]*hamil[4]*volFact+f[3]*hamil[3]*volFact+f[2]*hamil[2]*volFact+f[1]*hamil[1]*volFact+f[0]*hamil[0]*volFact; 
 } 

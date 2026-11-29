@@ -76,17 +76,17 @@ GKYL_CU_DH void mom_vlasov_hamil_vel_dense_five_moments_2x1v_tensor_p1(const dou
   double volFact = dxv[2]/2; 
   const double *vmap_vx = &vmap[0]; 
   out[0] += 1.4142135623730951*f[0]*volFact; 
+  out[4] += vmap_vx[2]*f[7]*volFact+vmap_vx[1]*f[3]*volFact+f[0]*vmap_vx[0]*volFact; 
+  out[8] += hamil[2]*f[7]*volFact+hamil[1]*f[3]*volFact+f[0]*hamil[0]*volFact; 
   out[1] += 1.4142135623730951*f[1]*volFact; 
+  out[5] += vmap_vx[2]*f[9]*volFact+vmap_vx[1]*f[5]*volFact+vmap_vx[0]*f[1]*volFact; 
+  out[9] += hamil[2]*f[9]*volFact+hamil[1]*f[5]*volFact+hamil[0]*f[1]*volFact; 
   out[2] += 1.4142135623730951*f[2]*volFact; 
+  out[6] += vmap_vx[2]*f[10]*volFact+vmap_vx[1]*f[6]*volFact+vmap_vx[0]*f[2]*volFact; 
+  out[10] += hamil[2]*f[10]*volFact+hamil[1]*f[6]*volFact+hamil[0]*f[2]*volFact; 
   out[3] += 1.4142135623730951*f[4]*volFact; 
-  out[4] += (vmap_vx[2]*f[7]+vmap_vx[1]*f[3]+f[0]*vmap_vx[0])*volFact; 
-  out[5] += (1.0000000000000002*vmap_vx[2]*f[9]+vmap_vx[1]*f[5]+vmap_vx[0]*f[1])*volFact; 
-  out[6] += (1.0000000000000002*vmap_vx[2]*f[10]+vmap_vx[1]*f[6]+vmap_vx[0]*f[2])*volFact; 
-  out[7] += (vmap_vx[2]*f[11]+vmap_vx[1]*f[8]+vmap_vx[0]*f[4])*volFact; 
-  out[8] += (hamil[2]*f[7]+hamil[1]*f[3]+f[0]*hamil[0])*volFact; 
-  out[9] += (1.0000000000000002*hamil[2]*f[9]+hamil[1]*f[5]+hamil[0]*f[1])*volFact; 
-  out[10] += (1.0000000000000002*hamil[2]*f[10]+hamil[1]*f[6]+hamil[0]*f[2])*volFact; 
-  out[11] += (hamil[2]*f[11]+hamil[1]*f[8]+hamil[0]*f[4])*volFact; 
+  out[7] += vmap_vx[2]*f[11]*volFact+vmap_vx[1]*f[8]*volFact+vmap_vx[0]*f[4]*volFact; 
+  out[11] += hamil[2]*f[11]*volFact+hamil[1]*f[8]*volFact+hamil[0]*f[4]*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_vel_dense_int_five_moments_2x1v_tensor_p1(const double *w, const double *dxv, const int *idx, 
     const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
@@ -94,8 +94,8 @@ GKYL_CU_DH void mom_vlasov_hamil_vel_dense_int_five_moments_2x1v_tensor_p1(const
   double volFact = dxv[0]*dxv[1]*dxv[2]*0.125; 
   const double *vmap_vx = &vmap[0]; 
   out[0] += 2.8284271247461907*f[0]*volFact; 
-  out[1] += (2.0*vmap_vx[2]*f[7]+2.0*vmap_vx[1]*f[3]+2.0*f[0]*vmap_vx[0])*volFact; 
-  out[2] += (2.0*hamil[2]*f[7]+2.0*hamil[1]*f[3]+2.0*f[0]*hamil[0])*volFact; 
+  out[1] += 2.0*vmap_vx[2]*f[7]*volFact+2.0*vmap_vx[1]*f[3]*volFact+2.0*f[0]*vmap_vx[0]*volFact; 
+  out[2] += 2.0*hamil[2]*f[7]*volFact+2.0*hamil[1]*f[3]*volFact+2.0*f[0]*hamil[0]*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_M0_upper_2x1v_tensor_p1(const double *w, const double *dxv, const int *idx, 
     const double *vmap, const double *jacob_vel, double v_thresh, double f_thresh, const double *f, double* GKYL_RESTRICT out) 
@@ -214,14 +214,26 @@ GKYL_CU_DH void mom_vlasov_hamil_phase_five_moments_2x1v_tensor_p1(const double 
   out[1] += 1.4142135623730951*f[1]*volFact; 
   out[2] += 1.4142135623730951*f[2]*volFact; 
   out[3] += 1.4142135623730951*f[4]*volFact; 
-  out[4] += (vmap_vx[2]*f[7]+vmap_vx[1]*f[3]+f[0]*vmap_vx[0])*volFact; 
-  out[5] += (1.0000000000000002*vmap_vx[2]*f[9]+vmap_vx[1]*f[5]+vmap_vx[0]*f[1])*volFact; 
-  out[6] += (1.0000000000000002*vmap_vx[2]*f[10]+vmap_vx[1]*f[6]+vmap_vx[0]*f[2])*volFact; 
-  out[7] += (vmap_vx[2]*f[11]+vmap_vx[1]*f[8]+vmap_vx[0]*f[4])*volFact; 
-  out[8] += (0.5*f[11]*hamil[11]+0.5*f[10]*hamil[10]+0.5*f[9]*hamil[9]+0.5*f[8]*hamil[8]+0.5*f[7]*hamil[7]+0.5*f[6]*hamil[6]+0.5*f[5]*hamil[5]+0.5*f[4]*hamil[4]+0.5*f[3]*hamil[3]+0.5*f[2]*hamil[2]+0.5*f[1]*hamil[1]+0.5*f[0]*hamil[0])*volFact; 
-  out[9] += (0.5000000000000001*f[10]*hamil[11]+0.5000000000000001*hamil[10]*f[11]+0.5000000000000001*f[7]*hamil[9]+0.5000000000000001*hamil[7]*f[9]+0.5*f[6]*hamil[8]+0.5*hamil[6]*f[8]+0.5*f[3]*hamil[5]+0.5*hamil[3]*f[5]+0.5*f[2]*hamil[4]+0.5*hamil[2]*f[4]+0.5*f[0]*hamil[1]+0.5*hamil[0]*f[1])*volFact; 
-  out[10] += (0.5000000000000001*f[9]*hamil[11]+0.5000000000000001*hamil[9]*f[11]+0.5000000000000001*f[7]*hamil[10]+0.5000000000000001*hamil[7]*f[10]+0.5*f[5]*hamil[8]+0.5*hamil[5]*f[8]+0.5*f[3]*hamil[6]+0.5*hamil[3]*f[6]+0.5*f[1]*hamil[4]+0.5*hamil[1]*f[4]+0.5*f[0]*hamil[2]+0.5*hamil[0]*f[2])*volFact; 
-  out[11] += (0.5*f[7]*hamil[11]+0.5*hamil[7]*f[11]+0.5*f[9]*hamil[10]+0.5*hamil[9]*f[10]+0.5*f[3]*hamil[8]+0.5*hamil[3]*f[8]+0.5*f[5]*hamil[6]+0.5*hamil[5]*f[6]+0.5*f[0]*hamil[4]+0.5*hamil[0]*f[4]+0.5*f[1]*hamil[2]+0.5*hamil[1]*f[2])*volFact; 
+  out[4] += vmap_vx[2]*f[7]*volFact+vmap_vx[1]*f[3]*volFact+f[0]*vmap_vx[0]*volFact; 
+  out[5] += vmap_vx[2]*f[9]*volFact+vmap_vx[1]*f[5]*volFact+vmap_vx[0]*f[1]*volFact; 
+  out[6] += vmap_vx[2]*f[10]*volFact+vmap_vx[1]*f[6]*volFact+vmap_vx[0]*f[2]*volFact; 
+  out[7] += vmap_vx[2]*f[11]*volFact+vmap_vx[1]*f[8]*volFact+vmap_vx[0]*f[4]*volFact; 
+  for (int q = 0; q < 4; ++q) { 
+  const double s0 = ((q >> 1) & 1) ? 1.0 : -1.0; 
+  const double s1 = ((q >> 0) & 1) ? 1.0 : -1.0; 
+  double f_node[3], h_node[3]; 
+  f_node[0] = 0.5*f[4]*s0*s1+0.5*f[2]*s1+0.5*f[1]*s0+0.5*f[0]; 
+  f_node[1] = 0.5*f[8]*s0*s1+0.5*f[6]*s1+0.5*f[5]*s0+0.5*f[3]; 
+  f_node[2] = 0.5*f[11]*s0*s1+0.5*f[10]*s1+0.5*f[9]*s0+0.5*f[7]; 
+  h_node[0] = 0.5*hamil[4]*s0*s1+0.5*hamil[2]*s1+0.5*hamil[1]*s0+0.5*hamil[0]; 
+  h_node[1] = 0.5*hamil[8]*s0*s1+0.5*hamil[6]*s1+0.5*hamil[5]*s0+0.5*hamil[3]; 
+  h_node[2] = 0.5*hamil[11]*s0*s1+0.5*hamil[10]*s1+0.5*hamil[9]*s0+0.5*hamil[7]; 
+  const double m2q = f_node[2]*h_node[2]+f_node[1]*h_node[1]+f_node[0]*h_node[0]; 
+  out[8] += 0.5*m2q*volFact; 
+  out[9] += 0.5*m2q*s0*volFact; 
+  out[10] += 0.5*m2q*s1*volFact; 
+  out[11] += 0.5*m2q*s0*s1*volFact; 
+  } 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_phase_int_five_moments_2x1v_tensor_p1(const double *w, const double *dxv, const int *idx, 
     const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
@@ -229,6 +241,6 @@ GKYL_CU_DH void mom_vlasov_hamil_phase_int_five_moments_2x1v_tensor_p1(const dou
   double volFact = dxv[0]*dxv[1]*dxv[2]*0.125; 
   const double *vmap_vx = &vmap[0]; 
   out[0] += 2.8284271247461907*f[0]*volFact; 
-  out[1] += (2.0*vmap_vx[2]*f[7]+2.0*vmap_vx[1]*f[3]+2.0*f[0]*vmap_vx[0])*volFact; 
-  out[2] += (f[11]*hamil[11]+f[10]*hamil[10]+f[9]*hamil[9]+f[8]*hamil[8]+f[7]*hamil[7]+f[6]*hamil[6]+f[5]*hamil[5]+f[4]*hamil[4]+f[3]*hamil[3]+f[2]*hamil[2]+f[1]*hamil[1]+f[0]*hamil[0])*volFact; 
+  out[1] += 2.0*vmap_vx[2]*f[7]*volFact+2.0*vmap_vx[1]*f[3]*volFact+2.0*f[0]*vmap_vx[0]*volFact; 
+  out[2] += f[11]*hamil[11]*volFact+f[10]*hamil[10]*volFact+f[9]*hamil[9]*volFact+f[8]*hamil[8]*volFact+f[7]*hamil[7]*volFact+f[6]*hamil[6]*volFact+f[5]*hamil[5]*volFact+f[4]*hamil[4]*volFact+f[3]*hamil[3]*volFact+f[2]*hamil[2]*volFact+f[1]*hamil[1]*volFact+f[0]*hamil[0]*volFact; 
 } 

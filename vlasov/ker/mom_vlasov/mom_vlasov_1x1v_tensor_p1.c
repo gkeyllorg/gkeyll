@@ -66,11 +66,11 @@ GKYL_CU_DH void mom_vlasov_hamil_vel_dense_five_moments_1x1v_tensor_p1(const dou
   double volFact = dxv[1]/2; 
   const double *vmap_vx = &vmap[0]; 
   out[0] += 1.4142135623730951*f[0]*volFact; 
+  out[2] += vmap_vx[2]*f[4]*volFact+vmap_vx[1]*f[2]*volFact+f[0]*vmap_vx[0]*volFact; 
+  out[4] += hamil[2]*f[4]*volFact+hamil[1]*f[2]*volFact+f[0]*hamil[0]*volFact; 
   out[1] += 1.4142135623730951*f[1]*volFact; 
-  out[2] += (vmap_vx[2]*f[4]+vmap_vx[1]*f[2]+f[0]*vmap_vx[0])*volFact; 
-  out[3] += (1.0000000000000002*vmap_vx[2]*f[5]+vmap_vx[1]*f[3]+vmap_vx[0]*f[1])*volFact; 
-  out[4] += (hamil[2]*f[4]+hamil[1]*f[2]+f[0]*hamil[0])*volFact; 
-  out[5] += (1.0000000000000002*hamil[2]*f[5]+hamil[1]*f[3]+hamil[0]*f[1])*volFact; 
+  out[3] += vmap_vx[2]*f[5]*volFact+vmap_vx[1]*f[3]*volFact+vmap_vx[0]*f[1]*volFact; 
+  out[5] += hamil[2]*f[5]*volFact+hamil[1]*f[3]*volFact+hamil[0]*f[1]*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_vel_dense_int_five_moments_1x1v_tensor_p1(const double *w, const double *dxv, const int *idx, 
     const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
@@ -78,8 +78,8 @@ GKYL_CU_DH void mom_vlasov_hamil_vel_dense_int_five_moments_1x1v_tensor_p1(const
   double volFact = dxv[0]*dxv[1]*0.25; 
   const double *vmap_vx = &vmap[0]; 
   out[0] += 2.0*f[0]*volFact; 
-  out[1] += (1.4142135623730951*vmap_vx[2]*f[4]+1.4142135623730951*vmap_vx[1]*f[2]+1.4142135623730951*f[0]*vmap_vx[0])*volFact; 
-  out[2] += (1.4142135623730951*hamil[2]*f[4]+1.4142135623730951*hamil[1]*f[2]+1.4142135623730951*f[0]*hamil[0])*volFact; 
+  out[1] += 1.4142135623730951*vmap_vx[2]*f[4]*volFact+1.4142135623730951*vmap_vx[1]*f[2]*volFact+1.4142135623730951*f[0]*vmap_vx[0]*volFact; 
+  out[2] += 1.4142135623730951*hamil[2]*f[4]*volFact+1.4142135623730951*hamil[1]*f[2]*volFact+1.4142135623730951*f[0]*hamil[0]*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_M0_upper_1x1v_tensor_p1(const double *w, const double *dxv, const int *idx, 
     const double *vmap, const double *jacob_vel, double v_thresh, double f_thresh, const double *f, double* GKYL_RESTRICT out) 
@@ -171,10 +171,21 @@ GKYL_CU_DH void mom_vlasov_hamil_phase_five_moments_1x1v_tensor_p1(const double 
   const double *vmap_vx = &vmap[0]; 
   out[0] += 1.4142135623730951*f[0]*volFact; 
   out[1] += 1.4142135623730951*f[1]*volFact; 
-  out[2] += (vmap_vx[2]*f[4]+vmap_vx[1]*f[2]+f[0]*vmap_vx[0])*volFact; 
-  out[3] += (1.0000000000000002*vmap_vx[2]*f[5]+vmap_vx[1]*f[3]+vmap_vx[0]*f[1])*volFact; 
-  out[4] += (0.7071067811865475*f[5]*hamil[5]+0.7071067811865475*f[4]*hamil[4]+0.7071067811865475*f[3]*hamil[3]+0.7071067811865475*f[2]*hamil[2]+0.7071067811865475*f[1]*hamil[1]+0.7071067811865475*f[0]*hamil[0])*volFact; 
-  out[5] += (0.7071067811865475*f[4]*hamil[5]+0.7071067811865475*hamil[4]*f[5]+0.7071067811865475*f[2]*hamil[3]+0.7071067811865475*hamil[2]*f[3]+0.7071067811865475*f[0]*hamil[1]+0.7071067811865475*hamil[0]*f[1])*volFact; 
+  out[2] += vmap_vx[2]*f[4]*volFact+vmap_vx[1]*f[2]*volFact+f[0]*vmap_vx[0]*volFact; 
+  out[3] += vmap_vx[2]*f[5]*volFact+vmap_vx[1]*f[3]*volFact+vmap_vx[0]*f[1]*volFact; 
+  for (int q = 0; q < 2; ++q) { 
+  const double s0 = ((q >> 0) & 1) ? 1.0 : -1.0; 
+  double f_node[3], h_node[3]; 
+  f_node[0] = 0.7071067811865475*f[1]*s0+0.7071067811865475*f[0]; 
+  f_node[1] = 0.7071067811865475*f[3]*s0+0.7071067811865475*f[2]; 
+  f_node[2] = 0.7071067811865475*f[5]*s0+0.7071067811865475*f[4]; 
+  h_node[0] = 0.7071067811865475*hamil[1]*s0+0.7071067811865475*hamil[0]; 
+  h_node[1] = 0.7071067811865475*hamil[3]*s0+0.7071067811865475*hamil[2]; 
+  h_node[2] = 0.7071067811865475*hamil[5]*s0+0.7071067811865475*hamil[4]; 
+  const double m2q = f_node[2]*h_node[2]+f_node[1]*h_node[1]+f_node[0]*h_node[0]; 
+  out[4] += 0.7071067811865475*m2q*volFact; 
+  out[5] += 0.7071067811865475*m2q*s0*volFact; 
+  } 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_phase_int_five_moments_1x1v_tensor_p1(const double *w, const double *dxv, const int *idx, 
     const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
@@ -182,6 +193,6 @@ GKYL_CU_DH void mom_vlasov_hamil_phase_int_five_moments_1x1v_tensor_p1(const dou
   double volFact = dxv[0]*dxv[1]*0.25; 
   const double *vmap_vx = &vmap[0]; 
   out[0] += 2.0*f[0]*volFact; 
-  out[1] += (1.4142135623730951*vmap_vx[2]*f[4]+1.4142135623730951*vmap_vx[1]*f[2]+1.4142135623730951*f[0]*vmap_vx[0])*volFact; 
-  out[2] += (f[5]*hamil[5]+f[4]*hamil[4]+f[3]*hamil[3]+f[2]*hamil[2]+f[1]*hamil[1]+f[0]*hamil[0])*volFact; 
+  out[1] += 1.4142135623730951*vmap_vx[2]*f[4]*volFact+1.4142135623730951*vmap_vx[1]*f[2]*volFact+1.4142135623730951*f[0]*vmap_vx[0]*volFact; 
+  out[2] += f[5]*hamil[5]*volFact+f[4]*hamil[4]*volFact+f[3]*hamil[3]*volFact+f[2]*hamil[2]*volFact+f[1]*hamil[1]*volFact+f[0]*hamil[0]*volFact; 
 } 
