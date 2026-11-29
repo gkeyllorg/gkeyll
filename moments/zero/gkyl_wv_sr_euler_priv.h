@@ -468,6 +468,35 @@ sr_euler_riemann_sides(
  * Lax waves: two waves at -+alpha, alpha the largest |lambda| of the two states (floored at DBL_MIN
  * for a pair of cold states at rest).
  *
+ * @param ql Left state.
+ * @param qr Right state.
+ * @param fl Flux of ql.
+ * @param fr Flux of qr.
+ * @param lam Characteristic speeds of the two states (see sr_euler_riemann_sides).
+ * @param waves On output, 2 waves.
+ * @param s On output, 2 speeds.
+ * @return Largest absolute wave speed.
+ */
+GKYL_CU_DH static inline double
+sr_euler_lax_waves(
+  const double *ql, const double *qr, const double *fl, const double *fr, const double *lam,
+  double *waves, double *s
+)
+{
+  double amax =
+    fmax(fmax(fmax(fabs(lam[0]), fabs(lam[1])), fmax(fabs(lam[2]), fabs(lam[3]))), DBL_MIN);
+  for (int i = 0; i < 5; ++i) {
+    waves[i] = 0.5 * ((qr[i] - ql[i]) - (fr[i] - fl[i]) / amax);
+    waves[5 + i] = 0.5 * ((qr[i] - ql[i]) + (fr[i] - fl[i]) / amax);
+  }
+  s[0] = -amax;
+  s[1] = amax;
+  return amax;
+}
+
+/**
+ * Lax waves of two states (recovers their primitive variables).
+ *
  * @param eqn Equation object.
  * @param ql Left state.
  * @param qr Right state.
@@ -484,15 +513,7 @@ sr_euler_wave_lax(
   struct sr_euler_prim pl, pr;
   double fl[5], fr[5], lam[4];
   sr_euler_riemann_sides(&wv->eos, ql, qr, &pl, &pr, fl, fr, lam);
-  double amax =
-    fmax(fmax(fmax(fabs(lam[0]), fabs(lam[1])), fmax(fabs(lam[2]), fabs(lam[3]))), DBL_MIN);
-  for (int i = 0; i < 5; ++i) {
-    waves[i] = 0.5 * ((qr[i] - ql[i]) - (fr[i] - fl[i]) / amax);
-    waves[5 + i] = 0.5 * ((qr[i] - ql[i]) + (fr[i] - fl[i]) / amax);
-  }
-  s[0] = -amax;
-  s[1] = amax;
-  return amax;
+  return sr_euler_lax_waves(ql, qr, fl, fr, lam, waves, s);
 }
 
 /**
@@ -533,6 +554,33 @@ sr_euler_hll_state(
 /**
  * HLL waves: two waves at the Davis speeds.
  *
+ * @param ql Left state.
+ * @param qr Right state.
+ * @param fl Flux of ql.
+ * @param fr Flux of qr.
+ * @param lam Characteristic speeds of the two states (see sr_euler_riemann_sides).
+ * @param waves On output, 2 waves.
+ * @param s On output, 2 speeds.
+ * @return Largest absolute wave speed.
+ */
+GKYL_CU_DH static inline double
+sr_euler_hll_waves(
+  const double *ql, const double *qr, const double *fl, const double *fr, const double *lam,
+  double *waves, double *s
+)
+{
+  double qh[5];
+  sr_euler_hll_state(ql, qr, fl, fr, lam, &s[0], &s[1], qh);
+  for (int i = 0; i < 5; ++i) {
+    waves[i] = qh[i] - ql[i];
+    waves[5 + i] = qr[i] - qh[i];
+  }
+  return fmax(fabs(s[0]), fabs(s[1]));
+}
+
+/**
+ * HLL waves of two states (recovers their primitive variables).
+ *
  * @param eqn Equation object.
  * @param ql Left state.
  * @param qr Right state.
@@ -547,14 +595,9 @@ sr_euler_wave_hll(
 {
   const struct wv_sr_euler *wv = container_of(eqn, struct wv_sr_euler, eqn);
   struct sr_euler_prim pl, pr;
-  double fl[5], fr[5], lam[4], qh[5];
+  double fl[5], fr[5], lam[4];
   sr_euler_riemann_sides(&wv->eos, ql, qr, &pl, &pr, fl, fr, lam);
-  sr_euler_hll_state(ql, qr, fl, fr, lam, &s[0], &s[1], qh);
-  for (int i = 0; i < 5; ++i) {
-    waves[i] = qh[i] - ql[i];
-    waves[5 + i] = qr[i] - qh[i];
-  }
-  return fmax(fabs(s[0]), fabs(s[1]));
+  return sr_euler_hll_waves(ql, qr, fl, fr, lam, waves, s);
 }
 
 /**
@@ -595,22 +638,25 @@ sr_euler_hllc_star(
  * round-off in cold, ultra-relativistic, high-contrast pairs; in exact arithmetic the admissibility
  * bound was never needed in the Phase 0 tests.
  *
- * @param eqn Equation object.
  * @param ql Left state.
  * @param qr Right state.
+ * @param pl Primitive variables of ql.
+ * @param pr Primitive variables of qr.
+ * @param fl Flux of ql.
+ * @param fr Flux of qr.
+ * @param lam Characteristic speeds of the two states (see sr_euler_riemann_sides).
  * @param waves On output, 3 waves.
  * @param s On output, 3 speeds.
  * @return Largest absolute wave speed.
  */
-GKYL_CU_DH static double
-sr_euler_wave_hllc(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *waves, double *s
+GKYL_CU_DH static inline double
+sr_euler_hllc_waves(
+  const double *ql, const double *qr, const struct sr_euler_prim *pl,
+  const struct sr_euler_prim *pr, const double *fl, const double *fr, const double *lam,
+  double *waves, double *s
 )
 {
-  const struct wv_sr_euler *wv = container_of(eqn, struct wv_sr_euler, eqn);
-  struct sr_euler_prim pl, pr;
-  double fl[5], fr[5], lam[4], qh[5], fh[5];
-  sr_euler_riemann_sides(&wv->eos, ql, qr, &pl, &pr, fl, fr, lam);
+  double qh[5], fh[5];
   double sl, sr, ls;
   sr_euler_hll_state(ql, qr, fl, fr, lam, &sl, &sr, qh);
   double dl = sr - sl;
@@ -636,8 +682,8 @@ sr_euler_wave_hllc(
   double th_cond = fmin(fmax(r / (1.0e-6 * lmax + DBL_MIN) - 1.0, 0.0), 1.0);
   int use_star = th_cond > 0.0;
   double qsl[5], qsr[5];
-  sr_euler_hllc_star(ql, &pl, sl, 1.0 / (use_star ? sl - ls : 1.0), ls, ps, qsl);
-  sr_euler_hllc_star(qr, &pr, sr, 1.0 / (use_star ? sr - ls : 1.0), ls, ps, qsr);
+  sr_euler_hllc_star(ql, pl, sl, 1.0 / (use_star ? sl - ls : 1.0), ls, ps, qsl);
+  sr_euler_hllc_star(qr, pr, sr, 1.0 / (use_star ? sr - ls : 1.0), ls, ps, qsr);
   int ok = qh[0] > 0.0 && sr_euler_q(qh) > 0.0 && use_star;
   double th = fmin(sr_euler_theta_to_admissible(qh, qsl), sr_euler_theta_to_admissible(qh, qsr));
   th = ok ? fmin(fmin(fmax(th, 0.0), 1.0), th_cond) : 0.0;
@@ -652,6 +698,28 @@ sr_euler_wave_hllc(
   s[1] = ls;
   s[2] = sr;
   return fmax(fabs(sl), fabs(sr));
+}
+
+/**
+ * HLLC waves of two states (recovers their primitive variables).
+ *
+ * @param eqn Equation object.
+ * @param ql Left state.
+ * @param qr Right state.
+ * @param waves On output, 3 waves.
+ * @param s On output, 3 speeds.
+ * @return Largest absolute wave speed.
+ */
+GKYL_CU_DH static double
+sr_euler_wave_hllc(
+  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *waves, double *s
+)
+{
+  const struct wv_sr_euler *wv = container_of(eqn, struct wv_sr_euler, eqn);
+  struct sr_euler_prim pl, pr;
+  double fl[5], fr[5], lam[4];
+  sr_euler_riemann_sides(&wv->eos, ql, qr, &pl, &pr, fl, fr, lam);
+  return sr_euler_hllc_waves(ql, qr, &pl, &pr, fl, fr, lam, waves, s);
 }
 
 /**
@@ -677,6 +745,47 @@ sr_euler_qfluct_waves(int nwaves, const double *waves, const double *s, double *
       apdq[i] += sp * waves[5 * k + i];
     }
   }
+}
+
+/**
+ * Numerical flux F(q_l) + amdq of the Riemann solver of the object between two states in the frame
+ * of an interface (x along the normal), recovering the primitive variables of each state once: the
+ * flux of the DG surface terms.
+ *
+ * @param eqn Equation object.
+ * @param ql Left state.
+ * @param qr Right state.
+ * @param flux On output, the numerical flux.
+ * @return Largest absolute wave speed.
+ */
+GKYL_CU_DH static inline double
+sr_euler_numerical_flux(
+  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux
+)
+{
+  const struct wv_sr_euler *wv = container_of(eqn, struct wv_sr_euler, eqn);
+  struct sr_euler_prim pl, pr;
+  double fl[5], fr[5], lam[4], waves[15], s[3], amdq[5], apdq[5];
+  sr_euler_riemann_sides(&wv->eos, ql, qr, &pl, &pr, fl, fr, lam);
+  double smax = 0.0;
+  int nwaves = 2;
+  switch (wv->rp_type) {
+    case WV_SR_EULER_RP_HLLC:
+      smax = sr_euler_hllc_waves(ql, qr, &pl, &pr, fl, fr, lam, waves, s);
+      nwaves = 3;
+      break;
+    case WV_SR_EULER_RP_HLL:
+      smax = sr_euler_hll_waves(ql, qr, fl, fr, lam, waves, s);
+      break;
+    case WV_SR_EULER_RP_LAX:
+      smax = sr_euler_lax_waves(ql, qr, fl, fr, lam, waves, s);
+      break;
+  }
+  sr_euler_qfluct_waves(nwaves, waves, s, amdq, apdq);
+  for (int i = 0; i < 5; ++i) {
+    flux[i] = fl[i] + amdq[i];
+  }
+  return smax;
 }
 
 // Waves of each solver with the low-order fluxes of wave propagation (Lax), and their fluctuations.
