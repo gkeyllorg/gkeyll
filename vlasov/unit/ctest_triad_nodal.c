@@ -32,9 +32,10 @@
 //    at any configuration-space point and every velocity Gauss-Legendre node, J times the
 //    output equals the input (output equals J times the input);
 //  - the moment kernels (mom_vlasov_hamil_<rep>_{M1i,five_moments,int_five_moments}_*_tensor_p1):
-//    M0 = int psi_k Jf, M1i = (2/dv_i) int psi_k d_vi(H) F_i and M2 = int psi_k H Jf over the
-//    velocity cell (and the configuration-space cell for the integrated moments, psi_k = 1),
-//    F_i = Jf divided by the velocity-map Jacobian at the 3 Gauss-Legendre points along v_i;
+//    M1i = (2/dv_i) int psi_k d_vi(H) F_i, F_i = Jf divided by the velocity-map Jacobian at the 3
+//    Gauss-Legendre points along v_i; the five moments M0 = int psi_k Jf, int psi_k p_i Jf (p_i the
+//    velocity map) and M2 = int psi_k H Jf over the velocity cell (and the configuration-space cell
+//    for the integrated moments, psi_k = 1);
 //  - the velocity-space Hamiltonian streaming kernels (vlasov_hamil_<rep>_{vol,surf<d>,boundary_surf<d>}):
 //    sum_d (2/dx_d)(2/dv_d)/J_xd int d_xd(psi) d_vd(H) F_d over the cell, and on the faces x_d = -1, +1
 //    (2/dx_d)(2/dv_d) int psi d_vd(H) U with U the upwinded (on the sign of w_vd) F_d/J_xd of the cell
@@ -1022,10 +1023,11 @@ test_jacob_vel_factored(void)
   }
 }
 
-// Moment kernels, [rep][moment: M1i, five, int_five][cv] over tn_mcv.
+// Moment kernels, [rep][moment: M1i, five, int_five][cv] over tn_mcv. The M1i kernels take the
+// velocity-map Jacobian, the five-moment kernels the velocity map.
 typedef void (*tn_mom_t)(
-  const double *w, const double *dxv, const int *idx, const double *jacob_vel, const double *hamil,
-  const double *f, double *out
+  const double *w, const double *dxv, const int *idx, const double *jacob_or_vmap,
+  const double *hamil, const double *f, double *out
 );
 #define TN_MOM(r, m, cv) mom_vlasov_hamil_##r##_##m##_##cv##_tensor_p1
 #define TN_MOMS(r, m)                                                              \
@@ -1091,9 +1093,10 @@ tn_ref_mom(const struct tn_case *cs, int mom, double *out)
         out[k] += c * f;
       }
       for (int d = 0; d < vdim; ++d) {
-        out[(m1 + d) * stride + k] += c * (2.0 / cs->dxv[cdim + d]) *
-                                      tn_ham_grad(cs, cdim + d, z, &z[cdim]) *
-                                      tn_f_div(cs, z, d, -1);
+        out[(m1 + d) * stride + k] += mom == 0 ? c * (2.0 / cs->dxv[cdim + d]) *
+                                                   tn_ham_grad(cs, cdim + d, z, &z[cdim]) *
+                                                   tn_f_div(cs, z, d, -1) :
+                                                 c * tn_vmap(&cs->vmap[4 * d], z[cdim + d]) * f;
       }
       if (mom > 0) {
         out[(vdim + 1) * stride + k] += c * h * f;
@@ -1119,7 +1122,7 @@ test_mom_factored(void)
         tn_case_init(&cs, (enum tn_rep)r, cdim, vdim);
         double out[64] = {0}, ref[64];
         int idx[6] = {0};
-        kern(cs.w, cs.dxv, idx, cs.jacob_vel, cs.hamil, cs.f, out);
+        kern(cs.w, cs.dxv, idx, mom == 0 ? cs.jacob_vel : cs.vmap, cs.hamil, cs.f, out);
         tn_ref_mom(&cs, mom, ref);
         int nc = cs.cbasis.num_basis, nout = mom == 0 ? vdim * nc :
                                              mom == 1 ? (vdim + 2) * nc :

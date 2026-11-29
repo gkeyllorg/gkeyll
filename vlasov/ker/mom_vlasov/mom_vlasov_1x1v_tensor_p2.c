@@ -56,29 +56,27 @@ GKYL_CU_DH void mom_vlasov_hamil_vel_dense_M2_1x1v_tensor_p2(const double *w, co
   out[2] += (hamil[2]*f[8]+1.0000000000000002*hamil[1]*f[6]+hamil[0]*f[4])*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_vel_dense_five_moments_1x1v_tensor_p2(const double *w, const double *dxv, const int *idx, 
-    const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
+    const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
 { 
   double volFact = dxv[1]/2; 
-  double dv10 = 2.0/dxv[1]; 
-  const double *jacob_vx = &jacob_vel[0]; 
+  const double *vmap_vx = &vmap[0]; 
   out[0] += 1.4142135623730951*f[0]*volFact; 
   out[1] += 1.4142135623730951*f[1]*volFact; 
   out[2] += 1.4142135623730951*f[4]*volFact; 
-  out[3] += ((1.2909944487358058*hamil[2]*f[5]+0.4303314829119353*hamil[1]*f[5]+1.9364916731037085*f[2]*hamil[2]+1.4433756729740645*f[0]*hamil[2]+0.6454972243679029*hamil[1]*f[2]+0.48112522432468824*f[0]*hamil[1])*dv10*volFact)/jacob_vx[2]+((-(1.2909944487358058*hamil[2]*f[5])+0.4303314829119353*hamil[1]*f[5]+1.9364916731037085*f[2]*hamil[2]-1.4433756729740645*f[0]*hamil[2]-0.6454972243679029*hamil[1]*f[2]+0.48112522432468824*f[0]*hamil[1])*dv10*volFact)/jacob_vx[0]+((0.7698003589195012*f[0]*hamil[1]-0.8606629658238706*hamil[1]*f[5])*dv10*volFact)/jacob_vx[1]; 
-  out[4] += ((1.2909944487358056*hamil[2]*f[7]+0.4303314829119352*hamil[1]*f[7]+1.9364916731037085*hamil[2]*f[3]+0.6454972243679029*hamil[1]*f[3]+1.4433756729740645*f[1]*hamil[2]+0.48112522432468824*f[1]*hamil[1])*dv10*volFact)/jacob_vx[2]+((-(1.2909944487358056*hamil[2]*f[7])+0.4303314829119352*hamil[1]*f[7]+1.9364916731037085*hamil[2]*f[3]-0.6454972243679029*hamil[1]*f[3]-1.4433756729740645*f[1]*hamil[2]+0.48112522432468824*f[1]*hamil[1])*dv10*volFact)/jacob_vx[0]+((0.7698003589195012*f[1]*hamil[1]-0.8606629658238704*hamil[1]*f[7])*dv10*volFact)/jacob_vx[1]; 
-  out[5] += ((1.2909944487358058*hamil[2]*f[8]+0.4303314829119353*hamil[1]*f[8]+1.9364916731037085*hamil[2]*f[6]+0.6454972243679028*hamil[1]*f[6]+1.4433756729740645*hamil[2]*f[4]+0.48112522432468824*hamil[1]*f[4])*dv10*volFact)/jacob_vx[2]+((-(1.2909944487358058*hamil[2]*f[8])+0.4303314829119353*hamil[1]*f[8]+1.9364916731037085*hamil[2]*f[6]-0.6454972243679028*hamil[1]*f[6]-1.4433756729740645*hamil[2]*f[4]+0.48112522432468824*hamil[1]*f[4])*dv10*volFact)/jacob_vx[0]+((0.7698003589195012*hamil[1]*f[4]-0.8606629658238706*hamil[1]*f[8])*dv10*volFact)/jacob_vx[1]; 
+  out[3] += (vmap_vx[2]*f[5]+vmap_vx[1]*f[2]+f[0]*vmap_vx[0])*volFact; 
+  out[4] += (1.0000000000000002*vmap_vx[2]*f[7]+vmap_vx[1]*f[3]+vmap_vx[0]*f[1])*volFact; 
+  out[5] += (vmap_vx[2]*f[8]+1.0000000000000002*vmap_vx[1]*f[6]+vmap_vx[0]*f[4])*volFact; 
   out[6] += (hamil[2]*f[5]+hamil[1]*f[2]+f[0]*hamil[0])*volFact; 
   out[7] += (1.0000000000000002*hamil[2]*f[7]+hamil[1]*f[3]+hamil[0]*f[1])*volFact; 
   out[8] += (hamil[2]*f[8]+1.0000000000000002*hamil[1]*f[6]+hamil[0]*f[4])*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_vel_dense_int_five_moments_1x1v_tensor_p2(const double *w, const double *dxv, const int *idx, 
-    const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
+    const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
 { 
   double volFact = dxv[0]*dxv[1]*0.25; 
-  double dv10 = 2.0/dxv[1]; 
-  const double *jacob_vx = &jacob_vel[0]; 
+  const double *vmap_vx = &vmap[0]; 
   out[0] += 2.0*f[0]*volFact; 
-  out[1] += ((1.825741858350554*hamil[2]*f[5]+0.6085806194501847*hamil[1]*f[5]+2.7386127875258306*f[2]*hamil[2]+2.041241452319315*f[0]*hamil[2]+0.9128709291752769*hamil[1]*f[2]+0.6804138174397718*f[0]*hamil[1])*dv10*volFact)/jacob_vx[2]+((-(1.825741858350554*hamil[2]*f[5])+0.6085806194501847*hamil[1]*f[5]+2.7386127875258306*f[2]*hamil[2]-2.041241452319315*f[0]*hamil[2]-0.9128709291752769*hamil[1]*f[2]+0.6804138174397718*f[0]*hamil[1])*dv10*volFact)/jacob_vx[0]+((1.0886621079036354*f[0]*hamil[1]-1.2171612389003696*hamil[1]*f[5])*dv10*volFact)/jacob_vx[1]; 
+  out[1] += (1.4142135623730951*vmap_vx[2]*f[5]+1.4142135623730951*vmap_vx[1]*f[2]+1.4142135623730951*f[0]*vmap_vx[0])*volFact; 
   out[2] += (1.4142135623730951*hamil[2]*f[5]+1.4142135623730951*hamil[1]*f[2]+1.4142135623730951*f[0]*hamil[0])*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_M0_upper_1x1v_tensor_p2(const double *w, const double *dxv, const int *idx, 

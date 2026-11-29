@@ -180,6 +180,8 @@ num_mom_comp(int mom_id, int vdim)
       return vdim;
     case 5:
       return vdim * (vdim + 1) * (vdim + 2) / 6;
+    case 6:
+      return vdim + 2;
     default:
       assert(false);
       return 0;
@@ -338,7 +340,9 @@ project_Jf(
 // Discrete reference moment: quadrature of the modal Jf against the moment
 // weight. Plain velocity-weighted moments (M0, M2ij, M3ijk) use dense
 // quadrature with weights from the stored map (the integrand is polynomial in
-// the logical coordinate, so this is exact). The Hamiltonian moments (M1i,
+// the logical coordinate, so this is exact). The five moments {1, p, H} take p
+// from the stored map and H from the modal Hamiltonian, with the same dense
+// quadrature (no Jacobian enters). The Hamiltonian moments (M1i,
 // M2, M3i) mimic the kernels' construction exactly: weights built from the
 // MODAL Hamiltonian (dH/dp = (dH/d eta)*(2/dv)/J with the Jacobian at the
 // (p+1) Gauss-Legendre nodes, where the geometry is known nodally and the
@@ -419,6 +423,12 @@ ref_moment(
             w[d] = dH_dp[d] * Hq;
           }
         }
+      } else if (mom_id == 6) {
+        w[0] = 1.0;
+        for (int d = 0; d < vdim; ++d) {
+          w[1 + d] = v[d];
+        }
+        w[vdim + 1] = vbasis->eval_expand(&eta[cdim], hamil_c);
       } else {
         mom_weight(mom_id, vdim, v, w);
       }
@@ -434,10 +444,11 @@ ref_moment(
   }
 }
 
-static const enum gkyl_distribution_moments mom_enum[] = {GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1,
-                                                          GKYL_F_MOMENT_M2, GKYL_F_MOMENT_M2IJ,
-                                                          GKYL_F_MOMENT_M3, GKYL_F_MOMENT_M3IJK};
-static const char *mom_names[] = {"M0", "M1i", "M2", "M2ij", "M3i", "M3ijk"};
+static const enum gkyl_distribution_moments mom_enum[] = {GKYL_F_MOMENT_M0,    GKYL_F_MOMENT_M1,
+                                                          GKYL_F_MOMENT_M2,    GKYL_F_MOMENT_M2IJ,
+                                                          GKYL_F_MOMENT_M3,    GKYL_F_MOMENT_M3IJK,
+                                                          GKYL_F_MOMENT_M0M1M2};
+static const char *mom_names[] = {"M0", "M1i", "M2", "M2ij", "M3i", "M3ijk", "M0M1M2"};
 
 static void
 test_moments(int cdim, int vdim, int poly_order, bool use_tensor, bool use_nonuniform, bool use_gpu)
@@ -669,8 +680,8 @@ test_moments(int cdim, int vdim, int poly_order, bool use_tensor, bool use_nonun
 
   double exact[GKYL_MAX_DIM + 2];
   analytic_int_moments(cdim, vdim, -GKYL_PI, GKYL_PI, exact);
-  // The M1/M2 components are Hamiltonian moments: p=1 truncates H = v^2/2
-  // (and dH/dp) per cell, so they carry an O((dv/vth)^2) discretization error
+  // The M2 component is a Hamiltonian moment (M1 is int p f): p=1 truncates H = v^2/2
+  // per cell, so it carries an O((dv/vth)^2) discretization error
   // by design at this resolution (the discrete-exactness tier above is the
   // correctness check; this tier anchors the physics). p>=2 is limited by the
   // tail truncation and, on mapped grids, the projection of H(vmap).

@@ -6086,8 +6086,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_1x1v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_1x1v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6115,8 +6114,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_1x1v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_1x1v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6144,8 +6142,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_1x1v_ser_p3(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_1x1v_ser_p3(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6173,8 +6170,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_1x2v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_1x2v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6202,8 +6198,7 @@ kernel_mom_vlasov_hamil_vel_sparse_five_moments_1x2v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_five_moments_1x2v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6231,8 +6226,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_1x2v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_1x2v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6260,8 +6254,7 @@ kernel_mom_vlasov_hamil_vel_sparse_five_moments_1x2v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_five_moments_1x2v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6289,8 +6282,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_1x3v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_1x3v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6318,8 +6310,7 @@ kernel_mom_vlasov_hamil_vel_sparse_five_moments_1x3v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_five_moments_1x3v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6347,8 +6338,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_1x3v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_1x3v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6376,8 +6366,7 @@ kernel_mom_vlasov_hamil_vel_sparse_five_moments_1x3v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_five_moments_1x3v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6405,8 +6394,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_2x1v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_2x1v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6434,8 +6422,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_2x1v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_2x1v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6463,8 +6450,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_2x1v_ser_p3(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_2x1v_ser_p3(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6492,8 +6478,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_2x2v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_2x2v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6521,8 +6506,7 @@ kernel_mom_vlasov_hamil_vel_sparse_five_moments_2x2v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_five_moments_2x2v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6550,8 +6534,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_2x2v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_2x2v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6579,8 +6562,7 @@ kernel_mom_vlasov_hamil_vel_sparse_five_moments_2x2v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_five_moments_2x2v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6608,8 +6590,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_2x3v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_2x3v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6637,8 +6618,7 @@ kernel_mom_vlasov_hamil_vel_sparse_five_moments_2x3v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_five_moments_2x3v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6666,8 +6646,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_2x3v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_2x3v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6695,8 +6674,7 @@ kernel_mom_vlasov_hamil_vel_sparse_five_moments_2x3v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_five_moments_2x3v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6724,8 +6702,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_3x3v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_3x3v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6753,14 +6730,13 @@ kernel_mom_vlasov_hamil_vel_sparse_five_moments_3x3v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_five_moments_3x3v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
 
 // Five moments (Zeroth, First, and Second moment together) kernel list (Serendipity basis)
-// {1, dH/dv, H} moments for velocity-space Hamiltonian.
+// {1, p, H} moments (p the velocity coordinate) for velocity-space Hamiltonian.
 GKYL_CU_D static const gkyl_vlasov_mom_kern_list ser_hamil_vel_dense_five_moments_kernels[] = {
   // 1x kernels
   {NULL, kernel_mom_vlasov_hamil_vel_dense_five_moments_1x1v_ser_p1,
@@ -6827,8 +6803,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_1x1v_tensor_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_1x1v_tensor_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6856,8 +6831,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_1x1v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_1x1v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6885,8 +6859,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_1x1v_tensor_p3(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_1x1v_tensor_p3(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6914,8 +6887,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_1x2v_tensor_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_1x2v_tensor_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6943,8 +6915,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_1x2v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_1x2v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -6972,8 +6943,7 @@ kernel_mom_vlasov_hamil_vel_sparse_five_moments_1x2v_tensor_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_five_moments_1x2v_tensor_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7001,8 +6971,7 @@ kernel_mom_vlasov_hamil_vel_sparse_five_moments_1x2v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_five_moments_1x2v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7030,8 +6999,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_1x3v_tensor_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_1x3v_tensor_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7059,8 +7027,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_1x3v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_1x3v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7088,8 +7055,7 @@ kernel_mom_vlasov_hamil_vel_sparse_five_moments_1x3v_tensor_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_five_moments_1x3v_tensor_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7117,8 +7083,7 @@ kernel_mom_vlasov_hamil_vel_sparse_five_moments_1x3v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_five_moments_1x3v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7146,8 +7111,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_2x1v_tensor_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_2x1v_tensor_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7175,8 +7139,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_2x1v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_2x1v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7204,8 +7167,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_2x1v_tensor_p3(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_2x1v_tensor_p3(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7233,8 +7195,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_2x2v_tensor_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_2x2v_tensor_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7262,8 +7223,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_2x2v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_2x2v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7291,8 +7251,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_2x3v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_2x3v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7321,8 +7280,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_2x3v_tensor_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_2x3v_tensor_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7351,8 +7309,7 @@ kernel_mom_vlasov_hamil_vel_dense_five_moments_3x3v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_five_moments_3x3v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7380,8 +7337,7 @@ kernel_mom_vlasov_hamil_vel_sparse_five_moments_2x2v_tensor_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_five_moments_2x2v_tensor_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7409,8 +7365,7 @@ kernel_mom_vlasov_hamil_vel_sparse_five_moments_2x2v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_five_moments_2x2v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7438,8 +7393,7 @@ kernel_mom_vlasov_hamil_vel_sparse_five_moments_2x3v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_five_moments_2x3v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7468,8 +7422,7 @@ kernel_mom_vlasov_hamil_vel_sparse_five_moments_2x3v_tensor_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_five_moments_2x3v_tensor_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7498,14 +7451,13 @@ kernel_mom_vlasov_hamil_vel_sparse_five_moments_3x3v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_five_moments_3x3v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
 
 // Five moments (Zeroth, First, and Second moment together) kernel list (Tensor basis)
-// {1, dH/dv, H} moments for velocity-space Hamiltonian.
+// {1, p, H} moments (p the velocity coordinate) for velocity-space Hamiltonian.
 GKYL_CU_D static const gkyl_vlasov_mom_kern_list tensor_hamil_vel_dense_five_moments_kernels[] = {
   // 1x kernels
   {NULL, kernel_mom_vlasov_hamil_vel_dense_five_moments_1x1v_tensor_p1,
@@ -7572,8 +7524,7 @@ kernel_mom_vlasov_hamil_phase_five_moments_1x1v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_1x1v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7601,8 +7552,7 @@ kernel_mom_vlasov_hamil_phase_five_moments_1x1v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_1x1v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7630,8 +7580,7 @@ kernel_mom_vlasov_hamil_phase_five_moments_1x1v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_1x1v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7659,8 +7608,7 @@ kernel_mom_vlasov_hamil_phase_five_moments_1x1v_ser_p3(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_1x1v_ser_p3(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7688,8 +7636,7 @@ kernel_mom_vlasov_hamil_phase_five_moments_1x2v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_1x2v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7717,8 +7664,7 @@ kernel_mom_vlasov_hamil_phase_five_moments_1x2v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_1x2v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7746,8 +7692,7 @@ kernel_mom_vlasov_hamil_phase_five_moments_1x2v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_1x2v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7775,8 +7720,7 @@ kernel_mom_vlasov_hamil_phase_five_moments_1x3v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_1x3v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7804,8 +7748,7 @@ kernel_mom_vlasov_hamil_phase_five_moments_1x3v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_1x3v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7833,8 +7776,7 @@ kernel_mom_vlasov_hamil_phase_five_moments_1x3v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_1x3v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7862,8 +7804,7 @@ kernel_mom_vlasov_hamil_phase_five_moments_2x1v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_2x1v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7891,8 +7832,7 @@ kernel_mom_vlasov_hamil_phase_five_moments_2x1v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_2x1v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7920,8 +7860,7 @@ kernel_mom_vlasov_hamil_phase_five_moments_2x1v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_2x1v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7949,8 +7888,7 @@ kernel_mom_vlasov_hamil_phase_five_moments_2x1v_ser_p3(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_2x1v_ser_p3(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -7978,8 +7916,7 @@ kernel_mom_vlasov_hamil_phase_five_moments_2x2v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_2x2v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8007,8 +7944,7 @@ kernel_mom_vlasov_hamil_phase_five_moments_2x2v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_2x2v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8036,8 +7972,7 @@ kernel_mom_vlasov_hamil_phase_five_moments_2x2v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_2x2v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8065,8 +8000,7 @@ kernel_mom_vlasov_hamil_phase_five_moments_2x3v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_2x3v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8094,8 +8028,7 @@ kernel_mom_vlasov_hamil_phase_five_moments_2x3v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_2x3v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8123,8 +8056,7 @@ kernel_mom_vlasov_hamil_phase_five_moments_3x3v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_3x3v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8152,14 +8084,13 @@ kernel_mom_vlasov_hamil_phase_five_moments_3x3v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_five_moments_3x3v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
 
 // Five moments (Zeroth, First, and Second moment together) kernel list (Serendipity basis)
-// {1, dH/dv, H} moments for phase-space Hamiltonian.
+// {1, p, H} moments (p the velocity coordinate) for phase-space Hamiltonian.
 GKYL_CU_D static const gkyl_vlasov_mom_kern_list ser_hamil_phase_five_moments_kernels[] = {
   // 1x kernels
   {NULL, kernel_mom_vlasov_hamil_phase_five_moments_1x1v_ser_p1,
@@ -8203,8 +8134,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_1x1v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_1x1v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8232,8 +8162,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_1x1v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_1x1v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8261,8 +8190,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_1x1v_ser_p3(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_1x1v_ser_p3(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8290,8 +8218,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_1x2v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_1x2v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8319,8 +8246,7 @@ kernel_mom_vlasov_hamil_vel_sparse_int_five_moments_1x2v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_int_five_moments_1x2v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8348,8 +8274,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_1x2v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_1x2v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8377,8 +8302,7 @@ kernel_mom_vlasov_hamil_vel_sparse_int_five_moments_1x2v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_int_five_moments_1x2v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8406,8 +8330,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_1x3v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_1x3v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8435,8 +8358,7 @@ kernel_mom_vlasov_hamil_vel_sparse_int_five_moments_1x3v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_int_five_moments_1x3v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8464,8 +8386,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_1x3v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_1x3v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8493,8 +8414,7 @@ kernel_mom_vlasov_hamil_vel_sparse_int_five_moments_1x3v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_int_five_moments_1x3v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8522,8 +8442,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_2x1v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_2x1v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8551,8 +8470,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_2x1v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_2x1v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8580,8 +8498,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_2x1v_ser_p3(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_2x1v_ser_p3(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8609,8 +8526,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_2x2v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_2x2v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8638,8 +8554,7 @@ kernel_mom_vlasov_hamil_vel_sparse_int_five_moments_2x2v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_int_five_moments_2x2v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8667,8 +8582,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_2x2v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_2x2v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8696,8 +8610,7 @@ kernel_mom_vlasov_hamil_vel_sparse_int_five_moments_2x2v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_int_five_moments_2x2v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8725,8 +8638,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_2x3v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_2x3v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8754,8 +8666,7 @@ kernel_mom_vlasov_hamil_vel_sparse_int_five_moments_2x3v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_int_five_moments_2x3v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8783,8 +8694,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_2x3v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_2x3v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8812,8 +8722,7 @@ kernel_mom_vlasov_hamil_vel_sparse_int_five_moments_2x3v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_int_five_moments_2x3v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8841,8 +8750,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_3x3v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_3x3v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8870,14 +8778,13 @@ kernel_mom_vlasov_hamil_vel_sparse_int_five_moments_3x3v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_int_five_moments_3x3v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
 
 // Integrated five moments (Zeroth, First, and Second moment together) kernel list (Serendipity basis)
-// {1, dH/dv, H} moments for velocity-space Hamiltonian.
+// {1, p, H} moments (p the velocity coordinate) for velocity-space Hamiltonian.
 GKYL_CU_D static const gkyl_vlasov_mom_kern_list ser_hamil_vel_dense_int_five_moments_kernels[] = {
   // 1x kernels
   {NULL, kernel_mom_vlasov_hamil_vel_dense_int_five_moments_1x1v_ser_p1,
@@ -8944,8 +8851,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_1x1v_tensor_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_1x1v_tensor_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -8973,8 +8879,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_1x1v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_1x1v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9002,8 +8907,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_1x1v_tensor_p3(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_1x1v_tensor_p3(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9031,8 +8935,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_1x2v_tensor_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_1x2v_tensor_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9060,8 +8963,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_1x2v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_1x2v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9089,8 +8991,7 @@ kernel_mom_vlasov_hamil_vel_sparse_int_five_moments_1x2v_tensor_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_int_five_moments_1x2v_tensor_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9118,8 +9019,7 @@ kernel_mom_vlasov_hamil_vel_sparse_int_five_moments_1x2v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_int_five_moments_1x2v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9147,8 +9047,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_1x3v_tensor_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_1x3v_tensor_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9176,8 +9075,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_1x3v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_1x3v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9205,8 +9103,7 @@ kernel_mom_vlasov_hamil_vel_sparse_int_five_moments_1x3v_tensor_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_int_five_moments_1x3v_tensor_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9234,8 +9131,7 @@ kernel_mom_vlasov_hamil_vel_sparse_int_five_moments_1x3v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_int_five_moments_1x3v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9263,8 +9159,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_2x1v_tensor_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_2x1v_tensor_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9292,8 +9187,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_2x1v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_2x1v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9321,8 +9215,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_2x1v_tensor_p3(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_2x1v_tensor_p3(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9350,8 +9243,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_2x2v_tensor_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_2x2v_tensor_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9379,8 +9271,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_2x2v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_2x2v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9408,8 +9299,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_2x3v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_2x3v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9438,8 +9328,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_2x3v_tensor_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_2x3v_tensor_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9468,8 +9357,7 @@ kernel_mom_vlasov_hamil_vel_dense_int_five_moments_3x3v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_dense_int_five_moments_3x3v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9497,8 +9385,7 @@ kernel_mom_vlasov_hamil_vel_sparse_int_five_moments_2x2v_tensor_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_int_five_moments_2x2v_tensor_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9526,8 +9413,7 @@ kernel_mom_vlasov_hamil_vel_sparse_int_five_moments_2x2v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_int_five_moments_2x2v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9555,8 +9441,7 @@ kernel_mom_vlasov_hamil_vel_sparse_int_five_moments_2x3v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_int_five_moments_2x3v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9585,8 +9470,7 @@ kernel_mom_vlasov_hamil_vel_sparse_int_five_moments_2x3v_tensor_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_int_five_moments_2x3v_tensor_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9615,14 +9499,13 @@ kernel_mom_vlasov_hamil_vel_sparse_int_five_moments_3x3v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_vel_sparse_int_five_moments_3x3v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
 
 // Integrated five moments (Zeroth, First, and Second moment together) kernel list (Tensor basis)
-// {1, dH/dv, H} moments for velocity-space Hamiltonian.
+// {1, p, H} moments (p the velocity coordinate) for velocity-space Hamiltonian.
 GKYL_CU_D static const gkyl_vlasov_mom_kern_list tensor_hamil_vel_dense_int_five_moments_kernels[] = {
   // 1x kernels
   {NULL, kernel_mom_vlasov_hamil_vel_dense_int_five_moments_1x1v_tensor_p1,
@@ -9691,8 +9574,7 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_1x1v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_1x1v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9720,8 +9602,7 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_1x1v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_1x1v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9749,8 +9630,7 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_1x1v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_1x1v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9778,8 +9658,7 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_1x1v_ser_p3(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_1x1v_ser_p3(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9807,8 +9686,7 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_1x2v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_1x2v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9836,8 +9714,7 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_1x2v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_1x2v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9865,8 +9742,7 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_1x2v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_1x2v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9894,8 +9770,7 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_1x3v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_1x3v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9923,8 +9798,7 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_1x3v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_1x3v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9952,8 +9826,7 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_1x3v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_1x3v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -9981,8 +9854,7 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_2x1v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_2x1v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -10010,8 +9882,7 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_2x1v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_2x1v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -10039,8 +9910,7 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_2x1v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_2x1v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -10068,8 +9938,7 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_2x1v_ser_p3(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_2x1v_ser_p3(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -10097,8 +9966,7 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_2x2v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_2x2v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -10126,8 +9994,7 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_2x2v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_2x2v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -10155,8 +10022,7 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_2x2v_ser_p2(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_2x2v_ser_p2(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -10184,8 +10050,7 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_2x3v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_2x3v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -10213,8 +10078,7 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_2x3v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_2x3v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -10242,8 +10106,7 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_3x3v_ser_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_3x3v_ser_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
@@ -10271,14 +10134,13 @@ kernel_mom_vlasov_hamil_phase_int_five_moments_3x3v_tensor_p1(
   long hidx = gkyl_range_idx(&mom_vlasov->hamil_range, idx_hamil);
 
   return mom_vlasov_hamil_phase_int_five_moments_3x3v_tensor_p1(
-    xc, dx, idx,
-    mom_vlasov->jacob_vel ? (const double *)gkyl_array_cfetch(mom_vlasov->jacob_vel, vidx) : 0,
+    xc, dx, idx, mom_vlasov->vmap ? (const double *)gkyl_array_cfetch(mom_vlasov->vmap, vidx) : 0,
     (const double *)gkyl_array_cfetch(mom_vlasov->hamil, hidx), f, out
   );
 }
 
 // Integrated five moments (Zeroth, First, and Second moment together) kernel list (Serendipity basis)
-// {1, dH/dv, H} moments for phase-space Hamiltonian.
+// {1, p, H} moments (p the velocity coordinate) for phase-space Hamiltonian.
 GKYL_CU_D static const gkyl_vlasov_mom_kern_list ser_hamil_phase_int_five_moments_kernels[] = {
   // 1x kernels
   {NULL, kernel_mom_vlasov_hamil_phase_int_five_moments_1x1v_ser_p1,

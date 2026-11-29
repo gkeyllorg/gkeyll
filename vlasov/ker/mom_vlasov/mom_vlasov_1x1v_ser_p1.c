@@ -59,28 +59,24 @@ GKYL_CU_DH void mom_vlasov_hamil_vel_dense_M3i_1x1v_ser_p1(const double *w, cons
   out[1] += (0.7071067811865475*dH_dpx[0]*hamil[1]*f[3]+0.7071067811865475*dH_dpx[0]*hamil[0]*f[1])*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_vel_dense_five_moments_1x1v_ser_p1(const double *w, const double *dxv, const int *idx, 
-    const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
+    const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
 { 
   double volFact = dxv[1]/2; 
-  double dv10 = 2.0/dxv[1]; 
-  const double *jacob_vx = &jacob_vel[0]; 
-  const double jacob_vx_inv = 1.0/jacob_vx[0]; 
+  const double *vmap_vx = &vmap[0]; 
   out[0] += 1.4142135623730951*f[0]*volFact; 
   out[1] += 1.4142135623730951*f[1]*volFact; 
-  out[2] += 1.7320508075688772*f[0]*hamil[1]*dv10*jacob_vx_inv*volFact; 
-  out[3] += 1.7320508075688772*f[1]*hamil[1]*dv10*jacob_vx_inv*volFact; 
+  out[2] += (vmap_vx[1]*f[2]+f[0]*vmap_vx[0])*volFact; 
+  out[3] += (vmap_vx[1]*f[3]+vmap_vx[0]*f[1])*volFact; 
   out[4] += (hamil[1]*f[2]+f[0]*hamil[0])*volFact; 
   out[5] += (hamil[1]*f[3]+hamil[0]*f[1])*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_vel_dense_int_five_moments_1x1v_ser_p1(const double *w, const double *dxv, const int *idx, 
-    const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
+    const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
 { 
   double volFact = dxv[0]*dxv[1]*0.25; 
-  double dv10 = 2.0/dxv[1]; 
-  const double *jacob_vx = &jacob_vel[0]; 
-  const double jacob_vx_inv = 1.0/jacob_vx[0]; 
+  const double *vmap_vx = &vmap[0]; 
   out[0] += 2.0*f[0]*volFact; 
-  out[1] += 2.4494897427831783*f[0]*hamil[1]*dv10*jacob_vx_inv*volFact; 
+  out[1] += (1.4142135623730951*vmap_vx[1]*f[2]+1.4142135623730951*f[0]*vmap_vx[0])*volFact; 
   out[2] += (1.4142135623730951*hamil[1]*f[2]+1.4142135623730951*f[0]*hamil[0])*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_M0_upper_1x1v_ser_p1(const double *w, const double *dxv, const int *idx, 
@@ -147,27 +143,23 @@ GKYL_CU_DH void mom_vlasov_hamil_phase_M2_1x1v_ser_p1(const double *w, const dou
   out[1] += (0.7071067811865475*f[2]*hamil[3]+0.7071067811865475*hamil[2]*f[3]+0.7071067811865475*f[0]*hamil[1]+0.7071067811865475*hamil[0]*f[1])*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_phase_five_moments_1x1v_ser_p1(const double *w, const double *dxv, const int *idx, 
-    const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
+    const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
 { 
   double volFact = dxv[1]/2; 
-  double dv10 = 2.0/dxv[1]; 
-  const double *jacob_vx = &jacob_vel[0]; 
-  const double jacob_vx_inv = 1.0/jacob_vx[0]; 
+  const double *vmap_vx = &vmap[0]; 
   out[0] += 1.4142135623730951*f[0]*volFact; 
   out[1] += 1.4142135623730951*f[1]*volFact; 
-  out[2] += (1.224744871391589*f[1]*hamil[3]+1.224744871391589*f[0]*hamil[2])*dv10*jacob_vx_inv*volFact; 
-  out[3] += (1.224744871391589*f[0]*hamil[3]+1.224744871391589*f[1]*hamil[2])*dv10*jacob_vx_inv*volFact; 
+  out[2] += (vmap_vx[1]*f[2]+f[0]*vmap_vx[0])*volFact; 
+  out[3] += (vmap_vx[1]*f[3]+vmap_vx[0]*f[1])*volFact; 
   out[4] += (0.7071067811865475*f[3]*hamil[3]+0.7071067811865475*f[2]*hamil[2]+0.7071067811865475*f[1]*hamil[1]+0.7071067811865475*f[0]*hamil[0])*volFact; 
   out[5] += (0.7071067811865475*f[2]*hamil[3]+0.7071067811865475*hamil[2]*f[3]+0.7071067811865475*f[0]*hamil[1]+0.7071067811865475*hamil[0]*f[1])*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_phase_int_five_moments_1x1v_ser_p1(const double *w, const double *dxv, const int *idx, 
-    const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
+    const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
 { 
   double volFact = dxv[0]*dxv[1]*0.25; 
-  double dv10 = 2.0/dxv[1]; 
-  const double *jacob_vx = &jacob_vel[0]; 
-  const double jacob_vx_inv = 1.0/jacob_vx[0]; 
+  const double *vmap_vx = &vmap[0]; 
   out[0] += 2.0*f[0]*volFact; 
-  out[1] += (1.7320508075688772*f[1]*hamil[3]+1.7320508075688772*f[0]*hamil[2])*dv10*jacob_vx_inv*volFact; 
+  out[1] += (1.4142135623730951*vmap_vx[1]*f[2]+1.4142135623730951*f[0]*vmap_vx[0])*volFact; 
   out[2] += (f[3]*hamil[3]+f[2]*hamil[2]+f[1]*hamil[1]+f[0]*hamil[0])*volFact; 
 } 

@@ -186,56 +186,44 @@ GKYL_CU_DH void mom_vlasov_hamil_vel_dense_M3i_2x3v_ser_p1(const double *w, cons
   out[11] += (0.3535533905932737*dH_dpz[0]*hamil[7]*f[31]+0.3535533905932737*dH_dpz[1]*hamil[6]*f[31]+0.3535533905932737*dH_dpz[2]*hamil[5]*f[31]+0.3535533905932737*hamil[3]*dH_dpz[4]*f[31]+0.3535533905932737*dH_dpz[1]*hamil[7]*f[28]+0.3535533905932737*dH_dpz[0]*hamil[6]*f[28]+0.3535533905932737*dH_dpz[4]*hamil[5]*f[28]+0.3535533905932737*dH_dpz[2]*hamil[3]*f[28]+0.3535533905932737*dH_dpz[2]*hamil[7]*f[27]+0.3535533905932737*dH_dpz[4]*hamil[6]*f[27]+0.3535533905932737*dH_dpz[0]*hamil[5]*f[27]+0.3535533905932737*dH_dpz[1]*hamil[3]*f[27]+0.3535533905932737*dH_dpz[0]*hamil[4]*f[26]+0.3535533905932737*hamil[0]*dH_dpz[4]*f[26]+0.3535533905932737*dH_dpz[1]*hamil[2]*f[26]+0.3535533905932737*hamil[1]*dH_dpz[2]*f[26]+0.3535533905932737*dH_dpz[4]*hamil[7]*f[20]+0.3535533905932737*dH_dpz[2]*hamil[6]*f[20]+0.3535533905932737*dH_dpz[1]*hamil[5]*f[20]+0.3535533905932737*dH_dpz[0]*hamil[3]*f[20]+0.3535533905932737*dH_dpz[1]*hamil[4]*f[17]+0.3535533905932737*hamil[1]*dH_dpz[4]*f[17]+0.3535533905932737*dH_dpz[0]*hamil[2]*f[17]+0.3535533905932737*hamil[0]*dH_dpz[2]*f[17]+0.3535533905932737*dH_dpz[2]*hamil[4]*f[16]+0.3535533905932737*hamil[2]*dH_dpz[4]*f[16]+0.3535533905932737*dH_dpz[0]*hamil[1]*f[16]+0.3535533905932737*hamil[0]*dH_dpz[1]*f[16]+0.3535533905932737*dH_dpz[4]*hamil[4]*f[6]+0.3535533905932737*dH_dpz[2]*hamil[2]*f[6]+0.3535533905932737*dH_dpz[1]*hamil[1]*f[6]+0.3535533905932737*dH_dpz[0]*hamil[0]*f[6])*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_vel_dense_five_moments_2x3v_ser_p1(const double *w, const double *dxv, const int *idx, 
-    const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
+    const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
 { 
   double volFact = dxv[2]*dxv[3]*dxv[4]/8; 
-  double dv10 = 2.0/dxv[2]; 
-  const double *jacob_vx = &jacob_vel[0]; 
-  const double jacob_vx_inv = 1.0/jacob_vx[0]; 
-  double dv11 = 2.0/dxv[3]; 
-  const double *jacob_vy = &jacob_vel[2]; 
-  const double jacob_vy_inv = 1.0/jacob_vy[0]; 
-  double dv12 = 2.0/dxv[4]; 
-  const double *jacob_vz = &jacob_vel[4]; 
-  const double jacob_vz_inv = 1.0/jacob_vz[0]; 
+  const double *vmap_vx = &vmap[0]; 
+  const double *vmap_vy = &vmap[4]; 
+  const double *vmap_vz = &vmap[8]; 
   out[0] += 2.8284271247461907*f[0]*volFact; 
   out[1] += 2.8284271247461907*f[1]*volFact; 
   out[2] += 2.8284271247461907*f[2]*volFact; 
   out[3] += 2.8284271247461907*f[6]*volFact; 
-  out[4] += (1.7320508075688772*hamil[7]*f[15]+1.7320508075688772*f[5]*hamil[5]+1.7320508075688772*f[4]*hamil[4]+1.7320508075688772*f[0]*hamil[1])*dv10*jacob_vx_inv*volFact; 
-  out[5] += (1.7320508075688772*hamil[7]*f[23]+1.7320508075688772*hamil[5]*f[12]+1.7320508075688772*hamil[4]*f[9]+1.7320508075688772*f[1]*hamil[1])*dv10*jacob_vx_inv*volFact; 
-  out[6] += (1.7320508075688772*hamil[7]*f[24]+1.7320508075688772*hamil[5]*f[13]+1.7320508075688772*hamil[4]*f[10]+1.7320508075688772*hamil[1]*f[2])*dv10*jacob_vx_inv*volFact; 
-  out[7] += (1.7320508075688772*hamil[7]*f[28]+1.7320508075688772*hamil[5]*f[20]+1.7320508075688772*hamil[4]*f[17]+1.7320508075688772*hamil[1]*f[6])*dv10*jacob_vx_inv*volFact; 
-  out[8] += (1.7320508075688772*hamil[7]*f[14]+1.7320508075688772*f[5]*hamil[6]+1.7320508075688772*f[3]*hamil[4]+1.7320508075688772*f[0]*hamil[2])*dv11*jacob_vy_inv*volFact; 
-  out[9] += (1.7320508075688772*hamil[7]*f[21]+1.7320508075688772*hamil[6]*f[12]+1.7320508075688772*hamil[4]*f[7]+1.7320508075688772*f[1]*hamil[2])*dv11*jacob_vy_inv*volFact; 
-  out[10] += (1.7320508075688772*hamil[7]*f[22]+1.7320508075688772*hamil[6]*f[13]+1.7320508075688772*hamil[4]*f[8]+1.7320508075688772*f[2]*hamil[2])*dv11*jacob_vy_inv*volFact; 
-  out[11] += (1.7320508075688772*hamil[7]*f[27]+1.7320508075688772*hamil[6]*f[20]+1.7320508075688772*hamil[4]*f[16]+1.7320508075688772*hamil[2]*f[6])*dv11*jacob_vy_inv*volFact; 
-  out[12] += (1.7320508075688772*hamil[7]*f[11]+1.7320508075688772*f[4]*hamil[6]+1.7320508075688772*f[3]*hamil[5]+1.7320508075688772*f[0]*hamil[3])*dv12*jacob_vz_inv*volFact; 
-  out[13] += (1.7320508075688772*hamil[7]*f[18]+1.7320508075688772*hamil[6]*f[9]+1.7320508075688772*hamil[5]*f[7]+1.7320508075688772*f[1]*hamil[3])*dv12*jacob_vz_inv*volFact; 
-  out[14] += (1.7320508075688772*hamil[7]*f[19]+1.7320508075688772*hamil[6]*f[10]+1.7320508075688772*hamil[5]*f[8]+1.7320508075688772*f[2]*hamil[3])*dv12*jacob_vz_inv*volFact; 
-  out[15] += (1.7320508075688772*hamil[7]*f[26]+1.7320508075688772*hamil[6]*f[17]+1.7320508075688772*hamil[5]*f[16]+1.7320508075688772*hamil[3]*f[6])*dv12*jacob_vz_inv*volFact; 
+  out[4] += (2.0*vmap_vx[1]*f[3]+2.0*f[0]*vmap_vx[0])*volFact; 
+  out[5] += (2.0*vmap_vx[1]*f[7]+2.0*vmap_vx[0]*f[1])*volFact; 
+  out[6] += (2.0*vmap_vx[1]*f[8]+2.0*vmap_vx[0]*f[2])*volFact; 
+  out[7] += (2.0*vmap_vx[1]*f[16]+2.0*vmap_vx[0]*f[6])*volFact; 
+  out[8] += (2.0*vmap_vy[1]*f[4]+2.0*f[0]*vmap_vy[0])*volFact; 
+  out[9] += (2.0*vmap_vy[1]*f[9]+2.0*vmap_vy[0]*f[1])*volFact; 
+  out[10] += (2.0*vmap_vy[1]*f[10]+2.0*vmap_vy[0]*f[2])*volFact; 
+  out[11] += (2.0*vmap_vy[1]*f[17]+2.0*vmap_vy[0]*f[6])*volFact; 
+  out[12] += (2.0*vmap_vz[1]*f[5]+2.0*f[0]*vmap_vz[0])*volFact; 
+  out[13] += (2.0*vmap_vz[1]*f[12]+2.0*vmap_vz[0]*f[1])*volFact; 
+  out[14] += (2.0*vmap_vz[1]*f[13]+2.0*vmap_vz[0]*f[2])*volFact; 
+  out[15] += (2.0*vmap_vz[1]*f[20]+2.0*vmap_vz[0]*f[6])*volFact; 
   out[16] += (hamil[7]*f[25]+hamil[6]*f[15]+hamil[5]*f[14]+hamil[4]*f[11]+hamil[3]*f[5]+hamil[2]*f[4]+hamil[1]*f[3]+f[0]*hamil[0])*volFact; 
   out[17] += (hamil[7]*f[29]+hamil[6]*f[23]+hamil[5]*f[21]+hamil[4]*f[18]+hamil[3]*f[12]+hamil[2]*f[9]+hamil[1]*f[7]+hamil[0]*f[1])*volFact; 
   out[18] += (hamil[7]*f[30]+hamil[6]*f[24]+hamil[5]*f[22]+hamil[4]*f[19]+hamil[3]*f[13]+hamil[2]*f[10]+hamil[1]*f[8]+hamil[0]*f[2])*volFact; 
   out[19] += (hamil[7]*f[31]+hamil[6]*f[28]+hamil[5]*f[27]+hamil[4]*f[26]+hamil[3]*f[20]+hamil[2]*f[17]+hamil[1]*f[16]+hamil[0]*f[6])*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_vel_dense_int_five_moments_2x3v_ser_p1(const double *w, const double *dxv, const int *idx, 
-    const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
+    const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
 { 
   double volFact = dxv[0]*dxv[1]*dxv[2]*dxv[3]*dxv[4]*0.03125; 
-  double dv10 = 2.0/dxv[2]; 
-  const double *jacob_vx = &jacob_vel[0]; 
-  const double jacob_vx_inv = 1.0/jacob_vx[0]; 
-  double dv11 = 2.0/dxv[3]; 
-  const double *jacob_vy = &jacob_vel[2]; 
-  const double jacob_vy_inv = 1.0/jacob_vy[0]; 
-  double dv12 = 2.0/dxv[4]; 
-  const double *jacob_vz = &jacob_vel[4]; 
-  const double jacob_vz_inv = 1.0/jacob_vz[0]; 
+  const double *vmap_vx = &vmap[0]; 
+  const double *vmap_vy = &vmap[4]; 
+  const double *vmap_vz = &vmap[8]; 
   out[0] += 5.656854249492382*f[0]*volFact; 
-  out[1] += (3.4641016151377544*hamil[7]*f[15]+3.4641016151377544*f[5]*hamil[5]+3.4641016151377544*f[4]*hamil[4]+3.4641016151377544*f[0]*hamil[1])*dv10*jacob_vx_inv*volFact; 
-  out[2] += (3.4641016151377544*hamil[7]*f[14]+3.4641016151377544*f[5]*hamil[6]+3.4641016151377544*f[3]*hamil[4]+3.4641016151377544*f[0]*hamil[2])*dv11*jacob_vy_inv*volFact; 
-  out[3] += (3.4641016151377544*hamil[7]*f[11]+3.4641016151377544*f[4]*hamil[6]+3.4641016151377544*f[3]*hamil[5]+3.4641016151377544*f[0]*hamil[3])*dv12*jacob_vz_inv*volFact; 
+  out[1] += (4.0*vmap_vx[1]*f[3]+4.0*f[0]*vmap_vx[0])*volFact; 
+  out[2] += (4.0*vmap_vy[1]*f[4]+4.0*f[0]*vmap_vy[0])*volFact; 
+  out[3] += (4.0*vmap_vz[1]*f[5]+4.0*f[0]*vmap_vz[0])*volFact; 
   out[4] += (2.0*hamil[7]*f[25]+2.0*hamil[6]*f[15]+2.0*hamil[5]*f[14]+2.0*hamil[4]*f[11]+2.0*hamil[3]*f[5]+2.0*hamil[2]*f[4]+2.0*hamil[1]*f[3]+2.0*f[0]*hamil[0])*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_vel_sparse_M1i_2x3v_ser_p1(const double *w, const double *dxv, const int *idx, 
@@ -309,56 +297,44 @@ GKYL_CU_DH void mom_vlasov_hamil_vel_sparse_M3i_2x3v_ser_p1(const double *w, con
   out[11] += (0.3535533905932737*dH_dpz[0]*hamil[3]*f[20]+0.3535533905932737*dH_dpz[0]*hamil[2]*f[17]+0.3535533905932737*dH_dpz[0]*hamil[1]*f[16]+0.3535533905932737*dH_dpz[0]*hamil[0]*f[6])*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_vel_sparse_five_moments_2x3v_ser_p1(const double *w, const double *dxv, const int *idx, 
-    const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
+    const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
 { 
   double volFact = dxv[2]*dxv[3]*dxv[4]/8; 
-  double dv10 = 2.0/dxv[2]; 
-  const double *jacob_vx = &jacob_vel[0]; 
-  const double jacob_vx_inv = 1.0/jacob_vx[0]; 
-  double dv11 = 2.0/dxv[3]; 
-  const double *jacob_vy = &jacob_vel[2]; 
-  const double jacob_vy_inv = 1.0/jacob_vy[0]; 
-  double dv12 = 2.0/dxv[4]; 
-  const double *jacob_vz = &jacob_vel[4]; 
-  const double jacob_vz_inv = 1.0/jacob_vz[0]; 
+  const double *vmap_vx = &vmap[0]; 
+  const double *vmap_vy = &vmap[4]; 
+  const double *vmap_vz = &vmap[8]; 
   out[0] += 2.8284271247461907*f[0]*volFact; 
   out[1] += 2.8284271247461907*f[1]*volFact; 
   out[2] += 2.8284271247461907*f[2]*volFact; 
   out[3] += 2.8284271247461907*f[6]*volFact; 
-  out[4] += 1.7320508075688772*f[0]*hamil[1]*dv10*jacob_vx_inv*volFact; 
-  out[5] += 1.7320508075688772*f[1]*hamil[1]*dv10*jacob_vx_inv*volFact; 
-  out[6] += 1.7320508075688772*hamil[1]*f[2]*dv10*jacob_vx_inv*volFact; 
-  out[7] += 1.7320508075688772*hamil[1]*f[6]*dv10*jacob_vx_inv*volFact; 
-  out[8] += 1.7320508075688772*f[0]*hamil[2]*dv11*jacob_vy_inv*volFact; 
-  out[9] += 1.7320508075688772*f[1]*hamil[2]*dv11*jacob_vy_inv*volFact; 
-  out[10] += 1.7320508075688772*f[2]*hamil[2]*dv11*jacob_vy_inv*volFact; 
-  out[11] += 1.7320508075688772*hamil[2]*f[6]*dv11*jacob_vy_inv*volFact; 
-  out[12] += 1.7320508075688772*f[0]*hamil[3]*dv12*jacob_vz_inv*volFact; 
-  out[13] += 1.7320508075688772*f[1]*hamil[3]*dv12*jacob_vz_inv*volFact; 
-  out[14] += 1.7320508075688772*f[2]*hamil[3]*dv12*jacob_vz_inv*volFact; 
-  out[15] += 1.7320508075688772*hamil[3]*f[6]*dv12*jacob_vz_inv*volFact; 
+  out[4] += (2.0*vmap_vx[1]*f[3]+2.0*f[0]*vmap_vx[0])*volFact; 
+  out[5] += (2.0*vmap_vx[1]*f[7]+2.0*vmap_vx[0]*f[1])*volFact; 
+  out[6] += (2.0*vmap_vx[1]*f[8]+2.0*vmap_vx[0]*f[2])*volFact; 
+  out[7] += (2.0*vmap_vx[1]*f[16]+2.0*vmap_vx[0]*f[6])*volFact; 
+  out[8] += (2.0*vmap_vy[1]*f[4]+2.0*f[0]*vmap_vy[0])*volFact; 
+  out[9] += (2.0*vmap_vy[1]*f[9]+2.0*vmap_vy[0]*f[1])*volFact; 
+  out[10] += (2.0*vmap_vy[1]*f[10]+2.0*vmap_vy[0]*f[2])*volFact; 
+  out[11] += (2.0*vmap_vy[1]*f[17]+2.0*vmap_vy[0]*f[6])*volFact; 
+  out[12] += (2.0*vmap_vz[1]*f[5]+2.0*f[0]*vmap_vz[0])*volFact; 
+  out[13] += (2.0*vmap_vz[1]*f[12]+2.0*vmap_vz[0]*f[1])*volFact; 
+  out[14] += (2.0*vmap_vz[1]*f[13]+2.0*vmap_vz[0]*f[2])*volFact; 
+  out[15] += (2.0*vmap_vz[1]*f[20]+2.0*vmap_vz[0]*f[6])*volFact; 
   out[16] += (hamil[3]*f[5]+hamil[2]*f[4]+hamil[1]*f[3]+f[0]*hamil[0])*volFact; 
   out[17] += (hamil[3]*f[12]+hamil[2]*f[9]+hamil[1]*f[7]+hamil[0]*f[1])*volFact; 
   out[18] += (hamil[3]*f[13]+hamil[2]*f[10]+hamil[1]*f[8]+hamil[0]*f[2])*volFact; 
   out[19] += (hamil[3]*f[20]+hamil[2]*f[17]+hamil[1]*f[16]+hamil[0]*f[6])*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_vel_sparse_int_five_moments_2x3v_ser_p1(const double *w, const double *dxv, const int *idx, 
-    const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
+    const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
 { 
   double volFact = dxv[0]*dxv[1]*dxv[2]*dxv[3]*dxv[4]*0.03125; 
-  double dv10 = 2.0/dxv[2]; 
-  const double *jacob_vx = &jacob_vel[0]; 
-  const double jacob_vx_inv = 1.0/jacob_vx[0]; 
-  double dv11 = 2.0/dxv[3]; 
-  const double *jacob_vy = &jacob_vel[2]; 
-  const double jacob_vy_inv = 1.0/jacob_vy[0]; 
-  double dv12 = 2.0/dxv[4]; 
-  const double *jacob_vz = &jacob_vel[4]; 
-  const double jacob_vz_inv = 1.0/jacob_vz[0]; 
+  const double *vmap_vx = &vmap[0]; 
+  const double *vmap_vy = &vmap[4]; 
+  const double *vmap_vz = &vmap[8]; 
   out[0] += 5.656854249492382*f[0]*volFact; 
-  out[1] += 3.4641016151377544*f[0]*hamil[1]*dv10*jacob_vx_inv*volFact; 
-  out[2] += 3.4641016151377544*f[0]*hamil[2]*dv11*jacob_vy_inv*volFact; 
-  out[3] += 3.4641016151377544*f[0]*hamil[3]*dv12*jacob_vz_inv*volFact; 
+  out[1] += (4.0*vmap_vx[1]*f[3]+4.0*f[0]*vmap_vx[0])*volFact; 
+  out[2] += (4.0*vmap_vy[1]*f[4]+4.0*f[0]*vmap_vy[0])*volFact; 
+  out[3] += (4.0*vmap_vz[1]*f[5]+4.0*f[0]*vmap_vz[0])*volFact; 
   out[4] += (2.0*hamil[3]*f[5]+2.0*hamil[2]*f[4]+2.0*hamil[1]*f[3]+2.0*f[0]*hamil[0])*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_phase_M1i_2x3v_ser_p1(const double *w, const double *dxv, const int *idx, 
@@ -397,55 +373,43 @@ GKYL_CU_DH void mom_vlasov_hamil_phase_M2_2x3v_ser_p1(const double *w, const dou
   out[3] += (0.5*f[25]*hamil[31]+0.5*hamil[25]*f[31]+0.5*f[29]*hamil[30]+0.5*hamil[29]*f[30]+0.5*f[15]*hamil[28]+0.5*hamil[15]*f[28]+0.5*f[14]*hamil[27]+0.5*hamil[14]*f[27]+0.5*f[11]*hamil[26]+0.5*hamil[11]*f[26]+0.5*f[23]*hamil[24]+0.5*hamil[23]*f[24]+0.5*f[21]*hamil[22]+0.5*hamil[21]*f[22]+0.5*f[5]*hamil[20]+0.5*hamil[5]*f[20]+0.5*f[18]*hamil[19]+0.5*hamil[18]*f[19]+0.5*f[4]*hamil[17]+0.5*hamil[4]*f[17]+0.5*f[3]*hamil[16]+0.5*hamil[3]*f[16]+0.5*f[12]*hamil[13]+0.5*hamil[12]*f[13]+0.5*f[9]*hamil[10]+0.5*hamil[9]*f[10]+0.5*f[7]*hamil[8]+0.5*hamil[7]*f[8]+0.5*f[0]*hamil[6]+0.5*hamil[0]*f[6]+0.5*f[1]*hamil[2]+0.5*hamil[1]*f[2])*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_phase_five_moments_2x3v_ser_p1(const double *w, const double *dxv, const int *idx, 
-    const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
+    const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
 { 
   double volFact = dxv[2]*dxv[3]*dxv[4]/8; 
-  double dv10 = 2.0/dxv[2]; 
-  const double *jacob_vx = &jacob_vel[0]; 
-  const double jacob_vx_inv = 1.0/jacob_vx[0]; 
-  double dv11 = 2.0/dxv[3]; 
-  const double *jacob_vy = &jacob_vel[2]; 
-  const double jacob_vy_inv = 1.0/jacob_vy[0]; 
-  double dv12 = 2.0/dxv[4]; 
-  const double *jacob_vz = &jacob_vel[4]; 
-  const double jacob_vz_inv = 1.0/jacob_vz[0]; 
+  const double *vmap_vx = &vmap[0]; 
+  const double *vmap_vy = &vmap[4]; 
+  const double *vmap_vz = &vmap[8]; 
   out[0] += 2.8284271247461907*f[0]*volFact; 
   out[1] += 2.8284271247461907*f[1]*volFact; 
   out[2] += 2.8284271247461907*f[2]*volFact; 
   out[3] += 2.8284271247461907*f[6]*volFact; 
-  out[4] += (0.8660254037844386*f[28]*hamil[31]+0.8660254037844386*f[24]*hamil[30]+0.8660254037844386*f[23]*hamil[29]+0.8660254037844386*f[20]*hamil[27]+0.8660254037844386*f[17]*hamil[26]+0.8660254037844386*f[15]*hamil[25]+0.8660254037844386*f[13]*hamil[22]+0.8660254037844386*f[12]*hamil[21]+0.8660254037844386*f[10]*hamil[19]+0.8660254037844386*f[9]*hamil[18]+0.8660254037844386*f[6]*hamil[16]+0.8660254037844386*f[5]*hamil[14]+0.8660254037844386*f[4]*hamil[11]+0.8660254037844386*f[2]*hamil[8]+0.8660254037844386*f[1]*hamil[7]+0.8660254037844386*f[0]*hamil[3])*dv10*jacob_vx_inv*volFact; 
-  out[5] += (0.8660254037844386*f[24]*hamil[31]+0.8660254037844386*f[28]*hamil[30]+0.8660254037844386*f[15]*hamil[29]+0.8660254037844386*f[13]*hamil[27]+0.8660254037844386*f[10]*hamil[26]+0.8660254037844386*f[23]*hamil[25]+0.8660254037844386*f[20]*hamil[22]+0.8660254037844386*f[5]*hamil[21]+0.8660254037844386*f[17]*hamil[19]+0.8660254037844386*f[4]*hamil[18]+0.8660254037844386*f[2]*hamil[16]+0.8660254037844386*f[12]*hamil[14]+0.8660254037844386*f[9]*hamil[11]+0.8660254037844386*f[6]*hamil[8]+0.8660254037844386*f[0]*hamil[7]+0.8660254037844386*f[1]*hamil[3])*dv10*jacob_vx_inv*volFact; 
-  out[6] += (0.8660254037844386*f[23]*hamil[31]+0.8660254037844386*f[15]*hamil[30]+0.8660254037844386*f[28]*hamil[29]+0.8660254037844386*f[12]*hamil[27]+0.8660254037844386*f[9]*hamil[26]+0.8660254037844386*f[24]*hamil[25]+0.8660254037844386*f[5]*hamil[22]+0.8660254037844386*f[20]*hamil[21]+0.8660254037844386*f[4]*hamil[19]+0.8660254037844386*f[17]*hamil[18]+0.8660254037844386*f[1]*hamil[16]+0.8660254037844386*f[13]*hamil[14]+0.8660254037844386*f[10]*hamil[11]+0.8660254037844386*f[0]*hamil[8]+0.8660254037844386*f[6]*hamil[7]+0.8660254037844386*f[2]*hamil[3])*dv10*jacob_vx_inv*volFact; 
-  out[7] += (0.8660254037844386*f[15]*hamil[31]+0.8660254037844386*f[23]*hamil[30]+0.8660254037844386*f[24]*hamil[29]+0.8660254037844386*hamil[25]*f[28]+0.8660254037844386*f[5]*hamil[27]+0.8660254037844386*f[4]*hamil[26]+0.8660254037844386*f[12]*hamil[22]+0.8660254037844386*f[13]*hamil[21]+0.8660254037844386*hamil[14]*f[20]+0.8660254037844386*f[9]*hamil[19]+0.8660254037844386*f[10]*hamil[18]+0.8660254037844386*hamil[11]*f[17]+0.8660254037844386*f[0]*hamil[16]+0.8660254037844386*f[1]*hamil[8]+0.8660254037844386*f[2]*hamil[7]+0.8660254037844386*hamil[3]*f[6])*dv10*jacob_vx_inv*volFact; 
-  out[8] += (0.8660254037844386*f[27]*hamil[31]+0.8660254037844386*f[22]*hamil[30]+0.8660254037844386*f[21]*hamil[29]+0.8660254037844386*f[20]*hamil[28]+0.8660254037844386*f[16]*hamil[26]+0.8660254037844386*f[14]*hamil[25]+0.8660254037844386*f[13]*hamil[24]+0.8660254037844386*f[12]*hamil[23]+0.8660254037844386*f[8]*hamil[19]+0.8660254037844386*f[7]*hamil[18]+0.8660254037844386*f[6]*hamil[17]+0.8660254037844386*f[5]*hamil[15]+0.8660254037844386*f[3]*hamil[11]+0.8660254037844386*f[2]*hamil[10]+0.8660254037844386*f[1]*hamil[9]+0.8660254037844386*f[0]*hamil[4])*dv11*jacob_vy_inv*volFact; 
-  out[9] += (0.8660254037844386*f[22]*hamil[31]+0.8660254037844386*f[27]*hamil[30]+0.8660254037844386*f[14]*hamil[29]+0.8660254037844386*f[13]*hamil[28]+0.8660254037844386*f[8]*hamil[26]+0.8660254037844386*f[21]*hamil[25]+0.8660254037844386*f[20]*hamil[24]+0.8660254037844386*f[5]*hamil[23]+0.8660254037844386*f[16]*hamil[19]+0.8660254037844386*f[3]*hamil[18]+0.8660254037844386*f[2]*hamil[17]+0.8660254037844386*f[12]*hamil[15]+0.8660254037844386*f[7]*hamil[11]+0.8660254037844386*f[6]*hamil[10]+0.8660254037844386*f[0]*hamil[9]+0.8660254037844386*f[1]*hamil[4])*dv11*jacob_vy_inv*volFact; 
-  out[10] += (0.8660254037844386*f[21]*hamil[31]+0.8660254037844386*f[14]*hamil[30]+0.8660254037844386*f[27]*hamil[29]+0.8660254037844386*f[12]*hamil[28]+0.8660254037844386*f[7]*hamil[26]+0.8660254037844386*f[22]*hamil[25]+0.8660254037844386*f[5]*hamil[24]+0.8660254037844386*f[20]*hamil[23]+0.8660254037844386*f[3]*hamil[19]+0.8660254037844386*f[16]*hamil[18]+0.8660254037844386*f[1]*hamil[17]+0.8660254037844386*f[13]*hamil[15]+0.8660254037844386*f[8]*hamil[11]+0.8660254037844386*f[0]*hamil[10]+0.8660254037844386*f[6]*hamil[9]+0.8660254037844386*f[2]*hamil[4])*dv11*jacob_vy_inv*volFact; 
-  out[11] += (0.8660254037844386*f[14]*hamil[31]+0.8660254037844386*f[21]*hamil[30]+0.8660254037844386*f[22]*hamil[29]+0.8660254037844386*f[5]*hamil[28]+0.8660254037844386*hamil[25]*f[27]+0.8660254037844386*f[3]*hamil[26]+0.8660254037844386*f[12]*hamil[24]+0.8660254037844386*f[13]*hamil[23]+0.8660254037844386*hamil[15]*f[20]+0.8660254037844386*f[7]*hamil[19]+0.8660254037844386*f[8]*hamil[18]+0.8660254037844386*f[0]*hamil[17]+0.8660254037844386*hamil[11]*f[16]+0.8660254037844386*f[1]*hamil[10]+0.8660254037844386*f[2]*hamil[9]+0.8660254037844386*hamil[4]*f[6])*dv11*jacob_vy_inv*volFact; 
-  out[12] += (0.8660254037844386*f[26]*hamil[31]+0.8660254037844386*f[19]*hamil[30]+0.8660254037844386*f[18]*hamil[29]+0.8660254037844386*f[17]*hamil[28]+0.8660254037844386*f[16]*hamil[27]+0.8660254037844386*f[11]*hamil[25]+0.8660254037844386*f[10]*hamil[24]+0.8660254037844386*f[9]*hamil[23]+0.8660254037844386*f[8]*hamil[22]+0.8660254037844386*f[7]*hamil[21]+0.8660254037844386*f[6]*hamil[20]+0.8660254037844386*f[4]*hamil[15]+0.8660254037844386*f[3]*hamil[14]+0.8660254037844386*f[2]*hamil[13]+0.8660254037844386*f[1]*hamil[12]+0.8660254037844386*f[0]*hamil[5])*dv12*jacob_vz_inv*volFact; 
-  out[13] += (0.8660254037844386*f[19]*hamil[31]+0.8660254037844386*f[26]*hamil[30]+0.8660254037844386*f[11]*hamil[29]+0.8660254037844386*f[10]*hamil[28]+0.8660254037844386*f[8]*hamil[27]+0.8660254037844386*f[18]*hamil[25]+0.8660254037844386*f[17]*hamil[24]+0.8660254037844386*f[4]*hamil[23]+0.8660254037844386*f[16]*hamil[22]+0.8660254037844386*f[3]*hamil[21]+0.8660254037844386*f[2]*hamil[20]+0.8660254037844386*f[9]*hamil[15]+0.8660254037844386*f[7]*hamil[14]+0.8660254037844386*f[6]*hamil[13]+0.8660254037844386*f[0]*hamil[12]+0.8660254037844386*f[1]*hamil[5])*dv12*jacob_vz_inv*volFact; 
-  out[14] += (0.8660254037844386*f[18]*hamil[31]+0.8660254037844386*f[11]*hamil[30]+0.8660254037844386*f[26]*hamil[29]+0.8660254037844386*f[9]*hamil[28]+0.8660254037844386*f[7]*hamil[27]+0.8660254037844386*f[19]*hamil[25]+0.8660254037844386*f[4]*hamil[24]+0.8660254037844386*f[17]*hamil[23]+0.8660254037844386*f[3]*hamil[22]+0.8660254037844386*f[16]*hamil[21]+0.8660254037844386*f[1]*hamil[20]+0.8660254037844386*f[10]*hamil[15]+0.8660254037844386*f[8]*hamil[14]+0.8660254037844386*f[0]*hamil[13]+0.8660254037844386*f[6]*hamil[12]+0.8660254037844386*f[2]*hamil[5])*dv12*jacob_vz_inv*volFact; 
-  out[15] += (0.8660254037844386*f[11]*hamil[31]+0.8660254037844386*f[18]*hamil[30]+0.8660254037844386*f[19]*hamil[29]+0.8660254037844386*f[4]*hamil[28]+0.8660254037844386*f[3]*hamil[27]+0.8660254037844386*hamil[25]*f[26]+0.8660254037844386*f[9]*hamil[24]+0.8660254037844386*f[10]*hamil[23]+0.8660254037844386*f[7]*hamil[22]+0.8660254037844386*f[8]*hamil[21]+0.8660254037844386*f[0]*hamil[20]+0.8660254037844386*hamil[15]*f[17]+0.8660254037844386*hamil[14]*f[16]+0.8660254037844386*f[1]*hamil[13]+0.8660254037844386*f[2]*hamil[12]+0.8660254037844386*hamil[5]*f[6])*dv12*jacob_vz_inv*volFact; 
+  out[4] += (2.0*vmap_vx[1]*f[3]+2.0*f[0]*vmap_vx[0])*volFact; 
+  out[5] += (2.0*vmap_vx[1]*f[7]+2.0*vmap_vx[0]*f[1])*volFact; 
+  out[6] += (2.0*vmap_vx[1]*f[8]+2.0*vmap_vx[0]*f[2])*volFact; 
+  out[7] += (2.0*vmap_vx[1]*f[16]+2.0*vmap_vx[0]*f[6])*volFact; 
+  out[8] += (2.0*vmap_vy[1]*f[4]+2.0*f[0]*vmap_vy[0])*volFact; 
+  out[9] += (2.0*vmap_vy[1]*f[9]+2.0*vmap_vy[0]*f[1])*volFact; 
+  out[10] += (2.0*vmap_vy[1]*f[10]+2.0*vmap_vy[0]*f[2])*volFact; 
+  out[11] += (2.0*vmap_vy[1]*f[17]+2.0*vmap_vy[0]*f[6])*volFact; 
+  out[12] += (2.0*vmap_vz[1]*f[5]+2.0*f[0]*vmap_vz[0])*volFact; 
+  out[13] += (2.0*vmap_vz[1]*f[12]+2.0*vmap_vz[0]*f[1])*volFact; 
+  out[14] += (2.0*vmap_vz[1]*f[13]+2.0*vmap_vz[0]*f[2])*volFact; 
+  out[15] += (2.0*vmap_vz[1]*f[20]+2.0*vmap_vz[0]*f[6])*volFact; 
   out[16] += (0.5*f[31]*hamil[31]+0.5*f[30]*hamil[30]+0.5*f[29]*hamil[29]+0.5*f[28]*hamil[28]+0.5*f[27]*hamil[27]+0.5*f[26]*hamil[26]+0.5*f[25]*hamil[25]+0.5*f[24]*hamil[24]+0.5*f[23]*hamil[23]+0.5*f[22]*hamil[22]+0.5*f[21]*hamil[21]+0.5*f[20]*hamil[20]+0.5*f[19]*hamil[19]+0.5*f[18]*hamil[18]+0.5*f[17]*hamil[17]+0.5*f[16]*hamil[16]+0.5*f[15]*hamil[15]+0.5*f[14]*hamil[14]+0.5*f[13]*hamil[13]+0.5*f[12]*hamil[12]+0.5*f[11]*hamil[11]+0.5*f[10]*hamil[10]+0.5*f[9]*hamil[9]+0.5*f[8]*hamil[8]+0.5*f[7]*hamil[7]+0.5*f[6]*hamil[6]+0.5*f[5]*hamil[5]+0.5*f[4]*hamil[4]+0.5*f[3]*hamil[3]+0.5*f[2]*hamil[2]+0.5*f[1]*hamil[1]+0.5*f[0]*hamil[0])*volFact; 
   out[17] += (0.5*f[30]*hamil[31]+0.5*hamil[30]*f[31]+0.5*f[25]*hamil[29]+0.5*hamil[25]*f[29]+0.5*f[24]*hamil[28]+0.5*hamil[24]*f[28]+0.5*f[22]*hamil[27]+0.5*hamil[22]*f[27]+0.5*f[19]*hamil[26]+0.5*hamil[19]*f[26]+0.5*f[15]*hamil[23]+0.5*hamil[15]*f[23]+0.5*f[14]*hamil[21]+0.5*hamil[14]*f[21]+0.5*f[13]*hamil[20]+0.5*hamil[13]*f[20]+0.5*f[11]*hamil[18]+0.5*hamil[11]*f[18]+0.5*f[10]*hamil[17]+0.5*hamil[10]*f[17]+0.5*f[8]*hamil[16]+0.5*hamil[8]*f[16]+0.5*f[5]*hamil[12]+0.5*hamil[5]*f[12]+0.5*f[4]*hamil[9]+0.5*hamil[4]*f[9]+0.5*f[3]*hamil[7]+0.5*hamil[3]*f[7]+0.5*f[2]*hamil[6]+0.5*hamil[2]*f[6]+0.5*f[0]*hamil[1]+0.5*hamil[0]*f[1])*volFact; 
   out[18] += (0.5*f[29]*hamil[31]+0.5*hamil[29]*f[31]+0.5*f[25]*hamil[30]+0.5*hamil[25]*f[30]+0.5*f[23]*hamil[28]+0.5*hamil[23]*f[28]+0.5*f[21]*hamil[27]+0.5*hamil[21]*f[27]+0.5*f[18]*hamil[26]+0.5*hamil[18]*f[26]+0.5*f[15]*hamil[24]+0.5*hamil[15]*f[24]+0.5*f[14]*hamil[22]+0.5*hamil[14]*f[22]+0.5*f[12]*hamil[20]+0.5*hamil[12]*f[20]+0.5*f[11]*hamil[19]+0.5*hamil[11]*f[19]+0.5*f[9]*hamil[17]+0.5*hamil[9]*f[17]+0.5*f[7]*hamil[16]+0.5*hamil[7]*f[16]+0.5*f[5]*hamil[13]+0.5*hamil[5]*f[13]+0.5*f[4]*hamil[10]+0.5*hamil[4]*f[10]+0.5*f[3]*hamil[8]+0.5*hamil[3]*f[8]+0.5*f[1]*hamil[6]+0.5*hamil[1]*f[6]+0.5*f[0]*hamil[2]+0.5*hamil[0]*f[2])*volFact; 
   out[19] += (0.5*f[25]*hamil[31]+0.5*hamil[25]*f[31]+0.5*f[29]*hamil[30]+0.5*hamil[29]*f[30]+0.5*f[15]*hamil[28]+0.5*hamil[15]*f[28]+0.5*f[14]*hamil[27]+0.5*hamil[14]*f[27]+0.5*f[11]*hamil[26]+0.5*hamil[11]*f[26]+0.5*f[23]*hamil[24]+0.5*hamil[23]*f[24]+0.5*f[21]*hamil[22]+0.5*hamil[21]*f[22]+0.5*f[5]*hamil[20]+0.5*hamil[5]*f[20]+0.5*f[18]*hamil[19]+0.5*hamil[18]*f[19]+0.5*f[4]*hamil[17]+0.5*hamil[4]*f[17]+0.5*f[3]*hamil[16]+0.5*hamil[3]*f[16]+0.5*f[12]*hamil[13]+0.5*hamil[12]*f[13]+0.5*f[9]*hamil[10]+0.5*hamil[9]*f[10]+0.5*f[7]*hamil[8]+0.5*hamil[7]*f[8]+0.5*f[0]*hamil[6]+0.5*hamil[0]*f[6]+0.5*f[1]*hamil[2]+0.5*hamil[1]*f[2])*volFact; 
 } 
 GKYL_CU_DH void mom_vlasov_hamil_phase_int_five_moments_2x3v_ser_p1(const double *w, const double *dxv, const int *idx, 
-    const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
+    const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) 
 { 
   double volFact = dxv[0]*dxv[1]*dxv[2]*dxv[3]*dxv[4]*0.03125; 
-  double dv10 = 2.0/dxv[2]; 
-  const double *jacob_vx = &jacob_vel[0]; 
-  const double jacob_vx_inv = 1.0/jacob_vx[0]; 
-  double dv11 = 2.0/dxv[3]; 
-  const double *jacob_vy = &jacob_vel[2]; 
-  const double jacob_vy_inv = 1.0/jacob_vy[0]; 
-  double dv12 = 2.0/dxv[4]; 
-  const double *jacob_vz = &jacob_vel[4]; 
-  const double jacob_vz_inv = 1.0/jacob_vz[0]; 
+  const double *vmap_vx = &vmap[0]; 
+  const double *vmap_vy = &vmap[4]; 
+  const double *vmap_vz = &vmap[8]; 
   out[0] += 5.656854249492382*f[0]*volFact; 
-  out[1] += (1.7320508075688772*f[28]*hamil[31]+1.7320508075688772*f[24]*hamil[30]+1.7320508075688772*f[23]*hamil[29]+1.7320508075688772*f[20]*hamil[27]+1.7320508075688772*f[17]*hamil[26]+1.7320508075688772*f[15]*hamil[25]+1.7320508075688772*f[13]*hamil[22]+1.7320508075688772*f[12]*hamil[21]+1.7320508075688772*f[10]*hamil[19]+1.7320508075688772*f[9]*hamil[18]+1.7320508075688772*f[6]*hamil[16]+1.7320508075688772*f[5]*hamil[14]+1.7320508075688772*f[4]*hamil[11]+1.7320508075688772*f[2]*hamil[8]+1.7320508075688772*f[1]*hamil[7]+1.7320508075688772*f[0]*hamil[3])*dv10*jacob_vx_inv*volFact; 
-  out[2] += (1.7320508075688772*f[27]*hamil[31]+1.7320508075688772*f[22]*hamil[30]+1.7320508075688772*f[21]*hamil[29]+1.7320508075688772*f[20]*hamil[28]+1.7320508075688772*f[16]*hamil[26]+1.7320508075688772*f[14]*hamil[25]+1.7320508075688772*f[13]*hamil[24]+1.7320508075688772*f[12]*hamil[23]+1.7320508075688772*f[8]*hamil[19]+1.7320508075688772*f[7]*hamil[18]+1.7320508075688772*f[6]*hamil[17]+1.7320508075688772*f[5]*hamil[15]+1.7320508075688772*f[3]*hamil[11]+1.7320508075688772*f[2]*hamil[10]+1.7320508075688772*f[1]*hamil[9]+1.7320508075688772*f[0]*hamil[4])*dv11*jacob_vy_inv*volFact; 
-  out[3] += (1.7320508075688772*f[26]*hamil[31]+1.7320508075688772*f[19]*hamil[30]+1.7320508075688772*f[18]*hamil[29]+1.7320508075688772*f[17]*hamil[28]+1.7320508075688772*f[16]*hamil[27]+1.7320508075688772*f[11]*hamil[25]+1.7320508075688772*f[10]*hamil[24]+1.7320508075688772*f[9]*hamil[23]+1.7320508075688772*f[8]*hamil[22]+1.7320508075688772*f[7]*hamil[21]+1.7320508075688772*f[6]*hamil[20]+1.7320508075688772*f[4]*hamil[15]+1.7320508075688772*f[3]*hamil[14]+1.7320508075688772*f[2]*hamil[13]+1.7320508075688772*f[1]*hamil[12]+1.7320508075688772*f[0]*hamil[5])*dv12*jacob_vz_inv*volFact; 
+  out[1] += (4.0*vmap_vx[1]*f[3]+4.0*f[0]*vmap_vx[0])*volFact; 
+  out[2] += (4.0*vmap_vy[1]*f[4]+4.0*f[0]*vmap_vy[0])*volFact; 
+  out[3] += (4.0*vmap_vz[1]*f[5]+4.0*f[0]*vmap_vz[0])*volFact; 
   out[4] += (f[31]*hamil[31]+f[30]*hamil[30]+f[29]*hamil[29]+f[28]*hamil[28]+f[27]*hamil[27]+f[26]*hamil[26]+f[25]*hamil[25]+f[24]*hamil[24]+f[23]*hamil[23]+f[22]*hamil[22]+f[21]*hamil[21]+f[20]*hamil[20]+f[19]*hamil[19]+f[18]*hamil[18]+f[17]*hamil[17]+f[16]*hamil[16]+f[15]*hamil[15]+f[14]*hamil[14]+f[13]*hamil[13]+f[12]*hamil[12]+f[11]*hamil[11]+f[10]*hamil[10]+f[9]*hamil[9]+f[8]*hamil[8]+f[7]*hamil[7]+f[6]*hamil[6]+f[5]*hamil[5]+f[4]*hamil[4]+f[3]*hamil[3]+f[2]*hamil[2]+f[1]*hamil[1]+f[0]*hamil[0])*volFact; 
 } 

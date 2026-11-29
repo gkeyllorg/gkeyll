@@ -201,8 +201,8 @@ gkyl_mom_vlasov_inew(const struct gkyl_mom_vlasov_inp *inp)
     mom_vlasov->momt.num_mom = m3ijk_count[vdim - 1];
   } else if (inp->mom_type ==
              GKYL_F_MOMENT_M0M1M2) { // Zeroth, First, and Second moment computed together
-    // As part of Hamiltonian Vlasov refactor, assume user wants {1, dH/dv, H} moments when they
-    // request five_moments/M0M1M2. JJ 07/25/25
+    // The conserved densities {1, p, H}: p is the velocity coordinate (from the velocity map), so
+    // the first moment is the momentum density; the particle flux dH/dp is the M1 moment.
     assert(cv_index[cdim].vdim[vdim] != -1);
     if (inp->hamil_id != GKYL_HAMIL_PHASE) {
       assert(NULL != five_moments_hamil_vel_kernels[cv_index[cdim].vdim[vdim]].kernels[poly_order]);
