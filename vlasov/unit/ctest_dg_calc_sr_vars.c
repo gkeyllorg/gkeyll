@@ -254,11 +254,19 @@ test_sr_vars(int vdim, int poly_order, bool use_tensor, bool use_nonuniform, boo
     &phase_grid, &vel_grid, &cbasis, &vbasis, &conf_local, &vel_local, vvm, use_gpu
   );
 
-  // (b) Rest-frame density: n = sqrt(M0^2 - M1^2) must recover n0.
+  // (b) Rest-frame density of the number four-current, n = sqrt(M0^2 - |M1|^2) of the same moments
+  // (constant in x here), close to n0 (the projection fixes the density of the LTE moments, which
+  // match the lab-frame density, momentum and energy; the two densities agree to the
+  // discretization error of the projected Maxwell-Juttner).
   struct gkyl_array *n_rest = mkarr(use_gpu, cbasis.num_basis, conf_local_ext.volume);
   gkyl_dg_calc_sr_vars_n(sr_vars, M0, M1i, n_rest);
   struct gkyl_array *n_ho = gkyl_array_new(GKYL_DOUBLE, cbasis.num_basis, conf_local_ext.volume);
   gkyl_array_copy(n_ho, n_rest);
+  struct gkyl_array *M0_ho = gkyl_array_new(GKYL_DOUBLE, cbasis.num_basis, conf_local_ext.volume);
+  struct gkyl_array *M1i_ho =
+    gkyl_array_new(GKYL_DOUBLE, vdim * cbasis.num_basis, conf_local_ext.volume);
+  gkyl_array_copy(M0_ho, M0);
+  gkyl_array_copy(M1i_ho, M1i);
   double usq0 = 0.0;
   for (int d = 0; d < vdim; ++d) {
     usq0 += udrift[d] * udrift[d];
@@ -267,13 +275,22 @@ test_sr_vars(int vdim, int poly_order, bool use_tensor, bool use_nonuniform, boo
   struct gkyl_range_iter citer;
   gkyl_range_iter_init(&citer, &conf_local);
   while (gkyl_range_iter_next(&citer)) {
-    const double *nc = gkyl_array_cfetch(n_ho, gkyl_range_idx(&conf_local, citer.idx));
-    TEST_CHECK(gkyl_compare_double(nc[0] / sqrt(2.0), N0, 1e-4));
+    long cloc = gkyl_range_idx(&conf_local, citer.idx);
+    const double *nc = gkyl_array_cfetch(n_ho, cloc);
+    const double *m0c = gkyl_array_cfetch(M0_ho, cloc);
+    const double *m1c = gkyl_array_cfetch(M1i_ho, cloc);
+    double m1sq = 0.0;
+    for (int d = 0; d < vdim; ++d) {
+      m1sq += m1c[d * cbasis.num_basis] * m1c[d * cbasis.num_basis] / 2.0;
+    }
+    double n_ref = sqrt(m0c[0] * m0c[0] / 2.0 - m1sq);
+    TEST_CHECK(gkyl_compare_double(nc[0] / sqrt(2.0), n_ref, 1e-12));
     TEST_MSG(
-      "n_rest p%d %s %s cell=%d: %.15e vs n0=%.15e (rel %.2e)", poly_order,
+      "n_rest p%d %s %s cell=%d: %.15e vs sqrt(M0^2 - M1^2) = %.15e (rel %.2e)", poly_order,
       use_tensor ? "tensor" : "ser", use_nonuniform ? "nonuni" : "uni", citer.idx[0],
-      nc[0] / sqrt(2.0), N0, nc[0] / sqrt(2.0) / N0 - 1.0
+      nc[0] / sqrt(2.0), n_ref, nc[0] / sqrt(2.0) / n_ref - 1.0
     );
+    TEST_CHECK(gkyl_compare_double(nc[0] / sqrt(2.0), N0, poly_order == 1 ? 5e-3 : 1e-4));
     for (int k = 1; k < cbasis.num_basis; ++k) {
       TEST_CHECK(fabs(nc[k]) < 1e-6); // constant moments => constant n.
     }
@@ -368,6 +385,8 @@ test_sr_vars(int vdim, int poly_order, bool use_tensor, bool use_nonuniform, boo
   gkyl_array_release(M1i);
   gkyl_array_release(n_rest);
   gkyl_array_release(n_ho);
+  gkyl_array_release(M0_ho);
+  gkyl_array_release(M1i_ho);
   gkyl_array_release(u_i);
   gkyl_array_release(u_i_sq);
   gkyl_array_release(GammaV);

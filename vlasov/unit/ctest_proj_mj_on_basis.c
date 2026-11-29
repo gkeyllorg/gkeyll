@@ -95,6 +95,47 @@ eval_M2_3v(double t, const double *xn, double *restrict fout, void *ctx)
   fout[0] = T;
 }
 
+// The projection rescales to the density of the LTE moments, which for a relativistic species is
+// that of the Maxwell-Juttner distribution with the lab-frame density, momentum and energy of the
+// projection (Landau matching): it equals the target density n = 1 in every cell.
+static void
+check_landau_density(
+  const struct gkyl_vlasov_lte_proj_on_basis_inp *inp, const struct gkyl_array *distf, int vdim
+)
+{
+  struct gkyl_vlasov_lte_moments *lte_moms =
+    gkyl_vlasov_lte_moments_inew(&(struct gkyl_vlasov_lte_moments_inp){
+      .phase_grid = inp->phase_grid,
+      .vel_grid = inp->vel_grid,
+      .conf_basis = inp->conf_basis,
+      .vel_basis = inp->vel_basis,
+      .phase_basis = inp->phase_basis,
+      .conf_range = inp->conf_range,
+      .conf_range_ext = inp->conf_range_ext,
+      .vel_range = inp->vel_range,
+      .phase_range = inp->phase_range,
+      .vel_map = inp->vel_map,
+      .hamil_range = inp->hamil_range,
+      .hamil = inp->hamil,
+      .gamma_inv = inp->gamma_inv,
+      .model_id = inp->model_id,
+      .hamil_id = inp->hamil_id,
+      .use_gpu = false,
+    });
+  int nc = inp->conf_basis->num_basis;
+  struct gkyl_array *moms = mkarr((vdim + 2) * nc, inp->conf_range_ext->volume);
+  gkyl_vlasov_lte_moments_advance(lte_moms, inp->phase_range, inp->conf_range, distf, moms);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, inp->conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    const double *m = gkyl_array_cfetch(moms, gkyl_range_idx(inp->conf_range, iter.idx));
+    TEST_CHECK(gkyl_compare_double(m[0] / sqrt(2.0), 1.0, 1e-12));
+    TEST_MSG("cell %d: Landau density %.16e", iter.idx[0], m[0] / sqrt(2.0));
+  }
+  gkyl_array_release(moms);
+  gkyl_vlasov_lte_moments_release(lte_moms);
+}
+
 void
 test_1x1v_no_drift(int poly_order)
 {
@@ -191,6 +232,7 @@ test_1x1v_no_drift(int poly_order)
   };
   gkyl_vlasov_lte_proj_on_basis *proj_lte = gkyl_vlasov_lte_proj_on_basis_inew(&inp_lte);
   gkyl_vlasov_lte_proj_on_basis_advance(proj_lte, &local, &confLocal, moms, distf);
+  check_landau_density(&inp_lte, distf, vdim);
 
   // values to compare  at index (1, 17) [remember, lower-left index is (1,1)]
   double p1_vals[] = {
@@ -337,6 +379,7 @@ test_1x1v(int poly_order)
   };
   gkyl_vlasov_lte_proj_on_basis *proj_lte = gkyl_vlasov_lte_proj_on_basis_inew(&inp_lte);
   gkyl_vlasov_lte_proj_on_basis_advance(proj_lte, &local, &confLocal, moms, distf);
+  check_landau_density(&inp_lte, distf, vdim);
 
   // test accuracy of the projection:
   struct gkyl_vlasov_lte_moments_inp inp_mom = {
@@ -365,9 +408,9 @@ test_1x1v(int poly_order)
   gkyl_array_set_offset_range(m2, 1.0, moms, (vdim + 1) * confBasis.num_basis, &confLocal);
 
   // values to compare  at index (1, 17) [remember, lower-left index is (1,1)]
-  double p2_vals[] = {5.9297594654488650e-01,  -4.1867292592431142e-18, 7.1286851491369927e-03,
-                      6.9143629007589357e-18,  1.0932899315657513e-17,  -1.6063381083048084e-02,
-                      -5.5123762524241300e-18, -3.3195546731973899e-18};
+  double p2_vals[] = {5.9296922082307713e-01, 2.5706793616192666e-18,  7.1286042933224481e-03,
+                      6.7947803807307582e-18, -1.6317326529249439e-16, -1.6063198887070095e-02,
+                      1.7039991231144034e-17, 3.5705902671821808e-18};
 
   const double *fv = gkyl_array_cfetch(distf, gkyl_range_idx(&local_ext, (int[2]){1, 17}));
 
@@ -504,15 +547,16 @@ test_1x2v(int poly_order)
   };
   gkyl_vlasov_lte_proj_on_basis *proj_lte = gkyl_vlasov_lte_proj_on_basis_inew(&inp_lte);
   gkyl_vlasov_lte_proj_on_basis_advance(proj_lte, &local, &confLocal, moms, distf);
+  check_landau_density(&inp_lte, distf, vdim);
 
   // values to compare  at index (1, 9, 9) [remember, lower-left index is (1,1,1)]
-  double p2_vals[] = {1.6408879023240103e-01,  -1.3576896184824113e-17, -9.8151809581183153e-03,
-                      -2.9682559802577287e-02, 1.2829937358239629e-18,  3.8215290052990313e-19,
-                      8.6596866231148772e-03,  -2.9507573862413946e-18, -9.7332674540940786e-03,
-                      -7.2599184095971433e-03, 6.4445077190172000e-19,  1.4972406793044089e-17,
-                      1.6202061433993536e-20,  1.0653781194370923e-17,  1.7475225696783907e-03,
-                      -5.7723245596542925e-19, -4.1851388419497057e-04, -4.9153245858838362e-19,
-                      5.5404332026569672e-19,  5.9845689181369784e-19};
+  double p2_vals[] = {1.6424182338499024e-01,  -1.3216812667852654e-17, -9.8243348319638629e-03,
+                      -2.9710242471802116e-02, -5.4061371826949447e-19, -1.0733599938262205e-19,
+                      8.6677628551505397e-03,  -3.6636205011675852e-17, -9.7423449334355147e-03,
+                      -7.2666891841283218e-03, -7.6409913952677630e-19, 1.2744789231100928e-17,
+                      -2.5151643473390081e-18, 2.1753894781410936e-17,  1.7491523512599327e-03,
+                      -1.9860103155044817e-18, -4.1890420030986380e-04, -9.0694461976056904e-18,
+                      -8.0674145060886297e-19, -2.5119229886229902e-19};
 
   const double *fv = gkyl_array_cfetch(distf, gkyl_range_idx(&local_ext, (int[3]){1, 9, 9}));
 
@@ -647,24 +691,25 @@ test_1x3v(int poly_order)
   };
   gkyl_vlasov_lte_proj_on_basis *proj_lte = gkyl_vlasov_lte_proj_on_basis_inew(&inp_lte);
   gkyl_vlasov_lte_proj_on_basis_advance(proj_lte, &local, &confLocal, moms, distf);
+  check_landau_density(&inp_lte, distf, vdim);
 
   // values to compare  at index (1, 9, 9, 9) [remember, lower-left index is (1,1,1,1)]
-  double p2_vals[] = {2.2004825355599965e-02,  7.1324343268494727e-19,  -1.2968205139278119e-03,
-                      -3.9683045523914544e-03, -1.1492140196787010e-02, 2.0065506128885464e-19,
-                      2.6863348725598927e-19,  1.0399887120789773e-03,  6.2237804549528725e-19,
-                      1.2878059167286534e-03,  2.6451147610928889e-03,  -6.3077058326192259e-18,
-                      -1.3820826308538342e-03, -1.0478012443518811e-03, 1.6782192015094876e-03,
-                      7.3099489316101678e-20,  -2.2315380074151361e-19, -1.5210474522584246e-19,
-                      -8.4301245320312257e-04, 2.8388294826914462e-18,  -5.5972719240227798e-19,
-                      2.7769888555314303e-18,  2.6587058568191109e-04,  -2.6096614467447103e-19,
-                      -2.0844243229831450e-05, 6.3431871295172754e-18,  7.3781907692053105e-04,
-                      4.9347115341968450e-04,  2.2046700923304946e-20,  -3.7605267297870676e-04,
-                      -5.6100948433461376e-04, 3.5408403867716293e-20,  -3.8294647162266746e-19,
-                      -3.0565669788894797e-20, -2.3269941088952652e-20, -1.0021845103459830e-18,
-                      2.4164727245648497e-19,  -1.7030071204748659e-18, -1.4254568013549241e-04,
-                      1.2495807446563311e-19,  3.8839940617297632e-05,  -5.3617945589348144e-20,
-                      -4.8911545428669850e-20, 2.5014295050500632e-04,  2.0619708529882749e-19,
-                      -6.1276211233163564e-20, -6.5891739087463357e-20, -1.0199525829477060e-19};
+  double p2_vals[] = {2.2024826280810990e-02,  -5.7585257986038028e-19, -1.2979992376709940e-03,
+                      -3.9719114777491578e-03, -1.1502585789191229e-02, 9.6538231439978135e-19,
+                      2.3255718310281018e-19,  1.0409339927669374e-03,  3.0224505028929251e-19,
+                      1.2889764468015151e-03,  2.6475189947851004e-03,  -1.0171224036243046e-17,
+                      -1.3833388522002195e-03, -1.0487536261129565e-03, 1.6797445913362503e-03,
+                      -4.7439211507824423e-22, -1.2202512172736780e-19, -3.4405251238713476e-20,
+                      -8.4377869555024348e-04, 1.7043630674973837e-18,  -5.1120164230690626e-19,
+                      3.2078676799687588e-18,  2.6611224439149493e-04,  -2.0431667893444196e-19,
+                      -2.0863189262946319e-05, 6.4943403581823294e-18,  7.3848970547305427e-04,
+                      4.9391968593352406e-04,  -3.0961814897529016e-21, -3.7639447988996869e-04,
+                      -5.6151940470696414e-04, 4.4239812126439661e-20,  -7.4208252781448176e-20,
+                      -2.5655867489122597e-20, -2.5088517627538505e-20, -9.3864735317214127e-19,
+                      -2.1880628035206815e-19, -1.8002635392548515e-18, -1.4267524469424104e-04,
+                      -9.5304190830251507e-20, 3.8875243544493007e-05,  -5.6119389195775625e-20,
+                      6.7265177492001876e-20,  2.5037031383846864e-04,  2.2687141230460848e-19,
+                      -1.5325371852125174e-19, -3.0594068395823461e-20, 6.1251737580536885e-20};
 
   const double *fv = gkyl_array_cfetch(distf, gkyl_range_idx(&local_ext, (int[4]){1, 9, 9, 9}));
 
