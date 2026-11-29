@@ -89,7 +89,9 @@ gyrokinetic_forward_euler(
   app->stat.nfeuler += 1;
 
   // Compute the time rate of change of the distributions, df/dt.
-  gyrokinetic_rhs(app, tcurr, dt, fdot_args, st);
+  double dt_local = gyrokinetic_dfdt(app, tcurr, dt, fdot_args, GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
+  double dt_global = gyrokinetic_dt_reduce(app, dt_local);
+  gyrokinetic_dt_update(dt, dt_global, st);
 
   struct timespec wst = gkyl_wall_clock();
   // Advance distributions and moment integrals with the same forward Euler step.

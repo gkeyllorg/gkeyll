@@ -5315,18 +5315,23 @@ void gyrokinetic_calc_field_and_apply_bc(
 );
 
 /**
- * Compute the combined gyrokinetic RHS and its rank-local CFL timestep.
+ * Evaluate the selected native method and return its rank-local timestep bound.
+ * Native implicit BGK returns dt-dependent effective rates, not an ordinary derivative.
+ * This function does not advance the supplied states.
  * The caller must prepare the app-owned field and input boundary data for the
  * supplied state at tcurr, using gyrokinetic_calc_field_and_apply_bc (or its
  * multiblock counterpart).
  *
  * @param app Gyrokinetic app.
  * @param tcurr Current simulation time.
+ * @param dt Substep duration, used only for native implicit BGK.
  * @param fdot_args Borrowed input states and output rate/stepped-moment arrays.
- * @return Rank-local CFL timestep estimate.
+ * @param method Native method whose operators are selected.
+ * @return Rank-local CFL timestep estimate, or DBL_MAX for native implicit BGK.
  */
 double gyrokinetic_dfdt(
-  gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_gyrokinetic_fdot_args *fdot_args
+  gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *fdot_args,
+  enum gkyl_time_stepping_type method
 );
 
 /**
@@ -5344,7 +5349,7 @@ double gyrokinetic_dfdt_method(
 );
 
 /**
- * Compute the combined RHS and choose the native CFL-limited timestep.
+ * Compatibility wrapper evaluating SSP rates and choosing its timestep for multiblock.
  * Requires the same field and boundary preparation as gyrokinetic_dfdt.
  *
  * @param app Gyrokinetic app.
@@ -5359,18 +5364,22 @@ void gyrokinetic_rhs(
 );
 
 /**
- * Compute the timestep-dependent implicit collision update.
+ * Reduce a rank-local timestep bound across the app communicator.
  *
  * @param app Gyrokinetic app.
- * @param tcurr Current simulation time.
- * @param dt Time step used by the implicit update.
- * @param fdot_args Borrowed input states and output updated states/stepped moments.
- * @param st Time stepping status object (unchanged).
+ * @param dt_local Rank-local timestep bound.
+ * @return Minimum bound across all ranks.
  */
-void gyrokinetic_rhs_implicit(
-  gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *fdot_args,
-  struct gkyl_update_status *st
-);
+double gyrokinetic_dt_reduce(gkyl_gyrokinetic_app *app, double dt_local);
+
+/**
+ * Select the timestep using the global bound and the native 1% tolerance.
+ *
+ * @param dt_requested Requested positive timestep.
+ * @param dt_bound Global timestep bound.
+ * @param status Output actual and suggested timesteps; success is unchanged.
+ */
+void gyrokinetic_dt_update(double dt_requested, double dt_bound, struct gkyl_update_status *status);
 
 /**
  * Take time-step using the RK3 method. Also sets the status object

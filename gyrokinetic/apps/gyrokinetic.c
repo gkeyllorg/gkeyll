@@ -3156,6 +3156,7 @@ gyrokinetic_dfdt_pre_species_rhs(
  *
  * @param app Gyrokinetic app.
  * @param tcurr Evaluation time (currently unused here).
+ * @param dt Substep duration for implicit effective rates; zero for ordinary derivatives.
  * @param args Borrowed trial states and output distribution/moment rates.
  * @param methods Bitmask selecting the time-stepping groups to evaluate.
  * @param cflrate Per-charged-species CFL outputs; individual entries may be NULL.
@@ -3165,7 +3166,7 @@ gyrokinetic_dfdt_pre_species_rhs(
  */
 static double
 gyrokinetic_dfdt_selected(
-  gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_gyrokinetic_fdot_args *args,
+  gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *args,
   uint64_t methods, struct gkyl_array *cflrate[], struct gkyl_array *cflrate_neut[], bool combined
 )
 {
@@ -3175,13 +3176,17 @@ gyrokinetic_dfdt_selected(
     if (cflrate[i]) {
       gkyl_array_clear(cflrate[i], 0.0);
     }
-    gk_species_rhs(app, &app->species[i], args, methods, 0.0, cflrate[i]);
+    gk_species_rhs(app, &app->species[i], args, methods, dt, cflrate[i]);
   }
   for (int i = 0; i < app->num_neut_species; ++i) {
     if (cflrate_neut[i]) {
       gkyl_array_clear(cflrate_neut[i], 0.0);
     }
-    gk_neut_species_rhs(app, &app->neut_species[i], args, methods, 0.0, cflrate_neut[i]);
+    gk_neut_species_rhs(app, &app->neut_species[i], args, methods, dt, cflrate_neut[i]);
+  }
+  // Native implicit BGK supplies effective rates without CFL or multiplier processing.
+  if (methods == GK_TIME_METHOD_BIT(GKYL_TIME_STEPPING_TYPE_IMPLICIT)) {
+    return DBL_MAX;
   }
   gk_eirene_rhs(app, args, methods, cflrate);
 
@@ -3216,8 +3221,14 @@ gyrokinetic_dfdt_selected(
 }
 
 double
-gyrokinetic_dfdt(gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_gyrokinetic_fdot_args *args)
+gyrokinetic_dfdt(
+  gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *args,
+  enum gkyl_time_stepping_type method
+)
 {
+  if (method != GKYL_TIME_STEPPING_TYPE_RKSSP_3_3 && method != GKYL_TIME_STEPPING_TYPE_IMPLICIT) {
+    gkyl_exit("Requested method has no native rate evaluator.");
+  }
   struct gkyl_array *cflrate[GKYL_MAX_SPECIES], *cflrate_neut[GKYL_MAX_SPECIES];
   for (int i = 0; i < app->num_species; ++i) {
     cflrate[i] = app->species[i].cflrate;
@@ -3226,7 +3237,8 @@ gyrokinetic_dfdt(gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_gyrokineti
     cflrate_neut[i] = app->neut_species[i].cflrate;
   }
   return gyrokinetic_dfdt_selected(
-    app, tcurr, args, GK_TIME_EXPLICIT_METHODS, cflrate, cflrate_neut, true
+    app, tcurr, method == GKYL_TIME_STEPPING_TYPE_IMPLICIT ? dt : 0.0, args,
+    GK_TIME_METHOD_BIT(method), cflrate, cflrate_neut, true
   );
 }
 
@@ -3249,70 +3261,43 @@ gyrokinetic_dfdt_method(
     cflrate_neut[i] = app->neut_species[i].cflrate_method[method];
   }
   return gyrokinetic_dfdt_selected(
-    app, tcurr, args, GK_TIME_METHOD_BIT(method), cflrate, cflrate_neut, false
+    app, tcurr, 0.0, args, GK_TIME_METHOD_BIT(method), cflrate, cflrate_neut, false
   );
 }
 
+double
+gyrokinetic_dt_reduce(gkyl_gyrokinetic_app *app, double dt_local)
+{
+  struct timespec wtm = gkyl_wall_clock();
+  double dt_global;
+  gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_MIN, 1, &dt_local, &dt_global);
+  app->stat.dfdt_dt_reduce_tm += gkyl_time_diff_now_sec(wtm);
+  return dt_global;
+}
+
+void
+gyrokinetic_dt_update(double dt_requested, double dt_bound, struct gkyl_update_status *status)
+{
+  // Avoid retaking a step when the global bound is less than 1% below the request.
+  double dt_max_rel_diff = 0.01;
+  double dt_rel_diff = (dt_requested - dt_bound) / dt_requested;
+  if (dt_rel_diff > 0 && dt_rel_diff < dt_max_rel_diff) {
+    dt_bound = dt_requested;
+  }
+  status->dt_actual = fmin(dt_requested, dt_bound);
+  status->dt_suggested = dt_bound;
+}
+
+// Temporary compatibility wrapper for the multiblock SSP driver.
 void
 gyrokinetic_rhs(
   gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *fdot_args,
   struct gkyl_update_status *st
 )
 {
-  double dtmin = gyrokinetic_dfdt(app, tcurr, fdot_args);
-
-  struct timespec wtm = gkyl_wall_clock();
-  double dt_max_rel_diff = 0.01;
-  // Check if dtmin is slightly smaller than dt. Use dt if it is
-  // (avoids retaking steps if dt changes are very small).
-  double dt_rel_diff = (dt - dtmin) / dt;
-  if (dt_rel_diff > 0 && dt_rel_diff < dt_max_rel_diff) {
-    dtmin = dt;
-  }
-
-  // Compute minimum time-step across all processors.
-  double dtmin_local = dtmin, dtmin_global;
-  gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_MIN, 1, &dtmin_local, &dtmin_global);
-  dtmin = dtmin_global;
-
-  // Don't take a time-step larger that input dt.
-  double dta = st->dt_actual = dt < dtmin ? dt : dtmin;
-  st->dt_suggested = dtmin;
-  app->stat.dfdt_dt_reduce_tm += gkyl_time_diff_now_sec(wtm);
-}
-
-void
-gyrokinetic_rhs_implicit(
-  gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *args,
-  struct gkyl_update_status *st
-)
-{
-  // Implicit callbacks return dt-dependent rates; this is not an ordinary df/dt.
-  uint64_t methods = GK_TIME_METHOD_BIT(GKYL_TIME_STEPPING_TYPE_IMPLICIT);
-  gyrokinetic_dfdt_pre_species_rhs(app, args, methods);
-  for (int i = 0; i < app->num_species; ++i) {
-    struct gk_species *gks = &app->species[i];
-    if (gks->cflrate) {
-      gkyl_array_clear(gks->cflrate, 0.0);
-    }
-    gk_species_rhs(app, gks, args, methods, dt, gks->cflrate);
-  }
-  for (int i = 0; i < app->num_neut_species; ++i) {
-    struct gk_neut_species *gkns = &app->neut_species[i];
-    if (gkns->cflrate) {
-      gkyl_array_clear(gkns->cflrate, 0.0);
-    }
-    gk_neut_species_rhs(app, gkns, args, methods, dt, gkns->cflrate);
-  }
-  // Finish all dependencies before advancing any state, including static aliases.
-  for (int i = 0; i < app->num_species; ++i) {
-    struct gk_species *gks = &app->species[i];
-    gk_species_step_f(gks, args->fout[i], dt, args->fin[i]);
-  }
-  for (int i = 0; i < app->num_neut_species; ++i) {
-    struct gk_neut_species *gkns = &app->neut_species[i];
-    gk_neut_species_step_f(gkns, args->fout_neut[i], dt, args->fin_neut[i]);
-  }
+  double dt_local = gyrokinetic_dfdt(app, tcurr, dt, fdot_args, GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
+  double dt_global = gyrokinetic_dt_reduce(app, dt_local);
+  gyrokinetic_dt_update(dt, dt_global, st);
 }
 
 struct gkyl_update_status

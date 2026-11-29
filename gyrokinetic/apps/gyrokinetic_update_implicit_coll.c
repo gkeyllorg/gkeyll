@@ -8,8 +8,6 @@ gyrokinetic_update_implicit_coll(gkyl_gyrokinetic_app *app, double dt0)
   // Add contribution from implicit collision terms.
   double tcurr = app->tcurr, dt = dt0;
 
-  struct gkyl_update_status st = {.success = true};
-
   const int ns = app->num_species;
   const int neuts = app->num_neut_species;
   struct gkyl_gyrokinetic_fdot_args *fdot_args = &app->fdot_args;
@@ -41,8 +39,16 @@ gyrokinetic_update_implicit_coll(gkyl_gyrokinetic_app *app, double dt0)
     smom_out_neut[i] = gkns->step_moms.f;
   }
 
-  // Compute df/dt from implicit terms.
-  gyrokinetic_rhs_implicit(app, tcurr, dt, fdot_args, &st);
+  // Compute effective rates from implicit terms using the prescribed substep duration.
+  gyrokinetic_dfdt(app, tcurr, dt, fdot_args, GKYL_TIME_STEPPING_TYPE_IMPLICIT);
+
+  // Finish all RHS dependencies before advancing any state, including static aliases.
+  for (int i = 0; i < ns; ++i) {
+    gk_species_step_f(&app->species[i], fout[i], dt, fin[i]);
+  }
+  for (int i = 0; i < neuts; ++i) {
+    gk_neut_species_step_f(&app->neut_species[i], fout_neut[i], dt, fin_neut[i]);
+  }
 
   // Prepare boundary data at the end of the split step, then copy the solution.
   gyrokinetic_calc_field_and_apply_bc(app, tcurr + dt, fout, fout_neut);
