@@ -301,20 +301,6 @@ gkyl_vlasov_lte_proj_on_basis_inew(const struct gkyl_vlasov_lte_proj_on_basis_in
 
   up->vel_range = *inp->vel_range;
 
-  long conf_local_ncells = inp->conf_range->volume;
-  long conf_local_ext_ncells = inp->conf_range_ext->volume;
-
-  // Number density ratio: num_ratio = n_target/n0 and bin_op memory to compute ratio
-  // Used for fixing the density with simple rescaling
-  if (up->use_gpu) {
-    up->num_ratio =
-      gkyl_array_cu_dev_new(GKYL_DOUBLE, up->conf_basis.num_basis, conf_local_ext_ncells);
-    up->mem = gkyl_dg_bin_op_mem_cu_dev_new(conf_local_ncells, up->conf_basis.num_basis);
-  } else {
-    up->num_ratio = gkyl_array_new(GKYL_DOUBLE, up->conf_basis.num_basis, conf_local_ext_ncells);
-    up->mem = gkyl_dg_bin_op_mem_new(conf_local_ncells, up->conf_basis.num_basis);
-  }
-
 #ifdef GKYL_HAVE_CUDA
   if (up->use_gpu) {
     // Allocate device copies of arrays needed for quadrature.
@@ -465,9 +451,7 @@ gkyl_vlasov_lte_proj_on_basis_inew(const struct gkyl_vlasov_lte_proj_on_basis_in
   // Store a LTE moment calculation updater to compute and correct the density
   struct gkyl_vlasov_lte_moments_inp inp_mom = {
     .phase_grid = inp->phase_grid,
-    .vel_grid = inp->vel_grid,
     .conf_basis = inp->conf_basis,
-    .vel_basis = inp->vel_basis,
     .phase_basis = inp->phase_basis,
     .conf_range = inp->conf_range,
     .conf_range_ext = inp->conf_range_ext,
@@ -478,11 +462,9 @@ gkyl_vlasov_lte_proj_on_basis_inew(const struct gkyl_vlasov_lte_proj_on_basis_in
     .hamil = inp->hamil,
     .model_id = inp->model_id,
     .hamil_id = inp->hamil_id,
-    .gamma_inv = inp->gamma_inv,
-    .h_ij = inp->h_ij,
     .h_ij_inv = inp->h_ij_inv,
-    .det_h = inp->det_h,
     .use_extended_hamil_def = inp->use_extended_hamil_def,
+    .background_flows = inp->background_flows,
     .effective_potential = inp->effective_potential,
     .use_gpu = inp->use_gpu,
   };
@@ -750,20 +732,7 @@ gkyl_vlasov_lte_proj_on_basis_advance(
   // we construct through an expansion of the Bessel functions to avoid finite
   // precision effects in such a way that we can recover arbitrary temperature
   // relativistic LTE distributions by rescaling the distribution to the desired density.
-  gkyl_vlasov_lte_density_moment_advance(
-    up->moments_up, phase_range, conf_range, f_lte, up->num_ratio
-  );
-
-  // compute number density ratio: num_ratio = n/n0
-  // 0th component of moms_target is the target density
-  gkyl_dg_div_op_range(
-    up->mem, &up->conf_basis, 0, up->num_ratio, 0, moms_lte, 0, up->num_ratio, conf_range
-  );
-
-  // rescale distribution function
-  gkyl_dg_mul_conf_phase_op_range(
-    &up->conf_basis, &up->phase_basis, f_lte, up->num_ratio, f_lte, conf_range, phase_range
-  );
+  gkyl_vlasov_lte_correct_density(up->moments_up, phase_range, conf_range, moms_lte, f_lte);
 }
 
 void
@@ -780,9 +749,6 @@ gkyl_vlasov_lte_proj_on_basis_release(gkyl_vlasov_lte_proj_on_basis *up)
   if (up->vel_map) {
     gkyl_vlasov_velocity_map_release(up->vel_map);
   }
-
-  gkyl_array_release(up->num_ratio);
-  gkyl_dg_bin_op_mem_release(up->mem);
 
   if (up->is_canonical_pb) {
     gkyl_array_release(up->h_ij_quad);

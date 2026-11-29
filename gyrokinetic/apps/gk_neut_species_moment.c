@@ -115,9 +115,7 @@ gk_neut_species_kinetic_moment_init(
     if (sm->type == GKYL_F_MOMENT_LTE) {
       struct gkyl_vlasov_lte_moments_inp inp_mom = {
         .phase_grid = &gkns->grid,
-        .vel_grid = &gkns->grid_vel,
         .conf_basis = &app->basis,
-        .vel_basis = &gkns->basis_vel,
         .phase_basis = &gkns->basis,
         .conf_range = &app->local,
         .conf_range_ext = &app->local_ext,

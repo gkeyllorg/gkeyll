@@ -4,8 +4,8 @@
 -- at rest on either side of the jump; with collision frequency 2000 the solution is the Euler one
 -- with gamma = 2. This variant runs rt_triad_bgk_annulus_sodshock_1x2v_ser_p2.lua with the
 -- serendipity p1 basis. The exact planar Riemann solution is quoted for comparison. Figures of
--- merit (serendipity p1, 64 x 12 x 12 cells): density L1 error 0.0238 against the planar exact
--- solution; shock at 1.1680; mass and energy conserved to round-off.
+-- merit (serendipity p1, 64 x 12 x 12 cells): density L1 error 0.0298 against the planar exact
+-- solution; shock at 1.1602; mass and energy conserved to round-off.
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

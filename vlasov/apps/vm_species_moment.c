@@ -18,9 +18,7 @@ vm_species_moment_init(
   if (sm->is_vlasov_lte_moms) {
     struct gkyl_vlasov_lte_moments_inp inp_mom = {
       .phase_grid = &vms->grid,
-      .vel_grid = &vms->grid_vel,
       .conf_basis = &app->basis,
-      .vel_basis = &vms->basis_vel,
       .phase_basis = &vms->basis,
       .conf_range = &app->local,
       .conf_range_ext = &app->local_ext,
@@ -31,11 +29,9 @@ vm_species_moment_init(
       .hamil = sm->mom_hamil,
       .model_id = vms->model_id,
       .hamil_id = vms->mom_hamil_id,
-      .gamma_inv = vms->gamma_inv,
-      .h_ij = vms->h_ij,
       .h_ij_inv = vms->h_ij_inv,
-      .det_h = vms->det_h,
       .use_extended_hamil_def = vms->info.use_extended_hamil_def,
+      .background_flows = vms->background_flows,
       .effective_potential = vms->effective_potential,
       .use_gpu = app->use_gpu,
     };

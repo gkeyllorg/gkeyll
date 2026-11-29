@@ -304,9 +304,7 @@ test_1x1v(int poly_order)
   // Correct the distribution function
   struct gkyl_vlasov_lte_moments_inp inp_mom = {
     .phase_grid = &grid,
-    .vel_grid = &vel_grid,
     .conf_basis = &confBasis,
-    .vel_basis = &velBasis,
     .phase_basis = &basis,
     .conf_range = &confLocal,
     .conf_range_ext = &confLocal_ext,
@@ -314,7 +312,6 @@ test_1x1v(int poly_order)
     .phase_range = &local,
     .hamil = hamil,
     .hamil_range = &velLocal,
-    .gamma_inv = gamma_inv,
     .model_id = GKYL_MODEL_SR,
     .hamil_id = gkyl_hamil_id_from_model_id(GKYL_MODEL_SR),
     .use_extended_hamil_def = false,
@@ -506,9 +503,7 @@ test_1x1v_spatially_varied(int poly_order)
   // Correct the distribution function
   struct gkyl_vlasov_lte_moments_inp inp_mom = {
     .phase_grid = &grid,
-    .vel_grid = &vel_grid,
     .conf_basis = &confBasis,
-    .vel_basis = &velBasis,
     .phase_basis = &basis,
     .conf_range = &confLocal,
     .conf_range_ext = &confLocal_ext,
@@ -516,7 +511,6 @@ test_1x1v_spatially_varied(int poly_order)
     .phase_range = &local,
     .hamil = hamil,
     .hamil_range = &velLocal,
-    .gamma_inv = gamma_inv,
     .model_id = GKYL_MODEL_SR,
     .hamil_id = gkyl_hamil_id_from_model_id(GKYL_MODEL_SR),
     .use_extended_hamil_def = false,
@@ -727,9 +721,7 @@ test_1x2v(int poly_order)
   // Correct the distribution function
   struct gkyl_vlasov_lte_moments_inp inp_mom = {
     .phase_grid = &grid,
-    .vel_grid = &vel_grid,
     .conf_basis = &confBasis,
-    .vel_basis = &velBasis,
     .phase_basis = &basis,
     .conf_range = &confLocal,
     .conf_range_ext = &confLocal_ext,
@@ -737,7 +729,6 @@ test_1x2v(int poly_order)
     .phase_range = &local,
     .hamil = hamil,
     .hamil_range = &velLocal,
-    .gamma_inv = gamma_inv,
     .model_id = GKYL_MODEL_SR,
     .hamil_id = gkyl_hamil_id_from_model_id(GKYL_MODEL_SR),
     .use_extended_hamil_def = false,
@@ -937,9 +928,7 @@ test_1x3v(int poly_order)
   // Correct the distribution function
   struct gkyl_vlasov_lte_moments_inp inp_mom = {
     .phase_grid = &grid,
-    .vel_grid = &vel_grid,
     .conf_basis = &confBasis,
-    .vel_basis = &velBasis,
     .phase_basis = &basis,
     .conf_range = &confLocal,
     .conf_range_ext = &confLocal_ext,
@@ -947,7 +936,6 @@ test_1x3v(int poly_order)
     .phase_range = &local,
     .hamil = hamil,
     .hamil_range = &velLocal,
-    .gamma_inv = gamma_inv,
     .model_id = GKYL_MODEL_SR,
     .hamil_id = gkyl_hamil_id_from_model_id(GKYL_MODEL_SR),
     .use_extended_hamil_def = false,
@@ -1148,9 +1136,7 @@ test_1x3v_fallback(bool use_last_converged)
 
   struct gkyl_vlasov_lte_moments_inp inp_mom = {
     .phase_grid = &grid,
-    .vel_grid = &vel_grid,
     .conf_basis = &confBasis,
-    .vel_basis = &velBasis,
     .phase_basis = &basis,
     .conf_range = &confLocal,
     .conf_range_ext = &confLocal_ext,
@@ -1158,7 +1144,6 @@ test_1x3v_fallback(bool use_last_converged)
     .phase_range = &local,
     .hamil = hamil,
     .hamil_range = &velLocal,
-    .gamma_inv = gamma_inv,
     .model_id = GKYL_MODEL_SR,
     .hamil_id = gkyl_hamil_id_from_model_id(GKYL_MODEL_SR),
     .use_extended_hamil_def = false,

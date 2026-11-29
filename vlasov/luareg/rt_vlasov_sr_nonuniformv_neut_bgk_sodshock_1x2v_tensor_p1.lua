@@ -5,7 +5,7 @@
 -- Maxwell-Juttner gas.
 -- The BGK target is the Maxwell-Juttner distribution with the lab-frame density, momentum and
 -- energy of f (Landau matching), so the operator conserves all three: the integrated energy
--- int gamma f changes by 4.3e-9 over this run.
+-- int gamma f changes by 6.6e-10 over this run.
 -- Quadratic velocity maps cluster the cells at the origin of velocity space.
 -- A cubic position map clusters the configuration cells at the initial discontinuity (smallest cell
 -- Lx/256, about half a mean free path), which the p = 1 bases need to keep the stationary-frame

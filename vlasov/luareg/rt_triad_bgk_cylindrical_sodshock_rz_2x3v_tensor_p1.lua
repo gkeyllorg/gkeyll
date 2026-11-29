@@ -5,7 +5,7 @@
 -- is the Euler one with gamma = 5/3. The driver runs the tensor p = 1 hybrid basis (p = 2 in
 -- velocity space) and must reproduce the 1x3v driver. The exact planar Riemann solution is quoted
 -- for comparison. Figures of merit (tensor p1 hybrid, 16 x 1 x 6 x 6 x 6 cells on cubic velocity
--- maps, 62 steps): density L1 error 0.0356 against the planar exact solution; shock at 1.2031; mass
+-- maps, 62 steps): density L1 error 0.0341 against the planar exact solution; shock at 1.2031; mass
 -- and energy conserved to round-off.
 local Vlasov = G0.Vlasov
 

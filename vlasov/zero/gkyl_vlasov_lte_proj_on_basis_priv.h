@@ -102,9 +102,7 @@ struct gkyl_vlasov_lte_proj_on_basis {
   struct gkyl_array *vmap; // Borrowed from vel_map; kept alive by the acquired struct.
   struct gkyl_array *jacob_vel_gauss; // Borrowed from vel_map; kept alive by the acquired struct.
 
-  struct gkyl_vlasov_lte_moments *moments_up; // LTE moment calculation routine for computing density
-  struct gkyl_array *num_ratio; // Number density ratio: num_ratio = n_target/n0
-  struct gkyl_dg_bin_op_mem *mem; // bin_op memory to compute ratio and rescale distribution function
+  struct gkyl_vlasov_lte_moments *moments_up; // LTE moments updater, for the density correction
 
   struct gkyl_mat_mm_array_mem *phase_nodal_to_modal_mem; // structure of data which converts
     // stores the info to convert phase

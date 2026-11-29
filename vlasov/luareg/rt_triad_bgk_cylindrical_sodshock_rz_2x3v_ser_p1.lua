@@ -4,7 +4,7 @@
 -- (0.125, 0.8) are at rest on either side of the jump; with collision frequency 1000 the solution
 -- is the Euler one with gamma = 5/3. This variant runs the serendipity p = 1 basis and must
 -- reproduce the 1x3v test. Figures of merit (serendipity p1, 16 x 1 x 6 x 6 x 6 cells on cubic
--- velocity maps): mass conserved to round-off and energy to 4e-13.
+-- velocity maps): mass conserved to round-off and energy to 2e-13.
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

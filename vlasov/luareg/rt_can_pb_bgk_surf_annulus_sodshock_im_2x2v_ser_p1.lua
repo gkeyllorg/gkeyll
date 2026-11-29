@@ -2,8 +2,8 @@
 -- periodic angular cell (2x2v). Same problem as the 1x2v annulus test (polar metric diag(1, r^2),
 -- jump at r = 1, implicit BGK at collision frequency 2000.0); the angular direction is uniform, so
 -- the 2x2v kernels must reproduce the 1x2v run. Figures of merit (serendipity p1, 32 x 1 x 8 x 12
--- cells): L1 density error 0.0724 against the planar exact solution, shock at r = 1.1641, contact
--- at 1.0703; mass conserved to round-off and energy to 3e-13.
+-- cells): L1 density error 0.0433 against the planar exact solution, shock at r = 1.1641, contact
+-- at 1.0547; mass conserved to round-off and energy to 2e-12.
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

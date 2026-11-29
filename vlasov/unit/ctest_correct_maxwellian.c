@@ -196,9 +196,7 @@ test_1x1v(int poly_order, bool use_gpu)
   // Compute the moments of our corrected distribution function
   struct gkyl_vlasov_lte_moments_inp inp_mom = {
     .phase_grid = &grid,
-    .vel_grid = &vel_grid,
     .conf_basis = &confBasis,
-    .vel_basis = &velBasis,
     .phase_basis = &basis,
     .conf_range = &confLocal,
     .conf_range_ext = &confLocal_ext,
@@ -337,8 +335,139 @@ test_correct_maxwellian_1x1v_p2_ho()
   test_1x1v(2, false);
 }
 
+// Density correction at polynomial order 1 in one cell (1x1v, x in [0, 1]): project the LTE state
+// with density n_proj and temperature T_proj at the nodes x = -+1/sqrt(3) of the cell (at rest),
+// then correct its density to the target with density n_target and temperature T_target there.
+// Returns the densities of f at the nodes before and after the correction.
+static void
+correct_density_1x1v_p1(
+  const double n_proj[2], const double T_proj[2], const double n_target[2],
+  const double T_target[2], double n_before[2], double n_after[2]
+)
+{
+  int poly_order = 1, vdim = 1, cdim = 1;
+  double lower[] = {0.0, -6.0}, upper[] = {1.0, 6.0};
+  int cells[] = {1, 32};
+  struct gkyl_rect_grid grid, confGrid, vel_grid;
+  gkyl_rect_grid_init(&grid, cdim + vdim, lower, upper, cells);
+  gkyl_rect_grid_init(&confGrid, cdim, lower, upper, cells);
+  gkyl_rect_grid_init(&vel_grid, vdim, &lower[1], &upper[1], &cells[1]);
+
+  struct gkyl_basis basis, confBasis, velBasis;
+  gkyl_cart_modal_serendip(&basis, cdim + vdim, poly_order);
+  gkyl_cart_modal_serendip(&confBasis, cdim, poly_order);
+  gkyl_cart_modal_serendip(&velBasis, vdim, poly_order);
+
+  int velGhost[] = {0}, confGhost[] = {1}, ghost[] = {1, 0};
+  struct gkyl_range velLocal, velLocal_ext, confLocal, confLocal_ext, local, local_ext;
+  gkyl_create_grid_ranges(&vel_grid, velGhost, &velLocal_ext, &velLocal);
+  gkyl_create_grid_ranges(&confGrid, confGhost, &confLocal_ext, &confLocal);
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+
+  struct gkyl_array *hamil = mkarr(velBasis.num_basis, velLocal.volume);
+  struct gkyl_array *gamma_inv = mkarr(velBasis.num_basis, velLocal.volume);
+  struct gkyl_vlasov_velocity_map_inp inp_vmap[GKYL_MAX_CDIM] = {0};
+  struct gkyl_vlasov_velocity_map *vel_map =
+    gkyl_vlasov_velocity_map_new(&vel_grid, &velLocal, &velBasis, inp_vmap, false, false);
+  gkyl_dg_vlasov_calc_hamil(
+    &vel_grid, &velBasis, &velLocal, GKYL_MODEL_DEFAULT, vel_map, hamil, gamma_inv, false
+  );
+
+  // Node values v(-1/sqrt(3)), v(1/sqrt(3)) of the orthonormal p = 1 basis: c0 = (v0 + v1)/sqrt(2),
+  // c1 = (v1 - v0)/sqrt(2).
+  int nc = confBasis.num_basis, idx[] = {1};
+  struct gkyl_array *moms_proj = mkarr((vdim + 2) * nc, confLocal_ext.volume);
+  struct gkyl_array *moms_target = mkarr((vdim + 2) * nc, confLocal_ext.volume);
+  struct gkyl_array *moms_out = mkarr((vdim + 2) * nc, confLocal_ext.volume);
+  long cloc = gkyl_range_idx(&confLocal, idx);
+  double *mp = gkyl_array_fetch(moms_proj, cloc), *mt = gkyl_array_fetch(moms_target, cloc);
+  mp[0] = (n_proj[0] + n_proj[1]) / sqrt(2.0);
+  mp[1] = (n_proj[1] - n_proj[0]) / sqrt(2.0);
+  mp[(vdim + 1) * nc] = (T_proj[0] + T_proj[1]) / sqrt(2.0);
+  mp[(vdim + 1) * nc + 1] = (T_proj[1] - T_proj[0]) / sqrt(2.0);
+  mt[0] = (n_target[0] + n_target[1]) / sqrt(2.0);
+  mt[1] = (n_target[1] - n_target[0]) / sqrt(2.0);
+  mt[(vdim + 1) * nc] = (T_target[0] + T_target[1]) / sqrt(2.0);
+  mt[(vdim + 1) * nc + 1] = (T_target[1] - T_target[0]) / sqrt(2.0);
+
+  struct gkyl_vlasov_lte_proj_on_basis_inp inp_lte = {
+    .phase_grid = &grid,
+    .vel_grid = &vel_grid,
+    .conf_basis = &confBasis,
+    .vel_basis = &velBasis,
+    .phase_basis = &basis,
+    .conf_range = &confLocal,
+    .conf_range_ext = &confLocal_ext,
+    .vel_range = &velLocal,
+    .phase_range = &local,
+    .hamil = hamil,
+    .hamil_range = &velLocal,
+    .model_id = GKYL_MODEL_DEFAULT,
+    .hamil_id = gkyl_hamil_id_from_model_id(GKYL_MODEL_DEFAULT),
+    .use_gpu = false,
+    .vel_map = vel_map,
+  };
+  gkyl_vlasov_lte_proj_on_basis *proj_lte = gkyl_vlasov_lte_proj_on_basis_inew(&inp_lte);
+  struct gkyl_vlasov_lte_moments_inp inp_mom = {
+    .phase_grid = &grid,
+    .conf_basis = &confBasis,
+    .phase_basis = &basis,
+    .conf_range = &confLocal,
+    .conf_range_ext = &confLocal_ext,
+    .vel_range = &velLocal,
+    .phase_range = &local,
+    .hamil = hamil,
+    .hamil_range = &velLocal,
+    .model_id = GKYL_MODEL_DEFAULT,
+    .hamil_id = gkyl_hamil_id_from_model_id(GKYL_MODEL_DEFAULT),
+    .use_gpu = false,
+    .vel_map = vel_map,
+  };
+  gkyl_vlasov_lte_moments *lte_moms = gkyl_vlasov_lte_moments_inew(&inp_mom);
+
+  struct gkyl_array *distf = mkarr(basis.num_basis, local_ext.volume);
+  const double *mo = gkyl_array_cfetch(moms_out, cloc);
+  gkyl_vlasov_lte_proj_on_basis_advance(proj_lte, &local, &confLocal, moms_proj, distf);
+  gkyl_vlasov_lte_moments_advance(lte_moms, &local, &confLocal, distf, moms_out);
+  n_before[0] = (mo[0] - mo[1]) / sqrt(2.0);
+  n_before[1] = (mo[0] + mo[1]) / sqrt(2.0);
+  gkyl_vlasov_lte_correct_density(lte_moms, &local, &confLocal, moms_target, distf);
+  gkyl_vlasov_lte_moments_advance(lte_moms, &local, &confLocal, distf, moms_out);
+  n_after[0] = (mo[0] - mo[1]) / sqrt(2.0);
+  n_after[1] = (mo[0] + mo[1]) / sqrt(2.0);
+
+  gkyl_array_release(distf);
+  gkyl_array_release(moms_proj);
+  gkyl_array_release(moms_target);
+  gkyl_array_release(moms_out);
+  gkyl_array_release(hamil);
+  gkyl_array_release(gamma_inv);
+  gkyl_vlasov_velocity_map_release(vel_map);
+  gkyl_vlasov_lte_proj_on_basis_release(proj_lte);
+  gkyl_vlasov_lte_moments_release(lte_moms);
+}
+
+// The density correction at polynomial order 1 matches the target density at each
+// configuration-space Gauss-Legendre node, also when the density of f is negative at a cell vertex
+// (where a weak division would fall back to the cell averages and keep only the average).
+void
+test_correct_density_vertex_1x1v_p1()
+{
+  // Density 1 and 0.1 at the nodes (negative at the vertex x = 1), T/m = 1; target n = 1.
+  double n_proj[] = {1.0, 0.1}, T[] = {1.0, 1.0}, n_target[] = {1.0, 1.0};
+  TEST_CHECK(0.5 * (n_proj[0] + n_proj[1]) + 1.5 * (n_proj[1] - n_proj[0]) < 0.0);
+  double n_before[2], n_after[2];
+  correct_density_1x1v_p1(n_proj, T, n_target, T, n_before, n_after);
+  for (int k = 0; k < 2; ++k) {
+    TEST_CHECK(gkyl_compare_double(n_before[k], n_proj[k], 1e-12));
+    TEST_CHECK(gkyl_compare_double(n_after[k], 1.0, 1e-12));
+    TEST_MSG("density at node %d: %.16e", k, n_after[k]);
+  }
+}
+
 TEST_LIST = {
   {"test_correct_maxwellian_1x1v_p1_ho", test_correct_maxwellian_1x1v_p1_ho},
   {"test_correct_maxwellian_1x1v_p2_ho", test_correct_maxwellian_1x1v_p2_ho},
+  {"test_correct_density_vertex_1x1v_p1", test_correct_density_vertex_1x1v_p1},
   {NULL, NULL}
 };

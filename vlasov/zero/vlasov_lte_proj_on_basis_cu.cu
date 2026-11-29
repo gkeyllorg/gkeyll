@@ -343,18 +343,5 @@ gkyl_vlasov_lte_proj_on_basis_advance_cu(
   // we construct through an expansion of the Bessel functions to avoid finite
   // precision effects in such a way that we can recover arbitrary temperature
   // relativistic LTE distributions by rescaling the distribution to the desired density.
-  gkyl_vlasov_lte_density_moment_advance(
-    up->moments_up, phase_range, conf_range, f_lte, up->num_ratio
-  );
-
-  // compute number density ratio: num_ratio = n/n0
-  // 0th component of moms_target is the target density
-  gkyl_dg_div_op_range(
-    up->mem, &up->conf_basis, 0, up->num_ratio, 0, moms_lte, 0, up->num_ratio, conf_range
-  );
-
-  // rescale distribution function
-  gkyl_dg_mul_conf_phase_op_range(
-    &up->conf_basis, &up->phase_basis, f_lte, up->num_ratio, f_lte, conf_range, phase_range
-  );
+  gkyl_vlasov_lte_correct_density(up->moments_up, phase_range, conf_range, moms_lte, f_lte);
 }

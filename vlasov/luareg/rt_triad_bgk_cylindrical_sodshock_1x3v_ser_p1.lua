@@ -3,7 +3,7 @@
 -- on 0.5 < r < 1.5), on cubic velocity maps that cluster cells at the origin (1x3v). The states
 -- (n, T) = (1, 1) and (0.125, 0.8) are at rest on either side of the jump; with collision frequency
 -- 1000 the solution is the Euler one with gamma = 5/3. Figures of merit (serendipity p1, 24 x 6 x 6
--- x 6 cells on cubic velocity maps): mass conserved to round-off and energy to 3e-13.
+-- x 6 cells on cubic velocity maps): mass conserved to round-off and energy to 5e-13.
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

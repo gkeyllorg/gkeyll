@@ -67,9 +67,7 @@ gkyl_vlasov_lte_correct_inew(const struct gkyl_vlasov_lte_correct_inp *inp)
   // Moments structure
   struct gkyl_vlasov_lte_moments_inp inp_mom = {
     .phase_grid = inp->phase_grid,
-    .vel_grid = inp->vel_grid,
     .conf_basis = inp->conf_basis,
-    .vel_basis = inp->vel_basis,
     .phase_basis = inp->phase_basis,
     .conf_range = inp->conf_range,
     .conf_range_ext = inp->conf_range_ext,
@@ -80,11 +78,9 @@ gkyl_vlasov_lte_correct_inew(const struct gkyl_vlasov_lte_correct_inp *inp)
     .hamil = inp->hamil,
     .model_id = inp->model_id,
     .hamil_id = inp->hamil_id,
-    .gamma_inv = inp->gamma_inv,
-    .h_ij = inp->h_ij,
     .h_ij_inv = inp->h_ij_inv,
-    .det_h = inp->det_h,
     .use_extended_hamil_def = inp->use_extended_hamil_def,
+    .background_flows = inp->background_flows,
     .effective_potential = inp->effective_potential,
     .use_gpu = inp->use_gpu,
   };

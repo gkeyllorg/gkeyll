@@ -6,7 +6,7 @@
 -- Kinetic linear theory: a purely growing mode with gamma = 0.2770 omega_pe (cold-beam limit
 -- 0.308).
 -- Figures of merit (tensor p3, 64 x 32 cells): the field energy grows at gamma = 0.2734 over t =
--- 20-40 and saturates at t = 45.6 with energy 56.1 at t = 50; electron number conserved to 5e-13.
+-- 20-40 and saturates at t = 45.6 with energy 56.1 at t = 50; electron number conserved to 6e-13.
 
 local Vlasov = G0.Vlasov
 

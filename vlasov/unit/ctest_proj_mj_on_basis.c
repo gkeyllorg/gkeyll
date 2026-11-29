@@ -106,9 +106,7 @@ check_landau_density(
   struct gkyl_vlasov_lte_moments *lte_moms =
     gkyl_vlasov_lte_moments_inew(&(struct gkyl_vlasov_lte_moments_inp){
       .phase_grid = inp->phase_grid,
-      .vel_grid = inp->vel_grid,
       .conf_basis = inp->conf_basis,
-      .vel_basis = inp->vel_basis,
       .phase_basis = inp->phase_basis,
       .conf_range = inp->conf_range,
       .conf_range_ext = inp->conf_range_ext,
@@ -117,7 +115,6 @@ check_landau_density(
       .vel_map = inp->vel_map,
       .hamil_range = inp->hamil_range,
       .hamil = inp->hamil,
-      .gamma_inv = inp->gamma_inv,
       .model_id = inp->model_id,
       .hamil_id = inp->hamil_id,
       .use_gpu = false,
@@ -384,9 +381,7 @@ test_1x1v(int poly_order)
   // test accuracy of the projection:
   struct gkyl_vlasov_lte_moments_inp inp_mom = {
     .phase_grid = &grid,
-    .vel_grid = &vel_grid,
     .conf_basis = &confBasis,
-    .vel_basis = &velBasis,
     .phase_basis = &basis,
     .conf_range = &confLocal,
     .conf_range_ext = &confLocal_ext,
@@ -394,7 +389,6 @@ test_1x1v(int poly_order)
     .phase_range = &local,
     .hamil = hamil,
     .hamil_range = &velLocal,
-    .gamma_inv = gamma_inv,
     .model_id = GKYL_MODEL_SR,
     .hamil_id = gkyl_hamil_id_from_model_id(GKYL_MODEL_SR),
     .use_extended_hamil_def = false,

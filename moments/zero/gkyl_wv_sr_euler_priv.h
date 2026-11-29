@@ -33,6 +33,9 @@ struct sr_euler_eos {
   const double (*synge_g)[SR_EULER_SYNGE_NCOEFF]; // Table of (h - 1)/Theta (Synge, vdim 1 and 3).
   const double (*synge_dh)[SR_EULER_SYNGE_NCOEFF]; // Table of h' (Synge, vdim 1 and 3).
   const double (*synge_inv)[SR_EULER_SYNGE_INV_NCOEFF]; // Table of Theta/eps (Synge, vdim 1 and 3).
+  // Scales and offsets of the pieces of the Synge tables. Every table is read through these
+  // pointers, so a copy of the structure can point to copies of the tables on the device.
+  const double *synge_alpha, *synge_beta;
 };
 
 struct wv_sr_euler {
@@ -80,6 +83,8 @@ sr_euler_eos_init(enum gkyl_wv_sr_euler_eos type, double gas_gamma, int vdim)
       eos.synge_g = vdim == 1 ? sr_euler_synge1_g : sr_euler_synge3_g;
       eos.synge_dh = vdim == 1 ? sr_euler_synge1_dh : sr_euler_synge3_dh;
       eos.synge_inv = vdim == 1 ? sr_euler_synge1_inv : sr_euler_synge3_inv;
+      eos.synge_alpha = sr_euler_synge_alpha;
+      eos.synge_beta = sr_euler_synge_beta;
       break;
   }
   eos.a_ur = 1.0 / (1.0 + k_inf);
@@ -172,7 +177,7 @@ sr_euler_eos_hm1_dh(const struct sr_euler_eos *eos, double theta, double *hm1, d
         // terms are below 1e-17 of h there).
         double tc = fmin(theta, SR_EULER_SYNGE_TMAX);
         int j = sr_euler_synge_piece(tc);
-        double x = sr_euler_synge_alpha[j] * tc + sr_euler_synge_beta[j];
+        double x = eos->synge_alpha[j] * tc + eos->synge_beta[j];
         double x2 = x * x, x4 = x2 * x2, x8 = x4 * x4;
         double g = sr_euler_poly12(eos->synge_g[j], x, x2, x4, x8);
         double dhv = sr_euler_poly12(eos->synge_dh[j], x, x2, x4, x8);
@@ -214,7 +219,7 @@ sr_euler_eos_theta_of_eps(const struct sr_euler_eos *eos, double eps)
         // Above the table Theta/eps is held at its value at the end (its limit 1/vdim to 1e-9).
         double ec = fmin(eps, SR_EULER_SYNGE_TMAX);
         int j = sr_euler_synge_piece(ec);
-        double x = sr_euler_synge_alpha[j] * ec + sr_euler_synge_beta[j];
+        double x = eos->synge_alpha[j] * ec + eos->synge_beta[j];
         double x2 = x * x;
         th = eps * sr_euler_poly8(eos->synge_inv[j], x, x2, x2 * x2);
       }
