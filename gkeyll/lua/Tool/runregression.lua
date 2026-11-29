@@ -1477,6 +1477,14 @@ local function compareFiles(f1, f2, absTol, relTol)
          end
          -- Both thresholds must be exceeded by the same data component.
          local absD, relD = diffMagnitudes(diff)
+         local balanceName = f1:match("[_%-]balance_([a-z]+)%.gkyl$")
+         if f1:find("/gyrokinetic/", 1, true) and
+            (balanceName == "particle" or balanceName == "energy") then
+            local passed, reason = G0.Zero.scaledGyrokineticBalanceDiff(f1, f2, absTol, relTol)
+            if passed == nil then return false, reason end
+            if not passed then return false, reason end
+            return true
+         end
          if not diff.within_combined_tol then
             if vlasovScaleEligible(f1) and f1:match("%-[^/]+%-imom%.gkyl$") then
                local scaled, ratio = G0.Zero.scaledVlasovIntegratedDiff(f1, f2, relTol, absTol)

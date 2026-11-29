@@ -909,6 +909,108 @@ dynvec_diff_lw(lua_State *L)
   return 1;
 }
 
+// Compare balance residuals using the rates and normalized error in the baseline.
+// All other terms retain the ordinary per-component tolerances.
+static int
+scaled_gyrokinetic_balance_diff_lw(lua_State *L)
+{
+  const char *bf = luaL_checkstring(L, 1), *cf = luaL_checkstring(L, 2);
+  double abs_tol = luaL_checknumber(L, 3), rel_tol = luaL_checknumber(L, 4);
+  struct gkyl_dynvec_etype_ncomp be = gkyl_dynvec_read_ncomp(bf);
+  struct gkyl_dynvec_etype_ncomp ce = gkyl_dynvec_read_ncomp(cf);
+  if (be.type != GKYL_DOUBLE || ce.type != GKYL_DOUBLE || be.ncomp != ce.ncomp ||
+      (be.ncomp != 6 && be.ncomp != 8)) {
+    lua_pushnil(L);
+    lua_pushstring(L, "invalid balance layout or type");
+    return 2;
+  }
+
+  int nc = be.ncomp;
+  gkyl_dynvec b = gkyl_dynvec_new(GKYL_DOUBLE, nc), c = gkyl_dynvec_new(GKYL_DOUBLE, nc);
+  bool valid = gkyl_dynvec_read(b, bf) && gkyl_dynvec_read(c, cf) &&
+               gkyl_dynvec_size(b) == gkyl_dynvec_size(c);
+  if (!valid) {
+    gkyl_dynvec_release(b);
+    gkyl_dynvec_release(c);
+    lua_pushnil(L);
+    lua_pushstring(L, "balance read failure or record count mismatch");
+    return 2;
+  }
+
+  // Flatten the records so each time step can be checked component by component.
+  size_t count = gkyl_dynvec_size(b);
+  struct gkyl_array *ba = gkyl_array_new(GKYL_DOUBLE, nc, count ? count : 1);
+  struct gkyl_array *ca = gkyl_array_new(GKYL_DOUBLE, nc, count ? count : 1);
+  struct gkyl_array *bt = gkyl_array_new(GKYL_DOUBLE, 1, count ? count : 1);
+  struct gkyl_array *ct = gkyl_array_new(GKYL_DOUBLE, 1, count ? count : 1);
+  if (count) {
+    gkyl_dynvec_to_array(b, bt, ba);
+    gkyl_dynvec_to_array(c, ct, ca);
+  }
+
+  const char *failure = NULL;
+  double baseline_norm_max = 0.0;
+  // Reject nonfinite data and find the baseline scale of the normalized error.
+  for (size_t i = 0; i < count && !failure; ++i) {
+    const double *bv = gkyl_array_cfetch(ba, i), *cv = gkyl_array_cfetch(ca, i);
+    for (int k = 0; k < nc; ++k) {
+      if (!finite_double(bv[k]) || !finite_double(cv[k])) {
+        failure = "nonfinite balance value";
+        break;
+      }
+    }
+    if (!failure) {
+      baseline_norm_max = fmax(baseline_norm_max, fabs(bv[1]));
+    }
+  }
+
+  double norm_noise = 10.0 * fmin(fmax(baseline_norm_max, DBL_EPSILON), 64.0 * DBL_EPSILON);
+  for (size_t i = 0; i < count && !failure; ++i) {
+    const double *bv = gkyl_array_cfetch(ba, i), *cv = gkyl_array_cfetch(ca, i);
+    double rate_scale = 0.0;
+    // Keep the ordinary tolerance for rates, which also set the raw-error scale.
+    for (int k = 2; k < nc; ++k) {
+      rate_scale += fabs(bv[k]);
+      double diff = fabs(cv[k] - bv[k]);
+      double sum = fabs(cv[k]) + fabs(bv[k]);
+      double relative = bv[k] == 0 || cv[k] == 0 || sum < DBL_MIN ? diff :
+                                                                    diff / fmin(sum, DBL_MAX);
+      if (!finite_double(diff) || (diff > abs_tol && relative > rel_tol)) {
+        failure = "balance rate term exceeds ordinary tolerance";
+        break;
+      }
+    }
+    if (failure) {
+      break;
+    }
+    // A raw residual can vary at roundoff level relative to the large rates.
+    double raw_diff = fabs(cv[0] - bv[0]);
+    double raw_sum = fabs(cv[0]) + fabs(bv[0]);
+    double raw_relative =
+      bv[0] == 0 || cv[0] == 0 || raw_sum < DBL_MIN ? raw_diff : raw_diff / fmin(raw_sum, DBL_MAX);
+    if (!finite_double(rate_scale) || !finite_double(raw_diff) ||
+        (raw_diff > abs_tol && raw_relative > rel_tol && raw_diff > rel_tol * rate_scale)) {
+      failure = "raw balance residual exceeds rate scale";
+      break;
+    }
+    // Guard conservation accuracy even if the ordinary absolute check passed.
+    double norm_diff = fabs(cv[1] - bv[1]);
+    if (!finite_double(norm_diff) || norm_diff > norm_noise + rel_tol * fabs(bv[1])) {
+      failure = "normalized balance error exceeds baseline scale";
+    }
+  }
+
+  gkyl_array_release(ba);
+  gkyl_array_release(ca);
+  gkyl_array_release(bt);
+  gkyl_array_release(ct);
+  gkyl_dynvec_release(b);
+  gkyl_dynvec_release(c);
+  lua_pushboolean(L, failure == NULL);
+  lua_pushstring(L, failure ? failure : "");
+  return 2;
+}
+
 // Retry the default four-component integrated moments with a baseline M1 scale.
 static int
 scaled_integrated_m1_diff_lw(lua_State *L)
@@ -1131,6 +1233,7 @@ static struct luaL_Reg zero_array_funcs[] = {
   {"createGridRanges", create_grid_ranges_lw},
   {"arrayDiff", array_diff_lw},
   {"dynvecDiff", dynvec_diff_lw},
+  {"scaledGyrokineticBalanceDiff", scaled_gyrokinetic_balance_diff_lw},
   {"scaledMomentDiff", scaled_moment_diff_lw},
   {"scaledIntegratedM1Diff", scaled_integrated_m1_diff_lw},
   {"scaledVlasovMomentDiff", scaled_vlasov_moment_diff_lw},
