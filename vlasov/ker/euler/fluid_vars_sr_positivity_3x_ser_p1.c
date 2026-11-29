@@ -77,20 +77,19 @@ GKYL_CU_DH int fluid_vars_sr_positivity_3x_ser_p1(double eps, double* GKYL_RESTR
     flag |= 1; 
   } 
  
-  // (2) q: scale all slopes so that q(U_v) >= eps q_avg, by regula falsi from below. 
+  // (2) q: scale all slopes so that q(U_v) >= eps q_avg. Along the segment from the cell average 
+  // to a vertex with q_v < q_min, q is concave, so t0 = (q_avg - q_min)/(q_avg - q_v) (the chord to 
+  // the vertex) is safe. The exact crossing is the smallest root in (0, 1] of 
+  // (E(t) - q_min)^2 - D(t)^2 - |S(t)|^2, E = tau + D. The root, clamped to [t0, 1], is shrunk by 
+  // the chord from the cell average to it, which is safe by the same concavity, never falls below 
+  // t0 and leaves the root unchanged where q passes the bound there: theta is continuous in the 
+  // state, also where the quadratic loses digits (ultra-relativistic cells). 
   const double q_min = eps*q_avg; 
   theta = 1.0; 
   for (int k = 0; k < 8; ++k) { 
     const double q_v = sr_euler_q(vert[k]); 
     if (q_v < q_min) { 
       const double t0 = (q_avg - q_min)/(q_avg - q_v); 
-      double u0[5]; 
-      for (int i = 0; i < 5; ++i) u0[i] = avg[i] + t0*(vert[k][i] - avg[i]); 
-      const double q0 = sr_euler_q(u0); 
-      const double t1 = fmax(t0 + (1.0 - t0)*(q0 - q_min)/(q0 - q_v), t0); 
-      // Exact crossing: the smallest root in (0, 1] of (E(t) - q_min)^2 - D(t)^2 - |S(t)|^2, 
-      // E = tau + D, kept when q passes the bound there (the quadratic loses digits in 
-      // ultra-relativistic cells, where t1 is taken). 
       double du[5]; 
       for (int i = 0; i < 5; ++i) du[i] = vert[k][i] - avg[i]; 
       const double de = du[4] + du[0], ea = avg[4] + avg[0] - q_min; 
@@ -102,12 +101,11 @@ GKYL_CU_DH int fluid_vars_sr_positivity_3x_ser_p1(double eps, double* GKYL_RESTR
       const double qq = -0.5*(b + (b >= 0.0 ? sq : -sq)); 
       const double r1 = qq != 0.0 ? g0/qq : 2.0, r2 = a != 0.0 ? qq/a : 2.0; 
       const double tr = fmin(r1 > 0.0 ? r1 : 2.0, r2 > 0.0 ? r2 : 2.0); 
-      double ur[5]; 
-      for (int i = 0; i < 5; ++i) ur[i] = avg[i] + tr*du[i]; 
-      // q of a state is known to about eps E: the root passes when q is within 64 eps E of the bound 
-      const double tol = 64.0*DBL_EPSILON*(ur[4] + ur[0]); 
-      const double t = (tr <= 1.0 && sr_euler_q(ur) + tol >= q_min) ? fmax(tr, t1) : t1; 
-      theta = fmin(theta, fmin(t, 1.0)); 
+      const double tc = fmin(fmax(tr, t0), 1.0); 
+      double uc[5]; 
+      for (int i = 0; i < 5; ++i) uc[i] = avg[i] + tc*du[i]; 
+      const double t = tc*(q_avg - q_min)/fmax(q_avg - sr_euler_q(uc), q_avg - q_min); 
+      theta = fmin(theta, t); 
     } 
   } 
   if (theta < 1.0) { 
