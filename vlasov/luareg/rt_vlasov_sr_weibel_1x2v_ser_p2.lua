@@ -4,7 +4,7 @@
 -- by a magnetic field perturbation. Ions are a neutralizing background.
 -- Linear theory (lab-frame plasma frequency sqrt(gamma_drift)) gives the growth rate gamma = 0.525
 -- of the field amplitude, so the magnetic energy W_B grows as exp(2 gamma t); a least-squares fit
--- of ln W_B over t = 5-20 gives gamma = 0.524. W_B saturates at a first maximum of 7.75 at t = 26.2
+-- of ln W_B over t = 5-20 gives gamma = 0.523. W_B saturates at a first maximum of 7.73 at t = 26.2
 -- and reaches its overall maximum, 11.7, at t = 32.2.
 local Vlasov = G0.Vlasov
 

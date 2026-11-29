@@ -3,10 +3,9 @@
 -- collision frequency puts the mean free path at one cell. Temperatures are in units of mc^2, so
 -- the gas is relativistically hot; the reference is the exact Riemann solution of the
 -- Maxwell-Juttner gas.
--- Note: the relativistic BGK target matches the pressure of f, not its energy, so energy is not
--- conserved and the post-shock state drifts from the exact one: the kinetic energy
--- int (gamma - 1) f dx dp (energy minus M0 in the integrated moments, -imom) rises by 5.8% over
--- this run.
+-- The BGK target is the Maxwell-Juttner distribution with the lab-frame density, momentum and
+-- energy of f (Landau matching), so the operator conserves all three: the integrated energy
+-- int gamma f changes by 3.9e-7 over this run.
 -- Quadratic velocity maps cluster the cells at the origin of velocity space.
 -- A cubic position map clusters the configuration cells at the initial discontinuity (smallest cell
 -- Lx/256, about half a mean free path), which the p = 1 bases need to keep the stationary-frame
@@ -14,9 +13,9 @@
 -- Exact solution at t = 0.3: shock at x = 0.742, contact at 0.635, post-shock lab-frame density
 -- 0.282, velocity 0.449.
 -- Measured at t = 0.3 from frame 1: the post-shock lab-frame density and velocity (M0 and M1x/M0 at
--- x = 0.689, midway between the exact contact and shock) are 0.38 and 0.53, and the shock, where M0
--- crosses the midpoint between that density and the upstream 0.125, sits at x = 0.737, within 1% of
--- the exact position.
+-- x = 0.689, midway between the exact contact and shock) are 0.288 and 0.452, and the shock, where
+-- M0 crosses the midpoint between that density and the upstream 0.125, sits at x = 0.742.
+-- rt_vlasov_sr_nonuniformv_neut_bgk_sodshock_im_1x2v runs the problem in the Euler limit.
 local Vlasov = G0.Vlasov
 
 -- Physical constants (using normalized code units).

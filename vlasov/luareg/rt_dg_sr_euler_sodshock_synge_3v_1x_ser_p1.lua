@@ -4,7 +4,9 @@
 -- discontinuity at x = 0.5, t = 0.2. Rho is the rest-frame density, Theta the temperature in units
 -- of the rest-mass energy. The DG twin of moments/creg/rt_sr_euler_sodshock_synge_3v.c.
 -- The initial states and the equation of state are those of the kinetic test
--- rt_vlasov_sr_nonuniformv_neut_bgk_sodshock_1x3v.
+-- rt_vlasov_sr_nonuniformv_neut_bgk_sodshock_1x3v; its Euler limit,
+-- rt_vlasov_sr_nonuniformv_neut_bgk_sodshock_im_1x3v, gives the post-shock lab-frame density
+-- 0.321 and velocity 0.443 (M0 and M1x/M0 at x = 0.617) and an L1 error of M0 of 1.2%.
 -- Exact: a rarefaction (-0.559 to -0.143), the contact at v* = 0.4376 and a shock at 0.7291, with
 -- p* = 0.3124 and rho = 0.4280 (left of the contact) and 0.2812 (right; lab-frame density 0.3127).
 -- The final frame (400 cells) gives rho = 0.4280 and 0.2812, p = 0.3125 and 0.3124, v = 0.4375 and

@@ -5,11 +5,11 @@
 -- Omega_c with Omega_c = q B_0 / m the cyclotron frequency, the resonant case. The fields are
 -- external and the species does not feed back on them. Momenta are in units of mc and the
 -- temperature is 0.25 mc^2. As the drive accelerates the bulk, the relativistic cyclotron
--- frequency Omega_c / gamma detunes it, so the bulk speed |<v>| = |M1| / M0 from the integrated
--- moments does not grow secularly: it peaks at 0.781 at t = 4.7 (1 / sqrt(1 - |<v>|^2) = 1.60) and
--- then oscillates. <v> follows the relativistic single-particle characteristics (a quadrature over
--- the initial Maxwell-Juttner) to 0.0006 c over the run (at t = 10, <v_y> = 0.273 and <v_z> =
--- -0.029 against 0.274 and -0.029).
+-- frequency Omega_c / gamma detunes it, so the mean momentum |<p>| = |M1| / M0 from the integrated
+-- moments does not grow secularly: it peaks at 1.95 mc at t = 4.7 (sqrt(1 + |<p>|^2) = 2.19) and
+-- then oscillates. <p> follows the relativistic single-particle characteristics (a quadrature over
+-- the initial Maxwell-Juttner) to 0.0008 mc over the run (at t = 10, <p_y> = 0.431 and <p_z> =
+-- -0.002 against 0.430 and -0.002).
 local Vlasov = G0.Vlasov
 
 -- Mathematical constants (dimensionless).

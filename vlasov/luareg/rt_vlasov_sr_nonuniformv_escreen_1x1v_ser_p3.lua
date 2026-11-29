@@ -14,7 +14,7 @@
 -- 12.35 and 9.44 at t = 12.2, 19.5 and 24.8 (reference 20.24, 12.35 and 9.44), envelope decay rate
 -- 0.0614 (least-squares fit of ln|E| over the first three peaks) against 0.0614 for the reference
 -- and 0.0624 for the PIC fit of Tolman et al. (a = 0.43 xi^-0.47 per t0 = mc/(e E0)); |E| tracks
--- the reference to 2e-4 E0 over the run; the injected mass is exact (16.000 per species at t = 30).
+-- the reference to 4e-8 E0 over the run; the injected mass is exact (16.000 per species at t = 30).
 local Vlasov = G0.Vlasov
 
 -- Mathematical constants (dimensionless).

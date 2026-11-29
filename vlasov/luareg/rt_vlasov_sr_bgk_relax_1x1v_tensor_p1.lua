@@ -3,12 +3,12 @@
 -- in every velocity direction, and a Maxwellian of thermal speed 1/3 carrying a narrow bump at 3.5
 -- thermal speeds along v_x. Collision frequency 1, run for 5 collision times. Momenta are in units
 -- of mc, so both distributions are mildly relativistic and relax to Maxwell-Juttner distributions.
--- Particle number is conserved to 1e-13 (largest relative change of the integrated M0 over the
--- run). A least-squares fit of A + B exp(-r t) + C exp(-2 r t), the form int f^2 takes for
--- exponential relaxation to a fixed target, to the L2 time series of each species gives r = 1.006:
--- the distribution relaxes at the collision frequency, up to the RK3 time-step error. The
--- pressure-matched target does not conserve energy: the integrated energy int gamma m c^2 f (rest
--- mass included) changes by +0.55% (waterbag) and +0.73% (bump) from t = 0 to t_end.
+-- The BGK target is the Maxwell-Juttner distribution with the density, momentum and energy of f
+-- (Landau matching), so the integrated M0, momentum int p f and energy int gamma m c^2 f are
+-- conserved: their largest changes over the run are below 1e-13 of M0, M0 m c and the energy. A
+-- least-squares fit of A + B exp(-r t) + C exp(-2 r t), the form int f^2 takes for exponential
+-- relaxation to a fixed target, to the L2 time series of each species gives r = 1.006: the
+-- distribution relaxes at the collision frequency, up to the RK3 time-step error.
 local Vlasov = G0.Vlasov
 
 -- Physical constants (using normalized code units).

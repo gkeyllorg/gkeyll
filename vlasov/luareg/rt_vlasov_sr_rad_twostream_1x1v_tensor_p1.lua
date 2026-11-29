@@ -14,8 +14,8 @@
 -- cutoff is k = 2.02), and k >= 2.5 is stable. Figures of merit (tensor p1 (hybrid), 32 x 64
 -- cells): the field energy W_E grows as exp(2 gamma t) with gamma = 0.124 (least-squares fit of ln
 -- W_E over t = 28-47) and saturates at t = 79.2 (maximum of W_E, 0.304); at t = 85 the integrated
--- electron particle flux (M1) and energy (integral of gamma f) are 0.979 and 1.19 of their initial
--- values (instability heating); number conserved to 5e-14.
+-- electron momentum (M1) and energy (integral of gamma f) are 1.26 and 1.19 of their initial values
+-- (instability heating); number conserved to 5e-14.
 
 local Vlasov = G0.Vlasov
 

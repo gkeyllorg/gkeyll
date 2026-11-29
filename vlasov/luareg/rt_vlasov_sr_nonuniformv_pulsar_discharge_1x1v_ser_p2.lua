@@ -19,7 +19,7 @@
 -- time, at t = 29.8; 368 pairs per unit area (the time integral of that rate) are created by t =
 -- 60, when the discharge injects 23.9 pairs per unit time, the electron density above the threshold
 -- (p > 25 after filtering, written as elc_source_M0_adapt) peaks at 1.83 and the gap field at x =
--- 10 is -2.28.
+-- 10 is -2.27.
 
 local Vlasov = G0.Vlasov
 

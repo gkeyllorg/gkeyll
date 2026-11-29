@@ -5,8 +5,8 @@
 // hybrid basis (p = 2 in velocity space).
 // Linear theory (lab-frame plasma frequency sqrt(gamma_drift)) gives the growth rate gamma = 0.525
 // of the field amplitude, so the magnetic energy W_B grows as exp(2 gamma t); a least-squares fit
-// of ln W_B over t = 5-15 gives gamma = 0.529. W_B saturates at a first maximum of 7.62 at t = 21.6
-// and reaches its overall maximum, 12.5, at t = 26.7.
+// of ln W_B over t = 5-15 gives gamma = 0.535. W_B saturates at a first maximum of 7.80 at t = 21.5
+// and reaches its overall maximum, 12.8, at t = 26.5.
 
 #include <math.h>
 #include <stdio.h>
