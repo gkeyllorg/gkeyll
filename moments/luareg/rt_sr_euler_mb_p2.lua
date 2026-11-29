@@ -1,5 +1,3 @@
-print(GKYL_OUT_PREFIX)
-
 -- Problem 2 of Mignone & Bodo (2005) for the special relativistic Euler equations with an ideal gas,
 -- gas_gamma = 5/3, and the HLLC Riemann solver: rho = 1, p = 10, v_x = -0.6 (left) and rho = 10,
 -- p = 20, v_x = 0.5 (right), discontinuity at x = 0.5, t = 0.4. Rho is the rest-frame density.

@@ -1,0 +1,85 @@
+#pragma once
+
+#include <gkyl_array.h>
+#include <gkyl_basis.h>
+#include <gkyl_range.h>
+#include <gkyl_wv_eqn.h>
+
+// Object type
+typedef struct gkyl_dg_calc_sr_fluid_vars gkyl_dg_calc_sr_fluid_vars;
+
+// Input packaged as a struct
+struct gkyl_dg_calc_sr_fluid_vars_inp {
+  const struct gkyl_wv_eqn *wv_eqn; // SR Euler wave equation object (its equation of state).
+  const struct gkyl_basis *cbasis; // Configuration-space basis functions (polynomial order 1).
+  bool use_gpu; // bool to determine if on GPU (not supported).
+};
+
+/**
+ * Create an updater for the variables of the special relativistic Euler equations at polynomial
+ * order 1, in the state [D, S_x, S_y, S_z, tau] (gkyl_wv_sr_euler.h): the primitive variables at the
+ * 2^cdim interior Gauss-Legendre nodes of each cell (the node order of gkyl_dg_conf_nodal), their
+ * expansions for output, and the vertex positivity limiter. Every node takes one primitive
+ * recovery from its own node value of the state. No device version.
+ *
+ * @param inp Input parameters defined in gkyl_dg_calc_sr_fluid_vars_inp struct.
+ * @return New updater pointer.
+ */
+struct gkyl_dg_calc_sr_fluid_vars *gkyl_dg_calc_sr_fluid_vars_inew(
+  const struct gkyl_dg_calc_sr_fluid_vars_inp *inp
+);
+
+/**
+ * Primitive variables at the interior Gauss-Legendre nodes, as the volume term of the SR Euler
+ * equation object takes them: five blocks of 2^cdim node values, [v_x, v_y, v_z, p, cs^2], with v
+ * the velocity, p the pressure and cs^2 the sound speed squared.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param fluid Input state [D, S_x, S_y, S_z, tau] (admissible at the nodes).
+ * @param prim Output node primitive variables (5*2^cdim components).
+ */
+void gkyl_dg_calc_sr_fluid_vars_advance(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, struct gkyl_array *prim
+);
+
+/**
+ * Primitive variables for output: the expansions [rho, v_x, v_y, v_z, p] that take the recovered
+ * values at the interior Gauss-Legendre nodes, with rho the rest-frame mass density.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param fluid Input state [D, S_x, S_y, S_z, tau] (admissible at the nodes).
+ * @param prim_out Output expansions (5 blocks).
+ */
+void gkyl_dg_calc_sr_fluid_vars_prim_out(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, struct gkyl_array *prim_out
+);
+
+/**
+ * Vertex positivity limiter of the state (Zhang & Shu 2010 with the admissible set of Wu & Tang
+ * 2015): in every cell the D slopes are scaled so that the vertex values of D stay above eps times
+ * the cell average, then all slopes are scaled so that q = tau - |S|^2/(D + sqrt(D^2 + |S|^2)) stays
+ * above eps times its value at the cell average at every vertex. q is concave and the p = 1
+ * expansion multilinear, so the minimum of D and of q over the cell are at its vertices, and the
+ * state is admissible at every point of the cell, the Gauss-Legendre nodes included. The cell
+ * averages are untouched; a cell whose average is itself inadmissible is left as is.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param eps Relative floor of the vertex D and q.
+ * @param fluid In/out state [D, S_x, S_y, S_z, tau].
+ */
+void gkyl_dg_calc_sr_fluid_vars_positivity(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
+  struct gkyl_array *fluid
+);
+
+/**
+ * Delete the updater.
+ *
+ * @param up Updater to delete.
+ */
+void gkyl_dg_calc_sr_fluid_vars_release(struct gkyl_dg_calc_sr_fluid_vars *up);

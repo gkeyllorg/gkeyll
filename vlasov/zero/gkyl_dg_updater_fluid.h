@@ -23,11 +23,11 @@ struct gkyl_dg_updater_fluid_inp {
   const struct gkyl_basis *cbasis; // Configuration-space basis functions.
   const struct gkyl_range *conf_range; // Configuration-space range.
   const struct gkyl_wv_eqn *wv_eqn; // Wave equation object: selects the fluid equation.
-  const struct gkyl_wave_geom *geom; // Wave geometry of the faces (Euler and isothermal Euler).
+  const struct gkyl_wave_geom *geom; // Wave geometry of the faces (the Euler equations).
   const struct gkyl_vlasov_position_map
-    *pos_map; // Position map (REQUIRED for Euler and isothermal Euler).
-  // Auxiliary arrays: struct gkyl_dg_advection_auxfields, gkyl_dg_euler_auxfields or
-  // gkyl_dg_canonical_pb_fluid_auxfields, by the equation.
+    *pos_map; // Position map (REQUIRED for Euler, isothermal Euler and SR Euler).
+  // Auxiliary arrays: struct gkyl_dg_advection_auxfields, gkyl_dg_euler_auxfields,
+  // gkyl_dg_sr_euler_auxfields or gkyl_dg_canonical_pb_fluid_auxfields, by the equation.
   void *aux_inp;
   // Edges whose face carries the absorbing-wall flux of an Euler or isothermal Euler fluid instead
   // of the interface flux: [d] the lower edge of direction d, [d + cdim] the upper one. Set only on
@@ -38,7 +38,7 @@ struct gkyl_dg_updater_fluid_inp {
 
 /**
  * Create new updater to update fluid equations using hyper dg.
- * Supports advection, isothermal Euler, Euler and canonical Poisson-bracket fluids.
+ * Supports advection, isothermal Euler, Euler, SR Euler and canonical Poisson-bracket fluids.
  *
  * @param inp Input parameters defined in gkyl_dg_updater_fluid_inp struct.
  * @return New fluid updater object

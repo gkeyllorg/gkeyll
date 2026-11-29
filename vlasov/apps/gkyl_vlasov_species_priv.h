@@ -23,6 +23,7 @@
 #include <gkyl_dg_calc_em_vars.h>
 #include <gkyl_dg_calc_prim_vars.h>
 #include <gkyl_dg_calc_fluid_vars.h>
+#include <gkyl_dg_calc_sr_fluid_vars.h>
 #include <gkyl_dg_calc_fluid_em_coupling.h>
 #include <gkyl_dg_calc_sr_vars.h>
 #include <gkyl_dg_canonical_pb_fluid.h>
@@ -33,6 +34,7 @@
 #include <gkyl_dg_gr_maxwell_lorentz_conf.h>
 #include <gkyl_dg_gr_maxwell_surf_and_vol_nodes.h>
 #include <gkyl_dg_euler.h>
+#include <gkyl_dg_sr_euler.h>
 #include <gkyl_dg_gaussian_filter.h>
 #include <gkyl_dg_maxwell.h>
 #include <gkyl_dg_updater_fluid.h>
@@ -1279,6 +1281,15 @@ struct vm_fluid_species {
         *calc_fluid_vars_ext; // Updater to compute fluid variables (flow velocity and pressure)
       // over extended range (used when BCs are not absorbing to minimize apply BCs calls)
     };
+    // SR Euler
+    struct {
+      // Primitive variables at the interior Gauss-Legendre nodes, [v_x, v_y, v_z, p, cs^2] (read by
+      // the volume term), and the expansions [rho, v_x, v_y, v_z, p] written with each frame.
+      struct gkyl_array *sr_prim;
+      struct gkyl_array *sr_prim_out;
+      struct gkyl_array *sr_prim_out_host;
+      struct gkyl_dg_calc_sr_fluid_vars *calc_sr_fluid_vars; // Recovery and positivity limiter.
+    };
     // Canonical PB Fluid such as incompressible Euler or Hasegawa-Wakatani
     struct {
       struct gkyl_array *
@@ -1374,9 +1385,10 @@ struct vm_fluid_species {
 
   struct vm_coll_cross coll_cross; // collisions of a fluid species with other species (exchange)
 
-  // Vertex positivity limiter of the fluid state (Euler and isothermal Euler at polynomial order
-  // 1; a no-op otherwise).
-  double positivity_eps; // relative floor of the vertex density (and internal energy for Euler)
+  // Vertex positivity limiter of the fluid state (Euler, isothermal Euler and SR Euler at
+  // polynomial order 1; a no-op otherwise).
+  double positivity_eps; // relative floor of the vertex density (and internal energy, or q for SR
+    // Euler)
   void (*positivity_func)(
     gkyl_vlasov_app *app, struct vm_fluid_species *f, struct gkyl_array *fluid
   );

@@ -1,5 +1,3 @@
-print(GKYL_OUT_PREFIX)
-
 -- Relativistic Sod shock tube for the special relativistic Euler equations with the exact
 -- Maxwell-Juttner (Synge) gas in two velocity dimensions and the HLLC Riemann solver: rho = 1,
 -- Theta = p/rho = 1 (left) and rho = 0.125, Theta = 0.8 (right), at rest, discontinuity at x = 0.5,

@@ -1,5 +1,3 @@
-print(GKYL_OUT_PREFIX)
-
 -- Strong relativistic blast wave (problem 2 of Marti & Muller 1996, problem 4 of Mignone & Bodo 2005)
 -- for the special relativistic Euler equations with an ideal gas, gas_gamma = 5/3, and the HLLC
 -- Riemann solver: rho = 1, p = 1000 (left) and rho = 1, p = 0.01 (right), at rest, discontinuity at

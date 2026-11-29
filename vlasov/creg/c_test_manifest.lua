@@ -2,7 +2,8 @@
 -- Remove an entry manually to re-enable the test.
 -- gpu: C tests whose GPU variant does not run (CPU variant still runs). The general
 -- diffusion tests are listed because the general-stencil hyper DG advance is not
--- implemented on the device (the updater asserts there), not because of a timeout.
+-- implemented on the device (the updater asserts there), not because of a timeout. The SR Euler
+-- fluid has no device version (the app rejects it on the GPU).
 return {
    ignore = {
       tests = {
@@ -10,6 +11,23 @@ return {
       gpu = {
          "rt_dg_diffusion_gen_3x",
          "rt_dg_diffusion_gen_2x",
+         "rt_dg_sr_euler_blast_2_1x",
+         "rt_dg_sr_euler_blast_interaction_1x",
+         "rt_dg_sr_euler_kh_2x",
+         "rt_dg_sr_euler_mb_p1_1x",
+         "rt_dg_sr_euler_mb_p2_1x",
+         "rt_dg_sr_euler_riem_2x",
+         "rt_dg_sr_euler_riem_hll_2x",
+         "rt_dg_sr_euler_riem_lax_2x",
+         "rt_dg_sr_euler_shock_heating_1x",
+         "rt_dg_sr_euler_shock_reflection_1x",
+         "rt_dg_sr_euler_sodshock_1x",
+         "rt_dg_sr_euler_sodshock_rc_1x",
+         "rt_dg_sr_euler_sodshock_synge_1v_1x",
+         "rt_dg_sr_euler_sodshock_synge_2v_1x",
+         "rt_dg_sr_euler_sodshock_synge_3v_1x",
+         "rt_dg_sr_euler_sodshock_synge_3v_posmap_1x",
+         "rt_dg_sr_euler_wutang_extreme_1x",
       },
    },
    moat = {

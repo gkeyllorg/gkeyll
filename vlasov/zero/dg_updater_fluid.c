@@ -8,6 +8,7 @@
 #include <gkyl_dg_advection.h>
 #include <gkyl_dg_canonical_pb_fluid.h>
 #include <gkyl_dg_euler.h>
+#include <gkyl_dg_sr_euler.h>
 #include <gkyl_dg_updater_fluid.h>
 #include <gkyl_dg_updater_fluid_priv.h>
 #include <gkyl_hyper_dg.h>
@@ -43,6 +44,17 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
       .use_gpu = up->use_gpu,
     });
     has_wall_flux = true;
+  } else if (up->eqn_id == GKYL_EQN_SR_EULER) {
+    struct gkyl_dg_sr_euler_auxfields *sr_euler_in = inp->aux_inp;
+    up->eqn_fluid = gkyl_dg_sr_euler_inew(&(struct gkyl_dg_sr_euler_inp){
+      .cbasis = inp->cbasis,
+      .conf_range = inp->conf_range,
+      .wv_eqn = inp->wv_eqn,
+      .geom = inp->geom,
+      .pos_map = inp->pos_map,
+      .prim = sr_euler_in->prim,
+      .use_gpu = up->use_gpu,
+    });
   } else {
     up->eqn_fluid =
       gkyl_dg_canonical_pb_fluid_new(inp->cbasis, inp->conf_range, inp->wv_eqn, up->use_gpu);

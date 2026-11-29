@@ -14,6 +14,7 @@
 #include <gkyl_wv_canonical_pb_fluid.h>
 #include <gkyl_wv_euler.h>
 #include <gkyl_wv_iso_euler.h>
+#include <gkyl_wv_sr_euler.h>
 #include <gkyl_zero_lw.h>
 
 #include <lua.h>
@@ -341,6 +342,96 @@ eqn_iso_euler_lw_new(lua_State *L)
 // Equation constructor.
 static struct luaL_Reg eqn_iso_euler_ctor[] = {{"new", eqn_iso_euler_lw_new}, {0, 0}};
 
+/* ************************************ */
+/* Special Relativistic Euler Equations */
+/* ************************************ */
+
+// SrEuler.new { eos = G0.SrEulerEOS.Synge, gasGamma = 5/3, vdim = 3, rpType = G0.SrEulerRP.HLLC }
+// where eos is one of G0.SrEulerEOS.Ideal (with gasGamma), G0.SrEulerEOS.RC or
+// G0.SrEulerEOS.Synge (with vdim), and rpType one of G0.SrEulerRP.HLLC, G0.SrEulerRP.HLL or
+// G0.SrEulerRP.Lax (default HLLC): the Riemann solver of the numerical flux of the DG SR Euler
+// fluid. Not available on the GPU.
+static int
+eqn_sr_euler_lw_new(lua_State *L)
+{
+  struct wv_eqn_lw *sr_euler_lw = gkyl_malloc(sizeof(*sr_euler_lw));
+
+  enum gkyl_wv_sr_euler_eos eos = glua_tbl_get_integer(L, "eos", WV_SR_EULER_EOS_IDEAL);
+  double gas_gamma = glua_tbl_get_number(L, "gasGamma", 5.0 / 3.0);
+  int vdim = glua_tbl_get_integer(L, "vdim", 3);
+  enum gkyl_wv_sr_euler_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_SR_EULER_RP_HLLC);
+
+  sr_euler_lw->magic = VLASOV_EQN_DEFAULT;
+  sr_euler_lw->eqn = gkyl_wv_sr_euler_inew(&(struct gkyl_wv_sr_euler_inp){
+    .eos = eos,
+    .gas_gamma = gas_gamma,
+    .vdim = vdim,
+    .rp_type = rp_type,
+    .use_gpu = false,
+  });
+
+  // Create Lua userdata.
+  struct wv_eqn_lw **l_sr_euler_lw = lua_newuserdata(L, sizeof(struct wv_eqn_lw *));
+  *l_sr_euler_lw = sr_euler_lw; // Point userdata to the equation object.
+
+  // Set metatable.
+  luaL_getmetatable(L, VLASOV_WAVE_EQN_METATABLE_NM);
+  lua_setmetatable(L, -2);
+
+  return 1;
+}
+
+// The SR Euler equation object at Lua stack index 1.
+static const struct gkyl_wv_eqn *
+eqn_sr_euler_lw_get(lua_State *L)
+{
+  struct wv_eqn_lw **l_wv_lw = luaL_checkudata(L, 1, VLASOV_WAVE_EQN_METATABLE_NM);
+  const struct gkyl_wv_eqn *eqn = (*l_wv_lw)->eqn;
+  if (eqn->type != GKYL_EQN_SR_EULER) {
+    luaL_error(L, "SrEuler: the equation object is not an SR Euler object!");
+  }
+  return eqn;
+}
+
+// SrEuler.consVars(eqn, rho, theta, ux, uy, uz) returns D, Sx, Sy, Sz, tau: the conserved state
+// of rest-frame density rho, Theta = p/rho and four-velocity u with the equation of state of eqn.
+static int
+eqn_sr_euler_lw_cons_vars(lua_State *L)
+{
+  const struct gkyl_wv_eqn *eqn = eqn_sr_euler_lw_get(L);
+  double u[3] = {luaL_checknumber(L, 4), luaL_checknumber(L, 5), luaL_checknumber(L, 6)};
+  double q[5];
+  gkyl_wv_sr_euler_cons_vars(eqn, luaL_checknumber(L, 2), luaL_checknumber(L, 3), u, q);
+  for (int i = 0; i < 5; ++i) {
+    lua_pushnumber(L, q[i]);
+  }
+  return 5;
+}
+
+// SrEuler.primVars(eqn, D, Sx, Sy, Sz, tau) returns rho, theta, ux, uy, uz.
+static int
+eqn_sr_euler_lw_prim_vars(lua_State *L)
+{
+  const struct gkyl_wv_eqn *eqn = eqn_sr_euler_lw_get(L);
+  double q[5], v[5];
+  for (int i = 0; i < 5; ++i) {
+    q[i] = luaL_checknumber(L, 2 + i);
+  }
+  gkyl_wv_sr_euler_prim_vars(eqn, q, v);
+  for (int i = 0; i < 5; ++i) {
+    lua_pushnumber(L, v[i]);
+  }
+  return 5;
+}
+
+// Equation constructor and state maps.
+static struct luaL_Reg eqn_sr_euler_ctor[] = {
+  {"new", eqn_sr_euler_lw_new},
+  {"consVars", eqn_sr_euler_lw_cons_vars},
+  {"primVars", eqn_sr_euler_lw_prim_vars},
+  {0, 0}
+};
+
 /* ****************************** */
 /* Advection Equation */
 /* ****************************** */
@@ -471,6 +562,7 @@ eqn_openlibs(lua_State *L)
 
   luaL_register(L, "G0.Vlasov.Eq.Euler", eqn_euler_ctor);
   luaL_register(L, "G0.Vlasov.Eq.IsoEuler", eqn_iso_euler_ctor);
+  luaL_register(L, "G0.Vlasov.Eq.SrEuler", eqn_sr_euler_ctor);
   luaL_register(L, "G0.Vlasov.Eq.LinearAdvection", eqn_advect_ctor);
   luaL_register(L, "G0.Vlasov.Eq.IncompressEuler", eqn_incompress_euler_ctor);
   luaL_register(L, "G0.Vlasov.Eq.HasegawaMima", eqn_hasegawa_mima_ctor);

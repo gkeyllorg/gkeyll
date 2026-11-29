@@ -1,5 +1,3 @@
-print(GKYL_OUT_PREFIX)
-
 -- Two-dimensional relativistic Riemann problem (Del Zanna & Bucciantini 2002; section 4.7 of Mignone &
 -- Bodo 2005) for the special relativistic Euler equations with an ideal gas, gas_gamma = 5/3, and the
 -- HLL Riemann solver, on [-1, 1]^2 with 256 x 256 cells to t = 0.8. Quadrants (rho, v_x, v_y, p):

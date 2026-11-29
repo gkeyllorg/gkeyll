@@ -1236,6 +1236,8 @@ gkyl_vlasov_app_stat_write(gkyl_vlasov_app *app)
 
   gkyl_vlasov_app_cout(app, fp, " fluid_species_rhs_tm : %lg,\n", stat.fluid_species_rhs_tm);
 
+  gkyl_vlasov_app_cout(app, fp, " fluid_species_vars_tm : %lg,\n", stat.fluid_species_vars_tm);
+
   gkyl_vlasov_app_cout(app, fp, " fluid_species_bc_tm : %lg,\n", stat.fluid_species_bc_tm);
 
   if (app->has_field) {

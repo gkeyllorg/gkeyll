@@ -1,5 +1,3 @@
-print(GKYL_OUT_PREFIX)
-
 -- Relativistic Sod shock tube for the special relativistic Euler equations with the Ryu, Chattopadhyay
 -- & Choi (2006) equation of state, a fit to the Maxwell-Juttner gas in three velocity dimensions, and
 -- the HLLC Riemann solver: the states of rt_sr_euler_sodshock_synge_3v (rho = 1, Theta = 1 | rho =

@@ -1,5 +1,3 @@
-print(GKYL_OUT_PREFIX)
-
 -- Relativistic planar shock reflection for the special relativistic Euler equations with an ideal gas,
 -- gas_gamma = 4/3, and the HLLC Riemann solver: a cold gas (rho = 1, p = 10^-6) moving at v_x =
 -- 0.99999 (W = 223.6) onto a reflecting wall at x = 1, t = 2.

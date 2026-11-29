@@ -1,11 +1,15 @@
-// Relativistic Kelvin-Helmholtz instability for the special relativistic Euler equations with an ideal
-// gas, gas_gamma = 4/3, and the HLLC Riemann solver, on [0, 1] x [-0.25, 0.25] with 128 x 64 cells,
-// periodic in x, to t = 5: rest-frame density 1.5 (y > 0) and 0.5 (y < 0), p = 20, shear velocity
-// v_x = 0.25 tanh(100 y) and a seed v_y = sin(2 pi x) exp(-100 y^2)/400.
-// The largest |v_y| of the frames at t = 0, 1, 2, 3, 4, 5 is 2.49e-3, 1.99e-3, 1.79e-2, 0.119, 0.270
-// and 0.330: the mode grows by a factor of 60 from t = 1 to t = 3 and saturates. The largest Lorentz
-// factor reaches 1.12. The total D falls by 2.7% by t = 5, as the mixing layer reaches the copy
-// boundaries in y.
+// Relativistic Kelvin-Helmholtz instability for the special relativistic Euler equations with an
+// ideal gas, gas_gamma = 4/3, and the HLLC Riemann solver, on [0, 1] x [-0.25, 0.25] with 128 x 64
+// cells, periodic in x with copy boundaries in y, to t = 5: p = 20, rest-frame density 1 + 0.5
+// tanh(y/a), shear velocity v_x = 0.25 tanh(y/a) with a = 0.05, and a seed v_y = 0.01 sin(2 pi x)
+// exp(-100 y^2).
+// The m = 1 Fourier amplitude of v_y in x at y = 0 is 9.9e-3, 4.3e-3, 1.03e-2, 2.07e-2, 4.72e-2 and
+// 0.098 in the frames at t = 0, 1, ..., 5: the seed is not an eigenmode and first decays; from t =
+// 2 to 5 the mode grows at the rate 0.750, against 0.752 in the DG twin
+// vlasov/creg/rt_dg_sr_euler_kh_2x.c and below the incompressible vortex-sheet rate k |dv|
+// sqrt(rho_1 rho_2)/(rho_1 + rho_2) = 1.36 of the same contrast. At t = 5 the harmonics m = 2 and 3
+// are 0.048 and 4.5e-3, every other mode is below 4.2e-3, the largest Lorentz factor is 1.0575, and
+// the total D has changed by -0.66% through the copy boundaries in y.
 // Reference: J. M. Stone et al. (2020), Astrophys. J. Suppl. 249, 4, section 4.3.2.
 
 #include <math.h>
@@ -31,11 +35,11 @@ struct sr_kh_2d_ctx {
   // Physical constants (using normalized code units, c = 1).
   double gas_gamma; // Adiabatic index.
 
-  double rho_up; // Rest-frame mass density (y > 0).
-  double rho_lo; // Rest-frame mass density (y < 0).
+  double rho_up; // Rest-frame mass density far above the layer.
+  double rho_lo; // Rest-frame mass density far below the layer.
   double p; // Pressure.
   double v_shear; // Shear velocity amplitude: v_x = v_shear tanh(y/a).
-  double a; // Width of the shear layer.
+  double a; // Width of the shear layer (velocity and density).
   double v_pert; // Perturbation amplitude: v_y = v_pert sin(2 pi x) exp(-y^2/sigma^2).
   double sigma; // Width of the perturbation.
 
@@ -64,13 +68,12 @@ create_ctx(void)
   // Physical constants (using normalized code units, c = 1).
   double gas_gamma = 4.0 / 3.0; // Adiabatic index.
 
-  double rho_up = 1.5; // Rest-frame mass density (y > 0).
-  double rho_lo = 0.5; // Rest-frame mass density (y < 0).
+  double rho_up = 1.5; // Rest-frame mass density far above the layer.
+  double rho_lo = 0.5; // Rest-frame mass density far below the layer.
   double p = 20.0; // Pressure.
   double v_shear = 0.25; // Shear velocity amplitude: v_x = v_shear tanh(y/a).
-  double a = 0.01; // Width of the shear layer.
-  double v_pert =
-    1.0 / 400.0; // Perturbation amplitude: v_y = v_pert sin(2 pi x) exp(-y^2/sigma^2).
+  double a = 0.05; // Width of the shear layer (velocity and density).
+  double v_pert = 0.01; // Perturbation amplitude: v_y = v_pert sin(2 pi x) exp(-y^2/sigma^2).
   double sigma = 0.1; // Width of the perturbation.
 
   // Simulation parameters.
@@ -122,7 +125,8 @@ evalSREulerInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT 
   double x = xn[0], y = xn[1];
   struct sr_kh_2d_ctx *app = ctx;
 
-  double rho = y > 0.0 ? app->rho_up : app->rho_lo;
+  double rho =
+    0.5 * (app->rho_up + app->rho_lo) + 0.5 * (app->rho_up - app->rho_lo) * tanh(y / app->a);
   double vx = app->v_shear * tanh(y / app->a);
   double vy = app->v_pert * sin(2.0 * M_PI * x) * exp(-(y * y) / (app->sigma * app->sigma));
 

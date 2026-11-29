@@ -393,9 +393,10 @@ struct gkyl_vlasov_fluid_species {
   double nuHyp;
 
   // Equation object: Euler (gkyl_wv_euler), isothermal Euler (gkyl_wv_iso_euler; p = vt^2 rho,
-  // state [rho, rho ux, rho uy, rho uz], not on the GPU), scalar advection, or a canonical
-  // Poisson bracket fluid. Its Riemann solver is the numerical flux of an Euler or isothermal
-  // Euler fluid.
+  // state [rho, rho ux, rho uy, rho uz], not on the GPU), special relativistic Euler
+  // (gkyl_wv_sr_euler; state [D, S_x, S_y, S_z, tau], polynomial order 1, neutral, not on the GPU),
+  // scalar advection, or a canonical Poisson bracket fluid. Its Riemann solver is the numerical
+  // flux of an Euler, isothermal Euler or SR Euler fluid.
   struct gkyl_wv_eqn *equation;
   // Limiters of an Euler or isothermal Euler fluid. The vertex positivity limiter (Zhang-Shu,
   // polynomial order 1) is always applied: after every stage and after the implicit fluid-EM source
@@ -406,7 +407,9 @@ struct gkyl_vlasov_fluid_species {
   // (minmod) slope limiter is applied before it in every stage: the slopes of the characteristic
   // variables are bounded by limiter_fac times the differences of the neighboring cell averages,
   // which also flattens smooth extrema. At polynomial order 2 and above there is no positivity
-  // limiter and the characteristic limiter is always applied.
+  // limiter and the characteristic limiter is always applied. An SR Euler fluid has the vertex
+  // positivity limiter alone, on D and on q = tau - |S|^2/(D + sqrt(D^2 + |S|^2)), which keeps the
+  // state admissible everywhere in the cell.
   bool limit_fluid; // Apply the characteristic slope limiter at polynomial order 1 (default false).
   double limiter_fac; // Factor of the cell-average differences (0 => default 1/sqrt(3)).
   double positivity_eps; // Relative floor of the positivity limiter (0 => default 1e-2).
