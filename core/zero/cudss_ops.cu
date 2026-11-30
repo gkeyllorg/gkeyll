@@ -29,6 +29,7 @@ struct gkyl_culinsolver_prob {
   double *rhs_ho, *rhs_cu; // right-hand side vector.
   double *x_ho, *x_cu; // solution vector.
   int nprob; // number of problems to solve.
+  int num_solvers; // One uniform batch normally; one solver per problem in deterministic builds.
   int mrow, ncol; // A is a mrow x ncol matrix.
   int nnz; // number of non-zero entries in A.
   int rhs_batches; // One column per solve in deterministic builds; one batch otherwise.
@@ -57,8 +58,12 @@ gkyl_culinsolver_prob_new(int nprob, int mrow, int ncol, int nrhs)
   prob->mrow = mrow;
   prob->ncol = ncol;
   prob->nrhs = nrhs;
+  // Uniform batches require one RHS column per problem.
+  assert(nprob == 1 || nrhs == 1);
+  prob->num_solvers = 1;
   prob->rhs_batches = 1;
 #ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  prob->num_solvers = nprob;
   prob->rhs_batches = nrhs;
 #endif
 
@@ -80,12 +85,12 @@ gkyl_culinsolver_prob_new(int nprob, int mrow, int ncol, int nrhs)
   checkCUDSS(cudssSetStream(prob->handle, prob->stream), status, "cudssSetStream");
 
   /* Creating cuDSS solver configuration and data objects */
-  prob->solverConfig = (cudssConfig_t *)gkyl_malloc(nprob * sizeof(cudssConfig_t));
-  prob->solverData = (cudssData_t *)gkyl_malloc(nprob * sizeof(cudssData_t));
-  for (int i = 0; i < nprob; i++) {
+  prob->solverConfig = (cudssConfig_t *)gkyl_malloc(prob->num_solvers * sizeof(cudssConfig_t));
+  prob->solverData = (cudssData_t *)gkyl_malloc(prob->num_solvers * sizeof(cudssData_t));
+  for (int i = 0; i < prob->num_solvers; i++) {
     checkCUDSS(cudssConfigCreate(&prob->solverConfig[i]), status, "cudssConfigCreate");
 #ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-    // cuDSS deterministic mode currently supports only one right-hand side.
+    // cuDSS deterministic mode supports neither uniform batches nor multiple RHS columns.
     {
       int deterministic_mode = 1;
       checkCUDSS(
@@ -94,6 +99,13 @@ gkyl_culinsolver_prob_new(int nprob, int mrow, int ncol, int nrhs)
           sizeof(deterministic_mode)
         ),
         status, "cudssConfigSet deterministic mode"
+      );
+    }
+#else
+    if (nprob > 1) {
+      checkCUDSS(
+        cudssConfigSet(prob->solverConfig[i], CUDSS_CONFIG_UBATCH_SIZE, &nprob, sizeof(nprob)),
+        status, "cudssConfigSet for UBATCH_SIZE"
       );
     }
 #endif
@@ -111,12 +123,14 @@ gkyl_culinsolver_prob_new(int nprob, int mrow, int ncol, int nrhs)
   );
   gkyl_cu_memcpy(prob->x_cu, prob->rhs_ho, nprob * nrhs * mrow * sizeof(double), GKYL_CU_MEMCPY_H2D);
 
-  prob->b = (cudssMatrix_t *)gkyl_malloc(nprob * prob->rhs_batches * sizeof(cudssMatrix_t));
-  prob->x = (cudssMatrix_t *)gkyl_malloc(nprob * prob->rhs_batches * sizeof(cudssMatrix_t));
+  prob->b =
+    (cudssMatrix_t *)gkyl_malloc(prob->num_solvers * prob->rhs_batches * sizeof(cudssMatrix_t));
+  prob->x =
+    (cudssMatrix_t *)gkyl_malloc(prob->num_solvers * prob->rhs_batches * sizeof(cudssMatrix_t));
 
-  // Reuse each factorization across fixed, single-column views in CI mode.
-  // Views reference the existing buffers, so no extra numerical storage is needed.
-  for (int i = 0; i < nprob; i++) {
+  // A uniform batch views all contiguous problem vectors from the first pointer.
+  // Deterministic solves instead reuse each factorization through single-column views.
+  for (int i = 0; i < prob->num_solvers; i++) {
     for (int j = 0; j < prob->rhs_batches; j++) {
       long off = i * nrhs * mrow + j * mrow;
       int view = i * prob->rhs_batches + j;
@@ -208,8 +222,8 @@ gkyl_culinsolver_amat_from_triples(struct gkyl_culinsolver_prob *prob, struct gk
   cudssMatrixType_t mtype = CUDSS_MTYPE_GENERAL;
   cudssMatrixViewType_t mview = CUDSS_MVIEW_UPPER;
   cudssIndexBase_t base = CUDSS_BASE_ZERO;
-  prob->A = (cudssMatrix_t *)gkyl_malloc(prob->nprob * sizeof(cudssMatrix_t));
-  for (int i = 0; i < prob->nprob; i++) {
+  prob->A = (cudssMatrix_t *)gkyl_malloc(prob->num_solvers * sizeof(cudssMatrix_t));
+  for (int i = 0; i < prob->num_solvers; i++) {
     long off = i * prob->nnz;
 
     checkCUDSS(
@@ -265,7 +279,7 @@ gkyl_culinsolver_amat_update_from_triples(
     prob->csr_val_cu, prob->csr_val_ho, prob->nprob * prob->nnz * sizeof(double), GKYL_CU_MEMCPY_H2D
   );
 
-  for (int i = 0; i < prob->nprob; i++) {
+  for (int i = 0; i < prob->num_solvers; i++) {
     long off = i * prob->nnz;
 
     cudssStatus_t status = CUDSS_STATUS_SUCCESS;
@@ -289,7 +303,7 @@ gkyl_culinsolver_amat_update_from_triples(
 void
 gkyl_culinsolver_amat_update(struct gkyl_culinsolver_prob *prob, double *csr_values)
 {
-  for (int i = 0; i < prob->nprob; i++) {
+  for (int i = 0; i < prob->num_solvers; i++) {
     long off = i * prob->nnz;
 
     cudssStatus_t status = CUDSS_STATUS_SUCCESS;
@@ -335,7 +349,7 @@ gkyl_culinsolver_solve(struct gkyl_culinsolver_prob *prob)
 {
   cudssStatus_t status = CUDSS_STATUS_SUCCESS;
 
-  for (size_t i = 0; i < prob->nprob; i++) {
+  for (size_t i = 0; i < prob->num_solvers; i++) {
     for (int j = 0; j < prob->rhs_batches; j++) {
       int view = i * prob->rhs_batches + j;
       checkCUDSS(
@@ -406,7 +420,7 @@ gkyl_culinsolver_prob_release(struct gkyl_culinsolver_prob *prob)
 {
   cudssStatus_t status = CUDSS_STATUS_SUCCESS;
 
-  for (size_t i = 0; i < prob->nprob; i++) {
+  for (size_t i = 0; i < prob->num_solvers; i++) {
     checkCUDSS(cudssMatrixDestroy(prob->A[i]), status, "cudssMatrixDestroy for A");
     for (int j = 0; j < prob->rhs_batches; j++) {
       int view = i * prob->rhs_batches + j;
