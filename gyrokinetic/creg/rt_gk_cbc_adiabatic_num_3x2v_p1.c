@@ -890,6 +890,9 @@ main(int argc, char **argv)
 
     .field = field,
 
+    .diagnostics =
+      {.num_balance_diags = 2, .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY}},
+
     .parallelism = parallelism,
 
     .metadata =
