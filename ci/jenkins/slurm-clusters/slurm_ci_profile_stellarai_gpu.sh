@@ -12,6 +12,8 @@ SLURM_CI_QOS_REQUIRED=true
 # Set SLURM_CI_QOS and, if required by your project, SLURM_CI_ACCOUNT externally.
 # Match the site's mpirun example; the driver supplies each test's rank count.
 SLURM_CI_MPIEXEC=mpirun
+# Use many workers to compile.
+SLURM_CI_BUILD_JOBS=32
 # Run one serial regression at a time on the allocated GPU.
 SLURM_CI_SERIAL_JOBS=1
 # Allow expensive multiblock geometry initialization to finish.

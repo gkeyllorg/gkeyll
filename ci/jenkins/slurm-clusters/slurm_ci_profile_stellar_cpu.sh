@@ -10,6 +10,8 @@ SLURM_CI_ENV_SCRIPT=machines/module_load.stellar-intel.sh
 SLURM_CI_MKDEPS_SCRIPT=machines/mkdeps.stellar-intel.sh
 SLURM_CI_CONFIGURE_SCRIPT=machines/configure.stellar-intel.sh
 SLURM_CI_QOS_REQUIRED=true
+# Use many workers to compile.
+SLURM_CI_BUILD_JOBS=32
 # Set SLURM_CI_QOS and, if required by your project, SLURM_CI_ACCOUNT externally.
 SLURM_CI_UNIT_SCRIPT=ci/jenkins/slurm-clusters/slurm-unit-tests.stellar_cpu.sh
 SLURM_CI_UNIT_CPUS_PER_TASK=4

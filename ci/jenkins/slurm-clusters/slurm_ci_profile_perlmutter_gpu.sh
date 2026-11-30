@@ -10,6 +10,8 @@ SLURM_CI_CONFIGURE_SCRIPT=machines/configure.perlmutter.gpu.sh
 SLURM_CI_ACCOUNT_REQUIRED=true
 SLURM_CI_QOS=shared
 SLURM_CI_CONSTRAINT=gpu
+# Use many workers to compile.
+SLURM_CI_BUILD_JOBS=32
 SLURM_CI_UNIT_SCRIPT=ci/jenkins/slurm-clusters/slurm-unit-tests.perlmutter_gpu.sh
 SLURM_CI_UNIT_CPUS_PER_TASK=32
 SLURM_CI_UNIT_GPUS_PER_TASK=1
