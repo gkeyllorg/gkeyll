@@ -1,4 +1,7 @@
 #include <acutest.h>
+
+#ifdef GKYL_HAVE_LUA
+
 #include <gkyl_array.h>
 #include <gkyl_array_rio.h>
 #include <gkyl_dynvec.h>
@@ -312,3 +315,9 @@ test_scale_aware_comparison(void)
 }
 
 TEST_LIST = {{"scale_aware_comparison", test_scale_aware_comparison}, {NULL, NULL}};
+
+#else
+
+TEST_LIST = {{NULL, NULL}};
+
+#endif
