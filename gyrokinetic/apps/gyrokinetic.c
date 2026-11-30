@@ -3273,8 +3273,6 @@ gyrokinetic_dfdt(
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *gk_s = &app->species[i];
     gk_species_rhs(app, gk_s, fin[i], fout[i], smom_out[i]);
-    // I don't think this is necessary.
-    // gk_species_update_bflux(app, gk_s, fin[i], fout[i], smom_out[i]);
   }
   // Compute Apardot (solves Ohm's law using the current state of the RHS).
   gk_field_em_rhs(app, app->field, fin, fout);
@@ -3306,10 +3304,9 @@ gyrokinetic_dfdt(
     );
   }
 
-  // Update boundary fluxes and compute CFL condition.
+  // Compute the CFL condition. Done after Eirene, whose BGK source adds to the species cflrate.
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *gk_s = &app->species[i];
-    gk_species_update_bflux(app, gk_s, fin[i], fout[i], smom_out[i]);
     double dt1 = gk_species_get_cfl(app, gk_s, fin[i], fout[i], smom_out[i]);
     dtmin = fmin(dtmin, dt1);
   }
