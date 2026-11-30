@@ -145,6 +145,8 @@ gk_species_flr_pade_mu_gyroaverage(
   gkyl_dg_mul_op_range(
     &app->basis, 0, pm->buff, 0, app->gk_geom->geo_int.jacobgeo, 0, field_in, &app->local
   );
+  // Smooth J*phi along z to get a consistent field for the deflated solve.
+  app->field->fem_projection_par_rho_func(app, app->field, pm->buff, pm->buff);
   gkyl_array_clear_range(field_gyroavg, 0.0, &app->local);
   for (int j = 0; j < pm->num_mu; j++) {
     gkyl_deflated_fem_poisson_advance(pm->ops[j], pm->buff, field_in, pm->buff_gyroavg);
@@ -272,9 +274,17 @@ gk_species_flr_pade_mu_gyroaverage_em(
 static void
 gk_species_flr_pade_mu_gyroaverage_apar(gkyl_gyrokinetic_app *app, struct gk_species *species)
 {
-  gk_species_flr_pade_mu_gyroaverage_em(
-    app, species, species->flr.pade_mu.apar_src, species->gyro_apar
+  // Gyroaverage A_parallel as it is done for the potential.
+  struct gk_species_flr_pade_mu *pm = &species->flr.pade_mu;
+  int num_basis = app->basis.num_basis;
+  gkyl_dg_mul_op_range(
+    &app->basis, 0, pm->buff, 0, app->gk_geom->geo_int.jacobgeo, 0, pm->apar_src, &app->local
   );
+  app->field->fem_projection_par_rho_func(app, app->field, pm->buff, pm->buff);
+  for (int j = 0; j < pm->num_mu; j++) {
+    gkyl_deflated_fem_poisson_advance(pm->ops[j], pm->buff, pm->apar_src, pm->buff_gyroavg);
+    gkyl_array_set_offset(species->gyro_apar, 1.0, pm->buff_gyroavg, j * num_basis);
+  }
 }
 
 static void
