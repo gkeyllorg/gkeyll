@@ -67,22 +67,7 @@ gkyl_dg_mul_op(
 #endif
 
   int num_basis = basis->num_basis;
-  int ndim = basis->ndim;
-  int poly_order = basis->poly_order;
-  mul_op_t mul_op;
-  switch (basis->b_type) {
-    case GKYL_BASIS_MODAL_SERENDIPITY:
-      mul_op = choose_ser_mul_kern(ndim, poly_order);
-      break;
-    case GKYL_BASIS_MODAL_TENSOR:
-      mul_op = choose_ten_mul_kern(ndim, poly_order);
-
-      break;
-
-    default:
-      assert(false);
-      break;
-  }
+  mul_op_t mul_op = choose_same_basis_mul_kern(basis);
 
   for (size_t i = 0; i < out->size; ++i) {
     const double *lop_d = gkyl_array_cfetch(lop, i);
@@ -107,22 +92,7 @@ gkyl_dg_mul_op_range(
 #endif
 
   int num_basis = basis->num_basis;
-  int ndim = basis->ndim;
-  int poly_order = basis->poly_order;
-  mul_op_t mul_op;
-  switch (basis->b_type) {
-    case GKYL_BASIS_MODAL_SERENDIPITY:
-      mul_op = choose_ser_mul_kern(ndim, poly_order);
-      break;
-
-    case GKYL_BASIS_MODAL_TENSOR:
-      mul_op = choose_ten_mul_kern(ndim, poly_order);
-      break;
-
-    default:
-      assert(false);
-      break;
-  }
+  mul_op_t mul_op = choose_same_basis_mul_kern(basis);
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, range);
 
@@ -150,24 +120,7 @@ gkyl_dg_dot_product_op(
   }
 #endif
 
-  int ndim = basis->ndim;
-  int poly_order = basis->poly_order;
-  mul_op_t mul_op;
-  switch (basis->b_type) {
-    case GKYL_BASIS_MODAL_SERENDIPITY:
-      mul_op = choose_ser_mul_kern(ndim, poly_order);
-
-      break;
-
-    case GKYL_BASIS_MODAL_TENSOR:
-      mul_op = choose_ten_mul_kern(ndim, poly_order);
-
-      break;
-
-    default:
-      assert(false);
-      break;
-  }
+  mul_op_t mul_op = choose_same_basis_mul_kern(basis);
 
   int num_basis = basis->num_basis;
   int vcomp = lop->ncomp / out->ncomp;
@@ -202,24 +155,7 @@ gkyl_dg_dot_product_op_range(
   }
 #endif
 
-  int ndim = basis->ndim;
-  int poly_order = basis->poly_order;
-  mul_op_t mul_op;
-  switch (basis->b_type) {
-    case GKYL_BASIS_MODAL_SERENDIPITY:
-      mul_op = choose_ser_mul_kern(ndim, poly_order);
-
-      break;
-
-    case GKYL_BASIS_MODAL_TENSOR:
-      mul_op = choose_ten_mul_kern(ndim, poly_order);
-
-      break;
-
-    default:
-      assert(false);
-      break;
-  }
+  mul_op_t mul_op = choose_same_basis_mul_kern(basis);
 
   int num_basis = basis->num_basis;
   int vcomp = lop->ncomp / out->ncomp;

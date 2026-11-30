@@ -187,8 +187,10 @@ gpython_basis *
 gpython_basis_new_hybrid(const char *type, int cdim, int vdim)
 {
   struct gkyl_basis *b = malloc(sizeof(struct gkyl_basis));
-  if (strcmp(type, "hybrid") == 0) {
-    gkyl_cart_modal_hybrid(b, cdim, vdim);
+  if (strcmp(type, "tensor_hybrid") == 0) {
+    gkyl_cart_modal_tensor_hybrid(b, cdim, vdim);
+  } else if (strcmp(type, "ser_hybrid") == 0) {
+    gkyl_cart_modal_ser_hybrid(b, cdim, vdim);
   } else if (strcmp(type, "gkhybrid") == 0) {
     gkyl_cart_modal_gkhybrid(b, cdim, vdim);
   } else {

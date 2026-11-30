@@ -1,26 +1,5 @@
 #include <gkyl_dg_eval_at_coord_proj_kernels.h> 
 
-GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_3(const double *coords, const double *fdo, double *ftar) 
-{ 
-  // coords: logical coordinates to evaluate the field at.
-  // fdo: donor field to get DG coefficients from.
-  // ftar: target field whose DG coefficients to populate.
-
-
-  ftar[0] = 0.7071067811865475*(1.7320508075688772*coords[0]*fdo[4]+fdo[0]); 
-  ftar[1] = 0.7071067811865475*(1.7320508075688772*coords[0]*fdo[8]+fdo[1]); 
-  ftar[2] = 0.7071067811865475*(1.7320508075688772*coords[0]*fdo[9]+fdo[2]); 
-  ftar[3] = 0.7071067811865475*(1.7320508075688772*coords[0]*fdo[10]+fdo[3]); 
-  ftar[4] = 0.7071067811865475*(1.7320508075688772*coords[0]*fdo[12]+fdo[5]); 
-  ftar[5] = 0.7071067811865475*(1.7320508075688772*coords[0]*fdo[13]+fdo[6]); 
-  ftar[6] = 0.7071067811865475*(1.7320508075688772*coords[0]*fdo[14]+fdo[7]); 
-  ftar[7] = 0.7071067811865475*(1.7320508075688772*coords[0]*fdo[15]+fdo[11]); 
-  ftar[8] = 0.1414213562373095*(8.660254037844387*coords[0]*fdo[19]+5.0*fdo[16]); 
-  ftar[9] = 0.1414213562373095*(8.660254037844387*coords[0]*fdo[21]+5.0*fdo[17]); 
-  ftar[10] = 0.1414213562373095*(8.660254037844387*coords[0]*fdo[22]+5.0*fdo[18]); 
-  ftar[11] = 0.1414213562373095*(8.660254037844387*coords[0]*fdo[23]+5.0*fdo[20]); 
-}
-
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_23(const double *coords, const double *fdo, double *ftar) 
 { 
   // coords: logical coordinates to evaluate the field at.
@@ -227,16 +206,6 @@ GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_1(const doubl
   ftar[11] = 0.1414213562373095*(8.660254037844387*coords[0]*fdo[23]+5.0*fdo[21]); 
 }
 
-GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_3_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis) 
-{
-
-  *cdim = 2;
-  *ndim = 3;
-  *btype = GKYL_BASIS_MODAL_HYBRID;
-  *poly_order = 1;
-  *num_basis = 12;
-}
-
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_23_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis) 
 {
 
@@ -282,7 +251,7 @@ GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_03_target_bas
 
   *cdim = 1;
   *ndim = 2;
-  *btype = GKYL_BASIS_MODAL_HYBRID;
+  *btype = GKYL_BASIS_MODAL_GKHYBRID;
   *poly_order = 1;
   *num_basis = 6;
 }
@@ -302,7 +271,7 @@ GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_13_target_bas
 
   *cdim = 1;
   *ndim = 2;
-  *btype = GKYL_BASIS_MODAL_HYBRID;
+  *btype = GKYL_BASIS_MODAL_GKHYBRID;
   *poly_order = 1;
   *num_basis = 6;
 }

@@ -237,7 +237,7 @@ tn_case_init(struct tn_case *cs, enum tn_rep rep, int cdim, int vdim)
   cs->canonical = false;
   cs->cdim = cdim;
   cs->vdim = vdim;
-  gkyl_cart_modal_hybrid(&cs->pbasis, cdim, vdim);
+  gkyl_cart_modal_tensor_hybrid(&cs->pbasis, cdim, vdim);
   gkyl_cart_modal_tensor(&cs->vbasis, vdim, 2);
   gkyl_cart_modal_tensor(&cs->cbasis, cdim, 1);
   int pdim = cdim + vdim, np = cs->pbasis.num_basis, nv = cs->vbasis.num_basis;
@@ -983,7 +983,7 @@ test_jacob_vel_factored(void)
         nqv *= 3;
       }
       struct gkyl_basis pb;
-      gkyl_cart_modal_hybrid(&pb, cdim, vdim);
+      gkyl_cart_modal_tensor_hybrid(&pb, cdim, vdim);
       double in[216], out[216], jac[27];
       for (int k = 0; k < pb.num_basis; ++k) {
         in[k] = tn_rnd(-1.0, 1.0);
@@ -1611,7 +1611,7 @@ tn_updaters_case(enum tn_rep rep, int cdim, int vdim)
 
   struct gkyl_basis cbasis, pbasis, vbasis;
   gkyl_cart_modal_tensor(&cbasis, cdim, 1);
-  gkyl_cart_modal_hybrid(&pbasis, cdim, vdim);
+  gkyl_cart_modal_tensor_hybrid(&pbasis, cdim, vdim);
   gkyl_cart_modal_tensor(&vbasis, vdim, 2);
 
   enum gkyl_model_id model_id = rep == TN_PHASE ? GKYL_MODEL_TRIAD_GR : GKYL_MODEL_TRIAD;

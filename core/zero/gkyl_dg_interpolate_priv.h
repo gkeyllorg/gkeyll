@@ -282,13 +282,16 @@ dg_interp_choose_gk_interp_kernel(int cdim, struct gkyl_basis basis, int dir)
     }
   } else {
     switch (basis_type) {
+      case GKYL_BASIS_MODAL_SER_HYBRID:
       case GKYL_BASIS_MODAL_SERENDIPITY:
+        // The p=1 slots hold the Serendipity hybrid (p1 conf x Ser p2 vel).
+        assert(basis_type == GKYL_BASIS_MODAL_SER_HYBRID || poly_order > 1);
         return dg_interp_kern_list_vlasov_ser[cdim - 1]
           .vdim[vdim - 1]
           .list[poly_order - 1]
           .dirs[dir];
         break;
-      case GKYL_BASIS_MODAL_HYBRID:
+      case GKYL_BASIS_MODAL_TENSOR_HYBRID:
       case GKYL_BASIS_MODAL_TENSOR:
         // The p=1 tensor hybrid (p1 conf x p2 vel); no p>1 tensor kernels.
         return dg_interp_kern_list_vlasov_tensor[cdim - 1]

@@ -10,7 +10,10 @@
 #include <gkyl_binop_mul_ser.h>
 #include <gkyl_binop_cross_mul_ser.h>
 #include <gkyl_binop_cross_mul_tensor.h>
-#include <gkyl_binop_cross_mul_hyb.h>
+#include <gkyl_binop_cross_mul_tenhyb.h>
+#include <gkyl_binop_cross_mul_serhyb.h>
+#include <gkyl_binop_mul_tenhyb.h>
+#include <gkyl_binop_mul_serhyb.h>
 #include <gkyl_binop_cross_mul_gkhyb.h>
 #include <gkyl_basis_ser_1x_p0_inv.h>
 #include <gkyl_basis_ser_2x_p0_inv.h>
@@ -94,6 +97,17 @@ GKYL_CU_D static const mul_op_kern_list ten_mul_list[] = {
   {binop_mul_1d_ser_p0, binop_mul_1d_ser_p1, binop_mul_1d_ser_p2, binop_mul_1d_ser_p3},
   {binop_mul_2d_ser_p0, binop_mul_2d_ser_p1, binop_mul_2d_tensor_p2, binop_mul_2d_tensor_p3},
   {binop_mul_3d_ser_p0, binop_mul_3d_ser_p1, binop_mul_3d_tensor_p2, NULL}
+};
+
+// Hybrid same-basis multiplication kernels: list[cdim-1].kernels[vdim-1]. Same-basis
+// products exist up to 3D only (1x1v, 1x2v, 2x1v).
+GKYL_CU_D static const mul_op_kern_list tenhyb_mul_list[] = {
+  {binop_mul_1x1v_tenhyb_p1, binop_mul_1x2v_tenhyb_p1, NULL},
+  {binop_mul_2x1v_tenhyb_p1, NULL, NULL}
+};
+GKYL_CU_D static const mul_op_kern_list serhyb_mul_list[] = {
+  {binop_mul_1x1v_serhyb_p1, binop_mul_1x2v_serhyb_p1, NULL},
+  {binop_mul_2x1v_serhyb_p1, NULL, NULL}
 };
 
 // Serendipity conf*phase multiplication kernels
@@ -376,35 +390,66 @@ GKYL_CU_D static const cross_mul_accumulate_comp_par_op_kern_list
     },
 };
 
-// Hybrid basis conf*phase multiplication kernels
-GKYL_CU_D static const mul_op_kern_list hyb_cross_mul_list[] = {
-  {binop_cross_mul_1x1v_hyb_p1, binop_cross_mul_1x2v_hyb_p1, binop_cross_mul_1x3v_hyb_p1},
-  {binop_cross_mul_2x1v_hyb_p1, binop_cross_mul_2x2v_hyb_p1, binop_cross_mul_2x3v_hyb_p1},
-  {binop_cross_mul_3x1v_hyb_p1, binop_cross_mul_3x2v_hyb_p1, binop_cross_mul_3x3v_hyb_p1}
+// Tensor hybrid basis conf*phase multiplication kernels
+GKYL_CU_D static const mul_op_kern_list tenhyb_cross_mul_list[] = {
+  {binop_cross_mul_1x1v_tenhyb_p1, binop_cross_mul_1x2v_tenhyb_p1, binop_cross_mul_1x3v_tenhyb_p1},
+  {binop_cross_mul_2x1v_tenhyb_p1, binop_cross_mul_2x2v_tenhyb_p1, binop_cross_mul_2x3v_tenhyb_p1},
+  {binop_cross_mul_3x1v_tenhyb_p1, binop_cross_mul_3x2v_tenhyb_p1, binop_cross_mul_3x3v_tenhyb_p1}
 };
 
-// Hybrid basis conf*phase multiplication with accumulation to output kernels
-GKYL_CU_D static const mul_accumulate_op_kern_list hyb_cross_mul_accumulate_list[] = {
-  {binop_cross_mul_accumulate_1x1v_hyb_p1, binop_cross_mul_accumulate_1x2v_hyb_p1,
-   binop_cross_mul_accumulate_1x3v_hyb_p1},
-  {binop_cross_mul_accumulate_2x1v_hyb_p1, binop_cross_mul_accumulate_2x2v_hyb_p1,
-   binop_cross_mul_accumulate_2x3v_hyb_p1},
-  {binop_cross_mul_accumulate_3x1v_hyb_p1, binop_cross_mul_accumulate_3x2v_hyb_p1,
-   binop_cross_mul_accumulate_3x3v_hyb_p1}
+// Tensor hybrid basis conf*phase multiplication with accumulation to output kernels
+GKYL_CU_D static const mul_accumulate_op_kern_list tenhyb_cross_mul_accumulate_list[] = {
+  {binop_cross_mul_accumulate_1x1v_tenhyb_p1, binop_cross_mul_accumulate_1x2v_tenhyb_p1,
+   binop_cross_mul_accumulate_1x3v_tenhyb_p1},
+  {binop_cross_mul_accumulate_2x1v_tenhyb_p1, binop_cross_mul_accumulate_2x2v_tenhyb_p1,
+   binop_cross_mul_accumulate_2x3v_tenhyb_p1},
+  {binop_cross_mul_accumulate_3x1v_tenhyb_p1, binop_cross_mul_accumulate_3x2v_tenhyb_p1,
+   binop_cross_mul_accumulate_3x3v_tenhyb_p1}
 };
 
-// Hybrid basis conf*phase multiplication with accumulation to output kernels and parallelization over components
+// Tensor hybrid basis conf*phase multiplication with accumulation to output kernels and parallelization over components
 GKYL_CU_D static const mul_accumulate_comp_par_op_kern_list
-  hyb_cross_mul_accumulate_comp_par_list[] = {
-    {binop_cross_mul_accumulate_comp_par_1x1v_hyb_p1,
-     binop_cross_mul_accumulate_comp_par_1x2v_hyb_p1,
-     binop_cross_mul_accumulate_comp_par_1x3v_hyb_p1},
-    {binop_cross_mul_accumulate_comp_par_2x1v_hyb_p1,
-     binop_cross_mul_accumulate_comp_par_2x2v_hyb_p1,
-     binop_cross_mul_accumulate_comp_par_2x3v_hyb_p1},
-    {binop_cross_mul_accumulate_comp_par_3x1v_hyb_p1,
-     binop_cross_mul_accumulate_comp_par_3x2v_hyb_p1,
-     binop_cross_mul_accumulate_comp_par_3x3v_hyb_p1}
+  tenhyb_cross_mul_accumulate_comp_par_list[] = {
+    {binop_cross_mul_accumulate_comp_par_1x1v_tenhyb_p1,
+     binop_cross_mul_accumulate_comp_par_1x2v_tenhyb_p1,
+     binop_cross_mul_accumulate_comp_par_1x3v_tenhyb_p1},
+    {binop_cross_mul_accumulate_comp_par_2x1v_tenhyb_p1,
+     binop_cross_mul_accumulate_comp_par_2x2v_tenhyb_p1,
+     binop_cross_mul_accumulate_comp_par_2x3v_tenhyb_p1},
+    {binop_cross_mul_accumulate_comp_par_3x1v_tenhyb_p1,
+     binop_cross_mul_accumulate_comp_par_3x2v_tenhyb_p1,
+     binop_cross_mul_accumulate_comp_par_3x3v_tenhyb_p1}
+};
+
+// Serendipity hybrid basis conf*phase multiplication kernels
+GKYL_CU_D static const mul_op_kern_list serhyb_cross_mul_list[] = {
+  {binop_cross_mul_1x1v_serhyb_p1, binop_cross_mul_1x2v_serhyb_p1, binop_cross_mul_1x3v_serhyb_p1},
+  {binop_cross_mul_2x1v_serhyb_p1, binop_cross_mul_2x2v_serhyb_p1, binop_cross_mul_2x3v_serhyb_p1},
+  {binop_cross_mul_3x1v_serhyb_p1, binop_cross_mul_3x2v_serhyb_p1, binop_cross_mul_3x3v_serhyb_p1}
+};
+
+// Serendipity hybrid basis conf*phase multiplication with accumulation to output kernels
+GKYL_CU_D static const mul_accumulate_op_kern_list serhyb_cross_mul_accumulate_list[] = {
+  {binop_cross_mul_accumulate_1x1v_serhyb_p1, binop_cross_mul_accumulate_1x2v_serhyb_p1,
+   binop_cross_mul_accumulate_1x3v_serhyb_p1},
+  {binop_cross_mul_accumulate_2x1v_serhyb_p1, binop_cross_mul_accumulate_2x2v_serhyb_p1,
+   binop_cross_mul_accumulate_2x3v_serhyb_p1},
+  {binop_cross_mul_accumulate_3x1v_serhyb_p1, binop_cross_mul_accumulate_3x2v_serhyb_p1,
+   binop_cross_mul_accumulate_3x3v_serhyb_p1}
+};
+
+// Serendipity hybrid basis conf*phase multiplication with accumulation to output kernels and parallelization over components
+GKYL_CU_D static const mul_accumulate_comp_par_op_kern_list
+  serhyb_cross_mul_accumulate_comp_par_list[] = {
+    {binop_cross_mul_accumulate_comp_par_1x1v_serhyb_p1,
+     binop_cross_mul_accumulate_comp_par_1x2v_serhyb_p1,
+     binop_cross_mul_accumulate_comp_par_1x3v_serhyb_p1},
+    {binop_cross_mul_accumulate_comp_par_2x1v_serhyb_p1,
+     binop_cross_mul_accumulate_comp_par_2x2v_serhyb_p1,
+     binop_cross_mul_accumulate_comp_par_2x3v_serhyb_p1},
+    {binop_cross_mul_accumulate_comp_par_3x1v_serhyb_p1,
+     binop_cross_mul_accumulate_comp_par_3x2v_serhyb_p1,
+     binop_cross_mul_accumulate_comp_par_3x3v_serhyb_p1}
 };
 
 // GK hybrid basis conf*phase multiplication kernels
@@ -483,6 +528,40 @@ choose_ten_mul_kern(int dim, int poly_order)
   return ten_mul_list[dim].kernels[poly_order];
 }
 
+// Kernel for the weak product of two fields on the same basis. A hybrid
+// basis does not store its configuration-space dimension: among the
+// supported hybrid phase spaces (1x1v, 1x2v, 2x1v) the 3D one with 12
+// functions is 2x1v (4 configuration x 3 velocity functions in either
+// hybrid); 1x2v has 16 (Serendipity hybrid) or 18 (tensor hybrid).
+GKYL_CU_D static mul_op_t
+choose_same_basis_mul_kern(const struct gkyl_basis *basis)
+{
+  int ndim = basis->ndim;
+  int poly_order = basis->poly_order;
+  switch (basis->b_type) {
+    case GKYL_BASIS_MODAL_SERENDIPITY:
+      return choose_ser_mul_kern(ndim, poly_order);
+      break;
+    case GKYL_BASIS_MODAL_TENSOR:
+      return choose_ten_mul_kern(ndim, poly_order);
+      break;
+    case GKYL_BASIS_MODAL_TENSOR_HYBRID:
+    case GKYL_BASIS_MODAL_SER_HYBRID: {
+      assert(ndim == 2 || ndim == 3);
+      int cdim = (ndim == 3 && basis->num_basis == 12) ? 2 : 1;
+      int vdim = ndim - cdim;
+      if (basis->b_type == GKYL_BASIS_MODAL_SER_HYBRID) {
+        return serhyb_mul_list[cdim - 1].kernels[vdim - 1];
+      }
+      return tenhyb_mul_list[cdim - 1].kernels[vdim - 1];
+    } break;
+    default:
+      assert(false);
+      break;
+  }
+  return 0;
+}
+
 GKYL_CU_D static mul_op_t
 choose_mul_conf_phase_kern(enum gkyl_basis_type btype, int cdim, int vdim, int poly_order)
 {
@@ -492,8 +571,11 @@ choose_mul_conf_phase_kern(enum gkyl_basis_type btype, int cdim, int vdim, int p
     case GKYL_BASIS_MODAL_SERENDIPITY:
       return ser_cross_mul_list[pdim - 2].list[cdim - 1].kernels[poly_order];
       break;
-    case GKYL_BASIS_MODAL_HYBRID:
-      return hyb_cross_mul_list[cdim - 1].kernels[vdim - 1];
+    case GKYL_BASIS_MODAL_TENSOR_HYBRID:
+      return tenhyb_cross_mul_list[cdim - 1].kernels[vdim - 1];
+      break;
+    case GKYL_BASIS_MODAL_SER_HYBRID:
+      return serhyb_cross_mul_list[cdim - 1].kernels[vdim - 1];
       break;
     case GKYL_BASIS_MODAL_GKHYBRID:
       return gkhyb_cross_mul_list[cdim - 1].kernels[vdim - 1];
@@ -517,8 +599,11 @@ choose_mul_conf_phase_accumulate_kern(enum gkyl_basis_type btype, int cdim, int 
     case GKYL_BASIS_MODAL_SERENDIPITY:
       return ser_cross_mul_accumulate_list[pdim - 2].list[cdim - 1].kernels[poly_order];
       break;
-    case GKYL_BASIS_MODAL_HYBRID:
-      return hyb_cross_mul_accumulate_list[cdim - 1].kernels[vdim - 1];
+    case GKYL_BASIS_MODAL_TENSOR_HYBRID:
+      return tenhyb_cross_mul_accumulate_list[cdim - 1].kernels[vdim - 1];
+      break;
+    case GKYL_BASIS_MODAL_SER_HYBRID:
+      return serhyb_cross_mul_accumulate_list[cdim - 1].kernels[vdim - 1];
       break;
     case GKYL_BASIS_MODAL_GKHYBRID:
       return gkhyb_cross_mul_accumulate_list[cdim - 1].kernels[vdim - 1];
@@ -544,8 +629,11 @@ choose_mul_conf_phase_accumulate_comp_par_kern(
     case GKYL_BASIS_MODAL_SERENDIPITY:
       return ser_cross_mul_accumulate_comp_par_list[pdim - 2].list[cdim - 1].kernels[poly_order];
       break;
-    case GKYL_BASIS_MODAL_HYBRID:
-      return hyb_cross_mul_accumulate_comp_par_list[cdim - 1].kernels[vdim - 1];
+    case GKYL_BASIS_MODAL_TENSOR_HYBRID:
+      return tenhyb_cross_mul_accumulate_comp_par_list[cdim - 1].kernels[vdim - 1];
+      break;
+    case GKYL_BASIS_MODAL_SER_HYBRID:
+      return serhyb_cross_mul_accumulate_comp_par_list[cdim - 1].kernels[vdim - 1];
       break;
     case GKYL_BASIS_MODAL_GKHYBRID:
       return gkhyb_cross_mul_accumulate_comp_par_list[cdim - 1].kernels[vdim - 1];

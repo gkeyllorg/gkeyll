@@ -42,7 +42,7 @@ init_quad_values(
   int num_quad_v = num_quad;
   // hybrid basis have p=2 in velocity space.
   bool is_vdim_p2[] = {false, false, false}; // 3 is the max vdim.
-  if (basis->b_type == GKYL_BASIS_MODAL_HYBRID) {
+  if (basis->b_type == GKYL_BASIS_MODAL_TENSOR_HYBRID) {
     num_quad_v = num_quad + 1;
     for (int d = 0; d < vdim; d++) {
       is_vdim_p2[d] = true;
@@ -289,7 +289,7 @@ gkyl_vlasov_lte_proj_on_basis_inew(const struct gkyl_vlasov_lte_proj_on_basis_in
   int num_quad_v = num_quad; // Hybrid basis have p=2 in velocity space.
   // hybrid basis have p=2 in velocity space.
   bool is_vdim_p2[] = {false, false, false}; // 3 is the max vdim.
-  if (up->phase_basis.b_type == GKYL_BASIS_MODAL_HYBRID) {
+  if (up->phase_basis.b_type == GKYL_BASIS_MODAL_TENSOR_HYBRID) {
     num_quad_v = num_quad + 1;
     for (int d = 0; d < vdim; d++) {
       is_vdim_p2[d] = true;

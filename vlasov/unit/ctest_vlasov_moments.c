@@ -480,7 +480,7 @@ test_moments(int cdim, int vdim, int poly_order, bool use_tensor, bool use_nonun
   struct gkyl_basis pbasis, cbasis, vbasis;
   if (use_tensor && poly_order == 1) {
     // Tensor p=1 IS the hybrid: p=1 tensor conf x p=2 tensor velocity basis.
-    gkyl_cart_modal_hybrid(&pbasis, cdim, vdim);
+    gkyl_cart_modal_tensor_hybrid(&pbasis, cdim, vdim);
     gkyl_cart_modal_tensor(&cbasis, cdim, poly_order);
     gkyl_cart_modal_tensor(&vbasis, vdim, 2);
   } else if (use_tensor) {

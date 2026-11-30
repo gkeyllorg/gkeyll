@@ -359,7 +359,7 @@ calc_moms_vlasov(
 {
   int cdim = confBasis->ndim, pdim = basis->ndim, vdim = pdim - cdim;
   int poly_order = confBasis->poly_order;
-  bool is_hybrid = basis->b_type == GKYL_BASIS_MODAL_HYBRID;
+  bool is_hybrid = basis->b_type == GKYL_BASIS_MODAL_TENSOR_HYBRID;
 
   // The p=1 hybrid pairs a p=1 tensor configuration-space basis with a p=2
   // tensor velocity-space basis; kernel selection keys on the conf basis type.
@@ -463,7 +463,7 @@ test_1x1v_vlasov(const int *cells, const int *cells_tar, int poly_order, bool us
   // Basis functions.
   struct gkyl_basis basis, confBasis;
   if (poly_order == 1) {
-    gkyl_cart_modal_hybrid(&basis, cdim, vdim);
+    gkyl_cart_modal_tensor_hybrid(&basis, cdim, vdim);
   } else {
     gkyl_cart_modal_serendip(&basis, ndim, poly_order);
   }
@@ -726,7 +726,7 @@ test_1x2v_vlasov(const int *cells, const int *cells_tar, int poly_order, bool us
   // Basis functions.
   struct gkyl_basis basis, confBasis;
   if (poly_order == 1) {
-    gkyl_cart_modal_hybrid(&basis, cdim, vdim);
+    gkyl_cart_modal_tensor_hybrid(&basis, cdim, vdim);
   } else {
     gkyl_cart_modal_serendip(&basis, ndim, poly_order);
   }

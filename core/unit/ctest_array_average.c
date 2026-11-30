@@ -1288,18 +1288,27 @@ phase_bases(
     } else if (avg_dir == cdim) {
       gkyl_cart_modal_serendip(basis_red, cdim_red + 1, 1); // vpar averaged.
     } else if (avg_dir == cdim + 1) {
-      gkyl_cart_modal_hybrid(basis_red, cdim_red, 1); // mu averaged.
+      gkyl_cart_modal_tensor_hybrid(basis_red, cdim_red, 1); // mu averaged.
     } else {
       gkyl_cart_modal_gkhybrid(basis_red, cdim_red, vdim_red);
     }
-  } else if (b_type == GKYL_BASIS_MODAL_HYBRID) {
-    gkyl_cart_modal_hybrid(basis, cdim, vdim);
+  } else if (b_type == GKYL_BASIS_MODAL_TENSOR_HYBRID) {
+    gkyl_cart_modal_tensor_hybrid(basis, cdim, vdim);
     if (vdim_red == 0) {
       gkyl_cart_modal_serendip(basis_red, cdim_red, 1);
     } else if (cdim_red == 0) {
       gkyl_cart_modal_tensor(basis_red, vdim_red, 2); // Velocity factor of the tensor hybrid.
     } else {
-      gkyl_cart_modal_hybrid(basis_red, cdim_red, vdim_red);
+      gkyl_cart_modal_tensor_hybrid(basis_red, cdim_red, vdim_red);
+    }
+  } else if (b_type == GKYL_BASIS_MODAL_SER_HYBRID) {
+    gkyl_cart_modal_ser_hybrid(basis, cdim, vdim);
+    if (vdim_red == 0) {
+      gkyl_cart_modal_serendip(basis_red, cdim_red, 1);
+    } else if (cdim_red == 0) {
+      gkyl_cart_modal_serendip(basis_red, vdim_red, 2); // Velocity factor of the Ser hybrid.
+    } else {
+      gkyl_cart_modal_ser_hybrid(basis_red, cdim_red, vdim_red);
     }
   } else {
     gkyl_cart_modal_serendip(basis, ndim, poly_order);
@@ -1468,8 +1477,8 @@ test_3x2v(
 void
 test_3x2v_all(bool use_gpu)
 {
-  enum gkyl_basis_type gkhyb = GKYL_BASIS_MODAL_GKHYBRID, hyb = GKYL_BASIS_MODAL_HYBRID,
-                       ser = GKYL_BASIS_MODAL_SERENDIPITY;
+  enum gkyl_basis_type gkhyb = GKYL_BASIS_MODAL_GKHYBRID, hyb = GKYL_BASIS_MODAL_TENSOR_HYBRID,
+                       serhyb = GKYL_BASIS_MODAL_SER_HYBRID, ser = GKYL_BASIS_MODAL_SERENDIPITY;
   // Single averaged dimension (conf or velocity).
   test_3x2v(1, 1, gkhyb, 1, (int[]){1, 0}, use_gpu);
   test_3x2v(1, 1, gkhyb, 1, (int[]){0, 1}, use_gpu);
@@ -1487,6 +1496,13 @@ test_3x2v_all(bool use_gpu)
   test_3x2v(2, 2, hyb, 1, (int[]){0, 0, 0, 1}, use_gpu);
   test_3x2v(2, 3, hyb, 1, (int[]){0, 1, 0, 0, 0}, use_gpu);
   test_3x2v(2, 3, hyb, 1, (int[]){0, 0, 1, 0, 0}, use_gpu);
+  test_3x2v(1, 2, serhyb, 1, (int[]){1, 0, 0}, use_gpu);
+  test_3x2v(1, 2, serhyb, 1, (int[]){0, 1, 0}, use_gpu);
+  test_3x2v(1, 3, serhyb, 1, (int[]){0, 0, 0, 1}, use_gpu);
+  test_3x2v(2, 2, serhyb, 1, (int[]){1, 0, 0, 0}, use_gpu);
+  test_3x2v(2, 2, serhyb, 1, (int[]){0, 0, 0, 1}, use_gpu);
+  test_3x2v(2, 3, serhyb, 1, (int[]){0, 1, 0, 0, 0}, use_gpu);
+  test_3x2v(2, 3, serhyb, 1, (int[]){0, 0, 1, 0, 0}, use_gpu);
   test_3x2v(1, 2, ser, 2, (int[]){1, 0, 0}, use_gpu);
   test_3x2v(1, 3, ser, 2, (int[]){0, 0, 0, 1}, use_gpu);
   test_3x2v(2, 2, ser, 2, (int[]){0, 1, 0, 0}, use_gpu);
@@ -1497,6 +1513,8 @@ test_3x2v_all(bool use_gpu)
   test_3x2v(3, 2, gkhyb, 1, (int[]){0, 1, 0, 1, 1}, use_gpu);
   test_3x2v(2, 2, hyb, 1, (int[]){0, 1, 1, 0}, use_gpu);
   test_3x2v(2, 3, hyb, 1, (int[]){1, 0, 0, 1, 1}, use_gpu);
+  test_3x2v(2, 2, serhyb, 1, (int[]){0, 1, 1, 0}, use_gpu);
+  test_3x2v(2, 3, serhyb, 1, (int[]){1, 0, 0, 1, 1}, use_gpu);
   test_3x2v(2, 2, ser, 2, (int[]){1, 1, 0, 1}, use_gpu);
 }
 

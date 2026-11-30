@@ -25,20 +25,20 @@ GKYL_CU_D static const gkyl_dg_conf_nodal_kern_list dg_conf_nodal_conf_to_modal_
 // Phase-space kernels (hybrid basis), by cdim and then by vdim.
 GKYL_CU_D static const gkyl_dg_conf_nodal_kern_list dg_conf_nodal_phase_to_nodal_kernels[] = {
   // 1x kernels
-  {dg_conf_nodal_phase_to_nodal_1x1v_hyb_p1, NULL, NULL}, // 0
+  {dg_conf_nodal_phase_to_nodal_1x1v_serhyb_p1, NULL, NULL}, // 0
   // 2x kernels
-  {dg_conf_nodal_phase_to_nodal_2x1v_hyb_p1, NULL, NULL}, // 1
+  {dg_conf_nodal_phase_to_nodal_2x1v_serhyb_p1, NULL, NULL}, // 1
   // 3x kernels
-  {dg_conf_nodal_phase_to_nodal_3x1v_hyb_p1, NULL, NULL} // 2
+  {dg_conf_nodal_phase_to_nodal_3x1v_serhyb_p1, NULL, NULL} // 2
 };
 
 GKYL_CU_D static const gkyl_dg_conf_nodal_kern_list dg_conf_nodal_phase_to_modal_kernels[] = {
   // 1x kernels
-  {dg_conf_nodal_phase_to_modal_accumulate_1x1v_hyb_p1, NULL, NULL}, // 0
+  {dg_conf_nodal_phase_to_modal_accumulate_1x1v_serhyb_p1, NULL, NULL}, // 0
   // 2x kernels
-  {dg_conf_nodal_phase_to_modal_accumulate_2x1v_hyb_p1, NULL, NULL}, // 1
+  {dg_conf_nodal_phase_to_modal_accumulate_2x1v_serhyb_p1, NULL, NULL}, // 1
   // 3x kernels
-  {dg_conf_nodal_phase_to_modal_accumulate_3x1v_hyb_p1, NULL, NULL} // 2
+  {dg_conf_nodal_phase_to_modal_accumulate_3x1v_serhyb_p1, NULL, NULL} // 2
 };
 
 struct gkyl_dg_conf_nodal {

@@ -105,7 +105,7 @@ vm_species_emission_cross_init(
     // The elastic yield multiplies the stored distribution with a phase-space weak multiply;
     // only the serendipity and tensor phase bases have those kernels, so refuse the tensor p=1
     // hybrid basis with an actionable message instead of an assert in gkyl_dg_mul_op.
-    if (vms->basis.b_type == GKYL_BASIS_MODAL_HYBRID) {
+    if (vms->basis.b_type == GKYL_BASIS_MODAL_TENSOR_HYBRID) {
       gkyl_exit(
         "vm_species_emission: elastic emission is not supported on the tensor p=1 (hybrid) basis; use serendipity or tensor p>=2."
       );

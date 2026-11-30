@@ -3504,8 +3504,213 @@ test_bin_ops_conf_phase_accumulate_subtract_p2_dev()
 
 #endif
 
+// Deterministic pseudo-random number in [-1,1] (LCG).
+static double
+hyb_rand(unsigned *state)
+{
+  *state = *state * 1664525u + 1013904223u;
+  return 2.0 * ((*state >> 8) / (double)(1u << 24)) - 1.0;
+}
+
+// Weak products on a hybrid phase basis (p=1 configuration x p=2 tensor or
+// Serendipity velocity) in one cell, against the projection of the pointwise
+// product by 4-point Gauss-Legendre quadrature per direction (exact for the
+// degree <= 3 per configuration and <= 6 per velocity direction integrands).
+// Conf x phase products (plain and accumulated) at every cdim/vdim; same-basis
+// products (also in place) where they exist (up to 3D).
+static void
+test_hyb_mul_quad(enum gkyl_basis_type b_type, int cdim, int vdim)
+{
+  int ndim = cdim + vdim;
+  struct gkyl_basis cbasis, pbasis;
+  gkyl_cart_modal_serendip(&cbasis, cdim, 1);
+  if (b_type == GKYL_BASIS_MODAL_SER_HYBRID) {
+    gkyl_cart_modal_ser_hybrid(&pbasis, cdim, vdim);
+  } else {
+    gkyl_cart_modal_tensor_hybrid(&pbasis, cdim, vdim);
+  }
+  int ncb = cbasis.num_basis, npb = pbasis.num_basis;
+
+  int lower[GKYL_MAX_DIM], upper[GKYL_MAX_DIM];
+  for (int d = 0; d < ndim; ++d) {
+    lower[d] = 1;
+    upper[d] = 1;
+  }
+  struct gkyl_range crange, prange;
+  gkyl_range_init(&crange, cdim, lower, upper);
+  gkyl_range_init(&prange, ndim, lower, upper);
+
+  struct gkyl_array *cop = gkyl_array_new(GKYL_DOUBLE, ncb, crange.volume);
+  struct gkyl_array *fop = gkyl_array_new(GKYL_DOUBLE, npb, prange.volume);
+  struct gkyl_array *gop = gkyl_array_new(GKYL_DOUBLE, npb, prange.volume);
+  struct gkyl_array *out = gkyl_array_new(GKYL_DOUBLE, npb, prange.volume);
+  double *c = gkyl_array_fetch(cop, 0), *f = gkyl_array_fetch(fop, 0);
+  double *g = gkyl_array_fetch(gop, 0), *o = gkyl_array_fetch(out, 0);
+  unsigned seed = 2026u + 10u * cdim + vdim;
+  for (int k = 0; k < ncb; ++k) {
+    c[k] = hyb_rand(&seed);
+  }
+  for (int k = 0; k < npb; ++k) {
+    f[k] = hyb_rand(&seed);
+    g[k] = hyb_rand(&seed);
+  }
+
+  // Reference projections of c*f and f*g.
+  double a1 = sqrt(3.0 / 7.0 - 2.0 / 7.0 * sqrt(6.0 / 5.0));
+  double a2 = sqrt(3.0 / 7.0 + 2.0 / 7.0 * sqrt(6.0 / 5.0));
+  double ord[4] = {-a2, -a1, a1, a2};
+  double wgt[4] = {
+    (18.0 - sqrt(30.0)) / 36.0, (18.0 + sqrt(30.0)) / 36.0, (18.0 + sqrt(30.0)) / 36.0,
+    (18.0 - sqrt(30.0)) / 36.0
+  };
+  double ref_cf[npb], ref_fg[npb], b[npb], z[GKYL_MAX_DIM];
+  for (int k = 0; k < npb; ++k) {
+    ref_cf[k] = 0.0;
+    ref_fg[k] = 0.0;
+  }
+  int nquad = 1;
+  for (int d = 0; d < ndim; ++d) {
+    nquad *= 4;
+  }
+  for (int n = 0; n < nquad; ++n) {
+    int rem = n;
+    double w = 1.0;
+    for (int d = 0; d < ndim; ++d) {
+      z[d] = ord[rem % 4];
+      w *= wgt[rem % 4];
+      rem /= 4;
+    }
+    pbasis.eval(z, b);
+    double cval = cbasis.eval_expand(z, c), fval = pbasis.eval_expand(z, f);
+    double gval = pbasis.eval_expand(z, g);
+    for (int k = 0; k < npb; ++k) {
+      ref_cf[k] += w * cval * fval * b[k];
+      ref_fg[k] += w * fval * gval * b[k];
+    }
+  }
+
+  gkyl_dg_mul_conf_phase_op_range(&cbasis, &pbasis, out, cop, fop, &crange, &prange);
+  for (int k = 0; k < npb; ++k) {
+    TEST_CHECK(gkyl_compare(ref_cf[k], o[k], 1e-12));
+    TEST_MSG("%dx%dv conf*phase k=%d: expected %.16e, got %.16e", cdim, vdim, k, ref_cf[k], o[k]);
+  }
+
+  // out = g + 0.5 c*f.
+  gkyl_array_copy(out, gop);
+  gkyl_dg_mul_conf_phase_op_accumulate_range(&cbasis, &pbasis, out, 0.5, cop, fop, &crange, &prange);
+  for (int k = 0; k < npb; ++k) {
+    TEST_CHECK(gkyl_compare(g[k] + 0.5 * ref_cf[k], o[k], 1e-12));
+  }
+
+  if (ndim < 4) {
+    gkyl_dg_mul_op(&pbasis, 0, out, 0, fop, 0, gop);
+    for (int k = 0; k < npb; ++k) {
+      TEST_CHECK(gkyl_compare(ref_fg[k], o[k], 1e-12));
+      TEST_MSG("%dx%dv f*g k=%d: expected %.16e, got %.16e", cdim, vdim, k, ref_fg[k], o[k]);
+    }
+    // In place: g <- f*g.
+    gkyl_dg_mul_op(&pbasis, 0, gop, 0, fop, 0, gop);
+    for (int k = 0; k < npb; ++k) {
+      TEST_CHECK(gkyl_compare(ref_fg[k], g[k], 1e-12));
+    }
+  }
+
+  gkyl_array_release(cop);
+  gkyl_array_release(fop);
+  gkyl_array_release(gop);
+  gkyl_array_release(out);
+}
+
+void
+test_bin_ops_hyb_quad()
+{
+  enum gkyl_basis_type b_types[] = {GKYL_BASIS_MODAL_TENSOR_HYBRID, GKYL_BASIS_MODAL_SER_HYBRID};
+  for (int t = 0; t < 2; ++t) {
+    for (int cdim = 1; cdim < 4; ++cdim) {
+      for (int vdim = 1; vdim < 4; ++vdim) {
+        test_hyb_mul_quad(b_types[t], cdim, vdim);
+      }
+    }
+  }
+}
+
+// Same-basis products with the output aliasing either input equal the
+// out-of-place product exactly, for every Serendipity and tensor kernel.
+static void
+test_mul_in_place(enum gkyl_basis_type b_type, int ndim, int poly_order)
+{
+  struct gkyl_basis basis;
+  if (b_type == GKYL_BASIS_MODAL_TENSOR) {
+    gkyl_cart_modal_tensor(&basis, ndim, poly_order);
+  } else {
+    gkyl_cart_modal_serendip(&basis, ndim, poly_order);
+  }
+  int nb = basis.num_basis;
+
+  int lower[GKYL_MAX_DIM], upper[GKYL_MAX_DIM];
+  for (int d = 0; d < ndim; ++d) {
+    lower[d] = 1;
+    upper[d] = 2;
+  }
+  struct gkyl_range range;
+  gkyl_range_init(&range, ndim, lower, upper);
+
+  struct gkyl_array *fop = gkyl_array_new(GKYL_DOUBLE, nb, range.volume);
+  struct gkyl_array *gop = gkyl_array_new(GKYL_DOUBLE, nb, range.volume);
+  struct gkyl_array *out = gkyl_array_new(GKYL_DOUBLE, nb, range.volume);
+  struct gkyl_array *alias = gkyl_array_new(GKYL_DOUBLE, nb, range.volume);
+  unsigned seed = 7u + 10u * ndim + poly_order;
+  for (long i = 0; i < range.volume; ++i) {
+    double *f = gkyl_array_fetch(fop, i), *g = gkyl_array_fetch(gop, i);
+    for (int k = 0; k < nb; ++k) {
+      f[k] = hyb_rand(&seed);
+      g[k] = hyb_rand(&seed);
+    }
+  }
+  gkyl_dg_mul_op(&basis, 0, out, 0, fop, 0, gop);
+
+  // alias <- alias*g with alias = f, then f*alias with alias = g.
+  for (int side = 0; side < 2; ++side) {
+    gkyl_array_copy(alias, side == 0 ? fop : gop);
+    if (side == 0) {
+      gkyl_dg_mul_op(&basis, 0, alias, 0, alias, 0, gop);
+    } else {
+      gkyl_dg_mul_op(&basis, 0, alias, 0, fop, 0, alias);
+    }
+    for (long i = 0; i < range.volume; ++i) {
+      const double *o = gkyl_array_cfetch(out, i), *a = gkyl_array_cfetch(alias, i);
+      for (int k = 0; k < nb; ++k) {
+        TEST_CHECK(o[k] == a[k]);
+        TEST_MSG(
+          "%s %dd p%d side %d k=%d: %.16e vs %.16e", basis.id, ndim, poly_order, side, k, o[k], a[k]
+        );
+      }
+    }
+  }
+
+  gkyl_array_release(fop);
+  gkyl_array_release(gop);
+  gkyl_array_release(out);
+  gkyl_array_release(alias);
+}
+
+void
+test_bin_ops_mul_in_place()
+{
+  for (int ndim = 1; ndim < 4; ++ndim) {
+    for (int p = 1; p < 4; ++p) {
+      test_mul_in_place(GKYL_BASIS_MODAL_SERENDIPITY, ndim, p);
+    }
+  }
+  test_mul_in_place(GKYL_BASIS_MODAL_TENSOR, 2, 2);
+  test_mul_in_place(GKYL_BASIS_MODAL_TENSOR, 3, 2);
+  test_mul_in_place(GKYL_BASIS_MODAL_TENSOR, 2, 3);
+}
+
 TEST_LIST = {
   {"test_bin_ops_1d_p1_ho", test_bin_ops_1d_p1_ho},
+  {"test_bin_ops_hyb_quad", test_bin_ops_hyb_quad},
+  {"test_bin_ops_mul_in_place", test_bin_ops_mul_in_place},
   {"test_bin_ops_inv_1d_p0_ho", test_bin_ops_inv_1d_p0_ho},
   {"test_bin_ops_inv_1d_p1_ho", test_bin_ops_inv_1d_p1_ho},
   {"test_bin_ops_1d_p2_ho", test_bin_ops_1d_p2_ho},

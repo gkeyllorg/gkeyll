@@ -267,7 +267,7 @@ test_1x1v_hyb(int poly_order, int test_func_op)
   struct gkyl_basis basis;
   int cdim = 1;
   int vdim = 1;
-  gkyl_cart_modal_hybrid(&basis, cdim, vdim);
+  gkyl_cart_modal_tensor_hybrid(&basis, cdim, vdim);
 
   // projection updater for dist-function
   gkyl_eval_on_nodes *evup;
@@ -1357,7 +1357,7 @@ test_2x2v_hyb(int poly_order, int test_func_op)
   struct gkyl_basis basis;
   int cdim = 2;
   int vdim = 2;
-  gkyl_cart_modal_hybrid(&basis, cdim, vdim);
+  gkyl_cart_modal_tensor_hybrid(&basis, cdim, vdim);
 
   // projection updater for dist-function
   gkyl_eval_on_nodes *evup;
@@ -1565,6 +1565,98 @@ test_eval_on_nodes_4x_p2_trig_ho()
   test_4x(2, 1);
 };
 
+// A polynomial in the Serendipity hybrid space (p=1 in each configuration
+// direction, at most one squared velocity per term), for cdim and vdim in ctx.
+struct hyb_poly_ctx {
+  int cdim, vdim;
+};
+
+static double
+hyb_poly(const double *xn, int cdim, int vdim)
+{
+  double fc = 1.0;
+  for (int d = 0; d < cdim; ++d) {
+    fc *= 1.0 + 0.3 * (d + 1) * xn[d];
+  }
+  const double *v = &xn[cdim];
+  double fv = 1.0;
+  for (int d = 0; d < vdim; ++d) {
+    double others = 1.0;
+    for (int e = 0; e < vdim; ++e) {
+      if (e != d) {
+        others *= 1.0 - 0.2 * (e + 1) * v[e];
+      }
+    }
+    fv += 0.4 * v[d] + (0.5 + 0.1 * d) * v[d] * v[d] * others;
+  }
+  return fc * fv;
+}
+
+static void
+eval_hyb_poly(double t, const double *xn, double *fout, void *ctx)
+{
+  struct hyb_poly_ctx *hc = ctx;
+  fout[0] = hyb_poly(xn, hc->cdim, hc->vdim);
+}
+
+// eval_on_nodes reproduces a polynomial of the basis space exactly (both
+// hybrids contain the Serendipity hybrid space).
+static void
+test_hyb_exact(enum gkyl_basis_type b_type, int cdim, int vdim)
+{
+  int ndim = cdim + vdim;
+  double lower[GKYL_MAX_DIM], upper[GKYL_MAX_DIM];
+  int cells[GKYL_MAX_DIM];
+  for (int d = 0; d < ndim; ++d) {
+    lower[d] = -1.0;
+    upper[d] = 1.0;
+    cells[d] = 1;
+  }
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, ndim, lower, upper, cells);
+
+  struct gkyl_basis basis;
+  if (b_type == GKYL_BASIS_MODAL_SER_HYBRID) {
+    gkyl_cart_modal_ser_hybrid(&basis, cdim, vdim);
+  } else {
+    gkyl_cart_modal_tensor_hybrid(&basis, cdim, vdim);
+  }
+
+  struct hyb_poly_ctx ctx = {.cdim = cdim, .vdim = vdim};
+  gkyl_eval_on_nodes *evup = gkyl_eval_on_nodes_new(&grid, &basis, 1, eval_hyb_poly, &ctx);
+
+  int nghost[GKYL_MAX_DIM] = {0};
+  struct gkyl_range range, ext_range;
+  gkyl_create_grid_ranges(&grid, nghost, &ext_range, &range);
+  struct gkyl_array *distf = gkyl_array_new(GKYL_DOUBLE, basis.num_basis, range.volume);
+  gkyl_eval_on_nodes_advance(evup, 0.0, &range, distf);
+
+  const double *f = gkyl_array_cfetch(distf, 0);
+  unsigned seed = 7u;
+  for (int k = 0; k < 5; ++k) {
+    double z[GKYL_MAX_DIM];
+    for (int d = 0; d < ndim; ++d) {
+      seed = seed * 1664525u + 1013904223u;
+      z[d] = 1.8 * ((seed >> 8) / (double)(1u << 24)) - 0.9;
+    }
+    TEST_CHECK(gkyl_compare(hyb_poly(z, cdim, vdim), basis.eval_expand(z, f), 1e-12));
+  }
+
+  gkyl_array_release(distf);
+  gkyl_eval_on_nodes_release(evup);
+}
+
+void
+test_eval_on_nodes_hyb_exact()
+{
+  for (int cdim = 1; cdim < 4; ++cdim) {
+    for (int vdim = 1; vdim < 4; ++vdim) {
+      test_hyb_exact(GKYL_BASIS_MODAL_TENSOR_HYBRID, cdim, vdim);
+      test_hyb_exact(GKYL_BASIS_MODAL_SER_HYBRID, cdim, vdim);
+    }
+  }
+}
+
 TEST_LIST = {
   {"test_eval_on_nodes_1x_p1_quad_ho", test_eval_on_nodes_1x_p1_quad_ho},
   {"test_eval_on_nodes_1x_p1_trig_ho", test_eval_on_nodes_1x_p1_trig_ho},
@@ -1578,6 +1670,7 @@ TEST_LIST = {
   {"test_eval_on_nodes_4x_p1_trig_ho", test_eval_on_nodes_4x_p1_trig_ho},
   {"test_eval_on_nodes_2x2v_hyb_quad_ho", test_eval_on_nodes_2x2v_hyb_quad_ho},
   {"test_eval_on_nodes_2x2v_hyb_trig_ho", test_eval_on_nodes_2x2v_hyb_trig_ho},
+  {"test_eval_on_nodes_hyb_exact", test_eval_on_nodes_hyb_exact},
   //
   {"test_eval_on_nodes_1x_p2_quad_ho", test_eval_on_nodes_1x_p2_quad_ho},
   {"test_eval_on_nodes_1x_p2_trig_ho", test_eval_on_nodes_1x_p2_trig_ho},

@@ -22,9 +22,6 @@ get_basis_type(const char *bnm)
   if (strcmp(bnm, "tensor") == 0) {
     return GKYL_BASIS_MODAL_TENSOR;
   }
-  if (strcmp(bnm, "hybrid") == 0) {
-    return GKYL_BASIS_MODAL_HYBRID;
-  }
 
   return GKYL_BASIS_MODAL_SERENDIPITY;
 }

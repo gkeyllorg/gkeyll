@@ -386,8 +386,6 @@ GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_1x2v_gkhyb_p1_eval_dirs_01_target_bas
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_1x2v_gkhyb_p1_eval_dirs_0(const double *coords, const double *fdo, double *ftar);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_1x2v_gkhyb_p1_eval_dirs_0_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis);
 
-GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_3(const double *coords, const double *fdo, double *ftar);
-GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_3_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_23(const double *coords, const double *fdo, double *ftar);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_23_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_023(const double *coords, const double *fdo, double *ftar);
@@ -417,8 +415,6 @@ GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_01_target_bas
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_1(const double *coords, const double *fdo, double *ftar);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_1_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis);
 
-GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_4(const double *coords, const double *fdo, double *ftar);
-GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_4_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_34(const double *coords, const double *fdo, double *ftar);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_34_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_034(const double *coords, const double *fdo, double *ftar);
@@ -435,20 +431,14 @@ GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_1234(const do
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_1234_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_234(const double *coords, const double *fdo, double *ftar);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_234_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis);
-GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_04(const double *coords, const double *fdo, double *ftar);
-GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_04_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_014(const double *coords, const double *fdo, double *ftar);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_014_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_0124(const double *coords, const double *fdo, double *ftar);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_0124_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_024(const double *coords, const double *fdo, double *ftar);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_024_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis);
-GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_14(const double *coords, const double *fdo, double *ftar);
-GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_14_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_124(const double *coords, const double *fdo, double *ftar);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_124_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis);
-GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_24(const double *coords, const double *fdo, double *ftar);
-GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_24_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_3(const double *coords, const double *fdo, double *ftar);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_3_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis);
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_03(const double *coords, const double *fdo, double *ftar);

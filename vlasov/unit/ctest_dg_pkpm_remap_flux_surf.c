@@ -91,7 +91,7 @@ setup_cells_maps(
   gkyl_rect_grid_init(&s->cgrid, cdim, lower, upper, ccells);
   gkyl_rect_grid_init(&s->pgrid, pdim, lower, upper, cells);
   gkyl_cart_modal_serendip(&s->cbasis, cdim, 1);
-  gkyl_cart_modal_hybrid(&s->pbasis, cdim, 1);
+  gkyl_cart_modal_tensor_hybrid(&s->pbasis, cdim, 1);
   gkyl_create_grid_ranges(&s->cgrid, cghost, &s->clocal_ext, &s->clocal);
   gkyl_create_grid_ranges(&s->pgrid, pghost, &s->plocal_ext, &s->plocal);
   struct gkyl_vlasov_position_map_inp pinp[GKYL_MAX_CDIM] = {0};

@@ -481,14 +481,15 @@ test_basis_ten_2d_ho()
   test_ten_2d_members_p3(basis3);
 }
 
+// 1x1v members: the two hybrids have the same functions at vdim = 1.
 void
-test_hyb_members(struct gkyl_basis basis)
+test_hyb_members(struct gkyl_basis basis, enum gkyl_basis_type b_type, const char *id)
 {
   TEST_CHECK(basis.ndim == 2);
   TEST_CHECK(basis.poly_order == 1);
   TEST_CHECK(basis.num_basis == 6);
-  TEST_CHECK(strcmp(basis.id, "hybrid") == 0);
-  TEST_CHECK(basis.b_type == GKYL_BASIS_MODAL_HYBRID);
+  TEST_CHECK(strcmp(basis.id, id) == 0);
+  TEST_CHECK(basis.b_type == b_type);
 
   double z[basis.ndim], b[basis.num_basis];
 
@@ -526,32 +527,44 @@ hyb_rand(unsigned *state)
   return 2.0 * ((*state >> 8) / (double)(1u << 24)) - 1.0;
 }
 
-// Exhaustive checks of the tensor hybrid basis (p=1 tensor in configuration
-// space x p=2 tensor in velocity space) at one cdim/vdim combination. The
-// eval/flip kernels are GiNaC-generated while the node/transform kernels are
-// Maxima-generated, so the round trips below also cross-check the two
+// Exhaustive checks of a hybrid basis (p=1 tensor in configuration space x
+// p=2 tensor or Serendipity in velocity space) at one cdim/vdim combination.
+// The eval/flip kernels are GiNaC-generated while the node/transform kernels
+// are Maxima-generated, so the round trips below also cross-check the two
 // generators against each other.
 static void
-test_hyb_combo(int cdim, int vdim)
+test_hyb_combo(enum gkyl_basis_type b_type, int cdim, int vdim)
 {
   int ndim = cdim + vdim;
+  bool is_ser = b_type == GKYL_BASIS_MODAL_SER_HYBRID;
   struct gkyl_basis basis;
-  gkyl_cart_modal_hybrid(&basis, cdim, vdim);
-
-  int nb_expect = 1;
-  for (int d = 0; d < cdim; ++d) {
-    nb_expect *= 2;
+  if (is_ser) {
+    gkyl_cart_modal_ser_hybrid(&basis, cdim, vdim);
+  } else {
+    gkyl_cart_modal_tensor_hybrid(&basis, cdim, vdim);
   }
+
+  // 2^cdim configuration functions times 3^vdim (tensor) or 3, 8, 20
+  // (Serendipity p=2) velocity functions; 2^cdim 3^vdim quadrature nodes.
+  int num_vel_ser[] = {1, 3, 8, 20};
+  int nq_expect = 1;
+  for (int d = 0; d < cdim; ++d) {
+    nq_expect *= 2;
+  }
+  int nb_expect = nq_expect * num_vel_ser[vdim];
   for (int d = 0; d < vdim; ++d) {
-    nb_expect *= 3;
+    nq_expect *= 3;
+  }
+  if (!is_ser) {
+    nb_expect = nq_expect;
   }
 
   TEST_CHECK(basis.ndim == ndim);
   TEST_CHECK(basis.poly_order == 1);
   TEST_CHECK(basis.num_basis == nb_expect);
-  TEST_CHECK(basis.num_quad == nb_expect);
-  TEST_CHECK(strcmp(basis.id, "hybrid") == 0);
-  TEST_CHECK(basis.b_type == GKYL_BASIS_MODAL_HYBRID);
+  TEST_CHECK(basis.num_quad == nq_expect);
+  TEST_CHECK(strcmp(basis.id, is_ser ? "ser_hybrid" : "tensor_hybrid") == 0);
+  TEST_CHECK(basis.b_type == b_type);
 
   int nb = basis.num_basis;
 
@@ -649,9 +662,10 @@ test_hyb_combo(int cdim, int vdim)
   gkyl_free(nodes);
 
   // modal_to_quad_nodal / quad_nodal_to_modal round trip at the
-  // Gauss-Legendre quadrature nodal basis.
-  double fquad[nb], f2[nb];
-  for (int n = 0; n < nb; ++n) {
+  // Gauss-Legendre quadrature nodes (num_quad >= num_basis; the projection
+  // by quadrature is exact for an expansion in the basis).
+  double fquad[basis.num_quad], f2[nb];
+  for (int n = 0; n < basis.num_quad; ++n) {
     basis.modal_to_quad_nodal(f, fquad, n);
   }
   for (int i = 0; i < nb; ++i) {
@@ -675,22 +689,71 @@ test_hyb_combo(int cdim, int vdim)
       TEST_CHECK(f[i] == fo2[i]);
     }
   }
+
+  // The Serendipity hybrid's functions are tensor hybrid functions, in the
+  // tensor hybrid's order (identical lists at vdim = 1): match each one to
+  // the next tensor function with the same values at a few random points.
+  if (is_ser) {
+    struct gkyl_basis ten;
+    gkyl_cart_modal_tensor_hybrid(&ten, cdim, vdim);
+    int npts = 4;
+    double bs[npts][nb], bt[npts][ten.num_basis];
+    for (int k = 0; k < npts; ++k) {
+      for (int d = 0; d < ndim; ++d) {
+        zp[d] = 0.9 * hyb_rand(&seed);
+      }
+      basis.eval(zp, bs[k]);
+      ten.eval(zp, bt[k]);
+    }
+    int j = 0;
+    for (int i = 0; i < nb; ++i) {
+      bool found = false;
+      for (; j < ten.num_basis && !found; ++j) {
+        found = true;
+        for (int k = 0; k < npts; ++k) {
+          found = found && gkyl_compare(bs[k][i], bt[k][j], 1e-13);
+        }
+      }
+      TEST_CHECK(found);
+      if (vdim == 1) {
+        TEST_CHECK(j - 1 == i);
+      }
+    }
+  }
 }
 
 void
 test_basis_hyb_ho()
 {
   struct gkyl_basis basis1;
-  gkyl_cart_modal_hybrid(&basis1, 1, 1);
-  test_hyb_members(basis1);
+  gkyl_cart_modal_tensor_hybrid(&basis1, 1, 1);
+  test_hyb_members(basis1, GKYL_BASIS_MODAL_TENSOR_HYBRID, "tensor_hybrid");
 
-  struct gkyl_basis *basis2 = gkyl_cart_modal_hybrid_new(1, 1);
-  test_hyb_members(*basis2);
+  struct gkyl_basis *basis2 = gkyl_cart_modal_tensor_hybrid_new(1, 1);
+  test_hyb_members(*basis2, GKYL_BASIS_MODAL_TENSOR_HYBRID, "tensor_hybrid");
   gkyl_cart_modal_basis_release(basis2);
 
   for (int cdim = 1; cdim < 4; ++cdim) {
     for (int vdim = 1; vdim < 4; ++vdim) {
-      test_hyb_combo(cdim, vdim);
+      test_hyb_combo(GKYL_BASIS_MODAL_TENSOR_HYBRID, cdim, vdim);
+    }
+  }
+}
+
+void
+test_basis_ser_hyb()
+{
+  struct gkyl_basis basis1;
+  gkyl_cart_modal_ser_hybrid(&basis1, 1, 1);
+  test_hyb_members(basis1, GKYL_BASIS_MODAL_SER_HYBRID, "ser_hybrid");
+
+  struct gkyl_basis *basis2 = gkyl_cart_modal_ser_hybrid_new(1, 1);
+  test_hyb_members(*basis2, GKYL_BASIS_MODAL_SER_HYBRID, "ser_hybrid");
+  gkyl_cart_modal_basis_release(basis2);
+
+  for (int cdim = 1; cdim < 4; ++cdim) {
+    for (int vdim = 1; vdim < 4; ++vdim) {
+      test_hyb_combo(GKYL_BASIS_MODAL_SER_HYBRID, cdim, vdim);
     }
   }
 }
@@ -1142,6 +1205,7 @@ TEST_LIST = {
   {"basis_ser_2d_ho", test_basis_ser_2d_ho},
   {"basis_ten_2d_ho", test_basis_ten_2d_ho},
   {"basis_hyb_ho", test_basis_hyb_ho},
+  {"basis_ser_hyb", test_basis_ser_hyb},
   {"basis_gkhyb_ho", test_basis_gkhyb_ho},
   {"num_basis_serendip", test_basis_num_basis_serendip},
   {"num_basis_tensor", test_basis_num_basis_tensor},

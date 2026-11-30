@@ -58,7 +58,7 @@ hybrid_m0_error(int cdim, enum gkyl_basis_type ctype, bool use_gpu)
   gkyl_create_grid_ranges(&vgrid, ghost, &vlocal_ext, &vlocal);
 
   struct gkyl_basis pbasis, cbasis, cbasis_ser, vbasis;
-  gkyl_cart_modal_hybrid(&pbasis, cdim, vdim);
+  gkyl_cart_modal_tensor_hybrid(&pbasis, cdim, vdim);
   gkyl_cart_modal_serendip(&cbasis_ser, cdim, 1);
   if (ctype == GKYL_BASIS_MODAL_TENSOR) {
     gkyl_cart_modal_tensor(&cbasis, cdim, 1);

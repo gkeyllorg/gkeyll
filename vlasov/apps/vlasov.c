@@ -456,7 +456,7 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   if ((app->has_pkpm || has_fluid_nodal_ops) && !app->use_gpu) {
     // the phase-space basis of the PKPM species (the same for all of them, one velocity dimension)
     struct gkyl_basis phase_basis;
-    gkyl_cart_modal_hybrid(&phase_basis, cdim, 1);
+    gkyl_cart_modal_tensor_hybrid(&phase_basis, cdim, 1);
     app->conf_nodal = gkyl_dg_conf_nodal_inew(&(struct gkyl_dg_conf_nodal_inp){
       .conf_basis = &app->basis,
       .phase_basis = &phase_basis,

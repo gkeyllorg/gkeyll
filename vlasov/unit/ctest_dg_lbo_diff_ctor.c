@@ -52,7 +52,7 @@ test_lbo_diff_1x2v()
   int cdim = 1, vdim = 2, pdim = cdim + vdim;
   struct gkyl_basis cbasis, pbasis;
   gkyl_cart_modal_serendip(&cbasis, cdim, 1);
-  gkyl_cart_modal_hybrid(&pbasis, cdim, vdim);
+  gkyl_cart_modal_tensor_hybrid(&pbasis, cdim, vdim);
 
   double lower[] = {0.0, -2.0, -4.0};
   double upper[] = {1.0, 2.0, 4.0};
@@ -84,7 +84,7 @@ test_lbo_diff_2x2v()
   int cdim = 2, vdim = 2, pdim = cdim + vdim;
   struct gkyl_basis cbasis, pbasis;
   gkyl_cart_modal_serendip(&cbasis, cdim, 1);
-  gkyl_cart_modal_hybrid(&pbasis, cdim, vdim);
+  gkyl_cart_modal_tensor_hybrid(&pbasis, cdim, vdim);
 
   double lower[] = {0.0, 0.0, -5.0, -6.0};
   double upper[] = {1.0, 1.0, 5.0, 6.0};

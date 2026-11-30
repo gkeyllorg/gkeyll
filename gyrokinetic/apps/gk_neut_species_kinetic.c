@@ -485,7 +485,7 @@ gk_neut_species_kinetic_read_distf_from_file(
   if (poly_order > 1) {
     gkyl_cart_modal_serendip(&basis_do, pdim_do, poly_order);
   } else if (poly_order == 1) {
-    gkyl_cart_modal_hybrid(&basis_do, cdim_do, vdim_do);
+    gkyl_cart_modal_tensor_hybrid(&basis_do, cdim_do, vdim_do);
   }
 
   // Donor global range.
@@ -690,7 +690,7 @@ gk_neut_species_kinetic_init(
   // exactly; the pure p=1 basis cannot, and its sparse-Hamiltonian moment and
   // energy diagnostics are wrong at the O(1) level.
   assert(app->poly_order == 1); // Neutral species are p=1 only.
-  gkyl_cart_modal_hybrid(&gkns->basis, cdim, vdim);
+  gkyl_cart_modal_tensor_hybrid(&gkns->basis, cdim, vdim);
   if (cdim < 3 && !app->gk_geom->has_dxdz_grad) {
     gkyl_exit(
       "gk_neut_species: kinetic neutrals on a 1x/2x geometry need the tangent gradients (geo_int_dxdz_grad), which these geometry files do not carry. Regenerate them with this version from a run that includes kinetic neutrals."
@@ -700,7 +700,7 @@ gk_neut_species_kinetic_init(
   if (app->use_gpu) {
     // Allocate device basis if we are using GPUs.
     gkns->basis_on_dev = gkyl_cu_malloc(sizeof(struct gkyl_basis));
-    gkyl_cart_modal_hybrid_cu_dev(gkns->basis_on_dev, cdim, vdim);
+    gkyl_cart_modal_tensor_hybrid_cu_dev(gkns->basis_on_dev, cdim, vdim);
   } else {
     gkns->basis_on_dev = &gkns->basis;
   }

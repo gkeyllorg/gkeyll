@@ -401,7 +401,8 @@ GKYL_CU_D static const basis_tar_kern_list ten_basis_tar_list[3][7] = { // ndim_
    {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_012_target_basis, NULL, NULL}}
 };
 
-// GK-hybrid kernels.
+// GK-hybrid kernels. None where the target keeps vpar and two or more configuration
+// directions but not mu (a 2x1v or 3x1v GK hybrid, which Gkeyll does not use).
 GKYL_CU_D static const eval_at_coord_kern_list gkhyb_eval_at_coord_list[4][31] = { // 1x1v.
   {{gkyl_dg_eval_at_coord_proj_1x1v_gkhyb_p1_eval_dirs_0, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_1x1v_gkhyb_p1_eval_dirs_1, NULL, NULL},
@@ -422,7 +423,7 @@ GKYL_CU_D static const eval_at_coord_kern_list gkhyb_eval_at_coord_list[4][31] =
    {gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_02, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_12, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_012, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_3, NULL, NULL},
+   {NULL, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_03, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_13, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_013, NULL, NULL},
@@ -446,11 +447,11 @@ GKYL_CU_D static const eval_at_coord_kern_list gkhyb_eval_at_coord_list[4][31] =
    {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_023, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_123, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_0123, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_4, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_04, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_14, NULL, NULL},
+   {NULL, NULL, NULL},
+   {NULL, NULL, NULL},
+   {NULL, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_014, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_24, NULL, NULL},
+   {NULL, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_024, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_124, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_0124, NULL, NULL},
@@ -484,7 +485,7 @@ GKYL_CU_D static const basis_tar_kern_list gkhyb_basis_tar_list[4][31] = { // 1x
    {gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_02_target_basis, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_12_target_basis, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_012_target_basis, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_3_target_basis, NULL, NULL},
+   {NULL, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_03_target_basis, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_13_target_basis, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_2x2v_gkhyb_p1_eval_dirs_013_target_basis, NULL, NULL},
@@ -508,11 +509,11 @@ GKYL_CU_D static const basis_tar_kern_list gkhyb_basis_tar_list[4][31] = { // 1x
    {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_023_target_basis, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_123_target_basis, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_0123_target_basis, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_4_target_basis, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_04_target_basis, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_14_target_basis, NULL, NULL},
+   {NULL, NULL, NULL},
+   {NULL, NULL, NULL},
+   {NULL, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_014_target_basis, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_24_target_basis, NULL, NULL},
+   {NULL, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_024_target_basis, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_124_target_basis, NULL, NULL},
    {gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_0124_target_basis, NULL, NULL},

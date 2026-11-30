@@ -55,7 +55,7 @@ test_pair_conservation(int vdim, const double *drift)
   struct gkyl_basis cbasis, pbasis;
   int cdim = 1, poly_order = 1;
   gkyl_cart_modal_serendip(&cbasis, cdim, poly_order);
-  gkyl_cart_modal_hybrid(&pbasis, cdim, vdim);
+  gkyl_cart_modal_tensor_hybrid(&pbasis, cdim, vdim);
   int nc = cbasis.num_basis, ncomp = (vdim + 2) * nc;
 
   int lower[] = {1}, upper[] = {2};

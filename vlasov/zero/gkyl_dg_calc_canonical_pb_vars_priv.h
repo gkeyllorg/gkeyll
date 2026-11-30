@@ -144,7 +144,7 @@ choose_canonical_pb_m1i_contra_to_cov_kern(
       // Verify that the poly-order is 2 for ser case
       return ser_canonical_pb_m1i_contra_to_cov_kernels[cv_index].kernels[poly_order];
       break;
-    case GKYL_BASIS_MODAL_HYBRID:
+    case GKYL_BASIS_MODAL_TENSOR_HYBRID:
       // Tensor p=1 hybrid: conf-space content is tensor p=1, which shares the
       // tensor tables (the ser tables lack the 3x3v row).
       assert(poly_order == 1);
@@ -169,7 +169,7 @@ choose_canonical_pb_pressure_kern(
       // Verify that the poly-order is 2 for ser case
       return ser_canonical_pb_pressure_kernels[cv_index].kernels[poly_order];
       break;
-    case GKYL_BASIS_MODAL_HYBRID:
+    case GKYL_BASIS_MODAL_TENSOR_HYBRID:
       // Tensor p=1 hybrid: conf-space content is tensor p=1, which shares the
       // tensor tables (the ser tables lack the 3x3v row).
       assert(poly_order == 1);

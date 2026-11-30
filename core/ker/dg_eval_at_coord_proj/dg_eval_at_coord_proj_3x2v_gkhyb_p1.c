@@ -1,38 +1,5 @@
 #include <gkyl_dg_eval_at_coord_proj_kernels.h> 
 
-GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_4(const double *coords, const double *fdo, double *ftar) 
-{ 
-  // coords: logical coordinates to evaluate the field at.
-  // fdo: donor field to get DG coefficients from.
-  // ftar: target field whose DG coefficients to populate.
-
-
-  ftar[0] = 0.5*(2.4494897427831783*coords[0]*fdo[5]+1.4142135623730951*fdo[0]); 
-  ftar[1] = 0.5*(2.4494897427831783*coords[0]*fdo[12]+1.4142135623730951*fdo[1]); 
-  ftar[2] = 0.5*(2.4494897427831783*coords[0]*fdo[13]+1.4142135623730951*fdo[2]); 
-  ftar[3] = 0.5*(2.4494897427831783*coords[0]*fdo[14]+1.4142135623730951*fdo[3]); 
-  ftar[4] = 0.5*(2.4494897427831783*coords[0]*fdo[15]+1.4142135623730951*fdo[4]); 
-  ftar[5] = 0.5*(2.4494897427831783*coords[0]*fdo[20]+1.4142135623730951*fdo[6]); 
-  ftar[6] = 0.5*(2.4494897427831783*coords[0]*fdo[21]+1.4142135623730951*fdo[7]); 
-  ftar[7] = 0.5*(2.4494897427831783*coords[0]*fdo[22]+1.4142135623730951*fdo[8]); 
-  ftar[8] = 0.5*(2.4494897427831783*coords[0]*fdo[23]+1.4142135623730951*fdo[9]); 
-  ftar[9] = 0.5*(2.4494897427831783*coords[0]*fdo[24]+1.4142135623730951*fdo[10]); 
-  ftar[10] = 0.5*(2.4494897427831783*coords[0]*fdo[25]+1.4142135623730951*fdo[11]); 
-  ftar[11] = 0.5*(2.4494897427831783*coords[0]*fdo[27]+1.4142135623730951*fdo[16]); 
-  ftar[12] = 0.5*(2.4494897427831783*coords[0]*fdo[28]+1.4142135623730951*fdo[17]); 
-  ftar[13] = 0.5*(2.4494897427831783*coords[0]*fdo[29]+1.4142135623730951*fdo[18]); 
-  ftar[14] = 0.5*(2.4494897427831783*coords[0]*fdo[30]+1.4142135623730951*fdo[19]); 
-  ftar[15] = 0.5*(2.4494897427831783*coords[0]*fdo[31]+1.4142135623730951*fdo[26]); 
-  ftar[16] = 0.1*(12.247448713915892*coords[0]*fdo[36]+7.0710678118654755*fdo[32]); 
-  ftar[17] = 0.1*(12.247448713915892*coords[0]*fdo[40]+7.0710678118654755*fdo[33]); 
-  ftar[18] = 0.1*(12.247448713915892*coords[0]*fdo[41]+7.0710678118654755*fdo[34]); 
-  ftar[19] = 0.1*(12.247448713915892*coords[0]*fdo[42]+7.0710678118654755*fdo[35]); 
-  ftar[20] = 0.1*(12.247448713915892*coords[0]*fdo[44]+7.0710678118654755*fdo[37]); 
-  ftar[21] = 0.1*(12.247448713915892*coords[0]*fdo[45]+7.0710678118654755*fdo[38]); 
-  ftar[22] = 0.1*(12.247448713915892*coords[0]*fdo[46]+7.0710678118654755*fdo[39]); 
-  ftar[23] = 0.1*(12.247448713915892*coords[0]*fdo[47]+7.0710678118654755*fdo[43]); 
-}
-
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_34(const double *coords, const double *fdo, double *ftar) 
 { 
   // coords: logical coordinates to evaluate the field at.
@@ -140,27 +107,6 @@ GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_234(const dou
   ftar[3] = 0.125*((28.460498941515418*coords[0]*coords1R2-9.48683298050514*coords[0])*coords[2]*fdo[47]+(16.431676725154986*coords1R2-5.477225575051662)*coords[2]*fdo[44]+(16.431676725154986*coords[0]*coords1R2-5.477225575051662*coords[0])*fdo[43]+(9.48683298050514*coords1R2-3.1622776601683795)*fdo[37]+14.696938456699069*coords[0]*coords[1]*coords[2]*fdo[31]+8.485281374238571*coords[1]*coords[2]*fdo[28]+8.485281374238571*coords[0]*coords[2]*fdo[27]+8.485281374238571*coords[0]*coords[1]*fdo[26]+4.898979485566357*coords[2]*fdo[20]+4.898979485566357*coords[1]*fdo[17]+4.898979485566357*coords[0]*fdo[16]+2.8284271247461907*fdo[6]); 
 }
 
-GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_04(const double *coords, const double *fdo, double *ftar) 
-{ 
-  // coords: logical coordinates to evaluate the field at.
-  // fdo: donor field to get DG coefficients from.
-  // ftar: target field whose DG coefficients to populate.
-
-
-  ftar[0] = 0.5*(3.0*coords[0]*coords[1]*fdo[12]+1.7320508075688772*coords[1]*fdo[5]+1.7320508075688772*coords[0]*fdo[1]+fdo[0]); 
-  ftar[1] = 0.5*(3.0*coords[0]*coords[1]*fdo[20]+1.7320508075688772*coords[1]*fdo[13]+1.7320508075688772*coords[0]*fdo[6]+fdo[2]); 
-  ftar[2] = 0.5*(3.0*coords[0]*coords[1]*fdo[21]+1.7320508075688772*coords[1]*fdo[14]+1.7320508075688772*coords[0]*fdo[7]+fdo[3]); 
-  ftar[3] = 0.5*(3.0*coords[0]*coords[1]*fdo[23]+1.7320508075688772*coords[1]*fdo[15]+1.7320508075688772*coords[0]*fdo[9]+fdo[4]); 
-  ftar[4] = 0.5*(3.0*coords[0]*coords[1]*fdo[27]+1.7320508075688772*coords[1]*fdo[22]+1.7320508075688772*coords[0]*fdo[16]+fdo[8]); 
-  ftar[5] = 0.5*(3.0*coords[0]*coords[1]*fdo[28]+1.7320508075688772*coords[1]*fdo[24]+1.7320508075688772*coords[0]*fdo[17]+fdo[10]); 
-  ftar[6] = 0.5*(3.0*coords[0]*coords[1]*fdo[29]+1.7320508075688772*coords[1]*fdo[25]+1.7320508075688772*coords[0]*fdo[18]+fdo[11]); 
-  ftar[7] = 0.5*(3.0*coords[0]*coords[1]*fdo[31]+1.7320508075688772*coords[1]*fdo[30]+1.7320508075688772*coords[0]*fdo[26]+fdo[19]); 
-  ftar[8] = 0.1*(15.0*coords[0]*coords[1]*fdo[40]+8.660254037844387*coords[1]*fdo[36]+8.660254037844387*coords[0]*fdo[33]+5.0*fdo[32]); 
-  ftar[9] = 0.1*(15.0*coords[0]*coords[1]*fdo[44]+8.660254037844387*coords[1]*fdo[41]+8.660254037844387*coords[0]*fdo[37]+5.0*fdo[34]); 
-  ftar[10] = 0.1*(15.0*coords[0]*coords[1]*fdo[45]+8.660254037844387*coords[1]*fdo[42]+8.660254037844387*coords[0]*fdo[38]+5.0*fdo[35]); 
-  ftar[11] = 0.1*(15.0*coords[0]*coords[1]*fdo[47]+8.660254037844387*coords[1]*fdo[46]+8.660254037844387*coords[0]*fdo[43]+5.0*fdo[39]); 
-}
-
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_014(const double *coords, const double *fdo, double *ftar) 
 { 
   // coords: logical coordinates to evaluate the field at.
@@ -203,27 +149,6 @@ GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_024(const dou
   ftar[5] = 0.05*(36.74234614174768*coords[0]*coords[1]*coords[2]*fdo[47]+21.213203435596427*coords[1]*coords[2]*fdo[46]+21.213203435596427*coords[0]*coords[2]*fdo[44]+21.213203435596427*coords[0]*coords[1]*fdo[43]+12.247448713915892*coords[2]*fdo[41]+12.247448713915892*coords[1]*fdo[39]+12.247448713915892*coords[0]*fdo[37]+7.0710678118654755*fdo[34]); 
 }
 
-GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_14(const double *coords, const double *fdo, double *ftar) 
-{ 
-  // coords: logical coordinates to evaluate the field at.
-  // fdo: donor field to get DG coefficients from.
-  // ftar: target field whose DG coefficients to populate.
-
-
-  ftar[0] = 0.5*(3.0*coords[0]*coords[1]*fdo[13]+1.7320508075688772*coords[1]*fdo[5]+1.7320508075688772*coords[0]*fdo[2]+fdo[0]); 
-  ftar[1] = 0.5*(3.0*coords[0]*coords[1]*fdo[20]+1.7320508075688772*coords[1]*fdo[12]+1.7320508075688772*coords[0]*fdo[6]+fdo[1]); 
-  ftar[2] = 0.5*(3.0*coords[0]*coords[1]*fdo[22]+1.7320508075688772*coords[1]*fdo[14]+1.7320508075688772*coords[0]*fdo[8]+fdo[3]); 
-  ftar[3] = 0.5*(3.0*coords[0]*coords[1]*fdo[24]+1.7320508075688772*coords[1]*fdo[15]+1.7320508075688772*coords[0]*fdo[10]+fdo[4]); 
-  ftar[4] = 0.5*(3.0*coords[0]*coords[1]*fdo[27]+1.7320508075688772*coords[1]*fdo[21]+1.7320508075688772*coords[0]*fdo[16]+fdo[7]); 
-  ftar[5] = 0.5*(3.0*coords[0]*coords[1]*fdo[28]+1.7320508075688772*coords[1]*fdo[23]+1.7320508075688772*coords[0]*fdo[17]+fdo[9]); 
-  ftar[6] = 0.5*(3.0*coords[0]*coords[1]*fdo[30]+1.7320508075688772*coords[1]*fdo[25]+1.7320508075688772*coords[0]*fdo[19]+fdo[11]); 
-  ftar[7] = 0.5*(3.0*coords[0]*coords[1]*fdo[31]+1.7320508075688772*coords[1]*fdo[29]+1.7320508075688772*coords[0]*fdo[26]+fdo[18]); 
-  ftar[8] = 0.1*(15.0*coords[0]*coords[1]*fdo[41]+8.660254037844387*coords[1]*fdo[36]+8.660254037844387*coords[0]*fdo[34]+5.0*fdo[32]); 
-  ftar[9] = 0.1*(15.0*coords[0]*coords[1]*fdo[44]+8.660254037844387*coords[1]*fdo[40]+8.660254037844387*coords[0]*fdo[37]+5.0*fdo[33]); 
-  ftar[10] = 0.1*(15.0*coords[0]*coords[1]*fdo[46]+8.660254037844387*coords[1]*fdo[42]+8.660254037844387*coords[0]*fdo[39]+5.0*fdo[35]); 
-  ftar[11] = 0.1*(15.0*coords[0]*coords[1]*fdo[47]+8.660254037844387*coords[1]*fdo[45]+8.660254037844387*coords[0]*fdo[43]+5.0*fdo[38]); 
-}
-
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_124(const double *coords, const double *fdo, double *ftar) 
 { 
   // coords: logical coordinates to evaluate the field at.
@@ -237,27 +162,6 @@ GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_124(const dou
   ftar[3] = 0.25*(7.348469228349534*coords[0]*coords[1]*coords[2]*fdo[31]+4.242640687119286*coords[1]*coords[2]*fdo[29]+4.242640687119286*coords[0]*coords[2]*fdo[28]+4.242640687119286*coords[0]*coords[1]*fdo[26]+2.4494897427831783*coords[2]*fdo[23]+2.4494897427831783*coords[1]*fdo[18]+2.4494897427831783*coords[0]*fdo[17]+1.4142135623730951*fdo[9]); 
   ftar[4] = 0.05*(36.74234614174768*coords[0]*coords[1]*coords[2]*fdo[46]+21.213203435596427*coords[1]*coords[2]*fdo[42]+21.213203435596427*coords[0]*coords[2]*fdo[41]+21.213203435596427*coords[0]*coords[1]*fdo[39]+12.247448713915892*coords[2]*fdo[36]+12.247448713915892*coords[1]*fdo[35]+12.247448713915892*coords[0]*fdo[34]+7.0710678118654755*fdo[32]); 
   ftar[5] = 0.05*(36.74234614174768*coords[0]*coords[1]*coords[2]*fdo[47]+21.213203435596427*coords[1]*coords[2]*fdo[45]+21.213203435596427*coords[0]*coords[2]*fdo[44]+21.213203435596427*coords[0]*coords[1]*fdo[43]+12.247448713915892*coords[2]*fdo[40]+12.247448713915892*coords[1]*fdo[38]+12.247448713915892*coords[0]*fdo[37]+7.0710678118654755*fdo[33]); 
-}
-
-GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_24(const double *coords, const double *fdo, double *ftar) 
-{ 
-  // coords: logical coordinates to evaluate the field at.
-  // fdo: donor field to get DG coefficients from.
-  // ftar: target field whose DG coefficients to populate.
-
-
-  ftar[0] = 0.5*(3.0*coords[0]*coords[1]*fdo[14]+1.7320508075688772*coords[1]*fdo[5]+1.7320508075688772*coords[0]*fdo[3]+fdo[0]); 
-  ftar[1] = 0.5*(3.0*coords[0]*coords[1]*fdo[21]+1.7320508075688772*coords[1]*fdo[12]+1.7320508075688772*coords[0]*fdo[7]+fdo[1]); 
-  ftar[2] = 0.5*(3.0*coords[0]*coords[1]*fdo[22]+1.7320508075688772*coords[1]*fdo[13]+1.7320508075688772*coords[0]*fdo[8]+fdo[2]); 
-  ftar[3] = 0.5*(3.0*coords[0]*coords[1]*fdo[25]+1.7320508075688772*coords[1]*fdo[15]+1.7320508075688772*coords[0]*fdo[11]+fdo[4]); 
-  ftar[4] = 0.5*(3.0*coords[0]*coords[1]*fdo[27]+1.7320508075688772*coords[1]*fdo[20]+1.7320508075688772*coords[0]*fdo[16]+fdo[6]); 
-  ftar[5] = 0.5*(3.0*coords[0]*coords[1]*fdo[29]+1.7320508075688772*coords[1]*fdo[23]+1.7320508075688772*coords[0]*fdo[18]+fdo[9]); 
-  ftar[6] = 0.5*(3.0*coords[0]*coords[1]*fdo[30]+1.7320508075688772*coords[1]*fdo[24]+1.7320508075688772*coords[0]*fdo[19]+fdo[10]); 
-  ftar[7] = 0.5*(3.0*coords[0]*coords[1]*fdo[31]+1.7320508075688772*coords[1]*fdo[28]+1.7320508075688772*coords[0]*fdo[26]+fdo[17]); 
-  ftar[8] = 0.1*(15.0*coords[0]*coords[1]*fdo[42]+8.660254037844387*coords[1]*fdo[36]+8.660254037844387*coords[0]*fdo[35]+5.0*fdo[32]); 
-  ftar[9] = 0.1*(15.0*coords[0]*coords[1]*fdo[45]+8.660254037844387*coords[1]*fdo[40]+8.660254037844387*coords[0]*fdo[38]+5.0*fdo[33]); 
-  ftar[10] = 0.1*(15.0*coords[0]*coords[1]*fdo[46]+8.660254037844387*coords[1]*fdo[41]+8.660254037844387*coords[0]*fdo[39]+5.0*fdo[34]); 
-  ftar[11] = 0.1*(15.0*coords[0]*coords[1]*fdo[47]+8.660254037844387*coords[1]*fdo[44]+8.660254037844387*coords[0]*fdo[43]+5.0*fdo[37]); 
 }
 
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_3(const double *coords, const double *fdo, double *ftar) 
@@ -571,16 +475,6 @@ GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_2(const doubl
   ftar[23] = 0.1*(12.247448713915892*coords[0]*fdo[47]+7.0710678118654755*fdo[44]); 
 }
 
-GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_4_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis) 
-{
-
-  *cdim = 3;
-  *ndim = 4;
-  *btype = GKYL_BASIS_MODAL_HYBRID;
-  *poly_order = 1;
-  *num_basis = 24;
-}
-
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_34_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis) 
 {
 
@@ -661,22 +555,12 @@ GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_234_target_ba
   *num_basis = 4;
 }
 
-GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_04_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis) 
-{
-
-  *cdim = 2;
-  *ndim = 3;
-  *btype = GKYL_BASIS_MODAL_HYBRID;
-  *poly_order = 1;
-  *num_basis = 12;
-}
-
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_014_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis) 
 {
 
   *cdim = 1;
   *ndim = 2;
-  *btype = GKYL_BASIS_MODAL_HYBRID;
+  *btype = GKYL_BASIS_MODAL_GKHYBRID;
   *poly_order = 1;
   *num_basis = 6;
 }
@@ -696,19 +580,9 @@ GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_024_target_ba
 
   *cdim = 1;
   *ndim = 2;
-  *btype = GKYL_BASIS_MODAL_HYBRID;
+  *btype = GKYL_BASIS_MODAL_GKHYBRID;
   *poly_order = 1;
   *num_basis = 6;
-}
-
-GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_14_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis) 
-{
-
-  *cdim = 2;
-  *ndim = 3;
-  *btype = GKYL_BASIS_MODAL_HYBRID;
-  *poly_order = 1;
-  *num_basis = 12;
 }
 
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_124_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis) 
@@ -716,19 +590,9 @@ GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_124_target_ba
 
   *cdim = 1;
   *ndim = 2;
-  *btype = GKYL_BASIS_MODAL_HYBRID;
+  *btype = GKYL_BASIS_MODAL_GKHYBRID;
   *poly_order = 1;
   *num_basis = 6;
-}
-
-GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_24_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis) 
-{
-
-  *cdim = 2;
-  *ndim = 3;
-  *btype = GKYL_BASIS_MODAL_HYBRID;
-  *poly_order = 1;
-  *num_basis = 12;
 }
 
 GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_3x2v_gkhyb_p1_eval_dirs_3_target_basis(int *cdim, int *ndim, enum gkyl_basis_type *btype, int *poly_order, int *num_basis) 

@@ -22,22 +22,7 @@ gkyl_dg_mul_op_cu_kernel(
 )
 {
   int num_basis = basis.num_basis;
-  int ndim = basis.ndim;
-  int poly_order = basis.poly_order;
-  mul_op_t mul_op;
-  switch (basis.b_type) {
-    case GKYL_BASIS_MODAL_SERENDIPITY:
-      mul_op = choose_ser_mul_kern(ndim, poly_order);
-      break;
-    case GKYL_BASIS_MODAL_TENSOR:
-      mul_op = choose_ten_mul_kern(ndim, poly_order);
-
-      break;
-
-    default:
-      assert(false);
-      break;
-  }
+  mul_op_t mul_op = choose_same_basis_mul_kern(&basis);
 
   for (unsigned long linc = START_ID; linc < NSIZE(out); linc += blockDim.x * gridDim.x) {
     const double *lop_d = (const double *)gkyl_array_cfetch(lop, linc);
@@ -67,22 +52,7 @@ gkyl_dg_mul_op_range_cu_kernel(
 )
 {
   int num_basis = basis.num_basis;
-  int ndim = basis.ndim;
-  int poly_order = basis.poly_order;
-  mul_op_t mul_op;
-  switch (basis.b_type) {
-    case GKYL_BASIS_MODAL_SERENDIPITY:
-      mul_op = choose_ser_mul_kern(ndim, poly_order);
-      break;
-    case GKYL_BASIS_MODAL_TENSOR:
-      mul_op = choose_ten_mul_kern(ndim, poly_order);
-
-      break;
-
-    default:
-      assert(false);
-      break;
-  }
+  mul_op_t mul_op = choose_same_basis_mul_kern(&basis);
 
   int idx[GKYL_MAX_DIM];
 
@@ -272,9 +242,7 @@ gkyl_dg_dot_product_op_cu_kernel(
   const struct gkyl_array *rop
 )
 {
-  int ndim = basis.ndim;
-  int poly_order = basis.poly_order;
-  mul_op_t mul_op = choose_ser_mul_kern(ndim, poly_order);
+  mul_op_t mul_op = choose_same_basis_mul_kern(&basis);
 
   int num_basis = basis.num_basis;
   int vcomp = lop->ncomp / out->ncomp;
@@ -316,22 +284,7 @@ gkyl_dg_dot_product_op_range_cu_kernel(
   const struct gkyl_array *rop, struct gkyl_range range
 )
 {
-  int ndim = basis.ndim;
-  int poly_order = basis.poly_order;
-  mul_op_t mul_op;
-  switch (basis.b_type) {
-    case GKYL_BASIS_MODAL_SERENDIPITY:
-      mul_op = choose_ser_mul_kern(ndim, poly_order);
-      break;
-    case GKYL_BASIS_MODAL_TENSOR:
-      mul_op = choose_ten_mul_kern(ndim, poly_order);
-
-      break;
-
-    default:
-      assert(false);
-      break;
-  }
+  mul_op_t mul_op = choose_same_basis_mul_kern(&basis);
 
   int num_basis = basis.num_basis;
   int vcomp = lop->ncomp / out->ncomp;

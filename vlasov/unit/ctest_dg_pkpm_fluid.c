@@ -530,7 +530,7 @@ test_kinetic_flux(int cdim)
   gkyl_rect_grid_init(&pgrid, cdim + 1, lower, upper, cells);
   struct gkyl_basis cbasis, pbasis;
   gkyl_cart_modal_serendip(&cbasis, cdim, 1);
-  gkyl_cart_modal_hybrid(&pbasis, cdim, 1);
+  gkyl_cart_modal_tensor_hybrid(&pbasis, cdim, 1);
   struct gkyl_range clocal, clocal_ext, plocal, plocal_ext;
   gkyl_create_grid_ranges(&cgrid, ghost, &clocal_ext, &clocal);
   struct gkyl_vlasov_position_map *pm = identity_pos_map(&cgrid, &clocal, &clocal_ext, &cbasis);

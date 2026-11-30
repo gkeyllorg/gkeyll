@@ -100,7 +100,7 @@ case_init(
   s->num_basis = NVM * s->num_nodes;
   s->num_vel = num_vel;
   gkyl_cart_modal_serendip(&s->cbasis, cdim, 1);
-  gkyl_cart_modal_hybrid(&s->pbasis, cdim, 1);
+  gkyl_cart_modal_tensor_hybrid(&s->pbasis, cdim, 1);
 
   double lower[GKYL_MAX_DIM], upper[GKYL_MAX_DIM];
   int cells[GKYL_MAX_DIM], ghost[GKYL_MAX_DIM];

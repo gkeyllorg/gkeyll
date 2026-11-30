@@ -26,7 +26,7 @@ test_bgk_explicit_1x1v()
   int cdim = 1, vdim = 1;
   struct gkyl_basis cbasis, pbasis;
   gkyl_cart_modal_serendip(&cbasis, cdim, poly_order);
-  gkyl_cart_modal_hybrid(&pbasis, cdim, vdim);
+  gkyl_cart_modal_tensor_hybrid(&pbasis, cdim, vdim);
 
   // phase grid 1x1v
   double lower[] = {0.0, -1.0}, upper[] = {1.0, 1.0};
@@ -102,7 +102,7 @@ test_bgk_implicit_1x1v()
   int cdim = 1, vdim = 1;
   struct gkyl_basis cbasis, pbasis;
   gkyl_cart_modal_serendip(&cbasis, cdim, poly_order);
-  gkyl_cart_modal_hybrid(&pbasis, cdim, vdim);
+  gkyl_cart_modal_tensor_hybrid(&pbasis, cdim, vdim);
 
   double lower[] = {0.0, -1.0}, upper[] = {1.0, 1.0};
   int cells[] = {2, 4};

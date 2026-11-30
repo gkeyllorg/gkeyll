@@ -295,7 +295,7 @@ setup_vmap(struct test_setup *s, int cdim, evalf_t vmap)
   gkyl_rect_grid_init(&s->cgrid, cdim, lower, upper, ccells);
   gkyl_rect_grid_init(&s->pgrid, pdim, lower, upper, cells);
   gkyl_cart_modal_serendip(&s->cbasis, cdim, 1);
-  gkyl_cart_modal_hybrid(&s->pbasis, cdim, 1);
+  gkyl_cart_modal_tensor_hybrid(&s->pbasis, cdim, 1);
   gkyl_create_grid_ranges(&s->cgrid, cghost, &s->clocal_ext, &s->clocal);
   s->pos_map = identity_pos_map(&s->cgrid, &s->clocal, &s->clocal_ext, &s->cbasis);
   phase_ranges(&s->pgrid, cdim, &s->plocal_ext, &s->plocal, &s->plocal_ext_conf);

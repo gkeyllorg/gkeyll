@@ -66,7 +66,9 @@ test_gpython_quad_hybrid()
     int num_quad = 1 << cdim;
     for (int vdim = 1; vdim <= 3; ++vdim) {
       num_quad *= 3;
-      check_quad_roundtrip(gpython_basis_new_hybrid("hybrid", cdim, vdim), num_quad);
+      check_quad_roundtrip(gpython_basis_new_hybrid("tensor_hybrid", cdim, vdim), num_quad);
+      // The Ser hybrid has the tensor hybrid's quadrature nodes and fewer modes.
+      check_quad_roundtrip(gpython_basis_new_hybrid("ser_hybrid", cdim, vdim), num_quad);
     }
     for (int vdim = 1; vdim <= 2; ++vdim) {
       check_quad_roundtrip(

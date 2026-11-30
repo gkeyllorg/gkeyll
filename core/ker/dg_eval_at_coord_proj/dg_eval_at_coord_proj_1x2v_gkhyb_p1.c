@@ -96,7 +96,7 @@ GKYL_CU_DH void gkyl_dg_eval_at_coord_proj_1x2v_gkhyb_p1_eval_dirs_2_target_basi
 
   *cdim = 1;
   *ndim = 2;
-  *btype = GKYL_BASIS_MODAL_HYBRID;
+  *btype = GKYL_BASIS_MODAL_GKHYBRID;
   *poly_order = 1;
   *num_basis = 6;
 }

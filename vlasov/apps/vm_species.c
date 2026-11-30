@@ -21,7 +21,7 @@ vm_species_triad_poisson_tensor(
 {
   int cdim = app->cdim, vdim = app->vdim;
   int num_pt_indices[3] = {1, 6, 18};
-  if (vms->basis.b_type == GKYL_BASIS_MODAL_HYBRID) {
+  if (vms->basis.b_type == GKYL_BASIS_MODAL_TENSOR_HYBRID) {
     // Tensor hybrid p=1: the Poisson tensor is stored at the configuration-space
     // Gauss-Legendre nodes (interior nodes, and face nodes for the configuration-
     // space surface flux), evaluated pointwise from the geometry.
@@ -1635,11 +1635,11 @@ vm_species_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct 
         // basis has no kernels). The velocity basis is the p=2 tensor basis,
         // which also selects the C^1 cubic velocity map and the p=2 velocity
         // representation of the Hamiltonian.
-        gkyl_cart_modal_hybrid(&vms->basis, cdim, vdim);
+        gkyl_cart_modal_tensor_hybrid(&vms->basis, cdim, vdim);
         gkyl_cart_modal_tensor(&vms->basis_surf, pdim - 1, app->poly_order);
         gkyl_cart_modal_tensor(&vms->basis_vel, vdim, 2);
         if (app->use_gpu) {
-          gkyl_cart_modal_hybrid_cu_dev(vms->basis_on_dev, cdim, vdim);
+          gkyl_cart_modal_tensor_hybrid_cu_dev(vms->basis_on_dev, cdim, vdim);
         }
       } else {
         gkyl_cart_modal_tensor(&vms->basis, pdim, app->poly_order);

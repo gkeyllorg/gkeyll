@@ -31,8 +31,12 @@ extern "C" {
  * v7: added gpython_powsqrt (pow(sqrt(.), exponent) via
  *     gkyl_proj_powsqrt_on_basis).
  * v8: basis-owned quadrature counts and modal/quadrature transforms.
- * v9: added gpython_array_{fetch,cfetch} and gpython_proj_on_basis. */
-#define GPYTHON_API_VERSION 9
+ * v9: added gpython_array_{fetch,cfetch} and gpython_proj_on_basis.
+ * v10: gpython_basis_new_hybrid takes "tensor_hybrid" | "ser_hybrid" | "gkhybrid"
+ *      ("hybrid" is no longer accepted); gkyl_basis_type ordinals are now
+ *      0 serendipity, 1 tensor, 2 tensor_hybrid, 3 ser_hybrid, 4 gkhybrid,
+ *      5 gkhybrid_vel. */
+#define GPYTHON_API_VERSION 10
 int gpython_api_version(void);
 
 /* Enough for GKYL_MAX_DIM; fixed here so callers can size buffers without
@@ -74,13 +78,14 @@ const char *gpython_status_msg(int status);
 
 /* ---- basis objects ------------------------------------------------------
  * type: "serendipity" | "tensor" (the long names stored in .gkyl metadata).
- * Returns NULL for unknown types. Use gpython_basis_new_hybrid for the two
+ * Returns NULL for unknown types. Use gpython_basis_new_hybrid for the
  * mixed-order bases below.                                                 */
 gpython_basis *gpython_basis_new(const char *type, int ndim, int poly_order);
-/* type: "hybrid" | "gkhybrid" — mixed-order bases with a fixed poly_order
- * of 1, parameterized by configuration/velocity dimension (ndim = cdim +
- * vdim) rather than by an explicit poly_order, mirroring Gkeyll's own
- * gkyl_cart_modal_hybrid/gkhybrid constructors exactly. Returns NULL for
+/* type: "tensor_hybrid" | "ser_hybrid" | "gkhybrid" — mixed-order bases with
+ * a fixed poly_order of 1, parameterized by configuration/velocity dimension
+ * (ndim = cdim + vdim) rather than by an explicit poly_order, mirroring
+ * Gkeyll's own gkyl_cart_modal_{tensor_hybrid,ser_hybrid,gkhybrid}
+ * constructors exactly. Returns NULL for
  * unknown types; out-of-range cdim/vdim is a process abort in the
  * underlying constructor (see gkyl_basis.h), not a clean failure — callers
  * must respect its bounds.                                                 */
