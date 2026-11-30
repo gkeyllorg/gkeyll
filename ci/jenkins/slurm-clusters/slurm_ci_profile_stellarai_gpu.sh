@@ -14,6 +14,8 @@ SLURM_CI_QOS_REQUIRED=true
 SLURM_CI_MPIEXEC=mpirun
 # Run one serial regression at a time on the allocated GPU.
 SLURM_CI_SERIAL_JOBS=1
+# Allow expensive multiblock geometry initialization to finish.
+SLURM_CI_SERIAL_TEST_TIMEOUT=1100
 SLURM_CI_UNIT_SCRIPT=ci/jenkins/slurm-clusters/slurm-unit-tests.stellarai_gpu.sh
 SLURM_CI_UNIT_CPUS_PER_TASK=4
 SLURM_CI_UNIT_GRES=gpu:1

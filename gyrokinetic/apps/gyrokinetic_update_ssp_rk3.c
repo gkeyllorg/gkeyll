@@ -113,6 +113,10 @@ gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0)
           // Do it before the fields are updated, but after dt is calculated.
           gk_species_calc_integ_mom_dt(app, gks, dt, gks->fdot_mom_old);
         }
+        for (int i = 0; i < app->num_neut_species; ++i) {
+          struct gk_neut_species *gkns = &app->neut_species[i];
+          gk_neut_species_calc_integ_mom_dt(app, gkns, dt, gkns->fdot_mom_old);
+        }
 
         // Store the field energies divided by dt for the energy rate and balance diagnostics.
         gk_field_calc_energy_dt(app, app->field, dt, true);
@@ -287,6 +291,10 @@ gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0)
             // Compute moment of f_new to compute moment of df/dt.
             // Need to do it after the fields are updated.
             gk_species_calc_integ_mom_dt(app, gks, dt, gks->fdot_mom_new);
+          }
+          for (int i = 0; i < app->num_neut_species; ++i) {
+            struct gk_neut_species *gkns = &app->neut_species[i];
+            gk_neut_species_calc_integ_mom_dt(app, gkns, dt, gkns->fdot_mom_new);
           }
 
           // Scale species according to some criteria.
