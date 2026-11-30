@@ -248,7 +248,7 @@ GKYL_CU_DH void vlasov_hamil_vel_dense_vol_2x2v_tensor_p1(const double *w, const
   gn_vy[13] = -(1.561363675455314*hamil[8])-1.700840128541522*hamil[7]+1.1857789576832334*hamil[6]-1.140331086775586*hamil[5]+1.291704467391079*hamil[3]+0.8660254037844386*hamil[2]; 
   gn_vy[14] = 1.561363675455314*hamil[8]+1.700840128541522*hamil[7]+1.1857789576832334*hamil[6]+1.140331086775586*hamil[5]+1.291704467391079*hamil[3]+0.8660254037844386*hamil[2]; 
   gn_vy[15] = 3.9547703670805854*hamil[8]+4.308049588470174*hamil[7]+1.1857789576832334*hamil[6]+2.888338995926613*hamil[5]+1.291704467391079*hamil[3]+0.8660254037844386*hamil[2]; 
-  const double jacob_cy_inv = 1.0/jacob_pos[3]; 
+  const double jacob_cy_inv = 1.0/jacob_pos[2]; 
   double G_vy_s0_a[12]; 
   G_vy_s0_a[0] = eb_vy[2]*f[12]*jacob_cy_inv+eb_vy[1]*f[4]*jacob_cy_inv+eb_vy[0]*f[0]*jacob_cy_inv; 
   G_vy_s0_a[1] = eb_vy[5]*f[12]*jacob_cy_inv+eb_vy[4]*f[4]*jacob_cy_inv+f[0]*eb_vy[3]*jacob_cy_inv; 

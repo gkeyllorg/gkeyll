@@ -160,7 +160,7 @@ GKYL_CU_DH void vlasov_hamil_vel_sparse_vol_2x3v_tensor_p1(const double *w, cons
   mb_vy[6] = 1.224744871391589*bdiv_vy[3]*hamil[8]+0.6123724356957944*hamil[2]*bdiv_vy[6]; 
   mb_vy[7] = 1.224744871391589*bdiv_vy[4]*hamil[8]+0.6123724356957944*hamil[2]*bdiv_vy[7]; 
   mb_vy[8] = 1.224744871391589*bdiv_vy[5]*hamil[8]+0.6123724356957944*hamil[2]*bdiv_vy[8]; 
-  const double jacob_cy_inv = 1.0/jacob_pos[3]; 
+  const double jacob_cy_inv = 1.0/jacob_pos[2]; 
   double G_vy[54]; 
   G_vy[0] = mb_vy[2]*f[17]*jacob_cy_inv+mb_vy[1]*f[4]*jacob_cy_inv+f[0]*mb_vy[0]*jacob_cy_inv; 
   G_vy[1] = mb_vy[2]*f[36]*jacob_cy_inv+mb_vy[1]*f[15]*jacob_cy_inv+mb_vy[0]*f[5]*jacob_cy_inv; 

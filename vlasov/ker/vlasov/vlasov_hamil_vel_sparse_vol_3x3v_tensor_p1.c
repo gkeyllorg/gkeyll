@@ -268,7 +268,7 @@ GKYL_CU_DH void vlasov_hamil_vel_sparse_vol_3x3v_tensor_p1(const double *w, cons
   mb_vy[6] = 1.224744871391589*bdiv_vy[3]*hamil[8]+0.6123724356957944*hamil[2]*bdiv_vy[6]; 
   mb_vy[7] = 1.224744871391589*bdiv_vy[4]*hamil[8]+0.6123724356957944*hamil[2]*bdiv_vy[7]; 
   mb_vy[8] = 1.224744871391589*bdiv_vy[5]*hamil[8]+0.6123724356957944*hamil[2]*bdiv_vy[8]; 
-  const double jacob_cy_inv = 1.0/jacob_pos[3]; 
+  const double jacob_cy_inv = 1.0/jacob_pos[2]; 
   double G_vy[108]; 
   G_vy[0] = mb_vy[2]*f[23]*jacob_cy_inv+mb_vy[1]*f[5]*jacob_cy_inv+f[0]*mb_vy[0]*jacob_cy_inv; 
   G_vy[1] = mb_vy[2]*f[54]*jacob_cy_inv+mb_vy[1]*f[21]*jacob_cy_inv+mb_vy[0]*f[6]*jacob_cy_inv; 
@@ -509,7 +509,7 @@ GKYL_CU_DH void vlasov_hamil_vel_sparse_vol_3x3v_tensor_p1(const double *w, cons
   mb_vz[6] = 1.224744871391589*bdiv_vz[3]*hamil[9]+0.6123724356957944*hamil[3]*bdiv_vz[6]; 
   mb_vz[7] = 1.224744871391589*bdiv_vz[4]*hamil[9]+0.6123724356957944*hamil[3]*bdiv_vz[7]; 
   mb_vz[8] = 1.224744871391589*bdiv_vz[5]*hamil[9]+0.6123724356957944*hamil[3]*bdiv_vz[8]; 
-  const double jacob_cz_inv = 1.0/jacob_pos[6]; 
+  const double jacob_cz_inv = 1.0/jacob_pos[4]; 
   double G_vz[108]; 
   G_vz[0] = mb_vz[2]*f[24]*jacob_cz_inv+mb_vz[1]*f[6]*jacob_cz_inv+f[0]*mb_vz[0]*jacob_cz_inv; 
   G_vz[1] = mb_vz[5]*f[24]*jacob_cz_inv+mb_vz[4]*f[6]*jacob_cz_inv+f[0]*mb_vz[3]*jacob_cz_inv; 

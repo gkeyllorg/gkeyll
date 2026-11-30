@@ -1358,6 +1358,7 @@ test_stream_factored(void)
       struct tn_case cs;
       tn_case_init(&cs, (enum tn_rep)r, cdim, vdim);
       int np = cs.pbasis.num_basis;
+      // jacob_pos of the left, center and right cells: cdim*(p+1) values, direction d's at 2*d.
       double jp[3][9], fa[3][216], out[216], ref[216];
       for (int s = 0; s < 3; ++s) {
         for (int k = 0; k < 9; ++k) {
@@ -1382,7 +1383,7 @@ test_stream_factored(void)
             .kind = 0,
             .d = d,
             .out = ref,
-            .scale = (2.0 / cs.dxv[d]) * (2.0 / cs.dxv[cdim + d]) / jp[1][3 * d],
+            .scale = (2.0 / cs.dxv[d]) * (2.0 / cs.dxv[cdim + d]) / jp[1][2 * d],
           };
           tn_quad(&cs, -1, 0.0, tn_sint, &c);
         }
@@ -1409,14 +1410,14 @@ test_stream_factored(void)
             );
             // Left face (x_d = -1): upwind from the left cell (+1 side) or this cell (-1 side).
             if (sgn > 0) {
-              tn_face(&cs, d, -1.0, fa[0], 1.0, 1.0 / jp[0][3 * d], sc, ref);
+              tn_face(&cs, d, -1.0, fa[0], 1.0, 1.0 / jp[0][2 * d], sc, ref);
             } else {
-              tn_face(&cs, d, -1.0, fa[1], -1.0, 1.0 / jp[1][3 * d], sc, ref);
+              tn_face(&cs, d, -1.0, fa[1], -1.0, 1.0 / jp[1][2 * d], sc, ref);
             }
             if (sgn > 0) {
-              tn_face(&cs, d, 1.0, fa[1], 1.0, 1.0 / jp[1][3 * d], -sc, ref);
+              tn_face(&cs, d, 1.0, fa[1], 1.0, 1.0 / jp[1][2 * d], -sc, ref);
             } else {
-              tn_face(&cs, d, 1.0, fa[2], -1.0, 1.0 / jp[2][3 * d], -sc, ref);
+              tn_face(&cs, d, 1.0, fa[2], -1.0, 1.0 / jp[2][2 * d], -sc, ref);
             }
             double rel = tn_rel_diff(out, ref, np);
             TEST_CHECK(rel < tn_tol);
@@ -1436,15 +1437,15 @@ test_stream_factored(void)
               );
               if (edge == -1) {
                 if (sgn > 0) {
-                  tn_face(&cs, d, 1.0, fa[1], 1.0, 1.0 / jp[1][3 * d], -sc, ref);
+                  tn_face(&cs, d, 1.0, fa[1], 1.0, 1.0 / jp[1][2 * d], -sc, ref);
                 } else {
-                  tn_face(&cs, d, 1.0, fa[0], -1.0, 1.0 / jp[0][3 * d], -sc, ref);
+                  tn_face(&cs, d, 1.0, fa[0], -1.0, 1.0 / jp[0][2 * d], -sc, ref);
                 }
               } else {
                 if (sgn > 0) {
-                  tn_face(&cs, d, -1.0, fa[0], 1.0, 1.0 / jp[0][3 * d], sc, ref);
+                  tn_face(&cs, d, -1.0, fa[0], 1.0, 1.0 / jp[0][2 * d], sc, ref);
                 } else {
-                  tn_face(&cs, d, -1.0, fa[1], -1.0, 1.0 / jp[1][3 * d], sc, ref);
+                  tn_face(&cs, d, -1.0, fa[1], -1.0, 1.0 / jp[1][2 * d], sc, ref);
                 }
               }
               double rel = tn_rel_diff(out, ref, np);
@@ -1491,7 +1492,7 @@ test_stream_factored(void)
           .d = d,
           .a = a,
           .out = ref,
-          .scale = (2.0 / cs.dxv[cdim + d]) * (kind == 2 ? (2.0 / cs.dxv[d]) / jp[3 * d] : 1.0),
+          .scale = (2.0 / cs.dxv[cdim + d]) * (kind == 2 ? (2.0 / cs.dxv[d]) / jp[2 * d] : 1.0),
         };
         tn_quad(&cs, -1, 0.0, tn_sint, &c);
       }

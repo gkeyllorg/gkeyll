@@ -28,8 +28,8 @@ GKYL_CU_DH double vlasov_hamil_vel_sparse_boundary_surfy_2x2v_tensor_p1(const do
   mb_vy[6] = 0.8660254037844386*hamil[2]*bdiv_vy[6]+1.7320508075688772*bdiv_vy[3]*hamil[5]; 
   mb_vy[7] = 0.8660254037844386*hamil[2]*bdiv_vy[7]+1.7320508075688772*bdiv_vy[4]*hamil[5]; 
   mb_vy[8] = 0.8660254037844386*hamil[2]*bdiv_vy[8]+1.7320508075688772*bdiv_vy[5]*hamil[5]; 
-  const double jacob_cy_edge_inv = 1.0/jacob_pos_edge[3]; 
-  const double jacob_cy_skin_inv = 1.0/jacob_pos_skin[3]; 
+  const double jacob_cy_edge_inv = 1.0/jacob_pos_edge[2]; 
+  const double jacob_cy_skin_inv = 1.0/jacob_pos_skin[2]; 
   double u[18]; 
   if (edge == -1) { 
   if (wv>0) { 

@@ -7,10 +7,10 @@ GKYL_CU_DH void vlasov_phi_vol_3x3v_tensor_p1(const double *w, const double *dxv
   const double jacob_cx_inv = 1.0/jacob_pos[0]; 
   const double dx11 = 2.0/dxv[1]; 
   const double dv11 = 2.0/dxv[4]; 
-  const double jacob_cy_inv = 1.0/jacob_pos[3]; 
+  const double jacob_cy_inv = 1.0/jacob_pos[2]; 
   const double dx12 = 2.0/dxv[2]; 
   const double dv12 = 2.0/dxv[5]; 
-  const double jacob_cz_inv = 1.0/jacob_pos[6]; 
+  const double jacob_cz_inv = 1.0/jacob_pos[4]; 
   const double *jacob_vx = &jacob_vel[0]; 
   double bdiv_vx[9]; 
   bdiv_vx[0] = 0.2777777777777778/jacob_vx[2]+0.4444444444444444/jacob_vx[1]+0.2777777777777778/jacob_vx[0]; 

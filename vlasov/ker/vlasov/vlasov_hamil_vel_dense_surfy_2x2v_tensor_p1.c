@@ -50,9 +50,9 @@ GKYL_CU_DH double vlasov_hamil_vel_dense_surfy_2x2v_tensor_p1(const double *w, c
   gn_vy[13] = -(1.561363675455314*hamil[8])-1.700840128541522*hamil[7]+1.1857789576832334*hamil[6]-1.140331086775586*hamil[5]+1.291704467391079*hamil[3]+0.8660254037844386*hamil[2]; 
   gn_vy[14] = 1.561363675455314*hamil[8]+1.700840128541522*hamil[7]+1.1857789576832334*hamil[6]+1.140331086775586*hamil[5]+1.291704467391079*hamil[3]+0.8660254037844386*hamil[2]; 
   gn_vy[15] = 3.9547703670805854*hamil[8]+4.308049588470174*hamil[7]+1.1857789576832334*hamil[6]+2.888338995926613*hamil[5]+1.291704467391079*hamil[3]+0.8660254037844386*hamil[2]; 
-  const double jacob_cy_l_inv = 1.0/jacob_pos_l[3]; 
-  const double jacob_cy_c_inv = 1.0/jacob_pos_c[3]; 
-  const double jacob_cy_r_inv = 1.0/jacob_pos_r[3]; 
+  const double jacob_cy_l_inv = 1.0/jacob_pos_l[2]; 
+  const double jacob_cy_c_inv = 1.0/jacob_pos_c[2]; 
+  const double jacob_cy_r_inv = 1.0/jacob_pos_r[2]; 
   double u_l[18], u_r[18]; 
   if (wv>0) { 
   u_r[0] = 1.224744871391589*fc[2]*jacob_cy_c_inv+0.7071067811865475*fc[0]*jacob_cy_c_inv; 
