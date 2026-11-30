@@ -20,6 +20,7 @@
 # gyrokinetic/rt_gk_ion_sound_1x2v_p1   # updated collision-operator normalization
 
 gyrokinetic/creg/rt_gk_cbc_adiabatic_3x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
+gyrokinetic/creg/rt_gk_cbc_adiabatic_num_3x2v_p1 # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
 gyrokinetic/creg/rt_gk_multib_sheath_1x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
 gyrokinetic/creg/rt_gk_ltx_iwl_2x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
 gyrokinetic/creg/rt_gk_ltx_boltz_elc_1x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
