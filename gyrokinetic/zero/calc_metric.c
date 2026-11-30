@@ -6,6 +6,8 @@
 #include <gkyl_nodal_ops.h>
 #include <gkyl_array_ops_priv.h>
 
+#include <float.h>
+
 gkyl_calc_metric *
 gkyl_calc_metric_new(
   const struct gkyl_basis *cbasis, const struct gkyl_rect_grid *grid,
@@ -43,6 +45,20 @@ calc_metric(double dxdz[3][3], int i, int j)
     sum += dxdz[k][i - 1] * dxdz[k][j - 1];
   }
   return sum;
+}
+
+static inline double
+calc_bimpactangle(double g33, double dual3)
+{
+  double arg = 1.0 / (sqrt(g33) * dual3);
+  // The exact metric gives |arg| <= 1; preserve invalid metrics beyond roundoff.
+  const double roundoff = 64.0 * DBL_EPSILON;
+  if (arg > 1.0 && arg <= 1.0 + roundoff) {
+    arg = 1.0;
+  } else if (arg < -1.0 && arg >= -1.0 - roundoff) {
+    arg = -1.0;
+  }
+  return asin(arg);
 }
 
 // Calculates e^1 = e_2 x e_3 /J
@@ -975,14 +991,12 @@ gkyl_calc_metric_advance_rz_surface(gkyl_calc_metric *up, int dir, struct gk_geo
                             normFld_n[3 * dir + 1] * curlbhat_n[1] +
                             normFld_n[3 * dir + 2] * curlbhat_n[2];
 
-        // set bimpactangle = arcsin(1/sqrt(g_33 * g^33)). The argument is <= 1 because
-        // e_3 . e^3 = 1 <= |e_3| |e^3|; clamp it so round-off where b is normal to the
-        // surface (argument = 1) does not produce asin(1 + eps) = NaN.
+        // set bimpactangle = arcsin(1/sqrt(g_33 * g^33))
         double *bimpactangle_n = gkyl_array_fetch(
           gk_geom->geo_surf[dir].bimpactangle_nodal,
           gkyl_range_idx(&gk_geom->nrange_surf[dir], cidx)
         );
-        bimpactangle_n[0] = asin(fmin(1.0, 1.0 / (sqrt(gFld_n[5]) * norm3)));
+        bimpactangle_n[0] = calc_bimpactangle(gFld_n[5], norm3);
       }
     }
   }
@@ -2294,14 +2308,12 @@ gkyl_calc_metric_advance_surface(gkyl_calc_metric *up, int dir, struct gk_geomet
                             normFld_n[3 * dir + 1] * curlbhat_n[1] +
                             normFld_n[3 * dir + 2] * curlbhat_n[2];
 
-        // set bimpactangle = arcsin(1/sqrt(g_33 * g^33)). The argument is <= 1 because
-        // e_3 . e^3 = 1 <= |e_3| |e^3|; clamp it so round-off where b is normal to the
-        // surface (argument = 1) does not produce asin(1 + eps) = NaN.
+        // set bimpactangle = arcsin(1/sqrt(g_33 * g^33))
         double *bimpactangle_n = gkyl_array_fetch(
           gk_geom->geo_surf[dir].bimpactangle_nodal,
           gkyl_range_idx(&gk_geom->nrange_surf[dir], cidx)
         );
-        bimpactangle_n[0] = asin(fmin(1.0, 1.0 / (sqrt(gFld_n[5]) * norm3)));
+        bimpactangle_n[0] = calc_bimpactangle(gFld_n[5], norm3);
       }
     }
   }
