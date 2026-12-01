@@ -3,6 +3,7 @@
 extern "C" {
 #include <gkyl_positivity_shift_gyrokinetic.h>
 #include <gkyl_positivity_shift_gyrokinetic_priv.h>
+#include <gkyl_positivity_shift_gyrokinetic_drag_priv.h>
 #include <gkyl_array_ops.h>
 #include <float.h>
 }
@@ -27,6 +28,7 @@ gkyl_pos_shift_gk_set_cu_ker_ptrs(
                          pos_shift_gk_kern_list_shift_ser[pdim - 2].kernels[poly_order - 1] :
                          pos_shift_gk_kern_list_MRSlimiter_ser[pdim - 2].kernels[poly_order - 1];
       kernels->m0 = pos_shift_gk_kern_list_m0_ser[pdim - 2].kernels[poly_order - 1];
+      kernels->int_four_moments = pos_shift_gk_int_four_moments_ser[pdim - 2];
       kernels->conf_phase_mul_op =
         choose_mul_conf_phase_kern(pbasis_type, cdim, pdim - cdim, poly_order);
       break;
@@ -302,6 +304,39 @@ gkyl_positivity_shift_gyrokinetic_advance_cu(
   // Ensure m0 and delta_m0 are correct based on whether a shift took place.
   gkyl_positivity_shift_gyrokinetic_advance_m0fix_cu_ker<<<nblocks_conf, nthreads_conf>>>(
     up->kernels, *conf_rng, up->shiftedf->on_dev, m0->on_dev, delta_m0->on_dev
+  );
+}
+
+__global__ static void
+pos_shift_gk_drag_cu_ker(
+  const struct gkyl_positivity_shift_gyrokinetic_kernels *kernels, struct gkyl_rect_grid grid,
+  double mass, struct gkyl_range conf_rng, struct gkyl_range phase_rng, struct gkyl_range vel_rng,
+  const struct gkyl_array *bmag, const struct gkyl_array *vmap, struct gkyl_array *deltaf,
+  struct gkyl_array *distf, struct gkyl_array *buffer
+)
+{
+  // Each thread owns one configuration cell, including its entire velocity-space stencil.
+  int cidx[GKYL_MAX_CDIM];
+  for (long tid = threadIdx.x + blockIdx.x * blockDim.x; tid < conf_rng.volume;
+       tid += blockDim.x * gridDim.x) {
+    gkyl_sub_range_inv_idx(&conf_rng, tid, cidx);
+    pos_shift_gk_drag_cell(
+      kernels, &grid, mass, cidx, &conf_rng, &phase_rng, &vel_rng, bmag, vmap, deltaf, distf, buffer
+    );
+  }
+}
+
+void
+gkyl_positivity_shift_gyrokinetic_drag_cu(
+  gkyl_positivity_shift_gyrokinetic *up, const struct gkyl_range *conf_rng,
+  const struct gkyl_range *phase_rng, struct gkyl_array *deltaf, struct gkyl_array *distf,
+  struct gkyl_array *buffer
+)
+{
+  pos_shift_gk_drag_cu_ker<<<conf_rng->nblocks, conf_rng->nthreads>>>(
+    up->kernels, up->grid, up->mass, *conf_rng, *phase_rng, up->vel_map->local_vel,
+    up->gk_geom->geo_corn.bmag->on_dev, up->vel_map->vmap->on_dev, deltaf->on_dev, distf->on_dev,
+    buffer->on_dev
   );
 }
 

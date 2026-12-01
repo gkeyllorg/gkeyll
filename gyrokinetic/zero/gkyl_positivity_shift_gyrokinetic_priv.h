@@ -65,9 +65,15 @@ struct gkyl_positivity_shift_gyrokinetic_kernels {
   m0_pos_check_t is_m0_positive; // Kernels that checks if m0 is positive.
   shift_t shift; // Kernel that shifts f to enforce positivity if needed.
   m0_t m0; // Kernel that computes the number density.
+  m0_t int_four_moments; // Cell integrals of M0, M1, M2par and M2perp.
   inv_op_t conf_inv_op; // Conf-space weak inversion (1/A) kernel (p=1 only).
   mul_op_t conf_mul_op; // Conf-space weak multiplication kernel.
   mul_op_t conf_phase_mul_op; // Conf-phase weak multiplication kernel.
+};
+
+GKYL_CU_D static const m0_t pos_shift_gk_int_four_moments_ser[] = {
+  int_mom_gyrokinetic_M0M1M2_1x1v_ser_p1, int_mom_gyrokinetic_M0M1M2PARM2PERP_1x2v_ser_p1,
+  int_mom_gyrokinetic_M0M1M2PARM2PERP_2x2v_ser_p1, int_mom_gyrokinetic_M0M1M2PARM2PERP_3x2v_ser_p1
 };
 
 // Primary struct in this updater.
@@ -97,6 +103,12 @@ void gkyl_positivity_shift_gyrokinetic_advance_cu(
   gkyl_positivity_shift_gyrokinetic *up, const struct gkyl_range *conf_rng,
   const struct gkyl_range *phase_rng, struct gkyl_array *GKYL_RESTRICT distf,
   struct gkyl_array *GKYL_RESTRICT m0, struct gkyl_array *GKYL_RESTRICT delta_m0
+);
+
+void gkyl_positivity_shift_gyrokinetic_drag_cu(
+  gkyl_positivity_shift_gyrokinetic *up, const struct gkyl_range *conf_rng,
+  const struct gkyl_range *phase_rng, struct gkyl_array *deltaf, struct gkyl_array *distf,
+  struct gkyl_array *buffer
 );
 
 void gkyl_positivity_shift_gyrokinetic_quasineutrality_scale_cu(
@@ -134,6 +146,7 @@ pos_shift_gk_choose_shift_kernel(
                          pos_shift_gk_kern_list_shift_ser[pdim - 2].kernels[poly_order - 1] :
                          pos_shift_gk_kern_list_MRSlimiter_ser[pdim - 2].kernels[poly_order - 1];
       kernels->m0 = pos_shift_gk_kern_list_m0_ser[pdim - 2].kernels[poly_order - 1];
+      kernels->int_four_moments = pos_shift_gk_int_four_moments_ser[pdim - 2];
       kernels->conf_phase_mul_op =
         choose_mul_conf_phase_kern(pbasis_type, cdim, pdim - cdim, poly_order);
       break;
