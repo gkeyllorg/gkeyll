@@ -408,19 +408,21 @@ wave_embedded(const struct gkyl_wv_eqn *eqn, const double *delta,
 {
   double qphi[8] = {0.0};
   double deltaphi[8] = {0.0};
+  double max_speed = 0.0;
 
   if ((phil < 0.0) && (phir > 0.0)) {
     eqn->embed_geo->embed_bc(qr, qphi, deltaphi, eqn->embed_geo->ctx);
 
     for (int d=0; d<8; ++d) deltaphi[d] = qr[d] - qphi[d];
+    max_speed = wave_lax(eqn, deltaphi, qphi, qr, waves, s);
   }
   if ((phil > 0.0) && (phir < 0.0)) {
     eqn->embed_geo->embed_bc(ql, qphi, deltaphi, eqn->embed_geo->ctx);
 
     for (int d=0; d<8; ++d) deltaphi[d] = qphi[d] - ql[d];
+     max_speed = wave_lax(eqn, deltaphi, ql, qphi, waves, s);
   }
-
-  return wave_lax(eqn, deltaphi, ql, qr, waves, s);
+  return max_speed;
 }
 
 /**
