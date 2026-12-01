@@ -215,7 +215,8 @@ struct gk_integ_moms {
 // Arrays stepped in time along with the distribution function of a species.
 struct gk_stepped_moms {
   int num; // Number of arrays.
-  struct gkyl_array **f, **f1, **fnew; // Time integrated moment rates, f=0 at start of each step.
+  struct gkyl_array **f; // Moment integrals, zeroed at the start of the whole step.
+  struct gkyl_array **f1, **fnew; // Stage rates/integrals; fnew also buffers scaling averages.
   struct gkyl_array **rate; // Final step-average rates, retained if step fails.
   const struct gkyl_range **range; // Range each array is stepped on.
 };
@@ -1908,6 +1909,10 @@ struct gkyl_gyrokinetic_app {
 
   int num_species; // Number of charged species.
   struct gk_species *species; // Data for each charged species.
+
+  int num_scale_before_field, num_scale_after_field; // Lengths of the substep scaling lists.
+  int scale_before_field[GKYL_MAX_SPECIES]; // Fixed-fraction species in reference order.
+  int scale_after_field[GKYL_MAX_SPECIES]; // Species whose density depends on the field.
 
   int num_neut_species; // Number of neutral species.
   struct gk_neut_species *neut_species; // Data for each neutral species.
@@ -5245,16 +5250,15 @@ void gk_eirene_release(gkyl_gyrokinetic_app *app, struct gk_eirene *eirene);
 /** Time stepping API */
 
 /**
- * Perform operations before the first RK stage of the step.
- * Call before timestep selection, and do not repeat this operation on retries.
- * Source adaptation uses the app-owned accepted moment rates. This neither
- * changes the input moments nor prepares the field or BCs.
+ * Operations called once before the first substep or stage, not on step failure retries.
+ * Adapt sources using accepted rates, then zero whole-step moment integrals.
+ * This does not prepare the field or BCs or change accepted rates.
  *
  * @param app Gyrokinetic app.
  * @param tcurr Initial step time.
- * @param args Input pointers bound to the accepted state and stepped moments.
+ * @param args Step arguments (currently unused; initialization uses app-owned moments).
  */
-void gyrokinetic_pre_process_step(
+void gyrokinetic_tint_ops_pre_process_step(
   gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_gyrokinetic_fdot_args *args
 );
 
@@ -5268,24 +5272,53 @@ void gyrokinetic_pre_process_step(
  * @param dt Actual trial timestep.
  * @param args Input state pointers matching the prepared initial field.
  */
-void gyrokinetic_save_old_step_diagnostics(
+void gyrokinetic_tint_ops_save_old_step_diagnostics(
   gkyl_gyrokinetic_app *app, double dt, const struct gkyl_gyrokinetic_fdot_args *args
 );
 
 /**
- * Operations at the end of a step.
- * Save accepted average moment rates without changing the integral state.
- * Compute new distribution-moment quantities, scale species, and save new field
- * energies, in that order. Positivity corrections and field/BC calculation must
- * already be complete. This neither calculates fields/BCs nor appends time-series
- * records. Multiblock keeps its own finalization without single-block scaling.
+ * Sample final distribution moments after enforcing density constraints.
  *
  * @param app Gyrokinetic app.
- * @param t_end Accepted-state time at which field and BC data were prepared.
- * @param dt Accepted timestep.
+ * @param dt Accepted whole-step duration.
+ * @param args Output distributions matching the prepared final field.
+ */
+void gyrokinetic_tint_ops_save_new_step_diagnostics(
+  gkyl_gyrokinetic_app *app, double dt, const struct gkyl_gyrokinetic_fdot_args *args
+);
+
+/**
+ * Initialize the single-block substep scaling order and validate density references.
+ *
+ * @param app Gyrokinetic app with species scaling cross-initialization complete.
+ */
+void gyrokinetic_tint_ops_prepare_substep_init(gkyl_gyrokinetic_app *app);
+
+/**
+ * Enforce fixed-fraction densities, solve the field, scale field-dependent and
+ * neutral densities, then apply BCs. Uses moment fnew buffers for temporary
+ * average rates, preserving accepted rates and integral outputs.
+ *
+ * @param app Single-block gyrokinetic app.
+ * @param t_end Substep end time for field and boundary data.
+ * @param dt Whole-step duration used to convert moment integrals to average rates.
+ * @param args Output pointers bound to app-owned f and step_moms.f arrays for all species.
+ */
+void gyrokinetic_tint_ops_prepare_substep(
+  gkyl_gyrokinetic_app *app, double t_end, double dt, struct gkyl_gyrokinetic_fdot_args *args
+);
+
+/**
+ * Operations called at the end of a step, e.g. sample distribution moments and field
+ * energy, and publish average moment rates. Does not append time-series records.
+ * Multiblock retains its own finalization.
+ *
+ * @param app Gyrokinetic app.
+ * @param t_end Accepted-state time for field and boundary data.
+ * @param dt Accepted whole-step duration.
  * @param args Output pointers bound to accepted distributions and moment integrals.
  */
-void gyrokinetic_post_process_step(
+void gyrokinetic_tint_ops_post_process_step(
   gkyl_gyrokinetic_app *app, double t_end, double dt, struct gkyl_gyrokinetic_fdot_args *args
 );
 
@@ -5297,6 +5330,19 @@ void gyrokinetic_post_process_step(
  * @param fin Array of distribution functions (one for each species) .
  */
 void gyrokinetic_calc_field(gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_array *fin[]);
+
+/**
+ * Apply boundary conditions using the already calculated field.
+ *
+ * @param app Gyrokinetic app.
+ * @param tcurr Time for boundary data.
+ * @param distf Charged states, with writable ghost storage.
+ * @param distf_neut Neutral states, with writable ghost storage; NULL if there are none.
+ */
+void gyrokinetic_apply_bc(
+  gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_array *distf[],
+  struct gkyl_array *distf_neut[]
+);
 
 /**
  * Compute the app-owned gyrokinetic field via elliptic/field equations,
@@ -5370,7 +5416,7 @@ void gyrokinetic_rhs(
  * @param dt_local Rank-local timestep bound.
  * @return Minimum bound across all ranks.
  */
-double gyrokinetic_dt_reduce(gkyl_gyrokinetic_app *app, double dt_local);
+double gyrokinetic_tint_ops_dt_reduce(gkyl_gyrokinetic_app *app, double dt_local);
 
 /**
  * Select the timestep using the global bound and the native 1% tolerance.
@@ -5379,7 +5425,49 @@ double gyrokinetic_dt_reduce(gkyl_gyrokinetic_app *app, double dt_local);
  * @param dt_bound Global timestep bound.
  * @param status Output actual and suggested timesteps; success is unchanged.
  */
-void gyrokinetic_dt_update(double dt_requested, double dt_bound, struct gkyl_update_status *status);
+void gyrokinetic_tint_ops_dt_update(
+  double dt_requested, double dt_bound, struct gkyl_update_status *status
+);
+
+/**
+ * Replace output rates with input + dt*rate for distributions and moment integrals.
+ * All species rates must be evaluated before calling this function.
+ *
+ * @param app Gyrokinetic app.
+ * @param dt Timestep; must match the evaluation timestep for implicit effective rates.
+ * @param args Input states and output rates, overwritten with the updated states.
+ */
+void gyrokinetic_tint_ops_step_f(
+  gkyl_gyrokinetic_app *app, double dt, const struct gkyl_gyrokinetic_fdot_args *args
+);
+
+/**
+ * Advance the selected operators with forward Euler using the global CFL bound
+ * and native timestep tolerance. The input field and BCs must be prepared.
+ *
+ * @param app Gyrokinetic app.
+ * @param tcurr Input-state time.
+ * @param dt Requested positive timestep.
+ * @param fdot_args Input distributions/moment integrals and output trial states.
+ * @param method Explicit method selecting the operators to evaluate.
+ * @param st Output actual and suggested timesteps; success is unchanged.
+ */
+void gyrokinetic_tint_ops_forward_euler(
+  gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *fdot_args,
+  enum gkyl_time_stepping_type method, struct gkyl_update_status *st
+);
+
+/**
+ * Advance an SSP substep, preserving its initial moment integrals on retries.
+ * Captures old-state diagnostics after timestep selection. Does not adapt sources,
+ * scale species, prepare final fields/BCs, or publish accepted rates. The caller
+ * must prepare the completed substep before consuming it.
+ *
+ * @param app Gyrokinetic app, with the substep's initial field and BCs prepared.
+ * @param dt0 Requested substep duration.
+ * @return Actual and suggested timesteps and success status.
+ */
+struct gkyl_update_status gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0);
 
 /**
  * Take time-step using the RK3 method. Also sets the status object
@@ -5392,25 +5480,24 @@ void gyrokinetic_dt_update(double dt_requested, double dt_bound, struct gkyl_upd
 struct gkyl_update_status gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0);
 
 /**
- * Take time-step of the (BGK) collision operator using a first order implicit method. 
+ * Apply native implicit effective rates, carrying moment integrals through the substep.
+ * Copies all outputs to app-owned state. The caller prepares the constrained
+ * final state and owns diagnostics and accepted-rate publication.
  *
  * @param app Gyrokinetic app.
- * @param dt0 Suggessted time step.
+ * @param dt Prescribed positive substep duration; no timestep reduction is performed.
  */
-void gyrokinetic_update_implicit_coll(gkyl_gyrokinetic_app *app, double dt0);
+void gyrokinetic_step_implicit(gkyl_gyrokinetic_app *app, double dt);
 
 /**
- * Take time-step using a first order operator split combining 
- * the RK3 method for the collisionless advection with a first order implicit
- * method for BGK collisions. The first order implicit step occurs *after* the 
- * RK3 step and utilizes the stable RK3 time step. Also sets the status object
- * which has the actual and suggested dts used. These can be different
- * from the actual time-step.
+ * Advance a first-order Lie-Trotter step: SSP-RK3 followed by the native implicit
+ * update, both using the timestep accepted by SSP-RK3.
  *
  * @param app Gyrokinetic app.
- * @param dt0 Suggessted time step.
+ * @param dt0 Requested timestep.
+ * @return Actual and suggested timesteps and success status.
  */
-struct gkyl_update_status gyrokinetic_update_op_split(gkyl_gyrokinetic_app *app, double dt0);
+struct gkyl_update_status gyrokinetic_update_lie_trotter(gkyl_gyrokinetic_app *app, double dt0);
 
 /**
  * Initialize enforcement of quasineutrality of the guiding centers after

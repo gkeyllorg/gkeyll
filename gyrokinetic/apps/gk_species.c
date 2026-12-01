@@ -118,9 +118,7 @@ gk_species_rhs_static(
 )
 {
   int idx = species - app->species;
-  if (methods & GK_TIME_EXPLICIT_METHODS) {
-    gk_stepped_moms_clear(&species->step_moms, args->smom_out[idx], 0.0);
-  }
+  gk_stepped_moms_clear(&species->step_moms, args->smom_out[idx], 0.0);
 }
 
 static void

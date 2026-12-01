@@ -1440,6 +1440,10 @@ gkyl_gyrokinetic_app_new_solver(struct gkyl_gk *gk, gkyl_gyrokinetic_app *app)
   // Initialize EIRENE before allocating active method destinations.
   app->eirene = gk_eirene_init(app, gk);
 
+  if (!app->is_multib) {
+    gyrokinetic_tint_ops_prepare_substep_init(app);
+  }
+
   gk_rhs_init(app);
   uint64_t methods = 0;
   for (int i = 0; i < ns; ++i) {
@@ -1455,7 +1459,7 @@ gkyl_gyrokinetic_app_new_solver(struct gkyl_gk *gk, gkyl_gyrokinetic_app *app)
   // we perform a first-order operator split and treat those terms implicitly.
   // Otherwise, we default to an SSP-RK3 method.
   if (has_implicit_coll_scheme) {
-    app->update_func = gyrokinetic_update_op_split;
+    app->update_func = gyrokinetic_update_lie_trotter;
   } else {
     app->update_func = gyrokinetic_update_ssp_rk3;
   }
@@ -1495,19 +1499,11 @@ gyrokinetic_calc_field(gkyl_gyrokinetic_app *app, double tcurr, const struct gky
 }
 
 void
-gyrokinetic_calc_field_and_apply_bc(
+gyrokinetic_apply_bc(
   gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_array *distf[],
   struct gkyl_array *distf_neut[]
 )
 {
-  // Compute fields and apply BCs.
-
-  // Compute the field.
-  // MF 2024/09/27/: Need the cast here for consistency. Fixing
-  // this may require removing 'const' from a lot of places.
-  gyrokinetic_calc_field(app, tcurr, (const struct gkyl_array **)distf);
-
-  // Apply boundary conditions.
   struct timespec wst = gkyl_wall_clock();
   for (int i = 0; i < app->num_species; ++i) {
     gk_species_apply_bc(app, &app->species[i], tcurr, distf[i]);
@@ -1516,6 +1512,16 @@ gyrokinetic_calc_field_and_apply_bc(
     gk_neut_species_apply_bc(app, &app->neut_species[i], distf_neut[i]);
   }
   app->stat.bc_tm += gkyl_time_diff_now_sec(wst);
+}
+
+void
+gyrokinetic_calc_field_and_apply_bc(
+  gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_array *distf[],
+  struct gkyl_array *distf_neut[]
+)
+{
+  gyrokinetic_calc_field(app, tcurr, (const struct gkyl_array **)distf);
+  gyrokinetic_apply_bc(app, tcurr, distf, distf_neut);
 }
 
 struct gk_species *
@@ -3265,29 +3271,6 @@ gyrokinetic_dfdt_method(
   );
 }
 
-double
-gyrokinetic_dt_reduce(gkyl_gyrokinetic_app *app, double dt_local)
-{
-  struct timespec wtm = gkyl_wall_clock();
-  double dt_global;
-  gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_MIN, 1, &dt_local, &dt_global);
-  app->stat.dfdt_dt_reduce_tm += gkyl_time_diff_now_sec(wtm);
-  return dt_global;
-}
-
-void
-gyrokinetic_dt_update(double dt_requested, double dt_bound, struct gkyl_update_status *status)
-{
-  // Avoid retaking a step when the global bound is less than 1% below the request.
-  double dt_max_rel_diff = 0.01;
-  double dt_rel_diff = (dt_requested - dt_bound) / dt_requested;
-  if (dt_rel_diff > 0 && dt_rel_diff < dt_max_rel_diff) {
-    dt_bound = dt_requested;
-  }
-  status->dt_actual = fmin(dt_requested, dt_bound);
-  status->dt_suggested = dt_bound;
-}
-
 // Temporary compatibility wrapper for the multiblock SSP driver.
 void
 gyrokinetic_rhs(
@@ -3296,8 +3279,8 @@ gyrokinetic_rhs(
 )
 {
   double dt_local = gyrokinetic_dfdt(app, tcurr, dt, fdot_args, GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
-  double dt_global = gyrokinetic_dt_reduce(app, dt_local);
-  gyrokinetic_dt_update(dt, dt_global, st);
+  double dt_global = gyrokinetic_tint_ops_dt_reduce(app, dt_local);
+  gyrokinetic_tint_ops_dt_update(dt, dt_global, st);
 }
 
 struct gkyl_update_status

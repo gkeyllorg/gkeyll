@@ -143,7 +143,7 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
 
         for (int b = 0; b < nblocks_local; ++b) {
           struct gkyl_gyrokinetic_app *sbapp = app->singleb_apps[b];
-          gyrokinetic_save_old_step_diagnostics(sbapp, dt, &sbapp->fdot_args);
+          gyrokinetic_tint_ops_save_old_step_diagnostics(sbapp, dt, &sbapp->fdot_args);
         }
 
         // Compute the fields and apply BCs.
@@ -343,12 +343,13 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
             int li_neut = b * ns_neut;
             for (int i = 0; i < ns_charged; ++i) {
               struct gk_species *gks = &sbapp->species[i];
-              fout[li_charged + i] = gks->f;
-              smom_out[li_charged + i] = gks->step_moms.f;
+              fout[li_charged + i] = sbapp->fdot_args.fout[i] = gks->f;
+              smom_out[li_charged + i] = sbapp->fdot_args.smom_out[i] = gks->step_moms.f;
             }
             for (int i = 0; i < ns_neut; ++i) {
-              fout_neut[li_neut + i] = sbapp->neut_species[i].f;
-              smom_out_neut[li_neut + i] = sbapp->neut_species[i].step_moms.f;
+              fout_neut[li_neut + i] = sbapp->fdot_args.fout_neut[i] = sbapp->neut_species[i].f;
+              smom_out_neut[li_neut + i] = sbapp->fdot_args.smom_out_neut[i] =
+                sbapp->neut_species[i].step_moms.f;
             }
           }
 
@@ -360,14 +361,8 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
 
           for (int b = 0; b < nblocks_local; ++b) {
             struct gkyl_gyrokinetic_app *sbapp = app->singleb_apps[b];
-            for (int i = 0; i < ns_charged; ++i) {
-              struct gk_species *gks = &sbapp->species[i];
-              // Compute moment of f_new to compute moment of df/dt.
-              // Need to do it after the fields are updated.
-              gk_species_calc_integ_mom_dt(
-                sbapp, gks, fout[b * ns_charged + i], dt, gks->fdot_mom_new
-              );
-            }
+            // Sample final distribution moments after the field update.
+            gyrokinetic_tint_ops_save_new_step_diagnostics(sbapp, dt, &sbapp->fdot_args);
 
             // Store the field energies divided by dt for the energy rate and balance diagnostics.
             gk_field_calc_energy_dt(sbapp, sbapp->field, dt, false);

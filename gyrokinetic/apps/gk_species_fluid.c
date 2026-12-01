@@ -28,9 +28,7 @@ gk_species_fluid_rhs_dynamic(
 {
   int idx = gks - app->species;
   gkyl_array_clear(args->fout[idx], 0.0);
-  if (methods & GK_TIME_EXPLICIT_METHODS) {
-    gk_stepped_moms_clear(&gks->step_moms, args->smom_out[idx], 0.0);
-  }
+  gk_stepped_moms_clear(&gks->step_moms, args->smom_out[idx], 0.0);
 }
 
 // Release the independently allocated stage arrays and dynamic diagnostics.

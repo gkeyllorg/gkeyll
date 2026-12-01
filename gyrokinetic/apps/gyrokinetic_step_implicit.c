@@ -1,13 +1,9 @@
 #include <gkyl_gyrokinetic_priv.h>
 
-// Take time-step using an implicit method for collisions.
-// Use the actual timestep used to update explicit advection.
+// Apply native implicit effective rates using the prescribed substep duration.
 void
-gyrokinetic_update_implicit_coll(gkyl_gyrokinetic_app *app, double dt0)
+gyrokinetic_step_implicit(gkyl_gyrokinetic_app *app, double dt)
 {
-  // Add contribution from implicit collision terms.
-  double tcurr = app->tcurr, dt = dt0;
-
   const int ns = app->num_species;
   const int neuts = app->num_neut_species;
   struct gkyl_gyrokinetic_fdot_args *fdot_args = &app->fdot_args;
@@ -20,48 +16,41 @@ gyrokinetic_update_implicit_coll(gkyl_gyrokinetic_app *app, double dt0)
   struct gkyl_array ***smom_out = fdot_args->smom_out;
   struct gkyl_array ***smom_out_neut = fdot_args->smom_out_neut;
 
-  struct gkyl_array **rates[ns];
-
   // Fetch input and output arrays.
   for (int i = 0; i < ns; ++i) {
     struct gk_species *gks = &app->species[i];
     fin[i] = gks->f;
     fout[i] = gks->f1;
     smom_in[i] = gks->step_moms.f;
-    smom_out[i] = gks->step_moms.f;
-    rates[i] = gks->step_moms.rate;
+    smom_out[i] = gks->step_moms.f1;
   }
   for (int i = 0; i < neuts; ++i) {
     struct gk_neut_species *gkns = &app->neut_species[i];
     fin_neut[i] = gkns->f;
     fout_neut[i] = gkns->f1;
     smom_in_neut[i] = gkns->step_moms.f;
-    smom_out_neut[i] = gkns->step_moms.f;
+    smom_out_neut[i] = gkns->step_moms.f1;
   }
 
   // Compute effective rates from implicit terms using the prescribed substep duration.
-  gyrokinetic_dfdt(app, tcurr, dt, fdot_args, GKYL_TIME_STEPPING_TYPE_IMPLICIT);
+  gyrokinetic_dfdt(app, app->tcurr, dt, fdot_args, GKYL_TIME_STEPPING_TYPE_IMPLICIT);
 
-  // Finish all RHS dependencies before advancing any state, including static aliases.
-  for (int i = 0; i < ns; ++i) {
-    gk_species_step_f(&app->species[i], fout[i], dt, fin[i]);
-  }
-  for (int i = 0; i < neuts; ++i) {
-    gk_neut_species_step_f(&app->neut_species[i], fout_neut[i], dt, fin_neut[i]);
-  }
+  // Apply effective rates with exactly the timestep used to construct them.
+  gyrokinetic_tint_ops_step_f(app, dt, fdot_args);
 
-  // Prepare boundary data at the end of the split step, then copy the solution.
-  gyrokinetic_calc_field_and_apply_bc(app, tcurr + dt, fout, fout_neut);
-
+  // Copy all species before the caller enforces constraints and prepares the field and BCs.
   for (int i = 0; i < ns; ++i) {
     struct gk_species *gks = &app->species[i];
     gk_species_copy_range(gks, gks->f, fout[i], &gks->local_ext);
-
-    // Rescale species (e.g. fixed fraction, adiabatic).
-    gk_species_scaling_apply(app, gks, &gks->sca, gks->f, rates);
+    gk_stepped_moms_copy(&gks->step_moms, gks->step_moms.f, smom_out[i]);
+    fout[i] = gks->f;
+    smom_out[i] = gks->step_moms.f;
   }
   for (int i = 0; i < neuts; ++i) {
     struct gk_neut_species *gkns = &app->neut_species[i];
     gk_neut_species_copy_range(gkns, gkns->f, fout_neut[i], &gkns->local_ext);
-  };
+    gk_stepped_moms_copy(&gkns->step_moms, gkns->step_moms.f, smom_out_neut[i]);
+    fout_neut[i] = gkns->f;
+    smom_out_neut[i] = gkns->step_moms.f;
+  }
 }

@@ -103,9 +103,7 @@ gk_species_kinetic_rhs_dynamic(
 {
   int idx = species - app->species;
   gkyl_array_clear(args->fout[idx], 0.0);
-  if (methods & GK_TIME_EXPLICIT_METHODS) {
-    gk_stepped_moms_clear(&species->step_moms, args->smom_out[idx], 0.0);
-  }
+  gk_stepped_moms_clear(&species->step_moms, args->smom_out[idx], 0.0);
   for (int i = 0; i < species->num_rhs_ops; ++i) {
     gk_rhs_operator_advance(app, species->rhs_ops[i], args, methods, dt, cflrate);
   }

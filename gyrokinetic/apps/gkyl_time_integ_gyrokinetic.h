@@ -7,8 +7,9 @@
  * The app owns the top-level pointer arrays; their entries borrow arrays
  * owned by other modules. RHS evaluation writes instantaneous moment rates to
  * smom_out. Time stepping advances moment integrals with the same arithmetic as
- * distributions; smom_in holds the input integral state. Each step (and retry)
- * starts with zero smom. Accepted smoms remain in step_moms.f; separate
+ * distributions; smom_in holds the input integral state and must not alias rate
+ * outputs. Whole steps start with zero integrals; substeps and their retries
+ * preserve their initial integrals. Accepted smoms remain in step_moms.f; separate
  * step_moms.rate arrays hold their averages over the accepted dt for consumers.
  */
 struct gkyl_gyrokinetic_fdot_args {
