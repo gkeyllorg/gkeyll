@@ -389,6 +389,10 @@ struct gkyl_gyrokinetic_positivity {
   //   .shift_regions = { .num_regions = 2, .lower = {-1.1, 0.9}, .upper = {-0.9, 1.1} }
   // to only shift f where z is in [-1.1, -0.9] or [0.9, 1.1].
   struct gkyl_positivity_shift_gyrokinetic_regions shift_regions;
+  // For charged kinetic species, apply bounded velocity-space drags after the
+  // shift and density rescaling to remove parallel and perpendicular energy
+  // injection independently in each configuration cell (Shi 2017, Sec. 2.4).
+  bool energy_drag;
 };
 
 enum gkyl_gyrokinetic_damping_type {
