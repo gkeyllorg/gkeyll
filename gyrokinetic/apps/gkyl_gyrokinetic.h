@@ -565,7 +565,7 @@ enum gkyl_gyrokinetic_neut_fluid_diffusion_bc_type {
 
 // Closure for the reaction-rate diffusive mass flux,
 //   Gamma = -(T^(1-g)/nu) grad(rho T^g),  T = T_n/m_n,  nu = ne*<sigma v>_cx:
-//   PRESSURE: g = 1,    Gamma = -grad(rho T)/nu.
+//   PRESSURE: g = 1,    Gamma = -grad(rho T)/nu, based on Horsten et al. NF 57, 116043 (2017), Eq. (21).
 //   HELANDER: g = 0.76, Gamma = -(T grad(rho) + 0.76 rho grad(T))/nu, the pressure plus
 //             thermal-force flux of Helander et al., Phys. Plasmas 1, 3174 (1994).
 enum gkyl_gyrokinetic_neut_fluid_diffusion_closure {
