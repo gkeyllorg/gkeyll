@@ -196,14 +196,14 @@ test_1x3v(int poly_order, int NV, bool use_gpu)
   const char *fmt_drag = "ctest_fpo_drag_coeff_p%d_%d.gkyl";
   const char *fmt_diff = "ctest_fpo_diff_coeff_p%d_%d.gkyl";
   if (use_gpu) {
-    int sz = gkyl_calc_strlen(fmt_drag, NV);
+    int sz = gkyl_calc_strlen(fmt_drag, poly_order, NV);
     char fileNm[sz + 1]; // ensures no buffer overflow
     snprintf(fileNm, sizeof(fileNm), fmt_drag, poly_order, NV);
     gkyl_grid_sub_array_write(&phase_grid, &phase_range, 0, drag_coeff_ho, fileNm);
     snprintf(fileNm, sizeof(fileNm), fmt_diff, poly_order, NV);
     gkyl_grid_sub_array_write(&phase_grid, &phase_range, 0, diff_coeff_ho, fileNm);
   } else {
-    int sz = gkyl_calc_strlen(fmt_drag, NV);
+    int sz = gkyl_calc_strlen(fmt_drag, poly_order, NV);
     char fileNm[sz + 1]; // ensures no buffer overflow
     snprintf(fileNm, sizeof(fileNm), fmt_drag, poly_order, NV);
     gkyl_grid_sub_array_write(&phase_grid, &phase_range, 0, drag_coeff, fileNm);
@@ -473,6 +473,8 @@ test_1x3v(int poly_order, int NV, bool use_gpu)
   gkyl_array_release(drag_coeff_ho);
   gkyl_array_release(diff_coeff_ho);
 
+  gkyl_proj_on_basis_release(proj_gamma);
+  gkyl_proj_on_basis_release(proj_lte);
   gkyl_proj_maxwellian_pots_on_basis_release(pot_slvr);
   gkyl_fpo_vlasov_coeff_recovery_release(coeff_recovery);
 }

@@ -427,6 +427,9 @@ gkyl_proj_maxwellian_pots_on_basis_release(gkyl_proj_maxwellian_pots_on_basis *u
 
     gkyl_cart_modal_basis_release_cu(up->surf_basis_dev);
 
+    gkyl_cu_free(up->p2c_qidx);
+    gkyl_cu_free(up->surf2c_qidx);
+
     gkyl_array_release(up->conf_ordinates);
     gkyl_array_release(up->conf_weights);
     gkyl_array_release(up->conf_basis_at_ords);

@@ -296,6 +296,8 @@ test_1x3v_square(int poly_order, int NV, bool use_gpu)
   struct gkyl_mom_fpo_vlasov_auxfields fpo_mom_auxfields = {.a = drag_coeff, .D = diff_coeff};
   gkyl_mom_fpo_vlasov_set_auxfields(fpo_mom_type, fpo_mom_auxfields);
   struct gkyl_mom_calc *fpo_mom_calc = gkyl_mom_calc_new(&phase_grid, fpo_mom_type, use_gpu);
+  // The calculator holds its own reference to the moment type.
+  gkyl_mom_type_release(fpo_mom_type);
 
   // Initialize updater to compute boundary corrections
   double v_bounds[2 * GKYL_MAX_DIM];
@@ -616,6 +618,8 @@ test_1x3v_bump(int poly_order, int NV, bool use_gpu)
   struct gkyl_mom_fpo_vlasov_auxfields fpo_mom_auxfields = {.a = drag_coeff, .D = diff_coeff};
   gkyl_mom_fpo_vlasov_set_auxfields(fpo_mom_type, fpo_mom_auxfields);
   struct gkyl_mom_calc *fpo_mom_calc = gkyl_mom_calc_new(&phase_grid, fpo_mom_type, use_gpu);
+  // The calculator holds its own reference to the moment type.
+  gkyl_mom_type_release(fpo_mom_type);
 
   // Initialize updater to compute boundary corrections
   double v_bounds[2 * GKYL_MAX_DIM];
