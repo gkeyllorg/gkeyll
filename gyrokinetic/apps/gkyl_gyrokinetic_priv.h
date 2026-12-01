@@ -1628,6 +1628,10 @@ struct gk_neut_species {
       struct gkyl_array *diffusion_recycling_flux_tmp; // One impacting-species contribution.
       struct gkyl_array *diffusion_moment_ratio; // Conserved moments divided by density.
       struct gkyl_array *diffusion_vt_sq; // Neutral T_n/m_n in the D numerator.
+      double diffusion_temp_exp; // Closure exponent g: Gamma = -(T^(1-g)/nu) grad(rho T^g).
+      struct gkyl_array *diffusion_temp_pow; // T^g, with ghosts mirrored at bc_sets_ghosts edges.
+      struct gkyl_array *diffusion_temp_pow_max; // Per-cell nodal max of T^g, for the CFL rate.
+      struct gkyl_array *diffusion_pressure; // Diffused field rho T^g.
       // Prescribed neutral temperature T_n = w*T_cold + (1-w)*f*T_i
       // (temp_model). All NULL when the model is disabled; ion weight NULL
       // when w = 1 everywhere.

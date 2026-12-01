@@ -78,6 +78,9 @@ zero_flux_ghost_cu_ker(
       dir, (const double *)gkyl_array_cfetch(density, sloc),
       (double *)gkyl_array_fetch(density, gloc)
     );
+    if (!tensor) {
+      continue;
+    }
     const double *Kskin = (const double *)gkyl_array_cfetch(tensor, sloc);
     double *Kghost = (double *)gkyl_array_fetch(tensor, gloc);
     for (int k = 0; k < nK; ++k) {
@@ -93,7 +96,7 @@ gk_neut_fluid_diffusion_zero_flux_ghost_cu(
 )
 {
   zero_flux_ghost_cu_ker<<<ghost->nblocks, ghost->nthreads>>>(
-    cdim, dir, skin_idx_dir, *local_ext, *ghost, density->on_dev, tensor->on_dev
+    cdim, dir, skin_idx_dir, *local_ext, *ghost, density->on_dev, tensor ? tensor->on_dev : 0
   );
 }
 
@@ -137,8 +140,9 @@ gk_neut_fluid_recycling_source_cu(
 
 __global__ static void
 diffusion_floor_cu_ker(
-  int cdim, double nu_min, struct gkyl_range range, const struct gkyl_array *vt_sq,
-  const struct gkyl_array *nu, struct gkyl_array *D
+  int cdim, double nu_min, double temp_exp, struct gkyl_range range, const struct gkyl_array *vt_sq,
+  const struct gkyl_array *nu, struct gkyl_array *D, struct gkyl_array *temp_pow,
+  struct gkyl_array *temp_pow_max
 )
 {
   int idx[GKYL_MAX_CDIM];
@@ -150,25 +154,32 @@ diffusion_floor_cu_ker(
     const double *vt = (const double *)gkyl_array_cfetch(vt_sq, loc);
     const double *nup = (const double *)gkyl_array_cfetch(nu, loc);
     double *Dp = (double *)gkyl_array_fetch(D, loc);
-    double nodes[8 * GKYL_MAX_CDIM] = {0.0}, Dnodal[8] = {0.0};
+    double nodes[8 * GKYL_MAX_CDIM] = {0.0}, Dnodal[8] = {0.0}, Pnodal[8] = {0.0};
     nl_list[cdim].nl[1](nodes);
+    double pmax = 0.0;
     for (int q = 0; q < nb; ++q) {
-      double vtq = eve_list[cdim].ev[1](&nodes[q * cdim], vt);
+      double vtq = fmax(eve_list[cdim].ev[1](&nodes[q * cdim], vt), 0.0);
       double nuq = eve_list[cdim].ev[1](&nodes[q * cdim], nup);
-      Dnodal[q] = fmax(vtq, 0.0) / fmax(nuq, nu_min);
+      Dnodal[q] = pow(vtq, 1.0 - temp_exp) / fmax(nuq, nu_min);
+      Pnodal[q] = pow(vtq, temp_exp);
+      pmax = fmax(pmax, Pnodal[q]);
     }
     n2m_list[cdim].n2m[1](Dnodal, Dp);
+    n2m_list[cdim].n2m[1](Pnodal, (double *)gkyl_array_fetch(temp_pow, loc));
+    ((double *)gkyl_array_fetch(temp_pow_max, loc))[0] = pmax;
   }
 }
 
 void
 gk_neut_fluid_diffusion_floor_cu(
-  int cdim, double nu_min, const struct gkyl_range *range, const struct gkyl_array *vt_sq,
-  const struct gkyl_array *nu, struct gkyl_array *D
+  int cdim, double nu_min, double temp_exp, const struct gkyl_range *range,
+  const struct gkyl_array *vt_sq, const struct gkyl_array *nu, struct gkyl_array *D,
+  struct gkyl_array *temp_pow, struct gkyl_array *temp_pow_max
 )
 {
   diffusion_floor_cu_ker<<<range->nblocks, range->nthreads>>>(
-    cdim, nu_min, *range, vt_sq->on_dev, nu->on_dev, D->on_dev
+    cdim, nu_min, temp_exp, *range, vt_sq->on_dev, nu->on_dev, D->on_dev, temp_pow->on_dev,
+    temp_pow_max->on_dev
   );
 }
 

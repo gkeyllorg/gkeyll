@@ -189,7 +189,9 @@ eval_ion_upar(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fo
 // Weight of the cold (recycled) neutral temperature: 1 at the SOL
 // targets, decaying over Tn_cold_width along z, and 0 in the core.
 static void
-eval_neut_cold_weight(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *vctx)
+eval_neut_cold_weight(
+  double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *vctx
+)
 {
   struct d3d_neut_ctx *ctx = vctx;
   const double z = xn[1];
@@ -197,8 +199,8 @@ eval_neut_cold_weight(double t, const double *GKYL_RESTRICT xn, double *GKYL_RES
     fout[0] = 0.0;
     return;
   }
-  const double w = exp(-(z - ctx->z_min) / ctx->Tn_cold_width) +
-                   exp(-(ctx->z_max - z) / ctx->Tn_cold_width);
+  const double w =
+    exp(-(z - ctx->z_min) / ctx->Tn_cold_width) + exp(-(ctx->z_max - z) / ctx->Tn_cold_width);
   fout[0] = fmin(w, 1.0);
 }
 
@@ -433,28 +435,30 @@ main(int argc, char **argv)
         .num_react = 2,
         .write_diagnostics = true,
         .react_type =
-          {{
-             .react_id = GKYL_REACT_IZ,
-             .type_self = GKYL_SELF_ELC,
-             .ion_id = GKYL_ION_H,
-             .elc_nm = "elc",
-             .ion_nm = "ion",
-             .donor_nm = "D0",
-             .charge_state = 0,
-             .ion_mass = ctx.mi,
-             .elc_mass = ctx.me,
-           },
-           {
-             .react_id = GKYL_REACT_RECOMB,
-             .type_self = GKYL_SELF_ELC,
-             .ion_id = GKYL_ION_H,
-             .elc_nm = "elc",
-             .ion_nm = "ion",
-             .recvr_nm = "D0",
-             .charge_state = 0,
-             .ion_mass = ctx.mi,
-             .elc_mass = ctx.me,
-           }},
+          {
+            {
+              .react_id = GKYL_REACT_IZ,
+              .type_self = GKYL_SELF_ELC,
+              .ion_id = GKYL_ION_H,
+              .elc_nm = "elc",
+              .ion_nm = "ion",
+              .donor_nm = "D0",
+              .charge_state = 0,
+              .ion_mass = ctx.mi,
+              .elc_mass = ctx.me,
+            },
+            {
+              .react_id = GKYL_REACT_RECOMB,
+              .type_self = GKYL_SELF_ELC,
+              .ion_id = GKYL_ION_H,
+              .elc_nm = "elc",
+              .ion_nm = "ion",
+              .recvr_nm = "D0",
+              .charge_state = 0,
+              .ion_mass = ctx.mi,
+              .elc_mass = ctx.me,
+            },
+          },
       },
     .source =
       {
@@ -472,10 +476,12 @@ main(int argc, char **argv)
           },
       },
     .bcs =
-      {{.dir = 0, .edge = GKYL_LOWER_EDGE, .type = GKYL_BC_GK_SPECIES_ABSORB},
-       {.dir = 0, .edge = GKYL_UPPER_EDGE, .type = GKYL_BC_GK_SPECIES_ABSORB},
-       {.dir = 1, .edge = GKYL_LOWER_EDGE, .type = GKYL_BC_GK_SPECIES_SHEATH_CONDUCTING},
-       {.dir = 1, .edge = GKYL_UPPER_EDGE, .type = GKYL_BC_GK_SPECIES_SHEATH_CONDUCTING}},
+      {
+        {.dir = 0, .edge = GKYL_LOWER_EDGE, .type = GKYL_BC_GK_SPECIES_ABSORB},
+        {.dir = 0, .edge = GKYL_UPPER_EDGE, .type = GKYL_BC_GK_SPECIES_ABSORB},
+        {.dir = 1, .edge = GKYL_LOWER_EDGE, .type = GKYL_BC_GK_SPECIES_SHEATH_CONDUCTING},
+        {.dir = 1, .edge = GKYL_UPPER_EDGE, .type = GKYL_BC_GK_SPECIES_SHEATH_CONDUCTING},
+      },
     .num_diag_moments = 9,
     .diag_moments =
       {GKYL_F_MOMENT_HAMILTONIAN, GKYL_F_MOMENT_BIMAXWELLIAN, GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1,
@@ -514,37 +520,39 @@ main(int argc, char **argv)
         .num_react = 3,
         .write_diagnostics = true,
         .react_type =
-          {{
-             .react_id = GKYL_REACT_IZ,
-             .type_self = GKYL_SELF_ION,
-             .ion_id = GKYL_ION_H,
-             .elc_nm = "elc",
-             .ion_nm = "ion",
-             .donor_nm = "D0",
-             .charge_state = 0,
-             .ion_mass = ctx.mi,
-             .elc_mass = ctx.me,
-           },
-           {
-             .react_id = GKYL_REACT_RECOMB,
-             .type_self = GKYL_SELF_ION,
-             .ion_id = GKYL_ION_H,
-             .elc_nm = "elc",
-             .ion_nm = "ion",
-             .recvr_nm = "D0",
-             .charge_state = 0,
-             .ion_mass = ctx.mi,
-             .elc_mass = ctx.me,
-           },
-           {
-             .react_id = GKYL_REACT_CX,
-             .type_self = GKYL_SELF_ION,
-             .ion_id = GKYL_ION_H,
-             .ion_nm = "ion",
-             .partner_nm = "D0",
-             .ion_mass = ctx.mi,
-             .partner_mass = ctx.mi,
-           }},
+          {
+            {
+              .react_id = GKYL_REACT_IZ,
+              .type_self = GKYL_SELF_ION,
+              .ion_id = GKYL_ION_H,
+              .elc_nm = "elc",
+              .ion_nm = "ion",
+              .donor_nm = "D0",
+              .charge_state = 0,
+              .ion_mass = ctx.mi,
+              .elc_mass = ctx.me,
+            },
+            {
+              .react_id = GKYL_REACT_RECOMB,
+              .type_self = GKYL_SELF_ION,
+              .ion_id = GKYL_ION_H,
+              .elc_nm = "elc",
+              .ion_nm = "ion",
+              .recvr_nm = "D0",
+              .charge_state = 0,
+              .ion_mass = ctx.mi,
+              .elc_mass = ctx.me,
+            },
+            {
+              .react_id = GKYL_REACT_CX,
+              .type_self = GKYL_SELF_ION,
+              .ion_id = GKYL_ION_H,
+              .ion_nm = "ion",
+              .partner_nm = "D0",
+              .ion_mass = ctx.mi,
+              .partner_mass = ctx.mi,
+            },
+          },
       },
     .source =
       {
@@ -562,10 +570,12 @@ main(int argc, char **argv)
           },
       },
     .bcs =
-      {{.dir = 0, .edge = GKYL_LOWER_EDGE, .type = GKYL_BC_GK_SPECIES_ABSORB},
-       {.dir = 0, .edge = GKYL_UPPER_EDGE, .type = GKYL_BC_GK_SPECIES_ABSORB},
-       {.dir = 1, .edge = GKYL_LOWER_EDGE, .type = GKYL_BC_GK_SPECIES_SHEATH_CONDUCTING},
-       {.dir = 1, .edge = GKYL_UPPER_EDGE, .type = GKYL_BC_GK_SPECIES_SHEATH_CONDUCTING}},
+      {
+        {.dir = 0, .edge = GKYL_LOWER_EDGE, .type = GKYL_BC_GK_SPECIES_ABSORB},
+        {.dir = 0, .edge = GKYL_UPPER_EDGE, .type = GKYL_BC_GK_SPECIES_ABSORB},
+        {.dir = 1, .edge = GKYL_LOWER_EDGE, .type = GKYL_BC_GK_SPECIES_SHEATH_CONDUCTING},
+        {.dir = 1, .edge = GKYL_UPPER_EDGE, .type = GKYL_BC_GK_SPECIES_SHEATH_CONDUCTING},
+      },
     .num_diag_moments = 9,
     .diag_moments =
       {GKYL_F_MOMENT_HAMILTONIAN, GKYL_F_MOMENT_BIMAXWELLIAN, GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1,
@@ -614,9 +624,8 @@ main(int argc, char **argv)
       },
     .diffusion =
       {
-        // Construct D_n = (T_n/m_n)/(n_e <sigma v>_cx) from the neutral
-        // temperature and the production CX rate, and advance diffusion with
-        // the matrix-free backward-Euler solver.
+        // Pressure diffusion, Gamma = -grad(n_n T_n)/(m_n n_e <sigma v>_cx), advanced
+        // with the matrix-free backward-Euler solver.
         .use_reaction_rates = true,
         .write_diagnostics = true,
         .is_implicit = true,
@@ -631,38 +640,40 @@ main(int argc, char **argv)
         .write_diagnostics = true,
         .num_react = 3,
         .react_type =
-          {{
-             .react_id = GKYL_REACT_CX,
-             .type_self = GKYL_SELF_PARTNER,
-             .ion_id = GKYL_ION_D,
-             .elc_nm = "elc",
-             .ion_nm = "ion",
-             .partner_nm = "D0",
-             .ion_mass = ctx.mi,
-             .partner_mass = ctx.mi,
-           },
-           {
-             .react_id = GKYL_REACT_IZ,
-             .type_self = GKYL_SELF_DONOR,
-             .ion_id = GKYL_ION_H,
-             .elc_nm = "elc",
-             .ion_nm = "ion",
-             .donor_nm = "D0",
-             .charge_state = 0,
-             .ion_mass = ctx.mi,
-             .elc_mass = ctx.me,
-           },
-           {
-             .react_id = GKYL_REACT_RECOMB,
-             .type_self = GKYL_SELF_RECVR,
-             .ion_id = GKYL_ION_H,
-             .elc_nm = "elc",
-             .ion_nm = "ion",
-             .recvr_nm = "D0",
-             .charge_state = 0,
-             .ion_mass = ctx.mi,
-             .elc_mass = ctx.me,
-           }},
+          {
+            {
+              .react_id = GKYL_REACT_CX,
+              .type_self = GKYL_SELF_PARTNER,
+              .ion_id = GKYL_ION_D,
+              .elc_nm = "elc",
+              .ion_nm = "ion",
+              .partner_nm = "D0",
+              .ion_mass = ctx.mi,
+              .partner_mass = ctx.mi,
+            },
+            {
+              .react_id = GKYL_REACT_IZ,
+              .type_self = GKYL_SELF_DONOR,
+              .ion_id = GKYL_ION_H,
+              .elc_nm = "elc",
+              .ion_nm = "ion",
+              .donor_nm = "D0",
+              .charge_state = 0,
+              .ion_mass = ctx.mi,
+              .elc_mass = ctx.me,
+            },
+            {
+              .react_id = GKYL_REACT_RECOMB,
+              .type_self = GKYL_SELF_RECVR,
+              .ion_id = GKYL_ION_H,
+              .elc_nm = "elc",
+              .ion_nm = "ion",
+              .recvr_nm = "D0",
+              .charge_state = 0,
+              .ion_mass = ctx.mi,
+              .elc_mass = ctx.me,
+            },
+          },
       },
     // Recycled atoms are cold near the targets and heat toward a fraction of
     // T_i by charge exchange away from them.

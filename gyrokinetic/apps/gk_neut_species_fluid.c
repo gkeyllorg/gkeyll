@@ -115,6 +115,9 @@ gk_neut_species_fluid_diffusion_zero_flux_ghost(
     app->basis.flip_odd_sign(
       dir, gkyl_array_cfetch(density, skin_loc), gkyl_array_fetch(density, ghost_loc)
     );
+    if (!tensor) {
+      continue;
+    }
     const double *K_skin = gkyl_array_cfetch(tensor, skin_loc);
     double *K_ghost = gkyl_array_fetch(tensor, ghost_loc);
     for (int k = 0; k < nK; ++k) {
@@ -244,9 +247,10 @@ gk_neut_species_fluid_diffusion_bc_ghosts(
   for (int dir = 0; dir < app->cdim; ++dir) {
     for (int e = 0; e < 2; ++e) {
       const enum gkyl_edge_loc edge = e == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE;
-      const struct gkyl_gyrokinetic_bc *bc =
-        e == 0 ? &species->lower_bc[dir] : &species->upper_bc[dir];
-      const struct gkyl_range *ghost = gk_neut_species_fluid_bc_ghost_range(app, species, dir, edge);
+      const struct gkyl_gyrokinetic_bc *bc = e == 0 ? &species->lower_bc[dir] :
+                                                      &species->upper_bc[dir];
+      const struct gkyl_range *ghost =
+        gk_neut_species_fluid_bc_ghost_range(app, species, dir, edge);
       if (bc->type == GKYL_BC_GK_SPECIES_RECYCLE) {
         gk_neut_species_fluid_diffusion_zero_flux_ghost(
           app, species, dir, edge, ghost, density, species->diffusion_tensor
@@ -283,8 +287,8 @@ gk_neut_species_fluid_diffusion_add_recycling(
   for (int dir = 0; dir < app->cdim; ++dir) {
     for (int e = 0; e < 2; ++e) {
       const enum gkyl_edge_loc edge = e == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE;
-      const struct gkyl_gyrokinetic_bc *bc =
-        e == 0 ? &species->lower_bc[dir] : &species->upper_bc[dir];
+      const struct gkyl_gyrokinetic_bc *bc = e == 0 ? &species->lower_bc[dir] :
+                                                      &species->upper_bc[dir];
       if (bc->type == GKYL_BC_GK_SPECIES_RECYCLE) {
         const struct gkyl_range *ghost =
           gk_neut_species_fluid_bc_ghost_range(app, species, dir, edge);
@@ -451,6 +455,113 @@ fluid_diffusion_vt_sq(gkyl_gyrokinetic_app *app, struct gk_neut_species *species
   return species->diffusion_vt_sq;
 }
 
+// Reaction-rate coefficient D = T^(1-g)/max(nu, nu_min) with nu = ne*<sigma v>_cx, and T^g
+// (ghosts synced and mirrored at boundaries that fill their own ghosts).
+static void
+fluid_diffusion_calc_coeff(gkyl_gyrokinetic_app *app, struct gk_neut_species *species)
+{
+  struct gk_react *react = &species->react_neut;
+  int iz_idx = species->ionization_react_idx;
+  int cx_idx = species->diffusion_cx_react_idx;
+  const struct gkyl_array *vt_sq_D = fluid_diffusion_vt_sq(app, species);
+  struct gk_species *elc = &app->species[react->elc_idx[iz_idx]];
+
+  // Evaluate <sigma v>_cx for the diffusion closure independently of the
+  // neutral-density guard used by the reaction source.
+  gkyl_dg_cx_coll_rate(
+    react->cx[cx_idx], app->species[react->ion_idx[cx_idx]].lte.moms.marr, species->lte.moms.marr,
+    react->upar_ion[cx_idx], species->diffusion_coeff
+  );
+  // denominator = ne*<sigma v>_cx.
+  gkyl_dg_mul_op_range(
+    &app->basis, 0, species->diffusion_moment_ratio, 0, elc->lte.moms.marr, 0,
+    species->diffusion_coeff, &species->local
+  );
+
+  // Construct D at the p1 interpolation nodes. Flooring the collision
+  // frequency at every node (rather than only its cell average) prevents
+  // a positive average with a negative/near-zero within-cell value from
+  // producing an unbounded diffusion coefficient. A multilinear p1 field
+  // that is positive at every vertex is positive throughout the cell.
+  const double nu_min = species->info.diffusion.min_collision_frequency;
+  const double g = species->diffusion_temp_exp;
+#ifdef GKYL_HAVE_CUDA
+  if (app->use_gpu) {
+    gk_neut_fluid_diffusion_floor_cu(
+      app->cdim, nu_min, g, &species->local, vt_sq_D, species->diffusion_moment_ratio,
+      species->diffusion_coeff, species->diffusion_temp_pow, species->diffusion_temp_pow_max
+    );
+  } else
+#endif
+  {
+    double nodes[8 * GKYL_MAX_CDIM] = {0.0}, D_nodal[8] = {0.0}, P_nodal[8] = {0.0};
+    app->basis.node_list(nodes);
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &species->local);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&species->local, iter.idx);
+      const double *vt_sq = gkyl_array_cfetch(vt_sq_D, loc);
+      const double *nu = gkyl_array_cfetch(species->diffusion_moment_ratio, loc);
+      double P_max = 0.0;
+      for (int q = 0; q < app->basis.num_basis; ++q) {
+        double vtq = fmax(app->basis.eval_expand(&nodes[q * app->cdim], vt_sq), 0.0);
+        double nuq = app->basis.eval_expand(&nodes[q * app->cdim], nu);
+        D_nodal[q] = pow(vtq, 1.0 - g) / fmax(nuq, nu_min);
+        P_nodal[q] = pow(vtq, g);
+        P_max = fmax(P_max, P_nodal[q]);
+      }
+      app->basis.nodal_to_modal(D_nodal, gkyl_array_fetch(species->diffusion_coeff, loc));
+      app->basis.nodal_to_modal(P_nodal, gkyl_array_fetch(species->diffusion_temp_pow, loc));
+      double *P_max_p = gkyl_array_fetch(species->diffusion_temp_pow_max, loc);
+      P_max_p[0] = P_max;
+    }
+  }
+
+  gkyl_comm_array_per_sync(
+    species->comm, &species->local, &species->local_ext, species->num_periodic_dir,
+    species->periodic_dirs, species->diffusion_temp_pow
+  );
+  gkyl_comm_array_sync(
+    species->comm, &species->local, &species->local_ext, species->diffusion_temp_pow
+  );
+  // Mirrored T^g makes rho T^g inherit the rho ghost conditions: R(rho T^g) for zero flux,
+  // a face trace of rho_b T^g for Dirichlet.
+  const int par_dir = app->cdim - 1;
+  for (int dir = 0; dir < app->cdim; ++dir) {
+    for (int e = 0; e < 2; ++e) {
+      const enum gkyl_edge_loc edge = e == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE;
+      const struct gkyl_gyrokinetic_bc *bc = e == 0 ? &species->lower_bc[dir] :
+                                                      &species->upper_bc[dir];
+      const bool dirichlet = dir == par_dir && (e == 0 ? species->info.diffusion.lower_bc_type :
+                                                         species->info.diffusion.upper_bc_type) ==
+                                                 GKYL_NEUT_FLUID_DIFFUSION_DIRICHLET;
+      if (bc->type == GKYL_BC_GK_SPECIES_RECYCLE || bc->type == GKYL_BC_GK_SPECIES_ABSORB ||
+          dirichlet) {
+        gk_neut_species_fluid_diffusion_zero_flux_ghost(
+          app, species, dir, edge, gk_neut_species_fluid_bc_ghost_range(app, species, dir, edge),
+          species->diffusion_temp_pow, 0
+        );
+      }
+    }
+  }
+}
+
+// Diffused field q = rho T^g, including ghosts; rho itself for constant-D diffusion.
+static struct gkyl_array *
+fluid_diffusion_pressure(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *species, struct gkyl_array *rho
+)
+{
+  if (!species->diffusion_pressure) {
+    return rho;
+  }
+  gkyl_dg_mul_op_range(
+    &app->basis, 0, species->diffusion_pressure, 0, rho, 0, species->diffusion_temp_pow,
+    &species->local_ext
+  );
+  return species->diffusion_pressure;
+}
+
 static double
 gk_neut_species_fluid_rhs_dynamic(
   gkyl_gyrokinetic_app *app, struct gk_neut_species *species, const struct gkyl_array *fin,
@@ -468,66 +579,7 @@ gk_neut_species_fluid_rhs_dynamic(
   struct timespec wst = gkyl_wall_clock();
   if (species->has_diffusion && !species->implicit_diffusion) {
     if (species->use_reaction_rate_diffusion) {
-      struct gk_react *react = &species->react_neut;
-      int iz_idx = species->ionization_react_idx;
-      int cx_idx = species->diffusion_cx_react_idx;
-      const struct gkyl_array *vt_sq_D = fluid_diffusion_vt_sq(app, species);
-      struct gk_species *elc = &app->species[react->elc_idx[iz_idx]];
-
-      // Evaluate <sigma v>_cx for the diffusion closure independently of the
-      // neutral-density guard used by the reaction source.
-      gkyl_dg_cx_coll_rate(
-        react->cx[cx_idx], app->species[react->ion_idx[cx_idx]].lte.moms.marr,
-        species->lte.moms.marr, react->upar_ion[cx_idx], species->diffusion_coeff
-      );
-
-      // denominator = ne*<sigma v>_cx.
-      gkyl_dg_mul_op_range(
-        &app->basis, 0, species->diffusion_moment_ratio, 0, elc->lte.moms.marr, 0,
-        species->diffusion_coeff, &species->local
-      );
-
-      // Construct D at the p1 interpolation nodes. Flooring the collision
-      // frequency at every node (rather than only its cell average) prevents
-      // a positive average with a negative/near-zero within-cell value from
-      // producing an unbounded diffusion coefficient. A multilinear p1 field
-      // that is positive at every vertex is positive throughout the cell.
-      const double nu_min = species->info.diffusion.min_collision_frequency;
-      if (nu_min > 0.0) {
-#ifdef GKYL_HAVE_CUDA
-        if (app->use_gpu) {
-          gk_neut_fluid_diffusion_floor_cu(
-            app->cdim, nu_min, &species->local, vt_sq_D,
-            species->diffusion_moment_ratio, species->diffusion_coeff
-          );
-        } else
-#endif
-        {
-          double nodes[8 * GKYL_MAX_CDIM] = {0.0};
-          double D_nodal[8] = {0.0};
-          app->basis.node_list(nodes);
-          struct gkyl_range_iter iter;
-          gkyl_range_iter_init(&iter, &species->local);
-          while (gkyl_range_iter_next(&iter)) {
-            long loc = gkyl_range_idx(&species->local, iter.idx);
-            const double *vt_sq = gkyl_array_cfetch(vt_sq_D, loc);
-            const double *nu = gkyl_array_cfetch(species->diffusion_moment_ratio, loc);
-            double *D = gkyl_array_fetch(species->diffusion_coeff, loc);
-            for (int q = 0; q < app->basis.num_basis; ++q) {
-              double vt_sq_q = app->basis.eval_expand(&nodes[q * app->cdim], vt_sq);
-              double nu_q = app->basis.eval_expand(&nodes[q * app->cdim], nu);
-              D_nodal[q] = fmax(vt_sq_q, 0.0) / fmax(nu_q, nu_min);
-            }
-            app->basis.nodal_to_modal(D_nodal, D);
-          }
-        }
-      } else {
-        // With no floor requested, retain the original weak quotient.
-        gkyl_dg_div_op_range(
-          species->diffusion_div_mem, &app->basis, 0, species->diffusion_coeff, 0,
-          vt_sq_D, 0, species->diffusion_moment_ratio, &species->local
-        );
-      }
+      fluid_diffusion_calc_coeff(app, species);
 
       // The variable-coefficient surface terms read neighboring cells.
       // Populate coefficient ghosts independently of the state BC update.
@@ -588,9 +640,14 @@ gk_neut_species_fluid_rhs_dynamic(
     gk_neut_species_fluid_diffusion_bc_ghosts(app, species, species->diffusion_density, false);
 
     gkyl_dg_updater_conf_diffusion_advance(
-      species->diffusion_slvr, &species->local, species->diffusion_density,
+      species->diffusion_slvr, &species->local,
+      fluid_diffusion_pressure(app, species, species->diffusion_density),
       species->diffusion_cflrate, rhs
     );
+    if (species->diffusion_temp_pow_max) {
+      // K lacks the T^g factor that multiplies rho in the flux.
+      gkyl_array_scale_by_cell(species->diffusion_cflrate, species->diffusion_temp_pow_max);
+    }
     gkyl_array_accumulate_range(species->cflrate, 1.0, species->diffusion_cflrate, &species->local);
     gk_neut_species_fluid_diffusion_add_recycling(app, species, rhs, false);
 
@@ -713,54 +770,7 @@ static void
 fluid_diffusion_prepare_implicit(gkyl_gyrokinetic_app *app, struct gk_neut_species *species)
 {
   if (species->use_reaction_rate_diffusion) {
-    struct gk_react *react = &species->react_neut;
-    int iz_idx = species->ionization_react_idx;
-    int cx_idx = species->diffusion_cx_react_idx;
-    const struct gkyl_array *vt_sq_D = fluid_diffusion_vt_sq(app, species);
-    struct gk_species *elc = &app->species[react->elc_idx[iz_idx]];
-    gkyl_dg_cx_coll_rate(
-      react->cx[cx_idx], app->species[react->ion_idx[cx_idx]].lte.moms.marr, species->lte.moms.marr,
-      react->upar_ion[cx_idx], species->diffusion_coeff
-    );
-    gkyl_dg_mul_op_range(
-      &app->basis, 0, species->diffusion_moment_ratio, 0, elc->lte.moms.marr, 0,
-      species->diffusion_coeff, &species->local
-    );
-
-    const double nu_min = species->info.diffusion.min_collision_frequency;
-    if (nu_min > 0.0) {
-#ifdef GKYL_HAVE_CUDA
-      if (app->use_gpu) {
-        gk_neut_fluid_diffusion_floor_cu(
-          app->cdim, nu_min, &species->local, vt_sq_D,
-          species->diffusion_moment_ratio, species->diffusion_coeff
-        );
-      } else
-#endif
-      {
-        double nodes[8 * GKYL_MAX_CDIM] = {0.0}, D_nodal[8] = {0.0};
-        app->basis.node_list(nodes);
-        struct gkyl_range_iter iter;
-        gkyl_range_iter_init(&iter, &species->local);
-        while (gkyl_range_iter_next(&iter)) {
-          long loc = gkyl_range_idx(&species->local, iter.idx);
-          const double *vt_sq = gkyl_array_cfetch(vt_sq_D, loc);
-          const double *nu = gkyl_array_cfetch(species->diffusion_moment_ratio, loc);
-          double *D = gkyl_array_fetch(species->diffusion_coeff, loc);
-          for (int q = 0; q < app->basis.num_basis; ++q) {
-            double vtq = app->basis.eval_expand(&nodes[q * app->cdim], vt_sq);
-            double nuq = app->basis.eval_expand(&nodes[q * app->cdim], nu);
-            D_nodal[q] = fmax(vtq, 0.0) / fmax(nuq, nu_min);
-          }
-          app->basis.nodal_to_modal(D_nodal, D);
-        }
-      }
-    } else {
-      gkyl_dg_div_op_range(
-        species->diffusion_div_mem, &app->basis, 0, species->diffusion_coeff, 0,
-        vt_sq_D, 0, species->diffusion_moment_ratio, &species->local
-      );
-    }
+    fluid_diffusion_calc_coeff(app, species);
   }
 
   gkyl_dg_mul_op_range(
@@ -807,7 +817,8 @@ fluid_diffusion_apply_L(
   gkyl_array_clear(out, 0.0);
   gkyl_array_clear(species->diffusion_cflrate, 0.0);
   gkyl_dg_updater_conf_diffusion_advance(
-    species->diffusion_slvr, &species->local, rho, species->diffusion_cflrate, out
+    species->diffusion_slvr, &species->local, fluid_diffusion_pressure(app, species, rho),
+    species->diffusion_cflrate, out
   );
   // The recycled flux is independent of the neutral state, so it belongs to
   // the inhomogeneous part c of the affine operator L(rho)=L_h(rho)+c.
@@ -1075,6 +1086,11 @@ gk_neut_species_fluid_release_dynamic(
     if (ns->diffusion_vt_sq) {
       gkyl_array_release(ns->diffusion_vt_sq);
     }
+    if (ns->diffusion_temp_pow) {
+      gkyl_array_release(ns->diffusion_temp_pow);
+      gkyl_array_release(ns->diffusion_temp_pow_max);
+      gkyl_array_release(ns->diffusion_pressure);
+    }
     gkyl_dg_bin_op_mem_release(ns->diffusion_div_mem);
     gkyl_dg_updater_conf_diffusion_release(ns->diffusion_slvr);
   }
@@ -1172,6 +1188,14 @@ gk_neut_species_fluid_init_dynamic(
   ns->diffusion_recycling_flux_tmp = 0;
   ns->diffusion_moment_ratio = 0;
   ns->diffusion_vt_sq = 0;
+  ns->diffusion_temp_pow = 0;
+  ns->diffusion_temp_pow_max = 0;
+  ns->diffusion_pressure = 0;
+  const double closure_temp_exp[] = {
+    [GKYL_NEUT_FLUID_DIFFUSION_PRESSURE] = 1.0,
+    [GKYL_NEUT_FLUID_DIFFUSION_HELANDER] = 0.76,
+  };
+  ns->diffusion_temp_exp = closure_temp_exp[ns->info.diffusion.closure];
   ns->diffusion_div_mem = 0;
   ns->diffusion_slvr = 0;
   for (int k = 0; k < 2 * GKYL_MAX_CDIM; ++k) {
@@ -1242,9 +1266,9 @@ gk_neut_species_fluid_init_dynamic(
       for (int e = 0; e < 2; ++e) {
         const struct gkyl_gyrokinetic_bc *bc = e == 0 ? &ns->lower_bc[dir] : &ns->upper_bc[dir];
         const bool diffusion_dirichlet =
-          dir == par_dir && (e == 0 ? ns->info.diffusion.lower_bc_type :
-                                      ns->info.diffusion.upper_bc_type) ==
-                              GKYL_NEUT_FLUID_DIFFUSION_DIRICHLET;
+          dir == par_dir &&
+          (e == 0 ? ns->info.diffusion.lower_bc_type : ns->info.diffusion.upper_bc_type) ==
+            GKYL_NEUT_FLUID_DIFFUSION_DIRICHLET;
         bc_sets_ghosts[dir + e * cdim] = bc->type == GKYL_BC_GK_SPECIES_RECYCLE ||
                                          bc->type == GKYL_BC_GK_SPECIES_ABSORB ||
                                          diffusion_dirichlet;
@@ -1263,7 +1287,8 @@ gk_neut_species_fluid_init_dynamic(
       }
     }
     if (has_recycling) {
-      ns->diffusion_recycling_flux = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+      ns->diffusion_recycling_flux =
+        mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
       ns->diffusion_recycling_flux_tmp =
         mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
       gkyl_array_clear(ns->diffusion_recycling_flux, 0.0);
@@ -1282,7 +1307,15 @@ gk_neut_species_fluid_init_dynamic(
     if (ns->use_reaction_rate_diffusion) {
       assert(ns->ionization_react_idx >= 0);
       assert(ns->diffusion_cx_react_idx >= 0);
+      // D and T^g are computed nodally with the collision-frequency floor.
+      assert(ns->info.diffusion.min_collision_frequency > 0.0);
       ns->diffusion_vt_sq = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+      ns->diffusion_temp_pow = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+      ns->diffusion_temp_pow_max = mkarr(app->use_gpu, 1, app->local_ext.volume);
+      ns->diffusion_pressure = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+      gkyl_array_clear(ns->diffusion_temp_pow, 0.0);
+      gkyl_array_clear(ns->diffusion_temp_pow_max, 0.0);
+      gkyl_array_clear(ns->diffusion_pressure, 0.0);
     }
 
     ns->diffusion_moment_ratio = mkarr(app->use_gpu, ns->f->ncomp, ns->f->size);

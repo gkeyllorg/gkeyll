@@ -563,6 +563,16 @@ enum gkyl_gyrokinetic_neut_fluid_diffusion_bc_type {
   GKYL_NEUT_FLUID_DIFFUSION_DIRICHLET
 };
 
+// Closure for the reaction-rate diffusive mass flux,
+//   Gamma = -(T^(1-g)/nu) grad(rho T^g),  T = T_n/m_n,  nu = ne*<sigma v>_cx:
+//   PRESSURE: g = 1,    Gamma = -grad(rho T)/nu.
+//   HELANDER: g = 0.76, Gamma = -(T grad(rho) + 0.76 rho grad(T))/nu, the pressure plus
+//             thermal-force flux of Helander et al., Phys. Plasmas 1, 3174 (1994).
+enum gkyl_gyrokinetic_neut_fluid_diffusion_closure {
+  GKYL_NEUT_FLUID_DIFFUSION_PRESSURE = 0,
+  GKYL_NEUT_FLUID_DIFFUSION_HELANDER
+};
+
 // Parameters for diffusion of a fluid neutral species.
 struct gkyl_gyrokinetic_neut_fluid_diffusion {
   double D; // Constant diffusion coefficient.
@@ -575,13 +585,15 @@ struct gkyl_gyrokinetic_neut_fluid_diffusion {
   // implicit solve. Zero selects defaults of 1e-10 and 200.
   double implicit_tol;
   int implicit_max_iter;
-  // Compute D = (T_n/m_n)/(ne*<sigma v>_cx) from the neutral temperature,
+  // Compute the closure flux with nu = ne*<sigma v>_cx from the neutral temperature,
   // the IZ electron density and the CX rate. Requires one GKYL_REACT_IZ and
   // one GKYL_REACT_CX entry. See temp_model to prescribe T_n.
   bool use_reaction_rates;
-  // Minimum cell-average ne*<sigma v>_cx used in the diffusion denominator
-  // (units 1/s). A value of zero disables the floor.
+  // Minimum nodal ne*<sigma v>_cx used in the diffusion denominator
+  // (units 1/s). Must be > 0 with use_reaction_rates.
   double min_collision_frequency;
+  // Flux closure for reaction-rate diffusion (default PRESSURE).
+  enum gkyl_gyrokinetic_neut_fluid_diffusion_closure closure;
 
   // Density boundary conditions in the parallel direction (cdim-1). The
   // default is homogeneous diffusive flux. Dirichlet values are physical

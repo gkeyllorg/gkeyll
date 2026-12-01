@@ -10,7 +10,7 @@ void gk_neut_fluid_diffusion_dirichlet_ghost_cu(
   struct gkyl_array *tensor
 );
 
-// Zero diffusive flux: density ghost = R(skin), tensor ghost = -R(skin).
+// Zero diffusive flux: density ghost = R(skin), tensor ghost = -R(skin) (tensor may be NULL).
 void gk_neut_fluid_diffusion_zero_flux_ghost_cu(
   int cdim, int dir, int skin_idx_dir, const struct gkyl_range *local_ext,
   const struct gkyl_range *ghost, struct gkyl_array *density, struct gkyl_array *tensor
@@ -22,9 +22,11 @@ void gk_neut_fluid_recycling_source_cu(
   const struct gkyl_range *ghost, const struct gkyl_array *flux, struct gkyl_array *rhs
 );
 
+// Nodal D = T^(1-g)/max(nu, nu_min), T^g and its per-cell max.
 void gk_neut_fluid_diffusion_floor_cu(
-  int cdim, double nu_min, const struct gkyl_range *range, const struct gkyl_array *vt_sq,
-  const struct gkyl_array *nu, struct gkyl_array *D
+  int cdim, double nu_min, double temp_exp, const struct gkyl_range *range,
+  const struct gkyl_array *vt_sq, const struct gkyl_array *nu, struct gkyl_array *D,
+  struct gkyl_array *temp_pow, struct gkyl_array *temp_pow_max
 );
 
 void gk_neut_fluid_diffusion_vec_set_cu(
