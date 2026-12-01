@@ -6,10 +6,12 @@
 #include <gkyl_array_rio.h>
 #include <gkyl_array_rio_format_desc.h>
 #include <gkyl_block_topo.h>
+#include <gkyl_basis.h>
 #include <gkyl_dynvec.h>
 #include <gkyl_elem_type.h>
 #include <gkyl_lua_utils.h>
 #include <gkyl_lw_priv.h>
+#include <gkyl_mom_type.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
@@ -394,6 +396,23 @@ create_grid_ranges_lw(lua_State *L)
   return 2; // (range_ud, ext_range_ud)
 }
 
+// Preserve the ordinary comparison's absolute and symmetric-relative semantics.
+static bool
+coefficient_within_combined_tol(double baseline, double candidate, double abs_tol, double rel_tol)
+{
+  double diff = fabs(baseline - candidate);
+  if (!finite_double(baseline) || !finite_double(candidate) || !finite_double(diff)) {
+    return false;
+  }
+  if (diff <= abs_tol) {
+    return true;
+  }
+  double sum = fabs(baseline) + fabs(candidate);
+  double rel_diff = baseline == 0 || candidate == 0 || sum < DBL_MIN ? diff :
+                                                                       diff / fmin(sum, DBL_MAX);
+  return rel_diff <= rel_tol;
+}
+
 // Apply absolute and relative tolerances to each coefficient together.
 static bool
 array_within_combined_tol(
@@ -408,17 +427,7 @@ array_within_combined_tol(
     long loc = gkyl_range_idx(range, iter.idx);
     const double *av = gkyl_array_cfetch(a, loc), *bv = gkyl_array_cfetch(b, loc);
     for (int c = 0; c < a->ncomp; ++c) {
-      double diff = fabs(av[c] - bv[c]);
-      if (!finite_double(av[c]) || !finite_double(bv[c]) || !finite_double(diff)) {
-        return false;
-      }
-      if (diff <= abs_tol) {
-        continue;
-      }
-      double sum = fabs(av[c]) + fabs(bv[c]);
-      double rel_diff = av[c] == 0 || bv[c] == 0 || sum < DBL_MIN ? diff :
-                                                                    diff / fmin(sum, DBL_MAX);
-      if (rel_diff > rel_tol) {
+      if (!coefficient_within_combined_tol(av[c], bv[c], abs_tol, rel_tol)) {
         return false;
       }
     }
@@ -467,6 +476,119 @@ array_diff_lw(lua_State *L)
     lua_setfield(L, -2, "within_combined_tol");
   }
 
+  return 1;
+}
+
+// Compare each scalar modal block independently, using its baseline L2 norm.
+// For these orthonormal bases, ||candidate-baseline||_2 / ||baseline||_2
+// is the relative cellwise field norm; include the mean along with higher modes.
+// Returns (passed, worst_ratio, cell_indices, component), or (nil, reason).
+static int
+modal_field_diff_lw(lua_State *L)
+{
+  struct gkyl_array *baseline =
+    (*(struct array_lw **)luaL_checkudata(L, 1, ARRAY_METATABLE_NM))->arr;
+  struct gkyl_array *candidate =
+    (*(struct array_lw **)luaL_checkudata(L, 2, ARRAY_METATABLE_NM))->arr;
+  struct gkyl_rect_grid *grid =
+    &(*(struct rect_grid_lw **)luaL_checkudata(L, 3, RECT_GRID_METATABLE_NM))->grid;
+  const char *basis_type = luaL_checkstring(L, 4);
+  double order = luaL_checknumber(L, 5);
+  double abs_tol = luaL_checknumber(L, 6), rel_tol = luaL_checknumber(L, 7);
+  luaL_argcheck(L, finite_double(abs_tol) && abs_tol >= 0, 6, "invalid absolute tolerance");
+  luaL_argcheck(L, finite_double(rel_tol) && rel_tol >= 0, 7, "invalid relative tolerance");
+
+  // Validate before calling basis constructors, which assert on unsupported inputs.
+  if (grid->ndim < 1 || grid->ndim > 3 || !finite_double(order) || order < 0 || order > 3 ||
+      order != floor(order) ||
+      (strcmp(basis_type, "serendipity") && strcmp(basis_type, "tensor"))) {
+    lua_pushnil(L);
+    lua_pushliteral(L, "unsupported modal basis");
+    return 2;
+  }
+  struct gkyl_basis basis;
+  if (strcmp(basis_type, "tensor") == 0) {
+    gkyl_cart_modal_tensor(&basis, grid->ndim, (int)order);
+  } else {
+    gkyl_cart_modal_serendip(&basis, grid->ndim, (int)order);
+  }
+  int nghost[GKYL_MAX_DIM] = {0};
+  struct gkyl_range range, ext_range;
+  gkyl_create_grid_ranges(grid, nghost, &ext_range, &range);
+  int nb = basis.num_basis;
+  if (baseline->type != GKYL_DOUBLE || candidate->type != GKYL_DOUBLE ||
+      baseline->size != range.volume || candidate->size != baseline->size || !baseline->ncomp ||
+      baseline->ncomp != candidate->ncomp || baseline->ncomp % nb) {
+    lua_pushnil(L);
+    lua_pushliteral(L, "incompatible modal array layout");
+    return 2;
+  }
+
+  bool passed = true;
+  double worst = 0;
+  int worst_idx[GKYL_MAX_DIM] = {0}, worst_component = 0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&range, iter.idx);
+    const double *base = gkyl_array_cfetch(baseline, loc),
+                 *cand = gkyl_array_cfetch(candidate, loc);
+    for (int offset = 0; offset < baseline->ncomp; offset += nb) {
+      bool ordinary = true, finite = true;
+      double magnitude = 0;
+      for (int k = offset; k < offset + nb; ++k) {
+        finite = finite && finite_double(base[k]) && finite_double(cand[k]);
+        ordinary = ordinary && coefficient_within_combined_tol(base[k], cand[k], abs_tol, rel_tol);
+        magnitude = fmax(magnitude, fmax(fabs(base[k]), fabs(cand[k])));
+      }
+      if (ordinary) {
+        continue;
+      }
+
+      // Power-of-two scaling prevents overflow without changing the baseline denominator.
+      double ratio = infinite_double();
+      if (finite && magnitude > 0) {
+        int exponent;
+        frexp(magnitude, &exponent);
+        double base_norm = 0, diff_norm = 0;
+        for (int k = offset; k < offset + nb; ++k) {
+          double bv = scalbn(base[k], -exponent), cv = scalbn(cand[k], -exponent);
+          base_norm = hypot(base_norm, bv);
+          diff_norm = hypot(diff_norm, cv - bv);
+        }
+        if (base_norm > 0) {
+          ratio = diff_norm / base_norm;
+        }
+      }
+      // A zero tolerance cannot accept a nonzero error whose ratio underflows.
+      passed = passed && rel_tol > 0 && finite_double(ratio) && ratio <= rel_tol;
+      if (worst_component == 0 || ratio > worst) {
+        worst = ratio;
+        memcpy(worst_idx, iter.idx, grid->ndim * sizeof(int));
+        worst_component = offset / nb + 1;
+      }
+    }
+  }
+  lua_pushboolean(L, passed);
+  lua_pushnumber(L, worst);
+  lua_newtable(L);
+  for (int d = 0; d < grid->ndim; ++d) {
+    lua_pushinteger(L, worst_idx[d]);
+    lua_rawseti(L, -2, d + 1);
+  }
+  lua_pushinteger(L, worst_component);
+  return 4;
+}
+
+// Expose the canonical names and descriptions without a separate Lua catalog.
+static int
+moment_descriptions_lw(lua_State *L)
+{
+  lua_newtable(L);
+  for (int m = 0; m < GKYL_F_MOMENT_COUNT; ++m) {
+    lua_pushstring(L, gkyl_distribution_moments_descriptions[m]);
+    lua_setfield(L, -2, gkyl_distribution_moments_strs[m]);
+  }
   return 1;
 }
 
@@ -1310,6 +1432,8 @@ static struct luaL_Reg zero_array_funcs[] = {
   {"rectGridCmp", rect_grid_cmp_lw},
   {"createGridRanges", create_grid_ranges_lw},
   {"arrayDiff", array_diff_lw},
+  {"modalFieldDiff", modal_field_diff_lw},
+  {"momentDescriptions", moment_descriptions_lw},
   {"dynvecDiff", dynvec_diff_lw},
   {"scaledGyrokineticBalanceDiff", scaled_gyrokinetic_balance_diff_lw},
   {"scaledMomentDiff", scaled_moment_diff_lw},

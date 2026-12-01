@@ -1544,8 +1544,8 @@ local function scaledVlasovRetry(f1, g1, a1, a2, absTol, relTol)
    return passed, ratio
 end
 
--- Read the first dynvector metadata block (mass is needed for Hamiltonian momentum).
-local function readDynvecMetadata(path)
+-- Fields and dynvectors share the same versioned MessagePack header.
+local function readFileMetadata(path, dynvector)
    local file = io.open(path, "rb")
    if not file then return nil end
    local header = file:read(29)
@@ -1557,7 +1557,10 @@ local function readDynvecMetadata(path)
    local words = ffi.new("uint64_t[3]")
    ffi.copy(words, header:sub(6), 24)
    local len = tonumber(words[2])
-   if words[0] ~= 1 or words[1] ~= 2 or len <= 0 or len > size - 29 then
+   local fileType = tonumber(words[1])
+   local supported = dynvector and fileType == 2
+      or not dynvector and (fileType == 1 or fileType == 3)
+   if words[0] ~= 1 or not supported or len <= 0 or not size or len > size - 29 then
       file:close(); return nil
    end
    file:seek("set", 29)
@@ -1565,6 +1568,42 @@ local function readDynvecMetadata(path)
    file:close()
    local ok, meta = pcall(require("Lib.MessagePack").unpack, data)
    return ok and type(meta) == "table" and meta or nil
+end
+
+-- Require both a moment filename and a moment description: a species name alone
+-- must never admit a distribution or geometry field to this fallback.
+local momentDescriptions = G0.Zero.momentDescriptions()
+local function gyrokineticModalEligible(path, meta)
+   if not path:find("/gyrokinetic/", 1, true) or not meta then return false end
+   if path:match("_vcutsq_%d+%.gkyl$") then
+      return meta.Description == "Square of the velocity cutoff used in the gyrokinetic sheath BC."
+   end
+   for name, description in pairs(momentDescriptions) do
+      if path:match("[_%-]" .. name .. "_%d+%.gkyl$") then
+         return meta.Description == description
+            or meta.Description == "Velocity-space moment of the boundary flux."
+            or meta.Description == "Velocity-space moment of the neutral species source."
+            or (name == "M0M1M2parM2perp" and meta.Description ==
+               "M0M1M2PARM2PERP moments of the change in the distribution by the positivity shift.")
+      end
+   end
+   return false
+end
+
+local function modalGyrokineticRetry(f1, f2, g1, a1, a2, absTol, relTol)
+   if not f1:find("/gyrokinetic/", 1, true) then return nil end
+   local meta1, meta2 = readFileMetadata(f1), readFileMetadata(f2)
+   if not gyrokineticModalEligible(f1, meta1) or not gyrokineticModalEligible(f2, meta2) then
+      return nil
+   end
+   -- Unknown, nodal, or mismatched representations retain the ordinary result.
+   if meta1.value_form ~= "modal" or meta2.value_form ~= "modal"
+      or type(meta1.basis_type) ~= "string" or type(meta1.poly_order) ~= "number"
+      or meta1.basis_type ~= meta2.basis_type or meta1.poly_order ~= meta2.poly_order
+      or meta1.Description ~= meta2.Description or meta1.vdim ~= meta2.vdim then
+      return nil, "missing or incompatible modal metadata"
+   end
+   return G0.Zero.modalFieldDiff(a1, a2, g1, meta1.basis_type, meta1.poly_order, absTol, relTol)
 end
 
 -- Named GK moments only: legacy integrated_moms files no longer select this retry.
@@ -1587,7 +1626,7 @@ local function scaledGyrokineticIntegratedRetry(f1, f2, absTol, relTol)
    if not lfs.attributes(scaleFile) then return nil end
    local mass = 1
    if kind == "HamiltonianMoments" then
-      local meta = readDynvecMetadata(f1)
+      local meta = readFileMetadata(f1, true)
       if not meta or type(meta.mass) ~= "number" or meta.mass <= 0
          or meta.mass ~= meta.mass or meta.mass == math.huge then return nil end
       mass = meta.mass
@@ -1727,6 +1766,14 @@ local function compareFiles(f1, f2, absTol, relTol)
          if vlasovRatio then verboseLog("    ... Vlasov scale-aware retry unavailable: " .. vlasovRatio .. "\n") end
          local scaled, ratio = scaledGyrokineticRetry(f1, g1, a1, a2, relTol)
          if scaled then return true end
+         local modal, modalRatio, cell, component = modalGyrokineticRetry(f1, f2, g1, a1, a2, absTol, relTol)
+         if modal ~= nil then
+            local message = string.format("GK cellwise modal max_ratio=%.3g cell=(%s) component=%d",
+               modalRatio, table.concat(cell, ","), component)
+            verboseLog("    ... " .. message .. (modal and " (passed)\n" or " (failed)\n"))
+            return modal, not modal and message or nil
+         end
+         if modalRatio then verboseLog("    ... modal retry unavailable: " .. modalRatio .. "\n") end
          if scaled == false then
             return false, string.format("scale-aware max_ratio=%.3g", ratio)
          end
