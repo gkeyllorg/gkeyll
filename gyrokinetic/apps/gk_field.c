@@ -1,5 +1,6 @@
 #include <gkyl_alloc.h>
 #include <gkyl_array_ops.h>
+#include <gkyl_const.h>
 #include <gkyl_dg_eqn.h>
 #include <gkyl_position_map.h>
 #include <gkyl_util.h>
@@ -521,7 +522,7 @@ gk_field_new(struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app)
     gkf->is_em = gkf->is_em || (s->info.collisionless.type == GKYL_GK_COLLISIONLESS_EM);
   }
   if (gkf->is_em) {
-    assert(gkf->info.mu0 > 0.0);
+    gkf->mu0 = gkf->info.mu0 > 0.0 ? gkf->info.mu0 : GKYL_MU0;
     gkf->step_apar = gk_field_step_apar_enabled;
     gkf->em_combine_func = gk_field_combine_enabled;
     gkf->em_copy_func = gk_field_copy_range_enabled;

@@ -881,7 +881,7 @@ gk_field_fem_new_2x3x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
     // Compute the weights in front of the laplacian operator (metric x 1/mu0)
     for (int i = 0; i < app->cdim - 2 / app->cdim; i++) {
       gkyl_array_set_offset(
-        gkf->lapWeightAmpere, 1.0 / gkf->info.mu0, Jgij[i], i * app->basis.num_basis
+        gkf->lapWeightAmpere, 1.0 / gkf->mu0, Jgij[i], i * app->basis.num_basis
       );
     }
     gkyl_array_set(gkf->apar_energy_fac, -0.5, gkf->lapWeightAmpere);
