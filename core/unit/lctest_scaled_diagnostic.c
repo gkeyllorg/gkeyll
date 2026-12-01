@@ -163,6 +163,25 @@ test_scale_aware_comparison(void)
   write_vlasov_integrated("vlasov-imom-3v.gkyl", 5, 1e17, 1e30);
   write_vlasov_integrated("vlasov-imom-3v-base.gkyl", 5, 0, 1e30);
   write_vlasov_integrated("vlasov-imom-bad.gkyl", 4, nan_value, 1e30);
+  // Signed corrections use distribution moments; rates additionally need the actual timestep.
+  write_balance("gk-scale.gkyl", 4, (double[]){1e20, 0, 1e30, 1e30});
+  write_balance("gk-correction.gkyl", 4, (double[]){-1e10, 0, -1e20, -1e20});
+  write_balance("gk-pos-small.gkyl", 4, (double[]){-1e10, 1e17, -1e20, -1e20});
+  write_balance("gk-rate-small.gkyl", 4, (double[]){-1e10, 1e19, -1e20, -1e20});
+  write_balance("gk-rate-large.gkyl", 4, (double[]){-1e10, 1e21, -1e20, -1e20});
+  write_balance("gk-rate-energy.gkyl", 4, (double[]){-1e10, 1e19, -2e20, -1e20});
+  write_balance("gk-rate-bad.gkyl", 4, (double[]){-1e10, nan_value, -1e20, -1e20});
+  write_balance("gk-dt.gkyl", 1, (double[]){0.01});
+  write_balance("gk-dt-zero.gkyl", 1, (double[]){0});
+  write_balance("gk-ham.gkyl", 3, (double[]){-1e10, 0, -1e-7});
+  write_balance("gk-ham-small.gkyl", 3, (double[]){-1e10, 1e-8, -1e-7});
+  write_balance("gk-ham-large.gkyl", 3, (double[]){-1e10, 1e-5, -1e-7});
+  write_balance("gk-m1.gkyl", 1, (double[]){0});
+  write_balance("gk-m1-small.gkyl", 1, (double[]){1e19});
+  gkyl_dynvec wrong_time = gkyl_dynvec_new(GKYL_DOUBLE, 1);
+  gkyl_dynvec_append(wrong_time, 2, (double[]){0.01});
+  gkyl_dynvec_write(wrong_time, "gk-dt-wrong-time.gkyl");
+  gkyl_dynvec_release(wrong_time);
   double mixed_base[] = {2.080718738636528e19, -3.5479266818092526e-16};
   double mixed_close[] = {2.0807187386365293e19, 8.2912128896862711e-18};
   double mixed_far[] = {3.080718738636528e19, 8.2912128896862711e-18};
@@ -187,6 +206,8 @@ test_scale_aware_comparison(void)
   lua_State *L = luaL_newstate();
   luaL_openlibs(L);
   gkyl_zero_lw_openlibs(L);
+  lua_pushstring(L, old);
+  lua_setglobal(L, "repositoryRoot");
   int status = luaL_dostring(
     L,
     "local z=G0.Zero\n"
@@ -216,10 +237,23 @@ test_scale_aware_comparison(void)
     "assert(not z.scaledMomentDiff(mb,mt,'Maxwellian',1e-7,nil,nil,nil,g))\n"
     "assert(not z.arrayFinite(bad))\n"
     "assert(not z.scaledMomentDiff(b,bad,'M1',1e-7,n,p,nil,g))\n"
-    "assert(z.scaledIntegratedM1Diff('integrated-baseline.gkyl','integrated-small.gkyl',1e-7))\n"
-    "assert(not z.scaledIntegratedM1Diff('integrated-baseline.gkyl','integrated-large.gkyl',1e-7))\n"
-    "local ok,ratio=z.scaledIntegratedM1Diff('integrated-baseline.gkyl','integrated-nonfinite.gkyl',1e-7)\n"
+    "assert(z.scaledGyrokineticIntegratedDiff('integrated-baseline.gkyl','integrated-small.gkyl',1e-7))\n"
+    "assert(not z.scaledGyrokineticIntegratedDiff('integrated-baseline.gkyl','integrated-large.gkyl',1e-7))\n"
+    "local ok,ratio=z.scaledGyrokineticIntegratedDiff('integrated-baseline.gkyl','integrated-nonfinite.gkyl',1e-7)\n"
     "assert(ok==false and ratio==math.huge)\n"
+    "local function gk(c,dt) return z.scaledGyrokineticIntegratedDiff('gk-correction.gkyl',c,1e-7,'M0M1M2parM2perp','gk-scale.gkyl',dt,1,1e-12) end\n"
+    "assert(gk('gk-pos-small.gkyl'))\n"
+    "assert(not gk('gk-rate-small.gkyl'))\n"
+    "assert(gk('gk-rate-small.gkyl','gk-dt.gkyl'))\n"
+    "assert(not gk('gk-rate-large.gkyl','gk-dt.gkyl'))\n"
+    "assert(not gk('gk-rate-energy.gkyl','gk-dt.gkyl'))\n"
+    "assert(not gk('gk-rate-bad.gkyl','gk-dt.gkyl'))\n"
+    "assert(gk('gk-rate-small.gkyl','gk-dt-zero.gkyl')==nil)\n"
+    "assert(gk('gk-rate-small.gkyl','gk-dt-wrong-time.gkyl')==nil)\n"
+    "assert(gk('gk-rate-small.gkyl','missing.gkyl')==nil)\n"
+    "assert(z.scaledGyrokineticIntegratedDiff('gk-ham.gkyl','gk-ham-small.gkyl',1e-7,'HamiltonianMoments','gk-scale.gkyl','gk-dt.gkyl',2e-27,1e-12))\n"
+    "assert(not z.scaledGyrokineticIntegratedDiff('gk-ham.gkyl','gk-ham-large.gkyl',1e-7,'HamiltonianMoments','gk-scale.gkyl','gk-dt.gkyl',2e-27,1e-12))\n"
+    "assert(z.scaledGyrokineticIntegratedDiff('gk-m1.gkyl','gk-m1-small.gkyl',1e-7,'M1','gk-scale.gkyl','gk-dt.gkyl',1,1e-12))\n"
     "local _,vn=z.arrayNewFromFile('vlasov-M0.gkyl')\n"
     "local _,ve=z.arrayNewFromFile('vlasov-M2.gkyl')\n"
     "local _,vb=z.arrayNewFromFile('vlasov-M1.gkyl')\n"
@@ -265,6 +299,30 @@ test_scale_aware_comparison(void)
   );
   TEST_CHECK(status == 0);
   TEST_MSG("%s", status ? lua_tostring(L, -1) : "");
+  // Exercise the actual Lua filename dispatch, which previously skipped renamed diagnostics.
+  const char *dispatch =
+    "local f=assert(io.open(repositoryRoot..'/gkeyll/lua/Tool/runregression.lua'))\n"
+    "local src=f:read('*a'); f:close()\n"
+    "local helper=assert(src:match('(local function readDynvecMetadata.-)local function compareFiles'))\n"
+    "local retry=assert(loadstring('local lfs={attributes=function() return true end}\\n'..helper..'\\nreturn scaledGyrokineticIntegratedRetry'))()\n"
+    "local saved=G0.Zero.scaledGyrokineticIntegratedDiff\n"
+    "G0.Zero.scaledGyrokineticIntegratedDiff=function(...) return {...} end\n"
+    "local root='/tmp/gyrokinetic/test-ion'\n"
+    "local a=retry(root..'_integrated_M0M1M2parM2perp.gkyl','candidate',1e-12,1e-7)\n"
+    "assert(a[4]=='M0M1M2parM2perp' and a[5]==a[1] and a[6]==nil)\n"
+    "local b=retry(root..'_fdot_integrated_M1.gkyl','candidate',1e-12,1e-7)\n"
+    "assert(b[4]=='M1' and b[5]==root..'_integrated_M0M1M2parM2perp.gkyl' and b[6]=='/tmp/gyrokinetic/test-dt.gkyl')\n"
+    "local c=retry(root..'_positivity_integrated_M0M1M2parM2perp.gkyl','candidate',1e-12,1e-7)\n"
+    "assert(c[5]==root..'_integrated_M0M1M2parM2perp.gkyl' and c[6]==nil)\n"
+    "assert(retry(root..'_integrated_moms.gkyl','candidate',1e-12,1e-7)==nil)\n"
+    "assert(retry(root..'_integrated_M2.gkyl','candidate',1e-12,1e-7)==nil)\n"
+    "assert(retry('/tmp/vlasov/test-ion_integrated_M1.gkyl','candidate',1e-12,1e-7)==nil)\n"
+    "G0.Zero.scaledGyrokineticIntegratedDiff=saved\n";
+  status = luaL_dostring(L, dispatch);
+  TEST_CHECK(status == 0);
+  if (status != 0) {
+    TEST_MSG("%s", lua_tostring(L, -1));
+  }
   lua_close(L);
 
   remove("M0.gkyl");
@@ -309,6 +367,14 @@ test_scale_aware_comparison(void)
                                 "vlasov-imom-3v-base.gkyl", "vlasov-imom-bad.gkyl"};
   for (size_t i = 0; i < sizeof(vlasov_files) / sizeof(vlasov_files[0]); ++i) {
     remove(vlasov_files[i]);
+  }
+  const char *gk_files[] = {"gk-scale.gkyl",         "gk-correction.gkyl", "gk-pos-small.gkyl",
+                            "gk-rate-small.gkyl",    "gk-rate-large.gkyl", "gk-rate-energy.gkyl",
+                            "gk-rate-bad.gkyl",      "gk-dt.gkyl",         "gk-dt-zero.gkyl",
+                            "gk-dt-wrong-time.gkyl", "gk-ham.gkyl",        "gk-ham-small.gkyl",
+                            "gk-ham-large.gkyl",     "gk-m1.gkyl",         "gk-m1-small.gkyl"};
+  for (size_t i = 0; i < sizeof(gk_files) / sizeof(gk_files[0]); ++i) {
+    remove(gk_files[i]);
   }
   TEST_CHECK(chdir(old) == 0);
   TEST_CHECK(rmdir(dir) == 0);

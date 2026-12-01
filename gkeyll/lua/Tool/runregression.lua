@@ -1544,6 +1544,58 @@ local function scaledVlasovRetry(f1, g1, a1, a2, absTol, relTol)
    return passed, ratio
 end
 
+-- Read the first dynvector metadata block (mass is needed for Hamiltonian momentum).
+local function readDynvecMetadata(path)
+   local file = io.open(path, "rb")
+   if not file then return nil end
+   local header = file:read(29)
+   local size = file:seek("end")
+   if not header or #header ~= 29 or header:sub(1, 5) ~= "gkyl0" then
+      file:close(); return nil
+   end
+   local ffi = require "ffi"
+   local words = ffi.new("uint64_t[3]")
+   ffi.copy(words, header:sub(6), 24)
+   local len = tonumber(words[2])
+   if words[0] ~= 1 or words[1] ~= 2 or len <= 0 or len > size - 29 then
+      file:close(); return nil
+   end
+   file:seek("set", 29)
+   local data = file:read(len)
+   file:close()
+   local ok, meta = pcall(require("Lib.MessagePack").unpack, data)
+   return ok and type(meta) == "table" and meta or nil
+end
+
+-- Named GK moments only: legacy integrated_moms files no longer select this retry.
+local function scaledGyrokineticIntegratedRetry(f1, f2, absTol, relTol)
+   if not f1:find("/gyrokinetic/", 1, true) then return nil end
+   local prefix, kind = f1:match("^(.*)_integrated_([^/]+)%.gkyl$")
+   if kind ~= "M0M1M2parM2perp" and kind ~= "HamiltonianMoments" and kind ~= "M1" then
+      return nil
+   end
+   local distribution = prefix:match("^(.*)_fdot$")
+   local dtFile
+   if distribution then
+      local app = distribution:match("^(.*)%-[^/]+$")
+      if not app then return nil end
+      dtFile = app .. "-dt.gkyl"
+      if not lfs.attributes(dtFile) then return nil end
+   end
+   distribution = distribution or prefix:match("^(.*)_positivity$") or prefix
+   local scaleFile = distribution .. "_integrated_M0M1M2parM2perp.gkyl"
+   if not lfs.attributes(scaleFile) then return nil end
+   local mass = 1
+   if kind == "HamiltonianMoments" then
+      local meta = readDynvecMetadata(f1)
+      if not meta or type(meta.mass) ~= "number" or meta.mass <= 0
+         or meta.mass ~= meta.mass or meta.mass == math.huge then return nil end
+      mass = meta.mass
+   end
+   return G0.Zero.scaledGyrokineticIntegratedDiff(
+      f1, f2, relTol, kind, scaleFile, dtFile, mass, absTol)
+end
+
 local function compareFiles(f1, f2, absTol, relTol)
    absTol = absTol or 1e-12
    relTol = relTol or 1e-12
@@ -1571,13 +1623,6 @@ local function compareFiles(f1, f2, absTol, relTol)
       end
 
       if f1type == "dynvector" then
-         if f1:find("/gyrokinetic/", 1, true) and
-            f1:match("[_%-]integrated_moms%.gkyl$") and not f1:find("fdot_") then
-            local scaled, ratio = G0.Zero.scaledIntegratedM1Diff(f1, f2, relTol)
-            if scaled == false and ratio == math.huge then
-               return false, "nonfinite integrated moment"
-            end
-         end
          local diff = G0.Zero.dynvecDiff(f1, f2, absTol, relTol)
          if not diff.is_compatible then
             verboseLog("    ... dynvector files not compatible (size/type mismatch or read failure)\n")
@@ -1602,13 +1647,10 @@ local function compareFiles(f1, f2, absTol, relTol)
                end
                verboseLog("    ... Vlasov integrated retry unavailable: invalid baseline scale or layout\n")
             end
-            if f1:find("/gyrokinetic/", 1, true) and
-               f1:match("[_%-]integrated_moms%.gkyl$") and not f1:find("fdot_") then
-               local scaled, ratio = G0.Zero.scaledIntegratedM1Diff(f1, f2, relTol)
-               if scaled then return true end
-               if scaled == false then
-                  return false, string.format("integrated M1 scale-aware max_ratio=%.3g", ratio)
-               end
+            local scaled, ratio = scaledGyrokineticIntegratedRetry(f1, f2, absTol, relTol)
+            if scaled then return true end
+            if scaled == false then
+               return false, string.format("GK integrated momentum scale-aware max_ratio=%.3g", ratio)
             end
             verboseLog(string.format(
                "    ... dynvec max abs diff %g (tol %g), max rel diff %g (tol %g)\n",

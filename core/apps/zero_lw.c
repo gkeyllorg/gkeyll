@@ -1026,84 +1026,143 @@ scaled_gyrokinetic_balance_diff_lw(lua_State *L)
   return 2;
 }
 
-// Retry the default four-component integrated moments with a baseline M1 scale.
+// Read a diagnostic only when its layout is suitable for the requested scale.
+static gkyl_dynvec
+read_scale_dynvec(const char *path, int ncomp)
+{
+  struct gkyl_dynvec_etype_ncomp et = gkyl_dynvec_read_ncomp(path);
+  if (et.type != GKYL_DOUBLE || et.ncomp != ncomp) {
+    return NULL;
+  }
+  gkyl_dynvec vec = gkyl_dynvec_new(GKYL_DOUBLE, ncomp);
+  if (!gkyl_dynvec_read(vec, path)) {
+    gkyl_dynvec_release(vec);
+    return NULL;
+  }
+  return vec;
+}
+
+// Match baseline companions by time, since diagnostic cadences can differ.
+static bool
+scale_dynvec_at_time(gkyl_dynvec vec, double tm, size_t *idx, double *values)
+{
+  if (!finite_double(tm)) {
+    return false;
+  }
+  double tol = 64 * DBL_EPSILON * fmax(fabs(tm), DBL_MIN);
+  while (*idx < gkyl_dynvec_size(vec)) {
+    double st = gkyl_dynvec_get_tm(vec, *idx);
+    if (!finite_double(st)) {
+      return false;
+    }
+    if (st < tm - tol) {
+      ++*idx;
+      continue;
+    }
+    return fabs(st - tm) <= tol && gkyl_dynvec_get(vec, *idx, values);
+  }
+  return false;
+}
+
+// Retry only momentum; other components keep the ordinary combined tolerances.
 static int
-scaled_integrated_m1_diff_lw(lua_State *L)
+scaled_gyrokinetic_integrated_diff_lw(lua_State *L)
 {
   const char *bf = luaL_checkstring(L, 1), *cf = luaL_checkstring(L, 2);
-  double tol = luaL_checknumber(L, 3);
-  struct gkyl_dynvec_etype_ncomp be = gkyl_dynvec_read_ncomp(bf);
-  struct gkyl_dynvec_etype_ncomp ce = gkyl_dynvec_read_ncomp(cf);
-  if (be.type != GKYL_DOUBLE || ce.type != GKYL_DOUBLE || be.ncomp != 4 || ce.ncomp != 4) {
+  double rel_tol = luaL_checknumber(L, 3);
+  const char *kind = luaL_optstring(L, 4, "M0M1M2parM2perp");
+  const char *sf = luaL_optstring(L, 5, bf), *df = luaL_optstring(L, 6, NULL);
+  double mass = luaL_optnumber(L, 7, 1.0), abs_tol = luaL_optnumber(L, 8, rel_tol);
+  int nc = strcmp(kind, "M1") == 0                 ? 1 :
+           strcmp(kind, "HamiltonianMoments") == 0 ? 3 :
+           strcmp(kind, "M0M1M2parM2perp") == 0    ? 4 :
+                                                     0;
+  if (!nc || !finite_double(mass) || mass <= 0 || !finite_double(rel_tol) || rel_tol < 0 ||
+      !finite_double(abs_tol) || abs_tol < 0) {
     lua_pushnil(L);
     return 1;
   }
-  gkyl_dynvec b = gkyl_dynvec_new(GKYL_DOUBLE, 4), c = gkyl_dynvec_new(GKYL_DOUBLE, 4);
-  bool valid = gkyl_dynvec_read(b, bf) && gkyl_dynvec_read(c, cf) &&
-               gkyl_dynvec_size(b) == gkyl_dynvec_size(c);
-  if (!valid) {
-    gkyl_dynvec_release(b);
-    gkyl_dynvec_release(c);
-    lua_pushnil(L);
-    return 1;
+  int m1 = nc == 1 ? 0 : 1;
+  gkyl_dynvec base = read_scale_dynvec(bf, nc), cand = read_scale_dynvec(cf, nc);
+  gkyl_dynvec scale = read_scale_dynvec(sf, 4);
+  gkyl_dynvec steps = df ? read_scale_dynvec(df, 1) : NULL;
+  bool valid = base && cand && scale && (!df || steps);
+  if (valid) {
+    valid = gkyl_dynvec_size(base) == gkyl_dynvec_size(cand);
   }
-  size_t count = gkyl_dynvec_size(b);
-  if (count == 0) {
-    gkyl_dynvec_release(b);
-    gkyl_dynvec_release(c);
-    lua_pushboolean(L, 1);
-    lua_pushnumber(L, 0);
-    return 2;
-  }
-  // Convert records to arrays so each time sample has the same layout.
-  struct gkyl_array *ba = gkyl_array_new(GKYL_DOUBLE, 4, count);
-  struct gkyl_array *ca = gkyl_array_new(GKYL_DOUBLE, 4, count);
-  struct gkyl_array *bt = gkyl_array_new(GKYL_DOUBLE, 1, count);
-  struct gkyl_array *ct = gkyl_array_new(GKYL_DOUBLE, 1, count);
-  gkyl_dynvec_to_array(b, bt, ba);
-  gkyl_dynvec_to_array(c, ct, ca);
   bool passed = true;
   double worst = 0;
-  for (size_t i = 0; i < count; ++i) {
-    const double *bv = gkyl_array_cfetch(ba, i), *cv = gkyl_array_cfetch(ca, i);
-    for (int k = 0; k < 4; ++k) {
-      if (!finite_double(bv[k]) || !finite_double(cv[k])) {
+  size_t si = 0, di = 0;
+  for (size_t i = 0; valid && i < gkyl_dynvec_size(base); ++i) {
+    double bv[4], cv[4];
+    gkyl_dynvec_get(base, i, bv);
+    gkyl_dynvec_get(cand, i, cv);
+    for (int k = 0; k < nc; ++k) {
+      double diff = fabs(cv[k] - bv[k]);
+      if (!finite_double(bv[k]) || !finite_double(cv[k]) || !finite_double(diff)) {
         passed = false;
         worst = infinite_double();
+        break;
+      }
+      // Use exactly the regular check before considering a physical momentum scale.
+      double sum = fabs(bv[k]) + fabs(cv[k]);
+      double rel = bv[k] == 0 || cv[k] == 0 || sum < DBL_MIN ? diff : diff / fmin(sum, DBL_MAX);
+      if (diff <= abs_tol || rel <= rel_tol) {
+        continue;
+      }
+      if (k != m1) {
+        passed = false;
+        break;
+      }
+
+      // Corrections use the distribution's moments, never their signed M0 or M2.
+      double sv[4], dt = 1, tm = gkyl_dynvec_get_tm(base, i);
+      valid = scale_dynvec_at_time(scale, tm, &si, sv);
+      if (valid && steps) {
+        valid = scale_dynvec_at_time(steps, tm, &di, &dt);
+      }
+      if (!valid) {
+        break;
+      }
+      for (int j = 0; j < 4; ++j) {
+        valid = valid && finite_double(sv[j]);
+      }
+      valid = valid && finite_double(dt) && dt > 0 && sv[0] > 0 && sv[2] > 0;
+      if (!valid) {
+        break;
+      }
+      // fdot has momentum/time units; Hamiltonian momentum additionally contains mass.
+      double norm = sqrt(sv[0]) * sqrt(sv[2]) / dt;
+      if (nc == 3) {
+        norm *= mass;
+      }
+      valid = finite_double(norm) && norm > 0;
+      if (!valid) {
+        break;
+      }
+      double ratio = diff / fmax(fabs(bv[k]), norm);
+      worst = fmax(worst, ratio);
+      if (ratio > rel_tol) {
+        passed = false;
         break;
       }
     }
     if (!passed) {
       break;
     }
-    // M0 and M2 set the physical scale for the near-zero M1 component.
-    double scale = bv[0] > 0 && bv[2] > 0 ? sqrt(bv[0]) * sqrt(bv[2]) : 0;
-    if (!(scale > 0) || !finite_double(scale)) {
-      valid = false;
-      break;
-    }
-    for (int k = 0; k < 4; ++k) {
-      double diff = fabs(cv[k] - bv[k]);
-      if (!finite_double(diff) || !finite_double(bv[k]) || !finite_double(cv[k])) {
-        passed = false;
-        worst = infinite_double();
-        break;
-      }
-      double limit = tol * (k == 1 ? fmax(fabs(bv[k]), scale) : fmax(1, fabs(bv[k])));
-      if (diff > limit) {
-        passed = false;
-      }
-      if (k == 1) {
-        worst = fmax(worst, diff / fmax(fabs(bv[k]), scale));
-      }
-    }
   }
-  gkyl_array_release(ba);
-  gkyl_array_release(ca);
-  gkyl_array_release(bt);
-  gkyl_array_release(ct);
-  gkyl_dynvec_release(b);
-  gkyl_dynvec_release(c);
+  if (base) {
+    gkyl_dynvec_release(base);
+  }
+  if (cand) {
+    gkyl_dynvec_release(cand);
+  }
+  if (scale) {
+    gkyl_dynvec_release(scale);
+  }
+  if (steps) {
+    gkyl_dynvec_release(steps);
+  }
   if (!valid) {
     lua_pushnil(L);
     return 1;
@@ -1254,7 +1313,7 @@ static struct luaL_Reg zero_array_funcs[] = {
   {"dynvecDiff", dynvec_diff_lw},
   {"scaledGyrokineticBalanceDiff", scaled_gyrokinetic_balance_diff_lw},
   {"scaledMomentDiff", scaled_moment_diff_lw},
-  {"scaledIntegratedM1Diff", scaled_integrated_m1_diff_lw},
+  {"scaledGyrokineticIntegratedDiff", scaled_gyrokinetic_integrated_diff_lw},
   {"scaledVlasovMomentDiff", scaled_vlasov_moment_diff_lw},
   {"scaledVlasovIntegratedDiff", scaled_vlasov_integrated_diff_lw},
   {"arrayFinite", array_finite_lw},
