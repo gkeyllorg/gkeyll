@@ -46,28 +46,27 @@ gkyl_wave_prop_new(const struct gkyl_wave_prop_inp *winp)
   struct gkyl_range range, ext_range;
   gkyl_create_grid_ranges(&up->grid, nghost, &ext_range, &range);
 
-  int max_1d = 0;
-  for (int d=0; d<ext_range.ndim; ++d) {
-    int shape = gkyl_range_shape(&ext_range, d);
-    max_1d = max_1d > shape ? max_1d : shape;
-  }
+  // total volume of temporary arrays
+  long tot_vol = winp->update_range_ext->volume;
 
   // allocate memory to store 1D slices of waves, speeds and
   // second-order correction flux
   int meqn = winp->equation->num_equations, mwaves = winp->equation->num_waves;
   if (up->use_gpu) {
-    up->waves = gkyl_array_new(GKYL_DOUBLE, meqn*mwaves, max_1d);
-    up->apdq = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
-    up->amdq = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
-    up->speeds = gkyl_array_new(GKYL_DOUBLE, mwaves, max_1d);
-    up->flux2 = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
+    up->waves = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn*mwaves, tot_vol);
+    up->waves_scaled = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn*mwaves, tot_vol);
+    up->apdq = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn, tot_vol);
+    up->amdq = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn, tot_vol);
+    up->speeds = gkyl_array_cu_dev_new(GKYL_DOUBLE, mwaves, tot_vol);
+    up->flux2 = gkyl_array_cu_dev_new(GKYL_DOUBLE, meqn, tot_vol);
 
-    up->redo_fluct = gkyl_array_new(GKYL_DOUBLE, meqn, max_1d);
+    up->redo_fluct = gkyl_array_cu_dev_new(GKYL_DOUBLE, 1, tot_vol);
+    up->cfla = gkyl_array_cu_dev_new(GKYL_DOUBLE, 1, tot_vol);
+    up->is_cfl_violated = gkyl_array_cu_dev_new(GKYL_DOUBLE, 1, tot_vol);
+    up->cfla_ptr = gkyl_cu_malloc(sizeof(double));
+    up->is_cfl_violated_ptr = gkyl_cu_malloc(sizeof(double));
   }
   else {
-    // total volume of temporary arrays
-    long tot_vol = winp->update_range_ext->volume;
-
     up->waves = gkyl_array_new(GKYL_DOUBLE, meqn*mwaves, tot_vol);
     up->waves_scaled = gkyl_array_new(GKYL_DOUBLE, meqn*mwaves, tot_vol);
     up->apdq = gkyl_array_new(GKYL_DOUBLE, meqn, tot_vol);
