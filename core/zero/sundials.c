@@ -973,51 +973,55 @@ dom_eig_diag_func(sunrealtype t, N_Vector manynvin, N_Vector fn, sunrealtype* la
 }
 
 static void
-gkyl_sundials_sts_set_defaults(struct gkyl_sundials *gksun,
+gkyl_sundials_stepper_set_defaults(struct gkyl_sundials *gksun,
   struct gkyl_sundials_stepper_inp *inp)
 {
-  // Set default values of STS inputs (shared by LSRKStep STS and ExtSTS) if
-  // the user didn't provide a value. The default maximum number of stages is
-  // set by each method.
-  // A tolerance <= 0 means not set (inputs are zero-initialized, and a zero
-  // tolerance would make the error weights infinite where the solution is 0).
-  if (inp->rel_tol <= 0.0)
-    inp->rel_tol = 1e-7;
-  
-  if (inp->abs_tol <= 0.0)
-    inp->abs_tol = 1e-12;
-
-  if (inp->max_steps == 0)
-    inp->max_steps = 1e5;
-
+  // Set default values of the inputs the user didn't provide, for all methods.
+  // Inputs are zero-initialized, so an input that was not set is 0 (or, for
+  // the dominant eigenvalue estimation (DEE) safety factor, below 1).
+  // A tolerance <= 0 means not set (a zero tolerance would make the error
+  // weights infinite where the solution is 0).
   if (inp->gsnv == NULL) {
-    fprintf(stderr, "\ngkyl_sundials_sts_set_defaults: Error, gsnv is null.\n");
+    fprintf(stderr, "\ngkyl_sundials_stepper_set_defaults: Error, gsnv is null.\n");
     assert(false);
   }
 
   if (inp->app_ctx == NULL) {
-    fprintf(stderr, "\ngkyl_sundials_sts_set_defaults: Error, app_ctx is null.\n");
+    fprintf(stderr, "\ngkyl_sundials_stepper_set_defaults: Error, app_ctx is null.\n");
     assert(false);
   }
 
+  if (inp->rel_tol <= 0.0)
+    inp->rel_tol = 1e-7;
+
+  if (inp->abs_tol <= 0.0)
+    inp->abs_tol = 1e-12;
+
+  // Maximum number steps (not used if using ARK_ONE_STEP, unless using operator-split).
+  if (inp->max_steps == 0)
+    inp->max_steps = 1e5;
+
+  // Maximum number of stages of an STS method. If not given ExtSTS keeps the
+  // SUNDIALS default (10000), because a single STS step spans a whole outer stage.
+  if (inp->max_num_stages == 0 &&
+      !gkyl_sundials_check_rk_method(inp->rk_method, 0, GKYL_SUNDIALS_METHOD_MRI_EXTSTS))
+    inp->max_num_stages = 200;
+
   gksun->dom_eig_est = NULL;
 
-  if (inp->dee_max_iter <= 0)
+  if (inp->dee_max_iter == 0)
     inp->dee_max_iter = 1e3;
-  
-  if (fabs(inp->dee_rel_tol) <= 0.0)
+
+  if (inp->dee_rel_tol <= 0.0)
     inp->dee_rel_tol = 0.01;
-  
-  if (inp->dee_num_init_warmups < 0)
-    inp->dee_num_init_warmups = 0;
-  
-  if (inp->dee_num_succ_warmups < 0)
-    inp->dee_num_succ_warmups = 0;
-  
-  if (inp->dee_frequency < 0)
+
+  // The default number of warm ups is 0, which is what an unset input is.
+
+  // 0 means not set. A negative value means a single DEE (constant Jacobian).
+  if (inp->dee_frequency == 0)
     inp->dee_frequency = 10;
 
-  if (inp->dee_safety_fac <= 1.0)
+  if (inp->dee_safety_fac < 1.0)
     inp->dee_safety_fac = 1.1;
 }
 
@@ -1066,7 +1070,8 @@ gkyl_sundials_sts_dom_eig_init(struct gkyl_sundials *gksun,
 
   // Specify after how many successful steps dom_eig is recomputed.
   // Note that nsteps = 0 refers to constant dominant eigenvalue.
-  flag = LSRKStepSetDomEigFrequency(arkode_mem_sts, inp->dee_frequency);
+  // A negative frequency is a single DEE, which SUNDIALS calls a constant Jacobian (0).
+  flag = LSRKStepSetDomEigFrequency(arkode_mem_sts, inp->dee_frequency < 0 ? 0 : inp->dee_frequency);
   sundials_check_flag(&flag, "LSRKStepSetDomEigFrequency", 1);
 
   // Specify safety factor for user provided dom_eig.
@@ -1079,13 +1084,6 @@ gkyl_sundials_stepper_init_sts(struct gkyl_sundials *gksun,
   struct gkyl_sundials_stepper_inp *inp)
 {
   // Initialize the Super Time Stepping integrator.
-
-  // Set default values if user didn't provide a value.
-  gkyl_sundials_sts_set_defaults(gksun, inp);
-
-  if (inp->max_num_stages <= 0)
-    inp->max_num_stages = 200;
-  // Finished setting default values.
 
   int flag;
   N_Vector nvin = inp->gsnv->nvec;
@@ -1148,12 +1146,6 @@ gkyl_sundials_stepper_init_mri_extsts(struct gkyl_sundials *gksun,
   // whose outer (explicit) stages evolve the terms otherwise stepped with
   // SSP-RK, and whose inner STS integrator (one step per outer stage) evolves
   // the terms otherwise stepped with STS.
-
-  // Set default values if user didn't provide a value. If max_num_stages is
-  // not given we keep the ExtSTS default (10000), because a single STS step
-  // spans a whole outer stage.
-  gkyl_sundials_sts_set_defaults(gksun, inp);
-  // Finished setting default values.
 
   int flag;
   N_Vector nvin = inp->gsnv->nvec;
@@ -1269,6 +1261,9 @@ void
 gkyl_sundials_stepper_init(struct gkyl_sundials *gksun,
   struct gkyl_sundials_stepper_inp *inp)
 {
+  // Set default values if user didn't provide a value.
+  gkyl_sundials_stepper_set_defaults(gksun, inp);
+
   gksun->is_extsts = false;
   gksun->adapt_controller = NULL;
   if (gkyl_sundials_check_rk_method(inp->rk_method, 0, GKYL_SUNDIALS_METHOD_MRI_EXTSTS)) {
@@ -1285,10 +1280,6 @@ gkyl_sundials_stepper_init(struct gkyl_sundials *gksun,
       printf("gkyl_sundials_stepper_init: no STS method given with GKYL_SUNDIALS_METHOD_MRI_EXTSTS, using GKYL_SUNDIALS_METHOD_LSRK_RKL_2.\n");
       inp->rk_method |= GKYL_SUNDIALS_METHOD_LSRK_RKL_2;
     }
-
-    // Maximum number steps.
-    if (inp->max_steps == 0)
-      inp->max_steps = 100000;
 
     gksun->stepper_inp = inp; // Store stepper inputs.
     gksun->app_ctx = inp->app_ctx; // Copy pointer to app pointer.
@@ -1320,9 +1311,6 @@ gkyl_sundials_stepper_init(struct gkyl_sundials *gksun,
       inp->rk_method = GKYL_SUNDIALS_METHOD_RK_SSP_3_3;
   }
   
-  // Maximum number steps (not used if using ARK_ONE_STEP, unless using operator-split).
-  if (inp->max_steps == 0)
-    inp->max_steps = 100000;
   // Finished setting default values.
 
   gksun->stepper_inp = inp; // Store stepper inputs.

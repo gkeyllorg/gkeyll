@@ -549,9 +549,9 @@ struct gkyl_gyrokinetic_field {
 
 // Sundials inputs specified in input file.
 struct gkyl_sundials_inp {
-  double relative_tolerance; // Relative tolerance.
-  double absolute_tolerance; // Absolute tolerance.
-  long max_steps; // Maximum number of steps.
+  double relative_tolerance; // Relative tolerance (default: 1e-7).
+  double absolute_tolerance; // Absolute tolerance (default: 1e-12).
+  long max_steps; // Maximum number of steps (default: 1e5).
   unsigned int num_stages; // Number of stages per step.
   unsigned int max_num_stages; // Maximum number of stages per step (default: 200).
   enum gkyl_sundials_rk_method rk_method; // Time stepping method.
@@ -564,10 +564,10 @@ struct gkyl_sundials_inp {
   bool dee_by_gkeyll; // =true Gkeyll's DEE, =false SUNDIALS' (default: false).
   unsigned int dee_max_iter; // Maximum number of iterations (default: 1e3).
   double dee_relative_tolerance; // Relative tolerance (default: 0.01).
-  unsigned int dee_num_init_warmups; // Number of initial warm ups (default: 100).
+  unsigned int dee_num_init_warmups; // Number of initial warm ups (default: 0).
   unsigned int dee_num_succ_warmups; // Number of succeeding warm ups (default: 0).
-  unsigned int dee_frequency; // Number of steps between DEEs (default: 10).
-  double dee_safety_fac; // Safety factor setting the effective dominant eigenvalue (default: 1.01).
+  int dee_frequency; // Number of steps between DEEs (0: default of 10; <0: DEE only once).
+  double dee_safety_fac; // Safety factor setting the effective dominant eigenvalue (default: 1.1; a value < 1 selects the default).
 };
 
 // EIRENE coupling inputs.

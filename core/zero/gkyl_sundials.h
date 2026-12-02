@@ -75,8 +75,8 @@ struct gkyl_sundials_app_ctx {
 
 // Sundials inputs specified in input file.
 struct gkyl_sundials_stepper_inp {
-  double rel_tol; // Relative tolerance.
-  double abs_tol; // Absolute tolerance.
+  double rel_tol; // Relative tolerance (default: 1e-7).
+  double abs_tol; // Absolute tolerance (default: 1e-12).
   long max_steps; // Maximum number of steps (default: 1e5).
   unsigned int num_stages; // Number of stages in a step, for methods with fixed number of stages.
   unsigned int max_num_stages; // Maximum number of stages, for methods with adaptive number of stages (default: 200).
@@ -93,10 +93,10 @@ struct gkyl_sundials_stepper_inp {
   bool dee_by_gkeyll; // =true Gkeyll's DEE, =false SUNDIALS' (default: false).
   unsigned int dee_max_iter; // Maximum number of iterations (default: 1e3).
   double dee_rel_tol; // Relative tolerance (default: 0.01).
-  unsigned int dee_num_init_warmups; // Number of initial warm ups (default: 100).
+  unsigned int dee_num_init_warmups; // Number of initial warm ups (default: 0).
   unsigned int dee_num_succ_warmups; // Number of succeeding warm ups (default: 0).
-  unsigned int dee_frequency; // Number of steps between DEEs (default: 10).
-  double dee_safety_fac; // Safety factor setting the effective dominant eigenvalue (default: 1.01).
+  int dee_frequency; // Number of steps between DEEs (0: default of 10; <0: DEE only once).
+  double dee_safety_fac; // Safety factor setting the effective dominant eigenvalue (default: 1.1; a value < 1 selects the default).
 };
 
 //
