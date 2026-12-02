@@ -288,6 +288,71 @@ evalFunc_rhs_dirichletx_periodicy_3x(double t, const double *xn, double *restric
   fout[0] = -trig_func(x, y, true) * z_envelope(z) - kSq[0] * fsol[0];
 }
 
+// Neumann-Neumann x cases need a negative kSq so the problem is not singular.
+// phi = env(z)*(c0 + c1*cos(pi*x) + c2*cos(2*pi*x)) has zero slope at x=0,1.
+static double
+neumannx_func_2x(double x, bool laplacian)
+{
+  double cm[] = {0.7, -1.0, 0.4};
+  double out = 0.;
+  for (int m = 0; m < 3; m++) {
+    double kx = M_PI * m;
+    out += cm[m] * cos(kx * x) * (laplacian ? -kx * kx : 1.0);
+  }
+  return out;
+}
+void
+evalFunc_sol_neumannx_2x(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  double x = xn[0], z = xn[1];
+  fout[0] = (1. + z + 0.5 * pow(z, 2)) * neumannx_func_2x(x, false);
+}
+void
+evalFunc_rhs_neumannx_2x(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  double x = xn[0], z = xn[1];
+  fout[0] = (1. + z + 0.5 * pow(z, 2)) *
+            (-neumannx_func_2x(x, true) + ksquare() * neumannx_func_2x(x, false));
+}
+
+// Strictly negative, spatially varying kSq.
+static void
+evalFunc_ksquare_neg(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  double x = xn[0], y = xn[1], z = xn[2];
+  fout[0] = -ksquare() * (1.5 + cos(2 * M_PI * x)) * (1.5 + sin(2 * M_PI * y)) * (sin(z) + 2);
+}
+
+// phi = c0 + c1*cos(pi*x) + c2*cos(2*pi*x)*cos(2*pi*y) + c3*sin(2*pi*y), zero slope at x=0,1.
+static double
+neumannx_periodicy_func_3x(double x, double y, bool laplacian)
+{
+  double c[] = {0.5, -1.0, 0.6, 0.3};
+  double terms[] = {1.0, cos(M_PI * x), cos(2 * M_PI * x) * cos(2 * M_PI * y), sin(2 * M_PI * y)};
+  double kperpSq[] = {0.0, M_PI * M_PI, 8 * M_PI * M_PI, 4 * M_PI * M_PI};
+  double out = 0.;
+  for (int i = 0; i < 4; i++) {
+    out += c[i] * terms[i] * (laplacian ? -kperpSq[i] : 1.0);
+  }
+  return out;
+}
+void
+evalFunc_sol_neumannx_periodicy_3x(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  double x = xn[0], y = xn[1], z = xn[2];
+  fout[0] = neumannx_periodicy_func_3x(x, y, false) * z_envelope(z);
+}
+void
+evalFunc_rhs_neumannx_periodicy_3x(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  double x = xn[0], y = xn[1], z = xn[2];
+  double kSq[1];
+  evalFunc_ksquare_neg(t, xn, kSq, ctx);
+  fout[0] =
+    (-neumannx_periodicy_func_3x(x, y, true) - kSq[0] * neumannx_periodicy_func_3x(x, y, false)) *
+    z_envelope(z);
+}
+
 // Read 2x grid resolution from environment variables (or defaults).
 static void
 get_2x_cells(int *cells)
@@ -345,7 +410,8 @@ solve_fem_helmholtz_perp_2x(
 )
 {
   double epsilon_0 = 1.0;
-  double kSq = ksquare(); // Helmholtz wave number squared.
+  bool neumannx = bcs.lo_type[0] == GKYL_POISSON_NEUMANN && bcs.up_type[0] == GKYL_POISSON_NEUMANN;
+  double kSq = neumannx ? -ksquare() : ksquare(); // Helmholtz wave number squared.
 
   double lower[] = {0.0, -M_PI}, upper[] = {1.0, M_PI};
   int dim = sizeof(lower) / sizeof(lower[0]);
@@ -375,6 +441,11 @@ solve_fem_helmholtz_perp_2x(
       gkyl_proj_on_basis_new(&grid, &basis, poly_order + 1, 1, evalFunc_rhs_periodicx_2x, NULL);
     projob_sol =
       gkyl_proj_on_basis_new(&grid, &basis, poly_order + 1, 1, evalFunc_sol_periodicx_2x, NULL);
+  } else if (neumannx) {
+    projob =
+      gkyl_proj_on_basis_new(&grid, &basis, poly_order + 1, 1, evalFunc_rhs_neumannx_2x, NULL);
+    projob_sol =
+      gkyl_proj_on_basis_new(&grid, &basis, poly_order + 1, 1, evalFunc_sol_neumannx_2x, NULL);
   }
 
   // Create DG field we wish to make continuous.
@@ -516,7 +587,7 @@ solve_fem_helmholtz_perp_3x(
 )
 {
   double epsilon_0 = 1.0;
-  double kSq = ksquare(); // Helmholtz wave number squared.
+  bool neumannx = bcs.lo_type[0] == GKYL_POISSON_NEUMANN && bcs.up_type[0] == GKYL_POISSON_NEUMANN;
 
   double lower[] = {0.0, 0.0, -M_PI}, upper[] = {1.0, 1.0, M_PI};
   int dim = sizeof(lower) / sizeof(lower[0]);
@@ -553,9 +624,17 @@ solve_fem_helmholtz_perp_3x(
     projob_sol = gkyl_proj_on_basis_new(
       &grid, &basis, 2 * (poly_order + 1), 1, evalFunc_sol_dirichletx_periodicy_3x, NULL
     );
+  } else if (neumannx) {
+    projob = gkyl_proj_on_basis_new(
+      &grid, &basis, poly_order + 1, 1, evalFunc_rhs_neumannx_periodicy_3x, NULL
+    );
+    projob_sol = gkyl_proj_on_basis_new(
+      &grid, &basis, 2 * (poly_order + 1), 1, evalFunc_sol_neumannx_periodicy_3x, NULL
+    );
   }
-  projob_kSq =
-    gkyl_proj_on_basis_new(&grid, &basis, 2 * (poly_order + 1), 1, evalFunc_ksquare, NULL);
+  projob_kSq = gkyl_proj_on_basis_new(
+    &grid, &basis, 2 * (poly_order + 1), 1, neumannx ? evalFunc_ksquare_neg : evalFunc_ksquare, NULL
+  );
 
   // Create DG field we wish to make continuous.
   struct gkyl_array *rho = mkarr(use_gpu, basis.num_basis, localRange_ext.volume);
@@ -680,10 +759,10 @@ test_fem_helmholtz_perp_3x(
     return;
   }
   bool dd = (bcs.lo_type[0] == GKYL_POISSON_DIRICHLET && bcs.up_type[0] == GKYL_POISSON_DIRICHLET);
-  bool ydir_ok =
-    (bcs.lo_type[1] == GKYL_POISSON_DIRICHLET && bcs.up_type[1] == GKYL_POISSON_DIRICHLET) ||
-    (bcs.lo_type[1] == GKYL_POISSON_PERIODIC && bcs.up_type[1] == GKYL_POISSON_PERIODIC);
-  if (!dd || !ydir_ok) {
+  bool nn = (bcs.lo_type[0] == GKYL_POISSON_NEUMANN && bcs.up_type[0] == GKYL_POISSON_NEUMANN);
+  bool dy = (bcs.lo_type[1] == GKYL_POISSON_DIRICHLET && bcs.up_type[1] == GKYL_POISSON_DIRICHLET);
+  bool py = (bcs.lo_type[1] == GKYL_POISSON_PERIODIC && bcs.up_type[1] == GKYL_POISSON_PERIODIC);
+  if (!((dd && (dy || py)) || (nn && py))) {
     TEST_CHECK(gkyl_compare(1., 2., 1e-10));
     TEST_MSG("This BC combination is not available");
     return;
@@ -711,6 +790,91 @@ test_fem_helmholtz_perp_3x(
       printf("L2 error: coarse = %.6e, fine = %.6e, ratio = %.4f\n", err_coarse, err_fine, ratio);
     }
   }
+}
+
+// With Neumann x BCs and rho = -kSq*c, the solution is the constant c everywhere, including at
+// the x boundaries (Dirichlet BCs would pin it to the boundary value).
+void
+test_fem_helmholtz_perp_neumannx_constant(int dim, bool use_gpu)
+{
+  int poly_order = 1;
+  double phi_const = 0.8;
+  double lower[] = {0.0, 0.0, -M_PI}, upper[] = {1.0, 1.0, M_PI};
+  int cells[] = {12, 8, 4};
+  if (dim == 2) {
+    lower[1] = -M_PI;
+    upper[1] = M_PI;
+    cells[1] = 4;
+  }
+  int dim_perp = dim - 1;
+
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, dim, lower, upper, cells);
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, dim, poly_order);
+  int ghost[] = {1, 1, 1};
+  struct gkyl_range localRange, localRange_ext;
+  gkyl_create_grid_ranges(&grid, ghost, &localRange_ext, &localRange);
+
+  struct gkyl_poisson_bc bcs;
+  bcs.lo_type[0] = GKYL_POISSON_NEUMANN;
+  bcs.up_type[0] = GKYL_POISSON_NEUMANN;
+  bcs.lo_value[0].v[0] = 0.;
+  bcs.up_value[0].v[0] = 0.;
+  if (dim == 3) {
+    bcs.lo_type[1] = GKYL_POISSON_PERIODIC;
+    bcs.up_type[1] = GKYL_POISSON_PERIODIC;
+    bcs.lo_value[1].v[0] = 0.;
+    bcs.up_value[1].v[0] = 0.;
+  }
+
+  int epsnum = dim_perp + (int)ceil((pow(3., dim_perp - 1) - dim_perp) / 2);
+  struct gkyl_array *eps = mkarr(use_gpu, epsnum * basis.num_basis, localRange_ext.volume);
+  struct gkyl_array *kSqFld = mkarr(use_gpu, basis.num_basis, localRange_ext.volume);
+  struct gkyl_array *rho = mkarr(use_gpu, basis.num_basis, localRange_ext.volume);
+  struct gkyl_array *phi = mkarr(use_gpu, basis.num_basis, localRange_ext.volume);
+  struct gkyl_array *kSq_ho = mkarr(false, basis.num_basis, localRange_ext.volume);
+  struct gkyl_array *phi_ho = mkarr(false, basis.num_basis, localRange_ext.volume);
+
+  // Diagonal permittivity, and a spatially varying negative kSq.
+  double dg0norm = pow(sqrt(2.), dim);
+  for (int d = 0; d < epsnum; d++) {
+    gkyl_array_shiftc(eps, (epsnum == 3 && d == 1 ? 0.0 : 0.05) * dg0norm, d * basis.num_basis);
+  }
+  gkyl_proj_on_basis *projob_kSq =
+    gkyl_proj_on_basis_new(&grid, &basis, 2 * (poly_order + 1), 1, evalFunc_ksquare_neg, NULL);
+  gkyl_proj_on_basis_advance(projob_kSq, 0.0, &localRange, kSq_ho);
+  gkyl_array_copy(kSqFld, kSq_ho);
+  gkyl_array_set(rho, -phi_const, kSqFld);
+
+  struct gkyl_fem_poisson_perp *poisson =
+    gkyl_fem_poisson_perp_new(&localRange, &grid, basis, &bcs, NULL, eps, kSqFld, use_gpu);
+  gkyl_fem_poisson_perp_set_rhs(poisson, rho);
+  gkyl_fem_poisson_perp_solve(poisson, phi);
+  gkyl_array_copy(phi_ho, phi);
+
+  double err_max = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &localRange);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&localRange, iter.idx);
+    const double *phi_p = gkyl_array_cfetch(phi_ho, loc);
+    for (int k = 0; k < basis.num_basis; k++) {
+      double ref = k == 0 ? phi_const * dg0norm : 0.0;
+      err_max = fmax(err_max, fabs(phi_p[k] - ref));
+    }
+  }
+  TEST_CHECK(err_max < 1e-12);
+  TEST_MSG("Max deviation from the constant solution = %.6e", err_max);
+
+  gkyl_fem_poisson_perp_release(poisson);
+  gkyl_proj_on_basis_release(projob_kSq);
+  gkyl_array_release(eps);
+  gkyl_array_release(kSqFld);
+  gkyl_array_release(rho);
+  gkyl_array_release(phi);
+  gkyl_array_release(kSq_ho);
+  gkyl_array_release(phi_ho);
 }
 
 // 2x test wrappers
@@ -775,6 +939,48 @@ test_fem_poisson_perp_ksq_3x_p1_dirichletx_periodicy_ho()
   test_fem_helmholtz_perp_3x(1, cells, bc_tv, false);
 }
 
+void
+test_fem_poisson_perp_ksq_2x_p1_neumannx_ho()
+{
+  int cells[2];
+  get_2x_cells(cells);
+  struct gkyl_poisson_bc bc_tv;
+  bc_tv.lo_type[0] = GKYL_POISSON_NEUMANN;
+  bc_tv.up_type[0] = GKYL_POISSON_NEUMANN;
+  bc_tv.lo_value[0].v[0] = 0.;
+  bc_tv.up_value[0].v[0] = 0.;
+  test_fem_helmholtz_perp_2x(1, cells, bc_tv, false);
+}
+
+void
+test_fem_poisson_perp_ksq_3x_p1_neumannx_periodicy_ho()
+{
+  int cells[3];
+  get_3x_cells(cells);
+  struct gkyl_poisson_bc bc_tv;
+  bc_tv.lo_type[0] = GKYL_POISSON_NEUMANN;
+  bc_tv.up_type[0] = GKYL_POISSON_NEUMANN;
+  bc_tv.lo_type[1] = GKYL_POISSON_PERIODIC;
+  bc_tv.up_type[1] = GKYL_POISSON_PERIODIC;
+  bc_tv.lo_value[0].v[0] = 0.;
+  bc_tv.up_value[0].v[0] = 0.;
+  bc_tv.lo_value[1].v[0] = 0.;
+  bc_tv.up_value[1].v[0] = 0.;
+  test_fem_helmholtz_perp_3x(1, cells, bc_tv, false);
+}
+
+void
+test_fem_poisson_perp_ksq_2x_p1_neumannx_constant_ho()
+{
+  test_fem_helmholtz_perp_neumannx_constant(2, false);
+}
+
+void
+test_fem_poisson_perp_ksq_3x_p1_neumannx_periodicy_constant_ho()
+{
+  test_fem_helmholtz_perp_neumannx_constant(3, false);
+}
+
 #ifdef GKYL_HAVE_CUDA
 void
 test_fem_poisson_perp_ksq_2x_p1_dirichletx_dev()
@@ -835,6 +1041,48 @@ test_fem_poisson_perp_ksq_3x_p1_dirichletx_periodicy_dev()
   bc_tv.up_value[1].v[0] = 0.;
   test_fem_helmholtz_perp_3x(1, cells, bc_tv, true);
 }
+
+void
+test_fem_poisson_perp_ksq_2x_p1_neumannx_dev()
+{
+  int cells[2];
+  get_2x_cells(cells);
+  struct gkyl_poisson_bc bc_tv;
+  bc_tv.lo_type[0] = GKYL_POISSON_NEUMANN;
+  bc_tv.up_type[0] = GKYL_POISSON_NEUMANN;
+  bc_tv.lo_value[0].v[0] = 0.;
+  bc_tv.up_value[0].v[0] = 0.;
+  test_fem_helmholtz_perp_2x(1, cells, bc_tv, true);
+}
+
+void
+test_fem_poisson_perp_ksq_3x_p1_neumannx_periodicy_dev()
+{
+  int cells[3];
+  get_3x_cells(cells);
+  struct gkyl_poisson_bc bc_tv;
+  bc_tv.lo_type[0] = GKYL_POISSON_NEUMANN;
+  bc_tv.up_type[0] = GKYL_POISSON_NEUMANN;
+  bc_tv.lo_type[1] = GKYL_POISSON_PERIODIC;
+  bc_tv.up_type[1] = GKYL_POISSON_PERIODIC;
+  bc_tv.lo_value[0].v[0] = 0.;
+  bc_tv.up_value[0].v[0] = 0.;
+  bc_tv.lo_value[1].v[0] = 0.;
+  bc_tv.up_value[1].v[0] = 0.;
+  test_fem_helmholtz_perp_3x(1, cells, bc_tv, true);
+}
+
+void
+test_fem_poisson_perp_ksq_2x_p1_neumannx_constant_dev()
+{
+  test_fem_helmholtz_perp_neumannx_constant(2, true);
+}
+
+void
+test_fem_poisson_perp_ksq_3x_p1_neumannx_periodicy_constant_dev()
+{
+  test_fem_helmholtz_perp_neumannx_constant(3, true);
+}
 #endif
 
 TEST_LIST = { // 2x tests
@@ -846,6 +1094,13 @@ TEST_LIST = { // 2x tests
    test_fem_poisson_perp_ksq_3x_p1_dirichletx_dirichlety_ho},
   {"test_fem_poisson_perp_ksq_3x_p1_dirichletx_periodicy_ho",
    test_fem_poisson_perp_ksq_3x_p1_dirichletx_periodicy_ho},
+  {"test_fem_poisson_perp_ksq_2x_p1_neumannx_ho", test_fem_poisson_perp_ksq_2x_p1_neumannx_ho},
+  {"test_fem_poisson_perp_ksq_3x_p1_neumannx_periodicy_ho",
+   test_fem_poisson_perp_ksq_3x_p1_neumannx_periodicy_ho},
+  {"test_fem_poisson_perp_ksq_2x_p1_neumannx_constant_ho",
+   test_fem_poisson_perp_ksq_2x_p1_neumannx_constant_ho},
+  {"test_fem_poisson_perp_ksq_3x_p1_neumannx_periodicy_constant_ho",
+   test_fem_poisson_perp_ksq_3x_p1_neumannx_periodicy_constant_ho},
 
 #ifdef GKYL_HAVE_CUDA
   {"test_fem_poisson_perp_ksq_2x_p1_dirichletx_dev", test_fem_poisson_perp_ksq_2x_p1_dirichletx_dev
@@ -855,6 +1110,13 @@ TEST_LIST = { // 2x tests
    test_fem_poisson_perp_ksq_3x_p1_dirichletx_dirichlety_dev},
   {"test_fem_poisson_perp_ksq_3x_p1_dirichletx_periodicy_dev",
    test_fem_poisson_perp_ksq_3x_p1_dirichletx_periodicy_dev},
+  {"test_fem_poisson_perp_ksq_2x_p1_neumannx_dev", test_fem_poisson_perp_ksq_2x_p1_neumannx_dev},
+  {"test_fem_poisson_perp_ksq_3x_p1_neumannx_periodicy_dev",
+   test_fem_poisson_perp_ksq_3x_p1_neumannx_periodicy_dev},
+  {"test_fem_poisson_perp_ksq_2x_p1_neumannx_constant_dev",
+   test_fem_poisson_perp_ksq_2x_p1_neumannx_constant_dev},
+  {"test_fem_poisson_perp_ksq_3x_p1_neumannx_periodicy_constant_dev",
+   test_fem_poisson_perp_ksq_3x_p1_neumannx_periodicy_constant_dev},
 #endif
   {NULL, NULL}
 };

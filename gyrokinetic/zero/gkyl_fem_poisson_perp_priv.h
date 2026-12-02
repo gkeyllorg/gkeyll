@@ -171,6 +171,15 @@ GKYL_CU_D static const lhsstencil_kern_bcx_list_2x ser_lhsstencil_list_2x[] = {
         fem_poisson_perp_lhs_stencil_2x_ser_p1_upx_dirichletx},
        {NULL, NULL, NULL}},
   },
+  // neumannx-neumannx
+  {
+    .list =
+      {{NULL, NULL, NULL},
+       {fem_poisson_perp_lhs_stencil_2x_ser_p1_inx_periodicx,
+        fem_poisson_perp_lhs_stencil_2x_ser_p1_lox_neumannx,
+        fem_poisson_perp_lhs_stencil_2x_ser_p1_upx_neumannx},
+       {NULL, NULL, NULL}},
+  },
 };
 
 GKYL_CU_D static const lhsstencil_kern_bcx_list_3x
@@ -396,6 +405,72 @@ GKYL_CU_D static const lhsstencil_kern_bcx_list_3x
             },
           },
       },
+      // neumannx-neumannx
+      {
+        .list =
+          {
+            // periodicy
+            {
+              .list =
+                {{NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL},
+                 {fem_poisson_perp_lhs_stencil_3x_ser_p1_inx_periodicx_iny_periodicy,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_lox_neumannx_iny_periodicy,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_upx_neumannx_iny_periodicy,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_inx_periodicx_loy_periodicy,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_inx_periodicx_upy_periodicy,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_lox_neumannx_loy_periodicy,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_lox_neumannx_upy_periodicy,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_upx_neumannx_loy_periodicy,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_upx_neumannx_upy_periodicy},
+                 {NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+            },
+            // dirichlety-dirichlety
+            {
+              .list =
+                {{NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL},
+                 {fem_poisson_perp_lhs_stencil_3x_ser_p1_inx_periodicx_iny_periodicy,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_lox_neumannx_iny_periodicy,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_upx_neumannx_iny_periodicy,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_inx_periodicx_loy_dirichlety,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_inx_periodicx_upy_dirichlety,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_lox_neumannx_loy_dirichlety,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_lox_neumannx_upy_dirichlety,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_upx_neumannx_loy_dirichlety,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_upx_neumannx_upy_dirichlety},
+                 {NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+            },
+            // dirichlety-neumanny
+            {
+              .list =
+                {{NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL},
+                 {fem_poisson_perp_lhs_stencil_3x_ser_p1_inx_periodicx_iny_periodicy,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_lox_neumannx_iny_periodicy,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_upx_neumannx_iny_periodicy,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_inx_periodicx_loy_dirichlety,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_inx_periodicx_upy_neumanny,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_lox_neumannx_loy_dirichlety,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_lox_neumannx_upy_neumanny,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_upx_neumannx_loy_dirichlety,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_upx_neumannx_upy_neumanny},
+                 {NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+            },
+            // neumanny-dirichlety
+            {
+              .list =
+                {{NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL},
+                 {fem_poisson_perp_lhs_stencil_3x_ser_p1_inx_periodicx_iny_periodicy,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_lox_neumannx_iny_periodicy,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_upx_neumannx_iny_periodicy,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_inx_periodicx_loy_neumanny,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_inx_periodicx_upy_dirichlety,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_lox_neumannx_loy_neumanny,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_lox_neumannx_upy_dirichlety,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_upx_neumannx_loy_neumanny,
+                  fem_poisson_perp_lhs_stencil_3x_ser_p1_upx_neumannx_upy_dirichlety},
+                 {NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+            },
+          },
+      },
 };
 
 // Function pointer type for rhs source kernels.
@@ -458,6 +533,15 @@ GKYL_CU_D static const srcstencil_kern_bcx_list_2x ser_srcstencil_list_2x[] = {
        {fem_poisson_perp_src_stencil_2x_ser_p1_inx_periodicx,
         fem_poisson_perp_src_stencil_2x_ser_p1_lox_neumannx,
         fem_poisson_perp_src_stencil_2x_ser_p1_upx_dirichletx},
+       {NULL, NULL, NULL}},
+  },
+  // neumannx-neumannx
+  {
+    .list =
+      {{NULL, NULL, NULL},
+       {fem_poisson_perp_src_stencil_2x_ser_p1_inx_periodicx,
+        fem_poisson_perp_src_stencil_2x_ser_p1_lox_neumannx,
+        fem_poisson_perp_src_stencil_2x_ser_p1_upx_neumannx},
        {NULL, NULL, NULL}},
   },
 };
@@ -681,6 +765,72 @@ GKYL_CU_D static const srcstencil_kern_bcx_list_3x
                   fem_poisson_perp_src_stencil_3x_ser_p1_lox_neumannx_upy_dirichlety,
                   fem_poisson_perp_src_stencil_3x_ser_p1_upx_dirichletx_loy_neumanny,
                   fem_poisson_perp_src_stencil_3x_ser_p1_upx_dirichletx_upy_dirichlety},
+                 {NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+            },
+          },
+      },
+      // neumannx-neumannx
+      {
+        .list =
+          {
+            // periodicy
+            {
+              .list =
+                {{NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL},
+                 {fem_poisson_perp_src_stencil_3x_ser_p1_inx_periodicx_iny_periodicy,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_lox_neumannx_iny_periodicy,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_upx_neumannx_iny_periodicy,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_inx_periodicx_loy_periodicy,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_inx_periodicx_upy_periodicy,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_lox_neumannx_loy_periodicy,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_lox_neumannx_upy_periodicy,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_upx_neumannx_loy_periodicy,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_upx_neumannx_upy_periodicy},
+                 {NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+            },
+            // dirichlety-dirichlety
+            {
+              .list =
+                {{NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL},
+                 {fem_poisson_perp_src_stencil_3x_ser_p1_inx_periodicx_iny_periodicy,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_lox_neumannx_iny_periodicy,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_upx_neumannx_iny_periodicy,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_inx_periodicx_loy_dirichlety,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_inx_periodicx_upy_dirichlety,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_lox_neumannx_loy_dirichlety,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_lox_neumannx_upy_dirichlety,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_upx_neumannx_loy_dirichlety,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_upx_neumannx_upy_dirichlety},
+                 {NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+            },
+            // dirichlety-neumanny
+            {
+              .list =
+                {{NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL},
+                 {fem_poisson_perp_src_stencil_3x_ser_p1_inx_periodicx_iny_periodicy,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_lox_neumannx_iny_periodicy,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_upx_neumannx_iny_periodicy,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_inx_periodicx_loy_dirichlety,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_inx_periodicx_upy_neumanny,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_lox_neumannx_loy_dirichlety,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_lox_neumannx_upy_neumanny,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_upx_neumannx_loy_dirichlety,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_upx_neumannx_upy_neumanny},
+                 {NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+            },
+            // neumanny-dirichlety
+            {
+              .list =
+                {{NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL},
+                 {fem_poisson_perp_src_stencil_3x_ser_p1_inx_periodicx_iny_periodicy,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_lox_neumannx_iny_periodicy,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_upx_neumannx_iny_periodicy,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_inx_periodicx_loy_neumanny,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_inx_periodicx_upy_dirichlety,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_lox_neumannx_loy_neumanny,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_lox_neumannx_upy_dirichlety,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_upx_neumannx_loy_neumanny,
+                  fem_poisson_perp_src_stencil_3x_ser_p1_upx_neumannx_upy_dirichlety},
                  {NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
             },
           },
@@ -1060,6 +1210,33 @@ fem_poisson_perp_choose_local2global_kernels(
   }
 }
 
+/**
+ * Index of the BC pair of a perpendicular direction in the lhs and src kernel tables.
+ * Neumann on both ends is only available in x.
+ *
+ * @param bcs Boundary conditions.
+ * @param d Perpendicular direction.
+ * @return Index in the kernel tables.
+ */
+GKYL_CU_DH static inline int
+fem_poisson_perp_bc_key(const struct gkyl_poisson_bc *bcs, int d)
+{
+  enum gkyl_poisson_bc_type lo = bcs->lo_type[d], up = bcs->up_type[d];
+  if (lo == GKYL_POISSON_PERIODIC && up == GKYL_POISSON_PERIODIC) {
+    return 0;
+  } else if (lo == GKYL_POISSON_DIRICHLET && up == GKYL_POISSON_DIRICHLET) {
+    return 1;
+  } else if (lo == GKYL_POISSON_DIRICHLET && up == GKYL_POISSON_NEUMANN) {
+    return 2;
+  } else if (lo == GKYL_POISSON_NEUMANN && up == GKYL_POISSON_DIRICHLET) {
+    return 3;
+  } else if (lo == GKYL_POISSON_NEUMANN && up == GKYL_POISSON_NEUMANN && d == 0) {
+    return 4;
+  }
+  assert(false);
+  return -1;
+}
+
 GKYL_CU_D static void
 fem_poisson_perp_choose_lhs_kernels(
   const struct gkyl_basis *basis, const struct gkyl_poisson_bc *bcs, lhsstencil_t *lhsout
@@ -1071,21 +1248,8 @@ fem_poisson_perp_choose_lhs_kernels(
 
   int bckey[GKYL_MAX_CDIM] = {-1, -1, -1};
   for (int d = 0; d < ndim_perp; d++) {
-    if (bcs->lo_type[d] == GKYL_POISSON_PERIODIC && bcs->up_type[d] == GKYL_POISSON_PERIODIC) {
-      bckey[d] = 0;
-    } else if (bcs->lo_type[d] == GKYL_POISSON_DIRICHLET &&
-               bcs->up_type[d] == GKYL_POISSON_DIRICHLET) {
-      bckey[d] = 1;
-    } else if (bcs->lo_type[d] == GKYL_POISSON_DIRICHLET &&
-               bcs->up_type[d] == GKYL_POISSON_NEUMANN) {
-      bckey[d] = 2;
-    } else if (bcs->lo_type[d] == GKYL_POISSON_NEUMANN &&
-               bcs->up_type[d] == GKYL_POISSON_DIRICHLET) {
-      bckey[d] = 3;
-    } else {
-      assert(false);
-    }
-  };
+    bckey[d] = fem_poisson_perp_bc_key(bcs, d);
+  }
 
   switch (basis->b_type) {
     case GKYL_BASIS_MODAL_SERENDIPITY:
@@ -1113,21 +1277,8 @@ fem_poisson_perp_choose_src_kernels(
 
   int bckey[GKYL_MAX_CDIM] = {-1, -1, -1};
   for (int d = 0; d < ndim_perp; d++) {
-    if (bcs->lo_type[d] == GKYL_POISSON_PERIODIC && bcs->up_type[d] == GKYL_POISSON_PERIODIC) {
-      bckey[d] = 0;
-    } else if (bcs->lo_type[d] == GKYL_POISSON_DIRICHLET &&
-               bcs->up_type[d] == GKYL_POISSON_DIRICHLET) {
-      bckey[d] = 1;
-    } else if (bcs->lo_type[d] == GKYL_POISSON_DIRICHLET &&
-               bcs->up_type[d] == GKYL_POISSON_NEUMANN) {
-      bckey[d] = 2;
-    } else if (bcs->lo_type[d] == GKYL_POISSON_NEUMANN &&
-               bcs->up_type[d] == GKYL_POISSON_DIRICHLET) {
-      bckey[d] = 3;
-    } else {
-      assert(false);
-    }
-  };
+    bckey[d] = fem_poisson_perp_bc_key(bcs, d);
+  }
 
   switch (basis->b_type) {
     case GKYL_BASIS_MODAL_SERENDIPITY:

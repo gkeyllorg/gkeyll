@@ -151,21 +151,8 @@ fem_poisson_perp_choose_kernels_cu(
   fem_poisson_perp_set_cu_biasker_ptrs<<<1, 1>>>(kers, ndim, basis->b_type, poly_order, bckey_d);
 
   for (int d = 0; d < ndim_perp; d++) {
-    if (bcs->lo_type[d] == GKYL_POISSON_PERIODIC && bcs->up_type[d] == GKYL_POISSON_PERIODIC) {
-      bckey[d] = 0;
-    } else if (bcs->lo_type[d] == GKYL_POISSON_DIRICHLET &&
-               bcs->up_type[d] == GKYL_POISSON_DIRICHLET) {
-      bckey[d] = 1;
-    } else if (bcs->lo_type[d] == GKYL_POISSON_DIRICHLET &&
-               bcs->up_type[d] == GKYL_POISSON_NEUMANN) {
-      bckey[d] = 2;
-    } else if (bcs->lo_type[d] == GKYL_POISSON_NEUMANN &&
-               bcs->up_type[d] == GKYL_POISSON_DIRICHLET) {
-      bckey[d] = 3;
-    } else {
-      assert(false);
-    }
-  };
+    bckey[d] = fem_poisson_perp_bc_key(bcs, d);
+  }
   gkyl_cu_memcpy(bckey_d, bckey, GKYL_MAX_CDIM * sizeof(int), GKYL_CU_MEMCPY_H2D);
 
   fem_poisson_perp_set_cu_ker_ptrs<<<1, 1>>>(kers, basis->b_type, ndim, poly_order, bckey_d);
