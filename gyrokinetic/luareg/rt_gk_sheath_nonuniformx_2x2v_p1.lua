@@ -78,6 +78,7 @@ gyrokineticApp = Gyrokinetic.App.new {
   upper = { R + 0.5 * Lx, 0.5 * Lz },
   cells = { Nx, Nz },
   cflFrac = cfl_frac,
+  diagnostics = { balanceDiags = { G0.Balance.GKParticle, G0.Balance.GKEnergy } },
 
   --basis = basis_type,
   polyOrder = poly_order,
@@ -137,11 +138,11 @@ gyrokineticApp = Gyrokinetic.App.new {
         function (t, zc)
           local z = zc[1]
 
-          local Z = 0.0
+          local Z = z
           if math.abs(z) < Lz * 0.25 then
-            Z = - ((z - (0.25 * Lz)) * (z - (0.25 * Lz)) / (0.5 * Lz)) + (0.25 * Lz)
-          else
-            Z = z
+            local zn = 4.0*z/Lz
+            local shape = 1.0 - zn*zn
+            Z = Z + (Lz/16.0)*shape*shape*shape
           end
 
           return Z
@@ -152,6 +153,7 @@ gyrokineticApp = Gyrokinetic.App.new {
 
   -- Electrons.
   elc = Gyrokinetic.Species.new {
+    balanceDiags = { G0.Balance.GKParticle, G0.Balance.GKEnergy },
     charge = charge_elc, mass = mass_elc,
     
     -- Velocity space grid.
@@ -267,8 +269,8 @@ gyrokineticApp = Gyrokinetic.App.new {
     bcs = {
       { dir = 0, edge = 0, type = G0.GyrokineticBc.speciesZeroFlux },
       { dir = 0, edge = 1, type = G0.GyrokineticBc.speciesZeroFlux },
-      { dir = 1, edge = 0, type = G0.GyrokineticBc.speciesSheath },
-      { dir = 1, edge = 1, type = G0.GyrokineticBc.speciesSheath },
+      { dir = 1, edge = 0, type = G0.GyrokineticBc.speciesSheathConducting },
+      { dir = 1, edge = 1, type = G0.GyrokineticBc.speciesSheathConducting },
     },
 
     evolve = true, -- Evolve species?
@@ -277,6 +279,7 @@ gyrokineticApp = Gyrokinetic.App.new {
 
   -- Ions.
   ion = Gyrokinetic.Species.new {
+    balanceDiags = { G0.Balance.GKParticle, G0.Balance.GKEnergy },
     charge = charge_ion, mass = mass_ion,
     
     -- Velocity space grid.
@@ -392,8 +395,8 @@ gyrokineticApp = Gyrokinetic.App.new {
     bcs = {
       { dir = 0, edge = 0, type = G0.GyrokineticBc.speciesZeroFlux },
       { dir = 0, edge = 1, type = G0.GyrokineticBc.speciesZeroFlux },
-      { dir = 1, edge = 0, type = G0.GyrokineticBc.speciesSheath },
-      { dir = 1, edge = 1, type = G0.GyrokineticBc.speciesSheath },
+      { dir = 1, edge = 0, type = G0.GyrokineticBc.speciesSheathConducting },
+      { dir = 1, edge = 1, type = G0.GyrokineticBc.speciesSheathConducting },
     },
 
     evolve = true, -- Evolve species?
