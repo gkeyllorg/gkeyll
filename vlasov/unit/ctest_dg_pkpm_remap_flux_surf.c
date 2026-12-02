@@ -1562,6 +1562,192 @@ test_face_frame_kernels(void)
   }
 }
 
+#ifdef GKYL_HAVE_CUDA
+
+// A frame with a different value in every coefficient of every cell: densities, thermal speeds
+// and temperature ratios around 1, flows and field directions of order 1 that differ from cell
+// to cell (so that the two velocity grids of a face overlap partly), and one interior cell of
+// negative density (a face that is not admissible).
+static void
+randomize_frame(struct test_setup *s)
+{
+  double c0 = sqrt(pow(2.0, s->cdim));
+  int nc = s->nc;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s->clocal_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&s->clocal_ext, iter.idx);
+    double *fluid = gkyl_array_fetch(s->fluid, loc), *flow = gkyl_array_fetch(s->u, loc);
+    double *xi = gkyl_array_fetch(s->xi, loc), *bvar = gkyl_array_fetch(s->bvar, loc);
+    double *theta = gkyl_array_fetch(s->theta, loc);
+    bool is_negative = true;
+    for (int d = 0; d < s->cdim; ++d) {
+      is_negative = is_negative && iter.idx[d] == s->clocal.lower[d] + 1;
+    }
+    for (int k = 0; k < nc; ++k) {
+      double mean = k == 0 ? c0 : 0.0, slope = k == 0 ? 1.0 : 0.1;
+      fluid[k] = (is_negative ? -1.0 : 1.0) * mean + slope * 0.4 * (2.0 * rand() / RAND_MAX - 1.0);
+      xi[k] = mean + slope * 0.3 * (2.0 * rand() / RAND_MAX - 1.0);
+      theta[k] = mean + slope * 0.2 * (2.0 * rand() / RAND_MAX - 1.0);
+      for (int a = 0; a < 3; ++a) {
+        flow[a * nc + k] = slope * c0 * 0.8 * (2.0 * rand() / RAND_MAX - 1.0);
+        bvar[a * nc + k] = slope * c0 * (2.0 * rand() / RAND_MAX - 1.0);
+      }
+    }
+    for (int k = nc; k < 5 * nc; ++k) {
+      fluid[k] = 0.0;
+    }
+    for (int k = nc; k < 3 * nc; ++k) {
+      xi[k] = 0.0;
+    }
+  }
+}
+
+// The largest difference between a host array and a device array, against the largest value.
+static void
+check_host_dev(
+  const char *name, int cdim, const struct gkyl_array *arr_ho, const struct gkyl_array *arr_dev
+)
+{
+  struct gkyl_array *arr_dev_ho = mkarr(arr_ho->ncomp, arr_ho->size);
+  gkyl_array_copy(arr_dev_ho, arr_dev);
+  double max_val = 0.0, max_diff = 0.0;
+  for (long i = 0; i < arr_ho->size; ++i) {
+    const double *ho_d = gkyl_array_cfetch(arr_ho, i), *dev_d = gkyl_array_cfetch(arr_dev_ho, i);
+    for (int k = 0; k < arr_ho->ncomp; ++k) {
+      max_val = fmax(max_val, fabs(ho_d[k]));
+      max_diff = fmax(max_diff, fabs(ho_d[k] - dev_d[k]));
+    }
+  }
+  TEST_CHECK(max_val > 0.0);
+  TEST_MSG("%dx %s: the host array is zero", cdim, name);
+  TEST_CHECK(max_diff <= 1e-12 * max_val);
+  TEST_MSG(
+    "%dx %s: device differs from host by %g (largest value %g)", cdim, name, max_diff, max_val
+  );
+  gkyl_array_release(arr_dev_ho);
+}
+
+static struct gkyl_array *
+mkarr_dev(const struct gkyl_array *arr_ho)
+{
+  struct gkyl_array *arr_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, arr_ho->ncomp, arr_ho->size);
+  gkyl_array_copy(arr_dev, arr_ho);
+  return arr_dev;
+}
+
+// The fluxes, the blend and the rates of the device against those of the host, on mapped
+// position and velocity grids, for distributions and a frame with a different value in every
+// coefficient.
+static void
+test_device_cdim(int cdim)
+{
+  struct test_setup s;
+  const int nx[3] = {4, 3, 3};
+  setup_cells_maps(&s, cdim, 8, 12.0, nx, pmap_quadratic, eval_stretched_vmap);
+  srand(7 + cdim);
+  randomize_f(&s);
+  randomize_frame(&s);
+  gkyl_array_clear(s.blend, 0.0);
+  advance(&s);
+
+  // the maps, the updater and the arrays on the device
+  struct gkyl_vlasov_position_map_inp pinp[GKYL_MAX_CDIM] = {0};
+  for (int d = 0; d < cdim; ++d) {
+    pinp[d].eval_pmap = pmap_quadratic;
+  }
+  struct gkyl_vlasov_position_map *pos_map_dev =
+    gkyl_vlasov_position_map_new(&s.cgrid, &s.clocal, &s.clocal_ext, &s.cbasis, pinp, true);
+  struct gkyl_rect_grid vgrid;
+  gkyl_rect_grid_init(&vgrid, 1, &s.pgrid.lower[cdim], &s.pgrid.upper[cdim], &s.pgrid.cells[cdim]);
+  struct gkyl_basis vbasis;
+  gkyl_cart_modal_serendip(&vbasis, 1, 2);
+  struct gkyl_vlasov_velocity_map_inp inp_vmap[GKYL_MAX_CDIM] = {
+    {.eval_vmap = eval_stretched_vmap},
+  };
+  struct gkyl_vlasov_velocity_map *vel_map_dev =
+    gkyl_vlasov_velocity_map_new(&vgrid, &s.vlocal, &vbasis, inp_vmap, false, true);
+  struct gkyl_dg_pkpm_remap_flux_surf *up_dev =
+    gkyl_dg_pkpm_remap_flux_surf_inew(&(struct gkyl_dg_pkpm_remap_flux_surf_inp){
+      .phase_grid = &s.pgrid,
+      .conf_basis = &s.cbasis,
+      .phase_basis = &s.pbasis,
+      .pos_map = pos_map_dev,
+      .vel_range = &s.vlocal,
+      .vel_map = vel_map_dev,
+      .num_face_nodes = 5,
+      .use_gpu = true,
+    });
+
+  struct gkyl_array *bvar = mkarr_dev(s.bvar), *fluid = mkarr_dev(s.fluid), *flow = mkarr_dev(s.u);
+  struct gkyl_array *xi = mkarr_dev(s.xi), *theta = mkarr_dev(s.theta), *f = mkarr_dev(s.f);
+  struct gkyl_array *flux = mkarr_dev(s.flux), *fluid_flux = mkarr_dev(s.fluid_flux);
+  struct gkyl_array *rate_f = mkarr_dev(s.rate_f), *rate_fluid = mkarr_dev(s.rate_fluid);
+  struct gkyl_array *cfl_f = mkarr_dev(s.cfl_f), *cfl_fluid = mkarr_dev(s.cfl_fluid);
+  struct gkyl_array *blend = mkarr_dev(s.blend);
+  struct gkyl_array *out_dev[] = {flux, fluid_flux, rate_f, rate_fluid, cfl_f, cfl_fluid, blend};
+  for (int i = 0; i < 7; ++i) {
+    gkyl_array_clear(out_dev[i], 0.0);
+  }
+  gkyl_dg_pkpm_remap_flux_surf_advance(
+    up_dev, &s.clocal, &s.clocal_ext, &s.plocal, &s.plocal_ext, bvar, fluid, flow, xi, theta, f,
+    flux, fluid_flux, rate_f, rate_fluid, cfl_f, cfl_fluid, blend
+  );
+
+  const struct gkyl_array *out_ho[] = {s.flux,  s.fluid_flux, s.rate_f, s.rate_fluid,
+                                       s.cfl_f, s.cfl_fluid,  s.blend};
+  const char *names[] = {
+    "kinetic flux", "fluid flux", "kinetic face rate", "fluid face rate", "kinetic rate",
+    "fluid rate",   "blend"
+  };
+  for (int i = 0; i < 7; ++i) {
+    check_host_dev(names[i], cdim, out_ho[i], out_dev[i]);
+  }
+  // the blend takes values strictly between 0 and 1 and the value 1 (the face without a frame)
+  int num_partial = 0, num_full = 0;
+  for (long i = 0; i < s.blend->size; ++i) {
+    const double *blend_d = gkyl_array_cfetch(s.blend, i);
+    for (int d = 0; d < cdim; ++d) {
+      num_partial += blend_d[d] > 0.0 && blend_d[d] < 1.0;
+      num_full += blend_d[d] == 1.0;
+    }
+  }
+  TEST_CHECK(num_partial > 0 && num_full > 0);
+  TEST_MSG("%dx: %d partly blended faces, %d fully", cdim, num_partial, num_full);
+
+  struct gkyl_array *arrs[] = {bvar, fluid, flow, xi, theta, f};
+  for (int i = 0; i < 6; ++i) {
+    gkyl_array_release(arrs[i]);
+  }
+  for (int i = 0; i < 7; ++i) {
+    gkyl_array_release(out_dev[i]);
+  }
+  gkyl_dg_pkpm_remap_flux_surf_release(up_dev);
+  gkyl_vlasov_velocity_map_release(vel_map_dev);
+  gkyl_vlasov_position_map_release(pos_map_dev);
+  teardown(&s);
+}
+
+void
+test_device_1x(void)
+{
+  test_device_cdim(1);
+}
+
+void
+test_device_2x(void)
+{
+  test_device_cdim(2);
+}
+
+void
+test_device_3x(void)
+{
+  test_device_cdim(3);
+}
+
+#endif
+
 TEST_LIST = {
   {"test_identity_1x", test_identity_1x},
   {"test_identity_2x", test_identity_2x},
@@ -1580,5 +1766,10 @@ TEST_LIST = {
   {"test_interval_kernel", test_interval_kernel},
   {"test_label_kernel", test_label_kernel},
   {"test_face_frame_kernels", test_face_frame_kernels},
+#ifdef GKYL_HAVE_CUDA
+  {"test_device_1x", test_device_1x},
+  {"test_device_2x", test_device_2x},
+  {"test_device_3x", test_device_3x},
+#endif
   {NULL, NULL}
 };

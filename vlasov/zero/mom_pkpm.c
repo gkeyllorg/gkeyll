@@ -8,9 +8,6 @@
 #include <gkyl_mom_pkpm_priv.h>
 #include <gkyl_util.h>
 
-// "Choose Kernel" based on cdim and polyorder
-#define CK(lst, cdim, poly_order) lst[cdim - 1].kernels[poly_order]
-
 void
 gkyl_mom_pkpm_free(const struct gkyl_ref_count *ref)
 {
@@ -43,31 +40,12 @@ gkyl_mom_pkpm_inew(const struct gkyl_mom_pkpm_inp *inp)
   mom_pkpm->momt.num_config = inp->conf_basis->num_basis;
   mom_pkpm->momt.num_phase = inp->phase_basis->num_basis;
 
-  // choose kernel tables based on basis-function type
-  const gkyl_mom_pkpm_kern_list *mom_pkpm_kernels, *mom_pkpm_diag_kernels;
-
-  switch (inp->conf_basis->b_type) {
-    case GKYL_BASIS_MODAL_SERENDIPITY:
-    case GKYL_BASIS_MODAL_TENSOR: // the same basis at polynomial order 1
-      mom_pkpm_kernels = ser_mom_pkpm_kernels;
-      mom_pkpm_diag_kernels = ser_mom_pkpm_diag_kernels;
-
-      break;
-
-    default:
-      assert(false);
-      break;
-  }
-
-  if (inp->is_diag) {
-    mom_pkpm->momt.kernel = CK(mom_pkpm_diag_kernels, cdim, poly_order);
-    // mass times [M0, M1, M2, M0_G, M3, M1_G, M4, M2_G] of the input distributions
-    mom_pkpm->momt.num_mom = 8;
-  } else {
-    mom_pkpm->momt.kernel = CK(mom_pkpm_kernels, cdim, poly_order);
-    // M0, M2, M0_G, M1, M3, M1_G, int (1, w, w^2) M0_perp dw (3 each), int N_perp dw (3)
-    mom_pkpm->momt.num_mom = 18;
-  }
+  assert(
+    inp->conf_basis->b_type == GKYL_BASIS_MODAL_SERENDIPITY ||
+    inp->conf_basis->b_type == GKYL_BASIS_MODAL_TENSOR
+  );
+  mom_pkpm->momt.kernel = mom_pkpm_choose_kernel(inp->mom_set, cdim, poly_order);
+  mom_pkpm->momt.num_mom = mom_pkpm_num_mom(inp->mom_set);
 
   mom_pkpm->mass = inp->mass;
   mom_pkpm->vel_map = pkpm_vel_map_host(inp->vel_range, inp->vel_map);

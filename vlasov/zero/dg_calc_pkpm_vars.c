@@ -173,6 +173,30 @@ gkyl_dg_calc_pkpm_vars_int(
   }
 }
 
+void
+gkyl_dg_calc_pkpm_vars_scale_jacobvel(
+  const struct gkyl_range *phase_range, const struct gkyl_vlasov_velocity_map *vel_map, bool divide,
+  const struct gkyl_array *fin, struct gkyl_array *fout
+)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(fout)) {
+    return gkyl_dg_calc_pkpm_vars_scale_jacobvel_cu(phase_range, vel_map, divide, fin, fout);
+  }
+#endif
+  int cdim = phase_range->ndim - 1;
+  struct pkpm_vel_map vm = pkpm_vel_map_borrow(vel_map);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, phase_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(phase_range, iter.idx);
+    pkpm_vars_scale_jacobvel_cell(
+      fin->ncomp, pkpm_vel_map_jacob(&vm, iter.idx[cdim])[0], divide, gkyl_array_cfetch(fin, loc),
+      gkyl_array_fetch(fout, loc)
+    );
+  }
+}
+
 // The six constraints of the normalized distributions [M0(F), M1(F), (M2(F) + 2 M0(G))/3,
 // int M0_perp dw (x, y, z)] from the raw moments [M0, M2, M0_G, M1, M3, M1_G,
 // int M0_perp dw (x, y, z), ...]; they are [1, 0, 1, 0, 0, 0] in every mode of every cell when

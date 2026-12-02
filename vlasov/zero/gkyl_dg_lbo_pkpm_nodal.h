@@ -16,7 +16,7 @@ struct gkyl_dg_lbo_pkpm_nodal_inp {
     *vel_map; // Velocity map of the normalized velocity (the identity map on a uniform grid).
   const struct gkyl_array *nu; // Collision frequency at the configuration-space nodes.
   const struct gkyl_array *prim_moms; // Nodal drift and thermal speed squared [u, vtsq] in w units.
-  bool use_gpu; // bool to determine if on GPU (must be false: host only).
+  bool use_gpu; // bool to determine if on GPU.
 };
 
 /**
@@ -45,3 +45,12 @@ struct gkyl_dg_lbo_pkpm_nodal_inp {
  * @return Pointer to the equation object.
  */
 struct gkyl_dg_eqn *gkyl_dg_lbo_pkpm_nodal_inew(const struct gkyl_dg_lbo_pkpm_nodal_inp *inp);
+
+/**
+ * Create the equation object on NV-GPU. See the inew method for documentation.
+ *
+ * @param inp Input parameters defined in gkyl_dg_lbo_pkpm_nodal_inp struct.
+ * @return Pointer to the equation object.
+ */
+struct gkyl_dg_eqn *gkyl_dg_lbo_pkpm_nodal_cu_dev_inew(const struct gkyl_dg_lbo_pkpm_nodal_inp *inp
+);

@@ -126,6 +126,10 @@ ifdef USING_NVCC
 	$(MKDIR_P) $(dir $@)
 	$(CC) $(CFLAGS) $(NVCC_FLAGS) $(INCS) -c $< -o $@
 
+../$(BUILD_DIR)/vlasov/$(KERNELS_DIR)/conf_nodal/%.c.o : $(KERNELS_DIR)/conf_nodal/%.c
+	$(MKDIR_P) $(dir $@)
+	$(CC) $(CFLAGS) $(NVCC_FLAGS) $(INCS) -c $< -o $@
+
 ../$(BUILD_DIR)/vlasov/$(KERNELS_DIR)/dg_diffusion_fluid/%.c.o : $(KERNELS_DIR)/dg_diffusion_fluid/%.c
 	$(MKDIR_P) $(dir $@)
 	$(CC) $(CFLAGS) $(NVCC_FLAGS) $(INCS) -c $< -o $@
@@ -189,6 +193,19 @@ ifdef USING_NVCC
 ../$(BUILD_DIR)/vlasov/zero/dg_vlasov_vel_flux_surf_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/dg_vlasov_conf_flux_surf_cu.cu.o : ../$(BUILD_DIR)/vlasov/zero/%.cu.o : zero/%.cu
 	$(MKDIR_P) $(dir $@)
 	$(CC) -c $(CFLAGS) $(NVCC_FLAGS) $(NVCC_FLUX_FLAGS) $(INCS) $< -o $@
+
+# The fluid-EM source kernels (Euler and isothermal Euler) have the PTX prototype of the
+# lax_cfl stage pointer of the flux advance kernels above (four 64-bit parameters and a 64-bit
+# return: PTX does not tell a double from a pointer), so nvlink counts them as callees of
+# those kernels and they must fit the same cap. Shorter stems than the euler/%.c.o rule, so
+# make prefers these.
+../$(BUILD_DIR)/vlasov/$(KERNELS_DIR)/euler/fluid_vars_em_source_%.c.o : $(KERNELS_DIR)/euler/fluid_vars_em_source_%.c
+	$(MKDIR_P) $(dir $@)
+	$(CC) $(CFLAGS) $(NVCC_FLAGS) $(NVCC_FLUX_FLAGS) $(INCS) -c $< -o $@
+
+../$(BUILD_DIR)/vlasov/$(KERNELS_DIR)/euler/fluid_vars_iso_em_source_%.c.o : $(KERNELS_DIR)/euler/fluid_vars_iso_em_source_%.c
+	$(MKDIR_P) $(dir $@)
+	$(CC) $(CFLAGS) $(NVCC_FLAGS) $(NVCC_FLUX_FLAGS) $(INCS) -c $< -o $@
 
 ../$(BUILD_DIR)/vlasov/$(KERNELS_DIR)/vlasov/%.c.o : $(KERNELS_DIR)/vlasov/%.c
 	$(MKDIR_P) $(dir $@)

@@ -3,6 +3,7 @@
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
 #include <gkyl_eqn_type.h>
+#include <gkyl_mom_pkpm.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_vlasov_velocity_map.h>
@@ -23,7 +24,7 @@ struct gkyl_dg_updater_moment_pkpm_inp {
   const struct gkyl_vlasov_velocity_map
     *vel_map; // Velocity map of the normalized velocity (the identity map on a uniform grid).
   double mass; // Mass of species (the moments are mass weighted).
-  bool is_diag; // bool to determine if computing the diagnostic moments.
+  enum gkyl_mom_pkpm_set mom_set; // Set of moments to compute (gkyl_mom_pkpm.h).
   bool use_gpu; // bool to determine if on GPU.
 };
 

@@ -271,7 +271,7 @@ struct gkyl_vlasov_app {
   int num_pkpm_species; // number of PKPM species
   struct vlasov_species *pkpm_species[GKYL_MAX_SPECIES]; // the PKPM species, in the order of the app
   struct gkyl_dg_conf_nodal
-    *conf_nodal; // conversions to and from the configuration-nodal, velocity-modal form (CPU runs)
+    *conf_nodal; // conversions to and from the configuration-nodal, velocity-modal form
   // Cross-species momentum and energy exchange of the species with a fluid aspect.
   struct vm_coll_exchange coll_exchange;
   // Fluid species with an implicit temperature source, in the order of the app.

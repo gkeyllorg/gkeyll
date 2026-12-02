@@ -451,16 +451,16 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   gkyl_vlasov_position_map_write(app->pos_map, app->comm, app->name, "position-map");
 
   // Conversions to the configuration-nodal, velocity-modal form of the node-based operators of
-  // PKPM species and of fluid species (collisions, implicit temperature sources; CPU runs).
+  // PKPM species and of fluid species (collisions, implicit temperature sources).
   app->conf_nodal = 0;
-  if ((app->has_pkpm || has_fluid_nodal_ops) && !app->use_gpu) {
+  if (app->has_pkpm || has_fluid_nodal_ops) {
     // the phase-space basis of the PKPM species (the same for all of them, one velocity dimension)
     struct gkyl_basis phase_basis;
     gkyl_cart_modal_ser_hybrid(&phase_basis, cdim, 1);
     app->conf_nodal = gkyl_dg_conf_nodal_inew(&(struct gkyl_dg_conf_nodal_inp){
       .conf_basis = &app->basis,
       .phase_basis = &phase_basis,
-      .use_gpu = false,
+      .use_gpu = app->use_gpu,
     });
   }
 

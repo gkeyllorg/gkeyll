@@ -6,7 +6,7 @@
 void
 vm_pkpm_species_moment_init_mass(
   struct gkyl_vlasov_app *app, struct vlasov_species *s, struct vm_pkpm_species_moment *sm,
-  bool is_diag, double mass
+  enum gkyl_mom_pkpm_set mom_set, double mass
 )
 {
   sm->mcalc = gkyl_dg_updater_moment_pkpm_inew(&(struct gkyl_dg_updater_moment_pkpm_inp){
@@ -17,7 +17,7 @@ vm_pkpm_species_moment_init_mass(
     .vel_range = &s->kinetic->local_vel,
     .vel_map = s->kinetic->vel_map,
     .mass = mass,
-    .is_diag = is_diag,
+    .mom_set = mom_set,
     .use_gpu = app->use_gpu,
   });
   int num_mom = gkyl_dg_updater_moment_pkpm_num_mom(sm->mcalc);
@@ -33,10 +33,10 @@ vm_pkpm_species_moment_init_mass(
 void
 vm_pkpm_species_moment_init(
   struct gkyl_vlasov_app *app, struct vlasov_species *s, struct vm_pkpm_species_moment *sm,
-  bool is_diag
+  enum gkyl_mom_pkpm_set mom_set
 )
 {
-  vm_pkpm_species_moment_init_mass(app, s, sm, is_diag, s->mass);
+  vm_pkpm_species_moment_init_mass(app, s, sm, mom_set, s->mass);
 }
 
 void
@@ -46,17 +46,6 @@ vm_pkpm_species_moment_calc(
 )
 {
   gkyl_dg_updater_moment_pkpm_advance(sm->mcalc, &phase_rng, &conf_rng, fin, sm->marr);
-}
-
-// compute moments of an arbitrary phase-space array into a separate output array
-// (for the moments of the configuration pass's right-hand side, keeping marr untouched)
-void
-vm_pkpm_species_moment_calc_into(
-  const struct vm_pkpm_species_moment *sm, const struct gkyl_range phase_rng,
-  const struct gkyl_range conf_rng, const struct gkyl_array *fin, struct gkyl_array *mout
-)
-{
-  gkyl_dg_updater_moment_pkpm_advance(sm->mcalc, &phase_rng, &conf_rng, fin, mout);
 }
 
 // Diagnostic moments of the normalized state: the moments [rho, M1, p_par, p_perp, q_par,

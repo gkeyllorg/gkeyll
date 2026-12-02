@@ -141,8 +141,8 @@ test_lbo_constraints(int cdim, double nu_amp, bool stretched)
   gkyl_array_clear(f, 0.0);
   struct gkyl_array *cflrate = mkarr(1, plocal_ext.volume);
   struct gkyl_array *nu = mkarr(nc, clocal_ext.volume);
-  struct gkyl_array *nmoms = mkarr(18 * nc, clocal_ext.volume),
-                    *rhs_moms = mkarr(18 * nc, clocal_ext.volume);
+  struct gkyl_array *nmoms = mkarr(7 * nc, clocal_ext.volume),
+                    *rhs_moms = mkarr(7 * nc, clocal_ext.volume);
   // the configuration-nodal form of the distributions, of the right-hand side and of nu, and the
   // primitive moments [u_par, vth^2] at the nodes
   struct gkyl_array *fnodal = mkarr(8 * np, plocal_ext.volume);
@@ -158,8 +158,8 @@ test_lbo_constraints(int cdim, double nu_amp, bool stretched)
   gkyl_proj_on_basis_advance(proj, 0.0, &clocal_ext, nu);
   gkyl_proj_on_basis_release(proj);
 
-  // Raw normalized moments [M0, M2, M0_G, M1, M3, M1_G, mu] (mass 1) and the primitive moments
-  // [u_par, vth^2] at the nodes.
+  // Constraint moments [M0, M2, M0_G, M1, mu] of the normalized distributions (mass 1) and the
+  // primitive moments [u_par, vth^2] at the nodes.
   struct gkyl_dg_updater_moment *mcalc =
     gkyl_dg_updater_moment_pkpm_inew(&(struct gkyl_dg_updater_moment_pkpm_inp){
       .phase_grid = &pgrid,
@@ -169,7 +169,7 @@ test_lbo_constraints(int cdim, double nu_amp, bool stretched)
       .vel_range = &vlocal,
       .vel_map = vel_map,
       .mass = 1.0,
-      .is_diag = false,
+      .mom_set = GKYL_MOM_PKPM_CONSTRAINT,
       .use_gpu = false,
     });
   gkyl_array_clear(nmoms, 0.0);
@@ -250,6 +250,32 @@ test_lbo_constraints(int cdim, double nu_amp, bool stretched)
   gkyl_array_release(f);
 }
 
+// The moments of the update [M0, M2, M0_G, M1, mu (3), M3, M1_G, m1 (3), m2/2 + n0 (3)] of fin
+// into mom_flux, and those of fin without its M0_perp blocks into mom_flux_n (their last three
+// are then n0 = int N_perp dw alone); buffer is a phase-space array of the size of fin.
+static void
+calc_flux_moms(
+  struct gkyl_dg_updater_moment *mcalc_flux, int num_phase_basis,
+  const struct gkyl_range *phase_range, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fin, struct gkyl_array *buffer, struct gkyl_array *mom_flux,
+  struct gkyl_array *mom_flux_n
+)
+{
+  gkyl_array_clear(mom_flux, 0.0);
+  gkyl_dg_updater_moment_pkpm_advance(mcalc_flux, phase_range, conf_range, fin, mom_flux);
+  gkyl_array_copy(buffer, fin);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, phase_range);
+  while (gkyl_range_iter_next(&iter)) {
+    double *buffer_d = gkyl_array_fetch(buffer, gkyl_range_idx(phase_range, iter.idx));
+    for (int k = 2 * num_phase_basis; k < 5 * num_phase_basis; ++k) {
+      buffer_d[k] = 0.0;
+    }
+  }
+  gkyl_array_clear(mom_flux_n, 0.0);
+  gkyl_dg_updater_moment_pkpm_advance(mcalc_flux, phase_range, conf_range, buffer, mom_flux_n);
+}
+
 // A normalized Maxwellian (F = G, so u_par = 0 and vth^2 = 1 up to the projection) carrying
 // a first harmonic with int M0_perp dw = 0 (odd in w): M0 = (a w + b w^3) F per component,
 // N = 2 M0 + c w F.
@@ -303,8 +329,8 @@ test_lbo_first_harmonic(int cdim, double nu_amp, bool stretched)
   struct gkyl_array *f = mkarr(8 * np, plocal_ext.volume), *rhs = mkarr(8 * np, plocal_ext.volume);
   struct gkyl_array *cflrate = mkarr(1, plocal_ext.volume);
   struct gkyl_array *nu = mkarr(nc, clocal_ext.volume);
-  struct gkyl_array *nmoms = mkarr(18 * nc, clocal_ext.volume),
-                    *rhs_moms = mkarr(18 * nc, clocal_ext.volume);
+  struct gkyl_array *nmoms = mkarr(7 * nc, clocal_ext.volume),
+                    *rhs_moms = mkarr(7 * nc, clocal_ext.volume);
   // the configuration-nodal form of the distributions, of the right-hand side and of nu, and the
   // primitive moments [u_par, vth^2] at the nodes
   struct gkyl_array *fnodal = mkarr(8 * np, plocal_ext.volume);
@@ -314,6 +340,12 @@ test_lbo_first_harmonic(int cdim, double nu_amp, bool stretched)
   // nu times the moments of the state: [int w M0 (3), int N (3), q_perp (3)]
   struct gkyl_array *nu_moms = mkarr(9 * nc, clocal_ext.volume),
                     *moms = mkarr(9 * nc, clocal_ext.volume);
+  // flux moments of the state and of the right-hand side, with and without the M0_perp blocks
+  struct gkyl_array *nmoms_flux = mkarr(15 * nc, clocal_ext.volume),
+                    *nmoms_flux_n = mkarr(15 * nc, clocal_ext.volume);
+  struct gkyl_array *rhs_moms_flux = mkarr(15 * nc, clocal_ext.volume),
+                    *rhs_moms_flux_n = mkarr(15 * nc, clocal_ext.volume);
+  struct gkyl_array *buffer = mkarr(8 * np, plocal_ext.volume);
 
   gkyl_proj_on_basis *proj = gkyl_proj_on_basis_new(&pgrid, &pbasis, 8, 8, eval_f_harm, &ctx);
   gkyl_proj_on_basis_advance(proj, 0.0, &plocal_ext, f);
@@ -332,11 +364,24 @@ test_lbo_first_harmonic(int cdim, double nu_amp, bool stretched)
       .vel_range = &vlocal,
       .vel_map = vel_map,
       .mass = 1.0,
-      .is_diag = false,
+      .mom_set = GKYL_MOM_PKPM_CONSTRAINT,
+      .use_gpu = false,
+    });
+  struct gkyl_dg_updater_moment *mcalc_flux =
+    gkyl_dg_updater_moment_pkpm_inew(&(struct gkyl_dg_updater_moment_pkpm_inp){
+      .phase_grid = &pgrid,
+      .conf_basis = &cbasis,
+      .phase_basis = &pbasis,
+      .conf_range = &clocal_ext,
+      .vel_range = &vlocal,
+      .vel_map = vel_map,
+      .mass = 1.0,
+      .mom_set = GKYL_MOM_PKPM_UPDATE,
       .use_gpu = false,
     });
   gkyl_array_clear(nmoms, 0.0);
   gkyl_dg_updater_moment_pkpm_advance(mcalc, &plocal, &clocal, f, nmoms);
+  calc_flux_moms(mcalc_flux, np, &plocal, &clocal, f, buffer, nmoms_flux, nmoms_flux_n);
   struct gkyl_dg_conf_nodal *conf_nodal = gkyl_dg_conf_nodal_inew(&(struct gkyl_dg_conf_nodal_inp){
     .conf_basis = &cbasis,
     .phase_basis = &pbasis,
@@ -371,20 +416,23 @@ test_lbo_first_harmonic(int cdim, double nu_amp, bool stretched)
   gkyl_dg_conf_nodal_phase_to_modal_accumulate(conf_nodal, &plocal, rhs_nodal, rhs);
   gkyl_array_clear(rhs_moms, 0.0);
   gkyl_dg_updater_moment_pkpm_advance(mcalc, &plocal, &clocal, rhs, rhs_moms);
+  calc_flux_moms(mcalc_flux, np, &plocal, &clocal, rhs, buffer, rhs_moms_flux, rhs_moms_flux_n);
 
-  // Moments of the state (layout of the 18 PKPM moments: int (1, w, w^2) M0 at 6, 9, 12 and
-  // int N at 15, three components each) and their weak products with nu.
+  // Moments of the state (int M0_perp dw at 4, int w M0_perp dw at 9 and q_perp = int (w^2/2)
+  // M0_perp dw + int N_perp dw at 12 of the moments of the update, three components each) and
+  // their weak products with nu.
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &clocal_ext);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&clocal_ext, iter.idx);
-    const double *nm = gkyl_array_cfetch(nmoms, loc);
+    const double *nm_flux = gkyl_array_cfetch(nmoms_flux, loc);
+    const double *nm_flux_n = gkyl_array_cfetch(nmoms_flux_n, loc);
     double *m = gkyl_array_fetch(moms, loc);
     for (int d = 0; d < 3; ++d) {
       for (int k = 0; k < nc; ++k) {
-        m[d * nc + k] = nm[(9 + d) * nc + k];
-        m[(3 + d) * nc + k] = nm[(15 + d) * nc + k];
-        m[(6 + d) * nc + k] = 0.5 * nm[(12 + d) * nc + k] + nm[(15 + d) * nc + k];
+        m[d * nc + k] = nm_flux[(9 + d) * nc + k];
+        m[(3 + d) * nc + k] = nm_flux_n[(12 + d) * nc + k];
+        m[(6 + d) * nc + k] = nm_flux[(12 + d) * nc + k];
       }
     }
   }
@@ -397,15 +445,16 @@ test_lbo_first_harmonic(int cdim, double nu_amp, bool stretched)
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&clocal_ext, iter.idx);
     const double *r = gkyl_array_cfetch(rhs_moms, loc);
+    const double *r_flux = gkyl_array_cfetch(rhs_moms_flux, loc);
+    const double *r_flux_n = gkyl_array_cfetch(rhs_moms_flux_n, loc);
     const double *nm = gkyl_array_cfetch(nu_moms, loc);
     for (int d = 0; d < 3; ++d) {
       for (int k = 0; k < nc; ++k) {
-        scale = fmax(scale, fabs(r[(9 + d) * nc + k]));
-        err_int = fmax(err_int, fabs(r[(6 + d) * nc + k]));
-        err_w = fmax(err_w, fabs(r[(9 + d) * nc + k] + 2.0 * nm[d * nc + k]));
-        err_n = fmax(err_n, fabs(r[(15 + d) * nc + k] + 3.0 * nm[(3 + d) * nc + k]));
-        double rq = 0.5 * r[(12 + d) * nc + k] + r[(15 + d) * nc + k];
-        err_q = fmax(err_q, fabs(rq + 3.0 * nm[(6 + d) * nc + k]));
+        scale = fmax(scale, fabs(r_flux[(9 + d) * nc + k]));
+        err_int = fmax(err_int, fabs(r[(4 + d) * nc + k]));
+        err_w = fmax(err_w, fabs(r_flux[(9 + d) * nc + k] + 2.0 * nm[d * nc + k]));
+        err_n = fmax(err_n, fabs(r_flux_n[(12 + d) * nc + k] + 3.0 * nm[(3 + d) * nc + k]));
+        err_q = fmax(err_q, fabs(r_flux[(12 + d) * nc + k] + 3.0 * nm[(6 + d) * nc + k]));
       }
     }
   }
@@ -424,7 +473,13 @@ test_lbo_first_harmonic(int cdim, double nu_amp, bool stretched)
   gkyl_pkpm_lbo_moms_release(pcalc);
   gkyl_dg_conf_nodal_release(conf_nodal);
   gkyl_dg_updater_moment_pkpm_release(mcalc);
+  gkyl_dg_updater_moment_pkpm_release(mcalc_flux);
   gkyl_vlasov_velocity_map_release(vel_map);
+  gkyl_array_release(buffer);
+  gkyl_array_release(nmoms_flux);
+  gkyl_array_release(nmoms_flux_n);
+  gkyl_array_release(rhs_moms_flux);
+  gkyl_array_release(rhs_moms_flux_n);
   gkyl_array_release(moms);
   gkyl_array_release(nu_moms);
   gkyl_array_release(prim);

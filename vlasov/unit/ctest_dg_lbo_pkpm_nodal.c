@@ -622,6 +622,103 @@ test_quadratic_vmap(void)
   test_quadratic(true);
 }
 
+#ifdef GKYL_HAVE_CUDA
+
+// The increment and the rate of the operator on the device against those of the host, for a
+// random frequency, primitive moments and distributions.
+static void
+test_device(int cdim, bool stretched)
+{
+  struct lbo_case s;
+  case_init(&s, cdim, 3, 8, -4.0, 5.0, stretched);
+  case_randomize(&s);
+  case_advance(&s);
+
+  struct gkyl_rect_grid vel_grid;
+  gkyl_rect_grid_init(
+    &vel_grid, 1, &s.phase_grid.lower[cdim], &s.phase_grid.upper[cdim], &s.phase_grid.cells[cdim]
+  );
+  struct gkyl_basis vel_basis;
+  gkyl_cart_modal_serendip(&vel_basis, 1, 2);
+  struct gkyl_vlasov_velocity_map_inp inp_vmap[GKYL_MAX_CDIM] = {
+    {.eval_vmap = stretched ? eval_stretched_vmap : 0, .ctx = &s.zeta_max},
+  };
+  struct gkyl_vlasov_velocity_map *vel_map_dev =
+    gkyl_vlasov_velocity_map_new(&vel_grid, &s.vrange, &vel_basis, inp_vmap, false, true);
+
+  const struct gkyl_array *arr_ho[5] = {s.nu, s.prim, s.fnodal, s.rhs, s.cfl};
+  struct gkyl_array *arr_dev[5];
+  for (int i = 0; i < 5; ++i) {
+    arr_dev[i] = gkyl_array_cu_dev_new(GKYL_DOUBLE, arr_ho[i]->ncomp, arr_ho[i]->size);
+    gkyl_array_copy(arr_dev[i], arr_ho[i]);
+  }
+  struct gkyl_dg_updater_lbo_pkpm_nodal *up_dev =
+    gkyl_dg_updater_lbo_pkpm_nodal_inew(&(struct gkyl_dg_updater_lbo_pkpm_nodal_inp){
+      .phase_grid = &s.phase_grid,
+      .conf_basis = &s.cbasis,
+      .phase_basis = &s.pbasis,
+      .conf_range = &s.crange,
+      .vel_range = &s.vrange,
+      .vel_map = vel_map_dev,
+      .nu = arr_dev[0],
+      .prim_moms = arr_dev[1],
+      .use_gpu = true,
+    });
+  gkyl_array_clear(arr_dev[3], 0.0);
+  gkyl_array_clear(arr_dev[4], 0.0);
+  gkyl_dg_updater_lbo_pkpm_nodal_advance(up_dev, &s.prange, arr_dev[2], arr_dev[4], arr_dev[3]);
+
+  const char *names[5] = {"", "", "", "increment", "rate"};
+  for (int i = 3; i < 5; ++i) {
+    struct gkyl_array *out = gkyl_array_new(GKYL_DOUBLE, arr_ho[i]->ncomp, arr_ho[i]->size);
+    gkyl_array_copy(out, arr_dev[i]);
+    double max_val = 0.0, max_diff = 0.0;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &s.prange);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&s.prange, iter.idx);
+      const double *ho_d = gkyl_array_cfetch(arr_ho[i], loc), *dev_d = gkyl_array_cfetch(out, loc);
+      for (int k = 0; k < out->ncomp; ++k) {
+        max_val = fmax(max_val, fabs(ho_d[k]));
+        max_diff = fmax(max_diff, fabs(ho_d[k] - dev_d[k]));
+      }
+    }
+    TEST_CHECK(max_val > 0.1);
+    TEST_CHECK(max_diff <= 1e-13 * max_val);
+    TEST_MSG(
+      "%dx %s: device differs from host by %g (largest value %g)", cdim, names[i], max_diff, max_val
+    );
+    gkyl_array_release(out);
+  }
+
+  gkyl_dg_updater_lbo_pkpm_nodal_release(up_dev);
+  for (int i = 0; i < 5; ++i) {
+    gkyl_array_release(arr_dev[i]);
+  }
+  gkyl_vlasov_velocity_map_release(vel_map_dev);
+  case_release(&s);
+}
+
+static void
+test_device_1x(void)
+{
+  test_device(1, false);
+}
+
+static void
+test_device_vmap_2x(void)
+{
+  test_device(2, true);
+}
+
+static void
+test_device_vmap_3x(void)
+{
+  test_device(3, true);
+}
+
+#endif
+
 TEST_LIST = {
   {"moments_1x", test_moments_1x},
   {"moments_2x", test_moments_2x},
@@ -636,5 +733,10 @@ TEST_LIST = {
   {"smooth_vmap", test_smooth_vmap},
   {"quadratic", test_quadratic_uniform},
   {"quadratic_vmap", test_quadratic_vmap},
+#ifdef GKYL_HAVE_CUDA
+  {"device_1x", test_device_1x},
+  {"device_vmap_2x", test_device_vmap_2x},
+  {"device_vmap_3x", test_device_vmap_3x},
+#endif
   {NULL, NULL}
 };

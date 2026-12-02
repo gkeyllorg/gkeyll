@@ -246,8 +246,21 @@ choose_pkpm_source_kern(enum gkyl_basis_type b_type, int cdim, int poly_order)
   return 0;
 }
 
+// Every component of one phase cell times (or over) the velocity-space Jacobian of its velocity
+// cell.
+GKYL_CU_DH static inline void
+pkpm_vars_scale_jacobvel_cell(
+  int num_comp, double jacob_vel, bool divide, const double *fin, double *fout
+)
+{
+  double fac = divide ? 1.0 / jacob_vel : jacob_vel;
+  for (int k = 0; k < num_comp; ++k) {
+    fout[k] = fac * fin[k];
+  }
+}
+
 // The six constraints [M0(F), M1(F), (M2(F) + 2 M0(G))/3, int M0_perp dw (x, y, z)] of one cell
-// from its raw moments [M0, M2, M0_G, M1, M3, M1_G, int M0_perp dw (x, y, z), ...].
+// from its moments, the constraint moments [M0, M2, M0_G, M1, int M0_perp dw (x, y, z)] first.
 GKYL_CU_DH static inline void
 pkpm_vars_constraints_cell(int num_basis, const double *norm_moms, double *GKYL_RESTRICT constraints)
 {
@@ -257,7 +270,7 @@ pkpm_vars_constraints_cell(int num_basis, const double *norm_moms, double *GKYL_
     constraints[2 * num_basis + k] =
       (norm_moms[num_basis + k] + 2.0 * norm_moms[2 * num_basis + k]) / 3.0;
     for (int a = 0; a < 3; ++a) {
-      constraints[(3 + a) * num_basis + k] = norm_moms[(6 + a) * num_basis + k];
+      constraints[(3 + a) * num_basis + k] = norm_moms[(4 + a) * num_basis + k];
     }
   }
 }

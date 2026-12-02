@@ -212,6 +212,43 @@ test_moms(int cdim, bool stretched)
   TEST_CHECK(err_res < 1.0e-13);
   TEST_MSG("residual of the node systems %g", err_res);
 
+#ifdef GKYL_HAVE_CUDA
+  // the same primitive moments from an updater and arrays on the device
+  {
+    struct gkyl_vlasov_velocity_map *vel_map_dev =
+      gkyl_vlasov_velocity_map_new(&vel_grid, &vrange, &vel_basis, inp_vmap, false, true);
+    struct gkyl_pkpm_lbo_moms *up_dev = gkyl_pkpm_lbo_moms_inew(&(struct gkyl_pkpm_lbo_moms_inp){
+      .conf_basis = &cbasis,
+      .phase_basis = &pbasis,
+      .vel_map = vel_map_dev,
+      .use_gpu = true,
+    });
+    struct gkyl_array *moms_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, moms->ncomp, moms->size);
+    struct gkyl_array *fnodal_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, fnodal->ncomp, fnodal->size);
+    struct gkyl_array *prim_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, prim->ncomp, prim->size);
+    struct gkyl_array *prim_dev_ho = gkyl_array_new(GKYL_DOUBLE, prim->ncomp, prim->size);
+    gkyl_array_copy(moms_dev, moms);
+    gkyl_array_copy(fnodal_dev, fnodal);
+    gkyl_pkpm_lbo_moms_advance(up_dev, &crange, &prange, moms_dev, fnodal_dev, prim_dev);
+    gkyl_array_copy(prim_dev_ho, prim_dev);
+    const double *prim_ho_d = prim->data, *prim_dev_d = prim_dev_ho->data;
+    double max_val = 0.0, max_diff = 0.0;
+    for (size_t i = 0; i < prim->size * prim->ncomp; ++i) {
+      max_val = fmax(max_val, fabs(prim_ho_d[i]));
+      max_diff = fmax(max_diff, fabs(prim_ho_d[i] - prim_dev_d[i]));
+    }
+    TEST_CHECK(max_val > 0.1);
+    TEST_CHECK(max_diff <= 1e-13 * max_val);
+    TEST_MSG("device differs from host by %g (largest value %g)", max_diff, max_val);
+    gkyl_array_release(moms_dev);
+    gkyl_array_release(fnodal_dev);
+    gkyl_array_release(prim_dev);
+    gkyl_array_release(prim_dev_ho);
+    gkyl_pkpm_lbo_moms_release(up_dev);
+    gkyl_vlasov_velocity_map_release(vel_map_dev);
+  }
+#endif
+
   gkyl_pkpm_lbo_moms_release(up);
   gkyl_dg_conf_nodal_release(conf_nodal);
   gkyl_array_release(fnodal);

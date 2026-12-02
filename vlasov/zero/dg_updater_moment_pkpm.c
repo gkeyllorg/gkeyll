@@ -34,7 +34,7 @@ gkyl_dg_updater_moment_pkpm_inew(const struct gkyl_dg_updater_moment_pkpm_inp *i
     .vel_range = inp->vel_range,
     .vel_map = inp->vel_map,
     .mass = inp->mass,
-    .is_diag = inp->is_diag,
+    .mom_set = inp->mom_set,
     .use_gpu = inp->use_gpu,
   });
   up->up_moment = gkyl_mom_calc_new(inp->phase_grid, up->type, inp->use_gpu);

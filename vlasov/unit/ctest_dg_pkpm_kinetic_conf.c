@@ -756,11 +756,11 @@ test_closure(int cdim)
     .vel_range = &s.vlocal,
     .vel_map = s.vel_map,
     .mass = mass,
-    .is_diag = false,
+    .mom_set = GKYL_MOM_PKPM_CONSTRAINT,
     .use_gpu = false,
   });
-  struct gkyl_array *moms = mkarr(18 * nc, s.clocal_ext.volume);
-  struct gkyl_array *rhs_moms = mkarr(18 * nc, s.clocal_ext.volume);
+  struct gkyl_array *moms = mkarr(7 * nc, s.clocal_ext.volume);
+  struct gkyl_array *rhs_moms = mkarr(7 * nc, s.clocal_ext.volume);
   gkyl_array_clear(moms, 0.0);
   gkyl_array_clear(rhs_moms, 0.0);
   gkyl_dg_updater_moment_pkpm_advance(mcalc, &s.plocal, &s.clocal, s.f, moms);
@@ -905,7 +905,7 @@ test_closure(int cdim)
       double bq[3], rho[3], rho_p[3];
       for (int a = 0; a < 3; ++a) {
         bq[a] = s.cbasis.eval_expand(z, &b[a * nc]);
-        rho[a] = s.cbasis.eval_expand(z, &rm[(6 + a) * nc]);
+        rho[a] = s.cbasis.eval_expand(z, &rm[(4 + a) * nc]);
       }
       pkpm_harm_perp(bq, rho, rho_p);
       double m0 = s.cbasis.eval_expand(z, &m[0]);

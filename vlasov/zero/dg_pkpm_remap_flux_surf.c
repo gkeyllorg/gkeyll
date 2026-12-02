@@ -3,16 +3,18 @@
 #include <string.h>
 
 #include <gkyl_alloc.h>
+#include <gkyl_alloc_flags_priv.h>
 #include <gkyl_array_ops.h>
 #include <gkyl_dg_pkpm_remap_flux_surf.h>
 #include <gkyl_dg_pkpm_remap_flux_surf_priv.h>
 #include <gkyl_gauss_quad_data.h>
 #include <gkyl_util.h>
 
-gkyl_dg_pkpm_remap_flux_surf *
-gkyl_dg_pkpm_remap_flux_surf_inew(const struct gkyl_dg_pkpm_remap_flux_surf_inp *inp)
+void
+dg_pkpm_remap_flux_surf_setup(
+  struct gkyl_dg_pkpm_remap_flux_surf *up, const struct gkyl_dg_pkpm_remap_flux_surf_inp *inp
+)
 {
-  assert(!inp->use_gpu); // host only: there is no device implementation
   assert(inp->pos_map);
   assert(inp->conf_basis->poly_order == 1);
   assert(
@@ -20,8 +22,6 @@ gkyl_dg_pkpm_remap_flux_surf_inew(const struct gkyl_dg_pkpm_remap_flux_surf_inp 
      inp->conf_basis->b_type == GKYL_BASIS_MODAL_TENSOR)
   );
   assert(inp->num_face_nodes >= 3);
-
-  struct gkyl_dg_pkpm_remap_flux_surf *up = gkyl_malloc(sizeof(*up));
 
   int cdim = inp->conf_basis->ndim, n_face = inp->num_face_nodes, nc = inp->conf_basis->num_basis;
   assert(inp->phase_basis->ndim == cdim + 1);
@@ -37,16 +37,6 @@ gkyl_dg_pkpm_remap_flux_surf_inew(const struct gkyl_dg_pkpm_remap_flux_surf_inp 
   }
   up->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
   up->jacob_pos = inp->pos_map->jacob_pos;
-
-  up->to_face = ser_pkpm_remap_flux_to_face_kernels[cdim - 1];
-  for (int d = 0; d < cdim; ++d) {
-    up->trace[d] = ser_pkpm_remap_flux_trace_kernels[cdim - 1].kernels[d];
-    up->interval[d] = pkpm_remap_flux_interval_kernels[d];
-    up->from_face[d] = ser_pkpm_remap_flux_from_face_kernels[cdim - 1].kernels[d];
-    up->label[d] = pkpm_remap_flux_label_kernels[d];
-    up->store[d] = ser_pkpm_remap_flux_store_kernels[cdim - 1].kernels[d];
-    assert(up->trace[d] && up->from_face[d] && up->store[d]);
-  }
 
   int nv = up->num_vel_cells, nn = up->num_nodes, na = up->num_trans_modes;
   // The physical edges of the velocity cells from the (continuous, piecewise-linear) velocity
@@ -157,11 +147,9 @@ gkyl_dg_pkpm_remap_flux_surf_inew(const struct gkyl_dg_pkpm_remap_flux_surf_inp 
     }
   }
 
-  // The Gauss-Legendre nodes of a cell (those of gkyl_dg_conf_nodal, row-major): the conversions
-  // to and from the node values, for every direction the upper node of the line through each node
-  // along it, and the factor of the linear extrapolation from the two nodes of a line to a face.
-  up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_kernels.kernels[cdim - 1];
-  up->conf_to_modal = dg_conf_nodal_conf_to_modal_kernels.kernels[cdim - 1];
+  // The Gauss-Legendre nodes of a cell (those of gkyl_dg_conf_nodal, row-major): for every
+  // direction the upper node of the line through each node along it, and the factor of the
+  // linear extrapolation from the two nodes of a line to a face.
   up->node_to_face = 0.5 / gkyl_gauss_ordinates[2][1];
   int node_lower[GKYL_MAX_CDIM], node_upper[GKYL_MAX_CDIM];
   for (int d = 0; d < cdim; ++d) {
@@ -185,6 +173,39 @@ gkyl_dg_pkpm_remap_flux_surf_inew(const struct gkyl_dg_pkpm_remap_flux_surf_inp 
     }
   }
 
+  up->column = 0;
+  up->block_traces = 0;
+  up->remap_flux = 0;
+  up->label_flux = 0;
+  up->cell_speed = 0;
+  up->nodes = 0;
+  up->mesh = 0;
+  up->node_X = 0;
+  up->node_Y = 0;
+  up->node_P = 0;
+  up->node_cell = 0;
+  up->tables_dev = 0;
+  up->line_upper_dev = 0;
+  up->buffer_dev = 0;
+  up->num_buffer_faces = 0;
+}
+
+gkyl_dg_pkpm_remap_flux_surf *
+gkyl_dg_pkpm_remap_flux_surf_inew(const struct gkyl_dg_pkpm_remap_flux_surf_inp *inp)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (inp->use_gpu) {
+    return gkyl_dg_pkpm_remap_flux_surf_cu_dev_inew(inp);
+  }
+#endif
+  struct gkyl_dg_pkpm_remap_flux_surf *up = gkyl_malloc(sizeof(*up));
+  dg_pkpm_remap_flux_surf_setup(up, inp);
+  dg_pkpm_remap_flux_surf_choose_kernels(up);
+  for (int d = 0; d < up->cdim; ++d) {
+    assert(up->trace[d] && up->from_face[d] && up->store[d]);
+  }
+
+  int nv = up->num_vel_cells, nn = up->num_nodes;
   int nflux = PKPM_DIST_NUM_BLOCKS * up->num_surf_basis, nslot = nv + 1;
   int ncoef = PKPM_REMAP_FLUX_NUM_COEFF;
   up->column = gkyl_malloc(2 * nv * sizeof(long));
@@ -215,6 +236,9 @@ gkyl_dg_pkpm_remap_flux_surf_inew(const struct gkyl_dg_pkpm_remap_flux_surf_inp 
     }
   }
 
+  up->flags = 0;
+  GKYL_CLEAR_CU_ALLOC(up->flags);
+  up->on_dev = up; // self-reference on host
   return up;
 }
 
@@ -373,6 +397,14 @@ gkyl_dg_pkpm_remap_flux_surf_advance(
   struct gkyl_array *cflrate_fluid, struct gkyl_array *blend
 )
 {
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(conf_flux_surf)) {
+    return gkyl_dg_pkpm_remap_flux_surf_advance_cu(
+      up, conf_range, conf_range_ext, phase_range, phase_range_ext, bvar, fluid, u, xi, theta, fin,
+      conf_flux_surf, fluid_flux_surf, rate_surf_f, rate_surf_fluid, cflrate_f, cflrate_fluid, blend
+    );
+  }
+#endif
   int cdim = up->cdim, pdim = cdim + 1;
   int idx_l[GKYL_MAX_DIM], idx_r[GKYL_MAX_DIM], idx_up[GKYL_MAX_DIM];
   struct gkyl_range_iter iter;
@@ -456,16 +488,49 @@ gkyl_dg_pkpm_remap_flux_surf_release(struct gkyl_dg_pkpm_remap_flux_surf *up)
     gkyl_free(up->conf_trace[d]);
   }
   gkyl_free(up->line_upper);
-  gkyl_free(up->column);
-  gkyl_free(up->block_traces);
-  gkyl_free(up->remap_flux);
-  gkyl_free(up->label_flux);
-  gkyl_free(up->cell_speed);
-  gkyl_free(up->nodes);
-  gkyl_free(up->mesh);
-  gkyl_free(up->node_X);
-  gkyl_free(up->node_Y);
-  gkyl_free(up->node_P);
-  gkyl_free(up->node_cell);
+  if (GKYL_IS_CU_ALLOC(up->flags)) {
+    gkyl_cu_free(up->tables_dev);
+    gkyl_cu_free(up->line_upper_dev);
+    gkyl_cu_free(up->buffer_dev);
+    gkyl_cu_free(up->on_dev);
+  } else {
+    gkyl_free(up->column);
+    gkyl_free(up->block_traces);
+    gkyl_free(up->remap_flux);
+    gkyl_free(up->label_flux);
+    gkyl_free(up->cell_speed);
+    gkyl_free(up->nodes);
+    gkyl_free(up->mesh);
+    gkyl_free(up->node_X);
+    gkyl_free(up->node_Y);
+    gkyl_free(up->node_P);
+    gkyl_free(up->node_cell);
+  }
   gkyl_free(up);
 }
+
+#ifndef GKYL_HAVE_CUDA
+
+struct gkyl_dg_pkpm_remap_flux_surf *
+gkyl_dg_pkpm_remap_flux_surf_cu_dev_inew(const struct gkyl_dg_pkpm_remap_flux_surf_inp *inp)
+{
+  assert(false);
+  return 0;
+}
+
+void
+gkyl_dg_pkpm_remap_flux_surf_advance_cu(
+  struct gkyl_dg_pkpm_remap_flux_surf *up, const struct gkyl_range *conf_range,
+  const struct gkyl_range *conf_range_ext, const struct gkyl_range *phase_range,
+  const struct gkyl_range *phase_range_ext, const struct gkyl_array *bvar,
+  const struct gkyl_array *fluid, const struct gkyl_array *u, const struct gkyl_array *xi,
+  const struct gkyl_array *theta, const struct gkyl_array *fin, struct gkyl_array *conf_flux_surf,
+  struct gkyl_array *fluid_flux_surf, struct gkyl_array *rate_surf_f,
+  struct gkyl_array *rate_surf_fluid, struct gkyl_array *cflrate_f,
+  struct gkyl_array *cflrate_fluid, struct gkyl_array *blend
+)
+{
+  assert(false);
+}
+
+#endif

@@ -262,6 +262,108 @@ test_phase_3x1v(void)
   test_phase(3);
 }
 
+#ifdef GKYL_HAVE_CUDA
+
+// Largest difference between two host arrays, against the largest value of the first.
+static void
+check_same(const char *name, int cdim, const struct gkyl_array *ref, const struct gkyl_array *arr)
+{
+  const double *ref_d = ref->data, *arr_d = arr->data;
+  double max_val = 0.0, max_diff = 0.0;
+  for (size_t i = 0; i < ref->size * ref->ncomp; ++i) {
+    max_val = fmax(max_val, fabs(ref_d[i]));
+    max_diff = fmax(max_diff, fabs(ref_d[i] - arr_d[i]));
+  }
+  TEST_CHECK(max_val > 0.1);
+  TEST_CHECK(max_diff <= 1e-14 * max_val);
+  TEST_MSG(
+    "%dx %s: differs from the host updater by %g (largest value %g)", cdim, name, max_diff, max_val
+  );
+}
+
+// The four conversions of an updater created on the device against those of the host updater,
+// on device arrays and on host arrays (which the device updater converts as the host one does).
+static void
+test_device(int cdim)
+{
+  struct gkyl_basis cbasis, pbasis;
+  gkyl_cart_modal_serendip(&cbasis, cdim, 1);
+  gkyl_cart_modal_ser_hybrid(&pbasis, cdim, 1);
+  int lower[GKYL_MAX_DIM], upper[GKYL_MAX_DIM];
+  for (int d = 0; d < cdim + 1; ++d) {
+    lower[d] = 1;
+    upper[d] = NUM_CELLS;
+  }
+  struct gkyl_range crange, prange;
+  gkyl_range_init(&crange, cdim, lower, upper);
+  gkyl_range_init(&prange, cdim + 1, lower, upper);
+
+  struct gkyl_dg_conf_nodal_inp inp = {.conf_basis = &cbasis, .phase_basis = &pbasis};
+  struct gkyl_dg_conf_nodal *up_ho = gkyl_dg_conf_nodal_inew(&inp);
+  inp.use_gpu = true;
+  struct gkyl_dg_conf_nodal *up_dev = gkyl_dg_conf_nodal_inew(&inp);
+
+  typedef void (*convert_t)(
+    const struct gkyl_dg_conf_nodal *up, const struct gkyl_range *range,
+    const struct gkyl_array *fin, struct gkyl_array *fout
+  );
+  convert_t convert[4] = {
+    gkyl_dg_conf_nodal_conf_to_nodal, gkyl_dg_conf_nodal_conf_to_modal,
+    gkyl_dg_conf_nodal_phase_to_nodal, gkyl_dg_conf_nodal_phase_to_modal_accumulate
+  };
+  const char *names[4] = {"conf_to_nodal", "conf_to_modal", "phase_to_nodal", "phase_to_modal"};
+  for (int i = 0; i < 4; ++i) {
+    const struct gkyl_range *range = i < 2 ? &crange : &prange;
+    int num_comp = NUM_BLOCKS * (i < 2 ? cbasis.num_basis : pbasis.num_basis);
+    struct gkyl_array *fin = gkyl_array_new(GKYL_DOUBLE, num_comp, range->volume);
+    struct gkyl_array *fout_ho = gkyl_array_new(GKYL_DOUBLE, num_comp, range->volume);
+    struct gkyl_array *fout = gkyl_array_new(GKYL_DOUBLE, num_comp, range->volume);
+    struct gkyl_array *fin_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, num_comp, range->volume);
+    struct gkyl_array *fout_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, num_comp, range->volume);
+    fill_random(fin);
+    gkyl_array_copy(fin_dev, fin);
+    // the accumulating conversion adds to its output
+    gkyl_array_clear(fout_ho, 0.0);
+    gkyl_array_clear(fout, 0.0);
+    gkyl_array_clear(fout_dev, 0.0);
+
+    convert[i](up_ho, range, fin, fout_ho);
+    convert[i](up_dev, range, fin, fout);
+    check_same(names[i], cdim, fout_ho, fout);
+    convert[i](up_dev, range, fin_dev, fout_dev);
+    gkyl_array_copy(fout, fout_dev);
+    check_same(names[i], cdim, fout_ho, fout);
+
+    gkyl_array_release(fin);
+    gkyl_array_release(fout_ho);
+    gkyl_array_release(fout);
+    gkyl_array_release(fin_dev);
+    gkyl_array_release(fout_dev);
+  }
+  gkyl_dg_conf_nodal_release(up_ho);
+  gkyl_dg_conf_nodal_release(up_dev);
+}
+
+static void
+test_device_1x(void)
+{
+  test_device(1);
+}
+
+static void
+test_device_2x(void)
+{
+  test_device(2);
+}
+
+static void
+test_device_3x(void)
+{
+  test_device(3);
+}
+
+#endif
+
 TEST_LIST = {
   {"conf_1x", test_conf_1x},
   {"conf_2x", test_conf_2x},
@@ -269,5 +371,10 @@ TEST_LIST = {
   {"phase_1x1v", test_phase_1x1v},
   {"phase_2x1v", test_phase_2x1v},
   {"phase_3x1v", test_phase_3x1v},
+#ifdef GKYL_HAVE_CUDA
+  {"device_1x", test_device_1x},
+  {"device_2x", test_device_2x},
+  {"device_3x", test_device_3x},
+#endif
   {NULL, NULL}
 };

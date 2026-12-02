@@ -93,9 +93,9 @@ gkyl_dg_calc_pkpm_vars_closure_cu(
   gkyl_dg_calc_pkpm_vars_closure_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
     up->on_dev, *conf_range, *phase_range, w_lo, w_up,
     pkpm_vel_map_dev(&vel_map->local_vel, vel_map), norm_moms->on_dev, rhs_moms->on_dev,
-    bvar->on_dev, wnode->on_dev,
-    theta->on_dev, fin->on_dev, c_0->on_dev, alpha_0->on_dev, c_h->on_dev, a_perp->on_dev,
-    vel_flux_surf->on_dev, cflrate->on_dev, up->num_null_rho_dev, up->closure_cond_min_dev
+    bvar->on_dev, wnode->on_dev, theta->on_dev, fin->on_dev, c_0->on_dev, alpha_0->on_dev,
+    c_h->on_dev, a_perp->on_dev, vel_flux_surf->on_dev, cflrate->on_dev, up->num_null_rho_dev,
+    up->closure_cond_min_dev
   );
   int num_null = 0;
   gkyl_cu_memcpy(&num_null, up->num_null_rho_dev, sizeof(int), GKYL_CU_MEMCPY_D2H);
@@ -175,6 +175,38 @@ gkyl_dg_calc_pkpm_vars_int_cu(
   gkyl_dg_calc_pkpm_vars_int_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
     up->on_dev, *conf_range, fluid->on_dev, vlasov_pkpm_moms->on_dev, u->on_dev,
     int_pkpm_vars->on_dev
+  );
+}
+
+// One thread per phase cell.
+__global__ static void
+gkyl_dg_calc_pkpm_vars_scale_jacobvel_cu_kernel(
+  struct gkyl_range phase_range, struct pkpm_vel_map vm, bool divide, const struct gkyl_array *fin,
+  struct gkyl_array *fout
+)
+{
+  int cdim = phase_range.ndim - 1;
+  int idx[GKYL_MAX_DIM];
+  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < phase_range.volume;
+       linc += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&phase_range, linc, idx);
+    long loc = gkyl_range_idx(&phase_range, idx);
+    pkpm_vars_scale_jacobvel_cell(
+      fin->ncomp, pkpm_vel_map_jacob(&vm, idx[cdim])[0], divide,
+      (const double *)gkyl_array_cfetch(fin, loc), (double *)gkyl_array_fetch(fout, loc)
+    );
+  }
+}
+
+// Host-side wrapper for the scaling by the velocity-space Jacobian
+void
+gkyl_dg_calc_pkpm_vars_scale_jacobvel_cu(
+  const struct gkyl_range *phase_range, const struct gkyl_vlasov_velocity_map *vel_map, bool divide,
+  const struct gkyl_array *fin, struct gkyl_array *fout
+)
+{
+  gkyl_dg_calc_pkpm_vars_scale_jacobvel_cu_kernel<<<phase_range->nblocks, phase_range->nthreads>>>(
+    *phase_range, pkpm_vel_map_dev(&vel_map->local_vel, vel_map), divide, fin->on_dev, fout->on_dev
   );
 }
 

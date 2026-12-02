@@ -37,11 +37,15 @@ vm_pkpm_species_lbo_init_nodal(
   int num_nodes = app->basis.num_basis;
   double nu_frac = s->kinetic->info.collisions.nu_frac > 0.0 ? s->kinetic->info.collisions.nu_frac :
                                                                1.0;
-  lbo->nu_self = vm_pkpm_species_coll_self_nu_new(app, s, nu_frac);
+  // The node values of the profile are formed on the host.
+  struct gkyl_array *nu_self_ho = vm_pkpm_species_coll_self_nu_new(app, s, nu_frac);
+  lbo->nu_self = mkarr(app->use_gpu, num_nodes, app->local_ext.volume);
+  gkyl_array_copy(lbo->nu_self, nu_self_ho);
+  gkyl_array_release(nu_self_ho);
   // Without partners the self frequency is the frequency of the operator. With partners the
   // frequency of the operator is rebuilt from it every stage.
   if (s->kinetic->info.collisions.num_cross_collisions) {
-    lbo->nu = mkarr(false, num_nodes, app->local_ext.volume);
+    lbo->nu = mkarr(app->use_gpu, num_nodes, app->local_ext.volume);
     gkyl_array_copy(lbo->nu, lbo->nu_self);
   } else {
     lbo->nu = gkyl_array_acquire(lbo->nu_self);
@@ -51,7 +55,7 @@ vm_pkpm_species_lbo_init_nodal(
     .conf_basis = &app->basis,
     .phase_basis = &s->kinetic->basis,
     .vel_map = s->kinetic->vel_map,
-    .use_gpu = false,
+    .use_gpu = app->use_gpu,
   });
   lbo->up_coll = gkyl_dg_updater_lbo_pkpm_nodal_inew(&(struct gkyl_dg_updater_lbo_pkpm_nodal_inp){
     .phase_grid = &s->kinetic->grid,
@@ -62,7 +66,7 @@ vm_pkpm_species_lbo_init_nodal(
     .vel_map = s->kinetic->vel_map,
     .nu = lbo->nu,
     .prim_moms = lbo->prim_moms,
-    .use_gpu = false,
+    .use_gpu = app->use_gpu,
   });
   lbo->kinetic_rhs = vm_pkpm_species_lbo_kinetic_rhs_nodal;
   lbo->calc_moms = vm_pkpm_species_lbo_moms_nodal;
@@ -73,11 +77,10 @@ vm_pkpm_species_lbo_init(
   struct gkyl_vlasov_app *app, struct vlasov_species *s, struct vm_pkpm_lbo_collisions *lbo
 )
 {
-  assert(!app->use_gpu); // the operator at the nodes is not available on the GPU yet
   int vdim = 1; // the normalized parallel velocity
 
   // Primitive moments [u, vtsq] at the nodes.
-  lbo->prim_moms = mkarr(false, (vdim + 1) * app->basis.num_basis, app->local_ext.volume);
+  lbo->prim_moms = mkarr(app->use_gpu, (vdim + 1) * app->basis.num_basis, app->local_ext.volume);
 
   vm_pkpm_species_lbo_init_nodal(app, s, lbo);
 }
