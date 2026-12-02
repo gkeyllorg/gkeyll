@@ -1802,6 +1802,7 @@ struct gk_field {
   struct gkyl_ambi_bolt_potential *ambi_pot;
   struct gkyl_array *sheath_vals[2 * GKYL_MAX_CDIM];
   // EM GK model.
+  double mu0; // Magnetic permeability.
   struct gkyl_array *apar, *apar1, *aparnew; // Array for A_parallel and RK stages.
   struct gkyl_array *apar_curr; // A_parallel at current RK stage.
   struct gkyl_array *apar_smooth_aux; // Auxiliary array for smoothing A_parallel in z.

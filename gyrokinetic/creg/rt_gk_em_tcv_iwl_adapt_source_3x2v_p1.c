@@ -800,7 +800,6 @@ main(int argc, char **argv)
         {.dir = 0, .edge = GKYL_LOWER_EDGE, .type = GKYL_BC_GK_FIELD_DIRICHLET, .value = {0.0}},
         {.dir = 0, .edge = GKYL_UPPER_EDGE, .type = GKYL_BC_GK_FIELD_DIRICHLET, .value = {0.0}},
       },
-    .mu0 = GKYL_MU0,
     .bias_line_list = &bias_line_list,
     .time_rate_diagnostics = true,
   };

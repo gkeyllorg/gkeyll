@@ -190,7 +190,7 @@ gk_field_fem_new_1x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
 
     // Need to set weight to kperpsq*polarizationWeight for use in potential smoothing.
     gkyl_array_copy(gkf->lapWeightAmpere, app->gk_geom->geo_int.jacobgeo);
-    gkyl_array_scale(gkf->lapWeightAmpere, gkf->info.kperpSq / gkf->info.mu0);
+    gkyl_array_scale(gkf->lapWeightAmpere, gkf->info.kperpSq / gkf->mu0);
 
     gkf->fem_parproj_ampere_bc = GKYL_FEM_PARPROJ_NONE;
     for (int d = 0; d < app->num_periodic_dir; ++d) {
@@ -199,8 +199,7 @@ gk_field_fem_new_1x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
       }
     }
 
-    assert(gkf->info.mu0 > 0.0);
-    gkf->apar_energy_fac_1d = 0.5 / gkf->info.mu0 * gkf->info.kperpSq;
+    gkf->apar_energy_fac_1d = 0.5 / gkf->mu0 * gkf->info.kperpSq;
     gkf->apar_energy_fac_1d *= -1.0; // the -1 is to be consistent with ES energy.
   }
 
