@@ -33,6 +33,12 @@ typedef void (*pkpm_remap_flux_interval_t)(
   double *GKYL_RESTRICT share
 );
 
+typedef void (*pkpm_remap_flux_interval_flux_t)(
+  const double *fc, double w_lo, double w_up, const double *side_l, const double *side_r,
+  const double *cell_l, const double *cell_r, const double *Y_l, const double *Y_r,
+  double *GKYL_RESTRICT flux_pts, double *GKYL_RESTRICT mom, double *GKYL_RESTRICT share
+);
+
 typedef void (*pkpm_remap_flux_to_face_t)(
   const double *psi, const double *fwd, const double *G, double *GKYL_RESTRICT X,
   double *GKYL_RESTRICT Y
@@ -100,6 +106,15 @@ GKYL_CU_D static const pkpm_remap_flux_interval_t pkpm_remap_flux_interval_kerne
   pkpm_remap_flux_interval_z_1v_p2
 };
 
+// The flux part of the interval kernels (any cdim; indexed [dir]): the flux at the 3
+// Gauss-Legendre points of the interval, with its face-frame moments and its shares for the
+// blend. The interval kernel is this followed by pkpm_remap_flux_interval_proj_1v_p2 for the cell
+// of each side; a caller that owns one of the two cells (a device thread) takes the two apart.
+GKYL_CU_D static const pkpm_remap_flux_interval_flux_t pkpm_remap_flux_interval_flux_kernels[] = {
+  pkpm_remap_flux_interval_flux_x_1v_p2, pkpm_remap_flux_interval_flux_y_1v_p2,
+  pkpm_remap_flux_interval_flux_z_1v_p2
+};
+
 // Label-paired flux of one velocity cell at a transverse node (any cdim; indexed [dir]): the flux
 // of the two sides paired at equal w at the 3 Gauss-Legendre points of the cell, and its speed
 // bounds there, for the rates.
@@ -144,6 +159,7 @@ struct gkyl_dg_pkpm_remap_flux_surf {
   pkpm_remap_flux_trace_t trace[3]; // Block traces in each direction.
   pkpm_remap_flux_to_face_t to_face; // Blocks of a velocity cell at a node, in both frames.
   pkpm_remap_flux_interval_t interval[3]; // Supermesh interval in each direction.
+  pkpm_remap_flux_interval_flux_t interval_flux[3]; // Its flux part (the device version).
   pkpm_remap_flux_from_face_t from_face[3]; // Face-frame projection back to a side, stored.
   pkpm_remap_flux_label_t label[3]; // Label-paired flux of a velocity cell in each direction.
   pkpm_remap_flux_store_t store[3]; // Store of projections in each direction.
@@ -213,6 +229,7 @@ dg_pkpm_remap_flux_surf_choose_kernels(struct gkyl_dg_pkpm_remap_flux_surf *up)
   for (int d = 0; d < cdim; ++d) {
     up->trace[d] = ser_pkpm_remap_flux_trace_kernels[cdim - 1].kernels[d];
     up->interval[d] = pkpm_remap_flux_interval_kernels[d];
+    up->interval_flux[d] = pkpm_remap_flux_interval_flux_kernels[d];
     up->from_face[d] = ser_pkpm_remap_flux_from_face_kernels[cdim - 1].kernels[d];
     up->label[d] = pkpm_remap_flux_label_kernels[d];
     up->store[d] = ser_pkpm_remap_flux_store_kernels[cdim - 1].kernels[d];
