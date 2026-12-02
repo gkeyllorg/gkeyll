@@ -22,6 +22,7 @@
 #include <gkyl_rect_grid.h>
 #include <gkyl_array_rio.h>
 #include <gkyl_fem_poisson_perp.h>
+#include <gkyl_fem_parproj.h>
 #include <gkyl_array_reduce.h>
 #include <gkyl_dg_bin_ops.h>
 
@@ -713,6 +714,243 @@ test_fem_helmholtz_perp_3x(
   }
 }
 
+// Fields for the tests of the properties that the gyroaverage of the gyrokinetic app relies on.
+// The context is the number of dimensions (x,z in 2x and x,y,z in 3x).
+
+static void
+evalFunc_props_jac(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  // Positive weight that varies in every direction.
+  int dim = *(int *)ctx;
+  double x = xn[0], y = dim > 2 ? xn[1] : 0.0, z = xn[dim - 1];
+  fout[0] =
+    1.5 + 0.4 * cos(2.0 * M_PI * x) * (1.0 + 0.3 * sin(2.0 * M_PI * y)) * (1.0 + 0.25 * sin(z));
+}
+
+static void
+evalFunc_props_eps(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  // Positive definite Laplacian weight (xx in 2x; xx, xy, yy in 3x) that varies in every direction.
+  int dim = *(int *)ctx;
+  double x = xn[0], y = dim > 2 ? xn[1] : 0.0, z = xn[dim - 1];
+  fout[0] = 0.02 * (1.2 + 0.5 * sin(2.0 * M_PI * x) * cos(z));
+  if (dim > 2) {
+    fout[1] = 0.005 * sin(z) * cos(2.0 * M_PI * y);
+    fout[2] = 0.03 * (1.1 + 0.4 * cos(2.0 * M_PI * y) * sin(2.0 * M_PI * x));
+  }
+}
+
+static void
+evalFunc_props_src1(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  int dim = *(int *)ctx;
+  double x = xn[0], y = dim > 2 ? xn[1] : 0.0, z = xn[dim - 1];
+  fout[0] = sin(3.0 * x + 0.4) * (1.0 + 0.6 * cos(2.0 * M_PI * y)) * (1.0 + 0.5 * sin(2.0 * z));
+}
+
+static void
+evalFunc_props_src2(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  int dim = *(int *)ctx;
+  double x = xn[0], y = dim > 2 ? xn[1] : 0.0, z = xn[dim - 1];
+  fout[0] = exp(x) * (0.3 + sin(2.0 * M_PI * y + 1.0)) * cos(z) + 0.2;
+}
+
+static double
+inner_product(
+  struct gkyl_rect_grid grid, struct gkyl_range range, struct gkyl_basis basis,
+  const struct gkyl_array *field1, const struct gkyl_array *field2
+)
+{
+  // Integral of the product of 2 DG fields (host arrays).
+  double sum = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&range, iter.idx);
+    const double *field1_p = gkyl_array_cfetch(field1, loc);
+    const double *field2_p = gkyl_array_cfetch(field2, loc);
+    for (int k = 0; k < basis.num_basis; k++) {
+      sum += field1_p[k] * field2_p[k];
+    }
+  }
+  return sum * grid.cellVolume / pow(2.0, grid.ndim);
+}
+
+static void
+test_fem_helmholtz_perp_props(int dim, bool use_gpu)
+{
+  // Properties of the solver that the Pade gyroaverage of the gyrokinetic app relies on, with
+  // kSq = -J and a weight J that varies in every direction (L is the operator with epsilon and
+  // kSq, S the parallel smoother, and (a,b) the integral of a*b):
+  // 1. Identity: without the Laplacian (epsilon = 0), the solution for the right-hand side J*phi
+  //    is phi if phi is continuous in the perpendicular directions, because the kSq term and
+  //    the right-hand side are both integrated exactly.
+  // 2. Symmetry: (r1, L^{-1} r2) = (r2, L^{-1} r1).
+  // 3. Adjointness: (r, S L^{-1} (J*phi)) = (phi, J * L^{-1} S r) for any DG fields phi and r.
+  int poly_order = 1;
+  double lower[GKYL_MAX_CDIM], upper[GKYL_MAX_CDIM];
+  int cells[GKYL_MAX_CDIM], ghost[GKYL_MAX_CDIM];
+  int cells_perp[] = {8, 6}, cells_par = 4;
+  for (int d = 0; d < dim - 1; d++) {
+    lower[d] = 0.0;
+    upper[d] = 1.0;
+    cells[d] = cells_perp[d];
+  }
+  lower[dim - 1] = -M_PI;
+  upper[dim - 1] = M_PI;
+  cells[dim - 1] = cells_par;
+  for (int d = 0; d < dim; d++) {
+    ghost[d] = 1;
+  }
+
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, dim, lower, upper, cells);
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, dim, poly_order);
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+
+  // Zero Dirichlet values in x, periodic in y (3x).
+  struct gkyl_poisson_bc bcs = {0};
+  bcs.lo_type[0] = GKYL_POISSON_DIRICHLET;
+  bcs.up_type[0] = GKYL_POISSON_DIRICHLET;
+  for (int d = 1; d < dim - 1; d++) {
+    bcs.lo_type[d] = GKYL_POISSON_PERIODIC;
+    bcs.up_type[d] = GKYL_POISSON_PERIODIC;
+  }
+
+  int num_basis = basis.num_basis, num_eps = 2 * (dim - 1) - 1;
+  long size = local_ext.volume;
+  // Host arrays.
+  struct gkyl_array *jac_ho = mkarr(false, num_basis, size);
+  struct gkyl_array *eps_ho = mkarr(false, num_eps * num_basis, size);
+  struct gkyl_array *src1_ho = mkarr(false, num_basis, size);
+  struct gkyl_array *src2_ho = mkarr(false, num_basis, size);
+  struct gkyl_array *sol1_ho = mkarr(false, num_basis, size);
+  struct gkyl_array *sol2_ho = mkarr(false, num_basis, size);
+  // Arrays the solver uses (on the device if use_gpu).
+  struct gkyl_array *jac = mkarr(use_gpu, num_basis, size);
+  struct gkyl_array *kSq = mkarr(use_gpu, num_basis, size);
+  struct gkyl_array *eps = mkarr(use_gpu, num_eps * num_basis, size);
+  struct gkyl_array *eps_zero = mkarr(use_gpu, num_eps * num_basis, size);
+  struct gkyl_array *src1 = mkarr(use_gpu, num_basis, size);
+  struct gkyl_array *src2 = mkarr(use_gpu, num_basis, size);
+  struct gkyl_array *rhs = mkarr(use_gpu, num_basis, size);
+  struct gkyl_array *sol1 = mkarr(use_gpu, num_basis, size);
+  struct gkyl_array *sol2 = mkarr(use_gpu, num_basis, size);
+
+  gkyl_proj_on_basis *proj_jac =
+    gkyl_proj_on_basis_new(&grid, &basis, poly_order + 2, 1, evalFunc_props_jac, &dim);
+  gkyl_proj_on_basis *proj_eps =
+    gkyl_proj_on_basis_new(&grid, &basis, poly_order + 2, num_eps, evalFunc_props_eps, &dim);
+  gkyl_proj_on_basis *proj_src1 =
+    gkyl_proj_on_basis_new(&grid, &basis, poly_order + 2, 1, evalFunc_props_src1, &dim);
+  gkyl_proj_on_basis *proj_src2 =
+    gkyl_proj_on_basis_new(&grid, &basis, poly_order + 2, 1, evalFunc_props_src2, &dim);
+  gkyl_proj_on_basis_advance(proj_jac, 0.0, &local, jac_ho);
+  gkyl_proj_on_basis_advance(proj_eps, 0.0, &local, eps_ho);
+  gkyl_proj_on_basis_advance(proj_src1, 0.0, &local, src1_ho);
+  gkyl_proj_on_basis_advance(proj_src2, 0.0, &local, src2_ho);
+  gkyl_array_copy(jac, jac_ho);
+  gkyl_array_copy(eps, eps_ho);
+  gkyl_array_copy(src1, src1_ho);
+  gkyl_array_copy(src2, src2_ho);
+  gkyl_array_set(kSq, -1.0, jac);
+  gkyl_array_clear(eps_zero, 0.0);
+
+  struct gkyl_fem_poisson_perp *op =
+    gkyl_fem_poisson_perp_new(&local, &grid, basis, &bcs, NULL, eps, kSq, use_gpu);
+  struct gkyl_fem_poisson_perp *op_mass =
+    gkyl_fem_poisson_perp_new(&local, &grid, basis, &bcs, NULL, eps_zero, kSq, use_gpu);
+  struct gkyl_fem_parproj *smoother =
+    gkyl_fem_parproj_new(&local, &grid, &basis, GKYL_FEM_PARPROJ_NONE, NULL, NULL, NULL, use_gpu);
+
+  // 1. Identity. sol1 = L^{-1} src1 is a field of the space of the solver.
+  gkyl_fem_poisson_perp_set_rhs(op, src1);
+  gkyl_fem_poisson_perp_solve(op, sol1);
+  gkyl_dg_mul_op_range(&basis, 0, rhs, 0, jac, 0, sol1, &local);
+  gkyl_fem_poisson_perp_set_rhs(op_mass, rhs);
+  gkyl_fem_poisson_perp_solve(op_mass, sol2);
+  gkyl_array_copy(sol1_ho, sol1);
+  gkyl_array_copy(sol2_ho, sol2);
+  double identity_err =
+    error_L2norm(grid, local, basis, sol2_ho, sol1_ho) / field_L2norm(grid, local, basis, sol1_ho);
+  TEST_CHECK(identity_err < 1e-10);
+  TEST_MSG("Identity: relative L2 error = %.6e (expected < 1e-10)", identity_err);
+
+  // 2. Symmetry, with sol1 = L^{-1} src1 and sol2 = L^{-1} src2.
+  gkyl_fem_poisson_perp_set_rhs(op, src2);
+  gkyl_fem_poisson_perp_solve(op, sol2);
+  gkyl_array_copy(sol2_ho, sol2);
+  double sym12 = inner_product(grid, local, basis, src1_ho, sol2_ho);
+  double sym21 = inner_product(grid, local, basis, src2_ho, sol1_ho);
+  TEST_CHECK(fabs(sym12 - sym21) < 1e-10 * fabs(sym12));
+  TEST_MSG("Symmetry: (r1, L^-1 r2) = %.16e, (r2, L^-1 r1) = %.16e", sym12, sym21);
+
+  // 3. Adjointness, with phi = src2 and r = src1. First (r, S L^{-1} (J*phi)).
+  gkyl_dg_mul_op_range(&basis, 0, rhs, 0, jac, 0, src2, &local);
+  gkyl_fem_poisson_perp_set_rhs(op, rhs);
+  gkyl_fem_poisson_perp_solve(op, sol1);
+  gkyl_fem_parproj_set_rhs(smoother, sol1, sol1);
+  gkyl_fem_parproj_solve(smoother, sol1);
+  gkyl_array_copy(sol1_ho, sol1);
+  double adj_field = inner_product(grid, local, basis, src1_ho, sol1_ho);
+  // Then (phi, J * L^{-1} S r).
+  gkyl_fem_parproj_set_rhs(smoother, src1, src1);
+  gkyl_fem_parproj_solve(smoother, rhs);
+  gkyl_fem_poisson_perp_set_rhs(op, rhs);
+  gkyl_fem_poisson_perp_solve(op, sol2);
+  gkyl_dg_mul_op_range(&basis, 0, sol2, 0, jac, 0, sol2, &local);
+  gkyl_array_copy(sol2_ho, sol2);
+  double adj_moment = inner_product(grid, local, basis, src2_ho, sol2_ho);
+  TEST_CHECK(fabs(adj_field - adj_moment) < 1e-10 * fabs(adj_field));
+  TEST_MSG(
+    "Adjointness: (r, S L^-1 J phi) = %.16e, (phi, J L^-1 S r) = %.16e", adj_field, adj_moment
+  );
+
+#ifdef GKYL_HAVE_CUDA
+  if (use_gpu) {
+    cudaDeviceSynchronize();
+  }
+#endif
+
+  gkyl_fem_poisson_perp_release(op);
+  gkyl_fem_poisson_perp_release(op_mass);
+  gkyl_fem_parproj_release(smoother);
+  gkyl_proj_on_basis_release(proj_jac);
+  gkyl_proj_on_basis_release(proj_eps);
+  gkyl_proj_on_basis_release(proj_src1);
+  gkyl_proj_on_basis_release(proj_src2);
+  gkyl_array_release(jac_ho);
+  gkyl_array_release(eps_ho);
+  gkyl_array_release(src1_ho);
+  gkyl_array_release(src2_ho);
+  gkyl_array_release(sol1_ho);
+  gkyl_array_release(sol2_ho);
+  gkyl_array_release(jac);
+  gkyl_array_release(kSq);
+  gkyl_array_release(eps);
+  gkyl_array_release(eps_zero);
+  gkyl_array_release(src1);
+  gkyl_array_release(src2);
+  gkyl_array_release(rhs);
+  gkyl_array_release(sol1);
+  gkyl_array_release(sol2);
+}
+
+void
+test_fem_poisson_perp_ksq_2x_p1_identity_adjoint_ho()
+{
+  test_fem_helmholtz_perp_props(2, false);
+}
+
+void
+test_fem_poisson_perp_ksq_3x_p1_identity_adjoint_ho()
+{
+  test_fem_helmholtz_perp_props(3, false);
+}
+
 // 2x test wrappers
 void
 test_fem_poisson_perp_ksq_2x_p1_dirichletx_ho()
@@ -835,19 +1073,39 @@ test_fem_poisson_perp_ksq_3x_p1_dirichletx_periodicy_dev()
   bc_tv.up_value[1].v[0] = 0.;
   test_fem_helmholtz_perp_3x(1, cells, bc_tv, true);
 }
+
+void
+test_fem_poisson_perp_ksq_2x_p1_identity_adjoint_dev()
+{
+  test_fem_helmholtz_perp_props(2, true);
+}
+
+void
+test_fem_poisson_perp_ksq_3x_p1_identity_adjoint_dev()
+{
+  test_fem_helmholtz_perp_props(3, true);
+}
 #endif
 
 TEST_LIST = { // 2x tests
   {"test_fem_poisson_perp_ksq_2x_p1_dirichletx_ho", test_fem_poisson_perp_ksq_2x_p1_dirichletx_ho},
   {"test_fem_poisson_perp_ksq_2x_p1_periodicx_ho", test_fem_poisson_perp_ksq_2x_p1_periodicx_ho},
+  {"test_fem_poisson_perp_ksq_2x_p1_identity_adjoint_ho",
+   test_fem_poisson_perp_ksq_2x_p1_identity_adjoint_ho},
 
   // 3x tests
   {"test_fem_poisson_perp_ksq_3x_p1_dirichletx_dirichlety_ho",
    test_fem_poisson_perp_ksq_3x_p1_dirichletx_dirichlety_ho},
   {"test_fem_poisson_perp_ksq_3x_p1_dirichletx_periodicy_ho",
    test_fem_poisson_perp_ksq_3x_p1_dirichletx_periodicy_ho},
+  {"test_fem_poisson_perp_ksq_3x_p1_identity_adjoint_ho",
+   test_fem_poisson_perp_ksq_3x_p1_identity_adjoint_ho},
 
 #ifdef GKYL_HAVE_CUDA
+  {"test_fem_poisson_perp_ksq_2x_p1_identity_adjoint_dev",
+   test_fem_poisson_perp_ksq_2x_p1_identity_adjoint_dev},
+  {"test_fem_poisson_perp_ksq_3x_p1_identity_adjoint_dev",
+   test_fem_poisson_perp_ksq_3x_p1_identity_adjoint_dev},
   {"test_fem_poisson_perp_ksq_2x_p1_dirichletx_dev", test_fem_poisson_perp_ksq_2x_p1_dirichletx_dev
   },
   {"test_fem_poisson_perp_ksq_2x_p1_periodicx_dev", test_fem_poisson_perp_ksq_2x_p1_periodicx_dev},
