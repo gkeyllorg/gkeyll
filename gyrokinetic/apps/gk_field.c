@@ -348,6 +348,7 @@ gk_field_step_apar_enabled(
 )
 {
   // Apar^{n+1} = Apar^{n} + S(dt*dApar/dt), where S is the smoother along z.
+  gkyl_array_scale(out, dt);
   field->fem_projection_par_apar_func(app, field, out, out);
   gkyl_array_accumulate(out, 1.0, inp);
 }
