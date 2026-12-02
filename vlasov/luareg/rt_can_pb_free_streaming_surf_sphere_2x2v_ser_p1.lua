@@ -3,8 +3,8 @@
 -- reflecting walls at theta = pi/4 and 3 pi/4 (periodic in phi); the reference density at t = 0.5
 -- is the exact solution by characteristics, n(x, t) = int n_0(x_-t(x, v)) M(v) d^2v with the
 -- great-circle transport of the velocity. Figures of merit (serendipity p1, 8 x 16 x 8 x 8 cells):
--- at t = 0.5 the density differs from the characteristics solution by 0.066 in relative L1 (int |n
--- - n_exact| dA / int n_exact dA) and by at most 0.32 pointwise (at the cell edges) while the
+-- at t = 0.5 the density differs from the characteristics solution by 0.019 in relative L1 (int |n
+-- - n_exact| dA / int n_exact dA) and by at most 0.076 pointwise (at the cell edges) while the
 -- pattern has decayed from the range 0.3-2.30 to 0.66-1.07; mass and energy conserved to round-off.
 local Vlasov = G0.Vlasov
 

@@ -13,7 +13,7 @@
 -- this problem) and 4.28 in the cell behind each shock; the L1 errors of the cell averages against
 -- the exact solution are 1.1% (density), 0.98% (velocity) and 1.0% (pressure). The positivity
 -- limiter of the fluid state acts on the internal energy of the cold streams in 8 cells per step.
--- Mass, momentum and energy change by the boundary fluxes to 1e-11.
+-- Mass, momentum and energy change by the boundary fluxes to within 2e-11.
 
 local Vlasov = G0.Vlasov
 

@@ -8,7 +8,7 @@
 // density.
 // Figures of merit (serendipity p2, 64 x 64 cells): the field energy grows at gamma = 0.0419 over t
 // = 110-220 and saturates at t = 254 with energy 1.72 at t = 265; electron number conserved to
-// 6e-13.
+// round-off (below 2e-12).
 
 #include <math.h>
 #include <stdio.h>

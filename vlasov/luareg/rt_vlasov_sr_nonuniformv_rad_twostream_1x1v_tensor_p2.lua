@@ -16,7 +16,7 @@
 -- field energy W_E grows as exp(2 gamma t) with gamma = 0.125 (least-squares fit of ln W_E over t =
 -- 28-47) and saturates at t = 78.8 (maximum of W_E, 0.326); at t = 85 the integrated electron
 -- momentum (M1) and energy (integral of gamma f) are 1.30 and 1.21 of their initial values
--- (instability heating); number conserved to 6e-14.
+-- (instability heating); number conserved to round-off (below 2e-13).
 
 local Vlasov = G0.Vlasov
 

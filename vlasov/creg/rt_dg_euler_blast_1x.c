@@ -5,7 +5,7 @@
 // 1; pressure 1000 left of x = 0.1, 0.01 between 0.1 and 0.9, and 100 right of 0.9, to t = 0.038.
 //
 // Figures of merit (serendipity p1, 160 cells, 818 steps): largest density 4.16 at x = 0.791,
-// largest pressure 330.2, largest velocity 13.27. The mass and the energy change by 4e-14 and 5e-14
+// largest pressure 330.2, largest velocity 13.27. The mass and the energy change by less than 1e-13
 // of their initial values.
 
 #include <math.h>

@@ -15,7 +15,7 @@
 -- and pressure 1841; the L1 errors of the cell averages against the exact solution are 1.3%
 -- (density), 0.28% (velocity) and 0.38% (pressure), and the largest cell average of the density is
 -- 22.83 (4% above the plateau, at the contact). Mass, momentum and energy change by the boundary
--- fluxes to 1e-11.
+-- fluxes to within 1e-11.
 
 local Vlasov = G0.Vlasov
 

@@ -16,11 +16,11 @@
 // step. The collisions therefore leave the temperature to the source, which multiplies T - T_Q by
 // R(z) = [1/3 + (2/3) (3/4 + (1/4)/(1 + z))/(1 + z/4)]/(1 + 2 z/3) every step (0.247 at z = 2.55),
 // and the anisotropy decays by R((nu_c + nu_Q) dt) (0.128 at 5.11).
-// Figures of merit (serendipity p2, 2 x 48 x 48 cells, 4 steps): density and momentum are conserved
-// to round-off (3e-14). Each step multiplies T - T_Q by R(z) to 2e-12, and the temperature stays
-// between T_0 and T_Q: 7.7779 and 0.32221 after the first step. Over the run the pressure
-// anisotropy P_xx - P_yy is multiplied by the product of the R((nu_c + nu_Q) dt) of the steps to
-// 2.1e-4 (heated) and 1.9e-5 (cooled).
+// Figures of merit (serendipity p2, 2 x 48 x 48 cells, 4 steps): density is conserved to round-off
+// and momentum to the moment-correction tolerance (1e-12). Each step multiplies T - T_Q by R(z) to
+// within 5e-12, and the temperature stays between T_0 and T_Q: 7.7779 and 0.32221 after the first
+// step. Over the run the pressure anisotropy P_xx - P_yy is multiplied by the product of the
+// R((nu_c + nu_Q) dt) of the steps to 2.1e-4 (heated) and 1.9e-5 (cooled).
 
 #include <math.h>
 #include <stdio.h>

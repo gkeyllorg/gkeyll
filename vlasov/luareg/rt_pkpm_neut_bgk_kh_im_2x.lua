@@ -12,8 +12,8 @@
 -- Figures of merit (16 x 16 x 8 cells):
 -- - The integral of rho u_y^2 grows at the rate 1.20 between t = 1 and 2 (half the logarithmic
 --   slope); it is 1.3e-4, 1.6e-3 and 1.2e-2 at t = 1, 2 and 3.
--- - Mass and energy are conserved to 2e-13, the momentum along y stays zero to 1e-16, and the
---   density stays between 1.00 and 2.07.
+-- - Mass and energy are conserved to round-off (below 5e-13), the momentum along y stays zero to
+--   round-off, and the density stays between 1.00 and 2.07.
 
 local Vlasov = G0.Vlasov
 

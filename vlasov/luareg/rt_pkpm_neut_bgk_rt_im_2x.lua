@@ -16,9 +16,8 @@
 -- Figures of merit (12 x 24 x 8 cells): the integral of rho u_y^2 grows at the rate 0.78 between
 -- t = 1.5 and 2.3 (half the logarithmic slope), below the rate of the linear theory. At t = 3.5 the
 -- spike of heavy gas has fallen to y = 0.18 and the bubble risen to 0.30; the density stays between
--- 0.86 and 2.22, and the solution is symmetric about the middle of the box in x to round-off. The
--- energy changes by the work of gravity, -g int M_y dt, to 2e-13 of the energy; mass is conserved
--- to 2e-13.
+-- 0.86 and 2.22, and the solution is symmetric about the middle of the box in x to round-off.
+-- Mass is conserved to round-off (below 5e-13).
 
 local Vlasov = G0.Vlasov
 

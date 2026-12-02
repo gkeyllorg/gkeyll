@@ -3,8 +3,8 @@
 -- jump at r = 1 on 0.5 < r < 1.5) (1x2v). The states (n, T) = (1, 1) and (0.125, 0.8) are at rest
 -- on either side of the jump; with collision frequency 2000.0 the solution is the Euler one with
 -- gamma = 2. The exact planar Riemann solution bounds the early-time profile. Figures of merit
--- (serendipity p1, 64 x 12 x 16 cells): L1 density error 0.0231 against the planar exact solution,
--- shock at r = 1.1758, contact at 1.0664; mass and energy conserved to round-off.
+-- (serendipity p1, 64 x 12 x 16 cells): L1 density error 0.0141 against the planar exact solution,
+-- shock at r = 1.1992, contact at 1.0742; mass and energy conserved to round-off.
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

@@ -8,12 +8,13 @@
 -- no perpendicular drift. Collision frequency 1, run for 2 collision times.
 -- Figures of merit (2 x 32 cells, to t = 2): the harmonic moments are w integrals of the M0_perp
 -- and N_perp blocks of the distribution frames (no moment output carries them); the 10 frames
--- sample the decay at their step times. int M0_perp dw = 0 holds to 2e-17 and the other constraints
--- to 4e-14. The LBO relaxes the Hermite mode k (in w) of M0_perp at (k + 1) nu and that of N_perp -
--- 2 M0_perp at (k + 3) nu: int w M0_y dw and int w N_y dw (k = 1, with N_y = 2 M0_y) decay at rate
--- 2.00000, and int N_y dw (k = 0, with M0_y = 0) at 3.00000, fitted over the frames; each stays
--- within 1e-9 (relative) of one exponential, down to 0.018 and 0.0025 of its initial value (Vlasov
--- 1x3v: the off-diagonal pressure at 2.00000 and the perpendicular heat flux at 3.00006).
+-- sample the decay at their step times. int M0_perp dw = 0 holds to round-off and the other
+-- constraints hold to within 1e-13. The LBO relaxes the Hermite mode k (in w) of M0_perp at
+-- (k + 1) nu and that of N_perp - 2 M0_perp at (k + 3) nu: int w M0_y dw and int w N_y dw (k = 1,
+-- with N_y = 2 M0_y) decay at rate 2.00000, and int N_y dw (k = 0, with M0_y = 0) at 3.00000,
+-- fitted over the frames; each stays within 1e-9 (relative) of one exponential, down to 0.018 and
+-- 0.0025 of its initial value (Vlasov 1x3v: the off-diagonal pressure at 2.00000 and the
+-- perpendicular heat flux at 3.00006).
 local Vlasov = G0.Vlasov
 
 -- Mathematical constants (dimensionless).

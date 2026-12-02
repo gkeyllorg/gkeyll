@@ -39,10 +39,10 @@
 -- ion fluid, 16 x 64 cells, which has no friction and no frictional heating: 0.1946). It peaks at
 -- 7.1e-3 at t = 72.6 (both PKPM: 7.0e-3 at t = 72.6) and is 1.2e-3 at t = 80. At t = 80 the cell
 -- averages of F in the two end cells of the electron w grid are at most 6e-5 of the largest cell
--- average. Electron and ion number are conserved to 1.7e-12. The total energy (field and the fluid
--- energies of both species from the histories) changes by at most 5e-13 of itself up to t = 40 and
--- by at most 3e-11 up to t = 80. The mean of E_x is at round-off (1e-14) at t = 80, where the
--- largest cell average of E_x is 0.074.
+-- average. Electron and ion number are conserved to round-off (below 5e-12). The total energy
+-- (field and the fluid energies of both species from the histories) changes by less than 1e-12 of
+-- itself up to t = 40 and by less than 1e-10 up to t = 80. The mean of E_x is at round-off (below
+-- 5e-15) at t = 80, where the largest cell average of E_x is 0.074.
 
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler

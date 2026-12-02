@@ -13,7 +13,7 @@
 // error omega_pe^2 dt^2/24 = 2.4% accounts for the difference from Bohm-Gross to 0.01%. The total
 // energy (fluid energy plus eps0/2 int |grad phi|^2, from the frames) stays between 0 and -14.5%
 // of the initial field energy with no drift: the bounded error (omega_pe dt)^2/4 = 14% of the
-// leapfrog. Mass is conserved to 4e-15.
+// leapfrog. Mass is conserved to round-off.
 
 #include <math.h>
 #include <stdio.h>

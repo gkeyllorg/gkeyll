@@ -6,9 +6,9 @@
 -- and advance in phi at the orbital frequency Omega = sqrt(M) / (r0^(3/2) + a sqrt(M)) over t = 25
 -- M; the Kerr and Schwarzschild frequencies differ by 3.5 percent. Figures of merit (serendipity
 -- p1, 12 x 24 x 6 x 6 cells): at t = 25 M the number-weighted density centroid (int x M0 dr dphi /
--- int M0 dr dphi, cells 0.333 in r and 0.262 in phi) is at (r, phi) = (7.9625, 4.2180) against the
--- exact (8, 4.2087) after Omega t = 1.067 rad, i.e. within 0.11 cells in r and 0.04 cells in phi;
--- mass changes by +1.1e-3 through the absorbing walls.
+-- int M0 dr dphi, cells 0.333 in r and 0.262 in phi) is at (r, phi) = (7.9978, 4.2108) against the
+-- exact (8, 4.2087) after Omega t = 1.067 rad, i.e. within 0.006 cells in r and 0.008 cells in phi;
+-- mass changes by -3.5e-4 through the absorbing walls.
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

@@ -11,7 +11,7 @@
 // the mode with k across b 0.850, against exp(-chi k^2 t) = 0.877 for chi = T/(3 m nu). The LBO
 // relaxes the first harmonic (M0_perp at nu, N_perp at 3 nu), so the perpendicular heat flux
 // relaxes at 3 nu like the parallel one and the gas conducts heat across b as along it. Phase
-// errors are below 3e-3 rad; particle number is conserved to 1e-12.
+// errors are below 3e-3 rad; particle number is conserved to round-off (below 1e-12).
 
 #include <math.h>
 #include <stdio.h>

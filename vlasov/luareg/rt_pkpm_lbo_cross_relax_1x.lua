@@ -8,12 +8,13 @@
 -- The pair exchanges momentum and energy through the fluid states, in one backward-Euler step in
 -- each SSP-RK3 stage; the distributions take the self operator at a rate that includes the partner.
 -- Figures of merit (2 x 48 cells, to t = 5): particle number is conserved exactly and the total
--- momentum and total energy to 1e-12; the constraints hold to 4e-13. The drift difference decays at
--- nu_ei + nu_ie = 1.0100 (measured 1.0095: the exchange is first order in time, with (nu_ei +
--- nu_ie) dt = 1.1e-3) and the temperature difference at 2 (nu_ei m_e + nu_ie m_i) / (m_e + m_i) =
--- 0.0396 (measured 0.0395). The pressure anisotropy decays at 2 (nu_ee + nu_ei) = 4 for the
--- electrons and at 2 (nu_ii + nu_ie) = 0.22 for the ions (measured 4.0000 and 0.2200). Vlasov 1x3v
--- measures 1.01 and 0.0396 for the two differences and 0.220 for the ion anisotropy.
+-- momentum and total energy to round-off (below 5e-12); the constraints hold to round-off (below
+-- 1e-12). The drift difference decays at nu_ei + nu_ie = 1.0100 (measured 1.0095: the exchange is
+-- first order in time, with (nu_ei + nu_ie) dt = 1.1e-3) and the temperature difference at 2 (nu_ei
+-- m_e + nu_ie m_i) / (m_e + m_i) = 0.0396 (measured 0.0395). The pressure anisotropy decays at 2
+-- (nu_ee + nu_ei) = 4 for the electrons and at 2 (nu_ii + nu_ie) = 0.22 for the ions (measured
+-- 4.0000 and 0.2200). Vlasov 1x3v measures 1.01 and 0.0396 for the two differences and 0.220 for
+-- the ion anisotropy.
 local Vlasov = G0.Vlasov
 
 -- Mathematical constants (dimensionless).

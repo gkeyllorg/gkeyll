@@ -15,9 +15,9 @@
 -- Figures of merit (tensor p1 (hybrid), 128 x 64 cells; the Lua noise realization differs from the
 -- C one): the electrostatic energy grows at 0.424 over t = 20-40 and peaks at 4.62e3 at t = 50.7;
 -- the gravitational energy peaks at 3.45e3 at t = 300; electron and positron numbers conserved to
--- 3e-13 and total energy (kinetic plus epsilon0/2 of the electrostatic energy file, int |grad
--- phi|^2 + mu_sq phi^2, minus half the gravitational energy file, int |grad phi_g|^2/alpha_g) to
--- 7e-6.
+-- round-off (below 1e-12) and total energy (kinetic plus epsilon0/2 of the electrostatic energy
+-- file, int |grad phi|^2 + mu_sq phi^2, minus half the gravitational energy file, int |grad
+-- phi_g|^2/alpha_g) to 7e-6.
 
 local Vlasov = G0.Vlasov
 

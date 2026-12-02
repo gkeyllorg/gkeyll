@@ -10,7 +10,8 @@
 -- (the hottest gas is at the bottom wall, pressure 0.085 and density 1; the box is 1/2 high). The
 -- collisions are advanced explicitly.
 -- Figures of merit (12 x 24 x 8 cells) at t = 3.5, with nu dt = 0.0017 on average: the integral of
--- rho u_y^2 is 8.09e-05 at the end of the run (7.46e-07 at t = 0); mass is conserved to 7e-14.
+-- rho u_y^2 is 8.09e-05 at the end of the run (7.46e-07 at t = 0); mass is conserved to round-off
+-- (below 2e-13).
 
 local Vlasov = G0.Vlasov
 

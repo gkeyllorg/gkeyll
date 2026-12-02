@@ -14,8 +14,9 @@
 -- Figures of merit (serendipity p2, 64 x 128 cells; the Lua noise realization differs from the C
 -- one): the electrostatic energy grows at 0.896 over t = 12-20 and peaks at 2.13e3 at t = 23.7; the
 -- gravitational energy then grows at 0.146 over t = 40-85 and peaks at 3.28e5 at t = 91.3; electron
--- and positron numbers conserved to 3e-13 and total energy (kinetic plus epsilon0/2 int |grad
--- phi|^2 minus half the gravitational energy file, int |grad phi_g|^2/alpha_g) to 9e-6.
+-- and positron numbers conserved to round-off (below 1e-12) and total energy (kinetic plus
+-- epsilon0/2 int |grad phi|^2 minus half the gravitational energy file, int |grad phi_g|^2/alpha_g)
+-- to 9e-6.
 
 local Vlasov = G0.Vlasov
 

@@ -7,9 +7,10 @@
 // the temperature isotropic and the parallel distribution relaxes as under the one-dimensional
 // operator. A static magnetic field along x sets the field direction. Collision frequency 1, run
 // for 5 collision times.
-// Figures of merit (2 x 72 cells, to t = 5): density, momentum and energy are conserved to 1e-10.
-// The LBO relaxes the Hermite modes of the parallel distribution at k nu. The discontinuous
-// waterbag projects with p_par 1.6% below p_perp; the collisions remove that anisotropy.
+// Figures of merit (2 x 72 cells, to t = 5): density, momentum and energy are conserved to
+// round-off (below 2e-12). The LBO relaxes the Hermite modes of the parallel distribution at k nu.
+// The discontinuous waterbag projects with p_par 1.6% below p_perp; the collisions remove that
+// anisotropy.
 
 #include <math.h>
 #include <stdio.h>

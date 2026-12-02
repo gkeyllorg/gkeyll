@@ -5,7 +5,7 @@
 -- the shear layers and the run follows the instability into its nonlinear roll-up. Figures of merit
 -- (tensor p2, 32 x 32 cells): the y-directed kinetic energy density grows from 5.3e-4 to 0.078 at t
 -- = 10; kinetic energy 0.1886 -> 0.1462 is converted into internal energy 6.2500 -> 6.2923 while
--- mass, x-momentum and total energy are conserved to 4e-13.
+-- mass, x-momentum and total energy are conserved to round-off (below 1e-12).
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

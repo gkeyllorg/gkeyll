@@ -12,7 +12,7 @@
 // positions; the 18 cells between them average density 0.284, velocity 1.293 and pressure 0.472;
 // the L1 errors of the cell averages are 0.75% (density), 0.22% (velocity) and 0.43% (pressure).
 // The density error is smooth across the sonic point (0.004 to 0.007 over the four cells around
-// it). Mass, momentum and energy change by the boundary fluxes to 3e-12.
+// it). Mass, momentum and energy change by the boundary fluxes to within 5e-12.
 
 #include <math.h>
 #include <stdio.h>

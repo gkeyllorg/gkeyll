@@ -4,8 +4,9 @@
 -- four sides, run to t = 0.5.
 --
 -- Figures of merit (serendipity p1, 128 x 128 cells, 523 steps): the integrated mass and total
--- energy are conserved to 5e-14 throughout the run. The pressure spans [0.9935, 1.0477]. The
--- density cell averages keep the mirror symmetries in x, in y and about the diagonal to 1e-14.
+-- energy are conserved to round-off (below 1e-13) throughout the run. The pressure spans [0.9935,
+-- 1.0477]. The density cell averages keep the mirror symmetries in x, in y and about the diagonal
+-- to round-off (below 5e-14).
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

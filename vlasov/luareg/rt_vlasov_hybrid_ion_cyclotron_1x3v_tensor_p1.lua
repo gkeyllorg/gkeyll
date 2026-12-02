@@ -30,8 +30,8 @@
 -- omega_pi dt = 0.131, omega_pe dt = |Omega_ce| dt = 1.31, set by the light wave): between t = 1
 -- and 2.5 wave periods the k d_i = 1 mode of B_y + i B_z decays at 0.05150 Omega_ci (+1.0%) with
 -- omega = 0.51714 Omega_ci (+0.3%); the history of the transverse magnetic energy over the same
--- interval gives 0.05153 Omega_ci (+1.1%). The total energy changes by -4e-13 (5e-5 of the initial
--- magnetic energy of the wave).
+-- interval gives 0.05153 Omega_ci (+1.1%). The total energy changes by less than 1e-12 (5e-5 of the
+-- initial magnetic energy of the wave).
 
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler

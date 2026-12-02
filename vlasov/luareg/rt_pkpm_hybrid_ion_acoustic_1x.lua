@@ -24,8 +24,8 @@
 -- falling sound speed of the electron fluid): between t = 1 and 3 wave periods the ion density wave
 -- decays at 0.01324 omega_pi (-0.6%) with omega = 0.09439 omega_pi (-0.3%). The kinetic test, with
 -- its one velocity dimension, gives 0.01307 and 0.09448, so its figures are not the values to
--- reproduce here. The total energy changes by -5e-13 of itself (7e-5 of twice the initial kinetic
--- energy of the ion flow).
+-- reproduce here. The total energy changes by less than 2e-12 of itself (2e-4 of twice the initial
+-- kinetic energy of the ion flow).
 
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler

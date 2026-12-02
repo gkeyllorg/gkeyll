@@ -7,7 +7,7 @@
 -- at the end (the incompressible vortex-sheet rate of the m = 1 mode, k du sqrt(rho_in
 -- rho_out)/(rho_in + rho_out) = 2.96, sets the time scale; the multi-mode seed has no single-mode
 -- linear phase to fit); kinetic energy 0.1886 -> 0.1665 is converted into internal energy 6.2500 ->
--- 6.2720 while mass, x-momentum and total energy are conserved to 6e-13.
+-- 6.2720 while mass, x-momentum and total energy are conserved to round-off (below 2e-12).
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

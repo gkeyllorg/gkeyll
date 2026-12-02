@@ -5,7 +5,7 @@
 // with gamma = 5/3. The exact planar Riemann solution bounds the early-time profile. Figures of
 // merit (serendipity p2, 24 x 6 x 8 x 6 cells, 192 steps): L1 density error 0.0160 against the
 // planar exact solution, shock at r = 1.1875, contact at 1.0764; mass conserved to round-off and
-// energy to 4e-13.
+// energy to the moment-correction tolerance (1e-12).
 
 #include <math.h>
 #include <stdio.h>

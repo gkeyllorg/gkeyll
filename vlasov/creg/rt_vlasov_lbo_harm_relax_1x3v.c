@@ -4,9 +4,9 @@
 // harmonic about the x direction: f = f_M (1 + a v_x v_y), an off-diagonal pressure, and
 // f = f_M (1 + a v_y (v_perp^2/2 - 2)), a perpendicular heat flux with no perpendicular drift.
 // Collision frequency 1, run for 2 collision times.
-// Particle number and energy are conserved to 5e-14. The LBO relaxes the Hermite moments of total
-// degree n at n nu: the off-diagonal pressure decays at rate 2.00000 and the perpendicular heat
-// flux at 3.00006.
+// Particle number and energy are conserved to round-off (below 1e-13). The LBO relaxes the Hermite
+// moments of total degree n at n nu: the off-diagonal pressure decays at rate 2.00000 and the
+// perpendicular heat flux at 3.00006.
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

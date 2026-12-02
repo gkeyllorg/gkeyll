@@ -9,8 +9,8 @@
 -- gamma = 1.374 omega_J.
 -- Figures of merit (tensor p1 (hybrid), 32 x 32 cells): the gravitational field energy grows at
 -- 1.3715 (fit of ln E over t = 2-8) from 2.51e-07 at t = 0 to 0.1022 at t = 10; mass conserved to
--- 3e-14 and total energy (kinetic minus half the gravitational energy file, int |grad
--- phi_g|^2/alpha_g) to 3e-9.
+-- round-off (below 1e-13) and total energy (kinetic minus half the gravitational energy file, int
+-- |grad phi_g|^2/alpha_g) to 3e-9.
 
 local Vlasov = G0.Vlasov
 

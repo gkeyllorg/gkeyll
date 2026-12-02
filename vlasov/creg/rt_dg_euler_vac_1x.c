@@ -10,7 +10,7 @@
 // (density, of the mean density), 0.71% (velocity, of the largest |u| + c_s) and 2.4% (pressure, of
 // the mean pressure). In the two central cells the density is 0.0241 (exact 0.0219) and the
 // pressure 4.5e-3 (exact 1.9e-3); the density is lowest, 0.0190, one cell further out (x = 0.485
-// and 0.515), and the solution is mirror symmetric about x = 0.5 to 9e-15.
+// and 0.515), and the solution is mirror symmetric about x = 0.5 to round-off (below 2e-14).
 
 #include <math.h>
 #include <stdio.h>

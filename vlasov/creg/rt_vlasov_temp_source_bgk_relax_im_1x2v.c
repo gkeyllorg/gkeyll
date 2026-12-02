@@ -12,12 +12,12 @@
 // temperature to the source, which multiplies T - T_Q by R(z) = [1/3 + (2/3) (3/4 + (1/4)/(1 +
 // z))/(1 + z/4)]/(1 + 2 z/3) every step, the anisotropy decays by R((nu_c + nu_Q) dt), and the
 // stage ends on the Maxwellian of the new temperature up to the ratio nu_Q/nu_c.
-// Figures of merit (serendipity p2, 2 x 48 x 48 cells, 4 steps): density and momentum are conserved
-// to round-off (1e-14). Each step multiplies T - T_Q by R(z) to 2e-13. The first step multiplies
-// the pressure anisotropy P_xx - P_yy by R((nu_c + nu_Q) dt) to 2e-6 (heated) and 4e-8 (cooled).
-// After the first step the cell averages of the distribution differ from those of the Maxwellian
-// with its density, drift and temperature by 1.1e-3 (heated) and 1.5e-3 (cooled) of its peak, where
-// the initial state differs by 0.16.
+// Figures of merit (serendipity p2, 2 x 48 x 48 cells, 4 steps): density is conserved to round-off
+// (below 2e-14) and momentum to the moment-correction tolerance (1e-12). Each step multiplies T -
+// T_Q by R(z) to within 5e-13. The first step multiplies the pressure anisotropy P_xx - P_yy by
+// R((nu_c + nu_Q) dt) to 2e-6 (heated) and 4e-8 (cooled). After the first step the cell averages of
+// the distribution differ from those of the Maxwellian with its density, drift and temperature by
+// 1.1e-3 (heated) and 1.5e-3 (cooled) of its peak, where the initial state differs by 0.16.
 
 #include <math.h>
 #include <stdio.h>

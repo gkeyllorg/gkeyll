@@ -7,7 +7,7 @@
 -- reach (theta, phi) = (1.113, 3.167) at t = 0.3 (thermal corrections are of order T t^2 = 1e-3);
 -- the drift in phi relative to the meridian is the Coriolis effect. Figures of merit (serendipity
 -- p1, 10 x 20 x 11 x 8 cells): at t = 0.3 the number-weighted centroid (int x M0 dtheta dphi / int
--- M0 dtheta dphi) is at (theta, phi) = (1.1187, 3.1689) against the exact (1.1129, 3.1673), errors
+-- M0 dtheta dphi) is at (theta, phi) = (1.1185, 3.1690) against the exact (1.1129, 3.1673), errors
 -- +0.006 and +0.002 rad with cells of 0.118 and 0.314 rad; mass changes by -1.4e-2, through the
 -- boundaries in theta, which are open (absorbing): the grid of the polar momentum is not symmetric
 -- about zero, as a reflecting wall requires.

@@ -6,7 +6,7 @@
 // target of each species moves with the flow of its partner, so the relative drift must stay below
 // the ion thermal speed for the ion target temperature to remain positive. From the integrated
 // moments (-imom) of each species, with u_s = M1_s / M0_s and T_s = m_s (<|v|^2> - |u_s|^2) / 3:
-// over the run the particle number of each species changes by less than 2e-14 (relative), the total
+// over the run the particle number of each species changes by less than 5e-14 (relative), the total
 // energy by 5.4e-10 and the total momentum m_e M1_e + m_i M1_i by 1.8e-8. The momentum and energy
 // drifts come from the 1.8e-8 relative difference between the projected electron and ion densities:
 // with nu_ie fixed, the exchange is exactly conservative only for n_e = n_i. The drift difference

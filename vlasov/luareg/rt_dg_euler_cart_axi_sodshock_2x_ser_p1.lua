@@ -6,8 +6,8 @@
 -- Washington. Figures of merit (serendipity p1, 128 x 128 cells, 55 steps): the densities along the
 -- x axis and along the diagonal, as functions of radius, differ by 1.0e-2 on average; the shock
 -- (rho = 1.2) is at r = 0.9021 on the axis and 0.8993 on the diagonal. The cell averages keep the
--- mirror symmetries in x, in y and about the diagonal to 1e-14; mass and energy are conserved to
--- 2e-14.
+-- mirror symmetries in x, in y and about the diagonal to round-off; mass and energy change by less
+-- than 5e-14 of their initial values through the copy boundaries.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

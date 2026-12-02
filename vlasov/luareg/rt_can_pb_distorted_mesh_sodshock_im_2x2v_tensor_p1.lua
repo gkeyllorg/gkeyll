@@ -5,7 +5,7 @@
 -- 0 is independent of y, so the kinetic solution must equal the exact planar Riemann solution
 -- (gamma = 2) in z1 and stay uniform in z2. Figures of merit (tensor p1, 32 x 2 x 12 x 12 cells):
 -- L1 density error 0.0167 against the exact planar Riemann solution along z1, variation across z2
--- below 1e-14; mass changes by 5e-4 and energy by 1e-3 through the copy boundaries.
+-- at round-off; mass changes by 5e-4 and energy by 1e-3 through the copy boundaries.
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

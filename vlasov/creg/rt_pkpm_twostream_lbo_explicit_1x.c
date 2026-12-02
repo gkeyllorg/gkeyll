@@ -14,7 +14,7 @@
 // (cold-beam limit 0.308).
 // Figures of merit (64 x 32 cells): the field energy grows at gamma = 0.2760 over t = 20-40 and
 // saturates at t = 45.4 with peak energy 100. It is 68.0 at t = 48 and 52.4 at t = 50. Electron
-// number is conserved to 3e-13.
+// number is conserved to round-off (below 5e-13).
 
 #include <math.h>
 #include <stdio.h>

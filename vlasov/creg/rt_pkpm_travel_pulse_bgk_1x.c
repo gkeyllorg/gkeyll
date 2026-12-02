@@ -10,7 +10,7 @@
 // Figures of merit (16 x 16 cells): at t = 2 the pulse is back at its starting position (phase
 // error below 1e-4 rad) with amplitude 0.836, against exp(-chi k^2 t) = 0.821 for chi = T/(m nu)
 // (exact linear 3V BGK theory gives the decay rate 0.998 chi k^2). Particle number is conserved to
-// 1e-13.
+// round-off (below 1e-13).
 
 #include <math.h>
 #include <stdio.h>

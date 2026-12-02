@@ -7,7 +7,7 @@
 -- The BGK relaxation takes one backward-Euler step in each SSP-RK3 stage (nu dt = 3).
 -- Figures of merit (160 x 16 cells) at t = 0.038: the density peaks at 4.14 at x = 0.791 and has
 -- its minimum at 0.170; the pressure peaks at 328 at x = 0.616 and the velocity at 13.23 at x =
--- 0.891. Mass and energy are conserved to 1e-11 (the walls exchange momentum).
+-- 0.891. Mass and energy are conserved to round-off, below 2e-11 (the walls exchange momentum).
 
 local Vlasov = G0.Vlasov
 

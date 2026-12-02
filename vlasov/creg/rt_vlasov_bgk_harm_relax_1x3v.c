@@ -4,8 +4,9 @@
 // harmonic about the x direction: f = f_M (1 + a v_x v_y), an off-diagonal pressure, and
 // f = f_M (1 + a v_y (v_perp^2/2 - 2)), a perpendicular heat flux with no perpendicular drift.
 // Collision frequency 1, run for 5 collision times.
-// Particle number and energy are conserved to 4e-14. The off-diagonal pressure decays at rate 1.00003
-// and the perpendicular heat flux at 1.00007 (BGK relaxes both at the collision frequency).
+// Particle number is conserved to round-off (below 5e-14) and energy to the moment-correction
+// tolerance (1e-12). The off-diagonal pressure decays at rate 1.00003 and the perpendicular heat
+// flux at 1.00007 (BGK relaxes both at the collision frequency).
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

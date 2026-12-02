@@ -4,7 +4,7 @@
 -- (Komissarov 2004, Eq. 101 with a = 0), held at the radial boundaries by fixed-function conditions
 -- with pole conditions at theta = 0 and pi. Advanced for five time units, the field must remain
 -- stationary. Over five time units the field changes by 1.3e-4 in the relative L2 norm, with the
--- energy conserved to 1e-11.
+-- energy conserved to within 2e-11.
 local Vlasov = G0.Vlasov
 
 pi = math.pi -- Pi.

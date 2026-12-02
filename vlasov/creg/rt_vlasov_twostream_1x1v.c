@@ -6,7 +6,7 @@
 // 0.308).
 // Figures of merit (serendipity p2, 64 x 32 cells): the field energy W_E grows as exp(2 gamma t)
 // with gamma = 0.2778 (least-squares fit of ln W_E over t = 20-40) and saturates at t = 45.2
-// (maximum of W_E) with W_E = 57.2 at t = 50; electron number conserved to 4e-13.
+// (maximum of W_E) with W_E = 57.2 at t = 50; electron number conserved to round-off (below 1e-12).
 
 #include <math.h>
 #include <stdio.h>

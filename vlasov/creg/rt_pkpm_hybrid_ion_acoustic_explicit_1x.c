@@ -26,8 +26,8 @@
 // = omega_pe, so the step is half that of the kinetic test): between t = 1 and 3 wave periods the
 // ion density wave decays at 0.01329 omega_pi (-0.3%) with omega = 0.09453 omega_pi (-0.2%). The
 // kinetic test, with its one velocity dimension, gives 0.01311 and 0.09461, so its figures are not
-// the values to reproduce here. The total energy changes by -8e-13 of itself (1e-4 of twice the
-// initial kinetic energy of the ion flow).
+// the values to reproduce here. The total energy changes by less than 2e-12 of itself (5e-4 of
+// twice the initial kinetic energy of the ion flow).
 
 #include <complex.h>
 #include <math.h>

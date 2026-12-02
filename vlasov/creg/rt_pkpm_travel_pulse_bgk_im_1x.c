@@ -11,7 +11,8 @@
 // Figures of merit (16 x 16 cells): at t = 2 the pulse is back at its starting position (phase
 // error below 2e-3 rad) with amplitude 0.836, against exp(-chi k^2 t) = 0.821. At nu dt = 0.26 the
 // decay rate is 0.9996 times that of rt_pkpm_travel_pulse_bgk_1x (amplitude 0.836). Particle number
-// is conserved to 1e-13 and the constraints to round-off.
+// is conserved to round-off (below 1e-13) and the constraints hold to the correction tolerance of
+// the BGK target (1e-14).
 
 #include <math.h>
 #include <stdio.h>

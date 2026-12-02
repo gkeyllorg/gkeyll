@@ -3,7 +3,7 @@
 -- simulation journal, ammar-hakim.org/sj/je/je17); the evolved quantity is zeta' = (grad^2 - 1)
 -- phi. The exact invariants are E = int (|grad phi|^2 + phi^2) and W = int zeta'^2, and the zeta'
 -- centroid moves in y at exactly -kappa. Figures of merit (serendipity p1, 128 x 128 cells): int
--- zeta' is conserved to round-off (relative change below 5e-14 in the time series), and over the
+-- zeta' is conserved to round-off (relative change below 1e-13 in the time series), and over the
 -- turbulent run to t = 200 the energy E, computed from the phi frames at t = 0 and 200, falls by
 -- 4.1% (the time-series component int |grad phi|^2 by 6.6%) and the enstrophy W by 4.8% through
 -- grid-scale dissipation.

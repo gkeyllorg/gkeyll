@@ -25,7 +25,7 @@
 -- |E_y| is 0.992 V/m at x = 0.625, 2.11 times the amplitude mu_0 c J_0 / 800 the antenna radiates
 -- to each side in free space (1.90 times that of the projected current, as in the 5-moment beach),
 -- and |E_y| stays below 0.3% of the maximum for x < 0.485, beyond the cutoff. |E_x| stays below
--- 1e-7 V/m, the density at its initial value to 6e-11 and |u_x| below 3e-11 v_te.
+-- 1e-7 V/m, the density at its initial value to within 2e-10 and |u_x| below 1e-10 v_te.
 
 local Vlasov = G0.Vlasov
 

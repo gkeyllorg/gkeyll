@@ -10,12 +10,12 @@
 // The exchange of the pair and the relaxation of the electron distributions take one backward-Euler
 // step in each SSP-RK3 stage, over the time weight of the stage.
 // Figures of merit (2 cells, 48 in w, to t = 1): particle number is conserved exactly and the total
-// momentum and total energy to 5e-15. Each step multiplies the drift difference by R((nu_ei +
-// nu_ie) dt) to the round-off of that difference and the temperature difference by R(2 (nu_ei m_e +
-// nu_ie m_i) / (m_e + m_i) dt) to 8e-4 (the frictional heating), with R(z) = [1/3 + (2/3) (3/4 +
-// (1/4)/(1 + z))/(1 + z/4)]/(1 + 2 z/3), the factor of the three backward-Euler stage steps of a
-// step with z = nu dt. The temperatures end at 0.78782 (electrons) and 0.71260 (ions), the values
-// of the test with both species PKPM.
+// momentum and total energy to round-off (below 2e-14). Each step multiplies the drift difference
+// by R((nu_ei + nu_ie) dt) to the round-off of that difference and the temperature difference by
+// R(2 (nu_ei m_e + nu_ie m_i) / (m_e + m_i) dt) to 8e-4 (the frictional heating), with R(z) = [1/3
+// + (2/3) (3/4 + (1/4)/(1 + z))/(1 + z/4)]/(1 + 2 z/3), the factor of the three backward-Euler
+// stage steps of a step with z = nu dt. The temperatures end at 0.78782 (electrons) and 0.71260
+// (ions), the values of the test with both species PKPM.
 
 #include <math.h>
 #include <stdio.h>

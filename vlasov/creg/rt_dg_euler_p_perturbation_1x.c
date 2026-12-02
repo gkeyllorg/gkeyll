@@ -5,7 +5,7 @@
 // the 1e-4 nonlinear correction. Figures of merit (serendipity p2, 128 cells, 715 steps): after one
 // period the pressure differs from its initial profile by at most 4.7e-5 and the density by 3.3e-5,
 // both at the 1e-4 level of the second-order correction to the linear wave, the residual velocity
-// is below 1.2e-4, and mass and energy are conserved to 4e-14.
+// is below 1.2e-4, and mass and energy are conserved to round-off (below 1e-13).
 
 #include <math.h>
 #include <stdio.h>

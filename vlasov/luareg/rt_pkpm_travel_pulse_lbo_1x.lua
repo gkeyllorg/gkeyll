@@ -8,7 +8,7 @@
 -- k^2 = pi^2; the measured amplitude stays above this estimate.
 -- Figures of merit (16 x 16 cells): at t = 2 the pulse is back at its starting position (phase
 -- error 1.3e-4 rad) with amplitude 0.938, against exp(-chi k^2 t) = 0.936 for chi = T/(3 m nu).
--- Particle number is conserved to 1e-12.
+-- Particle number is conserved to round-off (below 5e-12).
 
 local Vlasov = G0.Vlasov
 

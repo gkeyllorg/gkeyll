@@ -4,7 +4,7 @@
 -- / m_i) nu_ei, so that the pair exchanges momentum and energy conservatively. Both species start
 -- with T_perp / T_par = 1.3 (parallel along v_x). Run for 5 electron collision times. From the
 -- integrated moments (-imom) of each species, with u_s = M1_s / M0_s and T_s = m_s (<|v|^2> -
--- |u_s|^2) / 3: over the run the particle number of each species changes by less than 2e-13
+-- |u_s|^2) / 3: over the run the particle number of each species changes by less than 5e-13
 -- (relative), the total energy by 5.4e-10 and the total momentum m_e M1_e + m_i M1_i by 1.8e-8. The
 -- momentum and energy drifts come from the 1.8e-8 relative difference between the projected
 -- electron and ion densities: with nu_ie fixed, the exchange is exactly conservative only for n_e =

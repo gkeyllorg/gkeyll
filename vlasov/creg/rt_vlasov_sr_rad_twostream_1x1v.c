@@ -14,7 +14,7 @@
 // the field energy W_E grows as exp(2 gamma t) with gamma = 0.130 (least-squares fit of ln W_E over
 // t = 28-47) and saturates at t = 73.3 (maximum of W_E, 0.268); at t = 85 the integrated electron
 // momentum (M1) and energy (integral of gamma f) are 1.34 and 1.27 of their initial values
-// (instability heating); number conserved to 7e-14.
+// (instability heating); number conserved to round-off (below 2e-13).
 
 #include <math.h>
 #include <stdio.h>

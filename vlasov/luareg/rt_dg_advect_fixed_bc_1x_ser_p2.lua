@@ -4,7 +4,7 @@
 -- lower boundary (fixed function) keeps the ghost cell at the initial state of the first cell,
 -- so the inflow is steady at the value that cell has on its upper face, and after two crossing
 -- times (t = 4 pi) the solution must be uniform at that value.
--- Figure of merit (16 cells): maximum deviation from the inflow value 2.3e-14.
+-- Figure of merit (16 cells): maximum deviation from the inflow value below 5e-14.
 
 local Vlasov = G0.Vlasov
 local LinearAdvection = G0.Vlasov.Eq.LinearAdvection

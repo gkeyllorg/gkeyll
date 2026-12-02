@@ -4,8 +4,8 @@
 -- SIAM J. Sci. Comput. 25 (3): 995-1017, with gamma = 1.4, the four states meeting at (0.8, 0.8) on
 -- the unit square, copy boundaries and t_end = 0.8 (the paper runs to 0.3). Figures of merit
 -- (serendipity p1, 100 x 100 cells, 1211 steps): the largest density is 1.763. The density cell
--- averages keep the mirror symmetry of the problem about the diagonal x = y to 2.1e-13. The mass in
--- the box grows from 0.3187 to 0.8946 through the copy boundaries.
+-- averages keep the mirror symmetry of the problem about the diagonal x = y to round-off (below
+-- 5e-13). The mass in the box grows from 0.3187 to 0.8946 through the copy boundaries.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

@@ -10,14 +10,14 @@
 -- (effectively infinity, with absorbing species boundaries and phi_g = 0 Dirichlet boundaries); the
 -- velocity mesh uses the same map so the high-velocity tail of the relaxed distribution is covered.
 -- Figures of merit (serendipity p1, 16^2 x 16^2 cells): the kinetic energy relative to its virial
--- value goes from 0.526 (the p1 projection of the initial Maxwellian overestimates K by 5%) to
--- 1.024 +- 0.015 (mean and standard deviation over t = 10-20 of the integrated-moment time series,
--- final 1.014) and the final density is fit by rho0/(1 + r^2/r0^2)^2 with rho0 = 2.27 and r0 = 1.97
--- (least squares on the cell averages weighted by cell area; relative L2 residual 3.1%, versus 12%
--- for a Gaussian; the isothermal r0 from the final sigma^2 = K/M and rho0 is 1.88); the mass
--- changes by +1.3% over the run (the absorbing boundaries sweep out the signed, under-resolved
--- tails of the distribution in the large outer cells) and the total energy (kinetic minus half the
--- gravitational energy file, int |grad phi_g|^2/alpha_g) by 4e-3.
+-- value goes from 0.500 to 0.995 +- 0.027 (mean and standard deviation over t = 10-20 of the
+-- integrated-moment time series, final 0.976) and the final density is fit by
+-- rho0/(1 + r^2/r0^2)^2 with rho0 = 2.43 and r0 = 1.91 (least squares on the cell averages weighted
+-- by cell area; relative L2 residual 3.6%, versus 11% for a Gaussian; the isothermal r0 from the
+-- final sigma^2 = K/M and rho0 is 1.79); the mass changes by +0.05% over the run (the absorbing
+-- boundaries sweep out the signed, under-resolved tails of the distribution in the large outer
+-- cells) and the total energy (kinetic minus half the gravitational energy file,
+-- int |grad phi_g|^2/alpha_g) by 1e-3.
 
 local Vlasov = G0.Vlasov
 

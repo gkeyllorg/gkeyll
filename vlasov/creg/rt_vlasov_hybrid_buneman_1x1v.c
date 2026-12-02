@@ -29,9 +29,9 @@
 // tensor p1 twin of that test on the same grid, which has the electron-ion friction). It peaks at
 // 3.1e-3 at t = 72.2 and is 6.8e-4 at t = 80 (that twin: 3.1e-3 at t = 72.8 and 4.9e-4). The total
 // energy (field and electrons from the histories, ion fluid from the frames) changes by 3e-10 up to
-// t = 40 and by 4.9e-6 up to t = 80, the electron number by 3e-13, and the mean of E_x stays below
-// 1e-12 of its maximum. The total momentum changes by 7e-5 up to t = 60 and by +14.3% through
-// saturation (+0.6% in the kinetic twin).
+// t = 40 and by 4.9e-6 up to t = 80, the electron number by less than 1e-12, and the mean of E_x
+// stays below 5e-13 of its maximum. The total momentum changes by 7e-5 up to t = 60 and by +14.3%
+// through saturation (+0.6% in the kinetic twin).
 
 #include <math.h>
 #include <stdio.h>

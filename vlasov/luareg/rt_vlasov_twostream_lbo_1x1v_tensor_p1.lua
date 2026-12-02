@@ -7,7 +7,7 @@
 -- 0.308).
 -- Figures of merit (tensor p1 (hybrid), 64 x 32 cells): the field energy grows at gamma = 0.2734
 -- over t = 20-40 and saturates at t = 45.6 with energy 54.9 at t = 50; electron number conserved to
--- 2e-13.
+-- round-off (below 5e-13).
 
 local Vlasov = G0.Vlasov
 

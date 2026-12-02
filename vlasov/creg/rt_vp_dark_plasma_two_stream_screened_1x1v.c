@@ -16,9 +16,10 @@
 // whose sequence differs between platforms, and the ranges below cover the glibc and macOS
 // realizations): the electrostatic energy grows at 0.44-0.45 over t = 20-40 (fit of ln E) and peaks
 // at 5.2e3-5.4e3 near t = 50; the gravitational energy peaks near t = 280 at a strongly
-// realization-dependent 0.9e4-2.1e4; electron and positron numbers conserved to 5e-13 and total
-// energy (kinetic plus epsilon0/2 of the electrostatic energy file, int |grad phi|^2 + mu_sq phi^2,
-// minus half the gravitational energy file, int |grad phi_g|^2/alpha_g) to 1e-5.
+// realization-dependent 0.9e4-2.1e4; electron and positron numbers conserved to round-off (below
+// 2e-12) and total energy (kinetic plus epsilon0/2 of the electrostatic energy file, int |grad
+// phi|^2 + mu_sq phi^2, minus half the gravitational energy file, int |grad phi_g|^2/alpha_g) to
+// 1e-5.
 
 #include <math.h>
 #include <stdio.h>

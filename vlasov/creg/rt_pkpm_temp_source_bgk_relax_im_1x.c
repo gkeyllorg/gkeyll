@@ -14,12 +14,12 @@
 // source, which multiplies T - T_Q by R(z) = [1/3 + (2/3) (3/4 + (1/4)/(1 + z))/(1 + z/4)]/(1 + 2
 // z/3) every step, z = nu_Q dt, and the pressure anisotropy decays by R((nu_c + nu_Q) dt).
 // Figures of merit (2 x 48 cells, 32 steps, nu_Q dt between 1.5 and 1.7, nu_c dt between 1500 and
-// 1700): density and momentum are conserved to round-off (1e-14) and the constraints stay at [1, 0,
-// 1]. Each step multiplies T - T_Q by R(nu_Q dt) to 1e-9, and the temperatures are 6.9697 and
-// 0.40303 after the first step. The first step multiplies the pressure anisotropy p_par - p_perp by
-// 2.895e-4, which is R((nu_c + nu_Q) dt) to 1e-11 (the two operators as successive backward-Euler
-// steps in each stage would give 1.344e-4, and the collisions alone 2.898e-4); after three steps
-// the anisotropy is at round-off.
+// 1700): density and momentum are conserved to round-off (below 2e-14) and the constraints stay at
+// [1, 0, 1]. Each step multiplies T - T_Q by R(nu_Q dt) to within 1e-9, and the temperatures are
+// 6.9697 and 0.40303 after the first step. The first step multiplies the pressure anisotropy
+// p_par - p_perp by 2.895e-4, which is R((nu_c + nu_Q) dt) to within 5e-11 (the two operators as
+// successive backward-Euler steps in each stage would give 1.344e-4, and the collisions alone
+// 2.898e-4); after three steps the anisotropy is at round-off.
 
 #include <math.h>
 #include <stdio.h>

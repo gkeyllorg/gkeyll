@@ -7,7 +7,7 @@
 -- resolution. The exact planar Riemann solution bounds the early-time profile. Figures of merit
 -- (tensor p1 hybrid, 16 x 1 x 6 x 6 x 6 cells, 140 steps): L1 density error 0.0339 against the
 -- planar exact solution, shock at r = 1.2031, contact at 1.0469; mass conserved to round-off and
--- energy to 3e-13.
+-- energy to the moment-correction tolerance (1e-12).
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

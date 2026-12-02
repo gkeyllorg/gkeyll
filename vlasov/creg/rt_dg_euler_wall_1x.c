@@ -9,7 +9,7 @@
 // of the mean pressure); shock at x = 0.8224 (exact 0.8216) with density 2.6813 (exact 2.6817) and
 // pressure 1.84339 (exact 1.84463) behind it. Between the wall the gas leaves and the tail of the
 // rarefaction the density is 0.0965 (exact 0.1131), and 0.090 in the cell at the wall. The mass and
-// the energy change by 5e-15 and 5e-15 of their initial values.
+// the energy change by less than 2e-14 of their initial values.
 
 #include <math.h>
 #include <stdio.h>

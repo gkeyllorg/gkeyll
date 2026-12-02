@@ -12,9 +12,9 @@
 -- sample the decay at their step times. The relaxation takes one backward-Euler step in each
 -- SSP-RK3 stage, over the time weight of the stage, so with z = nu dt a step multiplies each
 -- harmonic moment by R(z) = [1/3 + (2/3) (3/4 + (1/4)/(1 + z))/(1 + z/4)]/(1 + 2 z/3). int w M0_y
--- dw, int w N_y dw and int N_y dw follow the product of R(nu dt) over the steps to 5e-15 (relative)
--- at every frame, down to 1.0367e-6 of their initial values (the exact exponential would give
--- 1.4e-11). int M0_perp dw = 0 holds to round-off.
+-- dw, int w N_y dw and int N_y dw follow the product of R(nu dt) over the steps to round-off (below
+-- 2e-14, relative) at every frame, down to 1.0367e-6 of their initial values (the exact exponential
+-- would give 1.4e-11). int M0_perp dw = 0 holds to round-off.
 local Vlasov = G0.Vlasov
 
 -- Mathematical constants (dimensionless).

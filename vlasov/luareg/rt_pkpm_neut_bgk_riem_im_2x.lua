@@ -12,9 +12,9 @@
 -- (nu dt = 1.7).
 -- Figures of merit (24 x 24 x 8 cells) at t = 0.3: the largest cell average of the density is
 -- 1.578; the smallest cell averages of the density and the pressure are 0.1379 and 0.02897 (initial
--- 0.138 and 0.029). The solution is symmetric about the diagonal to round-off (density 8e-15,
--- momentum 1e-14), the momentum along z stays zero, and the first-harmonic blocks, driven by the
--- flow gradients across b, reach 5e-3 of F.
+-- 0.138 and 0.029). The solution is symmetric about the diagonal to round-off (density below 2e-14,
+-- momentum below 5e-14), the momentum along z stays zero, and the first-harmonic blocks, driven by
+-- the flow gradients across b, reach 5e-3 of F.
 
 local Vlasov = G0.Vlasov
 

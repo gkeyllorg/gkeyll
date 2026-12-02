@@ -5,7 +5,7 @@
 -- Maxwell-Juttner gas.
 -- The BGK target is the Maxwell-Juttner distribution with the lab-frame density, momentum and
 -- energy of f (Landau matching), so the operator conserves all three: the integrated energy
--- int gamma f changes by 1.5e-11 over this run.
+-- int gamma f changes by less than 5e-11 over this run.
 -- Quadratic velocity maps cluster the cells at the origin of velocity space.
 -- Exact solution at t = 0.2: shock at x = 0.646, contact at 0.588, post-shock lab-frame density
 -- 0.313, velocity 0.438.

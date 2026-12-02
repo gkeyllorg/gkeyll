@@ -8,9 +8,9 @@
 -- -omega_J^2): a purely growing mode with gamma = 0.6872 omega_J, so the field energy grows at 2
 -- gamma = 1.374 omega_J.
 -- Figures of merit (tensor p2, 32 x 32 cells): the gravitational field energy grows at 1.3754 (fit
--- of ln E over t = 2-8) from 2.51e-07 at t = 0 to 0.1065 at t = 10; mass conserved to 5e-14 and
--- total energy (kinetic minus half the gravitational energy file, int |grad phi_g|^2/alpha_g) to
--- 8e-10.
+-- of ln E over t = 2-8) from 2.51e-07 at t = 0 to 0.1065 at t = 10; mass conserved to round-off
+-- (below 1e-13) and total energy (kinetic minus half the gravitational energy file, int |grad
+-- phi_g|^2/alpha_g) to 8e-10.
 
 local Vlasov = G0.Vlasov
 

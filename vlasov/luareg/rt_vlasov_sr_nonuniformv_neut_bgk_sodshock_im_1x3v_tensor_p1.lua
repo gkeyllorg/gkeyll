@@ -13,7 +13,7 @@
 -- x = 0.617, midway between the exact contact and shock) are 0.316 and 0.445, and the shock, where
 -- M0 crosses the midpoint between that density and the upstream 0.125, sits at x = 0.651; the L1
 -- error of the M0 cell averages against the exact solution is 1.2%. Over the run the integrated M0
--- and energy int gamma f change by up to 5e-11 and 4e-11; the correction drops no cell.
+-- and energy int gamma f change by less than 1e-10; the correction drops no cell.
 -- The DG fluid test rt_dg_sr_euler_sodshock_synge_3v_1x (p = 1, 400 cells) gives rho = 0.2812 and
 -- v = 0.4376 on the post-shock plateau (exact 0.2812 and 0.4376) and an L1 error of D of 0.16%.
 --

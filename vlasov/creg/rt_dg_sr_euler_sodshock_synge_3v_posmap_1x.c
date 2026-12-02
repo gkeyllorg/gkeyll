@@ -6,7 +6,7 @@
 // Exact: p* = 0.3124, rho = 0.4280 left of the contact at v* = 0.4376 and 0.2812 right of it. The
 // final frame gives rho = 0.4280 and 0.2813, p = 0.3125 and 0.3125, v = 0.4375 and 0.4376 on the
 // plateaus (physical cell centers); the L1 error of D over the physical cells is 0.21%, against
-// 0.16% on the uniform grid, and the total D is kept to 1e-14.
+// 0.16% on the uniform grid, and the total D is kept to round-off (below 2e-14).
 // The exact solution is that of the SR Riemann problem for a general equation of state (J. A. Pons,
 // J. M. Marti & E. Muller (2000), J. Fluid Mech. 422, 125).
 

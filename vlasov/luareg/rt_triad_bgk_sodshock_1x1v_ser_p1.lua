@@ -3,7 +3,7 @@
 -- states (n, T) = (1, 1) and (0.125, 0.8) are at rest on either side of the jump; with collision
 -- frequency 5000 the solution is the Euler one with gamma = 3. The exact planar Riemann solution is
 -- quoted for comparison. Figures of merit
--- (serendipity p1, 128 x 32 cells): density L1 error 0.0086 against the planar exact solution; mass
+-- (serendipity p1, 128 x 32 cells): density L1 error 0.0073 against the planar exact solution; mass
 -- and energy conserved to round-off.
 local Vlasov = G0.Vlasov
 

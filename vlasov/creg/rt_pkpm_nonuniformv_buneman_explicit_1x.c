@@ -34,7 +34,7 @@
 // all of the frictional heat (electron temperature +37.4% up to t = 40, +14.6% here), and its
 // figures are quoted as they are, not as the values to reproduce here. At t = 80 the cell averages
 // of F in the two end cells of the w grid are at most 1e-4 (electrons) and 3e-4 (ions) of the
-// largest cell average. Electron and ion number are conserved to 1.7e-12.
+// largest cell average. Electron and ion number are conserved to round-off (below 5e-12).
 
 #include <math.h>
 #include <stdio.h>

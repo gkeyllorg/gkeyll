@@ -8,12 +8,12 @@
 -- each SSP-RK3 stage. The fluid has no collision operator; the kinetic operator of the electrons
 -- takes the rate the ions add to it.
 -- Figures of merit (2 cells, 48 in w, 105 steps, to t = 5): particle number is conserved exactly
--- and the total momentum and total energy to 3e-14. Each step multiplies the drift difference by
--- R((nu_ei + nu_ie) dt) to round-off (1e-15) and the temperature difference by R(2 (nu_ei m_e +
--- nu_ie m_i) / (m_e + m_i) dt) to 7e-5 (the frictional heating), with R(z) = [1/3 + (2/3) (3/4 +
--- (1/4)/(1 + z))/(1 + z/4)]/(1 + 2 z/3), the factor of the three backward-Euler stage steps of a
--- step with z = nu dt. The temperatures end at 0.95550 (electrons) and 0.54492 (ions), the values
--- of the test with both species PKPM.
+-- and the total momentum and total energy to round-off (below 1e-13). Each step multiplies the
+-- drift difference by R((nu_ei + nu_ie) dt) to round-off and the temperature difference by
+-- R(2 (nu_ei m_e + nu_ie m_i) / (m_e + m_i) dt) to 7e-5 (the frictional heating), with R(z) = [1/3
+-- + (2/3) (3/4 + (1/4)/(1 + z))/(1 + z/4)]/(1 + 2 z/3), the factor of the three backward-Euler
+-- stage steps of a step with z = nu dt. The temperatures end at 0.95550 (electrons) and 0.54492
+-- (ions), the values of the test with both species PKPM.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 
