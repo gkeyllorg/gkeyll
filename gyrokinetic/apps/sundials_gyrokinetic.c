@@ -704,11 +704,13 @@ post_process_step_gyrokinetic_opsplit(sunrealtype t_curr, N_Vector manynvec_y, l
  *
  * @param t_curr Current simulation time.
  * @param manynvec_y State vectors f_s.
- * @param manynvec_ydot Time rate of change df_s/dt of each state vector.
+ * @param manynvec_ydot Right-hand side the integrator has stored at manynvec_y.
+ *   It is used by the first stage of the step, so it must not be modified.
  * @param lambdaR Real part of the dominant eigenvalue.
  * @param lambdaI Imaginary part of the dominant eigenvalue.
  * @param ctx App-specific context.
- * @param temp1,temp2,temp3 Buffers that may be used locally if needed.
+ * @param temp1,temp2,temp3 Buffers that may be used locally if needed (the
+ *   df/dt computed here is written to temp1).
  * @return Sucess (=0) flag.
  */
 static int
@@ -718,9 +720,11 @@ gk_dom_eig_gyrokinetic(sunrealtype t_curr, N_Vector manynvec_y, N_Vector manynve
 {
   struct gkyl_sundials_app_ctx *app_ctx = ctx;
 
-  // Distribute state vector as Gkeyll expects.
+  // Distribute state vector as Gkeyll expects. Write df/dt to a buffer and
+  // not to manynvec_ydot: the integrator reuses that vector, which with
+  // ExtSTS also contains the forcing of the outer method.
   struct gkyl_gyrokinetic_fdot_args *fdot_args = app_ctx->fdot_args_ptr;
-  unpack_manynvec_gyrokinetic(fdot_args, manynvec_y, manynvec_ydot);
+  unpack_manynvec_gyrokinetic(fdot_args, manynvec_y, temp1);
 
   // Call the Gkeyll function that computes df/dt due to the operator stepped
   // with STS and compute it slocal CFL constrained dt.
@@ -739,11 +743,13 @@ gk_dom_eig_gyrokinetic(sunrealtype t_curr, N_Vector manynvec_y, N_Vector manynve
  *
  * @param t_curr Current simulation time.
  * @param manynvec_y State vectors f_s.
- * @param manynvec_ydot Time rate of change df_s/dt of each state vector.
+ * @param manynvec_ydot Right-hand side the integrator has stored at manynvec_y.
+ *   It is used by the first stage of the step, so it must not be modified.
  * @param lambdaR Real part of the dominant eigenvalue.
  * @param lambdaI Imaginary part of the dominant eigenvalue.
  * @param ctx App-specific context.
- * @param temp1,temp2,temp3 Buffers that may be used locally if needed.
+ * @param temp1,temp2,temp3 Buffers that may be used locally if needed (the
+ *   df/dt computed here is written to temp1).
  * @return Sucess (=0) flag.
  */
 static int
@@ -753,9 +759,11 @@ gk_dom_eig_sts_gyrokinetic(sunrealtype t_curr, N_Vector manynvec_y, N_Vector man
 {
   struct gkyl_sundials_app_ctx *app_ctx = ctx;
 
-  // Distribute state vector as Gkeyll expects.
+  // Distribute state vector as Gkeyll expects. Write df/dt to a buffer and
+  // not to manynvec_ydot: the integrator reuses that vector, which with
+  // ExtSTS also contains the forcing of the outer method.
   struct gkyl_gyrokinetic_fdot_args *fdot_args = app_ctx->fdot_args_ptr;
-  unpack_manynvec_gyrokinetic(fdot_args, manynvec_y, manynvec_ydot);
+  unpack_manynvec_gyrokinetic(fdot_args, manynvec_y, temp1);
 
   // Call the Gkeyll function that computes df/dt due to the operator stepped
   // with STS and compute it slocal CFL constrained dt.
