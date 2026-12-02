@@ -1005,7 +1005,6 @@ struct vm_species {
 
   struct gkyl_basis basis; // Phase-space basis.
   struct gkyl_basis basis_vel; // Velocity-space basis.
-  struct gkyl_basis basis_surf; // Surface basis at velocity-space surfaces for velocity-space fluxes.
   struct gkyl_basis *basis_on_dev; // Pointer to phase-space basis on device.
 
   struct gkyl_job_pool *job_pool; // Job pool
@@ -1195,6 +1194,17 @@ struct vm_species {
   void (*calc_L2_func)(gkyl_vlasov_app *app, struct vm_species *vms, double tm);
   void (*write_L2_func)(gkyl_vlasov_app *app, struct vm_species *vms);
 };
+
+// Velocity dimension written with the metadata of a species' phase-space files when its basis is
+// a p=1 hybrid, whose id and component count alone do not fix the configuration/velocity split;
+// 0 (not written) otherwise.
+static inline int
+vm_species_meta_num_vdim(const struct vm_species *vms)
+{
+  bool hybrid = vms->basis.b_type == GKYL_BASIS_MODAL_SER_HYBRID ||
+                vms->basis.b_type == GKYL_BASIS_MODAL_TENSOR_HYBRID;
+  return hybrid ? vms->basis_vel.ndim : 0;
+}
 
 // Source of a fluid species: the rate of the state (with the position-map Jacobian of the state),
 // times scale (1, or the wall-loss rate of the source species over the source length).

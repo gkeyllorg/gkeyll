@@ -5,7 +5,7 @@ GKYL_CU_DH int phi_alpha_quad_vx_2x3v_ser_p1_shared(int tid, int off, const doub
 { 
   if (O == NULL) return 1; 
   O += off*4; 
-  I += off*4; 
+  I += off*9; 
   const double dx10 = 2.0/dxv[0]; 
   const double jacob_cx_inv = 1.0/jacob_pos[0]; 
   if (tid < 4) { 
@@ -14,7 +14,7 @@ GKYL_CU_DH int phi_alpha_quad_vx_2x3v_ser_p1_shared(int tid, int off, const doub
     for (int a = 0; a < 4; ++a) force_quad += vst_2x3v_ser_p1_conf_dx0[i*4 + a]*phi[a]; 
     O[i] = -dx10*(force_quad*jacob_cx_inv); 
   } 
-  if (tid < 4) { 
+  if (tid < 9) { 
     const int j = tid; 
     I[j] = 1.0; 
   } 
@@ -24,13 +24,13 @@ GKYL_CU_DH int phi_alpha_quad_vx_2x3v_ser_p1_shared(int tid, int off, const doub
 GKYL_CU_DH void phi_alpha_quad_vx_2x3v_ser_p1(const double *dxv, const double *jacob_pos, const double *phi, double* GKYL_RESTRICT alpha_quad) 
 { 
   double O[4]; 
-  double I[4]; 
-  for (int tid = 0; tid < 4; ++tid) phi_alpha_quad_vx_2x3v_ser_p1_shared(tid, 0, dxv, jacob_pos, phi, O, I); 
+  double I[9]; 
+  for (int tid = 0; tid < 9; ++tid) phi_alpha_quad_vx_2x3v_ser_p1_shared(tid, 0, dxv, jacob_pos, phi, O, I); 
   for (int i = 0; i < 4; ++i) { 
-    for (int j = 0; j < 4; ++j) { 
+    for (int j = 0; j < 9; ++j) { 
       double alpha = 0.0; 
-      for (int t = 0; t < 1; ++t) alpha += O[t*4 + i]*I[t*4 + j]; 
-      alpha_quad[i*4 + j] += alpha; 
+      for (int t = 0; t < 1; ++t) alpha += O[t*4 + i]*I[t*9 + j]; 
+      alpha_quad[i*9 + j] += alpha; 
     } 
   } 
 } 

@@ -5,16 +5,16 @@ GKYL_CU_DH int rad_alpha_quad_vy_2x2v_ser_p1_shared(int tid, int off, const doub
 { 
   if (O == NULL) return 1; 
   O += off*4; 
-  I += off*2; 
-  const double *rad_vy = &rad[4]; 
+  I += off*3; 
+  const double *rad_vy = &rad[8]; 
   if (tid < 4) { 
     const int i = tid; 
     O[i] = 1.0; 
   } 
-  if (tid < 2) { 
+  if (tid < 3) { 
     const int j = tid; 
     double rad_quad = 0.0; 
-    for (int b = 0; b < 4; ++b) rad_quad += vst_2x2v_ser_p1_vel_ev_v1[j*4 + b]*rad_vy[b]; 
+    for (int b = 0; b < 8; ++b) rad_quad += vst_2x2v_ser_p1_vel_ev_v1[j*8 + b]*rad_vy[b]; 
     I[j] = rad_quad; 
   } 
   return 1; 
@@ -23,13 +23,13 @@ GKYL_CU_DH int rad_alpha_quad_vy_2x2v_ser_p1_shared(int tid, int off, const doub
 GKYL_CU_DH void rad_alpha_quad_vy_2x2v_ser_p1(const double *dxv, const double *rad, double* GKYL_RESTRICT alpha_quad) 
 { 
   double O[4]; 
-  double I[2]; 
+  double I[3]; 
   for (int tid = 0; tid < 4; ++tid) rad_alpha_quad_vy_2x2v_ser_p1_shared(tid, 0, dxv, rad, O, I); 
   for (int i = 0; i < 4; ++i) { 
-    for (int j = 0; j < 2; ++j) { 
+    for (int j = 0; j < 3; ++j) { 
       double alpha = 0.0; 
-      for (int t = 0; t < 1; ++t) alpha += O[t*4 + i]*I[t*2 + j]; 
-      alpha_quad[i*2 + j] += alpha; 
+      for (int t = 0; t < 1; ++t) alpha += O[t*4 + i]*I[t*3 + j]; 
+      alpha_quad[i*3 + j] += alpha; 
     } 
   } 
 } 

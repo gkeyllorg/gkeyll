@@ -19,9 +19,9 @@ GKYL_CU_DH void sr_vars_pressure_1x1v_ser_p1(const double *w, const double *dxv,
   const double *V_0 = &u_i[0]; 
   const double *V_0_sq = &u_i_sq[0]; 
  
-  double temp[4] = {0.0}; 
-  double temp_sq[4] = {0.0}; 
-  double p_fac[4] = {0.0}; 
+  double temp[6] = {0.0}; 
+  double temp_sq[6] = {0.0}; 
+  double p_fac[6] = {0.0}; 
   double p0_sq[4] = {0.0}; 
   ser_1x_p3_exp_sq(p0, p0_sq); 
   temp[0] = V_0[0]*p0[0]; 
@@ -33,13 +33,17 @@ GKYL_CU_DH void sr_vars_pressure_1x1v_ser_p1(const double *w, const double *dxv,
   temp_sq[1] = p0_sq[0]*V_0_sq[1]; 
   temp_sq[2] = V_0_sq[0]*p0_sq[1]; 
   temp_sq[3] = V_0_sq[1]*p0_sq[1]; 
+  temp_sq[4] = V_0_sq[0]*p0_sq[2]; 
+  temp_sq[5] = 1.0000000000000002*V_0_sq[1]*p0_sq[2]; 
 
-  p_fac[0] = 0.7071067811865475*gamma_inv[1]*temp_sq[2]-1.4142135623730951*GammaV[1]*temp[1]+GammaV_sq[0]*gamma[0]+0.7071067811865475*gamma_inv[0]*temp_sq[0]-1.4142135623730951*GammaV[0]*temp[0]-1.4142135623730951*gamma_inv[0]; 
-  p_fac[1] = 0.7071067811865475*gamma_inv[1]*temp_sq[3]+0.7071067811865475*gamma_inv[0]*temp_sq[1]-1.4142135623730951*GammaV[0]*temp[1]+gamma[0]*GammaV_sq[1]-1.4142135623730951*temp[0]*GammaV[1]; 
-  p_fac[2] = -(1.4142135623730951*GammaV[1]*temp[3])+0.7071067811865475*gamma_inv[0]*temp_sq[2]-1.4142135623730951*GammaV[0]*temp[2]+GammaV_sq[0]*gamma[1]+0.7071067811865475*temp_sq[0]*gamma_inv[1]-1.4142135623730951*gamma_inv[1]; 
-  p_fac[3] = 0.7071067811865475*gamma_inv[0]*temp_sq[3]-1.4142135623730951*GammaV[0]*temp[3]-1.4142135623730951*GammaV[1]*temp[2]+GammaV_sq[1]*gamma[1]+0.7071067811865475*gamma_inv[1]*temp_sq[1]; 
+  p_fac[0] = 0.7071067811865475*gamma_inv[2]*temp_sq[4]+0.7071067811865475*gamma_inv[1]*temp_sq[2]-1.4142135623730951*GammaV[1]*temp[1]+GammaV_sq[0]*gamma[0]+0.7071067811865475*gamma_inv[0]*temp_sq[0]-1.4142135623730951*GammaV[0]*temp[0]-1.4142135623730951*gamma_inv[0]; 
+  p_fac[1] = 0.7071067811865475*gamma_inv[2]*temp_sq[5]+0.7071067811865475*gamma_inv[1]*temp_sq[3]+0.7071067811865475*gamma_inv[0]*temp_sq[1]-1.4142135623730951*GammaV[0]*temp[1]+gamma[0]*GammaV_sq[1]-1.4142135623730951*temp[0]*GammaV[1]; 
+  p_fac[2] = 0.6324555320336759*gamma_inv[1]*temp_sq[4]-1.4142135623730951*GammaV[1]*temp[3]+0.6324555320336759*gamma_inv[2]*temp_sq[2]+0.7071067811865475*gamma_inv[0]*temp_sq[2]-1.4142135623730951*GammaV[0]*temp[2]+GammaV_sq[0]*gamma[1]+0.7071067811865475*temp_sq[0]*gamma_inv[1]-1.4142135623730951*gamma_inv[1]; 
+  p_fac[3] = 0.632455532033676*gamma_inv[1]*temp_sq[5]+0.6324555320336759*gamma_inv[2]*temp_sq[3]+0.7071067811865475*gamma_inv[0]*temp_sq[3]-1.4142135623730951*GammaV[0]*temp[3]-1.4142135623730951*GammaV[1]*temp[2]+GammaV_sq[1]*gamma[1]+0.7071067811865475*gamma_inv[1]*temp_sq[1]; 
+  p_fac[4] = 0.45175395145262565*gamma_inv[2]*temp_sq[4]+0.7071067811865475*gamma_inv[0]*temp_sq[4]+GammaV_sq[0]*gamma[2]+0.6324555320336759*gamma_inv[1]*temp_sq[2]+0.7071067811865475*temp_sq[0]*gamma_inv[2]-1.4142135623730951*gamma_inv[2]; 
+  p_fac[5] = 0.45175395145262565*gamma_inv[2]*temp_sq[5]+0.7071067811865475*gamma_inv[0]*temp_sq[5]+0.632455532033676*gamma_inv[1]*temp_sq[3]+1.0000000000000002*GammaV_sq[1]*gamma[2]+0.7071067811865475*temp_sq[1]*gamma_inv[2]; 
 
-  sr_pressure[0] += (volFact/1)*(0.7071067811865475*f[3]*p_fac[3]+0.7071067811865475*f[2]*p_fac[2]+0.7071067811865475*f[1]*p_fac[1]+0.7071067811865475*f[0]*p_fac[0]); 
-  sr_pressure[1] += (volFact/1)*(0.7071067811865475*f[2]*p_fac[3]+0.7071067811865475*p_fac[2]*f[3]+0.7071067811865475*f[0]*p_fac[1]+0.7071067811865475*p_fac[0]*f[1]); 
+  sr_pressure[0] += (volFact/1)*(0.7071067811865475*f[5]*p_fac[5]+0.7071067811865475*f[4]*p_fac[4]+0.7071067811865475*f[3]*p_fac[3]+0.7071067811865475*f[2]*p_fac[2]+0.7071067811865475*f[1]*p_fac[1]+0.7071067811865475*f[0]*p_fac[0]); 
+  sr_pressure[1] += (volFact/1)*(0.7071067811865475*f[4]*p_fac[5]+0.7071067811865475*p_fac[4]*f[5]+0.7071067811865475*f[2]*p_fac[3]+0.7071067811865475*p_fac[2]*f[3]+0.7071067811865475*f[0]*p_fac[1]+0.7071067811865475*p_fac[0]*f[1]); 
 
 } 

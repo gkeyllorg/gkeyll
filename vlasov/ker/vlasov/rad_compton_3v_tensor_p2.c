@@ -4,7 +4,7 @@ GKYL_CU_DH void rad_compton_3v_tensor_p2(const double *w, const double *dxv, con
 { 
   // w:   Cell-center coordinates of velocity grid.
   // dxv: Cell spacing of velocity grid.
-  // vmap: Velocity-space map for nonuniform meshes.
+  // vmap: Velocity-space map (C^1 cubic for tensor bases, C^0 linear for Serendipity bases, stored in the same vdim*4 layout).
   // t_cool: Cooling time.
   // p0: Momentum to relax to.
   // rad: Radiation field (-(p - p0)/tcool for Compton, -sign(p)*p^4 = -|p|*p^3 for curvature).

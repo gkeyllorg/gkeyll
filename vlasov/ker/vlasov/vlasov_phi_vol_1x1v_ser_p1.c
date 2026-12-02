@@ -10,5 +10,7 @@ GKYL_CU_DH void vlasov_phi_vol_1x1v_ser_p1(const double *w, const double *dxv,
   const double jacob_cx_inv = 1.0/jacob_cx[0]; 
   out[2] += dv10*dx10*jacob_cx_inv*jacob_vx_inv*(-(2.1213203435596424*f[0]*phi[1])); 
   out[3] += dv10*dx10*jacob_cx_inv*jacob_vx_inv*(-(2.1213203435596424*f[1]*phi[1])); 
+  out[4] += dv10*dx10*jacob_cx_inv*jacob_vx_inv*(-(4.743416490252569*phi[1]*f[2])); 
+  out[5] += dv10*dx10*jacob_cx_inv*jacob_vx_inv*(-(4.743416490252569*phi[1]*f[3])); 
 
 } 

@@ -21,10 +21,10 @@ vm_species_triad_poisson_tensor(
 {
   int cdim = app->cdim, vdim = app->vdim;
   int num_pt_indices[3] = {1, 6, 18};
-  if (vms->basis.b_type == GKYL_BASIS_MODAL_TENSOR_HYBRID) {
-    // Tensor hybrid p=1: the Poisson tensor is stored at the configuration-space
-    // Gauss-Legendre nodes (interior nodes, and face nodes for the configuration-
-    // space surface flux), evaluated pointwise from the geometry.
+  if (app->poly_order == 1) {
+    // p=1 (Serendipity or tensor hybrid): the Poisson tensor is stored at the
+    // configuration-space Gauss-Legendre nodes (interior nodes, and face nodes for
+    // the configuration-space surface flux), evaluated pointwise from the geometry.
     int num_nodes = 1 << cdim, num_face_nodes = 1 << (cdim - 1);
     gkyl_array_release(vms->conf_poisson_tensor);
     if (app->use_gpu) {
@@ -739,6 +739,8 @@ vm_species_write_source_and_emission(
     .stime = tm,
     .poly_order = app->poly_order,
     .basis_type = vms->basis.id,
+    .num_cdim = app->cdim,
+    .num_vdim = vm_species_meta_num_vdim(vms),
   });
   if (vms->emit_lo) {
     vm_species_emission_write(app, vms, &vms->bc_emission_lo, mt, frame);
@@ -764,6 +766,8 @@ vm_species_write_dynamic(gkyl_vlasov_app *app, struct vm_species *vms, double tm
     .stime = tm,
     .poly_order = app->poly_order,
     .basis_type = vms->basis.id,
+    .num_cdim = app->cdim,
+    .num_vdim = vm_species_meta_num_vdim(vms),
   });
   const char *fmt = "%s-%s_%d.gkyl";
   int sz = gkyl_calc_strlen(fmt, app->name, vms->name, frame);
@@ -815,6 +819,8 @@ vm_species_write_cfl_enabled(gkyl_vlasov_app *app, struct vm_species *vms, doubl
     .stime = tm,
     .poly_order = 0,
     .basis_type = vms->basis.id,
+    .num_cdim = app->cdim,
+    .num_vdim = vm_species_meta_num_vdim(vms),
   });
 
   const char *fmt = "%s-%s-cflrate_%d.gkyl";
@@ -845,6 +851,8 @@ vm_species_write_cell_avg_enabled(gkyl_vlasov_app *app, struct vm_species *vms, 
     .stime = tm,
     .poly_order = 0,
     .basis_type = vms->basis.id,
+    .num_cdim = app->cdim,
+    .num_vdim = vm_species_meta_num_vdim(vms),
   });
 
   const char *fmt = "%s-%s_avg_%d.gkyl";
@@ -890,6 +898,8 @@ vm_species_write_lte_enabled(gkyl_vlasov_app *app, struct vm_species *vms, doubl
     .stime = tm,
     .poly_order = app->poly_order,
     .basis_type = vms->basis.id,
+    .num_cdim = app->cdim,
+    .num_vdim = vm_species_meta_num_vdim(vms),
   });
 
   const char *fmt = "%s-%s_%d_lte.gkyl";
@@ -1621,29 +1631,39 @@ vm_species_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct 
   enum gkyl_basis_type b_type = app->basis.b_type;
   switch (b_type) {
     case GKYL_BASIS_MODAL_SERENDIPITY:
-      gkyl_cart_modal_serendip(&vms->basis, pdim, app->poly_order);
-      gkyl_cart_modal_serendip(&vms->basis_surf, pdim - 1, app->poly_order);
-      gkyl_cart_modal_serendip(&vms->basis_vel, vdim, app->poly_order);
-      if (app->use_gpu) {
-        gkyl_cart_modal_serendip_cu_dev(vms->basis_on_dev, pdim, app->poly_order);
+      if (app->poly_order == 1) {
+        // Serendipity p=1 is the Serendipity hybrid basis: p=1 in configuration
+        // space times Serendipity p=2 in velocity space (there are no pure p=1
+        // phase-space kernels). The velocity basis is Serendipity p=2, which also
+        // selects the C^0 linear velocity map and the p=2 velocity representation
+        // of the Hamiltonian.
+        gkyl_cart_modal_ser_hybrid(&vms->basis, cdim, vdim);
+        gkyl_cart_modal_serendip(&vms->basis_vel, vdim, 2);
+        if (app->use_gpu) {
+          gkyl_cart_modal_ser_hybrid_cu_dev(vms->basis_on_dev, cdim, vdim);
+        }
+      } else {
+        gkyl_cart_modal_serendip(&vms->basis, pdim, app->poly_order);
+        gkyl_cart_modal_serendip(&vms->basis_vel, vdim, app->poly_order);
+        if (app->use_gpu) {
+          gkyl_cart_modal_serendip_cu_dev(vms->basis_on_dev, pdim, app->poly_order);
+        }
       }
       break;
     case GKYL_BASIS_MODAL_TENSOR:
       if (app->poly_order == 1) {
         // Tensor p=1 is the tensor hybrid basis: p=1 in configuration space
-        // tensored with p=2 in velocity space (the pure p=1 tensor phase
-        // basis has no kernels). The velocity basis is the p=2 tensor basis,
-        // which also selects the C^1 cubic velocity map and the p=2 velocity
-        // representation of the Hamiltonian.
+        // tensored with p=2 in velocity space (there are no pure p=1 phase-space
+        // kernels). The velocity basis is the p=2 tensor basis, which also
+        // selects the C^1 cubic velocity map and the p=2 velocity representation
+        // of the Hamiltonian.
         gkyl_cart_modal_tensor_hybrid(&vms->basis, cdim, vdim);
-        gkyl_cart_modal_tensor(&vms->basis_surf, pdim - 1, app->poly_order);
         gkyl_cart_modal_tensor(&vms->basis_vel, vdim, 2);
         if (app->use_gpu) {
           gkyl_cart_modal_tensor_hybrid_cu_dev(vms->basis_on_dev, cdim, vdim);
         }
       } else {
         gkyl_cart_modal_tensor(&vms->basis, pdim, app->poly_order);
-        gkyl_cart_modal_tensor(&vms->basis_surf, pdim - 1, app->poly_order);
         gkyl_cart_modal_tensor(&vms->basis_vel, vdim, app->poly_order);
         if (app->use_gpu) {
           gkyl_cart_modal_tensor_cu_dev(vms->basis_on_dev, pdim, app->poly_order);

@@ -94,7 +94,7 @@ test_mom_pkpm_calc_1x1v_p1()
 
   // PKPM p1 uses hybrid phase basis (p=2 in velocity space).
   struct gkyl_basis basis, confBasis;
-  gkyl_cart_modal_tensor_hybrid(&basis, cdim, vdim);
+  gkyl_cart_modal_ser_hybrid(&basis, cdim, vdim);
   gkyl_cart_modal_serendip(&confBasis, cdim, poly_order);
 
   int confGhost[] = {1};
@@ -228,7 +228,7 @@ test_mom_pkpm_calc_vmap_1x1v_p1()
   gkyl_rect_grid_init(&confGrid, cdim, confLower, confUpper, confCells);
 
   struct gkyl_basis basis, confBasis;
-  gkyl_cart_modal_tensor_hybrid(&basis, cdim, vdim);
+  gkyl_cart_modal_ser_hybrid(&basis, cdim, vdim);
   gkyl_cart_modal_serendip(&confBasis, cdim, poly_order);
 
   int confGhost[] = {1};

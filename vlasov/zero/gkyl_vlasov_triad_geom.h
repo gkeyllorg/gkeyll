@@ -216,8 +216,8 @@ void gkyl_vlasov_triad_geom_from_tangents_grad_interior(
 /**
  * Poisson tensor of a triad given by evaluation functions (vierbein, preset vierbein,
  * or tangent basis + triad + triad gradient, as in gkyl_vlasov_triad_geom_new), stored
- * at the configuration-space Gauss-Legendre nodes for the nodal (tensor hybrid p=1,
- * sparse velocity Hamiltonian) triad kernels, vdim = 2 or 3. pt_vol and pt_surf have
+ * at the configuration-space Gauss-Legendre nodes for the nodal triad kernels of the p=1
+ * hybrids (Serendipity and tensor), vdim = 2 or 3. pt_vol and pt_surf have
  * the layout of gkyl_vlasov_triad_geom_nodal_from_tangents; every value is evaluated
  * pointwise (at the physical coordinates of the node if a c2p map is given), so the
  * face values are single valued.
@@ -237,8 +237,8 @@ void gkyl_vlasov_triad_geom_nodal_new(
 
 /**
  * Poisson tensor of the b-aligned triad (e1, e2, bhat) of a field-aligned geometry,
- * vdim = 3, stored at the configuration-space Gauss-Legendre nodes for the nodal
- * (tensor hybrid p=1, sparse velocity Hamiltonian) triad kernels:
+ * vdim = 3, stored at the configuration-space Gauss-Legendre nodes for the nodal triad
+ * kernels of the p=1 hybrids (Serendipity and tensor):
  *   pt_vol:  per cell, [node][component] at the 2^cdim interior nodes (18 components),
  *            nodes in lexicographic order with the first direction slowest and the
  *            -1/sqrt(3) node first;

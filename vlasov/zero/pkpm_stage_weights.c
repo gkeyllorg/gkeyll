@@ -13,7 +13,7 @@ gkyl_pkpm_stage_weights_inew(const struct gkyl_pkpm_stage_weights_inp *inp)
      inp->conf_basis->b_type == GKYL_BASIS_MODAL_TENSOR) &&
     inp->conf_basis->poly_order == 1
   );
-  assert(inp->phase_basis->b_type == GKYL_BASIS_MODAL_TENSOR_HYBRID);
+  assert(inp->phase_basis->b_type == GKYL_BASIS_MODAL_SER_HYBRID);
   assert(inp->phase_basis->num_basis == PKPM_NUM_VEL_MODES * inp->conf_basis->num_basis);
 
   struct gkyl_pkpm_stage_weights *up = gkyl_malloc(sizeof(*up));

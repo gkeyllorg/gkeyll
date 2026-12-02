@@ -5,7 +5,7 @@ GKYL_CU_DH int B_hamil_vel_sparse_alpha_quad_vy_3x3v_ser_p1_shared(int tid, int 
 { 
   if (O == NULL) return 2; 
   O += off*8; 
-  I += off*4; 
+  I += off*9; 
   const double *Bx = &qmem[24]; 
   const double *Bz = &qmem[40]; 
   if (tid < 8) { 
@@ -17,20 +17,20 @@ GKYL_CU_DH int B_hamil_vel_sparse_alpha_quad_vy_3x3v_ser_p1_shared(int tid, int 
     for (int a = 0; a < 8; ++a) Bz_quad += vst_3x3v_ser_p1_conf_ev[i*8 + a]*Bz[a]; 
     O[1*8 + i] = -Bz_quad; 
   } 
-  if (tid < 4) { 
+  if (tid < 9) { 
     const int j = tid; 
     double dH_dvz = 0.0; 
-    for (int s = 0; s < 4; ++s) { 
+    for (int s = 0; s < 7; ++s) { 
       const int b = vst_3x3v_ser_p1_vel_sparse_idx[s]; 
-      dH_dvz += vst_3x3v_ser_p1_vel_dv2_v1[j*8 + b]*hamil[b]; 
+      dH_dvz += vst_3x3v_ser_p1_vel_dv2_v1[j*20 + b]*hamil[b]; 
     } 
-    I[0*4 + j] = 2.0/(dxv[5]*jacob_vel_surf[6])*dH_dvz; 
+    I[0*9 + j] = 2.0/(dxv[5]*jacob_vel_surf[8])*dH_dvz; 
     double dH_dvx = 0.0; 
-    for (int s = 0; s < 4; ++s) { 
+    for (int s = 0; s < 7; ++s) { 
       const int b = vst_3x3v_ser_p1_vel_sparse_idx[s]; 
-      dH_dvx += vst_3x3v_ser_p1_vel_dv0_v1[j*8 + b]*hamil[b]; 
+      dH_dvx += vst_3x3v_ser_p1_vel_dv0_v1[j*20 + b]*hamil[b]; 
     } 
-    I[1*4 + j] = 2.0/(dxv[3]*jacob_vel_surf[0])*dH_dvx; 
+    I[1*9 + j] = 2.0/(dxv[3]*jacob_vel_surf[0])*dH_dvx; 
   } 
   return 2; 
 } 
@@ -38,13 +38,13 @@ GKYL_CU_DH int B_hamil_vel_sparse_alpha_quad_vy_3x3v_ser_p1_shared(int tid, int 
 GKYL_CU_DH void B_hamil_vel_sparse_alpha_quad_vy_3x3v_ser_p1(const double *dxv, const double *jacob_vel_surf, const double *hamil, const double *qmem, double* GKYL_RESTRICT alpha_quad) 
 { 
   double O[16]; 
-  double I[8]; 
-  for (int tid = 0; tid < 8; ++tid) B_hamil_vel_sparse_alpha_quad_vy_3x3v_ser_p1_shared(tid, 0, dxv, jacob_vel_surf, hamil, qmem, O, I); 
+  double I[18]; 
+  for (int tid = 0; tid < 9; ++tid) B_hamil_vel_sparse_alpha_quad_vy_3x3v_ser_p1_shared(tid, 0, dxv, jacob_vel_surf, hamil, qmem, O, I); 
   for (int i = 0; i < 8; ++i) { 
-    for (int j = 0; j < 4; ++j) { 
+    for (int j = 0; j < 9; ++j) { 
       double alpha = 0.0; 
-      for (int t = 0; t < 2; ++t) alpha += O[t*8 + i]*I[t*4 + j]; 
-      alpha_quad[i*4 + j] += alpha; 
+      for (int t = 0; t < 2; ++t) alpha += O[t*8 + i]*I[t*9 + j]; 
+      alpha_quad[i*9 + j] += alpha; 
     } 
   } 
 } 

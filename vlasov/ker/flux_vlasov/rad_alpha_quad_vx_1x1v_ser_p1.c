@@ -14,7 +14,7 @@ GKYL_CU_DH int rad_alpha_quad_vx_1x1v_ser_p1_shared(int tid, int off, const doub
   if (tid < 1) { 
     const int j = tid; 
     double rad_quad = 0.0; 
-    for (int b = 0; b < 2; ++b) rad_quad += vst_1x1v_ser_p1_vel_ev_v0[j*2 + b]*rad_vx[b]; 
+    for (int b = 0; b < 3; ++b) rad_quad += vst_1x1v_ser_p1_vel_ev_v0[j*3 + b]*rad_vx[b]; 
     I[j] = rad_quad; 
   } 
   return 1; 

@@ -4,15 +4,15 @@
 GKYL_CU_DH void lax_flux_nodal_x_1x2v_ser_p1_g(int tid, const double *f_l, const double *f_r,
   double* GKYL_RESTRICT G_l, double* GKYL_RESTRICT G_r) 
 { 
-  if (tid >= 4) return; 
-  const int a = tid/4; 
-  const int j = tid - a*4; 
+  if (tid >= 9) return; 
+  const int a = tid/9; 
+  const int j = tid - a*9; 
   double g_l = 0.0; 
   double g_r = 0.0; 
   for (int q = vst_1x2v_ser_p1_ph_x0_aoff[a]; q < vst_1x2v_ser_p1_ph_x0_aoff[a+1]; ++q) { 
     const int k = vst_1x2v_ser_p1_ph_x0_aks[q]; 
-    g_l += vst_1x2v_ser_p1_ph_x0_Wl[k*4 + j]*f_l[k]; 
-    g_r += vst_1x2v_ser_p1_ph_x0_Wr[k*4 + j]*f_r[k]; 
+    g_l += vst_1x2v_ser_p1_ph_x0_Wl[k*9 + j]*f_l[k]; 
+    g_r += vst_1x2v_ser_p1_ph_x0_Wr[k*9 + j]*f_r[k]; 
   } 
   G_l[j*1 + a] = g_l; 
   G_r[j*1 + a] = g_r; 
@@ -29,20 +29,20 @@ GKYL_CU_DH double lax_flux_nodal_x_1x2v_ser_p1_node(int i, int j, const double *
   } 
   f_l_quad *= 1.0/jacob_pos_l[0]; 
   f_r_quad *= 1.0/jacob_pos_r[0]; 
-  const int n = i*4 + j; 
+  const int n = i*9 + j; 
   Fhat_nodal[n] = 0.5*(alpha*(f_r_quad + f_l_quad) - fabs(alpha)*(f_r_quad - f_l_quad)); 
   return fabs(alpha); 
 } 
 
 GKYL_CU_DH void lax_flux_nodal_x_1x2v_ser_p1_prj(int tid, const double *Fhat_nodal, double* GKYL_RESTRICT flux) 
 { 
-  if (tid >= 4) return; 
+  if (tid >= 8) return; 
   const int b = tid; 
   double t[1]; 
   for (int i = 0; i < 1; ++i) t[i] = 0.0; 
-  for (int j = 0; j < 4; ++j) { 
-    const double w = vst_1x2v_ser_p1_prj_x0_Vw[j*4 + b]; 
-    for (int i = 0; i < 1; ++i) t[i] += w*Fhat_nodal[i*4 + j]; 
+  for (int j = 0; j < 9; ++j) { 
+    const double w = vst_1x2v_ser_p1_prj_x0_Vw[j*8 + b]; 
+    for (int i = 0; i < 1; ++i) t[i] += w*Fhat_nodal[i*9 + j]; 
   } 
   for (int q = vst_1x2v_ser_p1_prj_x0_boff[b]; q < vst_1x2v_ser_p1_prj_x0_boff[b+1]; ++q) { 
     const int k = vst_1x2v_ser_p1_prj_x0_bks[q]; 
@@ -64,16 +64,16 @@ GKYL_CU_DH double lax_flux_nodal_x_1x2v_ser_p1(const double *dxv, const double *
   const double *alpha_quad, const double *f_l, const double *f_r,
   double* GKYL_RESTRICT flux) 
 { 
-  double G_l[4]; 
-  double G_r[4]; 
-  double Fhat_nodal[4]; 
-  for (int tid = 0; tid < 4; ++tid) lax_flux_nodal_x_1x2v_ser_p1_g(tid, f_l, f_r, G_l, G_r); 
+  double G_l[9]; 
+  double G_r[9]; 
+  double Fhat_nodal[9]; 
+  for (int tid = 0; tid < 9; ++tid) lax_flux_nodal_x_1x2v_ser_p1_g(tid, f_l, f_r, G_l, G_r); 
   double alpha_max = 0.0; 
   for (int i = 0; i < 1; ++i) { 
-    for (int j = 0; j < 4; ++j) { 
-      alpha_max = fmax(alpha_max, lax_flux_nodal_x_1x2v_ser_p1_node(i, j, jacob_pos_l, jacob_pos_r, alpha_quad[i*4 + j], G_l, G_r, Fhat_nodal)); 
+    for (int j = 0; j < 9; ++j) { 
+      alpha_max = fmax(alpha_max, lax_flux_nodal_x_1x2v_ser_p1_node(i, j, jacob_pos_l, jacob_pos_r, alpha_quad[i*9 + j], G_l, G_r, Fhat_nodal)); 
     } 
   } 
-  for (int tid = 0; tid < 4; ++tid) lax_flux_nodal_x_1x2v_ser_p1_prj(tid, Fhat_nodal, flux); 
+  for (int tid = 0; tid < 9; ++tid) lax_flux_nodal_x_1x2v_ser_p1_prj(tid, Fhat_nodal, flux); 
   return lax_flux_nodal_x_1x2v_ser_p1_cfl(dxv, jacob_pos_l, jacob_pos_r, alpha_max); 
 } 

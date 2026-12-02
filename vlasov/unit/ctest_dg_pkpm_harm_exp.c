@@ -527,7 +527,7 @@ test_stage_weights(int cdim)
   struct hx_cell c = hx_cell_new(cdim, 2.0, 5.0);
   int n = 8 * c.np;
   struct gkyl_basis pbasis;
-  gkyl_cart_modal_tensor_hybrid(&pbasis, cdim, 1);
+  gkyl_cart_modal_ser_hybrid(&pbasis, cdim, 1);
   struct gkyl_pkpm_stage_weights *sw = gkyl_pkpm_stage_weights_inew(&(struct gkyl_pkpm_stage_weights_inp){
     .conf_basis = &c.cbasis,
     .phase_basis = &pbasis,

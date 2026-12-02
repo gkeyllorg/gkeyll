@@ -40,9 +40,10 @@ init_quad_values(
   int ndim = basis->ndim;
   int vdim = ndim - cdim;
   int num_quad_v = num_quad;
-  // hybrid basis have p=2 in velocity space.
+  // The hybrid bases (Serendipity and tensor) have p=2 in velocity space.
   bool is_vdim_p2[] = {false, false, false}; // 3 is the max vdim.
-  if (basis->b_type == GKYL_BASIS_MODAL_TENSOR_HYBRID) {
+  if (basis->b_type == GKYL_BASIS_MODAL_TENSOR_HYBRID ||
+      basis->b_type == GKYL_BASIS_MODAL_SER_HYBRID) {
     num_quad_v = num_quad + 1;
     for (int d = 0; d < vdim; d++) {
       is_vdim_p2[d] = true;
@@ -286,10 +287,11 @@ gkyl_vlasov_lte_proj_on_basis_inew(const struct gkyl_vlasov_lte_proj_on_basis_in
 
   // To avoid creating iterators over ranges in device kernel, we'll
   // create a map between phase-space and conf-space ordinates.
-  int num_quad_v = num_quad; // Hybrid basis have p=2 in velocity space.
-  // hybrid basis have p=2 in velocity space.
+  // The hybrid bases (Serendipity and tensor) have p=2 in velocity space.
+  int num_quad_v = num_quad;
   bool is_vdim_p2[] = {false, false, false}; // 3 is the max vdim.
-  if (up->phase_basis.b_type == GKYL_BASIS_MODAL_TENSOR_HYBRID) {
+  if (up->phase_basis.b_type == GKYL_BASIS_MODAL_TENSOR_HYBRID ||
+      up->phase_basis.b_type == GKYL_BASIS_MODAL_SER_HYBRID) {
     num_quad_v = num_quad + 1;
     for (int d = 0; d < vdim; d++) {
       is_vdim_p2[d] = true;

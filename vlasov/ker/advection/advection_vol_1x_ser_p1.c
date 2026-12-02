@@ -8,7 +8,7 @@ GKYL_CU_DH double advection_vol_1x_ser_p1(const double *w, const double *dxv, co
   // out:       Incremented output.
   const double rdx2 = 2.0/dxv[0]; 
   double cflFreq_mid = 0.0; 
-  cflFreq_mid += fabs(1.060660171779821*u[0]*rdx2); 
+  cflFreq_mid += fabs(1.0606601717798212*u[0]*rdx2); 
 
   out[1] += 1.224744871391589*(f[1]*u[1]+f[0]*u[0])*rdx2; 
 

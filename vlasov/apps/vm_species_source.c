@@ -313,6 +313,8 @@ vm_species_source_write(
     .stime = tm,
     .poly_order = app->poly_order,
     .basis_type = vms->basis.id,
+    .num_cdim = app->cdim,
+    .num_vdim = vm_species_meta_num_vdim(vms),
   });
   const char *fmt = "%s-%s_source_%d.gkyl";
   int sz = gkyl_calc_strlen(fmt, app->name, vms->name, frame);

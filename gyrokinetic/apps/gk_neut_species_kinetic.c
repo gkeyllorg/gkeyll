@@ -829,20 +829,24 @@ gk_neut_species_kinetic_init(
     io_meta_conf_union, &gkns->io_meta_conf_len
   );
 
-  // Metadata for phase-space quantities.
+  // Metadata for phase-space quantities. The configuration/velocity split is written for the
+  // p=1 (tensor) hybrid basis, whose id and component count alone do not fix it.
   struct gkyl_msgpack_map_elem io_meta_phase[] = {
     {.key = "value_form", .elem_type = GKYL_MP_STRING, .cval = "modal"},
     {.key = "poly_order", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = gkns->basis.poly_order},
     {.key = "basis_type", .elem_type = GKYL_MP_STRING, .cval = gkns->basis.id},
     {.key = "time", .elem_type = GKYL_MP_DOUBLE, .dval = 0.0},
     {.key = "frame", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = 0},
+    {.key = "num_cdim", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = cdim},
+    {.key = "num_vdim", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = vdim},
   };
+  bool hybrid = gkns->basis.b_type == GKYL_BASIS_MODAL_TENSOR_HYBRID;
   const struct gkyl_msgpack_map_elem *io_meta_phase_union[] = {
     app->io_meta_basic, io_meta_sprop, io_meta_phase
   };
   int io_meta_phase_union_len[] = {
     app->io_meta_basic_len, sizeof(io_meta_sprop) / sizeof(io_meta_sprop[0]),
-    sizeof(io_meta_phase) / sizeof(io_meta_phase[0])
+    sizeof(io_meta_phase) / sizeof(io_meta_phase[0]) - (hybrid ? 0 : 2)
   };
   gkns->io_meta_phase = gkyl_msgpack_map_elem_union(
     sizeof(io_meta_phase_union) / sizeof(io_meta_phase_union[0]), io_meta_phase_union_len,

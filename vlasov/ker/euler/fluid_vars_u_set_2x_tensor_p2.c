@@ -27,15 +27,15 @@ GKYL_CU_DH int fluid_vars_u_set_2x_tensor_p2(int count, struct gkyl_nmat *A, str
 
   int cell_avg = 0;
   // Check if rho < 0 at control points. 
-  if (2.5*rho[8]-1.936491673103709*rho[7]-1.936491673103709*rho[6]+1.118033988749895*rho[5]+1.118033988749895*rho[4]+1.5*rho[3]-0.8660254037844386*rho[2]-0.8660254037844386*rho[1]+0.5*rho[0] < 0.0) cell_avg = 1; 
-  if ((-1.25*rho[8])+0.9682458365518543*rho[6]+1.118033988749895*rho[5]-0.5590169943749475*rho[4]-0.8660254037844386*rho[2]+0.5*rho[0] < 0.0) cell_avg = 1; 
-  if (2.5*rho[8]+1.936491673103709*rho[7]-1.936491673103709*rho[6]+1.118033988749895*rho[5]+1.118033988749895*rho[4]-1.5*rho[3]-0.8660254037844386*rho[2]+0.8660254037844386*rho[1]+0.5*rho[0] < 0.0) cell_avg = 1; 
-  if ((-1.25*rho[8])+0.9682458365518543*rho[7]-0.5590169943749475*rho[5]+1.118033988749895*rho[4]-0.8660254037844386*rho[1]+0.5*rho[0] < 0.0) cell_avg = 1; 
+  if (2.5*rho[8]-1.9364916731037085*rho[7]-1.9364916731037085*rho[6]+1.118033988749895*rho[5]+1.118033988749895*rho[4]+1.5*rho[3]-0.8660254037844386*rho[2]-0.8660254037844386*rho[1]+0.5*rho[0] < 0.0) cell_avg = 1; 
+  if (-(1.25*rho[8])+0.9682458365518543*rho[6]+1.118033988749895*rho[5]-0.5590169943749475*rho[4]-0.8660254037844386*rho[2]+0.5*rho[0] < 0.0) cell_avg = 1; 
+  if (2.5*rho[8]+1.9364916731037085*rho[7]-1.9364916731037085*rho[6]+1.118033988749895*rho[5]+1.118033988749895*rho[4]-1.5*rho[3]-0.8660254037844386*rho[2]+0.8660254037844386*rho[1]+0.5*rho[0] < 0.0) cell_avg = 1; 
+  if (-(1.25*rho[8])+0.9682458365518543*rho[7]-0.5590169943749475*rho[5]+1.118033988749895*rho[4]-0.8660254037844386*rho[1]+0.5*rho[0] < 0.0) cell_avg = 1; 
   if (0.625*rho[8]-0.5590169943749475*rho[5]-0.5590169943749475*rho[4]+0.5*rho[0] < 0.0) cell_avg = 1; 
-  if ((-1.25*rho[8])-0.9682458365518543*rho[7]-0.5590169943749475*rho[5]+1.118033988749895*rho[4]+0.8660254037844386*rho[1]+0.5*rho[0] < 0.0) cell_avg = 1; 
-  if (2.5*rho[8]-1.936491673103709*rho[7]+1.936491673103709*rho[6]+1.118033988749895*rho[5]+1.118033988749895*rho[4]-1.5*rho[3]+0.8660254037844386*rho[2]-0.8660254037844386*rho[1]+0.5*rho[0] < 0.0) cell_avg = 1; 
-  if ((-1.25*rho[8])-0.9682458365518543*rho[6]+1.118033988749895*rho[5]-0.5590169943749475*rho[4]+0.8660254037844386*rho[2]+0.5*rho[0] < 0.0) cell_avg = 1; 
-  if (2.5*rho[8]+1.936491673103709*rho[7]+1.936491673103709*rho[6]+1.118033988749895*rho[5]+1.118033988749895*rho[4]+1.5*rho[3]+0.8660254037844386*rho[2]+0.8660254037844386*rho[1]+0.5*rho[0] < 0.0) cell_avg = 1; 
+  if (-(1.25*rho[8])-0.9682458365518543*rho[7]-0.5590169943749475*rho[5]+1.118033988749895*rho[4]+0.8660254037844386*rho[1]+0.5*rho[0] < 0.0) cell_avg = 1; 
+  if (2.5*rho[8]-1.9364916731037085*rho[7]+1.9364916731037085*rho[6]+1.118033988749895*rho[5]+1.118033988749895*rho[4]-1.5*rho[3]+0.8660254037844386*rho[2]-0.8660254037844386*rho[1]+0.5*rho[0] < 0.0) cell_avg = 1; 
+  if (-(1.25*rho[8])-0.9682458365518543*rho[6]+1.118033988749895*rho[5]-0.5590169943749475*rho[4]+0.8660254037844386*rho[2]+0.5*rho[0] < 0.0) cell_avg = 1; 
+  if (2.5*rho[8]+1.9364916731037085*rho[7]+1.9364916731037085*rho[6]+1.118033988749895*rho[5]+1.118033988749895*rho[4]+1.5*rho[3]+0.8660254037844386*rho[2]+0.8660254037844386*rho[1]+0.5*rho[0] < 0.0) cell_avg = 1; 
  
   gkyl_mat_set(&rhs_ux,0,0,rhoux[0]); 
   gkyl_mat_set(&rhs_uy,0,0,rhouy[0]); 
@@ -126,7 +126,7 @@ GKYL_CU_DH int fluid_vars_u_set_2x_tensor_p2(int count, struct gkyl_nmat *A, str
   gkyl_mat_set(&A_uy,1,2,temp_rho); 
   gkyl_mat_set(&A_uz,1,2,temp_rho); 
  
-  temp_rho = 0.447213595499958*rho[6]+0.5*rho[2]; 
+  temp_rho = 0.44721359549995804*rho[6]+0.5*rho[2]; 
   gkyl_mat_set(&A_ux,1,3,temp_rho); 
   gkyl_mat_set(&A_uy,1,3,temp_rho); 
   gkyl_mat_set(&A_uz,1,3,temp_rho); 
@@ -141,17 +141,17 @@ GKYL_CU_DH int fluid_vars_u_set_2x_tensor_p2(int count, struct gkyl_nmat *A, str
   gkyl_mat_set(&A_uy,1,5,temp_rho); 
   gkyl_mat_set(&A_uz,1,5,temp_rho); 
  
-  temp_rho = 0.447213595499958*rho[3]; 
+  temp_rho = 0.44721359549995804*rho[3]; 
   gkyl_mat_set(&A_ux,1,6,temp_rho); 
   gkyl_mat_set(&A_uy,1,6,temp_rho); 
   gkyl_mat_set(&A_uz,1,6,temp_rho); 
  
-  temp_rho = 0.447213595499958*rho[8]+0.5000000000000001*rho[5]; 
+  temp_rho = 0.44721359549995804*rho[8]+0.5000000000000001*rho[5]; 
   gkyl_mat_set(&A_ux,1,7,temp_rho); 
   gkyl_mat_set(&A_uy,1,7,temp_rho); 
   gkyl_mat_set(&A_uz,1,7,temp_rho); 
  
-  temp_rho = 0.447213595499958*rho[7]; 
+  temp_rho = 0.44721359549995804*rho[7]; 
   gkyl_mat_set(&A_ux,1,8,temp_rho); 
   gkyl_mat_set(&A_uy,1,8,temp_rho); 
   gkyl_mat_set(&A_uz,1,8,temp_rho); 
@@ -171,7 +171,7 @@ GKYL_CU_DH int fluid_vars_u_set_2x_tensor_p2(int count, struct gkyl_nmat *A, str
   gkyl_mat_set(&A_uy,2,2,temp_rho); 
   gkyl_mat_set(&A_uz,2,2,temp_rho); 
  
-  temp_rho = 0.447213595499958*rho[7]+0.5*rho[1]; 
+  temp_rho = 0.44721359549995804*rho[7]+0.5*rho[1]; 
   gkyl_mat_set(&A_ux,2,3,temp_rho); 
   gkyl_mat_set(&A_uy,2,3,temp_rho); 
   gkyl_mat_set(&A_uz,2,3,temp_rho); 
@@ -186,17 +186,17 @@ GKYL_CU_DH int fluid_vars_u_set_2x_tensor_p2(int count, struct gkyl_nmat *A, str
   gkyl_mat_set(&A_uy,2,5,temp_rho); 
   gkyl_mat_set(&A_uz,2,5,temp_rho); 
  
-  temp_rho = 0.447213595499958*rho[8]+0.5000000000000001*rho[4]; 
+  temp_rho = 0.44721359549995804*rho[8]+0.5000000000000001*rho[4]; 
   gkyl_mat_set(&A_ux,2,6,temp_rho); 
   gkyl_mat_set(&A_uy,2,6,temp_rho); 
   gkyl_mat_set(&A_uz,2,6,temp_rho); 
  
-  temp_rho = 0.447213595499958*rho[3]; 
+  temp_rho = 0.44721359549995804*rho[3]; 
   gkyl_mat_set(&A_ux,2,7,temp_rho); 
   gkyl_mat_set(&A_uy,2,7,temp_rho); 
   gkyl_mat_set(&A_uz,2,7,temp_rho); 
  
-  temp_rho = 0.447213595499958*rho[6]; 
+  temp_rho = 0.44721359549995804*rho[6]; 
   gkyl_mat_set(&A_ux,2,8,temp_rho); 
   gkyl_mat_set(&A_uy,2,8,temp_rho); 
   gkyl_mat_set(&A_uz,2,8,temp_rho); 
@@ -206,12 +206,12 @@ GKYL_CU_DH int fluid_vars_u_set_2x_tensor_p2(int count, struct gkyl_nmat *A, str
   gkyl_mat_set(&A_uy,3,0,temp_rho); 
   gkyl_mat_set(&A_uz,3,0,temp_rho); 
  
-  temp_rho = 0.447213595499958*rho[6]+0.5*rho[2]; 
+  temp_rho = 0.44721359549995804*rho[6]+0.5*rho[2]; 
   gkyl_mat_set(&A_ux,3,1,temp_rho); 
   gkyl_mat_set(&A_uy,3,1,temp_rho); 
   gkyl_mat_set(&A_uz,3,1,temp_rho); 
  
-  temp_rho = 0.447213595499958*rho[7]+0.5*rho[1]; 
+  temp_rho = 0.44721359549995804*rho[7]+0.5*rho[1]; 
   gkyl_mat_set(&A_ux,3,2,temp_rho); 
   gkyl_mat_set(&A_uy,3,2,temp_rho); 
   gkyl_mat_set(&A_uz,3,2,temp_rho); 
@@ -231,12 +231,12 @@ GKYL_CU_DH int fluid_vars_u_set_2x_tensor_p2(int count, struct gkyl_nmat *A, str
   gkyl_mat_set(&A_uy,3,5,temp_rho); 
   gkyl_mat_set(&A_uz,3,5,temp_rho); 
  
-  temp_rho = 0.4*rho[7]+0.447213595499958*rho[1]; 
+  temp_rho = 0.4*rho[7]+0.44721359549995804*rho[1]; 
   gkyl_mat_set(&A_ux,3,6,temp_rho); 
   gkyl_mat_set(&A_uy,3,6,temp_rho); 
   gkyl_mat_set(&A_uz,3,6,temp_rho); 
  
-  temp_rho = 0.4*rho[6]+0.447213595499958*rho[2]; 
+  temp_rho = 0.4*rho[6]+0.44721359549995804*rho[2]; 
   gkyl_mat_set(&A_ux,3,7,temp_rho); 
   gkyl_mat_set(&A_uy,3,7,temp_rho); 
   gkyl_mat_set(&A_uz,3,7,temp_rho); 
@@ -266,7 +266,7 @@ GKYL_CU_DH int fluid_vars_u_set_2x_tensor_p2(int count, struct gkyl_nmat *A, str
   gkyl_mat_set(&A_uy,4,3,temp_rho); 
   gkyl_mat_set(&A_uz,4,3,temp_rho); 
  
-  temp_rho = 0.31943828249997*rho[4]+0.5*rho[0]; 
+  temp_rho = 0.31943828249996997*rho[4]+0.5*rho[0]; 
   gkyl_mat_set(&A_ux,4,4,temp_rho); 
   gkyl_mat_set(&A_uy,4,4,temp_rho); 
   gkyl_mat_set(&A_uz,4,4,temp_rho); 
@@ -276,7 +276,7 @@ GKYL_CU_DH int fluid_vars_u_set_2x_tensor_p2(int count, struct gkyl_nmat *A, str
   gkyl_mat_set(&A_uy,4,5,temp_rho); 
   gkyl_mat_set(&A_uz,4,5,temp_rho); 
  
-  temp_rho = 0.31943828249997*rho[6]+0.5000000000000001*rho[2]; 
+  temp_rho = 0.31943828249996997*rho[6]+0.5000000000000001*rho[2]; 
   gkyl_mat_set(&A_ux,4,6,temp_rho); 
   gkyl_mat_set(&A_uy,4,6,temp_rho); 
   gkyl_mat_set(&A_uz,4,6,temp_rho); 
@@ -286,7 +286,7 @@ GKYL_CU_DH int fluid_vars_u_set_2x_tensor_p2(int count, struct gkyl_nmat *A, str
   gkyl_mat_set(&A_uy,4,7,temp_rho); 
   gkyl_mat_set(&A_uz,4,7,temp_rho); 
  
-  temp_rho = 0.31943828249997*rho[8]+0.5*rho[5]; 
+  temp_rho = 0.31943828249996997*rho[8]+0.5*rho[5]; 
   gkyl_mat_set(&A_ux,4,8,temp_rho); 
   gkyl_mat_set(&A_uy,4,8,temp_rho); 
   gkyl_mat_set(&A_uz,4,8,temp_rho); 
@@ -316,7 +316,7 @@ GKYL_CU_DH int fluid_vars_u_set_2x_tensor_p2(int count, struct gkyl_nmat *A, str
   gkyl_mat_set(&A_uy,5,4,temp_rho); 
   gkyl_mat_set(&A_uz,5,4,temp_rho); 
  
-  temp_rho = 0.31943828249997*rho[5]+0.5*rho[0]; 
+  temp_rho = 0.31943828249996997*rho[5]+0.5*rho[0]; 
   gkyl_mat_set(&A_ux,5,5,temp_rho); 
   gkyl_mat_set(&A_uy,5,5,temp_rho); 
   gkyl_mat_set(&A_uz,5,5,temp_rho); 
@@ -326,12 +326,12 @@ GKYL_CU_DH int fluid_vars_u_set_2x_tensor_p2(int count, struct gkyl_nmat *A, str
   gkyl_mat_set(&A_uy,5,6,temp_rho); 
   gkyl_mat_set(&A_uz,5,6,temp_rho); 
  
-  temp_rho = 0.31943828249997*rho[7]+0.5000000000000001*rho[1]; 
+  temp_rho = 0.31943828249996997*rho[7]+0.5000000000000001*rho[1]; 
   gkyl_mat_set(&A_ux,5,7,temp_rho); 
   gkyl_mat_set(&A_uy,5,7,temp_rho); 
   gkyl_mat_set(&A_uz,5,7,temp_rho); 
  
-  temp_rho = 0.31943828249997*rho[8]+0.5*rho[4]; 
+  temp_rho = 0.31943828249996997*rho[8]+0.5*rho[4]; 
   gkyl_mat_set(&A_ux,5,8,temp_rho); 
   gkyl_mat_set(&A_uy,5,8,temp_rho); 
   gkyl_mat_set(&A_uz,5,8,temp_rho); 
@@ -341,22 +341,22 @@ GKYL_CU_DH int fluid_vars_u_set_2x_tensor_p2(int count, struct gkyl_nmat *A, str
   gkyl_mat_set(&A_uy,6,0,temp_rho); 
   gkyl_mat_set(&A_uz,6,0,temp_rho); 
  
-  temp_rho = 0.447213595499958*rho[3]; 
+  temp_rho = 0.44721359549995804*rho[3]; 
   gkyl_mat_set(&A_ux,6,1,temp_rho); 
   gkyl_mat_set(&A_uy,6,1,temp_rho); 
   gkyl_mat_set(&A_uz,6,1,temp_rho); 
  
-  temp_rho = 0.447213595499958*rho[8]+0.5000000000000001*rho[4]; 
+  temp_rho = 0.44721359549995804*rho[8]+0.5000000000000001*rho[4]; 
   gkyl_mat_set(&A_ux,6,2,temp_rho); 
   gkyl_mat_set(&A_uy,6,2,temp_rho); 
   gkyl_mat_set(&A_uz,6,2,temp_rho); 
  
-  temp_rho = 0.4*rho[7]+0.447213595499958*rho[1]; 
+  temp_rho = 0.4*rho[7]+0.44721359549995804*rho[1]; 
   gkyl_mat_set(&A_ux,6,3,temp_rho); 
   gkyl_mat_set(&A_uy,6,3,temp_rho); 
   gkyl_mat_set(&A_uz,6,3,temp_rho); 
  
-  temp_rho = 0.31943828249997*rho[6]+0.5000000000000001*rho[2]; 
+  temp_rho = 0.31943828249996997*rho[6]+0.5000000000000001*rho[2]; 
   gkyl_mat_set(&A_ux,6,4,temp_rho); 
   gkyl_mat_set(&A_uy,6,4,temp_rho); 
   gkyl_mat_set(&A_uz,6,4,temp_rho); 
@@ -366,7 +366,7 @@ GKYL_CU_DH int fluid_vars_u_set_2x_tensor_p2(int count, struct gkyl_nmat *A, str
   gkyl_mat_set(&A_uy,6,5,temp_rho); 
   gkyl_mat_set(&A_uz,6,5,temp_rho); 
  
-  temp_rho = 0.2857142857142857*rho[8]+0.4472135954999579*rho[5]+0.31943828249997*rho[4]+0.5*rho[0]; 
+  temp_rho = 0.2857142857142857*rho[8]+0.4472135954999579*rho[5]+0.31943828249996997*rho[4]+0.5*rho[0]; 
   gkyl_mat_set(&A_ux,6,6,temp_rho); 
   gkyl_mat_set(&A_uy,6,6,temp_rho); 
   gkyl_mat_set(&A_uz,6,6,temp_rho); 
@@ -376,7 +376,7 @@ GKYL_CU_DH int fluid_vars_u_set_2x_tensor_p2(int count, struct gkyl_nmat *A, str
   gkyl_mat_set(&A_uy,6,7,temp_rho); 
   gkyl_mat_set(&A_uz,6,7,temp_rho); 
  
-  temp_rho = 0.2857142857142857*rho[6]+0.447213595499958*rho[2]; 
+  temp_rho = 0.2857142857142857*rho[6]+0.44721359549995804*rho[2]; 
   gkyl_mat_set(&A_ux,6,8,temp_rho); 
   gkyl_mat_set(&A_uy,6,8,temp_rho); 
   gkyl_mat_set(&A_uz,6,8,temp_rho); 
@@ -386,17 +386,17 @@ GKYL_CU_DH int fluid_vars_u_set_2x_tensor_p2(int count, struct gkyl_nmat *A, str
   gkyl_mat_set(&A_uy,7,0,temp_rho); 
   gkyl_mat_set(&A_uz,7,0,temp_rho); 
  
-  temp_rho = 0.447213595499958*rho[8]+0.5000000000000001*rho[5]; 
+  temp_rho = 0.44721359549995804*rho[8]+0.5000000000000001*rho[5]; 
   gkyl_mat_set(&A_ux,7,1,temp_rho); 
   gkyl_mat_set(&A_uy,7,1,temp_rho); 
   gkyl_mat_set(&A_uz,7,1,temp_rho); 
  
-  temp_rho = 0.447213595499958*rho[3]; 
+  temp_rho = 0.44721359549995804*rho[3]; 
   gkyl_mat_set(&A_ux,7,2,temp_rho); 
   gkyl_mat_set(&A_uy,7,2,temp_rho); 
   gkyl_mat_set(&A_uz,7,2,temp_rho); 
  
-  temp_rho = 0.4*rho[6]+0.447213595499958*rho[2]; 
+  temp_rho = 0.4*rho[6]+0.44721359549995804*rho[2]; 
   gkyl_mat_set(&A_ux,7,3,temp_rho); 
   gkyl_mat_set(&A_uy,7,3,temp_rho); 
   gkyl_mat_set(&A_uz,7,3,temp_rho); 
@@ -406,7 +406,7 @@ GKYL_CU_DH int fluid_vars_u_set_2x_tensor_p2(int count, struct gkyl_nmat *A, str
   gkyl_mat_set(&A_uy,7,4,temp_rho); 
   gkyl_mat_set(&A_uz,7,4,temp_rho); 
  
-  temp_rho = 0.31943828249997*rho[7]+0.5000000000000001*rho[1]; 
+  temp_rho = 0.31943828249996997*rho[7]+0.5000000000000001*rho[1]; 
   gkyl_mat_set(&A_ux,7,5,temp_rho); 
   gkyl_mat_set(&A_uy,7,5,temp_rho); 
   gkyl_mat_set(&A_uz,7,5,temp_rho); 
@@ -416,12 +416,12 @@ GKYL_CU_DH int fluid_vars_u_set_2x_tensor_p2(int count, struct gkyl_nmat *A, str
   gkyl_mat_set(&A_uy,7,6,temp_rho); 
   gkyl_mat_set(&A_uz,7,6,temp_rho); 
  
-  temp_rho = 0.2857142857142857*rho[8]+0.31943828249997*rho[5]+0.4472135954999579*rho[4]+0.5*rho[0]; 
+  temp_rho = 0.2857142857142857*rho[8]+0.31943828249996997*rho[5]+0.4472135954999579*rho[4]+0.5*rho[0]; 
   gkyl_mat_set(&A_ux,7,7,temp_rho); 
   gkyl_mat_set(&A_uy,7,7,temp_rho); 
   gkyl_mat_set(&A_uz,7,7,temp_rho); 
  
-  temp_rho = 0.2857142857142857*rho[7]+0.447213595499958*rho[1]; 
+  temp_rho = 0.2857142857142857*rho[7]+0.44721359549995804*rho[1]; 
   gkyl_mat_set(&A_ux,7,8,temp_rho); 
   gkyl_mat_set(&A_uy,7,8,temp_rho); 
   gkyl_mat_set(&A_uz,7,8,temp_rho); 
@@ -431,12 +431,12 @@ GKYL_CU_DH int fluid_vars_u_set_2x_tensor_p2(int count, struct gkyl_nmat *A, str
   gkyl_mat_set(&A_uy,8,0,temp_rho); 
   gkyl_mat_set(&A_uz,8,0,temp_rho); 
  
-  temp_rho = 0.447213595499958*rho[7]; 
+  temp_rho = 0.44721359549995804*rho[7]; 
   gkyl_mat_set(&A_ux,8,1,temp_rho); 
   gkyl_mat_set(&A_uy,8,1,temp_rho); 
   gkyl_mat_set(&A_uz,8,1,temp_rho); 
  
-  temp_rho = 0.447213595499958*rho[6]; 
+  temp_rho = 0.44721359549995804*rho[6]; 
   gkyl_mat_set(&A_ux,8,2,temp_rho); 
   gkyl_mat_set(&A_uy,8,2,temp_rho); 
   gkyl_mat_set(&A_uz,8,2,temp_rho); 
@@ -446,27 +446,27 @@ GKYL_CU_DH int fluid_vars_u_set_2x_tensor_p2(int count, struct gkyl_nmat *A, str
   gkyl_mat_set(&A_uy,8,3,temp_rho); 
   gkyl_mat_set(&A_uz,8,3,temp_rho); 
  
-  temp_rho = 0.31943828249997*rho[8]+0.5*rho[5]; 
+  temp_rho = 0.31943828249996997*rho[8]+0.5*rho[5]; 
   gkyl_mat_set(&A_ux,8,4,temp_rho); 
   gkyl_mat_set(&A_uy,8,4,temp_rho); 
   gkyl_mat_set(&A_uz,8,4,temp_rho); 
  
-  temp_rho = 0.31943828249997*rho[8]+0.5*rho[4]; 
+  temp_rho = 0.31943828249996997*rho[8]+0.5*rho[4]; 
   gkyl_mat_set(&A_ux,8,5,temp_rho); 
   gkyl_mat_set(&A_uy,8,5,temp_rho); 
   gkyl_mat_set(&A_uz,8,5,temp_rho); 
  
-  temp_rho = 0.2857142857142857*rho[6]+0.447213595499958*rho[2]; 
+  temp_rho = 0.2857142857142857*rho[6]+0.44721359549995804*rho[2]; 
   gkyl_mat_set(&A_ux,8,6,temp_rho); 
   gkyl_mat_set(&A_uy,8,6,temp_rho); 
   gkyl_mat_set(&A_uz,8,6,temp_rho); 
  
-  temp_rho = 0.2857142857142857*rho[7]+0.447213595499958*rho[1]; 
+  temp_rho = 0.2857142857142857*rho[7]+0.44721359549995804*rho[1]; 
   gkyl_mat_set(&A_ux,8,7,temp_rho); 
   gkyl_mat_set(&A_uy,8,7,temp_rho); 
   gkyl_mat_set(&A_uz,8,7,temp_rho); 
  
-  temp_rho = 0.2040816326530612*rho[8]+0.31943828249997*rho[5]+0.31943828249997*rho[4]+0.5*rho[0]; 
+  temp_rho = 0.20408163265306123*rho[8]+0.31943828249996997*rho[5]+0.31943828249996997*rho[4]+0.5*rho[0]; 
   gkyl_mat_set(&A_ux,8,8,temp_rho); 
   gkyl_mat_set(&A_uy,8,8,temp_rho); 
   gkyl_mat_set(&A_uz,8,8,temp_rho); 

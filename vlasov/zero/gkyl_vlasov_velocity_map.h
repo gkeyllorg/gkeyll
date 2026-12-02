@@ -20,7 +20,8 @@ struct gkyl_vlasov_velocity_map_inp {
 // Representation of the stored velocity map, chosen by the velocity basis:
 // tensor bases use the C^1 cubic (the tensor p=1 hybrid phase basis hands
 // the map its p=2 tensor velocity basis, so it lands here too); Serendipity
-// bases use the C^0 piecewise linear, stored as a degenerate cubic in the
+// bases (including the p=2 velocity basis of the Serendipity p=1 hybrid) use
+// the C^0 piecewise linear, stored as a degenerate cubic in the
 // same vdim*4 layout (quadratic and cubic coefficients zero). The C^0 map's
 // Jacobian is piecewise constant and
 // discontinuous at cell interfaces: the Jacobian arrays hold that constant
@@ -64,7 +65,7 @@ struct gkyl_vlasov_velocity_map {
   struct gkyl_array *
     jacob_vel; // Jacobian (derivative of vmap) in each velocity dimension at 1V Gauss-Legendre quadrature points (vdim*(p+1) components, p the velocity basis poly order).
   struct gkyl_array *
-    jacob_vel_surf; // Jacobian in each velocity dimension at the 1V Gauss-Legendre quadrature points used by surface updates: the count matches the active kernel variant (p+2 nodes, except the tensor p=1 hybrid's low-order variant, which uses p+1 = 3 nodes).
+    jacob_vel_surf; // Jacobian in each velocity dimension at the 1V Gauss-Legendre quadrature points used by surface updates: p+2 nodes, except the tensor p=1 hybrid's low-order variant, which uses p+1 = 3 nodes (the C^0 map's constant Jacobian keeps p+2 for both variants).
   struct gkyl_array *
     jacob_vel_gauss; // Total velocity-space Jacobian at the full Gauss-Legendre quadrature points (tensor(vdim,p).num_basis components).
 
@@ -86,9 +87,10 @@ struct gkyl_vlasov_velocity_map {
 /**
  * Create a new velocity map based on the input mapping functions, using a
  * C^1 cubic representation for tensor velocity bases and a C^0 piecewise
- * linear representation for Serendipity velocity bases. The tensor p=1
- * hybrid phase basis is p=2 in velocity space, so hybrid species pass their
- * p=2 tensor velocity basis here and get the cubic representation.
+ * linear representation for Serendipity velocity bases. The p=1 hybrid phase
+ * bases are p=2 in velocity space, so hybrid species pass their p=2 velocity
+ * basis here: the tensor hybrid gets the cubic representation, the
+ * Serendipity hybrid the linear one.
  * Directions with eval_vmap==NULL get the identity map, so this constructor
  * is valid for every species and model. All arrays (including host mirrors
  * and I/O arrays) are allocated and populated here; when use_gpu=true the
@@ -100,8 +102,8 @@ struct gkyl_vlasov_velocity_map {
  * @param inp_vmap Velocity mapping input (function and context) in each velocity-space dimension.
  * @param use_lo Whether the run uses the low-order surface kernel variant;
  *   with a tensor p=2 velocity basis (the tensor p=1 hybrid) this stores
- *   jacob_vel_surf at 3 surface-quadrature nodes instead of 4. Ignored for
- *   every other basis (only the hybrid has distinct lo/ho variants).
+ *   jacob_vel_surf at 3 surface-quadrature nodes instead of 4. The
+ *   Serendipity bases keep p+2 nodes for both variants (constant Jacobian).
  * @param use_gpu Whether to place the solver arrays on device.
  * @return New velocity map object.
  */

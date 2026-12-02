@@ -1,5 +1,5 @@
 #include <gkyl_vlasov_kernels.h> 
-GKYL_CU_DH void vlasov_Bx_hamil_vel_sparse_vol_1x3v_ser_p1(const double *w, const double *dxv, 
+GKYL_CU_DH void vlasov_Bx_hamil_vel_sparse_vol_1x3v_ser_p1(const double *w, const double *dxv,
   const double *jacob_vel, const double *hamil,
   const double *qmem, const double *f, double* GKYL_RESTRICT out) 
 { 
@@ -7,29 +7,73 @@ GKYL_CU_DH void vlasov_Bx_hamil_vel_sparse_vol_1x3v_ser_p1(const double *w, cons
   double dv12 = 2.0/dxv[3]; 
   const double *Bx = &qmem[6]; 
   const double *jacob_vx = &jacob_vel[0]; 
-  out[3] += dv11*dv12*0.75*jacob_vx[0]*Bx[1]*f[1]*hamil[3];
-  out[3] += dv11*dv12*0.75*Bx[0]*f[0]*jacob_vx[0]*hamil[3];
-  out[4] += dv11*dv12*-(0.75*jacob_vx[0]*Bx[1]*f[1]*hamil[2]);
-  out[4] += dv11*dv12*-(0.75*Bx[0]*f[0]*jacob_vx[0]*hamil[2]);
-  out[6] += dv11*dv12*0.75*Bx[0]*jacob_vx[0]*f[1]*hamil[3];
-  out[6] += dv11*dv12*0.75*f[0]*jacob_vx[0]*Bx[1]*hamil[3];
-  out[7] += dv11*dv12*0.75*jacob_vx[0]*Bx[1]*hamil[3]*f[5];
-  out[7] += dv11*dv12*0.75*Bx[0]*jacob_vx[0]*f[2]*hamil[3];
-  out[8] += dv11*dv12*-(0.75*Bx[0]*jacob_vx[0]*f[1]*hamil[2]);
-  out[8] += dv11*dv12*-(0.75*f[0]*jacob_vx[0]*Bx[1]*hamil[2]);
-  out[9] += dv11*dv12*-(0.75*jacob_vx[0]*Bx[1]*hamil[2]*f[5]);
-  out[9] += dv11*dv12*-(0.75*Bx[0]*jacob_vx[0]*f[2]*hamil[2]);
-  out[10] += dv11*dv12*jacob_vx[0]*Bx[1]*(0.75*hamil[3]*f[8]-0.75*hamil[2]*f[6]);
-  out[10] += dv11*dv12*Bx[0]*jacob_vx[0]*(0.75*hamil[3]*f[4]-0.75*hamil[2]*f[3]);
-  out[11] += dv11*dv12*0.75*Bx[0]*jacob_vx[0]*hamil[3]*f[5];
-  out[11] += dv11*dv12*0.75*jacob_vx[0]*Bx[1]*f[2]*hamil[3];
-  out[12] += dv11*dv12*-(0.75*Bx[0]*jacob_vx[0]*hamil[2]*f[5]);
-  out[12] += dv11*dv12*-(0.75*jacob_vx[0]*Bx[1]*f[2]*hamil[2]);
-  out[13] += dv11*dv12*Bx[0]*jacob_vx[0]*(0.75*hamil[3]*f[8]-0.75*hamil[2]*f[6]);
-  out[13] += dv11*dv12*jacob_vx[0]*Bx[1]*(0.75*hamil[3]*f[4]-0.75*hamil[2]*f[3]);
-  out[14] += dv11*dv12*jacob_vx[0]*Bx[1]*(0.75*hamil[3]*f[12]-0.75*hamil[2]*f[11]);
-  out[14] += dv11*dv12*Bx[0]*jacob_vx[0]*(0.75*hamil[3]*f[9]-0.75*hamil[2]*f[7]);
-  out[15] += dv11*dv12*Bx[0]*jacob_vx[0]*(0.75*hamil[3]*f[12]-0.75*hamil[2]*f[11]);
-  out[15] += dv11*dv12*jacob_vx[0]*Bx[1]*(0.75*hamil[3]*f[9]-0.75*hamil[2]*f[7]);
+  out[3] += dv11*dv12*jacob_vx[0]*Bx[1]*(1.6770509831248424*f[8]*hamil[9]+0.75*f[1]*hamil[3]);
+  out[3] += dv11*dv12*Bx[0]*jacob_vx[0]*(1.6770509831248424*f[4]*hamil[9]+0.75*f[0]*hamil[3]);
+  out[4] += dv11*dv12*jacob_vx[0]*Bx[1]*(-(1.6770509831248424*f[6]*hamil[8])-0.75*f[1]*hamil[2]);
+  out[4] += dv11*dv12*Bx[0]*jacob_vx[0]*(-(1.6770509831248424*f[3]*hamil[8])-0.75*f[0]*hamil[2]);
+  out[6] += dv11*dv12*Bx[0]*jacob_vx[0]*(1.6770509831248424*f[8]*hamil[9]+0.75*f[1]*hamil[3]);
+  out[6] += dv11*dv12*jacob_vx[0]*Bx[1]*(1.6770509831248424*f[4]*hamil[9]+0.75*f[0]*hamil[3]);
+  out[7] += dv11*dv12*jacob_vx[0]*Bx[1]*(1.6770509831248424*hamil[9]*f[15]+0.75*hamil[3]*f[5]);
+  out[7] += dv11*dv12*Bx[0]*jacob_vx[0]*(1.6770509831248424*f[9]*hamil[9]+0.75*f[2]*hamil[3]);
+  out[8] += dv11*dv12*Bx[0]*jacob_vx[0]*(-(1.6770509831248424*f[6]*hamil[8])-0.75*f[1]*hamil[2]);
+  out[8] += dv11*dv12*jacob_vx[0]*Bx[1]*(-(1.6770509831248424*f[3]*hamil[8])-0.75*f[0]*hamil[2]);
+  out[9] += dv11*dv12*jacob_vx[0]*Bx[1]*(-(1.6770509831248424*hamil[8]*f[14])-0.75*hamil[2]*f[5]);
+  out[9] += dv11*dv12*Bx[0]*jacob_vx[0]*(-(1.6770509831248424*f[7]*hamil[8])-0.75*f[2]*hamil[2]);
+  out[10] += dv11*dv12*jacob_vx[0]*Bx[1]*(1.5*hamil[9]*f[24]-1.5*hamil[8]*f[20]+1.6770509831248424*f[1]*hamil[9]-1.6770509831248424*f[1]*hamil[8]+0.75*hamil[3]*f[8]-0.75*hamil[2]*f[6]);
+  out[10] += dv11*dv12*Bx[0]*jacob_vx[0]*(1.5*hamil[9]*f[13]-1.5*hamil[8]*f[12]+1.6770509831248424*f[0]*hamil[9]-1.6770509831248424*f[0]*hamil[8]+0.75*hamil[3]*f[4]-0.75*hamil[2]*f[3]);
+  out[12] += dv11*dv12*jacob_vx[0]*Bx[1]*(3.75*hamil[9]*f[16]+1.6770509831248424*hamil[3]*f[6]);
+  out[12] += dv11*dv12*Bx[0]*jacob_vx[0]*(3.75*hamil[9]*f[10]+1.6770509831248424*f[3]*hamil[3]);
+  out[13] += dv11*dv12*jacob_vx[0]*Bx[1]*(-(3.75*hamil[8]*f[16])-1.6770509831248424*hamil[2]*f[8]);
+  out[13] += dv11*dv12*Bx[0]*jacob_vx[0]*(-(3.75*hamil[8]*f[10])-1.6770509831248424*hamil[2]*f[4]);
+  out[14] += dv11*dv12*Bx[0]*jacob_vx[0]*(1.6770509831248424*hamil[9]*f[15]+0.75*hamil[3]*f[5]);
+  out[14] += dv11*dv12*jacob_vx[0]*Bx[1]*(1.6770509831248424*f[9]*hamil[9]+0.75*f[2]*hamil[3]);
+  out[15] += dv11*dv12*Bx[0]*jacob_vx[0]*(-(1.6770509831248424*hamil[8]*f[14])-0.75*hamil[2]*f[5]);
+  out[15] += dv11*dv12*jacob_vx[0]*Bx[1]*(-(1.6770509831248424*f[7]*hamil[8])-0.75*f[2]*hamil[2]);
+  out[16] += dv11*dv12*Bx[0]*jacob_vx[0]*(1.5*hamil[9]*f[24]-1.5*hamil[8]*f[20]+1.6770509831248424*f[1]*hamil[9]-1.6770509831248424*f[1]*hamil[8]+0.75*hamil[3]*f[8]-0.75*hamil[2]*f[6]);
+  out[16] += dv11*dv12*jacob_vx[0]*Bx[1]*(1.5*hamil[9]*f[13]-1.5*hamil[8]*f[12]+1.6770509831248424*f[0]*hamil[9]-1.6770509831248424*f[0]*hamil[8]+0.75*hamil[3]*f[4]-0.75*hamil[2]*f[3]);
+  out[17] += dv11*dv12*jacob_vx[0]*Bx[1]*(1.5*hamil[9]*f[34]-1.5*hamil[8]*f[29]+0.75*hamil[3]*f[15]-0.75*hamil[2]*f[14]+1.6770509831248424*f[5]*hamil[9]-1.6770509831248424*f[5]*hamil[8]);
+  out[17] += dv11*dv12*Bx[0]*jacob_vx[0]*(1.5*hamil[9]*f[25]-1.5*hamil[8]*f[21]+1.6770509831248424*f[2]*hamil[9]+0.75*hamil[3]*f[9]-1.6770509831248424*f[2]*hamil[8]-0.75*hamil[2]*f[7]);
+  out[19] += dv11*dv12*jacob_vx[0]*Bx[1]*(1.6770509831248421*hamil[9]*f[30]+0.75*hamil[3]*f[18]);
+  out[19] += dv11*dv12*Bx[0]*jacob_vx[0]*(1.6770509831248424*hamil[9]*f[22]+0.75*hamil[3]*f[11]);
+  out[20] += dv11*dv12*Bx[0]*jacob_vx[0]*(3.7500000000000004*hamil[9]*f[16]+1.6770509831248421*hamil[3]*f[6]);
+  out[20] += dv11*dv12*jacob_vx[0]*Bx[1]*(3.7500000000000004*hamil[9]*f[10]+1.6770509831248421*f[3]*hamil[3]);
+  out[21] += dv11*dv12*jacob_vx[0]*Bx[1]*(3.7500000000000004*hamil[9]*f[27]+1.6770509831248421*hamil[3]*f[14]);
+  out[21] += dv11*dv12*Bx[0]*jacob_vx[0]*(3.7500000000000004*hamil[9]*f[17]+1.6770509831248421*hamil[3]*f[7]);
+  out[22] += dv11*dv12*jacob_vx[0]*Bx[1]*(-(1.6770509831248421*hamil[8]*f[28])-0.75*hamil[2]*f[18]);
+  out[22] += dv11*dv12*Bx[0]*jacob_vx[0]*(-(1.6770509831248424*hamil[8]*f[19])-0.75*hamil[2]*f[11]);
+  out[23] += dv11*dv12*jacob_vx[0]*Bx[1]*(3.3541019662496843*hamil[9]*f[35]-0.75*hamil[2]*f[20]+1.6770509831248421*hamil[3]*f[16]+3.7500000000000004*f[6]*hamil[9]-1.5*f[6]*hamil[8]);
+  out[23] += dv11*dv12*Bx[0]*jacob_vx[0]*(3.3541019662496847*hamil[9]*f[26]-0.75*hamil[2]*f[12]+1.6770509831248421*hamil[3]*f[10]+3.7500000000000004*f[3]*hamil[9]-1.5*f[3]*hamil[8]);
+  out[24] += dv11*dv12*Bx[0]*jacob_vx[0]*(-(3.7500000000000004*hamil[8]*f[16])-1.6770509831248421*hamil[2]*f[8]);
+  out[24] += dv11*dv12*jacob_vx[0]*Bx[1]*(-(3.7500000000000004*hamil[8]*f[10])-1.6770509831248421*hamil[2]*f[4]);
+  out[25] += dv11*dv12*jacob_vx[0]*Bx[1]*(-(3.7500000000000004*hamil[8]*f[27])-1.6770509831248421*hamil[2]*f[15]);
+  out[25] += dv11*dv12*Bx[0]*jacob_vx[0]*(-(3.7500000000000004*hamil[8]*f[17])-1.6770509831248421*hamil[2]*f[9]);
+  out[26] += dv11*dv12*jacob_vx[0]*Bx[1]*(-(3.3541019662496843*hamil[8]*f[32])+0.75*hamil[3]*f[24]-1.6770509831248421*hamil[2]*f[16]+1.5*f[8]*hamil[9]-3.7500000000000004*f[8]*hamil[8]);
+  out[26] += dv11*dv12*Bx[0]*jacob_vx[0]*(-(3.3541019662496847*hamil[8]*f[23])+0.75*hamil[3]*f[13]-1.6770509831248421*hamil[2]*f[10]+1.5*f[4]*hamil[9]-3.7500000000000004*f[4]*hamil[8]);
+  out[27] += dv11*dv12*Bx[0]*jacob_vx[0]*(1.5*hamil[9]*f[34]-1.5*hamil[8]*f[29]+0.75*hamil[3]*f[15]-0.75*hamil[2]*f[14]+1.6770509831248424*f[5]*hamil[9]-1.6770509831248424*f[5]*hamil[8]);
+  out[27] += dv11*dv12*jacob_vx[0]*Bx[1]*(1.5*hamil[9]*f[25]-1.5*hamil[8]*f[21]+1.6770509831248424*f[2]*hamil[9]+0.75*hamil[3]*f[9]-1.6770509831248424*f[2]*hamil[8]-0.75*hamil[2]*f[7]);
+  out[28] += dv11*dv12*Bx[0]*jacob_vx[0]*(1.6770509831248424*hamil[9]*f[30]+0.75*hamil[3]*f[18]);
+  out[28] += dv11*dv12*jacob_vx[0]*Bx[1]*(1.6770509831248421*hamil[9]*f[22]+0.75*hamil[3]*f[11]);
+  out[29] += dv11*dv12*Bx[0]*jacob_vx[0]*(3.75*hamil[9]*f[27]+1.6770509831248424*hamil[3]*f[14]);
+  out[29] += dv11*dv12*jacob_vx[0]*Bx[1]*(3.75*hamil[9]*f[17]+1.6770509831248424*hamil[3]*f[7]);
+  out[30] += dv11*dv12*Bx[0]*jacob_vx[0]*(-(1.6770509831248424*hamil[8]*f[28])-0.75*hamil[2]*f[18]);
+  out[30] += dv11*dv12*jacob_vx[0]*Bx[1]*(-(1.6770509831248421*hamil[8]*f[19])-0.75*hamil[2]*f[11]);
+  out[31] += dv11*dv12*jacob_vx[0]*Bx[1]*(0.75*hamil[3]*f[30]-0.75*hamil[2]*f[28]+1.6770509831248421*hamil[9]*f[18]-1.6770509831248421*hamil[8]*f[18]);
+  out[31] += dv11*dv12*Bx[0]*jacob_vx[0]*(0.75*hamil[3]*f[22]-0.75*hamil[2]*f[19]+1.6770509831248424*hamil[9]*f[11]-1.6770509831248424*hamil[8]*f[11]);
+  out[32] += dv11*dv12*Bx[0]*jacob_vx[0]*(3.3541019662496847*hamil[9]*f[35]-0.75*hamil[2]*f[20]+1.6770509831248424*hamil[3]*f[16]+3.75*f[6]*hamil[9]-1.5*f[6]*hamil[8]);
+  out[32] += dv11*dv12*jacob_vx[0]*Bx[1]*(3.3541019662496843*hamil[9]*f[26]-0.75*hamil[2]*f[12]+1.6770509831248424*hamil[3]*f[10]+3.75*f[3]*hamil[9]-1.5*f[3]*hamil[8]);
+  out[33] += dv11*dv12*jacob_vx[0]*Bx[1]*(3.3541019662496843*hamil[9]*f[39]-0.75*hamil[2]*f[29]+1.6770509831248424*hamil[3]*f[27]+3.75*hamil[9]*f[14]-1.5*hamil[8]*f[14]);
+  out[33] += dv11*dv12*Bx[0]*jacob_vx[0]*(3.3541019662496847*hamil[9]*f[36]-0.75*hamil[2]*f[21]+1.6770509831248424*hamil[3]*f[17]+3.75*f[7]*hamil[9]-1.5*f[7]*hamil[8]);
+  out[34] += dv11*dv12*Bx[0]*jacob_vx[0]*(-(3.75*hamil[8]*f[27])-1.6770509831248424*hamil[2]*f[15]);
+  out[34] += dv11*dv12*jacob_vx[0]*Bx[1]*(-(3.75*hamil[8]*f[17])-1.6770509831248424*hamil[2]*f[9]);
+  out[35] += dv11*dv12*Bx[0]*jacob_vx[0]*(-(3.3541019662496847*hamil[8]*f[32])+0.75*hamil[3]*f[24]-1.6770509831248424*hamil[2]*f[16]+1.5*f[8]*hamil[9]-3.75*f[8]*hamil[8]);
+  out[35] += dv11*dv12*jacob_vx[0]*Bx[1]*(-(3.3541019662496843*hamil[8]*f[23])+0.75*hamil[3]*f[13]-1.6770509831248424*hamil[2]*f[10]+1.5*f[4]*hamil[9]-3.75*f[4]*hamil[8]);
+  out[36] += dv11*dv12*jacob_vx[0]*Bx[1]*(-(3.3541019662496843*hamil[8]*f[38])+0.75*hamil[3]*f[34]-1.6770509831248424*hamil[2]*f[27]+1.5*hamil[9]*f[15]-3.75*hamil[8]*f[15]);
+  out[36] += dv11*dv12*Bx[0]*jacob_vx[0]*(-(3.3541019662496847*hamil[8]*f[33])+0.75*hamil[3]*f[25]-1.6770509831248424*hamil[2]*f[17]+1.5*f[9]*hamil[9]-3.75*hamil[8]*f[9]);
+  out[37] += dv11*dv12*Bx[0]*jacob_vx[0]*(0.75*hamil[3]*f[30]-0.75*hamil[2]*f[28]+1.6770509831248424*hamil[9]*f[18]-1.6770509831248424*hamil[8]*f[18]);
+  out[37] += dv11*dv12*jacob_vx[0]*Bx[1]*(0.75*hamil[3]*f[22]-0.75*hamil[2]*f[19]+1.6770509831248421*hamil[9]*f[11]-1.6770509831248421*hamil[8]*f[11]);
+  out[38] += dv11*dv12*Bx[0]*jacob_vx[0]*(3.3541019662496847*hamil[9]*f[39]-0.75*hamil[2]*f[29]+1.6770509831248421*hamil[3]*f[27]+3.7500000000000004*hamil[9]*f[14]-1.5*hamil[8]*f[14]);
+  out[38] += dv11*dv12*jacob_vx[0]*Bx[1]*(3.3541019662496843*hamil[9]*f[36]-0.75*hamil[2]*f[21]+1.6770509831248421*hamil[3]*f[17]+3.7500000000000004*f[7]*hamil[9]-1.5*f[7]*hamil[8]);
+  out[39] += dv11*dv12*Bx[0]*jacob_vx[0]*(-(3.3541019662496847*hamil[8]*f[38])+0.75*hamil[3]*f[34]-1.6770509831248421*hamil[2]*f[27]+1.5*hamil[9]*f[15]-3.7500000000000004*hamil[8]*f[15]);
+  out[39] += dv11*dv12*jacob_vx[0]*Bx[1]*(-(3.3541019662496843*hamil[8]*f[33])+0.75*hamil[3]*f[25]-1.6770509831248421*hamil[2]*f[17]+1.5*f[9]*hamil[9]-3.7500000000000004*hamil[8]*f[9]);
 
 } 

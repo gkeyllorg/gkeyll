@@ -124,11 +124,29 @@ gkyl_dg_vlasov_conf_flux_surf_inew(const struct gkyl_dg_vlasov_conf_flux_surf_in
               ser_hamil_vel_sparse_ho_alpha_quad_z_kernels[kernel_index].kernels[poly_order] :
               ser_hamil_vel_dense_ho_alpha_quad_z_kernels[kernel_index].kernels[poly_order];
         }
-      } else if (inp->model_id == GKYL_MODEL_TRIAD_GR || inp->model_id == GKYL_MODEL_CANONICAL_PB ||
+      } else if (inp->model_id == GKYL_MODEL_TRIAD_GR) {
+        // GR triads: phase-space Hamiltonian, alpha_dir = P . grad_v H at the surface
+        // nodes, with the nodal Poisson tensor at p=1 (Serendipity hybrid) and the
+        // modal one at p=2.
+        if (inp->use_lo) {
+          up->hamil_alpha_shared[0] =
+            ser_triad_hamil_phase_alpha_quad_x_kernels[kernel_index].kernels[poly_order];
+          up->hamil_alpha_shared[1] =
+            ser_triad_hamil_phase_alpha_quad_y_kernels[kernel_index].kernels[poly_order];
+          up->hamil_alpha_shared[2] =
+            ser_triad_hamil_phase_alpha_quad_z_kernels[kernel_index].kernels[poly_order];
+        } else {
+          up->hamil_alpha_shared[0] =
+            ser_triad_hamil_phase_ho_alpha_quad_x_kernels[kernel_index].kernels[poly_order];
+          up->hamil_alpha_shared[1] =
+            ser_triad_hamil_phase_ho_alpha_quad_y_kernels[kernel_index].kernels[poly_order];
+          up->hamil_alpha_shared[2] =
+            ser_triad_hamil_phase_ho_alpha_quad_z_kernels[kernel_index].kernels[poly_order];
+        }
+      } else if (inp->model_id == GKYL_MODEL_CANONICAL_PB ||
                  inp->model_id == GKYL_MODEL_CANONICAL_PB_GR) {
-        // Full phase-space Hamiltonian: alpha_dir = P . grad_v H evaluated at
-        // the surface nodes. Canonical-PB models supply the identity Poisson
-        // tensor, reducing this to the canonical streaming speed dH/dv_dir.
+        // Canonical-PB models: full phase-space Hamiltonian with the identity Poisson
+        // tensor, alpha_dir = dH/dv_dir at the surface nodes.
         if (inp->use_lo) {
           up->hamil_alpha_shared[0] =
             ser_hamil_phase_alpha_quad_x_kernels[kernel_index].kernels[poly_order];

@@ -108,6 +108,17 @@ ker_dg_diffusion_vlasov_order2_vol_1x_ser_p1_constcoeff_diffdirsx(
   );
 }
 GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_1x_tensor_p1_constcoeff_diffdirsx(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_1x_tensor_p1_constcoeff_diffdirsx(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
 ker_dg_diffusion_vlasov_order2_vol_1x_ser_p2_constcoeff_diffdirsx(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
@@ -127,6 +138,17 @@ ker_dg_diffusion_vlasov_order4_vol_1x_ser_p1_constcoeff_diffdirsx(
 {
   struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
   return dg_diffusion_vlasov_order4_vol_1x_ser_p1_constcoeff_diffdirsx(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order4_vol_1x_tensor_p1_constcoeff_diffdirsx(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order4_vol_1x_tensor_p1_constcoeff_diffdirsx(
     xc, dx, _cfD(idx), qIn, qRhsOut
   );
 }
@@ -166,6 +188,17 @@ ker_dg_diffusion_vlasov_order2_vol_2x_ser_p1_constcoeff_diffdirsx(
   );
 }
 GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_2x_tensor_p1_constcoeff_diffdirsx(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_2x_tensor_p1_constcoeff_diffdirsx(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
 ker_dg_diffusion_vlasov_order2_vol_2x_ser_p1_constcoeff_diffdirsy(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
@@ -177,6 +210,17 @@ ker_dg_diffusion_vlasov_order2_vol_2x_ser_p1_constcoeff_diffdirsy(
   );
 }
 GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_2x_tensor_p1_constcoeff_diffdirsy(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_2x_tensor_p1_constcoeff_diffdirsy(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
 ker_dg_diffusion_vlasov_order2_vol_2x_ser_p1_constcoeff_diffdirsxy(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
@@ -184,6 +228,17 @@ ker_dg_diffusion_vlasov_order2_vol_2x_ser_p1_constcoeff_diffdirsxy(
 {
   struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
   return dg_diffusion_vlasov_order2_vol_2x_ser_p1_constcoeff_diffdirsxy(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_2x_tensor_p1_constcoeff_diffdirsxy(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_2x_tensor_p1_constcoeff_diffdirsxy(
     xc, dx, _cfD(idx), qIn, qRhsOut
   );
 }
@@ -233,6 +288,17 @@ ker_dg_diffusion_vlasov_order4_vol_2x_ser_p1_constcoeff_diffdirsx(
   );
 }
 GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order4_vol_2x_tensor_p1_constcoeff_diffdirsx(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order4_vol_2x_tensor_p1_constcoeff_diffdirsx(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
 ker_dg_diffusion_vlasov_order4_vol_2x_ser_p1_constcoeff_diffdirsy(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
@@ -244,6 +310,17 @@ ker_dg_diffusion_vlasov_order4_vol_2x_ser_p1_constcoeff_diffdirsy(
   );
 }
 GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order4_vol_2x_tensor_p1_constcoeff_diffdirsy(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order4_vol_2x_tensor_p1_constcoeff_diffdirsy(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
 ker_dg_diffusion_vlasov_order4_vol_2x_ser_p1_constcoeff_diffdirsxy(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
@@ -251,6 +328,17 @@ ker_dg_diffusion_vlasov_order4_vol_2x_ser_p1_constcoeff_diffdirsxy(
 {
   struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
   return dg_diffusion_vlasov_order4_vol_2x_ser_p1_constcoeff_diffdirsxy(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order4_vol_2x_tensor_p1_constcoeff_diffdirsxy(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order4_vol_2x_tensor_p1_constcoeff_diffdirsxy(
     xc, dx, _cfD(idx), qIn, qRhsOut
   );
 }
@@ -334,6 +422,17 @@ ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_constcoeff_diffdirsx(
   );
 }
 GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsx(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsx(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
 ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_constcoeff_diffdirsy(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
@@ -341,6 +440,17 @@ ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_constcoeff_diffdirsy(
 {
   struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
   return dg_diffusion_vlasov_order2_vol_3x_ser_p1_constcoeff_diffdirsy(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsy(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsy(
     xc, dx, _cfD(idx), qIn, qRhsOut
   );
 }
@@ -356,6 +466,17 @@ ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_constcoeff_diffdirsxy(
   );
 }
 GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsxy(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsxy(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
 ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_constcoeff_diffdirsz(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
@@ -363,6 +484,17 @@ ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_constcoeff_diffdirsz(
 {
   struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
   return dg_diffusion_vlasov_order2_vol_3x_ser_p1_constcoeff_diffdirsz(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsz(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsz(
     xc, dx, _cfD(idx), qIn, qRhsOut
   );
 }
@@ -378,6 +510,17 @@ ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_constcoeff_diffdirsxz(
   );
 }
 GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsxz(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsxz(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
 ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_constcoeff_diffdirsyz(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
@@ -389,6 +532,17 @@ ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_constcoeff_diffdirsyz(
   );
 }
 GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsyz(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsyz(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
 ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_constcoeff_diffdirsxyz(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
@@ -396,6 +550,17 @@ ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_constcoeff_diffdirsxyz(
 {
   struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
   return dg_diffusion_vlasov_order2_vol_3x_ser_p1_constcoeff_diffdirsxyz(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsxyz(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsxyz(
     xc, dx, _cfD(idx), qIn, qRhsOut
   );
 }
@@ -489,6 +654,17 @@ ker_dg_diffusion_vlasov_order4_vol_3x_ser_p1_constcoeff_diffdirsx(
   );
 }
 GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsx(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsx(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
 ker_dg_diffusion_vlasov_order4_vol_3x_ser_p1_constcoeff_diffdirsy(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
@@ -496,6 +672,17 @@ ker_dg_diffusion_vlasov_order4_vol_3x_ser_p1_constcoeff_diffdirsy(
 {
   struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
   return dg_diffusion_vlasov_order4_vol_3x_ser_p1_constcoeff_diffdirsy(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsy(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsy(
     xc, dx, _cfD(idx), qIn, qRhsOut
   );
 }
@@ -511,6 +698,17 @@ ker_dg_diffusion_vlasov_order4_vol_3x_ser_p1_constcoeff_diffdirsxy(
   );
 }
 GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsxy(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsxy(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
 ker_dg_diffusion_vlasov_order4_vol_3x_ser_p1_constcoeff_diffdirsz(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
@@ -518,6 +716,17 @@ ker_dg_diffusion_vlasov_order4_vol_3x_ser_p1_constcoeff_diffdirsz(
 {
   struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
   return dg_diffusion_vlasov_order4_vol_3x_ser_p1_constcoeff_diffdirsz(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsz(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsz(
     xc, dx, _cfD(idx), qIn, qRhsOut
   );
 }
@@ -533,6 +742,17 @@ ker_dg_diffusion_vlasov_order4_vol_3x_ser_p1_constcoeff_diffdirsxz(
   );
 }
 GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsxz(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsxz(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
 ker_dg_diffusion_vlasov_order4_vol_3x_ser_p1_constcoeff_diffdirsyz(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
@@ -544,6 +764,17 @@ ker_dg_diffusion_vlasov_order4_vol_3x_ser_p1_constcoeff_diffdirsyz(
   );
 }
 GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsyz(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsyz(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
 ker_dg_diffusion_vlasov_order4_vol_3x_ser_p1_constcoeff_diffdirsxyz(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
@@ -551,6 +782,17 @@ ker_dg_diffusion_vlasov_order4_vol_3x_ser_p1_constcoeff_diffdirsxyz(
 {
   struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
   return dg_diffusion_vlasov_order4_vol_3x_ser_p1_constcoeff_diffdirsxyz(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsxyz(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsxyz(
     xc, dx, _cfD(idx), qIn, qRhsOut
   );
 }
@@ -836,6 +1078,99 @@ GKYL_CU_D static const gkyl_dg_diffusion_vlasov_vol_kern_list ser_vol_kernels_co
   },
 };
 
+// Tensor basis: p=1 (the tensor hybrid) only.
+GKYL_CU_D static const gkyl_dg_diffusion_vlasov_vol_kern_list tensor_vol_kernels_constcoeff[] = {
+  // 1x
+  {
+    .list =
+      {
+        // 2nd order diffusion.
+        {
+          .list =
+            {{ker_dg_diffusion_vlasov_order2_vol_1x_tensor_p1_constcoeff_diffdirsx, NULL, NULL,
+              NULL, NULL, NULL, NULL},
+             {NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+        },
+        // 4th order diffusion.
+        {
+          .list =
+            {{ker_dg_diffusion_vlasov_order4_vol_1x_tensor_p1_constcoeff_diffdirsx, NULL, NULL,
+              NULL, NULL, NULL, NULL},
+             {NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+        },
+        // 6th order diffusion.
+        {
+          .list =
+            {{NULL, NULL, NULL, NULL, NULL, NULL, NULL}, {NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+        },
+      },
+  },
+  // 2x
+  {
+    .list =
+      {
+        // 2nd order diffusion.
+        {
+          .list =
+            {{ker_dg_diffusion_vlasov_order2_vol_2x_tensor_p1_constcoeff_diffdirsx,
+              ker_dg_diffusion_vlasov_order2_vol_2x_tensor_p1_constcoeff_diffdirsy,
+              ker_dg_diffusion_vlasov_order2_vol_2x_tensor_p1_constcoeff_diffdirsxy, NULL, NULL,
+              NULL, NULL},
+             {NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+        },
+        // 4th order diffusion.
+        {
+          .list =
+            {{ker_dg_diffusion_vlasov_order4_vol_2x_tensor_p1_constcoeff_diffdirsx,
+              ker_dg_diffusion_vlasov_order4_vol_2x_tensor_p1_constcoeff_diffdirsy,
+              ker_dg_diffusion_vlasov_order4_vol_2x_tensor_p1_constcoeff_diffdirsxy, NULL, NULL,
+              NULL, NULL},
+             {NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+        },
+        // 6th order diffusion.
+        {
+          .list =
+            {{NULL, NULL, NULL, NULL, NULL, NULL, NULL}, {NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+        },
+      },
+  },
+  // 3x
+  {
+    .list =
+      {
+        // 2nd order diffusion.
+        {
+          .list =
+            {{ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsx,
+              ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsy,
+              ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsxy,
+              ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsz,
+              ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsxz,
+              ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsyz,
+              ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_constcoeff_diffdirsxyz},
+             {NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+        },
+        // 4th order diffusion.
+        {
+          .list =
+            {{ker_dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsx,
+              ker_dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsy,
+              ker_dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsxy,
+              ker_dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsz,
+              ker_dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsxz,
+              ker_dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsyz,
+              ker_dg_diffusion_vlasov_order4_vol_3x_tensor_p1_constcoeff_diffdirsxyz},
+             {NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+        },
+        // 6th order diffusion.
+        {
+          .list =
+            {{NULL, NULL, NULL, NULL, NULL, NULL, NULL}, {NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+        },
+      },
+  },
+};
+
 // Surface kernel list: x-direction
 GKYL_CU_D static const gkyl_dg_diffusion_vlasov_surf_kern_list ser_vlasov_surfx_kernels_constcoeff[] = {
   // 2nd order diffusion.
@@ -882,6 +1217,33 @@ GKYL_CU_D static const gkyl_dg_diffusion_vlasov_surf_kern_list ser_vlasov_surfx_
        {NULL, NULL}},
   },
 };
+
+// Tensor basis: p=1 (the tensor hybrid) only.
+GKYL_CU_D static const gkyl_dg_diffusion_vlasov_surf_kern_list
+  tensor_vlasov_surfx_kernels_constcoeff[] = {
+    // 2nd order diffusion.
+    {
+      .list =
+        {{dg_diffusion_vlasov_order2_surfx_1x1v_tensor_p1_constcoeff, NULL},
+         {dg_diffusion_vlasov_order2_surfx_1x2v_tensor_p1_constcoeff, NULL},
+         {dg_diffusion_vlasov_order2_surfx_1x3v_tensor_p1_constcoeff, NULL},
+         {dg_diffusion_vlasov_order2_surfx_2x2v_tensor_p1_constcoeff, NULL},
+         {dg_diffusion_vlasov_order2_surfx_2x3v_tensor_p1_constcoeff, NULL},
+         {NULL, NULL}},
+    },
+    // 4th order diffusion.
+    {
+      .list =
+        {{dg_diffusion_vlasov_order4_surfx_1x1v_tensor_p1_constcoeff, NULL},
+         {dg_diffusion_vlasov_order4_surfx_1x2v_tensor_p1_constcoeff, NULL},
+         {dg_diffusion_vlasov_order4_surfx_1x3v_tensor_p1_constcoeff, NULL},
+         {dg_diffusion_vlasov_order4_surfx_2x2v_tensor_p1_constcoeff, NULL},
+         {dg_diffusion_vlasov_order4_surfx_2x3v_tensor_p1_constcoeff, NULL},
+         {NULL, NULL}},
+    },
+    // 6th order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+};
 // Surface kernel list: y-direction
 GKYL_CU_D static const gkyl_dg_diffusion_vlasov_surf_kern_list ser_vlasov_surfy_kernels_constcoeff[] = {
   // 2nd order diffusion.
@@ -922,6 +1284,33 @@ GKYL_CU_D static const gkyl_dg_diffusion_vlasov_surf_kern_list ser_vlasov_surfy_
        {NULL, NULL}},
   },
 };
+
+// Tensor basis: p=1 (the tensor hybrid) only.
+GKYL_CU_D static const gkyl_dg_diffusion_vlasov_surf_kern_list
+  tensor_vlasov_surfy_kernels_constcoeff[] = {
+    // 2nd order diffusion.
+    {
+      .list =
+        {{NULL, NULL},
+         {NULL, NULL},
+         {NULL, NULL},
+         {dg_diffusion_vlasov_order2_surfy_2x2v_tensor_p1_constcoeff, NULL},
+         {dg_diffusion_vlasov_order2_surfy_2x3v_tensor_p1_constcoeff, NULL},
+         {NULL, NULL}},
+    },
+    // 4th order diffusion.
+    {
+      .list =
+        {{NULL, NULL},
+         {NULL, NULL},
+         {NULL, NULL},
+         {dg_diffusion_vlasov_order4_surfy_2x2v_tensor_p1_constcoeff, NULL},
+         {dg_diffusion_vlasov_order4_surfy_2x3v_tensor_p1_constcoeff, NULL},
+         {NULL, NULL}},
+    },
+    // 6th order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+};
 // Surface kernel list: z-direction
 GKYL_CU_D static const gkyl_dg_diffusion_vlasov_surf_kern_list ser_vlasov_surfz_kernels_constcoeff[] = {
   // 2nd order diffusion.
@@ -957,6 +1346,17 @@ GKYL_CU_D static const gkyl_dg_diffusion_vlasov_surf_kern_list ser_vlasov_surfz_
        //      { NULL, dg_diffusion_vlasov_order6_surfz_3x3v_ser_p2_constcoeff },},
        {NULL, NULL}},
   },
+};
+
+// Tensor basis: p=1 (the tensor hybrid) only.
+GKYL_CU_D static const gkyl_dg_diffusion_vlasov_surf_kern_list
+  tensor_vlasov_surfz_kernels_constcoeff[] = {
+    // 2nd order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+    // 4th order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+    // 6th order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
 };
 
 // Boundary surface kernel list: x-direction
@@ -1006,6 +1406,33 @@ GKYL_CU_D static const gkyl_dg_diffusion_vlasov_boundary_surf_kern_list
          {NULL, NULL}},
     },
 };
+
+// Tensor basis: p=1 (the tensor hybrid) only.
+GKYL_CU_D static const gkyl_dg_diffusion_vlasov_boundary_surf_kern_list
+  tensor_vlasov_boundary_surfx_kernels_constcoeff[] = {
+    // 2nd order diffusion.
+    {
+      .list =
+        {{dg_diffusion_vlasov_order2_boundary_surfx_1x1v_tensor_p1_constcoeff, NULL},
+         {dg_diffusion_vlasov_order2_boundary_surfx_1x2v_tensor_p1_constcoeff, NULL},
+         {dg_diffusion_vlasov_order2_boundary_surfx_1x3v_tensor_p1_constcoeff, NULL},
+         {dg_diffusion_vlasov_order2_boundary_surfx_2x2v_tensor_p1_constcoeff, NULL},
+         {dg_diffusion_vlasov_order2_boundary_surfx_2x3v_tensor_p1_constcoeff, NULL},
+         {NULL, NULL}},
+    },
+    // 4th order diffusion.
+    {
+      .list =
+        {{dg_diffusion_vlasov_order4_boundary_surfx_1x1v_tensor_p1_constcoeff, NULL},
+         {dg_diffusion_vlasov_order4_boundary_surfx_1x2v_tensor_p1_constcoeff, NULL},
+         {dg_diffusion_vlasov_order4_boundary_surfx_1x3v_tensor_p1_constcoeff, NULL},
+         {dg_diffusion_vlasov_order4_boundary_surfx_2x2v_tensor_p1_constcoeff, NULL},
+         {dg_diffusion_vlasov_order4_boundary_surfx_2x3v_tensor_p1_constcoeff, NULL},
+         {NULL, NULL}},
+    },
+    // 6th order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+};
 // Boundary surface kernel list: y-direction
 GKYL_CU_D static const gkyl_dg_diffusion_vlasov_boundary_surf_kern_list
   ser_vlasov_boundary_surfy_kernels_constcoeff[] = {
@@ -1047,6 +1474,33 @@ GKYL_CU_D static const gkyl_dg_diffusion_vlasov_boundary_surf_kern_list
          {NULL, NULL}},
     },
 };
+
+// Tensor basis: p=1 (the tensor hybrid) only.
+GKYL_CU_D static const gkyl_dg_diffusion_vlasov_boundary_surf_kern_list
+  tensor_vlasov_boundary_surfy_kernels_constcoeff[] = {
+    // 2nd order diffusion.
+    {
+      .list =
+        {{NULL, NULL},
+         {NULL, NULL},
+         {NULL, NULL},
+         {dg_diffusion_vlasov_order2_boundary_surfy_2x2v_tensor_p1_constcoeff, NULL},
+         {dg_diffusion_vlasov_order2_boundary_surfy_2x3v_tensor_p1_constcoeff, NULL},
+         {NULL, NULL}},
+    },
+    // 4th order diffusion.
+    {
+      .list =
+        {{NULL, NULL},
+         {NULL, NULL},
+         {NULL, NULL},
+         {dg_diffusion_vlasov_order4_boundary_surfy_2x2v_tensor_p1_constcoeff, NULL},
+         {dg_diffusion_vlasov_order4_boundary_surfy_2x3v_tensor_p1_constcoeff, NULL},
+         {NULL, NULL}},
+    },
+    // 6th order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+};
 // Boundary surface kernel list: z-direction
 GKYL_CU_D static const gkyl_dg_diffusion_vlasov_boundary_surf_kern_list
   ser_vlasov_boundary_surfz_kernels_constcoeff[] = {
@@ -1085,6 +1539,17 @@ GKYL_CU_D static const gkyl_dg_diffusion_vlasov_boundary_surf_kern_list
     },
 };
 
+// Tensor basis: p=1 (the tensor hybrid) only.
+GKYL_CU_D static const gkyl_dg_diffusion_vlasov_boundary_surf_kern_list
+  tensor_vlasov_boundary_surfz_kernels_constcoeff[] = {
+    // 2nd order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+    // 4th order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+    // 6th order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+};
+
 // ............... Inhomogeneous (spatially varying) diffusion coefficient ............... //
 
 // Serendipity volume kernels
@@ -1099,6 +1564,17 @@ ker_dg_diffusion_vlasov_order2_vol_1x_ser_p1_varcoeff_diffdirsx(
 {
   struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
   return dg_diffusion_vlasov_order2_vol_1x_ser_p1_varcoeff_diffdirsx(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_1x_tensor_p1_varcoeff_diffdirsx(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_1x_tensor_p1_varcoeff_diffdirsx(
     xc, dx, _cfD(idx), qIn, qRhsOut
   );
 }
@@ -1126,6 +1602,17 @@ ker_dg_diffusion_vlasov_order2_vol_2x_ser_p1_varcoeff_diffdirsx(
   );
 }
 GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_2x_tensor_p1_varcoeff_diffdirsx(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_2x_tensor_p1_varcoeff_diffdirsx(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
 ker_dg_diffusion_vlasov_order2_vol_2x_ser_p1_varcoeff_diffdirsy(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
@@ -1137,6 +1624,17 @@ ker_dg_diffusion_vlasov_order2_vol_2x_ser_p1_varcoeff_diffdirsy(
   );
 }
 GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_2x_tensor_p1_varcoeff_diffdirsy(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_2x_tensor_p1_varcoeff_diffdirsy(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
 ker_dg_diffusion_vlasov_order2_vol_2x_ser_p1_varcoeff_diffdirsxy(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
@@ -1144,6 +1642,17 @@ ker_dg_diffusion_vlasov_order2_vol_2x_ser_p1_varcoeff_diffdirsxy(
 {
   struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
   return dg_diffusion_vlasov_order2_vol_2x_ser_p1_varcoeff_diffdirsxy(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_2x_tensor_p1_varcoeff_diffdirsxy(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_2x_tensor_p1_varcoeff_diffdirsxy(
     xc, dx, _cfD(idx), qIn, qRhsOut
   );
 }
@@ -1193,6 +1702,17 @@ ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_varcoeff_diffdirsx(
   );
 }
 GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsx(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsx(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
 ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_varcoeff_diffdirsy(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
@@ -1200,6 +1720,17 @@ ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_varcoeff_diffdirsy(
 {
   struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
   return dg_diffusion_vlasov_order2_vol_3x_ser_p1_varcoeff_diffdirsy(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsy(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsy(
     xc, dx, _cfD(idx), qIn, qRhsOut
   );
 }
@@ -1215,6 +1746,17 @@ ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_varcoeff_diffdirsxy(
   );
 }
 GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsxy(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsxy(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
 ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_varcoeff_diffdirsz(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
@@ -1222,6 +1764,17 @@ ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_varcoeff_diffdirsz(
 {
   struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
   return dg_diffusion_vlasov_order2_vol_3x_ser_p1_varcoeff_diffdirsz(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsz(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsz(
     xc, dx, _cfD(idx), qIn, qRhsOut
   );
 }
@@ -1237,6 +1790,17 @@ ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_varcoeff_diffdirsxz(
   );
 }
 GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsxz(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsxz(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
 ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_varcoeff_diffdirsyz(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
@@ -1248,6 +1812,17 @@ ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_varcoeff_diffdirsyz(
   );
 }
 GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsyz(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsyz(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
 ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_varcoeff_diffdirsxyz(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
@@ -1255,6 +1830,17 @@ ker_dg_diffusion_vlasov_order2_vol_3x_ser_p1_varcoeff_diffdirsxyz(
 {
   struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
   return dg_diffusion_vlasov_order2_vol_3x_ser_p1_varcoeff_diffdirsxyz(
+    xc, dx, _cfD(idx), qIn, qRhsOut
+  );
+}
+GKYL_CU_DH static double
+ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsxyz(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_diffusion_vlasov *diffusion = container_of(eqn, struct dg_diffusion_vlasov, eqn);
+  return dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsxyz(
     xc, dx, _cfD(idx), qIn, qRhsOut
   );
 }
@@ -1426,6 +2012,86 @@ GKYL_CU_D static const gkyl_dg_diffusion_vlasov_vol_kern_list ser_vol_kernels_va
   },
 };
 
+// Tensor basis: p=1 (the tensor hybrid) only.
+GKYL_CU_D static const gkyl_dg_diffusion_vlasov_vol_kern_list tensor_vol_kernels_varcoeff[] = {
+  // 1x
+  {
+    .list =
+      {
+        // 2nd order diffusion.
+        {
+          .list =
+            {{ker_dg_diffusion_vlasov_order2_vol_1x_tensor_p1_varcoeff_diffdirsx, NULL, NULL, NULL,
+              NULL, NULL, NULL},
+             {NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+        },
+        // 4th order diffusion.
+        {
+          .list =
+            {{NULL, NULL, NULL, NULL, NULL, NULL, NULL}, {NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+        },
+        // 6th order diffusion.
+        {
+          .list =
+            {{NULL, NULL, NULL, NULL, NULL, NULL, NULL}, {NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+        },
+      },
+  },
+  // 2x
+  {
+    .list =
+      {
+        // 2nd order diffusion.
+        {
+          .list =
+            {{ker_dg_diffusion_vlasov_order2_vol_2x_tensor_p1_varcoeff_diffdirsx,
+              ker_dg_diffusion_vlasov_order2_vol_2x_tensor_p1_varcoeff_diffdirsy,
+              ker_dg_diffusion_vlasov_order2_vol_2x_tensor_p1_varcoeff_diffdirsxy, NULL, NULL, NULL,
+              NULL},
+             {NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+        },
+        // 4th order diffusion.
+        {
+          .list =
+            {{NULL, NULL, NULL, NULL, NULL, NULL, NULL}, {NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+        },
+        // 6th order diffusion.
+        {
+          .list =
+            {{NULL, NULL, NULL, NULL, NULL, NULL, NULL}, {NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+        },
+      },
+  },
+  // 3x
+  {
+    .list =
+      {
+        // 2nd order diffusion.
+        {
+          .list =
+            {{ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsx,
+              ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsy,
+              ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsxy,
+              ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsz,
+              ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsxz,
+              ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsyz,
+              ker_dg_diffusion_vlasov_order2_vol_3x_tensor_p1_varcoeff_diffdirsxyz},
+             {NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+        },
+        // 4th order diffusion.
+        {
+          .list =
+            {{NULL, NULL, NULL, NULL, NULL, NULL, NULL}, {NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+        },
+        // 6th order diffusion.
+        {
+          .list =
+            {{NULL, NULL, NULL, NULL, NULL, NULL, NULL}, {NULL, NULL, NULL, NULL, NULL, NULL, NULL}},
+        },
+      },
+  },
+};
+
 // Surface kernel list: x-direction
 GKYL_CU_D static const gkyl_dg_diffusion_vlasov_surf_kern_list ser_vlasov_surfx_kernels_varcoeff[] = {
   // 2nd order diffusion.
@@ -1449,6 +2115,25 @@ GKYL_CU_D static const gkyl_dg_diffusion_vlasov_surf_kern_list ser_vlasov_surfx_
   // 6th order diffusion.
   {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
 };
+
+// Tensor basis: p=1 (the tensor hybrid) only.
+GKYL_CU_D static const gkyl_dg_diffusion_vlasov_surf_kern_list
+  tensor_vlasov_surfx_kernels_varcoeff[] = {
+    // 2nd order diffusion.
+    {
+      .list =
+        {{dg_diffusion_vlasov_order2_surfx_1x1v_tensor_p1_varcoeff, NULL},
+         {dg_diffusion_vlasov_order2_surfx_1x2v_tensor_p1_varcoeff, NULL},
+         {dg_diffusion_vlasov_order2_surfx_1x3v_tensor_p1_varcoeff, NULL},
+         {dg_diffusion_vlasov_order2_surfx_2x2v_tensor_p1_varcoeff, NULL},
+         {dg_diffusion_vlasov_order2_surfx_2x3v_tensor_p1_varcoeff, NULL},
+         {NULL, NULL}},
+    },
+    // 4th order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+    // 6th order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+};
 // Surface kernel list: y-direction
 GKYL_CU_D static const gkyl_dg_diffusion_vlasov_surf_kern_list ser_vlasov_surfy_kernels_varcoeff[] = {
   // 2nd order diffusion.
@@ -1469,6 +2154,25 @@ GKYL_CU_D static const gkyl_dg_diffusion_vlasov_surf_kern_list ser_vlasov_surfy_
   // 6th order diffusion.
   {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
 };
+
+// Tensor basis: p=1 (the tensor hybrid) only.
+GKYL_CU_D static const gkyl_dg_diffusion_vlasov_surf_kern_list
+  tensor_vlasov_surfy_kernels_varcoeff[] = {
+    // 2nd order diffusion.
+    {
+      .list =
+        {{NULL, NULL},
+         {NULL, NULL},
+         {NULL, NULL},
+         {dg_diffusion_vlasov_order2_surfy_2x2v_tensor_p1_varcoeff, NULL},
+         {dg_diffusion_vlasov_order2_surfy_2x3v_tensor_p1_varcoeff, NULL},
+         {NULL, NULL}},
+    },
+    // 4th order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+    // 6th order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+};
 // Surface kernel list: z-direction
 GKYL_CU_D static const gkyl_dg_diffusion_vlasov_surf_kern_list ser_vlasov_surfz_kernels_varcoeff[] = {
   // 2nd order diffusion.
@@ -1488,6 +2192,17 @@ GKYL_CU_D static const gkyl_dg_diffusion_vlasov_surf_kern_list ser_vlasov_surfz_
   {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
 };
 
+// Tensor basis: p=1 (the tensor hybrid) only.
+GKYL_CU_D static const gkyl_dg_diffusion_vlasov_surf_kern_list
+  tensor_vlasov_surfz_kernels_varcoeff[] = {
+    // 2nd order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+    // 4th order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+    // 6th order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+};
+
 // Boundary surface kernel list: x-direction
 GKYL_CU_D static const gkyl_dg_diffusion_vlasov_boundary_surf_kern_list
   ser_vlasov_boundary_surfx_kernels_varcoeff[] = {
@@ -1505,6 +2220,25 @@ GKYL_CU_D static const gkyl_dg_diffusion_vlasov_boundary_surf_kern_list
          {dg_diffusion_vlasov_order2_boundary_surfx_2x3v_ser_p1_varcoeff,
           dg_diffusion_vlasov_order2_boundary_surfx_2x3v_ser_p2_varcoeff},
          //      { dg_diffusion_vlasov_order2_boundary_surfx_3x3v_ser_p1_varcoeff, dg_diffusion_vlasov_order2_boundary_surfx_3x3v_ser_p2_varcoeff },},
+         {NULL, NULL}},
+    },
+    // 4th order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+    // 6th order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+};
+
+// Tensor basis: p=1 (the tensor hybrid) only.
+GKYL_CU_D static const gkyl_dg_diffusion_vlasov_boundary_surf_kern_list
+  tensor_vlasov_boundary_surfx_kernels_varcoeff[] = {
+    // 2nd order diffusion.
+    {
+      .list =
+        {{dg_diffusion_vlasov_order2_boundary_surfx_1x1v_tensor_p1_varcoeff, NULL},
+         {dg_diffusion_vlasov_order2_boundary_surfx_1x2v_tensor_p1_varcoeff, NULL},
+         {dg_diffusion_vlasov_order2_boundary_surfx_1x3v_tensor_p1_varcoeff, NULL},
+         {dg_diffusion_vlasov_order2_boundary_surfx_2x2v_tensor_p1_varcoeff, NULL},
+         {dg_diffusion_vlasov_order2_boundary_surfx_2x3v_tensor_p1_varcoeff, NULL},
          {NULL, NULL}},
     },
     // 4th order diffusion.
@@ -1533,6 +2267,25 @@ GKYL_CU_D static const gkyl_dg_diffusion_vlasov_boundary_surf_kern_list
     // 6th order diffusion.
     {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
 };
+
+// Tensor basis: p=1 (the tensor hybrid) only.
+GKYL_CU_D static const gkyl_dg_diffusion_vlasov_boundary_surf_kern_list
+  tensor_vlasov_boundary_surfy_kernels_varcoeff[] = {
+    // 2nd order diffusion.
+    {
+      .list =
+        {{NULL, NULL},
+         {NULL, NULL},
+         {NULL, NULL},
+         {dg_diffusion_vlasov_order2_boundary_surfy_2x2v_tensor_p1_varcoeff, NULL},
+         {dg_diffusion_vlasov_order2_boundary_surfy_2x3v_tensor_p1_varcoeff, NULL},
+         {NULL, NULL}},
+    },
+    // 4th order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+    // 6th order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+};
 // Boundary surface kernel list: z-direction
 GKYL_CU_D static const gkyl_dg_diffusion_vlasov_boundary_surf_kern_list
   ser_vlasov_boundary_surfz_kernels_varcoeff[] = {
@@ -1547,6 +2300,17 @@ GKYL_CU_D static const gkyl_dg_diffusion_vlasov_boundary_surf_kern_list
          //      { dg_diffusion_vlasov_order2_boundary_surfz_3x3v_ser_p1_varcoeff, dg_diffusion_vlasov_order2_boundary_surfz_3x3v_ser_p2_varcoeff },},
          {NULL, NULL}},
     },
+    // 4th order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+    // 6th order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
+};
+
+// Tensor basis: p=1 (the tensor hybrid) only.
+GKYL_CU_D static const gkyl_dg_diffusion_vlasov_boundary_surf_kern_list
+  tensor_vlasov_boundary_surfz_kernels_varcoeff[] = {
+    // 2nd order diffusion.
+    {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
     // 4th order diffusion.
     {.list = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}, {NULL, NULL}}},
     // 6th order diffusion.

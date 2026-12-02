@@ -119,16 +119,32 @@ bench_case(
   gkyl_create_grid_ranges(&phaseGrid, ghost, &phaseRange_ext, &phaseRange);
 
   struct gkyl_basis basis, confBasis, velBasis;
-  gkyl_cart_modal_serendip(&basis, pdim, poly_order);
-  gkyl_cart_modal_serendip(&velBasis, vdim, poly_order);
+  // Modal surface-expansion sizes (the flux arrays hold the surface modal basis per direction),
+  // the sizes the flux updaters report: the pdim-1 Serendipity basis, or at p=1 the surface bases
+  // of the Serendipity hybrid (p=1 conf x Serendipity p=2 velocity).
+  struct gkyl_basis surf_vel_basis, surf_conf_basis;
+  if (poly_order == 1) {
+    gkyl_cart_modal_ser_hybrid(&basis, cdim, vdim);
+    gkyl_cart_modal_serendip(&velBasis, vdim, 2);
+    if (vdim > 1) {
+      gkyl_cart_modal_ser_hybrid(&surf_vel_basis, cdim, vdim - 1);
+    } else {
+      gkyl_cart_modal_serendip(&surf_vel_basis, cdim, 1);
+    }
+    if (cdim > 1) {
+      gkyl_cart_modal_ser_hybrid(&surf_conf_basis, cdim - 1, vdim);
+    } else {
+      gkyl_cart_modal_serendip(&surf_conf_basis, vdim, 2);
+    }
+  } else {
+    gkyl_cart_modal_serendip(&basis, pdim, poly_order);
+    gkyl_cart_modal_serendip(&velBasis, vdim, poly_order);
+    gkyl_cart_modal_serendip(&surf_vel_basis, pdim - 1, poly_order);
+    gkyl_cart_modal_serendip(&surf_conf_basis, pdim - 1, poly_order);
+  }
   gkyl_cart_modal_serendip(&confBasis, cdim, poly_order);
-
-  // Modal surface-expansion sizes (the flux arrays hold the surface modal
-  // basis per direction), matching vm_species_collisionless.c (Serendipity).
-  struct gkyl_basis surfBasis;
-  gkyl_cart_modal_serendip(&surfBasis, pdim - 1, poly_order);
-  int num_surf_vel_basis = surfBasis.num_basis;
-  int num_surf_conf_basis = surfBasis.num_basis;
+  int num_surf_vel_basis = surf_vel_basis.num_basis;
+  int num_surf_conf_basis = surf_conf_basis.num_basis;
 
   // Distribution, RHS, CFL, and field arrays with synthetic data.
   struct gkyl_array *fin = gkyl_array_new(GKYL_DOUBLE, basis.num_basis, phaseRange_ext.volume);

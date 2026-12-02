@@ -66,8 +66,8 @@ dg_lbo_vlasov_drag_set_cu_dev_ptrs(
       break;
 
     case GKYL_BASIS_MODAL_TENSOR:
-      // Tensor p=1 is the tensor p=1 hybrid (p=2 in velocity space), the
-      // basis the LBO needs for energy conservation at p=1.
+      // At p=1 both bases are hybrids (p=2 in velocity space), which the LBO needs
+      // for energy conservation: the tensor hybrid here, the Serendipity hybrid above.
       vol_kernels = ten_vol_kernels;
       surf_vx_kernels = ten_surf_vx_kernels;
       surf_vy_kernels = ten_surf_vy_kernels;

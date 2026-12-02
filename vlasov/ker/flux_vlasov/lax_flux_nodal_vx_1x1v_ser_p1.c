@@ -55,7 +55,7 @@ GKYL_CU_DH double lax_flux_nodal_vx_1x1v_ser_p1_cfl(const double *dxv, const dou
 { 
   double dv10 = 2.0/dxv[1]; 
   const double jacob_vel_surf_min = fmin(jacob_vel_surf_l[0], jacob_vel_surf_r[0]); 
-  return 1.5*dv10*alpha_max/jacob_vel_surf_min;
+  return 2.5*dv10*alpha_max/jacob_vel_surf_min;
 } 
 
 GKYL_CU_DH double lax_flux_nodal_vx_1x1v_ser_p1(const double *dxv, const double *jacob_vel_surf_l, const double *jacob_vel_surf_r,

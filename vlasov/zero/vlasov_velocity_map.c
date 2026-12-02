@@ -278,11 +278,13 @@ gkyl_vlasov_velocity_map_new(
 
   int vdim = vgrid->ndim;
   int poly_order = vel_basis->poly_order;
-  // The tensor p=2 velocity basis with use_lo is the low-order variant of the
-  // tensor p=1 hybrid: its surface kernels use p+1 = 3 quadrature nodes, so
-  // jacob_vel_surf is stored at 3 nodes per direction instead of p+2. Every
-  // other basis has a single surface node count (p+2), use_lo included: the
-  // hybrid is the only basis with distinct lo/ho surface variants.
+  // jacob_vel_surf holds p+2 nodes per direction, except for the low-order variant
+  // of the tensor p=1 hybrid (tensor p=2 velocity basis with use_lo): the Jacobian
+  // of its C^1 cubic map varies in the cell, and its low-order surface kernels read
+  // it at their p+1 = 3 quadrature nodes. The Jacobian of the C^0 linear map is
+  // constant in a cell, so Serendipity velocity bases (including the p=2 velocity
+  // basis of the Serendipity p=1 hybrid) keep p+2 nodes for both variants, and
+  // their low-order kernels read that layout.
   bool hyb_lo = (vel_basis->b_type == GKYL_BASIS_MODAL_TENSOR) && (poly_order == 2) && use_lo;
 
   vvm->grid_vel = *vgrid;
@@ -290,12 +292,10 @@ gkyl_vlasov_velocity_map_new(
   vvm->basis_vel = *vel_basis;
   // Representation is chosen by the velocity basis: tensor bases use the C^1
   // cubic, Serendipity bases use the C^0 linear whose Jacobian is piecewise
-  // constant. Tensor p=1 hybrid species pass their p=2 tensor velocity basis
-  // here (the hybrid is p=2 in velocity space), so p=1 is always Serendipity
-  // and always the C^0 linear.
-  vvm->rep = (vel_basis->b_type == GKYL_BASIS_MODAL_SERENDIPITY || poly_order == 1) ?
-               GKYL_VLASOV_VMAP_C0_LINEAR :
-               GKYL_VLASOV_VMAP_C1_CUBIC;
+  // constant. The p=1 hybrid species pass their p=2 velocity basis here (tensor
+  // for the tensor hybrid, Serendipity for the Serendipity hybrid).
+  vvm->rep = (vel_basis->b_type == GKYL_BASIS_MODAL_SERENDIPITY) ? GKYL_VLASOV_VMAP_C0_LINEAR :
+                                                                   GKYL_VLASOV_VMAP_C1_CUBIC;
 
   vvm->is_identity = true;
   for (int v = 0; v < vdim; ++v) {

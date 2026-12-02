@@ -65,6 +65,27 @@ __global__ void static dg_diffusion_vlasov_set_cu_dev_ptrs(
                                  ser_vlasov_boundary_surfz_kernels_varcoeff;
       break;
 
+    case GKYL_BASIS_MODAL_TENSOR:
+      // Tensor p=1 (the tensor hybrid) only.
+      vol_kernels = diffusion->const_coeff ? tensor_vol_kernels_constcoeff :
+                                             tensor_vol_kernels_varcoeff;
+      surfx_kernels = diffusion->const_coeff ? tensor_vlasov_surfx_kernels_constcoeff :
+                                               tensor_vlasov_surfx_kernels_varcoeff;
+      surfy_kernels = diffusion->const_coeff ? tensor_vlasov_surfy_kernels_constcoeff :
+                                               tensor_vlasov_surfy_kernels_varcoeff;
+      surfz_kernels = diffusion->const_coeff ? tensor_vlasov_surfz_kernels_constcoeff :
+                                               tensor_vlasov_surfz_kernels_varcoeff;
+      boundary_surfx_kernels = diffusion->const_coeff ?
+                                 tensor_vlasov_boundary_surfx_kernels_constcoeff :
+                                 tensor_vlasov_boundary_surfx_kernels_varcoeff;
+      boundary_surfy_kernels = diffusion->const_coeff ?
+                                 tensor_vlasov_boundary_surfy_kernels_constcoeff :
+                                 tensor_vlasov_boundary_surfy_kernels_varcoeff;
+      boundary_surfz_kernels = diffusion->const_coeff ?
+                                 tensor_vlasov_boundary_surfz_kernels_constcoeff :
+                                 tensor_vlasov_boundary_surfz_kernels_varcoeff;
+      break;
+
     default:
       assert(false);
       break;

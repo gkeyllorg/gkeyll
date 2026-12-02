@@ -27,9 +27,9 @@ GKYL_CU_DH int fluid_vars_u_set_1x_ser_p2(int count, struct gkyl_nmat *A, struct
 
   int cell_avg = 0;
   // Check if rho < 0 at control points. 
-  if (1.58113883008419*rho[2]-1.224744871391589*rho[1]+0.7071067811865475*rho[0] < 0.0) cell_avg = 1; 
+  if (1.5811388300841895*rho[2]-1.224744871391589*rho[1]+0.7071067811865475*rho[0] < 0.0) cell_avg = 1; 
   if (0.7071067811865475*rho[0]-0.7905694150420947*rho[2] < 0.0) cell_avg = 1; 
-  if (1.58113883008419*rho[2]+1.224744871391589*rho[1]+0.7071067811865475*rho[0] < 0.0) cell_avg = 1; 
+  if (1.5811388300841895*rho[2]+1.224744871391589*rho[1]+0.7071067811865475*rho[0] < 0.0) cell_avg = 1; 
  
   gkyl_mat_set(&rhs_ux,0,0,rhoux[0]); 
   gkyl_mat_set(&rhs_uy,0,0,rhouy[0]); 
@@ -82,7 +82,7 @@ GKYL_CU_DH int fluid_vars_u_set_1x_ser_p2(int count, struct gkyl_nmat *A, struct
   gkyl_mat_set(&A_uy,2,1,temp_rho); 
   gkyl_mat_set(&A_uz,2,1,temp_rho); 
  
-  temp_rho = 0.4517539514526256*rho[2]+0.7071067811865475*rho[0]; 
+  temp_rho = 0.45175395145262565*rho[2]+0.7071067811865475*rho[0]; 
   gkyl_mat_set(&A_ux,2,2,temp_rho); 
   gkyl_mat_set(&A_uy,2,2,temp_rho); 
   gkyl_mat_set(&A_uz,2,2,temp_rho); 

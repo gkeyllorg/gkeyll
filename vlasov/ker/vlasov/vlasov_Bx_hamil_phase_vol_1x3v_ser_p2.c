@@ -1,5 +1,5 @@
 #include <gkyl_vlasov_kernels.h> 
-GKYL_CU_DH void vlasov_Bx_hamil_phase_vol_1x3v_ser_p2(const double *w, const double *dxv, 
+GKYL_CU_DH void vlasov_Bx_hamil_phase_vol_1x3v_ser_p2(const double *w, const double *dxv,
   const double *jacob_vel, const double *hamil,
   const double *qmem, const double *f, double* GKYL_RESTRICT out) 
 { 

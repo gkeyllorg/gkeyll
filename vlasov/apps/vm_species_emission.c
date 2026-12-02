@@ -102,12 +102,13 @@ vm_species_emission_cross_init(
 
   // Initialize elastic component of emission
   if (emit->elastic) {
-    // The elastic yield multiplies the stored distribution with a phase-space weak multiply;
-    // only the serendipity and tensor phase bases have those kernels, so refuse the tensor p=1
-    // hybrid basis with an actionable message instead of an assert in gkyl_dg_mul_op.
-    if (vms->basis.b_type == GKYL_BASIS_MODAL_TENSOR_HYBRID) {
+    // The elastic yield multiplies the stored distribution with a phase-space weak multiply,
+    // whose kernels exist (for every basis) up to 3 phase-space dimensions; refuse larger phase
+    // spaces with an actionable message instead of an assert in gkyl_dg_mul_op. Deferred, not
+    // fundamental: lifting it needs 4D-6D same-basis multiply kernels.
+    if (vms->basis.ndim > 3) {
       gkyl_exit(
-        "vm_species_emission: elastic emission is not supported on the tensor p=1 (hybrid) basis; use serendipity or tensor p>=2."
+        "vm_species_emission: elastic emission needs a phase space of at most 3 dimensions (1x1v, 1x2v, 2x1v)."
       );
     }
     emit->elastic_yield = mkarr(app->use_gpu, vms->basis.num_basis, emit->emit_buff_r->volume);

@@ -119,9 +119,15 @@ test_1x1v(int poly_order, bool use_gpu)
 
   // basis functions
   struct gkyl_basis basis, confBasis, velBasis;
-  gkyl_cart_modal_serendip(&basis, ndim, poly_order);
+  if (poly_order == 1) {
+    // Serendipity p=1 is the hybrid: p=1 conf x p=2 Serendipity velocity basis.
+    gkyl_cart_modal_ser_hybrid(&basis, cdim, vdim);
+    gkyl_cart_modal_serendip(&velBasis, vdim, 2);
+  } else {
+    gkyl_cart_modal_serendip(&basis, ndim, poly_order);
+    gkyl_cart_modal_serendip(&velBasis, vdim, poly_order);
+  }
   gkyl_cart_modal_serendip(&confBasis, cdim, poly_order);
-  gkyl_cart_modal_serendip(&velBasis, vdim, poly_order);
 
   int confGhost[] = {1};
   struct gkyl_range confLocal, confLocal_ext; // local, local-ext conf-space ranges
@@ -353,10 +359,11 @@ correct_density_1x1v_p1(
   gkyl_rect_grid_init(&confGrid, cdim, lower, upper, cells);
   gkyl_rect_grid_init(&vel_grid, vdim, &lower[1], &upper[1], &cells[1]);
 
+  // Serendipity p=1 is the hybrid: p=1 conf x p=2 Serendipity velocity basis.
   struct gkyl_basis basis, confBasis, velBasis;
-  gkyl_cart_modal_serendip(&basis, cdim + vdim, poly_order);
+  gkyl_cart_modal_ser_hybrid(&basis, cdim, vdim);
   gkyl_cart_modal_serendip(&confBasis, cdim, poly_order);
-  gkyl_cart_modal_serendip(&velBasis, vdim, poly_order);
+  gkyl_cart_modal_serendip(&velBasis, vdim, 2);
 
   int velGhost[] = {0}, confGhost[] = {1}, ghost[] = {1, 0};
   struct gkyl_range velLocal, velLocal_ext, confLocal, confLocal_ext, local, local_ext;

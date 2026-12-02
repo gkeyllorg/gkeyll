@@ -5,7 +5,7 @@ GKYL_CU_DH int hamil_phase_alpha_quad_x_1x1v_ser_p1_shared(int tid, int off, con
 { 
   if (O == NULL) return 1; 
   O += off*1; 
-  I += off*2; 
+  I += off*3; 
   const double dv10 = 2.0/dxv[1]; 
   const double jacob_vx_inv = 1.0/jacob_vel_surf[0]; 
   const double *poisson_tensor_conf_0 = &poisson_tensor_conf[0]; 
@@ -22,23 +22,23 @@ GKYL_CU_DH int hamil_phase_alpha_quad_x_1x1v_ser_p1_shared(int tid, int off, con
       for (int a = 0; a < 1; ++a) O[(0 + a)*1 + i] = P0*vst_1x1v_ser_p1_ph_x0_Cm[i*1 + a]; 
     } 
   } 
-  if (tid < 2) { 
+  if (tid < 3) { 
     const int j = tid; 
     if (hamil_pt_edge == -1) { 
       double G0[1]; 
       for (int a = 0; a < 1; ++a) G0[a] = 0.0; 
-      for (int k = 0; k < 4; ++k) { 
-        G0[vst_1x1v_ser_p1_ph_x0_cmap[k]] += vst_1x1v_ser_p1_ph_x0_Vd0[j*3 + vst_1x1v_ser_p1_ph_x0_vrd0map[k]]*(vst_1x1v_ser_p1_ph_x0_dcoefr0[k]*hamil[k]); 
+      for (int k = 0; k < 6; ++k) { 
+        G0[vst_1x1v_ser_p1_ph_x0_cmap[k]] += vst_1x1v_ser_p1_ph_x0_Vd0[j*5 + vst_1x1v_ser_p1_ph_x0_vrd0map[k]]*(vst_1x1v_ser_p1_ph_x0_dcoefr0[k]*hamil[k]); 
       } 
-      for (int a = 0; a < 1; ++a) I[(0 + a)*2 + j] = G0[a]*dv10*jacob_vx_inv; 
+      for (int a = 0; a < 1; ++a) I[(0 + a)*3 + j] = G0[a]*dv10*jacob_vx_inv; 
     } 
     else if (hamil_pt_edge == 1) { 
       double G0[1]; 
       for (int a = 0; a < 1; ++a) G0[a] = 0.0; 
-      for (int k = 0; k < 4; ++k) { 
-        G0[vst_1x1v_ser_p1_ph_x0_cmap[k]] += vst_1x1v_ser_p1_ph_x0_Vd0[j*3 + vst_1x1v_ser_p1_ph_x0_vld0map[k]]*(vst_1x1v_ser_p1_ph_x0_dcoefl0[k]*hamil[k]); 
+      for (int k = 0; k < 6; ++k) { 
+        G0[vst_1x1v_ser_p1_ph_x0_cmap[k]] += vst_1x1v_ser_p1_ph_x0_Vd0[j*5 + vst_1x1v_ser_p1_ph_x0_vld0map[k]]*(vst_1x1v_ser_p1_ph_x0_dcoefl0[k]*hamil[k]); 
       } 
-      for (int a = 0; a < 1; ++a) I[(0 + a)*2 + j] = G0[a]*dv10*jacob_vx_inv; 
+      for (int a = 0; a < 1; ++a) I[(0 + a)*3 + j] = G0[a]*dv10*jacob_vx_inv; 
     } 
   } 
   return 1; 
@@ -47,13 +47,13 @@ GKYL_CU_DH int hamil_phase_alpha_quad_x_1x1v_ser_p1_shared(int tid, int off, con
 GKYL_CU_DH void hamil_phase_alpha_quad_x_1x1v_ser_p1(const double *w, const double *dxv, const int hamil_pt_edge, const double *vmap, const double *jacob_pos, const double *jacob_vel_surf, const double *poisson_tensor_conf, const double *hamil, double* GKYL_RESTRICT alpha_quad) 
 { 
   double O[1]; 
-  double I[2]; 
-  for (int tid = 0; tid < 2; ++tid) hamil_phase_alpha_quad_x_1x1v_ser_p1_shared(tid, 0, w, dxv, hamil_pt_edge, vmap, jacob_pos, jacob_vel_surf, poisson_tensor_conf, hamil, O, I); 
+  double I[3]; 
+  for (int tid = 0; tid < 3; ++tid) hamil_phase_alpha_quad_x_1x1v_ser_p1_shared(tid, 0, w, dxv, hamil_pt_edge, vmap, jacob_pos, jacob_vel_surf, poisson_tensor_conf, hamil, O, I); 
   for (int i = 0; i < 1; ++i) { 
-    for (int j = 0; j < 2; ++j) { 
+    for (int j = 0; j < 3; ++j) { 
       double alpha = 0.0; 
-      for (int t = 0; t < 1; ++t) alpha += O[t*1 + i]*I[t*2 + j]; 
-      alpha_quad[i*2 + j] += alpha; 
+      for (int t = 0; t < 1; ++t) alpha += O[t*1 + i]*I[t*3 + j]; 
+      alpha_quad[i*3 + j] += alpha; 
     } 
   } 
 } 

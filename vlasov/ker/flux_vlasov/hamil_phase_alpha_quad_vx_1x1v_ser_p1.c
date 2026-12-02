@@ -16,8 +16,8 @@ GKYL_CU_DH int hamil_phase_alpha_quad_vx_1x1v_ser_p1_shared(int tid, int off, co
     const int j = tid; 
     double G[2]; 
     for (int a = 0; a < 2; ++a) G[a] = 0.0; 
-    for (int k = 0; k < 4; ++k) { 
-      G[vst_1x1v_ser_p1_ph_v0_cmap[k]] += vst_1x1v_ser_p1_ph_v0_V[j*2 + vst_1x1v_ser_p1_ph_v0_vrmap[k]]*(vst_1x1v_ser_p1_ph_v0_coefr[k]*hamil[k]); 
+    for (int k = 0; k < 6; ++k) { 
+      G[vst_1x1v_ser_p1_ph_v0_cmap[k]] += vst_1x1v_ser_p1_ph_v0_V[j*3 + vst_1x1v_ser_p1_ph_v0_vrmap[k]]*(vst_1x1v_ser_p1_ph_v0_coefr[k]*hamil[k]); 
     } 
     for (int a = 0; a < 2; ++a) I[a*1 + j] = G[a]; 
   } 

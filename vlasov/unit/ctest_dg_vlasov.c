@@ -34,8 +34,8 @@ test_dg_vlasov_ho()
   int cdim = 1, vdim = 1, pdim = 2;
   struct gkyl_basis cbasis, vbasis, pbasis;
   gkyl_cart_modal_serendip(&cbasis, 1, 1);
-  gkyl_cart_modal_serendip(&vbasis, 1, 1);
-  gkyl_cart_modal_serendip(&pbasis, 2, 1);
+  gkyl_cart_modal_serendip(&vbasis, 1, 2);
+  gkyl_cart_modal_ser_hybrid(&pbasis, 1, 1);
 
   int cells[] = {100, 12};
   int ghost[] = {1, 0};
@@ -149,8 +149,8 @@ test_dg_vlasov_dev()
   int cdim = 1, vdim = 1, pdim = 2;
   struct gkyl_basis cbasis, vbasis, pbasis;
   gkyl_cart_modal_serendip(&cbasis, 1, 1);
-  gkyl_cart_modal_serendip(&vbasis, 1, 1);
-  gkyl_cart_modal_serendip(&pbasis, 2, 1);
+  gkyl_cart_modal_serendip(&vbasis, 1, 2);
+  gkyl_cart_modal_ser_hybrid(&pbasis, 1, 1);
 
   int cells[] = {100, 12};
   int ghost[] = {1, 0};

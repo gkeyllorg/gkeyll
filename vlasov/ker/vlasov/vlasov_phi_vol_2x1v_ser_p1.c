@@ -11,6 +11,10 @@ GKYL_CU_DH void vlasov_phi_vol_2x1v_ser_p1(const double *w, const double *dxv,
   out[3] += dv10*dx10*jacob_cx_inv*jacob_vx_inv*(-(1.5*f[2]*phi[3])-1.5*f[0]*phi[1]); 
   out[5] += dv10*dx10*jacob_cx_inv*jacob_vx_inv*(-(1.5*phi[3]*f[4])-1.5*f[1]*phi[1]); 
   out[6] += dv10*dx10*jacob_cx_inv*jacob_vx_inv*(-(1.5*f[0]*phi[3])-1.5*phi[1]*f[2]); 
-  out[7] += dv10*dx10*jacob_cx_inv*jacob_vx_inv*(-(1.5*phi[1]*f[4])-1.5*f[1]*phi[3]); 
+  out[7] += dv10*dx10*jacob_cx_inv*jacob_vx_inv*(-(3.3541019662496847*phi[3]*f[6])-3.3541019662496847*phi[1]*f[3]); 
+  out[8] += dv10*dx10*jacob_cx_inv*jacob_vx_inv*(-(1.5*phi[1]*f[4])-1.5*f[1]*phi[3]); 
+  out[9] += dv10*dx10*jacob_cx_inv*jacob_vx_inv*(-(3.3541019662496843*phi[3]*f[8])-3.3541019662496843*phi[1]*f[5]); 
+  out[10] += dv10*dx10*jacob_cx_inv*jacob_vx_inv*(-(3.3541019662496843*phi[1]*f[6])-3.3541019662496843*f[3]*phi[3]); 
+  out[11] += dv10*dx10*jacob_cx_inv*jacob_vx_inv*(-(3.3541019662496847*phi[1]*f[8])-3.3541019662496847*phi[3]*f[5]); 
 
 } 

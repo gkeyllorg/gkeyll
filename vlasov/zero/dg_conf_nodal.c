@@ -48,8 +48,7 @@ gkyl_dg_conf_nodal_inew(const struct gkyl_dg_conf_nodal_inp *inp)
   up->phase_to_modal = 0;
   if (inp->phase_basis) {
     assert(
-      inp->phase_basis->b_type == GKYL_BASIS_MODAL_TENSOR_HYBRID &&
-      inp->phase_basis->poly_order == 1
+      inp->phase_basis->b_type == GKYL_BASIS_MODAL_SER_HYBRID && inp->phase_basis->poly_order == 1
     );
     int vdim = inp->phase_basis->ndim - cdim;
     up->num_phase_basis = inp->phase_basis->num_basis;

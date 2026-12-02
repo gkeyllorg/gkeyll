@@ -4,9 +4,9 @@ GKYL_CU_DH double vlasov_surfvz_1x3v_ser_p1(const double *w, const double *dxv,
   const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out) 
 { 
   double dv12 = 2.0/dxv[3]; 
-  for (int k = 0; k < 8; ++k) { 
-  const double g_l = flux_l[16 + k]; 
-  const double g_r = flux_r[16 + k]; 
+  for (int k = 0; k < 16; ++k) { 
+  const double g_l = flux_l[32 + k]; 
+  const double g_r = flux_r[32 + k]; 
   for (int q = vst_1x3v_ser_p1_prj_v2_out_off[k]; q < vst_1x3v_ser_p1_prj_v2_out_off[k+1]; ++q) { 
     out[vst_1x3v_ser_p1_prj_v2_out_mode[q]] += dv12*(vst_1x3v_ser_p1_prj_v2_out_cl[q]*g_l + vst_1x3v_ser_p1_prj_v2_out_cr[q]*g_r); 
   } 

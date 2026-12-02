@@ -42,10 +42,10 @@ GKYL_CU_DH int em_set_bvar_1x_ser_p3(int count, struct gkyl_nmat *A, struct gkyl
 
   int cell_avg = 0;
   // Check if |B|^2 < 0 at control points. 
-  if ((-1.870828693386971*magB2[3])+1.58113883008419*magB2[2]-1.224744871391589*magB2[1]+0.7071067811865475*magB2[0] < 0.0) cell_avg = 1; 
+  if (-(1.8708286933869707*magB2[3])+1.5811388300841895*magB2[2]-1.224744871391589*magB2[1]+0.7071067811865475*magB2[0] < 0.0) cell_avg = 1; 
   if (0.7621894676761731*magB2[3]-0.5270462766947298*magB2[2]-0.408248290463863*magB2[1]+0.7071067811865475*magB2[0] < 0.0) cell_avg = 1; 
-  if ((-0.7621894676761731*magB2[3])-0.5270462766947298*magB2[2]+0.408248290463863*magB2[1]+0.7071067811865475*magB2[0] < 0.0) cell_avg = 1; 
-  if (1.870828693386971*magB2[3]+1.58113883008419*magB2[2]+1.224744871391589*magB2[1]+0.7071067811865475*magB2[0] < 0.0) cell_avg = 1; 
+  if (-(0.7621894676761731*magB2[3])-0.5270462766947298*magB2[2]+0.408248290463863*magB2[1]+0.7071067811865475*magB2[0] < 0.0) cell_avg = 1; 
+  if (1.8708286933869707*magB2[3]+1.5811388300841895*magB2[2]+1.224744871391589*magB2[1]+0.7071067811865475*magB2[0] < 0.0) cell_avg = 1; 
   if (cell_avg) { 
     magB2[1] = 0.0; 
     magB2[2] = 0.0; 
@@ -172,7 +172,7 @@ GKYL_CU_DH int em_set_bvar_1x_ser_p3(int count, struct gkyl_nmat *A, struct gkyl
   gkyl_mat_set(&A_byby,2,1,temp); 
   gkyl_mat_set(&A_bybz,2,1,temp); 
   gkyl_mat_set(&A_bzbz,2,1,temp); 
-  temp = 0.4517539514526256*magB2[2]+0.7071067811865475*magB2[0]; 
+  temp = 0.45175395145262565*magB2[2]+0.7071067811865475*magB2[0]; 
   gkyl_mat_set(&A_bxbx,2,2,temp); 
   gkyl_mat_set(&A_bxby,2,2,temp); 
   gkyl_mat_set(&A_bxbz,2,2,temp); 

@@ -28,8 +28,6 @@ GKYL_CU_DH double dg_diffusion_vlasov_order4_surfx_1x2v_ser_p1_constcoeff(const 
   out[13] += -(0.0625*(25.98076211353316*coeff[0]*qr[15]-25.98076211353316*coeff[0]*ql[15]-15.0*coeff[0]*qr[13]-15.0*coeff[0]*ql[13]+30.0*coeff[0]*qc[13])*Jfac); 
   out[14] += -(0.0625*(33.0*coeff[0]*qr[14]+33.0*coeff[0]*ql[14]+114.0*coeff[0]*qc[14]-25.98076211353316*coeff[0]*qr[11]+25.98076211353316*coeff[0]*ql[11])*Jfac); 
   out[15] += -(0.0625*(33.0*coeff[0]*qr[15]+33.0*coeff[0]*ql[15]+114.0*coeff[0]*qc[15]-25.98076211353316*coeff[0]*qr[13]+25.98076211353316*coeff[0]*ql[13])*Jfac); 
-  out[16] += -(0.0625*(25.980762113533157*coeff[0]*qr[17]-25.980762113533157*coeff[0]*ql[17]-15.0*coeff[0]*qr[16]-15.0*coeff[0]*ql[16]+30.0*coeff[0]*qc[16])*Jfac); 
-  out[17] += -(0.0625*(33.0*coeff[0]*qr[17]+33.0*coeff[0]*ql[17]+114.0*coeff[0]*qc[17]-25.980762113533157*coeff[0]*qr[16]+25.980762113533157*coeff[0]*ql[16])*Jfac); 
 
   return 0.;
 

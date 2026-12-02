@@ -372,39 +372,39 @@ GKYL_CU_D static const gkyl_dg_vlasov_hamil_vol_kern_list tensor_hamil_phase_vol
 // Non-canonical Poisson Bracket, hamil vel space dependance only, volume kernels (Serendipity basis).
 GKYL_CU_D static const gkyl_dg_vlasov_hamil_vol_kern_list ser_nc_hamil_vel_dense_vol_kernels[] = {
   // 1x kernels
-  {NULL, vlasov_nc_hamil_vel_dense_vol_1x1v_ser_p1, vlasov_nc_hamil_vel_dense_vol_1x1v_ser_p2, NULL
-  }, // 0
-  {NULL, vlasov_nc_hamil_vel_dense_vol_1x2v_ser_p1, vlasov_nc_hamil_vel_dense_vol_1x2v_ser_p2, NULL
-  }, // 1
-  {NULL, vlasov_nc_hamil_vel_dense_vol_1x3v_ser_p1, vlasov_nc_hamil_vel_dense_vol_1x3v_ser_p2, NULL
-  }, // 2
+  {NULL, vlasov_triad_nodal_vel_dense_vol_1x1v_ser_p1, vlasov_nc_hamil_vel_dense_vol_1x1v_ser_p2,
+   NULL}, // 0
+  {NULL, vlasov_triad_nodal_vel_dense_vol_1x2v_ser_p1, vlasov_nc_hamil_vel_dense_vol_1x2v_ser_p2,
+   NULL}, // 1
+  {NULL, vlasov_triad_nodal_vel_dense_vol_1x3v_ser_p1, vlasov_nc_hamil_vel_dense_vol_1x3v_ser_p2,
+   NULL}, // 2
   // 2x kernels
   {NULL, NULL, NULL, NULL}, // 3
-  {NULL, vlasov_nc_hamil_vel_dense_vol_2x2v_ser_p1, vlasov_nc_hamil_vel_dense_vol_2x2v_ser_p2, NULL
-  }, // 4
-  {NULL, vlasov_nc_hamil_vel_dense_vol_2x3v_ser_p1, vlasov_nc_hamil_vel_dense_vol_2x3v_ser_p2, NULL
-  }, // 5
+  {NULL, vlasov_triad_nodal_vel_dense_vol_2x2v_ser_p1, vlasov_nc_hamil_vel_dense_vol_2x2v_ser_p2,
+   NULL}, // 4
+  {NULL, vlasov_triad_nodal_vel_dense_vol_2x3v_ser_p1, vlasov_nc_hamil_vel_dense_vol_2x3v_ser_p2,
+   NULL}, // 5
   // 3x kernels
-  {NULL, vlasov_nc_hamil_vel_dense_vol_3x3v_ser_p1, NULL, NULL} // 6
+  {NULL, vlasov_triad_nodal_vel_dense_vol_3x3v_ser_p1, NULL, NULL} // 6
 };
 // Sparse-Hamiltonian variant; currently identical to the dense table
 // (points at the same kernels) until the sparse kernels land.
 GKYL_CU_D static const gkyl_dg_vlasov_hamil_vol_kern_list ser_nc_hamil_vel_sparse_vol_kernels[] = {
   // 1x kernels
-  {NULL, vlasov_nc_hamil_vel_dense_vol_1x1v_ser_p1, vlasov_nc_hamil_vel_dense_vol_1x1v_ser_p2, NULL
-  }, // 0
-  {NULL, vlasov_nc_hamil_vel_sparse_vol_1x2v_ser_p1, vlasov_nc_hamil_vel_sparse_vol_1x2v_ser_p2,
+  {NULL, vlasov_triad_nodal_vel_dense_vol_1x1v_ser_p1, vlasov_nc_hamil_vel_dense_vol_1x1v_ser_p2,
+   NULL}, // 0
+  {NULL, vlasov_triad_nodal_vel_sparse_vol_1x2v_ser_p1, vlasov_nc_hamil_vel_sparse_vol_1x2v_ser_p2,
    NULL}, // 1
-  {NULL, vlasov_nc_hamil_vel_sparse_vol_1x3v_ser_p1, vlasov_nc_hamil_vel_sparse_vol_1x3v_ser_p2,
+  {NULL, vlasov_triad_nodal_vel_sparse_vol_1x3v_ser_p1, vlasov_nc_hamil_vel_sparse_vol_1x3v_ser_p2,
    NULL}, // 2
   // 2x kernels
   {NULL, NULL, NULL, NULL}, // 3
-  {NULL, vlasov_nc_hamil_vel_sparse_vol_2x2v_ser_p1, vlasov_nc_hamil_vel_sparse_vol_2x2v_ser_p2,
+  {NULL, vlasov_triad_nodal_vel_sparse_vol_2x2v_ser_p1, vlasov_nc_hamil_vel_sparse_vol_2x2v_ser_p2,
    NULL}, // 4
-  {NULL, vlasov_nc_hamil_vel_sparse_vol_2x3v_ser_p1, vlasov_nc_hamil_vel_sparse_vol_2x3v_ser_p2,
+  {NULL, vlasov_triad_nodal_vel_sparse_vol_2x3v_ser_p1, vlasov_nc_hamil_vel_sparse_vol_2x3v_ser_p2,
    NULL}, // 5
   // 3x kernels
-  {NULL, vlasov_nc_hamil_vel_sparse_vol_3x3v_ser_p1, NULL, NULL} // 6
+  {NULL, vlasov_triad_nodal_vel_sparse_vol_3x3v_ser_p1, NULL, NULL} // 6
 };
 
 // Tensor p=1 hybrid triad (non-canonical bracket) volume kernels: the C^1
@@ -455,15 +455,19 @@ GKYL_CU_D static const gkyl_dg_vlasov_hamil_vol_kern_list tensor_nc_hamil_phase_
 // Non-canonical Poisson Bracket, hamil phase space dependance, volume kernels (Serendipity basis).
 GKYL_CU_D static const gkyl_dg_vlasov_hamil_vol_kern_list ser_nc_hamil_phase_vol_kernels[] = {
   // 1x kernels
-  {NULL, vlasov_nc_hamil_phase_vol_1x1v_ser_p1, vlasov_nc_hamil_phase_vol_1x1v_ser_p2, NULL}, // 0
-  {NULL, vlasov_nc_hamil_phase_vol_1x2v_ser_p1, vlasov_nc_hamil_phase_vol_1x2v_ser_p2, NULL}, // 1
-  {NULL, vlasov_nc_hamil_phase_vol_1x3v_ser_p1, vlasov_nc_hamil_phase_vol_1x3v_ser_p2, NULL}, // 2
+  {NULL, vlasov_triad_nodal_phase_vol_1x1v_ser_p1, vlasov_nc_hamil_phase_vol_1x1v_ser_p2, NULL
+  }, // 0
+  {NULL, vlasov_triad_nodal_phase_vol_1x2v_ser_p1, vlasov_nc_hamil_phase_vol_1x2v_ser_p2, NULL
+  }, // 1
+  {NULL, vlasov_triad_nodal_phase_vol_1x3v_ser_p1, vlasov_nc_hamil_phase_vol_1x3v_ser_p2, NULL
+  }, // 2
   // 2x kernels
   {NULL, NULL, NULL, NULL}, // 3
-  {NULL, vlasov_nc_hamil_phase_vol_2x2v_ser_p1, vlasov_nc_hamil_phase_vol_2x2v_ser_p2, NULL}, // 4
-  {NULL, vlasov_nc_hamil_phase_vol_2x3v_ser_p1, NULL, NULL}, // 5
+  {NULL, vlasov_triad_nodal_phase_vol_2x2v_ser_p1, vlasov_nc_hamil_phase_vol_2x2v_ser_p2, NULL
+  }, // 4
+  {NULL, vlasov_triad_nodal_phase_vol_2x3v_ser_p1, NULL, NULL}, // 5
   // 3x kernels
-  {NULL, vlasov_nc_hamil_phase_vol_3x3v_ser_p1, NULL, NULL} // 6
+  {NULL, vlasov_triad_nodal_phase_vol_3x3v_ser_p1, NULL, NULL} // 6
 };
 
 // Hamiltonian, velocity space only, volume kernels (Tensor basis).
@@ -641,7 +645,7 @@ GKYL_CU_D static const gkyl_dg_vlasov_B_vol_kern_list ser_Bx_hamil_phase_vol_ker
   {NULL, no_B_vol, no_B_vol, NULL}, // 4
   {NULL, vlasov_Bx_hamil_phase_vol_2x3v_ser_p1, NULL, NULL}, // 5
   // 3x kernels
-  {NULL, NULL, NULL, NULL} // 6
+  {NULL, vlasov_Bx_hamil_phase_vol_3x3v_ser_p1, NULL, NULL} // 6
 };
 
 // Magnetic field in x-direction Lorentz force volume kernels with general Hamiltonian (Tensor basis).
@@ -733,7 +737,7 @@ GKYL_CU_D static const gkyl_dg_vlasov_B_vol_kern_list ser_By_hamil_phase_vol_ker
   {NULL, no_B_vol, no_B_vol, NULL}, // 4
   {NULL, vlasov_By_hamil_phase_vol_2x3v_ser_p1, NULL, NULL}, // 5
   // 3x kernels
-  {NULL, NULL, NULL, NULL} // 6
+  {NULL, vlasov_By_hamil_phase_vol_3x3v_ser_p1, NULL, NULL} // 6
 };
 
 // Magnetic field in y-direction Lorentz force volume kernels with general Hamiltonian (Tensor basis).
@@ -833,7 +837,7 @@ GKYL_CU_D static const gkyl_dg_vlasov_B_vol_kern_list ser_Bz_hamil_phase_vol_ker
   {NULL, vlasov_Bz_hamil_phase_vol_2x2v_ser_p1, vlasov_Bz_hamil_phase_vol_2x2v_ser_p2, NULL}, // 4
   {NULL, vlasov_Bz_hamil_phase_vol_2x3v_ser_p1, NULL, NULL}, // 5
   // 3x kernels
-  {NULL, NULL, NULL, NULL} // 6
+  {NULL, vlasov_Bz_hamil_phase_vol_3x3v_ser_p1, NULL, NULL} // 6
 };
 
 // Magnetic field in z-direction Lorentz force volume kernels with general Hamiltonian (Tensor basis).
@@ -1138,15 +1142,15 @@ GKYL_CU_D static const gkyl_dg_vlasov_stream_surf_from_flux_kern_list ser_stream
 GKYL_CU_D static const gkyl_dg_vlasov_stream_surf_from_flux_kern_list
   ser_stream_ho_surf_x_kernels[] = {
     // 1x kernels
-    {NULL, vlasov_surfx_1x1v_ser_p1, vlasov_ho_surfx_1x1v_ser_p2, NULL}, // 0
-    {NULL, vlasov_surfx_1x2v_ser_p1, vlasov_ho_surfx_1x2v_ser_p2, NULL}, // 1
-    {NULL, vlasov_surfx_1x3v_ser_p1, vlasov_ho_surfx_1x3v_ser_p2, NULL}, // 2
+    {NULL, vlasov_ho_surfx_1x1v_ser_p1, vlasov_ho_surfx_1x1v_ser_p2, NULL}, // 0
+    {NULL, vlasov_ho_surfx_1x2v_ser_p1, vlasov_ho_surfx_1x2v_ser_p2, NULL}, // 1
+    {NULL, vlasov_ho_surfx_1x3v_ser_p1, vlasov_ho_surfx_1x3v_ser_p2, NULL}, // 2
     // 2x kernels
     {NULL, NULL, NULL, NULL}, // 3
-    {NULL, vlasov_surfx_2x2v_ser_p1, vlasov_ho_surfx_2x2v_ser_p2, NULL}, // 4
-    {NULL, vlasov_surfx_2x3v_ser_p1, vlasov_ho_surfx_2x3v_ser_p2, NULL}, // 5
+    {NULL, vlasov_ho_surfx_2x2v_ser_p1, vlasov_ho_surfx_2x2v_ser_p2, NULL}, // 4
+    {NULL, vlasov_ho_surfx_2x3v_ser_p1, vlasov_ho_surfx_2x3v_ser_p2, NULL}, // 5
     // 3x kernels
-    {NULL, vlasov_surfx_3x3v_ser_p1, NULL, NULL} // 6
+    {NULL, vlasov_ho_surfx_3x3v_ser_p1, NULL, NULL} // 6
 };
 
 // Streaming general Hamiltonian surface kernel list: y-direction (Serendipity basis)
@@ -1158,10 +1162,10 @@ GKYL_CU_D static const gkyl_dg_vlasov_stream_surf_from_flux_kern_list
     {NULL, NULL, NULL, NULL}, // 2
     // 2x kernels
     {NULL, NULL, NULL, NULL}, // 3
-    {NULL, vlasov_surfy_2x2v_ser_p1, vlasov_ho_surfy_2x2v_ser_p2, NULL}, // 4
-    {NULL, vlasov_surfy_2x3v_ser_p1, vlasov_ho_surfy_2x3v_ser_p2, NULL}, // 5
+    {NULL, vlasov_ho_surfy_2x2v_ser_p1, vlasov_ho_surfy_2x2v_ser_p2, NULL}, // 4
+    {NULL, vlasov_ho_surfy_2x3v_ser_p1, vlasov_ho_surfy_2x3v_ser_p2, NULL}, // 5
     // 3x kernels
-    {NULL, vlasov_surfy_3x3v_ser_p1, NULL, NULL} // 6
+    {NULL, vlasov_ho_surfy_3x3v_ser_p1, NULL, NULL} // 6
 };
 
 // Streaming general Hamiltonian surface kernel list: z-direction (Serendipity basis)
@@ -1176,7 +1180,7 @@ GKYL_CU_D static const gkyl_dg_vlasov_stream_surf_from_flux_kern_list
     {NULL, NULL, NULL, NULL}, // 4
     {NULL, NULL, NULL, NULL}, // 5
     // 3x kernels
-    {NULL, vlasov_surfz_3x3v_ser_p1, NULL, NULL} // 6
+    {NULL, vlasov_ho_surfz_3x3v_ser_p1, NULL, NULL} // 6
 };
 
 // Streaming from-flux surface kernels (Tensor basis): only the p=1 tensor
@@ -1439,31 +1443,31 @@ GKYL_CU_D static const gkyl_dg_vlasov_accel_surf_kern_list tensor_accel_surf_vz_
 // Acceleration surface kernel list: vx-direction (Serendipity basis)
 GKYL_CU_D static const gkyl_dg_vlasov_accel_surf_kern_list ser_accel_ho_surf_vx_kernels[] = {
   // 1x kernels
-  {NULL, vlasov_surfvx_1x1v_ser_p1, vlasov_ho_surfvx_1x1v_ser_p2, vlasov_ho_surfvx_1x1v_ser_p3
+  {NULL, vlasov_ho_surfvx_1x1v_ser_p1, vlasov_ho_surfvx_1x1v_ser_p2, vlasov_ho_surfvx_1x1v_ser_p3
   }, // 0
-  {NULL, vlasov_surfvx_1x2v_ser_p1, vlasov_ho_surfvx_1x2v_ser_p2, NULL}, // 1
-  {NULL, vlasov_surfvx_1x3v_ser_p1, vlasov_ho_surfvx_1x3v_ser_p2, NULL}, // 2
+  {NULL, vlasov_ho_surfvx_1x2v_ser_p1, vlasov_ho_surfvx_1x2v_ser_p2, NULL}, // 1
+  {NULL, vlasov_ho_surfvx_1x3v_ser_p1, vlasov_ho_surfvx_1x3v_ser_p2, NULL}, // 2
   // 2x kernels
-  {NULL, vlasov_surfvx_2x1v_ser_p1, vlasov_ho_surfvx_2x1v_ser_p2, vlasov_ho_surfvx_2x1v_ser_p3
+  {NULL, vlasov_ho_surfvx_2x1v_ser_p1, vlasov_ho_surfvx_2x1v_ser_p2, vlasov_ho_surfvx_2x1v_ser_p3
   }, // 3
-  {NULL, vlasov_surfvx_2x2v_ser_p1, vlasov_ho_surfvx_2x2v_ser_p2, NULL}, // 4
-  {NULL, vlasov_surfvx_2x3v_ser_p1, vlasov_ho_surfvx_2x3v_ser_p2, NULL}, // 5
+  {NULL, vlasov_ho_surfvx_2x2v_ser_p1, vlasov_ho_surfvx_2x2v_ser_p2, NULL}, // 4
+  {NULL, vlasov_ho_surfvx_2x3v_ser_p1, vlasov_ho_surfvx_2x3v_ser_p2, NULL}, // 5
   // 3x kernels
-  {NULL, vlasov_surfvx_3x3v_ser_p1, NULL, NULL} // 6
+  {NULL, vlasov_ho_surfvx_3x3v_ser_p1, NULL, NULL} // 6
 };
 
 // Acceleration surface kernel list: vy-direction (Serendipity basis)
 GKYL_CU_D static const gkyl_dg_vlasov_accel_surf_kern_list ser_accel_ho_surf_vy_kernels[] = {
   // 1x kernels
   {NULL, NULL, NULL, NULL}, // 0
-  {NULL, vlasov_surfvy_1x2v_ser_p1, vlasov_ho_surfvy_1x2v_ser_p2, NULL}, // 1
-  {NULL, vlasov_surfvy_1x3v_ser_p1, vlasov_ho_surfvy_1x3v_ser_p2, NULL}, // 2
+  {NULL, vlasov_ho_surfvy_1x2v_ser_p1, vlasov_ho_surfvy_1x2v_ser_p2, NULL}, // 1
+  {NULL, vlasov_ho_surfvy_1x3v_ser_p1, vlasov_ho_surfvy_1x3v_ser_p2, NULL}, // 2
   // 2x kernels
   {NULL, NULL, NULL, NULL}, // 3
-  {NULL, vlasov_surfvy_2x2v_ser_p1, vlasov_ho_surfvy_2x2v_ser_p2, NULL}, // 4
-  {NULL, vlasov_surfvy_2x3v_ser_p1, vlasov_ho_surfvy_2x3v_ser_p2, NULL}, // 5
+  {NULL, vlasov_ho_surfvy_2x2v_ser_p1, vlasov_ho_surfvy_2x2v_ser_p2, NULL}, // 4
+  {NULL, vlasov_ho_surfvy_2x3v_ser_p1, vlasov_ho_surfvy_2x3v_ser_p2, NULL}, // 5
   // 3x kernels
-  {NULL, vlasov_surfvy_3x3v_ser_p1, NULL, NULL} // 6
+  {NULL, vlasov_ho_surfvy_3x3v_ser_p1, NULL, NULL} // 6
 };
 
 // Acceleration surface kernel list: vz-direction (Serendipity basis)
@@ -1471,13 +1475,13 @@ GKYL_CU_D static const gkyl_dg_vlasov_accel_surf_kern_list ser_accel_ho_surf_vz_
   // 1x kernels
   {NULL, NULL, NULL, NULL}, // 0
   {NULL, NULL, NULL, NULL}, // 1
-  {NULL, vlasov_surfvz_1x3v_ser_p1, vlasov_ho_surfvz_1x3v_ser_p2, NULL}, // 2
+  {NULL, vlasov_ho_surfvz_1x3v_ser_p1, vlasov_ho_surfvz_1x3v_ser_p2, NULL}, // 2
   // 2x kernels
   {NULL, NULL, NULL, NULL}, // 3
   {NULL, NULL, NULL, NULL}, // 4
-  {NULL, vlasov_surfvz_2x3v_ser_p1, vlasov_ho_surfvz_2x3v_ser_p2, NULL}, // 5
+  {NULL, vlasov_ho_surfvz_2x3v_ser_p1, vlasov_ho_surfvz_2x3v_ser_p2, NULL}, // 5
   // 3x kernels
-  {NULL, vlasov_surfvz_3x3v_ser_p1, NULL, NULL} // 6
+  {NULL, vlasov_ho_surfvz_3x3v_ser_p1, NULL, NULL} // 6
 };
 
 // Acceleration surface kernel list, high-order variant: vx-direction (Tensor basis).
@@ -1805,15 +1809,15 @@ GKYL_CU_D static const gkyl_dg_vlasov_stream_boundary_surf_from_flux_kern_list
 GKYL_CU_D static const gkyl_dg_vlasov_stream_boundary_surf_from_flux_kern_list
   ser_stream_boundary_ho_surf_x_kernels[] = {
     // 1x kernels
-    {NULL, vlasov_boundary_surfx_1x1v_ser_p1, vlasov_boundary_ho_surfx_1x1v_ser_p2, NULL}, // 0
-    {NULL, vlasov_boundary_surfx_1x2v_ser_p1, vlasov_boundary_ho_surfx_1x2v_ser_p2, NULL}, // 1
-    {NULL, vlasov_boundary_surfx_1x3v_ser_p1, vlasov_boundary_ho_surfx_1x3v_ser_p2, NULL}, // 2
+    {NULL, vlasov_boundary_ho_surfx_1x1v_ser_p1, vlasov_boundary_ho_surfx_1x1v_ser_p2, NULL}, // 0
+    {NULL, vlasov_boundary_ho_surfx_1x2v_ser_p1, vlasov_boundary_ho_surfx_1x2v_ser_p2, NULL}, // 1
+    {NULL, vlasov_boundary_ho_surfx_1x3v_ser_p1, vlasov_boundary_ho_surfx_1x3v_ser_p2, NULL}, // 2
     // 2x kernels
     {NULL, NULL, NULL, NULL}, // 3
-    {NULL, vlasov_boundary_surfx_2x2v_ser_p1, vlasov_boundary_ho_surfx_2x2v_ser_p2, NULL}, // 4
-    {NULL, vlasov_boundary_surfx_2x3v_ser_p1, vlasov_boundary_ho_surfx_2x3v_ser_p2, NULL}, // 5
+    {NULL, vlasov_boundary_ho_surfx_2x2v_ser_p1, vlasov_boundary_ho_surfx_2x2v_ser_p2, NULL}, // 4
+    {NULL, vlasov_boundary_ho_surfx_2x3v_ser_p1, vlasov_boundary_ho_surfx_2x3v_ser_p2, NULL}, // 5
     // 3x kernels
-    {NULL, vlasov_boundary_surfx_3x3v_ser_p1, NULL, NULL} // 6
+    {NULL, vlasov_boundary_ho_surfx_3x3v_ser_p1, NULL, NULL} // 6
 };
 
 // Streaming general (NC) Hamiltonian boundary surface kernel list: y-direction (Serendipity basis)
@@ -1825,10 +1829,10 @@ GKYL_CU_D static const gkyl_dg_vlasov_stream_boundary_surf_from_flux_kern_list
     {NULL, NULL, NULL, NULL}, // 2
     // 2x kernels
     {NULL, NULL, NULL, NULL}, // 3
-    {NULL, vlasov_boundary_surfy_2x2v_ser_p1, vlasov_boundary_ho_surfy_2x2v_ser_p2, NULL}, // 4
-    {NULL, vlasov_boundary_surfy_2x3v_ser_p1, vlasov_boundary_ho_surfy_2x3v_ser_p2, NULL}, // 5
+    {NULL, vlasov_boundary_ho_surfy_2x2v_ser_p1, vlasov_boundary_ho_surfy_2x2v_ser_p2, NULL}, // 4
+    {NULL, vlasov_boundary_ho_surfy_2x3v_ser_p1, vlasov_boundary_ho_surfy_2x3v_ser_p2, NULL}, // 5
     // 3x kernels
-    {NULL, vlasov_boundary_surfy_3x3v_ser_p1, NULL, NULL} // 6
+    {NULL, vlasov_boundary_ho_surfy_3x3v_ser_p1, NULL, NULL} // 6
 };
 
 // Streaming general (NC) Hamiltonian boundary surface kernel list: z-direction (Serendipity basis)
@@ -1843,7 +1847,7 @@ GKYL_CU_D static const gkyl_dg_vlasov_stream_boundary_surf_from_flux_kern_list
     {NULL, NULL, NULL, NULL}, // 4
     {NULL, NULL, NULL, NULL}, // 5
     // 3x kernels
-    {NULL, vlasov_boundary_surfz_3x3v_ser_p1, NULL, NULL} // 6
+    {NULL, vlasov_boundary_ho_surfz_3x3v_ser_p1, NULL, NULL} // 6
 };
 
 // Acceleration boundary surface kernel (zero-flux BCs) list: vx-direction (Serendipity basis)
@@ -1947,17 +1951,17 @@ GKYL_CU_D static const gkyl_dg_vlasov_accel_boundary_surf_kern_list
 GKYL_CU_D static const gkyl_dg_vlasov_accel_boundary_surf_kern_list
   ser_accel_boundary_ho_surf_vx_kernels[] = {
     // 1x kernels
-    {NULL, vlasov_boundary_surfvx_1x1v_ser_p1, vlasov_boundary_ho_surfvx_1x1v_ser_p2,
+    {NULL, vlasov_boundary_ho_surfvx_1x1v_ser_p1, vlasov_boundary_ho_surfvx_1x1v_ser_p2,
      vlasov_boundary_ho_surfvx_1x1v_ser_p3}, // 0
-    {NULL, vlasov_boundary_surfvx_1x2v_ser_p1, vlasov_boundary_ho_surfvx_1x2v_ser_p2, NULL}, // 1
-    {NULL, vlasov_boundary_surfvx_1x3v_ser_p1, vlasov_boundary_ho_surfvx_1x3v_ser_p2, NULL}, // 2
+    {NULL, vlasov_boundary_ho_surfvx_1x2v_ser_p1, vlasov_boundary_ho_surfvx_1x2v_ser_p2, NULL}, // 1
+    {NULL, vlasov_boundary_ho_surfvx_1x3v_ser_p1, vlasov_boundary_ho_surfvx_1x3v_ser_p2, NULL}, // 2
     // 2x kernels
-    {NULL, vlasov_boundary_surfvx_2x1v_ser_p1, vlasov_boundary_ho_surfvx_2x1v_ser_p2,
+    {NULL, vlasov_boundary_ho_surfvx_2x1v_ser_p1, vlasov_boundary_ho_surfvx_2x1v_ser_p2,
      vlasov_boundary_ho_surfvx_2x1v_ser_p3}, // 3
-    {NULL, vlasov_boundary_surfvx_2x2v_ser_p1, vlasov_boundary_ho_surfvx_2x2v_ser_p2, NULL}, // 4
-    {NULL, vlasov_boundary_surfvx_2x3v_ser_p1, vlasov_boundary_ho_surfvx_2x3v_ser_p2, NULL}, // 5
+    {NULL, vlasov_boundary_ho_surfvx_2x2v_ser_p1, vlasov_boundary_ho_surfvx_2x2v_ser_p2, NULL}, // 4
+    {NULL, vlasov_boundary_ho_surfvx_2x3v_ser_p1, vlasov_boundary_ho_surfvx_2x3v_ser_p2, NULL}, // 5
     // 3x kernels
-    {NULL, vlasov_boundary_surfvx_3x3v_ser_p1, NULL, NULL} // 6
+    {NULL, vlasov_boundary_ho_surfvx_3x3v_ser_p1, NULL, NULL} // 6
 };
 
 // Acceleration boundary surface kernel (zero-flux BCs) list: vy-direction (Serendipity basis)
@@ -1965,14 +1969,14 @@ GKYL_CU_D static const gkyl_dg_vlasov_accel_boundary_surf_kern_list
   ser_accel_boundary_ho_surf_vy_kernels[] = {
     // 1x kernels
     {NULL, NULL, NULL, NULL}, // 0
-    {NULL, vlasov_boundary_surfvy_1x2v_ser_p1, vlasov_boundary_ho_surfvy_1x2v_ser_p2, NULL}, // 1
-    {NULL, vlasov_boundary_surfvy_1x3v_ser_p1, vlasov_boundary_ho_surfvy_1x3v_ser_p2, NULL}, // 2
+    {NULL, vlasov_boundary_ho_surfvy_1x2v_ser_p1, vlasov_boundary_ho_surfvy_1x2v_ser_p2, NULL}, // 1
+    {NULL, vlasov_boundary_ho_surfvy_1x3v_ser_p1, vlasov_boundary_ho_surfvy_1x3v_ser_p2, NULL}, // 2
     // 2x kernels
     {NULL, NULL, NULL, NULL}, // 3
-    {NULL, vlasov_boundary_surfvy_2x2v_ser_p1, vlasov_boundary_ho_surfvy_2x2v_ser_p2, NULL}, // 4
-    {NULL, vlasov_boundary_surfvy_2x3v_ser_p1, vlasov_boundary_ho_surfvy_2x3v_ser_p2, NULL}, // 5
+    {NULL, vlasov_boundary_ho_surfvy_2x2v_ser_p1, vlasov_boundary_ho_surfvy_2x2v_ser_p2, NULL}, // 4
+    {NULL, vlasov_boundary_ho_surfvy_2x3v_ser_p1, vlasov_boundary_ho_surfvy_2x3v_ser_p2, NULL}, // 5
     // 3x kernels
-    {NULL, vlasov_boundary_surfvy_3x3v_ser_p1, NULL, NULL} // 6
+    {NULL, vlasov_boundary_ho_surfvy_3x3v_ser_p1, NULL, NULL} // 6
 };
 
 // Acceleration boundary surface kernel (zero-flux BCs) list: vz-direction (Serendipity basis)
@@ -1981,13 +1985,13 @@ GKYL_CU_D static const gkyl_dg_vlasov_accel_boundary_surf_kern_list
     // 1x kernels
     {NULL, NULL, NULL, NULL}, // 0
     {NULL, NULL, NULL, NULL}, // 1
-    {NULL, vlasov_boundary_surfvz_1x3v_ser_p1, vlasov_boundary_ho_surfvz_1x3v_ser_p2, NULL}, // 2
+    {NULL, vlasov_boundary_ho_surfvz_1x3v_ser_p1, vlasov_boundary_ho_surfvz_1x3v_ser_p2, NULL}, // 2
     // 2x kernels
     {NULL, NULL, NULL, NULL}, // 3
     {NULL, NULL, NULL, NULL}, // 4
-    {NULL, vlasov_boundary_surfvz_2x3v_ser_p1, vlasov_boundary_ho_surfvz_2x3v_ser_p2, NULL}, // 5
+    {NULL, vlasov_boundary_ho_surfvz_2x3v_ser_p1, vlasov_boundary_ho_surfvz_2x3v_ser_p2, NULL}, // 5
     // 3x kernels
-    {NULL, vlasov_boundary_surfvz_3x3v_ser_p1, NULL, NULL} // 6
+    {NULL, vlasov_boundary_ho_surfvz_3x3v_ser_p1, NULL, NULL} // 6
 };
 
 // Acceleration boundary surface kernel (zero-flux BCs) list, high-order variant: vx-direction (Tensor basis).

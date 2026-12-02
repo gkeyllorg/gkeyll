@@ -92,7 +92,7 @@ test_image(int cdim)
   struct gkyl_rect_grid grid;
   gkyl_rect_grid_init(&grid, pdim, lower, upper, cells);
   struct gkyl_basis basis;
-  gkyl_cart_modal_tensor_hybrid(&basis, cdim, 1);
+  gkyl_cart_modal_ser_hybrid(&basis, cdim, 1);
   int np = basis.num_basis, nc = 1 << cdim;
 
   int ghost[GKYL_MAX_DIM] = {1, 1, 1, 0};
@@ -238,7 +238,7 @@ pkpm_reflect_wall_flux(double angle, int image, bool absorb, double *out)
   gkyl_rect_grid_init(&pgrid, 2, lower, upper, cells);
   struct gkyl_basis cbasis, pbasis;
   gkyl_cart_modal_serendip(&cbasis, 1, 1);
-  gkyl_cart_modal_tensor_hybrid(&pbasis, 1, 1);
+  gkyl_cart_modal_ser_hybrid(&pbasis, 1, 1);
   int nc = cbasis.num_basis, np = pbasis.num_basis;
   struct gkyl_range clocal, clocal_ext, plocal, plocal_ext;
   gkyl_create_grid_ranges(&cgrid, ghost, &clocal_ext, &clocal);

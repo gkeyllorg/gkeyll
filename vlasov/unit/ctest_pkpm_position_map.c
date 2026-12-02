@@ -300,7 +300,7 @@ setup(struct sim *s, int cdim, enum map_kind kind)
   gkyl_rect_grid_init(&s->cgrid, cdim, lower, upper, cells);
   gkyl_rect_grid_init(&s->pgrid, pdim, lower, upper, cells);
   gkyl_cart_modal_serendip(&s->cbasis, cdim, 1);
-  gkyl_cart_modal_tensor_hybrid(&s->pbasis, cdim, 1);
+  gkyl_cart_modal_ser_hybrid(&s->pbasis, cdim, 1);
   gkyl_create_grid_ranges(&s->cgrid, cghost, &s->clocal_ext, &s->clocal);
   phase_ranges(s);
   s->pos_map = gkyl_vlasov_position_map_new(&s->cgrid, &s->clocal, &s->clocal_ext, &s->cbasis, inp_pmap, false);

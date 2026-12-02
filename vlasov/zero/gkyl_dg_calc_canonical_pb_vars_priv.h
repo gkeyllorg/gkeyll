@@ -73,7 +73,7 @@ GKYL_CU_D static const gkyl_dg_canonical_pb_m1i_contra_to_cov_kern_list
      canonical_pb_vars_m1i_contra_to_cov_2x2v_ser_p2}, // 3
     {NULL, canonical_pb_vars_m1i_contra_to_cov_2x3v_ser_p1, NULL}, // 4
     // 3x kernels
-    {NULL, NULL, NULL} // 5
+    {NULL, canonical_pb_vars_m1i_contra_to_cov_3x3v_ser_p1, NULL} // 5
 };
 
 // canonical_pb Pressure (d*P*Jv = 2*E - n*h^{ij}*u_i*u_j) (Serendipity kernels)
@@ -87,7 +87,7 @@ GKYL_CU_D static const gkyl_dg_canonical_pb_pressure_kern_list ser_canonical_pb_
     {NULL, canonical_pb_vars_pressure_2x2v_ser_p1, canonical_pb_vars_pressure_2x2v_ser_p2}, // 3
     {NULL, canonical_pb_vars_pressure_2x3v_ser_p1, NULL}, // 4
     // 3x kernels
-    {NULL, NULL, NULL} // 5
+    {NULL, canonical_pb_vars_pressure_3x3v_ser_p1, NULL} // 5
 };
 
 //
@@ -141,14 +141,7 @@ choose_canonical_pb_m1i_contra_to_cov_kern(
 {
   switch (b_type) {
     case GKYL_BASIS_MODAL_SERENDIPITY:
-      // Verify that the poly-order is 2 for ser case
       return ser_canonical_pb_m1i_contra_to_cov_kernels[cv_index].kernels[poly_order];
-      break;
-    case GKYL_BASIS_MODAL_TENSOR_HYBRID:
-      // Tensor p=1 hybrid: conf-space content is tensor p=1, which shares the
-      // tensor tables (the ser tables lack the 3x3v row).
-      assert(poly_order == 1);
-      return tensor_canonical_pb_m1i_contra_to_cov_kernels[cv_index].kernels[poly_order];
       break;
     case GKYL_BASIS_MODAL_TENSOR:
       return tensor_canonical_pb_m1i_contra_to_cov_kernels[cv_index].kernels[poly_order];
@@ -166,14 +159,7 @@ choose_canonical_pb_pressure_kern(
 {
   switch (b_type) {
     case GKYL_BASIS_MODAL_SERENDIPITY:
-      // Verify that the poly-order is 2 for ser case
       return ser_canonical_pb_pressure_kernels[cv_index].kernels[poly_order];
-      break;
-    case GKYL_BASIS_MODAL_TENSOR_HYBRID:
-      // Tensor p=1 hybrid: conf-space content is tensor p=1, which shares the
-      // tensor tables (the ser tables lack the 3x3v row).
-      assert(poly_order == 1);
-      return tensor_canonical_pb_pressure_kernels[cv_index].kernels[poly_order];
       break;
     case GKYL_BASIS_MODAL_TENSOR:
       return tensor_canonical_pb_pressure_kernels[cv_index].kernels[poly_order];

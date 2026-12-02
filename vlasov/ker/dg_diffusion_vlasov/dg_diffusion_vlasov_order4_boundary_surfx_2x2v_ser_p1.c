@@ -11,10 +11,10 @@ GKYL_CU_DH double dg_diffusion_vlasov_order4_boundary_surfx_2x2v_ser_p1_constcoe
 
   const double Jfac = pow(2./dx[0],4.);
 
-  double vol_incr[36] = {0.0}; 
+  double vol_incr[32] = {0.0}; 
 
-  double edgeSurf_incr[36] = {0.0}; 
-  double boundSurf_incr[36] = {0.0}; 
+  double edgeSurf_incr[32] = {0.0}; 
+  double boundSurf_incr[32] = {0.0}; 
 
   if (edge == -1) { 
 
@@ -44,16 +44,12 @@ GKYL_CU_DH double dg_diffusion_vlasov_order4_boundary_surfx_2x2v_ser_p1_constcoe
   edgeSurf_incr[23] = 3.5625*coeff[0]*fSkin[23]+2.0625*coeff[0]*fEdge[23]+1.6237976320958223*coeff[0]*fSkin[16]-1.6237976320958223*coeff[0]*fEdge[16]; 
   edgeSurf_incr[24] = 3.5625*coeff[0]*fSkin[24]+2.0625*coeff[0]*fEdge[24]+1.6237976320958225*coeff[0]*fSkin[18]-1.6237976320958225*coeff[0]*fEdge[18]; 
   edgeSurf_incr[25] = 3.5625*coeff[0]*fSkin[25]+2.0625*coeff[0]*fEdge[25]+1.6237976320958225*coeff[0]*fSkin[19]-1.6237976320958225*coeff[0]*fEdge[19]; 
-  edgeSurf_incr[26] = 1.6237976320958225*coeff[0]*fSkin[31]+1.6237976320958225*coeff[0]*fEdge[31]+0.9375*coeff[0]*fSkin[26]-0.9375*coeff[0]*fEdge[26]; 
+  edgeSurf_incr[26] = 1.6237976320958225*coeff[0]*fSkin[30]+1.6237976320958225*coeff[0]*fEdge[30]+0.9375*coeff[0]*fSkin[26]-0.9375*coeff[0]*fEdge[26]; 
   edgeSurf_incr[27] = 3.5625*coeff[0]*fSkin[27]+2.0625*coeff[0]*fEdge[27]+1.6237976320958225*coeff[0]*fSkin[21]-1.6237976320958225*coeff[0]*fEdge[21]; 
   edgeSurf_incr[28] = 3.5625*coeff[0]*fSkin[28]+2.0625*coeff[0]*fEdge[28]+1.6237976320958225*coeff[0]*fSkin[22]-1.6237976320958225*coeff[0]*fEdge[22]; 
-  edgeSurf_incr[29] = 1.6237976320958225*coeff[0]*fSkin[32]+1.6237976320958225*coeff[0]*fEdge[32]+0.9375*coeff[0]*fSkin[29]-0.9375*coeff[0]*fEdge[29]; 
-  edgeSurf_incr[30] = 1.6237976320958223*coeff[0]*fSkin[33]+1.6237976320958223*coeff[0]*fEdge[33]+0.9375*coeff[0]*fSkin[30]-0.9375*coeff[0]*fEdge[30]; 
-  edgeSurf_incr[31] = 3.5625*coeff[0]*fSkin[31]+2.0625*coeff[0]*fEdge[31]+1.6237976320958225*coeff[0]*fSkin[26]-1.6237976320958225*coeff[0]*fEdge[26]; 
-  edgeSurf_incr[32] = 3.5625*coeff[0]*fSkin[32]+2.0625*coeff[0]*fEdge[32]+1.6237976320958225*coeff[0]*fSkin[29]-1.6237976320958225*coeff[0]*fEdge[29]; 
-  edgeSurf_incr[33] = 3.5625*coeff[0]*fSkin[33]+2.0625*coeff[0]*fEdge[33]+1.6237976320958223*coeff[0]*fSkin[30]-1.6237976320958223*coeff[0]*fEdge[30]; 
-  edgeSurf_incr[34] = 1.6237976320958223*coeff[0]*fSkin[35]+1.6237976320958223*coeff[0]*fEdge[35]+0.9375*coeff[0]*fSkin[34]-0.9375*coeff[0]*fEdge[34]; 
-  edgeSurf_incr[35] = 3.5625*coeff[0]*fSkin[35]+2.0625*coeff[0]*fEdge[35]+1.6237976320958223*coeff[0]*fSkin[34]-1.6237976320958223*coeff[0]*fEdge[34]; 
+  edgeSurf_incr[29] = 1.6237976320958225*coeff[0]*fSkin[31]+1.6237976320958225*coeff[0]*fEdge[31]+0.9375*coeff[0]*fSkin[29]-0.9375*coeff[0]*fEdge[29]; 
+  edgeSurf_incr[30] = 3.5625*coeff[0]*fSkin[30]+2.0625*coeff[0]*fEdge[30]+1.6237976320958225*coeff[0]*fSkin[26]-1.6237976320958225*coeff[0]*fEdge[26]; 
+  edgeSurf_incr[31] = 3.5625*coeff[0]*fSkin[31]+2.0625*coeff[0]*fEdge[31]+1.6237976320958225*coeff[0]*fSkin[29]-1.6237976320958225*coeff[0]*fEdge[29]; 
 
   boundSurf_incr[1] = 1.5*coeff[0]*fSkin[1]; 
   boundSurf_incr[5] = 1.5*coeff[0]*fSkin[5]; 
@@ -69,10 +65,8 @@ GKYL_CU_DH double dg_diffusion_vlasov_order4_boundary_surfx_2x2v_ser_p1_constcoe
   boundSurf_incr[25] = 1.5*coeff[0]*fSkin[25]; 
   boundSurf_incr[27] = 1.5*coeff[0]*fSkin[27]; 
   boundSurf_incr[28] = 1.5*coeff[0]*fSkin[28]; 
+  boundSurf_incr[30] = 1.5*coeff[0]*fSkin[30]; 
   boundSurf_incr[31] = 1.5*coeff[0]*fSkin[31]; 
-  boundSurf_incr[32] = 1.5*coeff[0]*fSkin[32]; 
-  boundSurf_incr[33] = 1.5*coeff[0]*fSkin[33]; 
-  boundSurf_incr[35] = 1.5*coeff[0]*fSkin[35]; 
 
   } else { 
 
@@ -102,16 +96,12 @@ GKYL_CU_DH double dg_diffusion_vlasov_order4_boundary_surfx_2x2v_ser_p1_constcoe
   edgeSurf_incr[23] = 3.5625*coeff[0]*fSkin[23]+2.0625*coeff[0]*fEdge[23]-1.6237976320958223*coeff[0]*fSkin[16]+1.6237976320958223*coeff[0]*fEdge[16]; 
   edgeSurf_incr[24] = 3.5625*coeff[0]*fSkin[24]+2.0625*coeff[0]*fEdge[24]-1.6237976320958225*coeff[0]*fSkin[18]+1.6237976320958225*coeff[0]*fEdge[18]; 
   edgeSurf_incr[25] = 3.5625*coeff[0]*fSkin[25]+2.0625*coeff[0]*fEdge[25]-1.6237976320958225*coeff[0]*fSkin[19]+1.6237976320958225*coeff[0]*fEdge[19]; 
-  edgeSurf_incr[26] = -(1.6237976320958225*coeff[0]*fSkin[31])-1.6237976320958225*coeff[0]*fEdge[31]+0.9375*coeff[0]*fSkin[26]-0.9375*coeff[0]*fEdge[26]; 
+  edgeSurf_incr[26] = -(1.6237976320958225*coeff[0]*fSkin[30])-1.6237976320958225*coeff[0]*fEdge[30]+0.9375*coeff[0]*fSkin[26]-0.9375*coeff[0]*fEdge[26]; 
   edgeSurf_incr[27] = 3.5625*coeff[0]*fSkin[27]+2.0625*coeff[0]*fEdge[27]-1.6237976320958225*coeff[0]*fSkin[21]+1.6237976320958225*coeff[0]*fEdge[21]; 
   edgeSurf_incr[28] = 3.5625*coeff[0]*fSkin[28]+2.0625*coeff[0]*fEdge[28]-1.6237976320958225*coeff[0]*fSkin[22]+1.6237976320958225*coeff[0]*fEdge[22]; 
-  edgeSurf_incr[29] = -(1.6237976320958225*coeff[0]*fSkin[32])-1.6237976320958225*coeff[0]*fEdge[32]+0.9375*coeff[0]*fSkin[29]-0.9375*coeff[0]*fEdge[29]; 
-  edgeSurf_incr[30] = -(1.6237976320958223*coeff[0]*fSkin[33])-1.6237976320958223*coeff[0]*fEdge[33]+0.9375*coeff[0]*fSkin[30]-0.9375*coeff[0]*fEdge[30]; 
-  edgeSurf_incr[31] = 3.5625*coeff[0]*fSkin[31]+2.0625*coeff[0]*fEdge[31]-1.6237976320958225*coeff[0]*fSkin[26]+1.6237976320958225*coeff[0]*fEdge[26]; 
-  edgeSurf_incr[32] = 3.5625*coeff[0]*fSkin[32]+2.0625*coeff[0]*fEdge[32]-1.6237976320958225*coeff[0]*fSkin[29]+1.6237976320958225*coeff[0]*fEdge[29]; 
-  edgeSurf_incr[33] = 3.5625*coeff[0]*fSkin[33]+2.0625*coeff[0]*fEdge[33]-1.6237976320958223*coeff[0]*fSkin[30]+1.6237976320958223*coeff[0]*fEdge[30]; 
-  edgeSurf_incr[34] = -(1.6237976320958223*coeff[0]*fSkin[35])-1.6237976320958223*coeff[0]*fEdge[35]+0.9375*coeff[0]*fSkin[34]-0.9375*coeff[0]*fEdge[34]; 
-  edgeSurf_incr[35] = 3.5625*coeff[0]*fSkin[35]+2.0625*coeff[0]*fEdge[35]-1.6237976320958223*coeff[0]*fSkin[34]+1.6237976320958223*coeff[0]*fEdge[34]; 
+  edgeSurf_incr[29] = -(1.6237976320958225*coeff[0]*fSkin[31])-1.6237976320958225*coeff[0]*fEdge[31]+0.9375*coeff[0]*fSkin[29]-0.9375*coeff[0]*fEdge[29]; 
+  edgeSurf_incr[30] = 3.5625*coeff[0]*fSkin[30]+2.0625*coeff[0]*fEdge[30]-1.6237976320958225*coeff[0]*fSkin[26]+1.6237976320958225*coeff[0]*fEdge[26]; 
+  edgeSurf_incr[31] = 3.5625*coeff[0]*fSkin[31]+2.0625*coeff[0]*fEdge[31]-1.6237976320958225*coeff[0]*fSkin[29]+1.6237976320958225*coeff[0]*fEdge[29]; 
 
   boundSurf_incr[1] = 1.5*coeff[0]*fSkin[1]; 
   boundSurf_incr[5] = 1.5*coeff[0]*fSkin[5]; 
@@ -127,10 +117,8 @@ GKYL_CU_DH double dg_diffusion_vlasov_order4_boundary_surfx_2x2v_ser_p1_constcoe
   boundSurf_incr[25] = 1.5*coeff[0]*fSkin[25]; 
   boundSurf_incr[27] = 1.5*coeff[0]*fSkin[27]; 
   boundSurf_incr[28] = 1.5*coeff[0]*fSkin[28]; 
+  boundSurf_incr[30] = 1.5*coeff[0]*fSkin[30]; 
   boundSurf_incr[31] = 1.5*coeff[0]*fSkin[31]; 
-  boundSurf_incr[32] = 1.5*coeff[0]*fSkin[32]; 
-  boundSurf_incr[33] = 1.5*coeff[0]*fSkin[33]; 
-  boundSurf_incr[35] = 1.5*coeff[0]*fSkin[35]; 
 
   }
 
@@ -166,10 +154,6 @@ GKYL_CU_DH double dg_diffusion_vlasov_order4_boundary_surfx_2x2v_ser_p1_constcoe
   out[29] += -(1.0*(vol_incr[29]+edgeSurf_incr[29]+boundSurf_incr[29])*Jfac); 
   out[30] += -(1.0*(vol_incr[30]+edgeSurf_incr[30]+boundSurf_incr[30])*Jfac); 
   out[31] += -(1.0*(vol_incr[31]+edgeSurf_incr[31]+boundSurf_incr[31])*Jfac); 
-  out[32] += -(1.0*(vol_incr[32]+edgeSurf_incr[32]+boundSurf_incr[32])*Jfac); 
-  out[33] += -(1.0*(vol_incr[33]+edgeSurf_incr[33]+boundSurf_incr[33])*Jfac); 
-  out[34] += -(1.0*(vol_incr[34]+edgeSurf_incr[34]+boundSurf_incr[34])*Jfac); 
-  out[35] += -(1.0*(vol_incr[35]+edgeSurf_incr[35]+boundSurf_incr[35])*Jfac); 
 
   return 0.;
 }

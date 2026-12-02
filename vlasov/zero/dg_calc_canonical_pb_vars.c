@@ -15,13 +15,12 @@ gkyl_dg_calc_canonical_pb_vars_new(
   const struct gkyl_basis *phase_basis, bool use_gpu
 )
 {
-  // The Serendipity canonical-PB moment tables have no 3x3v row (only the
-  // tensor p=1 hybrid is generated in 3x3v); fail loudly instead of indexing
-  // past the table, on both host and device.
-  assert(
-    !(phase_basis->b_type == GKYL_BASIS_MODAL_SERENDIPITY && conf_basis->ndim == 3 &&
-      phase_basis->ndim == 6)
-  );
+  // The p=2 canonical-PB moment kernels stop at 1x3v and 2x2v (no 2x3v or 3x3v,
+  // for either basis); fail loudly instead of selecting a NULL kernel, on both host
+  // and device.
+  assert(!(
+    phase_basis->poly_order > 1 && conf_basis->ndim > 1 && phase_basis->ndim - conf_basis->ndim == 3
+  ));
 
 #ifdef GKYL_HAVE_CUDA
   if (use_gpu) {
@@ -38,12 +37,11 @@ gkyl_dg_calc_canonical_pb_vars_new(
   up->cdim = cdim;
   up->pdim = pdim;
 
-  up->canonical_pb_pressure = choose_canonical_pb_pressure_kern(
-    phase_basis->b_type, cv_index[cdim].vdim[vdim], cdim, poly_order
-  );
-  up->canonical_pb_covariant_u_i = choose_canonical_pb_m1i_contra_to_cov_kern(
-    phase_basis->b_type, cv_index[cdim].vdim[vdim], cdim, poly_order
-  );
+  enum gkyl_basis_type b_type = gkyl_basis_phase_kernel_type(conf_basis, phase_basis);
+  up->canonical_pb_pressure =
+    choose_canonical_pb_pressure_kern(b_type, cv_index[cdim].vdim[vdim], cdim, poly_order);
+  up->canonical_pb_covariant_u_i =
+    choose_canonical_pb_m1i_contra_to_cov_kern(b_type, cv_index[cdim].vdim[vdim], cdim, poly_order);
   assert(up->canonical_pb_pressure);
   assert(up->canonical_pb_covariant_u_i);
 

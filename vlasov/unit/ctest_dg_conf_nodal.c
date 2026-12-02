@@ -154,7 +154,7 @@ test_phase(int cdim)
 {
   struct gkyl_basis cbasis, pbasis, vbasis;
   gkyl_cart_modal_serendip(&cbasis, cdim, 1);
-  gkyl_cart_modal_tensor_hybrid(&pbasis, cdim, 1);
+  gkyl_cart_modal_ser_hybrid(&pbasis, cdim, 1);
   gkyl_cart_modal_serendip(&vbasis, 1, 2);
   int np = pbasis.num_basis, nc = cbasis.num_basis;
   TEST_CHECK(np == nc * NUM_VMODES);

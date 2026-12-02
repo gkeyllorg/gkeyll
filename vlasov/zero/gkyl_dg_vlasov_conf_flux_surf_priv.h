@@ -151,50 +151,65 @@ conf_flux_surf_num_surf_basis_ipow(int b, int e)
   return r;
 }
 
+// Number of p=2 velocity basis functions in n velocity directions of the p=1 hybrid of
+// the given kernel type: 3^n for the tensor hybrid, Serendipity p=2 for the Serendipity
+// hybrid (1 for n = 0).
+static inline int
+conf_flux_surf_num_vel_p2(enum gkyl_basis_type kernel_b_type, int n)
+{
+  if (n == 0) {
+    return 1;
+  }
+  struct gkyl_basis vb;
+  if (kernel_b_type == GKYL_BASIS_MODAL_TENSOR) {
+    gkyl_cart_modal_tensor(&vb, n, 2);
+  } else {
+    gkyl_cart_modal_serendip(&vb, n, 2);
+  }
+  return vb.num_basis;
+}
+
 // Number of surface modal basis functions on a configuration-direction surface:
 // the (pdim-1)-dimensional basis of the phase-space kernel type, i.e. the
-// serendipity or tensor basis of the same order, or for the tensor p=1
-// hybrid (p=1 configuration x p=2 velocity) 2^(cdim-1) * 3^vdim. Matches the
-// .nk of the kernels' vst_*_prj_* tables.
+// serendipity or tensor basis of the same order, or for the p=1 hybrids
+// (p=1 configuration x p=2 velocity) 2^(cdim - 1) times the p=2 velocity functions in
+// vdim directions. Matches the .nk of the kernels' vst_*_prj_* tables.
 static inline int
 conf_flux_surf_num_surf_basis(enum gkyl_basis_type kernel_b_type, int cdim, int vdim, int poly_order)
 {
+  if (poly_order == 1) {
+    return conf_flux_surf_num_surf_basis_ipow(2, cdim - 1) *
+           conf_flux_surf_num_vel_p2(kernel_b_type, vdim);
+  }
   struct gkyl_basis sb;
   if (kernel_b_type == GKYL_BASIS_MODAL_TENSOR) {
-    if (poly_order == 1) {
-      return conf_flux_surf_num_surf_basis_ipow(2, cdim - 1) *
-             conf_flux_surf_num_surf_basis_ipow(3, vdim);
-    }
     gkyl_cart_modal_tensor(&sb, cdim + vdim - 1, poly_order);
-    return sb.num_basis;
+  } else {
+    gkyl_cart_modal_serendip(&sb, cdim + vdim - 1, poly_order);
   }
-  gkyl_cart_modal_serendip(&sb, cdim + vdim - 1, poly_order);
   return sb.num_basis;
 }
 
-// Surface node counts of the per-node dispatch: (p+1) points per direction,
-// p+2 for the higher-order (anti-aliasing) and tensor (cubic-map) kernels.
-// The tensor p=1 hybrid (p=1 conf x p=2 vel) is anisotropic: 2 nodes per
-// configuration direction, 3 (lo) or 4 (ho) per velocity direction.
+// Surface node counts of the per-node dispatch. The p=1 hybrids (p=1 conf x p=2 vel)
+// are anisotropic: 2 nodes per configuration direction, 3 (lo) or 4 (ho) per velocity
+// direction. Otherwise p+2 points per direction (the higher-order, anti-aliasing
+// kernels; the only ones of tensor p>=2), or p+1 for the Serendipity low-order kernels.
 static inline void
 conf_flux_surf_num_nodes(
   enum gkyl_basis_type kernel_b_type, int cdim, int vdim, int poly_order, bool use_lo,
   int *num_nodes_conf, int *num_nodes_vel
 )
 {
-  int nq_conf = poly_order + 1, nq_vel = poly_order + 1;
-  if ((poly_order > 1) && !use_lo) {
+  int nq_conf, nq_vel;
+  if (poly_order == 1) {
+    nq_conf = 2;
+    nq_vel = use_lo ? 3 : 4;
+  } else if (use_lo && kernel_b_type != GKYL_BASIS_MODAL_TENSOR) {
+    nq_conf = poly_order + 1;
+    nq_vel = poly_order + 1;
+  } else {
     nq_conf = poly_order + 2;
     nq_vel = poly_order + 2;
-  }
-  if (kernel_b_type == GKYL_BASIS_MODAL_TENSOR) {
-    if (poly_order == 1) {
-      nq_conf = 2;
-      nq_vel = use_lo ? 3 : 4;
-    } else {
-      nq_conf = poly_order + 2;
-      nq_vel = poly_order + 2;
-    }
   }
   *num_nodes_conf = 1;
   for (int d = 0; d < cdim - 1; ++d) {
@@ -543,6 +558,26 @@ GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
     {NULL, triad_nodal_hamil_phase_alpha_quad_x_3x3v_tensor_p1_shared, NULL, NULL} // 6
 };
 
+// Phase-space Hamiltonian of the GR triads (Serendipity basis): the nodal
+// Poisson-tensor producers of the p=1 Serendipity hybrid, the modal ones at p=2.
+GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
+  ser_triad_hamil_phase_alpha_quad_x_kernels[] = {
+    // 1x kernels
+    {NULL, triad_nodal_hamil_phase_alpha_quad_x_1x1v_ser_p1_shared,
+     hamil_phase_alpha_quad_x_1x1v_ser_p2_shared, NULL}, // 0
+    {NULL, triad_nodal_hamil_phase_alpha_quad_x_1x2v_ser_p1_shared,
+     hamil_phase_alpha_quad_x_1x2v_ser_p2_shared, NULL}, // 1
+    {NULL, triad_nodal_hamil_phase_alpha_quad_x_1x3v_ser_p1_shared,
+     hamil_phase_alpha_quad_x_1x3v_ser_p2_shared, NULL}, // 2
+    // 2x kernels
+    {NULL, NULL, NULL, NULL}, // 3
+    {NULL, triad_nodal_hamil_phase_alpha_quad_x_2x2v_ser_p1_shared,
+     hamil_phase_alpha_quad_x_2x2v_ser_p2_shared, NULL}, // 4
+    {NULL, triad_nodal_hamil_phase_alpha_quad_x_2x3v_ser_p1_shared, NULL, NULL}, // 5
+    // 3x kernels
+    {NULL, triad_nodal_hamil_phase_alpha_quad_x_3x3v_ser_p1_shared, NULL, NULL} // 6
+};
+
 GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
   tensor_triad_hamil_phase_alpha_quad_y_kernels[] = {
     // 1x kernels
@@ -555,6 +590,21 @@ GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
     {NULL, triad_nodal_hamil_phase_alpha_quad_y_2x3v_tensor_p1_shared, NULL, NULL}, // 5
     // 3x kernels
     {NULL, triad_nodal_hamil_phase_alpha_quad_y_3x3v_tensor_p1_shared, NULL, NULL} // 6
+};
+
+GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
+  ser_triad_hamil_phase_alpha_quad_y_kernels[] = {
+    // 1x kernels
+    {NULL, NULL, NULL, NULL}, // 0
+    {NULL, NULL, NULL, NULL}, // 1
+    {NULL, NULL, NULL, NULL}, // 2
+    // 2x kernels
+    {NULL, NULL, NULL, NULL}, // 3
+    {NULL, triad_nodal_hamil_phase_alpha_quad_y_2x2v_ser_p1_shared,
+     hamil_phase_alpha_quad_y_2x2v_ser_p2_shared, NULL}, // 4
+    {NULL, triad_nodal_hamil_phase_alpha_quad_y_2x3v_ser_p1_shared, NULL, NULL}, // 5
+    // 3x kernels
+    {NULL, triad_nodal_hamil_phase_alpha_quad_y_3x3v_ser_p1_shared, NULL, NULL} // 6
 };
 
 GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
@@ -572,6 +622,20 @@ GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
 };
 
 GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
+  ser_triad_hamil_phase_alpha_quad_z_kernels[] = {
+    // 1x kernels
+    {NULL, NULL, NULL, NULL}, // 0
+    {NULL, NULL, NULL, NULL}, // 1
+    {NULL, NULL, NULL, NULL}, // 2
+    // 2x kernels
+    {NULL, NULL, NULL, NULL}, // 3
+    {NULL, NULL, NULL, NULL}, // 4
+    {NULL, NULL, NULL, NULL}, // 5
+    // 3x kernels
+    {NULL, triad_nodal_hamil_phase_alpha_quad_z_3x3v_ser_p1_shared, NULL, NULL} // 6
+};
+
+GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
   tensor_triad_hamil_phase_ho_alpha_quad_x_kernels[] = {
     // 1x kernels
     {NULL, triad_nodal_hamil_phase_ho_alpha_quad_x_1x1v_tensor_p1_shared, NULL, NULL}, // 0
@@ -583,6 +647,24 @@ GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
     {NULL, triad_nodal_hamil_phase_ho_alpha_quad_x_2x3v_tensor_p1_shared, NULL, NULL}, // 5
     // 3x kernels
     {NULL, triad_nodal_hamil_phase_ho_alpha_quad_x_3x3v_tensor_p1_shared, NULL, NULL} // 6
+};
+
+GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
+  ser_triad_hamil_phase_ho_alpha_quad_x_kernels[] = {
+    // 1x kernels
+    {NULL, triad_nodal_hamil_phase_ho_alpha_quad_x_1x1v_ser_p1_shared,
+     hamil_phase_ho_alpha_quad_x_1x1v_ser_p2_shared, NULL}, // 0
+    {NULL, triad_nodal_hamil_phase_ho_alpha_quad_x_1x2v_ser_p1_shared,
+     hamil_phase_ho_alpha_quad_x_1x2v_ser_p2_shared, NULL}, // 1
+    {NULL, triad_nodal_hamil_phase_ho_alpha_quad_x_1x3v_ser_p1_shared,
+     hamil_phase_ho_alpha_quad_x_1x3v_ser_p2_shared, NULL}, // 2
+    // 2x kernels
+    {NULL, NULL, NULL, NULL}, // 3
+    {NULL, triad_nodal_hamil_phase_ho_alpha_quad_x_2x2v_ser_p1_shared,
+     hamil_phase_ho_alpha_quad_x_2x2v_ser_p2_shared, NULL}, // 4
+    {NULL, triad_nodal_hamil_phase_ho_alpha_quad_x_2x3v_ser_p1_shared, NULL, NULL}, // 5
+    // 3x kernels
+    {NULL, triad_nodal_hamil_phase_ho_alpha_quad_x_3x3v_ser_p1_shared, NULL, NULL} // 6
 };
 
 GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
@@ -600,6 +682,21 @@ GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
 };
 
 GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
+  ser_triad_hamil_phase_ho_alpha_quad_y_kernels[] = {
+    // 1x kernels
+    {NULL, NULL, NULL, NULL}, // 0
+    {NULL, NULL, NULL, NULL}, // 1
+    {NULL, NULL, NULL, NULL}, // 2
+    // 2x kernels
+    {NULL, NULL, NULL, NULL}, // 3
+    {NULL, triad_nodal_hamil_phase_ho_alpha_quad_y_2x2v_ser_p1_shared,
+     hamil_phase_ho_alpha_quad_y_2x2v_ser_p2_shared, NULL}, // 4
+    {NULL, triad_nodal_hamil_phase_ho_alpha_quad_y_2x3v_ser_p1_shared, NULL, NULL}, // 5
+    // 3x kernels
+    {NULL, triad_nodal_hamil_phase_ho_alpha_quad_y_3x3v_ser_p1_shared, NULL, NULL} // 6
+};
+
+GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
   tensor_triad_hamil_phase_ho_alpha_quad_z_kernels[] = {
     // 1x kernels
     {NULL, NULL, NULL, NULL}, // 0
@@ -611,6 +708,20 @@ GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
     {NULL, NULL, NULL, NULL}, // 5
     // 3x kernels
     {NULL, triad_nodal_hamil_phase_ho_alpha_quad_z_3x3v_tensor_p1_shared, NULL, NULL} // 6
+};
+
+GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
+  ser_triad_hamil_phase_ho_alpha_quad_z_kernels[] = {
+    // 1x kernels
+    {NULL, NULL, NULL, NULL}, // 0
+    {NULL, NULL, NULL, NULL}, // 1
+    {NULL, NULL, NULL, NULL}, // 2
+    // 2x kernels
+    {NULL, NULL, NULL, NULL}, // 3
+    {NULL, NULL, NULL, NULL}, // 4
+    {NULL, NULL, NULL, NULL}, // 5
+    // 3x kernels
+    {NULL, triad_nodal_hamil_phase_ho_alpha_quad_z_3x3v_ser_p1_shared, NULL, NULL} // 6
 };
 
 // Tensor p=1 hybrid triad (vel_sparse) conf-flux producers; debug coverage 1x3v/2x2v.
@@ -942,54 +1053,54 @@ GKYL_CU_D static const gkyl_lax_cfl_kern_list tensor_lax_flux_nodal_z_cfl_kernel
 // Nodal Lax-Friedrichs to modal Configuration-space flux conversion (Serendipity basis).
 GKYL_CU_D static const gkyl_lax_flux_nodal_kern_list ser_ho_lax_flux_nodal_x_kernels[] = {
   // 1x kernels
-  {NULL, lax_flux_nodal_x_1x1v_ser_p1_node, ho_lax_flux_nodal_x_1x1v_ser_p2_node, NULL}, // 0
-  {NULL, lax_flux_nodal_x_1x2v_ser_p1_node, ho_lax_flux_nodal_x_1x2v_ser_p2_node, NULL}, // 1
-  {NULL, lax_flux_nodal_x_1x3v_ser_p1_node, ho_lax_flux_nodal_x_1x3v_ser_p2_node, NULL}, // 2
+  {NULL, ho_lax_flux_nodal_x_1x1v_ser_p1_node, ho_lax_flux_nodal_x_1x1v_ser_p2_node, NULL}, // 0
+  {NULL, ho_lax_flux_nodal_x_1x2v_ser_p1_node, ho_lax_flux_nodal_x_1x2v_ser_p2_node, NULL}, // 1
+  {NULL, ho_lax_flux_nodal_x_1x3v_ser_p1_node, ho_lax_flux_nodal_x_1x3v_ser_p2_node, NULL}, // 2
   // 2x kernels
   {NULL, NULL, NULL, NULL}, // 3
-  {NULL, lax_flux_nodal_x_2x2v_ser_p1_node, ho_lax_flux_nodal_x_2x2v_ser_p2_node, NULL}, // 4
-  {NULL, lax_flux_nodal_x_2x3v_ser_p1_node, ho_lax_flux_nodal_x_2x3v_ser_p2_node, NULL}, // 5
+  {NULL, ho_lax_flux_nodal_x_2x2v_ser_p1_node, ho_lax_flux_nodal_x_2x2v_ser_p2_node, NULL}, // 4
+  {NULL, ho_lax_flux_nodal_x_2x3v_ser_p1_node, ho_lax_flux_nodal_x_2x3v_ser_p2_node, NULL}, // 5
   // 3x kernels
-  {NULL, lax_flux_nodal_x_3x3v_ser_p1_node, NULL, NULL} // 6
+  {NULL, ho_lax_flux_nodal_x_3x3v_ser_p1_node, NULL, NULL} // 6
 };
 
 GKYL_CU_D static const gkyl_lax_prj_kern_list ser_ho_lax_flux_nodal_x_prj_kernels[] = {
   // 1x kernels
-  {NULL, lax_flux_nodal_x_1x1v_ser_p1_prj, ho_lax_flux_nodal_x_1x1v_ser_p2_prj, NULL}, // 0
-  {NULL, lax_flux_nodal_x_1x2v_ser_p1_prj, ho_lax_flux_nodal_x_1x2v_ser_p2_prj, NULL}, // 1
-  {NULL, lax_flux_nodal_x_1x3v_ser_p1_prj, ho_lax_flux_nodal_x_1x3v_ser_p2_prj, NULL}, // 2
+  {NULL, ho_lax_flux_nodal_x_1x1v_ser_p1_prj, ho_lax_flux_nodal_x_1x1v_ser_p2_prj, NULL}, // 0
+  {NULL, ho_lax_flux_nodal_x_1x2v_ser_p1_prj, ho_lax_flux_nodal_x_1x2v_ser_p2_prj, NULL}, // 1
+  {NULL, ho_lax_flux_nodal_x_1x3v_ser_p1_prj, ho_lax_flux_nodal_x_1x3v_ser_p2_prj, NULL}, // 2
   // 2x kernels
   {NULL, NULL, NULL, NULL}, // 3
-  {NULL, lax_flux_nodal_x_2x2v_ser_p1_prj, ho_lax_flux_nodal_x_2x2v_ser_p2_prj, NULL}, // 4
-  {NULL, lax_flux_nodal_x_2x3v_ser_p1_prj, ho_lax_flux_nodal_x_2x3v_ser_p2_prj, NULL}, // 5
+  {NULL, ho_lax_flux_nodal_x_2x2v_ser_p1_prj, ho_lax_flux_nodal_x_2x2v_ser_p2_prj, NULL}, // 4
+  {NULL, ho_lax_flux_nodal_x_2x3v_ser_p1_prj, ho_lax_flux_nodal_x_2x3v_ser_p2_prj, NULL}, // 5
   // 3x kernels
-  {NULL, lax_flux_nodal_x_3x3v_ser_p1_prj, NULL, NULL} // 6
+  {NULL, ho_lax_flux_nodal_x_3x3v_ser_p1_prj, NULL, NULL} // 6
 };
 
 GKYL_CU_D static const gkyl_lax_g_kern_list ser_ho_lax_flux_nodal_x_g_kernels[] = {
   // 1x kernels
-  {NULL, lax_flux_nodal_x_1x1v_ser_p1_g, ho_lax_flux_nodal_x_1x1v_ser_p2_g, NULL}, // 0
-  {NULL, lax_flux_nodal_x_1x2v_ser_p1_g, ho_lax_flux_nodal_x_1x2v_ser_p2_g, NULL}, // 1
-  {NULL, lax_flux_nodal_x_1x3v_ser_p1_g, ho_lax_flux_nodal_x_1x3v_ser_p2_g, NULL}, // 2
+  {NULL, ho_lax_flux_nodal_x_1x1v_ser_p1_g, ho_lax_flux_nodal_x_1x1v_ser_p2_g, NULL}, // 0
+  {NULL, ho_lax_flux_nodal_x_1x2v_ser_p1_g, ho_lax_flux_nodal_x_1x2v_ser_p2_g, NULL}, // 1
+  {NULL, ho_lax_flux_nodal_x_1x3v_ser_p1_g, ho_lax_flux_nodal_x_1x3v_ser_p2_g, NULL}, // 2
   // 2x kernels
   {NULL, NULL, NULL, NULL}, // 3
-  {NULL, lax_flux_nodal_x_2x2v_ser_p1_g, ho_lax_flux_nodal_x_2x2v_ser_p2_g, NULL}, // 4
-  {NULL, lax_flux_nodal_x_2x3v_ser_p1_g, ho_lax_flux_nodal_x_2x3v_ser_p2_g, NULL}, // 5
+  {NULL, ho_lax_flux_nodal_x_2x2v_ser_p1_g, ho_lax_flux_nodal_x_2x2v_ser_p2_g, NULL}, // 4
+  {NULL, ho_lax_flux_nodal_x_2x3v_ser_p1_g, ho_lax_flux_nodal_x_2x3v_ser_p2_g, NULL}, // 5
   // 3x kernels
-  {NULL, lax_flux_nodal_x_3x3v_ser_p1_g, NULL, NULL} // 6
+  {NULL, ho_lax_flux_nodal_x_3x3v_ser_p1_g, NULL, NULL} // 6
 };
 
 GKYL_CU_D static const gkyl_lax_cfl_kern_list ser_ho_lax_flux_nodal_x_cfl_kernels[] = {
   // 1x kernels
-  {NULL, lax_flux_nodal_x_1x1v_ser_p1_cfl, ho_lax_flux_nodal_x_1x1v_ser_p2_cfl, NULL}, // 0
-  {NULL, lax_flux_nodal_x_1x2v_ser_p1_cfl, ho_lax_flux_nodal_x_1x2v_ser_p2_cfl, NULL}, // 1
-  {NULL, lax_flux_nodal_x_1x3v_ser_p1_cfl, ho_lax_flux_nodal_x_1x3v_ser_p2_cfl, NULL}, // 2
+  {NULL, ho_lax_flux_nodal_x_1x1v_ser_p1_cfl, ho_lax_flux_nodal_x_1x1v_ser_p2_cfl, NULL}, // 0
+  {NULL, ho_lax_flux_nodal_x_1x2v_ser_p1_cfl, ho_lax_flux_nodal_x_1x2v_ser_p2_cfl, NULL}, // 1
+  {NULL, ho_lax_flux_nodal_x_1x3v_ser_p1_cfl, ho_lax_flux_nodal_x_1x3v_ser_p2_cfl, NULL}, // 2
   // 2x kernels
   {NULL, NULL, NULL, NULL}, // 3
-  {NULL, lax_flux_nodal_x_2x2v_ser_p1_cfl, ho_lax_flux_nodal_x_2x2v_ser_p2_cfl, NULL}, // 4
-  {NULL, lax_flux_nodal_x_2x3v_ser_p1_cfl, ho_lax_flux_nodal_x_2x3v_ser_p2_cfl, NULL}, // 5
+  {NULL, ho_lax_flux_nodal_x_2x2v_ser_p1_cfl, ho_lax_flux_nodal_x_2x2v_ser_p2_cfl, NULL}, // 4
+  {NULL, ho_lax_flux_nodal_x_2x3v_ser_p1_cfl, ho_lax_flux_nodal_x_2x3v_ser_p2_cfl, NULL}, // 5
   // 3x kernels
-  {NULL, lax_flux_nodal_x_3x3v_ser_p1_cfl, NULL, NULL} // 6
+  {NULL, ho_lax_flux_nodal_x_3x3v_ser_p1_cfl, NULL, NULL} // 6
 };
 
 GKYL_CU_D static const gkyl_lax_flux_nodal_kern_list ser_ho_lax_flux_nodal_y_kernels[] = {
@@ -999,10 +1110,10 @@ GKYL_CU_D static const gkyl_lax_flux_nodal_kern_list ser_ho_lax_flux_nodal_y_ker
   {NULL, NULL, NULL, NULL}, // 2
   // 2x kernels
   {NULL, NULL, NULL, NULL}, // 3
-  {NULL, lax_flux_nodal_y_2x2v_ser_p1_node, ho_lax_flux_nodal_y_2x2v_ser_p2_node, NULL}, // 4
-  {NULL, lax_flux_nodal_y_2x3v_ser_p1_node, ho_lax_flux_nodal_y_2x3v_ser_p2_node, NULL}, // 5
+  {NULL, ho_lax_flux_nodal_y_2x2v_ser_p1_node, ho_lax_flux_nodal_y_2x2v_ser_p2_node, NULL}, // 4
+  {NULL, ho_lax_flux_nodal_y_2x3v_ser_p1_node, ho_lax_flux_nodal_y_2x3v_ser_p2_node, NULL}, // 5
   // 3x kernels
-  {NULL, lax_flux_nodal_y_3x3v_ser_p1_node, NULL, NULL} // 6
+  {NULL, ho_lax_flux_nodal_y_3x3v_ser_p1_node, NULL, NULL} // 6
 };
 
 GKYL_CU_D static const gkyl_lax_prj_kern_list ser_ho_lax_flux_nodal_y_prj_kernels[] = {
@@ -1012,10 +1123,10 @@ GKYL_CU_D static const gkyl_lax_prj_kern_list ser_ho_lax_flux_nodal_y_prj_kernel
   {NULL, NULL, NULL, NULL}, // 2
   // 2x kernels
   {NULL, NULL, NULL, NULL}, // 3
-  {NULL, lax_flux_nodal_y_2x2v_ser_p1_prj, ho_lax_flux_nodal_y_2x2v_ser_p2_prj, NULL}, // 4
-  {NULL, lax_flux_nodal_y_2x3v_ser_p1_prj, ho_lax_flux_nodal_y_2x3v_ser_p2_prj, NULL}, // 5
+  {NULL, ho_lax_flux_nodal_y_2x2v_ser_p1_prj, ho_lax_flux_nodal_y_2x2v_ser_p2_prj, NULL}, // 4
+  {NULL, ho_lax_flux_nodal_y_2x3v_ser_p1_prj, ho_lax_flux_nodal_y_2x3v_ser_p2_prj, NULL}, // 5
   // 3x kernels
-  {NULL, lax_flux_nodal_y_3x3v_ser_p1_prj, NULL, NULL} // 6
+  {NULL, ho_lax_flux_nodal_y_3x3v_ser_p1_prj, NULL, NULL} // 6
 };
 
 GKYL_CU_D static const gkyl_lax_g_kern_list ser_ho_lax_flux_nodal_y_g_kernels[] = {
@@ -1025,10 +1136,10 @@ GKYL_CU_D static const gkyl_lax_g_kern_list ser_ho_lax_flux_nodal_y_g_kernels[] 
   {NULL, NULL, NULL, NULL}, // 2
   // 2x kernels
   {NULL, NULL, NULL, NULL}, // 3
-  {NULL, lax_flux_nodal_y_2x2v_ser_p1_g, ho_lax_flux_nodal_y_2x2v_ser_p2_g, NULL}, // 4
-  {NULL, lax_flux_nodal_y_2x3v_ser_p1_g, ho_lax_flux_nodal_y_2x3v_ser_p2_g, NULL}, // 5
+  {NULL, ho_lax_flux_nodal_y_2x2v_ser_p1_g, ho_lax_flux_nodal_y_2x2v_ser_p2_g, NULL}, // 4
+  {NULL, ho_lax_flux_nodal_y_2x3v_ser_p1_g, ho_lax_flux_nodal_y_2x3v_ser_p2_g, NULL}, // 5
   // 3x kernels
-  {NULL, lax_flux_nodal_y_3x3v_ser_p1_g, NULL, NULL} // 6
+  {NULL, ho_lax_flux_nodal_y_3x3v_ser_p1_g, NULL, NULL} // 6
 };
 
 GKYL_CU_D static const gkyl_lax_cfl_kern_list ser_ho_lax_flux_nodal_y_cfl_kernels[] = {
@@ -1038,10 +1149,10 @@ GKYL_CU_D static const gkyl_lax_cfl_kern_list ser_ho_lax_flux_nodal_y_cfl_kernel
   {NULL, NULL, NULL, NULL}, // 2
   // 2x kernels
   {NULL, NULL, NULL, NULL}, // 3
-  {NULL, lax_flux_nodal_y_2x2v_ser_p1_cfl, ho_lax_flux_nodal_y_2x2v_ser_p2_cfl, NULL}, // 4
-  {NULL, lax_flux_nodal_y_2x3v_ser_p1_cfl, ho_lax_flux_nodal_y_2x3v_ser_p2_cfl, NULL}, // 5
+  {NULL, ho_lax_flux_nodal_y_2x2v_ser_p1_cfl, ho_lax_flux_nodal_y_2x2v_ser_p2_cfl, NULL}, // 4
+  {NULL, ho_lax_flux_nodal_y_2x3v_ser_p1_cfl, ho_lax_flux_nodal_y_2x3v_ser_p2_cfl, NULL}, // 5
   // 3x kernels
-  {NULL, lax_flux_nodal_y_3x3v_ser_p1_cfl, NULL, NULL} // 6
+  {NULL, ho_lax_flux_nodal_y_3x3v_ser_p1_cfl, NULL, NULL} // 6
 };
 
 GKYL_CU_D static const gkyl_lax_flux_nodal_kern_list ser_ho_lax_flux_nodal_z_kernels[] = {
@@ -1054,7 +1165,7 @@ GKYL_CU_D static const gkyl_lax_flux_nodal_kern_list ser_ho_lax_flux_nodal_z_ker
   {NULL, NULL, NULL, NULL}, // 4
   {NULL, NULL, NULL, NULL}, // 5
   // 3x kernels
-  {NULL, lax_flux_nodal_z_3x3v_ser_p1_node, NULL, NULL} // 6
+  {NULL, ho_lax_flux_nodal_z_3x3v_ser_p1_node, NULL, NULL} // 6
 };
 
 GKYL_CU_D static const gkyl_lax_prj_kern_list ser_ho_lax_flux_nodal_z_prj_kernels[] = {
@@ -1067,7 +1178,7 @@ GKYL_CU_D static const gkyl_lax_prj_kern_list ser_ho_lax_flux_nodal_z_prj_kernel
   {NULL, NULL, NULL, NULL}, // 4
   {NULL, NULL, NULL, NULL}, // 5
   // 3x kernels
-  {NULL, lax_flux_nodal_z_3x3v_ser_p1_prj, NULL, NULL} // 6
+  {NULL, ho_lax_flux_nodal_z_3x3v_ser_p1_prj, NULL, NULL} // 6
 };
 
 GKYL_CU_D static const gkyl_lax_g_kern_list ser_ho_lax_flux_nodal_z_g_kernels[] = {
@@ -1080,7 +1191,7 @@ GKYL_CU_D static const gkyl_lax_g_kern_list ser_ho_lax_flux_nodal_z_g_kernels[] 
   {NULL, NULL, NULL, NULL}, // 4
   {NULL, NULL, NULL, NULL}, // 5
   // 3x kernels
-  {NULL, lax_flux_nodal_z_3x3v_ser_p1_g, NULL, NULL} // 6
+  {NULL, ho_lax_flux_nodal_z_3x3v_ser_p1_g, NULL, NULL} // 6
 };
 
 GKYL_CU_D static const gkyl_lax_cfl_kern_list ser_ho_lax_flux_nodal_z_cfl_kernels[] = {
@@ -1093,7 +1204,7 @@ GKYL_CU_D static const gkyl_lax_cfl_kern_list ser_ho_lax_flux_nodal_z_cfl_kernel
   {NULL, NULL, NULL, NULL}, // 4
   {NULL, NULL, NULL, NULL}, // 5
   // 3x kernels
-  {NULL, lax_flux_nodal_z_3x3v_ser_p1_cfl, NULL, NULL} // 6
+  {NULL, ho_lax_flux_nodal_z_3x3v_ser_p1_cfl, NULL, NULL} // 6
 };
 
 // Nodal Lax-Friedrichs to modal Configuration-space flux conversion (Tensor basis).
@@ -1256,20 +1367,20 @@ GKYL_CU_D static const gkyl_lax_cfl_kern_list tensor_ho_lax_flux_nodal_z_cfl_ker
 // alpha_c evaluated at quadrature points for general (NC) Hamiltonian forces (Serendipity basis).
 GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list ser_hamil_vel_dense_alpha_quad_x_kernels[] = {
   // 1x kernels
-  {NULL, hamil_vel_dense_alpha_quad_x_1x1v_ser_p1_shared,
+  {NULL, triad_nodal_hamil_vel_dense_alpha_quad_x_1x1v_ser_p1_shared,
    hamil_vel_dense_alpha_quad_x_1x1v_ser_p2_shared, NULL}, // 0
-  {NULL, hamil_vel_dense_alpha_quad_x_1x2v_ser_p1_shared,
+  {NULL, triad_nodal_hamil_vel_dense_alpha_quad_x_1x2v_ser_p1_shared,
    hamil_vel_dense_alpha_quad_x_1x2v_ser_p2_shared, NULL}, // 1
-  {NULL, hamil_vel_dense_alpha_quad_x_1x3v_ser_p1_shared,
+  {NULL, triad_nodal_hamil_vel_dense_alpha_quad_x_1x3v_ser_p1_shared,
    hamil_vel_dense_alpha_quad_x_1x3v_ser_p2_shared, NULL}, // 2
   // 2x kernels
   {NULL, NULL, NULL, NULL}, // 3
-  {NULL, hamil_vel_dense_alpha_quad_x_2x2v_ser_p1_shared,
+  {NULL, triad_nodal_hamil_vel_dense_alpha_quad_x_2x2v_ser_p1_shared,
    hamil_vel_dense_alpha_quad_x_2x2v_ser_p2_shared, NULL}, // 4
-  {NULL, hamil_vel_dense_alpha_quad_x_2x3v_ser_p1_shared,
+  {NULL, triad_nodal_hamil_vel_dense_alpha_quad_x_2x3v_ser_p1_shared,
    hamil_vel_dense_alpha_quad_x_2x3v_ser_p2_shared, NULL}, // 5
   // 3x kernels
-  {NULL, hamil_vel_dense_alpha_quad_x_3x3v_ser_p1_shared, NULL, NULL} // 6
+  {NULL, triad_nodal_hamil_vel_dense_alpha_quad_x_3x3v_ser_p1_shared, NULL, NULL} // 6
 };
 
 // Sparse-Hamiltonian variant; currently identical to the dense table
@@ -1277,20 +1388,20 @@ GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list ser_hamil_vel_dense_alpha
 GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list ser_hamil_vel_sparse_alpha_quad_x_kernels[] =
   {
     // 1x kernels
-    {NULL, hamil_vel_dense_alpha_quad_x_1x1v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_dense_alpha_quad_x_1x1v_ser_p1_shared,
      hamil_vel_dense_alpha_quad_x_1x1v_ser_p2_shared, NULL}, // 0
-    {NULL, hamil_vel_sparse_alpha_quad_x_1x2v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_sparse_alpha_quad_x_1x2v_ser_p1_shared,
      hamil_vel_sparse_alpha_quad_x_1x2v_ser_p2_shared, NULL}, // 1
-    {NULL, hamil_vel_sparse_alpha_quad_x_1x3v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_sparse_alpha_quad_x_1x3v_ser_p1_shared,
      hamil_vel_sparse_alpha_quad_x_1x3v_ser_p2_shared, NULL}, // 2
     // 2x kernels
     {NULL, NULL, NULL, NULL}, // 3
-    {NULL, hamil_vel_sparse_alpha_quad_x_2x2v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_sparse_alpha_quad_x_2x2v_ser_p1_shared,
      hamil_vel_sparse_alpha_quad_x_2x2v_ser_p2_shared, NULL}, // 4
-    {NULL, hamil_vel_sparse_alpha_quad_x_2x3v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_sparse_alpha_quad_x_2x3v_ser_p1_shared,
      hamil_vel_sparse_alpha_quad_x_2x3v_ser_p2_shared, NULL}, // 5
     // 3x kernels
-    {NULL, hamil_vel_sparse_alpha_quad_x_3x3v_ser_p1_shared, NULL, NULL} // 6
+    {NULL, triad_nodal_hamil_vel_sparse_alpha_quad_x_3x3v_ser_p1_shared, NULL, NULL} // 6
 };
 
 GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list ser_hamil_vel_dense_alpha_quad_y_kernels[] = {
@@ -1300,12 +1411,12 @@ GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list ser_hamil_vel_dense_alpha
   {NULL, NULL, NULL, NULL}, // 2
   // 2x kernels
   {NULL, NULL, NULL, NULL}, // 3
-  {NULL, hamil_vel_dense_alpha_quad_y_2x2v_ser_p1_shared,
+  {NULL, triad_nodal_hamil_vel_dense_alpha_quad_y_2x2v_ser_p1_shared,
    hamil_vel_dense_alpha_quad_y_2x2v_ser_p2_shared, NULL}, // 4
-  {NULL, hamil_vel_dense_alpha_quad_y_2x3v_ser_p1_shared,
+  {NULL, triad_nodal_hamil_vel_dense_alpha_quad_y_2x3v_ser_p1_shared,
    hamil_vel_dense_alpha_quad_y_2x3v_ser_p2_shared, NULL}, // 5
   // 3x kernels
-  {NULL, hamil_vel_dense_alpha_quad_y_3x3v_ser_p1_shared, NULL, NULL} // 6
+  {NULL, triad_nodal_hamil_vel_dense_alpha_quad_y_3x3v_ser_p1_shared, NULL, NULL} // 6
 };
 
 // Sparse-Hamiltonian variant; currently identical to the dense table
@@ -1318,12 +1429,12 @@ GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list ser_hamil_vel_sparse_alph
     {NULL, NULL, NULL, NULL}, // 2
     // 2x kernels
     {NULL, NULL, NULL, NULL}, // 3
-    {NULL, hamil_vel_sparse_alpha_quad_y_2x2v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_sparse_alpha_quad_y_2x2v_ser_p1_shared,
      hamil_vel_sparse_alpha_quad_y_2x2v_ser_p2_shared, NULL}, // 4
-    {NULL, hamil_vel_sparse_alpha_quad_y_2x3v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_sparse_alpha_quad_y_2x3v_ser_p1_shared,
      hamil_vel_sparse_alpha_quad_y_2x3v_ser_p2_shared, NULL}, // 5
     // 3x kernels
-    {NULL, hamil_vel_sparse_alpha_quad_y_3x3v_ser_p1_shared, NULL, NULL} // 6
+    {NULL, triad_nodal_hamil_vel_sparse_alpha_quad_y_3x3v_ser_p1_shared, NULL, NULL} // 6
 };
 
 GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list ser_hamil_vel_dense_alpha_quad_z_kernels[] = {
@@ -1336,7 +1447,7 @@ GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list ser_hamil_vel_dense_alpha
   {NULL, NULL, NULL, NULL}, // 4
   {NULL, NULL, NULL, NULL}, // 5
   // 3x kernels
-  {NULL, hamil_vel_dense_alpha_quad_z_3x3v_ser_p1_shared, NULL, NULL} // 6
+  {NULL, triad_nodal_hamil_vel_dense_alpha_quad_z_3x3v_ser_p1_shared, NULL, NULL} // 6
 };
 
 // Sparse-Hamiltonian variant; currently identical to the dense table
@@ -1352,27 +1463,27 @@ GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list ser_hamil_vel_sparse_alph
     {NULL, NULL, NULL, NULL}, // 4
     {NULL, NULL, NULL, NULL}, // 5
     // 3x kernels
-    {NULL, hamil_vel_sparse_alpha_quad_z_3x3v_ser_p1_shared, NULL, NULL} // 6
+    {NULL, triad_nodal_hamil_vel_sparse_alpha_quad_z_3x3v_ser_p1_shared, NULL, NULL} // 6
 };
 
 // alpha_c evaluated at quadrature points for general (NC) Hamiltonian forces (Serendipity basis).
 GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
   ser_hamil_vel_dense_ho_alpha_quad_x_kernels[] = {
     // 1x kernels
-    {NULL, hamil_vel_dense_alpha_quad_x_1x1v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_dense_ho_alpha_quad_x_1x1v_ser_p1_shared,
      hamil_vel_dense_ho_alpha_quad_x_1x1v_ser_p2_shared, NULL}, // 0
-    {NULL, hamil_vel_dense_alpha_quad_x_1x2v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_dense_ho_alpha_quad_x_1x2v_ser_p1_shared,
      hamil_vel_dense_ho_alpha_quad_x_1x2v_ser_p2_shared, NULL}, // 1
-    {NULL, hamil_vel_dense_alpha_quad_x_1x3v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_dense_ho_alpha_quad_x_1x3v_ser_p1_shared,
      hamil_vel_dense_ho_alpha_quad_x_1x3v_ser_p2_shared, NULL}, // 2
     // 2x kernels
     {NULL, NULL, NULL, NULL}, // 3
-    {NULL, hamil_vel_dense_alpha_quad_x_2x2v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_dense_ho_alpha_quad_x_2x2v_ser_p1_shared,
      hamil_vel_dense_ho_alpha_quad_x_2x2v_ser_p2_shared, NULL}, // 4
-    {NULL, hamil_vel_dense_alpha_quad_x_2x3v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_dense_ho_alpha_quad_x_2x3v_ser_p1_shared,
      hamil_vel_dense_ho_alpha_quad_x_2x3v_ser_p2_shared, NULL}, // 5
     // 3x kernels
-    {NULL, hamil_vel_dense_alpha_quad_x_3x3v_ser_p1_shared, NULL, NULL} // 6
+    {NULL, triad_nodal_hamil_vel_dense_ho_alpha_quad_x_3x3v_ser_p1_shared, NULL, NULL} // 6
 };
 
 // Sparse-Hamiltonian variant; currently identical to the dense table
@@ -1380,20 +1491,20 @@ GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
 GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
   ser_hamil_vel_sparse_ho_alpha_quad_x_kernels[] = {
     // 1x kernels
-    {NULL, hamil_vel_dense_alpha_quad_x_1x1v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_dense_ho_alpha_quad_x_1x1v_ser_p1_shared,
      hamil_vel_dense_ho_alpha_quad_x_1x1v_ser_p2_shared, NULL}, // 0
-    {NULL, hamil_vel_sparse_alpha_quad_x_1x2v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_sparse_ho_alpha_quad_x_1x2v_ser_p1_shared,
      hamil_vel_sparse_ho_alpha_quad_x_1x2v_ser_p2_shared, NULL}, // 1
-    {NULL, hamil_vel_sparse_alpha_quad_x_1x3v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_sparse_ho_alpha_quad_x_1x3v_ser_p1_shared,
      hamil_vel_sparse_ho_alpha_quad_x_1x3v_ser_p2_shared, NULL}, // 2
     // 2x kernels
     {NULL, NULL, NULL, NULL}, // 3
-    {NULL, hamil_vel_sparse_alpha_quad_x_2x2v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_sparse_ho_alpha_quad_x_2x2v_ser_p1_shared,
      hamil_vel_sparse_ho_alpha_quad_x_2x2v_ser_p2_shared, NULL}, // 4
-    {NULL, hamil_vel_sparse_alpha_quad_x_2x3v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_sparse_ho_alpha_quad_x_2x3v_ser_p1_shared,
      hamil_vel_sparse_ho_alpha_quad_x_2x3v_ser_p2_shared, NULL}, // 5
     // 3x kernels
-    {NULL, hamil_vel_sparse_alpha_quad_x_3x3v_ser_p1_shared, NULL, NULL} // 6
+    {NULL, triad_nodal_hamil_vel_sparse_ho_alpha_quad_x_3x3v_ser_p1_shared, NULL, NULL} // 6
 };
 
 GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
@@ -1404,12 +1515,12 @@ GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
     {NULL, NULL, NULL, NULL}, // 2
     // 2x kernels
     {NULL, NULL, NULL, NULL}, // 3
-    {NULL, hamil_vel_dense_alpha_quad_y_2x2v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_dense_ho_alpha_quad_y_2x2v_ser_p1_shared,
      hamil_vel_dense_ho_alpha_quad_y_2x2v_ser_p2_shared, NULL}, // 4
-    {NULL, hamil_vel_dense_alpha_quad_y_2x3v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_dense_ho_alpha_quad_y_2x3v_ser_p1_shared,
      hamil_vel_dense_ho_alpha_quad_y_2x3v_ser_p2_shared, NULL}, // 5
     // 3x kernels
-    {NULL, hamil_vel_dense_alpha_quad_y_3x3v_ser_p1_shared, NULL, NULL} // 6
+    {NULL, triad_nodal_hamil_vel_dense_ho_alpha_quad_y_3x3v_ser_p1_shared, NULL, NULL} // 6
 };
 
 // Sparse-Hamiltonian variant; currently identical to the dense table
@@ -1422,12 +1533,12 @@ GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
     {NULL, NULL, NULL, NULL}, // 2
     // 2x kernels
     {NULL, NULL, NULL, NULL}, // 3
-    {NULL, hamil_vel_sparse_alpha_quad_y_2x2v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_sparse_ho_alpha_quad_y_2x2v_ser_p1_shared,
      hamil_vel_sparse_ho_alpha_quad_y_2x2v_ser_p2_shared, NULL}, // 4
-    {NULL, hamil_vel_sparse_alpha_quad_y_2x3v_ser_p1_shared,
+    {NULL, triad_nodal_hamil_vel_sparse_ho_alpha_quad_y_2x3v_ser_p1_shared,
      hamil_vel_sparse_ho_alpha_quad_y_2x3v_ser_p2_shared, NULL}, // 5
     // 3x kernels
-    {NULL, hamil_vel_sparse_alpha_quad_y_3x3v_ser_p1_shared, NULL, NULL} // 6
+    {NULL, triad_nodal_hamil_vel_sparse_ho_alpha_quad_y_3x3v_ser_p1_shared, NULL, NULL} // 6
 };
 
 GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
@@ -1441,7 +1552,7 @@ GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
     {NULL, NULL, NULL, NULL}, // 4
     {NULL, NULL, NULL, NULL}, // 5
     // 3x kernels
-    {NULL, hamil_vel_dense_alpha_quad_z_3x3v_ser_p1_shared, NULL, NULL} // 6
+    {NULL, triad_nodal_hamil_vel_dense_ho_alpha_quad_z_3x3v_ser_p1_shared, NULL, NULL} // 6
 };
 
 // Sparse-Hamiltonian variant; currently identical to the dense table
@@ -1457,7 +1568,7 @@ GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
     {NULL, NULL, NULL, NULL}, // 4
     {NULL, NULL, NULL, NULL}, // 5
     // 3x kernels
-    {NULL, hamil_vel_sparse_alpha_quad_z_3x3v_ser_p1_shared, NULL, NULL} // 6
+    {NULL, triad_nodal_hamil_vel_sparse_ho_alpha_quad_z_3x3v_ser_p1_shared, NULL, NULL} // 6
 };
 
 // alpha_c evaluated at quadrature points for general (NC) Hamiltonian forces (Serendipity basis).
@@ -1508,19 +1619,19 @@ GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list ser_hamil_phase_alpha_qua
 // alpha_c evaluated at quadrature points for general (NC) Hamiltonian forces (Serendipity basis).
 GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list ser_hamil_phase_ho_alpha_quad_x_kernels[] = {
   // 1x kernels
-  {NULL, hamil_phase_alpha_quad_x_1x1v_ser_p1_shared,
+  {NULL, hamil_phase_ho_alpha_quad_x_1x1v_ser_p1_shared,
    hamil_phase_ho_alpha_quad_x_1x1v_ser_p2_shared, NULL}, // 0
-  {NULL, hamil_phase_alpha_quad_x_1x2v_ser_p1_shared,
+  {NULL, hamil_phase_ho_alpha_quad_x_1x2v_ser_p1_shared,
    hamil_phase_ho_alpha_quad_x_1x2v_ser_p2_shared, NULL}, // 1
-  {NULL, hamil_phase_alpha_quad_x_1x3v_ser_p1_shared,
+  {NULL, hamil_phase_ho_alpha_quad_x_1x3v_ser_p1_shared,
    hamil_phase_ho_alpha_quad_x_1x3v_ser_p2_shared, NULL}, // 2
   // 2x kernels
   {NULL, NULL, NULL, NULL}, // 3
-  {NULL, hamil_phase_alpha_quad_x_2x2v_ser_p1_shared,
+  {NULL, hamil_phase_ho_alpha_quad_x_2x2v_ser_p1_shared,
    hamil_phase_ho_alpha_quad_x_2x2v_ser_p2_shared, NULL}, // 4
-  {NULL, hamil_phase_alpha_quad_x_2x3v_ser_p1_shared, NULL, NULL}, // 5
+  {NULL, hamil_phase_ho_alpha_quad_x_2x3v_ser_p1_shared, NULL, NULL}, // 5
   // 3x kernels
-  {NULL, hamil_phase_alpha_quad_x_3x3v_ser_p1_shared, NULL, NULL} // 6
+  {NULL, hamil_phase_ho_alpha_quad_x_3x3v_ser_p1_shared, NULL, NULL} // 6
 };
 
 GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list ser_hamil_phase_ho_alpha_quad_y_kernels[] = {
@@ -1530,11 +1641,11 @@ GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list ser_hamil_phase_ho_alpha_
   {NULL, NULL, NULL, NULL}, // 2
   // 2x kernels
   {NULL, NULL, NULL, NULL}, // 3
-  {NULL, hamil_phase_alpha_quad_y_2x2v_ser_p1_shared,
+  {NULL, hamil_phase_ho_alpha_quad_y_2x2v_ser_p1_shared,
    hamil_phase_ho_alpha_quad_y_2x2v_ser_p2_shared, NULL}, // 4
-  {NULL, hamil_phase_alpha_quad_y_2x3v_ser_p1_shared, NULL, NULL}, // 5
+  {NULL, hamil_phase_ho_alpha_quad_y_2x3v_ser_p1_shared, NULL, NULL}, // 5
   // 3x kernels
-  {NULL, hamil_phase_alpha_quad_y_3x3v_ser_p1_shared, NULL, NULL} // 6
+  {NULL, hamil_phase_ho_alpha_quad_y_3x3v_ser_p1_shared, NULL, NULL} // 6
 };
 
 GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list ser_hamil_phase_ho_alpha_quad_z_kernels[] = {
@@ -1547,7 +1658,7 @@ GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list ser_hamil_phase_ho_alpha_
   {NULL, NULL, NULL, NULL}, // 4
   {NULL, NULL, NULL, NULL}, // 5
   // 3x kernels
-  {NULL, hamil_phase_alpha_quad_z_3x3v_ser_p1_shared, NULL, NULL} // 6
+  {NULL, hamil_phase_ho_alpha_quad_z_3x3v_ser_p1_shared, NULL, NULL} // 6
 };
 
 // Whole-surface (array-ABI) wrapper tables for the CPU dispatch: same

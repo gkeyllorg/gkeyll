@@ -12,8 +12,8 @@ GKYL_CU_DH double dg_diffusion_fluid_order4_surfx_1x_ser_p1_constcoeff(const dou
 
   const double Jfac = pow(2./dx[0],4.);
 
-  out[0] += -0.0625*(25.98076211353316*coeff[0]*qr[1]-25.98076211353316*coeff[0]*ql[1]-15.0*coeff[0]*qr[0]-15.0*coeff[0]*ql[0]+30.0*coeff[0]*qc[0])*Jfac; 
-  out[1] += -0.0625*(33.0*coeff[0]*qr[1]+33.0*coeff[0]*ql[1]+114.0*coeff[0]*qc[1]-25.98076211353316*coeff[0]*qr[0]+25.98076211353316*coeff[0]*ql[0])*Jfac; 
+  out[0] += -(0.0625*(25.980762113533157*coeff[0]*qr[1]-25.980762113533157*coeff[0]*ql[1]-15.0*coeff[0]*qr[0]-15.0*coeff[0]*ql[0]+30.0*coeff[0]*qc[0])*Jfac); 
+  out[1] += -(0.0625*(33.0*coeff[0]*qr[1]+33.0*coeff[0]*ql[1]+114.0*coeff[0]*qc[1]-25.980762113533157*coeff[0]*qr[0]+25.980762113533157*coeff[0]*ql[0])*Jfac); 
 
   return 0.;
 

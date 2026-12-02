@@ -466,8 +466,9 @@ struct gkyl_vlasov_fluid_species {
 // NORMALIZED velocity w = v_par/xi and the normalized distributions, the fluid block the state
 // [rho, rho ux, rho uy, rho uz, E], E = rho |u|^2/2 + 3 p/2, whose flux is the moment of the
 // kinetic flux (no equation object). It needs the Maxwell field (GKYL_FIELD_E_B), which defines
-// b, and polynomial order 1 (either basis type: with kinetic species in the same run the tensor
-// type gives those the hybrid phase-space basis, which PKPM species always use). A PKPM species
+// b, and polynomial order 1 (either basis type: kinetic species in the same run get the
+// Serendipity or tensor hybrid phase-space basis; PKPM species use the Serendipity hybrid, which
+// with one velocity dimension has the functions of the tensor hybrid). A PKPM species
 // has three velocity degrees of freedom, and so must the species it runs together with: kinetic
 // species with three velocity dimensions (vdim = 3 describes them; the grid of w comes from the
 // kinetic block of the PKPM species) and Euler fluids with gas_gamma = 5/3. For example
@@ -664,7 +665,7 @@ struct gkyl_vm {
   int cdim, vdim; // conf, velocity space dimensions
   double lower[3], upper[3]; // lower, upper bounds of config-space
   int cells[3]; // config-space cells
-  int poly_order; // polynomial order
+  int poly_order; // polynomial order (1: the hybrid basis, p=1 in conf. x p=2 in velocity space)
   enum gkyl_basis_type basis_type; // type of basis functions to use
 
   void *c2p_ctx; // context for mapc2p function

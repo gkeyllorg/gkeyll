@@ -23,9 +23,9 @@ GKYL_CU_DH void sr_vars_pressure_1x2v_ser_p1(const double *w, const double *dxv,
   const double *V_1 = &u_i[2]; 
   const double *V_1_sq = &u_i_sq[2]; 
  
-  double temp[8] = {0.0}; 
-  double temp_sq[8] = {0.0}; 
-  double p_fac[8] = {0.0}; 
+  double temp[16] = {0.0}; 
+  double temp_sq[16] = {0.0}; 
+  double p_fac[16] = {0.0}; 
   double p0_sq[4] = {0.0}; 
   ser_1x_p3_exp_sq(p0, p0_sq); 
   double p1_sq[4] = {0.0}; 
@@ -44,18 +44,30 @@ GKYL_CU_DH void sr_vars_pressure_1x2v_ser_p1(const double *w, const double *dxv,
   temp_sq[4] = 1.4142135623730951*V_0_sq[1]*p0_sq[1]+1.4142135623730951*V_0[0]*p1[0]*V_1[1]*p0[1]+1.4142135623730951*V_1[0]*p1[0]*V_0[1]*p0[1]; 
   temp_sq[5] = 1.4142135623730951*V_1_sq[1]*p1_sq[1]+1.4142135623730951*V_0[0]*p0[0]*V_1[1]*p1[1]+1.4142135623730951*V_1[0]*p0[0]*V_0[1]*p1[1]; 
   temp_sq[6] = 1.4142135623730951*V_0[1]*V_1[1]*p0[1]*p1[1]+1.4142135623730951*V_0[0]*V_1[0]*p0[1]*p1[1]; 
-  temp_sq[7] = 1.4142135623730951*V_0[0]*V_1[1]*p0[1]*p1[1]+1.4142135623730951*V_1[0]*V_0[1]*p0[1]*p1[1]; 
+  temp_sq[7] = 1.4142135623730951*V_0_sq[0]*p0_sq[2]; 
+  temp_sq[8] = 1.4142135623730951*V_1_sq[0]*p1_sq[2]; 
+  temp_sq[9] = 1.4142135623730951*V_0[0]*V_1[1]*p0[1]*p1[1]+1.4142135623730951*V_1[0]*V_0[1]*p0[1]*p1[1]; 
+  temp_sq[10] = 1.4142135623730951*V_0_sq[1]*p0_sq[2]; 
+  temp_sq[12] = 1.4142135623730951*V_1_sq[1]*p1_sq[2]; 
 
-  p_fac[0] = 0.5*gamma_inv[3]*temp_sq[6]+0.5*gamma_inv[2]*temp_sq[3]+0.5*gamma_inv[1]*temp_sq[2]-1.4142135623730951*GammaV[1]*temp[1]+GammaV_sq[0]*gamma[0]+0.5*gamma_inv[0]*temp_sq[0]-1.4142135623730951*GammaV[0]*temp[0]-1.4142135623730951*gamma_inv[0]; 
-  p_fac[1] = 0.5*gamma_inv[3]*temp_sq[7]+0.5*gamma_inv[2]*temp_sq[5]+0.5*gamma_inv[1]*temp_sq[4]+0.5*gamma_inv[0]*temp_sq[1]-1.4142135623730951*GammaV[0]*temp[1]+gamma[0]*GammaV_sq[1]-1.4142135623730951*temp[0]*GammaV[1]; 
-  p_fac[2] = 0.5*gamma_inv[2]*temp_sq[6]-1.4142135623730951*GammaV[1]*temp[4]+0.5*gamma_inv[3]*temp_sq[3]+0.5*gamma_inv[0]*temp_sq[2]-1.4142135623730951*GammaV[0]*temp[2]+GammaV_sq[0]*gamma[1]+0.5*temp_sq[0]*gamma_inv[1]-1.4142135623730951*gamma_inv[1]; 
-  p_fac[3] = 0.5*gamma_inv[1]*temp_sq[6]-1.4142135623730951*GammaV[1]*temp[5]+0.5*gamma_inv[0]*temp_sq[3]-1.4142135623730951*GammaV[0]*temp[3]+0.5*temp_sq[2]*gamma_inv[3]+GammaV_sq[0]*gamma[2]+0.5*temp_sq[0]*gamma_inv[2]-1.4142135623730951*gamma_inv[2]; 
-  p_fac[4] = 0.5*gamma_inv[2]*temp_sq[7]+0.5*gamma_inv[3]*temp_sq[5]+0.5*gamma_inv[0]*temp_sq[4]-1.4142135623730951*GammaV[0]*temp[4]-1.4142135623730951*GammaV[1]*temp[2]+GammaV_sq[1]*gamma[1]+0.5*gamma_inv[1]*temp_sq[1]; 
-  p_fac[5] = 0.5*gamma_inv[1]*temp_sq[7]+0.5*gamma_inv[0]*temp_sq[5]-1.4142135623730951*GammaV[0]*temp[5]+0.5*gamma_inv[3]*temp_sq[4]-1.4142135623730951*GammaV[1]*temp[3]+GammaV_sq[1]*gamma[2]+0.5*temp_sq[1]*gamma_inv[2]; 
-  p_fac[6] = 0.5*gamma_inv[0]*temp_sq[6]+GammaV_sq[0]*gamma[3]+0.5*gamma_inv[1]*temp_sq[3]+0.5*temp_sq[0]*gamma_inv[3]-1.4142135623730951*gamma_inv[3]+0.5*gamma_inv[2]*temp_sq[2]; 
-  p_fac[7] = 0.5*gamma_inv[0]*temp_sq[7]+0.5*gamma_inv[1]*temp_sq[5]+0.5*gamma_inv[2]*temp_sq[4]+GammaV_sq[1]*gamma[3]+0.5*temp_sq[1]*gamma_inv[3]; 
+  p_fac[0] = 0.5*gamma_inv[5]*temp_sq[8]+0.5*gamma_inv[4]*temp_sq[7]+0.5*gamma_inv[3]*temp_sq[6]+0.5*gamma_inv[2]*temp_sq[3]+0.5*gamma_inv[1]*temp_sq[2]-1.4142135623730951*GammaV[1]*temp[1]+GammaV_sq[0]*gamma[0]+0.5*gamma_inv[0]*temp_sq[0]-1.4142135623730951*GammaV[0]*temp[0]-1.4142135623730951*gamma_inv[0]; 
+  p_fac[1] = 0.5000000000000001*gamma_inv[5]*temp_sq[12]+0.5000000000000001*gamma_inv[4]*temp_sq[10]+0.5*gamma_inv[3]*temp_sq[9]+0.5*gamma_inv[2]*temp_sq[5]+0.5*gamma_inv[1]*temp_sq[4]+0.5*gamma_inv[0]*temp_sq[1]-1.4142135623730951*GammaV[0]*temp[1]+gamma[0]*GammaV_sq[1]-1.4142135623730951*temp[0]*GammaV[1]; 
+  p_fac[2] = 0.5000000000000001*gamma_inv[7]*temp_sq[8]+0.4472135954999579*gamma_inv[1]*temp_sq[7]+0.44721359549995804*gamma_inv[6]*temp_sq[6]+0.5*gamma_inv[2]*temp_sq[6]-1.4142135623730951*GammaV[1]*temp[4]+0.4472135954999579*temp_sq[2]*gamma_inv[4]+0.5*gamma_inv[3]*temp_sq[3]+0.5*gamma_inv[0]*temp_sq[2]-1.4142135623730951*GammaV[0]*temp[2]+GammaV_sq[0]*gamma[1]+0.5*temp_sq[0]*gamma_inv[1]-1.4142135623730951*gamma_inv[1]; 
+  p_fac[3] = 0.4472135954999579*gamma_inv[2]*temp_sq[8]+0.5000000000000001*gamma_inv[6]*temp_sq[7]+0.44721359549995804*temp_sq[6]*gamma_inv[7]+0.5*gamma_inv[1]*temp_sq[6]-1.4142135623730951*GammaV[1]*temp[5]+0.4472135954999579*temp_sq[3]*gamma_inv[5]+0.5*gamma_inv[0]*temp_sq[3]-1.4142135623730951*GammaV[0]*temp[3]+0.5*temp_sq[2]*gamma_inv[3]+GammaV_sq[0]*gamma[2]+0.5*temp_sq[0]*gamma_inv[2]-1.4142135623730951*gamma_inv[2]; 
+  p_fac[4] = 0.5*gamma_inv[7]*temp_sq[12]+0.44721359549995804*gamma_inv[1]*temp_sq[10]+0.44721359549995804*gamma_inv[6]*temp_sq[9]+0.5*gamma_inv[2]*temp_sq[9]+0.5*gamma_inv[3]*temp_sq[5]+0.4472135954999579*gamma_inv[4]*temp_sq[4]+0.5*gamma_inv[0]*temp_sq[4]-1.4142135623730951*GammaV[0]*temp[4]-1.4142135623730951*GammaV[1]*temp[2]+GammaV_sq[1]*gamma[1]+0.5*gamma_inv[1]*temp_sq[1]; 
+  p_fac[5] = 0.44721359549995804*gamma_inv[2]*temp_sq[12]+0.5*gamma_inv[6]*temp_sq[10]+0.44721359549995804*gamma_inv[7]*temp_sq[9]+0.5*gamma_inv[1]*temp_sq[9]+0.4472135954999579*gamma_inv[5]*temp_sq[5]+0.5*gamma_inv[0]*temp_sq[5]-1.4142135623730951*GammaV[0]*temp[5]+0.5*gamma_inv[3]*temp_sq[4]-1.4142135623730951*GammaV[1]*temp[3]+GammaV_sq[1]*gamma[2]+0.5*temp_sq[1]*gamma_inv[2]; 
+  p_fac[6] = 0.4472135954999579*gamma_inv[3]*temp_sq[8]+0.4472135954999579*gamma_inv[3]*temp_sq[7]+0.44721359549995804*temp_sq[3]*gamma_inv[7]+0.4472135954999579*gamma_inv[5]*temp_sq[6]+0.4472135954999579*gamma_inv[4]*temp_sq[6]+0.5*gamma_inv[0]*temp_sq[6]+0.44721359549995804*temp_sq[2]*gamma_inv[6]+GammaV_sq[0]*gamma[3]+0.5*gamma_inv[1]*temp_sq[3]+0.5*temp_sq[0]*gamma_inv[3]-1.4142135623730951*gamma_inv[3]+0.5*gamma_inv[2]*temp_sq[2]; 
+  p_fac[7] = 0.31943828249996997*gamma_inv[4]*temp_sq[7]+0.5*gamma_inv[0]*temp_sq[7]+0.4472135954999579*gamma_inv[3]*temp_sq[6]+0.5000000000000001*temp_sq[3]*gamma_inv[6]+GammaV_sq[0]*gamma[4]+0.5*temp_sq[0]*gamma_inv[4]-1.4142135623730951*gamma_inv[4]+0.4472135954999579*gamma_inv[1]*temp_sq[2]; 
+  p_fac[8] = 0.31943828249996997*gamma_inv[5]*temp_sq[8]+0.5*gamma_inv[0]*temp_sq[8]+0.5000000000000001*temp_sq[2]*gamma_inv[7]+0.4472135954999579*gamma_inv[3]*temp_sq[6]+GammaV_sq[0]*gamma[5]+0.5*temp_sq[0]*gamma_inv[5]-1.4142135623730951*gamma_inv[5]+0.4472135954999579*gamma_inv[2]*temp_sq[3]; 
+  p_fac[9] = 0.44721359549995804*gamma_inv[3]*temp_sq[12]+0.44721359549995804*gamma_inv[3]*temp_sq[10]+0.4472135954999579*gamma_inv[5]*temp_sq[9]+0.4472135954999579*gamma_inv[4]*temp_sq[9]+0.5*gamma_inv[0]*temp_sq[9]+0.44721359549995804*temp_sq[5]*gamma_inv[7]+0.44721359549995804*temp_sq[4]*gamma_inv[6]+0.5*gamma_inv[1]*temp_sq[5]+0.5*gamma_inv[2]*temp_sq[4]+GammaV_sq[1]*gamma[3]+0.5*temp_sq[1]*gamma_inv[3]; 
+  p_fac[10] = 0.31943828249996997*gamma_inv[4]*temp_sq[10]+0.5*gamma_inv[0]*temp_sq[10]+0.44721359549995804*gamma_inv[3]*temp_sq[9]+0.5*temp_sq[5]*gamma_inv[6]+1.0000000000000002*GammaV_sq[1]*gamma[4]+0.44721359549995804*gamma_inv[1]*temp_sq[4]+0.5000000000000001*temp_sq[1]*gamma_inv[4]; 
+  p_fac[11] = 0.4472135954999579*gamma_inv[6]*temp_sq[8]+0.31943828249996997*gamma_inv[6]*temp_sq[7]+0.5000000000000001*gamma_inv[2]*temp_sq[7]+0.4*temp_sq[6]*gamma_inv[7]+GammaV_sq[0]*gamma[6]+0.44721359549995804*gamma_inv[1]*temp_sq[6]+0.5*temp_sq[0]*gamma_inv[6]-1.4142135623730951*gamma_inv[6]+0.5000000000000001*temp_sq[3]*gamma_inv[4]+0.44721359549995804*temp_sq[2]*gamma_inv[3]; 
+  p_fac[12] = 0.31943828249996997*gamma_inv[5]*temp_sq[12]+0.5*gamma_inv[0]*temp_sq[12]+0.44721359549995804*gamma_inv[3]*temp_sq[9]+0.5*temp_sq[4]*gamma_inv[7]+1.0000000000000002*GammaV_sq[1]*gamma[5]+0.44721359549995804*gamma_inv[2]*temp_sq[5]+0.5000000000000001*temp_sq[1]*gamma_inv[5]; 
+  p_fac[13] = 0.31943828249996997*gamma_inv[7]*temp_sq[8]+0.5000000000000001*gamma_inv[1]*temp_sq[8]+GammaV_sq[0]*gamma[7]+0.4472135954999579*gamma_inv[7]*temp_sq[7]+0.5*temp_sq[0]*gamma_inv[7]-1.4142135623730951*gamma_inv[7]+0.4*gamma_inv[6]*temp_sq[6]+0.44721359549995804*gamma_inv[2]*temp_sq[6]+0.5000000000000001*temp_sq[2]*gamma_inv[5]+0.44721359549995804*gamma_inv[3]*temp_sq[3]; 
+  p_fac[14] = 0.4472135954999579*gamma_inv[6]*temp_sq[12]+0.31943828249996997*gamma_inv[6]*temp_sq[10]+0.5000000000000001*gamma_inv[2]*temp_sq[10]+0.4*gamma_inv[7]*temp_sq[9]+0.4472135954999579*gamma_inv[1]*temp_sq[9]+1.0000000000000002*GammaV_sq[1]*gamma[6]+0.5000000000000001*temp_sq[1]*gamma_inv[6]+0.5*gamma_inv[4]*temp_sq[5]+0.4472135954999579*gamma_inv[3]*temp_sq[4]; 
+  p_fac[15] = 0.31943828249996997*gamma_inv[7]*temp_sq[12]+0.5000000000000001*gamma_inv[1]*temp_sq[12]+0.4472135954999579*gamma_inv[7]*temp_sq[10]+0.4*gamma_inv[6]*temp_sq[9]+0.4472135954999579*gamma_inv[2]*temp_sq[9]+1.0000000000000002*GammaV_sq[1]*gamma[7]+0.5000000000000001*temp_sq[1]*gamma_inv[7]+0.4472135954999579*gamma_inv[3]*temp_sq[5]+0.5*temp_sq[4]*gamma_inv[5]; 
 
-  sr_pressure[0] += (volFact/2)*(0.7071067811865475*f[7]*p_fac[7]+0.7071067811865475*f[6]*p_fac[6]+0.7071067811865475*f[5]*p_fac[5]+0.7071067811865475*f[4]*p_fac[4]+0.7071067811865475*f[3]*p_fac[3]+0.7071067811865475*f[2]*p_fac[2]+0.7071067811865475*f[1]*p_fac[1]+0.7071067811865475*f[0]*p_fac[0]); 
-  sr_pressure[1] += (volFact/2)*(0.7071067811865475*f[6]*p_fac[7]+0.7071067811865475*p_fac[6]*f[7]+0.7071067811865475*f[3]*p_fac[5]+0.7071067811865475*p_fac[3]*f[5]+0.7071067811865475*f[2]*p_fac[4]+0.7071067811865475*p_fac[2]*f[4]+0.7071067811865475*f[0]*p_fac[1]+0.7071067811865475*p_fac[0]*f[1]); 
+  sr_pressure[0] += (volFact/2)*(0.7071067811865475*f[15]*p_fac[15]+0.7071067811865475*f[14]*p_fac[14]+0.7071067811865475*f[13]*p_fac[13]+0.7071067811865475*f[12]*p_fac[12]+0.7071067811865475*f[11]*p_fac[11]+0.7071067811865475*f[10]*p_fac[10]+0.7071067811865475*f[9]*p_fac[9]+0.7071067811865475*f[8]*p_fac[8]+0.7071067811865475*f[7]*p_fac[7]+0.7071067811865475*f[6]*p_fac[6]+0.7071067811865475*f[5]*p_fac[5]+0.7071067811865475*f[4]*p_fac[4]+0.7071067811865475*f[3]*p_fac[3]+0.7071067811865475*f[2]*p_fac[2]+0.7071067811865475*f[1]*p_fac[1]+0.7071067811865475*f[0]*p_fac[0]); 
+  sr_pressure[1] += (volFact/2)*(0.7071067811865475*f[13]*p_fac[15]+0.7071067811865475*p_fac[13]*f[15]+0.7071067811865475*f[11]*p_fac[14]+0.7071067811865475*p_fac[11]*f[14]+0.7071067811865475*f[8]*p_fac[12]+0.7071067811865475*p_fac[8]*f[12]+0.7071067811865475*f[7]*p_fac[10]+0.7071067811865475*p_fac[7]*f[10]+0.7071067811865475*f[6]*p_fac[9]+0.7071067811865475*p_fac[6]*f[9]+0.7071067811865475*f[3]*p_fac[5]+0.7071067811865475*p_fac[3]*f[5]+0.7071067811865475*f[2]*p_fac[4]+0.7071067811865475*p_fac[2]*f[4]+0.7071067811865475*f[0]*p_fac[1]+0.7071067811865475*p_fac[0]*f[1]); 
 
 } 

@@ -8,24 +8,24 @@ GKYL_CU_DH void vlasov_divide_Jv_2x1v_ser_p2(const double *jacob_vel_gauss, cons
   // f_no_J:          Output distribution function (f).
  
   const double jacob_vel_inv = 1.0/jacob_vel_gauss[0]; 
-  f_no_J[0] = jacob_vel_inv*Jf[0]; 
-  f_no_J[1] = jacob_vel_inv*Jf[1]; 
-  f_no_J[2] = jacob_vel_inv*Jf[2]; 
-  f_no_J[3] = jacob_vel_inv*Jf[3]; 
-  f_no_J[4] = jacob_vel_inv*Jf[4]; 
-  f_no_J[5] = jacob_vel_inv*Jf[5]; 
-  f_no_J[6] = jacob_vel_inv*Jf[6]; 
-  f_no_J[7] = jacob_vel_inv*Jf[7]; 
-  f_no_J[8] = jacob_vel_inv*Jf[8]; 
-  f_no_J[9] = jacob_vel_inv*Jf[9]; 
-  f_no_J[10] = jacob_vel_inv*Jf[10]; 
-  f_no_J[11] = jacob_vel_inv*Jf[11]; 
-  f_no_J[12] = jacob_vel_inv*Jf[12]; 
-  f_no_J[13] = jacob_vel_inv*Jf[13]; 
-  f_no_J[14] = jacob_vel_inv*Jf[14]; 
-  f_no_J[15] = jacob_vel_inv*Jf[15]; 
-  f_no_J[16] = jacob_vel_inv*Jf[16]; 
-  f_no_J[17] = jacob_vel_inv*Jf[17]; 
-  f_no_J[18] = jacob_vel_inv*Jf[18]; 
-  f_no_J[19] = jacob_vel_inv*Jf[19]; 
+  f_no_J[0] = Jf[0]*jacob_vel_inv; 
+  f_no_J[1] = Jf[1]*jacob_vel_inv; 
+  f_no_J[2] = Jf[2]*jacob_vel_inv; 
+  f_no_J[3] = Jf[3]*jacob_vel_inv; 
+  f_no_J[4] = Jf[4]*jacob_vel_inv; 
+  f_no_J[5] = Jf[5]*jacob_vel_inv; 
+  f_no_J[6] = Jf[6]*jacob_vel_inv; 
+  f_no_J[7] = Jf[7]*jacob_vel_inv; 
+  f_no_J[8] = Jf[8]*jacob_vel_inv; 
+  f_no_J[9] = Jf[9]*jacob_vel_inv; 
+  f_no_J[10] = Jf[10]*jacob_vel_inv; 
+  f_no_J[11] = Jf[11]*jacob_vel_inv; 
+  f_no_J[12] = Jf[12]*jacob_vel_inv; 
+  f_no_J[13] = Jf[13]*jacob_vel_inv; 
+  f_no_J[14] = Jf[14]*jacob_vel_inv; 
+  f_no_J[15] = Jf[15]*jacob_vel_inv; 
+  f_no_J[16] = Jf[16]*jacob_vel_inv; 
+  f_no_J[17] = Jf[17]*jacob_vel_inv; 
+  f_no_J[18] = Jf[18]*jacob_vel_inv; 
+  f_no_J[19] = Jf[19]*jacob_vel_inv; 
 } 

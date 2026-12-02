@@ -297,19 +297,19 @@ test_divide_jacobvel(int vdim, bool use_gpu)
 
 // Independent Gauss-Legendre quadrature projection of the constant-moment
 // (n=1, V_drift=0, T/m=1) Maxwellian on one cell: out[k] = sum_q w_q
-// psi_k(eta_q) M(vmap(eta_q)). For Serendipity bases this is the same
+// psi_k(eta_q) M(vmap(eta_q)), with nq_conf points per configuration direction
+// and nq_vel per velocity direction (p+1 of each basis: 3 in the velocity
+// directions of the p=1 hybrid). For Serendipity bases this is the same
 // operation the LTE projection performs (there are more quadrature points
 // than basis functions, so the projection is not a nodal interpolation and
 // the modal coefficients, not nodal values, are the quantities to compare).
 static void
 quadproj_maxwellian(
   const struct gkyl_basis *pbasis, const struct gkyl_basis *b1,
-  const struct gkyl_range *phase_qrange, int poly_order, int cdim, int vdim, const double *vmap_c,
-  double maxwell_norm, double *out
+  const struct gkyl_range *phase_qrange, int nq_conf, int nq_vel, int cdim, int vdim,
+  const double *vmap_c, double maxwell_norm, double *out
 )
 {
-  const double *ord = gkyl_gauss_ordinates[poly_order + 1];
-  const double *wgt = gkyl_gauss_weights[poly_order + 1];
   double bvals[160];
 
   for (int k = 0; k < pbasis->num_basis; ++k) {
@@ -321,8 +321,9 @@ quadproj_maxwellian(
   while (gkyl_range_iter_next(&qiter)) {
     double eta[GKYL_MAX_DIM], wtot = 1.0;
     for (int d = 0; d < cdim + vdim; ++d) {
-      eta[d] = ord[qiter.idx[d]];
-      wtot *= wgt[qiter.idx[d]];
+      int nq = d < cdim ? nq_conf : nq_vel;
+      eta[d] = gkyl_gauss_ordinates[nq][qiter.idx[d]];
+      wtot *= gkyl_gauss_weights[nq][qiter.idx[d]];
     }
     double vsq = 0.0;
     for (int d = 0; d < vdim; ++d) {
@@ -363,9 +364,15 @@ test_divide_jacobvel_ser(int vdim, int poly_order, bool use_gpu)
   gkyl_rect_grid_init(&vel_grid, vdim, &lower[cdim], &upper[cdim], &cells[cdim]);
 
   struct gkyl_basis pbasis, cbasis, vbasis;
-  gkyl_cart_modal_serendip(&pbasis, pdim, poly_order);
+  if (poly_order == 1) {
+    // Serendipity p=1 is the hybrid: p=1 conf x p=2 Serendipity velocity basis.
+    gkyl_cart_modal_ser_hybrid(&pbasis, cdim, vdim);
+    gkyl_cart_modal_serendip(&vbasis, vdim, 2);
+  } else {
+    gkyl_cart_modal_serendip(&pbasis, pdim, poly_order);
+    gkyl_cart_modal_serendip(&vbasis, vdim, poly_order);
+  }
   gkyl_cart_modal_serendip(&cbasis, cdim, poly_order);
-  gkyl_cart_modal_serendip(&vbasis, vdim, poly_order);
 
   int conf_ghost[] = {1};
   struct gkyl_range conf_local, conf_local_ext;
@@ -443,9 +450,10 @@ test_divide_jacobvel_ser(int vdim, int poly_order, bool use_gpu)
   struct gkyl_basis b1;
   gkyl_cart_modal_tensor(&b1, 1, 3);
 
+  int nq_conf = poly_order + 1, nq_vel = vbasis.poly_order + 1;
   int pqshape[GKYL_MAX_DIM];
   for (int d = 0; d < pdim; ++d) {
-    pqshape[d] = poly_order + 1;
+    pqshape[d] = d < cdim ? nq_conf : nq_vel;
   }
   struct gkyl_range phase_qrange;
   gkyl_range_init_from_shape(&phase_qrange, pdim, pqshape);
@@ -466,7 +474,7 @@ test_divide_jacobvel_ser(int vdim, int poly_order, bool use_gpu)
       long vloc = gkyl_range_idx(&vel_local, &iter.idx[cdim]);
       const double *vmap_c = gkyl_array_cfetch(vvm->vmap_host, vloc);
       quadproj_maxwellian(
-        &pbasis, &b1, &phase_qrange, poly_order, cdim, vdim, vmap_c, maxwell_norm, f_expected
+        &pbasis, &b1, &phase_qrange, nq_conf, nq_vel, cdim, vdim, vmap_c, maxwell_norm, f_expected
       );
       c0_max = fabs(fnoJ_c[0]);
       r0 = fnoJ_c[0] / f_expected[0];
@@ -498,7 +506,7 @@ test_divide_jacobvel_ser(int vdim, int poly_order, bool use_gpu)
     }
 
     quadproj_maxwellian(
-      &pbasis, &b1, &phase_qrange, poly_order, cdim, vdim, vmap_c, maxwell_norm, f_expected
+      &pbasis, &b1, &phase_qrange, nq_conf, nq_vel, cdim, vdim, vmap_c, maxwell_norm, f_expected
     );
 
     for (int k = 0; k < pbasis.num_basis; ++k) {

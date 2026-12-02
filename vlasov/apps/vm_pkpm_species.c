@@ -386,12 +386,12 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   int cdim = app->cdim, vdim = 1;
   int pdim = cdim + vdim;
 
-  // Phase-space basis: the hybrid basis (p=1 in configuration space, p=2 in v_par).
-  gkyl_cart_modal_tensor_hybrid(&s->kinetic->basis, cdim, vdim);
+  // Phase-space basis: the Serendipity hybrid (p=1 in configuration space, p=2 in v_par).
+  gkyl_cart_modal_ser_hybrid(&s->kinetic->basis, cdim, vdim);
   gkyl_cart_modal_serendip(&s->kinetic->basis_vel, vdim, 2);
   if (app->use_gpu) {
     s->kinetic->basis_on_dev = gkyl_cu_malloc(sizeof(struct gkyl_basis));
-    gkyl_cart_modal_tensor_hybrid_cu_dev(s->kinetic->basis_on_dev, cdim, vdim);
+    gkyl_cart_modal_ser_hybrid_cu_dev(s->kinetic->basis_on_dev, cdim, vdim);
   } else {
     s->kinetic->basis_on_dev = &s->kinetic->basis;
   }

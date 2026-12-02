@@ -128,7 +128,7 @@ test_lbo_constraints(int cdim, double nu_amp, bool stretched)
   gkyl_rect_grid_init(&vgrid, 1, &lower[cdim], &upper[cdim], &cells[cdim]);
   struct gkyl_basis cbasis, pbasis;
   gkyl_cart_modal_serendip(&cbasis, cdim, 1);
-  gkyl_cart_modal_tensor_hybrid(&pbasis, cdim, 1);
+  gkyl_cart_modal_ser_hybrid(&pbasis, cdim, 1);
   struct gkyl_range clocal, clocal_ext, plocal, plocal_ext, vlocal, vlocal_ext;
   gkyl_create_grid_ranges(&cgrid, ghost, &clocal_ext, &clocal);
   gkyl_create_grid_ranges(&pgrid, ghost, &plocal_ext, &plocal);
@@ -292,7 +292,7 @@ test_lbo_first_harmonic(int cdim, double nu_amp, bool stretched)
   gkyl_rect_grid_init(&vgrid, 1, &lower[cdim], &upper[cdim], &cells[cdim]);
   struct gkyl_basis cbasis, pbasis;
   gkyl_cart_modal_serendip(&cbasis, cdim, 1);
-  gkyl_cart_modal_tensor_hybrid(&pbasis, cdim, 1);
+  gkyl_cart_modal_ser_hybrid(&pbasis, cdim, 1);
   struct gkyl_range clocal, clocal_ext, plocal, plocal_ext, vlocal, vlocal_ext;
   gkyl_create_grid_ranges(&cgrid, ghost, &clocal_ext, &clocal);
   gkyl_create_grid_ranges(&pgrid, ghost, &plocal_ext, &plocal);

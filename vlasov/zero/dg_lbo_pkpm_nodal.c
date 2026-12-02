@@ -27,7 +27,7 @@ gkyl_dg_lbo_pkpm_nodal_inew(const struct gkyl_dg_lbo_pkpm_nodal_inp *inp)
     (cbasis->b_type == GKYL_BASIS_MODAL_SERENDIPITY || cbasis->b_type == GKYL_BASIS_MODAL_TENSOR) &&
     cbasis->poly_order == 1
   );
-  assert(pbasis->b_type == GKYL_BASIS_MODAL_TENSOR_HYBRID);
+  assert(pbasis->b_type == GKYL_BASIS_MODAL_SER_HYBRID);
 
   struct dg_lbo_pkpm_nodal *lbo = gkyl_malloc(sizeof(struct dg_lbo_pkpm_nodal));
 

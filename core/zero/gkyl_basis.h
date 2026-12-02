@@ -1,5 +1,7 @@
 #pragma once
 
+#include <assert.h>
+
 #include <gkyl_util.h>
 
 /* Basis function identifiers */
@@ -333,6 +335,9 @@ gkyl_basis_phase_kernel_type(
   if (phase_basis->b_type == GKYL_BASIS_MODAL_SER_HYBRID) {
     return GKYL_BASIS_MODAL_SERENDIPITY;
   }
+  // The p=1 phase-space kernels are hybrid kernels: a p=1 phase basis with velocity
+  // directions must be one of the hybrids, never a pure p=1 basis.
+  assert(!(phase_basis->poly_order == 1 && phase_basis->ndim > conf_basis->ndim));
   return conf_basis->b_type;
 }
 

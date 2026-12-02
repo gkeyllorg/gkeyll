@@ -4,7 +4,7 @@ GKYL_CU_DH double vlasov_boundary_surfx_2x3v_ser_p1(const double *w, const doubl
   const int edge, const double *flux, double* GKYL_RESTRICT out) 
 { 
   double dx10 = 2.0/dxv[0]; 
-  for (int k = 0; k < 16; ++k) { 
+  for (int k = 0; k < 40; ++k) { 
   const double g = flux[0 + k]; 
   if (edge == -1) { 
     for (int q = vst_2x3v_ser_p1_prj_x0_out_off[k]; q < vst_2x3v_ser_p1_prj_x0_out_off[k+1]; ++q) { 

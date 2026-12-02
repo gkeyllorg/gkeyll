@@ -145,7 +145,8 @@ gkyl_dg_calc_canonical_pb_vars_cu_dev_new(
   gkyl_cu_memcpy(up_cu, up, sizeof(gkyl_dg_calc_canonical_pb_vars), GKYL_CU_MEMCPY_H2D);
 
   dg_calc_canoncial_pb_vars_set_cu_dev_ptrs<<<1, 1>>>(
-    up_cu, phase_basis->b_type, cv_index[cdim].vdim[vdim], cdim, vdim, poly_order
+    up_cu, gkyl_basis_phase_kernel_type(conf_basis, phase_basis), cv_index[cdim].vdim[vdim], cdim,
+    vdim, poly_order
   );
 
   // set parent on_dev pointer

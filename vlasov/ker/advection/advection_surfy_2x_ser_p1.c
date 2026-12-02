@@ -47,8 +47,8 @@ GKYL_CU_DH double advection_surfy_2x_ser_p1(const double *w, const double *dxv, 
 
   out[0] += (0.7071067811865475*Ghat_l[0]-0.7071067811865475*Ghat_r[0])*dx1; 
   out[1] += (0.7071067811865475*Ghat_l[1]-0.7071067811865475*Ghat_r[1])*dx1; 
-  out[2] += -1.224744871391589*(Ghat_r[0]+Ghat_l[0])*dx1; 
-  out[3] += -1.224744871391589*(Ghat_r[1]+Ghat_l[1])*dx1; 
+  out[2] += -(1.224744871391589*(Ghat_r[0]+Ghat_l[0])*dx1); 
+  out[3] += -(1.224744871391589*(Ghat_r[1]+Ghat_l[1])*dx1); 
 
   return 0.;
 

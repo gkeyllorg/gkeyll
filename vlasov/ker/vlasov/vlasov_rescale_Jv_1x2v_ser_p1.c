@@ -7,7 +7,7 @@ GKYL_CU_DH void vlasov_rescale_Jv_1x2v_ser_p1(const double *jacob_vel_gauss, con
   // f_no_J:          Input distribution function (f).
   // Jf:              Output distribution function (J*f).
  
-  Jf[0] = jacob_vel_gauss[0]*f_no_J[0]; 
+  Jf[0] = f_no_J[0]*jacob_vel_gauss[0]; 
   Jf[1] = jacob_vel_gauss[0]*f_no_J[1]; 
   Jf[2] = jacob_vel_gauss[0]*f_no_J[2]; 
   Jf[3] = jacob_vel_gauss[0]*f_no_J[3]; 
@@ -15,4 +15,12 @@ GKYL_CU_DH void vlasov_rescale_Jv_1x2v_ser_p1(const double *jacob_vel_gauss, con
   Jf[5] = jacob_vel_gauss[0]*f_no_J[5]; 
   Jf[6] = jacob_vel_gauss[0]*f_no_J[6]; 
   Jf[7] = jacob_vel_gauss[0]*f_no_J[7]; 
+  Jf[8] = jacob_vel_gauss[0]*f_no_J[8]; 
+  Jf[9] = jacob_vel_gauss[0]*f_no_J[9]; 
+  Jf[10] = jacob_vel_gauss[0]*f_no_J[10]; 
+  Jf[11] = jacob_vel_gauss[0]*f_no_J[11]; 
+  Jf[12] = jacob_vel_gauss[0]*f_no_J[12]; 
+  Jf[13] = jacob_vel_gauss[0]*f_no_J[13]; 
+  Jf[14] = jacob_vel_gauss[0]*f_no_J[14]; 
+  Jf[15] = jacob_vel_gauss[0]*f_no_J[15]; 
 } 

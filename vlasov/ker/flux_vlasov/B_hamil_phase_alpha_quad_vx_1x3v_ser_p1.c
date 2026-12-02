@@ -5,7 +5,7 @@ GKYL_CU_DH int B_hamil_phase_alpha_quad_vx_1x3v_ser_p1_shared(int tid, int off, 
 { 
   if (O == NULL) return 4; 
   O += off*2; 
-  I += off*4; 
+  I += off*9; 
   const double *Bz = &qmem[10]; 
   const double *By = &qmem[8]; 
   if (tid < 2) { 
@@ -17,20 +17,20 @@ GKYL_CU_DH int B_hamil_phase_alpha_quad_vx_1x3v_ser_p1_shared(int tid, int off, 
     for (int a = 0; a < 2; ++a) By_quad += vst_1x3v_ser_p1_conf_ev[i*2 + a]*By[a]; 
     for (int a = 0; a < 2; ++a) O[(2 + a)*2 + i] = -By_quad*vst_1x3v_ser_p1_ph_v0_Cm[i*2 + a]; 
   } 
-  if (tid < 4) { 
+  if (tid < 9) { 
     const int j = tid; 
     double Gd1[2]; 
     for (int a = 0; a < 2; ++a) Gd1[a] = 0.0; 
-    for (int b = 0; b < 16; ++b) { 
-      Gd1[vst_1x3v_ser_p1_ph_v0_cmap[b]] += vst_1x3v_ser_p1_ph_v0_Vd1[j*5 + vst_1x3v_ser_p1_ph_v0_vrd1map[b]]*(vst_1x3v_ser_p1_ph_v0_dcoefr1[b]*hamil[b]); 
+    for (int b = 0; b < 40; ++b) { 
+      Gd1[vst_1x3v_ser_p1_ph_v0_cmap[b]] += vst_1x3v_ser_p1_ph_v0_Vd1[j*13 + vst_1x3v_ser_p1_ph_v0_vrd1map[b]]*(vst_1x3v_ser_p1_ph_v0_dcoefr1[b]*hamil[b]); 
     } 
-    for (int a = 0; a < 2; ++a) I[(0 + a)*4 + j] = 2.0/(dxv[2]*jacob_vel_surf[3])*Gd1[a]; 
+    for (int a = 0; a < 2; ++a) I[(0 + a)*9 + j] = 2.0/(dxv[2]*jacob_vel_surf[4])*Gd1[a]; 
     double Gd2[2]; 
     for (int a = 0; a < 2; ++a) Gd2[a] = 0.0; 
-    for (int b = 0; b < 16; ++b) { 
-      Gd2[vst_1x3v_ser_p1_ph_v0_cmap[b]] += vst_1x3v_ser_p1_ph_v0_Vd2[j*5 + vst_1x3v_ser_p1_ph_v0_vrd2map[b]]*(vst_1x3v_ser_p1_ph_v0_dcoefr2[b]*hamil[b]); 
+    for (int b = 0; b < 40; ++b) { 
+      Gd2[vst_1x3v_ser_p1_ph_v0_cmap[b]] += vst_1x3v_ser_p1_ph_v0_Vd2[j*13 + vst_1x3v_ser_p1_ph_v0_vrd2map[b]]*(vst_1x3v_ser_p1_ph_v0_dcoefr2[b]*hamil[b]); 
     } 
-    for (int a = 0; a < 2; ++a) I[(2 + a)*4 + j] = 2.0/(dxv[3]*jacob_vel_surf[6])*Gd2[a]; 
+    for (int a = 0; a < 2; ++a) I[(2 + a)*9 + j] = 2.0/(dxv[3]*jacob_vel_surf[8])*Gd2[a]; 
   } 
   return 4; 
 } 
@@ -38,13 +38,13 @@ GKYL_CU_DH int B_hamil_phase_alpha_quad_vx_1x3v_ser_p1_shared(int tid, int off, 
 GKYL_CU_DH void B_hamil_phase_alpha_quad_vx_1x3v_ser_p1(const double *dxv, const double *jacob_vel_surf, const double *hamil, const double *qmem, double* GKYL_RESTRICT alpha_quad) 
 { 
   double O[8]; 
-  double I[16]; 
-  for (int tid = 0; tid < 4; ++tid) B_hamil_phase_alpha_quad_vx_1x3v_ser_p1_shared(tid, 0, dxv, jacob_vel_surf, hamil, qmem, O, I); 
+  double I[36]; 
+  for (int tid = 0; tid < 9; ++tid) B_hamil_phase_alpha_quad_vx_1x3v_ser_p1_shared(tid, 0, dxv, jacob_vel_surf, hamil, qmem, O, I); 
   for (int i = 0; i < 2; ++i) { 
-    for (int j = 0; j < 4; ++j) { 
+    for (int j = 0; j < 9; ++j) { 
       double alpha = 0.0; 
-      for (int t = 0; t < 4; ++t) alpha += O[t*2 + i]*I[t*4 + j]; 
-      alpha_quad[i*4 + j] += alpha; 
+      for (int t = 0; t < 4; ++t) alpha += O[t*2 + i]*I[t*9 + j]; 
+      alpha_quad[i*9 + j] += alpha; 
     } 
   } 
 } 

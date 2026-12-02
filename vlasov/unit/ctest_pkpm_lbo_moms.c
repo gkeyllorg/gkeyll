@@ -53,7 +53,7 @@ test_moms(int cdim, bool stretched)
 
   struct gkyl_basis cbasis, pbasis;
   gkyl_cart_modal_serendip(&cbasis, cdim, 1);
-  gkyl_cart_modal_tensor_hybrid(&pbasis, cdim, 1);
+  gkyl_cart_modal_ser_hybrid(&pbasis, cdim, 1);
 
   double lower[GKYL_MAX_DIM], upper[GKYL_MAX_DIM];
   int cells[GKYL_MAX_DIM], clo[GKYL_MAX_DIM], cup[GKYL_MAX_DIM];

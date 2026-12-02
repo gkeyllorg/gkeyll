@@ -28,7 +28,7 @@ test_weights(int cdim)
 {
   struct gkyl_basis cbasis, pbasis;
   gkyl_cart_modal_serendip(&cbasis, cdim, 1);
-  gkyl_cart_modal_tensor_hybrid(&pbasis, cdim, 1);
+  gkyl_cart_modal_ser_hybrid(&pbasis, cdim, 1);
   int nc = cbasis.num_basis, np = pbasis.num_basis;
 
   int clo[3] = {1, 1, 1}, cup[3] = {2, 2, 2}, plo[4] = {1, 1, 1, 1}, pup[4] = {2, 2, 2, 2};
