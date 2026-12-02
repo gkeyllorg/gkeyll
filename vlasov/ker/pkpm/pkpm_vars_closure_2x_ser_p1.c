@@ -73,7 +73,7 @@ GKYL_CU_DH int pkpm_vars_closure_2x_ser_p1(double w_lo, double w_up, const doubl
 { 
   // w_lo, w_up:   Velocity domain edges (physical). 
   // jacob_vel_lo, jacob_vel_up: Velocity-space Jacobian of the lowest and of the uppermost velocity cell. 
-  // norm_moms:    Input [M0, M2, M0_G, M1, M3, M1_G, mu (x, y, z)] moments of the normalized distributions (stage state). 
+  // norm_moms:    Input constraint moments [M0, M2, M0_G, M1, mu (x, y, z)] of the normalized distributions (stage state). 
   // rhs_moms:     Input moments of the right-hand sides of the configuration-space pass, same layout. 
   // bvar:         Magnetic field unit vector [bx, by, bz]. 
   // wn:           Raw w-flux values at the 25 w-face nodes [node][PKPM_HS_W_END] (the build of the stored operator). 
@@ -99,12 +99,12 @@ GKYL_CU_DH int pkpm_vars_closure_2x_ser_p1(double w_lo, double w_up, const doubl
   const double *r2 = &rhs_moms[4]; 
   const double *rG = &rhs_moms[8]; 
   const double *r1 = &rhs_moms[12]; 
-  const double *mu0 = &norm_moms[24]; 
-  const double *mu1 = &norm_moms[28]; 
-  const double *mu2 = &norm_moms[32]; 
-  const double *rM0 = &rhs_moms[24]; 
-  const double *rM1 = &rhs_moms[28]; 
-  const double *rM2 = &rhs_moms[32]; 
+  const double *mu0 = &norm_moms[16]; 
+  const double *mu1 = &norm_moms[20]; 
+  const double *mu2 = &norm_moms[24]; 
+  const double *rM0 = &rhs_moms[16]; 
+  const double *rM1 = &rhs_moms[20]; 
+  const double *rM2 = &rhs_moms[24]; 
   const double *b0 = &bvar[0]; 
   const double *b1 = &bvar[4]; 
   const double *b2 = &bvar[8]; 

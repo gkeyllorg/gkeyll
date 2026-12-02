@@ -99,7 +99,7 @@ test_mom_pkpm_diag_calc_1x1v_p1()
     .vel_range = &vm.range,
     .vel_map = vm.map,
     .mass = mass,
-    .is_diag = true,
+    .mom_set = GKYL_MOM_PKPM_DIAG,
     .use_gpu = false,
   });
   TEST_CHECK(mt->num_mom == 8);

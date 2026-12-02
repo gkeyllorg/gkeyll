@@ -845,14 +845,17 @@ struct vm_pkpm_kinetic {
   struct gkyl_array *f_no_J_host; // host copy of f_no_J for I/O
   // The LBO acts on a nodal copy of the distributions: one conversion per stage, and one
   // conversion of its increment back.
-  bool has_nodal_ops; // true if the species has an operator at the nodes: the LBO (CPU runs)
+  bool has_nodal_ops; // true if the species has an operator at the nodes: the LBO
   struct gkyl_array *f_nodal; // distributions in the configuration-nodal, velocity-modal form
   struct gkyl_array *rhs_nodal; // increment of the nodal operator, in the same form
 
   struct vm_pkpm_species_moment moms_diag; // for computing pkpm moments diagnostics
-  // raw moments [M0, M2, M0_G, M1, M3, M1_G, mu (3), m1 (3), m2 (3), n0 (3)] of the normalized
-  // distributions (mass 1): mu, m1, m2 = int (1, w, w^2) M0_perp dw and n0 = int N_perp dw
+  // Raw moments of the normalized distributions (mass 1), with mu, m1, m2 = int (1, w, w^2)
+  // M0_perp dw and n0 = int N_perp dw. nmoms: the moments of the update of the stage state, the
+  // constraint moments [M0, M2, M0_G, M1, mu (3)] followed by the flux moments [M3, M1_G, m1 (3),
+  // m2/2 + n0 (3)]. rhs_nmoms: the constraint moments of the configuration-pass right-hand side.
   struct vm_pkpm_species_moment nmoms;
+  struct vm_pkpm_species_moment rhs_nmoms;
   struct gkyl_array *
     cmoms; // the constraints [M0(F), M1(F), (M2(F) + 2 M0(G))/3, int M0_perp dw (x, y, z)], [1, 0, 1, 0, 0, 0] when the closures hold
   struct gkyl_array *cmoms_host; // host copy for output
@@ -874,7 +877,6 @@ struct vm_pkpm_kinetic {
   struct gkyl_array *closure_step;
   bool closure_from_step; // the stage is the first of a step (set with the moments of the stage)
   struct gkyl_array *closure_step_host; // host copy for output
-  struct gkyl_array *rhs_moms; // moments of the configuration-pass right-hand side (separate scratch)
   struct gkyl_array
     *conf_flux_surf; // stored modal configuration-space kinetic fluxes, [dir][side][block][mode]
   struct gkyl_array *flux_blend; // weight of the label-paired flux of each lower face, [dir]
@@ -3882,12 +3884,12 @@ void vm_pkpm_species_moment_diag_calc(
  * @param app Vlasov app object
  * @param s Species object
  * @param sm Species moment object
- * @param is_diag True for the diagnostic moment set, false for the moments of the update
+ * @param mom_set Set of moments to compute (gkyl_mom_pkpm.h)
  * @param mass Mass factor of the moments (1.0 for the moments of the normalized distributions)
  */
 void vm_pkpm_species_moment_init_mass(
   struct gkyl_vlasov_app *app, struct vlasov_species *s, struct vm_pkpm_species_moment *sm,
-  bool is_diag, double mass
+  enum gkyl_mom_pkpm_set mom_set, double mass
 );
 
 /**
@@ -3896,11 +3898,11 @@ void vm_pkpm_species_moment_init_mass(
  * @param app Vlasov app object
  * @param s Species object
  * @param sm Species moment object
- * @param is_diag True for the diagnostic moment set, false for the moments of the update
+ * @param mom_set Set of moments to compute (gkyl_mom_pkpm.h)
  */
 void vm_pkpm_species_moment_init(
   struct gkyl_vlasov_app *app, struct vlasov_species *s, struct vm_pkpm_species_moment *sm,
-  bool is_diag
+  enum gkyl_mom_pkpm_set mom_set
 );
 
 /**
@@ -3913,20 +3915,6 @@ void vm_pkpm_species_moment_init(
 void vm_pkpm_species_moment_calc(
   const struct vm_pkpm_species_moment *sm, const struct gkyl_range phase_rng,
   const struct gkyl_range conf_rng, const struct gkyl_array *fin
-);
-
-/**
- * Calculate moments of an arbitrary phase-space array into a separate output array.
- *
- * @param sm Species moment object
- * @param phase_rng Phase-space range
- * @param conf_rng Configuration-space range
- * @param fin Input phase-space array
- * @param mout Output moment array
- */
-void vm_pkpm_species_moment_calc_into(
-  const struct vm_pkpm_species_moment *sm, const struct gkyl_range phase_rng,
-  const struct gkyl_range conf_rng, const struct gkyl_array *fin, struct gkyl_array *mout
 );
 
 /**

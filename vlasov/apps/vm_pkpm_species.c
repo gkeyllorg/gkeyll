@@ -31,21 +31,7 @@ vm_pkpm_species_scale_jacobvel(
   const struct gkyl_array *fin, struct gkyl_array *fout
 )
 {
-  int cdim = phase_range->ndim - 1;
-  const struct gkyl_array *jacob_vel = kin->vel_map->jacob_vel_host;
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, phase_range);
-  while (gkyl_range_iter_next(&iter)) {
-    long pidx = gkyl_range_idx(phase_range, iter.idx);
-    const double *jacob_d =
-      gkyl_array_cfetch(jacob_vel, gkyl_range_idx(&kin->local_vel, &iter.idx[cdim]));
-    double fac = divide ? 1.0 / jacob_d[0] : jacob_d[0];
-    const double *fin_d = gkyl_array_cfetch(fin, pidx);
-    double *fout_d = gkyl_array_fetch(fout, pidx);
-    for (int k = 0; k < fin->ncomp; ++k) {
-      fout_d[k] = fac * fin_d[k];
-    }
-  }
+  gkyl_dg_calc_pkpm_vars_scale_jacobvel(phase_range, kin->vel_map, divide, fin, fout);
 }
 
 // Reflecting wall of the distributions on the lower or upper edge of direction dir. The image
@@ -540,11 +526,15 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
 
   int nc = app->basis.num_basis;
   // pkpm moments for diagnostics [rho, M1, p_par, p_perp, q_par, q_perp, r_parpar, r_parperp]
-  vm_pkpm_species_moment_init(app, s, &s->kinetic->pkpm.moms_diag, true);
-  // raw moments of the normalized distributions [F, G, M0_perp, N_perp] (mass 1), the kinetic
-  // coupling moments [p_par, p_perp, q_par, q_perp, s (3), r (3)] formed from them and the
-  // constraints
-  vm_pkpm_species_moment_init_mass(app, s, &s->kinetic->pkpm.nmoms, false, 1.0);
+  vm_pkpm_species_moment_init(app, s, &s->kinetic->pkpm.moms_diag, GKYL_MOM_PKPM_DIAG);
+  // raw moments of the normalized distributions [F, G, M0_perp, N_perp] (mass 1): the moments of
+  // the update of the stage state (constraint moments, then flux moments) and the constraint
+  // moments of the configuration-pass right-hand side; the kinetic coupling moments [p_par,
+  // p_perp, q_par, q_perp, s (3), r (3)] formed from the former and the constraints
+  vm_pkpm_species_moment_init_mass(app, s, &s->kinetic->pkpm.nmoms, GKYL_MOM_PKPM_UPDATE, 1.0);
+  vm_pkpm_species_moment_init_mass(
+    app, s, &s->kinetic->pkpm.rhs_nmoms, GKYL_MOM_PKPM_CONSTRAINT, 1.0
+  );
   s->fluid->pkpm.moms = mkarr(app->use_gpu, 10 * nc, app->local_ext.volume);
   s->fluid->pkpm.moms_no_J = mkarr(app->use_gpu, 10 * nc, app->local_ext.volume);
   s->fluid->pkpm.fluid_no_J = mkarr(app->use_gpu, 5 * nc, app->local_ext.volume);
@@ -596,10 +586,6 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   s->kinetic->pkpm.grad_xi = mkarr(app->use_gpu, cdim * 3 * nc, app->local_ext.volume);
   gkyl_array_clear(s->kinetic->pkpm.grad_xi, 0.0);
   s->fluid->pkpm.scratch = mkarr(app->use_gpu, nc, app->local_ext.volume);
-  s->kinetic->pkpm.rhs_moms = mkarr(
-    app->use_gpu, gkyl_dg_updater_moment_pkpm_num_mom(s->kinetic->pkpm.nmoms.mcalc) * nc,
-    app->local_ext.volume
-  );
   gkyl_array_clear(s->kinetic->pkpm.theta, 0.0);
   s->kinetic->pkpm.num_null_closure = 0;
   s->kinetic->pkpm.closure_cond_min = 1.0;
@@ -884,11 +870,12 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
 
   // The LBO acts at the configuration-space nodes on a nodal copy of the distributions. The BGK
   // operator and the temperature source are weak products and need none.
-  s->kinetic->pkpm.has_nodal_ops = !app->use_gpu &&
-                                   s->kinetic->pkpm.collision_id == GKYL_LBO_COLLISIONS;
+  s->kinetic->pkpm.has_nodal_ops = s->kinetic->pkpm.collision_id == GKYL_LBO_COLLISIONS;
   if (s->kinetic->pkpm.has_nodal_ops) {
-    s->kinetic->pkpm.f_nodal = mkarr(false, s->kinetic->f->ncomp, s->kinetic->local_ext.volume);
-    s->kinetic->pkpm.rhs_nodal = mkarr(false, s->kinetic->f->ncomp, s->kinetic->local_ext.volume);
+    s->kinetic->pkpm.f_nodal =
+      mkarr(app->use_gpu, s->kinetic->f->ncomp, s->kinetic->local_ext.volume);
+    s->kinetic->pkpm.rhs_nodal =
+      mkarr(app->use_gpu, s->kinetic->f->ncomp, s->kinetic->local_ext.volume);
   }
 
   // momentum diffusion, if present, on the position map (orders 2 and 4)
@@ -1269,27 +1256,16 @@ static void
 vm_pkpm_species_coupling_moms(gkyl_vlasov_app *app, struct vlasov_species *species)
 {
   int nc = app->basis.num_basis;
-  // layout of the normalized moments: [M0, M2, M0_G, M1, M3, M1_G, mu (3), m1 (3), m2 (3), n0 (3)]
-  static const int raw[7] = {1, 2, 4, 5, 9, 10, 11}; // M2, M0_G, M3, M1_G, m1 (3)
+  // Layout of the normalized moments: [M0, M2, M0_G, M1, mu (3), M3, M1_G, m1 (3), m2/2 + n0 (3)].
+  // The pressures are p times [M2, M0_G] (entries 1 and 2); the other eight are p times the
+  // flux moments (entries 7 to 14), in their order.
   for (int c = 0; c < 10; ++c) {
-    if (c < 7) {
-      gkyl_dg_mul_op_range(
-        &app->basis, c, species->fluid->pkpm.moms, 2, species->fluid->pkpm.xi, raw[c],
-        species->kinetic->pkpm.nmoms.marr, &app->local_ext
-      );
-    } else {
-      int a = c - 7;
-      gkyl_array_set_offset(
-        species->fluid->pkpm.scratch, 0.5, species->kinetic->pkpm.nmoms.marr, (12 + a) * nc
-      );
-      gkyl_array_accumulate_offset(
-        species->fluid->pkpm.scratch, 1.0, species->kinetic->pkpm.nmoms.marr, (15 + a) * nc
-      );
-      gkyl_dg_mul_op_range(
-        &app->basis, c, species->fluid->pkpm.moms, 2, species->fluid->pkpm.xi, 0,
-        species->fluid->pkpm.scratch, &app->local_ext
-      );
-    }
+    int raw_comp = c < 2 ? c + 1 : c + 5;
+    gkyl_dg_mul_op_range(
+      &app->basis, c, species->fluid->pkpm.moms, 2, species->fluid->pkpm.xi, raw_comp,
+      species->kinetic->pkpm.nmoms.marr, &app->local_ext
+    );
+    // the heat fluxes carry one more factor of xi
     if (c == 2 || c == 3 || c >= 7) {
       gkyl_dg_mul_op_range(
         &app->basis, 0, species->fluid->pkpm.scratch, c, species->fluid->pkpm.moms, 0,
@@ -1554,14 +1530,13 @@ vm_pkpm_species_kinetic_closure(
     gkyl_array_set_offset(kin->pkpm.alpha_0, 1.0, kin->pkpm.closure_step, 0);
     gkyl_array_set_offset(kin->pkpm.c_h, 1.0, kin->pkpm.closure_step, app->basis.num_basis);
   }
-  gkyl_array_clear(kin->pkpm.rhs_moms, 0.0);
-  vm_pkpm_species_moment_calc_into(
-    &kin->pkpm.nmoms, kin->local, app->local, rhs, kin->pkpm.rhs_moms
-  );
+  gkyl_array_clear(kin->pkpm.rhs_nmoms.marr, 0.0);
+  vm_pkpm_species_moment_calc(&kin->pkpm.rhs_nmoms, kin->local, app->local, rhs);
   return gkyl_dg_calc_pkpm_vars_closure(
     kin->pkpm.calc_pkpm_vars, &app->local, &kin->local, kin->vel_map, kin->pkpm.nmoms.marr,
-    kin->pkpm.rhs_moms, app->field->bvar, kin->pkpm.harm_wnode, kin->pkpm.theta, fin, kin->pkpm.c_0,
-    kin->pkpm.alpha_0, kin->pkpm.c_h, kin->pkpm.a_perp, kin->pkpm.vel_flux_surf, kin->cflrate
+    kin->pkpm.rhs_nmoms.marr, app->field->bvar, kin->pkpm.harm_wnode, kin->pkpm.theta, fin,
+    kin->pkpm.c_0, kin->pkpm.alpha_0, kin->pkpm.c_h, kin->pkpm.a_perp, kin->pkpm.vel_flux_surf,
+    kin->cflrate
   );
 }
 
@@ -2540,6 +2515,7 @@ vm_pkpm_species_release(const gkyl_vlasov_app *app, struct vlasov_species *s)
   // release moment data
   vm_pkpm_species_moment_release(app, &s->kinetic->pkpm.moms_diag);
   vm_pkpm_species_moment_release(app, &s->kinetic->pkpm.nmoms);
+  vm_pkpm_species_moment_release(app, &s->kinetic->pkpm.rhs_nmoms);
 
   // release pkpm arrays data and updaters
   gkyl_array_release(s->fluid->pkpm.u);
@@ -2560,7 +2536,6 @@ vm_pkpm_species_release(const gkyl_vlasov_app *app, struct vlasov_species *s)
   if (app->use_gpu) {
     gkyl_array_release(s->kinetic->pkpm.cmoms_host);
   }
-  gkyl_array_release(s->kinetic->pkpm.rhs_moms);
   gkyl_array_release(s->kinetic->pkpm.conf_flux_surf);
   gkyl_array_release(s->kinetic->pkpm.flux_blend);
   gkyl_array_release(s->kinetic->pkpm.rate_surf);

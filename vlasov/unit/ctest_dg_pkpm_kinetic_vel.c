@@ -773,10 +773,10 @@ test_edge_flux_exact(int cdim)
     .vel_range = &s.vlocal,
     .vel_map = s.vel_map,
     .mass = 1.0,
-    .is_diag = false,
+    .mom_set = GKYL_MOM_PKPM_CONSTRAINT,
     .use_gpu = false,
   });
-  struct gkyl_array *moms = mkarr(18 * nc, s.clocal_ext.volume), *rhs_moms = mkarr(18 * nc, s.clocal_ext.volume);
+  struct gkyl_array *moms = mkarr(7 * nc, s.clocal_ext.volume), *rhs_moms = mkarr(7 * nc, s.clocal_ext.volume);
   gkyl_array_clear(moms, 0.0);
   gkyl_array_clear(rhs_moms, 0.0);
   gkyl_dg_updater_moment_pkpm_advance(mcalc, &s.plocal, &s.clocal, s.f, moms);
@@ -956,7 +956,7 @@ test_vel_vol(int cdim)
   teardown(&s);
 }
 
-// Largest perpendicular part of int M0_perp dw (moments mom, components 6-8) at the 2^cdim
+// Largest perpendicular part of int M0_perp dw (constraint moments mom, components 4-6) at the 2^cdim
 // Gauss-Legendre nodes of cell cidx, where b is a unit vector.
 static double
 perp_moment_max(struct test_setup *s, long cidx, const struct gkyl_array *mom)
@@ -976,7 +976,7 @@ perp_moment_max(struct test_setup *s, long cidx, const struct gkyl_array *mom)
     }
     for (int a = 0; a < 3; ++a) {
       bq[a] = s->cbasis.eval_expand(z, &b[a * nc]);
-      mq[a] = s->cbasis.eval_expand(z, &m[(6 + a) * nc]);
+      mq[a] = s->cbasis.eval_expand(z, &m[(4 + a) * nc]);
     }
     pkpm_harm_perp(bq, mq, mp);
     mx = fmax(mx, sqrt(pkpm_harm_dot(mp, mp)));
@@ -1071,11 +1071,11 @@ test_m1_invariant_vmap(int cdim, evalf_t vmap)
     .vel_range = &s.vlocal,
     .vel_map = s.vel_map,
     .mass = mass,
-    .is_diag = false,
+    .mom_set = GKYL_MOM_PKPM_CONSTRAINT,
     .use_gpu = false,
   });
-  struct gkyl_array *moms = mkarr(18 * nc, s.clocal_ext.volume);
-  struct gkyl_array *rhs_moms = mkarr(18 * nc, s.clocal_ext.volume);
+  struct gkyl_array *moms = mkarr(7 * nc, s.clocal_ext.volume);
+  struct gkyl_array *rhs_moms = mkarr(7 * nc, s.clocal_ext.volume);
   gkyl_array_clear(moms, 0.0);
   gkyl_array_clear(rhs_moms, 0.0);
   gkyl_dg_updater_moment_pkpm_advance(mcalc, &s.plocal, &s.clocal, s.f, moms);
@@ -1286,11 +1286,11 @@ test_edge_closure(int cdim)
     .vel_range = &s.vlocal,
     .vel_map = s.vel_map,
     .mass = 1.0,
-    .is_diag = false,
+    .mom_set = GKYL_MOM_PKPM_CONSTRAINT,
     .use_gpu = false,
   });
-  struct gkyl_array *moms = mkarr(18 * nc, s.clocal_ext.volume), *rhs_moms = mkarr(18 * nc, s.clocal_ext.volume);
-  struct gkyl_array *b_moms = mkarr(18 * nc, s.clocal_ext.volume);
+  struct gkyl_array *moms = mkarr(7 * nc, s.clocal_ext.volume), *rhs_moms = mkarr(7 * nc, s.clocal_ext.volume);
+  struct gkyl_array *b_moms = mkarr(7 * nc, s.clocal_ext.volume);
   gkyl_array_clear(moms, 0.0);
   gkyl_dg_updater_moment_pkpm_advance(mcalc, &s.plocal, &s.clocal, s.f, moms);
   struct gkyl_dg_calc_pkpm_vars *vars = gkyl_dg_calc_pkpm_vars_inew(&(struct gkyl_dg_calc_pkpm_vars_inp){

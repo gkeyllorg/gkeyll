@@ -1,5 +1,7 @@
 /* -*- c++ -*- */
 
+#include <cassert>
+
 extern "C" {
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
@@ -12,6 +14,10 @@ extern "C" {
 #include <gkyl_rect_grid.h>
 #include <gkyl_util.h>
 }
+
+// Largest number of components (moments x configuration basis functions) of a moment type
+// the advance kernel holds per thread; the constructor asserts that the moment type fits.
+#define MOM_CALC_CU_MAX_COMP 96
 
 __global__ static void
 gkyl_mom_calc_bcorr_advance_cu_ker(
@@ -30,8 +36,8 @@ gkyl_mom_calc_bcorr_advance_cu_ker(
 
     long lincP = gkyl_range_idx(&vel_rng, pidx);
     const double *fptr = (const double *)gkyl_array_cfetch(fin, lincP);
-    double momLocal[96]; // hard-coded to max confBasis.num_basis (3x p=3 Ser) for now.
-    for (unsigned int k = 0; k < 96; ++k) {
+    double momLocal[MOM_CALC_CU_MAX_COMP];
+    for (unsigned int k = 0; k < MOM_CALC_CU_MAX_COMP; ++k) {
       momLocal[k] = 0.0;
     }
 
@@ -104,6 +110,7 @@ gkyl_mom_calc_bcorr_cu_dev_new(const struct gkyl_rect_grid *grid, const struct g
   gkyl_mom_calc_bcorr *up = (gkyl_mom_calc_bcorr *)gkyl_malloc(sizeof(gkyl_mom_calc_bcorr));
   up->grid = *grid;
 
+  assert(momt->num_mom * momt->num_config <= MOM_CALC_CU_MAX_COMP);
   struct gkyl_mom_type *mt = gkyl_mom_type_acquire(momt);
   up->momt = mt->on_dev;
 

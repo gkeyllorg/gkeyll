@@ -11,6 +11,11 @@ void
 gkyl_lbo_pkpm_nodal_free(const struct gkyl_ref_count *ref)
 {
   struct gkyl_dg_eqn *base = container_of(ref, struct gkyl_dg_eqn, ref_count);
+  if (gkyl_dg_eqn_is_cu_dev(base)) {
+    // free inner on_dev object
+    struct dg_lbo_pkpm_nodal *lbo_cu = container_of(base->on_dev, struct dg_lbo_pkpm_nodal, eqn);
+    gkyl_cu_free(lbo_cu);
+  }
   struct dg_lbo_pkpm_nodal *lbo = container_of(base, struct dg_lbo_pkpm_nodal, eqn);
   gkyl_array_release(lbo->nu);
   gkyl_array_release(lbo->prim_moms);
@@ -18,37 +23,44 @@ gkyl_lbo_pkpm_nodal_free(const struct gkyl_ref_count *ref)
   gkyl_free(lbo);
 }
 
-struct gkyl_dg_eqn *
-gkyl_dg_lbo_pkpm_nodal_inew(const struct gkyl_dg_lbo_pkpm_nodal_inp *inp)
+void
+dg_lbo_pkpm_nodal_setup(struct dg_lbo_pkpm_nodal *lbo, const struct gkyl_dg_lbo_pkpm_nodal_inp *inp)
 {
   const struct gkyl_basis *cbasis = inp->conf_basis, *pbasis = inp->phase_basis;
-  assert(!inp->use_gpu);
   assert(
     (cbasis->b_type == GKYL_BASIS_MODAL_SERENDIPITY || cbasis->b_type == GKYL_BASIS_MODAL_TENSOR) &&
     cbasis->poly_order == 1
   );
   assert(pbasis->b_type == GKYL_BASIS_MODAL_SER_HYBRID);
 
-  struct dg_lbo_pkpm_nodal *lbo = gkyl_malloc(sizeof(struct dg_lbo_pkpm_nodal));
-
-  int cdim = cbasis->ndim, vdim = pbasis->ndim - cbasis->ndim;
-  lbo->cdim = cdim;
+  lbo->cdim = cbasis->ndim;
+  lbo->vdim = pbasis->ndim - cbasis->ndim;
   lbo->num_nodes = cbasis->num_basis;
   lbo->num_vel_basis = pbasis->num_basis / cbasis->num_basis;
   lbo->stride = pbasis->num_basis;
   double w_lower, w_upper;
   pkpm_vel_map_bounds(inp->vel_map, &w_lower, &w_upper);
   lbo->vMaxSq = w_upper * w_upper;
+  lbo->eqn.num_equations = PKPM_DIST_NUM_BLOCKS;
+  lbo->conf_range = *inp->conf_range;
+}
+
+struct gkyl_dg_eqn *
+gkyl_dg_lbo_pkpm_nodal_inew(const struct gkyl_dg_lbo_pkpm_nodal_inp *inp)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (inp->use_gpu) {
+    return gkyl_dg_lbo_pkpm_nodal_cu_dev_inew(inp);
+  }
+#endif
+  struct dg_lbo_pkpm_nodal *lbo = gkyl_malloc(sizeof(struct dg_lbo_pkpm_nodal));
+  dg_lbo_pkpm_nodal_setup(lbo, inp);
   lbo->vel_map = pkpm_vel_map_host(inp->vel_range, inp->vel_map);
 
-  lbo->eqn.num_equations = PKPM_DIST_NUM_BLOCKS;
   lbo->eqn.vol_term = vol;
   lbo->eqn.surf_term = surf;
   lbo->eqn.boundary_surf_term = boundary_surf;
-
-  lbo->vol = lbo_pkpm_nodal_vol_kernels.kernels[vdim - 1];
-  lbo->surf = lbo_pkpm_nodal_surf_vpar_kernels.kernels[vdim - 1];
-  lbo->boundary_surf = lbo_pkpm_nodal_boundary_surf_vpar_kernels.kernels[vdim - 1];
+  dg_lbo_pkpm_nodal_choose_kernels(lbo);
 
   // ensure non-NULL pointers
   assert(lbo->vol);
@@ -57,7 +69,6 @@ gkyl_dg_lbo_pkpm_nodal_inew(const struct gkyl_dg_lbo_pkpm_nodal_inp *inp)
 
   lbo->nu = gkyl_array_acquire(inp->nu);
   lbo->prim_moms = gkyl_array_acquire(inp->prim_moms);
-  lbo->conf_range = *inp->conf_range;
 
   lbo->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(lbo->eqn.flags);
@@ -66,3 +77,14 @@ gkyl_dg_lbo_pkpm_nodal_inew(const struct gkyl_dg_lbo_pkpm_nodal_inp *inp)
 
   return &lbo->eqn;
 }
+
+#ifndef GKYL_HAVE_CUDA
+
+struct gkyl_dg_eqn *
+gkyl_dg_lbo_pkpm_nodal_cu_dev_inew(const struct gkyl_dg_lbo_pkpm_nodal_inp *inp)
+{
+  assert(false);
+  return 0;
+}
+
+#endif

@@ -4,6 +4,7 @@
 
 #include <math.h>
 
+#include <gkyl_dg_lbo_pkpm_nodal.h>
 #include <gkyl_lbo_pkpm_nodal_kernels.h>
 #include <gkyl_pkpm_layout.h>
 #include <gkyl_pkpm_vel_map_priv.h>
@@ -58,6 +59,7 @@ GKYL_CU_D static const gkyl_dg_lbo_pkpm_nodal_boundary_surf_kern_list
 struct dg_lbo_pkpm_nodal {
   struct gkyl_dg_eqn eqn; // Base object
   int cdim; // Config-space dimensions
+  int vdim; // Velocity-space dimensions
   int num_nodes; // nodes per configuration-space cell
   int num_vel_basis; // velocity modes at each node
   int stride; // offset between the blocks of a cell (number of phase-space basis functions)
@@ -73,6 +75,26 @@ struct dg_lbo_pkpm_nodal {
 };
 
 void gkyl_lbo_pkpm_nodal_free(const struct gkyl_ref_count *ref);
+
+/**
+ * Sizes and constants of the equation object (shared by the host and device constructors); the
+ * terms, the kernels, the velocity map and the arrays are not set.
+ *
+ * @param lbo Equation object to fill.
+ * @param inp Input parameters.
+ */
+void dg_lbo_pkpm_nodal_setup(
+  struct dg_lbo_pkpm_nodal *lbo, const struct gkyl_dg_lbo_pkpm_nodal_inp *inp
+);
+
+// Set the kernels of the equation object (the device copy sets its own in a device kernel).
+GKYL_CU_D static void
+dg_lbo_pkpm_nodal_choose_kernels(struct dg_lbo_pkpm_nodal *lbo)
+{
+  lbo->vol = lbo_pkpm_nodal_vol_kernels.kernels[lbo->vdim - 1];
+  lbo->surf = lbo_pkpm_nodal_surf_vpar_kernels.kernels[lbo->vdim - 1];
+  lbo->boundary_surf = lbo_pkpm_nodal_boundary_surf_vpar_kernels.kernels[lbo->vdim - 1];
+}
 
 // The operator acts at a node only if its thermal speed squared is positive and inside the grid.
 GKYL_CU_DH static inline bool

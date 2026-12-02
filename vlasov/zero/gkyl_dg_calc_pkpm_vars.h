@@ -90,9 +90,9 @@ void gkyl_dg_calc_pkpm_vars_in_cell_grad(
  * @param phase_range   Phase-space range (its velocity extent locates the edge cells)
  * @param vel_map       Velocity map of the normalized velocity (the physical ends of the grid,
  *                      the Jacobians of the edge cells, the extent and width of every cell)
- * @param norm_moms     Raw moments [M0, M2, M0_G, M1, M3, M1_G, int M0_perp dw] of the normalized
- *                      distributions
- * @param rhs_moms      The same moments of the configuration-pass right-hand side
+ * @param norm_moms     Moments of the normalized distributions, the constraint moments [M0, M2,
+ *                      M0_G, M1, int M0_perp dw] first (either set of the update)
+ * @param rhs_moms      Constraint moments of the configuration-pass right-hand side
  * @param bvar          Magnetic field unit vector
  * @param wnode         Raw w-flux values at the w-face nodes (gkyl_dg_pkpm_harm_vol_coef)
  * @param theta         T_perp/T
@@ -166,12 +166,28 @@ void gkyl_dg_calc_pkpm_vars_int(
  * @param up          Updater (not used)
  * @param conf_range  Configuration space range
  * @param num_basis   Number of configuration basis functions
- * @param norm_moms   Input normalized moments (at least 9 expansions per cell)
+ * @param norm_moms   Input moments, the constraint moments [M0, M2, M0_G, M1, int M0_perp dw] first
  * @param constraints Output constraints (6 expansions per cell)
  */
 void gkyl_dg_calc_pkpm_vars_constraints(
   struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range, int num_basis,
   const struct gkyl_array *norm_moms, struct gkyl_array *constraints
+);
+
+/**
+ * Multiply (or divide) every expansion of a phase-space array by the velocity-space Jacobian of
+ * its velocity cell, which is constant in the cell: the stored distributions carry it. The
+ * arrays are on the host or on the device (of a velocity map created on the device).
+ *
+ * @param phase_range Phase-space range of the cells to scale
+ * @param vel_map     Velocity map of the normalized velocity
+ * @param divide      True to divide by the Jacobian, false to multiply by it
+ * @param fin         Input array (any number of expansions per cell)
+ * @param fout        Output array (may be fin)
+ */
+void gkyl_dg_calc_pkpm_vars_scale_jacobvel(
+  const struct gkyl_range *phase_range, const struct gkyl_vlasov_velocity_map *vel_map, bool divide,
+  const struct gkyl_array *fin, struct gkyl_array *fout
 );
 
 /**
@@ -258,7 +274,7 @@ void gkyl_dg_calc_pkpm_vars_positivity(
  * @param up          Updater for computing pkpm variables
  * @param conf_range  Configuration space range for indexing norm_moms
  * @param phase_range Phase space range to operate on
- * @param norm_moms   Input raw moments [M0, M2, M0_G, ...] of f (mass 1)
+ * @param norm_moms   Input moments [M0, M2, M0_G, ...] of f (mass 1)
  * @param f           Input distributions [F, G, ...]
  * @param fbar        Output rescaled distributions [F, G]
  * @return Number of nodes where M0 <= 0 or M0_G <= 0 in this call
@@ -359,6 +375,10 @@ void gkyl_dg_calc_pkpm_vars_int_cu(
 void gkyl_dg_calc_pkpm_vars_constraints_cu(
   struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range, int num_basis,
   const struct gkyl_array *norm_moms, struct gkyl_array *constraints
+);
+void gkyl_dg_calc_pkpm_vars_scale_jacobvel_cu(
+  const struct gkyl_range *phase_range, const struct gkyl_vlasov_velocity_map *vel_map, bool divide,
+  const struct gkyl_array *fin, struct gkyl_array *fout
 );
 int gkyl_dg_calc_pkpm_vars_grad_ln_n_cu(
   struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,

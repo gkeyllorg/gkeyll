@@ -43,6 +43,15 @@ struct gkyl_dg_conf_nodal_inp {
 struct gkyl_dg_conf_nodal *gkyl_dg_conf_nodal_inew(const struct gkyl_dg_conf_nodal_inp *inp);
 
 /**
+ * Create the updater on NV-GPU: it converts arrays on the device, and arrays on the host as the
+ * host updater does. See the inew method for documentation.
+ *
+ * @param inp Input parameters defined in gkyl_dg_conf_nodal_inp struct.
+ * @return New updater pointer.
+ */
+struct gkyl_dg_conf_nodal *gkyl_dg_conf_nodal_cu_dev_inew(const struct gkyl_dg_conf_nodal_inp *inp);
+
+/**
  * Convert configuration-space expansions to their node values.
  *
  * @param up Updater.

@@ -57,6 +57,16 @@ struct gkyl_dg_pkpm_remap_flux_surf *gkyl_dg_pkpm_remap_flux_surf_inew(
 );
 
 /**
+ * Create the updater on NV-GPU. See the inew method for documentation.
+ *
+ * @param inp Input parameters defined in gkyl_dg_pkpm_remap_flux_surf_inp struct.
+ * @return Pointer to the updater.
+ */
+struct gkyl_dg_pkpm_remap_flux_surf *gkyl_dg_pkpm_remap_flux_surf_cu_dev_inew(
+  const struct gkyl_dg_pkpm_remap_flux_surf_inp *inp
+);
+
+/**
  * Compute the face fluxes and time-step rates. A face with a nonpositive trace of rho or xi at
  * any node, where the frame map does not exist, has blend = 1.
  *
@@ -85,6 +95,20 @@ struct gkyl_dg_pkpm_remap_flux_surf *gkyl_dg_pkpm_remap_flux_surf_inew(
  * @param blend Output weight of the label-paired flux of the lower face per direction, [dir].
  */
 void gkyl_dg_pkpm_remap_flux_surf_advance(
+  struct gkyl_dg_pkpm_remap_flux_surf *up, const struct gkyl_range *conf_range,
+  const struct gkyl_range *conf_range_ext, const struct gkyl_range *phase_range,
+  const struct gkyl_range *phase_range_ext, const struct gkyl_array *bvar,
+  const struct gkyl_array *fluid, const struct gkyl_array *u, const struct gkyl_array *xi,
+  const struct gkyl_array *theta, const struct gkyl_array *fin, struct gkyl_array *conf_flux_surf,
+  struct gkyl_array *fluid_flux_surf, struct gkyl_array *rate_surf_f,
+  struct gkyl_array *rate_surf_fluid, struct gkyl_array *cflrate_f,
+  struct gkyl_array *cflrate_fluid, struct gkyl_array *blend
+);
+/**
+ * Compute the face fluxes and time-step rates on NV-GPU. See the advance method for the
+ * documentation of the arguments, which are the same.
+ */
+void gkyl_dg_pkpm_remap_flux_surf_advance_cu(
   struct gkyl_dg_pkpm_remap_flux_surf *up, const struct gkyl_range *conf_range,
   const struct gkyl_range *conf_range_ext, const struct gkyl_range *phase_range,
   const struct gkyl_range *phase_range_ext, const struct gkyl_array *bvar,

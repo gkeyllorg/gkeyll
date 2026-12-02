@@ -1,18 +1,26 @@
 #include <assert.h>
 
 #include <gkyl_alloc.h>
+#include <gkyl_alloc_flags_priv.h>
 #include <gkyl_dg_conf_nodal.h>
 #include <gkyl_dg_conf_nodal_priv.h>
 
-// Apply a per-expansion kernel to every block of every cell of the range.
+// Apply a conversion to every block of every cell of the range.
 static void
 dg_conf_nodal_apply(
-  dg_conf_nodal_kern_t kernel, int num_basis, const struct gkyl_range *range,
+  const struct gkyl_dg_conf_nodal *up, enum dg_conf_nodal_op op, const struct gkyl_range *range,
   const struct gkyl_array *fin, struct gkyl_array *fout
 )
 {
+  dg_conf_nodal_kern_t kernel = dg_conf_nodal_op_kernel(up, op);
+  int num_basis = dg_conf_nodal_op_num_basis(up, op);
   assert(kernel);
   assert(fin->ncomp == fout->ncomp && fin->ncomp % num_basis == 0);
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(fout)) {
+    return dg_conf_nodal_apply_cu(up, op, range, fin, fout);
+  }
+#endif
   int num_blocks = fin->ncomp / num_basis;
 
   struct gkyl_range_iter iter;
@@ -27,35 +35,42 @@ dg_conf_nodal_apply(
   }
 }
 
-struct gkyl_dg_conf_nodal *
-gkyl_dg_conf_nodal_inew(const struct gkyl_dg_conf_nodal_inp *inp)
+void
+dg_conf_nodal_setup(struct gkyl_dg_conf_nodal *up, const struct gkyl_dg_conf_nodal_inp *inp)
 {
-  assert(!inp->use_gpu);
   assert(
     (inp->conf_basis->b_type == GKYL_BASIS_MODAL_SERENDIPITY ||
      inp->conf_basis->b_type == GKYL_BASIS_MODAL_TENSOR) &&
     inp->conf_basis->poly_order == 1
   );
-
-  struct gkyl_dg_conf_nodal *up = gkyl_malloc(sizeof(*up));
-  int cdim = inp->conf_basis->ndim;
+  up->cdim = inp->conf_basis->ndim;
+  up->vdim = 0;
   up->num_conf_basis = inp->conf_basis->num_basis;
-  up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_kernels.kernels[cdim - 1];
-  up->conf_to_modal = dg_conf_nodal_conf_to_modal_kernels.kernels[cdim - 1];
-
   up->num_phase_basis = 0;
-  up->phase_to_nodal = 0;
-  up->phase_to_modal = 0;
   if (inp->phase_basis) {
     assert(
       inp->phase_basis->b_type == GKYL_BASIS_MODAL_SER_HYBRID && inp->phase_basis->poly_order == 1
     );
-    int vdim = inp->phase_basis->ndim - cdim;
+    up->vdim = inp->phase_basis->ndim - up->cdim;
     up->num_phase_basis = inp->phase_basis->num_basis;
-    up->phase_to_nodal = dg_conf_nodal_phase_to_nodal_kernels[cdim - 1].kernels[vdim - 1];
-    up->phase_to_modal = dg_conf_nodal_phase_to_modal_kernels[cdim - 1].kernels[vdim - 1];
-    assert(up->phase_to_nodal && up->phase_to_modal);
   }
+  dg_conf_nodal_choose_kernels(up);
+  assert(up->vdim == 0 || (up->phase_to_nodal && up->phase_to_modal));
+}
+
+struct gkyl_dg_conf_nodal *
+gkyl_dg_conf_nodal_inew(const struct gkyl_dg_conf_nodal_inp *inp)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (inp->use_gpu) {
+    return gkyl_dg_conf_nodal_cu_dev_inew(inp);
+  }
+#endif
+  struct gkyl_dg_conf_nodal *up = gkyl_malloc(sizeof(*up));
+  dg_conf_nodal_setup(up, inp);
+  up->flags = 0;
+  GKYL_CLEAR_CU_ALLOC(up->flags);
+  up->on_dev = up; // self-reference on host
   return up;
 }
 
@@ -65,7 +80,7 @@ gkyl_dg_conf_nodal_conf_to_nodal(
   const struct gkyl_array *fmodal, struct gkyl_array *fnodal
 )
 {
-  dg_conf_nodal_apply(up->conf_to_nodal, up->num_conf_basis, conf_range, fmodal, fnodal);
+  dg_conf_nodal_apply(up, DG_CONF_NODAL_CONF_TO_NODAL, conf_range, fmodal, fnodal);
 }
 
 void
@@ -74,7 +89,7 @@ gkyl_dg_conf_nodal_conf_to_modal(
   const struct gkyl_array *fnodal, struct gkyl_array *fmodal
 )
 {
-  dg_conf_nodal_apply(up->conf_to_modal, up->num_conf_basis, conf_range, fnodal, fmodal);
+  dg_conf_nodal_apply(up, DG_CONF_NODAL_CONF_TO_MODAL, conf_range, fnodal, fmodal);
 }
 
 void
@@ -83,7 +98,7 @@ gkyl_dg_conf_nodal_phase_to_nodal(
   const struct gkyl_array *fmodal, struct gkyl_array *fnodal
 )
 {
-  dg_conf_nodal_apply(up->phase_to_nodal, up->num_phase_basis, phase_range, fmodal, fnodal);
+  dg_conf_nodal_apply(up, DG_CONF_NODAL_PHASE_TO_NODAL, phase_range, fmodal, fnodal);
 }
 
 void
@@ -92,11 +107,34 @@ gkyl_dg_conf_nodal_phase_to_modal_accumulate(
   const struct gkyl_array *fnodal, struct gkyl_array *fmodal
 )
 {
-  dg_conf_nodal_apply(up->phase_to_modal, up->num_phase_basis, phase_range, fnodal, fmodal);
+  dg_conf_nodal_apply(up, DG_CONF_NODAL_PHASE_TO_MODAL, phase_range, fnodal, fmodal);
 }
 
 void
 gkyl_dg_conf_nodal_release(struct gkyl_dg_conf_nodal *up)
 {
+  if (GKYL_IS_CU_ALLOC(up->flags)) {
+    gkyl_cu_free(up->on_dev);
+  }
   gkyl_free(up);
 }
+
+#ifndef GKYL_HAVE_CUDA
+
+struct gkyl_dg_conf_nodal *
+gkyl_dg_conf_nodal_cu_dev_inew(const struct gkyl_dg_conf_nodal_inp *inp)
+{
+  assert(false);
+  return 0;
+}
+
+void
+dg_conf_nodal_apply_cu(
+  const struct gkyl_dg_conf_nodal *up, enum dg_conf_nodal_op op, const struct gkyl_range *range,
+  const struct gkyl_array *fin, struct gkyl_array *fout
+)
+{
+  assert(false);
+}
+
+#endif

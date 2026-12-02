@@ -7,6 +7,7 @@
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_conf_nodal_priv.h>
+#include <gkyl_dg_pkpm_remap_flux_surf.h>
 #include <gkyl_pkpm_harm_coeffs.h>
 #include <gkyl_pkpm_layout.h>
 #include <gkyl_pkpm_remap_flux_kernels.h>
@@ -180,7 +181,45 @@ struct gkyl_dg_pkpm_remap_flux_surf {
   double *node_Y; // Blocks in the face frame, [side][slot][mode][block] (slot 0: zero).
   double *node_P; // Projection of the face-frame flux, [side][slot][mode][block].
   double *node_cell; // Cell coordinate of each slot (PKPM_RF_CELL_*), [side][slot].
+
+  // Device version. The host copy keeps the device pointers to release them; the device copy has
+  // its tables in tables_dev and its workspace of the faces of one launch in buffer_dev.
+  double *tables_dev; // Tables of doubles of the device copy, in one allocation.
+  int *line_upper_dev; // line_upper of the device copy.
+  double *buffer_dev; // Workspace of the faces of one launch, [face][doubles of a face].
+  long num_buffer_faces; // Faces the workspace holds (the most one launch computes).
+
+  uint32_t flags;
+  struct gkyl_dg_pkpm_remap_flux_surf *on_dev; // pointer to itself or device data
 };
+
+/**
+ * Sizes and tables of the updater (shared by the host and device constructors); the kernels and
+ * the workspace are not set.
+ *
+ * @param up Updater to fill.
+ * @param inp Input parameters.
+ */
+void dg_pkpm_remap_flux_surf_setup(
+  struct gkyl_dg_pkpm_remap_flux_surf *up, const struct gkyl_dg_pkpm_remap_flux_surf_inp *inp
+);
+
+// Set the kernels of the updater (the device copy sets its own in a device kernel).
+GKYL_CU_D static void
+dg_pkpm_remap_flux_surf_choose_kernels(struct gkyl_dg_pkpm_remap_flux_surf *up)
+{
+  int cdim = up->cdim;
+  up->to_face = ser_pkpm_remap_flux_to_face_kernels[cdim - 1];
+  for (int d = 0; d < cdim; ++d) {
+    up->trace[d] = ser_pkpm_remap_flux_trace_kernels[cdim - 1].kernels[d];
+    up->interval[d] = pkpm_remap_flux_interval_kernels[d];
+    up->from_face[d] = ser_pkpm_remap_flux_from_face_kernels[cdim - 1].kernels[d];
+    up->label[d] = pkpm_remap_flux_label_kernels[d];
+    up->store[d] = ser_pkpm_remap_flux_store_kernels[cdim - 1].kernels[d];
+  }
+  up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_kernels.kernels[cdim - 1];
+  up->conf_to_modal = dg_conf_nodal_conf_to_modal_kernels.kernels[cdim - 1];
+}
 
 // Value at the node of a p=1 field from its modal coefficients.
 GKYL_CU_DH static inline double
