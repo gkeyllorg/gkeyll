@@ -298,7 +298,7 @@ struct gk_collisionless {
  
       // Methods chosen at runtime.
       void (*flux_func)(gkyl_gyrokinetic_app *app, struct gk_species *species,
-        struct gk_collisionless *gkcls, const struct gkyl_array *fin);
+        struct gk_collisionless *gkcls, const struct gkyl_array *fin, struct gkyl_array *cflrate);
     };
     // Neutral (Vlasov) species ............................................ //
     struct {

@@ -3,14 +3,14 @@
 
 static void
 gk_species_collisionless_flux_disabled(gkyl_gyrokinetic_app *app, struct gk_species *species,
-  struct gk_collisionless *gkcls, const struct gkyl_array *fin)
+  struct gk_collisionless *gkcls, const struct gkyl_array *fin, struct gkyl_array *cflrate)
 {
   // Do nothing.
 }
 
 static void
 gk_species_collisionless_flux_enabled(gkyl_gyrokinetic_app *app, struct gk_species *species,
-  struct gk_collisionless *gkcls, const struct gkyl_array *fin)
+  struct gk_collisionless *gkcls, const struct gkyl_array *fin, struct gkyl_array *cflrate)
 {
   // Compute the surface expansion of the phase space flux
   // Note: Each cell stores the *lower* surface expansions of the 
@@ -20,7 +20,7 @@ gk_species_collisionless_flux_enabled(gkyl_gyrokinetic_app *app, struct gk_speci
   // where they are not defined.
   gkyl_gk_collisionless_flux_surf(gkcls->surf_flux_op, 
     &app->local, &species->local, &app->local_ext, &species->local_ext, 
-    species->gyro_phi, fin, gkcls->flux_surf, species->cflrate);
+    species->gyro_phi, fin, gkcls->flux_surf, cflrate);
 }
 
 static void
@@ -35,7 +35,10 @@ gk_species_collisionless_rhs_enabled(gkyl_gyrokinetic_app *app, struct gk_specie
 {
   struct timespec wst = gkyl_wall_clock();
 
-  gkcls->flux_func(app, species, gkcls, fin);
+  // Accumulate the CFL rate of the surface fluxes onto the same array as the
+  // rest of the terms, so it is included in the dt of whichever set of terms
+  // (all, or only those stepped with SSP-RK) this df/dt is being computed for.
+  gkcls->flux_func(app, species, gkcls, fin, cflrate);
 
   gkyl_dg_updater_gyrokinetic_advance(gkcls->slvr, &species->local, fin, cflrate, rhs);
 
@@ -171,7 +174,7 @@ void
 gk_species_collisionless_flux(gkyl_gyrokinetic_app *app, struct gk_species *species,
   struct gk_collisionless *gkcls, const struct gkyl_array *fin)
 {
-  gkcls->flux_func(app, species, gkcls, fin);
+  gkcls->flux_func(app, species, gkcls, fin, species->cflrate);
 }
 
 void
