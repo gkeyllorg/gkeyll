@@ -281,7 +281,8 @@ gk_field_fem_projection_par_apar_iwl_2x(
 }
 
 // Project the DG Apar onto the parallel FEM basis to make it continuous
-// along z with a LCFS: twistshift in the core (same as phi), free ends in the SOL.
+// along z with a LCFS: twistshift in the core and the boundary values of the DG
+// Apar at the SOL ends (both same as phi).
 static void
 gk_field_fem_projection_par_apar_iwl_3x(
   gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *arr_dg,
@@ -880,9 +881,7 @@ gk_field_fem_new_2x3x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
   if (gkf->is_em) {
     // Compute the weights in front of the laplacian operator (metric x 1/mu0)
     for (int i = 0; i < app->cdim - 2 / app->cdim; i++) {
-      gkyl_array_set_offset(
-        gkf->lapWeightAmpere, 1.0 / gkf->mu0, Jgij[i], i * app->basis.num_basis
-      );
+      gkyl_array_set_offset(gkf->lapWeightAmpere, 1.0 / gkf->mu0, Jgij[i], i * app->basis.num_basis);
     }
     gkyl_array_set(gkf->apar_energy_fac, -0.5, gkf->lapWeightAmpere);
   }
@@ -1122,7 +1121,7 @@ gk_field_fem_new_2x3x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
         app->use_gpu
       );
       gkf->fem_apar_parproj_sol = gkyl_fem_parproj_new(
-        &app->global_sol, &app->grid, &app->basis, GKYL_FEM_PARPROJ_NONE, 0, 0, 0, app->use_gpu
+        &app->global_sol, &app->grid, &app->basis, GKYL_FEM_PARPROJ_DIRICHLET_SKIN, 0, 0, 0, app->use_gpu
       );
     } else {
       // Periodic along z unless the parallel direction is not periodic (twist-shift below).
