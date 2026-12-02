@@ -19,38 +19,6 @@
 #include <assert.h>
 #include <time.h>
 
-/**
- * Create the objects of the FLR model of a species (chosen in the field input), i.e. its
- * gyroaveraged potential and density and the potential and magnetic field amplitude of its
- * Hamiltonian, and set the pointers to the functions that compute them. Call after the density
- * moment of the species is created.
- *
- * @param app Gyrokinetic app.
- * @param gks Species.
- */
-void gk_species_flr_new(gkyl_gyrokinetic_app *app, struct gk_species *gks);
-
-/**
- * Release the objects of the FLR model of a species.
- *
- * @param app Gyrokinetic app.
- * @param gks Species.
- */
-void gk_species_flr_release(const gkyl_gyrokinetic_app *app, const struct gk_species *gks);
-
-/**
- * Create the gyroaveraged particle flow (m1_gyroavg), A_parallel and its time derivative
- * (gyro_apar, gyro_apardot) of a kinetic species, and set the pointers to the functions that
- * compute them. With electromagnetic fields the FLR model gyroaverages them in each mu cell;
- * otherwise A_parallel and its time derivative are those of the field.
- * Call after gk_species_flr_new and the M1 moment of the species, and before the collisionless
- * terms are initialized.
- *
- * @param app Gyrokinetic app.
- * @param gks Species.
- */
-void gk_species_flr_em_new(gkyl_gyrokinetic_app *app, struct gk_species *gks);
-
 void gk_species_rhs_static(
   gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
   struct gkyl_array *rhs, struct gkyl_array **bflux_moms

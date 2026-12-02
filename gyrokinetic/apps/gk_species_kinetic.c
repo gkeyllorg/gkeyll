@@ -123,7 +123,7 @@ gk_species_kinetic_rhs_dynamic(
   gkyl_array_clear(rhs, 0.0);
 
   // Gyroaverage A_parallel (at the current RK stage) if the FLR model does.
-  species->gyroaverage_apar(app, species);
+  gk_species_flr_gyroaverage_apar(app, species, &species->flr, species->apar_in, species->gyro_apar);
 
   // Collisionless terms.
   gk_species_collisionless_rhs(app, species, &species->collisionless, fin, rhs);
@@ -162,6 +162,11 @@ gk_species_kinetic_rhs_em_complete_dynamic(
   struct gkyl_array *rhs, struct gkyl_array **step_moms_out
 )
 {
+  // Gyroaverage dApar/dt (just computed by Ohm's law) if the FLR model does.
+  gk_species_flr_gyroaverage_apardot(
+    app, species, &species->flr, app->field->apardot, species->gyro_apardot
+  );
+
   // Collisionless terms that need dApar/dt (vpar surface flux and Apardot volume term).
   gk_species_collisionless_rhs_em_complete(app, species, &species->collisionless, fin, rhs);
 }
@@ -1557,6 +1562,7 @@ gk_species_kinetic_release(const gkyl_gyrokinetic_app *app, const struct gk_spec
   gk_species_lte_release(app, &gks->lte);
 
   gkyl_array_release(gks->m1_gyroavg);
+  gkyl_array_release(gks->apar_in);
   gkyl_array_release(gks->gyro_apar);
   gkyl_array_release(gks->gyro_apardot);
   gk_species_flr_release(app, gks);

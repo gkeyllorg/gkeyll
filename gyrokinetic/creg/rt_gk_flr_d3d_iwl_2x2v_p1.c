@@ -657,7 +657,7 @@ main(int argc, char **argv)
         .nu_frac = ctx.nu_frac,
       },
 
-    .flr = {.Tperp = ctx.Te0},
+    .flr = true,
 
     .source =
       {
@@ -758,7 +758,7 @@ main(int argc, char **argv)
         .nu_frac = ctx.nu_frac,
       },
 
-    .flr = {.Tperp = ctx.Ti0},
+    .flr = true,
 
     .source =
       {

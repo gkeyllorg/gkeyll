@@ -620,18 +620,6 @@ gk_field_rhs(gkyl_gyrokinetic_app *app, struct gk_field *field)
   struct timespec wst = gkyl_wall_clock();
   field->rhs_phi_func(app, field); // set inside the initialization function
   app->stat.field_phi_solve_tm += gkyl_time_diff_now_sec(wst);
-
-  gk_field_gyroaverage_phi(app, field);
-}
-
-void
-gk_field_gyroaverage_phi(gkyl_gyrokinetic_app *app, struct gk_field *field)
-{
-  // Gyroaverage the potential (used in the Hamiltonian) for each species.
-  for (int i = 0; i < app->num_species; ++i) {
-    struct gk_species *gks = &app->species[i];
-    gks->gyroaverage(app, gks, field->phi_smooth, gks->gyro_phi);
-  }
 }
 
 void
@@ -644,12 +632,6 @@ gk_field_em_rhs(
   struct timespec wst = gkyl_wall_clock();
   field->em_rhs_func(app, field, f_in, rhs_in);
   app->stat.field_tm += gkyl_time_diff_now_sec(wst);
-
-  // Gyroaverage Apardot for each species if its FLR model does.
-  for (int i = 0; i < app->num_species; ++i) {
-    struct gk_species *gks = &app->species[i];
-    gks->gyroaverage_apardot(app, gks);
-  }
 }
 
 void
@@ -769,7 +751,7 @@ gk_field_accumulate_rho_c(
     struct gk_species *gks = &app->species[i];
     gk_species_moment_calc(app, &gks->m0, gks->local, app->local, fin[i]);
     // Gyroaverage the density if the species has FLR effects.
-    gks->gyroaverage_density(app, gks, fin[i], gks->m0.marr, gks->m0_gyroavg);
+    gk_species_flr_gyroaverage_mom(app, gks, &gks->flr, &gks->m0, fin[i], gks->m0_gyroavg);
     field->accumulate_rhoc_func(app, field, gks, bflux[i]);
   }
   field->accumulate_rhoc_bg_func(app, field);
@@ -786,7 +768,7 @@ gk_field_accumulate_current_dens(
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *s = &app->species[i];
     gk_species_moment_calc(app, &s->m1, s->local, app->local, fin[i]);
-    s->gyroaverage_moment(app, s, fin[i], s->m1.marr, s->m1_gyroavg);
+    gk_species_flr_gyroaverage_mom(app, s, &s->flr, &s->m1, fin[i], s->m1_gyroavg);
     gkyl_array_accumulate_range(field->currentDens, s->info.charge, s->m1_gyroavg, &app->local);
   }
   app->stat.field_apar_rhs_tm += gkyl_time_diff_now_sec(wst);
@@ -802,7 +784,7 @@ gk_field_accumulate_current_dens_dot(
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *s = &app->species[i];
     gk_species_moment_calc(app, &s->m1, s->local, app->local, rhs_in[i]);
-    s->gyroaverage_moment(app, s, rhs_in[i], s->m1.marr, s->m1_gyroavg);
+    gk_species_flr_gyroaverage_mom(app, s, &s->flr, &s->m1, rhs_in[i], s->m1_gyroavg);
     gkyl_array_accumulate_range(field->currentDensdot, s->info.charge, s->m1_gyroavg, &app->local);
   }
   app->stat.field_apar_rhs_tm += gkyl_time_diff_now_sec(wst);
@@ -819,7 +801,7 @@ gk_field_accumulate_ohms_kSq(
     struct gk_species *s = &app->species[i];
     gk_species_moment_calc(app, &s->m0, s->local, app->local, fin[i]);
     // Gyroaverage the density if needed.
-    s->gyroaverage_density(app, s, fin[i], s->m0.marr, s->m0_gyroavg);
+    gk_species_flr_gyroaverage_mom(app, s, &s->flr, &s->m0, fin[i], s->m0_gyroavg);
     // Use m0 to update also update the kSq matrix for the Ohm's law solver.
     double fac = -s->info.charge * s->info.charge / s->info.mass;
     gkyl_array_accumulate_range(field->dApartdtSlvr_kSq, fac, s->m0_gyroavg, &app->local);
@@ -858,7 +840,6 @@ gk_field_file_import_init(struct gkyl_gyrokinetic_app *app, struct gkyl_gyrokine
     rstat.io_status =
       gkyl_comm_array_read(app->comm, &app->grid, &app->local, app->field->phi_host, inp.file_name);
     gkyl_array_copy(app->field->phi_smooth, app->field->phi_host);
-    gk_field_gyroaverage_phi(app, app->field);
   } else {
     assert(false);
   }
@@ -875,7 +856,6 @@ gk_field_project_init(struct gkyl_gyrokinetic_app *app)
   gkyl_eval_on_nodes_advance(phi_proj, 0.0, &app->local, app->field->phi_host);
   gkyl_eval_on_nodes_release(phi_proj);
   gkyl_array_copy(app->field->phi_smooth, app->field->phi_host);
-  gk_field_gyroaverage_phi(app, app->field);
 }
 
 // Release resources for field.

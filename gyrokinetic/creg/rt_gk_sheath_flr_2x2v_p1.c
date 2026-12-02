@@ -507,7 +507,7 @@ main(int argc, char **argv)
     .cells = {cells_v[0], cells_v[1]},
     .polarization_density = ctx.n0,
 
-    .flr = {.Tperp = ctx.Te},
+    .flr = true,
 
     .projection =
       {
@@ -579,7 +579,7 @@ main(int argc, char **argv)
     .cells = {cells_v[0], cells_v[1]},
     .polarization_density = ctx.n0,
 
-    .flr = {.Tperp = ctx.Ti},
+    .flr = true,
 
     .projection =
       {

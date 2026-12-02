@@ -826,7 +826,7 @@ main(int argc, char **argv)
     .mapc2p.ctx = &ctx,
     .cells = {cells_v[0], cells_v[1]},
     .polarization_density = ctx.n0,
-    .flr = {.Tperp = ctx.Ti0, .bmag = ctx.bmag_axis},
+    .flr = true,
 
     // Moment-corrected Maxwellian so the ion charge matches the electron
     // density profile.

@@ -1111,6 +1111,14 @@ gyrokinetic_calc_field_enabled(
   // Solve the field equation.
   gk_field_rhs(app, app->field);
   app->stat.field_tm += gkyl_time_diff_now_sec(wtm);
+
+  // Gyroaverage the potential for each species (used by the Hamiltonian and the sheath BCs).
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gks = &app->species[i];
+    gk_species_flr_gyroaverage_phi(
+      app, gks, &gks->flr, app->field->phi_smooth, gks->hamil_phi, gks->gyro_phi
+    );
+  }
 }
 
 static void
@@ -1660,6 +1668,13 @@ gkyl_gyrokinetic_app_apply_ic(gkyl_gyrokinetic_app *app, double t0)
         // Project the field.
         gk_field_project_init(app);
       }
+      // Gyroaverage the potential for each species.
+      for (int i = 0; i < app->num_species; ++i) {
+        struct gk_species *gks = &app->species[i];
+        gk_species_flr_gyroaverage_phi(
+          app, gks, &gks->flr, app->field->phi_smooth, gks->hamil_phi, gks->gyro_phi
+        );
+      }
     }
   }
 
@@ -1678,7 +1693,6 @@ gkyl_gyrokinetic_app_apply_ic(gkyl_gyrokinetic_app *app, double t0)
   // and recycling BCs need them. The surface fluxes use the ghost cells of f.
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *gks = &app->species[i];
-    gks->gyroaverage(app, gks, app->field->phi_smooth, gks->gyro_phi);
     gk_species_collisionless_flux(app, gks, &gks->collisionless, distf[i]);
     gk_species_bflux_rhs(app, &gks->bflux, distf[i], gks->f1);
     gk_species_bflux_calc_moms(app, &gks->bflux, gks->f1, bflux[i]);
@@ -4949,7 +4963,13 @@ gkyl_gyrokinetic_app_from_file_field(gkyl_gyrokinetic_app *app, const char *fnam
     if (app->use_gpu) {
       gkyl_array_copy(app->field->phi_smooth, app->field->phi_host);
     }
-    gk_field_gyroaverage_phi(app, app->field);
+    // Gyroaverage the potential for each species.
+    for (int i = 0; i < app->num_species; ++i) {
+      struct gk_species *gks = &app->species[i];
+      gk_species_flr_gyroaverage_phi(
+        app, gks, &gks->flr, app->field->phi_smooth, gks->hamil_phi, gks->gyro_phi
+      );
+    }
   }
 
   return rstat;
@@ -5149,7 +5169,7 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
     if (gks->flr.dens_offset_from_ic) {
       gk_species_apply_ic(app, gks, 0.0);
       gk_species_moment_calc(app, &gks->m0, gks->local, app->local, gks->f);
-      gks->gyroaverage_density(app, gks, gks->f, gks->m0.marr, gks->m0_gyroavg);
+      gk_species_flr_gyroaverage_mom(app, gks, &gks->flr, &gks->m0, gks->f, gks->m0_gyroavg);
     }
   }
 
@@ -5231,7 +5251,6 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
     // and adapt the source. The surface fluxes use the ghost cells of f.
     for (int i = 0; i < app->num_species; ++i) {
       struct gk_species *gks = &app->species[i];
-      gks->gyroaverage(app, gks, app->field->phi_smooth, gks->gyro_phi);
       gk_species_collisionless_flux(app, gks, &gks->collisionless, distf[i]);
       gk_species_bflux_rhs(app, &gks->bflux, distf[i], gks->f1);
       gk_species_bflux_calc_moms(app, &gks->bflux, gks->f1, bflux[i]);

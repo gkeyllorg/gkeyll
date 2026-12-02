@@ -1294,24 +1294,39 @@ struct gk_species_wall_potential {
   );
 };
 
+// Smoother along z of the FLR model, applied in place.
+typedef void (*gk_species_flr_smooth_func)(gkyl_gyrokinetic_app *app, struct gkyl_array *arr);
+
+// Moment (M0 or M1) gyroaveraged by the Pade FLR model.
+struct gk_species_flr_pade_mu_mom {
+  struct gk_species_moment calc; // Computes the moment (times J) in one mu cell.
+  // Smoother along z of the moment of each mu cell, that of the field it is paired with.
+  gk_species_flr_smooth_func smooth_func;
+  struct gkyl_array *mom_mu; // Moment (times J) of each mu cell, from the last gyroaverage.
+  // Gyroaveraged minus gyrocenter moment (times J) of the initial condition (M0 only).
+  struct gkyl_array *offset;
+  // Applies the offset to the gyroaveraged moment, given the moment of the gyrocenters.
+  void (*offset_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species_flr_pade_mu_mom *pmom,
+    const struct gkyl_array *mom, struct gkyl_array *mom_gyroavg
+  );
+};
+
 // Pade FLR model of a species with the gyroradius of each magnetic moment.
 struct gk_species_flr_pade_mu {
   int num_mu; // Number of mu cells.
-  double *mu_avg_weight; // Weight of each mu cell in the average over a Maxwellian in mu.
-  struct gkyl_deflated_fem_poisson **ops; // Screened Poisson solver of each mu cell.
-  // Buffers: RHS/BC of a solve, z-smoothed density, a gyroaveraged field, and the buffer of
-  // the solves of fields discontinuous along z.
-  struct gkyl_array *buff, *buff_dens, *buff_gyroavg, *buff_dg;
+  double *mu_node; // Magnetic moment each mu cell is gyroaveraged at.
   struct gkyl_range *mu_ranges; // Phase space range of each mu cell.
-  struct gk_species_moment m0_mu; // Computes the density (times J) in one mu cell.
-  // Gyroaveraged minus gyrocenter density (times J) of the initial condition.
-  struct gkyl_array *dens_gyroavg_init;
-  // Electromagnetic fields (see gk_species_flr_em_new): whether A_parallel, its time derivative
-  // and the particle flow are gyroaveraged, the A_parallel the Hamiltonian uses, and the moment
-  // that computes the particle flow (times J) in one mu cell.
-  bool use_em;
-  struct gkyl_array *apar_src;
-  struct gk_species_moment m1_mu;
+  // Gyroaverage operator of each mu cell (a perpendicular Helmholtz solver).
+  struct gkyl_fem_poisson_perp **ops;
+  struct gkyl_array *buff, *buff_gyroavg; // Buffers: general, and a gyroaveraged field.
+  // Gyroaveraged moments: density (M0) and, with electromagnetic fields, particle flow (M1).
+  struct gk_species_flr_pade_mu_mom mom[2];
+  bool use_em; // Whether the particle flow is gyroaveraged (see gk_species_flr_em_new).
+  // Weight of each mu cell in the average over mu (its density fraction), and the memory of
+  // the division that computes it.
+  struct gkyl_array *mu_avg_weight;
+  gkyl_dg_bin_op_mem *div_mem;
 };
 
 // FLR model of a species, chosen in the field input (see gk_species_flr.c).
@@ -1320,6 +1335,25 @@ struct gk_species_flr {
   // Whether the model removes the gyroaveraged minus gyrocenter density of the initial
   // condition, which a restart then has to compute from the initial condition as well.
   bool dens_offset_from_ic;
+  // Functions that gyroaverage the potential, A_parallel and its time derivative (nothing
+  // unless electromagnetic), and a moment of a distribution.
+  void (*gyroaverage_phi_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+    const struct gkyl_array *phi, struct gkyl_array *phi_mu, struct gkyl_array *phi_avg
+  );
+  void (*gyroaverage_apar_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+    const struct gkyl_array *apar, struct gkyl_array *apar_mu
+  );
+  void (*gyroaverage_apardot_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+    const struct gkyl_array *apardot, struct gkyl_array *apardot_mu
+  );
+  void (*gyroaverage_mom_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+    const struct gk_species_moment *mom, const struct gkyl_array *fin,
+    struct gkyl_array *mom_gyroavg
+  );
   // Pointer to function releasing the objects of the model.
   void (*release_func)(const gkyl_gyrokinetic_app *app, const struct gk_species *gks);
 };
@@ -1372,6 +1406,7 @@ struct gk_species {
   // gyroaverage depends on mu (FLR model with electromagnetic fields).
   struct gkyl_array *gyro_apar;
   struct gkyl_array *gyro_apardot;
+  struct gkyl_array *apar_in; // A_parallel that is gyroaveraged into gyro_apar.
   // Potential in the Hamiltonian of the collisionless terms. It is gyro_phi, unless the
   // gyroaverage depends on mu, in which case it has the coefficients of the gyroaveraged
   // potential in each of the hamil_num_mu mu cells, one after the other.
@@ -1528,27 +1563,7 @@ struct gk_species {
   struct gkyl_array *m0_gyroavg; // Gyroaveraged particle density (times J).
   struct gkyl_array *m1_gyroavg; // Gyroaveraged particle flow (times J).
   bool use_flr; // Whether this species is gyroaveraged.
-  double flr_rhoSq_ref; // Squared reference gyroradius of this species.
   struct gk_species_flr flr; // Objects of the FLR model of this species.
-  // Pointers to the functions of the FLR model that gyroaverage the potential (filling
-  // field_gyroavg and the potential of the Hamiltonian), that gyroaverage the density times J of
-  // the distribution fin (filling jac_dens_gyroavg), that gyroaverage the particle flow times J
-  // of the distribution fin (jac_mom_in, filling jac_mom_gyroavg), and that gyroaverage
-  // A_parallel and its time derivative (filling gyro_apar and gyro_apardot).
-  void (*gyroaverage)(
-    gkyl_gyrokinetic_app *app, struct gk_species *species, struct gkyl_array *field_in,
-    struct gkyl_array *field_gyroavg
-  );
-  void (*gyroaverage_density)(
-    gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-    struct gkyl_array *jac_dens_in, struct gkyl_array *jac_dens_gyroavg
-  );
-  void (*gyroaverage_moment)(
-    gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-    struct gkyl_array *jac_mom_in, struct gkyl_array *jac_mom_gyroavg
-  );
-  void (*gyroaverage_apar)(gkyl_gyrokinetic_app *app, struct gk_species *species);
-  void (*gyroaverage_apardot)(gkyl_gyrokinetic_app *app, struct gk_species *species);
 
   double dt_omegaH; // Recorded at the end of the rhs evaluation.
   double dt_cfl_global_ho; // Global maximum Omega_CFL across all MPI processes.
@@ -3775,6 +3790,103 @@ void gk_species_source_write_integrated_mom(gkyl_gyrokinetic_app *app, struct gk
  */
 void gk_species_source_release(const struct gkyl_gyrokinetic_app *app, const struct gk_source *src);
 
+/** gk_species_flr API */
+
+/**
+ * Create the objects of the FLR model of a species (chosen in the field input), i.e. its
+ * gyroaveraged potential and density and the potential of its Hamiltonian. Call after the
+ * density moment of the species is created.
+ *
+ * @param app Gyrokinetic app.
+ * @param gks Species.
+ */
+void gk_species_flr_new(gkyl_gyrokinetic_app *app, struct gk_species *gks);
+
+/**
+ * Create the gyroaveraged particle flow (m1_gyroavg), A_parallel and its time derivative
+ * (gyro_apar, gyro_apardot) of a kinetic species, and the A_parallel they are computed from
+ * (apar_in). With electromagnetic fields the FLR model gyroaverages them in each mu cell;
+ * otherwise A_parallel and its time derivative are those of the field.
+ * Call after gk_species_flr_new and the M1 moment of the species, and before the collisionless
+ * terms are initialized.
+ *
+ * @param app Gyrokinetic app.
+ * @param gks Species.
+ */
+void gk_species_flr_em_new(gkyl_gyrokinetic_app *app, struct gk_species *gks);
+
+/**
+ * Gyroaverage the potential in each mu cell, and average it over mu weighting each mu cell with
+ * its density fraction.
+ *
+ * @param app Gyrokinetic app.
+ * @param gks Species.
+ * @param flr FLR model of the species.
+ * @param phi Potential.
+ * @param phi_mu Gyroaveraged potential of each mu cell, one after the other (unchanged if the
+ *   species has no FLR effects).
+ * @param phi_avg Gyroaveraged potential averaged over mu (unchanged if the species has no FLR
+ *   effects).
+ */
+void gk_species_flr_gyroaverage_phi(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+  const struct gkyl_array *phi, struct gkyl_array *phi_mu, struct gkyl_array *phi_avg
+);
+
+/**
+ * Gyroaverage A_parallel in each mu cell (nothing unless the field is electromagnetic).
+ *
+ * @param app Gyrokinetic app.
+ * @param gks Species.
+ * @param flr FLR model of the species.
+ * @param apar A_parallel.
+ * @param apar_mu Gyroaveraged A_parallel of each mu cell, one after the other.
+ */
+void gk_species_flr_gyroaverage_apar(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+  const struct gkyl_array *apar, struct gkyl_array *apar_mu
+);
+
+/**
+ * Gyroaverage the time derivative of A_parallel in each mu cell (nothing unless the field is
+ * electromagnetic).
+ *
+ * @param app Gyrokinetic app.
+ * @param gks Species.
+ * @param flr FLR model of the species.
+ * @param apardot Time derivative of A_parallel.
+ * @param apardot_mu Gyroaveraged time derivative of A_parallel of each mu cell, one after the
+ *   other.
+ */
+void gk_species_flr_gyroaverage_apardot(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+  const struct gkyl_array *apardot, struct gkyl_array *apardot_mu
+);
+
+/**
+ * Gyroaverage a moment (times J) of a distribution, adding up the mu cells.
+ *
+ * @param app Gyrokinetic app.
+ * @param gks Species.
+ * @param flr FLR model of the species.
+ * @param mom Moment (M0, or M1 with electromagnetic fields) of the species, computed from fin
+ *   beforehand.
+ * @param fin Distribution function.
+ * @param mom_gyroavg Gyroaveraged moment (unchanged if the species has no FLR effects).
+ */
+void gk_species_flr_gyroaverage_mom(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+  const struct gk_species_moment *mom, const struct gkyl_array *fin, struct gkyl_array *mom_gyroavg
+);
+
+/**
+ * Release the objects of the FLR model of a species.
+ *
+ * @param app Gyrokinetic app.
+ * @param gks Species.
+ */
+void gk_species_flr_release(const gkyl_gyrokinetic_app *app, const struct gk_species *gks);
+
 /** gk_species_damping API */
 
 /**
@@ -5417,15 +5529,6 @@ void gk_field_em_rhs(
   gkyl_gyrokinetic_app *app, struct gk_field *field, const struct gkyl_array *f_in[],
   struct gkyl_array *rhs_in[]
 );
-
-/**
- * Compute the gyroaveraged potential of each species from the current
- * potential (a no-op for species without FLR effects).
- *
- * @param app Gyrokinetic app.
- * @param field Pointer to field.
- */
-void gk_field_gyroaverage_phi(gkyl_gyrokinetic_app *app, struct gk_field *field);
 
 /**
  * Read the field from a file.

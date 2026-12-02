@@ -401,13 +401,6 @@ struct gkyl_gyrokinetic_scaling_inp {
 };
 
 // Parameters in FLR effects.
-// Species FLR parameters.
-struct gkyl_gyrokinetic_species_flr {
-  double Tperp; // Perp temperature used to evaluate the gyroradius.
-  double bmag; // Magnetic field used to evaluate the gyroradius.
-  double gyroradius; // Reference gyroradius.
-};
-
 // Field FLR parameters.
 struct gkyl_gyrokinetic_field_flr {
   enum gkyl_gk_flr_type type; // FLR model (GKYL_GK_FLR_NONE disables FLR effects).
@@ -533,7 +526,7 @@ struct gkyl_gyrokinetic_species {
 
   struct gkyl_gyrokinetic_collisionless collisionless; // Collisionless terms.
 
-  struct gkyl_gyrokinetic_species_flr flr; // Options for FLR effects.
+  bool flr; // Whether this species has FLR effects.
 
   // Diagnostics of the fluxes of f at position-space boundaries.
   struct gkyl_phase_diagnostics_inp boundary_flux_diagnostics;
