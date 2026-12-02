@@ -15,6 +15,8 @@ FIN_APP_LIB_DIR="-L../\${BUILD_DIR}/pkpm"
 FIN_APP_LIB_NAME=${FIN_APP_LIB_DIR}/libg0pkpm.so
 FIN_APP_LIB="-lg0pkpm"
 
+HAVE_APP_FLAGS=""
+
 # default build options
 CC=cc
 ARCH_FLAGS=-march=native
@@ -24,6 +26,11 @@ USE_CUDSS=
 USE_LUA=
 USE_MPI=
 USE_NCCL=
+USE_LAPACK_LITE=
+USE_STRICT_FP=
+
+# Optional heavy kernel set (see --build-vlasov-ten-2x3v-p2 below)
+BUILD_VLASOV_TEN_2X3V_P2=
 
 CONF_LUA_LIB=luajit-5.1
 
@@ -60,6 +67,16 @@ CUDA_ARCH                  CUDA architecture flag to specify compute capability.
 --use-nccl                 [no] Build NCCL-dependent code
 --use-cudss                [no] Build CUDSS-dependent code
 --use-lua                  [no] Build Lua dependent code
+--use-lapack-lite          [no] Build LAPACK-lite (lower efficiency that OpenBLAS)
+                           Cannot be combined with --lapack-* options or
+                           LAPACK_INC_DIR/LAPACK_LIB_DIR/LAPACK_LIB_NAME overrides.
+--strict-fp                [no] Strict floating point: no fast math and no FMA
+                           contraction, for reproducible results (slower).
+--build-vlasov-ten-2x3v-p2 [no] Build the 2x3v tensor p=2 Vlasov kernels
+                           (velocity-space Hamiltonians: moments, velocity-map
+                           Jacobians, sparse/dense H, E/phi/B/radiation forces,
+                           LBO, BGK). No phase-space Hamiltonian or triads.
+                           Adds ~30 MB of kernels.
 --app                      [all] What app to build? One of
 			   core, moments, vlasov, gyrokinetic, pkpm, all
 
@@ -154,6 +171,14 @@ do
       [ -n "$value" ] || die "Missing value in flag $key."
       APP="$value"
       ;;
+   --use-lapack-lite)
+      [ -n "$value" ] || die "Missing value in flag $key."
+      USE_LAPACK_LITE="$value"
+      ;;
+   --strict-fp)
+      [ -n "$value" ] || die "Missing value in flag $key."
+      USE_STRICT_FP="$value"
+      ;;       
    --lapack-inc)
       [ -n "$value" ] || die "Missing value in flag $key."
       LAPACK_INC_DIR="$value"
@@ -218,6 +243,10 @@ do
       [ -n "$value" ] || die "Missing value in flag $key."
       USE_LUA="$value"
       ;;       
+   --build-vlasov-ten-2x3v-p2)
+      [ -n "$value" ] || die "Missing value in flag $key."
+      BUILD_VLASOV_TEN_2X3V_P2="$value"
+      ;;
    --lua-inc)
       [ -n "$value" ] || die "Missing value in flag $key."
       CONF_LUA_INC_DIR="$value"
@@ -265,39 +294,69 @@ else
     USE_LUA=
 fi
 
+if [ "$USE_STRICT_FP" = "yes" ] || [ "$USE_STRICT_FP" = "1" ]
+then
+    USE_STRICT_FP=1
+else
+    USE_STRICT_FP=
+fi
+
+if [ "$USE_LAPACK_LITE" = "yes" ] || [ "$USE_LAPACK_LITE" = "1" ]
+then
+    # Check explicit settings before filling in the default OpenBLAS paths.
+    if [ "${LAPACK_INC_DIR+x}" = x ] || [ "${LAPACK_LIB_DIR+x}" = x ] || [ "${LAPACK_LIB_NAME+x}" = x ]
+    then
+        die "Error: LAPACK-lite cannot be combined with external LAPACK settings (--lapack-inc, --lapack-lib, --lapack-lib-name, or the corresponding LAPACK_* environment variables). Choose one LAPACK implementation."
+    fi
+    USE_LAPACK_LITE=1
+else
+    USE_LAPACK_LITE=
+fi
+
+if [ "$BUILD_VLASOV_TEN_2X3V_P2" = "yes" ]
+then
+    BUILD_VLASOV_TEN_2X3V_P2=1
+else
+    BUILD_VLASOV_TEN_2X3V_P2=
+fi
+
 echo "Building APP " $APP
 
 if [ "$APP" = "core" ]
 then
     ALLTARGETS="core core-unit core-regression"
     INSTALLTARGET="core-install"
-    FIN_APP_LIB_DIR=""
-    FIN_APP_LIB=""
+    FIN_APP_LIB_DIR="-L../\${BUILD_DIR}/core"
+    FIN_APP_LIB="-lg0core"
 elif [ "$APP" = "moments" ]
 then
     ALLTARGETS="moments moments-unit moments-regression"
     INSTALLTARGET="moments-install"
-    FIN_APP_LIB_DIR="-L../${BUILD_DIR}/moments"
+    FIN_APP_LIB_DIR="-L../\${BUILD_DIR}/moments"
     FIN_APP_LIB_NAME=${FIN_APP_LIB_DIR}/libg0moments.so
     FIN_APP_LIB="-lg0moments"
+    HAVE_APP_FLAGS="-DGKYL_HAVE_MOMENTS"
 elif [ "$APP" = "vlasov" ]
 then
     ALLTARGETS="vlasov vlasov-unit vlasov-regression"
     INSTALLTARGET="vlasov-install"
-    FIN_APP_LIB_DIR="-L../${BUILD_DIR}/vlasov"
+    FIN_APP_LIB_DIR="-L../\${BUILD_DIR}/vlasov"
     FIN_APP_LIB_NAME=${FIN_APP_LIB_DIR}/libg0vlasov.so
     FIN_APP_LIB="-lg0vlasov"
+    HAVE_APP_FLAGS="-DGKYL_HAVE_VLASOV -DGKYL_HAVE_MOMENTS"
 elif [ "$APP" = "gyrokinetic" ]
 then
     ALLTARGETS="gyrokinetic gyrokinetic-unit gyrokinetic-regression"
     INSTALLTARGET="gyrokinetic-install"
-    FIN_APP_LIB_DIR="-L../${BUILD_DIR}/gyrokinetic"
+    FIN_APP_LIB_DIR="-L../\${BUILD_DIR}/gyrokinetic"
     FIN_APP_LIB_NAME=${FIN_APP_LIB_DIR}/libg0gyrokinetic.so
     FIN_APP_LIB="-lg0gyrokinetic"
+    HAVE_APP_FLAGS="-DGKYL_HAVE_GYROKINETIC -DGKYL_HAVE_VLASOV -DGKYL_HAVE_MOMENTS"
 elif [ "$APP" = "pkpm" ]
 then
     ALLTARGETS="pkpm pkpm-unit pkpm-regression"
     INSTALLTARGET="pkpm-install"
+    HAVE_APP_FLAGS="-DGKYL_HAVE_PKPM -DGKYL_HAVE_GYROKINETIC -DGKYL_HAVE_VLASOV -DGKYL_HAVE_MOMENTS"
 else
     APP=all
     ALLTARGETS=gkeyll
@@ -308,6 +367,13 @@ fi
 : "${LAPACK_INC_DIR:=$PREFIX/OpenBLAS/include/}"
 : "${LAPACK_LIB_DIR=$PREFIX/OpenBLAS/lib/}"
 : "${LAPACK_LIB_NAME=openblas}"
+
+if [ "$USE_LAPACK_LITE" = 1 ]
+then
+LAPACK_INC_DIR=.
+LAPACK_LIB_DIR=.
+LAPACK_LIB_NAME=m
+fi
 
 # MPI specific paths and flags
 : "${CONF_MPI_INC_DIR=$PREFIX/openmpi/include/}"
@@ -321,10 +387,11 @@ fi
 : "${CONF_CUDSS_INC_DIR=$PREFIX/cuDSS/include/}"
 : "${CONF_CUDSS_LIB_DIR=$PREFIX/cuDSS/lib/}"
 
-# SuperLU includes and librararies
+# SuperLU includes and libraries
 : "${SUPERLU_INC_DIR=$PREFIX/superlu/include/}"
-if [ "$OSTYPE" = "linux-gnu"* ]
-then
+
+# Verify the existence of the lib64 directory
+if [ -d "$PREFIX/superlu/lib64" ]; then
     : "${SUPERLU_LIB_DIR=$PREFIX/superlu/lib64/}"
 else
     : "${SUPERLU_LIB_DIR=$PREFIX/superlu/lib/}"
@@ -333,6 +400,7 @@ fi
 
 # Write out config.mak
 cat <<EOF1 > config.mak
+# -*- makefile-gmake -*-
 # Generated automatically! Do not edit
 
 # Installation directory
@@ -358,6 +426,9 @@ USE_MPI=$USE_MPI
 CONF_MPI_INC_DIR=$CONF_MPI_INC_DIR
 CONF_MPI_LIB_DIR=$CONF_MPI_LIB_DIR
 
+USE_LAPACK_LITE=$USE_LAPACK_LITE
+USE_STRICT_FP=$USE_STRICT_FP
+
 USE_NCCL=$USE_NCCL
 CONF_NCCL_INC_DIR=$CONF_NCCL_INC_DIR
 CONF_NCCL_LIB_DIR=$CONF_NCCL_LIB_DIR
@@ -367,6 +438,9 @@ CONF_CUDSS_INC_DIR=$CONF_CUDSS_INC_DIR
 CONF_CUDSS_LIB_DIR=$CONF_CUDSS_LIB_DIR
 
 USE_LUA=$USE_LUA
+
+# Optional heavy kernel set
+BUILD_VLASOV_TEN_2X3V_P2=$BUILD_VLASOV_TEN_2X3V_P2
 CONF_LUA_INC_DIR=$CONF_LUA_INC_DIR
 CONF_LUA_LIB_DIR=$CONF_LUA_LIB_DIR
 CONF_LUA_LIB=$CONF_LUA_LIB
@@ -375,6 +449,15 @@ CUDAMATH_LIB_DIR=$CUDAMATH_LIB_DIR
 
 FIN_APP_LIB_DIR=$FIN_APP_LIB_DIR
 FIN_APP_LIB=$FIN_APP_LIB
+
+HAVE_APP_FLAGS=$HAVE_APP_FLAGS
+
+EOF1
+
+# Write out config.mak
+cat <<EOF1 > alltargets.mak
+# -*- makefile-gmake -*-
+# Generated automatically! Do not edit
 
 .PHONY:
 all: $ALLTARGETS ## Build only specified Apps ($APP)
@@ -387,3 +470,6 @@ EOF1
 
 echo "# Wrote config.mak with contents:"
 cat config.mak
+
+echo "# Wrote alltargets.mak with contents:"
+cat alltargets.mak

@@ -96,6 +96,7 @@ gyrokineticApp = Gyrokinetic.App.new {
   upper = { R + 0.5 * Lx, 0.5 * Ly, 0.5 * Lz },
   cells = { Nx, Ny, Nz },
   cflFrac = cfl_frac,
+  diagnostics = { balanceDiags = { G0.Balance.GKParticle, G0.Balance.GKEnergy } },
 
   --basis = basis_type,
   polyOrder = poly_order,
@@ -140,6 +141,7 @@ gyrokineticApp = Gyrokinetic.App.new {
 
   -- Electrons.
   elc = Gyrokinetic.Species.new {
+    balanceDiags = { G0.Balance.GKParticle, G0.Balance.GKEnergy },
     charge = charge_elc, mass = mass_elc,
     
     -- Velocity space grid.
@@ -306,8 +308,8 @@ gyrokineticApp = Gyrokinetic.App.new {
     bcs = {
       { dir = 0, edge = 0, type = G0.GyrokineticBc.speciesZeroFlux },
       { dir = 0, edge = 1, type = G0.GyrokineticBc.speciesZeroFlux },
-      { dir = 2, edge = 0, type = G0.GyrokineticBc.speciesSheath },
-      { dir = 2, edge = 1, type = G0.GyrokineticBc.speciesSheath },
+      { dir = 2, edge = 0, type = G0.GyrokineticBc.speciesSheathConducting },
+      { dir = 2, edge = 1, type = G0.GyrokineticBc.speciesSheathConducting },
     },
 
     evolve = true, -- Evolve species?
@@ -316,6 +318,7 @@ gyrokineticApp = Gyrokinetic.App.new {
 
   -- Ions.
   ion = Gyrokinetic.Species.new {
+    balanceDiags = { G0.Balance.GKParticle, G0.Balance.GKEnergy },
     charge = charge_ion, mass = mass_ion,
     
     -- Velocity space grid.
@@ -430,8 +433,8 @@ gyrokineticApp = Gyrokinetic.App.new {
     bcs = {
       { dir = 0, edge = 0, type = G0.GyrokineticBc.speciesZeroFlux },
       { dir = 0, edge = 1, type = G0.GyrokineticBc.speciesZeroFlux },
-      { dir = 2, edge = 0, type = G0.GyrokineticBc.speciesSheath },
-      { dir = 2, edge = 1, type = G0.GyrokineticBc.speciesSheath },
+      { dir = 2, edge = 0, type = G0.GyrokineticBc.speciesSheathConducting },
+      { dir = 2, edge = 1, type = G0.GyrokineticBc.speciesSheathConducting },
     },
 
     evolve = true, -- Evolve species?
@@ -440,6 +443,7 @@ gyrokineticApp = Gyrokinetic.App.new {
 
   -- Li1+ ions.
   Li1 = Gyrokinetic.Species.new {
+    balanceDiags = { G0.Balance.GKParticle, G0.Balance.GKEnergy },
     charge = charge_Li1, mass = mass_Li1,
     
     -- Velocity space grid.
@@ -576,8 +580,8 @@ gyrokineticApp = Gyrokinetic.App.new {
     bcs = {
       { dir = 0, edge = 0, type = G0.GyrokineticBc.speciesZeroFlux },
       { dir = 0, edge = 1, type = G0.GyrokineticBc.speciesZeroFlux },
-      { dir = 2, edge = 0, type = G0.GyrokineticBc.speciesSheath },
-      { dir = 2, edge = 1, type = G0.GyrokineticBc.speciesSheath },
+      { dir = 2, edge = 0, type = G0.GyrokineticBc.speciesSheathConducting },
+      { dir = 2, edge = 1, type = G0.GyrokineticBc.speciesSheathConducting },
     },
 
     evolve = true, -- Evolve species?
@@ -586,6 +590,7 @@ gyrokineticApp = Gyrokinetic.App.new {
 
   -- Li2+ ions.
   Li2 = Gyrokinetic.Species.new {
+    balanceDiags = { G0.Balance.GKParticle, G0.Balance.GKEnergy },
     charge = charge_Li2, mass = mass_Li2,
     
     -- Velocity space grid.
@@ -722,8 +727,8 @@ gyrokineticApp = Gyrokinetic.App.new {
     bcs = {
       { dir = 0, edge = 0, type = G0.GyrokineticBc.speciesZeroFlux },
       { dir = 0, edge = 1, type = G0.GyrokineticBc.speciesZeroFlux },
-      { dir = 2, edge = 0, type = G0.GyrokineticBc.speciesSheath },
-      { dir = 2, edge = 1, type = G0.GyrokineticBc.speciesSheath },
+      { dir = 2, edge = 0, type = G0.GyrokineticBc.speciesSheathConducting },
+      { dir = 2, edge = 1, type = G0.GyrokineticBc.speciesSheathConducting },
     },
 
     evolve = true, -- Evolve species?
