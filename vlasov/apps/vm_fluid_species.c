@@ -399,9 +399,6 @@ vm_fluid_species_sr_euler_init(
       "vm_fluid_species: SR Euler fluid species have no characteristic limiter (limit_fluid = false)."
     );
   }
-  if (app->has_field && f->charge != 0.0) {
-    gkyl_exit("vm_fluid_species: SR Euler fluid species do not couple to a field (charge = 0).");
-  }
 
   int nb = app->basis.num_basis;
   f->sr_prim = mkarr(false, 5 * nb, app->local_ext.volume);

@@ -6,17 +6,19 @@
 #include <gkyl_dg_eqn.h>
 #include <gkyl_util.h>
 #include <gkyl_vlasov_priv.h>
+#include <gkyl_wv_sr_euler.h>
 
 bool
 vm_fluid_em_coupling_supported(const struct vlasov_species *sp)
 {
-  // The fluid aspects that carry a momentum: that of a PKPM species, and the Euler and
-  // isothermal Euler equations of a fluid species.
+  // The fluid aspects that carry a momentum: that of a PKPM species, and the Euler, isothermal
+  // Euler and special relativistic Euler equations of a fluid species.
   if (sp->type == GKYL_SPECIES_PKPM) {
     return true;
   }
   return sp->type == GKYL_SPECIES_FLUID && (sp->fluid->info.equation->type == GKYL_EQN_EULER ||
-                                            sp->fluid->info.equation->type == GKYL_EQN_ISO_EULER);
+                                            sp->fluid->info.equation->type == GKYL_EQN_ISO_EULER ||
+                                            sp->fluid->info.equation->type == GKYL_EQN_SR_EULER);
 }
 
 static double
@@ -150,8 +152,10 @@ fluid_em_coupling_nodal_init(
 // The solve of a source step. It advances the momentum of the fluids and the electric field (with
 // the resistive layer, if any), and the energy of a fluid that has one by the change of the bulk
 // kinetic energy (the work of the field): the density is unchanged, and so is the internal energy
-// at the nodes of the solve. It acts on the physical fluids and field (without the position-map
-// Jacobian).
+// at the nodes of the solve. A special relativistic Euler fluid keeps D and its entropy at the
+// nodes instead: its tau gains the work of the field along the isentrope of the old state, so its
+// temperature follows the Lorentz factor (the rest-frame density is D/W). It acts on the physical
+// fluids and field (without the position-map Jacobian).
 static void
 fluid_em_coupling_advance(
   struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, double dt,
@@ -390,10 +394,12 @@ fluid_em_coupling_update_poisson(
 }
 
 // Gather the species whose fluid aspect carries a momentum (fluid and PKPM species) and the
-// kinetic species in declaration order, and whether each fluid state carries an energy.
+// kinetic species in declaration order, whether each fluid state carries an energy, and the
+// equation object of each special relativistic Euler fluid (NULL for the others).
 static void
 fluid_em_coupling_gather(
-  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, bool has_energy[GKYL_MAX_SPECIES]
+  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em,
+  bool has_energy[GKYL_MAX_SPECIES], const struct gkyl_wv_eqn *sr_eqn[GKYL_MAX_SPECIES]
 )
 {
   fl_em->num_fluid = 0;
@@ -403,13 +409,51 @@ fluid_em_coupling_gather(
     if (vm_fluid_em_coupling_supported(sp)) {
       fl_em->species[fl_em->num_fluid] = sp;
       fl_em->qbym[fl_em->num_fluid] = sp->charge / sp->mass;
+      bool is_sr = sp->type == GKYL_SPECIES_FLUID && sp->fluid->eqn_type == GKYL_EQN_SR_EULER;
       has_energy[fl_em->num_fluid] = sp->type == GKYL_SPECIES_PKPM ||
-                                     sp->fluid->eqn_type == GKYL_EQN_EULER;
+                                     sp->fluid->eqn_type == GKYL_EQN_EULER || is_sr;
+      sr_eqn[fl_em->num_fluid] = is_sr ? sp->fluid->equation : 0;
       fl_em->num_fluid += 1;
     }
     if (sp->type == GKYL_SPECIES_VLASOV) {
       fl_em->kinetic[fl_em->num_kinetic] = sp;
       fl_em->num_kinetic += 1;
+    }
+  }
+}
+
+// A special relativistic Euler fluid in the source step: the conditions of its solve (the
+// isentropic node solve of gkyl_dg_calc_fluid_em_coupling). Each rejection below is deferred work,
+// none is fundamental.
+static void
+fluid_em_coupling_check_sr(
+  struct gkyl_vlasov_app *app, const struct vm_fluid_em_coupling *fl_em,
+  const struct gkyl_wv_eqn *sr_eqn[GKYL_MAX_SPECIES]
+)
+{
+  for (int i = 0; i < fl_em->num_fluid; ++i) {
+    if (sr_eqn[i]) {
+      if (app->field->field_id == GKYL_FIELD_PHI) {
+        // cost to lift: the potential forces as the static field of the relativistic node solve,
+        // with tests of the kick
+        gkyl_exit(
+          "vm_fluid_em_coupling: a special relativistic Euler fluid is not coupled to the Poisson field (deferred: the kick of the relativistic node solve has not been set up or tested)."
+        );
+      }
+      if (gkyl_wv_sr_euler_eos_type(sr_eqn[i]) == WV_SR_EULER_EOS_SYNGE &&
+          gkyl_wv_sr_euler_vdim(sr_eqn[i]) != 2) {
+        // cost to lift: a table of ln K_nu(1/Theta) for the two orders, with the other Synge tables
+        gkyl_exit(
+          "vm_fluid_em_coupling: the source step of a special relativistic Euler fluid needs the entropy function of its equation of state: use the ideal gas, RC, or the Synge gas with vdim = 2 (deferred: the Synge gas with vdim = 1 or 3 needs a table of ln K_nu)."
+        );
+      }
+      if (app->field->use_ghost_current && !app->field->info.is_static) {
+        // cost to lift: a root find of the ghost strength in place of the two trial solves, which
+        // assume a solve linear in the current
+        gkyl_exit(
+          "vm_fluid_em_coupling: the ghost current is not supported with a special relativistic Euler fluid (deferred: its solve is not linear in the current)."
+        );
+      }
     }
   }
 }
@@ -496,7 +540,10 @@ vm_fluid_em_coupling_new(struct gkyl_vlasov_app *app)
   struct vm_fluid_em_coupling *fl_em = gkyl_malloc(sizeof(struct vm_fluid_em_coupling));
 
   bool has_energy[GKYL_MAX_SPECIES]; // the fluid state carries an energy (not isothermal Euler)
-  fluid_em_coupling_gather(app, fl_em, has_energy);
+  // equation of each special relativistic Euler fluid (NULL for the other species)
+  const struct gkyl_wv_eqn *sr_eqn[GKYL_MAX_SPECIES];
+  fluid_em_coupling_gather(app, fl_em, has_energy, sr_eqn);
+  fluid_em_coupling_check_sr(app, fl_em, sr_eqn);
 
   // The source update is solved at the Gauss-Legendre nodes of the p = 1 basis.
   if (app->poly_order != 1) {
@@ -514,6 +561,7 @@ vm_fluid_em_coupling_new(struct gkyl_vlasov_app *app)
     .num_species = fl_em->num_fluid,
     .qbym = fl_em->qbym,
     .has_energy = has_energy,
+    .sr_eqn = sr_eqn,
     .epsilon0 = app->field->info.epsilon0,
     .is_field_static = app->field->info.is_static,
     .use_gpu = app->use_gpu,

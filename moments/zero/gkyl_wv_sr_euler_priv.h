@@ -189,6 +189,54 @@ sr_euler_eos_hm1_dh(const struct sr_euler_eos *eos, double theta, double *hm1, d
 }
 
 /**
+ * Whether the entropy function of the equation of state is implemented (sr_euler_eos_dphi): the
+ * ideal gas, the Ryu-Chattopadhyay-Choi fit and the Synge gas in two velocity dimensions, whose
+ * entropy functions are elementary. The Synge gas in one and three velocity dimensions needs
+ * ln K_nu(1/Theta), for which there is no table yet.
+ *
+ * @param eos Equation of state.
+ * @return True if sr_euler_eos_dphi may be called.
+ */
+GKYL_CU_DH static inline bool
+sr_euler_eos_has_entropy(const struct sr_euler_eos *eos)
+{
+  return eos->type != WV_SR_EULER_EOS_SYNGE || eos->vdim == 2;
+}
+
+/**
+ * Change of the entropy function phi, d phi/d Theta = (h' - 1)/Theta, between two temperatures:
+ * phi(theta) - phi(theta0), formed without cancellation from del = ln(theta/theta0) and
+ * dtheta = theta - theta0 = theta0 expm1(del). The specific entropy is phi(Theta) - ln rho up to a
+ * constant, so a state of rest-frame density rho keeps its entropy when
+ * phi(theta) - phi(theta0) = ln(rho/rho0).
+ *
+ * @param eos Equation of state (sr_euler_eos_has_entropy must hold).
+ * @param theta0 Reference Theta.
+ * @param del ln(theta/theta0).
+ * @param theta Theta.
+ * @param dtheta theta - theta0.
+ * @return phi(theta) - phi(theta0).
+ */
+GKYL_CU_DH static inline double
+sr_euler_eos_dphi(
+  const struct sr_euler_eos *eos, double theta0, double del, double theta, double dtheta
+)
+{
+  switch (eos->type) {
+    case WV_SR_EULER_EOS_IDEAL:
+      // phi = ln(Theta)/(gas_gamma - 1)
+      return del / (eos->gas_gamma - 1.0);
+    case WV_SR_EULER_EOS_RC:
+      // phi = 3/2 ln(Theta) + 3/2 ln(3 Theta + 2) - 3/(3 Theta + 2)
+      return 1.5 * del + 1.5 * log1p(3.0 * dtheta / (3.0 * theta0 + 2.0)) +
+             9.0 * dtheta / ((3.0 * theta + 2.0) * (3.0 * theta0 + 2.0));
+    default:
+      // Synge, two velocity dimensions: phi = ln(Theta) + ln(1 + Theta) - 1/(1 + Theta)
+      return del + log1p(dtheta / (1.0 + theta0)) + dtheta / ((1.0 + theta) * (1.0 + theta0));
+  }
+}
+
+/**
  * Theta at a specific internal energy eps = h - 1 - Theta >= 0: exact for the ideal, RC and vdim 2
  * Synge gases, from a table (relative error below 2e-11) for the vdim 1 and 3 Synge gases.
  *

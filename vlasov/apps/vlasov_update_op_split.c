@@ -11,6 +11,12 @@
 // T, with the pressure gradients they may balance (in S such a force is unbalanced and drives the
 // plasma oscillation, at an amplitude growing as (omega_p h)^2).
 //
+// Special relativistic Euler fluids: S is the same time-centred step with the velocity of a
+// species Sbar/(D G), G the secant inertia along the isentrope of its state at the start of S
+// (h W in the limit of a small step): for given G the Newtonian solve, and Newton's method for the
+// G of the relativistic species at every node (gkyl_dg_calc_fluid_em_coupling). S keeps D and the
+// entropy of such a fluid and exchanges energy with the field exactly; it has no step bound.
+//
 // Kinetic species: the source step takes the current of each kinetic species at its start as a
 // known current, and the transport step moves the species with the E of the source step. This
 // leapfrog of the kinetic currents and E is stable for omega_p dt < 2, with omega_p the plasma

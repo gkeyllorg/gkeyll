@@ -96,6 +96,12 @@ gkyl_dg_calc_fluid_em_coupling_cu_dev_inew(const struct gkyl_dg_calc_fluid_em_co
     up->qbym[n] = inp->qbym[n];
     up->has_energy[n] = inp->has_energy ? inp->has_energy[n] : true;
   }
+  // The device solve takes no special relativistic species (their kernels run on the host only).
+  up->num_sr = 0;
+  for (int n = 0; n < inp->num_species; ++n) {
+    assert(!(inp->sr_eqn && inp->sr_eqn[n]));
+    up->is_sr[n] = false;
+  }
 
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);

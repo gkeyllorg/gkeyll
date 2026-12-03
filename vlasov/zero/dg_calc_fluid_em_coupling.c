@@ -24,6 +24,7 @@ gkyl_dg_calc_fluid_em_coupling_inew(const struct gkyl_dg_calc_fluid_em_coupling_
   up->conf_range = *inp->conf_range;
 
   up->fluid_em_coupling = choose_fluid_em_coupling_kern(b_type, cdim, poly_order);
+  up->fluid_em_coupling_sr = choose_fluid_em_coupling_sr_kern(b_type, cdim, poly_order);
 
   // Boolean for whether or not self-consistent EM fields are static
   up->is_field_static = inp->is_field_static;
@@ -35,6 +36,18 @@ gkyl_dg_calc_fluid_em_coupling_inew(const struct gkyl_dg_calc_fluid_em_coupling_
   for (int n = 0; n < inp->num_species; ++n) {
     up->qbym[n] = inp->qbym[n];
     up->has_energy[n] = inp->has_energy ? inp->has_energy[n] : true;
+  }
+  // Special relativistic species: their equation of state, which gives the isentrope of the solve.
+  up->num_sr = 0;
+  for (int n = 0; n < inp->num_species; ++n) {
+    up->is_sr[n] = inp->sr_eqn && inp->sr_eqn[n];
+    up->sr_eos[n] = (struct sr_euler_eos){0};
+    if (up->is_sr[n]) {
+      assert(inp->sr_eqn[n]->type == GKYL_EQN_SR_EULER && up->has_energy[n]);
+      up->sr_eos[n] = container_of(inp->sr_eqn[n], struct wv_sr_euler, eqn)->eos;
+      assert(sr_euler_eos_has_entropy(&up->sr_eos[n]));
+      up->num_sr += 1;
+    }
   }
 
   up->flags = 0;
@@ -72,12 +85,21 @@ gkyl_dg_calc_fluid_em_coupling_advance(
       app_accels[n] = gkyl_array_cfetch(app_accel[n], loc);
       fluids[n] = gkyl_array_fetch(fluid[n], loc);
     }
-    up->fluid_em_coupling(
-      num_species, up->qbym, up->has_energy, up->epsilon0, up->is_field_static, dt, app_accels,
-      gkyl_array_cfetch(ext_em, loc), gkyl_array_cfetch(app_current, loc),
-      gkyl_array_cfetch(curl_current, loc), sigma ? gkyl_array_cfetch(sigma, loc) : 0, fluids,
-      gkyl_array_fetch(em, loc)
-    );
+    if (up->num_sr > 0) {
+      up->fluid_em_coupling_sr(
+        num_species, up->qbym, up->has_energy, up->is_sr, up->sr_eos, up->epsilon0,
+        up->is_field_static, dt, app_accels, gkyl_array_cfetch(ext_em, loc),
+        gkyl_array_cfetch(app_current, loc), gkyl_array_cfetch(curl_current, loc),
+        sigma ? gkyl_array_cfetch(sigma, loc) : 0, fluids, gkyl_array_fetch(em, loc)
+      );
+    } else {
+      up->fluid_em_coupling(
+        num_species, up->qbym, up->has_energy, up->epsilon0, up->is_field_static, dt, app_accels,
+        gkyl_array_cfetch(ext_em, loc), gkyl_array_cfetch(app_current, loc),
+        gkyl_array_cfetch(curl_current, loc), sigma ? gkyl_array_cfetch(sigma, loc) : 0, fluids,
+        gkyl_array_fetch(em, loc)
+      );
+    }
   }
 }
 

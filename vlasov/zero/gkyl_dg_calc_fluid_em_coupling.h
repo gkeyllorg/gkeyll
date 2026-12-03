@@ -3,6 +3,7 @@
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
 #include <gkyl_range.h>
+#include <gkyl_wv_eqn.h>
 
 // Object type
 typedef struct gkyl_dg_calc_fluid_em_coupling gkyl_dg_calc_fluid_em_coupling;
@@ -16,6 +17,11 @@ struct gkyl_dg_calc_fluid_em_coupling_inp {
   // Whether the state of each species carries an energy, [rho, rho u, E] (num_species values);
   // false for an isothermal fluid, [rho, rho u]. NULL: all species carry one.
   const bool *has_energy;
+  // Equation object of each species that is a special relativistic Euler fluid (gkyl_wv_sr_euler,
+  // state [D, S, tau]) and NULL for the others (num_species values). NULL: no species is
+  // relativistic. The equation of state of a relativistic species must have an entropy function
+  // (ideal gas, RC, Synge gas in two velocity dimensions), and the device solve takes none.
+  const struct gkyl_wv_eqn *const *sr_eqn;
   double epsilon0; // Permittivity of free space.
   // True if the EM fields are static: the species currents do not enter the E rows (E then
   // changes only by the applied current handed to the advance method).

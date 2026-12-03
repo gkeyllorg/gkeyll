@@ -515,7 +515,7 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
                         app->num_fluid_temp_source_implicit > 0;
 
   // Fluid-EM coupling: supported for the fluid aspects that carry a momentum (PKPM species;
-  // fluid species with the Euler or isothermal Euler equations)
+  // fluid species with the Euler, isothermal Euler or special relativistic Euler equations)
   // under the standard Maxwell field and the Poisson field. Scalar advection and canonical-PB
   // fluids carry no current and are never coupled; a momentum-carrying fluid under any
   // other field type has no coupling formulation and is rejected. The Maxwell coupling
@@ -550,6 +550,18 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
       gkyl_exit(
         "gkyl_vlasov_app_new: fluid-EM coupling is only supported with the standard Maxwell field (E_B) and the Poisson field (PHI)."
       );
+    }
+    if (app->use_explicit_sources) {
+      for (int i = 0; i < ntot; ++i) {
+        const struct vlasov_species *sp = &app->species[i];
+        if (sp->type == GKYL_SPECIES_FLUID && sp->fluid->info.equation->type == GKYL_EQN_SR_EULER) {
+          // cost to lift: the Lorentz force and work kernels of the SR Euler stage right-hand
+          // side and its current on the Ampere rows
+          gkyl_exit(
+            "gkyl_vlasov_app_new: use_explicit_sources is not supported with a special relativistic Euler fluid (deferred: its explicit Lorentz-force kernels do not exist); its coupling to the Maxwell field is the implicit source step."
+          );
+        }
+      }
     }
     if (!app->use_explicit_sources) {
       // Kinetic species join the split: the source step takes their current as known and the
