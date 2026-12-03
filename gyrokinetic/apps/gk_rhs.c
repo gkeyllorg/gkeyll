@@ -50,9 +50,9 @@ gk_rhs_operator_advance(
 )
 {
   // Run only callbacks belonging to both the requested groups and this operator.
-  uint64_t selected = methods & op->methods;
+  uint64_t selected_methods = methods & op->methods;
   for (int method = 0; method < GKYL_TIME_STEPPING_TYPE_COUNT; ++method) {
-    if (selected & GKYL_TIME_STEPPING_TYPE_BIT(method)) {
+    if (selected_methods & GKYL_TIME_STEPPING_TYPE_BIT(method)) {
       op->advance[method](app, op, args, dt, cflrate);
     }
   }

@@ -3079,9 +3079,9 @@ gyrokinetic_dfdt_pre_species_rhs(
   // Include partners even when their own collision RHS is disabled or their state is static.
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *gks = &app->species[i];
-    uint64_t selected = methods & gks->rhs_methods;
-    lbo_rhs[i] = selected & gks->lbo.rhs_op.methods;
-    bgk_rhs[i] = selected & gks->bgk.rhs_op.methods;
+    uint64_t selected_methods = methods & gks->rhs_methods;
+    lbo_rhs[i] = selected_methods & gks->lbo.rhs_op.methods;
+    bgk_rhs[i] = selected_methods & gks->bgk.rhs_op.methods;
     if (lbo_rhs[i]) {
       lbo_moms[i] = true;
       for (int k = 0; k < gks->lbo.num_cross_collisions; ++k) {

@@ -41,50 +41,51 @@ gyrokinetic_tint_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinet
     gkyl_exit("Invalid number of time-stepping methods.");
   }
 
-  uint64_t active = 0;
+  uint64_t active_methods = 0;
   for (int i = 0; i < app->num_species; ++i) {
-    active |= app->species[i].rhs_methods;
+    active_methods |= app->species[i].rhs_methods;
   }
   for (int i = 0; i < app->num_neut_species; ++i) {
-    active |= app->neut_species[i].rhs_methods;
+    active_methods |= app->neut_species[i].rhs_methods;
   }
 
   // Infer groups from contributing operators, independently of species order.
   int explicit_method = -1, implicit_method = -1;
   for (int m = 0; m < GKYL_TIME_STEPPING_TYPE_COUNT; ++m) {
-    if (!(active & GKYL_TIME_STEPPING_TYPE_BIT(m))) {
+    if (!(active_methods & GKYL_TIME_STEPPING_TYPE_BIT(m))) {
       continue;
     }
     const struct gk_time_stepper *stepper = gyrokinetic_tint_ops_get_stepper(m);
     if (!stepper->step) {
       gkyl_exit("An active operator group has no time stepper.");
     }
-    int *selected = stepper->eval_type == GK_RHS_EVAL_RATE ? &explicit_method : &implicit_method;
-    if (*selected != -1) {
+    int *selected_method = stepper->eval_type == GK_RHS_EVAL_RATE ? &explicit_method :
+                                                                    &implicit_method;
+    if (*selected_method != -1) {
       gkyl_exit("Only one explicit and one implicit method group are supported.");
     }
-    *selected = m;
+    *selected_method = m;
   }
 
   app->num_step_methods = 0;
   if (inp->num_methods) {
-    uint64_t listed = 0;
+    uint64_t listed_methods = 0;
     for (int i = 0; i < inp->num_methods; ++i) {
       enum gkyl_time_stepping_type method = inp->methods[i];
       const struct gk_time_stepper *stepper = gyrokinetic_tint_ops_get_stepper(method);
       if (!stepper || !stepper->step) {
         gkyl_exit("Requested method has no time stepper.");
       }
-      uint64_t bit = GKYL_TIME_STEPPING_TYPE_BIT(method);
-      if (listed & bit) {
+      uint64_t method_bit = GKYL_TIME_STEPPING_TYPE_BIT(method);
+      if (listed_methods & method_bit) {
         gkyl_exit("Duplicate time-stepping method in the schedule.");
       }
-      listed |= bit;
-      if (active & bit) {
+      listed_methods |= method_bit;
+      if (active_methods & method_bit) {
         app->step_methods[app->num_step_methods++] = stepper;
       }
     }
-    if (active & ~listed) {
+    if (active_methods & ~listed_methods) {
       gkyl_exit("The time-stepping schedule omits an active operator group.");
     }
   } else {
