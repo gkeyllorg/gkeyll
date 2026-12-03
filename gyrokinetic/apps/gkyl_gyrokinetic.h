@@ -619,13 +619,14 @@ struct gkyl_gyrokinetic_neut_fluid_diffusion {
 // every time step, so reactions, diffusion and diagnostics all use it. T_i is
 // the temperature of the ion species ion_nm, and w in [0,1] is the cold-neutral
 // weight given by cold_weight (e.g. 1 at the targets, where recycled atoms are
-// cold, and 0 a CX mean free path away). Without cold_weight, w = 1 and
-// T_n = temp_cold. ion_temp_frac = 0 selects 1. The model is disabled when
-// temp_cold = 0 and cold_weight is NULL.
+// cold, and 0 a CX mean free path away). Without cold_weight, w = 1 if
+// temp_cold > 0 (T_n = temp_cold), else w = 0 (T_n = ion_temp_frac*T_i).
+// ion_temp_frac = 0 selects 1. The model is disabled when temp_cold = 0,
+// cold_weight is NULL and ion_nm is empty.
 struct gkyl_gyrokinetic_neut_fluid_temp_model {
   double temp_cold; // Cold (e.g. Franck-Condon) neutral temperature [J].
   double ion_temp_frac; // Fraction of T_i for the CX-heated neutrals.
-  char ion_nm[128]; // Ion species supplying T_i; required when cold_weight is set.
+  char ion_nm[128]; // Ion species supplying T_i; required when T_n depends on T_i.
   void (*cold_weight)(double t, const double *xn, double *fout, void *ctx);
   void *cold_weight_ctx;
 };

@@ -327,7 +327,7 @@ static void
 fluid_temp_model_init(gkyl_gyrokinetic_app *app, struct gk_neut_species *ns)
 {
   const struct gkyl_gyrokinetic_neut_fluid_temp_model *inp = &ns->info.temp_model;
-  ns->has_temp_model = inp->temp_cold > 0.0 || inp->cold_weight;
+  ns->has_temp_model = inp->temp_cold > 0.0 || inp->cold_weight || inp->ion_nm[0] != '\0';
   ns->temp_ion_idx = -1;
   ns->temp_vt_sq_cold = 0;
   ns->temp_ion_weight = 0;
@@ -371,8 +371,13 @@ fluid_temp_model_init(gkyl_gyrokinetic_app *app, struct gk_neut_species *ns)
     ns->temp_ion_weight = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
     gkyl_array_set(ns->temp_ion_weight, -f, w);
     gkyl_array_shiftc(ns->temp_ion_weight, f * pow(sqrt(2.0), cdim), 0);
-  } else {
+  } else if (inp->temp_cold > 0.0) {
     gkyl_array_shiftc(w, pow(sqrt(2.0), cdim), 0); // w = 1: T_n = T_cold.
+  } else {
+    // w = 0: T_n = f*T_i.
+    ns->temp_ion_weight = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+    gkyl_array_clear(ns->temp_ion_weight, 0.0);
+    gkyl_array_shiftc(ns->temp_ion_weight, f * pow(sqrt(2.0), cdim), 0);
   }
 
   // w*T_cold/m_n.

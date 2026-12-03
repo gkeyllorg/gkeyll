@@ -22,14 +22,12 @@ struct d3d_neut_ctx {
   // Species parameters.
   double me, mi, qe, n0, Te0, Ti0;
 
-  // Neutral temperature: T_n = w*Tn_cold + (1-w)*Tn_ion_frac*T_i, with the
-  // cold weight w decaying from the SOL targets over Tn_cold_width (in z).
-  double Tn_cold, Tn_ion_frac, Tn_cold_width;
+  // Neutral temperature: T_n = Tn_ion_frac*T_i.
+  double Tn_ion_frac;
 
   // Configuration-space domain (x in outboard major radius before the app
-  // converts it to psi) and recycling coefficients of the targets and the
-  // outer wall.
-  double x_min, x_max, z_min, z_max, Lx, Lz, rec_frac_target, rec_frac_wall;
+  // converts it to psi) and recycling coefficient of the targets.
+  double x_min, x_max, z_min, z_max, Lx, Lz, rec_frac_target;
 
   // Adaptive core source parameters.
   bool adapt_energy_srcCORE, adapt_particle_srcCORE;
@@ -186,22 +184,11 @@ eval_ion_upar(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fo
   fout[0] = in_core(ctx, xn[0]) ? 0.0 : cs * target_factor;
 }
 
-// Weight of the cold (recycled) neutral temperature: 1 at the SOL
-// targets, decaying over Tn_cold_width along z, and 0 in the core.
+// Anomalous radial particle diffusivity [m^2/s], as in rt_gk_d3d_iwl_2x2v_p1.
 static void
-eval_neut_cold_weight(
-  double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *vctx
-)
+eval_anomalous_D(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *vctx)
 {
-  struct d3d_neut_ctx *ctx = vctx;
-  const double z = xn[1];
-  if (in_core(ctx, xn[0])) {
-    fout[0] = 0.0;
-    return;
-  }
-  const double w =
-    exp(-(z - ctx->z_min) / ctx->Tn_cold_width) + exp(-(ctx->z_max - z) / ctx->Tn_cold_width);
-  fout[0] = fmin(w, 1.0);
+  fout[0] = 0.5;
 }
 
 // Neutral density peaked symmetrically at both targets and suppressed inside the LCFS.
@@ -268,10 +255,7 @@ main(int argc, char **argv)
     .Lx = x_inner + x_outer,
     .Lz = 2.0 * M_PI - 1.0e-10,
     .rec_frac_target = 0.98,
-    .rec_frac_wall = 0.9,
-    .Tn_cold = 3.0 * GKYL_ELEMENTARY_CHARGE, // Franck-Condon recycled atoms.
     .Tn_ion_frac = 0.5,
-    .Tn_cold_width = 0.1, // About a 3 eV atom's CX mean free path [rad].
   };
   ctx.miller = (struct gkyl_gen_miller_eqdsk_inp){
     .input_coord_limits_type = {GKYL_GK_GEOMETRY_COORD_RADIAL_R_OMP, 0, 0},
@@ -396,17 +380,17 @@ main(int argc, char **argv)
     .adapt_to_species = "elc",
     .adapt_particle = ctx.adapt_particle_srcCORE,
     .adapt_energy = ctx.adapt_energy_srcCORE,
-    .num_boundaries = 1, // Only the inner radial boundary.
-    .dir = {0},
-    .edge = {core_edge},
+    .num_boundaries = 2, // Core and outer-wall losses (the wall does not recycle).
+    .dir = {0, 0},
+    .edge = {core_edge, wall_edge},
   };
   struct gkyl_gyrokinetic_adapt_source adapt_srcCORE_i = {
     .adapt_to_species = "ion",
     .adapt_particle = ctx.adapt_particle_srcCORE,
     .adapt_energy = ctx.adapt_energy_srcCORE,
-    .num_boundaries = 1, // Only the inner radial boundary.
-    .dir = {0},
-    .edge = {core_edge},
+    .num_boundaries = 2, // Core and outer-wall losses (the wall does not recycle).
+    .dir = {0, 0},
+    .edge = {core_edge, wall_edge},
   };
 
   // Electron species.
@@ -430,6 +414,14 @@ main(int argc, char **argv)
         .ctx_temp = &ctx,
       },
     .collisionless = {.type = GKYL_GK_COLLISIONLESS_ES},
+    .collisions =
+      {
+        .collision_id = GKYL_LBO_COLLISIONS,
+        .num_cross_collisions = 1,
+        .collide_with = {"ion"},
+        .den_ref = ctx.n0,
+        .temp_ref = ctx.Te0,
+      },
     .react_neut =
       {
         .num_react = 2,
@@ -475,6 +467,13 @@ main(int argc, char **argv)
             .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
           },
       },
+    .anomalous_diffusion =
+      {
+        .anomalous_diff_id = GKYL_GK_ANOMALOUS_DIFF_D,
+        .D_profile = eval_anomalous_D,
+        .D_profile_ctx = &ctx,
+      },
+
     .bcs =
       {
         {.dir = 0, .edge = GKYL_LOWER_EDGE, .type = GKYL_BC_GK_SPECIES_ABSORB},
@@ -515,6 +514,14 @@ main(int argc, char **argv)
         .ctx_temp = &ctx,
       },
     .collisionless = {.type = GKYL_GK_COLLISIONLESS_ES},
+    .collisions =
+      {
+        .collision_id = GKYL_LBO_COLLISIONS,
+        .num_cross_collisions = 1,
+        .collide_with = {"elc"},
+        .den_ref = ctx.n0,
+        .temp_ref = ctx.Ti0,
+      },
     .react_neut =
       {
         .num_react = 3,
@@ -569,6 +576,13 @@ main(int argc, char **argv)
             .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
           },
       },
+    .anomalous_diffusion =
+      {
+        .anomalous_diff_id = GKYL_GK_ANOMALOUS_DIFF_D,
+        .D_profile = eval_anomalous_D,
+        .D_profile_ctx = &ctx,
+      },
+
     .bcs =
       {
         {.dir = 0, .edge = GKYL_LOWER_EDGE, .type = GKYL_BC_GK_SPECIES_ABSORB},
@@ -594,16 +608,11 @@ main(int argc, char **argv)
     .time_rate_diagnostics = true,
   };
 
-  // Recycling of the ion flux at the parallel targets and at the outer wall.
+  // Recycling of the ion flux at the parallel targets.
   struct gkyl_gyrokinetic_emission_inp recycling_target = {
     .num_species = 1,
     .in_species = {"ion"},
     .recycling_frac = ctx.rec_frac_target,
-  };
-  struct gkyl_gyrokinetic_emission_inp recycling_wall = {
-    .num_species = 1,
-    .in_species = {"ion"},
-    .recycling_frac = ctx.rec_frac_wall,
   };
 
   // Fluid-neutral species.
@@ -624,9 +633,10 @@ main(int argc, char **argv)
       },
     .diffusion =
       {
-        // Pressure diffusion, Gamma = -grad(n_n T_n)/(m_n n_e <sigma v>_cx), advanced
-        // with the matrix-free backward-Euler solver.
+        // Reaction-rate diffusion, Gamma = -(T^(1-g)/nu) grad(rho T^g) with nu = n_e <sigma v>_cx,
+        // advanced with the matrix-free backward-Euler solver.
         .use_reaction_rates = true,
+        .closure = GKYL_NEUT_FLUID_DIFFUSION_PRESSURE,
         .write_diagnostics = true,
         .is_implicit = true,
         .implicit_tol = 1.0e-10,
@@ -675,31 +685,19 @@ main(int argc, char **argv)
             },
           },
       },
-    // Recycled atoms are cold near the targets and heat toward a fraction of
-    // T_i by charge exchange away from them.
-    .temp_model =
-      {
-        .temp_cold = ctx.Tn_cold,
-        .ion_temp_frac = ctx.Tn_ion_frac,
-        .ion_nm = "ion",
-        .cold_weight = eval_neut_cold_weight,
-        .cold_weight_ctx = &ctx,
-      },
+    // Neutrals at a fraction of T_i (a 3 eV Maxwellian is unresolved on the ion velocity grid).
+    .temp_model = {.ion_temp_frac = ctx.Tn_ion_frac, .ion_nm = "ion"},
     .num_diag_moments = 3,
     .diag_moments = {GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_M2},
     .bcs =
       {
-        // Neutrals leaving through the inner (core) boundary are absorbed:
-        // they would ionize deeper in the core.
-        {.dir = 0, .edge = core_edge, .type = GKYL_BC_GK_SPECIES_ABSORB},
-        // The neutral flux entering through the outer wall and through each
-        // SOL target is R times the incident ion flux there.
-        {
-          .dir = 0,
-          .edge = wall_edge,
-          .type = GKYL_BC_GK_SPECIES_RECYCLE,
-          .emission = recycling_wall,
-        },
+        // Neutrals are reflected at the inner (core) boundary (zero diffusive
+        // flux), so they ionize inside the domain.
+        {.dir = 0, .edge = core_edge, .type = GKYL_BC_GK_SPECIES_ZERO_FLUX},
+        // No recycling at the outer wall: neutrals are reflected (zero diffusive flux).
+        {.dir = 0, .edge = wall_edge, .type = GKYL_BC_GK_SPECIES_ZERO_FLUX},
+        // The neutral flux entering through each SOL target is R times the
+        // incident ion flux there.
         {
           .dir = 1,
           .edge = GKYL_LOWER_EDGE,
