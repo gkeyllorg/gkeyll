@@ -170,6 +170,15 @@ gkyl_fem_poisson_perp_new(
   //                                       // the periodic domain case I have not
   //                                       // solved.
 
+  // Without a Dirichlet boundary the Poisson problem is singular unless the domain is periodic;
+  // Neumann on both ends requires the Helmholtz term.
+  bool has_dirichlet = false;
+  for (int d = 0; d < up->ndim_perp; d++) {
+    has_dirichlet = has_dirichlet || bcs->lo_type[d] == GKYL_POISSON_DIRICHLET ||
+                    bcs->up_type[d] == GKYL_POISSON_DIRICHLET;
+  }
+  assert(up->isdomperiodic || has_dirichlet || up->ishelmholtz);
+
   if (up->isdomperiodic) {
 #ifdef GKYL_HAVE_CUDA
     if (up->use_gpu) {
