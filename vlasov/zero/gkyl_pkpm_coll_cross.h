@@ -8,11 +8,12 @@
 // Object type
 typedef struct gkyl_pkpm_coll_cross gkyl_pkpm_coll_cross;
 
-// A species in the cross-species exchange (gkyl_pkpm_coll_cross_advance).
+// A species of the cross-species exchange (gkyl_pkpm_coll_cross_advance): what does not change
+// in a simulation. The updater holds the arrays (it acquires them at its creation and reads or
+// writes their current values in every step); they must live where the updater does.
 struct gkyl_pkpm_coll_cross_species {
   double mass; // species mass
   const struct gkyl_array *prim; // node values [n, u (3), vtsq] before the step
-  struct gkyl_array *fluid; // fluid state [rho, M (3), E] times the Jacobian, updated in place
   struct gkyl_array *temp_ratio; // output: temperature before the step over that after it
   int num_partners; // number of species it collides with
   int partner[GKYL_MAX_SPECIES]; // positions of its partners in the list of species
@@ -23,6 +24,10 @@ struct gkyl_pkpm_coll_cross_species {
 struct gkyl_pkpm_coll_cross_inp {
   const struct gkyl_basis *conf_basis; // Configuration-space basis functions (p=1 serendipity).
   double heat_fac; // Factor of the heating in the kinetic rate: 1 (LBO) or 2 (BGK).
+  int num_species; // Number of species of the exchange step (0 if the step is not used).
+  // The species of the exchange step (num_species of them): masses, partners and arrays. The
+  // coefficient of the pair (s, r) must equal that of (r, s).
+  const struct gkyl_pkpm_coll_cross_species *species;
   bool use_gpu; // bool to determine if on GPU.
 };
 
@@ -52,7 +57,9 @@ struct gkyl_pkpm_coll_cross_inp {
  * on every block. heat_fac = 1 is the LBO, exactly (the operator at the rate
  * nu_sr vtsq_sr/vtsq_s). heat_fac = 2 is the BGK operator with the unit target at the rate
  * nu_sr + d ln(n T_s)/dt, which relaxes every pressure component at nu_sr. The two parts meet
- * only through this rate, so the exchange is advanced on its own (gkyl_pkpm_coll_cross_advance).
+ * only through this rate, so the exchange is advanced on its own (gkyl_pkpm_coll_cross_advance),
+ * over the species given at the creation of the updater. An updater created without species has
+ * the other methods only, which take their arrays as arguments.
  *
  * @param inp Input parameters defined in gkyl_pkpm_coll_cross_inp struct.
  * @return New updater pointer.
@@ -163,8 +170,8 @@ void gkyl_pkpm_coll_cross_floor(
 );
 
 /**
- * Backward-Euler step of the momentum and energy exchange of every species with its partners,
- * at the nodes, with the exchange coefficients of the state before the step:
+ * Backward-Euler step of the momentum and energy exchange of every species of the updater with
+ * its partners, at the nodes, with the exchange coefficients of the state before the step:
  *
  *   rho_s (u_s' - u_s) = dt sum_r K_sr (u_r' - u_s')
  *   (3/2) n_s (T_s' - T_s) = dt sum_r K_sr [3 (T_r' - T_s') + m_r |u_r' - u_s'|^2] / (m_s + m_r)
@@ -174,41 +181,20 @@ void gkyl_pkpm_coll_cross_floor(
  * momentum and the total energy of the species are conserved at every node. Each flow after the
  * step is a weighted average of the flows before it and each temperature a weighted average of
  * the temperatures before it plus a non-negative heating, so the temperatures stay positive.
- * The fluid states are updated in place; the densities do not change.
+ * The fluid states are updated in place; the densities do not change. The node values and the
+ * exchange coefficients are read from the arrays of the species of the updater, and the
+ * temperature ratios are written to them.
  *
  * @param up Updater.
  * @param conf_range Configuration-space range.
  * @param dt Time step.
  * @param jacob Position-map Jacobian (first component, constant in a cell).
- * @param num_species Number of species in the exchange.
- * @param species The species: masses, node values before the step, partners and exchange
- *   coefficients (coef of the pair (s, r) must equal that of (r, s)), fluid states and outputs.
+ * @param fluid Fluid state [rho, M (3), E] times the Jacobian of each species of the updater, in
+ *   the order of its creation (p=1 expansions), updated in place.
  */
 void gkyl_pkpm_coll_cross_advance(
   const struct gkyl_pkpm_coll_cross *up, const struct gkyl_range *conf_range, double dt,
-  const struct gkyl_array *jacob, int num_species,
-  const struct gkyl_pkpm_coll_cross_species species[]
-);
-
-/**
- * Shape factor of the implicit BGK step of the distributions of a species at the nodes,
- *
- *   S = min(1, temp_ratio / (1 + nu_tot dt)),
- *
- * with temp_ratio the temperature before the exchange over that after it: every pressure
- * component, the product of the temperature and a normalized moment, then takes the
- * backward-Euler step at the frequency nu_tot.
- *
- * @param up Updater.
- * @param conf_range Configuration-space range.
- * @param dt Time step.
- * @param nu_tot Collision frequency (self plus every partner) at the nodes.
- * @param temp_ratio Temperature before the exchange over that after it, at the nodes.
- * @param shape Output shape factor at the nodes.
- */
-void gkyl_pkpm_coll_cross_shape(
-  const struct gkyl_pkpm_coll_cross *up, const struct gkyl_range *conf_range, double dt,
-  const struct gkyl_array *nu_tot, const struct gkyl_array *temp_ratio, struct gkyl_array *shape
+  const struct gkyl_array *jacob, struct gkyl_array *const fluid[]
 );
 
 /**

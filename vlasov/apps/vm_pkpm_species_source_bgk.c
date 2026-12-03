@@ -68,27 +68,25 @@ vm_pkpm_species_source_bgk_init(
   if (src->source_bgk_id == GKYL_NO_SOURCE_BGK) {
     return;
   }
-  // The prescribed-temperature source is the only model, and its updaters are not on the GPU.
+  // The prescribed-temperature source is the only model.
   assert(src->source_bgk_id == GKYL_SOURCE_BGK_HEATING);
   assert(info->rate_profile && info->temp_shape);
-  assert(!app->use_gpu);
 
   src->rate =
-    vm_pkpm_species_coll_profile_new(app, info->rate_profile, info->rate_profile_ctx, 1.0, true);
-  src->vtsq = vm_pkpm_species_coll_profile_new(
-    app, info->temp_shape, info->temp_shape_ctx, 1.0 / s->mass, true
-  );
-  src->shape = mkarr(false, app->basis.num_basis, app->local_ext.volume);
-  src->temp_ratio = mkarr(false, app->basis.num_basis, app->local_ext.volume);
+    vm_pkpm_species_coll_profile_new(app, info->rate_profile, info->rate_profile_ctx, 1.0);
+  src->vtsq =
+    vm_pkpm_species_coll_profile_new(app, info->temp_shape, info->temp_shape_ctx, 1.0 / s->mass);
+  src->shape = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+  src->temp_ratio = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
   src->f_lte = vm_pkpm_species_bgk_target_new(app, s);
   src->up_temp = gkyl_pkpm_temp_source_inew(&(struct gkyl_pkpm_temp_source_inp){
     .conf_basis = &app->basis,
-    .use_gpu = false,
+    .use_gpu = app->use_gpu,
   });
   src->up_bgk = gkyl_pkpm_bgk_collisions_inew(&(struct gkyl_pkpm_bgk_collisions_inp){
     .conf_basis = &app->basis,
     .phase_basis = &s->kinetic->basis,
-    .use_gpu = false,
+    .use_gpu = app->use_gpu,
   });
 
   src->is_implicit = info->is_implicit;
@@ -101,7 +99,8 @@ vm_pkpm_species_source_bgk_init(
     src->calc_fluid = vm_pkpm_species_source_bgk_calc_fluid_explicit;
     src->kinetic_rhs = vm_pkpm_species_source_bgk_kinetic_rhs_explicit;
     // the energy relaxation of the stage, for the fluid right-hand side
-    s->fluid->pkpm.src_bgk_rhs = mkarr(false, 5 * app->basis.num_basis, app->local_ext.volume);
+    s->fluid->pkpm.src_bgk_rhs =
+      mkarr(app->use_gpu, 5 * app->basis.num_basis, app->local_ext.volume);
     s->fluid->pkpm.has_src_bgk_rhs = true;
   }
 }
@@ -145,22 +144,9 @@ source_bgk_shape_with_collisions(
   const struct gkyl_array *nu_coll = has_cross ? kin->pkpm.cross.nu_kin : kin->pkpm.bgk.rate_self;
   // the temperature factor of the exchange (none without partners)
   const struct gkyl_array *temp_ratio_coll = has_cross ? kin->pkpm.cross.temp_ratio : 0;
-
-  int num_nodes = app->basis.num_basis;
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, &app->local);
-  while (gkyl_range_iter_next(&iter)) {
-    long loc = gkyl_range_idx(&app->local, iter.idx);
-    const double *nu_coll_d = gkyl_array_cfetch(nu_coll, loc);
-    const double *nu_src_d = gkyl_array_cfetch(src->rate, loc);
-    const double *ratio_src_d = gkyl_array_cfetch(src->temp_ratio, loc);
-    const double *ratio_coll_d = has_cross ? gkyl_array_cfetch(temp_ratio_coll, loc) : 0;
-    double *shape_d = gkyl_array_fetch(src->shape, loc);
-    for (int q = 0; q < num_nodes; ++q) {
-      double ratio = has_cross ? ratio_coll_d[q] * ratio_src_d[q] : ratio_src_d[q];
-      shape_d[q] = fmin(1.0, ratio / (1.0 + (nu_coll_d[q] + nu_src_d[q]) * dt));
-    }
-  }
+  gkyl_pkpm_bgk_collisions_shape(
+    src->up_bgk, &app->local, dt, nu_coll, src->rate, temp_ratio_coll, src->temp_ratio, src->shape
+  );
 }
 
 // Backward Euler, the thermal energy: eps <- (eps + nu_Q dt eps_Q)/(1 + nu_Q dt), a convex

@@ -73,6 +73,33 @@ void gkyl_pkpm_bgk_collisions_implicit_advance(
 );
 
 /**
+ * Shape factor of an implicit BGK step at the nodes,
+ *
+ *   S = min(1, temp_ratio temp_ratio_other / (1 + (rate + rate_other) dt)),
+ *
+ * with each temp_ratio the temperature before an implicit step of the same stage over that after
+ * it (the cross-species exchange, a temperature source): every pressure component, the product of
+ * the temperature and a normalized moment, then takes the backward-Euler step at the total
+ * frequency. Without a temperature change S = 1/(1 + rate dt), the backward-Euler step of the
+ * operator.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param dt Time step.
+ * @param rate Frequency of the operator at the nodes.
+ * @param rate_other Frequency of a second operator of the same step at the nodes, or NULL.
+ * @param temp_ratio Temperature before an implicit step over that after it at the nodes, or NULL.
+ * @param temp_ratio_other The same ratio of a second implicit step, or NULL.
+ * @param shape Output shape factor at the nodes.
+ */
+void gkyl_pkpm_bgk_collisions_shape(
+  const struct gkyl_pkpm_bgk_collisions *up, const struct gkyl_range *conf_range, double dt,
+  const struct gkyl_array *rate, const struct gkyl_array *rate_other,
+  const struct gkyl_array *temp_ratio, const struct gkyl_array *temp_ratio_other,
+  struct gkyl_array *shape
+);
+
+/**
  * Delete updater.
  *
  * @param up Updater to delete.

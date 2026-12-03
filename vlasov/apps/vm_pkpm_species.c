@@ -855,16 +855,15 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   bool has_implicit_cross = s->kinetic->pkpm.collision_id == GKYL_BGK_COLLISIONS &&
                             s->kinetic->info.collisions.is_implicit &&
                             s->kinetic->info.collisions.num_cross_collisions > 0;
-  s->kinetic->pkpm.has_stage_weights = !app->use_gpu &&
-                                       (has_implicit_cross || s->kinetic->pkpm.src_bgk.is_implicit);
+  s->kinetic->pkpm.has_stage_weights = has_implicit_cross || s->kinetic->pkpm.src_bgk.is_implicit;
   if (s->kinetic->pkpm.has_stage_weights) {
-    s->kinetic->pkpm.stage_lam = mkarr(false, app->basis.num_basis, app->local_ext.volume);
+    s->kinetic->pkpm.stage_lam = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
     gkyl_array_clear(s->kinetic->pkpm.stage_lam, 1.0);
     s->kinetic->pkpm.up_stage_weights =
       gkyl_pkpm_stage_weights_inew(&(struct gkyl_pkpm_stage_weights_inp){
         .conf_basis = &app->basis,
         .phase_basis = &s->kinetic->basis,
-        .use_gpu = false,
+        .use_gpu = app->use_gpu,
       });
   }
 

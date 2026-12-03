@@ -62,16 +62,15 @@ fluid_temp_source_init_implicit(
   const struct gkyl_vlasov_source_bgk *info = &f->info.source_bgk;
   int nb = app->basis.num_basis;
   tsrc->rate =
-    vm_pkpm_species_coll_profile_new(app, info->rate_profile, info->rate_profile_ctx, 1.0, true);
-  tsrc->vtsq = vm_pkpm_species_coll_profile_new(
-    app, info->temp_shape, info->temp_shape_ctx, 1.0 / f->mass, true
-  );
-  tsrc->shape = mkarr(false, nb, app->local_ext.volume);
-  tsrc->temp_ratio = mkarr(false, nb, app->local_ext.volume);
+    vm_pkpm_species_coll_profile_new(app, info->rate_profile, info->rate_profile_ctx, 1.0);
+  tsrc->vtsq =
+    vm_pkpm_species_coll_profile_new(app, info->temp_shape, info->temp_shape_ctx, 1.0 / f->mass);
+  tsrc->shape = mkarr(app->use_gpu, nb, app->local_ext.volume);
+  tsrc->temp_ratio = mkarr(app->use_gpu, nb, app->local_ext.volume);
   tsrc->up_temp = gkyl_pkpm_temp_source_inew(&(struct gkyl_pkpm_temp_source_inp){
     .conf_basis = &app->basis,
     .energy_fac = tsrc->inv_gamma_m1,
-    .use_gpu = false,
+    .use_gpu = app->use_gpu,
   });
 }
 
@@ -95,7 +94,7 @@ vm_fluid_species_temp_source_init(
   tsrc->is_implicit = info->is_implicit;
   tsrc->inv_gamma_m1 = 1.0 / (gkyl_wv_euler_gas_gamma(f->equation) - 1.0);
   if (tsrc->is_implicit) {
-    // polynomial order 1 on the CPU: checked by the app, with the collisions of fluid species
+    // polynomial order 1: checked by the app, with the collisions of fluid species
     fluid_temp_source_init_implicit(app, f, tsrc);
     return;
   }
