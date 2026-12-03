@@ -38,15 +38,6 @@ gk_species_scaling_cross_moms_disabled(
 }
 
 static void
-gk_species_scaling_rhs_disabled(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
-)
-{
-  // Do nothing.
-}
-
-static void
 gk_species_scaling_apply_fixed_fraction_fluid(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca, struct gkyl_array *fin,
   struct gkyl_array **bflux[]
@@ -236,7 +227,6 @@ gk_species_scaling_init(
 
   sca->type = 0;
   sca->cross_moms_func = gk_species_scaling_cross_moms_disabled;
-  sca->rhs_func = gk_species_scaling_rhs_disabled;
   sca->apply_func = gk_species_scaling_apply_disabled;
   sca->write_func = gk_species_scaling_write_disabled;
 
@@ -323,15 +313,6 @@ gk_species_scaling_cross_moms(
 )
 {
   sca->cross_moms_func(app, gks, sca, fin, fin_neut);
-}
-
-void
-gk_species_scaling_rhs(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
-)
-{
-  sca->rhs_func(app, gks, sca, fin, rhs);
 }
 
 void

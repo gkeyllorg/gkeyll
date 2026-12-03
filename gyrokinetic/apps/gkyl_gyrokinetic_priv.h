@@ -843,10 +843,6 @@ struct gk_scaling {
     gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_scaling *sca,
     const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
   );
-  void (*rhs_func)(
-    gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca,
-    const struct gkyl_array *fin, struct gkyl_array *rhs
-  );
   void (*apply_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca,
     struct gkyl_array *fin, struct gkyl_array **bflux[]
@@ -4398,20 +4394,6 @@ void gk_species_scaling_apply_ic_cross(
 void gk_species_scaling_cross_moms(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_scaling *sca,
   const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
-);
-
-/**
- * Compute factor to scale species by.
- *
- * @param app gyrokinetic app object.
- * @param gks Species object.
- * @param sca Recycle react scale object.
- * @param fin Input distribution/moments for species.
- * @param rhs df/dt to add to.
- */
-void gk_species_scaling_rhs(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
 );
 
 /**
