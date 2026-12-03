@@ -257,6 +257,10 @@ vm_species_emission_write(
     // Yield diagnostic: for each impact species the effective yield (the flux-weighted mean
     // of the yield over the incoming velocity cells, summed over the boundary cells) and the
     // incoming flux (summed over the boundary cells), as used by the last emission update.
+    // A wall with elastic backscattering only has no impact species and writes none.
+    if (emit->num_species == 0) {
+      return;
+    }
     double vals[2 * GKYL_MAX_SPECIES];
     for (int i = 0; i < emit->num_species; ++i) {
       if (app->use_gpu) {

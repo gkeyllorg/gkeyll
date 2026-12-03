@@ -3458,9 +3458,9 @@ static struct luaL_Reg emission_elastic_constant_ctor[] = {
   {0, 0}
 };
 
-// Read the impacting species names of an emission table into in_species.
+// Read the impacting species names of an emission table into in_species (none if absent).
 static int
-emission_in_species(lua_State *L, char in_species[][128])
+emission_read_in_species(lua_State *L, char in_species[][128])
 {
   int num_species = 0;
   with_lua_tbl_tbl(L, "inSpecies")
@@ -3471,6 +3471,14 @@ emission_in_species(lua_State *L, char in_species[][128])
       strcpy(in_species[i], nm);
     }
   }
+  return num_species;
+}
+
+// Read the impacting species names of a material preset, which needs at least one.
+static int
+emission_in_species(lua_State *L, char in_species[][128])
+{
+  int num_species = emission_read_in_species(L, in_species);
   if (num_species == 0) {
     luaL_error(L, "Emission \"inSpecies\" (the impacting species) not specified!");
   }
@@ -3483,12 +3491,13 @@ emission_in_species(lua_State *L, char in_species[][128])
 //   spectrum = { spectrum_model }, yield = { yield_model },
 //   elastic = elastic_model, -- optional
 // }
+// A wall with elastic backscattering only takes the elastic model alone.
 static int
 emission_lw_new(lua_State *L)
 {
   double t_bound = glua_tbl_get_number(L, "tBound", 0.0);
   char in_species[GKYL_MAX_SPECIES][128];
-  int num_species = emission_in_species(L, in_species);
+  int num_species = emission_read_in_species(L, in_species);
 
   struct gkyl_emission_spectrum_model *spectrum_model[GKYL_MAX_SPECIES] = {0};
   struct gkyl_emission_yield_model *yield_model[GKYL_MAX_SPECIES] = {0};
@@ -3532,6 +3541,11 @@ emission_lw_new(lua_State *L)
   {
     elastic_model = emission_elastic_get(L);
     elastic = true;
+  }
+  if (num_species == 0 && !elastic) {
+    return luaL_error(
+      L, "Emission needs impacting species (\"inSpecies\") or an \"elastic\" model!"
+    );
   }
 
   return emission_lw_push(

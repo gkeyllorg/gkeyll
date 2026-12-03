@@ -98,7 +98,7 @@ gkyl_emission_elastic_furman_pivi_yield(double t, const double *xn, double *fout
   for (int d = 0; d < vdim; d++) {
     E += 0.5 * mass * xn[cdim + d] * xn[cdim + d] / fabs(charge); // Calculate energy in eV
   }
-  fout[0] = P1_inf + (P1_hat - P1_inf) * exp(pow(-fabs(E - E_hat) / W, p) / p);
+  fout[0] = P1_inf + (P1_hat - P1_inf) * exp(-pow(fabs(E - E_hat) / W, p) / p);
 }
 
 // Cazaux backscattering */
@@ -120,10 +120,12 @@ gkyl_emission_elastic_cazaux_yield(double t, const double *xn, double *fout, voi
   for (int d = 0; d < vdim; d++) {
     E += 0.5 * mass * xn[cdim + d] * xn[cdim + d] / fabs(charge); // Calculate energy in eV
   }
-  double E_s = E + E_f + phi;
-  double G = 1 + (E_s - E) / E;
-
-  fout[0] = pow(1 - sqrt(G), 2) / pow(1 + sqrt(G), 2);
+  // Y = ((1 - sqrt(G))/(1 + sqrt(G)))^2 with G = 1 + E0/E, written without dividing by E: finite at
+  // E = 0 (Y = 1) and free of cancellation at large E.
+  double E0 = E_f + phi;
+  double d = sqrt(E) + sqrt(E + E0);
+  double r = E0 / (d * d);
+  fout[0] = r * r;
 }
 
 // Fixed constant reflection */
