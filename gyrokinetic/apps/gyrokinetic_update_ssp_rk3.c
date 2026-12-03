@@ -28,7 +28,7 @@ gyrokinetic_save_old_step_diagnostics(
   }
   for (int i = 0; i < app->num_neut_species; ++i) {
     struct gk_neut_species *gkns = &app->neut_species[i];
-    gk_neut_species_calc_integ_mom_dt(app, gkns, dt, gkns->fdot_mom_old);
+    gk_neut_species_calc_integ_mom_dt(app, gkns, args->fin_neut[i], dt, gkns->fdot_mom_old);
   }
   gk_field_calc_energy_dt(app, app->field, dt, true);
 }
@@ -57,7 +57,7 @@ gyrokinetic_post_process_step(
   }
   for (int i = 0; i < app->num_neut_species; ++i) {
     struct gk_neut_species *gkns = &app->neut_species[i];
-    gk_neut_species_calc_integ_mom_dt(app, gkns, dt, gkns->fdot_mom_new);
+    gk_neut_species_calc_integ_mom_dt(app, gkns, args->fout_neut[i], dt, gkns->fdot_mom_new);
   }
 
   // Preserve the existing order: new moments, species scaling, then field energy.

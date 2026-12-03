@@ -2,7 +2,8 @@
 
 static void
 gk_neut_species_calc_integ_mom_dt_disabled(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double dt, struct gkyl_array **mom_dt
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin, double dt,
+  struct gkyl_array **mom_dt
 )
 {
   // No time-rate diagnostics for this species.
@@ -10,22 +11,23 @@ gk_neut_species_calc_integ_mom_dt_disabled(
 
 static void
 gk_neut_species_calc_integ_mom_dt_enabled(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double dt, struct gkyl_array **mom_dt
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin, double dt,
+  struct gkyl_array **mom_dt
 )
 {
   struct timespec wst = gkyl_wall_clock();
-  gk_integ_moms_neut_calc(app, gkns, &gkns->fdot_integ_moms, gkns->f);
+  gk_integ_moms_neut_calc(app, gkns, &gkns->fdot_integ_moms, fin);
   gk_integ_moms_save_dt(&gkns->fdot_integ_moms, dt, mom_dt);
   app->stat.fdot_tm += gkyl_time_diff_now_sec(wst);
 }
 
 void
 gk_neut_species_calc_integ_mom_dt(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double dt,
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin, double dt,
   struct gkyl_array **fdot_integ_mom
 )
 {
-  gkns->calc_integ_mom_dt_func(app, gkns, dt, fdot_integ_mom);
+  gkns->calc_integ_mom_dt_func(app, gkns, fin, dt, fdot_integ_mom);
 }
 
 void

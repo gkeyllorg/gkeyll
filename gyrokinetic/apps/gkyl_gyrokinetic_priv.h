@@ -1628,7 +1628,8 @@ struct gk_neut_species {
     gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double tm
   );
   void (*calc_integ_mom_dt_func)(
-    gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double dt, struct gkyl_array **mom_dt
+    gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
+    double dt, struct gkyl_array **mom_dt
   );
   void (*write_integrated_mom_func)(gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns);
   void (*report_n_iter_corr_func)(
@@ -2176,11 +2177,12 @@ void gk_species_moment_release(
  *
  * @param app App object.
  * @param gkns Neutral species.
+ * @param fin Input neutral state (kinetic distribution or fluid moments).
  * @param dt Step size.
  * @param fdot_integ_mom Output cell moments divided by dt, before spatial reduction.
  */
 void gk_neut_species_calc_integ_mom_dt(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double dt,
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin, double dt,
   struct gkyl_array **fdot_integ_mom
 );
 
