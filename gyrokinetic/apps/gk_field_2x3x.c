@@ -70,8 +70,8 @@ gk_field_fem_projection_par_phi_ts_3x(
   // Gather the DG array into a global (in z) array.
   gkyl_comm_array_allgather(app->comm, &app->local, &app->global, arr_dg, field->rho_c_global_dg);
 
-  // We impose TS(U) at the lower ghost, and TS^-1(TS(U)) ~ U at the upper ghost, 
-  // which projects the upper ghost potential, U, onto the "twist-shift" space, 
+  // We impose TS(U) at the lower ghost, and TS^-1(TS(U)) ~ U at the upper ghost,
+  // which projects the upper ghost potential, U, onto the "twist-shift" space,
   // i.e. x-y continuous and filtered.
   int par_dir = app->cdim - 1; // Parallel direction index.
 
@@ -181,8 +181,8 @@ gk_field_fem_projection_par_phi_iwl_3x(
   // Gather the DG array into a global (in z) array.
   gkyl_comm_array_allgather(app->comm, &app->local, &app->global, arr_dg, field->rho_c_global_dg);
 
-  // We impose TS(U) at the lower ghost, and TS^-1(TS(U)) ~ U at the upper ghost, 
-  // which projects the upper ghost potential, U, onto the "twist-shift" space, 
+  // We impose TS(U) at the lower ghost, and TS^-1(TS(U)) ~ U at the upper ghost,
+  // which projects the upper ghost potential, U, onto the "twist-shift" space,
   // i.e. x-y continuous and filtered.
 
   // Fill the core upper ghost with the upper skin boundary value.
