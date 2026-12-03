@@ -104,7 +104,7 @@ gk_species_gyroaverage_enabled(
 double
 gk_species_rhs_cfl_static(
   gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  uint64_t methods, struct gkyl_array *cflrate, bool combined
+  uint64_t methods, struct gkyl_array *cflrate
 )
 {
   return DBL_MAX;
@@ -711,10 +711,10 @@ gk_species_apply_ic_cross(gkyl_gyrokinetic_app *app, struct gk_species *gks_self
 double
 gk_species_rhs_cfl(
   gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  uint64_t methods, struct gkyl_array *cflrate, bool combined
+  uint64_t methods, struct gkyl_array *cflrate
 )
 {
-  return species->rhs_cfl_func(app, species, fin, methods, cflrate, combined);
+  return species->rhs_cfl_func(app, species, fin, methods, cflrate);
 }
 
 void

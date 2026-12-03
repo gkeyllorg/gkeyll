@@ -1404,7 +1404,7 @@ struct gk_species {
   // RHS callbacks accumulate unscaled rates; CFL finalization is separate.
   double (*rhs_cfl_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-    uint64_t methods, struct gkyl_array *cflrate, bool combined
+    uint64_t methods, struct gkyl_array *cflrate
   );
   void (*rhs_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *species,
@@ -1446,8 +1446,8 @@ struct gk_species {
     struct gkyl_array *field_gyroavg
   );
 
-  double dt_omegaH; // Recorded at the end of the rhs evaluation.
-  double dt_cfl_global_ho; // Rank-local combined stable timestep (before MPI reduction).
+  double dt_omegaH; // Bound from the latest collisionless-group CFL evaluation.
+  double dt_cfl_global_ho; // Latest evaluated method group's rank-local timestep bound.
   double *omega_cfl; // Maximum Omega_CFL in this MPI process.
   double *m0_max; // Maximum number density in this MPI process.
 };
@@ -1583,7 +1583,7 @@ struct gk_neut_species {
   // RHS callbacks accumulate unscaled rates; CFL finalization is separate.
   double (*rhs_cfl_func)(
     gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
-    uint64_t methods, struct gkyl_array *cflrate, bool combined
+    uint64_t methods, struct gkyl_array *cflrate
   );
   void (*rhs_func)(
     gkyl_gyrokinetic_app *app, struct gk_neut_species *species,
@@ -3806,12 +3806,11 @@ void gk_species_apply_ic_cross(gkyl_gyrokinetic_app *app, struct gk_species *spe
  * @param fin Input state used for the RHS.
  * @param methods Selected method mask.
  * @param cflrate Accumulated cellwise CFL rates, or NULL for an empty group.
- * @param combined Whether to update saved combined timestep diagnostics.
  * @return Rank-local stable timestep; DBL_MAX for no constraint.
  */
 double gk_species_rhs_cfl(
   gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  uint64_t methods, struct gkyl_array *cflrate, bool combined
+  uint64_t methods, struct gkyl_array *cflrate
 );
 
 /**
@@ -4699,12 +4698,11 @@ void gk_neut_species_apply_ic_cross(
  * @param fin Input state used for the RHS.
  * @param methods Selected method mask.
  * @param cflrate Accumulated cellwise CFL rates, or NULL for an empty group.
- * @param combined Whether to update saved combined timestep diagnostics.
  * @return Rank-local stable timestep; DBL_MAX for no constraint.
  */
 double gk_neut_species_rhs_cfl(
   gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
-  uint64_t methods, struct gkyl_array *cflrate, bool combined
+  uint64_t methods, struct gkyl_array *cflrate
 );
 
 /**
@@ -5187,6 +5185,7 @@ double gyrokinetic_dfdt(
 
 /**
  * Evaluate gyrokinetic_dfdt for one group of operators using the same time stepping method.
+ * Refresh dt_cfl_global_ho and, when collisionless terms are selected, dt_omegaH.
  *
  * @param app Gyrokinetic app.
  * @param tcurr Evaluation time.

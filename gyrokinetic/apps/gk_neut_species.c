@@ -58,7 +58,7 @@ gk_neut_species_cfl_dt(
 double
 gk_neut_species_rhs_cfl_dynamic(
   gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
-  uint64_t methods, struct gkyl_array *cflrate, bool combined
+  uint64_t methods, struct gkyl_array *cflrate
 )
 {
   return cflrate ? gk_neut_species_cfl_dt(app, gkns, cflrate) : DBL_MAX;
@@ -82,10 +82,10 @@ gk_neut_species_rhs_dynamic(
 double
 gk_neut_species_rhs_cfl(
   gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
-  uint64_t methods, struct gkyl_array *cflrate, bool combined
+  uint64_t methods, struct gkyl_array *cflrate
 )
 {
-  return gkns->rhs_cfl_func(app, gkns, fin, methods, cflrate, combined);
+  return gkns->rhs_cfl_func(app, gkns, fin, methods, cflrate);
 }
 
 void
@@ -184,7 +184,7 @@ gk_neut_species_release(const gkyl_gyrokinetic_app *app, const struct gk_neut_sp
 double
 gk_neut_species_rhs_cfl_static(
   gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
-  uint64_t methods, struct gkyl_array *cflrate, bool combined
+  uint64_t methods, struct gkyl_array *cflrate
 )
 {
   return DBL_MAX;

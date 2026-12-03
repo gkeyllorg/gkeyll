@@ -223,10 +223,9 @@ void gk_species_kinetic_release(const gkyl_gyrokinetic_app *, const struct gk_sp
  * @param fin Input state used for the RHS.
  * @param methods Selected method mask.
  * @param cflrate Accumulated cellwise CFL rates, or NULL for an empty group.
- * @param combined Whether to update saved combined timestep diagnostics.
  * @return Rank-local stable timestep; DBL_MAX for no constraint.
  */
 double gk_species_rhs_cfl_static(
   gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  uint64_t methods, struct gkyl_array *cflrate, bool combined
+  uint64_t methods, struct gkyl_array *cflrate
 );

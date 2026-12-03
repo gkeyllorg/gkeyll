@@ -62,35 +62,47 @@ gk_species_kinetic_cfl_dt(
   return omega_cfl_ho[0] > 0.0 ? app->cfl / omega_cfl_ho[0] : DBL_MAX;
 }
 
-// Finalize only after all species operators and app-level sources have accumulated.
+/**
+ * Compute this species' rank-local dt after all selected operators
+ * and app-level sources accumulated their CFL contributions. Apply the
+ * fdot multiplier to the CFL sum, reduce over local cells, and include the
+ * omega_H bound when the collisionless operator is selected. Only those
+ * evaluations refresh species->dt_omegaH, after the multiplier uses its old value.
+ * Store the returned bound in species->dt_cfl_global_ho.
+ *
+ * @param app Gyrokinetic app with fields prepared for the trial state.
+ * @param species Kinetic species whose timestep bound is computed.
+ * @param fin Trial distribution used to evaluate the multiplier and omega_H bound.
+ * @param methods Bitmask of the time-stepping groups included in the CFL sum.
+ * @param cflrate Accumulated cellwise CFL frequencies, modified by the multiplier;
+ *   NULL returns DBL_MAX without updating cached bounds.
+ * @return Rank-local stable timestep, or DBL_MAX when unconstrained.
+ */
 static double
 gk_species_kinetic_rhs_cfl(
   gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  uint64_t methods, struct gkyl_array *cflrate, bool combined
+  uint64_t methods, struct gkyl_array *cflrate
 )
 {
   if (!cflrate) {
     return DBL_MAX;
   }
+
   // Compute the multiplier once from the selected CFL sum, before reducing it.
   gk_species_fdot_multiplier_advance_times_cfl(
     app, species, &species->fdot_mult, app->field->phi_smooth, fin, cflrate
   );
+
+  // Reduce CFL and get dt (local to this MPI process).
   double dt_out = gk_species_kinetic_cfl_dt(app, species, cflrate);
-  if (combined) {
-    species->dt_omegaH = DBL_MAX;
-  }
+
   if (methods & species->collisionless.rhs_op.methods) {
     double dt_omegaH = gk_species_kinetic_omegaH_dt(app, species, fin);
+    species->dt_omegaH = dt_omegaH;
     dt_out = fmin(dt_out, dt_omegaH);
-    if (combined) {
-      species->dt_omegaH = dt_omegaH;
-    }
   }
-  // Split calls must not replace the combined timestep used by other species.
-  if (combined) {
-    species->dt_cfl_global_ho = dt_out;
-  }
+  // Store the bound from this evaluation for timestep-dependent multipliers.
+  species->dt_cfl_global_ho = dt_out;
   return dt_out;
 }
 
