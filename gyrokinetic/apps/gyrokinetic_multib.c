@@ -290,6 +290,7 @@ singleb_app_new_solver(
     // Species physics modules.
     species_inp.collisionless = sp->collisionless;
     species_inp.collisions = sp->collisions;
+    species_inp.correct = sp->correct;
     species_inp.anomalous_diffusion = sp->anomalous_diffusion;
     species_inp.radiation = sp->radiation;
     species_inp.react = sp->react;
@@ -323,6 +324,13 @@ singleb_app_new_solver(
     }
     species_inp.projection = sp_pb->projection;
     species_inp.source = sp_pb->source;
+    species_inp.source_bgk = sp_pb->source_bgk;
+    if (species_inp.source_bgk.source_bgk_id) {
+      if (species_inp.source_bgk.source_bgk_id != GKYL_SOURCE_BGK_HEATING ||
+          !species_inp.source_bgk.heat_shape || species_inp.source_bgk.temp_shape) {
+        gkyl_exit("Multiblock BGK sources currently support heat_shape heating only.");
+      }
+    }
     species_inp.polarization_density = sp_pb->polarization_density;
 
     // By default, skip BCs altogether.
@@ -2113,6 +2121,52 @@ and the maximum number of cuts in a block is %d\n\n",
   // Create the rest of the single-block solvers.
   for (int i = 0; i < num_local_blocks; ++i) {
     singleb_app_new_solver(mbinp, mbapp->local_blocks[i], mbapp, mbapp->singleb_apps[i]);
+  }
+
+  // Normalize each species' prescribed heating over its participating blocks.
+  // Contributions are rank-local interior integrals, NOT block-reduced totals.
+  // Every rank participates, even if its blocks have no BGK source.
+  for (int s = 0; s < mbinp->num_species; ++s) {
+    double local_power_min = DBL_MAX, local_power_max = -1.0;
+    double global_power_min, global_power_max;
+    double local_integral = 0.0, global_integral = 0.0;
+    for (int b = 0; b < num_local_blocks; ++b) {
+      struct gk_source_bgk *src = &mbapp->singleb_apps[b]->species[s].bgk_src;
+      if (src->heat_shape) {
+        double power = mbapp->singleb_apps[b]->species[s].info.source_bgk.power;
+        local_power_min = fmin(local_power_min, power);
+        local_power_max = fmax(local_power_max, power);
+        local_integral += src->heat_shape_integral_local;
+      }
+    }
+    gkyl_comm_allreduce_host(
+      mbapp->comm, GKYL_DOUBLE, GKYL_SUM, 1, &local_integral, &global_integral
+    );
+    gkyl_comm_allreduce_host(
+      mbapp->comm, GKYL_DOUBLE, GKYL_MIN, 1, &local_power_min, &global_power_min
+    );
+    gkyl_comm_allreduce_host(
+      mbapp->comm, GKYL_DOUBLE, GKYL_MAX, 1, &local_power_max, &global_power_max
+    );
+    if (global_power_max < 0.0) {
+      continue; // No heating source on any block.
+    }
+    if (global_power_min != global_power_max) {
+      gkyl_exit(
+        "All participating multiblock BGK heat_shape sources must specify the same global power."
+      );
+    }
+    if (global_power_max > 0.0 && !(global_integral > 0.0)) {
+      gkyl_exit("Nonzero multiblock BGK heating power requires a nonzero participating heat shape."
+      );
+    }
+    for (int b = 0; b < num_local_blocks; ++b) {
+      struct gkyl_gyrokinetic_app *sbapp = mbapp->singleb_apps[b];
+      struct gk_species *gks = &sbapp->species[s];
+      if (gks->bgk_src.heat_shape) {
+        gk_species_source_bgk_normalize_heat(sbapp, gks, &gks->bgk_src, global_integral);
+      }
+    }
   }
 
   // Create the MB field app.

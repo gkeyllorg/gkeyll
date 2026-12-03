@@ -1129,6 +1129,13 @@ struct gk_source_bgk {
   struct gkyl_array *Jrate; // Sourcing rate times the conf-space Jacobian.
   struct gkyl_array *vtsq_shape; // Spatial profile of the eq. Maxwellian's v_t^2.
   struct gkyl_array *Jrate_vtsq_shape; // Jrate times vtsq_shape.
+  struct gkyl_array *heat_shape; // Unnormalized h, then prescribed power density Q.
+  struct gkyl_array *heat_over_rate; // h/nu, then 2*Q/(vdim_phys*m*nu).
+  double heat_shape_integral_local; // Integral over owned interior cells only.
+  bool heat_normalized; // Set after single- or multiblock normalization.
+  void (*heating_moms_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_source_bgk *src
+  );
   struct gkyl_array *Jrate_df; // Jrate times the difference between current and eq. distribution.
   struct gkyl_proj_on_basis *proj_feq; // Operator to project the equilibrium distribution function.
   struct gkyl_array *Jrate_mom; // Jrate times a velocity moment.
@@ -3823,6 +3830,20 @@ void gk_species_anomalous_diff_release(
  */
 void gk_species_source_bgk_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source_bgk *src
+);
+
+/**
+ * Finalize prescribed heating using the integral over the entire physical domain.
+ * Call once, after all participating blocks have prepared their profiles.
+ *
+ * @param app Single-block app owning the source.
+ * @param gks Species owning the source.
+ * @param src Prepared heat-shape source.
+ * @param shape_integral Global physical-volume integral of the unnormalized shape.
+ */
+void gk_species_source_bgk_normalize_heat(
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source_bgk *src,
+  double shape_integral
 );
 
 /**

@@ -16,6 +16,10 @@ struct gkyl_gyrokinetic_multib_species_pb {
 
   // Source to include.
   struct gkyl_gyrokinetic_source source;
+  // Complete BGK source settings for this block (no field-wise inheritance).
+  // All participating heat_shape blocks must specify the same power, interpreted
+  // as one global budget over those blocks (including blocks with zero deposition).
+  struct gkyl_gyrokinetic_source_bgk source_bgk;
 };
 
 // Species input
@@ -45,6 +49,7 @@ struct gkyl_gyrokinetic_multib_species {
 
   // Collisions to include.
   struct gkyl_gyrokinetic_collisions collisions;
+  struct gkyl_gyrokinetic_correct_inp correct; // Maxwellian moment correction.
 
   // Anomalous diffusion.
   struct gkyl_gyrokinetic_anomalous_diffusion anomalous_diffusion;

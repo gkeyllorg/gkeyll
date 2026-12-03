@@ -210,21 +210,23 @@ struct gkyl_gyrokinetic_anomalous_diffusion {
 };
 
 // Parameters for species bgk source term either:
-// 1. nu_Q(x)*(f_M(n,upar,T_Q(t)*s_Q(x)/m) - f)
-//    for default model or
-// 2. nu(x)*(f_M(n_S,upar,T) - f)
-//    nu(x)*(f_M(n,upar_S,T) - f)
-//    nu(x)*(f_M(n,upar,T_S) - f)
-//    for external model
+// 1. GKYL_SOURCE_BGK_STATIC: nu_in(x)*(f_in(x,v) - f).
+// 2. GKYL_SOURCE_BGK_HEATING: nu_Q(x)*(f_M(n,upar,T_*/m) - f), with either:
+//      A: T_* = T_Q(t)*temp_shape(x),
+//      B: T_* = T + 2*Q/(vdim_phys*n*nu_Q), Q=power*heat_shape(x)/\int heat_shape dV.
+// 3. GKYL_SOURCE_BGK_EXTERNAL: nu(x)*(f_M(n_ext,upar_ext,T_ext) - f) set by
+//    M0dot_ext, M1dot_ext and M2dot_ext.
 struct gkyl_gyrokinetic_source_bgk {
-  enum gkyl_source_bgk_id source_bgk_id; // Type of BGK source  term.
+  enum gkyl_source_bgk_id source_bgk_id; // Type of BGK source term.
   void (*rate_profile)(double t, const double *xn, double *fout, void *ctx); // nu_Q(x,y,z).
   void *rate_profile_ctx;
   void (*feq_shape)(double t, const double *xn, double *fout, void *ctx); // F_eq(x,y,z,vpar,mu).
   void *feq_shape_ctx;
   void (*temp_shape)(double t, const double *xn, double *fout, void *ctx); // s_Q(x,y,z).
   void *temp_shape_ctx;
-  double power; // Desired heating power (sets T_Q(t)).
+  void (*heat_shape)(double t, const double *xn, double *fout, void *ctx);
+  void *heat_shape_ctx;
+  double power; // Net thermal power over the simulated physical volume (W in SI).
   double injection_time; // Injection time for external source model
   // nu(x) = 1/coupling time
   double damping_factor; // For external source model
