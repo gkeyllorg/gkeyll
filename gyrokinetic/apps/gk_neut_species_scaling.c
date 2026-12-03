@@ -38,52 +38,6 @@ gk_neut_species_scaling_cross_moms_disabled(
 }
 
 static void
-gk_neut_species_scaling_rhs_enabled(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_scaling *sca,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
-)
-{
-  struct timespec wst = gkyl_wall_clock();
-
-  struct gk_species *gks_elc = &app->species[sca->elc_idx];
-
-  // Compute (J*n_neut)*n_elc*<sigma v>_iz.
-  gkyl_dg_mul_op_range(
-    &app->basis, 0, sca->dndt_react, 0, sca->Jm0_init, 0, sca->reactivity, &app->local
-  );
-  gkyl_dg_mul_op_range(
-    &app->basis, 0, sca->dndt_react, 0, gks_elc->lte.moms.marr, 0, sca->dndt_react, &app->local
-  );
-
-  // Volume integrate the reaction contribution.
-  gkyl_array_integrate_advance(
-    sca->integrate_op, sca->dndt_react, 1.0, 0, &app->local, 0, sca->react_vol_integ_local
-  );
-  // Reduce over MPI processes.
-  gkyl_comm_allreduce(
-    app->comm, GKYL_DOUBLE, GKYL_SUM, 1, sca->react_vol_integ_local, sca->react_vol_integ_global
-  );
-  if (app->use_gpu) {
-    gkyl_cu_memcpy(
-      &sca->react_vol_integ, sca->react_vol_integ_global, sizeof(double), GKYL_CU_MEMCPY_D2H
-    );
-  } else {
-    memcpy(&sca->react_vol_integ, sca->react_vol_integ_global, sizeof(double));
-  }
-
-  app->stat.neut_species_react_tm += gkyl_time_diff_now_sec(wst);
-}
-
-static void
-gk_neut_species_scaling_rhs_disabled(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_scaling *sca,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
-)
-{
-  // Do nothing.
-}
-
-static void
 gk_neut_species_scaling_apply_enabled(
   gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_scaling *sca,
   struct gkyl_array *fin, struct gkyl_array **bflux[]
@@ -189,7 +143,7 @@ gk_neut_species_scaling_write_disabled(
 
 // Prepare and evaluate this module using the supplied trial state.
 static void
-gk_neut_species_scaling_eval(
+gk_neut_species_scaling_rhs(
   gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
   const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
 )
@@ -199,7 +153,35 @@ gk_neut_species_scaling_eval(
   struct gk_scaling *sca = op->ctx;
 
   gk_neut_species_scaling_cross_moms(app, gkns, sca, args->fin, args->fin_neut);
-  gk_neut_species_scaling_rhs(app, gkns, sca, args->fin_neut[idx], args->fout_neut[idx]);
+  struct timespec wst = gkyl_wall_clock();
+
+  struct gk_species *gks_elc = &app->species[sca->elc_idx];
+
+  // Compute (J*n_neut)*n_elc*<sigma v>_iz.
+  gkyl_dg_mul_op_range(
+    &app->basis, 0, sca->dndt_react, 0, sca->Jm0_init, 0, sca->reactivity, &app->local
+  );
+  gkyl_dg_mul_op_range(
+    &app->basis, 0, sca->dndt_react, 0, gks_elc->lte.moms.marr, 0, sca->dndt_react, &app->local
+  );
+
+  // Volume integrate the reaction contribution.
+  gkyl_array_integrate_advance(
+    sca->integrate_op, sca->dndt_react, 1.0, 0, &app->local, 0, sca->react_vol_integ_local
+  );
+  // Reduce over MPI processes.
+  gkyl_comm_allreduce(
+    app->comm, GKYL_DOUBLE, GKYL_SUM, 1, sca->react_vol_integ_local, sca->react_vol_integ_global
+  );
+  if (app->use_gpu) {
+    gkyl_cu_memcpy(
+      &sca->react_vol_integ, sca->react_vol_integ_global, sizeof(double), GKYL_CU_MEMCPY_D2H
+    );
+  } else {
+    memcpy(&sca->react_vol_integ, sca->react_vol_integ_global, sizeof(double));
+  }
+
+  app->stat.neut_species_react_tm += gkyl_time_diff_now_sec(wst);
 }
 
 void
@@ -212,7 +194,6 @@ gk_neut_species_scaling_init(
   sca->type = 0;
   sca->num_boundaries = 0;
   sca->cross_moms_func_neut = gk_neut_species_scaling_cross_moms_disabled;
-  sca->rhs_func_neut = gk_neut_species_scaling_rhs_disabled;
   sca->apply_func_neut = gk_neut_species_scaling_apply_disabled;
   sca->write_func_neut = gk_neut_species_scaling_write_disabled;
 
@@ -237,7 +218,6 @@ gk_neut_species_scaling_init(
     sca->bflux_m0_vol_integ_local = gkyl_calloc_hodev(app->use_gpu, 1, sizeof(double));
 
     sca->cross_moms_func_neut = gk_neut_species_scaling_cross_moms_enabled;
-    sca->rhs_func_neut = gk_neut_species_scaling_rhs_enabled;
     sca->apply_func_neut = gk_neut_species_scaling_apply_enabled;
     if (sca->write_diagnostics) {
       sca->write_func_neut = gk_neut_species_scaling_write_enabled;
@@ -311,7 +291,7 @@ gk_neut_species_scaling_cross_init(
       GKYL_TIME_STEPPING_TYPE_RKSSP_3_3;
   gk_rhs_operator_init(
     &sca->rhs_op, sca, gkns - app->neut_species, gkns->info.name, "gk_neut_species_scaling",
-    gkns->is_fluid && sca->type, method, GK_RHS_EVAL_RATE, gk_neut_species_scaling_eval
+    gkns->is_fluid && sca->type, method, GK_RHS_EVAL_RATE, gk_neut_species_scaling_rhs
   );
 }
 
@@ -341,15 +321,6 @@ gk_neut_species_scaling_cross_moms(
 )
 {
   sca->cross_moms_func_neut(app, gkns, sca, fin, fin_neut);
-}
-
-void
-gk_neut_species_scaling_rhs(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_scaling *sca,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
-)
-{
-  sca->rhs_func_neut(app, gkns, sca, fin, rhs);
 }
 
 void

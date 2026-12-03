@@ -409,18 +409,19 @@ gk_species_source_adapt_after_first_step(
   src->adapt_func = gk_species_source_adapt_enabled;
 }
 
-// Prepare and evaluate this module using the supplied trial state.
+// Add the prepared source to the RHS.
 static void
-gk_species_source_eval(
+gk_species_source_rhs(
   gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
   const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
 )
 {
   int idx = op->species_idx;
-  struct gk_species *gks = &app->species[idx];
   struct gk_source *src = op->ctx;
 
-  gk_species_source_rhs(app, gks, src, args->fin[idx], args->fout[idx]);
+  struct timespec wst = gkyl_wall_clock();
+  gkyl_array_accumulate(args->fout[idx], 1.0, src->source);
+  app->stat.species_src_tm += gkyl_time_diff_now_sec(wst);
 }
 
 void
@@ -618,21 +619,8 @@ gk_species_source_init(
 
   gk_rhs_operator_init(
     &src->rhs_op, src, gks - app->species, gks->info.name, "gk_species_source", src->source_id,
-    gks->info.source.time_stepping_type, GK_RHS_EVAL_RATE, gk_species_source_eval
+    gks->info.source.time_stepping_type, GK_RHS_EVAL_RATE, gk_species_source_rhs
   );
-}
-
-void
-gk_species_source_rhs(
-  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_source *src,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
-)
-{
-  struct timespec wst = gkyl_wall_clock();
-  if (src->source_id) {
-    gkyl_array_accumulate(rhs, 1.0, src->source);
-  }
-  app->stat.species_src_tm += gkyl_time_diff_now_sec(wst);
 }
 
 void

@@ -69,9 +69,9 @@ proj_on_basis_c2p_phase_func(const double *xcomp, double *xphys, void *ctx)
   gkyl_velocity_map_eval_c2p(c2p_ctx->vel_map, &xcomp[cdim], &xphys[cdim]);
 }
 
-// Prepare and evaluate this module using the supplied trial state.
+// Apply damping with the user-specified rate.
 static void
-gk_species_damping_eval(
+gk_species_damping_rhs_user_input(
   gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
   const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
 )
@@ -80,9 +80,15 @@ gk_species_damping_eval(
   struct gk_species *gks = &app->species[idx];
   struct gk_damping *damp = op->ctx;
 
-  gk_species_damping_advance(
-    app, gks, damp, app->field->phi_smooth, args->fin[idx], gks->lte.f_lte, args->fout[idx], cflrate
-  );
+  struct timespec wst = gkyl_wall_clock();
+  gkyl_array_set(gks->lte.f_lte, 1.0, args->fin[idx]);
+  gkyl_array_scale_by_cell(gks->lte.f_lte, damp->rate);
+  gkyl_array_accumulate(args->fout[idx], -1.0, gks->lte.f_lte);
+
+  // Add the frequency to the CFL frequency.
+  gkyl_array_accumulate(cflrate, 1.0, damp->rate);
+
+  app->stat.species_damp_tm += gkyl_time_diff_now_sec(wst);
 }
 
 void
@@ -92,6 +98,19 @@ gk_species_damping_init(
 {
   damp->type = gks->info.damping.type;
   damp->evolve = false; // Whether the rate is time dependent.
+
+  // Select the model once; the common RHS dispatch excludes disabled damping.
+  void (*rhs)(gkyl_gyrokinetic_app *, struct gk_rhs_operator *, const struct gkyl_gyrokinetic_fdot_args *, double, struct gkyl_array *) =
+    NULL;
+  switch (damp->type) {
+    case GKYL_GK_DAMPING_NONE:
+      break;
+    case GKYL_GK_DAMPING_USER_INPUT:
+      rhs = gk_species_damping_rhs_user_input;
+      break;
+    default:
+      gkyl_exit("Unsupported gyrokinetic damping type.");
+  }
 
   int num_quad = gks->info.damping.num_quad ? gks->info.damping.num_quad :
                                               1; // Default is a p=0 mask.
@@ -143,31 +162,8 @@ gk_species_damping_init(
 
   gk_rhs_operator_init(
     &damp->rhs_op, damp, gks - app->species, gks->info.name, "gk_species_damping",
-    gks->info.damping.type, gks->info.damping.time_stepping_type, GK_RHS_EVAL_RATE,
-    gk_species_damping_eval
+    gks->info.damping.type, gks->info.damping.time_stepping_type, GK_RHS_EVAL_RATE, rhs
   );
-}
-
-void
-gk_species_damping_advance(
-  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_damping *damp,
-  const struct gkyl_array *phi, const struct gkyl_array *fin, struct gkyl_array *f_buffer,
-  struct gkyl_array *rhs, struct gkyl_array *cflrate
-)
-{
-  if (damp->type) {
-    struct timespec wst = gkyl_wall_clock();
-    if (damp->type == GKYL_GK_DAMPING_USER_INPUT) {
-      gkyl_array_set(f_buffer, 1.0, fin);
-      gkyl_array_scale_by_cell(f_buffer, damp->rate);
-      gkyl_array_accumulate(rhs, -1.0, f_buffer);
-    }
-
-    // Add the frequency to the CFL frequency.
-    gkyl_array_accumulate(cflrate, 1.0, damp->rate);
-
-    app->stat.species_damp_tm += gkyl_time_diff_now_sec(wst);
-  }
 }
 
 void

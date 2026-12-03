@@ -72,23 +72,6 @@ gk_neut_species_bgk_cross_moms(
 }
 
 static void
-gkbgk_rhs_enabled(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_bgk_collisions *bgk,
-  const struct gkyl_array *fin, double dt, struct gkyl_array *rhs, struct gkyl_array *cflrate
-)
-{
-  struct timespec wst = gkyl_wall_clock();
-
-  // Apply BGK collisions.
-  gkyl_bgk_collisions_advance(
-    bgk->up_bgk, &app->local, &gkns->local, bgk->nu_sum, bgk->nu_fmax, fin, bgk->implicit_step, dt,
-    rhs, cflrate
-  );
-
-  app->stat.species_coll_tm += gkyl_time_diff_now_sec(wst);
-}
-
-static void
 gkbgk_write_mom_disabled(
   gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double tm, int frame
 )
@@ -139,7 +122,7 @@ gkbgk_write_mom_enabled(
 
 // Apply the collision RHS using quantities prepared for this trial state.
 static void
-gk_neut_species_bgk_eval(
+gk_neut_species_bgk_rhs(
   gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
   const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
 )
@@ -148,7 +131,15 @@ gk_neut_species_bgk_eval(
   struct gk_neut_species *gkns = &app->neut_species[idx];
   struct gk_bgk_collisions *bgk = op->ctx;
 
-  gkbgk_rhs_enabled(app, gkns, bgk, args->fin_neut[idx], dt, args->fout_neut[idx], cflrate);
+  struct timespec wst = gkyl_wall_clock();
+
+  // Apply BGK collisions.
+  gkyl_bgk_collisions_advance(
+    bgk->up_bgk, &app->local, &gkns->local, bgk->nu_sum, bgk->nu_fmax, args->fin_neut[idx],
+    bgk->implicit_step, dt, args->fout_neut[idx], cflrate
+  );
+
+  app->stat.species_coll_tm += gkyl_time_diff_now_sec(wst);
 }
 
 void
@@ -227,7 +218,7 @@ gk_neut_species_bgk_init(
     &bgk->rhs_op, bgk, gkns - app->neut_species, gkns->info.name, "gk_neut_species_bgk",
     bgk->collision_id == GKYL_BGK_COLLISIONS, gkns->info.collisions.time_stepping_type,
     GK_RHS_EVAL_RATE | GK_RHS_EVAL_RATE_EFFECTIVE,
-    gkns->is_fluid || gkns->info.collisions.not_in_dfdt ? NULL : gk_neut_species_bgk_eval
+    gkns->is_fluid || gkns->info.collisions.not_in_dfdt ? NULL : gk_neut_species_bgk_rhs
   );
 }
 

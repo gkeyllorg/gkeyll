@@ -64,29 +64,6 @@ gks_rad_moms_enabled(
 }
 
 static void
-gks_rad_rhs_disabled(
-  gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_rad_drag *rad,
-  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
-)
-{
-  // Do nothing.
-}
-
-static void
-gks_rad_rhs_enabled(
-  gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_rad_drag *rad,
-  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
-)
-{
-  struct timespec wst = gkyl_wall_clock();
-
-  // Accumulate update due to collisions onto rhs.
-  gkyl_dg_updater_rad_gyrokinetic_advance(rad->drag_slvr, &species->local, fin, cflrate, rhs);
-
-  app->stat.species_rad_tm += gkyl_time_diff_now_sec(wst);
-}
-
-static void
 gks_rad_write_drag_disabled(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame)
 {
   // Do nothing.
@@ -490,7 +467,7 @@ gks_rad_write_integrated_mom_enabled(gkyl_gyrokinetic_app *app, struct gk_specie
 
 // Prepare and evaluate this module using the supplied trial state.
 static void
-gk_species_radiation_eval(
+gk_species_radiation_rhs(
   gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
   const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
 )
@@ -500,7 +477,14 @@ gk_species_radiation_eval(
   struct gk_rad_drag *rad = op->ctx;
 
   gk_species_radiation_moms(app, gks, rad, args->fin, args->fin_neut);
-  gk_species_radiation_rhs(app, gks, rad, args->fin[idx], args->fout[idx], cflrate);
+  struct timespec wst = gkyl_wall_clock();
+
+  // Accumulate radiation drag onto the RHS.
+  gkyl_dg_updater_rad_gyrokinetic_advance(
+    rad->drag_slvr, &gks->local, args->fin[idx], cflrate, args->fout[idx]
+  );
+
+  app->stat.species_rad_tm += gkyl_time_diff_now_sec(wst);
 }
 
 void
@@ -511,8 +495,11 @@ gk_species_radiation_init(
   rad->radiation_id = gks->info.radiation.radiation_id;
   rad->write_diagnostics = gks->info.radiation.write_diagnostics;
 
+  if (rad->radiation_id != GKYL_NO_RADIATION && rad->radiation_id != GKYL_GK_RADIATION) {
+    gkyl_exit("Unsupported gyrokinetic radiation type.");
+  }
+
   rad->moms_func = gks_rad_moms_disabled;
-  rad->rhs_func = gks_rad_rhs_disabled;
   rad->write_drag_func = gks_rad_write_drag_disabled;
   rad->write_emissivity_func = gks_rad_write_emissivity_disabled;
   rad->calc_integrated_mom_func = gks_rad_calc_integrated_mom_disabled;
@@ -783,7 +770,6 @@ gk_species_radiation_init(
 
     // Methods chosen at runtime.
     rad->moms_func = gks_rad_moms_enabled;
-    rad->rhs_func = gks_rad_rhs_enabled;
     if (rad->write_diagnostics) {
       rad->write_drag_func = gks_rad_write_drag_enabled;
       rad->write_emissivity_func = gks_rad_write_emissivity_enabled;
@@ -795,7 +781,7 @@ gk_species_radiation_init(
   gk_rhs_operator_init(
     &rad->rhs_op, rad, gks - app->species, gks->info.name, "gk_species_radiation",
     gks->info.radiation.radiation_id, gks->info.radiation.time_stepping_type, GK_RHS_EVAL_RATE,
-    gk_species_radiation_eval
+    gk_species_radiation_rhs
   );
 }
 
@@ -806,15 +792,6 @@ gk_species_radiation_moms(
 )
 {
   rad->moms_func(app, species, rad, fin, fin_neut);
-}
-
-void
-gk_species_radiation_rhs(
-  gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_rad_drag *rad,
-  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
-)
-{
-  rad->rhs_func(app, species, rad, fin, rhs, cflrate);
 }
 
 void

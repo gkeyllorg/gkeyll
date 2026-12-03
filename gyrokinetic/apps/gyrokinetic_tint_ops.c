@@ -98,6 +98,7 @@ gyrokinetic_tint_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinet
         gyrokinetic_tint_ops_get_stepper(implicit_method);
     }
   }
+
   // Preserve identity-step bookkeeping when no operator contributes a rate.
   if (!app->num_step_methods) {
     app->step_methods[app->num_step_methods++] =

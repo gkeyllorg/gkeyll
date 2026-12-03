@@ -137,94 +137,6 @@ gkns_react_cross_moms_enabled(
 }
 
 static void
-gkns_react_rhs_disabled(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_react *react,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
-)
-{
-  // Do nothing.
-}
-
-static void
-gkns_react_rhs_enabled(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_react *react,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
-)
-{
-  struct timespec wst = gkyl_wall_clock();
-  for (int i = 0; i < react->num_react; ++i) {
-    gkyl_array_clear(react->f_react, 0.0);
-    gkyl_array_clear(react->react_lte_moms[i], 0.0);
-
-    struct gk_species *gks_elc = &app->species[react->elc_idx[i]];
-    struct gk_species *gks_ion = &app->species[react->ion_idx[i]];
-
-    // neutral species can only be the donor or the receiver in reaction
-    if (react->react_id[i] == GKYL_REACT_IZ) {
-      // donor update is -n_elc*coeff_react*f_donor
-
-      // Accumulate -n_elc*(J*f_donor) (*note* Jacobian factor already included in fin)
-      gkyl_dg_mul_conf_phase_op_accumulate_range(
-        &app->basis, &gkns->basis, react->f_react, -1.0, gks_elc->lte.moms.marr, fin, &app->local,
-        &gkns->local
-      );
-    } else if (react->react_id[i] == GKYL_REACT_RECOMB) {
-      // Copy components of partner ions into reaction moments
-      gkyl_array_set_offset(
-        react->react_lte_moms[i], 1.0, gks_ion->lte.moms.marr, 0 * app->basis.num_basis
-      );
-      // Overwrite flow velocity and vt^2 to be upar b_i (vector) and vt^2 of the ions
-      gkyl_array_set_offset(
-        react->react_lte_moms[i], 1.0, react->upar_ion[i], 1 * app->basis.num_basis
-      );
-      gkyl_array_set_offset(
-        react->react_lte_moms[i], 1.0, react->vt_sq_ion[i], 4 * app->basis.num_basis
-      );
-      gk_neut_species_lte_from_moms(app, gkns, &gkns->lte, react->react_lte_moms[i]);
-
-      // Accumulate J*n_elc*fmax(n_ion, upar bx, upar by, upar bz, vt_ion^2) onto f_react
-      gkyl_dg_mul_conf_phase_op_accumulate_range(
-        &app->basis, &gkns->basis, react->f_react, 1.0, react->Jm0_elc[i], gkns->lte.f_lte,
-        &app->local, &gkns->local
-      );
-    } else if (react->react_id[i] == GKYL_REACT_CX) {
-      // neutral update is coeff_react*(n_partner*fmax(n_ion, upar bx, upar by, upar bz, vt_ion^2) - n_ion*f_partner)
-      // Copy components of partner ions into reaction moments
-      gkyl_array_set_offset(
-        react->react_lte_moms[i], 1.0, gks_ion->lte.moms.marr, 0 * app->basis.num_basis
-      );
-      // Overwrite flow velocity and vt^2 to be upar b_i (vector) and vt^2 of the ions
-      gkyl_array_set_offset(
-        react->react_lte_moms[i], 1.0, react->upar_ion[i], 1 * app->basis.num_basis
-      );
-      gkyl_array_set_offset(
-        react->react_lte_moms[i], 1.0, react->vt_sq_ion[i], 4 * app->basis.num_basis
-      );
-      gk_neut_species_lte_from_moms(app, gkns, &gkns->lte, react->react_lte_moms[i]);
-
-      // Accumulate J*n_partner*fmax(n_ion, upar bx, upar by, upar bz, vt_ion^2) onto f_react
-      gkyl_dg_mul_conf_phase_op_accumulate_range(
-        &app->basis, &gkns->basis, react->f_react, 1.0, react->Jm0_partner[i], gkns->lte.f_lte,
-        &app->local, &gkns->local
-      );
-
-      // Accumulate -n_ion*(J*f_partner) (*note* Jacobian factor already included in fin)
-      gkyl_dg_mul_conf_phase_op_accumulate_range(
-        &app->basis, &gkns->basis, react->f_react, -1.0, gks_ion->lte.moms.marr, fin, &app->local,
-        &gkns->local
-      );
-    }
-
-    // Accumulate reaction update to rhs
-    gkyl_dg_mul_conf_phase_op_accumulate_range(
-      &app->basis, &gkns->basis, rhs, 1.0, react->coeff_react[i], react->f_react, &app->local,
-      &gkns->local
-    );
-  }
-  app->stat.neut_species_react_tm += gkyl_time_diff_now_sec(wst);
-}
-
-static void
 gkns_react_write_disabled(
   gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_react *gkr, int ridx,
   double tm, int frame
@@ -343,7 +255,7 @@ gkns_react_write_enabled(
 
 // Prepare and evaluate this module using the supplied trial state.
 static void
-gk_neut_species_react_eval(
+gk_neut_species_react_rhs(
   gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
   const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
 )
@@ -353,7 +265,77 @@ gk_neut_species_react_eval(
   struct gk_react *react = op->ctx;
 
   gk_neut_species_react_cross_moms(app, gkns, react, args->fin, args->fin_neut);
-  gk_neut_species_react_rhs(app, gkns, react, args->fin_neut[idx], args->fout_neut[idx]);
+  struct timespec wst = gkyl_wall_clock();
+  for (int i = 0; i < react->num_react; ++i) {
+    gkyl_array_clear(react->f_react, 0.0);
+    gkyl_array_clear(react->react_lte_moms[i], 0.0);
+
+    struct gk_species *gks_elc = &app->species[react->elc_idx[i]];
+    struct gk_species *gks_ion = &app->species[react->ion_idx[i]];
+
+    // neutral species can only be the donor or the receiver in reaction
+    if (react->react_id[i] == GKYL_REACT_IZ) {
+      // donor update is -n_elc*coeff_react*f_donor
+
+      // Accumulate -n_elc*(J*f_donor) (*note* Jacobian factor already included in the input distribution)
+      gkyl_dg_mul_conf_phase_op_accumulate_range(
+        &app->basis, &gkns->basis, react->f_react, -1.0, gks_elc->lte.moms.marr,
+        args->fin_neut[idx], &app->local, &gkns->local
+      );
+    } else if (react->react_id[i] == GKYL_REACT_RECOMB) {
+      // Copy components of partner ions into reaction moments
+      gkyl_array_set_offset(
+        react->react_lte_moms[i], 1.0, gks_ion->lte.moms.marr, 0 * app->basis.num_basis
+      );
+      // Overwrite flow velocity and vt^2 to be upar b_i (vector) and vt^2 of the ions
+      gkyl_array_set_offset(
+        react->react_lte_moms[i], 1.0, react->upar_ion[i], 1 * app->basis.num_basis
+      );
+      gkyl_array_set_offset(
+        react->react_lte_moms[i], 1.0, react->vt_sq_ion[i], 4 * app->basis.num_basis
+      );
+      gk_neut_species_lte_from_moms(app, gkns, &gkns->lte, react->react_lte_moms[i]);
+
+      // Accumulate J*n_elc*fmax(n_ion, upar bx, upar by, upar bz, vt_ion^2) onto f_react
+      gkyl_dg_mul_conf_phase_op_accumulate_range(
+        &app->basis, &gkns->basis, react->f_react, 1.0, react->Jm0_elc[i], gkns->lte.f_lte,
+        &app->local, &gkns->local
+      );
+    } else if (react->react_id[i] == GKYL_REACT_CX) {
+      // neutral update is coeff_react*(n_partner*fmax(n_ion, upar bx, upar by, upar bz, vt_ion^2) - n_ion*f_partner)
+      // Copy components of partner ions into reaction moments
+      gkyl_array_set_offset(
+        react->react_lte_moms[i], 1.0, gks_ion->lte.moms.marr, 0 * app->basis.num_basis
+      );
+      // Overwrite flow velocity and vt^2 to be upar b_i (vector) and vt^2 of the ions
+      gkyl_array_set_offset(
+        react->react_lte_moms[i], 1.0, react->upar_ion[i], 1 * app->basis.num_basis
+      );
+      gkyl_array_set_offset(
+        react->react_lte_moms[i], 1.0, react->vt_sq_ion[i], 4 * app->basis.num_basis
+      );
+      gk_neut_species_lte_from_moms(app, gkns, &gkns->lte, react->react_lte_moms[i]);
+
+      // Accumulate J*n_partner*fmax(n_ion, upar bx, upar by, upar bz, vt_ion^2) onto f_react
+      gkyl_dg_mul_conf_phase_op_accumulate_range(
+        &app->basis, &gkns->basis, react->f_react, 1.0, react->Jm0_partner[i], gkns->lte.f_lte,
+        &app->local, &gkns->local
+      );
+
+      // Accumulate -n_ion*(J*f_partner) (*note* Jacobian factor already included in the input distribution)
+      gkyl_dg_mul_conf_phase_op_accumulate_range(
+        &app->basis, &gkns->basis, react->f_react, -1.0, gks_ion->lte.moms.marr,
+        args->fin_neut[idx], &app->local, &gkns->local
+      );
+    }
+
+    // Accumulate reaction update to the RHS
+    gkyl_dg_mul_conf_phase_op_accumulate_range(
+      &app->basis, &gkns->basis, args->fout_neut[idx], 1.0, react->coeff_react[i], react->f_react,
+      &app->local, &gkns->local
+    );
+  }
+  app->stat.neut_species_react_tm += gkyl_time_diff_now_sec(wst);
 }
 
 void
@@ -366,7 +348,6 @@ gk_neut_species_react_init(
   react->write_diagnostics = inp.write_diagnostics;
 
   react->cross_moms_func_neut = gkns_react_cross_moms_disabled;
-  react->rhs_func_neut = gkns_react_rhs_disabled;
   react->write_func_neut = gkns_react_write_disabled;
 
   if (react->num_react) {
@@ -377,7 +358,6 @@ gk_neut_species_react_init(
 
     // Methods chosen at runtime:
     react->cross_moms_func_neut = gkns_react_cross_moms_enabled;
-    react->rhs_func_neut = gkns_react_rhs_enabled;
     if (react->write_diagnostics) {
       react->write_func_neut = gkns_react_write_enabled;
     }
@@ -385,7 +365,7 @@ gk_neut_species_react_init(
 
   gk_rhs_operator_init(
     &react->rhs_op, react, gkns - app->neut_species, gkns->info.name, "gk_neut_species_react",
-    react->num_react, inp.time_stepping_type, GK_RHS_EVAL_RATE, gk_neut_species_react_eval
+    react->num_react, inp.time_stepping_type, GK_RHS_EVAL_RATE, gk_neut_species_react_rhs
   );
 }
 
@@ -529,15 +509,6 @@ gk_neut_species_react_cross_moms(
 )
 {
   react->cross_moms_func_neut(app, gkns, react, fin, fin_neut);
-}
-
-void
-gk_neut_species_react_rhs(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_react *react,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
-)
-{
-  react->rhs_func_neut(app, gkns, react, fin, rhs);
 }
 
 void

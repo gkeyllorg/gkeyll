@@ -217,29 +217,6 @@ gklbo_cross_moms_enabled(
   app->stat.species_coll_mom_tm += gkyl_time_diff_now_sec(wst);
 }
 
-static void
-gklbo_rhs_disabled(
-  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_lbo_collisions *lbo,
-  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
-)
-{
-  // Empty method.
-}
-
-static void
-gklbo_rhs_enabled(
-  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_lbo_collisions *lbo,
-  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
-)
-{
-  struct timespec wst = gkyl_wall_clock();
-
-  // Accumulate update due to collisions onto rhs.
-  gkyl_dg_updater_lbo_gyrokinetic_advance(lbo->coll_slvr, &gks->local, fin, cflrate, rhs);
-
-  app->stat.species_coll_tm += gkyl_time_diff_now_sec(wst);
-}
-
 // Partner preparation preserves their collision sums; only this operator builds its sums.
 static void
 gklbo_prepare(
@@ -333,7 +310,7 @@ gklbo_write_mom_enabled(gkyl_gyrokinetic_app *app, struct gk_species *gks, doubl
 
 // Apply the collision RHS using quantities prepared for this trial state.
 static void
-gk_species_lbo_eval(
+gk_species_lbo_rhs(
   gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
   const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
 )
@@ -342,7 +319,14 @@ gk_species_lbo_eval(
   struct gk_species *gks = &app->species[idx];
   struct gk_lbo_collisions *lbo = op->ctx;
 
-  gk_species_lbo_rhs(app, gks, lbo, args->fin[idx], args->fout[idx], cflrate);
+  struct timespec wst = gkyl_wall_clock();
+
+  // Accumulate update due to collisions onto the RHS.
+  gkyl_dg_updater_lbo_gyrokinetic_advance(
+    lbo->coll_slvr, &gks->local, args->fin[idx], cflrate, args->fout[idx]
+  );
+
+  app->stat.species_coll_tm += gkyl_time_diff_now_sec(wst);
 }
 
 void
@@ -355,7 +339,6 @@ gk_species_lbo_init(
 
   // Empty methods.
   lbo->moms_func = gklbo_moms_disabled;
-  lbo->rhs_func = gklbo_rhs_disabled;
   lbo->write_mom_func = gklbo_write_mom_disabled;
 
   if (lbo->collision_id == GKYL_LBO_COLLISIONS) {
@@ -488,9 +471,6 @@ gk_species_lbo_init(
 
     // Methods chosen at runtime.
     lbo->moms_func = gks->is_fluid ? gklbo_moms_fluid : gklbo_moms_kinetic;
-    if (!gks->info.collisions.not_in_dfdt) {
-      lbo->rhs_func = gklbo_rhs_enabled;
-    }
     if (lbo->write_diagnostics) {
       lbo->write_mom_func = gklbo_write_mom_enabled;
     }
@@ -499,7 +479,7 @@ gk_species_lbo_init(
   gk_rhs_operator_init(
     &lbo->rhs_op, lbo, gks - app->species, gks->info.name, "gk_species_lbo",
     lbo->collision_id == GKYL_LBO_COLLISIONS, gks->info.collisions.time_stepping_type,
-    GK_RHS_EVAL_RATE, gks->is_fluid || gks->info.collisions.not_in_dfdt ? NULL : gk_species_lbo_eval
+    GK_RHS_EVAL_RATE, gks->is_fluid || gks->info.collisions.not_in_dfdt ? NULL : gk_species_lbo_rhs
   );
 }
 
@@ -662,15 +642,6 @@ gk_species_lbo_cross_moms(
 )
 {
   lbo->cross_moms_func(app, species, lbo);
-}
-
-void
-gk_species_lbo_rhs(
-  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_lbo_collisions *lbo,
-  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
-)
-{
-  lbo->rhs_func(app, gks, lbo, fin, rhs, cflrate);
 }
 
 void
