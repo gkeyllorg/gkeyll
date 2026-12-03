@@ -33,6 +33,8 @@ struct sr_euler_eos {
   const double (*synge_g)[SR_EULER_SYNGE_NCOEFF]; // Table of (h - 1)/Theta (Synge, vdim 1 and 3).
   const double (*synge_dh)[SR_EULER_SYNGE_NCOEFF]; // Table of h' (Synge, vdim 1 and 3).
   const double (*synge_inv)[SR_EULER_SYNGE_INV_NCOEFF]; // Table of Theta/eps (Synge, vdim 1 and 3).
+  // Table of the regular part of the entropy function (Synge, vdim 1 and 3); read on the host only.
+  const double (*synge_phi)[SR_EULER_SYNGE_NCOEFF];
   // Scales and offsets of the pieces of the Synge tables. Every table is read through these
   // pointers, so a copy of the structure can point to copies of the tables on the device.
   const double *synge_alpha, *synge_beta;
@@ -83,6 +85,7 @@ sr_euler_eos_init(enum gkyl_wv_sr_euler_eos type, double gas_gamma, int vdim)
       eos.synge_g = vdim == 1 ? sr_euler_synge1_g : sr_euler_synge3_g;
       eos.synge_dh = vdim == 1 ? sr_euler_synge1_dh : sr_euler_synge3_dh;
       eos.synge_inv = vdim == 1 ? sr_euler_synge1_inv : sr_euler_synge3_inv;
+      eos.synge_phi = vdim == 1 ? sr_euler_synge1_phi : sr_euler_synge3_phi;
       eos.synge_alpha = sr_euler_synge_alpha;
       eos.synge_beta = sr_euler_synge_beta;
       break;
@@ -189,18 +192,47 @@ sr_euler_eos_hm1_dh(const struct sr_euler_eos *eos, double theta, double *hm1, d
 }
 
 /**
- * Whether the entropy function of the equation of state is implemented (sr_euler_eos_dphi): the
- * ideal gas, the Ryu-Chattopadhyay-Choi fit and the Synge gas in two velocity dimensions, whose
- * entropy functions are elementary. The Synge gas in one and three velocity dimensions needs
- * ln K_nu(1/Theta), for which there is no table yet.
+ * F(theta) - F(theta0) of the Synge gas in one or three velocity dimensions, F the tabulated
+ * regular part of its entropy function (gkyl_sr_euler_synge_tables.h). Within one piece of the
+ * table the difference of the polynomial is (x - x0) times its quotient by (x - x0), which has no
+ * cancellation for nearby temperatures. Above the tables F continues with the exact
+ * d/2 (ln(theta/(1 + theta))) of its limit.
  *
- * @param eos Equation of state.
- * @return True if sr_euler_eos_dphi may be called.
+ * @param eos Equation of state (Synge, vdim 1 or 3).
+ * @param theta0 Reference Theta.
+ * @param theta Theta.
+ * @param dtheta theta - theta0.
+ * @return F(theta) - F(theta0).
  */
-GKYL_CU_DH static inline bool
-sr_euler_eos_has_entropy(const struct sr_euler_eos *eos)
+GKYL_CU_DH static inline double
+sr_euler_synge_dphi_reg(const struct sr_euler_eos *eos, double theta0, double theta, double dtheta)
 {
-  return eos->type != WV_SR_EULER_EOS_SYNGE || eos->vdim == 2;
+  double t0 = fmin(theta0, SR_EULER_SYNGE_TMAX), t1 = fmin(theta, SR_EULER_SYNGE_TMAX);
+  int j0 = sr_euler_synge_piece(t0), j1 = sr_euler_synge_piece(t1);
+  double x0 = eos->synge_alpha[j0] * t0 + eos->synge_beta[j0];
+  double x1 = eos->synge_alpha[j1] * t1 + eos->synge_beta[j1];
+  double diff;
+  if (j0 == j1) {
+    const double *c = eos->synge_phi[j1];
+    double b[SR_EULER_SYNGE_NCOEFF];
+    b[SR_EULER_SYNGE_NCOEFF - 1] = c[SR_EULER_SYNGE_NCOEFF - 1];
+    for (int k = SR_EULER_SYNGE_NCOEFF - 2; k >= 1; --k) {
+      b[k] = c[k] + x1 * b[k + 1];
+    }
+    double q = b[SR_EULER_SYNGE_NCOEFF - 1];
+    for (int k = SR_EULER_SYNGE_NCOEFF - 2; k >= 1; --k) {
+      q = b[k] + x0 * q;
+    }
+    double dt = (theta <= SR_EULER_SYNGE_TMAX && theta0 <= SR_EULER_SYNGE_TMAX) ? dtheta : t1 - t0;
+    diff = eos->synge_alpha[j1] * dt * q;
+  } else {
+    double x02 = x0 * x0, x04 = x02 * x02, x12 = x1 * x1, x14 = x12 * x12;
+    diff = sr_euler_poly12(eos->synge_phi[j1], x1, x12, x14, x14 * x14) -
+           sr_euler_poly12(eos->synge_phi[j0], x0, x02, x04, x04 * x04);
+  }
+  double above =
+    log1p(1.0 / fmax(theta0, SR_EULER_SYNGE_TMAX)) - log1p(1.0 / fmax(theta, SR_EULER_SYNGE_TMAX));
+  return diff + 0.5 * eos->vdim * above;
 }
 
 /**
@@ -210,7 +242,7 @@ sr_euler_eos_has_entropy(const struct sr_euler_eos *eos)
  * constant, so a state of rest-frame density rho keeps its entropy when
  * phi(theta) - phi(theta0) = ln(rho/rho0).
  *
- * @param eos Equation of state (sr_euler_eos_has_entropy must hold).
+ * @param eos Equation of state.
  * @param theta0 Reference Theta.
  * @param del ln(theta/theta0).
  * @param theta Theta.
@@ -230,9 +262,16 @@ sr_euler_eos_dphi(
       // phi = 3/2 ln(Theta) + 3/2 ln(3 Theta + 2) - 3/(3 Theta + 2)
       return 1.5 * del + 1.5 * log1p(3.0 * dtheta / (3.0 * theta0 + 2.0)) +
              9.0 * dtheta / ((3.0 * theta + 2.0) * (3.0 * theta0 + 2.0));
-    default:
-      // Synge, two velocity dimensions: phi = ln(Theta) + ln(1 + Theta) - 1/(1 + Theta)
-      return del + log1p(dtheta / (1.0 + theta0)) + dtheta / ((1.0 + theta) * (1.0 + theta0));
+    default: {
+      // Synge, d velocity dimensions: phi = h/Theta + (d - 1)/2 ln(Theta) + ln K_{(d+1)/2}(1/Theta)
+      double lg = del + log1p(dtheta / (1.0 + theta0)); // ln(Theta (1 + Theta)), difference
+      if (eos->vdim == 2) {
+        // phi = ln(Theta) + ln(1 + Theta) - 1/(1 + Theta)
+        return lg + dtheta / ((1.0 + theta) * (1.0 + theta0));
+      }
+      // phi = d/2 ln(Theta (1 + Theta)) + F(Theta), F tabulated
+      return 0.5 * eos->vdim * lg + sr_euler_synge_dphi_reg(eos, theta0, theta, dtheta);
+    }
   }
 }
 

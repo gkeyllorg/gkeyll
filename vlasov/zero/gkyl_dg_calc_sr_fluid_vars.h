@@ -45,6 +45,44 @@ void gkyl_dg_calc_sr_fluid_vars_advance(
 );
 
 /**
+ * Lorentz force of the explicit coupling to the Maxwell field, node by node at the interior
+ * Gauss-Legendre nodes: with a the acceleration q/m E and qB = q/m B at a node and v its velocity,
+ * the momentum S gains D (a + v x qB) and tau gains D v . a. The rate of the source of a cell for
+ * the time-step is the larger of omega_p + |qB|/(h W) and |a + v x qB|/(h W c_s) over its nodes,
+ * with h W the inertia of the node, c_s its sound speed and omega_p from the cell value of
+ * omega_p_sq (the sum over the coupled species with the rest-mass inertia, an upper bound).
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param qmem Expansions of [a_x, a_y, a_z, qB_x, qB_y, qB_z].
+ * @param omega_p_sq Plasma frequency squared of each cell (one value; all the coupled species).
+ * @param fluid State [D, S_x, S_y, S_z, tau].
+ * @param prim Node primitive variables of the state (gkyl_dg_calc_sr_fluid_vars_advance).
+ * @param cflrate In/out CFL rate of each cell (takes the larger of its value and the rate).
+ * @param rhs In/out right-hand side of the state.
+ */
+void gkyl_dg_calc_sr_fluid_vars_em_source(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *qmem, const struct gkyl_array *omega_p_sq,
+  const struct gkyl_array *fluid, const struct gkyl_array *prim, struct gkyl_array *cflrate,
+  struct gkyl_array *rhs
+);
+
+/**
+ * Mass flux D v of the state, from its node values: q/m times it is the current density.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param fluid State [D, S_x, S_y, S_z, tau].
+ * @param prim Node primitive variables of the state (gkyl_dg_calc_sr_fluid_vars_advance).
+ * @param mass_flux Output expansions of D v (3 blocks).
+ */
+void gkyl_dg_calc_sr_fluid_vars_mass_flux(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, const struct gkyl_array *prim, struct gkyl_array *mass_flux
+);
+
+/**
  * Primitive variables for output: the expansions [rho, v_x, v_y, v_z, p] that take the recovered
  * values at the interior Gauss-Legendre nodes, with rho the rest-frame mass density.
  *

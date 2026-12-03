@@ -524,6 +524,24 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   // fluid current on the Ampere RHS of every SSP-RK3 stage. The Poisson coupling is the
   // kick-drift-kick form of the split: the fluids take the forces of the potentials in its source
   // step, solved from the densities at its start.
+  // A special relativistic Euler fluid: two couplings do not exist in relativity and are refused,
+  // the Poisson field (the potential follows the densities at once, at every distance) and the
+  // ghost current (a uniform current set over the whole domain within a step).
+  for (int i = 0; i < ntot && app->has_field; ++i) {
+    const struct vlasov_species *sp = &app->species[i];
+    if (sp->type == GKYL_SPECIES_FLUID && sp->fluid->info.equation->type == GKYL_EQN_SR_EULER) {
+      if (app->field->field_id == GKYL_FIELD_PHI) {
+        gkyl_exit(
+          "gkyl_vlasov_app_new: a special relativistic Euler fluid cannot be used with the Poisson field (an instantaneous field violates causality); use the Maxwell field."
+        );
+      }
+      if (app->field->use_ghost_current) {
+        gkyl_exit(
+          "gkyl_vlasov_app_new: the ghost current cannot be used with a special relativistic Euler fluid (a current set over the whole domain within a step violates causality)."
+        );
+      }
+    }
+  }
   int num_coupled_fluids = 0;
   for (int i = 0; i < ntot; ++i) {
     if (vm_fluid_em_coupling_supported(&app->species[i])) {
@@ -550,18 +568,6 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
       gkyl_exit(
         "gkyl_vlasov_app_new: fluid-EM coupling is only supported with the standard Maxwell field (E_B) and the Poisson field (PHI)."
       );
-    }
-    if (app->use_explicit_sources) {
-      for (int i = 0; i < ntot; ++i) {
-        const struct vlasov_species *sp = &app->species[i];
-        if (sp->type == GKYL_SPECIES_FLUID && sp->fluid->info.equation->type == GKYL_EQN_SR_EULER) {
-          // cost to lift: the Lorentz force and work kernels of the SR Euler stage right-hand
-          // side and its current on the Ampere rows
-          gkyl_exit(
-            "gkyl_vlasov_app_new: use_explicit_sources is not supported with a special relativistic Euler fluid (deferred: its explicit Lorentz-force kernels do not exist); its coupling to the Maxwell field is the implicit source step."
-          );
-        }
-      }
     }
     if (!app->use_explicit_sources) {
       // Kinetic species join the split: the source step takes their current as known and the

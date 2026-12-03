@@ -1,7 +1,7 @@
 // Tests of the locally implicit fluid-Maxwell source update with special relativistic species
 // (gkyl_dg_calc_fluid_em_coupling with sr_eqn; fluid_em_coupling_sr_node_solve; the ideal gas, RC
-// and the Synge gas in two velocity dimensions; one to three species, relativistic or mixed with
-// Newtonian ones):
+// and the Synge gas in one, two and three velocity dimensions; one to three species, relativistic
+// or mixed with Newtonian ones):
 //   * the species energy and eps0 |E|^2/2 exchange to round-off of the total energy, and the new
 //     state lies on the isentrope of the old one, from omega_p dt and Omega dt of 1e-2 to 1e3: its
 //     energy change is that of the isentrope at the new momentum, and phi(Theta) + ln W of the
@@ -36,14 +36,19 @@ node_rand(unsigned *seed)
   return 2.0 * ((*seed >> 8) / 16777216.0) - 1.0;
 }
 
-// The three equations of state with an entropy function.
+// The equations of state: ideal gas, RC, and the Synge gas in one, two and three velocity
+// dimensions.
+#define SR_TEST_NUM_EOS 5
 static struct sr_euler_eos
 sr_test_eos(int i)
 {
   if (i == 0) {
     return sr_euler_eos_init(WV_SR_EULER_EOS_IDEAL, 5.0 / 3.0, 3);
   }
-  return sr_euler_eos_init(i == 1 ? WV_SR_EULER_EOS_RC : WV_SR_EULER_EOS_SYNGE, 5.0 / 3.0, 2);
+  if (i == 1) {
+    return sr_euler_eos_init(WV_SR_EULER_EOS_RC, 5.0 / 3.0, 3);
+  }
+  return sr_euler_eos_init(WV_SR_EULER_EOS_SYNGE, 5.0 / 3.0, i - 1);
 }
 
 // The node solve with relativistic species over non-stiff and stiff regimes: energy exchange with
@@ -56,7 +61,7 @@ test_sr_node_solve(void)
   double zero[3] = {0.0, 0.0, 0.0}, accel[9] = {0.0};
   unsigned seed = 2027u;
   double max_energy = 0.0, max_isen = 0.0, max_entropy = 0.0, max_newt = 0.0;
-  for (int ie = 0; ie < 3; ++ie) {
+  for (int ie = 0; ie < SR_TEST_NUM_EOS; ++ie) {
     struct sr_euler_eos eos = sr_test_eos(ie);
     for (int ns = 1; ns <= 3; ++ns) {
       for (int iw = 0; iw < 4; ++iw) {

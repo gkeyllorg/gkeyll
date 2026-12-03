@@ -394,9 +394,8 @@ struct gkyl_vlasov_fluid_species {
 
   // Equation object: Euler (gkyl_wv_euler), isothermal Euler (gkyl_wv_iso_euler; p = vt^2 rho,
   // state [rho, rho ux, rho uy, rho uz], not on the GPU), special relativistic Euler
-  // (gkyl_wv_sr_euler; state [D, S_x, S_y, S_z, tau], polynomial order 1, not on the GPU; a charged
-  // one couples to the Maxwell field through the implicit source step, with the ideal-gas, RC or
-  // two-dimensional Synge equation of state),
+  // (gkyl_wv_sr_euler; state [D, S_x, S_y, S_z, tau], polynomial order 1, not on the GPU; it couples
+  // to the Maxwell field only, never to the Poisson field),
   // scalar advection, or a canonical Poisson bracket fluid. Its Riemann solver is the numerical
   // flux of an Euler, isothermal Euler or SR Euler fluid.
   struct gkyl_wv_eqn *equation;

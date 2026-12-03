@@ -1037,6 +1037,30 @@ vm_fluid_species_rhs_force_em(
   );
 }
 
+// Lorentz force of a special relativistic Euler fluid coupled explicitly to the Maxwell field:
+// qmem = [q/m (E + E_ext), q/m (B + B_ext)], with the node velocities of the stage.
+static void
+vm_fluid_species_rhs_force_em_sr(
+  gkyl_vlasov_app *app, struct vm_fluid_species *fluid_species, const struct gkyl_array *fluid,
+  const struct gkyl_array *em, struct gkyl_array *rhs
+)
+{
+  double qbym = fluid_species->charge / fluid_species->mass;
+  // the physical field (a field on a position map carries its Jacobian)
+  if (fluid_species->em_no_J) {
+    gkyl_vlasov_position_map_divide_jacobpos_conf(
+      app->pos_map, &app->local, fluid_species->em_no_J->ncomp, em, fluid_species->em_no_J
+    );
+    em = fluid_species->em_no_J;
+  }
+  gkyl_array_set_offset(fluid_species->qmem, qbym, em, 0);
+  gkyl_array_accumulate_range(fluid_species->qmem, qbym, app->field->ext_em, &app->local);
+  gkyl_dg_calc_sr_fluid_vars_em_source(
+    fluid_species->calc_sr_fluid_vars, &app->local, fluid_species->qmem, app->src_omega_p_sq, fluid,
+    fluid_species->sr_prim, fluid_species->cflrate, rhs
+  );
+}
+
 // Compute the RHS for fluid species update, returning maximum stable
 // time-step.
 static double
@@ -1563,8 +1587,22 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     if (app->field->weight_by_pos_jacob) {
       f->em_no_J = mkarr(app->use_gpu, app->field->em->ncomp, app->local_ext.volume);
     }
+  } else if (app->has_field && app->use_explicit_sources && f->eqn_type == GKYL_EQN_SR_EULER) {
+    f->qmem = mkarr(app->use_gpu, 6 * app->basis.num_basis, app->local_ext.volume);
+    f->mom = mkarr(app->use_gpu, 3 * app->basis.num_basis, app->local_ext.volume);
+    f->rhs_force_func = vm_fluid_species_rhs_force_em_sr;
+    if (app->field->weight_by_pos_jacob) {
+      f->em_no_J = mkarr(app->use_gpu, app->field->em->ncomp, app->local_ext.volume);
+    }
   } else if (f->has_app_accel) {
     f->rhs_force_func = vm_fluid_species_rhs_force_app_accel;
+  }
+  if (f->has_app_accel && f->eqn_type == GKYL_EQN_SR_EULER) {
+    // cost to lift: the force D a and work D v . a at the nodes (as the Lorentz force of
+    // gkyl_dg_calc_sr_fluid_vars_em_source), with a test of a relativistic fluid in an applied field
+    gkyl_exit(
+      "vm_fluid_species: an applied acceleration or a held background is not supported for a special relativistic Euler fluid (deferred: the force kernel is the Newtonian one)."
+    );
   }
   f->has_explicit_force = f->rhs_force_func != vm_fluid_species_rhs_force_none;
 
@@ -1690,8 +1728,16 @@ vm_fluid_species_accumulate_current(
 {
   // The fluid array is [rho, rho ux, rho uy, rho uz, E] (no E for isothermal Euler): its momentum
   // block over the mass is the number flux.
+  // A special relativistic Euler fluid: D v from the node velocities of the stage.
   double qbymeps = fluid_species->charge / (fluid_species->mass * app->field->info.epsilon0);
-  gkyl_array_set_offset(fluid_species->mom, 1.0, fluid, app->basis.num_basis);
+  if (fluid_species->eqn_type == GKYL_EQN_SR_EULER) {
+    gkyl_dg_calc_sr_fluid_vars_mass_flux(
+      fluid_species->calc_sr_fluid_vars, &app->local, fluid, fluid_species->sr_prim,
+      fluid_species->mom
+    );
+  } else {
+    gkyl_array_set_offset(fluid_species->mom, 1.0, fluid, app->basis.num_basis);
+  }
   gkyl_array_accumulate_range(emout, -qbymeps, fluid_species->mom, &app->local);
 }
 

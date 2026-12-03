@@ -45,7 +45,6 @@ gkyl_dg_calc_fluid_em_coupling_inew(const struct gkyl_dg_calc_fluid_em_coupling_
     if (up->is_sr[n]) {
       assert(inp->sr_eqn[n]->type == GKYL_EQN_SR_EULER && up->has_energy[n]);
       up->sr_eos[n] = container_of(inp->sr_eqn[n], struct wv_sr_euler, eqn)->eos;
-      assert(sr_euler_eos_has_entropy(&up->sr_eos[n]));
       up->num_sr += 1;
     }
   }

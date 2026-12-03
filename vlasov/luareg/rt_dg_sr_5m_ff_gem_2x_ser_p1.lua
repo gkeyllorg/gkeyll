@@ -13,12 +13,13 @@
 -- limiter (limit_em) and divergence cleaning of the magnetic field (mgnErrorSpeedFactor = 1).
 --
 -- Figures of merit at t = 87 w0/c (64 x 32 cells, serendipity p1, 1330 steps): the reconnected flux
--- int |B_y(x, y = 0)| dx / 2 grows from 0.200 to 1.425 B0 w0. The field energy falls from 987.3 to
--- 944.1 and the fluid energy (the sum of tau of the two species) rises from 73.37 to 117.0; their
--- sum changes by 3.9e-4 of its value by the end and by at most 1.6e-3 during the run, and the
--- totals of D are kept to round-off (below 2e-13). The run amplifies round-off: the final states of
--- the Lua input and of the C input differ by up to 16% of their largest value (the reconnected flux
--- by 0.2%), and the mirror symmetry of the problem about the midplane y = 0 is lost.
+-- int |B_y(x, y = 0)| dx / 2 grows from 0.200 to 1.425 B0 w0 (1.661 with the explicit coupling,
+-- rt_dg_sr_5m_ff_gem_explicit_2x). The field energy falls from 987.3 to 944.1 and the fluid energy
+-- (the sum of tau of the two species) rises from 73.37 to 117.0; their sum changes by 3.9e-4 of its
+-- value by the end and by at most 1.6e-3 during the run, and the totals of D are kept to round-off
+-- (below 2e-13). The run amplifies round-off: the final states of the Lua input and of the C input
+-- differ by up to 16% of their largest value (the reconnected flux by 0.2%), and the mirror
+-- symmetry of the problem about the midplane y = 0 is lost.
 --
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
