@@ -1,7 +1,10 @@
 // Private header: not for direct use
 #pragma once
 
+#include <gkyl_array.h>
+#include <gkyl_dg_calc_sr_fluid_vars.h>
 #include <gkyl_dg_conf_nodal_kernels.h>
+#include <gkyl_range.h>
 #include <gkyl_sr_euler_kernels.h>
 #include <gkyl_util.h>
 #include <gkyl_wv_sr_euler_priv.h>
@@ -33,6 +36,9 @@ struct gkyl_dg_calc_sr_fluid_vars {
   sr_fluid_vars_nodal_t to_nodal; // Expansion to node values.
   sr_fluid_vars_nodal_t to_modal; // Node values to expansion.
   sr_fluid_vars_positivity_t positivity; // Vertex positivity limiter.
+
+  uint32_t flags;
+  struct gkyl_dg_calc_sr_fluid_vars *on_dev; // pointer to itself or device data
 };
 
 /**
@@ -60,3 +66,98 @@ sr_fluid_vars_cell_prim(
     sr_euler_prim_vars(&up->eos, q, &prim[n]);
   }
 }
+
+// Primitive variables [v_x, v_y, v_z, p, cs^2] at the interior nodes of a cell from its state.
+GKYL_CU_DH static inline void
+sr_fluid_vars_advance_cell(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const double *fluid, double *GKYL_RESTRICT prim
+)
+{
+  int nn = up->num_nodes;
+  double qnodal[5 * DG_CALC_SR_FLUID_VARS_MAX_NODES];
+  struct sr_euler_prim pn[DG_CALC_SR_FLUID_VARS_MAX_NODES];
+  sr_fluid_vars_cell_prim(up, fluid, qnodal, pn);
+  for (int n = 0; n < nn; ++n) {
+    double winv = 1.0 / pn[n].w;
+    prim[n] = pn[n].u[0] * winv;
+    prim[nn + n] = pn[n].u[1] * winv;
+    prim[2 * nn + n] = pn[n].u[2] * winv;
+    prim[3 * nn + n] = pn[n].rho * pn[n].theta;
+    prim[4 * nn + n] = pn[n].cs2;
+  }
+}
+
+// Expansions of [rho, v_x, v_y, v_z, p] of a cell from its state.
+GKYL_CU_DH static inline void
+sr_fluid_vars_prim_out_cell(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const double *fluid, double *GKYL_RESTRICT prim_out
+)
+{
+  int nn = up->num_nodes;
+  double qnodal[5 * DG_CALC_SR_FLUID_VARS_MAX_NODES];
+  struct sr_euler_prim pn[DG_CALC_SR_FLUID_VARS_MAX_NODES];
+  sr_fluid_vars_cell_prim(up, fluid, qnodal, pn);
+
+  // Node values of [rho, v_x, v_y, v_z, p], then their expansions.
+  double vnodal[5 * DG_CALC_SR_FLUID_VARS_MAX_NODES];
+  for (int n = 0; n < nn; ++n) {
+    double winv = 1.0 / pn[n].w;
+    vnodal[n] = pn[n].rho;
+    vnodal[nn + n] = pn[n].u[0] * winv;
+    vnodal[2 * nn + n] = pn[n].u[1] * winv;
+    vnodal[3 * nn + n] = pn[n].u[2] * winv;
+    vnodal[4 * nn + n] = pn[n].rho * pn[n].theta;
+  }
+  for (int m = 0; m < 5; ++m) {
+    up->to_modal(&vnodal[m * nn], &prim_out[m * nn]);
+  }
+}
+
+/**
+ * Create the updater with its kernels on the device.
+ *
+ * @param inp Input parameters defined in gkyl_dg_calc_sr_fluid_vars_inp struct.
+ * @return New updater pointer.
+ */
+struct gkyl_dg_calc_sr_fluid_vars *gkyl_dg_calc_sr_fluid_vars_cu_dev_inew(
+  const struct gkyl_dg_calc_sr_fluid_vars_inp *inp
+);
+
+/**
+ * Device version of gkyl_dg_calc_sr_fluid_vars_advance: the arrays are on the device.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param fluid State [D, S_x, S_y, S_z, tau].
+ * @param prim Output node values [v_x, v_y, v_z, p, cs^2].
+ */
+void gkyl_dg_calc_sr_fluid_vars_advance_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, struct gkyl_array *prim
+);
+
+/**
+ * Device version of gkyl_dg_calc_sr_fluid_vars_prim_out: the arrays are on the device.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param fluid State [D, S_x, S_y, S_z, tau].
+ * @param prim_out Output expansions of [rho, v_x, v_y, v_z, p].
+ */
+void gkyl_dg_calc_sr_fluid_vars_prim_out_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, struct gkyl_array *prim_out
+);
+
+/**
+ * Device version of gkyl_dg_calc_sr_fluid_vars_positivity: the array is on the device.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param eps Tolerance of the limiter.
+ * @param fluid State [D, S_x, S_y, S_z, tau], limited in place.
+ */
+void gkyl_dg_calc_sr_fluid_vars_positivity_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
+  struct gkyl_array *fluid
+);

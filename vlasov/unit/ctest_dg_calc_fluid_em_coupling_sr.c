@@ -405,10 +405,26 @@ test_sr_kernel_3x()
   test_sr_kernel(3);
 }
 
+// The array the updater of a test works with: a new reference to a host array, or a new copy
+// of it on the device.
+static struct gkyl_array *
+sr_run_array(struct gkyl_array *arr, bool use_gpu)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (use_gpu) {
+    struct gkyl_array *arr_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, arr->ncomp, arr->size);
+    gkyl_array_copy(arr_dev, arr);
+    return arr_dev;
+  }
+#endif
+  return gkyl_array_acquire(arr);
+}
+
 // The updater with relativistic species: the equation objects select the relativistic kernel, and
-// the cells hold what the kernel returns.
+// the cells hold what the kernel returns, exactly on the host and to round-off on the device
+// (use_gpu: the updater and its arrays are on the device).
 static void
-test_sr_updater(void)
+test_sr_updater(bool use_gpu)
 {
   int cdim = 2, ns = 2, cells[2] = {5, 3}, ghost[2] = {1, 1};
   double lower[2] = {-1.0, -1.0}, upper[2] = {1.0, 1.0};
@@ -478,6 +494,17 @@ test_sr_updater(void)
     gkyl_array_copy(ref[sp], fluid[sp]);
   }
   const struct gkyl_wv_eqn *sr_eqn[2] = {sr_euler, sr_euler};
+  // the arrays the updater works with: those above, or their copies on the device
+  struct gkyl_array *aa[GKYL_MAX_SPECIES], *ff[GKYL_MAX_SPECIES];
+  for (int sp = 0; sp < ns; ++sp) {
+    aa[sp] = sr_run_array(accel[sp], use_gpu);
+    ff[sp] = sr_run_array(fluid[sp], use_gpu);
+  }
+  struct gkyl_array *ext_em_run = sr_run_array(ext_em, use_gpu);
+  struct gkyl_array *app_current_run = sr_run_array(app_current, use_gpu);
+  struct gkyl_array *curl_current_run = sr_run_array(curl_current, use_gpu);
+  struct gkyl_array *em_run = sr_run_array(em, use_gpu);
+  const struct gkyl_array *aa_c[GKYL_MAX_SPECIES] = {aa[0], aa[1]};
   struct gkyl_dg_calc_fluid_em_coupling *up =
     gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
       .conf_basis = &basis,
@@ -485,19 +512,30 @@ test_sr_updater(void)
       .num_species = ns,
       .qbym = qbym,
       .sr_eqn = sr_eqn,
+      .app_accel = aa_c,
+      .ext_em = ext_em_run,
+      .app_current = app_current_run,
+      .curl_current = curl_current_run,
+      .sigma = NULL,
       .epsilon0 = eps0,
       .is_field_static = false,
-      .use_gpu = false,
+      .use_gpu = use_gpu,
     });
-  const struct gkyl_array *aa[GKYL_MAX_SPECIES] = {accel[0], accel[1]};
-  struct gkyl_array *ff[GKYL_MAX_SPECIES] = {fluid[0], fluid[1]};
-  gkyl_dg_calc_fluid_em_coupling_advance(
-    up, dt, aa, ext_em, app_current, curl_current, NULL, ff, em
-  );
+  gkyl_dg_calc_fluid_em_coupling_advance(up, dt, ff, em_run);
+  gkyl_array_copy(em, em_run);
+  for (int sp = 0; sp < ns; ++sp) {
+    gkyl_array_copy(fluid[sp], ff[sp]);
+    gkyl_array_release(aa[sp]);
+    gkyl_array_release(ff[sp]);
+  }
+  gkyl_array_release(ext_em_run);
+  gkyl_array_release(app_current_run);
+  gkyl_array_release(curl_current_run);
+  gkyl_array_release(em_run);
 
   bool has_energy[GKYL_MAX_SPECIES] = {true, true}, is_sr[GKYL_MAX_SPECIES] = {true, true};
   struct sr_euler_eos sr_eos[GKYL_MAX_SPECIES] = {eos, eos};
-  double max_diff = 0.0, max_change = 0.0, zeros[24] = {0.0};
+  double max_diff = 0.0, max_change = 0.0, max_val = 0.0, zeros[24] = {0.0};
   gkyl_range_iter_init(&iter, &local);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&local_ext, iter.idx);
@@ -516,6 +554,7 @@ test_sr_updater(void)
     );
     for (int k = 0; k < 6 * nn; ++k) {
       max_diff = fmax(max_diff, fabs(em_c[k] - em_new[k]));
+      max_val = fmax(max_val, fabs(em_c[k]));
     }
     for (int sp = 0; sp < ns; ++sp) {
       const double *f_new = gkyl_array_cfetch(fluid[sp], loc);
@@ -526,8 +565,8 @@ test_sr_updater(void)
   }
   TEST_CHECK(max_change > 1.0e-3);
   TEST_MSG("the advance changed E by %.3e", max_change);
-  TEST_CHECK(max_diff == 0.0);
-  TEST_MSG("updater against the kernel %.3e", max_diff);
+  TEST_CHECK(max_diff <= (use_gpu ? 1.0e-12 * max_val : 0.0));
+  TEST_MSG("updater against the kernel %.3e (largest value %.3e)", max_diff, max_val);
 
   gkyl_dg_calc_fluid_em_coupling_release(up);
   gkyl_wv_eqn_release(sr_euler);
@@ -543,7 +582,30 @@ test_sr_updater(void)
   }
 }
 
-TEST_LIST = {{"sr_node_solve", test_sr_node_solve}, {"sr_newtonian_limit", test_sr_newtonian_limit},
-             {"sr_exb_drift", test_sr_exb_drift},   {"sr_kernel_1x", test_sr_kernel_1x},
-             {"sr_kernel_2x", test_sr_kernel_2x},   {"sr_kernel_3x", test_sr_kernel_3x},
-             {"sr_updater", test_sr_updater},       {NULL, NULL}};
+static void
+test_sr_updater_host(void)
+{
+  test_sr_updater(false);
+}
+
+#ifdef GKYL_HAVE_CUDA
+static void
+test_sr_updater_device(void)
+{
+  test_sr_updater(true);
+}
+#endif
+
+TEST_LIST = {
+  {"sr_node_solve", test_sr_node_solve},
+  {"sr_newtonian_limit", test_sr_newtonian_limit},
+  {"sr_exb_drift", test_sr_exb_drift},
+  {"sr_kernel_1x", test_sr_kernel_1x},
+  {"sr_kernel_2x", test_sr_kernel_2x},
+  {"sr_kernel_3x", test_sr_kernel_3x},
+  {"sr_updater", test_sr_updater_host},
+#ifdef GKYL_HAVE_CUDA
+  {"sr_updater_device", test_sr_updater_device},
+#endif
+  {NULL, NULL}
+};

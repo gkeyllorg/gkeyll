@@ -110,7 +110,11 @@ struct vm_fluid_em_coupling {
   int num_fluid; // number of gathered fluid-bearing species
   struct vlasov_species *species[GKYL_MAX_SPECIES]; // gathered species, in declaration order
   double qbym[GKYL_MAX_SPECIES]; // charge/mass ratio for each gathered species
-  struct gkyl_dg_calc_fluid_em_coupling *slvr; // fluid-EM coupling solver
+  // The solver. It holds the arrays of the solve that are the same in every step: the applied
+  // acceleration of each species (Maxwell: accel_zero; Poisson: the gravitational acceleration
+  // of the field), the external fields and the applied current at the nodes, curl_current and
+  // the resistive layer.
+  struct gkyl_dg_calc_fluid_em_coupling *slvr;
 
   // Currents of the solve besides the species': the applied current and the effective current
   // -eps0 c^2 curl B of Ampere's law, whose E advances only in the source step.
@@ -180,10 +184,6 @@ struct vm_fluid_em_coupling {
   );
   void (*save_field_func)(struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em);
   void (*restore_field_func)(struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em);
-
-  // Poisson field: the acceleration of each fluid aspect in the kick (the gravitational
-  // acceleration of the field, or accel_zero without self-gravity).
-  const struct gkyl_array *accel_kick[GKYL_MAX_SPECIES];
 };
 
 // Vlasov object: used as opaque pointer in user code

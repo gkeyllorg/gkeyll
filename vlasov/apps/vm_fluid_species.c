@@ -323,7 +323,12 @@ vm_fluid_species_sr_euler_calc_integrated(
   }
   f->weight_func(app, f->integ_mom, &app->local);
   gkyl_array_scale_range(f->integ_mom, app->grid.cellVolume, &app->local);
-  gkyl_array_reduce_range(avals_fluid, f->integ_mom, GKYL_SUM, &app->local);
+  if (app->use_gpu) {
+    gkyl_array_reduce_range(f->red_integ_diag, f->integ_mom, GKYL_SUM, &app->local);
+    gkyl_cu_memcpy(avals_fluid, f->red_integ_diag, sizeof(double[5]), GKYL_CU_MEMCPY_D2H);
+  } else {
+    gkyl_array_reduce_range(avals_fluid, f->integ_mom, GKYL_SUM, &app->local);
+  }
 
   gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_SUM, 5, avals_fluid, avals_fluid_global);
   gkyl_dynvec_append(f->integ_diag, tm, avals_fluid_global);
@@ -341,18 +346,28 @@ vm_fluid_species_sr_euler_write(
     .basis_type = app->basis.id,
   });
 
-  // The physical state (without the position-map Jacobian).
+  // The physical state (without the position-map Jacobian), copied to the host.
   cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, f->name, frame);
   const struct gkyl_array *fluid_phys = f->physical_func(app, f, f->fluid);
-  gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, fluid_phys, fileNm.str);
+  const struct gkyl_array *fluid_out = fluid_phys;
+  if (app->use_gpu) {
+    gkyl_array_copy(f->fluid_host, fluid_phys);
+    fluid_out = f->fluid_host;
+  }
+  gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, fluid_out, fileNm.str);
   cstr_drop(&fileNm);
 
-  // The primitive variables [rho, v_x, v_y, v_z, p].
+  // The primitive variables [rho, v_x, v_y, v_z, p], copied to the host.
   gkyl_dg_calc_sr_fluid_vars_prim_out(
     f->calc_sr_fluid_vars, &app->local, fluid_phys, f->sr_prim_out
   );
+  if (app->use_gpu) {
+    gkyl_array_copy(f->sr_prim_out_host, f->sr_prim_out);
+  }
   cstr fileNm_prim = cstr_from_fmt("%s-%s_prim_vars_%d.gkyl", app->name, f->name, frame);
-  gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, f->sr_prim_out, fileNm_prim.str);
+  gkyl_comm_array_write(
+    app->comm, &app->grid, &app->local, mt, f->sr_prim_out_host, fileNm_prim.str
+  );
   cstr_drop(&fileNm_prim);
 
   vlasov_array_meta_release(mt);
@@ -363,6 +378,7 @@ vm_fluid_species_sr_euler_release(const gkyl_vlasov_app *app, struct vm_fluid_sp
 {
   gkyl_array_release(f->sr_prim);
   gkyl_array_release(f->sr_prim_out);
+  gkyl_array_release(f->sr_prim_out_host);
   gkyl_dg_calc_sr_fluid_vars_release(f->calc_sr_fluid_vars);
 }
 
@@ -379,17 +395,17 @@ vm_fluid_species_sr_euler_positivity(
 }
 
 // Initialize the necessary pieces to solve the special relativistic Euler equations with DG.
-// Rejected, all deferred: the GPU (the recovery reads host tables of the equation of state),
-// polynomial orders above 1 and the characteristic limiter (both need the eigenvectors of the
-// equations for a general equation of state), and a charge in a run with a field (the SR Lorentz
-// force and current).
+// Rejected, all deferred: polynomial orders above 1 and the characteristic limiter (both need
+// the eigenvectors of the equations for a general equation of state).
 static void
 vm_fluid_species_sr_euler_init(
   struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm_fluid_species *f
 )
 {
-  if (app->use_gpu) {
-    gkyl_exit("vm_fluid_species: SR Euler fluid species are not supported on the GPU.");
+  if (app->use_gpu && !gkyl_wv_eqn_is_cu_dev(f->equation)) {
+    gkyl_exit(
+      "vm_fluid_species: on the GPU the SR Euler equation object must live on the device (gkyl_wv_sr_euler_inew with use_gpu = true)."
+    );
   }
   if (app->poly_order != 1) {
     gkyl_exit("vm_fluid_species: SR Euler fluid species need polyOrder = 1.");
@@ -401,13 +417,14 @@ vm_fluid_species_sr_euler_init(
   }
 
   int nb = app->basis.num_basis;
-  f->sr_prim = mkarr(false, 5 * nb, app->local_ext.volume);
-  f->sr_prim_out = mkarr(false, 5 * nb, app->local_ext.volume);
-  f->sr_prim_out_host = f->sr_prim_out;
+  f->sr_prim = mkarr(app->use_gpu, 5 * nb, app->local_ext.volume);
+  f->sr_prim_out = mkarr(app->use_gpu, 5 * nb, app->local_ext.volume);
+  f->sr_prim_out_host = app->use_gpu ? mkarr(false, 5 * nb, app->local_ext.volume) :
+                                       gkyl_array_acquire(f->sr_prim_out);
   f->calc_sr_fluid_vars = gkyl_dg_calc_sr_fluid_vars_inew(&(struct gkyl_dg_calc_sr_fluid_vars_inp){
     .wv_eqn = f->equation,
     .cbasis = &app->basis,
-    .use_gpu = false,
+    .use_gpu = app->use_gpu,
   });
 
   struct gkyl_dg_sr_euler_auxfields aux_inp = {.prim = f->sr_prim};
@@ -420,11 +437,14 @@ vm_fluid_species_sr_euler_init(
     .pos_map = app->pos_map,
     .aux_inp = &aux_inp,
     .conf_flux_surf = f->conf_flux_surf,
-    .use_gpu = false,
+    .use_gpu = app->use_gpu,
   });
 
   // Integrated quantities: D, S_x, S_y, S_z, tau.
-  f->integ_mom = mkarr(false, 5, app->local_ext.volume);
+  f->integ_mom = mkarr(app->use_gpu, 5, app->local_ext.volume);
+  if (app->use_gpu) {
+    f->red_integ_diag = gkyl_cu_malloc(sizeof(double[5]));
+  }
   f->integ_diag = gkyl_dynvec_new(GKYL_DOUBLE, 5);
   f->is_first_integ_write_call = true;
 

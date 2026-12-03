@@ -367,7 +367,7 @@ eqn_sr_euler_lw_new(lua_State *L)
     .gas_gamma = gas_gamma,
     .vdim = vdim,
     .rp_type = rp_type,
-    .use_gpu = false,
+    .use_gpu = vm_lw_use_gpu(L),
   });
 
   // Create Lua userdata.

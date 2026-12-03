@@ -1,6 +1,7 @@
 #pragma once
 
 #include <gkyl_dg_eqn.h>
+#include <gkyl_dg_sr_euler.h>
 #include <gkyl_range.h>
 #include <gkyl_ref_count.h>
 #include <gkyl_sr_euler_kernels.h>
@@ -62,6 +63,15 @@ GKYL_CU_D static const gkyl_dg_sr_euler_surf_kern_list dg_sr_euler_surf_kernels[
  * @param ref Reference counter of the equation object.
  */
 void gkyl_dg_sr_euler_free(const struct gkyl_ref_count *ref);
+
+/**
+ * Fill the members of the equation object that are the same on the host and on the device: the
+ * sizes, the range, and the arrays and the position map, which are acquired (their host handles).
+ *
+ * @param sr_euler Equation object to fill.
+ * @param inp Input parameters.
+ */
+void dg_sr_euler_setup(struct dg_sr_euler *sr_euler, const struct gkyl_dg_sr_euler_inp *inp);
 
 // Volume term. The kernel takes the position-map Jacobian of the cell (its physical size in
 // direction d is J_d dx_d) and the primitive variables at its interior nodes.

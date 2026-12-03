@@ -31,7 +31,7 @@ struct gkyl_dg_sr_euler_inp {
   // Numerical fluxes on the lower faces of each cell, filled by gkyl_dg_fluid_conf_flux_surf
   // before the surface terms are evaluated (REQUIRED).
   const struct gkyl_array *conf_flux_surf;
-  bool use_gpu; // bool to determine if on GPU (not supported).
+  bool use_gpu; // bool to determine if on GPU.
 };
 
 /**
@@ -40,9 +40,18 @@ struct gkyl_dg_sr_euler_inp {
  * interior nodes, with the primitive variables recovered there; the surface term reads the
  * numerical fluxes stored on the faces (gkyl_dg_fluid_conf_flux_surf: the Riemann solver of the
  * wave equation object at each surface node). There is no boundary surface term (absorbing walls
- * are not supported), and no device version.
+ * are not supported).
  *
  * @param inp Input parameters defined in gkyl_dg_sr_euler_inp struct.
  * @return Pointer to SR Euler equation object.
  */
 struct gkyl_dg_eqn *gkyl_dg_sr_euler_inew(const struct gkyl_dg_sr_euler_inp *inp);
+
+/**
+ * Create a new special relativistic Euler equation object that lives on NV-GPU: the arrays and
+ * the position map of the input are on the device.
+ *
+ * @param inp Input parameters defined in gkyl_dg_sr_euler_inp struct.
+ * @return Pointer to SR Euler equation object.
+ */
+struct gkyl_dg_eqn *gkyl_dg_sr_euler_cu_dev_inew(const struct gkyl_dg_sr_euler_inp *inp);

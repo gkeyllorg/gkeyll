@@ -27,7 +27,7 @@ struct gkyl_wv_sr_euler_inp {
   double gas_gamma; // Adiabatic index (WV_SR_EULER_EOS_IDEAL only).
   int vdim; // Velocity dimensions of the gas (WV_SR_EULER_EOS_SYNGE only).
   enum gkyl_wv_sr_euler_rp rp_type; // Riemann solver.
-  bool use_gpu; // Whether the object lives on the device (not supported yet).
+  bool use_gpu; // Whether the object lives on the device.
 };
 
 /**
@@ -37,6 +37,15 @@ struct gkyl_wv_sr_euler_inp {
  * @return Pointer to the SR Euler equation object.
  */
 struct gkyl_wv_eqn *gkyl_wv_sr_euler_inew(const struct gkyl_wv_sr_euler_inp *inp);
+
+/**
+ * Create a new SR Euler equation object that lives on NV-GPU. The Synge tables of its equation of
+ * state are copied to device memory.
+ *
+ * @param inp Input parameters (checked by gkyl_wv_sr_euler_inew, which calls this).
+ * @return Pointer to the SR Euler equation object.
+ */
+struct gkyl_wv_eqn *gkyl_wv_sr_euler_cu_dev_inew(const struct gkyl_wv_sr_euler_inp *inp);
 
 /**
  * Get the equation of state.
