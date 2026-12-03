@@ -310,7 +310,8 @@ test_positivity(int cdim)
   fluid_vars_test_release(&ft);
 }
 
-// The surface kernels in 1x with the Lax solver: a uniform state, and a jump between two cells.
+// The interface-flux and surface kernels in 1x with the Lax solver: a uniform state, and a jump
+// between two cells.
 static void
 test_lax_flux_1x()
 {
@@ -323,14 +324,15 @@ test_lax_flux_1x()
     gkyl_vlasov_position_map_new(&ft.grid, &ft.local, &ft.local_ext, &ft.basis, inp_pmap, false);
   struct gkyl_array *u = gkyl_array_new(GKYL_DOUBLE, 3 * nb, ft.local_ext.volume);
   struct gkyl_array *p = gkyl_array_new(GKYL_DOUBLE, nb, ft.local_ext.volume);
+  struct gkyl_array *conf_flux_surf = gkyl_array_new(GKYL_DOUBLE, 5, ft.local_ext.volume);
   struct gkyl_dg_eqn *eqn = gkyl_dg_euler_inew(&(struct gkyl_dg_euler_inp){
     .cbasis = &ft.basis,
     .conf_range = &ft.local,
     .wv_eqn = ft.wv_eqn,
-    .geom = ft.geom,
     .pos_map = pos_map,
     .u = u,
     .p = p,
+    .conf_flux_surf = conf_flux_surf,
     .use_gpu = false,
   });
   struct dg_euler *euler = container_of(eqn, struct dg_euler, eqn);
@@ -347,17 +349,23 @@ test_lax_flux_1x()
   double xc[1] = {0.5}, dx[1] = {0.25}, jac[2] = {1.0, 1.0};
   const struct gkyl_wave_cell_geom *cgeom = gkyl_wave_geom_get(ft.geom, (int[]){2});
 
+  // Fluxes of the interfaces l | l, l | r and r | r.
+  double fhat_ll[5], fhat_lr[5], fhat_rr[5];
+  euler_flux_surfx_1x_ser_p1(ft.wv_eqn, cgeom, fluid_l, fluid_l, fhat_ll);
+  euler_flux_surfx_1x_ser_p1(ft.wv_eqn, cgeom, fluid_l, fluid_r, fhat_lr);
+  euler_flux_surfx_1x_ser_p1(ft.wv_eqn, cgeom, fluid_r, fluid_r, fhat_rr);
+
   // A uniform state: no rate of the cell averages.
   double out[10] = {0.0};
-  euler_surfx_1x_ser_p1(xc, dx, jac, ft.wv_eqn, cgeom, cgeom, fluid_l, fluid_l, fluid_l, out);
+  euler_surfx_1x_ser_p1(xc, dx, jac, fhat_ll, fhat_ll, out);
   for (int m = 0; m < 5; ++m) {
     TEST_CHECK(gkyl_compare(out[m * nb], 0.0, 1e-13));
   }
 
   // States l | l | r and l | r | r: the interface between the two middle cells.
   double out_l[10] = {0.0}, out_r[10] = {0.0};
-  euler_surfx_1x_ser_p1(xc, dx, jac, ft.wv_eqn, cgeom, cgeom, fluid_l, fluid_l, fluid_r, out_l);
-  euler_surfx_1x_ser_p1(xc, dx, jac, ft.wv_eqn, cgeom, cgeom, fluid_l, fluid_r, fluid_r, out_r);
+  euler_surfx_1x_ser_p1(xc, dx, jac, fhat_ll, fhat_lr, out_l);
+  euler_surfx_1x_ser_p1(xc, dx, jac, fhat_lr, fhat_rr, out_r);
 
   // Lax-Friedrichs flux (F(ql) + F(qr))/2 - max(|u| + c_s) (qr - ql)/2.
   double flux_l[5], flux_r[5], amax = 0.0;
@@ -384,6 +392,7 @@ test_lax_flux_1x()
   gkyl_dg_eqn_release(eqn);
   gkyl_array_release(u);
   gkyl_array_release(p);
+  gkyl_array_release(conf_flux_surf);
   gkyl_vlasov_position_map_release(pos_map);
   fluid_vars_test_release(&ft);
 }

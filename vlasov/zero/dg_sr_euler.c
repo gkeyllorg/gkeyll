@@ -12,9 +12,8 @@ gkyl_dg_sr_euler_free(const struct gkyl_ref_count *ref)
 {
   struct gkyl_dg_eqn *base = container_of(ref, struct gkyl_dg_eqn, ref_count);
   struct dg_sr_euler *sr_euler = container_of(base, struct dg_sr_euler, eqn);
-  gkyl_wv_eqn_release(sr_euler->wv_eqn);
-  gkyl_wave_geom_release(sr_euler->geom);
   gkyl_array_release(sr_euler->prim);
+  gkyl_array_release(sr_euler->conf_flux_surf);
   gkyl_vlasov_position_map_release(sr_euler->pos_map);
   gkyl_free(sr_euler);
 }
@@ -30,16 +29,16 @@ gkyl_dg_sr_euler_inew(const struct gkyl_dg_sr_euler_inp *inp)
     inp->cbasis->b_type == GKYL_BASIS_MODAL_SERENDIPITY ||
     inp->cbasis->b_type == GKYL_BASIS_MODAL_TENSOR
   );
-  assert(inp->pos_map && inp->prim);
+  assert(inp->pos_map && inp->prim && inp->conf_flux_surf);
 
   struct dg_sr_euler *sr_euler = gkyl_malloc(sizeof(struct dg_sr_euler));
   int cdim = inp->cbasis->ndim;
 
   sr_euler->eqn.num_equations = inp->wv_eqn->num_equations;
-  sr_euler->wv_eqn = gkyl_wv_eqn_acquire(inp->wv_eqn);
-  sr_euler->geom = gkyl_wave_geom_acquire(inp->geom);
   sr_euler->conf_range = *inp->conf_range;
   sr_euler->prim = gkyl_array_acquire(inp->prim);
+  sr_euler->conf_flux_surf = gkyl_array_acquire(inp->conf_flux_surf);
+  sr_euler->num_surf = cdim == 1 ? 1 : inp->cbasis->num_basis / 2;
   sr_euler->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
   sr_euler->jacob_pos = inp->pos_map->jacob_pos; // Borrowed; kept alive by the acquired pos_map.
 

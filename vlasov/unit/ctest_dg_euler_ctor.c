@@ -7,6 +7,7 @@
 #include <gkyl_rect_grid.h>
 #include <gkyl_dg_euler.h>
 #include <gkyl_dg_euler_priv.h>
+#include <gkyl_dg_fluid_conf_flux_surf.h>
 #include <gkyl_vlasov_position_map.h>
 #include <gkyl_wv_euler.h>
 #include <gkyl_wv_iso_euler.h>
@@ -28,6 +29,7 @@ mk_geom(
 struct euler_eqn_test {
   struct gkyl_vlasov_position_map *pos_map;
   struct gkyl_array *u, *p;
+  struct gkyl_array *conf_flux_surf; // numerical fluxes on the lower faces of each cell
   struct gkyl_dg_eqn *eqn;
 };
 
@@ -42,14 +44,17 @@ mk_eqn(
   et.pos_map = gkyl_vlasov_position_map_new(grid, crange, crange, cbasis, inp_pmap, false);
   et.u = gkyl_array_new(GKYL_DOUBLE, 3 * cbasis->num_basis, crange->volume);
   et.p = gkyl_array_new(GKYL_DOUBLE, cbasis->num_basis, crange->volume);
+  et.conf_flux_surf = gkyl_array_new(
+    GKYL_DOUBLE, gkyl_dg_fluid_conf_flux_surf_num_comp(cbasis, wv->num_equations), crange->volume
+  );
   et.eqn = gkyl_dg_euler_inew(&(struct gkyl_dg_euler_inp){
     .cbasis = cbasis,
     .conf_range = crange,
     .wv_eqn = wv,
-    .geom = geom,
     .pos_map = et.pos_map,
     .u = et.u,
     .p = et.p,
+    .conf_flux_surf = et.conf_flux_surf,
     .use_gpu = false,
   });
   return et;
@@ -61,6 +66,7 @@ release_eqn(struct euler_eqn_test *et)
   gkyl_dg_eqn_release(et->eqn);
   gkyl_array_release(et->u);
   gkyl_array_release(et->p);
+  gkyl_array_release(et->conf_flux_surf);
   gkyl_vlasov_position_map_release(et->pos_map);
 }
 
@@ -87,7 +93,8 @@ test_euler_1x_p1()
 
   TEST_CHECK(eqn->vol_term != 0);
   TEST_CHECK(eqn->surf_term != 0);
-  TEST_CHECK(eqn->boundary_surf_term != 0);
+  // the faces with a flux boundary condition store its flux: no boundary surface term
+  TEST_CHECK(eqn->boundary_surf_term == 0);
   TEST_CHECK(eqn->on_dev == eqn);
 
   struct dg_euler *euler = container_of(eqn, struct dg_euler, eqn);
@@ -95,14 +102,13 @@ test_euler_1x_p1()
   TEST_CHECK(euler->conf_range.ndim == 1);
   TEST_CHECK(gkyl_compare(euler->gas_gamma, gas_gamma, 1e-15));
   TEST_CHECK(euler->surf[0] != 0);
-  TEST_CHECK(euler->wv_eqn == wv);
-  TEST_CHECK(euler->geom == geom);
 
-  // the arrays of the input and the kernels of the volume term and of the absorbing wall
+  // the arrays of the input and the kernels of the volume and surface terms
   TEST_CHECK(euler->u == et.u);
   TEST_CHECK(euler->p == et.p);
-  TEST_CHECK(euler->wall_flux[0] == euler_wall_fluxx_1x_ser_p1);
-  TEST_CHECK(euler->boundary_surf[0] == euler_boundary_surfx_1x_ser_p1);
+  TEST_CHECK(euler->conf_flux_surf == et.conf_flux_surf);
+  TEST_CHECK(euler->num_surf == 1);
+  TEST_CHECK(euler->surf[0] == euler_surfx_1x_ser_p1);
   TEST_CHECK(euler->vol == euler_vol_1x_ser_p1);
 
   release_eqn(&et);
@@ -202,7 +208,7 @@ test_iso_euler(int cdim)
   for (int d = 0; d < cdim; ++d) {
     TEST_CHECK(euler->surf[d] != 0);
   }
-  TEST_CHECK(euler->wv_eqn == wv);
+  TEST_CHECK(euler->conf_flux_surf == et.conf_flux_surf);
 
   release_eqn(&et);
   gkyl_wv_eqn_release(wv);

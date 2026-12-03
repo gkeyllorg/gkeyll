@@ -8,6 +8,7 @@
 #include <gkyl_dg_advection.h>
 #include <gkyl_dg_canonical_pb_fluid.h>
 #include <gkyl_dg_euler.h>
+#include <gkyl_dg_fluid_conf_flux_surf.h>
 #include <gkyl_dg_sr_euler.h>
 #include <gkyl_dg_updater_fluid.h>
 #include <gkyl_dg_updater_fluid_priv.h>
@@ -26,51 +27,72 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
   gkyl_dg_updater_fluid *up = gkyl_malloc(sizeof(gkyl_dg_updater_fluid));
   up->eqn_id = inp->wv_eqn->type;
   up->use_gpu = inp->use_gpu;
-  bool has_wall_flux = false;
+  assert(inp->conf_flux_surf);
+  up->conf_flux_surf = gkyl_array_acquire(inp->conf_flux_surf);
+
+  // The equation object, whose surface term reads the fluxes stored on the faces, and the input
+  // of the updater that computes them.
+  struct gkyl_dg_fluid_conf_flux_surf_inp flux_inp = {
+    .conf_basis = inp->cbasis,
+    .conf_range = inp->conf_range,
+    .wv_eqn = inp->wv_eqn,
+    .use_gpu = up->use_gpu,
+  };
+  int cdim = inp->cbasis->ndim;
+  for (int e = 0; e < 2 * cdim; ++e) {
+    flux_inp.wall_flux[e] = inp->wall_flux[e];
+  }
   if (up->eqn_id == GKYL_EQN_ADVECTION) {
     up->eqn_fluid = gkyl_dg_advection_new(inp->cbasis, inp->conf_range, up->use_gpu);
-    struct gkyl_dg_advection_auxfields *adv_in = inp->aux_inp;
-    gkyl_advection_set_auxfields(up->eqn_fluid, *adv_in);
+    struct gkyl_dg_advection_auxfields adv_in = *(struct gkyl_dg_advection_auxfields *)inp->aux_inp;
+    adv_in.conf_flux_surf = up->conf_flux_surf;
+    gkyl_advection_set_auxfields(up->eqn_fluid, adv_in);
+    flux_inp.u_i = adv_in.u_i;
   } else if (up->eqn_id == GKYL_EQN_EULER || up->eqn_id == GKYL_EQN_ISO_EULER) {
     struct gkyl_dg_euler_auxfields *euler_in = inp->aux_inp;
     up->eqn_fluid = gkyl_dg_euler_inew(&(struct gkyl_dg_euler_inp){
       .cbasis = inp->cbasis,
       .conf_range = inp->conf_range,
       .wv_eqn = inp->wv_eqn,
-      .geom = inp->geom,
       .pos_map = inp->pos_map,
       .u = euler_in->u,
       .p = euler_in->p,
+      .conf_flux_surf = up->conf_flux_surf,
       .use_gpu = up->use_gpu,
     });
-    has_wall_flux = true;
+    flux_inp.geom = inp->geom;
   } else if (up->eqn_id == GKYL_EQN_SR_EULER) {
     struct gkyl_dg_sr_euler_auxfields *sr_euler_in = inp->aux_inp;
     up->eqn_fluid = gkyl_dg_sr_euler_inew(&(struct gkyl_dg_sr_euler_inp){
       .cbasis = inp->cbasis,
       .conf_range = inp->conf_range,
       .wv_eqn = inp->wv_eqn,
-      .geom = inp->geom,
       .pos_map = inp->pos_map,
       .prim = sr_euler_in->prim,
+      .conf_flux_surf = up->conf_flux_surf,
       .use_gpu = up->use_gpu,
     });
+    flux_inp.geom = inp->geom;
   } else {
     up->eqn_fluid =
       gkyl_dg_canonical_pb_fluid_new(inp->cbasis, inp->conf_range, inp->wv_eqn, up->use_gpu);
-    struct gkyl_dg_canonical_pb_fluid_auxfields *dg_can_pb_fluid_inp = inp->aux_inp;
-    gkyl_canonical_pb_fluid_set_auxfields(up->eqn_fluid, *dg_can_pb_fluid_inp);
+    struct gkyl_dg_canonical_pb_fluid_auxfields can_pb_in =
+      *(struct gkyl_dg_canonical_pb_fluid_auxfields *)inp->aux_inp;
+    can_pb_in.conf_flux_surf = up->conf_flux_surf;
+    gkyl_canonical_pb_fluid_set_auxfields(up->eqn_fluid, can_pb_in);
+    flux_inp.alpha_surf = can_pb_in.alpha_surf;
+    flux_inp.sgn_alpha_surf = can_pb_in.sgn_alpha_surf;
+    flux_inp.const_sgn_alpha = can_pb_in.const_sgn_alpha;
   }
+  up->flux_slvr = gkyl_dg_fluid_conf_flux_surf_inew(&flux_inp);
 
-  // The absorbing-wall edges take the boundary surface term of the equation (hyper_dg's
-  // zero-flux flags); only the Euler equations have one.
-  int cdim = inp->cbasis->ndim;
+  // Every face of the range has its flux stored (a flux boundary condition stores its own), so
+  // the surface term of the equation is the same in every cell: no zero-flux edges.
   int up_dirs[GKYL_MAX_DIM], zero_flux_flags[2 * GKYL_MAX_DIM];
   for (int d = 0; d < cdim; ++d) {
     up_dirs[d] = d;
-    zero_flux_flags[d] = has_wall_flux && inp->wall_flux[d];
-    zero_flux_flags[d + cdim] = has_wall_flux && inp->wall_flux[d + cdim];
-    assert(has_wall_flux || !(inp->wall_flux[d] || inp->wall_flux[d + cdim]));
+    zero_flux_flags[d] = 0;
+    zero_flux_flags[d + cdim] = 0;
   }
   int num_up_dirs = cdim;
 
@@ -86,12 +108,15 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
 void
 gkyl_dg_updater_fluid_advance(
   gkyl_dg_updater_fluid *fluid, const struct gkyl_range *update_rng,
-  const struct gkyl_array *GKYL_RESTRICT fluidIn, struct gkyl_array *GKYL_RESTRICT cflrate,
+  const struct gkyl_array *GKYL_RESTRICT fIn, struct gkyl_array *GKYL_RESTRICT cflrate,
   struct gkyl_array *GKYL_RESTRICT rhs
 )
 {
   struct timespec wst = gkyl_wall_clock();
-  gkyl_hyper_dg_advance(fluid->up_fluid, update_rng, fluidIn, cflrate, rhs);
+  // The numerical flux of every face, once; then the volume terms and the surface terms, which
+  // read the stored fluxes.
+  gkyl_dg_fluid_conf_flux_surf_advance(fluid->flux_slvr, update_rng, fIn, fluid->conf_flux_surf);
+  gkyl_hyper_dg_advance(fluid->up_fluid, update_rng, fIn, cflrate, rhs);
   fluid->fluid_tm += gkyl_time_diff_now_sec(wst);
 }
 
@@ -105,6 +130,8 @@ void
 gkyl_dg_updater_fluid_release(gkyl_dg_updater_fluid *fluid)
 {
   gkyl_dg_eqn_release(fluid->eqn_fluid);
+  gkyl_dg_fluid_conf_flux_surf_release(fluid->flux_slvr);
+  gkyl_array_release(fluid->conf_flux_surf);
   gkyl_hyper_dg_release(fluid->up_fluid);
   gkyl_free(fluid);
 }

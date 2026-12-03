@@ -5,6 +5,7 @@ extern "C" {
 #include <gkyl_alloc_flags_priv.h>
 #include <gkyl_dg_advection.h>
 #include <gkyl_dg_advection_priv.h>
+#include <gkyl_dg_fluid_conf_flux_surf.h>
 }
 
 #include <cassert>
@@ -15,10 +16,14 @@ extern "C" {
 // This is required because eqn object lives on device,
 // and so its members cannot be modified without a full __global__ kernel on device.
 __global__ static void
-gkyl_advection_set_auxfields_cu_kernel(const struct gkyl_dg_eqn *eqn, const struct gkyl_array *u_i)
+gkyl_advection_set_auxfields_cu_kernel(
+  const struct gkyl_dg_eqn *eqn, const struct gkyl_array *u_i,
+  const struct gkyl_array *conf_flux_surf
+)
 {
   struct dg_advection *advection = container_of(eqn, struct dg_advection, eqn);
   advection->auxfields.u_i = u_i;
+  advection->auxfields.conf_flux_surf = conf_flux_surf;
 }
 
 // Host-side wrapper for set_auxfields_cu_kernel
@@ -27,7 +32,9 @@ gkyl_advection_set_auxfields_cu(
   const struct gkyl_dg_eqn *eqn, struct gkyl_dg_advection_auxfields auxin
 )
 {
-  gkyl_advection_set_auxfields_cu_kernel<<<1, 1>>>(eqn, auxin.u_i->on_dev);
+  gkyl_advection_set_auxfields_cu_kernel<<<1, 1>>>(
+    eqn, auxin.u_i->on_dev, auxin.conf_flux_surf->on_dev
+  );
 }
 
 __global__ void static dg_advection_set_cu_dev_ptrs(
@@ -35,6 +42,7 @@ __global__ void static dg_advection_set_cu_dev_ptrs(
 )
 {
   advection->auxfields.u_i = 0;
+  advection->auxfields.conf_flux_surf = 0;
 
   const gkyl_dg_advection_vol_kern_list *vol_kernels;
   const gkyl_dg_advection_surf_kern_list *surf_x_kernels, *surf_y_kernels, *surf_z_kernels;
@@ -81,6 +89,7 @@ gkyl_dg_advection_cu_dev_new(const struct gkyl_basis *cbasis, const struct gkyl_
   // set basic parameters
   advection->eqn.num_equations = 1;
   advection->conf_range = *conf_range;
+  advection->num_surf = gkyl_dg_fluid_conf_flux_surf_num_comp(cbasis, 1) / cbasis->ndim;
 
   advection->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(advection->eqn.flags);

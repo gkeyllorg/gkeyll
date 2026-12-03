@@ -9,8 +9,8 @@
 
 // Types for various kernels
 typedef double (*advection_surf_t)(
-  const double *w, const double *dx, const double *ul, const double *uc, const double *ur,
-  const double *ql, const double *qc, const double *qr, double *GKYL_RESTRICT out
+  const double *w, const double *dx, const double *flux_l, const double *flux_r,
+  double *GKYL_RESTRICT out
 );
 
 // for use in kernel tables
@@ -25,6 +25,7 @@ struct dg_advection {
   struct gkyl_dg_eqn eqn; // Base object
   advection_surf_t surf[3]; // pointers to surface kernels
   struct gkyl_range conf_range; // configuration space range
+  int num_surf; // modes of the surface expansion of the flux
   struct gkyl_dg_advection_auxfields auxfields; // Auxiliary fields.
 };
 
@@ -249,6 +250,9 @@ GKYL_CU_D static const gkyl_dg_advection_surf_kern_list tensor_surf_z_kernels[] 
  */
 void gkyl_advection_free(const struct gkyl_ref_count *ref);
 
+// Surface term: the increments of the cell from the stored upwind fluxes of its two faces in the
+// direction. Each cell owns the flux of its lower face, so the flux of its upper face is that of
+// the cell one index higher (a ghost cell on the upper edge).
 GKYL_CU_D static double
 surf(
   const struct gkyl_dg_eqn *eqn, int dir, const double *xcL, const double *xcC, const double *xcR,
@@ -259,15 +263,15 @@ surf(
 {
   struct dg_advection *advection = container_of(eqn, struct dg_advection, eqn);
 
-  long cidx_l = gkyl_range_idx(&advection->conf_range, idxL);
   long cidx_c = gkyl_range_idx(&advection->conf_range, idxC);
   long cidx_r = gkyl_range_idx(&advection->conf_range, idxR);
+  int flux_off = dir * advection->num_surf;
+  const double *flux_l =
+    (const double *)gkyl_array_cfetch(advection->auxfields.conf_flux_surf, cidx_c);
+  const double *flux_r =
+    (const double *)gkyl_array_cfetch(advection->auxfields.conf_flux_surf, cidx_r);
 
-  return advection->surf[dir](
-    xcC, dxC, (const double *)gkyl_array_cfetch(advection->auxfields.u_i, cidx_l),
-    (const double *)gkyl_array_cfetch(advection->auxfields.u_i, cidx_c),
-    (const double *)gkyl_array_cfetch(advection->auxfields.u_i, cidx_r), qInL, qInC, qInR, qRhsOut
-  );
+  return advection->surf[dir](xcC, dxC, &flux_l[flux_off], &flux_r[flux_off], qRhsOut);
 }
 
 GKYL_CU_D static double

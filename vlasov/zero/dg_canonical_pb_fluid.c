@@ -6,6 +6,7 @@
 #include <gkyl_array.h>
 #include <gkyl_dg_canonical_pb_fluid.h>
 #include <gkyl_dg_canonical_pb_fluid_priv.h>
+#include <gkyl_dg_fluid_conf_flux_surf.h>
 #include <gkyl_util.h>
 #include "gkyl_dg_eqn.h"
 
@@ -46,6 +47,7 @@ gkyl_canonical_pb_fluid_set_auxfields(
   can_pb_fluid->auxfields.alpha_surf = auxin.alpha_surf;
   can_pb_fluid->auxfields.sgn_alpha_surf = auxin.sgn_alpha_surf;
   can_pb_fluid->auxfields.const_sgn_alpha = auxin.const_sgn_alpha;
+  can_pb_fluid->auxfields.conf_flux_surf = auxin.conf_flux_surf;
 }
 
 struct gkyl_dg_eqn *
@@ -116,7 +118,11 @@ gkyl_dg_canonical_pb_fluid_new(
   can_pb_fluid->auxfields.alpha_surf = 0;
   can_pb_fluid->auxfields.sgn_alpha_surf = 0;
   can_pb_fluid->auxfields.const_sgn_alpha = 0;
+  can_pb_fluid->auxfields.conf_flux_surf = 0;
   can_pb_fluid->conf_range = *conf_range;
+  can_pb_fluid->num_surf =
+    gkyl_dg_fluid_conf_flux_surf_num_comp(cbasis, can_pb_fluid->eqn.num_equations) /
+    (cdim * can_pb_fluid->eqn.num_equations);
 
   can_pb_fluid->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(can_pb_fluid->eqn.flags);

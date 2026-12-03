@@ -12,6 +12,8 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_calc_sr_fluid_vars.h>
 #include <gkyl_dg_sr_euler.h>
+#include <gkyl_dg_fluid_conf_flux_surf.h>
+#include <gkyl_dg_fluid_conf_flux_surf_priv.h>
 #include <gkyl_dg_sr_euler_priv.h>
 #include <gkyl_dg_updater_fluid.h>
 #include <gkyl_range.h>
@@ -40,6 +42,7 @@ struct sr_eqn_test {
   struct gkyl_vlasov_position_map *pos_map;
   struct gkyl_wv_eqn *wv;
   struct gkyl_array *prim;
+  struct gkyl_array *conf_flux_surf; // numerical fluxes on the lower faces of each cell
   struct gkyl_dg_eqn *eqn;
   struct gkyl_dg_calc_sr_fluid_vars *calc;
 };
@@ -63,13 +66,16 @@ sr_eqn_test_new(int cdim, const int *cells, enum gkyl_wv_sr_euler_rp rp_type)
     .rp_type = rp_type,
   });
   et.prim = gkyl_array_new(GKYL_DOUBLE, 5 * et.basis.num_basis, et.local_ext.volume);
+  et.conf_flux_surf = gkyl_array_new(
+    GKYL_DOUBLE, gkyl_dg_fluid_conf_flux_surf_num_comp(&et.basis, 5), et.local_ext.volume
+  );
   et.eqn = gkyl_dg_sr_euler_inew(&(struct gkyl_dg_sr_euler_inp){
     .cbasis = &et.basis,
     .conf_range = &et.local_ext,
     .wv_eqn = et.wv,
-    .geom = et.geom,
     .pos_map = et.pos_map,
     .prim = et.prim,
+    .conf_flux_surf = et.conf_flux_surf,
   });
   et.calc = gkyl_dg_calc_sr_fluid_vars_inew(&(struct gkyl_dg_calc_sr_fluid_vars_inp){
     .wv_eqn = et.wv,
@@ -84,6 +90,7 @@ sr_eqn_test_release(struct sr_eqn_test *et)
   gkyl_dg_eqn_release(et->eqn);
   gkyl_dg_calc_sr_fluid_vars_release(et->calc);
   gkyl_array_release(et->prim);
+  gkyl_array_release(et->conf_flux_surf);
   gkyl_wv_eqn_release(et->wv);
   gkyl_vlasov_position_map_release(et->pos_map);
   gkyl_wave_geom_release(et->geom);
@@ -137,7 +144,7 @@ test_ctor(int cdim)
     TEST_CHECK(sr_euler->surf[d] == dg_sr_euler_surf_kernels[d].kernels[cdim - 1]);
   }
   TEST_CHECK(sr_euler->prim == et.prim);
-  TEST_CHECK(sr_euler->wv_eqn == et.wv);
+  TEST_CHECK(sr_euler->conf_flux_surf == et.conf_flux_surf);
   sr_eqn_test_release(&et);
 }
 
@@ -192,13 +199,22 @@ test_surf(int cdim, enum gkyl_wv_sr_euler_rp rp_type)
       gkyl_rect_grid_cell_center(&et.grid, idxl, xl);
       gkyl_rect_grid_cell_center(&et.grid, idxc, xc);
       gkyl_rect_grid_cell_center(&et.grid, idxr, xr);
+      // The fluxes of the two faces of the cell, stored on its lower face and on that of its
+      // upper neighbor as the face-flux updater does, then the surface term that reads them.
+      const struct gkyl_wave_cell_geom *g_lo = gkyl_wave_geom_get(et.geom, idxc);
+      const struct gkyl_wave_cell_geom *g_up = gkyl_wave_geom_get(et.geom, idxr);
+      const gkyl_dg_fluid_flux_surf_riemann_kern_list *flux_kernels[3] = {
+        sr_euler_flux_surf_x_kernels, sr_euler_flux_surf_y_kernels, sr_euler_flux_surf_z_kernels
+      };
+      double *flux_lo = gkyl_array_fetch(et.conf_flux_surf, gkyl_range_idx(&et.local_ext, idxc));
+      double *flux_up = gkyl_array_fetch(et.conf_flux_surf, gkyl_range_idx(&et.local_ext, idxr));
+      flux_kernels[dir][cdim - 1].kernels[1](et.wv, g_lo, fl, fc, &flux_lo[dir * 5 * nsurf]);
+      flux_kernels[dir][cdim - 1].kernels[1](et.wv, g_up, fc, fr, &flux_up[dir * 5 * nsurf]);
       et.eqn->surf_term(
         et.eqn, dir, xl, xc, xr, et.grid.dx, et.grid.dx, et.grid.dx, idxl, idxc, idxr, fl, fc, fr,
         out
       );
 
-      const struct gkyl_wave_cell_geom *g_lo = gkyl_wave_geom_get(et.geom, idxc);
-      const struct gkyl_wave_cell_geom *g_up = gkyl_wave_geom_get(et.geom, idxr);
       for (int n = 0; n < nsurf; ++n) {
         // Transverse coordinates of surface node n.
         double zm[3], zp[3];
@@ -369,6 +385,7 @@ test_updater(int cdim)
     .geom = et.geom,
     .pos_map = et.pos_map,
     .aux_inp = &aux,
+    .conf_flux_surf = et.conf_flux_surf,
   });
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 5 * nb, et.local_ext.volume);
   struct gkyl_array *rhs = gkyl_array_new(GKYL_DOUBLE, 5 * nb, et.local_ext.volume);

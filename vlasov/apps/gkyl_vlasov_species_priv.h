@@ -34,6 +34,7 @@
 #include <gkyl_dg_gr_maxwell_lorentz_conf.h>
 #include <gkyl_dg_gr_maxwell_surf_and_vol_nodes.h>
 #include <gkyl_dg_euler.h>
+#include <gkyl_dg_fluid_conf_flux_surf.h>
 #include <gkyl_dg_sr_euler.h>
 #include <gkyl_dg_gaussian_filter.h>
 #include <gkyl_dg_maxwell.h>
@@ -1343,6 +1344,9 @@ struct vm_fluid_species {
   };
 
   struct gkyl_dg_updater_fluid *advect_slvr; // Fluid equation solver
+  // Numerical fluxes on the lower faces of each cell, filled by the solver in every stage (the
+  // faces with a flux boundary condition hold its flux).
+  struct gkyl_array *conf_flux_surf;
 
   // fluid diffusion
   bool has_diffusion; // flag to indicate there is applied diffusion
@@ -1357,11 +1361,12 @@ struct vm_fluid_species {
   struct gkyl_bc_basic *bc_up[3];
   // buffers of the fixed-function BCs per direction (allocated for the edges that have one)
   struct gkyl_array *bc_buffer_lo_fixed[3], *bc_buffer_up_fixed[3];
-  // Absorbing walls of an Euler or isothermal Euler fluid: the boundary flux of the equation object
-  // on the edges this rank holds, and the particle loss rate through them in the last stage.
+  // Absorbing walls of an Euler or isothermal Euler fluid: the wall flux stored on the faces of
+  // the edges this rank holds, and the particle loss rate through them in the last stage.
   bool has_wall_flux; // some edge of the global domain is an absorbing wall
   bool wall_flux_edge[2 * GKYL_MAX_CDIM]; // [d] lower, [d + cdim] upper edge of d: absorbing
-  struct gkyl_dg_eqn *wall_eqn; // equation object of the boundary flux (acquired; Euler fluids)
+  struct gkyl_dg_eqn
+    *wall_eqn; // equation object that integrates the wall flux (acquired; Euler fluids)
   struct gkyl_array *wall_flux_int; // integrated wall flux of the boundary cells (num_equations)
   double *red_wall_flux; // reduction of the integrated wall flux (device memory on GPUs)
   double wall_loss_rate; // particle loss rate through the absorbing walls (stage), all ranks
@@ -3590,16 +3595,13 @@ void vm_fluid_species_temp_source_release(
 
 /**
  * Record the particle loss rate of an Euler or isothermal Euler fluid through its absorbing walls
- * (the flux of the boundary surface term, integrated over the walls and summed over ranks) in
- * wall_loss_rate.
+ * (the flux stored on the wall faces in this stage, integrated over the walls and summed over
+ * ranks) in wall_loss_rate.
  *
  * @param app Vlasov app object
  * @param f Fluid species object
- * @param fluid_phys Physical fluid state
  */
-void vm_fluid_species_calc_wall_loss(
-  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid_phys
-);
+void vm_fluid_species_calc_wall_loss(gkyl_vlasov_app *app, struct vm_fluid_species *f);
 
 /**
  * Create new fluid species object

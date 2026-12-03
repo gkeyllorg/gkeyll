@@ -241,7 +241,7 @@ vm_fluid_species_euler_init(
     f->equation, app->geom, &app->basis, &app->local, limiter_fac, app->use_gpu
   );
 
-  // The absorbing walls of the edges this rank holds take the boundary flux of the equation.
+  // The faces of the absorbing walls of the edges this rank holds take the wall flux.
   struct gkyl_dg_euler_auxfields aux_inp = {.u = f->u, .p = f->p};
   struct gkyl_dg_updater_fluid_inp up_inp = {
     .grid = &app->grid,
@@ -251,6 +251,7 @@ vm_fluid_species_euler_init(
     .geom = app->geom,
     .pos_map = app->pos_map,
     .aux_inp = &aux_inp,
+    .conf_flux_surf = f->conf_flux_surf,
     .use_gpu = app->use_gpu,
   };
   for (int e = 0; e < 2 * app->cdim; ++e) {
@@ -421,6 +422,7 @@ vm_fluid_species_sr_euler_init(
     .geom = app->geom,
     .pos_map = app->pos_map,
     .aux_inp = &aux_inp,
+    .conf_flux_surf = f->conf_flux_surf,
     .use_gpu = false,
   });
 
@@ -565,6 +567,7 @@ vm_fluid_species_advect_init(
     .wv_eqn = f->equation,
     .geom = app->geom,
     .aux_inp = &aux_inp,
+    .conf_flux_surf = f->conf_flux_surf,
     .use_gpu = app->use_gpu,
   });
 
@@ -877,6 +880,7 @@ vm_fluid_species_can_pb_fluid_init(
     .wv_eqn = f->equation,
     .geom = app->geom,
     .aux_inp = &aux_inp,
+    .conf_flux_surf = f->conf_flux_surf,
     .use_gpu = app->use_gpu,
   });
 
@@ -1091,7 +1095,7 @@ vm_fluid_species_rhs_enabled(
 
   // Particle loss rate through the absorbing walls, for boundary-flux sources.
   if (fluid_species->has_wall_flux) {
-    vm_fluid_species_calc_wall_loss(app, fluid_species, fluid_phys);
+    vm_fluid_species_calc_wall_loss(app, fluid_species);
   }
 
   if (fluid_species->has_diffusion) {
@@ -1293,12 +1297,10 @@ vm_fluid_species_weight_mapped(
 }
 
 void
-vm_fluid_species_calc_wall_loss(
-  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid_phys
-)
+vm_fluid_species_calc_wall_loss(gkyl_vlasov_app *app, struct vm_fluid_species *f)
 {
   // The mass flux through each absorbing wall this rank holds, integrated over the wall faces of
-  // the boundary cells (the flux of the boundary surface term), as a particle loss rate.
+  // the boundary cells (the flux stored on those faces in this stage), as a particle loss rate.
   int cdim = app->cdim;
   double loss_local = 0.0;
   for (int d = 0; d < cdim; ++d) {
@@ -1308,7 +1310,7 @@ vm_fluid_species_calc_wall_loss(
       }
       int edge = e == 0 ? -1 : 1;
       const struct gkyl_range *skin = e == 0 ? &app->lower_skin[d] : &app->upper_skin[d];
-      gkyl_dg_euler_wall_flux(f->wall_eqn, &app->grid, d, edge, skin, fluid_phys, f->wall_flux_int);
+      gkyl_dg_euler_wall_flux(f->wall_eqn, &app->grid, d, edge, skin, f->wall_flux_int);
       double red[5] = {0.0};
       gkyl_array_reduce_range(f->red_wall_flux, f->wall_flux_int, GKYL_SUM, skin);
       if (app->use_gpu) {
@@ -1403,6 +1405,14 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     f->wall_flux_edge[d] = absorb_lo && app->local.lower[d] == app->global.lower[d];
     f->wall_flux_edge[d + cdim] = absorb_up && app->local.upper[d] == app->global.upper[d];
   }
+
+  // Numerical fluxes on the faces: the solver of every fluid equation computes the flux of each
+  // face once per stage and its surface terms read them.
+  f->conf_flux_surf = mkarr(
+    app->use_gpu, gkyl_dg_fluid_conf_flux_surf_num_comp(&app->basis, f->num_equations),
+    app->local_ext.volume
+  );
+  gkyl_array_clear(f->conf_flux_surf, 0.0);
 
   if (f->eqn_type == GKYL_EQN_ADVECTION) {
     vm_fluid_species_advect_init(vm, app, f);
@@ -1851,6 +1861,7 @@ vm_fluid_species_release(const gkyl_vlasov_app *app, struct vm_fluid_species *f)
 
   // Release solver and fluid arrays for update.
   gkyl_dg_updater_fluid_release(f->advect_slvr);
+  gkyl_array_release(f->conf_flux_surf);
   gkyl_array_release(f->fluid);
   gkyl_array_release(f->fluid1);
   gkyl_array_release(f->fluidnew);

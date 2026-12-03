@@ -8,6 +8,7 @@ extern "C" {
 #include <gkyl_array.h>
 #include <gkyl_dg_canonical_pb_fluid.h>
 #include <gkyl_dg_canonical_pb_fluid_priv.h>
+#include <gkyl_dg_fluid_conf_flux_surf.h>
 #include <gkyl_util.h>
 #include "gkyl_dg_eqn.h"
 }
@@ -23,7 +24,8 @@ extern "C" {
 __global__ static void
 gkyl_canonical_pb_fluid_set_auxfields_cu_kernel(
   const struct gkyl_dg_eqn *eqn, const struct gkyl_array *phi, const struct gkyl_array *alpha_surf,
-  const struct gkyl_array *sgn_alpha_surf, const struct gkyl_array *const_sgn_alpha
+  const struct gkyl_array *sgn_alpha_surf, const struct gkyl_array *const_sgn_alpha,
+  const struct gkyl_array *conf_flux_surf
 )
 {
   struct dg_canonical_pb_fluid *can_pb_fluid = container_of(eqn, struct dg_canonical_pb_fluid, eqn);
@@ -31,6 +33,7 @@ gkyl_canonical_pb_fluid_set_auxfields_cu_kernel(
   can_pb_fluid->auxfields.alpha_surf = alpha_surf;
   can_pb_fluid->auxfields.sgn_alpha_surf = sgn_alpha_surf;
   can_pb_fluid->auxfields.const_sgn_alpha = const_sgn_alpha;
+  can_pb_fluid->auxfields.conf_flux_surf = conf_flux_surf;
 }
 // Host-side wrapper for set_auxfields_cu_kernel
 void
@@ -40,7 +43,7 @@ gkyl_canonical_pb_fluid_set_auxfields_cu(
 {
   gkyl_canonical_pb_fluid_set_auxfields_cu_kernel<<<1, 1>>>(
     eqn, auxin.phi->on_dev, auxin.alpha_surf->on_dev, auxin.sgn_alpha_surf->on_dev,
-    auxin.const_sgn_alpha->on_dev
+    auxin.const_sgn_alpha->on_dev, auxin.conf_flux_surf->on_dev
   );
 }
 
@@ -56,6 +59,7 @@ dg_canonical_pb_fluid_set_cu_dev_ptrs(
   can_pb_fluid->auxfields.alpha_surf = 0;
   can_pb_fluid->auxfields.sgn_alpha_surf = 0;
   can_pb_fluid->auxfields.const_sgn_alpha = 0;
+  can_pb_fluid->auxfields.conf_flux_surf = 0;
 
   can_pb_fluid->eqn.surf_term = surf;
 
@@ -116,6 +120,8 @@ gkyl_dg_canonical_pb_fluid_cu_dev_new(
   int num_equations = wv_eqn->num_equations;
   can_pb_fluid->eqn.num_equations = num_equations;
   can_pb_fluid->conf_range = *conf_range;
+  can_pb_fluid->num_surf =
+    gkyl_dg_fluid_conf_flux_surf_num_comp(cbasis, num_equations) / (cdim * num_equations);
 
   can_pb_fluid->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(can_pb_fluid->eqn.flags);

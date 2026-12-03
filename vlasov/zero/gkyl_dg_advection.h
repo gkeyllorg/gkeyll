@@ -9,7 +9,10 @@
 
 // Struct containing the pointers to auxiliary fields.
 struct gkyl_dg_advection_auxfields {
-  const struct gkyl_array *u_i;
+  const struct gkyl_array *u_i; // Advection velocity.
+  // Upwind fluxes on the lower faces of each cell, filled by gkyl_dg_fluid_conf_flux_surf before
+  // the surface terms are evaluated.
+  const struct gkyl_array *conf_flux_surf;
 };
 
 /**

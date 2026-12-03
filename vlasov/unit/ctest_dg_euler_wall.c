@@ -4,12 +4,15 @@
 //                      F(q) for a supersonic flow toward the wall at any gas_gamma, no flux for one
 //                      away from it, the mirror symmetry of the two walls, and a non-negative
 //                      outgoing mass flux.
-//   boundary_surf_1x : the boundary surface term of a uniform state takes the wall flux out through
-//                      the wall face and F(q) in through the interior face.
-//   wall_integral_2x : the wall flux integrated over the wall face of each boundary cell, with
-//                      the physical face length on a position map.
-//   mapped_terms_1x  : on a position map the volume, surface and boundary surface terms are those
-//                      of the cell with its physical size J dx.
+//   wall_surf_1x     : with the fluxes of the faces stored by the face-flux updater (the wall flux
+//                      on the wall faces), the surface term of a boundary cell of a uniform state
+//                      takes the wall flux out through the wall face and F(q) in through the
+//                      interior face.
+//   wall_integral_2x : the stored wall flux integrated over the wall face of each boundary cell,
+//                      with the physical face length on a position map.
+//   mapped_terms_1x  : on a position map the volume and surface terms, of an interior cell and of
+//                      the boundary cell of a wall, are those of the cell with its physical size
+//                      J dx.
 #include <acutest.h>
 
 #include <math.h>
@@ -18,6 +21,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_euler.h>
 #include <gkyl_dg_euler_priv.h>
+#include <gkyl_dg_fluid_conf_flux_surf.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
@@ -127,8 +131,9 @@ test_wall_flux_monotone()
   }
 }
 
-// Grid, ranges and geometry of a p = 1 test, and an equation object on a position map (identity
-// where pmap is NULL).
+// Grid, ranges and geometry of a p = 1 test, an equation object on a position map (identity where
+// pmap is NULL) and the updater of the face fluxes its surface term reads, with absorbing walls
+// on the lower and upper edges of direction 0.
 struct wall_test {
   struct gkyl_basis basis;
   struct gkyl_rect_grid grid;
@@ -137,6 +142,8 @@ struct wall_test {
   struct gkyl_wv_eqn *wv_eqn;
   struct gkyl_vlasov_position_map *pos_map;
   struct gkyl_array *u, *p;
+  struct gkyl_array *conf_flux_surf; // numerical fluxes on the lower faces of each cell
+  struct gkyl_dg_fluid_conf_flux_surf *flux_slvr;
   struct gkyl_dg_eqn *eqn;
 };
 
@@ -162,14 +169,26 @@ wall_test_new(int cdim, const int *cells, evalf_t pmap[GKYL_MAX_CDIM])
     gkyl_vlasov_position_map_new(&wt.grid, &wt.local, &wt.local_ext, &wt.basis, inp_pmap, false);
   wt.u = gkyl_array_new(GKYL_DOUBLE, 3 * wt.basis.num_basis, wt.local_ext.volume);
   wt.p = gkyl_array_new(GKYL_DOUBLE, wt.basis.num_basis, wt.local_ext.volume);
+  wt.conf_flux_surf = gkyl_array_new(
+    GKYL_DOUBLE, gkyl_dg_fluid_conf_flux_surf_num_comp(&wt.basis, 5), wt.local_ext.volume
+  );
+  struct gkyl_dg_fluid_conf_flux_surf_inp flux_inp = {
+    .conf_basis = &wt.basis,
+    .conf_range = &wt.local,
+    .wv_eqn = wt.wv_eqn,
+    .geom = wt.geom,
+    .use_gpu = false,
+  };
+  flux_inp.wall_flux[0] = flux_inp.wall_flux[cdim] = true;
+  wt.flux_slvr = gkyl_dg_fluid_conf_flux_surf_inew(&flux_inp);
   wt.eqn = gkyl_dg_euler_inew(&(struct gkyl_dg_euler_inp){
     .cbasis = &wt.basis,
     .conf_range = &wt.local,
     .wv_eqn = wt.wv_eqn,
-    .geom = wt.geom,
     .pos_map = wt.pos_map,
     .u = wt.u,
     .p = wt.p,
+    .conf_flux_surf = wt.conf_flux_surf,
     .use_gpu = false,
   });
   return wt;
@@ -179,6 +198,8 @@ static void
 wall_test_release(struct wall_test *wt)
 {
   gkyl_dg_eqn_release(wt->eqn);
+  gkyl_dg_fluid_conf_flux_surf_release(wt->flux_slvr);
+  gkyl_array_release(wt->conf_flux_surf);
   gkyl_array_release(wt->u);
   gkyl_array_release(wt->p);
   gkyl_vlasov_position_map_release(wt->pos_map);
@@ -199,23 +220,51 @@ uniform_coeffs(int cdim, int nb, int ncomp, const double *q, double *coeffs)
   }
 }
 
+// Fill every cell of an array (ghost cells too) with the same coefficients.
 static void
-test_boundary_surf_1x()
+fill_cells(struct gkyl_array *arr, const struct gkyl_range *range_ext, int n, const double *coeffs)
+{
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    double *d = gkyl_array_fetch(arr, gkyl_range_idx(range_ext, iter.idx));
+    for (int k = 0; k < n; ++k) {
+      d[k] = coeffs[k];
+    }
+  }
+}
+
+static void
+test_wall_surf_1x()
 {
   struct wall_test wt = wall_test_new(1, (int[]){8}, 0);
   int nb = wt.basis.num_basis;
   double gamma = 5.0 / 3.0, q[5], fe[5], fw[5];
   euler_state(gamma, 1.1, 0.3, 0.2, -0.1, 0.9, q);
   euler_flux_x(gamma, q, fe);
-  double fluid[10];
-  uniform_coeffs(1, nb, 5, q, fluid);
+  double coeffs[10];
+  uniform_coeffs(1, nb, 5, q, coeffs);
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 5 * nb, wt.local_ext.volume);
+  fill_cells(fluid, &wt.local_ext, 5 * nb, coeffs);
   double dx = wt.grid.dx[0], xc[1] = {0.5};
 
+  // the flux of every face once: the wall flux on the two wall faces, F(q) on the others
+  gkyl_dg_fluid_conf_flux_surf_advance(wt.flux_slvr, &wt.local, fluid, wt.conf_flux_surf);
+  for (int i = 1; i <= 9; ++i) {
+    const double *flux =
+      gkyl_array_cfetch(wt.conf_flux_surf, gkyl_range_idx(&wt.local, (int[]){i}));
+    euler_wall_flux(gamma, i == 1 ? -1.0 : 1.0, q, fw);
+    for (int k = 0; k < 5; ++k) {
+      TEST_CHECK(gkyl_compare(flux[k], i == 1 || i == 9 ? fw[k] : fe[k], 1e-13));
+    }
+  }
+
   for (int edge = -1; edge <= 1; edge += 2) {
-    int idx_skin[1] = {edge == -1 ? 1 : 8}, idx_edge[1] = {idx_skin[0] - edge};
+    int idxc[1] = {edge == -1 ? 1 : 8}, idxl[1] = {idxc[0] - 1}, idxr[1] = {idxc[0] + 1};
     double out[10] = {0.0};
-    wt.eqn->boundary_surf_term(
-      wt.eqn, 0, xc, xc, wt.grid.dx, wt.grid.dx, idx_edge, idx_skin, edge, fluid, fluid, out
+    wt.eqn->surf_term(
+      wt.eqn, 0, xc, xc, xc, wt.grid.dx, wt.grid.dx, wt.grid.dx, idxl, idxc, idxr, coeffs, coeffs,
+      coeffs, out
     );
     euler_wall_flux(gamma, edge, q, fw);
     // rate of the cell averages: (flux in - flux out)/dx through the lower and upper faces
@@ -224,6 +273,7 @@ test_boundary_surf_1x()
       TEST_CHECK(gkyl_compare(out[k * nb] / sqrt(2.0), (fl - fr) / dx, 1e-12));
     }
   }
+  gkyl_array_release(fluid);
   wall_test_release(&wt);
 }
 
@@ -243,8 +293,8 @@ pmap_quad(double t, const double *xc, double *xp, void *ctx)
 static void
 test_wall_integral_2x()
 {
-  // Walls in x on a grid mapped in y: the integral over the wall face of a boundary cell is the
-  // wall flux times its physical length J_y dy.
+  // Walls in x on a grid mapped in y: the integral of the stored flux over the wall face of a
+  // boundary cell is the wall flux times its physical length J_y dy.
   evalf_t pmap[GKYL_MAX_CDIM] = {0, pmap_quad};
   struct wall_test wt = wall_test_new(2, (int[]){4, 5}, pmap);
   int nb = wt.basis.num_basis;
@@ -254,14 +304,10 @@ test_wall_integral_2x()
   struct gkyl_array *flux_int = gkyl_array_new(GKYL_DOUBLE, 5, wt.local_ext.volume);
   double coeffs[20];
   uniform_coeffs(2, nb, 5, q, coeffs);
+  fill_cells(fluid, &wt.local_ext, 5 * nb, coeffs);
   struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, &wt.local_ext);
-  while (gkyl_range_iter_next(&iter)) {
-    double *fd = gkyl_array_fetch(fluid, gkyl_range_idx(&wt.local_ext, iter.idx));
-    for (int k = 0; k < 5 * nb; ++k) {
-      fd[k] = coeffs[k];
-    }
-  }
+  // the fluxes of the faces of this state, with the wall flux on the walls in x
+  gkyl_dg_fluid_conf_flux_surf_advance(wt.flux_slvr, &wt.local, fluid, wt.conf_flux_surf);
 
   struct gkyl_range skin_lo, skin_up, ghost;
   gkyl_skin_ghost_ranges(&skin_lo, &ghost, 0, GKYL_LOWER_EDGE, &wt.local_ext, (int[]){1, 1});
@@ -269,7 +315,7 @@ test_wall_integral_2x()
   double length = 0.0;
   for (int edge = -1; edge <= 1; edge += 2) {
     const struct gkyl_range *skin = edge == -1 ? &skin_lo : &skin_up;
-    gkyl_dg_euler_wall_flux(wt.eqn, &wt.grid, 0, edge, skin, fluid, flux_int);
+    gkyl_dg_euler_wall_flux(wt.eqn, &wt.grid, 0, edge, skin, flux_int);
     euler_wall_flux(gamma, edge, q, fw);
     length = 0.0;
     gkyl_range_iter_init(&iter, skin);
@@ -302,7 +348,6 @@ test_mapped_terms_1x()
   // one set of terms for both meshes: the kernels take the Jacobian of the cell
   TEST_CHECK(wm.eqn->vol_term == wu.eqn->vol_term);
   TEST_CHECK(wm.eqn->surf_term == wu.eqn->surf_term);
-  TEST_CHECK(wm.eqn->boundary_surf_term == wu.eqn->boundary_surf_term);
 
   // a state with slopes, its u and p (any values: the terms are linear in the kernels' dx factor)
   double fl[10], fc[10], fr[10];
@@ -334,6 +379,20 @@ test_mapped_terms_1x()
   double cfl_m = wm.eqn->vol_term(wm.eqn, xc, wm.grid.dx, idxc, fc, out_m);
   double cfl_u = wu.eqn->vol_term(wu.eqn, xc, wu.grid.dx, idxc, fc, out_u);
   TEST_CHECK(gkyl_compare(cfl_m, cfl_u / 3.0, 1e-14));
+  // the fluxes of the two faces of the cell, stored as the face-flux updater does: the mapped
+  // and the uniform mesh have the same fluxes, and each cell divides them by its physical size
+  for (int i = 0; i < 2; ++i) {
+    double *flux_lo =
+      gkyl_array_fetch(wts[i]->conf_flux_surf, gkyl_range_idx(&wts[i]->local, idxc));
+    double *flux_up =
+      gkyl_array_fetch(wts[i]->conf_flux_surf, gkyl_range_idx(&wts[i]->local, idxr));
+    euler_flux_surfx_1x_ser_p1(
+      wts[i]->wv_eqn, gkyl_wave_geom_get(wts[i]->geom, idxc), fl, fc, flux_lo
+    );
+    euler_flux_surfx_1x_ser_p1(
+      wts[i]->wv_eqn, gkyl_wave_geom_get(wts[i]->geom, idxr), fc, fr, flux_up
+    );
+  }
   wm.eqn->surf_term(
     wm.eqn, 0, xc, xc, xc, wm.grid.dx, wm.grid.dx, wm.grid.dx, idxl, idxc, idxr, fl, fc, fr, out_m
   );
@@ -343,14 +402,27 @@ test_mapped_terms_1x()
   for (int k = 0; k < 10; ++k) {
     TEST_CHECK(gkyl_compare(out_m[k], out_u[k] / 3.0, 1e-13));
   }
-  // the boundary cell of the upper wall (its interior neighbor 7)
-  int idxe[1] = {7}, idxs[1] = {8};
+  // the boundary cell of the upper wall (its interior neighbor 7): the interface flux on its
+  // lower face and the wall flux on its upper face, which the ghost cell 9 owns
+  int idxe[1] = {7}, idxs[1] = {8}, idxg[1] = {9};
   double outb_m[10] = {0.0}, outb_u[10] = {0.0};
-  wm.eqn->boundary_surf_term(
-    wm.eqn, 0, xc, xc, wm.grid.dx, wm.grid.dx, idxe, idxs, 1, fl, fc, outb_m
+  for (int i = 0; i < 2; ++i) {
+    double *flux_lo =
+      gkyl_array_fetch(wts[i]->conf_flux_surf, gkyl_range_idx(&wts[i]->local, idxs));
+    double *flux_up =
+      gkyl_array_fetch(wts[i]->conf_flux_surf, gkyl_range_idx(&wts[i]->local, idxg));
+    euler_flux_surfx_1x_ser_p1(
+      wts[i]->wv_eqn, gkyl_wave_geom_get(wts[i]->geom, idxs), fl, fc, flux_lo
+    );
+    euler_wall_fluxx_1x_ser_p1(
+      wts[i]->wv_eqn, gkyl_wave_geom_get(wts[i]->geom, idxg), 1, fc, flux_up
+    );
+  }
+  wm.eqn->surf_term(
+    wm.eqn, 0, xc, xc, xc, wm.grid.dx, wm.grid.dx, wm.grid.dx, idxe, idxs, idxg, fl, fc, fc, outb_m
   );
-  wu.eqn->boundary_surf_term(
-    wu.eqn, 0, xc, xc, wu.grid.dx, wu.grid.dx, idxe, idxs, 1, fl, fc, outb_u
+  wu.eqn->surf_term(
+    wu.eqn, 0, xc, xc, xc, wu.grid.dx, wu.grid.dx, wu.grid.dx, idxe, idxs, idxg, fl, fc, fc, outb_u
   );
   for (int k = 0; k < 10; ++k) {
     TEST_CHECK(outb_u[k] != 0.0);
@@ -364,7 +436,7 @@ TEST_LIST = {
   {"wall_flux_rest", test_wall_flux_rest},
   {"wall_flux_supersonic", test_wall_flux_supersonic},
   {"wall_flux_monotone", test_wall_flux_monotone},
-  {"boundary_surf_1x", test_boundary_surf_1x},
+  {"wall_surf_1x", test_wall_surf_1x},
   {"wall_integral_2x", test_wall_integral_2x},
   {"mapped_terms_1x", test_mapped_terms_1x},
   {NULL, NULL}

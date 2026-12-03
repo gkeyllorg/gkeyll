@@ -27,8 +27,13 @@ struct gkyl_dg_updater_fluid_inp {
   const struct gkyl_vlasov_position_map
     *pos_map; // Position map (REQUIRED for Euler, isothermal Euler and SR Euler).
   // Auxiliary arrays: struct gkyl_dg_advection_auxfields, gkyl_dg_euler_auxfields,
-  // gkyl_dg_sr_euler_auxfields or gkyl_dg_canonical_pb_fluid_auxfields, by the equation.
+  // gkyl_dg_sr_euler_auxfields or gkyl_dg_canonical_pb_fluid_auxfields, by the equation (the
+  // updater sets their conf_flux_surf).
   void *aux_inp;
+  // Numerical fluxes on the lower faces of each cell (REQUIRED;
+  // gkyl_dg_fluid_conf_flux_surf_num_comp components on the extended range): the updater fills
+  // it in every advance, before the surface terms read it.
+  struct gkyl_array *conf_flux_surf;
   // Edges whose face carries the absorbing-wall flux of an Euler or isothermal Euler fluid instead
   // of the interface flux: [d] the lower edge of direction d, [d + cdim] the upper one. Set only on
   // the ranks whose range holds that edge of the global domain.
@@ -39,6 +44,10 @@ struct gkyl_dg_updater_fluid_inp {
 /**
  * Create new updater to update fluid equations using hyper dg.
  * Supports advection, isothermal Euler, Euler, SR Euler and canonical Poisson-bracket fluids.
+ * Every advance first computes the numerical flux of each face once
+ * (gkyl_dg_fluid_conf_flux_surf: the interface flux of the equation, or the flux of a flux
+ * boundary condition such as the absorbing wall), then the volume terms and the surface terms,
+ * which read the stored fluxes of the two faces of each cell.
  *
  * @param inp Input parameters defined in gkyl_dg_updater_fluid_inp struct.
  * @return New fluid updater object
@@ -62,7 +71,7 @@ struct gkyl_dg_eqn *gkyl_dg_updater_fluid_acquire_eqn(const gkyl_dg_updater_flui
  *
  * @param fluid fluid updater object
  * @param update_rng Range on which to compute.
- * @param fIn Input to updater
+ * @param fIn Input to updater, with its ghost cells set
  * @param cflrate CFL scalar rate (frequency) array (units of 1/[T])
  * @param rhs RHS output
  */

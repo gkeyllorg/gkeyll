@@ -11,11 +11,8 @@
 
 // Types for various kernels
 typedef double (*canonical_pb_fluid_surf_t)(
-  const double *w, const double *dxv, const double *phi, const double *alpha_surf_edge,
-  const double *alpha_surf_skin, const double *sgn_alpha_surf_edge,
-  const double *sgn_alpha_surf_skin, const int *const_sgn_alpha_edge,
-  const int *const_sgn_alpha_skin, const double *fl, const double *fc, const double *fr,
-  double *GKYL_RESTRICT out
+  const double *w, const double *dxv, const double *alpha_surf_l, const double *alpha_surf_r,
+  const double *flux_l, const double *flux_r, double *GKYL_RESTRICT out
 );
 
 // for use in kernel tables
@@ -31,6 +28,7 @@ struct dg_canonical_pb_fluid {
   int cdim; // Config-space dimensions
   canonical_pb_fluid_surf_t surf[3]; // Surface terms for streaming
   struct gkyl_range conf_range; // configuration space range
+  int num_surf; // modes of the surface expansion of a flux component
   struct gkyl_dg_canonical_pb_fluid_auxfields auxfields; // Auxiliary fields.
 };
 
@@ -231,6 +229,10 @@ GKYL_CU_D static const gkyl_dg_canonical_pb_fluid_surf_kern_list tensor_two_flui
  */
 void gkyl_canonical_pb_fluid_free(const struct gkyl_ref_count *ref);
 
+// Surface term: the increments of the cell from the stored upwind fluxes of its two faces in the
+// direction, with the surface characteristics of the two faces for the CFL frequency. Each cell
+// owns the lower-face characteristics and flux, so those of its upper face are the ones of the
+// cell one index higher (a ghost cell on the upper edge).
 GKYL_CU_D static double
 surf(
   const struct gkyl_dg_eqn *eqn, int dir, const double *xcL, const double *xcC, const double *xcR,
@@ -239,22 +241,19 @@ surf(
   double *GKYL_RESTRICT qRhsOut
 )
 {
-  // Each cell owns the *lower* edge surface alpha
-  // Since alpha is continuous, fetch alpha_surf in center cell for lower edge
-  // and fetch alpha_surf in right cell for upper edge
   struct dg_canonical_pb_fluid *can_pb_fluid = container_of(eqn, struct dg_canonical_pb_fluid, eqn);
   long cidxC = gkyl_range_idx(&can_pb_fluid->conf_range, idxC);
   long cidxR = gkyl_range_idx(&can_pb_fluid->conf_range, idxR);
   if (dir < can_pb_fluid->cdim) {
+    int flux_off = dir * can_pb_fluid->eqn.num_equations * can_pb_fluid->num_surf;
+    const double *flux_l =
+      (const double *)gkyl_array_cfetch(can_pb_fluid->auxfields.conf_flux_surf, cidxC);
+    const double *flux_r =
+      (const double *)gkyl_array_cfetch(can_pb_fluid->auxfields.conf_flux_surf, cidxR);
     return can_pb_fluid->surf[dir](
-      xcC, dxC, (const double *)gkyl_array_cfetch(can_pb_fluid->auxfields.phi, cidxC),
-      (const double *)gkyl_array_cfetch(can_pb_fluid->auxfields.alpha_surf, cidxC),
+      xcC, dxC, (const double *)gkyl_array_cfetch(can_pb_fluid->auxfields.alpha_surf, cidxC),
       (const double *)gkyl_array_cfetch(can_pb_fluid->auxfields.alpha_surf, cidxR),
-      (const double *)gkyl_array_cfetch(can_pb_fluid->auxfields.sgn_alpha_surf, cidxC),
-      (const double *)gkyl_array_cfetch(can_pb_fluid->auxfields.sgn_alpha_surf, cidxR),
-      (const int *)gkyl_array_cfetch(can_pb_fluid->auxfields.const_sgn_alpha, cidxC),
-      (const int *)gkyl_array_cfetch(can_pb_fluid->auxfields.const_sgn_alpha, cidxR), qInL, qInC,
-      qInR, qRhsOut
+      &flux_l[flux_off], &flux_r[flux_off], qRhsOut
     );
   }
   return 0.;

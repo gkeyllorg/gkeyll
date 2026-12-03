@@ -6,6 +6,7 @@
 #include <gkyl_alloc_flags_priv.h>
 #include <gkyl_dg_advection.h>
 #include <gkyl_dg_advection_priv.h>
+#include <gkyl_dg_fluid_conf_flux_surf.h>
 #include <gkyl_util.h>
 
 // "Choose Kernel" based on cdim and polyorder
@@ -38,6 +39,7 @@ gkyl_advection_set_auxfields(const struct gkyl_dg_eqn *eqn, struct gkyl_dg_advec
 
   struct dg_advection *advection = container_of(eqn, struct dg_advection, eqn);
   advection->auxfields.u_i = auxin.u_i;
+  advection->auxfields.conf_flux_surf = auxin.conf_flux_surf;
 }
 
 struct gkyl_dg_eqn *
@@ -98,7 +100,9 @@ gkyl_dg_advection_new(
   }
 
   advection->auxfields.u_i = 0;
+  advection->auxfields.conf_flux_surf = 0;
   advection->conf_range = *conf_range;
+  advection->num_surf = gkyl_dg_fluid_conf_flux_surf_num_comp(cbasis, 1) / cdim;
 
   advection->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(advection->eqn.flags);

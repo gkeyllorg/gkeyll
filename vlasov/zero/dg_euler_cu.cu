@@ -6,7 +6,6 @@ extern "C" {
 #include <gkyl_dg_euler.h>
 #include <gkyl_dg_euler_priv.h>
 #include <gkyl_util.h>
-#include <gkyl_wave_geom.h>
 #include <gkyl_wv_eqn.h>
 #include <gkyl_wv_euler.h>
 #include <gkyl_wv_iso_euler.h>
@@ -22,8 +21,6 @@ __global__ void static dg_euler_set_cu_dev_ptrs(
 {
   const gkyl_dg_euler_vol_kern_list *vol_kernels;
   const gkyl_dg_euler_surf_kern_list *surf_kernels[3];
-  const gkyl_dg_euler_wall_flux_kern_list *wall_flux_kernels[3];
-  const gkyl_dg_euler_boundary_surf_kern_list *boundary_surf_kernels[3];
 
   bool is_iso = euler->eqn_type == GKYL_EQN_ISO_EULER;
   switch (b_type) {
@@ -32,15 +29,6 @@ __global__ void static dg_euler_set_cu_dev_ptrs(
       surf_kernels[0] = is_iso ? ser_iso_surf_x_kernels : ser_surf_x_kernels;
       surf_kernels[1] = is_iso ? ser_iso_surf_y_kernels : ser_surf_y_kernels;
       surf_kernels[2] = is_iso ? ser_iso_surf_z_kernels : ser_surf_z_kernels;
-      wall_flux_kernels[0] = is_iso ? ser_iso_wall_flux_x_kernels : ser_wall_flux_x_kernels;
-      wall_flux_kernels[1] = is_iso ? ser_iso_wall_flux_y_kernels : ser_wall_flux_y_kernels;
-      wall_flux_kernels[2] = is_iso ? ser_iso_wall_flux_z_kernels : ser_wall_flux_z_kernels;
-      boundary_surf_kernels[0] = is_iso ? ser_iso_boundary_surf_x_kernels :
-                                          ser_boundary_surf_x_kernels;
-      boundary_surf_kernels[1] = is_iso ? ser_iso_boundary_surf_y_kernels :
-                                          ser_boundary_surf_y_kernels;
-      boundary_surf_kernels[2] = is_iso ? ser_iso_boundary_surf_z_kernels :
-                                          ser_boundary_surf_z_kernels;
       break;
 
     case GKYL_BASIS_MODAL_TENSOR:
@@ -48,15 +36,6 @@ __global__ void static dg_euler_set_cu_dev_ptrs(
       surf_kernels[0] = is_iso ? ten_iso_surf_x_kernels : ten_surf_x_kernels;
       surf_kernels[1] = is_iso ? ten_iso_surf_y_kernels : ten_surf_y_kernels;
       surf_kernels[2] = is_iso ? ten_iso_surf_z_kernels : ten_surf_z_kernels;
-      wall_flux_kernels[0] = is_iso ? ten_iso_wall_flux_x_kernels : ten_wall_flux_x_kernels;
-      wall_flux_kernels[1] = is_iso ? ten_iso_wall_flux_y_kernels : ten_wall_flux_y_kernels;
-      wall_flux_kernels[2] = is_iso ? ten_iso_wall_flux_z_kernels : ten_wall_flux_z_kernels;
-      boundary_surf_kernels[0] = is_iso ? ten_iso_boundary_surf_x_kernels :
-                                          ten_boundary_surf_x_kernels;
-      boundary_surf_kernels[1] = is_iso ? ten_iso_boundary_surf_y_kernels :
-                                          ten_boundary_surf_y_kernels;
-      boundary_surf_kernels[2] = is_iso ? ten_iso_boundary_surf_z_kernels :
-                                          ten_boundary_surf_z_kernels;
       break;
 
     default:
@@ -66,13 +45,12 @@ __global__ void static dg_euler_set_cu_dev_ptrs(
 
   euler->eqn.vol_term = vol;
   euler->eqn.surf_term = surf;
-  euler->eqn.boundary_surf_term = boundary_surf;
+  // No boundary surface term: the faces with a flux boundary condition store its flux.
+  euler->eqn.boundary_surf_term = 0;
 
   euler->vol = CK(vol_kernels, cdim, poly_order);
   for (int d = 0; d < cdim; ++d) {
     euler->surf[d] = CK(surf_kernels[d], cdim, poly_order);
-    euler->wall_flux[d] = CK(wall_flux_kernels[d], cdim, poly_order);
-    euler->boundary_surf[d] = CK(boundary_surf_kernels[d], cdim, poly_order);
   }
 }
 
@@ -98,20 +76,14 @@ gkyl_dg_euler_cu_dev_inew(const struct gkyl_dg_euler_inp *inp)
   euler->cdim = cdim;
   euler->num_surf = cdim == 1 ? 1 : inp->cbasis->num_basis / (poly_order + 1);
 
-  // acquire pointer to wave equation object
-  struct gkyl_wv_eqn *eqn = gkyl_wv_eqn_acquire(wv_eqn);
-  euler->wv_eqn = eqn->on_dev; // this is so the memcpy below has wv_eqn on_dev
-
-  // acquire pointer to wave geometry object
-  struct gkyl_wave_geom *geom = gkyl_wave_geom_acquire(inp->geom);
-  euler->geom = geom->on_dev; // this is so the memcpy below has geom on_dev
-
   // Arrays (acquired; device pointers in the device struct).
-  assert(inp->u && inp->p && inp->pos_map);
+  assert(inp->u && inp->p && inp->conf_flux_surf && inp->pos_map);
   struct gkyl_array *u_ho = gkyl_array_acquire(inp->u);
   struct gkyl_array *p_ho = gkyl_array_acquire(inp->p);
+  struct gkyl_array *conf_flux_surf_ho = gkyl_array_acquire(inp->conf_flux_surf);
   euler->u = u_ho->on_dev;
   euler->p = p_ho->on_dev;
+  euler->conf_flux_surf = conf_flux_surf_ho->on_dev;
   euler->pos_map = 0; // Host pointer set after the device memcpy below.
   euler->jacob_pos = inp->pos_map->jacob_pos->on_dev;
   euler->jacob_stride = poly_order + 1;
@@ -131,10 +103,9 @@ gkyl_dg_euler_cu_dev_inew(const struct gkyl_dg_euler_inp *inp)
   euler->eqn.on_dev = &euler_cu->eqn;
 
   // updater should store host pointers
-  euler->wv_eqn = eqn;
-  euler->geom = geom;
   euler->u = u_ho;
   euler->p = p_ho;
+  euler->conf_flux_surf = conf_flux_surf_ho;
   euler->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
   euler->jacob_pos = inp->pos_map->jacob_pos;
 
@@ -144,7 +115,7 @@ gkyl_dg_euler_cu_dev_inew(const struct gkyl_dg_euler_inp *inp)
 __global__ static void
 gkyl_dg_euler_wall_flux_cu_kernel(
   const struct gkyl_dg_eqn *eqn, struct gkyl_rect_grid grid, int dir, int edge,
-  struct gkyl_range skin_range, const struct gkyl_array *fluid, struct gkyl_array *flux_int
+  struct gkyl_range skin_range, struct gkyl_array *flux_int
 )
 {
   const struct dg_euler *euler = container_of(eqn, struct dg_euler, eqn);
@@ -154,8 +125,7 @@ gkyl_dg_euler_wall_flux_cu_kernel(
     gkyl_sub_range_inv_idx(&skin_range, linc, idx);
     long loc = gkyl_range_idx(&skin_range, idx);
     dg_euler_wall_flux_cell(
-      euler, dir, edge, idx, grid.dx, (const double *)gkyl_array_cfetch(fluid, loc),
-      (double *)gkyl_array_fetch(flux_int, loc)
+      euler, dir, edge, idx, grid.dx, (double *)gkyl_array_fetch(flux_int, loc)
     );
   }
 }
@@ -163,11 +133,11 @@ gkyl_dg_euler_wall_flux_cu_kernel(
 void
 gkyl_dg_euler_wall_flux_cu(
   const struct gkyl_dg_eqn *eqn, const struct gkyl_rect_grid *grid, int dir, int edge,
-  const struct gkyl_range *skin_range, const struct gkyl_array *fluid, struct gkyl_array *flux_int
+  const struct gkyl_range *skin_range, struct gkyl_array *flux_int
 )
 {
   int nblocks = skin_range->nblocks, nthreads = skin_range->nthreads;
   gkyl_dg_euler_wall_flux_cu_kernel<<<nblocks, nthreads>>>(
-    eqn->on_dev, *grid, dir, edge, *skin_range, fluid->on_dev, flux_int->on_dev
+    eqn->on_dev, *grid, dir, edge, *skin_range, flux_int->on_dev
   );
 }
