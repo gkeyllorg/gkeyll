@@ -15,14 +15,16 @@ gkyl_dg_sr_euler_free(const struct gkyl_ref_count *ref)
   gkyl_array_release(sr_euler->prim);
   gkyl_array_release(sr_euler->conf_flux_surf);
   gkyl_vlasov_position_map_release(sr_euler->pos_map);
+  if (gkyl_dg_eqn_is_cu_dev(base)) {
+    // free inner on_dev object
+    gkyl_cu_free(container_of(base->on_dev, struct dg_sr_euler, eqn));
+  }
   gkyl_free(sr_euler);
 }
 
-struct gkyl_dg_eqn *
-gkyl_dg_sr_euler_inew(const struct gkyl_dg_sr_euler_inp *inp)
+void
+dg_sr_euler_setup(struct dg_sr_euler *sr_euler, const struct gkyl_dg_sr_euler_inp *inp)
 {
-  // The recovery reads the equation-of-state tables of the host, so there is no device version.
-  assert(!inp->use_gpu);
   assert(inp->wv_eqn->type == GKYL_EQN_SR_EULER);
   assert(inp->cbasis->poly_order == 1);
   assert(
@@ -30,8 +32,6 @@ gkyl_dg_sr_euler_inew(const struct gkyl_dg_sr_euler_inp *inp)
     inp->cbasis->b_type == GKYL_BASIS_MODAL_TENSOR
   );
   assert(inp->pos_map && inp->prim && inp->conf_flux_surf);
-
-  struct dg_sr_euler *sr_euler = gkyl_malloc(sizeof(struct dg_sr_euler));
   int cdim = inp->cbasis->ndim;
 
   sr_euler->eqn.num_equations = inp->wv_eqn->num_equations;
@@ -41,6 +41,22 @@ gkyl_dg_sr_euler_inew(const struct gkyl_dg_sr_euler_inp *inp)
   sr_euler->num_surf = cdim == 1 ? 1 : inp->cbasis->num_basis / 2;
   sr_euler->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
   sr_euler->jacob_pos = inp->pos_map->jacob_pos; // Borrowed; kept alive by the acquired pos_map.
+  sr_euler->eqn.boundary_surf_term = 0;
+  sr_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_dg_sr_euler_free);
+}
+
+struct gkyl_dg_eqn *
+gkyl_dg_sr_euler_inew(const struct gkyl_dg_sr_euler_inp *inp)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (inp->use_gpu) {
+    return gkyl_dg_sr_euler_cu_dev_inew(inp);
+  }
+#endif
+
+  struct dg_sr_euler *sr_euler = gkyl_malloc(sizeof(struct dg_sr_euler));
+  dg_sr_euler_setup(sr_euler, inp);
+  int cdim = inp->cbasis->ndim;
 
   sr_euler->vol = dg_sr_euler_vol_kernels.kernels[cdim - 1];
   for (int d = 0; d < cdim; ++d) {
@@ -50,12 +66,21 @@ gkyl_dg_sr_euler_inew(const struct gkyl_dg_sr_euler_inp *inp)
 
   sr_euler->eqn.vol_term = dg_sr_euler_vol;
   sr_euler->eqn.surf_term = dg_sr_euler_surf;
-  sr_euler->eqn.boundary_surf_term = 0;
 
   sr_euler->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(sr_euler->eqn.flags);
-  sr_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_dg_sr_euler_free);
   sr_euler->eqn.on_dev = &sr_euler->eqn; // CPU eqn obj points to itself
 
   return &sr_euler->eqn;
 }
+
+#ifndef GKYL_HAVE_CUDA
+
+struct gkyl_dg_eqn *
+gkyl_dg_sr_euler_cu_dev_inew(const struct gkyl_dg_sr_euler_inp *inp)
+{
+  assert(false);
+  return 0;
+}
+
+#endif

@@ -99,8 +99,10 @@ gkyl_dg_fluid_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_fluid_conf_flux_su
     (struct gkyl_dg_fluid_conf_flux_surf *)gkyl_malloc(sizeof(*up));
 
   enum gkyl_eqn_type eqn_type = inp->wv_eqn->type;
-  // The SR Euler recovery reads the equation-of-state tables of the host: no device version.
-  assert(eqn_type != GKYL_EQN_SR_EULER);
+  // The equations with the Riemann solver of the wave equation object (the wall flux is that of
+  // the Euler equations only).
+  bool is_riemann = eqn_type == GKYL_EQN_EULER || eqn_type == GKYL_EQN_ISO_EULER ||
+                    eqn_type == GKYL_EQN_SR_EULER;
   bool is_euler = eqn_type == GKYL_EQN_EULER || eqn_type == GKYL_EQN_ISO_EULER;
   bool is_advection = eqn_type == GKYL_EQN_ADVECTION;
 
@@ -123,7 +125,7 @@ gkyl_dg_fluid_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_fluid_conf_flux_su
   up->alpha_surf = 0;
   up->sgn_alpha_surf = 0;
   up->const_sgn_alpha = 0;
-  if (is_euler) {
+  if (is_riemann) {
     assert(inp->geom);
     geom_ho = gkyl_wave_geom_acquire(inp->geom);
     up->geom = geom_ho->on_dev;

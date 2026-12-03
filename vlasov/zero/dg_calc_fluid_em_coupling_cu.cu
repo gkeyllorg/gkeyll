@@ -13,56 +13,40 @@ extern "C" {
 #include <gkyl_util.h>
 }
 
+// The fluid states of the species of a source solve, as one kernel argument.
+struct dg_calc_fluid_em_coupling_fluid_list {
+  struct gkyl_array *fluid[GKYL_MAX_SPECIES];
+};
+
+// One thread per configuration cell: the solve of its nodes.
 __global__ static void
 gkyl_dg_calc_fluid_em_coupling_advance_cu_kernel(
-  gkyl_dg_calc_fluid_em_coupling *up, struct gkyl_range conf_range, double dt,
-  const struct gkyl_array *app_accel0, const struct gkyl_array *app_accel1,
-  const struct gkyl_array *ext_em, const struct gkyl_array *app_current,
-  const struct gkyl_array *curl_current, const struct gkyl_array *sigma, struct gkyl_array *fluid0,
-  struct gkyl_array *fluid1, struct gkyl_array *em
+  const struct gkyl_dg_calc_fluid_em_coupling *up, struct gkyl_range conf_range, double dt,
+  struct dg_calc_fluid_em_coupling_fluid_list list, struct gkyl_array *em
 )
 {
-  const double *app_accels[GKYL_MAX_SPECIES];
-  double *fluids[GKYL_MAX_SPECIES];
   int idx[GKYL_MAX_DIM];
   for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
        linc1 += gridDim.x * blockDim.x) {
     gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
     long loc = gkyl_range_idx(&conf_range, idx);
-    app_accels[0] = (const double *)gkyl_array_cfetch(app_accel0, loc);
-    fluids[0] = (double *)gkyl_array_fetch(fluid0, loc);
-    if (up->num_species == 2) {
-      app_accels[1] = (const double *)gkyl_array_cfetch(app_accel1, loc);
-      fluids[1] = (double *)gkyl_array_fetch(fluid1, loc);
-    }
-    up->fluid_em_coupling(
-      up->num_species, up->qbym, up->has_energy, up->epsilon0, up->is_field_static, dt, app_accels,
-      (const double *)gkyl_array_cfetch(ext_em, loc),
-      (const double *)gkyl_array_cfetch(app_current, loc),
-      (const double *)gkyl_array_cfetch(curl_current, loc),
-      sigma ? (const double *)gkyl_array_cfetch(sigma, loc) : 0, fluids,
-      (double *)gkyl_array_fetch(em, loc)
-    );
+    dg_calc_fluid_em_coupling_cell(up, dt, list.fluid, em, loc);
   }
 }
 
-// Host-side wrapper for the nodal implicit source update (one or two species)
 void
 gkyl_dg_calc_fluid_em_coupling_advance_cu(
-  struct gkyl_dg_calc_fluid_em_coupling *up, double dt,
-  const struct gkyl_array *app_accel[GKYL_MAX_SPECIES], const struct gkyl_array *ext_em,
-  const struct gkyl_array *app_current, const struct gkyl_array *curl_current,
-  const struct gkyl_array *sigma, struct gkyl_array *fluid[GKYL_MAX_SPECIES], struct gkyl_array *em
+  const struct gkyl_dg_calc_fluid_em_coupling *up, double dt, struct gkyl_array *const fluid[],
+  struct gkyl_array *em
 )
 {
-  struct gkyl_range conf_range = up->conf_range;
-  int ns = up->num_species;
-  assert(ns == 1 || ns == 2);
-  int s1 = ns == 2 ? 1 : 0;
-  gkyl_dg_calc_fluid_em_coupling_advance_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
-    up->on_dev, conf_range, dt, app_accel[0]->on_dev, app_accel[s1]->on_dev, ext_em->on_dev,
-    app_current->on_dev, curl_current->on_dev, sigma ? sigma->on_dev : 0, fluid[0]->on_dev,
-    fluid[s1]->on_dev, em->on_dev
+  struct dg_calc_fluid_em_coupling_fluid_list list = {};
+  for (int n = 0; n < up->num_species; ++n) {
+    list.fluid[n] = fluid[n]->on_dev;
+  }
+  gkyl_dg_calc_fluid_em_coupling_advance_cu_kernel<<<
+    up->conf_range.nblocks, up->conf_range.nthreads>>>(
+    up->on_dev, up->conf_range, dt, list, em->on_dev
   );
 }
 
@@ -72,6 +56,7 @@ dg_calc_fluid_em_coupling_set_cu_dev_ptrs(
 )
 {
   up->fluid_em_coupling = choose_fluid_em_coupling_kern(b_type, cdim, poly_order);
+  up->fluid_em_coupling_sr = choose_fluid_em_coupling_sr_kern(b_type, cdim, poly_order);
 }
 
 gkyl_dg_calc_fluid_em_coupling *
@@ -79,38 +64,30 @@ gkyl_dg_calc_fluid_em_coupling_cu_dev_inew(const struct gkyl_dg_calc_fluid_em_co
 {
   struct gkyl_dg_calc_fluid_em_coupling *up =
     (struct gkyl_dg_calc_fluid_em_coupling *)gkyl_malloc(sizeof(gkyl_dg_calc_fluid_em_coupling));
-
-  int cdim = inp->conf_basis->ndim;
-  int poly_order = inp->conf_basis->poly_order;
-  enum gkyl_basis_type b_type = inp->conf_basis->b_type;
-  up->conf_range = *inp->conf_range;
-
-  // Boolean for whether or not self-consistent EM fields are static
-  up->is_field_static = inp->is_field_static;
-
-  // Needed constants for the source solve
-  assert(inp->num_species <= GKYL_MAX_SPECIES);
-  up->num_species = inp->num_species;
-  up->epsilon0 = inp->epsilon0;
-  for (int n = 0; n < inp->num_species; ++n) {
-    up->qbym[n] = inp->qbym[n];
-    up->has_energy[n] = inp->has_energy ? inp->has_energy[n] : true;
-  }
-  // The device solve takes no special relativistic species (their kernels run on the host only).
-  up->num_sr = 0;
-  for (int n = 0; n < inp->num_species; ++n) {
-    assert(!(inp->sr_eqn && inp->sr_eqn[n]));
-    up->is_sr[n] = false;
-  }
+  dg_calc_fluid_em_coupling_setup(up, inp);
+  up->fluid_em_coupling = 0;
+  up->fluid_em_coupling_sr = 0;
 
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
 
+  // The device copy holds the device pointers of the arrays of the solve; the host object keeps
+  // the handles it acquired.
+  struct gkyl_dg_calc_fluid_em_coupling up_dev = *up;
+  for (int n = 0; n < up->num_species; ++n) {
+    up_dev.app_accel[n] = up->app_accel[n]->on_dev;
+  }
+  up_dev.ext_em = up->ext_em->on_dev;
+  up_dev.app_current = up->app_current->on_dev;
+  up_dev.curl_current = up->curl_current->on_dev;
+  up_dev.sigma = up->sigma ? up->sigma->on_dev : 0;
   struct gkyl_dg_calc_fluid_em_coupling *up_cu =
     (struct gkyl_dg_calc_fluid_em_coupling *)gkyl_cu_malloc(sizeof(gkyl_dg_calc_fluid_em_coupling));
-  gkyl_cu_memcpy(up_cu, up, sizeof(gkyl_dg_calc_fluid_em_coupling), GKYL_CU_MEMCPY_H2D);
+  gkyl_cu_memcpy(up_cu, &up_dev, sizeof(gkyl_dg_calc_fluid_em_coupling), GKYL_CU_MEMCPY_H2D);
 
-  dg_calc_fluid_em_coupling_set_cu_dev_ptrs<<<1, 1>>>(up_cu, b_type, cdim, poly_order);
+  dg_calc_fluid_em_coupling_set_cu_dev_ptrs<<<1, 1>>>(
+    up_cu, inp->conf_basis->b_type, inp->conf_basis->ndim, inp->conf_basis->poly_order
+  );
 
   // set parent on_dev pointer
   up->on_dev = up_cu;

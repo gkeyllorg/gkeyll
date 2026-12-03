@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include <gkyl_array.h>
+#include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_calc_sr_fluid_vars.h>
 #include <gkyl_dg_conf_nodal_kernels.h>
@@ -321,6 +322,164 @@ test_positivity_3x()
   test_positivity(3);
 }
 
+#ifdef GKYL_HAVE_CUDA
+
+// The largest difference between a host array and a device array, against the largest value. The
+// recovery of the primitive variables is an iteration, exact to 1e-9 of the pressure (test_prim),
+// so the two agree to a part of that and not to round-off.
+static void
+check_host_dev(
+  const char *name, int cdim, int eos, const struct gkyl_array *arr_ho,
+  const struct gkyl_array *arr_dev
+)
+{
+  struct gkyl_array *arr_dev_ho = gkyl_array_new(GKYL_DOUBLE, arr_ho->ncomp, arr_ho->size);
+  gkyl_array_copy(arr_dev_ho, arr_dev);
+  double max_val = 0.0, max_diff = 0.0;
+  for (long i = 0; i < arr_ho->size; ++i) {
+    const double *ho_d = gkyl_array_cfetch(arr_ho, i), *dev_d = gkyl_array_cfetch(arr_dev_ho, i);
+    for (int k = 0; k < arr_ho->ncomp; ++k) {
+      max_val = fmax(max_val, fabs(ho_d[k]));
+      max_diff = fmax(max_diff, fabs(ho_d[k] - dev_d[k]));
+    }
+  }
+  TEST_CHECK(max_val > 0.0);
+  TEST_CHECK(max_diff <= 1e-10 * max_val);
+  TEST_MSG(
+    "%dx, equation of state %d, %s: device differs from host by %g (largest value %g)", cdim, eos,
+    name, max_diff, max_val
+  );
+  gkyl_array_release(arr_dev_ho);
+}
+
+// The updater on the device against the host for every equation of state (the Synge gas in one
+// and three velocity dimensions reads its tables from device memory): the node primitives, the
+// output expansions, and the positivity limiter on states whose slopes are too steep.
+static void
+test_device(int cdim)
+{
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, cdim, 1);
+  int nb = basis.num_basis;
+  struct gkyl_range range;
+  int cells[3] = {5, 3, 2};
+  gkyl_range_init_from_shape(&range, cdim, cells);
+
+  enum gkyl_wv_sr_euler_eos eos_type[5] = {
+    WV_SR_EULER_EOS_IDEAL, WV_SR_EULER_EOS_RC, WV_SR_EULER_EOS_SYNGE, WV_SR_EULER_EOS_SYNGE,
+    WV_SR_EULER_EOS_SYNGE
+  };
+  int eos_vdim[5] = {3, 3, 1, 2, 3};
+  for (int e = 0; e < 5; ++e) {
+    struct gkyl_wv_sr_euler_inp eqn_inp = {
+      .eos = eos_type[e],
+      .gas_gamma = 4.0 / 3.0,
+      .vdim = eos_vdim[e],
+      .rp_type = WV_SR_EULER_RP_HLLC,
+      .use_gpu = false,
+    };
+    struct gkyl_wv_eqn *eqn = gkyl_wv_sr_euler_inew(&eqn_inp);
+    eqn_inp.use_gpu = true;
+    struct gkyl_wv_eqn *eqn_dev = gkyl_wv_sr_euler_inew(&eqn_inp);
+    struct gkyl_dg_calc_sr_fluid_vars *up = gkyl_dg_calc_sr_fluid_vars_inew(
+      &(struct gkyl_dg_calc_sr_fluid_vars_inp){.wv_eqn = eqn, .cbasis = &basis, .use_gpu = false}
+    );
+    struct gkyl_dg_calc_sr_fluid_vars *up_dev = gkyl_dg_calc_sr_fluid_vars_inew(
+      &(struct gkyl_dg_calc_sr_fluid_vars_inp){.wv_eqn = eqn_dev, .cbasis = &basis, .use_gpu = true}
+    );
+
+    // host arrays [0] and device arrays [1]
+    struct gkyl_array *fluid[2], *prim[2], *prim_out[2], *steep[2];
+    fluid[0] = gkyl_array_new(GKYL_DOUBLE, 5 * nb, range.volume);
+    steep[0] = gkyl_array_new(GKYL_DOUBLE, 5 * nb, range.volume);
+    // Node primitives: rho in [0.5, 1.5], Theta from 1e-3 to 10, |u| up to 10.
+    uint64_t st = 11 + e;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &range);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&range, iter.idx);
+      double qn[5 * 8];
+      for (int n = 0; n < nb; ++n) {
+        double rho = 0.5 + rnd(&st), theta = pow(10.0, -3.0 + 4.0 * rnd(&st));
+        double u[3] = {10.0 * (2.0 * rnd(&st) - 1.0), rnd(&st) - 0.5, 3.0 * (rnd(&st) - 0.5)};
+        double q[5];
+        gkyl_wv_sr_euler_cons_vars(eqn, rho, theta, u, q);
+        for (int m = 0; m < 5; ++m) {
+          qn[m * nb + n] = q[m];
+        }
+      }
+      double *fluid_d = gkyl_array_fetch(fluid[0], loc), *steep_d = gkyl_array_fetch(steep[0], loc);
+      for (int m = 0; m < 5; ++m) {
+        to_modal[cdim - 1](&qn[m * nb], &fluid_d[m * nb]);
+        // the same averages with slopes four times as steep
+        for (int k = 0; k < nb; ++k) {
+          steep_d[m * nb + k] = (k == 0 ? 1.0 : 4.0) * fluid_d[m * nb + k];
+        }
+      }
+    }
+    fluid[1] = gkyl_array_cu_dev_new(GKYL_DOUBLE, 5 * nb, range.volume);
+    steep[1] = gkyl_array_cu_dev_new(GKYL_DOUBLE, 5 * nb, range.volume);
+    gkyl_array_copy(fluid[1], fluid[0]);
+    gkyl_array_copy(steep[1], steep[0]);
+    struct gkyl_array *steep_before = gkyl_array_new(GKYL_DOUBLE, 5 * nb, range.volume);
+    gkyl_array_copy(steep_before, steep[0]);
+    const struct gkyl_dg_calc_sr_fluid_vars *ups[2] = {up, up_dev};
+    for (int w = 0; w < 2; ++w) {
+      prim[w] = w == 0 ? gkyl_array_new(GKYL_DOUBLE, 5 * nb, range.volume) :
+                         gkyl_array_cu_dev_new(GKYL_DOUBLE, 5 * nb, range.volume);
+      prim_out[w] = w == 0 ? gkyl_array_new(GKYL_DOUBLE, 5 * nb, range.volume) :
+                             gkyl_array_cu_dev_new(GKYL_DOUBLE, 5 * nb, range.volume);
+      gkyl_dg_calc_sr_fluid_vars_advance(ups[w], &range, fluid[w], prim[w]);
+      gkyl_dg_calc_sr_fluid_vars_prim_out(ups[w], &range, fluid[w], prim_out[w]);
+      gkyl_dg_calc_sr_fluid_vars_positivity(ups[w], &range, 1.0e-2, steep[w]);
+    }
+    check_host_dev("node primitives", cdim, e, prim[0], prim[1]);
+    check_host_dev("output expansions", cdim, e, prim_out[0], prim_out[1]);
+    check_host_dev("limited state", cdim, e, steep[0], steep[1]);
+    // the limiter acted
+    double max_change = 0.0;
+    for (long i = 0; i < steep_before->size; ++i) {
+      const double *a = gkyl_array_cfetch(steep_before, i), *b = gkyl_array_cfetch(steep[0], i);
+      for (int k = 0; k < 5 * nb; ++k) {
+        max_change = fmax(max_change, fabs(a[k] - b[k]));
+      }
+    }
+    TEST_CHECK(max_change > 1.0e-3);
+
+    for (int w = 0; w < 2; ++w) {
+      gkyl_array_release(fluid[w]);
+      gkyl_array_release(steep[w]);
+      gkyl_array_release(prim[w]);
+      gkyl_array_release(prim_out[w]);
+    }
+    gkyl_array_release(steep_before);
+    gkyl_dg_calc_sr_fluid_vars_release(up);
+    gkyl_dg_calc_sr_fluid_vars_release(up_dev);
+    gkyl_wv_eqn_release(eqn);
+    gkyl_wv_eqn_release(eqn_dev);
+  }
+}
+
+static void
+test_device_1x()
+{
+  test_device(1);
+}
+
+static void
+test_device_2x()
+{
+  test_device(2);
+}
+
+static void
+test_device_3x()
+{
+  test_device(3);
+}
+
+#endif
+
 TEST_LIST = {
   {"prim_1x", test_prim_1x},
   {"prim_2x", test_prim_2x},
@@ -328,5 +487,10 @@ TEST_LIST = {
   {"positivity_1x", test_positivity_1x},
   {"positivity_2x", test_positivity_2x},
   {"positivity_3x", test_positivity_3x},
+#ifdef GKYL_HAVE_CUDA
+  {"device_1x", test_device_1x},
+  {"device_2x", test_device_2x},
+  {"device_3x", test_device_3x},
+#endif
   {NULL, NULL}
 };

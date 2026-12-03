@@ -394,7 +394,7 @@ struct gkyl_vlasov_fluid_species {
 
   // Equation object: Euler (gkyl_wv_euler), isothermal Euler (gkyl_wv_iso_euler; p = vt^2 rho,
   // state [rho, rho ux, rho uy, rho uz], not on the GPU), special relativistic Euler
-  // (gkyl_wv_sr_euler; state [D, S_x, S_y, S_z, tau], polynomial order 1, not on the GPU; a charged
+  // (gkyl_wv_sr_euler; state [D, S_x, S_y, S_z, tau], polynomial order 1; a charged
   // one couples to the Maxwell field through the implicit source step, with the ideal-gas, RC or
   // two-dimensional Synge equation of state),
   // scalar advection, or a canonical Poisson bracket fluid. Its Riemann solver is the numerical
@@ -443,7 +443,7 @@ struct gkyl_vlasov_fluid_species {
   // n T_Q at the rate nu_Q, d_t p = nu_Q (n T_Q - p), with the density and the momentum unchanged.
   // Explicit in every stage, with the time step limited by nu_Q, or with is_implicit one
   // backward-Euler step in each SSP-RK3 stage, over the time weight of the stage (polynomial
-  // order 1; not on the GPU).
+  // order 1).
   struct gkyl_vlasov_source_bgk source_bgk;
 
   // Applied acceleration [ax, ay, az] (external force per unit mass) of an Euler or isothermal

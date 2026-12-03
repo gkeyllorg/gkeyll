@@ -1,3 +1,4 @@
+#include <assert.h>
 #include <stdio.h>
 
 #include <gkyl_alloc.h>
@@ -5,22 +6,22 @@
 #include <gkyl_wv_sr_euler.h>
 #include <gkyl_wv_sr_euler_priv.h>
 
-static void
-sr_euler_free(const struct gkyl_ref_count *ref)
+void
+gkyl_wv_sr_euler_free(const struct gkyl_ref_count *ref)
 {
   struct gkyl_wv_eqn *base = container_of(ref, struct gkyl_wv_eqn, ref_count);
   struct wv_sr_euler *sr_euler = container_of(base, struct wv_sr_euler, eqn);
+  if (gkyl_wv_eqn_is_cu_dev(base)) {
+    // free the inner on_dev object and its tables
+    gkyl_cu_free(container_of(base->on_dev, struct wv_sr_euler, eqn));
+    gkyl_cu_free(sr_euler->synge_tables_dev);
+  }
   gkyl_free(sr_euler);
 }
 
 struct gkyl_wv_eqn *
 gkyl_wv_sr_euler_inew(const struct gkyl_wv_sr_euler_inp *inp)
 {
-  if (inp->use_gpu) {
-    // Deferred, not fundamental: needs a device constructor (a twin of wv_euler_cu.cu) and the
-    // Synge tables in device memory.
-    gkyl_exit("gkyl_wv_sr_euler_inew: the SR Euler equations are not supported on the GPU yet.");
-  }
   if (inp->eos == WV_SR_EULER_EOS_IDEAL && !(inp->gas_gamma > 1.0 && inp->gas_gamma <= 2.0)) {
     // The sound speed of the ideal gas reaches c at Theta -> infinity only for gas_gamma <= 2.
     gkyl_exit("gkyl_wv_sr_euler_inew: the ideal equation of state needs 1 < gas_gamma <= 2.");
@@ -29,6 +30,12 @@ gkyl_wv_sr_euler_inew(const struct gkyl_wv_sr_euler_inp *inp)
     gkyl_exit("gkyl_wv_sr_euler_inew: the Synge equation of state needs vdim = 1, 2 or 3.");
   }
 
+#ifdef GKYL_HAVE_CUDA
+  if (inp->use_gpu) {
+    return gkyl_wv_sr_euler_cu_dev_inew(inp);
+  }
+#endif
+
   struct wv_sr_euler *sr_euler = gkyl_malloc(sizeof(struct wv_sr_euler));
 
   sr_euler->eqn.type = GKYL_EQN_SR_EULER;
@@ -36,6 +43,8 @@ gkyl_wv_sr_euler_inew(const struct gkyl_wv_sr_euler_inp *inp)
   sr_euler->eqn.num_diag = 5;
 
   sr_euler->eos = sr_euler_eos_init(inp->eos, inp->gas_gamma, inp->vdim);
+  sr_euler->eos_dev = sr_euler->eos;
+  sr_euler->synge_tables_dev = 0;
   sr_euler->rp_type = inp->rp_type;
 
   switch (inp->rp_type) {
@@ -78,7 +87,7 @@ gkyl_wv_sr_euler_inew(const struct gkyl_wv_sr_euler_inp *inp)
 
   sr_euler->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(sr_euler->eqn.flags);
-  sr_euler->eqn.ref_count = gkyl_ref_count_init(sr_euler_free);
+  sr_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_wv_sr_euler_free);
   sr_euler->eqn.on_dev = &sr_euler->eqn; // CPU object points to itself.
 
   return &sr_euler->eqn;
@@ -133,3 +142,14 @@ gkyl_wv_sr_euler_prim_vars(const struct gkyl_wv_eqn *eqn, const double q[5], dou
   v[3] = prim.u[1];
   v[4] = prim.u[2];
 }
+
+#ifndef GKYL_HAVE_CUDA
+
+struct gkyl_wv_eqn *
+gkyl_wv_sr_euler_cu_dev_inew(const struct gkyl_wv_sr_euler_inp *inp)
+{
+  assert(false);
+  return 0;
+}
+
+#endif

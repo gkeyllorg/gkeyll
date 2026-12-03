@@ -44,6 +44,14 @@ struct gkyl_dg_calc_fluid_em_coupling {
   struct sr_euler_eos sr_eos[GKYL_MAX_SPECIES]; // equation of state of each relativistic species
   double epsilon0; // permittivity of free space
 
+  // The arrays of the solve that are the same in every step, acquired at creation; the device
+  // copy of the updater holds their device pointers.
+  const struct gkyl_array *app_accel[GKYL_MAX_SPECIES]; // applied acceleration of each species
+  const struct gkyl_array *ext_em; // external EM fields at the nodes
+  const struct gkyl_array *app_current; // applied current at the nodes
+  const struct gkyl_array *curl_current; // expansions of the other known currents of the step
+  const struct gkyl_array *sigma; // resistive layer at the nodes (NULL: none)
+
   uint32_t flags;
   struct gkyl_dg_calc_fluid_em_coupling *on_dev; // pointer to itself or device data
 };
@@ -76,3 +84,71 @@ choose_fluid_em_coupling_sr_kern(enum gkyl_basis_type b_type, int cdim, int poly
   );
   return ser_fluid_em_coupling_sr_kernels[cdim - 1];
 }
+
+// The source solve of the nodes of the cell at the linear index loc, on the fluid states fluid
+// (one array per species) and the field em. The updater and the arrays must be those that live
+// where this runs (the device copy and the device arrays in a kernel).
+GKYL_CU_DH static inline void
+dg_calc_fluid_em_coupling_cell(
+  const struct gkyl_dg_calc_fluid_em_coupling *up, double dt, struct gkyl_array *const fluid[],
+  struct gkyl_array *em, long loc
+)
+{
+  const double *app_accels[GKYL_MAX_SPECIES];
+  double *fluids[GKYL_MAX_SPECIES];
+  for (int n = 0; n < up->num_species; ++n) {
+    app_accels[n] = (const double *)gkyl_array_cfetch(up->app_accel[n], loc);
+    fluids[n] = (double *)gkyl_array_fetch(fluid[n], loc);
+  }
+  const double *ext_em = (const double *)gkyl_array_cfetch(up->ext_em, loc);
+  const double *app_current = (const double *)gkyl_array_cfetch(up->app_current, loc);
+  const double *curl_current = (const double *)gkyl_array_cfetch(up->curl_current, loc);
+  const double *sigma = up->sigma ? (const double *)gkyl_array_cfetch(up->sigma, loc) : 0;
+  double *em_d = (double *)gkyl_array_fetch(em, loc);
+  if (up->num_sr > 0) {
+    up->fluid_em_coupling_sr(
+      up->num_species, up->qbym, up->has_energy, up->is_sr, up->sr_eos, up->epsilon0,
+      up->is_field_static, dt, app_accels, ext_em, app_current, curl_current, sigma, fluids, em_d
+    );
+  } else {
+    up->fluid_em_coupling(
+      up->num_species, up->qbym, up->has_energy, up->epsilon0, up->is_field_static, dt, app_accels,
+      ext_em, app_current, curl_current, sigma, fluids, em_d
+    );
+  }
+}
+
+/**
+ * Fill the members of the updater that are the same on the host and on the device: the range,
+ * the constants of the species and of the solve, and the arrays of the solve, which are
+ * acquired.
+ *
+ * @param up Updater to fill.
+ * @param inp Input parameters.
+ */
+void dg_calc_fluid_em_coupling_setup(
+  struct gkyl_dg_calc_fluid_em_coupling *up, const struct gkyl_dg_calc_fluid_em_coupling_inp *inp
+);
+
+/**
+ * Create new updater for the implicit fluid-Maxwell source update on the device.
+ *
+ * @param inp Input parameters defined in gkyl_dg_calc_fluid_em_coupling_inp struct.
+ * @return New updater pointer.
+ */
+struct gkyl_dg_calc_fluid_em_coupling *gkyl_dg_calc_fluid_em_coupling_cu_dev_inew(
+  const struct gkyl_dg_calc_fluid_em_coupling_inp *inp
+);
+
+/**
+ * Device version of gkyl_dg_calc_fluid_em_coupling_advance: the arrays are on the device.
+ *
+ * @param up Updater for computing fluid-EM coupling.
+ * @param dt Time step.
+ * @param fluid Fluid state of each species: old time in, new time out.
+ * @param em EM fields: electric field at the old time in, new time out.
+ */
+void gkyl_dg_calc_fluid_em_coupling_advance_cu(
+  const struct gkyl_dg_calc_fluid_em_coupling *up, double dt, struct gkyl_array *const fluid[],
+  struct gkyl_array *em
+);

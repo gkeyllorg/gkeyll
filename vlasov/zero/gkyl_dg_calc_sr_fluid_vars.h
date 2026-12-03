@@ -12,7 +12,7 @@ typedef struct gkyl_dg_calc_sr_fluid_vars gkyl_dg_calc_sr_fluid_vars;
 struct gkyl_dg_calc_sr_fluid_vars_inp {
   const struct gkyl_wv_eqn *wv_eqn; // SR Euler wave equation object (its equation of state).
   const struct gkyl_basis *cbasis; // Configuration-space basis functions (polynomial order 1).
-  bool use_gpu; // bool to determine if on GPU (not supported).
+  bool use_gpu; // bool to determine if on GPU.
 };
 
 /**
@@ -20,7 +20,7 @@ struct gkyl_dg_calc_sr_fluid_vars_inp {
  * order 1, in the state [D, S_x, S_y, S_z, tau] (gkyl_wv_sr_euler.h): the primitive variables at the
  * 2^cdim interior Gauss-Legendre nodes of each cell (the node order of gkyl_dg_conf_nodal), their
  * expansions for output, and the vertex positivity limiter. Every node takes one primitive
- * recovery from its own node value of the state. No device version.
+ * recovery from its own node value of the state.
  *
  * @param inp Input parameters defined in gkyl_dg_calc_sr_fluid_vars_inp struct.
  * @return New updater pointer.

@@ -40,9 +40,21 @@ struct sr_euler_eos {
 
 struct wv_sr_euler {
   struct gkyl_wv_eqn eqn; // Base object.
-  struct sr_euler_eos eos; // Equation of state.
+  // Equation of state, with its tables where this object lives (host or device).
+  struct sr_euler_eos eos;
   enum gkyl_wv_sr_euler_rp rp_type; // Riemann solver.
+  // The equation of state to give to device code: that of the device copy of an object that
+  // lives on the device (its tables are in device memory), eos itself on the host.
+  struct sr_euler_eos eos_dev;
+  double *synge_tables_dev; // Device memory of the Synge tables of the device copy (or NULL).
 };
+
+/**
+ * Free the SR Euler equation object (and, of one on the device, its device copy and tables).
+ *
+ * @param ref Reference counter of the equation object.
+ */
+void gkyl_wv_sr_euler_free(const struct gkyl_ref_count *ref);
 
 // Primitive variables of a state.
 struct sr_euler_prim {

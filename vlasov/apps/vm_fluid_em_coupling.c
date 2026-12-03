@@ -162,14 +162,7 @@ fluid_em_coupling_advance(
   struct gkyl_array *fluids[GKYL_MAX_SPECIES]
 )
 {
-  const struct gkyl_array *accels[GKYL_MAX_SPECIES];
-  for (int i = 0; i < fl_em->num_fluid; ++i) {
-    accels[i] = fl_em->accel_zero;
-  }
-  gkyl_dg_calc_fluid_em_coupling_advance(
-    fl_em->slvr, dt, accels, fl_em->ext_em_nodal, fl_em->app_current_nodal, fl_em->curl_current,
-    fl_em->sigma, fluids, fl_em->em_solve
-  );
+  gkyl_dg_calc_fluid_em_coupling_advance(fl_em->slvr, dt, fluids, fl_em->em_solve);
 }
 
 // Domain mean of E_x of the field of the solve. On a J-weighted field the mean is taken of the
@@ -385,10 +378,7 @@ fluid_em_coupling_update_poisson(
   }
   vp_field_calc_kick(app, app->field);
 
-  gkyl_dg_calc_fluid_em_coupling_advance(
-    fl_em->slvr, dt, fl_em->accel_kick, fl_em->ext_em_nodal, fl_em->app_current_nodal,
-    fl_em->curl_current, 0, fluids, app->field->em_pot
-  );
+  gkyl_dg_calc_fluid_em_coupling_advance(fl_em->slvr, dt, fluids, app->field->em_pot);
 
   fluid_em_coupling_restore_fluids(app, fl_em);
 }
@@ -465,20 +455,6 @@ fluid_em_coupling_init_poisson(
   const bool has_energy[GKYL_MAX_SPECIES]
 )
 {
-  // The solve with a static field: the E rows keep E, so their scale is immaterial (a run with
-  // self-gravity alone has no permittivity).
-  double epsilon0 = app->field->info.epsilon0 > 0.0 ? app->field->info.epsilon0 : 1.0;
-  fl_em->slvr = gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
-    .conf_basis = &app->basis,
-    .conf_range = &app->local,
-    .num_species = fl_em->num_fluid,
-    .qbym = fl_em->qbym,
-    .has_energy = has_energy,
-    .epsilon0 = epsilon0,
-    .is_field_static = true,
-    .use_gpu = app->use_gpu,
-  });
-
   int num_basis = app->basis.num_basis;
   long num_cells = app->local_ext.volume;
   // No currents: the applied current of the solve is zero.
@@ -496,10 +472,30 @@ fluid_em_coupling_init_poisson(
   fl_em->em_stag = 0;
   fl_em->accel_zero = mkarr(app->use_gpu, 3 * num_basis, num_cells);
   gkyl_array_clear(fl_em->accel_zero, 0.0);
-  // Every fluid takes the gravitational acceleration of the field (zero without self-gravity).
+  // The solve with a static field, which holds its arrays: the E rows keep E, so their scale is
+  // immaterial (a run with self-gravity alone has no permittivity), the applied current is zero
+  // and there is no resistive layer. Every fluid takes the gravitational acceleration of the
+  // field (zero without self-gravity).
+  const struct gkyl_array *accels[GKYL_MAX_SPECIES];
   for (int i = 0; i < fl_em->num_fluid; ++i) {
-    fl_em->accel_kick[i] = app->field->accel_grav;
+    accels[i] = app->field->accel_grav;
   }
+  double epsilon0 = app->field->info.epsilon0 > 0.0 ? app->field->info.epsilon0 : 1.0;
+  fl_em->slvr = gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
+    .conf_basis = &app->basis,
+    .conf_range = &app->local,
+    .num_species = fl_em->num_fluid,
+    .qbym = fl_em->qbym,
+    .has_energy = has_energy,
+    .app_accel = accels,
+    .ext_em = fl_em->ext_em_nodal,
+    .app_current = fl_em->app_current_nodal,
+    .curl_current = fl_em->curl_current,
+    .sigma = 0,
+    .epsilon0 = epsilon0,
+    .is_field_static = true,
+    .use_gpu = app->use_gpu,
+  });
   fl_em->advance_func = 0;
   fl_em->em_ghost = 0;
 
@@ -554,19 +550,6 @@ vm_fluid_em_coupling_new(struct gkyl_vlasov_app *app)
     return fl_em;
   }
 
-  // Initialize solver
-  fl_em->slvr = gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
-    .conf_basis = &app->basis,
-    .conf_range = &app->local,
-    .num_species = fl_em->num_fluid,
-    .qbym = fl_em->qbym,
-    .has_energy = has_energy,
-    .sr_eqn = sr_eqn,
-    .epsilon0 = app->field->info.epsilon0,
-    .is_field_static = app->field->info.is_static,
-    .use_gpu = app->use_gpu,
-  });
-
   int num_basis = app->basis.num_basis;
   long num_cells = app->local_ext.volume;
   fl_em->curl_rhs = mkarr(app->use_gpu, 8 * num_basis, num_cells);
@@ -594,6 +577,29 @@ vm_fluid_em_coupling_new(struct gkyl_vlasov_app *app)
   fl_em->em_stag = mkarr(app->use_gpu, app->field->em->ncomp, app->field->em->size);
   fl_em->accel_zero = mkarr(app->use_gpu, 3 * num_basis, num_cells);
   gkyl_array_clear(fl_em->accel_zero, 0.0);
+
+  // The solver, which holds the arrays of the solve: the zero acceleration of every species, the
+  // external fields and the applied current at the nodes, the other known currents and the layer.
+  const struct gkyl_array *accels[GKYL_MAX_SPECIES];
+  for (int i = 0; i < fl_em->num_fluid; ++i) {
+    accels[i] = fl_em->accel_zero;
+  }
+  fl_em->slvr = gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
+    .conf_basis = &app->basis,
+    .conf_range = &app->local,
+    .num_species = fl_em->num_fluid,
+    .qbym = fl_em->qbym,
+    .has_energy = has_energy,
+    .sr_eqn = sr_eqn,
+    .app_accel = accels,
+    .ext_em = fl_em->ext_em_nodal,
+    .app_current = fl_em->app_current_nodal,
+    .curl_current = fl_em->curl_current,
+    .sigma = fl_em->sigma,
+    .epsilon0 = app->field->info.epsilon0,
+    .is_field_static = app->field->info.is_static,
+    .use_gpu = app->use_gpu,
+  });
 
   // Ghost current: the fluids' average current over a source step is removed as well (a static
   // field takes no current).
