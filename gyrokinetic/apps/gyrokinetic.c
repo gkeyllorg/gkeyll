@@ -1444,25 +1444,11 @@ gkyl_gyrokinetic_app_new_solver(struct gkyl_gk *gk, gkyl_gyrokinetic_app *app)
     gyrokinetic_tint_ops_prepare_substep_init(app);
   }
 
+  // Create lists of RHS operators, CFL rate arrays, and time integration methods.
   gk_rhs_init(app);
-  uint64_t methods = 0;
-  for (int i = 0; i < ns; ++i) {
-    methods |= app->species[i].rhs_methods;
-  }
-  for (int i = 0; i < neuts; ++i) {
-    methods |= app->neut_species[i].rhs_methods;
-  }
-  bool has_implicit_coll_scheme = methods & GK_TIME_METHOD_BIT(GKYL_TIME_STEPPING_TYPE_IMPLICIT);
 
-  // Set the appropriate update function for taking a single time step
-  // If we have implicit BGK collisions for either the gyrokinetic or neutral species,
-  // we perform a first-order operator split and treat those terms implicitly.
-  // Otherwise, we default to an SSP-RK3 method.
-  if (has_implicit_coll_scheme) {
-    app->update_func = gyrokinetic_update_lie_trotter;
-  } else {
-    app->update_func = gyrokinetic_update_ssp_rk3;
-  }
+  // Initialize the time-integrator.
+  gyrokinetic_tint_ops_init(app, &gk->time_stepping);
 
   // Pre-compute time-independent factors in omega_H.
   gkyl_gyrokinetic_app_omegaH_init(app);
@@ -3168,12 +3154,14 @@ gyrokinetic_dfdt_pre_species_rhs(
  * @param cflrate Per-charged-species CFL outputs; individual entries may be NULL.
  * @param cflrate_neut Per-neutral-species CFL outputs; entries may be NULL.
  * @param combined Whether to update the combined timestep diagnostics.
+ * @param implicit_rate Whether to evaluate implicit effective rates.
  * @return Minimum rank-local stable timestep, or DBL_MAX if unconstrained.
  */
 static double
 gyrokinetic_dfdt_selected(
   gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *args,
-  uint64_t methods, struct gkyl_array *cflrate[], struct gkyl_array *cflrate_neut[], bool combined
+  uint64_t methods, struct gkyl_array *cflrate[], struct gkyl_array *cflrate_neut[], bool combined,
+  bool implicit_rate
 )
 {
   gyrokinetic_dfdt_pre_species_rhs(app, args, methods);
@@ -3190,8 +3178,8 @@ gyrokinetic_dfdt_selected(
     }
     gk_neut_species_rhs(app, &app->neut_species[i], args, methods, dt, cflrate_neut[i]);
   }
-  // Native implicit BGK supplies effective rates without CFL or multiplier processing.
-  if (methods == GK_TIME_METHOD_BIT(GKYL_TIME_STEPPING_TYPE_IMPLICIT)) {
+  // Implicit BGK supplies effective rates without CFL or multiplier processing.
+  if (implicit_rate) {
     return DBL_MAX;
   }
   gk_eirene_rhs(app, args, methods, cflrate);
@@ -3232,8 +3220,9 @@ gyrokinetic_dfdt(
   enum gkyl_time_stepping_type method
 )
 {
-  if (method != GKYL_TIME_STEPPING_TYPE_RKSSP_3_3 && method != GKYL_TIME_STEPPING_TYPE_IMPLICIT) {
-    gkyl_exit("Requested method has no native rate evaluator.");
+  const struct gk_time_stepper *stepper = gyrokinetic_tint_ops_get_stepper(method);
+  if (!stepper || !stepper->step) {
+    gkyl_exit("Requested method has no rate evaluator.");
   }
   struct gkyl_array *cflrate[GKYL_MAX_SPECIES], *cflrate_neut[GKYL_MAX_SPECIES];
   for (int i = 0; i < app->num_species; ++i) {
@@ -3243,8 +3232,9 @@ gyrokinetic_dfdt(
     cflrate_neut[i] = app->neut_species[i].cflrate;
   }
   return gyrokinetic_dfdt_selected(
-    app, tcurr, method == GKYL_TIME_STEPPING_TYPE_IMPLICIT ? dt : 0.0, args,
-    GK_TIME_METHOD_BIT(method), cflrate, cflrate_neut, true
+    app, tcurr, stepper->eval_type == GK_RHS_EVAL_RATE_EFFECTIVE ? dt : 0.0, args,
+    GKYL_TIME_STEPPING_TYPE_BIT(method), cflrate, cflrate_neut, true,
+    stepper->eval_type == GK_RHS_EVAL_RATE_EFFECTIVE
   );
 }
 
@@ -3254,8 +3244,8 @@ gyrokinetic_dfdt_method(
   enum gkyl_time_stepping_type method
 )
 {
-  if (method < 0 || method >= GKYL_TIME_STEPPING_TYPE_COUNT ||
-      !(GK_TIME_EXPLICIT_METHODS & GK_TIME_METHOD_BIT(method))) {
+  const struct gk_time_stepper *stepper = gyrokinetic_tint_ops_get_stepper(method);
+  if (!stepper || !stepper->step || stepper->eval_type != GK_RHS_EVAL_RATE) {
     gkyl_exit("Requested method has no ordinary derivative evaluator.");
   }
   struct gkyl_array *cflrate[GKYL_MAX_SPECIES], *cflrate_neut[GKYL_MAX_SPECIES];
@@ -3267,7 +3257,7 @@ gyrokinetic_dfdt_method(
     cflrate_neut[i] = app->neut_species[i].cflrate_method[method];
   }
   return gyrokinetic_dfdt_selected(
-    app, tcurr, 0.0, args, GK_TIME_METHOD_BIT(method), cflrate, cflrate_neut, false
+    app, tcurr, 0.0, args, GKYL_TIME_STEPPING_TYPE_BIT(method), cflrate, cflrate_neut, false, false
   );
 }
 

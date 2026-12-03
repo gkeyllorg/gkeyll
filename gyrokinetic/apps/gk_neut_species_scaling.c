@@ -245,12 +245,6 @@ gk_neut_species_scaling_init(
       sca->write_func_neut = gk_neut_species_scaling_write_disabled;
     }
   }
-
-  gk_rhs_operator_init(
-    &sca->rhs_op, sca, gkns - app->neut_species, gkns->info.name, "gk_neut_species_scaling",
-    gkns->info.cells[0] == 0 && gkns->info.scaling.type, GKYL_TIME_STEPPING_TYPE_RKSSP_3_3,
-    GK_TIME_EXPLICIT_METHODS, gk_neut_species_scaling_eval
-  );
 }
 
 void
@@ -309,6 +303,16 @@ gk_neut_species_scaling_cross_init(
     sca->reactivity = mkarr(app->use_gpu, gkns->basis.num_basis, gkns->local_ext.volume);
     sca->dndt_react = mkarr(app->use_gpu, gkns->basis.num_basis, gkns->local_ext.volume);
   }
+
+  // Recycling preparation follows the ion boundary fluxes used by this constraint.
+  enum gkyl_time_stepping_type method =
+    sca->type == GKYL_GK_SPECIES_SCALING_RECYCLING_IZ_BALANCE ?
+      app->species[sca->ion_idx].info.collisionless.time_stepping_type :
+      GKYL_TIME_STEPPING_TYPE_RKSSP_3_3;
+  gk_rhs_operator_init(
+    &sca->rhs_op, sca, gkns - app->neut_species, gkns->info.name, "gk_neut_species_scaling",
+    gkns->is_fluid && sca->type, method, GK_RHS_EVAL_RATE, gk_neut_species_scaling_eval
+  );
 }
 
 void

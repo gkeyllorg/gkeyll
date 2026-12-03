@@ -1,6 +1,122 @@
 // Collections of operations common in time steppers.
 #include <gkyl_gyrokinetic_priv.h>
 
+const struct gk_time_stepper *
+gyrokinetic_tint_ops_get_stepper(enum gkyl_time_stepping_type method)
+{
+  static const struct gk_time_stepper steppers[GKYL_TIME_STEPPING_TYPE_COUNT] = {
+    [GKYL_TIME_STEPPING_TYPE_RKSSP_3_3] =
+      {
+        .eval_type = GK_RHS_EVAL_RATE,
+        .can_reduce_dt = true,
+        .step = gyrokinetic_step_ssp_rk3,
+        .update = gyrokinetic_update_ssp_rk3,
+      },
+    [GKYL_TIME_STEPPING_TYPE_RKSSP_2_2] =
+      {
+        .eval_type = GK_RHS_EVAL_RATE,
+        .can_reduce_dt = true,
+        .step = gyrokinetic_step_ssp_rk2,
+        .update = gyrokinetic_update_ssp_rk2,
+      },
+    [GKYL_TIME_STEPPING_TYPE_IMPLICIT] =
+      {
+        .eval_type = GK_RHS_EVAL_RATE_EFFECTIVE,
+        .step = gyrokinetic_step_implicit,
+        .update = gyrokinetic_update_implicit,
+      },
+    [GKYL_TIME_STEPPING_NONE] = {0},
+  };
+  return method >= 0 && method < GKYL_TIME_STEPPING_TYPE_COUNT ? &steppers[method] : NULL;
+}
+
+void
+gyrokinetic_tint_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinetic_time_integ *inp)
+{
+  // Sanity checks.
+  if (inp->splitting_method != GKYL_OP_SPLITTING_LIE_TROTTER) {
+    gkyl_exit("Time stepping supports only Lie-Trotter splitting; Strang is reserved.");
+  }
+  if (inp->num_methods < 0 || inp->num_methods > GKYL_TIME_STEPPING_TYPE_COUNT) {
+    gkyl_exit("Invalid number of time-stepping methods.");
+  }
+
+  uint64_t active = 0;
+  for (int i = 0; i < app->num_species; ++i) {
+    active |= app->species[i].rhs_methods;
+  }
+  for (int i = 0; i < app->num_neut_species; ++i) {
+    active |= app->neut_species[i].rhs_methods;
+  }
+
+  // Infer groups from contributing operators, independently of species order.
+  int explicit_method = -1, implicit_method = -1;
+  for (int m = 0; m < GKYL_TIME_STEPPING_TYPE_COUNT; ++m) {
+    if (!(active & GKYL_TIME_STEPPING_TYPE_BIT(m))) {
+      continue;
+    }
+    const struct gk_time_stepper *stepper = gyrokinetic_tint_ops_get_stepper(m);
+    if (!stepper->step) {
+      gkyl_exit("An active operator group has no time stepper.");
+    }
+    int *selected = stepper->eval_type == GK_RHS_EVAL_RATE ? &explicit_method : &implicit_method;
+    if (*selected != -1) {
+      gkyl_exit("Only one explicit and one implicit method group are supported.");
+    }
+    *selected = m;
+  }
+
+  app->num_step_methods = 0;
+  if (inp->num_methods) {
+    uint64_t listed = 0;
+    for (int i = 0; i < inp->num_methods; ++i) {
+      enum gkyl_time_stepping_type method = inp->methods[i];
+      const struct gk_time_stepper *stepper = gyrokinetic_tint_ops_get_stepper(method);
+      if (!stepper || !stepper->step) {
+        gkyl_exit("Requested method has no time stepper.");
+      }
+      uint64_t bit = GKYL_TIME_STEPPING_TYPE_BIT(method);
+      if (listed & bit) {
+        gkyl_exit("Duplicate time-stepping method in the schedule.");
+      }
+      listed |= bit;
+      if (active & bit) {
+        app->step_methods[app->num_step_methods++] = stepper;
+      }
+    }
+    if (active & ~listed) {
+      gkyl_exit("The time-stepping schedule omits an active operator group.");
+    }
+  } else {
+    if (explicit_method >= 0) {
+      app->step_methods[app->num_step_methods++] =
+        gyrokinetic_tint_ops_get_stepper(explicit_method);
+    }
+    if (implicit_method >= 0) {
+      app->step_methods[app->num_step_methods++] =
+        gyrokinetic_tint_ops_get_stepper(implicit_method);
+    }
+  }
+  // Preserve identity-step bookkeeping when no operator contributes a rate.
+  if (!app->num_step_methods) {
+    app->step_methods[app->num_step_methods++] =
+      gyrokinetic_tint_ops_get_stepper(GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
+  }
+
+  if (app->num_step_methods == 2) {
+    if (app->step_methods[0]->eval_type != GK_RHS_EVAL_RATE ||
+        app->step_methods[1]->eval_type != GK_RHS_EVAL_RATE_EFFECTIVE ||
+        app->step_methods[1]->can_reduce_dt) {
+      gkyl_exit(
+        "Lie-Trotter requires an explicit method followed by a fixed-duration implicit method."
+      );
+    }
+    app->update_func = gyrokinetic_update_lie_trotter;
+  } else {
+    app->update_func = app->step_methods[0]->update;
+  }
+}
+
 void
 gyrokinetic_tint_ops_pre_process_step(
   gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_gyrokinetic_fdot_args *args

@@ -794,8 +794,8 @@ gk_species_radiation_init(
 
   gk_rhs_operator_init(
     &rad->rhs_op, rad, gks - app->species, gks->info.name, "gk_species_radiation",
-    gks->info.radiation.radiation_id, gks->info.radiation.time_stepping_type,
-    GK_TIME_EXPLICIT_METHODS, gk_species_radiation_eval
+    gks->info.radiation.radiation_id, gks->info.radiation.time_stepping_type, GK_RHS_EVAL_RATE,
+    gk_species_radiation_eval
   );
 }
 

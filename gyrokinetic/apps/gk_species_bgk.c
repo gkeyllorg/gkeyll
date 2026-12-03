@@ -365,7 +365,7 @@ gk_species_bgk_init(
   gk_rhs_operator_init(
     &bgk->rhs_op, bgk, gks - app->species, gks->info.name, "gk_species_bgk",
     bgk->collision_id == GKYL_BGK_COLLISIONS, gks->info.collisions.time_stepping_type,
-    GK_TIME_EXPLICIT_METHODS | GK_TIME_METHOD_BIT(GKYL_TIME_STEPPING_TYPE_IMPLICIT),
+    GK_RHS_EVAL_RATE | GK_RHS_EVAL_RATE_EFFECTIVE,
     gks->is_fluid || gks->info.collisions.not_in_dfdt ? NULL : gk_species_bgk_eval
   );
 }

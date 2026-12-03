@@ -11,7 +11,7 @@ gk_rhs_disabled(
 void
 gk_rhs_operator_init(
   struct gk_rhs_operator *op, void *ctx, int species_idx, const char *species_name,
-  const char *module_name, bool enabled, enum gkyl_time_stepping_type method, uint64_t supported,
+  const char *module_name, bool enabled, enum gkyl_time_stepping_type method, unsigned supported,
   void (*advance)(gkyl_gyrokinetic_app *, struct gk_rhs_operator *, const struct gkyl_gyrokinetic_fdot_args *, double, struct gkyl_array *)
 )
 {
@@ -23,17 +23,11 @@ gk_rhs_operator_init(
   if (!enabled) {
     return;
   }
-  if (method < 0 || method >= GKYL_TIME_STEPPING_TYPE_COUNT ||
-      !(supported & GK_TIME_METHOD_BIT(method))) {
-    const char *names[GKYL_TIME_STEPPING_TYPE_COUNT] = {
-      [GKYL_TIME_STEPPING_TYPE_RKSSP_3_3] = "RKSSP_3_3",
-      [GKYL_TIME_STEPPING_TYPE_IMPLICIT] = "IMPLICIT",
-      [GKYL_TIME_STEPPING_TYPE_RKC_2] = "RKC_2",
-      [GKYL_TIME_STEPPING_NONE] = "NONE",
-    };
-    const char *name = method >= 0 && method < GKYL_TIME_STEPPING_TYPE_COUNT && names[method] ?
-                         names[method] :
-                         "invalid";
+
+  const struct gk_time_stepper *stepper = gyrokinetic_tint_ops_get_stepper(method);
+
+  if (!stepper || !stepper->step || !(supported & stepper->eval_type)) {
+    const char *name = stepper ? gkyl_time_stepping_type_strs[method] : "invalid";
     char message[256];
     snprintf(
       message, sizeof message, "Species '%s': %s does not support time-stepping method %s (%d).",
@@ -43,7 +37,7 @@ gk_rhs_operator_init(
   }
   // A NULL callback keeps the module available for moments without contributing to df/dt.
   if (advance) {
-    op->methods = GK_TIME_METHOD_BIT(method);
+    op->methods = GKYL_TIME_STEPPING_TYPE_BIT(method);
     op->advance[method] = advance;
   }
 }
@@ -58,7 +52,7 @@ gk_rhs_operator_advance(
   // Run only callbacks belonging to both the requested groups and this operator.
   uint64_t selected = methods & op->methods;
   for (int method = 0; method < GKYL_TIME_STEPPING_TYPE_COUNT; ++method) {
-    if (selected & GK_TIME_METHOD_BIT(method)) {
+    if (selected & GKYL_TIME_STEPPING_TYPE_BIT(method)) {
       op->advance[method](app, op, args, dt, cflrate);
     }
   }
@@ -97,7 +91,8 @@ gk_rhs_init(gkyl_gyrokinetic_app *app)
     for (int m = 0; m < GKYL_TIME_STEPPING_TYPE_COUNT; ++m) {
       gks->cflrate_method[m] = NULL;
       if (!gks->info.is_static && !gks->is_fluid &&
-          (gks->rhs_methods & GK_TIME_EXPLICIT_METHODS & GK_TIME_METHOD_BIT(m))) {
+          (gks->rhs_methods & GKYL_TIME_STEPPING_TYPE_BIT(m)) &&
+          gyrokinetic_tint_ops_get_stepper(m)->eval_type == GK_RHS_EVAL_RATE) {
         gks->cflrate_method[m] = mkarr(app->use_gpu, 1, gks->local_ext.volume);
       }
     }
@@ -122,8 +117,8 @@ gk_rhs_init(gkyl_gyrokinetic_app *app)
     }
     for (int m = 0; m < GKYL_TIME_STEPPING_TYPE_COUNT; ++m) {
       gkns->cflrate_method[m] = NULL;
-      if (!gkns->info.is_static &&
-          (gkns->rhs_methods & GK_TIME_EXPLICIT_METHODS & GK_TIME_METHOD_BIT(m))) {
+      if (!gkns->info.is_static && (gkns->rhs_methods & GKYL_TIME_STEPPING_TYPE_BIT(m)) &&
+          gyrokinetic_tint_ops_get_stepper(m)->eval_type == GK_RHS_EVAL_RATE) {
         gkns->cflrate_method[m] = mkarr(app->use_gpu, 1, gkns->local_ext.volume);
       }
     }

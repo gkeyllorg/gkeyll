@@ -208,7 +208,7 @@ gk_species_anomalous_diff_init(
   gk_rhs_operator_init(
     &gkad->rhs_op, gkad, gks - app->species, gks->info.name, "gk_species_anomalous_diff",
     gks->info.anomalous_diffusion.anomalous_diff_id,
-    gks->info.anomalous_diffusion.time_stepping_type, GK_TIME_EXPLICIT_METHODS,
+    gks->info.anomalous_diffusion.time_stepping_type, GK_RHS_EVAL_RATE,
     gk_species_anomalous_diff_eval
   );
 }

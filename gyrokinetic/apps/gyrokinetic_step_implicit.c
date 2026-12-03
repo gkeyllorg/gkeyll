@@ -1,8 +1,8 @@
 #include <gkyl_gyrokinetic_priv.h>
 
-// Apply native implicit effective rates using the prescribed substep duration.
-void
-gyrokinetic_step_implicit(gkyl_gyrokinetic_app *app, double dt)
+// Apply implicit effective rates using the prescribed substep duration.
+struct gkyl_update_status
+gyrokinetic_step_implicit(gkyl_gyrokinetic_app *app, double tcurr, double dt)
 {
   const int ns = app->num_species;
   const int neuts = app->num_neut_species;
@@ -33,7 +33,7 @@ gyrokinetic_step_implicit(gkyl_gyrokinetic_app *app, double dt)
   }
 
   // Compute effective rates from implicit terms using the prescribed substep duration.
-  gyrokinetic_dfdt(app, app->tcurr, dt, fdot_args, GKYL_TIME_STEPPING_TYPE_IMPLICIT);
+  gyrokinetic_dfdt(app, tcurr, dt, fdot_args, GKYL_TIME_STEPPING_TYPE_IMPLICIT);
 
   // Apply effective rates with exactly the timestep used to construct them.
   gyrokinetic_tint_ops_step_f(app, dt, fdot_args);
@@ -53,4 +53,5 @@ gyrokinetic_step_implicit(gkyl_gyrokinetic_app *app, double dt)
     fout_neut[i] = gkns->f;
     smom_out_neut[i] = gkns->step_moms.f;
   }
+  return (struct gkyl_update_status){.success = true, .dt_actual = dt, .dt_suggested = dt};
 }

@@ -518,7 +518,7 @@ gk_species_react_init(
 
   gk_rhs_operator_init(
     &react->rhs_op, react, gks - app->species, gks->info.name, "gk_species_react", react->num_react,
-    inp.time_stepping_type, GK_TIME_EXPLICIT_METHODS, gk_species_react_eval
+    inp.time_stepping_type, GK_RHS_EVAL_RATE, gk_species_react_eval
   );
 }
 

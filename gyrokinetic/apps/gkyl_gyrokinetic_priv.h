@@ -232,11 +232,22 @@ struct gk_rhs_operator {
   );
 };
 
-// Convert a time-stepping method enum value to its selection-mask bit.
-#define GK_TIME_METHOD_BIT(method) (UINT64_C(1) << (method))
+// Operator evaluation conventions, also used as supported-evaluation mask bits.
+enum gk_rhs_eval_type {
+  GK_RHS_EVAL_RATE = 1 << 0, // Rate R=df/dt.
+  GK_RHS_EVAL_RATE_EFFECTIVE = 1 << 1 // Rate R=(f_new-f_in)/dt for implicit step f_new=f_in+dt*R.
+};
 
-// Mask of currently supported explicit methods evaluated together by gyrokinetic_dfdt.
-#define GK_TIME_EXPLICIT_METHODS (GK_TIME_METHOD_BIT(GKYL_TIME_STEPPING_TYPE_RKSSP_3_3))
+struct gk_time_stepper {
+  enum gk_rhs_eval_type eval_type; // Rate convention required by this method.
+  bool can_reduce_dt; // Whether the substep may shorten the requested duration.
+  struct gkyl_update_status (*step)(
+    gkyl_gyrokinetic_app *, double tcurr, double dt
+  ); // Substep function pointer.
+  struct gkyl_update_status (*update)(
+    gkyl_gyrokinetic_app *, double dt
+  ); // Whole-step function pointer.
+};
 
 // Forward declare species struct.
 struct gk_species;
@@ -1924,6 +1935,10 @@ struct gkyl_gyrokinetic_app {
   struct gkyl_array *ps_delta_m0_elcs; // Number density of the total elc positivity shift.
   void (*post_pos_quasineut_func)(gkyl_gyrokinetic_app *app, struct gkyl_array *fout[]);
 
+  int num_step_methods; // Number of active methods.
+  const struct gk_time_stepper
+    *step_methods[GKYL_TIME_STEPPING_MAX_NUM_METHODS]; // Ordered active methods.
+
   // pointer to function that takes a single-step of simulation
   struct gkyl_update_status (*update_func)(gkyl_gyrokinetic_app *app, double dt0);
 
@@ -2410,12 +2425,12 @@ void gk_rhs_init(gkyl_gyrokinetic_app *app);
  * @param module_name Module name for errors.
  * @param enabled Whether the physics module is enabled.
  * @param method Requested method.
- * @param supported Supported method mask.
+ * @param supported Supported operator-evaluation mask.
  * @param advance Evaluation callback; NULL for moment-only modules.
  */
 void gk_rhs_operator_init(
   struct gk_rhs_operator *op, void *ctx, int species_idx, const char *species_name,
-  const char *module_name, bool enabled, enum gkyl_time_stepping_type method, uint64_t supported,
+  const char *module_name, bool enabled, enum gkyl_time_stepping_type method, unsigned supported,
   void (*advance)(gkyl_gyrokinetic_app *, struct gk_rhs_operator *, const struct gkyl_gyrokinetic_fdot_args *, double, struct gkyl_array *)
 );
 
@@ -5250,6 +5265,25 @@ void gk_eirene_release(gkyl_gyrokinetic_app *app, struct gk_eirene *eirene);
 /** Time stepping API */
 
 /**
+ * Look up method capabilities without searching or allocating.
+ *
+ * @param method Method to look up.
+ * @return Descriptor, or NULL for an invalid enum. Reserved methods have NULL callbacks.
+ */
+const struct gk_time_stepper *gyrokinetic_tint_ops_get_stepper(enum gkyl_time_stepping_type method);
+
+/**
+ * Validate the schedule (of time integration methods) and select substep and
+ * whole-step function pointers.
+ *
+ * @param app App with all operator method masks initialized.
+ * @param inp Requested splitting method and ordered method list.
+ */
+void gyrokinetic_tint_ops_init(
+  gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinetic_time_integ *inp
+);
+
+/**
  * Operations called once before the first substep or stage, not on step failure retries.
  * Adapt sources using accepted rates, then zero whole-step moment integrals.
  * This does not prepare the field or BCs or change accepted rates.
@@ -5361,8 +5395,8 @@ void gyrokinetic_calc_field_and_apply_bc(
 );
 
 /**
- * Evaluate the selected native method and return its rank-local timestep bound.
- * Native implicit BGK returns dt-dependent effective rates, not an ordinary derivative.
+ * Evaluate the selected method and return its rank-local timestep bound.
+ * Implicit BGK returns dt-dependent effective rates, not an ordinary derivative.
  * This function does not advance the supplied states.
  * The caller must prepare the app-owned field and input boundary data for the
  * supplied state at tcurr, using gyrokinetic_calc_field_and_apply_bc (or its
@@ -5370,10 +5404,10 @@ void gyrokinetic_calc_field_and_apply_bc(
  *
  * @param app Gyrokinetic app.
  * @param tcurr Current simulation time.
- * @param dt Substep duration, used only for native implicit BGK.
+ * @param dt Substep duration, used only for implicit BGK.
  * @param fdot_args Borrowed input states and output rate/stepped-moment arrays.
- * @param method Native method whose operators are selected.
- * @return Rank-local CFL timestep estimate, or DBL_MAX for native implicit BGK.
+ * @param method Method whose operators are selected.
+ * @return Rank-local CFL timestep estimate, or DBL_MAX for implicit BGK.
  */
 double gyrokinetic_dfdt(
   gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *fdot_args,
@@ -5419,7 +5453,7 @@ void gyrokinetic_rhs(
 double gyrokinetic_tint_ops_dt_reduce(gkyl_gyrokinetic_app *app, double dt_local);
 
 /**
- * Select the timestep using the global bound and the native 1% tolerance.
+ * Select the timestep using the global bound and tolerance.
  *
  * @param dt_requested Requested positive timestep.
  * @param dt_bound Global timestep bound.
@@ -5443,7 +5477,7 @@ void gyrokinetic_tint_ops_step_f(
 
 /**
  * Advance the selected operators with forward Euler using the global CFL bound
- * and native timestep tolerance. The input field and BCs must be prepared.
+ * and timestep tolerance. The input field and BCs must be prepared.
  *
  * @param app Gyrokinetic app.
  * @param tcurr Input-state time.
@@ -5464,10 +5498,13 @@ void gyrokinetic_tint_ops_forward_euler(
  * must prepare the completed substep before consuming it.
  *
  * @param app Gyrokinetic app, with the substep's initial field and BCs prepared.
+ * @param tcurr Substep initial time.
  * @param dt0 Requested substep duration.
  * @return Actual and suggested timesteps and success status.
  */
-struct gkyl_update_status gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0);
+struct gkyl_update_status gyrokinetic_step_ssp_rk3(
+  gkyl_gyrokinetic_app *app, double tcurr, double dt0
+);
 
 /**
  * Take time-step using the RK3 method. Also sets the status object
@@ -5480,18 +5517,52 @@ struct gkyl_update_status gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, do
 struct gkyl_update_status gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0);
 
 /**
- * Apply native implicit effective rates, carrying moment integrals through the substep.
+ * Apply implicit effective rates, carrying moment integrals through the substep.
  * Copies all outputs to app-owned state. The caller prepares the constrained
  * final state and owns diagnostics and accepted-rate publication.
  *
- * @param app Gyrokinetic app.
+ * @param app Gyrokinetic app with initial field and BCs prepared.
+ * @param tcurr Substep initial time.
  * @param dt Prescribed positive substep duration; no timestep reduction is performed.
+ * @return Successful status with actual and suggested durations equal to dt.
  */
-void gyrokinetic_step_implicit(gkyl_gyrokinetic_app *app, double dt);
+struct gkyl_update_status gyrokinetic_step_implicit(
+  gkyl_gyrokinetic_app *app, double tcurr, double dt
+);
 
 /**
- * Advance a first-order Lie-Trotter step: SSP-RK3 followed by the native implicit
- * update, both using the timestep accepted by SSP-RK3.
+ * Advance an SSP RK2 substep with the same preparation and retry contract as RK3.
+ *
+ * @param app App with initial field and BCs prepared.
+ * @param tcurr Substep initial time.
+ * @param dt0 Requested substep duration.
+ * @return Actual and suggested timesteps and success status.
+ */
+struct gkyl_update_status gyrokinetic_step_ssp_rk2(
+  gkyl_gyrokinetic_app *app, double tcurr, double dt0
+);
+
+/**
+ * Advance a complete SSP RK2 step, including whole-step bookkeeping.
+ *
+ * @param app Gyrokinetic app.
+ * @param dt0 Requested timestep.
+ * @return Actual and suggested timesteps and success status.
+ */
+struct gkyl_update_status gyrokinetic_update_ssp_rk2(gkyl_gyrokinetic_app *app, double dt0);
+
+/**
+ * Advance a complete implicit step, including whole-step bookkeeping.
+ *
+ * @param app Gyrokinetic app.
+ * @param dt Requested positive timestep, accepted without reduction.
+ * @return Successful status with actual and suggested durations equal to dt.
+ */
+struct gkyl_update_status gyrokinetic_update_implicit(gkyl_gyrokinetic_app *app, double dt);
+
+/**
+ * Advance a first-order Lie-Trotter step using the configured callbacks,
+ * both using the timestep accepted by the explicit substep.
  *
  * @param app Gyrokinetic app.
  * @param dt0 Requested timestep.

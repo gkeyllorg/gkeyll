@@ -360,8 +360,8 @@ gk_species_collisionless_init(
 
   gk_rhs_operator_init(
     &gkcls->rhs_op, gkcls, gks - app->species, gks->info.name, "gk_species_collisionless",
-    gks->info.collisionless.type, gks->info.collisionless.time_stepping_type,
-    GK_TIME_EXPLICIT_METHODS, gks->is_fluid ? NULL : gk_species_collisionless_eval
+    gks->info.collisionless.type, gks->info.collisionless.time_stepping_type, GK_RHS_EVAL_RATE,
+    gks->is_fluid ? NULL : gk_species_collisionless_eval
   );
 }
 

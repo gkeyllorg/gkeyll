@@ -56,9 +56,16 @@ static const struct gkyl_str_int_pair position_map_type[] = {
 // Operator time-stepping method -> enum map.
 static const struct gkyl_str_int_pair gk_time_stepping_type[] = {
   {"RKSSP_3_3", GKYL_TIME_STEPPING_TYPE_RKSSP_3_3},
+  {"RKSSP_2_2", GKYL_TIME_STEPPING_TYPE_RKSSP_2_2},
   {"Implicit", GKYL_TIME_STEPPING_TYPE_IMPLICIT},
-  {"RKC_2", GKYL_TIME_STEPPING_TYPE_RKC_2},
   {"None", GKYL_TIME_STEPPING_NONE},
+  {NULL, 0}
+};
+
+// Native splitting schemes; reserved entries are rejected during app initialization.
+static const struct gkyl_str_int_pair gk_op_splitting_method[] = {
+  {"LieTrotter", GKYL_OP_SPLITTING_LIE_TROTTER},
+  {"Strang_2_2_2", GKYL_OP_SPLITTING_STRANG_2_2_2},
   {NULL, 0}
 };
 
@@ -1659,10 +1666,75 @@ gk_parse_script_cli(struct gkyl_tool_args *acv)
   return cli;
 }
 
+// Read enum-valued input without accepting strings, fractions, or truncating large values.
+static int
+gk_time_enum(lua_State *L, int idx, int count, const char *name)
+{
+  if (lua_type(L, idx) != LUA_TNUMBER) {
+    luaL_error(L, "%s must be an integer enum value", name);
+  }
+  double value = lua_tonumber(L, idx);
+  if (!gkyl_is_dfinite(value) || value < 0 || value >= count || value != (int)value) {
+    luaL_error(L, "Invalid %s enum value", name);
+  }
+  return (int)value;
+}
+
+// Parse the optional schedule before allocating the app wrapper.
+static struct gkyl_gyrokinetic_time_integ
+gk_time_stepping_from_lua(lua_State *L)
+{
+  struct gkyl_gyrokinetic_time_integ inp = {0};
+  lua_getfield(L, -1, "timeIntegration");
+  if (lua_isnil(L, -1)) {
+    lua_pop(L, 1);
+    return inp;
+  }
+  if (!lua_istable(L, -1)) {
+    luaL_error(L, "timeIntegration must be a table");
+  }
+  lua_getfield(L, -1, "splittingMethod");
+  if (!lua_isnil(L, -1)) {
+    inp.splitting_method = gk_time_enum(L, -1, GKYL_OP_SPLITTING_COUNT, "splittingMethod");
+  }
+  lua_pop(L, 1);
+  lua_getfield(L, -1, "methods");
+  if (!lua_isnil(L, -1)) {
+    if (!lua_istable(L, -1)) {
+      luaL_error(L, "timeIntegration.methods must be an array");
+    }
+    size_t num = lua_objlen(L, -1);
+    if (num > GKYL_TIME_STEPPING_TYPE_COUNT) {
+      luaL_error(L, "Too many time-stepping methods");
+    }
+    inp.num_methods = num;
+    // Reject sparse/non-array keys rather than silently ignoring requested methods.
+    lua_pushnil(L);
+    while (lua_next(L, -2)) {
+      if (lua_type(L, -2) != LUA_TNUMBER) {
+        luaL_error(L, "Method list keys must be consecutive integers");
+      }
+      double key = lua_tonumber(L, -2);
+      if (!gkyl_is_dfinite(key) || key < 1 || key > num || key != (int)key) {
+        luaL_error(L, "Method list keys must be consecutive integers");
+      }
+      lua_pop(L, 1);
+    }
+    for (int i = 0; i < inp.num_methods; ++i) {
+      lua_rawgeti(L, -1, i + 1);
+      inp.methods[i] = gk_time_enum(L, -1, GKYL_TIME_STEPPING_TYPE_COUNT, "time-stepping method");
+      lua_pop(L, 1);
+    }
+  }
+  lua_pop(L, 2);
+  return inp;
+}
+
 // Create top-level App object.
 static int
 gk_app_new(lua_State *L)
 {
+  struct gkyl_gyrokinetic_time_integ time_stepping = gk_time_stepping_from_lua(L);
   struct gyrokinetic_app_lw *app_lw = gkyl_malloc(sizeof(*app_lw));
 
   // The output prefix to use is stored in the global
@@ -1686,7 +1758,7 @@ gk_app_new(lua_State *L)
   app_lw->dt_failure_tol = glua_tbl_get_number(L, "dtFailureTol", 1.0e-4);
   app_lw->num_failures_max = glua_tbl_get_integer(L, "numFailuresMax", 20);
 
-  struct gkyl_gk gk = {}; // Input table for app.
+  struct gkyl_gk gk = {.time_stepping = time_stepping}; // Input table for app.
 
   strcpy(gk.name, sim_name);
 
@@ -2858,6 +2930,7 @@ gkyl_gyrokinetic_lw_openlibs(lua_State *L)
   gkyl_register_gyrokinetic_geometry_types(L);
   gkyl_register_gyrokinetic_position_map_types(L);
   register_types(L, gk_time_stepping_type, "TimeStepping");
+  register_types(L, gk_op_splitting_method, "OpSplitting");
   gkyl_register_gyrokinetic_collisionless_types(L);
   register_types(L, gk_species_scaling_type, "GKSpeciesScaling");
   gkyl_register_gyrokinetic_field_types(L);

@@ -385,7 +385,7 @@ gk_neut_species_react_init(
 
   gk_rhs_operator_init(
     &react->rhs_op, react, gkns - app->neut_species, gkns->info.name, "gk_neut_species_react",
-    react->num_react, inp.time_stepping_type, GK_TIME_EXPLICIT_METHODS, gk_neut_species_react_eval
+    react->num_react, inp.time_stepping_type, GK_RHS_EVAL_RATE, gk_neut_species_react_eval
   );
 }
 

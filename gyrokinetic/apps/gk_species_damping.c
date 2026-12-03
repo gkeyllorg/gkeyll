@@ -143,7 +143,7 @@ gk_species_damping_init(
 
   gk_rhs_operator_init(
     &damp->rhs_op, damp, gks - app->species, gks->info.name, "gk_species_damping",
-    gks->info.damping.type, gks->info.damping.time_stepping_type, GK_TIME_EXPLICIT_METHODS,
+    gks->info.damping.type, gks->info.damping.time_stepping_type, GK_RHS_EVAL_RATE,
     gk_species_damping_eval
   );
 }

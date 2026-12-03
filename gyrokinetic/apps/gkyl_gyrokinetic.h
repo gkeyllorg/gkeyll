@@ -665,6 +665,13 @@ struct gkyl_gyrokinetic_metadata_inp {
   int num_attributes; // Number of attributes.
 };
 
+// Ordered time integration method groups; operator inputs determine group membership.
+struct gkyl_gyrokinetic_time_integ {
+  enum gkyl_op_splitting_method splitting_method; // Default: Lie-Trotter.
+  int num_methods; // Zero selects the active explicit method, then implicit.
+  enum gkyl_time_stepping_type methods[GKYL_TIME_STEPPING_TYPE_COUNT]; // Ordered unique methods.
+};
+
 // Top-level app parameters
 struct gkyl_gk {
   char name[128]; // Name of app: used as output prefix. Should not end in _b#.
@@ -676,6 +683,8 @@ struct gkyl_gk {
   enum gkyl_basis_type basis_type; // Type of basis functions to use.
 
   struct gkyl_gyrokinetic_geometry geometry; // Geometry input struct.
+
+  struct gkyl_gyrokinetic_time_integ time_stepping; // Time-stepping configuration.
 
   double cfl_frac; // CFL fraction to use (default 1.0).
   double cfl_frac_omegaH; // CFL fraction used for the omega_H dt (default 1.0).

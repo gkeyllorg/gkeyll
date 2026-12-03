@@ -499,8 +499,7 @@ gk_species_lbo_init(
   gk_rhs_operator_init(
     &lbo->rhs_op, lbo, gks - app->species, gks->info.name, "gk_species_lbo",
     lbo->collision_id == GKYL_LBO_COLLISIONS, gks->info.collisions.time_stepping_type,
-    GK_TIME_EXPLICIT_METHODS,
-    gks->is_fluid || gks->info.collisions.not_in_dfdt ? NULL : gk_species_lbo_eval
+    GK_RHS_EVAL_RATE, gks->is_fluid || gks->info.collisions.not_in_dfdt ? NULL : gk_species_lbo_eval
   );
 }
 

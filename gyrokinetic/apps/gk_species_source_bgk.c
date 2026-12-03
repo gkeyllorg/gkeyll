@@ -718,7 +718,7 @@ gk_species_source_bgk_init(
     &src->rhs_op, src, gks - app->species, gks->info.name, "gk_species_source_bgk",
     src->source_bgk_id,
     src == &gks->bgk_src ? gks->info.source_bgk.time_stepping_type : src->time_stepping_type,
-    GK_TIME_EXPLICIT_METHODS, gk_species_source_bgk_eval
+    GK_RHS_EVAL_RATE, gk_species_source_bgk_eval
   );
 }
 
