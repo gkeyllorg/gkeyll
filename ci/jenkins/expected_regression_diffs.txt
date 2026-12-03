@@ -116,3 +116,20 @@ gyrokinetic/creg/rt_gk_mirror_boltz_elc_poa_1x2v_p1   # main's non-deterministic
 gyrokinetic/creg/rt_gk_wham_kinetic_poa_1x2v_p1   # main's non-deterministic GPU operators
 gyrokinetic/creg/rt_gk_mirror_boltz_elc_poa_2x2v_p1   # main's non-deterministic GPU operators
 pkpm/creg/rt_pkpm_mom_beach_p2   # main's non-deterministic GPU operators
+gyrokinetic/creg/rt_gk_multib_sheath_1x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
+gyrokinetic/creg/rt_gk_ltx_boltz_elc_1x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
+gyrokinetic/creg/rt_gk_tcv_core_3x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
+gyrokinetic/creg/rt_gk_multib_step_sol_1x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
+gyrokinetic/creg/rt_gk_ion_sound_1x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
+gyrokinetic/creg/rt_gk_leaky_bag_boltz_sheath_nux_center_1x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
+gyrokinetic/creg/rt_gk_wham_boltz_elc_2x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
+gyrokinetic/creg/rt_gk_tcv_iwl_adapt_source_3x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
+gyrokinetic/creg/rt_gk_leaky_bag_boltz_sheath_nux_edge_1x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
+gyrokinetic/creg/rt_gk_sheath_flr_2x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
+gyrokinetic/creg/rt_gk_helical_3x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
+gyrokinetic/creg/rt_gk_multib_step_2x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
+gyrokinetic/creg/rt_gk_helical_2x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
+gyrokinetic/creg/rt_gk_leaky_bag_boltz_sheath_ux_stretch_1x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
+gyrokinetic/creg/rt_gk_lbo_relax_nonuniformv_1x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
+gyrokinetic/creg/rt_gk_mirror_kinetic_elc_1x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
+gyrokinetic/creg/rt_gk_leaky_bag_boltz_sheath_1x2v_p1   # Change bflux precision, adapt src step 1, 1x GK kernels + Boltzmann
