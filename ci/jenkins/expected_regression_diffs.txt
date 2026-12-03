@@ -19,8 +19,16 @@
 # Example:
 # gyrokinetic/rt_gk_ion_sound_1x2v_p1   # updated collision-operator normalization
 
-gyrokinetic/rt_gk_cbc_adiabatic_3x2v_p1 # The BGK buffer region is now corrected
-gyrokinetic/rt_gk_cbc_adiabatic_num_3x2v_p1 # The BGK buffer region is now corrected
-gyrokinetic/rt_gk_tcv_iwl_adapt_source_num_3x2v_p1 # Add a elc density perturbation along y in the IC to initiate a small ExB flux.
-gyrokinetic/rt_gk_tcv_core_3x2v_p1 # Add a elc density perturbation along y in the IC to initiate a small ExB flux.
-gyrokinetic/rt_gk_tcv_sol_3x2v_p1 # Add a elc density perturbation along y in the IC to initiate a small ExB flux.
+# The BGK buffer region is now corrected
+gyrokinetic/rt_gk_cbc_adiabatic_3x2v_p1
+gyrokinetic/rt_gk_cbc_adiabatic_num_3x2v_p1
+
+ # Add a elc density perturbation along y in the IC to initiate a small ExB flux.
+gyrokinetic/rt_gk_tcv_iwl_adapt_source_num_3x2v_p1
+gyrokinetic/rt_gk_tcv_core_3x2v_p1
+gyrokinetic/rt_gk_tcv_sol_3x2v_p1
+
+# Flux is applied on TSBC now, this change the result of all TSBC using reg tests.
+gyrokinetic/rt_gk_d3d_iwl_3x2v_p1.c
+gyrokinetic/rt_gk_tcv_iwl_adapt_source_3x2v_p1 
+gyrokinetic/rt_gk_ltx_iwl_num_miller_3x2v_p1.c
