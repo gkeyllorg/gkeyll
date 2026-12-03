@@ -13,11 +13,11 @@
 -- Exact solution at t = 0.3: shock at x = 0.787, contact at 0.627, post-shock lab-frame density
 -- 0.2249, velocity 0.4243.
 -- Measured at t = 0.3 from frame 1: the post-shock lab-frame density and velocity (M0 and M1x/M0 at
--- x = 0.707, midway between the exact contact and shock) are 0.2247 and 0.4247, and the shock, where
--- M0 crosses the midpoint between that density and the upstream 0.125, sits at x = 0.789; the L1
--- error of the M0 cell averages against the exact solution is 0.43%. Over the run the integrated
--- energy int gamma f changes by 4.2e-5 and M0 by 5.9e-5, all in the first two steps (t = 0.0013 and
--- 0.0026), where the correction does not converge; it drops one cell at the second.
+-- x = 0.707, midway between the exact contact and shock) are 0.2247 and 0.4247, and the shock,
+-- where M0 crosses the midpoint between that density and the upstream 0.125, sits at x = 0.789; the
+-- L1 error of the M0 cell averages against the exact solution is 0.43%. Over the run M0 and the
+-- integrated energy int gamma f change by less than 5e-13, and the correction converges at every
+-- step with no cell dropped.
 -- The DG fluid test rt_dg_sr_euler_sodshock_synge_1v_1x (p = 1, 400 cells) gives rho = 0.2037 and
 -- v = 0.4243 on the post-shock plateau (exact 0.2036 and 0.4243) and an L1 error of D of 0.30%.
 --
@@ -46,7 +46,7 @@ vx_lin = 2.0 * vt -- Velocity map: cell size at the origin relative to a uniform
 poly_order = 1 -- Polynomial order.
 basis_type = "tensor" -- Basis function set.
 time_stepper = "rk3" -- Time integrator.
-cfl_frac = 1.0 -- CFL coefficient.
+cfl_frac = 0.6 -- CFL coefficient.
 
 t_end = 0.3 -- Final simulation time.
 num_frames = 1 -- Number of output frames.
