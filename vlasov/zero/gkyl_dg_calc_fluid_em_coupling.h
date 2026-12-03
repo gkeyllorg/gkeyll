@@ -10,8 +10,7 @@ typedef struct gkyl_dg_calc_fluid_em_coupling gkyl_dg_calc_fluid_em_coupling;
 // Input packaged as a struct
 struct gkyl_dg_calc_fluid_em_coupling_inp {
   const struct gkyl_basis *conf_basis; // Configuration-space basis functions (p=1).
-  const struct gkyl_range
-    *mem_range; // Configuration-space range that sets the size of the batched solve.
+  const struct gkyl_range *conf_range; // Configuration-space range of the update.
   int num_species; // Number of fluid species in the update.
   const double *qbym; // Charge/mass of each fluid species (num_species values).
   // Whether the state of each species carries an energy, [rho, rho u, E] (num_species values);
@@ -27,8 +26,9 @@ struct gkyl_dg_calc_fluid_em_coupling_inp {
 /**
  * Create new updater for the locally implicit (time-centered) fluid-Maxwell source update
  * of p=1 DG fluids with state [rho, rho u, (E)], solved at each of the 2^cdim
- * Gauss-Legendre nodes of each cell (one linear system per node; Wang et al. JCP 2020 in the
- * unknowns [Mbar_s, epsilon0 Ebar]), with a resistive layer dE/dt = -sigma E (sigma >= 0):
+ * Gauss-Legendre nodes of each cell (one linear system per node, solved directly; Wang et al.
+ * JCP 2020 in the unknowns [Mbar_s, epsilon0 Ebar]), with a resistive layer dE/dt = -sigma E
+ * (sigma >= 0):
  *
  *   Mbar_s - dt/2 q_s/m_s (rho_s Ebar + Mbar_s x B^n) = M_s^n + dt/2 (q_s/m_s rho_s E_ext + rho_s a_s)
  *   epsilon0 Ebar + dt phi2 sum_s q_s/m_s Mbar_s = epsilon0 phi E^n - dt phi2 J_app

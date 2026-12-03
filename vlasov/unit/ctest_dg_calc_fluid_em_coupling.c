@@ -18,6 +18,11 @@
 //     is steady; with the varying state (two species, 1x, 2x, 3x) the nodal energy changes by the
 //     external work minus eps0 sigma int |E|^2 dt; sigma = 0 gives bitwise the result without a
 //     layer, and sigma dt = 1e-13 agrees with it to round-off.
+//   * direct solve of a node (fluid_em_coupling_node_solve) with one to three species, omega_p dt
+//     and Omega dt from 1e-3 to 1e3, B = 0, a static field and a resistive layer: the residuals of
+//     the momentum equations and of Ampere's law are at round-off of the largest term of each
+//     equation, and without external terms and layer the quadratic invariant is conserved to
+//     round-off (the momenta do not lose accuracy where omega_p dt >> 1).
 #include <math.h>
 #include <string.h>
 
@@ -119,7 +124,7 @@ test_static_E_push(int cdim)
   struct gkyl_dg_calc_fluid_em_coupling *up =
     gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
       .conf_basis = &s.basis,
-      .mem_range = &s.local,
+      .conf_range = &s.local,
       .num_species = 1,
       .qbym = qbym,
       .epsilon0 = eps0,
@@ -171,7 +176,7 @@ plasma_oscillation(double dt, double t_end)
   struct gkyl_dg_calc_fluid_em_coupling *up =
     gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
       .conf_basis = &s.basis,
-      .mem_range = &s.local,
+      .conf_range = &s.local,
       .num_species = 1,
       .qbym = qbym,
       .epsilon0 = eps0,
@@ -229,7 +234,7 @@ test_cyclotron()
   struct gkyl_dg_calc_fluid_em_coupling *up =
     gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
       .conf_basis = &s.basis,
-      .mem_range = &s.local,
+      .conf_range = &s.local,
       .num_species = 1,
       .qbym = qbym,
       .epsilon0 = eps0,
@@ -365,7 +370,7 @@ test_varying(int cdim)
   struct gkyl_dg_calc_fluid_em_coupling *up =
     gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
       .conf_basis = &s.basis,
-      .mem_range = &s.local,
+      .conf_range = &s.local,
       .num_species = 2,
       .qbym = qbym,
       .epsilon0 = eps0,
@@ -534,7 +539,7 @@ test_no_energy(int cdim)
   struct gkyl_dg_calc_fluid_em_coupling *up_ref =
     gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
       .conf_basis = &s_ref.basis,
-      .mem_range = &s_ref.local,
+      .conf_range = &s_ref.local,
       .num_species = 2,
       .qbym = qbym,
       .epsilon0 = eps0,
@@ -544,7 +549,7 @@ test_no_energy(int cdim)
   struct gkyl_dg_calc_fluid_em_coupling *up_iso =
     gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
       .conf_basis = &s_iso.basis,
-      .mem_range = &s_iso.local,
+      .conf_range = &s_iso.local,
       .num_species = 2,
       .qbym = qbym,
       .has_energy = has_energy,
@@ -672,7 +677,7 @@ test_resistive_layer(double dt)
   struct gkyl_dg_calc_fluid_em_coupling *up =
     gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
       .conf_basis = &s.basis,
-      .mem_range = &s.local,
+      .conf_range = &s.local,
       .num_species = 1,
       .qbym = qbym,
       .epsilon0 = eps0,
@@ -763,7 +768,7 @@ test_resistive_balance(double dt)
   struct gkyl_dg_calc_fluid_em_coupling *up =
     gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
       .conf_basis = &s.basis,
-      .mem_range = &s.local,
+      .conf_range = &s.local,
       .num_species = 1,
       .qbym = qbym,
       .epsilon0 = eps0,
@@ -853,7 +858,7 @@ test_resistive_energy(int cdim, double scale)
   struct gkyl_dg_calc_fluid_em_coupling *up =
     gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
       .conf_basis = &s.basis,
-      .mem_range = &s.local,
+      .conf_range = &s.local,
       .num_species = 2,
       .qbym = qbym,
       .epsilon0 = eps0,
@@ -947,7 +952,7 @@ test_resistive_null(void)
   struct gkyl_dg_calc_fluid_em_coupling *up =
     gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
       .conf_basis = &s0.basis,
-      .mem_range = &s0.local,
+      .conf_range = &s0.local,
       .num_species = 2,
       .qbym = qbym,
       .epsilon0 = eps0,
@@ -1043,6 +1048,115 @@ test_resistive_energy_stiff()
   test_resistive_energy(2, 20.0);
 }
 
+// Deterministic pseudo-random number in (-1, 1).
+static double
+node_rand(unsigned *seed)
+{
+  *seed = *seed * 1664525u + 1013904223u;
+  return 2.0 * ((*seed >> 8) / 16777216.0) - 1.0;
+}
+
+// The direct solve of a node over stiff and non-stiff regimes. With the midpoint values
+// Mbar = (M^{n+1} + M^n)/2 and Ebar = (E^{n+1} + (phi^2/phi2 - g2) E^n) phi2/phi recovered from
+// the result, the residuals of
+//   Mbar_s - h_s (rho_s Ebar + Mbar_s x B) = M_s^n + dt/2 rho_s (qbym_s E_ext + a_s),
+//   eps0 Ebar + dt phi2 sum_s qbym_s Mbar_s = eps0 phi E^n - dt phi2 J_app
+// (no sum for a static field) are compared with the largest term of each equation. Without
+// external terms and layer, sum_s |M_s|^2/(2 rho_s) + eps0 |E|^2/2 is conserved.
+static void
+test_node_solve(void)
+{
+  double freq_dt[4] = {1.0e-3, 1.0, 30.0, 1.0e3}, layer_x[3] = {0.0, 0.7, 50.0};
+  double qbym[3] = {-1836.0, 1.0, 0.0625}, eps0 = 1.3, dt = 0.37;
+  unsigned seed = 2026u;
+  double max_mom = 0.0, max_amp = 0.0, max_inv = 0.0;
+  for (int ns = 1; ns <= 3; ++ns) {
+    for (int iw = 0; iw < 4; ++iw) {
+      for (int ic = -1; ic < 4; ++ic) { // -1: B = 0
+        for (int is_static = 0; is_static < 2; ++is_static) {
+          for (int ix = 0; ix < 4; ++ix) { // 3: no external terms, no layer (invariant)
+            bool is_free = ix == 3;
+            double g2, phi, phi2;
+            fluid_em_coupling_layer_coeffs(is_free ? 0.0 : layer_x[ix], &g2, &phi, &phi2);
+            double B_mag = ic < 0 ? 0.0 : freq_dt[ic] / (dt * fabs(qbym[0]));
+            // momenta and accelerations species after species, [3 s + c]
+            double rho[3], M[9], M_old[9], accel[9], E[3], E_old[3], ext_E[3], B[3], J[3];
+            for (int s = 0; s < ns; ++s) {
+              rho[s] = eps0 * freq_dt[iw] * freq_dt[iw] / (dt * dt * qbym[s] * qbym[s]) *
+                       (1.0 + 0.3 * node_rand(&seed));
+              for (int c = 0; c < 3; ++c) {
+                M[3 * s + c] = M_old[3 * s + c] = rho[s] * node_rand(&seed);
+                accel[3 * s + c] = is_free ? 0.0 : node_rand(&seed);
+              }
+            }
+            for (int c = 0; c < 3; ++c) {
+              E[c] = E_old[c] = node_rand(&seed);
+              ext_E[c] = is_free ? 0.0 : node_rand(&seed);
+              J[c] = is_free ? 0.0 : node_rand(&seed);
+              B[c] = B_mag * node_rand(&seed);
+            }
+            fluid_em_coupling_node_solve(
+              ns, qbym, eps0, is_static, dt, g2, phi, phi2, rho, accel, ext_E, B, J, M, E
+            );
+
+            double Ebar[3], amp_res[3], amp_scale[3];
+            for (int c = 0; c < 3; ++c) {
+              Ebar[c] = (E[c] + (phi * phi / phi2 - g2) * E_old[c]) * phi2 / phi;
+              amp_res[c] = eps0 * Ebar[c] - eps0 * phi * E_old[c] + dt * phi2 * J[c];
+              amp_scale[c] = fmax(fabs(eps0 * Ebar[c]), fabs(eps0 * phi * E_old[c]));
+            }
+            double inv_old = 0.0, inv_new = 0.0;
+            for (int s = 0; s < ns; ++s) {
+              double h = 0.5 * dt * qbym[s], Mbar[3];
+              for (int c = 0; c < 3; ++c) {
+                Mbar[c] = 0.5 * (M[3 * s + c] + M_old[3 * s + c]);
+                inv_old += 0.5 * M_old[3 * s + c] * M_old[3 * s + c] / rho[s];
+                inv_new += 0.5 * M[3 * s + c] * M[3 * s + c] / rho[s];
+              }
+              double MxB[3] = {
+                Mbar[1] * B[2] - Mbar[2] * B[1], Mbar[2] * B[0] - Mbar[0] * B[2],
+                Mbar[0] * B[1] - Mbar[1] * B[0]
+              };
+              for (int c = 0; c < 3; ++c) {
+                double rhs =
+                  M_old[3 * s + c] + 0.5 * dt * rho[s] * (qbym[s] * ext_E[c] + accel[3 * s + c]);
+                double res = Mbar[c] - h * (rho[s] * Ebar[c] + MxB[c]) - rhs;
+                double scale = fmax(
+                  fmax(fabs(Mbar[c]), fabs(rhs)), fmax(fabs(h * rho[s] * Ebar[c]), fabs(h * MxB[c]))
+                );
+                // the equation as a whole: its largest term over the three components
+                for (int d = 0; d < 3; ++d) {
+                  scale = fmax(scale, fmax(fabs(Mbar[d]), fabs(M_old[3 * s + d])));
+                }
+                max_mom = fmax(max_mom, fabs(res) / scale);
+                if (!is_static) {
+                  amp_res[c] += dt * phi2 * qbym[s] * Mbar[c];
+                  amp_scale[c] = fmax(amp_scale[c], fabs(dt * phi2 * qbym[s] * Mbar[c]));
+                }
+              }
+            }
+            double amp_max = fmax(amp_scale[0], fmax(amp_scale[1], amp_scale[2]));
+            for (int c = 0; c < 3; ++c) {
+              max_amp = fmax(max_amp, fabs(amp_res[c]) / amp_max);
+              inv_old += 0.5 * eps0 * E_old[c] * E_old[c];
+              inv_new += 0.5 * eps0 * E[c] * E[c];
+            }
+            if (is_free && !is_static) {
+              max_inv = fmax(max_inv, fabs(inv_new - inv_old) / inv_old);
+            }
+          }
+        }
+      }
+    }
+  }
+  TEST_CHECK(max_mom < 1e-12);
+  TEST_MSG("momentum residual relative to the largest term %g", max_mom);
+  TEST_CHECK(max_amp < 1e-12);
+  TEST_MSG("Ampere residual relative to the largest term %g", max_amp);
+  TEST_CHECK(max_inv < 1e-12);
+  TEST_MSG("relative change of the quadratic invariant %g", max_inv);
+}
+
 TEST_LIST = {
   {"static_E_push_1x", test_static_E_push_1x},
   {"static_E_push_2x", test_static_E_push_2x},
@@ -1064,5 +1178,6 @@ TEST_LIST = {
   {"resistive_energy_3x", test_resistive_energy_3x},
   {"resistive_energy_stiff", test_resistive_energy_stiff},
   {"resistive_null", test_resistive_null},
+  {"node_solve", test_node_solve},
   {NULL, NULL}
 };

@@ -352,7 +352,7 @@ fluid_em_coupling_init_poisson(
   double epsilon0 = app->field->info.epsilon0 > 0.0 ? app->field->info.epsilon0 : 1.0;
   fl_em->slvr = gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
     .conf_basis = &app->basis,
-    .mem_range = &app->local,
+    .conf_range = &app->local,
     .num_species = fl_em->num_fluid,
     .qbym = fl_em->qbym,
     .has_energy = has_energy,
@@ -435,7 +435,7 @@ vm_fluid_em_coupling_new(struct gkyl_vlasov_app *app)
   // Initialize solver
   fl_em->slvr = gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
     .conf_basis = &app->basis,
-    .mem_range = &app->local,
+    .conf_range = &app->local,
     .num_species = fl_em->num_fluid,
     .qbym = fl_em->qbym,
     .has_energy = has_energy,
