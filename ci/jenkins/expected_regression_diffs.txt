@@ -108,4 +108,10 @@ gyrokinetic/creg/rt_gk_cbc_3x2v_p1   # main's non-deterministic GPU operators
 gyrokinetic/creg/rt_gk_nozzle_1x2v_p1   # main's non-deterministic GPU operators
 gyrokinetic/creg/rt_gk_bgk_relax_bimaxwellian_nonuniformv_1x2v_p1   # main's non-deterministic GPU operators
 gyrokinetic/creg/rt_gk_cbc_adiabatic_num_3x2v_p1   # main's non-deterministic GPU operators
+gyrokinetic/creg/rt_gk_mirror_tandem_boltz_elc_poa_1x2v_p1   # main's non-deterministic GPU operators
+gyrokinetic/creg/rt_gk_mirror_kinetic_elc_poa_1x2v_p1   # main's non-deterministic GPU operators
+gyrokinetic/creg/rt_gk_wham_boltz_elc_poa_1x2v_p1   # main's non-deterministic GPU operators
+gyrokinetic/creg/rt_gk_mirror_boltz_elc_poa_1x2v_p1   # main's non-deterministic GPU operators
+gyrokinetic/creg/rt_gk_wham_kinetic_poa_1x2v_p1   # main's non-deterministic GPU operators
+gyrokinetic/creg/rt_gk_mirror_boltz_elc_poa_2x2v_p1   # main's non-deterministic GPU operators
 pkpm/creg/rt_pkpm_mom_beach_p2   # main's non-deterministic GPU operators
