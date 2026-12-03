@@ -2,23 +2,15 @@
 #include <math.h>
 
 #include <gkyl_alloc.h>
+#include <gkyl_alloc_flags_priv.h>
 #include <gkyl_sr_fluid_coll_cross.h>
 #include <gkyl_sr_fluid_coll_cross_priv.h>
 
-static const sr_fluid_coll_cross_nodal_t sr_fluid_coll_cross_to_nodal_kernels[3] = {
-  dg_conf_nodal_conf_to_nodal_1x_ser_p1, dg_conf_nodal_conf_to_nodal_2x_ser_p1,
-  dg_conf_nodal_conf_to_nodal_3x_ser_p1
-};
-static const sr_fluid_coll_cross_nodal_t sr_fluid_coll_cross_to_modal_kernels[3] = {
-  dg_conf_nodal_conf_to_modal_1x_ser_p1, dg_conf_nodal_conf_to_modal_2x_ser_p1,
-  dg_conf_nodal_conf_to_modal_3x_ser_p1
-};
-
-struct gkyl_sr_fluid_coll_cross *
-gkyl_sr_fluid_coll_cross_inew(const struct gkyl_sr_fluid_coll_cross_inp *inp)
+void
+sr_fluid_coll_cross_setup(
+  struct gkyl_sr_fluid_coll_cross *up, const struct gkyl_sr_fluid_coll_cross_inp *inp
+)
 {
-  // The table of the pair matrix is read on the host only.
-  assert(!inp->use_gpu);
   assert(
     (inp->conf_basis->b_type == GKYL_BASIS_MODAL_SERENDIPITY ||
      inp->conf_basis->b_type == GKYL_BASIS_MODAL_TENSOR) &&
@@ -26,12 +18,8 @@ gkyl_sr_fluid_coll_cross_inew(const struct gkyl_sr_fluid_coll_cross_inp *inp)
   );
   assert(inp->num_species >= 2 && inp->num_species <= GKYL_MAX_SPECIES);
 
-  struct gkyl_sr_fluid_coll_cross *up = gkyl_malloc(sizeof(*up));
-  int cdim = inp->conf_basis->ndim;
   up->num_nodes = inp->conf_basis->num_basis;
   up->num_species = inp->num_species;
-  up->conf_to_nodal = sr_fluid_coll_cross_to_nodal_kernels[cdim - 1];
-  up->conf_to_modal = sr_fluid_coll_cross_to_modal_kernels[cdim - 1];
   up->num_pairs = 0;
   for (int s = 0; s < up->num_species; ++s) {
     const struct gkyl_sr_fluid_coll_cross_species *species = &inp->species[s];
@@ -56,6 +44,24 @@ gkyl_sr_fluid_coll_cross_inew(const struct gkyl_sr_fluid_coll_cross_inp *inp)
       }
     }
   }
+}
+
+struct gkyl_sr_fluid_coll_cross *
+gkyl_sr_fluid_coll_cross_inew(const struct gkyl_sr_fluid_coll_cross_inp *inp)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (inp->use_gpu) {
+    return gkyl_sr_fluid_coll_cross_cu_dev_inew(inp);
+  }
+#endif
+
+  struct gkyl_sr_fluid_coll_cross *up = gkyl_malloc(sizeof(*up));
+  sr_fluid_coll_cross_setup(up, inp);
+  up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_kernels.kernels[inp->conf_basis->ndim - 1];
+  up->conf_to_modal = dg_conf_nodal_conf_to_modal_kernels.kernels[inp->conf_basis->ndim - 1];
+  up->flags = 0;
+  GKYL_CLEAR_CU_ALLOC(up->flags);
+  up->on_dev = up; // self-reference on host
   return up;
 }
 
@@ -65,6 +71,11 @@ gkyl_sr_fluid_coll_cross_advance(
   const struct gkyl_array *jacob, struct gkyl_array *const fluid[]
 )
 {
+#ifdef GKYL_HAVE_CUDA
+  if (GKYL_IS_CU_ALLOC(up->flags)) {
+    return gkyl_sr_fluid_coll_cross_advance_cu(up, conf_range, dt, jacob, fluid);
+  }
+#endif
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
@@ -81,5 +92,28 @@ gkyl_sr_fluid_coll_cross_advance(
 void
 gkyl_sr_fluid_coll_cross_release(struct gkyl_sr_fluid_coll_cross *up)
 {
+  if (GKYL_IS_CU_ALLOC(up->flags)) {
+    gkyl_cu_free(up->on_dev);
+  }
   gkyl_free(up);
 }
+
+#ifndef GKYL_HAVE_CUDA
+
+struct gkyl_sr_fluid_coll_cross *
+gkyl_sr_fluid_coll_cross_cu_dev_inew(const struct gkyl_sr_fluid_coll_cross_inp *inp)
+{
+  assert(false);
+  return 0;
+}
+
+void
+gkyl_sr_fluid_coll_cross_advance_cu(
+  const struct gkyl_sr_fluid_coll_cross *up, const struct gkyl_range *conf_range, double dt,
+  const struct gkyl_array *jacob, struct gkyl_array *const fluid[]
+)
+{
+  assert(false);
+}
+
+#endif

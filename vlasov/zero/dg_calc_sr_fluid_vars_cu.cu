@@ -93,6 +93,71 @@ gkyl_dg_calc_sr_fluid_vars_positivity_cu(
 }
 
 __global__ static void
+gkyl_dg_calc_sr_fluid_vars_em_source_cu_kernel(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, struct gkyl_range conf_range,
+  const struct gkyl_array *qmem, const struct gkyl_array *omega_p_sq,
+  const struct gkyl_array *fluid, const struct gkyl_array *prim, struct gkyl_array *cflrate,
+  struct gkyl_array *rhs
+)
+{
+  int idx[GKYL_MAX_DIM];
+  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < conf_range.volume;
+       linc += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&conf_range, linc, idx);
+    long loc = gkyl_range_idx(&conf_range, idx);
+    sr_fluid_vars_em_source_cell(
+      up, (const double *)gkyl_array_cfetch(qmem, loc),
+      (const double *)gkyl_array_cfetch(omega_p_sq, loc),
+      (const double *)gkyl_array_cfetch(fluid, loc), (const double *)gkyl_array_cfetch(prim, loc),
+      (double *)gkyl_array_fetch(cflrate, loc), (double *)gkyl_array_fetch(rhs, loc)
+    );
+  }
+}
+
+void
+gkyl_dg_calc_sr_fluid_vars_em_source_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *qmem, const struct gkyl_array *omega_p_sq,
+  const struct gkyl_array *fluid, const struct gkyl_array *prim, struct gkyl_array *cflrate,
+  struct gkyl_array *rhs
+)
+{
+  gkyl_dg_calc_sr_fluid_vars_em_source_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
+    up->on_dev, *conf_range, qmem->on_dev, omega_p_sq->on_dev, fluid->on_dev, prim->on_dev,
+    cflrate->on_dev, rhs->on_dev
+  );
+}
+
+__global__ static void
+gkyl_dg_calc_sr_fluid_vars_mass_flux_cu_kernel(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, struct gkyl_range conf_range,
+  const struct gkyl_array *fluid, const struct gkyl_array *prim, struct gkyl_array *mass_flux
+)
+{
+  int idx[GKYL_MAX_DIM];
+  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < conf_range.volume;
+       linc += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&conf_range, linc, idx);
+    long loc = gkyl_range_idx(&conf_range, idx);
+    sr_fluid_vars_mass_flux_cell(
+      up, (const double *)gkyl_array_cfetch(fluid, loc),
+      (const double *)gkyl_array_cfetch(prim, loc), (double *)gkyl_array_fetch(mass_flux, loc)
+    );
+  }
+}
+
+void
+gkyl_dg_calc_sr_fluid_vars_mass_flux_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, const struct gkyl_array *prim, struct gkyl_array *mass_flux
+)
+{
+  gkyl_dg_calc_sr_fluid_vars_mass_flux_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
+    up->on_dev, *conf_range, fluid->on_dev, prim->on_dev, mass_flux->on_dev
+  );
+}
+
+__global__ static void
 dg_calc_sr_fluid_vars_set_cu_dev_ptrs(struct gkyl_dg_calc_sr_fluid_vars *up, int cdim)
 {
   up->to_nodal = sr_fluid_vars_to_nodal_kernels[cdim - 1];

@@ -134,10 +134,9 @@ vlasov_fluid_is_euler_3dof(const struct gkyl_vlasov_fluid_species *fluid)
 // (gkyl_sr_fluid_coll_cross). The rates are those of Maxwell-Juttner distributions in three
 // velocity dimensions, the Synge gas with vdim = 3 or its RC fit (fundamental). Deferred: a
 // Newtonian partner (the two exchanges are separate updaters; a mixed pair needs one updater for
-// both, the planned unification), prescribed frequencies (cross_nu fixes neither the dependence
-// on the temperatures nor that on the drift, which the Coulomb rates carry; it needs a definition
-// first), and the GPU (a device copy of the table of the pair matrix and a device kernel of the
-// node solve).
+// both, the planned unification), and prescribed frequencies (cross_nu fixes neither the
+// dependence on the temperatures nor that on the drift, which the Coulomb rates carry; it needs a
+// definition first).
 static void
 vlasov_check_sr_fluid_collisions(
   const gkyl_vlasov_app *app, const struct gkyl_vm *vm, const struct gkyl_vlasov_species *inp
@@ -149,11 +148,6 @@ vlasov_check_sr_fluid_collisions(
         (eos == WV_SR_EULER_EOS_SYNGE && gkyl_wv_sr_euler_vdim(eqn) == 3))) {
     gkyl_exit(
       "gkyl_vlasov_app_new: a special relativistic Euler fluid with collisions needs the Synge gas with vdim = 3 or the RC equation of state (the collision rates are those of Maxwell-Juttner distributions in three velocity dimensions)."
-    );
-  }
-  if (app->use_gpu) {
-    gkyl_exit(
-      "gkyl_vlasov_app_new: collisions between special relativistic Euler fluids are not available on the GPU yet."
     );
   }
   const struct gkyl_vlasov_collisions *coll = &inp->fluid.collisions;

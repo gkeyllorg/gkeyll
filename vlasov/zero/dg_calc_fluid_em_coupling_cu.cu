@@ -1,5 +1,6 @@
 /* -*- c++ -*- */
 
+#include <assert.h>
 #include <math.h>
 #include <time.h>
 
@@ -81,6 +82,14 @@ gkyl_dg_calc_fluid_em_coupling_cu_dev_inew(const struct gkyl_dg_calc_fluid_em_co
   up_dev.app_current = up->app_current->on_dev;
   up_dev.curl_current = up->curl_current->on_dev;
   up_dev.sigma = up->sigma ? up->sigma->on_dev : 0;
+  // The equations of state of the relativistic species are those of the device objects of their
+  // equations, whose tables are in device memory.
+  for (int n = 0; n < up->num_species; ++n) {
+    if (up->is_sr[n]) {
+      assert(gkyl_wv_eqn_is_cu_dev(inp->sr_eqn[n]));
+      up_dev.sr_eos[n] = container_of(inp->sr_eqn[n], struct wv_sr_euler, eqn)->eos_dev;
+    }
+  }
   struct gkyl_dg_calc_fluid_em_coupling *up_cu =
     (struct gkyl_dg_calc_fluid_em_coupling *)gkyl_cu_malloc(sizeof(gkyl_dg_calc_fluid_em_coupling));
   gkyl_cu_memcpy(up_cu, &up_dev, sizeof(gkyl_dg_calc_fluid_em_coupling), GKYL_CU_MEMCPY_H2D);

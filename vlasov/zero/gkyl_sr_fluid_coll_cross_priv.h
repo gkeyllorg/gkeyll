@@ -5,7 +5,7 @@
 #include <math.h>
 
 #include <gkyl_array.h>
-#include <gkyl_dg_conf_nodal_kernels.h>
+#include <gkyl_dg_conf_nodal_priv.h>
 #include <gkyl_range.h>
 #include <gkyl_sr_fluid_coll_cross.h>
 #include <gkyl_sr_fluid_coll_cross_tables.h>
@@ -25,22 +25,23 @@
 // Relative tolerance of the node solve on the thermal energy density.
 #define SR_FLUID_COLL_CROSS_TOL 1.0e-11
 
-typedef void (*sr_fluid_coll_cross_nodal_t)(const double *in, double *GKYL_RESTRICT out);
-
 struct gkyl_sr_fluid_coll_cross {
   int num_nodes; // Number of nodes (and of basis functions) of a cell.
   int num_species; // Number of species.
   double mass[GKYL_MAX_SPECIES]; // Species masses.
-  struct sr_euler_eos eos[GKYL_MAX_SPECIES]; // Equations of state.
+  // Equations of state, with their tables where this object lives (host or device).
+  struct sr_euler_eos eos[GKYL_MAX_SPECIES];
   int num_pairs; // Number of pairs of species that collide.
   int pair[SR_FLUID_COLL_CROSS_MAX_PAIRS][2]; // The two species of each pair.
   double coef[SR_FLUID_COLL_CROSS_MAX_PAIRS]; // Coefficient kappa of each pair.
-  sr_fluid_coll_cross_nodal_t conf_to_nodal; // Expansion to node values.
-  sr_fluid_coll_cross_nodal_t conf_to_modal; // Node values to expansion.
+  dg_conf_nodal_kern_t conf_to_nodal; // Expansion to node values.
+  dg_conf_nodal_kern_t conf_to_modal; // Node values to expansion.
+  uint32_t flags;
+  struct gkyl_sr_fluid_coll_cross *on_dev; // Pointer to itself or device data.
 };
 
 // sinh(x)/x.
-static inline double
+GKYL_CU_DH static inline double
 sr_fluid_coll_cross_sinhc(double x)
 {
   double x2 = x * x;
@@ -48,7 +49,7 @@ sr_fluid_coll_cross_sinhc(double x)
 }
 
 // atanh(x)/x, |x| < 1.
-static inline double
+GKYL_CU_DH static inline double
 sr_fluid_coll_cross_atanhc(double x)
 {
   double x2 = x * x;
@@ -56,7 +57,7 @@ sr_fluid_coll_cross_atanhc(double x)
 }
 
 // expm1(x)/x.
-static inline double
+GKYL_CU_DH static inline double
 sr_fluid_coll_cross_expm1c(double x)
 {
   return fabs(x) < 1.0e-8 ? 1.0 + 0.5 * x : expm1(x) / x;
@@ -64,7 +65,7 @@ sr_fluid_coll_cross_expm1c(double x)
 
 // Weights of the cubic Lagrange interpolation on a uniform grid of num points, spacing 1, at the
 // coordinate x (in grid units, held to the grid): the first point of the stencil and the weights.
-static inline int
+GKYL_CU_DH static inline int
 sr_fluid_coll_cross_stencil(double x, int num, double wgt[4])
 {
   double xc = fmin(fmax(x, 0.0), num - 1.0);
@@ -88,7 +89,7 @@ sr_fluid_coll_cross_stencil(double x, int num, double wgt[4])
  * @param t Drift coordinate y/(1 + y).
  * @param tab On output, the table functions.
  */
-static inline void
+GKYL_CU_DH static inline void
 sr_fluid_coll_cross_table(double theta_a, double theta_b, double t, double tab[4])
 {
   double wa[4], wb[4], wt[4];
@@ -138,7 +139,7 @@ sr_fluid_coll_cross_table(double theta_a, double theta_b, double t, double tab[4
  * @param ub Four-velocity of species b.
  * @param lmat On output, l^{nu mu} (index 0 is time).
  */
-static inline void
+GKYL_CU_DH static inline void
 sr_fluid_coll_cross_pair_matrix(
   double theta_a, const double ua[4], double theta_b, const double ub[4], double lmat[4][4]
 )
@@ -211,7 +212,7 @@ sr_fluid_coll_cross_pair_matrix(
 
 // Solve the n x n system mat x = rhs by Gaussian elimination with partial pivoting, after scaling
 // every row by its largest entry; mat is overwritten and rhs holds x on output.
-static inline void
+GKYL_CU_DH static inline void
 sr_fluid_coll_cross_linsolve(
   int n, double mat[SR_FLUID_COLL_CROSS_MAX_VAR][SR_FLUID_COLL_CROSS_MAX_VAR], double *rhs
 )
@@ -272,7 +273,7 @@ struct sr_fluid_coll_cross_node_species {
 // respect to var, jac_p[i][j] = d pvec[i]/d var[j] and jac_b likewise. Returns the term of the
 // species in the function the step maximizes (sr_fluid_coll_cross_residual), and adds the
 // magnitudes of its parts to mag.
-static inline double
+GKYL_CU_DH static inline double
 sr_fluid_coll_cross_species_state(
   const struct sr_euler_eos *eos, double mass, const struct sr_fluid_coll_cross_node_species *sp,
   const double *var, double pvec[4], double beta[4], double jac_p[4][4], double jac_b[4][4],
@@ -332,7 +333,7 @@ sr_fluid_coll_cross_species_state(
 // the residuals of all species, the conservation of the totals, formed without the exchange
 // terms: they cancel in it, and the system stays well conditioned when dt times the exchange
 // rates is large.
-static inline double
+GKYL_CU_DH static inline double
 sr_fluid_coll_cross_residual(
   const struct gkyl_sr_fluid_coll_cross *up, double dt,
   const struct sr_fluid_coll_cross_node_species *species, double (*lmat)[4][4], const double *var,
@@ -432,7 +433,7 @@ sr_fluid_coll_cross_residual(
  * @param state Conserved states [D, S (3), tau] of the species, updated in place.
  * @return Number of Newton steps.
  */
-static inline int
+GKYL_CU_DH static inline int
 sr_fluid_coll_cross_node_solve(
   const struct gkyl_sr_fluid_coll_cross *up, double dt, double state[][5]
 )
@@ -568,7 +569,7 @@ sr_fluid_coll_cross_node_solve(
 
 // Step of one cell: the fluid states [D, S (3), tau] of the species times the Jacobian jacob
 // (expansions), in place.
-static inline void
+GKYL_CU_DH static inline void
 sr_fluid_coll_cross_advance_cell(
   const struct gkyl_sr_fluid_coll_cross *up, double dt, double jacob, double *const fluid[]
 )
@@ -612,3 +613,38 @@ sr_fluid_coll_cross_advance_cell(
     }
   }
 }
+
+/**
+ * Set the members of an updater that do not depend on where it lives: the masses, the equations
+ * of state (with the tables of the host) and the pairs of species.
+ *
+ * @param up Updater.
+ * @param inp Input parameters.
+ */
+void sr_fluid_coll_cross_setup(
+  struct gkyl_sr_fluid_coll_cross *up, const struct gkyl_sr_fluid_coll_cross_inp *inp
+);
+
+/**
+ * Create an updater on the device. The equation objects of the species must live on the device.
+ *
+ * @param inp Input parameters.
+ * @return New updater pointer.
+ */
+struct gkyl_sr_fluid_coll_cross *gkyl_sr_fluid_coll_cross_cu_dev_inew(
+  const struct gkyl_sr_fluid_coll_cross_inp *inp
+);
+
+/**
+ * Backward-Euler step of the exchange on the device (see gkyl_sr_fluid_coll_cross_advance).
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param dt Time step.
+ * @param jacob Position-map Jacobian (first component, constant in a cell).
+ * @param fluid Fluid states times the Jacobian, in the order of the species of the updater.
+ */
+void gkyl_sr_fluid_coll_cross_advance_cu(
+  const struct gkyl_sr_fluid_coll_cross *up, const struct gkyl_range *conf_range, double dt,
+  const struct gkyl_array *jacob, struct gkyl_array *const fluid[]
+);

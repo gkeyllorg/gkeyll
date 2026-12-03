@@ -33,7 +33,7 @@ struct sr_euler_eos {
   const double (*synge_g)[SR_EULER_SYNGE_NCOEFF]; // Table of (h - 1)/Theta (Synge, vdim 1 and 3).
   const double (*synge_dh)[SR_EULER_SYNGE_NCOEFF]; // Table of h' (Synge, vdim 1 and 3).
   const double (*synge_inv)[SR_EULER_SYNGE_INV_NCOEFF]; // Table of Theta/eps (Synge, vdim 1 and 3).
-  // Table of the regular part of the entropy function (Synge, vdim 1 and 3); read on the host only.
+  // Table of the regular part of the entropy function (Synge, vdim 1 and 3).
   const double (*synge_phi)[SR_EULER_SYNGE_NCOEFF];
   // Scales and offsets of the pieces of the Synge tables. Every table is read through these
   // pointers, so a copy of the structure can point to copies of the tables on the device.
