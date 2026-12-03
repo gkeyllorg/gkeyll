@@ -23,6 +23,13 @@
 //     the momentum equations and of Ampere's law are at round-off of the largest term of each
 //     equation, and without external terms and layer the quadratic invariant is conserved to
 //     round-off (the momenta do not lose accuracy where omega_p dt >> 1).
+//   * direct solve of a node at strong magnetization (omega_p dt to 1e6, Omega dt to 1e12): a
+//     node with B along z and the same node rotated to a general orientation agree to round-off
+//     (the solve keeps the parts of its vectors along and across B apart).
+//   * direct solve of a node with an external electric field up to 1e6 times E (omega_p dt to
+//     1e6): the node with (E, E_ext) and the node with (E + E_ext, 0) have the same momenta to
+//     round-off and fields that differ by E_ext (the shielded impulse of E_ext does not enter the
+//     momenta).
 //   * any number of species (3 to GKYL_MAX_SPECIES, 1x, 2x, 3x): Ampere's law mode by mode and
 //     the nodal energy balance, with species without an energy among them; the updater holds one
 //     reference to each of its arrays.
@@ -1137,6 +1144,185 @@ test_node_solve(void)
   TEST_MSG("relative change of the quadratic invariant %g", max_inv);
 }
 
+// Product of a 3x3 matrix, or of its transpose, with a vector.
+static void
+mat_vec(const double mat[3][3], bool is_transpose, const double *v, double *out)
+{
+  for (int i = 0; i < 3; ++i) {
+    out[i] = 0.0;
+    for (int j = 0; j < 3; ++j) {
+      out[i] += (is_transpose ? mat[j][i] : mat[i][j]) * v[j];
+    }
+  }
+}
+
+// The direct solve of a node at strong magnetization, omega_p dt from 1e-2 to 1e6 and Omega dt
+// from 1 to 1e12 (one to three species: electrons, ions and a heavy species; a pair and a third
+// species; three species of which two have the same charge to mass ratio). With B along z the
+// Cartesian components of a vector are its parts along and across B. The same node rotated to a
+// general orientation, solved, and rotated back gives the same result to round-off only if the
+// solve keeps the two parts apart: the field responds less along B than across it by up to
+// 1 + min(sum_s (omega_ps dt)^2/4, max_s (Omega_s dt)^2/4), and a solve that lets the round-off
+// of one part into the other differs by that factor times round-off (1e-8 of the vector at
+// omega_p dt = 1e4 and Omega dt = 1e8).
+static void
+test_node_solve_magnetized(void)
+{
+  // rotations about z and x by angles with exactly representable sine and cosine
+  const double rot_z[3][3] = {{0.6, -0.8, 0.0}, {0.8, 0.6, 0.0}, {0.0, 0.0, 1.0}};
+  const double rot_x[3][3] = {
+    {1.0, 0.0, 0.0}, {0.0, 5.0 / 13.0, -12.0 / 13.0}, {0.0, 12.0 / 13.0, 5.0 / 13.0}
+  };
+  double rot[3][3];
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      rot[i][j] = 0.0;
+      for (int k = 0; k < 3; ++k) {
+        rot[i][j] += rot_x[i][k] * rot_z[k][j];
+      }
+    }
+  }
+  double plasma_dt[5] = {1.0e-2, 1.0, 1.0e2, 1.0e4, 1.0e6};
+  double gyro_dt[6] = {1.0, 1.0e2, 1.0e4, 1.0e6, 1.0e8, 1.0e12};
+  double qbym_sets[3][3] = {{-1836.0, 1.0, 0.0625}, {-1.0, 1.0, 0.25}, {-1.0, 1.0, -1.0}};
+  double eps0 = 1.3, dt = 0.37, zero[3] = {0.0, 0.0, 0.0};
+  unsigned seed = 4242u;
+  double max_mom = 0.0, max_field = 0.0;
+  for (int iw = 0; iw < 5; ++iw) {
+    for (int ic = 0; ic < 6; ++ic) {
+      for (int rep = 0; rep < 60; ++rep) {
+        const double *qbym = qbym_sets[rep % 3];
+        int ns = 1 + rep % 3;
+        double B[3] = {0.0, 0.0, gyro_dt[ic] / (dt * fabs(qbym[0]))}, B_rot[3];
+        double rho[3], M[9], M_old[9], M_rot[9], accel[9], accel_rot[9];
+        double E[3], E_old[3], E_rot[3], J[3], J_rot[3];
+        for (int s = 0; s < ns; ++s) {
+          rho[s] = eps0 * plasma_dt[iw] * plasma_dt[iw] / (dt * dt * qbym[s] * qbym[s]) *
+                   (1.0 + 0.3 * node_rand(&seed));
+          for (int c = 0; c < 3; ++c) {
+            M[3 * s + c] = M_old[3 * s + c] = rho[s] * node_rand(&seed);
+            accel[3 * s + c] = node_rand(&seed);
+          }
+          mat_vec(rot, false, &M[3 * s], &M_rot[3 * s]);
+          mat_vec(rot, false, &accel[3 * s], &accel_rot[3 * s]);
+        }
+        for (int c = 0; c < 3; ++c) {
+          E[c] = E_old[c] = node_rand(&seed);
+          J[c] = node_rand(&seed);
+        }
+        mat_vec(rot, false, E, E_rot);
+        mat_vec(rot, false, B, B_rot);
+        mat_vec(rot, false, J, J_rot);
+        fluid_em_coupling_node_solve(
+          ns, qbym, eps0, false, dt, 1.0, 1.0, 0.5, rho, accel, zero, B, J, M, E
+        );
+        fluid_em_coupling_node_solve(
+          ns, qbym, eps0, false, dt, 1.0, 1.0, 0.5, rho, accel_rot, zero, B_rot, J_rot, M_rot, E_rot
+        );
+        // differences in units of the old and the new vector
+        double back[3], norm_sq = 0.0, diff = 0.0;
+        mat_vec(rot, true, E_rot, back);
+        for (int c = 0; c < 3; ++c) {
+          norm_sq += E[c] * E[c] + E_old[c] * E_old[c];
+          diff = fmax(diff, fabs(back[c] - E[c]));
+        }
+        max_field = fmax(max_field, diff / sqrt(norm_sq));
+        for (int s = 0; s < ns; ++s) {
+          mat_vec(rot, true, &M_rot[3 * s], back);
+          norm_sq = 0.0;
+          diff = 0.0;
+          for (int c = 0; c < 3; ++c) {
+            norm_sq += M[3 * s + c] * M[3 * s + c] + M_old[3 * s + c] * M_old[3 * s + c];
+            diff = fmax(diff, fabs(back[c] - M[3 * s + c]));
+          }
+          max_mom = fmax(max_mom, diff / sqrt(norm_sq));
+        }
+      }
+    }
+  }
+  TEST_CHECK(max_mom < 1.0e-12);
+  TEST_MSG("momentum of the rotated node against the node with B along z %.3e", max_mom);
+  TEST_CHECK(max_field < 1.0e-12);
+  TEST_MSG("E of the rotated node against the node with B along z %.3e", max_field);
+}
+
+// The direct solve of a node with an external electric field up to 1e6 times E, omega_p dt from
+// 1e-2 to 1e6 and Omega dt from 0 to 1e8 (one to three species). Without a resistive layer, E_ext
+// adds to the time-centred E in the momentum equations, so the node with (E, E_ext) and the node
+// with (E + E_ext, 0) have the same momenta and fields that differ by E_ext. For omega_p dt >> 1
+// the field of the plasma shields E_ext, and the momenta agree to their own round-off only if
+// the impulse dt/2 rho_s qbym_s E_ext does not enter them as a term that has to cancel. The sum
+// E + E_ext of the second node is rounded, which moves its momenta by round-off of the part of
+// the impulse that is not shielded, impulse/(1 + sum_s (omega_ps dt)^2/4): that is added to the
+// scale of the momenta.
+static void
+test_node_solve_ext_field(void)
+{
+  double plasma_dt[5] = {1.0e-2, 1.0, 1.0e2, 1.0e4, 1.0e6};
+  double gyro_dt[5] = {0.0, 1.0, 1.0e2, 1.0e4, 1.0e8}, ext_mag[3] = {1.0, 1.0e3, 1.0e6};
+  double qbym_sets[3][3] = {{-1836.0, 1.0, 0.0625}, {-1.0, 1.0, 0.25}, {-1.0, 1.0, -1.0}};
+  double eps0 = 1.3, dt = 0.37, zero[3] = {0.0, 0.0, 0.0};
+  unsigned seed = 777u;
+  double max_mom = 0.0, max_field = 0.0;
+  for (int iw = 0; iw < 5; ++iw) {
+    for (int ie = 0; ie < 3; ++ie) {
+      for (int ic = 0; ic < 5; ++ic) {
+        for (int rep = 0; rep < 30; ++rep) {
+          const double *qbym = qbym_sets[rep % 3];
+          int ns = 1 + rep % 3;
+          double rho[3], M[9], M_old[9], M_sum[9], accel[9];
+          double E[3], E_old[3], E_sum[3], ext_E[3], B[3], J[3];
+          double stiff_plasma = 0.0;
+          for (int s = 0; s < ns; ++s) {
+            rho[s] = eps0 * plasma_dt[iw] * plasma_dt[iw] / (dt * dt * qbym[s] * qbym[s]) *
+                     (1.0 + 0.3 * node_rand(&seed));
+            stiff_plasma += 0.25 * dt * dt * qbym[s] * qbym[s] * rho[s] / eps0;
+            for (int c = 0; c < 3; ++c) {
+              M[3 * s + c] = M_old[3 * s + c] = M_sum[3 * s + c] = rho[s] * node_rand(&seed);
+              accel[3 * s + c] = node_rand(&seed);
+            }
+          }
+          double ext_sq = 0.0;
+          for (int c = 0; c < 3; ++c) {
+            E[c] = E_old[c] = node_rand(&seed);
+            ext_E[c] = ext_mag[ie] * node_rand(&seed);
+            J[c] = node_rand(&seed);
+            B[c] = gyro_dt[ic] / (dt * fabs(qbym[0])) * node_rand(&seed);
+            E_sum[c] = E_old[c] + ext_E[c];
+            ext_sq += ext_E[c] * ext_E[c];
+          }
+          fluid_em_coupling_node_solve(
+            ns, qbym, eps0, false, dt, 1.0, 1.0, 0.5, rho, accel, ext_E, B, J, M, E
+          );
+          fluid_em_coupling_node_solve(
+            ns, qbym, eps0, false, dt, 1.0, 1.0, 0.5, rho, accel, zero, B, J, M_sum, E_sum
+          );
+          double norm_sq = ext_sq, diff = 0.0;
+          for (int c = 0; c < 3; ++c) {
+            norm_sq += E[c] * E[c] + E_old[c] * E_old[c];
+            diff = fmax(diff, fabs(E_sum[c] - ext_E[c] - E[c]));
+          }
+          max_field = fmax(max_field, diff / sqrt(norm_sq));
+          for (int s = 0; s < ns; ++s) {
+            double impulse = 0.5 * dt * fabs(qbym[s]) * rho[s] * sqrt(ext_sq);
+            norm_sq = 0.0;
+            diff = 0.0;
+            for (int c = 0; c < 3; ++c) {
+              norm_sq += M[3 * s + c] * M[3 * s + c] + M_old[3 * s + c] * M_old[3 * s + c];
+              diff = fmax(diff, fabs(M_sum[3 * s + c] - M[3 * s + c]));
+            }
+            max_mom = fmax(max_mom, diff / (sqrt(norm_sq) + impulse / (1.0 + stiff_plasma)));
+          }
+        }
+      }
+    }
+  }
+  TEST_CHECK(max_mom < 1.0e-13);
+  TEST_MSG("momentum with (E, E_ext) against (E + E_ext, 0) %.3e", max_mom);
+  TEST_CHECK(max_field < 1.0e-12);
+  TEST_MSG("E with (E, E_ext) against (E + E_ext, 0), less E_ext %.3e", max_field);
+}
+
 // The known currents of the step, 2x varying state: the applied current given at the nodes and
 // the same current given as an expansion with the other known currents give the same update to
 // round-off (the solve takes their sum at each node).
@@ -1609,6 +1795,8 @@ TEST_LIST = {
   {"resistive_energy_stiff", test_resistive_energy_stiff},
   {"resistive_null", test_resistive_null},
   {"node_solve", test_node_solve},
+  {"node_solve_magnetized", test_node_solve_magnetized},
+  {"node_solve_ext_field", test_node_solve_ext_field},
   {"multi_species_1x", test_multi_species_1x},
   {"multi_species_2x", test_multi_species_2x},
   {"multi_species_3x", test_multi_species_3x},
