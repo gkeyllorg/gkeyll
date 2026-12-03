@@ -29,6 +29,10 @@ gyrokinetic/rt_gk_tcv_core_3x2v_p1
 gyrokinetic/rt_gk_tcv_sol_3x2v_p1
 
 # Flux is applied on TSBC now, this change the result of all TSBC using reg tests.
-gyrokinetic/rt_gk_d3d_iwl_3x2v_p1.c
-gyrokinetic/rt_gk_tcv_iwl_adapt_source_3x2v_p1 
-gyrokinetic/rt_gk_ltx_iwl_num_miller_3x2v_p1.c
+# These tests also write the new bflux_ts diagnostics (net flux through the TS boundaries).
+gyrokinetic/rt_gk_d3d_iwl_3x2v_p1
+gyrokinetic/rt_gk_tcv_iwl_adapt_source_3x2v_p1
+gyrokinetic/rt_gk_ltx_iwl_num_miller_3x2v_p1
+gyrokinetic/rt_gk_cbc_3x2v_p1
+gyrokinetic/rt_gk_cbc_passive_3x2v_p1
+gyrokinetic/rt_gk_passive_3x2v_p1
