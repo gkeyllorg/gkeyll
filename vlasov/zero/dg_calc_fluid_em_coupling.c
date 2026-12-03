@@ -48,14 +48,14 @@ void
 gkyl_dg_calc_fluid_em_coupling_advance(
   struct gkyl_dg_calc_fluid_em_coupling *up, double dt,
   const struct gkyl_array *app_accel[GKYL_MAX_SPECIES], const struct gkyl_array *ext_em,
-  const struct gkyl_array *app_current, const struct gkyl_array *sigma,
-  struct gkyl_array *fluid[GKYL_MAX_SPECIES], struct gkyl_array *em
+  const struct gkyl_array *app_current, const struct gkyl_array *curl_current,
+  const struct gkyl_array *sigma, struct gkyl_array *fluid[GKYL_MAX_SPECIES], struct gkyl_array *em
 )
 {
 #ifdef GKYL_HAVE_CUDA
   if (gkyl_array_is_cu_dev(em)) {
     return gkyl_dg_calc_fluid_em_coupling_advance_cu(
-      up, dt, app_accel, ext_em, app_current, sigma, fluid, em
+      up, dt, app_accel, ext_em, app_current, curl_current, sigma, fluid, em
     );
   }
 #endif
@@ -75,7 +75,8 @@ gkyl_dg_calc_fluid_em_coupling_advance(
     up->fluid_em_coupling(
       num_species, up->qbym, up->has_energy, up->epsilon0, up->is_field_static, dt, app_accels,
       gkyl_array_cfetch(ext_em, loc), gkyl_array_cfetch(app_current, loc),
-      sigma ? gkyl_array_cfetch(sigma, loc) : 0, fluids, gkyl_array_fetch(em, loc)
+      gkyl_array_cfetch(curl_current, loc), sigma ? gkyl_array_cfetch(sigma, loc) : 0, fluids,
+      gkyl_array_fetch(em, loc)
     );
   }
 }

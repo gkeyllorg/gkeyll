@@ -1,10 +1,11 @@
 #include <assert.h>
-#include <string.h>
 
 #include <gkyl_alloc.h>
 #include <gkyl_array.h>
+#include <gkyl_array_ops.h>
 #include <gkyl_dg_calc_resistive_layer.h>
 #include <gkyl_dg_calc_resistive_layer_priv.h>
+#include <gkyl_eval_on_quad_nodes.h>
 #include <gkyl_gauss_quad_data.h>
 #include <gkyl_range.h>
 
@@ -45,25 +46,20 @@ gkyl_dg_calc_resistive_layer_inew(const struct gkyl_dg_calc_resistive_layer_inp 
   // sigma at the quadrature points of each cell, in physical coordinates.
   assert(inp->sigma->ncomp == up->tot_quad);
   struct gkyl_array *sigma_ho = gkyl_array_new(GKYL_DOUBLE, up->tot_quad, inp->sigma->size);
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, inp->range);
-  while (gkyl_range_iter_next(&iter)) {
-    double xc[GKYL_MAX_DIM], xcomp[GKYL_MAX_DIM], xphys[GKYL_MAX_DIM];
-    gkyl_rect_grid_cell_center(inp->grid, iter.idx, xc);
-    double *sig = gkyl_array_fetch(sigma_ho, gkyl_range_idx(inp->range, iter.idx));
-    for (int q = 0; q < up->tot_quad; ++q) {
-      const double *ord = gkyl_array_cfetch(ords_ho, q);
-      for (int d = 0; d < cdim; ++d) {
-        xcomp[d] = xc[d] + 0.5 * inp->grid->dx[d] * ord[d];
-      }
-      if (inp->c2p_func) {
-        inp->c2p_func(xcomp, xphys, inp->c2p_func_ctx);
-      } else {
-        memcpy(xphys, xcomp, sizeof(double[cdim]));
-      }
-      inp->eval(0.0, xphys, &sig[q], inp->ctx);
-    }
-  }
+  gkyl_array_clear(sigma_ho, 0.0); // cells outside the sampled range
+  struct gkyl_eval_on_quad_nodes *sigma_eval =
+    gkyl_eval_on_quad_nodes_inew(&(struct gkyl_eval_on_quad_nodes_inp){
+      .grid = inp->grid,
+      .basis = basis,
+      .range = inp->range,
+      .num_ret_vals = 1,
+      .eval = inp->eval,
+      .ctx = inp->ctx,
+      .c2p_func = inp->c2p_func,
+      .c2p_func_ctx = inp->c2p_func_ctx,
+    });
+  gkyl_eval_on_quad_nodes_advance(sigma_eval, 0.0, sigma_ho);
+  gkyl_eval_on_quad_nodes_release(sigma_eval);
 
   if (up->use_gpu) {
     up->weights = gkyl_array_cu_dev_new(GKYL_DOUBLE, 1, up->tot_quad);

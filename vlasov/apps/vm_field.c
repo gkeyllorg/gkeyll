@@ -205,12 +205,7 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
   f->app_current = mkarr(app->use_gpu, 3 * app->basis.num_basis, app->local_ext.volume);
   gkyl_array_clear(f->app_current, 0.0);
   // app_current drives the J-weighted field equation and carries J; the implicit fluid-EM
-  // coupling works with the physical current.
-  f->app_current_no_J = 0;
-  if (f->weight_by_pos_jacob) {
-    f->app_current_no_J = mkarr(app->use_gpu, 3 * app->basis.num_basis, app->local_ext.volume);
-    gkyl_array_clear(f->app_current_no_J, 0.0);
-  }
+  // coupling samples the physical current at the nodes of its solve (vm_fluid_em_coupling).
   f->has_app_current = false;
   f->app_current_evolve = false;
   // setup external currents
@@ -620,9 +615,6 @@ vm_field_calc_app_current(gkyl_vlasov_app *app, struct vm_field *field, double t
       field->app_current_proj, tm, &app->local_ext, field->app_current_host
     );
     gkyl_array_copy(field->app_current, field->app_current_host);
-    if (field->app_current_no_J) {
-      gkyl_array_copy(field->app_current_no_J, field->app_current);
-    }
     // On a mapped mesh the field evolves J*E, so the current it is driven by is J*J_app (like the
     // species current, a moment of J_x*J_v*f); app_current_host keeps the physical current.
     if (field->weight_by_pos_jacob) {
@@ -1301,9 +1293,6 @@ vm_field_release(const gkyl_vlasov_app *app, struct vm_field *f)
   if (f->has_app_current) {
     gkyl_array_release(f->app_current_host);
     gkyl_proj_on_basis_release(f->app_current_proj);
-  }
-  if (f->app_current_no_J) {
-    gkyl_array_release(f->app_current_no_J);
   }
   if (f->has_bvar) {
     gkyl_array_release(f->tot_em);

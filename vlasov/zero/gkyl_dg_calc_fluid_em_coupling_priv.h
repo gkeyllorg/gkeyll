@@ -14,7 +14,7 @@
 typedef void (*fluid_em_coupling_t)(
   int num_species, const double qbym[GKYL_MAX_SPECIES], const bool has_energy[GKYL_MAX_SPECIES],
   double epsilon0, bool is_field_static, double dt, const double *app_accel[GKYL_MAX_SPECIES],
-  const double *ext_em, const double *app_current, const double *sigma,
+  const double *ext_em, const double *app_current, const double *curl_current, const double *sigma,
   double *GKYL_RESTRICT fluid[GKYL_MAX_SPECIES], double *GKYL_RESTRICT em
 );
 

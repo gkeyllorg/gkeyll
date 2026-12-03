@@ -18,8 +18,8 @@ gkyl_dg_calc_fluid_em_coupling_advance_cu_kernel(
   gkyl_dg_calc_fluid_em_coupling *up, struct gkyl_range conf_range, double dt,
   const struct gkyl_array *app_accel0, const struct gkyl_array *app_accel1,
   const struct gkyl_array *ext_em, const struct gkyl_array *app_current,
-  const struct gkyl_array *sigma, struct gkyl_array *fluid0, struct gkyl_array *fluid1,
-  struct gkyl_array *em
+  const struct gkyl_array *curl_current, const struct gkyl_array *sigma, struct gkyl_array *fluid0,
+  struct gkyl_array *fluid1, struct gkyl_array *em
 )
 {
   const double *app_accels[GKYL_MAX_SPECIES];
@@ -39,6 +39,7 @@ gkyl_dg_calc_fluid_em_coupling_advance_cu_kernel(
       up->num_species, up->qbym, up->has_energy, up->epsilon0, up->is_field_static, dt, app_accels,
       (const double *)gkyl_array_cfetch(ext_em, loc),
       (const double *)gkyl_array_cfetch(app_current, loc),
+      (const double *)gkyl_array_cfetch(curl_current, loc),
       sigma ? (const double *)gkyl_array_cfetch(sigma, loc) : 0, fluids,
       (double *)gkyl_array_fetch(em, loc)
     );
@@ -50,8 +51,8 @@ void
 gkyl_dg_calc_fluid_em_coupling_advance_cu(
   struct gkyl_dg_calc_fluid_em_coupling *up, double dt,
   const struct gkyl_array *app_accel[GKYL_MAX_SPECIES], const struct gkyl_array *ext_em,
-  const struct gkyl_array *app_current, const struct gkyl_array *sigma,
-  struct gkyl_array *fluid[GKYL_MAX_SPECIES], struct gkyl_array *em
+  const struct gkyl_array *app_current, const struct gkyl_array *curl_current,
+  const struct gkyl_array *sigma, struct gkyl_array *fluid[GKYL_MAX_SPECIES], struct gkyl_array *em
 )
 {
   struct gkyl_range conf_range = up->conf_range;
@@ -60,7 +61,8 @@ gkyl_dg_calc_fluid_em_coupling_advance_cu(
   int s1 = ns == 2 ? 1 : 0;
   gkyl_dg_calc_fluid_em_coupling_advance_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
     up->on_dev, conf_range, dt, app_accel[0]->on_dev, app_accel[s1]->on_dev, ext_em->on_dev,
-    app_current->on_dev, sigma ? sigma->on_dev : 0, fluid[0]->on_dev, fluid[s1]->on_dev, em->on_dev
+    app_current->on_dev, curl_current->on_dev, sigma ? sigma->on_dev : 0, fluid[0]->on_dev,
+    fluid[s1]->on_dev, em->on_dev
   );
 }
 

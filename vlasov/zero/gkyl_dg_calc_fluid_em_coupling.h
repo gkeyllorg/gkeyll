@@ -62,20 +62,32 @@ struct gkyl_dg_calc_fluid_em_coupling *gkyl_dg_calc_fluid_em_coupling_cu_dev_ine
  * update (in place): the momentum and E by the nodal implicit solve, the fluid energy by
  * the change of the bulk kinetic energy (the work of the field); the density is unchanged.
  *
- * @param up                     Updater for computing fluid-EM coupling.
- * @param dt                     Time step.
- * @param app_accel[num_species] Input array of applied accelerations (external forces) on each species
- * @param ext_em                 Input array of external electromagnetic fields
- * @param app_current            Input array of applied currents
- * @param sigma                  Input array of the resistive layer, the damping rate of E at the 2^cdim Gauss-Legendre nodes of each cell (NULL: none)
- * @param fluid[num_species]     Fluid state [rho, rho ux, rho uy, rho uz, E] of each species (no E without energy): old time in, new time out
- * @param em                     EM fields: electric field at the old time in, new time out
+ * The functions of position and time of the solve, the external fields, the applied current and
+ * the resistive layer, are given at the 2^cdim Gauss-Legendre nodes of each cell (the nodes of
+ * the solve, in the order of gkyl_eval_on_quad_nodes), where they enter as they are: they are
+ * sampled, not projected. The applied current adds to the expansion of the other known currents
+ * of the step.
+ *
+ * @param up Updater for computing fluid-EM coupling.
+ * @param dt Time step.
+ * @param app_accel Expansions of the applied accelerations [ax, ay, az] of each species
+ *   (num_species arrays).
+ * @param ext_em External electromagnetic fields [Ex, Ey, Ez, Bx, By, Bz] at the nodes (6 values
+ *   per node, node after node).
+ * @param app_current Applied current [Jx, Jy, Jz] at the nodes (3 values per node, node after
+ *   node).
+ * @param curl_current Expansions of the other known currents of the step [Jx, Jy, Jz]: the
+ *   effective current of the curl of B and the currents of species outside the solve.
+ * @param sigma Resistive layer, the damping rate of E at the nodes (NULL: none).
+ * @param fluid Fluid state [rho, rho ux, rho uy, rho uz, E] of each species (no E without
+ *   energy; num_species arrays): old time in, new time out.
+ * @param em EM fields: electric field at the old time in, new time out.
  */
 void gkyl_dg_calc_fluid_em_coupling_advance(
   struct gkyl_dg_calc_fluid_em_coupling *up, double dt,
   const struct gkyl_array *app_accel[GKYL_MAX_SPECIES], const struct gkyl_array *ext_em,
-  const struct gkyl_array *app_current, const struct gkyl_array *sigma,
-  struct gkyl_array *fluid[GKYL_MAX_SPECIES], struct gkyl_array *em
+  const struct gkyl_array *app_current, const struct gkyl_array *curl_current,
+  const struct gkyl_array *sigma, struct gkyl_array *fluid[GKYL_MAX_SPECIES], struct gkyl_array *em
 );
 
 /**
@@ -86,12 +98,22 @@ void gkyl_dg_calc_fluid_em_coupling_advance(
 void gkyl_dg_calc_fluid_em_coupling_release(struct gkyl_dg_calc_fluid_em_coupling *up);
 
 /**
- * Host-side wrapper for the implicit fluid-Maxwell source update on device
+ * Host-side wrapper for the implicit fluid-Maxwell source update on device. See the advance
+ * method for documentation.
+ *
+ * @param up Updater for computing fluid-EM coupling.
+ * @param dt Time step.
+ * @param app_accel Expansions of the applied accelerations of each species.
+ * @param ext_em External electromagnetic fields at the nodes.
+ * @param app_current Applied current at the nodes.
+ * @param curl_current Expansions of the other known currents of the step.
+ * @param sigma Resistive layer at the nodes (NULL: none).
+ * @param fluid Fluid state of each species: old time in, new time out.
+ * @param em EM fields: electric field at the old time in, new time out.
  */
-
 void gkyl_dg_calc_fluid_em_coupling_advance_cu(
   struct gkyl_dg_calc_fluid_em_coupling *up, double dt,
   const struct gkyl_array *app_accel[GKYL_MAX_SPECIES], const struct gkyl_array *ext_em,
-  const struct gkyl_array *app_current, const struct gkyl_array *sigma,
-  struct gkyl_array *fluid[GKYL_MAX_SPECIES], struct gkyl_array *em
+  const struct gkyl_array *app_current, const struct gkyl_array *curl_current,
+  const struct gkyl_array *sigma, struct gkyl_array *fluid[GKYL_MAX_SPECIES], struct gkyl_array *em
 );

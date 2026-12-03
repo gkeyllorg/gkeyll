@@ -263,9 +263,6 @@ struct vm_field {
     integ_energy; // integrated energy components (Vlasov-Maxwell; Vlasov-Poisson keeps one per potential)
   bool is_first_energy_write_call; // flag for energy dynvec(s) written first time
 
-  struct gkyl_array *app_current_no_J; // physical applied current of a J-weighted field (the
-    // implicit fluid-EM coupling); app_current carries J. NULL otherwise.
-
   // PKPM species (has_bvar): b = B/|B|, its gradient and d_t B/|B| of the stage, formed from the
   // physical fields of the stage (em_no_J) plus the external ones.
   bool has_bvar; // true if a species needs the magnetic unit vector (PKPM species)

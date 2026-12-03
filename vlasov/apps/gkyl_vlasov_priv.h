@@ -20,6 +20,7 @@
 #include <gkyl_basis.h>
 #include <gkyl_dg_calc_fluid_em_coupling.h>
 #include <gkyl_dg_calc_resistive_layer.h>
+#include <gkyl_eval_on_quad_nodes.h>
 #include <gkyl_dg_gr_maxwell_geom.h>
 #include <gkyl_dg_gr_maxwell_surf_and_vol_nodes.h>
 #include <gkyl_dynvec.h>
@@ -116,8 +117,17 @@ struct vm_fluid_em_coupling {
   struct gkyl_array *curl_rhs; // Maxwell right-hand side of the field at the start of the source step
   struct gkyl_array
     *curl_rhs_no_J; // the physical one, of a field with the position-map Jacobian (NULL otherwise)
-  struct gkyl_array
-    *curl_current; // physical applied current - eps0 * (E rows of the physical curl_rhs)
+  struct gkyl_array *curl_current; // -eps0 * (E rows of the physical curl_rhs)
+
+  // The functions of position and time of the solve at its nodes (the Gauss-Legendre nodes of
+  // each cell), sampled and not projected: the external fields [E, B] and the applied current of
+  // the field, zero where the field has none (the Poisson and the static Maxwell field take no
+  // applied current). A time-dependent function is sampled at the time of every source step, any
+  // other once, at t = 0. The host arrays are those of the sampling (the same arrays on CPUs).
+  struct gkyl_array *ext_em_nodal, *ext_em_nodal_host;
+  struct gkyl_array *app_current_nodal, *app_current_nodal_host;
+  struct gkyl_eval_on_quad_nodes *ext_em_eval; // NULL without external fields
+  struct gkyl_eval_on_quad_nodes *app_current_eval; // NULL without an applied current
   struct gkyl_array
     *em_solve; // field the solve advances: em_no_J of a J-weighted field, em otherwise
   // Resistive layer of the solve, the damping rate of E at the nodes (the field's; NULL without a

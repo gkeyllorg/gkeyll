@@ -57,6 +57,9 @@ struct setup {
   struct gkyl_basis basis;
   struct gkyl_range local, local_ext;
   struct gkyl_array *app_accel[2], *ext_em, *app_current, *fluid[2], *em;
+  // The form in which the source solve takes them: the external fields and the applied current
+  // at the nodes, and the expansion of the other known currents of the step.
+  struct gkyl_array *ext_em_nodal, *app_current_nodal, *curl_current;
 };
 
 static void
@@ -82,6 +85,12 @@ setup_init(struct setup *s, int cdim, int ns)
   gkyl_array_clear(s->ext_em, 0.0);
   gkyl_array_clear(s->app_current, 0.0);
   gkyl_array_clear(s->em, 0.0);
+  s->ext_em_nodal = mkarr(6 * s->nc, vol); // nc = 2^cdim nodes
+  s->app_current_nodal = mkarr(3 * s->nc, vol);
+  s->curl_current = mkarr(3 * s->nc, vol);
+  gkyl_array_clear(s->ext_em_nodal, 0.0);
+  gkyl_array_clear(s->app_current_nodal, 0.0);
+  gkyl_array_clear(s->curl_current, 0.0);
 }
 
 static void
@@ -94,6 +103,57 @@ setup_release(struct setup *s, int ns)
   gkyl_array_release(s->ext_em);
   gkyl_array_release(s->app_current);
   gkyl_array_release(s->em);
+  gkyl_array_release(s->ext_em_nodal);
+  gkyl_array_release(s->app_current_nodal);
+  gkyl_array_release(s->curl_current);
+}
+
+// Values of num_comp expansions at the 2^cdim Gauss-Legendre nodes of each cell (row-major, the
+// last direction fastest), stored node after node: the form in which the source solve takes the
+// external fields and the applied current.
+static void
+expansions_to_nodes(
+  const struct setup *s, int num_comp, const struct gkyl_array *modal, struct gkyl_array *nodal
+)
+{
+  int cdim = s->cdim, nb = s->nc, node_lower[3] = {0, 0, 0}, node_upper[3] = {1, 1, 1};
+  struct gkyl_range node_range;
+  gkyl_range_init(&node_range, cdim, node_lower, node_upper);
+  for (long loc = 0; loc < s->local_ext.volume; ++loc) {
+    const double *m = gkyl_array_cfetch(modal, loc);
+    double *o = gkyl_array_fetch(nodal, loc);
+    struct gkyl_range_iter node_iter;
+    gkyl_range_iter_init(&node_iter, &node_range);
+    while (gkyl_range_iter_next(&node_iter)) {
+      double eta[3], basis_at_node[8];
+      for (int d = 0; d < cdim; ++d) {
+        eta[d] = gkyl_gauss_ordinates_2[node_iter.idx[d]];
+      }
+      s->basis.eval(eta, basis_at_node);
+      long q = gkyl_range_idx(&node_range, node_iter.idx);
+      for (int c = 0; c < num_comp; ++c) {
+        o[q * num_comp + c] = 0.0;
+        for (int k = 0; k < nb; ++k) {
+          o[q * num_comp + c] += m[c * nb + k] * basis_at_node[k];
+        }
+      }
+    }
+  }
+}
+
+// The source solve with the external fields and the applied current of the setup, which the tests
+// set as expansions, at the nodes of the solve.
+static void
+advance(
+  struct gkyl_dg_calc_fluid_em_coupling *up, struct setup *s, double dt,
+  const struct gkyl_array *app_accel[], const struct gkyl_array *sigma, struct gkyl_array *fluid[]
+)
+{
+  expansions_to_nodes(s, 6, s->ext_em, s->ext_em_nodal);
+  expansions_to_nodes(s, 3, s->app_current, s->app_current_nodal);
+  gkyl_dg_calc_fluid_em_coupling_advance(
+    up, dt, app_accel, s->ext_em_nodal, s->app_current_nodal, s->curl_current, sigma, fluid, s->em
+  );
 }
 
 static double
@@ -133,7 +193,7 @@ test_static_E_push(int cdim)
     });
   const struct gkyl_array *aa[1] = {s.app_accel[0]};
   struct gkyl_array *ff[1] = {s.fluid[0]};
-  gkyl_dg_calc_fluid_em_coupling_advance(up, dt, aa, s.ext_em, s.app_current, NULL, ff, s.em);
+  advance(up, &s, dt, aa, NULL, ff);
 
   double Mxn = Mx + dt * qbym[0] * rho * Ex, Myn = My + dt * qbym[0] * rho * Ey,
          Mzn = Mz + dt * qbym[0] * rho * Ez;
@@ -189,7 +249,7 @@ plasma_oscillation(double dt, double t_end)
   double inv0 = 0.5 * eps0 * E0 * E0, wnum = 2.0 / dt * atan(0.5 * wp * dt);
   int nsteps = (int)round(t_end / dt);
   for (int n = 1; n <= nsteps; ++n) {
-    gkyl_dg_calc_fluid_em_coupling_advance(up, dt, aa, s.ext_em, s.app_current, NULL, ff, s.em);
+    advance(up, &s, dt, aa, NULL, ff);
     double Mx = avg(s.fluid[0], loc, 1, nb, 1), Ex = avg(s.em, loc, 0, nb, 1),
            Ef = avg(s.fluid[0], loc, 4, nb, 1);
     double inv = 0.5 * Mx * Mx / rho + 0.5 * eps0 * Ex * Ex;
@@ -246,7 +306,7 @@ test_cyclotron()
   long loc = gkyl_range_idx(&s.local_ext, s.local.lower);
   double omega = qbym[0] * Bz, dphi = 2.0 * atan(0.5 * omega * dt);
   for (int n = 1; n <= 20; ++n) {
-    gkyl_dg_calc_fluid_em_coupling_advance(up, dt, aa, s.ext_em, s.app_current, NULL, ff, s.em);
+    advance(up, &s, dt, aa, NULL, ff);
     double Mx = avg(s.fluid[0], loc, 1, nb, cdim), My = avg(s.fluid[0], loc, 2, nb, cdim);
     TEST_CHECK(gkyl_compare(sqrt(Mx * Mx + My * My), M0, 1e-13));
     TEST_CHECK(fabs(avg(s.fluid[0], loc, 4, nb, cdim)) < 1e-13); // no work: |M| is conserved
@@ -379,7 +439,7 @@ test_varying(int cdim)
     });
   const struct gkyl_array *aa[2] = {s.app_accel[0], s.app_accel[1]};
   struct gkyl_array *ff[2] = {s.fluid[0], s.fluid[1]};
-  gkyl_dg_calc_fluid_em_coupling_advance(up, dt, aa, s.ext_em, s.app_current, NULL, ff, s.em);
+  advance(up, &s, dt, aa, NULL, ff);
 
   int nq = 1;
   for (int d = 0; d < cdim; ++d) {
@@ -559,14 +619,10 @@ test_no_energy(int cdim)
     });
   const struct gkyl_array *aa_ref[2] = {s_ref.app_accel[0], s_ref.app_accel[1]};
   struct gkyl_array *ff_ref[2] = {s_ref.fluid[0], s_ref.fluid[1]};
-  gkyl_dg_calc_fluid_em_coupling_advance(
-    up_ref, dt, aa_ref, s_ref.ext_em, s_ref.app_current, NULL, ff_ref, s_ref.em
-  );
+  advance(up_ref, &s_ref, dt, aa_ref, NULL, ff_ref);
   const struct gkyl_array *aa_iso[2] = {s_iso.app_accel[0], s_iso.app_accel[1]};
   struct gkyl_array *ff_iso[2] = {s_iso.fluid[0], s_iso.fluid[1]};
-  gkyl_dg_calc_fluid_em_coupling_advance(
-    up_iso, dt, aa_iso, s_iso.ext_em, s_iso.app_current, NULL, ff_iso, s_iso.em
-  );
+  advance(up_iso, &s_iso, dt, aa_iso, NULL, ff_iso);
 
   double max_diff = 0.0, max_sentinel = 0.0, max_change = 0.0;
   struct gkyl_range_iter iter;
@@ -686,7 +742,7 @@ test_resistive_layer(double dt)
     });
   const struct gkyl_array *aa[1] = {s.app_accel[0]};
   struct gkyl_array *ff[1] = {s.fluid[0]};
-  gkyl_dg_calc_fluid_em_coupling_advance(up, dt, aa, s.ext_em, s.app_current, sigma, ff, s.em);
+  advance(up, &s, dt, aa, sigma, ff);
 
   double E_in[3] = {Ex, Ey, Ez};
   struct gkyl_range_iter iter;
@@ -777,7 +833,7 @@ test_resistive_balance(double dt)
     });
   const struct gkyl_array *aa[1] = {s.app_accel[0]};
   struct gkyl_array *ff[1] = {s.fluid[0]};
-  gkyl_dg_calc_fluid_em_coupling_advance(up, dt, aa, s.ext_em, s.app_current, sigma, ff, s.em);
+  advance(up, &s, dt, aa, sigma, ff);
 
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &s.local);
@@ -867,7 +923,7 @@ test_resistive_energy(int cdim, double scale)
     });
   const struct gkyl_array *aa[2] = {s.app_accel[0], s.app_accel[1]};
   struct gkyl_array *ff[2] = {s.fluid[0], s.fluid[1]};
-  gkyl_dg_calc_fluid_em_coupling_advance(up, dt, aa, s.ext_em, s.app_current, sigma, ff, s.em);
+  advance(up, &s, dt, aa, sigma, ff);
 
   double max_eerr = 0.0, max_loss = 0.0, min_x = 1e300, max_x = 0.0;
   int node_lower[3] = {0, 0, 0}, node_upper[3] = {1, 1, 1};
@@ -961,7 +1017,7 @@ test_resistive_null(void)
     });
   const struct gkyl_array *aa0[2] = {s0.app_accel[0], s0.app_accel[1]};
   struct gkyl_array *ff0[2] = {s0.fluid[0], s0.fluid[1]};
-  gkyl_dg_calc_fluid_em_coupling_advance(up, dt, aa0, s0.ext_em, s0.app_current, NULL, ff0, s0.em);
+  advance(up, &s0, dt, aa0, NULL, ff0);
 
   for (int k = 0; k < 2; ++k) {
     struct setup s1;
@@ -974,9 +1030,7 @@ test_resistive_null(void)
     }
     const struct gkyl_array *aa1[2] = {s1.app_accel[0], s1.app_accel[1]};
     struct gkyl_array *ff1[2] = {s1.fluid[0], s1.fluid[1]};
-    gkyl_dg_calc_fluid_em_coupling_advance(
-      up, dt, aa1, s1.ext_em, s1.app_current, sigma, ff1, s1.em
-    );
+    advance(up, &s1, dt, aa1, sigma, ff1);
     long n_em = s0.em->size * s0.em->ncomp, n_fl = s0.fluid[0]->size * s0.fluid[0]->ncomp;
     if (k == 0) {
       TEST_CHECK(memcmp(s0.em->data, s1.em->data, n_em * sizeof(double)) == 0);
@@ -1157,6 +1211,69 @@ test_node_solve(void)
   TEST_MSG("relative change of the quadratic invariant %g", max_inv);
 }
 
+// The known currents of the step, 2x varying state: the applied current given at the nodes and
+// the same current given as an expansion with the other known currents give the same update to
+// round-off (the solve takes their sum at each node).
+static void
+test_current_split(void)
+{
+  int cdim = 2;
+  struct setup s0, s1;
+  setup_init(&s0, cdim, 2);
+  setup_init(&s1, cdim, 2);
+  int nb = s0.nc;
+  double qbym[2] = {-1.0, 0.5}, eps0 = 1.3, dt = 0.21;
+  set_varying_state(&s0, cdim);
+  set_varying_state(&s1, cdim);
+  gkyl_array_copy(s1.curl_current, s1.app_current);
+  gkyl_array_clear(s1.app_current, 0.0);
+
+  struct gkyl_dg_calc_fluid_em_coupling *up =
+    gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
+      .conf_basis = &s0.basis,
+      .conf_range = &s0.local,
+      .num_species = 2,
+      .qbym = qbym,
+      .epsilon0 = eps0,
+      .is_field_static = false,
+      .use_gpu = false,
+    });
+  const struct gkyl_array *aa0[2] = {s0.app_accel[0], s0.app_accel[1]};
+  const struct gkyl_array *aa1[2] = {s1.app_accel[0], s1.app_accel[1]};
+  struct gkyl_array *ff0[2] = {s0.fluid[0], s0.fluid[1]}, *ff1[2] = {s1.fluid[0], s1.fluid[1]};
+  struct gkyl_array *em_old = mkarr(8 * nb, s0.local_ext.volume);
+  gkyl_array_copy(em_old, s0.em);
+  advance(up, &s0, dt, aa0, NULL, ff0);
+  advance(up, &s1, dt, aa1, NULL, ff1);
+
+  double max_diff = 0.0, max_change = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s0.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&s0.local, iter.idx);
+    const double *em0 = gkyl_array_cfetch(s0.em, loc), *em1 = gkyl_array_cfetch(s1.em, loc);
+    const double *em_start = gkyl_array_cfetch(em_old, loc);
+    for (int k = 0; k < 3 * nb; ++k) {
+      max_diff = fmax(max_diff, fabs(em0[k] - em1[k]));
+      max_change = fmax(max_change, fabs(em0[k] - em_start[k]));
+    }
+    for (int i = 0; i < 2; ++i) {
+      const double *f0 = gkyl_array_cfetch(ff0[i], loc), *f1 = gkyl_array_cfetch(ff1[i], loc);
+      for (int k = 0; k < 5 * nb; ++k) {
+        max_diff = fmax(max_diff, fabs(f0[k] - f1[k]));
+      }
+    }
+  }
+  TEST_CHECK(max_change > 1.0e-2); // the step changes E
+  TEST_CHECK(max_diff < 1.0e-14);
+  TEST_MSG("largest difference %g (largest change of E %g)", max_diff, max_change);
+
+  gkyl_array_release(em_old);
+  gkyl_dg_calc_fluid_em_coupling_release(up);
+  setup_release(&s0, 2);
+  setup_release(&s1, 2);
+}
+
 TEST_LIST = {
   {"static_E_push_1x", test_static_E_push_1x},
   {"static_E_push_2x", test_static_E_push_2x},
@@ -1165,6 +1282,7 @@ TEST_LIST = {
   {"varying_1x", test_varying_1x},
   {"varying_2x", test_varying_2x},
   {"varying_3x", test_varying_3x},
+  {"current_split", test_current_split},
   {"no_energy_1x", test_no_energy_1x},
   {"no_energy_2x", test_no_energy_2x},
   {"no_energy_3x", test_no_energy_3x},

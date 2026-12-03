@@ -2,7 +2,8 @@
 GKYL_CU_DH void fluid_em_coupling_2x_ser_p1(int num_species, const double qbym[GKYL_MAX_SPECIES],
   const bool has_energy[GKYL_MAX_SPECIES], double epsilon0, bool is_field_static, double dt,
   const double *app_accel[GKYL_MAX_SPECIES], const double *ext_em, const double *app_current,
-  const double *sigma, double* GKYL_RESTRICT fluid[GKYL_MAX_SPECIES], double* GKYL_RESTRICT em) 
+  const double *curl_current, const double *sigma, double* GKYL_RESTRICT fluid[GKYL_MAX_SPECIES],
+  double* GKYL_RESTRICT em) 
 { 
   // num_species:       number of species (momentum equations). 
   // qbym:              charge/mass ratio of each species. 
@@ -11,8 +12,10 @@ GKYL_CU_DH void fluid_em_coupling_2x_ser_p1(int num_species, const double qbym[G
   // is_field_static:   true if the self-consistent electric field takes no fluid current. 
   // dt:                time step. 
   // app_accel:         applied accelerations [ax, ay, az] per species. 
-  // ext_em:            external fields [Ex, Ey, Ez, Bx, By, Bz]. 
-  // app_current:       applied current [Jx, Jy, Jz]. 
+  // ext_em:            external fields [Ex, Ey, Ez, Bx, By, Bz] at each of the 4 nodes (node n: ext_em[6*n + c]). 
+  // app_current:       applied current [Jx, Jy, Jz] at each of the 4 nodes (node n: app_current[3*n + c]). 
+  // curl_current:      expansions of the other known currents of the step [Jx, Jy, Jz] (the effective 
+  //                    current of the curl of B and the currents of species outside the solve). 
   // sigma:             resistive layer, the damping rate of E at the 4 nodes (NULL: none). 
   // fluid:             fluid state [rho, rho ux, rho uy, rho uz, E] per species: old time in, new time out 
   //                    (M^{n+1} = 2 Mbar - M^n; E, where the state has one, gains the change of the bulk 
@@ -20,16 +23,13 @@ GKYL_CU_DH void fluid_em_coupling_2x_ser_p1(int num_species, const double qbym[G
   //                    is unchanged). 
   // em:                [Ex, Ey, Ez, Bx, By, Bz]: E at the old time in, new time out 
   //                    (E^{n+1} = (phi/phi2) Ebar - (phi^2/phi2 - g2) E^n, 2 Ebar - E^n without a layer). 
-  double Eq[3][4], Bq[3][4], extEq[3][4], Jq[3][4], tmp[4]; 
+  double Eq[3][4], Bq[3][4], Jq[3][4]; 
   double rhoq[GKYL_MAX_SPECIES][4], Mq[GKYL_MAX_SPECIES][3][4], aq[GKYL_MAX_SPECIES][3][4]; 
   double dke[GKYL_MAX_SPECIES][4]; 
   for (int c = 0; c < 3; ++c) { 
     fluid_em_coupling_2x_ser_p1_nodal(&em[c*4], Eq[c]); 
     fluid_em_coupling_2x_ser_p1_nodal(&em[(3 + c)*4], Bq[c]); 
-    fluid_em_coupling_2x_ser_p1_nodal(&ext_em[(3 + c)*4], tmp); 
-    for (int n = 0; n < 4; ++n) Bq[c][n] += tmp[n]; 
-    fluid_em_coupling_2x_ser_p1_nodal(&ext_em[c*4], extEq[c]); 
-    fluid_em_coupling_2x_ser_p1_nodal(&app_current[c*4], Jq[c]); 
+    fluid_em_coupling_2x_ser_p1_nodal(&curl_current[c*4], Jq[c]); 
   } 
   for (int s = 0; s < num_species; ++s) { 
     fluid_em_coupling_2x_ser_p1_nodal(fluid[s], rhoq[s]); 
@@ -44,9 +44,11 @@ GKYL_CU_DH void fluid_em_coupling_2x_ser_p1(int num_species, const double qbym[G
     fluid_em_coupling_layer_coeffs((sigma ? sigma[n] : 0.0)*dt, &g2, &phi, &phi2); 
     double rho_n[GKYL_MAX_SPECIES], M_n[3*GKYL_MAX_SPECIES], a_n[3*GKYL_MAX_SPECIES]; 
     double E_n[3] = {Eq[0][n], Eq[1][n], Eq[2][n]}; 
-    const double extE_n[3] = {extEq[0][n], extEq[1][n], extEq[2][n]}; 
-    const double B_n[3] = {Bq[0][n], Bq[1][n], Bq[2][n]}; 
-    const double J_n[3] = {Jq[0][n], Jq[1][n], Jq[2][n]}; 
+    // the functions given at the nodes enter as they are (no projection) 
+    const double *ext_n = &ext_em[6*n], *app_n = &app_current[3*n]; 
+    const double extE_n[3] = {ext_n[0], ext_n[1], ext_n[2]}; 
+    const double B_n[3] = {Bq[0][n] + ext_n[3], Bq[1][n] + ext_n[4], Bq[2][n] + ext_n[5]}; 
+    const double J_n[3] = {Jq[0][n] + app_n[0], Jq[1][n] + app_n[1], Jq[2][n] + app_n[2]}; 
     for (int s = 0; s < num_species; ++s) { 
       rho_n[s] = rhoq[s][n]; 
       for (int c = 0; c < 3; ++c) { 

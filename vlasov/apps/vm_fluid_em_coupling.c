@@ -76,6 +76,77 @@ fluid_em_coupling_rate_init(struct gkyl_vlasov_app *app, struct vm_fluid_em_coup
   }
 }
 
+// Sample a function of the solve at its nodes at a time (on the host, then to the device).
+static void
+fluid_em_coupling_sample(
+  struct gkyl_vlasov_app *app, const struct gkyl_eval_on_quad_nodes *eval, double tm,
+  struct gkyl_array *nodal_host, struct gkyl_array *nodal
+)
+{
+  gkyl_eval_on_quad_nodes_advance(eval, tm, nodal_host);
+  if (app->use_gpu) {
+    // Note: nodal_host is the same as nodal when not on GPUs.
+    gkyl_array_copy(nodal, nodal_host);
+  }
+}
+
+// The functions of position and time of the solve at its nodes: the external fields of the
+// field and, if the solve takes it, its applied current, each sampled here at t = 0 (a
+// time-dependent one again at the time of every source step); zero where there is none.
+static void
+fluid_em_coupling_nodal_init(
+  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, bool has_app_current
+)
+{
+  struct vm_field *field = app->field;
+  int num_nodes = gkyl_eval_on_quad_nodes_num_nodes(&app->basis);
+  long num_cells = app->local_ext.volume;
+
+  fl_em->ext_em_nodal = mkarr(app->use_gpu, 6 * num_nodes, num_cells);
+  gkyl_array_clear(fl_em->ext_em_nodal, 0.0);
+  fl_em->ext_em_nodal_host = app->use_gpu ? mkarr(false, 6 * num_nodes, num_cells) :
+                                            gkyl_array_acquire(fl_em->ext_em_nodal);
+  gkyl_array_clear(fl_em->ext_em_nodal_host, 0.0);
+  fl_em->ext_em_eval = 0;
+  if (field->has_ext_em) {
+    fl_em->ext_em_eval = gkyl_eval_on_quad_nodes_inew(&(struct gkyl_eval_on_quad_nodes_inp){
+      .grid = &app->grid,
+      .basis = &app->basis,
+      .range = &app->local,
+      .num_ret_vals = 6,
+      .eval = field->info.ext_em,
+      .ctx = field->info.ext_em_ctx,
+      .c2p_func = vm_pos_c2p,
+      .c2p_func_ctx = app->pos_map,
+    });
+    fluid_em_coupling_sample(
+      app, fl_em->ext_em_eval, 0.0, fl_em->ext_em_nodal_host, fl_em->ext_em_nodal
+    );
+  }
+
+  fl_em->app_current_nodal = mkarr(app->use_gpu, 3 * num_nodes, num_cells);
+  gkyl_array_clear(fl_em->app_current_nodal, 0.0);
+  fl_em->app_current_nodal_host = app->use_gpu ? mkarr(false, 3 * num_nodes, num_cells) :
+                                                 gkyl_array_acquire(fl_em->app_current_nodal);
+  gkyl_array_clear(fl_em->app_current_nodal_host, 0.0);
+  fl_em->app_current_eval = 0;
+  if (has_app_current) {
+    fl_em->app_current_eval = gkyl_eval_on_quad_nodes_inew(&(struct gkyl_eval_on_quad_nodes_inp){
+      .grid = &app->grid,
+      .basis = &app->basis,
+      .range = &app->local,
+      .num_ret_vals = 3,
+      .eval = field->info.app_current,
+      .ctx = field->info.app_current_ctx,
+      .c2p_func = vm_pos_c2p,
+      .c2p_func_ctx = app->pos_map,
+    });
+    fluid_em_coupling_sample(
+      app, fl_em->app_current_eval, 0.0, fl_em->app_current_nodal_host, fl_em->app_current_nodal
+    );
+  }
+}
+
 // The solve of a source step. It advances the momentum of the fluids and the electric field (with
 // the resistive layer, if any), and the energy of a fluid that has one by the change of the bulk
 // kinetic energy (the work of the field): the density is unchanged, and so is the internal energy
@@ -92,8 +163,8 @@ fluid_em_coupling_advance(
     accels[i] = fl_em->accel_zero;
   }
   gkyl_dg_calc_fluid_em_coupling_advance(
-    fl_em->slvr, dt, accels, app->field->ext_em, fl_em->curl_current, fl_em->sigma, fluids,
-    fl_em->em_solve
+    fl_em->slvr, dt, accels, fl_em->ext_em_nodal, fl_em->app_current_nodal, fl_em->curl_current,
+    fl_em->sigma, fluids, fl_em->em_solve
   );
 }
 
@@ -227,20 +298,22 @@ fluid_em_coupling_update_maxwell(
   // (identity map: copies).
   fluid_em_coupling_physical_fluids(app, fl_em, fluids);
 
-  // Compute external EM field or applied currents if present and time-dependent
-  // (this object only exists when there are fluid species and a field).
-  // Note: external EM field and applied currents use proj_on_basis
-  // so does copy to GPU every call if app->use_gpu = true.
+  // Time-dependent external fields and applied current at the nodes of the solve.
   if (app->field->ext_em_evolve) {
-    vlasov_field_calc_ext_em(app, tcurr);
+    fluid_em_coupling_sample(
+      app, fl_em->ext_em_eval, tcurr, fl_em->ext_em_nodal_host, fl_em->ext_em_nodal
+    );
   }
-  if (app->field->app_current_evolve) {
-    vlasov_field_calc_app_current(app, tcurr);
+  if (app->field->app_current_evolve && fl_em->app_current_eval) {
+    fluid_em_coupling_sample(
+      app, fl_em->app_current_eval, tcurr, fl_em->app_current_nodal_host, fl_em->app_current_nodal
+    );
   }
 
-  // The currents of the solve besides the fluids': the applied current, the effective current
-  // of the curl and the current of the kinetic species. A static field takes none of them
-  // (curl_current stays zero), so its E does not change.
+  // The currents of the solve besides the fluids': the applied current (at the nodes), the
+  // effective current of the curl and the current of the kinetic species. A static field takes
+  // none of them (no applied current at its nodes and curl_current stays zero), so its E does not
+  // change.
   struct vm_field *field = app->field;
   if (field->weight_by_pos_jacob) {
     gkyl_vlasov_position_map_divide_jacobpos_conf(
@@ -260,17 +333,15 @@ fluid_em_coupling_update_maxwell(
       struct vlasov_species *sp = fl_em->kinetic[i];
       vlasov_species_accumulate_field_coupling(app, sp, sp->kinetic->f, 0, fl_em->curl_rhs);
     }
-    // the physical currents of the solve
-    const struct gkyl_array *curl_rhs = fl_em->curl_rhs, *app_current = field->app_current;
+    // the physical current of the solve
+    const struct gkyl_array *curl_rhs = fl_em->curl_rhs;
     if (field->weight_by_pos_jacob) {
       gkyl_vlasov_position_map_divide_jacobpos_conf(
         app->pos_map, &app->local, fl_em->curl_rhs->ncomp, fl_em->curl_rhs, fl_em->curl_rhs_no_J
       );
       curl_rhs = fl_em->curl_rhs_no_J;
-      app_current = field->app_current_no_J;
     }
-    gkyl_array_set(fl_em->curl_current, 1.0, app_current);
-    gkyl_array_accumulate_offset(fl_em->curl_current, -field->info.epsilon0, curl_rhs, 0);
+    gkyl_array_set_offset(fl_em->curl_current, -field->info.epsilon0, curl_rhs, 0);
   }
 
   fl_em->advance_func(app, fl_em, dt, fluids);
@@ -298,9 +369,12 @@ fluid_em_coupling_update_poisson(
   struct gkyl_array *fluids[GKYL_MAX_SPECIES];
   fluid_em_coupling_physical_fluids(app, fl_em, fluids);
 
-  // Time-dependent external fields and potentials at the midpoint of the source interval.
+  // Time-dependent external fields (at the nodes of the solve) and potentials at the midpoint of
+  // the source interval.
   if (app->field->ext_em_evolve) {
-    vlasov_field_calc_ext_em(app, tcurr);
+    fluid_em_coupling_sample(
+      app, fl_em->ext_em_eval, tcurr, fl_em->ext_em_nodal_host, fl_em->ext_em_nodal
+    );
   }
   if (app->field->ext_pot_evolve) {
     vlasov_field_calc_ext_pot(app, tcurr);
@@ -308,8 +382,8 @@ fluid_em_coupling_update_poisson(
   vp_field_calc_kick(app, app->field);
 
   gkyl_dg_calc_fluid_em_coupling_advance(
-    fl_em->slvr, dt, fl_em->accel_kick, app->field->ext_em, fl_em->curl_current, 0, fluids,
-    app->field->em_pot
+    fl_em->slvr, dt, fl_em->accel_kick, fl_em->ext_em_nodal, fl_em->app_current_nodal,
+    fl_em->curl_current, 0, fluids, app->field->em_pot
   );
 
   fluid_em_coupling_restore_fluids(app, fl_em);
@@ -364,6 +438,7 @@ fluid_em_coupling_init_poisson(
   int num_basis = app->basis.num_basis;
   long num_cells = app->local_ext.volume;
   // No currents: the applied current of the solve is zero.
+  fluid_em_coupling_nodal_init(app, fl_em, false);
   fl_em->curl_rhs = 0;
   fl_em->curl_rhs_no_J = 0;
   fl_em->curl_current = mkarr(app->use_gpu, 3 * num_basis, num_cells);
@@ -457,6 +532,11 @@ vm_fluid_em_coupling_new(struct gkyl_vlasov_app *app)
     fl_em->em_solve = app->field->em_no_J;
     fl_em->curl_rhs_no_J = mkarr(app->use_gpu, 8 * num_basis, num_cells);
   }
+  // The external fields and the applied current at the nodes of the solve; a static field takes
+  // no current.
+  fluid_em_coupling_nodal_init(
+    app, fl_em, app->field->has_app_current && !app->field->info.is_static
+  );
   // The resistive layer damps E in the solve; a static field has none.
   fl_em->sigma = app->field->has_sigma && !app->field->info.is_static ? app->field->sigma : 0;
   for (int i = 0; i < fl_em->num_fluid; ++i) {
@@ -552,6 +632,16 @@ vm_fluid_em_coupling_release(struct gkyl_vlasov_app *app, struct vm_fluid_em_cou
     gkyl_array_release(fl_em->curl_rhs_no_J);
   }
   gkyl_array_release(fl_em->curl_current);
+  gkyl_array_release(fl_em->ext_em_nodal);
+  gkyl_array_release(fl_em->ext_em_nodal_host);
+  gkyl_array_release(fl_em->app_current_nodal);
+  gkyl_array_release(fl_em->app_current_nodal_host);
+  if (fl_em->ext_em_eval) {
+    gkyl_eval_on_quad_nodes_release(fl_em->ext_em_eval);
+  }
+  if (fl_em->app_current_eval) {
+    gkyl_eval_on_quad_nodes_release(fl_em->app_current_eval);
+  }
   for (int i = 0; i < fl_em->num_fluid; ++i) {
     gkyl_array_release(fl_em->fluid_stag[i]);
   }
