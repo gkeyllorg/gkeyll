@@ -1059,7 +1059,14 @@ struct gk_damping {
   struct gkyl_array *rate_host; // Host copy for use in IO and projecting.
   struct gkyl_array *input_rate; // Static configuration-space particle rate R.
   struct gkyl_gk_damping_rate *rate_op; // Density-normalized DG rate and CFL updater.
+  struct gk_integ_moms integ_moms; // Integrated moments of the signed damping RHS.
+  struct gk_stepped_moms step_moms; // Owned moments, averaged by the time stepper.
+  int step_moms_idx; // First moment in the species view.
   // Functions chosen at runtime.
+  void (*update_integrated_diags_func)(
+    gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_damping *damp,
+    const struct gkyl_array *rate_f, struct gkyl_array **step_moms_out
+  );
   void (*rhs_func)(
     gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_damping *damp,
     const struct gkyl_array *fin, struct gkyl_array *f_buffer, struct gkyl_array *rhs,
@@ -3656,11 +3663,12 @@ void gk_species_damping_init(
  * @param f_buffer Phase-space buffer.
  * @param rhs df/dt damping term gets added to.
  * @param cflrate CFL frequency in phase space.
+ * @param step_moms_out Species stepped moments receiving the damping source moments.
  */
 void gk_species_damping_advance(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_damping *damp,
   const struct gkyl_array *phi, const struct gkyl_array *fin, struct gkyl_array *f_buffer,
-  struct gkyl_array *rhs, struct gkyl_array *cflrate
+  struct gkyl_array *rhs, struct gkyl_array *cflrate, struct gkyl_array **step_moms_out
 );
 
 /**
@@ -3673,6 +3681,28 @@ void gk_species_damping_advance(
  */
 void gk_species_damping_write(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame
+);
+
+/**
+ * Append volume-integrated damping moments averaged over the last time step.
+ *
+ * @param app Gyrokinetic app object.
+ * @param damp Species damping object.
+ * @param tm Diagnostic time.
+ */
+void gk_species_damping_calc_integrated_diags(
+  gkyl_gyrokinetic_app *app, struct gk_damping *damp, double tm
+);
+
+/**
+ * Write the integrated damping moment time series.
+ *
+ * @param app Gyrokinetic app object.
+ * @param gks Species object.
+ * @param damp Species damping object.
+ */
+void gk_species_damping_write_integrated_diags(
+  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_damping *damp
 );
 
 /**

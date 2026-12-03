@@ -59,7 +59,7 @@ gk_species_kinetic_rhs_dynamic(
   // Damping term.
   gk_species_damping_advance(
     app, species, &species->damping, app->field->phi_smooth, fin, species->lte.f_lte, rhs,
-    species->cflrate
+    species->cflrate, step_moms_out
   );
 
   // LBO Collisions.
@@ -1405,6 +1405,8 @@ gk_species_kinetic_init(
   // Initialize boundary fluxes, and the arrays stepped along with f.
   gks->bflux = (struct gk_boundary_fluxes){};
   gks->step_moms = (struct gk_stepped_moms){};
+  gks->damping.step_moms_idx =
+    gk_stepped_moms_append_refs(&gks->step_moms, &gks->damping.step_moms);
   // Additional bflux moments to step in time.
   struct gkyl_phase_diagnostics_inp add_bflux_moms_inp = (struct gkyl_phase_diagnostics_inp){};
   enum gkyl_species_bflux_type bflux_type = GK_SPECIES_BFLUX_NONE;

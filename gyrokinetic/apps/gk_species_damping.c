@@ -2,6 +2,25 @@
 #include <gkyl_gyrokinetic_priv.h>
 #include <gkyl_alloc.h>
 
+static void
+gk_species_damping_update_integrated_diags_disabled(
+  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_damping *damp,
+  const struct gkyl_array *rate_f, struct gkyl_array **step_moms_out
+)
+{
+}
+
+static void
+gk_species_damping_update_integrated_diags_enabled(
+  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_damping *damp,
+  const struct gkyl_array *rate_f, struct gkyl_array **step_moms_out
+)
+{
+  // The RHS buffer holds +rate*f; injection/removal diagnostics need -rate*f.
+  gk_integ_moms_calc(app, gks, &damp->integ_moms, rate_f);
+  gkyl_array_set(step_moms_out[damp->step_moms_idx], -1.0, damp->integ_moms.ops[0].marr);
+}
+
 // Recompute physical density from the current RK stage, including its Jacobian.
 static void
 gk_species_damping_update_rate(
@@ -152,6 +171,7 @@ gk_species_damping_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_damping *damp
 )
 {
+  *damp = (struct gk_damping){};
   damp->type = gks->info.damping.type;
   damp->evolve = false; // Whether the rate is time dependent.
 
@@ -163,6 +183,7 @@ gk_species_damping_init(
   }
   damp->write_func = gk_species_damping_write_disabled;
   damp->rhs_func = gk_species_damping_rhs_disabled;
+  damp->update_integrated_diags_func = gk_species_damping_update_integrated_diags_disabled;
 
   if (damp->type) {
     if (!gks->info.damping.rate_profile) {
@@ -218,11 +239,14 @@ gk_species_damping_init(
       damp->rhs_func = gk_species_damping_rhs_input_over_den;
     }
 
-    // Set function pointers chosen at runtime.
-    if (damp->evolve) {
-      damp->write_func = gk_species_damping_write_enabled;
-    } else {
-      damp->write_func = gk_species_damping_write_init_only;
+    if (gks->info.damping.write_diagnostics) {
+      enum gkyl_distribution_moments mom = GKYL_F_MOMENT_M0M1M2;
+      gk_integ_moms_init(app, gks, &damp->integ_moms, 1, &mom);
+      struct gkyl_array *marr = damp->integ_moms.ops[0].marr;
+      gk_stepped_moms_add(&damp->step_moms, app->use_gpu, marr->ncomp, marr->size, &app->local);
+      damp->update_integrated_diags_func = gk_species_damping_update_integrated_diags_enabled;
+      damp->write_func = damp->evolve ? gk_species_damping_write_enabled :
+                                        gk_species_damping_write_init_only;
     }
   }
 }
@@ -231,12 +255,13 @@ void
 gk_species_damping_advance(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_damping *damp,
   const struct gkyl_array *phi, const struct gkyl_array *fin, struct gkyl_array *f_buffer,
-  struct gkyl_array *rhs, struct gkyl_array *cflrate
+  struct gkyl_array *rhs, struct gkyl_array *cflrate, struct gkyl_array **step_moms_out
 )
 {
   if (damp->type) {
     struct timespec wst = gkyl_wall_clock();
     damp->rhs_func(app, gks, damp, fin, f_buffer, rhs, cflrate);
+    damp->update_integrated_diags_func(app, gks, damp, f_buffer, step_moms_out);
 
     app->stat.species_damp_tm += gkyl_time_diff_now_sec(wst);
   }
@@ -249,8 +274,40 @@ gk_species_damping_write(gkyl_gyrokinetic_app *app, struct gk_species *gks, doub
 }
 
 void
+gk_species_damping_calc_integrated_diags(
+  gkyl_gyrokinetic_app *app, struct gk_damping *damp, double tm
+)
+{
+  if (damp->integ_moms.num > 0) {
+    struct timespec wst = gkyl_wall_clock();
+    gk_integ_moms_reduce_append(app, &damp->integ_moms, damp->step_moms.f, tm);
+    app->stat.species_diag_calc_tm += gkyl_time_diff_now_sec(wst);
+    app->stat.n_diag += 1;
+  }
+}
+
+void
+gk_species_damping_write_integrated_diags(
+  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_damping *damp
+)
+{
+  if (damp->integ_moms.num > 0) {
+    struct timespec wst = gkyl_wall_clock();
+    gk_integ_moms_write(
+      app, gks, &damp->integ_moms, "damping_",
+      "Volume integrated moments of the damping source, averaged over the last time step."
+    );
+    app->stat.species_diag_io_tm += gkyl_time_diff_now_sec(wst);
+  }
+}
+
+void
 gk_species_damping_release(const struct gkyl_gyrokinetic_app *app, const struct gk_damping *damp)
 {
+  gk_stepped_moms_release(&damp->step_moms);
+  if (damp->integ_moms.num > 0) {
+    gk_integ_moms_release(app, &damp->integ_moms);
+  }
   if (damp->type) {
     gkyl_array_release(damp->rate);
     if (app->use_gpu) {

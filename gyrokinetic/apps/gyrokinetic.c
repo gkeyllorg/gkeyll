@@ -2746,6 +2746,23 @@ gkyl_gyrokinetic_app_write_species_fdot_multiplier(
   gk_species_fdot_multiplier_write(app, gks, &gks->fdot_mult, tm, frame);
 }
 
+void
+gkyl_gyrokinetic_app_calc_species_damping_integrated_diagnostics(
+  gkyl_gyrokinetic_app *app, int sidx, double tm
+)
+{
+  gk_species_damping_calc_integrated_diags(app, &app->species[sidx].damping, tm);
+}
+
+void
+gkyl_gyrokinetic_app_write_species_damping_integrated_diagnostics(
+  gkyl_gyrokinetic_app *app, int sidx
+)
+{
+  struct gk_species *gks = &app->species[sidx];
+  gk_species_damping_write_integrated_diags(app, gks, &gks->damping);
+}
+
 //
 // ............. BGK Source outputs ............... //
 //
@@ -3054,6 +3071,7 @@ gkyl_gyrokinetic_app_calc_integrated_mom(gkyl_gyrokinetic_app *app, double tm, d
     gkyl_gyrokinetic_app_calc_species_rad_integrated_mom(app, i, tm);
     gkyl_gyrokinetic_app_calc_species_boundary_flux_integrated_mom(app, i, tm);
     gkyl_gyrokinetic_app_calc_species_source_integrated_mom(app, i, tm);
+    gkyl_gyrokinetic_app_calc_species_damping_integrated_diagnostics(app, i, tm);
     gkyl_gyrokinetic_app_calc_species_source_bgk_integrated_diagnostics(app, i, tm);
     gkyl_gyrokinetic_app_calc_species_positivity_integrated_diagnostics(app, i, tm);
     gkyl_gyrokinetic_app_calc_species_balance(app, i, tm, dt);
@@ -3083,6 +3101,7 @@ gkyl_gyrokinetic_app_write_integrated_mom(gkyl_gyrokinetic_app *app)
   for (int i = 0; i < app->num_species; ++i) {
     gkyl_gyrokinetic_app_write_species_integrated_mom(app, i);
     gkyl_gyrokinetic_app_write_species_source_integrated_mom(app, i);
+    gkyl_gyrokinetic_app_write_species_damping_integrated_diagnostics(app, i);
     gkyl_gyrokinetic_app_write_species_source_bgk_integrated_diagnostics(app, i);
     gkyl_gyrokinetic_app_write_species_positivity_integrated_diagnostics(app, i);
     gkyl_gyrokinetic_app_write_species_lte_max_corr_status(app, i);
@@ -4933,6 +4952,7 @@ gkyl_gyrokinetic_app_from_frame_species(gkyl_gyrokinetic_app *app, int sidx, int
     gk_s->rad.is_first_integ_write_call = false;
   }
   gk_s->bgk_src.integ_moms.is_first_write = false;
+  gk_s->damping.integ_moms.is_first_write = false;
   gk_s->bgk_src.is_first_diag_dynvec_write_call = false;
   if (gk_s->src.source_id) {
     gk_s->src.integ_moms.is_first_write = false;

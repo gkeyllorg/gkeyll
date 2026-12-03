@@ -6041,6 +6041,9 @@ gkyl_gyrokinetic_multib_app_calc_integrated_mom(
   for (int i = 0; i < app->num_species; ++i) {
     gkyl_gyrokinetic_multib_app_calc_species_integrated_mom(app, i, tm);
     gkyl_gyrokinetic_multib_app_calc_species_source_integrated_mom(app, i, tm);
+    for (int b = 0; b < app->num_local_blocks; ++b) {
+      gkyl_gyrokinetic_app_calc_species_damping_integrated_diagnostics(app->singleb_apps[b], i, tm);
+    }
     gkyl_gyrokinetic_multib_app_calc_species_source_bgk_integrated_diagnostics(app, i, tm);
     gkyl_gyrokinetic_multib_app_calc_species_rad_integrated_mom(app, i, tm);
     gkyl_gyrokinetic_multib_app_calc_species_boundary_flux_integrated_mom(app, i, tm);
@@ -6062,6 +6065,9 @@ gkyl_gyrokinetic_multib_app_write_integrated_mom(gkyl_gyrokinetic_multib_app *ap
   for (int i = 0; i < app->num_species; ++i) {
     gkyl_gyrokinetic_multib_app_write_species_integrated_mom(app, i);
     gkyl_gyrokinetic_multib_app_write_species_source_integrated_mom(app, i);
+    for (int b = 0; b < app->num_local_blocks; ++b) {
+      gkyl_gyrokinetic_app_write_species_damping_integrated_diagnostics(app->singleb_apps[b], i);
+    }
     gkyl_gyrokinetic_multib_app_write_species_source_bgk_integrated_diagnostics(app, i);
     gkyl_gyrokinetic_multib_app_write_species_lte_max_corr_status(app, i);
     gkyl_gyrokinetic_multib_app_write_species_rad_integrated_mom(app, i);

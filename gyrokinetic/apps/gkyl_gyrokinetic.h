@@ -452,6 +452,9 @@ struct gkyl_gyrokinetic_damping {
   // Required, finite and positive for INPUT_OVER_DEN, in physical density units.
   // Below this floor the continuum particle rate is -R*n/density_floor.
   double density_floor;
+  // Write the rate field and volume-integrated M0M1M2 of -rate*f,
+  // averaged over the last time step (rates, not cumulative time integrals).
+  bool write_diagnostics;
 };
 
 // Types of df/dt multipliers: M(x,v,t) modifies df/dt -> M * df/dt.
@@ -1179,6 +1182,27 @@ void gkyl_gyrokinetic_app_calc_species_source_integrated_mom(
  */
 void gkyl_gyrokinetic_app_calc_neut_species_source_integrated_mom(
   gkyl_gyrokinetic_app *app, int sidx, double tm
+);
+
+/**
+ * Append damping M0M1M2 rates averaged over the last time step.
+ *
+ * @param app App object.
+ * @param sidx Species index.
+ * @param tm Diagnostic time.
+ */
+void gkyl_gyrokinetic_app_calc_species_damping_integrated_diagnostics(
+  gkyl_gyrokinetic_app *app, int sidx, double tm
+);
+
+/**
+ * Write the damping integrated-moment time series, appending subsequent writes.
+ *
+ * @param app App object.
+ * @param sidx Species index.
+ */
+void gkyl_gyrokinetic_app_write_species_damping_integrated_diagnostics(
+  gkyl_gyrokinetic_app *app, int sidx
 );
 
 /**
