@@ -65,6 +65,7 @@ vm_pkpm_species_coll_cross_init(gkyl_vlasov_app *app, struct vlasov_species *s)
   int num_partners = (is_lbo || is_bgk) ? coll->num_cross_collisions : 0;
   cross->num_cross_collisions = 0;
   cross->num_kin_partners = 0;
+  cross->num_sr_partners = 0;
   s->fluid->pkpm.num_kin_exch = 0;
   cross->is_active = has_self_nu || num_partners > 0;
   cross->calc_prim = vm_coll_cross_prim_none;

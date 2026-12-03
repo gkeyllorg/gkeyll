@@ -1,5 +1,6 @@
 #include <stdarg.h>
 
+#include <gkyl_wv_sr_euler.h>
 #include <gkyl_alloc.h>
 #include <gkyl_array_ops.h>
 #include <gkyl_array_rio_priv.h>
@@ -129,6 +130,59 @@ vlasov_fluid_is_euler_3dof(const struct gkyl_vlasov_fluid_species *fluid)
          fabs(gkyl_wv_euler_gas_gamma(fluid->equation) - 5.0 / 3.0) <= 1.0e-12;
 }
 
+// Collisions of a special relativistic Euler fluid: Coulomb collisions with other such fluids
+// (gkyl_sr_fluid_coll_cross). The rates are those of Maxwell-Juttner distributions in three
+// velocity dimensions, the Synge gas with vdim = 3 or its RC fit (fundamental). Deferred: a
+// Newtonian partner (the two exchanges are separate updaters; a mixed pair needs one updater for
+// both, the planned unification), prescribed frequencies (cross_nu fixes neither the dependence
+// on the temperatures nor that on the drift, which the Coulomb rates carry; it needs a definition
+// first), and the GPU (a device copy of the table of the pair matrix and a device kernel of the
+// node solve).
+static void
+vlasov_check_sr_fluid_collisions(
+  const gkyl_vlasov_app *app, const struct gkyl_vm *vm, const struct gkyl_vlasov_species *inp
+)
+{
+  const struct gkyl_wv_eqn *eqn = inp->fluid.equation;
+  enum gkyl_wv_sr_euler_eos eos = gkyl_wv_sr_euler_eos_type(eqn);
+  if (!(eos == WV_SR_EULER_EOS_RC ||
+        (eos == WV_SR_EULER_EOS_SYNGE && gkyl_wv_sr_euler_vdim(eqn) == 3))) {
+    gkyl_exit(
+      "gkyl_vlasov_app_new: a special relativistic Euler fluid with collisions needs the Synge gas with vdim = 3 or the RC equation of state (the collision rates are those of Maxwell-Juttner distributions in three velocity dimensions)."
+    );
+  }
+  if (app->use_gpu) {
+    gkyl_exit(
+      "gkyl_vlasov_app_new: collisions between special relativistic Euler fluids are not available on the GPU yet."
+    );
+  }
+  const struct gkyl_vlasov_collisions *coll = &inp->fluid.collisions;
+  for (int j = 0; j < coll->num_cross_collisions; ++j) {
+    const struct vlasov_species *other = vlasov_find_species(app, coll->collide_with[j]);
+    const struct gkyl_vlasov_species *other_inp = &vm->species[other - app->species];
+    if (!(other_inp->type == GKYL_SPECIES_FLUID &&
+          other_inp->fluid.equation->type == GKYL_EQN_SR_EULER)) {
+      gkyl_exit(
+        "gkyl_vlasov_app_new: a special relativistic Euler fluid collides with special relativistic Euler fluids only (collisions with Newtonian species are not available yet)."
+      );
+    }
+    bool listed = false;
+    for (int k = 0; k < other_inp->fluid.collisions.num_cross_collisions; ++k) {
+      listed = listed || 0 == strcmp(other_inp->fluid.collisions.collide_with[k], inp->name);
+    }
+    if (!listed) {
+      gkyl_exit(
+        "gkyl_vlasov_app_new: every collision partner of a special relativistic Euler fluid must list it in collide_with."
+      );
+    }
+    if (coll->cross_nu[j]) {
+      gkyl_exit(
+        "gkyl_vlasov_app_new: cross_nu is not available for special relativistic Euler fluids yet (their collisions are Coulomb collisions scaled by nu_frac)."
+      );
+    }
+  }
+}
+
 // The species a species names must exist and be usable by its operators.
 // Collision partners: kinetic species collide with kinetic species through their operators;
 // PKPM species and fluid species collide with each other through the exchange of their fluid
@@ -164,6 +218,14 @@ vlasov_check_species_partners(const gkyl_vlasov_app *app, const struct gkyl_vm *
         );
       }
       const struct gkyl_vlasov_species *other_inp = &vm->species[other - app->species];
+      bool is_sr_fluid = is_fluid && inp->fluid.equation->type == GKYL_EQN_SR_EULER;
+      bool other_is_sr_fluid = other_inp->type == GKYL_SPECIES_FLUID &&
+                               other_inp->fluid.equation->type == GKYL_EQN_SR_EULER;
+      if (is_sr_fluid != other_is_sr_fluid) {
+        gkyl_exit(
+          "gkyl_vlasov_app_new: a special relativistic Euler fluid collides with special relativistic Euler fluids only (collisions with Newtonian species are not available yet)."
+        );
+      }
       const struct gkyl_vlasov_collisions *other_coll = other->type == GKYL_SPECIES_FLUID ?
                                                           &other_inp->fluid.collisions :
                                                           &other_inp->kinetic.collisions;
@@ -193,10 +255,15 @@ vlasov_check_species_partners(const gkyl_vlasov_app *app, const struct gkyl_vm *
         }
       }
     }
-    if (is_fluid && coll->num_cross_collisions > 0 && !vlasov_fluid_is_euler_3dof(&inp->fluid)) {
+    bool is_sr = is_fluid && inp->fluid.equation->type == GKYL_EQN_SR_EULER;
+    if (is_fluid && coll->num_cross_collisions > 0 && !is_sr &&
+        !vlasov_fluid_is_euler_3dof(&inp->fluid)) {
       gkyl_exit(
-        "gkyl_vlasov_app_new: a fluid species with collisions must be an Euler fluid with gas_gamma = 5/3."
+        "gkyl_vlasov_app_new: a fluid species with collisions must be an Euler fluid with gas_gamma = 5/3 or a special relativistic Euler fluid."
       );
+    }
+    if (is_sr && coll->num_cross_collisions > 0) {
+      vlasov_check_sr_fluid_collisions(app, vm, inp);
     }
     if (is_fluid) {
       if (inp->fluid.source.source_id == GKYL_BFLUX_SOURCE &&
@@ -512,6 +579,7 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   // The momentum and energy exchange between the species with a fluid aspect that collide.
   vm_coll_exchange_init(app);
   app->has_coll_stage = app->has_pkpm || app->coll_exchange.num_species > 0 ||
+                        app->coll_exchange.num_sr_species > 0 ||
                         app->num_fluid_temp_source_implicit > 0;
 
   // Fluid-EM coupling: supported for the fluid aspects that carry a momentum (PKPM species;

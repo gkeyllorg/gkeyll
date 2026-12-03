@@ -98,6 +98,7 @@
 #include <gkyl_dg_conf_nodal.h>
 #include <gkyl_dg_updater_lbo_pkpm_nodal.h>
 #include <gkyl_pkpm_coll_cross.h>
+#include <gkyl_sr_fluid_coll_cross.h>
 #include <gkyl_pkpm_stage_weights.h>
 #include <gkyl_pkpm_lbo_moms.h>
 #include <gkyl_pkpm_lte.h>
@@ -729,6 +730,11 @@ struct vm_coll_cross {
   vm_coll_cross_prim_t calc_prim; // node values and self frequency of the stage
   vm_coll_cross_prim_t calc_step_prim; // node values and self frequency of the implicit stage
   vm_coll_cross_moms_t calc_moms; // rate of the kinetic operator of the stage
+  // Partners of a special relativistic Euler fluid (other such fluids), in the relativistic
+  // exchange (gkyl_sr_fluid_coll_cross); such a species has none of the data above.
+  int num_sr_partners; // number of those partners
+  struct vlasov_species *sr_partner[GKYL_MAX_SPECIES]; // those species
+  double sr_coef[GKYL_MAX_SPECIES]; // coefficient kappa of the pair with each
 };
 
 // Momentum and energy exchange of the species with a fluid aspect that have partners (PKPM
@@ -741,6 +747,12 @@ struct vm_coll_exchange {
   gkyl_pkpm_coll_cross *up; // the backward-Euler step, with the data of those species
   // the step on the given fluid states, or nothing without such species
   void (*exchange)(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid[]);
+  // Special relativistic Euler fluids with partners: their own backward-Euler step.
+  int num_sr_species; // number of those species
+  struct vlasov_species *sr_species[GKYL_MAX_SPECIES]; // those species
+  gkyl_sr_fluid_coll_cross *up_sr; // the step, with their masses, equations of state and partners
+  // the step on the given fluid states, or nothing without such species
+  void (*exchange_sr)(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid[]);
 };
 
 // Accumulate the kinetic BGK term of a species onto rhs.

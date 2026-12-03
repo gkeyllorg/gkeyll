@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <math.h>
 #include <gkyl_vlasov_priv.h>
 
 // Cross-species collisions of the species with a fluid aspect, PKPM species and DG Euler fluids
@@ -14,6 +15,11 @@
 // node and does not depend on the collision operators or on their time integration. A PKPM
 // species adds the rate its partners give its kinetic operator (vm_pkpm_species_coll_cross.c); a
 // fluid has no operator of its own.
+//
+// Special relativistic Euler fluids collide with each other in an exchange of their own, in the
+// same place of the stage: the four-momentum exchange of the Beliaev-Budker operator between
+// drifting Maxwell-Juttner distributions (gkyl_sr_fluid_coll_cross), with the coefficient of the
+// pair from the same reference parameters and nu_frac (vm_coll_exchange_sr_coef).
 
 // The collisions input of a species with a fluid aspect.
 static const struct gkyl_vlasov_collisions *
@@ -188,18 +194,56 @@ vm_coll_cross_partners_release(const struct vm_coll_cross *cross)
   gkyl_array_release(cross->temp_ratio);
 }
 
-// A fluid species in the exchange: the node values of its state and its partners.
+// Coefficient kappa = q_s^2 q_r^2 ln(Lambda)/(8 pi eps0^2) of a pair of special relativistic Euler
+// fluids, in the form that gives the Spitzer frequencies of the Newtonian exchange for slow drifts
+// of cold species: kappa = (3/4) sqrt(pi/2) m_s m_r alpha, alpha the harmonic mean of
+// nu_frac alpha_E of the two species (each with its reference parameters), as in the exchange
+// coefficient of the Newtonian pair. Symmetric in the two species to the last bit.
+static double
+vm_coll_exchange_sr_coef(const struct vlasov_species *s, const struct vlasov_species *r)
+{
+  const struct vlasov_species *pair[2] = {s < r ? s : r, s < r ? r : s};
+  double alpha[2];
+  for (int e = 0; e < 2; ++e) {
+    const struct vlasov_species *self = pair[e], *other = pair[1 - e];
+    const struct gkyl_vlasov_collisions *coll = vm_coll_cross_inp(self);
+    double ref_self[4], ref_other[4];
+    vm_coll_cross_ref_params(coll, ref_self);
+    vm_coll_cross_ref_params(vm_coll_cross_inp(other), ref_other);
+    double nu_frac = coll->nu_frac > 0.0 ? coll->nu_frac : 1.0;
+    alpha[e] = nu_frac * gkyl_calc_Morse_alpha_E_const(
+                           ref_self[0], ref_other[0], self->mass, other->mass, self->charge,
+                           other->charge, ref_self[1], ref_other[1], 0.0, ref_self[3], ref_self[2]
+                         );
+  }
+  return 0.75 * sqrt(0.5 * M_PI) * s->mass * r->mass * 2.0 * alpha[0] * alpha[1] /
+         (alpha[0] + alpha[1]);
+}
+
+// A fluid species in the exchange: the node values of its state and its partners. A special
+// relativistic Euler fluid only records its partners (other such fluids) and their coefficients.
 void
 vm_fluid_species_coll_cross_init(gkyl_vlasov_app *app, struct vlasov_species *s)
 {
   struct vm_coll_cross *cross = s->coll_cross;
   int num_partners = s->fluid->info.collisions.num_cross_collisions;
+  bool is_sr = s->fluid->eqn_type == GKYL_EQN_SR_EULER;
   cross->num_cross_collisions = 0;
   cross->num_kin_partners = 0;
-  cross->is_active = num_partners > 0;
+  cross->num_sr_partners = 0;
+  cross->is_active = num_partners > 0 && !is_sr;
   cross->calc_prim = vm_coll_cross_prim_none;
   cross->calc_step_prim = vm_coll_cross_prim_none;
   cross->calc_moms = vm_coll_cross_moms_none;
+  if (is_sr) {
+    for (int j = 0; j < num_partners; ++j) {
+      struct vlasov_species *other =
+        vlasov_find_species(app, s->fluid->info.collisions.collide_with[j]);
+      cross->sr_partner[j] = other;
+      cross->sr_coef[j] = vm_coll_exchange_sr_coef(s, other);
+    }
+    cross->num_sr_partners = num_partners;
+  }
   if (!cross->is_active) {
     return;
   }
@@ -286,12 +330,84 @@ vm_coll_exchange_nodal(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid
   }
 }
 
+// No special relativistic Euler fluid has partners.
+static void
+vm_coll_exchange_sr_none(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid[])
+{
+}
+
+// Backward-Euler step of the exchange between the special relativistic Euler fluids with
+// partners, on the given fluid states.
+static void
+vm_coll_exchange_sr_nodal(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid[])
+{
+  struct vm_coll_exchange *exch = &app->coll_exchange;
+  struct gkyl_array *fluid_exch[GKYL_MAX_SPECIES];
+  for (int e = 0; e < exch->num_sr_species; ++e) {
+    fluid_exch[e] = fluid[exch->sr_species[e] - app->species];
+  }
+  gkyl_sr_fluid_coll_cross_advance(
+    exch->up_sr, &app->local, dt, app->pos_map->jacob_pos_gauss, fluid_exch
+  );
+
+  // The step keeps the states admissible at the nodes, not at the vertices, so the vertex limiter
+  // and the fluid boundary conditions of each species follow it.
+  for (int e = 0; e < exch->num_sr_species; ++e) {
+    struct vlasov_species *s = exch->sr_species[e];
+    vm_fluid_species_apply_positivity(app, s->fluid, fluid_exch[e]);
+    vm_fluid_species_apply_bc(app, s->fluid, fluid_exch[e]);
+  }
+}
+
+// The special relativistic Euler fluids with partners and the updater of their exchange.
+static void
+vm_coll_exchange_sr_init(gkyl_vlasov_app *app)
+{
+  struct vm_coll_exchange *exch = &app->coll_exchange;
+  exch->num_sr_species = 0;
+  int pos[GKYL_MAX_SPECIES]; // position of each species of the app in the exchange
+  for (int i = 0; i < app->num_species; ++i) {
+    struct vlasov_species *s = &app->species[i];
+    pos[i] = -1;
+    if (s->coll_cross && s->coll_cross->num_sr_partners > 0) {
+      pos[i] = exch->num_sr_species;
+      exch->sr_species[exch->num_sr_species++] = s;
+    }
+  }
+  exch->exchange_sr = vm_coll_exchange_sr_none;
+  if (exch->num_sr_species == 0) {
+    return;
+  }
+  struct gkyl_sr_fluid_coll_cross_species species[GKYL_MAX_SPECIES];
+  for (int e = 0; e < exch->num_sr_species; ++e) {
+    const struct vlasov_species *s = exch->sr_species[e];
+    species[e] = (struct gkyl_sr_fluid_coll_cross_species){
+      .mass = s->mass,
+      .eqn = s->fluid->info.equation,
+      .num_partners = s->coll_cross->num_sr_partners,
+    };
+    for (int i = 0; i < species[e].num_partners; ++i) {
+      species[e].partner[i] = pos[s->coll_cross->sr_partner[i] - app->species];
+      species[e].coef[i] = s->coll_cross->sr_coef[i];
+    }
+  }
+  exch->up_sr = gkyl_sr_fluid_coll_cross_inew(&(struct gkyl_sr_fluid_coll_cross_inp){
+    .conf_basis = &app->basis,
+    .num_species = exch->num_sr_species,
+    .species = species,
+    .use_gpu = app->use_gpu,
+  });
+  exch->exchange_sr = vm_coll_exchange_sr_nodal;
+}
+
 // The species with collision data, those with partners, and the updater of the exchange of the
-// latter, which holds their masses, partners and arrays.
+// latter, which holds their masses, partners and arrays; the same for the special relativistic
+// Euler fluids, which have their own exchange.
 void
 vm_coll_exchange_init(gkyl_vlasov_app *app)
 {
   struct vm_coll_exchange *exch = &app->coll_exchange;
+  vm_coll_exchange_sr_init(app);
   exch->num_active = 0;
   exch->num_species = 0;
   int pos[GKYL_MAX_SPECIES]; // position of each species of the app in the exchange
@@ -346,6 +462,7 @@ vm_coll_exchange_advance(gkyl_vlasov_app *app, double dt, struct gkyl_array *flu
     s->coll_cross->calc_step_prim(app, s, fluid[s - app->species]);
   }
   exch->exchange(app, dt, fluid);
+  exch->exchange_sr(app, dt, fluid);
   app->stat.species_coll_tm += gkyl_time_diff_now_sec(wst);
 }
 
@@ -354,5 +471,8 @@ vm_coll_exchange_release(const gkyl_vlasov_app *app)
 {
   if (app->coll_exchange.num_species > 0) {
     gkyl_pkpm_coll_cross_release(app->coll_exchange.up);
+  }
+  if (app->coll_exchange.num_sr_species > 0) {
+    gkyl_sr_fluid_coll_cross_release(app->coll_exchange.up_sr);
   }
 }

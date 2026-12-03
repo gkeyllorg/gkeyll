@@ -432,6 +432,12 @@ struct gkyl_vlasov_fluid_species {
   // on the GPU). A fluid has no collision operator of its own: read are num_cross_collisions,
   // collide_with, cross_nu and cross_nu_ctx (without them the Spitzer frequencies), nu_frac and
   // the reference parameters. Every partner must list this species.
+  // A special relativistic Euler fluid (Synge gas with vdim = 3, or RC) collides with other such
+  // fluids: the four-momentum exchange of Coulomb collisions (the Beliaev-Budker operator) between
+  // drifting Maxwell-Juttner distributions, at any temperatures and relative drift, with the same
+  // backward-Euler step in each stage; for slow drifts of cold fluids it is the Newtonian exchange
+  // with the Spitzer frequencies. Read are num_cross_collisions, collide_with, nu_frac and the
+  // reference parameters (not on the GPU).
   struct gkyl_vlasov_collisions collisions;
 
   void *can_pb_n0_ctx; // context for background density function in canonical PB fluid systems
