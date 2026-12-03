@@ -73,9 +73,6 @@ vm_pkpm_species_coll_cross_init(gkyl_vlasov_app *app, struct vlasov_species *s)
   if (!cross->is_active) {
     return;
   }
-  // Neither is available in the expansion-based form of the operators (GPU runs).
-  assert(!app->use_gpu);
-
   // The partners, their frequencies and the node values of the fluid state.
   vm_coll_cross_partners_init(app, s, num_partners);
 
@@ -88,7 +85,7 @@ vm_pkpm_species_coll_cross_init(gkyl_vlasov_app *app, struct vlasov_species *s)
     cross->up = gkyl_pkpm_coll_cross_inew(&(struct gkyl_pkpm_coll_cross_inp){
       .conf_basis = &app->basis,
       .heat_fac = 1.0,
-      .use_gpu = false,
+      .use_gpu = app->use_gpu,
     });
   } else {
     cross->nu_kin_self = gkyl_array_acquire(s->kinetic->pkpm.bgk.rate_self);
@@ -96,7 +93,7 @@ vm_pkpm_species_coll_cross_init(gkyl_vlasov_app *app, struct vlasov_species *s)
     cross->up = gkyl_pkpm_coll_cross_inew(&(struct gkyl_pkpm_coll_cross_inp){
       .conf_basis = &app->basis,
       .heat_fac = 2.0,
-      .use_gpu = false,
+      .use_gpu = app->use_gpu,
     });
   }
 
@@ -109,13 +106,13 @@ vm_pkpm_species_coll_cross_init(gkyl_vlasov_app *app, struct vlasov_species *s)
     ref_self[0], ref_self[0], s->mass, s->mass, s->charge, s->charge, ref_self[1], ref_self[1], 0.0,
     ref_self[3], ref_self[2]
   );
-  cross->self_nu_ref = mkarr(false, num_nodes, app->local_ext.volume);
+  cross->self_nu_ref = mkarr(app->use_gpu, num_nodes, app->local_ext.volume);
   gkyl_array_clear(cross->self_nu_ref, nu_frac * alpha_E_self);
   cross->up_self_nu = gkyl_pkpm_coll_nu_inew(&(struct gkyl_pkpm_coll_nu_inp){
     .conf_basis = &app->basis,
     .spitzer = true,
     .vtsq_min = 0.0,
-    .use_gpu = false,
+    .use_gpu = app->use_gpu,
   });
   vm_coll_cross_prim_t calc_prim = has_self_nu ? vm_pkpm_species_coll_cross_prim_self_nu :
                                                  vm_coll_cross_prim_nodal;
@@ -154,17 +151,6 @@ vm_pkpm_species_coll_cross_moms(gkyl_vlasov_app *app, struct vlasov_species *s)
   struct timespec wst = gkyl_wall_clock();
   s->kinetic->pkpm.cross.calc_moms(app, s);
   app->stat.species_coll_mom_tm += gkyl_time_diff_now_sec(wst);
-}
-
-void
-vm_pkpm_species_coll_cross_shape(
-  gkyl_vlasov_app *app, struct vlasov_species *s, double dt, struct gkyl_array *shape
-)
-{
-  gkyl_pkpm_coll_cross_shape(
-    s->kinetic->pkpm.cross.up, &app->local, dt, s->kinetic->pkpm.cross.nu_kin,
-    s->kinetic->pkpm.cross.temp_ratio, shape
-  );
 }
 
 void

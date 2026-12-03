@@ -180,10 +180,10 @@ vlasov_check_species_partners(const gkyl_vlasov_app *app, const struct gkyl_vm *
         const struct gkyl_vlasov_collisions *pkpm_coll =
           inp->type == GKYL_SPECIES_PKPM ? coll :
                                            &vm->species[other - app->species].kinetic.collisions;
-        if (kin_coll->collision_id != GKYL_LBO_COLLISIONS || app->use_gpu ||
+        if (kin_coll->collision_id != GKYL_LBO_COLLISIONS ||
             (pkpm_coll->collision_id == GKYL_BGK_COLLISIONS && pkpm_coll->is_implicit)) {
           gkyl_exit(
-            "gkyl_vlasov_app_new: collisions between a kinetic and a PKPM species need LBO collisions of the kinetic species and explicit collisions of the PKPM species, on the CPU."
+            "gkyl_vlasov_app_new: collisions between a kinetic and a PKPM species need LBO collisions of the kinetic species and explicit collisions of the PKPM species."
           );
         }
         if (!coll->cross_nu[j]) {
@@ -292,7 +292,7 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   }
   // So do the operators of fluid species at the nodes: the exchange between colliding species
   // with a fluid aspect and the implicit temperature source (their kernels are those of
-  // polynomial order 1, and they have no device version).
+  // polynomial order 1).
   bool has_fluid_nodal_ops = false;
   for (int i = 0; i < ntot; ++i) {
     has_fluid_nodal_ops = has_fluid_nodal_ops ||
@@ -300,9 +300,9 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
                            (vm->species[i].fluid.collisions.num_cross_collisions > 0 ||
                             vm->species[i].fluid.source_bgk.is_implicit));
   }
-  if (has_fluid_nodal_ops && (poly_order != 1 || app->use_gpu)) {
+  if (has_fluid_nodal_ops && poly_order != 1) {
     gkyl_exit(
-      "gkyl_vlasov_app_new: collisions and implicit temperature sources of fluid species need polyOrder = 1 on the CPU."
+      "gkyl_vlasov_app_new: collisions and implicit temperature sources of fluid species need polyOrder = 1."
     );
   }
 

@@ -1,13 +1,28 @@
 #include <assert.h>
 #include <gkyl_vlasov_priv.h>
 
+// A new array on the device of the app (the host array itself in a CPU run) with the values of the
+// host array arr_ho, which is released.
+static struct gkyl_array *
+vm_pkpm_species_coll_to_dev(gkyl_vlasov_app *app, struct gkyl_array *arr_ho)
+{
+  if (!app->use_gpu) {
+    return arr_ho;
+  }
+  struct gkyl_array *arr = mkarr(true, arr_ho->ncomp, arr_ho->size);
+  gkyl_array_copy(arr, arr_ho);
+  gkyl_array_release(arr_ho);
+  return arr;
+}
+
 struct gkyl_array *
 vm_pkpm_species_coll_profile_new(
   gkyl_vlasov_app *app, void (*eval)(double t, const double *xn, double *fout, void *ctx),
-  void *ctx, double scale, bool is_nodal
+  void *ctx, double scale
 )
 {
-  struct gkyl_array *modal = mkarr(false, app->basis.num_basis, app->local_ext.volume);
+  // The projection and its node values are formed on the host.
+  struct gkyl_array *modal_ho = mkarr(false, app->basis.num_basis, app->local_ext.volume);
   gkyl_proj_on_basis *proj = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
     .grid = &app->grid,
     .basis = &app->basis,
@@ -18,17 +33,14 @@ vm_pkpm_species_coll_profile_new(
     .c2p_func = vm_pos_c2p,
     .c2p_func_ctx = app->pos_map,
   });
-  gkyl_proj_on_basis_advance(proj, 0.0, &app->local_ext, modal);
+  gkyl_proj_on_basis_advance(proj, 0.0, &app->local_ext, modal_ho);
   gkyl_proj_on_basis_release(proj);
-  gkyl_array_scale(modal, scale);
-  if (!is_nodal) {
-    return modal;
-  }
+  gkyl_array_scale(modal_ho, scale);
 
-  struct gkyl_array *nodal = mkarr(false, app->basis.num_basis, app->local_ext.volume);
-  gkyl_dg_conf_nodal_conf_to_nodal(app->conf_nodal, &app->local_ext, modal, nodal);
-  gkyl_array_release(modal);
-  return nodal;
+  struct gkyl_array *nodal_ho = mkarr(false, app->basis.num_basis, app->local_ext.volume);
+  gkyl_dg_conf_nodal_conf_to_nodal(app->conf_nodal, &app->local_ext, modal_ho, nodal_ho);
+  gkyl_array_release(modal_ho);
+  return vm_pkpm_species_coll_to_dev(app, nodal_ho);
 }
 
 // Node values of zero stand in for a self-collision frequency that is computed every stage.
@@ -39,9 +51,9 @@ vm_pkpm_species_coll_self_nu_new(
 {
   const struct gkyl_vlasov_collisions *coll = &s->kinetic->info.collisions;
   if (coll->self_nu) {
-    return vm_pkpm_species_coll_profile_new(app, coll->self_nu, coll->self_nu_ctx, nu_frac, true);
+    return vm_pkpm_species_coll_profile_new(app, coll->self_nu, coll->self_nu_ctx, nu_frac);
   }
-  struct gkyl_array *nu = mkarr(false, app->basis.num_basis, app->local_ext.volume);
+  struct gkyl_array *nu = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
   gkyl_array_clear(nu, 0.0);
   return nu;
 }
@@ -51,6 +63,7 @@ vm_pkpm_species_coll_self_nu_new(
 struct gkyl_array *
 vm_pkpm_species_bgk_target_new(gkyl_vlasov_app *app, struct vlasov_species *s)
 {
+  // The target is projected and corrected on the host.
   struct gkyl_array *f_lte = mkarr(false, 3, s->kinetic->local_ext_vel.volume);
   gkyl_pkpm_lte *lte = gkyl_pkpm_lte_inew(&(struct gkyl_pkpm_lte_inp){
     .vel_map = s->kinetic->vel_map,
@@ -78,18 +91,7 @@ vm_pkpm_species_bgk_target_new(gkyl_vlasov_app *app, struct vlasov_species *s)
       f_d[k] *= jacob_d[0];
     }
   }
-  return f_lte;
-}
-
-// The unit Maxwellian in w and its isotropic partner G = F (the modal form of the target).
-static void
-eval_bgk_target(double t, const double *xn, double *restrict fout, void *ctx)
-{
-  const int *cdim = ctx;
-  double w = xn[*cdim];
-  double F = exp(-0.5 * w * w) / sqrt(2.0 * M_PI);
-  fout[0] = F;
-  fout[1] = F;
+  return vm_pkpm_species_coll_to_dev(app, f_lte);
 }
 
 // nu (f_target - f) accumulated onto the right-hand side, with the collision frequency at the
@@ -115,60 +117,43 @@ vm_pkpm_species_bgk_kinetic_rhs_none(
 {
 }
 
-// nu (f_target - f) in the modal form, for GPU runs. The target is gyrotropic ([F, G] only), so
-// the first harmonic [M0_perp, N_perp] relaxes to zero. This form adds nothing to the CFL rate.
-static void
-vm_pkpm_species_bgk_kinetic_rhs_modal(
-  gkyl_vlasov_app *app, struct vm_species *kin, struct vm_pkpm_bgk_collisions *bgk,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
-)
-{
-  vm_pkpm_species_accumulate_conf_phase(app, kin, rhs, 1.0, bgk->nu, bgk->f_target);
-  vm_pkpm_species_accumulate_conf_phase(app, kin, rhs, -1.0, bgk->nu, fin);
-}
-
 // Backward Euler for self-collisions, S_q = 1/(1 + nu_q dt): n, u and the energy are unchanged.
 static void
 vm_pkpm_species_bgk_shape_self(
   gkyl_vlasov_app *app, struct vlasov_species *s, struct vm_pkpm_bgk_collisions *bgk, double dt
 )
 {
-  int num_nodes = app->basis.num_basis;
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, &app->local);
-  while (gkyl_range_iter_next(&iter)) {
-    long loc = gkyl_range_idx(&app->local, iter.idx);
-    const double *rate_d = gkyl_array_cfetch(bgk->rate_self, loc);
-    double *shape_d = gkyl_array_fetch(bgk->shape, loc);
-    for (int q = 0; q < num_nodes; ++q) {
-      shape_d[q] = 1.0 / (1.0 + rate_d[q] * dt);
-    }
-  }
+  gkyl_pkpm_bgk_collisions_shape(bgk->up_bgk, &app->local, dt, bgk->rate_self, 0, 0, 0, bgk->shape);
 }
 
 // Backward Euler with partners: S_q = min(1, (T_q / T_q') / (1 + (nu_q + sum_r nu_sr_q) dt)) with
-// the temperatures before and after the exchange of the stage, so that every pressure component
-// takes the backward-Euler step at the total frequency.
+// the temperatures before and after the exchange of the stage (vm_coll_exchange_advance), so that
+// every pressure component takes the backward-Euler step at the total frequency.
 static void
 vm_pkpm_species_bgk_shape_cross(
   gkyl_vlasov_app *app, struct vlasov_species *s, struct vm_pkpm_bgk_collisions *bgk, double dt
 )
 {
-  vm_pkpm_species_coll_cross_shape(app, s, dt, bgk->shape);
+  const struct vm_coll_cross *cross = &s->kinetic->pkpm.cross;
+  gkyl_pkpm_bgk_collisions_shape(
+    bgk->up_bgk, &app->local, dt, cross->nu_kin, 0, cross->temp_ratio, 0, bgk->shape
+  );
 }
 
 // The collision frequency at the nodes and the single velocity-space target of the operator:
 // the unit Maxwellian in w, with its discrete moments corrected to [1, 0, 1].
-static void
-vm_pkpm_species_bgk_init_nodal(
-  gkyl_vlasov_app *app, struct vlasov_species *s, struct vm_pkpm_bgk_collisions *bgk, double nu_frac
+void
+vm_pkpm_species_bgk_init(
+  gkyl_vlasov_app *app, struct vlasov_species *s, struct vm_pkpm_bgk_collisions *bgk
 )
 {
+  double nu_frac = s->kinetic->info.collisions.nu_frac > 0.0 ? s->kinetic->info.collisions.nu_frac :
+                                                               1.0;
   bgk->rate_self = vm_pkpm_species_coll_self_nu_new(app, s, nu_frac);
   // Without partners the self frequency is the rate of the operator. With partners the rate is
   // rebuilt from it every stage.
   if (s->kinetic->info.collisions.num_cross_collisions) {
-    bgk->rate = mkarr(false, app->basis.num_basis, app->local_ext.volume);
+    bgk->rate = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
     gkyl_array_copy(bgk->rate, bgk->rate_self);
   } else {
     bgk->rate = gkyl_array_acquire(bgk->rate_self);
@@ -177,88 +162,17 @@ vm_pkpm_species_bgk_init_nodal(
   bgk->up_bgk = gkyl_pkpm_bgk_collisions_inew(&(struct gkyl_pkpm_bgk_collisions_inp){
     .conf_basis = &app->basis,
     .phase_basis = &s->kinetic->basis,
-    .use_gpu = false,
+    .use_gpu = app->use_gpu,
   });
   bgk->is_implicit = s->kinetic->info.collisions.is_implicit;
   if (bgk->is_implicit) {
-    bgk->shape = mkarr(false, app->basis.num_basis, app->local_ext.volume);
+    bgk->shape = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
     bgk->kinetic_rhs = vm_pkpm_species_bgk_kinetic_rhs_none;
     bgk->calc_shape = s->kinetic->info.collisions.num_cross_collisions ?
                         vm_pkpm_species_bgk_shape_cross :
                         vm_pkpm_species_bgk_shape_self;
   } else {
     bgk->kinetic_rhs = vm_pkpm_species_bgk_kinetic_rhs_explicit;
-  }
-}
-
-// The modal collision frequency and the projected target J [F_t, G_t], which does not change
-// in time.
-static void
-vm_pkpm_species_bgk_init_modal(
-  gkyl_vlasov_app *app, struct vlasov_species *s, struct vm_pkpm_bgk_collisions *bgk, double nu_frac
-)
-{
-  // The computed frequency is not available in this form.
-  assert(s->kinetic->info.collisions.self_nu);
-  struct gkyl_array *nu_host = vm_pkpm_species_coll_profile_new(
-    app, s->kinetic->info.collisions.self_nu, s->kinetic->info.collisions.self_nu_ctx, nu_frac,
-    false
-  );
-  bgk->nu = mkarr(app->use_gpu, nu_host->ncomp, nu_host->size);
-  gkyl_array_copy(bgk->nu, nu_host);
-  gkyl_array_release(nu_host);
-
-  int num_blocks = 2, cdim = app->cdim;
-  struct gkyl_array *f_target_host =
-    mkarr(false, num_blocks * s->kinetic->basis.num_basis, s->kinetic->local_ext.volume);
-  // The target at the physical w of the velocity map, then times the velocity-space Jacobian
-  // of the stored distributions.
-  struct vm_proj_c2p_ctx c2p_ctx = {
-    .cdim = cdim,
-    .pos_map = app->pos_map,
-    .vel_map = s->kinetic->vel_map,
-  };
-  gkyl_proj_on_basis *proj = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
-    .grid = &s->kinetic->grid,
-    .basis = &s->kinetic->basis,
-    .num_quad = 4,
-    .num_ret_vals = num_blocks,
-    .eval = eval_bgk_target,
-    .ctx = &cdim,
-    .c2p_func = vm_proj_c2p_phase,
-    .c2p_func_ctx = &c2p_ctx,
-  });
-  gkyl_array_clear(f_target_host, 0.0);
-  gkyl_proj_on_basis_advance(proj, 0.0, &s->kinetic->local, f_target_host);
-  gkyl_proj_on_basis_release(proj);
-  vm_pkpm_species_scale_jacobvel(
-    s->kinetic, &s->kinetic->local, false, f_target_host, f_target_host
-  );
-  bgk->f_target = mkarr(app->use_gpu, f_target_host->ncomp, f_target_host->size);
-  gkyl_array_copy(bgk->f_target, f_target_host);
-  gkyl_array_release(f_target_host);
-  gkyl_vlasov_position_map_rescale_jacobpos(
-    app->pos_map, &s->kinetic->basis, &s->kinetic->local, bgk->f_target, bgk->f_target
-  );
-  bgk->kinetic_rhs = vm_pkpm_species_bgk_kinetic_rhs_modal;
-}
-
-void
-vm_pkpm_species_bgk_init(
-  gkyl_vlasov_app *app, struct vlasov_species *s, struct vm_pkpm_bgk_collisions *bgk
-)
-{
-  double nu_frac = s->kinetic->info.collisions.nu_frac > 0.0 ? s->kinetic->info.collisions.nu_frac :
-                                                               1.0;
-
-  // GPU runs take the explicit modal form, which has no implicit step.
-  assert(!(app->use_gpu && s->kinetic->info.collisions.is_implicit));
-  bgk->use_nodal = !app->use_gpu;
-  bgk->is_implicit = false;
-  if (bgk->use_nodal) {
-    vm_pkpm_species_bgk_init_nodal(app, s, bgk, nu_frac);
-  } else {
-    vm_pkpm_species_bgk_init_modal(app, s, bgk, nu_frac);
   }
 }
 
@@ -303,16 +217,11 @@ vm_pkpm_species_bgk_implicit_advance(
 void
 vm_pkpm_species_bgk_release(const gkyl_vlasov_app *app, const struct vm_pkpm_bgk_collisions *bgk)
 {
-  if (bgk->use_nodal) {
-    if (bgk->is_implicit) {
-      gkyl_array_release(bgk->shape);
-    }
-    gkyl_array_release(bgk->rate_self);
-    gkyl_array_release(bgk->rate);
-    gkyl_array_release(bgk->f_lte);
-    gkyl_pkpm_bgk_collisions_release(bgk->up_bgk);
-    return;
+  if (bgk->is_implicit) {
+    gkyl_array_release(bgk->shape);
   }
-  gkyl_array_release(bgk->nu);
-  gkyl_array_release(bgk->f_target);
+  gkyl_array_release(bgk->rate_self);
+  gkyl_array_release(bgk->rate);
+  gkyl_array_release(bgk->f_lte);
+  gkyl_pkpm_bgk_collisions_release(bgk->up_bgk);
 }

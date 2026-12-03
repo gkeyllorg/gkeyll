@@ -543,9 +543,10 @@ vm_species_lbo_cross_init(
         if (other->type == GKYL_SPECIES_PKPM) {
           lbo->pkpm_partner[i] = other;
           lbo->num_pkpm_partners += 1;
-          lbo->other_moms[i] = mkarr(false, 5 * app->basis.num_basis, app->local_ext.volume);
-          lbo->other_prim_moms[i] = mkarr(false, 4 * app->basis.num_basis, app->local_ext.volume);
-          lbo->exch[i] = mkarr(false, 4 * app->basis.num_basis, app->local_ext.volume);
+          lbo->other_moms[i] = mkarr(app->use_gpu, 5 * app->basis.num_basis, app->local_ext.volume);
+          lbo->other_prim_moms[i] =
+            mkarr(app->use_gpu, 4 * app->basis.num_basis, app->local_ext.volume);
+          lbo->exch[i] = mkarr(app->use_gpu, 4 * app->basis.num_basis, app->local_ext.volume);
           lbo->other_moms_func[i] = vmlbo_other_moms_pkpm;
           lbo->exch_func[i] = vmlbo_exch_pkpm;
         } else {
@@ -641,14 +642,14 @@ vm_species_lbo_cross_init(
 
       // PKPM partners: the node values of this species for them, and the conversions.
       if (lbo->num_pkpm_partners > 0) {
-        assert(app->vdim == 3 && !app->use_gpu);
+        assert(app->vdim == 3);
         lbo->pkpm_conv = gkyl_pkpm_coll_cross_inew(&(struct gkyl_pkpm_coll_cross_inp){
           .conf_basis = &app->basis,
           .heat_fac = 1.0,
-          .use_gpu = false,
+          .use_gpu = app->use_gpu,
         });
-        lbo->exch_term = mkarr(false, app->basis.num_basis, app->local_ext.volume);
-        lbo->prim_nodal = mkarr(false, 5 * app->basis.num_basis, app->local_ext.volume);
+        lbo->exch_term = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+        lbo->prim_nodal = mkarr(app->use_gpu, 5 * app->basis.num_basis, app->local_ext.volume);
         lbo->prim_nodal_func = vmlbo_prim_nodal_calc;
       }
 

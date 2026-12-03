@@ -738,8 +738,7 @@ struct vm_coll_exchange {
   struct vlasov_species *active[GKYL_MAX_SPECIES]; // those species
   int num_species; // number of species with partners
   struct vlasov_species *species[GKYL_MAX_SPECIES]; // those species
-  struct gkyl_pkpm_coll_cross_species inp[GKYL_MAX_SPECIES]; // their data in the exchange
-  gkyl_pkpm_coll_cross *up; // the backward-Euler step
+  gkyl_pkpm_coll_cross *up; // the backward-Euler step, with the data of those species
   // the step on the given fluid states, or nothing without such species
   void (*exchange)(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid[]);
 };
@@ -757,19 +756,14 @@ typedef void (*vm_pkpm_bgk_shape_t)(
 
 struct vm_pkpm_bgk_collisions {
   // The operator at the configuration-space nodes.
-  bool use_nodal; // false for GPU runs
-  bool is_implicit; // backward Euler in each SSP-RK3 stage (nodal only)
+  bool is_implicit; // backward Euler in each SSP-RK3 stage
   struct gkyl_array *rate_self; // self-collision frequency at the nodes (given or computed)
   struct gkyl_array *rate; // relaxation rate at the nodes (rate_self itself without partners)
   struct gkyl_array *shape; // implicit shape factor S at the nodes
   vm_pkpm_bgk_shape_t calc_shape; // shape factor of the implicit step (self, or with a partner)
   struct gkyl_array *f_lte; // corrected unit Maxwellian in w, 3 modes per velocity cell
   gkyl_pkpm_bgk_collisions *up_bgk; // updater
-  vm_pkpm_bgk_kinetic_rhs_t kinetic_rhs; // the nodal or modal kinetic term
-
-  // The modal form of the operator (GPU runs).
-  struct gkyl_array *nu; // collision frequency
-  struct gkyl_array *f_target; // J [F_t, G_t]
+  vm_pkpm_bgk_kinetic_rhs_t kinetic_rhs; // the explicit kinetic term, or nothing
 };
 
 struct vm_pkpm_source_bgk;
@@ -4096,20 +4090,21 @@ void vm_pkpm_species_source_write(
 void vm_pkpm_species_source_release(const gkyl_vlasov_app *app, const struct vm_pkpm_source *src);
 
 // Project a configuration-space profile at the physical coordinates of the position map and
-// scale it. Returns a new host array on the extended range: the values at the 2^cdim interior
-// Gauss-Legendre nodes if is_nodal is set, the p=1 expansion otherwise.
+// scale it. Returns a new array (on the device in a GPU run) on the extended range with the
+// values at the 2^cdim interior Gauss-Legendre nodes.
 struct gkyl_array *vm_pkpm_species_coll_profile_new(
   gkyl_vlasov_app *app, void (*eval)(double t, const double *xn, double *fout, void *ctx),
-  void *ctx, double scale, bool is_nodal
+  void *ctx, double scale
 );
-// The self-collision frequency of the input at the nodes, scaled by nu_frac: a new host array on
-// the extended range. Without an input function it is zero and the species' collision-frequency
-// object (vm_pkpm_species_coll_cross.c) fills it every stage.
+// The self-collision frequency of the input at the nodes, scaled by nu_frac: a new array (on the
+// device in a GPU run) on the extended range. Without an input function it is zero and the
+// species' collision-frequency object (vm_pkpm_species_coll_cross.c) fills it every stage.
 struct gkyl_array *vm_pkpm_species_coll_self_nu_new(
   gkyl_vlasov_app *app, const struct vlasov_species *s, double nu_frac
 );
-// The target of the BGK-form operators: a new host array with the unit Maxwellian in w on the
-// velocity grid of the species (3 modes per cell), its discrete moments corrected to [1, 0, 1].
+// The target of the BGK-form operators: a new array (on the device in a GPU run) with the unit
+// Maxwellian in w on the velocity grid of the species (3 modes per cell), its discrete moments
+// corrected to [1, 0, 1].
 struct gkyl_array *vm_pkpm_species_bgk_target_new(gkyl_vlasov_app *app, struct vlasov_species *s);
 
 // BGK collisions: nu (f_target - f) with the normalized unit Maxwellian target. Self collisions
@@ -4169,10 +4164,6 @@ void vm_pkpm_species_coll_cross_prim(
 // The rate of the kinetic operator of the stage with every partner at the nodes. Call after the
 // node values (and the LBO moments) of every species.
 void vm_pkpm_species_coll_cross_moms(gkyl_vlasov_app *app, struct vlasov_species *s);
-// Shape factor of the implicit BGK step of a species with partners, after vm_coll_exchange_advance.
-void vm_pkpm_species_coll_cross_shape(
-  gkyl_vlasov_app *app, struct vlasov_species *s, double dt, struct gkyl_array *shape
-);
 void vm_pkpm_species_coll_cross_release(
   const gkyl_vlasov_app *app, const struct vm_coll_cross *cross
 );

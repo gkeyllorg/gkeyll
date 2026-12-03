@@ -27,7 +27,10 @@ gkyl_pkpm_lte_inew(const struct gkyl_pkpm_lte_inp *inp)
   assert(inp->num_quad >= PKPM_NUM_VEL_MODES && inp->num_quad <= gkyl_gauss_max);
 
   struct gkyl_pkpm_lte *up = gkyl_malloc(sizeof(*up));
-  up->vel_map = pkpm_vel_map_host(&inp->vel_map->local_vel, inp->vel_map);
+  // The projection runs on the host: it reads the host arrays of the map (the arrays themselves
+  // unless the map is on a device) and keeps the map alive.
+  up->vel_map = pkpm_vel_map_borrow(inp->vel_map);
+  up->vel_map.vel_map = gkyl_vlasov_velocity_map_acquire(inp->vel_map);
   up->vel_range = *inp->vel_range;
   up->num_quad = inp->num_quad;
   up->eps = inp->eps;

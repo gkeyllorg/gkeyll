@@ -116,11 +116,10 @@ vm_coll_cross_partners_init(gkyl_vlasov_app *app, struct vlasov_species *s, int 
       double other_nu_frac = other_coll->nu_frac > 0.0 ? other_coll->nu_frac : 1.0;
       int k = cross->num_kin_partners++;
       cross->kin_partner[k] = other;
-      cross->kin_nu_self[k] = vm_pkpm_species_coll_profile_new(
-        app, coll->cross_nu[j], coll->cross_nu_ctx[j], nu_frac, true
-      );
+      cross->kin_nu_self[k] =
+        vm_pkpm_species_coll_profile_new(app, coll->cross_nu[j], coll->cross_nu_ctx[j], nu_frac);
       cross->kin_nu_other[k] = vm_pkpm_species_coll_profile_new(
-        app, other_coll->cross_nu[pos], other_coll->cross_nu_ctx[pos], other_nu_frac, true
+        app, other_coll->cross_nu[pos], other_coll->cross_nu_ctx[pos], other_nu_frac
       );
       cross->kin_prim[k] = other->kinetic->lbo.prim_nodal;
       s->fluid->pkpm.kin_exch[k] = other->kinetic->lbo.exch[pos];
@@ -145,16 +144,15 @@ vm_coll_cross_partners_init(gkyl_vlasov_app *app, struct vlasov_species *s, int 
         ref_self[0], ref_other[0], mass_self, mass_other, s->charge, other->charge, ref_self[1],
         ref_other[1], 0.0, ref_self[3], ref_self[2]
       );
-      cross->nu_ref[i] = mkarr(false, num_nodes, app->local_ext.volume);
+      cross->nu_ref[i] = mkarr(app->use_gpu, num_nodes, app->local_ext.volume);
       gkyl_array_clear(
         cross->nu_ref[i], nu_frac * alpha_E * (mass_self + mass_other) / (2.0 * mass_self)
       );
     } else {
-      cross->nu_ref[i] = vm_pkpm_species_coll_profile_new(
-        app, coll->cross_nu[j], coll->cross_nu_ctx[j], nu_frac, true
-      );
+      cross->nu_ref[i] =
+        vm_pkpm_species_coll_profile_new(app, coll->cross_nu[j], coll->cross_nu_ctx[j], nu_frac);
     }
-    cross->coef[i] = mkarr(false, num_nodes, app->local_ext.volume);
+    cross->coef[i] = mkarr(app->use_gpu, num_nodes, app->local_ext.volume);
   }
   if (s->type == GKYL_SPECIES_PKPM) {
     s->fluid->pkpm.num_kin_exch = cross->num_kin_partners;
@@ -163,13 +161,13 @@ vm_coll_cross_partners_init(gkyl_vlasov_app *app, struct vlasov_species *s, int 
     .conf_basis = &app->basis,
     .spitzer = is_computed,
     .vtsq_min = 0.0,
-    .use_gpu = false,
+    .use_gpu = app->use_gpu,
   });
 
-  cross->prim_fluid = mkarr(false, 5 * num_nodes, app->local_ext.volume);
-  cross->nu_self = mkarr(false, num_nodes, app->local_ext.volume);
-  cross->nu_other = mkarr(false, num_nodes, app->local_ext.volume);
-  cross->temp_ratio = mkarr(false, num_nodes, app->local_ext.volume);
+  cross->prim_fluid = mkarr(app->use_gpu, 5 * num_nodes, app->local_ext.volume);
+  cross->nu_self = mkarr(app->use_gpu, num_nodes, app->local_ext.volume);
+  cross->nu_other = mkarr(app->use_gpu, num_nodes, app->local_ext.volume);
+  cross->temp_ratio = mkarr(app->use_gpu, num_nodes, app->local_ext.volume);
 }
 
 void
@@ -205,21 +203,19 @@ vm_fluid_species_coll_cross_init(gkyl_vlasov_app *app, struct vlasov_species *s)
   if (!cross->is_active) {
     return;
   }
-  // The exchange is at the nodes on the host.
-  assert(!app->use_gpu);
 
   vm_coll_cross_partners_init(app, s, num_partners);
   cross->up = gkyl_pkpm_coll_cross_inew(&(struct gkyl_pkpm_coll_cross_inp){
     .conf_basis = &app->basis,
     .heat_fac = 1.0,
-    .use_gpu = false,
+    .use_gpu = app->use_gpu,
   });
   // A fluid has no collision operator: its rate holds the sum of the frequencies with the
   // partners, which the exchange forms for every species.
   int num_nodes = app->basis.num_basis;
-  cross->nu_kin_self = mkarr(false, num_nodes, app->local_ext.volume);
+  cross->nu_kin_self = mkarr(app->use_gpu, num_nodes, app->local_ext.volume);
   gkyl_array_clear(cross->nu_kin_self, 0.0);
-  cross->nu_kin = mkarr(false, num_nodes, app->local_ext.volume);
+  cross->nu_kin = mkarr(app->use_gpu, num_nodes, app->local_ext.volume);
 
   // The node values of the stage state for the kinetic operators of PKPM partners, and those of
   // the state after its forward-Euler step for the exchange.
@@ -274,24 +270,24 @@ vm_coll_exchange_nodal(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid
 {
   struct vm_coll_exchange *exch = &app->coll_exchange;
   vm_coll_exchange_pair_coefs(app);
+  // the fluid states in the order of the species of the exchange
+  struct gkyl_array *fluid_exch[GKYL_MAX_SPECIES];
   for (int e = 0; e < exch->num_species; ++e) {
-    exch->inp[e].fluid = fluid[exch->species[e] - app->species];
+    fluid_exch[e] = fluid[exch->species[e] - app->species];
   }
-  gkyl_pkpm_coll_cross_advance(
-    exch->up, &app->local, dt, app->pos_map->jacob_pos_gauss, exch->num_species, exch->inp
-  );
+  gkyl_pkpm_coll_cross_advance(exch->up, &app->local, dt, app->pos_map->jacob_pos_gauss, fluid_exch);
 
   // The step keeps the temperatures positive at the nodes, not at the vertices, so the vertex
   // limiter and the fluid boundary conditions of each species follow it.
   for (int e = 0; e < exch->num_species; ++e) {
     struct vlasov_species *s = exch->species[e];
-    vm_fluid_species_apply_positivity(app, s->fluid, exch->inp[e].fluid);
-    vm_fluid_species_apply_bc(app, s->fluid, exch->inp[e].fluid);
+    vm_fluid_species_apply_positivity(app, s->fluid, fluid_exch[e]);
+    vm_fluid_species_apply_bc(app, s->fluid, fluid_exch[e]);
   }
 }
 
-// The species with collision data, those with partners, and the data of the latter in the
-// exchange.
+// The species with collision data, those with partners, and the updater of the exchange of the
+// latter, which holds their masses, partners and arrays.
 void
 vm_coll_exchange_init(gkyl_vlasov_app *app)
 {
@@ -310,28 +306,32 @@ vm_coll_exchange_init(gkyl_vlasov_app *app)
       }
     }
   }
+  exch->exchange = vm_coll_exchange_none;
+  if (exch->num_species == 0) {
+    return;
+  }
+  struct gkyl_pkpm_coll_cross_species species[GKYL_MAX_SPECIES];
   for (int e = 0; e < exch->num_species; ++e) {
-    struct vlasov_species *s = exch->species[e];
-    struct gkyl_pkpm_coll_cross_species *inp = &exch->inp[e];
-    inp->mass = s->mass;
-    inp->prim = s->coll_cross->prim_fluid;
-    inp->fluid = s->fluid->fluid;
-    inp->temp_ratio = s->coll_cross->temp_ratio;
-    inp->num_partners = s->coll_cross->num_cross_collisions;
-    for (int i = 0; i < inp->num_partners; ++i) {
-      inp->partner[i] = pos[s->coll_cross->collide_with[i] - app->species];
-      inp->coef[i] = s->coll_cross->coef[i];
+    const struct vlasov_species *s = exch->species[e];
+    species[e] = (struct gkyl_pkpm_coll_cross_species){
+      .mass = s->mass,
+      .prim = s->coll_cross->prim_fluid,
+      .temp_ratio = s->coll_cross->temp_ratio,
+      .num_partners = s->coll_cross->num_cross_collisions,
+    };
+    for (int i = 0; i < species[e].num_partners; ++i) {
+      species[e].partner[i] = pos[s->coll_cross->collide_with[i] - app->species];
+      species[e].coef[i] = s->coll_cross->coef[i];
     }
   }
-  exch->exchange = vm_coll_exchange_none;
-  if (exch->num_species > 0) {
-    exch->up = gkyl_pkpm_coll_cross_inew(&(struct gkyl_pkpm_coll_cross_inp){
-      .conf_basis = &app->basis,
-      .heat_fac = 1.0,
-      .use_gpu = false,
-    });
-    exch->exchange = vm_coll_exchange_nodal;
-  }
+  exch->up = gkyl_pkpm_coll_cross_inew(&(struct gkyl_pkpm_coll_cross_inp){
+    .conf_basis = &app->basis,
+    .heat_fac = 1.0,
+    .num_species = exch->num_species,
+    .species = species,
+    .use_gpu = app->use_gpu,
+  });
+  exch->exchange = vm_coll_exchange_nodal;
 }
 
 void

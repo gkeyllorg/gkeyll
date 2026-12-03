@@ -93,4 +93,129 @@ test_advance_3x()
   test_advance(3);
 }
 
-TEST_LIST = {{"advance_1x", test_advance_1x}, {"advance_3x", test_advance_3x}, {NULL, NULL}};
+#ifdef GKYL_HAVE_CUDA
+
+// A new device array with the values of a host array.
+static struct gkyl_array *
+mkarr_dev(const struct gkyl_array *arr_ho)
+{
+  struct gkyl_array *arr_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, arr_ho->ncomp, arr_ho->size);
+  gkyl_array_copy(arr_dev, arr_ho);
+  return arr_dev;
+}
+
+// The largest difference between a host array and a device array, against the largest value.
+static void
+check_host_dev(
+  const char *name, int cdim, const struct gkyl_array *arr_ho, const struct gkyl_array *arr_dev
+)
+{
+  struct gkyl_array *arr_dev_ho = gkyl_array_new(GKYL_DOUBLE, arr_ho->ncomp, arr_ho->size);
+  gkyl_array_copy(arr_dev_ho, arr_dev);
+  double max_val = 0.0, max_diff = 0.0;
+  for (long i = 0; i < arr_ho->size; ++i) {
+    const double *ho_d = gkyl_array_cfetch(arr_ho, i), *dev_d = gkyl_array_cfetch(arr_dev_ho, i);
+    for (int k = 0; k < arr_ho->ncomp; ++k) {
+      max_val = fmax(max_val, fabs(ho_d[k]));
+      max_diff = fmax(max_diff, fabs(ho_d[k] - dev_d[k]));
+    }
+  }
+  TEST_CHECK(max_val > 0.0);
+  TEST_MSG("%dx %s: the host array is zero", cdim, name);
+  TEST_CHECK(max_diff <= 1e-13 * max_val);
+  TEST_MSG(
+    "%dx %s: device differs from host by %g (largest value %g)", cdim, name, max_diff, max_val
+  );
+  gkyl_array_release(arr_dev_ho);
+}
+
+// The reference frequency and its Spitzer scaling (with a floor and a node of negative density)
+// on the device against the host.
+static void
+test_device(int cdim)
+{
+  struct gkyl_basis cbasis;
+  gkyl_cart_modal_serendip(&cbasis, cdim, 1);
+  int nc = cbasis.num_basis;
+  int lower[GKYL_MAX_CDIM] = {1, 1, 1}, upper[GKYL_MAX_CDIM] = {5, 3, 2};
+  struct gkyl_range range;
+  gkyl_range_init(&range, cdim, lower, upper);
+
+  struct gkyl_array *ref = gkyl_array_new(GKYL_DOUBLE, nc, range.volume);
+  struct gkyl_array *prim_s = gkyl_array_new(GKYL_DOUBLE, 5 * nc, range.volume);
+  struct gkyl_array *prim_r = gkyl_array_new(GKYL_DOUBLE, 5 * nc, range.volume);
+  struct gkyl_array *nu = gkyl_array_new(GKYL_DOUBLE, nc, range.volume);
+  fill(ref, &range, 2.0, 0.1);
+  fill(prim_s, &range, 0.5, 0.01);
+  fill(prim_r, &range, 1.5, 0.02);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&range, iter.idx);
+    double *prim_s_d = gkyl_array_fetch(prim_s, loc), *prim_r_d = gkyl_array_fetch(prim_r, loc);
+    for (int k = 0; k < 5 * nc; ++k) {
+      prim_s_d[k] *= 1.0 + 0.1 * loc;
+      prim_r_d[k] *= 1.0 + 0.05 * loc;
+    }
+    prim_r_d[loc % nc] = -1.0; // a node with a negative density
+  }
+  struct gkyl_array *ref_dev = mkarr_dev(ref), *prim_s_dev = mkarr_dev(prim_s);
+  struct gkyl_array *prim_r_dev = mkarr_dev(prim_r), *nu_dev = mkarr_dev(nu);
+
+  for (int spitzer = 0; spitzer < 2; ++spitzer) {
+    struct gkyl_pkpm_coll_nu_inp inp = {
+      .conf_basis = &cbasis,
+      .spitzer = spitzer,
+      .vtsq_min = 0.6,
+      .use_gpu = false,
+    };
+    struct gkyl_pkpm_coll_nu *up = gkyl_pkpm_coll_nu_inew(&inp);
+    inp.use_gpu = true;
+    struct gkyl_pkpm_coll_nu *up_dev = gkyl_pkpm_coll_nu_inew(&inp);
+    gkyl_pkpm_coll_nu_advance(up, &range, ref, prim_s, prim_r, nu);
+    gkyl_pkpm_coll_nu_advance(up_dev, &range, ref_dev, prim_s_dev, prim_r_dev, nu_dev);
+    check_host_dev(spitzer ? "Spitzer frequency" : "reference frequency", cdim, nu, nu_dev);
+    gkyl_pkpm_coll_nu_release(up);
+    gkyl_pkpm_coll_nu_release(up_dev);
+  }
+
+  gkyl_array_release(ref);
+  gkyl_array_release(prim_s);
+  gkyl_array_release(prim_r);
+  gkyl_array_release(nu);
+  gkyl_array_release(ref_dev);
+  gkyl_array_release(prim_s_dev);
+  gkyl_array_release(prim_r_dev);
+  gkyl_array_release(nu_dev);
+}
+
+static void
+test_device_1x(void)
+{
+  test_device(1);
+}
+
+static void
+test_device_2x(void)
+{
+  test_device(2);
+}
+
+static void
+test_device_3x(void)
+{
+  test_device(3);
+}
+
+#endif
+
+TEST_LIST = {
+  {"advance_1x", test_advance_1x},
+  {"advance_3x", test_advance_3x},
+#ifdef GKYL_HAVE_CUDA
+  {"device_1x", test_device_1x},
+  {"device_2x", test_device_2x},
+  {"device_3x", test_device_3x},
+#endif
+  {NULL, NULL}
+};

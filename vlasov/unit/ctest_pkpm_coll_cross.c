@@ -2,7 +2,7 @@
 // the node values of the fluid state, the exchange coefficient of a pair, the rate a partner
 // adds to the kinetic operator (LBO and BGK) and its floor, the backward-Euler step of the
 // momentum and energy exchange over two and three species (conservation, the backward-Euler
-// equations at the nodes, positive temperatures), and the shape factor of the implicit BGK step.
+// equations at the nodes, positive temperatures).
 #include <math.h>
 #include <stdlib.h>
 
@@ -234,6 +234,22 @@ test_rate(int cdim, double heat_fac)
   cross_data_release(&dat);
 }
 
+// The number of references to every array of the species of an exchange: the updater of the
+// exchange holds one of each while it lives.
+static void
+check_species_refs(
+  int num_species, const struct gkyl_pkpm_coll_cross_species species[], int ref_count
+)
+{
+  for (int s = 0; s < num_species; ++s) {
+    TEST_CHECK(species[s].prim->ref_count.count == ref_count);
+    TEST_CHECK(species[s].temp_ratio->ref_count.count == ref_count);
+    for (int i = 0; i < species[s].num_partners; ++i) {
+      TEST_CHECK(species[s].coef[i]->ref_count.count == ref_count);
+    }
+  }
+}
+
 // The backward-Euler step of the exchange over a time step several times the exchange time,
 // every species colliding with every other one.
 static void
@@ -244,7 +260,7 @@ test_exchange(int cdim, int num_species)
   const double *mass = dat.mass;
   double dt = 3.0;
 
-  struct gkyl_array *fluid_old[NSPEC], *prim_new[NSPEC], *temp_ratio[NSPEC], *shape, *nu_tot;
+  struct gkyl_array *fluid_old[NSPEC], *prim_new[NSPEC], *temp_ratio[NSPEC];
   struct gkyl_array *coef[NSPEC][NSPEC];
   struct gkyl_pkpm_coll_cross_species species[NSPEC];
   struct gkyl_pkpm_coll_cross *up = gkyl_pkpm_coll_cross_inew(&(struct gkyl_pkpm_coll_cross_inp){
@@ -263,7 +279,6 @@ test_exchange(int cdim, int num_species)
     species[s] = (struct gkyl_pkpm_coll_cross_species){
       .mass = mass[s],
       .prim = dat.prim[s],
-      .fluid = dat.fluid[s],
       .temp_ratio = temp_ratio[s],
     };
     for (int r = 0; r < num_species; ++r) {
@@ -279,7 +294,19 @@ test_exchange(int cdim, int num_species)
       species[s].coef[species[s].num_partners++] = coef[s][r];
     }
   }
-  gkyl_pkpm_coll_cross_advance(up, &dat.crange, dt, dat.jacob, num_species, species);
+  // the updater of the exchange holds the species; the fluid states are given to the step
+  struct gkyl_pkpm_coll_cross *up_exch =
+    gkyl_pkpm_coll_cross_inew(&(struct gkyl_pkpm_coll_cross_inp){
+      .conf_basis = &dat.cbasis,
+      .heat_fac = 2.0,
+      .num_species = num_species,
+      .species = species,
+      .use_gpu = false,
+    });
+  check_species_refs(num_species, species, 2);
+  gkyl_pkpm_coll_cross_advance(up_exch, &dat.crange, dt, dat.jacob, dat.fluid);
+  gkyl_pkpm_coll_cross_release(up_exch);
+  check_species_refs(num_species, species, 1);
   for (int s = 0; s < num_species; ++s) {
     gkyl_pkpm_coll_cross_prim(up, &dat.crange, mass[s], dat.jacob, dat.fluid[s], prim_new[s]);
   }
@@ -358,32 +385,6 @@ test_exchange(int cdim, int num_species)
   TEST_MSG("temperatures depart from backward Euler by %g", err_temp);
   TEST_CHECK(err_ratio < 1.0e-13);
   TEST_MSG("temperature ratio differs by %g", err_ratio);
-
-  // shape factor of the implicit BGK step: min(1, temp_ratio / (1 + nu dt)); a negative
-  // frequency at the first node of every cell reaches the cap
-  shape = gkyl_array_new(GKYL_DOUBLE, nc, dat.crange.volume);
-  nu_tot = gkyl_array_new(GKYL_DOUBLE, nc, dat.crange.volume);
-  gkyl_array_copy(nu_tot, dat.nu[0][1]);
-  gkyl_range_iter_init(&iter, &dat.crange);
-  while (gkyl_range_iter_next(&iter)) {
-    double *nu_tot_d = gkyl_array_fetch(nu_tot, gkyl_range_idx(&dat.crange, iter.idx));
-    nu_tot_d[0] = -0.3;
-  }
-  gkyl_pkpm_coll_cross_shape(up, &dat.crange, dt, nu_tot, temp_ratio[0], shape);
-  gkyl_range_iter_init(&iter, &dat.crange);
-  while (gkyl_range_iter_next(&iter)) {
-    long loc = gkyl_range_idx(&dat.crange, iter.idx);
-    const double *nu_tot_d = gkyl_array_cfetch(nu_tot, loc);
-    const double *ratio_d = gkyl_array_cfetch(temp_ratio[0], loc);
-    const double *shape_d = gkyl_array_cfetch(shape, loc);
-    for (int q = 0; q < nc; ++q) {
-      double shape_ref = fmin(1.0, ratio_d[q] / (1.0 + nu_tot_d[q] * dt));
-      TEST_CHECK(gkyl_compare_double(shape_d[q], shape_ref, 1.0e-14));
-      TEST_CHECK(shape_d[q] > 0.0 && shape_d[q] <= 1.0);
-    }
-  }
-  gkyl_array_release(shape);
-  gkyl_array_release(nu_tot);
 
   gkyl_pkpm_coll_cross_release(up);
   for (int s = 0; s < num_species; ++s) {
@@ -465,6 +466,202 @@ test_exchange_three_3x(void)
   test_exchange(3, 3);
 }
 
+#ifdef GKYL_HAVE_CUDA
+
+// A new device array with the values of a host array.
+static struct gkyl_array *
+mkarr_dev(const struct gkyl_array *arr_ho)
+{
+  struct gkyl_array *arr_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, arr_ho->ncomp, arr_ho->size);
+  gkyl_array_copy(arr_dev, arr_ho);
+  return arr_dev;
+}
+
+// The largest difference between a host array and a device array, against the largest value.
+static void
+check_host_dev(
+  const char *name, int cdim, const struct gkyl_array *arr_ho, const struct gkyl_array *arr_dev
+)
+{
+  struct gkyl_array *arr_dev_ho = gkyl_array_new(GKYL_DOUBLE, arr_ho->ncomp, arr_ho->size);
+  gkyl_array_copy(arr_dev_ho, arr_dev);
+  double max_val = 0.0, max_diff = 0.0;
+  for (long i = 0; i < arr_ho->size; ++i) {
+    const double *ho_d = gkyl_array_cfetch(arr_ho, i), *dev_d = gkyl_array_cfetch(arr_dev_ho, i);
+    for (int k = 0; k < arr_ho->ncomp; ++k) {
+      max_val = fmax(max_val, fabs(ho_d[k]));
+      max_diff = fmax(max_diff, fabs(ho_d[k] - dev_d[k]));
+    }
+  }
+  TEST_CHECK(max_val > 0.0);
+  TEST_MSG("%dx %s: the host array is zero", cdim, name);
+  TEST_CHECK(max_diff <= 1e-13 * max_val);
+  TEST_MSG(
+    "%dx %s: device differs from host by %g (largest value %g)", cdim, name, max_diff, max_val
+  );
+  gkyl_array_release(arr_dev_ho);
+}
+
+// Every method of the updater on the device against the host: node values, exchange
+// coefficients, kinetic rates and their floor, the moments of a kinetic partner and back, and the
+// backward-Euler step of the exchange, every species colliding with every other one.
+static void
+test_device(int cdim)
+{
+  int num_species = NSPEC;
+  struct cross_data dat = cross_data_new(cdim, num_species);
+  int nc = dat.num_nodes;
+  const double *mass = dat.mass;
+  double dt = 3.0;
+
+  struct gkyl_pkpm_coll_cross_inp inp = {
+    .conf_basis = &dat.cbasis,
+    .heat_fac = 2.0,
+    .use_gpu = false,
+  };
+  struct gkyl_pkpm_coll_cross *up = gkyl_pkpm_coll_cross_inew(&inp);
+  inp.use_gpu = true;
+  struct gkyl_pkpm_coll_cross *up_dev = gkyl_pkpm_coll_cross_inew(&inp);
+
+  // host arrays [0] and device arrays [1]
+  struct gkyl_array *jacob[2] = {dat.jacob, mkarr_dev(dat.jacob)};
+  struct gkyl_array *fluid[2][NSPEC], *prim[2][NSPEC], *prim_back[2][NSPEC];
+  struct gkyl_array *nu[2][NSPEC][NSPEC], *coef[2][NSPEC][NSPEC];
+  struct gkyl_array *nu_kin[2][NSPEC], *temp_ratio[2][NSPEC], *moms[2][NSPEC], *prim_moms[2][NSPEC];
+  struct gkyl_pkpm_coll_cross_species species[2][NSPEC];
+  const struct gkyl_pkpm_coll_cross *ups[2] = {up, up_dev};
+  for (int s = 0; s < num_species; ++s) {
+    fluid[0][s] = dat.fluid[s];
+    prim[0][s] = dat.prim[s];
+    prim_back[0][s] = gkyl_array_new(GKYL_DOUBLE, NPRIM * nc, dat.crange.volume);
+    nu_kin[0][s] = gkyl_array_new(GKYL_DOUBLE, nc, dat.crange.volume);
+    temp_ratio[0][s] = gkyl_array_new(GKYL_DOUBLE, nc, dat.crange.volume);
+    moms[0][s] = gkyl_array_new(GKYL_DOUBLE, 5 * nc, dat.crange.volume);
+    prim_moms[0][s] = gkyl_array_new(GKYL_DOUBLE, 4 * nc, dat.crange.volume);
+    gkyl_array_clear(nu_kin[0][s], -0.5); // some rates end below the floor
+    fluid[1][s] = mkarr_dev(fluid[0][s]);
+    prim[1][s] = mkarr_dev(prim[0][s]);
+    prim_back[1][s] = mkarr_dev(prim_back[0][s]);
+    nu_kin[1][s] = mkarr_dev(nu_kin[0][s]);
+    temp_ratio[1][s] = mkarr_dev(temp_ratio[0][s]);
+    moms[1][s] = mkarr_dev(moms[0][s]);
+    prim_moms[1][s] = mkarr_dev(prim_moms[0][s]);
+    for (int r = 0; r < num_species; ++r) {
+      nu[0][s][r] = dat.nu[s][r];
+      nu[1][s][r] = mkarr_dev(dat.nu[s][r]);
+      coef[0][s][r] = gkyl_array_new(GKYL_DOUBLE, nc, dat.crange.volume);
+      coef[1][s][r] = mkarr_dev(coef[0][s][r]);
+    }
+  }
+
+  for (int w = 0; w < 2; ++w) {
+    for (int s = 0; s < num_species; ++s) {
+      gkyl_pkpm_coll_cross_prim(ups[w], &dat.crange, mass[s], jacob[w], fluid[w][s], prim[w][s]);
+      gkyl_pkpm_coll_cross_kinetic_moms(
+        ups[w], &dat.crange, jacob[w], prim[w][s], moms[w][s], prim_moms[w][s]
+      );
+      gkyl_pkpm_coll_cross_kinetic_prim(
+        ups[w], &dat.crange, jacob[w], moms[w][s], prim_moms[w][s], prim_back[w][s]
+      );
+    }
+    for (int s = 0; s < num_species; ++s) {
+      species[w][s] = (struct gkyl_pkpm_coll_cross_species){
+        .mass = mass[s],
+        .prim = prim[w][s],
+        .temp_ratio = temp_ratio[w][s],
+      };
+      for (int r = 0; r < num_species; ++r) {
+        if (r == s) {
+          continue;
+        }
+        gkyl_pkpm_coll_cross_coef(
+          ups[w], &dat.crange, mass[s], mass[r], nu[w][s][r], nu[w][r][s], prim[w][s], prim[w][r],
+          coef[w][s][r]
+        );
+        gkyl_pkpm_coll_cross_kinetic_rate(
+          ups[w], &dat.crange, mass[s], mass[r], nu[w][s][r], nu[w][r][s], prim[w][s], prim[w][r],
+          nu_kin[w][s]
+        );
+        species[w][s].partner[species[w][s].num_partners] = r;
+        species[w][s].coef[species[w][s].num_partners++] = coef[w][s][r];
+      }
+    }
+  }
+  for (int s = 0; s < num_species; ++s) {
+    check_host_dev("node values", cdim, prim[0][s], prim[1][s]);
+    check_host_dev("kinetic moments", cdim, moms[0][s], moms[1][s]);
+    check_host_dev("kinetic primitive moments", cdim, prim_moms[0][s], prim_moms[1][s]);
+    check_host_dev("node values of a kinetic species", cdim, prim_back[0][s], prim_back[1][s]);
+    check_host_dev("kinetic rate", cdim, nu_kin[0][s], nu_kin[1][s]);
+    for (int r = 0; r < num_species; ++r) {
+      if (r != s) {
+        check_host_dev("exchange coefficient", cdim, coef[0][s][r], coef[1][s][r]);
+      }
+    }
+  }
+  for (int w = 0; w < 2; ++w) {
+    for (int s = 0; s < num_species; ++s) {
+      gkyl_pkpm_coll_cross_floor(ups[w], &dat.crange, nu_kin[w][s]);
+    }
+    // the updater of the exchange holds the species of its side (host or device arrays)
+    inp.use_gpu = w == 1;
+    inp.num_species = num_species;
+    inp.species = species[w];
+    struct gkyl_pkpm_coll_cross *up_exch = gkyl_pkpm_coll_cross_inew(&inp);
+    check_species_refs(num_species, species[w], 2);
+    gkyl_pkpm_coll_cross_advance(up_exch, &dat.crange, dt, jacob[w], fluid[w]);
+    gkyl_pkpm_coll_cross_release(up_exch);
+    check_species_refs(num_species, species[w], 1);
+  }
+  for (int s = 0; s < num_species; ++s) {
+    check_host_dev("floored kinetic rate", cdim, nu_kin[0][s], nu_kin[1][s]);
+    check_host_dev("fluid state after the exchange", cdim, fluid[0][s], fluid[1][s]);
+    check_host_dev("temperature ratio", cdim, temp_ratio[0][s], temp_ratio[1][s]);
+  }
+
+  gkyl_pkpm_coll_cross_release(up);
+  gkyl_pkpm_coll_cross_release(up_dev);
+  gkyl_array_release(jacob[1]);
+  for (int s = 0; s < num_species; ++s) {
+    gkyl_array_release(fluid[1][s]);
+    gkyl_array_release(prim[1][s]);
+    for (int w = 0; w < 2; ++w) {
+      gkyl_array_release(prim_back[w][s]);
+      gkyl_array_release(nu_kin[w][s]);
+      gkyl_array_release(temp_ratio[w][s]);
+      gkyl_array_release(moms[w][s]);
+      gkyl_array_release(prim_moms[w][s]);
+      for (int r = 0; r < num_species; ++r) {
+        gkyl_array_release(coef[w][s][r]);
+      }
+    }
+    for (int r = 0; r < num_species; ++r) {
+      gkyl_array_release(nu[1][s][r]);
+    }
+  }
+  cross_data_release(&dat);
+}
+
+static void
+test_device_1x(void)
+{
+  test_device(1);
+}
+
+static void
+test_device_2x(void)
+{
+  test_device(2);
+}
+
+static void
+test_device_3x(void)
+{
+  test_device(3);
+}
+
+#endif
+
 TEST_LIST = {
   {"lbo_1x", test_lbo_1x},
   {"lbo_2x", test_lbo_2x},
@@ -477,5 +674,10 @@ TEST_LIST = {
   {"exchange_pair_3x", test_exchange_pair_3x},
   {"exchange_three_1x", test_exchange_three_1x},
   {"exchange_three_3x", test_exchange_three_3x},
+#ifdef GKYL_HAVE_CUDA
+  {"device_1x", test_device_1x},
+  {"device_2x", test_device_2x},
+  {"device_3x", test_device_3x},
+#endif
   {NULL, NULL}
 };
