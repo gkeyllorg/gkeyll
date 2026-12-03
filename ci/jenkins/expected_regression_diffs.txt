@@ -22,6 +22,7 @@
 vlasov/creg/rt_vlasov_weibel_2x2v   # main's non-deterministic GPU operators
 vlasov/creg/rt_vlasov_sr_weibel_1x2v   # main's non-deterministic GPU operators
 vlasov/creg/rt_vp_buneman_1x1v   # main's non-deterministic GPU operators
+vlasov/creg/rt_vlasov_buneman_1x1v   # main's non-deterministic GPU operators
 vlasov/creg/rt_vlasov_nonuniformv_neut_bgk_sodshock_1x1v   # main's non-deterministic GPU operators
 vlasov/creg/rt_vlasov_sr_nonuniformv_weibel_1x2v   # main's non-deterministic GPU operators
 vlasov/creg/rt_vlasov_weibel_lbo_2x2v   # main's non-deterministic GPU operators
