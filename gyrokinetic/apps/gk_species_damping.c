@@ -2,6 +2,57 @@
 #include <gkyl_gyrokinetic_priv.h>
 #include <gkyl_alloc.h>
 
+// Recompute physical density from the current RK stage, including its Jacobian.
+static void
+gk_species_damping_update_rate(
+  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_damping *damp,
+  const struct gkyl_array *fin
+)
+{
+  gk_species_moment_calc(app, &gks->m0, gks->local, app->local, fin);
+  gkyl_gk_damping_rate_advance(
+    damp->rate_op, &app->local, damp->input_rate, gks->m0.marr, app->gk_geom->geo_int.jacobgeo,
+    damp->rate
+  );
+}
+
+static void
+gk_species_damping_rhs_disabled(
+  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_damping *damp,
+  const struct gkyl_array *fin, struct gkyl_array *f_buffer, struct gkyl_array *rhs,
+  struct gkyl_array *cflrate
+)
+{
+}
+
+static void
+gk_species_damping_rhs_user_input(
+  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_damping *damp,
+  const struct gkyl_array *fin, struct gkyl_array *f_buffer, struct gkyl_array *rhs,
+  struct gkyl_array *cflrate
+)
+{
+  gkyl_array_set(f_buffer, 1.0, fin);
+  gkyl_array_scale_by_cell(f_buffer, damp->rate);
+  gkyl_array_accumulate(rhs, -1.0, f_buffer);
+  gkyl_array_accumulate(cflrate, 1.0, damp->rate);
+}
+
+static void
+gk_species_damping_rhs_input_over_den(
+  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_damping *damp,
+  const struct gkyl_array *fin, struct gkyl_array *f_buffer, struct gkyl_array *rhs,
+  struct gkyl_array *cflrate
+)
+{
+  gk_species_damping_update_rate(app, gks, damp, fin);
+  gkyl_dg_mul_conf_phase_op_range(
+    &app->basis, &gks->basis, f_buffer, damp->rate, fin, &app->local, &gks->local
+  );
+  gkyl_array_accumulate_range(rhs, -1.0, f_buffer, &gks->local);
+  gkyl_gk_damping_rate_cfl(damp->rate_op, &app->local, &gks->local, damp->rate, cflrate);
+}
+
 void
 gk_species_damping_write_disabled(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame
@@ -15,11 +66,24 @@ gk_species_damping_write_enabled(
 )
 {
   struct timespec wst = gkyl_wall_clock();
+  bool conf_rate = gks->damping.type == GKYL_GK_DAMPING_INPUT_OVER_DEN;
+  if (conf_rate) {
+    // Diagnostics describe the current distribution, including the initial frame.
+    gk_species_damping_update_rate(app, gks, &gks->damping, gks->f);
+  }
   // DG metadata for damping rate.
   struct gkyl_msgpack_map_elem mpe_drate[] = {
-    {.key = "poly_order", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = 0},
-    {.key = "basis_type", .elem_type = GKYL_MP_STRING, .cval = "serendipity"},
-    {.key = "value_form", .elem_type = GKYL_MP_STRING, .cval = "nodal"},
+    {
+      .key = "poly_order",
+      .elem_type = GKYL_MP_UNSIGNED_INT,
+      .uval = conf_rate ? app->poly_order : 0,
+    },
+    {
+      .key = "basis_type",
+      .elem_type = GKYL_MP_STRING,
+      .cval = conf_rate ? app->basis.id : "serendipity",
+    },
+    {.key = "value_form", .elem_type = GKYL_MP_STRING, .cval = conf_rate ? "modal" : "nodal"},
     {.key = "Description", .elem_type = GKYL_MP_STRING, .cval = "Rate of the damping term."},
     {.key = "time", .elem_type = GKYL_MP_DOUBLE, .dval = tm},
     {.key = "frame", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = frame},
@@ -45,7 +109,11 @@ gk_species_damping_write_enabled(
     gkyl_array_copy(gks->damping.rate_host, gks->damping.rate);
   }
 
-  gkyl_comm_array_write(gks->comm, &gks->grid, &gks->local, mt, gks->damping.rate_host, fileNm);
+  if (conf_rate) {
+    gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, gks->damping.rate_host, fileNm);
+  } else {
+    gkyl_comm_array_write(gks->comm, &gks->grid, &gks->local, mt, gks->damping.rate_host, fileNm);
+  }
   app->stat.n_io += 1;
 
   gkyl_msgpack_data_release(mt);
@@ -69,6 +137,16 @@ proj_on_basis_c2p_phase_func(const double *xcomp, double *xphys, void *ctx)
   gkyl_velocity_map_eval_c2p(c2p_ctx->vel_map, &xcomp[cdim], &xphys[cdim]);
 }
 
+static void
+gk_species_damping_eval_input(double t, const double *xn, double *out, void *ctx)
+{
+  const struct gkyl_gyrokinetic_damping *inp = ctx;
+  inp->rate_profile(t, xn, out, inp->rate_profile_ctx);
+  if (!gkyl_is_dfinite(out[0])) {
+    gkyl_exit("Density-normalized damping requires a finite input particle rate.");
+  }
+}
+
 void
 gk_species_damping_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_damping *damp
@@ -77,23 +155,31 @@ gk_species_damping_init(
   damp->type = gks->info.damping.type;
   damp->evolve = false; // Whether the rate is time dependent.
 
+  bool conf_rate = damp->type == GKYL_GK_DAMPING_INPUT_OVER_DEN;
   int num_quad = gks->info.damping.num_quad ? gks->info.damping.num_quad :
-                                              1; // Default is a p=0 mask.
-  assert(num_quad == 1); // MF 2025/06/11: Limited to this for now.
-
-  // Default function pointers.
+                                              (conf_rate ? app->poly_order + 2 : 1);
+  if (!conf_rate) {
+    assert(num_quad == 1);
+  }
   damp->write_func = gk_species_damping_write_disabled;
+  damp->rhs_func = gk_species_damping_rhs_disabled;
 
   if (damp->type) {
-    // Allocate rate array.
-    damp->rate =
-      mkarr(app->use_gpu, num_quad == 1 ? 1 : gks->basis.num_basis, gks->local_ext.volume);
+    if (!gks->info.damping.rate_profile) {
+      gkyl_exit("Gyrokinetic damping requires a rate_profile callback.");
+    }
+    // A DG configuration rate for INPUT_OVER_DEN; a phase-cell scalar otherwise.
+    damp->rate = mkarr(
+      app->use_gpu, conf_rate ? app->basis.num_basis : 1,
+      conf_rate ? app->local_ext.volume : gks->local_ext.volume
+    );
     damp->rate_host = damp->rate;
     if (app->use_gpu) {
       damp->rate_host = mkarr(false, damp->rate->ncomp, damp->rate->size);
     }
 
     if (damp->type == GKYL_GK_DAMPING_USER_INPUT) {
+      damp->rhs_func = gk_species_damping_rhs_user_input;
       struct gk_proj_on_basis_c2p_func_ctx proj_on_basis_c2p_ctx; // c2p function context.
       proj_on_basis_c2p_ctx.cdim = app->cdim;
       proj_on_basis_c2p_ctx.vdim = gks->local_vel.ndim;
@@ -117,6 +203,21 @@ gk_species_damping_init(
       }
     }
 
+    if (conf_rate) {
+      damp->rate_op = gkyl_gk_damping_rate_new(
+        &app->basis, num_quad, gks->info.damping.density_floor, app->use_gpu
+      );
+      damp->input_rate = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+      struct gkyl_proj_on_basis *proj = gkyl_proj_on_basis_new(
+        &app->grid, &app->basis, num_quad, 1, gk_species_damping_eval_input, &gks->info.damping
+      );
+      gkyl_proj_on_basis_advance(proj, 0.0, &app->local, damp->rate_host);
+      gkyl_array_copy(damp->input_rate, damp->rate_host);
+      gkyl_proj_on_basis_release(proj);
+      damp->evolve = true; // R is static, but R/max(n,n_floor) evolves with f.
+      damp->rhs_func = gk_species_damping_rhs_input_over_den;
+    }
+
     // Set function pointers chosen at runtime.
     if (damp->evolve) {
       damp->write_func = gk_species_damping_write_enabled;
@@ -135,14 +236,7 @@ gk_species_damping_advance(
 {
   if (damp->type) {
     struct timespec wst = gkyl_wall_clock();
-    if (damp->type == GKYL_GK_DAMPING_USER_INPUT) {
-      gkyl_array_set(f_buffer, 1.0, fin);
-      gkyl_array_scale_by_cell(f_buffer, damp->rate);
-      gkyl_array_accumulate(rhs, -1.0, f_buffer);
-    }
-
-    // Add the frequency to the CFL frequency.
-    gkyl_array_accumulate(cflrate, 1.0, damp->rate);
+    damp->rhs_func(app, gks, damp, fin, f_buffer, rhs, cflrate);
 
     app->stat.species_damp_tm += gkyl_time_diff_now_sec(wst);
   }
@@ -163,8 +257,9 @@ gk_species_damping_release(const struct gkyl_gyrokinetic_app *app, const struct 
       gkyl_array_release(damp->rate_host);
     }
 
-    if (damp->type == GKYL_GK_DAMPING_USER_INPUT) {
-      // Nothing to release.
+    if (damp->type == GKYL_GK_DAMPING_INPUT_OVER_DEN) {
+      gkyl_array_release(damp->input_rate);
+      gkyl_gk_damping_rate_release(damp->rate_op);
     }
   }
 }

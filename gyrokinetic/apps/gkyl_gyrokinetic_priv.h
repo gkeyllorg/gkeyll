@@ -33,6 +33,7 @@
 #include <gkyl_dg_advection.h>
 #include <gkyl_dg_array_mask.h>
 #include <gkyl_dg_bin_ops.h>
+#include <gkyl_gk_damping_rate.h>
 #include <gkyl_dg_calc_gk_rad_vars.h>
 #include <gkyl_gk_collisionless_flux.h>
 #include <gkyl_gk_collisionless_passive_flux.h>
@@ -1056,7 +1057,14 @@ struct gk_damping {
   bool evolve; // Whether the source is time dependent.
   struct gkyl_array *rate; // Damping rate.
   struct gkyl_array *rate_host; // Host copy for use in IO and projecting.
+  struct gkyl_array *input_rate; // Static configuration-space particle rate R.
+  struct gkyl_gk_damping_rate *rate_op; // Density-normalized DG rate and CFL updater.
   // Functions chosen at runtime.
+  void (*rhs_func)(
+    gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_damping *damp,
+    const struct gkyl_array *fin, struct gkyl_array *f_buffer, struct gkyl_array *rhs,
+    struct gkyl_array *cflrate
+  );
   void (*write_func)(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame);
 };
 

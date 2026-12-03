@@ -424,17 +424,32 @@ struct gkyl_gyrokinetic_positivity {
   bool write_diagnostics; // Whether to output diagnostics.
 };
 
-enum gkyl_gyrokinetic_damping_type { GKYL_GK_DAMPING_NONE = 0, GKYL_GK_DAMPING_USER_INPUT };
+enum gkyl_gyrokinetic_damping_type {
+  GKYL_GK_DAMPING_NONE = 0,
+  GKYL_GK_DAMPING_USER_INPUT,
+  GKYL_GK_DAMPING_INPUT_OVER_DEN
+};
 
 struct gkyl_gyrokinetic_damping {
   // Add a damping term to the RHS of the gyrokinetic equation
   //   df/dt = - rate(z) * f
   // with the function rate(z) being:
   //   - a function given by the user (type = GKYL_GK_DAMPING_USER_INPUT).
+  //   - R(x)/max(n(x),density_floor) (type = GKYL_GK_DAMPING_INPUT_OVER_DEN),
+  //     projected onto the configuration-space DG basis at every RHS evaluation.
+  //     Positive R removes particles; negative R adds particles. Rescaling
+  //     preserves the velocity distribution's shape, not its momentum or energy density.
   enum gkyl_gyrokinetic_damping_type type;
+  // Static profile evaluated at t=0: phase-space frequency for USER_INPUT;
+  // configuration-space R, in physical number density/time, for INPUT_OVER_DEN.
   void (*rate_profile)(double t, const double *xn, double *fout, void *ctx);
   void *rate_profile_ctx; // Context for rate_profile function.
-  int num_quad; // Number of quadrature points in each direction to use in projecting the rate.
+  // Quadrature points per direction. USER_INPUT supports only 1 (the default).
+  // INPUT_OVER_DEN defaults to poly_order+2 and requires at least poly_order+1.
+  int num_quad;
+  // Required, finite and positive for INPUT_OVER_DEN, in physical density units.
+  // Below this floor the continuum particle rate is -R*n/density_floor.
+  double density_floor;
 };
 
 // Types of df/dt multipliers: M(x,v,t) modifies df/dt -> M * df/dt.
