@@ -27,3 +27,13 @@ gyrokinetic/creg/rt_gk_wham_kinetic_poa_1x2v_p1 # Changed number of output files
 # Example:
 # gyrokinetic/rt_gk_ion_sound_1x2v_p1   # updated collision-operator normalization
 
+gyrokinetic/creg/rt_gk_cbc_adiabatic_3x2v_p1   # Rename output file, small changes in balance diags
+gyrokinetic/creg/rt_gk_ion_sound_adiabatic_elc_1x2v_p1   # Rename output file, small changes in balance diags
+gyrokinetic/creg/rt_gk_rosenbluth_hinton_2x2v_p1   # Rename output file, small changes in balance diags
+gyrokinetic/creg/rt_gk_step_cons_2x2v_p1   # Rename output file, small changes in balance diags
+gyrokinetic/creg/rt_gk_neut_recycle_1x3v_p1   # Rename output file, small changes in balance diags
+gyrokinetic/creg/rt_gk_bgk_im_asdex_2x2v_p1   # Rename output file, small changes in balance diags
+gyrokinetic/creg/rt_gk_static_3x2v_p1   # Rename output file, small changes in balance diags
+gyrokinetic/creg/rt_gk_cbc_adiabatic_num_3x2v_p1   # Rename output file, small changes in balance diags
+gyrokinetic/creg/rt_gk_sheath_fluid_neut_1x2v_p1   # Rename output file, small changes in balance diags
+gyrokinetic/creg/rt_gk_bgk_asdex_2x2v_p1   # Rename output file, small changes in balance diags
