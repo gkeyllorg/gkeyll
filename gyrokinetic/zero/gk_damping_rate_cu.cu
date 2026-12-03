@@ -1,4 +1,6 @@
+extern "C" {
 #include <gkyl_gk_damping_rate_priv.h>
+}
 
 __global__ static void
 gk_damping_rate_advance_kernel(
