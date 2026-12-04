@@ -10,8 +10,11 @@
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_calc_sr_fluid_vars.h>
+#include <gkyl_dg_calc_sr_fluid_vars_priv.h>
 #include <gkyl_dg_conf_nodal_kernels.h>
 #include <gkyl_range.h>
+#include <gkyl_rect_decomp.h>
+#include <gkyl_rect_grid.h>
 #include <gkyl_wv_sr_euler.h>
 #include <gkyl_wv_sr_euler_priv.h>
 
@@ -322,6 +325,192 @@ test_positivity_3x()
   test_positivity(3);
 }
 
+// Random admissible states at the nodes of every cell of an array [D, S, tau].
+static void
+fill_random_states(
+  const struct gkyl_wv_eqn *eqn, int cdim, int nb, uint64_t *st, struct gkyl_array *fluid
+)
+{
+  for (long i = 0; i < fluid->size; ++i) {
+    double qn[5 * 8];
+    for (int n = 0; n < nb; ++n) {
+      double rho = 0.5 + rnd(st), theta = pow(10.0, -3.0 + 4.0 * rnd(st));
+      double u[3] = {2.0 * (2.0 * rnd(st) - 1.0), rnd(st) - 0.5, 3.0 * (rnd(st) - 0.5)};
+      double q[5];
+      gkyl_wv_sr_euler_cons_vars(eqn, rho, theta, u, q);
+      for (int m = 0; m < 5; ++m) {
+        qn[m * nb + n] = q[m];
+      }
+    }
+    double *fluid_d = gkyl_array_fetch(fluid, i);
+    for (int m = 0; m < 5; ++m) {
+      to_modal[cdim - 1](&qn[m * nb], &fluid_d[m * nb]);
+    }
+  }
+}
+
+// The ghost cells of an inflow boundary: at every node the rest-frame density and the
+// temperature of the held state and the four-velocity of the same node of the boundary cell (the
+// recovery of the primitive variables is exact to 1e-9 of the pressure); the interior is not
+// touched. use_gpu: the updater and its arrays are on the device.
+static void
+test_bc_inflow(int cdim, bool use_gpu)
+{
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, cdim, 1);
+  int nb = basis.num_basis;
+  double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
+  int cells[3] = {4, 3, 2}, ghost[3] = {1, 1, 1};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+
+  enum gkyl_wv_sr_euler_eos eos_type[2] = {WV_SR_EULER_EOS_RC, WV_SR_EULER_EOS_SYNGE};
+  for (int e = 0; e < 2; ++e) {
+    struct gkyl_wv_sr_euler_inp eqn_inp = {
+      .eos = eos_type[e],
+      .gas_gamma = 5.0 / 3.0,
+      .vdim = 3,
+      .rp_type = WV_SR_EULER_RP_HLLC,
+      .use_gpu = false,
+    };
+    // the equation of the host, for the states and the checks, and that of the updater
+    struct gkyl_wv_eqn *eqn = gkyl_wv_sr_euler_inew(&eqn_inp);
+    eqn_inp.use_gpu = use_gpu;
+    struct gkyl_wv_eqn *eqn_run = gkyl_wv_sr_euler_inew(&eqn_inp);
+    struct gkyl_dg_calc_sr_fluid_vars *up =
+      gkyl_dg_calc_sr_fluid_vars_inew(&(struct gkyl_dg_calc_sr_fluid_vars_inp){
+        .wv_eqn = eqn_run,
+        .cbasis = &basis,
+        .use_gpu = use_gpu,
+      });
+    struct gkyl_dg_calc_sr_fluid_vars *up_ho = gkyl_dg_calc_sr_fluid_vars_inew(
+      &(struct gkyl_dg_calc_sr_fluid_vars_inp){.wv_eqn = eqn, .cbasis = &basis, .use_gpu = false}
+    );
+
+    struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 5 * nb, local_ext.volume);
+    struct gkyl_array *fixed = gkyl_array_new(GKYL_DOUBLE, 5 * nb, local_ext.volume);
+    struct gkyl_array *before = gkyl_array_new(GKYL_DOUBLE, 5 * nb, local_ext.volume);
+    uint64_t st = 101 + 7 * cdim + e;
+    fill_random_states(eqn, cdim, nb, &st, fluid);
+    fill_random_states(eqn, cdim, nb, &st, fixed);
+    gkyl_array_copy(before, fluid);
+    struct gkyl_array *fluid_run = fluid, *fixed_run = fixed;
+#ifdef GKYL_HAVE_CUDA
+    if (use_gpu) {
+      fluid_run = gkyl_array_cu_dev_new(GKYL_DOUBLE, 5 * nb, local_ext.volume);
+      fixed_run = gkyl_array_cu_dev_new(GKYL_DOUBLE, 5 * nb, local_ext.volume);
+      gkyl_array_copy(fluid_run, fluid);
+      gkyl_array_copy(fixed_run, fixed);
+    }
+#endif
+
+    double max_err = 0.0, max_interior = 0.0;
+    for (int dir = 0; dir < cdim; ++dir) {
+      for (int edge = 0; edge < 2; ++edge) {
+        struct gkyl_range skin_r, ghost_r;
+        gkyl_skin_ghost_ranges(
+          &skin_r, &ghost_r, dir, edge == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE, &local_ext, ghost
+        );
+        // every edge starts from the same state
+        gkyl_array_copy(fluid_run, before);
+        gkyl_dg_calc_sr_fluid_vars_bc_inflow(
+          up, dir, edge == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE, &ghost_r, fixed_run, fluid_run
+        );
+        gkyl_array_copy(fluid, fluid_run);
+
+        struct gkyl_range_iter iter;
+        gkyl_range_iter_init(&iter, &ghost_r);
+        while (gkyl_range_iter_next(&iter)) {
+          int idx_skin[GKYL_MAX_DIM];
+          for (int d = 0; d < cdim; ++d) {
+            idx_skin[d] = iter.idx[d];
+          }
+          idx_skin[dir] += edge == 0 ? 1 : -1;
+          long loc = gkyl_range_idx(&local_ext, iter.idx);
+          double qn[5 * 8];
+          struct sr_euler_prim prim_ghost[8], prim_fixed[8], prim_skin[8];
+          sr_fluid_vars_cell_prim(up_ho, gkyl_array_cfetch(fluid, loc), qn, prim_ghost);
+          sr_fluid_vars_cell_prim(up_ho, gkyl_array_cfetch(fixed, loc), qn, prim_fixed);
+          sr_fluid_vars_cell_prim(
+            up_ho, gkyl_array_cfetch(before, gkyl_range_idx(&local_ext, idx_skin)), qn, prim_skin
+          );
+          for (int n = 0; n < nb; ++n) {
+            max_err = fmax(max_err, fabs(prim_ghost[n].rho / prim_fixed[n].rho - 1.0));
+            max_err = fmax(max_err, fabs(prim_ghost[n].theta / prim_fixed[n].theta - 1.0));
+            for (int c = 0; c < 3; ++c) {
+              max_err =
+                fmax(max_err, fabs(prim_ghost[n].u[c] - prim_skin[n].u[c]) / prim_skin[n].w);
+            }
+          }
+        }
+        gkyl_range_iter_init(&iter, &local);
+        while (gkyl_range_iter_next(&iter)) {
+          long loc = gkyl_range_idx(&local_ext, iter.idx);
+          const double *now_d = gkyl_array_cfetch(fluid, loc);
+          const double *before_d = gkyl_array_cfetch(before, loc);
+          for (int k = 0; k < 5 * nb; ++k) {
+            max_interior = fmax(max_interior, fabs(now_d[k] - before_d[k]));
+          }
+        }
+      }
+    }
+    TEST_CHECK(max_err < 1.0e-7);
+    TEST_MSG("%dx, equation of state %d: ghost primitives off by %.3e", cdim, e, max_err);
+    TEST_CHECK(max_interior == 0.0);
+    TEST_MSG("%dx, equation of state %d: interior changed by %.3e", cdim, e, max_interior);
+
+#ifdef GKYL_HAVE_CUDA
+    if (use_gpu) {
+      gkyl_array_release(fluid_run);
+      gkyl_array_release(fixed_run);
+    }
+#endif
+    gkyl_array_release(fluid);
+    gkyl_array_release(fixed);
+    gkyl_array_release(before);
+    gkyl_dg_calc_sr_fluid_vars_release(up);
+    gkyl_dg_calc_sr_fluid_vars_release(up_ho);
+    gkyl_wv_eqn_release(eqn);
+    gkyl_wv_eqn_release(eqn_run);
+  }
+}
+
+static void
+test_bc_inflow_1x()
+{
+  test_bc_inflow(1, false);
+}
+
+static void
+test_bc_inflow_2x()
+{
+  test_bc_inflow(2, false);
+}
+
+static void
+test_bc_inflow_3x()
+{
+  test_bc_inflow(3, false);
+}
+
+#ifdef GKYL_HAVE_CUDA
+
+static void
+test_bc_inflow_device_2x()
+{
+  test_bc_inflow(2, true);
+}
+
+static void
+test_bc_inflow_device_3x()
+{
+  test_bc_inflow(3, true);
+}
+
+#endif
+
 #ifdef GKYL_HAVE_CUDA
 
 // The largest difference between a host array and a device array, against the largest value. The
@@ -529,7 +718,12 @@ TEST_LIST = {
   {"positivity_1x", test_positivity_1x},
   {"positivity_2x", test_positivity_2x},
   {"positivity_3x", test_positivity_3x},
+  {"bc_inflow_1x", test_bc_inflow_1x},
+  {"bc_inflow_2x", test_bc_inflow_2x},
+  {"bc_inflow_3x", test_bc_inflow_3x},
 #ifdef GKYL_HAVE_CUDA
+  {"bc_inflow_device_2x", test_bc_inflow_device_2x},
+  {"bc_inflow_device_3x", test_bc_inflow_device_3x},
   {"device_1x", test_device_1x},
   {"device_2x", test_device_2x},
   {"device_3x", test_device_3x},

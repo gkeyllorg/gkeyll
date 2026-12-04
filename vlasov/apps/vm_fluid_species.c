@@ -985,6 +985,11 @@ vm_fluid_species_apply_ic_enabled(
     app, fluid_species, fluid_species->info.init, fluid_species->info.ctx, t0
   );
 
+  // The held state of the inflow BCs is the initial condition (ghost cells included).
+  if (fluid_species->bc_inflow_fixed) {
+    gkyl_array_copy(fluid_species->bc_inflow_fixed, fluid_species->fluid);
+  }
+
   // Copy the initial conditions into the buffers of fixed-function BCs, before
   // the limiter below applies the BCs.
   for (int d = 0; d < app->cdim; ++d) {
@@ -1226,6 +1231,12 @@ vm_fluid_species_apply_bc_enabled(
         case GKYL_SPECIES_FIXED_FUNC:
           gkyl_bc_basic_advance(fluid_species->bc_lo[d], fluid_species->bc_buffer_lo_fixed[d], f);
           break;
+        case GKYL_SPECIES_INFLOW:
+          gkyl_dg_calc_sr_fluid_vars_bc_inflow(
+            fluid_species->calc_sr_fluid_vars, d, GKYL_LOWER_EDGE, &app->lower_ghost[d],
+            fluid_species->bc_inflow_fixed, f
+          );
+          break;
         case GKYL_SPECIES_WEDGE:
           assert(false);
           break;
@@ -1242,6 +1253,12 @@ vm_fluid_species_apply_bc_enabled(
           break;
         case GKYL_SPECIES_FIXED_FUNC:
           gkyl_bc_basic_advance(fluid_species->bc_up[d], fluid_species->bc_buffer_up_fixed[d], f);
+          break;
+        case GKYL_SPECIES_INFLOW:
+          gkyl_dg_calc_sr_fluid_vars_bc_inflow(
+            fluid_species->calc_sr_fluid_vars, d, GKYL_UPPER_EDGE, &app->upper_ghost[d],
+            fluid_species->bc_inflow_fixed, f
+          );
           break;
         case GKYL_SPECIES_WEDGE:
           assert(false);
@@ -1656,6 +1673,27 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     }
   }
 
+  // Inflow BCs (special relativistic Euler fluid): the ghost cells take the density and the
+  // temperature of the initial condition and the velocity of the boundary cell; the updater of
+  // the edge is the copy one (the default below).
+  f->bc_inflow_fixed = 0;
+  for (int d = 0; d < app->cdim; ++d) {
+    if (f->lower_bc[d] == GKYL_SPECIES_INFLOW || f->upper_bc[d] == GKYL_SPECIES_INFLOW) {
+      if (f->eqn_type != GKYL_EQN_SR_EULER) {
+        gkyl_exit(
+          "vm_fluid_species: inflow boundaries need a special relativistic Euler fluid (the ghost state is built from its equation of state)."
+        );
+      }
+      if (!app->pos_map->is_identity) {
+        gkyl_exit("vm_fluid_species: inflow boundaries are not available on a position map.");
+      }
+      if (!f->bc_inflow_fixed) {
+        f->bc_inflow_fixed =
+          mkarr(app->use_gpu, f->num_equations * app->basis.num_basis, app->local_ext.volume);
+      }
+    }
+  }
+
   // Ghost cells: an absorbing wall is a boundary flux that reads no ghost cell, which holds a copy
   // of the boundary cell for the stencil of the slope limiter.
   for (int d = 0; d < app->cdim; ++d) {
@@ -1929,6 +1967,9 @@ vm_fluid_species_release(const gkyl_vlasov_app *app, struct vm_fluid_species *f)
   gkyl_array_release(f->fluid1);
   gkyl_array_release(f->fluidnew);
   gkyl_array_release(f->bc_buffer);
+  if (f->bc_inflow_fixed) {
+    gkyl_array_release(f->bc_inflow_fixed);
+  }
   for (int d = 0; d < app->cdim; ++d) {
     if (f->bc_buffer_lo_fixed[d]) {
       gkyl_array_release(f->bc_buffer_lo_fixed[d]);

@@ -97,6 +97,26 @@ void gkyl_dg_calc_sr_fluid_vars_prim_out(
 );
 
 /**
+ * Fill the ghost cells of an inflow boundary: at every interior node of a ghost cell, the state
+ * with the rest-frame density and the temperature of the held state (fixed) at that node and the
+ * four-velocity of the same node of the adjacent boundary cell. The plasma enters with the held
+ * density and temperature at the speed the interior asks for (an inflow held at rest carries no
+ * magnetic flux in), and leaves freely where the flow is outward.
+ *
+ * @param up Updater.
+ * @param dir Direction of the boundary.
+ * @param edge Lower or upper edge.
+ * @param ghost_range Ghost cells of the boundary (one layer).
+ * @param fixed Held state [D, S_x, S_y, S_z, tau], read in the ghost cells.
+ * @param fluid State [D, S_x, S_y, S_z, tau]: read in the boundary cells, written in the ghost
+ *   cells.
+ */
+void gkyl_dg_calc_sr_fluid_vars_bc_inflow(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, int dir, enum gkyl_edge_loc edge,
+  const struct gkyl_range *ghost_range, const struct gkyl_array *fixed, struct gkyl_array *fluid
+);
+
+/**
  * Vertex positivity limiter of the state (Zhang & Shu 2010 with the admissible set of Wu & Tang
  * 2015): in every cell the D slopes are scaled so that the vertex values of D stay above eps times
  * the cell average, then all slopes are scaled so that q = tau - |S|^2/(D + sqrt(D^2 + |S|^2)) stays

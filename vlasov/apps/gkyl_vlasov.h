@@ -545,7 +545,11 @@ struct gkyl_vlasov_fluid_species {
 // ghost cells of [rho, M, E], which set the frame (rho, u, xi) of the ghost cell: GKYL_SPECIES_COPY,
 // GKYL_SPECIES_ABSORB (the mirror image of the skin cell, even in the wall direction, so the
 // primitive variables and their gradients are one-sided at the wall), GKYL_SPECIES_REFLECT (the
-// mirror image with the momentum reflected) or GKYL_SPECIES_FIXED_FUNC. The same type in both
+// mirror image with the momentum reflected), GKYL_SPECIES_FIXED_FUNC, or GKYL_SPECIES_INFLOW (a
+// special relativistic Euler fluid: the density and temperature of the initial condition with
+// the velocity of the boundary cell; with GKYL_FIELD_INFLOW for the field, whose incoming waves
+// are those of the initial condition (gkyl_bc_maxwell_inflow), the upstream state of an open
+// inflow boundary is held and flux enters at the rate the interior asks for). The same type in both
 // blocks is the natural pair: an absorbing wall records its losses, and a reflecting wall
 // passes no mass and no energy.
 

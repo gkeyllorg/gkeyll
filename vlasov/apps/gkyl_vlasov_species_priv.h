@@ -1369,6 +1369,9 @@ struct vm_fluid_species {
   struct gkyl_bc_basic *bc_up[3];
   // buffers of the fixed-function BCs per direction (allocated for the edges that have one)
   struct gkyl_array *bc_buffer_lo_fixed[3], *bc_buffer_up_fixed[3];
+  // Held state of the inflow BCs: the initial condition, read in the ghost cells (NULL without
+  // an inflow edge).
+  struct gkyl_array *bc_inflow_fixed;
   // Absorbing walls of an Euler or isothermal Euler fluid: the wall flux stored on the faces of
   // the edges this rank holds, and the particle loss rate through them in the last stage.
   bool has_wall_flux; // some edge of the global domain is an absorbing wall

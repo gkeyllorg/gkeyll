@@ -50,7 +50,10 @@ enum gkyl_species_bc_type {
   GKYL_SPECIES_FIXED_FUNC, // Fixed function, time-independent, boundary conditions
   GKYL_SPECIES_EMISSION, // Emission spectrum BCs
   GKYL_SPECIES_ZERO_FLUX, // Zero flux BCs; must be applied on both lower and upper BC
-  GKYL_SPECIES_RECYCLE // Recycling BCs
+  GKYL_SPECIES_RECYCLE, // Recycling BCs
+  // Inflow BCs: the density and temperature of the initial condition with the velocity of the
+  // boundary cell
+  GKYL_SPECIES_INFLOW
 };
 
 // Boundary conditions on fields
@@ -67,7 +70,10 @@ enum gkyl_field_bc_type {
   GKYL_FIELD_NEUMANN, // Nemann boundary conditions
   GKYL_FIELD_THETA_POLE, // Specialized BCs for theta=0 and theta=pi in spherical and spherical-like coordinates
   GKYL_FIELD_NONE, // Do not apply any boundary conditions
-  GKYL_FIELD_ABSORB // Maxwell's absorbing (outflow) BC: only the outgoing waves at the boundary face
+  GKYL_FIELD_ABSORB, // Maxwell's absorbing (outflow) BC: only the outgoing waves at the boundary face
+  // Maxwell's inflow (characteristic) BC: the incoming waves are those of the initial condition,
+  // the outgoing ones leave
+  GKYL_FIELD_INFLOW
 };
 
 // Type of file import for initial conditions

@@ -114,6 +114,40 @@ sr_fluid_vars_prim_out_cell(
 }
 
 /**
+ * Ghost cell of an inflow boundary (see gkyl_dg_calc_sr_fluid_vars_bc_inflow).
+ *
+ * @param up Updater.
+ * @param fixed_d Held state of the ghost cell.
+ * @param skin_d State of the adjacent boundary cell.
+ * @param ghost_d On output, the state of the ghost cell.
+ */
+GKYL_CU_DH static inline void
+sr_fluid_vars_bc_inflow_cell(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const double *fixed_d, const double *skin_d,
+  double *ghost_d
+)
+{
+  int nn = up->num_nodes;
+  double qn_fixed[5 * DG_CALC_SR_FLUID_VARS_MAX_NODES],
+    qn_skin[5 * DG_CALC_SR_FLUID_VARS_MAX_NODES];
+  double qn_ghost[5 * DG_CALC_SR_FLUID_VARS_MAX_NODES];
+  struct sr_euler_prim prim_fixed[DG_CALC_SR_FLUID_VARS_MAX_NODES];
+  struct sr_euler_prim prim_skin[DG_CALC_SR_FLUID_VARS_MAX_NODES];
+  sr_fluid_vars_cell_prim(up, fixed_d, qn_fixed, prim_fixed);
+  sr_fluid_vars_cell_prim(up, skin_d, qn_skin, prim_skin);
+  for (int n = 0; n < nn; ++n) {
+    double q[5];
+    sr_euler_cons_vars(&up->eos, prim_fixed[n].rho, prim_fixed[n].theta, prim_skin[n].u, q);
+    for (int m = 0; m < 5; ++m) {
+      qn_ghost[m * nn + n] = q[m];
+    }
+  }
+  for (int m = 0; m < 5; ++m) {
+    up->to_modal(&qn_ghost[m * nn], &ghost_d[m * nn]);
+  }
+}
+
+/**
  * Lorentz force and its work on the fluid of a cell, added to the right-hand side, and the rate
  * of the source in the CFL rate of the cell (see gkyl_dg_calc_sr_fluid_vars_em_source).
  *
@@ -278,4 +312,19 @@ void gkyl_dg_calc_sr_fluid_vars_em_source_cu(
 void gkyl_dg_calc_sr_fluid_vars_mass_flux_cu(
   const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, const struct gkyl_array *prim, struct gkyl_array *mass_flux
+);
+
+/**
+ * Device version of gkyl_dg_calc_sr_fluid_vars_bc_inflow: the arrays are on the device.
+ *
+ * @param up Updater.
+ * @param dir Direction of the boundary.
+ * @param edge Lower or upper edge.
+ * @param ghost_range Ghost cells of the boundary (one layer).
+ * @param fixed Held state, read in the ghost cells.
+ * @param fluid State: read in the boundary cells, written in the ghost cells.
+ */
+void gkyl_dg_calc_sr_fluid_vars_bc_inflow_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, int dir, enum gkyl_edge_loc edge,
+  const struct gkyl_range *ghost_range, const struct gkyl_array *fixed, struct gkyl_array *fluid
 );
