@@ -39,6 +39,7 @@ gkyl_array_average_cu_dev_new(struct gkyl_array_average *up)
   return up;
 }
 
+#ifndef GKYL_DETERMINISTIC_REDUCTIONS_GPU
 __global__ static void
 gkyl_array_average_advance_cu_ker(
   const struct gkyl_array_average *up, const struct gkyl_array *fin, struct gkyl_array *avgout
@@ -59,6 +60,47 @@ gkyl_array_average_advance_cu_ker(
     up->kernel(up->subvol, win_c, fin_c, out_c);
   }
 }
+
+#else
+__global__ static void
+gkyl_array_average_advance_ordered_cu_ker(
+  const struct gkyl_array_average *up, const struct gkyl_array *fin, struct gkyl_array *avgout,
+  unsigned long nout, unsigned long navg
+)
+{
+  for (unsigned long tid = threadIdx.x + blockIdx.x * blockDim.x; tid < nout;
+       tid += blockDim.x * gridDim.x) {
+    int idx[GKYL_MAX_DIM];
+    unsigned long rem = tid;
+    for (int d = up->ndim - 1; d >= 0; d--) {
+      idx[d] = up->local.lower[d];
+      if (up->dim_remains[d]) {
+        int len = up->local.upper[d] - up->local.lower[d] + 1;
+        idx[d] += rem % len;
+        rem /= len;
+      }
+    }
+
+    // This thread owns the output cell and visits its inputs in index order.
+    double *out_c = (double *)gkyl_array_fetch(avgout, array_average_out_lidx(up, idx));
+    for (unsigned long a = 0; a < navg; a++) {
+      rem = a;
+      for (int d = up->ndim - 1; d >= 0; d--) {
+        if (up->avg_dim[d]) {
+          int len = up->local.upper[d] - up->local.lower[d] + 1;
+          idx[d] = up->local.lower[d] + rem % len;
+          rem /= len;
+        }
+      }
+      long lidx = gkyl_range_idx(&up->local, idx);
+      const double *fin_c = (const double *)gkyl_array_cfetch(fin, lidx);
+      const double *win_c =
+        (const double *)gkyl_array_cfetch(up->weight, up->isweighted ? lidx : 0);
+      up->kernel(up->subvol, win_c, fin_c, out_c);
+    }
+  }
+}
+#endif
 
 __global__ static void
 gkyl_array_average_broadcast_cu_ker(const struct gkyl_array_average *up, struct gkyl_array *avgout)
@@ -87,9 +129,26 @@ gkyl_array_average_advance_cu(
 {
   gkyl_array_clear_range(avgout, 0.0, &up->local_avg);
 
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  if (up->local.volume > 0) {
+    unsigned long navg = 1;
+    for (int d = 0; d < up->ndim; d++) {
+      if (up->avg_dim[d]) {
+        navg *= up->local.upper[d] - up->local.lower[d] + 1;
+      }
+    }
+    unsigned long nout = up->local.volume / navg;
+    int nthreads = up->local.nthreads;
+    int nblocks = (nout + nthreads - 1) / nthreads;
+    gkyl_array_average_advance_ordered_cu_ker<<<nblocks, nthreads>>>(
+      up->on_dev, fin->on_dev, avgout->on_dev, nout, navg
+    );
+  }
+#else
   gkyl_array_average_advance_cu_ker<<<up->local.nblocks, up->local.nthreads>>>(
     up->on_dev, fin->on_dev, avgout->on_dev
   );
+#endif
 
   if (up->full_dim_out) {
     gkyl_array_average_broadcast_cu_ker<<<up->local_avg.nblocks, up->local_avg.nthreads>>>(
