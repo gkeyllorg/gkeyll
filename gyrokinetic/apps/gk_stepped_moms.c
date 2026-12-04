@@ -5,43 +5,69 @@ gk_stepped_moms_add(
   struct gk_stepped_moms *sm, bool use_gpu, long ncomp, long size, const struct gkyl_range *range
 )
 {
-  int idx = sm->num;
-  sm->num += 1;
-  sm->f = gkyl_realloc(sm->f, sizeof(struct gkyl_array * [sm->num]));
-  sm->f1 = gkyl_realloc(sm->f1, sizeof(struct gkyl_array * [sm->num]));
-  sm->fnew = gkyl_realloc(sm->fnew, sizeof(struct gkyl_array * [sm->num]));
-  sm->rate = gkyl_realloc(sm->rate, sizeof(struct gkyl_array * [sm->num]));
-  sm->range = gkyl_realloc(sm->range, sizeof(const struct gkyl_range * [sm->num]));
-
+  assert(!sm->fstates);
+  int idx = sm->num++;
+  // Allocate the persistent moment now; remaining fstates follow method selection.
+  sm->f = gkyl_realloc(sm->f, sizeof(*sm->f) * sm->num);
+  sm->range = gkyl_realloc(sm->range, sizeof(*sm->range) * sm->num);
   sm->f[idx] = gkyl_array_clear(mkarr(use_gpu, ncomp, size), 0.0);
-  sm->f1[idx] = gkyl_array_clear(mkarr(use_gpu, ncomp, size), 0.0);
-  sm->fnew[idx] = gkyl_array_clear(mkarr(use_gpu, ncomp, size), 0.0);
-  sm->rate[idx] = gkyl_array_clear(mkarr(use_gpu, ncomp, size), 0.0);
   sm->range[idx] = range;
   return idx;
 }
 
-int
-gk_stepped_moms_append_refs(struct gk_stepped_moms *view, const struct gk_stepped_moms *owner)
+void
+gk_stepped_moms_alloc_fstates(struct gk_stepped_moms *sm, bool use_gpu, int num_fstates)
 {
-  int idx = view->num;
-  if (owner->num == 0) {
-    return idx;
+  assert(num_fstates > 0 && !sm->fstates);
+
+  sm->num_fstates = num_fstates;
+  sm->fstates = gkyl_malloc(sizeof(*sm->fstates) * num_fstates);
+
+  sm->fstates[0] = sm->f;
+  for (int fsi = 1; fsi < num_fstates; ++fsi) {
+    sm->fstates[fsi] = sm->num ? gkyl_malloc(sizeof(*sm->fstates[fsi]) * sm->num) : NULL;
+    for (int m = 0; m < sm->num; ++m) {
+      sm->fstates[fsi][m] = gkyl_array_clear(mkarr(use_gpu, sm->f[m]->ncomp, sm->f[m]->size), 0.0);
+    }
   }
-  view->num += owner->num;
-  view->f = gkyl_realloc(view->f, sizeof(struct gkyl_array * [view->num]));
-  view->f1 = gkyl_realloc(view->f1, sizeof(struct gkyl_array * [view->num]));
-  view->fnew = gkyl_realloc(view->fnew, sizeof(struct gkyl_array * [view->num]));
-  view->rate = gkyl_realloc(view->rate, sizeof(struct gkyl_array * [view->num]));
-  view->range = gkyl_realloc(view->range, sizeof(const struct gkyl_range * [view->num]));
-  for (int m = 0; m < owner->num; ++m) {
-    view->f[idx + m] = owner->f[m];
-    view->f1[idx + m] = owner->f1[m];
-    view->fnew[idx + m] = owner->fnew[m];
-    view->rate[idx + m] = owner->rate[m];
-    view->range[idx + m] = owner->range[m];
+
+  sm->rate = sm->num ? gkyl_malloc(sizeof(*sm->rate) * sm->num) : NULL;
+  for (int m = 0; m < sm->num; ++m) {
+    sm->rate[m] = gkyl_array_clear(mkarr(use_gpu, sm->f[m]->ncomp, sm->f[m]->size), 0.0);
   }
-  return idx;
+}
+
+void
+gk_stepped_moms_init_window(
+  struct gk_stepped_moms *win, int num_fstates, int num_owners,
+  struct gk_stepped_moms *const owners[]
+)
+{
+  assert(!win->num && !win->fstates);
+  win->num_fstates = num_fstates;
+  for (int o = 0; o < num_owners; ++o) {
+    win->num += owners[o]->num;
+  }
+  // Allocate the complete pointer tables once, then bind owners in their registered order.
+  win->fstates = gkyl_malloc(sizeof(*win->fstates) * num_fstates);
+  for (int fsi = 0; fsi < num_fstates; ++fsi) {
+    win->fstates[fsi] = win->num ? gkyl_malloc(sizeof(*win->fstates[fsi]) * win->num) : NULL;
+  }
+  win->f = win->fstates[0];
+  win->rate = win->num ? gkyl_malloc(sizeof(*win->rate) * win->num) : NULL;
+  win->range = win->num ? gkyl_malloc(sizeof(*win->range) * win->num) : NULL;
+  int idx = 0;
+  for (int o = 0; o < num_owners; ++o) {
+    const struct gk_stepped_moms *owner = owners[o];
+    assert(!owner->num || owner->num_fstates == num_fstates);
+    for (int m = 0; m < owner->num; ++m, ++idx) {
+      for (int fsi = 0; fsi < num_fstates; ++fsi) {
+        win->fstates[fsi][idx] = owner->fstates[fsi][m];
+      }
+      win->rate[idx] = owner->rate[m];
+      win->range[idx] = owner->range[m];
+    }
+  }
 }
 
 void
@@ -108,31 +134,28 @@ gk_stepped_moms_copy(
 }
 
 void
-gk_stepped_moms_release(const struct gk_stepped_moms *sm)
+gk_stepped_moms_release_window(const struct gk_stepped_moms *win)
 {
-  for (int i = 0; i < sm->num; i++) {
-    gkyl_array_release(sm->f[i]);
-    gkyl_array_release(sm->f1[i]);
-    gkyl_array_release(sm->fnew[i]);
-    gkyl_array_release(sm->rate[i]);
+  for (int fsi = 1; fsi < win->num_fstates; ++fsi) {
+    gkyl_free(win->fstates[fsi]);
   }
-  if (sm->num > 0) {
-    gkyl_free(sm->f);
-    gkyl_free(sm->f1);
-    gkyl_free(sm->fnew);
-    gkyl_free(sm->rate);
-    gkyl_free(sm->range);
-  }
+  gkyl_free(win->f);
+  gkyl_free(win->fstates);
+  gkyl_free(win->rate);
+  gkyl_free(win->range);
 }
 
 void
-gk_stepped_moms_release_view(const struct gk_stepped_moms *view)
+gk_stepped_moms_release(const struct gk_stepped_moms *sm)
 {
-  if (view->num > 0) {
-    gkyl_free(view->f);
-    gkyl_free(view->f1);
-    gkyl_free(view->fnew);
-    gkyl_free(view->rate);
-    gkyl_free(view->range);
+  for (int m = 0; m < sm->num; ++m) {
+    gkyl_array_release(sm->f[m]);
+    for (int fsi = 1; fsi < sm->num_fstates; ++fsi) {
+      gkyl_array_release(sm->fstates[fsi][m]);
+    }
+    if (sm->rate) {
+      gkyl_array_release(sm->rate[m]);
+    }
   }
+  gk_stepped_moms_release_window(sm);
 }

@@ -2,29 +2,6 @@
 #include <gkyl_gyrokinetic_priv.h>
 
 static void
-gk_species_anomalous_diff_rhs_disabled(
-  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_anomalous_diff *gkad,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
-)
-{
-}
-
-static void
-gk_species_anomalous_diff_rhs_enabled(
-  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_anomalous_diff *gkad,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
-)
-{
-  struct timespec wst = gkyl_wall_clock();
-
-  gkyl_dg_updater_gk_anomalous_diffusion_advance(
-    gkad->slvr, &species->local, fin, species->cflrate, rhs
-  );
-
-  app->stat.species_diffusion_tm += gkyl_time_diff_now_sec(wst);
-}
-
-static void
 gk_species_anomalous_diff_write_diags_disabled(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_anomalous_diff *gkad, double tm,
   int frame
@@ -100,6 +77,26 @@ eval_on_nodes_c2p_position_func(const double *xcomp, double *xphys, void *ctx)
   gkyl_position_map_eval_mc2nu(gpm, xcomp, xphys);
 }
 
+// Prepare and evaluate this module using the supplied trial state.
+static void
+gk_species_anomalous_diff_rhs(
+  gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
+  const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
+)
+{
+  int idx = op->species_idx;
+  struct gk_species *gks = &app->species[idx];
+  struct gk_anomalous_diff *gkad = op->ctx;
+
+  struct timespec wst = gkyl_wall_clock();
+
+  gkyl_dg_updater_gk_anomalous_diffusion_advance(
+    gkad->slvr, &gks->local, args->fin[idx], cflrate, args->fout[idx]
+  );
+
+  app->stat.species_diffusion_tm += gkyl_time_diff_now_sec(wst);
+}
+
 void
 gk_species_anomalous_diff_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_anomalous_diff *gkad
@@ -109,7 +106,6 @@ gk_species_anomalous_diff_init(
   gkad->write_diagnostics = gks->info.anomalous_diffusion.write_diagnostics;
 
   gkad->write_diags_func = gk_species_anomalous_diff_write_diags_disabled;
-  gkad->rhs_func = gk_species_anomalous_diff_rhs_disabled;
 
   if (gkad->anom_diff_id) {
     // Project the diffusivity.
@@ -187,20 +183,17 @@ gk_species_anomalous_diff_init(
     }
 
     // Methods chosen at runtime.
-    gkad->rhs_func = gk_species_anomalous_diff_rhs_enabled;
     if (gkad->write_diagnostics) {
       gkad->write_diags_func = gk_species_anomalous_diff_write_diags_enabled;
     }
   }
-}
 
-void
-gk_species_anomalous_diff_rhs(
-  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_anomalous_diff *gkad,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
-)
-{
-  gkad->rhs_func(app, species, gkad, fin, rhs);
+  gk_rhs_operator_init(
+    &gkad->rhs_op, gkad, gks - app->species, gks->info.name, "gk_species_anomalous_diff",
+    gks->info.anomalous_diffusion.anomalous_diff_id,
+    gks->info.anomalous_diffusion.time_stepping_type, GK_RHS_EVAL_RATE,
+    gk_species_anomalous_diff_rhs
+  );
 }
 
 void

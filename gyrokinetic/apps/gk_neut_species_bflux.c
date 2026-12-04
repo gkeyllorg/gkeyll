@@ -41,15 +41,6 @@ gk_neut_species_bflux_rhs_disabled(
 {
 }
 
-void
-gk_neut_species_bflux_rhs(
-  gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, const struct gkyl_array *fin,
-  struct gkyl_array *rhs
-)
-{
-  bflux->bflux_rhs_func(app, bflux, fin, rhs);
-}
-
 static void
 gk_neut_species_bflux_calc_moms_enabled(
   gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, const struct gkyl_array *rhs,
@@ -60,7 +51,7 @@ gk_neut_species_bflux_calc_moms_enabled(
   // Compute moments of boundary fluxes.
   for (int b = 0; b < bflux->num_boundaries; ++b) {
     for (int m = 0; m < bflux->num_calc_moms; m++) {
-      gk_neut_species_moment_calc(
+      gk_species_moment_calc(
         app, &bflux->moms_op[m], *bflux->boundaries_phase_ghost[b],
         *bflux->boundaries_conf_ghost[b], rhs
       );
@@ -81,15 +72,6 @@ gk_neut_species_bflux_calc_moms_disabled(
 )
 {
   // Do nothing.
-}
-
-void
-gk_neut_species_bflux_calc_moms(
-  gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, const struct gkyl_array *rhs,
-  struct gkyl_array **bflux_moms
-)
-{
-  bflux->bflux_calc_moms_func(app, bflux, rhs, bflux_moms);
 }
 
 static void
@@ -123,16 +105,6 @@ gk_neut_species_bflux_get_flux_mom_disabled(
   // Do nothing.
 }
 
-void
-gk_neut_species_bflux_get_flux_mom(
-  struct gk_boundary_fluxes *bflux, int dir, enum gkyl_edge_loc edge,
-  enum gkyl_distribution_moments mom_type, struct gkyl_array **bflux_moms, struct gkyl_array *out,
-  const struct gkyl_range *out_rng
-)
-{
-  bflux->bflux_get_flux_mom_func(bflux, dir, edge, mom_type, bflux_moms, out, out_rng);
-}
-
 static void
 gk_neut_species_bflux_get_flux_enabled(
   struct gk_boundary_fluxes *bflux, int dir, enum gkyl_edge_loc edge, struct gkyl_array *out,
@@ -152,21 +124,12 @@ gk_neut_species_bflux_get_flux_disabled(
 }
 
 void
-gk_neut_species_bflux_get_flux(
-  struct gk_boundary_fluxes *bflux, int dir, enum gkyl_edge_loc edge, struct gkyl_array *out,
-  const struct gkyl_range *out_rng
-)
-{
-  bflux->bflux_get_flux_func(bflux, dir, edge, out, out_rng);
-}
-
-void
 gk_neut_species_bflux_calc_integrated_mom_enabled(
-  gkyl_gyrokinetic_app *app, void *spec_in, struct gk_boundary_fluxes *bflux, double tm
+  gkyl_gyrokinetic_app *app, struct gk_species *spec_in, struct gk_boundary_fluxes *bflux, double tm
 )
 {
   struct timespec wst = gkyl_wall_clock();
-  const struct gk_neut_species *gkns = spec_in;
+  const struct gk_species *gkns = spec_in;
 
   int num_calc_integ_moms = bflux->num_calc_integ_moms;
   for (int m = 0; m < num_calc_integ_moms; m++) {
@@ -202,26 +165,18 @@ gk_neut_species_bflux_calc_integrated_mom_enabled(
 
 static void
 gk_neut_species_bflux_calc_integrated_mom_disabled(
-  gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux, double tm
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_boundary_fluxes *bflux, double tm
 )
 {
-}
-
-void
-gk_neut_species_bflux_calc_integrated_mom(
-  gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux, double tm
-)
-{
-  bflux->bflux_calc_integrated_mom_func(app, species, bflux, tm);
 }
 
 static void
 gk_neut_species_bflux_write_integrated_mom_enabled(
-  gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_boundary_fluxes *bflux
 )
 {
   struct timespec wtm = gkyl_wall_clock();
-  const struct gk_neut_species *gkns = species;
+  const struct gk_species *gkns = species;
 
   int rank, comm_size;
   gkyl_comm_get_rank(app->comm, &rank);
@@ -282,25 +237,18 @@ gk_neut_species_bflux_write_integrated_mom_enabled(
 
 static void
 gk_neut_species_bflux_write_integrated_mom_disabled(
-  gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_boundary_fluxes *bflux
 )
 {
-}
-
-void
-gk_neut_species_bflux_write_integrated_mom(
-  gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux
-)
-{
-  bflux->bflux_write_integrated_mom_func(app, species, bflux);
 }
 
 static void
 gk_neut_species_bflux_write_mom_enabled(
-  gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux, double tm, int frame
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_boundary_fluxes *bflux,
+  double tm, int frame
 )
 {
-  const struct gk_neut_species *gkns = species;
+  const struct gk_species *gkns = species;
 
   // Package metadata.
   gkyl_msgpack_map_elem_set_double(gkns->io_meta_conf_len, gkns->io_meta_conf, "time", tm);
@@ -406,17 +354,10 @@ gk_neut_species_bflux_write_mom_enabled(
 
 static void
 gk_neut_species_bflux_write_mom_disabled(
-  gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux, double tm, int frame
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_boundary_fluxes *bflux,
+  double tm, int frame
 )
 {
-}
-
-void
-gk_neut_species_bflux_write_mom(
-  gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux, double tm, int frame
-)
-{
-  bflux->bflux_write_mom_func(app, species, bflux, tm, frame);
 }
 
 static int *
@@ -452,11 +393,11 @@ bflux_unionize_moms(
 
 void
 gk_neut_species_bflux_init(
-  struct gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux,
+  struct gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_boundary_fluxes *bflux,
   enum gkyl_species_bflux_type bflux_type, struct gkyl_phase_diagnostics_inp add_moms_inp
 )
 {
-  struct gk_neut_species *gkns = species;
+  struct gk_species *gkns = species;
 
   bflux->allocated_solver = false;
   bflux->allocated_moms = false;
@@ -786,11 +727,11 @@ gk_neut_species_bflux_init(
 
 void
 gk_neut_species_bflux_release(
-  const struct gkyl_gyrokinetic_app *app, const void *species,
+  const struct gkyl_gyrokinetic_app *app, const struct gk_species *species,
   const struct gk_boundary_fluxes *bflux
 )
 {
-  const struct gk_neut_species *gkns = species;
+  const struct gk_species *gkns = species;
 
   gk_stepped_moms_release(&bflux->step_moms);
 
@@ -823,7 +764,7 @@ gk_neut_species_bflux_release(
     }
 
     for (int m = 0; m < bflux->num_calc_moms; m++) {
-      gk_neut_species_moment_release(app, &bflux->moms_op[m]);
+      gk_species_moment_release(app, &bflux->moms_op[m]);
     }
 
     gkyl_free(bflux->moms_op);

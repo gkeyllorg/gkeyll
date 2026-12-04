@@ -26,10 +26,10 @@ gkyl_vlasov_cross_prim_moms_bgk *gkyl_vlasov_cross_prim_moms_bgk_new(
  * @param delta_sr Free parameter in relation between nu_sr and Morse's alpha_E.
  * @param betap1 Greene's beta parameter plus 1.
  * @param m_self Mass of the self species.
- * @param moms_self Moments of the self species.
+ * @param prim_moms_self Self moments (n, u_i, T/m).
  * @param m_other Mass of the other species.
- * @param moms_other Moments of the other species.
- * @param moms_cross Six output moments.
+ * @param prim_moms_other Partner moments (n, u_i, T/m).
+ * @param prim_moms_cross Output cross moments (n_s, u_sr,i, v_tsr^2).
  */
 void gkyl_vlasov_cross_prim_moms_bgk_advance(
   gkyl_vlasov_cross_prim_moms_bgk *up, const struct gkyl_range *conf_rng, double delta_sr,

@@ -1,138 +1,17 @@
 #include <gkyl_gyrokinetic_priv.h>
 
-void
-gyrokinetic_pre_process_step(
-  gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_gyrokinetic_fdot_args *args
-)
-{
-  // Adapt sources using the previous accepted average rates.
-  struct gkyl_array **rates[app->num_species];
-  for (int i = 0; i < app->num_species; ++i) {
-    rates[i] = app->species[i].step_moms.rate;
-  }
-  for (int i = 0; i < app->num_species; ++i) {
-    struct gk_species *gks = &app->species[i];
-    gk_species_source_adapt(app, gks, &gks->src, gks->lte.f_lte, rates, tcurr);
-  }
-}
-
-// Capture old-state diagnostics while the app still holds the initial field.
-void
-gyrokinetic_save_old_step_diagnostics(
-  gkyl_gyrokinetic_app *app, double dt, const struct gkyl_gyrokinetic_fdot_args *args
-)
-{
-  for (int i = 0; i < app->num_species; ++i) {
-    struct gk_species *gks = &app->species[i];
-    gk_species_calc_integ_mom_dt(app, gks, args->fin[i], dt, gks->fdot_mom_old);
-  }
-  for (int i = 0; i < app->num_neut_species; ++i) {
-    struct gk_neut_species *gkns = &app->neut_species[i];
-    gk_neut_species_calc_integ_mom_dt(app, gkns, args->fin_neut[i], dt, gkns->fdot_mom_old);
-  }
-  gk_field_calc_energy_dt(app, app->field, dt, true);
-}
-
-// Complete single-block bookkeeping after accepted-state field/BC preparation.
-void
-gyrokinetic_post_process_step(
-  gkyl_gyrokinetic_app *app, double t_end, double dt, struct gkyl_gyrokinetic_fdot_args *args
-)
-{
-  // Publish average rates only after acceptance, leaving integral states intact.
-  struct gkyl_array **rates[app->num_species];
-  for (int i = 0; i < app->num_species; ++i) {
-    struct gk_stepped_moms *sm = &app->species[i].step_moms;
-    gk_stepped_moms_set(sm, sm->rate, 1.0 / dt, args->smom_out[i]);
-    rates[i] = sm->rate;
-  }
-  for (int i = 0; i < app->num_neut_species; ++i) {
-    struct gk_stepped_moms *sm = &app->neut_species[i].step_moms;
-    gk_stepped_moms_set(sm, sm->rate, 1.0 / dt, args->smom_out_neut[i]);
-  }
-
-  for (int i = 0; i < app->num_species; ++i) {
-    struct gk_species *gks = &app->species[i];
-    gk_species_calc_integ_mom_dt(app, gks, args->fout[i], dt, gks->fdot_mom_new);
-  }
-  for (int i = 0; i < app->num_neut_species; ++i) {
-    struct gk_neut_species *gkns = &app->neut_species[i];
-    gk_neut_species_calc_integ_mom_dt(app, gkns, args->fout_neut[i], dt, gkns->fdot_mom_new);
-  }
-
-  // Preserve the existing order: new moments, species scaling, then field energy.
-  for (int i = 0; i < app->num_species; ++i) {
-    struct gk_species *gks = &app->species[i];
-    gk_species_scaling_apply(app, gks, &gks->sca, args->fout[i], rates);
-  }
-  for (int i = 0; i < app->num_neut_species; ++i) {
-    struct gk_neut_species *gkns = &app->neut_species[i];
-    gk_neut_species_scaling_apply(app, gkns, &gkns->sca, args->fout_neut[i], rates);
-  }
-
-  // Store the field energies divided by dt for the energy rate and balance diagnostics.
-  gk_field_calc_energy_dt(app, app->field, dt, false);
-}
-
-static void
-gyrokinetic_forward_euler(
-  gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *fdot_args,
-  struct gkyl_update_status *st
-)
-{
-  const struct gkyl_array **fin = fdot_args->fin;
-  const struct gkyl_array **fin_neut = fdot_args->fin_neut;
-  struct gkyl_array **fout = fdot_args->fout;
-  struct gkyl_array **fout_neut = fdot_args->fout_neut;
-
-  struct gkyl_array ***smom_in = fdot_args->smom_in;
-  struct gkyl_array ***smom_in_neut = fdot_args->smom_in_neut;
-  struct gkyl_array ***smom_out = fdot_args->smom_out;
-  struct gkyl_array ***smom_out_neut = fdot_args->smom_out_neut;
-
-  struct timespec wst_fe = gkyl_wall_clock();
-  // Take a forward Euler step with the suggested time-step dt. This may
-  // not be the actual time-step taken. However, the function will never
-  // take a time-step larger than dt even if it is allowed by
-  // stability. The actual time-step and dt_suggested are returned in
-  // the status object.
-  app->stat.nfeuler += 1;
-
-  // Compute the time rate of change of the distributions, df/dt.
-  gyrokinetic_rhs(app, tcurr, dt, fdot_args, st);
-
-  struct timespec wst = gkyl_wall_clock();
-  // Advance distributions and moment integrals with the same forward Euler step.
-  double dta = st->dt_actual;
-  for (int i = 0; i < app->num_species; ++i) {
-    struct gk_species *gks = &app->species[i];
-    gk_species_step_f(gks, fout[i], dta, fin[i]);
-    gk_stepped_moms_step_f(&gks->step_moms, smom_out[i], dta, smom_in[i]);
-  }
-  for (int i = 0; i < app->num_neut_species; ++i) {
-    struct gk_neut_species *gkns = &app->neut_species[i];
-    gk_neut_species_step_f(gkns, fout_neut[i], dta, fin_neut[i]);
-    gk_stepped_moms_step_f(&gkns->step_moms, smom_out_neut[i], dta, smom_in_neut[i]);
-  }
-  app->stat.fwd_euler_step_f_tm += gkyl_time_diff_now_sec(wst);
-  app->stat.fwd_euler_tm += gkyl_time_diff_now_sec(wst_fe);
-}
-
 struct gkyl_update_status
-gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0)
+gyrokinetic_step_ssp_rk3(
+  gkyl_gyrokinetic_app *app, double tcurr, double dt0, int idx_in, int idx_out,
+  const int idx_buffers[]
+)
 {
-  // Take time-step using the RK3 method. Also sets the status object
-  // which has the actual and suggested dts used. These can be different
-  // from the actual time-step.
+  assert(idx_buffers && idx_in != idx_out);
+  const int idx_buffer = idx_buffers[0];
+  assert(idx_buffer != idx_in && idx_buffer != idx_out);
   struct gkyl_gyrokinetic_fdot_args *fdot_args = &app->fdot_args;
   const struct gkyl_array **fin = fdot_args->fin;
-  const struct gkyl_array **fin_neut = fdot_args->fin_neut;
   struct gkyl_array **fout = fdot_args->fout;
-  struct gkyl_array **fout_neut = fdot_args->fout_neut;
-  struct gkyl_array ***smom_in = fdot_args->smom_in;
-  struct gkyl_array ***smom_in_neut = fdot_args->smom_in_neut;
-  struct gkyl_array ***smom_out = fdot_args->smom_out;
-  struct gkyl_array ***smom_out_neut = fdot_args->smom_out_neut;
 
   struct gkyl_update_status st = {.success = true};
 
@@ -143,79 +22,34 @@ gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0)
     SSPRK_3_3_STAGE_COMPLETE
   } state = SSPRK_3_3_STAGE_0; // Time-stepper state.
 
-  double tcurr = app->tcurr, dt = dt0;
-
-  // Perform operations before RK stages begin.
-  for (int i = 0; i < app->num_species; ++i) {
-    fin[i] = app->species[i].f;
-    smom_in[i] = app->species[i].step_moms.f;
-  }
-  for (int i = 0; i < app->num_neut_species; ++i) {
-    fin_neut[i] = app->neut_species[i].f;
-    smom_in_neut[i] = app->neut_species[i].step_moms.f;
-  }
-  gyrokinetic_pre_process_step(app, tcurr, fdot_args);
+  double dt = dt0;
 
   while (state != SSPRK_3_3_STAGE_COMPLETE) {
     switch (state) {
       case SSPRK_3_3_STAGE_0:
-        for (int i = 0; i < app->num_species; ++i) {
-          struct gk_species *gks = &app->species[i];
-          fin[i] = gks->f;
-          fout[i] = gks->f1;
-          // Stepped moments.
-          gk_stepped_moms_clear(&gks->step_moms, gks->step_moms.f, 0.0);
-          smom_in[i] = gks->step_moms.f;
-          smom_out[i] = gks->step_moms.f1;
-        }
-        for (int i = 0; i < app->num_neut_species; ++i) {
-          struct gk_neut_species *gkns = &app->neut_species[i];
-          fin_neut[i] = gkns->f;
-          fout_neut[i] = gkns->f1;
-          // Stepped moments.
-          gk_stepped_moms_clear(&gkns->step_moms, gkns->step_moms.f, 0.0);
-          smom_in_neut[i] = gkns->step_moms.f;
-          smom_out_neut[i] = gkns->step_moms.f1;
-        }
+        gyrokinetic_tinteg_ops_bind(app, idx_in, idx_out, fdot_args);
 
-        gyrokinetic_forward_euler(app, tcurr, dt, fdot_args, &st);
+        gyrokinetic_tinteg_ops_forward_euler(
+          app, tcurr, dt, fdot_args, GKYL_TIME_STEPPING_TYPE_RKSSP_3_3, &st
+        );
         dt = st.dt_actual;
 
-        gyrokinetic_save_old_step_diagnostics(app, dt, fdot_args);
-
         // Compute the fields and apply BCs.
-        gyrokinetic_calc_field_and_apply_bc(app, tcurr + dt, fout, fout_neut);
+        gyrokinetic_calc_field_and_apply_bc(app, tcurr + dt, fout);
 
         state = SSPRK_3_3_STAGE_1;
         break;
 
       case SSPRK_3_3_STAGE_1:
-        for (int i = 0; i < app->num_species; ++i) {
-          struct gk_species *gks = &app->species[i];
-          fin[i] = gks->f1;
-          fout[i] = gks->fnew;
-          // Stepped moments.
-          smom_in[i] = gks->step_moms.f1;
-          smom_out[i] = gks->step_moms.fnew;
-        }
-        for (int i = 0; i < app->num_neut_species; ++i) {
-          struct gk_neut_species *gkns = &app->neut_species[i];
-          fin_neut[i] = gkns->f1;
-          fout_neut[i] = gkns->fnew;
-          // Stepped moments.
-          smom_in_neut[i] = gkns->step_moms.f1;
-          smom_out_neut[i] = gkns->step_moms.fnew;
-        }
+        gyrokinetic_tinteg_ops_bind(app, idx_out, idx_buffer, fdot_args);
 
-        gyrokinetic_forward_euler(app, tcurr + dt, dt, fdot_args, &st);
+        gyrokinetic_tinteg_ops_forward_euler(
+          app, tcurr + dt, dt, fdot_args, GKYL_TIME_STEPPING_TYPE_RKSSP_3_3, &st
+        );
 
         if (st.dt_actual < dt) {
           // Restore the initial field; the saved state already has valid ghost cells.
-          for (int i = 0; i < app->num_species; ++i) {
-            struct gk_species *gks = &app->species[i];
-            fin[i] = gks->f;
-            smom_in[i] = gks->step_moms.f;
-          }
+          gyrokinetic_tinteg_ops_bind(app, idx_in, idx_out, fdot_args);
           gyrokinetic_calc_field(app, tcurr, fin);
 
           // Collect stats.
@@ -232,67 +66,34 @@ gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0)
           for (int i = 0; i < app->num_species; ++i) {
             struct gk_species *gks = &app->species[i];
             gk_species_combine(
-              gks, gks->f1, 3.0 / 4.0, gks->f, 1.0 / 4.0, gks->fnew, &gks->local_ext
+              gks, gks->fstates[idx_out], 3.0 / 4.0, gks->fstates[idx_in], 1.0 / 4.0,
+              gks->fstates[idx_buffer], &gks->local_ext
             );
             gk_stepped_moms_combine(
-              &gks->step_moms, gks->step_moms.f1, 3.0 / 4.0, gks->step_moms.f, 1.0 / 4.0,
-              gks->step_moms.fnew
-            );
-          }
-          for (int i = 0; i < app->num_neut_species; ++i) {
-            struct gk_neut_species *gkns = &app->neut_species[i];
-            gk_neut_species_combine(
-              gkns, gkns->f1, 3.0 / 4.0, gkns->f, 1.0 / 4.0, gkns->fnew, &gkns->local_ext
-            );
-            gk_stepped_moms_combine(
-              &gkns->step_moms, gkns->step_moms.f1, 3.0 / 4.0, gkns->step_moms.f, 1.0 / 4.0,
-              gkns->step_moms.fnew
+              &gks->step_moms, gks->step_moms.fstates[idx_out], 3.0 / 4.0,
+              gks->step_moms.fstates[idx_in], 1.0 / 4.0, gks->step_moms.fstates[idx_buffer]
             );
           }
           app->stat.time_stepper_arithmetic_tm += gkyl_time_diff_now_sec(wst);
 
           // Compute the fields and apply BCs.
-          for (int i = 0; i < app->num_species; ++i) {
-            struct gk_species *gks = &app->species[i];
-            fout[i] = gks->f1;
-            smom_out[i] = gks->step_moms.f1;
-          }
-          for (int i = 0; i < app->num_neut_species; ++i) {
-            fout_neut[i] = app->neut_species[i].f1;
-          }
-          gyrokinetic_calc_field_and_apply_bc(app, tcurr + dt / 2, fout, fout_neut);
+          gyrokinetic_tinteg_ops_bind(app, idx_in, idx_out, fdot_args);
+          gyrokinetic_calc_field_and_apply_bc(app, tcurr + dt / 2, fout);
 
           state = SSPRK_3_3_STAGE_2;
         }
         break;
 
       case SSPRK_3_3_STAGE_2:
-        for (int i = 0; i < app->num_species; ++i) {
-          struct gk_species *gks = &app->species[i];
-          fin[i] = gks->f1;
-          fout[i] = gks->fnew;
-          // Stepped moments.
-          smom_in[i] = gks->step_moms.f1;
-          smom_out[i] = gks->step_moms.fnew;
-        }
-        for (int i = 0; i < app->num_neut_species; ++i) {
-          struct gk_neut_species *gkns = &app->neut_species[i];
-          fin_neut[i] = gkns->f1;
-          fout_neut[i] = gkns->fnew;
-          // Stepped moments.
-          smom_in_neut[i] = gkns->step_moms.f1;
-          smom_out_neut[i] = gkns->step_moms.fnew;
-        }
+        gyrokinetic_tinteg_ops_bind(app, idx_out, idx_buffer, fdot_args);
 
-        gyrokinetic_forward_euler(app, tcurr + dt / 2, dt, fdot_args, &st);
+        gyrokinetic_tinteg_ops_forward_euler(
+          app, tcurr + dt / 2, dt, fdot_args, GKYL_TIME_STEPPING_TYPE_RKSSP_3_3, &st
+        );
 
         if (st.dt_actual < dt) {
           // Restore the initial field; the saved state already has valid ghost cells.
-          for (int i = 0; i < app->num_species; ++i) {
-            struct gk_species *gks = &app->species[i];
-            fin[i] = gks->f;
-            smom_in[i] = gks->step_moms.f;
-          }
+          gyrokinetic_tinteg_ops_bind(app, idx_in, idx_out, fdot_args);
           gyrokinetic_calc_field(app, tcurr, fin);
 
           // Collect stats.
@@ -311,53 +112,29 @@ gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0)
             struct gk_species *gks = &app->species[i];
             // Step f.
             gk_species_combine(
-              gks, gks->f1, 1.0 / 3.0, gks->f, 2.0 / 3.0, gks->fnew, &gks->local_ext
+              gks, gks->fstates[idx_out], 1.0 / 3.0, gks->fstates[idx_in], 2.0 / 3.0,
+              gks->fstates[idx_buffer], &gks->local_ext
             );
-            gk_species_copy_range(gks, gks->f, gks->f1, &gks->local_ext);
             // Step moment integrals with the same RK combination as f.
             gk_stepped_moms_combine(
-              &gks->step_moms, gks->step_moms.f1, 1.0 / 3.0, gks->step_moms.f, 2.0 / 3.0,
-              gks->step_moms.fnew
+              &gks->step_moms, gks->step_moms.fstates[idx_out], 1.0 / 3.0,
+              gks->step_moms.fstates[idx_in], 2.0 / 3.0, gks->step_moms.fstates[idx_buffer]
             );
-            gk_stepped_moms_copy(&gks->step_moms, gks->step_moms.f, gks->step_moms.f1);
           }
 
-          for (int i = 0; i < app->num_neut_species; ++i) {
-            struct gk_neut_species *gkns = &app->neut_species[i];
-            gk_neut_species_combine(
-              gkns, gkns->f1, 1.0 / 3.0, gkns->f, 2.0 / 3.0, gkns->fnew, &gkns->local_ext
-            );
-            gk_neut_species_copy_range(gkns, gkns->f, gkns->f1, &gkns->local_ext);
-            // Step moment integrals with the same RK combination as f.
-            gk_stepped_moms_combine(
-              &gkns->step_moms, gkns->step_moms.f1, 1.0 / 3.0, gkns->step_moms.f, 2.0 / 3.0,
-              gkns->step_moms.fnew
-            );
-            gk_stepped_moms_copy(&gkns->step_moms, gkns->step_moms.f, gkns->step_moms.f1);
-          }
           app->stat.time_stepper_arithmetic_tm += gkyl_time_diff_now_sec(wst);
 
           // Apply positivity shift if requested.
-          for (int i = 0; i < app->num_species; ++i) {
+          for (int c = 0; c < app->num_species_char; ++c) {
+            int i = app->species_idx_char[c];
             struct gk_species *gks = &app->species[i];
-            gk_species_positivity_apply(app, gks, &gks->positivity, gks->fnew, gks->f);
+            gk_species_positivity_apply(app, gks, &gks->positivity, gks->fstates[idx_out]);
           }
 
-          for (int i = 0; i < app->num_species; ++i) {
-            struct gk_species *gks = &app->species[i];
-            fout[i] = gks->f;
-            smom_out[i] = gks->step_moms.f;
-          }
-          for (int i = 0; i < app->num_neut_species; ++i) {
-            fout_neut[i] = app->neut_species[i].f;
-            smom_out_neut[i] = app->neut_species[i].step_moms.f;
-          }
+          gyrokinetic_tinteg_ops_bind(app, idx_in, idx_out, fdot_args);
 
           // Enforce quasineutrality of the positivity shifts.
           gyrokinetic_post_positivity_quasineut(app, fout);
-
-          // Compute the fields and apply BCs
-          gyrokinetic_calc_field_and_apply_bc(app, tcurr + dt, fout, fout_neut);
 
           state = SSPRK_3_3_STAGE_COMPLETE;
         }
@@ -368,8 +145,23 @@ gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0)
     }
   }
 
-  // Perform operations after RK stages end.
-  gyrokinetic_post_process_step(app, tcurr + dt, dt, fdot_args);
+  return st;
+}
 
+struct gkyl_update_status
+gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0)
+{
+  struct gkyl_gyrokinetic_fdot_args *args = &app->fdot_args;
+  gyrokinetic_tinteg_ops_bind(app, 0, 0, args);
+  gyrokinetic_tinteg_ops_pre_process_step(app, app->tcurr, args);
+  gyrokinetic_tinteg_ops_save_old_step_diagnostics(app, 1.0, args);
+
+  struct gkyl_update_status st = app->step_methods[0]->step(app, app->tcurr, dt0, 0, 1, (int[]){2});
+
+  if (st.success) {
+    gyrokinetic_tinteg_ops_publish(app, 1, args);
+    gyrokinetic_tinteg_ops_normalize_old_step_diagnostics(app, st.dt_actual);
+    gyrokinetic_tinteg_ops_post_process_step(app, app->tcurr + st.dt_actual, st.dt_actual, args);
+  }
   return st;
 }

@@ -11,7 +11,7 @@ eval_on_nodes_c2p_position_func(const double *xcomp, double *xphys, void *ctx)
 static void
 gk_species_collisionless_flux_disabled(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
-  const struct gkyl_array *fin
+  const struct gkyl_array *fin, struct gkyl_array *cflrate
 )
 {
   // Do nothing.
@@ -20,7 +20,7 @@ gk_species_collisionless_flux_disabled(
 static void
 gk_species_collisionless_flux_enabled(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
-  const struct gkyl_array *fin
+  const struct gkyl_array *fin, struct gkyl_array *cflrate
 )
 {
   // Compute the surface expansion of the phase space flux
@@ -31,31 +31,23 @@ gk_species_collisionless_flux_enabled(
   // where they are not defined.
   gkyl_gk_collisionless_flux_surf(
     gkcls->surf_flux_op, &app->local, &species->local, &app->local_ext, &species->local_ext,
-    species->gyro_phi, fin, gkcls->flux_surf, species->cflrate
+    species->gyro_phi, fin, gkcls->flux_surf, cflrate
   );
-}
-
-static void
-gk_species_collisionless_rhs_disabled(
-  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
-)
-{
 }
 
 static void
 gk_species_collisionless_rhs_enabled(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
+  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
 )
 {
   struct timespec wst = gkyl_wall_clock();
 
-  gkcls->flux_func(app, species, gkcls, fin);
+  gkcls->flux_func(app, species, gkcls, fin, cflrate);
 
-  gkyl_dg_updater_gyrokinetic_advance(gkcls->slvr, &species->local, fin, species->cflrate, rhs);
+  gkyl_dg_updater_gyrokinetic_advance(gkcls->slvr, &species->local, fin, cflrate, rhs);
 
-  gkcls->fdot_scaling(app, species, gkcls, rhs, species->cflrate, &species->local);
+  gkcls->fdot_scaling(app, species, gkcls, rhs, cflrate, &species->local);
 
   app->stat.species_collisionless_tm += gkyl_time_diff_now_sec(wst);
 }
@@ -63,30 +55,30 @@ gk_species_collisionless_rhs_enabled(
 static void
 gk_species_collisionless_passive_flux(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
-  const struct gkyl_array *fin
+  const struct gkyl_array *fin, struct gkyl_array *cflrate
 )
 {
   gkyl_gk_collisionless_passive_flux_surf(
     gkcls->passive_surf_flux_op, &app->local, &species->local, &app->local_ext, &species->local_ext,
-    fin, gkcls->flux_surf, species->cflrate
+    fin, gkcls->flux_surf, cflrate
   );
 }
 
 static void
 gk_species_collisionless_passive_rhs(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
+  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array *cflrate
 )
 {
   struct timespec wst = gkyl_wall_clock();
 
-  gkcls->flux_func(app, species, gkcls, fin);
+  gkcls->flux_func(app, species, gkcls, fin, cflrate);
 
   gkyl_dg_updater_gyrokinetic_passive_advance(
-    gkcls->passive_slvr, &species->local, fin, species->cflrate, rhs
+    gkcls->passive_slvr, &species->local, fin, cflrate, rhs
   );
 
-  gkcls->fdot_scaling(app, species, gkcls, rhs, species->cflrate, &species->local);
+  gkcls->fdot_scaling(app, species, gkcls, rhs, cflrate, &species->local);
 
   app->stat.species_collisionless_tm += gkyl_time_diff_now_sec(wst);
 }
@@ -239,6 +231,23 @@ gk_species_collisionless_init_passive(
   gkcls->rhs_func = gk_species_collisionless_passive_rhs;
 }
 
+// Prepare and evaluate this module using the supplied trial state.
+static void
+gk_species_collisionless_rhs(
+  gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
+  const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
+)
+{
+  int idx = op->species_idx;
+  struct gk_species *gks = &app->species[idx];
+  struct gk_collisionless *gkcls = op->ctx;
+
+  gks->gyroaverage(app, gks, app->field->phi_smooth, gks->gyro_phi);
+  gkcls->rhs_func(app, gks, gkcls, args->fin[idx], args->fout[idx], cflrate);
+  gk_species_bflux_rhs(app, &gks->bflux, args->fin[idx], args->fout[idx]);
+  gk_species_bflux_calc_moms(app, &gks->bflux, args->fout[idx], args->smom_out[idx]);
+}
+
 void
 gk_species_collisionless_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_collisionless *gkcls
@@ -249,7 +258,7 @@ gk_species_collisionless_init(
 
   gkcls->write_diags_func = gk_species_collisionless_write_diags_disabled;
   gkcls->flux_func = gk_species_collisionless_flux_disabled;
-  gkcls->rhs_func = gk_species_collisionless_rhs_disabled;
+  gkcls->rhs_func = NULL;
 
   if (gkcls->collisionless_id) {
     int cdim = app->cdim, vdim = gks->info.vdim;
@@ -340,24 +349,21 @@ gk_species_collisionless_init(
       gkcls->write_diags_func = gk_species_collisionless_write_diags_enabled;
     }
   }
+
+  gk_rhs_operator_init(
+    &gkcls->rhs_op, gkcls, gks - app->species, gks->info.name, "gk_species_collisionless",
+    gks->info.collisionless.type, gks->info.collisionless.time_stepping_type, GK_RHS_EVAL_RATE,
+    gks->is_fluid ? NULL : gk_species_collisionless_rhs
+  );
 }
 
 void
 gk_species_collisionless_flux(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
-  const struct gkyl_array *fin
+  const struct gkyl_array *fin, struct gkyl_array *cflrate
 )
 {
-  gkcls->flux_func(app, species, gkcls, fin);
-}
-
-void
-gk_species_collisionless_rhs(
-  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
-)
-{
-  gkcls->rhs_func(app, species, gkcls, fin, rhs);
+  gkcls->flux_func(app, species, gkcls, fin, cflrate);
 }
 
 void

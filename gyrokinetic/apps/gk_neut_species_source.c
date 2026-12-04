@@ -1,12 +1,33 @@
 #include <assert.h>
 #include <gkyl_gyrokinetic_priv.h>
 
+// Add the prepared source to the RHS.
+static void
+gk_neut_species_source_rhs(
+  gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
+  const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
+)
+{
+  int idx = op->species_idx;
+  struct gk_source *src = op->ctx;
+
+  struct timespec wst = gkyl_wall_clock();
+  gkyl_array_accumulate(args->fout[idx], 1.0, src->source);
+  app->stat.neut_species_src_tm += gkyl_time_diff_now_sec(wst);
+}
+
 void
 gk_neut_species_source_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_source *src
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_source *src
 )
 {
   src->source_id = gkns->info.source.source_id;
+  src->calc_func = gk_neut_species_source_calc;
+  src->release_func = gk_neut_species_source_release;
+  src->write_func = gk_neut_species_source_write;
+  src->write_mom_func = gk_neut_species_source_write_mom;
+  src->calc_integrated_mom_func = gk_neut_species_source_calc_integrated_mom;
+  src->write_integrated_mom_func = gk_neut_species_source_write_integrated_mom;
 
   if (src->source_id) {
     int vdim = gkns->info.vdim;
@@ -51,43 +72,35 @@ gk_neut_species_source_init(
 
     // Allocate data and updaters for integrated moments.
     enum gkyl_distribution_moments integ_mom_types[] = {GKYL_F_MOMENT_M0M1M2};
-    gk_integ_moms_neut_init(app, gkns, &gkns->src.integ_moms, 1, integ_mom_types);
+    gk_integ_moms_init(app, gkns, &gkns->src.integ_moms, 1, integ_mom_types);
   }
+
+  gk_rhs_operator_init(
+    &src->rhs_op, src, gkns - app->species, gkns->info.name, "gk_neut_species_source",
+    src->source_id, gkns->info.source.time_stepping_type, GK_RHS_EVAL_RATE,
+    gk_neut_species_source_rhs
+  );
 }
 
 void
 gk_neut_species_source_calc(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_source *src,
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_source *src,
   struct gkyl_array *f_buffer, double tm
 )
 {
   // A file-imported source's shape was already read once in gk_neut_species_source_init.
   if (src->source_id && src->source_id != GKYL_SOURCE_FROMFILE) {
     for (int k = 0; k < gkns->info.source.num_sources; k++) {
-      gk_neut_species_projection_calc(app, gkns, &src->proj_source[k], f_buffer, tm);
+      gk_species_projection_calc(app, gkns, &src->proj_source[k], f_buffer, tm);
       gkyl_array_accumulate(src->source, 1., f_buffer);
     }
   }
 }
 
-// Compute rhs of the source
-void
-gk_neut_species_source_rhs(
-  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_source *src,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
-)
-{
-  struct timespec wst = gkyl_wall_clock();
-  if (src->source_id) {
-    gkyl_array_accumulate(rhs, 1.0, src->source);
-  }
-  app->stat.neut_species_src_tm += gkyl_time_diff_now_sec(wst);
-}
-
 // Write functions
 void
 gk_neut_species_source_write(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double tm, int frame
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, double tm, int frame
 )
 {
   if (gkns->src.source_id && (gkns->src.evolve || frame == 0)) {
@@ -127,7 +140,7 @@ gk_neut_species_source_write(
 
 void
 gk_neut_species_source_write_mom(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double tm, int frame
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, double tm, int frame
 )
 {
   if (gkns->src.source_id && (gkns->src.evolve || frame == 0)) {
@@ -150,9 +163,7 @@ gk_neut_species_source_write_mom(
 
     for (int m = 0; m < gkns->info.num_diag_moments; ++m) {
       struct timespec wst = gkyl_wall_clock();
-      gk_neut_species_moment_calc(
-        app, &gkns->src.moms[m], gkns->local, app->local, gkns->src.source
-      );
+      gk_species_moment_calc(app, &gkns->src.moms[m], gkns->local, app->local, gkns->src.source);
       app->stat.n_neut_mom += 1;
 
       // Rescale moment by inverse of Jacobian if needed.
@@ -191,7 +202,7 @@ gk_neut_species_source_write_mom(
 
 void
 gk_neut_species_source_calc_integrated_mom(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double tm
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, double tm
 )
 {
   if (gkns->src.source_id && (gkns->src.evolve || gkns->gksbal.num_diags > 0)) {
@@ -205,7 +216,7 @@ gk_neut_species_source_calc_integrated_mom(
 }
 
 void
-gk_neut_species_source_write_integrated_mom(gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns)
+gk_neut_species_source_write_integrated_mom(gkyl_gyrokinetic_app *app, struct gk_species *gkns)
 {
   if (gkns->src.source_id && (gkns->src.evolve || gkns->gksbal.num_diags > 0)) {
     struct timespec wst = gkyl_wall_clock();
@@ -230,13 +241,13 @@ gk_neut_species_source_release(const struct gkyl_gyrokinetic_app *app, const str
     }
     if (src->source_id != GKYL_SOURCE_FROMFILE) {
       for (int k = 0; k < src->num_sources; k++) {
-        gk_neut_species_projection_release(app, &src->proj_source[k]);
+        gk_species_projection_release(app, &src->proj_source[k]);
       }
     }
 
     // Release moment data.
     for (int i = 0; i < src->num_diag_mom; ++i) {
-      gk_neut_species_moment_release(app, &src->moms[i]);
+      gk_species_moment_release(app, &src->moms[i]);
     }
     gkyl_free(src->moms);
     gk_integ_moms_release(app, &src->integ_moms);
