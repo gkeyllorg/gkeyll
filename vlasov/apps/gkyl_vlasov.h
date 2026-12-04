@@ -607,6 +607,12 @@ struct gkyl_vlasov_field {
   // Correction speeds as a fraction of the speed of light for div(E)/div(B) errors. The div(E)
   // correction is for vacuum fields: it is rejected in a run with charged species.
   double elcErrorSpeedFactor, mgnErrorSpeedFactor;
+  // Damping of the correction potential psi of div(B) (mixed hyperbolic-parabolic cleaning): psi
+  // decays at the rate mgnErrorDampFactor * mgnErrorSpeedFactor * c / dx, with dx the smallest
+  // cell length, so that it falls by exp(-mgnErrorDampFactor) while it crosses a cell (default 0:
+  // no damping). The damping is an explicit source of the transport step, and the step is bounded
+  // with it.
+  double mgnErrorDampFactor;
   double K_phi, K_psi; // Geometric source coefficients for electric/magnetic cleaning fields.
 
   void *ctx; // Context for initial condition init function for Vlasov-Maxwell.

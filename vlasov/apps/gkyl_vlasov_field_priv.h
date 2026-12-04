@@ -167,6 +167,9 @@ struct vm_field {
 
       gkyl_hyper_dg *slvr; // Maxwell solver
 
+      double psi_damp_rate; // decay rate of the correction potential psi (0: no damping)
+      struct gkyl_array *psi_damp; // psi, for its damping (NULL without damping)
+
       bool limit_em; // boolean for whether or not we are limiting EM fields
       struct gkyl_dg_calc_em_vars *calc_em_vars; // Updater to limit EM fields
 

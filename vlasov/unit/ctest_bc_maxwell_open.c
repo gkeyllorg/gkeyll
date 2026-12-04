@@ -4,9 +4,13 @@
 //     the DG Maxwell solver takes as the state of the face, is the upwind state: its outgoing
 //     wave is that of the boundary cell and its incoming wave that of the held field (the waves
 //     E_a +/- c B_b and E_b -/+ c B_a travel along +/- d, with (d, a, b) cyclic);
-//   * the normal components and the correction potentials of the ghost cell are the mirror image
-//     of the boundary cell;
-//   * a boundary cell that holds the held field gives a ghost cell with the held field;
+//   * the same for the waves psi +/- c B_d of the cleaning of div(B): the incoming wave is that of
+//     an exterior without psi and with the normal B of the boundary cell, so the ghost cell has
+//     psi = 0 and the face has half of the psi of the boundary cell;
+//   * the normal E and the potential phi of the ghost cell are the mirror image of the boundary
+//     cell;
+//   * a boundary cell that holds the held field gives a ghost cell with the held field (a held
+//     field has no psi);
 //   * the updater on the device gives the ghost cells of the host.
 #include <math.h>
 
@@ -137,16 +141,24 @@ test_open(int cdim, bool use_gpu)
           max_wave = fmax(max_wave, fabs(out_2 - (s[eb] - sign * light_speed * s[ba])));
           max_wave = fmax(max_wave, fabs(in_1 - (h[ea] - sign * light_speed * h[bb])));
           max_wave = fmax(max_wave, fabs(in_2 - (h[eb] + sign * light_speed * h[ba])));
-          // normal components and potentials: the mirror image
-          int normal[4] = {dir, 3 + dir, 6, 7};
-          for (int i = 0; i < 4; ++i) {
+          // normal B and psi: the outgoing wave of the boundary cell, and the incoming wave of
+          // an exterior without psi and with the normal B of the boundary cell
+          int bn = 3 + dir;
+          double out_3 = face[7] + sign * light_speed * face[bn];
+          double in_3 = face[7] - sign * light_speed * face[bn];
+          max_wave = fmax(max_wave, fabs(out_3 - (s[7] + sign * light_speed * s[bn])));
+          max_wave = fmax(max_wave, fabs(in_3 - (0.0 - sign * light_speed * s[bn])));
+          max_wave = fmax(max_wave, fabs(g[7]) + fabs(face[7] - 0.5 * s[7]));
+          // normal E and phi: the mirror image
+          int normal[2] = {dir, 6};
+          for (int i = 0; i < 2; ++i) {
             max_normal = fmax(max_normal, fabs(g[normal[i]] - s[normal[i]]));
           }
         }
       }
 
-      // A boundary cell whose mirror image is the held field of the ghost cell: the ghost cell
-      // gets the held field.
+      // A boundary cell whose mirror image is the held field of the ghost cell, without psi (a
+      // held field has none): the ghost cell gets the held field.
       gkyl_array_copy(em, before);
       struct gkyl_range_iter iter;
       gkyl_range_iter_init(&iter, &ghost_r);
@@ -159,6 +171,9 @@ test_open(int cdim, bool use_gpu)
         for (int c = 0; c < 8; ++c) {
           basis.flip_odd_sign(dir, &held_d[c * nb], &skin_d[c * nb]);
         }
+        for (int k = 0; k < nb; ++k) {
+          skin_d[7 * nb + k] = 0.0;
+        }
       }
       gkyl_array_copy(em_run, em);
       gkyl_bc_maxwell_open_advance(up, em_run);
@@ -168,8 +183,11 @@ test_open(int cdim, bool use_gpu)
         long loc = gkyl_range_idx(&local_ext, iter.idx);
         const double *ghost_d = gkyl_array_cfetch(em, loc);
         const double *held_d = gkyl_array_cfetch(held, loc);
-        for (int k = 0; k < 8 * nb; ++k) {
+        for (int k = 0; k < 7 * nb; ++k) {
           max_held = fmax(max_held, fabs(ghost_d[k] - held_d[k]));
+        }
+        for (int k = 7 * nb; k < 8 * nb; ++k) {
+          max_held = fmax(max_held, fabs(ghost_d[k]));
         }
       }
       gkyl_bc_maxwell_open_release(up);
@@ -178,7 +196,7 @@ test_open(int cdim, bool use_gpu)
   TEST_CHECK(max_wave < 1.0e-13);
   TEST_MSG("%dx: waves of the face state off by %.3e", cdim, max_wave);
   TEST_CHECK(max_normal < 1.0e-14);
-  TEST_MSG("%dx: normal components and potentials off the mirror image by %.3e", cdim, max_normal);
+  TEST_MSG("%dx: normal E and phi off the mirror image by %.3e", cdim, max_normal);
   TEST_CHECK(max_held < 1.0e-14);
   TEST_MSG("%dx: ghost cell of the held field off by %.3e", cdim, max_held);
   // the updater holds one reference to the held field while it lives

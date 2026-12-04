@@ -35,7 +35,7 @@ bc_maxwell_open_cell(
 )
 {
   int nb = up->num_basis, dir = up->dir;
-  // Mirror image of the boundary cell: the normal components and the potentials keep it.
+  // Mirror image of the boundary cell: the normal E and the potential phi keep it.
   for (int c = 0; c < 8; ++c) {
     up->basis->flip_odd_sign(dir, &skin_d[c * nb], &ghost_d[c * nb]);
   }
@@ -51,6 +51,14 @@ bc_maxwell_open_cell(
     ghost_d[bb + k] = held_d[bb + k] + rfac * (mir_ea - held_d[ea + k]);
     ghost_d[eb + k] = held_d[eb + k] - fac * (mir_ba - held_d[ba + k]);
     ghost_d[ba + k] = held_d[ba + k] - rfac * (mir_eb - held_d[eb + k]);
+  }
+  // Normal B and the potential psi of its divergence: the outgoing wave psi + s c B_n of the
+  // mirror image, and the incoming wave of an exterior without psi and with the normal B of the
+  // mirror image.
+  int bn = nb * (3 + dir), ps = nb * 7;
+  for (int k = 0; k < nb; ++k) {
+    ghost_d[bn + k] += rfac * ghost_d[ps + k];
+    ghost_d[ps + k] = 0.0;
   }
 }
 

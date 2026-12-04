@@ -1,54 +1,22 @@
 -- Magnetic reconnection in a force-free current sheet of a collisional electron-positron plasma
--- with open boundaries, with two DG special relativistic Euler fluids and the Maxwell field of the
--- Vlasov app (2x): an input to measure the reconnection rate against the magnetization sigma = B0^2
--- / (mu0 n0 m c^2) and the resistivity (nu_frac), not a regression test (14400 steps of 160 x 160
--- cells: 13 minutes on an RTX A6000, several hours on one core).
+-- with open boundaries: two DG special relativistic Euler fluids and the Maxwell field of the
+-- Vlasov app (2x).
 --
--- The sheet B = B0 (-tanh(y/w0), 0, sqrt(guide^2 + sech^2(y/w0))) has the uniform strength B0
--- sqrt(1 + guide^2), so the plasma is uniform: rest-frame density n0 and temperature 0.01 m c^2 for
--- both species (RC equation of state), guide = 0.01. Each species carries half of the current with
--- its four-velocity, u_drift = 0.2 c at the center of the sheet for every sigma: the half-width is
--- w0 = sqrt(sigma) / (2 u_drift) skin depths c / omega_p of one species, and the box (40 x 40 w0),
--- the cells (w0/4) and the run time (600 w0/c) scale with it, so the cost does not depend on sigma
--- (omega_p dt grows as sqrt(sigma); the fluid-field coupling is the implicit source step). A flux
--- perturbation 0.1 B0 w0 exp(-r^2 / (2 (2 w0)^2)) puts an X-point at the origin. The species
--- collide (gkyl_sr_fluid_coll_cross; kappa = 0.0699 nu_frac, see rt_dg_sr_5m_ff_gem_cross_2x), and
--- the electric field starts as the resistive field that balances the friction.
+-- The sheet B = B0 (-tanh(y/w0), 0, sqrt(guide^2 + sech^2(y/w0))) has a uniform strength, so the
+-- plasma is uniform (rest-frame density n0, temperature 0.01 m c^2, RC equation of state). Each
+-- species carries half of the current with the four-velocity u_drift at the center of the sheet, so
+-- the half-width is w0 = sqrt(sigma) / (2 u_drift) skin depths, with the magnetization sigma = B0^2
+-- / (mu0 n0 m c^2); the box, the cells and the run time are set in units of w0. The species collide
+-- (Coulomb collisions, kappa = 0.0699 nu_frac, see rt_dg_sr_5m_ff_gem_cross_2x), and the electric
+-- field starts as the resistive field that balances the friction. A flux perturbation puts an
+-- X-point at x = x_pert, off center: the initial condition is otherwise unchanged by the rotation
+-- by pi about z, and the plasmoid that forms at the center of a symmetric run cannot leave.
 --
--- Boundaries. Field, all four sides: GKYL_FIELD_OPEN (gkyl_bc_maxwell_open), the characteristic
--- condition whose incoming waves are those of the initial field: waves and plasmoids leave, and the
--- upstream B is held softly (it differs from B0 by the electric field over c in a steady state).
--- Fluids, all four sides: GKYL_SPECIES_OPEN, which treats each boundary cell by the direction of
--- its mean momentum along the normal: a cell that flows in gets the density and temperature of the
--- initial condition with its own velocity (GKYL_SPECIES_INFLOW, so that plasma enters at the E x B
--- speed), and any other cell is copied. Other choices fail: fluids held at rest in y carry no flux
--- in and the upstream drains; a zero-gradient field in y does not anchor B (it falls to 0.6 B0); a
--- zero-gradient field in x traps the plasmoids at the outflow boundary, where they pile up (9 n0)
--- and disrupt the run at t = 250 to 400 w0/c; a fluid condition that holds the pressure of the
--- initial condition where the plasma leaves, or the velocity along B at rest where it enters,
--- empties the boundary cells next to the exhaust (the run fails at t = 100 to 150 w0/c).
---
--- What the runs give (GPU; fluids with GKYL_SPECIES_INFLOW in y and copy in x unless noted; rate =
--- E_z at the X-point over B_up v_A, with the field, density and temperature at a quarter of the box
--- height and the hot Alfven speed there; mean and standard deviation over 200 <= t <= 600 w0/c, 81
--- frames). The layer is unstable to plasmoids at nu_frac = 0.006: there is no laminar steady state,
--- and the rate is that of a statistical one (sigma = 1 to t = 800 w0/c: 0.060, 0.059 and 0.058 in
--- three consecutive windows of 200 w0/c). The runs repeat bit for bit; the scatter between plasmoid
--- histories, from the flux perturbation changed by 10% either way, is 0.02 (sigma = 1: 0.093, 0.059
--- and 0.090 for 0.09, 0.10 and 0.11 B0 w0). sigma = 0.25: 0.083 +- 0.011 (outflow up to 0.55 c); 1:
--- 0.059 +- 0.043 (0.64 c); 4: 0.089 +- 0.056 (0.84 c); 16: 0.122 +- 0.067 (0.96 c); 64: 0.134 +-
--- 0.085 (0.97 c). The field at the y boundaries stays within 0.91 to 0.98 B0; the density at a
--- quarter of the box height falls to 0.8 to 0.9 n0 for sigma <= 4 and to 0.4 to 0.5 n0 for sigma >=
--- 16. Resolution (sigma = 1, 40 x 40 w0): 0.101 with 80 x 80 cells, 0.059 to 0.093 with 160 x 160
--- (the three perturbations), 0.093 with 320 x 320. Box (sigma = 1, cells of w0/4, upstream at 10
--- w0): 0.087 for 80 x 40 w0 and 0.065 for 80 x 80 w0. No dependence on the resolution or on the box
--- is seen above the scatter of 0.02. With GKYL_SPECIES_OPEN on all four sides (one run each,
--- against a run of the same code with inflow in y and copy in x): sigma = 1: 0.077 +- 0.037 against
--- 0.055 +- 0.032; sigma = 16: 0.120 +- 0.069 against 0.096 +- 0.074, differences of one scatter.
--- The density at a quarter of the box height is 0.93 against 0.87 n0 and 0.50 against 0.40 n0
--- (sigma = 16 over 400 <= t <= 600 w0/c: 0.51 against 0.15 n0), the mean E_z is more uniform (sigma
--- = 1: 0.041, 0.041 and 0.035 B0 c at the X-point, over the midplane and over the y boundaries,
--- against 0.031, 0.030 and 0.020), and the densest plasmoid at sigma = 16 has 18 n0 against 63 n0.
+-- Boundaries, all four sides: GKYL_FIELD_OPEN for the field (waves and the correction potential of
+-- div(B) leave, and the incoming waves are those of the initial field) and GKYL_SPECIES_OPEN for
+-- the fluids (the initial density and temperature where a boundary cell flows in, a copy where it
+-- flows out). The cleaning of div(B) is damped (mgnErrorDampFactor). The field has no slope
+-- limiter: it creates a divergence of B, and the layer wanders with it.
 
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
@@ -82,10 +50,14 @@ B0 = math.sqrt(sigma * mu0 * n0 * mass) -- Reference magnetic field strength.
 w0 = B0 / (2.0 * mu0 * n0 * charge_pos * u_drift)
 psi0 = 0.1 * B0 * w0 -- Flux perturbation.
 pert_width = 2.0 * w0 -- Width of the flux perturbation.
+-- Position of the flux perturbation (x-direction): off center, because the initial condition is
+-- otherwise unchanged by the rotation by pi about the z-axis and the run keeps that symmetry to
+-- round-off, so that the plasmoid that forms at the center cannot leave.
+x_pert = 0.5 * w0
 
 -- Simulation parameters.
-Nx = 160 -- Cell count (x-direction).
-Ny = 160 -- Cell count (y-direction).
+Nx = 80 -- Cell count (x-direction).
+Ny = 80 -- Cell count (y-direction).
 Lx = 40.0 * w0 -- Domain size (x-direction).
 Ly = 40.0 * w0 -- Domain size (y-direction).
 poly_order = 1 -- Polynomial order.
@@ -93,8 +65,8 @@ basis_type = "serendipity" -- Basis function set.
 time_stepper = "rk3" -- Time integrator.
 cfl_frac = 1.0 -- CFL coefficient.
 
-t_end = 600.0 * w0 -- Final simulation time.
-num_frames = 120 -- Number of output frames.
+t_end = 50.0 * w0 -- Final simulation time.
+num_frames = 1 -- Number of output frames.
 field_energy_calcs = 100 -- Number of times to calculate field energy.
 integrated_mom_calcs = 100 -- Number of times to calculate integrated moments.
 integrated_L2_f_calcs = GKYL_MAX_INT -- Number of times to calculate L2 norm of distribution function.
@@ -110,7 +82,8 @@ sr_euler = SrEuler.new { eos = G0.SrEulerEOS.RC, gasGamma = 5.0 / 3.0, vdim = 3,
 -- Four-velocity (x- and z-components) of a species of the given charge: each species carries half
 -- of the current curl B / mu0 of the sheet and of the flux perturbation.
 local function species_four_vel(charge, xn)
-  local x, y = xn[1], xn[2]
+  -- x from the center of the flux perturbation.
+  local x, y = xn[1] - x_pert, xn[2]
 
   local sech_sq = (1.0 / math.cosh(y / w0)) * (1.0 / math.cosh(y / w0)) -- Hyperbolic secant squared.
 
@@ -218,10 +191,11 @@ vlasovApp = Vlasov.App.new {
   field = Vlasov.Field.new {
     epsilon0 = epsilon0, mu0 = mu0,
     mgnErrorSpeedFactor = 1.0,
-    limitField = true,
+    mgnErrorDampFactor = 0.2,
 
     init = function (t, xn)
-      local x, y = xn[1], xn[2]
+      -- x from the center of the flux perturbation.
+      local x, y = xn[1] - x_pert, xn[2]
 
       local sech_sq = (1.0 / math.cosh(y / w0)) * (1.0 / math.cosh(y / w0)) -- Hyperbolic secant squared.
 

@@ -258,6 +258,16 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
   }
   double ef = f->info.elcErrorSpeedFactor, mf = f->info.mgnErrorSpeedFactor;
   double K_phi = f->info.K_phi, K_psi = f->info.K_psi;
+  // Decay rate of psi: mgnErrorDampFactor per crossing of the smallest cell by the cleaning wave.
+  double dx_min = DBL_MAX;
+  for (int d = 0; d < app->cdim; ++d) {
+    dx_min = fmin(dx_min, app->grid.dx[d]);
+  }
+  f->psi_damp_rate = f->info.mgnErrorDampFactor * mf * c / dx_min;
+  f->psi_damp = 0;
+  if (f->psi_damp_rate > 0.0) {
+    f->psi_damp = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+  }
 
   struct gkyl_dg_eqn *eqn;
 
@@ -991,6 +1001,15 @@ vm_field_rhs(
     }
     dt_out = app->cfl / omega_cfl_ho[0];
 
+    if (field->psi_damp_rate > 0.0) {
+      // Damping of the correction potential psi of div(B): d(psi)/dt = -psi_damp_rate psi, an
+      // explicit source that the step resolves like the transport.
+      int nb = app->basis.num_basis;
+      gkyl_array_set_offset(field->psi_damp, 1.0, em, 7 * nb);
+      gkyl_array_accumulate_offset(rhs, -field->psi_damp_rate, field->psi_damp, 7 * nb);
+      dt_out = app->cfl / (omega_cfl_ho[0] + field->psi_damp_rate);
+    }
+
     app->stat.field_omega_cfl_tm += gkyl_time_diff_now_sec(tm);
   }
 
@@ -1365,6 +1384,9 @@ vm_field_release(const gkyl_vlasov_app *app, struct vm_field *f)
     }
   }
 
+  if (f->psi_damp) {
+    gkyl_array_release(f->psi_damp);
+  }
   if (f->em_open_held) {
     gkyl_array_release(f->em_open_held);
   }
