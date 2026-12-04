@@ -1196,6 +1196,10 @@ struct gk_positivity {
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_positivity *pos,
     struct gkyl_array *fbuffer, struct gkyl_array *fout
   );
+  void (*apply_drag_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_positivity *pos,
+    struct gkyl_array *fbuffer, struct gkyl_array *fout
+  );
   void (*deltaf_moms_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_positivity *pos
   );
@@ -2731,6 +2735,19 @@ int gk_species_positivity_num_species_in_quasineut(gkyl_gyrokinetic_app *app);
 void gk_species_positivity_apply(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_positivity *pos,
   struct gkyl_array *fbuffer, struct gkyl_array *fout
+);
+
+/**
+ * Compensate the energy added by the completed shift and density rescaling.
+ *
+ * @param app Gyrokinetic app object.
+ * @param gks Charged species whose distribution was shifted.
+ * @param fbuffer Available phase-space work array.
+ * @param fout Shifted and rescaled distribution to correct in place.
+ */
+void gk_species_positivity_apply_drag(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gkyl_array *fbuffer,
+  struct gkyl_array *fout
 );
 
 /**

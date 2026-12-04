@@ -1,5 +1,6 @@
 #include <gkyl_positivity_shift_gyrokinetic.h>
 #include <gkyl_positivity_shift_gyrokinetic_priv.h>
+#include <gkyl_positivity_shift_gyrokinetic_drag_priv.h>
 #include <gkyl_alloc.h>
 #include <gkyl_array_ops.h>
 #include <float.h>
@@ -284,6 +285,29 @@ gkyl_positivity_shift_gyrokinetic_quasineutrality_scale(
         up->kernels->conf_phase_mul_op(delta_m0fac_c, fs_c, fs_c);
       }
     }
+  }
+}
+
+void
+gkyl_positivity_shift_gyrokinetic_drag(
+  gkyl_positivity_shift_gyrokinetic *up, const struct gkyl_range *conf_rng,
+  const struct gkyl_range *phase_rng, struct gkyl_array *deltaf, struct gkyl_array *distf,
+  struct gkyl_array *buffer
+)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (up->use_gpu) {
+    gkyl_positivity_shift_gyrokinetic_drag_cu(up, conf_rng, phase_rng, deltaf, distf, buffer);
+    return;
+  }
+#endif
+  struct gkyl_range_iter conf_iter;
+  gkyl_range_iter_init(&conf_iter, conf_rng);
+  while (gkyl_range_iter_next(&conf_iter)) {
+    pos_shift_gk_drag_cell(
+      up->kernels, &up->grid, up->mass, conf_iter.idx, conf_rng, phase_rng, &up->vel_map->local_vel,
+      up->gk_geom->geo_corn.bmag, up->vel_map->vmap, deltaf, distf, buffer
+    );
   }
 }
 
