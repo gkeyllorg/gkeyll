@@ -384,15 +384,15 @@ check_dirichlet_bc_bias(
           }
         }
 
-        double ref_val;
+        double ref_val = fn_dg[i];
         if (is_node_biased) {
           // Check biasing value is enforced.
           struct gkyl_poisson_bias_line *bl = &bls->bl[biased_node_idx];
           ref_val = bl->val;
           TEST_CHECK(gkyl_compare(ref_val, fn_fem[i], 1e-12));
-        } else {
+        } else if (bctype == GKYL_FEM_PARPROJ_DIRICHLET_GHOST ||
+                   bctype == GKYL_FEM_PARPROJ_DIRICHLET_SKIN) {
           // Check Dirichlet value is enforced.
-          ref_val = fn_dg[i];
           TEST_CHECK(gkyl_compare(ref_val, fn_fem[i], 1e-12));
         }
         if (ndim == 1) {
@@ -1168,7 +1168,7 @@ test_2x_bias(int poly_order, enum gkyl_fem_parproj_bc_type bctype, bool use_gpu)
   // Check continuity at cell boundaries.
   check_continuity_par(localRange, basis, phi_ho);
 
-  if (bctype == GKYL_FEM_PARPROJ_DIRICHLET_GHOST || bctype == GKYL_FEM_PARPROJ_DIRICHLET_SKIN) {
+  if (bctype != GKYL_FEM_PARPROJ_PERIODIC) {
     check_dirichlet_bc_bias(grid, localRange, localRange_ext, basis, bctype, &bll, rho_ho, phi_ho);
   }
 
@@ -1369,7 +1369,7 @@ test_2x_selfadjoint(int poly_order, enum gkyl_fem_parproj_bc_type bctype, bool u
   gkyl_fem_parproj_set_rhs(parproj, rho_dg, rho_dg);
   gkyl_fem_parproj_solve(parproj, rho_fem);
   gkyl_dg_mul_op(&basis, 0, prod, 0, phi_dg, 0, rho_fem);
-  double *int_prodA = use_gpu ? gkyl_cu_malloc(sizeof(double)) : gkyl_malloc(sizeof(double));
+  double *int_prodA = gkyl_calloc_hodev(use_gpu, 1, sizeof(double));
   gkyl_array_integrate_advance(arr_int_op, prod, 1.0, 0, &localRange, 0, int_prodA);
   double int_prodA_ho[1];
   if (use_gpu) {
@@ -1382,7 +1382,7 @@ test_2x_selfadjoint(int poly_order, enum gkyl_fem_parproj_bc_type bctype, bool u
   gkyl_fem_parproj_set_rhs(parproj, phi_dg, phi_dg);
   gkyl_fem_parproj_solve(parproj, phi_fem);
   gkyl_dg_mul_op(&basis, 0, prod, 0, phi_fem, 0, rho_dg);
-  double *int_prodB = use_gpu ? gkyl_cu_malloc(sizeof(double)) : gkyl_malloc(sizeof(double));
+  double *int_prodB = gkyl_calloc_hodev(use_gpu, 1, sizeof(double));
   gkyl_array_integrate_advance(arr_int_op, prod, 1.0, 0, &localRange, 0, int_prodB);
   double int_prodB_ho[1];
   if (use_gpu) {
@@ -1397,13 +1397,8 @@ test_2x_selfadjoint(int poly_order, enum gkyl_fem_parproj_bc_type bctype, bool u
   );
   //  printf("\nint phi_dg*rho_fem = %.13e | int phi_fem*rho_dg = %.13e\n", int_prodA_ho[0],int_prodB_ho[0]);
 
-  if (use_gpu) {
-    gkyl_cu_free(int_prodA);
-    gkyl_cu_free(int_prodB);
-  } else {
-    gkyl_free(int_prodA);
-    gkyl_free(int_prodB);
-  }
+  gkyl_free_hodev(use_gpu, int_prodA);
+  gkyl_free_hodev(use_gpu, int_prodB);
   gkyl_array_integrate_release(arr_int_op);
   gkyl_fem_parproj_release(parproj);
   gkyl_array_release(rho_dg);
@@ -2033,7 +2028,7 @@ test_3x_bias(const int poly_order, enum gkyl_fem_parproj_bc_type bctype, bool us
   // Check continuity at cell boundaries.
   check_continuity_par(localRange, basis, phi_ho);
 
-  if (bctype == GKYL_FEM_PARPROJ_DIRICHLET_GHOST || bctype == GKYL_FEM_PARPROJ_DIRICHLET_SKIN) {
+  if (bctype != GKYL_FEM_PARPROJ_PERIODIC) {
     check_dirichlet_bc_bias(grid, localRange, localRange_ext, basis, bctype, &bll, rho_ho, phi_ho);
   }
 
@@ -2112,6 +2107,11 @@ test_fem_parproj_2x_p1_bcdirichlet_bias_ho()
   test_2x_bias(1, GKYL_FEM_PARPROJ_DIRICHLET_GHOST, false);
   test_2x_bias(1, GKYL_FEM_PARPROJ_DIRICHLET_SKIN, false);
 }
+void
+test_fem_parproj_2x_p1_bcnone_bias_ho()
+{
+  test_2x_bias(1, GKYL_FEM_PARPROJ_NONE, false);
+}
 
 void
 test_fem_parproj_2x_p2_bcnone_ho()
@@ -2151,6 +2151,11 @@ test_fem_parproj_3x_p1_bcdirichlet_bias_ho()
 {
   test_3x_bias(1, GKYL_FEM_PARPROJ_DIRICHLET_GHOST, false);
   test_3x_bias(1, GKYL_FEM_PARPROJ_DIRICHLET_SKIN, false);
+}
+void
+test_fem_parproj_3x_p1_bcnone_bias_ho()
+{
+  test_3x_bias(1, GKYL_FEM_PARPROJ_NONE, false);
 }
 
 void
@@ -2238,6 +2243,11 @@ test_fem_parproj_2x_p1_bcdirichlet_bias_dev()
   test_2x_bias(1, GKYL_FEM_PARPROJ_DIRICHLET_GHOST, true);
   test_2x_bias(1, GKYL_FEM_PARPROJ_DIRICHLET_SKIN, true);
 }
+void
+test_fem_parproj_2x_p1_bcnone_bias_dev()
+{
+  test_2x_bias(1, GKYL_FEM_PARPROJ_NONE, true);
+}
 
 void
 test_fem_parproj_2x_p2_bcnone_dev()
@@ -2278,6 +2288,11 @@ test_fem_parproj_3x_p1_bcdirichlet_bias_dev()
   test_3x_bias(1, GKYL_FEM_PARPROJ_DIRICHLET_GHOST, true);
   test_3x_bias(1, GKYL_FEM_PARPROJ_DIRICHLET_SKIN, true);
 }
+void
+test_fem_parproj_3x_p1_bcnone_bias_dev()
+{
+  test_3x_bias(1, GKYL_FEM_PARPROJ_NONE, true);
+}
 
 void
 test_fem_parproj_3x_p2_bcnone_dev()
@@ -2313,10 +2328,12 @@ TEST_LIST = {
   {"test_fem_parproj_2x_p1_weighted_ho", test_fem_parproj_2x_p1_weighted_ho},
   {"test_fem_parproj_2x_p1_selfadjoint_ho", test_fem_parproj_2x_p1_selfadjoint_ho},
   {"test_fem_parproj_2x_p1_bcdirichlet_bias_ho", test_fem_parproj_2x_p1_bcdirichlet_bias_ho},
+  {"test_fem_parproj_2x_p1_bcnone_bias_ho", test_fem_parproj_2x_p1_bcnone_bias_ho},
   {"test_fem_parproj_3x_p1_bcnone_ho", test_fem_parproj_3x_p1_bcnone_ho},
   {"test_fem_parproj_3x_p1_bcdirichlet_ho", test_fem_parproj_3x_p1_bcdirichlet_ho},
   {"test_fem_parproj_3x_p1_bcperiodic_ho", test_fem_parproj_3x_p1_bcperiodic_ho},
   {"test_fem_parproj_3x_p1_bcdirichlet_bias_ho", test_fem_parproj_3x_p1_bcdirichlet_bias_ho},
+  {"test_fem_parproj_3x_p1_bcnone_bias_ho", test_fem_parproj_3x_p1_bcnone_bias_ho},
   {"test_fem_parproj_3x_p2_bcnone_ho", test_fem_parproj_3x_p2_bcnone_ho},
   // { "test_fem_parproj_3x_p2_bcdirichlet_ho", test_fem_parproj_3x_p2_bcdirichlet_ho },
   {"test_fem_parproj_3x_p2_bcperiodic_ho", test_fem_parproj_3x_p2_bcperiodic_ho},
@@ -2336,10 +2353,12 @@ TEST_LIST = {
   {"test_fem_parproj_2x_p1_weighted_dev", test_fem_parproj_2x_p1_weighted_dev},
   {"test_fem_parproj_2x_p1_selfadjoint_dev", test_fem_parproj_2x_p1_selfadjoint_dev},
   {"test_fem_parproj_2x_p1_bcdirichlet_bias_dev", test_fem_parproj_2x_p1_bcdirichlet_bias_dev},
+  {"test_fem_parproj_2x_p1_bcnone_bias_dev", test_fem_parproj_2x_p1_bcnone_bias_dev},
   {"test_fem_parproj_3x_p1_bcnone_dev", test_fem_parproj_3x_p1_bcnone_dev},
   {"test_fem_parproj_3x_p1_bcdirichlet_dev", test_fem_parproj_3x_p1_bcdirichlet_dev},
   {"test_fem_parproj_3x_p1_bcperiodic_dev", test_fem_parproj_3x_p1_bcperiodic_dev},
   {"test_fem_parproj_3x_p1_bcdirichlet_bias_dev", test_fem_parproj_3x_p1_bcdirichlet_bias_dev},
+  {"test_fem_parproj_3x_p1_bcnone_bias_dev", test_fem_parproj_3x_p1_bcnone_bias_dev},
   {"test_fem_parproj_3x_p2_bcnone_dev", test_fem_parproj_3x_p2_bcnone_dev},
   // { "test_fem_parproj_3x_p2_bcdirichlet_dev", test_fem_parproj_3x_p2_bcdirichlet_dev },
   {"test_fem_parproj_3x_p2_bcperiodic_dev", test_fem_parproj_3x_p2_bcperiodic_dev},
