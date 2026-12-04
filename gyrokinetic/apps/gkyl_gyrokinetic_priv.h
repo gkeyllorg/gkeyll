@@ -1117,7 +1117,6 @@ struct gk_positivity {
   bool write_diagnostics; // Whether to output diagnostics.
 
   struct gkyl_array *delta_f; // Owned delta-f buffer when positivity diagnostics are enabled.
-  struct gkyl_array *fbuffer_ptr; // Delta-f storage: delta_f or transient caller buffer.
   struct gkyl_array *delta_m0; // Number density of the positivity shift.
   struct gkyl_positivity_shift_gyrokinetic *shift_op_gk;
   struct gkyl_array *delta_m0s_tot; // Density of total positivity shift (like-species).
@@ -1133,7 +1132,7 @@ struct gk_positivity {
   // Methods chosen at runtime.
   void (*apply_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_positivity *pos,
-    struct gkyl_array *fbuffer, struct gkyl_array *fout
+    struct gkyl_array *fout
   );
   void (*deltaf_moms_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_positivity *pos
@@ -2560,12 +2559,11 @@ int gk_species_positivity_num_species_in_quasineut(gkyl_gyrokinetic_app *app);
  * @param app Gyrokinetic app object.
  * @param gks Species object.
  * @param pos Positivity object.
- * @param fbuffer Buffer array where delta f will be held.
  * @param fout State array to apply the positivity operation to.
  */
 void gk_species_positivity_apply(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_positivity *pos,
-  struct gkyl_array *fbuffer, struct gkyl_array *fout
+  struct gkyl_array *fout
 );
 
 /**

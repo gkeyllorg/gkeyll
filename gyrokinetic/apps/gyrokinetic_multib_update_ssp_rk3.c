@@ -255,7 +255,7 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
             for (int c = 0; c < app->num_species_char; ++c) {
               int i = app->species_idx_char[c];
               struct gk_species *gks = &sbapp->species[i];
-              gk_species_positivity_apply(sbapp, gks, &gks->positivity, gks->fstates[2], gks->f);
+              gk_species_positivity_apply(sbapp, gks, &gks->positivity, gks->f);
             }
           }
 

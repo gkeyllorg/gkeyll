@@ -128,9 +128,7 @@ gyrokinetic_step_ssp_rk3(
           for (int c = 0; c < app->num_species_char; ++c) {
             int i = app->species_idx_char[c];
             struct gk_species *gks = &app->species[i];
-            gk_species_positivity_apply(
-              app, gks, &gks->positivity, gks->fstates[idx_buffer], gks->fstates[idx_out]
-            );
+            gk_species_positivity_apply(app, gks, &gks->positivity, gks->fstates[idx_out]);
           }
 
           gyrokinetic_tinteg_ops_bind(app, idx_in, idx_out, fdot_args);

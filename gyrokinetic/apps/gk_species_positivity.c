@@ -28,7 +28,7 @@ gks_pos_deltaf_moms_calc(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_positivity *pos
 )
 {
-  gk_species_moment_calc(app, &pos->moms, gks->local, app->local, pos->fbuffer_ptr);
+  gk_species_moment_calc(app, &pos->moms, gks->local, app->local, pos->delta_f);
 
   // Rescale moment by inverse of Jacobian if needed.
   gk_species_moment_diag_jacobgeo_div(app, &pos->moms, pos->moms.marr, pos->moms.marr);
@@ -66,7 +66,7 @@ gks_pos_write_diags_enabled(
     gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
   struct timespec wst = gkyl_wall_clock();
-  // We placed the change in f in fbuffer_ptr.
+  // We placed the change in f in delta_f.
   pos->deltaf_moms_func(app, gks, pos);
   app->stat.species_diag_calc_tm += gkyl_time_diff_now_sec(wst);
   app->stat.n_mom += 1;
@@ -109,7 +109,7 @@ gks_pos_deltaf_integ_moms_calc(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_positivity *pos
 )
 {
-  gk_species_moment_calc(app, &pos->integ_moms, gks->local, app->local, pos->fbuffer_ptr);
+  gk_species_moment_calc(app, &pos->integ_moms, gks->local, app->local, pos->delta_f);
 }
 
 static void
@@ -131,7 +131,7 @@ gks_pos_calc_integrated_diags_enabled(
   int num_mom = pos->integ_moms.num_mom;
   double avals_global[num_mom];
 
-  // The change in f after the positivity operation is stored in fbuffer_ptr.
+  // The change in f after the positivity operation is stored in delta_f.
   pos->deltaf_integ_moms_func(app, gks, pos);
   app->stat.n_mom += 1;
 
@@ -215,7 +215,7 @@ gks_pos_write_integrated_diags_enabled(
 void
 gks_pos_apply_disabled(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_positivity *pos,
-  struct gkyl_array *fbuffer, struct gkyl_array *fout
+  struct gkyl_array *fout
 )
 {
   // Do nothing.
@@ -224,13 +224,14 @@ gks_pos_apply_disabled(
 void
 gks_pos_apply_enabled(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_positivity *pos,
-  struct gkyl_array *fbuffer, struct gkyl_array *fout
+  struct gkyl_array *fout
 )
 {
   struct timespec wtm = gkyl_wall_clock();
-  // Copy f so we can calculate the moments of delta f later.
-  pos->fbuffer_ptr = pos->write_diagnostics ? pos->delta_f : fbuffer;
-  gkyl_array_set(pos->fbuffer_ptr, -1.0, fout);
+  // Save the distribution only when its positivity change will be diagnosed.
+  if (pos->write_diagnostics) {
+    gkyl_array_set(pos->delta_f, -1.0, fout);
+  }
 
   // Shift each species.
   gkyl_positivity_shift_gyrokinetic_advance(
@@ -238,12 +239,8 @@ gks_pos_apply_enabled(
   );
 
   // Quasineutrality completes delta f after its correction; otherwise finish it here.
-  if (!app->post_positivity_quasineut || !pos->quasineut_rescale) {
-    if (pos->write_diagnostics) {
-      gkyl_array_accumulate(pos->fbuffer_ptr, 1.0, fout);
-    } else {
-      pos->fbuffer_ptr = NULL;
-    }
+  if (pos->write_diagnostics && (!app->post_positivity_quasineut || !pos->quasineut_rescale)) {
+    gkyl_array_accumulate(pos->delta_f, 1.0, fout);
   }
   app->stat.species_pos_shift_tm += gkyl_time_diff_now_sec(wtm);
 }
@@ -262,7 +259,7 @@ gk_species_positivity_init(
   pos->calc_integrated_diags_func = gks_pos_calc_integrated_diags_disabled;
   pos->write_integrated_diags_func = gks_pos_write_integrated_diags_disabled;
 
-  pos->delta_f = pos->fbuffer_ptr = NULL;
+  pos->delta_f = NULL;
   if (pos->type) {
     pos->delta_m0 = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
 
@@ -277,7 +274,6 @@ gk_species_positivity_init(
 
     if (pos->write_diagnostics) {
       pos->delta_f = gkyl_array_clear(mkarr(app->use_gpu, gks->f->ncomp, gks->f->size), 0.0);
-      pos->fbuffer_ptr = pos->delta_f;
       // Allocate data for diagnostic moments.
       gk_species_moment_init(
         app, gks, &pos->moms, GKYL_F_MOMENT_M0M1M2PARM2PERP, GKYL_F_MOMENT_WEIGHT_NONE, false
@@ -319,10 +315,10 @@ gk_species_positivity_init(
 void
 gk_species_positivity_apply(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_positivity *pos,
-  struct gkyl_array *fbuffer, struct gkyl_array *fout
+  struct gkyl_array *fout
 )
 {
-  pos->apply_func(app, gks, pos, fbuffer, fout);
+  pos->apply_func(app, gks, pos, fout);
 }
 
 void

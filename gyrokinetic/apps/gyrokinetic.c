@@ -1266,9 +1266,8 @@ gyrokinetic_post_positivity_quasineut_enabled(gkyl_gyrokinetic_app *app, struct 
         pos->delta_m0r_tot, gks->m0.marr, fout[i]
       );
 
-      gkyl_array_accumulate(pos->fbuffer_ptr, 1.0, fout[i]);
-      if (!pos->write_diagnostics) {
-        pos->fbuffer_ptr = NULL;
+      if (pos->write_diagnostics) {
+        gkyl_array_accumulate(pos->delta_f, 1.0, fout[i]);
       }
     }
   }
