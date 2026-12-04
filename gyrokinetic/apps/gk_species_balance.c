@@ -57,6 +57,16 @@ gk_species_balance_owns_boundary(gkyl_gyrokinetic_app *app, int dir, enum gkyl_e
   return owns;
 }
 
+// Whether the boundary at (dir, edge) is open, i.e. not periodic, zero-flux or twist-shift.
+static bool
+gk_species_balance_is_open(const struct gk_species *gks, int dir, enum gkyl_edge_loc edge)
+{
+  enum gkyl_gyrokinetic_bc_type type = edge == GKYL_LOWER_EDGE ? gks->lower_bc[dir].type :
+                                                                 gks->upper_bc[dir].type;
+  return gks->bc_is_np[dir] && type != GKYL_BC_GK_SPECIES_ZERO_FLUX &&
+         type != GKYL_BC_GK_SPECIES_TWISTSHIFT;
+}
+
 // Component comp of the last value appended to an integrated diagnostic, which
 // must have been computed at time tm.
 static double
@@ -82,10 +92,11 @@ gk_species_balance_getlast_integ_mom(
 // Total flux of the quantity balanced by diagnostic d through the boundaries.
 static double
 gk_species_balance_bflux_tot(
-  gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gk_species_balance *gksbal,
-  int d, double tm
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_balance *gksbal, int d,
+  double tm
 )
 {
+  struct gk_boundary_fluxes *bflux = &gks->bflux;
   int bm = -1;
   for (int m = 0; m < bflux->num_calc_integ_moms; m++) {
     enum gkyl_distribution_moments type = bflux->moms_op[bflux->calc_integ_mom_idx[m]].type;
@@ -98,9 +109,10 @@ gk_species_balance_bflux_tot(
 
   double bflux_tot_local = 0.0, bflux_tot = 0.0;
   for (int b = 0; b < bflux->num_boundaries; ++b) {
-    // The closed boundaries are not in the balance.
-    if (!bflux->boundaries_closed[b] &&
-        gk_species_balance_owns_boundary(app, bflux->boundaries_dir[b], bflux->boundaries_edge[b])) {
+    int dir = bflux->boundaries_dir[b];
+    enum gkyl_edge_loc edge = bflux->boundaries_edge[b];
+    if (gk_species_balance_is_open(gks, dir, edge) &&
+        gk_species_balance_owns_boundary(app, dir, edge)) {
       bflux_tot_local += gk_species_balance_getlast(
         bflux->intmom[b * bflux->num_calc_integ_moms + bm], tm,
         gksbal->integ_comp[GK_SPECIES_BALANCE_TERM_BFLUX][d]
@@ -151,7 +163,7 @@ gk_species_balance_calc_diag(
 
     // Total flux through the boundaries.
     double bflux_tot = gksbal->has_term[GK_SPECIES_BALANCE_TERM_BFLUX] ?
-                         gk_species_balance_bflux_tot(app, &gks->bflux, gksbal, d, tm) :
+                         gk_species_balance_bflux_tot(app, gks, gksbal, d, tm) :
                          0.0;
 
     // Quantity gained/lost in the last step, also relative to mom.
@@ -257,19 +269,16 @@ gk_species_balance_pre_init(
   if (gks->is_fluid) {
     return; // Fluid species have no boundary transport.
   }
-  // Boundaries with a boundary flux (same as in gk_species_bflux_init).
   for (int d = 0; d < app->cdim; ++d) {
-    enum gkyl_gyrokinetic_bc_type bc_types[] = {gks->lower_bc[d].type, gks->upper_bc[d].type};
-    for (int e = 0; e < 2; ++e) {
-      if (gks->bc_is_np[d] && bc_types[e] != GKYL_BC_GK_SPECIES_ZERO_FLUX &&
-          bc_types[e] != GKYL_BC_GK_SPECIES_TWISTSHIFT) {
-        gksbal->has_term[GK_SPECIES_BALANCE_TERM_BFLUX] = true;
-      }
+    if (gk_species_balance_is_open(gks, d, GKYL_LOWER_EDGE) ||
+        gk_species_balance_is_open(gks, d, GKYL_UPPER_EDGE)) {
+      gksbal->has_term[GK_SPECIES_BALANCE_TERM_BFLUX] = true;
     }
   }
 
-  // Turn on the integrated bflux diagnostics, with the balanced quantities.
-  // The bflux appends the additional moments to those requested.
+  // Turn on the integrated bflux diagnostics of all boundaries (not only the open
+  // ones), with the balanced quantities. The bflux appends the additional moments
+  // to those requested.
   const struct gkyl_phase_diagnostics_inp *bflux_diags = &info->boundary_flux_diagnostics;
   int num_moms = 0;
   enum gkyl_distribution_moments moms[GKYL_F_MOMENT_COUNT];

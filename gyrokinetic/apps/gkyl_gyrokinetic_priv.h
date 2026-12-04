@@ -607,16 +607,17 @@ enum gkyl_species_bflux_type {
 };
 
 #define BFLUX_MAX_MOM_NAMES 12
-// An open and a closed boundary per edge at most.
-#define BFLUX_MAX_BOUNDARIES (4 * GKYL_MAX_CDIM)
+// Also the core parts of the parallel boundaries (has_LCFS).
+#define BFLUX_MAX_BOUNDARIES (2 * GKYL_MAX_CDIM + 2)
 
 struct gk_boundary_fluxes {
   bool allocated_solver, allocated_moms, allocated_diags;
   // Objects used to compute boundary fluxes.
   int num_boundaries; // Number of boundaries to compute bfluxes at.
+  int num_calc_boundaries; // Also counts the core parts, after the boundaries.
+  int boundaries_core_idx[2 * GKYL_MAX_CDIM]; // Index of the core part, or -1.
   int boundaries_dir[BFLUX_MAX_BOUNDARIES]; // Direction of bflux boundaries.
   enum gkyl_edge_loc boundaries_edge[BFLUX_MAX_BOUNDARIES]; // Edge of bflux boundaries.
-  bool boundaries_closed[BFLUX_MAX_BOUNDARIES]; // Periodic or twist-shift boundary.
   struct gkyl_range
     *boundaries_conf_skin[BFLUX_MAX_BOUNDARIES]; // Conf-space ghost range of boundaries.
   struct gkyl_range
@@ -626,7 +627,7 @@ struct gk_boundary_fluxes {
   struct gkyl_range
     *boundaries_phase_ghost[BFLUX_MAX_BOUNDARIES]; // Phase-space ghost range of boundaries.
   struct gkyl_range *boundaries_phase_ghost_nosub; // Not a sub range of local_ext.
-  struct gkyl_range *boundaries_conf_skin_fullx[BFLUX_MAX_BOUNDARIES]; // Whole x range (for IWL).
+  struct gkyl_range *boundaries_conf_skin_fullx[2 * GKYL_MAX_CDIM]; // Whole x range (for IWL).
   int num_eqns; // Number of equations with boundary fluxes.
   const struct gkyl_dg_eqn **eqns; // Array of equation objects with boundary fluxes.
   gkyl_boundary_flux *flux_slvr[BFLUX_MAX_BOUNDARIES]; // boundary flux solver
@@ -651,10 +652,11 @@ struct gk_boundary_fluxes {
     surf_local_ext[GKYL_MAX_CDIM]; // local, local-ext surface ranges.
   struct gkyl_rect_grid grid_surf[GKYL_MAX_CDIM]; // Surface grid.
   struct gkyl_array **mom_surf, **mom_surf_ho; // Moments on the surface.
+  struct gkyl_array **mom_sol_core; // Moments with SOL and core components (has_LCFS).
   struct gkyl_array_integrate **integ_op; // Operator that integrates over volume.
   double *integ_moms_local, *integ_moms_global; // Integrated moments in this time step.
   gkyl_dynvec *intmom; // Integrated moments of the boundary fluxes.
-  bool is_first_intmom_write_call[BFLUX_MAX_BOUNDARIES]; // Flag 1st writing of blux_intmom.
+  bool is_first_intmom_write_call[2 * GKYL_MAX_CDIM]; // Flag 1st writing of blux_intmom.
   // Function pointers to various methods.
   void (*bflux_rhs_func)(
     gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, const struct gkyl_array *fin,
