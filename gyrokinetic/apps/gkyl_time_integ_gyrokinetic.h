@@ -9,7 +9,7 @@
  * smom_out. Time stepping advances moment integrals with the same arithmetic as
  * distributions; smom_in holds the input integral state and must not alias rate
  * outputs. Whole steps start with zero integrals; substeps and their retries
- * preserve their initial integrals. Accepted smoms remain in step_moms.f; separate
+ * preserve their initial integrals. Accepted smoms remain in step_moms.fstates[0]; separate
  * step_moms.rate arrays hold their averages over the accepted dt for consumers.
  */
 struct gkyl_gyrokinetic_fdot_args {

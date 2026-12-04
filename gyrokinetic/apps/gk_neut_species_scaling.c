@@ -303,13 +303,13 @@ gk_neut_species_scaling_apply_ic_cross(
   if (sca->type == GKYL_GK_SPECIES_SCALING_RECYCLING_IZ_BALANCE) {
     // Project and store the initial state. Need to re-project so that restarts use this as the state at t=0.
     if (gkns->info.init_from_file.type == 0) {
-      gk_species_projection_calc(app, gkns, &gkns->proj_init, gkns->f1, 0.0);
+      gk_species_projection_calc(app, gkns, &gkns->proj_init, gkns->fstates[1], 0.0);
     }
 
-    gkyl_array_set_offset(sca->Jm0_init, 1.0 / gkns->info.mass, gkns->f1, 0);
+    gkyl_array_set_offset(sca->Jm0_init, 1.0 / gkns->info.mass, gkns->fstates[1], 0);
 
     if (gkns->info.init_from_file.type == 0) {
-      gkyl_array_clear(gkns->f1, 0.0);
+      gkyl_array_clear(gkns->fstates[1], 0.0);
     }
   }
 }

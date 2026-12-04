@@ -622,10 +622,6 @@ gk_species_init_static(
   struct gkyl_gk *gk_app_inp, struct gkyl_gyrokinetic_app *app, struct gk_species *gks
 )
 {
-  // Allocate distribution function arrays.
-  gks->f1 = gks->f;
-  gks->fnew = gks->f;
-
   // Set function pointers.
   gks->rhs_cfl_func = gk_species_rhs_cfl_static;
   gks->rhs_func = gk_species_rhs_static;
@@ -948,6 +944,7 @@ void
 gk_species_release(const gkyl_gyrokinetic_app *app, const struct gk_species *gks)
 {
   gks->release_species_func(app, gks);
+  gyrokinetic_tint_ops_release_species(gks);
 }
 
 void

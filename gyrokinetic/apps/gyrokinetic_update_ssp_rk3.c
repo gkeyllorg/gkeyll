@@ -29,10 +29,10 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
         for (int i = 0; i < app->num_species; ++i) {
           struct gk_species *gks = &app->species[i];
           fin[i] = gks->f;
-          fout[i] = gks->f1;
+          fout[i] = gks->fstates[1];
           // Stepped moments.
-          smom_in[i] = gks->step_moms.f;
-          smom_out[i] = gks->step_moms.f1;
+          smom_in[i] = gks->step_moms.fstates[0];
+          smom_out[i] = gks->step_moms.fstates[1];
         }
 
         gyrokinetic_tint_ops_forward_euler(
@@ -51,11 +51,11 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
       case SSPRK_3_3_STAGE_1:
         for (int i = 0; i < app->num_species; ++i) {
           struct gk_species *gks = &app->species[i];
-          fin[i] = gks->f1;
-          fout[i] = gks->fnew;
+          fin[i] = gks->fstates[1];
+          fout[i] = gks->fstates[2];
           // Stepped moments.
-          smom_in[i] = gks->step_moms.f1;
-          smom_out[i] = gks->step_moms.fnew;
+          smom_in[i] = gks->step_moms.fstates[1];
+          smom_out[i] = gks->step_moms.fstates[2];
         }
 
         gyrokinetic_tint_ops_forward_euler(
@@ -67,7 +67,7 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
           for (int i = 0; i < app->num_species; ++i) {
             struct gk_species *gks = &app->species[i];
             fin[i] = gks->f;
-            smom_in[i] = gks->step_moms.f;
+            smom_in[i] = gks->step_moms.fstates[0];
           }
           gyrokinetic_calc_field(app, tcurr, fin);
 
@@ -85,11 +85,11 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
           for (int i = 0; i < app->num_species; ++i) {
             struct gk_species *gks = &app->species[i];
             gk_species_combine(
-              gks, gks->f1, 3.0 / 4.0, gks->f, 1.0 / 4.0, gks->fnew, &gks->local_ext
+              gks, gks->fstates[1], 3.0 / 4.0, gks->f, 1.0 / 4.0, gks->fstates[2], &gks->local_ext
             );
             gk_stepped_moms_combine(
-              &gks->step_moms, gks->step_moms.f1, 3.0 / 4.0, gks->step_moms.f, 1.0 / 4.0,
-              gks->step_moms.fnew
+              &gks->step_moms, gks->step_moms.fstates[1], 3.0 / 4.0, gks->step_moms.fstates[0],
+              1.0 / 4.0, gks->step_moms.fstates[2]
             );
           }
           app->stat.time_stepper_arithmetic_tm += gkyl_time_diff_now_sec(wst);
@@ -97,8 +97,8 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
           // Compute the fields and apply BCs.
           for (int i = 0; i < app->num_species; ++i) {
             struct gk_species *gks = &app->species[i];
-            fout[i] = gks->f1;
-            smom_out[i] = gks->step_moms.f1;
+            fout[i] = gks->fstates[1];
+            smom_out[i] = gks->step_moms.fstates[1];
           }
           gyrokinetic_calc_field_and_apply_bc(app, tcurr + dt / 2, fout);
 
@@ -109,11 +109,11 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
       case SSPRK_3_3_STAGE_2:
         for (int i = 0; i < app->num_species; ++i) {
           struct gk_species *gks = &app->species[i];
-          fin[i] = gks->f1;
-          fout[i] = gks->fnew;
+          fin[i] = gks->fstates[1];
+          fout[i] = gks->fstates[2];
           // Stepped moments.
-          smom_in[i] = gks->step_moms.f1;
-          smom_out[i] = gks->step_moms.fnew;
+          smom_in[i] = gks->step_moms.fstates[1];
+          smom_out[i] = gks->step_moms.fstates[2];
         }
 
         gyrokinetic_tint_ops_forward_euler(
@@ -125,7 +125,7 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
           for (int i = 0; i < app->num_species; ++i) {
             struct gk_species *gks = &app->species[i];
             fin[i] = gks->f;
-            smom_in[i] = gks->step_moms.f;
+            smom_in[i] = gks->step_moms.fstates[0];
           }
           gyrokinetic_calc_field(app, tcurr, fin);
 
@@ -145,15 +145,17 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
             struct gk_species *gks = &app->species[i];
             // Step f.
             gk_species_combine(
-              gks, gks->f1, 1.0 / 3.0, gks->f, 2.0 / 3.0, gks->fnew, &gks->local_ext
+              gks, gks->fstates[1], 1.0 / 3.0, gks->f, 2.0 / 3.0, gks->fstates[2], &gks->local_ext
             );
-            gk_species_copy_range(gks, gks->f, gks->f1, &gks->local_ext);
+            gk_species_copy_range(gks, gks->f, gks->fstates[1], &gks->local_ext);
             // Step moment integrals with the same RK combination as f.
             gk_stepped_moms_combine(
-              &gks->step_moms, gks->step_moms.f1, 1.0 / 3.0, gks->step_moms.f, 2.0 / 3.0,
-              gks->step_moms.fnew
+              &gks->step_moms, gks->step_moms.fstates[1], 1.0 / 3.0, gks->step_moms.fstates[0],
+              2.0 / 3.0, gks->step_moms.fstates[2]
             );
-            gk_stepped_moms_copy(&gks->step_moms, gks->step_moms.f, gks->step_moms.f1);
+            gk_stepped_moms_copy(
+              &gks->step_moms, gks->step_moms.fstates[0], gks->step_moms.fstates[1]
+            );
           }
 
           app->stat.time_stepper_arithmetic_tm += gkyl_time_diff_now_sec(wst);
@@ -162,13 +164,13 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
           for (int c = 0; c < app->num_species_char; ++c) {
             int i = app->species_idx_char[c];
             struct gk_species *gks = &app->species[i];
-            gk_species_positivity_apply(app, gks, &gks->positivity, gks->fnew, gks->f);
+            gk_species_positivity_apply(app, gks, &gks->positivity, gks->fstates[2], gks->f);
           }
 
           for (int i = 0; i < app->num_species; ++i) {
             struct gk_species *gks = &app->species[i];
             fout[i] = gks->f;
-            smom_out[i] = gks->step_moms.f;
+            smom_out[i] = gks->step_moms.fstates[0];
           }
 
           // Enforce quasineutrality of the positivity shifts.

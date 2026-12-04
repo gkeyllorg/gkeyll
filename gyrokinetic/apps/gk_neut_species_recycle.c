@@ -243,8 +243,9 @@ gk_neut_species_recycle_init(
   struct gk_proj proj_unit_maxwellian;
   gk_neut_species_projection_init(app, gkns, recyc_proj_inp, &proj_unit_maxwellian);
   // The ghost must be empty so the boundary flux below only has the skin'gkns outflow.
-  gkyl_array_clear(gkns->f1, 0.0);
-  gk_species_projection_calc(app, gkns, &proj_unit_maxwellian, gkns->f1, 0.0); // Temporarily use f1.
+  struct gkyl_array *f_buffer =
+    gkyl_array_clear(mkarr(app->use_gpu, gkns->f->ncomp, gkns->f->size), 0.0);
+  gk_species_projection_calc(app, gkns, &proj_unit_maxwellian, f_buffer, 0.0);
 
   // Calculate flux associated with unit Maxwellian projected in f0.
   int num_eqns = 0;
@@ -275,14 +276,14 @@ gk_neut_species_recycle_init(
   // scratch here; it is cleared at the start of every RHS evaluation).
   gkyl_dg_vlasov_conf_flux_surf_advance(
     gkns->collisionless.calc_conf_flux, &app->local, &gkns->local, &gkns->local_ext,
-    gkns->conf_poisson_tensor_surf, gkns->hamil, gkns->f1, gkns->cflrate,
+    gkns->conf_poisson_tensor_surf, gkns->hamil, f_buffer, gkns->cflrate,
     gkns->collisionless.conf_flux_surf
   );
-  gkyl_boundary_flux_advance(recyc->f0_flux_slvr, gkns->f1, gkns->f1);
+  gkyl_boundary_flux_advance(recyc->f0_flux_slvr, f_buffer, f_buffer);
   recyc->unit_phase_flux_neut =
     mkarr(app->use_gpu, gkns->basis.num_basis, recyc->emit_buff_r.volume);
   gkyl_array_copy_range_to_range(
-    recyc->unit_phase_flux_neut, gkns->f1, &recyc->emit_buff_r, recyc->emit_ghost_r
+    recyc->unit_phase_flux_neut, f_buffer, &recyc->emit_buff_r, recyc->emit_ghost_r
   );
 
   recyc->write_flux_func = gk_neut_species_recycle_write_flux_disabled;
@@ -290,8 +291,8 @@ gk_neut_species_recycle_init(
     recyc->write_flux_func = gk_neut_species_recycle_write_flux_enabled;
   }
 
-  gkyl_bc_basic_buffer_fixed_func(bc_basic_op, recyc->bc_buffer, gkns->f1);
-  gkyl_array_clear(gkns->f1, 0.0);
+  gkyl_bc_basic_buffer_fixed_func(bc_basic_op, recyc->bc_buffer, f_buffer);
+  gkyl_array_release(f_buffer);
 
   gkyl_bc_basic_release(bc_basic_op);
   gk_species_projection_release(app, &proj_unit_maxwellian);

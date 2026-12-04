@@ -68,8 +68,6 @@ gk_neut_species_kinetic_release_dynamic(
   gkyl_array_release(gkns->bc_buffer_lo_fixed);
   gkyl_array_release(gkns->bc_buffer_up_fixed);
 
-  gkyl_array_release(gkns->f1);
-  gkyl_array_release(gkns->fnew);
   gkyl_array_release(gkns->cflrate);
   for (int m = 0; m < GKYL_TIME_STEPPING_TYPE_COUNT; ++m) {
     if (gkns->cflrate_method[m]) {
@@ -112,7 +110,6 @@ gk_neut_species_kinetic_release(const gkyl_gyrokinetic_app *app, const struct gk
   gkyl_msgpack_map_elem_release(gkns->io_meta_conf_len, gkns->io_meta_conf);
   gkyl_msgpack_map_elem_release(gkns->io_meta_phase_len, gkns->io_meta_phase);
 
-  gkyl_array_release(gkns->f);
   if (gkns->info.init_from_file.type == 0) {
     gk_species_projection_release(app, &gkns->proj_init);
   }
@@ -138,7 +135,7 @@ gk_neut_species_kinetic_release(const gkyl_gyrokinetic_app *app, const struct gk
 
   // Free boundary flux memory.
   gk_neut_species_bflux_release(app, gkns, &gkns->bflux);
-  gk_stepped_moms_release_view(&gkns->step_moms);
+  gk_stepped_moms_release_window(&gkns->step_moms);
 
   gk_species_lte_release(app, &gkns->lte);
 
@@ -170,10 +167,6 @@ gk_neut_species_kinetic_init_dynamic(
 {
   int cdim = app->cdim, vdim = gkns->info.vdim;
   int pdim = cdim + vdim;
-
-  // allocate additional distribution function arrays for time stepping
-  gkns->f1 = mkarr(app->use_gpu, gkns->basis.num_basis, gkns->local_ext.volume);
-  gkns->fnew = mkarr(app->use_gpu, gkns->basis.num_basis, gkns->local_ext.volume);
 
   // Allocate cflrate (scalar array).
   gkns->cflrate = mkarr(app->use_gpu, 1, gkns->local_ext.volume);
@@ -226,11 +219,12 @@ gk_neut_species_kinetic_init_dynamic(
 
       if (gkns->lower_bc[d].type == GKYL_BC_GK_SPECIES_FIXED_FUNC) {
         // Fill the buffer used for BCs.
+        struct gkyl_array *f_buffer = mkarr(app->use_gpu, gkns->f->ncomp, gkns->f->size);
         struct gk_proj gk_proj_bc_lo;
         gk_neut_species_projection_init(app, gkns, gkns->lower_bc[d].projection, &gk_proj_bc_lo);
-        gk_species_projection_calc(app, gkns, &gk_proj_bc_lo, gkns->f1, 0.0); // Temporarily use f1.
-        gkyl_bc_basic_buffer_fixed_func(gkns->bc_lo_neut[d], gkns->bc_buffer_lo_fixed, gkns->f1);
-        gkyl_array_clear(gkns->f1, 0.0);
+        gk_species_projection_calc(app, gkns, &gk_proj_bc_lo, f_buffer, 0.0);
+        gkyl_bc_basic_buffer_fixed_func(gkns->bc_lo_neut[d], gkns->bc_buffer_lo_fixed, f_buffer);
+        gkyl_array_release(f_buffer);
         gk_species_projection_release(app, &gk_proj_bc_lo);
       }
     }
@@ -255,11 +249,12 @@ gk_neut_species_kinetic_init_dynamic(
 
       if (gkns->upper_bc[d].type == GKYL_BC_GK_SPECIES_FIXED_FUNC) {
         // Fill the buffer used for BCs.
+        struct gkyl_array *f_buffer = mkarr(app->use_gpu, gkns->f->ncomp, gkns->f->size);
         struct gk_proj gk_proj_bc_up;
         gk_neut_species_projection_init(app, gkns, gkns->upper_bc[d].projection, &gk_proj_bc_up);
-        gk_species_projection_calc(app, gkns, &gk_proj_bc_up, gkns->f1, 0.0); // Temporarily use f1.
-        gkyl_bc_basic_buffer_fixed_func(gkns->bc_up_neut[d], gkns->bc_buffer_up_fixed, gkns->f1);
-        gkyl_array_clear(gkns->f1, 0.0);
+        gk_species_projection_calc(app, gkns, &gk_proj_bc_up, f_buffer, 0.0);
+        gkyl_bc_basic_buffer_fixed_func(gkns->bc_up_neut[d], gkns->bc_buffer_up_fixed, f_buffer);
+        gkyl_array_release(f_buffer);
         gk_species_projection_release(app, &gk_proj_bc_up);
       }
     }
@@ -286,10 +281,6 @@ gk_neut_species_kinetic_init_static(
   struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_species *gkns
 )
 {
-  // Set pointers for RK methods.
-  gkns->f1 = gkns->f;
-  gkns->fnew = gkns->f;
-
   // Set function pointers
   gkns->rhs_cfl_func = gk_species_rhs_cfl_static;
   gkns->rhs_func = gk_species_rhs_static;
@@ -933,7 +924,6 @@ gk_neut_species_kinetic_init(
   gk_neut_species_balance_pre_init(app, gkns, &gkns->gksbal, &bflux_type, &add_bflux_moms_inp);
   // Introduce new moments into moms_inp if needed.
   gk_neut_species_bflux_init(app, gkns, &gkns->bflux, bflux_type, add_bflux_moms_inp);
-  gkns->bflux.step_moms_idx = gk_stepped_moms_append_refs(&gkns->step_moms, &gkns->bflux.step_moms);
 
   // Initialize a Maxwellian/LTE (local thermodynamic equilibrium) projection routine
   // Projection routine optionally corrects all the Maxwellian/LTE moments

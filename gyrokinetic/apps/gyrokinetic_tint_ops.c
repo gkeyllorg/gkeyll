@@ -1,6 +1,66 @@
 // Collections of operations common in time steppers.
 #include <gkyl_gyrokinetic_priv.h>
 
+void
+gyrokinetic_tint_ops_release_species(const struct gk_species *species)
+{
+  for (int fsi = 0; fsi < species->num_fstates; ++fsi) {
+    gkyl_array_release(species->fstates[fsi]);
+  }
+  gkyl_free(species->fstates);
+}
+
+// Allocate all fstates and bind aggregate moment windows after method selection.
+static void
+gyrokinetic_tint_ops_alloc(gkyl_gyrokinetic_app *app)
+{
+  // Reserve input and output fstates; current Lie-Trotter substeps reuse buffers.
+  int num_fstates = 2;
+  for (int i = 0; i < app->num_step_methods; ++i) {
+    num_fstates = GKYL_MAX2(num_fstates, 2 + app->step_methods[i]->num_buffers);
+  }
+
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *species = &app->species[i];
+
+    species->num_fstates = num_fstates;
+    species->fstates = gkyl_malloc(num_fstates * sizeof(*species->fstates));
+
+    species->fstates[0] = species->f; // Adopt the existing allocation; f remains an alias.
+    for (int fsi = 1; fsi < num_fstates; ++fsi) {
+      species->fstates[fsi] = species->info.is_static ?
+                                gkyl_array_acquire(species->f) :
+                                mkarr(app->use_gpu, species->f->ncomp, species->f->size);
+    }
+
+    // Preserve moment ordering: boundary fluxes, the species source, then EIRENE sources.
+    struct gk_stepped_moms *owners[2 + GKYL_MAX_SPECIES] = {
+      &species->bflux.step_moms, &species->bgk_src.step_moms
+    };
+
+    int num_owners = 2;
+    species->bflux.step_moms_idx = 0;
+    species->bgk_src.step_moms_idx = species->bflux.step_moms.num;
+    int num_moms = species->bflux.step_moms.num + species->bgk_src.step_moms.num;
+
+    for (int c = 0; c < app->eirene->info.num_coupling_species; ++c) {
+      if (app->eirene->coupling_species[c] == species) {
+        struct gk_source_bgk *src = &app->eirene->bgk_src[c];
+        src->step_moms_idx = num_moms;
+        num_moms += src->step_moms.num;
+        owners[num_owners++] = &src->step_moms;
+      }
+    }
+
+    for (int o = 0; o < num_owners; ++o) {
+      if (owners[o]->num) {
+        gk_stepped_moms_alloc_fstates(owners[o], app->use_gpu, num_fstates);
+      }
+    }
+    gk_stepped_moms_init_window(&species->step_moms, num_fstates, num_owners, owners);
+  }
+}
+
 const struct gk_time_stepper *
 gyrokinetic_tint_ops_get_stepper(enum gkyl_time_stepping_type method)
 {
@@ -9,6 +69,7 @@ gyrokinetic_tint_ops_get_stepper(enum gkyl_time_stepping_type method)
       {
         .eval_type = GK_RHS_EVAL_RATE,
         .can_reduce_dt = true,
+        .num_buffers = 1,
         .step = gyrokinetic_step_ssp_rk3,
         .update = gyrokinetic_update_ssp_rk3,
       },
@@ -16,6 +77,7 @@ gyrokinetic_tint_ops_get_stepper(enum gkyl_time_stepping_type method)
       {
         .eval_type = GK_RHS_EVAL_RATE,
         .can_reduce_dt = true,
+        .num_buffers = 1,
         .step = gyrokinetic_step_ssp_rk2,
         .update = gyrokinetic_update_ssp_rk2,
       },
@@ -114,6 +176,8 @@ gyrokinetic_tint_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinet
   } else {
     app->update_func = app->step_methods[0]->update;
   }
+
+  gyrokinetic_tint_ops_alloc(app);
 }
 
 void
@@ -134,7 +198,7 @@ gyrokinetic_tint_ops_pre_process_step(
   // Start a new whole-step integral without disturbing the previous accepted rates.
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_stepped_moms *sm = &app->species[i].step_moms;
-    gk_stepped_moms_clear(sm, sm->f, 0.0);
+    gk_stepped_moms_clear(sm, sm->fstates[0], 0.0);
   }
 }
 
@@ -212,12 +276,13 @@ gyrokinetic_tint_ops_prepare_substep(
   gkyl_gyrokinetic_app *app, double t_end, double dt, struct gkyl_gyrokinetic_fdot_args *args
 )
 {
-  // Scaling needs this step's averages, but accepted rates remain untouched until finalization.
+  // The completed integral is in fstate index 0; reuse fstate index 1 for scaling averages.
+  // Accepted rates remain untouched until finalization.
   struct gkyl_array **rates[app->num_species];
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_stepped_moms *sm = &app->species[i].step_moms;
-    gk_stepped_moms_set(sm, sm->fnew, 1.0 / dt, args->smom_out[i]);
-    rates[i] = sm->fnew;
+    gk_stepped_moms_set(sm, sm->fstates[1], 1.0 / dt, args->smom_out[i]);
+    rates[i] = sm->fstates[1];
   }
   // Fixed-fraction densities contribute to the field source.
   for (int n = 0; n < app->num_scale_before_field; ++n) {

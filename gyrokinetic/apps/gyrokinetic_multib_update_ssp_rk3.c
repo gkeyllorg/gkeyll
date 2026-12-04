@@ -94,11 +94,11 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
           for (int i = 0; i < ns; ++i) {
             struct gk_species *gks = &sbapp->species[i];
             fin[li + i] = gks->f;
-            fout[li + i] = gks->f1;
+            fout[li + i] = gks->fstates[1];
             // Stepped moments.
-            gk_stepped_moms_clear(&gks->step_moms, gks->step_moms.f, 0.0);
-            smom_in[li + i] = gks->step_moms.f;
-            smom_out[li + i] = gks->step_moms.f1;
+            gk_stepped_moms_clear(&gks->step_moms, gks->step_moms.fstates[0], 0.0);
+            smom_in[li + i] = gks->step_moms.fstates[0];
+            smom_out[li + i] = gks->step_moms.fstates[1];
           }
         }
 
@@ -122,11 +122,11 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
           int li = b * ns;
           for (int i = 0; i < ns; ++i) {
             struct gk_species *gks = &sbapp->species[i];
-            fin[li + i] = gks->f1;
-            fout[li + i] = gks->fnew;
+            fin[li + i] = gks->fstates[1];
+            fout[li + i] = gks->fstates[2];
             // Stepped moments.
-            smom_in[li + i] = gks->step_moms.f1;
-            smom_out[li + i] = gks->step_moms.fnew;
+            smom_in[li + i] = gks->step_moms.fstates[1];
+            smom_out[li + i] = gks->step_moms.fstates[2];
           }
         }
 
@@ -140,7 +140,7 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
             for (int i = 0; i < ns; ++i) {
               struct gk_species *gks = &sbapp->species[i];
               fin[li + i] = gks->f;
-              smom_in[li + i] = gks->step_moms.f;
+              smom_in[li + i] = gks->step_moms.fstates[0];
             }
           }
           gyrokinetic_multib_calc_field(app, tcurr, fin);
@@ -161,11 +161,11 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
             for (int i = 0; i < ns; ++i) {
               struct gk_species *gks = &sbapp->species[i];
               gk_species_combine(
-                gks, gks->f1, 3.0 / 4.0, gks->f, 1.0 / 4.0, gks->fnew, &gks->local_ext
+                gks, gks->fstates[1], 3.0 / 4.0, gks->f, 1.0 / 4.0, gks->fstates[2], &gks->local_ext
               );
               gk_stepped_moms_combine(
-                &gks->step_moms, gks->step_moms.f1, 3.0 / 4.0, gks->step_moms.f, 1.0 / 4.0,
-                gks->step_moms.fnew
+                &gks->step_moms, gks->step_moms.fstates[1], 3.0 / 4.0, gks->step_moms.fstates[0],
+                1.0 / 4.0, gks->step_moms.fstates[2]
               );
             }
           }
@@ -177,8 +177,8 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
             // Compute the fields and apply BCs.
             for (int i = 0; i < ns; ++i) {
               struct gk_species *gks = &sbapp->species[i];
-              fout[li + i] = gks->f1;
-              smom_out[li + i] = gks->step_moms.f1;
+              fout[li + i] = gks->fstates[1];
+              smom_out[li + i] = gks->step_moms.fstates[1];
             }
           }
           gyrokinetic_multib_calc_field_and_apply_bc(app, tcurr + dt / 2, fout);
@@ -193,11 +193,11 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
           int li = b * ns;
           for (int i = 0; i < ns; ++i) {
             struct gk_species *gks = &sbapp->species[i];
-            fin[li + i] = gks->f1;
-            fout[li + i] = gks->fnew;
+            fin[li + i] = gks->fstates[1];
+            fout[li + i] = gks->fstates[2];
             // Stepped moments.
-            smom_in[li + i] = gks->step_moms.f1;
-            smom_out[li + i] = gks->step_moms.fnew;
+            smom_in[li + i] = gks->step_moms.fstates[1];
+            smom_out[li + i] = gks->step_moms.fstates[2];
           }
         }
 
@@ -211,7 +211,7 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
             for (int i = 0; i < ns; ++i) {
               struct gk_species *gks = &sbapp->species[i];
               fin[li + i] = gks->f;
-              smom_in[li + i] = gks->step_moms.f;
+              smom_in[li + i] = gks->step_moms.fstates[0];
             }
           }
           gyrokinetic_multib_calc_field(app, tcurr, fin);
@@ -234,15 +234,17 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
               struct gk_species *gks = &sbapp->species[i];
               // Step f.
               gk_species_combine(
-                gks, gks->f1, 1.0 / 3.0, gks->f, 2.0 / 3.0, gks->fnew, &gks->local_ext
+                gks, gks->fstates[1], 1.0 / 3.0, gks->f, 2.0 / 3.0, gks->fstates[2], &gks->local_ext
               );
-              gk_species_copy_range(gks, gks->f, gks->f1, &gks->local_ext);
+              gk_species_copy_range(gks, gks->f, gks->fstates[1], &gks->local_ext);
               // Step moment integrals with the same RK combination as f.
               gk_stepped_moms_combine(
-                &gks->step_moms, gks->step_moms.f1, 1.0 / 3.0, gks->step_moms.f, 2.0 / 3.0,
-                gks->step_moms.fnew
+                &gks->step_moms, gks->step_moms.fstates[1], 1.0 / 3.0, gks->step_moms.fstates[0],
+                2.0 / 3.0, gks->step_moms.fstates[2]
               );
-              gk_stepped_moms_copy(&gks->step_moms, gks->step_moms.f, gks->step_moms.f1);
+              gk_stepped_moms_copy(
+                &gks->step_moms, gks->step_moms.fstates[0], gks->step_moms.fstates[1]
+              );
             }
           }
           app->stat.time_stepper_arithmetic_tm += gkyl_time_diff_now_sec(wst);
@@ -253,7 +255,7 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
             for (int c = 0; c < app->num_species_char; ++c) {
               int i = app->species_idx_char[c];
               struct gk_species *gks = &sbapp->species[i];
-              gk_species_positivity_apply(sbapp, gks, &gks->positivity, gks->fnew, gks->f);
+              gk_species_positivity_apply(sbapp, gks, &gks->positivity, gks->fstates[2], gks->f);
             }
           }
 
@@ -263,7 +265,7 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
             for (int i = 0; i < ns; ++i) {
               struct gk_species *gks = &sbapp->species[i];
               fout[li + i] = sbapp->fdot_args.fout[i] = gks->f;
-              smom_out[li + i] = sbapp->fdot_args.smom_out[i] = gks->step_moms.f;
+              smom_out[li + i] = sbapp->fdot_args.smom_out[i] = gks->step_moms.fstates[0];
             }
           }
 

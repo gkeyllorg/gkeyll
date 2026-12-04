@@ -1603,15 +1603,15 @@ gkyl_gyrokinetic_app_apply_ic(gkyl_gyrokinetic_app *app, double t0)
     gk_species_apply_bc(app, &app->species[i], t0, distf[i]);
   }
 
-  // Compute the boundary fluxes (in the ghost cell of f1) as t=0 diagnostics
+  // Compute the boundary fluxes (in the ghost cell of fstate index 1) as t=0 diagnostics
   // and recycling BCs need them. The surface fluxes use the ghost cells of f.
   for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
     int i = app->species_idx_char[i_char];
     struct gk_species *gks = &app->species[i];
     gks->gyroaverage(app, gks, app->field->phi_smooth, gks->gyro_phi);
     gk_species_collisionless_flux(app, gks, &gks->collisionless, distf[i], gks->cflrate);
-    gk_species_bflux_rhs(app, &gks->bflux, distf[i], gks->f1);
-    gk_species_bflux_calc_moms(app, &gks->bflux, gks->f1, bflux[i]);
+    gk_species_bflux_rhs(app, &gks->bflux, distf[i], gks->fstates[1]);
+    gk_species_bflux_calc_moms(app, &gks->bflux, gks->fstates[1], bflux[i]);
   }
 
   for (int i_neut = 0; i_neut < app->num_species_neut; ++i_neut) {
@@ -4890,15 +4890,15 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
       gk_species_apply_bc(app, &app->species[i], rstat.stime, distf[i]);
     }
 
-    // Compute boundary fluxes (in the ghost cell of f1), for recycling and diagnostics
+    // Compute boundary fluxes (in the ghost cell of fstate index 1), for recycling and diagnostics
     // and adapt the source. The surface fluxes use the ghost cells of f.
     for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
       int i = app->species_idx_char[i_char];
       struct gk_species *gks = &app->species[i];
       gks->gyroaverage(app, gks, app->field->phi_smooth, gks->gyro_phi);
       gk_species_collisionless_flux(app, gks, &gks->collisionless, distf[i], gks->cflrate);
-      gk_species_bflux_rhs(app, &gks->bflux, distf[i], gks->f1);
-      gk_species_bflux_calc_moms(app, &gks->bflux, gks->f1, bflux[i]);
+      gk_species_bflux_rhs(app, &gks->bflux, distf[i], gks->fstates[1]);
+      gk_species_bflux_calc_moms(app, &gks->bflux, gks->fstates[1], bflux[i]);
     }
 
     for (int i_neut = 0; i_neut < app->num_species_neut; ++i_neut) {

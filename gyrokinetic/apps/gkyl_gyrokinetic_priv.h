@@ -215,8 +215,9 @@ struct gk_integ_moms {
 // Arrays stepped in time along with the distribution function of a species.
 struct gk_stepped_moms {
   int num; // Number of arrays.
-  struct gkyl_array **f; // Moment integrals, zeroed at the start of the whole step.
-  struct gkyl_array **f1, **fnew; // Stage rates/integrals; fnew also buffers scaling averages.
+  struct gkyl_array **f; // Persistent moment integrals, shared with fstates[0] after allocation.
+  int num_fstates; // Number of fstates (state/work arrays).
+  struct gkyl_array ***fstates; // Moment integrals indexed by [fsi][moment].
   struct gkyl_array **rate; // Final step-average rates, retained if step fails.
   const struct gkyl_range **range; // Range each array is stepped on.
 };
@@ -241,6 +242,7 @@ enum gk_rhs_eval_type {
 struct gk_time_stepper {
   enum gk_rhs_eval_type eval_type; // Rate convention required by this method.
   bool can_reduce_dt; // Whether the substep may shorten the requested duration.
+  int num_buffers; // Number of work fstates in addition to input and output.
   struct gkyl_update_status (*step)(
     gkyl_gyrokinetic_app *, double tcurr, double dt
   ); // Substep function pointer.
@@ -597,7 +599,7 @@ struct gk_boundary_fluxes {
   struct gkyl_bc_basic_gyrokinetic *gfss_bc_op[2 * GKYL_MAX_CDIM]; // Applies BCs to bmag and phi.
   struct gkyl_array *bc_buffer; // Buffer used by gfss_bc_op;
   struct gk_stepped_moms step_moms; // Owned boundary-flux moments.
-  int step_moms_idx; // Index of the first boundary-flux moment in the species view.
+  int step_moms_idx; // Index of the first boundary-flux moment in the species window.
   struct gk_species_moment *moms_op; // Moments calculator.
   // Objects used for calculating diagnostics.
   int *diag_mom_idx; // Index of each diag mom in the array of calc moms.
@@ -1080,7 +1082,7 @@ struct gk_source_bgk {
   double dt_implicit; // Timestep used by the implicit collisions.
   struct gk_integ_moms integ_moms;
   struct gk_stepped_moms step_moms; // Owned BGK-source moments.
-  int step_moms_idx; // Index of the first integrated moment in the species view.
+  int step_moms_idx; // Index of the first integrated moment in the species window.
   struct gk_species_moment correct_mom_op; // Correction moments.
   gkyl_dynvec vtsq_amp_diag; // Stores vtsq_amplitude for diagnostics.
   bool is_first_diag_dynvec_write_call; // Whether vtsq_amp_diag is being written for the first time.
@@ -1254,7 +1256,9 @@ struct gk_species {
   int io_meta_conf_len; // Number of elements in io_meta_conf.
 
   // Kinetic: distribution. Fluid: model-specific conservative moments on the conf grid.
-  struct gkyl_array *f, *f1, *fnew; // State and time-stepping arrays.
+  int num_fstates; // Number of fstates (state/work arrays).
+  struct gkyl_array **fstates; // Owned references to state/work arrays.
+  struct gkyl_array *f; // Non-owning alias of fstates[0].
   struct gkyl_array *cflrate; // Combined CFL rate in each cell.
   struct gkyl_array *cflrate_method[GKYL_TIME_STEPPING_TYPE_COUNT]; // Active explicit groups.
   struct gk_rhs_operator *rhs_ops[10]; // Enabled species operators, in accumulation order.
@@ -1275,7 +1279,7 @@ struct gk_species {
   struct gk_integ_moms fdot_integ_moms; // Integrated moments of df/dt.
   struct gkyl_array **fdot_mom_old, **fdot_mom_new; // Integrated moments of f_old/dt and f_new/dt.
 
-  // Non-owning view of arrays stepped along with f in other modules.
+  // Non-owning window of arrays stepped along with f in other modules.
   struct gk_stepped_moms step_moms;
 
   struct gk_species_balance gksbal; // Balance computations.
@@ -2178,27 +2182,40 @@ void gk_integ_moms_release(const struct gkyl_gyrokinetic_app *app, const struct 
 /** gk_stepped_moms API */
 
 /**
- * Add a moment slot with zero-initialized integral, stage and accepted-rate arrays.
+ * Bind f to fstate index 0 and allocate the remaining fstates and rates, initially zero.
  *
- * @param sm Stepped moments object.
+ * @param sm Owned moments with f arrays and ranges already initialized.
+ * @param use_gpu Whether to allocate arrays on the GPU.
+ * @param num_fstates Number of fstates required by the selected schedule.
+ */
+void gk_stepped_moms_alloc_fstates(struct gk_stepped_moms *sm, bool use_gpu, int num_fstates);
+
+/**
+ * Allocate a zeroed persistent moment and register its range before allocating fstates.
+ *
+ * @param sm Owned stepped moments, with fstates not yet allocated.
  * @param use_gpu Whether to allocate the array on the GPU.
  * @param ncomp Number of components of the array.
  * @param size Number of cells of the array.
  * @param range Range the array is stepped on.
- * @return Index of the new array in sm->f, sm->f1, sm->fnew and sm->rate.
+ * @return Moment index in each fstate and in the accepted rates.
  */
 int gk_stepped_moms_add(
   struct gk_stepped_moms *sm, bool use_gpu, long ncomp, long size, const struct gkyl_range *range
 );
 
 /**
- * Append references to an owner's stepped arrays to a non-owning view.
+ * Build a non-owning window of allocated owners, preserving their order.
  *
- * @param view Non-owning stepped-moment view.
- * @param owner Stepped moments that own their arrays and ranges.
- * @return Index of the first appended array in the view.
+ * @param win Empty stepped-moment window.
+ * @param num_fstates Number of fstates shared by the owners.
+ * @param num_owners Number of owners to concatenate.
+ * @param owners Moment owners; their arrays must outlive the window.
  */
-int gk_stepped_moms_append_refs(struct gk_stepped_moms *view, const struct gk_stepped_moms *owner);
+void gk_stepped_moms_init_window(
+  struct gk_stepped_moms *win, int num_fstates, int num_owners,
+  struct gk_stepped_moms *const owners[]
+);
 
 /**
  * Clear every stepped array on its own range.
@@ -2279,11 +2296,11 @@ void gk_stepped_moms_copy(
 void gk_stepped_moms_release(const struct gk_stepped_moms *sm);
 
 /**
- * Release only the pointer lists of a non-owning stepped-moment view.
+ * Release only the pointer lists of a non-owning stepped-moment window.
  *
- * @param view Non-owning stepped-moment view.
+ * @param win Non-owning stepped-moment window.
  */
-void gk_stepped_moms_release_view(const struct gk_stepped_moms *view);
+void gk_stepped_moms_release_window(const struct gk_stepped_moms *win);
 
 /** gk_rhs_operator API */
 
@@ -4570,10 +4587,17 @@ void gk_eirene_release(gkyl_gyrokinetic_app *app, struct gk_eirene *eirene);
 const struct gk_time_stepper *gyrokinetic_tint_ops_get_stepper(enum gkyl_time_stepping_type method);
 
 /**
- * Validate the schedule (of time integration methods) and select substep and
- * whole-step function pointers.
+ * Release owned state/work references, including the allocation aliased by f.
  *
- * @param app App with all operator method masks initialized.
+ * @param species Species whose storage is released.
+ */
+void gyrokinetic_tint_ops_release_species(const struct gk_species *species);
+
+/**
+ * Validate the schedule (of time integration methods) and select substep and
+ * whole-step function pointers, then allocate fstates and moment windows.
+ *
+ * @param app App with species, moment owners, EIRENE, and operator method masks initialized.
  * @param inp Requested splitting method and ordered method list.
  */
 void gyrokinetic_tint_ops_init(
@@ -4627,13 +4651,13 @@ void gyrokinetic_tint_ops_prepare_substep_init(gkyl_gyrokinetic_app *app);
 
 /**
  * Enforce fixed-fraction densities, solve the field, scale field-dependent and
- * neutral densities, then apply BCs. Uses moment fnew buffers for temporary
+ * neutral densities, then apply BCs. Uses moment fstate index 1 for temporary
  * average rates, preserving accepted rates and integral outputs.
  *
  * @param app Single-block gyrokinetic app.
  * @param t_end Substep end time for field and boundary data.
  * @param dt Whole-step duration used to convert moment integrals to average rates.
- * @param args Output pointers bound to app-owned f and step_moms.f arrays for all species.
+ * @param args Output pointers bound to app-owned f and step_moms.fstates[0] arrays for all species.
  */
 void gyrokinetic_tint_ops_prepare_substep(
   gkyl_gyrokinetic_app *app, double t_end, double dt, struct gkyl_gyrokinetic_fdot_args *args

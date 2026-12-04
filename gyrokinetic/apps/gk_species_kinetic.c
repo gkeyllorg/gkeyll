@@ -230,8 +230,6 @@ gk_species_kinetic_release_dynamic(const gkyl_gyrokinetic_app *app, const struct
     }
   }
   // Release various arrays and objects for a dynamic species.
-  gkyl_array_release(gks->f1);
-  gkyl_array_release(gks->fnew);
   gkyl_array_release(gks->bc_buffer);
   gkyl_array_release(gks->bc_buffer_lo_fixed);
   gkyl_array_release(gks->bc_buffer_up_fixed);
@@ -319,10 +317,6 @@ gk_species_kinetic_init_dynamic(
     num_ghost[cdim + d] = 0; // No ghost-cells in velocity space.
   }
   gks->dt_omegaH = DBL_MIN;
-
-  // Allocate distribution function arrays.
-  gks->f1 = mkarr(app->use_gpu, gks->basis.num_basis, gks->local_ext.volume);
-  gks->fnew = mkarr(app->use_gpu, gks->basis.num_basis, gks->local_ext.volume);
 
   gks->omega_cfl = gkyl_calloc_hodev(app->use_gpu, 1, sizeof(double));
   gks->m0_max = gkyl_calloc_hodev(app->use_gpu, app->basis.num_basis, sizeof(double));
@@ -461,20 +455,23 @@ gk_species_kinetic_init_dynamic(
 
       if (gks->lower_bc[d].type == GKYL_BC_GK_SPECIES_FIXED_FUNC) {
         // Project distribution desired in the ghost cell.
+        struct gkyl_array *f_buffer = mkarr(app->use_gpu, gks->f->ncomp, gks->f->size);
         struct gk_proj gk_proj_bc_lo;
         gk_species_projection_init(app, gks, gks->lower_bc[d].projection, &gk_proj_bc_lo);
-        gk_species_projection_calc(app, gks, &gk_proj_bc_lo, gks->f1, 0.0); // Temporarily use f1.
+        gk_species_projection_calc(app, gks, &gk_proj_bc_lo, f_buffer, 0.0);
         // Fill ghost cell with the boundary value.
         struct gkyl_bc_basic_gyrokinetic *gfss_bc_op = gkyl_bc_basic_gyrokinetic_new(
           d, GKYL_LOWER_EDGE, GKYL_BC_GK_SPECIES_BOUNDARY_VALUE, gks->basis_on_dev,
           &gks->local_lower_skin[d], &gks->local_lower_ghost[d], gks->f->ncomp, app->cdim,
           app->use_gpu
         );
-        gkyl_bc_basic_gyrokinetic_advance(gfss_bc_op, gks->bc_buffer_lo_fixed, gks->f1);
+        gkyl_bc_basic_gyrokinetic_advance(gfss_bc_op, gks->bc_buffer_lo_fixed, f_buffer);
         gkyl_bc_basic_gyrokinetic_release(gfss_bc_op);
         // Copy ghost range into buffer.
-        gkyl_bc_basic_gyrokinetic_buffer_fixed_func(gks->bc_lo[d], gks->bc_buffer_lo_fixed, gks->f1);
-        gkyl_array_clear(gks->f1, 0.0);
+        gkyl_bc_basic_gyrokinetic_buffer_fixed_func(
+          gks->bc_lo[d], gks->bc_buffer_lo_fixed, f_buffer
+        );
+        gkyl_array_release(f_buffer);
         gk_species_projection_release(app, &gk_proj_bc_lo);
       }
     }
@@ -536,20 +533,23 @@ gk_species_kinetic_init_dynamic(
 
       if (gks->upper_bc[d].type == GKYL_BC_GK_SPECIES_FIXED_FUNC) {
         // Project distribution desired in the ghost cell.
+        struct gkyl_array *f_buffer = mkarr(app->use_gpu, gks->f->ncomp, gks->f->size);
         struct gk_proj gk_proj_bc_up;
         gk_species_projection_init(app, gks, gks->upper_bc[d].projection, &gk_proj_bc_up);
-        gk_species_projection_calc(app, gks, &gk_proj_bc_up, gks->f1, 0.0); // Temporarily use f1.
+        gk_species_projection_calc(app, gks, &gk_proj_bc_up, f_buffer, 0.0);
         // Fill ghost cell with the boundary value.
         struct gkyl_bc_basic_gyrokinetic *gfss_bc_op = gkyl_bc_basic_gyrokinetic_new(
           d, GKYL_UPPER_EDGE, GKYL_BC_GK_SPECIES_BOUNDARY_VALUE, gks->basis_on_dev,
           &gks->local_upper_skin[d], &gks->local_upper_ghost[d], gks->f->ncomp, app->cdim,
           app->use_gpu
         );
-        gkyl_bc_basic_gyrokinetic_advance(gfss_bc_op, gks->bc_buffer_up_fixed, gks->f1);
+        gkyl_bc_basic_gyrokinetic_advance(gfss_bc_op, gks->bc_buffer_up_fixed, f_buffer);
         gkyl_bc_basic_gyrokinetic_release(gfss_bc_op);
         // Copy ghost range into buffer.
-        gkyl_bc_basic_gyrokinetic_buffer_fixed_func(gks->bc_up[d], gks->bc_buffer_up_fixed, gks->f1);
-        gkyl_array_clear(gks->f1, 0.0);
+        gkyl_bc_basic_gyrokinetic_buffer_fixed_func(
+          gks->bc_up[d], gks->bc_buffer_up_fixed, f_buffer
+        );
+        gkyl_array_release(f_buffer);
         gk_species_projection_release(app, &gk_proj_bc_up);
       }
     }
@@ -1406,7 +1406,6 @@ gk_species_kinetic_init(
   gk_species_balance_pre_init(app, gks, &gks->gksbal, &bflux_type, &add_bflux_moms_inp);
   // Introduce new moments into moms_inp if needed.
   gk_species_bflux_init(app, gks, &gks->bflux, bflux_type, add_bflux_moms_inp);
-  gks->bflux.step_moms_idx = gk_stepped_moms_append_refs(&gks->step_moms, &gks->bflux.step_moms);
 
   // Initialize empty structs. New methods will fill them if specified.
   gks->src = (struct gk_source){};
@@ -1451,8 +1450,6 @@ gk_species_kinetic_init(
   // Initialize a BGK source.
   gks->bgk_src = (struct gk_source_bgk){};
   gk_species_source_bgk_init(app, gks, &gks->bgk_src);
-  gks->bgk_src.step_moms_idx =
-    gk_stepped_moms_append_refs(&gks->step_moms, &gks->bgk_src.step_moms);
 
   // Initialize positivity enforcing operator.
   gks->positivity = (struct gk_positivity){};
@@ -1469,8 +1466,6 @@ void
 gk_species_kinetic_release(const gkyl_gyrokinetic_app *app, const struct gk_species *gks)
 {
   // Release resources for charged species.
-  gkyl_array_release(gks->f);
-
   gkyl_array_release(gks->cflrate);
 
   if (gks->info.init_from_file.type == 0) {
@@ -1525,7 +1520,7 @@ gk_species_kinetic_release(const gkyl_gyrokinetic_app *app, const struct gk_spec
 
   // Free boundary flux memory.
   gk_species_bflux_release(app, gks, &gks->bflux);
-  gk_stepped_moms_release_view(&gks->step_moms);
+  gk_stepped_moms_release_window(&gks->step_moms);
 
   gk_species_lte_release(app, &gks->lte);
 

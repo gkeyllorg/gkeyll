@@ -23,9 +23,6 @@ gk_neut_species_fluid_release(const gkyl_gyrokinetic_app *app, const struct gk_s
   gkyl_msgpack_map_elem_release(gkns->io_meta_basic_len, gkns->io_meta_basic);
   gkyl_msgpack_map_elem_release(gkns->io_meta_conf_len, gkns->io_meta_conf);
 
-  gkyl_array_release(gkns->f);
-  gkyl_array_release(gkns->f1);
-  gkyl_array_release(gkns->fnew);
   gkyl_array_release(gkns->f_host);
 
   if (gkns->info.init_from_file.type == 0) {
@@ -44,7 +41,7 @@ gk_neut_species_fluid_release(const gkyl_gyrokinetic_app *app, const struct gk_s
 
   // Free boundary flux memory.
   gk_neut_species_bflux_release(app, gkns, &gkns->bflux);
-  gk_stepped_moms_release_view(&gkns->step_moms);
+  gk_stepped_moms_release_window(&gkns->step_moms);
 
   gk_species_lte_release(app, &gkns->lte);
 
@@ -61,10 +58,6 @@ gk_neut_species_fluid_init_dynamic(
 )
 {
   int cdim = app->cdim;
-
-  // Allocate additional moment arrays for time stepping.
-  gkns->f1 = mkarr(app->use_gpu, gkns->f->ncomp, gkns->f->size);
-  gkns->fnew = mkarr(app->use_gpu, gkns->f->ncomp, gkns->f->size);
 
   // Allocate cflrate (scalar array).
   gkns->cflrate = mkarr(app->use_gpu, 1, gkns->local_ext.volume);
@@ -97,10 +90,6 @@ gk_neut_species_fluid_init_static(
   struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_species *gkns
 )
 {
-  // Set pointers for RK methods.
-  gkns->f1 = gkyl_array_acquire(gkns->f);
-  gkns->fnew = gkyl_array_acquire(gkns->f);
-
   // Set function pointers
   gkns->rhs_cfl_func = gk_species_rhs_cfl_static;
   gkns->rhs_func = gk_species_rhs_static;
@@ -279,7 +268,6 @@ gk_neut_species_fluid_init(
   enum gkyl_species_bflux_type bflux_type = GK_SPECIES_BFLUX_NONE;
   gk_neut_species_balance_pre_init(app, gkns, &gkns->gksbal, &bflux_type, &add_bflux_moms_inp);
   gk_neut_species_bflux_init(app, gkns, &gkns->bflux, bflux_type, add_bflux_moms_inp);
-  gkns->bflux.step_moms_idx = gk_stepped_moms_append_refs(&gkns->step_moms, &gkns->bflux.step_moms);
 
   // Initialize a Maxwellian/LTE (local thermodynamic equilibrium) projection routine
   // Projection routine optionally corrects all the Maxwellian/LTE moments

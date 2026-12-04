@@ -31,12 +31,10 @@ gk_species_fluid_rhs_dynamic(
   gk_stepped_moms_clear(&gks->step_moms, args->smom_out[idx], 0.0);
 }
 
-// Release the independently allocated stage arrays and dynamic diagnostics.
+// Release dynamic diagnostics.
 static void
 gk_species_fluid_release_dynamic(const gkyl_gyrokinetic_app *app, const struct gk_species *gks)
 {
-  gkyl_array_release(gks->f1);
-  gkyl_array_release(gks->fnew);
   gk_species_release_integrated_mom(app, gks);
   gk_species_balance_release(app, &gks->gksbal);
 }
@@ -45,9 +43,6 @@ gk_species_fluid_release_dynamic(const gkyl_gyrokinetic_app *app, const struct g
 static void
 gk_species_fluid_init_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks)
 {
-  gks->f1 = mkarr(app->use_gpu, gks->f->ncomp, gks->f->size);
-  gks->fnew = mkarr(app->use_gpu, gks->f->ncomp, gks->f->size);
-
   gk_species_init_integrated_mom(app, gks);
   gk_species_balance_init(app, &gks->gksbal);
 
@@ -89,11 +84,10 @@ gk_species_fluid_release(const gkyl_gyrokinetic_app *app, const struct gk_specie
   gk_species_scaling_release(app, &gks->sca);
   gk_species_lbo_release(app, &gks->lbo);
   gk_species_bgk_release(app, &gks->bgk);
-  gk_stepped_moms_release_view(&gks->step_moms);
+  gk_stepped_moms_release_window(&gks->step_moms);
 
   gkyl_array_release(gks->m0_gyroavg);
   gkyl_array_release(gks->gyro_phi);
-  gkyl_array_release(gks->f);
   if (app->use_gpu) {
     gkyl_array_release(gks->f_host);
   }
@@ -236,8 +230,6 @@ gk_species_fluid_init(struct gkyl_gk *inp, gkyl_gyrokinetic_app *app, struct gk_
 
   // Disable the BGK source.
   gk_species_source_bgk_init(app, gks, &gks->bgk_src);
-  gks->bgk_src.step_moms_idx =
-    gk_stepped_moms_append_refs(&gks->step_moms, &gks->bgk_src.step_moms);
 
   // Disable positivity correction.
   gk_species_positivity_init(app, gks, &gks->positivity);

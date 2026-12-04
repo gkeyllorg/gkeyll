@@ -15,9 +15,9 @@ gyrokinetic_step_implicit(gkyl_gyrokinetic_app *app, double tcurr, double dt)
   for (int i = 0; i < ns; ++i) {
     struct gk_species *gks = &app->species[i];
     fin[i] = gks->f;
-    fout[i] = gks->f1;
-    smom_in[i] = gks->step_moms.f;
-    smom_out[i] = gks->step_moms.f1;
+    fout[i] = gks->fstates[1];
+    smom_in[i] = gks->step_moms.fstates[0];
+    smom_out[i] = gks->step_moms.fstates[1];
   }
 
   // Compute effective rates from implicit terms using the prescribed substep duration.
@@ -30,9 +30,9 @@ gyrokinetic_step_implicit(gkyl_gyrokinetic_app *app, double tcurr, double dt)
   for (int i = 0; i < ns; ++i) {
     struct gk_species *gks = &app->species[i];
     gk_species_copy_range(gks, gks->f, fout[i], &gks->local_ext);
-    gk_stepped_moms_copy(&gks->step_moms, gks->step_moms.f, smom_out[i]);
+    gk_stepped_moms_copy(&gks->step_moms, gks->step_moms.fstates[0], smom_out[i]);
     fout[i] = gks->f;
-    smom_out[i] = gks->step_moms.f;
+    smom_out[i] = gks->step_moms.fstates[0];
   }
 
   return (struct gkyl_update_status){.success = true, .dt_actual = dt, .dt_suggested = dt};
