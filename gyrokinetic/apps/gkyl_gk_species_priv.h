@@ -229,3 +229,19 @@ double gk_species_rhs_cfl_static(
   gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
   uint64_t methods, struct gkyl_array *cflrate
 );
+
+/**
+ * Clear output rates and accumulate selected species operators in registry order.
+ *
+ * @param app Gyrokinetic app.
+ * @param species Species owning the operators.
+ * @param args Input states and output distribution/moment rates for all species.
+ * @param methods Selected time-stepping methods.
+ * @param dt Trial step size for effective implicit rates.
+ * @param cflrate Output cellwise CFL rates, or NULL when not needed.
+ */
+void gk_species_rhs_dynamic(
+  gkyl_gyrokinetic_app *app, struct gk_species *species,
+  const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods, double dt,
+  struct gkyl_array *cflrate
+);

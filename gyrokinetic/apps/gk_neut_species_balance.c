@@ -63,6 +63,8 @@ gk_neut_species_balance_pre_init(
 )
 {
   *bal = (struct gk_species_balance){};
+  bal->calc_func = gk_neut_species_balance_calc;
+  bal->write_func = gk_neut_species_balance_write;
   if (gkns->info.is_static) {
     return;
   }
@@ -107,10 +109,10 @@ gk_neut_species_balance_pre_init(
 
 void
 gk_neut_species_balance_calc(
-  gkyl_gyrokinetic_app *app, struct gk_species *gkns, double tm, double dt
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_species_balance *bal, double tm,
+  double dt
 )
 {
-  struct gk_species_balance *bal = &gkns->gksbal;
   if (bal->num_diags == 0) {
     return;
   }

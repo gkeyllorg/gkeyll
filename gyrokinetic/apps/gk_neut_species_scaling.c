@@ -121,7 +121,7 @@ gk_neut_species_scaling_write_enabled(
   //  for (int i=0; i<app->num_species; ++i) {
   //    fin[i] = app->species[i].f;
   //  }
-  //  gk_neut_species_scaling_cross_moms(app, gkns, gkr, fin);
+  //  gk_species_scaling_cross_moms(app, gkns, gkr, fin);
   app->stat.neut_species_diag_calc_tm += gkyl_time_diff_now_sec(wst);
 
   struct timespec wtm = gkyl_wall_clock();
@@ -148,7 +148,7 @@ gk_neut_species_scaling_rhs(
   struct gk_species *gkns = &app->species[idx];
   struct gk_scaling *sca = op->ctx;
 
-  gk_neut_species_scaling_cross_moms(app, gkns, sca, args->fin);
+  gk_species_scaling_cross_moms(app, gkns, sca, args->fin);
   struct timespec wst = gkyl_wall_clock();
 
   struct gk_species *gks_elc = &app->species[sca->elc_idx];
@@ -189,9 +189,9 @@ gk_neut_species_scaling_init(
 
   sca->type = 0;
   sca->num_boundaries = 0;
-  sca->cross_moms_func_neut = gk_neut_species_scaling_cross_moms_disabled;
-  sca->apply_func_neut = gk_neut_species_scaling_apply_disabled;
-  sca->write_func_neut = gk_neut_species_scaling_write_disabled;
+  sca->cross_moms_func = gk_neut_species_scaling_cross_moms_disabled;
+  sca->apply_func = gk_neut_species_scaling_apply_disabled;
+  sca->write_func = gk_neut_species_scaling_write_disabled;
 
   if (sca_inp->type == GKYL_GK_SPECIES_SCALING_RECYCLING_IZ_BALANCE) {
     assert(gkns->is_fluid);
@@ -213,12 +213,12 @@ gk_neut_species_scaling_init(
     sca->react_vol_integ_global = gkyl_calloc_hodev(app->use_gpu, num_mom, sizeof(double));
     sca->bflux_m0_vol_integ_local = gkyl_calloc_hodev(app->use_gpu, 1, sizeof(double));
 
-    sca->cross_moms_func_neut = gk_neut_species_scaling_cross_moms_enabled;
-    sca->apply_func_neut = gk_neut_species_scaling_apply_enabled;
+    sca->cross_moms_func = gk_neut_species_scaling_cross_moms_enabled;
+    sca->apply_func = gk_neut_species_scaling_apply_enabled;
     if (sca->write_diagnostics) {
-      sca->write_func_neut = gk_neut_species_scaling_write_enabled;
+      sca->write_func = gk_neut_species_scaling_write_enabled;
     } else {
-      sca->write_func_neut = gk_neut_species_scaling_write_disabled;
+      sca->write_func = gk_neut_species_scaling_write_disabled;
     }
   }
 }
@@ -303,7 +303,7 @@ gk_neut_species_scaling_apply_ic_cross(
   if (sca->type == GKYL_GK_SPECIES_SCALING_RECYCLING_IZ_BALANCE) {
     // Project and store the initial state. Need to re-project so that restarts use this as the state at t=0.
     if (gkns->info.init_from_file.type == 0) {
-      gk_neut_species_projection_calc(app, gkns, &gkns->proj_init, gkns->f1, 0.0);
+      gk_species_projection_calc(app, gkns, &gkns->proj_init, gkns->f1, 0.0);
     }
 
     gkyl_array_set_offset(sca->Jm0_init, 1.0 / gkns->info.mass, gkns->f1, 0);
@@ -312,33 +312,6 @@ gk_neut_species_scaling_apply_ic_cross(
       gkyl_array_clear(gkns->f1, 0.0);
     }
   }
-}
-
-void
-gk_neut_species_scaling_cross_moms(
-  gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_scaling *sca,
-  const struct gkyl_array *fin[]
-)
-{
-  sca->cross_moms_func_neut(app, gkns, sca, fin);
-}
-
-void
-gk_neut_species_scaling_apply(
-  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_scaling *sca,
-  struct gkyl_array *fin, struct gkyl_array **bflux[]
-)
-{
-  sca->apply_func_neut(app, gkns, sca, fin, bflux);
-}
-
-void
-gk_neut_species_scaling_write(
-  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_scaling *sca, int ridx, double tm,
-  int frame
-)
-{
-  sca->write_func_neut(app, gkns, sca, ridx, tm, frame);
 }
 
 void

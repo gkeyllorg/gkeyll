@@ -244,9 +244,7 @@ gk_neut_species_recycle_init(
   gk_neut_species_projection_init(app, gkns, recyc_proj_inp, &proj_unit_maxwellian);
   // The ghost must be empty so the boundary flux below only has the skin'gkns outflow.
   gkyl_array_clear(gkns->f1, 0.0);
-  gk_neut_species_projection_calc(
-    app, gkns, &proj_unit_maxwellian, gkns->f1, 0.0
-  ); // Temporarily use f1.
+  gk_species_projection_calc(app, gkns, &proj_unit_maxwellian, gkns->f1, 0.0); // Temporarily use f1.
 
   // Calculate flux associated with unit Maxwellian projected in f0.
   int num_eqns = 0;
@@ -296,7 +294,7 @@ gk_neut_species_recycle_init(
   gkyl_array_clear(gkns->f1, 0.0);
 
   gkyl_bc_basic_release(bc_basic_op);
-  gk_neut_species_projection_release(app, &proj_unit_maxwellian);
+  gk_species_projection_release(app, &proj_unit_maxwellian);
 }
 
 void

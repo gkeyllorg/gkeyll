@@ -236,7 +236,7 @@ gyrokinetic_tint_ops_prepare_substep(
   for (int i_neut = 0; i_neut < app->num_species_neut; ++i_neut) {
     int i = app->species_idx_neut[i_neut];
     struct gk_species *gkns = &app->species[i];
-    gk_neut_species_scaling_apply(app, gkns, &gkns->sca, args->fout[i], rates);
+    gk_species_scaling_apply(app, gkns, &gkns->sca, args->fout[i], rates);
   }
   gyrokinetic_apply_bc(app, t_end, args->fout);
 }

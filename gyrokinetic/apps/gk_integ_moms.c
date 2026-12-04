@@ -43,26 +43,6 @@ gk_integ_moms_init(
   gk_integ_moms_alloc(app, im);
 }
 
-void
-gk_integ_moms_neut_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_integ_moms *im, int num,
-  const enum gkyl_distribution_moments *types
-)
-{
-  assert(num <= GKYL_F_MOMENT_COUNT);
-  *im = (struct gk_integ_moms){};
-  im->num = num;
-  if (num == 0) {
-    return;
-  }
-
-  im->ops = gkyl_malloc(sizeof(struct gk_species_moment[num]));
-  for (int m = 0; m < num; m++) {
-    gk_neut_species_moment_init(app, gkns, &im->ops[m], types[m], true);
-  }
-  gk_integ_moms_alloc(app, im);
-}
-
 int
 gk_integ_moms_find(const struct gk_integ_moms *im, enum gkyl_distribution_moments type)
 {
@@ -186,7 +166,7 @@ gk_integ_moms_neut_calc(
 )
 {
   for (int m = 0; m < im->num; m++) {
-    gk_neut_species_moment_calc(app, &im->ops[m], gkns->local, app->local, fin);
+    gk_species_moment_calc(app, &im->ops[m], gkns->local, app->local, fin);
   }
   app->stat.n_neut_mom += 1;
 }

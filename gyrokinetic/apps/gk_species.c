@@ -354,7 +354,9 @@ gk_species_write_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks, doub
 void
 gk_species_write_static(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame)
 {
-  // do nothing
+  if (frame == 0) {
+    gk_species_write_dynamic(app, gks, tm, frame);
+  }
 }
 
 void
@@ -460,7 +462,9 @@ gk_species_write_mom_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks, 
 void
 gk_species_write_mom_static(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame)
 {
-  // do nothing
+  if (frame == 0) {
+    gk_species_write_mom_dynamic(app, gks, tm, frame);
+  }
 }
 
 void
@@ -769,21 +773,13 @@ gk_species_n_iter_corr(gkyl_gyrokinetic_app *app, const struct gk_species *gks, 
 void
 gk_species_write(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame)
 {
-  if (frame == 0) {
-    gk_species_write_dynamic(app, gks, tm, frame);
-  } else {
-    gks->write_func(app, gks, tm, frame);
-  }
+  gks->write_func(app, gks, tm, frame);
 }
 
 void
 gk_species_write_mom(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame)
 {
-  if (frame == 0) {
-    gk_species_write_mom_dynamic(app, gks, tm, frame);
-  } else {
-    gks->write_mom_func(app, gks, tm, frame);
-  }
+  gks->write_mom_func(app, gks, tm, frame);
 }
 
 void
@@ -952,4 +948,19 @@ void
 gk_species_release(const gkyl_gyrokinetic_app *app, const struct gk_species *gks)
 {
   gks->release_species_func(app, gks);
+}
+
+void
+gk_species_rhs_dynamic(
+  gkyl_gyrokinetic_app *app, struct gk_species *species,
+  const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods, double dt,
+  struct gkyl_array *cflrate
+)
+{
+  int idx = species - app->species;
+  gkyl_array_clear(args->fout[idx], 0.0);
+  gk_stepped_moms_clear(&species->step_moms, args->smom_out[idx], 0.0);
+  for (int i = 0; i < species->num_rhs_ops; ++i) {
+    gk_rhs_operator_advance(app, species->rhs_ops[i], args, methods, dt, cflrate);
+  }
 }

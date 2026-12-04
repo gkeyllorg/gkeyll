@@ -105,6 +105,13 @@ gk_species_fluid_release(const gkyl_gyrokinetic_app *app, const struct gk_specie
   gkyl_msgpack_map_elem_release(gks->io_meta_phase_len, gks->io_meta_phase);
 }
 
+// Fluid species do not project or correct a kinetic LTE distribution.
+static void
+gk_species_fluid_lte_write_max_corr_status(gkyl_gyrokinetic_app *app, struct gk_species *gks)
+{
+  // Do nothing.
+}
+
 void
 gk_species_fluid_init(struct gkyl_gk *inp, gkyl_gyrokinetic_app *app, struct gk_species *gks)
 {
@@ -148,6 +155,7 @@ gk_species_fluid_init(struct gkyl_gk *inp, gkyl_gyrokinetic_app *app, struct gk_
   }
 
   gks->release_species_func = gk_species_fluid_release;
+  gks->lte.write_max_corr_status_func = gk_species_fluid_lte_write_max_corr_status;
 
   gks->comm = gkyl_comm_acquire(app->comm); // Species comm, same as app/conf comm.
 

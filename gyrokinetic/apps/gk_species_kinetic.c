@@ -107,21 +107,6 @@ gk_species_kinetic_rhs_cfl(
 }
 
 static void
-gk_species_kinetic_rhs_dynamic(
-  gkyl_gyrokinetic_app *app, struct gk_species *species,
-  const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods, double dt,
-  struct gkyl_array *cflrate
-)
-{
-  int idx = species - app->species;
-  gkyl_array_clear(args->fout[idx], 0.0);
-  gk_stepped_moms_clear(&species->step_moms, args->smom_out[idx], 0.0);
-  for (int i = 0; i < species->num_rhs_ops; ++i) {
-    gk_rhs_operator_advance(app, species->rhs_ops[i], args, methods, dt, cflrate);
-  }
-}
-
-static void
 gk_species_kinetic_apply_bc_dynamic(
   gkyl_gyrokinetic_app *app, struct gk_species *species, double tm, struct gkyl_array *f
 )
@@ -637,7 +622,7 @@ gk_species_kinetic_init_dynamic(
 
   // Set function pointers.
   gks->rhs_cfl_func = gk_species_kinetic_rhs_cfl;
-  gks->rhs_func = gk_species_kinetic_rhs_dynamic;
+  gks->rhs_func = gk_species_rhs_dynamic;
   gks->bc_func = gk_species_kinetic_apply_bc_dynamic;
   gks->release_func = gk_species_kinetic_release_dynamic;
   gks->step_f_func = gk_species_step_f_dynamic;

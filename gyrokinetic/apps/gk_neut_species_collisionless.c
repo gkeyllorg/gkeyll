@@ -53,8 +53,8 @@ gk_neut_species_collisionless_rhs(
   gkyl_hyper_dg_advance(gkcls->slvr_vlasov, &gkns->local, args->fin[idx], cflrate, args->fout[idx]);
 
   app->stat.neut_species_collisionless_tm += gkyl_time_diff_now_sec(wst);
-  gk_neut_species_bflux_rhs(app, &gkns->bflux, args->fin[idx], args->fout[idx]);
-  gk_neut_species_bflux_calc_moms(app, &gkns->bflux, args->fout[idx], args->smom_out[idx]);
+  gk_species_bflux_rhs(app, &gkns->bflux, args->fin[idx], args->fout[idx]);
+  gk_species_bflux_calc_moms(app, &gkns->bflux, args->fout[idx], args->smom_out[idx]);
 }
 
 void
@@ -70,7 +70,7 @@ gk_neut_species_collisionless_init(
     gkyl_exit("Unsupported neutral collisionless type.");
   }
 
-  gkcls->write_diags_func_neut = gk_neut_species_collisionless_write_diags_disabled;
+  gkcls->write_diags_func = gk_neut_species_collisionless_write_diags_disabled;
 
   if (gkcls->collisionless_id == GKYL_GK_COLLISIONLESS_NEUTRAL) {
     int cdim = app->cdim, vdim = gkns->info.vdim;
@@ -161,7 +161,7 @@ gk_neut_species_collisionless_init(
 
     // Methods chosen at runtime.
     if (gkcls->write_diagnostics) {
-      gkcls->write_diags_func_neut = gk_neut_species_collisionless_write_diags_enabled;
+      gkcls->write_diags_func = gk_neut_species_collisionless_write_diags_enabled;
     }
   }
 
@@ -170,15 +170,6 @@ gk_neut_species_collisionless_init(
     gkns->info.collisionless.type, gkns->info.collisionless.time_stepping_type, GK_RHS_EVAL_RATE,
     gk_neut_species_collisionless_rhs
   );
-}
-
-void
-gk_neut_species_collisionless_write_diags(
-  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_collisionless *gkcls, double tm,
-  int frame
-)
-{
-  gkcls->write_diags_func_neut(app, gkns, gkcls, tm, frame);
 }
 
 void

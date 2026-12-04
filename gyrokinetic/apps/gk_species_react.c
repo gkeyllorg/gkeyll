@@ -57,7 +57,7 @@ gks_react_cross_moms_enabled(
         );
       } else {
         struct gk_species *gkns_donor = &app->species[react->donor_idx[i]];
-        gk_neut_species_moment_calc(
+        gk_species_moment_calc(
           app, &gkns_donor->lte.moms, gkns_donor->local, app->local, fin[react->donor_idx[i]]
         );
 
@@ -145,7 +145,7 @@ gks_react_cross_moms_enabled(
 
       // Compute needed partner (neutral) Maxwellian moments (J*n, ux, uy, uz, T/m) .
       struct gk_species *gkns_partner = &app->species[react->partner_idx[i]];
-      gk_neut_species_moment_calc(
+      gk_species_moment_calc(
         app, &gkns_partner->lte.moms, gkns_partner->local, app->local, fin[react->partner_idx[i]]
       );
 

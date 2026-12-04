@@ -36,7 +36,7 @@ gks_rad_moms_enabled(
   for (int i = 0; i < rad->num_cross_collisions; ++i) {
     // Compute needed moments.
     if (rad->is_neut_species[i]) {
-      gk_neut_species_moment_calc(
+      gk_species_moment_calc(
         app, &rad->moms[i], rad->collide_with_neut[i]->local, app->local,
         fin[rad->collide_with_idx[i]]
       );
@@ -219,7 +219,7 @@ gk_species_radiation_emissivity(
     gkyl_array_clear(rad->emissivity_denominator, 0.0);
 
     if (rad->is_neut_species[i]) {
-      gk_neut_species_moment_calc(
+      gk_species_moment_calc(
         app, &rad->moms[i], rad->collide_with_neut[i]->local, app->local,
         fin[rad->collide_with_idx[i]]
       );
@@ -828,11 +828,7 @@ gk_species_radiation_release(const struct gkyl_gyrokinetic_app *app, const struc
     for (int i = 0; i < rad->num_cross_collisions; ++i) {
       gkyl_array_release(rad->rad_fit_ne[i]);
       gkyl_array_release(rad->vtsq_min_per_species[i]);
-      if (rad->is_neut_species[i]) {
-        gk_neut_species_moment_release(app, &rad->moms[i]);
-      } else {
-        gk_species_moment_release(app, &rad->moms[i]);
-      }
+      gk_species_moment_release(app, &rad->moms[i]);
     }
 
     gkyl_dg_calc_gk_rad_vars_release(rad->calc_gk_rad_vars);

@@ -184,7 +184,7 @@ gk_species_bflux_get_flux(
 
 static void
 gk_species_bflux_calc_integrated_mom_enabled(
-  gkyl_gyrokinetic_app *app, void *spec_in, struct gk_boundary_fluxes *bflux, double tm
+  gkyl_gyrokinetic_app *app, struct gk_species *spec_in, struct gk_boundary_fluxes *bflux, double tm
 )
 {
   struct timespec wst = gkyl_wall_clock();
@@ -223,14 +223,14 @@ gk_species_bflux_calc_integrated_mom_enabled(
 
 static void
 gk_species_bflux_calc_integrated_mom_disabled(
-  gkyl_gyrokinetic_app *app, void *spec_in, struct gk_boundary_fluxes *bflux, double tm
+  gkyl_gyrokinetic_app *app, struct gk_species *spec_in, struct gk_boundary_fluxes *bflux, double tm
 )
 {
 }
 
 void
 gk_species_bflux_calc_integrated_mom(
-  gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux, double tm
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_boundary_fluxes *bflux, double tm
 )
 {
   bflux->bflux_calc_integrated_mom_func(app, species, bflux, tm);
@@ -238,7 +238,7 @@ gk_species_bflux_calc_integrated_mom(
 
 static void
 gk_species_bflux_write_integrated_mom_enabled(
-  gkyl_gyrokinetic_app *app, void *spec_in, struct gk_boundary_fluxes *bflux
+  gkyl_gyrokinetic_app *app, struct gk_species *spec_in, struct gk_boundary_fluxes *bflux
 )
 {
   struct timespec wst = gkyl_wall_clock();
@@ -302,14 +302,14 @@ gk_species_bflux_write_integrated_mom_enabled(
 
 static void
 gk_species_bflux_write_integrated_mom_disabled(
-  gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_boundary_fluxes *bflux
 )
 {
 }
 
 void
 gk_species_bflux_write_integrated_mom(
-  gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_boundary_fluxes *bflux
 )
 {
   bflux->bflux_write_integrated_mom_func(app, species, bflux);
@@ -317,7 +317,8 @@ gk_species_bflux_write_integrated_mom(
 
 static void
 gk_species_bflux_write_mom_enabled(
-  gkyl_gyrokinetic_app *app, void *spec_in, struct gk_boundary_fluxes *bflux, double tm, int frame
+  gkyl_gyrokinetic_app *app, struct gk_species *spec_in, struct gk_boundary_fluxes *bflux,
+  double tm, int frame
 )
 {
   const struct gk_species *gks = spec_in;
@@ -426,14 +427,16 @@ gk_species_bflux_write_mom_enabled(
 
 static void
 gk_species_bflux_write_mom_disabled(
-  gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux, double tm, int frame
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_boundary_fluxes *bflux,
+  double tm, int frame
 )
 {
 }
 
 void
 gk_species_bflux_write_mom(
-  gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux, double tm, int frame
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_boundary_fluxes *bflux,
+  double tm, int frame
 )
 {
   bflux->bflux_write_mom_func(app, species, bflux, tm, frame);
@@ -472,7 +475,7 @@ bflux_unionize_moms(
 
 void
 gk_species_bflux_init(
-  struct gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux,
+  struct gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_boundary_fluxes *bflux,
   enum gkyl_species_bflux_type bflux_type, struct gkyl_phase_diagnostics_inp add_moms_inp
 )
 {
@@ -873,7 +876,7 @@ gk_species_bflux_init(
 
 void
 gk_species_bflux_release(
-  const struct gkyl_gyrokinetic_app *app, const void *species,
+  const struct gkyl_gyrokinetic_app *app, const struct gk_species *species,
   const struct gk_boundary_fluxes *bflux
 )
 {

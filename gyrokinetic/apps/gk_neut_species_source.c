@@ -22,6 +22,12 @@ gk_neut_species_source_init(
 )
 {
   src->source_id = gkns->info.source.source_id;
+  src->calc_func = gk_neut_species_source_calc;
+  src->release_func = gk_neut_species_source_release;
+  src->write_func = gk_neut_species_source_write;
+  src->write_mom_func = gk_neut_species_source_write_mom;
+  src->calc_integrated_mom_func = gk_neut_species_source_calc_integrated_mom;
+  src->write_integrated_mom_func = gk_neut_species_source_write_integrated_mom;
 
   if (src->source_id) {
     int vdim = gkns->info.vdim;
@@ -66,7 +72,7 @@ gk_neut_species_source_init(
 
     // Allocate data and updaters for integrated moments.
     enum gkyl_distribution_moments integ_mom_types[] = {GKYL_F_MOMENT_M0M1M2};
-    gk_integ_moms_neut_init(app, gkns, &gkns->src.integ_moms, 1, integ_mom_types);
+    gk_integ_moms_init(app, gkns, &gkns->src.integ_moms, 1, integ_mom_types);
   }
 
   gk_rhs_operator_init(
@@ -85,7 +91,7 @@ gk_neut_species_source_calc(
   // A file-imported source's shape was already read once in gk_neut_species_source_init.
   if (src->source_id && src->source_id != GKYL_SOURCE_FROMFILE) {
     for (int k = 0; k < gkns->info.source.num_sources; k++) {
-      gk_neut_species_projection_calc(app, gkns, &src->proj_source[k], f_buffer, tm);
+      gk_species_projection_calc(app, gkns, &src->proj_source[k], f_buffer, tm);
       gkyl_array_accumulate(src->source, 1., f_buffer);
     }
   }
@@ -157,9 +163,7 @@ gk_neut_species_source_write_mom(
 
     for (int m = 0; m < gkns->info.num_diag_moments; ++m) {
       struct timespec wst = gkyl_wall_clock();
-      gk_neut_species_moment_calc(
-        app, &gkns->src.moms[m], gkns->local, app->local, gkns->src.source
-      );
+      gk_species_moment_calc(app, &gkns->src.moms[m], gkns->local, app->local, gkns->src.source);
       app->stat.n_neut_mom += 1;
 
       // Rescale moment by inverse of Jacobian if needed.
@@ -237,13 +241,13 @@ gk_neut_species_source_release(const struct gkyl_gyrokinetic_app *app, const str
     }
     if (src->source_id != GKYL_SOURCE_FROMFILE) {
       for (int k = 0; k < src->num_sources; k++) {
-        gk_neut_species_projection_release(app, &src->proj_source[k]);
+        gk_species_projection_release(app, &src->proj_source[k]);
       }
     }
 
     // Release moment data.
     for (int i = 0; i < src->num_diag_mom; ++i) {
-      gk_neut_species_moment_release(app, &src->moms[i]);
+      gk_species_moment_release(app, &src->moms[i]);
     }
     gkyl_free(src->moms);
     gk_integ_moms_release(app, &src->integ_moms);
