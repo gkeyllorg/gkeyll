@@ -15,6 +15,8 @@ struct gkyl_gyrokinetic_fdot_args {
   int num_species; // Number of charged species (per block for multiblock).
   int num_neut_species; // Number of neutral species (per block for multiblock).
   const struct gkyl_array **fin; // Charged input states.
+  const struct gkyl_array **fbar_in; // Filtered charged input states.
+  struct gkyl_array **fbar_out; // Filtered charged output states.
   const struct gkyl_array **fin_neut; // Neutral input states.
   struct gkyl_array **fout; // Charged rates or updated states.
   struct gkyl_array **fout_neut; // Neutral rates or updated states.
@@ -34,6 +36,8 @@ struct gkyl_gyrokinetic_multib_fdot_args {
   int num_species; // Number of charged species (per block for multiblock).
   int num_neut_species; // Number of neutral species (per block for multiblock).
   const struct gkyl_array **fin; // Charged input states.
+  const struct gkyl_array **fbar_in; // Filtered charged input states.
+  struct gkyl_array **fbar_out; // Filtered charged output states.
   const struct gkyl_array **fin_neut; // Neutral input states.
   struct gkyl_array **fout; // Charged rates or updated states.
   struct gkyl_array **fout_neut; // Neutral rates or updated states.

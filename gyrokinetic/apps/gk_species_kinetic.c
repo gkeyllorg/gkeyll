@@ -44,7 +44,7 @@ gk_species_kinetic_omegaH_dt(
 static double
 gk_species_kinetic_rhs_dynamic(
   gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **step_moms_out
+  const struct gkyl_array *fbar_in, struct gkyl_array *rhs, struct gkyl_array **step_moms_out
 )
 {
   // Gyroaverage the potential if needed.
@@ -58,7 +58,7 @@ gk_species_kinetic_rhs_dynamic(
 
   // Damping term.
   gk_species_damping_advance(
-    app, species, &species->damping, app->field->phi_smooth, fin, species->lte.f_lte, rhs,
+    app, species, &species->damping, app->field->phi_smooth, fin, fbar_in, species->lte.f_lte, rhs,
     species->cflrate
   );
 
@@ -331,6 +331,11 @@ gk_species_kinetic_release_dynamic(const gkyl_gyrokinetic_app *app, const struct
   gkyl_free_hodev(app->use_gpu, gks->m0_max);
 
   gk_species_release_integrated_mom(app, gks);
+  if (gks->fbardot_mom_old) {
+    gk_integ_moms_release_dt(&gks->fbardot_integ_moms, gks->fbardot_mom_old);
+    gk_integ_moms_release_dt(&gks->fbardot_integ_moms, gks->fbardot_mom_new);
+    gk_integ_moms_release(app, &gks->fbardot_integ_moms);
+  }
 
   gk_species_balance_release(app, &gks->gksbal);
 
@@ -366,6 +371,7 @@ gk_species_kinetic_init_dynamic(
   gks->m0_max = gkyl_calloc_hodev(app->use_gpu, app->basis.num_basis, sizeof(double));
 
   gk_species_init_integrated_mom(app, gks);
+  gk_species_init_fbar_diagnostics(app, gks);
 
   gk_species_balance_init(app, &gks->gksbal);
 
@@ -1249,6 +1255,7 @@ gk_species_kinetic_init(
   gk_species_anomalous_diff_init(app, gks, &gks->anom_diff);
 
   // Damping term -nu*f on RHS.
+  gks->damping = (struct gk_damping){};
   gk_species_damping_init(app, gks, &gks->damping);
 
   // Function multiplying df/dt.

@@ -30,7 +30,7 @@ vlasov/creg/rt_vlasov_weibel_lbo_2x2v   # main's non-deterministic GPU operators
 vlasov/creg/rt_vlasov_nonuniformv_weibel_2x2v   # main's non-deterministic GPU operators
 gyrokinetic/creg/rt_gk_helical_adapt_src_sheath_surr_3x2v_p1   # main's non-deterministic GPU operators
 gyrokinetic/creg/rt_gk_sheath_nonuniformv_3x2v_p1   # main's non-deterministic GPU operators
-gyrokinetic/creg/rt_gk_mirror_boltz_elc_damped_1x2v_p1   # main's non-deterministic GPU operators
+gyrokinetic/creg/rt_gk_mirror_boltz_elc_damped_1x2v_p1	# Modified in this PR
 gyrokinetic/creg/rt_gk_multib_slab_2x2v_p1   # main's non-deterministic GPU operators
 gyrokinetic/creg/rt_gk_helical_adapt_src_sheath_surr_2x2v_p1   # main's non-deterministic GPU operators
 gyrokinetic/creg/rt_gk_bgk_asdex_2x2v_p1   # main's non-deterministic GPU operators
@@ -54,7 +54,7 @@ gyrokinetic/creg/rt_gk_solovev_out_3x2v_p1   # main's non-deterministic GPU oper
 gyrokinetic/creg/rt_gk_sheath_cons_1x2v_p1   # main's non-deterministic GPU operators
 gyrokinetic/creg/rt_gk_lbo_cross_relax_1x2v_p1   # main's non-deterministic GPU operators
 gyrokinetic/creg/rt_gk_sheath_1x2v_p1   # main's non-deterministic GPU operators
-gyrokinetic/creg/rt_gk_wham_1x2v_p1   # main's non-deterministic GPU operators
+gyrokinetic/creg/rt_gk_wham_1x2v_p1 # Modified in this PR
 gyrokinetic/creg/rt_gk_multib_step_sol_2x2v_p1   # main's non-deterministic GPU operators
 gyrokinetic/creg/rt_gk_sheath_source_import_1x2v_p1   # main's non-deterministic GPU operators
 gyrokinetic/creg/rt_gk_helical_sheath_surr_1x2v_p1   # main's non-deterministic GPU operators
@@ -113,7 +113,7 @@ gyrokinetic/creg/rt_gk_cbc_adiabatic_num_3x2v_p1   # main's non-deterministic GP
 gyrokinetic/creg/rt_gk_mirror_tandem_boltz_elc_poa_1x2v_p1   # main's non-deterministic GPU operators
 gyrokinetic/creg/rt_gk_mirror_kinetic_elc_poa_1x2v_p1   # main's non-deterministic GPU operators
 gyrokinetic/creg/rt_gk_wham_boltz_elc_poa_1x2v_p1   # main's non-deterministic GPU operators
-gyrokinetic/creg/rt_gk_mirror_boltz_elc_poa_1x2v_p1   # main's non-deterministic GPU operators
+gyrokinetic/creg/rt_gk_mirror_boltz_elc_poa_1x2v_p1	# Modified in this PR
 gyrokinetic/creg/rt_gk_wham_kinetic_poa_1x2v_p1   # main's non-deterministic GPU operators
 gyrokinetic/creg/rt_gk_mirror_boltz_elc_poa_2x2v_p1   # main's non-deterministic GPU operators
 pkpm/creg/rt_pkpm_mom_beach_p2   # main's non-deterministic GPU operators

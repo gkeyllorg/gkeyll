@@ -644,6 +644,8 @@ gyrokinetic_multib_fdot_args_init(struct gkyl_gyrokinetic_multib_app *app)
   args->nblocks_local = app->num_local_blocks;
   size_t num_charged = (size_t)app->num_local_blocks * app->num_species;
   args->fin = num_charged ? gkyl_calloc(num_charged, sizeof(*args->fin)) : NULL;
+  args->fbar_in = num_charged ? gkyl_calloc(num_charged, sizeof(*args->fbar_in)) : NULL;
+  args->fbar_out = num_charged ? gkyl_calloc(num_charged, sizeof(*args->fbar_out)) : NULL;
   args->fout = num_charged ? gkyl_calloc(num_charged, sizeof(*args->fout)) : NULL;
   args->smom_in = num_charged ? gkyl_calloc(num_charged, sizeof(*args->smom_in)) : NULL;
   args->smom_out = num_charged ? gkyl_calloc(num_charged, sizeof(*args->smom_out)) : NULL;
@@ -660,6 +662,8 @@ gyrokinetic_multib_fdot_args_release(struct gkyl_gyrokinetic_multib_fdot_args *a
 {
   gkyl_free(args->fin);
   gkyl_free(args->fout);
+  gkyl_free(args->fbar_in);
+  gkyl_free(args->fbar_out);
   gkyl_free(args->smom_in);
   gkyl_free(args->smom_out);
   gkyl_free(args->fin_neut);
@@ -1298,7 +1302,11 @@ gkyl_gyrokinetic_multib_app_from_file_neut_species(
 struct gkyl_app_restart_status
 gkyl_gyrokinetic_multib_app_read_from_frame(gkyl_gyrokinetic_multib_app *app, int frame)
 {
-  struct gkyl_app_restart_status rstat;
+  struct gkyl_app_restart_status rstat = {
+    .io_status = GKYL_ARRAY_RIO_SUCCESS,
+    .frame = frame,
+    .stime = 0.0,
+  };
   for (int b = 0; b < app->num_local_blocks; ++b) {
     struct gkyl_gyrokinetic_app *sbapp = app->singleb_apps[b];
     for (int i = 0; i < app->num_neut_species; i++) {
@@ -1307,9 +1315,15 @@ gkyl_gyrokinetic_multib_app_read_from_frame(gkyl_gyrokinetic_multib_app *app, in
         neut_frame = 0;
       }
       rstat = gkyl_gyrokinetic_app_from_frame_neut_species(sbapp, i, neut_frame);
+      if (rstat.io_status != GKYL_ARRAY_RIO_SUCCESS) {
+        return rstat;
+      }
     }
     for (int i = 0; i < app->num_species; i++) {
       rstat = gkyl_gyrokinetic_app_from_frame_species(sbapp, i, frame);
+      if (rstat.io_status != GKYL_ARRAY_RIO_SUCCESS) {
+        return rstat;
+      }
     }
   }
 

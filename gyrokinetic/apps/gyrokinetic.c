@@ -1307,6 +1307,8 @@ gyrokinetic_fdot_args_init(struct gkyl_gyrokinetic_app *app)
 
   size_t num_charged = app->num_species;
   args->fin = num_charged ? gkyl_calloc(num_charged, sizeof(*args->fin)) : NULL;
+  args->fbar_in = num_charged ? gkyl_calloc(num_charged, sizeof(*args->fbar_in)) : NULL;
+  args->fbar_out = num_charged ? gkyl_calloc(num_charged, sizeof(*args->fbar_out)) : NULL;
   args->fout = num_charged ? gkyl_calloc(num_charged, sizeof(*args->fout)) : NULL;
   args->smom_in = num_charged ? gkyl_calloc(num_charged, sizeof(*args->smom_in)) : NULL;
   args->smom_out = num_charged ? gkyl_calloc(num_charged, sizeof(*args->smom_out)) : NULL;
@@ -1324,6 +1326,8 @@ gyrokinetic_fdot_args_release(struct gkyl_gyrokinetic_fdot_args *args)
   // Release pointer storage without releasing any borrowed state arrays.
   gkyl_free(args->fin);
   gkyl_free(args->fout);
+  gkyl_free(args->fbar_in);
+  gkyl_free(args->fbar_out);
   gkyl_free(args->smom_in);
   gkyl_free(args->smom_out);
 
@@ -3147,7 +3151,7 @@ gyrokinetic_dfdt(
   // Compute df/dt (not including sources).
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *gk_s = &app->species[i];
-    double dt1 = gk_species_rhs(app, gk_s, fin[i], fout[i], smom_out[i]);
+    double dt1 = gk_species_rhs(app, gk_s, fin[i], fdot_args->fbar_in[i], fout[i], smom_out[i]);
     dtmin = fmin(dtmin, dt1);
   }
   for (int i = 0; i < app->num_neut_species; ++i) {
@@ -4804,6 +4808,13 @@ gkyl_gyrokinetic_app_from_file_species(gkyl_gyrokinetic_app *app, int sidx, cons
     rstat.io_status = gk_species_read(app, gk_s, fname);
 
     if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+      // Use f as a valid fallback filtered state when no fbar file is configured.
+      gk_species_damping_set_fbar_to_f(gk_s, &gk_s->damping, gk_s->f);
+      if (gk_s->fbardot_mom_old) {
+        gk_integ_moms_clear_dt(
+          &gk_s->fbardot_integ_moms, gk_s->fbardot_mom_old, gk_s->fbardot_mom_new
+        );
+      }
       if (gk_s->time_rate_diags) {
         gk_integ_moms_clear_dt(&gk_s->fdot_integ_moms, gk_s->fdot_mom_old, gk_s->fdot_mom_new);
       }
@@ -4861,6 +4872,13 @@ gkyl_gyrokinetic_app_from_frame_species(gkyl_gyrokinetic_app *app, int sidx, int
     gkyl_gyrokinetic_app_from_file_species(app, sidx, fileNm.str);
   cstr_drop(&fileNm);
 
+  if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+    cstr fbarFileNm =
+      cstr_from_fmt("%s-%s_damping_fbar_%d.gkyl", app->name, gk_s->info.name, frame);
+    rstat.io_status = gk_species_damping_read_fbar(app, gk_s, fbarFileNm.str);
+    cstr_drop(&fbarFileNm);
+  }
+
   // Append to existing integrated diagnostics.
   app->is_first_dt_write_call = false;
   gk_s->integ_moms.is_first_write = false;
@@ -4873,6 +4891,7 @@ gkyl_gyrokinetic_app_from_frame_species(gkyl_gyrokinetic_app *app, int sidx, int
   }
   if (gk_s->time_rate_diags) {
     gk_s->fdot_integ_moms.is_first_write = false;
+    gk_s->fbardot_integ_moms.is_first_write = false;
   }
   if (gk_s->positivity.type) {
     gk_s->positivity.is_first_integ_write_call = false;
@@ -4928,7 +4947,11 @@ gkyl_gyrokinetic_app_from_frame_neut_species(gkyl_gyrokinetic_app *app, int sidx
 struct gkyl_app_restart_status
 gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
 {
-  struct gkyl_app_restart_status rstat = {.io_status = GKYL_ARRAY_RIO_SUCCESS};
+  struct gkyl_app_restart_status rstat = {
+    .io_status = GKYL_ARRAY_RIO_SUCCESS,
+    .frame = frame,
+    .stime = 0.0,
+  };
   for (int i = 0; i < app->num_neut_species; i++) {
     if (app->neut_species[i].info.is_static) {
       gk_neut_species_apply_ic(app, &app->neut_species[i], 0.0);
@@ -5150,6 +5173,16 @@ gkyl_gyrokinetic_app_reset_species_positivity(
 {
   struct gk_species *gks = gk_find_species(app, species_name);
   gk_species_positivity_reset(app, tm, gks, &gks->positivity, pos_inp);
+}
+
+void
+gkyl_gyrokinetic_app_reset_species_damping(
+  gkyl_gyrokinetic_app *app, double tm, const char *species_name,
+  struct gkyl_gyrokinetic_damping damping_inp
+)
+{
+  struct gk_species *gks = gk_find_species(app, species_name);
+  gk_species_damping_reset(app, tm, gks, &gks->damping, damping_inp);
 }
 
 void
