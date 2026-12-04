@@ -117,6 +117,29 @@ void gkyl_dg_calc_sr_fluid_vars_bc_inflow(
 );
 
 /**
+ * Fill the ghost cells of an open boundary, for any side of an open system. A boundary cell
+ * whose mean momentum along the normal points into the domain gets the ghost cell of the inflow
+ * boundary (gkyl_dg_calc_sr_fluid_vars_bc_inflow): the held density and temperature with the
+ * four-velocity of the boundary cell, so that what is advected in comes from outside. Any other
+ * boundary cell is copied (zero gradient): what is advected out comes from inside. The velocity
+ * is always that of the boundary cell: in a magnetized plasma the fields set it, and a held
+ * velocity or a held pressure on the outflow starves or empties the boundary cells. A boundary
+ * cell without an admissible state at every node is copied.
+ *
+ * @param up Updater.
+ * @param dir Direction of the boundary.
+ * @param edge Lower or upper edge.
+ * @param ghost_range Ghost cells of the boundary (one layer).
+ * @param held Held state [D, S_x, S_y, S_z, tau], read in the ghost cells.
+ * @param fluid State [D, S_x, S_y, S_z, tau]: read in the boundary cells, written in the ghost
+ *   cells.
+ */
+void gkyl_dg_calc_sr_fluid_vars_bc_open(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, int dir, enum gkyl_edge_loc edge,
+  const struct gkyl_range *ghost_range, const struct gkyl_array *held, struct gkyl_array *fluid
+);
+
+/**
  * Vertex positivity limiter of the state (Zhang & Shu 2010 with the admissible set of Wu & Tang
  * 2015): in every cell the D slopes are scaled so that the vertex values of D stay above eps times
  * the cell average, then all slopes are scaled so that q = tau - |S|^2/(D + sqrt(D^2 + |S|^2)) stays

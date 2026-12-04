@@ -53,7 +53,10 @@ enum gkyl_species_bc_type {
   GKYL_SPECIES_RECYCLE, // Recycling BCs
   // Inflow BCs: the density and temperature of the initial condition with the velocity of the
   // boundary cell
-  GKYL_SPECIES_INFLOW
+  GKYL_SPECIES_INFLOW,
+  // Open BCs, for any side of an open system: inflow BCs where the boundary cell flows in, copy
+  // BCs where it flows out
+  GKYL_SPECIES_OPEN
 };
 
 // Boundary conditions on fields
@@ -71,9 +74,9 @@ enum gkyl_field_bc_type {
   GKYL_FIELD_THETA_POLE, // Specialized BCs for theta=0 and theta=pi in spherical and spherical-like coordinates
   GKYL_FIELD_NONE, // Do not apply any boundary conditions
   GKYL_FIELD_ABSORB, // Maxwell's absorbing (outflow) BC: only the outgoing waves at the boundary face
-  // Maxwell's inflow (characteristic) BC: the incoming waves are those of the initial condition,
+  // Maxwell's open (characteristic) BC: the incoming waves are those of the initial condition,
   // the outgoing ones leave
-  GKYL_FIELD_INFLOW
+  GKYL_FIELD_OPEN
 };
 
 // Type of file import for initial conditions

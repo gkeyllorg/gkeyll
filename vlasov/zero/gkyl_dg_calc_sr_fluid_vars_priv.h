@@ -148,6 +148,43 @@ sr_fluid_vars_bc_inflow_cell(
 }
 
 /**
+ * Ghost cell of an open boundary (see gkyl_dg_calc_sr_fluid_vars_bc_open).
+ *
+ * @param up Updater.
+ * @param dir Direction of the boundary.
+ * @param sign +1 at the upper edge, -1 at the lower edge (the outward normal).
+ * @param held_d Held state of the ghost cell.
+ * @param skin_d State of the adjacent boundary cell.
+ * @param ghost_d On output, the state of the ghost cell.
+ */
+GKYL_CU_DH static inline void
+sr_fluid_vars_bc_open_cell(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, int dir, int sign, const double *held_d,
+  const double *skin_d, double *ghost_d
+)
+{
+  int nn = up->num_nodes;
+  // The boundary cell flows in if its mean momentum along the normal points into the domain.
+  bool is_inflow = sign * skin_d[(1 + dir) * nn] < 0.0;
+  if (is_inflow) {
+    double qnodal[5 * DG_CALC_SR_FLUID_VARS_MAX_NODES];
+    struct sr_euler_prim prim[DG_CALC_SR_FLUID_VARS_MAX_NODES];
+    sr_fluid_vars_cell_prim(up, skin_d, qnodal, prim);
+    for (int n = 0; n < nn; ++n) {
+      // without an admissible state at every node the cell is copied
+      is_inflow = is_inflow && prim[n].rho > 0.0 && prim[n].theta > 0.0;
+    }
+  }
+  if (is_inflow) {
+    sr_fluid_vars_bc_inflow_cell(up, held_d, skin_d, ghost_d);
+  } else {
+    for (int k = 0; k < 5 * nn; ++k) {
+      ghost_d[k] = skin_d[k];
+    }
+  }
+}
+
+/**
  * Lorentz force and its work on the fluid of a cell, added to the right-hand side, and the rate
  * of the source in the CFL rate of the cell (see gkyl_dg_calc_sr_fluid_vars_em_source).
  *
@@ -327,4 +364,19 @@ void gkyl_dg_calc_sr_fluid_vars_mass_flux_cu(
 void gkyl_dg_calc_sr_fluid_vars_bc_inflow_cu(
   const struct gkyl_dg_calc_sr_fluid_vars *up, int dir, enum gkyl_edge_loc edge,
   const struct gkyl_range *ghost_range, const struct gkyl_array *fixed, struct gkyl_array *fluid
+);
+
+/**
+ * Device version of gkyl_dg_calc_sr_fluid_vars_bc_open: the arrays are on the device.
+ *
+ * @param up Updater.
+ * @param dir Direction of the boundary.
+ * @param edge Lower or upper edge.
+ * @param ghost_range Ghost cells of the boundary (one layer).
+ * @param held Held state, read in the ghost cells.
+ * @param fluid State: read in the boundary cells, written in the ghost cells.
+ */
+void gkyl_dg_calc_sr_fluid_vars_bc_open_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, int dir, enum gkyl_edge_loc edge,
+  const struct gkyl_range *ghost_range, const struct gkyl_array *held, struct gkyl_array *fluid
 );

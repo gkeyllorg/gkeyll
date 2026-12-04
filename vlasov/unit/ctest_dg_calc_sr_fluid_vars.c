@@ -477,6 +477,171 @@ test_bc_inflow(int cdim, bool use_gpu)
   }
 }
 
+// The ghost cells of an open boundary: a boundary cell whose mean momentum along the normal
+// points into the domain gets the ghost cell of the inflow boundary (the held density and
+// temperature with the four-velocity of the boundary cell at every node); any other boundary cell
+// is copied; the interior is not touched. use_gpu: the updater and its arrays are on the device.
+static void
+test_bc_open(int cdim, bool use_gpu)
+{
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, cdim, 1);
+  int nb = basis.num_basis;
+  double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
+  int cells[3] = {4, 3, 2}, ghost[3] = {1, 1, 1};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+
+  struct gkyl_wv_sr_euler_inp eqn_inp = {
+    .eos = WV_SR_EULER_EOS_RC,
+    .gas_gamma = 5.0 / 3.0,
+    .vdim = 3,
+    .rp_type = WV_SR_EULER_RP_HLLC,
+    .use_gpu = false,
+  };
+  struct gkyl_wv_eqn *eqn = gkyl_wv_sr_euler_inew(&eqn_inp);
+  eqn_inp.use_gpu = use_gpu;
+  struct gkyl_wv_eqn *eqn_run = gkyl_wv_sr_euler_inew(&eqn_inp);
+  struct gkyl_dg_calc_sr_fluid_vars *up =
+    gkyl_dg_calc_sr_fluid_vars_inew(&(struct gkyl_dg_calc_sr_fluid_vars_inp){
+      .wv_eqn = eqn_run,
+      .cbasis = &basis,
+      .use_gpu = use_gpu,
+    });
+  struct gkyl_dg_calc_sr_fluid_vars *up_ho = gkyl_dg_calc_sr_fluid_vars_inew(
+    &(struct gkyl_dg_calc_sr_fluid_vars_inp){.wv_eqn = eqn, .cbasis = &basis, .use_gpu = false}
+  );
+
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 5 * nb, local_ext.volume);
+  struct gkyl_array *held = gkyl_array_new(GKYL_DOUBLE, 5 * nb, local_ext.volume);
+  struct gkyl_array *before = gkyl_array_new(GKYL_DOUBLE, 5 * nb, local_ext.volume);
+  uint64_t st = 211 + 7 * cdim;
+  fill_random_states(eqn, cdim, nb, &st, fluid);
+  fill_random_states(eqn, cdim, nb, &st, held);
+  gkyl_array_copy(before, fluid);
+  struct gkyl_array *fluid_run = fluid, *held_run = held;
+#ifdef GKYL_HAVE_CUDA
+  if (use_gpu) {
+    fluid_run = gkyl_array_cu_dev_new(GKYL_DOUBLE, 5 * nb, local_ext.volume);
+    held_run = gkyl_array_cu_dev_new(GKYL_DOUBLE, 5 * nb, local_ext.volume);
+    gkyl_array_copy(held_run, held);
+  }
+#endif
+
+  double max_err = 0.0, max_copy = 0.0, max_interior = 0.0;
+  int num_in = 0, num_out = 0;
+  // every boundary is done twice, the second time with the momentum of every cell reversed, so
+  // that each boundary cell is an inflow cell in one and an outflow cell in the other
+  for (int side = 0; side < 2 * cdim * 2; ++side) {
+    int dir = (side / 2) % cdim, edge = side % 2;
+    if (side == 2 * cdim) {
+      for (long loc = 0; loc < local_ext.volume; ++loc) {
+        double *before_d = gkyl_array_fetch(before, loc);
+        for (int k = nb; k < 4 * nb; ++k) {
+          before_d[k] = -before_d[k];
+        }
+      }
+    }
+    {
+      struct gkyl_range skin_r, ghost_r;
+      gkyl_skin_ghost_ranges(
+        &skin_r, &ghost_r, dir, edge == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE, &local_ext, ghost
+      );
+      int sign = edge == 0 ? -1 : 1;
+      gkyl_array_copy(fluid_run, before);
+      gkyl_dg_calc_sr_fluid_vars_bc_open(
+        up, dir, edge == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE, &ghost_r, held_run, fluid_run
+      );
+      gkyl_array_copy(fluid, fluid_run);
+
+      struct gkyl_range_iter iter;
+      gkyl_range_iter_init(&iter, &ghost_r);
+      while (gkyl_range_iter_next(&iter)) {
+        int idx_skin[GKYL_MAX_DIM];
+        for (int d = 0; d < cdim; ++d) {
+          idx_skin[d] = iter.idx[d];
+        }
+        idx_skin[dir] -= sign;
+        long loc = gkyl_range_idx(&local_ext, iter.idx);
+        const double *ghost_d = gkyl_array_cfetch(fluid, loc);
+        const double *skin_d = gkyl_array_cfetch(before, gkyl_range_idx(&local_ext, idx_skin));
+        bool is_inflow = sign * skin_d[(1 + dir) * nb] < 0.0;
+        num_in += is_inflow ? 1 : 0;
+        num_out += is_inflow ? 0 : 1;
+        if (!is_inflow) {
+          for (int k = 0; k < 5 * nb; ++k) {
+            max_copy = fmax(max_copy, fabs(ghost_d[k] - skin_d[k]));
+          }
+          continue;
+        }
+        double qn[5 * 8];
+        struct sr_euler_prim prim_ghost[8], prim_held[8], prim_skin[8];
+        sr_fluid_vars_cell_prim(up_ho, ghost_d, qn, prim_ghost);
+        sr_fluid_vars_cell_prim(up_ho, gkyl_array_cfetch(held, loc), qn, prim_held);
+        sr_fluid_vars_cell_prim(up_ho, skin_d, qn, prim_skin);
+        for (int n = 0; n < nb; ++n) {
+          max_err = fmax(max_err, fabs(prim_ghost[n].rho / prim_held[n].rho - 1.0));
+          max_err = fmax(max_err, fabs(prim_ghost[n].theta / prim_held[n].theta - 1.0));
+          for (int c = 0; c < 3; ++c) {
+            max_err = fmax(max_err, fabs(prim_ghost[n].u[c] - prim_skin[n].u[c]) / prim_skin[n].w);
+          }
+        }
+      }
+      gkyl_range_iter_init(&iter, &local);
+      while (gkyl_range_iter_next(&iter)) {
+        long loc = gkyl_range_idx(&local_ext, iter.idx);
+        const double *now_d = gkyl_array_cfetch(fluid, loc);
+        const double *before_d = gkyl_array_cfetch(before, loc);
+        for (int k = 0; k < 5 * nb; ++k) {
+          max_interior = fmax(max_interior, fabs(now_d[k] - before_d[k]));
+        }
+      }
+    }
+  }
+  TEST_CHECK(max_err < 1.0e-7);
+  TEST_MSG("%dx: ghost primitives of the inflow cells off by %.3e", cdim, max_err);
+  TEST_CHECK(max_copy == 0.0);
+  TEST_MSG("%dx: ghost cells of the outflow cells differ from the copy by %.3e", cdim, max_copy);
+  TEST_CHECK(max_interior == 0.0);
+  TEST_MSG("%dx: interior changed by %.3e", cdim, max_interior);
+  // every boundary cell took each branch once
+  TEST_CHECK(num_in == num_out && num_in > 0);
+
+#ifdef GKYL_HAVE_CUDA
+  if (use_gpu) {
+    gkyl_array_release(fluid_run);
+    gkyl_array_release(held_run);
+  }
+#endif
+  gkyl_array_release(fluid);
+  gkyl_array_release(held);
+  gkyl_array_release(before);
+  gkyl_dg_calc_sr_fluid_vars_release(up);
+  gkyl_dg_calc_sr_fluid_vars_release(up_ho);
+  gkyl_wv_eqn_release(eqn);
+  gkyl_wv_eqn_release(eqn_run);
+}
+
+static void
+test_bc_open_1x()
+{
+  test_bc_open(1, false);
+}
+
+static void
+test_bc_open_2x()
+{
+  test_bc_open(2, false);
+}
+
+static void
+test_bc_open_3x()
+{
+  test_bc_open(3, false);
+}
+
 static void
 test_bc_inflow_1x()
 {
@@ -507,6 +672,18 @@ static void
 test_bc_inflow_device_3x()
 {
   test_bc_inflow(3, true);
+}
+
+static void
+test_bc_open_device_2x()
+{
+  test_bc_open(2, true);
+}
+
+static void
+test_bc_open_device_3x()
+{
+  test_bc_open(3, true);
 }
 
 #endif
@@ -721,9 +898,14 @@ TEST_LIST = {
   {"bc_inflow_1x", test_bc_inflow_1x},
   {"bc_inflow_2x", test_bc_inflow_2x},
   {"bc_inflow_3x", test_bc_inflow_3x},
+  {"bc_open_1x", test_bc_open_1x},
+  {"bc_open_2x", test_bc_open_2x},
+  {"bc_open_3x", test_bc_open_3x},
 #ifdef GKYL_HAVE_CUDA
   {"bc_inflow_device_2x", test_bc_inflow_device_2x},
   {"bc_inflow_device_3x", test_bc_inflow_device_3x},
+  {"bc_open_device_2x", test_bc_open_device_2x},
+  {"bc_open_device_3x", test_bc_open_device_3x},
   {"device_1x", test_device_1x},
   {"device_2x", test_device_2x},
   {"device_3x", test_device_3x},

@@ -15,29 +15,40 @@
 // collide (gkyl_sr_fluid_coll_cross; kappa = 0.0699 nu_frac, see rt_dg_sr_5m_ff_gem_cross_2x), and
 // the electric field starts as the resistive field that balances the friction.
 //
-// Boundaries. Field, all four sides: GKYL_FIELD_INFLOW (gkyl_bc_maxwell_inflow), the characteristic
+// Boundaries. Field, all four sides: GKYL_FIELD_OPEN (gkyl_bc_maxwell_open), the characteristic
 // condition whose incoming waves are those of the initial field: waves and plasmoids leave, and the
 // upstream B is held softly (it differs from B0 by the electric field over c in a steady state).
-// Fluids, y: GKYL_SPECIES_INFLOW, the density and temperature of the initial condition with the
-// velocity of the boundary cell, so that plasma enters at the E x B speed; x: copy. Other choices
-// fail: fluids held at rest in y carry no flux in and the upstream drains; a zero-gradient field in
-// y does not anchor B (it falls to 0.6 B0); a zero-gradient field in x traps the plasmoids at the
-// outflow boundary, where they pile up (9 n0) and disrupt the run at t = 250 to 400 w0/c.
+// Fluids, all four sides: GKYL_SPECIES_OPEN, which treats each boundary cell by the direction of
+// its mean momentum along the normal: a cell that flows in gets the density and temperature of the
+// initial condition with its own velocity (GKYL_SPECIES_INFLOW, so that plasma enters at the E x B
+// speed), and any other cell is copied. Other choices fail: fluids held at rest in y carry no flux
+// in and the upstream drains; a zero-gradient field in y does not anchor B (it falls to 0.6 B0); a
+// zero-gradient field in x traps the plasmoids at the outflow boundary, where they pile up (9 n0)
+// and disrupt the run at t = 250 to 400 w0/c; a fluid condition that holds the pressure of the
+// initial condition where the plasma leaves, or the velocity along B at rest where it enters,
+// empties the boundary cells next to the exhaust (the run fails at t = 100 to 150 w0/c).
 //
-// What the runs give (GPU; rate = E_z at the X-point over B_up v_A, with the field, density and
-// temperature at a quarter of the box height and the hot Alfven speed there; mean and standard
-// deviation over 200 <= t <= 600 w0/c, 81 frames). The layer is unstable to plasmoids at nu_frac =
-// 0.006: there is no laminar steady state, and the rate is that of a statistical one (sigma = 1 to
-// t = 800 w0/c: 0.060, 0.059 and 0.058 in three consecutive windows of 200 w0/c). The runs repeat
-// bit for bit; the scatter between plasmoid histories, from the flux perturbation changed by 10%
-// either way, is 0.02 (sigma = 1: 0.093, 0.059 and 0.090 for 0.09, 0.10 and 0.11 B0 w0). sigma =
-// 0.25: 0.083 +- 0.011 (outflow up to 0.55 c); 1: 0.059 +- 0.043 (0.64 c); 4: 0.089 +- 0.056 (0.84
-// c); 16: 0.122 +- 0.067 (0.96 c); 64: 0.134 +- 0.085 (0.97 c). The field at the y boundaries stays
-// within 0.91 to 0.98 B0; the density at a quarter of the box height falls to 0.8 to 0.9 n0 for
-// sigma <= 4 and to 0.4 to 0.5 n0 for sigma >= 16. Resolution (sigma = 1, 40 x 40 w0): 0.101 with
-// 80 x 80 cells, 0.059 to 0.093 with 160 x 160 (the three perturbations), 0.093 with 320 x 320. Box
-// (sigma = 1, cells of w0/4, upstream at 10 w0): 0.087 for 80 x 40 w0 and 0.065 for 80 x 80 w0. No
-// dependence on the resolution or on the box is seen above the scatter of 0.02.
+// What the runs give (GPU; fluids with GKYL_SPECIES_INFLOW in y and copy in x unless noted; rate =
+// E_z at the X-point over B_up v_A, with the field, density and temperature at a quarter of the box
+// height and the hot Alfven speed there; mean and standard deviation over 200 <= t <= 600 w0/c, 81
+// frames). The layer is unstable to plasmoids at nu_frac = 0.006: there is no laminar steady state,
+// and the rate is that of a statistical one (sigma = 1 to t = 800 w0/c: 0.060, 0.059 and 0.058 in
+// three consecutive windows of 200 w0/c). The runs repeat bit for bit; the scatter between plasmoid
+// histories, from the flux perturbation changed by 10% either way, is 0.02 (sigma = 1: 0.093, 0.059
+// and 0.090 for 0.09, 0.10 and 0.11 B0 w0). sigma = 0.25: 0.083 +- 0.011 (outflow up to 0.55 c); 1:
+// 0.059 +- 0.043 (0.64 c); 4: 0.089 +- 0.056 (0.84 c); 16: 0.122 +- 0.067 (0.96 c); 64: 0.134 +-
+// 0.085 (0.97 c). The field at the y boundaries stays within 0.91 to 0.98 B0; the density at a
+// quarter of the box height falls to 0.8 to 0.9 n0 for sigma <= 4 and to 0.4 to 0.5 n0 for sigma >=
+// 16. Resolution (sigma = 1, 40 x 40 w0): 0.101 with 80 x 80 cells, 0.059 to 0.093 with 160 x 160
+// (the three perturbations), 0.093 with 320 x 320. Box (sigma = 1, cells of w0/4, upstream at 10
+// w0): 0.087 for 80 x 40 w0 and 0.065 for 80 x 80 w0. No dependence on the resolution or on the box
+// is seen above the scatter of 0.02. With GKYL_SPECIES_OPEN on all four sides (one run each,
+// against a run of the same code with inflow in y and copy in x): sigma = 1: 0.077 +- 0.037 against
+// 0.055 +- 0.032; sigma = 16: 0.120 +- 0.069 against 0.096 +- 0.074, differences of one scatter.
+// The density at a quarter of the box height is 0.93 against 0.87 n0 and 0.50 against 0.40 n0
+// (sigma = 16 over 400 <= t <= 600 w0/c: 0.51 against 0.15 n0), the mean E_z is more uniform (sigma
+// = 1: 0.041, 0.041 and 0.035 B0 c at the X-point, over the midplane and over the y boundaries,
+// against 0.031, 0.030 and 0.020), and the densest plasmoid at sigma = 16 has 18 n0 against 63 n0.
 
 #include <math.h>
 #include <stdio.h>
@@ -389,8 +400,8 @@ main(int argc, char **argv)
     .init = evalFieldInit,
     .ctx = &ctx,
 
-    .bcx = {GKYL_FIELD_INFLOW, GKYL_FIELD_INFLOW},
-    .bcy = {GKYL_FIELD_INFLOW, GKYL_FIELD_INFLOW},
+    .bcx = {GKYL_FIELD_OPEN, GKYL_FIELD_OPEN},
+    .bcy = {GKYL_FIELD_OPEN, GKYL_FIELD_OPEN},
   };
 
   int nrank = 1; // Number of processors in simulation.
@@ -466,8 +477,8 @@ main(int argc, char **argv)
         .eps0 = ctx.epsilon0,
       },
 
-    .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
-    .bcy = {GKYL_SPECIES_INFLOW, GKYL_SPECIES_INFLOW},
+    .bcx = {GKYL_SPECIES_OPEN, GKYL_SPECIES_OPEN},
+    .bcy = {GKYL_SPECIES_OPEN, GKYL_SPECIES_OPEN},
   };
 
   struct gkyl_vlasov_fluid_species pos = {
@@ -486,8 +497,8 @@ main(int argc, char **argv)
         .eps0 = ctx.epsilon0,
       },
 
-    .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
-    .bcy = {GKYL_SPECIES_INFLOW, GKYL_SPECIES_INFLOW},
+    .bcx = {GKYL_SPECIES_OPEN, GKYL_SPECIES_OPEN},
+    .bcy = {GKYL_SPECIES_OPEN, GKYL_SPECIES_OPEN},
   };
 
   int my_rank;

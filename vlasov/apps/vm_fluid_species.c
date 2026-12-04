@@ -1237,6 +1237,12 @@ vm_fluid_species_apply_bc_enabled(
             fluid_species->bc_inflow_fixed, f
           );
           break;
+        case GKYL_SPECIES_OPEN:
+          gkyl_dg_calc_sr_fluid_vars_bc_open(
+            fluid_species->calc_sr_fluid_vars, d, GKYL_LOWER_EDGE, &app->lower_ghost[d],
+            fluid_species->bc_inflow_fixed, f
+          );
+          break;
         case GKYL_SPECIES_WEDGE:
           assert(false);
           break;
@@ -1256,6 +1262,12 @@ vm_fluid_species_apply_bc_enabled(
           break;
         case GKYL_SPECIES_INFLOW:
           gkyl_dg_calc_sr_fluid_vars_bc_inflow(
+            fluid_species->calc_sr_fluid_vars, d, GKYL_UPPER_EDGE, &app->upper_ghost[d],
+            fluid_species->bc_inflow_fixed, f
+          );
+          break;
+        case GKYL_SPECIES_OPEN:
+          gkyl_dg_calc_sr_fluid_vars_bc_open(
             fluid_species->calc_sr_fluid_vars, d, GKYL_UPPER_EDGE, &app->upper_ghost[d],
             fluid_species->bc_inflow_fixed, f
           );
@@ -1673,15 +1685,18 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     }
   }
 
-  // Inflow BCs (special relativistic Euler fluid): the ghost cells take the density and the
-  // temperature of the initial condition and the velocity of the boundary cell; the updater of
-  // the edge is the copy one (the default below).
+  // Inflow and open BCs (special relativistic Euler fluid): the ghost cells are built from the
+  // initial condition, held here, and the state of the boundary cell
+  // (gkyl_dg_calc_sr_fluid_vars_bc_inflow, _bc_open); the updater of the edge is the copy one
+  // (the default below).
   f->bc_inflow_fixed = 0;
   for (int d = 0; d < app->cdim; ++d) {
-    if (f->lower_bc[d] == GKYL_SPECIES_INFLOW || f->upper_bc[d] == GKYL_SPECIES_INFLOW) {
+    bool is_inflow = f->lower_bc[d] == GKYL_SPECIES_INFLOW || f->upper_bc[d] == GKYL_SPECIES_INFLOW;
+    bool is_open = f->lower_bc[d] == GKYL_SPECIES_OPEN || f->upper_bc[d] == GKYL_SPECIES_OPEN;
+    if (is_inflow || is_open) {
       if (f->eqn_type != GKYL_EQN_SR_EULER) {
         gkyl_exit(
-          "vm_fluid_species: inflow boundaries need a special relativistic Euler fluid (the ghost state is built from its equation of state)."
+          "vm_fluid_species: inflow and open boundaries need a special relativistic Euler fluid (the ghost state is built from its equation of state)."
         );
       }
       if (!app->pos_map->is_identity) {

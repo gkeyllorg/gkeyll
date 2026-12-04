@@ -8,7 +8,7 @@
 #include <gkyl_array.h>
 #include <gkyl_array_integrate.h>
 #include <gkyl_bc_basic.h>
-#include <gkyl_bc_maxwell_inflow.h>
+#include <gkyl_bc_maxwell_open.h>
 #include <gkyl_dg_calc_em_vars.h>
 #include <gkyl_dg_gr_maxwell_conf_flux_surf.h>
 #include <gkyl_dg_gr_maxwell_geom_source.h>
@@ -152,11 +152,11 @@ struct vm_field {
       struct gkyl_array *bc_buffer_lo_fixed[3],
         *bc_buffer_up_fixed[3]; // fixed buffers for time independent BCs
       struct gkyl_array *bc_buffer_lo_fixed_no_J[3], *bc_buffer_up_fixed_no_J[3];
-      // Inflow BCs: the held field (the initial condition, read in the ghost cells) and the
-      // updaters of the inflow edges (NULL without one).
-      struct gkyl_array *em_inflow_held;
-      struct gkyl_bc_maxwell_inflow *bc_inflow_lo[3],
-        *bc_inflow_up[3]; // fixed buffers for GR fields without Jc
+      // Open BCs: the held field (the initial condition, read in the ghost cells) and the
+      // updaters of the open edges (NULL without one).
+      struct gkyl_array *em_open_held;
+      struct gkyl_bc_maxwell_open *bc_open_lo[3],
+        *bc_open_up[3]; // fixed buffers for GR fields without Jc
 
       struct gkyl_array *em_host; // host copy for use IO and initialization
 

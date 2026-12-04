@@ -131,6 +131,37 @@ gkyl_dg_calc_sr_fluid_vars_bc_inflow(
 }
 
 void
+gkyl_dg_calc_sr_fluid_vars_bc_open(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, int dir, enum gkyl_edge_loc edge,
+  const struct gkyl_range *ghost_range, const struct gkyl_array *held, struct gkyl_array *fluid
+)
+{
+  assert(ghost_range->lower[dir] == ghost_range->upper[dir]);
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(fluid)) {
+    return gkyl_dg_calc_sr_fluid_vars_bc_open_cu(up, dir, edge, ghost_range, held, fluid);
+  }
+#endif
+  // the outward normal, and the boundary cell next to a ghost cell
+  int sign = edge == GKYL_UPPER_EDGE ? 1 : -1;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, ghost_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(ghost_range, iter.idx);
+    int idx_skin[GKYL_MAX_DIM];
+    for (int d = 0; d < ghost_range->ndim; ++d) {
+      idx_skin[d] = iter.idx[d];
+    }
+    idx_skin[dir] -= sign;
+    long loc_skin = gkyl_range_idx(ghost_range, idx_skin);
+    sr_fluid_vars_bc_open_cell(
+      up, dir, sign, gkyl_array_cfetch(held, loc), gkyl_array_cfetch(fluid, loc_skin),
+      gkyl_array_fetch(fluid, loc)
+    );
+  }
+}
+
+void
 gkyl_dg_calc_sr_fluid_vars_prim_out(
   const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *prim_out
@@ -238,6 +269,15 @@ void
 gkyl_dg_calc_sr_fluid_vars_bc_inflow_cu(
   const struct gkyl_dg_calc_sr_fluid_vars *up, int dir, enum gkyl_edge_loc edge,
   const struct gkyl_range *ghost_range, const struct gkyl_array *fixed, struct gkyl_array *fluid
+)
+{
+  assert(false);
+}
+
+void
+gkyl_dg_calc_sr_fluid_vars_bc_open_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, int dir, enum gkyl_edge_loc edge,
+  const struct gkyl_range *ghost_range, const struct gkyl_array *held, struct gkyl_array *fluid
 )
 {
   assert(false);

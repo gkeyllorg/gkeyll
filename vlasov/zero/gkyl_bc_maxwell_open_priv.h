@@ -3,11 +3,11 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
-#include <gkyl_bc_maxwell_inflow.h>
+#include <gkyl_bc_maxwell_open.h>
 #include <gkyl_range.h>
 #include <gkyl_util.h>
 
-struct gkyl_bc_maxwell_inflow {
+struct gkyl_bc_maxwell_open {
   int dir; // Direction of the boundary.
   int sign; // +1 at the upper edge, -1 at the lower edge.
   double light_speed; // Speed of light.
@@ -18,11 +18,11 @@ struct gkyl_bc_maxwell_inflow {
   const struct gkyl_array *held; // Held field, where this object lives (acquired by the host).
 
   uint32_t flags;
-  struct gkyl_bc_maxwell_inflow *on_dev; // Pointer to itself or device data.
+  struct gkyl_bc_maxwell_open *on_dev; // Pointer to itself or device data.
 };
 
 /**
- * Ghost cell of the inflow boundary (see gkyl_bc_maxwell_inflow_inew).
+ * Ghost cell of the open boundary (see gkyl_bc_maxwell_open_inew).
  *
  * @param up Updater.
  * @param held_d Held field of the ghost cell.
@@ -30,9 +30,8 @@ struct gkyl_bc_maxwell_inflow {
  * @param ghost_d On output, the field of the ghost cell.
  */
 GKYL_CU_DH static inline void
-bc_maxwell_inflow_cell(
-  const struct gkyl_bc_maxwell_inflow *up, const double *held_d, const double *skin_d,
-  double *ghost_d
+bc_maxwell_open_cell(
+  const struct gkyl_bc_maxwell_open *up, const double *held_d, const double *skin_d, double *ghost_d
 )
 {
   int nb = up->num_basis, dir = up->dir;
@@ -62,8 +61,8 @@ bc_maxwell_inflow_cell(
  * @param up Updater.
  * @param inp Input parameters.
  */
-void bc_maxwell_inflow_setup(
-  struct gkyl_bc_maxwell_inflow *up, const struct gkyl_bc_maxwell_inflow_inp *inp
+void bc_maxwell_open_setup(
+  struct gkyl_bc_maxwell_open *up, const struct gkyl_bc_maxwell_open_inp *inp
 );
 
 /**
@@ -72,8 +71,8 @@ void bc_maxwell_inflow_setup(
  * @param inp Input parameters (the basis is the one on the device).
  * @return New updater pointer.
  */
-struct gkyl_bc_maxwell_inflow *gkyl_bc_maxwell_inflow_cu_dev_inew(
-  const struct gkyl_bc_maxwell_inflow_inp *inp
+struct gkyl_bc_maxwell_open *gkyl_bc_maxwell_open_cu_dev_inew(
+  const struct gkyl_bc_maxwell_open_inp *inp
 );
 
 /**
@@ -82,6 +81,4 @@ struct gkyl_bc_maxwell_inflow *gkyl_bc_maxwell_inflow_cu_dev_inew(
  * @param up Updater.
  * @param em Field: read in the boundary cells, written in the ghost cells.
  */
-void gkyl_bc_maxwell_inflow_advance_cu(
-  const struct gkyl_bc_maxwell_inflow *up, struct gkyl_array *em
-);
+void gkyl_bc_maxwell_open_advance_cu(const struct gkyl_bc_maxwell_open *up, struct gkyl_array *em);

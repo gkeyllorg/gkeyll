@@ -1,4 +1,4 @@
-// Tests of the inflow (characteristic) boundary of Maxwell's equations (gkyl_bc_maxwell_inflow),
+// Tests of the open (characteristic) boundary of Maxwell's equations (gkyl_bc_maxwell_open),
 // 1x, 2x and 3x, every direction and edge:
 //   * the average of the ghost cell and of the boundary cell at mirror points of the face, which
 //     the DG Maxwell solver takes as the state of the face, is the upwind state: its outgoing
@@ -14,7 +14,7 @@
 #include <gkyl_array.h>
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
-#include <gkyl_bc_maxwell_inflow.h>
+#include <gkyl_bc_maxwell_open.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
@@ -33,7 +33,7 @@ fill_array(struct gkyl_array *arr, double phase)
 }
 
 static void
-test_inflow(int cdim, bool use_gpu)
+test_open(int cdim, bool use_gpu)
 {
   double lower[] = {-2.0, -2.0, -2.0}, upper[] = {2.0, 2.0, 2.0};
   int cells[] = {4, 3, 2}, ghost[] = {1, 1, 1};
@@ -79,8 +79,8 @@ test_inflow(int cdim, bool use_gpu)
       gkyl_skin_ghost_ranges(
         &skin_r, &ghost_r, dir, edge == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE, &local_ext, ghost
       );
-      struct gkyl_bc_maxwell_inflow *up =
-        gkyl_bc_maxwell_inflow_inew(&(struct gkyl_bc_maxwell_inflow_inp){
+      struct gkyl_bc_maxwell_open *up =
+        gkyl_bc_maxwell_open_inew(&(struct gkyl_bc_maxwell_open_inp){
           .dir = dir,
           .edge = edge == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE,
           .basis = basis_run,
@@ -98,7 +98,7 @@ test_inflow(int cdim, bool use_gpu)
       // pass 0: a field that differs from the held one; pass 1: the held field itself
       for (int pass = 0; pass < 2; ++pass) {
         gkyl_array_copy(em_run, pass == 0 ? before : held);
-        gkyl_bc_maxwell_inflow_advance(up, em_run);
+        gkyl_bc_maxwell_open_advance(up, em_run);
         gkyl_array_copy(em, em_run);
 
         struct gkyl_range_iter iter;
@@ -161,7 +161,7 @@ test_inflow(int cdim, bool use_gpu)
         }
       }
       gkyl_array_copy(em_run, em);
-      gkyl_bc_maxwell_inflow_advance(up, em_run);
+      gkyl_bc_maxwell_open_advance(up, em_run);
       gkyl_array_copy(em, em_run);
       gkyl_range_iter_init(&iter, &ghost_r);
       while (gkyl_range_iter_next(&iter)) {
@@ -172,7 +172,7 @@ test_inflow(int cdim, bool use_gpu)
           max_held = fmax(max_held, fabs(ghost_d[k] - held_d[k]));
         }
       }
-      gkyl_bc_maxwell_inflow_release(up);
+      gkyl_bc_maxwell_open_release(up);
     }
   }
   TEST_CHECK(max_wave < 1.0e-13);
@@ -197,44 +197,44 @@ test_inflow(int cdim, bool use_gpu)
 }
 
 static void
-test_inflow_1x(void)
+test_open_1x(void)
 {
-  test_inflow(1, false);
+  test_open(1, false);
 }
 
 static void
-test_inflow_2x(void)
+test_open_2x(void)
 {
-  test_inflow(2, false);
+  test_open(2, false);
 }
 
 static void
-test_inflow_3x(void)
+test_open_3x(void)
 {
-  test_inflow(3, false);
+  test_open(3, false);
 }
 
 #ifdef GKYL_HAVE_CUDA
 static void
-test_inflow_device_2x(void)
+test_open_device_2x(void)
 {
-  test_inflow(2, true);
+  test_open(2, true);
 }
 
 static void
-test_inflow_device_3x(void)
+test_open_device_3x(void)
 {
-  test_inflow(3, true);
+  test_open(3, true);
 }
 #endif
 
 TEST_LIST = {
-  {"inflow_1x", test_inflow_1x},
-  {"inflow_2x", test_inflow_2x},
-  {"inflow_3x", test_inflow_3x},
+  {"open_1x", test_open_1x},
+  {"open_2x", test_open_2x},
+  {"open_3x", test_open_3x},
 #ifdef GKYL_HAVE_CUDA
-  {"inflow_device_2x", test_inflow_device_2x},
-  {"inflow_device_3x", test_inflow_device_3x},
+  {"open_device_2x", test_open_device_2x},
+  {"open_device_3x", test_open_device_3x},
 #endif
   {NULL, NULL}
 };

@@ -2,13 +2,11 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
-#include <gkyl_bc_maxwell_inflow.h>
-#include <gkyl_bc_maxwell_inflow_priv.h>
+#include <gkyl_bc_maxwell_open.h>
+#include <gkyl_bc_maxwell_open_priv.h>
 
 void
-bc_maxwell_inflow_setup(
-  struct gkyl_bc_maxwell_inflow *up, const struct gkyl_bc_maxwell_inflow_inp *inp
-)
+bc_maxwell_open_setup(struct gkyl_bc_maxwell_open *up, const struct gkyl_bc_maxwell_open_inp *inp)
 {
   assert(inp->ghost_range->lower[inp->dir] == inp->ghost_range->upper[inp->dir]);
   assert(inp->held->ncomp % 8 == 0);
@@ -21,16 +19,16 @@ bc_maxwell_inflow_setup(
   up->held = gkyl_array_acquire(inp->held);
 }
 
-struct gkyl_bc_maxwell_inflow *
-gkyl_bc_maxwell_inflow_inew(const struct gkyl_bc_maxwell_inflow_inp *inp)
+struct gkyl_bc_maxwell_open *
+gkyl_bc_maxwell_open_inew(const struct gkyl_bc_maxwell_open_inp *inp)
 {
 #ifdef GKYL_HAVE_CUDA
   if (inp->use_gpu) {
-    return gkyl_bc_maxwell_inflow_cu_dev_inew(inp);
+    return gkyl_bc_maxwell_open_cu_dev_inew(inp);
   }
 #endif
-  struct gkyl_bc_maxwell_inflow *up = gkyl_malloc(sizeof(*up));
-  bc_maxwell_inflow_setup(up, inp);
+  struct gkyl_bc_maxwell_open *up = gkyl_malloc(sizeof(*up));
+  bc_maxwell_open_setup(up, inp);
   up->flags = 0;
   GKYL_CLEAR_CU_ALLOC(up->flags);
   up->on_dev = up; // self-reference on host
@@ -38,11 +36,11 @@ gkyl_bc_maxwell_inflow_inew(const struct gkyl_bc_maxwell_inflow_inp *inp)
 }
 
 void
-gkyl_bc_maxwell_inflow_advance(const struct gkyl_bc_maxwell_inflow *up, struct gkyl_array *em)
+gkyl_bc_maxwell_open_advance(const struct gkyl_bc_maxwell_open *up, struct gkyl_array *em)
 {
 #ifdef GKYL_HAVE_CUDA
   if (GKYL_IS_CU_ALLOC(up->flags)) {
-    return gkyl_bc_maxwell_inflow_advance_cu(up, em);
+    return gkyl_bc_maxwell_open_advance_cu(up, em);
   }
 #endif
   // the boundary cell next to a ghost cell
@@ -57,7 +55,7 @@ gkyl_bc_maxwell_inflow_advance(const struct gkyl_bc_maxwell_inflow *up, struct g
     }
     idx_skin[up->dir] += shift;
     long loc_skin = gkyl_range_idx(&up->ghost_range, idx_skin);
-    bc_maxwell_inflow_cell(
+    bc_maxwell_open_cell(
       up, gkyl_array_cfetch(up->held, loc), gkyl_array_cfetch(em, loc_skin),
       gkyl_array_fetch(em, loc)
     );
@@ -65,7 +63,7 @@ gkyl_bc_maxwell_inflow_advance(const struct gkyl_bc_maxwell_inflow *up, struct g
 }
 
 void
-gkyl_bc_maxwell_inflow_release(struct gkyl_bc_maxwell_inflow *up)
+gkyl_bc_maxwell_open_release(struct gkyl_bc_maxwell_open *up)
 {
   gkyl_array_release((struct gkyl_array *)up->held);
   if (GKYL_IS_CU_ALLOC(up->flags)) {
@@ -76,15 +74,15 @@ gkyl_bc_maxwell_inflow_release(struct gkyl_bc_maxwell_inflow *up)
 
 #ifndef GKYL_HAVE_CUDA
 
-struct gkyl_bc_maxwell_inflow *
-gkyl_bc_maxwell_inflow_cu_dev_inew(const struct gkyl_bc_maxwell_inflow_inp *inp)
+struct gkyl_bc_maxwell_open *
+gkyl_bc_maxwell_open_cu_dev_inew(const struct gkyl_bc_maxwell_open_inp *inp)
 {
   assert(false);
   return 0;
 }
 
 void
-gkyl_bc_maxwell_inflow_advance_cu(const struct gkyl_bc_maxwell_inflow *up, struct gkyl_array *em)
+gkyl_bc_maxwell_open_advance_cu(const struct gkyl_bc_maxwell_open *up, struct gkyl_array *em)
 {
   assert(false);
 }

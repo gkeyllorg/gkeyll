@@ -190,6 +190,39 @@ gkyl_dg_calc_sr_fluid_vars_bc_inflow_cu(
   );
 }
 
+// One thread per ghost cell.
+__global__ static void
+gkyl_dg_calc_sr_fluid_vars_bc_open_cu_kernel(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, int dir, int sign, struct gkyl_range ghost_range,
+  const struct gkyl_array *held, struct gkyl_array *fluid
+)
+{
+  int idx[GKYL_MAX_DIM];
+  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < ghost_range.volume;
+       linc += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&ghost_range, linc, idx);
+    long loc = gkyl_range_idx(&ghost_range, idx);
+    // the boundary cell next to the ghost cell
+    idx[dir] -= sign;
+    long loc_skin = gkyl_range_idx(&ghost_range, idx);
+    sr_fluid_vars_bc_open_cell(
+      up, dir, sign, (const double *)gkyl_array_cfetch(held, loc),
+      (const double *)gkyl_array_cfetch(fluid, loc_skin), (double *)gkyl_array_fetch(fluid, loc)
+    );
+  }
+}
+
+void
+gkyl_dg_calc_sr_fluid_vars_bc_open_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, int dir, enum gkyl_edge_loc edge,
+  const struct gkyl_range *ghost_range, const struct gkyl_array *held, struct gkyl_array *fluid
+)
+{
+  gkyl_dg_calc_sr_fluid_vars_bc_open_cu_kernel<<<ghost_range->nblocks, ghost_range->nthreads>>>(
+    up->on_dev, dir, edge == GKYL_UPPER_EDGE ? 1 : -1, *ghost_range, held->on_dev, fluid->on_dev
+  );
+}
+
 __global__ static void
 dg_calc_sr_fluid_vars_set_cu_dev_ptrs(struct gkyl_dg_calc_sr_fluid_vars *up, int cdim)
 {

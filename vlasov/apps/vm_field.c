@@ -80,9 +80,9 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     f->bc_buffer_lo_fixed[d] = f->bc_buffer_up_fixed[d] = 0;
     f->bc_buffer_lo_fixed_no_J[d] = f->bc_buffer_up_fixed_no_J[d] = 0;
   }
-  f->em_inflow_held = 0;
+  f->em_open_held = 0;
   for (int d = 0; d < 3; ++d) {
-    f->bc_inflow_lo[d] = f->bc_inflow_up[d] = 0;
+    f->bc_open_lo[d] = f->bc_open_up[d] = 0;
   }
 
   // A PKPM species takes the magnetic unit vector b = B/|B|, its gradient and d_t B/|B| of the
@@ -479,33 +479,32 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
       f->em->ncomp, app->cdim, app->use_gpu
     );
 
-    if (f->lower_bc[d] == GKYL_FIELD_INFLOW || f->upper_bc[d] == GKYL_FIELD_INFLOW) {
+    if (f->lower_bc[d] == GKYL_FIELD_OPEN || f->upper_bc[d] == GKYL_FIELD_OPEN) {
       if (f->field_id != GKYL_FIELD_E_B || f->weight_by_pos_jacob) {
-        gkyl_exit(
-          "vm_field: inflow boundaries need the Maxwell field (E, B) without a position map."
+        gkyl_exit("vm_field: open boundaries need the Maxwell field (E, B) without a position map."
         );
       }
-      if (!f->em_inflow_held) {
-        f->em_inflow_held = mkarr(app->use_gpu, f->em->ncomp, app->local_ext.volume);
+      if (!f->em_open_held) {
+        f->em_open_held = mkarr(app->use_gpu, f->em->ncomp, app->local_ext.volume);
       }
       // The updater of the edge in bc_lo/bc_up is the copy one (the default); the ghost cells are
       // filled by these.
-      struct gkyl_bc_maxwell_inflow_inp inflow_inp = {
+      struct gkyl_bc_maxwell_open_inp open_inp = {
         .dir = d,
         .basis = app->basis_on_dev,
         .light_speed = 1.0 / sqrt(f->info.epsilon0 * f->info.mu0),
-        .held = f->em_inflow_held,
+        .held = f->em_open_held,
         .use_gpu = app->use_gpu,
       };
-      if (f->lower_bc[d] == GKYL_FIELD_INFLOW) {
-        inflow_inp.edge = GKYL_LOWER_EDGE;
-        inflow_inp.ghost_range = &app->lower_ghost[d];
-        f->bc_inflow_lo[d] = gkyl_bc_maxwell_inflow_inew(&inflow_inp);
+      if (f->lower_bc[d] == GKYL_FIELD_OPEN) {
+        open_inp.edge = GKYL_LOWER_EDGE;
+        open_inp.ghost_range = &app->lower_ghost[d];
+        f->bc_open_lo[d] = gkyl_bc_maxwell_open_inew(&open_inp);
       }
-      if (f->upper_bc[d] == GKYL_FIELD_INFLOW) {
-        inflow_inp.edge = GKYL_UPPER_EDGE;
-        inflow_inp.ghost_range = &app->upper_ghost[d];
-        f->bc_inflow_up[d] = gkyl_bc_maxwell_inflow_inew(&inflow_inp);
+      if (f->upper_bc[d] == GKYL_FIELD_OPEN) {
+        open_inp.edge = GKYL_UPPER_EDGE;
+        open_inp.ghost_range = &app->upper_ghost[d];
+        f->bc_open_up[d] = gkyl_bc_maxwell_open_inew(&open_inp);
       }
     }
     if (f->lower_bc[d] == GKYL_FIELD_FIXED_FUNC) {
@@ -604,9 +603,9 @@ vm_field_apply_ic(
     gkyl_array_copy(field->em, field->em_host);
   }
   vm_field_buffer_fixed_func_bc(app, field);
-  // The held field of the inflow BCs is the initial condition (ghost cells included).
-  if (field->em_inflow_held) {
-    gkyl_array_copy(field->em_inflow_held, field->em);
+  // The held field of the open BCs is the initial condition (ghost cells included).
+  if (field->em_open_held) {
+    gkyl_array_copy(field->em_open_held, field->em);
   }
   // Apply limiter at t=0 to insure slopes are well-behaved at beginning of simulation
   vm_field_limiter(app, field, field->em);
@@ -1035,8 +1034,8 @@ vm_field_apply_bc(gkyl_vlasov_app *app, const struct vm_field *field, struct gky
           );
           break;
 
-        case GKYL_FIELD_INFLOW:
-          gkyl_bc_maxwell_inflow_advance(field->bc_inflow_lo[d], f);
+        case GKYL_FIELD_OPEN:
+          gkyl_bc_maxwell_open_advance(field->bc_open_lo[d], f);
           break;
 
         default:
@@ -1059,8 +1058,8 @@ vm_field_apply_bc(gkyl_vlasov_app *app, const struct vm_field *field, struct gky
           );
           break;
 
-        case GKYL_FIELD_INFLOW:
-          gkyl_bc_maxwell_inflow_advance(field->bc_inflow_up[d], f);
+        case GKYL_FIELD_OPEN:
+          gkyl_bc_maxwell_open_advance(field->bc_open_up[d], f);
           break;
 
         default:
@@ -1366,15 +1365,15 @@ vm_field_release(const gkyl_vlasov_app *app, struct vm_field *f)
     }
   }
 
-  if (f->em_inflow_held) {
-    gkyl_array_release(f->em_inflow_held);
+  if (f->em_open_held) {
+    gkyl_array_release(f->em_open_held);
   }
   for (int d = 0; d < 3; ++d) {
-    if (f->bc_inflow_lo[d]) {
-      gkyl_bc_maxwell_inflow_release(f->bc_inflow_lo[d]);
+    if (f->bc_open_lo[d]) {
+      gkyl_bc_maxwell_open_release(f->bc_open_lo[d]);
     }
-    if (f->bc_inflow_up[d]) {
-      gkyl_bc_maxwell_inflow_release(f->bc_inflow_up[d]);
+    if (f->bc_open_up[d]) {
+      gkyl_bc_maxwell_open_release(f->bc_open_up[d]);
     }
   }
   // Copy BCs are allocated by default. Need to free.
