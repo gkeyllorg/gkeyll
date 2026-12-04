@@ -268,9 +268,8 @@ gk_species_balance_pre_init(
     }
   }
 
-  // Turn on the integrated bflux diagnostics, with the balanced quantities, also without
-  // open boundaries (for the closed ones). The bflux appends the additional moments to
-  // those requested.
+  // Turn on the integrated bflux diagnostics, with the balanced quantities.
+  // The bflux appends the additional moments to those requested.
   const struct gkyl_phase_diagnostics_inp *bflux_diags = &info->boundary_flux_diagnostics;
   int num_moms = 0;
   enum gkyl_distribution_moments moms[GKYL_F_MOMENT_COUNT];
