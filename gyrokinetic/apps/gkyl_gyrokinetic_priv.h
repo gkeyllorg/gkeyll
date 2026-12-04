@@ -1508,11 +1508,11 @@ struct gk_neut_species {
   struct gkyl_array *cflrate; // CFL rate in each cell.
 
   struct gk_species_moment *moms; // Compute diagnostic moments.
-  struct gk_species_moment integ_moms; // Computes integrated moments.
-
-  double *red_integ_diag, *red_integ_diag_global; // for reduction of integrated moments
-  gkyl_dynvec integ_diag; // integrated moments reduced across grid
-  bool is_first_integ_write_call; // flag for integrated moments dynvec written first time
+  struct gk_integ_moms integ_moms; // Integrated moments.
+  struct gk_species_balance gksbal; // Neutral contributions to species and app balances.
+  bool time_rate_diags; // Compute df/dt diagnostics when requested or needed by balances.
+  struct gk_integ_moms fdot_integ_moms; // Integrated moments of df/dt.
+  struct gkyl_array **fdot_mom_old, **fdot_mom_new; // Cell moments divided by dt at each endpoint.
 
   // Local skin/ghost ranges.
   struct gkyl_range local_lower_skin[GKYL_MAX_DIM];
@@ -1626,6 +1626,10 @@ struct gk_neut_species {
   );
   void (*calc_integrated_mom_func)(
     gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double tm
+  );
+  void (*calc_integ_mom_dt_func)(
+    gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
+    double dt, struct gkyl_array **mom_dt
   );
   void (*write_integrated_mom_func)(gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns);
   void (*report_n_iter_corr_func)(
@@ -2168,7 +2172,133 @@ void gk_species_moment_release(
   const struct gkyl_gyrokinetic_app *app, const struct gk_species_moment *sm
 );
 
+/**
+ * Save neutral integrated moments divided by dt at an RK3 endpoint.
+ *
+ * @param app App object.
+ * @param gkns Neutral species.
+ * @param fin Input neutral state (kinetic distribution or fluid moments).
+ * @param dt Step size.
+ * @param fdot_integ_mom Output cell moments divided by dt, before spatial reduction.
+ */
+void gk_neut_species_calc_integ_mom_dt(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin, double dt,
+  struct gkyl_array **fdot_integ_mom
+);
+
 /** gk_integ_moms API */
+
+/**
+ * Allocate zeroed cell-moment buffers for one time-step endpoint.
+ *
+ * @param app App object.
+ * @param im Moment container defining the buffer shapes.
+ * @return Owned array pointers; release with gk_integ_moms_release_dt.
+ */
+struct gkyl_array **gk_integ_moms_alloc_dt(
+  const gkyl_gyrokinetic_app *app, const struct gk_integ_moms *im
+);
+
+/**
+ * Clear both saved endpoints when no accepted step is available.
+ *
+ * @param im Rate moment container.
+ * @param mom_old Old endpoint buffers.
+ * @param mom_new New endpoint buffers.
+ */
+void gk_integ_moms_clear_dt(
+  const struct gk_integ_moms *im, struct gkyl_array **mom_old, struct gkyl_array **mom_new
+);
+
+/**
+ * Release endpoint buffers and their pointer array.
+ *
+ * @param im Rate moment container.
+ * @param arrs Owned endpoint buffers.
+ */
+void gk_integ_moms_release_dt(const struct gk_integ_moms *im, struct gkyl_array **arrs);
+
+/**
+ * Save computed cell moments divided by the accepted step size.
+ *
+ * @param im Container with freshly computed moment arrays.
+ * @param dt Positive step size.
+ * @param arrs Output endpoint buffers.
+ */
+void gk_integ_moms_save_dt(const struct gk_integ_moms *im, double dt, struct gkyl_array **arrs);
+
+/**
+ * Subtract saved endpoints into the moment workspace, then reduce and append rates.
+ *
+ * @param app App object.
+ * @param im Rate moment container.
+ * @param mom_old Old moments divided by dt; preserved.
+ * @param mom_new New moments divided by dt; preserved.
+ * @param tm Diagnostic time.
+ */
+void gk_integ_moms_calc_rate(
+  gkyl_gyrokinetic_app *app, struct gk_integ_moms *im, struct gkyl_array **mom_old,
+  struct gkyl_array **mom_new, double tm
+);
+
+/**
+ * Compute neutral cell-integrated moments.
+ *
+ * @param app App object.
+ * @param gkns Neutral species.
+ * @param im Moment container.
+ * @param fin Distribution or fluid state.
+ */
+void gk_integ_moms_neut_calc(
+  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, const struct gk_integ_moms *im,
+  const struct gkyl_array *fin
+);
+
+/**
+ * Compute, reduce and append neutral integrated moments.
+ *
+ * @param app App object.
+ * @param gkns Neutral species.
+ * @param im Moment container.
+ * @param fin Distribution or fluid state.
+ * @param tm Diagnostic time.
+ */
+void gk_integ_moms_neut_calc_append(
+  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_integ_moms *im,
+  const struct gkyl_array *fin, double tm
+);
+
+/**
+ * Write neutral moments using moment names and native component metadata.
+ *
+ * @param app App object.
+ * @param gkns Neutral species.
+ * @param im Moment container; dynvecs are cleared after writing.
+ * @param tag Prefix before integrated_, e.g. fdot_ or source_.
+ * @param description Description including any per-time units.
+ */
+void gk_integ_moms_neut_write(
+  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_integ_moms *im,
+  const char *tag, const char *description
+);
+
+/**
+ * Initialize ordinary and optional time-rate neutral moments.
+ *
+ * @param app App object.
+ * @param gkns Dynamic neutral species.
+ */
+void gk_neut_species_init_integrated_mom(gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns);
+
+/**
+ * Release ordinary and optional time-rate neutral moments.
+ *
+ * @param app App object.
+ * @param gkns Dynamic neutral species.
+ */
+void gk_neut_species_release_integrated_mom(
+  const gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns
+);
 
 /**
  * Initialize a set of volume-integrated moments. Nothing is allocated if num=0.
@@ -2218,7 +2348,7 @@ int gk_integ_moms_find(const struct gk_integ_moms *im, enum gkyl_distribution_mo
  * @param im Integrated moments object.
  * @param fin Distribution function (or phase-space source term).
  */
-void gk_integ_moms_calc(
+void gk_integ_moms_charged_calc(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, const struct gk_integ_moms *im,
   const struct gkyl_array *fin
 );
@@ -2246,7 +2376,7 @@ void gk_integ_moms_reduce_append(
  * @param fin Distribution function (or phase-space source term).
  * @param tm Time of the diagnostic.
  */
-void gk_integ_moms_calc_append(
+void gk_integ_moms_charged_calc_append(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_integ_moms *im,
   const struct gkyl_array *fin, double tm
 );
@@ -2261,7 +2391,7 @@ void gk_integ_moms_calc_append(
  * @param tag Diagnostic tag in the file name (e.g. "" or "source_").
  * @param description Description of the diagnostic for the metadata.
  */
-void gk_integ_moms_write(
+void gk_integ_moms_charged_write(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_integ_moms *im,
   const char *tag, const char *description
 );
@@ -2384,6 +2514,57 @@ void gk_stepped_moms_release(const struct gk_stepped_moms *sm);
  */
 void gk_stepped_moms_release_view(const struct gk_stepped_moms *view);
 
+/**
+ * Write the shared charged/neutral species balance format and clear its buffers.
+ *
+ * @param app App object.
+ * @param name Species name.
+ * @param num_meta Number of species metadata entries.
+ * @param meta Species metadata.
+ * @param gksbal Balance diagnostics.
+ */
+void gk_species_balance_write_diag(
+  gkyl_gyrokinetic_app *app, const char *name, int num_meta,
+  const struct gkyl_msgpack_map_elem *meta, struct gk_species_balance *gksbal
+);
+
+/**
+ * Collect neutral balances and enable required boundary moments before bflux initialization.
+ *
+ * @param app App object.
+ * @param gkns Neutral species.
+ * @param bal Balance diagnostics.
+ * @param bflux_type Boundary-flux operation type to update.
+ * @param add_moms Additional boundary moments to request.
+ */
+void gk_neut_species_balance_pre_init(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_species_balance *bal,
+  enum gkyl_species_bflux_type *bflux_type, struct gkyl_phase_diagnostics_inp *add_moms
+);
+
+/**
+ * Compute balances from current integrated diagnostics and saved rates.
+ *
+ * @param app App object.
+ * @param gkns Neutral species.
+ * @param tm Diagnostic time.
+ * @param dt Last step size, or zero at initialization.
+ */
+void gk_neut_species_balance_calc(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double tm, double dt
+);
+
+/**
+ * Write the neutral species balances and clear their diagnostic buffers.
+ *
+ * @param app App object.
+ * @param gkns Neutral species.
+ * @param gksbal Balance diagnostics.
+ */
+void gk_neut_species_balance_write(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_species_balance *gksbal
+);
+
 /** gk_species_balance API */
 
 /**
@@ -2435,12 +2616,9 @@ void gk_species_balance_add_fdot_moms(
  * Allocate the balance diagnostics.
  *
  * @param app Gyrokinetic app object.
- * @param gks Species object.
  * @param gksbal Balance diagnostic object.
  */
-void gk_species_balance_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_balance *gksbal
-);
+void gk_species_balance_init(struct gkyl_gyrokinetic_app *app, struct gk_species_balance *gksbal);
 
 /**
  * Compute each balance over the last time step and append it to its

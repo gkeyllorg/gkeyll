@@ -367,7 +367,7 @@ gk_species_kinetic_init_dynamic(
 
   gk_species_init_integrated_mom(app, gks);
 
-  gk_species_balance_init(app, gks, &gks->gksbal);
+  gk_species_balance_init(app, &gks->gksbal);
 
   // Objects for L2 norm diagnostic.
   gks->integ_wfsq_op = gkyl_array_integrate_new(
