@@ -7,6 +7,7 @@ extern "C" {
 #include <gkyl_culinsolver_ops.h>
 #include <assert.h>
 #include <math.h>
+#include <string.h>
 }
 
 extern "C" {
@@ -16,6 +17,7 @@ void test_cudss_ops_update_amat_dev();
 void test_cudss_ops_multiple_rhs_dev();
 void test_cudss_ops_update_amat_multiple_rhs_dev();
 void test_cudss_ops_multiple_prob_dev();
+int cudss_ops_repeat_dev();
 }
 
 #define checkCUDSS(call, status, msg)                                                            \
@@ -845,6 +847,107 @@ test_cudss_ops_multiple_prob_dev()
   }
   gkyl_free(tri_arr);
   gkyl_culinsolver_prob_release(prob);
+}
+
+static int
+cudss_test_repeat_case(int nprob, int nrhs)
+{
+  // Check distinct RHS columns/problems, both matrix-update APIs, and repeated solves.
+  const int n = 64, nnz = 3 * n - 2, size = nprob * nrhs * n;
+  int nfail = 0;
+
+  struct gkyl_mat_triples **matrices =
+    (struct gkyl_mat_triples **)gkyl_malloc(nprob * sizeof(*matrices));
+
+  for (int k = 0; k < nprob; k++) {
+    matrices[k] = gkyl_mat_triples_new(n, n);
+    gkyl_mat_triples_set_rowmaj_order(matrices[k]);
+  }
+
+  struct gkyl_mat_triples *rhs = gkyl_mat_triples_new(n, nprob * nrhs);
+  double *values_ho = (double *)gkyl_malloc(nprob * nnz * sizeof(double));
+  double *values_dev = (double *)gkyl_cu_malloc(nprob * nnz * sizeof(double));
+  double *first = (double *)gkyl_malloc(size * sizeof(double));
+  double *actual = (double *)gkyl_malloc(size * sizeof(double));
+
+  struct gkyl_culinsolver_prob *prob = gkyl_culinsolver_prob_new(nprob, n, n, nrhs);
+
+  for (int stage = 0; stage < 4; stage++) {
+    // Build diagonally dominant matrices and RHS vectors from known solutions.
+    int entry = 0;
+    for (int k = 0; k < nprob; k++) {
+      for (int row = 0; row < n; row++) {
+        for (int col = GKYL_MAX2(0, row - 1); col <= GKYL_MIN2(n - 1, row + 1); col++) {
+          double value = row == col ? 4.0 + 0.2 * k + 0.1 * stage : -0.7 + 0.001 * row;
+          gkyl_mat_triples_insert(matrices[k], row, col, value);
+          values_ho[entry++] = value;
+        }
+        for (int j = 0; j < nrhs; j++) {
+          double sum = 0.0;
+          for (int col = GKYL_MAX2(0, row - 1); col <= GKYL_MIN2(n - 1, row + 1); col++) {
+            double expected = 0.2 + 0.01 * col + 0.03 * j + 0.1 * k;
+            sum += gkyl_mat_triples_get(matrices[k], row, col) * expected;
+          }
+          gkyl_mat_triples_insert(rhs, row, k * nrhs + j, sum);
+        }
+      }
+    }
+
+    if (stage == 0) {
+      gkyl_culinsolver_amat_from_triples(prob, matrices);
+    } else if (stage == 2) {
+      // Use separate CSR storage, then switch back to owned storage at stage 3.
+      gkyl_cu_memcpy(values_dev, values_ho, nprob * nnz * sizeof(double), GKYL_CU_MEMCPY_H2D);
+      gkyl_culinsolver_amat_update(prob, values_dev);
+    } else {
+      gkyl_culinsolver_amat_update_from_triples(prob, matrices);
+    }
+
+    for (int rep = 0; rep < 16; rep++) {
+      // Restore identical input immediately before each solve.
+      gkyl_culinsolver_brhs_from_triples(prob, rhs);
+      gkyl_culinsolver_solve(prob);
+
+      gkyl_cu_memcpy(
+        actual, gkyl_culinsolver_get_sol_ptr(prob, 0), size * sizeof(double), GKYL_CU_MEMCPY_D2H
+      );
+      if (rep == 0) {
+        memcpy(first, actual, size * sizeof(double));
+      }
+
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+      GKYL_CU_CHECK(memcmp(first, actual, size * sizeof(double)) == 0, &nfail);
+#endif
+
+      for (int k = 0; k < nprob; k++) {
+        for (int j = 0; j < nrhs; j++) {
+          for (int row = 0; row < n; row++) {
+            double expected = 0.2 + 0.01 * row + 0.03 * j + 0.1 * k;
+            GKYL_CU_CHECK(fabs(actual[(k * nrhs + j) * n + row] - expected) < 1e-12, &nfail);
+          }
+        }
+      }
+    }
+  }
+
+  gkyl_culinsolver_prob_release(prob);
+  for (int k = 0; k < nprob; k++) {
+    gkyl_mat_triples_release(matrices[k]);
+  }
+  gkyl_mat_triples_release(rhs);
+  gkyl_free(matrices);
+  gkyl_free(values_ho);
+  gkyl_cu_free(values_dev);
+  gkyl_free(first);
+  gkyl_free(actual);
+  return nfail;
+}
+
+int
+cudss_ops_repeat_dev()
+{
+  // Exercise one multi-column problem and multiple independent problems.
+  return cudss_test_repeat_case(1, 4) + cudss_test_repeat_case(7, 1);
 }
 
 // End ifdef GKYL_HAVE_CUDSS statement.
