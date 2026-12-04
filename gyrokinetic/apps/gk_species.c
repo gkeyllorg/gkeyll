@@ -169,10 +169,14 @@ gk_species_phi_wall_init(
 
 void
 gk_species_phi_wall_advance(
-  gkyl_gyrokinetic_app *app, const struct gk_species_wall_potential *wall, double tm
+  gkyl_gyrokinetic_app *app, struct gk_species_wall_potential *wall, double tm
 )
 {
-  wall->advance_func(app, wall, tm);
+  if (!wall->has_time || wall->last_time != tm) {
+    wall->advance_func(app, wall, tm);
+    wall->last_time = tm;
+    wall->has_time = true;
+  }
 }
 
 void
@@ -460,35 +464,33 @@ gk_species_write_mom_static(gkyl_gyrokinetic_app *app, struct gk_species *gks, d
 }
 
 void
-gk_species_calc_int_mom_dt_enabled(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, double dt, struct gkyl_array *fdot_int_mom,
-  struct gkyl_array *fbardot_int_mom
+gk_species_calc_integ_mom_dt_enabled(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_array *fin, double dt,
+  struct gkyl_array **fdot_integ_mom
 )
 {
   struct timespec wst = gkyl_wall_clock();
-  // Compute moment of f_new to compute moment of df/dt.
-  // Need to do it after the fields are updated.
-  gk_species_moment_calc(app, &gks->integ_moms, gks->local, app->local, gks->f);
-  gkyl_array_set(fdot_int_mom, 1.0 / dt, gks->integ_moms.marr);
-  gks->damping.calc_fbar_mom_dt_func(app, gks, dt, fbardot_int_mom);
+  // Integrated moments of f/dt, at the beginning or at the end of a time step.
+  gk_integ_moms_charged_calc(app, gks, &gks->fdot_integ_moms, fin);
+  gk_integ_moms_save_dt(&gks->fdot_integ_moms, dt, fdot_integ_mom);
   app->stat.fdot_tm += gkyl_time_diff_now_sec(wst);
 }
 
 void
-gk_species_calc_int_mom_dt_disabled(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, double dt, struct gkyl_array *fdot_int_mom,
-  struct gkyl_array *fbardot_int_mom
+gk_species_calc_integ_mom_dt_disabled(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_array *fin, double dt,
+  struct gkyl_array **fdot_integ_mom
 )
 {
 }
 
 void
-gk_species_calc_int_mom_dt(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, double dt, struct gkyl_array *fdot_int_mom,
-  struct gkyl_array *fbardot_int_mom
+gk_species_calc_integ_mom_dt(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_array *fin, double dt,
+  struct gkyl_array **fdot_integ_mom
 )
 {
-  gks->calc_int_mom_dt_func(app, gks, dt, fdot_int_mom, fbardot_int_mom);
+  gks->calc_integ_mom_dt_func(app, gks, fin, dt, fdot_integ_mom);
 }
 
 void
@@ -496,47 +498,15 @@ gk_species_calc_integrated_mom_dynamic(gkyl_gyrokinetic_app *app, struct gk_spec
 {
   struct timespec wst = gkyl_wall_clock();
 
-  int num_mom = gks->integ_moms.num_mom;
-  double avals_global[num_mom];
+  gk_integ_moms_charged_calc_append(app, gks, &gks->integ_moms, gks->f, tm);
 
-  gk_species_moment_calc(app, &gks->integ_moms, gks->local, app->local, gks->f);
-  app->stat.n_mom += 1;
-
-  // Reduce (sum) over whole domain, append to diagnostics.
-  gkyl_array_reduce_range(gks->red_integ_diag, gks->integ_moms.marr, GKYL_SUM, &app->local);
-  gkyl_comm_allreduce(
-    app->comm, GKYL_DOUBLE, GKYL_SUM, num_mom, gks->red_integ_diag, gks->red_integ_diag_global
-  );
-  if (app->use_gpu) {
-    gkyl_cu_memcpy(
-      avals_global, gks->red_integ_diag_global, sizeof(double[num_mom]), GKYL_CU_MEMCPY_D2H
+  if (gks->fbardot_mom_old && gks->damping.type == GKYL_GK_DAMPING_LOW_PASS_FILTER) {
+    gk_integ_moms_calc_rate(
+      app, &gks->fbardot_integ_moms, gks->fbardot_mom_old, gks->fbardot_mom_new, tm
     );
-  } else {
-    memcpy(avals_global, gks->red_integ_diag_global, sizeof(double[num_mom]));
   }
-  gkyl_dynvec_append(gks->integ_diag, tm, avals_global);
-
-  if (gks->info.time_rate_diagnostics) {
-    struct gkyl_array *mom_old[] = {gks->fdot_mom_old, gks->fbardot_mom_old};
-    struct gkyl_array *mom_new[] = {gks->fdot_mom_new, gks->fbardot_mom_new};
-    gkyl_dynvec diags[] = {gks->fdot_integ_diag, gks->fbardot_integ_diag};
-    for (int rate = 0; rate < gks->damping.num_rate_diags; ++rate) {
-      // Reduce (sum) over whole domain, append to diagnostics.
-      gkyl_array_set(gks->integ_moms.marr, 1.0, mom_new[rate]);
-      gkyl_array_accumulate(gks->integ_moms.marr, -1.0, mom_old[rate]);
-      gkyl_array_reduce_range(gks->red_integ_diag, gks->integ_moms.marr, GKYL_SUM, &app->local);
-      gkyl_comm_allreduce(
-        app->comm, GKYL_DOUBLE, GKYL_SUM, num_mom, gks->red_integ_diag, gks->red_integ_diag_global
-      );
-      if (app->use_gpu) {
-        gkyl_cu_memcpy(
-          avals_global, gks->red_integ_diag_global, sizeof(double[num_mom]), GKYL_CU_MEMCPY_D2H
-        );
-      } else {
-        memcpy(avals_global, gks->red_integ_diag_global, sizeof(double[num_mom]));
-      }
-      gkyl_dynvec_append(diags[rate], tm, avals_global);
-    }
+  if (gks->time_rate_diags) {
+    gk_integ_moms_calc_rate(app, &gks->fdot_integ_moms, gks->fdot_mom_old, gks->fdot_mom_new, tm);
   }
 
   app->stat.species_diag_calc_tm += gkyl_time_diff_now_sec(wst);
@@ -554,76 +524,17 @@ gk_species_write_integrated_mom_dynamic(gkyl_gyrokinetic_app *app, struct gk_spe
 {
   struct timespec wst = gkyl_wall_clock();
 
-  int rank;
-  gkyl_comm_get_rank(app->comm, &rank);
-  if (rank == 0) {
-    // Write integrated diagnostic moments.
-    const char *fmt = "%s-%s_%s.gkyl";
-    int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, "integrated_moms");
-    char fileNm[sz + 1]; // ensures no buffer overflow
-    snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, "integrated_moms");
-
-    if (gks->is_first_integ_write_call) {
-      struct gkyl_msgpack_map_elem io_meta_phi[] = {
-        {.key = "Description", .elem_type = GKYL_MP_STRING, .cval = "Volume integrated moments."},
-      };
-      int io_meta_len[] = {gks->io_meta_basic_len, app->gk_geom->io_meta_basic_len, 1};
-      const struct gkyl_msgpack_map_elem *io_meta[] = {
-        gks->io_meta_basic, app->gk_geom->io_meta_basic, io_meta_phi
-      };
-      struct gkyl_msgpack_data *mt =
-        gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
-
-      gkyl_dynvec_write_wmeta(gks->integ_diag, fileNm, mt);
-      gks->is_first_integ_write_call = false;
-      gkyl_msgpack_data_release(mt);
-    } else {
-      gkyl_dynvec_awrite(gks->integ_diag, fileNm);
-    }
-  }
-  gkyl_dynvec_clear(gks->integ_diag);
-  app->stat.n_diag_io += 1;
-
-  if (gks->info.time_rate_diagnostics) {
-    gkyl_dynvec diags[] = {gks->fdot_integ_diag, gks->fbardot_integ_diag};
-    bool *first_write[] = {
-      &gks->is_first_fdot_integ_write_call, &gks->is_first_fbardot_integ_write_call
-    };
-    const char *names[] = {"fdot", "fbardot"};
-    const char *descriptions[] = {
-      "Volume integrated moments of time rate of change.",
+  gk_integ_moms_charged_write(app, gks, &gks->integ_moms, "", "Volume integrated moments.");
+  if (gks->fbardot_mom_old) {
+    gk_integ_moms_charged_write(
+      app, gks, &gks->fbardot_integ_moms, "fbardot_",
       "Volume integrated moments of time rate of change of the low-pass-filtered distribution."
-    };
-    for (int rate = 0; rate < (gks->fbardot_integ_diag ? 2 : 1); ++rate) {
-      if (rank == 0) {
-        // Write integrated diagnostic moments.
-        const char *fmt = "%s-%s_%s_integrated_moms.gkyl";
-        int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, names[rate]);
-        char fileNm[sz + 1]; // ensures no buffer overflow
-        snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, names[rate]);
-
-        if (*first_write[rate]) {
-          struct gkyl_msgpack_map_elem io_meta_phi[] = {
-            {.key = "Description", .elem_type = GKYL_MP_STRING, .cval = descriptions[rate]},
-            {.key = "value_form", .elem_type = GKYL_MP_STRING, .cval = "nodal"},
-          };
-          int io_meta_len[] = {gks->io_meta_basic_len, app->gk_geom->io_meta_basic_len, 2};
-          const struct gkyl_msgpack_map_elem *io_meta[] = {
-            gks->io_meta_basic, app->gk_geom->io_meta_basic, io_meta_phi
-          };
-          struct gkyl_msgpack_data *mt =
-            gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
-
-          gkyl_dynvec_write_wmeta(diags[rate], fileNm, mt);
-          *first_write[rate] = false;
-          gkyl_msgpack_data_release(mt);
-        } else {
-          gkyl_dynvec_awrite(diags[rate], fileNm);
-        }
-      }
-      gkyl_dynvec_clear(diags[rate]);
-      app->stat.n_diag_io += 1;
-    }
+    );
+  }
+  if (gks->time_rate_diags) {
+    gk_integ_moms_charged_write(
+      app, gks, &gks->fdot_integ_moms, "fdot_", "Volume integrated moments of time rate of change."
+    );
   }
 
   app->stat.species_diag_io_tm += gkyl_time_diff_now_sec(wst);
@@ -717,13 +628,14 @@ void
 gk_species_init_fbar_diagnostics(gkyl_gyrokinetic_app *app, struct gk_species *gks)
 {
   if (gks->info.time_rate_diagnostics && !gks->info.is_static &&
-      gks->damping.type == GKYL_GK_DAMPING_LOW_PASS_FILTER && !gks->fbardot_integ_diag) {
-    gks->fbardot_mom_old =
-      mkarr(app->use_gpu, gks->integ_moms.marr->ncomp, gks->integ_moms.marr->size);
-    gks->fbardot_mom_new =
-      mkarr(app->use_gpu, gks->integ_moms.marr->ncomp, gks->integ_moms.marr->size);
-    gks->fbardot_integ_diag = gkyl_dynvec_new(GKYL_DOUBLE, gks->integ_moms.num_mom);
-    gks->is_first_fbardot_integ_write_call = true;
+      gks->damping.type == GKYL_GK_DAMPING_LOW_PASS_FILTER && !gks->fbardot_mom_old) {
+    enum gkyl_distribution_moments types[GKYL_F_MOMENT_COUNT];
+    for (int m = 0; m < gks->integ_moms.num; m++) {
+      types[m] = gks->integ_moms.ops[m].type;
+    }
+    gk_integ_moms_init(app, gks, &gks->fbardot_integ_moms, gks->integ_moms.num, types);
+    gks->fbardot_mom_old = gk_integ_moms_alloc_dt(app, &gks->fbardot_integ_moms);
+    gks->fbardot_mom_new = gk_integ_moms_alloc_dt(app, &gks->fbardot_integ_moms);
   }
 }
 
@@ -751,12 +663,18 @@ gk_species_init_static(
   gks->write_integrated_mom_func = gk_species_write_integrated_mom_static;
   gks->calc_L2norm_func = gk_species_calc_L2norm_static;
   gks->write_L2norm_func = gk_species_write_L2norm_static;
-  gks->calc_int_mom_dt_func = gk_species_calc_int_mom_dt_disabled;
+  gks->calc_integ_mom_dt_func = gk_species_calc_integ_mom_dt_disabled;
 }
 
 void
 gk_species_apply_ic(gkyl_gyrokinetic_app *app, struct gk_species *gks, double t0)
 {
+  if (gks->time_rate_diags) {
+    gk_integ_moms_clear_dt(&gks->fdot_integ_moms, gks->fdot_mom_old, gks->fdot_mom_new);
+  }
+  if (gks->fbardot_mom_old) {
+    gk_integ_moms_clear_dt(&gks->fbardot_integ_moms, gks->fbardot_mom_old, gks->fbardot_mom_new);
+  }
   if (gks->info.init_from_file.type == 0) {
     gk_species_projection_calc(app, gks, &gks->proj_init, gks->f, t0);
   }
@@ -986,34 +904,37 @@ gk_species_init_io(struct gkyl_gyrokinetic_app *app, struct gk_species *gks)
 void
 gk_species_init_integrated_mom(struct gkyl_gyrokinetic_app *app, struct gk_species *gks)
 {
-  // Allocate data for integrated moments.
-  int num_diag_int_moms = gks->info.num_integrated_diag_moments;
-  assert(num_diag_int_moms < 2); // 1 int moment allowed now.
-  gk_species_moment_init(
-    app, gks, &gks->integ_moms,
-    num_diag_int_moms == 0 ? GKYL_F_MOMENT_M0M1M2PARM2PERP : gks->info.integrated_diag_moments[0],
-    true
-  );
-
-  if (app->use_gpu) {
-    gks->red_integ_diag = gkyl_cu_malloc(sizeof(double[gks->integ_moms.num_mom]));
-    gks->red_integ_diag_global = gkyl_cu_malloc(sizeof(double[gks->integ_moms.num_mom]));
-  } else {
-    gks->red_integ_diag = gkyl_malloc(sizeof(double[gks->integ_moms.num_mom]));
-    gks->red_integ_diag_global = gkyl_malloc(sizeof(double[gks->integ_moms.num_mom]));
+  // Integrated moments requested (M0M1M2PARM2PERP by default), and those the
+  // balance diagnostics need.
+  int num_integ_moms = gks->info.num_integrated_diag_moments;
+  enum gkyl_distribution_moments integ_mom_types[GKYL_F_MOMENT_COUNT];
+  for (int m = 0; m < num_integ_moms; m++) {
+    integ_mom_types[m] = gks->info.integrated_diag_moments[m];
   }
-  // Allocate dynamic-vector to store all-reduced integrated moments.
-  gks->integ_diag = gkyl_dynvec_new(GKYL_DOUBLE, gks->integ_moms.num_mom);
-  gks->is_first_integ_write_call = true;
+  if (num_integ_moms == 0) {
+    integ_mom_types[num_integ_moms++] = GKYL_F_MOMENT_M0M1M2PARM2PERP;
+  }
+  gk_species_balance_add_integ_moms(
+    &gks->gksbal, GK_SPECIES_BALANCE_TERM_F, &num_integ_moms, integ_mom_types
+  );
+  gk_integ_moms_init(app, gks, &gks->integ_moms, num_integ_moms, integ_mom_types);
 
-  // Allocate dynamic-vector to store Delta f integrated moments.
-  if (gks->info.time_rate_diagnostics) {
-    gks->fdot_mom_old =
-      mkarr(app->use_gpu, gks->integ_moms.marr->ncomp, gks->integ_moms.marr->size);
-    gks->fdot_mom_new =
-      mkarr(app->use_gpu, gks->integ_moms.marr->ncomp, gks->integ_moms.marr->size);
-    gks->fdot_integ_diag = gkyl_dynvec_new(GKYL_DOUBLE, gks->integ_moms.num_mom);
-    gks->is_first_fdot_integ_write_call = true;
+  // Integrated moments of df/dt: all the integrated moments if df/dt
+  // diagnostics are requested, otherwise only those the balance needs.
+  gks->time_rate_diags = gks->info.time_rate_diagnostics || gks->gksbal.num_diags > 0;
+  if (gks->time_rate_diags) {
+    int num_fdot_moms = 0;
+    enum gkyl_distribution_moments fdot_mom_types[GKYL_F_MOMENT_COUNT];
+    if (gks->info.time_rate_diagnostics) {
+      for (int m = 0; m < num_integ_moms; m++) {
+        fdot_mom_types[num_fdot_moms++] = integ_mom_types[m];
+      }
+    }
+    gk_species_balance_add_fdot_moms(&gks->gksbal, &num_fdot_moms, fdot_mom_types);
+    gk_integ_moms_init(app, gks, &gks->fdot_integ_moms, num_fdot_moms, fdot_mom_types);
+
+    gks->fdot_mom_old = gk_integ_moms_alloc_dt(app, &gks->fdot_integ_moms);
+    gks->fdot_mom_new = gk_integ_moms_alloc_dt(app, &gks->fdot_integ_moms);
   }
 }
 
@@ -1022,30 +943,21 @@ gk_species_release_integrated_mom(
   const struct gkyl_gyrokinetic_app *app, const struct gk_species *gks
 )
 {
-  // Release integrated moment memory.
-  gk_species_moment_release(app, &gks->integ_moms);
+  gk_integ_moms_release(app, &gks->integ_moms);
 
-  // Release integrated diag memory.
-  gkyl_dynvec_release(gks->integ_diag);
-  if (app->use_gpu) {
-    gkyl_cu_free(gks->red_integ_diag);
-    gkyl_cu_free(gks->red_integ_diag_global);
-  } else {
-    gkyl_free(gks->red_integ_diag);
-    gkyl_free(gks->red_integ_diag_global);
-  }
-
-  if (gks->info.time_rate_diagnostics) {
-    // Free df/dt diagnostics memory.
-    gkyl_array_release(gks->fdot_mom_old);
-    gkyl_array_release(gks->fdot_mom_new);
-    gkyl_dynvec_release(gks->fdot_integ_diag);
+  if (gks->time_rate_diags) {
+    gk_integ_moms_release_dt(&gks->fdot_integ_moms, gks->fdot_mom_old);
+    gk_integ_moms_release_dt(&gks->fdot_integ_moms, gks->fdot_mom_new);
+    gk_integ_moms_release(app, &gks->fdot_integ_moms);
   }
 }
 
 void
 gk_species_init(struct gkyl_gk *inp, struct gkyl_gyrokinetic_app *app, struct gk_species *gks)
 {
+  gks->fbardot_mom_old = gks->fbardot_mom_new = 0;
+  gks->time_rate_diags = false;
+  gks->fdot_mom_old = gks->fdot_mom_new = 0;
   struct gkyl_gyrokinetic_species info = gks->info;
   if (info.is_static && info.scaling.type) {
     fprintf(stderr, "Static species '%s' cannot use a scaling operation.\n", info.name);

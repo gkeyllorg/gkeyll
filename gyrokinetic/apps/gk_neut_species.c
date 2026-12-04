@@ -1,10 +1,72 @@
 #include <gkyl_gk_neut_species_priv.h>
 
+static void
+gk_neut_species_calc_integ_mom_dt_disabled(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin, double dt,
+  struct gkyl_array **mom_dt
+)
+{
+  // No time-rate diagnostics for this species.
+}
+
+static void
+gk_neut_species_calc_integ_mom_dt_enabled(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin, double dt,
+  struct gkyl_array **mom_dt
+)
+{
+  struct timespec wst = gkyl_wall_clock();
+  gk_integ_moms_neut_calc(app, gkns, &gkns->fdot_integ_moms, fin);
+  gk_integ_moms_save_dt(&gkns->fdot_integ_moms, dt, mom_dt);
+  app->stat.fdot_tm += gkyl_time_diff_now_sec(wst);
+}
+
+void
+gk_neut_species_calc_integ_mom_dt(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin, double dt,
+  struct gkyl_array **fdot_integ_mom
+)
+{
+  gkns->calc_integ_mom_dt_func(app, gkns, fin, dt, fdot_integ_mom);
+}
+
+void
+gk_neut_species_init_integrated_mom(gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns)
+{
+  const enum gkyl_distribution_moments types[] = {GKYL_F_MOMENT_M0M1M2};
+  gk_integ_moms_neut_init(app, gkns, &gkns->integ_moms, 1, types);
+  gkns->time_rate_diags = gkns->info.time_rate_diagnostics || gkns->gksbal.num_diags > 0;
+  if (gkns->time_rate_diags) {
+    gk_integ_moms_neut_init(app, gkns, &gkns->fdot_integ_moms, 1, types);
+    gkns->fdot_mom_old = gk_integ_moms_alloc_dt(app, &gkns->fdot_integ_moms);
+    gkns->fdot_mom_new = gk_integ_moms_alloc_dt(app, &gkns->fdot_integ_moms);
+    gkns->calc_integ_mom_dt_func = gk_neut_species_calc_integ_mom_dt_enabled;
+  }
+}
+
+void
+gk_neut_species_release_integrated_mom(
+  const gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns
+)
+{
+  gk_integ_moms_release(app, &gkns->integ_moms);
+  if (gkns->time_rate_diags) {
+    gk_integ_moms_release_dt(&gkns->fdot_integ_moms, gkns->fdot_mom_old);
+    gk_integ_moms_release_dt(&gkns->fdot_integ_moms, gkns->fdot_mom_new);
+    gk_integ_moms_release(app, &gkns->fdot_integ_moms);
+  }
+}
+
 void
 gk_neut_species_init(
   struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns
 )
 {
+  gkns->time_rate_diags = false;
+  gkns->integ_moms = (struct gk_integ_moms){};
+  gkns->fdot_integ_moms = (struct gk_integ_moms){};
+  gkns->fdot_mom_old = gkns->fdot_mom_new = 0;
+  gkns->calc_integ_mom_dt_func = gk_neut_species_calc_integ_mom_dt_disabled;
   if (gkns->info.cells[0] == 0) {
     // Fluid neutrals.
     gk_neut_species_fluid_init(gk, app, gkns);
@@ -12,11 +74,15 @@ gk_neut_species_init(
     // Kinetic neutrals.
     gk_neut_species_kinetic_init(gk, app, gkns);
   }
+  gk_species_balance_init(app, &gkns->gksbal);
 }
 
 void
 gk_neut_species_apply_ic(gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double t0)
 {
+  if (gkns->time_rate_diags) {
+    gk_integ_moms_clear_dt(&gkns->fdot_integ_moms, gkns->fdot_mom_old, gkns->fdot_mom_new);
+  }
   if (gkns->info.init_from_file.type == 0) {
     gk_neut_species_projection_calc(app, gkns, &gkns->proj_init, gkns->f, t0);
   }
@@ -128,6 +194,7 @@ gk_neut_species_n_iter_corr(gkyl_gyrokinetic_app *app, const struct gk_neut_spec
 void
 gk_neut_species_release(const gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns)
 {
+  gk_species_balance_release(app, &gkns->gksbal);
   gkns->release_func(app, gkns);
 }
 
@@ -318,25 +385,10 @@ gk_neut_species_calc_integrated_mom_dynamic(
 {
   struct timespec wst = gkyl_wall_clock();
 
-  int num_mom = gkns->integ_moms.num_mom;
-  double avals_global[num_mom];
-
-  gk_neut_species_moment_calc(app, &gkns->integ_moms, gkns->local, app->local, gkns->f);
-  app->stat.n_neut_mom += 1;
-
-  // Reduce to compute sum over whole domain, append to diagnostics.
-  gkyl_array_reduce_range(gkns->red_integ_diag, gkns->integ_moms.marr, GKYL_SUM, &app->local);
-  gkyl_comm_allreduce(
-    app->comm, GKYL_DOUBLE, GKYL_SUM, num_mom, gkns->red_integ_diag, gkns->red_integ_diag_global
-  );
-  if (app->use_gpu) {
-    gkyl_cu_memcpy(
-      avals_global, gkns->red_integ_diag_global, sizeof(double[num_mom]), GKYL_CU_MEMCPY_D2H
-    );
-  } else {
-    memcpy(avals_global, gkns->red_integ_diag_global, sizeof(double[num_mom]));
+  gk_integ_moms_neut_calc_append(app, gkns, &gkns->integ_moms, gkns->f, tm);
+  if (gkns->time_rate_diags) {
+    gk_integ_moms_calc_rate(app, &gkns->fdot_integ_moms, gkns->fdot_mom_old, gkns->fdot_mom_new, tm);
   }
-  gkyl_dynvec_append(gkns->integ_diag, tm, avals_global);
 
   app->stat.neut_species_diag_calc_tm += gkyl_time_diff_now_sec(wst);
   app->stat.n_neut_diag += 1;
@@ -347,39 +399,15 @@ gk_neut_species_write_integrated_mom_dynamic(gkyl_gyrokinetic_app *app, struct g
 {
   struct timespec wst = gkyl_wall_clock();
 
-  int rank;
-  gkyl_comm_get_rank(app->comm, &rank);
-  if (rank == 0) {
-    // Write integrated diagnostic moments.
-    const char *fmt = "%s-%s_%s.gkyl";
-    int sz = gkyl_calc_strlen(fmt, app->name, gkns->info.name, "integrated_moms");
-    char fileNm[sz + 1]; // ensures no buffer overflow
-    snprintf(fileNm, sizeof fileNm, fmt, app->name, gkns->info.name, "integrated_moms");
-
-    if (gkns->is_first_integ_write_call) {
-      struct gkyl_msgpack_map_elem io_meta_phi[] = {
-        {
-          .key = "Description",
-          .elem_type = GKYL_MP_STRING,
-          .cval = "Volume integrated moments of neutral species.",
-        },
-      };
-      int io_meta_len[] = {gkns->io_meta_basic_len, app->gk_geom->io_meta_basic_len, 1};
-      const struct gkyl_msgpack_map_elem *io_meta[] = {
-        gkns->io_meta_basic, app->gk_geom->io_meta_basic, io_meta_phi
-      };
-      struct gkyl_msgpack_data *mt =
-        gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
-
-      gkyl_dynvec_write_wmeta(gkns->integ_diag, fileNm, mt);
-      gkns->is_first_integ_write_call = false;
-      gkyl_msgpack_data_release(mt);
-    } else {
-      gkyl_dynvec_awrite(gkns->integ_diag, fileNm);
-    }
+  gk_integ_moms_neut_write(
+    app, gkns, &gkns->integ_moms, "", "Volume integrated moments of neutral species."
+  );
+  if (gkns->time_rate_diags) {
+    gk_integ_moms_neut_write(
+      app, gkns, &gkns->fdot_integ_moms, "fdot_",
+      "Volume integrated moments of neutral time rate of change; each component is per unit time."
+    );
   }
-  gkyl_dynvec_clear(gkns->integ_diag);
-  app->stat.n_neut_diag_io += 1;
 
   app->stat.neut_species_diag_io_tm += gkyl_time_diff_now_sec(wst);
 }

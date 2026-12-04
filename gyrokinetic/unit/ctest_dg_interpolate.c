@@ -12,11 +12,12 @@
 #include <gkyl_mom_calc.h>
 #include <gkyl_mom_vlasov.h>
 #include <gkyl_vlasov_velocity_map.h>
-#include <gkyl_dg_updater_moment_gyrokinetic.h>
+#include <gkyl_mom_gyrokinetic.h>
 #include <gkyl_array_integrate.h>
 #include <gkyl_util.h>
 #include <gkyl_array_rio.h>
 #include <acutest.h>
+#include <string.h>
 
 // Allocate array (filled with zeros).
 static struct gkyl_array *
@@ -51,8 +52,7 @@ calc_int_moms(
 )
 {
   // Compute the volume integral of the moments.
-  double *integrated_moms = use_gpu ? gkyl_cu_malloc(num_mom * sizeof(double)) :
-                                      gkyl_malloc(num_mom * sizeof(double));
+  double *integrated_moms = gkyl_calloc_hodev(use_gpu, num_mom, sizeof(double));
 
   struct gkyl_array_integrate *integ_op =
     gkyl_array_integrate_new(confGrid, confBasis, num_mom, GKYL_ARRAY_INTEGRATE_OP_NONE, use_gpu);
@@ -65,11 +65,7 @@ calc_int_moms(
     memcpy(int_moms, integrated_moms, sizeof(double[num_mom]));
   }
 
-  if (use_gpu) {
-    gkyl_cu_free(integrated_moms);
-  } else {
-    gkyl_free(integrated_moms);
-  }
+  gkyl_free_hodev(use_gpu, integrated_moms);
   gkyl_array_integrate_release(integ_op);
 }
 
@@ -169,6 +165,19 @@ test_1x(const int *cells, const int *cells_tar, int poly_order, bool use_gpu)
     gkyl_dg_interpolate_new(ndim, &basis, &grid, &grid_tar, &local, &local_tar, ghost, use_gpu);
 
   gkyl_dg_interpolate_advance(interp, distf, distf_tar);
+
+#if defined(GKYL_HAVE_CUDA) && defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
+  if (use_gpu) {
+    struct gkyl_array *first = mkarr(false, distf_tar->ncomp, distf_tar->size);
+    struct gkyl_array *second = mkarr(false, distf_tar->ncomp, distf_tar->size);
+    gkyl_array_copy(first, distf_tar);
+    gkyl_dg_interpolate_advance(interp, distf, distf_tar);
+    gkyl_array_copy(second, distf_tar);
+    TEST_CHECK(memcmp(first->data, second->data, first->size * first->esznc) == 0);
+    gkyl_array_release(first);
+    gkyl_array_release(second);
+  }
+#endif
 
   // Calculate the integrated moments of the target.
   double int_moms_tar[num_mom];
@@ -1078,12 +1087,11 @@ calc_moms_gk(
   struct gkyl_array *distf, struct gkyl_array *moms
 )
 {
-  struct gkyl_dg_updater_moment *mom_op = gkyl_dg_updater_moment_gyrokinetic_new(
-    grid, confBasis, basis, confLocal, mass, charge, gvm, gk_geom, 0, GKYL_F_MOMENT_M0M1M2, false,
-    use_gpu
+  struct gkyl_mom_gyrokinetic *mom_op = gkyl_mom_gyrokinetic_new(
+    mass, charge, confBasis, basis, grid, gvm, gk_geom, GKYL_F_MOMENT_M0M1M2, false, use_gpu
   );
-  gkyl_dg_updater_moment_gyrokinetic_advance(mom_op, local, confLocal, distf, moms);
-  gkyl_dg_updater_moment_gyrokinetic_release(mom_op);
+  gkyl_mom_gyrokinetic_advance(mom_op, local, confLocal, 0, distf, moms);
+  gkyl_mom_gyrokinetic_release(mom_op);
 }
 
 void
@@ -2291,6 +2299,11 @@ test_1x_hodev(bool use_gpu)
   int cells_tar1[] = {8};
   test_1x(cells_do1, cells_tar1, 1, use_gpu);
   test_1x(cells_do1, cells_tar1, 2, use_gpu);
+
+  // Noninteger ratios with enough cells to span several CUDA blocks.
+  int cells_do2[] = {384}, cells_tar2[] = {512};
+  test_1x(cells_do2, cells_tar2, 1, use_gpu);
+  test_1x(cells_tar2, cells_do2, 1, use_gpu);
 }
 
 void

@@ -506,31 +506,29 @@ gk_species_damping_copy_range(
 // Filter moment diagnostics use the species basis, including for p0 state.
 static void
 gk_species_damping_calc_fbar_mom_dt_disabled(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, double dt, struct gkyl_array *mom
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, double dt, struct gkyl_array **mom
 )
 {
 }
 
 static void
 gk_species_damping_calc_fbar_mom_dt_same_basis(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, double dt, struct gkyl_array *mom
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, double dt, struct gkyl_array **mom
 )
 {
-  gk_species_moment_calc(app, &gks->integ_moms, gks->local, app->local, gks->damping.fbar);
-  gkyl_array_set(mom, 1.0 / dt, gks->integ_moms.marr);
+  gk_integ_moms_charged_calc(app, gks, &gks->fbardot_integ_moms, gks->damping.fbar);
+  gk_integ_moms_save_dt(&gks->fbardot_integ_moms, dt, mom);
 }
 
 static void
 gk_species_damping_calc_fbar_mom_dt_cellwise_const(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, double dt, struct gkyl_array *mom
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, double dt, struct gkyl_array **mom
 )
 {
   gkyl_array_clear(gks->damping.fbar_mom_buffer, 0.0);
   gkyl_array_set_offset(gks->damping.fbar_mom_buffer, 1.0, gks->damping.fbar, 0);
-  gk_species_moment_calc(
-    app, &gks->integ_moms, gks->local, app->local, gks->damping.fbar_mom_buffer
-  );
-  gkyl_array_set(mom, 1.0 / dt, gks->integ_moms.marr);
+  gk_integ_moms_charged_calc(app, gks, &gks->fbardot_integ_moms, gks->damping.fbar_mom_buffer);
+  gk_integ_moms_save_dt(&gks->fbardot_integ_moms, dt, mom);
 }
 
 // Damping object lifecycle.
@@ -541,7 +539,6 @@ gk_species_damping_init(
 )
 {
   damp->type = gks->info.damping.type;
-  damp->num_rate_diags = 1;
   damp->evolve = false; // Whether the rate is time dependent.
   damp->write_rate = gks->info.damping.write_rate;
   damp->write_fbar = gks->info.damping.write_fbar;
@@ -605,7 +602,6 @@ gk_species_damping_init(
   } else if (damp->type == GKYL_GK_DAMPING_LOW_PASS_FILTER) {
     // LOW_PASS_FILTER supports either a projected phase-space profile or a uniform constant.
     damp->evolve = true;
-    damp->num_rate_diags = 2;
 
     // Allocate filtered distribution function array in the requested basis.
     int fbar_ncomp = damp->cellwise_const ? 1 : gks->basis.num_basis;
