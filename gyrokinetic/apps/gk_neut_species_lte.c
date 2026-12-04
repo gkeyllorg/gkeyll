@@ -3,7 +3,7 @@
 
 void
 gk_neut_species_lte_fluid_from_moms(
-  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_lte *lte,
+  gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_lte *lte,
   const struct gkyl_array *moms_lte
 )
 {
@@ -12,7 +12,7 @@ gk_neut_species_lte_fluid_from_moms(
 
 void
 gk_neut_species_lte_kinetic_from_moms(
-  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_lte *lte,
+  gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_lte *lte,
   const struct gkyl_array *moms_lte
 )
 {
@@ -51,7 +51,7 @@ gk_neut_species_lte_kinetic_from_moms(
 
 void
 gk_neut_species_lte_fluid(
-  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_lte *lte,
+  gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_lte *lte,
   const struct gkyl_array *fin
 )
 {
@@ -60,7 +60,7 @@ gk_neut_species_lte_fluid(
 
 void
 gk_neut_species_lte_kinetic(
-  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_lte *lte,
+  gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_lte *lte,
   const struct gkyl_array *fin
 )
 {
@@ -79,17 +79,13 @@ gk_neut_species_lte_kinetic(
 }
 
 void
-gk_neut_species_lte_fluid_write_max_corr_status(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns
-)
+gk_neut_species_lte_fluid_write_max_corr_status(gkyl_gyrokinetic_app *app, struct gk_species *gkns)
 {
   // Do nothing.
 }
 
 void
-gk_neut_species_lte_kinetic_write_max_corr_status(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns
-)
+gk_neut_species_lte_kinetic_write_max_corr_status(gkyl_gyrokinetic_app *app, struct gk_species *gkns)
 {
   if (gkns->lte.correct_all_moms) {
     struct timespec wst = gkyl_wall_clock();
@@ -156,7 +152,7 @@ gk_neut_species_lte_kinetic_release(const struct gkyl_gyrokinetic_app *app, cons
 
 static void
 gk_neut_species_lte_fluid_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_lte *lte,
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_lte *lte,
   struct correct_all_moms_inp corr_inp
 )
 {
@@ -171,7 +167,7 @@ gk_neut_species_lte_fluid_init(
 
 static void
 gk_neut_species_lte_kinetic_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_lte *lte,
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_lte *lte,
   struct correct_all_moms_inp corr_inp
 )
 {
@@ -242,7 +238,7 @@ gk_neut_species_lte_kinetic_init(
 
 void
 gk_neut_species_lte_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_lte *lte,
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_lte *lte,
   struct correct_all_moms_inp corr_inp
 )
 {
@@ -255,7 +251,7 @@ gk_neut_species_lte_init(
 
 void
 gk_neut_species_lte_from_moms(
-  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_lte *lte,
+  gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_lte *lte,
   const struct gkyl_array *moms_lte
 )
 {
@@ -264,7 +260,7 @@ gk_neut_species_lte_from_moms(
 
 void
 gk_neut_species_lte(
-  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_lte *lte,
+  gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_lte *lte,
   const struct gkyl_array *fin
 )
 {
@@ -272,7 +268,7 @@ gk_neut_species_lte(
 }
 
 void
-gk_neut_species_lte_write_max_corr_status(gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns)
+gk_neut_species_lte_write_max_corr_status(gkyl_gyrokinetic_app *app, struct gk_species *gkns)
 {
   gkns->lte.write_max_corr_status_func(app, gkns);
 }

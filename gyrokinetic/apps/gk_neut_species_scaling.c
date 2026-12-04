@@ -3,7 +3,7 @@
 
 static void
 gk_neut_species_scaling_cross_moms_enabled(
-  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_scaling *sca,
+  gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_scaling *sca,
   const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
 )
 {
@@ -30,7 +30,7 @@ gk_neut_species_scaling_cross_moms_enabled(
 
 static void
 gk_neut_species_scaling_cross_moms_disabled(
-  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_scaling *sca,
+  gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_scaling *sca,
   const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
 )
 {
@@ -39,7 +39,7 @@ gk_neut_species_scaling_cross_moms_disabled(
 
 static void
 gk_neut_species_scaling_apply_enabled(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_scaling *sca,
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_scaling *sca,
   struct gkyl_array *fin, struct gkyl_array **bflux[]
 )
 {
@@ -99,7 +99,7 @@ gk_neut_species_scaling_apply_enabled(
 
 static void
 gk_neut_species_scaling_apply_disabled(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_scaling *sca,
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_scaling *sca,
   struct gkyl_array *fin, struct gkyl_array **bflux[]
 )
 {
@@ -108,8 +108,8 @@ gk_neut_species_scaling_apply_disabled(
 
 static void
 gk_neut_species_scaling_write_enabled(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_scaling *sca, int ridx,
-  double tm, int frame
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_scaling *sca, int ridx, double tm,
+  int frame
 )
 {
   // React diagnostics usually written from gk_species.
@@ -134,8 +134,8 @@ gk_neut_species_scaling_write_enabled(
 
 static void
 gk_neut_species_scaling_write_disabled(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_scaling *sca, int ridx,
-  double tm, int frame
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_scaling *sca, int ridx, double tm,
+  int frame
 )
 {
   // Do nothing
@@ -149,7 +149,7 @@ gk_neut_species_scaling_rhs(
 )
 {
   int idx = op->species_idx;
-  struct gk_neut_species *gkns = &app->neut_species[idx];
+  struct gk_species *gkns = &app->neut_species[idx];
   struct gk_scaling *sca = op->ctx;
 
   gk_neut_species_scaling_cross_moms(app, gkns, sca, args->fin, args->fin_neut);
@@ -186,7 +186,7 @@ gk_neut_species_scaling_rhs(
 
 void
 gk_neut_species_scaling_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_scaling *sca
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_scaling *sca
 )
 {
   struct gkyl_gyrokinetic_scaling_inp *sca_inp = &gkns->info.scaling;
@@ -229,7 +229,7 @@ gk_neut_species_scaling_init(
 
 void
 gk_neut_species_scaling_cross_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_scaling *sca
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_scaling *sca
 )
 {
   if (sca->type == GKYL_GK_SPECIES_SCALING_RECYCLING_IZ_BALANCE) {
@@ -297,7 +297,7 @@ gk_neut_species_scaling_cross_init(
 
 void
 gk_neut_species_scaling_apply_ic_cross(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_scaling *sca
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_scaling *sca
 )
 {
   if (sca->type == GKYL_GK_SPECIES_SCALING_RECYCLING_IZ_BALANCE) {
@@ -316,7 +316,7 @@ gk_neut_species_scaling_apply_ic_cross(
 
 void
 gk_neut_species_scaling_cross_moms(
-  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_scaling *sca,
+  gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_scaling *sca,
   const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
 )
 {
@@ -325,7 +325,7 @@ gk_neut_species_scaling_cross_moms(
 
 void
 gk_neut_species_scaling_apply(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_scaling *sca,
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_scaling *sca,
   struct gkyl_array *fin, struct gkyl_array **bflux[]
 )
 {
@@ -334,8 +334,8 @@ gk_neut_species_scaling_apply(
 
 void
 gk_neut_species_scaling_write(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_scaling *sca, int ridx,
-  double tm, int frame
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_scaling *sca, int ridx, double tm,
+  int frame
 )
 {
   sca->write_func_neut(app, gkns, sca, ridx, tm, frame);

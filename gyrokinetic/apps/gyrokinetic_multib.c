@@ -1057,7 +1057,7 @@ and the maximum number of cuts in a block is %d\n\n",
       struct gkyl_multib_comm_conn *mbcc_ps = mbapp->mbcc_sync_neut[i].send[bI],
                                    *mbcc_pr = mbapp->mbcc_sync_neut[i].recv[bI];
       // Extend ranges to include velocity space, and make them a sub range.
-      struct gk_neut_species *gkns = &sbapp->neut_species[i];
+      struct gk_species *gkns = &sbapp->neut_species[i];
       for (int ns = 0; ns < mbcc_cs->num_comm_conn; ++ns) {
         struct gkyl_comm_conn *ccs_conf = &mbcc_cs->comm_conn[ns];
         struct gkyl_comm_conn *ccs_phase = &mbcc_ps->comm_conn[ns];
@@ -1174,7 +1174,7 @@ gyrokinetic_multib_apply_bc(
       gk_species_apply_bc(sbapp, &sbapp->species[i], tcurr, distf[li_charged + i]);
     }
     for (int i = 0; i < app->num_neut_species; ++i) {
-      gk_neut_species_apply_bc(sbapp, &sbapp->neut_species[i], distf_neut[li_neut + i]);
+      gk_neut_species_apply_bc(sbapp, &sbapp->neut_species[i], tcurr, distf_neut[li_neut + i]);
     }
   }
 

@@ -56,7 +56,7 @@ gks_react_cross_moms_enabled(
           react->u_i_dot_b_i[i], 1.0, gks_donor->lte.moms.marr, 1 * app->basis.num_basis
         );
       } else {
-        struct gk_neut_species *gkns_donor = &app->neut_species[react->donor_idx[i]];
+        struct gk_species *gkns_donor = &app->neut_species[react->donor_idx[i]];
         gk_neut_species_moment_calc(
           app, &gkns_donor->lte.moms, gkns_donor->local, app->local, fin_neut[react->donor_idx[i]]
         );
@@ -144,7 +144,7 @@ gks_react_cross_moms_enabled(
       gkyl_array_clear(react->u_i_dot_b_i[i], 0.0);
 
       // Compute needed partner (neutral) Maxwellian moments (J*n, ux, uy, uz, T/m) .
-      struct gk_neut_species *gkns_partner = &app->neut_species[react->partner_idx[i]];
+      struct gk_species *gkns_partner = &app->neut_species[react->partner_idx[i]];
       gk_neut_species_moment_calc(
         app, &gkns_partner->lte.moms, gkns_partner->local, app->local,
         fin_neut[react->partner_idx[i]]
@@ -363,7 +363,7 @@ gk_species_react_rhs(
             args->fin[idx], &app->local, &gks->local
           );
         } else {
-          struct gk_neut_species *gkns_donor = &app->neut_species[react->donor_idx[i]];
+          struct gk_species *gkns_donor = &app->neut_species[react->donor_idx[i]];
           gkyl_dg_mul_conf_phase_op_accumulate_range(
             &app->basis, &gks->basis, react->f_react, -1.0, gkns_donor->lte.moms.marr,
             args->fin[idx], &app->local, &gks->local
@@ -378,7 +378,7 @@ gk_species_react_rhs(
             react->react_lte_moms[i], 1.0, gks_donor->lte.moms.marr, 0 * app->basis.num_basis
           );
         } else {
-          struct gk_neut_species *gkns_donor = &app->neut_species[react->donor_idx[i]];
+          struct gk_species *gkns_donor = &app->neut_species[react->donor_idx[i]];
           // Copy components of donor neutrals into reaction moments
           gkyl_array_set_offset(
             react->react_lte_moms[i], 1.0, gkns_donor->lte.moms.marr, 0 * app->basis.num_basis
@@ -433,7 +433,7 @@ gk_species_react_rhs(
       }
     } else if (react->react_id[i] == GKYL_REACT_CX) {
       // ion update is coeff_react*(n_ion*fmax(n_partner, upar_partner, vt_partner^2) - n_partner*f_ion)
-      struct gk_neut_species *gkns_partner = &app->neut_species[react->donor_idx[i]];
+      struct gk_species *gkns_partner = &app->neut_species[react->donor_idx[i]];
 
       // Copy components of partner neutrals into reaction moments
       gkyl_array_set_offset(
@@ -517,7 +517,7 @@ gk_species_react_get_vt_sq_min(struct gkyl_gyrokinetic_app *app, struct gk_speci
 }
 
 static double
-gk_neut_species_react_get_vt_sq_min(struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns)
+gk_neut_species_react_get_vt_sq_min(struct gkyl_gyrokinetic_app *app, struct gk_species *gkns)
 {
   if (gkns->is_fluid) {
     return 0.0;

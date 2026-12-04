@@ -78,7 +78,7 @@ gk_neut_species_kinetic_moment_release(
 
 static void
 gk_neut_species_kinetic_moment_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_species_moment *sm,
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_species_moment *sm,
   enum gkyl_distribution_moments mom_type, bool is_integrated
 )
 {
@@ -246,7 +246,7 @@ gk_neut_species_fluid_moment_release(
 
 static void
 gk_neut_species_fluid_moment_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_species_moment *sm,
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_species_moment *sm,
   enum gkyl_distribution_moments mom_type, bool is_integrated
 )
 {
@@ -318,7 +318,7 @@ gk_neut_species_fluid_moment_init(
 
 void
 gk_neut_species_moment_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_species_moment *sm,
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_species_moment *sm,
   enum gkyl_distribution_moments mom_type, bool is_integrated
 )
 {

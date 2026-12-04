@@ -18,7 +18,7 @@ gk_neut_species_source_rhs(
 
 void
 gk_neut_species_source_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_source *src
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_source *src
 )
 {
   src->source_id = gkns->info.source.source_id;
@@ -78,7 +78,7 @@ gk_neut_species_source_init(
 
 void
 gk_neut_species_source_calc(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_source *src,
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_source *src,
   struct gkyl_array *f_buffer, double tm
 )
 {
@@ -94,7 +94,7 @@ gk_neut_species_source_calc(
 // Write functions
 void
 gk_neut_species_source_write(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double tm, int frame
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, double tm, int frame
 )
 {
   if (gkns->src.source_id && (gkns->src.evolve || frame == 0)) {
@@ -134,7 +134,7 @@ gk_neut_species_source_write(
 
 void
 gk_neut_species_source_write_mom(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double tm, int frame
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, double tm, int frame
 )
 {
   if (gkns->src.source_id && (gkns->src.evolve || frame == 0)) {
@@ -198,7 +198,7 @@ gk_neut_species_source_write_mom(
 
 void
 gk_neut_species_source_calc_integrated_mom(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double tm
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, double tm
 )
 {
   if (gkns->src.source_id && (gkns->src.evolve || gkns->gksbal.num_diags > 0)) {
@@ -212,7 +212,7 @@ gk_neut_species_source_calc_integrated_mom(
 }
 
 void
-gk_neut_species_source_write_integrated_mom(gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns)
+gk_neut_species_source_write_integrated_mom(gkyl_gyrokinetic_app *app, struct gk_species *gkns)
 {
   if (gkns->src.source_id && (gkns->src.evolve || gkns->gksbal.num_diags > 0)) {
     struct timespec wst = gkyl_wall_clock();

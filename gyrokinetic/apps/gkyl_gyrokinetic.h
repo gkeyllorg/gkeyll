@@ -502,6 +502,8 @@ struct gkyl_gyrokinetic_species {
 
   struct gkyl_mapc2p_inp mapc2p;
 
+  double gas_gamma; // Adiabatic index for fluid neutrals.
+
   bool is_static; // Set to true if species does not change in time.
 
   struct gkyl_gyrokinetic_positivity positivity; // Positivity enforcement options.

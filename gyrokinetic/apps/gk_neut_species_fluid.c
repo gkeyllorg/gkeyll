@@ -1,9 +1,7 @@
 #include <gkyl_gk_neut_species_priv.h>
 
 static void
-gk_neut_species_fluid_release_dynamic(
-  const gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns
-)
+gk_neut_species_fluid_release_dynamic(const gkyl_gyrokinetic_app *app, const struct gk_species *gkns)
 {
   // Release memory allocated for dynamic neutrals.
   gkyl_array_release(gkns->cflrate);
@@ -19,7 +17,7 @@ gk_neut_species_fluid_release_dynamic(
 }
 
 static void
-gk_neut_species_fluid_release(const gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns)
+gk_neut_species_fluid_release(const gkyl_gyrokinetic_app *app, const struct gk_species *gkns)
 {
   // Release resources for fluid neutral species.
   gkyl_msgpack_map_elem_release(gkns->io_meta_basic_len, gkns->io_meta_basic);
@@ -59,7 +57,7 @@ gk_neut_species_fluid_release(const gkyl_gyrokinetic_app *app, const struct gk_n
 
 static void
 gk_neut_species_fluid_init_dynamic(
-  struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns
+  struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_species *gkns
 )
 {
   int cdim = app->cdim;
@@ -96,7 +94,7 @@ gk_neut_species_fluid_init_dynamic(
 
 static void
 gk_neut_species_fluid_init_static(
-  struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns
+  struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_species *gkns
 )
 {
   // Set pointers for RK methods.
@@ -121,7 +119,7 @@ gk_neut_species_fluid_init_static(
 
 void
 gk_neut_species_fluid_init(
-  struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns
+  struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_species *gkns
 )
 {
   gkns->is_fluid = true; // Fluid neutrals.

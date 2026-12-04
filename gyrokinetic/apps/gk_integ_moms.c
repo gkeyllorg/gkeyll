@@ -45,7 +45,7 @@ gk_integ_moms_init(
 
 void
 gk_integ_moms_neut_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_integ_moms *im, int num,
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_integ_moms *im, int num,
   const enum gkyl_distribution_moments *types
 )
 {
@@ -181,7 +181,7 @@ gk_integ_moms_calc_rate(
 
 void
 gk_integ_moms_neut_calc(
-  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, const struct gk_integ_moms *im,
+  gkyl_gyrokinetic_app *app, const struct gk_species *gkns, const struct gk_integ_moms *im,
   const struct gkyl_array *fin
 )
 {
@@ -193,7 +193,7 @@ gk_integ_moms_neut_calc(
 
 void
 gk_integ_moms_neut_calc_append(
-  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_integ_moms *im,
+  gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_integ_moms *im,
   const struct gkyl_array *fin, double tm
 )
 {
@@ -260,7 +260,7 @@ gk_integ_moms_charged_write(
 
 void
 gk_integ_moms_neut_write(
-  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_integ_moms *im,
+  gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_integ_moms *im,
   const char *tag, const char *description
 )
 {

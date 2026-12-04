@@ -99,7 +99,7 @@ gk_rhs_init(gkyl_gyrokinetic_app *app)
   }
   // Neutrals follow the same setup, with their own operators and ordinary sources.
   for (int i = 0; i < app->num_neut_species; ++i) {
-    struct gk_neut_species *gkns = &app->neut_species[i];
+    struct gk_species *gkns = &app->neut_species[i];
     struct gk_rhs_operator *ops[] = {
       &gkns->collisionless.rhs_op, &gkns->bgk.rhs_op, &gkns->react_neut.rhs_op, &gkns->sca.rhs_op
     };

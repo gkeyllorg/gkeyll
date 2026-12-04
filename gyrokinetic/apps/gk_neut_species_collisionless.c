@@ -3,16 +3,16 @@
 
 static void
 gk_neut_species_collisionless_write_diags_disabled(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_collisionless *gkcls,
-  double tm, int frame
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_collisionless *gkcls, double tm,
+  int frame
 )
 {
 }
 
 static void
 gk_neut_species_collisionless_write_diags_enabled(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_collisionless *gkcls,
-  double tm, int frame
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_collisionless *gkcls, double tm,
+  int frame
 )
 {
   struct timespec wst = gkyl_wall_clock();
@@ -28,7 +28,7 @@ gk_neut_species_collisionless_rhs(
 )
 {
   int idx = op->species_idx;
-  struct gk_neut_species *gkns = &app->neut_species[idx];
+  struct gk_species *gkns = &app->neut_species[idx];
   struct gk_collisionless *gkcls = op->ctx;
 
   struct timespec wst = gkyl_wall_clock();
@@ -61,7 +61,7 @@ gk_neut_species_collisionless_rhs(
 
 void
 gk_neut_species_collisionless_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_collisionless *gkcls
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_collisionless *gkcls
 )
 {
   gkcls->collisionless_id = gkns->info.collisionless.type;
@@ -176,8 +176,8 @@ gk_neut_species_collisionless_init(
 
 void
 gk_neut_species_collisionless_write_diags(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_collisionless *gkcls,
-  double tm, int frame
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_collisionless *gkcls, double tm,
+  int frame
 )
 {
   gkcls->write_diags_func_neut(app, gkns, gkcls, tm, frame);

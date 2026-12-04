@@ -69,7 +69,7 @@ gyrokinetic_multib_forward_euler(
       );
     }
     for (int i = 0; i < app->num_neut_species; ++i) {
-      struct gk_neut_species *gkns = &sbapp->neut_species[i];
+      struct gk_species *gkns = &sbapp->neut_species[i];
       gk_neut_species_step_f(gkns, fout_neut[li_neut + i], dta, fin_neut[li_neut + i]);
       gk_stepped_moms_step_f(
         &gkns->step_moms, smom_out_neut[li_neut + i], dta, smom_in_neut[li_neut + i]
@@ -128,7 +128,7 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
             smom_out[li_charged + i] = gks->step_moms.f1;
           }
           for (int i = 0; i < ns_neut; ++i) {
-            struct gk_neut_species *gkns = &sbapp->neut_species[i];
+            struct gk_species *gkns = &sbapp->neut_species[i];
             fin_neut[li_neut + i] = gkns->f;
             fout_neut[li_neut + i] = gkns->f1;
             // Stepped moments.
@@ -166,7 +166,7 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
             smom_out[li_charged + i] = gks->step_moms.fnew;
           }
           for (int i = 0; i < ns_neut; ++i) {
-            struct gk_neut_species *gkns = &sbapp->neut_species[i];
+            struct gk_species *gkns = &sbapp->neut_species[i];
             fin_neut[li_neut + i] = gkns->f1;
             fout_neut[li_neut + i] = gkns->fnew;
             // Stepped moments.
@@ -214,7 +214,7 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
               );
             }
             for (int i = 0; i < ns_neut; ++i) {
-              struct gk_neut_species *gkns = &sbapp->neut_species[i];
+              struct gk_species *gkns = &sbapp->neut_species[i];
               gk_neut_species_combine(
                 gkns, gkns->f1, 3.0 / 4.0, gkns->f, 1.0 / 4.0, gkns->fnew, &gkns->local_ext
               );
@@ -260,7 +260,7 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
             smom_out[li_charged + i] = gks->step_moms.fnew;
           }
           for (int i = 0; i < ns_neut; ++i) {
-            struct gk_neut_species *gkns = &sbapp->neut_species[i];
+            struct gk_species *gkns = &sbapp->neut_species[i];
             fin_neut[li_neut + i] = sbapp->neut_species[i].f1;
             fout_neut[li_neut + i] = sbapp->neut_species[i].fnew;
             // Stepped moments.
@@ -313,7 +313,7 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
               gk_stepped_moms_copy(&gks->step_moms, gks->step_moms.f, gks->step_moms.f1);
             }
             for (int i = 0; i < ns_neut; ++i) {
-              struct gk_neut_species *gkns = &sbapp->neut_species[i];
+              struct gk_species *gkns = &sbapp->neut_species[i];
               gk_neut_species_combine(
                 gkns, gkns->f1, 1.0 / 3.0, gkns->f, 2.0 / 3.0, gkns->fnew, &gkns->local_ext
               );

@@ -3,8 +3,8 @@
 
 static void
 gk_neut_species_projection_kinetic_calc(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_proj *proj,
-  struct gkyl_array *f, double tm
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_proj *proj, struct gkyl_array *f,
+  double tm
 )
 {
   if (proj->proj_id == GKYL_PROJ_FUNC) {
@@ -80,8 +80,8 @@ gk_neut_species_projection_kinetic_release(
 
 static void
 gk_neut_species_projection_kinetic_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns,
-  struct gkyl_gyrokinetic_projection inp, struct gk_proj *proj
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gkyl_gyrokinetic_projection inp,
+  struct gk_proj *proj
 )
 {
   proj->proj_id = inp.proj_id;
@@ -168,8 +168,8 @@ gk_neut_species_projection_kinetic_init(
 
 static void
 gk_neut_species_projection_fluid_calc(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_proj *proj,
-  struct gkyl_array *f, double tm
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_proj *proj, struct gkyl_array *f,
+  double tm
 )
 {
   if (proj->proj_id == GKYL_PROJ_FUNC) {
@@ -247,8 +247,8 @@ gk_neut_species_projection_fluid_release(
 
 static void
 gk_neut_species_projection_fluid_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns,
-  struct gkyl_gyrokinetic_projection inp, struct gk_proj *proj
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gkyl_gyrokinetic_projection inp,
+  struct gk_proj *proj
 )
 {
   proj->proj_id = inp.proj_id;
@@ -290,8 +290,8 @@ gk_neut_species_projection_fluid_init(
 
 void
 gk_neut_species_projection_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns,
-  struct gkyl_gyrokinetic_projection inp, struct gk_proj *proj
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gkyl_gyrokinetic_projection inp,
+  struct gk_proj *proj
 )
 {
   if (gkns->is_fluid) {
@@ -303,8 +303,8 @@ gk_neut_species_projection_init(
 
 void
 gk_neut_species_projection_calc(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_proj *proj,
-  struct gkyl_array *f, double tm
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_proj *proj, struct gkyl_array *f,
+  double tm
 )
 {
   proj->neut_calc_func(app, gkns, proj, f, tm);

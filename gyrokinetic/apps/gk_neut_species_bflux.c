@@ -166,7 +166,7 @@ gk_neut_species_bflux_calc_integrated_mom_enabled(
 )
 {
   struct timespec wst = gkyl_wall_clock();
-  const struct gk_neut_species *gkns = spec_in;
+  const struct gk_species *gkns = spec_in;
 
   int num_calc_integ_moms = bflux->num_calc_integ_moms;
   for (int m = 0; m < num_calc_integ_moms; m++) {
@@ -221,7 +221,7 @@ gk_neut_species_bflux_write_integrated_mom_enabled(
 )
 {
   struct timespec wtm = gkyl_wall_clock();
-  const struct gk_neut_species *gkns = species;
+  const struct gk_species *gkns = species;
 
   int rank, comm_size;
   gkyl_comm_get_rank(app->comm, &rank);
@@ -300,7 +300,7 @@ gk_neut_species_bflux_write_mom_enabled(
   gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux, double tm, int frame
 )
 {
-  const struct gk_neut_species *gkns = species;
+  const struct gk_species *gkns = species;
 
   // Package metadata.
   gkyl_msgpack_map_elem_set_double(gkns->io_meta_conf_len, gkns->io_meta_conf, "time", tm);
@@ -456,7 +456,7 @@ gk_neut_species_bflux_init(
   enum gkyl_species_bflux_type bflux_type, struct gkyl_phase_diagnostics_inp add_moms_inp
 )
 {
-  struct gk_neut_species *gkns = species;
+  struct gk_species *gkns = species;
 
   bflux->allocated_solver = false;
   bflux->allocated_moms = false;
@@ -790,7 +790,7 @@ gk_neut_species_bflux_release(
   const struct gk_boundary_fluxes *bflux
 )
 {
-  const struct gk_neut_species *gkns = species;
+  const struct gk_species *gkns = species;
 
   gk_stepped_moms_release(&bflux->step_moms);
 

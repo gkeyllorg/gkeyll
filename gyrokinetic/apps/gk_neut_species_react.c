@@ -3,7 +3,7 @@
 
 static void
 gkns_react_cross_moms_disabled(
-  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_react *react,
+  gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_react *react,
   const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
 )
 {
@@ -12,7 +12,7 @@ gkns_react_cross_moms_disabled(
 
 static void
 gkns_react_cross_moms_enabled(
-  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_react *react,
+  gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_react *react,
   const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
 )
 {
@@ -111,7 +111,7 @@ gkns_react_cross_moms_enabled(
       );
 
       // compute needed partner (neutral) Maxwellian moments (J*n, ux, uy, uz, T/m)
-      struct gk_neut_species *gkns_partner = &app->neut_species[react->partner_idx[i]];
+      struct gk_species *gkns_partner = &app->neut_species[react->partner_idx[i]];
       gk_neut_species_moment_calc(
         app, &gkns_partner->lte.moms, gkns_partner->local, app->local,
         fin_neut[react->partner_idx[i]]
@@ -138,8 +138,8 @@ gkns_react_cross_moms_enabled(
 
 static void
 gkns_react_write_disabled(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_react *gkr, int ridx,
-  double tm, int frame
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_react *gkr, int ridx, double tm,
+  int frame
 )
 {
   // Do nothing.
@@ -147,8 +147,8 @@ gkns_react_write_disabled(
 
 void
 gkns_react_write_enabled(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_react *gkr, int ridx,
-  double tm, int frame
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_react *gkr, int ridx, double tm,
+  int frame
 )
 {
   // React diagnostics usually written from gk_species.
@@ -261,7 +261,7 @@ gk_neut_species_react_rhs(
 )
 {
   int idx = op->species_idx;
-  struct gk_neut_species *gkns = &app->neut_species[idx];
+  struct gk_species *gkns = &app->neut_species[idx];
   struct gk_react *react = op->ctx;
 
   gk_neut_species_react_cross_moms(app, gkns, react, args->fin, args->fin_neut);
@@ -340,7 +340,7 @@ gk_neut_species_react_rhs(
 
 void
 gk_neut_species_react_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gkyl_gyrokinetic_react inp,
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gkyl_gyrokinetic_react inp,
   struct gk_react *react
 )
 {
@@ -384,7 +384,7 @@ gk_species_react_get_vt_sq_min(struct gkyl_gyrokinetic_app *app, struct gk_speci
 }
 
 static double
-gk_neut_species_react_get_vt_sq_min(struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns)
+gk_neut_species_react_get_vt_sq_min(struct gkyl_gyrokinetic_app *app, struct gk_species *gkns)
 {
   double bmag_mid = app->bmag_ref;
 
@@ -401,7 +401,7 @@ gk_neut_species_react_get_vt_sq_min(struct gkyl_gyrokinetic_app *app, struct gk_
 
 void
 gk_neut_species_react_cross_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_react *react
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_react *react
 )
 {
   if (react->num_react) {
@@ -504,7 +504,7 @@ gk_neut_species_react_cross_init(
 
 void
 gk_neut_species_react_cross_moms(
-  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_react *react,
+  gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_react *react,
   const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
 )
 {
@@ -513,8 +513,8 @@ gk_neut_species_react_cross_moms(
 
 void
 gk_neut_species_react_write(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_react *gkr, int ridx,
-  double tm, int frame
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_react *gkr, int ridx, double tm,
+  int frame
 )
 {
   gkr->write_func_neut(app, gkns, gkr, ridx, tm, frame);

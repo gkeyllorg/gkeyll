@@ -154,7 +154,7 @@ gyrokinetic_tint_ops_save_old_step_diagnostics(
     gk_species_calc_integ_mom_dt(app, gks, args->fin[i], dt, gks->fdot_mom_old);
   }
   for (int i = 0; i < app->num_neut_species; ++i) {
-    struct gk_neut_species *gkns = &app->neut_species[i];
+    struct gk_species *gkns = &app->neut_species[i];
     gk_neut_species_calc_integ_mom_dt(app, gkns, args->fin_neut[i], dt, gkns->fdot_mom_old);
   }
   gk_field_calc_energy_dt(app, app->field, dt, true);
@@ -170,7 +170,7 @@ gyrokinetic_tint_ops_save_new_step_diagnostics(
     gk_species_calc_integ_mom_dt(app, gks, args->fout[i], dt, gks->fdot_mom_new);
   }
   for (int i = 0; i < app->num_neut_species; ++i) {
-    struct gk_neut_species *gkns = &app->neut_species[i];
+    struct gk_species *gkns = &app->neut_species[i];
     gk_neut_species_calc_integ_mom_dt(app, gkns, args->fout_neut[i], dt, gkns->fdot_mom_new);
   }
 }
@@ -246,7 +246,7 @@ gyrokinetic_tint_ops_prepare_substep(
     gk_species_scaling_apply(app, gks, &gks->sca, args->fout[i], rates);
   }
   for (int i = 0; i < app->num_neut_species; ++i) {
-    struct gk_neut_species *gkns = &app->neut_species[i];
+    struct gk_species *gkns = &app->neut_species[i];
     gk_neut_species_scaling_apply(app, gkns, &gkns->sca, args->fout_neut[i], rates);
   }
   gyrokinetic_apply_bc(app, t_end, args->fout, args->fout_neut);
@@ -309,7 +309,7 @@ gyrokinetic_tint_ops_step_f(
     gk_stepped_moms_step_f(&gks->step_moms, args->smom_out[i], dt, args->smom_in[i]);
   }
   for (int i = 0; i < app->num_neut_species; ++i) {
-    struct gk_neut_species *gkns = &app->neut_species[i];
+    struct gk_species *gkns = &app->neut_species[i];
     gk_neut_species_step_f(gkns, args->fout_neut[i], dt, args->fin_neut[i]);
     gk_stepped_moms_step_f(&gkns->step_moms, args->smom_out_neut[i], dt, args->smom_in_neut[i]);
   }

@@ -3,7 +3,7 @@
 
 static void
 gk_neut_species_recycle_write_flux_enabled(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_recycle_wall *recyc,
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_recycle_wall *recyc,
   double tm, int frame
 )
 {
@@ -135,7 +135,7 @@ gk_neut_species_recycle_write_flux_enabled(
 
 static void
 gk_neut_species_recycle_write_flux_disabled(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_recycle_wall *recyc,
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_recycle_wall *recyc,
   double tm, int frame
 )
 {
@@ -143,7 +143,7 @@ gk_neut_species_recycle_write_flux_disabled(
 
 void
 gk_neut_species_recycle_write_flux(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_recycle_wall *recyc,
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_recycle_wall *recyc,
   double tm, int frame
 )
 {
@@ -184,7 +184,7 @@ gk_neut_recycling_maxwellian_temp(
 void
 gk_neut_species_recycle_init(
   struct gkyl_gyrokinetic_app *app, struct gk_recycle_wall *recyc, int dir, enum gkyl_edge_loc edge,
-  struct gkyl_gyrokinetic_emission_inp *params, struct gk_neut_species *gkns, bool use_gpu
+  struct gkyl_gyrokinetic_emission_inp *params, struct gk_species *gkns, bool use_gpu
 )
 {
   recyc->params = params;
@@ -301,7 +301,7 @@ gk_neut_species_recycle_init(
 
 void
 gk_neut_species_recycle_cross_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_recycle_wall *recyc
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_recycle_wall *recyc
 )
 {
   int cdim = app->cdim;
@@ -416,7 +416,7 @@ gk_neut_species_recycle_cross_init(
 void
 gk_neut_species_recycle_apply_bc(
   struct gkyl_gyrokinetic_app *app, const struct gk_recycle_wall *recyc,
-  const struct gk_neut_species *gkns, struct gkyl_array *fout
+  const struct gk_species *gkns, struct gkyl_array *fout
 )
 {
   gkyl_array_clear(recyc->f_emit, 0.0); // Zero emitted distribution before beginning accumulate

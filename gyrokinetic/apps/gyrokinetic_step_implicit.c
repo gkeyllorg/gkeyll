@@ -25,7 +25,7 @@ gyrokinetic_step_implicit(gkyl_gyrokinetic_app *app, double tcurr, double dt)
     smom_out[i] = gks->step_moms.f1;
   }
   for (int i = 0; i < neuts; ++i) {
-    struct gk_neut_species *gkns = &app->neut_species[i];
+    struct gk_species *gkns = &app->neut_species[i];
     fin_neut[i] = gkns->f;
     fout_neut[i] = gkns->f1;
     smom_in_neut[i] = gkns->step_moms.f;
@@ -47,7 +47,7 @@ gyrokinetic_step_implicit(gkyl_gyrokinetic_app *app, double tcurr, double dt)
     smom_out[i] = gks->step_moms.f;
   }
   for (int i = 0; i < neuts; ++i) {
-    struct gk_neut_species *gkns = &app->neut_species[i];
+    struct gk_species *gkns = &app->neut_species[i];
     gk_neut_species_copy_range(gkns, gkns->f, fout_neut[i], &gkns->local_ext);
     gk_stepped_moms_copy(&gkns->step_moms, gkns->step_moms.f, smom_out_neut[i]);
     fout_neut[i] = gkns->f;

@@ -39,7 +39,7 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
           smom_out[i] = gks->step_moms.f1;
         }
         for (int i = 0; i < app->num_neut_species; ++i) {
-          struct gk_neut_species *gkns = &app->neut_species[i];
+          struct gk_species *gkns = &app->neut_species[i];
           fin_neut[i] = gkns->f;
           fout_neut[i] = gkns->f1;
           // Stepped moments.
@@ -70,7 +70,7 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
           smom_out[i] = gks->step_moms.fnew;
         }
         for (int i = 0; i < app->num_neut_species; ++i) {
-          struct gk_neut_species *gkns = &app->neut_species[i];
+          struct gk_species *gkns = &app->neut_species[i];
           fin_neut[i] = gkns->f1;
           fout_neut[i] = gkns->fnew;
           // Stepped moments.
@@ -113,7 +113,7 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
             );
           }
           for (int i = 0; i < app->num_neut_species; ++i) {
-            struct gk_neut_species *gkns = &app->neut_species[i];
+            struct gk_species *gkns = &app->neut_species[i];
             gk_neut_species_combine(
               gkns, gkns->f1, 3.0 / 4.0, gkns->f, 1.0 / 4.0, gkns->fnew, &gkns->local_ext
             );
@@ -149,7 +149,7 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
           smom_out[i] = gks->step_moms.fnew;
         }
         for (int i = 0; i < app->num_neut_species; ++i) {
-          struct gk_neut_species *gkns = &app->neut_species[i];
+          struct gk_species *gkns = &app->neut_species[i];
           fin_neut[i] = gkns->f1;
           fout_neut[i] = gkns->fnew;
           // Stepped moments.
@@ -198,7 +198,7 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
           }
 
           for (int i = 0; i < app->num_neut_species; ++i) {
-            struct gk_neut_species *gkns = &app->neut_species[i];
+            struct gk_species *gkns = &app->neut_species[i];
             gk_neut_species_combine(
               gkns, gkns->f1, 1.0 / 3.0, gkns->f, 2.0 / 3.0, gkns->fnew, &gkns->local_ext
             );

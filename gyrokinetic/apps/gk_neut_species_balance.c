@@ -4,7 +4,7 @@
 // Convert the existing neutral integrated moments to particle number or energy.
 static double
 gk_neut_species_balance_moment(
-  const struct gk_neut_species *gkns, enum gkyl_gyrokinetic_balance_diag type, const double *vals
+  const struct gk_species *gkns, enum gkyl_gyrokinetic_balance_diag type, const double *vals
 )
 {
   if (type == GKYL_GK_BALANCE_PARTICLE) {
@@ -58,7 +58,7 @@ gk_neut_species_balance_bflux_tot(
 
 void
 gk_neut_species_balance_pre_init(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_species_balance *bal,
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_species_balance *bal,
   enum gkyl_species_bflux_type *bflux_type, struct gkyl_phase_diagnostics_inp *add_moms
 )
 {
@@ -107,7 +107,7 @@ gk_neut_species_balance_pre_init(
 
 void
 gk_neut_species_balance_calc(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double tm, double dt
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, double tm, double dt
 )
 {
   struct gk_species_balance *bal = &gkns->gksbal;
@@ -152,7 +152,7 @@ gk_neut_species_balance_calc(
 
 void
 gk_neut_species_balance_write(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_species_balance *gksbal
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_species_balance *gksbal
 )
 {
   struct timespec wst = gkyl_wall_clock();

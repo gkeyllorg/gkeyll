@@ -2,7 +2,7 @@
 
 static void
 gk_neut_species_kinetic_apply_bc_dynamic(
-  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gkyl_array *f
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, double tm, struct gkyl_array *f
 )
 {
   struct timespec wst = gkyl_wall_clock();
@@ -21,10 +21,10 @@ gk_neut_species_kinetic_apply_bc_dynamic(
         case GKYL_BC_GK_SPECIES_COPY:
         case GKYL_BC_GK_SPECIES_REFLECT:
         case GKYL_BC_GK_SPECIES_ABSORB:
-          gkyl_bc_basic_advance(gkns->bc_lo[d], gkns->bc_buffer, f);
+          gkyl_bc_basic_advance(gkns->bc_lo_neut[d], gkns->bc_buffer, f);
           break;
         case GKYL_BC_GK_SPECIES_FIXED_FUNC:
-          gkyl_bc_basic_advance(gkns->bc_lo[d], gkns->bc_buffer_lo_fixed, f);
+          gkyl_bc_basic_advance(gkns->bc_lo_neut[d], gkns->bc_buffer_lo_fixed, f);
           break;
         case GKYL_BC_GK_SPECIES_ZERO_FLUX:
           break; // do nothing, BCs already applied in hyper_dg loop by not updating flux
@@ -39,10 +39,10 @@ gk_neut_species_kinetic_apply_bc_dynamic(
         case GKYL_BC_GK_SPECIES_COPY:
         case GKYL_BC_GK_SPECIES_REFLECT:
         case GKYL_BC_GK_SPECIES_ABSORB:
-          gkyl_bc_basic_advance(gkns->bc_up[d], gkns->bc_buffer, f);
+          gkyl_bc_basic_advance(gkns->bc_up_neut[d], gkns->bc_buffer, f);
           break;
         case GKYL_BC_GK_SPECIES_FIXED_FUNC:
-          gkyl_bc_basic_advance(gkns->bc_up[d], gkns->bc_buffer_up_fixed, f);
+          gkyl_bc_basic_advance(gkns->bc_up_neut[d], gkns->bc_buffer_up_fixed, f);
           break;
         case GKYL_BC_GK_SPECIES_ZERO_FLUX:
           break; // do nothing, BCs already applied in hyper_dg loop by not updating flux
@@ -60,7 +60,7 @@ gk_neut_species_kinetic_apply_bc_dynamic(
 // release all resources for dynamic species
 static void
 gk_neut_species_kinetic_release_dynamic(
-  const gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns
+  const gkyl_gyrokinetic_app *app, const struct gk_species *gkns
 )
 {
   // release various arrays
@@ -91,7 +91,7 @@ gk_neut_species_kinetic_release_dynamic(
                (gkns->lower_bc[d].type == GKYL_BC_GK_SPECIES_ABSORB) ||
                (gkns->lower_bc[d].type == GKYL_BC_GK_SPECIES_REFLECT) ||
                (gkns->lower_bc[d].type == GKYL_BC_GK_SPECIES_FIXED_FUNC)) {
-      gkyl_bc_basic_release(gkns->bc_lo[d]);
+      gkyl_bc_basic_release(gkns->bc_lo_neut[d]);
     }
     if (gkns->upper_bc[d].type == GKYL_BC_GK_SPECIES_RECYCLE) {
       gk_neut_species_recycle_release(app, &gkns->bc_recycle_up);
@@ -99,13 +99,13 @@ gk_neut_species_kinetic_release_dynamic(
                (gkns->upper_bc[d].type == GKYL_BC_GK_SPECIES_ABSORB) ||
                (gkns->upper_bc[d].type == GKYL_BC_GK_SPECIES_REFLECT) ||
                (gkns->upper_bc[d].type == GKYL_BC_GK_SPECIES_FIXED_FUNC)) {
-      gkyl_bc_basic_release(gkns->bc_up[d]);
+      gkyl_bc_basic_release(gkns->bc_up_neut[d]);
     }
   }
 }
 
 static void
-gk_neut_species_kinetic_release(const gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns)
+gk_neut_species_kinetic_release(const gkyl_gyrokinetic_app *app, const struct gk_species *gkns)
 {
   // Release resources for kinetic neutral species.
   gkyl_msgpack_map_elem_release(gkns->io_meta_basic_len, gkns->io_meta_basic);
@@ -165,7 +165,7 @@ gk_neut_species_kinetic_release(const gkyl_gyrokinetic_app *app, const struct gk
 
 void
 gk_neut_species_kinetic_init_dynamic(
-  struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns
+  struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_species *gkns
 )
 {
   int cdim = app->cdim, vdim = gkns->info.vdim;
@@ -219,7 +219,7 @@ gk_neut_species_kinetic_init_dynamic(
                (gkns->lower_bc[d].type == GKYL_BC_GK_SPECIES_FIXED_FUNC)) {
       enum gkyl_bc_basic_type bctype =
         gkyl_gyrokinetic_translate_bc_basic_type(gkns->lower_bc[d].type);
-      gkns->bc_lo[d] = gkyl_bc_basic_new(
+      gkns->bc_lo_neut[d] = gkyl_bc_basic_new(
         d, GKYL_LOWER_EDGE, bctype, gkns->basis_on_dev, &gkns->local_lower_skin[d],
         &gkns->local_lower_ghost[d], gkns->f->ncomp, app->cdim, app->use_gpu
       );
@@ -231,7 +231,7 @@ gk_neut_species_kinetic_init_dynamic(
         gk_neut_species_projection_calc(
           app, gkns, &gk_proj_bc_lo, gkns->f1, 0.0
         ); // Temporarily use f1.
-        gkyl_bc_basic_buffer_fixed_func(gkns->bc_lo[d], gkns->bc_buffer_lo_fixed, gkns->f1);
+        gkyl_bc_basic_buffer_fixed_func(gkns->bc_lo_neut[d], gkns->bc_buffer_lo_fixed, gkns->f1);
         gkyl_array_clear(gkns->f1, 0.0);
         gk_neut_species_projection_release(app, &gk_proj_bc_lo);
       }
@@ -250,7 +250,7 @@ gk_neut_species_kinetic_init_dynamic(
       // Upper BC updater. Copy BCs by default.
       enum gkyl_bc_basic_type bctype =
         gkyl_gyrokinetic_translate_bc_basic_type(gkns->upper_bc[d].type);
-      gkns->bc_up[d] = gkyl_bc_basic_new(
+      gkns->bc_up_neut[d] = gkyl_bc_basic_new(
         d, GKYL_UPPER_EDGE, bctype, gkns->basis_on_dev, &gkns->local_upper_skin[d],
         &gkns->local_upper_ghost[d], gkns->f->ncomp, app->cdim, app->use_gpu
       );
@@ -262,7 +262,7 @@ gk_neut_species_kinetic_init_dynamic(
         gk_neut_species_projection_calc(
           app, gkns, &gk_proj_bc_up, gkns->f1, 0.0
         ); // Temporarily use f1.
-        gkyl_bc_basic_buffer_fixed_func(gkns->bc_up[d], gkns->bc_buffer_up_fixed, gkns->f1);
+        gkyl_bc_basic_buffer_fixed_func(gkns->bc_up_neut[d], gkns->bc_buffer_up_fixed, gkns->f1);
         gkyl_array_clear(gkns->f1, 0.0);
         gk_neut_species_projection_release(app, &gk_proj_bc_up);
       }
@@ -287,7 +287,7 @@ gk_neut_species_kinetic_init_dynamic(
 
 static void
 gk_neut_species_kinetic_init_static(
-  struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns
+  struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_species *gkns
 )
 {
   // Set pointers for RK methods.
@@ -312,7 +312,7 @@ gk_neut_species_kinetic_init_static(
 
 void
 gk_neut_species_kinetic_read_distf_from_file(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns,
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns,
 
   struct gkyl_gyrokinetic_ic_import inp, struct gkyl_array *fout
 )
@@ -543,8 +543,7 @@ gk_neut_species_kinetic_read_distf_from_file(
 
 void
 gk_neut_species_kinetic_file_import_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns,
-  struct gkyl_gyrokinetic_ic_import inp
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gkyl_gyrokinetic_ic_import inp
 )
 {
   gk_neut_species_kinetic_read_distf_from_file(app, gkns, inp, gkns->f);
@@ -566,7 +565,7 @@ gkyl_array_move_comp(
 
 void
 gk_neut_species_kinetic_init(
-  struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns
+  struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_species *gkns
 )
 {
   gkns->is_fluid = false; // Kinetic neutrals.
