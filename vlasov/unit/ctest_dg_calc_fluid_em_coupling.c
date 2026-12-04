@@ -34,6 +34,28 @@
 //     the nodal energy balance, with species without an energy among them; the updater holds one
 //     reference to each of its arrays.
 //   * the solve on the device against the host (1 to GKYL_MAX_SPECIES species, 1x, 2x, 3x).
+//   * collisions with static species (the friction -nu M + V and the relaxation of the internal
+//     energy, integrated exactly in the solve; fluid_em_coupling_fric_*):
+//     - the variance coefficient psi, correctly rounded on both sides of its series threshold;
+//     - the direct solve of a node with one to three species, nu dt from 0 to 1e8 in any
+//       combination with omega_p dt and Omega dt from 1e-3 to 1e3, B = 0, a static field and a
+//       resistive layer: the residuals of the momentum equations and of Ampere's law at round-off
+//       of the largest term of each equation;
+//     - without friction, the kernels with collisions against the kernels without (1x, 2x, 3x,
+//       two species, varying state, layer): the same fluids and field to round-off;
+//     - friction alone (no field): M^{n+1} = exp(-nu dt) M^n + (1 - exp(-nu dt)) V/nu and
+//       e^{n+1} = exp(-lam dt) e^n + (1 - exp(-lam dt)) C/lam, to round-off for nu dt from 1e-10
+//       to 1e3 (the solve is exact, with no loss on either side of the series threshold);
+//     - the balance of the friction with the Lorentz force of a static field,
+//       nu M = (q/m)(rho E + M x B) + V (the Pedersen and Hall drifts), and that of the internal
+//       energy, lam e = C + P: steady states of the step for nu dt from 1e-6 to 1e12 and
+//       Omega/nu from 0 to 1e3, to round-off; from another state a step with nu dt = 1e12 ends
+//       at the balance to 1e-11 of the departure;
+//     - the solve with collisions on the device against the host (1x, 2x, 3x);
+//     - one step against the solution of the equations (friction, gyration, electric field and
+//       the frictional heating; RK4 with 4000 substeps): the errors of the momentum and of the
+//       internal energy fall by 8 (between 7 and 9) when dt is halved, at nu dt = 0.004 (a
+//       second-order step).
 #include <math.h>
 #include <string.h>
 
@@ -42,6 +64,7 @@
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_calc_fluid_em_coupling.h>
+#include <gkyl_dg_calc_fluid_em_coupling_priv.h>
 #include <gkyl_fluid_em_coupling_kernels.h>
 #include <gkyl_gauss_quad_data.h>
 #include <gkyl_proj_on_basis.h>
@@ -1772,6 +1795,565 @@ test_device_3x(void)
 
 #endif
 
+// ---- Collisions with static species ----
+
+// The variance coefficient against values computed with 80 digits, on both sides of the
+// threshold of its series (x = 1), and its limits.
+static void
+test_fric_psi(void)
+{
+  const double ref[][2] = {{1e-300, 0.33333333333333333}, {1e-12, 0.33333333333322222},
+                           {1e-06, 0.33333322222224444},  {0.01, 0.33222444197560611},
+                           {0.5, 0.2830275631460666},     {0.999999999999, 0.24203560745283916},
+                           {1.0, 0.24203560745276536},    {1.000000000001, 0.24203560745269154},
+                           {1.5, 0.20870023916165012},    {3.0, 0.14122559015159861},
+                           {40.0, 0.012491781722550953},  {800.0, 0.00062499902099150847}};
+  for (int i = 0; i < (int)(sizeof ref / sizeof ref[0]); ++i) {
+    double g, phi, phi2;
+    fluid_em_coupling_layer_coeffs(ref[i][0], &g, &phi, &phi2);
+    double psi = fluid_em_coupling_fric_psi(ref[i][0], g, phi, phi2);
+    // the closed form (x >= 1) loses up to 13 round-offs at the threshold
+    TEST_CHECK(gkyl_compare(psi, ref[i][1], ref[i][0] < 1.0 ? 1e-15 : 5e-15));
+    TEST_MSG("x = %g: psi %.17g, reference %.17g", ref[i][0], psi, ref[i][1]);
+  }
+  TEST_CHECK(fluid_em_coupling_fric_psi(0.0, 1.0, 1.0, 0.5) == 1.0 / 3.0);
+}
+
+// The direct solve of a node with friction, over stiff and non-stiff regimes of the friction, of
+// the plasma oscillation and of the gyration. With x_s = nu_s dt and (g_s, phi_s, phi2_s) its
+// coefficients, the solve returns the time averages Mbar_s of
+//   Mbar_s - h_s (rho_s Ebar + Mbar_s x B) = R0_s + h_s rho_s E_ext,   h_s = dt phi2_s qbym_s,
+//   eps0 Ebar + dt phi2 sum_s qbym_s Mbar_s = eps0 phi E^n - dt phi2 J_app
+// (no sum for a static field) for given R0_s; the residuals are compared with the largest term
+// of each equation.
+static void
+test_fric_node_solve(void)
+{
+  double freq_dt[4] = {1.0e-3, 1.0, 30.0, 1.0e3}, layer_x[3] = {0.0, 0.7, 50.0};
+  double fric_x[6] = {0.0, 1.0e-3, 1.0, 30.0, 1.0e3, 1.0e8};
+  double qbym[3] = {-1836.0, 1.0, 0.0625}, eps0 = 1.3, dt = 0.37;
+  unsigned seed = 4711u;
+  double max_mom = 0.0, max_amp = 0.0;
+  for (int ns = 1; ns <= 3; ++ns) {
+    for (int iw = 0; iw < 4; ++iw) {
+      for (int ic = -1; ic < 4; ++ic) { // -1: B = 0
+        for (int is_static = 0; is_static < 2; ++is_static) {
+          for (int ix = 0; ix < 3; ++ix) {
+            for (int rep = 0; rep < 6; ++rep) {
+              double g2, phi, phi2;
+              fluid_em_coupling_layer_coeffs(layer_x[ix], &g2, &phi, &phi2);
+              double B_mag = ic < 0 ? 0.0 : freq_dt[ic] / (dt * fabs(qbym[0]));
+              double rho[3], fphi2[3], rhs[9], Mbar[9], E[3], E_old[3], ext_E[3], B[3], J[3];
+              for (int s = 0; s < ns; ++s) {
+                // the friction of each species from the list, in every combination over rep
+                double g, p;
+                fluid_em_coupling_layer_coeffs(fric_x[(rep + 2 * s) % 6], &g, &p, &fphi2[s]);
+                rho[s] = eps0 * freq_dt[iw] * freq_dt[iw] / (dt * dt * qbym[s] * qbym[s]) *
+                         (1.0 + 0.3 * node_rand(&seed));
+                for (int c = 0; c < 3; ++c) {
+                  rhs[3 * s + c] = rho[s] * node_rand(&seed);
+                }
+              }
+              for (int c = 0; c < 3; ++c) {
+                E[c] = E_old[c] = node_rand(&seed);
+                ext_E[c] = node_rand(&seed);
+                J[c] = node_rand(&seed);
+                B[c] = B_mag * node_rand(&seed);
+              }
+              fluid_em_coupling_fric_node_solve(
+                ns, qbym, eps0, is_static, dt, g2, phi, phi2, fphi2, rho, rhs, ext_E, B, J, Mbar, E
+              );
+
+              double Ebar[3], amp_res[3], amp_scale[3];
+              for (int c = 0; c < 3; ++c) {
+                Ebar[c] = (E[c] + (phi * phi / phi2 - g2) * E_old[c]) * phi2 / phi;
+                amp_res[c] = eps0 * Ebar[c] - eps0 * phi * E_old[c] + dt * phi2 * J[c];
+                amp_scale[c] = fmax(fabs(eps0 * Ebar[c]), fabs(eps0 * phi * E_old[c]));
+              }
+              for (int s = 0; s < ns; ++s) {
+                double h = dt * fphi2[s] * qbym[s];
+                const double *Mb = &Mbar[3 * s];
+                double MxB[3] = {
+                  Mb[1] * B[2] - Mb[2] * B[1], Mb[2] * B[0] - Mb[0] * B[2],
+                  Mb[0] * B[1] - Mb[1] * B[0]
+                };
+                for (int c = 0; c < 3; ++c) {
+                  double right = rhs[3 * s + c] + h * rho[s] * ext_E[c];
+                  double res = Mb[c] - h * (rho[s] * Ebar[c] + MxB[c]) - right;
+                  double scale = fmax(
+                    fmax(fabs(Mb[c]), fabs(right)),
+                    fmax(fabs(h * rho[s] * Ebar[c]), fabs(h * MxB[c]))
+                  );
+                  // the equation as a whole: its largest term over the three components
+                  for (int d = 0; d < 3; ++d) {
+                    scale = fmax(scale, fmax(fabs(Mb[d]), fabs(rhs[3 * s + d])));
+                  }
+                  max_mom = fmax(max_mom, fabs(res) / scale);
+                  if (!is_static) {
+                    amp_res[c] += dt * phi2 * qbym[s] * Mb[c];
+                    amp_scale[c] = fmax(amp_scale[c], fabs(dt * phi2 * qbym[s] * Mb[c]));
+                  }
+                }
+              }
+              double amp_max = fmax(amp_scale[0], fmax(amp_scale[1], amp_scale[2]));
+              for (int c = 0; c < 3; ++c) {
+                max_amp = fmax(max_amp, fabs(amp_res[c]) / amp_max);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  TEST_CHECK(max_mom < 2e-13);
+  TEST_MSG("momentum residual relative to the largest term %g", max_mom);
+  TEST_CHECK(max_amp < 2e-15);
+  TEST_MSG("Ampere residual relative to the largest term %g", max_amp);
+}
+
+// Kernels without and with collisions with static species, by cdim.
+static const fluid_em_coupling_t fric_plain_kernels[3] = {
+  fluid_em_coupling_1x_ser_p1, fluid_em_coupling_2x_ser_p1, fluid_em_coupling_3x_ser_p1
+};
+static const fluid_em_coupling_fric_t fric_kernels[3] = {
+  fluid_em_coupling_fric_1x_ser_p1, fluid_em_coupling_fric_2x_ser_p1,
+  fluid_em_coupling_fric_3x_ser_p1
+};
+
+// Without friction the kernel with collisions is the kernel without: two species in a cell with
+// a varying state, external fields, currents and a layer.
+static void
+test_fric_null(int cdim)
+{
+  int nn = 1 << cdim; // nodes and basis functions
+  double qbym[GKYL_MAX_SPECIES] = {-25.0, 1.0}, eps0 = 0.7, dt = 0.4;
+  bool has_energy[GKYL_MAX_SPECIES] = {true, true};
+  unsigned seed = 77u + cdim;
+  double fluid[2][2][5 * 8], accel[2][3 * 8], em[2][8 * 8], ext_em[6 * 8], app[3 * 8];
+  double curl[3 * 8], sigma[8], fric[2][FLUID_EM_COUPLING_NUM_FRIC * 8];
+  double avg[2][FLUID_EM_COUPLING_NUM_FRIC_AVG * 8];
+  double amp = pow(sqrt(2.0), cdim); // coefficient of a unit cell average
+  for (int s = 0; s < 2; ++s) {
+    for (int i = 0; i < 5 * nn; ++i) {
+      fluid[0][s][i] = 0.1 * node_rand(&seed);
+    }
+    fluid[0][s][0] += 1.5 * amp; // density
+    fluid[0][s][4 * nn] += 3.0 * amp; // energy
+    for (int i = 0; i < 3 * nn; ++i) {
+      accel[s][i] = 0.3 * node_rand(&seed);
+    }
+    for (int i = 0; i < FLUID_EM_COUPLING_NUM_FRIC * nn; ++i) {
+      fric[s][i] = 0.0;
+    }
+    memcpy(fluid[1][s], fluid[0][s], sizeof(double[5 * nn]));
+  }
+  for (int i = 0; i < 8 * nn; ++i) {
+    em[0][i] = em[1][i] = node_rand(&seed);
+  }
+  for (int i = 0; i < 6 * nn; ++i) {
+    ext_em[i] = node_rand(&seed);
+  }
+  for (int i = 0; i < 3 * nn; ++i) {
+    app[i] = node_rand(&seed);
+    curl[i] = node_rand(&seed);
+  }
+  for (int i = 0; i < nn; ++i) {
+    sigma[i] = 1.0 + node_rand(&seed);
+  }
+  const double *accels[GKYL_MAX_SPECIES] = {accel[0], accel[1]};
+  const double *frics[GKYL_MAX_SPECIES] = {fric[0], fric[1]};
+  double *avgs[GKYL_MAX_SPECIES] = {avg[0], avg[1]};
+  double *plain[GKYL_MAX_SPECIES] = {fluid[0][0], fluid[0][1]};
+  double *with[GKYL_MAX_SPECIES] = {fluid[1][0], fluid[1][1]};
+  fric_plain_kernels[cdim - 1](
+    2, qbym, has_energy, eps0, false, dt, accels, ext_em, app, curl, sigma, plain, em[0]
+  );
+  fric_kernels[cdim - 1](
+    2, qbym, has_energy, eps0, false, dt, accels, ext_em, app, curl, sigma, frics, avgs, with, em[1]
+  );
+  double err = 0.0;
+  for (int s = 0; s < 2; ++s) {
+    for (int i = 0; i < 5 * nn; ++i) {
+      err = fmax(err, fabs(fluid[1][s][i] - fluid[0][s][i]));
+    }
+  }
+  for (int i = 0; i < 8 * nn; ++i) {
+    err = fmax(err, fabs(em[1][i] - em[0][i]));
+  }
+  // (the states are of order one)
+  TEST_CHECK(err < 5e-15);
+  TEST_MSG("%dx: largest difference of the two kernels %g", cdim, err);
+}
+
+static void
+test_fric_null_1x(void)
+{
+  test_fric_null(1);
+}
+
+static void
+test_fric_null_2x(void)
+{
+  test_fric_null(2);
+}
+
+static void
+test_fric_null_3x(void)
+{
+  test_fric_null(3);
+}
+
+// One species in a 1x cell with a uniform state, for the kernel with collisions: the state
+// [rho, M (3), energy], the field [E, B] (static), the coefficients of the collisions (the same
+// at the two nodes), and after a step the new state and the time averages.
+struct fric_cell {
+  double rho, M[3], energy, E[3], B[3];
+  double fric[FLUID_EM_COUPLING_NUM_FRIC];
+  double avg[FLUID_EM_COUPLING_NUM_FRIC_AVG];
+};
+
+static void
+fric_cell_step(struct fric_cell *cell, double qbym_s, double dt)
+{
+  double qbym[GKYL_MAX_SPECIES] = {qbym_s};
+  bool has_energy[GKYL_MAX_SPECIES] = {true};
+  double fluid[10] = {0.0}, accel[6] = {0.0}, em[16] = {0.0}, ext_em[12] = {0.0};
+  double app[6] = {0.0}, curl[6] = {0.0}, fric[2 * FLUID_EM_COUPLING_NUM_FRIC];
+  double avg[2 * FLUID_EM_COUPLING_NUM_FRIC_AVG];
+  fluid[0] = sqrt(2.0) * cell->rho;
+  fluid[8] = sqrt(2.0) * cell->energy;
+  for (int c = 0; c < 3; ++c) {
+    fluid[2 * (1 + c)] = sqrt(2.0) * cell->M[c];
+    em[2 * c] = sqrt(2.0) * cell->E[c];
+    em[2 * (3 + c)] = sqrt(2.0) * cell->B[c];
+  }
+  for (int n = 0; n < 2; ++n) {
+    memcpy(&fric[FLUID_EM_COUPLING_NUM_FRIC * n], cell->fric, sizeof(cell->fric));
+  }
+  const double *accels[GKYL_MAX_SPECIES] = {accel};
+  const double *frics[GKYL_MAX_SPECIES] = {fric};
+  double *avgs[GKYL_MAX_SPECIES] = {avg};
+  double *fluids[GKYL_MAX_SPECIES] = {fluid};
+  fluid_em_coupling_fric_1x_ser_p1(
+    1, qbym, has_energy, 1.0, true, dt, accels, ext_em, app, curl, 0, frics, avgs, fluids, em
+  );
+  cell->energy = fluid[8] / sqrt(2.0);
+  for (int c = 0; c < 3; ++c) {
+    cell->M[c] = fluid[2 * (1 + c)] / sqrt(2.0);
+  }
+  memcpy(cell->avg, avg, sizeof(cell->avg));
+}
+
+static double
+fric_cell_internal(const struct fric_cell *cell)
+{
+  double m2 = cell->M[0] * cell->M[0] + cell->M[1] * cell->M[1] + cell->M[2] * cell->M[2];
+  return cell->energy - 0.5 * m2 / cell->rho;
+}
+
+// Friction and relaxation alone (no field; no frictional heating, W_0 = 0): the exact solution
+// for nu dt across the threshold of the series and far to both sides of it.
+static void
+test_fric_decay(void)
+{
+  double xs[8] = {1e-10, 1e-3, 0.5, 0.999999999999, 1.000000000001, 20.0, 300.0, 1e3};
+  double nu = 2.5, lam = 0.37 * 2.5;
+  double err_mom = 0.0, err_en = 0.0;
+  for (int i = 0; i < 8; ++i) {
+    double dt = xs[i] / nu;
+    struct fric_cell cell = {
+      .rho = 1.7,
+      .M = {0.51, -0.34, 0.85},
+      .fric = {nu, 0.3, 0.9, -0.6, lam, 1.1, 0.0, 0.2, -0.1, 0.4, 0.0},
+    };
+    double e0 = 0.8, m2 = 0.51 * 0.51 + 0.34 * 0.34 + 0.85 * 0.85;
+    cell.energy = e0 + 0.5 * m2 / cell.rho;
+    struct fric_cell start = cell;
+    fric_cell_step(&cell, 0.0, dt);
+    double mom_mag = 0.0, err_step = 0.0;
+    for (int c = 0; c < 3; ++c) {
+      // M_inf + (M_0 - M_inf) exp(-x), with 1 - exp(-x) from expm1
+      double M_inf = start.fric[1 + c] / nu;
+      double exact = start.M[c] - expm1(-xs[i]) * (M_inf - start.M[c]);
+      mom_mag = fmax(mom_mag, fmax(fabs(start.M[c]), fabs(M_inf)));
+      err_step = fmax(err_step, fabs(cell.M[c] - exact));
+    }
+    err_mom = fmax(err_mom, err_step / mom_mag);
+    double e_inf = start.fric[5] / lam;
+    double e_exact = e0 - expm1(-lam * dt) * (e_inf - e0);
+    err_en = fmax(err_en, fabs(fric_cell_internal(&cell) - e_exact) / fmax(e0, e_inf));
+  }
+  TEST_CHECK(err_mom < 1e-15);
+  TEST_MSG("largest error of the momentum %g", err_mom);
+  TEST_CHECK(err_en < 5e-16);
+  TEST_MSG("largest error of the internal energy %g", err_en);
+}
+
+// The balance of the friction with the Lorentz force of a static field and that of the internal
+// energy: steady states of the step at any dt. M solves nu M - M x w = F, w = qbym B and
+// F = qbym rho E + V: M = [nu^2 F + nu F x w + w (w . F)] / (nu (nu^2 + |w|^2)).
+static void
+test_fric_steady(void)
+{
+  double xs[6] = {1e-6, 1e-2, 1.0, 1e2, 1e6, 1e12}, gyro[4] = {0.0, 1e-3, 1.0, 1e3};
+  double nu = 3.0, lam = 1.4, qbym = -7.0;
+  double err_mom = 0.0, err_en = 0.0, err_far = 0.0;
+  for (int ig = 0; ig < 4; ++ig) {
+    for (int ix = 0; ix < 6; ++ix) {
+      double dt = xs[ix] / nu;
+      struct fric_cell cell = {
+        .rho = 0.9,
+        .E = {0.4, -0.7, 0.2},
+        .B = {0.3, 0.5, -0.8},
+        .fric = {nu, 0.3, 0.9, -0.6, lam, 1.1, 0.6, 0.2, -0.1, 0.4, 0.05},
+      };
+      double B_norm = sqrt(0.09 + 0.25 + 0.64), w[3], F[3], w_sq = 0.0, w_dot_F = 0.0;
+      for (int c = 0; c < 3; ++c) {
+        cell.B[c] *= gyro[ig] * nu / (fabs(qbym) * B_norm);
+        w[c] = qbym * cell.B[c];
+        F[c] = qbym * cell.rho * cell.E[c] + cell.fric[1 + c];
+        w_sq += w[c] * w[c];
+        w_dot_F += w[c] * F[c];
+      }
+      double F_x_w[3] = {
+        F[1] * w[2] - F[2] * w[1], F[2] * w[0] - F[0] * w[2], F[0] * w[1] - F[1] * w[0]
+      };
+      double M_bal[3], rel_sq = 0.0, m2 = 0.0, mom_mag = 0.0;
+      for (int c = 0; c < 3; ++c) {
+        M_bal[c] = (nu * nu * F[c] + nu * F_x_w[c] + w[c] * w_dot_F) / (nu * (nu * nu + w_sq));
+        double rel = M_bal[c] / cell.rho - cell.fric[7 + c];
+        rel_sq += rel * rel;
+        m2 += M_bal[c] * M_bal[c];
+        mom_mag = fmax(mom_mag, fabs(M_bal[c]));
+      }
+      double e_bal = (cell.fric[5] + cell.fric[6] * rel_sq + cell.fric[10]) / lam;
+
+      // from the balance
+      struct fric_cell bal = cell;
+      memcpy(bal.M, M_bal, sizeof(M_bal));
+      bal.energy = e_bal + 0.5 * m2 / cell.rho;
+      fric_cell_step(&bal, qbym, dt);
+      for (int c = 0; c < 3; ++c) {
+        err_mom = fmax(err_mom, fabs(bal.M[c] - M_bal[c]) / mom_mag);
+      }
+      err_en = fmax(err_en, fabs(fric_cell_internal(&bal) - e_bal) / e_bal);
+
+      // from another state, at the largest step: the balance, to 3 / (nu dt) of the departure
+      if (ix == 5) {
+        struct fric_cell far = cell;
+        far.M[0] = M_bal[0] + mom_mag;
+        far.M[1] = M_bal[1] - 2.0 * mom_mag;
+        far.M[2] = M_bal[2] + 0.5 * mom_mag;
+        far.energy =
+          3.0 * e_bal +
+          0.5 * (far.M[0] * far.M[0] + far.M[1] * far.M[1] + far.M[2] * far.M[2]) / cell.rho;
+        fric_cell_step(&far, qbym, dt);
+        for (int c = 0; c < 3; ++c) {
+          err_far = fmax(err_far, fabs(far.M[c] - M_bal[c]) / mom_mag);
+        }
+      }
+    }
+  }
+  TEST_CHECK(err_mom < 2e-15);
+  TEST_MSG("largest departure of the momentum from the balance %g", err_mom);
+  TEST_CHECK(err_en < 2e-15);
+  TEST_MSG("largest departure of the internal energy from the balance %g", err_en);
+  TEST_CHECK(err_far < 1e-11);
+  TEST_MSG("largest distance from the balance after a step with nu dt = 1e12 %g", err_far);
+}
+
+// Right-hand side of the equations of a species in a static field with collisions with static
+// species, y = [M (3), e].
+static void
+fric_ode_rhs(const struct fric_cell *cell, double qbym, const double y[4], double dy[4])
+{
+  const double *fr = cell->fric, *E = cell->E, *B = cell->B;
+  double MxB[3] = {y[1] * B[2] - y[2] * B[1], y[2] * B[0] - y[0] * B[2], y[0] * B[1] - y[1] * B[0]};
+  double rel_sq = 0.0;
+  for (int c = 0; c < 3; ++c) {
+    double rel = y[c] / cell->rho - fr[7 + c];
+    rel_sq += rel * rel;
+    dy[c] = qbym * (cell->rho * E[c] + MxB[c]) - fr[0] * y[c] + fr[1 + c];
+  }
+  dy[3] = -fr[4] * y[3] + fr[5] + fr[6] * rel_sq + fr[10];
+}
+
+// Error of one step of the kernel over dt, of the momentum and of the internal energy, against
+// the solution of the equations (RK4 with 4000 substeps).
+static void
+fric_step_error(double dt, double err[2])
+{
+  double qbym = -7.0;
+  struct fric_cell cell = {
+    .rho = 0.9,
+    .M = {0.5, -0.3, 0.8},
+    .E = {0.4, -0.7, 0.2},
+    .B = {0.3, 0.5, -0.8},
+    .fric = {3.0, 0.3, 0.9, -0.6, 1.4, 1.1, 0.6, 0.2, -0.1, 0.4, 0.05},
+  };
+  double e0 = 0.7;
+  cell.energy = e0 + 0.5 * (0.25 + 0.09 + 0.64) / cell.rho;
+  double y[4] = {cell.M[0], cell.M[1], cell.M[2], e0};
+  int num_sub = 4000;
+  double h = dt / num_sub;
+  for (int i = 0; i < num_sub; ++i) {
+    double k1[4], k2[4], k3[4], k4[4], tmp[4];
+    fric_ode_rhs(&cell, qbym, y, k1);
+    for (int c = 0; c < 4; ++c) {
+      tmp[c] = y[c] + 0.5 * h * k1[c];
+    }
+    fric_ode_rhs(&cell, qbym, tmp, k2);
+    for (int c = 0; c < 4; ++c) {
+      tmp[c] = y[c] + 0.5 * h * k2[c];
+    }
+    fric_ode_rhs(&cell, qbym, tmp, k3);
+    for (int c = 0; c < 4; ++c) {
+      tmp[c] = y[c] + h * k3[c];
+    }
+    fric_ode_rhs(&cell, qbym, tmp, k4);
+    for (int c = 0; c < 4; ++c) {
+      y[c] += h * (k1[c] + 2.0 * k2[c] + 2.0 * k3[c] + k4[c]) / 6.0;
+    }
+  }
+  fric_cell_step(&cell, qbym, dt);
+  err[0] = 0.0;
+  for (int c = 0; c < 3; ++c) {
+    err[0] = fmax(err[0], fabs(cell.M[c] - y[c]));
+  }
+  err[1] = fabs(fric_cell_internal(&cell) - y[3]);
+}
+
+// Order of the step: friction, gyration, electric field and frictional heating together.
+static void
+test_fric_order(void)
+{
+  double err[2], err_half[2];
+  fric_step_error(0.00125, err);
+  fric_step_error(0.000625, err_half);
+  TEST_CHECK(err[0] / err_half[0] > 7.0 && err[0] / err_half[0] < 9.0);
+  TEST_MSG("momentum: errors %g and %g, ratio %g", err[0], err_half[0], err[0] / err_half[0]);
+  TEST_CHECK(err[1] / err_half[1] > 7.0 && err[1] / err_half[1] < 9.0);
+  TEST_MSG("internal energy: errors %g and %g, ratio %g", err[1], err_half[1], err[1] / err_half[1]);
+}
+
+#ifdef GKYL_HAVE_CUDA
+
+// The solve with collisions with static species on the device against the host: every species
+// with coefficients of its friction and relaxation that vary from node to node (nu dt from 0 to
+// 30; none for every third species), a resistive layer, and the time averages the solve returns.
+static void
+test_device_fric(int cdim, int num_species)
+{
+  struct multi_data dat = multi_data_new(cdim, num_species, false);
+  double dt = 0.21;
+  int nn = dat.num_nodes;
+  long vol = dat.local_ext.volume;
+
+  struct gkyl_array *fric[GKYL_MAX_SPECIES], *avg[GKYL_MAX_SPECIES];
+  struct gkyl_array *fric_dev[GKYL_MAX_SPECIES], *avg_dev[GKYL_MAX_SPECIES];
+  struct gkyl_array *app_accel_dev[GKYL_MAX_SPECIES], *fluid_dev[GKYL_MAX_SPECIES];
+  const struct gkyl_array *accels[GKYL_MAX_SPECIES], *accels_dev[GKYL_MAX_SPECIES];
+  const struct gkyl_array *frics[GKYL_MAX_SPECIES], *frics_dev[GKYL_MAX_SPECIES];
+  for (int n = 0; n < num_species; ++n) {
+    fric[n] = mkarr(FLUID_EM_COUPLING_NUM_FRIC * nn, vol);
+    avg[n] = mkarr(FLUID_EM_COUPLING_NUM_FRIC_AVG * nn, vol);
+    gkyl_array_clear(fric[n], 0.0);
+    gkyl_array_clear(avg[n], 0.0);
+    for (long loc = 0; loc < vol; ++loc) {
+      double *fric_d = gkyl_array_fetch(fric[n], loc);
+      for (int q = 0; q < nn; ++q) {
+        double *fr = &fric_d[FLUID_EM_COUPLING_NUM_FRIC * q];
+        double rate = n % 3 == 2 ? 0.0 : 150.0 * (0.5 + multi_value(11, n, loc, q));
+        fr[0] = rate;
+        fr[4] = 0.4 * rate;
+        fr[5] = rate * (0.6 + multi_value(12, n, loc, q));
+        fr[6] = 0.3 * rate * (0.5 + multi_value(13, n, loc, q));
+        fr[10] = 0.1 * rate * (0.5 + multi_value(14, n, loc, q));
+        for (int k = 0; k < 3; ++k) {
+          fr[1 + k] = rate * multi_value(15, n, loc, 3 * q + k);
+          fr[7 + k] = multi_value(16, n, loc, 3 * q + k);
+        }
+      }
+    }
+    fric_dev[n] = mkarr_dev(fric[n]);
+    avg_dev[n] = mkarr_dev(avg[n]);
+    app_accel_dev[n] = mkarr_dev(dat.app_accel[n]);
+    fluid_dev[n] = mkarr_dev(dat.fluid[n]);
+    accels[n] = dat.app_accel[n];
+    accels_dev[n] = app_accel_dev[n];
+    frics[n] = fric[n];
+    frics_dev[n] = fric_dev[n];
+  }
+  struct gkyl_array *ext_em_dev = mkarr_dev(dat.ext_em);
+  struct gkyl_array *app_current_dev = mkarr_dev(dat.app_current);
+  struct gkyl_array *curl_current_dev = mkarr_dev(dat.curl_current);
+  struct gkyl_array *sigma_dev = mkarr_dev(dat.sigma);
+  struct gkyl_array *em_dev = mkarr_dev(dat.em);
+
+  struct gkyl_dg_calc_fluid_em_coupling_inp inp = {
+    .conf_basis = &dat.basis,
+    .conf_range = &dat.local,
+    .num_species = num_species,
+    .qbym = dat.qbym,
+    .has_energy = dat.has_energy,
+    .app_accel = accels,
+    .ext_em = dat.ext_em,
+    .app_current = dat.app_current,
+    .curl_current = dat.curl_current,
+    .sigma = dat.sigma,
+    .fric = frics,
+    .fric_avg = avg,
+    .epsilon0 = 1.3,
+    .is_field_static = false,
+    .use_gpu = false,
+  };
+  struct gkyl_dg_calc_fluid_em_coupling *up = gkyl_dg_calc_fluid_em_coupling_inew(&inp);
+  inp.app_accel = accels_dev;
+  inp.ext_em = ext_em_dev;
+  inp.app_current = app_current_dev;
+  inp.curl_current = curl_current_dev;
+  inp.sigma = sigma_dev;
+  inp.fric = frics_dev;
+  inp.fric_avg = avg_dev;
+  inp.use_gpu = true;
+  struct gkyl_dg_calc_fluid_em_coupling *up_dev = gkyl_dg_calc_fluid_em_coupling_inew(&inp);
+
+  gkyl_dg_calc_fluid_em_coupling_advance(up, dt, dat.fluid, dat.em);
+  gkyl_dg_calc_fluid_em_coupling_advance(up_dev, dt, fluid_dev, em_dev);
+  for (int n = 0; n < num_species; ++n) {
+    check_host_dev("fluid", cdim, num_species, dat.fluid[n], fluid_dev[n]);
+    check_host_dev("time averages", cdim, num_species, avg[n], avg_dev[n]);
+  }
+  check_host_dev("field", cdim, num_species, dat.em, em_dev);
+  gkyl_dg_calc_fluid_em_coupling_release(up);
+  gkyl_dg_calc_fluid_em_coupling_release(up_dev);
+
+  for (int n = 0; n < num_species; ++n) {
+    gkyl_array_release(fric[n]);
+    gkyl_array_release(avg[n]);
+    gkyl_array_release(fric_dev[n]);
+    gkyl_array_release(avg_dev[n]);
+    gkyl_array_release(app_accel_dev[n]);
+    gkyl_array_release(fluid_dev[n]);
+  }
+  gkyl_array_release(ext_em_dev);
+  gkyl_array_release(app_current_dev);
+  gkyl_array_release(curl_current_dev);
+  gkyl_array_release(sigma_dev);
+  gkyl_array_release(em_dev);
+  multi_data_release(&dat);
+}
+
+static void
+test_device_fric_all(void)
+{
+  test_device_fric(1, 2);
+  test_device_fric(2, 3);
+  test_device_fric(3, 5);
+}
+
+#endif
+
 TEST_LIST = {
   {"static_E_push_1x", test_static_E_push_1x},
   {"static_E_push_2x", test_static_E_push_2x},
@@ -1800,10 +2382,19 @@ TEST_LIST = {
   {"multi_species_1x", test_multi_species_1x},
   {"multi_species_2x", test_multi_species_2x},
   {"multi_species_3x", test_multi_species_3x},
+  {"fric_psi", test_fric_psi},
+  {"fric_node_solve", test_fric_node_solve},
+  {"fric_null_1x", test_fric_null_1x},
+  {"fric_null_2x", test_fric_null_2x},
+  {"fric_null_3x", test_fric_null_3x},
+  {"fric_decay", test_fric_decay},
+  {"fric_steady", test_fric_steady},
+  {"fric_order", test_fric_order},
 #ifdef GKYL_HAVE_CUDA
   {"device_1x", test_device_1x},
   {"device_2x", test_device_2x},
   {"device_3x", test_device_3x},
+  {"device_fric", test_device_fric_all},
 #endif
   {NULL, NULL}
 };

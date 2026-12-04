@@ -1136,6 +1136,10 @@ vm_fluid_species_rhs_enabled(
   // fluid-EM coupling the source solve applies them, see vm_fluid_em_coupling.c.
   fluid_species->rhs_force_func(app, fluid_species, fluid_phys, em, rhs);
 
+  // Collisions with static species, with explicit sources (the right-hand side is that of the
+  // physical state here).
+  vm_coll_static_rhs(app, fluid_species->species, fluid, 0, rhs);
+
   // Explicit temperature source (Euler).
   vm_fluid_species_temp_source_rhs(app, fluid_species, fluid_phys, rhs);
 

@@ -22,14 +22,18 @@
 //   * the updater with special relativistic species on the device against the host (three
 //     species, the Synge gas and RC, 1x, 2x and 3x): the step, the temperature ratios and a
 //     further iteration.
-//   * the updater with a static species (three Newtonian species, the linear step, 1x and 2x, on
-//     states times a Jacobian that differs from cell to cell): the state of the static species
-//     to the last bit, the backward-Euler equations of the two others with the flow and the
-//     temperature of the static one held, the temperature ratios, and for a large dt the flow
-//     and the temperature of the static species in the others; the momentum and energy each
-//     species gained from each partner (gkyl_fluid_coll_cross_transfer), at the first dt:
-//     opposite for the two species of a pair, and summing to the change of every species that is
-//     not static.
+//   * the solves of the linear step (the closed forms for two and three species, the elimination
+//     without subtraction for more) on systems with a known solution and a right-hand side that
+//     is exact in double precision (flows after the step that differ by multiples of 2^-s, with
+//     couplings up to 63 2^s times the diagonal, s to 32: rate times dt to 2.7e11): the
+//     solutions to round-off of the largest flow before the step at every stiffness, where the
+//     factorization of the matrix (pivots as differences) loses the digits of the stiffness;
+//   * the updater with Newtonian species (two, three and four that all collide, the linear step
+//     with each of its solves, 1x and 2x, on states times a Jacobian that differs from cell to
+//     cell): the backward-Euler equations, the total momentum and energy at every node, the
+//     temperature ratios, and for a large dt a common flow and temperature; the momentum and
+//     energy each species gained from each partner (gkyl_fluid_coll_cross_transfer), at the first
+//     dt: opposite for the two species of a pair, and summing to the change of every species.
 // An updater whose pairs all have the Greene closure takes the linear step instead of the node
 // solve; that step is tested in ctest_pkpm_coll_cross.c, with the exchange coefficients of
 // gkyl_pkpm_coll_cross.
@@ -272,8 +276,7 @@ test_array_new(bool use_gpu, size_t ncomp, size_t size)
 
 // An updater of num_species species that all collide with each other, Newtonian with the Greene
 // closure or special relativistic with Coulomb collisions, with the coefficient coef[s][r] of
-// each pair (uniform) and arrays over the range, on the host or on the device. The species
-// static_species is static (none if negative).
+// each pair (uniform) and arrays over the range, on the host or on the device.
 struct test_setup {
   struct gkyl_fluid_coll_cross *up;
   int num_species;
@@ -287,7 +290,7 @@ struct test_setup {
 static struct test_setup
 test_setup_new(
   int cdim, int num_species, bool is_sr, const double mass[], const double coef[][GKYL_MAX_SPECIES],
-  long volume, int static_species, bool use_gpu
+  long volume, bool use_gpu
 )
 {
   struct test_setup set = {.num_species = num_species, .is_sr = is_sr};
@@ -312,7 +315,6 @@ test_setup_new(
       .sr_eqn = set.eqn[s],
       .prim = set.prim[s],
       .temp_ratio = set.temp_ratio[s],
-      .is_static = s == static_species,
       .num_partners = 0,
     };
     for (int r = 0; r < num_species; ++r) {
@@ -432,7 +434,7 @@ test_node_solve_species(int num_species, bool is_sr)
       coef_all[s][r] = 1.0 + 0.5 * (s + r);
     }
   }
-  struct test_setup set = test_setup_new(1, num_species, is_sr, mass, coef_all, 1, -1, false);
+  struct test_setup set = test_setup_new(1, num_species, is_sr, mass, coef_all, 1, false);
   const struct gkyl_fluid_coll_cross *up = set.up;
   double coef[FLUID_COLL_CROSS_MAX_PAIRS];
   for (int p = 0; p < up->num_pairs; ++p) {
@@ -660,7 +662,7 @@ test_updater(int cdim)
   gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
 
   struct test_setup set =
-    test_setup_new(cdim, num_species, is_sr, mass, coef_all, local_ext.volume, -1, false);
+    test_setup_new(cdim, num_species, is_sr, mass, coef_all, local_ext.volume, false);
   const struct gkyl_fluid_coll_cross *up = set.up;
   int nn = up->num_nodes;
   struct gkyl_array *fluid[GKYL_MAX_SPECIES], *fluid0[GKYL_MAX_SPECIES];
@@ -834,13 +836,103 @@ test_updater_sr_2x(void)
 // The updater with a static species (the linear step): three Newtonian species that all collide,
 // the heaviest static. Its state is unchanged to the last bit; the two others satisfy their
 // backward-Euler equations with its flow and temperature held; with a large dt they take them.
+// The solves of the linear step on systems with a known solution. The flows after the step are
+// x_a = X + m_a 2^-s with integers X and m_a, the diagonal d_a and the couplings k_ab 2^(s_ab),
+// s_ab <= s, have odd integers d_a and k_ab below 64: every term of the right-hand side
+// d_a x_a + sum_b off_ab (x_a - x_b) and every sum of them is a multiple of 2^-s below 2^15, so
+// the right-hand side is exact for s <= 32, and so are the flows before the step, rhs_a / d_a,
+// to round-off. They are of order one at every stiffness, as in a step (a stiff step brings the
+// flows together). The difference of a computed solution from x_a is its error, in units of the
+// largest flow before the step. The factorization of the matrix itself is the comparison.
 static void
-test_updater_static(int cdim)
+test_greene_solve(void)
 {
-  int num_species = 3, static_species = 2, cells[3] = {3, 2, 2};
-  double mass[GKYL_MAX_SPECIES] = {1.0, 16.0, 28.0};
+  unsigned seed = 4242u;
+  for (int num = 2; num <= 6; ++num) {
+    fluid_coll_cross_greene_solve_t solve = fluid_coll_cross_greene_solve(num);
+    TEST_CHECK(
+      solve == (num == 2 ? fluid_coll_cross_greene_solve_2 :
+                num == 3 ? fluid_coll_cross_greene_solve_3 :
+                           fluid_coll_cross_greene_solve_factor)
+    );
+    double err_max = 0.0, err_lu_max = 0.0;
+    for (int trial = 0; trial < 330; ++trial) {
+      int shift = trial % 33; // s
+      double diag[GKYL_MAX_SPECIES], off[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
+      double sol[GKYL_MAX_SPECIES], rhs[1][GKYL_MAX_SPECIES], flow_max = 0.0;
+      double centre = floor(63.0 * test_rand(&seed)) - 31.0;
+      for (int a = 0; a < num; ++a) {
+        diag[a] = 1.0 + 2.0 * floor(32.0 * test_rand(&seed));
+        sol[a] = centre + (floor(31.0 * test_rand(&seed)) - 15.0) * ldexp(1.0, -shift);
+        off[a][a] = 0.0;
+        for (int b = 0; b < a; ++b) {
+          // a pair in five does not collide (every species keeps its diagonal)
+          bool has_pair = test_rand(&seed) > 0.2;
+          int pair_shift = (int)floor((shift + 1) * test_rand(&seed));
+          double val = (1.0 + 2.0 * floor(32.0 * test_rand(&seed))) * ldexp(1.0, pair_shift);
+          off[a][b] = has_pair ? val : 0.0;
+          off[b][a] = off[a][b];
+        }
+      }
+      for (int a = 0; a < num; ++a) {
+        rhs[0][a] = diag[a] * sol[a];
+        for (int b = 0; b < num; ++b) {
+          rhs[0][a] += off[a][b] * (sol[a] - sol[b]);
+        }
+        flow_max = fmax(flow_max, fabs(rhs[0][a] / diag[a]));
+      }
+      // the factorization of the matrix, for comparison
+      double mat[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES], lu[GKYL_MAX_SPECIES];
+      for (int a = 0; a < num; ++a) {
+        lu[a] = rhs[0][a];
+        mat[a][a] = diag[a];
+        for (int b = 0; b < num; ++b) {
+          mat[a][a] += a != b ? off[a][b] : 0.0;
+        }
+        for (int b = 0; b < num; ++b) {
+          mat[a][b] = a != b ? -off[a][b] : mat[a][a];
+        }
+      }
+      for (int k = 0; k < num; ++k) {
+        for (int i = k + 1; i < num; ++i) {
+          mat[i][k] /= mat[k][k];
+          for (int j = k + 1; j < num; ++j) {
+            mat[i][j] -= mat[i][k] * mat[k][j];
+          }
+          lu[i] -= mat[i][k] * lu[k];
+        }
+      }
+      for (int i = num - 1; i >= 0; --i) {
+        for (int j = i + 1; j < num; ++j) {
+          lu[i] -= mat[i][j] * lu[j];
+        }
+        lu[i] /= mat[i][i];
+      }
+
+      solve(num, diag, off, 1, rhs);
+      for (int a = 0; a < num; ++a) {
+        err_max = fmax(err_max, fabs(rhs[0][a] - sol[a]) / fmax(flow_max, 1.0));
+        err_lu_max = fmax(err_lu_max, fabs(lu[a] - sol[a]) / fmax(flow_max, 1.0));
+      }
+    }
+    // every solution is a mean of the flows before the step with non-negative weights: its error
+    // is round-off of the largest of them, at every stiffness
+    TEST_CHECK(err_max < 5.0e-15);
+    TEST_MSG("%d species: largest error of the solve %g", num, err_max);
+    // the factorization loses the digits of the stiffness
+    TEST_CHECK(err_lu_max > 1.0e3 * err_max);
+    TEST_MSG("%d species: largest error of the factorization %g", num, err_lu_max);
+  }
+}
+
+// The updater with Newtonian species that all collide (the linear step).
+static void
+test_updater_greene(int cdim, int num_species)
+{
+  int cells[3] = {3, 2, 2};
+  double mass[GKYL_MAX_SPECIES] = {1.0, 16.0, 28.0, 44.0};
   double coef_all[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES] = {
-    {0.0, 2.5, 0.8}, {2.5, 0.0, 40.0}, {0.8, 40.0, 0.0}
+    {0.0, 2.5, 0.8, 1.3}, {2.5, 0.0, 40.0, 0.2}, {0.8, 40.0, 0.0, 7.0}, {1.3, 0.2, 7.0, 0.0}
   };
 
   double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
@@ -850,12 +942,11 @@ test_updater_static(int cdim)
   int ghost[3] = {1, 1, 1};
   gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
 
-  struct test_setup set = test_setup_new(
-    cdim, num_species, false, mass, coef_all, local_ext.volume, static_species, false
-  );
+  struct test_setup set =
+    test_setup_new(cdim, num_species, false, mass, coef_all, local_ext.volume, false);
   const struct gkyl_fluid_coll_cross *up = set.up;
   int nn = up->num_nodes;
-  unsigned seed = 311u + cdim;
+  unsigned seed = 311u + cdim + 10u * num_species;
   struct gkyl_array *jacob = gkyl_array_new(GKYL_DOUBLE, 1, local_ext.volume);
   gkyl_array_clear(jacob, 1.0);
   struct gkyl_range_iter iter;
@@ -864,8 +955,7 @@ test_updater_static(int cdim)
     double *jacob_d = gkyl_array_fetch(jacob, gkyl_range_idx(&local, iter.idx));
     jacob_d[0] = 0.5 + 2.0 * test_rand(&seed);
   }
-  // Random node values [n, u (3), vtsq] of every species (a static species much denser than the
-  // others), and the states times the Jacobian.
+  // Random node values [n, u (3), vtsq] of every species, and the states times the Jacobian.
   struct gkyl_array *fluid[GKYL_MAX_SPECIES], *fluid0[GKYL_MAX_SPECIES];
   for (int s = 0; s < num_species; ++s) {
     fluid[s] = gkyl_array_new(GKYL_DOUBLE, 5 * nn, local_ext.volume);
@@ -880,7 +970,7 @@ test_updater_static(int cdim)
       const double *jacob_d = gkyl_array_cfetch(jacob, loc);
       double nodal[5][FLUID_COLL_CROSS_MAX_NODES];
       for (int q = 0; q < nn; ++q) {
-        double dens = (s == static_species ? 1.0e6 : 1.0) * (0.5 + test_rand(&seed));
+        double dens = 0.5 + test_rand(&seed);
         double vtsq = (0.2 + test_rand(&seed)) / mass[s];
         double flow_sq = 0.0;
         prim_d[q] = dens;
@@ -901,7 +991,7 @@ test_updater_static(int cdim)
     gkyl_array_copy(fluid0[s], fluid[s]);
   }
 
-  // dt[0]: the backward-Euler equations; dt[1]: the flow and temperature of the static species.
+  // dt[0]: the backward-Euler equations; dt[1]: a common flow and temperature.
   double dt[2] = {0.7, 1.0e12};
   for (int trial = 0; trial < 2; ++trial) {
     for (int s = 0; s < num_species; ++s) {
@@ -909,29 +999,24 @@ test_updater_static(int cdim)
     }
     gkyl_fluid_coll_cross_advance(up, &local, dt[trial], jacob, fluid);
 
-    // the static species, to the last bit (ghost cells included)
-    TEST_CHECK(
-      0 == memcmp(
-             fluid[static_species]->data, fluid0[static_species]->data,
-             fluid0[static_species]->esznc * fluid0[static_species]->size
-           )
-    );
-
-    double err_eqn = 0.0, err_ratio = 0.0, err_relax = 0.0;
+    double err_eqn = 0.0, err_ratio = 0.0, err_relax = 0.0, err_total = 0.0;
     gkyl_range_iter_init(&iter, &local);
     while (gkyl_range_iter_next(&iter)) {
       long loc = gkyl_range_idx(&local, iter.idx);
       const double *jacob_d = gkyl_array_cfetch(jacob, loc);
       for (int q = 0; q < nn; ++q) {
-        // node values before and after the step
+        // node values before and after the step, and the totals of [M (3), E] over the species
         double dens[GKYL_MAX_SPECIES], flow0[GKYL_MAX_SPECIES][3], flow[GKYL_MAX_SPECIES][3];
         double temp0[GKYL_MAX_SPECIES], temp[GKYL_MAX_SPECIES];
+        double total[4] = {0.0}, total_mag[4] = {0.0};
         for (int s = 0; s < num_species; ++s) {
           const double *prim_d = gkyl_array_cfetch(set.prim[s], loc);
           const double *fluid_d = gkyl_array_cfetch(fluid[s], loc);
-          double nodal[5][FLUID_COLL_CROSS_MAX_NODES];
+          const double *fluid0_d = gkyl_array_cfetch(fluid0[s], loc);
+          double nodal[5][FLUID_COLL_CROSS_MAX_NODES], nodal0[5][FLUID_COLL_CROSS_MAX_NODES];
           for (int c = 0; c < 5; ++c) {
             up->conf_to_nodal(&fluid_d[c * nn], nodal[c]);
+            up->conf_to_nodal(&fluid0_d[c * nn], nodal0[c]);
           }
           dens[s] = prim_d[q];
           temp0[s] = mass[s] * prim_d[4 * nn + q];
@@ -942,13 +1027,15 @@ test_updater_static(int cdim)
             flow_sq += flow[s][k] * flow[s][k];
           }
           temp[s] = (nodal[4][q] / jacob_d[0] - 0.5 * rho * flow_sq) / (1.5 * dens[s]);
-        }
-        const double *ratio_static = gkyl_array_cfetch(set.temp_ratio[static_species], loc);
-        err_ratio = fmax(err_ratio, fabs(ratio_static[q] - 1.0));
-        for (int s = 0; s < num_species; ++s) {
-          if (s == static_species) {
-            continue;
+          for (int c = 0; c < 4; ++c) {
+            total[c] += nodal[1 + c][q] - nodal0[1 + c][q];
+            total_mag[c] += fabs(nodal0[1 + c][q]);
           }
+        }
+        for (int c = 0; c < 4; ++c) {
+          err_total = fmax(err_total, fabs(total[c]) / total_mag[c]);
+        }
+        for (int s = 0; s < num_species; ++s) {
           const double *ratio_d = gkyl_array_cfetch(set.temp_ratio[s], loc);
           err_ratio = fmax(err_ratio, fabs(ratio_d[q] * temp[s] / temp0[s] - 1.0));
           // the equations of the species, in units of the largest of their terms
@@ -967,6 +1054,7 @@ test_updater_static(int cdim)
               }
             }
             err_eqn = fmax(err_eqn, fabs(mom_res) / mom_mag);
+            err_relax = fmax(err_relax, fabs(flow[s][k] - flow[0][k]));
           }
           heat_res -= 0.5 * rho * step_sq;
           for (int r = 0; r < num_species; ++r) {
@@ -975,19 +1063,20 @@ test_updater_static(int cdim)
               double du_sq = 0.0;
               for (int k = 0; k < 3; ++k) {
                 du_sq += (flow[r][k] - flow[s][k]) * (flow[r][k] - flow[s][k]);
-                err_relax = fmax(err_relax, fabs(flow[s][k] - flow[static_species][k]));
               }
               heat_res -= rate * (3.0 * (temp[r] - temp[s]) + mass[r] * du_sq);
               heat_mag += rate * (3.0 * (temp[r] + temp[s]) + mass[r] * du_sq);
             }
           }
           err_eqn = fmax(err_eqn, fabs(heat_res) / heat_mag);
-          err_relax = fmax(err_relax, fabs(temp[s] - temp[static_species]) / temp[static_species]);
+          err_relax = fmax(err_relax, fabs(temp[s] - temp[0]) / temp[0]);
         }
       }
     }
     TEST_CHECK(err_eqn < 1.0e-12);
     TEST_MSG("dt = %g: largest residual of the backward-Euler equations %g", dt[trial], err_eqn);
+    TEST_CHECK(err_total < 1.0e-13);
+    TEST_MSG("dt = %g: largest change of a total over the species %g", dt[trial], err_total);
 
     // The gains of each species from each partner, from the node values after the step.
     struct gkyl_array *prim_new[GKYL_MAX_SPECIES], *transfer[GKYL_MAX_SPECIES];
@@ -1047,9 +1136,7 @@ test_updater_static(int cdim)
                           fmax(fabs(transfer_d[4 * i + c]), DBL_MIN)
             );
           }
-          if (s != static_species) {
-            err_sum = fmax(err_sum, fabs(sum - change) / mag);
-          }
+          err_sum = fmax(err_sum, fabs(sum - change) / mag);
         }
       }
     }
@@ -1068,7 +1155,7 @@ test_updater_static(int cdim)
     TEST_MSG("dt = %g: largest error of the temperature ratios %g", dt[trial], err_ratio);
     if (trial == 1) {
       TEST_CHECK(err_relax < 1.0e-9);
-      TEST_MSG("largest departure from the static species at a large dt %g", err_relax);
+      TEST_MSG("largest spread of the flows and temperatures at a large dt %g", err_relax);
     }
   }
 
@@ -1081,15 +1168,21 @@ test_updater_static(int cdim)
 }
 
 static void
-test_updater_static_1x(void)
+test_updater_greene_two_1x(void)
 {
-  test_updater_static(1);
+  test_updater_greene(1, 2);
 }
 
 static void
-test_updater_static_2x(void)
+test_updater_greene_three_2x(void)
 {
-  test_updater_static(2);
+  test_updater_greene(2, 3);
+}
+
+static void
+test_updater_greene_four_1x(void)
+{
+  test_updater_greene(1, 4);
 }
 
 #ifdef GKYL_HAVE_CUDA
@@ -1158,9 +1251,9 @@ test_device(int cdim)
   gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
 
   struct test_setup set_ho =
-    test_setup_new(cdim, num_species, is_sr, mass, coef, local_ext.volume, -1, false);
+    test_setup_new(cdim, num_species, is_sr, mass, coef, local_ext.volume, false);
   struct test_setup set_dev =
-    test_setup_new(cdim, num_species, is_sr, mass, coef, local_ext.volume, -1, true);
+    test_setup_new(cdim, num_species, is_sr, mass, coef, local_ext.volume, true);
   struct gkyl_fluid_coll_cross *up_ho = set_ho.up, *up_dev = set_dev.up;
 
   int nn = up_ho->num_nodes;
@@ -1277,8 +1370,10 @@ TEST_LIST = {
   {"node_solve_sr_three", test_node_solve_sr_three},
   {"updater_sr_1x", test_updater_sr_1x},
   {"updater_sr_2x", test_updater_sr_2x},
-  {"updater_static_1x", test_updater_static_1x},
-  {"updater_static_2x", test_updater_static_2x},
+  {"greene_solve", test_greene_solve},
+  {"updater_greene_two_1x", test_updater_greene_two_1x},
+  {"updater_greene_three_2x", test_updater_greene_three_2x},
+  {"updater_greene_four_1x", test_updater_greene_four_1x},
 #ifdef GKYL_HAVE_CUDA
   {"device_sr_1x", test_device_sr_1x},
   {"device_sr_2x", test_device_sr_2x},

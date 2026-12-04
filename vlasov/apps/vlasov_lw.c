@@ -185,6 +185,25 @@ gkyl_register_vlasov_coll_side_types(lua_State *L)
   register_types(L, coll_side_type, "CollSide");
 }
 
+// Stored rate coefficients of Schunk and Nagy (gkyl_coll_rate_data.h) -> enum map.
+static const struct gkyl_str_int_pair schunk_nagy_type[] = {
+  {"ElcN2", GKYL_COLL_RATE_SN_ELC_N2},
+  {"ElcO2", GKYL_COLL_RATE_SN_ELC_O2},
+  {"ElcO", GKYL_COLL_RATE_SN_ELC_O},
+  {"IonN2", GKYL_COLL_RATE_SN_ION_N2},
+  {"IonO2", GKYL_COLL_RATE_SN_ION_O2},
+  {"IonO", GKYL_COLL_RATE_SN_ION_O},
+  {"OpO", GKYL_COLL_RATE_SN_OP_O},
+  {"O2pO2", GKYL_COLL_RATE_SN_O2P_O2},
+  {0, 0}
+};
+
+void
+gkyl_register_vlasov_schunk_nagy_types(lua_State *L)
+{
+  register_types(L, schunk_nagy_type, "SchunkNagy");
+}
+
 // A rate coefficient given as a Lua function k(T, pair), with pair.mass and pair.charge the
 // masses and the charges of the two species (1: a species of the first side of the entry).
 struct vm_coll_rate_lw_ctx {
@@ -4397,7 +4416,8 @@ vm_app_new(lua_State *L)
 
   // Collision rates of pairs of species (see struct gkyl_vlasov_coll_rate): a list of entries
   //   { between = { side, side }, rate = function (T, pair) ... end, tempRange = { T1, T2 },
-  //     numTemp = 256 }   or   { between = ..., rateTable = { k, ... }, tempRange = { T1, T2 } },
+  //     numTemp = 256 },   { between = ..., rateTable = { k, ... }, tempRange = { T1, T2 } }
+  //   or   { between = ..., rateData = G0.SchunkNagy.ElcN2 }   (a stored rate coefficient, SI),
   // each side the name of a species, a table of names, or G0.CollSide.Charged / Neutral. The
   // functions and the tables are read while the app is created.
   struct vm_coll_rate_lw_ctx coll_rate_ctx[GKYL_VLASOV_MAX_COLL_RATES];
@@ -4429,6 +4449,7 @@ vm_app_new(lua_State *L)
       }
       struct gkyl_vlasov_coll_rate_law *law = &rate->momentum;
       law->num_temp = glua_tbl_get_integer(L, "numTemp", 0);
+      law->data = glua_tbl_get_integer(L, "rateData", GKYL_COLL_RATE_DATA_NONE);
       with_lua_tbl_tbl(L, "tempRange")
       {
         law->temp_lower = glua_tbl_iget_number(L, 1, 0.0);
@@ -5583,6 +5604,7 @@ gkyl_vlasov_lw_openlibs(lua_State *L)
   gkyl_register_vlasov_radiation_types(L);
   gkyl_register_vlasov_iso_euler_rp_types(L);
   gkyl_register_vlasov_coll_side_types(L);
+  gkyl_register_vlasov_schunk_nagy_types(L);
 
   eqn_openlibs(L);
   emission_openlibs(L);

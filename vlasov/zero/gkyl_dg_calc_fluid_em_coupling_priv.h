@@ -27,12 +27,22 @@ typedef void (*fluid_em_coupling_sr_t)(
   double *GKYL_RESTRICT fluid[GKYL_MAX_SPECIES], double *GKYL_RESTRICT em
 );
 
+typedef void (*fluid_em_coupling_fric_t)(
+  int num_species, const double qbym[GKYL_MAX_SPECIES], const bool has_energy[GKYL_MAX_SPECIES],
+  double epsilon0, bool is_field_static, double dt, const double *app_accel[GKYL_MAX_SPECIES],
+  const double *ext_em, const double *app_current, const double *curl_current, const double *sigma,
+  const double *fric[GKYL_MAX_SPECIES], double *GKYL_RESTRICT fric_avg[GKYL_MAX_SPECIES],
+  double *GKYL_RESTRICT fluid[GKYL_MAX_SPECIES], double *GKYL_RESTRICT em
+);
+
 struct gkyl_dg_calc_fluid_em_coupling {
   struct gkyl_range conf_range; // Configuration space range of the update
 
   fluid_em_coupling_t fluid_em_coupling; // kernel for the source update of the nodes of a cell
   // The same with special relativistic species; used when num_sr > 0.
   fluid_em_coupling_sr_t fluid_em_coupling_sr;
+  // The same with collisions with static species; used when has_fric.
+  fluid_em_coupling_fric_t fluid_em_coupling_fric;
 
   bool is_field_static; // true if the EM fields are static: the species currents do not advance E
 
@@ -51,6 +61,11 @@ struct gkyl_dg_calc_fluid_em_coupling {
   const struct gkyl_array *app_current; // applied current at the nodes
   const struct gkyl_array *curl_current; // expansions of the other known currents of the step
   const struct gkyl_array *sigma; // resistive layer at the nodes (NULL: none)
+  bool has_fric; // whether species collide with static species
+  // collisions of each species with static species at the nodes, and the time averages of the
+  // step (output)
+  const struct gkyl_array *fric[GKYL_MAX_SPECIES];
+  struct gkyl_array *fric_avg[GKYL_MAX_SPECIES];
 
   uint32_t flags;
   struct gkyl_dg_calc_fluid_em_coupling *on_dev; // pointer to itself or device data
@@ -64,6 +79,12 @@ GKYL_CU_D static const fluid_em_coupling_t ser_fluid_em_coupling_kernels[] = {
 // The same with special relativistic species.
 GKYL_CU_D static const fluid_em_coupling_sr_t ser_fluid_em_coupling_sr_kernels[] = {
   fluid_em_coupling_sr_1x_ser_p1, fluid_em_coupling_sr_2x_ser_p1, fluid_em_coupling_sr_3x_ser_p1
+};
+
+// The same with collisions with static species.
+GKYL_CU_D static const fluid_em_coupling_fric_t ser_fluid_em_coupling_fric_kernels[] = {
+  fluid_em_coupling_fric_1x_ser_p1, fluid_em_coupling_fric_2x_ser_p1,
+  fluid_em_coupling_fric_3x_ser_p1
 };
 
 GKYL_CU_D static fluid_em_coupling_t
@@ -83,6 +104,15 @@ choose_fluid_em_coupling_sr_kern(enum gkyl_basis_type b_type, int cdim, int poly
     poly_order == 1 && (b_type == GKYL_BASIS_MODAL_SERENDIPITY || b_type == GKYL_BASIS_MODAL_TENSOR)
   );
   return ser_fluid_em_coupling_sr_kernels[cdim - 1];
+}
+
+GKYL_CU_D static fluid_em_coupling_fric_t
+choose_fluid_em_coupling_fric_kern(enum gkyl_basis_type b_type, int cdim, int poly_order)
+{
+  assert(
+    poly_order == 1 && (b_type == GKYL_BASIS_MODAL_SERENDIPITY || b_type == GKYL_BASIS_MODAL_TENSOR)
+  );
+  return ser_fluid_em_coupling_fric_kernels[cdim - 1];
 }
 
 // The source solve of the nodes of the cell at the linear index loc, on the fluid states fluid
@@ -109,6 +139,17 @@ dg_calc_fluid_em_coupling_cell(
     up->fluid_em_coupling_sr(
       up->num_species, up->qbym, up->has_energy, up->is_sr, up->sr_eos, up->epsilon0,
       up->is_field_static, dt, app_accels, ext_em, app_current, curl_current, sigma, fluids, em_d
+    );
+  } else if (up->has_fric) {
+    const double *frics[GKYL_MAX_SPECIES];
+    double *fric_avgs[GKYL_MAX_SPECIES];
+    for (int n = 0; n < up->num_species; ++n) {
+      frics[n] = (const double *)gkyl_array_cfetch(up->fric[n], loc);
+      fric_avgs[n] = (double *)gkyl_array_fetch(up->fric_avg[n], loc);
+    }
+    up->fluid_em_coupling_fric(
+      up->num_species, up->qbym, up->has_energy, up->epsilon0, up->is_field_static, dt, app_accels,
+      ext_em, app_current, curl_current, sigma, frics, fric_avgs, fluids, em_d
     );
   } else {
     up->fluid_em_coupling(

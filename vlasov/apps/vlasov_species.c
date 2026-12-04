@@ -23,6 +23,16 @@ fluid_calc_self_moms(
   sp->coll_cross->calc_prim(app, sp, fluidin);
 }
 
+// Coupled variables of a static Euler or isothermal Euler fluid: none. The primitive variables
+// of its fixed state are computed where they are written, and no stage reads them.
+static void
+fluid_no_coupled_vars(
+  gkyl_vlasov_app *app, struct vlasov_species *sp, const struct gkyl_array *fin,
+  const struct gkyl_array *fluidin
+)
+{
+}
+
 // Wall losses of a kinetic species: the integrated boundary fluxes of its right-hand side.
 static double
 kinetic_wall_loss_rate(gkyl_vlasov_app *app, const struct vlasov_species *sp)
@@ -403,10 +413,15 @@ vlasov_fluid_species_init(
   strcpy(sp->fluid->name, inp->name);
   sp->fluid->charge = inp->charge;
   sp->fluid->mass = inp->mass;
+  sp->fluid->species = sp;
 
   sp->coll_cross = &sp->fluid->coll_cross;
   sp->calc_self_moms_func = fluid_calc_self_moms;
-  sp->calc_coupled_vars_func = fluid_calc_coupled_vars;
+  // (a static special relativistic Euler fluid keeps them: its current is formed from the node
+  // velocities of the stage)
+  bool is_static_newtonian = inp->fluid.is_static && inp->fluid.equation->type != GKYL_EQN_SR_EULER;
+  sp->calc_coupled_vars_func = is_static_newtonian ? fluid_no_coupled_vars :
+                                                     fluid_calc_coupled_vars;
   sp->finish_stage_func = species_no_finish_stage;
   sp->complete_step_func = species_no_complete_step;
   sp->discard_step_func = species_no_discard_step;

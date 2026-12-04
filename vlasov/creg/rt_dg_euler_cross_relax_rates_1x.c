@@ -14,20 +14,23 @@
 // with mu the reduced mass and T_sr = (m_r T_s + m_s T_r) / (m_s + m_r) the reduced temperature.
 // The functions are sampled into tables at temperatures uniform in ln(T) from 0.01 to 100 (8 for
 // the first, 256 for the second), in which ln(k) is linear in ln(T), so that both power laws are
-// exact. The exchange is one backward-Euler step in each SSP-RK3 stage, with the rates of the state
-// before it, and every species writes its collision diagnostics: the momentum and the energy it
-// gained from each partner.
+// exact. The electrons and the ions exchange in one backward-Euler step in each SSP-RK3 stage. The
+// collisions with the static neutrals are sources of the electrons and of the ions, a friction and
+// a relaxation of the internal energy, integrated exactly in the source steps of the staggered
+// operator split (which a run without a field takes for them alone). Both take the rates of the
+// state before the step, and every species writes its collision diagnostics: the momentum and the
+// energy it gained from each partner.
 //
-// Figures of merit (2 cells, to t = 6, 33 steps; K_ei rises from 0.44 to 3.30 and K_en falls from
-// 20.6 to 10.5 as the electrons cool, K_in = 221.5): the flows and the temperatures of the
-// electrons and of the ions at every step equal those of the stage steps of the uniform state with
-// these rates to round-off (below 5e-15). They end at the flow of the neutrals (u_e = u_i =
-// -0.100000) and at T_e = 0.251586 and T_i = 0.250066. The two recorded gains of every pair are
-// opposite to round-off, and the changes of the momentum and of the energy of the electrons and of
-// the ions equal the sums of their gains from their two partners at every step, to below 1e-13 of
-// the initial electron momentum and of the initial energy. The neutrals took the momentum 2.0000
-// and the energy 1.4575 (of 2.2950 at the start); the electrons gave 0.1237 of energy to the ions
-// and 1.0389 to the neutrals, the ions 0.4186 to the neutrals.
+// Figures of merit (2 cells, to t = 6, 32 steps; K_ei rises from 0.44 to 3.31 and K_en falls from
+// 20.6 to 10.5 as the electrons cool, K_in = 221.5; nu_en dt reaches 4.6 and nu_in dt 3.1): the
+// flows and the temperatures of the electrons and of the ions at every step equal those of the
+// split of the uniform state with these rates to round-off (below 5e-15). They end at the flow of
+// the neutrals (u_e = u_i = -0.100000) and at T_e = 0.251021 and T_i = 0.250036. The two recorded
+// gains of every pair are opposite to round-off, and the changes of the momentum and of the energy
+// of the electrons and of the ions equal the sums of their gains from their two partners at every
+// step, to below 2e-13 of the initial electron momentum and of the initial energy. The neutrals
+// took the momentum 2.0000 and the energy 1.4584 (of 2.2950 at the start); the electrons gave
+// 0.1223 of energy to the ions and 1.0411 to the neutrals, the ions 0.4173 to the neutrals.
 
 #include <math.h>
 #include <stdio.h>

@@ -1,22 +1,24 @@
-// Relaxation of a DG Euler fluid on a static fluid (1x, no field): the momentum and energy exchange
-// with a species that does not change.
+// Relaxation of a DG Euler fluid on a static fluid (1x, no field): the collisions with a species
+// that does not change.
 // Homogeneous electrons (density 1, T = 1, drifting at half their thermal speed) and neutrals (mass
 // 100, density 1000, T = 0.5, drifting at 0.1 of the electron thermal speed), both with gamma =
 // 5/3, with constant collision frequencies nu_en = 5 and nu_ne = (m_e n_e / (m_n n_n)) nu_en, so
 // that m_e n_e nu_en = m_n n_n nu_ne. The neutrals are a static fluid: they keep their initial
-// state and are written in frame 0 only. The electrons relax to their flow and temperature through
-// the exchange of the fluid states, one backward-Euler step in each SSP-RK3 stage (see
-// rt_dg_euler_cross_relax_1x.c, in which both species evolve), and what they exchange with the
-// neutrals leaves the run: the electron momentum and energy are not conserved.
+// state and are written in frame 0 only. Their collisions are sources of the electrons, a friction
+// and a relaxation of the internal energy (see rt_dg_euler_cross_relax_1x.c, in which both species
+// evolve and exchange in the stages). They are taken in the source steps of the staggered operator
+// split, which a run without a field takes for them alone; each source step integrates them
+// exactly, with the rates of the state before it. What the electrons exchange with the neutrals
+// leaves the run: the electron momentum and energy are not conserved.
 // Figures of merit (2 cells, to t = 2, 22 steps with nu_en dt between 0.37 and 0.49): the electron
-// mass is conserved exactly. Each step multiplies the drift difference u_e - u_n by R(nu_en dt) to
-// round-off (below 5e-13), with R(z) = [1/3 + (2/3) (3/4 + (1/4)/(1 + z))/(1 + z/4)]/(1 + 2 z/3)
-// the factor of the three backward-Euler stage steps of a step, and it ends at 2.0349e-4 of its
-// initial value. The electron temperature follows the stage steps
-//   (3/2) (T_e' - T_e) = z m_e [3 (T_n - T_e') + m_n |u_n - u_e'|^2] / (m_e + m_n)
-//                        + m_e |u_e' - u_e|^2 / 2,
-// with z = nu_en times the time weight of the stage (dt, dt / 4 and 2 dt / 3), to round-off (below
-// 5e-15), and ends at 0.95427.
+// mass is conserved exactly. The drift difference u_e - u_n is exp(-nu_en t) of its initial value
+// at every step to round-off (below 5e-15), and ends at 4.5400e-5 of it. The electron temperature
+// equals that of the source steps of the uniform state, each over the time tau,
+//   e' = exp(-lam tau) e + [(1 - exp(-lam tau)) / lam] (C + P),   e = (3/2) n_e T_e,
+//   lam = 2 nu_en m_e / (m_e + m_n),   C = 3 n_e nu_en m_e T_n / (m_e + m_n),
+// with P = n_e nu_en m_e m_n / (m_e + m_n) times the average of |u_e - u_n|^2 over the step, to
+// round-off (below 1e-14). It follows the solution of the equations to 1.9e-5 (the frictional
+// heating enters at its average over each step) and ends at 0.95395.
 
 #include <math.h>
 #include <stdio.h>

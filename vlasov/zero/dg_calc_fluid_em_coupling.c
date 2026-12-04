@@ -44,6 +44,14 @@ dg_calc_fluid_em_coupling_setup(
   up->app_current = gkyl_array_acquire(inp->app_current);
   up->curl_current = gkyl_array_acquire(inp->curl_current);
   up->sigma = inp->sigma ? gkyl_array_acquire(inp->sigma) : 0;
+  // Collisions with static species: Newtonian species only (the solve of a relativistic species
+  // has no friction).
+  up->has_fric = inp->fric != 0;
+  assert(!(up->has_fric && up->num_sr > 0));
+  for (int n = 0; n < (up->has_fric ? inp->num_species : 0); ++n) {
+    up->fric[n] = gkyl_array_acquire(inp->fric[n]);
+    up->fric_avg[n] = gkyl_array_acquire(inp->fric_avg[n]);
+  }
 }
 
 struct gkyl_dg_calc_fluid_em_coupling *
@@ -60,6 +68,9 @@ gkyl_dg_calc_fluid_em_coupling_inew(const struct gkyl_dg_calc_fluid_em_coupling_
     inp->conf_basis->b_type, inp->conf_basis->ndim, inp->conf_basis->poly_order
   );
   up->fluid_em_coupling_sr = choose_fluid_em_coupling_sr_kern(
+    inp->conf_basis->b_type, inp->conf_basis->ndim, inp->conf_basis->poly_order
+  );
+  up->fluid_em_coupling_fric = choose_fluid_em_coupling_fric_kern(
     inp->conf_basis->b_type, inp->conf_basis->ndim, inp->conf_basis->poly_order
   );
 
@@ -101,6 +112,10 @@ gkyl_dg_calc_fluid_em_coupling_release(gkyl_dg_calc_fluid_em_coupling *up)
   gkyl_array_release(up->curl_current);
   if (up->sigma) {
     gkyl_array_release(up->sigma);
+  }
+  for (int n = 0; n < (up->has_fric ? up->num_species : 0); ++n) {
+    gkyl_array_release(up->fric[n]);
+    gkyl_array_release(up->fric_avg[n]);
   }
   if (GKYL_IS_CU_ALLOC(up->flags)) {
     gkyl_cu_free(up->on_dev);

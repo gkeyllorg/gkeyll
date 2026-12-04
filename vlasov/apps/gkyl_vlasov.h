@@ -13,6 +13,7 @@
 
 #include <stdbool.h>
 #include <gkyl_kann_net.h>
+#include <gkyl_coll_rate_data.h>
 #include <gkyl_knutils.h>
 
 // Parameters for projection
@@ -57,16 +58,23 @@ struct gkyl_vlasov_coll_pair {
 
 // A rate coefficient k of a pair of species s and r as a function of their reduced temperature
 // T_sr = (m_r T_s + m_s T_r) / (m_s + m_r) (in the units of mass times velocity squared of the
-// input): a function, which is sampled at num_temp temperatures when the app is created, or a
-// table of its values at those temperatures. Between two temperatures ln(k) is linear in
-// ln(T_sr) (a power law), and outside them k is held at its end values. k must be positive.
+// input): a function, which is sampled at num_temp temperatures when the app is created, a
+// table of its values at those temperatures, or a stored rate coefficient (gkyl_coll_rate_data.h),
+// sampled likewise. Between two temperatures ln(k) is linear in ln(T_sr) (a power law), and
+// outside them k is held at its end values. k must be positive.
 struct gkyl_vlasov_coll_rate_law {
-  // Function of the temperature and of the pair (NULL for a table).
+  // Function of the temperature and of the pair (NULL for a table or a stored rate coefficient).
   double (*func)(double temp, const struct gkyl_vlasov_coll_pair *pair, void *ctx);
   void *ctx; // Context for func.
-  int num_temp; // Number of temperatures, uniform in ln(T) (a function: 0 => 256).
-  double temp_lower, temp_upper; // First and last temperature.
-  const double *rate; // Table: k at the num_temp temperatures (copied; NULL with func).
+  // Number of temperatures, uniform in ln(T) (a function or a stored rate coefficient:
+  // 0 => 256).
+  int num_temp;
+  // First and last temperature (a stored rate coefficient: 0 => those of the data).
+  double temp_lower, temp_upper;
+  const double *rate; // Table: k at the num_temp temperatures (copied; NULL otherwise).
+  // Stored rate coefficient of a charged species with a neutral one, for an input in SI units
+  // (GKYL_COLL_RATE_DATA_NONE for a function or a table).
+  enum gkyl_coll_rate_data_id data;
 };
 
 // The species a side of an entry of the collision rates stands for.
@@ -105,10 +113,10 @@ struct gkyl_vlasov_collisions {
   enum gkyl_collision_id collision_id; // type of collisions (see gkyl_eqn_type.h)
   double nu_frac; // Rescales collision frequencies (default = 1).
   // Whether to output diagnostics. A PKPM species or a fluid writes, with its integrated moments,
-  // the momentum (3) and the energy it gained from each of its partners in the exchange of the
-  // fluid states since the start of the run, integrated over the domain, to
+  // the momentum (3) and the energy it gained from each of the partners it collides with through
+  // the fluid states since the start of the run, integrated over the domain, to
   // <species>-coll_exch_<partner>; a static species writes what its partners lost to it. The gains
-  // start from zero again at a restart.
+  // start again at a restart.
   bool write_coll_diagnostics;
 
   // Function for computing self-collision frequency.
@@ -480,8 +488,12 @@ struct gkyl_vlasov_fluid_species {
   // A static fluid keeps its initial condition: it is never advanced and nothing adds to it, while
   // the other species and the field read its state (a collision partner that gives and takes
   // momentum and energy without changing, the charge density and the current of a charged fluid).
-  // It is written in frame 0 only. It cannot have a source, a temperature source, a held
-  // background or absorbing walls.
+  // The collisions with it are sources of the fluid states of its partners, a friction and a
+  // relaxation of their internal energy, integrated exactly in the source step of the implicit
+  // fluid-field coupling (which a run without a field takes for them), or taken in the SSP-RK3
+  // stages with use_explicit_sources. It is written in frame 0 only. It cannot have a source, a
+  // temperature source, a held background or absorbing walls, and it cannot collide with a
+  // special relativistic Euler fluid.
   bool is_static; // Set to true if species does not change in time.
   double limiter_fac; // Factor of the cell-average differences (0 => default 1/sqrt(3)).
   double positivity_eps; // Relative floor of the positivity limiter (0 => default 1e-2).
@@ -811,7 +823,8 @@ struct gkyl_vm {
   // RHS of Ampere's law in every SSP-RK3 stage, and in each cell the time-step resolves the larger
   // of the rate of the hyperbolic terms and the rate of the source of each coupled fluid (see
   // gkyl_dg_calc_fluid_vars_em_source): omega_p + |Omega_c|, or its acceleration over its
-  // thermal speed.
+  // thermal speed. The collisions with static species are then sources of the stages as well,
+  // and their rate adds to the rate of the species.
   // With the Poisson field (GKYL_FIELD_PHI) the same split is a kick-drift-kick scheme: the
   // source step kicks the fluid momenta with -q/m grad(phi + phi_ext) and -grad(phi_g), solved
   // from the densities of all species at its start (which it does not change), implicit in the

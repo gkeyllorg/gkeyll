@@ -33,6 +33,13 @@
 // The coupling of the densities to the potentials is explicit: the step resolves omega_p (and the
 // Jeans rate) of every species (vm_fluid_em_coupling_dt).
 //
+// Collisions with static species (vm_coll_static.c): a friction and a relaxation of the internal
+// energy of their partners, sources of the fluid states that S takes with the Lorentz force (the
+// solve integrates them exactly with the other forces at their time-centred values, so the
+// friction damps for any step and its balance with the Lorentz force is a steady state of S). A
+// run without a field whose species collide with static species takes the split for these
+// sources alone; its staggered state holds no field.
+//
 // The positivity limiter of the fluids and the field limiter (limit_em) are applied after the
 // source step of an update, and after that of the synchronization for output, so that the fluids
 // and the field that are written are limited as those that are evolved. The species record the
@@ -115,6 +122,9 @@ vlasov_update_op_split(gkyl_vlasov_app *app, double dt0)
     app->stat.nfl_em_retake += 1;
     dt0 = st.dt_actual;
   }
+
+  // the update is complete: what the species exchanged with static species in its source step
+  vm_coll_static_source_commit(app);
 
   st.dt_suggested = fmin(st.dt_suggested, dt_src);
   app->op_split_dt_prev = st.dt_actual;
@@ -200,8 +210,9 @@ op_split_write_array(
 void
 vlasov_op_split_write_field(gkyl_vlasov_app *app, double tm, int frame)
 {
-  // The Poisson field has no staggered state (its potentials follow the densities).
-  if (!app->has_fluid_em_coupling || app->field->field_id == GKYL_FIELD_PHI) {
+  // The Poisson field has no staggered state (its potentials follow the densities), and a run
+  // without a field has none.
+  if (!app->has_fluid_em_coupling || !app->fl_em->em_stag) {
     return;
   }
   // Before the first update nothing lags, and the field is the staggered one.
@@ -258,7 +269,7 @@ vlasov_op_split_restart(gkyl_vlasov_app *app, int frame)
   // steps of the split, so that the next update continues the run. The Poisson field has no
   // staggered state: the steps of the split come with the first fluid file.
   struct vm_fluid_em_coupling *fl_em = app->fl_em;
-  bool has_field_state = app->field->field_id != GKYL_FIELD_PHI;
+  bool has_field_state = fl_em->em_stag != 0;
   struct vlasov_output_meta meta = {0};
   if (has_field_state) {
     cstr fileNm = cstr_from_fmt("%s-field_restart_%d.gkyl", app->name, frame);
@@ -285,7 +296,7 @@ vlasov_op_split_restart(gkyl_vlasov_app *app, int frame)
     }
     vm_fluid_species_apply_bc(app, fs, fs->fluid);
   }
-  if (!has_field_state) {
+  if (app->has_field && app->field->field_id == GKYL_FIELD_PHI) {
     // The forces of the kick and, with PKPM species, the E of the total field of the restarted
     // state (the potentials follow the densities, read with the species).
     vp_field_calc_kick(app, app->field);

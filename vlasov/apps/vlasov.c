@@ -583,7 +583,7 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   app->coll_exchange.num_rates_inp = 0;
   app->coll_exchange.rates_inp = 0;
   app->has_coll_stage = app->has_pkpm || app->coll_exchange.num_species > 0 ||
-                        app->num_fluid_temp_source_implicit > 0;
+                        app->coll_exchange.num_fric > 0 || app->num_fluid_temp_source_implicit > 0;
 
   // Fluid-EM coupling: supported for the fluid aspects that carry a momentum (PKPM species;
   // fluid species with the Euler, isothermal Euler or special relativistic Euler equations)
@@ -647,6 +647,11 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
       app->fl_em = vm_fluid_em_coupling_new(app);
       vm_field_set_source_split(app, app->field);
     }
+  } else if (!app->has_field && !app->use_explicit_sources && app->coll_exchange.num_fric > 0) {
+    // Without a field, the collisions with static species are the sources of the split (with
+    // use_explicit_sources they are in the right-hand sides of the stages).
+    app->has_fluid_em_coupling = true;
+    app->fl_em = vm_fluid_em_coupling_new(app);
   }
   // The plasma frequency the force kernels of the stages read: zero unless the Maxwell field is
   // explicit (below). Under the Poisson field the forces of the potentials on the fluids act in

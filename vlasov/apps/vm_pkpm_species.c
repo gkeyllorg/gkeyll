@@ -339,6 +339,7 @@ vlasov_pkpm_species_init(
   strcpy(sp->fluid->name, inp->name);
   sp->fluid->charge = inp->charge;
   sp->fluid->mass = inp->mass;
+  sp->fluid->species = sp;
 
   sp->coll_cross = &sp->kinetic->pkpm.cross;
   sp->calc_self_moms_func = vm_pkpm_species_calc_self_moms;
@@ -1705,6 +1706,9 @@ vm_pkpm_fluid_species_rhs(
   // The forces: the Lorentz force of the explicit coupling and the applied acceleration (always
   // here, with the pressure gradient it may balance).
   fl->rhs_force_func(app, fl, fluidin, em, rhs);
+  // Collisions with static species, with explicit sources (the fluid state and its right-hand
+  // side carry the position-map Jacobian).
+  vm_coll_static_rhs(app, fl->species, fluidin, app->pos_map->jacob_pos_gauss, rhs);
   app->stat.fluid_species_rhs_tm += gkyl_time_diff_now_sec(tm);
 
   tm = gkyl_wall_clock();

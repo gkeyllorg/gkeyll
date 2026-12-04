@@ -18,15 +18,10 @@ fluid_coll_cross_setup(struct gkyl_fluid_coll_cross *up, const struct gkyl_fluid
   up->num_nodes = inp->conf_basis->num_basis;
   up->num_species = inp->num_species;
   up->num_pairs = 0;
-  up->num_evolving = 0;
   for (int s = 0; s < up->num_species; ++s) {
     const struct gkyl_fluid_coll_cross_species *species = &inp->species[s];
     up->mass[s] = species->mass;
     up->is_sr[s] = species->sr_eqn != 0;
-    up->num_eqn_partners[s] = species->is_static ? 0 : species->num_partners;
-    if (!species->is_static) {
-      up->evolving[up->num_evolving++] = s;
-    }
     if (up->is_sr[s]) {
       assert(species->sr_eqn->type == GKYL_EQN_SR_EULER);
       up->eos[s] = container_of(species->sr_eqn, struct wv_sr_euler, eqn)->eos;
@@ -54,24 +49,21 @@ fluid_coll_cross_setup(struct gkyl_fluid_coll_cross *up, const struct gkyl_fluid
       bool is_greene = species->model[i] == GKYL_FLUID_COLL_CROSS_GREENE;
       assert(is_greene ? !species->sr_eqn && !other->sr_eqn : species->sr_eqn && other->sr_eqn);
       up->partner[s][i] = r;
-      up->partner_coef[s][i] = gkyl_array_acquire(species->coef[i]);
       if (s < r) {
+        // the coefficient of the pair is that of its first species
         int p = up->num_pairs++;
         up->pair[p][0] = s;
         up->pair[p][1] = r;
         up->model[p] = species->model[i];
         up->coef[p] = gkyl_array_acquire(species->coef[i]);
+        up->partner_pair[s][i] = p;
+        up->partner_pair[r][back] = p;
       }
     }
   }
   up->all_greene = true;
   for (int p = 0; p < up->num_pairs; ++p) {
     up->all_greene = up->all_greene && up->model[p] == GKYL_FLUID_COLL_CROSS_GREENE;
-  }
-  // The Newton solve closes the totals of all species, which a static species does not conserve:
-  // the linear step alone holds one.
-  for (int s = 0; s < up->num_species; ++s) {
-    assert(up->all_greene || !inp->species[s].is_static);
   }
 }
 
@@ -93,6 +85,7 @@ fluid_coll_cross_set_methods(struct gkyl_fluid_coll_cross *up, int cdim)
                                       fluid_coll_cross_advance_cell_newton;
   up->advance_cell_at = up->all_greene ? fluid_coll_cross_advance_cell_greene_at :
                                          fluid_coll_cross_advance_cell_newton_at;
+  up->greene_solve = fluid_coll_cross_greene_solve(up->num_species);
 }
 
 struct gkyl_fluid_coll_cross *
@@ -197,9 +190,6 @@ gkyl_fluid_coll_cross_release(struct gkyl_fluid_coll_cross *up)
 {
   for (int s = 0; s < up->num_species; ++s) {
     gkyl_array_release(up->temp_ratio[s]);
-    for (int i = 0; i < up->num_partners[s]; ++i) {
-      gkyl_array_release(up->partner_coef[s][i]);
-    }
     if (up->prim_nodal[s]) {
       gkyl_array_release(up->prim_nodal[s]);
     }

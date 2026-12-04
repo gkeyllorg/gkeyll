@@ -141,6 +141,11 @@ struct vm_fluid_em_coupling {
   // transport step, with the pressure gradient it may balance (in the solve it would be unbalanced
   // and drive the plasma oscillation). The zero acceleration the solver reads for every species.
   struct gkyl_array *accel_zero;
+  // Collisions with static species in the solve: for the species without static partners, an
+  // array of zeros for the coefficients and a scratch array for the time averages (NULL if no
+  // species of the solve has static partners).
+  struct gkyl_array *fric_zero, *fric_avg_scratch;
+  struct gkyl_array *em_null; // the zero field of the solve of a run without a field (NULL otherwise)
 
   // Staggered states (fluids, field): those at the start of an update while it runs (for a
   // transport step that takes less than planned), and those kept while the app holds the

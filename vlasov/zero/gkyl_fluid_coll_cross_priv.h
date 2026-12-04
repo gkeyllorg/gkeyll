@@ -65,16 +65,17 @@ typedef void (*fluid_coll_cross_cell_at_t)(
   double *const fluid[], long loc
 );
 
+// Solve the equations of the linear step, in place (see fluid_coll_cross_greene_solve_2).
+typedef void (*fluid_coll_cross_greene_solve_t)(
+  int num, const double *diag, const double (*off)[GKYL_MAX_SPECIES], int num_rhs,
+  double (*rhs)[GKYL_MAX_SPECIES]
+);
+
 struct gkyl_fluid_coll_cross {
   int num_nodes; // Number of nodes (and of basis functions) of a cell.
   int num_species; // Number of species.
   double mass[GKYL_MAX_SPECIES]; // Species masses.
   bool is_sr[GKYL_MAX_SPECIES]; // Whether each species is special relativistic.
-  // Number of partners in the equations of each species of the linear step: its partners, or
-  // none for a static species, whose flow and temperature the step keeps.
-  int num_eqn_partners[GKYL_MAX_SPECIES];
-  int num_evolving; // Number of species the linear step changes (those that are not static).
-  int evolving[GKYL_MAX_SPECIES]; // Those species.
   bool all_greene; // Whether every pair has the Greene closure.
   struct sr_euler_eos eos[GKYL_MAX_SPECIES]; // Equations of state (relativistic species).
   // Node values [n, u (3), vtsq] of the Newtonian species before the step (the linear step).
@@ -84,14 +85,14 @@ struct gkyl_fluid_coll_cross {
   fluid_coll_cross_state_t state[GKYL_MAX_SPECIES]; // State at the unknowns.
   int num_partners[GKYL_MAX_SPECIES]; // Number of partners of each species.
   int partner[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES]; // Its partners.
-  // The coefficient array each species gives for each of its partners (the linear step reads
-  // the array of the species whose equation it forms).
-  const struct gkyl_array *partner_coef[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
+  int partner_pair[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES]; // The pair of each with it.
   int num_pairs; // Number of pairs of species that collide.
   int pair[FLUID_COLL_CROSS_MAX_PAIRS][2]; // The two species of each pair.
   enum gkyl_fluid_coll_cross_model model[FLUID_COLL_CROSS_MAX_PAIRS]; // Model of each pair.
   const struct gkyl_array *coef[FLUID_COLL_CROSS_MAX_PAIRS]; // Node values of its coefficient.
   fluid_coll_cross_matrix_t matrix[FLUID_COLL_CROSS_MAX_PAIRS]; // Its matrix.
+  // Solve of the linear step: in closed form for two or three species, by factorization for more.
+  fluid_coll_cross_greene_solve_t greene_solve;
   // Step of a cell: the linear step if every pair has the Greene closure, the Newton solve
   // otherwise.
   fluid_coll_cross_cell_t advance_cell;
@@ -980,37 +981,113 @@ fluid_coll_cross_advance_cell_newton(
   }
 }
 
-// A = L U in place, without pivoting (for the diagonally dominant matrices of the linear step).
+// Solves of the equations of the linear step. The matrix of num species has the diagonal diag[a]
+// plus the sum of the off[a][b] over b, and the entries -off[a][b] (symmetric, non-negative: a
+// positive diagonal plus the Laplacian of the collisions). Each of the num_rhs right-hand sides
+// rhs[c] is overwritten by its solution. In closed form the inverse is the matrix of cofactors
+// over the determinant, both sums of products of the diag and off (the spanning forests of the
+// collisions): no difference is taken, so there is no cancellation at any dt, and every solution
+// is a weighted mean of the rhs[c][b] / diag[b] with non-negative weights that sum to one.
+
+// Two species: det = d0 d1 + k (d0 + d1).
 GKYL_CU_DH static inline void
-fluid_coll_cross_greene_factor(int num, double mat[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES])
+fluid_coll_cross_greene_solve_2(
+  int num, const double *diag, const double (*off)[GKYL_MAX_SPECIES], int num_rhs,
+  double (*rhs)[GKYL_MAX_SPECIES]
+)
 {
+  double d0 = diag[0], d1 = diag[1], k01 = off[0][1];
+  double rdet = 1.0 / (d0 * d1 + k01 * (d0 + d1));
+  for (int c = 0; c < num_rhs; ++c) {
+    double b0 = rhs[c][0], b1 = rhs[c][1];
+    rhs[c][0] = rdet * ((d1 + k01) * b0 + k01 * b1);
+    rhs[c][1] = rdet * (k01 * b0 + (d0 + k01) * b1);
+  }
+}
+
+// Three species: with s = k01 k02 + k01 k12 + k02 k12, the cofactors are
+//   c00 = d1 d2 + d1 (k02 + k12) + d2 (k01 + k12) + s,   c01 = k01 d2 + s,
+// and their permutations, and det = c00 d0 + c01 d1 + c02 d2.
+GKYL_CU_DH static inline void
+fluid_coll_cross_greene_solve_3(
+  int num, const double *diag, const double (*off)[GKYL_MAX_SPECIES], int num_rhs,
+  double (*rhs)[GKYL_MAX_SPECIES]
+)
+{
+  double d0 = diag[0], d1 = diag[1], d2 = diag[2];
+  double k01 = off[0][1], k02 = off[0][2], k12 = off[1][2];
+  double pair_sum = k01 * k02 + k01 * k12 + k02 * k12;
+  double c00 = d1 * d2 + d1 * (k02 + k12) + d2 * (k01 + k12) + pair_sum;
+  double c11 = d0 * d2 + d0 * (k02 + k12) + d2 * (k01 + k02) + pair_sum;
+  double c22 = d0 * d1 + d0 * (k01 + k12) + d1 * (k01 + k02) + pair_sum;
+  double c01 = k01 * d2 + pair_sum;
+  double c02 = k02 * d1 + pair_sum;
+  double c12 = k12 * d0 + pair_sum;
+  double rdet = 1.0 / (c00 * d0 + c01 * d1 + c02 * d2);
+  for (int c = 0; c < num_rhs; ++c) {
+    double b0 = rhs[c][0], b1 = rhs[c][1], b2 = rhs[c][2];
+    rhs[c][0] = rdet * (c00 * b0 + c01 * b1 + c02 * b2);
+    rhs[c][1] = rdet * (c01 * b0 + c11 * b1 + c12 * b2);
+    rhs[c][2] = rdet * (c02 * b0 + c12 * b1 + c22 * b2);
+  }
+}
+
+// Four species or more: elimination without subtraction. Eliminating the species k from the
+// equations of the others leaves a system of the same form (a positive diagonal plus the
+// Laplacian of non-negative couplings), with
+//   diag_i += f_ik diag_k,   off_ij += f_ik off_kj,   rhs_i += f_ik rhs_k,   f_ik = off_ik / p_k,
+// and the pivot p_k = diag_k + sum_{j > k} off_kj: sums and products of non-negative terms only
+// (the factorization of the matrix itself takes its pivots as differences, which lose the
+// diagonal where the couplings are large: a relative error of round-off times the rate times dt).
+GKYL_CU_DH static inline void
+fluid_coll_cross_greene_solve_factor(
+  int num, const double *diag, const double (*off)[GKYL_MAX_SPECIES], int num_rhs,
+  double (*rhs)[GKYL_MAX_SPECIES]
+)
+{
+  double dg[GKYL_MAX_SPECIES], piv[GKYL_MAX_SPECIES];
+  double cpl[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES], fac[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
+  for (int a = 0; a < num; ++a) {
+    dg[a] = diag[a];
+    for (int b = 0; b < num; ++b) {
+      cpl[a][b] = off[a][b];
+    }
+  }
   for (int k = 0; k < num; ++k) {
+    piv[k] = dg[k];
+    for (int j = k + 1; j < num; ++j) {
+      piv[k] += cpl[k][j];
+    }
     for (int i = k + 1; i < num; ++i) {
-      mat[i][k] /= mat[k][k];
+      fac[i][k] = cpl[i][k] / piv[k];
+      dg[i] += fac[i][k] * dg[k];
       for (int j = k + 1; j < num; ++j) {
-        mat[i][j] -= mat[i][k] * mat[k][j];
+        cpl[i][j] += j != i ? fac[i][k] * cpl[k][j] : 0.0;
       }
+    }
+  }
+  for (int c = 0; c < num_rhs; ++c) {
+    for (int k = 0; k < num; ++k) {
+      for (int i = k + 1; i < num; ++i) {
+        rhs[c][i] += fac[i][k] * rhs[c][k];
+      }
+    }
+    for (int k = num - 1; k >= 0; --k) {
+      for (int j = k + 1; j < num; ++j) {
+        rhs[c][k] += cpl[k][j] * rhs[c][j];
+      }
+      rhs[c][k] /= piv[k];
     }
   }
 }
 
-// Solve L U x = rhs in place with the factors of fluid_coll_cross_greene_factor.
-GKYL_CU_DH static inline void
-fluid_coll_cross_greene_solve(
-  int num, const double mat[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES], double rhs[GKYL_MAX_SPECIES]
-)
+// The solve of the linear step of the given number of species.
+GKYL_CU_DH static inline fluid_coll_cross_greene_solve_t
+fluid_coll_cross_greene_solve(int num)
 {
-  for (int i = 1; i < num; ++i) {
-    for (int j = 0; j < i; ++j) {
-      rhs[i] -= mat[i][j] * rhs[j];
-    }
-  }
-  for (int i = num - 1; i >= 0; --i) {
-    for (int j = i + 1; j < num; ++j) {
-      rhs[i] -= mat[i][j] * rhs[j];
-    }
-    rhs[i] /= mat[i][i];
-  }
+  return num == 2 ? fluid_coll_cross_greene_solve_2 :
+         num == 3 ? fluid_coll_cross_greene_solve_3 :
+                    fluid_coll_cross_greene_solve_factor;
 }
 
 // Linear step of the cell at the linear index loc, for Newtonian species that all collide through
@@ -1023,9 +1100,10 @@ fluid_coll_cross_greene_solve(
 //
 // which is linear in the flows and then in the temperatures: each flow after the step is a
 // weighted average of the flows before it, and each temperature a weighted average of the
-// temperatures before it plus a non-negative heating. A static species has no exchange terms in
-// its own two equations (u_s' = u_s, T_s' = T_s), and its state is not changed: its partners
-// relax to it. The fluid states [rho, M (3), E] times the
+// temperatures before it plus a non-negative heating. Each pair has one coefficient (the array of
+// its first species), so both matrices are symmetric; they are solved in closed form for two or
+// three species (fluid_coll_cross_greene_solve_2) and by an elimination without subtraction for
+// more. The fluid states [rho, M (3), E] times the
 // Jacobian jacob (expansions) are updated in place, from the node values [n, u (3), vtsq] of the
 // species; the temperature ratios are written. The updater must be the copy that lives where this
 // runs (the device copy in a kernel).
@@ -1037,50 +1115,48 @@ fluid_coll_cross_advance_cell_greene(
   int num_nodes = up->num_nodes;
   int num_species = up->num_species;
 
+  const double *prim_d[GKYL_MAX_SPECIES];
+  for (int s = 0; s < num_species; ++s) {
+    prim_d[s] = (const double *)gkyl_array_cfetch(up->prim_nodal[s], loc);
+  }
+  const double *coef_d[FLUID_COLL_CROSS_MAX_PAIRS];
+  for (int p = 0; p < up->num_pairs; ++p) {
+    coef_d[p] = (const double *)gkyl_array_cfetch(up->coef[p], loc);
+  }
+
   // increments of [M (3), E] of every species at the nodes
   double incr[GKYL_MAX_SPECIES][4][FLUID_COLL_CROSS_MAX_NODES];
   for (int q = 0; q < num_nodes; ++q) {
-    double mom_mat[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
-    double temp_mat[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
+    double diag[GKYL_MAX_SPECIES], off[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
     double dens[GKYL_MAX_SPECIES], rho[GKYL_MAX_SPECIES], temp[GKYL_MAX_SPECIES];
     double flow[3][GKYL_MAX_SPECIES], flow_new[3][GKYL_MAX_SPECIES];
 
-    // (rho_s + dt sum_r K_sr) u_s' - dt sum_r K_sr u_r' = rho_s u_s, and the same structure
-    // for the temperatures with (3/2) n_s and 3 K_sr / (m_s + m_r)
+    // flows: (rho_s + dt sum_r K_sr) u_s' - dt sum_r K_sr u_r' = rho_s u_s
     for (int s = 0; s < num_species; ++s) {
-      const double *prim_d = (const double *)gkyl_array_cfetch(up->prim_nodal[s], loc);
-      dens[s] = prim_d[q];
+      dens[s] = prim_d[s][q];
       rho[s] = up->mass[s] * dens[s];
-      temp[s] = up->mass[s] * prim_d[4 * num_nodes + q];
+      temp[s] = up->mass[s] * prim_d[s][4 * num_nodes + q];
+      diag[s] = rho[s];
       for (int k = 0; k < 3; ++k) {
-        flow[k][s] = prim_d[(1 + k) * num_nodes + q];
+        flow[k][s] = prim_d[s][(1 + k) * num_nodes + q];
         flow_new[k][s] = rho[s] * flow[k][s];
       }
       for (int r = 0; r < num_species; ++r) {
-        mom_mat[s][r] = 0.0;
-        temp_mat[s][r] = 0.0;
-      }
-      mom_mat[s][s] = rho[s];
-      temp_mat[s][s] = 1.5 * dens[s];
-      for (int i = 0; i < up->num_eqn_partners[s]; ++i) {
-        int r = up->partner[s][i];
-        const double *coef_d = (const double *)gkyl_array_cfetch(up->partner_coef[s][i], loc);
-        double mom_rate = dt * coef_d[q];
-        double temp_rate = 3.0 * mom_rate / (up->mass[s] + up->mass[r]);
-        mom_mat[s][s] += mom_rate;
-        mom_mat[s][r] -= mom_rate;
-        temp_mat[s][s] += temp_rate;
-        temp_mat[s][r] -= temp_rate;
+        off[s][r] = 0.0;
       }
     }
-    fluid_coll_cross_greene_factor(num_species, mom_mat);
-    for (int k = 0; k < 3; ++k) {
-      fluid_coll_cross_greene_solve(num_species, mom_mat, flow_new[k]);
+    for (int p = 0; p < up->num_pairs; ++p) {
+      int a = up->pair[p][0], b = up->pair[p][1];
+      double rate = dt * coef_d[p][q];
+      off[a][b] = rate;
+      off[b][a] = rate;
     }
+    up->greene_solve(num_species, diag, off, 3, flow_new);
 
-    // thermal energy: the kinetic energy the step of each species gives up, rho |du|^2 / 2,
-    // and the frictional heating of each pair at the flows after the step
-    double temp_new[GKYL_MAX_SPECIES], kin_incr[GKYL_MAX_SPECIES];
+    // temperatures, with (3/2) n_s and 3 K_sr / (m_s + m_r): the kinetic energy the step of each
+    // species gives up, rho |du|^2 / 2, and the frictional heating of each pair at the flows
+    // after the step, on the right-hand side
+    double temp_new[1][GKYL_MAX_SPECIES], kin_incr[GKYL_MAX_SPECIES];
     for (int s = 0; s < num_species; ++s) {
       double step_sq = 0.0;
       kin_incr[s] = 0.0;
@@ -1090,31 +1166,32 @@ fluid_coll_cross_advance_cell_greene(
         kin_incr[s] += rho[s] * step * (flow[k][s] + 0.5 * step);
         incr[s][k][q] = jacob * rho[s] * step;
       }
-      double heat = 0.5 * rho[s] * step_sq;
-      for (int i = 0; i < up->num_eqn_partners[s]; ++i) {
-        int r = up->partner[s][i];
-        const double *coef_d = (const double *)gkyl_array_cfetch(up->partner_coef[s][i], loc);
-        double du_sq = 0.0;
-        for (int k = 0; k < 3; ++k) {
-          double du = flow_new[k][r] - flow_new[k][s];
-          du_sq += du * du;
-        }
-        heat += dt * coef_d[q] * up->mass[r] * du_sq / (up->mass[s] + up->mass[r]);
-      }
-      temp_new[s] = 1.5 * dens[s] * temp[s] + heat;
+      diag[s] = 1.5 * dens[s];
+      temp_new[0][s] = 1.5 * dens[s] * temp[s] + 0.5 * rho[s] * step_sq;
     }
-    fluid_coll_cross_greene_factor(num_species, temp_mat);
-    fluid_coll_cross_greene_solve(num_species, temp_mat, temp_new);
+    for (int p = 0; p < up->num_pairs; ++p) {
+      int a = up->pair[p][0], b = up->pair[p][1];
+      double rate = dt * coef_d[p][q] / (up->mass[a] + up->mass[b]);
+      double du_sq = 0.0;
+      for (int k = 0; k < 3; ++k) {
+        double du = flow_new[k][b] - flow_new[k][a];
+        du_sq += du * du;
+      }
+      off[a][b] = 3.0 * rate;
+      off[b][a] = 3.0 * rate;
+      temp_new[0][a] += rate * up->mass[b] * du_sq;
+      temp_new[0][b] += rate * up->mass[a] * du_sq;
+    }
+    up->greene_solve(num_species, diag, off, 1, temp_new);
 
     for (int s = 0; s < num_species; ++s) {
       double *temp_ratio_d = (double *)gkyl_array_fetch(up->temp_ratio[s], loc);
-      incr[s][3][q] = jacob * (kin_incr[s] + 1.5 * dens[s] * (temp_new[s] - temp[s]));
-      temp_ratio_d[q] = temp[s] / temp_new[s];
+      incr[s][3][q] = jacob * (kin_incr[s] + 1.5 * dens[s] * (temp_new[0][s] - temp[s]));
+      temp_ratio_d[q] = temp[s] / temp_new[0][s];
     }
   }
 
-  for (int e = 0; e < up->num_evolving; ++e) {
-    int s = up->evolving[e];
+  for (int s = 0; s < num_species; ++s) {
     for (int c = 0; c < 4; ++c) {
       double incr_modal[FLUID_COLL_CROSS_MAX_NODES];
       up->conf_to_modal(incr[s][c], incr_modal);
@@ -1144,7 +1221,8 @@ fluid_coll_cross_transfer_cell(
     }
     for (int i = 0; i < up->num_partners[s]; ++i) {
       int r = up->partner[s][i];
-      const double *coef_d = (const double *)gkyl_array_cfetch(up->partner_coef[s][i], loc);
+      const double *coef_d =
+        (const double *)gkyl_array_cfetch(up->coef[up->partner_pair[s][i]], loc);
       double rmass_sum = 1.0 / (up->mass[s] + up->mass[r]);
       for (int q = 0; q < num_nodes; ++q) {
         double rate = dt * coef_d[q];

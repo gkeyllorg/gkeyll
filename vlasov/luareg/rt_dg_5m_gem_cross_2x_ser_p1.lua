@@ -11,12 +11,12 @@
 -- 0.001 to 0.009 at the end, as the electrons heat.
 --
 -- Figures of merit at t = 25 / Omega_ci (64 x 32 cells, serendipity p1, 4167 steps): the internal
--- energy of the electrons rises from 0.114 to 0.298 (0.183 without collisions,
+-- energy of the electrons rises from 0.114 to 0.300 (0.183 without collisions,
 -- rt_dg_5m_gem_2x_ser_p1.lua: the friction heats the electrons) and the field energy falls from
--- 1.511 to 1.241 (1.267 without). The total energy (field plus fluid kinetic and internal energy)
+-- 1.511 to 1.238 (1.267 without). The total energy (field plus fluid kinetic and internal energy)
 -- changes by at most 4.1e-4 of its value, and the masses by less than 1e-12 (round-off). The
--- reconnected flux int |B_y(x, y = 0)| dx / 2 grows from 0.0200 to 0.1329 (0.1305 without); the run
--- amplifies round-off, and the C input gives 0.1373.
+-- reconnected flux int |B_y(x, y = 0)| dx / 2 grows from 0.0200 to 0.1341 (0.1305 without); the run
+-- amplifies round-off, and the C input gives 0.1319.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

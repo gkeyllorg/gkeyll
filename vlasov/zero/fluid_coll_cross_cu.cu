@@ -143,6 +143,7 @@ fluid_coll_cross_set_cu_dev_ptrs(struct gkyl_fluid_coll_cross *up, int cdim)
                                       fluid_coll_cross_advance_cell_newton;
   up->advance_cell_at = up->all_greene ? fluid_coll_cross_advance_cell_greene_at :
                                          fluid_coll_cross_advance_cell_newton_at;
+  up->greene_solve = fluid_coll_cross_greene_solve(up->num_species);
   for (int s = 0; s < up->num_species; ++s) {
     up->prim[s] = up->is_sr[s] ? fluid_coll_cross_prim_sr : fluid_coll_cross_prim_newtonian;
     up->state[s] = up->is_sr[s] ? fluid_coll_cross_state_sr : fluid_coll_cross_state_newtonian;
@@ -169,9 +170,6 @@ gkyl_fluid_coll_cross_cu_dev_inew(const struct gkyl_fluid_coll_cross_inp *inp)
   struct gkyl_fluid_coll_cross up_dev = *up;
   for (int s = 0; s < up->num_species; ++s) {
     up_dev.temp_ratio[s] = up->temp_ratio[s]->on_dev;
-    for (int i = 0; i < up->num_partners[s]; ++i) {
-      up_dev.partner_coef[s][i] = up->partner_coef[s][i]->on_dev;
-    }
     if (up->prim_nodal[s]) {
       up_dev.prim_nodal[s] = up->prim_nodal[s]->on_dev;
     }

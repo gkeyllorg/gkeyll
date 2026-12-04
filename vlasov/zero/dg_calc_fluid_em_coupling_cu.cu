@@ -58,6 +58,7 @@ dg_calc_fluid_em_coupling_set_cu_dev_ptrs(
 {
   up->fluid_em_coupling = choose_fluid_em_coupling_kern(b_type, cdim, poly_order);
   up->fluid_em_coupling_sr = choose_fluid_em_coupling_sr_kern(b_type, cdim, poly_order);
+  up->fluid_em_coupling_fric = choose_fluid_em_coupling_fric_kern(b_type, cdim, poly_order);
 }
 
 gkyl_dg_calc_fluid_em_coupling *
@@ -68,6 +69,7 @@ gkyl_dg_calc_fluid_em_coupling_cu_dev_inew(const struct gkyl_dg_calc_fluid_em_co
   dg_calc_fluid_em_coupling_setup(up, inp);
   up->fluid_em_coupling = 0;
   up->fluid_em_coupling_sr = 0;
+  up->fluid_em_coupling_fric = 0;
 
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
@@ -82,6 +84,10 @@ gkyl_dg_calc_fluid_em_coupling_cu_dev_inew(const struct gkyl_dg_calc_fluid_em_co
   up_dev.app_current = up->app_current->on_dev;
   up_dev.curl_current = up->curl_current->on_dev;
   up_dev.sigma = up->sigma ? up->sigma->on_dev : 0;
+  for (int n = 0; n < (up->has_fric ? up->num_species : 0); ++n) {
+    up_dev.fric[n] = up->fric[n]->on_dev;
+    up_dev.fric_avg[n] = up->fric_avg[n]->on_dev;
+  }
   // The equations of state of the relativistic species are those of the device objects of their
   // equations, whose tables are in device memory.
   for (int n = 0; n < up->num_species; ++n) {

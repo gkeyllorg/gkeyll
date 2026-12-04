@@ -40,6 +40,15 @@ struct gkyl_dg_calc_fluid_em_coupling_inp {
   // the curl of B and the currents of species outside the solve.
   const struct gkyl_array *curl_current;
   const struct gkyl_array *sigma; // Resistive layer, the damping rate of E at the nodes (NULL: none).
+  // Collisions of the species with static species (NULL: none; not with a special relativistic
+  // species). fric: for each species (num_species arrays) the 11 values per node
+  // [nu, V (3), lam, C, W_0, u_c (3), sum_n W_n |u_n - u_c|^2] of its friction and temperature
+  // relaxation, node after node (gkyl_fluid_coll_static_coefs; zeros for a species without static
+  // partners). fric_avg: output of every step, for each species the 5 time averages per node
+  // [ubar (3), psi |u^n - ubar|^2, ebar], from which the exchange with each static species follows
+  // (gkyl_fluid_coll_static_transfer).
+  const struct gkyl_array *const *fric;
+  struct gkyl_array *const *fric_avg;
   double epsilon0; // Permittivity of free space.
   // True if the EM fields are static: the species currents do not enter the E rows (E then
   // changes only by the applied current and the other known currents).
@@ -66,6 +75,19 @@ struct gkyl_dg_calc_fluid_em_coupling_inp {
  * sum_s |M_s|^2/(2 rho_s) + epsilon0 |E|^2/2 changes by -epsilon0 sigma int |E|^2 dt -
  * dt J_app.Ebar. rho^n and B^n are unchanged by the sources.
  *
+ * With collisions with static species (fric), a species has in addition the friction
+ * -nu_s M_s + V_s and the relaxation of its internal energy e_s = (3/2) n_s T_s,
+ * de_s/dt = -lam_s e_s + C_s + P_s, P_s its share of the frictional heating. Both are integrated
+ * exactly over the step with the other forces at their time-centred values (as the resistive
+ * layer; x_s = nu_s dt with coefficients g_s, phi_s, phi2_s): the momentum equation keeps its
+ * form with dt/2 -> dt phi2_s and M_s^n -> phi_s M_s^n + dt phi2_s V_s on the right, Mbar_s is
+ * the time average of the momentum, M^{n+1} = (phi_s/phi2_s) Mbar - (phi_s^2/phi2_s - g_s) M^n,
+ * and Ampere's law takes the averaged current. The friction damps by exp(-x_s) for any x_s, the
+ * balance of the friction with the forces and that of the temperature with the static species
+ * are steady states of the step for any dt, and the internal energy stays positive. Node by node
+ * the energy of a species changes by the work of the field and by what it exchanged with the
+ * static species at the time averages of its flow and temperature.
+ *
  * @param inp Input parameters defined in gkyl_dg_calc_fluid_em_coupling_inp struct.
  * @return New updater pointer.
  */
@@ -76,9 +98,11 @@ struct gkyl_dg_calc_fluid_em_coupling *gkyl_dg_calc_fluid_em_coupling_inew(
 /**
  * Advance the fluid state of every species and the electric field by the implicit source
  * update (in place): the momentum and E by the nodal implicit solve, the fluid energy by
- * the change of the bulk kinetic energy (the work of the field); the density is unchanged.
- * The applied accelerations, the external fields, the known currents and the resistive layer are
- * read from the arrays given at the creation of the updater.
+ * the change of the bulk kinetic energy (the work of the field), and with collisions with
+ * static species that of the internal energy; the density is unchanged.
+ * The applied accelerations, the external fields, the known currents, the resistive layer and the
+ * collisions with static species are read from the arrays given at the creation of the updater,
+ * and the time averages of the latter are written to them.
  *
  * @param up Updater for computing fluid-EM coupling.
  * @param dt Time step.

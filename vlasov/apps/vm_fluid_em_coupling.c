@@ -159,7 +159,8 @@ fluid_em_coupling_nodal_init(
 // The solve of a source step. It advances the momentum of the fluids and the electric field (with
 // the resistive layer, if any), and the energy of a fluid that has one by the change of the bulk
 // kinetic energy (the work of the field): the density is unchanged, and so is the internal energy
-// at the nodes of the solve. A special relativistic Euler fluid keeps D and its entropy at the
+// at the nodes of the solve, unless the species collides with static species: the solve then
+// takes their friction and the relaxation of the internal energy as well (vm_coll_static.c). A special relativistic Euler fluid keeps D and its entropy at the
 // nodes instead: its tau gains the work of the field along the isentrope of the old state, so its
 // temperature follows the Lorentz factor (the rest-frame density is D/W). It acts on the physical
 // fluids and field (without the position-map Jacobian).
@@ -351,7 +352,11 @@ fluid_em_coupling_update_maxwell(
     gkyl_array_set_offset(fl_em->curl_current, -field->info.epsilon0, curl_rhs, 0);
   }
 
+  // Collisions with static species: their coefficients from the fluid states at the start of the
+  // step, and what the species gained from them in it.
+  vm_coll_static_source_coefs(app);
   fl_em->advance_func(app, fl_em, dt, fluids);
+  vm_coll_static_source_record(app, dt);
 
   // Restore the Jacobian and apply BCs to the updated fluids and field.
   fluid_em_coupling_restore_fluids(app, fl_em);
@@ -388,16 +393,67 @@ fluid_em_coupling_update_poisson(
   }
   vp_field_calc_kick(app, app->field);
 
+  vm_coll_static_source_coefs(app);
   gkyl_dg_calc_fluid_em_coupling_advance(fl_em->slvr, dt, fluids, app->field->em_pot);
+  vm_coll_static_source_record(app, dt);
 
   fluid_em_coupling_restore_fluids(app, fl_em);
 }
 
+// The source step of a run without a field: the collisions with static species alone (the solve
+// with a static field that is zero).
+static void
+fluid_em_coupling_update_null(
+  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, double tcurr, double dt
+)
+{
+  struct gkyl_array *fluids[GKYL_MAX_SPECIES];
+  fluid_em_coupling_physical_fluids(app, fl_em, fluids);
+
+  vm_coll_static_source_coefs(app);
+  gkyl_dg_calc_fluid_em_coupling_advance(fl_em->slvr, dt, fluids, fl_em->em_null);
+  vm_coll_static_source_record(app, dt);
+
+  fluid_em_coupling_restore_fluids(app, fl_em);
+}
+
+// The collisions of the gathered species with static species for the solver: the coefficients
+// and the time averages of each species with static partners, and for the others an array of
+// zeros and a scratch array (shared). has_fric: whether any species has static partners.
+static bool
+fluid_em_coupling_fric_arrays(
+  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em,
+  const struct gkyl_array *fric[GKYL_MAX_SPECIES], struct gkyl_array *fric_avg[GKYL_MAX_SPECIES]
+)
+{
+  int num_nodes = app->basis.num_basis;
+  long num_cells = app->local_ext.volume;
+  bool has_fric = false;
+  for (int i = 0; i < fl_em->num_fluid; ++i) {
+    has_fric = has_fric || fl_em->species[i]->coll_cross->num_static > 0;
+  }
+  fl_em->fric_zero = 0;
+  fl_em->fric_avg_scratch = 0;
+  if (has_fric) {
+    fl_em->fric_zero = mkarr(app->use_gpu, GKYL_FLUID_COLL_STATIC_NUM_COEF * num_nodes, num_cells);
+    gkyl_array_clear(fl_em->fric_zero, 0.0);
+    fl_em->fric_avg_scratch =
+      mkarr(app->use_gpu, GKYL_FLUID_COLL_STATIC_NUM_AVG * num_nodes, num_cells);
+    gkyl_array_clear(fl_em->fric_avg_scratch, 0.0);
+  }
+  for (int i = 0; i < fl_em->num_fluid; ++i) {
+    const struct vm_coll_cross *cross = fl_em->species[i]->coll_cross;
+    fric[i] = cross->num_static > 0 ? cross->fric : fl_em->fric_zero;
+    fric_avg[i] = cross->num_static > 0 ? cross->fric_avg : fl_em->fric_avg_scratch;
+  }
+  return has_fric;
+}
+
 // Gather the species whose fluid aspect carries a momentum the coupling advances (evolving fluid
-// species and PKPM species) and the species whose current is a known one (kinetic species and
-// static fluid species that carry a momentum) in declaration order, whether each fluid state
-// carries an energy, and the equation object of each special relativistic Euler fluid (NULL for
-// the others).
+// species and PKPM species; without a field, those of them that collide with static species) and
+// the species whose current is a known one (kinetic species and static fluid species that carry
+// a momentum) in declaration order, whether each fluid state carries an energy, and the equation
+// object of each special relativistic Euler fluid (NULL for the others).
 static void
 fluid_em_coupling_gather(
   struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em,
@@ -408,7 +464,8 @@ fluid_em_coupling_gather(
   fl_em->num_kinetic = 0;
   for (int i = 0; i < app->num_species; ++i) {
     struct vlasov_species *sp = &app->species[i];
-    if (vm_fluid_em_coupling_advanced(sp)) {
+    bool is_solved = app->has_field || (sp->coll_cross && sp->coll_cross->num_static > 0);
+    if (vm_fluid_em_coupling_advanced(sp) && is_solved) {
       fl_em->species[fl_em->num_fluid] = sp;
       fl_em->qbym[fl_em->num_fluid] = sp->charge / sp->mass;
       bool is_sr = sp->type == GKYL_SPECIES_FLUID && sp->fluid->eqn_type == GKYL_EQN_SR_EULER;
@@ -458,6 +515,9 @@ fluid_em_coupling_init_poisson(
     accels[i] = app->field->accel_grav;
   }
   double epsilon0 = app->field->info.epsilon0 > 0.0 ? app->field->info.epsilon0 : 1.0;
+  const struct gkyl_array *fric[GKYL_MAX_SPECIES];
+  struct gkyl_array *fric_avg[GKYL_MAX_SPECIES];
+  bool has_fric = fluid_em_coupling_fric_arrays(app, fl_em, fric, fric_avg);
   fl_em->slvr = gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
     .conf_basis = &app->basis,
     .conf_range = &app->local,
@@ -469,6 +529,8 @@ fluid_em_coupling_init_poisson(
     .app_current = fl_em->app_current_nodal,
     .curl_current = fl_em->curl_current,
     .sigma = 0,
+    .fric = has_fric ? fric : 0,
+    .fric_avg = has_fric ? fric_avg : 0,
     .epsilon0 = epsilon0,
     .is_field_static = true,
     .use_gpu = app->use_gpu,
@@ -506,6 +568,76 @@ fluid_em_coupling_init_poisson(
   fl_em->restore_field_func = fluid_em_coupling_field_none;
 }
 
+// The source step of a run without a field: the collisions of the gathered species with static
+// species (see vlasov_update_op_split). The solve is that of a static field that is zero, with
+// no external field, current, layer or acceleration, so it has no step bound and the staggered
+// state holds no field.
+static void
+fluid_em_coupling_init_null(
+  struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em,
+  const bool has_energy[GKYL_MAX_SPECIES]
+)
+{
+  int num_basis = app->basis.num_basis;
+  int num_nodes = gkyl_eval_on_quad_nodes_num_nodes(&app->basis);
+  long num_cells = app->local_ext.volume;
+  fl_em->ext_em_nodal = mkarr(app->use_gpu, 6 * num_nodes, num_cells);
+  gkyl_array_clear(fl_em->ext_em_nodal, 0.0);
+  fl_em->ext_em_nodal_host = gkyl_array_acquire(fl_em->ext_em_nodal);
+  fl_em->ext_em_eval = 0;
+  fl_em->app_current_nodal = mkarr(app->use_gpu, 3 * num_nodes, num_cells);
+  gkyl_array_clear(fl_em->app_current_nodal, 0.0);
+  fl_em->app_current_nodal_host = gkyl_array_acquire(fl_em->app_current_nodal);
+  fl_em->app_current_eval = 0;
+  fl_em->curl_rhs = 0;
+  fl_em->curl_rhs_no_J = 0;
+  fl_em->curl_current = mkarr(app->use_gpu, 3 * num_basis, num_cells);
+  gkyl_array_clear(fl_em->curl_current, 0.0);
+  fl_em->em_solve = 0;
+  fl_em->sigma = 0;
+  for (int i = 0; i < fl_em->num_fluid; ++i) {
+    const struct gkyl_array *fluid = fl_em->species[i]->fluid->fluid;
+    fl_em->fluid_stag[i] = mkarr(app->use_gpu, fluid->ncomp, fluid->size);
+  }
+  fl_em->em_stag = 0;
+  fl_em->accel_zero = mkarr(app->use_gpu, 3 * num_basis, num_cells);
+  gkyl_array_clear(fl_em->accel_zero, 0.0);
+  fl_em->em_null = mkarr(app->use_gpu, 8 * num_basis, num_cells);
+  gkyl_array_clear(fl_em->em_null, 0.0);
+  const struct gkyl_array *accels[GKYL_MAX_SPECIES];
+  for (int i = 0; i < fl_em->num_fluid; ++i) {
+    accels[i] = fl_em->accel_zero;
+  }
+  const struct gkyl_array *fric[GKYL_MAX_SPECIES];
+  struct gkyl_array *fric_avg[GKYL_MAX_SPECIES];
+  fluid_em_coupling_fric_arrays(app, fl_em, fric, fric_avg);
+  fl_em->slvr = gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
+    .conf_basis = &app->basis,
+    .conf_range = &app->local,
+    .num_species = fl_em->num_fluid,
+    .qbym = fl_em->qbym,
+    .has_energy = has_energy,
+    .app_accel = accels,
+    .ext_em = fl_em->ext_em_nodal,
+    .app_current = fl_em->app_current_nodal,
+    .curl_current = fl_em->curl_current,
+    .sigma = 0,
+    .fric = fric,
+    .fric_avg = fric_avg,
+    .epsilon0 = 1.0,
+    .is_field_static = true,
+    .use_gpu = app->use_gpu,
+  });
+  fl_em->advance_func = 0;
+  fl_em->em_ghost = 0;
+  fl_em->rates.num = 0;
+  fluid_em_coupling_rate_init(app, fl_em);
+
+  fl_em->update_func = fluid_em_coupling_update_null;
+  fl_em->save_field_func = fluid_em_coupling_field_none;
+  fl_em->restore_field_func = fluid_em_coupling_field_none;
+}
+
 // initialize fluid-EM coupling object
 struct vm_fluid_em_coupling *
 vm_fluid_em_coupling_new(struct gkyl_vlasov_app *app)
@@ -516,10 +648,27 @@ vm_fluid_em_coupling_new(struct gkyl_vlasov_app *app)
   // equation of each special relativistic Euler fluid (NULL for the other species)
   const struct gkyl_wv_eqn *sr_eqn[GKYL_MAX_SPECIES];
   fluid_em_coupling_gather(app, fl_em, has_energy, sr_eqn);
+  fl_em->em_null = 0;
 
   // The source update is solved at the Gauss-Legendre nodes of the p = 1 basis.
   if (app->poly_order != 1) {
     gkyl_exit("vm_fluid_em_coupling: fluid-EM coupling requires polynomial order 1.");
+  }
+  // Collisions with static species are in the solve of Newtonian species.
+  // cost to lift: the friction coefficients in the linear solves of the node solve with
+  // relativistic species and in their Jacobian (fluid_em_coupling_sr_node_solve)
+  bool has_sr = false;
+  for (int i = 0; i < fl_em->num_fluid; ++i) {
+    has_sr = has_sr || sr_eqn[i] != 0;
+  }
+  if (has_sr && app->coll_exchange.num_fric > 0) {
+    gkyl_exit(
+      "vm_fluid_em_coupling: collisions with static species are not supported in the implicit source step of a run with special relativistic Euler fluids (deferred: the node solve with relativistic species has no friction); use_explicit_sources takes them in the stages."
+    );
+  }
+  if (!app->has_field) {
+    fluid_em_coupling_init_null(app, fl_em, has_energy);
+    return fl_em;
   }
   if (app->field->field_id == GKYL_FIELD_PHI) {
     fluid_em_coupling_init_poisson(app, fl_em, has_energy);
@@ -560,6 +709,9 @@ vm_fluid_em_coupling_new(struct gkyl_vlasov_app *app)
   for (int i = 0; i < fl_em->num_fluid; ++i) {
     accels[i] = fl_em->accel_zero;
   }
+  const struct gkyl_array *fric[GKYL_MAX_SPECIES];
+  struct gkyl_array *fric_avg[GKYL_MAX_SPECIES];
+  bool has_fric = fluid_em_coupling_fric_arrays(app, fl_em, fric, fric_avg);
   fl_em->slvr = gkyl_dg_calc_fluid_em_coupling_inew(&(struct gkyl_dg_calc_fluid_em_coupling_inp){
     .conf_basis = &app->basis,
     .conf_range = &app->local,
@@ -572,6 +724,8 @@ vm_fluid_em_coupling_new(struct gkyl_vlasov_app *app)
     .app_current = fl_em->app_current_nodal,
     .curl_current = fl_em->curl_current,
     .sigma = fl_em->sigma,
+    .fric = has_fric ? fric : 0,
+    .fric_avg = has_fric ? fric_avg : 0,
     .epsilon0 = app->field->info.epsilon0,
     .is_field_static = app->field->info.is_static,
     .use_gpu = app->use_gpu,
@@ -679,6 +833,13 @@ vm_fluid_em_coupling_release(struct gkyl_vlasov_app *app, struct vm_fluid_em_cou
     gkyl_array_release(fl_em->em_stag);
   }
   gkyl_array_release(fl_em->accel_zero);
+  if (fl_em->em_null) {
+    gkyl_array_release(fl_em->em_null);
+  }
+  if (fl_em->fric_zero) {
+    gkyl_array_release(fl_em->fric_zero);
+    gkyl_array_release(fl_em->fric_avg_scratch);
+  }
   if (fl_em->em_ghost) {
     for (int i = 0; i < fl_em->num_fluid; ++i) {
       gkyl_array_release(fl_em->fluid_ghost[i]);
