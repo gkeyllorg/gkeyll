@@ -354,7 +354,8 @@ check_host_dev(
 
 // The updater on the device against the host for every equation of state (the Synge gas in one
 // and three velocity dimensions reads its tables from device memory): the node primitives, the
-// output expansions, and the positivity limiter on states whose slopes are too steep.
+// output expansions, the positivity limiter on states whose slopes are too steep, the explicit
+// Lorentz force with its rate, and the mass flux.
 static void
 test_device(int cdim)
 {
@@ -436,6 +437,47 @@ test_device(int cdim)
     check_host_dev("node primitives", cdim, e, prim[0], prim[1]);
     check_host_dev("output expansions", cdim, e, prim_out[0], prim_out[1]);
     check_host_dev("limited state", cdim, e, steep[0], steep[1]);
+    // the explicit Lorentz force with its rate, and the mass flux
+    struct gkyl_array *qmem[2], *omega_p_sq[2], *cflrate[2], *rhs[2], *mass_flux[2];
+    qmem[0] = gkyl_array_new(GKYL_DOUBLE, 6 * nb, range.volume);
+    omega_p_sq[0] = gkyl_array_new(GKYL_DOUBLE, 1, range.volume);
+    for (long i = 0; i < range.volume; ++i) {
+      double *qmem_d = gkyl_array_fetch(qmem[0], i), *omega_d = gkyl_array_fetch(omega_p_sq[0], i);
+      for (int k = 0; k < 6 * nb; ++k) {
+        qmem_d[k] = (k % nb == 0 ? 2.0 : 0.2) * (rnd(&st) - 0.5);
+      }
+      omega_d[0] = 0.5 + rnd(&st);
+    }
+    for (int w = 0; w < 2; ++w) {
+      if (w == 1) {
+        qmem[1] = gkyl_array_cu_dev_new(GKYL_DOUBLE, 6 * nb, range.volume);
+        omega_p_sq[1] = gkyl_array_cu_dev_new(GKYL_DOUBLE, 1, range.volume);
+        gkyl_array_copy(qmem[1], qmem[0]);
+        gkyl_array_copy(omega_p_sq[1], omega_p_sq[0]);
+      }
+      cflrate[w] = w == 0 ? gkyl_array_new(GKYL_DOUBLE, 1, range.volume) :
+                            gkyl_array_cu_dev_new(GKYL_DOUBLE, 1, range.volume);
+      rhs[w] = w == 0 ? gkyl_array_new(GKYL_DOUBLE, 5 * nb, range.volume) :
+                        gkyl_array_cu_dev_new(GKYL_DOUBLE, 5 * nb, range.volume);
+      mass_flux[w] = w == 0 ? gkyl_array_new(GKYL_DOUBLE, 3 * nb, range.volume) :
+                              gkyl_array_cu_dev_new(GKYL_DOUBLE, 3 * nb, range.volume);
+      gkyl_array_clear(cflrate[w], 0.0);
+      gkyl_array_clear(rhs[w], 0.0);
+      gkyl_dg_calc_sr_fluid_vars_em_source(
+        ups[w], &range, qmem[w], omega_p_sq[w], fluid[w], prim[w], cflrate[w], rhs[w]
+      );
+      gkyl_dg_calc_sr_fluid_vars_mass_flux(ups[w], &range, fluid[w], prim[w], mass_flux[w]);
+    }
+    check_host_dev("Lorentz force", cdim, e, rhs[0], rhs[1]);
+    check_host_dev("rate of the Lorentz force", cdim, e, cflrate[0], cflrate[1]);
+    check_host_dev("mass flux", cdim, e, mass_flux[0], mass_flux[1]);
+    for (int w = 0; w < 2; ++w) {
+      gkyl_array_release(qmem[w]);
+      gkyl_array_release(omega_p_sq[w]);
+      gkyl_array_release(cflrate[w]);
+      gkyl_array_release(rhs[w]);
+      gkyl_array_release(mass_flux[w]);
+    }
     // the limiter acted
     double max_change = 0.0;
     for (long i = 0; i < steep_before->size; ++i) {

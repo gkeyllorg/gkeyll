@@ -18,7 +18,10 @@
 //     a Jacobian that differs from cell to cell: the node solve of the states at every node of
 //     every cell, times the Jacobian, and the temperature ratios; a further iteration of the step
 //     with the pair matrices at the states before the step (the step itself) and at the states
-//     the step gave (the node solve with these matrices).
+//     the step gave (the node solve with these matrices);
+//   * the updater with special relativistic species on the device against the host (three
+//     species, the Synge gas and RC, 1x, 2x and 3x): the step, the temperature ratios and a
+//     further iteration.
 // An updater whose pairs all have the Greene closure takes the linear step instead of the node
 // solve; that step is tested in ctest_pkpm_coll_cross.c, with the exchange coefficients of
 // gkyl_pkpm_coll_cross.
@@ -114,7 +117,7 @@ test_greene_matrix(void)
     struct fluid_coll_cross_node_species sb =
       test_node_species(mass_b, pow(10.0, 4.0 * test_rand(&seed) - 3.0), ub, false);
     double coef = 0.1 + test_rand(&seed), lmat[4][4], exch[4], ref[4];
-    fluid_coll_cross_matrix_greene(0, coef, &sa, &sb, lmat);
+    fluid_coll_cross_matrix_greene(coef, &sa, &sb, lmat);
     test_exchange(&sa, &sb, lmat, exch);
     test_greene(coef, &sa, &sb, ref);
     double heat = coef * (sa.mass * sa.theta0 + sb.mass * sb.theta0) / (sa.mass + sb.mass);
@@ -167,15 +170,14 @@ test_coulomb_matrix(void)
       7.178852016962e-01, 4.367961338206e-01, 1.268291823254e+00, 5.080991581176e+00,
       2.550224708302e-03, 4.839026109865e+00}}
   };
-  const double *table = &fluid_coll_cross_tab[0][0][0][0];
   for (int n = 0; n < 4; ++n) {
     struct fluid_coll_cross_node_species sa =
       test_node_species(1.0, cases[n].theta_a, cases[n].ua, true);
     struct fluid_coll_cross_node_species sb =
       test_node_species(1.0, cases[n].theta_b, cases[n].ub, true);
     double lmat[4][4], lswap[4][4];
-    fluid_coll_cross_matrix_coulomb(table, 1.0, &sa, &sb, lmat);
-    fluid_coll_cross_matrix_coulomb(table, 1.0, &sb, &sa, lswap);
+    fluid_coll_cross_matrix_coulomb(1.0, &sa, &sb, lmat);
+    fluid_coll_cross_matrix_coulomb(1.0, &sb, &sa, lswap);
     double norm = 0.0;
     for (int k = 0; k < 10; ++k) {
       norm = fmax(norm, fabs(cases[n].ref[k]));
@@ -197,7 +199,6 @@ test_coulomb_matrix(void)
 static void
 test_coulomb_newtonian_limit(void)
 {
-  const double *table = &fluid_coll_cross_tab[0][0][0][0];
   double mass[3][2] = {{1.0, 1.0}, {1.0, 4.0}, {1.0, 1836.0}};
   for (int n = 0; n < 3; ++n) {
     double mass_a = mass[n][0], mass_b = mass[n][1];
@@ -208,7 +209,7 @@ test_coulomb_newtonian_limit(void)
     struct fluid_coll_cross_node_species sa = test_node_species(mass_a, theta_a, vel_a, true);
     struct fluid_coll_cross_node_species sb = test_node_species(mass_b, theta_b, vel_b, true);
     double lmat[4][4], exch[4], ref[4];
-    fluid_coll_cross_matrix_coulomb(table, 1.0, &sa, &sb, lmat);
+    fluid_coll_cross_matrix_coulomb(1.0, &sa, &sb, lmat);
     test_exchange(&sa, &sb, lmat, exch);
     double coef =
       2.0 * sqrt(2.0 / M_PI) * (mass_a + mass_b) / (3.0 * mass_a * mass_b * sigma * sigma * sigma);
@@ -226,7 +227,6 @@ test_coulomb_newtonian_limit(void)
 static void
 test_coulomb_cold_beams(void)
 {
-  const double *table = &fluid_coll_cross_tab[0][0][0][0];
   double mass_a = 1.0, mass_b = 3.0;
   double vel[3][2][3] = {
     {{0.05, 0.0, 0.0}, {-0.03, 0.02, 0.0}},
@@ -238,7 +238,7 @@ test_coulomb_cold_beams(void)
     struct fluid_coll_cross_node_species sb = test_node_species(mass_b, 3.0e-10, vel[n][1], true);
     const double *ua = sa.four_vel, *ub = sb.four_vel;
     double lmat[4][4], exch[4];
-    fluid_coll_cross_matrix_coulomb(table, 1.0, &sa, &sb, lmat);
+    fluid_coll_cross_matrix_coulomb(1.0, &sa, &sb, lmat);
     test_exchange(&sa, &sb, lmat, exch);
     double rel = ua[0] * ub[0] - ua[1] * ub[1] - ua[2] * ub[2] - ua[3] * ub[3];
     double w2 = rel * rel - 1.0, fac = 2.0 * rel * rel / (w2 * sqrt(w2));
@@ -254,9 +254,17 @@ test_coulomb_cold_beams(void)
   }
 }
 
+// A new array on the host or on the device.
+static struct gkyl_array *
+test_array_new(bool use_gpu, size_t ncomp, size_t size)
+{
+  return use_gpu ? gkyl_array_cu_dev_new(GKYL_DOUBLE, ncomp, size) :
+                   gkyl_array_new(GKYL_DOUBLE, ncomp, size);
+}
+
 // An updater of num_species species that all collide with each other, Newtonian with the Greene
 // closure or special relativistic with Coulomb collisions, with the coefficient coef[s][r] of
-// each pair (uniform) and arrays over the range.
+// each pair (uniform) and arrays over the range, on the host or on the device.
 struct test_setup {
   struct gkyl_fluid_coll_cross *up;
   int num_species;
@@ -270,7 +278,7 @@ struct test_setup {
 static struct test_setup
 test_setup_new(
   int cdim, int num_species, bool is_sr, const double mass[], const double coef[][GKYL_MAX_SPECIES],
-  long volume
+  long volume, bool use_gpu
 )
 {
   struct test_setup set = {.num_species = num_species, .is_sr = is_sr};
@@ -285,11 +293,11 @@ test_setup_new(
         .gas_gamma = 5.0 / 3.0,
         .vdim = 3,
         .rp_type = WV_SR_EULER_RP_HLLC,
-        .use_gpu = false,
+        .use_gpu = use_gpu,
       });
     }
-    set.temp_ratio[s] = gkyl_array_new(GKYL_DOUBLE, basis.num_basis, volume);
-    set.prim[s] = is_sr ? 0 : gkyl_array_new(GKYL_DOUBLE, 5 * basis.num_basis, volume);
+    set.temp_ratio[s] = test_array_new(use_gpu, basis.num_basis, volume);
+    set.prim[s] = is_sr ? 0 : test_array_new(use_gpu, 5 * basis.num_basis, volume);
     species[s] = (struct gkyl_fluid_coll_cross_species){
       .mass = mass[s],
       .sr_eqn = set.eqn[s],
@@ -299,7 +307,7 @@ test_setup_new(
     };
     for (int r = 0; r < num_species; ++r) {
       if (r != s) {
-        set.coef[s][r] = gkyl_array_new(GKYL_DOUBLE, basis.num_basis, volume);
+        set.coef[s][r] = test_array_new(use_gpu, basis.num_basis, volume);
         gkyl_array_clear(set.coef[s][r], coef[s][r]);
         species[s].partner[species[s].num_partners] = r;
         species[s].model[species[s].num_partners] = is_sr ? GKYL_FLUID_COLL_CROSS_COULOMB :
@@ -312,7 +320,7 @@ test_setup_new(
     .conf_basis = &basis,
     .num_species = num_species,
     .species = species,
-    .use_gpu = false,
+    .use_gpu = use_gpu,
   });
   return set;
 }
@@ -414,7 +422,7 @@ test_node_solve_species(int num_species, bool is_sr)
       coef_all[s][r] = 1.0 + 0.5 * (s + r);
     }
   }
-  struct test_setup set = test_setup_new(1, num_species, is_sr, mass, coef_all, 1);
+  struct test_setup set = test_setup_new(1, num_species, is_sr, mass, coef_all, 1, false);
   const struct gkyl_fluid_coll_cross *up = set.up;
   double coef[FLUID_COLL_CROSS_MAX_PAIRS];
   for (int p = 0; p < up->num_pairs; ++p) {
@@ -440,7 +448,7 @@ test_node_solve_species(int num_species, bool is_sr)
     double stiff = 0.0;
     for (int p = 0; p < up->num_pairs; ++p) {
       int s = up->pair[p][0], r = up->pair[p][1];
-      up->matrix[p](up->table, coef[p], &sp0[s], &sp0[r], lmat[p]);
+      up->matrix[p](coef[p], &sp0[s], &sp0[r], lmat[p]);
       double lmin = DBL_MAX, lmax = 0.0;
       for (int i = 0; i < 4; ++i) {
         for (int j = 0; j < 4; ++j) {
@@ -642,7 +650,7 @@ test_updater(int cdim)
   gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
 
   struct test_setup set =
-    test_setup_new(cdim, num_species, is_sr, mass, coef_all, local_ext.volume);
+    test_setup_new(cdim, num_species, is_sr, mass, coef_all, local_ext.volume, false);
   const struct gkyl_fluid_coll_cross *up = set.up;
   int nn = up->num_nodes;
   struct gkyl_array *fluid[GKYL_MAX_SPECIES], *fluid0[GKYL_MAX_SPECIES];
@@ -813,6 +821,180 @@ test_updater_sr_2x(void)
   test_updater(2);
 }
 
+#ifdef GKYL_HAVE_CUDA
+
+// The largest difference between the states of the species on the host and on the device, in
+// units of the largest coefficient of the cell over the species.
+static double
+test_device_diff(
+  int num_species, const struct gkyl_range *range, struct gkyl_array *const fluid_ho[],
+  struct gkyl_array *const fluid_dev[]
+)
+{
+  struct gkyl_array *fluid_back[GKYL_MAX_SPECIES];
+  for (int s = 0; s < num_species; ++s) {
+    fluid_back[s] = gkyl_array_new(GKYL_DOUBLE, fluid_ho[s]->ncomp, fluid_ho[s]->size);
+    gkyl_array_copy(fluid_back[s], fluid_dev[s]);
+  }
+  double max_diff = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(range, iter.idx);
+    double mag = 0.0;
+    for (int s = 0; s < num_species; ++s) {
+      const double *ho_d = gkyl_array_cfetch(fluid_ho[s], loc);
+      for (int k = 0; k < fluid_ho[s]->ncomp; ++k) {
+        mag = fmax(mag, fabs(ho_d[k]));
+      }
+    }
+    for (int s = 0; s < num_species; ++s) {
+      const double *ho_d = gkyl_array_cfetch(fluid_ho[s], loc);
+      const double *back_d = gkyl_array_cfetch(fluid_back[s], loc);
+      for (int k = 0; k < fluid_ho[s]->ncomp; ++k) {
+        max_diff = fmax(max_diff, fabs(ho_d[k] - back_d[k]) / mag);
+      }
+    }
+  }
+  for (int s = 0; s < num_species; ++s) {
+    gkyl_array_release(fluid_back[s]);
+  }
+  return max_diff;
+}
+
+// The updater on the device against the host: three special relativistic species that all
+// collide with each other (the Synge gas, RC, the Synge gas; the Newton step), random states
+// times a Jacobian that differs from cell to cell; the step, its temperature ratios, and a
+// further iteration of the step with the pair matrices at the states the step gave. The node
+// solve stops at a relative tolerance of 1e-9 on the thermal energy density, and the two results
+// can stop one Newton step apart. The linear step of the Greene closure on the device is tested
+// in ctest_pkpm_coll_cross.c.
+static void
+test_device(int cdim)
+{
+  bool is_sr = true;
+  int num_species = 3, cells[3] = {4, 3, 2};
+  double mass[GKYL_MAX_SPECIES] = {1.0, 4.0, 0.5};
+  double coef[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES] = {
+    {0.0, 2.5, 0.8}, {2.5, 0.0, 1.7}, {0.8, 1.7, 0.0}
+  };
+
+  double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
+  struct gkyl_range local, local_ext;
+  int ghost[3] = {1, 1, 1};
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+
+  struct test_setup set_ho =
+    test_setup_new(cdim, num_species, is_sr, mass, coef, local_ext.volume, false);
+  struct test_setup set_dev =
+    test_setup_new(cdim, num_species, is_sr, mass, coef, local_ext.volume, true);
+  struct gkyl_fluid_coll_cross *up_ho = set_ho.up, *up_dev = set_dev.up;
+
+  int nn = up_ho->num_nodes;
+  unsigned seed = 4711u + cdim;
+  struct gkyl_array *jacob_ho = gkyl_array_new(GKYL_DOUBLE, 1, local_ext.volume);
+  struct gkyl_array *jacob_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, 1, local_ext.volume);
+  gkyl_array_clear(jacob_ho, 1.0);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local);
+  while (gkyl_range_iter_next(&iter)) {
+    double *jacob_d = gkyl_array_fetch(jacob_ho, gkyl_range_idx(&local, iter.idx));
+    jacob_d[0] = 0.5 + 2.0 * test_rand(&seed);
+  }
+  gkyl_array_copy(jacob_dev, jacob_ho);
+
+  // States before the step (old), after it (fluid) and after a further iteration (iter).
+  struct gkyl_array *old_ho[GKYL_MAX_SPECIES], *old_dev[GKYL_MAX_SPECIES];
+  struct gkyl_array *fluid_ho[GKYL_MAX_SPECIES], *fluid_dev[GKYL_MAX_SPECIES];
+  struct gkyl_array *iter_ho[GKYL_MAX_SPECIES], *iter_dev[GKYL_MAX_SPECIES];
+  for (int s = 0; s < num_species; ++s) {
+    old_ho[s] = gkyl_array_new(GKYL_DOUBLE, 5 * nn, local_ext.volume);
+    fluid_ho[s] = gkyl_array_new(GKYL_DOUBLE, 5 * nn, local_ext.volume);
+    iter_ho[s] = gkyl_array_new(GKYL_DOUBLE, 5 * nn, local_ext.volume);
+    old_dev[s] = gkyl_array_cu_dev_new(GKYL_DOUBLE, 5 * nn, local_ext.volume);
+    fluid_dev[s] = gkyl_array_cu_dev_new(GKYL_DOUBLE, 5 * nn, local_ext.volume);
+    iter_dev[s] = gkyl_array_cu_dev_new(GKYL_DOUBLE, 5 * nn, local_ext.volume);
+    gkyl_array_clear(old_ho[s], 0.0);
+    gkyl_range_iter_init(&iter, &local);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&local, iter.idx);
+      double *old_d = gkyl_array_fetch(old_ho[s], loc);
+      const double *jacob_d = gkyl_array_cfetch(jacob_ho, loc);
+      double nodal[5][FLUID_COLL_CROSS_MAX_NODES];
+      for (int q = 0; q < nn; ++q) {
+        double state[5];
+        test_random_state(up_ho, s, &seed, 1.0, state);
+        for (int c = 0; c < 5; ++c) {
+          nodal[c][q] = jacob_d[0] * state[c];
+        }
+      }
+      for (int c = 0; c < 5; ++c) {
+        up_ho->conf_to_modal(nodal[c], &old_d[c * nn]);
+      }
+    }
+    gkyl_array_copy(old_dev[s], old_ho[s]);
+    gkyl_array_copy(fluid_ho[s], old_ho[s]);
+    gkyl_array_copy(fluid_dev[s], old_dev[s]);
+    gkyl_array_copy(iter_ho[s], old_ho[s]);
+    gkyl_array_copy(iter_dev[s], old_dev[s]);
+  }
+
+  double dt = 0.7;
+  gkyl_fluid_coll_cross_advance(up_ho, &local, dt, jacob_ho, fluid_ho);
+  gkyl_fluid_coll_cross_advance(up_dev, &local, dt, jacob_dev, fluid_dev);
+  double diff = test_device_diff(num_species, &local, fluid_ho, fluid_dev);
+  TEST_CHECK(diff < 1.0e-8);
+  TEST_MSG("step: device against host %.3e of the largest coefficient of a cell", diff);
+  diff = test_device_diff(num_species, &local, set_ho.temp_ratio, set_dev.temp_ratio);
+  TEST_CHECK(diff < 1.0e-8);
+  TEST_MSG("temperature ratios: device against host %.3e", diff);
+
+  // A further iteration, both with the pair matrices at the states of the host step.
+  for (int s = 0; s < num_species; ++s) {
+    gkyl_array_copy(fluid_dev[s], fluid_ho[s]);
+  }
+  gkyl_fluid_coll_cross_advance_at(up_ho, &local, dt, jacob_ho, fluid_ho, iter_ho);
+  gkyl_fluid_coll_cross_advance_at(up_dev, &local, dt, jacob_dev, fluid_dev, iter_dev);
+  diff = test_device_diff(num_species, &local, iter_ho, iter_dev);
+  TEST_CHECK(diff < 1.0e-8);
+  TEST_MSG("further iteration: device against host %.3e of the largest coefficient", diff);
+
+  for (int s = 0; s < num_species; ++s) {
+    gkyl_array_release(old_ho[s]);
+    gkyl_array_release(old_dev[s]);
+    gkyl_array_release(fluid_ho[s]);
+    gkyl_array_release(fluid_dev[s]);
+    gkyl_array_release(iter_ho[s]);
+    gkyl_array_release(iter_dev[s]);
+  }
+  gkyl_array_release(jacob_ho);
+  gkyl_array_release(jacob_dev);
+  test_setup_release(&set_ho);
+  test_setup_release(&set_dev);
+}
+
+static void
+test_device_sr_1x(void)
+{
+  test_device(1);
+}
+
+static void
+test_device_sr_2x(void)
+{
+  test_device(2);
+}
+
+static void
+test_device_sr_3x(void)
+{
+  test_device(3);
+}
+
+#endif
+
 TEST_LIST = {
   {"greene_matrix", test_greene_matrix},
   {"coulomb_matrix", test_coulomb_matrix},
@@ -824,5 +1006,10 @@ TEST_LIST = {
   {"node_solve_sr_three", test_node_solve_sr_three},
   {"updater_sr_1x", test_updater_sr_1x},
   {"updater_sr_2x", test_updater_sr_2x},
+#ifdef GKYL_HAVE_CUDA
+  {"device_sr_1x", test_device_sr_1x},
+  {"device_sr_2x", test_device_sr_2x},
+  {"device_sr_3x", test_device_sr_3x},
+#endif
   {NULL, NULL}
 };

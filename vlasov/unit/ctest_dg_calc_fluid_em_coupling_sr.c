@@ -435,9 +435,11 @@ sr_run_array(struct gkyl_array *arr, bool use_gpu)
 
 // The updater with relativistic species: the equation objects select the relativistic kernel, and
 // the cells hold what the kernel returns, exactly on the host and to round-off on the device
-// (use_gpu: the updater and its arrays are on the device).
+// (use_gpu: the updater, its arrays and the equation object are on the device). eos_idx is the
+// equation of state of sr_test_eos: RC (1) has closed forms, the Synge gas in three velocity
+// dimensions (4) reads its tables, on the device the copies the equation object holds there.
 static void
-test_sr_updater(bool use_gpu)
+test_sr_updater(bool use_gpu, int eos_idx)
 {
   int cdim = 2, ns = 2, cells[2] = {5, 3}, ghost[2] = {1, 1};
   double lower[2] = {-1.0, -1.0}, upper[2] = {1.0, 1.0};
@@ -466,14 +468,14 @@ test_sr_updater(bool use_gpu)
     gkyl_array_clear(fluid[sp], 0.0);
     gkyl_array_clear(accel[sp], 0.0);
   }
+  struct sr_euler_eos eos = sr_test_eos(eos_idx);
   struct gkyl_wv_eqn *sr_euler = gkyl_wv_sr_euler_inew(&(struct gkyl_wv_sr_euler_inp){
-    .eos = WV_SR_EULER_EOS_RC,
+    .eos = eos.type,
     .gas_gamma = 5.0 / 3.0,
     .vdim = 3,
     .rp_type = WV_SR_EULER_RP_HLLC,
-    .use_gpu = false,
+    .use_gpu = use_gpu,
   });
-  struct sr_euler_eos eos = sr_test_eos(1);
   double qbym[GKYL_MAX_SPECIES] = {-1.0, 1.0}, eps0 = 1.0, dt = 0.3;
   unsigned seed = 5u;
   struct gkyl_range_iter iter;
@@ -598,14 +600,26 @@ test_sr_updater(bool use_gpu)
 static void
 test_sr_updater_host(void)
 {
-  test_sr_updater(false);
+  test_sr_updater(false, 1);
+}
+
+static void
+test_sr_updater_synge_host(void)
+{
+  test_sr_updater(false, 4);
 }
 
 #ifdef GKYL_HAVE_CUDA
 static void
 test_sr_updater_device(void)
 {
-  test_sr_updater(true);
+  test_sr_updater(true, 1);
+}
+
+static void
+test_sr_updater_synge_device(void)
+{
+  test_sr_updater(true, 4);
 }
 #endif
 
@@ -617,8 +631,10 @@ TEST_LIST = {
   {"sr_kernel_2x", test_sr_kernel_2x},
   {"sr_kernel_3x", test_sr_kernel_3x},
   {"sr_updater", test_sr_updater_host},
+  {"sr_updater_synge", test_sr_updater_synge_host},
 #ifdef GKYL_HAVE_CUDA
   {"sr_updater_device", test_sr_updater_device},
+  {"sr_updater_synge_device", test_sr_updater_synge_device},
 #endif
   {NULL, NULL}
 };

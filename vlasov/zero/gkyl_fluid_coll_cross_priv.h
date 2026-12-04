@@ -5,7 +5,7 @@
 #include <math.h>
 
 #include <gkyl_array.h>
-#include <gkyl_dg_conf_nodal_kernels.h>
+#include <gkyl_dg_conf_nodal_priv.h>
 #include <gkyl_fluid_coll_cross.h>
 #include <gkyl_fluid_coll_cross_tables.h>
 #include <gkyl_range.h>
@@ -24,9 +24,6 @@
 #define FLUID_COLL_CROSS_MAX_HALVE 30
 // Relative tolerance of the node solve on the thermal energy density.
 #define FLUID_COLL_CROSS_TOL 1.0e-9
-// Number of entries of the table of the Coulomb pair matrix.
-#define FLUID_COLL_CROSS_TABLE_SIZE \
-  (4 * FLUID_COLL_CROSS_NTH * FLUID_COLL_CROSS_NTH * FLUID_COLL_CROSS_NT)
 
 struct gkyl_fluid_coll_cross;
 
@@ -41,7 +38,6 @@ struct fluid_coll_cross_node_species {
   double vel_ref; // Speed that relates the tolerances of the momentum and of the energy.
 };
 
-typedef void (*fluid_coll_cross_nodal_t)(const double *in, double *GKYL_RESTRICT out);
 // The state of a species before the step (see fluid_coll_cross_prim_newtonian).
 typedef void (*fluid_coll_cross_prim_t)(
   const struct sr_euler_eos *eos, const double *state, struct fluid_coll_cross_node_species *sp
@@ -53,7 +49,7 @@ typedef double (*fluid_coll_cross_state_t)(
 );
 // The matrix of a pair (see fluid_coll_cross_matrix_greene).
 typedef void (*fluid_coll_cross_matrix_t)(
-  const double *table, double coef, const struct fluid_coll_cross_node_species *sa,
+  double coef, const struct fluid_coll_cross_node_species *sa,
   const struct fluid_coll_cross_node_species *sb, double lmat[4][4]
 );
 
@@ -91,15 +87,13 @@ struct gkyl_fluid_coll_cross {
   enum gkyl_fluid_coll_cross_model model[FLUID_COLL_CROSS_MAX_PAIRS]; // Model of each pair.
   const struct gkyl_array *coef[FLUID_COLL_CROSS_MAX_PAIRS]; // Node values of its coefficient.
   fluid_coll_cross_matrix_t matrix[FLUID_COLL_CROSS_MAX_PAIRS]; // Its matrix.
-  const double *table; // Table of the Coulomb pair matrix, where the updater lives (or NULL).
-  double *table_dev; // Device memory of the table of the device copy (NULL on the host).
   // Step of a cell: the linear step if every pair has the Greene closure, the Newton solve
   // otherwise.
   fluid_coll_cross_cell_t advance_cell;
   // The same with the pair matrices of given states (a further iteration of the step).
   fluid_coll_cross_cell_at_t advance_cell_at;
-  fluid_coll_cross_nodal_t conf_to_nodal; // Expansion to node values.
-  fluid_coll_cross_nodal_t conf_to_modal; // Node values to expansion.
+  dg_conf_nodal_kern_t conf_to_nodal; // Expansion to node values.
+  dg_conf_nodal_kern_t conf_to_modal; // Node values to expansion.
 
   uint32_t flags;
   struct gkyl_fluid_coll_cross *on_dev; // pointer to itself or device data
@@ -199,16 +193,16 @@ fluid_coll_cross_stencil(double x, int num, double wgt[4])
 
 /**
  * The four table functions of the Coulomb pair matrix at (Theta_a, Theta_b, t) by cubic Lagrange
- * interpolation in ln(Theta_a), ln(Theta_b) and t, each held to the range of the table.
+ * interpolation in ln(Theta_a), ln(Theta_b) and t, each held to the range of the table
+ * (gkyl_fluid_coll_cross_tables.h, which the host and the device read in place).
  *
- * @param table Table (gkyl_fluid_coll_cross_tables.h, as one array).
  * @param theta_a Theta of the first species.
  * @param theta_b Theta of the second species.
  * @param t Drift coordinate y/(1 + y).
  * @param tab On output, the table functions.
  */
 GKYL_CU_DH static inline void
-fluid_coll_cross_table(const double *table, double theta_a, double theta_b, double t, double tab[4])
+fluid_coll_cross_table(double theta_a, double theta_b, double t, double tab[4])
 {
   double wa[4], wb[4], wt[4];
   double rdx = 1.0 / FLUID_COLL_CROSS_DLTH;
@@ -219,14 +213,13 @@ fluid_coll_cross_table(const double *table, double theta_a, double theta_b, doub
     (log(theta_b) - FLUID_COLL_CROSS_LTH_MIN) * rdx, FLUID_COLL_CROSS_NTH, wb
   );
   int it = fluid_coll_cross_stencil(t / FLUID_COLL_CROSS_DT, FLUID_COLL_CROSS_NT, wt);
-  int stride_b = FLUID_COLL_CROSS_NT, stride_a = FLUID_COLL_CROSS_NTH * stride_b;
   for (int k = 0; k < 4; ++k) {
-    const double *func = &table[k * FLUID_COLL_CROSS_NTH * stride_a];
     double sum = 0.0;
     for (int a = 0; a < 4; ++a) {
       for (int b = 0; b < 4; ++b) {
-        const double *row = &func[(ia + a) * stride_a + (ib + b) * stride_b + it];
-        double line = wt[0] * row[0] + wt[1] * row[1] + wt[2] * row[2] + wt[3] * row[3];
+        const double *row = fluid_coll_cross_tab[k][ia + a][ib + b];
+        double line =
+          wt[0] * row[it] + wt[1] * row[it + 1] + wt[2] * row[it + 2] + wt[3] * row[it + 3];
         sum += wa[a] * wb[b] * line;
       }
     }
@@ -252,7 +245,6 @@ fluid_coll_cross_table(const double *table, double theta_a, double theta_b, doub
  * (gkyl_fluid_coll_cross_tables.h). The coefficients are held above the relative rapidity
  * FLUID_COLL_CROSS_RHO_MAX.
  *
- * @param table Table of the pair matrix.
  * @param coef Coefficient kappa of the pair.
  * @param sa Species a before the step.
  * @param sb Species b before the step.
@@ -260,7 +252,7 @@ fluid_coll_cross_table(const double *table, double theta_a, double theta_b, doub
  */
 GKYL_CU_DH static inline void
 fluid_coll_cross_matrix_coulomb(
-  const double *table, double coef, const struct fluid_coll_cross_node_species *sa,
+  double coef, const struct fluid_coll_cross_node_species *sa,
   const struct fluid_coll_cross_node_species *sb, double lmat[4][4]
 )
 {
@@ -283,7 +275,7 @@ fluid_coll_cross_matrix_coulomb(
   double va = theta_a / (1.0 + theta_a), vb = theta_b / (1.0 + theta_b), sig2 = va + vb;
   double y = rho / sqrt(2.0 * sig2), y2 = y * y;
   double tab[4];
-  fluid_coll_cross_table(table, theta_a, theta_b, y / (1.0 + y), tab);
+  fluid_coll_cross_table(theta_a, theta_b, y / (1.0 + y), tab);
 
   // Reference frame: tanh(2 rho_a) = v_a sinh(2 rho)/(v_b + v_a cosh(2 rho)), as fractions of rho.
   double s2 = sinh(2.0 * rho), c2 = cosh(2.0 * rho), shc2 = fluid_coll_cross_sinhc(2.0 * rho);
@@ -346,7 +338,6 @@ fluid_coll_cross_matrix_coulomb(
  *
  *   L^{00} = e + a |w|^2,   L^{0i} = a w_i,   L^{ij} = a delta_ij.
  *
- * @param table Not used.
  * @param coef Exchange coefficient K of the pair.
  * @param sa Species a before the step.
  * @param sb Species b before the step.
@@ -354,7 +345,7 @@ fluid_coll_cross_matrix_coulomb(
  */
 GKYL_CU_DH static inline void
 fluid_coll_cross_matrix_greene(
-  const double *table, double coef, const struct fluid_coll_cross_node_species *sa,
+  double coef, const struct fluid_coll_cross_node_species *sa,
   const struct fluid_coll_cross_node_species *sb, double lmat[4][4]
 )
 {
@@ -730,7 +721,7 @@ fluid_coll_cross_node_solve_at(
   double lmat[FLUID_COLL_CROSS_MAX_PAIRS][4][4];
   for (int p = 0; p < up->num_pairs; ++p) {
     int s = up->pair[p][0], r = up->pair[p][1];
-    up->matrix[p](up->table, coef[p], &species_rate[s], &species_rate[r], lmat[p]);
+    up->matrix[p](coef[p], &species_rate[s], &species_rate[r], lmat[p]);
     double rtemp_s = 1.0 / (species[s].mass * species[s].theta0);
     double rtemp_r = 1.0 / (species[r].mass * species[r].theta0);
     for (int i = 0; i < 4; ++i) {

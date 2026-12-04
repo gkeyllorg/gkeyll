@@ -6,15 +6,6 @@
 #include <gkyl_fluid_coll_cross.h>
 #include <gkyl_fluid_coll_cross_priv.h>
 
-static const fluid_coll_cross_nodal_t fluid_coll_cross_to_nodal_kernels[3] = {
-  dg_conf_nodal_conf_to_nodal_1x_ser_p1, dg_conf_nodal_conf_to_nodal_2x_ser_p1,
-  dg_conf_nodal_conf_to_nodal_3x_ser_p1
-};
-static const fluid_coll_cross_nodal_t fluid_coll_cross_to_modal_kernels[3] = {
-  dg_conf_nodal_conf_to_modal_1x_ser_p1, dg_conf_nodal_conf_to_modal_2x_ser_p1,
-  dg_conf_nodal_conf_to_modal_3x_ser_p1
-};
-
 void
 fluid_coll_cross_setup(struct gkyl_fluid_coll_cross *up, const struct gkyl_fluid_coll_cross_inp *inp)
 {
@@ -27,8 +18,6 @@ fluid_coll_cross_setup(struct gkyl_fluid_coll_cross *up, const struct gkyl_fluid
   up->num_nodes = inp->conf_basis->num_basis;
   up->num_species = inp->num_species;
   up->num_pairs = 0;
-  up->table = 0;
-  up->table_dev = 0;
   for (int s = 0; s < up->num_species; ++s) {
     const struct gkyl_fluid_coll_cross_species *species = &inp->species[s];
     up->mass[s] = species->mass;
@@ -76,12 +65,12 @@ fluid_coll_cross_setup(struct gkyl_fluid_coll_cross *up, const struct gkyl_fluid
   }
 }
 
-// The methods of the species and of the pairs, and the table, on the host.
+// The methods of the species and of the pairs on the host.
 static void
 fluid_coll_cross_set_methods(struct gkyl_fluid_coll_cross *up, int cdim)
 {
-  up->conf_to_nodal = fluid_coll_cross_to_nodal_kernels[cdim - 1];
-  up->conf_to_modal = fluid_coll_cross_to_modal_kernels[cdim - 1];
+  up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_kernels.kernels[cdim - 1];
+  up->conf_to_modal = dg_conf_nodal_conf_to_modal_kernels.kernels[cdim - 1];
   for (int s = 0; s < up->num_species; ++s) {
     up->prim[s] = up->is_sr[s] ? fluid_coll_cross_prim_sr : fluid_coll_cross_prim_newtonian;
     up->state[s] = up->is_sr[s] ? fluid_coll_cross_state_sr : fluid_coll_cross_state_newtonian;
@@ -90,7 +79,6 @@ fluid_coll_cross_set_methods(struct gkyl_fluid_coll_cross *up, int cdim)
     up->matrix[p] = up->model[p] == GKYL_FLUID_COLL_CROSS_GREENE ? fluid_coll_cross_matrix_greene :
                                                                    fluid_coll_cross_matrix_coulomb;
   }
-  up->table = &fluid_coll_cross_tab[0][0][0][0];
   up->advance_cell = up->all_greene ? fluid_coll_cross_advance_cell_greene :
                                       fluid_coll_cross_advance_cell_newton;
   up->advance_cell_at = up->all_greene ? fluid_coll_cross_advance_cell_greene_at :
@@ -122,7 +110,7 @@ gkyl_fluid_coll_cross_advance(
 )
 {
 #ifdef GKYL_HAVE_CUDA
-  if (gkyl_array_is_cu_dev(fluid[0])) {
+  if (GKYL_IS_CU_ALLOC(up->flags)) {
     return gkyl_fluid_coll_cross_advance_cu(up, conf_range, dt, jacob, fluid);
   }
 #endif
@@ -147,7 +135,7 @@ gkyl_fluid_coll_cross_advance_at(
 )
 {
 #ifdef GKYL_HAVE_CUDA
-  if (gkyl_array_is_cu_dev(fluid[0])) {
+  if (GKYL_IS_CU_ALLOC(up->flags)) {
     return gkyl_fluid_coll_cross_advance_at_cu(up, conf_range, dt, jacob, fluid_rate, fluid);
   }
 #endif
@@ -182,7 +170,6 @@ gkyl_fluid_coll_cross_release(struct gkyl_fluid_coll_cross *up)
     gkyl_array_release(up->coef[p]);
   }
   if (GKYL_IS_CU_ALLOC(up->flags)) {
-    gkyl_cu_free(up->table_dev);
     gkyl_cu_free(up->on_dev);
   }
   gkyl_free(up);

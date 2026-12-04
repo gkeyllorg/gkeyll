@@ -114,6 +114,91 @@ sr_fluid_vars_prim_out_cell(
 }
 
 /**
+ * Lorentz force and its work on the fluid of a cell, added to the right-hand side, and the rate
+ * of the source in the CFL rate of the cell (see gkyl_dg_calc_sr_fluid_vars_em_source).
+ *
+ * @param up Updater.
+ * @param qmem_d [q/m E, q/m B] of the cell (6 expansions).
+ * @param omega_p_sq_d Plasma frequency squared of the cell.
+ * @param fluid_d State of the cell [D, S_x, S_y, S_z, tau].
+ * @param prim_d Node values [v_x, v_y, v_z, p, cs^2] of the cell.
+ * @param cflrate_d CFL rate of the cell, raised to the rate of the source.
+ * @param rhs_d Right-hand side of the cell, incremented.
+ */
+GKYL_CU_DH static inline void
+sr_fluid_vars_em_source_cell(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const double *qmem_d, const double *omega_p_sq_d,
+  const double *fluid_d, const double *prim_d, double *cflrate_d, double *rhs_d
+)
+{
+  int nn = up->num_nodes;
+  double dens[DG_CALC_SR_FLUID_VARS_MAX_NODES], force[6][DG_CALC_SR_FLUID_VARS_MAX_NODES];
+  double src[4][DG_CALC_SR_FLUID_VARS_MAX_NODES], modal[DG_CALC_SR_FLUID_VARS_MAX_NODES];
+  up->to_nodal(fluid_d, dens);
+  for (int c = 0; c < 6; ++c) {
+    up->to_nodal(&qmem_d[c * nn], force[c]);
+  }
+  double rate = 0.0;
+  for (int n = 0; n < nn; ++n) {
+    double v[3] = {prim_d[n], prim_d[nn + n], prim_d[2 * nn + n]};
+    double acc[3] = {force[0][n], force[1][n], force[2][n]};
+    double qB[3] = {force[3][n], force[4][n], force[5][n]};
+    // force and work per unit D
+    double g[3] = {
+      acc[0] + v[1] * qB[2] - v[2] * qB[1], acc[1] + v[2] * qB[0] - v[0] * qB[2],
+      acc[2] + v[0] * qB[1] - v[1] * qB[0]
+    };
+    for (int c = 0; c < 3; ++c) {
+      src[c][n] = dens[n] * g[c];
+    }
+    src[3][n] = dens[n] * (v[0] * acc[0] + v[1] * acc[1] + v[2] * acc[2]);
+    // the inertia h W of the node, from its pressure and rest-frame density D/W
+    double w = 1.0 / sqrt(1.0 - (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]));
+    double hm1, dh;
+    sr_euler_eos_hm1_dh(&up->eos, prim_d[3 * nn + n] * w / dens[n], &hm1, &dh);
+    double inertia = (1.0 + hm1) * w;
+    double rate_freq =
+      sqrt(omega_p_sq_d[0]) + sqrt(qB[0] * qB[0] + qB[1] * qB[1] + qB[2] * qB[2]) / inertia;
+    double rate_accel =
+      sqrt((g[0] * g[0] + g[1] * g[1] + g[2] * g[2]) / prim_d[4 * nn + n]) / inertia;
+    rate = fmax(rate, fmax(rate_freq, rate_accel));
+  }
+  for (int c = 0; c < 4; ++c) {
+    up->to_modal(src[c], modal);
+    for (int k = 0; k < nn; ++k) {
+      rhs_d[(1 + c) * nn + k] += modal[k];
+    }
+  }
+  // The step resolves the faster of the hyperbolic terms and the source.
+  cflrate_d[0] = fmax(cflrate_d[0], rate);
+}
+
+/**
+ * Mass flux D v of the fluid of a cell (see gkyl_dg_calc_sr_fluid_vars_mass_flux).
+ *
+ * @param up Updater.
+ * @param fluid_d State of the cell [D, S_x, S_y, S_z, tau].
+ * @param prim_d Node values [v_x, v_y, v_z, p, cs^2] of the cell.
+ * @param flux_d On output, the expansions of D v (3 components).
+ */
+GKYL_CU_DH static inline void
+sr_fluid_vars_mass_flux_cell(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const double *fluid_d, const double *prim_d,
+  double *flux_d
+)
+{
+  int nn = up->num_nodes;
+  double dens[DG_CALC_SR_FLUID_VARS_MAX_NODES], flux[DG_CALC_SR_FLUID_VARS_MAX_NODES];
+  up->to_nodal(fluid_d, dens);
+  for (int c = 0; c < 3; ++c) {
+    for (int n = 0; n < nn; ++n) {
+      flux[n] = dens[n] * prim_d[c * nn + n];
+    }
+    up->to_modal(flux, &flux_d[c * nn]);
+  }
+}
+
+/**
  * Create the updater with its kernels on the device.
  *
  * @param inp Input parameters defined in gkyl_dg_calc_sr_fluid_vars_inp struct.
@@ -160,4 +245,37 @@ void gkyl_dg_calc_sr_fluid_vars_prim_out_cu(
 void gkyl_dg_calc_sr_fluid_vars_positivity_cu(
   const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
   struct gkyl_array *fluid
+);
+
+/**
+ * Device version of gkyl_dg_calc_sr_fluid_vars_em_source: the arrays are on the device.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param qmem [q/m E, q/m B].
+ * @param omega_p_sq Plasma frequency squared (one value per cell).
+ * @param fluid State [D, S_x, S_y, S_z, tau].
+ * @param prim Node values [v_x, v_y, v_z, p, cs^2].
+ * @param cflrate CFL rate, raised to the rate of the source.
+ * @param rhs Right-hand side, incremented.
+ */
+void gkyl_dg_calc_sr_fluid_vars_em_source_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *qmem, const struct gkyl_array *omega_p_sq,
+  const struct gkyl_array *fluid, const struct gkyl_array *prim, struct gkyl_array *cflrate,
+  struct gkyl_array *rhs
+);
+
+/**
+ * Device version of gkyl_dg_calc_sr_fluid_vars_mass_flux: the arrays are on the device.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param fluid State [D, S_x, S_y, S_z, tau].
+ * @param prim Node values [v_x, v_y, v_z, p, cs^2].
+ * @param mass_flux Output expansions of D v (3 components).
+ */
+void gkyl_dg_calc_sr_fluid_vars_mass_flux_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, const struct gkyl_array *prim, struct gkyl_array *mass_flux
 );

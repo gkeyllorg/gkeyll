@@ -1,11 +1,14 @@
 /* -*- c++ -*- */
 
+#include <assert.h>
+
 extern "C" {
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
 #include <gkyl_fluid_coll_cross.h>
 #include <gkyl_fluid_coll_cross_priv.h>
 #include <gkyl_util.h>
+#include <gkyl_wv_eqn.h>
 }
 
 // The fluid states of the species, as one kernel argument.
@@ -93,20 +96,8 @@ gkyl_fluid_coll_cross_advance_at_cu(
 __global__ static void
 fluid_coll_cross_set_cu_dev_ptrs(struct gkyl_fluid_coll_cross *up, int cdim)
 {
-  switch (cdim) {
-    case 1:
-      up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_1x_ser_p1;
-      up->conf_to_modal = dg_conf_nodal_conf_to_modal_1x_ser_p1;
-      break;
-    case 2:
-      up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_2x_ser_p1;
-      up->conf_to_modal = dg_conf_nodal_conf_to_modal_2x_ser_p1;
-      break;
-    default:
-      up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_3x_ser_p1;
-      up->conf_to_modal = dg_conf_nodal_conf_to_modal_3x_ser_p1;
-      break;
-  }
+  up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_kernels.kernels[cdim - 1];
+  up->conf_to_modal = dg_conf_nodal_conf_to_modal_kernels.kernels[cdim - 1];
   up->advance_cell = up->all_greene ? fluid_coll_cross_advance_cell_greene :
                                       fluid_coll_cross_advance_cell_newton;
   up->advance_cell_at = up->all_greene ? fluid_coll_cross_advance_cell_greene_at :
@@ -131,16 +122,10 @@ gkyl_fluid_coll_cross_cu_dev_inew(const struct gkyl_fluid_coll_cross_inp *inp)
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
 
-  // The table of the Coulomb pair matrix in device memory.
-  size_t table_sz = sizeof(double) * FLUID_COLL_CROSS_TABLE_SIZE;
-  up->table_dev = (double *)gkyl_cu_malloc(table_sz);
-  gkyl_cu_memcpy(up->table_dev, &fluid_coll_cross_tab[0][0][0][0], table_sz, GKYL_CU_MEMCPY_H2D);
-
-  // The device copy holds the device pointers of the arrays, the equations of state that read the
-  // device copies of their tables, and the device copy of the table; the host object keeps the
-  // handles it acquired.
+  // The device copy holds the device pointers of the arrays and the equations of state of the
+  // device objects of the relativistic species, whose tables are in device memory; the host object
+  // keeps the handles it acquired and the equations of state of the host.
   struct gkyl_fluid_coll_cross up_dev = *up;
-  up_dev.table = up->table_dev;
   for (int s = 0; s < up->num_species; ++s) {
     up_dev.temp_ratio[s] = up->temp_ratio[s]->on_dev;
     for (int i = 0; i < up->num_partners[s]; ++i) {
@@ -150,7 +135,9 @@ gkyl_fluid_coll_cross_cu_dev_inew(const struct gkyl_fluid_coll_cross_inp *inp)
       up_dev.prim_nodal[s] = up->prim_nodal[s]->on_dev;
     }
     if (up->is_sr[s]) {
-      up_dev.eos[s] = container_of(inp->species[s].sr_eqn, struct wv_sr_euler, eqn)->eos_dev;
+      const struct gkyl_wv_eqn *eqn = inp->species[s].sr_eqn;
+      assert(gkyl_wv_eqn_is_cu_dev(eqn));
+      up_dev.eos[s] = container_of(eqn, struct wv_sr_euler, eqn)->eos_dev;
     }
   }
   for (int p = 0; p < up->num_pairs; ++p) {
