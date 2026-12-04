@@ -194,16 +194,10 @@ gk_neut_species_source_calc_integrated_mom(
   gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double tm
 )
 {
-  if (gkns->src.source_id && gkns->src.evolve) {
+  if (gkns->src.source_id && (gkns->src.evolve || gkns->gksbal.num_diags > 0)) {
     struct timespec wst = gkyl_wall_clock();
 
-    struct gk_integ_moms *im = &gkns->src.integ_moms;
-    gk_neut_species_moment_calc(app, &im->ops[0], gkns->local, app->local, gkns->src.source);
-    app->stat.n_neut_mom += 1;
-
-    // Reduce to compute sum over whole domain, append to diagnostics.
-    struct gkyl_array *arrs[] = {im->ops[0].marr};
-    gk_integ_moms_reduce_append(app, im, arrs, tm);
+    gk_integ_moms_neut_calc_append(app, gkns, &gkns->src.integ_moms, gkns->src.source, tm);
 
     app->stat.neut_species_diag_calc_tm += gkyl_time_diff_now_sec(wst);
     app->stat.n_neut_diag += 1;
@@ -213,44 +207,15 @@ gk_neut_species_source_calc_integrated_mom(
 void
 gk_neut_species_source_write_integrated_mom(gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns)
 {
-  if (gkns->src.source_id && gkns->src.evolve) {
+  if (gkns->src.source_id && (gkns->src.evolve || gkns->gksbal.num_diags > 0)) {
     struct timespec wst = gkyl_wall_clock();
 
-    int rank;
-    gkyl_comm_get_rank(app->comm, &rank);
-    if (rank == 0) {
-      // write out integrated diagnostic moments
-      const char *fmt = "%s-%s_source_%s.gkyl";
-      int sz = gkyl_calc_strlen(fmt, app->name, gkns->info.name, "integrated_moms");
-      char fileNm[sz + 1]; // ensures no buffer overflow
-      snprintf(fileNm, sizeof fileNm, fmt, app->name, gkns->info.name, "integrated_moms");
-
-      if (gkns->src.integ_moms.is_first_write) {
-        struct gkyl_msgpack_map_elem io_meta_phi[] = {
-          {
-            .key = "Description",
-            .elem_type = GKYL_MP_STRING,
-            .cval = "Volume integrated moments of the neutral source.",
-          },
-        };
-        int io_meta_len[] = {gkns->io_meta_basic_len, app->gk_geom->io_meta_basic_len, 1};
-        const struct gkyl_msgpack_map_elem *io_meta[] = {
-          gkns->io_meta_basic, app->gk_geom->io_meta_basic, io_meta_phi
-        };
-        struct gkyl_msgpack_data *mt =
-          gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
-
-        gkyl_dynvec_write_wmeta(gkns->src.integ_moms.diag[0], fileNm, mt);
-        gkns->src.integ_moms.is_first_write = false;
-        gkyl_msgpack_data_release(mt);
-      } else {
-        gkyl_dynvec_awrite(gkns->src.integ_moms.diag[0], fileNm);
-      }
-    }
-    gkyl_dynvec_clear(gkns->src.integ_moms.diag[0]);
+    gk_integ_moms_neut_write(
+      app, gkns, &gkns->src.integ_moms, "source_",
+      "Volume integrated moments of the neutral source; each component is per unit time."
+    );
 
     app->stat.neut_species_diag_io_tm += gkyl_time_diff_now_sec(wst);
-    app->stat.n_neut_diag_io += 1;
   }
 }
 
