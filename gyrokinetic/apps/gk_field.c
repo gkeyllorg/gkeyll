@@ -336,7 +336,8 @@ gk_field_new(struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app)
   // gk_field_adiabatic.c).
   memset(&gkf->gk_adiab, 0, sizeof(gkf->gk_adiab));
   gkf->num_rhoc_species = 0;
-  for (int i = 0; i < app->num_species; ++i) {
+  for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
+    int i = app->species_idx_char[i_char];
     if (app->species[i].info.scaling.type == GKYL_GK_SPECIES_SCALING_ADIABATIC) {
       gkf->gk_adiab.species_idx[gkf->gk_adiab.num_species++] = i;
     } else {

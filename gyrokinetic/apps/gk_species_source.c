@@ -255,8 +255,8 @@ gk_species_source_write_integrated_mom_enabled(gkyl_gyrokinetic_app *app, struct
   app->stat.species_diag_io_tm += gkyl_time_diff_now_sec(wst);
 }
 
-void
-gk_species_source_calc(
+static void
+gk_species_source_calc_char(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source *src,
   struct gkyl_array *f_buffer, double tm
 )
@@ -414,11 +414,93 @@ gk_species_source_rhs(
 }
 
 void
+gk_species_source_write(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame)
+{
+  gks->src.write_func(app, gks, tm, frame);
+}
+
+void
+gk_species_source_write_mom(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame)
+{
+  gks->src.write_mom_func(app, gks, tm, frame);
+}
+
+void
+gk_species_source_calc_integrated_mom(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm)
+{
+  gks->src.calc_integrated_mom_func(app, gks, tm);
+}
+
+void
+gk_species_source_write_integrated_mom(gkyl_gyrokinetic_app *app, struct gk_species *gks)
+{
+  gks->src.write_integrated_mom_func(app, gks);
+}
+
+static void
+gk_species_source_release_char(const struct gkyl_gyrokinetic_app *app, const struct gk_source *src)
+{
+  if (src->source_id) {
+    gkyl_array_release(src->source);
+    if (app->use_gpu) {
+      gkyl_array_release(src->source_host);
+    }
+    if (src->source_id != GKYL_SOURCE_FROMFILE) {
+      for (int k = 0; k < src->num_sources; k++) {
+        gk_species_projection_release(app, &src->proj_source[k]);
+      }
+    }
+
+    // Release moment data.
+    for (int i = 0; i < src->num_diag_mom; ++i) {
+      gk_species_moment_release(app, &src->moms[i]);
+    }
+    gkyl_free(src->moms);
+
+    gk_integ_moms_release(app, &src->integ_moms);
+    if (src->num_adapt_sources > 0) {
+      if (src->integ_moms.num > 0) {
+        gkyl_dynvec_release(src->part_diag);
+        gkyl_dynvec_release(src->temp_diag);
+      }
+      for (int k = 0; k < src->num_adapt_sources; ++k) {
+        const struct gk_adapt_source *adapt_src = &src->adapt[k];
+        gk_species_moment_release(app, &adapt_src->integ_threemoms);
+        gkyl_array_integrate_release(adapt_src->integrate_op);
+        gkyl_array_release(adapt_src->bflux_m0);
+        gkyl_array_release(adapt_src->bflux_m2);
+        gkyl_free_hodev(app->use_gpu, adapt_src->red_integ_mom);
+        gkyl_free_hodev(app->use_gpu, adapt_src->red_integ_mom_global);
+        gkyl_free_hodev(app->use_gpu, adapt_src->integ_m0);
+        gkyl_free_hodev(app->use_gpu, adapt_src->integ_m2);
+      }
+    }
+  }
+}
+
+void
+gk_species_source_calc(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source *src,
+  struct gkyl_array *f_buffer, double tm
+)
+{
+  src->calc_func(app, gks, src, f_buffer, tm);
+}
+
+void
+gk_species_source_release(const struct gkyl_gyrokinetic_app *app, const struct gk_source *src)
+{
+  src->release_func(app, src);
+}
+
+void
 gk_species_source_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source *src
 )
 {
   src->source_id = gks->info.source.source_id;
+  src->calc_func = gk_species_source_calc_char;
+  src->release_func = gk_species_source_release_char;
 
   // Default function pointers.
   src->write_func = gk_species_source_write_disabled;
@@ -533,7 +615,8 @@ gk_species_source_init(
                                              gks->info.source.adapt[k].adapt_energy_fraction :
                                              1.0; // Default to full adaptation if not specified.
 
-        adapt_src->adapt_species = gk_find_species(app, gks->info.source.adapt[k].adapt_to_species);
+        adapt_src->adapt_species =
+          gk_find_species_char(app, gks->info.source.adapt[k].adapt_to_species);
         assert(adapt_src->adapt_species != NULL); // Make sure the adaptive species is found.
         adapt_src->adapt_species_idx =
           gk_find_species_idx(app, adapt_src->adapt_species->info.name);
@@ -610,69 +693,4 @@ gk_species_source_init(
     &src->rhs_op, src, gks - app->species, gks->info.name, "gk_species_source", src->source_id,
     gks->info.source.time_stepping_type, GK_RHS_EVAL_RATE, gk_species_source_rhs
   );
-}
-
-void
-gk_species_source_write(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame)
-{
-  gks->src.write_func(app, gks, tm, frame);
-}
-
-void
-gk_species_source_write_mom(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame)
-{
-  gks->src.write_mom_func(app, gks, tm, frame);
-}
-
-void
-gk_species_source_calc_integrated_mom(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm)
-{
-  gks->src.calc_integrated_mom_func(app, gks, tm);
-}
-
-void
-gk_species_source_write_integrated_mom(gkyl_gyrokinetic_app *app, struct gk_species *gks)
-{
-  gks->src.write_integrated_mom_func(app, gks);
-}
-
-void
-gk_species_source_release(const struct gkyl_gyrokinetic_app *app, const struct gk_source *src)
-{
-  if (src->source_id) {
-    gkyl_array_release(src->source);
-    if (app->use_gpu) {
-      gkyl_array_release(src->source_host);
-    }
-    if (src->source_id != GKYL_SOURCE_FROMFILE) {
-      for (int k = 0; k < src->num_sources; k++) {
-        gk_species_projection_release(app, &src->proj_source[k]);
-      }
-    }
-
-    // Release moment data.
-    for (int i = 0; i < src->num_diag_mom; ++i) {
-      gk_species_moment_release(app, &src->moms[i]);
-    }
-    gkyl_free(src->moms);
-
-    gk_integ_moms_release(app, &src->integ_moms);
-    if (src->num_adapt_sources > 0) {
-      if (src->integ_moms.num > 0) {
-        gkyl_dynvec_release(src->part_diag);
-        gkyl_dynvec_release(src->temp_diag);
-      }
-      for (int k = 0; k < src->num_adapt_sources; ++k) {
-        const struct gk_adapt_source *adapt_src = &src->adapt[k];
-        gk_species_moment_release(app, &adapt_src->integ_threemoms);
-        gkyl_array_integrate_release(adapt_src->integrate_op);
-        gkyl_array_release(adapt_src->bflux_m0);
-        gkyl_array_release(adapt_src->bflux_m2);
-        gkyl_free_hodev(app->use_gpu, adapt_src->red_integ_mom);
-        gkyl_free_hodev(app->use_gpu, adapt_src->red_integ_mom_global);
-        gkyl_free_hodev(app->use_gpu, adapt_src->integ_m0);
-        gkyl_free_hodev(app->use_gpu, adapt_src->integ_m2);
-      }
-    }
-  }
 }

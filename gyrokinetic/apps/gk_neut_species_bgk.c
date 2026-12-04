@@ -5,28 +5,28 @@
 
 void
 gk_neut_species_bgk_moms(
-  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_bgk_collisions *bgk,
+  gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_bgk_collisions *bgk,
   const struct gkyl_array *fin
 )
 {
   struct timespec wst = gkyl_wall_clock();
 
   // Compute Maxwellian moments (n, u_x, u_y, u_z, T/m).
-  gk_neut_species_moment_calc(app, &gkns->lte.moms, gkns->local, app->local, fin);
+  gk_species_moment_calc(app, &gkns->lte.moms, gkns->local, app->local, fin);
   gkyl_dg_div_op_range(
     gkns->lte.moms.mem_geo, &app->basis, 0, gkns->lte.moms.marr, 0, gkns->lte.moms.marr, 0,
     app->gk_geom->geo_int.jacobgeo, &app->local
   );
 
   // Calculate nu_ss.
-  bgk->self_nu_func_neut(app, gkns, bgk);
+  bgk->self_nu_func(app, gkns, bgk);
 
   app->stat.species_coll_mom_tm += gkyl_time_diff_now_sec(wst);
 }
 
 static void
 gkbgk_self_nu_calc_constNu(
-  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_bgk_collisions *bgk
+  gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_bgk_collisions *bgk
 )
 {
   // Empty method.
@@ -35,14 +35,14 @@ gkbgk_self_nu_calc_constNu(
 // Consume prepared LTE moments before another module can overwrite their workspace.
 void
 gk_neut_species_bgk_cross_moms(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_bgk_collisions *bgk
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_bgk_collisions *bgk
 )
 {
   struct timespec wst = gkyl_wall_clock();
 
   // Compute the self-collisions Maxwellian.
   struct gk_lte *lte = &gkns->lte;
-  gk_neut_species_lte_from_moms(app, gkns, lte, lte->moms.marr);
+  gk_species_lte_from_moms(app, gkns, lte, lte->moms.marr);
 
   // Multiply the Maxwellian by self-species collision frequency.
   gkyl_dg_mul_conf_phase_op_range(
@@ -55,7 +55,7 @@ gk_neut_species_bgk_cross_moms(
       bgk->cross_calc_neut, &app->local, bgk->delta_sr, bgk->betaGreenep1, gkns->info.mass,
       lte->moms.marr, bgk->other_m[i], bgk->other_prim_moms[i], bgk->cross_prim_moms
     );
-    gk_neut_species_lte_from_moms(app, gkns, lte, bgk->cross_prim_moms);
+    gk_species_lte_from_moms(app, gkns, lte, bgk->cross_prim_moms);
     gkyl_dg_mul_conf_phase_op_range(
       &app->basis, &gkns->basis, lte->f_lte, bgk->cross_nu[i], lte->f_lte, &app->local, &gkns->local
     );
@@ -72,17 +72,13 @@ gk_neut_species_bgk_cross_moms(
 }
 
 static void
-gkbgk_write_mom_disabled(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double tm, int frame
-)
+gkbgk_write_mom_disabled(gkyl_gyrokinetic_app *app, struct gk_species *gkns, double tm, int frame)
 {
   // Empty method.
 }
 
 static void
-gkbgk_write_mom_enabled(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double tm, int frame
-)
+gkbgk_write_mom_enabled(gkyl_gyrokinetic_app *app, struct gk_species *gkns, double tm, int frame)
 {
   struct timespec wtm = gkyl_wall_clock();
   // Package metadata.
@@ -128,15 +124,15 @@ gk_neut_species_bgk_rhs(
 )
 {
   int idx = op->species_idx;
-  struct gk_neut_species *gkns = &app->neut_species[idx];
+  struct gk_species *gkns = &app->species[idx];
   struct gk_bgk_collisions *bgk = op->ctx;
 
   struct timespec wst = gkyl_wall_clock();
 
   // Apply BGK collisions.
   gkyl_bgk_collisions_advance(
-    bgk->up_bgk, &app->local, &gkns->local, bgk->nu_sum, bgk->nu_fmax, args->fin_neut[idx],
-    bgk->implicit_step, dt, args->fout_neut[idx], cflrate
+    bgk->up_bgk, &app->local, &gkns->local, bgk->nu_sum, bgk->nu_fmax, args->fin[idx],
+    bgk->implicit_step, dt, args->fout[idx], cflrate
   );
 
   app->stat.species_coll_tm += gkyl_time_diff_now_sec(wst);
@@ -144,14 +140,14 @@ gk_neut_species_bgk_rhs(
 
 void
 gk_neut_species_bgk_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_bgk_collisions *bgk
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_bgk_collisions *bgk
 )
 {
   bgk->collision_id = gkns->info.collisions.collision_id;
   bgk->write_diagnostics = gkns->info.collisions.write_diagnostics;
 
   // Empty methods.
-  bgk->write_mom_func_neut = gkbgk_write_mom_disabled;
+  bgk->write_mom_func = gkbgk_write_mom_disabled;
 
   if (bgk->collision_id == GKYL_BGK_COLLISIONS) {
     bgk->implicit_step =
@@ -185,7 +181,7 @@ gk_neut_species_bgk_init(
       gkyl_array_set(bgk->nu_sum, 1.0, bgk->self_nu);
 
       // Set pointers to functions chosen at runtime.
-      bgk->self_nu_func_neut = gkbgk_self_nu_calc_constNu;
+      bgk->self_nu_func = gkbgk_self_nu_calc_constNu;
     } else {
       gkyl_exit("Neutral BGK collisions require a prescribed self_nu.");
     }
@@ -210,12 +206,12 @@ gk_neut_species_bgk_init(
     }
 
     if (bgk->write_diagnostics) {
-      bgk->write_mom_func_neut = gkbgk_write_mom_enabled;
+      bgk->write_mom_func = gkbgk_write_mom_enabled;
     }
   }
 
   gk_rhs_operator_init(
-    &bgk->rhs_op, bgk, gkns - app->neut_species, gkns->info.name, "gk_neut_species_bgk",
+    &bgk->rhs_op, bgk, gkns - app->species, gkns->info.name, "gk_neut_species_bgk",
     bgk->collision_id == GKYL_BGK_COLLISIONS, gkns->info.collisions.time_stepping_type,
     GK_RHS_EVAL_RATE | GK_RHS_EVAL_RATE_EFFECTIVE,
     gkns->is_fluid || gkns->info.collisions.not_in_dfdt ? NULL : gk_neut_species_bgk_rhs
@@ -224,7 +220,7 @@ gk_neut_species_bgk_init(
 
 void
 gk_neut_species_bgk_cross_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_bgk_collisions *bgk
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_bgk_collisions *bgk
 )
 {
   if (bgk->collision_id != GKYL_BGK_COLLISIONS || !bgk->num_cross_collisions) {
@@ -234,8 +230,7 @@ gk_neut_species_bgk_cross_init(
   bgk->betaGreenep1 = 1.0;
   bgk->delta_sr = 2.0;
   for (int i = 0; i < bgk->num_cross_collisions; ++i) {
-    struct gk_neut_species *other =
-      gk_find_neut_species(app, gkns->info.collisions.collide_with[i]);
+    struct gk_species *other = gk_find_neut_species(app, gkns->info.collisions.collide_with[i]);
     if (!other || other == gkns || other->info.collisions.collision_id != GKYL_BGK_COLLISIONS ||
         (!other->is_fluid && !gkns->is_fluid && other->info.vdim != gkns->info.vdim)) {
       gkyl_exit(
@@ -264,7 +259,7 @@ gk_neut_species_bgk_cross_init(
       gkyl_exit("Neutral BGK cross collisions require prescribed cross_nu for both partners.");
     }
     bgk->collide_with_neut[i] = other;
-    bgk->collide_with_idx[i] = other - app->neut_species;
+    bgk->collide_with_idx[i] = other - app->species;
     bgk->other_m[i] = other->info.mass;
     bgk->other_prim_moms[i] = other->lte.moms.marr;
   }
@@ -293,14 +288,6 @@ gk_neut_species_bgk_cross_init(
     bgk->cross_calc_neut =
       gkyl_vlasov_cross_prim_moms_bgk_new(&gkns->basis, &app->basis, app->use_gpu);
   }
-}
-
-void
-gk_neut_species_bgk_write_mom(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double tm, int frame
-)
-{
-  gkns->bgk.write_mom_func_neut(app, gkns, tm, frame);
 }
 
 void

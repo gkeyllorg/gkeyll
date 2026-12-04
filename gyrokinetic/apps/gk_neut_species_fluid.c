@@ -1,9 +1,7 @@
 #include <gkyl_gk_neut_species_priv.h>
 
 static void
-gk_neut_species_fluid_release_dynamic(
-  const gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns
-)
+gk_neut_species_fluid_release_dynamic(const gkyl_gyrokinetic_app *app, const struct gk_species *gkns)
 {
   // Release memory allocated for dynamic neutrals.
   gkyl_array_release(gkns->cflrate);
@@ -15,11 +13,11 @@ gk_neut_species_fluid_release_dynamic(
 
   gkyl_free_hodev(app->use_gpu, gkns->omega_cfl);
 
-  gk_neut_species_release_integrated_mom(app, gkns);
+  gk_species_release_integrated_mom(app, gkns);
 }
 
 static void
-gk_neut_species_fluid_release(const gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns)
+gk_neut_species_fluid_release(const gkyl_gyrokinetic_app *app, const struct gk_species *gkns)
 {
   // Release resources for fluid neutral species.
   gkyl_msgpack_map_elem_release(gkns->io_meta_basic_len, gkns->io_meta_basic);
@@ -31,12 +29,12 @@ gk_neut_species_fluid_release(const gkyl_gyrokinetic_app *app, const struct gk_n
   gkyl_array_release(gkns->f_host);
 
   if (gkns->info.init_from_file.type == 0) {
-    gk_neut_species_projection_release(app, &gkns->proj_init);
+    gk_species_projection_release(app, &gkns->proj_init);
   }
   gkyl_comm_release(gkns->comm);
 
   for (int i = 0; i < gkns->info.num_diag_moments; ++i) {
-    gk_neut_species_moment_release(app, &gkns->moms[i]);
+    gk_species_moment_release(app, &gkns->moms[i]);
   }
   gkyl_free(gkns->moms);
 
@@ -48,7 +46,7 @@ gk_neut_species_fluid_release(const gkyl_gyrokinetic_app *app, const struct gk_n
   gk_neut_species_bflux_release(app, gkns, &gkns->bflux);
   gk_stepped_moms_release_view(&gkns->step_moms);
 
-  gk_neut_species_lte_release(app, &gkns->lte);
+  gk_species_lte_release(app, &gkns->lte);
 
   // Free memory for the object that scales the species according to a balance
   // between recycling and reactions.
@@ -59,7 +57,7 @@ gk_neut_species_fluid_release(const gkyl_gyrokinetic_app *app, const struct gk_n
 
 static void
 gk_neut_species_fluid_init_dynamic(
-  struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns
+  struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_species *gkns
 )
 {
   int cdim = app->cdim;
@@ -77,13 +75,13 @@ gk_neut_species_fluid_init_dynamic(
 
   // Set function pointers
   gkns->rhs_cfl_func = gk_neut_species_rhs_cfl_dynamic;
-  gkns->rhs_func = gk_neut_species_rhs_dynamic;
-  gkns->bc_func = gk_neut_species_apply_bc_static; // Not ready.
+  gkns->rhs_func = gk_species_rhs_dynamic;
+  gkns->bc_func = gk_species_apply_bc_static; // Not ready.
   gkns->release_func = gk_neut_species_fluid_release;
   gkns->release_is_static_func = gk_neut_species_fluid_release_dynamic;
-  gkns->step_f_func = gk_neut_species_step_f_dynamic;
-  gkns->combine_func = gk_neut_species_combine_dynamic;
-  gkns->copy_func = gk_neut_species_copy_range_dynamic;
+  gkns->step_f_func = gk_species_step_f_dynamic;
+  gkns->combine_func = gk_species_combine_dynamic;
+  gkns->copy_func = gk_species_copy_range_dynamic;
   gkns->write_func = gk_neut_species_write_dynamic;
   gkns->write_mom_func =
     gk_neut_species_write_mom_dynamic; // MF 2025/07/18: currently works for fluid too.
@@ -96,7 +94,7 @@ gk_neut_species_fluid_init_dynamic(
 
 static void
 gk_neut_species_fluid_init_static(
-  struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns
+  struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_species *gkns
 )
 {
   // Set pointers for RK methods.
@@ -104,24 +102,24 @@ gk_neut_species_fluid_init_static(
   gkns->fnew = gkyl_array_acquire(gkns->f);
 
   // Set function pointers
-  gkns->rhs_cfl_func = gk_neut_species_rhs_cfl_static;
-  gkns->rhs_func = gk_neut_species_rhs_static;
-  gkns->bc_func = gk_neut_species_apply_bc_static;
+  gkns->rhs_cfl_func = gk_species_rhs_cfl_static;
+  gkns->rhs_func = gk_species_rhs_static;
+  gkns->bc_func = gk_species_apply_bc_static;
   gkns->release_func = gk_neut_species_fluid_release;
   gkns->release_is_static_func = gk_neut_species_release_static;
-  gkns->step_f_func = gk_neut_species_step_f_static;
-  gkns->combine_func = gk_neut_species_combine_static;
-  gkns->copy_func = gk_neut_species_copy_range_static;
+  gkns->step_f_func = gk_species_step_f_static;
+  gkns->combine_func = gk_species_combine_static;
+  gkns->copy_func = gk_species_copy_range_static;
   gkns->write_func = gk_neut_species_write_init_only;
   gkns->write_mom_func = gk_neut_species_write_mom_init_only;
-  gkns->calc_integrated_mom_func = gk_neut_species_calc_integrated_mom_static;
-  gkns->write_integrated_mom_func = gk_neut_species_write_integrated_mom_static;
+  gkns->calc_integrated_mom_func = gk_species_calc_integrated_mom_static;
+  gkns->write_integrated_mom_func = gk_species_write_integrated_mom_static;
   gkns->report_n_iter_corr_func = gk_neut_species_n_iter_corr_disabled;
 }
 
 void
 gk_neut_species_fluid_init(
-  struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns
+  struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_species *gkns
 )
 {
   gkns->is_fluid = true; // Fluid neutrals.

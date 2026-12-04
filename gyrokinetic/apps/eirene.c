@@ -184,7 +184,10 @@ gk_eirene_init(struct gkyl_gyrokinetic_app *app, struct gkyl_gk *gk)
   eirene->info = gk->eirene;
 
   for (int i = 0; i < eirene->info.num_coupling_species; ++i) {
-    eirene->coupling_species[i] = gk_find_species(app, eirene->info.coupling_species[i]);
+    eirene->coupling_species[i] = gk_find_species_char(app, eirene->info.coupling_species[i]);
+    if (!eirene->coupling_species[i]) {
+      gkyl_exit("EIRENE requires charged coupling species.");
+    }
   }
 
   for (int i = 0; i < eirene->info.num_coupling_species; ++i) {

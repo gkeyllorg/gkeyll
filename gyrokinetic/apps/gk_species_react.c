@@ -4,7 +4,7 @@
 static void
 gks_react_cross_moms_disabled(
   gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_react *react,
-  const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+  const struct gkyl_array *fin[]
 )
 {
   // Do nothing.
@@ -13,7 +13,7 @@ gks_react_cross_moms_disabled(
 static void
 gks_react_cross_moms_enabled(
   gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_react *react,
-  const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+  const struct gkyl_array *fin[]
 )
 {
   struct timespec wst = gkyl_wall_clock();
@@ -56,9 +56,9 @@ gks_react_cross_moms_enabled(
           react->u_i_dot_b_i[i], 1.0, gks_donor->lte.moms.marr, 1 * app->basis.num_basis
         );
       } else {
-        struct gk_neut_species *gkns_donor = &app->neut_species[react->donor_idx[i]];
-        gk_neut_species_moment_calc(
-          app, &gkns_donor->lte.moms, gkns_donor->local, app->local, fin_neut[react->donor_idx[i]]
+        struct gk_species *gkns_donor = &app->species[react->donor_idx[i]];
+        gk_species_moment_calc(
+          app, &gkns_donor->lte.moms, gkns_donor->local, app->local, fin[react->donor_idx[i]]
         );
 
         // Copy J*n for use in final update
@@ -144,10 +144,9 @@ gks_react_cross_moms_enabled(
       gkyl_array_clear(react->u_i_dot_b_i[i], 0.0);
 
       // Compute needed partner (neutral) Maxwellian moments (J*n, ux, uy, uz, T/m) .
-      struct gk_neut_species *gkns_partner = &app->neut_species[react->partner_idx[i]];
-      gk_neut_species_moment_calc(
-        app, &gkns_partner->lte.moms, gkns_partner->local, app->local,
-        fin_neut[react->partner_idx[i]]
+      struct gk_species *gkns_partner = &app->species[react->partner_idx[i]];
+      gk_species_moment_calc(
+        app, &gkns_partner->lte.moms, gkns_partner->local, app->local, fin[react->partner_idx[i]]
       );
 
       // Divide the partner density by the Jacobian.
@@ -195,14 +194,11 @@ gks_react_write_enabled(
     struct timespec wst = gkyl_wall_clock();
     // Compute reaction rate
     const struct gkyl_array *fin[app->num_species];
-    const struct gkyl_array *fin_neut[app->num_neut_species];
+
     for (int i = 0; i < app->num_species; ++i) {
       fin[i] = app->species[i].f;
     }
-    for (int i = 0; i < app->num_neut_species; ++i) {
-      fin_neut[i] = app->neut_species[i].f;
-    }
-    gk_species_react_cross_moms(app, gks, gkr, fin, fin_neut);
+    gk_species_react_cross_moms(app, gks, gkr, fin);
     app->stat.species_diag_calc_tm += gkyl_time_diff_now_sec(wst);
 
     struct timespec wtm = gkyl_wall_clock();
@@ -309,7 +305,7 @@ gk_species_react_rhs(
   struct gk_species *gks = &app->species[idx];
   struct gk_react *react = op->ctx;
 
-  gk_species_react_cross_moms(app, gks, react, args->fin, args->fin_neut);
+  gk_species_react_cross_moms(app, gks, react, args->fin);
   struct timespec wst = gkyl_wall_clock();
   for (int i = 0; i < react->num_react; ++i) {
     gkyl_array_clear(react->f_react, 0.0);
@@ -363,7 +359,7 @@ gk_species_react_rhs(
             args->fin[idx], &app->local, &gks->local
           );
         } else {
-          struct gk_neut_species *gkns_donor = &app->neut_species[react->donor_idx[i]];
+          struct gk_species *gkns_donor = &app->species[react->donor_idx[i]];
           gkyl_dg_mul_conf_phase_op_accumulate_range(
             &app->basis, &gks->basis, react->f_react, -1.0, gkns_donor->lte.moms.marr,
             args->fin[idx], &app->local, &gks->local
@@ -378,7 +374,7 @@ gk_species_react_rhs(
             react->react_lte_moms[i], 1.0, gks_donor->lte.moms.marr, 0 * app->basis.num_basis
           );
         } else {
-          struct gk_neut_species *gkns_donor = &app->neut_species[react->donor_idx[i]];
+          struct gk_species *gkns_donor = &app->species[react->donor_idx[i]];
           // Copy components of donor neutrals into reaction moments
           gkyl_array_set_offset(
             react->react_lte_moms[i], 1.0, gkns_donor->lte.moms.marr, 0 * app->basis.num_basis
@@ -433,7 +429,7 @@ gk_species_react_rhs(
       }
     } else if (react->react_id[i] == GKYL_REACT_CX) {
       // ion update is coeff_react*(n_ion*fmax(n_partner, upar_partner, vt_partner^2) - n_partner*f_ion)
-      struct gk_neut_species *gkns_partner = &app->neut_species[react->donor_idx[i]];
+      struct gk_species *gkns_partner = &app->species[react->donor_idx[i]];
 
       // Copy components of partner neutrals into reaction moments
       gkyl_array_set_offset(
@@ -517,7 +513,7 @@ gk_species_react_get_vt_sq_min(struct gkyl_gyrokinetic_app *app, struct gk_speci
 }
 
 static double
-gk_neut_species_react_get_vt_sq_min(struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns)
+gk_neut_species_react_get_vt_sq_min(struct gkyl_gyrokinetic_app *app, struct gk_species *gkns)
 {
   if (gkns->is_fluid) {
     return 0.0;
@@ -553,8 +549,8 @@ gk_species_react_cross_init(
       react->type_self[i] = react->react_type[i].type_self;
 
       // Fetch pointers to species objects
-      react->species_elc[i] = gk_find_species(app, react->react_type[i].elc_nm);
-      react->species_ion[i] = gk_find_species(app, react->react_type[i].ion_nm);
+      react->species_elc[i] = gk_find_species_char(app, react->react_type[i].elc_nm);
+      react->species_ion[i] = gk_find_species_char(app, react->react_type[i].ion_nm);
       if (!react->species_ion[i] ||
           (react->react_id[i] != GKYL_REACT_CX && !react->species_elc[i])) {
         gkyl_exit("Reaction references a missing charged species.");
@@ -575,14 +571,14 @@ gk_species_react_cross_init(
       // If all the reacting species are gyrokinetic species, need to use
       // gk methods to fetch pointers and indices, otherwise use gk_neut methods
       // to get the necessary neutral species information
-      if (react->all_gk && gk_find_species(app, react->react_type[i].donor_nm)) {
+      if (react->all_gk && gk_find_species_char(app, react->react_type[i].donor_nm)) {
         react->donor_idx[i] = gk_find_species_idx(app, react->react_type[i].donor_nm);
       } else if (gk_find_neut_species(app, react->react_type[i].donor_nm)) {
         react->donor_idx[i] = gk_find_neut_species_idx(app, react->react_type[i].donor_nm);
       } else if (gk_find_neut_species(app, react->react_type[i].partner_nm)) {
         react->partner_idx[i] = gk_find_neut_species_idx(app, react->react_type[i].partner_nm);
         neut_vt_sq_min =
-          gk_neut_species_react_get_vt_sq_min(app, &app->neut_species[react->partner_idx[i]]);
+          gk_neut_species_react_get_vt_sq_min(app, &app->species[react->partner_idx[i]]);
       }
 
       react->coeff_react[i] = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
@@ -656,10 +652,10 @@ gk_species_react_cross_init(
 void
 gk_species_react_cross_moms(
   gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_react *react,
-  const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+  const struct gkyl_array *fin[]
 )
 {
-  react->cross_moms_func(app, species, react, fin, fin_neut);
+  react->cross_moms_func(app, species, react, fin);
 }
 
 void

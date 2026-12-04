@@ -8,13 +8,9 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
   // from the actual time-step.
   struct gkyl_gyrokinetic_fdot_args *fdot_args = &app->fdot_args;
   const struct gkyl_array **fin = fdot_args->fin;
-  const struct gkyl_array **fin_neut = fdot_args->fin_neut;
   struct gkyl_array **fout = fdot_args->fout;
-  struct gkyl_array **fout_neut = fdot_args->fout_neut;
   struct gkyl_array ***smom_in = fdot_args->smom_in;
-  struct gkyl_array ***smom_in_neut = fdot_args->smom_in_neut;
   struct gkyl_array ***smom_out = fdot_args->smom_out;
-  struct gkyl_array ***smom_out_neut = fdot_args->smom_out_neut;
 
   struct gkyl_update_status st = {.success = true};
 
@@ -38,14 +34,6 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
           smom_in[i] = gks->step_moms.f;
           smom_out[i] = gks->step_moms.f1;
         }
-        for (int i = 0; i < app->num_neut_species; ++i) {
-          struct gk_neut_species *gkns = &app->neut_species[i];
-          fin_neut[i] = gkns->f;
-          fout_neut[i] = gkns->f1;
-          // Stepped moments.
-          smom_in_neut[i] = gkns->step_moms.f;
-          smom_out_neut[i] = gkns->step_moms.f1;
-        }
 
         gyrokinetic_tint_ops_forward_euler(
           app, tcurr, dt, fdot_args, GKYL_TIME_STEPPING_TYPE_RKSSP_3_3, &st
@@ -55,7 +43,7 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
         gyrokinetic_tint_ops_save_old_step_diagnostics(app, dt, fdot_args);
 
         // Compute the fields and apply BCs.
-        gyrokinetic_calc_field_and_apply_bc(app, tcurr + dt, fout, fout_neut);
+        gyrokinetic_calc_field_and_apply_bc(app, tcurr + dt, fout);
 
         state = SSPRK_3_3_STAGE_1;
         break;
@@ -68,14 +56,6 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
           // Stepped moments.
           smom_in[i] = gks->step_moms.f1;
           smom_out[i] = gks->step_moms.fnew;
-        }
-        for (int i = 0; i < app->num_neut_species; ++i) {
-          struct gk_neut_species *gkns = &app->neut_species[i];
-          fin_neut[i] = gkns->f1;
-          fout_neut[i] = gkns->fnew;
-          // Stepped moments.
-          smom_in_neut[i] = gkns->step_moms.f1;
-          smom_out_neut[i] = gkns->step_moms.fnew;
         }
 
         gyrokinetic_tint_ops_forward_euler(
@@ -112,16 +92,6 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
               gks->step_moms.fnew
             );
           }
-          for (int i = 0; i < app->num_neut_species; ++i) {
-            struct gk_neut_species *gkns = &app->neut_species[i];
-            gk_neut_species_combine(
-              gkns, gkns->f1, 3.0 / 4.0, gkns->f, 1.0 / 4.0, gkns->fnew, &gkns->local_ext
-            );
-            gk_stepped_moms_combine(
-              &gkns->step_moms, gkns->step_moms.f1, 3.0 / 4.0, gkns->step_moms.f, 1.0 / 4.0,
-              gkns->step_moms.fnew
-            );
-          }
           app->stat.time_stepper_arithmetic_tm += gkyl_time_diff_now_sec(wst);
 
           // Compute the fields and apply BCs.
@@ -130,10 +100,7 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
             fout[i] = gks->f1;
             smom_out[i] = gks->step_moms.f1;
           }
-          for (int i = 0; i < app->num_neut_species; ++i) {
-            fout_neut[i] = app->neut_species[i].f1;
-          }
-          gyrokinetic_calc_field_and_apply_bc(app, tcurr + dt / 2, fout, fout_neut);
+          gyrokinetic_calc_field_and_apply_bc(app, tcurr + dt / 2, fout);
 
           state = SSPRK_3_3_STAGE_2;
         }
@@ -147,14 +114,6 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
           // Stepped moments.
           smom_in[i] = gks->step_moms.f1;
           smom_out[i] = gks->step_moms.fnew;
-        }
-        for (int i = 0; i < app->num_neut_species; ++i) {
-          struct gk_neut_species *gkns = &app->neut_species[i];
-          fin_neut[i] = gkns->f1;
-          fout_neut[i] = gkns->fnew;
-          // Stepped moments.
-          smom_in_neut[i] = gkns->step_moms.f1;
-          smom_out_neut[i] = gkns->step_moms.fnew;
         }
 
         gyrokinetic_tint_ops_forward_euler(
@@ -197,23 +156,11 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
             gk_stepped_moms_copy(&gks->step_moms, gks->step_moms.f, gks->step_moms.f1);
           }
 
-          for (int i = 0; i < app->num_neut_species; ++i) {
-            struct gk_neut_species *gkns = &app->neut_species[i];
-            gk_neut_species_combine(
-              gkns, gkns->f1, 1.0 / 3.0, gkns->f, 2.0 / 3.0, gkns->fnew, &gkns->local_ext
-            );
-            gk_neut_species_copy_range(gkns, gkns->f, gkns->f1, &gkns->local_ext);
-            // Step moment integrals with the same RK combination as f.
-            gk_stepped_moms_combine(
-              &gkns->step_moms, gkns->step_moms.f1, 1.0 / 3.0, gkns->step_moms.f, 2.0 / 3.0,
-              gkns->step_moms.fnew
-            );
-            gk_stepped_moms_copy(&gkns->step_moms, gkns->step_moms.f, gkns->step_moms.f1);
-          }
           app->stat.time_stepper_arithmetic_tm += gkyl_time_diff_now_sec(wst);
 
           // Apply positivity shift if requested.
-          for (int i = 0; i < app->num_species; ++i) {
+          for (int c = 0; c < app->num_species_char; ++c) {
+            int i = app->species_idx_char[c];
             struct gk_species *gks = &app->species[i];
             gk_species_positivity_apply(app, gks, &gks->positivity, gks->fnew, gks->f);
           }
@@ -222,10 +169,6 @@ gyrokinetic_step_ssp_rk3(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
             struct gk_species *gks = &app->species[i];
             fout[i] = gks->f;
             smom_out[i] = gks->step_moms.f;
-          }
-          for (int i = 0; i < app->num_neut_species; ++i) {
-            fout_neut[i] = app->neut_species[i].f;
-            smom_out_neut[i] = app->neut_species[i].step_moms.f;
           }
 
           // Enforce quasineutrality of the positivity shifts.

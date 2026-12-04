@@ -212,80 +212,6 @@ gk_species_balance_add_fdot_moms(
 }
 
 void
-gk_species_balance_pre_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_balance *gksbal,
-  enum gkyl_species_bflux_type *bflux_type, struct gkyl_phase_diagnostics_inp *add_bflux_moms_inp
-)
-{
-  // Collect the balances requested by the species and by the app (for the sum over species).
-  *gksbal = (struct gk_species_balance){};
-  struct gkyl_gyrokinetic_species *info = &gks->info;
-  if (info->is_static) {
-    return;
-  }
-  for (int d = 0; d < info->num_balance_diags; d++) {
-    gksbal->diag_types[gksbal->num_diags++] = info->balance_diags[d];
-  }
-  for (int d = 0; d < app->gkbal.num_diags; d++) {
-    bool found = false;
-    for (int k = 0; k < gksbal->num_diags; k++) {
-      found = found || gksbal->diag_types[k] == app->gkbal.diag_types[d];
-    }
-    if (!found) {
-      assert(gksbal->num_diags < GKYL_GK_BALANCE_COUNT);
-      gksbal->diag_types[gksbal->num_diags++] = app->gkbal.diag_types[d];
-    }
-  }
-  if (gksbal->num_diags == 0) {
-    return;
-  }
-
-  // Moment with every balanced quantity, added to the integrated diagnostics missing one.
-  gksbal->mom_type = GKYL_F_MOMENT_M0;
-  for (int d = 0; d < gksbal->num_diags; d++) {
-    if (gksbal->diag_types[d] == GKYL_GK_BALANCE_ENERGY) {
-      gksbal->mom_type = GKYL_F_MOMENT_HAMILTONIAN;
-    }
-  }
-
-  // Terms of the balance.
-  gksbal->has_term[GK_SPECIES_BALANCE_TERM_F] = true;
-  gksbal->has_term[GK_SPECIES_BALANCE_TERM_SRC] = info->source.source_id != 0;
-  gksbal->has_term[GK_SPECIES_BALANCE_TERM_SRC_BGK] = info->source_bgk.source_bgk_id != 0;
-  if (gks->is_fluid) {
-    return; // Fluid species have no boundary transport.
-  }
-  // Boundaries with a boundary flux (same as in gk_species_bflux_init).
-  for (int d = 0; d < app->cdim; ++d) {
-    if (gks->bc_is_np[d] && (gks->lower_bc[d].type != GKYL_BC_GK_SPECIES_ZERO_FLUX ||
-                             gks->upper_bc[d].type != GKYL_BC_GK_SPECIES_ZERO_FLUX)) {
-      gksbal->has_term[GK_SPECIES_BALANCE_TERM_BFLUX] = true;
-    }
-  }
-
-  if (gksbal->has_term[GK_SPECIES_BALANCE_TERM_BFLUX]) {
-    // Turn on the integrated bflux diagnostics, with the balanced quantities.
-    // The bflux appends the additional moments to those requested.
-    const struct gkyl_phase_diagnostics_inp *bflux_diags = &info->boundary_flux_diagnostics;
-    int num_moms = 0;
-    enum gkyl_distribution_moments moms[GKYL_F_MOMENT_COUNT];
-    for (int m = 0; m < bflux_diags->num_integrated_diag_moments; m++) {
-      moms[num_moms++] = bflux_diags->integrated_diag_moments[m];
-    }
-    for (int m = 0; m < add_bflux_moms_inp->num_integrated_diag_moments; m++) {
-      moms[num_moms++] = add_bflux_moms_inp->integrated_diag_moments[m];
-    }
-    int num_moms_prev = num_moms;
-    gk_species_balance_add_integ_moms(gksbal, GK_SPECIES_BALANCE_TERM_BFLUX, &num_moms, moms);
-    for (int m = num_moms_prev; m < num_moms; m++) {
-      add_bflux_moms_inp
-        ->integrated_diag_moments[add_bflux_moms_inp->num_integrated_diag_moments++] = moms[m];
-    }
-    *bflux_type = GK_SPECIES_BFLUX_CALC_FLUX_STEP_MOMS_DIAGS;
-  }
-}
-
-void
 gk_species_balance_init(struct gkyl_gyrokinetic_app *app, struct gk_species_balance *gksbal)
 {
   if (gksbal->num_diags == 0) {
@@ -299,8 +225,8 @@ gk_species_balance_init(struct gkyl_gyrokinetic_app *app, struct gk_species_bala
   }
 }
 
-void
-gk_species_balance_calc(
+static void
+gk_species_balance_calc_char(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_balance *gksbal, double tm,
   double dt
 )
@@ -359,8 +285,8 @@ gk_species_balance_write_diag(
   }
 }
 
-void
-gk_species_balance_write(
+static void
+gk_species_balance_write_char(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_balance *gksbal
 )
 {
@@ -414,10 +340,8 @@ gk_app_balance_calc(
       bal_vals[k] = 0.0;
     }
     double mom_tot = 0.0;
-    for (int i = 0; i < app->num_species + app->num_neut_species; ++i) {
-      struct gk_species_balance *gksbal = i < app->num_species ?
-                                            &app->species[i].gksbal :
-                                            &app->neut_species[i - app->num_species].gksbal;
+    for (int i = 0; i < app->num_species; ++i) {
+      struct gk_species_balance *gksbal = &app->species[i].gksbal;
       if (gksbal->num_diags == 0) {
         continue;
       }
@@ -514,5 +438,98 @@ gk_app_balance_release(const struct gk_app_balance *gkbal)
 {
   for (int d = 0; d < gkbal->num_diags; d++) {
     gkyl_dynvec_release(gkbal->diag[d]);
+  }
+}
+
+void
+gk_species_balance_calc(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_balance *gksbal, double tm,
+  double dt
+)
+{
+  gksbal->calc_func(app, gks, gksbal, tm, dt);
+}
+
+void
+gk_species_balance_write(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_balance *gksbal
+)
+{
+  gksbal->write_func(app, gks, gksbal);
+}
+
+void
+gk_species_balance_pre_init(
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_balance *gksbal,
+  enum gkyl_species_bflux_type *bflux_type, struct gkyl_phase_diagnostics_inp *add_bflux_moms_inp
+)
+{
+  // Collect the balances requested by the species and by the app (for the sum over species).
+  *gksbal = (struct gk_species_balance){};
+  gksbal->calc_func = gk_species_balance_calc_char;
+  gksbal->write_func = gk_species_balance_write_char;
+  struct gkyl_gyrokinetic_species *info = &gks->info;
+  if (info->is_static) {
+    return;
+  }
+  for (int d = 0; d < info->num_balance_diags; d++) {
+    gksbal->diag_types[gksbal->num_diags++] = info->balance_diags[d];
+  }
+  for (int d = 0; d < app->gkbal.num_diags; d++) {
+    bool found = false;
+    for (int k = 0; k < gksbal->num_diags; k++) {
+      found = found || gksbal->diag_types[k] == app->gkbal.diag_types[d];
+    }
+    if (!found) {
+      assert(gksbal->num_diags < GKYL_GK_BALANCE_COUNT);
+      gksbal->diag_types[gksbal->num_diags++] = app->gkbal.diag_types[d];
+    }
+  }
+  if (gksbal->num_diags == 0) {
+    return;
+  }
+
+  // Moment with every balanced quantity, added to the integrated diagnostics missing one.
+  gksbal->mom_type = GKYL_F_MOMENT_M0;
+  for (int d = 0; d < gksbal->num_diags; d++) {
+    if (gksbal->diag_types[d] == GKYL_GK_BALANCE_ENERGY) {
+      gksbal->mom_type = GKYL_F_MOMENT_HAMILTONIAN;
+    }
+  }
+
+  // Terms of the balance.
+  gksbal->has_term[GK_SPECIES_BALANCE_TERM_F] = true;
+  gksbal->has_term[GK_SPECIES_BALANCE_TERM_SRC] = info->source.source_id != 0;
+  gksbal->has_term[GK_SPECIES_BALANCE_TERM_SRC_BGK] = info->source_bgk.source_bgk_id != 0;
+  if (gks->is_fluid) {
+    return; // Fluid species have no boundary transport.
+  }
+  // Boundaries with a boundary flux (same as in gk_species_bflux_init).
+  for (int d = 0; d < app->cdim; ++d) {
+    if (gks->bc_is_np[d] && (gks->lower_bc[d].type != GKYL_BC_GK_SPECIES_ZERO_FLUX ||
+                             gks->upper_bc[d].type != GKYL_BC_GK_SPECIES_ZERO_FLUX)) {
+      gksbal->has_term[GK_SPECIES_BALANCE_TERM_BFLUX] = true;
+    }
+  }
+
+  if (gksbal->has_term[GK_SPECIES_BALANCE_TERM_BFLUX]) {
+    // Turn on the integrated bflux diagnostics, with the balanced quantities.
+    // The bflux appends the additional moments to those requested.
+    const struct gkyl_phase_diagnostics_inp *bflux_diags = &info->boundary_flux_diagnostics;
+    int num_moms = 0;
+    enum gkyl_distribution_moments moms[GKYL_F_MOMENT_COUNT];
+    for (int m = 0; m < bflux_diags->num_integrated_diag_moments; m++) {
+      moms[num_moms++] = bflux_diags->integrated_diag_moments[m];
+    }
+    for (int m = 0; m < add_bflux_moms_inp->num_integrated_diag_moments; m++) {
+      moms[num_moms++] = add_bflux_moms_inp->integrated_diag_moments[m];
+    }
+    int num_moms_prev = num_moms;
+    gk_species_balance_add_integ_moms(gksbal, GK_SPECIES_BALANCE_TERM_BFLUX, &num_moms, moms);
+    for (int m = num_moms_prev; m < num_moms; m++) {
+      add_bflux_moms_inp
+        ->integrated_diag_moments[add_bflux_moms_inp->num_integrated_diag_moments++] = moms[m];
+    }
+    *bflux_type = GK_SPECIES_BFLUX_CALC_FLUX_STEP_MOMS_DIAGS;
   }
 }

@@ -58,68 +58,60 @@ gk_rhs_operator_advance(
   }
 }
 
+// Keep contributing operators in their numerical accumulation order.
+static void
+gk_rhs_register_species(struct gk_species *gks, int num_ops, struct gk_rhs_operator **ops)
+{
+  assert(num_ops <= sizeof gks->rhs_ops / sizeof gks->rhs_ops[0]);
+  gks->num_rhs_ops = 0;
+  gks->rhs_methods = 0;
+  for (int k = 0; k < num_ops; ++k) {
+    if (ops[k]->methods) {
+      gks->rhs_ops[gks->num_rhs_ops++] = ops[k];
+      gks->rhs_methods |= ops[k]->methods;
+    }
+  }
+}
+
 void
 gk_rhs_init(gkyl_gyrokinetic_app *app)
 {
-  for (int i = 0; i < app->num_species; ++i) {
-    struct gk_species *gks = &app->species[i];
+  // Only inspect resources belonging to the species' active model.
+  for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
+    struct gk_species *gks = &app->species[app->species_idx_char[i_char]];
     struct gk_rhs_operator *ops[] = {&gks->collisionless.rhs_op, &gks->damping.rhs_op,
                                      &gks->lbo.rhs_op,           &gks->bgk.rhs_op,
                                      &gks->anom_diff.rhs_op,     &gks->rad.rhs_op,
                                      &gks->react.rhs_op,         &gks->react_neut.rhs_op,
                                      &gks->bgk_src.rhs_op};
-    // Keep contributing operators and collect the methods needed by this species.
-    gks->num_rhs_ops = 0;
-    gks->rhs_methods = 0;
-    for (int k = 0; k < sizeof ops / sizeof ops[0]; ++k) {
-      if (ops[k]->methods) {
-        gks->rhs_ops[gks->num_rhs_ops++] = ops[k];
-        gks->rhs_methods |= ops[k]->methods;
-      }
-    }
-    // Ordinary and EIRENE sources run separately; include their methods in the species mask.
-    gks->rhs_methods |= gks->src.rhs_op.methods;
+    gk_rhs_register_species(gks, sizeof ops / sizeof ops[0], ops);
     for (int k = 0; k < app->eirene->info.num_coupling_species; ++k) {
       if (app->eirene->coupling_species[k] == gks) {
         gks->rhs_methods |= app->eirene->bgk_src[k].rhs_op.methods;
       }
     }
+  }
+  for (int i_neut = 0; i_neut < app->num_species_neut; ++i_neut) {
+    struct gk_species *gks = &app->species[app->species_idx_neut[i_neut]];
+    struct gk_rhs_operator *ops[] = {
+      &gks->collisionless.rhs_op, &gks->bgk.rhs_op, &gks->react_neut.rhs_op, &gks->sca.rhs_op
+    };
+    gk_rhs_register_species(gks, sizeof ops / sizeof ops[0], ops);
+  }
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gks = &app->species[i];
+    // Ordinary sources run after the registered operators.
+    gks->rhs_methods |= gks->src.rhs_op.methods;
     if (gks->info.is_static) {
       gks->rhs_methods = 0;
     }
-    // Allocate CFL buffers only for active explicit groups with kinetic evolution.
+    // Charged fluids have no CFL operator; dynamic neutrals retain their CFL storage.
+    bool has_cfl = !gks->info.is_static && (!gks->is_fluid || gks->info.charge == 0.0);
     for (int m = 0; m < GKYL_TIME_STEPPING_TYPE_COUNT; ++m) {
       gks->cflrate_method[m] = NULL;
-      if (!gks->info.is_static && !gks->is_fluid &&
-          (gks->rhs_methods & GKYL_TIME_STEPPING_TYPE_BIT(m)) &&
+      if (has_cfl && (gks->rhs_methods & GKYL_TIME_STEPPING_TYPE_BIT(m)) &&
           gyrokinetic_tint_ops_get_stepper(m)->eval_type == GK_RHS_EVAL_RATE) {
         gks->cflrate_method[m] = mkarr(app->use_gpu, 1, gks->local_ext.volume);
-      }
-    }
-  }
-  // Neutrals follow the same setup, with their own operators and ordinary sources.
-  for (int i = 0; i < app->num_neut_species; ++i) {
-    struct gk_neut_species *gkns = &app->neut_species[i];
-    struct gk_rhs_operator *ops[] = {
-      &gkns->collisionless.rhs_op, &gkns->bgk.rhs_op, &gkns->react_neut.rhs_op, &gkns->sca.rhs_op
-    };
-    gkns->num_rhs_ops = 0;
-    gkns->rhs_methods = 0;
-    for (int k = 0; k < sizeof ops / sizeof ops[0]; ++k) {
-      if (ops[k]->methods) {
-        gkns->rhs_ops[gkns->num_rhs_ops++] = ops[k];
-        gkns->rhs_methods |= ops[k]->methods;
-      }
-    }
-    gkns->rhs_methods |= gkns->src.rhs_op.methods;
-    if (gkns->info.is_static) {
-      gkns->rhs_methods = 0;
-    }
-    for (int m = 0; m < GKYL_TIME_STEPPING_TYPE_COUNT; ++m) {
-      gkns->cflrate_method[m] = NULL;
-      if (!gkns->info.is_static && (gkns->rhs_methods & GKYL_TIME_STEPPING_TYPE_BIT(m)) &&
-          gyrokinetic_tint_ops_get_stepper(m)->eval_type == GK_RHS_EVAL_RATE) {
-        gkns->cflrate_method[m] = mkarr(app->use_gpu, 1, gkns->local_ext.volume);
       }
     }
   }

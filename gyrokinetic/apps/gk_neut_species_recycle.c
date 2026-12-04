@@ -3,7 +3,7 @@
 
 static void
 gk_neut_species_recycle_write_flux_enabled(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_recycle_wall *recyc,
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_recycle_wall *recyc,
   double tm, int frame
 )
 {
@@ -135,7 +135,7 @@ gk_neut_species_recycle_write_flux_enabled(
 
 static void
 gk_neut_species_recycle_write_flux_disabled(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_recycle_wall *recyc,
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_recycle_wall *recyc,
   double tm, int frame
 )
 {
@@ -143,7 +143,7 @@ gk_neut_species_recycle_write_flux_disabled(
 
 void
 gk_neut_species_recycle_write_flux(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_recycle_wall *recyc,
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_recycle_wall *recyc,
   double tm, int frame
 )
 {
@@ -184,7 +184,7 @@ gk_neut_recycling_maxwellian_temp(
 void
 gk_neut_species_recycle_init(
   struct gkyl_gyrokinetic_app *app, struct gk_recycle_wall *recyc, int dir, enum gkyl_edge_loc edge,
-  struct gkyl_gyrokinetic_emission_inp *params, struct gk_neut_species *gkns, bool use_gpu
+  struct gkyl_gyrokinetic_emission_inp *params, struct gk_species *gkns, bool use_gpu
 )
 {
   recyc->params = params;
@@ -244,9 +244,7 @@ gk_neut_species_recycle_init(
   gk_neut_species_projection_init(app, gkns, recyc_proj_inp, &proj_unit_maxwellian);
   // The ghost must be empty so the boundary flux below only has the skin'gkns outflow.
   gkyl_array_clear(gkns->f1, 0.0);
-  gk_neut_species_projection_calc(
-    app, gkns, &proj_unit_maxwellian, gkns->f1, 0.0
-  ); // Temporarily use f1.
+  gk_species_projection_calc(app, gkns, &proj_unit_maxwellian, gkns->f1, 0.0); // Temporarily use f1.
 
   // Calculate flux associated with unit Maxwellian projected in f0.
   int num_eqns = 0;
@@ -296,12 +294,12 @@ gk_neut_species_recycle_init(
   gkyl_array_clear(gkns->f1, 0.0);
 
   gkyl_bc_basic_release(bc_basic_op);
-  gk_neut_species_projection_release(app, &proj_unit_maxwellian);
+  gk_species_projection_release(app, &proj_unit_maxwellian);
 }
 
 void
 gk_neut_species_recycle_cross_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_recycle_wall *recyc
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_recycle_wall *recyc
 )
 {
   int cdim = app->cdim;
@@ -353,8 +351,11 @@ gk_neut_species_recycle_cross_init(
   }
 
   for (int i = 0; i < recyc->num_species; ++i) {
-    recyc->impact_species[i] = gk_find_species(app, recyc->params->in_species[i]);
+    recyc->impact_species[i] = gk_find_species_char(app, recyc->params->in_species[i]);
     struct gk_species *gks = recyc->impact_species[i];
+    if (!gks) {
+      gkyl_exit("Recycling requires a charged impacting species.");
+    }
 
     int e = recyc->edge == GKYL_LOWER_EDGE ? 0 : 1;
 
@@ -416,7 +417,7 @@ gk_neut_species_recycle_cross_init(
 void
 gk_neut_species_recycle_apply_bc(
   struct gkyl_gyrokinetic_app *app, const struct gk_recycle_wall *recyc,
-  const struct gk_neut_species *gkns, struct gkyl_array *fout
+  const struct gk_species *gkns, struct gkyl_array *fout
 )
 {
   gkyl_array_clear(recyc->f_emit, 0.0); // Zero emitted distribution before beginning accumulate

@@ -7,7 +7,7 @@
 static void
 gks_rad_moms_disabled(
   gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_rad_drag *rad,
-  const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+  const struct gkyl_array *fin[]
 )
 {
   // Do nothing.
@@ -16,7 +16,7 @@ gks_rad_moms_disabled(
 static void
 gks_rad_moms_enabled(
   gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_rad_drag *rad,
-  const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+  const struct gkyl_array *fin[]
 )
 {
   struct timespec wst = gkyl_wall_clock();
@@ -36,9 +36,9 @@ gks_rad_moms_enabled(
   for (int i = 0; i < rad->num_cross_collisions; ++i) {
     // Compute needed moments.
     if (rad->is_neut_species[i]) {
-      gk_neut_species_moment_calc(
+      gk_species_moment_calc(
         app, &rad->moms[i], rad->collide_with_neut[i]->local, app->local,
-        fin_neut[rad->collide_with_idx[i]]
+        fin[rad->collide_with_idx[i]]
       );
     } else {
       gk_species_moment_calc(
@@ -74,17 +74,14 @@ gks_rad_write_drag_enabled(gkyl_gyrokinetic_app *app, struct gk_species *gks, do
 {
   struct timespec wst = gkyl_wall_clock();
   // Compute radiation drag coefficients
-  const struct gkyl_array *fin_neut[app->num_neut_species];
+
   const struct gkyl_array *fin[app->num_species];
   for (int i = 0; i < app->num_species; ++i) {
     fin[i] = app->species[i].f;
   }
-  for (int i = 0; i < app->num_neut_species; ++i) {
-    fin_neut[i] = app->neut_species[i].f;
-  }
 
   struct gk_rad_drag *rad = &gks->rad;
-  gk_species_radiation_moms(app, gks, rad, fin, fin_neut);
+  gk_species_radiation_moms(app, gks, rad, fin);
   app->stat.species_diag_calc_tm += gkyl_time_diff_now_sec(wst);
 
   struct timespec wtm = gkyl_wall_clock();
@@ -200,7 +197,7 @@ gks_rad_write_drag_enabled(gkyl_gyrokinetic_app *app, struct gk_species *gks, do
 static void
 gk_species_radiation_emissivity(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_rad_drag *rad,
-  const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+  const struct gkyl_array *fin[]
 )
 {
   // Compute emissivities.
@@ -222,9 +219,9 @@ gk_species_radiation_emissivity(
     gkyl_array_clear(rad->emissivity_denominator, 0.0);
 
     if (rad->is_neut_species[i]) {
-      gk_neut_species_moment_calc(
+      gk_species_moment_calc(
         app, &rad->moms[i], rad->collide_with_neut[i]->local, app->local,
-        fin_neut[rad->collide_with_idx[i]]
+        fin[rad->collide_with_idx[i]]
       );
     } else {
       gk_species_moment_calc(
@@ -292,16 +289,13 @@ gks_rad_write_emissivity_enabled(
     gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
   struct timespec wst = gkyl_wall_clock();
-  const struct gkyl_array *fin_neut[app->num_neut_species];
+
   const struct gkyl_array *fin[app->num_species];
   for (int i = 0; i < app->num_species; ++i) {
     fin[i] = app->species[i].f;
   }
-  for (int i = 0; i < app->num_neut_species; ++i) {
-    fin_neut[i] = app->neut_species[i].f;
-  }
 
-  gk_species_radiation_emissivity(app, gks, &gks->rad, fin, fin_neut);
+  gk_species_radiation_emissivity(app, gks, &gks->rad, fin);
   double diag_calc_tm = gkyl_time_diff_now_sec(wst);
 
   int num_charged_species = 0;
@@ -318,12 +312,12 @@ gks_rad_write_emissivity_enabled(
     if (gks->rad.is_neut_species[i]) {
       int sz_emissivity = gkyl_calc_strlen(
         fmt_emissivity, app->name, gks->info.name,
-        app->neut_species[gks->rad.collide_with_idx[i]].info.name, frame
+        app->species[gks->rad.collide_with_idx[i]].info.name, frame
       );
       char fileNm_emissivity[sz_emissivity + 1]; // ensures no buffer overflow
       snprintf(
         fileNm_emissivity, sizeof fileNm_emissivity, fmt_emissivity, app->name, gks->info.name,
-        app->neut_species[gks->rad.collide_with_idx[i]].info.name, frame
+        app->species[gks->rad.collide_with_idx[i]].info.name, frame
       );
 
       gkyl_comm_array_write(
@@ -362,7 +356,7 @@ gks_rad_write_emissivity_enabled(
 static inline void
 gk_species_radiation_integrated_moms(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_rad_drag *rad,
-  const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+  const struct gkyl_array *fin[]
 )
 {
   // Compute integrated moments of radiation drag object.
@@ -388,16 +382,13 @@ gks_rad_calc_integrated_mom_enabled(gkyl_gyrokinetic_app *app, struct gk_species
   double avals_global[num_mom];
 
   // Compute radiation drag coefficients
-  const struct gkyl_array *fin_neut[app->num_neut_species];
+
   const struct gkyl_array *fin[app->num_species];
   for (int i = 0; i < app->num_species; ++i) {
     fin[i] = app->species[i].f;
   }
-  for (int i = 0; i < app->num_neut_species; ++i) {
-    fin_neut[i] = app->neut_species[i].f;
-  }
-  gk_species_radiation_moms(app, gks, &gks->rad, fin, fin_neut);
-  gk_species_radiation_integrated_moms(app, gks, &gks->rad, fin, fin_neut);
+  gk_species_radiation_moms(app, gks, &gks->rad, fin);
+  gk_species_radiation_integrated_moms(app, gks, &gks->rad, fin);
 
   // reduce to compute sum over whole domain, append to diagnostics
   gkyl_array_reduce_range(gks->rad.red_integ_diag, gks->rad.integ_moms.marr, GKYL_SUM, &app->local);
@@ -481,7 +472,7 @@ gk_species_radiation_rhs(
   struct gk_species *gks = &app->species[idx];
   struct gk_rad_drag *rad = op->ctx;
 
-  gk_species_radiation_moms(app, gks, rad, args->fin, args->fin_neut);
+  gk_species_radiation_moms(app, gks, rad, args->fin);
   struct timespec wst = gkyl_wall_clock();
 
   // Accumulate radiation drag onto the RHS.
@@ -640,16 +631,17 @@ gk_species_radiation_init(
 
       // Fetch the species we are colliding with and the fitting parameters for that species
       rad->collide_with_idx[i] = gk_find_species_idx(app, gks->info.radiation.collide_with[i]);
-      if (rad->collide_with_idx[i] == -1) {
-        rad->collide_with_idx[i] =
-          gk_find_neut_species_idx(app, gks->info.radiation.collide_with[i]);
+      if (rad->collide_with_idx[i] < 0) {
+        gkyl_exit("Radiation references a missing species.");
+      }
+      if (app->species[rad->collide_with_idx[i]].info.charge == 0.0) {
         rad->collide_with_neut[i] = gk_find_neut_species(app, gks->info.radiation.collide_with[i]);
         rad->is_neut_species[i] = true;
         gk_neut_species_moment_init(
           app, rad->collide_with_neut[i], &rad->moms[i], GKYL_F_MOMENT_M0, false
         );
       } else {
-        rad->collide_with[i] = gk_find_species(app, gks->info.radiation.collide_with[i]);
+        rad->collide_with[i] = gk_find_species_char(app, gks->info.radiation.collide_with[i]);
         rad->is_neut_species[i] = false;
         // allocate density calculation needed for radiation update
         gk_species_moment_init(
@@ -793,10 +785,10 @@ gk_species_radiation_init(
 void
 gk_species_radiation_moms(
   gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_rad_drag *rad,
-  const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+  const struct gkyl_array *fin[]
 )
 {
-  rad->moms_func(app, species, rad, fin, fin_neut);
+  rad->moms_func(app, species, rad, fin);
 }
 
 void
@@ -836,11 +828,7 @@ gk_species_radiation_release(const struct gkyl_gyrokinetic_app *app, const struc
     for (int i = 0; i < rad->num_cross_collisions; ++i) {
       gkyl_array_release(rad->rad_fit_ne[i]);
       gkyl_array_release(rad->vtsq_min_per_species[i]);
-      if (rad->is_neut_species[i]) {
-        gk_neut_species_moment_release(app, &rad->moms[i]);
-      } else {
-        gk_species_moment_release(app, &rad->moms[i]);
-      }
+      gk_species_moment_release(app, &rad->moms[i]);
     }
 
     gkyl_dg_calc_gk_rad_vars_release(rad->calc_gk_rad_vars);

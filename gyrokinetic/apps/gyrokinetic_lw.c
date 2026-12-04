@@ -77,6 +77,7 @@ static const struct gkyl_str_int_pair gk_collisionless_type[] = {
   {"GKCollisionlessEM_Bperp", GKYL_GK_COLLISIONLESS_EM_BPERP},
   {"GKCollisionlessEM_Bpar", GKYL_GK_COLLISIONLESS_EM_BPAR},
   {"GKCollisionlessEM", GKYL_GK_COLLISIONLESS_EM},
+  {"Neutral", GKYL_GK_COLLISIONLESS_NEUTRAL},
   {0, 0}
 };
 
@@ -235,7 +236,6 @@ gkyl_register_gyrokinetic_bc_types(lua_State *L)
 // Magic IDs for use in distinguishing various species and field types.
 enum gyrokinetic_magic_ids {
   GYROKINETIC_SPECIES_DEFAULT = 100, // Standard gyrokinetic species.
-  GYROKINETIC_NEUTRAL_SPECIES_DEFAULT, // Neutral gyrokinetic species.
   GYROKINETIC_FIELD_DEFAULT // Gyrokinetic Poisson equation.
 };
 
@@ -252,7 +252,6 @@ struct gyrokinetic_species_lw {
 
   struct gkyl_gyrokinetic_species gk_species; // Input struct to construct species.
   int vdim; // Velocity space dimensions.
-  bool evolve; // Is this species evolved?
 
   bool has_mapc2p_mapping_func; // Is there a non-uniform velocity space mapping function?
   struct lua_func_ctx
@@ -267,9 +266,9 @@ struct gyrokinetic_species_lw {
   struct lua_func_ctx
     density_init_func_ref; // Lua registry reference to density initialization function.
 
-  bool has_Upar_init_func; // Is there a parallel velocity initialiation function?
+  bool has_Udrift_init_func; // Is there a drift velocity initialiation function?
   struct lua_func_ctx
-    Upar_init_func_ref; // Lua registry reference to parallel velocity initialization function.
+    Udrift_init_func_ref; // Lua registry reference to drift velocity initialization function.
 
   bool has_temp_init_func; // Is there a temperature initialization function?
   struct lua_func_ctx
@@ -322,10 +321,10 @@ struct gyrokinetic_species_lw {
   struct lua_func_ctx source_density_init_func_ref
     [GKYL_MAX_PROJ]; // Lua registry reference to density initialization function in source.
 
-  bool source_has_Upar_init_func
-    [GKYL_MAX_PROJ]; // Is there a parallel velocity initialization function in source?
-  struct lua_func_ctx source_Upar_init_func_ref
-    [GKYL_MAX_PROJ]; // Lua registry reference to parallel velocity initialization function in source.
+  bool source_has_Udrift_init_func
+    [GKYL_MAX_PROJ]; // Is there a drift velocity initialization function in source?
+  struct lua_func_ctx source_Udrift_init_func_ref
+    [GKYL_MAX_PROJ]; // Lua registry reference to drift velocity initialization function in source.
 
   bool source_has_temp_init_func
     [GKYL_MAX_PROJ]; // Is there a temperature initialization function in source?
@@ -387,16 +386,25 @@ struct gyrokinetic_species_lw {
 static int
 gyrokinetic_species_lw_new(lua_State *L)
 {
-  int vdim = glua_tbl_get_integer(L, "vdim", 2);
   struct gkyl_gyrokinetic_species gk_species = {};
 
   gk_species.charge = glua_tbl_get_number(L, "charge", 0.0);
+  int vdim = glua_tbl_get_integer(L, "vdim", gk_species.charge == 0.0 ? 3 : 2);
+  const char *velocity_init = gk_species.charge == 0.0 ? "driftVelocityInit" :
+                                                         "parallelVelocityInit";
+  int velocity_components = gk_species.charge == 0.0 ? 3 : 1;
+  gk_species.gas_gamma = glua_tbl_get_number(L, "gasGamma", 0.0);
+  gk_species.is_static = glua_tbl_get_bool(L, "isStatic", false);
+  gk_species.time_rate_diagnostics = glua_tbl_get_bool(L, "timeRateDiagnostics", false);
   gk_species.mass = glua_tbl_get_number(L, "mass", 1.0);
   gk_species.polarization_density = glua_tbl_get_number(L, "polarizationDensity", 0.0);
 
   with_lua_tbl_tbl(L, "cells")
   {
     vdim = glua_objlen(L);
+    if (vdim > GKYL_MAX_VDIM) {
+      return luaL_error(L, "Too many velocity dimensions.");
+    }
 
     for (int d = 0; d < vdim; d++) {
       gk_species.cells[d] = glua_tbl_iget_integer(L, d + 1, 0);
@@ -417,7 +425,12 @@ gyrokinetic_species_lw_new(lua_State *L)
     }
   }
 
-  bool evolve = glua_tbl_get_integer(L, "evolve", true);
+  if (gk_species.cells[0] == 0) {
+    vdim = 0; // Fluid species have no velocity grid.
+  }
+
+  bool evolve = glua_tbl_get_bool(L, "evolve", true);
+  gk_species.is_static |= !evolve;
 
   with_lua_tbl_tbl(L, "diagnostics")
   {
@@ -433,6 +446,9 @@ gyrokinetic_species_lw_new(lua_State *L)
   with_lua_tbl_tbl(L, "balanceDiags")
   {
     int num_balance_diags = glua_objlen(L);
+    if (num_balance_diags > GKYL_GK_BALANCE_COUNT) {
+      return luaL_error(L, "Too many species balance diagnostics.");
+    }
 
     for (int i = 0; i < num_balance_diags; i++) {
       gk_species.balance_diags[i] = glua_tbl_iget_integer(L, i + 1, 0);
@@ -478,8 +494,8 @@ gyrokinetic_species_lw_new(lua_State *L)
   bool has_density_init_func = false;
   int density_init_func_ref = LUA_NOREF;
 
-  bool has_Upar_init_func = false;
-  int Upar_init_func_ref = LUA_NOREF;
+  bool has_Udrift_init_func = false;
+  int Udrift_init_func_ref = LUA_NOREF;
 
   bool has_temp_init_func = false;
   int temp_init_func_ref = LUA_NOREF;
@@ -506,9 +522,9 @@ gyrokinetic_species_lw_new(lua_State *L)
       has_density_init_func = true;
     }
 
-    if (glua_tbl_get_func(L, "parallelVelocityInit")) {
-      Upar_init_func_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-      has_Upar_init_func = true;
+    if (glua_tbl_get_func(L, velocity_init)) {
+      Udrift_init_func_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+      has_Udrift_init_func = true;
     }
 
     if (glua_tbl_get_func(L, "temperatureInit")) {
@@ -607,8 +623,8 @@ gyrokinetic_species_lw_new(lua_State *L)
   bool source_has_density_init_func[GKYL_MAX_PROJ];
   int source_density_init_func_ref[GKYL_MAX_PROJ];
 
-  bool source_has_Upar_init_func[GKYL_MAX_PROJ];
-  int source_Upar_init_func_ref[GKYL_MAX_PROJ];
+  bool source_has_Udrift_init_func[GKYL_MAX_PROJ];
+  int source_Udrift_init_func_ref[GKYL_MAX_PROJ];
 
   bool source_has_temp_init_func[GKYL_MAX_PROJ];
   int source_temp_init_func_ref[GKYL_MAX_PROJ];
@@ -640,11 +656,11 @@ gyrokinetic_species_lw_new(lua_State *L)
             source_has_density_init_func[i] = true;
           }
 
-          source_Upar_init_func_ref[i] = LUA_NOREF;
-          source_has_Upar_init_func[i] = false;
-          if (glua_tbl_get_func(L, "parallelVelocityInit")) {
-            source_Upar_init_func_ref[i] = luaL_ref(L, LUA_REGISTRYINDEX);
-            source_has_Upar_init_func[i] = true;
+          source_Udrift_init_func_ref[i] = LUA_NOREF;
+          source_has_Udrift_init_func[i] = false;
+          if (glua_tbl_get_func(L, velocity_init)) {
+            source_Udrift_init_func_ref[i] = luaL_ref(L, LUA_REGISTRYINDEX);
+            source_has_Udrift_init_func[i] = true;
           }
 
           source_temp_init_func_ref[i] = LUA_NOREF;
@@ -817,7 +833,6 @@ gyrokinetic_species_lw_new(lua_State *L)
   struct gyrokinetic_species_lw *gks_lw = lua_newuserdata(L, sizeof(*gks_lw));
   gks_lw->magic = GYROKINETIC_SPECIES_DEFAULT;
   gks_lw->vdim = vdim;
-  gks_lw->evolve = evolve;
   gks_lw->gk_species = gk_species;
 
   gks_lw->has_mapc2p_mapping_func = has_mapc2p_mapping_func;
@@ -826,11 +841,14 @@ gyrokinetic_species_lw_new(lua_State *L)
 
   gks_lw->proj_id = proj_id;
 
+  // Direct neutral-fluid projection returns rho, rho*u[3], and total energy.
+  // Charged fluids require primitive projection; kinetic functions return f.
+  int init_components = gk_species.charge == 0.0 && vdim == 0 ? 5 : 1;
   gks_lw->has_init_func = has_init_func;
   gks_lw->init_func_ref = (struct lua_func_ctx){
     .func_ref = init_func_ref,
     .ndim = 0, // This will be set later.
-    .nret = 1,
+    .nret = init_components,
     .L = L,
   };
 
@@ -842,11 +860,11 @@ gyrokinetic_species_lw_new(lua_State *L)
     .L = L,
   };
 
-  gks_lw->has_Upar_init_func = has_Upar_init_func;
-  gks_lw->Upar_init_func_ref = (struct lua_func_ctx){
-    .func_ref = Upar_init_func_ref,
+  gks_lw->has_Udrift_init_func = has_Udrift_init_func;
+  gks_lw->Udrift_init_func_ref = (struct lua_func_ctx){
+    .func_ref = Udrift_init_func_ref,
     .ndim = 0, // This will be set later.
-    .nret = 1,
+    .nret = velocity_components,
     .L = L,
   };
 
@@ -882,6 +900,7 @@ gyrokinetic_species_lw_new(lua_State *L)
   for (int i = 0; i < num_sources; i++) {
     gks_lw->source_proj_id[i] = source_proj_id[i];
 
+    // Sources are supported only for kinetic species, so init returns one value.
     gks_lw->source_has_init_func[i] = source_has_init_func[i];
     gks_lw->source_init_func_ref[i] = (struct lua_func_ctx){
       .func_ref = source_init_func_ref[i],
@@ -898,11 +917,11 @@ gyrokinetic_species_lw_new(lua_State *L)
       .L = L,
     };
 
-    gks_lw->source_has_Upar_init_func[i] = source_has_Upar_init_func[i];
-    gks_lw->source_Upar_init_func_ref[i] = (struct lua_func_ctx){
-      .func_ref = source_Upar_init_func_ref[i],
+    gks_lw->source_has_Udrift_init_func[i] = source_has_Udrift_init_func[i];
+    gks_lw->source_Udrift_init_func_ref[i] = (struct lua_func_ctx){
+      .func_ref = source_Udrift_init_func_ref[i],
       .ndim = 0, // This will be set later.
-      .nret = 1,
+      .nret = velocity_components,
       .L = L,
     };
 
@@ -998,179 +1017,6 @@ gyrokinetic_species_lw_new(lua_State *L)
 // Species constructor.
 static struct luaL_Reg gk_species_ctor[] = {{"new", gyrokinetic_species_lw_new}, {0, 0}};
 
-/* *********************** */
-/* Neutral Species methods */
-/* *********************** */
-
-// Metatable name for species input struct.
-#define GYROKINETIC_NEUTRAL_SPECIES_METATABLE_NM "GkeyllZero.App.Gyrokinetic.NeutralSpecies"
-
-// Lua userdata object for constructing neutral species input.
-struct gyrokinetic_neutral_species_lw {
-  int magic; // This must be first element in the struct.
-
-  struct gkyl_gyrokinetic_neut_species gk_neut_species; // Input struct to construct neutral species.
-
-  enum gkyl_projection_id proj_id; // Projection type.
-
-  bool has_density_init_func; // Is there a density initialization function?
-  struct lua_func_ctx
-    density_init_func_ref; // Lua registry reference to density initialization function.
-
-  bool has_Udrift_init_func; // Is there a drift velocity initialiation function?
-  struct lua_func_ctx
-    Udrift_init_func_ref; // Lua registry reference to drift velocity initialization function.
-
-  bool has_temp_init_func; // Is there a temperature initialization function?
-  struct lua_func_ctx
-    temp_init_func_ref; // Lua registry reference to temperature initialization function.
-};
-
-static int
-gyrokinetic_neutral_species_lw_new(lua_State *L)
-{
-  struct gkyl_gyrokinetic_neut_species gk_neut_species = {};
-
-  gk_neut_species.mass = glua_tbl_get_number(L, "mass", 1.0);
-  gk_neut_species.is_static = glua_tbl_get_bool(L, "isStatic", false);
-
-  with_lua_tbl_tbl(L, "cells")
-  {
-    for (int d = 0; d < 3; d++) {
-      gk_neut_species.cells[d] = glua_tbl_iget_integer(L, d + 1, 0);
-    }
-  }
-
-  with_lua_tbl_tbl(L, "lower")
-  {
-    for (int d = 0; d < 3; d++) {
-      gk_neut_species.lower[d] = glua_tbl_iget_number(L, d + 1, 0.0);
-    }
-  }
-
-  with_lua_tbl_tbl(L, "upper")
-  {
-    for (int d = 0; d < 3; d++) {
-      gk_neut_species.upper[d] = glua_tbl_iget_number(L, d + 1, 0.0);
-    }
-  }
-
-  with_lua_tbl_tbl(L, "diagnostics")
-  {
-    int num_diag_moments = glua_objlen(L);
-
-    for (int i = 0; i < num_diag_moments; i++) {
-      gk_neut_species.diag_moments[i] = glua_tbl_iget_integer(L, i + 1, 0);
-    }
-
-    gk_neut_species.num_diag_moments = num_diag_moments;
-  }
-  gk_neut_species.time_rate_diagnostics = glua_tbl_get_bool(L, "timeRateDiagnostics", false);
-
-  with_lua_tbl_tbl(L, "balanceDiags")
-  {
-    int count = glua_objlen(L);
-    if (count > GKYL_GK_BALANCE_COUNT) {
-      return luaL_error(L, "Too many neutral balance diagnostics.");
-    }
-    gk_neut_species.num_balance_diags = count;
-    for (int d = 0; d < count; d++) {
-      gk_neut_species.balance_diags[d] = glua_tbl_iget_integer(L, d + 1, 0);
-    }
-  }
-
-  with_lua_tbl_tbl(L, "bcs")
-  {
-    int num_bcs = glua_objlen(L);
-    for (int i = 0; i < num_bcs; i++) {
-      gk_neut_species.bcs[i].dir = glua_tbl_get_integer(L, "dir", 0);
-      gk_neut_species.bcs[i].edge = glua_tbl_get_integer(L, "edge", 0);
-      gk_neut_species.bcs[i].type = glua_tbl_get_integer(L, "type", 0);
-      with_lua_tbl_tbl(L, "value")
-      {
-        int num_vals = glua_objlen(L);
-        for (int k = 0; k < num_vals; k++) {
-          gk_neut_species.bcs[i].value[k] = glua_tbl_iget_number(L, k + 1, 0.0);
-          ;
-        }
-      }
-    }
-  }
-
-  enum gkyl_projection_id proj_id = GKYL_PROJ_FUNC;
-
-  bool has_density_init_func = false;
-  int density_init_func_ref = LUA_NOREF;
-
-  bool has_Udrift_init_func = false;
-  int Udrift_init_func_ref = LUA_NOREF;
-
-  bool has_temp_init_func = false;
-  int temp_init_func_ref = LUA_NOREF;
-
-  with_lua_tbl_tbl(L, "projection")
-  {
-    proj_id = glua_tbl_get_integer(L, "projectionID", 0);
-
-    if (glua_tbl_get_func(L, "densityInit")) {
-      density_init_func_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-      has_density_init_func = true;
-    }
-
-    if (glua_tbl_get_func(L, "driftVelocityInit")) {
-      Udrift_init_func_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-      has_Udrift_init_func = true;
-    }
-
-    if (glua_tbl_get_func(L, "temperatureInit")) {
-      temp_init_func_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-      has_temp_init_func = true;
-    }
-  }
-
-  struct gyrokinetic_neutral_species_lw *gkns_lw = lua_newuserdata(L, sizeof(*gkns_lw));
-  gkns_lw->magic = GYROKINETIC_NEUTRAL_SPECIES_DEFAULT;
-  gkns_lw->gk_neut_species = gk_neut_species;
-
-  gkns_lw->proj_id = proj_id;
-
-  gkns_lw->has_density_init_func = has_density_init_func;
-  gkns_lw->density_init_func_ref = (struct lua_func_ctx){
-    .func_ref = density_init_func_ref,
-    .ndim = 0, // This will be set later.
-    .nret = 1,
-    .L = L,
-  };
-
-  gkns_lw->has_Udrift_init_func = has_Udrift_init_func;
-  gkns_lw->Udrift_init_func_ref = (struct lua_func_ctx){
-    .func_ref = Udrift_init_func_ref,
-    .ndim = 0, // This will be set later.
-    .nret = 3,
-    .L = L,
-  };
-
-  gkns_lw->has_temp_init_func = has_temp_init_func;
-  gkns_lw->temp_init_func_ref = (struct lua_func_ctx){
-    .func_ref = temp_init_func_ref,
-    .ndim = 0, // This will be set later.
-    .nret = 1,
-    .L = L,
-  };
-
-  // Set metatable.
-  luaL_getmetatable(L, GYROKINETIC_NEUTRAL_SPECIES_METATABLE_NM);
-  lua_setmetatable(L, -2);
-
-  return 1;
-}
-
-// Species constructor.
-static struct luaL_Reg gk_neutral_species_ctor[] = {
-  {"new", gyrokinetic_neutral_species_lw_new},
-  {0, 0}
-};
-
 /* ************* */
 /* Field methods */
 /* ************* */
@@ -1265,9 +1111,9 @@ struct gyrokinetic_app_lw {
   struct lua_func_ctx
     density_init_func_ctx[GKYL_MAX_SPECIES]; // Context for density initialization function.
 
-  bool has_Upar_init_func[GKYL_MAX_SPECIES]; // Is there a parallel velocity initialization function?
+  bool has_Udrift_init_func[GKYL_MAX_SPECIES]; // Is there a drift velocity initialization function?
   struct lua_func_ctx
-    Upar_init_func_ctx[GKYL_MAX_SPECIES]; // Context for parallel velocity initialziation function.
+    Udrift_init_func_ctx[GKYL_MAX_SPECIES]; // Context for drift velocity initialziation function.
 
   bool has_temp_init_func[GKYL_MAX_SPECIES]; // Is there a temperature initialization function?
   struct lua_func_ctx
@@ -1332,12 +1178,11 @@ struct gyrokinetic_app_lw {
   struct lua_func_ctx source_density_init_func_ctx
     [GKYL_MAX_SPECIES][GKYL_MAX_PROJ]; // Context for density initialization function in source.
 
-  bool source_has_Upar_init_func
+  bool source_has_Udrift_init_func
+    [GKYL_MAX_SPECIES][GKYL_MAX_PROJ]; // Is there a drift velocity initialization function in source?
+  struct lua_func_ctx source_Udrift_init_func_ctx
     [GKYL_MAX_SPECIES]
-    [GKYL_MAX_PROJ]; // Is there a parallel velocity initialization function in source?
-  struct lua_func_ctx source_Upar_init_func_ctx
-    [GKYL_MAX_SPECIES]
-    [GKYL_MAX_PROJ]; // Context for parallel velocity initialization function in source.
+    [GKYL_MAX_PROJ]; // Context for drift velocity initialization function in source.
 
   bool source_has_temp_init_func
     [GKYL_MAX_SPECIES][GKYL_MAX_PROJ]; // Is there a temperature initialization function in source?
@@ -1416,23 +1261,6 @@ struct gyrokinetic_app_lw {
   double neut_react_elc_mass[GKYL_MAX_SPECIES]
                             [GKYL_MAX_REACT]; // Mass of electron species in the neutral reaction.
 
-  enum gkyl_projection_id neut_proj_id[GKYL_MAX_SPECIES]; // Neutral projection type.
-
-  bool neut_has_density_init_func
-    [GKYL_MAX_SPECIES]; // Is there a neutral density initialization function?
-  struct lua_func_ctx neut_density_init_func_ctx
-    [GKYL_MAX_SPECIES]; // Context for neutral density initialization function.
-
-  bool neut_has_Udrift_init_func
-    [GKYL_MAX_SPECIES]; // Is there a neutral drift velocity initialization function?
-  struct lua_func_ctx neut_Udrift_init_func_ctx
-    [GKYL_MAX_SPECIES]; // Context for neutral drift velocity initialziation function.
-
-  bool neut_has_temp_init_func
-    [GKYL_MAX_SPECIES]; // Is there a neutral temperature initialization function?
-  struct lua_func_ctx neut_temp_init_func_ctx
-    [GKYL_MAX_SPECIES]; // Context for neutral temperature initialization function.
-
   double t_start, t_end; // Start and end times of simulation.
   int num_frames; // Number of data frames to write.
   int field_energy_calcs; // Number of times to calculate field energy.
@@ -1457,6 +1285,21 @@ get_species_inp(lua_State *L, int cdim, struct gyrokinetic_species_lw *species[G
       struct gyrokinetic_species_lw *gks = lua_touserdata(L, TVAL);
 
       if (gks->magic == GYROKINETIC_SPECIES_DEFAULT) {
+        if (curr == GKYL_MAX_SPECIES) {
+          return luaL_error(L, "Total species count exceeds GKYL_MAX_SPECIES.");
+        }
+        if (lua_type(L, TKEY) != LUA_TSTRING ||
+            lua_objlen(L, TKEY) >= sizeof gks->gk_species.name) {
+          return luaL_error(
+            L, "Species need a string name shorter than %d characters.",
+            (int)sizeof gks->gk_species.name
+          );
+        }
+        for (int i = 0; i < curr; ++i) {
+          if (species[i] == gks) {
+            return luaL_error(L, "Each species needs its own Species object.");
+          }
+        }
         if (gks->has_init_func) {
           gks->init_func_ref.ndim = cdim + gks->vdim;
         }
@@ -1465,8 +1308,8 @@ get_species_inp(lua_State *L, int cdim, struct gyrokinetic_species_lw *species[G
           gks->density_init_func_ref.ndim = cdim;
         }
 
-        if (gks->has_Upar_init_func) {
-          gks->Upar_init_func_ref.ndim = cdim;
+        if (gks->has_Udrift_init_func) {
+          gks->Udrift_init_func_ref.ndim = cdim;
         }
 
         if (gks->has_temp_init_func) {
@@ -1494,8 +1337,8 @@ get_species_inp(lua_State *L, int cdim, struct gyrokinetic_species_lw *species[G
             gks->source_density_init_func_ref[i].ndim = cdim;
           }
 
-          if (gks->source_has_Upar_init_func[i]) {
-            gks->source_Upar_init_func_ref[i].ndim = cdim;
+          if (gks->source_has_Udrift_init_func[i]) {
+            gks->source_Udrift_init_func_ref[i].ndim = cdim;
           }
 
           if (gks->source_has_temp_init_func[i]) {
@@ -1523,58 +1366,6 @@ species_compare_func(const void *a, const void *b)
   const struct gyrokinetic_species_lw *const *spa = a;
   const struct gyrokinetic_species_lw *const *spb = b;
   return strcmp((*spa)->gk_species.name, (*spb)->gk_species.name);
-}
-
-// Gets all neutral species objects from the App table, which must on top of
-// the stack. The number of neutral species is returned and the appropriate
-// pointers set in the neutral species pointer array.
-static int
-get_neutral_species_inp(
-  lua_State *L, int cdim, struct gyrokinetic_neutral_species_lw *neut_species[GKYL_MAX_SPECIES]
-)
-{
-  enum { TKEY = -2, TVAL = -1 };
-
-  int curr = 0;
-  lua_pushnil(L); // Initial key is nil.
-  while (lua_next(L, TKEY) != 0) {
-    // Key at TKEY and value at TVAL.
-    if (lua_type(L, TVAL) == LUA_TUSERDATA) {
-      struct gyrokinetic_neutral_species_lw *gkns = lua_touserdata(L, TVAL);
-
-      if (gkns->magic == GYROKINETIC_NEUTRAL_SPECIES_DEFAULT) {
-        if (gkns->has_density_init_func) {
-          gkns->density_init_func_ref.ndim = cdim;
-        }
-
-        if (gkns->has_Udrift_init_func) {
-          gkns->Udrift_init_func_ref.ndim = cdim;
-        }
-
-        if (gkns->has_temp_init_func) {
-          gkns->temp_init_func_ref.ndim = cdim;
-        }
-
-        if (lua_type(L, TKEY) == LUA_TSTRING) {
-          const char *key = lua_tolstring(L, TKEY, 0);
-          strcpy(gkns->gk_neut_species.name, key);
-        }
-        neut_species[curr++] = gkns;
-      }
-    }
-    lua_pop(L, 1);
-  }
-
-  return curr;
-}
-
-// Comparison method to sort neutral species array by neutral species name.
-static int
-neutral_species_compare_func(const void *a, const void *b)
-{
-  const struct gyrokinetic_neutral_species_lw *const *spa = a;
-  const struct gyrokinetic_neutral_species_lw *const *spb = b;
-  return strcmp((*spa)->gk_neut_species.name, (*spb)->gk_neut_species.name);
 }
 
 static struct gkyl_tool_args *
@@ -1748,6 +1539,28 @@ static int
 gk_app_new(lua_State *L)
 {
   struct gkyl_gyrokinetic_time_integ time_stepping = gk_time_stepping_from_lua(L);
+  struct gkyl_gk gk = {.time_stepping = time_stepping}; // Input table for app.
+
+  int cdim = 0;
+  with_lua_tbl_tbl(L, "cells")
+  {
+    gk.cdim = cdim = glua_objlen(L);
+
+    for (int d = 0; d < cdim; d++) {
+      gk.cells[d] = glua_tbl_iget_integer(L, d + 1, 0);
+    }
+  }
+
+  struct gyrokinetic_species_lw *species[GKYL_MAX_SPECIES];
+
+  // Set all species input.
+  gk.num_species = get_species_inp(L, cdim, species);
+
+  // need to sort the species[] array by name of the species before
+  // proceeding as there is no way to ensure that all cores loop over
+  // Lua tables in the same order
+  qsort(species, gk.num_species, sizeof(struct gyrokinetic_species_lw *), species_compare_func);
+
   struct gyrokinetic_app_lw *app_lw = gkyl_malloc(sizeof(*app_lw));
 
   // The output prefix to use is stored in the global
@@ -1771,19 +1584,7 @@ gk_app_new(lua_State *L)
   app_lw->dt_failure_tol = glua_tbl_get_number(L, "dtFailureTol", 1.0e-4);
   app_lw->num_failures_max = glua_tbl_get_integer(L, "numFailuresMax", 20);
 
-  struct gkyl_gk gk = {.time_stepping = time_stepping}; // Input table for app.
-
   strcpy(gk.name, sim_name);
-
-  int cdim = 0;
-  with_lua_tbl_tbl(L, "cells")
-  {
-    gk.cdim = cdim = glua_objlen(L);
-
-    for (int d = 0; d < cdim; d++) {
-      gk.cells[d] = glua_tbl_iget_integer(L, d + 1, 0);
-    }
-  }
 
   int cuts[GKYL_MAX_DIM];
   for (int d = 0; d < cdim; d++) {
@@ -1929,16 +1730,6 @@ gk_app_new(lua_State *L)
     }
   }
 
-  struct gyrokinetic_species_lw *species[GKYL_MAX_SPECIES];
-
-  // Set all species input.
-  gk.num_species = get_species_inp(L, cdim, species);
-
-  // need to sort the species[] array by name of the species before
-  // proceeding as there is no way to ensure that all cores loop over
-  // Lua tables in the same order
-  qsort(species, gk.num_species, sizeof(struct gyrokinetic_species_lw *), species_compare_func);
-
   for (int s = 0; s < gk.num_species; s++) {
     gk.species[s] = species[s]->gk_species;
     gk.species[s].vdim = species[s]->vdim;
@@ -1954,8 +1745,8 @@ gk_app_new(lua_State *L)
     app_lw->has_density_init_func[s] = species[s]->has_density_init_func;
     app_lw->density_init_func_ctx[s] = species[s]->density_init_func_ref;
 
-    app_lw->has_Upar_init_func[s] = species[s]->has_Upar_init_func;
-    app_lw->Upar_init_func_ctx[s] = species[s]->Upar_init_func_ref;
+    app_lw->has_Udrift_init_func[s] = species[s]->has_Udrift_init_func;
+    app_lw->Udrift_init_func_ctx[s] = species[s]->Udrift_init_func_ref;
 
     app_lw->has_temp_init_func[s] = species[s]->has_temp_init_func;
     app_lw->temp_init_func_ctx[s] = species[s]->temp_init_func_ref;
@@ -1985,9 +1776,14 @@ gk_app_new(lua_State *L)
       gk.species[s].projection.ctx_density = &app_lw->density_init_func_ctx[s];
     }
 
-    if (species[s]->has_Upar_init_func) {
-      gk.species[s].projection.upar = gkyl_lw_eval_cb;
-      gk.species[s].projection.ctx_upar = &app_lw->Upar_init_func_ctx[s];
+    if (species[s]->has_Udrift_init_func) {
+      if (gk.species[s].charge == 0.0) {
+        gk.species[s].projection.udrift = gkyl_lw_eval_cb;
+        gk.species[s].projection.ctx_udrift = &app_lw->Udrift_init_func_ctx[s];
+      } else {
+        gk.species[s].projection.upar = gkyl_lw_eval_cb;
+        gk.species[s].projection.ctx_upar = &app_lw->Udrift_init_func_ctx[s];
+      }
     }
 
     if (species[s]->has_temp_init_func) {
@@ -2066,8 +1862,8 @@ gk_app_new(lua_State *L)
       app_lw->source_has_density_init_func[s][i] = species[s]->source_has_density_init_func[i];
       app_lw->source_density_init_func_ctx[s][i] = species[s]->source_density_init_func_ref[i];
 
-      app_lw->source_has_Upar_init_func[s][i] = species[s]->source_has_Upar_init_func[i];
-      app_lw->source_Upar_init_func_ctx[s][i] = species[s]->source_Upar_init_func_ref[i];
+      app_lw->source_has_Udrift_init_func[s][i] = species[s]->source_has_Udrift_init_func[i];
+      app_lw->source_Udrift_init_func_ctx[s][i] = species[s]->source_Udrift_init_func_ref[i];
 
       app_lw->source_has_temp_init_func[s][i] = species[s]->source_has_temp_init_func[i];
       app_lw->source_temp_init_func_ctx[s][i] = species[s]->source_temp_init_func_ref[i];
@@ -2090,9 +1886,15 @@ gk_app_new(lua_State *L)
           &app_lw->source_density_init_func_ctx[s][i];
       }
 
-      if (species[s]->source_has_Upar_init_func[i]) {
-        gk.species[s].source.projection[i].upar = gkyl_lw_eval_cb;
-        gk.species[s].source.projection[i].ctx_upar = &app_lw->source_Upar_init_func_ctx[s][i];
+      if (species[s]->source_has_Udrift_init_func[i]) {
+        if (gk.species[s].charge == 0.0) {
+          gk.species[s].source.projection[i].udrift = gkyl_lw_eval_cb;
+          gk.species[s].source.projection[i].ctx_udrift =
+            &app_lw->source_Udrift_init_func_ctx[s][i];
+        } else {
+          gk.species[s].source.projection[i].upar = gkyl_lw_eval_cb;
+          gk.species[s].source.projection[i].ctx_upar = &app_lw->source_Udrift_init_func_ctx[s][i];
+        }
       }
 
       if (species[s]->source_has_temp_init_func[i]) {
@@ -2197,51 +1999,6 @@ gk_app_new(lua_State *L)
       gk.species[s].react_neut.react_type[i].charge_state = app_lw->neut_react_charge_state[s][i];
       gk.species[s].react_neut.react_type[i].ion_mass = app_lw->neut_react_ion_mass[s][i];
       gk.species[s].react_neut.react_type[i].elc_mass = app_lw->neut_react_elc_mass[s][i];
-    }
-  }
-
-  struct gyrokinetic_neutral_species_lw *neut_species[GKYL_MAX_SPECIES];
-
-  // Set all neutral species input.
-  gk.num_neut_species = get_neutral_species_inp(L, cdim, neut_species);
-
-  // need to sort the neut_species[] array by name of the neutral species before
-  // proceeding as there is no way to ensure that all cores loop over
-  // Lua tables in the same order
-  qsort(
-    neut_species, gk.num_neut_species, sizeof(struct gyrokinetic_neutral_species_lw *),
-    neutral_species_compare_func
-  );
-
-  for (int s = 0; s < gk.num_neut_species; s++) {
-    gk.neut_species[s] = neut_species[s]->gk_neut_species;
-
-    app_lw->neut_proj_id[s] = neut_species[s]->proj_id;
-
-    app_lw->neut_has_density_init_func[s] = neut_species[s]->has_density_init_func;
-    app_lw->neut_density_init_func_ctx[s] = neut_species[s]->density_init_func_ref;
-
-    app_lw->neut_has_Udrift_init_func[s] = neut_species[s]->has_Udrift_init_func;
-    app_lw->neut_Udrift_init_func_ctx[s] = neut_species[s]->Udrift_init_func_ref;
-
-    app_lw->neut_has_temp_init_func[s] = neut_species[s]->has_temp_init_func;
-    app_lw->neut_temp_init_func_ctx[s] = neut_species[s]->temp_init_func_ref;
-
-    gk.neut_species[s].projection.proj_id = app_lw->neut_proj_id[s];
-
-    if (neut_species[s]->has_density_init_func) {
-      gk.neut_species[s].projection.density = gkyl_lw_eval_cb;
-      gk.neut_species[s].projection.ctx_density = &app_lw->neut_density_init_func_ctx[s];
-    }
-
-    if (neut_species[s]->has_Udrift_init_func) {
-      gk.neut_species[s].projection.udrift = gkyl_lw_eval_cb;
-      gk.neut_species[s].projection.ctx_udrift = &app_lw->neut_Udrift_init_func_ctx[s];
-    }
-
-    if (neut_species[s]->has_temp_init_func) {
-      gk.neut_species[s].projection.temp = gkyl_lw_eval_cb;
-      gk.neut_species[s].projection.ctx_temp = &app_lw->neut_temp_init_func_ctx[s];
     }
   }
 
@@ -2810,7 +2567,7 @@ gk_app_run(lua_State *L)
     app, stdout, "Number of write calls for configuration space fields %ld\n", stat.n_diag_io
   );
   // Neutral species counters.
-  if (app->num_neut_species > 0) {
+  if (app->num_species_neut > 0) {
     gkyl_gyrokinetic_app_cout(
       app, stdout, "Number of neutral species CFL reduction calls %ld\n",
       stat.n_neut_species_omega_cfl
@@ -2920,12 +2677,6 @@ app_openlibs(lua_State *L)
   do {
     luaL_newmetatable(L, GYROKINETIC_SPECIES_METATABLE_NM);
     luaL_register(L, "G0.Gyrokinetic.Species", gk_species_ctor);
-  } while (0);
-
-  // Register Neutral Species input struct.
-  do {
-    luaL_newmetatable(L, GYROKINETIC_NEUTRAL_SPECIES_METATABLE_NM);
-    luaL_register(L, "G0.Gyrokinetic.NeutralSpecies", gk_neutral_species_ctor);
   } while (0);
 
   // Register Field input struct.

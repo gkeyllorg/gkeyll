@@ -84,7 +84,8 @@ gk_field_fem_new_1x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
   double polarization_bmag = gkf->info.polarization_bmag ? gkf->info.polarization_bmag :
                                                            app->bmag_ref;
   // Linearized polarization density
-  for (int i = 0; i < app->num_species; ++i) {
+  for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
+    int i = app->species_idx_char[i_char];
     struct gk_species *gks = &app->species[i];
     polarization_weight +=
       gks->info.polarization_density * gks->info.mass / pow(polarization_bmag, 2);
@@ -112,7 +113,8 @@ gk_field_fem_new_1x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
   // Create operator needed for FLR effects.
   gkf->use_flr = false;
   gkf->invert_flr = gk_field_invert_flr_none;
-  for (int i = 0; i < app->num_species; ++i) {
+  for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
+    int i = app->species_idx_char[i_char];
     struct gk_species *gks = &app->species[i];
     if (gks->info.flr.type) {
       gkf->use_flr = gkf->use_flr || gks->info.flr.type;

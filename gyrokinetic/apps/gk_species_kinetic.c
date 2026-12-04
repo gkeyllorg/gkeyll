@@ -107,21 +107,6 @@ gk_species_kinetic_rhs_cfl(
 }
 
 static void
-gk_species_kinetic_rhs_dynamic(
-  gkyl_gyrokinetic_app *app, struct gk_species *species,
-  const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods, double dt,
-  struct gkyl_array *cflrate
-)
-{
-  int idx = species - app->species;
-  gkyl_array_clear(args->fout[idx], 0.0);
-  gk_stepped_moms_clear(&species->step_moms, args->smom_out[idx], 0.0);
-  for (int i = 0; i < species->num_rhs_ops; ++i) {
-    gk_rhs_operator_advance(app, species->rhs_ops[i], args, methods, dt, cflrate);
-  }
-}
-
-static void
 gk_species_kinetic_apply_bc_dynamic(
   gkyl_gyrokinetic_app *app, struct gk_species *species, double tm, struct gkyl_array *f
 )
@@ -637,7 +622,7 @@ gk_species_kinetic_init_dynamic(
 
   // Set function pointers.
   gks->rhs_cfl_func = gk_species_kinetic_rhs_cfl;
-  gks->rhs_func = gk_species_kinetic_rhs_dynamic;
+  gks->rhs_func = gk_species_rhs_dynamic;
   gks->bc_func = gk_species_kinetic_apply_bc_dynamic;
   gks->release_func = gk_species_kinetic_release_dynamic;
   gks->step_f_func = gk_species_step_f_dynamic;
@@ -942,10 +927,10 @@ gk_species_kinetic_do_I_recycle(struct gkyl_gyrokinetic_app *app, struct gk_spec
   // Check whether one of the neutral species has recycling BCs that depend on
   // this gyrokinetic species.
   bool recycling_bcs = false;
-  int neuts = app->num_neut_species;
-  for (int i = 0; i < neuts; ++i) {
+  for (int n = 0; n < app->num_species_neut; ++n) {
+    int i = app->species_idx_neut[n];
     for (int k = 0; k < 2 * app->cdim; k++) {
-      const struct gkyl_gyrokinetic_bc *bc = &app->neut_species[i].info.bcs[k];
+      const struct gkyl_gyrokinetic_bc *bc = &app->species[i].info.bcs[k];
       if (bc->type == GKYL_BC_GK_SPECIES_RECYCLE) {
         for (int j = 0; j < bc->emission.num_species; j++) {
           recycling_bcs = recycling_bcs || 0 == strcmp(gks->info.name, bc->emission.in_species[j]);
@@ -962,9 +947,9 @@ gk_species_kinetic_do_I_recycle_react_scale(struct gkyl_gyrokinetic_app *app, st
   // Check whether one of the neutral species has a recycle_react_scale
   // operation thats depend on this gyrokinetic species.
   bool has_sca = false;
-  int neuts = app->num_neut_species;
-  for (int i = 0; i < neuts; ++i) {
-    struct gk_neut_species *gkns = &app->neut_species[i];
+  for (int n = 0; n < app->num_species_neut; ++n) {
+    int i = app->species_idx_neut[n];
+    struct gk_species *gkns = &app->species[i];
     struct gkyl_gyrokinetic_scaling_inp *sca_inp = &gkns->info.scaling;
     if ((sca_inp->num_boundaries > 0) &&
         (0 == strcmp(gks->info.name, sca_inp->impacting_ion_name))) {
@@ -981,7 +966,8 @@ gk_species_kinetic_do_I_adapt_src(struct gkyl_gyrokinetic_app *app, struct gk_sp
   // Check whether one of the species adapts its source depending on
   // this gyrokinetic species.
   bool adapt_src = false;
-  for (int i = 0; i < app->num_species; ++i) {
+  for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
+    int i = app->species_idx_char[i_char];
     struct gkyl_gyrokinetic_source *source = &app->species[i].info.source;
     if (source->num_adapt_sources > 0) {
       for (int j = 0; j < source->num_adapt_sources; j++) {

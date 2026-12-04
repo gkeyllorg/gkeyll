@@ -13,7 +13,8 @@ gk_field_flr_new(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
   gkf->invert_flr = gk_field_invert_flr;
 
   double flr_weight = 0.0;
-  for (int i = 0; i < app->num_species; ++i) {
+  for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
+    int i = app->species_idx_char[i_char];
     struct gk_species *gks = &app->species[i];
     double gyroradius_bmag = gks->info.flr.bmag ? gks->info.flr.bmag : app->bmag_ref;
     flr_weight +=
