@@ -48,6 +48,7 @@ gk_species_fluid_release_dynamic(const gkyl_gyrokinetic_app *app, const struct g
   gkyl_array_release(gks->f1);
   gkyl_array_release(gks->fnew);
   gk_species_release_integrated_mom(app, gks);
+  gk_species_balance_release(app, &gks->gksbal);
 }
 
 // Initialize time stepping and diagnostics for a non-static fluid species.
@@ -58,6 +59,7 @@ gk_species_fluid_init_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks)
   gks->fnew = mkarr(app->use_gpu, gks->f->ncomp, gks->f->size);
 
   gk_species_init_integrated_mom(app, gks);
+  gk_species_balance_init(app, &gks->gksbal);
 
   gks->rhs_func = gk_species_fluid_rhs_dynamic;
   gks->rhs_implicit_func = gk_species_fluid_rhs_implicit_dynamic;
@@ -73,7 +75,8 @@ gk_species_fluid_init_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks)
   gks->write_integrated_mom_func = gk_species_write_integrated_mom_dynamic;
   gks->calc_L2norm_func = gk_species_calc_L2norm_static;
   gks->write_L2norm_func = gk_species_write_L2norm_static;
-  gks->calc_int_mom_dt_func = gk_species_calc_int_mom_dt_disabled;
+  gks->calc_integ_mom_dt_func = gks->time_rate_diags ? gk_species_calc_integ_mom_dt_enabled :
+                                                       gk_species_calc_integ_mom_dt_disabled;
 }
 
 static void
@@ -96,6 +99,7 @@ gk_species_fluid_release(const gkyl_gyrokinetic_app *app, const struct gk_specie
   gk_species_scaling_release(app, &gks->sca);
   gk_species_lbo_release(app, &gks->lbo);
   gk_species_bgk_release(app, &gks->bgk);
+  gk_stepped_moms_release_view(&gks->step_moms);
 
   gkyl_array_release(gks->m0_gyroavg);
   gkyl_array_release(gks->gyro_phi);
@@ -121,7 +125,7 @@ gk_species_fluid_init(struct gkyl_gk *inp, gkyl_gyrokinetic_app *app, struct gk_
       gks->info.positivity.quasineutrality_rescale || gks->info.damping.type ||
       gks->info.anomalous_diffusion.anomalous_diff_id ||
       gks->info.time_rate_multiplier.num_multipliers || gks->info.scale_with_polarization ||
-      gks->info.time_rate_diagnostics || gks->info.write_omega_cfl || gks->info.mapc2p.mapping ||
+      gks->info.write_omega_cfl || gks->info.mapc2p.mapping ||
       gks->info.boundary_flux_diagnostics.num_diag_moments ||
       gks->info.boundary_flux_diagnostics.num_integrated_diag_moments) {
     gkyl_exit("Fluid gyrokinetic species: requested kinetic-only operator or diagnostic.");
@@ -193,8 +197,10 @@ gk_species_fluid_init(struct gkyl_gk *inp, gkyl_gyrokinetic_app *app, struct gk_
   gk_species_init_io(app, gks);
 
   // Allocate moment operators to compute M0 and Maxwellian moments.
-  gk_species_moment_init(app, gks, &gks->m0, GKYL_F_MOMENT_M0, false);
-  gk_species_moment_init(app, gks, &gks->lte.moms, GKYL_F_MOMENT_MAXWELLIAN, false);
+  gk_species_moment_init(app, gks, &gks->m0, GKYL_F_MOMENT_M0, GKYL_F_MOMENT_WEIGHT_NONE, false);
+  gk_species_moment_init(
+    app, gks, &gks->lte.moms, GKYL_F_MOMENT_MAXWELLIAN, GKYL_F_MOMENT_WEIGHT_NONE, false
+  );
 
   gks->m0_gyroavg = gkyl_array_acquire(gks->m0.marr);
   gks->gyro_phi = gkyl_array_acquire(app->field->phi_smooth);
@@ -202,7 +208,9 @@ gk_species_fluid_init(struct gkyl_gk *inp, gkyl_gyrokinetic_app *app, struct gk_
 
   gks->moms = gkyl_malloc(sizeof(struct gk_species_moment) * gks->info.num_diag_moments);
   for (int m = 0; m < gks->info.num_diag_moments; ++m) {
-    gk_species_moment_init(app, gks, &gks->moms[m], gks->info.diag_moments[m], false);
+    gk_species_moment_init(
+      app, gks, &gks->moms[m], gks->info.diag_moments[m], GKYL_F_MOMENT_WEIGHT_NONE, false
+    );
   }
 
   if (gks->info.init_from_file.type == GKYL_IC_IMPORT_NONE) {
@@ -225,8 +233,13 @@ gk_species_fluid_init(struct gkyl_gk *inp, gkyl_gyrokinetic_app *app, struct gk_
   // Disable time-rate multipliers.
   gk_species_fdot_multiplier_init(app, gks, &gks->fdot_mult);
 
+  // No arrays stepped along with f.
+  gks->step_moms = (struct gk_stepped_moms){};
+
   // Disable the BGK source.
   gk_species_source_bgk_init(app, gks, &gks->bgk_src);
+  gks->bgk_src.step_moms_idx =
+    gk_stepped_moms_append_refs(&gks->step_moms, &gks->bgk_src.step_moms);
 
   // Disable positivity correction.
   gk_species_positivity_init(app, gks, &gks->positivity);
@@ -237,10 +250,11 @@ gk_species_fluid_init(struct gkyl_gk *inp, gkyl_gyrokinetic_app *app, struct gk_
   // Disable reactions with neutral species.
   gk_species_react_init(app, gks, gks->info.react_neut, &gks->react_neut, false);
 
-  // Disable boundary-flux calculations.
-  gk_species_bflux_init(
-    app, gks, &gks->bflux, GK_SPECIES_BFLUX_NONE, (struct gkyl_phase_diagnostics_inp){}
-  );
+  // Collect balance diagnostics; fluid species have no boundary transport.
+  enum gkyl_species_bflux_type bflux_type = GK_SPECIES_BFLUX_NONE;
+  struct gkyl_phase_diagnostics_inp add_bflux_moms_inp = {};
+  gk_species_balance_pre_init(app, gks, &gks->gksbal, &bflux_type, &add_bflux_moms_inp);
+  gk_species_bflux_init(app, gks, &gks->bflux, bflux_type, add_bflux_moms_inp);
 
   // Set up density scaling.
   gk_species_scaling_init(app, gks, &gks->sca);

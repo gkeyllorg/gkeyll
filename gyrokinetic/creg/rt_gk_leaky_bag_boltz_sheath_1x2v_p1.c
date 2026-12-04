@@ -84,7 +84,7 @@ create_ctx(void)
   double t_end = 3.; // Final simulation time.
   int num_frames = 1; // Number of output frames.
   double write_phase_freq =
-    0.2; // Frequency of writing phase-space diagnostics (as a fraction of num_frames).
+    1.0; // Frequency of writing phase-space diagnostics (as a fraction of num_frames).
   int int_diag_calc_num = num_frames * 100;
   double dt_failure_tol = 1.0e-4; // Minimum allowable fraction of initial time-step.
   int num_failures_max = 20; // Maximum allowable number of consecutive small time-steps.
@@ -119,9 +119,11 @@ create_ctx(void)
   return ctx;
 }
 
-void
+static int
 compareToAnalytics(const struct gkyl_gk *app_inp, void *ctx)
 {
+  // Check the initial sheath potential against the Maxwellian flux balance.
+  // Return 1 if the comparison passes, 0 otherwise.
   struct boundary_ctx *app = ctx;
   char filename[256];
   sprintf(filename, "%s-field_0.gkyl", app_inp->name);
@@ -134,8 +136,8 @@ compareToAnalytics(const struct gkyl_gk *app_inp, void *ctx)
   double sheath_val = field_comp[0] / sqrt(2.) - field_comp[1] * sqrt(3. / 2.);
 
   double analytical_sheath =
-    app_inp->field.electron_temp / app_inp->field.electron_charge *
-    log(2 * sqrt(app_inp->field.electron_temp / app_inp->field.electron_mass) / (app->vti));
+    -app_inp->field.electron_temp / app_inp->field.electron_charge *
+    log(sqrt(app_inp->field.electron_temp / app_inp->field.electron_mass) / (app->vti));
 
   int check = gkyl_compare_double(sheath_val, analytical_sheath, 1e-3);
   if (check != 1) {
@@ -148,6 +150,7 @@ compareToAnalytics(const struct gkyl_gk *app_inp, void *ctx)
     printf("Sheath value and analytical sheath value match!\n");
   }
   gkyl_array_release(field);
+  return check;
 }
 
 void
@@ -244,8 +247,10 @@ main(int argc, char **argv)
     .collisionless = {.type = GKYL_GK_COLLISIONLESS_ES},
 
     .bcs =
-      {{.dir = 0, .edge = GKYL_LOWER_EDGE, .type = GKYL_BC_GK_SPECIES_ABSORB},
-       {.dir = 0, .edge = GKYL_UPPER_EDGE, .type = GKYL_BC_GK_SPECIES_ABSORB}},
+      {
+        {.dir = 0, .edge = GKYL_LOWER_EDGE, .type = GKYL_BC_GK_SPECIES_ABSORB},
+        {.dir = 0, .edge = GKYL_UPPER_EDGE, .type = GKYL_BC_GK_SPECIES_ABSORB},
+      },
 
     .num_diag_moments = 6,
     .diag_moments =
@@ -254,6 +259,8 @@ main(int argc, char **argv)
     .num_integrated_diag_moments = 1,
     .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
     .time_rate_diagnostics = true,
+    .num_balance_diags = 2,
+    .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
 
     .boundary_flux_diagnostics =
       {.num_integrated_diag_moments = 1, .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN}},
@@ -261,7 +268,7 @@ main(int argc, char **argv)
 
   // field
   struct gkyl_gyrokinetic_field field = {
-    .gkfield_id = GKYL_GK_FIELD_BOLTZMANN,
+    .gkfield_id = GKYL_GK_FIELD_BOLTZMANN_AMBIPOLAR,
     .electron_mass = ctx.mass_ion,
     .electron_charge = -ctx.charge_ion,
     .electron_temp = ctx.Ti,
@@ -292,6 +299,9 @@ main(int argc, char **argv)
     .num_periodic_dir = 0,
     .periodic_dirs = {},
 
+    .diagnostics =
+      {.num_balance_diags = 2, .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY}},
+
     .num_species = 1,
     .species = {ion},
 
@@ -320,7 +330,7 @@ main(int argc, char **argv)
 
   gkyl_gyrokinetic_run_simulation(&run_inp);
 
-  compareToAnalytics(&app_inp, &ctx);
+  int check = compareToAnalytics(&app_inp, &ctx);
 
   gkyl_gyrokinetic_comms_release(comm);
 
@@ -330,5 +340,5 @@ main(int argc, char **argv)
   }
 #endif
 
-  return 0;
+  return check ? EXIT_SUCCESS : EXIT_FAILURE;
 }

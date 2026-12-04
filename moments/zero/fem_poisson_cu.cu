@@ -2,6 +2,9 @@
 
 extern "C" {
 #include <gkyl_alloc.h>
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+#include <gkyl_fem_assembly_priv.h>
+#endif
 #include <gkyl_alloc_flags_priv.h>
 #include <gkyl_fem_poisson.h>
 #include <gkyl_fem_poisson_priv.h>
@@ -209,6 +212,9 @@ fem_poisson_choose_kernels_cu(
 
 __global__ void
 gkyl_fem_poisson_set_rhs_kernel(
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  int color,
+#endif
   struct gkyl_array *epsilon, bool isvareps, const double *dx, double *rhs_global,
   struct gkyl_array *rhs_local, struct gkyl_range range, const double *bcvals,
   const struct gkyl_array *phibc, struct gkyl_fem_poisson_kernels *kers
@@ -228,6 +234,11 @@ gkyl_fem_poisson_set_rhs_kernel(
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
     gkyl_sub_range_inv_idx(&range, linc1, idx);
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+    if (!fem_assembly_in_color(&range, range.ndim, idx, color)) {
+      continue;
+    }
+#endif
 
     // convert back to a linear index on the super-range (with ghost cells)
     // linc will have jumps in it to jump over ghost cells
@@ -292,6 +303,9 @@ gkyl_fem_poisson_get_sol_kernel(
 
 __global__ void
 gkyl_fem_poisson_bias_src_kernel(
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  int color,
+#endif
   double *rhs_global, struct gkyl_rect_grid grid, struct gkyl_range range,
   struct gkyl_fem_poisson_kernels *kers, int num_bias_plane,
   struct gkyl_poisson_bias_plane *bias_planes
@@ -311,6 +325,11 @@ gkyl_fem_poisson_bias_src_kernel(
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
     gkyl_sub_range_inv_idx(&range, linc1, idx);
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+    if (!fem_assembly_in_color(&range, range.ndim, idx, color)) {
+      continue;
+    }
+#endif
 
     int keri = idx_to_inup_ker(range.ndim, num_cells, idx);
     for (size_t d = 0; d < range.ndim; d++) {
@@ -338,9 +357,19 @@ void
 gkyl_fem_poisson_bias_src_enabled_cu(gkyl_fem_poisson *up, struct gkyl_array *rhsin)
 {
   double *rhs_cu = gkyl_culinsolver_get_rhs_ptr(up->prob_cu, 0);
-  gkyl_fem_poisson_bias_src_kernel<<<rhsin->nblocks, rhsin->nthreads>>>(
-    rhs_cu, up->grid, *up->solve_range, up->kernels_cu, up->num_bias_plane, up->bias_planes
-  );
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  for (int color = 0; color < fem_assembly_num_colors(up->solve_range, up->solve_range->ndim);
+       color++) {
+#endif
+    gkyl_fem_poisson_bias_src_kernel<<<rhsin->nblocks, rhsin->nthreads>>>(
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+      color,
+#endif
+      rhs_cu, up->grid, *up->solve_range, up->kernels_cu, up->num_bias_plane, up->bias_planes
+    );
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  }
+#endif
 }
 
 void
@@ -351,13 +380,27 @@ gkyl_fem_poisson_set_rhs_cu(
   gkyl_culinsolver_clear_rhs(up->prob_cu, 0);
   double *rhs_cu = gkyl_culinsolver_get_rhs_ptr(up->prob_cu, 0);
   const struct gkyl_array *phibc_cu = phibc ? phibc->on_dev : NULL;
-  gkyl_fem_poisson_set_rhs_kernel<<<rhsin->nblocks, rhsin->nthreads>>>(
-    up->epsilon->on_dev, up->isvareps, up->dx_cu, rhs_cu, rhsin->on_dev, *up->solve_range,
-    up->bcvals_cu, phibc_cu, up->kernels_cu
-  );
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  for (int color = 0; color < fem_assembly_num_colors(up->solve_range, up->solve_range->ndim);
+       color++) {
+#endif
+    gkyl_fem_poisson_set_rhs_kernel<<<rhsin->nblocks, rhsin->nthreads>>>(
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+      color,
+#endif
+      up->epsilon->on_dev, up->isvareps, up->dx_cu, rhs_cu, rhsin->on_dev, *up->solve_range,
+      up->bcvals_cu, phibc_cu, up->kernels_cu
+    );
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  }
+#endif
 
   // Set the corresponding entries to the biasing potential.
   up->bias_plane_src(up, rhsin);
+
+  if (up->pin_gauge) {
+    gkyl_cu_memset(rhs_cu, 0, sizeof(double)); // gauge equation phi_0 = 0 (see the matrix assembly).
+  }
 }
 
 void
