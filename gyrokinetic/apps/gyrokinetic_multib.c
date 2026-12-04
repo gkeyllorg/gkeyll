@@ -359,6 +359,12 @@ singleb_app_new_solver(
     // Neutral species physics modules
     neut_species_inp.react_neut = nsp->react_neut;
 
+    neut_species_inp.time_rate_diagnostics = nsp->time_rate_diagnostics;
+    neut_species_inp.num_balance_diags = nsp->num_balance_diags;
+    for (int d = 0; d < nsp->num_balance_diags; d++) {
+      neut_species_inp.balance_diags[d] = nsp->balance_diags[d];
+    }
+
     // Neutral species diagnostics
     neut_species_inp.num_diag_moments = nsp->num_diag_moments;
     for (int n = 0; n < neut_species_inp.num_diag_moments; ++n) {
@@ -1572,6 +1578,18 @@ gkyl_gyrokinetic_multib_app_write_neut_species_integrated_mom(
 }
 
 void
+gkyl_gyrokinetic_multib_app_calc_neut_species_boundary_flux_integrated_mom(
+  gkyl_gyrokinetic_multib_app *app, int sidx, double tm
+)
+{
+  for (int b = 0; b < app->num_local_blocks; ++b) {
+    gkyl_gyrokinetic_app_calc_neut_species_boundary_flux_integrated_mom(
+      app->singleb_apps[b], sidx, tm
+    );
+  }
+}
+
+void
 gkyl_gyrokinetic_multib_app_calc_species_balance(
   gkyl_gyrokinetic_multib_app *app, int sidx, double tm, double dt
 )
@@ -1586,6 +1604,24 @@ gkyl_gyrokinetic_multib_app_write_species_balance(gkyl_gyrokinetic_multib_app *a
 {
   for (int b = 0; b < app->num_local_blocks; ++b) {
     gkyl_gyrokinetic_app_write_species_balance(app->singleb_apps[b], sidx);
+  }
+}
+
+void
+gkyl_gyrokinetic_multib_app_calc_neut_species_balance(
+  gkyl_gyrokinetic_multib_app *app, int sidx, double tm, double dt
+)
+{
+  for (int b = 0; b < app->num_local_blocks; b++) {
+    gkyl_gyrokinetic_app_calc_neut_species_balance(app->singleb_apps[b], sidx, tm, dt);
+  }
+}
+
+void
+gkyl_gyrokinetic_multib_app_write_neut_species_balance(gkyl_gyrokinetic_multib_app *app, int sidx)
+{
+  for (int b = 0; b < app->num_local_blocks; b++) {
+    gkyl_gyrokinetic_app_write_neut_species_balance(app->singleb_apps[b], sidx);
   }
 }
 
@@ -1612,6 +1648,16 @@ gkyl_gyrokinetic_multib_app_write_species_boundary_flux_integrated_mom(
 {
   for (int b = 0; b < app->num_local_blocks; ++b) {
     gkyl_gyrokinetic_app_write_species_boundary_flux_integrated_mom(app->singleb_apps[b], sidx);
+  }
+}
+
+void
+gkyl_gyrokinetic_multib_app_write_neut_species_boundary_flux_integrated_mom(
+  gkyl_gyrokinetic_multib_app *app, int sidx
+)
+{
+  for (int b = 0; b < app->num_local_blocks; ++b) {
+    gkyl_gyrokinetic_app_write_neut_species_boundary_flux_integrated_mom(app->singleb_apps[b], sidx);
   }
 }
 
@@ -1890,12 +1936,14 @@ gkyl_gyrokinetic_multib_app_calc_integrated_mom(
     gkyl_gyrokinetic_multib_app_calc_species_boundary_flux_integrated_mom(app, i, tm);
     gkyl_gyrokinetic_multib_app_calc_species_balance(app, i, tm, dt);
   }
-  gkyl_gyrokinetic_multib_app_calc_balance(app, tm, dt);
-
   for (int i = 0; i < app->num_neut_species; ++i) {
     gkyl_gyrokinetic_multib_app_calc_neut_species_integrated_mom(app, i, tm);
     gkyl_gyrokinetic_multib_app_calc_neut_species_source_integrated_mom(app, i, tm);
+    gkyl_gyrokinetic_multib_app_calc_neut_species_boundary_flux_integrated_mom(app, i, tm);
+    gkyl_gyrokinetic_multib_app_calc_neut_species_balance(app, i, tm, dt);
   }
+
+  gkyl_gyrokinetic_multib_app_calc_balance(app, tm, dt);
 
   gkyl_gyrokinetic_multib_app_calc_eirene_integrated_diagnostics(app, tm);
 }
@@ -1918,6 +1966,8 @@ gkyl_gyrokinetic_multib_app_write_integrated_mom(gkyl_gyrokinetic_multib_app *ap
     gkyl_gyrokinetic_multib_app_write_neut_species_integrated_mom(app, i);
     gkyl_gyrokinetic_multib_app_write_neut_species_source_integrated_mom(app, i);
     gkyl_gyrokinetic_multib_app_write_neut_species_lte_max_corr_status(app, i);
+    gkyl_gyrokinetic_multib_app_write_neut_species_boundary_flux_integrated_mom(app, i);
+    gkyl_gyrokinetic_multib_app_write_neut_species_balance(app, i);
   }
 
   gkyl_gyrokinetic_multib_app_write_eirene_integrated_diagnostics(app);

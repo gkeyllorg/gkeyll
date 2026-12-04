@@ -68,11 +68,15 @@ check_flux(int cdim, int vdim, bool gpu, bool mapped)
     .global = conf,
     .global_ext = conf_ext,
   };
-  struct gk_geometry *geom = gkyl_gk_geometry_new(NULL, &gi, gpu);
+  struct gk_geometry *geom_ho = gkyl_gk_geometry_new(NULL, &gi, false);
   struct gkyl_array *bmag = gkyl_array_new(GKYL_DOUBLE, cb.num_basis, conf_ext.volume);
   gkyl_array_clear(bmag, 0.0);
   gkyl_array_shiftc(bmag, 2.0 * pow(sqrt(2.0), cdim), 0);
-  gkyl_array_copy(geom->geo_corn.bmag, bmag);
+  gkyl_array_copy(geom_ho->geo_corn.bmag, bmag);
+  // The GPU constructor requires initialized host geometry and copies its fields.
+  struct gk_geometry *geom = gpu ? gkyl_gk_geometry_new(geom_ho, &gi, true) :
+                                   gkyl_gk_geometry_acquire(geom_ho);
+  gkyl_gk_geometry_release(geom_ho);
   struct gkyl_velocity_map *vm = gkyl_velocity_map_new(
     (struct gkyl_mapc2p_inp){.mapping = mapped ? velocity_map : NULL, .ctx = &vdim}, grid, vgrid,
     phase, phase_ext, vel, vel_ext, gpu
