@@ -5,22 +5,19 @@
 -- Smithe (2007), "Finite-difference time-domain simulation of fusion plasmas at radiofrequency time
 -- scales", Physics of Plasmas 14 (5): 056104: the plasma frequency falls as omega_p deltaT = 25 (1
 -- - x)^5 with deltaT = 0.01 / c, here on a uniform background with omega_p deltaT = 0.025, and an
--- antenna current J_y = -J_0 sin(omega_drive t) on 1 - 1/400 < x < 1 drives a wave with
--- omega_drive deltaT = pi / 10 toward the cutoff omega_p = omega_drive at x = 0.583. The upper
--- boundary of the field, next to the antenna, is absorbing (GKYL_FIELD_ABSORB). The fluid-field
--- coupling is the staggered operator split with the implicit fluid-Maxwell source step, at omega_p
--- dt up to 3.75. The electron fluid (1 eV) is held about its initial state, evaluated at the nodes
--- (First_Fourier_Harmonic_Notes/background_density_gradient.tex): the app derives the body force
--- that holds it, v_te^2 d ln n/dx away from the boundary cells, and subtracts what the
--- discretization leaves. Without the hold the pressure gradient pushes the electrons until their
--- space charge stops them.
+-- antenna current J_y = -J_0 sin(omega_drive t) on 1 - 1/400 < x < 1 drives a wave with omega_drive
+-- deltaT = pi / 10 toward the cutoff omega_p = omega_drive at x = 0.583. The upper boundary of the
+-- field, next to the antenna, is absorbing (GKYL_FIELD_ABSORB). The fluid-field coupling is the
+-- staggered operator split with the implicit fluid-Maxwell source step, at omega_p dt up to 3.75.
+-- The electron fluid (1 eV) is held about its initial state, evaluated at the nodes: the app
+-- derives the body force that holds it, v_te^2 d ln n/dx away from the boundary cells, and
+-- subtracts what the discretization leaves. Without the hold the pressure gradient pushes the
+-- electrons until their space charge stops them.
 --
--- Figures of merit at t = 5e-9 (200 cells, serendipity p1, 1000 steps), from the cell averages: on
--- 0.3 < x < 0.95, E_y is the moments finite-volume solution (400 cells, without the uniform
--- background) times a constant to 0.028 in L2. The maximum of |E_y| is 8.93e-13, 1.90 times the
--- amplitude mu_0 c J_0 / 800 the antenna radiates to each side in free space, and |E_y| stays below
--- 0.3% of the maximum for x < 0.483, beyond the cutoff. |E_x| stays below 1e-10 V/m and the density
--- at its initial value to round-off.
+-- Figures of merit at t = 5e-9 (200 cells, serendipity p1, 1000 steps), from the cell averages: the
+-- maximum of |E_y| is 8.93e-13, 1.90 times the amplitude mu_0 c J_0 / 800 the antenna radiates to
+-- each side in free space, and |E_y| stays below 0.3% of the maximum for x < 0.483, beyond the
+-- cutoff. |E_x| stays below 1e-10 V/m and the density at its initial value to round-off.
 
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler

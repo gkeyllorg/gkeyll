@@ -3,9 +3,7 @@
 -- 1.4, and the HLLC flux: rho = 1 at rest everywhere, p = 1000 (x < 0.1), 0.01 (0.1 < x < 0.9) and
 -- 100 (x > 0.9), reflecting walls at x = 0 and 1, t = 0.43.
 -- The walls conserve D and tau: the final frame keeps their totals at 1 and 275.02. With 400 cells
--- the largest density is 116.2, at x = 0.5162; the same test with -x 4000 gives 119.8 at x =
--- 0.5151, and the 400-cell D differs from it by 15% in L1 (cell averages of the 4000-cell run over
--- each coarse cell).
+-- the largest density is 116.2, at x = 0.5162.
 -- K. Wu & H. Tang (2015), "High-order accurate physical-constraints-preserving finite difference
 -- WENO schemes for special relativistic hydrodynamics", J. Comput. Phys. 298, 539.
 

@@ -3,40 +3,28 @@
 // ions each split into the plasma that starts above the current sheet and the plasma that starts
 // below it. The two populations of a species meet in the exhaust, where they enter from opposite
 // sides along the reconnected field; as separate fluids, coupled only through the field, they can
-// stream through each other, which one fluid per species cannot represent (a kinetic exhaust has
-// counter-streaming beams). It is also the test of the implicit fluid-Maxwell source step with more
-// than two species.
+// stream through each other, which one fluid per species cannot represent. It is also the test of
+// the implicit fluid-Maxwell source step with more than two species.
 //
 // The upper (lower) population of a species is the fraction f = 1/2 +- (1/2 - split_floor) tanh^3(y
 // / split_width) of the Harris sheet and its background, at their temperature, with split_width = 2
-// lambda = 1 d_i (about an ion gyroradius, the reach of the meandering orbits of a kinetic sheet)
-// and split_floor = 0.05. Each population is in force balance on its own: besides the drift of the
-// sheet it carries its diamagnetic drift, u_z = T (df/dy) / (q f B_x). The fractions add up to 1
-// and the two diamagnetic currents cancel, so the density, the pressure and the current of each
-// species, and with them the field, are those of rt_dg_5m_gem_2x at t = 0. The cube makes df/dy
-// vanish at the null of B_x as B_x^2, so the drift is finite there, where the populations are
-// equal. Without the perturbation the populations drift from this state as the single fluids do
-// from theirs on this grid, which does not resolve the sheet (after 2 / Omega_ci the largest |u_y|
-// is 0.05 v_A for the electrons in both runs and 0.11 v_A against 0.05 v_A for the ions).
+// lambda = 1 d_i and split_floor = 0.05. Each population is in force balance on its own: besides
+// the drift of the sheet it carries its diamagnetic drift, u_z = T (df/dy) / (q f B_x). The
+// fractions add up to 1 and the two diamagnetic currents cancel, so the density, the pressure and
+// the current of each species, and with them the field, are those of rt_dg_5m_gem_2x at t = 0. The
+// cube makes df/dy vanish at the null of B_x as B_x^2, so the drift is finite there, where the
+// populations are equal.
 //
-// Figures of merit at t = 25 / Omega_ci (64 x 32 cells, serendipity p1, 4167 steps), with those of
-// rt_dg_5m_gem_2x on the same grid: the reconnected flux int |B_y(x, y = 0)| dx / 2 grows from
-// 0.0200 to 0.1135 (two fluids: 0.1305). Here B_y changes sign on the midplane only at the X point
-// and at the O point, so this is the flux between them; the two fluids have islands on the midplane
-// by then, which the integral counts, and their flux between the dominant X and O points is 0.1122.
-// The two runs reconnect at the same rate: 0.0592 against 0.0611 at t = 15 / Omega_ci, before the
-// islands. In the exhaust the lower population moves up through the upper one: in cells where the
-// two are equally dense, u_y(lower) - u_y(upper) reaches 0.40 v_A for the ions and 0.40 v_A for the
-// electrons (7 to 9 d_i from the X point, within 2 d_i of the midplane; 0.09 and 0.14 v_A at t = 15
-// / Omega_ci), and the in-plane second moment of the pair about their common flow, m n_u n_l |u_l -
-// u_u|^2 / (2 n^2), is up to 0.18 of the ion temperature and 0.07 of the electron temperature. Away
-// from the exhaust the populations stay apart: the upper one is 0.92 of the density above the sheet
-// and 0.08 below it (0.94 and 0.06 at t = 0). The out-of-plane field reaches |B_z| = 0.018 (cell
-// averages; two fluids: 0.012) and the field energy falls from 1.511 to 1.277 (two fluids: 1.267).
-// The run amplifies round-off as rt_dg_5m_gem_2x does, so the late-time figures agree between runs
-// only to several percent (the final field of the C and Lua inputs to 4% of its maximum, the
-// reconnected flux to 3%: 0.1167 in the Lua input; the counter-streaming speeds lie between 0.35
-// and 0.43 v_A over the C and Lua inputs on the CPU and the GPU).
+// Figures of merit at t = 25 / Omega_ci (64 x 32 cells, serendipity p1, 4167 steps): the
+// reconnected flux int |B_y(x, y = 0)| dx / 2 grows from 0.0200 to 0.1102 and the field energy
+// falls from 1.511 to 1.278, while the total energy (field plus fluid kinetic and internal energy)
+// rises by 0.32%. In the exhaust the lower population moves up through the upper one: in the cells
+// where the densities of the two differ by less than 10%, u_y(lower) - u_y(upper) reaches 0.38 v_A
+// for the ions and 0.34 v_A for the electrons (cell averages). Away from the exhaust the
+// populations stay apart: the upper one is 0.75 of the density above the midplane and 0.25 of that
+// below it. The run amplifies round-off as rt_dg_5m_gem_2x does, so the late-time figures agree
+// between runs only to several percent: the Lua input gives the flux 0.1126 and the
+// counter-streaming speeds 0.36 and 0.29 v_A.
 
 #include <math.h>
 #include <stdio.h>

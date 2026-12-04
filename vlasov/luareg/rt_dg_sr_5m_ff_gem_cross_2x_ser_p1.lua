@@ -23,25 +23,13 @@
 -- a table of the pair matrix at Theta = 0.01). It is parallel to the current, 0.011 B0 c at the
 -- center of the sheet and up to 0.018 B0 c on its flanks, where the drift is near the thermal
 -- speed. The momenta of the species are then in balance at t = 0; B is not stationary (curl E is
--- not zero: the sheet diffuses). Without this field (E = 0 at t = 0) the friction first slows the
--- current and E_z at the center rings at the plasma frequency (period 4.5/omega_p) between -0.009
--- and 0.024 B0 c over the first 20/omega_p; with it E_z stays between 0.005 and 0.012 (128 x 64).
+-- not zero: the sheet diffuses).
 --
 -- Figures of merit at t = 87 w0/c (64 x 32 cells, serendipity p1, 1330 steps): the reconnected flux
--- int |B_y(x, y = 0)| dx / 2 grows from 0.200 to 0.673 B0 w0 (1.36 without collisions). The field
--- energy falls from 987.4 to 842.5 and the fluid energy (the sum of tau of the two species) rises
--- from 73.37 to 219.7 (from 987.3 to 944 and to 117 without collisions: the collisions dissipate
--- 3.4 times as much field energy); their sum changes by at most 1.4e-3 of its value, and the totals
--- of D are kept to round-off (below 1e-13). The run amplifies round-off: the reconnected flux of
--- the C and Lua inputs on the CPU and on the GPU lies between 0.66 and 0.71, the energies agree to
--- 0.7.
---
--- Momentum balance of the positrons at the X-point (128 x 64, 240 frames, cell averages), E_z + (v
--- x B)_z = [dS_z/dt + div(S_z v) - R_z]/D with R_z the friction: over 1 <= t < 20 the mean of the
--- left side is 8.61e-3 B0 c and the friction term is 8.12e-3 (94%; the sum of the right side is
--- 8.70e-3), so E_z is the resistive field; the friction carries 60% of it over 45 <= t < 70 and 31%
--- to 35% after t = 95, as the layer heats to Theta = 0.06 to 0.1 and the rate falls to 0.003 to
--- 0.018 omega_p, and the inertia of the fluids carries the rest.
+-- int |B_y(x, y = 0)| dx / 2 grows from 0.200 to 0.673 B0 w0. The field energy falls from 987.4 to
+-- 842.5 and the fluid energy (the sum of tau of the two species) rises from 73.37 to 219.7; their
+-- sum changes by at most 1.4e-3 of its value, and the totals of D are kept to round-off (below
+-- 1e-13). The run amplifies round-off: the C input gives the reconnected flux 0.659.
 
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler

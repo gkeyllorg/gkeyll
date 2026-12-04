@@ -395,8 +395,9 @@ struct gkyl_vlasov_fluid_species {
   // Equation object: Euler (gkyl_wv_euler), isothermal Euler (gkyl_wv_iso_euler; p = vt^2 rho,
   // state [rho, rho ux, rho uy, rho uz], not on the GPU), special relativistic Euler
   // (gkyl_wv_sr_euler; state [D, S_x, S_y, S_z, tau], polynomial order 1; a charged
-  // one couples to the Maxwell field through the implicit source step, with the ideal-gas, RC or
-  // two-dimensional Synge equation of state),
+  // one couples to the Maxwell field through the implicit source step, together with the Euler
+  // fluids of the run, or through explicit sources with use_explicit_sources, with any of its
+  // equations of state),
   // scalar advection, or a canonical Poisson bracket fluid. Its Riemann solver is the numerical
   // flux of an Euler, isothermal Euler or SR Euler fluid.
   struct gkyl_wv_eqn *equation;
@@ -428,8 +429,8 @@ struct gkyl_vlasov_fluid_species {
 
   // Collisions with other species: the momentum and energy exchange of the fluid states of an
   // Euler fluid with gas_gamma = 5/3, with PKPM species and with other such fluids, one
-  // backward-Euler step in each SSP-RK3 stage (see the collisions of a PKPM species below; not
-  // on the GPU). A fluid has no collision operator of its own: read are num_cross_collisions,
+  // backward-Euler step in each SSP-RK3 stage (see the collisions of a PKPM species below). A
+  // fluid has no collision operator of its own: read are num_cross_collisions,
   // collide_with, cross_nu and cross_nu_ctx (without them the Spitzer frequencies), nu_frac and
   // the reference parameters. Every partner must list this species.
   // A special relativistic Euler fluid (Synge gas with vdim = 3, or RC) collides with other such
