@@ -81,6 +81,96 @@ test_advance(int cdim)
   gkyl_array_release(nu);
 }
 
+// The tabulated scaling nu_ref n_r G(vtsq_s + vtsq_r): a coarse table of a power law gives the
+// power law, a table of another function the interpolation that is linear in ln(G) against
+// ln(vtsq_s + vtsq_r), a table that does not reach the node values its end values, and a node of
+// negative density no collisions.
+static void
+test_table(int cdim)
+{
+  struct gkyl_basis cbasis;
+  gkyl_cart_modal_serendip(&cbasis, cdim, 1);
+  int nc = cbasis.num_basis;
+  int lower[GKYL_MAX_CDIM] = {1, 1, 1}, upper[GKYL_MAX_CDIM] = {1, 1, 1};
+  struct gkyl_range range;
+  gkyl_range_init(&range, cdim, lower, upper);
+
+  struct gkyl_array *ref = gkyl_array_new(GKYL_DOUBLE, nc, range.volume);
+  struct gkyl_array *prim_s = gkyl_array_new(GKYL_DOUBLE, 5 * nc, range.volume);
+  struct gkyl_array *prim_r = gkyl_array_new(GKYL_DOUBLE, 5 * nc, range.volume);
+  struct gkyl_array *nu = gkyl_array_new(GKYL_DOUBLE, nc, range.volume);
+  fill(ref, &range, 2.0, 0.1);
+  fill(prim_s, &range, 0.5, 0.01);
+  fill(prim_r, &range, 1.5, 0.02);
+  long loc = gkyl_range_idx(&range, lower);
+  const double *nu_d = gkyl_array_cfetch(nu, loc), *ref_d = gkyl_array_cfetch(ref, loc);
+  double *n_r = gkyl_array_fetch(prim_r, loc);
+  n_r[nc - 1] = -1.0; // a node with a negative density has no collisions
+  const double *vs_d = (const double *)gkyl_array_cfetch(prim_s, loc) + 4 * nc;
+  const double *vr_d = (const double *)gkyl_array_cfetch(prim_r, loc) + 4 * nc;
+  double w_min = vs_d[0] + vr_d[0], w_max = vs_d[nc - 1] + vr_d[nc - 1];
+
+  // [0] a power law on five points over three decades; [1] another function on a table that
+  // holds the node values; [2] the same function on a table between the node values
+  enum { NUM_CASE = 3, MAX_TABLE = 16 };
+  int num_table[NUM_CASE] = {5, 16, 4};
+  double w_lower[NUM_CASE] = {0.1, 0.5 * w_min, w_min + 0.3 * (w_max - w_min)};
+  double w_upper[NUM_CASE] = {100.0, 2.0 * w_max, w_min + 0.6 * (w_max - w_min)};
+  for (int c = 0; c < NUM_CASE; ++c) {
+    double table[MAX_TABLE], ln_lo = log(w_lower[c]), ln_up = log(w_upper[c]);
+    double dln = (ln_up - ln_lo) / (num_table[c] - 1);
+    for (int i = 0; i < num_table[c]; ++i) {
+      double w = exp(ln_lo + i * dln);
+      table[i] = c == 0 ? log(3.0) - 1.5 * log(w) : log(w * (1.0 + 0.3 * w));
+    }
+    struct gkyl_pkpm_coll_nu *up = gkyl_pkpm_coll_nu_inew(&(struct gkyl_pkpm_coll_nu_inp){
+      .conf_basis = &cbasis,
+      .num_table = num_table[c],
+      .table = table,
+      .ln_w_lower = ln_lo,
+      .ln_w_upper = ln_up,
+      .use_gpu = false,
+    });
+    gkyl_pkpm_coll_nu_advance(up, &range, ref, prim_s, prim_r, nu);
+    for (int q = 0; q < nc; ++q) {
+      double w = vs_d[q] + vr_d[q], g = 3.0 / pow(w, 1.5);
+      if (c > 0) {
+        // the interpolation, with the position held to the table
+        double pos = fmin(fmax((log(w) - ln_lo) / dln, 0.0), num_table[c] - 1.0);
+        int idx = (int)fmin(floor(pos), num_table[c] - 2.0);
+        g = exp(table[idx] + (pos - idx) * (table[idx + 1] - table[idx]));
+        // inside a table of 16 points the function itself to 1e-3, outside its end values
+        bool is_inside = w >= w_lower[c] && w <= w_upper[c];
+        double func = is_inside ? w * (1.0 + 0.3 * w) :
+                                  (w < w_lower[c] ? exp(table[0]) : exp(table[num_table[c] - 1]));
+        TEST_CHECK(c == 2 && is_inside ? true : fabs(g / func - 1.0) < 1.0e-3);
+        TEST_MSG("case %d node %d: interpolation %g, function %g", c, q, g, func);
+      }
+      double expected = q == nc - 1 ? 0.0 : ref_d[q] * n_r[q] * g;
+      TEST_CHECK(gkyl_compare_double(nu_d[q], expected, 1e-13));
+      TEST_MSG("case %d node %d: got %.16g, expected %.16g", c, q, nu_d[q], expected);
+    }
+    gkyl_pkpm_coll_nu_release(up);
+  }
+
+  gkyl_array_release(ref);
+  gkyl_array_release(prim_s);
+  gkyl_array_release(prim_r);
+  gkyl_array_release(nu);
+}
+
+void
+test_table_1x()
+{
+  test_table(1);
+}
+
+void
+test_table_3x()
+{
+  test_table(3);
+}
+
 void
 test_advance_1x()
 {
@@ -129,8 +219,8 @@ check_host_dev(
   gkyl_array_release(arr_dev_ho);
 }
 
-// The reference frequency and its Spitzer scaling (with a floor and a node of negative density)
-// on the device against the host.
+// The reference frequency, its Spitzer scaling (with a floor and a node of negative density) and
+// its tabulated scaling on the device against the host.
 static void
 test_device(int cdim)
 {
@@ -162,11 +252,18 @@ test_device(int cdim)
   struct gkyl_array *ref_dev = mkarr_dev(ref), *prim_s_dev = mkarr_dev(prim_s);
   struct gkyl_array *prim_r_dev = mkarr_dev(prim_r), *nu_dev = mkarr_dev(nu);
 
-  for (int spitzer = 0; spitzer < 2; ++spitzer) {
+  // the reference frequency, its Spitzer scaling, and its tabulated scaling (a table that holds
+  // some of the node values only)
+  double table[6] = {0.3, -0.2, 0.1, 0.9, 1.4, 1.2};
+  for (int mode = 0; mode < 3; ++mode) {
     struct gkyl_pkpm_coll_nu_inp inp = {
       .conf_basis = &cbasis,
-      .spitzer = spitzer,
+      .spitzer = mode == 1,
       .vtsq_min = 0.6,
+      .num_table = mode == 2 ? 6 : 0,
+      .table = table,
+      .ln_w_lower = log(3.0),
+      .ln_w_upper = log(30.0),
       .use_gpu = false,
     };
     struct gkyl_pkpm_coll_nu *up = gkyl_pkpm_coll_nu_inew(&inp);
@@ -174,7 +271,8 @@ test_device(int cdim)
     struct gkyl_pkpm_coll_nu *up_dev = gkyl_pkpm_coll_nu_inew(&inp);
     gkyl_pkpm_coll_nu_advance(up, &range, ref, prim_s, prim_r, nu);
     gkyl_pkpm_coll_nu_advance(up_dev, &range, ref_dev, prim_s_dev, prim_r_dev, nu_dev);
-    check_host_dev(spitzer ? "Spitzer frequency" : "reference frequency", cdim, nu, nu_dev);
+    const char *name[3] = {"reference frequency", "Spitzer frequency", "tabulated frequency"};
+    check_host_dev(name[mode], cdim, nu, nu_dev);
     gkyl_pkpm_coll_nu_release(up);
     gkyl_pkpm_coll_nu_release(up_dev);
   }
@@ -212,6 +310,8 @@ test_device_3x(void)
 TEST_LIST = {
   {"advance_1x", test_advance_1x},
   {"advance_3x", test_advance_3x},
+  {"table_1x", test_table_1x},
+  {"table_3x", test_table_3x},
 #ifdef GKYL_HAVE_CUDA
   {"device_1x", test_device_1x},
   {"device_2x", test_device_2x},

@@ -13,6 +13,12 @@ struct gkyl_pkpm_coll_nu_inp {
   bool
     spitzer; // True to scale the reference frequency by n_r / (vtsq_s + vtsq_r)^(3/2), false to use it as it is.
   double vtsq_min; // Floor on each thermal speed squared (used only if spitzer is true).
+  // Tabulated scaling of the reference frequency (not with spitzer): num_table (at least 2) values
+  // of ln(G) at points uniform in ln(vtsq_s + vtsq_r), from ln_w_lower to ln_w_upper. The values
+  // are copied. 0 for no table.
+  int num_table; // Number of points of the table.
+  const double *table; // ln(G) at the points.
+  double ln_w_lower, ln_w_upper; // ln(vtsq_s + vtsq_r) at the first and at the last point.
   bool use_gpu; // bool to determine if on GPU.
 };
 
@@ -27,11 +33,14 @@ struct gkyl_pkpm_coll_nu_inp {
 struct gkyl_pkpm_coll_nu *gkyl_pkpm_coll_nu_inew(const struct gkyl_pkpm_coll_nu_inp *inp);
 
 /**
- * Compute the collision frequency at the nodes. All arrays hold node values. Without the
- * Spitzer scaling the result is the reference frequency and the node fields are not read. With
- * it (spitzer = true) the result is nu_ref n_r / (vtsq_s + vtsq_r)^(3/2), each vtsq floored at
+ * Compute the collision frequency at the nodes. All arrays hold node values. Without a scaling
+ * the result is the reference frequency and the node fields are not read. With the Spitzer
+ * scaling (spitzer = true) the result is nu_ref n_r / (vtsq_s + vtsq_r)^(3/2), each vtsq floored at
  * vtsq_min, and zero at nodes where the density of the partner or the sum of the floored vtsq is
- * not positive.
+ * not positive. With a table the result is nu_ref n_r G(vtsq_s + vtsq_r), with ln(G) linear in
+ * ln(vtsq_s + vtsq_r) between the points of the table (a power law between two points, so a table
+ * of a power law gives it exactly) and G held at its end values outside the table, and zero at
+ * nodes where the density of the partner or vtsq_s + vtsq_r is not positive.
  *
  * @param up Updater.
  * @param range Configuration-space range.

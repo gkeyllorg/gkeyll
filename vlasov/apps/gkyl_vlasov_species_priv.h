@@ -725,7 +725,8 @@ struct vm_coll_cross {
   struct gkyl_array *nu_kin_self; // rate of the kinetic operator from self collisions
   struct gkyl_array *nu_kin; // rate of the kinetic operator (self plus partners)
   gkyl_pkpm_coll_nu *up_self_nu; // computed self frequency
-  gkyl_pkpm_coll_nu *up_cross_nu; // cross frequencies: given, or computed
+  // cross frequency with each partner: given, computed (Spitzer) or tabulated
+  gkyl_pkpm_coll_nu *up_cross_nu[GKYL_MAX_SPECIES];
   gkyl_pkpm_coll_cross *up; // kinetic rate and exchange coefficient with a partner
   vm_coll_cross_prim_t calc_prim; // node values and self frequency of the stage
   vm_coll_cross_prim_t calc_step_prim; // node values and self frequency of the implicit stage
@@ -748,6 +749,10 @@ struct vm_coll_exchange {
   int num_newtonian; // number of Newtonian species among them
   struct vlasov_species *newtonian[GKYL_MAX_SPECIES]; // those species (exchange coefficients)
   gkyl_fluid_coll_cross *up; // the backward-Euler step, with the data of the species
+  // The collision rates of the input, while the app is created (the species read them as they
+  // set up their partners).
+  int num_rates_inp; // number of entries
+  const struct gkyl_vlasov_coll_rate *rates_inp; // the entries (NULL once the app is created)
   // Further iterations of the step (coll_exchange_iters > 1): the states before the step and the
   // states the previous iteration gave, at which the collision rates are evaluated.
   int num_iters; // number of iterations of the step
@@ -755,6 +760,26 @@ struct vm_coll_exchange {
   struct gkyl_array *fluid_rate[GKYL_MAX_SPECIES]; // states of the rates
   // the step on the given fluid states, or nothing without such species
   void (*exchange)(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid[]);
+  // Diagnostics of the exchange (write_coll_diagnostics of a species in it): the momentum and
+  // the energy each such species gained from each of its partners since the start of the run,
+  // integrated over the domain. The gains of a stage enter the state a step ends at with the
+  // weights 1/6, 2/3 and 1 of the SSP-RK3 combinations that follow it; those of a step are kept
+  // apart until its last stage, so that a step that is taken again leaves none.
+  bool has_diag; // some species writes its gains
+  int stage; // SSP-RK3 stage of the present step of the exchange
+  bool diag_write[GKYL_MAX_SPECIES]; // whether each species of the exchange writes its gains
+  int diag_num_partners[GKYL_MAX_SPECIES]; // number of partners of each species in the exchange
+  struct gkyl_array *diag_prim[GKYL_MAX_SPECIES]; // node values of each after the step of a stage
+  struct gkyl_array *diag_transfer[GKYL_MAX_SPECIES]; // its gains from its partners in it, per cell
+  double *diag_red; // sum of the gains of a species over the cells (where the arrays live)
+  // gains of each species from its partners (4 values each) in the stages of the present step and
+  // in the completed steps, on this rank
+  double diag_step[GKYL_MAX_SPECIES][4 * GKYL_MAX_SPECIES];
+  double diag_total[GKYL_MAX_SPECIES][4 * GKYL_MAX_SPECIES];
+  gkyl_dynvec diag_gain[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES]; // gains from each partner in time
+  bool is_first_diag_write_call; // whether the gains were written before
+  // record the gains of the step of a stage from the states it gave (nothing without diagnostics)
+  void (*record)(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid_exch[]);
 };
 
 // Accumulate the kinetic BGK term of a species onto rhs.
@@ -1471,6 +1496,9 @@ struct vm_fluid_species {
   );
   void (*calc_integrated_mom_func)(gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm);
   void (*write_func)(gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm, int frame);
+  // Write of the frames after frame 0 (write_func, or nothing for a static species).
+  void (*write_frame_func)(gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm, int frame);
+  void (*write_integrated_mom_func)(gkyl_vlasov_app *app, struct vm_fluid_species *f);
   void (*release_func)(const gkyl_vlasov_app *app, struct vm_fluid_species *f);
 };
 
@@ -2026,6 +2054,15 @@ struct gkyl_app_restart_status vlasov_species_from_file(
  * @param sp Species container.
  */
 void vlasov_species_restart_bflux(gkyl_vlasov_app *app, struct vlasov_species *sp);
+
+/**
+ * Whether the state of a species never changes: a static kinetic aspect, or a static fluid
+ * species. Such a species is in the file of frame 0 only.
+ *
+ * @param sp Species container.
+ * @return True if the species is static.
+ */
+bool vlasov_species_is_static(const struct vlasov_species *sp);
 
 /**
  * Apply the boundary conditions of a species read from a restart file, at the app
@@ -4161,10 +4198,48 @@ void vm_fluid_species_coll_cross_release(
 // Initialize the exchange of the species that have partners; call after the collision data of
 // every species (vm_pkpm_species_coll_cross_init, vm_fluid_species_coll_cross_init).
 void vm_coll_exchange_init(gkyl_vlasov_app *app);
+
+/**
+ * Append the momentum and the energy each species that writes collision diagnostics gained from
+ * each of its partners in the exchange since the start of the run (integrated over the domain)
+ * to its record in time.
+ *
+ * @param app Vlasov app object.
+ * @param tm Time-stamp.
+ */
+void vm_coll_exchange_calc_integrated(gkyl_vlasov_app *app, double tm);
+
+/**
+ * Write the records of the gains (vm_coll_exchange_calc_integrated) to the files
+ * <app>-<species>-coll_exch_<partner>.gkyl, with the columns [momentum (3), energy], and clear
+ * them. After a restart they are appended.
+ *
+ * @param app Vlasov app object.
+ */
+void vm_coll_exchange_write_integrated(gkyl_vlasov_app *app);
+
+/**
+ * Mark the records of the gains as written before (a restart: the files are appended to; the
+ * gains start from zero again).
+ *
+ * @param app Vlasov app object.
+ */
+void vm_coll_exchange_restart(gkyl_vlasov_app *app);
+
+/**
+ * Check the collision rates of the input of the app (held by its exchange while the app is
+ * created): the species they name exist and each has a function or a table on at least two
+ * temperatures. Exits otherwise.
+ *
+ * @param app Vlasov app object.
+ */
+void vm_coll_exchange_check_rates(const gkyl_vlasov_app *app);
 // The momentum and energy exchange between the species with partners over dt, on the given
 // fluid states (indexed by the species of the app), which it updates in place. It first forms
 // the node values of those states (and the self frequencies of implicit operators).
-void vm_coll_exchange_advance(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid[]);
+void vm_coll_exchange_advance(
+  gkyl_vlasov_app *app, int stage, double dt, struct gkyl_array *fluid[]
+);
 void vm_coll_exchange_release(const gkyl_vlasov_app *app);
 
 // Computed self-collision frequency and the kinetic part of the cross-species collisions of a

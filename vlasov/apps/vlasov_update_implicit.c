@@ -105,7 +105,7 @@ vm_coll_stage_advance(gkyl_vlasov_app *app, int stage, double dt)
   // first: it also forms the node values and frequencies the implicit steps read. Then the
   // energy step of the implicit temperature source and the shape factor of the implicit step of
   // each species.
-  vm_coll_exchange_advance(app, dt_stage, fluid);
+  vm_coll_exchange_advance(app, stage, dt_stage, fluid);
   // Fluid species: the energy step of the implicit temperature source, after the exchange, as for
   // a PKPM species.
   for (int i = 0; i < app->num_fluid_temp_source_implicit; ++i) {

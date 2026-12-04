@@ -70,6 +70,11 @@ struct gkyl_fluid_coll_cross {
   int num_species; // Number of species.
   double mass[GKYL_MAX_SPECIES]; // Species masses.
   bool is_sr[GKYL_MAX_SPECIES]; // Whether each species is special relativistic.
+  // Number of partners in the equations of each species of the linear step: its partners, or
+  // none for a static species, whose flow and temperature the step keeps.
+  int num_eqn_partners[GKYL_MAX_SPECIES];
+  int num_evolving; // Number of species the linear step changes (those that are not static).
+  int evolving[GKYL_MAX_SPECIES]; // Those species.
   bool all_greene; // Whether every pair has the Greene closure.
   struct sr_euler_eos eos[GKYL_MAX_SPECIES]; // Equations of state (relativistic species).
   // Node values [n, u (3), vtsq] of the Newtonian species before the step (the linear step).
@@ -145,6 +150,23 @@ void gkyl_fluid_coll_cross_advance_cu(
  * @param fluid_rate Fluid states of the species at which the pair matrices are evaluated.
  * @param fluid Fluid states of the species.
  */
+/**
+ * The momentum and energy each species gained from each of its partners in the linear step, with
+ * arrays on the device (see gkyl_fluid_coll_cross_transfer).
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param dt Time step of the step.
+ * @param jacob Position-map Jacobian (first component, constant in a cell).
+ * @param prim Node values [n, u (3), vtsq] of each species after the step.
+ * @param transfer Output, for each species: four components for each of its partners.
+ */
+void gkyl_fluid_coll_cross_transfer_cu(
+  const struct gkyl_fluid_coll_cross *up, const struct gkyl_range *conf_range, double dt,
+  const struct gkyl_array *jacob, const struct gkyl_array *const prim[],
+  struct gkyl_array *const transfer[]
+);
+
 void gkyl_fluid_coll_cross_advance_at_cu(
   const struct gkyl_fluid_coll_cross *up, const struct gkyl_range *conf_range, double dt,
   const struct gkyl_array *jacob, struct gkyl_array *const fluid_rate[],
@@ -1001,7 +1023,9 @@ fluid_coll_cross_greene_solve(
 //
 // which is linear in the flows and then in the temperatures: each flow after the step is a
 // weighted average of the flows before it, and each temperature a weighted average of the
-// temperatures before it plus a non-negative heating. The fluid states [rho, M (3), E] times the
+// temperatures before it plus a non-negative heating. A static species has no exchange terms in
+// its own two equations (u_s' = u_s, T_s' = T_s), and its state is not changed: its partners
+// relax to it. The fluid states [rho, M (3), E] times the
 // Jacobian jacob (expansions) are updated in place, from the node values [n, u (3), vtsq] of the
 // species; the temperature ratios are written. The updater must be the copy that lives where this
 // runs (the device copy in a kernel).
@@ -1038,7 +1062,7 @@ fluid_coll_cross_advance_cell_greene(
       }
       mom_mat[s][s] = rho[s];
       temp_mat[s][s] = 1.5 * dens[s];
-      for (int i = 0; i < up->num_partners[s]; ++i) {
+      for (int i = 0; i < up->num_eqn_partners[s]; ++i) {
         int r = up->partner[s][i];
         const double *coef_d = (const double *)gkyl_array_cfetch(up->partner_coef[s][i], loc);
         double mom_rate = dt * coef_d[q];
@@ -1067,7 +1091,7 @@ fluid_coll_cross_advance_cell_greene(
         incr[s][k][q] = jacob * rho[s] * step;
       }
       double heat = 0.5 * rho[s] * step_sq;
-      for (int i = 0; i < up->num_partners[s]; ++i) {
+      for (int i = 0; i < up->num_eqn_partners[s]; ++i) {
         int r = up->partner[s][i];
         const double *coef_d = (const double *)gkyl_array_cfetch(up->partner_coef[s][i], loc);
         double du_sq = 0.0;
@@ -1089,12 +1113,53 @@ fluid_coll_cross_advance_cell_greene(
     }
   }
 
-  for (int s = 0; s < num_species; ++s) {
+  for (int e = 0; e < up->num_evolving; ++e) {
+    int s = up->evolving[e];
     for (int c = 0; c < 4; ++c) {
       double incr_modal[FLUID_COLL_CROSS_MAX_NODES];
       up->conf_to_modal(incr[s][c], incr_modal);
       for (int i = 0; i < num_nodes; ++i) {
         fluid[s][(1 + c) * num_nodes + i] += incr_modal[i];
+      }
+    }
+  }
+}
+
+// Momentum and energy the species of the linear step gained from each of their partners in a step
+// over dt, in the cell at the linear index loc, from the node values prim = [n, u (3), vtsq] of
+// the species after the step and the exchange coefficients of the step: for each species four
+// values per partner, the cell averages of jacob times the momentum (3) and the energy gained
+// (see gkyl_fluid_coll_cross_transfer). The updater must be the copy that lives where this runs.
+GKYL_CU_DH static inline void
+fluid_coll_cross_transfer_cell(
+  const struct gkyl_fluid_coll_cross *up, double dt, double jacob, const double *const prim[],
+  double *const transfer[], long loc
+)
+{
+  int num_nodes = up->num_nodes;
+  double node_wgt = jacob / num_nodes;
+  for (int s = 0; s < up->num_species; ++s) {
+    for (int c = 0; c < 4 * up->num_partners[s]; ++c) {
+      transfer[s][c] = 0.0;
+    }
+    for (int i = 0; i < up->num_partners[s]; ++i) {
+      int r = up->partner[s][i];
+      const double *coef_d = (const double *)gkyl_array_cfetch(up->partner_coef[s][i], loc);
+      double rmass_sum = 1.0 / (up->mass[s] + up->mass[r]);
+      for (int q = 0; q < num_nodes; ++q) {
+        double rate = dt * coef_d[q];
+        double work = 0.0, du_sq = 0.0;
+        for (int k = 0; k < 3; ++k) {
+          double flow = prim[s][(1 + k) * num_nodes + q];
+          double du = prim[r][(1 + k) * num_nodes + q] - flow;
+          work += du * flow;
+          du_sq += du * du;
+          transfer[s][4 * i + k] += node_wgt * rate * du;
+        }
+        double dtemp =
+          up->mass[r] * prim[r][4 * num_nodes + q] - up->mass[s] * prim[s][4 * num_nodes + q];
+        transfer[s][4 * i + 3] +=
+          node_wgt * rate * (work + (3.0 * dtemp + up->mass[r] * du_sq) * rmass_sum);
       }
     }
   }

@@ -32,6 +32,10 @@ struct gkyl_fluid_coll_cross_species {
   // relativistic species).
   const struct gkyl_array *prim;
   struct gkyl_array *temp_ratio; // Output: node values of the temperature before over after.
+  // A static species: the step reads its state and leaves it unchanged, so its partners exchange
+  // momentum and energy with a reservoir at its flow and temperature. Every pair of the updater
+  // must then have the Greene closure.
+  bool is_static;
   int num_partners; // Number of species it collides with.
   int partner[GKYL_MAX_SPECIES]; // Positions of its partners in the list of species.
   enum gkyl_fluid_coll_cross_model model[GKYL_MAX_SPECIES]; // Collision model with each partner.
@@ -81,7 +85,8 @@ struct gkyl_fluid_coll_cross *gkyl_fluid_coll_cross_inew(const struct gkyl_fluid
 
 /**
  * Backward-Euler step of the exchange of every species with its partners at the nodes. The total
- * momentum and the total energy of the species are conserved at every node, the densities do not
+ * momentum and the total energy of the species are conserved at every node (unless a species is
+ * static: what its partners exchange with it leaves or enters the totals), the densities do not
  * change, and the temperatures after the step are positive for any dt. The coefficients (and the
  * node values of the Newtonian species) are read from the arrays of the species of the updater,
  * and the temperature ratios are written to them.
@@ -91,7 +96,9 @@ struct gkyl_fluid_coll_cross *gkyl_fluid_coll_cross_inew(const struct gkyl_fluid
  *
  *   rho_s (u_s' - u_s) = dt sum_r K_sr (u_r' - u_s')
  *   (3/2) n_s (T_s' - T_s) = dt sum_r K_sr [3 (T_r' - T_s') + m_r |u_r' - u_s'|^2] / (m_s + m_r)
- *                            + rho_s |u_s' - u_s|^2 / 2.
+ *                            + rho_s |u_s' - u_s|^2 / 2,
+ *
+ * and a static species has u_s' = u_s and T_s' = T_s in place of its two equations.
  *
  * Otherwise (any pair with Coulomb collisions) it is P_s' - P_s = -dt sum_r L_sr (beta_s' -
  * beta_r'), with the matrices L_sr of the states before the step and beta after it, solved by
@@ -128,6 +135,38 @@ void gkyl_fluid_coll_cross_advance_at(
   const struct gkyl_fluid_coll_cross *up, const struct gkyl_range *conf_range, double dt,
   const struct gkyl_array *jacob, struct gkyl_array *const fluid_rate[],
   struct gkyl_array *const fluid[]
+);
+
+/**
+ * The momentum and energy each species gained from each of its partners in the step that
+ * gkyl_fluid_coll_cross_advance (or gkyl_fluid_coll_cross_advance_at) just took over dt, for an
+ * updater whose pairs all have the Greene closure (the linear step), from the node values of the
+ * species after the step: the species s gained from its partner r
+ *
+ *   dt K_sr (u_r' - u_s')  and
+ *   dt K_sr {(u_r' - u_s') . u_s' + [3 (T_r' - T_s') + m_r |u_r' - u_s'|^2] / (m_s + m_r)},
+ *
+ * with the exchange coefficients of the step. The two species of a pair gain opposite amounts,
+ * and the gains of a species that is not static from all its partners sum to the changes of its
+ * momentum and energy in the step; a static species did not change, and its gains are what its
+ * partners lost to it. The gains are formed from the differences of the flows and of the
+ * temperatures after the step, so their relative round-off is that of a difference of two species
+ * that the step has brought within 1 / (dt times the exchange rate) of each other.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param dt Time step of the step.
+ * @param jacob Position-map Jacobian (first component, constant in a cell).
+ * @param prim Node values [n, u (3), vtsq] of each species after the step, in the order of the
+ *   creation of the updater.
+ * @param transfer Output, for each species: four components for each of its partners (in their
+ *   order in its input), the cell averages of the Jacobian times the momentum (3) and the energy
+ *   gained from the partner.
+ */
+void gkyl_fluid_coll_cross_transfer(
+  const struct gkyl_fluid_coll_cross *up, const struct gkyl_range *conf_range, double dt,
+  const struct gkyl_array *jacob, const struct gkyl_array *const prim[],
+  struct gkyl_array *const transfer[]
 );
 
 /**

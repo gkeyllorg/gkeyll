@@ -45,11 +45,71 @@ struct gkyl_vlasov_projection {
   };
 };
 
+// Largest number of entries of the collision rates of an app.
+#define GKYL_VLASOV_MAX_COLL_RATES 32
+
+// The two species of a pair, as the function of a rate coefficient receives them: a species of
+// the first side of its entry, then one of the second side.
+struct gkyl_vlasov_coll_pair {
+  double mass[2]; // Masses.
+  double charge[2]; // Charges.
+};
+
+// A rate coefficient k of a pair of species s and r as a function of their reduced temperature
+// T_sr = (m_r T_s + m_s T_r) / (m_s + m_r) (in the units of mass times velocity squared of the
+// input): a function, which is sampled at num_temp temperatures when the app is created, or a
+// table of its values at those temperatures. Between two temperatures ln(k) is linear in
+// ln(T_sr) (a power law), and outside them k is held at its end values. k must be positive.
+struct gkyl_vlasov_coll_rate_law {
+  // Function of the temperature and of the pair (NULL for a table).
+  double (*func)(double temp, const struct gkyl_vlasov_coll_pair *pair, void *ctx);
+  void *ctx; // Context for func.
+  int num_temp; // Number of temperatures, uniform in ln(T) (a function: 0 => 256).
+  double temp_lower, temp_upper; // First and last temperature.
+  const double *rate; // Table: k at the num_temp temperatures (copied; NULL with func).
+};
+
+// The species a side of an entry of the collision rates stands for.
+enum gkyl_vlasov_coll_side_kind {
+  GKYL_VLASOV_COLL_SIDE_NAMED = 0, // The species named in the entry.
+  GKYL_VLASOV_COLL_SIDE_CHARGED, // Every species with a charge.
+  GKYL_VLASOV_COLL_SIDE_NEUTRAL // Every species without a charge.
+};
+
+struct gkyl_vlasov_coll_side {
+  enum gkyl_vlasov_coll_side_kind kind; // Named species, or a kind of species.
+  int num_species; // Number of names (GKYL_VLASOV_COLL_SIDE_NAMED).
+  char species[GKYL_MAX_SPECIES][128]; // Names of the species.
+};
+
+// An entry of the collision rates of an app: the rate coefficient of every pair of a species of
+// its first side and a species of its second side. The pairs are those of PKPM species and Euler
+// fluids with gas_gamma = 5/3 that list each other in collide_with; an entry adds no pair. A pair
+// with the rate coefficient k exchanges momentum and energy with the exchange coefficient
+//   K_sr = mu_sr n_s n_r k(T_sr),  mu_sr = m_s m_r / (m_s + m_r),
+// that is, with the frequencies nu_sr = n_r m_r / (m_s + m_r) k and nu_rs = n_s m_s / (m_s + m_r) k
+// (each times nu_frac of its species), so that m_s n_s nu_sr = m_r n_r nu_rs.
+//
+// The rate of a pair is, in this order: the cross_nu functions of its two species; the entry that
+// names both; the entry that names one of them and stands for the other by its kind; the entry
+// that stands for both by their kinds; and, for two charged species, the Spitzer frequencies. A
+// pair with a neutral species needs one of the first four, and two entries of the same rank for
+// one pair are an error.
+struct gkyl_vlasov_coll_rate {
+  struct gkyl_vlasov_coll_side side[2]; // The two sides of the pairs.
+  struct gkyl_vlasov_coll_rate_law momentum; // Rate coefficient of the exchange.
+};
+
 // Parameters for species collisions
 struct gkyl_vlasov_collisions {
   enum gkyl_collision_id collision_id; // type of collisions (see gkyl_eqn_type.h)
   double nu_frac; // Rescales collision frequencies (default = 1).
-  bool write_coll_diagnostics; // Whether to output diagnostics.
+  // Whether to output diagnostics. A PKPM species or a fluid writes, with its integrated moments,
+  // the momentum (3) and the energy it gained from each of its partners in the exchange of the
+  // fluid states since the start of the run, integrated over the domain, to
+  // <species>-coll_exch_<partner>; a static species writes what its partners lost to it. The gains
+  // start from zero again at a restart.
+  bool write_coll_diagnostics;
 
   // Function for computing self-collision frequency.
   void (*self_nu)(double t, const double *xn, double *fout, void *ctx);
@@ -61,8 +121,11 @@ struct gkyl_vlasov_collisions {
   // collisions collides with PKPM species (cross_nu given on both sides, explicit collisions of
   // the PKPM species).
   char collide_with[GKYL_MAX_SPECIES][128];
-  // Functions for computing cross-collision frequencies (one for each num_cross_collisions).
-  // Either all partners specify a function or none do (Spitzer cross frequencies).
+  // Functions for computing cross-collision frequencies (one for each num_cross_collisions; NULL
+  // for a partner without one). A kinetic species gives all of them or none (Spitzer cross
+  // frequencies). A PKPM species or a fluid gives them for any of its partners, which must give
+  // theirs; a pair without them takes its rate from the collision rates of the app (see
+  // struct gkyl_vlasov_coll_rate).
   evalf_t cross_nu[GKYL_MAX_SPECIES];
   void *cross_nu_ctx[GKYL_MAX_SPECIES]; // Context for cross_nu.
 
@@ -414,6 +477,12 @@ struct gkyl_vlasov_fluid_species {
   // positivity limiter alone, on D and on q = tau - |S|^2/(D + sqrt(D^2 + |S|^2)), which keeps the
   // state admissible everywhere in the cell.
   bool limit_fluid; // Apply the characteristic slope limiter at polynomial order 1 (default false).
+  // A static fluid keeps its initial condition: it is never advanced and nothing adds to it, while
+  // the other species and the field read its state (a collision partner that gives and takes
+  // momentum and energy without changing, the charge density and the current of a charged fluid).
+  // It is written in frame 0 only. It cannot have a source, a temperature source, a held
+  // background or absorbing walls.
+  bool is_static; // Set to true if species does not change in time.
   double limiter_fac; // Factor of the cell-average differences (0 => default 1/sqrt(3)).
   double positivity_eps; // Relative floor of the positivity limiter (0 => default 1e-2).
 
@@ -503,8 +572,9 @@ struct gkyl_vlasov_fluid_species {
 //   parameters (nu_ss = nu_frac alpha_E n_s / (2 vtsq_s)^(3/2) for the self frequency).
 //   is_implicit (BGK): one backward-Euler step in each SSP-RK3 stage, over the time weight of
 //   the stage, instead of the explicit update (with its CFL limit); not available on the GPU.
-//   write_coll_diagnostics and fixed_temp_relax are not available (source_bgk is the
-//   temperature source).
+//   write_coll_diagnostics writes the gains from the partners of the exchange (see struct
+//   gkyl_vlasov_collisions); fixed_temp_relax is not available (source_bgk is the temperature
+//   source).
 //   Source to include: GKYL_PROJ_SOURCE or GKYL_BFLUX_SOURCE with one GKYL_PROJ_VLASOV_LTE
 //   projection, the profile [density, isotropic temperature, drift] injected into the
 //   normalized kinetic equations (through the configuration pass, so the closures keep the
@@ -714,6 +784,11 @@ struct gkyl_vm {
   // collision rates of the state before it; each further iteration repeats the step from the same
   // state with the rates of the state the previous iteration gives.
   int coll_exchange_iters;
+
+  // Collision rates of pairs of species that collide through their fluid states (see
+  // struct gkyl_vlasov_coll_rate).
+  int num_coll_rates; // Number of entries.
+  struct gkyl_vlasov_coll_rate coll_rates[GKYL_VLASOV_MAX_COLL_RATES];
 
   bool skip_field; // No field; the field input must then be left unset.
   struct gkyl_vlasov_field field; // Field input; its field_id selects the solver.

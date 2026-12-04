@@ -13,7 +13,9 @@
 // The exchange is one backward-Euler step over all species in each SSP-RK3 stage
 // (vlasov_update_implicit.c), which conserves the momentum and energy of the species at every
 // node, never lowers their entropy, and does not depend on the collision operators or on their
-// time integration. A PKPM
+// time integration. A static fluid species is a partner whose state the step does not change: the
+// others relax to its flow and temperature, and what they exchange with it leaves or enters the
+// totals. A PKPM
 // species adds the rate its partners give its kinetic operator (vm_pkpm_species_coll_cross.c); a
 // fluid has no operator of its own.
 //
@@ -59,13 +61,14 @@ vm_coll_cross_pair_nu(gkyl_vlasov_app *app, struct vlasov_species *s, int i)
 {
   struct vm_coll_cross *cross = s->coll_cross;
   const struct vm_coll_cross *other = cross->collide_with[i]->coll_cross;
+  int pos = cross->other_idx[i];
   gkyl_pkpm_coll_nu_advance(
-    cross->up_cross_nu, &app->local, cross->nu_ref[i], cross->prim_fluid, other->prim_fluid,
+    cross->up_cross_nu[i], &app->local, cross->nu_ref[i], cross->prim_fluid, other->prim_fluid,
     cross->nu_self
   );
   gkyl_pkpm_coll_nu_advance(
-    other->up_cross_nu, &app->local, other->nu_ref[cross->other_idx[i]], other->prim_fluid,
-    cross->prim_fluid, cross->nu_other
+    other->up_cross_nu[pos], &app->local, other->nu_ref[pos], other->prim_fluid, cross->prim_fluid,
+    cross->nu_other
   );
 }
 
@@ -97,8 +100,144 @@ vm_coll_cross_partner_pos(
   return -1;
 }
 
-// Every partner must list this species, and the cross frequencies of a pair are either both
-// given (cross_nu) or both computed.
+// Whether a side of an entry of the collision rates stands for a species, and (is_named) whether
+// by its name.
+static bool
+vm_coll_rate_side_has(
+  const struct gkyl_vlasov_coll_side *side, const struct vlasov_species *s, bool *is_named
+)
+{
+  *is_named = side->kind == GKYL_VLASOV_COLL_SIDE_NAMED;
+  if (side->kind == GKYL_VLASOV_COLL_SIDE_CHARGED) {
+    return s->charge != 0.0;
+  }
+  if (side->kind == GKYL_VLASOV_COLL_SIDE_NEUTRAL) {
+    return s->charge == 0.0;
+  }
+  for (int k = 0; k < side->num_species; ++k) {
+    if (0 == strcmp(side->species[k], s->name)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The entry of the collision rates for the pair of the species s and r, NULL if there is none:
+// the entry that names the most species of the pair (two entries that name as many are an
+// error). is_swapped: s is of the second side of the entry and r of its first side.
+static const struct gkyl_vlasov_coll_rate *
+vm_coll_rate_find(
+  const gkyl_vlasov_app *app, const struct vlasov_species *s, const struct vlasov_species *r,
+  bool *is_swapped
+)
+{
+  const struct vm_coll_exchange *exch = &app->coll_exchange;
+  const struct gkyl_vlasov_coll_rate *found = 0;
+  int found_rank = -1, num_found = 0;
+  for (int e = 0; e < exch->num_rates_inp; ++e) {
+    const struct gkyl_vlasov_coll_rate *rate = &exch->rates_inp[e];
+    // the species taken in the order of the species list, so that both see the same pair
+    const struct vlasov_species *first = s < r ? s : r, *second = s < r ? r : s;
+    for (int swap = 0; swap < 2; ++swap) {
+      bool named[2];
+      if (vm_coll_rate_side_has(&rate->side[swap], first, &named[0]) &&
+          vm_coll_rate_side_has(&rate->side[1 - swap], second, &named[1])) {
+        int rank = named[0] + named[1];
+        num_found = rank > found_rank ? 1 : num_found + (rank == found_rank);
+        if (rank > found_rank) {
+          found = rate;
+          found_rank = rank;
+          *is_swapped = (first == s) == (swap == 1);
+        }
+        break; // an entry that holds the pair both ways holds it once
+      }
+    }
+  }
+  if (num_found > 1) {
+    gkyl_exit(
+      "vm_coll_exchange: two entries of the collision rates hold the same pair of species with the same rank (both by name, one by name, or both by kind)."
+    );
+  }
+  return found;
+}
+
+// The frequency updater of the species s with its partner r for an entry of the collision rates:
+// nu_sr = nu_ref n_r G(vtsq_s + vtsq_r) with nu_ref = nu_frac / m_s and the table of
+// G(w) = mu k(mu w), mu the reduced mass of the pair, on the temperatures of the entry
+// (T_sr = mu w), so that m_s n_s nu_sr = nu_frac mu n_s n_r k.
+static struct gkyl_pkpm_coll_nu *
+vm_coll_rate_updater_new(
+  const gkyl_vlasov_app *app, const struct gkyl_vlasov_coll_rate *rate, bool is_swapped,
+  const struct vlasov_species *s, const struct vlasov_species *r
+)
+{
+  const struct gkyl_vlasov_coll_rate_law *law = &rate->momentum;
+  int num_temp = law->num_temp > 0 ? law->num_temp : 256;
+  const struct vlasov_species *first = is_swapped ? r : s, *second = is_swapped ? s : r;
+  struct gkyl_vlasov_coll_pair pair = {
+    .mass = {first->mass, second->mass},
+    .charge = {first->charge, second->charge},
+  };
+  double mu = s->mass * r->mass / (s->mass + r->mass);
+  double ln_lower = log(law->temp_lower), ln_upper = log(law->temp_upper);
+  double *table = gkyl_malloc(sizeof(double[num_temp]));
+  for (int i = 0; i < num_temp; ++i) {
+    double temp = exp(ln_lower + i * (ln_upper - ln_lower) / (num_temp - 1));
+    double coef = law->func ? law->func(temp, &pair, law->ctx) : law->rate[i];
+    if (!(coef > 0.0)) {
+      gkyl_exit(
+        "vm_coll_exchange: a rate coefficient of the collision rates is not positive at a temperature of its entry."
+      );
+    }
+    table[i] = log(mu * coef);
+  }
+  struct gkyl_pkpm_coll_nu *up = gkyl_pkpm_coll_nu_inew(&(struct gkyl_pkpm_coll_nu_inp){
+    .conf_basis = &app->basis,
+    .num_table = num_temp,
+    .table = table,
+    .ln_w_lower = ln_lower - log(mu),
+    .ln_w_upper = ln_upper - log(mu),
+    .use_gpu = app->use_gpu,
+  });
+  gkyl_free(table);
+  return up;
+}
+
+void
+vm_coll_exchange_check_rates(const gkyl_vlasov_app *app)
+{
+  const struct vm_coll_exchange *exch = &app->coll_exchange;
+  if (exch->num_rates_inp < 0 || exch->num_rates_inp > GKYL_VLASOV_MAX_COLL_RATES) {
+    gkyl_exit("vm_coll_exchange: num_coll_rates is out of range.");
+  }
+  for (int e = 0; e < exch->num_rates_inp; ++e) {
+    const struct gkyl_vlasov_coll_rate *rate = &exch->rates_inp[e];
+    for (int d = 0; d < 2; ++d) {
+      const struct gkyl_vlasov_coll_side *side = &rate->side[d];
+      bool is_named = side->kind == GKYL_VLASOV_COLL_SIDE_NAMED;
+      if (is_named && (side->num_species < 1 || side->num_species > GKYL_MAX_SPECIES)) {
+        gkyl_exit("vm_coll_exchange: a side of an entry of the collision rates names no species.");
+      }
+      for (int k = 0; is_named && k < side->num_species; ++k) {
+        if (!vlasov_find_species(app, side->species[k])) {
+          gkyl_exit("vm_coll_exchange: an entry of the collision rates names an unknown species.");
+        }
+      }
+    }
+    const struct gkyl_vlasov_coll_rate_law *law = &rate->momentum;
+    bool has_func = law->func != 0, has_table = law->rate != 0;
+    if (has_func == has_table || (has_table && law->num_temp < 2) || law->num_temp == 1 ||
+        law->num_temp < 0 || !(law->temp_lower > 0.0 && law->temp_upper > law->temp_lower)) {
+      gkyl_exit(
+        "vm_coll_exchange: an entry of the collision rates needs a function or a table (not both), with at least two temperatures 0 < temp_lower < temp_upper."
+      );
+    }
+  }
+}
+
+// Every partner must list this species. The rate of a pair is that of the cross_nu functions of
+// both species, of the entry of the collision rates of the app for the pair, or, for two charged
+// species without either, the Spitzer one.
 void
 vm_coll_cross_partners_init(gkyl_vlasov_app *app, struct vlasov_species *s, int num_partners)
 {
@@ -107,7 +246,6 @@ vm_coll_cross_partners_init(gkyl_vlasov_app *app, struct vlasov_species *s, int 
 
   int num_nodes = app->basis.num_basis;
   double nu_frac = coll->nu_frac > 0.0 ? coll->nu_frac : 1.0;
-  bool is_computed = !coll->cross_nu[0];
   double ref_self[4];
   vm_coll_cross_ref_params(coll, ref_self);
   double mass_self = s->mass;
@@ -140,12 +278,33 @@ vm_coll_cross_partners_init(gkyl_vlasov_app *app, struct vlasov_species *s, int 
     cross->collide_with[i] = other;
     cross->other_idx[i] = vm_coll_cross_partner_pos(app, other_coll, s->name, true);
     assert(cross->other_idx[i] >= 0);
-    assert(!coll->cross_nu[j] == is_computed);
-    assert(
-      !other_coll->cross_nu[vm_coll_cross_partner_pos(app, other_coll, s->name, false)] ==
-      is_computed
-    );
-    if (is_computed) {
+    bool has_cross_nu = coll->cross_nu[j] != 0;
+    if (has_cross_nu !=
+        (other_coll->cross_nu[vm_coll_cross_partner_pos(app, other_coll, s->name, false)] != 0)) {
+      gkyl_exit(
+        "vm_coll_exchange: the cross-collision frequencies (cross_nu) of a pair of species are given by both or by neither."
+      );
+    }
+    bool is_swapped = false;
+    const struct gkyl_vlasov_coll_rate *rate =
+      has_cross_nu ? 0 : vm_coll_rate_find(app, s, other, &is_swapped);
+    bool is_spitzer = !has_cross_nu && !rate;
+    if (is_spitzer && (s->charge == 0.0 || other->charge == 0.0)) {
+      gkyl_exit(
+        "vm_coll_exchange: a pair of species with a neutral one has no collision rate: give an entry of the collision rates of the app (coll_rates) or the cross-collision frequencies (cross_nu) of both."
+      );
+    }
+    cross->up_cross_nu[i] = rate ? vm_coll_rate_updater_new(app, rate, is_swapped, s, other) :
+                                   gkyl_pkpm_coll_nu_inew(&(struct gkyl_pkpm_coll_nu_inp){
+                                     .conf_basis = &app->basis,
+                                     .spitzer = is_spitzer,
+                                     .vtsq_min = 0.0,
+                                     .use_gpu = app->use_gpu,
+                                   });
+    if (rate) {
+      cross->nu_ref[i] = mkarr(app->use_gpu, num_nodes, app->local_ext.volume);
+      gkyl_array_clear(cross->nu_ref[i], nu_frac / mass_self);
+    } else if (is_spitzer) {
       double ref_other[4];
       vm_coll_cross_ref_params(other_coll, ref_other);
       double mass_other = other->mass;
@@ -166,13 +325,6 @@ vm_coll_cross_partners_init(gkyl_vlasov_app *app, struct vlasov_species *s, int 
   if (s->type == GKYL_SPECIES_PKPM) {
     s->fluid->pkpm.num_kin_exch = cross->num_kin_partners;
   }
-  cross->up_cross_nu = gkyl_pkpm_coll_nu_inew(&(struct gkyl_pkpm_coll_nu_inp){
-    .conf_basis = &app->basis,
-    .spitzer = is_computed,
-    .vtsq_min = 0.0,
-    .use_gpu = app->use_gpu,
-  });
-
   cross->prim_fluid = mkarr(app->use_gpu, 5 * num_nodes, app->local_ext.volume);
   cross->nu_self = mkarr(app->use_gpu, num_nodes, app->local_ext.volume);
   cross->nu_other = mkarr(app->use_gpu, num_nodes, app->local_ext.volume);
@@ -190,7 +342,9 @@ vm_coll_cross_partners_release(const struct vm_coll_cross *cross)
     gkyl_array_release(cross->kin_nu_self[k]);
     gkyl_array_release(cross->kin_nu_other[k]);
   }
-  gkyl_pkpm_coll_nu_release(cross->up_cross_nu);
+  for (int i = 0; i < cross->num_cross_collisions; ++i) {
+    gkyl_pkpm_coll_nu_release(cross->up_cross_nu[i]);
+  }
   gkyl_array_release(cross->prim_fluid);
   gkyl_array_release(cross->nu_self);
   gkyl_array_release(cross->nu_other);
@@ -321,6 +475,143 @@ vm_coll_exchange_none(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid[
 {
 }
 
+// No species writes its gains.
+static void
+vm_coll_exchange_record_none(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid_exch[])
+{
+}
+
+// Weight of the gains of each SSP-RK3 stage in the state the step ends at: the combinations
+// after stage 1 carry 1/4 and then 2/3 of it, that after stage 2 carries 2/3.
+static const double vm_coll_exchange_stage_weight[3] = {1.0 / 6.0, 2.0 / 3.0, 1.0};
+
+// The gains of every species from its partners in the step of the present stage, from the states
+// it gave (before their limiter), integrated over the cells of this rank and added to those of
+// the step with the weight of the stage; the last stage completes the step.
+static void
+vm_coll_exchange_record_gains(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid_exch[])
+{
+  struct vm_coll_exchange *exch = &app->coll_exchange;
+  const struct gkyl_array *jacob = app->pos_map->jacob_pos_gauss;
+  for (int e = 0; e < exch->num_species; ++e) {
+    const struct vlasov_species *s = exch->species[e];
+    gkyl_pkpm_coll_cross_prim(
+      s->coll_cross->up, &app->local, s->mass, jacob, fluid_exch[e], exch->diag_prim[e]
+    );
+  }
+  gkyl_fluid_coll_cross_transfer(
+    exch->up, &app->local, dt, jacob, (const struct gkyl_array *const *)exch->diag_prim,
+    exch->diag_transfer
+  );
+  double weight = vm_coll_exchange_stage_weight[exch->stage - 1] * app->grid.cellVolume;
+  for (int e = 0; e < exch->num_species; ++e) {
+    int num_gains = exch->diag_transfer[e]->ncomp;
+    double gains[4 * GKYL_MAX_SPECIES];
+    if (app->use_gpu) {
+      gkyl_array_reduce_range(exch->diag_red, exch->diag_transfer[e], GKYL_SUM, &app->local);
+      gkyl_cu_memcpy(gains, exch->diag_red, sizeof(double[num_gains]), GKYL_CU_MEMCPY_D2H);
+    } else {
+      gkyl_array_reduce_range(gains, exch->diag_transfer[e], GKYL_SUM, &app->local);
+    }
+    for (int c = 0; c < num_gains; ++c) {
+      exch->diag_step[e][c] = (exch->stage == 1 ? 0.0 : exch->diag_step[e][c]) + weight * gains[c];
+      exch->diag_total[e][c] += exch->stage == 3 ? exch->diag_step[e][c] : 0.0;
+    }
+  }
+}
+
+// The species that write their gains, and the arrays and records of the diagnostics.
+static void
+vm_coll_exchange_diag_init(gkyl_vlasov_app *app)
+{
+  struct vm_coll_exchange *exch = &app->coll_exchange;
+  exch->has_diag = false;
+  exch->stage = 1;
+  exch->is_first_diag_write_call = true;
+  exch->record = vm_coll_exchange_record_none;
+  bool has_sr = false;
+  for (int e = 0; e < exch->num_species; ++e) {
+    const struct vlasov_species *s = exch->species[e];
+    exch->diag_write[e] = vm_coll_cross_inp(s)->write_coll_diagnostics;
+    exch->has_diag = exch->has_diag || exch->diag_write[e];
+    has_sr = has_sr || s->coll_cross->num_sr_partners > 0;
+  }
+  if (!exch->has_diag) {
+    return;
+  }
+  if (has_sr) {
+    // cost to lift: the gains -dt L_sr (beta_s' - beta_r') of the pairs from the solution of the
+    // node solve, as an output of its cell kernels (host and device)
+    gkyl_exit(
+      "vm_coll_exchange: collision diagnostics (write_coll_diagnostics) are not available in a run with collisions between special relativistic Euler fluids (deferred: the Newton solve of their exchange does not return the gains of the pairs)."
+    );
+  }
+  int num_nodes = app->basis.num_basis;
+  for (int e = 0; e < exch->num_species; ++e) {
+    int num_partners = exch->species[e]->coll_cross->num_cross_collisions;
+    exch->diag_num_partners[e] = num_partners;
+    exch->diag_prim[e] = mkarr(app->use_gpu, 5 * num_nodes, app->local_ext.volume);
+    exch->diag_transfer[e] = mkarr(app->use_gpu, 4 * num_partners, app->local_ext.volume);
+    for (int c = 0; c < 4 * GKYL_MAX_SPECIES; ++c) {
+      exch->diag_step[e][c] = 0.0;
+      exch->diag_total[e][c] = 0.0;
+    }
+    for (int i = 0; exch->diag_write[e] && i < num_partners; ++i) {
+      exch->diag_gain[e][i] = gkyl_dynvec_new(GKYL_DOUBLE, 4);
+    }
+  }
+  exch->diag_red = app->use_gpu ? gkyl_cu_malloc(sizeof(double[4 * GKYL_MAX_SPECIES])) :
+                                  gkyl_malloc(sizeof(double[4 * GKYL_MAX_SPECIES]));
+  exch->record = vm_coll_exchange_record_gains;
+}
+
+void
+vm_coll_exchange_calc_integrated(gkyl_vlasov_app *app, double tm)
+{
+  struct vm_coll_exchange *exch = &app->coll_exchange;
+  for (int e = 0; e < (exch->has_diag ? exch->num_species : 0); ++e) {
+    for (int i = 0; exch->diag_write[e] && i < exch->diag_num_partners[e]; ++i) {
+      double gain[4];
+      gkyl_comm_allreduce_host(
+        app->comm, GKYL_DOUBLE, GKYL_SUM, 4, &exch->diag_total[e][4 * i], gain
+      );
+      gkyl_dynvec_append(exch->diag_gain[e][i], tm, gain);
+    }
+  }
+}
+
+void
+vm_coll_exchange_write_integrated(gkyl_vlasov_app *app)
+{
+  struct vm_coll_exchange *exch = &app->coll_exchange;
+  int rank;
+  gkyl_comm_get_rank(app->comm, &rank);
+  for (int e = 0; e < (exch->has_diag ? exch->num_species : 0); ++e) {
+    const struct vm_coll_cross *cross = exch->species[e]->coll_cross;
+    for (int i = 0; exch->diag_write[e] && i < cross->num_cross_collisions; ++i) {
+      if (rank == 0) {
+        cstr fileNm = cstr_from_fmt(
+          "%s-%s-coll_exch_%s.gkyl", app->name, exch->species[e]->name, cross->collide_with[i]->name
+        );
+        if (exch->is_first_diag_write_call) {
+          gkyl_dynvec_write(exch->diag_gain[e][i], fileNm.str);
+        } else {
+          gkyl_dynvec_awrite(exch->diag_gain[e][i], fileNm.str);
+        }
+        cstr_drop(&fileNm);
+      }
+      gkyl_dynvec_clear(exch->diag_gain[e][i]);
+    }
+  }
+  exch->is_first_diag_write_call = false;
+}
+
+void
+vm_coll_exchange_restart(gkyl_vlasov_app *app)
+{
+  app->coll_exchange.is_first_diag_write_call = false;
+}
+
 // Backward-Euler step of the exchange over the species with partners, on the given fluid states.
 static void
 vm_coll_exchange_nodal(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid[])
@@ -335,6 +626,7 @@ vm_coll_exchange_nodal(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid
   gkyl_fluid_coll_cross_advance(
     exch->up, &app->local, dt, app->pos_map->jacob_pos_gauss, fluid_exch
   );
+  exch->record(app, dt, fluid_exch);
 
   // The step keeps the states admissible at the nodes, not at the vertices, so the vertex
   // limiter and the fluid boundary conditions of each species follow it.
@@ -381,6 +673,7 @@ vm_coll_exchange_nodal_iters(gkyl_vlasov_app *app, double dt, struct gkyl_array 
     }
     gkyl_fluid_coll_cross_advance_at(exch->up, &app->local, dt, jacob, exch->fluid_rate, fluid_exch);
   }
+  exch->record(app, dt, fluid_exch);
 
   for (int e = 0; e < exch->num_species; ++e) {
     struct vlasov_species *s = exch->species[e];
@@ -417,6 +710,7 @@ vm_coll_exchange_init(gkyl_vlasov_app *app)
     }
   }
   exch->exchange = vm_coll_exchange_none;
+  vm_coll_exchange_diag_init(app);
   if (exch->num_species == 0) {
     return;
   }
@@ -432,6 +726,7 @@ vm_coll_exchange_init(gkyl_vlasov_app *app)
       .sr_eqn = is_sr ? s->fluid->info.equation : 0,
       .prim = is_sr ? 0 : cross->prim_fluid,
       .temp_ratio = cross->temp_ratio,
+      .is_static = vlasov_species_is_static(s),
       .num_partners = is_sr ? cross->num_sr_partners : cross->num_cross_collisions,
     };
     for (int i = 0; i < species[e].num_partners; ++i) {
@@ -440,6 +735,21 @@ vm_coll_exchange_init(gkyl_vlasov_app *app)
       species[e].model[i] = is_sr ? GKYL_FLUID_COLL_CROSS_COULOMB : GKYL_FLUID_COLL_CROSS_GREENE;
       species[e].coef[i] = is_sr ? cross->sr_coef[i] : cross->coef[i];
     }
+  }
+  // A static species needs the linear step: with a pair of special relativistic Euler fluids
+  // every pair of the run takes the Newton solve, which closes the totals of all species.
+  // cost to lift: the equations of a static species replaced by its fixed state in the node
+  // solve, and its closure of the totals taken over the evolving species with their exchange
+  // with the static ones.
+  bool has_static = false, has_sr = false;
+  for (int e = 0; e < exch->num_species; ++e) {
+    has_static = has_static || species[e].is_static;
+    has_sr = has_sr || species[e].sr_eqn != 0;
+  }
+  if (has_static && has_sr) {
+    gkyl_exit(
+      "vm_coll_exchange: a static species cannot collide in a run with collisions between special relativistic Euler fluids (deferred: the Newton solve of their exchange holds no static species)."
+    );
   }
   exch->up = gkyl_fluid_coll_cross_inew(&(struct gkyl_fluid_coll_cross_inp){
     .conf_basis = &app->basis,
@@ -459,10 +769,11 @@ vm_coll_exchange_init(gkyl_vlasov_app *app)
 }
 
 void
-vm_coll_exchange_advance(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid[])
+vm_coll_exchange_advance(gkyl_vlasov_app *app, int stage, double dt, struct gkyl_array *fluid[])
 {
   struct timespec wst = gkyl_wall_clock();
   struct vm_coll_exchange *exch = &app->coll_exchange;
+  exch->stage = stage;
   // Node values of the given fluid states (and the computed self frequencies of the implicit
   // operators) of every species, before any exchange.
   for (int i = 0; i < exch->num_active; ++i) {
@@ -482,6 +793,21 @@ vm_coll_exchange_release(const gkyl_vlasov_app *app)
     for (int e = 0; e < (exch->num_iters > 1 ? exch->num_species : 0); ++e) {
       gkyl_array_release(exch->fluid_save[e]);
       gkyl_array_release(exch->fluid_rate[e]);
+    }
+  }
+  for (int e = 0; e < (exch->has_diag ? exch->num_species : 0); ++e) {
+    // (the species are released before the exchange)
+    gkyl_array_release(exch->diag_prim[e]);
+    gkyl_array_release(exch->diag_transfer[e]);
+    for (int i = 0; exch->diag_write[e] && i < exch->diag_num_partners[e]; ++i) {
+      gkyl_dynvec_release(exch->diag_gain[e][i]);
+    }
+  }
+  if (exch->has_diag) {
+    if (app->use_gpu) {
+      gkyl_cu_free(exch->diag_red);
+    } else {
+      gkyl_free(exch->diag_red);
     }
   }
 }
