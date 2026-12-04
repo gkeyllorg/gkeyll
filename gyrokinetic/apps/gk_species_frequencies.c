@@ -21,10 +21,20 @@ gk_frequency_transit(gkyl_gyrokinetic_app *app, struct gk_species *gks)
 }
 
 static double
+gk_frequency_collisionless_scale(gkyl_gyrokinetic_app *app, const struct gk_species *gks)
+{
+  if (gks->info.collisionless.type == GKYL_GK_COLLISIONLESS_NONE) {
+    return 0.0;
+  }
+  return gks->collisionless.scale_fac *
+         gk_fdot_multiplier_get_time_dilation_scale_const(app, &gks->fdot_mult) *
+         gk_fdot_multiplier_get_time_dilation_scale_const(app, &gks->collisionless.fdot_mult);
+}
+
+static double
 gk_frequency_transit_max(gkyl_gyrokinetic_app *app, struct gk_species *gks)
 {
-  return gks->transit_frequency * gks->collisionless.scale_fac *
-         gk_fdot_multiplier_get_time_dilation_scale_const(app, &gks->fdot_mult);
+  return gks->transit_frequency * gk_frequency_collisionless_scale(app, gks);
 }
 
 static double
@@ -207,8 +217,7 @@ gk_species_frequencies_calc(gkyl_gyrokinetic_app *app, struct gk_species *gks, d
   if (gks->bgk.collision_id == GKYL_BGK_COLLISIONS) {
     gkyl_array_copy(gks->frequency_nu, gks->bgk.nu_sum);
   }
-  double scale = gks->collisionless.scale_fac *
-                 gk_fdot_multiplier_get_time_dilation_scale_const(app, &gks->fdot_mult);
+  double scale = gk_frequency_collisionless_scale(app, gks);
   double norm = pow(sqrt(2.0), app->cdim);
   int nb = app->basis.num_basis, zdir = app->cdim - 1;
   double length = app->grid.upper[zdir] - app->grid.lower[zdir];
