@@ -505,6 +505,10 @@ gk_species_calc_integrated_mom_dynamic(gkyl_gyrokinetic_app *app, struct gk_spec
       app, &gks->fbardot_integ_moms, gks->fbardot_mom_old, gks->fbardot_mom_new, tm
     );
   }
+  if (!gks->is_fluid && gks->info.frequency_diagnostics) {
+    gk_species_frequencies_calc(app, gks, tm);
+  }
+
   if (gks->time_rate_diags) {
     gk_integ_moms_calc_rate(app, &gks->fdot_integ_moms, gks->fdot_mom_old, gks->fdot_mom_new, tm);
   }
@@ -530,6 +534,9 @@ gk_species_write_integrated_mom_dynamic(gkyl_gyrokinetic_app *app, struct gk_spe
       app, gks, &gks->fbardot_integ_moms, "fbardot_",
       "Volume integrated moments of time rate of change of the low-pass-filtered distribution."
     );
+  }
+  if (!gks->is_fluid && gks->info.frequency_diagnostics) {
+    gk_species_frequencies_write(app, gks);
   }
   if (gks->time_rate_diags) {
     gk_integ_moms_charged_write(
