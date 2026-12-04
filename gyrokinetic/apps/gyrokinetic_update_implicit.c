@@ -8,12 +8,12 @@ gyrokinetic_update_implicit(gkyl_gyrokinetic_app *app, double dt)
   for (int i = 0; i < app->num_species; ++i) {
     args->fin[i] = app->species[i].f;
   }
-  gyrokinetic_tint_ops_pre_process_step(app, app->tcurr, args);
-  gyrokinetic_tint_ops_save_old_step_diagnostics(app, dt, args);
+  gyrokinetic_tinteg_ops_pre_process_step(app, app->tcurr, args);
+  gyrokinetic_tinteg_ops_save_old_step_diagnostics(app, dt, args);
 
   struct gkyl_update_status st = app->step_methods[0]->step(app, app->tcurr, dt);
   if (st.success) {
-    gyrokinetic_tint_ops_post_process_step(app, app->tcurr + st.dt_actual, st.dt_actual, args);
+    gyrokinetic_tinteg_ops_post_process_step(app, app->tcurr + st.dt_actual, st.dt_actual, args);
   }
   return st;
 }

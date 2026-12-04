@@ -32,12 +32,12 @@ gyrokinetic_step_ssp_rk2(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
           smom_out[i] = gks->step_moms.fstates[1];
         }
 
-        gyrokinetic_tint_ops_forward_euler(
+        gyrokinetic_tinteg_ops_forward_euler(
           app, tcurr, dt, fdot_args, GKYL_TIME_STEPPING_TYPE_RKSSP_2_2, &st
         );
         dt = st.dt_actual;
 
-        gyrokinetic_tint_ops_save_old_step_diagnostics(app, dt, fdot_args);
+        gyrokinetic_tinteg_ops_save_old_step_diagnostics(app, dt, fdot_args);
 
         // Compute the fields and apply BCs.
         gyrokinetic_calc_field_and_apply_bc(app, tcurr + dt, fout);
@@ -55,7 +55,7 @@ gyrokinetic_step_ssp_rk2(gkyl_gyrokinetic_app *app, double tcurr, double dt0)
           smom_out[i] = gks->step_moms.fstates[2];
         }
 
-        gyrokinetic_tint_ops_forward_euler(
+        gyrokinetic_tinteg_ops_forward_euler(
           app, tcurr + dt, dt, fdot_args, GKYL_TIME_STEPPING_TYPE_RKSSP_2_2, &st
         );
 
@@ -130,12 +130,12 @@ struct gkyl_update_status
 gyrokinetic_update_ssp_rk2(gkyl_gyrokinetic_app *app, double dt0)
 {
   struct gkyl_gyrokinetic_fdot_args *args = &app->fdot_args;
-  gyrokinetic_tint_ops_pre_process_step(app, app->tcurr, args);
+  gyrokinetic_tinteg_ops_pre_process_step(app, app->tcurr, args);
 
   struct gkyl_update_status st = app->step_methods[0]->step(app, app->tcurr, dt0);
 
   if (st.success) {
-    gyrokinetic_tint_ops_post_process_step(app, app->tcurr + st.dt_actual, st.dt_actual, args);
+    gyrokinetic_tinteg_ops_post_process_step(app, app->tcurr + st.dt_actual, st.dt_actual, args);
   }
   return st;
 }

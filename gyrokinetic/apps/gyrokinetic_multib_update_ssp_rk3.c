@@ -107,7 +107,7 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
 
         for (int b = 0; b < nblocks_local; ++b) {
           struct gkyl_gyrokinetic_app *sbapp = app->singleb_apps[b];
-          gyrokinetic_tint_ops_save_old_step_diagnostics(sbapp, dt, &sbapp->fdot_args);
+          gyrokinetic_tinteg_ops_save_old_step_diagnostics(sbapp, dt, &sbapp->fdot_args);
         }
 
         // Compute the fields and apply BCs.
@@ -278,7 +278,7 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
           for (int b = 0; b < nblocks_local; ++b) {
             struct gkyl_gyrokinetic_app *sbapp = app->singleb_apps[b];
             // Sample final distribution moments after the field update.
-            gyrokinetic_tint_ops_save_new_step_diagnostics(sbapp, dt, &sbapp->fdot_args);
+            gyrokinetic_tinteg_ops_save_new_step_diagnostics(sbapp, dt, &sbapp->fdot_args);
 
             // Store the field energies divided by dt for the energy rate and balance diagnostics.
             gk_field_calc_energy_dt(sbapp, sbapp->field, dt, false);

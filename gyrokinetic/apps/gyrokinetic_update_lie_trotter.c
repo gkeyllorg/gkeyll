@@ -4,7 +4,7 @@ struct gkyl_update_status
 gyrokinetic_update_lie_trotter(gkyl_gyrokinetic_app *app, double dt0)
 {
   struct gkyl_gyrokinetic_fdot_args *args = &app->fdot_args;
-  gyrokinetic_tint_ops_pre_process_step(app, app->tcurr, args);
+  gyrokinetic_tinteg_ops_pre_process_step(app, app->tcurr, args);
 
   struct gkyl_update_status st = app->step_methods[0]->step(app, app->tcurr, dt0);
 
@@ -13,7 +13,7 @@ gyrokinetic_update_lie_trotter(gkyl_gyrokinetic_app *app, double dt0)
   }
 
   // Prepare the constrained explicit state for the implicit substep.
-  gyrokinetic_tint_ops_prepare_substep(app, app->tcurr + st.dt_actual, st.dt_actual, args);
+  gyrokinetic_tinteg_ops_prepare_substep(app, app->tcurr + st.dt_actual, st.dt_actual, args);
 
   // Use the accepted explicit timestep for the implicit substep.
   struct gkyl_update_status second = app->step_methods[1]->step(app, app->tcurr, st.dt_actual);
@@ -23,7 +23,7 @@ gyrokinetic_update_lie_trotter(gkyl_gyrokinetic_app *app, double dt0)
     gkyl_exit("The second Lie-Trotter substep must accept the prescribed timestep.");
   }
 
-  gyrokinetic_tint_ops_post_process_step(app, app->tcurr + st.dt_actual, st.dt_actual, args);
+  gyrokinetic_tinteg_ops_post_process_step(app, app->tcurr + st.dt_actual, st.dt_actual, args);
 
   return st;
 }

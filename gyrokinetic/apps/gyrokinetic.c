@@ -1437,14 +1437,14 @@ gkyl_gyrokinetic_app_new_solver(struct gkyl_gk *gk, gkyl_gyrokinetic_app *app)
   app->eirene = gk_eirene_init(app, gk);
 
   if (!app->is_multib) {
-    gyrokinetic_tint_ops_prepare_substep_init(app);
+    gyrokinetic_tinteg_ops_prepare_substep_init(app);
   }
 
   // Create lists of RHS operators, CFL rate arrays, and time integration methods.
   gk_rhs_init(app);
 
   // Initialize the time-integrator.
-  gyrokinetic_tint_ops_init(app, &gk->time_stepping);
+  gyrokinetic_tinteg_ops_init(app, &gk->time_stepping);
 
   // Pre-compute time-independent factors in omega_H.
   gkyl_gyrokinetic_app_omegaH_init(app);
@@ -3126,7 +3126,7 @@ gyrokinetic_dfdt(
   enum gkyl_time_stepping_type method
 )
 {
-  const struct gk_time_stepper *stepper = gyrokinetic_tint_ops_get_stepper(method);
+  const struct gk_time_stepper *stepper = gyrokinetic_tinteg_ops_get_stepper(method);
   if (!stepper || !stepper->step) {
     gkyl_exit("Requested method has no rate evaluator.");
   }
@@ -3146,7 +3146,7 @@ gyrokinetic_dfdt_method(
   enum gkyl_time_stepping_type method
 )
 {
-  const struct gk_time_stepper *stepper = gyrokinetic_tint_ops_get_stepper(method);
+  const struct gk_time_stepper *stepper = gyrokinetic_tinteg_ops_get_stepper(method);
 
   if (!stepper || !stepper->step || stepper->eval_type != GK_RHS_EVAL_RATE) {
     gkyl_exit("Requested method has no ordinary derivative evaluator.");
@@ -3175,8 +3175,8 @@ gyrokinetic_rhs(
 )
 {
   double dt_local = gyrokinetic_dfdt(app, tcurr, dt, fdot_args, GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
-  double dt_global = gyrokinetic_tint_ops_dt_reduce(app, dt_local);
-  gyrokinetic_tint_ops_dt_update(dt, dt_global, st);
+  double dt_global = gyrokinetic_tinteg_ops_dt_reduce(app, dt_local);
+  gyrokinetic_tinteg_ops_dt_update(dt, dt_global, st);
 }
 
 struct gkyl_update_status

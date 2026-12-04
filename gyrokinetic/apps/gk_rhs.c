@@ -24,7 +24,7 @@ gk_rhs_operator_init(
     return;
   }
 
-  const struct gk_time_stepper *stepper = gyrokinetic_tint_ops_get_stepper(method);
+  const struct gk_time_stepper *stepper = gyrokinetic_tinteg_ops_get_stepper(method);
 
   if (!stepper || !stepper->step || !(supported & stepper->eval_type)) {
     const char *name = stepper ? gkyl_time_stepping_type_strs[method] : "invalid";
@@ -110,7 +110,7 @@ gk_rhs_init(gkyl_gyrokinetic_app *app)
     for (int m = 0; m < GKYL_TIME_STEPPING_TYPE_COUNT; ++m) {
       gks->cflrate_method[m] = NULL;
       if (has_cfl && (gks->rhs_methods & GKYL_TIME_STEPPING_TYPE_BIT(m)) &&
-          gyrokinetic_tint_ops_get_stepper(m)->eval_type == GK_RHS_EVAL_RATE) {
+          gyrokinetic_tinteg_ops_get_stepper(m)->eval_type == GK_RHS_EVAL_RATE) {
         gks->cflrate_method[m] = mkarr(app->use_gpu, 1, gks->local_ext.volume);
       }
     }

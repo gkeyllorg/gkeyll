@@ -24,7 +24,7 @@ gyrokinetic_step_implicit(gkyl_gyrokinetic_app *app, double tcurr, double dt)
   gyrokinetic_dfdt(app, tcurr, dt, fdot_args, GKYL_TIME_STEPPING_TYPE_IMPLICIT);
 
   // Apply effective rates with exactly the timestep used to construct them.
-  gyrokinetic_tint_ops_step_f(app, dt, fdot_args);
+  gyrokinetic_tinteg_ops_step_f(app, dt, fdot_args);
 
   // Copy all species before the caller enforces constraints and prepares the field and BCs.
   for (int i = 0; i < ns; ++i) {

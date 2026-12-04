@@ -944,7 +944,7 @@ void
 gk_species_release(const gkyl_gyrokinetic_app *app, const struct gk_species *gks)
 {
   gks->release_species_func(app, gks);
-  gyrokinetic_tint_ops_release_species(gks);
+  gyrokinetic_tinteg_ops_release_species(gks);
 }
 
 void

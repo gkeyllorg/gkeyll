@@ -2,7 +2,7 @@
 #include <gkyl_gyrokinetic_priv.h>
 
 void
-gyrokinetic_tint_ops_release_species(const struct gk_species *species)
+gyrokinetic_tinteg_ops_release_species(const struct gk_species *species)
 {
   for (int fsi = 0; fsi < species->num_fstates; ++fsi) {
     gkyl_array_release(species->fstates[fsi]);
@@ -12,7 +12,7 @@ gyrokinetic_tint_ops_release_species(const struct gk_species *species)
 
 // Allocate all fstates and bind aggregate moment windows after method selection.
 static void
-gyrokinetic_tint_ops_alloc(gkyl_gyrokinetic_app *app)
+gyrokinetic_tinteg_ops_alloc(gkyl_gyrokinetic_app *app)
 {
   // Reserve input and output fstates; current Lie-Trotter substeps reuse buffers.
   int num_fstates = 2;
@@ -62,7 +62,7 @@ gyrokinetic_tint_ops_alloc(gkyl_gyrokinetic_app *app)
 }
 
 const struct gk_time_stepper *
-gyrokinetic_tint_ops_get_stepper(enum gkyl_time_stepping_type method)
+gyrokinetic_tinteg_ops_get_stepper(enum gkyl_time_stepping_type method)
 {
   static const struct gk_time_stepper steppers[GKYL_TIME_STEPPING_TYPE_COUNT] = {
     [GKYL_TIME_STEPPING_TYPE_RKSSP_3_3] =
@@ -93,7 +93,7 @@ gyrokinetic_tint_ops_get_stepper(enum gkyl_time_stepping_type method)
 }
 
 void
-gyrokinetic_tint_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinetic_time_integ *inp)
+gyrokinetic_tinteg_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinetic_time_integ *inp)
 {
   // Sanity checks.
   if (inp->splitting_method != GKYL_OP_SPLITTING_LIE_TROTTER) {
@@ -114,7 +114,7 @@ gyrokinetic_tint_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinet
     if (!(active_methods & GKYL_TIME_STEPPING_TYPE_BIT(m))) {
       continue;
     }
-    const struct gk_time_stepper *stepper = gyrokinetic_tint_ops_get_stepper(m);
+    const struct gk_time_stepper *stepper = gyrokinetic_tinteg_ops_get_stepper(m);
     if (!stepper->step) {
       gkyl_exit("An active operator group has no time stepper.");
     }
@@ -131,7 +131,7 @@ gyrokinetic_tint_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinet
     uint64_t listed_methods = 0;
     for (int i = 0; i < inp->num_methods; ++i) {
       enum gkyl_time_stepping_type method = inp->methods[i];
-      const struct gk_time_stepper *stepper = gyrokinetic_tint_ops_get_stepper(method);
+      const struct gk_time_stepper *stepper = gyrokinetic_tinteg_ops_get_stepper(method);
       if (!stepper || !stepper->step) {
         gkyl_exit("Requested method has no time stepper.");
       }
@@ -150,18 +150,18 @@ gyrokinetic_tint_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinet
   } else {
     if (explicit_method >= 0) {
       app->step_methods[app->num_step_methods++] =
-        gyrokinetic_tint_ops_get_stepper(explicit_method);
+        gyrokinetic_tinteg_ops_get_stepper(explicit_method);
     }
     if (implicit_method >= 0) {
       app->step_methods[app->num_step_methods++] =
-        gyrokinetic_tint_ops_get_stepper(implicit_method);
+        gyrokinetic_tinteg_ops_get_stepper(implicit_method);
     }
   }
 
   // Preserve identity-step bookkeeping when no operator contributes a rate.
   if (!app->num_step_methods) {
     app->step_methods[app->num_step_methods++] =
-      gyrokinetic_tint_ops_get_stepper(GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
+      gyrokinetic_tinteg_ops_get_stepper(GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
   }
 
   if (app->num_step_methods == 2) {
@@ -177,11 +177,11 @@ gyrokinetic_tint_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinet
     app->update_func = app->step_methods[0]->update;
   }
 
-  gyrokinetic_tint_ops_alloc(app);
+  gyrokinetic_tinteg_ops_alloc(app);
 }
 
 void
-gyrokinetic_tint_ops_pre_process_step(
+gyrokinetic_tinteg_ops_pre_process_step(
   gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_gyrokinetic_fdot_args *args
 )
 {
@@ -203,7 +203,7 @@ gyrokinetic_tint_ops_pre_process_step(
 }
 
 void
-gyrokinetic_tint_ops_save_old_step_diagnostics(
+gyrokinetic_tinteg_ops_save_old_step_diagnostics(
   gkyl_gyrokinetic_app *app, double dt, const struct gkyl_gyrokinetic_fdot_args *args
 )
 {
@@ -215,7 +215,7 @@ gyrokinetic_tint_ops_save_old_step_diagnostics(
 }
 
 void
-gyrokinetic_tint_ops_save_new_step_diagnostics(
+gyrokinetic_tinteg_ops_save_new_step_diagnostics(
   gkyl_gyrokinetic_app *app, double dt, const struct gkyl_gyrokinetic_fdot_args *args
 )
 {
@@ -226,7 +226,7 @@ gyrokinetic_tint_ops_save_new_step_diagnostics(
 }
 
 void
-gyrokinetic_tint_ops_prepare_substep_init(gkyl_gyrokinetic_app *app)
+gyrokinetic_tinteg_ops_prepare_substep_init(gkyl_gyrokinetic_app *app)
 {
   app->num_scale_before_field = app->num_scale_after_field = 0;
 
@@ -272,7 +272,7 @@ gyrokinetic_tint_ops_prepare_substep_init(gkyl_gyrokinetic_app *app)
 }
 
 void
-gyrokinetic_tint_ops_prepare_substep(
+gyrokinetic_tinteg_ops_prepare_substep(
   gkyl_gyrokinetic_app *app, double t_end, double dt, struct gkyl_gyrokinetic_fdot_args *args
 )
 {
@@ -307,12 +307,12 @@ gyrokinetic_tint_ops_prepare_substep(
 }
 
 void
-gyrokinetic_tint_ops_post_process_step(
+gyrokinetic_tinteg_ops_post_process_step(
   gkyl_gyrokinetic_app *app, double t_end, double dt, struct gkyl_gyrokinetic_fdot_args *args
 )
 {
-  gyrokinetic_tint_ops_prepare_substep(app, t_end, dt, args);
-  gyrokinetic_tint_ops_save_new_step_diagnostics(app, dt, args);
+  gyrokinetic_tinteg_ops_prepare_substep(app, t_end, dt, args);
+  gyrokinetic_tinteg_ops_save_new_step_diagnostics(app, dt, args);
   gk_field_calc_energy_dt(app, app->field, dt, false);
 
   // Publish average rates only after acceptance, leaving integral states intact.
@@ -323,7 +323,7 @@ gyrokinetic_tint_ops_post_process_step(
 }
 
 double
-gyrokinetic_tint_ops_dt_reduce(gkyl_gyrokinetic_app *app, double dt_local)
+gyrokinetic_tinteg_ops_dt_reduce(gkyl_gyrokinetic_app *app, double dt_local)
 {
   struct timespec wtm = gkyl_wall_clock();
   double dt_global;
@@ -333,7 +333,7 @@ gyrokinetic_tint_ops_dt_reduce(gkyl_gyrokinetic_app *app, double dt_local)
 }
 
 void
-gyrokinetic_tint_ops_dt_update(
+gyrokinetic_tinteg_ops_dt_update(
   double dt_requested, double dt_bound, struct gkyl_update_status *status
 )
 {
@@ -348,7 +348,7 @@ gyrokinetic_tint_ops_dt_update(
 }
 
 void
-gyrokinetic_tint_ops_step_f(
+gyrokinetic_tinteg_ops_step_f(
   gkyl_gyrokinetic_app *app, double dt, const struct gkyl_gyrokinetic_fdot_args *args
 )
 {
@@ -361,7 +361,7 @@ gyrokinetic_tint_ops_step_f(
 }
 
 void
-gyrokinetic_tint_ops_forward_euler(
+gyrokinetic_tinteg_ops_forward_euler(
   gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *fdot_args,
   enum gkyl_time_stepping_type method, struct gkyl_update_status *st
 )
@@ -376,12 +376,12 @@ gyrokinetic_tint_ops_forward_euler(
 
   // Compute the time rate of change of the distributions, df/dt.
   double dt_local = gyrokinetic_dfdt(app, tcurr, dt, fdot_args, method);
-  double dt_global = gyrokinetic_tint_ops_dt_reduce(app, dt_local);
-  gyrokinetic_tint_ops_dt_update(dt, dt_global, st);
+  double dt_global = gyrokinetic_tinteg_ops_dt_reduce(app, dt_local);
+  gyrokinetic_tinteg_ops_dt_update(dt, dt_global, st);
 
   struct timespec wst = gkyl_wall_clock();
 
-  gyrokinetic_tint_ops_step_f(app, st->dt_actual, fdot_args);
+  gyrokinetic_tinteg_ops_step_f(app, st->dt_actual, fdot_args);
 
   app->stat.fwd_euler_step_f_tm += gkyl_time_diff_now_sec(wst);
   app->stat.fwd_euler_tm += gkyl_time_diff_now_sec(wst_fe);

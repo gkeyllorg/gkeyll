@@ -4584,14 +4584,15 @@ void gk_eirene_release(gkyl_gyrokinetic_app *app, struct gk_eirene *eirene);
  * @param method Method to look up.
  * @return Descriptor, or NULL for an invalid enum. Reserved methods have NULL callbacks.
  */
-const struct gk_time_stepper *gyrokinetic_tint_ops_get_stepper(enum gkyl_time_stepping_type method);
+const struct gk_time_stepper *gyrokinetic_tinteg_ops_get_stepper(enum gkyl_time_stepping_type method
+);
 
 /**
  * Release owned state/work references, including the allocation aliased by f.
  *
  * @param species Species whose storage is released.
  */
-void gyrokinetic_tint_ops_release_species(const struct gk_species *species);
+void gyrokinetic_tinteg_ops_release_species(const struct gk_species *species);
 
 /**
  * Validate the schedule (of time integration methods) and select substep and
@@ -4600,7 +4601,7 @@ void gyrokinetic_tint_ops_release_species(const struct gk_species *species);
  * @param app App with species, moment owners, EIRENE, and operator method masks initialized.
  * @param inp Requested splitting method and ordered method list.
  */
-void gyrokinetic_tint_ops_init(
+void gyrokinetic_tinteg_ops_init(
   gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinetic_time_integ *inp
 );
 
@@ -4613,7 +4614,7 @@ void gyrokinetic_tint_ops_init(
  * @param tcurr Initial step time.
  * @param args Step arguments (currently unused; initialization uses app-owned moments).
  */
-void gyrokinetic_tint_ops_pre_process_step(
+void gyrokinetic_tinteg_ops_pre_process_step(
   gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_gyrokinetic_fdot_args *args
 );
 
@@ -4627,7 +4628,7 @@ void gyrokinetic_tint_ops_pre_process_step(
  * @param dt Actual trial timestep.
  * @param args Input state pointers matching the prepared initial field.
  */
-void gyrokinetic_tint_ops_save_old_step_diagnostics(
+void gyrokinetic_tinteg_ops_save_old_step_diagnostics(
   gkyl_gyrokinetic_app *app, double dt, const struct gkyl_gyrokinetic_fdot_args *args
 );
 
@@ -4638,7 +4639,7 @@ void gyrokinetic_tint_ops_save_old_step_diagnostics(
  * @param dt Accepted whole-step duration.
  * @param args Output distributions matching the prepared final field.
  */
-void gyrokinetic_tint_ops_save_new_step_diagnostics(
+void gyrokinetic_tinteg_ops_save_new_step_diagnostics(
   gkyl_gyrokinetic_app *app, double dt, const struct gkyl_gyrokinetic_fdot_args *args
 );
 
@@ -4647,7 +4648,7 @@ void gyrokinetic_tint_ops_save_new_step_diagnostics(
  *
  * @param app Gyrokinetic app with species scaling cross-initialization complete.
  */
-void gyrokinetic_tint_ops_prepare_substep_init(gkyl_gyrokinetic_app *app);
+void gyrokinetic_tinteg_ops_prepare_substep_init(gkyl_gyrokinetic_app *app);
 
 /**
  * Enforce fixed-fraction densities, solve the field, scale field-dependent and
@@ -4659,7 +4660,7 @@ void gyrokinetic_tint_ops_prepare_substep_init(gkyl_gyrokinetic_app *app);
  * @param dt Whole-step duration used to convert moment integrals to average rates.
  * @param args Output pointers bound to app-owned f and step_moms.fstates[0] arrays for all species.
  */
-void gyrokinetic_tint_ops_prepare_substep(
+void gyrokinetic_tinteg_ops_prepare_substep(
   gkyl_gyrokinetic_app *app, double t_end, double dt, struct gkyl_gyrokinetic_fdot_args *args
 );
 
@@ -4673,7 +4674,7 @@ void gyrokinetic_tint_ops_prepare_substep(
  * @param dt Accepted whole-step duration.
  * @param args Output pointers bound to accepted distributions and moment integrals.
  */
-void gyrokinetic_tint_ops_post_process_step(
+void gyrokinetic_tinteg_ops_post_process_step(
   gkyl_gyrokinetic_app *app, double t_end, double dt, struct gkyl_gyrokinetic_fdot_args *args
 );
 
@@ -4766,7 +4767,7 @@ void gyrokinetic_rhs(
  * @param dt_local Rank-local timestep bound.
  * @return Minimum bound across all ranks.
  */
-double gyrokinetic_tint_ops_dt_reduce(gkyl_gyrokinetic_app *app, double dt_local);
+double gyrokinetic_tinteg_ops_dt_reduce(gkyl_gyrokinetic_app *app, double dt_local);
 
 /**
  * Select the timestep using the global bound and tolerance.
@@ -4775,7 +4776,7 @@ double gyrokinetic_tint_ops_dt_reduce(gkyl_gyrokinetic_app *app, double dt_local
  * @param dt_bound Global timestep bound.
  * @param status Output actual and suggested timesteps; success is unchanged.
  */
-void gyrokinetic_tint_ops_dt_update(
+void gyrokinetic_tinteg_ops_dt_update(
   double dt_requested, double dt_bound, struct gkyl_update_status *status
 );
 
@@ -4787,7 +4788,7 @@ void gyrokinetic_tint_ops_dt_update(
  * @param dt Timestep; must match the evaluation timestep for implicit effective rates.
  * @param args Input states and output rates, overwritten with the updated states.
  */
-void gyrokinetic_tint_ops_step_f(
+void gyrokinetic_tinteg_ops_step_f(
   gkyl_gyrokinetic_app *app, double dt, const struct gkyl_gyrokinetic_fdot_args *args
 );
 
@@ -4802,7 +4803,7 @@ void gyrokinetic_tint_ops_step_f(
  * @param method Explicit method selecting the operators to evaluate.
  * @param st Output actual and suggested timesteps; success is unchanged.
  */
-void gyrokinetic_tint_ops_forward_euler(
+void gyrokinetic_tinteg_ops_forward_euler(
   gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *fdot_args,
   enum gkyl_time_stepping_type method, struct gkyl_update_status *st
 );
