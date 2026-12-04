@@ -238,20 +238,19 @@ gyrokinetic_update_orbit_average(gkyl_gyrokinetic_app *app, double dt)
   if (!active) {
     return;
   }
-  struct gkyl_array *fin[app->num_species], **bflux[app->num_species];
+  struct gkyl_array *fin[app->num_species];
   struct gkyl_array *fin_neut[app->num_neut_species];
   for (int i = 0; i < app->num_species; ++i) {
     fin[i] = app->species[i].f;
-    bflux[i] = app->species[i].step_moms.f;
   }
   for (int i = 0; i < app->num_neut_species; ++i) {
     fin_neut[i] = app->neut_species[i].f;
   }
-  gyrokinetic_calc_field_and_apply_bc(app, app->tcurr + dt, fin, bflux, fin_neut);
+  gyrokinetic_calc_field_and_apply_bc(app, app->tcurr + dt, fin, fin_neut);
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *gks = &app->species[i];
     if (gks->info.orbit_average.enabled) {
-      gk_species_calc_integ_mom_dt(app, gks, dt, gks->fdot_mom_new);
+      gk_species_calc_integ_mom_dt(app, gks, fin[i], dt, gks->fdot_mom_new);
     }
   }
 }

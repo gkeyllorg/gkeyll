@@ -100,6 +100,7 @@ struct gkyl_gyrokinetic_projection {
 // rho_bg the background charge density of the adiabatic species (both absent
 // with a static field). The energy balance of a single species omits the field
 // terms, so its error is the energy the species exchanges with the field.
+// App totals include dynamic charged and neutral species.
 enum gkyl_gyrokinetic_balance_diag {
   GKYL_GK_BALANCE_PARTICLE = 0, // Particle balance.
   GKYL_GK_BALANCE_ENERGY, // Energy balance.
@@ -244,13 +245,18 @@ struct gkyl_gyrokinetic_anomalous_diffusion {
 // 2. nu(x)*(f_M(n_S,upar,T) - f)
 //    nu(x)*(f_M(n,upar_S,T) - f)
 //    nu(x)*(f_M(n,upar,T_S) - f)
-//    for external model
+//    for external model or
+// 3. nu(x)*(F_eq - f)
+//    for static model, with F_eq the projection of feq_shape or, if feq_shape
+//    is not given, that specified by projection.
 struct gkyl_gyrokinetic_source_bgk {
   enum gkyl_source_bgk_id source_bgk_id; // Type of BGK source  term.
   void (*rate_profile)(double t, const double *xn, double *fout, void *ctx); // nu_Q(x,y,z).
   void *rate_profile_ctx;
   void (*feq_shape)(double t, const double *xn, double *fout, void *ctx); // F_eq(x,y,z,vpar,mu).
   void *feq_shape_ctx;
+  struct gkyl_gyrokinetic_projection
+    projection; // Projection object input (e.g. for MAXWELLIAN_PRIM).
   void (*temp_shape)(double t, const double *xn, double *fout, void *ctx); // s_Q(x,y,z).
   void *temp_shape_ctx;
   double power; // Desired heating power (sets T_Q(t)).
@@ -396,7 +402,7 @@ enum gkyl_gk_species_scaling_type {
   GKYL_GK_SPECIES_SCALING_NONE = 0, // No scaling.
   GKYL_GK_SPECIES_SCALING_RECYCLING_IZ_BALANCE, // Balance between recycling and ionization.
   GKYL_GK_SPECIES_SCALING_FIXED_FRACTION, // Maintains fixed fraction relative to another species.
-  GKYL_GK_SPECIES_SCALING_BOLTZMANN, // n_s = n_{s,sheath}*exp(-q_s*(phi-phi_sheath)/T_s).
+  GKYL_GK_SPECIES_SCALING_BOLTZMANN, // n_e = n_ref*exp(-q_e*(phi-phi_ref)/T_e0), with prescribed T_e0.
   GKYL_GK_SPECIES_SCALING_ADIABATIC // Adiabatic response for core simulations.
 };
 
@@ -607,6 +613,10 @@ struct gkyl_gyrokinetic_neut_species {
   // Initial conditions using projection routine.
   struct gkyl_gyrokinetic_projection projection;
 
+  bool time_rate_diagnostics; // Write integrated moments of df/dt.
+  int num_balance_diags; // Number of particle/energy balance diagnostics.
+  enum gkyl_gyrokinetic_balance_diag balance_diags[GKYL_GK_BALANCE_COUNT];
+
   int num_diag_moments; // Number of diagnostic moments.
   enum gkyl_distribution_moments diag_moments[GKYL_F_MOMENT_COUNT]; // List of diagnostic moments.
 
@@ -646,8 +656,7 @@ struct gkyl_gyrokinetic_field {
   double polarization_bmag; // B factor in the polarization density.
   double kperpSq; // kperp^2 parameter for 1D field equations
 
-  // Parameters for Boltzmann electron simulations. Adiabatic species are
-  // instead set with GKYL_GK_SPECIES_SCALING_ADIABATIC in the species input.
+  // Boltzmann fallback parameters when no species uses SCALING_BOLTZMANN.
   double electron_mass, electron_charge, electron_temp;
 
   struct gkyl_gyrokinetic_bc poisson_bcs[2 * GKYL_MAX_CDIM];
@@ -1065,6 +1074,26 @@ void gkyl_gyrokinetic_app_calc_species_balance(
 void gkyl_gyrokinetic_app_write_species_balance(gkyl_gyrokinetic_app *app, int sidx);
 
 /**
+ * Calculate neutral balances after its integrated moments, sources and boundary fluxes.
+ *
+ * @param app App object.
+ * @param sidx Neutral species index.
+ * @param tm Current simulation time.
+ * @param dt Last accepted step size (zero at initialization).
+ */
+void gkyl_gyrokinetic_app_calc_neut_species_balance(
+  gkyl_gyrokinetic_app *app, int sidx, double tm, double dt
+);
+
+/**
+ * Write and clear buffered neutral balance diagnostics.
+ *
+ * @param app App object.
+ * @param sidx Neutral species index.
+ */
+void gkyl_gyrokinetic_app_write_neut_species_balance(gkyl_gyrokinetic_app *app, int sidx);
+
+/**
  * Compute the balance diagnostics including all species and fields.
  *
  * @param app App object.
@@ -1082,8 +1111,9 @@ void gkyl_gyrokinetic_app_calc_balance(gkyl_gyrokinetic_app *app, double tm, dou
 void gkyl_gyrokinetic_app_write_balance(gkyl_gyrokinetic_app *app);
 
 /**
- * Write integrated diagnostic moments for neutral species to file. Integrated
- * moments are appended to the same file.
+ * Write neutral integrated moments to <app>-<species>_integrated_<moment>.gkyl,
+ * and optional rates with the fdot_ prefix. Subsequent writes append. A restart
+ * creates a named file if absent, leaving legacy _integrated_moms files untouched.
  * 
  * @param app App object.
  * @param sidx Index of neutral species whose integrated moments to write.
@@ -1117,7 +1147,7 @@ void gkyl_gyrokinetic_app_write_species_boundary_flux_integrated_mom(
  * @param app App object.
  * @param sidx Index of species whose integrated moments to write.
  */
-void gkyl_gyrokinetic_app_write_neutral_species_boundary_flux_integrated_mom(
+void gkyl_gyrokinetic_app_write_neut_species_boundary_flux_integrated_mom(
   gkyl_gyrokinetic_app *app, int sidx
 );
 

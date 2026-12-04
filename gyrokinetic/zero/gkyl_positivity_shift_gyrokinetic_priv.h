@@ -18,8 +18,8 @@ enum gkyl_positivity_shift_type {
 typedef bool (*m0_pos_check_t)(const double *m0);
 typedef bool (*shift_t)(double ffloor, double *distf);
 typedef void (*m0_t)(
-  const double *dxv, const double *vmap, double m_, const double *bmag, const double *f,
-  double *GKYL_RESTRICT out
+  const double *dxv, const double *vmap, double m_, double q_, const double *bmag,
+  const double *phi, const double *f, double *GKYL_RESTRICT out
 );
 
 typedef struct {
@@ -55,10 +55,10 @@ GKYL_CU_D static const pos_shift_gk_kern_list_shift pos_shift_gk_kern_list_MRSli
 };
 
 GKYL_CU_D static const pos_shift_gk_kern_list_m0 pos_shift_gk_kern_list_m0_ser[] = {
-  {gyrokinetic_M0_1x1v_ser_p1, gyrokinetic_M0_1x1v_ser_p2, NULL},
-  {gyrokinetic_M0_1x2v_ser_p1, gyrokinetic_M0_1x2v_ser_p2, NULL},
-  {gyrokinetic_M0_2x2v_ser_p1, gyrokinetic_M0_2x2v_ser_p2, NULL},
-  {gyrokinetic_M0_3x2v_ser_p1, NULL, NULL}
+  {mom_gyrokinetic_M0_1x1v_ser_p1, mom_gyrokinetic_M0_1x1v_ser_p2, NULL},
+  {mom_gyrokinetic_M0_1x2v_ser_p1, mom_gyrokinetic_M0_1x2v_ser_p2, NULL},
+  {mom_gyrokinetic_M0_2x2v_ser_p1, mom_gyrokinetic_M0_2x2v_ser_p2, NULL},
+  {mom_gyrokinetic_M0_3x2v_ser_p1, NULL, NULL}
 };
 
 struct gkyl_positivity_shift_gyrokinetic_kernels {
@@ -83,6 +83,9 @@ struct gkyl_positivity_shift_gyrokinetic {
   bool use_gpu;
   struct gkyl_positivity_shift_gyrokinetic_kernels *kernels;
   struct gkyl_array *shiftedf; // Marks if a shift occured at a given conf-cell.
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  double *max_buffer_dev; // Per-configuration-cell maxima for the deterministic GPU path.
+#endif
 };
 
 #ifdef GKYL_HAVE_CUDA

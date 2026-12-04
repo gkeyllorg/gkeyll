@@ -381,7 +381,7 @@ orbit_check_boltzmann_initialization(const struct gkyl_gk *reference)
   inp->species[0].time_rate_diagnostics = false;
   inp->species[0].num_integrated_diag_moments = 0;
   inp->field = (struct gkyl_gyrokinetic_field){
-    .gkfield_id = GKYL_GK_FIELD_BOLTZMANN,
+    .gkfield_id = GKYL_GK_FIELD_BOLTZMANN_AMBIPOLAR,
     .is_static = true,
     .electron_mass = 1.0 / 1836.0,
     .electron_charge = -1.0,

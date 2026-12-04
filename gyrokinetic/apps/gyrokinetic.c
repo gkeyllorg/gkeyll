@@ -430,6 +430,7 @@ gyrokinetic_app_new_geom(struct gkyl_gk *gk, bool is_multib)
   assert(gk->num_species <= GKYL_MAX_SPECIES);
 
   gkyl_gyrokinetic_app *app = gkyl_malloc(sizeof(gkyl_gyrokinetic_app));
+  app->fdot_args = (struct gkyl_gyrokinetic_fdot_args){0};
 
   // Only the private multiblock construction path supplies this flag.
   app->is_multib = is_multib;
@@ -557,6 +558,45 @@ gyrokinetic_app_new_geom(struct gkyl_gk *gk, bool is_multib)
     bool is_comm_valid;
     app->comm_plane[dir] = gkyl_comm_create_comm_from_ranks(
       app->comm, num_ranks_plane, ranks_plane, app->decomp_plane[dir], &is_comm_valid
+    );
+    assert(is_comm_valid);
+  }
+
+  // Create line communicators: global in dir, local in all other directions.
+  for (int dir = 0; dir < app->cdim; ++dir) {
+    int num_ranks_line = 0;
+    int ranks_line[app->decomp->ndecomp];
+    for (int r = 0; r < app->decomp->ndecomp; ++r) {
+      const struct gkyl_range *range = &app->decomp->ranges[r];
+      bool same_line = true;
+      for (int d = 0; d < app->cdim; ++d) {
+        if (d != dir) {
+          same_line = same_line && range->lower[d] == app->local.lower[d] &&
+                      range->upper[d] == app->local.upper[d];
+        }
+      }
+      if (same_line) {
+        ranks_line[num_ranks_line++] = r;
+      }
+    }
+
+    int lower_line[GKYL_MAX_CDIM], upper_line[GKYL_MAX_CDIM], cuts_line[GKYL_MAX_CDIM];
+    for (int d = 0; d < app->cdim; ++d) {
+      lower_line[d] = app->local.lower[d];
+      upper_line[d] = app->local.upper[d];
+      cuts_line[d] = 1;
+    }
+    lower_line[dir] = app->global.lower[dir];
+    upper_line[dir] = app->global.upper[dir];
+    cuts_line[dir] = num_ranks_line;
+    struct gkyl_range range_line;
+    gkyl_range_init(&range_line, app->cdim, lower_line, upper_line);
+    app->decomp_line[dir] = gkyl_rect_decomp_new_from_cuts(app->cdim, cuts_line, &range_line);
+
+    // Parent rank order matches the subdomain order along this line.
+    bool is_comm_valid;
+    app->comm_line[dir] = gkyl_comm_create_comm_from_ranks(
+      app->comm, num_ranks_line, ranks_line, app->decomp_line[dir], &is_comm_valid
     );
     assert(is_comm_valid);
   }
@@ -1092,23 +1132,21 @@ gkyl_gyrokinetic_app_new_geom(struct gkyl_gk *gk)
 
 static void
 gyrokinetic_calc_field_enabled(
-  gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_array *fin[],
-  struct gkyl_array **bflux[]
+  gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_array *fin[]
 )
 {
   struct timespec wtm = gkyl_wall_clock();
   // Compute electrostatic potential from gyrokinetic Poisson's equation.
-  gk_field_accumulate_rho_c(app, app->field, fin, bflux);
+  gk_field_accumulate_rho_c(app, app->field, fin);
 
   // Solve the field equation.
-  gk_field_rhs(app, app->field);
+  gk_field_rhs(app, app->field, tcurr, fin);
   app->stat.field_tm += gkyl_time_diff_now_sec(wtm);
 }
 
 static void
 gyrokinetic_calc_field_disabled(
-  gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_array *fin[],
-  struct gkyl_array **bflux[]
+  gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_array *fin[]
 )
 {
   // Do nothing.
@@ -1129,7 +1167,7 @@ gkyl_gyrokinetic_app_omegaH_init(gkyl_gyrokinetic_app *app)
 
   app->omegaH_gf = 1.0 / DBL_MAX;
 
-  if (!(app->field->gkfield_id == GKYL_GK_FIELD_BOLTZMANN || app->field->has_adiabatic_species)) {
+  if (!(gk_field_is_boltzmann(app->field->gkfield_id) || app->field->has_adiabatic_species)) {
     // Compute parfac = (cmag/(jacobgeo*B^_\parallel))*kpar_max.
     struct gkyl_array *parfac = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
     gkyl_dg_mul_op_range(
@@ -1260,6 +1298,43 @@ gyrokinetic_post_positivity_quasineut_release(gkyl_gyrokinetic_app *app)
   app->post_pos_quasineut_func = gyrokinetic_post_positivity_quasineut_disabled;
 }
 
+static void
+gyrokinetic_fdot_args_init(struct gkyl_gyrokinetic_app *app)
+{
+  // Allocate the top-level pointer arrays; all data is owned by other modules.
+  struct gkyl_gyrokinetic_fdot_args *args = &app->fdot_args;
+
+  args->num_species = app->num_species;
+  args->num_neut_species = app->num_neut_species;
+
+  size_t num_charged = app->num_species;
+  args->fin = num_charged ? gkyl_calloc(num_charged, sizeof(*args->fin)) : NULL;
+  args->fout = num_charged ? gkyl_calloc(num_charged, sizeof(*args->fout)) : NULL;
+  args->smom_in = num_charged ? gkyl_calloc(num_charged, sizeof(*args->smom_in)) : NULL;
+  args->smom_out = num_charged ? gkyl_calloc(num_charged, sizeof(*args->smom_out)) : NULL;
+
+  size_t num_neut = app->num_neut_species;
+  args->fin_neut = num_neut ? gkyl_calloc(num_neut, sizeof(*args->fin_neut)) : NULL;
+  args->fout_neut = num_neut ? gkyl_calloc(num_neut, sizeof(*args->fout_neut)) : NULL;
+  args->smom_in_neut = num_neut ? gkyl_calloc(num_neut, sizeof(*args->smom_in_neut)) : NULL;
+  args->smom_out_neut = num_neut ? gkyl_calloc(num_neut, sizeof(*args->smom_out_neut)) : NULL;
+}
+
+static void
+gyrokinetic_fdot_args_release(struct gkyl_gyrokinetic_fdot_args *args)
+{
+  // Release pointer storage without releasing any borrowed state arrays.
+  gkyl_free(args->fin);
+  gkyl_free(args->fout);
+  gkyl_free(args->smom_in);
+  gkyl_free(args->smom_out);
+
+  gkyl_free(args->fin_neut);
+  gkyl_free(args->fout_neut);
+  gkyl_free(args->smom_in_neut);
+  gkyl_free(args->smom_out_neut);
+}
+
 void
 gkyl_gyrokinetic_app_new_solver(struct gkyl_gk *gk, gkyl_gyrokinetic_app *app)
 {
@@ -1303,6 +1378,10 @@ gkyl_gyrokinetic_app_new_solver(struct gkyl_gk *gk, gkyl_gyrokinetic_app *app)
 
   for (int i = 0; i < neuts; ++i) {
     gk_neut_species_init(gk, app, &app->neut_species[i]);
+  }
+
+  if (gk_field_is_boltzmann(app->field->gkfield_id)) {
+    gk_field_boltzmann_init(app, app->field);
   }
 
   // Initialize each species cross-collisions terms.
@@ -1395,6 +1474,8 @@ gkyl_gyrokinetic_app_new_solver(struct gkyl_gk *gk, gkyl_gyrokinetic_app *app)
 
   app->dts = gkyl_dynvec_new(GKYL_DOUBLE, 1); // Dynvector to store time steps.
   app->is_first_dt_write_call = true;
+
+  gyrokinetic_fdot_args_init(app);
 }
 
 gkyl_gyrokinetic_app *
@@ -1410,17 +1491,14 @@ gkyl_gyrokinetic_app_new(struct gkyl_gk *gk)
 }
 
 void
-gyrokinetic_calc_field(
-  gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_array *fin[],
-  struct gkyl_array **bflux[]
-)
+gyrokinetic_calc_field(gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_array *fin[])
 {
-  app->calc_field_func(app, tcurr, fin, bflux);
+  app->calc_field_func(app, tcurr, fin);
 }
 
 void
 gyrokinetic_calc_field_and_apply_bc(
-  gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_array *distf[], struct gkyl_array **bflux[],
+  gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_array *distf[],
   struct gkyl_array *distf_neut[]
 )
 {
@@ -1429,7 +1507,7 @@ gyrokinetic_calc_field_and_apply_bc(
   // Compute the field.
   // MF 2024/09/27/: Need the cast here for consistency. Fixing
   // this may require removing 'const' from a lot of places.
-  gyrokinetic_calc_field(app, tcurr, (const struct gkyl_array **)distf, bflux);
+  gyrokinetic_calc_field(app, tcurr, (const struct gkyl_array **)distf);
 
   // Apply boundary conditions.
   struct timespec wst = gkyl_wall_clock();
@@ -1519,31 +1597,17 @@ gkyl_gyrokinetic_app_apply_ic(gkyl_gyrokinetic_app *app, double t0)
   struct gkyl_array *distf_neut[app->num_neut_species];
   for (int i = 0; i < app->num_species; ++i) {
     distf[i] = app->species[i].f;
-    bflux[i] = app->species[i].step_moms.f;
+    bflux[i] = app->species[i].step_moms.rate;
   }
   for (int i = 0; i < app->num_neut_species; ++i) {
     distf_neut[i] = app->neut_species[i].f;
   }
   if (app->field->calc_init_field) {
-    if (app->field->gkfield_id == GKYL_GK_FIELD_BOLTZMANN) {
-      for (int i = 0; i < app->num_species; ++i) {
-        struct gk_species *gks = &app->species[i];
-
-        // Compute the collisionless flux so we can compute the initial boundary flux.
-        gk_species_collisionless_flux(app, gks, &gks->collisionless, distf[i]);
-
-        // Compute and store (in the ghost cell of f1) the boundary fluxes.
-        gk_species_bflux_rhs(app, &gks->bflux, distf[i], gks->f1);
-        // Compute moments of the boundary fluxes.
-        gk_species_bflux_calc_moms(app, &gks->bflux, gks->f1, bflux[i]);
-      }
-    }
-
     if (app->field->info.init_from_file.type == 0 && app->field->info.init_field_profile == 0) {
       // Compute the field.
       // MF 2024/09/27/: Need the cast here for consistency. Fixing
       // this may require removing 'const' from a lot of places.
-      gyrokinetic_calc_field_enabled(app, t0, (const struct gkyl_array **)distf, bflux);
+      gyrokinetic_calc_field_enabled(app, t0, (const struct gkyl_array **)distf);
     } else {
       if (app->field->info.init_field_profile == 0) {
         // Read the field.
@@ -2561,6 +2625,22 @@ gkyl_gyrokinetic_app_write_species_balance(gkyl_gyrokinetic_app *app, int sidx)
 }
 
 void
+gkyl_gyrokinetic_app_calc_neut_species_balance(
+  gkyl_gyrokinetic_app *app, int sidx, double tm, double dt
+)
+{
+  struct gk_neut_species *gkns = &app->neut_species[sidx];
+  gk_neut_species_balance_calc(app, gkns, tm, dt);
+}
+
+void
+gkyl_gyrokinetic_app_write_neut_species_balance(gkyl_gyrokinetic_app *app, int sidx)
+{
+  struct gk_neut_species *gkns = &app->neut_species[sidx];
+  gk_neut_species_balance_write(app, gkns, &gkns->gksbal);
+}
+
+void
 gkyl_gyrokinetic_app_calc_balance(gkyl_gyrokinetic_app *app, double tm, double dt)
 {
   gk_app_balance_calc(app, &app->gkbal, tm, dt);
@@ -2920,13 +3000,14 @@ gkyl_gyrokinetic_app_calc_integrated_mom(gkyl_gyrokinetic_app *app, double tm, d
     gkyl_gyrokinetic_app_calc_species_positivity_integrated_diagnostics(app, i, tm);
     gkyl_gyrokinetic_app_calc_species_balance(app, i, tm, dt);
   }
-  gkyl_gyrokinetic_app_calc_balance(app, tm, dt);
-
   for (int i = 0; i < app->num_neut_species; ++i) {
     gkyl_gyrokinetic_app_calc_neut_species_integrated_mom(app, i, tm);
     gkyl_gyrokinetic_app_calc_neut_species_source_integrated_mom(app, i, tm);
     gkyl_gyrokinetic_app_calc_neut_species_boundary_flux_integrated_mom(app, i, tm);
+    gkyl_gyrokinetic_app_calc_neut_species_balance(app, i, tm, dt);
   }
+
+  gkyl_gyrokinetic_app_calc_balance(app, tm, dt);
 
   gkyl_gyrokinetic_app_calc_eirene_integrated_diagnostics(app, tm);
 }
@@ -2959,6 +3040,7 @@ gkyl_gyrokinetic_app_write_integrated_mom(gkyl_gyrokinetic_app *app)
     gkyl_gyrokinetic_app_write_neut_species_source_integrated_mom(app, i);
     gkyl_gyrokinetic_app_write_neut_species_lte_max_corr_status(app, i);
     gkyl_gyrokinetic_app_write_neut_species_boundary_flux_integrated_mom(app, i);
+    gkyl_gyrokinetic_app_write_neut_species_balance(app, i);
   }
 
   gkyl_gyrokinetic_app_write_eirene_integrated_diagnostics(app);
@@ -3011,14 +3093,18 @@ gkyl_gyrokinetic_app_write(gkyl_gyrokinetic_app *app, double tm, int frame)
 // ............. End of write functions ............... //
 //
 
-void
-gyrokinetic_rhs(
-  gkyl_gyrokinetic_app *app, double tcurr, double dt, const struct gkyl_array *fin[],
-  struct gkyl_array *fout[], struct gkyl_array **bflux_out[], const struct gkyl_array *fin_neut[],
-  struct gkyl_array *fout_neut[], struct gkyl_array **bflux_out_neut[],
-  struct gkyl_update_status *st
+double
+gyrokinetic_dfdt(
+  gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_gyrokinetic_fdot_args *fdot_args
 )
 {
+  const struct gkyl_array **fin = fdot_args->fin;
+  const struct gkyl_array **fin_neut = fdot_args->fin_neut;
+  struct gkyl_array **fout = fdot_args->fout;
+  struct gkyl_array **fout_neut = fdot_args->fout_neut;
+  struct gkyl_array ***smom_out = fdot_args->smom_out;
+  struct gkyl_array ***smom_out_neut = fdot_args->smom_out_neut;
+
   double dtmin = DBL_MAX;
 
   // Compute moments needed by various modules.
@@ -3063,16 +3149,16 @@ gyrokinetic_rhs(
   // Compute df/dt (not including sources).
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *gk_s = &app->species[i];
-    double dt1 = gk_species_rhs(app, gk_s, fin[i], fout[i], bflux_out[i]);
+    double dt1 = gk_species_rhs(app, gk_s, fin[i], fout[i], smom_out[i]);
     dtmin = fmin(dtmin, dt1);
   }
   for (int i = 0; i < app->num_neut_species; ++i) {
     struct gk_neut_species *gkns = &app->neut_species[i];
-    double dt1 = gk_neut_species_rhs(app, gkns, fin_neut[i], fout_neut[i], bflux_out_neut[i]);
+    double dt1 = gk_neut_species_rhs(app, gkns, fin_neut[i], fout_neut[i], smom_out_neut[i]);
     dtmin = fmin(dtmin, dt1);
   }
 
-  gk_eirene_rhs(app, fin, fout, bflux_out);
+  gk_eirene_rhs(app, fin, fout, smom_out);
 
   // Sources. Done after df/dt in case boundary fluxes are needed.
   for (int i = 0; i < app->num_species; ++i) {
@@ -3091,6 +3177,17 @@ gyrokinetic_rhs(
       app, gks, &gks->fdot_mult, app->field->phi_smooth, fin[i], fout[i]
     );
   }
+
+  return dtmin;
+}
+
+void
+gyrokinetic_rhs(
+  gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *fdot_args,
+  struct gkyl_update_status *st
+)
+{
+  double dtmin = gyrokinetic_dfdt(app, tcurr, fdot_args);
 
   struct timespec wtm = gkyl_wall_clock();
   double dt_max_rel_diff = 0.01;
@@ -3114,12 +3211,17 @@ gyrokinetic_rhs(
 
 void
 gyrokinetic_rhs_implicit(
-  gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_array *fin[],
-  struct gkyl_array *fout[], struct gkyl_array **bflux_out[], struct gkyl_array *fin_neut[],
-  struct gkyl_array *fout_neut[], struct gkyl_array **bflux_out_neut[],
+  gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *fdot_args,
   struct gkyl_update_status *st
 )
 {
+  const struct gkyl_array **fin = fdot_args->fin;
+  const struct gkyl_array **fin_neut = fdot_args->fin_neut;
+  struct gkyl_array **fout = fdot_args->fout;
+  struct gkyl_array **fout_neut = fdot_args->fout_neut;
+  struct gkyl_array ***smom_out = fdot_args->smom_out;
+  struct gkyl_array ***smom_out_neut = fdot_args->smom_out_neut;
+
   // Compute moments needed by various modules.
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *gk_s = &app->species[i];
@@ -3140,11 +3242,11 @@ gyrokinetic_rhs_implicit(
   // Compute df/dt from implicit terms (not including sources).
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *gk_s = &app->species[i];
-    gk_species_rhs_implicit(app, gk_s, fin[i], fout[i], bflux_out[i], dt);
+    gk_species_rhs_implicit(app, gk_s, fin[i], fout[i], smom_out[i], dt);
   }
   for (int i = 0; i < app->num_neut_species; ++i) {
     struct gk_neut_species *gkns = &app->neut_species[i];
-    gk_neut_species_rhs_implicit(app, gkns, fin_neut[i], fout_neut[i], bflux_out_neut[i], dt);
+    gk_neut_species_rhs_implicit(app, gkns, fin_neut[i], fout_neut[i], smom_out_neut[i], dt);
   }
 }
 
@@ -4532,6 +4634,17 @@ gkyl_gyrokinetic_app_read_geometry(
   gyrokinetic_app_geometry_read_and_copy(
     app, app->gk_geom->geo_int.gij, arr_ho6, geometry_inp->geometry_path, "geo_int_gij"
   );
+  if (app->num_neut_species > 0) {
+    // Neutral metrics (alpha = phi): only neutral species use them, and geometry
+    // files from runs without neutrals (e.g. gyrokinetic/data/eirene) lack them.
+    gyrokinetic_app_geometry_read_and_copy(
+      app, app->gk_geom->geo_int.g_ij_neut, arr_ho6, geometry_inp->geometry_path,
+      "geo_int_g_ij_neut"
+    );
+    gyrokinetic_app_geometry_read_and_copy(
+      app, app->gk_geom->geo_int.gij_neut, arr_ho6, geometry_inp->geometry_path, "geo_int_gij_neut"
+    );
+  }
   gyrokinetic_app_geometry_read_and_copy(
     app, app->gk_geom->geo_int.b_i, arr_ho3, geometry_inp->geometry_path, "geo_int_b_i"
   );
@@ -4693,6 +4806,9 @@ gkyl_gyrokinetic_app_from_file_species(gkyl_gyrokinetic_app *app, int sidx, cons
     rstat.io_status = gk_species_read(app, gk_s, fname);
 
     if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+      if (gk_s->time_rate_diags) {
+        gk_integ_moms_clear_dt(&gk_s->fdot_integ_moms, gk_s->fdot_mom_old, gk_s->fdot_mom_new);
+      }
       gk_species_source_calc(app, gk_s, &gk_s->src, gk_s->lte.f_lte, 0.0);
     }
   }
@@ -4715,6 +4831,9 @@ gkyl_gyrokinetic_app_from_file_neut_species(gkyl_gyrokinetic_app *app, int sidx,
     }
 
     if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+      if (gkns->time_rate_diags) {
+        gk_integ_moms_clear_dt(&gkns->fdot_integ_moms, gkns->fdot_mom_old, gkns->fdot_mom_new);
+      }
       gk_neut_species_source_calc(app, gkns, &gkns->src, gkns->lte.f_lte, 0.0);
     }
   }
@@ -4783,11 +4902,21 @@ gkyl_gyrokinetic_app_from_frame_neut_species(gkyl_gyrokinetic_app *app, int sidx
   cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, gkns->info.name, frame);
   struct gkyl_app_restart_status rstat =
     gkyl_gyrokinetic_app_from_file_neut_species(app, sidx, fileNm.str);
-  gkns->is_first_integ_write_call = false; // append to existing diagnostic
   cstr_drop(&fileNm);
 
-  // Append to existing integrated diagnostics.
-  gkns->is_first_integ_write_call = false;
+  // Append to existing integrated diagnostics; no rate is known at restart.
+  if (gkns->time_rate_diags) {
+    gkns->fdot_integ_moms.is_first_write = false;
+  }
+  for (int d = 0; d < gkns->gksbal.num_diags; d++) {
+    gkns->gksbal.is_first_write[d] = false;
+  }
+  if (gkns->bflux.num_calc_integ_moms > 0) {
+    for (int b = 0; b < gkns->bflux.num_boundaries; b++) {
+      gkns->bflux.is_first_intmom_write_call[b] = false;
+    }
+  }
+  gkns->integ_moms.is_first_write = false;
   if (gkns->src.source_id) {
     gkns->src.integ_moms.is_first_write = false;
   }
@@ -4845,30 +4974,16 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
     struct gkyl_array *distf_neut[app->num_neut_species];
     for (int i = 0; i < app->num_species; ++i) {
       distf[i] = app->species[i].f;
-      bflux[i] = app->species[i].step_moms.f;
+      bflux[i] = app->species[i].step_moms.rate;
     }
     for (int i = 0; i < app->num_neut_species; ++i) {
       distf_neut[i] = app->neut_species[i].f;
     }
     if (app->field->update_field) {
-      if (app->field->gkfield_id == GKYL_GK_FIELD_BOLTZMANN) {
-        for (int i = 0; i < app->num_species; ++i) {
-          struct gk_species *gks = &app->species[i];
-
-          // Compute the collisionless flux so we can compute the initial boundary flux.
-          gk_species_collisionless_flux(app, gks, &gks->collisionless, distf[i]);
-
-          // Compute and store (in the ghost cell of f1) the boundary fluxes.
-          gk_species_bflux_rhs(app, &gks->bflux, distf[i], gks->f1);
-          // Compute moments of the boundary fluxes.
-          gk_species_bflux_calc_moms(app, &gks->bflux, gks->f1, bflux[i]);
-        }
-      }
-
       // Compute the field.
       // MF 2024/09/27/: Need the cast here for consistency. Fixing
       // this may require removing 'const' from a lot of places.
-      gyrokinetic_calc_field(app, rstat.stime, (const struct gkyl_array **)distf, bflux);
+      gyrokinetic_calc_field(app, rstat.stime, (const struct gkyl_array **)distf);
     } else {
       // Read the t=0 field.
       gkyl_gyrokinetic_app_from_frame_field(app, 0);
@@ -4933,6 +5048,8 @@ gkyl_gyrokinetic_app_release_geom(gkyl_gyrokinetic_app *app)
   for (int dir = 0; dir < app->cdim; ++dir) {
     gkyl_rect_decomp_release(app->decomp_plane[dir]);
     gkyl_comm_release(app->comm_plane[dir]);
+    gkyl_rect_decomp_release(app->decomp_line[dir]);
+    gkyl_comm_release(app->comm_line[dir]);
   }
   gkyl_comm_release(app->comm);
   gkyl_rect_decomp_release(app->decomp);
@@ -4945,6 +5062,8 @@ gkyl_gyrokinetic_app_release_geom(gkyl_gyrokinetic_app *app)
 void
 gkyl_gyrokinetic_app_release(gkyl_gyrokinetic_app *app)
 {
+  gyrokinetic_fdot_args_release(&app->fdot_args);
+
   gkyl_array_release(app->jacobtot_inv_weak);
   gkyl_array_release(app->delta_ts_x_lo);
   gkyl_array_release(app->delta_ts_x_up);
@@ -4974,6 +5093,8 @@ gkyl_gyrokinetic_app_release(gkyl_gyrokinetic_app *app)
   for (int dir = 0; dir < app->cdim; ++dir) {
     gkyl_rect_decomp_release(app->decomp_plane[dir]);
     gkyl_comm_release(app->comm_plane[dir]);
+    gkyl_rect_decomp_release(app->decomp_line[dir]);
+    gkyl_comm_release(app->comm_line[dir]);
   }
   gkyl_comm_release(app->comm);
   gkyl_rect_decomp_release(app->decomp);
