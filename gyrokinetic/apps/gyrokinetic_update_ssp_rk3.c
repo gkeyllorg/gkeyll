@@ -77,7 +77,7 @@ gyrokinetic_post_process_step(
 static void
 gyrokinetic_forward_euler(
   gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *fdot_args,
-  struct gkyl_update_status *st
+  bool write_fdot, struct gkyl_update_status *st
 )
 {
   const struct gkyl_array **fin = fdot_args->fin;
@@ -106,6 +106,9 @@ gyrokinetic_forward_euler(
   double dta = st->dt_actual;
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *gks = &app->species[i];
+    if (write_fdot) {
+      gk_species_write_fdot(app, gks, fout[i]);
+    }
     gk_species_step_f(gks, fout[i], dta, fin[i]);
     gk_stepped_moms_step_f(&gks->step_moms, smom_out[i], dta, smom_in[i]);
   }
@@ -178,7 +181,7 @@ gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0)
           smom_out_neut[i] = gkns->step_moms.f1;
         }
 
-        gyrokinetic_forward_euler(app, tcurr, dt, fdot_args, &st);
+        gyrokinetic_forward_euler(app, tcurr, dt, fdot_args, true, &st);
         dt = st.dt_actual;
 
         gyrokinetic_save_old_step_diagnostics(app, dt, fdot_args);
@@ -207,7 +210,7 @@ gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0)
           smom_out_neut[i] = gkns->step_moms.fnew;
         }
 
-        gyrokinetic_forward_euler(app, tcurr + dt, dt, fdot_args, &st);
+        gyrokinetic_forward_euler(app, tcurr + dt, dt, fdot_args, false, &st);
 
         if (st.dt_actual < dt) {
           // Restore the initial field; the saved state already has valid ghost cells.
@@ -284,7 +287,7 @@ gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, double dt0)
           smom_out_neut[i] = gkns->step_moms.fnew;
         }
 
-        gyrokinetic_forward_euler(app, tcurr + dt / 2, dt, fdot_args, &st);
+        gyrokinetic_forward_euler(app, tcurr + dt / 2, dt, fdot_args, false, &st);
 
         if (st.dt_actual < dt) {
           // Restore the initial field; the saved state already has valid ghost cells.

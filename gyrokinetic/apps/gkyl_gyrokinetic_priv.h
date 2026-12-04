@@ -208,6 +208,8 @@ struct gk_integ_moms {
   int num_mom_all; // Number of components of all the moments.
   double *red_local, *red_global; // Reduction buffers (on device if using GPUs).
   gkyl_dynvec *diag; // Integrated moments over time (one per moment).
+  gkyl_dynvec *abs_diag; // Optional integrals of absolute cell rates.
+  bool skip_signed_rate, is_first_abs_write;
   bool is_first_write; // Whether diag is being written for the first time.
 };
 
@@ -1336,6 +1338,10 @@ struct gk_species {
   struct gk_integ_moms integ_moms; // Integrated moments (requested + needed by the balance).
 
   bool time_rate_diags; // Whether to compute df/dt diagnostics (requested or needed by the balance).
+  bool time_rate_diagnostics[GKYL_GK_TIME_RATE_DIAGNOSTIC_NUM];
+  bool fdot_io_pending, fdot_mom_ready;
+  double fdot_io_tm;
+  int fdot_io_frame;
   struct gk_integ_moms fdot_integ_moms; // Integrated moments of df/dt.
   struct gkyl_array **fdot_mom_old, **fdot_mom_new; // Integrated moments of f_old/dt and f_new/dt.
 
@@ -4268,6 +4274,17 @@ void gk_species_calc_L2norm(gkyl_gyrokinetic_app *app, struct gk_species *gks, d
  * @param gks Species object.
  */
 void gk_species_write_L2norm(gkyl_gyrokinetic_app *app, struct gk_species *gks);
+
+/**
+ * Write a queued distribution-function time rate at the first Runge-Kutta stage.
+ *
+ * @param app Gyrokinetic app.
+ * @param gks Charged species.
+ * @param fdot Stage-one right-hand side.
+ */
+void gk_species_write_fdot(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_array *fdot
+);
 
 /**
  * Calculate the integrated moments divided by dt, for the df/dt diagnostics.

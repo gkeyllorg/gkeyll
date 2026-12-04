@@ -122,6 +122,9 @@ gkyl_array_reduce_range(
       case GKYL_SUM:
         gkyl_array_reduce_range_sum_cu(res, arr, range);
         break;
+      case GKYL_SUM_ABS:
+        gkyl_array_reduce_range_sum_abs_cu(res, arr, range);
+        break;
       case GKYL_ABS_MAX:
         gkyl_array_reduce_range_abs_max_cu(res, arr, range);
         break;
@@ -177,6 +180,19 @@ gkyl_array_reduce_range(
         const double *d = gkyl_array_cfetch(arr, start);
         for (long i = 0; i < n; ++i) {
           res[i] += d[i];
+        }
+      }
+      break;
+    case GKYL_SUM_ABS:
+      for (long i = 0; i < n; ++i) {
+        res[i] = 0;
+      }
+
+      while (gkyl_range_iter_next(&iter)) {
+        long start = gkyl_range_idx(range, iter.idx);
+        const double *d = gkyl_array_cfetch(arr, start);
+        for (long i = 0; i < n; ++i) {
+          res[i] += fabs(d[i]);
         }
       }
       break;

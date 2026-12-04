@@ -349,6 +349,63 @@ gk_species_write_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks, doub
        gks->upper_bc[par_dir].type == GKYL_BC_GK_SPECIES_SHEATH_CONDUCTING)) {
     gk_species_write_vcutsq(app, gks, gks->bc_sheath_up, "z", "upper", tm, frame);
   }
+  if (!gks->info.is_static && gks->time_rate_diagnostics[GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT]) {
+    // The matching RHS is produced by stage 1 of the next RK step. Queue its
+    // metadata so it can be written before the forward-Euler update overwrites it.
+    gks->fdot_io_pending = true;
+    gks->fdot_io_tm = tm;
+    gks->fdot_io_frame = frame;
+  }
+}
+
+void
+gk_species_write_fdot(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_array *fdot
+)
+{
+  if (!gks->fdot_io_pending) {
+    return;
+  }
+
+  struct timespec wst = gkyl_wall_clock();
+
+  gkyl_msgpack_map_elem_set_double(
+    gks->io_meta_phase_len, gks->io_meta_phase, "time", gks->fdot_io_tm
+  );
+  gkyl_msgpack_map_elem_set_uint(
+    gks->io_meta_phase_len, gks->io_meta_phase, "frame", gks->fdot_io_frame
+  );
+
+  struct gkyl_msgpack_map_elem io_meta_fdot[] = {
+    {
+      .key = "Description",
+      .elem_type = GKYL_MP_STRING,
+      .cval = "Explicit SSP-RK3 stage-1 time rate of change of the distribution function.",
+    },
+  };
+  int io_meta_len[] = {gks->io_meta_phase_len, app->gk_geom->io_meta_basic_len, 1};
+  const struct gkyl_msgpack_map_elem *io_meta[] = {
+    gks->io_meta_phase, app->gk_geom->io_meta_basic, io_meta_fdot
+  };
+  struct gkyl_msgpack_data *mt =
+    gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
+
+  const char *fmt = "%s-%s_fdot_%d.gkyl";
+  int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, gks->fdot_io_frame);
+  char fileNm[sz + 1]; // Ensures no buffer overflow.
+  snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, gks->fdot_io_frame);
+
+  const struct gkyl_array *fdot_host = fdot;
+  if (app->use_gpu) {
+    gkyl_array_copy(gks->f_host, fdot);
+    fdot_host = gks->f_host;
+  }
+  gkyl_comm_array_write(gks->comm, &gks->grid, &gks->local, mt, fdot_host, fileNm);
+
+  gks->fdot_io_pending = false;
+  gkyl_msgpack_data_release(mt);
+  app->stat.species_diag_io_tm += gkyl_time_diff_now_sec(wst);
+  app->stat.n_diag_io += 1;
 }
 
 void
@@ -473,6 +530,7 @@ gk_species_calc_integ_mom_dt_enabled(
   // Integrated moments of f/dt, at the beginning or at the end of a time step.
   gk_integ_moms_charged_calc(app, gks, &gks->fdot_integ_moms, fin);
   gk_integ_moms_save_dt(&gks->fdot_integ_moms, dt, fdot_integ_mom);
+  gks->fdot_mom_ready = fdot_integ_mom == gks->fdot_mom_new;
   app->stat.fdot_tm += gkyl_time_diff_now_sec(wst);
 }
 
@@ -500,7 +558,8 @@ gk_species_calc_integrated_mom_dynamic(gkyl_gyrokinetic_app *app, struct gk_spec
 
   gk_integ_moms_charged_calc_append(app, gks, &gks->integ_moms, gks->f, tm);
 
-  if (gks->time_rate_diags) {
+  if (gks->time_rate_diags &&
+      (!gks->fdot_integ_moms.skip_signed_rate || gks->fdot_integ_moms.abs_diag)) {
     gk_integ_moms_calc_rate(app, &gks->fdot_integ_moms, gks->fdot_mom_old, gks->fdot_mom_new, tm);
   }
 
@@ -645,6 +704,7 @@ gk_species_apply_ic(gkyl_gyrokinetic_app *app, struct gk_species *gks, double t0
 {
   if (gks->time_rate_diags) {
     gk_integ_moms_clear_dt(&gks->fdot_integ_moms, gks->fdot_mom_old, gks->fdot_mom_new);
+    gks->fdot_mom_ready = false;
   }
   if (gks->info.init_from_file.type == 0) {
     gk_species_projection_calc(app, gks, &gks->proj_init, gks->f, t0);
@@ -774,6 +834,91 @@ gk_species_write(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, i
   }
 }
 
+static void
+gk_species_write_one_fdot_mom(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gk_species_moment *mom, double tm,
+  int frame, const char *fdot_name, const char *description
+)
+{
+  struct timespec wst = gkyl_wall_clock();
+
+  gkyl_msgpack_map_elem_set_double(gks->io_meta_conf_len, gks->io_meta_conf, "time", tm);
+  gkyl_msgpack_map_elem_set_uint(gks->io_meta_conf_len, gks->io_meta_conf, "frame", frame);
+
+  const char *mom_name = gkyl_distribution_moments_strs[mom->type];
+
+  struct gkyl_msgpack_map_elem io_meta_conf[gks->io_meta_conf_len];
+  memcpy(io_meta_conf, gks->io_meta_conf, sizeof io_meta_conf);
+  gkyl_msgpack_map_elem_set_uint(gks->io_meta_conf_len, io_meta_conf, "poly_order", 0);
+  struct gkyl_msgpack_map_elem io_meta_fdot_mom[] = {
+    {.key = "Description", .elem_type = GKYL_MP_STRING, .cval = (char *)description},
+  };
+  int io_meta_len[] = {
+    gks->io_meta_conf_len, app->gk_geom->io_meta_basic_len,
+    sizeof(io_meta_fdot_mom) / sizeof(io_meta_fdot_mom[0])
+  };
+  const struct gkyl_msgpack_map_elem *io_meta[] = {
+    io_meta_conf, app->gk_geom->io_meta_basic, io_meta_fdot_mom
+  };
+  struct gkyl_msgpack_data *mt =
+    gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
+
+  const char *fmt = "%s-%s_%s_%s_%d.gkyl";
+  int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, fdot_name, mom_name, frame);
+  char fileNm[sz + 1]; // Ensures no buffer overflow.
+  snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, fdot_name, mom_name, frame);
+
+  gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, mom->marr_host, fileNm);
+
+  gkyl_msgpack_data_release(mt);
+  app->stat.species_diag_io_tm += gkyl_time_diff_now_sec(wst);
+  app->stat.n_diag_io += 1;
+}
+
+static void
+gk_species_write_fdot_moms(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame)
+{
+  bool signed_moms = gks->time_rate_diagnostics[GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_MOMENTS];
+  bool abs_moms = gks->time_rate_diagnostics[GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_ABS_MOMENTS];
+  if (!gks->fdot_mom_ready || !(signed_moms || abs_moms)) {
+    return;
+  }
+  // Convert a cell integral to the orthonormal p0 coefficient of its cell average.
+  double scale = 1.0;
+  for (int d = 0; d < app->cdim; ++d) {
+    scale *= sqrt(2.0) / app->grid.dx[d];
+  }
+  for (int m = 0; m < gks->fdot_integ_moms.num; ++m) {
+    struct gk_species_moment *mom = &gks->fdot_integ_moms.ops[m];
+    gkyl_array_copy(mom->marr, gks->fdot_mom_new[m]);
+    gkyl_array_accumulate(mom->marr, -1.0, gks->fdot_mom_old[m]);
+    if (app->use_gpu) {
+      gkyl_array_copy(mom->marr_host, mom->marr);
+    }
+    gkyl_array_scale(mom->marr_host, scale);
+    if (signed_moms) {
+      gk_species_write_one_fdot_mom(
+        app, gks, mom, tm, frame, "fdot",
+        "Cell averages of Jacobian-weighted moments of (f_new-f_old)/dt (p0 DG coefficients)."
+      );
+    }
+    if (abs_moms) {
+      struct gkyl_range_iter iter;
+      gkyl_range_iter_init(&iter, &app->local);
+      while (gkyl_range_iter_next(&iter)) {
+        double *val = gkyl_array_fetch(mom->marr_host, gkyl_range_idx(&app->local, iter.idx));
+        for (int k = 0; k < mom->num_mom; ++k) {
+          val[k] = fabs(val[k]);
+        }
+      }
+      gk_species_write_one_fdot_mom(
+        app, gks, mom, tm, frame, "fdot_abs",
+        "Absolute cell averages of Jacobian-weighted moments of (f_new-f_old)/dt (p0 DG coefficients)."
+      );
+    }
+  }
+}
+
 void
 gk_species_write_mom(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame)
 {
@@ -782,6 +927,7 @@ gk_species_write_mom(gkyl_gyrokinetic_app *app, struct gk_species *gks, double t
   } else {
     gks->write_mom_func(app, gks, tm, frame);
   }
+  gk_species_write_fdot_moms(app, gks, tm, frame);
 }
 
 void
@@ -889,17 +1035,34 @@ gk_species_init_integrated_mom(struct gkyl_gyrokinetic_app *app, struct gk_speci
 
   // Integrated moments of df/dt: all the integrated moments if df/dt
   // diagnostics are requested, otherwise only those the balance needs.
-  gks->time_rate_diags = gks->info.time_rate_diagnostics || gks->gksbal.num_diags > 0;
+  bool rate_moments =
+    gks->time_rate_diagnostics[GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_INTEGRATED_MOMENTS] ||
+    gks->time_rate_diagnostics[GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_ABS_INTEGRATED_MOMENTS] ||
+    gks->time_rate_diagnostics[GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_MOMENTS] ||
+    gks->time_rate_diagnostics[GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_ABS_MOMENTS];
+  gks->time_rate_diags = rate_moments || gks->gksbal.num_diags > 0;
   if (gks->time_rate_diags) {
     int num_fdot_moms = 0;
     enum gkyl_distribution_moments fdot_mom_types[GKYL_F_MOMENT_COUNT];
-    if (gks->info.time_rate_diagnostics) {
+    if (rate_moments) {
       for (int m = 0; m < num_integ_moms; m++) {
         fdot_mom_types[num_fdot_moms++] = integ_mom_types[m];
       }
     }
     gk_species_balance_add_fdot_moms(&gks->gksbal, &num_fdot_moms, fdot_mom_types);
     gk_integ_moms_init(app, gks, &gks->fdot_integ_moms, num_fdot_moms, fdot_mom_types);
+
+    struct gk_integ_moms *im = &gks->fdot_integ_moms;
+    im->skip_signed_rate =
+      !gks->time_rate_diagnostics[GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_INTEGRATED_MOMENTS] &&
+      gks->gksbal.num_diags == 0;
+    if (gks->time_rate_diagnostics[GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_ABS_INTEGRATED_MOMENTS]) {
+      im->abs_diag = gkyl_malloc(sizeof(gkyl_dynvec) * im->num);
+      for (int m = 0; m < im->num; ++m) {
+        im->abs_diag[m] = gkyl_dynvec_new(GKYL_DOUBLE, im->ops[m].num_mom);
+      }
+      im->is_first_abs_write = true;
+    }
 
     gks->fdot_mom_old = gk_integ_moms_alloc_dt(app, &gks->fdot_integ_moms);
     gks->fdot_mom_new = gk_integ_moms_alloc_dt(app, &gks->fdot_integ_moms);
@@ -934,6 +1097,15 @@ gk_species_init(struct gkyl_gk *inp, struct gkyl_gyrokinetic_app *app, struct gk
   memset(gks, 0, sizeof *gks);
 
   gks->info = info;
+  assert(
+    info.num_time_rate_diagnostics >= 0 &&
+    info.num_time_rate_diagnostics <= GKYL_GK_TIME_RATE_DIAGNOSTIC_NUM
+  );
+  for (int d = 0; d < info.num_time_rate_diagnostics; ++d) {
+    enum gkyl_gyrokinetic_time_rate_diagnostic diag = info.time_rate_diagnostics[d];
+    assert(diag >= 0 && diag < GKYL_GK_TIME_RATE_DIAGNOSTIC_NUM);
+    gks->time_rate_diagnostics[diag] = true;
+  }
   gks->is_fluid = info.cells[0] == 0;
 
   if (gks->is_fluid) {
