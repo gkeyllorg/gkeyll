@@ -86,15 +86,16 @@ gk_integ_moms_charged_calc(
   app->stat.n_mom += 1;
 }
 
-void
-gk_integ_moms_reduce_append(
-  gkyl_gyrokinetic_app *app, struct gk_integ_moms *im, struct gkyl_array *const *arrs, double tm
+static void
+gk_integ_moms_reduce_op_append(
+  gkyl_gyrokinetic_app *app, struct gk_integ_moms *im, struct gkyl_array *const *arrs,
+  enum gkyl_array_op op, gkyl_dynvec *diag, double tm
 )
 {
   int num_mom_all = im->num_mom_all;
   // Each reduction writes the components of its moment, at an offset in red_local.
   for (int m = 0; m < im->num; m++) {
-    gkyl_array_reduce_range(im->red_local + im->offset[m], arrs[m], GKYL_SUM, &app->local);
+    gkyl_array_reduce_range(im->red_local + im->offset[m], arrs[m], op, &app->local);
   }
   gkyl_comm_allreduce(app->comm, GKYL_DOUBLE, GKYL_SUM, num_mom_all, im->red_local, im->red_global);
 
@@ -105,8 +106,16 @@ gk_integ_moms_reduce_append(
     memcpy(avals_global, im->red_global, sizeof(double[num_mom_all]));
   }
   for (int m = 0; m < im->num; m++) {
-    gkyl_dynvec_append(im->diag[m], tm, &avals_global[im->offset[m]]);
+    gkyl_dynvec_append(diag[m], tm, &avals_global[im->offset[m]]);
   }
+}
+
+void
+gk_integ_moms_reduce_append(
+  gkyl_gyrokinetic_app *app, struct gk_integ_moms *im, struct gkyl_array *const *arrs, double tm
+)
+{
+  gk_integ_moms_reduce_op_append(app, im, arrs, GKYL_SUM, im->diag, tm);
 }
 
 void
@@ -176,7 +185,12 @@ gk_integ_moms_calc_rate(
     gkyl_array_copy(arrs[m], mom_new[m]);
     gkyl_array_accumulate(arrs[m], -1.0, mom_old[m]);
   }
-  gk_integ_moms_reduce_append(app, im, arrs, tm);
+  if (!im->skip_signed_rate) {
+    gk_integ_moms_reduce_append(app, im, arrs, tm);
+  }
+  if (im->abs_diag) {
+    gk_integ_moms_reduce_op_append(app, im, arrs, GKYL_SUM_ABS, im->abs_diag, tm);
+  }
 }
 
 void
@@ -209,7 +223,7 @@ static void
 gk_integ_moms_write_meta(
   gkyl_gyrokinetic_app *app, const char *name, int num_meta,
   const struct gkyl_msgpack_map_elem *meta, struct gk_integ_moms *im, const char *tag,
-  const char *description, const char *columns
+  const char *description, const char *columns, gkyl_dynvec *diag, bool *is_first_write
 )
 {
   int rank;
@@ -223,7 +237,7 @@ gk_integ_moms_write_meta(
       char fileNm[sz + 1]; // ensures no buffer overflow
       snprintf(fileNm, sizeof fileNm, fmt, app->name, name, tag, mom_name);
 
-      if (im->is_first_write || !gkyl_check_file_exists(fileNm)) {
+      if (*is_first_write || !gkyl_check_file_exists(fileNm)) {
         struct gkyl_msgpack_map_elem io_meta_desc[] = {
           {.key = "Description", .elem_type = GKYL_MP_STRING, .cval = description},
           {.key = "Columns", .elem_type = GKYL_MP_STRING, .cval = columns},
@@ -235,15 +249,15 @@ gk_integ_moms_write_meta(
         struct gkyl_msgpack_data *mt =
           gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
-        gkyl_dynvec_write_wmeta(im->diag[m], fileNm, mt);
+        gkyl_dynvec_write_wmeta(diag[m], fileNm, mt);
         gkyl_msgpack_data_release(mt);
       } else {
-        gkyl_dynvec_awrite(im->diag[m], fileNm);
+        gkyl_dynvec_awrite(diag[m], fileNm);
       }
     }
-    gkyl_dynvec_clear(im->diag[m]);
+    gkyl_dynvec_clear(diag[m]);
   }
-  im->is_first_write = false;
+  *is_first_write = false;
 }
 
 void
@@ -252,10 +266,21 @@ gk_integ_moms_charged_write(
   const char *tag, const char *description
 )
 {
-  gk_integ_moms_write_meta(
-    app, gks->info.name, gks->io_meta_basic_len, gks->io_meta_basic, im, tag, description, 0
-  );
-  app->stat.n_diag_io += im->num;
+  if (!im->skip_signed_rate) {
+    gk_integ_moms_write_meta(
+      app, gks->info.name, gks->io_meta_basic_len, gks->io_meta_basic, im, tag, description, 0,
+      im->diag, &im->is_first_write
+    );
+    app->stat.n_diag_io += im->num;
+  }
+  if (im->abs_diag) {
+    gk_integ_moms_write_meta(
+      app, gks->info.name, gks->io_meta_basic_len, gks->io_meta_basic, im, "fdot_abs_",
+      "Volume integral of absolute cell moments of the time rate of change.", 0, im->abs_diag,
+      &im->is_first_abs_write
+    );
+    app->stat.n_diag_io += im->num;
+  }
 }
 
 void
@@ -269,7 +294,7 @@ gk_integ_moms_neut_write(
                                          "M0, M1, M2";
   gk_integ_moms_write_meta(
     app, gkns->info.name, gkns->io_meta_basic_len, gkns->io_meta_basic, im, tag, description,
-    columns
+    columns, im->diag, &im->is_first_write
   );
   app->stat.n_neut_diag_io += im->num;
 }
@@ -284,6 +309,12 @@ gk_integ_moms_release(const struct gkyl_gyrokinetic_app *app, const struct gk_in
   for (int m = 0; m < im->num; m++) {
     gk_species_moment_release(app, &im->ops[m]);
     gkyl_dynvec_release(im->diag[m]);
+  }
+  if (im->abs_diag) {
+    for (int m = 0; m < im->num; ++m) {
+      gkyl_dynvec_release(im->abs_diag[m]);
+    }
+    gkyl_free(im->abs_diag);
   }
   gkyl_free(im->ops);
   gkyl_free(im->diag);

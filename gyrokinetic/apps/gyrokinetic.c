@@ -4817,6 +4817,7 @@ gkyl_gyrokinetic_app_from_file_species(gkyl_gyrokinetic_app *app, int sidx, cons
       }
       if (gk_s->time_rate_diags) {
         gk_integ_moms_clear_dt(&gk_s->fdot_integ_moms, gk_s->fdot_mom_old, gk_s->fdot_mom_new);
+        gk_s->fdot_mom_ready = false;
       }
       gk_species_source_calc(app, gk_s, &gk_s->src, gk_s->lte.f_lte, 0.0);
     }
@@ -4895,6 +4896,7 @@ gkyl_gyrokinetic_app_from_frame_species(gkyl_gyrokinetic_app *app, int sidx, int
   if (gk_s->time_rate_diags) {
     gk_s->fdot_integ_moms.is_first_write = false;
     gk_s->fbardot_integ_moms.is_first_write = false;
+    gk_s->fdot_integ_moms.is_first_abs_write = false;
   }
   if (gk_s->positivity.type) {
     gk_s->positivity.is_first_integ_write_call = false;

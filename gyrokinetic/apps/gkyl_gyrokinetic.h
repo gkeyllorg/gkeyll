@@ -110,6 +110,21 @@ enum gkyl_gyrokinetic_balance_diag {
 // File-name strings corresponding to the enum options above.
 static const char *gkyl_gyrokinetic_balance_diag_strs[] = {"particle", "energy"};
 
+// Time-rate diagnostics for a gyrokinetic distribution function.
+// Fdot writes the stage-1 RHS on the next update after a phase-space frame is queued;
+// a final frame without a subsequent update has no Fdot output.
+// Moment diagnostics use completed-step finite differences. Spatial outputs are
+// p0 DG representations of cell-averaged, Jacobian-weighted moments; absolute
+// diagnostics take the absolute value of each cell integral before summation.
+enum gkyl_gyrokinetic_time_rate_diagnostic {
+  GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT = 0, // Phase-space stage-1 RHS.
+  GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_INTEGRATED_MOMENTS, // Volume-integrated moments of fdot.
+  GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_ABS_INTEGRATED_MOMENTS, // Volume integral of the absolute fdot moments.
+  GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_MOMENTS, // Configuration-space moments of fdot.
+  GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_ABS_MOMENTS, // Absolute value of the configuration-space fdot moments.
+  GKYL_GK_TIME_RATE_DIAGNOSTIC_NUM // Sentinel value. Not a diagnostic. Index for total number of time-rate diagnostics.
+};
+
 struct gkyl_phase_diagnostics_inp {
   int num_diag_moments; // Number of diagnostic moments.
   enum gkyl_distribution_moments diag_moments[GKYL_F_MOMENT_COUNT]; // List of diagnostic moments.
@@ -538,8 +553,9 @@ struct gkyl_gyrokinetic_species {
   int num_integrated_diag_moments; // Number of integrated diagnostic moments.
   enum gkyl_distribution_moments
     integrated_diag_moments[GKYL_F_MOMENT_COUNT]; // List of integrated diagnostic moments.
-  bool
-    time_rate_diagnostics; // Output df/dt and, for low-pass filtering, dfbar/dt integrated diagnostics.
+  int num_time_rate_diagnostics; // Number of time-rate diagnostics.
+  enum gkyl_gyrokinetic_time_rate_diagnostic
+    time_rate_diagnostics[GKYL_GK_TIME_RATE_DIAGNOSTIC_NUM]; // List of time-rate diagnostics.
   int num_balance_diags; // Number of balance diagnostics.
   enum gkyl_gyrokinetic_balance_diag
     balance_diags[GKYL_GK_BALANCE_COUNT]; // List of balance diagnostics.

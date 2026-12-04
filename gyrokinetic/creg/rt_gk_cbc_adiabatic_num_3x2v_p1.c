@@ -770,7 +770,8 @@ main(int argc, char **argv)
     .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN},
     .boundary_flux_diagnostics =
       {.num_integrated_diag_moments = 1, .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN}},
-    .time_rate_diagnostics = true,
+    .num_time_rate_diagnostics = 1,
+    .time_rate_diagnostics = {GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_INTEGRATED_MOMENTS},
   };
 
   // Adiabatic electrons: not evolved, rescaled to n0*(1 + e*(phi-<phi>)/Te0)

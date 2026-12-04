@@ -19,7 +19,8 @@ void gkyl_array_reduce(double *res, const struct gkyl_array *arr, enum gkyl_arra
 
 /**
  * Reduce selected cells componentwise with gkyl_array_reduce's operators and
- * empty-range identities. This is a local reduction, excluding cells outside
+ * empty-range identities. SUM_ABS also sums the absolute values.
+ * This is a local reduction, excluding cells outside
  * the supplied range.
  *
  * @param res Output ncomp doubles, not overlapping arr and accessible to its backend.

@@ -33,8 +33,9 @@ struct gkyl_gyrokinetic_multib_species {
   int num_integrated_diag_moments; // Number of integrated diagnostic moments.
   enum gkyl_distribution_moments
     integrated_diag_moments[GKYL_F_MOMENT_COUNT]; // List of integrated diagnostic moments.
-  bool
-    time_rate_diagnostics; // Output df/dt and, for low-pass filtering, dfbar/dt integrated diagnostics.
+  int num_time_rate_diagnostics; // Number of time-rate diagnostics.
+  enum gkyl_gyrokinetic_time_rate_diagnostic
+    time_rate_diagnostics[GKYL_GK_TIME_RATE_DIAGNOSTIC_NUM]; // List of time-rate diagnostics.
   int num_balance_diags; // Number of balance diagnostics (see gkyl_gyrokinetic.h).
   enum gkyl_gyrokinetic_balance_diag
     balance_diags[GKYL_GK_BALANCE_COUNT]; // List of balance diagnostics.

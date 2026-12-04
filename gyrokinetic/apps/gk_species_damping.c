@@ -612,7 +612,8 @@ gk_species_damping_init(
     damp->fbar_initialized = true;
     gkyl_array_clear(damp->fbar, 0.0);
 
-    if (gks->info.time_rate_diagnostics && !gks->info.is_static && damp->cellwise_const) {
+    if (gks->time_rate_diagnostics[GKYL_GK_TIME_RATE_DIAGNOSTIC_FDOT_INTEGRATED_MOMENTS] &&
+        !gks->info.is_static && damp->cellwise_const) {
       damp->fbar_mom_buffer = mkarr(app->use_gpu, gks->basis.num_basis, gks->local_ext.volume);
     }
 

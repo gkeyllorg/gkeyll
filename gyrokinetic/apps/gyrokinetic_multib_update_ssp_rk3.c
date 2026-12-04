@@ -3,7 +3,8 @@
 static void
 gyrokinetic_multib_forward_euler(
   struct gkyl_gyrokinetic_multib_app *app, double tcurr, double dt,
-  struct gkyl_gyrokinetic_multib_fdot_args *fdot_args, struct gkyl_update_status *st
+  struct gkyl_gyrokinetic_multib_fdot_args *fdot_args, bool write_fdot,
+  struct gkyl_update_status *st
 )
 {
   const struct gkyl_array **fin = fdot_args->fin;
@@ -67,6 +68,9 @@ gyrokinetic_multib_forward_euler(
     int li_neut = b * app->num_neut_species;
     for (int i = 0; i < app->num_species; ++i) {
       struct gk_species *gks = &sbapp->species[i];
+      if (write_fdot) {
+        gk_species_write_fdot(sbapp, gks, fout[li_charged + i]);
+      }
       gk_species_step_f(gks, fout[li_charged + i], dta, fin[li_charged + i]);
       gk_species_damping_forward_euler(
         sbapp, gks, fin[li_charged + i], fbar_in[li_charged + i], fbar_out[li_charged + i], dta
@@ -149,7 +153,7 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
           }
         }
 
-        gyrokinetic_multib_forward_euler(app, tcurr, dt, fdot_args, &st);
+        gyrokinetic_multib_forward_euler(app, tcurr, dt, fdot_args, true, &st);
         dt = st.dt_actual;
 
         for (int b = 0; b < nblocks_local; ++b) {
@@ -188,7 +192,7 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
           }
         }
 
-        gyrokinetic_multib_forward_euler(app, tcurr + dt, dt, fdot_args, &st);
+        gyrokinetic_multib_forward_euler(app, tcurr + dt, dt, fdot_args, false, &st);
 
         if (st.dt_actual < dt) {
           // Restore the initial field; the saved state already has valid ghost cells.
@@ -288,7 +292,7 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
           }
         }
 
-        gyrokinetic_multib_forward_euler(app, tcurr + dt / 2, dt, fdot_args, &st);
+        gyrokinetic_multib_forward_euler(app, tcurr + dt / 2, dt, fdot_args, false, &st);
 
         if (st.dt_actual < dt) {
           // Restore the initial field; the saved state already has valid ghost cells.
