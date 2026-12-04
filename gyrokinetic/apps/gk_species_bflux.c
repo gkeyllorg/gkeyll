@@ -256,20 +256,20 @@ gk_species_bflux_write_integrated_mom_enabled(
   for (int b = 0; b < bflux->num_boundaries; ++b) {
     int dir = bflux->boundaries_dir[b];
     int edi = bflux->boundaries_edge[b] == GKYL_LOWER_EDGE ? 0 : 1;
+    const char *prefix = bflux->boundaries_closed[b] ? "c" : "";
 
     if ((edi == 0 && rank == 0) || (edi == 1 && rank == comm_size - 1)) {
       for (int m = 0; m < num_calc_integ_moms; m++) {
         // Write integrated moments of the boundary fluxes.
-        const char *fmt = "%s-%s_%s_%s%s_integrated_%s.gkyl";
+        const char *fmt = "%s-%s_%sbflux_%s%s_integrated_%s.gkyl";
         const char *mom_name =
           gkyl_distribution_moments_strs[bflux->moms_op[bflux->calc_integ_mom_idx[m]].type];
 
-        const char *bname = bflux->boundaries_closed[b] ? "cbflux" : "bflux";
         int sz =
-          gkyl_calc_strlen(fmt, app->name, gks->info.name, bname, vars[dir], edge[edi], mom_name);
+          gkyl_calc_strlen(fmt, app->name, gks->info.name, prefix, vars[dir], edge[edi], mom_name);
         char fileNm[sz + 1]; // ensures no buffer overflow
         snprintf(
-          fileNm, sizeof fileNm, fmt, app->name, gks->info.name, bname, vars[dir], edge[edi],
+          fileNm, sizeof fileNm, fmt, app->name, gks->info.name, prefix, vars[dir], edge[edi],
           mom_name
         );
 
@@ -355,6 +355,7 @@ gk_species_bflux_write_mom_enabled(
   for (int b = 0; b < bflux->num_boundaries; ++b) {
     int dir = bflux->boundaries_dir[b];
     int edi = bflux->boundaries_edge[b] == GKYL_LOWER_EDGE ? 0 : 1;
+    const char *prefix = bflux->boundaries_closed[b] ? "c" : "";
 
     // MF 2025/05/22: Note that this if-statement assumes MPI decomposition only along z.
     if (dir < app->cdim - 1 || ((edi == 0 && rank == 0) || (edi == 1 && rank == comm_size - 1))) {
@@ -373,16 +374,15 @@ gk_species_bflux_write_mom_enabled(
         gkyl_array_scale_range(mom_arr, 0.5 * app->grid.dx[dir], bflux->boundaries_conf_skin[b]);
         app->stat.species_diag_calc_tm += gkyl_time_diff_now_sec(wst);
 
-        const char *fmt = "%s-%s_%s_%s%s_%s_%d.gkyl";
+        const char *fmt = "%s-%s_%sbflux_%s%s_%s_%d.gkyl";
         const char *mom_name =
           gkyl_distribution_moments_strs[gks->info.boundary_flux_diagnostics.diag_moments[mom_idx]];
-        const char *bname = bflux->boundaries_closed[b] ? "cbflux" : "bflux";
         int sz = gkyl_calc_strlen(
-          fmt, app->name, gks->info.name, bname, vars[dir], edge[edi], mom_name, frame
+          fmt, app->name, gks->info.name, prefix, vars[dir], edge[edi], mom_name, frame
         );
         char fileNm[sz + 1]; // ensures no buffer overflow
         snprintf(
-          fileNm, sizeof fileNm, fmt, app->name, gks->info.name, bname, vars[dir], edge[edi],
+          fileNm, sizeof fileNm, fmt, app->name, gks->info.name, prefix, vars[dir], edge[edi],
           mom_name, frame
         );
 
@@ -479,8 +479,7 @@ bflux_unionize_moms(
 void
 gk_species_bflux_init(
   struct gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux,
-  enum gkyl_species_bflux_type bflux_type, struct gkyl_phase_diagnostics_inp add_moms_inp,
-  bool closed
+  enum gkyl_species_bflux_type bflux_type, struct gkyl_phase_diagnostics_inp add_moms_inp
 )
 {
   struct gk_species *gk_s = species;
@@ -505,7 +504,7 @@ gk_species_bflux_init(
     bflux->bflux_rhs_func = gk_species_bflux_rhs_calc;
     bflux->bflux_get_flux_func = gk_species_bflux_get_flux_enabled;
 
-    // Identify the boundaries to compute open and closed boundary fluxes at. 
+    // Identify the open boundaries and, for diagnostics, the closed ones.
     int par_dir = app->cdim - 1;
     bool has_LCFS = app->gk_geom->has_LCFS;
     int num_bound = 0;
@@ -515,17 +514,17 @@ gk_species_bflux_init(
                                                          gk_s->upper_bc[d].type;
         bool is_open = gk_s->bc_is_np[d] && bc_type != GKYL_BC_GK_SPECIES_ZERO_FLUX &&
                        bc_type != GKYL_BC_GK_SPECIES_TWISTSHIFT;
-        bool is_closed = closed &&
+        bool is_closed = bflux_type == GK_SPECIES_BFLUX_CALC_FLUX_STEP_MOMS_DIAGS &&
                          (!gk_s->bc_is_np[d] || bc_type == GKYL_BC_GK_SPECIES_TWISTSHIFT ||
                           (d == par_dir && has_LCFS));
-        for (int c = 0; c < 2; ++c) {
-          bool closed_b = c == 1;
-          if (!(closed_b ? is_closed : is_open)) {
+        bool add[] = {is_open, is_closed};
+        for (int closed = 0; closed < 2; ++closed) {
+          if (!add[closed]) {
             continue;
           }
           bflux->boundaries_dir[num_bound] = d;
           bflux->boundaries_edge[num_bound] = e == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE;
-          bflux->boundaries_closed[num_bound] = closed_b;
+          bflux->boundaries_closed[num_bound] = closed;
 
           bflux->boundaries_conf_skin[num_bound] = e == 0 ? &app->local_lower_skin[d] :
                                                             &app->local_upper_skin[d];
@@ -536,7 +535,7 @@ gk_species_bflux_init(
           bflux->boundaries_phase_ghost[num_bound] = e == 0 ? &gk_s->local_lower_ghost[d] :
                                                               &gk_s->local_upper_ghost[d];
           bflux->boundaries_conf_skin_fullx[num_bound] = bflux->boundaries_conf_skin[num_bound];
-          if (d == par_dir && has_LCFS && closed_b) {
+          if (d == par_dir && has_LCFS && closed) {
             // Use core ranges only for parallel closed boundary fluxes.
             bflux->boundaries_conf_skin[num_bound] = e == 0 ? &app->local_lower_skin_par_core :
                                                               &app->local_upper_skin_par_core;

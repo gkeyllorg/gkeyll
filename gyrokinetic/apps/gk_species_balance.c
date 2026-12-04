@@ -268,26 +268,25 @@ gk_species_balance_pre_init(
     }
   }
 
-  if (gksbal->has_term[GK_SPECIES_BALANCE_TERM_BFLUX]) {
-    // Turn on the integrated bflux diagnostics, with the balanced quantities.
-    // The bflux appends the additional moments to those requested.
-    const struct gkyl_phase_diagnostics_inp *bflux_diags = &info->boundary_flux_diagnostics;
-    int num_moms = 0;
-    enum gkyl_distribution_moments moms[GKYL_F_MOMENT_COUNT];
-    for (int m = 0; m < bflux_diags->num_integrated_diag_moments; m++) {
-      moms[num_moms++] = bflux_diags->integrated_diag_moments[m];
-    }
-    for (int m = 0; m < add_bflux_moms_inp->num_integrated_diag_moments; m++) {
-      moms[num_moms++] = add_bflux_moms_inp->integrated_diag_moments[m];
-    }
-    int num_moms_prev = num_moms;
-    gk_species_balance_add_integ_moms(gksbal, GK_SPECIES_BALANCE_TERM_BFLUX, &num_moms, moms);
-    for (int m = num_moms_prev; m < num_moms; m++) {
-      add_bflux_moms_inp
-        ->integrated_diag_moments[add_bflux_moms_inp->num_integrated_diag_moments++] = moms[m];
-    }
-    *bflux_type = GK_SPECIES_BFLUX_CALC_FLUX_STEP_MOMS_DIAGS;
+  // Turn on the integrated bflux diagnostics, with the balanced quantities, also without
+  // open boundaries (for the closed ones). The bflux appends the additional moments to
+  // those requested.
+  const struct gkyl_phase_diagnostics_inp *bflux_diags = &info->boundary_flux_diagnostics;
+  int num_moms = 0;
+  enum gkyl_distribution_moments moms[GKYL_F_MOMENT_COUNT];
+  for (int m = 0; m < bflux_diags->num_integrated_diag_moments; m++) {
+    moms[num_moms++] = bflux_diags->integrated_diag_moments[m];
   }
+  for (int m = 0; m < add_bflux_moms_inp->num_integrated_diag_moments; m++) {
+    moms[num_moms++] = add_bflux_moms_inp->integrated_diag_moments[m];
+  }
+  int num_moms_prev = num_moms;
+  gk_species_balance_add_integ_moms(gksbal, GK_SPECIES_BALANCE_TERM_BFLUX, &num_moms, moms);
+  for (int m = num_moms_prev; m < num_moms; m++) {
+    add_bflux_moms_inp->integrated_diag_moments[add_bflux_moms_inp->num_integrated_diag_moments++] =
+      moms[m];
+  }
+  *bflux_type = GK_SPECIES_BFLUX_CALC_FLUX_STEP_MOMS_DIAGS;
 }
 
 void

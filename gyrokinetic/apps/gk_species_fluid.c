@@ -254,9 +254,7 @@ gk_species_fluid_init(struct gkyl_gk *inp, gkyl_gyrokinetic_app *app, struct gk_
   enum gkyl_species_bflux_type bflux_type = GK_SPECIES_BFLUX_NONE;
   struct gkyl_phase_diagnostics_inp add_bflux_moms_inp = {};
   gk_species_balance_pre_init(app, gks, &gks->gksbal, &bflux_type, &add_bflux_moms_inp);
-  gk_species_bflux_init(
-    app, gks, &gks->bflux, GK_SPECIES_BFLUX_NONE, (struct gkyl_phase_diagnostics_inp){}, false
-  );
+  gk_species_bflux_init(app, gks, &gks->bflux, bflux_type, add_bflux_moms_inp);
 
   // Set up density scaling.
   gk_species_scaling_init(app, gks, &gks->sca);

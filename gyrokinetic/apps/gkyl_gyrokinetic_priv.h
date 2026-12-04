@@ -616,8 +616,7 @@ struct gk_boundary_fluxes {
   int num_boundaries; // Number of boundaries to compute bfluxes at.
   int boundaries_dir[BFLUX_MAX_BOUNDARIES]; // Direction of bflux boundaries.
   enum gkyl_edge_loc boundaries_edge[BFLUX_MAX_BOUNDARIES]; // Edge of bflux boundaries.
-  // Closed (periodic or twist-shift) boundaries, whose net fluxes should cancel. Not in the balance.
-  bool boundaries_closed[BFLUX_MAX_BOUNDARIES];
+  bool boundaries_closed[BFLUX_MAX_BOUNDARIES]; // Periodic or twist-shift boundary.
   struct gkyl_range
     *boundaries_conf_skin[BFLUX_MAX_BOUNDARIES]; // Conf-space ghost range of boundaries.
   struct gkyl_range
@@ -3380,12 +3379,10 @@ void gk_species_react_release(const struct gkyl_gyrokinetic_app *app, const stru
  * @param bflux Species boundary flux object.
  * @param bflux_type Indicate whether to compute fluxes, flux moments or diagnostics.
  * @param add_moms_inp Additional moments to step in time if bflux_type=GK_SPECIES_BFLUX_CALC_FLUX_STEP_MOMS.
- * @param closed Whether the domain is closing itself on that boundary (e.g. periodic, twist-shift).
  */
 void gk_species_bflux_init(
   struct gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux,
-  enum gkyl_species_bflux_type bflux_type, struct gkyl_phase_diagnostics_inp add_moms_inp,
-  bool closed
+  enum gkyl_species_bflux_type bflux_type, struct gkyl_phase_diagnostics_inp add_moms_inp
 );
 
 /**
