@@ -5,7 +5,8 @@ int
 gk_species_positivity_num_species_in_quasineut(gkyl_gyrokinetic_app *app)
 {
   int num_quasineut_rescale = 0;
-  for (int i = 0; i < app->num_species; ++i) {
+  for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
+    int i = app->species_idx_char[i_char];
     struct gk_species *gks = &app->species[i];
     if (gks->info.positivity.type && gks->info.positivity.quasineutrality_rescale) {
       num_quasineut_rescale += 1;

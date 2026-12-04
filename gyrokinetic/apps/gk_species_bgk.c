@@ -186,7 +186,8 @@ gkbgk_write_mom_enabled(gkyl_gyrokinetic_app *app, struct gk_species *gks, doubl
 {
   // Diagnostics describe the accepted state even when collisions do not enter df/dt.
   const struct gkyl_array *fin[GKYL_MAX_SPECIES];
-  for (int i = 0; i < app->num_species; ++i) {
+  for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
+    int i = app->species_idx_char[i_char];
     fin[i] = app->species[i].f;
   }
   gkbgk_prepare(app, gks, &gks->bgk, fin);
@@ -378,7 +379,7 @@ gk_species_bgk_cross_init(
       // Set pointers to species we cross-collide with.
       int my_idx_in_other[GKYL_MAX_SPECIES];
       for (int i = 0; i < bgk->num_cross_collisions; ++i) {
-        bgk->collide_with[i] = gk_find_species(app, gks->info.collisions.collide_with[i]);
+        bgk->collide_with[i] = gk_find_species_char(app, gks->info.collisions.collide_with[i]);
         if (!bgk->collide_with[i] ||
             bgk->collide_with[i]->info.collisions.collision_id != bgk->collision_id ||
             bgk->collide_with[i]->info.vdim != gks->info.vdim) {

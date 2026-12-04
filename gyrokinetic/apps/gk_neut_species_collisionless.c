@@ -28,20 +28,20 @@ gk_neut_species_collisionless_rhs(
 )
 {
   int idx = op->species_idx;
-  struct gk_species *gkns = &app->neut_species[idx];
+  struct gk_species *gkns = &app->species[idx];
   struct gk_collisionless *gkcls = op->ctx;
 
   struct timespec wst = gkyl_wall_clock();
 
   // Divide out the velocity-space Jacobian (identity velocity map => copy).
   gkyl_vlasov_velocity_map_divide_jacobvel(
-    gkns->vlasov_vel_map, &app->basis, &gkns->basis, &gkns->local, args->fin_neut[idx], gkns->f_no_J
+    gkns->vlasov_vel_map, &app->basis, &gkns->basis, &gkns->local, args->fin[idx], gkns->f_no_J
   );
 
   // Compute the surface expansion of the phase space flux in configuration space.
   gkyl_dg_vlasov_conf_flux_surf_advance(
     gkcls->calc_conf_flux, &app->local, &gkns->local, &gkns->local_ext,
-    gkns->conf_poisson_tensor_surf, gkns->hamil, args->fin_neut[idx], cflrate, gkcls->conf_flux_surf
+    gkns->conf_poisson_tensor_surf, gkns->hamil, args->fin[idx], cflrate, gkcls->conf_flux_surf
   );
 
   // Compute the surface expansion of the phase space flux in velocity space.
@@ -50,13 +50,11 @@ gk_neut_species_collisionless_rhs(
     0, gkns->f_no_J, cflrate, gkcls->vel_flux_surf
   );
 
-  gkyl_hyper_dg_advance(
-    gkcls->slvr_vlasov, &gkns->local, args->fin_neut[idx], cflrate, args->fout_neut[idx]
-  );
+  gkyl_hyper_dg_advance(gkcls->slvr_vlasov, &gkns->local, args->fin[idx], cflrate, args->fout[idx]);
 
   app->stat.neut_species_collisionless_tm += gkyl_time_diff_now_sec(wst);
-  gk_neut_species_bflux_rhs(app, &gkns->bflux, args->fin_neut[idx], args->fout_neut[idx]);
-  gk_neut_species_bflux_calc_moms(app, &gkns->bflux, args->fout_neut[idx], args->smom_out_neut[idx]);
+  gk_neut_species_bflux_rhs(app, &gkns->bflux, args->fin[idx], args->fout[idx]);
+  gk_neut_species_bflux_calc_moms(app, &gkns->bflux, args->fout[idx], args->smom_out[idx]);
 }
 
 void
@@ -168,9 +166,9 @@ gk_neut_species_collisionless_init(
   }
 
   gk_rhs_operator_init(
-    &gkcls->rhs_op, gkcls, gkns - app->neut_species, gkns->info.name,
-    "gk_neut_species_collisionless", gkns->info.collisionless.type,
-    gkns->info.collisionless.time_stepping_type, GK_RHS_EVAL_RATE, gk_neut_species_collisionless_rhs
+    &gkcls->rhs_op, gkcls, gkns - app->species, gkns->info.name, "gk_neut_species_collisionless",
+    gkns->info.collisionless.type, gkns->info.collisionless.time_stepping_type, GK_RHS_EVAL_RATE,
+    gk_neut_species_collisionless_rhs
   );
 }
 

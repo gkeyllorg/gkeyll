@@ -414,10 +414,8 @@ gk_app_balance_calc(
       bal_vals[k] = 0.0;
     }
     double mom_tot = 0.0;
-    for (int i = 0; i < app->num_species + app->num_neut_species; ++i) {
-      struct gk_species_balance *gksbal = i < app->num_species ?
-                                            &app->species[i].gksbal :
-                                            &app->neut_species[i - app->num_species].gksbal;
+    for (int i = 0; i < app->num_species; ++i) {
+      struct gk_species_balance *gksbal = &app->species[i].gksbal;
       if (gksbal->num_diags == 0) {
         continue;
       }

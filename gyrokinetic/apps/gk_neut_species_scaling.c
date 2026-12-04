@@ -4,7 +4,7 @@
 static void
 gk_neut_species_scaling_cross_moms_enabled(
   gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_scaling *sca,
-  const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+  const struct gkyl_array *fin[]
 )
 {
   struct timespec wst = gkyl_wall_clock();
@@ -31,7 +31,7 @@ gk_neut_species_scaling_cross_moms_enabled(
 static void
 gk_neut_species_scaling_cross_moms_disabled(
   gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_scaling *sca,
-  const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+  const struct gkyl_array *fin[]
 )
 {
   // Do nothing.
@@ -118,14 +118,10 @@ gk_neut_species_scaling_write_enabled(
   struct timespec wst = gkyl_wall_clock();
   //  // Compute reaction rate
   //  const struct gkyl_array *fin[app->num_species];
-  //  const struct gkyl_array *fin_neut[app->num_neut_species];
   //  for (int i=0; i<app->num_species; ++i) {
   //    fin[i] = app->species[i].f;
   //  }
-  //  for (int i=0; i<app->num_neut_species; ++i) {
-  //    fin_neut[i] = app->neut_species[i].f;
-  //  }
-  //  gk_neut_species_scaling_cross_moms(app, gkns, gkr, fin, fin_neut);
+  //  gk_neut_species_scaling_cross_moms(app, gkns, gkr, fin);
   app->stat.neut_species_diag_calc_tm += gkyl_time_diff_now_sec(wst);
 
   struct timespec wtm = gkyl_wall_clock();
@@ -149,10 +145,10 @@ gk_neut_species_scaling_rhs(
 )
 {
   int idx = op->species_idx;
-  struct gk_species *gkns = &app->neut_species[idx];
+  struct gk_species *gkns = &app->species[idx];
   struct gk_scaling *sca = op->ctx;
 
-  gk_neut_species_scaling_cross_moms(app, gkns, sca, args->fin, args->fin_neut);
+  gk_neut_species_scaling_cross_moms(app, gkns, sca, args->fin);
   struct timespec wst = gkyl_wall_clock();
 
   struct gk_species *gks_elc = &app->species[sca->elc_idx];
@@ -235,7 +231,11 @@ gk_neut_species_scaling_cross_init(
   if (sca->type == GKYL_GK_SPECIES_SCALING_RECYCLING_IZ_BALANCE) {
     struct gkyl_gyrokinetic_scaling_inp *sca_inp = &gkns->info.scaling;
 
-    // Fetch index of species for indexing arrays.
+    if (!gk_find_species_char(app, sca_inp->electron_name) ||
+        !gk_find_species_char(app, sca_inp->impacting_ion_name)) {
+      gkyl_exit("Recycling scaling requires charged electron and ion species.");
+    }
+    // Fetch unified species indices.
     sca->elc_idx = gk_find_species_idx(app, sca_inp->electron_name);
     sca->ion_idx = gk_find_species_idx(app, sca_inp->impacting_ion_name);
 
@@ -290,7 +290,7 @@ gk_neut_species_scaling_cross_init(
       app->species[sca->ion_idx].info.collisionless.time_stepping_type :
       GKYL_TIME_STEPPING_TYPE_RKSSP_3_3;
   gk_rhs_operator_init(
-    &sca->rhs_op, sca, gkns - app->neut_species, gkns->info.name, "gk_neut_species_scaling",
+    &sca->rhs_op, sca, gkns - app->species, gkns->info.name, "gk_neut_species_scaling",
     gkns->is_fluid && sca->type, method, GK_RHS_EVAL_RATE, gk_neut_species_scaling_rhs
   );
 }
@@ -317,10 +317,10 @@ gk_neut_species_scaling_apply_ic_cross(
 void
 gk_neut_species_scaling_cross_moms(
   gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_scaling *sca,
-  const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+  const struct gkyl_array *fin[]
 )
 {
-  sca->cross_moms_func_neut(app, gkns, sca, fin, fin_neut);
+  sca->cross_moms_func_neut(app, gkns, sca, fin);
 }
 
 void

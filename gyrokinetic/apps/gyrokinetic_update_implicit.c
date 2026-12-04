@@ -8,9 +8,6 @@ gyrokinetic_update_implicit(gkyl_gyrokinetic_app *app, double dt)
   for (int i = 0; i < app->num_species; ++i) {
     args->fin[i] = app->species[i].f;
   }
-  for (int i = 0; i < app->num_neut_species; ++i) {
-    args->fin_neut[i] = app->neut_species[i].f;
-  }
   gyrokinetic_tint_ops_pre_process_step(app, app->tcurr, args);
   gyrokinetic_tint_ops_save_old_step_diagnostics(app, dt, args);
 

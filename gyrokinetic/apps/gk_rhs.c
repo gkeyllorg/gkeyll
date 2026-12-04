@@ -61,7 +61,8 @@ gk_rhs_operator_advance(
 void
 gk_rhs_init(gkyl_gyrokinetic_app *app)
 {
-  for (int i = 0; i < app->num_species; ++i) {
+  for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
+    int i = app->species_idx_char[i_char];
     struct gk_species *gks = &app->species[i];
     struct gk_rhs_operator *ops[] = {&gks->collisionless.rhs_op, &gks->damping.rhs_op,
                                      &gks->lbo.rhs_op,           &gks->bgk.rhs_op,
@@ -98,8 +99,9 @@ gk_rhs_init(gkyl_gyrokinetic_app *app)
     }
   }
   // Neutrals follow the same setup, with their own operators and ordinary sources.
-  for (int i = 0; i < app->num_neut_species; ++i) {
-    struct gk_species *gkns = &app->neut_species[i];
+  for (int i_neut = 0; i_neut < app->num_species_neut; ++i_neut) {
+    int i = app->species_idx_neut[i_neut];
+    struct gk_species *gkns = &app->species[i];
     struct gk_rhs_operator *ops[] = {
       &gkns->collisionless.rhs_op, &gkns->bgk.rhs_op, &gkns->react_neut.rhs_op, &gkns->sca.rhs_op
     };

@@ -12,7 +12,7 @@ gk_neut_species_source_rhs(
   struct gk_source *src = op->ctx;
 
   struct timespec wst = gkyl_wall_clock();
-  gkyl_array_accumulate(args->fout_neut[idx], 1.0, src->source);
+  gkyl_array_accumulate(args->fout[idx], 1.0, src->source);
   app->stat.neut_species_src_tm += gkyl_time_diff_now_sec(wst);
 }
 
@@ -70,7 +70,7 @@ gk_neut_species_source_init(
   }
 
   gk_rhs_operator_init(
-    &src->rhs_op, src, gkns - app->neut_species, gkns->info.name, "gk_neut_species_source",
+    &src->rhs_op, src, gkns - app->species, gkns->info.name, "gk_neut_species_source",
     src->source_id, gkns->info.source.time_stepping_type, GK_RHS_EVAL_RATE,
     gk_neut_species_source_rhs
   );

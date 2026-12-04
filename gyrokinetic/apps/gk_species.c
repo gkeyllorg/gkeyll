@@ -673,7 +673,8 @@ gk_species_apply_ic_cross(gkyl_gyrokinetic_app *app, struct gk_species *gks_self
     gkyl_gyrokinetic_pol_density_release(npol_op);
 
     // Calculate the guiding center density of this species: (npol - q_other*n^G_other)/q_self.
-    for (int i = 0; i < app->num_species; ++i) {
+    for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
+      int i = app->species_idx_char[i_char];
       struct gk_species *gks = &app->species[i];
       gk_species_moment_calc(app, &gks->m0, gks->local, app->local, gks->f);
       if (strcmp(gks->info.name, gks_self->info.name)) {

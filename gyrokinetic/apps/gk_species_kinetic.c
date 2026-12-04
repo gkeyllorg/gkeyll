@@ -942,10 +942,10 @@ gk_species_kinetic_do_I_recycle(struct gkyl_gyrokinetic_app *app, struct gk_spec
   // Check whether one of the neutral species has recycling BCs that depend on
   // this gyrokinetic species.
   bool recycling_bcs = false;
-  int neuts = app->num_neut_species;
-  for (int i = 0; i < neuts; ++i) {
+  for (int n = 0; n < app->num_species_neut; ++n) {
+    int i = app->species_idx_neut[n];
     for (int k = 0; k < 2 * app->cdim; k++) {
-      const struct gkyl_gyrokinetic_bc *bc = &app->neut_species[i].info.bcs[k];
+      const struct gkyl_gyrokinetic_bc *bc = &app->species[i].info.bcs[k];
       if (bc->type == GKYL_BC_GK_SPECIES_RECYCLE) {
         for (int j = 0; j < bc->emission.num_species; j++) {
           recycling_bcs = recycling_bcs || 0 == strcmp(gks->info.name, bc->emission.in_species[j]);
@@ -962,9 +962,9 @@ gk_species_kinetic_do_I_recycle_react_scale(struct gkyl_gyrokinetic_app *app, st
   // Check whether one of the neutral species has a recycle_react_scale
   // operation thats depend on this gyrokinetic species.
   bool has_sca = false;
-  int neuts = app->num_neut_species;
-  for (int i = 0; i < neuts; ++i) {
-    struct gk_species *gkns = &app->neut_species[i];
+  for (int n = 0; n < app->num_species_neut; ++n) {
+    int i = app->species_idx_neut[n];
+    struct gk_species *gkns = &app->species[i];
     struct gkyl_gyrokinetic_scaling_inp *sca_inp = &gkns->info.scaling;
     if ((sca_inp->num_boundaries > 0) &&
         (0 == strcmp(gks->info.name, sca_inp->impacting_ion_name))) {
@@ -981,7 +981,8 @@ gk_species_kinetic_do_I_adapt_src(struct gkyl_gyrokinetic_app *app, struct gk_sp
   // Check whether one of the species adapts its source depending on
   // this gyrokinetic species.
   bool adapt_src = false;
-  for (int i = 0; i < app->num_species; ++i) {
+  for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
+    int i = app->species_idx_char[i_char];
     struct gkyl_gyrokinetic_source *source = &app->species[i].info.source;
     if (source->num_adapt_sources > 0) {
       for (int j = 0; j < source->num_adapt_sources; j++) {

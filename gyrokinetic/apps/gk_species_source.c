@@ -533,7 +533,8 @@ gk_species_source_init(
                                              gks->info.source.adapt[k].adapt_energy_fraction :
                                              1.0; // Default to full adaptation if not specified.
 
-        adapt_src->adapt_species = gk_find_species(app, gks->info.source.adapt[k].adapt_to_species);
+        adapt_src->adapt_species =
+          gk_find_species_char(app, gks->info.source.adapt[k].adapt_to_species);
         assert(adapt_src->adapt_species != NULL); // Make sure the adaptive species is found.
         adapt_src->adapt_species_idx =
           gk_find_species_idx(app, adapt_src->adapt_species->info.name);

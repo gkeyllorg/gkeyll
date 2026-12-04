@@ -448,7 +448,8 @@ gk_species_fdot_multiplier_init_comp(
             break;
           case GKYL_GK_FDOT_MULTIPLIER_DT_SET_BY_SPECIES:
             mask_type = GKYL_DG_ARRAY_MASK_NONE;
-            fdmul->species_dt_is_set_from = gk_find_species(app, fdot_mult_inp->dt_set_by_species);
+            fdmul->species_dt_is_set_from =
+              gk_find_species_char(app, fdot_mult_inp->dt_set_by_species);
             fdmul->advance_func =
               gk_species_fdot_multiplier_advance_time_dilation_cfl_dt_set_by_species;
             break;

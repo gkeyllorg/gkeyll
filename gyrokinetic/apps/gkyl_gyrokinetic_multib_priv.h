@@ -26,14 +26,15 @@ struct gkyl_gyrokinetic_multib_app {
 
   double cfl_frac; // CFL fraction to use
   double bmag_ref; // Reference magnetic field
-  int num_species; // number of species
-  int num_neut_species; // number of neutral species
+  int num_species; // Total species per block.
+  int num_species_char, num_species_neut; // Sizes of the model-specific subsets.
+  int species_idx_char[GKYL_MAX_SPECIES]; // Charged indices into each block's species.
+  int species_idx_neut[GKYL_MAX_SPECIES]; // Neutral indices into each block's species.
 
   bool update_field; // true if there solving Poisson equation
   struct gk_multib_field *field; // Field object.
 
   char species_name[GKYL_MAX_SPECIES][128]; // name of each species
-  char neut_species_name[GKYL_MAX_SPECIES][128]; // name of each neutral species
 
   struct gkyl_comm **block_comms; // list of block-communicators
 
@@ -45,8 +46,7 @@ struct gkyl_gyrokinetic_multib_app {
   struct gkyl_rect_decomp **decomp; // list of decomps (num_blocks)
 
   struct gkyl_mbcc_sr *mbcc_sync_conf; // Connections for conf-space sync.
-  struct gkyl_mbcc_sr *mbcc_sync_charged; // Connections for charged species phase-space.
-  struct gkyl_mbcc_sr *mbcc_sync_neut; // Connections for neut species phase-space.
+  struct gkyl_mbcc_sr *mbcc_sync_species; // Phase-space connections indexed by species.
 
   double tcurr; // current time
 
@@ -151,11 +151,9 @@ void gyrokinetic_multib_calc_field(
  * @param app Multiblock gyrokinetic app.
  * @param tcurr Time at which boundary data will be used.
  * @param distf Charged states indexed by local block and species, with writable ghosts.
- * @param distf_neut Neutral states indexed by local block and species; NULL if there are none.
  */
 void gyrokinetic_multib_calc_field_and_apply_bc(
-  struct gkyl_gyrokinetic_multib_app *app, double tcurr, struct gkyl_array *distf[],
-  struct gkyl_array *distf_neut[]
+  struct gkyl_gyrokinetic_multib_app *app, double tcurr, struct gkyl_array *distf[]
 );
 
 /**

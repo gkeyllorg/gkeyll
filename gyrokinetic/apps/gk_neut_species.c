@@ -128,9 +128,9 @@ gk_neut_species_rhs_dynamic(
   uint64_t methods, double dt, struct gkyl_array *cflrate
 )
 {
-  int idx = gkns - app->neut_species;
-  gkyl_array_clear(args->fout_neut[idx], 0.0);
-  gk_stepped_moms_clear(&gkns->step_moms, args->smom_out_neut[idx], 0.0);
+  int idx = gkns - app->species;
+  gkyl_array_clear(args->fout[idx], 0.0);
+  gk_stepped_moms_clear(&gkns->step_moms, args->smom_out[idx], 0.0);
   for (int i = 0; i < gkns->num_rhs_ops; ++i) {
     gk_rhs_operator_advance(app, gkns->rhs_ops[i], args, methods, dt, cflrate);
   }
@@ -249,8 +249,8 @@ gk_neut_species_rhs_static(
   uint64_t methods, double dt, struct gkyl_array *cflrate
 )
 {
-  int idx = gkns - app->neut_species;
-  gk_stepped_moms_clear(&gkns->step_moms, args->smom_out_neut[idx], 0.0);
+  int idx = gkns - app->species;
+  gk_stepped_moms_clear(&gkns->step_moms, args->smom_out[idx], 0.0);
 }
 
 void

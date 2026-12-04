@@ -2810,7 +2810,7 @@ gk_app_run(lua_State *L)
     app, stdout, "Number of write calls for configuration space fields %ld\n", stat.n_diag_io
   );
   // Neutral species counters.
-  if (app->num_neut_species > 0) {
+  if (app->num_species_neut > 0) {
     gkyl_gyrokinetic_app_cout(
       app, stdout, "Number of neutral species CFL reduction calls %ld\n",
       stat.n_neut_species_omega_cfl

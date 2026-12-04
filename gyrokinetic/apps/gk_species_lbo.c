@@ -244,7 +244,8 @@ gklbo_write_mom_enabled(gkyl_gyrokinetic_app *app, struct gk_species *gks, doubl
 {
   // Diagnostics describe the accepted state even for static or moment-only species.
   const struct gkyl_array *fin[GKYL_MAX_SPECIES];
-  for (int i = 0; i < app->num_species; ++i) {
+  for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
+    int i = app->species_idx_char[i_char];
     fin[i] = app->species[i].f;
   }
   gklbo_prepare(app, gks, &gks->lbo, fin);
@@ -501,7 +502,7 @@ gk_species_lbo_cross_init(
       // Set pointers to species we cross-collide with.
       int my_idx_in_other[GKYL_MAX_SPECIES];
       for (int i = 0; i < lbo->num_cross_collisions; ++i) {
-        lbo->collide_with[i] = gk_find_species(app, gks->info.collisions.collide_with[i]);
+        lbo->collide_with[i] = gk_find_species_char(app, gks->info.collisions.collide_with[i]);
         if (!lbo->collide_with[i] ||
             lbo->collide_with[i]->info.collisions.collision_id != lbo->collision_id ||
             lbo->collide_with[i]->info.vdim != gks->info.vdim) {

@@ -352,7 +352,7 @@ struct gk_rad_drag {
   // Methods chosen at runtime:
   void (*moms_func)(
     gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_rad_drag *rad,
-    const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+    const struct gkyl_array *fin[]
   );
   void (*write_drag_func)(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame);
   void (*write_emissivity_func)(
@@ -770,7 +770,7 @@ struct gk_react {
   // Methods chosen at runtime:
   void (*cross_moms_func)(
     gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_react *react,
-    const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+    const struct gkyl_array *fin[]
   );
   void (*write_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_react *gkr, int ridx, double tm,
@@ -779,7 +779,7 @@ struct gk_react {
   // Neutral methods (MF 2025/10/28: to get rid of by unifying species types).
   void (*cross_moms_func_neut)(
     gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_react *react,
-    const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+    const struct gkyl_array *fin[]
   );
   void (*write_func_neut)(
     gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_react *gkr, int ridx, double tm,
@@ -838,7 +838,7 @@ struct gk_scaling {
   // Methods chosen at runtime.
   void (*cross_moms_func)(
     gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_scaling *sca,
-    const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+    const struct gkyl_array *fin[]
   );
   void (*apply_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca,
@@ -851,7 +851,7 @@ struct gk_scaling {
   // Neutral species function pointers (MF 2025/11/03: to be removed when we unify species types).
   void (*cross_moms_func_neut)(
     gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_scaling *sca,
-    const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+    const struct gkyl_array *fin[]
   );
   void (*apply_func_neut)(
     gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_scaling *sca,
@@ -1762,15 +1762,16 @@ struct gkyl_gyrokinetic_app {
 
   struct gk_eirene *eirene; // EIRENE coupling object.
 
-  int num_species; // Number of charged species.
-  struct gk_species *species; // Data for each charged species.
+  int num_species; // Total number of species.
+  struct gk_species *species; // Owning collection of charged and neutral species.
+  int num_species_char, num_species_neut; // Sizes of the model-specific subsets.
+  int species_idx_char[GKYL_MAX_SPECIES]; // Charged indices into species.
+  int species_idx_neut[GKYL_MAX_SPECIES]; // Neutral indices into species.
 
   int num_scale_before_field, num_scale_after_field; // Lengths of the substep scaling lists.
   int scale_before_field[GKYL_MAX_SPECIES]; // Fixed-fraction species in reference order.
   int scale_after_field[GKYL_MAX_SPECIES]; // Species whose density depends on the field.
 
-  int num_neut_species; // Number of neutral species.
-  struct gk_species *neut_species; // Data for each neutral species.
   bool has_kinetic_neut; // Whether any neutral species is kinetic (set with the geometry).
 
   // Enforce quasineutrality of sum_s delta f_s after enforcing positivity of charged species.
@@ -1889,7 +1890,16 @@ void gyrokinetic_app_write_ts_shift(gkyl_gyrokinetic_app *app);
 struct gk_species *gk_find_species(const gkyl_gyrokinetic_app *app, const char *nm);
 
 /**
- * Return index of species in the order it appears in the input.
+ * Find a charged species by name, returning NULL for a missing or neutral species.
+ *
+ * @param app Gyrokinetic app.
+ * @param nm Species name.
+ * @return Borrowed species pointer, or NULL.
+ */
+struct gk_species *gk_find_species_char(const gkyl_gyrokinetic_app *app, const char *nm);
+
+/**
+ * Return the species index in the unified runtime collection.
  *
  * @param app Top-level app to look into.
  * @param nm Name of species.
@@ -1907,7 +1917,7 @@ int gk_find_species_idx(const gkyl_gyrokinetic_app *app, const char *nm);
 struct gk_species *gk_find_neut_species(const gkyl_gyrokinetic_app *app, const char *nm);
 
 /**
- * Return index of neutral species in the order it appears in the input.
+ * Return the neutral species index in the unified runtime collection.
  *
  * @param app Top-level app to look into.
  * @param nm Name of neutral species.
@@ -2900,11 +2910,10 @@ void gk_species_radiation_init(
  * @param species Pointer to species
  * @param rad Species radiation drag object
  * @param fin Input distribution functions (size num_species)
- * @param fin_neut Input neutral distribution functions (size num_species)
  */
 void gk_species_radiation_moms(
   gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_rad_drag *rad,
-  const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+  const struct gkyl_array *fin[]
 );
 
 /**
@@ -3137,13 +3146,11 @@ void gk_species_react_cross_init(
  * @param app gyrokinetic app object
  * @param species Pointer to species
  * @param react Pointer to react
- * @param f_self Input self distribution function
  * @param fin Input distribution functions (size: num_species)
- * @param fin_neut Input neutral distribution functions (size: num_neut_species)
  */
 void gk_species_react_cross_moms(
   gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_react *react,
-  const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+  const struct gkyl_array *fin[]
 );
 
 /**
@@ -4349,11 +4356,10 @@ void gk_neut_species_react_cross_init(
  * @param gkns Pointer to neutral species.
  * @param react Pointer to react.
  * @param fin Input distribution functions (size: num_species).
- * @param fin_neut Input neutral distribution functions (size: num_neut_species).
  */
 void gk_neut_species_react_cross_moms(
   gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_react *react,
-  const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+  const struct gkyl_array *fin[]
 );
 
 /**
@@ -4434,12 +4440,11 @@ void gk_species_scaling_apply_ic_cross(
  * @param app gyrokinetic app object.
  * @param gks Species object.
  * @param sca Recycle react scale object.
- * @param fin Input distribution for charged species.
- * @param fin_neut Input distribution/moments for neutral species.
+ * @param fin All species states indexed by unified species index.
  */
 void gk_species_scaling_cross_moms(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_scaling *sca,
-  const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+  const struct gkyl_array *fin[]
 );
 
 /**
@@ -4521,12 +4526,11 @@ void gk_neut_species_scaling_apply_ic_cross(
  * @param app gyrokinetic app object.
  * @param gkns Neutral species object.
  * @param sca Recycle react scale object.
- * @param fin Input distribution for charged species.
- * @param fin_neut Input distribution/moments for neutral species.
+ * @param fin All species states indexed by unified species index.
  */
 void gk_neut_species_scaling_cross_moms(
   gkyl_gyrokinetic_app *app, const struct gk_species *gkns, struct gk_scaling *sca,
-  const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+  const struct gkyl_array *fin[]
 );
 
 /**
@@ -5179,13 +5183,9 @@ void gyrokinetic_calc_field(gkyl_gyrokinetic_app *app, double tcurr, const struc
  *
  * @param app Gyrokinetic app.
  * @param tcurr Time for boundary data.
- * @param distf Charged states, with writable ghost storage.
- * @param distf_neut Neutral states, with writable ghost storage; NULL if there are none.
+ * @param distf Species states, with writable ghost storage.
  */
-void gyrokinetic_apply_bc(
-  gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_array *distf[],
-  struct gkyl_array *distf_neut[]
-);
+void gyrokinetic_apply_bc(gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_array *distf[]);
 
 /**
  * Compute the app-owned gyrokinetic field via elliptic/field equations,
@@ -5195,12 +5195,10 @@ void gyrokinetic_apply_bc(
  *
  * @param app Gyrokinetic app.
  * @param tcurr Time at which boundary data will be used.
- * @param distf Charged states, with writable ghost storage.
- * @param distf_neut Neutral states, with writable ghost storage; NULL if there are none.
+ * @param distf Species states, with writable ghost storage.
  */
 void gyrokinetic_calc_field_and_apply_bc(
-  gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_array *distf[],
-  struct gkyl_array *distf_neut[]
+  gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_array *distf[]
 );
 
 /**

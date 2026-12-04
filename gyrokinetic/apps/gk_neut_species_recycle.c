@@ -353,8 +353,11 @@ gk_neut_species_recycle_cross_init(
   }
 
   for (int i = 0; i < recyc->num_species; ++i) {
-    recyc->impact_species[i] = gk_find_species(app, recyc->params->in_species[i]);
+    recyc->impact_species[i] = gk_find_species_char(app, recyc->params->in_species[i]);
     struct gk_species *gks = recyc->impact_species[i];
+    if (!gks) {
+      gkyl_exit("Recycling requires a charged impacting species.");
+    }
 
     int e = recyc->edge == GKYL_LOWER_EDGE ? 0 : 1;
 

@@ -31,7 +31,7 @@ gk_species_scaling_set_density_kinetic(
 static void
 gk_species_scaling_cross_moms_disabled(
   gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_scaling *sca,
-  const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+  const struct gkyl_array *fin[]
 )
 {
   // Do nothing.
@@ -192,14 +192,10 @@ gk_species_scaling_write_enabled(
   struct timespec wst = gkyl_wall_clock();
   //  // Compute reaction rate
   //  const struct gkyl_array *fin[app->num_species];
-  //  const struct gkyl_array *fin_neut[app->num_species];
   //  for (int i=0; i<app->num_species; ++i) {
   //    fin[i] = app->species[i].f;
   //  }
-  //  for (int i=0; i<app->num_species; ++i) {
-  //    fin_neut[i] = app->species[i].f;
-  //  }
-  //  gk_species_scaling_cross_moms(app, gks, gkr, fin, fin_neut);
+  //  gk_species_scaling_cross_moms(app, gks, gkr, fin);
   app->stat.species_diag_calc_tm += gkyl_time_diff_now_sec(wst);
 
   struct timespec wtm = gkyl_wall_clock();
@@ -293,7 +289,11 @@ gk_species_scaling_cross_init(
     struct gkyl_gyrokinetic_scaling_inp *sca_inp = &gks->info.scaling;
 
     // Fetch index of species for indexing arrays.
-    sca->ref_species_idx = gk_find_species_idx(app, sca_inp->ref_species_name);
+    struct gk_species *ref = gk_find_species_char(app, sca_inp->ref_species_name);
+    if (!ref) {
+      gkyl_exit("Fixed-fraction scaling requires a charged reference species.");
+    }
+    sca->ref_species_idx = ref - app->species;
   }
 }
 
@@ -309,10 +309,10 @@ gk_species_scaling_apply_ic_cross(
 void
 gk_species_scaling_cross_moms(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_scaling *sca,
-  const struct gkyl_array *fin[], const struct gkyl_array *fin_neut[]
+  const struct gkyl_array *fin[]
 )
 {
-  sca->cross_moms_func(app, gks, sca, fin, fin_neut);
+  sca->cross_moms_func(app, gks, sca, fin);
 }
 
 void

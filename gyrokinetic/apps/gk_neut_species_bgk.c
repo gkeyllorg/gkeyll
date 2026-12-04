@@ -124,15 +124,15 @@ gk_neut_species_bgk_rhs(
 )
 {
   int idx = op->species_idx;
-  struct gk_species *gkns = &app->neut_species[idx];
+  struct gk_species *gkns = &app->species[idx];
   struct gk_bgk_collisions *bgk = op->ctx;
 
   struct timespec wst = gkyl_wall_clock();
 
   // Apply BGK collisions.
   gkyl_bgk_collisions_advance(
-    bgk->up_bgk, &app->local, &gkns->local, bgk->nu_sum, bgk->nu_fmax, args->fin_neut[idx],
-    bgk->implicit_step, dt, args->fout_neut[idx], cflrate
+    bgk->up_bgk, &app->local, &gkns->local, bgk->nu_sum, bgk->nu_fmax, args->fin[idx],
+    bgk->implicit_step, dt, args->fout[idx], cflrate
   );
 
   app->stat.species_coll_tm += gkyl_time_diff_now_sec(wst);
@@ -211,7 +211,7 @@ gk_neut_species_bgk_init(
   }
 
   gk_rhs_operator_init(
-    &bgk->rhs_op, bgk, gkns - app->neut_species, gkns->info.name, "gk_neut_species_bgk",
+    &bgk->rhs_op, bgk, gkns - app->species, gkns->info.name, "gk_neut_species_bgk",
     bgk->collision_id == GKYL_BGK_COLLISIONS, gkns->info.collisions.time_stepping_type,
     GK_RHS_EVAL_RATE | GK_RHS_EVAL_RATE_EFFECTIVE,
     gkns->is_fluid || gkns->info.collisions.not_in_dfdt ? NULL : gk_neut_species_bgk_rhs
@@ -259,7 +259,7 @@ gk_neut_species_bgk_cross_init(
       gkyl_exit("Neutral BGK cross collisions require prescribed cross_nu for both partners.");
     }
     bgk->collide_with_neut[i] = other;
-    bgk->collide_with_idx[i] = other - app->neut_species;
+    bgk->collide_with_idx[i] = other - app->species;
     bgk->other_m[i] = other->info.mass;
     bgk->other_prim_moms[i] = other->lte.moms.marr;
   }
