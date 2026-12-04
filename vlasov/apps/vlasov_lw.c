@@ -121,6 +121,10 @@ static const struct gkyl_str_int_pair radiation_type[] = {
   {0, 0}
 };
 
+// Kind of the species of a side of an entry of the collision rates -> enum map.
+static const struct gkyl_str_int_pair coll_side_type[] =
+  {{"Charged", GKYL_VLASOV_COLL_SIDE_CHARGED}, {"Neutral", GKYL_VLASOV_COLL_SIDE_NEUTRAL}, {0, 0}};
+
 void
 gkyl_register_poisson_bc_types(lua_State *L)
 {
@@ -173,6 +177,73 @@ void
 gkyl_register_vlasov_iso_euler_rp_types(lua_State *L)
 {
   register_types(L, iso_euler_rp_type, "IsoEulerRP");
+}
+
+void
+gkyl_register_vlasov_coll_side_types(lua_State *L)
+{
+  register_types(L, coll_side_type, "CollSide");
+}
+
+// A rate coefficient given as a Lua function k(T, pair), with pair.mass and pair.charge the
+// masses and the charges of the two species (1: a species of the first side of the entry).
+struct vm_coll_rate_lw_ctx {
+  lua_State *L; // Lua state.
+  int func_ref; // Lua registry reference to the function.
+};
+
+static double
+vm_coll_rate_lw_cb(double temp, const struct gkyl_vlasov_coll_pair *pair, void *ctx)
+{
+  struct vm_coll_rate_lw_ctx *fr = ctx;
+  lua_State *L = fr->L;
+  lua_rawgeti(L, LUA_REGISTRYINDEX, fr->func_ref);
+  lua_pushnumber(L, temp);
+  lua_createtable(L, 0, 2);
+  const char *key[2] = {"mass", "charge"};
+  const double *val[2] = {pair->mass, pair->charge};
+  for (int k = 0; k < 2; ++k) {
+    lua_createtable(L, 2, 0);
+    for (int i = 0; i < 2; ++i) {
+      lua_pushnumber(L, val[k][i]);
+      lua_rawseti(L, -2, i + 1);
+    }
+    lua_setfield(L, -2, key[k]);
+  }
+  if (lua_pcall(L, 2, 1, 0)) {
+    const char *ret = lua_tostring(L, -1);
+    luaL_error(L, "*** collisionRates rate function ERROR: %s\n", ret);
+  }
+  double coef = lua_tonumber(L, -1);
+  lua_pop(L, 1);
+  return coef;
+}
+
+// Read a side of an entry of the collision rates from the value on top of the stack: the name
+// of a species, a table of names, or a kind (G0.CollSide.Charged, G0.CollSide.Neutral).
+static void
+vm_coll_rate_lw_side(lua_State *L, struct gkyl_vlasov_coll_side *side)
+{
+  *side = (struct gkyl_vlasov_coll_side){.kind = GKYL_VLASOV_COLL_SIDE_NAMED};
+  if (lua_type(L, -1) == LUA_TNUMBER) {
+    side->kind = lua_tointeger(L, -1);
+  } else if (lua_type(L, -1) == LUA_TSTRING) {
+    side->num_species = 1;
+    strcpy(side->species[0], lua_tostring(L, -1));
+  } else if (lua_istable(L, -1)) {
+    int num_names = glua_objlen(L);
+    if (num_names > GKYL_MAX_SPECIES) {
+      luaL_error(L, "collisionRates: a side of an entry names too many species.");
+    }
+    side->num_species = num_names;
+    for (int k = 0; k < num_names; ++k) {
+      strcpy(side->species[k], glua_tbl_iget_string(L, k + 1, ""));
+    }
+  } else {
+    luaL_error(
+      L, "collisionRates: a side of an entry is a species name, a table of names or a G0.CollSide."
+    );
+  }
 }
 
 // Magic IDs for use in distinguishing various species and field types.
@@ -1780,6 +1851,7 @@ vlasov_fluid_species_lw_new(lua_State *L)
 
   // Slope limiter factor and relative floor of the vertex positivity limiter (0: defaults).
   vm_fluid_species.limit_fluid = glua_tbl_get_bool(L, "limitFluid", false);
+  vm_fluid_species.is_static = !glua_tbl_get_bool(L, "evolve", true);
   vm_fluid_species.limiter_fac = glua_tbl_get_number(L, "limiterFac", 0.0);
   vm_fluid_species.positivity_eps = glua_tbl_get_number(L, "positivityEps", 0.0);
 
@@ -1830,6 +1902,7 @@ vlasov_fluid_species_lw_new(lua_State *L)
   {
     struct gkyl_vlasov_collisions *coll = &vm_fluid_species.collisions;
     coll->nu_frac = glua_tbl_get_number(L, "nuFrac", 1.0);
+    coll->write_coll_diagnostics = glua_tbl_get_bool(L, "writeDiagnostics", false);
     // Parameters used to compute Coulomb logarithm.
     coll->den_ref = glua_tbl_get_number(L, "n0", 1.0);
     coll->temp_ref = glua_tbl_get_number(L, "T0", 1.0);
@@ -2085,6 +2158,7 @@ struct vlasov_pkpm_species_lw {
   struct lua_func_ctx cross_nu_func_ref
     [GKYL_MAX_SPECIES]; // Lua registry references to cross-collision frequency functions.
   bool is_implicit; // BGK: backward Euler instead of the explicit update?
+  bool write_coll_diagnostics; // Write the gains from the partners of the exchange?
 
   bool has_source_bgk; // Is there a temperature source?
   bool source_bgk_is_implicit; // Temperature source: backward Euler instead of the explicit update?
@@ -2140,6 +2214,7 @@ vlasov_pkpm_species_lw_new(lua_State *L)
   double nu_frac = 1.0, den_ref = 0.0, temp_ref = 0.0, hbar = 0.0, eps0 = 0.0;
 
   bool is_implicit = false;
+  bool write_coll_diagnostics = false;
 
   // Temperature source nu_Q (f_M(n, u, T_Q) - f): the rate nu_Q and the temperature T_Q.
   bool has_source_bgk = false, source_bgk_is_implicit = false;
@@ -2268,6 +2343,7 @@ vlasov_pkpm_species_lw_new(lua_State *L)
     {
       collision_id = glua_tbl_get_integer(L, "collisionID", 0);
       is_implicit = glua_tbl_get_bool(L, "useImplicitCollisionScheme", false);
+      write_coll_diagnostics = glua_tbl_get_bool(L, "writeDiagnostics", false);
       nu_frac = glua_tbl_get_number(L, "nuFrac", 1.0);
       // Parameters used to compute Coulomb logarithm.
       den_ref = glua_tbl_get_number(L, "n0", 1.0);
@@ -2465,6 +2541,7 @@ vlasov_pkpm_species_lw_new(lua_State *L)
   pkpm_s_lw->evolve_applied_acceleration = evolve_applied_acceleration;
 
   pkpm_s_lw->collision_id = collision_id;
+  pkpm_s_lw->write_coll_diagnostics = write_coll_diagnostics;
 
   pkpm_s_lw->has_self_nu_func = has_self_nu_func;
   pkpm_s_lw->self_nu_func_ref =
@@ -4270,6 +4347,7 @@ vm_app_new(lua_State *L)
       }
     }
     sp->kinetic.collisions.is_implicit = ps->is_implicit;
+    sp->kinetic.collisions.write_coll_diagnostics = ps->write_coll_diagnostics;
     sp->kinetic.collisions.nu_frac = ps->nu_frac;
     sp->kinetic.collisions.den_ref = ps->den_ref;
     sp->kinetic.collisions.temp_ref = ps->temp_ref;
@@ -4316,6 +4394,64 @@ vm_app_new(lua_State *L)
 
   // Set field input. The field's fieldID selects the solver (Maxwell by default).
   vm.coll_exchange_iters = glua_tbl_get_integer(L, "collExchangeIters", 1);
+
+  // Collision rates of pairs of species (see struct gkyl_vlasov_coll_rate): a list of entries
+  //   { between = { side, side }, rate = function (T, pair) ... end, tempRange = { T1, T2 },
+  //     numTemp = 256 }   or   { between = ..., rateTable = { k, ... }, tempRange = { T1, T2 } },
+  // each side the name of a species, a table of names, or G0.CollSide.Charged / Neutral. The
+  // functions and the tables are read while the app is created.
+  struct vm_coll_rate_lw_ctx coll_rate_ctx[GKYL_VLASOV_MAX_COLL_RATES];
+  double *coll_rate_table[GKYL_VLASOV_MAX_COLL_RATES] = {0};
+  with_lua_tbl_tbl(L, "collisionRates")
+  {
+    int num_rates = glua_objlen(L);
+    if (num_rates > GKYL_VLASOV_MAX_COLL_RATES) {
+      return luaL_error(L, "collisionRates has too many entries.");
+    }
+    vm.num_coll_rates = num_rates;
+    for (int e = 0; e < num_rates; ++e) {
+      struct gkyl_vlasov_coll_rate *rate = &vm.coll_rates[e];
+      if (!glua_tbl_iget_tbl(L, e + 1)) {
+        return luaL_error(L, "collisionRates: every entry is a table.");
+      }
+      bool has_between = false;
+      with_lua_tbl_tbl(L, "between")
+      {
+        has_between = glua_objlen(L) == 2;
+        for (int d = 0; has_between && d < 2; ++d) {
+          lua_rawgeti(L, -1, d + 1);
+          vm_coll_rate_lw_side(L, &rate->side[d]);
+          lua_pop(L, 1);
+        }
+      }
+      if (!has_between) {
+        return luaL_error(L, "collisionRates: an entry needs between = { side, side }.");
+      }
+      struct gkyl_vlasov_coll_rate_law *law = &rate->momentum;
+      law->num_temp = glua_tbl_get_integer(L, "numTemp", 0);
+      with_lua_tbl_tbl(L, "tempRange")
+      {
+        law->temp_lower = glua_tbl_iget_number(L, 1, 0.0);
+        law->temp_upper = glua_tbl_iget_number(L, 2, 0.0);
+      }
+      if (glua_tbl_get_func(L, "rate")) {
+        coll_rate_ctx[e] =
+          (struct vm_coll_rate_lw_ctx){.L = L, .func_ref = luaL_ref(L, LUA_REGISTRYINDEX)};
+        law->func = vm_coll_rate_lw_cb;
+        law->ctx = &coll_rate_ctx[e];
+      }
+      with_lua_tbl_tbl(L, "rateTable")
+      {
+        law->num_temp = glua_objlen(L);
+        coll_rate_table[e] = gkyl_malloc(sizeof(double[law->num_temp > 0 ? law->num_temp : 1]));
+        for (int i = 0; i < law->num_temp; ++i) {
+          coll_rate_table[e][i] = glua_tbl_iget_number(L, i + 1, 0.0);
+        }
+        law->rate = coll_rate_table[e];
+      }
+      lua_pop(L, 1);
+    }
+  }
   vm.skip_field = glua_tbl_get_bool(L, "skipField", false);
   if (glua_tbl_has_key(L, "isElectrostatic")) {
     return luaL_error(
@@ -4479,6 +4615,14 @@ vm_app_new(lua_State *L)
   }
 
   app_lw->app = gkyl_vlasov_app_new(&vm);
+
+  // The collision rates were read by the app.
+  for (int e = 0; e < vm.num_coll_rates; ++e) {
+    if (vm.coll_rates[e].momentum.func) {
+      luaL_unref(L, LUA_REGISTRYINDEX, coll_rate_ctx[e].func_ref);
+    }
+    gkyl_free(coll_rate_table[e]);
+  }
 
   gkyl_comm_release(comm);
 
@@ -5438,6 +5582,7 @@ gkyl_vlasov_lw_openlibs(lua_State *L)
   gkyl_register_vlasov_source_types(L);
   gkyl_register_vlasov_radiation_types(L);
   gkyl_register_vlasov_iso_euler_rp_types(L);
+  gkyl_register_vlasov_coll_side_types(L);
 
   eqn_openlibs(L);
   emission_openlibs(L);

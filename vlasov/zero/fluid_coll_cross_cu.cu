@@ -92,6 +92,47 @@ gkyl_fluid_coll_cross_advance_at_cu(
   );
 }
 
+// One thread per configuration cell.
+__global__ static void
+gkyl_fluid_coll_cross_transfer_cu_kernel(
+  const struct gkyl_fluid_coll_cross *up, struct gkyl_range conf_range, double dt,
+  const struct gkyl_array *jacob, struct fluid_coll_cross_fluid_list list_prim,
+  struct fluid_coll_cross_fluid_list list_transfer
+)
+{
+  int idx[GKYL_MAX_DIM];
+  const double *prim_d[GKYL_MAX_SPECIES];
+  double *transfer_d[GKYL_MAX_SPECIES];
+  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < conf_range.volume;
+       linc += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&conf_range, linc, idx);
+    long loc = gkyl_range_idx(&conf_range, idx);
+    const double *jacob_d = (const double *)gkyl_array_cfetch(jacob, loc);
+    for (int s = 0; s < up->num_species; ++s) {
+      prim_d[s] = (const double *)gkyl_array_cfetch(list_prim.fluid[s], loc);
+      transfer_d[s] = (double *)gkyl_array_fetch(list_transfer.fluid[s], loc);
+    }
+    fluid_coll_cross_transfer_cell(up, dt, jacob_d[0], prim_d, transfer_d, loc);
+  }
+}
+
+void
+gkyl_fluid_coll_cross_transfer_cu(
+  const struct gkyl_fluid_coll_cross *up, const struct gkyl_range *conf_range, double dt,
+  const struct gkyl_array *jacob, const struct gkyl_array *const prim[],
+  struct gkyl_array *const transfer[]
+)
+{
+  struct fluid_coll_cross_fluid_list list_prim = {}, list_transfer = {};
+  for (int s = 0; s < up->num_species; ++s) {
+    list_prim.fluid[s] = prim[s]->on_dev;
+    list_transfer.fluid[s] = transfer[s]->on_dev;
+  }
+  gkyl_fluid_coll_cross_transfer_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
+    up->on_dev, *conf_range, dt, jacob->on_dev, list_prim, list_transfer
+  );
+}
+
 // The methods of the species and of the pairs, on the device.
 __global__ static void
 fluid_coll_cross_set_cu_dev_ptrs(struct gkyl_fluid_coll_cross *up, int cdim)

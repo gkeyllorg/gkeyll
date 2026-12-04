@@ -838,8 +838,8 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
 
   // determine collision type to use in PKPM update
   s->kinetic->pkpm.collision_id = s->kinetic->info.collisions.collision_id;
-  // not available: collision diagnostics and BGK relaxation to a fixed temperature (source_bgk)
-  assert(!s->kinetic->info.collisions.write_coll_diagnostics);
+  // not available: BGK relaxation to a fixed temperature (source_bgk); the collision diagnostics
+  // are those of the exchange with the partners (vm_coll_exchange.c)
   assert(!s->kinetic->info.collisions.fixed_temp_relax);
   if (s->kinetic->pkpm.collision_id == GKYL_BGK_COLLISIONS) {
     vm_pkpm_species_bgk_init(app, s, &s->kinetic->pkpm.bgk);

@@ -20,6 +20,14 @@ vm_fluid_em_coupling_supported(const struct vlasov_species *sp)
                                             sp->fluid->info.equation->type == GKYL_EQN_SR_EULER);
 }
 
+bool
+vm_fluid_em_coupling_advanced(const struct vlasov_species *sp)
+{
+  // A static fluid species carries a momentum the coupling does not change.
+  return vm_fluid_em_coupling_supported(sp) &&
+         !(sp->type == GKYL_SPECIES_FLUID && sp->fluid->info.is_static);
+}
+
 static double
 fluid_em_coupling_dt_none(struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em)
 {
@@ -325,9 +333,12 @@ fluid_em_coupling_update_maxwell(
     // Leapfrog in the kinetic currents: each kinetic species deposits -q/eps0 M1 of its
     // distribution at the start of the step on the E rows, as it does on the stage right-hand
     // side of an explicit update; the transport step then moves it with the E of this step.
+    // A static fluid species deposits the current of its fixed state the same way.
     for (int i = 0; i < fl_em->num_kinetic; ++i) {
       struct vlasov_species *sp = fl_em->kinetic[i];
-      vlasov_species_accumulate_field_coupling(app, sp, sp->kinetic->f, 0, fl_em->curl_rhs);
+      vlasov_species_accumulate_field_coupling(
+        app, sp, sp->kinetic ? sp->kinetic->f : 0, sp->fluid ? sp->fluid->fluid : 0, fl_em->curl_rhs
+      );
     }
     // the physical current of the solve
     const struct gkyl_array *curl_rhs = fl_em->curl_rhs;
@@ -382,9 +393,11 @@ fluid_em_coupling_update_poisson(
   fluid_em_coupling_restore_fluids(app, fl_em);
 }
 
-// Gather the species whose fluid aspect carries a momentum (fluid and PKPM species) and the
-// kinetic species in declaration order, whether each fluid state carries an energy, and the
-// equation object of each special relativistic Euler fluid (NULL for the others).
+// Gather the species whose fluid aspect carries a momentum the coupling advances (evolving fluid
+// species and PKPM species) and the species whose current is a known one (kinetic species and
+// static fluid species that carry a momentum) in declaration order, whether each fluid state
+// carries an energy, and the equation object of each special relativistic Euler fluid (NULL for
+// the others).
 static void
 fluid_em_coupling_gather(
   struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em,
@@ -395,7 +408,7 @@ fluid_em_coupling_gather(
   fl_em->num_kinetic = 0;
   for (int i = 0; i < app->num_species; ++i) {
     struct vlasov_species *sp = &app->species[i];
-    if (vm_fluid_em_coupling_supported(sp)) {
+    if (vm_fluid_em_coupling_advanced(sp)) {
       fl_em->species[fl_em->num_fluid] = sp;
       fl_em->qbym[fl_em->num_fluid] = sp->charge / sp->mass;
       bool is_sr = sp->type == GKYL_SPECIES_FLUID && sp->fluid->eqn_type == GKYL_EQN_SR_EULER;
@@ -404,7 +417,8 @@ fluid_em_coupling_gather(
       sr_eqn[fl_em->num_fluid] = is_sr ? sp->fluid->equation : 0;
       fl_em->num_fluid += 1;
     }
-    if (sp->type == GKYL_SPECIES_VLASOV) {
+    if (sp->type == GKYL_SPECIES_VLASOV ||
+        (vm_fluid_em_coupling_supported(sp) && !vm_fluid_em_coupling_advanced(sp))) {
       fl_em->kinetic[fl_em->num_kinetic] = sp;
       fl_em->num_kinetic += 1;
     }
@@ -479,7 +493,7 @@ fluid_em_coupling_init_poisson(
       rl->idx[rl->num] = i;
       rl->weight[rl->num] = rate_sq;
       rl->num += 1;
-    } else if (vm_fluid_em_coupling_supported(sp)) {
+    } else if (vm_fluid_em_coupling_advanced(sp)) {
       rl->idx[rl->num] = i;
       rl->weight[rl->num] = rate_sq / sp->mass; // per unit mass density
       rl->num += 1;

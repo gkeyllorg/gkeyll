@@ -420,7 +420,10 @@ vlasov_fluid_species_init(
   // Field coupling of the stage: the current of a momentum-carrying (Euler or
   // isothermal Euler) fluid when the Maxwell field is coupled explicitly, its density as a source
   // of the Poisson field; nothing otherwise.
-  bool has_explicit_current = app->use_explicit_sources && app->field->field_id == GKYL_FIELD_E_B &&
+  // A static fluid always deposits the current of its fixed state: in the stages, or (when its
+  // method is called by the source step of the implicit coupling) as a known current.
+  bool has_explicit_current = (app->use_explicit_sources || inp->fluid.is_static) &&
+                              app->field->field_id == GKYL_FIELD_E_B &&
                               vm_fluid_em_coupling_supported(sp);
   bool has_poisson_source = app->field->field_id == GKYL_FIELD_PHI &&
                             vm_fluid_em_coupling_supported(sp);
@@ -872,6 +875,13 @@ vlasov_species_from_file(gkyl_vlasov_app *app, struct vlasov_species *sp, const 
     rstat = vm_fluid_species_from_file(app, sp->fluid, fname);
   }
   return rstat;
+}
+
+bool
+vlasov_species_is_static(const struct vlasov_species *sp)
+{
+  return (sp->kinetic && sp->kinetic->info.is_static) ||
+         (sp->type == GKYL_SPECIES_FLUID && sp->fluid->info.is_static);
 }
 
 void

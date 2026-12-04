@@ -1329,6 +1329,134 @@ vm_fluid_species_rhs_source_disabled(
 {
 }
 
+// Write the integrated fluid quantities gathered since the last write.
+static void
+vm_fluid_species_write_integrated_mom_enabled(gkyl_vlasov_app *app, struct vm_fluid_species *f)
+{
+  int rank;
+  gkyl_comm_get_rank(app->comm, &rank);
+  if (rank == 0) {
+    // write out integrated diagnostic moments
+    const char *fmt = "%s-%s-%s.gkyl";
+    int sz = gkyl_calc_strlen(fmt, app->name, f->name, "imom");
+    char fileNm[sz + 1]; // ensures no buffer overflow
+    snprintf(fileNm, sizeof fileNm, fmt, app->name, f->name, "imom");
+
+    if (f->is_first_integ_write_call) {
+      gkyl_dynvec_write(f->integ_diag, fileNm);
+      f->is_first_integ_write_call = false;
+    } else {
+      gkyl_dynvec_awrite(f->integ_diag, fileNm);
+    }
+  }
+  gkyl_dynvec_clear(f->integ_diag);
+}
+
+// Methods of a static fluid species, assigned in vm_fluid_species_init: its state is the
+// projection of its initial condition and nothing changes it.
+static void
+vm_fluid_species_apply_ic_static(
+  gkyl_vlasov_app *app, struct vm_fluid_species *fluid_species, double t0
+)
+{
+  vm_fluid_species_project_state(
+    app, fluid_species, fluid_species->info.init, fluid_species->info.ctx, t0
+  );
+}
+
+static double
+vm_fluid_species_rhs_static(
+  gkyl_vlasov_app *app, struct vm_fluid_species *fluid_species, const struct gkyl_array *fluid,
+  const struct gkyl_array *em, struct gkyl_array *rhs
+)
+{
+  double dt_out = DBL_MAX;
+  return dt_out;
+}
+
+static void
+vm_fluid_species_step_f_static(struct gkyl_array *out, double dt, const struct gkyl_array *inp)
+{
+  // do nothing
+}
+
+static void
+vm_fluid_species_combine_static(
+  struct gkyl_array *out, double c1, const struct gkyl_array *arr1, double c2,
+  const struct gkyl_array *arr2, const struct gkyl_range *rng
+)
+{
+  // do nothing
+}
+
+static void
+vm_fluid_species_copy_range_static(
+  struct gkyl_array *out, const struct gkyl_array *inp, const struct gkyl_range *range
+)
+{
+  // do nothing
+}
+
+static void
+vm_fluid_species_apply_bc_static(
+  gkyl_vlasov_app *app, const struct vm_fluid_species *fluid_species, struct gkyl_array *f
+)
+{
+  // do nothing
+}
+
+static void
+vm_fluid_species_calc_integrated_mom_static(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm
+)
+{
+  // do nothing
+}
+
+static void
+vm_fluid_species_write_static(gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm, int frame)
+{
+  // The state does not change: it is in the file of frame 0.
+}
+
+static void
+vm_fluid_species_write_integrated_mom_static(gkyl_vlasov_app *app, struct vm_fluid_species *f)
+{
+  // do nothing
+}
+
+// Set the methods of a static fluid species, over those of its equation and of an evolving one.
+// It has the state alone: the right-hand side, the limiters, the boundary conditions and the
+// integrated diagnostics are empty, and nothing may add to it.
+static void
+vm_fluid_species_init_static(struct gkyl_vlasov_app *app, struct vm_fluid_species *f)
+{
+  if (f->source_id || f->tsrc.is_on) {
+    gkyl_exit("vm_fluid_species: a static species cannot have a source.");
+  }
+  if (f->bg.is_held) {
+    gkyl_exit("vm_fluid_species: a held background needs an evolving species.");
+  }
+  if (f->has_wall_flux) {
+    // cost to lift: the wall flux of the fixed state, computed once with the initial condition
+    // (it is formed from the face fluxes of the solver, which a static species never runs).
+    gkyl_exit(
+      "vm_fluid_species: a static species cannot have absorbing walls (deferred: its fixed wall losses are not computed)."
+    );
+  }
+  f->apply_ic_func = vm_fluid_species_apply_ic_static;
+  f->rhs_func = vm_fluid_species_rhs_static;
+  f->step_f_func = vm_fluid_species_step_f_static;
+  f->combine_func = vm_fluid_species_combine_static;
+  f->copy_func = vm_fluid_species_copy_range_static;
+  f->bc_func = vm_fluid_species_apply_bc_static;
+  f->limiter_func = vm_fluid_species_no_limiter;
+  f->positivity_func = vm_fluid_species_no_positivity;
+  f->calc_integrated_mom_func = vm_fluid_species_calc_integrated_mom_static;
+  f->write_frame_func = vm_fluid_species_write_static;
+  f->write_integrated_mom_func = vm_fluid_species_write_integrated_mom_static;
+}
+
 // The physical state of a state on the identity map: the state itself.
 static const struct gkyl_array *
 vm_fluid_species_physical_identity(
@@ -1505,11 +1633,20 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   f->copy_func = vm_fluid_species_copy_range_enabled;
   f->bc_func = vm_fluid_species_apply_bc_enabled;
   f->from_file_func = vm_fluid_species_from_file_enabled;
+  f->write_frame_func = f->write_func;
+  f->write_integrated_mom_func = vm_fluid_species_write_integrated_mom_enabled;
 
   // allocate fluid arrays
   f->fluid = mkarr(app->use_gpu, f->num_equations * app->basis.num_basis, app->local_ext.volume);
-  f->fluid1 = mkarr(app->use_gpu, f->num_equations * app->basis.num_basis, app->local_ext.volume);
-  f->fluidnew = mkarr(app->use_gpu, f->num_equations * app->basis.num_basis, app->local_ext.volume);
+  if (f->info.is_static) {
+    // When using static species, only need one allocation.
+    f->fluid1 = gkyl_array_acquire(f->fluid);
+    f->fluidnew = gkyl_array_acquire(f->fluid);
+  } else {
+    f->fluid1 = mkarr(app->use_gpu, f->num_equations * app->basis.num_basis, app->local_ext.volume);
+    f->fluidnew =
+      mkarr(app->use_gpu, f->num_equations * app->basis.num_basis, app->local_ext.volume);
+  }
 
   f->fluid_host = f->fluid;
   if (app->use_gpu) {
@@ -1654,6 +1791,12 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     );
   }
   f->has_explicit_force = f->rhs_force_func != vm_fluid_species_rhs_force_none;
+  // A static fluid deposits the current of its fixed state on the Maxwell field (in the stages,
+  // or as a known current of the source step of the implicit coupling).
+  if (f->info.is_static && app->has_field && app->field->field_id == GKYL_FIELD_E_B && !f->mom &&
+      (is_euler || is_sr_euler)) {
+    f->mom = mkarr(app->use_gpu, 3 * app->basis.num_basis, app->local_ext.volume);
+  }
 
   // Temperature source (Euler).
   vm_fluid_species_temp_source_init(app, f, &f->tsrc);
@@ -1745,6 +1888,10 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
       d, GKYL_UPPER_EDGE, bctype, app->basis_on_dev, &app->upper_skin[d], &app->upper_ghost[d],
       f->fluid->ncomp, app->cdim, app->use_gpu
     );
+  }
+
+  if (f->info.is_static) {
+    vm_fluid_species_init_static(app, f);
   }
 }
 
@@ -1911,7 +2058,11 @@ vm_fluid_species_calc_integrated_mom(gkyl_vlasov_app *app, struct vm_fluid_speci
 void
 vm_fluid_species_write(gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm, int frame)
 {
-  f->write_func(app, f, tm, frame);
+  if (frame == 0) {
+    f->write_func(app, f, tm, frame);
+  } else {
+    f->write_frame_func(app, f, tm, frame);
+  }
   if (f->source_id) {
     vm_fluid_species_source_write(app, f, &f->src, tm, frame);
   }
@@ -1927,13 +2078,15 @@ vm_fluid_species_from_file(
 }
 
 // Restart from the file of a frame; the integrated moments then append to
-// their existing file.
+// their existing file. A static species has its state in the file of frame 0 only, and the
+// status then carries that file's frame and time.
 struct gkyl_app_restart_status
 vm_fluid_species_read_from_frame(
   gkyl_vlasov_app *app, struct vm_fluid_species *fluid_species, int frame
 )
 {
-  cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, fluid_species->name, frame);
+  int file_frame = fluid_species->info.is_static ? 0 : frame;
+  cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, fluid_species->name, file_frame);
   struct gkyl_app_restart_status rstat = vm_fluid_species_from_file(app, fluid_species, fileNm.str);
   cstr_drop(&fileNm);
 
@@ -1946,23 +2099,7 @@ vm_fluid_species_read_from_frame(
 void
 vm_fluid_species_write_integrated_mom(gkyl_vlasov_app *app, struct vm_fluid_species *f)
 {
-  int rank;
-  gkyl_comm_get_rank(app->comm, &rank);
-  if (rank == 0) {
-    // write out integrated diagnostic moments
-    const char *fmt = "%s-%s-%s.gkyl";
-    int sz = gkyl_calc_strlen(fmt, app->name, f->name, "imom");
-    char fileNm[sz + 1]; // ensures no buffer overflow
-    snprintf(fileNm, sizeof fileNm, fmt, app->name, f->name, "imom");
-
-    if (f->is_first_integ_write_call) {
-      gkyl_dynvec_write(f->integ_diag, fileNm);
-      f->is_first_integ_write_call = false;
-    } else {
-      gkyl_dynvec_awrite(f->integ_diag, fileNm);
-    }
-  }
-  gkyl_dynvec_clear(f->integ_diag);
+  f->write_integrated_mom_func(app, f);
 }
 
 // Release resources for fluid species.
@@ -2009,6 +2146,8 @@ vm_fluid_species_release(const gkyl_vlasov_app *app, struct vm_fluid_species *f)
 
   if (f->qmem) {
     gkyl_array_release(f->qmem);
+  }
+  if (f->mom) {
     gkyl_array_release(f->mom);
   }
   if (f->em_no_J) {

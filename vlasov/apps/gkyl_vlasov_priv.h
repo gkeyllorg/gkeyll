@@ -159,9 +159,10 @@ struct vm_fluid_em_coupling {
 
   // Kinetic species of a hybrid run: with the Maxwell field their current at the start of a
   // source step is a known current of the step (a leapfrog with the transport step, which moves
-  // them with the E of the source step).
-  int num_kinetic; // number of kinetic species
-  struct vlasov_species *kinetic[GKYL_MAX_SPECIES]; // kinetic species, in declaration order
+  // them with the E of the source step). Static fluid species that carry a momentum are in the
+  // list too: the current of their fixed state is a known one.
+  int num_kinetic; // number of kinetic species and static fluid species
+  struct vlasov_species *kinetic[GKYL_MAX_SPECIES]; // those species, in declaration order
 
   // Step bound of the densities that couple explicitly to the field, omega dt <= cfl_frac with
   // omega^2 the largest over the cells. Maxwell: the charged kinetic species with q^2/(epsilon0 m),
@@ -513,6 +514,16 @@ struct vm_fluid_em_coupling *vm_fluid_em_coupling_new(struct gkyl_vlasov_app *ap
  * @return True if the fluid aspect of the species couples to the EM field
  */
 bool vm_fluid_em_coupling_supported(const struct vlasov_species *sp);
+
+/**
+ * Whether the fluid-EM coupling advances the fluid aspect of a species: one that carries a
+ * momentum (vm_fluid_em_coupling_supported) and is not a static fluid species, whose fixed state
+ * is a source of the field alone. May be called before the aspects are initialized.
+ *
+ * @param sp Species container
+ * @return True if the coupling advances the fluid aspect of the species
+ */
+bool vm_fluid_em_coupling_advanced(const struct vlasov_species *sp);
 
 /**
  * Implicit source step of the fluid-EM coupling (implicit midpoint at the nodes, with the resistive

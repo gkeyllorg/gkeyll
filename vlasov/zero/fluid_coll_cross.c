@@ -18,10 +18,15 @@ fluid_coll_cross_setup(struct gkyl_fluid_coll_cross *up, const struct gkyl_fluid
   up->num_nodes = inp->conf_basis->num_basis;
   up->num_species = inp->num_species;
   up->num_pairs = 0;
+  up->num_evolving = 0;
   for (int s = 0; s < up->num_species; ++s) {
     const struct gkyl_fluid_coll_cross_species *species = &inp->species[s];
     up->mass[s] = species->mass;
     up->is_sr[s] = species->sr_eqn != 0;
+    up->num_eqn_partners[s] = species->is_static ? 0 : species->num_partners;
+    if (!species->is_static) {
+      up->evolving[up->num_evolving++] = s;
+    }
     if (up->is_sr[s]) {
       assert(species->sr_eqn->type == GKYL_EQN_SR_EULER);
       up->eos[s] = container_of(species->sr_eqn, struct wv_sr_euler, eqn)->eos;
@@ -62,6 +67,11 @@ fluid_coll_cross_setup(struct gkyl_fluid_coll_cross *up, const struct gkyl_fluid
   up->all_greene = true;
   for (int p = 0; p < up->num_pairs; ++p) {
     up->all_greene = up->all_greene && up->model[p] == GKYL_FLUID_COLL_CROSS_GREENE;
+  }
+  // The Newton solve closes the totals of all species, which a static species does not conserve:
+  // the linear step alone holds one.
+  for (int s = 0; s < up->num_species; ++s) {
+    assert(up->all_greene || !inp->species[s].is_static);
   }
 }
 
@@ -155,6 +165,34 @@ gkyl_fluid_coll_cross_advance_at(
 }
 
 void
+gkyl_fluid_coll_cross_transfer(
+  const struct gkyl_fluid_coll_cross *up, const struct gkyl_range *conf_range, double dt,
+  const struct gkyl_array *jacob, const struct gkyl_array *const prim[],
+  struct gkyl_array *const transfer[]
+)
+{
+  assert(up->all_greene);
+#ifdef GKYL_HAVE_CUDA
+  if (GKYL_IS_CU_ALLOC(up->flags)) {
+    return gkyl_fluid_coll_cross_transfer_cu(up, conf_range, dt, jacob, prim, transfer);
+  }
+#endif
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(conf_range, iter.idx);
+    const double *jacob_d = gkyl_array_cfetch(jacob, loc);
+    const double *prim_d[GKYL_MAX_SPECIES];
+    double *transfer_d[GKYL_MAX_SPECIES];
+    for (int s = 0; s < up->num_species; ++s) {
+      prim_d[s] = gkyl_array_cfetch(prim[s], loc);
+      transfer_d[s] = gkyl_array_fetch(transfer[s], loc);
+    }
+    fluid_coll_cross_transfer_cell(up, dt, jacob_d[0], prim_d, transfer_d, loc);
+  }
+}
+
+void
 gkyl_fluid_coll_cross_release(struct gkyl_fluid_coll_cross *up)
 {
   for (int s = 0; s < up->num_species; ++s) {
@@ -198,6 +236,16 @@ gkyl_fluid_coll_cross_advance_at_cu(
   const struct gkyl_fluid_coll_cross *up, const struct gkyl_range *conf_range, double dt,
   const struct gkyl_array *jacob, struct gkyl_array *const fluid_rate[],
   struct gkyl_array *const fluid[]
+)
+{
+  assert(false);
+}
+
+void
+gkyl_fluid_coll_cross_transfer_cu(
+  const struct gkyl_fluid_coll_cross *up, const struct gkyl_range *conf_range, double dt,
+  const struct gkyl_array *jacob, const struct gkyl_array *const prim[],
+  struct gkyl_array *const transfer[]
 )
 {
   assert(false);

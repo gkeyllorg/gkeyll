@@ -544,6 +544,10 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
     vlasov_species_init(app, &vm->species[i], &app->species[i]);
   }
   vlasov_check_species_partners(app, vm);
+  // The collision rates of the pairs, read by the species as they set up their partners.
+  app->coll_exchange.num_rates_inp = vm->num_coll_rates;
+  app->coll_exchange.rates_inp = vm->coll_rates;
+  vm_coll_exchange_check_rates(app);
   // Divergence cleaning of the electric field relaxes div(E) to zero, which holds in vacuum
   // only: with a charged species div(E) is its charge density.
   for (int i = 0; app->has_field && i < ntot; ++i) {
@@ -576,6 +580,8 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   }
   app->coll_exchange.num_iters = vm->coll_exchange_iters > 0 ? vm->coll_exchange_iters : 1;
   vm_coll_exchange_init(app);
+  app->coll_exchange.num_rates_inp = 0;
+  app->coll_exchange.rates_inp = 0;
   app->has_coll_stage = app->has_pkpm || app->coll_exchange.num_species > 0 ||
                         app->num_fluid_temp_source_implicit > 0;
 
@@ -609,7 +615,7 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   }
   int num_coupled_fluids = 0;
   for (int i = 0; i < ntot; ++i) {
-    if (vm_fluid_em_coupling_supported(&app->species[i])) {
+    if (vm_fluid_em_coupling_advanced(&app->species[i])) {
       num_coupled_fluids += 1;
     }
   }
@@ -676,7 +682,7 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
           rl->idx[rl->num] = i;
           rl->weight[rl->num] = sp->charge * sp->charge / (app->field->info.epsilon0 * sp->mass);
           rl->num += 1;
-        } else if (vm_fluid_em_coupling_supported(sp)) {
+        } else if (vm_fluid_em_coupling_advanced(sp)) {
           double qbym = sp->charge / sp->mass;
           struct vlasov_rate_list *rl = &app->src_rate_fluid;
           rl->idx[rl->num] = i;
@@ -929,6 +935,7 @@ gkyl_vlasov_app_calc_integrated_mom(gkyl_vlasov_app *app, double tm)
   for (int i = 0; i < app->num_species; ++i) {
     vlasov_species_calc_integrated_mom(app, &app->species[i], tm);
   }
+  vm_coll_exchange_calc_integrated(app, tm);
 }
 
 void
@@ -993,6 +1000,7 @@ gkyl_vlasov_app_write_integrated_mom(gkyl_vlasov_app *app)
   for (int i = 0; i < app->num_species; ++i) {
     vlasov_species_write_integrated_mom(app, &app->species[i]);
   }
+  vm_coll_exchange_write_integrated(app);
 }
 
 void
@@ -1498,7 +1506,7 @@ gkyl_vlasov_app_read_from_frame(gkyl_vlasov_app *app, int frame)
   int num_evolving = 0;
   for (int i = 0; i < app->num_species; i++) {
     struct vlasov_species *sp = &app->species[i];
-    if (sp->kinetic && sp->kinetic->info.is_static) {
+    if (vlasov_species_is_static(sp)) {
       continue;
     }
     rstat = vlasov_species_read_from_frame(app, sp, frame);
@@ -1523,7 +1531,7 @@ gkyl_vlasov_app_read_from_frame(gkyl_vlasov_app *app, int frame)
   double tm_frame = app->tcurr;
   for (int i = 0; i < app->num_species; i++) {
     struct vlasov_species *sp = &app->species[i];
-    if (sp->kinetic && sp->kinetic->info.is_static) {
+    if (vlasov_species_is_static(sp)) {
       struct gkyl_app_restart_status sstat = vlasov_species_read_from_frame(app, sp, frame);
       if (sstat.io_status != GKYL_ARRAY_RIO_SUCCESS) {
         return sstat;
@@ -1545,6 +1553,9 @@ gkyl_vlasov_app_read_from_frame(gkyl_vlasov_app *app, int frame)
   for (int i = 0; i < app->num_species; i++) {
     vlasov_species_restart_bc(app, &app->species[i]);
   }
+
+  // The gains of the collision diagnostics start from zero again and append to their files.
+  vm_coll_exchange_restart(app);
 
   // The frames hold the synchronized state of the staggered operator split.
   struct gkyl_app_restart_status sstat = vlasov_op_split_restart(app, frame);

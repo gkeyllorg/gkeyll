@@ -61,4 +61,11 @@ void gkyl_register_vlasov_radiation_types(lua_State *L);
  */
 void gkyl_register_vlasov_iso_euler_rp_types(lua_State *L);
 
+/**
+ * Add the kinds of species of the collision rates (G0.CollSide) into Lua interpreter.
+ *
+ * @param L Lua state to use.
+ */
+void gkyl_register_vlasov_coll_side_types(lua_State *L);
+
 #endif
