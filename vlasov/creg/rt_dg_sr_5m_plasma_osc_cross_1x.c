@@ -4,7 +4,7 @@
 // the rest-mass energy), and the uniform velocities -/+ 10^-4 c along x; there is no field at
 // t = 0. The current of the counter-streaming species drives an oscillation of E_x at omega_0^2 =
 // 2 omega_p^2/h (omega_p = 1 of one species, h = 4.4), which the Coulomb collisions between the
-// species (gkyl_sr_fluid_coll_cross, one backward-Euler step in each SSP-RK3 stage) damp through
+// species (gkyl_fluid_coll_cross, one backward-Euler step in each SSP-RK3 stage) damp through
 // the friction: the difference of the momenta decays at
 //   nu = 2 kappa n a0 / (h T) = 0.05716,  kappa = nu_frac q^4 ln(Lambda)/(8 pi epsilon_0^2) = 0.13986
 // (nu_frac = 2; ln(Lambda) = 1.7576 at the reference parameters), with a0 = 0.89911 the friction

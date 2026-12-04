@@ -131,13 +131,12 @@ vlasov_fluid_is_euler_3dof(const struct gkyl_vlasov_fluid_species *fluid)
 }
 
 // Collisions of a special relativistic Euler fluid: Coulomb collisions with other such fluids
-// (gkyl_sr_fluid_coll_cross). The rates are those of Maxwell-Juttner distributions in three
-// velocity dimensions, the Synge gas with vdim = 3 or its RC fit (fundamental). Deferred: a
-// Newtonian partner (the two exchanges are separate updaters; a mixed pair needs one updater for
-// both, the planned unification), prescribed frequencies (cross_nu fixes neither the dependence
-// on the temperatures nor that on the drift, which the Coulomb rates carry; it needs a definition
-// first), and the GPU (a device copy of the table of the pair matrix and a device kernel of the
-// node solve).
+// (the Coulomb model of gkyl_fluid_coll_cross). The rates are those of Maxwell-Juttner
+// distributions in three velocity dimensions, the Synge gas with vdim = 3 or its RC fit
+// (fundamental). Deferred: a Newtonian partner (the node solve takes such a pair; it needs the
+// choice of its collision model and of the units of the Newtonian species, c = 1, and tests) and
+// prescribed frequencies (cross_nu fixes neither the dependence on the temperatures nor that on
+// the drift, which the Coulomb rates carry; it needs a relativistic form of the Greene matrix).
 static void
 vlasov_check_sr_fluid_collisions(
   const gkyl_vlasov_app *app, const struct gkyl_vm *vm, const struct gkyl_vlasov_species *inp
@@ -149,11 +148,6 @@ vlasov_check_sr_fluid_collisions(
         (eos == WV_SR_EULER_EOS_SYNGE && gkyl_wv_sr_euler_vdim(eqn) == 3))) {
     gkyl_exit(
       "gkyl_vlasov_app_new: a special relativistic Euler fluid with collisions needs the Synge gas with vdim = 3 or the RC equation of state (the collision rates are those of Maxwell-Juttner distributions in three velocity dimensions)."
-    );
-  }
-  if (app->use_gpu) {
-    gkyl_exit(
-      "gkyl_vlasov_app_new: collisions between special relativistic Euler fluids are not available on the GPU yet."
     );
   }
   const struct gkyl_vlasov_collisions *coll = &inp->fluid.collisions;
@@ -577,9 +571,12 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   }
 
   // The momentum and energy exchange between the species with a fluid aspect that collide.
+  if (vm->coll_exchange_iters < 0) {
+    gkyl_exit("gkyl_vlasov_app_new: coll_exchange_iters must not be negative.");
+  }
+  app->coll_exchange.num_iters = vm->coll_exchange_iters > 0 ? vm->coll_exchange_iters : 1;
   vm_coll_exchange_init(app);
   app->has_coll_stage = app->has_pkpm || app->coll_exchange.num_species > 0 ||
-                        app->coll_exchange.num_sr_species > 0 ||
                         app->num_fluid_temp_source_implicit > 0;
 
   // Fluid-EM coupling: supported for the fluid aspects that carry a momentum (PKPM species;

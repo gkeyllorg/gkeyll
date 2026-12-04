@@ -200,46 +200,6 @@ gkyl_pkpm_coll_cross_floor_cu(
   );
 }
 
-// The fluid states of the species of an exchange step, as one kernel argument.
-struct pkpm_coll_cross_fluid_list {
-  struct gkyl_array *fluid[GKYL_MAX_SPECIES];
-};
-
-__global__ static void
-gkyl_pkpm_coll_cross_advance_cu_kernel(
-  const struct gkyl_pkpm_coll_cross *up, struct gkyl_range conf_range, double dt,
-  const struct gkyl_array *jacob, struct pkpm_coll_cross_fluid_list list
-)
-{
-  int idx[GKYL_MAX_DIM];
-  double *fluid_d[GKYL_MAX_SPECIES];
-  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < conf_range.volume;
-       linc += gridDim.x * blockDim.x) {
-    gkyl_sub_range_inv_idx(&conf_range, linc, idx);
-    long loc = gkyl_range_idx(&conf_range, idx);
-    const double *jacob_d = (const double *)gkyl_array_cfetch(jacob, loc);
-    for (int s = 0; s < up->num_species; ++s) {
-      fluid_d[s] = (double *)gkyl_array_fetch(list.fluid[s], loc);
-    }
-    pkpm_coll_cross_advance_cell(up, dt, jacob_d[0], fluid_d, loc);
-  }
-}
-
-void
-gkyl_pkpm_coll_cross_advance_cu(
-  const struct gkyl_pkpm_coll_cross *up, const struct gkyl_range *conf_range, double dt,
-  const struct gkyl_array *jacob, struct gkyl_array *const fluid[]
-)
-{
-  struct pkpm_coll_cross_fluid_list list = {};
-  for (int s = 0; s < up->num_species; ++s) {
-    list.fluid[s] = fluid[s]->on_dev;
-  }
-  gkyl_pkpm_coll_cross_advance_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
-    up->on_dev, *conf_range, dt, jacob->on_dev, list
-  );
-}
-
 __global__ static void
 pkpm_coll_cross_set_cu_dev_ptrs(struct gkyl_pkpm_coll_cross *up, int cdim)
 {
@@ -257,19 +217,9 @@ gkyl_pkpm_coll_cross_cu_dev_inew(const struct gkyl_pkpm_coll_cross_inp *inp)
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
 
-  // The device copy holds the device pointers of the arrays of the species; the host object
-  // keeps the handles it acquired.
-  struct gkyl_pkpm_coll_cross up_dev = *up;
-  for (int s = 0; s < up->num_species; ++s) {
-    up_dev.species[s].prim = up->species[s].prim->on_dev;
-    up_dev.species[s].temp_ratio = up->species[s].temp_ratio->on_dev;
-    for (int i = 0; i < up->species[s].num_partners; ++i) {
-      up_dev.species[s].coef[i] = up->species[s].coef[i]->on_dev;
-    }
-  }
   struct gkyl_pkpm_coll_cross *up_cu =
     (struct gkyl_pkpm_coll_cross *)gkyl_cu_malloc(sizeof(*up_cu));
-  gkyl_cu_memcpy(up_cu, &up_dev, sizeof(up_dev), GKYL_CU_MEMCPY_H2D);
+  gkyl_cu_memcpy(up_cu, up, sizeof(*up), GKYL_CU_MEMCPY_H2D);
   pkpm_coll_cross_set_cu_dev_ptrs<<<1, 1>>>(up_cu, inp->conf_basis->ndim);
 
   up->on_dev = up_cu;

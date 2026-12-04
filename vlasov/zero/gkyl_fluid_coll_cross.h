@@ -1,0 +1,138 @@
+#pragma once
+
+#include <gkyl_array.h>
+#include <gkyl_basis.h>
+#include <gkyl_range.h>
+#include <gkyl_util.h>
+#include <gkyl_wv_eqn.h>
+
+// Object type
+typedef struct gkyl_fluid_coll_cross gkyl_fluid_coll_cross;
+
+// Collision model of a pair of species.
+enum gkyl_fluid_coll_cross_model {
+  // The exchange of the BGK and LBO collision operators (Greene closure), for a pair of Newtonian
+  // species; its coefficient is the exchange coefficient K = 2 A_s A_r/(A_s + A_r),
+  // A_s = rho_s nu_sr.
+  GKYL_FLUID_COLL_CROSS_GREENE = 0,
+  // Coulomb collisions (the Beliaev-Budker operator) between drifting Maxwell-Juttner
+  // distributions, for a pair of special relativistic species; its coefficient is
+  // kappa = q_s^2 q_r^2 ln(Lambda)/(8 pi eps0^2).
+  GKYL_FLUID_COLL_CROSS_COULOMB
+};
+
+// A species of the exchange. The updater acquires the arrays at its creation and reads or writes
+// their current values in every step; they must live where the updater does.
+struct gkyl_fluid_coll_cross_species {
+  double mass; // Species mass.
+  // SR Euler equation object of a special relativistic species (its equation of state); NULL for
+  // a Newtonian species, whose fluid state [rho, M (3), E] has three degrees of freedom.
+  const struct gkyl_wv_eqn *sr_eqn;
+  // Node values [n, u (3), vtsq] of a Newtonian species before the step (NULL for a special
+  // relativistic species).
+  const struct gkyl_array *prim;
+  struct gkyl_array *temp_ratio; // Output: node values of the temperature before over after.
+  int num_partners; // Number of species it collides with.
+  int partner[GKYL_MAX_SPECIES]; // Positions of its partners in the list of species.
+  enum gkyl_fluid_coll_cross_model model[GKYL_MAX_SPECIES]; // Collision model with each partner.
+  // Node values of the coefficient of the pair with each partner (K or kappa).
+  const struct gkyl_array *coef[GKYL_MAX_SPECIES];
+};
+
+// Input packaged as a struct
+struct gkyl_fluid_coll_cross_inp {
+  const struct gkyl_basis *conf_basis; // Configuration-space basis functions (p=1).
+  int num_species; // Number of species.
+  // The species (num_species of them). Every partner must list the species back, with the same
+  // model; the coefficient of the pair (s, r) must equal that of (r, s).
+  const struct gkyl_fluid_coll_cross_species *species;
+  bool use_gpu; // bool to determine if on GPU.
+};
+
+/**
+ * Create an updater for the momentum and energy exchange between species with a fluid state
+ * (Euler fluids and the fluid aspect of PKPM species, Newtonian with three degrees of freedom or
+ * special relativistic), at the 2^cdim interior Gauss-Legendre nodes of configuration space. With
+ * P = [energy, momentum] the densities of a species and beta = [-W, u]/T its inverse-temperature
+ * four-vector (W = 1 for a Newtonian species), every pair exchanges
+ *
+ *   dP_s/dt = -L_sr (beta_s - beta_r) = -dP_r/dt,
+ *
+ * with L_sr a symmetric positive semi-definite matrix: momentum (friction), heat, and the
+ * frictional heating, as one term that vanishes at a common flow and temperature and never lowers
+ * the total entropy. The matrix is that of the collision model of the pair:
+ *
+ * - GKYL_FLUID_COLL_CROSS_GREENE, Newtonian species: the exchange of the BGK and LBO operators,
+ *     R_s = K (u_r - u_s),  Q_s = u_s . R_s + K [3 (T_r - T_s) + m_r |u_r - u_s|^2]/(m_s + m_r),
+ *   which is the matrix that is diagonal in the frame of the centre of mass of the pair.
+ * - GKYL_FLUID_COLL_CROSS_COULOMB, special relativistic species (c = 1): the exchange of the
+ *   Beliaev-Budker (relativistic Landau) operator between drifting Maxwell-Juttner distributions
+ *   (Synge gas with three velocity dimensions), L = kappa n_s n_r l(Theta_s, Theta_r, U_s, U_r)
+ *   with n the rest-frame number densities, at any temperatures and relative drift. For slow
+ *   drifts of cold species it is the first model with the Spitzer frequencies
+ *   nu_sr = alpha_E (m_s + m_r)/(2 m_s) n_r/(vtsq_s + vtsq_r)^(3/2), for
+ *   kappa = (3/4) sqrt(pi/2) m_s m_r alpha_E.
+ *
+ * @param inp Input parameters defined in gkyl_fluid_coll_cross_inp struct.
+ * @return New updater pointer.
+ */
+struct gkyl_fluid_coll_cross *gkyl_fluid_coll_cross_inew(const struct gkyl_fluid_coll_cross_inp *inp
+);
+
+/**
+ * Backward-Euler step of the exchange of every species with its partners at the nodes. The total
+ * momentum and the total energy of the species are conserved at every node, the densities do not
+ * change, and the temperatures after the step are positive for any dt. The coefficients (and the
+ * node values of the Newtonian species) are read from the arrays of the species of the updater,
+ * and the temperature ratios are written to them.
+ *
+ * If every pair has the Greene closure the step is linear, with the exchange coefficients K_sr of
+ * the state before the step:
+ *
+ *   rho_s (u_s' - u_s) = dt sum_r K_sr (u_r' - u_s')
+ *   (3/2) n_s (T_s' - T_s) = dt sum_r K_sr [3 (T_r' - T_s') + m_r |u_r' - u_s'|^2] / (m_s + m_r)
+ *                            + rho_s |u_s' - u_s|^2 / 2.
+ *
+ * Otherwise (any pair with Coulomb collisions) it is P_s' - P_s = -dt sum_r L_sr (beta_s' -
+ * beta_r'), with the matrices L_sr of the states before the step and beta after it, solved by
+ * Newton's method; it has one solution and the total entropy does not decrease.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param dt Time step.
+ * @param jacob Position-map Jacobian (first component, constant in a cell).
+ * @param fluid Fluid state ([rho, M (3), E], or [D, S (3), tau] of a special relativistic
+ *   species) times the Jacobian of each species, in the order of the creation of the updater (p=1
+ *   expansions), updated in place.
+ */
+void gkyl_fluid_coll_cross_advance(
+  const struct gkyl_fluid_coll_cross *up, const struct gkyl_range *conf_range, double dt,
+  const struct gkyl_array *jacob, struct gkyl_array *const fluid[]
+);
+
+/**
+ * A further iteration of the step of gkyl_fluid_coll_cross_advance, from the same states: the
+ * Newton solve takes its pair matrices at the states fluid_rate (those a previous iteration
+ * predicted) instead of the states before the step. The linear step has no matrices; it reads its
+ * exchange coefficients and node values from the arrays of the species, which the caller updates.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param dt Time step.
+ * @param jacob Position-map Jacobian (first component, constant in a cell).
+ * @param fluid_rate Fluid state times the Jacobian of each species at which the pair matrices are
+ *   evaluated, in the order of the creation of the updater.
+ * @param fluid Fluid state times the Jacobian of each species before the step, updated in place.
+ */
+void gkyl_fluid_coll_cross_advance_at(
+  const struct gkyl_fluid_coll_cross *up, const struct gkyl_range *conf_range, double dt,
+  const struct gkyl_array *jacob, struct gkyl_array *const fluid_rate[],
+  struct gkyl_array *const fluid[]
+);
+
+/**
+ * Delete updater.
+ *
+ * @param up Updater to delete.
+ */
+void gkyl_fluid_coll_cross_release(struct gkyl_fluid_coll_cross *up);

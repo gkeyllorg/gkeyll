@@ -4314,6 +4314,7 @@ vm_app_new(lua_State *L)
   vm.num_species += num_pkpm_species;
 
   // Set field input. The field's fieldID selects the solver (Maxwell by default).
+  vm.coll_exchange_iters = glua_tbl_get_integer(L, "collExchangeIters", 1);
   vm.skip_field = glua_tbl_get_bool(L, "skipField", false);
   if (glua_tbl_has_key(L, "isElectrostatic")) {
     return luaL_error(

@@ -3,7 +3,7 @@
 // density n = 1 and temperature Theta = 0.5 (units of the rest-mass energy); the electrons and the
 // positrons have the four-velocities -/+ 0.01 c along x. The species exchange four-momentum as the
 // Beliaev-Budker (relativistic Landau) collision operator does between drifting Maxwell-Juttner
-// distributions (gkyl_sr_fluid_coll_cross), in one backward-Euler step in each SSP-RK3 stage. For a
+// distributions (gkyl_fluid_coll_cross), in one backward-Euler step in each SSP-RK3 stage. For a
 // drift far below the thermal speed the difference of the momenta decays at the rate
 //   nu = 2 kappa n a0 / (h T) = 1.8421,  kappa = nu_frac q^4 ln(Lambda)/(8 pi epsilon_0^2) = 1.3216
 // (nu_frac = 30; ln(Lambda) = 1.1071 at the reference parameters), with the specific enthalpy

@@ -10,9 +10,6 @@
 #include <gkyl_range.h>
 #include <gkyl_util.h>
 
-// components of the fluid state the exchange changes, [M (3), E]
-#define PKPM_COLL_CROSS_NUM_INCR (PKPM_FLUID_NUM_COMP - PKPM_FLUID_MOM)
-
 // blocks of the moments [M0, M1 (3), M2] and of the primitive moments [u (3), vtsq] of a kinetic
 // species with three velocity dimensions
 #define PKPM_COLL_CROSS_NUM_KIN_MOMS 5
@@ -24,47 +21,9 @@ struct gkyl_pkpm_coll_cross {
   dg_conf_nodal_kern_t conf_to_nodal; // expansion to node values
   dg_conf_nodal_kern_t conf_to_modal; // node values to expansion
 
-  int num_species; // number of species of the exchange step (0 without it)
-  // The species of the exchange step. The arrays are acquired at creation; the device copy of
-  // the updater holds their device pointers.
-  struct gkyl_pkpm_coll_cross_species species[GKYL_MAX_SPECIES];
-
   uint32_t flags;
   struct gkyl_pkpm_coll_cross *on_dev; // pointer to itself or device data
 };
-
-// A = L U in place, without pivoting (for the diagonally dominant matrices of the exchange).
-GKYL_CU_DH static inline void
-pkpm_coll_cross_factor(int num, double mat[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES])
-{
-  for (int k = 0; k < num; ++k) {
-    for (int i = k + 1; i < num; ++i) {
-      mat[i][k] /= mat[k][k];
-      for (int j = k + 1; j < num; ++j) {
-        mat[i][j] -= mat[i][k] * mat[k][j];
-      }
-    }
-  }
-}
-
-// Solve L U x = rhs in place with the factors of pkpm_coll_cross_factor.
-GKYL_CU_DH static inline void
-pkpm_coll_cross_solve(
-  int num, const double mat[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES], double rhs[GKYL_MAX_SPECIES]
-)
-{
-  for (int i = 1; i < num; ++i) {
-    for (int j = 0; j < i; ++j) {
-      rhs[i] -= mat[i][j] * rhs[j];
-    }
-  }
-  for (int i = num - 1; i >= 0; --i) {
-    for (int j = i + 1; j < num; ++j) {
-      rhs[i] -= mat[i][j] * rhs[j];
-    }
-    rhs[i] /= mat[i][i];
-  }
-}
 
 // Node values [n, u (3), vtsq] of one cell from its fluid state (times the Jacobian jacob).
 GKYL_CU_DH static inline void
@@ -184,109 +143,9 @@ pkpm_coll_cross_kinetic_rate_cell(
   }
 }
 
-// Backward-Euler step of the exchange of the species of the updater in the cell at the linear
-// index loc, on the fluid states fluid of that cell (one per species). The updater must be the
-// copy that lives where this runs (the device copy in a kernel).
-GKYL_CU_DH static inline void
-pkpm_coll_cross_advance_cell(
-  const struct gkyl_pkpm_coll_cross *up, double dt, double jacob, double *const fluid[], long loc
-)
-{
-  int num_nodes = up->num_nodes;
-  int num_species = up->num_species;
-  const struct gkyl_pkpm_coll_cross_species *species = up->species;
-
-  // increments of [M (3), E] of every species at the nodes
-  double incr[GKYL_MAX_SPECIES][PKPM_COLL_CROSS_NUM_INCR][PKPM_MAX_CONF_BASIS];
-  for (int q = 0; q < num_nodes; ++q) {
-    double mom_mat[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
-    double temp_mat[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];
-    double dens[GKYL_MAX_SPECIES], rho[GKYL_MAX_SPECIES], temp[GKYL_MAX_SPECIES];
-    double flow[3][GKYL_MAX_SPECIES], flow_new[3][GKYL_MAX_SPECIES];
-
-    // (rho_s + dt sum_r K_sr) u_s' - dt sum_r K_sr u_r' = rho_s u_s, and the same structure
-    // for the temperatures with (3/2) n_s and 3 K_sr / (m_s + m_r)
-    for (int s = 0; s < num_species; ++s) {
-      const double *prim_d = (const double *)gkyl_array_cfetch(species[s].prim, loc);
-      dens[s] = prim_d[q];
-      rho[s] = species[s].mass * dens[s];
-      temp[s] = species[s].mass * prim_d[PKPM_PRIM_VTSQ * num_nodes + q];
-      for (int k = 0; k < 3; ++k) {
-        flow[k][s] = prim_d[(PKPM_PRIM_U + k) * num_nodes + q];
-        flow_new[k][s] = rho[s] * flow[k][s];
-      }
-      for (int r = 0; r < num_species; ++r) {
-        mom_mat[s][r] = 0.0;
-        temp_mat[s][r] = 0.0;
-      }
-      mom_mat[s][s] = rho[s];
-      temp_mat[s][s] = 1.5 * dens[s];
-      for (int i = 0; i < species[s].num_partners; ++i) {
-        int r = species[s].partner[i];
-        const double *coef_d = (const double *)gkyl_array_cfetch(species[s].coef[i], loc);
-        double mom_rate = dt * coef_d[q];
-        double temp_rate = 3.0 * mom_rate / (species[s].mass + species[r].mass);
-        mom_mat[s][s] += mom_rate;
-        mom_mat[s][r] -= mom_rate;
-        temp_mat[s][s] += temp_rate;
-        temp_mat[s][r] -= temp_rate;
-      }
-    }
-    pkpm_coll_cross_factor(num_species, mom_mat);
-    for (int k = 0; k < 3; ++k) {
-      pkpm_coll_cross_solve(num_species, mom_mat, flow_new[k]);
-    }
-
-    // thermal energy: the kinetic energy the step of each species gives up, rho |du|^2 / 2,
-    // and the frictional heating of each pair at the flows after the step
-    double temp_new[GKYL_MAX_SPECIES], kin_incr[GKYL_MAX_SPECIES];
-    for (int s = 0; s < num_species; ++s) {
-      double step_sq = 0.0;
-      kin_incr[s] = 0.0;
-      for (int k = 0; k < 3; ++k) {
-        double step = flow_new[k][s] - flow[k][s];
-        step_sq += step * step;
-        kin_incr[s] += rho[s] * step * (flow[k][s] + 0.5 * step);
-        incr[s][k][q] = jacob * rho[s] * step;
-      }
-      double heat = 0.5 * rho[s] * step_sq;
-      for (int i = 0; i < species[s].num_partners; ++i) {
-        int r = species[s].partner[i];
-        const double *coef_d = (const double *)gkyl_array_cfetch(species[s].coef[i], loc);
-        double du_sq = 0.0;
-        for (int k = 0; k < 3; ++k) {
-          double du = flow_new[k][r] - flow_new[k][s];
-          du_sq += du * du;
-        }
-        heat += dt * coef_d[q] * species[r].mass * du_sq / (species[s].mass + species[r].mass);
-      }
-      temp_new[s] = 1.5 * dens[s] * temp[s] + heat;
-    }
-    pkpm_coll_cross_factor(num_species, temp_mat);
-    pkpm_coll_cross_solve(num_species, temp_mat, temp_new);
-
-    for (int s = 0; s < num_species; ++s) {
-      double *temp_ratio_d = (double *)gkyl_array_fetch(species[s].temp_ratio, loc);
-      incr[s][PKPM_FLUID_ENERGY - PKPM_FLUID_MOM][q] =
-        jacob * (kin_incr[s] + 1.5 * dens[s] * (temp_new[s] - temp[s]));
-      temp_ratio_d[q] = temp[s] / temp_new[s];
-    }
-  }
-
-  for (int s = 0; s < num_species; ++s) {
-    for (int c = 0; c < PKPM_COLL_CROSS_NUM_INCR; ++c) {
-      double incr_modal[PKPM_MAX_CONF_BASIS];
-      up->conf_to_modal(incr[s][c], incr_modal);
-      for (int i = 0; i < num_nodes; ++i) {
-        fluid[s][(PKPM_FLUID_MOM + c) * num_nodes + i] += incr_modal[i];
-      }
-    }
-  }
-}
-
 /**
- * Fill the members of the updater that are the same on the host and on the device: the sizes,
- * the heating factor and the species of the exchange step, whose arrays are acquired.
+ * Fill the members of the updater that are the same on the host and on the device: the sizes
+ * and the heating factor.
  *
  * @param up Updater to fill.
  * @param inp Input parameters.
@@ -400,19 +259,4 @@ void gkyl_pkpm_coll_cross_kinetic_rate_cu(
 void gkyl_pkpm_coll_cross_floor_cu(
   const struct gkyl_pkpm_coll_cross *up, const struct gkyl_range *conf_range,
   struct gkyl_array *nu_kin
-);
-
-/**
- * Device version of gkyl_pkpm_coll_cross_advance: the arrays are on the device.
- *
- * @param up Updater.
- * @param conf_range Configuration-space range.
- * @param dt Time step.
- * @param jacob Position-map Jacobian (first component, constant in a cell).
- * @param fluid Fluid state [rho, M (3), E] times the Jacobian of each species of the updater, in
- *   the order of its creation, updated in place.
- */
-void gkyl_pkpm_coll_cross_advance_cu(
-  const struct gkyl_pkpm_coll_cross *up, const struct gkyl_range *conf_range, double dt,
-  const struct gkyl_array *jacob, struct gkyl_array *const fluid[]
 );

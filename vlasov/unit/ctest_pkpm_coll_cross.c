@@ -1,8 +1,9 @@
 // The cross-species collisions of the PKPM collision operators at the configuration-space nodes:
-// the node values of the fluid state, the exchange coefficient of a pair, the rate a partner
-// adds to the kinetic operator (LBO and BGK) and its floor, the backward-Euler step of the
-// momentum and energy exchange over two and three species (conservation, the backward-Euler
-// equations at the nodes, positive temperatures).
+// the node values of the fluid state, the exchange coefficient of a pair, and the rate a partner
+// adds to the kinetic operator (LBO and BGK) and its floor, and the linear backward-Euler step of
+// the exchange (gkyl_fluid_coll_cross with the Greene closure) with these exchange coefficients
+// over two and three species (conservation, the backward-Euler equations at the nodes, positive
+// temperatures).
 #include <math.h>
 #include <stdlib.h>
 
@@ -11,6 +12,7 @@
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_conf_nodal.h>
+#include <gkyl_fluid_coll_cross.h>
 #include <gkyl_pkpm_coll_cross.h>
 #include <gkyl_range.h>
 #include <gkyl_util.h>
@@ -234,22 +236,6 @@ test_rate(int cdim, double heat_fac)
   cross_data_release(&dat);
 }
 
-// The number of references to every array of the species of an exchange: the updater of the
-// exchange holds one of each while it lives.
-static void
-check_species_refs(
-  int num_species, const struct gkyl_pkpm_coll_cross_species species[], int ref_count
-)
-{
-  for (int s = 0; s < num_species; ++s) {
-    TEST_CHECK(species[s].prim->ref_count.count == ref_count);
-    TEST_CHECK(species[s].temp_ratio->ref_count.count == ref_count);
-    for (int i = 0; i < species[s].num_partners; ++i) {
-      TEST_CHECK(species[s].coef[i]->ref_count.count == ref_count);
-    }
-  }
-}
-
 // The backward-Euler step of the exchange over a time step several times the exchange time,
 // every species colliding with every other one.
 static void
@@ -262,7 +248,7 @@ test_exchange(int cdim, int num_species)
 
   struct gkyl_array *fluid_old[NSPEC], *prim_new[NSPEC], *temp_ratio[NSPEC];
   struct gkyl_array *coef[NSPEC][NSPEC];
-  struct gkyl_pkpm_coll_cross_species species[NSPEC];
+  struct gkyl_fluid_coll_cross_species species[NSPEC];
   struct gkyl_pkpm_coll_cross *up = gkyl_pkpm_coll_cross_inew(&(struct gkyl_pkpm_coll_cross_inp){
     .conf_basis = &dat.cbasis,
     .heat_fac = 2.0,
@@ -276,7 +262,7 @@ test_exchange(int cdim, int num_species)
     gkyl_pkpm_coll_cross_prim(up, &dat.crange, mass[s], dat.jacob, dat.fluid[s], dat.prim[s]);
   }
   for (int s = 0; s < num_species; ++s) {
-    species[s] = (struct gkyl_pkpm_coll_cross_species){
+    species[s] = (struct gkyl_fluid_coll_cross_species){
       .mass = mass[s],
       .prim = dat.prim[s],
       .temp_ratio = temp_ratio[s],
@@ -291,22 +277,21 @@ test_exchange(int cdim, int num_species)
         coef[s][r]
       );
       species[s].partner[species[s].num_partners] = r;
+      species[s].model[species[s].num_partners] = GKYL_FLUID_COLL_CROSS_GREENE;
       species[s].coef[species[s].num_partners++] = coef[s][r];
     }
   }
-  // the updater of the exchange holds the species; the fluid states are given to the step
-  struct gkyl_pkpm_coll_cross *up_exch =
-    gkyl_pkpm_coll_cross_inew(&(struct gkyl_pkpm_coll_cross_inp){
+  // the updater of the exchange holds the species; the fluid states are given to the step, which
+  // is the linear one (every pair has the Greene closure)
+  struct gkyl_fluid_coll_cross *up_exch =
+    gkyl_fluid_coll_cross_inew(&(struct gkyl_fluid_coll_cross_inp){
       .conf_basis = &dat.cbasis,
-      .heat_fac = 2.0,
       .num_species = num_species,
       .species = species,
       .use_gpu = false,
     });
-  check_species_refs(num_species, species, 2);
-  gkyl_pkpm_coll_cross_advance(up_exch, &dat.crange, dt, dat.jacob, dat.fluid);
-  gkyl_pkpm_coll_cross_release(up_exch);
-  check_species_refs(num_species, species, 1);
+  gkyl_fluid_coll_cross_advance(up_exch, &dat.crange, dt, dat.jacob, dat.fluid);
+  gkyl_fluid_coll_cross_release(up_exch);
   for (int s = 0; s < num_species; ++s) {
     gkyl_pkpm_coll_cross_prim(up, &dat.crange, mass[s], dat.jacob, dat.fluid[s], prim_new[s]);
   }
@@ -477,10 +462,12 @@ mkarr_dev(const struct gkyl_array *arr_ho)
   return arr_dev;
 }
 
-// The largest difference between a host array and a device array, against the largest value.
+// The largest difference between a host array and a device array, against tol times the largest
+// value.
 static void
 check_host_dev(
-  const char *name, int cdim, const struct gkyl_array *arr_ho, const struct gkyl_array *arr_dev
+  const char *name, int cdim, const struct gkyl_array *arr_ho, const struct gkyl_array *arr_dev,
+  double tol
 )
 {
   struct gkyl_array *arr_dev_ho = gkyl_array_new(GKYL_DOUBLE, arr_ho->ncomp, arr_ho->size);
@@ -495,7 +482,7 @@ check_host_dev(
   }
   TEST_CHECK(max_val > 0.0);
   TEST_MSG("%dx %s: the host array is zero", cdim, name);
-  TEST_CHECK(max_diff <= 1e-13 * max_val);
+  TEST_CHECK(max_diff <= tol * max_val);
   TEST_MSG(
     "%dx %s: device differs from host by %g (largest value %g)", cdim, name, max_diff, max_val
   );
@@ -504,7 +491,8 @@ check_host_dev(
 
 // Every method of the updater on the device against the host: node values, exchange
 // coefficients, kinetic rates and their floor, the moments of a kinetic partner and back, and the
-// backward-Euler step of the exchange, every species colliding with every other one.
+// linear backward-Euler step of the exchange (gkyl_fluid_coll_cross with the Greene closure),
+// every species colliding with every other one.
 static void
 test_device(int cdim)
 {
@@ -528,7 +516,7 @@ test_device(int cdim)
   struct gkyl_array *fluid[2][NSPEC], *prim[2][NSPEC], *prim_back[2][NSPEC];
   struct gkyl_array *nu[2][NSPEC][NSPEC], *coef[2][NSPEC][NSPEC];
   struct gkyl_array *nu_kin[2][NSPEC], *temp_ratio[2][NSPEC], *moms[2][NSPEC], *prim_moms[2][NSPEC];
-  struct gkyl_pkpm_coll_cross_species species[2][NSPEC];
+  struct gkyl_fluid_coll_cross_species species[2][NSPEC];
   const struct gkyl_pkpm_coll_cross *ups[2] = {up, up_dev};
   for (int s = 0; s < num_species; ++s) {
     fluid[0][s] = dat.fluid[s];
@@ -565,7 +553,7 @@ test_device(int cdim)
       );
     }
     for (int s = 0; s < num_species; ++s) {
-      species[w][s] = (struct gkyl_pkpm_coll_cross_species){
+      species[w][s] = (struct gkyl_fluid_coll_cross_species){
         .mass = mass[s],
         .prim = prim[w][s],
         .temp_ratio = temp_ratio[w][s],
@@ -583,19 +571,22 @@ test_device(int cdim)
           nu_kin[w][s]
         );
         species[w][s].partner[species[w][s].num_partners] = r;
+        species[w][s].model[species[w][s].num_partners] = GKYL_FLUID_COLL_CROSS_GREENE;
         species[w][s].coef[species[w][s].num_partners++] = coef[w][s][r];
       }
     }
   }
   for (int s = 0; s < num_species; ++s) {
-    check_host_dev("node values", cdim, prim[0][s], prim[1][s]);
-    check_host_dev("kinetic moments", cdim, moms[0][s], moms[1][s]);
-    check_host_dev("kinetic primitive moments", cdim, prim_moms[0][s], prim_moms[1][s]);
-    check_host_dev("node values of a kinetic species", cdim, prim_back[0][s], prim_back[1][s]);
-    check_host_dev("kinetic rate", cdim, nu_kin[0][s], nu_kin[1][s]);
+    check_host_dev("node values", cdim, prim[0][s], prim[1][s], 1.0e-13);
+    check_host_dev("kinetic moments", cdim, moms[0][s], moms[1][s], 1.0e-13);
+    check_host_dev("kinetic primitive moments", cdim, prim_moms[0][s], prim_moms[1][s], 1.0e-13);
+    check_host_dev(
+      "node values of a kinetic species", cdim, prim_back[0][s], prim_back[1][s], 1.0e-13
+    );
+    check_host_dev("kinetic rate", cdim, nu_kin[0][s], nu_kin[1][s], 1.0e-13);
     for (int r = 0; r < num_species; ++r) {
       if (r != s) {
-        check_host_dev("exchange coefficient", cdim, coef[0][s][r], coef[1][s][r]);
+        check_host_dev("exchange coefficient", cdim, coef[0][s][r], coef[1][s][r], 1.0e-13);
       }
     }
   }
@@ -604,19 +595,20 @@ test_device(int cdim)
       gkyl_pkpm_coll_cross_floor(ups[w], &dat.crange, nu_kin[w][s]);
     }
     // the updater of the exchange holds the species of its side (host or device arrays)
-    inp.use_gpu = w == 1;
-    inp.num_species = num_species;
-    inp.species = species[w];
-    struct gkyl_pkpm_coll_cross *up_exch = gkyl_pkpm_coll_cross_inew(&inp);
-    check_species_refs(num_species, species[w], 2);
-    gkyl_pkpm_coll_cross_advance(up_exch, &dat.crange, dt, jacob[w], fluid[w]);
-    gkyl_pkpm_coll_cross_release(up_exch);
-    check_species_refs(num_species, species[w], 1);
+    struct gkyl_fluid_coll_cross *up_exch =
+      gkyl_fluid_coll_cross_inew(&(struct gkyl_fluid_coll_cross_inp){
+        .conf_basis = &dat.cbasis,
+        .num_species = num_species,
+        .species = species[w],
+        .use_gpu = w == 1,
+      });
+    gkyl_fluid_coll_cross_advance(up_exch, &dat.crange, dt, jacob[w], fluid[w]);
+    gkyl_fluid_coll_cross_release(up_exch);
   }
   for (int s = 0; s < num_species; ++s) {
-    check_host_dev("floored kinetic rate", cdim, nu_kin[0][s], nu_kin[1][s]);
-    check_host_dev("fluid state after the exchange", cdim, fluid[0][s], fluid[1][s]);
-    check_host_dev("temperature ratio", cdim, temp_ratio[0][s], temp_ratio[1][s]);
+    check_host_dev("floored kinetic rate", cdim, nu_kin[0][s], nu_kin[1][s], 1.0e-13);
+    check_host_dev("fluid state after the exchange", cdim, fluid[0][s], fluid[1][s], 1.0e-13);
+    check_host_dev("temperature ratio", cdim, temp_ratio[0][s], temp_ratio[1][s], 1.0e-13);
   }
 
   gkyl_pkpm_coll_cross_release(up);

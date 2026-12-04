@@ -14,20 +14,8 @@ pkpm_coll_cross_setup(struct gkyl_pkpm_coll_cross *up, const struct gkyl_pkpm_co
      inp->conf_basis->b_type == GKYL_BASIS_MODAL_TENSOR) &&
     inp->conf_basis->poly_order == 1
   );
-  assert(inp->num_species >= 0 && inp->num_species <= GKYL_MAX_SPECIES);
   up->num_nodes = inp->conf_basis->num_basis;
   up->heat_fac = inp->heat_fac;
-  up->num_species = inp->num_species;
-  for (int s = 0; s < up->num_species; ++s) {
-    struct gkyl_pkpm_coll_cross_species *species = &up->species[s];
-    *species = inp->species[s];
-    species->prim = gkyl_array_acquire(species->prim);
-    species->temp_ratio = gkyl_array_acquire(species->temp_ratio);
-    for (int i = 0; i < species->num_partners; ++i) {
-      assert(species->partner[i] >= 0 && species->partner[i] < up->num_species);
-      species->coef[i] = gkyl_array_acquire(species->coef[i]);
-    }
-  }
 }
 
 struct gkyl_pkpm_coll_cross *
@@ -194,39 +182,8 @@ gkyl_pkpm_coll_cross_floor(
 }
 
 void
-gkyl_pkpm_coll_cross_advance(
-  const struct gkyl_pkpm_coll_cross *up, const struct gkyl_range *conf_range, double dt,
-  const struct gkyl_array *jacob, struct gkyl_array *const fluid[]
-)
-{
-#ifdef GKYL_HAVE_CUDA
-  if (GKYL_IS_CU_ALLOC(up->flags)) {
-    return gkyl_pkpm_coll_cross_advance_cu(up, conf_range, dt, jacob, fluid);
-  }
-#endif
-  double *fluid_d[GKYL_MAX_SPECIES];
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, conf_range);
-  while (gkyl_range_iter_next(&iter)) {
-    long loc = gkyl_range_idx(conf_range, iter.idx);
-    const double *jacob_d = gkyl_array_cfetch(jacob, loc);
-    for (int s = 0; s < up->num_species; ++s) {
-      fluid_d[s] = gkyl_array_fetch(fluid[s], loc);
-    }
-    pkpm_coll_cross_advance_cell(up, dt, jacob_d[0], fluid_d, loc);
-  }
-}
-
-void
 gkyl_pkpm_coll_cross_release(struct gkyl_pkpm_coll_cross *up)
 {
-  for (int s = 0; s < up->num_species; ++s) {
-    gkyl_array_release(up->species[s].prim);
-    gkyl_array_release(up->species[s].temp_ratio);
-    for (int i = 0; i < up->species[s].num_partners; ++i) {
-      gkyl_array_release(up->species[s].coef[i]);
-    }
-  }
   if (GKYL_IS_CU_ALLOC(up->flags)) {
     gkyl_cu_free(up->on_dev);
   }
@@ -295,15 +252,6 @@ void
 gkyl_pkpm_coll_cross_floor_cu(
   const struct gkyl_pkpm_coll_cross *up, const struct gkyl_range *conf_range,
   struct gkyl_array *nu_kin
-)
-{
-  assert(false);
-}
-
-void
-gkyl_pkpm_coll_cross_advance_cu(
-  const struct gkyl_pkpm_coll_cross *up, const struct gkyl_range *conf_range, double dt,
-  const struct gkyl_array *jacob, struct gkyl_array *const fluid[]
 )
 {
   assert(false);

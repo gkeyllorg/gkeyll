@@ -434,10 +434,10 @@ struct gkyl_vlasov_fluid_species {
   // the reference parameters. Every partner must list this species.
   // A special relativistic Euler fluid (Synge gas with vdim = 3, or RC) collides with other such
   // fluids: the four-momentum exchange of Coulomb collisions (the Beliaev-Budker operator) between
-  // drifting Maxwell-Juttner distributions, at any temperatures and relative drift, with the same
-  // backward-Euler step in each stage; for slow drifts of cold fluids it is the Newtonian exchange
-  // with the Spitzer frequencies. Read are num_cross_collisions, collide_with, nu_frac and the
-  // reference parameters (not on the GPU).
+  // drifting Maxwell-Juttner distributions, at any temperatures and relative drift, in the same
+  // backward-Euler step; for slow drifts of cold fluids it is the Newtonian exchange with the
+  // Spitzer frequencies. Read are num_cross_collisions, collide_with, nu_frac and the reference
+  // parameters.
   struct gkyl_vlasov_collisions collisions;
 
   void *can_pb_n0_ctx; // context for background density function in canonical PB fluid systems
@@ -701,6 +701,12 @@ struct gkyl_vm {
   // only diagnostics (distribution moments, L2 norm) skip fluid species.
   int num_species; // total number of species (kinetic + fluid)
   struct gkyl_vlasov_species species[GKYL_MAX_SPECIES]; // species objects
+
+  // Number of iterations of the momentum and energy exchange between the species that collide
+  // through their fluid states (default 1). The exchange is a backward-Euler step with the
+  // collision rates of the state before it; each further iteration repeats the step from the same
+  // state with the rates of the state the previous iteration gives.
+  int coll_exchange_iters;
 
   bool skip_field; // No field; the field input must then be left unset.
   struct gkyl_vlasov_field field; // Field input; its field_id selects the solver.

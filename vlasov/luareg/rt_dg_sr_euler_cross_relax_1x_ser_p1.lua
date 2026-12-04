@@ -4,7 +4,7 @@
 -- and ions (mass 4, RC equation of state, T = 0.05, at rest), both with rest-frame density 1; their
 -- relative Lorentz factor is 1.414. The species exchange four-momentum as the Beliaev-Budker
 -- (relativistic Landau) collision operator does between drifting Maxwell-Juttner distributions
--- (gkyl_sr_fluid_coll_cross; the friction, the heat exchange and the frictional heating are one
+-- (gkyl_fluid_coll_cross; the friction, the heat exchange and the frictional heating are one
 -- term), in one backward-Euler step in each SSP-RK3 stage, with the collision rates scaled by
 -- nu_frac = 100.
 --

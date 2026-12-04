@@ -1,6 +1,6 @@
 -- Collisional Langmuir oscillation of a relativistically hot electron-positron plasma with two DG
 -- special relativistic Euler fluids and the Maxwell field of the Vlasov app (1x): the test
--- rt_dg_sr_5m_langmuir_1x.c with Coulomb collisions between the species (gkyl_sr_fluid_coll_cross,
+-- rt_dg_sr_5m_langmuir_1x.c with Coulomb collisions between the species (gkyl_fluid_coll_cross,
 -- one backward-Euler step in each SSP-RK3 stage). Both species have the RC equation of state,
 -- rest-frame density 1 and temperature Theta = 1, and are at rest but for the velocities -/+
 -- 10^-4 c cos(k x), k = 2 pi / 20; there is no field at t = 0. Without collisions the standing wave
