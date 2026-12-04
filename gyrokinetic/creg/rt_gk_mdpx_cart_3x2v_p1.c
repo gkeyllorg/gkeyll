@@ -477,7 +477,8 @@ main(int argc, char **argv)
   };
 
   // Neutral Ar
-  struct gkyl_gyrokinetic_neut_species Ar0 = {
+  struct gkyl_gyrokinetic_species Ar0 = {
+    .charge = 0.0,
     .name = "Ar0",
     .mass = ctx.massAr,
     .vdim = ctx.vdim + 1,
@@ -547,11 +548,8 @@ main(int argc, char **argv)
     .diagnostics =
       {.num_balance_diags = 2, .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY}},
 
-    .num_species = 2,
-    .species = {elc, Ar1},
-
-    .num_neut_species = 1,
-    .neut_species = {Ar0},
+    .num_species = 3,
+    .species = {elc, Ar1, Ar0},
 
     .field = field,
 

@@ -22,7 +22,9 @@ struct gkyl_gyrokinetic_multib_species_pb {
 struct gkyl_gyrokinetic_multib_species {
   char name[128]; // Species name.
 
-  double charge, mass; // Charge and mass.
+  double charge, mass; // Charge (exactly zero selects neutrals) and mass.
+  bool is_static; // Whether the species remains fixed.
+  double gas_gamma; // Adiabatic index for fluid neutrals.
   int vdim; // Velocity space dimensions.
   double lower[GKYL_MAX_VDIM], upper[GKYL_MAX_VDIM]; // Lower, upper bounds of velocity-space.
   int cells[GKYL_MAX_VDIM]; // Velocity-space cells.
@@ -62,49 +64,6 @@ struct gkyl_gyrokinetic_multib_species {
   const struct gkyl_gyrokinetic_multib_species_pb *blocks;
 
   // Physical boundary conditions.
-  int num_physical_bcs;
-  const struct gkyl_gyrokinetic_bc *bcs;
-};
-
-// Neutral species input per block
-struct gkyl_gyrokinetic_multib_neut_species_pb {
-  int block_id; // block ID
-
-  // Initial conditions using projection routine.
-  struct gkyl_gyrokinetic_projection projection;
-
-  // Source to include.
-  struct gkyl_gyrokinetic_source source;
-};
-
-// Neutral species input
-struct gkyl_gyrokinetic_multib_neut_species {
-  char name[128]; // Species name.
-
-  double mass; // Mass.
-  int vdim; // Velocity space dimensions.
-  double lower[GKYL_MAX_VDIM], upper[GKYL_MAX_VDIM]; // Lower, upper bounds of velocity-space.
-  int cells[GKYL_MAX_VDIM]; // Velocity-space cells.
-
-  struct gkyl_mapc2p_inp mapc2p;
-
-  bool is_static; // Set to true if neutral species does not change in time.
-
-  bool time_rate_diagnostics; // Write integrated moments of df/dt.
-  int num_balance_diags; // Number of particle/energy balance diagnostics.
-  enum gkyl_gyrokinetic_balance_diag balance_diags[GKYL_GK_BALANCE_COUNT];
-
-  int num_diag_moments; // Number of diagnostic moments.
-  enum gkyl_distribution_moments diag_moments[GKYL_F_MOMENT_COUNT]; // List of diagnostic moments.
-
-  // Reactions with plasma species to include.
-  struct gkyl_gyrokinetic_react react_neut;
-
-  bool duplicate_across_blocks; // set to true if all blocks are identical
-  // species inputs per-block: only one is needed if duplicate_across_blocks = true
-  const struct gkyl_gyrokinetic_multib_neut_species_pb *blocks;
-
-  // Physical boundary conditions
   int num_physical_bcs;
   const struct gkyl_gyrokinetic_bc *bcs;
 };
@@ -164,13 +123,9 @@ struct gkyl_gyrokinetic_multib {
   int num_periodic_dir; // Number of periodic directions.
   int periodic_dirs[3]; // List of periodic directions.
 
-  int num_species; // Number of species.
+  int num_species; // Total number of charged and neutral species.
   // Species inputs.
   struct gkyl_gyrokinetic_multib_species species[GKYL_MAX_SPECIES];
-
-  int num_neut_species; // Number of neutral species.
-  // Neutral species inputs.
-  struct gkyl_gyrokinetic_multib_neut_species neut_species[GKYL_MAX_SPECIES];
 
   bool skip_field; // Skip field update -> phi = 0 for all time.
   // Field inputs.
@@ -222,23 +177,10 @@ void gkyl_gyrokinetic_multib_app_apply_ic(gkyl_gyrokinetic_multib_app *app, doub
  * the species in the gkyl_gk object used to construct app.
  *
  * @param app App object.
- * @param sidx Index of species to initialize.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param t0 Time for initial conditions
  */
 void gkyl_gyrokinetic_multib_app_apply_ic_species(
-  gkyl_gyrokinetic_multib_app *app, int sidx, double t0
-);
-
-/**
- * Initialize neutral species by projecting initial conditions on basis
- * functions. Neutral species index (sidx) is the same index used to specify
- * the neutral species in the gkyl_gk object used to construct app.
- *
- * @param app App object.
- * @param sidx Index of neutral species to initialize.
- * @param t0 Time for initial conditions
- */
-void gkyl_gyrokinetic_multib_app_apply_ic_neut_species(
   gkyl_gyrokinetic_multib_app *app, int sidx, double t0
 );
 
@@ -256,21 +198,10 @@ struct gkyl_app_restart_status gkyl_gyrokinetic_multib_app_from_file_field(
  * Initialize gyrokinetic species from file
  *
  * @param app App object
- * @param sidx gk species index
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param fname file to read
  */
 struct gkyl_app_restart_status gkyl_gyrokinetic_multib_app_from_file_species(
-  gkyl_gyrokinetic_multib_app *app, int sidx, const char *fname
-);
-
-/**
- * Initialize neutral species from file
- *
- * @param app App object
- * @param sidx neut species index
- * @param fname file to read
- */
-struct gkyl_app_restart_status gkyl_gyrokinetic_multib_app_from_file_neut_species(
   gkyl_gyrokinetic_multib_app *app, int sidx, const char *fname
 );
 
@@ -298,21 +229,10 @@ struct gkyl_app_restart_status gkyl_gyrokinetic_multib_app_from_frame_field(
  * Initialize gyrokinetic species from file
  *
  * @param app App object
- * @param sidx gk species index
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param frame frame to read
  */
 struct gkyl_app_restart_status gkyl_gyrokinetic_multib_app_from_frame_species(
-  gkyl_gyrokinetic_multib_app *app, int sidx, int frame
-);
-
-/**
- * Initialize neutral species from file
- *
- * @param app App object
- * @param sidx neut species index
- * @param frame frame to read
- */
-struct gkyl_app_restart_status gkyl_gyrokinetic_multib_app_from_frame_neut_species(
   gkyl_gyrokinetic_multib_app *app, int sidx, int frame
 );
 
@@ -373,7 +293,7 @@ void gkyl_gyrokinetic_multib_app_write_field_energy(gkyl_gyrokinetic_multib_app 
  * Write species data to file.
  * 
  * @param app App object.
- * @param sidx Index of species to initialize.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param tm Time-stamp
  * @param frame Frame number
  */
@@ -382,22 +302,10 @@ void gkyl_gyrokinetic_multib_app_write_species(
 );
 
 /**
- * Write neutral species data to file.
- * 
- * @param app App object.
- * @param sidx Index of species to initialize.
- * @param tm Time-stamp
- * @param frame Frame number
- */
-void gkyl_gyrokinetic_multib_app_write_neut_species(
-  gkyl_gyrokinetic_multib_app *app, int sidx, double tm, int frame
-);
-
-/**
  * Write diagnostic moments for species to file.
  * 
  * @param app App object.
- * @param sidx Index of species to initialize.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param tm Time-stamp
  * @param frame Frame number
  */
@@ -406,22 +314,10 @@ void gkyl_gyrokinetic_multib_app_write_species_mom(
 );
 
 /**
- * Write diagnostic moments for neutral species to file.
- * 
- * @param app App object.
- * @param sidx Index of neutral species to initialize.
- * @param tm Time-stamp
- * @param frame Frame number
- */
-void gkyl_gyrokinetic_multib_app_write_neut_species_mom(
-  gkyl_gyrokinetic_multib_app *app, int sidx, double tm, int frame
-);
-
-/**
- * Calculate integrated diagnostic moments for a plasma species.
+ * Calculate integrated diagnostic moments for a species.
  *
  * @param app App object.
- * @param sidx Index of species to initialize.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param tm Time at which integrated diagnostics are to be computed
  */
 void gkyl_gyrokinetic_multib_app_calc_species_integrated_mom(
@@ -429,21 +325,10 @@ void gkyl_gyrokinetic_multib_app_calc_species_integrated_mom(
 );
 
 /**
- * Calculate integrated diagnostic moments for a neutral species.
+ * Calculate integrated diagnostic moments of the boundary fluxes for a species.
  *
  * @param app App object.
- * @param sidx Index of neutral species to initialize.
- * @param tm Time at which integrated diagnostics are to be computed
- */
-void gkyl_gyrokinetic_multib_app_calc_neut_species_integrated_mom(
-  gkyl_gyrokinetic_multib_app *app, int sidx, double tm
-);
-
-/**
- * Calculate integrated diagnostic moments of the boundary fluxes for a plasma species.
- *
- * @param app App object.
- * @param sidx Index of species to initialize.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param tm Time at which integrated diagnostics are to be computed
  */
 void gkyl_gyrokinetic_multib_app_calc_species_boundary_flux_integrated_mom(
@@ -451,35 +336,13 @@ void gkyl_gyrokinetic_multib_app_calc_species_boundary_flux_integrated_mom(
 );
 
 /**
- * Calculate neutral boundary-flux integrated moments on each local block.
- *
- * @param app Multiblock app object.
- * @param sidx Neutral species index.
- * @param tm Current simulation time.
- */
-void gkyl_gyrokinetic_multib_app_calc_neut_species_boundary_flux_integrated_mom(
-  gkyl_gyrokinetic_multib_app *app, int sidx, double tm
-);
-
-/**
- * Write integrated diagnostic moments for charged species to file. Integrated
+ * Write integrated diagnostic moments for species to file. Integrated
  * moments are appended to the same file.
  * 
  * @param app App object.
- * @param sidx Index of species to initialize.
+ * @param sidx Index in the combined input species list (charged or neutral).
  */
 void gkyl_gyrokinetic_multib_app_write_species_integrated_mom(
-  gkyl_gyrokinetic_multib_app *app, int sidx
-);
-
-/**
- * Write integrated diagnostic moments for neutral species to file. Integrated
- * moments are appended to the same file.
- * 
- * @param app App object.
- * @param sidx Index of neutral species to initialize.
- */
-void gkyl_gyrokinetic_multib_app_write_neut_species_integrated_mom(
   gkyl_gyrokinetic_multib_app *app, int sidx
 );
 
@@ -488,29 +351,19 @@ void gkyl_gyrokinetic_multib_app_write_neut_species_integrated_mom(
  * species to file. Integrated moments are appended to the same file.
  * 
  * @param app App object.
- * @param sidx Index of species to initialize.
+ * @param sidx Index in the combined input species list (charged or neutral).
  */
 void gkyl_gyrokinetic_multib_app_write_species_boundary_flux_integrated_mom(
   gkyl_gyrokinetic_multib_app *app, int sidx
 );
 
 /**
- * Write neutral boundary-flux integrated moments on each local block.
- *
- * @param app Multiblock app object.
- * @param sidx Neutral species index.
- */
-void gkyl_gyrokinetic_multib_app_write_neut_species_boundary_flux_integrated_mom(
-  gkyl_gyrokinetic_multib_app *app, int sidx
-);
-
-/**
- * Compute the moment balance of a charged species from its
+ * Compute the moment balance of a species from its
  * integrated moment diagnostics (f, df/dt, source and boundary fluxes), which
  * must have been computed first.
  *
  * @param app App object.
- * @param sidx Index of species whose balance to compute.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param tm Time at which integrated diagnostics are to be computed
  * @param dt Last time step taken (<= 0 if none, e.g. at the initial time).
  */
@@ -519,35 +372,13 @@ void gkyl_gyrokinetic_multib_app_calc_species_balance(
 );
 
 /**
- * Write the balance diagnostic of a charged species to file. Appended to the
+ * Write the balance diagnostic of a species to file. Appended to the
  * same file after the first write.
  *
  * @param app App object.
- * @param sidx Index of species whose balance to write.
+ * @param sidx Index in the combined input species list (charged or neutral).
  */
 void gkyl_gyrokinetic_multib_app_write_species_balance(gkyl_gyrokinetic_multib_app *app, int sidx);
-
-/**
- * Calculate neutral balances after its integrated moments, sources and boundary fluxes.
- *
- * @param app App object.
- * @param sidx Neutral species index.
- * @param tm Current simulation time.
- * @param dt Last accepted step size (zero at initialization).
- */
-void gkyl_gyrokinetic_multib_app_calc_neut_species_balance(
-  gkyl_gyrokinetic_multib_app *app, int sidx, double tm, double dt
-);
-
-/**
- * Write and clear buffered neutral balance diagnostics.
- *
- * @param app App object.
- * @param sidx Neutral species index.
- */
-void gkyl_gyrokinetic_multib_app_write_neut_species_balance(
-  gkyl_gyrokinetic_multib_app *app, int sidx
-);
 
 /**
  * Compute the balance diagnostics summed over species. Must be called after
@@ -572,7 +403,7 @@ void gkyl_gyrokinetic_multib_app_write_balance(gkyl_gyrokinetic_multib_app *app)
  * Write species source to file.
  * 
  * @param app App object.
- * @param sidx Index of species to initialize.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param tm Time-stamp
  * @param frame Frame number
  */
@@ -581,22 +412,10 @@ void gkyl_gyrokinetic_multib_app_write_species_source(
 );
 
 /**
- * Write neutral species source to file.
- * 
- * @param app App object.
- * @param sidx Index of species to initialize.
- * @param tm Time-stamp
- * @param frame Frame number
- */
-void gkyl_gyrokinetic_multib_app_write_neut_species_source(
-  gkyl_gyrokinetic_multib_app *app, int sidx, double tm, int frame
-);
-
-/**
  * Write diagnostic moments for species source to file.
  * 
  * @param app App object.
- * @param sidx Index of species to initialize.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param tm Time-stamp
  * @param frame Frame number
  */
@@ -605,22 +424,10 @@ void gkyl_gyrokinetic_multib_app_write_species_source_mom(
 );
 
 /**
- * Write diagnostic moments for neutral species source to file.
- * 
- * @param app App object.
- * @param sidx Index of neutral species to write.
- * @param tm Time-stamp
- * @param frame Frame number
- */
-void gkyl_gyrokinetic_multib_app_write_neut_species_source_mom(
-  gkyl_gyrokinetic_multib_app *app, int sidx, double tm, int frame
-);
-
-/**
- * Calculate integrated diagnostic moments for a plasma species source.
+ * Calculate integrated diagnostic moments for a species source.
  *
  * @param app App object.
- * @param sidx Index of species to write.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param tm Time at which integrated diagnostics are to be computed
  */
 void gkyl_gyrokinetic_multib_app_calc_species_source_integrated_mom(
@@ -628,35 +435,13 @@ void gkyl_gyrokinetic_multib_app_calc_species_source_integrated_mom(
 );
 
 /**
- * Calculate integrated diagnostic moments for a neutral species source.
- *
- * @param app App object.
- * @param sidx Index of neutral species to write.
- * @param tm Time at which integrated diagnostics are to be computed
- */
-void gkyl_gyrokinetic_multib_app_calc_neut_species_source_integrated_mom(
-  gkyl_gyrokinetic_multib_app *app, int sidx, double tm
-);
-
-/**
- * Write integrated diagnostic moments for charged species source to file. Integrated
+ * Write integrated diagnostic moments for species source to file. Integrated
  * moments are appended to the same file.
  * 
  * @param app App object.
- * @param sidx Index of species to write.
+ * @param sidx Index in the combined input species list (charged or neutral).
  */
 void gkyl_gyrokinetic_multib_app_write_species_source_integrated_mom(
-  gkyl_gyrokinetic_multib_app *app, int sidx
-);
-
-/**
- * Write integrated diagnostic moments for neutral species source to file. Integrated
- * moments are appended to the same file.
- * 
- * @param app App object.
- * @param sidx Index of neutral species to write.
- */
-void gkyl_gyrokinetic_multib_app_write_neut_species_source_integrated_mom(
   gkyl_gyrokinetic_multib_app *app, int sidx
 );
 
@@ -665,20 +450,9 @@ void gkyl_gyrokinetic_multib_app_write_neut_species_source_integrated_mom(
  * Correct Maxwellian status is appended to the same file.
  * 
  * @param app App object.
- * @param sidx Index of species to write.
+ * @param sidx Index in the combined input species list (charged or neutral).
  */
 void gkyl_gyrokinetic_multib_app_write_species_lte_max_corr_status(
-  gkyl_gyrokinetic_multib_app *app, int sidx
-);
-
-/**
- * Write neutral species integrated correct Maxwellian status of the to file. 
- * Correct Maxwellian status is appended to the same file.
- * 
- * @param app App object.
- * @param sidx Index of species to write.
- */
-void gkyl_gyrokinetic_multib_app_write_neut_species_lte_max_corr_status(
   gkyl_gyrokinetic_multib_app *app, int sidx
 );
 
@@ -686,7 +460,7 @@ void gkyl_gyrokinetic_multib_app_write_neut_species_lte_max_corr_status(
  * Write LBO collisional moments for species to file.
  * 
  * @param app App object.
- * @param sidx Index of species to write.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param tm Time-stamp.
  * @param frame Frame number.
  */
@@ -698,7 +472,7 @@ void gkyl_gyrokinetic_multib_app_write_species_lbo_mom(
  * Write BGK cross moments for species to file.
  * 
  * @param app App object.
- * @param sidx Index of species to write.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param tm Time-stamp.
  * @param frame Frame number.
  */
@@ -710,7 +484,7 @@ void gkyl_gyrokinetic_multib_app_write_species_bgk_mom(
  * Write radiation drag coefficients for species to file.
  * 
  * @param app App object.
- * @param sidx Index of species to write.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param tm Time-stamp
  * @param frame Frame number
  */
@@ -722,7 +496,7 @@ void gkyl_gyrokinetic_multib_app_write_species_rad_drag(
  * Write radiation emissivity of each species that species sidx collides with
  * 
  * @param app App object.
- * @param sidx Index of species to write.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param tm Time-stamp
  * @param frame Frame number
  */
@@ -734,7 +508,7 @@ void gkyl_gyrokinetic_multib_app_write_species_rad_emissivity(
  * Calculate integrated diagnostic moments of the radiation model.
  *
  * @param app App object.
- * @param sidx Index of species to write.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param tm Time at which integrated diagnostics are to be computed
  */
 void gkyl_gyrokinetic_multib_app_calc_species_rad_integrated_mom(
@@ -745,7 +519,7 @@ void gkyl_gyrokinetic_multib_app_calc_species_rad_integrated_mom(
  * Write integrated moments of radiation rhs for radiating species 
  * 
  * @param app App object.
- * @param sidx Index of species from which to write radiation.
+ * @param sidx Index in the combined input species list (charged or neutral).
  */
 void gkyl_gyrokinetic_multib_app_write_species_rad_integrated_mom(
   gkyl_gyrokinetic_multib_app *app, int sidx
@@ -755,7 +529,7 @@ void gkyl_gyrokinetic_multib_app_write_species_rad_integrated_mom(
  * Write iz react rate coefficients for species to file.
  * 
  * @param app App object.
- * @param sidx Index of species to write.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param ridx Index of reaction to write.
  * @param tm Time-stamp
  * @param frame Frame number
@@ -768,7 +542,7 @@ void gkyl_gyrokinetic_multib_app_write_species_iz_react(
  * Write iz react rate coefficients for species to file.
  * 
  * @param app App object.
- * @param sidx Index of species to write.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param ridx Index of reaction to write.
  * @param tm Time-stamp
  * @param frame Frame number
@@ -781,7 +555,7 @@ void gkyl_gyrokinetic_multib_app_write_species_iz_react_neut(
  * Write recomb react rate coefficients for species to file.
  * 
  * @param app App object.
- * @param sidx Index of species to write.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param ridx Index of reaction to write.
  * @param tm Time-stamp
  * @param frame Frame number
@@ -794,7 +568,7 @@ void gkyl_gyrokinetic_multib_app_write_species_recomb_react(
  * Write recomb react rate coefficients for species to file.
  * 
  * @param app App object.
- * @param sidx Index of species to write.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param ridx Index of reaction to write.
  * @param tm Time-stamp
  * @param frame Frame number
@@ -807,7 +581,7 @@ void gkyl_gyrokinetic_multib_app_write_species_recomb_react_neut(
  * Write cx react rate coefficients for species to file.
  * 
  * @param app App object.
- * @param sidx Index of species to write.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param ridx Index of reaction to write.
  * @param tm Time-stamp
  * @param frame Frame number
@@ -817,10 +591,10 @@ void gkyl_gyrokinetic_multib_app_write_cx_react_neut(
 );
 
 /**
- * Write the phase-space diagnostics for a charged species.
+ * Write the phase-space diagnostics for a species.
  * 
  * @param app App object.
- * @param sidx Index of species to write.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param tm Time-stamp
  * @param frame Frame number
  */
@@ -829,38 +603,14 @@ void gkyl_gyrokinetic_multib_app_write_species_phase(
 );
 
 /**
- * Write the phase-space diagnostics for a neutral species.
+ * Write the conf-space diagnostics for a species.
  * 
  * @param app App object.
- * @param sidx Index of species to write.
- * @param tm Time-stamp
- * @param frame Frame number
- */
-void gkyl_gyrokinetic_multib_app_write_neut_species_phase(
-  gkyl_gyrokinetic_multib_app *app, int sidx, double tm, int frame
-);
-
-/**
- * Write the conf-space diagnostics for a charged species.
- * 
- * @param app App object.
- * @param sidx Index of species to write.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param tm Time-stamp
  * @param frame Frame number
  */
 void gkyl_gyrokinetic_multib_app_write_species_conf(
-  gkyl_gyrokinetic_multib_app *app, int sidx, double tm, int frame
-);
-
-/**
- * Write the conf-space diagnostics for a neutral species.
- * 
- * @param app App object.
- * @param sidx Index of species to write.
- * @param tm Time-stamp
- * @param frame Frame number
- */
-void gkyl_gyrokinetic_multib_app_write_neut_species_conf(
   gkyl_gyrokinetic_multib_app *app, int sidx, double tm, int frame
 );
 

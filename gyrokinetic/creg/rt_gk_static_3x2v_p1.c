@@ -467,7 +467,8 @@ main(int argc, char **argv)
   };
 
   // neutral Deuterium
-  struct gkyl_gyrokinetic_neut_species D0 = {
+  struct gkyl_gyrokinetic_species D0 = {
+    .charge = 0.0,
     .name = "D0",
     .mass = ctx.mass_ion,
     .vdim = ctx.vdim + 1,
@@ -575,12 +576,9 @@ main(int argc, char **argv)
     .diagnostics =
       {.num_balance_diags = 2, .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY}},
 
-    .num_species = 2,
-    .species = {elc, ion},
+    .num_species = 3,
+    .species = {elc, ion, D0},
     .field = field,
-
-    .num_neut_species = 1,
-    .neut_species = {D0},
 
     .parallelism =
       {

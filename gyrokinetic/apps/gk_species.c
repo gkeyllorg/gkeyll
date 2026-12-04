@@ -928,6 +928,9 @@ gk_species_init(struct gkyl_gk *inp, struct gkyl_gyrokinetic_app *app, struct gk
   gks->time_rate_diags = false;
   gks->fdot_mom_old = gks->fdot_mom_new = 0;
   struct gkyl_gyrokinetic_species info = gks->info;
+  if (info.collisionless.type == GKYL_GK_COLLISIONLESS_NEUTRAL) {
+    gkyl_exit("Charged species cannot use neutral collisionless terms.");
+  }
   if (info.is_static && info.scaling.type) {
     fprintf(stderr, "Static species '%s' cannot use a scaling operation.\n", info.name);
     gkyl_exit("Static species must remain unchanged in time.");

@@ -280,7 +280,8 @@ gyrokineticApp = Gyrokinetic.App.new {
   },
 
   -- Neutral Deuterium.
-  D0 = Gyrokinetic.NeutralSpecies.new {
+  D0 = Gyrokinetic.Species.new {
+      charge = 0.0,
     mass = mass_D0,
     
     -- Velocity space grid.

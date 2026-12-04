@@ -1926,48 +1926,14 @@ struct gk_species *gk_find_neut_species(const gkyl_gyrokinetic_app *app, const c
 int gk_find_neut_species_idx(const gkyl_gyrokinetic_app *app, const char *nm);
 
 /**
- * Initialize species by projecting initial conditions on basis
- * functions. Species index (sidx) is the same index used to specify
- * the species in the gkyl_gk object used to construct app.
- *
- * @param app App object.
- * @param sidx Index of species to initialize.
- * @param t0 Time for initial conditions.
- */
-void gkyl_gyrokinetic_app_apply_ic_species(gkyl_gyrokinetic_app *app, int sidx, double t0);
-
-/**
- * Initialize neutral species by projecting initial conditions on basis
- * functions. Neutral species index (sidx) is the same index used to specify
- * the neutral species in the gkyl_gk object used to construct app.
- *
- * @param app App object.
- * @param sidx Index of neutral species to initialize.
- * @param t0 Time for initial conditions.
- */
-void gkyl_gyrokinetic_app_apply_ic_neut_species(gkyl_gyrokinetic_app *app, int sidx, double t0);
-
-/**
  * Perform part of initialization that depends on the other species being
  * (partially) initialized.
  *
  * @param app App object.
- * @param sidx Index of species to initialize.
+ * @param sidx Index in the combined input species list (charged or neutral).
  * @param t0 Time for initial conditions.
  */
 void gkyl_gyrokinetic_app_apply_ic_cross_species(gkyl_gyrokinetic_app *app, int sidx, double t0);
-
-/**
- * Perform part of neutral species initialization that depends on the other species being
- * (partially) initialized.
- *
- * @param app App object.
- * @param sidx Index of neutral species to initialize.
- * @param t0 Time for initial conditions.
- */
-void gkyl_gyrokinetic_app_apply_ic_cross_neut_species(
-  gkyl_gyrokinetic_app *app, int sidx, double t0
-);
 
 /** gk_species_moment API */
 
@@ -3961,7 +3927,7 @@ void gk_species_coll_tm(gkyl_gyrokinetic_app *app);
  *
  * @param app App object to update stat timers.
  * @param gks Species object.
- * @param sidx Index of current species.
+ * @param sidx Index in the combined input species list (charged or neutral).
  */
 void gk_species_n_iter_corr(gkyl_gyrokinetic_app *app, const struct gk_species *gks, int sidx);
 
@@ -4788,7 +4754,7 @@ void gk_neut_species_apply_bc(
  *
  * @param app App object to update stat timers.
  * @param gkns Species object.
- * @param sidx Index of current species.
+ * @param sidx Index in the combined input species list (charged or neutral).
  */
 void gk_neut_species_n_iter_corr(gkyl_gyrokinetic_app *app, const struct gk_species *gkns, int sidx);
 

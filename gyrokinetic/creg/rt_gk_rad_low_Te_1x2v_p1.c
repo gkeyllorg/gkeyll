@@ -501,7 +501,8 @@ main(int argc, char **argv)
   };
 
   // D0
-  struct gkyl_gyrokinetic_neut_species test_sp_1 = {
+  struct gkyl_gyrokinetic_species test_sp_1 = {
+    .charge = 0.0,
     .name = "test_sp_1",
     .mass = ctx.mass_ion,
     .vdim = ctx.vdim + 1,
@@ -526,7 +527,8 @@ main(int argc, char **argv)
   };
 
   // Second D0
-  struct gkyl_gyrokinetic_neut_species test_sp_2 = {
+  struct gkyl_gyrokinetic_species test_sp_2 = {
+    .charge = 0.0,
     .name = "test_sp_2",
     .mass = ctx.mass_ion,
     .vdim = ctx.vdim + 1,
@@ -550,7 +552,8 @@ main(int argc, char **argv)
     .diag_moments = {GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_M2},
   };
   // Third D0
-  struct gkyl_gyrokinetic_neut_species test_sp_3 = {
+  struct gkyl_gyrokinetic_species test_sp_3 = {
+    .charge = 0.0,
     .name = "test_sp_3",
     .mass = ctx.mass_ion,
     .vdim = ctx.vdim + 1,
@@ -574,7 +577,8 @@ main(int argc, char **argv)
     .diag_moments = {GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_M2},
   };
   // Fourth D0
-  struct gkyl_gyrokinetic_neut_species test_sp_4 = {
+  struct gkyl_gyrokinetic_species test_sp_4 = {
+    .charge = 0.0,
     .name = "test_sp_4",
     .mass = ctx.mass_ion,
     .vdim = ctx.vdim + 1,
@@ -631,11 +635,8 @@ main(int argc, char **argv)
     .diagnostics =
       {.num_balance_diags = 2, .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY}},
 
-    .num_species = 3,
-    .species = {elc, elc2, ion},
-
-    .num_neut_species = 4,
-    .neut_species = {test_sp_1, test_sp_2, test_sp_3, test_sp_4},
+    .num_species = 7,
+    .species = {elc, elc2, ion, test_sp_1, test_sp_2, test_sp_3, test_sp_4},
 
     .field = field,
 

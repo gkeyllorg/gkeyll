@@ -421,7 +421,8 @@ main(int argc, char **argv)
     .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
   };
 
-  struct gkyl_gyrokinetic_neut_species neut = {
+  struct gkyl_gyrokinetic_species neut = {
+    .charge = 0.0,
     .name = "neut",
     .mass = ctx.mass_neut,
     .vdim = ctx.vdim + 1,
@@ -543,10 +544,8 @@ main(int argc, char **argv)
     .diagnostics =
       {.num_balance_diags = 2, .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY}},
 
-    .num_species = 2,
-    .species = {elc, ion},
-    .num_neut_species = 1,
-    .neut_species = {neut},
+    .num_species = 3,
+    .species = {elc, ion, neut},
 
     .field = field,
 

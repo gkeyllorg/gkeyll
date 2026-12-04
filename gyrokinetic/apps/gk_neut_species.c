@@ -61,6 +61,31 @@ void
 gk_neut_species_init(struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app, struct gk_species *gkns)
 {
   struct gkyl_gyrokinetic_species info = gkns->info;
+  // The shared input also exposes charged-only modules; never silently ignore them.
+  if (info.flr.type || info.positivity.type || info.positivity.quasineutrality_rescale ||
+      info.time_rate_multiplier.num_multipliers || info.scale_with_polarization ||
+      info.damping.type || info.anomalous_diffusion.anomalous_diff_id ||
+      info.source_bgk.source_bgk_id || info.radiation.radiation_id || info.react.num_react ||
+      info.write_omega_cfl || info.num_integrated_diag_moments) {
+    gkyl_exit("Neutral species requested a charged-only operator or diagnostic.");
+  }
+  if (info.collisionless.type != GKYL_GK_COLLISIONLESS_NONE &&
+      info.collisionless.type != GKYL_GK_COLLISIONLESS_NEUTRAL) {
+    gkyl_exit("Neutral species require NEUTRAL or NONE collisionless terms.");
+  }
+  if (info.collisions.collision_id != GKYL_NO_COLLISIONS &&
+      info.collisions.collision_id != GKYL_BGK_COLLISIONS) {
+    gkyl_exit("Neutral species support BGK collisions only.");
+  }
+  if (info.scaling.type && info.scaling.type != GKYL_GK_SPECIES_SCALING_RECYCLING_IZ_BALANCE) {
+    gkyl_exit("Neutral species support recycling/ionization-balance scaling only.");
+  }
+  if (info.cells[0] == 0 && info.source.source_id) {
+    gkyl_exit("Sources are not supported for fluid neutral species.");
+  }
+  if (info.cells[0] != 0 && info.vdim != 3) {
+    gkyl_exit("Kinetic neutral species require three velocity dimensions.");
+  }
   memset(gkns, 0, sizeof *gkns);
   gkns->info = info;
   gkns->calc_integ_mom_dt_func = gk_neut_species_calc_integ_mom_dt_disabled;
@@ -494,8 +519,8 @@ gk_neut_species_n_iter_corr_enabled(
   gkyl_gyrokinetic_app *app, const struct gk_species *gkns, int sidx
 )
 {
-  app->stat.neut_num_corr[sidx] = gkns->lte.num_corr;
-  app->stat.neut_n_iter_corr[sidx] = gkns->lte.n_iter;
+  app->stat.num_corr[sidx] = gkns->lte.num_corr;
+  app->stat.n_iter_corr[sidx] = gkns->lte.n_iter;
 }
 
 void
