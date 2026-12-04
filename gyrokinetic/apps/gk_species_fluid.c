@@ -249,7 +249,7 @@ gk_species_fluid_init(struct gkyl_gk *inp, gkyl_gyrokinetic_app *app, struct gk_
 
   // Disable boundary-flux calculations.
   gk_species_bflux_init(
-    app, gks, &gks->bflux, GK_SPECIES_BFLUX_NONE, (struct gkyl_phase_diagnostics_inp){}
+    app, gks, &gks->bflux, GK_SPECIES_BFLUX_NONE, (struct gkyl_phase_diagnostics_inp){}, false
   );
 
   // Set up density scaling.

@@ -1441,8 +1441,18 @@ gk_species_kinetic_init(
   }
   // The balance diagnostics may turn on integrated diagnostics of the boundary fluxes.
   gk_species_balance_pre_init(app, gks, &gks->gksbal, &bflux_type, &add_bflux_moms_inp);
+  // The net fluxes through the closed boundaries are diagnosed too, also without open
+  // boundaries, but are not in the balance.
+  bool has_balance = gks->gksbal.num_diags > 0;
+  bool closed = !gks->info.is_static &&
+                (has_balance || bflux_type == GK_SPECIES_BFLUX_CALC_FLUX_STEP_MOMS_DIAGS);
+  if (has_balance && !gks->gksbal.has_term[GK_SPECIES_BALANCE_TERM_BFLUX]) {
+    add_bflux_moms_inp.integrated_diag_moments[add_bflux_moms_inp.num_integrated_diag_moments++] =
+      gks->gksbal.mom_type;
+    bflux_type = GK_SPECIES_BFLUX_CALC_FLUX_STEP_MOMS_DIAGS;
+  }
   // Introduce new moments into moms_inp if needed.
-  gk_species_bflux_init(app, gks, &gks->bflux, bflux_type, add_bflux_moms_inp);
+  gk_species_bflux_init(app, gks, &gks->bflux, bflux_type, add_bflux_moms_inp, closed);
   gks->bflux.step_moms_idx = gk_stepped_moms_append_refs(&gks->step_moms, &gks->bflux.step_moms);
 
   // Initialize empty structs. New methods will fill them if specified.

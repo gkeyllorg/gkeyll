@@ -607,31 +607,36 @@ enum gkyl_species_bflux_type {
 };
 
 #define BFLUX_MAX_MOM_NAMES 12
+// An open and a closed boundary per edge at most.
+#define BFLUX_MAX_BOUNDARIES (4 * GKYL_MAX_CDIM)
 
 struct gk_boundary_fluxes {
   bool allocated_solver, allocated_moms, allocated_diags;
   // Objects used to compute boundary fluxes.
   int num_boundaries; // Number of boundaries to compute bfluxes at.
-  int boundaries_dir[2 * GKYL_MAX_CDIM]; // Direction of bflux boundaries.
-  enum gkyl_edge_loc boundaries_edge[2 * GKYL_MAX_CDIM]; // Edge of bflux boundaries.
-  struct gkyl_range *boundaries_conf_skin[2 * GKYL_MAX_CDIM]; // Conf-space ghost range of boundaries.
+  int boundaries_dir[BFLUX_MAX_BOUNDARIES]; // Direction of bflux boundaries.
+  enum gkyl_edge_loc boundaries_edge[BFLUX_MAX_BOUNDARIES]; // Edge of bflux boundaries.
+  // Closed (periodic or twist-shift) boundaries, whose net fluxes should cancel. Not in the balance.
+  bool boundaries_closed[BFLUX_MAX_BOUNDARIES];
   struct gkyl_range
-    *boundaries_conf_ghost[2 * GKYL_MAX_CDIM]; // Conf-space ghost range of boundaries.
+    *boundaries_conf_skin[BFLUX_MAX_BOUNDARIES]; // Conf-space ghost range of boundaries.
   struct gkyl_range
-    *boundaries_phase_skin[2 * GKYL_MAX_CDIM]; // Phase-space skin range of boundaries.
+    *boundaries_conf_ghost[BFLUX_MAX_BOUNDARIES]; // Conf-space ghost range of boundaries.
   struct gkyl_range
-    *boundaries_phase_ghost[2 * GKYL_MAX_CDIM]; // Phase-space ghost range of boundaries.
+    *boundaries_phase_skin[BFLUX_MAX_BOUNDARIES]; // Phase-space skin range of boundaries.
+  struct gkyl_range
+    *boundaries_phase_ghost[BFLUX_MAX_BOUNDARIES]; // Phase-space ghost range of boundaries.
   struct gkyl_range *boundaries_phase_ghost_nosub; // Not a sub range of local_ext.
-  struct gkyl_range *boundaries_conf_skin_fullx[2 * GKYL_MAX_CDIM]; // Whole x range (for IWL).
+  struct gkyl_range *boundaries_conf_skin_fullx[BFLUX_MAX_BOUNDARIES]; // Whole x range (for IWL).
   int num_eqns; // Number of equations with boundary fluxes.
   const struct gkyl_dg_eqn **eqns; // Array of equation objects with boundary fluxes.
-  gkyl_boundary_flux *flux_slvr[2 * GKYL_MAX_CDIM]; // boundary flux solver
+  gkyl_boundary_flux *flux_slvr[BFLUX_MAX_BOUNDARIES]; // boundary flux solver
   struct gkyl_array **flux; // Array storing boundary fluxes.
   // Objects used for calculating moments.
   int num_calc_moms; // Number of moments of boundary fluxes to compute.
   bool *is_hamiltonian_mom; // True if need Hamiltonian moments.
   bool a_hamiltonian_mom; // There is one Hamiltonian moment.
-  struct gkyl_bc_basic_gyrokinetic *gfss_bc_op[2 * GKYL_MAX_CDIM]; // Applies BCs to bmag and phi.
+  struct gkyl_bc_basic_gyrokinetic *gfss_bc_op[BFLUX_MAX_BOUNDARIES]; // Applies BCs to bmag and phi.
   struct gkyl_array *bc_buffer; // Buffer used by gfss_bc_op;
   struct gk_stepped_moms step_moms; // Owned boundary-flux moments.
   int step_moms_idx; // Index of the first boundary-flux moment in the species view.
@@ -650,7 +655,7 @@ struct gk_boundary_fluxes {
   struct gkyl_array_integrate **integ_op; // Operator that integrates over volume.
   double *integ_moms_local, *integ_moms_global; // Integrated moments in this time step.
   gkyl_dynvec *intmom; // Integrated moments of the boundary fluxes.
-  bool is_first_intmom_write_call[2 * GKYL_MAX_CDIM]; // Flag 1st writing of blux_intmom.
+  bool is_first_intmom_write_call[BFLUX_MAX_BOUNDARIES]; // Flag 1st writing of blux_intmom.
   // Function pointers to various methods.
   void (*bflux_rhs_func)(
     gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, const struct gkyl_array *fin,
@@ -3197,10 +3202,12 @@ void gk_species_react_release(const struct gkyl_gyrokinetic_app *app, const stru
  * @param bflux Species boundary flux object.
  * @param bflux_type Indicate whether to compute fluxes, flux moments or diagnostics.
  * @param add_moms_inp Additional moments to step in time if bflux_type=GK_SPECIES_BFLUX_CALC_FLUX_STEP_MOMS.
+ * @param closed Whether the domain is closing itself on that boundary (e.g. periodic, twist-shift).
  */
 void gk_species_bflux_init(
   struct gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux,
-  enum gkyl_species_bflux_type bflux_type, struct gkyl_phase_diagnostics_inp add_moms_inp
+  enum gkyl_species_bflux_type bflux_type, struct gkyl_phase_diagnostics_inp add_moms_inp,
+  bool closed
 );
 
 /**
