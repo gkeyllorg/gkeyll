@@ -244,7 +244,8 @@ struct gk_time_stepper {
   bool can_reduce_dt; // Whether the substep may shorten the requested duration.
   int num_buffers; // Number of work fstates in addition to input and output.
   struct gkyl_update_status (*step)(
-    gkyl_gyrokinetic_app *, double tcurr, double dt
+    gkyl_gyrokinetic_app *, double tcurr, double dt, int idx_in, int idx_out,
+    const int idx_buffers[]
   ); // Substep function pointer.
   struct gkyl_update_status (*update)(
     gkyl_gyrokinetic_app *, double dt
@@ -825,7 +826,7 @@ struct gk_scaling {
   );
   void (*apply_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca,
-    struct gkyl_array *fin, struct gkyl_array **bflux[]
+    struct gkyl_array *fin[], struct gkyl_array **bflux[]
   );
   void (*write_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca, int ridx, double tm,
@@ -1115,7 +1116,8 @@ struct gk_positivity {
     quasineut_rescale; // Whether to rescale this species to enforce quasineutrality in the simulation.
   bool write_diagnostics; // Whether to output diagnostics.
 
-  struct gkyl_array *fbuffer_ptr; // Pointer to an array were we store delta f.
+  struct gkyl_array *delta_f; // Owned delta-f buffer when positivity diagnostics are enabled.
+  struct gkyl_array *fbuffer_ptr; // Delta-f storage: delta_f or transient caller buffer.
   struct gkyl_array *delta_m0; // Number density of the positivity shift.
   struct gkyl_positivity_shift_gyrokinetic *shift_op_gk;
   struct gkyl_array *delta_m0s_tot; // Density of total positivity shift (like-species).
@@ -4145,12 +4147,12 @@ void gk_species_scaling_cross_moms(
  * @param app gyrokinetic app object.
  * @param gks Species object.
  * @param sca Recycle react scale object.
- * @param fin Distribution/moments to scale.
+ * @param fin All species distributions/moments; the target species is scaled in place.
  * @param bflux Boundary fluxes of charged species.
  */
 void gk_species_scaling_apply(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca, struct gkyl_array *fin,
-  struct gkyl_array **bflux[]
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca,
+  struct gkyl_array *fin[], struct gkyl_array **bflux[]
 );
 
 /**
@@ -4482,6 +4484,15 @@ void gk_field_project_init(struct gkyl_gyrokinetic_app *app);
 void gk_field_calc_energy(gkyl_gyrokinetic_app *app, double tm, const struct gk_field *field);
 
 /**
+ * Normalize saved initial field-energy buffers on their CPU or GPU allocation.
+ *
+ * @param app Gyrokinetic app.
+ * @param field Field with initial energies saved using unit normalization.
+ * @param dt Accepted whole-step duration.
+ */
+void gk_field_normalize_old_energy(gkyl_gyrokinetic_app *app, struct gk_field *field, double dt);
+
+/**
  * Store the field and background-charge energies divided by dt at the beginning
  * (is_old=true) or end of a time step, for the energy rate and balance diagnostics.
  *
@@ -4579,6 +4590,50 @@ void gk_eirene_release(gkyl_gyrokinetic_app *app, struct gk_eirene *eirene);
 /** Time stepping API */
 
 /**
+ * Assert that a step's fstate indices are in range and mutually distinct.
+ *
+ * @param app App with initialized distribution and moment fstates.
+ * @param idx_in Input fstate index.
+ * @param idx_out Output fstate index.
+ * @param num_buffers Number of temporary fstates.
+ * @param idx_buffers Temporary indices; may be NULL when num_buffers is zero.
+ */
+void gyrokinetic_tinteg_ops_check_indices(
+  const gkyl_gyrokinetic_app *app, int idx_in, int idx_out, int num_buffers, const int idx_buffers[]
+);
+
+/**
+ * Bind borrowed distribution and moment pointers without changing array contents.
+ *
+ * @param app App owning the fstates.
+ * @param idx_in Input fstate index.
+ * @param idx_out Output fstate index; may equal idx_in for preparation or diagnostics.
+ * @param args Preallocated pointer lists to populate.
+ */
+void gyrokinetic_tinteg_ops_bind(
+  gkyl_gyrokinetic_app *app, int idx_in, int idx_out, struct gkyl_gyrokinetic_fdot_args *args
+);
+
+/**
+ * Copy a completed state into stable fstate index 0, respecting static species.
+ *
+ * @param app App owning the fstates.
+ * @param idx_out Completed fstate index.
+ * @param args Pointer lists rebound to fstate index 0 on input and output.
+ */
+void gyrokinetic_tinteg_ops_publish(
+  gkyl_gyrokinetic_app *app, int idx_out, struct gkyl_gyrokinetic_fdot_args *args
+);
+
+/**
+ * Normalize saved initial moments and field energies by the accepted timestep.
+ *
+ * @param app App with initial diagnostics saved using unit normalization.
+ * @param dt Accepted whole-step duration.
+ */
+void gyrokinetic_tinteg_ops_normalize_old_step_diagnostics(gkyl_gyrokinetic_app *app, double dt);
+
+/**
  * Look up method capabilities without searching or allocating.
  *
  * @param method Method to look up.
@@ -4620,12 +4675,12 @@ void gyrokinetic_tinteg_ops_pre_process_step(
 
 /**
  * Save old distribution-moment and field-energy quantities divided by dt.
- * Call after timestep selection while the initial field is still prepared.
- * Retries overwrite these diagnostic buffers using the new dt; no time-series
- * records are appended. This is also used for each local block in multiblock.
+ * Call while the initial field is still prepared.
+ * Single-block drivers save with dt=1 before advancing and normalize after acceptance.
+ * Multiblock may still save after timestep selection. No time-series records are appended.
  *
  * @param app Gyrokinetic app.
- * @param dt Actual trial timestep.
+ * @param dt Normalization duration; use 1 before timestep selection.
  * @param args Input state pointers matching the prepared initial field.
  */
 void gyrokinetic_tinteg_ops_save_old_step_diagnostics(
@@ -4652,16 +4707,18 @@ void gyrokinetic_tinteg_ops_prepare_substep_init(gkyl_gyrokinetic_app *app);
 
 /**
  * Enforce fixed-fraction densities, solve the field, scale field-dependent and
- * neutral densities, then apply BCs. Uses moment fstate index 1 for temporary
- * average rates, preserving accepted rates and integral outputs.
+ * neutral densities, then apply BCs. Uses the supplied temporary moment fstate
+ * for average rates, preserving accepted rates and integral outputs.
  *
  * @param app Single-block gyrokinetic app.
  * @param t_end Substep end time for field and boundary data.
  * @param dt Whole-step duration used to convert moment integrals to average rates.
- * @param args Output pointers bound to app-owned f and step_moms.fstates[0] arrays for all species.
+ * @param idx_buffer Temporary moment fstate index, distinct from the prepared state.
+ * @param args Output pointers bound to the state being prepared, for all species.
  */
 void gyrokinetic_tinteg_ops_prepare_substep(
-  gkyl_gyrokinetic_app *app, double t_end, double dt, struct gkyl_gyrokinetic_fdot_args *args
+  gkyl_gyrokinetic_app *app, double t_end, double dt, int idx_buffer,
+  struct gkyl_gyrokinetic_fdot_args *args
 );
 
 /**
@@ -4672,7 +4729,7 @@ void gyrokinetic_tinteg_ops_prepare_substep(
  * @param app Gyrokinetic app.
  * @param t_end Accepted-state time for field and boundary data.
  * @param dt Accepted whole-step duration.
- * @param args Output pointers bound to accepted distributions and moment integrals.
+ * @param args Output pointers bound to accepted fstate index 0; index 1 is temporary.
  */
 void gyrokinetic_tinteg_ops_post_process_step(
   gkyl_gyrokinetic_app *app, double t_end, double dt, struct gkyl_gyrokinetic_fdot_args *args
@@ -4810,17 +4867,21 @@ void gyrokinetic_tinteg_ops_forward_euler(
 
 /**
  * Advance an SSP substep, preserving its initial moment integrals on retries.
- * Captures old-state diagnostics after timestep selection. Does not adapt sources,
+ * Preserves the input and unlisted fstates. Does not sample diagnostics, adapt sources,
  * scale species, prepare final fields/BCs, or publish accepted rates. The caller
  * must prepare the completed substep before consuming it.
  *
  * @param app Gyrokinetic app, with the substep's initial field and BCs prepared.
  * @param tcurr Substep initial time.
  * @param dt0 Requested substep duration.
+ * @param idx_in Prepared input fstate index.
+ * @param idx_out Distinct output fstate index.
+ * @param idx_buffers One temporary fstate index, distinct from input and output.
  * @return Actual and suggested timesteps and success status.
  */
 struct gkyl_update_status gyrokinetic_step_ssp_rk3(
-  gkyl_gyrokinetic_app *app, double tcurr, double dt0
+  gkyl_gyrokinetic_app *app, double tcurr, double dt0, int idx_in, int idx_out,
+  const int idx_buffers[]
 );
 
 /**
@@ -4835,16 +4896,20 @@ struct gkyl_update_status gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, 
 
 /**
  * Apply implicit effective rates, carrying moment integrals through the substep.
- * Copies all outputs to app-owned state. The caller prepares the constrained
+ * Leaves the input and unlisted fstates unchanged. The caller prepares the constrained
  * final state and owns diagnostics and accepted-rate publication.
  *
  * @param app Gyrokinetic app with initial field and BCs prepared.
  * @param tcurr Substep initial time.
  * @param dt Prescribed positive substep duration; no timestep reduction is performed.
+ * @param idx_in Prepared input fstate index.
+ * @param idx_out Distinct output fstate index.
+ * @param idx_buffers Unused; may be NULL.
  * @return Successful status with actual and suggested durations equal to dt.
  */
 struct gkyl_update_status gyrokinetic_step_implicit(
-  gkyl_gyrokinetic_app *app, double tcurr, double dt
+  gkyl_gyrokinetic_app *app, double tcurr, double dt, int idx_in, int idx_out,
+  const int idx_buffers[]
 );
 
 /**
@@ -4853,10 +4918,14 @@ struct gkyl_update_status gyrokinetic_step_implicit(
  * @param app App with initial field and BCs prepared.
  * @param tcurr Substep initial time.
  * @param dt0 Requested substep duration.
+ * @param idx_in Prepared input fstate index.
+ * @param idx_out Distinct output fstate index.
+ * @param idx_buffers One temporary fstate index, distinct from input and output.
  * @return Actual and suggested timesteps and success status.
  */
 struct gkyl_update_status gyrokinetic_step_ssp_rk2(
-  gkyl_gyrokinetic_app *app, double tcurr, double dt0
+  gkyl_gyrokinetic_app *app, double tcurr, double dt0, int idx_in, int idx_out,
+  const int idx_buffers[]
 );
 
 /**

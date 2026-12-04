@@ -229,7 +229,7 @@ gks_pos_apply_enabled(
 {
   struct timespec wtm = gkyl_wall_clock();
   // Copy f so we can calculate the moments of delta f later.
-  pos->fbuffer_ptr = fbuffer;
+  pos->fbuffer_ptr = pos->write_diagnostics ? pos->delta_f : fbuffer;
   gkyl_array_set(pos->fbuffer_ptr, -1.0, fout);
 
   // Shift each species.
@@ -237,6 +237,14 @@ gks_pos_apply_enabled(
     pos->shift_op_gk, &app->local, &gks->local, fout, gks->m0.marr, pos->delta_m0
   );
 
+  // Quasineutrality completes delta f after its correction; otherwise finish it here.
+  if (!app->post_positivity_quasineut || !pos->quasineut_rescale) {
+    if (pos->write_diagnostics) {
+      gkyl_array_accumulate(pos->fbuffer_ptr, 1.0, fout);
+    } else {
+      pos->fbuffer_ptr = NULL;
+    }
+  }
   app->stat.species_pos_shift_tm += gkyl_time_diff_now_sec(wtm);
 }
 
@@ -254,6 +262,7 @@ gk_species_positivity_init(
   pos->calc_integrated_diags_func = gks_pos_calc_integrated_diags_disabled;
   pos->write_integrated_diags_func = gks_pos_write_integrated_diags_disabled;
 
+  pos->delta_f = pos->fbuffer_ptr = NULL;
   if (pos->type) {
     pos->delta_m0 = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
 
@@ -267,6 +276,8 @@ gk_species_positivity_init(
     pos->apply_func = gks_pos_apply_enabled;
 
     if (pos->write_diagnostics) {
+      pos->delta_f = gkyl_array_clear(mkarr(app->use_gpu, gks->f->ncomp, gks->f->size), 0.0);
+      pos->fbuffer_ptr = pos->delta_f;
       // Allocate data for diagnostic moments.
       gk_species_moment_init(
         app, gks, &pos->moms, GKYL_F_MOMENT_M0M1M2PARM2PERP, GKYL_F_MOMENT_WEIGHT_NONE, false
@@ -352,6 +363,7 @@ gk_species_positivity_release(
     }
 
     if (pos->write_diagnostics) {
+      gkyl_array_release(pos->delta_f);
       gk_species_moment_release(app, &pos->moms);
       gk_species_moment_release(app, &pos->integ_moms);
       gkyl_dynvec_release(pos->integ_diag);

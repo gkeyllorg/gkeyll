@@ -2,6 +2,59 @@
 #include <gkyl_gyrokinetic_priv.h>
 
 void
+gyrokinetic_tinteg_ops_check_indices(
+  const gkyl_gyrokinetic_app *app, int idx_in, int idx_out, int num_buffers, const int idx_buffers[]
+)
+{
+  assert(idx_in != idx_out && (num_buffers == 0 || idx_buffers));
+  for (int i = 0; i < app->num_species; ++i) {
+    const struct gk_species *sp = &app->species[i];
+    assert(idx_in >= 0 && idx_in < sp->num_fstates);
+    assert(idx_out >= 0 && idx_out < sp->num_fstates);
+    assert(sp->step_moms.num_fstates == sp->num_fstates);
+    for (int b = 0; b < num_buffers; ++b) {
+      assert(idx_buffers[b] >= 0 && idx_buffers[b] < sp->num_fstates);
+      assert(idx_buffers[b] != idx_in && idx_buffers[b] != idx_out);
+      for (int prev = 0; prev < b; ++prev) {
+        assert(idx_buffers[b] != idx_buffers[prev]);
+      }
+    }
+  }
+}
+
+void
+gyrokinetic_tinteg_ops_bind(
+  gkyl_gyrokinetic_app *app, int idx_in, int idx_out, struct gkyl_gyrokinetic_fdot_args *args
+)
+{
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *sp = &app->species[i];
+    assert(idx_in >= 0 && idx_in < sp->num_fstates);
+    assert(idx_out >= 0 && idx_out < sp->num_fstates);
+    args->fin[i] = sp->fstates[idx_in];
+    args->fout[i] = sp->fstates[idx_out];
+    args->smom_in[i] = sp->step_moms.fstates[idx_in];
+    args->smom_out[i] = sp->step_moms.fstates[idx_out];
+  }
+}
+
+void
+gyrokinetic_tinteg_ops_publish(
+  gkyl_gyrokinetic_app *app, int idx_out, struct gkyl_gyrokinetic_fdot_args *args
+)
+{
+  struct timespec wst = gkyl_wall_clock();
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *sp = &app->species[i];
+    assert(idx_out >= 0 && idx_out < sp->num_fstates);
+    gk_species_copy_range(sp, sp->f, sp->fstates[idx_out], &sp->local_ext);
+    gk_stepped_moms_copy(&sp->step_moms, sp->step_moms.f, sp->step_moms.fstates[idx_out]);
+  }
+  gyrokinetic_tinteg_ops_bind(app, 0, 0, args);
+  app->stat.time_stepper_arithmetic_tm += gkyl_time_diff_now_sec(wst);
+}
+
+void
 gyrokinetic_tinteg_ops_release_species(const struct gk_species *species)
 {
   for (int fsi = 0; fsi < species->num_fstates; ++fsi) {
@@ -178,6 +231,9 @@ gyrokinetic_tinteg_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokin
   }
 
   gyrokinetic_tinteg_ops_alloc(app);
+  for (int m = 0; m < app->num_step_methods; ++m) {
+    gyrokinetic_tinteg_ops_check_indices(app, 0, 1, app->step_methods[m]->num_buffers, (int[]){2});
+  }
 }
 
 void
@@ -212,6 +268,20 @@ gyrokinetic_tinteg_ops_save_old_step_diagnostics(
     gk_species_calc_integ_mom_dt(app, gks, args->fin[i], dt, gks->fdot_mom_old);
   }
   gk_field_calc_energy_dt(app, app->field, dt, true);
+}
+
+void
+gyrokinetic_tinteg_ops_normalize_old_step_diagnostics(gkyl_gyrokinetic_app *app, double dt)
+{
+  struct timespec wst = gkyl_wall_clock();
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *sp = &app->species[i];
+    for (int m = 0; m < sp->fdot_integ_moms.num; ++m) {
+      gkyl_array_scale_range(sp->fdot_mom_old[m], 1.0 / dt, &app->local);
+    }
+  }
+  app->stat.fdot_tm += gkyl_time_diff_now_sec(wst);
+  gk_field_normalize_old_energy(app, app->field, dt);
 }
 
 void
@@ -273,22 +343,25 @@ gyrokinetic_tinteg_ops_prepare_substep_init(gkyl_gyrokinetic_app *app)
 
 void
 gyrokinetic_tinteg_ops_prepare_substep(
-  gkyl_gyrokinetic_app *app, double t_end, double dt, struct gkyl_gyrokinetic_fdot_args *args
+  gkyl_gyrokinetic_app *app, double t_end, double dt, int idx_buffer,
+  struct gkyl_gyrokinetic_fdot_args *args
 )
 {
-  // The completed integral is in fstate index 0; reuse fstate index 1 for scaling averages.
+  // Use the supplied temporary moment fstate for scaling averages.
   // Accepted rates remain untouched until finalization.
   struct gkyl_array **rates[app->num_species];
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_stepped_moms *sm = &app->species[i].step_moms;
-    gk_stepped_moms_set(sm, sm->fstates[1], 1.0 / dt, args->smom_out[i]);
-    rates[i] = sm->fstates[1];
+    assert(idx_buffer >= 0 && idx_buffer < sm->num_fstates);
+    assert(!sm->num || sm->fstates[idx_buffer] != args->smom_out[i]);
+    gk_stepped_moms_set(sm, sm->fstates[idx_buffer], 1.0 / dt, args->smom_out[i]);
+    rates[i] = sm->fstates[idx_buffer];
   }
   // Fixed-fraction densities contribute to the field source.
   for (int n = 0; n < app->num_scale_before_field; ++n) {
     int i = app->scale_before_field[n];
     struct gk_species *gks = &app->species[i];
-    gk_species_scaling_apply(app, gks, &gks->sca, args->fout[i], rates);
+    gk_species_scaling_apply(app, gks, &gks->sca, args->fout, rates);
   }
   gyrokinetic_calc_field(app, t_end, (const struct gkyl_array **)args->fout);
 
@@ -296,12 +369,12 @@ gyrokinetic_tinteg_ops_prepare_substep(
   for (int n = 0; n < app->num_scale_after_field; ++n) {
     int i = app->scale_after_field[n];
     struct gk_species *gks = &app->species[i];
-    gk_species_scaling_apply(app, gks, &gks->sca, args->fout[i], rates);
+    gk_species_scaling_apply(app, gks, &gks->sca, args->fout, rates);
   }
   for (int i_neut = 0; i_neut < app->num_species_neut; ++i_neut) {
     int i = app->species_idx_neut[i_neut];
     struct gk_species *gkns = &app->species[i];
-    gk_species_scaling_apply(app, gkns, &gkns->sca, args->fout[i], rates);
+    gk_species_scaling_apply(app, gkns, &gkns->sca, args->fout, rates);
   }
   gyrokinetic_apply_bc(app, t_end, args->fout);
 }
@@ -311,7 +384,7 @@ gyrokinetic_tinteg_ops_post_process_step(
   gkyl_gyrokinetic_app *app, double t_end, double dt, struct gkyl_gyrokinetic_fdot_args *args
 )
 {
-  gyrokinetic_tinteg_ops_prepare_substep(app, t_end, dt, args);
+  gyrokinetic_tinteg_ops_prepare_substep(app, t_end, dt, 1, args);
   gyrokinetic_tinteg_ops_save_new_step_diagnostics(app, dt, args);
   gk_field_calc_energy_dt(app, app->field, dt, false);
 

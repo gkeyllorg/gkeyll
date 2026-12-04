@@ -40,9 +40,10 @@ gk_neut_species_scaling_cross_moms_disabled(
 static void
 gk_neut_species_scaling_apply_enabled(
   gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_scaling *sca,
-  struct gkyl_array *fin, struct gkyl_array **bflux[]
+  struct gkyl_array *fin[], struct gkyl_array **bflux[]
 )
 {
+  struct gkyl_array *f = fin[gkns - app->species];
   struct gk_species *gks_ion = &app->species[sca->ion_idx];
   struct gkyl_array **bflux_ion = bflux[sca->ion_idx];
 
@@ -82,25 +83,25 @@ gk_neut_species_scaling_apply_enabled(
     double neut_scaling_fac = sca->recycling_coeff * bflux_intm0_global_ho / sca->react_vol_integ;
 
     // Divide by the present J*rho, and multiply by neut_scaling_fac*mass*Jm0_init.
-    gkyl_array_set_offset_range(sca->dndt_react, 1.0, fin, 0, &app->local);
+    gkyl_array_set_offset_range(sca->dndt_react, 1.0, f, 0, &app->local);
     for (int i = 0; i < gkns->num_moments; ++i) {
       gkyl_dg_div_op_range(
-        gks_ion->lte.moms.mem_geo, &app->basis, i, fin, i, fin, 0, sca->dndt_react, &app->local
+        gks_ion->lte.moms.mem_geo, &app->basis, i, f, i, f, 0, sca->dndt_react, &app->local
       );
     }
 
     for (int i = 0; i < gkns->num_moments; ++i) {
-      gkyl_dg_mul_op_range(&app->basis, i, fin, i, fin, 0, sca->Jm0_init, &app->local);
+      gkyl_dg_mul_op_range(&app->basis, i, f, i, f, 0, sca->Jm0_init, &app->local);
     }
 
-    gkyl_array_scale(fin, neut_scaling_fac * gkns->info.mass);
+    gkyl_array_scale(f, neut_scaling_fac * gkns->info.mass);
   }
 }
 
 static void
 gk_neut_species_scaling_apply_disabled(
   gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_scaling *sca,
-  struct gkyl_array *fin, struct gkyl_array **bflux[]
+  struct gkyl_array *fin[], struct gkyl_array **bflux[]
 )
 {
   // Do nothing.

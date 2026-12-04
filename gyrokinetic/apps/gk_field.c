@@ -417,6 +417,31 @@ gk_field_calc_energy(gkyl_gyrokinetic_app *app, double tm, const struct gk_field
 }
 
 void
+gk_field_normalize_old_energy(gkyl_gyrokinetic_app *app, struct gk_field *field, double dt)
+{
+  if (field->time_rate_diags) {
+    struct timespec wst = gkyl_wall_clock();
+    // Normalize the two saved scalars, retaining their separate CPU/GPU allocations.
+    double *energies[] = {field->em_energy_red_old, field->bg_energy_red_old};
+    for (int i = 0; i < 2; ++i) {
+      double energy_ho;
+      if (app->use_gpu) {
+        gkyl_cu_memcpy(&energy_ho, energies[i], sizeof(double), GKYL_CU_MEMCPY_D2H);
+      } else {
+        energy_ho = energies[i][0];
+      }
+      energy_ho *= 1.0 / dt;
+      if (app->use_gpu) {
+        gkyl_cu_memcpy(energies[i], &energy_ho, sizeof(double), GKYL_CU_MEMCPY_H2D);
+      } else {
+        energies[i][0] = energy_ho;
+      }
+    }
+    app->stat.phidot_tm += gkyl_time_diff_now_sec(wst);
+  }
+}
+
+void
 gk_field_calc_energy_dt(
   gkyl_gyrokinetic_app *app, const struct gk_field *field, double dt, bool is_old
 )

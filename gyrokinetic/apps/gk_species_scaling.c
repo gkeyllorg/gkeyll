@@ -39,16 +39,17 @@ gk_species_scaling_cross_moms_disabled(
 
 static void
 gk_species_scaling_apply_fixed_fraction_fluid(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca, struct gkyl_array *fin,
-  struct gkyl_array **bflux[]
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca,
+  struct gkyl_array *fin[], struct gkyl_array **bflux[]
 )
 {
+  struct gkyl_array *f = fin[gks - app->species];
   struct gk_species *gks_ref = &app->species[sca->ref_species_idx];
 
-  gk_species_moment_calc(app, &gks_ref->m0, gks_ref->local, app->local, gks_ref->f);
+  gk_species_moment_calc(app, &gks_ref->m0, gks_ref->local, app->local, fin[sca->ref_species_idx]);
   struct gkyl_array *target = sca->buffer_conf;
   gkyl_array_set_range(target, sca->fixed_fraction, gks_ref->m0.marr, &app->local);
-  sca->set_density_func(app, gks, fin, target);
+  sca->set_density_func(app, gks, f, target);
 }
 
 static void
@@ -111,34 +112,36 @@ gk_species_scaling_boltzmann_density(
 
 static void
 gk_species_scaling_apply_boltzmann(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca, struct gkyl_array *fin,
-  struct gkyl_array **bflux[]
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca,
+  struct gkyl_array *fin[], struct gkyl_array **bflux[]
 )
 {
+  struct gkyl_array *f = fin[gks - app->species];
   gk_species_scaling_boltzmann_density(app, gks, sca);
   // Both storage types accept a Jacobian-weighted target density.
   gkyl_dg_mul_op_range(
     &app->basis, 0, sca->buffer_conf, 0, sca->buffer_conf, 0, app->gk_geom->geo_int.jacobgeo,
     &app->local
   );
-  sca->set_density_func(app, gks, fin, sca->buffer_conf);
+  sca->set_density_func(app, gks, f, sca->buffer_conf);
 }
 
 static void
 gk_species_scaling_apply_fixed_fraction_kinetic(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca, struct gkyl_array *fin,
-  struct gkyl_array **bflux[]
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca,
+  struct gkyl_array *fin[], struct gkyl_array **bflux[]
 )
 {
+  struct gkyl_array *f = fin[gks - app->species];
   struct gk_species *gks_ref = &app->species[sca->ref_species_idx];
 
   // Reciprocal of the density of this species.
   struct gkyl_array *m0_inv = gks->lte.moms.marr;
-  gk_species_moment_calc(app, &gks->m0, gks->local, app->local, fin);
+  gk_species_moment_calc(app, &gks->m0, gks->local, app->local, f);
   gkyl_dg_inv_op_range(&app->basis, 0, m0_inv, 0, gks->m0.marr, &app->local);
 
   // Density of the reference species.
-  gk_species_moment_calc(app, &gks_ref->m0, gks_ref->local, app->local, gks_ref->f);
+  gk_species_moment_calc(app, &gks_ref->m0, gks_ref->local, app->local, fin[sca->ref_species_idx]);
 
   // Ratio of the densities.
   struct gkyl_array *m0ratio = gks->m0.marr;
@@ -147,17 +150,16 @@ gk_species_scaling_apply_fixed_fraction_kinetic(
   // Multiply this species by ratio of densities times fixed_fraction.
   gkyl_array_scale_range(m0ratio, sca->fixed_fraction, &app->local);
 
-  gkyl_dg_mul_conf_phase_op_range(
-    &app->basis, &gks->basis, fin, m0ratio, fin, &app->local, &gks->local
-  );
+  gkyl_dg_mul_conf_phase_op_range(&app->basis, &gks->basis, f, m0ratio, f, &app->local, &gks->local);
 }
 
 static void
 gk_species_scaling_apply_adiabatic(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca, struct gkyl_array *fin,
-  struct gkyl_array **bflux[]
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca,
+  struct gkyl_array *fin[], struct gkyl_array **bflux[]
 )
 {
+  struct gkyl_array *f = fin[gks - app->species];
   const struct gk_field *field = app->field;
   struct gkyl_array *dens = sca->dens_adiab;
 
@@ -168,13 +170,13 @@ gk_species_scaling_apply_adiabatic(
   gkyl_array_accumulate_range(dens, -1.0, sca->rho_bg, &app->local);
   gkyl_array_scale_range(dens, -1.0 / gks->info.charge, &app->local);
 
-  sca->set_density_func(app, gks, fin, dens);
+  sca->set_density_func(app, gks, f, dens);
 }
 
 static void
 gk_species_scaling_apply_disabled(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca, struct gkyl_array *fin,
-  struct gkyl_array **bflux[]
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca,
+  struct gkyl_array *fin[], struct gkyl_array **bflux[]
 )
 {
   // Do nothing.
@@ -317,8 +319,8 @@ gk_species_scaling_cross_moms(
 
 void
 gk_species_scaling_apply(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca, struct gkyl_array *fin,
-  struct gkyl_array **bflux[]
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca,
+  struct gkyl_array *fin[], struct gkyl_array **bflux[]
 )
 {
   sca->apply_func(app, gks, sca, fin, bflux);

@@ -1267,6 +1267,9 @@ gyrokinetic_post_positivity_quasineut_enabled(gkyl_gyrokinetic_app *app, struct 
       );
 
       gkyl_array_accumulate(pos->fbuffer_ptr, 1.0, fout[i]);
+      if (!pos->write_diagnostics) {
+        pos->fbuffer_ptr = NULL;
+      }
     }
   }
   app->stat.pos_shift_quasineut_tm += gkyl_time_diff_now_sec(wst);
@@ -1594,7 +1597,7 @@ gkyl_gyrokinetic_app_apply_ic(gkyl_gyrokinetic_app *app, double t0)
     int i = app->species_idx_char[i_char];
     struct gk_species *gks = &app->species[i];
     // Scale the adiabatic species to set its density.
-    gk_species_scaling_apply(app, gks, &gks->sca, gks->f, bflux);
+    gk_species_scaling_apply(app, gks, &gks->sca, distf, bflux);
   }
 
   // Apply boundary conditions.
