@@ -7,6 +7,8 @@ gyrokinetic_multib_forward_euler(
 )
 {
   const struct gkyl_array **fin = fdot_args->fin;
+  const struct gkyl_array **fbar_in = fdot_args->fbar_in;
+  struct gkyl_array **fbar_out = fdot_args->fbar_out;
   const struct gkyl_array **fin_neut = fdot_args->fin_neut;
   struct gkyl_array **fout = fdot_args->fout;
   struct gkyl_array **fout_neut = fdot_args->fout_neut;
@@ -33,6 +35,8 @@ gyrokinetic_multib_forward_euler(
     struct gkyl_gyrokinetic_fdot_args *sb_args = &sbapp->fdot_args;
     for (int i = 0; i < app->num_species; ++i) {
       sb_args->fin[i] = fin[li_charged + i];
+      sb_args->fbar_in[i] = fbar_in[li_charged + i];
+      sb_args->fbar_out[i] = fbar_out[li_charged + i];
       sb_args->fout[i] = fout[li_charged + i];
       sb_args->smom_in[i] = smom_in[li_charged + i];
       sb_args->smom_out[i] = smom_out[li_charged + i];
@@ -64,6 +68,9 @@ gyrokinetic_multib_forward_euler(
     for (int i = 0; i < app->num_species; ++i) {
       struct gk_species *gks = &sbapp->species[i];
       gk_species_step_f(gks, fout[li_charged + i], dta, fin[li_charged + i]);
+      gk_species_damping_forward_euler(
+        sbapp, gks, fin[li_charged + i], fbar_in[li_charged + i], fbar_out[li_charged + i], dta
+      );
       gk_stepped_moms_step_f(
         &gks->step_moms, smom_out[li_charged + i], dta, smom_in[li_charged + i]
       );
@@ -93,6 +100,8 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
 
   struct gkyl_gyrokinetic_multib_fdot_args *fdot_args = &app->fdot_args;
   const struct gkyl_array **fin = fdot_args->fin;
+  const struct gkyl_array **fbar_in = fdot_args->fbar_in;
+  struct gkyl_array **fbar_out = fdot_args->fbar_out;
   const struct gkyl_array **fin_neut = fdot_args->fin_neut;
   struct gkyl_array **fout = fdot_args->fout;
   struct gkyl_array **fout_neut = fdot_args->fout_neut;
@@ -122,6 +131,8 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
             struct gk_species *gks = &sbapp->species[i];
             fin[li_charged + i] = gks->f;
             fout[li_charged + i] = gks->f1;
+            fbar_in[li_charged + i] = gks->damping.fbar;
+            fbar_out[li_charged + i] = gks->damping.fbar1;
             // Stepped moments.
             gk_stepped_moms_clear(&gks->step_moms, gks->step_moms.f, 0.0);
             smom_in[li_charged + i] = gks->step_moms.f;
@@ -161,6 +172,8 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
             struct gk_species *gks = &sbapp->species[i];
             fin[li_charged + i] = gks->f1;
             fout[li_charged + i] = gks->fnew;
+            fbar_in[li_charged + i] = gks->damping.fbar1;
+            fbar_out[li_charged + i] = gks->damping.fbarnew;
             // Stepped moments.
             smom_in[li_charged + i] = gks->step_moms.f1;
             smom_out[li_charged + i] = gks->step_moms.fnew;
@@ -207,6 +220,10 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
               struct gk_species *gks = &sbapp->species[i];
               gk_species_combine(
                 gks, gks->f1, 3.0 / 4.0, gks->f, 1.0 / 4.0, gks->fnew, &gks->local_ext
+              );
+              gk_species_damping_combine(
+                gks, gks->damping.fbar1, 3.0 / 4.0, gks->damping.fbar, 1.0 / 4.0,
+                gks->damping.fbarnew, &gks->local_ext
               );
               gk_stepped_moms_combine(
                 &gks->step_moms, gks->step_moms.f1, 3.0 / 4.0, gks->step_moms.f, 1.0 / 4.0,
@@ -255,6 +272,8 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
             struct gk_species *gks = &sbapp->species[i];
             fin[li_charged + i] = gks->f1;
             fout[li_charged + i] = gks->fnew;
+            fbar_in[li_charged + i] = gks->damping.fbar1;
+            fbar_out[li_charged + i] = gks->damping.fbarnew;
             // Stepped moments.
             smom_in[li_charged + i] = gks->step_moms.f1;
             smom_out[li_charged + i] = gks->step_moms.fnew;
@@ -305,6 +324,13 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
                 gks, gks->f1, 1.0 / 3.0, gks->f, 2.0 / 3.0, gks->fnew, &gks->local_ext
               );
               gk_species_copy_range(gks, gks->f, gks->f1, &gks->local_ext);
+              gk_species_damping_combine(
+                gks, gks->damping.fbar1, 1.0 / 3.0, gks->damping.fbar, 2.0 / 3.0,
+                gks->damping.fbarnew, &gks->local_ext
+              );
+              gk_species_damping_copy_range(
+                gks, gks->damping.fbar, gks->damping.fbar1, &gks->local_ext
+              );
               // Step moment integrals with the same RK combination as f.
               gk_stepped_moms_combine(
                 &gks->step_moms, gks->step_moms.f1, 1.0 / 3.0, gks->step_moms.f, 2.0 / 3.0,
@@ -367,6 +393,9 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
               gk_species_calc_integ_mom_dt(
                 sbapp, gks, fout[b * ns_charged + i], dt, gks->fdot_mom_new
               );
+              if (gks->fbardot_mom_new) {
+                gks->damping.calc_fbar_mom_dt_func(sbapp, gks, dt, gks->fbardot_mom_new);
+              }
             }
             for (int i = 0; i < app->num_neut_species; ++i) {
               struct gk_neut_species *gkns = &sbapp->neut_species[i];

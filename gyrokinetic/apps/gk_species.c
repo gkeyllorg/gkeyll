@@ -104,7 +104,7 @@ gk_species_gyroaverage_enabled(
 double
 gk_species_rhs_static(
   gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
+  const struct gkyl_array *fbar_in, struct gkyl_array *rhs, struct gkyl_array **bflux_moms
 )
 {
   double omega_cfl = 1 / DBL_MAX;
@@ -500,6 +500,11 @@ gk_species_calc_integrated_mom_dynamic(gkyl_gyrokinetic_app *app, struct gk_spec
 
   gk_integ_moms_charged_calc_append(app, gks, &gks->integ_moms, gks->f, tm);
 
+  if (gks->fbardot_mom_old && gks->damping.type == GKYL_GK_DAMPING_LOW_PASS_FILTER) {
+    gk_integ_moms_calc_rate(
+      app, &gks->fbardot_integ_moms, gks->fbardot_mom_old, gks->fbardot_mom_new, tm
+    );
+  }
   if (gks->time_rate_diags) {
     gk_integ_moms_calc_rate(app, &gks->fdot_integ_moms, gks->fdot_mom_old, gks->fdot_mom_new, tm);
   }
@@ -520,6 +525,12 @@ gk_species_write_integrated_mom_dynamic(gkyl_gyrokinetic_app *app, struct gk_spe
   struct timespec wst = gkyl_wall_clock();
 
   gk_integ_moms_charged_write(app, gks, &gks->integ_moms, "", "Volume integrated moments.");
+  if (gks->fbardot_mom_old) {
+    gk_integ_moms_charged_write(
+      app, gks, &gks->fbardot_integ_moms, "fbardot_",
+      "Volume integrated moments of time rate of change of the low-pass-filtered distribution."
+    );
+  }
   if (gks->time_rate_diags) {
     gk_integ_moms_charged_write(
       app, gks, &gks->fdot_integ_moms, "fdot_", "Volume integrated moments of time rate of change."
@@ -614,6 +625,21 @@ gk_species_release_static(const gkyl_gyrokinetic_app *app, const struct gk_speci
 }
 
 void
+gk_species_init_fbar_diagnostics(gkyl_gyrokinetic_app *app, struct gk_species *gks)
+{
+  if (gks->info.time_rate_diagnostics && !gks->info.is_static &&
+      gks->damping.type == GKYL_GK_DAMPING_LOW_PASS_FILTER && !gks->fbardot_mom_old) {
+    enum gkyl_distribution_moments types[GKYL_F_MOMENT_COUNT];
+    for (int m = 0; m < gks->integ_moms.num; m++) {
+      types[m] = gks->integ_moms.ops[m].type;
+    }
+    gk_integ_moms_init(app, gks, &gks->fbardot_integ_moms, gks->integ_moms.num, types);
+    gks->fbardot_mom_old = gk_integ_moms_alloc_dt(app, &gks->fbardot_integ_moms);
+    gks->fbardot_mom_new = gk_integ_moms_alloc_dt(app, &gks->fbardot_integ_moms);
+  }
+}
+
+void
 gk_species_init_static(
   struct gkyl_gk *gk_app_inp, struct gkyl_gyrokinetic_app *app, struct gk_species *gks
 )
@@ -646,9 +672,15 @@ gk_species_apply_ic(gkyl_gyrokinetic_app *app, struct gk_species *gks, double t0
   if (gks->time_rate_diags) {
     gk_integ_moms_clear_dt(&gks->fdot_integ_moms, gks->fdot_mom_old, gks->fdot_mom_new);
   }
+  if (gks->fbardot_mom_old) {
+    gk_integ_moms_clear_dt(&gks->fbardot_integ_moms, gks->fbardot_mom_old, gks->fbardot_mom_new);
+  }
   if (gks->info.init_from_file.type == 0) {
     gk_species_projection_calc(app, gks, &gks->proj_init, gks->f, t0);
   }
+
+  // Initialize fbar for low-pass filter damping
+  gk_species_damping_set_fbar_to_f(gks, &gks->damping, gks->f);
 
   // We are pre-computing source for now as it is time-independent.
   gk_species_source_calc(app, gks, &gks->src, gks->lte.f_lte, t0);
@@ -708,10 +740,10 @@ gk_species_apply_ic_cross(gkyl_gyrokinetic_app *app, struct gk_species *gks_self
 double
 gk_species_rhs(
   gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
+  const struct gkyl_array *fbar_in, struct gkyl_array *rhs, struct gkyl_array **bflux_moms
 )
 {
-  return species->rhs_func(app, species, fin, rhs, bflux_moms);
+  return species->rhs_func(app, species, fin, fbar_in, rhs, bflux_moms);
 }
 
 double
@@ -923,6 +955,7 @@ gk_species_release_integrated_mom(
 void
 gk_species_init(struct gkyl_gk *inp, struct gkyl_gyrokinetic_app *app, struct gk_species *gks)
 {
+  gks->fbardot_mom_old = gks->fbardot_mom_new = 0;
   gks->time_rate_diags = false;
   gks->fdot_mom_old = gks->fdot_mom_new = 0;
   struct gkyl_gyrokinetic_species info = gks->info;
