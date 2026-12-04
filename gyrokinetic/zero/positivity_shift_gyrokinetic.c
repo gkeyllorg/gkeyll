@@ -42,6 +42,9 @@ gkyl_positivity_shift_gyrokinetic_new(
     gkyl_cu_memcpy(up->ffloor, ffloor_zero, sizeof(double[1]), GKYL_CU_MEMCPY_H2D);
 
     up->shiftedf = gkyl_array_cu_dev_new(GKYL_INT, 1, conf_rng_ext->volume);
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+    up->max_buffer_dev = gkyl_cu_malloc(conf_rng_ext->volume * sizeof(double));
+#endif
   }
 #endif
 
@@ -114,7 +117,7 @@ gkyl_positivity_shift_gyrokinetic_advance(
       for (int k = 0; k < num_cbasis; k++) {
         m0phase_in_c[k] = 0.0;
       }
-      up->kernels->m0(up->grid.dx, vmap_c, up->mass, bmag_c, distf_c, m0phase_in_c);
+      up->kernels->m0(up->grid.dx, vmap_c, up->mass, 0.0, bmag_c, NULL, distf_c, m0phase_in_c);
 
       // Add to the old number density.
       for (int k = 0; k < num_cbasis; k++) {
@@ -143,7 +146,7 @@ gkyl_positivity_shift_gyrokinetic_advance(
         for (int k = 0; k < num_cbasis; k++) {
           m0phase_out_c[k] = 0.0;
         }
-        up->kernels->m0(up->grid.dx, vmap_c, up->mass, bmag_c, distf_c, m0phase_out_c);
+        up->kernels->m0(up->grid.dx, vmap_c, up->mass, 0.0, bmag_c, NULL, distf_c, m0phase_out_c);
 
         if (m0phase_in_c[0] > 0.0 && m0phase_out_c[0] > 0.0) {
           // Rescale f in this cell so it keeps the same cell-averaged density.
@@ -299,6 +302,9 @@ gkyl_positivity_shift_gyrokinetic_release(gkyl_positivity_shift_gyrokinetic *up)
     gkyl_cu_free(up->ffloor);
     gkyl_cu_free(up->kernels);
     gkyl_array_release(up->shiftedf);
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+    gkyl_cu_free(up->max_buffer_dev);
+#endif
   }
 #endif
   gkyl_free(up);
