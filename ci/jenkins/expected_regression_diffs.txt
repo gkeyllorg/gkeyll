@@ -70,5 +70,6 @@ gyrokinetic/creg/rt_gk_tcv_iwl_adapt_source_2x2v_p1
 gyrokinetic/creg/rt_gk_tcv_iwl_adapt_source_3x2v_p1
 gyrokinetic/creg/rt_gk_tcv_iwl_adapt_source_num_3x2v_p1
 gyrokinetic/creg/rt_gk_tcv_sol_3x2v_p1
+gyrokinetic/creg/rt_gk_wham_2xIC_3x2v_p1
 gyrokinetic/creg/rt_gk_wham_3x2v_p1
 gyrokinetic/creg/rt_gk_wham_nonuniformx_3x2v_p1
