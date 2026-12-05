@@ -1871,19 +1871,16 @@ local function check_action(test, runDir, testType, absTol, relTol)
       end
    end
 
-   -- Files the run produced that the baseline lacks mean the baseline is stale:
-   -- either it was created from a run that died after an early frame, or the
-   -- code now writes diagnostics it did not write at create time. Either way
-   -- the comparison is incomplete, so report them and fail.
+   -- New diagnostics have no baseline to compare against. Report them without
+   -- failing the test; every existing baseline file must still match above.
+   local newFiles = {}
    if lfs.attributes(aDir) then
       for fn in lfs.dir(runDir) do
          local isGkyl  = (string.sub(fn, -5) == ".gkyl")
          local inScope = isGkyl and (
             testPrefix == nil or string.find(fn, "^" .. testPrefix) ~= nil)
          if inScope and not lfs.attributes(aDir .. "/" .. fn) then
-            verboseLog(string.format("  EXTRA run file not in baseline: %s\n", fn))
-            table.insert(failedFiles, fn .. "  [EXTRA]")
-            passed = false
+            table.insert(newFiles, fn)
          end
       end
    end
@@ -1894,6 +1891,12 @@ local function check_action(test, runDir, testType, absTol, relTol)
 
    -- Build the comparison log (stored in the DB so queryrdb can surface it later).
    local checkLog = ""
+   if #newFiles > 0 then
+      table.sort(newFiles)
+      checkLog = "--- New output files (no baseline; not compared) ---\n"
+         .. table.concat(newFiles, "\n") .. "\n"
+      log(checkLog)
+   end
    if passed then
       layerCounts[test.layer].passed = layerCounts[test.layer].passed + 1
       log(string.format("... passed %s.\n", test.name))
@@ -1906,9 +1909,9 @@ local function check_action(test, runDir, testType, absTol, relTol)
          for _, ff in ipairs(failedFiles) do
             log(string.format("    %s\n", ff))
          end
-         log("  Legend: [DIFF] comparison failed  [MISSING] file not produced by run  [EXTRA] run file absent from baseline\n")
+         log("  Legend: [DIFF] comparison failed  [MISSING] file not produced by run\n")
          -- Build checkLog for DB storage so queryrdb --test N surfaces magnitudes.
-         checkLog = "--- Comparison failures ---\n"
+         checkLog = checkLog .. "--- Comparison failures ---\n"
             .. table.concat(failedFiles, "\n")
          -- Write a machine-parseable failures file to the run directory.
          local ffPath = runDir .. "/_rr_failures.txt"

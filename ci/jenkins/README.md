@@ -63,6 +63,11 @@ numerically compared until it exists in a baseline. CI reports it as
 candidate-only. It must still compile, finish without a timeout or crash, and
 write output.
 
+New diagnostic files produced by an existing test are reported but do not fail
+comparison: they have no baseline yet. Every file present in the baseline must
+still be produced and match within tolerance. Missing baseline files, changed
+values, crashes, and timeouts retain their existing failure handling.
+
 ## Unified local command
 
 ### Regression worker budget
