@@ -6,88 +6,10 @@ contributor code.
 
 # Installation
 
-## Install Jenkins
-
-Install Jenkins LTS and Java 21 or newer with the normal local service
-mechanism (for example `brew install jenkins-lts` and `brew services start
-jenkins-lts` on macOS).
-
-## Open Jenkins browser
-
-Open the local Jenkins URL, normally `http://127.0.0.1:8080`, complete first
-start setup, and create an administrator account. During initial setup, install
-the Pipeline, Git, Credentials Binding, Git client, and GitHub Branch Source
-plugins.
-
-## Set up Jenkins
-
-### Create a Jenkins API token for the launcher
-
-Create an API token for the user who will run the client and save it locally:
-
-```sh
-mkdir -p "$HOME/.config/gkeyll/jenkins"; umask 077
-printf '%s:%s\n' '<jenkins-user>' '<jenkins-api-token>' > "$HOME/.config/gkeyll/jenkins/personal.auth"
-chmod 600 "$HOME/.config/gkeyll/jenkins/personal.auth"
-```
-
-The CI agent also reads this file to determine whether an older build is still
-running before pruning its cache. If the agent uses another Unix account, set
-`CI_JENKINS_READ_AUTH_FILE` to an agent-readable mode-600 `user:api-token` file.
-
-### Create the GitHub credential
-
-Create a classic GitHub PAT with only the `public_repo` scope and a short
-expiration. That scope covers commit statuses and pull-request or commit
-comments on the public repository; a fine-grained token needs **Commit
-statuses: write**, **Pull requests: write**, and **Contents: write** (commit
-comments) on `gkeyllorg/gkeyll` instead. Its owner must have push access to
-`gkeyllorg/gkeyll`, which GitHub requires to publish commit statuses. In **Manage Jenkins → Credentials**, add
-it to this controller as a **Username with password** credential: use the
-owner's GitHub username and the PAT as the password, then record its ID.
-Organization membership is not required.
-
-The Pipeline reads public source anonymously; this PAT is used only for
-authenticated GitHub API requests and status publication. Do not share it or
-store it outside this controller. Revoke or replace it when the controller or
-its owner changes.
-
-### Configure the Jenkins node and global environment
-
-Label the build node and set its non-interactive PATH to compilers, `cmake`,
-and Python with NumPy. Set these global environment variables:
-
-| Name | Meaning |
-| --- | --- |
-| `PERSONAL_NODE_LABEL` | Local Jenkins build-node label |
-| `PERSONAL_MKDEPS_SCRIPT` | `machines/` dependency script |
-| `PERSONAL_CONFIGURE_SCRIPT` | `machines/` configure script |
-| `PERSONAL_GITHUB_CREDENTIAL_ID` | GitHub status/API credential ID |
-| `PERSONAL_BUILD_JOBS` | Optional; default `3` |
-| `PERSONAL_REGRESSION_JOBS` | Optional; default `1` |
-| `PERSONAL_MPI_HOME` | Optional MPI installation path for both trees; default is each tree's `gkylsoft/openmpi` |
-| `PERSONAL_MPIEXEC` | Optional launcher override for both trees; default is `bin/mpiexec` under the selected MPI installation |
-| `PERSONAL_STATUS_CONTEXT` | Optional GitHub status context; default `continuous-integration/jenkins/personal-<hostname>` so each computer's status and report stay distinct |
-| `GKEYLL_CI_ROOT` | Required persistent writable root for baseline and candidate source, build, and regression data |
-| `GKEYLL_CI_TRUSTED_REF` | Optional reviewed branch or full SHA for `github_report.py` and `check_regression_results.lua`; default `main`. Set it only while staging a CI change |
-
-The selected dependency script must pass `--build-adas=yes` to
-`install-deps/mkdeps.sh` so ADAS data is available before unit tests run.
-
-The workflow sets `MPI_HOME` to `PERSONAL_MPI_HOME` while building each tree.
-If `PERSONAL_MPI_HOME` is unset or blank, it uses that tree's SHA-local
-`gkylsoft/openmpi`. Set `PERSONAL_MPI_HOME` (for example, `/opt/openmpi`) to use
-an existing MPI installation for both builds and parallel regressions.
-An ambient `MPI_HOME` does not select the CI installation.
-
-### Create the one parameterized Pipeline job
-
-Create Pipeline `gkeyll-ci-personal` from SCM repository
-`https://github.com/gkeyllorg/gkeyll.git`, branch `*/main`, and script path
-`ci/jenkins/jenkinsfile.personal`. Leave the SCM **Credentials** field empty:
-Gkeyll is public and the status credential is not a Git checkout credential.
-Do not let a selected PR provide its Pipeline. Run it once without selectors
-to register parameters.
+Follow the [terminal setup guide](README.setup.md#personal-installation), including
+its macOS/Linux service and toolchain differences. Start with a fresh Jenkins
+home. Setup configures the administrator, plugins, credentials, node, environment,
+job parameters, and theme without Jenkins browser configuration.
 
 # Launching CI jobs
 

@@ -28,6 +28,7 @@ Platforms:
   team           Local team-workstation Jenkins CI.
 
 Commands:
+  setup          Configure a fresh or helper-managed Jenkins controller.
   scan           Discover branches and report scheduled builds (team only).
   start          Start a Slurm Jenkins controller.
   validate       Validate a Slurm profile and show submission arguments.
@@ -60,6 +61,14 @@ EOF
 
 command_usage() {
     case "$1" in
+        setup) cat <<'EOF'
+Usage: gkeyll-ci.sh <platform> setup [--config FILE] [--dry-run | --check]
+
+Configure a fresh or helper-managed controller from a protected Bash file.
+--dry-run validates locally without applying changes.
+--check inspects the configured installation without applying changes.
+EOF
+        ;;
         run) cat <<'EOF'
 Usage: gkeyll-ci.sh run (--pr NUMBER | --candidate-ref REF --baseline-ref REF) [--allow-behind-candidate] [--follow]
 
@@ -174,7 +183,7 @@ main() {
 
     local platform="$1" client cluster
     case "$platform" in
-        scan|start|validate|run|active|recent|info|artifact|status|follow|abort)
+        setup|scan|start|validate|run|active|recent|info|artifact|status|follow|abort)
             if (($# == 2)) && [[ "$2" == -h || "$2" == --help ]]; then
                 command_usage "$platform"
                 return
@@ -210,5 +219,20 @@ main() {
     (($# > 0)) || die "provide a command for the $platform CI client (try: gkeyll-ci.sh $platform --help)"
     exec "$SCRIPT_DIR/$client" "$@"
 }
+
+# Resolve installation settings before platform dispatch (not PR-controlled).
+if (( $# >= 2 )) && [[ "$1" == personal || "$1" == slurm || "$1" == team ]]; then
+    if [[ "$2" == setup ]]; then
+        platform="$1"
+        shift 2
+        exec python3 "$SCRIPT_DIR/jenkins_setup.py" "$platform" setup "$@"
+    fi
+    if [[ "${GKEYLL_CI_CLIENT_APPLIED:-}" != 1 ]]; then
+        export GKEYLL_CI_CLIENT_APPLIED=1
+        platform="$1"
+        shift
+        exec python3 "$SCRIPT_DIR/jenkins_setup.py" "$platform" client "$@"
+    fi
+fi
 
 main "$@"

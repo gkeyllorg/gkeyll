@@ -9,7 +9,7 @@ cluster keeps its own submitted Slurm scripts for module loading, environment
 preparation and test launching. The shared Jenkins Pipeline handles builds,
 submission, comparison with a baseline, cancellation and reports.
 
-- First setup: [choose a profile](#choose-a-profile), [install the controller](#install-the-controller), then [configure the trusted job](#configure-the-trusted-job).
+- First setup: [choose a profile](#choose-a-profile), [install the controller](#install-the-controller), then [run CLI setup](README.setup.md#slurm-installation).
 - Daily use: [run and inspect builds](#operating-the-cluster-ci).
 - Configuration: [change settings](#changing-settings), including walltime, or consult the [complete profile reference](slurm-clusters/README.md#shell-profile-reference).
 - New sites: [add a cluster](#add-a-cluster) and follow the [site script contract](#site-script-contract).
@@ -116,117 +116,10 @@ it available to an existing Jenkins job pinned to another revision.
 
 ## Install the controller
 
-From the repository root of a reviewed checkout, after setting the environment
-for your profile:
-
-```sh
-"$JAVA_HOME/bin/java" -version
-./ci/jenkins/gkeyll-ci.sh slurm validate
-mkdir -p "$GKEYLL_CI_ROOT"
-curl -fL -o "$GKEYLL_CI_ROOT/jenkins.war" https://get.jenkins.io/war-stable/latest/jenkins.war
-./ci/jenkins/gkeyll-ci.sh slurm start
-hostname -f
-```
-
-`validate` checks local profile settings and script syntax and prints resolved
-settings plus `sbatch` arguments. It does not contact Jenkins or Slurm or run
-site scripts. `start` runs Jenkins in a detached tmux session, listening on
-`127.0.0.1:8080` by default. The controller survives logout.
-
-From your laptop, tunnel to the **exact host** printed by `hostname -f`:
-
-```sh
-ssh -N -o ExitOnForwardFailure=yes \
-  -L 127.0.0.1:8083:127.0.0.1:8080 your-user@controller.example.edu
-```
-
-On Perlmutter, use its public address as a jump host if needed; replace the
-final hostname with the recorded login host:
-
-```sh
-ssh -N -o ExitOnForwardFailure=yes \
-  -J your-user@perlmutter.nersc.gov \
-  -L 127.0.0.1:8083:127.0.0.1:8080 your-user@login20.chn.perlmutter.nersc.gov
-```
-
-Open `http://127.0.0.1:8083`, unlock Jenkins with the password in
-`$GKEYLL_CI_ROOT/jenkins_home/secrets/initialAdminPassword`, and install Pipeline,
-Git and Credentials Binding with their dependencies.
-
-If port 8080 is occupied on the cluster host, set `JENKINS_PORT` before
-starting Jenkins and change the tunnel's destination port to match. Set
-`CI_JENKINS_LOCAL_URL` in Jenkins to that host-side URL. The laptop's forwarded
-port is independent. Restore your cluster/root/Java/port settings in new shells.
-Separate controllers on one host need distinct roots, homes, ports and tmux
-sessions (`JENKINS_SESSION`).
-
-Create a Jenkins API token for your Jenkins user, then store it on the cluster:
-
-```sh
-umask 077
-printf '%s:%s\n' '<jenkins-user>' '<jenkins-api-token>' > "$GKEYLL_CI_ROOT/jenkins_home/jenkins-cli.auth"
-chmod 600 "$GKEYLL_CI_ROOT/jenkins_home/jenkins-cli.auth"
-```
-
-`JENKINS_CLI_AUTH_FILE` can override this client credential path. Separately,
-create a Jenkins **Username with password** credential containing your GitHub
-username and PAT; record its credential ID for the next step. Current CI uses
-commit statuses and report comments, so the PAT needs the permissions described
-in [Results in GitHub](README.md#results-in-github). Tokens never go in profiles.
-
-## Configure the trusted job
-
-For a controller dedicated to one cluster profile, open **Manage Jenkins →
-System → Global properties → Environment variables** and add these settings:
-
-| Variable | Value / purpose |
-| --- | --- |
-| `GKEYLL_CI_CLUSTER` | Profile ID, such as `perlmutter_gpu`. |
-| `GKEYLL_CI_ROOT` | The expanded absolute shared root used by the CLI. |
-| `SLURM_CI_GITHUB_CREDENTIAL_ID` | The GitHub credential ID created above. |
-| `SLURM_CI_ACCOUNT`, `SLURM_CI_QOS` | Account/QoS overrides required by your profile. |
-| `SLURM_CI_NODE_LABEL` | Optional agent label; defaults to the profile ID. |
-| `GKEYLL_CI_TRUSTED_REF` | Reviewed branch or full commit SHA for CI code; defaults to `main`. |
-| `CI_JENKINS_LOCAL_URL` | Agent-reachable Jenkins URL; defaults to `http://127.0.0.1:8080`, not the laptop tunnel URL. |
-| `CI_JENKINS_READ_AUTH_FILE` | Agent-readable API credential file for cache activity queries; defaults to `$GKEYLL_CI_ROOT/jenkins_home/jenkins-cli.auth`. Empty only if Jenkins permits anonymous build-state reads. |
-
-Save the settings. The profile ID and node label must be available before agent
-allocation; other overrides may also come from the agent environment. These
-installation variables are **not profile-file options**, except the account
-and QoS settings also listed in the reference below. Shell exports used for the
-CLI are not automatically forwarded to Jenkins builds.
-
-Give the login-side agent the selected label. Create a Pipeline job named
-`gkeyll-ci-PROFILE` (or your profile's `SLURM_CI_JOB_NAME`) and configure:
-
-- Definition: **Pipeline script from SCM**; SCM: **Git**.
-- Repository: `https://github.com/gkeyllorg/gkeyll.git`; no SCM credential.
-- Branch: reviewed `main`, or the reviewed CI branch you are staging.
-- Script path: `ci/jenkins/jenkinsfile.slurm_cluster`.
-
-When staging CI changes, set `GKEYLL_CI_TRUSTED_REF` to the reviewed revision
-containing them too. Never select the candidate PR as the trusted CI source.
-The Jenkinsfile pins the profile, helpers and site scripts, then loads its own
-copy from that snapshot to run the workflow. Do not set the internal
-`CI_SLURM_BOOTSTRAPPED` flag yourself.
-
-Run **Build Now** once to register parameters; its empty-selector failure is
-expected and submits no Slurm jobs. Then use **Build with Parameters** or the CLI.
-
-For several profiles on one controller, use distinct job/cache names and set
-the profile and its overrides in each job's trusted inline bootstrap instead
-of global settings. For example:
-
-```groovy
-node('example_cpu') {
-    dir('_slurm_entry') {
-        git branch: 'main', url: 'https://github.com/gkeyllorg/gkeyll.git'
-        withEnv(['GKEYLL_CI_CLUSTER=example_cpu', 'CI_SLURM_ENTRY_NODE=true']) {
-            load 'ci/jenkins/jenkinsfile.slurm_cluster'
-        }
-    }
-}
-```
+Follow the [terminal setup guide](README.setup.md#slurm-installation) using a fresh
+shared root and Jenkins home. Setup uses the existing tmux launcher and creates
+the trusted job, credentials, environment, parameters, and theme. No Jenkins
+browser configuration or initialization build is required.
 
 ## Operating the cluster CI
 
@@ -260,14 +153,13 @@ file described in [Numerical regression differences](README.md#numerical-regress
 Edit `ci/jenkins/slurm-clusters/slurm_ci_profile_PROFILE.sh` to change defaults
 for that profile; see the [available options and defaults](slurm-clusters/README.md#shell-profile-reference).
 Commit the change to the trusted CI revision Jenkins loads
-(`main` unless `GKEYLL_CI_TRUSTED_REF` selects another revision). An uncommitted
+(normally `main`). An uncommitted
 local edit, or an edit only in the candidate PR, does not change Jenkins's profile.
 
-For an installation-specific override, add the scalar variable with the same
-name in Jenkins's environment, using the location described in
-[Configure the trusted job](#configure-the-trusted-job). Global overrides apply
-to all profiles on that controller. Start a new build to use the new settings;
-running builds retain their resolved configuration.
+For installation-specific overrides, edit the protected local Bash configuration
+and rerun `slurm setup --dry-run`, `slurm setup`, and `slurm setup --check`.
+The applied settings reach Jenkins through setup; shell changes alone do not
+update its persistent environment. Running builds retain their configuration.
 
 ### Example: increase Perlmutter walltime
 

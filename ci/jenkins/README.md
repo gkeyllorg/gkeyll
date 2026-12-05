@@ -5,6 +5,7 @@ specialized CI capacity. Each setup owns its Jenkins job, node configuration
 and credentials. Slurm sites share one client and Pipeline, configured through
 editable shell profiles and separate site Slurm scripts.
 
+- [Shared terminal setup](README.setup.md): fresh personal, Slurm, and team installations.
 - [Personal computer CI](README.personal.md): manually run a selected GitHub
   pull request or candidate/baseline branch or commit on a local computer.
 - [Slurm cluster CI](README.slurm_cluster.md): common setup for CPU or GPU

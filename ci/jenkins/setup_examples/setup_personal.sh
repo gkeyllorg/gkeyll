@@ -1,0 +1,20 @@
+# Local, trusted operator configuration. Keep outside repository checkouts.
+# macOS: Homebrew service normally runs as your login user.
+# Linux: use the installed service account and its configured Jenkins home.
+JENKINS_HOME="$HOME/.jenkins"
+JAVA_HOME="/absolute/path/to/java21"
+JENKINS_PORT=8080
+GKEYLL_CI_ROOT="$HOME/.local/share/gkeyll-ci"
+PERSONAL_NODE_LABEL=personal
+# Linux: select machines/mkdeps.linux.sh and machines/configure.linux.cpu.sh.
+PERSONAL_MKDEPS_SCRIPT=machines/mkdeps.macos.sh
+PERSONAL_CONFIGURE_SCRIPT=machines/configure.macos.sh
+GKEYLL_CI_SETUP_GITHUB_USER=your-github-username
+# Existing protected files are required for noninteractive setup.
+GKEYLL_CI_SETUP_GITHUB_TOKEN_FILE="$HOME/.config/gkeyll/jenkins/github.pat"
+GKEYLL_CI_SETUP_ADMIN_USER=ci-admin
+GKEYLL_CI_SETUP_EXECUTORS=1
+GKEYLL_CI_SETUP_TOOLCHAIN_PATH="$PATH"
+# Linux: systemd / jenkins. macOS: brew / jenkins-lts.
+GKEYLL_CI_SETUP_SERVICE_MANAGER=brew
+GKEYLL_CI_SETUP_SERVICE_NAME=jenkins-lts

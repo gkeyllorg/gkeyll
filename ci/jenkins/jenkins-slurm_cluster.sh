@@ -187,7 +187,7 @@ start_controller() {
         fi
         # An existing tmux server may predate the caller's exported settings.
         # Pass resolved controller values explicitly to the detached process.
-        tmux new-session -d -s "$JENKINS_SESSION" env \
+        tmux new-session -d -s "$JENKINS_SESSION" env -u GKEYLL_CI_SLURM_OVERRIDES_FILE \
             "GKEYLL_CI_ROOT=$CI_ROOT" "JAVA_HOME=$JAVA_HOME" \
             "JENKINS_HOME=$JENKINS_HOME" "JENKINS_WEBROOT=$JENKINS_WEBROOT" \
             "TMPDIR=$JENKINS_TMPDIR" "JENKINS_PORT=$JENKINS_PORT" \
