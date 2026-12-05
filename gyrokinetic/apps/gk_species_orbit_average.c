@@ -165,6 +165,7 @@ gk_species_orbit_average_prepare(gkyl_gyrokinetic_app *app, struct gk_species *g
       .separatrix_margin = options->separatrix_margin,
       .positivity = options->positivity,
       .distribute_source = options->distribute_source,
+      .quadratic_energy_knots = options->quadratic_energy_knots,
       .frequency_is_infinite = options->frequency_is_infinite,
       .use_gpu = app->use_gpu,
     };

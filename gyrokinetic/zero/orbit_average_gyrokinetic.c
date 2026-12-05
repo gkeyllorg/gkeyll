@@ -493,6 +493,18 @@ gk_oa_build_block(
         // same piecewise-linear space as endpoint-plus-interior hat functions.
         int columns = pass == 0 && width > 0.0 ? intervals + 1 : 1;
         for (int mode = 0; mode < columns; ++mode) {
+          // Interior hats remain linear in H even when their knots are nonuniform.
+          double left = 0.0, center = 0.0, right = 0.0;
+          if (mode > 1) {
+            left = (double)(mode - 2) / intervals;
+            center = (double)(mode - 1) / intervals;
+            right = (double)mode / intervals;
+            if (inp->quadratic_energy_knots) {
+              left *= left;
+              center *= center;
+              right *= right;
+            }
+          }
           memset(moment, 0, nm * sizeof(double));
           for (int cell = 0; cell < count; ++cell) {
             for (int node = 0; node < GKYL_ORBIT_NUM_QUAD; ++node) {
@@ -510,7 +522,8 @@ gk_oa_build_block(
               } else if (mode == 1) {
                 value = coordinate;
               } else if (mode > 1) {
-                value = fmax(0.0, 1.0 - fabs(coordinate * intervals - (mode - 1)));
+                value = fmax(0.0, fmin((coordinate - left) / (center - left),
+                                       (right - coordinate) / (right - center)));
               }
               const double *basis = up->eval + node * nb;
               for (int row = 0; row < nb; ++row) {

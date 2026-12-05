@@ -154,6 +154,7 @@ struct gkyl_gyrokinetic_orbit_average {
   // A varying potential can require a residual along the contour to conserve kinetic power.
   // Passing and mixed cells retain the input source. The source projection is linear and signed.
   bool distribute_source;
+  bool quadratic_energy_knots; // Space knots uniformly in sqrt(H-Hmin) within each branch.
 };
 
 /** Cached-space and most recent implicit-relaxation diagnostics. */
