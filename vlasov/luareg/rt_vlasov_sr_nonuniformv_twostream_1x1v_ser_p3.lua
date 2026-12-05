@@ -8,7 +8,7 @@
 -- density.
 -- Figures of merit (serendipity p3, 64 x 64 cells): the field energy W_E grows as exp(2 gamma t)
 -- with gamma = 0.0421 (least-squares fit of ln W_E over t = 110-220) and saturates at t = 252
--- (maximum of W_E) with W_E = 2.10 at t = 265; electron number conserved to round-off (below
+-- (maximum of W_E) with W_E = 1.05 at t = 265; electron number conserved to round-off (below
 -- 2e-12).
 
 local Vlasov = G0.Vlasov

@@ -17,7 +17,10 @@
 // Figures of merit at t = 5e-9 (200 cells, serendipity p1, 1000 steps), from the cell averages: the
 // maximum of |E_y| is 8.93e-13, 1.90 times the amplitude mu_0 c J_0 / 800 the antenna radiates to
 // each side in free space, and |E_y| stays below 0.3% of the maximum for x < 0.483, beyond the
-// cutoff. |E_x| stays below 1e-10 V/m and the density at its initial value to round-off.
+// cutoff. |E_x| stays below 1e-10 V/m and the density at its initial value to round-off. On the
+// same cells, with one value per cell instead of two, the finite-volume counterpart (HLLC flux)
+// reaches 1.85 times that amplitude in the cell of the maximum here (x = 0.6275) and stays below
+// 0.3% of its maximum for x < 0.478.
 
 #include <math.h>
 #include <stdio.h>
@@ -248,7 +251,7 @@ main(int argc, char **argv)
   };
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electron equations (HLLC fluxes).
   // Created after the communicator: on GPUs under MPI the communicator selects this rank's
@@ -289,13 +292,16 @@ main(int argc, char **argv)
     .periodic_dirs = {},
 
     .num_species = 1,
-    .species = {{
-      .name = "elc",
-      .type = GKYL_SPECIES_FLUID,
-      .charge = ctx.charge_elc,
-      .mass = ctx.mass_elc,
-      .fluid = elc,
-    }},
+    .species =
+      {
+        {
+          .name = "elc",
+          .type = GKYL_SPECIES_FLUID,
+          .charge = ctx.charge_elc,
+          .mass = ctx.mass_elc,
+          .fluid = elc,
+        },
+      },
 
     .field = field,
 

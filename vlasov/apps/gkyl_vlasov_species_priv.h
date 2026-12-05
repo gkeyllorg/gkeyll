@@ -1542,6 +1542,12 @@ struct vm_fluid_species {
     gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
   );
   void (*calc_integrated_mom_func)(gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm);
+  // Euler and isothermal Euler: the cell average of the energy density (E, or the kinetic energy
+  // (1/2) rho u.u of component 4 plus the isothermal free energy v_t^2 rho ln rho) of the physical
+  // state, in component 6 of integ_mom.
+  void (*integrated_energy_func)(
+    gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid_phys
+  );
   void (*write_func)(gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm, int frame);
   // Write of the frames after frame 0 (write_func, or nothing for a static species).
   void (*write_frame_func)(gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm, int frame);
@@ -3267,8 +3273,19 @@ void vm_species_write(gkyl_vlasov_app *app, struct vm_species *vms, double tm, i
 void vm_species_write_mom(gkyl_vlasov_app *app, struct vm_species *vms, double tm, int frame);
 
 /**
+ * Mass, momentum and energy from the integrated moments [int f, int p_i f, int H f] of a species,
+ * in place: [m int f, m int p_i f, m int H f], with m int (gamma - 1) f as the energy of the models
+ * whose moment Hamiltonian is the Lorentz factor (SR, GR triad).
+ *
+ * @param vms Species object.
+ * @param vdim Number of velocity dimensions.
+ * @param avals In/out integrated moments (vdim + 2 values).
+ */
+void vm_species_integrated_mom_physical(const struct vm_species *vms, int vdim, double *avals);
+
+/**
  * Species calc integrated moment function (of the distribution and, when
- * requested, of the source).
+ * requested, of the source): mass, momentum and energy (vm_species_integrated_mom_physical).
  *
  * @param app Vlasov app object.
  * @param vms Species object.

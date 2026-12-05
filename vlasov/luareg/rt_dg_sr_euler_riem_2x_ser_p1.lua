@@ -9,7 +9,7 @@
 -- In the final frame the Lorentz factor on the diagonal at x = y = -0.2 is 12.9 (rho = 0.0288, from
 -- the primitive-variable expansions), against 12.3 with rt_dg_sr_euler_riem_hll_2x and 12.3 with
 -- rt_dg_sr_euler_riem_lax_2x. The three fluxes give Lorentz factors there within 5% of each other,
--- where the finite-volume twins (256 x 256 cells) give 14.8 (HLLC), 3.52 (HLL) and 2.98 (Lax). The
+-- where the finite-volume twins (256 x 256 cells) give 14.9 (HLLC), 3.51 (HLL) and 2.99 (Lax). The
 -- largest Lorentz factor of the cell averages is 24.3; rho ranges from 5.42e-3 to 1.393. The
 -- solution is symmetric about the diagonal; the cell averages of the final frame depart from that
 -- by less than 5e-9 in L1 of rho.

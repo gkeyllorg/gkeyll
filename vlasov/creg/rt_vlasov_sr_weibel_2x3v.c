@@ -5,8 +5,8 @@
 // hybrid basis (p = 2 in velocity space).
 // Linear theory (lab-frame plasma frequency sqrt(gamma_drift)) gives the growth rate gamma = 0.525
 // of the field amplitude, so the magnetic energy W_B grows as exp(2 gamma t); a least-squares fit
-// of ln W_B over t = 5-15 gives gamma = 0.535. W_B saturates at a first maximum of 7.80 at t = 21.5
-// and reaches its overall maximum, 12.8, at t = 26.5.
+// of ln W_B over t = 5-15 gives gamma = 0.535. W_B saturates at a first maximum of 3.90 at t = 21.5
+// and reaches its overall maximum, 6.40, at t = 26.5.
 
 #include <math.h>
 #include <stdio.h>
@@ -260,7 +260,7 @@ main(int argc, char **argv)
   int NVZ = APP_ARGS_CHOOSE(app_args.vcells[2], ctx.Nvz);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electrons.
   struct gkyl_vlasov_kinetic_species elc = {

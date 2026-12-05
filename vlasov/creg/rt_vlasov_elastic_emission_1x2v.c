@@ -183,7 +183,7 @@ main(int argc, char **argv)
   int NVY = APP_ARGS_CHOOSE(app_args.vcells[1], ctx.Nvy);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Elastic backscattering at the wall, with no inelastic (secondary) emission. The model takes
   // the unit charge that converts m v^2 / 2 to the energy unit of E_F and phi; with energies in

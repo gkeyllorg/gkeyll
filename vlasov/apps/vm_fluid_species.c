@@ -1,4 +1,8 @@
+#include <gkyl_gauss_quad_data.h>
 #include <gkyl_vlasov_priv.h>
+#include <gkyl_wv_iso_euler.h>
+
+#include <math.h>
 
 // Euler and isothermal Euler function pointers for primitive/auxiliary variables,
 // including computing the flow velocity, u, from rhou and rho with weak division, and
@@ -27,31 +31,90 @@ vm_fluid_species_euler_prim_vars(
   app->stat.fluid_species_vars_tm += gkyl_time_diff_now_sec(tm);
 }
 
+// Euler: the cell average of the total energy E.
+static void
+vm_fluid_species_euler_integrated_energy(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid_phys
+)
+{
+  gkyl_dg_calc_average_range(&app->basis, 6, f->integ_mom, 4, fluid_phys, app->local);
+}
+
+// Isothermal Euler: the cell average of (1/2) rho u.u + v_t^2 rho ln rho, the free energy from
+// the density at the (p+1)^cdim Gauss-Legendre nodes of the cell (on the host: isothermal Euler
+// runs on the CPU only).
+static void
+vm_fluid_species_iso_euler_integrated_energy(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid_phys
+)
+{
+  int cdim = app->cdim, num_basis = app->basis.num_basis, nq = app->poly_order + 1;
+  int num_nodes = 1, weight_sum = 1;
+  for (int d = 0; d < cdim; ++d) {
+    num_nodes *= nq;
+    weight_sum *= 2;
+  }
+  double ordinates[num_nodes * cdim], weights[num_nodes], basis_at_node[num_nodes * num_basis];
+  gkyl_ndim_ordinates_weights(cdim, ordinates, weights, nq);
+  for (int q = 0; q < num_nodes; ++q) {
+    app->basis.eval(&ordinates[q * cdim], &basis_at_node[q * num_basis]);
+  }
+  double vt = gkyl_wv_iso_euler_vt(f->equation);
+
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &app->local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&app->local, iter.idx);
+    const double *rho = gkyl_array_cfetch(fluid_phys, loc);
+    double *int_mom = gkyl_array_fetch(f->integ_mom, loc);
+    double free_energy = 0.0;
+    for (int q = 0; q < num_nodes; ++q) {
+      double rho_q = 0.0;
+      for (int k = 0; k < num_basis; ++k) {
+        rho_q += rho[k] * basis_at_node[q * num_basis + k];
+      }
+      free_energy += weights[q] * rho_q * log(rho_q);
+    }
+    int_mom[6] = 0.5 * int_mom[4] + vt * vt * free_energy / weight_sum;
+  }
+}
+
+// Euler and isothermal Euler integrated quantities of the physical state over the physical cells
+// (J times the computational volume on a position map): [rho, rho u_x, rho u_y, rho u_z,
+// (1/2) rho u.u, e], with u.u the weak product of the flow and its momentum, and e the energy
+// minus (1/2) rho u.u: the internal energy E - (1/2) rho u.u of Euler, the isothermal free energy
+// v_t^2 rho ln rho of isothermal Euler. The columns add up to the energy of the species.
 static void
 vm_fluid_species_euler_calc_integrated(
   struct gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm
 )
 {
-  double avals_fluid[6], avals_fluid_global[6];
+  double avals_fluid[7], avals_fluid_global[7];
   gkyl_array_clear(f->integ_mom, 0.0);
   vm_fluid_species_prim_vars(app, f, f->fluid);
-  // Euler and isothermal Euler integrated quantities: rho, rho ux, rho uy, rho uz, rho u^2, p
-  // (p = vth^2*rho for isothermal Euler), of the physical state over the physical cells (J times
-  // the computational volume on a position map).
+  const struct gkyl_array *fluid_phys = f->physical_func(app, f, f->fluid);
+  // Components 0-5: rho, rho u_x, rho u_y, rho u_z, rho u.u, p; component 6: the energy.
   gkyl_dg_calc_fluid_integrated_vars(
-    f->calc_fluid_vars, &app->local, f->physical_func(app, f, f->fluid), f->u, f->p, f->integ_mom
+    f->calc_fluid_vars, &app->local, fluid_phys, f->u, f->p, f->integ_mom
   );
+  f->integrated_energy_func(app, f, fluid_phys);
   f->weight_func(app, f->integ_mom, &app->local);
   gkyl_array_scale_range(f->integ_mom, app->grid.cellVolume, &app->local);
   if (app->use_gpu) {
     gkyl_array_reduce_range(f->red_integ_diag, f->integ_mom, GKYL_SUM, &app->local);
-    gkyl_cu_memcpy(avals_fluid, f->red_integ_diag, sizeof(double[6]), GKYL_CU_MEMCPY_D2H);
+    gkyl_cu_memcpy(avals_fluid, f->red_integ_diag, sizeof(double[7]), GKYL_CU_MEMCPY_D2H);
   } else {
     gkyl_array_reduce_range(avals_fluid, f->integ_mom, GKYL_SUM, &app->local);
   }
 
-  gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_SUM, 6, avals_fluid, avals_fluid_global);
-  gkyl_dynvec_append(f->integ_diag, tm, avals_fluid_global);
+  gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_SUM, 7, avals_fluid, avals_fluid_global);
+  double out[6];
+  for (int c = 0; c < 4; ++c) {
+    out[c] = avals_fluid_global[c];
+  }
+  out[4] = 0.5 * avals_fluid_global[4];
+  out[5] = avals_fluid_global[6] - out[4];
+  gkyl_dynvec_append(f->integ_diag, tm, out);
 }
 
 static void
@@ -265,12 +328,15 @@ vm_fluid_species_euler_init(
   f->red_wall_flux = app->use_gpu ? gkyl_cu_malloc(sizeof(double[5])) :
                                     gkyl_malloc(sizeof(double[5]));
 
-  // Euler and isothermal Euler integrated quantities: rho, rho ux, rho uy, rho uz, rho u^2, p
-  // (p = vth^2*rho for isothermal Euler).
-  f->integ_mom = mkarr(app->use_gpu, 6, app->local_ext.volume);
+  // Cell integrals of rho, rho u_x, rho u_y, rho u_z, rho u.u, p and the energy, which give the
+  // six integrated quantities of vm_fluid_species_euler_calc_integrated.
+  f->integ_mom = mkarr(app->use_gpu, 7, app->local_ext.volume);
   if (app->use_gpu) {
-    f->red_integ_diag = gkyl_cu_malloc(sizeof(double[6]));
+    f->red_integ_diag = gkyl_cu_malloc(sizeof(double[7]));
   }
+  f->integrated_energy_func = f->eqn_type == GKYL_EQN_ISO_EULER ?
+                                vm_fluid_species_iso_euler_integrated_energy :
+                                vm_fluid_species_euler_integrated_energy;
   // allocate dynamic-vector to store all-reduced integrated moments
   f->integ_diag = gkyl_dynvec_new(GKYL_DOUBLE, 6);
   f->is_first_integ_write_call = true;

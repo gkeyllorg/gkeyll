@@ -5,8 +5,9 @@
 // Exact: two shocks (at -0.0922 and 0.6584) around the contact at v* = 0.2425, with p* = 17.79 and
 // rho = 6.597 (left of the contact) and 1.536 (right). The final frame (400 cells) gives rho =
 // 6.596 and 1.537, p = 17.78 and 17.81, v = 0.2424 and 0.2429 on the plateaus; the L1 error of D is
-// 0.83%. The density overshoots by 2.7% behind the left shock and undershoots by 7.9% ahead of the
-// right one.
+// 0.78% (0.92% in the finite-volume twin, HLLC flux, on the same cells with one value per cell
+// instead of two). The density overshoots by 2.7% behind the left shock and undershoots by 7.9%
+// ahead of the right one.
 // The exact solution is that of the SR Riemann problem for a general equation of state (J. A. Pons,
 // J. M. Marti & E. Muller (2000), J. Fluid Mech. 422, 125).
 // A. Mignone & G. Bodo (2005), "An HLLC Riemann solver for relativistic flows - I. Hydrodynamics",
@@ -174,7 +175,7 @@ main(int argc, char **argv)
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Fluid equations.
   struct gkyl_wv_eqn *sr_euler = gkyl_wv_sr_euler_inew(&(struct gkyl_wv_sr_euler_inp){

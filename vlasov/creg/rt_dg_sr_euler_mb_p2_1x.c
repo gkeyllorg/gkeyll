@@ -5,7 +5,8 @@
 // Exact: two rarefactions (-0.946 to -0.856 and 0.572 to 0.907) around the contact at v* = -0.1951,
 // with p* = 3.548 and rho = 0.5370 (left of the contact) and 3.543 (right). The final frame (400
 // cells) gives rho = 0.5370 and 3.543, p = 3.548 and v = -0.1951 on the plateaus; the L1 error of D
-// is 0.55%, and the density dips to 0.401 at the contact.
+// is 0.54% (0.69% in the finite-volume twin, HLLC flux, on the same cells with one value per cell
+// instead of two), and the density dips to 0.401 at the contact.
 // The exact solution is that of the SR Riemann problem for a general equation of state (J. A. Pons,
 // J. M. Marti & E. Muller (2000), J. Fluid Mech. 422, 125).
 // A. Mignone & G. Bodo (2005), "An HLLC Riemann solver for relativistic flows - I. Hydrodynamics",
@@ -173,7 +174,7 @@ main(int argc, char **argv)
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Fluid equations.
   struct gkyl_wv_eqn *sr_euler = gkyl_wv_sr_euler_inew(&(struct gkyl_wv_sr_euler_inp){

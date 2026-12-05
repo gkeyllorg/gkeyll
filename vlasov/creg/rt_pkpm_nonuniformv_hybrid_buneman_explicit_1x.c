@@ -34,15 +34,15 @@
 // the staggered operator split.
 // Collisionless linear theory with kinetic electrons and the adiabatic ion fluid at k = 2 pi: gamma
 // = 0.19764 omega_pe, omega_r = 0.14251 omega_pe (0.19758 and 0.14254 with kinetic ions).
-// Figures of merit (48 cells, 64 in w): the field-energy history int E_x^2 dx grows at gamma =
-// 0.1922 over t = 20-65 (both species PKPM: 0.1921; the test with kinetic electrons and the same
-// ion fluid, 16 x 64 cells, which has no friction and no frictional heating: 0.1946). It peaks at
-// 7.1e-3 at t = 72.6 (both PKPM: 7.0e-3 at t = 72.6) and is 1.2e-3 at t = 80. At t = 80 the cell
-// averages of F in the two end cells of the electron w grid are at most 3e-5 of the largest cell
-// average. Electron and ion number are conserved to round-off (below 5e-12). The total energy
-// (field and the fluid energies of both species from the histories) changes by less than 1e-12 of
-// itself up to t = 40 and by less than 1e-10 up to t = 80. The mean of E_x is at round-off (below
-// 5e-15) at t = 80, where the largest cell average of E_x is 0.074.
+// Figures of merit (48 cells, 64 in w): the field-energy history (epsilon_0/2) int E_x^2 dx grows
+// at gamma = 0.1922 over t = 20-65 (both species PKPM: 0.1921; the test with kinetic electrons and
+// the same ion fluid, 16 x 64 cells, which has no friction and no frictional heating: 0.1946). It
+// peaks at 3.6e-3 at t = 72.6 (both PKPM: 3.5e-3 at t = 72.6) and is 5.9e-4 at t = 80. At t = 80
+// the cell averages of F in the two end cells of the electron w grid are at most 3e-5 of the
+// largest cell average. Electron and ion number are conserved to round-off (below 5e-12). The total
+// energy (field and the fluid energies of both species from the histories) changes by less than
+// 1e-12 of itself up to t = 40 and by less than 1e-10 up to t = 80. The mean of E_x is at round-off
+// (below 5e-15) at t = 80, where the largest cell average of E_x is 0.074.
 
 #include <math.h>
 #include <stdio.h>
@@ -355,7 +355,7 @@ main(int argc, char **argv)
   ctx.Nvx = NVX; // The velocity map uses the cell count.
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electrons.
   struct gkyl_vlasov_kinetic_species elc_kinetic = {

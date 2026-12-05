@@ -4,9 +4,9 @@
 // driver, with a passive third velocity dimension; the driver runs the tensor p = 1 hybrid basis
 // (p = 2 in velocity space). Ions are a neutralizing background.
 // Linear theory gives the growth rate gamma = 0.1828 of the field amplitude, so W_B = int |B|^2 dx
-// dy (the field-energy diagnostic) grows as exp(2 gamma t); with four tensor p = 1 cells per
-// wavelength a least-squares fit of ln W_B over t = 30-60 gives gamma = 0.172. W_B is still growing
-// at t_end = 80, where it is 0.138.
+// dy / (2 mu_0) (the field-energy diagnostic) grows as exp(2 gamma t); with four tensor p = 1 cells
+// per wavelength a least-squares fit of ln W_B over t = 30-60 gives gamma = 0.172. W_B is still
+// growing at t_end = 80, where it is 0.0692.
 
 #include <math.h>
 #include <stdio.h>
@@ -277,7 +277,7 @@ main(int argc, char **argv)
   int NVZ = APP_ARGS_CHOOSE(app_args.vcells[2], ctx.Nvz);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electrons.
   struct gkyl_vlasov_kinetic_species elc = {

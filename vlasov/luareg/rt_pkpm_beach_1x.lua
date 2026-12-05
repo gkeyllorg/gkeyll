@@ -25,7 +25,8 @@
 -- < 0.466, beyond both cutoffs; for x < 0.3 |E_x| stays below 0.02 V/m and the density changes by
 -- less than 1e-8; in the wave E_x reaches 3.5e3 V/m. The norm of the first-harmonic blocks of the
 -- distribution is at most 0.31 of that of F (at x = 0.9225), and 0.21 in the cell at the absorbing
--- edge.
+-- edge. On the same cells the 5-moment counterpart vlasov/creg/rt_dg_5m_mom_beach_magnetized_1x.c
+-- gives 1.72, 1.32 and 1.15 times that amplitude for |E_perp|, |E_y| and |E_z|.
 
 local Vlasov = G0.Vlasov
 

@@ -14,9 +14,9 @@
 -- density per species); k = 0.5 grows at 0.085, k = 1.5 at 0.091 and k = 2 only at 0.0046 (the
 -- cutoff is k = 2.02), and k >= 2.5 is stable. Figures of merit (tensor p2, 32 x 64 cells): the
 -- field energy W_E grows as exp(2 gamma t) with gamma = 0.125 (least-squares fit of ln W_E over t =
--- 28-47) and saturates at t = 78.8 (maximum of W_E, 0.326); at t = 85 the integrated electron
--- momentum (M1) and energy (integral of gamma f) are 1.30 and 1.21 of their initial values
--- (instability heating); number conserved to round-off (below 2e-13).
+-- 28-47) and saturates at t = 78.9 (maximum of W_E, 0.163); at t = 85 the integrated electron
+-- momentum (M1) and kinetic energy (integral of (gamma - 1) f) are 1.30 and 2.05 of their initial
+-- values (instability heating); number conserved to round-off (below 2e-13).
 
 local Vlasov = G0.Vlasov
 

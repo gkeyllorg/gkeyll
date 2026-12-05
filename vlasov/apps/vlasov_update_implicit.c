@@ -7,9 +7,10 @@
 // Kinetic species: implicit BGK collisions and implicit temperature sources, one
 // backward-Euler step of both per species, in three phases over all species: moments of the
 // stage state, the implicit update (which forms cross moments, so it needs all
-// species' moments first), then BCs and the copy back into the stage state.
+// species' moments first), then the BCs of the stage (at tstage) and the copy back into the
+// stage state.
 static void
-stage_implicit_species(gkyl_vlasov_app *app, double dt)
+stage_implicit_species(gkyl_vlasov_app *app, double tstage, double dt)
 {
   int num_species = app->num_species;
   struct gkyl_array *fstage[num_species];
@@ -33,7 +34,7 @@ stage_implicit_species(gkyl_vlasov_app *app, double dt)
 
   for (int i = 0; i < num_species; ++i) {
     if (app->species[i].type == GKYL_SPECIES_VLASOV) {
-      vlasov_species_finish_implicit_update(app, &app->species[i], fout[i], fstage[i], app->tcurr);
+      vlasov_species_finish_implicit_update(app, &app->species[i], fout[i], fstage[i], tstage);
     }
   }
 }
@@ -167,12 +168,12 @@ vm_coll_stage_advance(gkyl_vlasov_app *app, int stage, double dt)
 static const double stage_dt_frac[3] = {1.0, 1.0 / 4.0, 2.0 / 3.0};
 
 void
-vlasov_stage_implicit(gkyl_vlasov_app *app, int stage, double dt)
+vlasov_stage_implicit(gkyl_vlasov_app *app, int stage, double tstage, double dt)
 {
   // The implicit operators of the species take one backward-Euler step over the
   // stage's share of the time-step, on the state the stage produced.
   if (app->has_implicit_species_ops) {
-    stage_implicit_species(app, stage_dt_frac[stage - 1] * dt);
+    stage_implicit_species(app, tstage, stage_dt_frac[stage - 1] * dt);
   }
   // Species with a fluid aspect: the exchange between them; for PKPM species also implicit BGK
   // collisions and implicit temperature sources, with the weighted stage combination where the

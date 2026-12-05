@@ -6,7 +6,7 @@
 // Kinetic linear theory at k = 2 pi: gamma = 0.1976 omega_pe, omega_r = 0.1425 omega_pe (cold-beam
 // maximum 0.235).
 // Figures of merit (serendipity p2, 16 x 64 cells): the field energy grows at gamma = 0.1949 over t
-// = 20-65 and saturates at t = 72.0 with energy 1.1e-03 at t = 80; electron number conserved to
+// = 20-65 and saturates at t = 72.0 with energy 5.6e-04 at t = 80; electron number conserved to
 // round-off (below 1e-12).
 
 #include <math.h>
@@ -235,7 +235,7 @@ main(int argc, char **argv)
   int NVX = APP_ARGS_CHOOSE(app_args.vcells[0], ctx.Nvx);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electrons.
   struct gkyl_vlasov_kinetic_species elc = {

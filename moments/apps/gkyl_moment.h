@@ -435,7 +435,8 @@ struct gkyl_update_status gkyl_moment_update(gkyl_moment_app *app, double dt);
 int gkyl_moment_app_field_energy_ndiag(gkyl_moment_app *app);
 
 /**
- * Calculate integrated field energy. The "calc" method computes the
+ * Calculate integrated field energy, (epsilon0/2) int E_i^2 and
+ * (1/(2 mu0)) int B_i^2 per component. The "calc" method computes the
  * integrated moments and stores it. The "get" method returns the
  * values in the vals array, without storing it.
  *

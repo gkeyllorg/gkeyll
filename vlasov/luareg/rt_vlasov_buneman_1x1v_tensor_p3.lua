@@ -22,13 +22,14 @@
 -- should reproduce.
 -- Collisionless kinetic linear theory at k = 2 pi: gamma = 0.1976 omega_pe, omega_r = 0.1425
 -- omega_pe (cold-beam maximum 0.235).
--- Figures of merit (tensor p3, 16 x 64 cells): W_E = int E_x^2 dx (the field-energy diagnostic)
--- grows as exp(2 gamma t) with gamma = 0.1916 (least-squares fit of ln W_E over t = 20-65) and
--- saturates at t = 73.1 (maximum of W_E, 7.21e-03); electron number conserved to round-off (below
--- 2e-12). Most of the difference from the linear theory is the heating of the electrons: over t =
--- 20-50 the run grows at 0.1946, and the collisionless theory with the drift and the temperatures
--- of the run gives 0.1951. The total energy (field and both species, from the histories) has
--- changed by less than 5e-13 of itself at t = 60 and by +6.5e-5 at t = 80, after the saturation.
+-- Figures of merit (tensor p3, 16 x 64 cells): W_E = (epsilon_0/2) int E_x^2 dx (the field-energy
+-- diagnostic) grows as exp(2 gamma t) with gamma = 0.1916 (least-squares fit of ln W_E over t =
+-- 20-65) and saturates at t = 73.1 (maximum of W_E, 3.61e-03); electron number conserved to
+-- round-off (below 2e-12). Most of the difference from the linear theory is the heating of the
+-- electrons: over t = 20-50 the run grows at 0.1946, and the collisionless theory with the drift
+-- and the temperatures of the run gives 0.1951. The total energy (field and both species, from the
+-- histories) has changed by less than 2e-12 of itself at t = 60 and by +6.5e-5 at t = 80, after the
+-- saturation.
 
 local Vlasov = G0.Vlasov
 

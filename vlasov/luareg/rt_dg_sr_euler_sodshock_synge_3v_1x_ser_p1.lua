@@ -10,8 +10,9 @@
 -- Exact: a rarefaction (-0.559 to -0.143), the contact at v* = 0.4376 and a shock at 0.7291, with
 -- p* = 0.3124 and rho = 0.4280 (left of the contact) and 0.2812 (right; lab-frame density 0.3127).
 -- The final frame (400 cells) gives rho = 0.4280 and 0.2812, p = 0.3125 and 0.3124, v = 0.4375 and
--- 0.4376 on the plateaus; the L1 error of D is 0.16%, and the density undershoots the right state
--- by 17% just ahead of the shock.
+-- 0.4376 on the plateaus; the L1 error of D is 0.16% (0.25% in the finite-volume twin, HLLC flux,
+-- on the same cells with one value per cell instead of two), and the density undershoots the right
+-- state by 17% just ahead of the shock.
 -- The exact solution is that of the SR Riemann problem for a general equation of state (J. A. Pons,
 -- J. M. Marti & E. Muller (2000), J. Fluid Mech. 422, 125).
 

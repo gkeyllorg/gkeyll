@@ -3,6 +3,22 @@
 -- D. N. Smithe (2007), "Finite-difference time-domain simulation of fusion plasmas at radiofrequency time scales",
 -- Physics of Plasmas, Volume 14 (5): 056104.
 -- https://pubs.aip.org/aip/pop/article/14/5/056104/929539/Finite-difference-time-domain-simulation-of-fusion
+--
+-- The counterpart of vlasov/creg/rt_dg_5m_mom_beach_1x.c: the plasma frequency omega_p deltaT = 25
+-- (1 - x)^5 (deltaT = 0.01 / c) sits on a uniform background with omega_p deltaT = 0.025, the
+-- antenna current J_y = -J_0 sin(omega_drive t) fills 1 - 1/400 < x < 1, and the upper boundary of
+-- the field, next to the antenna, is absorbing (GKYL_FIELD_ABSORB). The electron fluid (1 eV, HLLC
+-- flux) is held about its initial state by the applied acceleration (T_e / m_e) d ln n / dx, which
+-- acts in the source step of the Strang split while the pressure gradient acts in the transport
+-- step.
+--
+-- Figures of merit at t = 5e-9 (200 cells, 316 steps): the maximum of |E_y| is 8.71e-13 at x =
+-- 0.6275, 1.85 times the amplitude mu_0 c J_0 / 800 the antenna radiates to each side in free
+-- space, and |E_y| stays below 0.3% of the maximum for x < 0.478, beyond the cutoff omega_p =
+-- omega_drive at x = 0.584. The residual of the hold grows with omega_p dt (up to 11.7): |E_x|
+-- reaches 69.5 V/m at x = 0.0275 (omega_p dt = 10.3) and stays below 0.19 V/m for x > 0.5 (omega_p
+-- dt < 0.4). The density changes by up to 3.3e-3 in the cells next to the copy boundary at x = 0
+-- and by at most 2.0e-5 beyond x = 0.025.
 
 local Moments = G0.Moments
 local Euler = G0.Moments.Eq.Euler
@@ -18,15 +34,16 @@ mass_elc = 9.10938215e-31 -- Electron mass.
 charge_elc = -1.602176487e-19 -- Electron charge.
 
 J0 = 1.0e-12 -- Reference current density (Amps / m^3).
+omega_p_floor = 0.025 -- Plasma frequency of the uniform background (times deltaT).
 
 -- Derived physical quantities (using non-normalized physical units).
 light_speed = 1.0 / math.sqrt(mu0 * epsilon0) -- Speed of light.
 
 -- Simulation parameters.
-Nx = 400 -- Cell count (x-direction).
+Nx = 200 -- Cell count (x-direction).
 Lx = 1.0 -- Domain size (x-direction).
 Lx100 = Lx / 100.0 -- Domain size over 100 (x-direction).
-x_last_edge = Lx - Lx / Nx -- Location of center of last upper cell (low density side).
+x_last_edge = Lx - Lx / 400.0 -- Lower edge of the antenna, which reaches the upper boundary (low density side).
 cfl_frac = 0.95 -- CFL coefficient.
 t_end = 5.0e-9 -- Final simulation time.
 num_frames = 1 -- Number of output frames.
@@ -61,14 +78,15 @@ momentApp = Moments.App.new {
   -- Electrons.
   elc = Moments.Species.new {
     charge = charge_elc, mass = mass_elc,
-    equation = Euler.new { gasGamma = gas_gamma },
+    equation = Euler.new { gasGamma = gas_gamma, rpType = G0.EulerRP.HLLC },
 
     -- Initial conditions function.
     init = function (t, xn)
       local x = xn[1]
 
-      local omegaPdt = 25.0 * (1.0 - x) * (1.0 - x) * (1.0 - x) * (1.0 - x) * (1.0 - x) -- Plasma frequency profile.
-      local ne = omegaPdt * omegaPdt / factor -- Electron number density.
+      -- Plasma frequency profile (times deltaT), on the uniform background.
+      local omegaPdt = 25.0 * (1.0 - x) * (1.0 - x) * (1.0 - x) * (1.0 - x) * (1.0 - x)
+      local ne = (omegaPdt * omegaPdt + omega_p_floor * omega_p_floor) / factor -- Electron number density.
     
       local rhoe = mass_elc * ne -- Electron mass density.
       local mome_x = 0.0 -- Electron momentum density (x-direction).
@@ -77,6 +95,18 @@ momentApp = Moments.App.new {
       local Ee_tot = ne * (-charge_elc) / (gas_gamma - 1.0) -- Electron total energy density.
  
       return rhoe, mome_x, mome_y, mome_z, Ee_tot
+    end,
+
+    -- Applied acceleration: (T_e / m_e) d ln n / dx at T_e = 1 eV holds the initial pressure gradient.
+    appliedAcceleration = function (t, xn)
+      local x = xn[1]
+
+      -- Plasma frequency profile (times deltaT) and its derivative.
+      local omegaPdt = 25.0 * (1.0 - x) * (1.0 - x) * (1.0 - x) * (1.0 - x) * (1.0 - x)
+      local omegaPdt_x = -125.0 * (1.0 - x) * (1.0 - x) * (1.0 - x) * (1.0 - x)
+      local dlogn_dx = 2.0 * omegaPdt * omegaPdt_x / (omegaPdt * omegaPdt + omega_p_floor * omega_p_floor)
+
+      return (-charge_elc / mass_elc) * dlogn_dx, 0.0, 0.0
     end,
 
     evolve = true, -- Evolve species?
@@ -119,7 +149,7 @@ momentApp = Moments.App.new {
     evolveAppliedCurrent = true, -- Evolve applied current.
 
     evolve = true, -- Evolve field?
-    bcx = { G0.FieldBc.bcCopy, G0.FieldBc.bcCopy } -- Copy boundary conditions (x-direction).
+    bcx = { G0.FieldBc.bcCopy, G0.FieldBc.bcAbsorb } -- Copy (lower) and absorbing (upper) boundary conditions (x-direction).
   }
 }
 

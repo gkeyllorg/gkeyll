@@ -8,7 +8,7 @@
 // In the final frame the Lorentz factor on the diagonal at x = y = -0.2 is 12.3 (rho = 0.0309, from
 // the primitive-variable expansions), against 12.9 with the HLLC flux of rt_dg_sr_euler_riem_2x.
 // The three fluxes give Lorentz factors there within 5% of each other, where the finite-volume
-// twins (256 x 256 cells) give 14.8 (HLLC), 3.52 (HLL) and 2.98 (Lax). The largest Lorentz factor
+// twins (256 x 256 cells) give 14.9 (HLLC), 3.51 (HLL) and 2.99 (Lax). The largest Lorentz factor
 // of the cell averages is 18.2; rho ranges from 5.41e-3 to 1.399. The solution is symmetric about
 // the diagonal; the cell averages of the final frame depart from that by less than 5e-13 in L1 of
 // rho.
@@ -228,7 +228,7 @@ main(int argc, char **argv)
   int NY = APP_ARGS_CHOOSE(app_args.xcells[1], ctx.Ny);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Fluid equations.
   struct gkyl_wv_eqn *sr_euler = gkyl_wv_sr_euler_inew(&(struct gkyl_wv_sr_euler_inp){

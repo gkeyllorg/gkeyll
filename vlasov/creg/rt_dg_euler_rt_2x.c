@@ -12,7 +12,10 @@
 // potential energy g int rho y dV falls by 1.69e-4. The departure from the mirror symmetry about x
 // = Lx / 2 is below 1e-7 at the end; it measures round-off, which the run amplifies by about 1e8
 // (the Lua twin, whose initial state differs in the last bits, also ends within 1e-7 of this run
-// and of the symmetry).
+// and of the symmetry). On the same cells, with one value per cell instead of four, the
+// finite-volume counterpart (HLLC flux) grows at gamma = 0.946 by the same fit and ends with the
+// kinetic energy 3.32e-4, the heavy fluid reaching down to y = 0.1675 and the light fluid up to y =
+// 0.6675.
 
 #include <math.h>
 #include <stdio.h>
@@ -193,7 +196,7 @@ main(int argc, char **argv)
   int NY = APP_ARGS_CHOOSE(app_args.xcells[1], ctx.Ny);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Fluid equations.
   // Created after the communicator: on GPUs under MPI the communicator selects this rank's

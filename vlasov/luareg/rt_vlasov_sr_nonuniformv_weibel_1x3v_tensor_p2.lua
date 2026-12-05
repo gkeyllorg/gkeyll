@@ -6,8 +6,8 @@
 -- p_z keep uniform cells.
 -- Linear theory (lab-frame plasma frequency sqrt(gamma_drift)) gives the growth rate gamma = 0.525
 -- of the field amplitude, so the magnetic energy W_B grows as exp(2 gamma t); a least-squares fit
--- of ln W_B over t = 5-15 gives gamma = 0.531. W_B saturates at a first maximum of 7.75 at t = 21.6
--- and reaches its overall maximum, 12.7, at t = 26.9.
+-- of ln W_B over t = 5-15 gives gamma = 0.531. W_B saturates at a first maximum of 3.88 at t = 21.6
+-- and reaches its overall maximum, 6.35, at t = 26.9.
 local Vlasov = G0.Vlasov
 
 -- Mathematical constants (dimensionless).

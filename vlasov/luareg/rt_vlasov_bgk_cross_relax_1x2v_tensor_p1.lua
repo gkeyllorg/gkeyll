@@ -6,11 +6,11 @@
 -- relative drift must stay below the ion thermal speed for the ion target temperature to remain
 -- positive. From the integrated moments (-imom) of each species, with u_s = M1_s / M0_s and T_s =
 -- m_s (<|v|^2> - |u_s|^2) / 2: over the run the particle number of each species changes by less
--- than 5e-14 (round-off), and the total energy m_e M2_e + m_i M2_i and the total momentum m_e M1_e
--- + m_i M1_i by less than the moment-correction tolerance, 1e-12 (relative). The drift difference
--- u_e - u_i decays at nu_ei + nu_ie = 1.01 (measured 1.010, log-linear fit over 0 <= t <= 5) and
--- the temperature difference T_e - T_i at 2 (nu_ei m_e + nu_ie m_i) / (m_e + m_i) = 0.0396
--- (measured 0.0396, fit over 5 <= t <= 20), the same rates as the LBO.
+-- than 5e-14 (round-off), and the total energy and the total momentum (the sums of the energy and
+-- momentum columns) by less than the moment-correction tolerance, 1e-12 (relative). The drift
+-- difference u_e - u_i decays at nu_ei + nu_ie = 1.01 (measured 1.010, log-linear fit over 0 <=
+-- t <= 5) and the temperature difference T_e - T_i at 2 (nu_ei m_e + nu_ie m_i) / (m_e + m_i) =
+-- 0.0396 (measured 0.0396, fit over 5 <= t <= 20), the same rates as the LBO.
 local Vlasov = G0.Vlasov
 
 -- Physical constants (using normalized code units).

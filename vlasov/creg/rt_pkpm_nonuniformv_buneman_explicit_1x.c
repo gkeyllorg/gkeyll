@@ -29,8 +29,8 @@
 // Collisionless kinetic linear theory at k = 2 pi: gamma = 0.1976 omega_pe, omega_r = 0.1425
 // omega_pe (cold-beam maximum 0.235).
 // Figures of merit (48 x 64 cells): the field energy grows at gamma = 0.1921 over t = 20-65,
-// saturates at 7.0e-3 at t = 72.6 and is 8.3e-4 at t = 80. The Vlasov test (serendipity p2, 16 x 64
-// cells) gives 0.1916, 7.0e-3 at t = 72.9 and 1.1e-3. It has one velocity dimension, which takes
+// saturates at 3.5e-3 at t = 72.6 and is 4.2e-4 at t = 80. The Vlasov test (serendipity p2, 16 x 64
+// cells) gives 0.1916, 3.5e-3 at t = 72.9 and 5.5e-4. It has one velocity dimension, which takes
 // all of the frictional heat (electron temperature +37.4% up to t = 40, +14.6% here), and its
 // figures are quoted as they are, not as the values to reproduce here. At t = 80 the cell averages
 // of F in the two end cells of the w grid are at most 4e-5 (electrons) and 3e-4 (ions) of the
@@ -379,7 +379,7 @@ main(int argc, char **argv)
   ctx.Nvx = NVX; // The velocity map uses the cell count.
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electrons.
   struct gkyl_vlasov_kinetic_species elc_kinetic = {

@@ -6,7 +6,7 @@
 -- Kinetic linear theory at k = 2 pi: gamma = 0.1976 omega_pe, omega_r = 0.1425 omega_pe (cold-beam
 -- maximum 0.235).
 -- Figures of merit (tensor p1 (hybrid), 16 x 64 cells): the field energy grows at gamma = 0.1945
--- over t = 20-65 and saturates at t = 72.3 with energy 1.0e-03 at t = 80; electron number conserved
+-- over t = 20-65 and saturates at t = 72.3 with energy 5.1e-04 at t = 80; electron number conserved
 -- to round-off (below 5e-13).
 
 local Vlasov = G0.Vlasov

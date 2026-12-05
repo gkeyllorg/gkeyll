@@ -1,10 +1,10 @@
 // Weibel instability of two counter-streaming electron beams (non-relativistic Vlasov-Maxwell).
 // 1x2v: the filamentation mode (k along x, beams along y) is seeded by a magnetic field
 // perturbation. Ions are a neutralizing background.
-// Linear theory gives the growth rate gamma = 0.0985 of the field amplitude, so W_B = int |B|^2 dx
-// (the field-energy diagnostic) grows as exp(2 gamma t); a least-squares fit of ln W_B over t =
-// 20-50 gives gamma = 0.098. W_B saturates at a first maximum of 0.108 at t = 58.9 and reaches its
-// overall maximum, 0.142, at t = 71.3.
+// Linear theory gives the growth rate gamma = 0.0985 of the field amplitude, so W_B = int |B|^2
+// dx / (2 mu_0) (the field-energy diagnostic) grows as exp(2 gamma t); a least-squares fit of ln
+// W_B over t = 20-50 gives gamma = 0.098. W_B saturates at a first maximum of 0.0540 at t = 58.9
+// and reaches its overall maximum, 0.0709, at t = 71.3.
 
 #include <math.h>
 #include <stdio.h>
@@ -237,7 +237,7 @@ main(int argc, char **argv)
   int NVY = APP_ARGS_CHOOSE(app_args.vcells[1], ctx.Nvy);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electrons.
   struct gkyl_vlasov_kinetic_species elc = {

@@ -3,8 +3,9 @@
 -- electric field from Gauss's law in the ratio E_y/E_x of the growing eigenmode. Ions are a
 -- neutralizing background.
 -- Linear theory gives the growth rate gamma = 0.1828 of the field amplitude, so W_B = int |B|^2 dx
--- dy (the field-energy diagnostic) grows as exp(2 gamma t); a least-squares fit of ln W_B over t =
--- 30-60 gives gamma = 0.183. The mode saturates at t = 75.6, the maximum of W_B (0.140).
+-- dy / (2 mu_0) (the field-energy diagnostic) grows as exp(2 gamma t); a least-squares fit of ln
+-- W_B over t = 30-60 gives gamma = 0.183. The mode saturates at t = 75.5, the maximum of W_B
+-- (0.0698).
 local Vlasov = G0.Vlasov
 
 -- Mathematical constants (dimensionless).

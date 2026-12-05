@@ -109,11 +109,6 @@ static const struct gkyl_str_int_pair source_type[] = {
   {0, 0}
 };
 
-// Isothermal Euler Riemann problem -> enum map. The values are those of the Euler map, so that
-// G0.EulerRP.Roe and G0.EulerRP.Lax select the same solver; the constructor translates them.
-static const struct gkyl_str_int_pair iso_euler_rp_type[] =
-  {{"Roe", WV_EULER_RP_ROE}, {"Lax", WV_EULER_RP_LAX}, {0, 0}};
-
 // Vlasov radiation type -> enum map.
 static const struct gkyl_str_int_pair radiation_type[] = {
   {"None", GKYL_VM_NO_RADIATION},
@@ -172,12 +167,6 @@ void
 gkyl_register_vlasov_radiation_types(lua_State *L)
 {
   register_types(L, radiation_type, "VMRadiation");
-}
-
-void
-gkyl_register_vlasov_iso_euler_rp_types(lua_State *L)
-{
-  register_types(L, iso_euler_rp_type, "IsoEulerRP");
 }
 
 void
@@ -399,16 +388,9 @@ eqn_iso_euler_lw_new(lua_State *L)
   if (vt < 0) {
     return luaL_error(L, "Thermal velocity \"vThermal\" not specified properly!");
   }
-  enum gkyl_wv_iso_euler_rp rp_type = WV_ISO_EULER_RP_ROE;
-  switch (glua_tbl_get_integer(L, "rpType", WV_EULER_RP_ROE)) {
-    case WV_EULER_RP_ROE:
-      rp_type = WV_ISO_EULER_RP_ROE;
-      break;
-    case WV_EULER_RP_LAX:
-      rp_type = WV_ISO_EULER_RP_LAX;
-      break;
-    default:
-      return luaL_error(L, "IsoEuler: \"rpType\" must be G0.IsoEulerRP.Roe or G0.IsoEulerRP.Lax!");
+  enum gkyl_wv_iso_euler_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_ISO_EULER_RP_ROE);
+  if (rp_type != WV_ISO_EULER_RP_ROE && rp_type != WV_ISO_EULER_RP_LAX) {
+    return luaL_error(L, "IsoEuler: \"rpType\" must be G0.IsoEulerRP.Roe or G0.IsoEulerRP.Lax!");
   }
 
   struct wv_eqn_lw *iso_euler_lw = gkyl_malloc(sizeof(*iso_euler_lw));
@@ -5381,6 +5363,7 @@ vm_app_run(lua_State *L)
     // A step that is not positive and finite (from a NaN rate) is a failed update.
     if (!status.success || !(status.dt_actual > 0.0) || !isfinite(status.dt_actual)) {
       gkyl_vlasov_app_cout(app, stdout, "** Update method failed! Aborting simulation ....\n");
+      ret_status = false;
       break;
     }
 
@@ -5420,6 +5403,7 @@ vm_app_run(lua_State *L)
         write_data(&io_trig, app, t_curr, true);
         vm_nn_run_advance(nn_run, app, t_curr, true);
 
+        ret_status = false;
         break;
       }
     } else {
@@ -5464,6 +5448,11 @@ vm_app_run(lua_State *L)
     app, stdout, "Species collisional moments took %g secs\n", stat.species_coll_mom_tm
   );
   gkyl_vlasov_app_cout(app, stdout, "Total updates took %g secs\n", stat.total_tm);
+
+  // A failed simulation raises a Lua error, so that gkeyll exits with a nonzero status.
+  if (!ret_status) {
+    return luaL_error(L, "Simulation failed: the time-step update failed or stayed too small.");
+  }
 
 freeresources:
 
@@ -5575,7 +5564,6 @@ gkyl_vlasov_lw_openlibs(lua_State *L)
   gkyl_register_vlasov_collision_types(L);
   gkyl_register_vlasov_source_types(L);
   gkyl_register_vlasov_radiation_types(L);
-  gkyl_register_vlasov_iso_euler_rp_types(L);
   gkyl_register_vlasov_coll_side_types(L);
   gkyl_register_vlasov_schunk_nagy_types(L);
 

@@ -16,7 +16,8 @@
 // relative L2 residual 3.6%, versus 11% for a Gaussian; the isothermal r0 from the final sigma^2 =
 // K/M and rho0 is 1.79); the mass changes by +0.05% over the run (the absorbing boundaries sweep
 // out the signed, under-resolved tails of the distribution in the large outer cells) and the total
-// energy (kinetic minus half the gravitational energy file, int |grad phi_g|^2/alpha_g) by 1e-3.
+// energy (the kinetic energy plus the gravitational energy, -int |grad phi_g|^2/(2 alpha_g)) by
+// 1e-3.
 
 #include <math.h>
 #include <stdio.h>
@@ -222,7 +223,7 @@ main(int argc, char **argv)
   ctx.Nvx = NVX;
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Dark matter. The velocity grid is computational, mapped to physical velocities by mapc2p_vel.
   struct gkyl_vlasov_kinetic_species dm = {

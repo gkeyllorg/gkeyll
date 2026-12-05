@@ -451,7 +451,7 @@ main(int argc, char **argv)
   int NVX = APP_ARGS_CHOOSE(app_args.vcells[0], ctx.Nvx);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Secondary electron emission at the wall, driven by the electrons hitting it. The models
   // take the unit charge that converts m v^2 / 2 to the energy unit of the fits; with the fits

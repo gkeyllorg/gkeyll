@@ -220,7 +220,7 @@ main(int argc, char **argv)
   int NVY = APP_ARGS_CHOOSE(app_args.vcells[1], ctx.Nvy);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Heated species.
   struct gkyl_vlasov_kinetic_species heat = {

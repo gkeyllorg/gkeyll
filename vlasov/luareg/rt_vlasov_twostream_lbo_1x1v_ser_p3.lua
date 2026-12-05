@@ -5,9 +5,9 @@
 -- electrons.
 -- Kinetic linear theory: a purely growing mode with gamma = 0.2770 omega_pe (cold-beam limit
 -- 0.308).
--- Figures of merit (serendipity p3, 64 x 32 cells): W_E = int E_x^2 dx (the field-energy
--- diagnostic) grows at gamma = 0.2734 over t = 20-40 and saturates at t = 45.6 with W_E = 56.0 at t
--- = 50; electron number conserved to round-off (below 2e-12).
+-- Figures of merit (serendipity p3, 64 x 32 cells): W_E = (epsilon_0/2) int E_x^2 dx (the
+-- field-energy diagnostic) grows at gamma = 0.2734 over t = 20-40 and saturates at t = 45.6 with
+-- W_E = 28.0 at t = 50; electron number conserved to round-off (below 2e-12).
 
 local Vlasov = G0.Vlasov
 

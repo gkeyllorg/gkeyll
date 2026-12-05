@@ -13,7 +13,7 @@
 -- Kinetic linear theory without collisions: a purely growing mode with gamma = 0.2770 omega_pe
 -- (cold-beam limit 0.308).
 -- Figures of merit (64 x 32 cells): the field energy grows at gamma = 0.2760 over t = 20-40 and
--- saturates at t = 45.4 with peak energy 100. It is 68.0 at t = 48 and 52.4 at t = 50. Electron
+-- saturates at t = 45.4 with peak energy 49.9. It is 34.0 at t = 48 and 26.2 at t = 50. Electron
 -- number is conserved to round-off (below 5e-13).
 
 local Vlasov = G0.Vlasov

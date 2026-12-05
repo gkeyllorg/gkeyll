@@ -12,9 +12,9 @@
 // density per species); k = 0.5 grows at 0.085, k = 1.5 at 0.091 and k = 2 only at 0.0046 (the
 // cutoff is k = 2.02), and k >= 2.5 is stable. Figures of merit (serendipity p2, 32 x 64 cells):
 // the field energy W_E grows as exp(2 gamma t) with gamma = 0.130 (least-squares fit of ln W_E over
-// t = 28-47) and saturates at t = 73.3 (maximum of W_E, 0.268); at t = 85 the integrated electron
-// momentum (M1) and energy (integral of gamma f) are 1.34 and 1.27 of their initial values
-// (instability heating); number conserved to round-off (below 2e-13).
+// t = 28-47) and saturates at t = 73.3 (maximum of W_E, 0.134); at t = 85 the integrated electron
+// momentum (M1) and kinetic energy (integral of (gamma - 1) f) are 1.34 and 2.39 of their initial
+// values (instability heating); number conserved to round-off (below 2e-13).
 
 #include <math.h>
 #include <stdio.h>
@@ -298,7 +298,7 @@ main(int argc, char **argv)
   int NVX = APP_ARGS_CHOOSE(app_args.vcells[0], ctx.Nvx);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electrons.
   struct gkyl_vlasov_kinetic_species elc = {

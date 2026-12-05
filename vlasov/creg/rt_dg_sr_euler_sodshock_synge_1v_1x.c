@@ -10,8 +10,9 @@
 // Exact: a rarefaction (-0.909 to -0.594), the contact at v* = 0.4243 and a shock at 0.9553, with
 // p* = 0.2994 and rho = 0.5927 (left of the contact) and 0.2036 (right; lab-frame density 0.2249).
 // The final frame (400 cells) gives rho = 0.5927 and 0.2037, p = 0.2994 and v = 0.4243 on the
-// plateaus; the L1 error of D is 0.30%, and the density undershoots the right state by 14% just
-// ahead of the shock.
+// plateaus; the L1 error of D is 0.30% (0.37% in the finite-volume twin, HLLC flux, on the same
+// cells with one value per cell instead of two), and the density undershoots the right state by 14%
+// just ahead of the shock.
 // The exact solution is that of the SR Riemann problem for a general equation of state (J. A. Pons,
 // J. M. Marti & E. Muller (2000), J. Fluid Mech. 422, 125).
 
@@ -177,7 +178,7 @@ main(int argc, char **argv)
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Fluid equations.
   struct gkyl_wv_eqn *sr_euler = gkyl_wv_sr_euler_inew(&(struct gkyl_wv_sr_euler_inp){

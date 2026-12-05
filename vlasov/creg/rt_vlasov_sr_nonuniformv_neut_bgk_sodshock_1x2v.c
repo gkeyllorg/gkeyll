@@ -5,17 +5,16 @@
 // the gas is relativistically hot; the reference is the exact Riemann solution of the
 // Maxwell-Juttner gas.
 // The BGK target is the Maxwell-Juttner distribution with the lab-frame density, momentum and
-// energy of f (Landau matching), so the operator conserves all three: the integrated energy
-// int gamma f changes by 3.9e-7 over this run.
-// Quadratic velocity maps cluster the cells at the origin of velocity space.
-// A cubic position map clusters the configuration cells at the initial discontinuity (smallest cell
-// Lx/256, about half a mean free path), which the p = 1 bases need to keep the stationary-frame
-// temperature positive through the first stage.
-// Exact solution at t = 0.3: shock at x = 0.742, contact at 0.635, post-shock lab-frame density
-// 0.282, velocity 0.449.
-// Measured at t = 0.3 from frame 1: the post-shock lab-frame density and velocity (M0 and M1x/M0 at
-// x = 0.688, midway between the exact contact and shock) are 0.288 and 0.452, and the shock, where
-// M0 crosses the midpoint between that density and the upstream 0.125, sits at x = 0.742.
+// energy of f (Landau matching), so the operator conserves all three: the integrated energy int
+// gamma f (the sum of the first and the last integrated-moment columns) changes by 3.9e-7 over this
+// run. Quadratic velocity maps cluster the cells at the origin of velocity space. A cubic position
+// map clusters the configuration cells at the initial discontinuity (smallest cell Lx/256, about
+// half a mean free path), which the p = 1 bases need to keep the stationary-frame temperature
+// positive through the first stage. Exact solution at t = 0.3: shock at x = 0.742, contact at
+// 0.635, post-shock lab-frame density 0.282, velocity 0.449. Measured at t = 0.3 from frame 1: the
+// post-shock lab-frame density and velocity (M0 and M1x/M0 at x = 0.688, midway between the exact
+// contact and shock) are 0.288 and 0.452, and the shock, where M0 crosses the midpoint between that
+// density and the upstream 0.125, sits at x = 0.742.
 // rt_vlasov_sr_nonuniformv_neut_bgk_sodshock_im_1x2v runs the problem in the Euler limit.
 
 #include <math.h>
@@ -278,7 +277,7 @@ main(int argc, char **argv)
   int NVY = APP_ARGS_CHOOSE(app_args.vcells[1], ctx.Nvy);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Neutrals.
   struct gkyl_vlasov_kinetic_species neut = {

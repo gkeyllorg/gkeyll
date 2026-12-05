@@ -56,7 +56,7 @@ momentApp = Moments.App.new {
   
   -- Fluid.
   fluid = Moments.Species.new {
-    equation = Euler.new { gasGamma = gas_gamma },
+    equation = Euler.new { gasGamma = gas_gamma, rpType = G0.EulerRP.HLLC },
     
     -- Initial conditions function.
     init = function (t, xn)

@@ -683,7 +683,7 @@ struct gkyl_vlasov_field {
   // mu_sq > 0 the Vlasov-Poisson electrostatic solve is the screened Poisson
   // (Helmholtz) equation -nabla^2 phi + mu_sq phi = rho_c/epsilon0, where mu =
   // m_A c/hbar is the inverse screening length (the photon's Compton wave
-  // number), and the field energy diagnostic becomes int |grad phi|^2 + mu_sq phi^2.
+  // number), and the field energy diagnostic becomes (epsilon0/2) int (|grad phi|^2 + mu_sq phi^2).
   double mu_sq;
   // Correction speeds as a fraction of the speed of light for div(E)/div(B) errors. The div(E)
   // correction is for vacuum fields: it is rejected in a run with charged species.
@@ -1028,7 +1028,14 @@ struct gkyl_app_restart_status gkyl_vlasov_app_from_frame_species(
 struct gkyl_app_restart_status gkyl_vlasov_app_read_from_frame(gkyl_vlasov_app *app, int frame);
 
 /**
- * Calculate integrated diagnostic moments.
+ * Calculate the integrated moments of every species, with their physical factors, so that the
+ * energies of the species and of the field add up to the total energy:
+ *   kinetic species [m int f, m int p_i f, m int H f], with H per unit mass: v^2/2, the
+ *     Hamiltonian of a canonical Poisson-bracket species, gamma - 1 in the relativistic models;
+ *   Euler and isothermal Euler [rho, rho u_i, (1/2) rho u^2, e] (e = E - (1/2) rho u^2, or the
+ *     isothermal free energy v_t^2 rho ln rho);
+ *   SR Euler [D, S_i, tau];
+ *   PKPM [rho, rho u_i, (1/2) rho u^2, E - (1/2) rho u^2, (1/2) p_par, p_perp].
  *
  * @param tm Time at which integrated diagnostic are to be computed
  * @param app App object.
@@ -1044,7 +1051,9 @@ void gkyl_vlasov_app_calc_integrated_mom(gkyl_vlasov_app *app, double tm);
 void gkyl_vlasov_app_calc_integrated_L2_f(gkyl_vlasov_app *app, double tm);
 
 /**
- * Calculate integrated field energy
+ * Calculate the field energy: (epsilon0/2) int E_i^2 and (1/(2 mu0)) int B_i^2 per component;
+ * Vlasov-Poisson (epsilon0/2) int (|grad phi|^2 + mu_sq phi^2), and the gravitational potential
+ * energy -int |grad phi_g|^2 / (2 alpha_g).
  *
  * @param tm Time at which integrated diagnostic are to be computed
  * @param app App object.

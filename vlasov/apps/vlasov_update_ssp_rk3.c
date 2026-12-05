@@ -54,7 +54,7 @@ update_ssp_rk3(gkyl_vlasov_app *app, double dt0, bool retake)
           }
           vlasov_field_limiter(app, app->field->em1); // no-op for the null field
           dt = st.dt_actual;
-          vlasov_stage_implicit(app, 1, dt);
+          vlasov_stage_implicit(app, 1, tcurr, dt);
           state = RK_STAGE_2;
 
           app->stat.rk3_tm += gkyl_time_diff_now_sec(rk3_s1_tm);
@@ -104,7 +104,7 @@ update_ssp_rk3(gkyl_vlasov_app *app, double dt0, bool retake)
             vlasov_field_combine(
               app, app->field->em1, 3.0 / 4.0, app->field->em, 1.0 / 4.0, app->field->emnew
             ); // no-op for null field
-            vlasov_stage_implicit(app, 2, dt);
+            vlasov_stage_implicit(app, 2, tcurr + dt, dt);
 
             state = RK_STAGE_3;
           }
@@ -160,7 +160,7 @@ update_ssp_rk3(gkyl_vlasov_app *app, double dt0, bool retake)
             ); // no-op for null field
             // The implicit step of the stage acts on the combined state, which
             // then becomes the solution.
-            vlasov_stage_implicit(app, 3, dt);
+            vlasov_stage_implicit(app, 3, tcurr + dt / 2, dt);
             for (int i = 0; i < num_species; ++i) {
               vlasov_species_complete_step(app, &app->species[i]);
               vlasov_species_copy_range(app, &app->species[i], VM_RK_F, VM_RK_F1);

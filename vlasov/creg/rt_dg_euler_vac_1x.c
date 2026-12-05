@@ -8,9 +8,11 @@
 //
 // Figures of merit (serendipity p1, 100 cells, 138 steps): L1 errors of the cell averages of 1.9%
 // (density, of the mean density), 0.71% (velocity, of the largest |u| + c_s) and 2.4% (pressure, of
-// the mean pressure). In the two central cells the density is 0.0241 (exact 0.0219) and the
-// pressure 4.5e-3 (exact 1.9e-3); the density is lowest, 0.0190, one cell further out (x = 0.485
-// and 0.515), and the solution is mirror symmetric about x = 0.5 to round-off (below 2e-14).
+// the mean pressure). On the same 100 cells, with one value per cell instead of two, the
+// finite-volume counterpart (HLLC flux) has 1.5%, 1.3% and 3.3%. In the two central cells the
+// density is 0.0241 (exact 0.0219) and the pressure 4.5e-3 (exact 1.9e-3); the density is lowest,
+// 0.0190, one cell further out (x = 0.485 and 0.515), and the solution is mirror symmetric about
+// x = 0.5 to round-off (below 2e-14).
 
 #include <math.h>
 #include <stdio.h>
@@ -172,7 +174,7 @@ main(int argc, char **argv)
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Fluid equations.
   // Created after the communicator: on GPUs under MPI the communicator selects this rank's

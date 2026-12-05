@@ -219,36 +219,8 @@ main(int argc, char **argv)
     .ctx = &ctx,
   };
 
-  // Construct communicator for use in app.
-  struct gkyl_comm *comm;
-#ifdef GKYL_HAVE_MPI
-  if (app_args.use_gpu && app_args.use_mpi) {
-#ifdef GKYL_HAVE_NCCL
-    comm = gkyl_nccl_comm_new(&(struct gkyl_nccl_comm_inp){
-      .mpi_comm = MPI_COMM_WORLD,
-      .sync_corners = true, // general diffusion needs corner ghost cells
-    });
-#else
-    printf(" Using -g and -M together requires NCCL.\n");
-    assert(0 == 1);
-#endif
-  } else if (app_args.use_mpi) {
-    comm = gkyl_mpi_comm_new(&(struct gkyl_mpi_comm_inp){
-      .mpi_comm = MPI_COMM_WORLD,
-      .sync_corners = true, // general diffusion needs corner ghost cells
-    });
-  } else {
-    comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){
-      .use_gpu = app_args.use_gpu,
-      .sync_corners = true, // general diffusion needs corner ghost cells
-    });
-  }
-#else
-  comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){
-    .use_gpu = app_args.use_gpu,
-    .sync_corners = true, // general diffusion needs corner ghost cells
-  });
-#endif
+  // Construct communicator for use in app; general diffusion needs the corner ghost cells.
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, true, stderr);
 
   // Vlasov-Maxwell app.
   struct gkyl_vm app_inp = {

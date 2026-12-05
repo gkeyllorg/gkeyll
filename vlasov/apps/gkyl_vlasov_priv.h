@@ -357,8 +357,9 @@ double vlasov_src_dt_explicit(
 // combination: implicit BGK collisions and implicit temperature sources, one
 // backward-Euler step of both over the share of dt the stage adds to its state
 // (dt, dt/4, 2 dt/3); for the species with a fluid aspect also the momentum and energy exchange
-// between them. A no-op without implicit operators, PKPM species and such an exchange.
-void vlasov_stage_implicit(gkyl_vlasov_app *app, int stage, double dt);
+// between them. The boundary conditions after the implicit step are those of the stage, at time
+// tstage. A no-op without implicit operators, PKPM species and such an exchange.
+void vlasov_stage_implicit(gkyl_vlasov_app *app, int stage, double tstage, double dt);
 
 // Take a single time-step of the staggered operator split: one implicit fluid-EM source step over
 // the interval between the midpoints of consecutive transport steps, and the SSP-RK3 transport step.

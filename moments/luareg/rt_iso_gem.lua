@@ -35,8 +35,8 @@ vti = math.sqrt(T_tot * Ti_frac / mass_ion) -- Ion thermal velocity.
 vte = math.sqrt(T_tot * Te_frac / mass_elc) -- Electron thermal velocity.
 
 -- Simulation parameters.
-Nx = 64 -- Cell count (x-direction).
-Ny = 32 -- Cell count (y-direction).
+Nx = 128 -- Cell count (x-direction).
+Ny = 64 -- Cell count (y-direction).
 Lx = 25.6 -- Domain size (x-direction).
 Ly = 12.8 -- Domain size (y-direction).
 cfl_frac = 1.0 -- CFL coefficient.
@@ -70,7 +70,7 @@ momentApp = Moments.App.new {
   -- Electrons.
   elc = Moments.Species.new {
     charge = charge_elc, mass = mass_elc,
-    equation = IsoEuler.new { vThermal = vte },
+    equation = IsoEuler.new { vThermal = vte, rpType = G0.IsoEulerRP.Lax },
 
     -- Initial conditions function.
     init = function (t, xn)
@@ -96,7 +96,7 @@ momentApp = Moments.App.new {
   -- Ions.
   ion = Moments.Species.new {
     charge = charge_ion, mass = mass_ion,
-    equation = IsoEuler.new { vThermal = vti },
+    equation = IsoEuler.new { vThermal = vti, rpType = G0.IsoEulerRP.Lax },
   
     -- Initial conditions function.
     init = function (t, xn)

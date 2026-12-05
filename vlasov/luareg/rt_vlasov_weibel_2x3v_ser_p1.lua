@@ -3,9 +3,9 @@
 -- electric field from Gauss's law in the ratio E_y/E_x of the growing eigenmode, as in the 2x2v
 -- input, with a passive third velocity dimension. Ions are a neutralizing background.
 -- Linear theory gives the growth rate gamma = 0.1828 of the field amplitude, so W_B = int |B|^2 dx
--- dy (the field-energy diagnostic) grows as exp(2 gamma t); with four serendipity p = 1 cells per
--- wavelength a least-squares fit of ln W_B over t = 30-60 gives gamma = 0.172. W_B is still growing
--- at t_end = 80, where it is 0.138.
+-- dy / (2 mu_0) (the field-energy diagnostic) grows as exp(2 gamma t); with four serendipity p = 1
+-- cells per wavelength a least-squares fit of ln W_B over t = 30-60 gives gamma = 0.172. W_B is
+-- still growing at t_end = 80, where it is 0.0692.
 
 local Vlasov = G0.Vlasov
 

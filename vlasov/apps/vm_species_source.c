@@ -296,6 +296,7 @@ vm_species_source_calc_integrated_mom(
   }
 
   gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_SUM, 2 + vdim, avals, avals_global);
+  vm_species_integrated_mom_physical(vms, vdim, avals_global);
   gkyl_dynvec_append(src->integ_diag, tm, avals_global);
 
   app->stat.species_diag_calc_tm += gkyl_time_diff_now_sec(wst);

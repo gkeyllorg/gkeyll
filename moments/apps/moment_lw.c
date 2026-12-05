@@ -46,6 +46,7 @@
 #include <limits.h>
 
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -82,6 +83,10 @@ static const struct gkyl_str_int_pair euler_rp_type[] = {
   {"HLL", WV_EULER_RP_HLL},
   {0, 0}
 };
+
+// Isothermal Euler Riemann problem -> enum map.
+static const struct gkyl_str_int_pair iso_euler_rp_type[] =
+  {{"Roe", WV_ISO_EULER_RP_ROE}, {"Lax", WV_ISO_EULER_RP_LAX}, {0, 0}};
 
 // SR Euler Riemann problem -> enum map.
 static const struct gkyl_str_int_pair sr_euler_rp_type[] =
@@ -153,6 +158,12 @@ void
 gkyl_register_euler_rp_types(lua_State *L)
 {
   register_types(L, euler_rp_type, "EulerRP");
+}
+
+void
+gkyl_register_iso_euler_rp_types(lua_State *L)
+{
+  register_types(L, iso_euler_rp_type, "IsoEulerRP");
 }
 
 void
@@ -384,19 +395,27 @@ static struct luaL_Reg eqn_euler_ctor[] = {{"new", eqn_euler_lw_new}, {0, 0}};
 /* Isothermal Euler Equations */
 /* ************************** */
 
-// IsoEuler.new { vThermal = 1.0 }
+// IsoEuler.new { vThermal = 1.0, rpType = G0.IsoEulerRP.Roe }
+// where rpType is one of G0.IsoEulerRP.Roe or G0.IsoEulerRP.Lax (default Roe).
 static int
 eqn_iso_euler_lw_new(lua_State *L)
 {
-  struct wv_eqn_lw *iso_euler_lw = gkyl_malloc(sizeof(*iso_euler_lw));
-
   double vt = glua_tbl_get_number(L, "vThermal", -1.0);
   if (vt < 0) {
     return luaL_error(L, "Thermal velocity \"vThermal\" not specified properly!");
   }
+  enum gkyl_wv_iso_euler_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_ISO_EULER_RP_ROE);
+  if (rp_type != WV_ISO_EULER_RP_ROE && rp_type != WV_ISO_EULER_RP_LAX) {
+    return luaL_error(L, "IsoEuler: \"rpType\" must be G0.IsoEulerRP.Roe or G0.IsoEulerRP.Lax!");
+  }
 
+  struct wv_eqn_lw *iso_euler_lw = gkyl_malloc(sizeof(*iso_euler_lw));
   iso_euler_lw->magic = MOMENT_EQN_DEFAULT;
-  iso_euler_lw->eqn = gkyl_wv_iso_euler_new(vt, false);
+  iso_euler_lw->eqn = gkyl_wv_iso_euler_inew(&(struct gkyl_wv_iso_euler_inp){
+    .vt = vt,
+    .rp_type = rp_type,
+    .use_gpu = false,
+  });
   iso_euler_lw->has_nn = false;
   iso_euler_lw->ann = 0;
   iso_euler_lw->has_spacetime = false;
@@ -6046,11 +6065,10 @@ mom_app_run(lua_State *L)
     struct gkyl_app_restart_status status = gkyl_moment_app_read_from_frame(app, restart_frame);
 
     if (status.io_status != GKYL_ARRAY_RIO_SUCCESS) {
-      gkyl_moment_app_cout(
-        app, stderr, "*** Failed to read restart file! (%s)\n",
+      return luaL_error(
+        L, "Failed to read restart frame %d! (%s)", restart_frame,
         gkyl_array_rio_status_msg(status.io_status)
       );
-      goto freeresources;
     }
 
     frame_curr = status.frame;
@@ -6100,8 +6118,10 @@ mom_app_run(lua_State *L)
     app, stdout, "Initialization completed in %g sec\n\n", gkyl_time_diff_now_sec(tm_ic0)
   );
 
-  // Compute initial guess of maximum stable time-step.
-  double dt = t_end - t_curr;
+  // The requested time-step is shortened near the end of the simulation so that the final step
+  // lands exactly on t_end. The first update is asked for the time left.
+  struct gkyl_tm_step tms = {.t_end = t_end};
+  gkyl_tm_step_request(&tms, t_curr, t_end - t_curr);
 
   // Initialize small time-step check.
   double dt_init = -1.0, dt_failure_tol = app_lw->dt_failure_tol;
@@ -6114,18 +6134,26 @@ mom_app_run(lua_State *L)
     if (use_verbose) {
       gkyl_moment_app_cout(app, stdout, "Taking time-step %ld at t = %g ...", step, t_curr);
     }
-    struct gkyl_update_status status = gkyl_moment_update(app, dt);
+    struct gkyl_update_status status = gkyl_moment_update(app, tms.dt);
     if (use_verbose) {
       gkyl_moment_app_cout(app, stdout, " dt = %g\n", status.dt_actual);
     }
 
-    if (!status.success) {
+    // A step that is not positive and finite is a failed update.
+    if (!status.success || !(status.dt_actual > 0.0) || !isfinite(status.dt_actual)) {
       gkyl_moment_app_cout(app, stdout, "** Update method failed! Aborting simulation ....\n");
+      ret_status = false;
       break;
     }
 
-    t_curr += status.dt_actual;
-    dt = status.dt_suggested;
+    bool is_clipped = gkyl_tm_step_is_clipped(&tms, status.dt_actual);
+    t_curr = gkyl_tm_step_advance(&tms, t_curr, status.dt_actual);
+    if (t_curr == t_end) {
+      gkyl_tm_trigger_snap_to_end(&fe_trig, t_end);
+      gkyl_tm_trigger_snap_to_end(&im_trig, t_end);
+      gkyl_tm_trigger_snap_to_end(&io_trig, t_end);
+    }
+    gkyl_tm_step_request(&tms, t_curr, status.dt_suggested);
 
     calc_field_energy(&fe_trig, app, t_curr, false);
     calc_integrated_mom(&im_trig, app, t_curr, false);
@@ -6133,7 +6161,7 @@ mom_app_run(lua_State *L)
 
     if (dt_init < 0.0) {
       dt_init = status.dt_actual;
-    } else if (status.dt_actual < dt_failure_tol * dt_init) {
+    } else if (!is_clipped && status.dt_actual < dt_failure_tol * dt_init) {
       num_failures += 1;
 
       gkyl_moment_app_cout(app, stdout, "WARNING: Time-step dt = %g", status.dt_actual);
@@ -6149,6 +6177,7 @@ mom_app_run(lua_State *L)
         calc_integrated_mom(&im_trig, app, t_curr, true);
         write_data(&io_trig, app, t_curr, true);
 
+        ret_status = false;
         break;
       }
     } else {
@@ -6177,6 +6206,11 @@ mom_app_run(lua_State *L)
   gkyl_moment_app_cout(app, stdout, "Source updates took %g secs\n", stat.sources_tm);
   gkyl_moment_app_cout(app, stdout, "Total updates took %g secs\n", stat.total_tm);
   gkyl_moment_app_cout(app, stdout, "See log file for full statistics\n");
+
+  // A failed simulation raises a Lua error, so that gkeyll exits with a nonzero status.
+  if (!ret_status) {
+    return luaL_error(L, "Simulation failed: the time-step update failed or stayed too small.");
+  }
 
 freeresources:
 
@@ -6308,6 +6342,7 @@ gkyl_moment_lw_openlibs(lua_State *L)
 
   // Register types for Riemann solvers and Braginskii types.
   gkyl_register_euler_rp_types(L);
+  gkyl_register_iso_euler_rp_types(L);
   gkyl_register_sr_euler_types(L);
   gkyl_register_mhd_rp_types(L);
   gkyl_register_mhd_divb_types(L);

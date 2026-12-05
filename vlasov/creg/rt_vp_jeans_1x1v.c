@@ -7,10 +7,10 @@
 // Kinetic linear theory at k/k_J = 0.5 (Landau's dispersion relation with omega_pe^2 ->
 // -omega_J^2): a purely growing mode with gamma = 0.6872 omega_J, so the field energy grows at 2
 // gamma = 1.374 omega_J.
-// Figures of merit (serendipity p2, 32 x 32 cells): the gravitational field energy grows at 1.3754
-// (fit of ln E over t = 2-8) from 2.51e-07 at t = 0 to 0.1065 at t = 10; mass conserved to
-// round-off (below 1e-13) and total energy (kinetic minus half the gravitational energy file, int
-// |grad phi_g|^2/alpha_g) to 8e-10.
+// Figures of merit (serendipity p2, 32 x 32 cells): the gravitational field energy, -int |grad
+// phi_g|^2 / (2 alpha_g), grows in magnitude at 1.3754 (fit of ln |E| over t = 2-8) from -1.26e-07
+// at t = 0 to -0.0532 at t = 10; mass conserved to round-off (below 1e-13) and total energy (the
+// kinetic energy plus the gravitational field energy) to 8e-10.
 
 #include <math.h>
 #include <stdio.h>
@@ -180,7 +180,7 @@ main(int argc, char **argv)
   int NVX = APP_ARGS_CHOOSE(app_args.vcells[0], ctx.Nvx);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Dark matter.
   struct gkyl_vlasov_kinetic_species dm = {

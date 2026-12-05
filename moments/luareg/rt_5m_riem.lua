@@ -72,7 +72,7 @@ momentApp = Moments.App.new {
   -- Electrons.
   elc = Moments.Species.new {
     charge = charge_elc, mass = mass_elc,
-    equation = Euler.new { gasGamma = gas_gamma },
+    equation = Euler.new { gasGamma = gas_gamma, rpType = G0.EulerRP.HLLC },
 
     -- Initial conditions function.
     init = function (t, xn)
@@ -105,7 +105,7 @@ momentApp = Moments.App.new {
   -- Ions.
   ion = Moments.Species.new {
     charge = charge_ion, mass = mass_ion,
-    equation = Euler.new { gasGamma = gas_gamma },
+    equation = Euler.new { gasGamma = gas_gamma, rpType = G0.EulerRP.HLLC },
 
     -- Initial conditions function.
     init = function (t, xn)

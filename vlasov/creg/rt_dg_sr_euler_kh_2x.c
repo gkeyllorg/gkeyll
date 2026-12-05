@@ -5,7 +5,7 @@
 // seed v_y = 0.01 sin(2 pi x) exp(-100 y^2).
 // The m = 1 Fourier amplitude of v_y in x at y = 0 (cell averages) is 9.7e-3, 4.4e-3, 1.07e-2,
 // 2.17e-2, 4.95e-2 and 0.102 in the frames at t = 0, 1, ..., 5: the seed is not an eigenmode and
-// first decays; from t = 2 to 5 the mode grows at the rate 0.752, against 0.749 in the
+// first decays; from t = 2 to 5 the mode grows at the rate 0.752, against 0.750 in the
 // finite-volume twin moments/creg/rt_sr_euler_KH_2d.c (128 x 64 cells) and below the incompressible
 // vortex-sheet rate k |dv| sqrt(rho_1 rho_2)/(rho_1 + rho_2) = 1.36 of the same contrast. At t = 5
 // the harmonics m = 2 and 3 are 0.049 and 7.6e-3, every other mode is below 3.1e-3, the largest
@@ -170,7 +170,7 @@ main(int argc, char **argv)
   int NY = APP_ARGS_CHOOSE(app_args.xcells[1], ctx.Ny);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Fluid equations.
   struct gkyl_wv_eqn *sr_euler = gkyl_wv_sr_euler_inew(&(struct gkyl_wv_sr_euler_inp){

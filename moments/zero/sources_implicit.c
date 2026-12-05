@@ -264,6 +264,10 @@ implicit_em_source_update(
   double delta = 0.0;
   double Kx = 0.0, Ky = 0.0, Kz = 0.0;
 
+  // A static field is not changed by the plasma or applied currents: they drop out of the field
+  // solve, and the fluids are accelerated by the field at the start of the step.
+  double field_resp = mom_em->static_field ? 0.0 : 1.0;
+
   for (int i = 0; i < nfluids; i++) {
     double q = mom_em->param[i].charge;
     double m = mom_em->param[i].mass;
@@ -293,22 +297,25 @@ implicit_em_source_update(
     wp_dt_sq[i] = (rho * (q_over_m[i] * q_over_m[i]) * (dt * dt)) / epsilon0;
 
     double denom = 1.0 + ((wc_dt[i] * wc_dt[i]) / 4.0);
-    w0_sq += wp_dt_sq[i] / denom;
-    gam_sq += (wp_dt_sq[i] * (wc_dt[i] * wc_dt[i])) / denom;
-    delta += (wp_dt_sq[i] * wc_dt[i]) / denom;
+    w0_sq += field_resp * wp_dt_sq[i] / denom;
+    gam_sq += field_resp * (wp_dt_sq[i] * (wc_dt[i] * wc_dt[i])) / denom;
+    delta += field_resp * (wp_dt_sq[i] * wc_dt[i]) / denom;
 
-    Kx -= (dt / denom) * (J[i][0] +
-                          (((wc_dt[i] * wc_dt[i]) / 4.0) * bx *
-                           ((bx * J[i][0]) + (by * J[i][1]) + (bz * J[i][2]))) -
-                          ((wc_dt[i] / 2.0) * ((by * J[i][2]) - (bz * J[i][1]))));
-    Ky -= (dt / denom) * (J[i][1] +
-                          (((wc_dt[i] * wc_dt[i]) / 4.0) * by *
-                           ((bx * J[i][0]) + (by * J[i][1]) + (bz * J[i][2]))) -
-                          ((wc_dt[i] / 2.0) * ((bz * J[i][0]) - (bx * J[i][2]))));
-    Kz -= (dt / denom) * (J[i][2] +
-                          (((wc_dt[i] * wc_dt[i]) / 4.0) * bz *
-                           ((bx * J[i][0]) + (by * J[i][1]) + (bz * J[i][2]))) -
-                          ((wc_dt[i] / 2.0) * ((bx * J[i][1]) - (by * J[i][0]))));
+    Kx -=
+      field_resp * (dt / denom) *
+      (J[i][0] +
+       (((wc_dt[i] * wc_dt[i]) / 4.0) * bx * ((bx * J[i][0]) + (by * J[i][1]) + (bz * J[i][2]))) -
+       ((wc_dt[i] / 2.0) * ((by * J[i][2]) - (bz * J[i][1]))));
+    Ky -=
+      field_resp * (dt / denom) *
+      (J[i][1] +
+       (((wc_dt[i] * wc_dt[i]) / 4.0) * by * ((bx * J[i][0]) + (by * J[i][1]) + (bz * J[i][2]))) -
+       ((wc_dt[i] / 2.0) * ((bz * J[i][0]) - (bx * J[i][2]))));
+    Kz -=
+      field_resp * (dt / denom) *
+      (J[i][2] +
+       (((wc_dt[i] * wc_dt[i]) / 4.0) * bz * ((bx * J[i][0]) + (by * J[i][1]) + (bz * J[i][2]))) -
+       ((wc_dt[i] / 2.0) * ((bx * J[i][1]) - (by * J[i][0]))));
   }
 
   double Delta_sq = (delta * delta) / (1.0 + (w0_sq / 4.0));
@@ -321,9 +328,9 @@ implicit_em_source_update(
     scale_fact_curr = fmin(1.0, t_curr / t_ramp_curr);
   }
 
-  double Fx = Fx_old - (0.5 * dt * app_current[0] * scale_fact_curr);
-  double Fy = Fy_old - (0.5 * dt * app_current[1] * scale_fact_curr);
-  double Fz = Fz_old - (0.5 * dt * app_current[2] * scale_fact_curr);
+  double Fx = Fx_old - (field_resp * 0.5 * dt * app_current[0] * scale_fact_curr);
+  double Fy = Fy_old - (field_resp * 0.5 * dt * app_current[1] * scale_fact_curr);
+  double Fz = Fz_old - (field_resp * 0.5 * dt * app_current[2] * scale_fact_curr);
 
   double Fx_K = Fx + (0.5 * Kx);
   double Fy_K = Fy + (0.5 * Ky);

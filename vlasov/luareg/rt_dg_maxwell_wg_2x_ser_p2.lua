@@ -2,7 +2,9 @@
 -- sin(pi x) sin(pi y) and the TE mode B_z = cos(pi x) cos(pi y) of a 7 by 5 box with perfectly
 -- conducting walls, both at frequency sqrt(2) pi, are advanced for ten periods, after which the
 -- field must coincide with its initial state. After ten periods the field returns to its initial
--- state to 2e-4 in the relative L2 norm, with the energy conserved to 5e-4.
+-- state to 2e-4 in the relative L2 norm, with the energy conserved to 5e-4. On the same cells, with
+-- one value per cell instead of eight, the finite-volume counterpart (dimensionally split wave
+-- propagation) returns to its initial state to 1e-1.
 local Vlasov = G0.Vlasov
 
 pi = math.pi -- Pi.

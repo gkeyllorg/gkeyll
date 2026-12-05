@@ -5,14 +5,13 @@
 // the gas is relativistically hot; the reference is the exact Riemann solution of the
 // Maxwell-Juttner gas.
 // The BGK target is the Maxwell-Juttner distribution with the lab-frame density, momentum and
-// energy of f (Landau matching), so the operator conserves all three: the integrated energy
-// int gamma f changes by 1.3e-5 over this run.
-// Quadratic velocity maps cluster the cells at the origin of velocity space.
-// Exact solution at t = 0.2: shock at x = 0.646, contact at 0.588, post-shock lab-frame density
-// 0.313, velocity 0.438.
-// Measured at t = 0.2 from frame 1: the post-shock lab-frame density (M0 at x = 0.617, midway
-// between the exact contact and shock) is 0.308, and the shock, where M0 crosses the midpoint
-// between that value and the upstream 0.125, sits at x = 0.644.
+// energy of f (Landau matching), so the operator conserves all three: the integrated energy int
+// gamma f (the sum of the first and the last integrated-moment columns) changes by 1.3e-5 over this
+// run. Quadratic velocity maps cluster the cells at the origin of velocity space. Exact solution at
+// t = 0.2: shock at x = 0.646, contact at 0.588, post-shock lab-frame density 0.313, velocity
+// 0.438. Measured at t = 0.2 from frame 1: the post-shock lab-frame density (M0 at x = 0.617,
+// midway between the exact contact and shock) is 0.308, and the shock, where M0 crosses the
+// midpoint between that value and the upstream 0.125, sits at x = 0.644.
 // rt_vlasov_sr_nonuniformv_neut_bgk_sodshock_im_1x3v runs the problem in the Euler limit.
 
 #include <math.h>
@@ -284,7 +283,7 @@ main(int argc, char **argv)
   int NVZ = APP_ARGS_CHOOSE(app_args.vcells[2], ctx.Nvz);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Neutrals.
   struct gkyl_vlasov_kinetic_species neut = {

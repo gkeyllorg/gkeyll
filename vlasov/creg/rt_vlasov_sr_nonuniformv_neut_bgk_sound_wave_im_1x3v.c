@@ -15,10 +15,10 @@
 // with a phase change that gives the phase speed c_s (1 - 2.6e-3) and with 0.98803 of its
 // amplitude, and the cell averages of M0 differ from the initial ones by 3.4e-2 of the L1 norm of
 // the initial wave. Over the run the integrated M0 changes by less than 2e-14 (round-off), and the
-// momentum and energy int gamma f by less than the moment-correction tolerance, 1e-12, of M0 m c
-// and the energy.
-// The DG fluid test rt_dg_sr_euler_sound_wave_synge_3v_1x (p = 1, 32 cells) gives the phase speed
-// c_s (1 + 5.8e-6) and 0.99858 of the amplitude.
+// momentum and energy int gamma f (the sum of the first and the last integrated-moment columns) by
+// less than the moment-correction tolerance, 1e-12, of M0 m c and the energy. The DG fluid test
+// rt_dg_sr_euler_sound_wave_synge_3v_1x (p = 1, 32 cells) gives the phase speed c_s (1 + 5.8e-6)
+// and 0.99858 of the amplitude.
 
 #include <math.h>
 #include <stdio.h>
@@ -274,7 +274,7 @@ main(int argc, char **argv)
   int NVZ = APP_ARGS_CHOOSE(app_args.vcells[2], ctx.Nvz);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Neutrals.
   struct gkyl_vlasov_kinetic_species neut = {

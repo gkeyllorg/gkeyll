@@ -25,7 +25,8 @@
 // < 0.466, beyond both cutoffs; for x < 0.3 |E_x| stays below 0.02 V/m and the density changes by
 // less than 1e-8; in the wave E_x reaches 3.5e3 V/m. The norm of the first-harmonic blocks of the
 // distribution is at most 0.31 of that of F (at x = 0.9225), and 0.21 in the cell at the absorbing
-// edge.
+// edge. On the same cells the 5-moment counterpart vlasov/creg/rt_dg_5m_mom_beach_magnetized_1x.c
+// gives 1.72, 1.32 and 1.15 times that amplitude for |E_perp|, |E_y| and |E_z|.
 
 #include <math.h>
 #include <stdio.h>
@@ -311,7 +312,7 @@ main(int argc, char **argv)
   int NVX = APP_ARGS_CHOOSE(app_args.vcells[0], ctx.Nvx);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electrons.
   struct gkyl_vlasov_kinetic_species elc_kinetic = {
@@ -376,14 +377,17 @@ main(int argc, char **argv)
     .num_periodic_dir = 0,
 
     .num_species = 1,
-    .species = {{
-      .name = "elc",
-      .charge = ctx.charge_elc,
-      .mass = ctx.mass_elc,
-      .type = GKYL_SPECIES_PKPM,
-      .kinetic = elc_kinetic,
-      .fluid = elc_fluid,
-    }},
+    .species =
+      {
+        {
+          .name = "elc",
+          .charge = ctx.charge_elc,
+          .mass = ctx.mass_elc,
+          .type = GKYL_SPECIES_PKPM,
+          .kinetic = elc_kinetic,
+          .fluid = elc_fluid,
+        },
+      },
 
     .field = field,
 

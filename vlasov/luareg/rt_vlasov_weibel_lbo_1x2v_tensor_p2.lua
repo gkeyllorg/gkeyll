@@ -3,9 +3,9 @@
 -- perturbation. Ions are a neutralizing background.
 -- Weak LBO self-collisions act on the electrons.
 -- Linear growth rate of the field amplitude (collisionless theory): gamma = 0.0985 (measured 0.0971
--- over t = 20-50 as half the slope of ln W_B, W_B = int |B|^2 dx from the field-energy time
--- series); W_B saturates at its first maximum, at t = 59.4, and reaches its largest value, 0.139,
--- at t = 71.6.
+-- over t = 20-50 as half the slope of ln W_B, W_B = int |B|^2 dx / (2 mu_0) from the field-energy
+-- time series); W_B saturates at its first maximum, at t = 59.4, and reaches its largest value,
+-- 0.0693, at t = 71.6.
 local Vlasov = G0.Vlasov
 
 -- Mathematical constants (dimensionless).

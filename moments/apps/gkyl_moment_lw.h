@@ -33,6 +33,13 @@ void gkyl_register_wave_limiter_types(lua_State *L);
 void gkyl_register_euler_rp_types(lua_State *L);
 
 /**
+* Add Riemann problem type flags for isothermal Euler equations (G0.IsoEulerRP) into Lua interpreter.
+*
+* @param L Lua state to use.
+ */
+void gkyl_register_iso_euler_rp_types(lua_State *L);
+
+/**
 * Add Riemann problem and equation of state type flags for SR Euler equations into Lua interpreter.
 *
 * @param L Lua state to use.

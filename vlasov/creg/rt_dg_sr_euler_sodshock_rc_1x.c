@@ -8,8 +8,9 @@
 // p* = 0.3124 and rho = 0.4275 (left of the contact) and 0.2814 (right), against 0.4280, 0.2812 and
 // a contact at 0.4376 for the exact gas (rt_dg_sr_euler_sodshock_synge_3v_1x). The final frame (400
 // cells) gives rho = 0.4275 and 0.2814, p = 0.3125 and 0.3124, v = 0.4364 and 0.4365 on the
-// plateaus; the L1 error of D is 0.16%, and the density undershoots the right state by 12% just
-// ahead of the shock.
+// plateaus; the L1 error of D is 0.16% (0.26% in the finite-volume twin, HLLC flux, on the same
+// cells with one value per cell instead of two), and the density undershoots the right state by 12%
+// just ahead of the shock.
 // Reference: D. Ryu, I. Chattopadhyay & E. Choi (2006), Astrophys. J. Suppl. 166, 410.
 // The exact solution is that of the SR Riemann problem for a general equation of state (J. A. Pons,
 // J. M. Marti & E. Muller (2000), J. Fluid Mech. 422, 125).
@@ -176,7 +177,7 @@ main(int argc, char **argv)
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Fluid equations.
   struct gkyl_wv_eqn *sr_euler = gkyl_wv_sr_euler_inew(&(struct gkyl_wv_sr_euler_inp){

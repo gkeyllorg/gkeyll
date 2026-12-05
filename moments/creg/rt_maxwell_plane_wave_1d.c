@@ -1,3 +1,8 @@
+// Traveling electromagnetic plane wave with the finite-volume Maxwell solver (1D). A unit-amplitude
+// plane wave with two wavelengths per box length along x is advanced for five periods on a periodic
+// domain, after which it must coincide with its initial state. After five periods the cell averages
+// return to their initial state to 3e-2 in the relative L2 norm, with the energy conserved to 1e-2.
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -5,6 +10,8 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_moment.h>
+#include <gkyl_moment_comms.h>
+#include <gkyl_moment_run.h>
 #include <gkyl_util.h>
 #include <gkyl_wv_euler.h>
 
@@ -63,11 +70,12 @@ create_ctx(void)
   double k_xn = k_wave_x / k_norm; // Normalized wave number (x-direction).
 
   // Simulation parameters.
-  int Nx = 128; // Cell count (x-direction).
+  int Nx = 64; // Cell count (x-direction).
   double Lx = 1.0; // Domain size (x-direction).
   double cfl_frac = 0.8; // CFL coefficient.
 
-  double t_end = 2.0; // Final simulation time.
+  double t_period = Lx / (k_wave_x / sqrt(epsilon0 * mu0)); // Wave period.
+  double t_end = 5.0 * t_period; // Final simulation time.
   int num_frames = 1; // Number of output frames.
   int field_energy_calcs = INT_MAX; // Number of times to calculate field energy.
   int integrated_mom_calcs = INT_MAX; // Number of times to calculate integrated moments.
@@ -131,39 +139,6 @@ evalFieldInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fo
   fout[7] = 0.0;
 }
 
-void
-write_data(struct gkyl_tm_trigger *iot, gkyl_moment_app *app, double t_curr, bool force_write)
-{
-  if (gkyl_tm_trigger_check_and_bump(iot, t_curr) || force_write) {
-    int frame = iot->curr - 1;
-    if (force_write) {
-      frame = iot->curr;
-    }
-
-    gkyl_moment_app_write(app, t_curr, frame);
-    gkyl_moment_app_write_field_energy(app);
-    gkyl_moment_app_write_integrated_mom(app);
-  }
-}
-
-void
-calc_field_energy(struct gkyl_tm_trigger *fet, gkyl_moment_app *app, double t_curr, bool force_calc)
-{
-  if (gkyl_tm_trigger_check_and_bump(fet, t_curr) || force_calc) {
-    gkyl_moment_app_calc_field_energy(app, t_curr);
-  }
-}
-
-void
-calc_integrated_mom(
-  struct gkyl_tm_trigger *imt, gkyl_moment_app *app, double t_curr, bool force_calc
-)
-{
-  if (gkyl_tm_trigger_check_and_bump(imt, t_curr) || force_calc) {
-    gkyl_moment_app_calc_integrated_mom(app, t_curr);
-  }
-}
-
 int
 main(int argc, char **argv)
 {
@@ -180,6 +155,10 @@ main(int argc, char **argv)
     gkyl_mem_debug_set(true);
   }
 
+  // Construct communicator for use in app (before any device object: on GPUs under MPI the
+  // communicator selects this rank's device).
+  struct gkyl_comm *comm = gkyl_moment_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
+
   struct plane_wave_1d_ctx ctx = create_ctx(); // Context for initialization functions.
 
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
@@ -193,60 +172,7 @@ main(int argc, char **argv)
     .ctx = &ctx,
   };
 
-  int nrank = 1; // Number of processes in simulation.
-#ifdef GKYL_HAVE_MPI
-  if (app_args.use_mpi) {
-    MPI_Comm_size(MPI_COMM_WORLD, &nrank);
-  }
-#endif
-
   // Create global range.
-  int cells[] = {NX};
-  int dim = sizeof(cells) / sizeof(cells[0]);
-
-  int cuts[dim];
-#ifdef GKYL_HAVE_MPI
-  for (int d = 0; d < dim; d++) {
-    if (app_args.use_mpi) {
-      cuts[d] = app_args.cuts[d];
-    } else {
-      cuts[d] = 1;
-    }
-  }
-#else
-  for (int d = 0; d < dim; d++) {
-    cuts[d] = 1;
-  }
-#endif
-
-  // Construct communicator for use in app.
-  struct gkyl_comm *comm;
-#ifdef GKYL_HAVE_MPI
-  if (app_args.use_mpi) {
-    comm = gkyl_mpi_comm_new(&(struct gkyl_mpi_comm_inp){.mpi_comm = MPI_COMM_WORLD});
-  } else {
-    comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){.use_gpu = app_args.use_gpu});
-  }
-#else
-  comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){.use_gpu = app_args.use_gpu});
-#endif
-
-  int my_rank;
-  gkyl_comm_get_rank(comm, &my_rank);
-  int comm_size;
-  gkyl_comm_get_size(comm, &comm_size);
-
-  int ncuts = 1;
-  for (int d = 0; d < dim; d++) {
-    ncuts *= cuts[d];
-  }
-
-  if (ncuts != comm_size) {
-    if (my_rank == 0) {
-      fprintf(stderr, "*** Number of ranks, %d, does not match total cuts, %d!\n", comm_size, ncuts);
-    }
-    goto mpifinalize;
-  }
   // Moment app.
   struct gkyl_moment app_inp = {
 
@@ -264,145 +190,32 @@ main(int argc, char **argv)
     .parallelism = {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0]}, .comm = comm},
   };
 
-  // Create app object.
   // Set app output name from the executable name (argv[0]).
   snprintf(app_inp.name, sizeof(app_inp.name), "%s", app_args.app_name);
-  gkyl_moment_app *app = gkyl_moment_app_new(&app_inp);
-
-  // Initial and final simulation times.
-  double t_curr = 0.0, t_end = ctx.t_end;
-
-  // Initialize simulation.
-  int frame_curr = 0;
-  if (app_args.is_restart) {
-    struct gkyl_app_restart_status status =
-      gkyl_moment_app_read_from_frame(app, app_args.restart_frame);
-
-    if (status.io_status != GKYL_ARRAY_RIO_SUCCESS) {
-      gkyl_moment_app_cout(
-        app, stderr, "*** Failed to read restart file! (%s)\n",
-        gkyl_array_rio_status_msg(status.io_status)
-      );
-      goto freeresources;
-    }
-
-    frame_curr = status.frame;
-    t_curr = status.stime;
-
-    gkyl_moment_app_cout(app, stdout, "Restarting from frame %d", frame_curr);
-    gkyl_moment_app_cout(app, stdout, " at time = %g\n", t_curr);
-  } else {
-    gkyl_moment_app_apply_ic(app, t_curr);
-  }
-
-  // Create trigger for field energy.
-  int field_energy_calcs = ctx.field_energy_calcs;
-  struct gkyl_tm_trigger fe_trig = {
-    .dt = t_end / field_energy_calcs,
-    .tcurr = t_curr,
-    .curr = frame_curr,
+  struct gkyl_moment_run_inp run_inp = {
+    .app_inp = app_inp,
+    .time_stepping =
+      {
+        .t_end = ctx.t_end,
+        .num_frames = ctx.num_frames,
+        .field_energy_calcs = ctx.field_energy_calcs,
+        .integrated_mom_calcs = ctx.integrated_mom_calcs,
+        .dt_failure_tol = ctx.dt_failure_tol,
+        .num_failures_max = ctx.num_failures_max,
+        .is_restart = app_args.is_restart,
+        .restart_frame = app_args.restart_frame,
+        .num_steps = app_args.num_steps,
+      },
   };
+  int status = gkyl_moment_run_simulation(&run_inp);
 
-  calc_field_energy(&fe_trig, app, t_curr, false);
+  gkyl_moment_comms_release(comm);
 
-  // Create trigger for integrated moments.
-  int integrated_mom_calcs = ctx.integrated_mom_calcs;
-  struct gkyl_tm_trigger im_trig = {
-    .dt = t_end / integrated_mom_calcs,
-    .tcurr = t_curr,
-    .curr = frame_curr,
-  };
-
-  calc_integrated_mom(&im_trig, app, t_curr, false);
-
-  // Create trigger for IO.
-  int num_frames = ctx.num_frames;
-  struct gkyl_tm_trigger io_trig = {
-    .dt = t_end / num_frames,
-    .tcurr = gkyl_tm_trigger_anchor(t_end / num_frames, t_curr),
-    .curr = frame_curr,
-  };
-
-  write_data(&io_trig, app, t_curr, false);
-
-  // Compute initial guess of maximum stable time-step.
-  double dt = t_end - t_curr;
-
-  // Initialize small time-step check.
-  double dt_init = -1.0, dt_failure_tol = ctx.dt_failure_tol;
-  int num_failures = 0, num_failures_max = ctx.num_failures_max;
-
-  long step = 1;
-  while ((t_curr < t_end) && (step <= app_args.num_steps)) {
-    gkyl_moment_app_cout(app, stdout, "Taking time-step %ld at t = %g ...", step, t_curr);
-    struct gkyl_update_status status = gkyl_moment_update(app, dt);
-    gkyl_moment_app_cout(app, stdout, " dt = %g\n", status.dt_actual);
-
-    if (!status.success) {
-      gkyl_moment_app_cout(app, stdout, "** Update method failed! Aborting simulation ....\n");
-      break;
-    }
-
-    t_curr += status.dt_actual;
-    dt = status.dt_suggested;
-
-    calc_field_energy(&fe_trig, app, t_curr, false);
-    calc_integrated_mom(&im_trig, app, t_curr, false);
-    write_data(&io_trig, app, t_curr, false);
-
-    if (dt_init < 0.0) {
-      dt_init = status.dt_actual;
-    } else if (status.dt_actual < dt_failure_tol * dt_init) {
-      num_failures += 1;
-
-      gkyl_moment_app_cout(app, stdout, "WARNING: Time-step dt = %g", status.dt_actual);
-      gkyl_moment_app_cout(app, stdout, " is below %g*dt_init ...", dt_failure_tol);
-      gkyl_moment_app_cout(app, stdout, " num_failures = %d\n", num_failures);
-      if (num_failures >= num_failures_max) {
-        gkyl_moment_app_cout(app, stdout, "ERROR: Time-step was below %g*dt_init ", dt_failure_tol);
-        gkyl_moment_app_cout(
-          app, stdout, "%d consecutive times. Aborting simulation ....\n", num_failures_max
-        );
-
-        calc_field_energy(&fe_trig, app, t_curr, true);
-        calc_integrated_mom(&im_trig, app, t_curr, true);
-        write_data(&io_trig, app, t_curr, true);
-
-        break;
-      }
-    } else {
-      num_failures = 0;
-    }
-
-    step += 1;
-  }
-
-  calc_field_energy(&fe_trig, app, t_curr, false);
-  calc_integrated_mom(&im_trig, app, t_curr, false);
-  write_data(&io_trig, app, t_curr, false);
-  gkyl_moment_app_stat_write(app);
-
-  struct gkyl_moment_stat stat = gkyl_moment_app_stat(app);
-
-  gkyl_moment_app_cout(app, stdout, "\n");
-  gkyl_moment_app_cout(app, stdout, "Number of update calls %ld\n", stat.nup);
-  gkyl_moment_app_cout(app, stdout, "Number of failed time-steps %ld\n", stat.nfail);
-  gkyl_moment_app_cout(app, stdout, "Species updates took %g secs\n", stat.species_tm);
-  gkyl_moment_app_cout(app, stdout, "Field updates took %g secs\n", stat.field_tm);
-  gkyl_moment_app_cout(app, stdout, "Source updates took %g secs\n", stat.sources_tm);
-  gkyl_moment_app_cout(app, stdout, "Total updates took %g secs\n", stat.total_tm);
-
-freeresources:
-  // Free resources after simulation completion.
-  gkyl_comm_release(comm);
-  gkyl_moment_app_release(app);
-
-mpifinalize:
 #ifdef GKYL_HAVE_MPI
   if (app_args.use_mpi) {
     MPI_Finalize();
   }
 #endif
 
-  return 0;
+  return status;
 }

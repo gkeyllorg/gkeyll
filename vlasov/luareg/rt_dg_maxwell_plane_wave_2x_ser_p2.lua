@@ -1,7 +1,9 @@
 -- Traveling electromagnetic plane wave with the Maxwell solver (2x). A unit-amplitude plane wave
 -- with two wavelengths per box length along the diagonal is advanced for five periods on a periodic
 -- domain, after which it must coincide with its initial state. After five periods the field returns
--- to its initial state to 3e-5 in the relative L2 norm, with the energy conserved to 6e-5.
+-- to its initial state to 3e-5 in the relative L2 norm, with the energy conserved to 6e-5. On the
+-- same cells, with one value per cell instead of eight, the finite-volume counterpart returns to
+-- its initial state to 3e-2 (dimensionally split wave propagation) and to 4e-4 (MP scheme).
 local Vlasov = G0.Vlasov
 
 pi = math.pi -- Pi.

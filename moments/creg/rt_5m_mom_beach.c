@@ -3,6 +3,22 @@
 // D. N. Smithe (2007), "Finite-difference time-domain simulation of fusion plasmas at radiofrequency time scales",
 // Physics of Plasmas, Volume 14 (5): 056104.
 // https://pubs.aip.org/aip/pop/article/14/5/056104/929539/Finite-difference-time-domain-simulation-of-fusion
+//
+// The counterpart of vlasov/creg/rt_dg_5m_mom_beach_1x.c: the plasma frequency omega_p deltaT = 25
+// (1 - x)^5 (deltaT = 0.01 / c) sits on a uniform background with omega_p deltaT = 0.025, the
+// antenna current J_y = -J_0 sin(omega_drive t) fills 1 - 1/400 < x < 1, and the upper boundary of
+// the field, next to the antenna, is absorbing (GKYL_FIELD_ABSORB). The electron fluid (1 eV, HLLC
+// flux) is held about its initial state by the applied acceleration (T_e / m_e) d ln n / dx, which
+// acts in the source step of the Strang split while the pressure gradient acts in the transport
+// step.
+//
+// Figures of merit at t = 5e-9 (200 cells, 316 steps): the maximum of |E_y| is 8.71e-13 at x =
+// 0.6275, 1.85 times the amplitude mu_0 c J_0 / 800 the antenna radiates to each side in free
+// space, and |E_y| stays below 0.3% of the maximum for x < 0.478, beyond the cutoff omega_p =
+// omega_drive at x = 0.584. The residual of the hold grows with omega_p dt (up to 11.7): |E_x|
+// reaches 69.5 V/m at x = 0.0275 (omega_p dt = 10.3) and stays below 0.19 V/m for x > 0.5 (omega_p
+// dt < 0.4). The density changes by up to 3.3e-3 in the cells next to the copy boundary at x = 0
+// and by at most 2.0e-5 beyond x = 0.025.
 
 #include <math.h>
 #include <stdio.h>
@@ -11,6 +27,8 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_moment.h>
+#include <gkyl_moment_comms.h>
+#include <gkyl_moment_run.h>
 #include <gkyl_util.h>
 #include <gkyl_wv_euler.h>
 
@@ -35,6 +53,7 @@ struct mom_beach_ctx {
   double charge_elc; // Electron charge.
 
   double J0; // Reference current density (Amps / m^3).
+  double omega_p_floor; // Plasma frequency of the uniform background (times deltaT).
 
   // Derived physical quantities (using non-normalized physical units).
   double light_speed; // Speed of light.
@@ -43,7 +62,8 @@ struct mom_beach_ctx {
   int Nx; // Cell count (x-direction).
   double Lx; // Domain size (x-direction).
   double Lx100; // Domain size over 100 (x-direction).
-  double x_last_edge; // Location of center of last cell.
+  double
+    x_last_edge; // Lower edge of the antenna, which reaches the upper boundary (low density side).
   double cfl_frac; // CFL coefficient.
 
   double t_end; // Final simulation time.
@@ -72,15 +92,18 @@ create_ctx(void)
   double charge_elc = -1.602176487e-19; // Electron charge.
 
   double J0 = 1.0e-12; // Reference current density (Amps / m^3).
+  double omega_p_floor = 0.025; // Plasma frequency of the uniform background (times deltaT).
 
   // Derived physical quantities (using non-normalized physical units).
   double light_speed = 1.0 / sqrt(mu0 * epsilon0); // Speed of light.
 
   // Simulation parameters.
-  int Nx = 400; // Cell count (x-direction).
+  int Nx = 200; // Cell count (x-direction).
   double Lx = 1.0; // Domain size (x-direction).
   double Lx100 = Lx / 100.0; // Domain size over 100 (x-direction).
-  double x_last_edge = Lx - Lx / Nx; // Location of center of last upper cell (low density side).
+  double x_last_edge =
+    Lx -
+    Lx / 400.0; // Lower edge of the antenna, which reaches the upper boundary (low density side).
   double cfl_frac = 0.95; // CFL coefficient.
   double t_end = 5.0e-9; // Final simulation time.
   int num_frames = 1; // Number of output frames.
@@ -103,6 +126,7 @@ create_ctx(void)
     .mass_elc = mass_elc,
     .charge_elc = charge_elc,
     .J0 = J0,
+    .omega_p_floor = omega_p_floor,
     .light_speed = light_speed,
     .Nx = Nx,
     .Lx = Lx,
@@ -134,10 +158,12 @@ evalElcInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout
   double charge_elc = app->charge_elc;
 
   double factor = app->factor;
+  double omega_p_floor = app->omega_p_floor;
 
-  double omegaPdt =
-    25.0 * (1.0 - x) * (1.0 - x) * (1.0 - x) * (1.0 - x) * (1.0 - x); // Plasma frequency profile.
-  double ne = omegaPdt * omegaPdt / factor; // Electron number density.
+  // Plasma frequency profile (times deltaT), on the uniform background.
+  double omegaPdt = 25.0 * (1.0 - x) * (1.0 - x) * (1.0 - x) * (1.0 - x) * (1.0 - x);
+  double ne =
+    (omegaPdt * omegaPdt + omega_p_floor * omega_p_floor) / factor; // Electron number density.
 
   double rhoe = mass_elc * ne; // Electron mass density.
   double mome_x = 0.0; // Electron momentum density (x-direction).
@@ -153,6 +179,29 @@ evalElcInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout
   fout[3] = mome_z;
   // Set electron total energy density.
   fout[4] = Ee_tot;
+}
+
+void
+evalElcAppAccel(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
+{
+  double x = xn[0];
+  struct mom_beach_ctx *app = ctx;
+
+  double mass_elc = app->mass_elc;
+  double charge_elc = app->charge_elc;
+  double omega_p_floor = app->omega_p_floor;
+
+  // Plasma frequency profile (times deltaT) and its derivative.
+  double omegaPdt = 25.0 * (1.0 - x) * (1.0 - x) * (1.0 - x) * (1.0 - x) * (1.0 - x);
+  double omegaPdt_x = -125.0 * (1.0 - x) * (1.0 - x) * (1.0 - x) * (1.0 - x);
+  double dlogn_dx =
+    2.0 * omegaPdt * omegaPdt_x / (omegaPdt * omegaPdt + omega_p_floor * omega_p_floor);
+
+  // Set applied acceleration: (T_e / m_e) d ln n / dx at T_e = 1 eV holds the initial pressure
+  // gradient.
+  fout[0] = (-charge_elc / mass_elc) * dlogn_dx;
+  fout[1] = 0.0;
+  fout[2] = 0.0;
 }
 
 void
@@ -203,39 +252,6 @@ evalAppCurrent(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT f
   fout[2] = app_z;
 }
 
-void
-write_data(struct gkyl_tm_trigger *iot, gkyl_moment_app *app, double t_curr, bool force_write)
-{
-  if (gkyl_tm_trigger_check_and_bump(iot, t_curr) || force_write) {
-    int frame = iot->curr - 1;
-    if (force_write) {
-      frame = iot->curr;
-    }
-
-    gkyl_moment_app_write(app, t_curr, frame);
-    gkyl_moment_app_write_field_energy(app);
-    gkyl_moment_app_write_integrated_mom(app);
-  }
-}
-
-void
-calc_field_energy(struct gkyl_tm_trigger *fet, gkyl_moment_app *app, double t_curr, bool force_calc)
-{
-  if (gkyl_tm_trigger_check_and_bump(fet, t_curr) || force_calc) {
-    gkyl_moment_app_calc_field_energy(app, t_curr);
-  }
-}
-
-void
-calc_integrated_mom(
-  struct gkyl_tm_trigger *imt, gkyl_moment_app *app, double t_curr, bool force_calc
-)
-{
-  if (gkyl_tm_trigger_check_and_bump(imt, t_curr) || force_calc) {
-    gkyl_moment_app_calc_integrated_mom(app, t_curr);
-  }
-}
-
 int
 main(int argc, char **argv)
 {
@@ -252,12 +268,20 @@ main(int argc, char **argv)
     gkyl_mem_debug_set(true);
   }
 
+  // Construct communicator for use in app (before any device object: on GPUs under MPI the
+  // communicator selects this rank's device).
+  struct gkyl_comm *comm = gkyl_moment_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
+
   struct mom_beach_ctx ctx = create_ctx(); // Context for initialization functions.
 
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 
   // Electron equations.
-  struct gkyl_wv_eqn *elc_euler = gkyl_wv_euler_new(ctx.gas_gamma, app_args.use_gpu);
+  struct gkyl_wv_eqn *elc_euler = gkyl_wv_euler_inew(&(struct gkyl_wv_euler_inp){
+    .gas_gamma = ctx.gas_gamma,
+    .rp_type = WV_EULER_RP_HLLC,
+    .use_gpu = app_args.use_gpu,
+  });
 
   struct gkyl_moment_species elc = {
     .name = "elc",
@@ -267,6 +291,9 @@ main(int argc, char **argv)
 
     .init = evalElcInit,
     .ctx = &ctx,
+
+    .app_accel = evalElcAppAccel,
+    .app_accel_ctx = &ctx,
 
     .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
   };
@@ -282,62 +309,8 @@ main(int argc, char **argv)
     .app_current_ctx = &ctx,
     .app_current_evolve = true,
 
-    .bcx = {GKYL_FIELD_COPY, GKYL_FIELD_COPY},
+    .bcx = {GKYL_FIELD_COPY, GKYL_FIELD_ABSORB},
   };
-
-  int nrank = 1; // Number of processes in simulation.
-#ifdef GKYL_HAVE_MPI
-  if (app_args.use_mpi) {
-    MPI_Comm_size(MPI_COMM_WORLD, &nrank);
-  }
-#endif
-
-  int cells[] = {NX};
-  int dim = sizeof(cells) / sizeof(cells[0]);
-
-  int cuts[dim];
-#ifdef GKYL_HAVE_MPI
-  for (int d = 0; d < dim; d++) {
-    if (app_args.use_mpi) {
-      cuts[d] = app_args.cuts[d];
-    } else {
-      cuts[d] = 1;
-    }
-  }
-#else
-  for (int d = 0; d < dim; d++) {
-    cuts[d] = 1;
-  }
-#endif
-
-  // Construct communicator for use in app.
-  struct gkyl_comm *comm;
-#ifdef GKYL_HAVE_MPI
-  if (app_args.use_mpi) {
-    comm = gkyl_mpi_comm_new(&(struct gkyl_mpi_comm_inp){.mpi_comm = MPI_COMM_WORLD});
-  } else {
-    comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){.use_gpu = app_args.use_gpu});
-  }
-#else
-  comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){.use_gpu = app_args.use_gpu});
-#endif
-
-  int my_rank;
-  gkyl_comm_get_rank(comm, &my_rank);
-  int comm_size;
-  gkyl_comm_get_size(comm, &comm_size);
-
-  int ncuts = 1;
-  for (int d = 0; d < dim; d++) {
-    ncuts *= cuts[d];
-  }
-
-  if (ncuts != comm_size) {
-    if (my_rank == 0) {
-      fprintf(stderr, "*** Number of ranks, %d, does not match total cuts, %d!\n", comm_size, ncuts);
-    }
-    goto mpifinalize;
-  }
 
   // Moment app.
   struct gkyl_moment app_inp = {
@@ -357,146 +330,33 @@ main(int argc, char **argv)
     .parallelism = {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0]}, .comm = comm},
   };
 
-  // Create app object.
   // Set app output name from the executable name (argv[0]).
   snprintf(app_inp.name, sizeof(app_inp.name), "%s", app_args.app_name);
-  gkyl_moment_app *app = gkyl_moment_app_new(&app_inp);
-
-  // Initial and final simulation times.
-  double t_curr = 0.0, t_end = ctx.t_end;
-
-  // Initialize simulation.
-  int frame_curr = 0;
-  if (app_args.is_restart) {
-    struct gkyl_app_restart_status status =
-      gkyl_moment_app_read_from_frame(app, app_args.restart_frame);
-
-    if (status.io_status != GKYL_ARRAY_RIO_SUCCESS) {
-      gkyl_moment_app_cout(
-        app, stderr, "*** Failed to read restart file! (%s)\n",
-        gkyl_array_rio_status_msg(status.io_status)
-      );
-      goto freeresources;
-    }
-
-    frame_curr = status.frame;
-    t_curr = status.stime;
-
-    gkyl_moment_app_cout(app, stdout, "Restarting from frame %d", frame_curr);
-    gkyl_moment_app_cout(app, stdout, " at time = %g\n", t_curr);
-  } else {
-    gkyl_moment_app_apply_ic(app, t_curr);
-  }
-
-  // Create trigger for field energy.
-  int field_energy_calcs = ctx.field_energy_calcs;
-  struct gkyl_tm_trigger fe_trig = {
-    .dt = t_end / field_energy_calcs,
-    .tcurr = t_curr,
-    .curr = frame_curr,
+  struct gkyl_moment_run_inp run_inp = {
+    .app_inp = app_inp,
+    .time_stepping =
+      {
+        .t_end = ctx.t_end,
+        .num_frames = ctx.num_frames,
+        .field_energy_calcs = ctx.field_energy_calcs,
+        .integrated_mom_calcs = ctx.integrated_mom_calcs,
+        .dt_failure_tol = ctx.dt_failure_tol,
+        .num_failures_max = ctx.num_failures_max,
+        .is_restart = app_args.is_restart,
+        .restart_frame = app_args.restart_frame,
+        .num_steps = app_args.num_steps,
+      },
   };
+  int status = gkyl_moment_run_simulation(&run_inp);
 
-  calc_field_energy(&fe_trig, app, t_curr, false);
-
-  // Create trigger for integrated moments.
-  int integrated_mom_calcs = ctx.integrated_mom_calcs;
-  struct gkyl_tm_trigger im_trig = {
-    .dt = t_end / integrated_mom_calcs,
-    .tcurr = t_curr,
-    .curr = frame_curr,
-  };
-
-  calc_integrated_mom(&im_trig, app, t_curr, false);
-
-  // Create trigger for IO.
-  int num_frames = ctx.num_frames;
-  struct gkyl_tm_trigger io_trig = {
-    .dt = t_end / num_frames,
-    .tcurr = gkyl_tm_trigger_anchor(t_end / num_frames, t_curr),
-    .curr = frame_curr,
-  };
-
-  write_data(&io_trig, app, t_curr, false);
-
-  // Compute initial guess of maximum stable time-step.
-  double dt = t_end - t_curr;
-
-  // Initialize small time-step check.
-  double dt_init = -1.0, dt_failure_tol = ctx.dt_failure_tol;
-  int num_failures = 0, num_failures_max = ctx.num_failures_max;
-
-  long step = 1;
-  while ((t_curr < t_end) && (step <= app_args.num_steps)) {
-    gkyl_moment_app_cout(app, stdout, "Taking time-step %ld at t = %g ...", step, t_curr);
-    struct gkyl_update_status status = gkyl_moment_update(app, dt);
-    gkyl_moment_app_cout(app, stdout, " dt = %g\n", status.dt_actual);
-
-    if (!status.success) {
-      gkyl_moment_app_cout(app, stdout, "** Update method failed! Aborting simulation ....\n");
-      break;
-    }
-
-    t_curr += status.dt_actual;
-    dt = status.dt_suggested;
-
-    calc_field_energy(&fe_trig, app, t_curr, false);
-    calc_integrated_mom(&im_trig, app, t_curr, false);
-    write_data(&io_trig, app, t_curr, false);
-
-    if (dt_init < 0.0) {
-      dt_init = status.dt_actual;
-    } else if (status.dt_actual < dt_failure_tol * dt_init) {
-      num_failures += 1;
-
-      gkyl_moment_app_cout(app, stdout, "WARNING: Time-step dt = %g", status.dt_actual);
-      gkyl_moment_app_cout(app, stdout, " is below %g*dt_init ...", dt_failure_tol);
-      gkyl_moment_app_cout(app, stdout, " num_failures = %d\n", num_failures);
-      if (num_failures >= num_failures_max) {
-        gkyl_moment_app_cout(app, stdout, "ERROR: Time-step was below %g*dt_init ", dt_failure_tol);
-        gkyl_moment_app_cout(
-          app, stdout, "%d consecutive times. Aborting simulation ....\n", num_failures_max
-        );
-
-        calc_field_energy(&fe_trig, app, t_curr, true);
-        calc_integrated_mom(&im_trig, app, t_curr, true);
-        write_data(&io_trig, app, t_curr, true);
-
-        break;
-      }
-    } else {
-      num_failures = 0;
-    }
-
-    step += 1;
-  }
-
-  calc_field_energy(&fe_trig, app, t_curr, false);
-  calc_integrated_mom(&im_trig, app, t_curr, false);
-  write_data(&io_trig, app, t_curr, false);
-  gkyl_moment_app_stat_write(app);
-
-  struct gkyl_moment_stat stat = gkyl_moment_app_stat(app);
-
-  gkyl_moment_app_cout(app, stdout, "\n");
-  gkyl_moment_app_cout(app, stdout, "Number of update calls %ld\n", stat.nup);
-  gkyl_moment_app_cout(app, stdout, "Number of failed time-steps %ld\n", stat.nfail);
-  gkyl_moment_app_cout(app, stdout, "Species updates took %g secs\n", stat.species_tm);
-  gkyl_moment_app_cout(app, stdout, "Field updates took %g secs\n", stat.field_tm);
-  gkyl_moment_app_cout(app, stdout, "Source updates took %g secs\n", stat.sources_tm);
-  gkyl_moment_app_cout(app, stdout, "Total updates took %g secs\n", stat.total_tm);
-
-freeresources:
-  // Free resources after simulation completion.
+  gkyl_moment_comms_release(comm);
   gkyl_wv_eqn_release(elc_euler);
-  gkyl_comm_release(comm);
-  gkyl_moment_app_release(app);
 
-mpifinalize:
 #ifdef GKYL_HAVE_MPI
   if (app_args.use_mpi) {
     MPI_Finalize();
   }
 #endif
 
-  return 0;
+  return status;
 }

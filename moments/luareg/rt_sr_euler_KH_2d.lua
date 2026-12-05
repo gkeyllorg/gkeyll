@@ -8,8 +8,8 @@
 -- 2 to 5 the mode grows at the rate 0.750, against 0.752 in the DG twin
 -- vlasov/creg/rt_dg_sr_euler_kh_2x.c and below the incompressible vortex-sheet rate k |dv|
 -- sqrt(rho_1 rho_2)/(rho_1 + rho_2) = 1.36 of the same contrast. At t = 5 the harmonics m = 2 and 3
--- are 0.048 and 4.5e-3, every other mode is below 4.2e-3, the largest Lorentz factor is 1.0575, and
--- the total D has changed by -0.66% through the copy boundaries in y.
+-- are 0.047 and 4.5e-3, every other mode is below 4.1e-3, the largest Lorentz factor is 1.0574, and
+-- the total D has changed by -0.65% through the copy boundaries in y.
 -- Reference: J. M. Stone et al. (2020), Astrophys. J. Suppl. 249, 4, section 4.3.2.
 
 local Moments = G0.Moments

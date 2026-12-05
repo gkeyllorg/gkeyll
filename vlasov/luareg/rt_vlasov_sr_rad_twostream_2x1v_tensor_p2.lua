@@ -13,8 +13,9 @@
 -- density per species); k = 0.5 grows at 0.085 and k >= 2 is stable. The theory applies to the ky =
 -- 0 modes; the total field energy also contains the oblique modes.
 -- Figures of merit (tensor p2, 16 x 16 x 64 cells): the field energy grows at gamma = 0.085 over t
--- = 34-64 and saturates at t = 78; at t = 85 the electron momentum is 1.043 of its initial value
--- and the electron energy 1.03 (instability heating); number conserved to round-off (below 2e-13).
+-- = 34-64 and saturates at t = 79; at t = 85 the electron momentum is 1.043 of its initial value
+-- and the electron kinetic energy (integral of (gamma - 1) f) 1.15 (instability heating); number
+-- conserved to round-off (below 2e-13).
 
 local Vlasov = G0.Vlasov
 

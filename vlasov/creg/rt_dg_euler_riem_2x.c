@@ -5,7 +5,10 @@
 // the unit square, copy boundaries and t_end = 0.8 (the paper runs to 0.3). Figures of merit
 // (serendipity p1, 100 x 100 cells, 1209 steps): the largest density is 1.761. The density cell
 // averages keep the mirror symmetry of the problem about the diagonal x = y to round-off (below
-// 5e-13). The mass in the box grows from 0.3187 to 0.8946 through the copy boundaries.
+// 5e-13). The mass in the box grows from 0.3187 to 0.8946 through the copy boundaries. On 200 x 200
+// cells, one value per cell and as many values as here, the finite-volume counterpart (HLLC flux)
+// reaches the largest density 1.764 and departs from the diagonal symmetry by up to 0.18 in its
+// density cell averages.
 
 #include <math.h>
 #include <stdio.h>
@@ -222,7 +225,7 @@ main(int argc, char **argv)
   int NY = APP_ARGS_CHOOSE(app_args.xcells[1], ctx.Ny);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Fluid equations.
   // Created after the communicator: on GPUs under MPI the communicator selects this rank's

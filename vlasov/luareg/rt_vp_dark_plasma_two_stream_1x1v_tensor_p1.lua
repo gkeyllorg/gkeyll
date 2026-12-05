@@ -12,11 +12,11 @@
 -- equally): box modes 1-30 are electrostatically unstable, the fastest being mode 18 (k lambda_D =
 -- 0.18) with gamma = 0.473 omega_pe, so the electrostatic energy grows at up to 2 gamma = 0.946.
 -- Figures of merit (tensor p1 (hybrid), 64 x 128 cells; the Lua noise realization differs from the
--- C one): the electrostatic energy grows at 0.833 over t = 12-20 and peaks at 2.20e3 at t = 25.6;
--- the gravitational energy then grows at 0.177 over t = 40-85 and peaks at 2.68e5 at t = 89.8;
--- electron and positron numbers conserved to round-off (below 5e-13) and total energy (kinetic plus
--- epsilon0/2 int |grad phi|^2 minus half the gravitational energy file, int |grad phi_g|^2/alpha_g)
--- to 7e-6.
+-- C one): the electrostatic energy grows at 0.833 over t = 12-20 and peaks at 1.10e3 at t = 25.7;
+-- the magnitude of the gravitational energy then grows at 0.177 over t = 40-85 and peaks at 1.34e5
+-- at t = 89.8; electron and positron numbers conserved to round-off (below 5e-13) and total energy
+-- (the sum of the kinetic energies, the electrostatic energy (epsilon0/2) int |grad phi|^2 and the
+-- gravitational energy -int |grad phi_g|^2/(2 alpha_g)) to 7e-6.
 
 local Vlasov = G0.Vlasov
 

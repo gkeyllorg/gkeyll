@@ -15,8 +15,8 @@
 // 0 modes; the total field energy also contains the oblique modes.
 // Figures of merit (serendipity p2, 16 x 16 x 64 cells): the field energy grows at gamma = 0.100
 // over t = 34-64 and saturates at t = 81; at t = 85 the electron momentum is 1.044 of its initial
-// value and the electron energy 1.04 (instability heating); number conserved to round-off (below
-// 2e-13).
+// value and the electron kinetic energy (integral of (gamma - 1) f) 1.18 (instability heating);
+// number conserved to round-off (below 2e-13).
 
 #include <math.h>
 #include <stdio.h>
@@ -352,7 +352,7 @@ main(int argc, char **argv)
   ctx.Nvx = NVX; // The velocity map depends on the number of velocity-space cells.
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electrons.
   struct gkyl_vlasov_kinetic_species elc = {

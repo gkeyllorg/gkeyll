@@ -7,10 +7,10 @@
 -- Kinetic linear theory at k/k_J = 0.5 (Landau's dispersion relation with omega_pe^2 ->
 -- -omega_J^2): a purely growing mode with gamma = 0.6872 omega_J, so the field energy grows at 2
 -- gamma = 1.374 omega_J.
--- Figures of merit (tensor p1 (hybrid), 32 x 32 cells): the gravitational field energy grows at
--- 1.3715 (fit of ln E over t = 2-8) from 2.51e-07 at t = 0 to 0.1022 at t = 10; mass conserved to
--- round-off (below 1e-13) and total energy (kinetic minus half the gravitational energy file, int
--- |grad phi_g|^2/alpha_g) to 3e-9.
+-- Figures of merit (tensor p1 (hybrid), 32 x 32 cells): the gravitational field energy, -int |grad
+-- phi_g|^2 / (2 alpha_g), grows in magnitude at 1.3715 (fit of ln |E| over t = 2-8) from -1.25e-07
+-- at t = 0 to -0.0511 at t = 10; mass conserved to round-off (below 1e-13) and total energy (the
+-- kinetic energy plus the gravitational field energy) to 3e-9.
 
 local Vlasov = G0.Vlasov
 

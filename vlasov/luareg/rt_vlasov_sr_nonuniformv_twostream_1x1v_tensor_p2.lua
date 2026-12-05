@@ -8,7 +8,7 @@
 -- density.
 -- Figures of merit (tensor p2, 64 x 256 cells): the field energy W_E grows as exp(2 gamma t) with
 -- gamma = 0.0419 (least-squares fit of ln W_E over t = 110-220) and saturates at t = 254 (maximum
--- of W_E) with W_E = 1.71 at t = 265; electron number conserved to round-off (below 1e-12).
+-- of W_E) with W_E = 0.857 at t = 265; electron number conserved to round-off (below 1e-12).
 
 local Vlasov = G0.Vlasov
 

@@ -9,7 +9,10 @@
 -- Figures of merit (serendipity p1, 37 x 37 x 25 cells, 492 steps): the density spans [0.358,
 -- 1.574] and the largest pressure is 1.901. The cell averages are symmetric under the exchange of x
 -- and y to round-off (below 2e-14). The copy boundaries at x = 0 and y = 0 pass through the centre
--- of the sphere and do not conserve mass: it grows by 6.1%.
+-- of the sphere and do not conserve mass: it grows by 6.1%. On the same cells, with one value per
+-- cell instead of eight, the finite-volume counterpart (HLLC flux) spans [0.395, 1.531] in density
+-- with the largest pressure 1.828 and departs from the x <-> y symmetry by up to 0.12 in its
+-- density cell averages.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

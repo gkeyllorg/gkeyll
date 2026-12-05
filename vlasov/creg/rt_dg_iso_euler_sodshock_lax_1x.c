@@ -10,7 +10,9 @@
 // averages of 0.0011 in density and 0.00088 in momentum; shock at x = 0.8983 (exact 0.8984); star-
 // state density 2.2012 and velocity 0.8096, both exact to four digits; the cell averages of the
 // density stay within [0.985, 3.007]. With the Roe flux (rt_dg_iso_euler_sodshock_1x) the errors
-// are 0.00079 and 0.00078.
+// are 0.00079 and 0.00078. On the same 512 cells, with one value per cell instead of two, the
+// finite-volume counterpart, which uses Lax fluxes only (force_low_order_flux), has 0.0097 and
+// 0.0051.
 
 #include <math.h>
 #include <stdio.h>
@@ -138,7 +140,7 @@ main(int argc, char **argv)
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Fluid equations.
   // Created after the communicator: on GPUs under MPI the communicator selects this rank's

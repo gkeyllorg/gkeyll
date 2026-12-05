@@ -36,8 +36,8 @@ momentApp = Moments.App.new {
   integratedMomentCalcs = integrated_mom_calcs,
   dtFailureTol = dt_failure_tol,
   numFailuresMax = num_failures_max,
-  lower = { 0.0 },
-  upper = { Lx },
+  lower = { 0.25 },
+  upper = { 0.25 + Lx },
   cells = { Nx },
   cflFrac = cfl_frac,
 
@@ -58,7 +58,7 @@ momentApp = Moments.App.new {
       local rho = 0.0
       local u = 0.0
 
-      if x < 0.5 then
+      if x < 0.75 then
         rho = rhol -- Fluid mass density (left).
         u = ul -- Fluid velocity (left).
       else

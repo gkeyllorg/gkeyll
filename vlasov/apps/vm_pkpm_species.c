@@ -607,9 +607,9 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   s->fluid->pkpm.calc_pkpm_vars = gkyl_dg_calc_pkpm_vars_inew(&calc_pkpm_vars_inp);
   s->kinetic->pkpm.calc_pkpm_vars = gkyl_dg_calc_pkpm_vars_inew(&calc_pkpm_vars_inp);
 
-  // array for storing integrated fluid variables in each cell
-  // integ_mom : integral[rho, rhoux, rhouy, rhouz, rhoux^2, rhouy^2, rhouz^2, p_par, p_perp]
-  s->fluid->integ_mom = mkarr(app->use_gpu, 9, app->local_ext.volume);
+  // Cell integrals of rho, rho u_x, rho u_y, rho u_z, rho u_x^2, rho u_y^2, rho u_z^2, p_par, p_perp
+  // and E, which give the integrated moments of vm_pkpm_species_calc_integrated_mom.
+  s->fluid->integ_mom = mkarr(app->use_gpu, 10, app->local_ext.volume);
   // arrays for I/O, prim_io and vars_io
   // prim_io : [P_xx, P_xy, P_xz, P_yy, P_yz, P_zz, q_x, q_y, q_z]
   // vars_io : [ux, uy, uz, T_perp/m, a_P, div(b), bb:grad(u), T_perp/m div(b), xi, c]
@@ -783,11 +783,11 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   s->kinetic->L2_f = mkarr(app->use_gpu, 1, s->kinetic->local_ext.volume);
   if (app->use_gpu) {
     s->kinetic->red_L2_f = gkyl_cu_malloc(sizeof(double));
-    s->fluid->red_integ_diag = gkyl_cu_malloc(sizeof(double[9]));
+    s->fluid->red_integ_diag = gkyl_cu_malloc(sizeof(double[10]));
   }
   // allocate dynamic-vector to store all-reduced integrated moments and F^2
   s->kinetic->integ_L2_f = gkyl_dynvec_new(GKYL_DOUBLE, 1);
-  s->fluid->integ_diag = gkyl_dynvec_new(GKYL_DOUBLE, 9);
+  s->fluid->integ_diag = gkyl_dynvec_new(GKYL_DOUBLE, 8);
   s->fluid->pkpm.pos_stat = gkyl_dynvec_new(GKYL_DOUBLE, PKPM_POS_NUM_STAT);
   s->kinetic->pkpm.bflux_diag = gkyl_dynvec_new(GKYL_DOUBLE, 2 * cdim);
   s->kinetic->pkpm.is_first_bflux_write_call = true;
@@ -2185,14 +2185,18 @@ vm_pkpm_species_write_mom(gkyl_vlasov_app *app, struct vlasov_species *s, double
   app->stat.species_io_tm += gkyl_time_diff_now_sec(wst);
 }
 
-// Integrated diagnostics of a PKPM species: the integrated moments of the fluid state and the
-// pressures, the particle loss rates through absorbing walls and the statistics of the
-// positivity limiter since the previous call.
+// Integrated diagnostics of a PKPM species: the integrated moments, the particle loss rates through
+// absorbing walls and the statistics of the positivity limiter since the previous call. The
+// integrated moments are [rho, rho u_x, rho u_y, rho u_z, (1/2) rho |u|^2, E - (1/2) rho |u|^2,
+// (1/2) p_par, p_perp]: columns 4 and 5 add up to the energy of the species, int E; columns 6 and 7
+// are the parallel and perpendicular parts of the thermal energy from the kinetic moments, whose
+// sum equals column 5 (E carries 3 rho xi^2 / 2 and the blocks keep int (w^2 F + 2 G) dw = 3 at
+// the nodes).
 static void
 vm_pkpm_species_calc_integrated_mom(gkyl_vlasov_app *app, struct vlasov_species *s, double tm)
 {
   struct timespec wst = gkyl_wall_clock();
-  double avals[9], avals_global[9];
+  double avals[10], avals_global[10];
 
   gkyl_array_clear(s->fluid->integ_mom, 0.0);
 
@@ -2201,16 +2205,25 @@ vm_pkpm_species_calc_integrated_mom(gkyl_vlasov_app *app, struct vlasov_species 
     s->fluid->pkpm.calc_pkpm_vars, &app->local, s->fluid->fluid, s->fluid->pkpm.moms,
     s->fluid->pkpm.u, s->fluid->integ_mom
   );
+  gkyl_dg_calc_average_range(&app->basis, 9, s->fluid->integ_mom, 4, s->fluid->fluid, app->local);
   gkyl_array_scale_range(s->fluid->integ_mom, app->grid.cellVolume, &(app->local));
   if (app->use_gpu) {
     gkyl_array_reduce_range(s->fluid->red_integ_diag, s->fluid->integ_mom, GKYL_SUM, &(app->local));
-    gkyl_cu_memcpy(avals, s->fluid->red_integ_diag, sizeof(double[9]), GKYL_CU_MEMCPY_D2H);
+    gkyl_cu_memcpy(avals, s->fluid->red_integ_diag, sizeof(double[10]), GKYL_CU_MEMCPY_D2H);
   } else {
     gkyl_array_reduce_range(avals, s->fluid->integ_mom, GKYL_SUM, &(app->local));
   }
 
-  gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_SUM, 9, avals, avals_global);
-  gkyl_dynvec_append(s->fluid->integ_diag, tm, avals_global);
+  gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_SUM, 10, avals, avals_global);
+  double out[8];
+  for (int c = 0; c < 4; ++c) {
+    out[c] = avals_global[c];
+  }
+  out[4] = 0.5 * (avals_global[4] + avals_global[5] + avals_global[6]);
+  out[5] = avals_global[9] - out[4];
+  out[6] = 0.5 * avals_global[7];
+  out[7] = avals_global[8];
+  gkyl_dynvec_append(s->fluid->integ_diag, tm, out);
   // particle loss rates through the absorbing walls of the last stage
   gkyl_dynvec_append(s->kinetic->pkpm.bflux_diag, tm, s->kinetic->pkpm.bflux);
 

@@ -234,7 +234,7 @@ main(int argc, char **argv)
   };
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electron equations (HLLC fluxes).
   // Created after the communicator: on GPUs under MPI the communicator selects this rank's

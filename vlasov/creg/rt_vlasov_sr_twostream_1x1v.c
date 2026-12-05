@@ -7,7 +7,7 @@
 // density.
 // Figures of merit (serendipity p2, 64 x 64 cells): the field energy W_E grows as exp(2 gamma t)
 // with gamma = 0.0419 (least-squares fit of ln W_E over t = 110-220) and saturates at t = 254
-// (maximum of W_E) with W_E = 1.72 at t = 265; electron number conserved to round-off (below
+// (maximum of W_E) with W_E = 0.862 at t = 265; electron number conserved to round-off (below
 // 1e-12).
 
 #include <math.h>
@@ -240,7 +240,7 @@ main(int argc, char **argv)
   int NVX = APP_ARGS_CHOOSE(app_args.vcells[0], ctx.Nvx);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electrons.
   struct gkyl_vlasov_kinetic_species elc = {

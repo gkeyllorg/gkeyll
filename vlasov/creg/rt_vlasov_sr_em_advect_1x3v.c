@@ -7,13 +7,13 @@
 // temperature is 0.25 mc^2. The drive accelerates the bulk to relativistic speed: the mean momentum
 // |<p>| = |M1| / M0
 // from the integrated moments peaks at 4.72 mc at t = 9.4 (sqrt(1 + |<p>|^2) = 4.82), and the mean
-// Lorentz factor (integrated energy over M0) rises from 1.47 to 5.00 at t = 9.4. The momentum box
-// (+-8 mc in p_y and p_z) contains the distribution: at t = 10 the outermost p_y and p_z cells hold
-// 4e-6 of the mass and the negative cell averages sum to 0.3% of it. <p> follows the relativistic
-// single-particle characteristics (a quadrature over the initial Maxwell-Juttner) to 0.0024 mc over
-// the run: at t = 10, <p_y> = -2.620 and <p_z> = 3.831 against -2.620 and 3.828. The LTE
-// temperature (frame 1) rises from 0.25 to 0.362 since the time-dependent drive is not a Lorentz
-// boost.
+// Lorentz factor (1 + integrated energy over M0) rises from 1.47 to 5.00 at t = 9.4. The momentum
+// box (+-8 mc in p_y and p_z) contains the distribution: at t = 10 the outermost p_y and p_z cells
+// hold 4e-6 of the mass and the negative cell averages sum to 0.3% of it. <p> follows the
+// relativistic single-particle characteristics (a quadrature over the initial Maxwell-Juttner) to
+// 0.0024 mc over the run: at t = 10, <p_y> = -2.620 and <p_z> = 3.831 against -2.620 and 3.828. The
+// LTE temperature (frame 1) rises from 0.25 to 0.362 since the time-dependent drive is not a
+// Lorentz boost.
 
 #include <math.h>
 #include <stdio.h>
@@ -259,7 +259,7 @@ main(int argc, char **argv)
   int NVZ = APP_ARGS_CHOOSE(app_args.vcells[2], ctx.Nvz);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electrons.
   struct gkyl_vlasov_kinetic_species elc = {

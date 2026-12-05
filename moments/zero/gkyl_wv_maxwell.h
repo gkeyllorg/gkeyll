@@ -75,3 +75,38 @@ struct gkyl_wv_eqn *gkyl_wv_maxwell_cu_dev_new(double c, double e_fact, double b
 * @return Pointer to the Maxwell equations object.
 */
 struct gkyl_wv_eqn *gkyl_wv_maxwell_inew(const struct gkyl_wv_maxwell_inp *inp);
+
+/**
+ * Boundary condition function for an absorbing boundary of the Maxwell equations at a lower edge,
+ * in the local coordinates of the boundary (normal along x). The ghost cell holds the
+ * characteristics of the skin cell that travel toward -x and none that travel toward +x, so the
+ * Riemann problem at the boundary face has only waves that leave the domain: E_y - c B_z,
+ * E_z + c B_y, E_x - c phi and psi - c B_x are kept, their counterparts are zero.
+ *
+ * @param eqn Maxwell equations object.
+ * @param t Time at which the boundary condition is applied (unused).
+ * @param nc Number of components (8).
+ * @param skin Skin-cell state in local coordinates.
+ * @param ghost Ghost-cell state in local coordinates (output).
+ * @param ctx Unused, may be NULL.
+ */
+void gkyl_wv_maxwell_absorb_lower_bc(
+  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *ghost, void *ctx
+);
+
+/**
+ * Boundary condition function for an absorbing boundary of the Maxwell equations at an upper edge,
+ * in the local coordinates of the boundary (normal along x): as
+ * gkyl_wv_maxwell_absorb_lower_bc with the directions reversed (E_y + c B_z, E_z - c B_y,
+ * E_x + c phi and psi + c B_x are kept).
+ *
+ * @param eqn Maxwell equations object.
+ * @param t Time at which the boundary condition is applied (unused).
+ * @param nc Number of components (8).
+ * @param skin Skin-cell state in local coordinates.
+ * @param ghost Ghost-cell state in local coordinates (output).
+ * @param ctx Unused, may be NULL.
+ */
+void gkyl_wv_maxwell_absorb_upper_bc(
+  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *ghost, void *ctx
+);

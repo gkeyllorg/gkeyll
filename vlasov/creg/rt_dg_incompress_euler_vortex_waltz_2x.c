@@ -148,7 +148,7 @@ main(int argc, char **argv)
   struct gkyl_vlasov_fluid_species fluid = {.equation = eqn, .init = evalInit, .ctx = &ctx};
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Vlasov-Maxwell app.
   // Vlasov app (fluid only).

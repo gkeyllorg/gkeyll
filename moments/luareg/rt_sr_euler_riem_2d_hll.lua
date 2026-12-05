@@ -6,8 +6,8 @@
 -- The lower-left quadrant is bounded by two tangential discontinuities and a jet emerges along the
 -- main diagonal.
 -- HLL spreads the tangential discontinuities: in the final frame the Lorentz factor on the diagonal
--- at x = y = -0.2 is 3.52 (rho = 0.156), against 14.8 (rho = 0.023) with the HLLC solver of
--- rt_sr_euler_riem_2d. The largest Lorentz factor is 9.03; rho ranges from 5.48e-3 to 1.32, and the
+-- at x = y = -0.2 is 3.51 (rho = 0.156), against 14.9 (rho = 0.023) with the HLLC solver of
+-- rt_sr_euler_riem_2d. The largest Lorentz factor is 10.2; rho ranges from 5.48e-3 to 1.32, and the
 -- departure from the diagonal symmetry is 6.1e-3 in L1 of rho.
 -- References: L. Del Zanna & N. Bucciantini (2002), Astron. Astrophys. 390, 1177; A. Mignone &
 -- G. Bodo (2005), Mon. Not. R. Astron. Soc. 364, 126.

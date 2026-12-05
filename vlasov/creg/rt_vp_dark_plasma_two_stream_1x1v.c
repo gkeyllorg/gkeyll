@@ -14,10 +14,11 @@
 // Figures of merit (serendipity p2, 64 x 128 cells; the noise comes from the C library's rand(),
 // whose sequence differs between platforms, and the ranges below cover the glibc and macOS
 // realizations): the electrostatic energy grows at 0.90-0.91 over t = 12-20 (fit of ln E) and first
-// saturates at 2.3e3-2.5e3 near t = 24; the gravitational energy then grows at 0.175-0.183 over t =
-// 40-85 and peaks at 2.2e5-2.6e5 at t = 88-95; electron and positron numbers conserved to round-off
-// (below 1e-12) and total energy (kinetic plus epsilon0/2 int |grad phi|^2 minus half the
-// gravitational energy file, int |grad phi_g|^2/alpha_g) to 2e-5.
+// saturates at 1.15e3-1.25e3 near t = 24; the magnitude of the gravitational energy then grows at
+// 0.175-0.183 over t = 40-85 and peaks at 1.1e5-1.3e5 at t = 88-95; electron and positron numbers
+// conserved to round-off (below 1e-12) and total energy (the sum of the kinetic energies, the
+// electrostatic energy (epsilon0/2) int |grad phi|^2 and the gravitational energy -int |grad
+// phi_g|^2/(2 alpha_g)) to 2e-5.
 
 #include <math.h>
 #include <stdio.h>
@@ -256,7 +257,7 @@ main(int argc, char **argv)
   int NVX = APP_ARGS_CHOOSE(app_args.vcells[0], ctx.Nvx);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electrons: two counter-streaming beams with density noise.
   struct gkyl_vlasov_kinetic_species elc = {

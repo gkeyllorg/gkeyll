@@ -8,7 +8,8 @@
 -- the shock, which is 0.0106 wide at t = 0.4 (4 cells). The final frame (400 cells) gives rho =
 -- 0.09122, p = 18.50 and v = 0.9606 on the left plateau. The shell is not resolved: its largest
 -- density is 9.60, and the density falls to 0.018 just behind the contact. The L1 error of D is
--- 17%.
+-- 17%; on the same 400 cells, with one value per cell instead of two, the finite-volume twin (HLLC
+-- flux) has 16%.
 -- The exact solution is that of the SR Riemann problem for a general equation of state (J. A. Pons,
 -- J. M. Marti & E. Muller (2000), J. Fluid Mech. 422, 125).
 -- J. M. Marti & E. Muller (1996), "Extension of the piecewise parabolic method to one-dimensional

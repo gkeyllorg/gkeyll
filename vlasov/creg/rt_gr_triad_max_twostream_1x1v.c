@@ -7,7 +7,7 @@
 // gamma = 0.0416 omega_pe, omega_pe = sqrt(n0 e^2 / (epsilon0 m)) = 1 with n0 the rest-frame
 // density.
 // Figures of merit (serendipity p2, 64 x 64 cells): the field energy grows at gamma = 0.0419 over t
-// = 110-220 and saturates at t = 254 with energy 1.72 at t = 265; electron number conserved to
+// = 110-220 and saturates at t = 254 with energy 0.862 at t = 265; electron number conserved to
 // round-off (below 1e-12).
 
 #include <math.h>
@@ -245,7 +245,7 @@ main(int argc, char **argv)
   int NVX = APP_ARGS_CHOOSE(app_args.vcells[0], ctx.Nvx);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electrons.
   struct gkyl_vlasov_kinetic_species elc = {

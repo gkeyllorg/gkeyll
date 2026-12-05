@@ -1,6 +1,18 @@
-// WARNING: This regression test currently (as of February 13th, 2024) fails.
-// All but one time-steps fail, even with acceleration switched off, boundary conditions tweaked, and first-order (Lax) fluxes used in lieu of higher-order (Roe) ones.
-// Somehow this hints at something more fundamentally wrong with the 5-moment solver.
+// Magneto-Rayleigh-Taylor instability with the five-moment two-fluid equations (2D), the setup of
+// B. Srinivasan and A. Hakim, "Role of electron inertia and electron/ion finite Larmor radius effects
+// in low-beta, magneto-Rayleigh-Taylor instability" (arXiv:1809.04634) on a coarser grid, to
+// t = 10 / Omega_ci: Atwood number 0.17, acceleration 0.09 v_A Omega_ci, ion beta 0.071 and
+// T_e / T_i = 0.1 at x = 0, m_i / m_e = 25, a 3 x 3.75 d_i box with B along z. The tanh density
+// profile has a half width of 0.1 d_i, and the ion and electron drifts along y hold it in
+// equilibrium with E = 0. Both densities are displaced by 0.01 d_i (rms) in the modes 3 to 32 along
+// y, with equal amplitudes and pseudo-random phases (the paper gives neither width nor amplitude).
+// The paper's text gives the ion-to-electron temperature ratio as 0.1 and quotes stability above
+// "approximately 22" from its eq. (20); that equation's cutoff, k^3 = 4 g / (A^2 rho_i^4), is
+// k d_i = 21.5 for T_e / T_i = 0.1 and 106 for T_i / T_e = 0.1.
+// Between t = 5 and 10 / Omega_ci the modes 3 and 4 of the interface (the n_i = n_avg contour)
+// grow at 0.21 and 0.20 Omega_ci, below the sharp-interface rates sqrt(A k g) = 0.28 and
+// 0.32 Omega_ci, and mode 8 decays. At t_end |n_i - n_e| reaches 1.1e-2 n(x = 0) at the interface
+// while eps0 |div E| / e stays at most 2.1e-4 n(x = 0): Gauss's law does not hold there.
 
 #include <math.h>
 #include <stdio.h>
@@ -9,6 +21,8 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_moment.h>
+#include <gkyl_moment_comms.h>
+#include <gkyl_moment_run.h>
 #include <gkyl_util.h>
 #include <gkyl_wv_euler.h>
 
@@ -21,94 +35,102 @@
 
 #include <rt_arg_parse.h>
 
-struct rt_ctx {
-  // Mathematical constants (dimensionless).
-  double pi;
+#define RT_MAX_MODES 64
 
-  // Physical constants (using normalized code units).
+struct rt_ctx {
+  double pi; // Pi.
+
   double gas_gamma; // Adiabatic index.
   double epsilon0; // Permittivity of free space.
   double mu0; // Permeability of free space.
-  double mass_ion; // Proton mass.
-  double charge_ion; // Proton charge.
+  double mass_ion; // Ion mass.
+  double charge_ion; // Ion charge.
   double mass_elc; // Electron mass.
   double charge_elc; // Electron charge.
-  double atwood; // Fluid atwood number.
-  double g_hat; // Gravitational field strength.
-  double B0; // Reference magnetic field strength.
-  double beta; // Ion plasma beta.
+  double atwood; // Atwood number.
+  double g_hat; // Acceleration (in units of v_A Omega_ci).
+  double B0; // Magnetic field at x = 0.
+  double beta; // Ion plasma beta at x = 0.
   double Te_over_Ti; // Electron temperature / ion temperature.
-  double pert_max; // Maximum magnitude of initial perturbation.
 
-  // Derived physical quantities (using normalized code units).
-  double omega_ci; // Ion cyclotron frequency.
-  double nl; // Left number density.
-  double nr; // Right number density.
+  double omega_ci; // Ion cyclotron frequency at x = 0.
+  double nl; // Number density of the heavy side (x < x_c).
+  double nr; // Number density of the light side (x > x_c).
+  double n_avg; // Mean of nl and nr.
   double Ti; // Ion temperature.
   double Te; // Electron temperature.
-  double T; // Total temperature.
-  double vAi; // Ion Alfven velocity.
-  double grav; // Gravitational acceleration.
+  double vAi; // Ion Alfven speed at x = 0.
+  double di; // Ion inertial length at x = 0.
+  double grav; // Acceleration (along +x, from the heavy to the light side).
 
-  // Simulation parameters.
+  double width; // Half width of the tanh profile.
+  double pert_rms; // Root-mean-square displacement of the interface.
+  int mode_min; // Lowest perturbed mode along y.
+  int mode_max; // Highest perturbed mode along y.
+  double pert_amp[RT_MAX_MODES]; // Displacement amplitude of each mode.
+  double pert_phase[RT_MAX_MODES]; // Phase of each mode.
+
   int Nx; // Cell count (x-direction).
   int Ny; // Cell count (y-direction).
   double Lx; // Domain size (x-direction).
   double Ly; // Domain size (y-direction).
+  double xc; // Interface position.
   double cfl_frac; // CFL coefficient.
 
   double t_end; // Final simulation time.
   int num_frames; // Number of output frames.
+  int field_energy_calcs; // Number of times to calculate field energy.
+  int integrated_mom_calcs; // Number of times to calculate integrated moments.
   double dt_failure_tol; // Minimum allowable fraction of initial time-step.
   int num_failures_max; // Maximum allowable number of consecutive small time-steps.
-
-  double xloc; // Fluid boundary (x-coordinate).
 };
 
 struct rt_ctx
 create_ctx(void)
 {
-  // Mathematical constants (dimensionless).
   double pi = M_PI;
 
-  // Physical constants (using normalized code units).
   double gas_gamma = 5.0 / 3.0; // Adiabatic index.
   double epsilon0 = 1.0; // Permittivity of free space.
   double mu0 = 1.0; // Permeability of free space.
-  double mass_ion = 25.0; // Proton mass.
-  double charge_ion = 1.0; // Proton charge.
+  double mass_ion = 25.0; // Ion mass.
+  double charge_ion = 1.0; // Ion charge.
   double mass_elc = 1.0; // Electron mass.
   double charge_elc = -1.0; // Electron charge.
-  double atwood = 0.17; // Fluid atwood number.
-  double g_hat = 0.09; // Gravitational field strength.
-  double B0 = 0.1; // Reference magnetic field strength.
-  double beta = 0.071; // Ion plasma beta.
+  double atwood = 0.17; // Atwood number.
+  double g_hat = 0.09; // Acceleration (in units of v_A Omega_ci).
+  double B0 = 0.1; // Magnetic field at x = 0.
+  double beta = 0.071; // Ion plasma beta at x = 0.
   double Te_over_Ti = 0.1; // Electron temperature / ion temperature.
-  double pert_max = 0.01; // Maximum magnitude of initial perturbation.
 
-  // Derived physical quantities (using normalized code units).
-  double omega_ci = charge_ion * B0 / mass_ion; // Ion cyclotron frequency.
-  double nl = 1.0; // Left number density.
-  double nr = nl * (1.0 - atwood) / (1.0 + atwood); // Right number density.
+  double omega_ci = charge_ion * B0 / mass_ion; // Ion cyclotron frequency at x = 0.
+  double nl = 1.0; // Number density of the heavy side.
+  double nr = nl * (1.0 - atwood) / (1.0 + atwood); // Number density of the light side.
+  double n_avg = 0.5 * (nl + nr); // Mean density.
   double Ti = (beta / nl) * B0 * B0 / (2.0 * mu0); // Ion temperature.
   double Te = Te_over_Ti * Ti; // Electron temperature.
-  double T = Te + Ti; // Total temperature.
-  double vAi = B0 / sqrt(mu0 * nl * mass_ion); // Ion Alfven velocity.
-  double grav = g_hat * omega_ci * vAi; // Gravitational acceleration.
+  double vAi = B0 / sqrt(mu0 * nl * mass_ion); // Ion Alfven speed at x = 0.
+  double di = vAi / omega_ci; // Ion inertial length at x = 0.
+  double grav = g_hat * omega_ci * vAi; // Acceleration.
 
-  // Simulation parameters.
-  int Nx = 32; // Cell count (x-direction).
-  int Ny = 64; // Cell count (y-direction).
-  double Lx = 3.0; // Domain size (x-direction).
-  double Ly = 3.75; // Domain size (y-direction).
+  double width = 0.1 * di; // Half width of the tanh profile.
+  double pert_rms = 0.01 * di; // Root-mean-square displacement of the interface.
+  int mode_min = 3; // Lowest perturbed mode.
+  int mode_max = 32; // Highest perturbed mode.
+
+  int Nx = 48; // Cell count (x-direction).
+  int Ny = 60; // Cell count (y-direction).
+  double Lx = 3.0 * di; // Domain size (x-direction).
+  double Ly = 3.75 * di; // Domain size (y-direction).
+  double xc = 0.5 * Lx; // Interface position.
   double cfl_frac = 1.0; // CFL coefficient.
 
-  double t_end = 250.0; // Final simulation time.
-  int num_frames = 1; // Number of output frames.
+  double t_end = 10.0 / omega_ci; // Final simulation time.
+  int num_frames = 20; // Number of output frames.
+  int field_energy_calcs = INT_MAX; // Number of times to calculate field energy.
+  int integrated_mom_calcs = INT_MAX; // Number of times to calculate integrated moments.
   double dt_failure_tol = 1.0e-4; // Minimum allowable fraction of initial time-step.
   int num_failures_max = 20; // Maximum allowable number of consecutive small time-steps.
-
-  double xloc = 0.5 * Lx; // Fluid boundary (x-coordinate).
 
   struct rt_ctx ctx = {
     .pi = pi,
@@ -124,183 +146,128 @@ create_ctx(void)
     .B0 = B0,
     .beta = beta,
     .Te_over_Ti = Te_over_Ti,
-    .pert_max = pert_max,
     .omega_ci = omega_ci,
     .nl = nl,
     .nr = nr,
+    .n_avg = n_avg,
     .Ti = Ti,
     .Te = Te,
-    .T = T,
     .vAi = vAi,
+    .di = di,
     .grav = grav,
+    .width = width,
+    .pert_rms = pert_rms,
+    .mode_min = mode_min,
+    .mode_max = mode_max,
     .Nx = Nx,
     .Ny = Ny,
     .Lx = Lx,
     .Ly = Ly,
+    .xc = xc,
     .cfl_frac = cfl_frac,
     .t_end = t_end,
     .num_frames = num_frames,
+    .field_energy_calcs = field_energy_calcs,
+    .integrated_mom_calcs = integrated_mom_calcs,
     .dt_failure_tol = dt_failure_tol,
     .num_failures_max = num_failures_max,
-    .xloc = xloc,
   };
 
+  // Equal amplitudes and pseudo-random phases (fixed seed) of the perturbed modes.
+  int num_modes = mode_max - mode_min + 1;
+  pcg64_random_t rng = gkyl_pcg64_init(false);
+  for (int m = 0; m < num_modes; ++m) {
+    ctx.pert_amp[m] = pert_rms * sqrt(2.0 / num_modes);
+    ctx.pert_phase[m] = 2.0 * pi * gkyl_pcg64_rand_double(&rng);
+  }
+
   return ctx;
+}
+
+// Interface displacement at y.
+static double
+displacement(const struct rt_ctx *app, double y)
+{
+  double d = 0.0;
+  for (int m = app->mode_min; m <= app->mode_max; ++m) {
+    int i = m - app->mode_min;
+    d += app->pert_amp[i] * cos(2.0 * app->pi * m * y / app->Ly + app->pert_phase[i]);
+  }
+  return d;
+}
+
+// Number density of the unperturbed profile and its x derivative.
+static double
+density(const struct rt_ctx *app, double x, double *dn_dx)
+{
+  double s = tanh((x - app->xc) / app->width);
+  *dn_dx = -app->n_avg * app->atwood * (1.0 - s * s) / app->width;
+  return app->n_avg * (1.0 - app->atwood * s);
+}
+
+// Magnetic field B_z of the equilibrium: d(B_z^2 / (2 mu0) + n (T_i + T_e)) / dx = n (m_i + m_e) g.
+static double
+mag_field(const struct rt_ctx *app, double x)
+{
+  double w = app->width, xc = app->xc;
+  // Integral of n from 0 to x.
+  double col = app->n_avg * (x - app->atwood * w * (log(cosh((x - xc) / w)) - log(cosh(-xc / w))));
+  double dn0, dn;
+  double n0 = density(app, 0.0, &dn0), n = density(app, x, &dn);
+  double T = app->Ti + app->Te;
+  return sqrt(
+    app->B0 * app->B0 +
+    2.0 * app->mu0 * ((app->mass_ion + app->mass_elc) * app->grav * col - (n - n0) * T)
+  );
+}
+
+// Fluid state of a species: perturbed density, the equilibrium drift along y (E_x = 0:
+// q n u_y B_z = T dn/dx - n m g), pressure n T.
+static void
+species_init(
+  const struct rt_ctx *app, double mass, double charge, double temp, double x, double y,
+  double *GKYL_RESTRICT fout
+)
+{
+  double dn0;
+  double n0 = density(app, x, &dn0);
+  double uy = (temp * dn0 - n0 * mass * app->grav) / (charge * n0 * mag_field(app, x));
+  double dn;
+  double n = density(app, x - displacement(app, y), &dn);
+
+  double rho = n * mass;
+  fout[0] = rho;
+  fout[1] = 0.0;
+  fout[2] = rho * uy;
+  fout[3] = 0.0;
+  fout[4] = n * temp / (app->gas_gamma - 1.0) + 0.5 * rho * uy * uy;
 }
 
 void
 evalElcInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
-  double x = xn[0], y = xn[1];
   struct rt_ctx *app = ctx;
-
-  double pi = app->pi;
-
-  double gas_gamma = app->gas_gamma;
-  double mass_elc = app->mass_elc;
-  double pert_max = app->pert_max;
-
-  double nl = app->nl;
-  double nr = app->nr;
-  double Te = app->Te;
-  double vAi = app->vAi;
-
-  double Lx = app->Lx;
-  double Ly = app->Ly;
-
-  double xloc = app->xloc;
-
-  double n = 0.0;
-
-  if (x < xloc) {
-    n = nl; // Electron number density (left).
-  } else {
-    n = nr; // Electron number density (right).
-  }
-
-  pcg64_random_t rng = gkyl_pcg64_init(0); // Random number generator;
-
-  double rhoe = n * mass_elc; // Electron mass density.
-  double momxe = 0.0;
-  double kx = 2.0 * pi / Lx; // Wave number (x-direction).
-  double ky = 2.0 * pi / Ly; // Wave number (y-direction).
-  for (int i = 0; i < 32; i++) {
-    for (int j = 0; j < 32; j++) {
-      momxe += rhoe * pert_max * vAi * gkyl_pcg64_rand_double(&rng) *
-               sin(i * kx * x + 2.0 * pi * gkyl_pcg64_rand_double(&rng)) *
-               sin(
-                 j * ky * y + 2.0 * pi * gkyl_pcg64_rand_double(&rng)
-               ); // Electron momentum density (x-direction).
-    }
-  }
-  double Ee_tot =
-    n * Te / (gas_gamma - 1.0) + 0.5 * momxe * momxe / rhoe; // Electron total energy density.
-
-  // Set electron mass density.
-  fout[0] = rhoe;
-  // Set electron momentum density.
-  fout[1] = momxe;
-  fout[2] = 0.0;
-  fout[3] = 0.0;
-  // Set electron total energy density.
-  fout[4] = Ee_tot;
+  species_init(app, app->mass_elc, app->charge_elc, app->Te, xn[0], xn[1], fout);
 }
 
 void
 evalIonInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
-  double x = xn[0], y = xn[1];
   struct rt_ctx *app = ctx;
-
-  double pi = app->pi;
-
-  double gas_gamma = app->gas_gamma;
-  double mass_ion = app->mass_ion;
-  double pert_max = app->pert_max;
-
-  double nl = app->nl;
-  double nr = app->nr;
-  double Ti = app->Ti;
-  double vAi = app->vAi;
-
-  double Lx = app->Lx;
-  double Ly = app->Ly;
-
-  double xloc = app->xloc;
-
-  double n = 0.0;
-
-  if (x < xloc) {
-    n = nl; // Ion number density (left).
-  } else {
-    n = nr; // Ion number density (right).
-  }
-
-  pcg64_random_t rng = gkyl_pcg64_init(0); // Random number generator.
-
-  double rhoi = n * mass_ion; // Ion mass density.
-  double momxi = 0.0;
-  double kx = 2.0 * pi / Lx; // Wave number (x-direction).
-  double ky = 2.0 * pi / Ly; // Wave number (y-direction).
-  for (int i = 0; i < 32; i++) {
-    for (int j = 0; j < 32; j++) {
-      momxi += rhoi * pert_max * vAi * gkyl_pcg64_rand_double(&rng) *
-               sin(i * kx * x + 2.0 * pi * gkyl_pcg64_rand_double(&rng)) *
-               sin(
-                 j * ky * y + 2.0 * pi * gkyl_pcg64_rand_double(&rng)
-               ); // Ion momentum density (x-direction).
-    }
-  }
-  double Ei_tot =
-    n * Ti / (gas_gamma - 1.0) + 0.5 * momxi * momxi / rhoi; // Ion total energy density.
-
-  // Set ion mass density.
-  fout[0] = rhoi;
-  // Set ion momentum density.
-  fout[1] = momxi;
-  fout[2] = 0.0;
-  fout[3] = 0.0;
-  // Set ion total energy density.
-  fout[4] = Ei_tot;
+  species_init(app, app->mass_ion, app->charge_ion, app->Ti, xn[0], xn[1], fout);
 }
 
 void
 evalFieldInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
-  double x = xn[0], y = xn[1];
   struct rt_ctx *app = ctx;
 
-  double mu0 = app->mu0;
-  double mass_ion = app->mass_ion;
-  double B0 = app->B0;
-
-  double nl = app->nl;
-  double nr = app->nr;
-  double T = app->T;
-  double grav = app->grav;
-
-  double xloc = app->xloc;
-
-  double Bz = 0.0;
-
-  if (x < xloc) {
-    Bz = sqrt(
-      B0 * B0 + 2 * mu0 * (mass_ion * grav * nl * x)
-    ); // Total magnetic field (z- direction, left).
-  } else {
-    Bz = sqrt(
-      B0 * B0 +
-      2 * mu0 * ((nl - nr) * T + mass_ion * grav * nl * xloc + mass_ion * grav * nr * (x - xloc))
-    ); // Total magnetic field (z-direction, left).
-  }
-
-  // Set electric field.
-  fout[0] = 0.0, fout[1] = 0.0;
+  fout[0] = 0.0;
+  fout[1] = 0.0;
   fout[2] = 0.0;
-  // Set magnetic field.
-  fout[3] = 0.0, fout[4] = 0.0;
-  fout[5] = Bz;
-  // Set correction potentials.
+  fout[3] = 0.0;
+  fout[4] = 0.0;
+  fout[5] = mag_field(app, xn[0]);
   fout[6] = 0.0;
   fout[7] = 0.0;
 }
@@ -310,25 +277,9 @@ evalAppAccel(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fou
 {
   struct rt_ctx *app = ctx;
 
-  double grav = app->grav; // Gravitational acceleration.
-
-  // Set applied acceleration.
-  fout[0] = grav;
+  fout[0] = app->grav;
   fout[1] = 0.0;
   fout[2] = 0.0;
-}
-
-void
-write_data(struct gkyl_tm_trigger *iot, gkyl_moment_app *app, double t_curr, bool force_write)
-{
-  if (gkyl_tm_trigger_check_and_bump(iot, t_curr)) {
-    int frame = iot->curr - 1;
-    if (force_write) {
-      frame = iot->curr;
-    }
-
-    gkyl_moment_app_write(app, t_curr, frame);
-  }
 }
 
 int
@@ -347,14 +298,20 @@ main(int argc, char **argv)
     gkyl_mem_debug_set(true);
   }
 
-  struct rt_ctx ctx = create_ctx(); // Context for initialization functions.
+  struct gkyl_comm *comm = gkyl_moment_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
+
+  struct rt_ctx ctx = create_ctx();
 
   int NX = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nx);
   int NY = APP_ARGS_CHOOSE(app_args.xcells[1], ctx.Ny);
 
-  // Electron/ion equations.
-  struct gkyl_wv_eqn *elc_euler = gkyl_wv_euler_new(ctx.gas_gamma, app_args.use_gpu);
-  struct gkyl_wv_eqn *ion_euler = gkyl_wv_euler_new(ctx.gas_gamma, app_args.use_gpu);
+  struct gkyl_wv_euler_inp euler_inp = {
+    .gas_gamma = ctx.gas_gamma,
+    .rp_type = WV_EULER_RP_HLLC,
+    .use_gpu = app_args.use_gpu,
+  };
+  struct gkyl_wv_eqn *elc_euler = gkyl_wv_euler_inew(&euler_inp);
+  struct gkyl_wv_eqn *ion_euler = gkyl_wv_euler_inew(&euler_inp);
 
   struct gkyl_moment_species elc = {
     .name = "elc",
@@ -386,7 +343,6 @@ main(int argc, char **argv)
     .bcx = {GKYL_SPECIES_REFLECT, GKYL_SPECIES_REFLECT},
   };
 
-  // Field.
   struct gkyl_moment_field field = {
     .epsilon0 = ctx.epsilon0,
     .mu0 = ctx.mu0,
@@ -398,63 +354,7 @@ main(int argc, char **argv)
     .bcx = {GKYL_FIELD_PEC_WALL, GKYL_FIELD_PEC_WALL},
   };
 
-  int nrank = 1; // Number of processes in simulation.
-#ifdef GKYL_HAVE_MPI
-  if (app_args.use_mpi) {
-    MPI_Comm_size(MPI_COMM_WORLD, &nrank);
-  }
-#endif
-
-  int cells[] = {NX, NY};
-  int dim = sizeof(cells) / sizeof(cells[0]);
-
-  int cuts[dim];
-#ifdef GKYL_HAVE_MPI
-  for (int d = 0; d < dim; d++) {
-    if (app_args.use_mpi) {
-      cuts[d] = app_args.cuts[d];
-    } else {
-      cuts[d] = 1;
-    }
-  }
-#else
-  for (int d = 0; d < dim; d++) {
-    cuts[d] = 1;
-  }
-#endif
-
-  // Construct communicator for use in app.
-  struct gkyl_comm *comm;
-#ifdef GKYL_HAVE_MPI
-  if (app_args.use_mpi) {
-    comm = gkyl_mpi_comm_new(&(struct gkyl_mpi_comm_inp){.mpi_comm = MPI_COMM_WORLD});
-  } else {
-    comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){.use_gpu = app_args.use_gpu});
-  }
-#else
-  comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){.use_gpu = app_args.use_gpu});
-#endif
-
-  int my_rank;
-  gkyl_comm_get_rank(comm, &my_rank);
-  int comm_size;
-  gkyl_comm_get_size(comm, &comm_size);
-
-  int ncuts = 1;
-  for (int d = 0; d < dim; d++) {
-    ncuts *= cuts[d];
-  }
-
-  if (ncuts != comm_size) {
-    if (my_rank == 0) {
-      fprintf(stderr, "*** Number of ranks, %d, does not match total cuts, %d!\n", comm_size, ncuts);
-    }
-    goto mpifinalize;
-  }
-
-  // Moment app.
   struct gkyl_moment app_inp = {
-
     .ndim = 2,
     .lower = {0.0, 0.0},
     .upper = {ctx.Lx, ctx.Ly},
@@ -473,92 +373,33 @@ main(int argc, char **argv)
       {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0], app_args.cuts[1]}, .comm = comm},
   };
 
-  // Create app object.
-  // Set app output name from the executable name (argv[0]).
   snprintf(app_inp.name, sizeof(app_inp.name), "%s", app_args.app_name);
-  gkyl_moment_app *app = gkyl_moment_app_new(&app_inp);
+  struct gkyl_moment_run_inp run_inp = {
+    .app_inp = app_inp,
+    .time_stepping =
+      {
+        .t_end = ctx.t_end,
+        .num_frames = ctx.num_frames,
+        .field_energy_calcs = ctx.field_energy_calcs,
+        .integrated_mom_calcs = ctx.integrated_mom_calcs,
+        .dt_failure_tol = ctx.dt_failure_tol,
+        .num_failures_max = ctx.num_failures_max,
+        .is_restart = app_args.is_restart,
+        .restart_frame = app_args.restart_frame,
+        .num_steps = app_args.num_steps,
+      },
+  };
+  int status = gkyl_moment_run_simulation(&run_inp);
 
-  // Initial and final simulation times.
-  double t_curr = 0.0, t_end = ctx.t_end;
-
-  // Create trigger for IO.
-  int num_frames = ctx.num_frames;
-  struct gkyl_tm_trigger io_trig = {.dt = t_end / num_frames};
-
-  // Initialize simulation.
-  gkyl_moment_app_apply_ic(app, t_curr);
-  write_data(&io_trig, app, t_curr, false);
-
-  // Compute estimate of maximum stable time-step.
-  double dt = gkyl_moment_app_max_dt(app);
-
-  // Initialize small time-step check.
-  double dt_init = -1.0, dt_failure_tol = ctx.dt_failure_tol;
-  int num_failures = 0, num_failures_max = ctx.num_failures_max;
-
-  long step = 1;
-  while ((t_curr < t_end) && (step <= app_args.num_steps)) {
-    gkyl_moment_app_cout(app, stdout, "Taking time-step %ld at t = %g ...", step, t_curr);
-    struct gkyl_update_status status = gkyl_moment_update(app, dt);
-    gkyl_moment_app_cout(app, stdout, " dt = %g\n", status.dt_actual);
-
-    if (!status.success) {
-      gkyl_moment_app_cout(app, stdout, "** Update method failed! Aborting simulation ....\n");
-      break;
-    }
-
-    t_curr += status.dt_actual;
-    dt = status.dt_suggested;
-
-    write_data(&io_trig, app, t_curr, false);
-
-    if (dt_init < 0.0) {
-      dt_init = status.dt_actual;
-    } else if (status.dt_actual < dt_failure_tol * dt_init) {
-      num_failures += 1;
-
-      gkyl_moment_app_cout(app, stdout, "WARNING: Time-step dt = %g", status.dt_actual);
-      gkyl_moment_app_cout(app, stdout, " is below %g*dt_init ...", dt_failure_tol);
-      gkyl_moment_app_cout(app, stdout, " num_failures = %d\n", num_failures);
-      if (num_failures >= num_failures_max) {
-        gkyl_moment_app_cout(app, stdout, "ERROR: Time-step was below %g*dt_init ", dt_failure_tol);
-        gkyl_moment_app_cout(
-          app, stdout, "%d consecutive times. Aborting simulation ....\n", num_failures_max
-        );
-        break;
-      }
-    } else {
-      num_failures = 0;
-    }
-
-    step += 1;
-  }
-
-  write_data(&io_trig, app, t_curr, false);
-  gkyl_moment_app_stat_write(app);
-
-  struct gkyl_moment_stat stat = gkyl_moment_app_stat(app);
-
-  gkyl_moment_app_cout(app, stdout, "\n");
-  gkyl_moment_app_cout(app, stdout, "Number of update calls %ld\n", stat.nup);
-  gkyl_moment_app_cout(app, stdout, "Number of failed time-steps %ld\n", stat.nfail);
-  gkyl_moment_app_cout(app, stdout, "Species updates took %g secs\n", stat.species_tm);
-  gkyl_moment_app_cout(app, stdout, "Field updates took %g secs\n", stat.field_tm);
-  gkyl_moment_app_cout(app, stdout, "Source updates took %g secs\n", stat.sources_tm);
-  gkyl_moment_app_cout(app, stdout, "Total updates took %g secs\n", stat.total_tm);
-
-  // Free resources after simulation completion.
+  gkyl_moment_comms_release(comm);
   gkyl_wv_eqn_release(elc_euler);
   gkyl_wv_eqn_release(ion_euler);
-  gkyl_comm_release(comm);
-  gkyl_moment_app_release(app);
 
-mpifinalize:
 #ifdef GKYL_HAVE_MPI
   if (app_args.use_mpi) {
     MPI_Finalize();
   }
 #endif
 
-  return 0;
+  return status;
 }

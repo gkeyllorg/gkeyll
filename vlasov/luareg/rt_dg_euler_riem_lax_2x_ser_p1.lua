@@ -5,7 +5,10 @@
 -- the unit square, copy boundaries and t_end = 0.8 (the paper runs to 0.3). Figures of merit
 -- (serendipity p1, 100 x 100 cells, 1211 steps): the largest density is 1.763. The density cell
 -- averages keep the mirror symmetry of the problem about the diagonal x = y to round-off (below
--- 5e-13). The mass in the box grows from 0.3187 to 0.8946 through the copy boundaries.
+-- 5e-13). The mass in the box grows from 0.3187 to 0.8946 through the copy boundaries. On 200 x 200
+-- cells, one value per cell and as many values as here, the finite-volume counterpart (Lax flux)
+-- reaches the largest density 1.547 and departs from the diagonal symmetry by up to 0.065 in its
+-- density cell averages.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

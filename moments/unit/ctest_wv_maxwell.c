@@ -148,6 +148,60 @@ test_maxwell_waves_ho()
   gkyl_wv_eqn_release(maxwell);
 }
 
+void
+test_maxwell_absorb_bc_ho()
+{
+  double c = 299792458.0;
+  struct gkyl_wv_eqn *maxwell = gkyl_wv_maxwell_new(c, 2.0, 2.5, false);
+
+  double skin[8] = {1.0, 0.1, 0.2, 1.0e-8, 2.0e-8, -3.0e-8, 0.01, 0.02};
+  double ghost[8];
+
+  // Characteristics in local coordinates, s = +1 travelling toward +x, s = -1 toward -x:
+  // E_y + s c B_z, E_z - s c B_y, E_x + s c phi, psi + s c B_x.
+  for (int edge = 0; edge < 2; ++edge) {
+    double s = edge == 0 ? -1.0 : 1.0; // Outward direction.
+    if (edge == 0) {
+      gkyl_wv_maxwell_absorb_lower_bc(maxwell, 0.0, 8, skin, ghost, 0);
+    } else {
+      gkyl_wv_maxwell_absorb_upper_bc(maxwell, 0.0, 8, skin, ghost, 0);
+    }
+
+    // Outgoing characteristics are those of the skin cell, incoming ones vanish.
+    double out_skin[4] = {
+      skin[1] + s * c * skin[5], skin[2] - s * c * skin[4], skin[0] + s * c * skin[6],
+      skin[7] + s * c * skin[3]
+    };
+    double out_ghost[4] = {
+      ghost[1] + s * c * ghost[5], ghost[2] - s * c * ghost[4], ghost[0] + s * c * ghost[6],
+      ghost[7] + s * c * ghost[3]
+    };
+    double in_ghost[4] = {
+      ghost[1] - s * c * ghost[5], ghost[2] + s * c * ghost[4], ghost[0] - s * c * ghost[6],
+      ghost[7] - s * c * ghost[3]
+    };
+    for (int k = 0; k < 4; ++k) {
+      TEST_CHECK(gkyl_compare(out_ghost[k], out_skin[k], 1e-15 * (fabs(out_skin[k]) + 1.0)));
+      TEST_CHECK(fabs(in_ghost[k]) < 1e-15 * (fabs(out_skin[k]) + 1.0));
+    }
+
+    // A skin cell that holds only outgoing waves is its own ghost (no reflection).
+    double wave[8] = {0.3, 0.5, -0.7, 0.4 * s / c, 0.7 * s / c, 0.5 * s / c, 0.3 * s / c, 0.4};
+    double wave_ghost[8];
+    if (edge == 0) {
+      gkyl_wv_maxwell_absorb_lower_bc(maxwell, 0.0, 8, wave, wave_ghost, 0);
+    } else {
+      gkyl_wv_maxwell_absorb_upper_bc(maxwell, 0.0, 8, wave, wave_ghost, 0);
+    }
+    for (int k = 0; k < 8; ++k) {
+      TEST_CHECK(gkyl_compare(wave_ghost[k], wave[k], 1e-15 * fabs(wave[k])));
+      TEST_MSG("edge %d component %d: %g vs %g", edge, k, wave_ghost[k], wave[k]);
+    }
+  }
+
+  gkyl_wv_eqn_release(maxwell);
+}
+
 #ifdef GKYL_HAVE_CUDA
 
 int cu_wv_maxwell_test(const struct gkyl_wv_eqn *eqn);
@@ -174,6 +228,7 @@ test_wv_maxwell_dev()
 TEST_LIST = {
   {"maxwell_basic_ho", test_maxwell_basic_ho},
   {"maxwell_waves_ho", test_maxwell_waves_ho},
+  {"maxwell_absorb_bc_ho", test_maxwell_absorb_bc_ho},
 #ifdef GKYL_HAVE_CUDA
   {"wv_maxwell_dev", test_wv_maxwell_dev},
 #endif

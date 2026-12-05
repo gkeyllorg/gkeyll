@@ -265,7 +265,7 @@ main(int argc, char **argv)
   int NVX_ION = APP_ARGS_CHOOSE(app_args.vcells[0], ctx.Nvx_ion);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electrons (fluid): the closure is the equation object (adiabatic Euler, HLLC fluxes) and the
   // energy of the initial condition. The vertex positivity limiter of the Euler fluid is on by

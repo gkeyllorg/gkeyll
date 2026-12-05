@@ -1219,6 +1219,11 @@ vm_field_calc_energy(
 
   double energy_global[6] = {0.0};
   gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_SUM, 6, energy, energy_global);
+  // The energies (epsilon0/2) int E_i^2 and (1/(2 mu0)) int B_i^2.
+  for (int i = 0; i < 3; ++i) {
+    energy_global[i] *= 0.5 * field->info.epsilon0;
+    energy_global[3 + i] *= 0.5 / field->info.mu0;
+  }
 
   gkyl_dynvec_append(field->integ_energy, tm, energy_global);
 

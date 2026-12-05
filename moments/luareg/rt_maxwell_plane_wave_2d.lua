@@ -1,3 +1,8 @@
+-- Traveling electromagnetic plane wave with the finite-volume Maxwell solver (2D). A unit-amplitude
+-- plane wave with two wavelengths per box length along the diagonal is advanced for five periods on
+-- a periodic domain, after which it must coincide with its initial state. After five periods the
+-- cell averages return to their initial state to 3e-2 in the relative L2 norm, with the energy
+-- conserved to 2e-4.
 local Moments = G0.Moments
 
 -- Mathematical constants (dimensionless).
@@ -15,15 +20,17 @@ k_wave_y = 2.0 -- Wave number (y-direction).
 k_norm = math.sqrt((k_wave_x * k_wave_x) + (k_wave_y * k_wave_y)) -- Wave number normalization factor.
 k_xn = k_wave_x / k_norm -- Normalized wave number (x-direction).
 k_yn = k_wave_y / k_norm -- Normalized wave number (y-direction).
+light_speed = 1.0 / math.sqrt(epsilon0 * mu0) -- Speed of light.
 
 -- Simulation parameters.
-Nx = 128 -- Cell count (x-direction).
-Ny = 128 -- Cell count (y-direction).
+Nx = 64 -- Cell count (x-direction).
+Ny = 64 -- Cell count (y-direction).
 Lx = 1.0 -- Domain size (x-direction).
 Ly = 1.0 -- Domain size (y-direction).
 cfl_frac = 1.0 -- CFL coefficient.
 
-t_end = 2.0 -- Final simulation time.
+t_period = 1.0 / (light_speed * math.sqrt((k_wave_x / Lx)^2 + (k_wave_y / Ly)^2)) -- Wave period.
+t_end = 5.0 * t_period -- Final simulation time.
 num_frames = 1 -- Number of output frames.
 field_energy_calcs = GKYL_MAX_INT -- Number of times to calculate field energy.
 integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated moments.
@@ -63,9 +70,10 @@ momentApp = Moments.App.new {
       local Ey = E0 * math.cos(phi) -- Total electric field (y-direction).
       local Ez = E0 * math.cos(phi) -- Total electric field (z-direction).
     
-      local Bx = E0 * math.cos(phi) * ((2.0 * pi) / Ly) * k_yn -- Total magnetic field (x-direction).
-      local By = -E0 * math.cos(phi) * ((2.0 * pi) / Lx) * k_xn -- Total magnetic field (y-direction).
-      local Bz = E0 * math.cos(phi) * ((2.0 * pi) / Ly) * (-k_xn - k_yn) -- Total magnetic field (z-direction).
+      -- B = (k_hat x E) / c: a single wave traveling along k_hat.
+      local Bx = E0 * math.cos(phi) * k_yn / light_speed -- Total magnetic field (x-direction).
+      local By = -E0 * math.cos(phi) * k_xn / light_speed -- Total magnetic field (y-direction).
+      local Bz = E0 * math.cos(phi) * (k_xn + k_yn) / light_speed -- Total magnetic field (z-direction).
 
       return Ex, Ey, Ez, Bx, By, Bz, 0.0, 0.0
     end,

@@ -347,8 +347,8 @@ vp_potential_solve_zero(gkyl_vlasov_app *app, struct vm_field *field, struct vp_
   gkyl_array_clear(pot->phi, 0.0);
 }
 
-// Append the integrated |grad phi|^2 + mu_sq phi^2 (scaled by the potential's
-// energy factor) at time tm to the potential's energy diagnostic.
+// Append the energy of the potential at time tm to its energy diagnostic: the integrated
+// |grad phi|^2 + mu_sq phi^2 times the potential's energy factor.
 static void
 vp_potential_calc_energy(
   gkyl_vlasov_app *app, const struct vm_field *field, struct vp_potential *pot, double tm
@@ -459,7 +459,8 @@ vp_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     strcpy(pot->frame_name, "field");
     strcpy(pot->energy_name, "field-energy");
     pot->coupling = vpf->info.epsilon0;
-    pot->energy_fac = 1.0; // Diagnostic is int |grad phi|^2 + mu_sq phi^2 (no epsilon0/2).
+    // Electrostatic energy (epsilon0/2) int (|grad phi|^2 + mu_sq phi^2).
+    pot->energy_fac = 0.5 * vpf->info.epsilon0;
     pot->src_weight = vp_field_es_src_weight;
     pot->force_weight = vp_field_es_force_weight;
     pot->rate_sq_weight = vp_field_es_rate_sq_weight;
@@ -473,9 +474,8 @@ vp_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     strcpy(pot->frame_name, "field_grav");
     strcpy(pot->energy_name, "field-grav-energy");
     pot->coupling = vpf->info.alpha_g;
-    // Diagnostic is int |grad phi_g|^2 / alpha_g; -1/2 of it is the
-    // gravitational potential energy.
-    pot->energy_fac = 1.0 / vpf->info.alpha_g;
+    // Gravitational potential energy -int |grad phi_g|^2 / (2 alpha_g).
+    pot->energy_fac = -0.5 / vpf->info.alpha_g;
     pot->src_weight = vp_field_grav_src_weight;
     pot->force_weight = vp_field_grav_force_weight;
     pot->rate_sq_weight = vp_field_grav_rate_sq_weight;

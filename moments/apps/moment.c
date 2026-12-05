@@ -123,6 +123,23 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
     memcpy(&app->local, &app->global, sizeof(struct gkyl_range));
     memcpy(&app->local_ext, &app->global_ext, sizeof(struct gkyl_range));
   } else {
+    // The decomposition has one block per rank of the communicator.
+    int comm_rank, comm_size;
+    gkyl_comm_get_rank(mom->parallelism.comm, &comm_rank);
+    gkyl_comm_get_size(mom->parallelism.comm, &comm_size);
+    int ncuts = 1;
+    for (int d = 0; d < ndim; ++d) {
+      ncuts *= mom->parallelism.cuts[d];
+    }
+    if (ncuts != comm_size) {
+      if (comm_rank == 0) {
+        fprintf(
+          stderr, "*** Number of ranks, %d, does not match total cuts, %d!\n", comm_size, ncuts
+        );
+      }
+      gkyl_exit("gkyl_moment_app_new: the cuts do not match the number of ranks.");
+    }
+
     // Create decomp.
     app->decomp = gkyl_rect_decomp_new_from_cuts(app->ndim, mom->parallelism.cuts, &app->global);
 
@@ -499,6 +516,12 @@ gkyl_moment_app_get_field_energy(gkyl_moment_app *app, double *vals)
     );
 
     gkyl_comm_allreduce(app->comm, GKYL_DOUBLE, GKYL_SUM, 6, energy, energy_global);
+
+    // The energies (epsilon0/2) int E_i^2 and (1/(2 mu0)) int B_i^2.
+    for (int i = 0; i < 3; ++i) {
+      energy_global[i] *= 0.5 * app->field.epsilon0;
+      energy_global[3 + i] *= 0.5 / app->field.mu0;
+    }
   }
   for (int i = 0; i < 6; ++i) {
     vals[i] = energy_global[i];

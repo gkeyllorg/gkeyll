@@ -145,3 +145,41 @@ gkyl_wv_maxwell_inew(const struct gkyl_wv_maxwell_inp *inp)
 
   return &maxwell->eqn;
 }
+
+// Ghost state of an absorbing boundary whose outward normal is s x (s = -1 lower, +1 upper edge),
+// in local coordinates: each pair keeps the characteristic of the skin cell that travels along s x.
+static void
+maxwell_absorb(double c, double s, const double *skin, double *GKYL_RESTRICT ghost)
+{
+  double w_ey = skin[1] + s * c * skin[5]; // E_y + s c B_z
+  double w_ez = skin[2] - s * c * skin[4]; // E_z - s c B_y
+  double w_ex = skin[0] + s * c * skin[6]; // E_x + s c phi
+  double w_bx = skin[7] + s * c * skin[3]; // psi + s c B_x
+
+  ghost[0] = 0.5 * w_ex;
+  ghost[1] = 0.5 * w_ey;
+  ghost[2] = 0.5 * w_ez;
+  ghost[3] = 0.5 * s * w_bx / c;
+  ghost[4] = -0.5 * s * w_ez / c;
+  ghost[5] = 0.5 * s * w_ey / c;
+  ghost[6] = 0.5 * s * w_ex / c;
+  ghost[7] = 0.5 * w_bx;
+}
+
+void
+gkyl_wv_maxwell_absorb_lower_bc(
+  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *ghost, void *ctx
+)
+{
+  const struct wv_maxwell *maxwell = container_of(eqn, struct wv_maxwell, eqn);
+  maxwell_absorb(maxwell->c, -1.0, skin, ghost);
+}
+
+void
+gkyl_wv_maxwell_absorb_upper_bc(
+  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *ghost, void *ctx
+)
+{
+  const struct wv_maxwell *maxwell = container_of(eqn, struct wv_maxwell, eqn);
+  maxwell_absorb(maxwell->c, 1.0, skin, ghost);
+}

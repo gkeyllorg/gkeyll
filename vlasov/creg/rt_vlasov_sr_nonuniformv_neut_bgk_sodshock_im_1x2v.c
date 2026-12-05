@@ -15,10 +15,11 @@
 // x = 0.688, midway between the exact contact and shock) are 0.2812 and 0.4504, and the shock,
 // where M0 crosses the midpoint between that density and the upstream 0.125, sits at x = 0.746; the
 // L1 error of the M0 cell averages against the exact solution is 0.63%. Over the run M0 and the
-// integrated energy int gamma f change by up to 1.3e-9 and 1.7e-9, and the correction converges at
-// every step with no cell dropped.
-// The DG fluid test rt_dg_sr_euler_sodshock_synge_2v_1x (p = 1, 400 cells) gives rho = 0.2517 and
-// v = 0.4489 on the post-shock plateau (exact 0.2517 and 0.4489) and an L1 error of D of 0.20%.
+// integrated energy int gamma f (the sum of the first and the last integrated-moment columns)
+// change by up to 1.3e-9 and 1.7e-9, and the correction converges at every step with no cell
+// dropped. The DG fluid test rt_dg_sr_euler_sodshock_synge_2v_1x (p = 1, 400 cells) gives rho =
+// 0.2517 and v = 0.4489 on the post-shock plateau (exact 0.2517 and 0.4489) and an L1 error of D of
+// 0.20%.
 
 #include <math.h>
 #include <stdio.h>
@@ -279,7 +280,7 @@ main(int argc, char **argv)
   int NVY = APP_ARGS_CHOOSE(app_args.vcells[1], ctx.Nvy);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Neutrals.
   struct gkyl_vlasov_kinetic_species neut = {

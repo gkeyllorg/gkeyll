@@ -44,7 +44,8 @@ struct vp_potential {
   char energy_name[32]; // Output name of the energy diagnostic: <app>-<energy_name>.gkyl.
   double coupling; // Coupling constant of the source (alpha_g for gravity; unused otherwise).
   double mu_sq; // Inverse screening length squared (0 for an unscreened potential).
-  double energy_fac; // Scale of the integrated |grad phi|^2 + mu_sq phi^2 energy diagnostic.
+  // Factor of the integrated |grad phi|^2 + mu_sq phi^2 that gives the energy of the potential.
+  double energy_fac;
   // Weight of a species' number density in the source, and of the potential in
   // that species' total potential, given the species' charge and mass.
   double (*src_weight)(const struct vp_potential *pot, double charge, double mass);
@@ -782,7 +783,8 @@ void vm_field_apply_bc(gkyl_vlasov_app *app, const struct vm_field *field, struc
 void vm_field_write(gkyl_vlasov_app *app, double tm, int frame, const struct gkyl_array *fin[]);
 
 /**
- * Compute field energy diagnostic.
+ * Compute the field energy diagnostic: (epsilon0/2) int E_i^2 and (1/(2 mu0)) int B_i^2 of each
+ * component.
  *
  * @param app Vlasov app object
  * @param tm Time at which diagnostic is computed
@@ -1033,9 +1035,9 @@ void vp_field_write(gkyl_vlasov_app *app, double tm, int frame, const struct gky
 
 /**
  * Compute the field energy diagnostic of each potential (the potentials are
- * solved here from fin[] so they are at time tm): int |grad phi|^2 + mu_sq phi^2
+ * solved here from fin[] so they are at time tm): (epsilon0/2) int (|grad phi|^2 + mu_sq phi^2)
  * for the electrostatic potential (mu_sq = 0 unless screened) and
- * int |grad phi_g|^2 / alpha_g for the gravitational one.
+ * -int |grad phi_g|^2 / (2 alpha_g) for the gravitational one.
  *
  * @param app Vlasov app object
  * @param tm Time at which diagnostic is computed

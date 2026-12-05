@@ -1003,6 +1003,23 @@ vm_species_write_mom_static(gkyl_vlasov_app *app, struct vm_species *vms, double
   }
 }
 
+// Mass, momentum and energy from the integrated moments [int f, int p_i f, int H f] of a species
+// (vdim + 2 values, in place): [m int f, m int p_i f, m int H f], with the rest mass taken out of
+// the energy of the models whose moment Hamiltonian is the Lorentz factor (SR, GR triad), whose
+// energy is then m int (gamma - 1) f.
+void
+vm_species_integrated_mom_physical(const struct vm_species *vms, int vdim, double *avals)
+{
+  double mass = vms->mass;
+  bool has_rest_mass = vms->model_id == GKYL_MODEL_SR || vms->model_id == GKYL_MODEL_TRIAD_GR;
+  if (has_rest_mass) {
+    avals[vdim + 1] -= avals[0];
+  }
+  for (int c = 0; c < vdim + 2; ++c) {
+    avals[c] *= mass;
+  }
+}
+
 static void
 vm_species_calc_integrated_mom_dynamic(gkyl_vlasov_app *app, struct vm_species *vms, double tm)
 {
@@ -1022,6 +1039,7 @@ vm_species_calc_integrated_mom_dynamic(gkyl_vlasov_app *app, struct vm_species *
   }
 
   gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_SUM, 2 + vdim, avals, avals_global);
+  vm_species_integrated_mom_physical(vms, vdim, avals_global);
   gkyl_dynvec_append(vms->integ_diag, tm, avals_global);
 
   app->stat.species_diag_calc_tm += gkyl_time_diff_now_sec(wst);

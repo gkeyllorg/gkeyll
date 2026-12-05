@@ -1,7 +1,9 @@
 // Traveling electromagnetic plane wave with the Maxwell solver (1x). A unit-amplitude plane wave
 // with two wavelengths per box length along x is advanced for five periods on a periodic domain,
 // after which it must coincide with its initial state. After five periods the field returns to its
-// initial state to 8e-5 in the relative L2 norm, with the energy conserved to 2e-4.
+// initial state to 8e-5 in the relative L2 norm, with the energy conserved to 2e-4. On the same
+// cells, with one value per cell instead of three, the finite-volume counterpart returns to its
+// initial state to 3e-2 (wave propagation, monotonized-centered limiter) and to 8e-4 (MP scheme).
 
 #include <math.h>
 #include <stdio.h>
@@ -159,7 +161,7 @@ main(int argc, char **argv)
   };
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Vlasov-Maxwell app.
   // Vlasov app (field only).

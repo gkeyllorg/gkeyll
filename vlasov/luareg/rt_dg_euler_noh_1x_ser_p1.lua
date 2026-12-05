@@ -9,10 +9,11 @@
 --
 -- Figures of merit (serendipity p1, 100 cells, 369 steps): L1 errors of the cell averages of 0.50%
 -- (density, of the mean density), 0.31% (velocity, of the largest |u| + c_s) and 0.74% (pressure,
--- of the mean pressure); shocks at x = 0.1675 and 0.8325 (exact 0.1667 and 0.8333). More than three
--- cells from the shocks and the centre the density deviates from 4 by up to 0.042 and the pressure
--- from 4/3 by up to 0.021; the two central cells have density 3.831 at pressure 1.3314 (Noh's wall
--- heating).
+-- of the mean pressure); shocks at x = 0.1675 and 0.8325 (exact 0.1667 and 0.8333). On the same 100
+-- cells, with one value per cell instead of two, the finite-volume counterpart (HLLC flux) has L1
+-- errors of 0.97% (density), 0.040% (velocity) and 0.24% (pressure). More than three cells from the
+-- shocks and the centre the density deviates from 4 by up to 0.042 and the pressure from 4/3 by up
+-- to 0.021; the two central cells have density 3.831 at pressure 1.3314 (Noh's wall heating).
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

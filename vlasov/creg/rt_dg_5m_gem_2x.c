@@ -15,7 +15,9 @@
 // reconnected flux int |B_y(x, y = 0)| dx / 2 grows from 0.0200 to 0.1277 and the field energy
 // falls from 1.511 to 1.267, while the total energy (field plus fluid kinetic and internal energy)
 // rises by 0.16%. The run amplifies round-off, so the late-time figures agree between runs only to
-// a few percent: the Lua input gives the flux 0.1305.
+// a few percent: the Lua input gives the flux 0.1305. From the cell averages of the two rows next
+// to y = 0 the flux is 0.128 here and 0.114 in the finite-volume counterpart (HLLC flux, 128 x 64
+// cells, as many values as here), whose field energy falls from 1.510 to 1.370.
 
 #include <math.h>
 #include <stdio.h>
@@ -302,7 +304,7 @@ main(int argc, char **argv)
   };
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electron/ion equations (HLLC fluxes).
   // Created after the communicator: on GPUs under MPI the communicator selects this rank's

@@ -6,7 +6,10 @@
 // periodic box [0, 2]^2 and returns at t = 4, so the exact solution is the initial condition.
 // Figures of merit (serendipity p1, 50 x 50 cells, 1382 steps): the L2 error of the density is
 // 1.19e-3 of the L2 amplitude of the wave; the amplitude of the cell averages falls from 0.1993 to
-// 0.1992; mass and energy are conserved to round-off (below 2e-13).
+// 0.1992; mass and energy are conserved to round-off (below 2e-13). On the same cells, with one
+// value per cell instead of four, the finite-volume counterpart (HLLC flux) ends with a
+// cell-average L2 error of 1.6e-2 of the wave amplitude (5.2e-4 for the cell averages here) and an
+// amplitude of 0.1930.
 
 #include <math.h>
 #include <stdio.h>
@@ -160,7 +163,7 @@ main(int argc, char **argv)
   int NY = APP_ARGS_CHOOSE(app_args.xcells[1], ctx.Ny);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Fluid equations.
   // Created after the communicator: on GPUs under MPI the communicator selects this rank's

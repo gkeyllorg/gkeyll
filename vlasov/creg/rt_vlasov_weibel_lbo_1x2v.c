@@ -3,9 +3,9 @@
 // perturbation. Ions are a neutralizing background.
 // Weak LBO self-collisions act on the electrons.
 // Linear growth rate of the field amplitude (collisionless theory): gamma = 0.0985 (measured 0.0971
-// over t = 20-50 as half the slope of ln W_B, W_B = int |B|^2 dx from the field-energy time
-// series); W_B saturates at its first maximum, at t = 59.4, and reaches its largest value, 0.139,
-// at t = 71.6.
+// over t = 20-50 as half the slope of ln W_B, W_B = int |B|^2 dx / (2 mu_0) from the field-energy
+// time series); W_B saturates at its first maximum, at t = 59.4, and reaches its largest value,
+// 0.0693, at t = 71.6.
 
 #include <math.h>
 #include <stdio.h>
@@ -257,7 +257,7 @@ main(int argc, char **argv)
   int NVY = APP_ARGS_CHOOSE(app_args.vcells[1], ctx.Nvy);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electrons.
   struct gkyl_vlasov_kinetic_species elc = {

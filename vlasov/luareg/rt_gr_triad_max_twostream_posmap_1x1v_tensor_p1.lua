@@ -7,7 +7,7 @@
 -- gamma = 0.0416 omega_pe, omega_pe = sqrt(n0 e^2 / (epsilon0 m)) = 1 with n0 the rest-frame
 -- density.
 -- Figures of merit (tensor p1 (hybrid), 64 x 64 cells): the field energy grows at gamma = 0.0419
--- over t = 110-220 and saturates at t = 254 with energy 1.67 at t = 265; electron number conserved
+-- over t = 110-220 and saturates at t = 254 with energy 0.836 at t = 265; electron number conserved
 -- to round-off (below 1e-12).
 
 local Vlasov = G0.Vlasov

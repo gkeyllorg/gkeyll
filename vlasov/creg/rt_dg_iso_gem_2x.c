@@ -14,7 +14,9 @@
 //
 // Figures of merit at t = 25 / Omega_ci (64 x 32 cells, serendipity p1, 4167 steps): the
 // reconnected flux int |B_y(x, y = 0)| dx / 2 grows from 0.0200 to 0.1569 (0.1570 in the Lua input)
-// and the field energy falls from 1.511 to 1.052.
+// and the field energy falls from 1.511 to 1.052. From the cell averages of the two rows next to
+// y = 0 the flux is 0.158 here and 0.179 in the finite-volume counterpart (Lax flux, 128 x 64
+// cells, as many values as here), whose field energy falls from 1.510 to 1.240.
 
 #include <math.h>
 #include <stdio.h>
@@ -292,7 +294,7 @@ main(int argc, char **argv)
   };
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electron/ion equations (Lax fluxes): isothermal, with the thermal velocities of the initial
   // temperatures.
@@ -345,24 +347,27 @@ main(int argc, char **argv)
 
     .num_species = 2,
     .species =
-      {{
-         .name = "elc",
-         .type = GKYL_SPECIES_FLUID,
-         .charge = ctx.charge_elc,
-         .mass = ctx.mass_elc,
-         .fluid = elc,
-       },
-       {
-         .name = "ion",
-         .type = GKYL_SPECIES_FLUID,
-         .charge = ctx.charge_ion,
-         .mass = ctx.mass_ion,
-         .fluid = ion,
-       }},
+      {
+        {
+          .name = "elc",
+          .type = GKYL_SPECIES_FLUID,
+          .charge = ctx.charge_elc,
+          .mass = ctx.mass_elc,
+          .fluid = elc,
+        },
+        {
+          .name = "ion",
+          .type = GKYL_SPECIES_FLUID,
+          .charge = ctx.charge_ion,
+          .mass = ctx.mass_ion,
+          .fluid = ion,
+        },
+      },
 
     .field = field,
 
-    .parallelism = {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0], app_args.cuts[1]}, .comm = comm},
+    .parallelism =
+      {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0], app_args.cuts[1]}, .comm = comm},
   };
 
   // Set app output name from the executable name (argv[0]).

@@ -10,7 +10,8 @@
 -- averages of 0.00079 in density and 0.00078 in momentum; shock at x = 0.8983 (exact 0.8984); star-
 -- state density 2.2012 and velocity 0.8096, both exact to four digits; the cell averages of the
 -- density stay within [0.994, 3.014]. With the Lax flux (rt_dg_iso_euler_sodshock_lax_1x) the
--- errors are 0.0011 and 0.00088.
+-- errors are 0.0011 and 0.00088. On the same 512 cells, with one value per cell instead of two, the
+-- finite-volume counterpart (also the Roe flux) has 0.0014 and 0.0012.
 local Vlasov = G0.Vlasov
 local IsoEuler = G0.Vlasov.Eq.IsoEuler
 

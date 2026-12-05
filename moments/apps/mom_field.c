@@ -153,6 +153,14 @@ moment_field_init(
             &app->grid, maxwell, app->geom, dir, GKYL_LOWER_EDGE, nghost, bc_lower_func,
             mom_fld->ctx
           );
+          break;
+
+        case GKYL_FIELD_ABSORB:
+          fld->lower_bc[dir] = gkyl_wv_apply_bc_new(
+            &app->grid, maxwell, app->geom, dir, GKYL_LOWER_EDGE, nghost,
+            gkyl_wv_maxwell_absorb_lower_bc, 0
+          );
+          break;
 
         case GKYL_FIELD_COPY:
         case GKYL_FIELD_WEDGE:
@@ -183,6 +191,13 @@ moment_field_init(
           fld->upper_bc[dir] = gkyl_wv_apply_bc_new(
             &app->grid, maxwell, app->geom, dir, GKYL_UPPER_EDGE, nghost, bc_upper_func,
             mom_fld->ctx
+          );
+          break;
+
+        case GKYL_FIELD_ABSORB:
+          fld->upper_bc[dir] = gkyl_wv_apply_bc_new(
+            &app->grid, maxwell, app->geom, dir, GKYL_UPPER_EDGE, nghost,
+            gkyl_wv_maxwell_absorb_upper_bc, 0
           );
           break;
 

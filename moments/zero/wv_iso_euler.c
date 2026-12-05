@@ -343,9 +343,16 @@ max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
 static inline void
 iso_euler_cons_to_diag(const struct gkyl_wv_eqn *eqn, const double *qin, double *diag)
 {
+  const struct wv_iso_euler *iso_euler = container_of(eqn, struct wv_iso_euler, eqn);
+  double vt = iso_euler->vt;
+
+  // Density and momentum as they are, the flow kinetic energy and the isothermal free energy
+  // v_t^2 rho ln rho (conserved with the kinetic energy in smooth flows).
   for (int i = 0; i < 4; i++) {
     diag[i] = qin[i];
   }
+  diag[4] = 0.5 * (qin[1] * qin[1] + qin[2] * qin[2] + qin[3] * qin[3]) / qin[0];
+  diag[5] = vt * vt * qin[0] * log(qin[0]);
 }
 
 static inline void
@@ -388,7 +395,7 @@ gkyl_wv_iso_euler_inew(const struct gkyl_wv_iso_euler_inp *inp)
 
   iso_euler->eqn.type = GKYL_EQN_ISO_EULER;
   iso_euler->eqn.num_equations = 4;
-  iso_euler->eqn.num_diag = 4;
+  iso_euler->eqn.num_diag = 6; // density, momentum, kinetic energy, free energy
 
   iso_euler->vt = inp->vt;
 

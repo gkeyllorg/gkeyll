@@ -6,11 +6,11 @@
 -- The lower-left quadrant is bounded by two tangential discontinuities and a jet emerges along the
 -- main diagonal.
 -- HLLC keeps the tangential discontinuities sharp, so the jet is resolved: in the final frame the
--- Lorentz factor on the diagonal at x = y = -0.2 is 14.8 (rho = 0.023), against 3.52 (rho = 0.156)
--- with rt_sr_euler_riem_2d_hll and 2.98 with rt_sr_euler_riem_2d_lax, whose extra diffusion
--- spreads the jet. The largest Lorentz factor, 72.5, is in near-vacuum cells at the tip of the jet;
--- rho ranges from 4.7e-4 to 2.19. The solution is symmetric about the diagonal; the final frame
--- departs from that by 1.6e-2 in L1 of rho (dimensional splitting).
+-- Lorentz factor on the diagonal at x = y = -0.2 is 14.9 (rho = 0.023), against 3.51 (rho = 0.156)
+-- with rt_sr_euler_riem_2d_hll and 2.99 with rt_sr_euler_riem_2d_lax, whose extra diffusion
+-- spreads the jet. The largest Lorentz factor, 67.8, is in a cell with rho = 1.8e-3 at (x, y) =
+-- (-0.32, -0.36); rho ranges from 2.9e-4 to 2.21. The solution is symmetric about the diagonal; the
+-- final frame departs from that by 1.6e-2 in L1 of rho (dimensional splitting).
 -- References: L. Del Zanna & N. Bucciantini (2002), Astron. Astrophys. 390, 1177; A. Mignone &
 -- G. Bodo (2005), Mon. Not. R. Astron. Soc. 364, 126.
 

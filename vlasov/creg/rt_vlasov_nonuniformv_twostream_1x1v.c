@@ -5,10 +5,10 @@
 // v_lin) vc |vc| with v_lin = 8 vt, so the cells are finest near v = 0.
 // Kinetic linear theory: a purely growing mode with gamma = 0.2770 omega_pe (cold-beam limit
 // 0.308).
-// Figures of merit (serendipity p2, 64 x 32 cells): W_E = int E_x^2 dx (the field-energy
-// diagnostic) grows as exp(2 gamma t) with gamma = 0.2778 (least-squares fit of ln W_E over t =
-// 20-40) and saturates at t = 45.2 (maximum of W_E) with W_E = 57.1 at t = 50; electron number
-// conserved to round-off (below 1e-12).
+// Figures of merit (serendipity p2, 64 x 32 cells): W_E = (epsilon_0/2) int E_x^2 dx (the
+// field-energy diagnostic) grows as exp(2 gamma t) with gamma = 0.2778 (least-squares fit of ln W_E
+// over t = 20-40) and saturates at t = 45.2 (maximum of W_E) with W_E = 28.5 at t = 50; electron
+// number conserved to round-off (below 1e-12).
 
 #include <math.h>
 #include <stdio.h>
@@ -263,7 +263,7 @@ main(int argc, char **argv)
   int NVX = APP_ARGS_CHOOSE(app_args.vcells[0], ctx.Nvx);
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Electrons.
   struct gkyl_vlasov_kinetic_species elc = {

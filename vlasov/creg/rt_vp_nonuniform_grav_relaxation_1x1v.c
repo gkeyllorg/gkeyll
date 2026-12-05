@@ -12,8 +12,8 @@
 // Figures of merit (serendipity p2, 64 x 64 cells): the virial ratio 2K/U goes from 0.500 to 0.9998
 // +- 0.004 (mean over t = 32-63) and the final density is fit by rho0 sech^2(x/z0) with rho0 =
 // 0.530 and z0 = 0.945 (L2 residual 1.4%; the isothermal sheet with the final K has rho0 = 0.532
-// and z0 = 0.940); mass conserved to within 1e-12 and total energy (kinetic minus half the
-// gravitational energy file, int |grad phi_g|^2/alpha_g) to 2e-10.
+// and z0 = 0.940); mass conserved to within 1e-12 and total energy (the kinetic energy plus the
+// gravitational energy, -int |grad phi_g|^2/(2 alpha_g)) to 2e-10.
 
 #include <math.h>
 #include <stdio.h>
@@ -220,7 +220,7 @@ main(int argc, char **argv)
   ctx.Nvx = NVX;
 
   // Construct communicator for use in app.
-  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, stderr);
+  struct gkyl_comm *comm = gkyl_vlasov_comms_new(app_args.use_mpi, app_args.use_gpu, false, stderr);
 
   // Dark matter. The velocity grid is computational, mapped to physical velocities by mapc2p_vel.
   struct gkyl_vlasov_kinetic_species dm = {
