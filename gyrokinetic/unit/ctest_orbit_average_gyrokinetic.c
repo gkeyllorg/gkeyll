@@ -26,7 +26,7 @@ struct orbit_test {
   struct gkyl_velocity_map *vel_map;
   struct gkyl_array *bmag, *phi, *jacobgeo, *mask;
   double mass, charge;
-  bool mapped, double_well;
+  bool mapped, double_well, quadratic_energy_knots;
 };
 
 static void
@@ -341,6 +341,7 @@ orbit_test_input(const struct orbit_test *test, bool use_gpu, bool positivity)
     .mass = test->mass,
     .charge = test->charge,
     .num_energy_nodes = 6,
+    .quadratic_energy_knots = test->quadratic_energy_knots,
     .positivity = positivity,
     .use_gpu = use_gpu,
   };
@@ -384,10 +385,11 @@ orbit_test_update(
 
 // Use a large finite rate to reach the projection limit at double precision.
 static void
-orbit_test_projection(bool use_gpu, bool mapped)
+orbit_test_projection(bool use_gpu, bool mapped, bool quadratic_energy_knots)
 {
   struct orbit_test test;
   orbit_test_init(&test, mapped, false);
+  test.quadratic_energy_knots = quadratic_energy_knots;
   gkyl_orbit_average_gyrokinetic *up = orbit_test_updater(&test, use_gpu, false);
   struct gkyl_array *initial = orbit_test_distribution_new(&test, ORBIT_TEST_SMOOTH);
   struct gkyl_array *projected = gkyl_array_clone(initial);
@@ -761,12 +763,13 @@ orbit_test_zero_mu(void)
 static void
 test_projection(void)
 {
-  orbit_test_projection(false, false);
+  orbit_test_projection(false, false, false);
 }
 static void
 test_mapped_projection(void)
 {
-  orbit_test_projection(false, true);
+  orbit_test_projection(false, true, false);
+  orbit_test_projection(false, true, true);
 }
 static void
 test_stationarity(void)
@@ -798,12 +801,13 @@ test_midpoint_opening(void)
 static void
 test_projection_cu(void)
 {
-  orbit_test_projection(true, false);
+  orbit_test_projection(true, false, false);
 }
 static void
 test_mapped_projection_cu(void)
 {
-  orbit_test_projection(true, true);
+  orbit_test_projection(true, true, false);
+  orbit_test_projection(true, true, true);
 }
 static void
 test_stationarity_cu(void)

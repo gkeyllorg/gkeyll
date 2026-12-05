@@ -42,7 +42,7 @@ struct gkyl_orbit_average_gyrokinetic_inp {
   enum gkyl_gk_trapped_passing_orbit_type lower_orbit, upper_orbit;
   double mass, charge; // Finite mass > 0 and finite signed charge.
   double separatrix_margin; // Energy buffer at escape barriers and internal saddles, >=0.
-  int num_energy_nodes; // At least two. Uniform base knots are split at critical energies.
+  int num_energy_nodes; // At least two. Branch intervals scale with their share of the energy span.
   bool frequency_is_infinite; // Use the projection limit; ignore the advance frequency.
   bool positivity; // Limit relaxation at volume quadrature and tensor cell corners.
   bool use_gpu;
@@ -52,6 +52,7 @@ struct gkyl_orbit_average_gyrokinetic_inp {
   gkyl_orbit_average_reduce_t reduce; // Required for a distributed local_range.
   void *reduce_ctx; // Borrowed until release; communication remains caller-owned.
   bool distribute_source; // Cache additional component-local kinetic-energy constraints.
+  bool quadratic_energy_knots; // Use quadratic spacing within each branch.
 };
 
 /** Diagnostics for one implicit update. A failed update does not change f. */
