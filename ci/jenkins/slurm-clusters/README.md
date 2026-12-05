@@ -5,7 +5,7 @@ For installation, CLI use and adding a new cluster, see the
 [Slurm CI setup guide](../README.slurm_cluster.md). The
 [profile reference](#shell-profile-reference) below lists every editable option.
 
-## Four file types
+## Profile and test scripts
 
 `PROFILE` identifies a CI environment, such as `stellar_cpu` or `perlmutter_gpu`.
 A cluster can have separate CPU and GPU profiles.
@@ -49,9 +49,9 @@ counts and machine paths. Only set the values your profile needs to change.
 | --- | --- | --- |
 | `SLURM_CI_CONFIG_VERSION` | `1` | Supported profile format version. |
 | `SLURM_CI_DISPLAY_NAME` | Profile ID | Descriptive name recorded in configuration. |
-| `SLURM_CI_JOB_NAME` | `gkeyll-ci-PROFILE` | Jenkins job the CLI addresses; create the job with this name. |
+| `SLURM_CI_JOB_NAME` | `gkeyll-ci-PROFILE` | Jenkins job created by setup and addressed by the CLI. |
 | `SLURM_CI_CACHE_NAMESPACE` | Profile ID | Cache directory name; distinct toolchains need distinct namespaces. |
-| `SLURM_CI_STATUS_CONTEXT` | `continuous-integration/jenkins/PROFILE` | GitHub commit-status context. |
+| `SLURM_CI_STATUS_CONTEXT` | `continuous-integration/jenkins/PROFILE` | Internal report context; Check names use `GKEYLL_CI_RUNNER_ID` from installation configuration. |
 | `SLURM_CI_ROOT` | Empty | Shared CI root; required to run CI. |
 | `SLURM_CI_JAVA_HOME` | Empty | Java installation directory; required to start the controller. |
 | `SLURM_CI_PORT` | `8080` | Controller HTTP port, 1–65535. |
@@ -145,6 +145,13 @@ same-name environment variable:
 | `JENKINS_SESSION` | `SLURM_CI_SESSION` |
 | `JENKINS_JOB` | `SLURM_CI_JOB_NAME` |
 
-Keep credentials and Jenkins-only variables in the installation environment,
-not the profile. The JSON snapshot is generated automatically; you do not edit it.
+For a managed installation, place machine-specific overrides in the protected
+setup configuration and rerun `slurm setup` while idle. Setup accepts arrays in
+that file and saves them for the pipeline; exported shell variables cannot
+represent array overrides. See [changing settings](../README.slurm_cluster.md#changing-settings)
+for the deployment steps.
+
+Keep credentials and Jenkins-only variables in the protected setup configuration,
+not in committed profiles. The JSON snapshot is generated automatically; you do
+not edit it.
 

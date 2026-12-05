@@ -1,128 +1,95 @@
-# Gkeyll Jenkins CI on a Personal Computer
+# Gkeyll CI on a personal computer
 
-This private CI lets the computer owner explicitly test a Gkeyll PR or
-candidate/baseline comparison. It does not poll GitHub or execute unselected
-contributor code.
+Personal CI runs only the PRs or candidate/baseline comparisons you request. It
+uses your local Jenkins installation to compile the code, run tests, and retain
+reports. It does not scan for PRs automatically.
 
-# Installation
+## Installation
 
-## Install Jenkins
+Follow the [shared setup guide](README.setup.md), then its
+[personal installation steps](README.setup.md#personal-installation). The guide
+covers macOS/Linux prerequisites and service settings. Use a fresh Jenkins home
+for a first installation; update an installation created by the setup helper in
+place. Jenkins browser configuration is not required.
 
-Install Jenkins LTS and Java 21 or newer with the normal local service
-mechanism (for example `brew install jenkins-lts` and `brew services start
-jenkins-lts` on macOS).
+Start without an App key. You can later [enable GitHub reporting](README.setup.md#enable-github-reporting-later)
+by adding a shared or individual App key and rerunning setup while idle. This
+preserves jobs, history, caches, and runner identity.
 
-## Open Jenkins browser
+## Run a comparison
 
-Open the local Jenkins URL, normally `http://127.0.0.1:8080`, complete first
-start setup, and create an administrator account. During initial setup, install
-the Pipeline, Git, Credentials Binding, Git client, and GitHub Branch Source
-plugins.
-
-## Set up Jenkins
-
-### Create a Jenkins API token for the launcher
-
-Create an API token for the user who will run the client and save it locally:
-
-```sh
-mkdir -p "$HOME/.config/gkeyll/jenkins"; umask 077
-printf '%s:%s\n' '<jenkins-user>' '<jenkins-api-token>' > "$HOME/.config/gkeyll/jenkins/personal.auth"
-chmod 600 "$HOME/.config/gkeyll/jenkins/personal.auth"
-```
-
-The CI agent also reads this file to determine whether an older build is still
-running before pruning its cache. If the agent uses another Unix account, set
-`CI_JENKINS_READ_AUTH_FILE` to an agent-readable mode-600 `user:api-token` file.
-
-### Create the GitHub credential
-
-Create a classic GitHub PAT with only the `public_repo` scope and a short
-expiration. That scope covers commit statuses and pull-request or commit
-comments on the public repository; a fine-grained token needs **Commit
-statuses: write**, **Pull requests: write**, and **Contents: write** (commit
-comments) on `gkeyllorg/gkeyll` instead. Its owner must have push access to
-`gkeyllorg/gkeyll`, which GitHub requires to publish commit statuses. In **Manage Jenkins → Credentials**, add
-it to this controller as a **Username with password** credential: use the
-owner's GitHub username and the PAT as the password, then record its ID.
-Organization membership is not required.
-
-The Pipeline reads public source anonymously; this PAT is used only for
-authenticated GitHub API requests and status publication. Do not share it or
-store it outside this controller. Revoke or replace it when the controller or
-its owner changes.
-
-### Configure the Jenkins node and global environment
-
-Label the build node and set its non-interactive PATH to compilers, `cmake`,
-and Python with NumPy. Set these global environment variables:
-
-| Name | Meaning |
-| --- | --- |
-| `PERSONAL_NODE_LABEL` | Local Jenkins build-node label |
-| `PERSONAL_MKDEPS_SCRIPT` | `machines/` dependency script |
-| `PERSONAL_CONFIGURE_SCRIPT` | `machines/` configure script |
-| `PERSONAL_GITHUB_CREDENTIAL_ID` | GitHub status/API credential ID |
-| `PERSONAL_BUILD_JOBS` | Optional; default `3` |
-| `PERSONAL_REGRESSION_JOBS` | Optional; default `1` |
-| `PERSONAL_MPI_HOME` | Optional MPI installation path for both trees; default is each tree's `gkylsoft/openmpi` |
-| `PERSONAL_MPIEXEC` | Optional launcher override for both trees; default is `bin/mpiexec` under the selected MPI installation |
-| `PERSONAL_STATUS_CONTEXT` | Optional GitHub status context; default `continuous-integration/jenkins/personal-<hostname>` so each computer's status and report stay distinct |
-| `GKEYLL_CI_ROOT` | Required persistent writable root for baseline and candidate source, build, and regression data |
-| `GKEYLL_CI_TRUSTED_REF` | Optional reviewed branch or full SHA for `github_report.py` and `check_regression_results.lua`; default `main`. Set it only while staging a CI change |
-
-The selected dependency script must pass `--build-adas=yes` to
-`install-deps/mkdeps.sh` so ADAS data is available before unit tests run.
-
-The workflow sets `MPI_HOME` to `PERSONAL_MPI_HOME` while building each tree.
-If `PERSONAL_MPI_HOME` is unset or blank, it uses that tree's SHA-local
-`gkylsoft/openmpi`. Set `PERSONAL_MPI_HOME` (for example, `/opt/openmpi`) to use
-an existing MPI installation for both builds and parallel regressions.
-An ambient `MPI_HOME` does not select the CI installation.
-
-### Create the one parameterized Pipeline job
-
-Create Pipeline `gkeyll-ci-personal` from SCM repository
-`https://github.com/gkeyllorg/gkeyll.git`, branch `*/main`, and script path
-`ci/jenkins/jenkinsfile.personal`. Leave the SCM **Credentials** field empty:
-Gkeyll is public and the status credential is not a Git checkout credential.
-Do not let a selected PR provide its Pipeline. Run it once without selectors
-to register parameters.
-
-# Launching CI jobs
-
-## CLI launch
+Run commands from the repository root. To test a PR against its target branch:
 
 ```sh
 ./ci/jenkins/gkeyll-ci.sh personal run --pr 1234 --follow
-./ci/jenkins/gkeyll-ci.sh personal run --candidate-ref feature/new-solver --baseline-ref main
+```
+
+Alternatively, select a candidate and baseline explicitly:
+
+```sh
+./ci/jenkins/gkeyll-ci.sh personal run \
+  --candidate-ref feature/new-solver --baseline-ref main --follow
+```
+
+Replace example PR numbers and branch names with your own. Each reference accepts
+a branch name or full 40-character commit SHA. Supply both references together;
+do not combine them with `--pr`.
+
+`run` prints a queue ID. With `--follow`, it waits for the build to start, prints
+the build number, streams the console, and returns the final result. Ctrl-C
+stops following without aborting the build. Omit `--follow` to submit and return
+immediately.
+
+In the Jenkins browser, open `gkeyll-ci-personal` (or your configured job name),
+choose **Build with Parameters**, and enter either `CANDIDATE_PR` or both
+`CANDIDATE_REF` and `BASELINE_REF`.
+
+## Inspect results and cancel work
+
+Replace `42` with the build number from your run:
+
+```sh
 ./ci/jenkins/gkeyll-ci.sh personal active
 ./ci/jenkins/gkeyll-ci.sh personal info --build 42
-./ci/jenkins/gkeyll-ci.sh personal artifact --build 42 --fetch --only ci-regression-summary.txt
+./ci/jenkins/gkeyll-ci.sh personal artifact --build 42 --fetch
+```
+
+Open `gkeyll-ci-build-42/ci-report.md` for the summary. Add `--only ci-report.md`
+to fetch just that file. Reports include test results and finalization failures;
+logs and regression artifacts help diagnose the failures. Jenkins retains
+archived reports according to its build-retention settings. The workspace remains
+available until the next checkout.
+
+If App reporting is enabled, the commit or PR also receives a
+`Gkeyll / personal / RUNNER` Check. Each machine needs a unique runner ID, even
+when several machines share an App.
+
+To reconnect to a running console, use `personal follow --build 42`. To stop
+that build:
+
+```sh
 ./ci/jenkins/gkeyll-ci.sh personal abort --build 42
 ```
 
-Set `JENKINS_CLI_AUTH_FILE` only to use a credential file at a different path.
+For work that has not started, use `abort --queue ID` with its queue ID instead.
 
-## Browser launch
+## Troubleshooting
 
-Open `gkeyll-ci-personal`, select **Build with Parameters**, and set either a
-PR number or both candidate and baseline references.
+Start with `personal info --build NUMBER` and the archived report. If the CLI
+cannot connect, confirm that Jenkins is running and that the configured CLI
+authentication file is owned by the controller's OS account with mode 600.
+Successful setup saves the connection settings; use `JENKINS_CLI_AUTH_FILE` only
+when deliberately selecting a different protected credential file.
 
-# Troubleshooting
+CI checks that the candidate contains the baseline commit before building.
+Update the candidate with its baseline and rerun. Use
+`--allow-behind-candidate` only for an intentional historical comparison; the
+report records that override.
 
-## Jenkins API and builds
+Local reporting still needs internet access. If a required GitHub PR/ancestry
+lookup is rate-limited, follow the reported retry/reset time. CI does not skip
+the check. GitHub publication failures leave the local results available.
 
-Confirm the token file is user-owned and mode 600, Jenkins is running, and the
-user can read/build `gkeyll-ci-personal`. `follow` and `status` accept queue or
-build IDs; `abort --queue` cancels waiting work and `abort --build` stops it.
-CI rejects a candidate that does not contain its baseline before building. Use
-`--allow-behind-candidate` only for an intentional historical comparison.
-
-## Numerical regression differences
-
-Expected numerical changes require a reviewed, new or updated entry in
-`ci/jenkins/expected_regression_diffs.txt`; unlisted differences fail CI.
-Entries unchanged from the baseline are inert, so stale entries may safely be
-removed in any later PR. Update the reason on a baseline entry to acknowledge
-a new intentional change for that same test.
+For expected numerical changes, follow the shared
+[numerical regression differences policy](README.md#numerical-regression-differences).
+It explains acknowledgments, candidate-only tests, and new diagnostic files.

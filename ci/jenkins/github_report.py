@@ -1,29 +1,21 @@
 #!/usr/bin/env python3
-"""Build a Markdown CI report from Jenkins workspace artifacts and publish it
-to GitHub as a pull-request comment (or a commit comment when the run has no
-pull request). Standard library only.
+"""Build CI Markdown artifacts and publish build-specific GitHub Check runs.
 
-    github_report.py build   --platform NAME --context CTX --result STATE [--pr N] [--output ci-report.md]
-    github_report.py publish --report ci-report.md --commit SHA --context CTX [--pr N] [--repo OWNER/NAME]
-
-`build` reads the summary files the Jenkinsfiles already write into the
-workspace root (ci-selection.txt, ci-candidate-commit.txt, ci-failure-summary.txt,
-ci-serial-regression-summary.txt, ...). `publish` needs GITHUB_TOKEN in the environment
-and updates the previous report comment for the same context in place, so each
-CI machine owns exactly one comment per pull request or commit.
-
-The Jenkinsfiles run `publish` only from a trusted copy of this file (main, or
-the team-workstation trusted checkout), never from the candidate checkout, so
-that the token is never bound while candidate code runs.
+Only run authenticated commands from trusted CI code. GITHUB_TOKEN is a
+short-lived App installation token, bound separately for each API operation.
 """
 
 import argparse
 import datetime
+import email.utils
 import json
 import os
 import re
 import shlex
+import time
+import tempfile
 import socket
+from pathlib import Path
 import sys
 import urllib.error
 import urllib.parse
@@ -31,8 +23,6 @@ import urllib.request
 
 API = "https://api.github.com"
 DEFAULT_REPO = "gkeyllorg/gkeyll"
-MARKER_FORMAT = '<!-- gkeyll-ci-report context="{}" -->'
-COMMENT_LIMIT = 60000  # GitHub allows 65536 characters; keep headroom.
 DETAIL_LIMIT = 6000
 
 
@@ -316,7 +306,7 @@ def build_report(args):
     if node in ("", "built-in", "master"):
         node = os.environ.get("HOSTNAME") or socket.gethostname().split(".")[0]
 
-    parts = [MARKER_FORMAT.format(args.context)]
+    parts = []
     parts.append("### Gkeyll CI on {}: {}".format(
         code(args.platform), STATE_LABEL.get(args.result, args.result)))
 
@@ -330,6 +320,7 @@ def build_report(args):
     finished = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     meta.append("**Run:** {} build #{} on {}, finished {}".format(
         code(args.platform), build_number, code(node), finished))
+    meta.append("**Reporting:** " + ("GitHub Checks enabled" if args.github_reporting else "local artifacts only"))
     if preflight:
         behind = first(preflight, "behind_by", "?")
         override = first(preflight, "override", "false")
@@ -380,7 +371,6 @@ def build_report(args):
                  "`{}`._".format(artifact_command(args.platform, build_number)))
 
     report = "\n\n".join(parts) + "\n"
-    report = truncate(report, COMMENT_LIMIT)
     with open(args.output, "w", encoding="utf-8") as f:
         f.write(report)
     print("Wrote {} ({} characters)".format(args.output, len(report)))
@@ -393,23 +383,86 @@ def build_report(args):
 
 # ---- publish ---------------------------------------------------------------
 
-def api(method, url, token, payload=None):
-    data = json.dumps(payload).encode() if payload is not None else None
-    request = urllib.request.Request(url, data=data, method=method, headers={
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "Authorization": "Bearer " + token,
-        "Content-Type": "application/json",
-        "User-Agent": "gkeyll-ci-report",
-    })
+def api(method, url, token=None, payload=None):
+  data = json.dumps(payload).encode() if payload is not None else None
+  headers = {
+    "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+    "Content-Type": "application/json", "User-Agent": "gkeyll-ci-report"}
+  if token:
+    headers["Authorization"] = "Bearer " + token
+  request = urllib.request.Request(url, data=data, method=method, headers=headers)
+  # POST creation is recovered by external_id on the next publication attempt.
+  attempts = 1 if method == "POST" else 3
+  waited = 0
+  for attempt in range(attempts):
     try:
-        with urllib.request.urlopen(request, timeout=45) as response:
-            body = response.read().decode("utf-8", "replace")
-            link = response.headers.get("Link", "")
-            return (json.loads(body) if body else None), link
+      with urllib.request.urlopen(request, timeout=45) as response:
+        body = response.read().decode("utf-8", "replace")
+        try:
+          return (json.loads(body) if body else None), response.headers.get("Link", "")
+        except ValueError:
+          raise RuntimeError("GitHub API returned invalid JSON") from None
     except urllib.error.HTTPError as err:
-        body = err.read().decode("utf-8", "replace")[:500]
-        sys.exit("GitHub API {} {} failed: HTTP {} {}".format(method, url, err.code, body))
+      primary_exhausted = err.headers.get("X-RateLimit-Remaining") == "0"
+      limited = err.code == 429 or (err.code == 403 and (
+        err.headers.get("Retry-After") or primary_exhausted))
+      retry = limited or err.code in (500, 502, 503, 504)
+      delay = 2
+      retry_after = err.headers.get("Retry-After")
+      reset = err.headers.get("X-RateLimit-Reset")
+      deadline = "at least 60 seconds"
+      try:
+        if retry_after:
+          delay = int(retry_after) if retry_after.isdigit() else max(0, email.utils.parsedate_to_datetime(retry_after).timestamp() - time.time())
+          deadline = "Retry-After " + retry_after
+        # The hourly reset is irrelevant to a secondary limit while primary
+        # quota remains. If both limits apply, honor the later deadline.
+        if limited and primary_exhausted and reset and reset.isdigit():
+          reset_delay = max(2, int(reset) - time.time() + 1)
+          if not retry_after or reset_delay > delay:
+            delay = reset_delay
+            deadline = "reset epoch " + reset
+        elif limited and not retry_after:
+          delay = 60  # GitHub's fallback exceeds our bounded retry budget.
+      except (ValueError, TypeError, OverflowError):
+        delay = 60  # Do not ignore an unrecognised retry deadline.
+        deadline = "a valid retry deadline (unrecognised Retry-After header)"
+      err.close()
+      if retry and attempt + 1 < attempts and waited + delay <= 30:
+        time.sleep(delay)
+        waited += delay
+        continue
+      if limited:
+        raise RuntimeError("GitHub API rate limit reached; retry after {}. CI requires this lookup; anonymous requests share the host's public-IP limit.".format(deadline)) from None
+      raise RuntimeError("GitHub API {} failed: HTTP {} (check App installation, permissions, and rate limits)".format(method, err.code)) from None
+    except (urllib.error.URLError, TimeoutError, socket.timeout):
+      if attempt + 1 == attempts:
+        raise RuntimeError("GitHub API {} unavailable".format(method)) from None
+      time.sleep(2)
+
+
+def repository_read(args):
+  # Authentication is explicit: local runs must ignore ambient GITHUB_TOKEN.
+  token = os.environ.get("GITHUB_TOKEN") if args.authenticated else None
+  if args.authenticated and not token:
+    raise RuntimeError("GITHUB_TOKEN is not set")
+  root = "{}/repos/{}".format(API, DEFAULT_REPO)
+  if args.command == "pr-base":
+    if not re.fullmatch(r"[1-9][0-9]*", args.pr):
+      raise RuntimeError("--pr must be a positive integer")
+    result, _ = api("GET", root + "/pulls/" + args.pr, token)
+    base = result.get("base") if isinstance(result, dict) else None
+    value = base.get("ref") if isinstance(base, dict) else None
+    if not isinstance(value, str) or not value or any(c.isspace() or ord(c) < 32 for c in value):
+      raise RuntimeError("GitHub PR response has no valid base branch")
+  else:
+    if not all(re.fullmatch(r"[0-9a-fA-F]{40}", sha) for sha in (args.baseline, args.candidate)):
+      raise RuntimeError("--baseline and --candidate must be full 40-character SHAs")
+    result, _ = api("GET", root + "/compare/" + args.baseline + "..." + args.candidate, token)
+    value = result.get("behind_by") if isinstance(result, dict) else None
+    if type(value) is not int or value < 0:
+      raise RuntimeError("GitHub comparison response has no valid behind_by count")
+  print(value)
 
 
 def next_link(link_header):
@@ -420,77 +473,135 @@ def next_link(link_header):
     return None
 
 
-def find_existing(url, token, marker):
-    """Return the id of the first comment whose body contains the marker."""
-    url += ("&" if "?" in url else "?") + "per_page=100"
-    for _ in range(20):
-        comments, link = api("GET", url, token)
-        for comment in comments or []:
-            if marker in (comment.get("body") or ""):
-                return comment["id"]
-        url = next_link(link)
-        if not url:
-            break
-    return None
+def _publish_report(args):
+  token = os.environ.get("GITHUB_TOKEN")
+  if not token:
+    raise RuntimeError("GITHUB_TOKEN is not set")
+  if not re.fullmatch(r"[0-9a-fA-F]{40}", args.commit):
+    raise RuntimeError("--commit must be a full 40-character SHA")
+  runner = os.environ.get("GKEYLL_CI_RUNNER_ID", "")
+  if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", runner):
+    raise RuntimeError("GKEYLL_CI_RUNNER_ID is required")
+  build_url = os.environ.get("BUILD_URL", "")
+  if not build_url:
+    raise RuntimeError("BUILD_URL is required for Check run identity")
+  name = "Gkeyll / {} / {}".format(args.platform, runner)
+  installation = os.environ.get("GKEYLL_CI_INSTALLATION_ID", "")
+  if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", installation):
+    raise RuntimeError("GKEYLL_CI_INSTALLATION_ID is required; rerun managed setup")
+  external = installation + "#" + build_url + "#" + runner
+  root = "{}/repos/{}/check-runs".format(API, args.repo)
+  state_file = Path("ci-check-run.json")
+  saved = {}
+  try:
+    candidate = json.loads(state_file.read_text())
+    if isinstance(candidate, dict) and type(candidate.get("id")) is int and candidate["id"] > 0:
+      saved = candidate
+  except (OSError, ValueError):
+    # This is only a lookup cache. Interrupted or unreadable state must not
+    # prevent recovery using the validated installation/build identity.
+    pass
+  check_id = saved.get("id") if saved.get("external_id") == external and saved.get("commit") == args.commit else None
+  if check_id:
+    existing, _ = api("GET", root + "/" + str(int(check_id)), token)
+    if existing.get("external_id") != external or existing.get("head_sha") != args.commit or existing.get("name") != name:
+      raise RuntimeError("Stored Check run identity does not match this build")
+  if not check_id:
+    url = "{}/repos/{}/commits/{}/check-runs?per_page=100&filter=all".format(API, args.repo, args.commit)
+    pages = 0
+    while url:
+      pages += 1
+      if pages > 100:
+        raise RuntimeError("Check run lookup exceeded pagination limit")
+      result, link = api("GET", url, token)
+      matches = [c for c in result.get("check_runs", []) if c.get("external_id") == external and c.get("name") == name]
+      if matches:
+        check_id = matches[0]["id"]
+        break
+      url = next_link(link)
+  payload = {"name": name, "external_id": external, "details_url": build_url}
+  if args.command == "start":
+    # A repeated start must never reopen an already completed run.
+    if check_id:
+      return
+    payload.update(head_sha=args.commit, status="in_progress")
+  else:
+    report = read_text(args.report)
+    payload.update(status="completed", conclusion=args.result,
+      output={"title": name, "summary": report[:65000] + ("\n\nFull report: Jenkins ci-report.md artifact (truncated here)." if len(report) > 65000 else "")})
+    if not check_id:
+      payload["head_sha"] = args.commit
+  result, _ = api("PATCH" if check_id else "POST", root + ("/" + str(check_id) if check_id else ""), token, payload)
+  descriptor, temporary = tempfile.mkstemp(dir=state_file.parent, prefix=".ci-check-run-")
+  try:
+    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+      json.dump({"id": result["id"], "external_id": external, "commit": args.commit}, stream)
+      stream.write("\n")
+      stream.flush()
+      os.fsync(stream.fileno())
+    os.replace(temporary, state_file)
+  finally:
+    if os.path.exists(temporary):
+      os.unlink(temporary)
+  print("GitHub Check: " + result.get("html_url", str(result["id"])))
+
 
 
 def publish_report(args):
-    token = os.environ.get("GITHUB_TOKEN")
-    if not token:
-        sys.exit("GITHUB_TOKEN is not set")
-    if not re.fullmatch(r"[0-9a-fA-F]{40}", args.commit):
-        sys.exit("--commit must be a full 40-character SHA")
-    body = read_text(args.report)
-    marker = MARKER_FORMAT.format(args.context)
-    if marker not in body:
-        sys.exit("report {} does not carry the marker for context {}".format(args.report, args.context))
-    repo = args.repo
-    payload = {"body": body}
-
-    if args.pr:
-        list_url = "{}/repos/{}/issues/{}/comments".format(API, repo, args.pr)
-        update_url = "{}/repos/{}/issues/comments/{{}}".format(API, repo)
-        target = "PR #{}".format(args.pr)
-    else:
-        list_url = "{}/repos/{}/commits/{}/comments".format(API, repo, args.commit)
-        update_url = "{}/repos/{}/comments/{{}}".format(API, repo)
-        target = "commit {}".format(short(args.commit))
-
-    existing = find_existing(list_url, token, marker)
-    if existing:
-        result, _ = api("PATCH", update_url.format(existing), token, payload)
-        action = "Updated"
-    else:
-        result, _ = api("POST", list_url, token, payload)
-        action = "Created"
-    print("{} CI report comment on {}: {}".format(action, target, (result or {}).get("html_url", "")))
+  # A lost POST response may still have created the Check. Retry through lookup,
+  # never by blindly repeating creation. Final publication can recover start too.
+  for attempt in range(3):
+    try:
+      return _publish_report(args)
+    except RuntimeError as err:
+      transient = "unavailable" in str(err) or re.search(r"HTTP (429|50[0234])", str(err))
+      if not transient or attempt == 2:
+        raise
+      time.sleep(2)
 
 
 # ---- main ------------------------------------------------------------------
 
 def main(argv):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = parser.add_subparsers(dest="command", required=True)
+  parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+  sub = parser.add_subparsers(dest="command", required=True)
 
-    build = sub.add_parser("build", help="write the Markdown report from workspace artifacts")
-    build.add_argument("--platform", required=True, help="CI platform name, e.g. personal, team, stellar_cpu")
-    build.add_argument("--context", required=True, help="GitHub status context this report belongs to")
-    build.add_argument("--result", required=True, choices=sorted(STATE_LABEL))
-    build.add_argument("--pr", default="", help="pull-request number, if the run tests a PR")
-    build.add_argument("--output", default="ci-report.md")
-    build.set_defaults(func=build_report)
+  build = sub.add_parser("build", help="write the Markdown report from workspace artifacts")
+  build.add_argument("--platform", required=True, help="CI platform name, e.g. personal, team, stellar_cpu")
+  build.add_argument("--context", required=True, help="GitHub status context this report belongs to")
+  build.add_argument("--result", required=True, choices=sorted(STATE_LABEL))
+  build.add_argument("--pr", default="", help="pull-request number, if the run tests a PR")
+  build.add_argument("--output", default="ci-report.md")
+  build.add_argument("--github-reporting", action="store_true", help="record that GitHub publication is enabled")
+  build.set_defaults(func=build_report)
 
-    publish = sub.add_parser("publish", help="create or update the GitHub comment carrying the report")
+  for command in ("pr-base", "behind-count"):
+    read = sub.add_parser(command, help="read required public repository metadata")
+    read.add_argument("--authenticated", action="store_true", help="use the explicitly bound App token")
+    if command == "pr-base":
+      read.add_argument("--pr", required=True)
+    else:
+      read.add_argument("--baseline", required=True)
+      read.add_argument("--candidate", required=True)
+    read.set_defaults(func=repository_read)
+
+  for command in ("start", "publish"):
+    publish = sub.add_parser(command, help="create or complete this build's Check run")
     publish.add_argument("--report", default="ci-report.md")
-    publish.add_argument("--commit", required=True, help="candidate commit SHA")
-    publish.add_argument("--context", required=True)
-    publish.add_argument("--pr", default="", help="pull-request number; omitted for commit comments")
+    publish.add_argument("--commit", required=True)
+    publish.add_argument("--context", default="")
+    publish.add_argument("--pr", default="")
+    publish.add_argument("--platform", required=True, choices=("personal", "team", "slurm"))
+    publish.add_argument("--result", default="failure", choices=("success", "failure", "cancelled", "timed_out"))
     publish.add_argument("--repo", default=DEFAULT_REPO)
     publish.set_defaults(func=publish_report)
 
-    args = parser.parse_args(argv)
+  args = parser.parse_args(argv)
+  try:
     args.func(args)
+  except (RuntimeError, ValueError) as err:
+    parser.exit(1, str(err) + "\n")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+  main(sys.argv[1:])

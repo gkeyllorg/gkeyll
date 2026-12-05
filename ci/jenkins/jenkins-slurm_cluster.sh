@@ -187,7 +187,7 @@ start_controller() {
         fi
         # An existing tmux server may predate the caller's exported settings.
         # Pass resolved controller values explicitly to the detached process.
-        tmux new-session -d -s "$JENKINS_SESSION" env \
+        tmux new-session -d -s "$JENKINS_SESSION" env -u GKEYLL_CI_SLURM_OVERRIDES_FILE \
             "GKEYLL_CI_ROOT=$CI_ROOT" "JAVA_HOME=$JAVA_HOME" \
             "JENKINS_HOME=$JENKINS_HOME" "JENKINS_WEBROOT=$JENKINS_WEBROOT" \
             "TMPDIR=$JENKINS_TMPDIR" "JENKINS_PORT=$JENKINS_PORT" \
@@ -274,7 +274,7 @@ executable = item.get("executable") or {}
 number = executable.get("number", "")
 cancelled = "true" if item.get("cancelled", False) else "false"
 why = " ".join((item.get("why") or "").split())
-print(f"{number}\t{cancelled}\t{why}")
+print(f"{number}|{cancelled}|{why}")
 ' <<< "$payload"
 }
 
@@ -401,7 +401,7 @@ wait_for_build_number() {
             # build. Build records retain queueId, so recover the assignment
             # from the job rather than requiring the caller to discover it.
             for attempt in {1..6}; do
-                if number="$(build_for_queue "$queue_id")" && [[ -n "$number" ]]; then
+                if number="$(build_for_queue "$queue_id")" && [[ "$number" =~ ^[1-9][0-9]*$ ]]; then
                     RESOLVED_BUILD_NUMBER="$number"
                     return 0
                 fi
@@ -409,10 +409,10 @@ wait_for_build_number() {
             done
             die "Queue item $queue_id is unavailable and no matching Jenkins build was found"
         fi
-        IFS=$'\t' read -r number cancelled why <<< "$state"
+        IFS='|' read -r number cancelled why <<< "$state"
         # Jenkins can report cancelled=true briefly while the item becomes a build.
         if [[ "$cancelled" == true ]]; then for attempt in {1..12}; do if number="$(build_for_queue "$queue_id")" && [[ "$number" =~ ^[1-9][0-9]*$ ]]; then RESOLVED_BUILD_NUMBER="$number"; return 0; fi; sleep 5; done; die "Queue item $queue_id was cancelled"; fi
-        if [[ -n "$number" ]]; then
+        if [[ "$number" =~ ^[1-9][0-9]*$ ]]; then
             RESOLVED_BUILD_NUMBER="$number"
             return 0
         fi
@@ -561,13 +561,13 @@ status_command() {
                 # Jenkins removes a queue item once it assigns a build. Recover
                 # that build from its retained queueId, as follow --queue does.
                 number="$(build_for_queue "$2")" || die "Queue item $2 is unavailable"
-                [[ -n "$number" ]] || die "Queue item $2 is unavailable"
+                [[ "$number" =~ ^[1-9][0-9]*$ ]] || die "Queue item $2 is unavailable"
                 echo "Queue item $2 is build #$number"
                 status_command --build "$number"
                 return
             fi
-            IFS=$'\t' read -r number cancelled why <<< "$state"
-            if [[ -n "$number" ]]; then
+            IFS='|' read -r number cancelled why <<< "$state"
+            if [[ "$number" =~ ^[1-9][0-9]*$ ]]; then
                 echo "Queue item $2 is build #$number"
                 status_command --build "$number"
             elif [[ "$cancelled" == true ]]; then
