@@ -2,6 +2,11 @@
 # Shared build operation. A site's build Slurm script may prepare its environment
 # and then invoke this helper; the helper never chooses a process launcher.
 set -euo pipefail
+if [[ "${1:-}" != --guarded ]]; then
+    exec python3 "$CI_TRUSTED_DIR/ci/jenkins/process_guard.py" --expected-parent "$PPID" -- bash "$0" --guarded
+fi
+shift
+export GKYL_PROCESS_GUARD="$CI_TRUSTED_DIR/ci/jenkins/process_guard.py"
 : "${CI_BUILD_SOURCE:?}" "${CI_BUILD_PREFIX:?}" "${CI_BUILD_ACTION:?}" "${CI_WORKSPACE:?}"
 cd "$CI_BUILD_SOURCE"
 export PREFIX="$CI_BUILD_PREFIX"

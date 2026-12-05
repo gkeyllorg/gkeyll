@@ -31,12 +31,26 @@ def prepareTrustedCacheTools(String root) {
             git -C "$CI_CONTROL_DIR" fetch --quiet --depth 1 https://github.com/gkeyllorg/gkeyll.git "$CI_TRUSTED_CACHE_REF"
             git -C "$CI_CONTROL_DIR" show FETCH_HEAD:ci/jenkins/cache_manager.py > "$CI_CONTROL_DIR/cache_manager.py"
             git -C "$CI_CONTROL_DIR" show FETCH_HEAD:ci/jenkins/baseline_cache.sh > "$CI_CONTROL_DIR/baseline_cache.sh"
+            git -C "$CI_CONTROL_DIR" show FETCH_HEAD:ci/jenkins/process_guard.py > "$CI_CONTROL_DIR/process_guard.py"
             chmod +x "$CI_CONTROL_DIR/baseline_cache.sh"
             rm -rf "$CI_CONTROL_DIR/.git"
         '''
     }
     env.CI_CACHE_MANAGER = "${control}/cache_manager.py"
     env.CI_BASELINE_CACHE_TOOL = "${control}/baseline_cache.sh"
+    env.GKYL_PROCESS_GUARD = "${control}/process_guard.py"
+}
+
+def guardedSh(Object arguments) {
+    def options = [:]
+    if (arguments instanceof Map) options.putAll(arguments)
+    else options.script = arguments
+    def command = options.script.toString()
+    def flags = command.startsWith('#!') ? '' : '-xe '
+    // Preserve shell text literally, including credentials referenced as $VAR.
+    def quoted = "'" + command.replace("'", "'\"'\"'") + "'"
+    options.script = "#!/bin/bash\nexec python3 \"\$GKYL_PROCESS_GUARD\" --expected-parent \"\$PPID\" -- /bin/bash ${flags}-c ${quoted}\n"
+    sh(options)
 }
 
 def cacheManager(String command, String sha = '') {
@@ -133,7 +147,7 @@ def timeCommand(String metricFile, String command) {
     def logFile = metricFile.replaceFirst(/-seconds\.txt$/, '') + '.log'
     def detailFile = metricFile.replaceFirst(/[^\/]*$/, '') + 'ci-failure-detail.txt'
     def logName = logFile.replaceFirst(/^\.\.\//, '')
-    sh """#!/bin/bash
+    guardedSh """#!/bin/bash
         set -euo pipefail
         started=\$(date +%s)
         if ! ( ${command} ) 2>&1 | tee '${logFile}'; then
@@ -206,7 +220,7 @@ def publishReport(String statusCredentialsId, String context, String platform, S
 def buildTree(String label, String prefix, String mkdeps, String configure, String jobs, String metricDirectory = '') {
     def mpiHome = env.PERSONAL_MPI_HOME?.trim() ?: "${prefix}/openmpi"
     withEnv(["PREFIX=${prefix}", "MPI_HOME=${mpiHome}"]) {
-        sh """#!/bin/bash
+        guardedSh """#!/bin/bash
             set -euo pipefail
             ./machines/${mkdeps}
             ./machines/${configure}
@@ -222,10 +236,10 @@ def createBaseline(String baseline, String baselineDir, String mkdeps, String co
     dir("${baselineDir}/gkeyll") {
         checkoutRef(baseline, 'baseline')
         buildTree('baseline', "${baselineDir}/gkylsoft", mkdeps, configure, jobs, "${env.WORKSPACE}/")
-        sh "\"${baselineDir}/gkylsoft/gkeyll/bin/gkeyll\" runregression configure --source-dir \"${baselineDir}/gkeyll\" --prefix \"${baselineDir}/gkylsoft\""
+        guardedSh "\"${baselineDir}/gkylsoft/gkeyll/bin/gkeyll\" runregression configure --source-dir \"${baselineDir}/gkeyll\" --prefix \"${baselineDir}/gkylsoft\""
         timeCommand("${env.WORKSPACE}/baseline-c-regression-create-seconds.txt", "\"${baselineDir}/gkylsoft/gkeyll/bin/gkeyll\" runregression run --c-only create --timeout 900 --jobs ${regressionJobs}")
         def baselineMpiExec = mpiExec ?: "${baselineDir}/gkylsoft/openmpi/bin/mpiexec"
-        sh """#!/bin/bash
+        guardedSh """#!/bin/bash
             set -euo pipefail
             test -x "${baselineMpiExec}"
             "${baselineDir}/gkylsoft/gkeyll/bin/gkeyll" runregression configure --source-dir "${baselineDir}/gkeyll" --prefix "${baselineDir}/gkylsoft" --results-subdir parallel-c-4 --mpiexec "${baselineMpiExec}"
@@ -246,8 +260,8 @@ def runCandidateRegressions(String candidateDir, String baselineDir, String regr
     def baselineGkeyll = "${baselineDir}/gkylsoft/gkeyll/bin/gkeyll"
     def results = "${candidateDir}/gkylsoft/gkeyll-results"
     def baseline = "${baselineDir}/gkylsoft/gkeyll-results"
-    sh "\"${gkeyll}\" runregression configure --source-dir \"${candidateDir}/gkeyll\" --prefix \"${candidateDir}/gkylsoft\""
-    sh """set -euo pipefail
+    guardedSh "\"${gkeyll}\" runregression configure --source-dir \"${candidateDir}/gkeyll\" --prefix \"${candidateDir}/gkylsoft\""
+    guardedSh """set -euo pipefail
         for layer in moments vlasov gyrokinetic pkpm; do
             if [ -d \"${baseline}/\$layer/creg-accepted\" ]; then
                 rm -rf \"${results}/\$layer/creg-accepted\"
@@ -275,7 +289,7 @@ def runParallelRegressions(String candidateDir, String baselineDir, String mpiEx
     def baselineGkeyll = "${baselineDir}/gkylsoft/gkeyll/bin/gkeyll"
     def results = "${candidateDir}/gkylsoft/gkeyll-results/parallel-c-4"
     def baselineResults = "${baselineDir}/gkylsoft/gkeyll-results/parallel-c-4"
-    sh """#!/bin/bash
+    guardedSh """#!/bin/bash
         set -euo pipefail
         test -x "${candidateMpiExec}"
         test -x "${baselineMpiExec}"

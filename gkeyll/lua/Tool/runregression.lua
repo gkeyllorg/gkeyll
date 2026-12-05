@@ -331,11 +331,13 @@ end
 -- Wraps a shell command string with a per-test timeout.
 -- 'innerCmd' must already contain any needed 2>&1 redirection.
 -- Writes a small helper script to runDir to avoid quoting problems.
--- Appends '; echo __EXIT__:$?' so the caller can parse the exit code.
+-- Emits __EXIT__:N after cleanup so the caller can parse the exit code.
+-- CI supplies GKYL_PROCESS_GUARD to supervise descendants on every exit.
 -- Returns exit code 124 (the POSIX convention used by GNU timeout) when the
 -- test exceeds timeoutSecs seconds.
 local function wrapWithTimeout(innerCmd, timeoutSecs, runDir)
-   if not timeoutSecs or timeoutSecs <= 0 then
+   local guard = os.getenv("GKYL_PROCESS_GUARD")
+   if (not guard or guard == "") and (not timeoutSecs or timeoutSecs <= 0) then
       return innerCmd .. "; echo __EXIT__:$?"
    end
 
@@ -347,10 +349,26 @@ local function wrapWithTimeout(innerCmd, timeoutSecs, runDir)
    sf:close()
    os.execute(string.format("chmod +x '%s'", scriptPath))
 
+   if guard and guard ~= "" then
+      return string.format('python3 %s --expected-parent "$$" --exit-marker --timeout %g -- /bin/sh %s',
+         shellQuote(guard), timeoutSecs or 0, shellQuote(scriptPath))
+   end
+
    if TIMEOUT_CMD then
-      -- timeout / gtimeout available: straightforward.
-      return string.format("%s %d '%s'; echo __EXIT__:$?",
-         TIMEOUT_CMD, timeoutSecs, scriptPath)
+      -- timeout returns 137 if its kill-after timer fires. Record delivery of
+      -- the deadline's TERM separately so an unrelated SIGKILL stays a crash.
+      local marker = runDir .. "/_rr_timed_out"
+      local wrapper = runDir .. "/_rr_timeout.sh"
+      local wf = assert(io.open(wrapper, "w"))
+      -- The script shell may die before a TERM-ignoring grandchild. Keep this
+      -- wrapper alive so timeout's kill-after timer reaches the entire group.
+      local onTimeout = ": > " .. shellQuote(marker) .. '; wait "$pid"; while :; do sleep 1; done'
+      wf:write("#!/bin/sh\ntrap " .. shellQuote(onTimeout) .. " TERM\n")
+      wf:write("sh " .. shellQuote(scriptPath) .. ' &\npid=$!\nwait "$pid"\nexit $?\n')
+      wf:close()
+      return string.format('rm -f %s; %s -k 2 %d sh %s; status=$?; '
+         .. 'if [ "$status" -eq 137 ] && [ -f %s ]; then status=124; fi; echo __EXIT__:$status',
+         shellQuote(marker), TIMEOUT_CMD, timeoutSecs, shellQuote(wrapper), shellQuote(marker))
    else
       -- Perl-based fork+alarm fallback (always available on macOS and Linux).
       -- Key: child calls setpgrp so that gkeyll (a grandchild launched by sh)
@@ -375,11 +393,12 @@ local $SIG{ALRM} = sub {
     kill 'TERM', -$pid;
     sleep 2;
     kill 'KILL', -$pid;
+    waitpid($pid, 0);
     exit 124;
 };
 alarm($secs);
 waitpid($pid, 0);
-exit($? >> 8);
+exit(($? & 127) ? 128 + ($? & 127) : ($? >> 8));
 ]], timeoutSecs, scriptPath:gsub("'", "\\'")))
       pf:close()
       return string.format("perl '%s'; echo __EXIT__:$?", perlPath)
@@ -1223,6 +1242,7 @@ end
 -- and rewritten each call; per-item scripts go in their own runDir.
 executeBatch = function(items, jobCount, onComplete, logStarts)
    if #items == 0 then return {} end
+   local guard = os.getenv("GKYL_PROCESS_GUARD")
 
    local totalSlots = 0
    for _, item in ipairs(items) do totalSlots = totalSlots + (item.parallelRanks or 1) end
@@ -1248,7 +1268,7 @@ executeBatch = function(items, jobCount, onComplete, logStarts)
       local sf = io.open(item.runDir .. "/_rr_batch_item.sh", "w")
       sf:write("#!/bin/sh\n")
       sf:write("echo __START__:$(" .. timestamp .. ")\n")
-      -- item.cmd already ends with '; echo __EXIT__:$?' from wrapWithTimeout.
+      -- item.cmd emits its exit marker after wrapWithTimeout finishes cleanup.
       sf:write(item.cmd .. "\n")
       sf:write("echo __END__:$(" .. timestamp .. ")\n")
       sf:close()
@@ -1303,6 +1323,17 @@ executeBatch = function(items, jobCount, onComplete, logStarts)
          :gsub("\n?__START__:[%d.]+\n?", "\n")
          :gsub("\n?__END__:[%d.]+\n?",   "\n")
       local exitCode = tonumber(stripped:match("__EXIT__:(%d+)%s*$"))
+      if guard and guard ~= "" then
+         local supervisorStatus = stripped:match("__SUPERVISOR_STATUS__:(%a+)\n__EXIT__:%d+%s*$")
+         if supervisorStatus ~= "ok" then
+            io.stderr:write("Regression process supervisor failed (infrastructure or cleanup): " .. item.runDir .. "\n")
+            -- Exit before any result callback/acknowledgment. Unwinding through
+            -- pclose can wait for other workers; exiting lets the coordinator's
+            -- supervisor detect parent loss and stop them immediately.
+            os.exit(1)
+         end
+         stripped = stripped:gsub("__SUPERVISOR_STATUS__:ok\n", "")
+      end
       local runlog   = stripped:gsub("\n?__EXIT__:%d+%s*$", "")
       if exitCode == nil then
          -- The wrapper did not confirm completion.  Do not compare or save
@@ -1327,8 +1358,15 @@ executeBatch = function(items, jobCount, onComplete, logStarts)
 
    -- Stream small coordinator events; simulation output stays in per-test files
    -- so concurrent workers cannot interleave their logs.
-   local pipe = assert(io.popen("sh " .. shellQuote(coordPath), "r"))
+   local coordinator = "sh " .. shellQuote(coordPath)
+   if guard and guard ~= "" then
+      -- exec makes Lua the supervisor's direct parent. If Lua exits or is
+      -- killed, parent-loss detection stops the coordinator and its workers.
+      coordinator = "exec python3 " .. shellQuote(guard) .. ' --expected-parent "$PPID" --exit-marker -- ' .. coordinator
+   end
+   local pipe = assert(io.popen(coordinator, "r"))
    local results, completed, finished = {}, 0, false
+   local supervisorExit
    for event in pipe:lines() do
       local kind, index, worker = event:match("^(%u+) (%d+)%s*(%d*)$")
       local idx = tonumber(index)
@@ -1348,10 +1386,13 @@ executeBatch = function(items, jobCount, onComplete, logStarts)
          if onComplete then onComplete(items[idx], result, completed, #items) end
       elseif event == "FINISHED" then
          finished = true
+      elseif event:match("^__EXIT__:%d+$") then
+         supervisorExit = tonumber(event:match("%d+"))
       end
    end
    pipe:close()
-   assert(finished and completed == #items, "Regression worker coordinator failed")
+   assert(finished and completed == #items and
+      (not guard or guard == "" or supervisorExit == 0), "Regression worker coordinator failed (execution or cleanup)")
    return results
 end
 

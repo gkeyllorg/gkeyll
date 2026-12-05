@@ -233,6 +233,7 @@ Run local configuration tests with:
 ```sh
 python3 -m unittest discover -s ci/jenkins -p test_jenkins_setup.py
 python3 -m unittest discover -s ci/jenkins -p test_slurm_config.py
+python3 -m unittest discover -s ci/jenkins -p test_process_guard.py
 ```
 
 `test_jenkins_setup_live.py` is opt-in. It requires a dedicated temporary home
@@ -248,7 +249,7 @@ fixture checks do not establish deployment compatibility.
 
 Implementation verification completed locally: 36 setup configuration tests,
 13 Slurm configuration tests, 12 Slurm runtime tests, 21 cache-manager tests,
-2 GitHub-report tests, the baseline-cache shell test, and 19 live tests against
+2 GitHub-report tests, the baseline-cache shell test, and 20 live tests against
 a disposable Jenkins 2.580.3/Java 21 controller. Fresh bootstrap, locked plugin
 installation/restart, and disabled team source/filter/bootstrap configuration
 were also exercised. No numerical tests were submitted by setup. The existing
@@ -275,3 +276,9 @@ verify the live-test controller's actual home and installation identity before
 any mutations, and cover indexing during preflight and after folder disabling.
 Controller-side exclusion is also tested across a client HTTP timeout, with a
 second apply refused while the first continues, and lock release after failure.
+
+Process cleanup verification covers 24 disposable-process cases on macOS,
+including detached descendants, killed batch runners, Slurm payload wrappers,
+and cleanup-error propagation. A real sandboxed Pipeline was also completed and
+aborted without leaving its fixture children. Linux subreaping and remote MPI
+cleanup still require validation on their target hosts.

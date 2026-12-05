@@ -70,6 +70,46 @@ values, crashes, and timeouts retain their existing failure handling.
 
 ## Unified local command
 
+### Process cleanup
+
+Personal and team builds and regressions run under the trusted
+`process_guard.py` supervisor. Slurm agent builds and batch payloads use the same
+helper; allocation cancellation remains the authority for remote Slurm tasks.
+Python 3 must be available on batch nodes before a site payload loads modules.
+
+The supervisor cleans descendants after success, failure, timeout, interruption,
+or loss of its parent. CI callers capture the expected parent before Python
+starts; orphaned startup or a changed parent is rejected before launching work.
+It sends TERM, escalates to KILL, and waits for children.
+Linux uses a child subreaper for orphaned descendants. macOS uses a unique
+inherited process cookie to find descendants that changed groups or sessions;
+environment snapshots remain in memory. Nested supervisors retain ancestor
+ownership so outer cleanup can recover their descendants too. Cleanup never
+selects processes by executable name or all processes belonging to a user.
+
+`runregression` uses the supplied `GKYL_PROCESS_GUARD` for each compile/test and
+its worker coordinator. Surrounding CI supervision also covers older baseline
+executables. Cleanup failure returns a nonzero status rather than reporting a
+successful command. Supervisor infrastructure/cleanup errors stop the runner
+before regression storage and cannot be acknowledged as simulation failures;
+actual command exit codes retain their existing acknowledgment policy. Signals
+received during cleanup still produce an interrupted status. Standalone timeout
+escalation remains a timeout, while an unrelated SIGKILL remains a crash.
+No containers or additional Jenkins permissions are needed.
+As with any userspace supervisor, forcibly killing all supervisors, losing the
+host, or an uninterruptible kernel task can prevent cleanup; Slurm allocation
+recovery still runs when the Pipeline can finalize.
+
+Verify local cleanup with:
+
+```sh
+python3 -m unittest discover -s ci/jenkins -p test_process_guard.py
+```
+
+On macOS these tests require permission to inspect the current user's process
+environments. The opt-in disposable-controller tests
+also exercise a real sandboxed Pipeline completing and being aborted.
+
 ### Regression worker budget
 
 `gkeyll runregression run --jobs N` uses a worker pool for C compilation and
