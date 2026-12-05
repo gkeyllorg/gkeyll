@@ -16,34 +16,34 @@ editable shell profiles and separate site Slurm scripts.
 - [Team workstation CI](README.team_workstation.md): periodically discover
   pull requests into `main` from every author, with optional selected runs.
 
-The Jenkinsfiles and clients in this directory publish machine-specific GitHub
-commit statuses and a per-machine CI report comment (see below). Gkeyll is
-public, so Pipeline source and candidate checkouts are anonymous. Each
-controller stores its own classic GitHub PAT with only the `public_repo` scope
-for authenticated GitHub API requests, status publication, and report
-comments; an outside collaborator with push access can use this model without
-Gkeyll organization membership. See the platform guide for the
-credential owner. Do not place credentials in the repository or in candidate
-branches.
+Each operator owns a GitHub App approved for `gkeyllorg/gkeyll`. Multiple
+personal, Slurm, or team installations can share that App and run concurrently;
+each installation uses a unique runner ID and publishes its own named Check.
+Follow the [shared setup guide](README.setup.md) for GitHub approval and
+terminal-driven Jenkins configuration. Public source checkouts remain anonymous.
 
 ## Results in GitHub
 
-Every Jenkins controller is private, so the commit status alone would only show
-red or green. Each run therefore also posts a Markdown report to GitHub, built
-by `github_report.py` from the summaries the Pipeline archives: candidate and
-baseline commits, the failing stage with the extracted compiler or test error,
-the unacknowledged and acknowledged regression tests, and timings. For a PR
-run the report is a pull-request comment; for a candidate/baseline run it is a
-comment on the candidate commit. The comment carries a hidden marker keyed on
-the machine's status context, so each machine owns one comment per PR and
-later runs update it in place instead of adding new ones.
+Open the commit or PR's Checks to read each machine's report. Check names are
+`Gkeyll / personal / RUNNER`, `Gkeyll / slurm / RUNNER`, or
+`Gkeyll / team / RUNNER`. Every Jenkins build has a separate Check run; reruns
+and simultaneous machines do not overwrite one another's reports. Build identity
+also includes the managed installation UUID, so reinstalling Jenkins does not
+reuse the previous installation's Checks.
 
-Publishing is best effort: if GitHub is unreachable the build result is
-unchanged and the status description ends with "(report not posted)". The
-Pipeline runs `github_report.py` only from reviewed code (the trusted
-team-workstation checkout, otherwise `main`, or `GKEYLL_CI_TRUSTED_REF` when
-staging a CI change), never from the candidate checkout, because the GitHub
-token is bound while it runs.
+The report includes candidate/baseline SHAs, failures, regression results,
+acknowledged differences, and timings. Jenkins also archives `ci-report.md` and
+`ci-check-run.json`. The report is readable in GitHub even when the controller
+is private. Publication failures produce a warning and preserve local artifacts
+and the numerical result. Abrupt controller termination can leave a Check open.
+
+CI no longer creates or updates report comments or legacy commit statuses.
+Historical comments remain. Repository administrators select required Check
+names and Apps after verifying them; personal runners are optional by default.
+
+App private keys remain in Jenkins credentials. Only trusted API/reporting code
+receives short-lived tokens; candidate compilation and tests do not. App keys
+are not restricted to the machine name used in a Check.
 The regression-result checker also comes from the reviewed trusted CI commit,
 recorded in `ci-trusted-checker-commit.txt`. CI runs it with the baseline
 executable from the baseline source directory, using `-S` because this Lua

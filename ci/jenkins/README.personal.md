@@ -7,9 +7,16 @@ contributor code.
 # Installation
 
 Follow the [terminal setup guide](README.setup.md#personal-installation), including
-its macOS/Linux service and toolchain differences. Start with a fresh Jenkins
-home. Setup configures the administrator, plugins, credentials, node, environment,
+its macOS/Linux service and toolchain differences. For a first installation use a fresh Jenkins
+home; update an existing helper-managed installation in place. Setup configures the administrator, plugins, credentials, node, environment,
 job parameters, and theme without Jenkins browser configuration.
+
+Each build publishes a GitHub Check named `Gkeyll / personal / RUNNER`.
+Use your own App and a unique runner ID; other machines using the same App
+can report concurrently. Reports include finalization failures as well as build
+and test results. The workspace remains available until the next checkout;
+archived reports remain available according to Jenkins retention settings.
+See the shared guide for key rotation and updates.
 
 # Launching CI jobs
 
@@ -35,7 +42,7 @@ PR number or both candidate and baseline references.
 
 ## Jenkins API and builds
 
-Confirm the token file is user-owned and mode 600, Jenkins is running, and the
+Confirm the Jenkins CLI authentication file is user-owned and mode 600, Jenkins is running, and the
 user can read/build `gkeyll-ci-personal`. `follow` and `status` accept queue or
 build IDs; `abort --queue` cancels waiting work and `abort --build` stops it.
 CI rejects a candidate that does not contain its baseline before building. Use

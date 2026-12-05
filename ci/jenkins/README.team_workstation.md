@@ -14,7 +14,7 @@ personal SSH keys, Jenkins home access, or unrelated credentials.
 # Installation
 
 Follow the [terminal setup guide](README.setup.md#team-installation) with a fresh
-controller and a separate SSH agent account. Setup generates the controller-owned
+controller for a first installation (update managed controllers in place) and a separate SSH agent account. Setup generates the controller-owned
 bootstrap and configures discovery; no Jenkins browser configuration is needed.
 
 # Launching CI jobs
@@ -40,8 +40,8 @@ full 40-character commit SHA. Supply both together; do not combine either with
 `--pr`. The browser offers the same parameters on the `main` child. Set
 `JENKINS_CLI_AUTH_FILE` only when using a non-default CLI credential path.
 
-The CLI defaults to the private `http://127.0.0.1:8082` controller URL when
-run on the team workstation. An administrator using the SSH tunnel above may
+For remote access, establish the controller's SSH tunnel first. The CLI defaults to the private `http://127.0.0.1:8082` controller URL when
+run on the team workstation. An administrator using that SSH tunnel may
 run it locally with `JENKINS_URL=http://127.0.0.1:8082` and a local API-token
 file instead.
 
@@ -71,13 +71,15 @@ revision, the GitHub source discovers pull requests, and the PR targets `main`.
 For a build failure, inspect `ci-trusted-ci-commit.txt`,
 `ci-candidate-commit.txt`, and `ci-baseline-commit.txt` artifacts first. A
 missing trusted-CI artifact indicates a bootstrap/checkout problem; an
-invalid selector or missing status credential fails before candidate testing.
+invalid selector or missing App credential fails before candidate testing.
 Review agent capacity and Jenkins queue state when several PRs are active.
 
-GitHub branch protection requiring
-`continuous-integration/jenkins/team-workstation` is recommended when this
-workstation becomes an active merge gate. It is intentionally not required for
-the present infrastructure setup.
+Each workstation publishes `Gkeyll / team / RUNNER` through its operator's
+App. Multiple operators can add workstations, each with a unique runner ID and
+independent PR discovery. They each test eligible PRs; work is not distributed
+between controllers. Administrators may require selected team Checks and their
+publishing Apps after verification; adding a workstation does not change merge
+requirements automatically.
 
 Production PR jobs execute only the merged `main` versions of
 `jenkinsfile.team_workstation` and `jenkinsfile.personal`. A PR changing either

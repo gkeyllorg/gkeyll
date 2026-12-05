@@ -1,5 +1,11 @@
 # Jenkins CI on Slurm clusters
 
+Each installation publishes `Gkeyll / slurm / RUNNER` Checks through its
+operator's GitHub App. Give each profile/installation a unique runner ID, such
+as `alice-stellar-cpu`. Several profiles and machines may share one App and
+report simultaneously. App registration, administrator approval, key rotation,
+and in-place managed updates are covered in the [shared setup guide](README.setup.md).
+
 Use `gkeyll-ci.sh slurm COMMAND` for any CPU or GPU cluster. Select the cluster
 with `GKEYLL_CI_CLUSTER`; for example, `perlmutter_gpu` selects
 `slurm-clusters/slurm_ci_profile_perlmutter_gpu.sh`.
@@ -24,10 +30,10 @@ modules load. The Jenkins agent must be able to submit jobs under your account.
 Use shared storage with filesystem locks: workspaces, installations and trusted
 CI files must have the same absolute paths on the agent and compute nodes.
 
-These instructions assume a fresh installation with a new empty CI root. Stop
-old builds and controllers before reusing their ports. Old cluster clients,
-environment aliases and caches are not migrated. Back up Jenkins credentials
-and configuration outside purgeable scratch storage.
+For a first installation, use a new empty Jenkins home and CI root. Update an
+existing helper-managed installation in place through the shared setup guide;
+App reporting does not require clearing caches. Unmanaged older installations
+are not adopted. Back up Jenkins configuration outside purgeable scratch storage.
 
 | Profile | Unit / serial resources | Parallel resources | Compilation |
 | --- | --- | --- | --- |
@@ -193,7 +199,7 @@ does not read Jenkins's environment overrides.
 1. Choose a profile ID using letters, digits, underscores or hyphens, starting
    with a letter or digit. `personal`, `team` and `slurm` are reserved.
 2. Copy a shipped profile to `ci/jenkins/slurm-clusters/slurm_ci_profile_PROFILE.sh`.
-   Update its display name, root, Java and machine scripts. Job/cache/status
+   Update its display name, root, Java and machine scripts. Job/cache
    names default to the new ID; remove or replace copied identity overrides.
 3. Create the site's unit, serial and parallel scripts in the same folder,
    starting from the shipped examples. Set `SLURM_CI_UNIT_SCRIPT`,

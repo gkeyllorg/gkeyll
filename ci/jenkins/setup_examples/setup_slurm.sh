@@ -6,7 +6,9 @@ JAVA_HOME=/absolute/path/to/java21
 # Site/account policy: inspect your selected profile for required settings.
 SLURM_CI_QOS=your-qos
 # SLURM_CI_ACCOUNT=your-project
-GKEYLL_CI_SETUP_GITHUB_USER=your-github-username
-GKEYLL_CI_SETUP_GITHUB_TOKEN_FILE="$HOME/.config/gkeyll/jenkins/github.pat"
+GKEYLL_CI_RUNNER_ID=your-unique-runner-name
+GKEYLL_CI_SETUP_GITHUB_APP_ID=123456
+GKEYLL_CI_SETUP_GITHUB_APP_OWNER=gkeyllorg
+GKEYLL_CI_SETUP_GITHUB_APP_PRIVATE_KEY_FILE="$HOME/.config/gkeyll/jenkins/github-app.pem"
 GKEYLL_CI_SETUP_ADMIN_USER=ci-admin
 GKEYLL_CI_SETUP_EXECUTORS=1

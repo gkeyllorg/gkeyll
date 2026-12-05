@@ -1,284 +1,194 @@
-# Terminal setup for Gkeyll Jenkins
+# Set up Gkeyll Jenkins CI
 
-Use a fresh dedicated Jenkins controller for one personal, Slurm, or team
-installation. Existing controllers are not adopted, migrated, or erased. Setup
-runs on the controller machine as its OS account. Jenkins browser configuration
-is unnecessary; the browser is optional for submitting and inspecting builds.
+Use this guide to install personal, Slurm, or team CI, or to update an existing
+installation created by this setup helper. Existing managed installations keep
+their accounts, builds, and caches when switching to GitHub Apps. Fresh installs
+require an empty Jenkins home and CI root; the helper does not adopt unrelated
+Jenkins installations or erase directories.
+
+Jenkins configuration is terminal-driven. GitHub App registration and approval
+happen in GitHub's browser interface. The Jenkins browser is optional for running
+and inspecting builds.
 
 ## Prerequisites and platform differences
 
-Install Jenkins **2.580.3**, Java **21**, Bash, Python 3.9 or newer, Git, curl, and the host's
-compiler/build tools. Install the Jenkins distribution and service before setup,
-but do not start an unconfigured service. Package updates must not silently
-replace the tested Jenkins baseline. The plugin lock is `jenkins-plugins.json`.
+Install Jenkins **2.580.3**, Java **21**, Bash, Python 3.9 or newer, Git, curl,
+and the machine's compiler/build tools. Keep the tested Jenkins version and
+locked plugins; setup does not upgrade the Jenkins package or install toolchains.
 
-| Setting | Personal macOS | Personal Linux / team Linux |
+| Requirement | macOS | Linux |
 | --- | --- | --- |
-| Installation mechanism | Homebrew packages | Jenkins/distribution packages |
-| Service | `brew services` as login user | `systemctl` with installed service account |
-| Jenkins OS owner | Usually login user | Usually `jenkins` |
-| Java location | Selected Homebrew JDK | Selected system JDK |
-| Dependency script | `machines/mkdeps.macos.sh` | `machines/mkdeps.linux.sh` or site script |
-| Configure script | `machines/configure.macos.sh` | `machines/configure.linux.cpu.sh` or site script |
+| Personal/team service | Homebrew `jenkins-lts` | systemd `jenkins`, or site-installed service |
+| Service account | Usually your login account | Usually a dedicated `jenkins` account |
+| Java | Homebrew JDK 21 | Site JDK 21 |
+| Personal machine scripts | `machines/mkdeps.macos.sh`, `machines/configure.macos.sh` | `machines/mkdeps.linux.sh`, `machines/configure.linux.cpu.sh` |
+| Slurm controller | Use the cluster host and existing CLI launcher | Use the cluster host and existing CLI launcher |
 
-Configure the service to use the selected fresh Jenkins home, Java, and
-`--httpListenAddress=127.0.0.1 --httpPort=PORT`. Shell exports in an interactive
-terminal do not necessarily reach a background service. On Linux inspect
-`systemctl cat jenkins` and configure its persistent systemd override through
-`systemctl edit jenkins`; preserve unrelated service options. On macOS inspect
-the installed Homebrew service configuration and use its supported persistent
-environment settings for a custom Jenkins home. Verify these settings before
-starting. Setup does not install or rewrite OS services.
+Configure personal/team services to use the selected Jenkins home, Java, and
+`--httpListenAddress=127.0.0.1 --httpPort=PORT`. Interactive shell exports do not
+necessarily reach a service. Inspect the Homebrew service definition on macOS;
+on Linux inspect `systemctl cat jenkins` and use `systemctl edit jenkins` for
+persistent overrides. Setup does not rewrite services.
 
-Keep configuration outside repository workspaces, owned by the controller
-account, mode 600; keep its directory mode 700. Treat Bash configuration as
-trusted executable operator code. Templates use assignments; dry-run makes no
-helper-owned changes, but cannot prevent side effects in operator-written Bash.
+Run setup and later CLI commands as the controller's OS account. On Linux, for
+example, use `sudo -u jenkins -H /absolute/checkout/ci/jenkins/gkeyll-ci.sh ...`.
+Slurm runs as your cluster account. Keep existing SSH tunnels and loopback access.
 
-For PAT reporting, create a GitHub PAT with the permissions described in
-[Results in GitHub](README.md#results-in-github). This is a GitHub website step,
-not Jenkins configuration. Supply a protected token file or use the hidden
-first-setup prompt. Never put secret values in shell command arguments.
+## Register and approve a GitHub App
 
-Setup persists `JENKINS_URL` as Jenkins's canonical URL, which supplies build
-links and `BUILD_URL`. Set `CI_JENKINS_LOCAL_URL` separately when the build agent
-needs a different URL for cache queries; its default is `JENKINS_URL`. Ordinary
-CLI connection overrides do not change the installed canonical URL.
+Each operator creates one App and can use it for personal, Slurm, and team
+installations on several machines. Each machine publishes a separate Check.
 
-Credential files must be separate from Jenkins configuration and helper-managed
-state, and authentication destinations must not alias other inputs or each other.
-Reserved service identities are rejected before bootstrap. Managed updates refresh
-the reviewed startup hook and credential-file references without resetting
-established authentication.
+1. In your personal GitHub settings, open **Developer settings → GitHub Apps →
+   New GitHub App**. Choose a unique name, such as `gkeyll-ci-yourname`, and use
+   the Gkeyll repository URL as the homepage.
+2. Request repository permissions **Checks: read and write**, **Contents:
+   read-only**, and **Pull requests: read-only**. Metadata access is automatic.
+   Request no organization permissions. Disable webhooks; no receiver or public
+   Jenkins URL is required. Allow installation on **Any account** so the App can
+   be installed on `gkeyllorg`.
+3. Send the installation link/request to a Gkeyll administrator. The administrator
+   reviews the owner and permissions, then installs the App on **only
+   `gkeyllorg/gkeyll`**. Repository administrators may install directly if the
+   organization's policy permits it.
+4. Record the App ID. Generate a private key in the App's settings. Use a separate
+   key for each Jenkins installation; the App owner manages these keys, not the
+   repository administrator. Download the PEM file to the controller machine.
+5. Store the key outside checkouts, user-owned with mode 600, in a mode-700
+   directory. Never put its contents in commands, repository files, or logs.
+
+Keys for the same App have the same App authority; separate keys allow independent
+revocation, not per-machine access restrictions. An organization-owned App is also
+supported for centrally maintained machines.
+
+## Prepare the local configuration
+
+Copy the appropriate template from `ci/jenkins/setup_examples/` outside the
+checkout, for example to `~/.config/gkeyll/jenkins/setup_personal.sh`. Set its
+directory to mode 700 and the file to mode 600. This Bash file is trusted operator
+code; use assignments and quoted absolute paths.
+
+Set the Jenkins/Java paths, CI root, toolchain PATH, platform settings, and:
+
+```sh
+GKEYLL_CI_SETUP_GITHUB_APP_ID=123456
+GKEYLL_CI_SETUP_GITHUB_APP_OWNER=gkeyllorg
+GKEYLL_CI_SETUP_GITHUB_APP_PRIVATE_KEY_FILE="$HOME/.config/gkeyll/jenkins/github-app.pem"
+GKEYLL_CI_RUNNER_ID=alice-mac
+```
+
+Choose a stable runner ID unique among the repository's CI installations: 1–64
+letters, digits, dots, underscores, or hyphens, beginning with a letter or digit.
+Use IDs such as `alice-stellar-cpu` or `bob-lab`. Several machines can share one
+App and run simultaneously; each needs a distinct runner ID.
+
+Administrator credentials authenticate to Jenkins; App credentials authenticate
+to GitHub. They are separate. Jenkins generates short-lived App tokens; do not
+supply an installation token manually. Keep private-key inputs separate from
+Jenkins configuration, helper state, and authentication output files.
 
 ## Personal installation
 
-1. Install prerequisites above without starting Jenkins. Choose a fresh Jenkins
-   home and CI root. On Linux run the setup commands as the configured Jenkins
-   service account, for example using `sudo -u jenkins -H` with an accessible
-   reviewed checkout and controller-owned configuration.
-2. Copy `setup_examples/setup_personal.sh` outside the checkout; set mode 600. Edit Java,
-   home, CI root, machine scripts, GitHub username and token-file location.
-   On Linux change the service manager/name to `systemd`/`jenkins`; on macOS use
-   `brew`/`jenkins-lts`. Set the noninteractive toolchain PATH explicitly.
-3. Preview and prepare:
+1. Prepare the service and configuration above using `setup_personal.sh`.
+   Select the Mac or Linux machine scripts and explicit noninteractive PATH.
+2. Preview, then prepare the installation:
 
    ```sh
    ./ci/jenkins/gkeyll-ci.sh personal setup --config /protected/setup_personal.sh --dry-run
    ./ci/jenkins/gkeyll-ci.sh personal setup --config /protected/setup_personal.sh
    ```
 
-   Missing initial password/PAT files prompt on a terminal. Noninteractive
-   installations require protected files in advance.
-4. When prompted, start the installed service:
+   Missing initial administrator passwords prompt on a terminal. Noninteractive
+   setup needs the protected password file in advance.
+3. When prompted, start Jenkins with `brew services start jenkins-lts` on Mac,
+   or `sudo systemctl start jenkins` on Linux. Rerun the same setup command.
+4. If plugins need a restart, use `brew services restart jenkins-lts` or
+   `sudo systemctl restart jenkins`, then rerun setup. Repeat until ready.
+5. Verify with `./ci/jenkins/gkeyll-ci.sh personal setup --check`, then request
+   your first build with `personal run --pr 1234 --follow`.
 
-   ```sh
-   # macOS
-   brew services start jenkins-lts
-   # Linux
-   sudo systemctl start jenkins
-   ```
-
-5. Rerun the same setup command. If plugins require a restart, use the platform's
-   service restart command and rerun setup again. Setup resumes without creating
-   another administrator or token.
-6. Verify and request the first numerical build yourself:
-
-   ```sh
-   ./ci/jenkins/gkeyll-ci.sh personal setup --check
-   ./ci/jenkins/gkeyll-ci.sh personal run --pr 1234 --follow
-   ```
-
-The job parameters exist immediately. No intentionally failing initialization
-build is needed. Optional browser access is at the configured loopback URL;
-log in with the configured administrator account. Dark Theme is selected.
-
-### Linux account used for later commands
-
-The configuration selection and administrator authentication belong to the
-Jenkins service account. Continue running local operational commands as that
-same account; a normal login shell does not inherit its selection or token:
-
-```sh
-sudo -u jenkins -H /absolute/reviewed/checkout/ci/jenkins/gkeyll-ci.sh personal setup --check
-sudo -u jenkins -H /absolute/reviewed/checkout/ci/jenkins/gkeyll-ci.sh personal run --pr 1234 --follow
-```
-
-Use the same pattern with `team` on a Linux team controller. This keeps the
-administrator token in controller-owned storage. Laptop/tunnel access requires
-an explicitly provisioned protected client credential and URL; do not copy the
-administrator token into the build-agent account.
+Setup configures accounts, plugins, credentials, job parameters, and Dark Theme.
+It does not submit numerical builds. See the [personal guide](README.personal.md)
+for normal operation.
 
 ## Slurm installation
 
-1. SSH to the permitted controller/login host. Record its exact hostname. Install
-   Java, tmux, Slurm client tools, and the other prerequisites. Select fresh shared
-   storage visible at identical paths from the controller and compute nodes.
-2. Copy `setup_examples/setup_slurm.sh` to a protected local file. Select the cluster profile,
-   root, Java, GitHub inputs and scheduler account/QoS. Keep resource defaults in
-   the profile rather than duplicating them in the local file.
+1. Log into the controller/login host. Install Java, tmux, Slurm client tools,
+   and site prerequisites. Choose fresh storage visible at the same paths on
+   the controller and compute nodes.
+2. Copy `setup_slurm.sh` outside the checkout. Select `GKEYLL_CI_CLUSTER`, Java,
+   CI root, scheduler account/QoS, and your App settings and runner ID. Use the
+   shipped profile's resource defaults unless your site requires overrides.
+3. Run `./ci/jenkins/gkeyll-ci.sh slurm setup --config /protected/setup_slurm.sh
+   --dry-run`, then the same command without `--dry-run`.
+4. Follow the helper's launcher/restart instructions and rerun setup until ready.
+   Use the existing Slurm controller launcher, not a laptop Homebrew service.
+5. Run `./ci/jenkins/gkeyll-ci.sh slurm setup --check`, then
+   `./ci/jenkins/gkeyll-ci.sh slurm run --pr 1234 --follow`.
 
-   | Profile | Operator inputs |
-   | --- | --- |
-   | `stellar_cpu` | Fresh root, permitted QoS, optional account; profile has Java/root defaults |
-   | `perlmutter_gpu` | Fresh shared root, Java, project account; profile supplies GPU constraint/QoS |
-   | `stellarai_gpu` | Fresh shared root, Java, permitted GPU QoS and optional account |
-
-3. Install the checksum-verified pinned Jenkins WAR at `GKEYLL_CI_ROOT/jenkins.war`.
-4. Run on the controller host:
-
-   ```sh
-   ./ci/jenkins/gkeyll-ci.sh slurm setup --config /protected/setup_slurm.sh --dry-run
-   ./ci/jenkins/gkeyll-ci.sh slurm setup --config /protected/setup_slurm.sh
-   ```
-
-   Setup uses the existing tmux launcher. Follow any restart instructions and
-   rerun with the same file. Setup submits no scheduler allocations.
-5. Verify, then explicitly request work:
-
-   ```sh
-   ./ci/jenkins/gkeyll-ci.sh slurm setup --check
-   ./ci/jenkins/gkeyll-ci.sh slurm run --pr 1234 --follow
-   ```
-
-6. Optional laptop access uses an SSH tunnel to the recorded controller host.
-   The laptop's forwarded port is independent of the controller port. Use the
-   CLI's URL/authentication-file overrides for laptop access. The cache-query URL
-   must remain reachable from the Jenkins agent.
-
-See the [Slurm guide](README.slurm_cluster.md) for payloads and site operations.
+Keep the agent-reachable controller URL independent of laptop tunnel URLs.
+The [Slurm guide](README.slurm_cluster.md) describes profiles, allocations,
+SSH access, and adding CPU/GPU sites. App keys stay on the controller; they are
+not inputs to batch jobs.
 
 ## Team installation
 
-1. Install the controller service with a fresh home and loopback listener.
-   Prepare a separate low-privilege agent OS account, SSH service, Java, toolchain,
-   and writable working/CI directories. Setup does not create OS accounts.
-   The shipped example uses another account on the same workstation via SSH
-   to `127.0.0.1`. For an agent on a different machine, its loopback address is
-   a different network endpoint. First provision a persistent reverse tunnel
-   from the controller, for example:
+1. Prepare a controller service as above and a separate low-privilege SSH agent
+   account. Install Java and build tools on the agent; configure SSH access and
+   verified host keys. The helper does not create OS accounts or install SSH.
+2. Copy `setup_team.sh` outside the checkout. Set controller paths, agent host,
+   user, Java, remote workspace, key and known-hosts inputs, App settings, and a
+   unique runner ID such as `alice-lab`.
+3. Preview with `./ci/jenkins/gkeyll-ci.sh team setup --config
+   /protected/setup_team.sh --dry-run`, then apply without `--dry-run`.
+4. Follow service start/restart instructions as for personal CI. Rerun setup
+   until the agent and configuration checks pass.
+5. Run `./ci/jenkins/gkeyll-ci.sh team setup --check`, then inspect `team active`
+   or trigger `team scan`.
 
-   ```sh
-   ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
-     -R 127.0.0.1:18082:127.0.0.1:8082 gkeyll-agent@agent.example.edu
-   ```
+The controller has zero build executors; the SSH agent defaults to one. Setup
+creates the trusted bootstrap and enables discovery after checks pass. Discovery
+can schedule builds; each independent team installation tests eligible PRs rather
+than sharing out work. Several operators may provide team machines using their
+own Apps. See the [team guide](README.team_workstation.md) for operation.
 
-   Use the verified host key and configured SSH identity. Keep the tunnel alive
-   with the site's service mechanism, and set `CI_JENKINS_LOCAL_URL` to
-   `http://127.0.0.1:18082` in the team configuration. This gives the remote agent
-   access to the controller's loopback listener without a public Jenkins port.
-   Verify the tunnel before setup; the helper does not provision SSH services
-   or tunnels.
+## Update an existing managed installation
 
-2. Establish SSH access and independently verify the host-key fingerprint.
-   Provide the verified public host key as algorithm plus base64 key, and a
-   protected private-key file. Supply a protected passphrase file if needed.
-3. Copy and edit `setup_examples/setup_team.sh`: controller paths, agent host/user/port,
-   SSH files, remote Java, directories, machine scripts, and scan interval. Keep
-   the agent working directory outside the CI root; the default is a sibling
-   directory.
-   Ensure controller ownership and permissions on input files.
-4. Run as the controller OS account:
+Do not reset Jenkins to adopt App reporting. Wait for builds and queued items to
+finish, then edit the installation's existing configuration. Add the App settings
+and runner ID above. Remove obsolete `GKEYLL_CI_SETUP_GITHUB_USER` and
+`GKEYLL_CI_SETUP_GITHUB_TOKEN_FILE` assignments; PATs are no longer needed.
 
-   ```sh
-   ./ci/jenkins/gkeyll-ci.sh team setup --config /protected/setup_team.sh --dry-run
-   ./ci/jenkins/gkeyll-ci.sh team setup --config /protected/setup_team.sh
-   ```
+Run `gkeyll-ci.sh PLATFORM setup --config /protected/config.sh --dry-run`, then
+apply without `--dry-run`. Follow any restart instruction and rerun until ready.
+Setup preserves installation identity and history and refuses busy updates.
+The last successful configuration selection is reused by subsequent commands.
+Before the first successful setup, always pass `--config` explicitly.
 
-5. Start the installed service when requested, rerun setup, and follow any plugin
-   restart instructions. The controller has zero executors; the SSH agent defaults
-   to one. Setup never copies the administrator token to the agent.
-6. Check the installation:
+Setup keeps protected backups of changed configuration and records progress.
+On interruption, correct the reported problem and rerun with the same file.
+Do not remove established authentication to force a bootstrap or change the
+administrator username in an existing installation. Browser edits to managed
+settings are overwritten by setup.
 
-   ```sh
-   ./ci/jenkins/gkeyll-ci.sh team setup --check
-   ```
+## Results and maintenance
 
-Periodic discovery defaults to 15 minutes and starts only after verification.
-It discovers `main` and origin/fork PRs targeting `main`; later scans can schedule
-normal builds. `team scan` requests an explicit scan. No webhook receiver is
-needed. Optional browser access uses the existing SSH tunnel model.
+GitHub Checks contain the report; CI no longer posts report comments or legacy
+commit statuses. Historical comments remain. Check names include mode and runner
+ID, so simultaneous machines remain visible. Reports are also archived as
+`ci-report.md`; a GitHub outage does not discard the numerical outcome. Abrupt
+controller termination can leave an unfinished Check.
 
-## Updates, interrupted setup, and recovery
+To rotate an App key, generate a replacement in GitHub, replace the protected
+input file, rerun setup while idle, verify reporting, then revoke the old key.
+No repository installation approval is needed for another machine using the
+same approved App. Permission increases require administrator review.
 
-A successful setup remembers the configuration path. Edit that file, then use
-`setup --dry-run`, `setup`, and `setup --check`. Ordinary commands use the last
-applied settings; explicit shell connection overrides do not persist changes.
+For GitHub authentication errors, check App ID, approved repository access,
+private key, and permissions. For Jenkins authentication errors, check the
+separate CLI auth file and service account. Keep administrator credentials off
+build agents; the helper provisions a restricted cache-reader identity.
 
-Rerun interrupted first setup with the same `--config`. Exit 3 requests service
-start/restart; exit 4 means active work blocks an update. Do not clear Jenkins
-home to resolve an error. Updates preserve job history and caches and create
-protected configuration backups; they are not transactional rollbacks.
-If a disconnected client's configurator is still running, another setup returns
-busy. Wait for it to finish, then rerun; do not delete its persistent lock file.
-
-Replace PAT/SSH input files securely and rerun setup to update stored credentials.
-Ordinary reruns never reset administrator passwords or rotate administrator
-tokens. Restore missing established administrator authentication from a protected
-backup; setup refuses to recreate it. Back up Jenkins secrets alongside encrypted
-credential configuration. Restrict backups to administrators.
-
-## Maintainer reference
-
-The advanced `GKEYLL_CI_TRUSTED_REF` setting defaults to `main`; setup synchronizes
-job SCM and trusted helper sources. It accepts a branch or full SHA and requires
-administrative setup authority. It is not a build parameter. The retired
-team-specific spelling is rejected. Anyone controlling Jenkins home or holding
-Jenkins administrative credentials already controls this setting.
-
-## Verification
-
-Run local configuration tests with:
-
-```sh
-python3 -m unittest discover -s ci/jenkins -p test_jenkins_setup.py
-python3 -m unittest discover -s ci/jenkins -p test_slurm_config.py
-python3 -m unittest discover -s ci/jenkins -p test_process_guard.py
-```
-
-`test_jenkins_setup_live.py` is opt-in. It requires a dedicated temporary home
-under `/tmp/gkeyll-setup-integration-*`, a running pinned controller with installed
-plugins, and a protected configuration selected by `GKEYLL_TEST_JENKINS_CONFIG`.
-It tests authentication, setup/check, parameters, theme, token stability, busy
-refusal, and history with a short sleep-only Pipeline. Never select a production
-controller. The fixture does not execute Gkeyll numerical code.
-
-Deployment validation still requires Linux service, live Slurm, and real SSH-agent
-smoke tests on their respective hosts. Local profile tests or disabled multibranch
-fixture checks do not establish deployment compatibility.
-
-Implementation verification completed locally: 36 setup configuration tests,
-13 Slurm configuration tests, 12 Slurm runtime tests, 21 cache-manager tests,
-2 GitHub-report tests, the baseline-cache shell test, and 20 live tests against
-a disposable Jenkins 2.580.3/Java 21 controller. Fresh bootstrap, locked plugin
-installation/restart, and disabled team source/filter/bootstrap configuration
-were also exercised. No numerical tests were submitted by setup. The existing
-personal controller was not used. Linux services, live Slurm allocations, and
-actual SSH-agent deployment remain unverified on this macOS development host.
-
-Review regression verification also exercised maintenance across an actual
-plugin restart, rejected missing/revoked established administrator authentication,
-removed deliberately duplicated job properties, and ran the real Jenkinsfile
-property block without numerical tests or false configuration-drift reports.
-
-The second review regression suite verifies Pipeline build URLs and cache
-initialization with separate canonical/agent URLs, explicit user permission
-entries, reserved identities and managed paths, hard-link aliases, bootstrap
-refresh after authentication-file relocation, and theme/URL configuration backups.
-
-The third review regression suite checks workspace separation from Jenkins data
-and protected files (including symlink targets), team CLI parent/build routing,
-Git ref syntax, revoked cache-reader tokens without repair during inspection,
-and maintenance ownership when a build arrives during setup preflight.
-
-Further review checks protect the agent host-key file from workspace cleanup,
-verify the live-test controller's actual home and installation identity before
-any mutations, and cover indexing during preflight and after folder disabling.
-Controller-side exclusion is also tested across a client HTTP timeout, with a
-second apply refused while the first continues, and lock release after failure.
-
-Process cleanup verification covers 24 disposable-process cases on macOS,
-including detached descendants, killed batch runners, Slurm payload wrappers,
-and cleanup-error propagation. A real sandboxed Pipeline was also completed and
-aborted without leaving its fixture children. Linux subreaping and remote MPI
-cleanup still require validation on their target hosts.
+Local automated tests cover setup and report behavior. Real GitHub publication,
+fork-PR visibility, Linux services, SSH-agent deployment, and CPU/GPU Slurm runs
+must be verified on their actual sites before changing required-check rules.

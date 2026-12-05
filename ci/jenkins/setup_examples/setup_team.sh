@@ -6,8 +6,10 @@ GKEYLL_CI_ROOT=/absolute/agent/path/gkeyll-ci
 TEAM_WORKSTATION_NODE_LABEL=gkeyll-agent
 TEAM_WORKSTATION_MKDEPS_SCRIPT=machines/mkdeps.linux.sh
 TEAM_WORKSTATION_CONFIGURE_SCRIPT=machines/configure.linux.cpu.sh
-GKEYLL_CI_SETUP_GITHUB_USER=your-github-username
-GKEYLL_CI_SETUP_GITHUB_TOKEN_FILE=/protected/controller/path/github.pat
+GKEYLL_CI_RUNNER_ID=your-unique-runner-name
+GKEYLL_CI_SETUP_GITHUB_APP_ID=123456
+GKEYLL_CI_SETUP_GITHUB_APP_OWNER=gkeyllorg
+GKEYLL_CI_SETUP_GITHUB_APP_PRIVATE_KEY_FILE="$HOME/.config/gkeyll/jenkins/github-app.pem"
 # Same workstation, separate OS account: loopback reaches the controller.
 GKEYLL_CI_SETUP_AGENT_HOST=127.0.0.1
 CI_JENKINS_LOCAL_URL=http://127.0.0.1:8082

@@ -23,10 +23,11 @@ HERE = Path(__file__).resolve().parent
 COMMON = {
   'JENKINS_HOME': '', 'JAVA_HOME': '', 'JENKINS_URL': '', 'JENKINS_PORT': '8080',
   'JENKINS_JOB': '', 'JENKINS_SESSION': '', 'JENKINS_CLI_AUTH_FILE': '', 'GKEYLL_CI_ROOT': '',
-  'GKEYLL_CI_CLUSTER': '', 'GKEYLL_CI_TRUSTED_REF': 'main',
+  'GKEYLL_CI_RUNNER_ID': '', 'GKEYLL_CI_CLUSTER': '', 'GKEYLL_CI_TRUSTED_REF': 'main',
   'CI_JENKINS_LOCAL_URL': '', 'CI_JENKINS_READ_AUTH_FILE': '',
 }
 SETUP = {
+  'GITHUB_APP_ID': '', 'GITHUB_APP_OWNER': 'gkeyllorg', 'GITHUB_APP_PRIVATE_KEY_FILE': '',
   'ADMIN_USER': 'ci-admin', 'ADMIN_PASSWORD_FILE': '', 'GITHUB_USER': '',
   'GITHUB_TOKEN_FILE': '', 'EXECUTORS': '1', 'WORK_DIR': '', 'TOOLCHAIN_PATH': '',
   'SERVICE_MANAGER': 'brew' if sys.platform == 'darwin' else 'systemd',
@@ -169,7 +170,7 @@ def load_config(path, mode, environ=None):
   base = Path.home() / '.config/gkeyll/jenkins'
   for key, default in [('JENKINS_CLI_AUTH_FILE', str(base / f'{mode}.auth')), ('CI_JENKINS_READ_AUTH_FILE', str(Path(values['GKEYLL_CI_ROOT']) / 'jenkins-read.auth'))]:
     values[key] = values[key] or default
-  for suffix, default in [('ADMIN_PASSWORD_FILE', base / f'{mode}.password'), ('GITHUB_TOKEN_FILE', base / f'{mode}.github-token'), ('WORK_DIR', Path(values['GKEYLL_CI_ROOT']).with_name(Path(values['GKEYLL_CI_ROOT']).name + '-workspace') if mode == 'team' else Path(values['GKEYLL_CI_ROOT']) / 'workspace'), ('TOOLCHAIN_PATH', env.get('PATH', ''))]:
+  for suffix, default in [('ADMIN_PASSWORD_FILE', base / f'{mode}.password'), ('WORK_DIR', Path(values['GKEYLL_CI_ROOT']).with_name(Path(values['GKEYLL_CI_ROOT']).name + '-workspace') if mode == 'team' else Path(values['GKEYLL_CI_ROOT']) / 'workspace'), ('TOOLCHAIN_PATH', env.get('PATH', ''))]:
     key = 'GKEYLL_CI_SETUP_' + suffix
     values[key] = values[key] or str(default)
   for suffix in ('EXECUTORS', 'SCAN_MINUTES', 'AGENT_PORT'):
@@ -178,7 +179,10 @@ def load_config(path, mode, environ=None):
   require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/-]*', values['GKEYLL_CI_TRUSTED_REF']) and '..' not in values['GKEYLL_CI_TRUSTED_REF'], 'invalid trusted revision')
   if not re.fullmatch(r'[0-9a-fA-F]{40}', values['GKEYLL_CI_TRUSTED_REF']):
     require(subprocess.run(['git', 'check-ref-format', 'refs/heads/' + values['GKEYLL_CI_TRUSTED_REF']], capture_output=True).returncode == 0, 'invalid trusted revision')
-  require(values['GKEYLL_CI_SETUP_GITHUB_USER'], 'GitHub username is required')
+  require(re.fullmatch(r'[1-9][0-9]*', values['GKEYLL_CI_SETUP_GITHUB_APP_ID']), 'GitHub App ID is required and must be positive')
+  require(values['GKEYLL_CI_SETUP_GITHUB_APP_OWNER'] == 'gkeyllorg', 'GitHub App installation owner must be gkeyllorg')
+  require(values['GKEYLL_CI_SETUP_GITHUB_APP_PRIVATE_KEY_FILE'], 'GitHub App private-key file is required')
+  require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', values['GKEYLL_CI_RUNNER_ID']), 'GKEYLL_CI_RUNNER_ID must be a stable 1–64 character identifier')
   if mode == 'team':
     for suffix in ('AGENT_HOST', 'AGENT_USER', 'AGENT_KEY_FILE', 'AGENT_HOST_KEY_FILE', 'AGENT_JAVA'):
       require(values['GKEYLL_CI_SETUP_' + suffix], f'{suffix} is required')
@@ -194,7 +198,7 @@ def load_config(path, mode, environ=None):
 def validate_file_roles(config):
   v = config['values']
   outputs = [Path(v[name]).resolve() for name in ('JENKINS_CLI_AUTH_FILE', 'CI_JENKINS_READ_AUTH_FILE')]
-  inputs = [Path(config['config']).resolve()] + [Path(v['GKEYLL_CI_SETUP_' + name]).resolve() for name in ('ADMIN_PASSWORD_FILE', 'GITHUB_TOKEN_FILE', 'AGENT_KEY_FILE', 'AGENT_PASSPHRASE_FILE', 'AGENT_HOST_KEY_FILE') if v['GKEYLL_CI_SETUP_' + name]]
+  inputs = [Path(config['config']).resolve()] + [Path(v['GKEYLL_CI_SETUP_' + name]).resolve() for name in ('ADMIN_PASSWORD_FILE', 'GITHUB_APP_PRIVATE_KEY_FILE', 'AGENT_KEY_FILE', 'AGENT_PASSPHRASE_FILE', 'AGENT_HOST_KEY_FILE') if v['GKEYLL_CI_SETUP_' + name]]
   def folded(path):
     return unicodedata.normalize('NFC', str(path)).casefold()
   def same(a, b):
@@ -233,7 +237,7 @@ def validate_workspace(config):
   protected_paths = [home / name for name in ('gkeyll-ci', 'init.groovy.d', 'jobs', 'nodes', 'plugins', 'secrets', 'users', 'war')]
   protected_paths.extend([home / 'config.xml', home / 'credentials.xml', canonical(selection(config['mode'])), canonical(config['config'])])
   protected_paths.extend(canonical(v[name]) for name in ('JENKINS_CLI_AUTH_FILE', 'CI_JENKINS_READ_AUTH_FILE'))
-  protected_paths.extend(canonical(v['GKEYLL_CI_SETUP_' + name]) for name in ('ADMIN_PASSWORD_FILE', 'GITHUB_TOKEN_FILE', 'AGENT_KEY_FILE', 'AGENT_PASSPHRASE_FILE', 'AGENT_HOST_KEY_FILE') if v['GKEYLL_CI_SETUP_' + name])
+  protected_paths.extend(canonical(v['GKEYLL_CI_SETUP_' + name]) for name in ('ADMIN_PASSWORD_FILE', 'GITHUB_APP_PRIVATE_KEY_FILE', 'AGENT_KEY_FILE', 'AGENT_PASSPHRASE_FILE', 'AGENT_HOST_KEY_FILE') if v['GKEYLL_CI_SETUP_' + name])
   if Path(v['JENKINS_HOME']).exists():
     protected_paths.extend(canonical(path) for path in Path(v['JENKINS_HOME']).glob('*.xml'))
   require(not any(workspace.is_relative_to(path) or path.is_relative_to(workspace) for path in protected_paths)
@@ -282,11 +286,11 @@ def validate_inputs(config):
       path = HERE.parent.parent / path
       require(path.is_file(), f'missing {name}: {path}')
       require(subprocess.run(['bash', '-n', str(path)], capture_output=True).returncode == 0, f'invalid shell syntax: {name}')
-  for suffix in ('ADMIN_PASSWORD_FILE', 'GITHUB_TOKEN_FILE', 'AGENT_KEY_FILE', 'AGENT_PASSPHRASE_FILE', 'AGENT_HOST_KEY_FILE'):
+  for suffix in ('ADMIN_PASSWORD_FILE', 'GITHUB_APP_PRIVATE_KEY_FILE', 'AGENT_KEY_FILE', 'AGENT_PASSPHRASE_FILE', 'AGENT_HOST_KEY_FILE'):
     value = v['GKEYLL_CI_SETUP_' + suffix]
     if value:
       require(Path(value).is_absolute(), f'{suffix} must be absolute')
-      protected(value, missing=suffix in ('ADMIN_PASSWORD_FILE', 'GITHUB_TOKEN_FILE'))
+      protected(value, missing=suffix == 'ADMIN_PASSWORD_FILE')
   require(v['GKEYLL_CI_SETUP_SERVICE_MANAGER'] in ('brew', 'systemd'), 'service manager must be brew or systemd')
 
 
@@ -393,7 +397,7 @@ def main():
   if args.dry_run:
     public = {k: value for k, value in v.items() if k in (
       'JENKINS_HOME', 'JENKINS_URL', 'JENKINS_PORT', 'JENKINS_JOB',
-      'GKEYLL_CI_ROOT', 'GKEYLL_CI_CLUSTER', 'CI_JENKINS_LOCAL_URL',
+      'GKEYLL_CI_ROOT', 'GKEYLL_CI_CLUSTER', 'GKEYLL_CI_RUNNER_ID', 'CI_JENKINS_LOCAL_URL',
       'GKEYLL_CI_SETUP_ADMIN_USER', 'GKEYLL_CI_SETUP_EXECUTORS',
       'GKEYLL_CI_SETUP_WORK_DIR', 'GKEYLL_CI_SETUP_NODE_NAME',
       'GKEYLL_CI_SETUP_AGENT_HOST', 'GKEYLL_CI_SETUP_AGENT_USER',
@@ -412,7 +416,7 @@ def main():
     print(json.dumps(result, indent=2))
     return 0 if result['ready'] else 1
   if state['phase'] not in ('new', 'preparing'):
-    require(Path(v['GKEYLL_CI_SETUP_GITHUB_TOKEN_FILE']).is_file(), 'GitHub token input is missing; restore the protected file')
+    protected(v['GKEYLL_CI_SETUP_GITHUB_APP_PRIVATE_KEY_FILE'])
   if state['phase'] == 'new':
     # Publish ownership and progress together; never leave an unmarked partial home.
     home.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -429,7 +433,7 @@ def main():
     state = json.loads(protected(marker).read_text())
     require(state['identity'] == identity, 'installation identity changed')
     if state['phase'] == 'preparing':
-      for key, prompt in [('ADMIN_PASSWORD_FILE', 'Initial Jenkins administrator password: '), ('GITHUB_TOKEN_FILE', 'GitHub PAT: ')]:
+      for key, prompt in [('ADMIN_PASSWORD_FILE', 'Initial Jenkins administrator password: ')]:
         file = protected(v['GKEYLL_CI_SETUP_' + key], missing=True)
         if not file.exists():
           require(sys.stdin.isatty(), f'provide protected {key} for noninteractive setup')

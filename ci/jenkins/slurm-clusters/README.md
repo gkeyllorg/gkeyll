@@ -51,7 +51,7 @@ counts and machine paths. Only set the values your profile needs to change.
 | `SLURM_CI_DISPLAY_NAME` | Profile ID | Descriptive name recorded in configuration. |
 | `SLURM_CI_JOB_NAME` | `gkeyll-ci-PROFILE` | Jenkins job the CLI addresses; create the job with this name. |
 | `SLURM_CI_CACHE_NAMESPACE` | Profile ID | Cache directory name; distinct toolchains need distinct namespaces. |
-| `SLURM_CI_STATUS_CONTEXT` | `continuous-integration/jenkins/PROFILE` | GitHub commit-status context. |
+| `SLURM_CI_STATUS_CONTEXT` | `continuous-integration/jenkins/PROFILE` | Internal report context; Check names use `GKEYLL_CI_RUNNER_ID` from installation configuration. |
 | `SLURM_CI_ROOT` | Empty | Shared CI root; required to run CI. |
 | `SLURM_CI_JAVA_HOME` | Empty | Java installation directory; required to start the controller. |
 | `SLURM_CI_PORT` | `8080` | Controller HTTP port, 1–65535. |
