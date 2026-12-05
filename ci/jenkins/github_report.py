@@ -7,6 +7,7 @@ short-lived App installation token, bound separately for each API operation.
 
 import argparse
 import datetime
+import email.utils
 import json
 import os
 import re
@@ -319,6 +320,7 @@ def build_report(args):
     finished = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     meta.append("**Run:** {} build #{} on {}, finished {}".format(
         code(args.platform), build_number, code(node), finished))
+    meta.append("**Reporting:** " + ("GitHub Checks enabled" if args.github_reporting else "local artifacts only"))
     if preflight:
         behind = first(preflight, "behind_by", "?")
         override = first(preflight, "override", "false")
@@ -381,31 +383,86 @@ def build_report(args):
 
 # ---- publish ---------------------------------------------------------------
 
-def api(method, url, token, payload=None):
+def api(method, url, token=None, payload=None):
   data = json.dumps(payload).encode() if payload is not None else None
-  request = urllib.request.Request(url, data=data, method=method, headers={
+  headers = {
     "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
-    "Authorization": "Bearer " + token, "Content-Type": "application/json",
-    "User-Agent": "gkeyll-ci-report"})
+    "Content-Type": "application/json", "User-Agent": "gkeyll-ci-report"}
+  if token:
+    headers["Authorization"] = "Bearer " + token
+  request = urllib.request.Request(url, data=data, method=method, headers=headers)
   # POST creation is recovered by external_id on the next publication attempt.
   attempts = 1 if method == "POST" else 3
+  waited = 0
   for attempt in range(attempts):
     try:
       with urllib.request.urlopen(request, timeout=45) as response:
         body = response.read().decode("utf-8", "replace")
-        return (json.loads(body) if body else None), response.headers.get("Link", "")
+        try:
+          return (json.loads(body) if body else None), response.headers.get("Link", "")
+        except ValueError:
+          raise RuntimeError("GitHub API returned invalid JSON") from None
     except urllib.error.HTTPError as err:
-      retry = err.code in (429, 500, 502, 503, 504) or (err.code == 403 and err.headers.get("Retry-After"))
-      delay = err.headers.get("Retry-After", "2")
+      primary_exhausted = err.headers.get("X-RateLimit-Remaining") == "0"
+      limited = err.code == 429 or (err.code == 403 and (
+        err.headers.get("Retry-After") or primary_exhausted))
+      retry = limited or err.code in (500, 502, 503, 504)
+      delay = 2
+      retry_after = err.headers.get("Retry-After")
+      reset = err.headers.get("X-RateLimit-Reset")
+      deadline = "at least 60 seconds"
+      try:
+        if retry_after:
+          delay = int(retry_after) if retry_after.isdigit() else max(0, email.utils.parsedate_to_datetime(retry_after).timestamp() - time.time())
+          deadline = "Retry-After " + retry_after
+        # The hourly reset is irrelevant to a secondary limit while primary
+        # quota remains. If both limits apply, honor the later deadline.
+        if limited and primary_exhausted and reset and reset.isdigit():
+          reset_delay = max(2, int(reset) - time.time() + 1)
+          if not retry_after or reset_delay > delay:
+            delay = reset_delay
+            deadline = "reset epoch " + reset
+        elif limited and not retry_after:
+          delay = 60  # GitHub's fallback exceeds our bounded retry budget.
+      except (ValueError, TypeError, OverflowError):
+        delay = 60  # Do not ignore an unrecognised retry deadline.
+        deadline = "a valid retry deadline (unrecognised Retry-After header)"
       err.close()
-      if retry and attempt + 1 < attempts and delay.isdigit() and int(delay) <= 30:
-        time.sleep(int(delay))
+      if retry and attempt + 1 < attempts and waited + delay <= 30:
+        time.sleep(delay)
+        waited += delay
         continue
+      if limited:
+        raise RuntimeError("GitHub API rate limit reached; retry after {}. CI requires this lookup; anonymous requests share the host's public-IP limit.".format(deadline)) from None
       raise RuntimeError("GitHub API {} failed: HTTP {} (check App installation, permissions, and rate limits)".format(method, err.code)) from None
     except (urllib.error.URLError, TimeoutError, socket.timeout):
       if attempt + 1 == attempts:
-        raise RuntimeError("GitHub API {} unavailable; report remains archived locally".format(method)) from None
+        raise RuntimeError("GitHub API {} unavailable".format(method)) from None
       time.sleep(2)
+
+
+def repository_read(args):
+  # Authentication is explicit: local runs must ignore ambient GITHUB_TOKEN.
+  token = os.environ.get("GITHUB_TOKEN") if args.authenticated else None
+  if args.authenticated and not token:
+    raise RuntimeError("GITHUB_TOKEN is not set")
+  root = "{}/repos/{}".format(API, DEFAULT_REPO)
+  if args.command == "pr-base":
+    if not re.fullmatch(r"[1-9][0-9]*", args.pr):
+      raise RuntimeError("--pr must be a positive integer")
+    result, _ = api("GET", root + "/pulls/" + args.pr, token)
+    base = result.get("base") if isinstance(result, dict) else None
+    value = base.get("ref") if isinstance(base, dict) else None
+    if not isinstance(value, str) or not value or any(c.isspace() or ord(c) < 32 for c in value):
+      raise RuntimeError("GitHub PR response has no valid base branch")
+  else:
+    if not all(re.fullmatch(r"[0-9a-fA-F]{40}", sha) for sha in (args.baseline, args.candidate)):
+      raise RuntimeError("--baseline and --candidate must be full 40-character SHAs")
+    result, _ = api("GET", root + "/compare/" + args.baseline + "..." + args.candidate, token)
+    value = result.get("behind_by") if isinstance(result, dict) else None
+    if type(value) is not int or value < 0:
+      raise RuntimeError("GitHub comparison response has no valid behind_by count")
+  print(value)
 
 
 def next_link(link_header):
@@ -515,7 +572,18 @@ def main(argv):
   build.add_argument("--result", required=True, choices=sorted(STATE_LABEL))
   build.add_argument("--pr", default="", help="pull-request number, if the run tests a PR")
   build.add_argument("--output", default="ci-report.md")
+  build.add_argument("--github-reporting", action="store_true", help="record that GitHub publication is enabled")
   build.set_defaults(func=build_report)
+
+  for command in ("pr-base", "behind-count"):
+    read = sub.add_parser(command, help="read required public repository metadata")
+    read.add_argument("--authenticated", action="store_true", help="use the explicitly bound App token")
+    if command == "pr-base":
+      read.add_argument("--pr", required=True)
+    else:
+      read.add_argument("--baseline", required=True)
+      read.add_argument("--candidate", required=True)
+    read.set_defaults(func=repository_read)
 
   for command in ("start", "publish"):
     publish = sub.add_parser(command, help="create or complete this build's Check run")

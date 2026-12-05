@@ -1,21 +1,20 @@
 # Jenkins CI on Slurm clusters
 
-Each installation publishes `Gkeyll / slurm / RUNNER` Checks through its
-operator's GitHub App. Give each profile/installation a unique runner ID, such
-as `alice-stellar-cpu`. Several profiles and machines may share one App and
-report simultaneously. App registration, administrator approval, key rotation,
-and in-place managed updates are covered in the [shared setup guide](README.setup.md).
+Slurm CI runs Gkeyll unit and regression tests in cluster allocations. Select a
+CPU or GPU profile for your site, install a private Jenkins controller on a
+permitted host, then use `gkeyll-ci.sh slurm COMMAND` to submit and inspect runs.
 
-Use `gkeyll-ci.sh slurm COMMAND` for any CPU or GPU cluster. Select the cluster
-with `GKEYLL_CI_CLUSTER`; for example, `perlmutter_gpu` selects
-`slurm-clusters/slurm_ci_profile_perlmutter_gpu.sh`.
+Reports are available locally without a GitHub App. You can later
+[enable GitHub Checks](README.setup.md#enable-github-reporting-later) with a shared
+or individual App key. Each installation needs a unique runner ID, such as
+`alice-stellar-cpu`. Local reporting still requires network access.
 
 A profile contains Bash settings for resources, paths and build commands. Each
 cluster keeps its own submitted Slurm scripts for module loading, environment
 preparation and test launching. The shared Jenkins Pipeline handles builds,
 submission, comparison with a baseline, cancellation and reports.
 
-- First setup: [choose a profile](#choose-a-profile), [install the controller](#install-the-controller), then [run CLI setup](README.setup.md#slurm-installation).
+- First setup: [choose a profile](#choose-a-profile), then [install and configure Jenkins](#install-the-controller).
 - Daily use: [run and inspect builds](#operating-the-cluster-ci).
 - Configuration: [change settings](#changing-settings), including walltime, or consult the [complete profile reference](slurm-clusters/README.md#shell-profile-reference).
 - New sites: [add a cluster](#add-a-cluster) and follow the [site script contract](#site-script-contract).
@@ -45,17 +44,22 @@ All profiles use one node. Their default walltimes are 30 minutes for unit
 jobs and 4 hours for each serial or parallel regression job. For another site,
 [create a profile](#add-a-cluster) before continuing.
 
+The examples below are settings to copy into your protected `setup_slurm.sh`
+configuration; they are not additional setup commands. Replace placeholder
+paths, QoS values, and accounts with those approved for your site. `GKEYLL_CI_CLUSTER`
+selects `slurm-clusters/slurm_ci_profile_PROFILE.sh`.
+
 ### Stellar CPU example
 
-In your authenticated Stellar login session, set:
+For Stellar CPU:
 
 ```sh
-export GKEYLL_CI_CLUSTER=stellar_cpu
-export GKEYLL_CI_ROOT=/scratch/gpfs/$USER/gkeyll_ci
-export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-21.0.13.0.9-1.1.el8.x86_64
-export SLURM_CI_QOS='your-qos'
+GKEYLL_CI_CLUSTER=stellar_cpu
+GKEYLL_CI_ROOT=/scratch/gpfs/$USER/gkeyll_ci
+JAVA_HOME=/usr/lib/jvm/java-21-openjdk-21.0.13.0.9-1.1.el8.x86_64
+SLURM_CI_QOS='your-qos'
 # Set this only if your allocation requires an account:
-export SLURM_CI_ACCOUNT='your-account'
+SLURM_CI_ACCOUNT='your-account'
 ```
 
 The root and Java path above are also the profile defaults. Override Java if
@@ -63,40 +67,41 @@ the installed path changes. Choose a QoS/account permitted for your allocation.
 
 ### Perlmutter GPU example
 
-In your authenticated Perlmutter login session, set:
+For Perlmutter GPU:
 
 ```sh
-export GKEYLL_CI_CLUSTER=perlmutter_gpu
-export GKEYLL_CI_ROOT=/pscratch/sd/${USER:0:1}/$USER/gkeyll_ci
-export JAVA_HOME=/absolute/path/to/your/java21
-export SLURM_CI_ACCOUNT='your-project'
+GKEYLL_CI_CLUSTER=perlmutter_gpu
+GKEYLL_CI_ROOT=/pscratch/sd/${USER:0:1}/$USER/gkeyll_ci
+JAVA_HOME=/absolute/path/to/your/java21
+SLURM_CI_ACCOUNT='your-project'
 ```
 
 Perlmutter has no profile default for the root or Java path; supply both.
 If you use an OpenJDK installation managed by the site's Spack module, load it
-before setting `JAVA_HOME`, for example:
+in your login shell and obtain its path:
 
 ```sh
 module load spack
 spack load openjdk@21
-export JAVA_HOME="$(spack location --install-dir openjdk@21)"
+spack location --install-dir openjdk@21
 ```
+
+Copy the resulting absolute path into `JAVA_HOME` in the setup configuration.
 
 The profile requests `shared` QoS and the `gpu` constraint. Account, resource
 and walltime requests must fit your site's scheduler policy.
 
 ### StellarAI GPU example
 
-On a permitted StellarAI host with the GPU build toolchain, set:
+For a permitted StellarAI host with the GPU build toolchain:
 
 ```sh
-export GKEYLL_CI_CLUSTER=stellarai_gpu
-export GKEYLL_CI_ROOT=/scratch/gpfs/$USER/gkeyll_ci_stellarai_gpu
-export JAVA_HOME=/absolute/path/to/your/java21
-export SLURM_CI_QOS='your-gpu-qos'
+GKEYLL_CI_CLUSTER=stellarai_gpu
+GKEYLL_CI_ROOT=/scratch/gpfs/$USER/gkeyll_ci_stellarai_gpu
+JAVA_HOME=/absolute/path/to/your/java21
+SLURM_CI_QOS='your-gpu-qos'
 # Set this only if your allocation requires an account:
-export SLURM_CI_ACCOUNT='your-account'
-./ci/jenkins/gkeyll-ci.sh slurm validate
+SLURM_CI_ACCOUNT='your-account'
 ```
 
 Supply the shared root and Java path; this profile has no defaults for them.
@@ -114,35 +119,54 @@ Parallel regressions use `mpirun`, four ranks and four GPUs on one node; keep
 this allocation on one node because these UCX transports do not span nodes.
 Serial regressions run one at a time on one GPU (`SLURM_CI_SERIAL_JOBS=1`).
 
-Follow the common controller and trusted-job setup below, using job name
-`gkeyll-ci-stellarai_gpu` and node label `stellarai_gpu`. The trusted CI revision
-must contain this profile and its payloads, and both candidate and baseline
-must contain the StellarAI machine files. A local profile alone does not make
-it available to an existing Jenkins job pinned to another revision.
+The reviewed CI revision must contain the profile and submitted scripts, and
+both candidate and baseline must contain the StellarAI machine files. Local
+profile edits alone do not update an existing Jenkins installation.
 
 ## Install the controller
 
-Follow the [terminal setup guide](README.setup.md#slurm-installation) using a fresh
-shared root and Jenkins home. Setup uses the existing tmux launcher and creates
-the trusted job, credentials, environment, parameters, and theme. No Jenkins
-browser configuration or initialization build is required.
+Follow the [shared prerequisites](README.setup.md#prerequisites-and-platform-differences),
+[configuration preparation](README.setup.md#prepare-the-local-configuration),
+and [Slurm installation steps](README.setup.md#slurm-installation). That sequence
+covers the fresh shared root, Jenkins WAR location, setup/restart cycle, and
+first build. The helper starts the controller through tmux and configures the
+job, credentials, environment, parameters, and theme. No Jenkins browser
+configuration or initialization build is required.
+
+For an installation already created by the helper, use
+[the managed update procedure](README.setup.md#update-a-managed-installation).
 
 ## Operating the cluster CI
 
-Run from the repository root on the cluster with your installation environment
-restored. `GKEYLL_CI_CLUSTER` is required; no hostname detection is performed.
+Run from the repository root on the controller host, as the account that ran
+setup. After successful setup, the wrapper restores the saved profile and
+connection settings. It does not infer a profile from the hostname.
+
+To test a PR against its target branch:
 
 ```sh
 ./ci/jenkins/gkeyll-ci.sh slurm run --pr 1234 --follow
-./ci/jenkins/gkeyll-ci.sh slurm run --candidate-ref feature --baseline-ref main
+```
+
+Alternatively, select both revisions:
+
+```sh
+./ci/jenkins/gkeyll-ci.sh slurm run \
+  --candidate-ref feature --baseline-ref main --follow
+```
+
+Replace example refs and numbers with your own. After the run starts, use its
+build number to inspect results:
+
+```sh
 ./ci/jenkins/gkeyll-ci.sh slurm active
 ./ci/jenkins/gkeyll-ci.sh slurm recent --limit 5
-./ci/jenkins/gkeyll-ci.sh slurm status --queue 42
-./ci/jenkins/gkeyll-ci.sh slurm follow --queue 42
 ./ci/jenkins/gkeyll-ci.sh slurm info --build 42
 ./ci/jenkins/gkeyll-ci.sh slurm artifact --build 42 --fetch
-./ci/jenkins/gkeyll-ci.sh slurm abort --build 42
 ```
+
+Open `gkeyll-ci-build-42/ci-report.md`. Use `slurm follow --build 42` to reconnect
+to a running console, or `slurm status --queue ID` while a run is still queued.
 
 `run` returns a queue ID; `--follow` streams the console. Ctrl-C stops following
 without aborting the build. Cancel with `abort --queue ID` or `abort --build
@@ -158,9 +182,9 @@ file described in [Numerical regression differences](README.md#numerical-regress
 
 Edit `ci/jenkins/slurm-clusters/slurm_ci_profile_PROFILE.sh` to change defaults
 for that profile; see the [available options and defaults](slurm-clusters/README.md#shell-profile-reference).
-Commit the change to the trusted CI revision Jenkins loads
-(normally `main`). An uncommitted
-local edit, or an edit only in the candidate PR, does not change Jenkins's profile.
+Commit the change to the reviewed CI revision Jenkins loads (normally `main`).
+An uncommitted local edit, or an edit only in the candidate PR, does not change
+Jenkins's profile.
 
 For installation-specific overrides, edit the protected local Bash configuration
 and rerun `slurm setup --dry-run`, `slurm setup`, and `slurm setup --check`.
@@ -289,8 +313,9 @@ resolved `ci-slurm-profile.json` and keeps trusted files under
 
 Cache cleanup queries Jenkins and Slurm before deleting old data. Unknown
 activity preserves files. Workspaces remain available for later cleanup; do not
-manually remove a tree used by a running job. Jenkins artifacts and the GitHub
-report contain the final outcome. Retained candidate diagnostics are captured
+manually remove a tree used by a running job. Jenkins artifacts contain the final
+outcome, also published to GitHub when App reporting is enabled. Retained
+candidate diagnostics are captured
 before cache finalization; the final report follows cleanup so it includes failures.
 
 ### Cancellation and process cleanup

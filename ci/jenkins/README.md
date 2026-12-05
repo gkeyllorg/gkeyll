@@ -1,53 +1,113 @@
 # Gkeyll Jenkins CI
 
-Gkeyll has independent Jenkins setups for machines that provide persistent or
-specialized CI capacity. Each setup owns its Jenkins job, node configuration
-and credentials. Slurm sites share one client and Pipeline, configured through
-editable shell profiles and separate site Slurm scripts.
+Use Jenkins CI to build and test a candidate revision against a baseline. The
+candidate is the PR, branch, or commit you want to test; the baseline is the
+revision whose regression results it is compared with. For a PR, CI selects its
+target branch as the baseline. For a branch or commit, you supply both references.
 
-- [Shared terminal setup](README.setup.md): fresh personal, Slurm, and team installations.
-- [Personal computer CI](README.personal.md): manually run a selected GitHub
-  pull request or candidate/baseline branch or commit on a local computer.
-- [Slurm cluster CI](README.slurm_cluster.md): common setup for CPU or GPU
-  profiles, including [Stellar](README.slurm_cluster.md#stellar-cpu-example),
-  [Perlmutter](README.slurm_cluster.md#perlmutter-gpu-example), and
-  [StellarAI](README.slurm_cluster.md#stellarai-gpu-example), with instructions
-  for adding sites.
-- [Team workstation CI](README.team_workstation.md): periodically discover
-  pull requests into `main` from every author, with optional selected runs.
+Each installation runs independently and retains its reports in Jenkins. You can
+set up and use CI without a GitHub App. Adding App credentials later also
+publishes the reports as GitHub Checks, without reinstalling Jenkins. Local
+reporting still requires internet access for source, dependencies, and repository
+information.
 
-Each operator owns a GitHub App approved for `gkeyllorg/gkeyll`. Multiple
-personal, Slurm, or team installations can share that App and run concurrently;
-each installation uses a unique runner ID and publishes its own named Check.
-Follow the [shared setup guide](README.setup.md) for GitHub approval and
-terminal-driven Jenkins configuration. Public source checkouts remain anonymous.
+## Choose an installation
 
-## Results in GitHub
+| Platform | Use it for | Setup and operation |
+| --- | --- | --- |
+| Personal | Manually test selected PRs or revisions on your computer. | [Personal guide](README.personal.md) |
+| Slurm | Run CPU or GPU tests through a cluster scheduler. | [Slurm guide](README.slurm_cluster.md) |
+| Team | Automatically discover and test PRs targeting `main` on a shared workstation. | [Team guide](README.team_workstation.md) |
 
-Open the commit or PR's Checks to read each machine's report. Check names are
-`Gkeyll / personal / RUNNER`, `Gkeyll / slurm / RUNNER`, or
-`Gkeyll / team / RUNNER`. Every Jenkins build has a separate Check run; reruns
-and simultaneous machines do not overwrite one another's reports. Build identity
-also includes the managed installation UUID, so reinstalling Jenkins does not
-reuse the previous installation's Checks.
+Start with the [shared setup guide](README.setup.md). It covers prerequisites,
+macOS/Linux differences, and step-by-step installation for all three platforms.
+A *controller* is the Jenkins service that manages jobs; an *agent* is where
+build commands execute. Personal and Slurm setups use the controller host as
+the Jenkins agent; Slurm test jobs execute on allocated compute nodes. Team
+setups use a separate SSH agent account.
 
-The report includes candidate/baseline SHAs, failures, regression results,
-acknowledged differences, and timings. Jenkins also archives `ci-report.md` and
-`ci-check-run.json`. The report is readable in GitHub even when the controller
-is private. Publication failures produce a warning and preserve local artifacts
-and the numerical result. Abrupt controller termination can leave a Check open.
+## Unified local command
 
-CI no longer creates or updates report comments or legacy commit statuses.
-Historical comments remain. Repository administrators select required Check
-names and Apps after verifying them; personal runners are optional by default.
+Run commands from the root of your Gkeyll checkout. The wrapper selects the
+appropriate client and reuses the configuration saved by successful setup.
+Use `personal`, `slurm`, or `team` as the platform:
 
-App private keys remain in Jenkins credentials. Only trusted API/reporting code
-receives short-lived tokens; candidate compilation and tests do not. App keys
-are not restricted to the machine name used in a Check.
-The regression-result checker also comes from the reviewed trusted CI commit,
-recorded in `ci-trusted-checker-commit.txt`. CI runs it with the baseline
-executable from the baseline source directory, using `-S` because this Lua
-check does not require MPI.
+```sh
+./ci/jenkins/gkeyll-ci.sh --help
+./ci/jenkins/gkeyll-ci.sh personal run --pr 1234 --follow
+```
+
+Replace example PR and build numbers with your own. `run` first prints a queue
+ID; `--follow` waits for a build number and streams its console output. Ctrl-C
+stops following without cancelling the build. See each platform's guide for
+candidate/baseline comparisons, Slurm profile selection, and team PR jobs.
+
+### CI client
+
+Once you know the build number, inspect its result and download its artifacts:
+
+```sh
+./ci/jenkins/gkeyll-ci.sh personal info --build 42
+./ci/jenkins/gkeyll-ci.sh personal artifact --build 42 --fetch
+```
+
+To cancel work, use `abort --queue ID` for queued work or `abort --build NUMBER`
+for a running build. Run `./ci/jenkins/gkeyll-ci.sh PLATFORM COMMAND --help` for
+command-specific options. Shell environment overrides apply to the local client;
+edit the protected setup configuration and rerun setup to change Jenkins's
+persistent settings.
+
+### Build details and artifacts
+
+`info --build NUMBER` shows retained build metadata, the failure summary when
+present, queryable regression failures, and the artifact list. `artifact --build
+NUMBER` lists artifacts; adding `--fetch` downloads them into a new
+`gkeyll-ci-build-NUMBER` directory. Open `ci-report.md` there for the report.
+Use `--only PATH[,PATH...]` to fetch selected artifacts, or `--output-dir DIR`
+to choose a new destination. Downloads retain the Jenkins-relative directory
+hierarchy. You can also inspect the same reports through the Jenkins browser.
+
+## Results in Jenkins and GitHub
+
+The archived `ci-report.md` includes candidate/baseline SHAs, failures, regression
+results, acknowledged differences, and timings. The console and report identify
+whether GitHub publication is enabled.
+
+If the setup configuration supplies an App ID and private-key path, CI also
+publishes a Check named `Gkeyll / personal / RUNNER`, `Gkeyll / slurm / RUNNER`,
+or `Gkeyll / team / RUNNER`. Open the commit or PR's Checks to read it. Each
+build has its own Check; concurrent machines and reruns do not overwrite one
+another. Reinstalling Jenkins does not reuse the previous installation's Checks.
+These runs also
+archive `ci-check-run.json`.
+
+The recommended group arrangement is a shared organization-owned App with one
+key per user, reusable on several machines. Individual Apps also work. Give
+each installation a unique runner ID. Without App settings, publication and
+credential binding are skipped, even if Jenkins retains an older credential.
+Local runs cannot satisfy required GitHub Checks.
+
+Publication failures warn and preserve local artifacts and the numerical result.
+Required PR/ancestry reads can still fail on network errors or rate limits;
+CI does not bypass them. Abrupt controller termination may prevent finalization.
+CI no longer creates report comments or legacy commit statuses. Historical
+comments remain. Administrators choose required Checks and Apps after verifying
+them; personal runners are optional by default.
+
+App keys stay in controller credentials. Only trusted API/reporting commands
+receive short-lived tokens; candidate compilation and tests do not. Keys for
+the same App have the same authority, regardless of runner names. See the
+[App administration guide](README.setup.md#administer-the-optional-app) for
+key distribution and official team Checks.
+
+## Candidate freshness
+
+Before building, CI resolves both references to commit SHAs and requires the
+candidate to contain the baseline commit. A behind candidate fails immediately,
+before dependency builds or Slurm submission. Update the candidate with its
+baseline before rerunning. For an intentional historical comparison, pass
+`--allow-behind-candidate` (or enable `ALLOW_BEHIND_CANDIDATE` in Jenkins); the
+CI report records that override.
 
 ## Numerical regression differences
 
@@ -68,49 +128,53 @@ comparison: they have no baseline yet. Every file present in the baseline must
 still be produced and match within tolerance. Missing baseline files, changed
 values, crashes, and timeouts retain their existing failure handling.
 
-## Unified local command
+The regression-result checker comes from the reviewed trusted CI commit,
+recorded in `ci-trusted-checker-commit.txt`. CI runs it with the baseline
+executable from the baseline source directory, using `-S` because this Lua
+check does not require MPI.
 
-### Process cleanup
+## Persistent regression data
 
-Personal and team builds and regressions run under the trusted
-`process_guard.py` supervisor. Slurm agent builds and batch payloads use the same
-helper; allocation cancellation remains the authority for remote Slurm tasks.
-Python 3 must be available on batch nodes before a site payload loads modules.
+Every Jenkins controller requires a writable, agent-visible `GKEYLL_CI_ROOT`.
+A complete baseline lives at
+`$GKEYLL_CI_ROOT/baseline-cache/<platform>/<baseline-sha>/` and is reused
+until the resolved baseline SHA changes. Slurm profiles also require a matching
+configuration fingerprint, including the trusted CI revision; a mismatch triggers
+a rebuild once existing users finish. A failed or incomplete baseline build
+is removed after diagnostics are collected. A later candidate failure leaves
+a valid baseline intact. The latest candidate attempt, including its source,
+build, and results, stays at
+`$GKEYLL_CI_ROOT/candidate-cache/<platform>/<build-tag>/<candidate-sha>/`
+until the next run starts. Every run rebuilds the candidate, including when
+its SHA is unchanged. Within each build tree, `gkeyll/` is the source checkout
+and `gkylsoft/` contains the install and regression results.
 
-The supervisor cleans descendants after success, failure, timeout, interruption,
-or loss of its parent. CI callers capture the expected parent before Python
-starts; orphaned startup or a changed parent is rejected before launching work.
-It sends TERM, escalates to KILL, and waits for children.
-Linux uses a child subreaper for orphaned descendants. macOS uses a unique
-inherited process cookie to find descendants that changed groups or sessions;
-environment snapshots remain in memory. Nested supervisors retain ancestor
-ownership so outer cleanup can recover their descendants too. Cleanup never
-selects processes by executable name or all processes belonging to a user.
+At startup, `cache_manager.py` removes inactive prior candidates and, on
+Slurm profiles, inactive build-tag workspaces. It preserves trees used
+by a running Jenkins build or surviving Slurm job. Concurrent runs can
+temporarily leave multiple candidate and baseline trees. When their cleanup
+stages finish, the candidate from the most recently started run remains,
+regardless of which run finished last. A newly started run removes that
+completed candidate; at most one completed candidate and one valid baseline
+remain after all runs finish. The cleanup uses a
+filesystem lock and queries Jenkins and Slurm before deleting an old tree.
+If either required query fails, CI stops cleanup and preserves the files.
+`cache-runs/` stores small ownership records and `cache-control/` contains
+reviewed cache scripts for each run. Jenkins still archives summaries and
+small diagnostics and retains its configured build history separately.
 
-`runregression` uses the supplied `GKYL_PROCESS_GUARD` for each compile/test and
-its worker coordinator. Surrounding CI supervision also covers older baseline
-executables. Cleanup failure returns a nonzero status rather than reporting a
-successful command. Supervisor infrastructure/cleanup errors stop the runner
-before regression storage and cannot be acknowledged as simulation failures;
-actual command exit codes retain their existing acknowledgment policy. Signals
-received during cleanup still produce an interrupted status. Standalone timeout
-escalation remains a timeout, while an unrelated SIGKILL remains a crash.
-No containers or additional Jenkins permissions are needed.
-As with any userspace supervisor, forcibly killing all supervisors, losing the
-host, or an uninterruptible kernel task can prevent cleanup; Slurm allocation
-recovery still runs when the Pipeline can finalize.
+Setup provisions a restricted Jenkins identity for cache activity checks and
+sets `CI_JENKINS_READ_AUTH_FILE` to its protected authentication file. Team agents
+receive their own accessible copy; do not substitute the administrator's CLI
+credentials. If Jenkins or Slurm activity cannot be checked, cleanup preserves
+the files and fails rather than deleting potentially active work.
 
-Verify local cleanup with:
+On clusters, use shared storage with cross-process `flock` support. Cache
+namespaces are `personal`, `team-workstation`, or the selected Slurm profile's
+namespace. Different toolchains need distinct namespaces. Fresh installations
+need a new CI root; updates through the setup helper preserve existing caches.
 
-```sh
-python3 -m unittest discover -s ci/jenkins -p test_process_guard.py
-```
-
-On macOS these tests require permission to inspect the current user's process
-environments. The opt-in disposable-controller tests
-also exercise a real sandboxed Pipeline completing and being aborted.
-
-### Regression worker budget
+## Regression worker budget
 
 `gkeyll runregression run --jobs N` uses a worker pool for C compilation and
 test execution. Each finished job releases its slots immediately so the next
@@ -176,90 +240,42 @@ unsuitable. Each test still launches its full manifest-defined MPI rank count;
 `--jobs 1` does not reduce it to one rank. This prevents overlap between tests
 within that invocation only.
 
-### CI client
+## Process cleanup
 
-The script `gkeyll-ci.sh` provides a CLI to run, query and terminate CI. See
+Personal and team builds and regressions run under the trusted
+`process_guard.py` supervisor. Slurm agent builds and batch payloads use the same
+helper; allocation cancellation remains the authority for remote Slurm tasks.
+Python 3 must be available on batch nodes before a site payload loads modules.
 
-```sh
-./ci/jenkins/gkeyll-ci.sh -h
-./ci/jenkins/gkeyll-ci.sh --help
-```
+The supervisor cleans descendants after success, failure, timeout, interruption,
+or loss of its parent. CI callers capture the expected parent before Python
+starts; orphaned startup or a changed parent is rejected before launching work.
+It sends TERM, escalates to KILL, and waits for children.
+Linux uses a child subreaper for orphaned descendants. macOS uses a unique
+inherited process cookie to find descendants that changed groups or sessions;
+environment snapshots remain in memory. Nested supervisors retain ancestor
+ownership so outer cleanup can recover their descendants too. Cleanup never
+selects processes by executable name or all processes belonging to a user.
 
-## Candidate freshness
+`runregression` uses the supplied `GKYL_PROCESS_GUARD` for each compile/test and
+its worker coordinator. Surrounding CI supervision also covers older baseline
+executables. Cleanup failure returns a nonzero status rather than reporting a
+successful command. Supervisor infrastructure/cleanup errors stop the runner
+before regression storage and cannot be acknowledged as simulation failures;
+actual command exit codes retain their existing acknowledgment policy. Signals
+received during cleanup still produce an interrupted status. Standalone timeout
+escalation remains a timeout, while an unrelated SIGKILL remains a crash.
+No containers or additional Jenkins permissions are needed.
+As with any userspace supervisor, forcibly killing all supervisors, losing the
+host, or an uninterruptible kernel task can prevent cleanup; Slurm allocation
+recovery still runs when the Pipeline can finalize.
 
-Before building, CI resolves both references to commit SHAs and requires the
-candidate to contain the baseline commit. A behind candidate fails immediately,
-before dependency builds or Slurm submission. Update the candidate with its
-baseline before rerunning. For an intentional historical comparison, pass
-`--allow-behind-candidate` (or enable `ALLOW_BEHIND_CANDIDATE` in Jenkins); the
-CI artifact and GitHub report record that override.
-
-## Persistent regression data
-
-Every Jenkins controller requires a writable, agent-visible `GKEYLL_CI_ROOT`.
-A complete baseline lives at
-`$GKEYLL_CI_ROOT/baseline-cache/<platform>/<baseline-sha>/` and is reused
-until the resolved baseline SHA changes. Slurm profiles also require a matching
-configuration fingerprint, including the trusted CI revision; a mismatch triggers
-a rebuild once existing users finish. A failed or incomplete baseline build
-is removed after diagnostics are collected. A later candidate failure leaves
-a valid baseline intact. The latest candidate attempt, including its source,
-build, and results, stays at
-`$GKEYLL_CI_ROOT/candidate-cache/<platform>/<build-tag>/<candidate-sha>/`
-until the next run starts. Every run rebuilds the candidate, including when
-its SHA is unchanged. Within each build tree, `gkeyll/` is the source checkout
-and `gkylsoft/` contains the install and regression results.
-
-At startup, `cache_manager.py` removes inactive prior candidates and, on
-Slurm profiles, inactive build-tag workspaces. It preserves trees used
-by a running Jenkins build or surviving Slurm job. Concurrent runs can
-temporarily leave multiple candidate and baseline trees. When their cleanup
-stages finish, the candidate from the most recently started run remains,
-regardless of which run finished last. A newly started run removes that
-completed candidate; at most one completed candidate and one valid baseline
-remain after all runs finish. The cleanup uses a
-filesystem lock and queries Jenkins and Slurm before deleting an old tree.
-If either required query fails, CI stops cleanup and preserves the files.
-`cache-runs/` stores small ownership records and `cache-control/` contains
-reviewed cache scripts for each run. Jenkins still archives summaries and
-small diagnostics and retains its configured build history separately.
-
-The Jenkins agent must be able to read the Jenkins build-state API using
-`CI_JENKINS_READ_AUTH_FILE`, a mode-600 `user:api-token` file, or anonymous
-read access when that variable is empty. Its default is the platform CLI
-credential file. Set it explicitly when the agent runs under a different Unix
-account. On cluster systems, keep the root on shared storage that supports
-cross-process `flock`, and provide enough Jenkins executors for the desired
-parallel builds. For Slurm, follow the fresh setup instructions in the shared guide and use a
-new empty CI root. Personal/team cache migration behavior is unchanged.
-The `<platform>` directory is `personal`, `team-workstation`, or the Slurm
-profile's cache namespace (`stellar_cpu` and `perlmutter_gpu` for shipped
-profiles). New namespaces declare their scheduler explicitly; no shared-source
-edit is required to add a cluster. Different toolchains need distinct namespaces.
-
-It can be used with any of the machines listed above, for example:
+Verify local cleanup with:
 
 ```sh
-./ci/jenkins/gkeyll-ci.sh personal run --pr 1128 --follow
-export GKEYLL_CI_CLUSTER=stellar_cpu  # Set to this host's CPU or GPU profile.
-./ci/jenkins/gkeyll-ci.sh slurm recent
-./ci/jenkins/gkeyll-ci.sh slurm status --queue 42
-./ci/jenkins/gkeyll-ci.sh slurm info --build 6
-./ci/jenkins/gkeyll-ci.sh slurm artifact --build 6 --fetch --only ci-serial-regression-summary.txt
-./ci/jenkins/gkeyll-ci.sh team scan
+python3 -m unittest discover -s ci/jenkins -p test_process_guard.py
 ```
 
-The wrapper runs the chosen platform client locally and passes through all
-arguments and environment variables. Use `./ci/jenkins/gkeyll-ci.sh --help`
-to list platforms, or `./ci/jenkins/gkeyll-ci.sh PLATFORM --help` for the
-selected client's commands and setup requirements.
-
-### Build details and artifacts
-
-`info --build NUMBER` shows retained build metadata, its archived failure
-summary when present, queryable regression failures, and every retained
-artifact. `artifact --build NUMBER` lists those artifacts without opening a
-browser. Add `--fetch` to download all artifacts into a new
-`gkeyll-ci-build-NUMBER` directory, or use `--only PATH[,PATH...]` and
-`--output-dir DIR` to select artifacts and a new destination. Downloaded
-artifacts retain their Jenkins-relative directory hierarchy.
+On macOS these tests require permission to inspect the current user's process
+environments. The opt-in disposable-controller tests
+also exercise a real sandboxed Pipeline completing and being aborted.

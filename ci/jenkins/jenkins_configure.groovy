@@ -11,8 +11,9 @@ def root = new File(j.rootDir, 'gkeyll-ci')
 def state = new JsonSlurper().parse(new File(root, 'state.json'))
 if (state.id != data.id) throw new IllegalStateException('Controller identity mismatch')
 def v = data.values
+def githubReporting = !!v.GKEYLL_CI_SETUP_GITHUB_APP_ID
 if (v.GKEYLL_CI_SETUP_ADMIN_USER.toLowerCase(java.util.Locale.ROOT) in ['gkeyll-cache-reader', 'authenticated', 'anonymous', 'system', 'unknown']) throw new IllegalStateException('Reserved administrator identity')
-def result = [id: state.id, ready: false, differences: []]
+def result = [id: state.id, ready: false, reporting: githubReporting ? 'github' : 'local', differences: []]
 def appKeyText = {
     def text = new File(v.GKEYLL_CI_SETUP_GITHUB_APP_PRIVATE_KEY_FILE).text.trim()
     if (text.startsWith('-----BEGIN RSA PRIVATE KEY-----')) {
@@ -114,17 +115,19 @@ if (data.operation == 'inspect') {
         } finally { context.close() }
     }
     if (data.mode != 'team' && j.toComputer().offline) result.differences << 'local node offline'
-    if (j.pluginManager.getPlugin('credentials')?.active && j.pluginManager.getPlugin('github-branch-source')?.active) {
-        def loader = j.pluginManager.uberClassLoader
-        def provider = loader.loadClass('com.cloudbees.plugins.credentials.SystemCredentialsProvider').getInstance()
-        def prefix = data.mode == 'personal' ? 'PERSONAL_' : data.mode == 'team' ? 'TEAM_WORKSTATION_' : 'SLURM_CI_'
-        def credential = provider.credentials.find { it.id == v[prefix + 'GITHUB_CREDENTIAL_ID'] }
-        def type = loader.loadClass('org.jenkinsci.plugins.github_branch_source.GitHubAppCredentials')
-        if (!credential || !type.isInstance(credential)) result.differences << 'GitHub App credential missing or wrong type'
-        else if (credential.appID != v.GKEYLL_CI_SETUP_GITHUB_APP_ID || credential.privateKey.plainText != appKeyText() || credential.repositoryAccessStrategy.class.name != 'org.jenkinsci.plugins.github_branch_source.app_credentials.AccessSpecifiedRepositories' || credential.repositoryAccessStrategy.owner != v.GKEYLL_CI_SETUP_GITHUB_APP_OWNER || credential.repositoryAccessStrategy.repositories != ['gkeyll'] || credential.defaultPermissionsStrategy.name() != 'INHERIT_ALL') result.differences << 'GitHub App credential differs from input'
-        else { try { verifyApp(credential) } catch (Exception ignored) { result.differences << 'GitHub App access verification failed' } }
+    if (githubReporting) {
+        if (j.pluginManager.getPlugin('credentials')?.active && j.pluginManager.getPlugin('github-branch-source')?.active) {
+            def loader = j.pluginManager.uberClassLoader
+            def provider = loader.loadClass('com.cloudbees.plugins.credentials.SystemCredentialsProvider').getInstance()
+            def prefix = data.mode == 'personal' ? 'PERSONAL_' : data.mode == 'team' ? 'TEAM_WORKSTATION_' : 'SLURM_CI_'
+            def credential = provider.credentials.find { it.id == v[prefix + 'GITHUB_CREDENTIAL_ID'] }
+            def type = loader.loadClass('org.jenkinsci.plugins.github_branch_source.GitHubAppCredentials')
+            if (!credential || !type.isInstance(credential)) result.differences << 'GitHub App credential missing or wrong type'
+            else if (credential.appID != v.GKEYLL_CI_SETUP_GITHUB_APP_ID || credential.privateKey.plainText != appKeyText() || credential.repositoryAccessStrategy.class.name != 'org.jenkinsci.plugins.github_branch_source.app_credentials.AccessSpecifiedRepositories' || credential.repositoryAccessStrategy.owner != v.GKEYLL_CI_SETUP_GITHUB_APP_OWNER || credential.repositoryAccessStrategy.repositories != ['gkeyll'] || credential.defaultPermissionsStrategy.name() != 'INHERIT_ALL') result.differences << 'GitHub App credential differs from input'
+            else { try { verifyApp(credential) } catch (Exception ignored) { result.differences << 'GitHub App access verification failed' } }
 
-    } else { result.differences << 'GitHub App credential plugins unavailable; rerun setup to install or activate them' }
+        } else { result.differences << 'GitHub App credential plugins unavailable; rerun setup to install or activate them' }
+    }
     result.ready = result.differences.empty
     emit()
     return
@@ -297,15 +300,17 @@ def provider = cls('com.cloudbees.plugins.credentials.SystemCredentialsProvider'
 def credentials = provider.credentials
 def scope = cls('com.cloudbees.plugins.credentials.CredentialsScope').GLOBAL
 def credentialId = v[prefix + 'GITHUB_CREDENTIAL_ID']
-def appKey = appKeyText()
-def type = cls('org.jenkinsci.plugins.github_branch_source.GitHubAppCredentials')
-def credential = type.newInstance(scope, credentialId, 'Gkeyll Checks', v.GKEYLL_CI_SETUP_GITHUB_APP_ID, hudson.util.Secret.fromString(appKey))
-credential.defaultPermissionsStrategy = cls('org.jenkinsci.plugins.github_branch_source.app_credentials.DefaultPermissionsStrategy').INHERIT_ALL
-credential.repositoryAccessStrategy = cls('org.jenkinsci.plugins.github_branch_source.app_credentials.AccessSpecifiedRepositories').newInstance(v.GKEYLL_CI_SETUP_GITHUB_APP_OWNER, ['gkeyll'])
-def existing = credentials.find { it.id == credentialId }
-if (!existing || !type.isInstance(existing) || existing.appID != credential.appID || existing.privateKey.plainText != appKey || existing.repositoryAccessStrategy.class != credential.repositoryAccessStrategy.class || existing.repositoryAccessStrategy.owner != v.GKEYLL_CI_SETUP_GITHUB_APP_OWNER || existing.repositoryAccessStrategy.repositories != ['gkeyll'] || existing.defaultPermissionsStrategy != credential.defaultPermissionsStrategy) {
-    if (existing) credentials.remove(existing)
-    credentials.add(credential)
+if (githubReporting) {
+    def appKey = appKeyText()
+    def type = cls('org.jenkinsci.plugins.github_branch_source.GitHubAppCredentials')
+    def credential = type.newInstance(scope, credentialId, 'Gkeyll Checks', v.GKEYLL_CI_SETUP_GITHUB_APP_ID, hudson.util.Secret.fromString(appKey))
+    credential.defaultPermissionsStrategy = cls('org.jenkinsci.plugins.github_branch_source.app_credentials.DefaultPermissionsStrategy').INHERIT_ALL
+    credential.repositoryAccessStrategy = cls('org.jenkinsci.plugins.github_branch_source.app_credentials.AccessSpecifiedRepositories').newInstance(v.GKEYLL_CI_SETUP_GITHUB_APP_OWNER, ['gkeyll'])
+    def existing = credentials.find { it.id == credentialId }
+    if (!existing || !type.isInstance(existing) || existing.appID != credential.appID || existing.privateKey.plainText != appKey || existing.repositoryAccessStrategy.class != credential.repositoryAccessStrategy.class || existing.repositoryAccessStrategy.owner != v.GKEYLL_CI_SETUP_GITHUB_APP_OWNER || existing.repositoryAccessStrategy.repositories != ['gkeyll'] || existing.defaultPermissionsStrategy != credential.defaultPermissionsStrategy) {
+        if (existing) credentials.remove(existing)
+        credentials.add(credential)
+    }
 }
 provider.save()
 // Import a stable cache-reader token and verify restricted permissions.
@@ -445,7 +450,7 @@ job.addProperty(new jenkins.model.BuildDiscarderProperty(new hudson.tasks.LogRot
 job.save()
 }
 enter('verification')
-verifyApp(credentials.find { it.id == credentialId })
+if (githubReporting) verifyApp(credentials.find { it.id == credentialId })
 // Validate node tool availability and restricted reader authorization.
 def listener = hudson.model.TaskListener.NULL
 def output = new ByteArrayOutputStream()

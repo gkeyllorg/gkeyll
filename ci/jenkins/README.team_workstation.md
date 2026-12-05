@@ -1,96 +1,140 @@
-# Gkeyll Jenkins CI on a Team Workstation
+# Gkeyll CI on a team workstation
 
-This CI automatically discovers `main` and pull requests targeting `main`.
-Each PR is built in its own multibranch child job, but no PR supplies the
-Pipeline that controls the build: Jenkins runs a small controller-owned
-bootstrap, which checks out reviewed `main` and loads the workflow from that
-separate checkout. The workflow then separately fetches the PR candidate and
-its baseline.
+Team CI automatically discovers `main` and PRs targeting `main`. Each PR gets a
+Jenkins child job named `PR-NUMBER`; the `main` child also accepts explicit
+comparisons. Each team installation tests eligible PRs independently. Adding
+more workstations adds independent CI capacity, not a shared work queue.
 
-Candidate code is still arbitrary code under test. Run the Jenkins agent as a
-dedicated, low-privilege account or in an isolated environment, with no
-personal SSH keys, Jenkins home access, or unrelated credentials.
+## Installation
 
-# Installation
+Follow the [shared setup guide](README.setup.md) and its
+[team installation steps](README.setup.md#team-installation). Use a separate,
+low-privilege SSH agent account for builds. Setup configures the controller,
+agent connection, and PR discovery without Jenkins browser configuration.
+Discovery can schedule builds as soon as setup enables the job.
 
-Follow the [terminal setup guide](README.setup.md#team-installation) with a fresh
-controller for a first installation (update managed controllers in place) and a separate SSH agent account. Setup generates the controller-owned
-bootstrap and configures discovery; no Jenkins browser configuration is needed.
+Start without an App key and inspect reports locally. To add
+`Gkeyll / team / RUNNER` Checks later, follow
+[enable GitHub reporting](README.setup.md#enable-github-reporting-later).
+The setup update preserves the agent, jobs, history, and caches. Each workstation
+needs a unique runner ID and may use a shared or individual App.
 
-# Launching CI jobs
+## Automatic PR jobs
 
-## CLI launch
-
-PR scans create `PR-<number>` jobs automatically for PRs targeting `main`.
-Use the CLI to inspect that work or to start an explicit run through the
-trusted `main` child:
+Run commands from the repository root on the controller host. To request a fresh
+scan:
 
 ```sh
 ./ci/jenkins/gkeyll-ci.sh team scan
-./ci/jenkins/gkeyll-ci.sh team run --pr 1234 --follow
-./ci/jenkins/gkeyll-ci.sh team run --candidate-ref feature/new-solver --baseline-ref main --follow
-./ci/jenkins/gkeyll-ci.sh team active
-./ci/jenkins/gkeyll-ci.sh team info --build 42
-./ci/jenkins/gkeyll-ci.sh team artifact --build 42 --fetch --only ci-regression-summary.txt
-./ci/jenkins/gkeyll-ci.sh team abort --build 42
 ```
 
-`--candidate-ref` and `--baseline-ref` each accept a safe branch name or a
-full 40-character commit SHA. Supply both together; do not combine either with
-`--pr`. The browser offers the same parameters on the `main` child. Set
-`JENKINS_CLI_AUTH_FILE` only when using a non-default CLI credential path.
+In Jenkins, open the multibranch job `gkeyll-ci-team-workstation` (or your chosen
+name), then the relevant `PR-NUMBER` child. Build numbers belong to each child
+job, so build 1 in `PR-1234` is different from build 1 in `main`.
 
-For remote access, establish the controller's SSH tunnel first. The CLI defaults to the private `http://127.0.0.1:8082` controller URL when
-run on the team workstation. An administrator using that SSH tunnel may
-run it locally with `JENKINS_URL=http://127.0.0.1:8082` and a local API-token
-file instead.
+The CLI defaults to the `main` child. Set `JENKINS_JOB` when inspecting an
+automatic PR job; replace the job name and numbers with your own:
 
-## Browser launch
+```sh
+JENKINS_JOB=gkeyll-ci-team-workstation/PR-1234 \
+  ./ci/jenkins/gkeyll-ci.sh team active
+JENKINS_JOB=gkeyll-ci-team-workstation/PR-1234 \
+  ./ci/jenkins/gkeyll-ci.sh team info --build 1
+JENKINS_JOB=gkeyll-ci-team-workstation/PR-1234 \
+  ./ci/jenkins/gkeyll-ci.sh team artifact --build 1 --fetch
+```
 
-Open the multibranch job. PR child jobs show automatic builds; use the `main`
-child's **Build with Parameters** page for explicit PR or candidate/baseline
-comparisons.
+Use the same job selection for `follow`, `status`, or `abort`. The `scan` command
+addresses the parent multibranch job through `JENKINS_ROOT_JOB`.
 
-# Troubleshooting
+## Request an explicit comparison
 
-## Candidate freshness
+Explicit runs use the `main` child by default. To select a PR:
 
-The automatic PR jobs and explicit comparisons resolve both references to
-commits and reject a candidate that does not contain its baseline before any
-expensive build work. Update the candidate with its baseline before rerunning.
-For an intentional historical comparison through the trusted `main` child, use
-`--allow-behind-candidate` or enable `ALLOW_BEHIND_CANDIDATE` in **Build with
-Parameters**; the artifact and GitHub report record the override.
+```sh
+./ci/jenkins/gkeyll-ci.sh team run --pr 1234 --follow
+```
 
-## Jenkins API and builds
+Alternatively, select both revisions:
 
-If a PR child does not appear, run `team scan` and inspect the multibranch
-indexing log. Confirm that `ci/jenkins/.team-workstation-marker` exists in the
-revision, the GitHub source discovers pull requests, and the PR targets `main`.
+```sh
+./ci/jenkins/gkeyll-ci.sh team run \
+  --candidate-ref feature/new-solver --baseline-ref main --follow
+```
 
-For a build failure, inspect `ci-trusted-ci-commit.txt`,
-`ci-candidate-commit.txt`, and `ci-baseline-commit.txt` artifacts first. A
-missing trusted-CI artifact indicates a bootstrap/checkout problem; an
-invalid selector or missing App credential fails before candidate testing.
-Review agent capacity and Jenkins queue state when several PRs are active.
+References accept branch names or full 40-character commit SHAs. Supply both
+references together; do not combine them with `--pr`. Clear any `JENKINS_JOB`
+override from an earlier automatic-job inspection before using these examples.
+The Jenkins browser offers the same parameters under the `main` child's
+**Build with Parameters** page.
 
-Each workstation publishes `Gkeyll / team / RUNNER` through its operator's
-App. Multiple operators can add workstations, each with a unique runner ID and
-independent PR discovery. They each test eligible PRs; work is not distributed
-between controllers. Administrators may require selected team Checks and their
-publishing Apps after verification; adding a workstation does not change merge
-requirements automatically.
+`run` prints a queue ID; `--follow` waits for a build number and streams the
+console. Ctrl-C stops following without aborting the build. After the run,
+replace `42` with its build number:
 
-Production PR jobs execute only the merged `main` versions of
-`jenkinsfile.team_workstation` and `jenkinsfile.personal`. A PR changing either
-file is tested by the current production workflow, not its own modified one.
+```sh
+./ci/jenkins/gkeyll-ci.sh team info --build 42
+./ci/jenkins/gkeyll-ci.sh team artifact --build 42 --fetch
+```
 
-For CI maintenance configuration, see the shared setup guide.
+Open `gkeyll-ci-build-42/ci-report.md`. Add `--only ci-report.md` to download just
+the report. Each download requires a new destination; use `--output-dir DIR`
+when fetching identically numbered builds from different child jobs.
 
-## Numerical regression differences
+To cancel a running build, use `team abort --build NUMBER`; for queued work,
+use `team abort --queue ID`. Make sure the selected child job matches the build.
 
-Expected numerical changes require a reviewed, new or updated entry in
-`ci/jenkins/expected_regression_diffs.txt`; unlisted differences fail CI.
-Entries unchanged from the baseline are inert, so stale entries may safely be
-removed in any later PR. Update the reason on a baseline entry to acknowledge
-a new intentional change for that same test.
+## Remote access
+
+The controller listens on loopback. For browser access from another computer,
+establish an SSH tunnel to the controller host. With the template's port 8082:
+
+```sh
+ssh -N -L 8082:127.0.0.1:8082 your-account@controller-host
+```
+
+Then open `http://127.0.0.1:8082` locally. Substitute your configured port if it
+differs. You can run CLI commands in an SSH session on the controller using its
+saved setup configuration. To run the CLI from your laptop instead, supply
+`JENKINS_URL` pointing to the tunnel and `JENKINS_CLI_AUTH_FILE` pointing to a
+protected local Jenkins credential file, along with any custom job name.
+
+## Execution and reporting permissions
+
+Candidate code runs as the agent account. Keep personal SSH keys, Jenkins home,
+and unrelated credentials inaccessible to that account.
+
+Production PR jobs load the reviewed CI workflow from `main`, then fetch the
+candidate separately. The PR does not supply its own controlling Pipeline.
+A PR that edits a Jenkinsfile is therefore tested by the current production
+workflow. The regression checker also comes from the trusted CI revision.
+
+Adding a workstation does not change repository merge requirements.
+Administrators choose which Checks and publishing Apps are required after
+verification. See [App administration](README.setup.md#administer-the-optional-app)
+for shared keys and official team Checks.
+
+## Troubleshooting
+
+If a PR child does not appear, run `team scan` and inspect the indexing log in
+the parent Jenkins job. Confirm that the PR targets `main` and that
+`ci/jenkins/.team-workstation-marker` exists in the revision.
+
+For a failed build, start with the selected child's `info` output and
+`ci-report.md`. Commit-selection artifacts identify the tested candidate,
+baseline, and trusted CI revision. If several PRs are waiting, inspect the
+Jenkins queue and agent availability.
+
+CI rejects a candidate that does not contain its baseline before building.
+Update the candidate and rerun. For intentional historical comparisons, explicit
+runs accept `--allow-behind-candidate`; the report records this choice.
+
+Public discovery and anonymous PR/ancestry lookups can hit GitHub rate limits.
+Follow the reported retry/reset time. Local installations require no App
+credential; App-enabled pipelines authenticate their PR/ancestry reads, while
+discovery remains anonymous.
+
+For expected numerical changes, follow the shared
+[numerical regression differences policy](README.md#numerical-regression-differences).
+For controller or credential changes, edit the protected setup configuration and
+rerun setup while idle, as described in the shared guide.

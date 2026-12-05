@@ -179,9 +179,12 @@ def load_config(path, mode, environ=None):
   require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/-]*', values['GKEYLL_CI_TRUSTED_REF']) and '..' not in values['GKEYLL_CI_TRUSTED_REF'], 'invalid trusted revision')
   if not re.fullmatch(r'[0-9a-fA-F]{40}', values['GKEYLL_CI_TRUSTED_REF']):
     require(subprocess.run(['git', 'check-ref-format', 'refs/heads/' + values['GKEYLL_CI_TRUSTED_REF']], capture_output=True).returncode == 0, 'invalid trusted revision')
-  require(re.fullmatch(r'[1-9][0-9]*', values['GKEYLL_CI_SETUP_GITHUB_APP_ID']), 'GitHub App ID is required and must be positive')
-  require(values['GKEYLL_CI_SETUP_GITHUB_APP_OWNER'] == 'gkeyllorg', 'GitHub App installation owner must be gkeyllorg')
-  require(values['GKEYLL_CI_SETUP_GITHUB_APP_PRIVATE_KEY_FILE'], 'GitHub App private-key file is required')
+  app_id = values['GKEYLL_CI_SETUP_GITHUB_APP_ID']
+  app_key = values['GKEYLL_CI_SETUP_GITHUB_APP_PRIVATE_KEY_FILE']
+  require(bool(app_id) == bool(app_key), 'GitHub reporting requires both App ID and private-key file; omit both for local reporting')
+  if app_id:
+    require(re.fullmatch(r'[1-9][0-9]*', app_id), 'GitHub App ID must be positive')
+    require(values['GKEYLL_CI_SETUP_GITHUB_APP_OWNER'] == 'gkeyllorg', 'GitHub App installation owner must be gkeyllorg')
   require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', values['GKEYLL_CI_RUNNER_ID']), 'GKEYLL_CI_RUNNER_ID must be a stable 1–64 character identifier')
   if mode == 'team':
     for suffix in ('AGENT_HOST', 'AGENT_USER', 'AGENT_KEY_FILE', 'AGENT_HOST_KEY_FILE', 'AGENT_JAVA'):
@@ -192,6 +195,12 @@ def load_config(path, mode, environ=None):
       require(values.get(prefix + suffix), f'{prefix}{suffix} is required')
     values.setdefault(prefix + 'NODE_LABEL', mode)
     values.setdefault(prefix + 'GITHUB_CREDENTIAL_ID', 'gkeyll-github')
+  credential_setting = {'personal': 'PERSONAL_', 'team': 'TEAM_WORKSTATION_', 'slurm': 'SLURM_CI_'}[mode] + 'GITHUB_CREDENTIAL_ID'
+  if app_id:
+    require(values[credential_setting].strip(), 'GitHub credential ID must not be empty when an App is configured')
+  else:
+    # Export an empty credential ID, even if an older credential remains stored.
+    values[credential_setting] = ''
   return {'version': 1, 'mode': mode, 'config': str(path), 'values': values, 'profile': profile}
 
 
@@ -405,7 +414,7 @@ def main():
     previous = state_dir / 'applied.json'
     old = json.loads(previous.read_text())['values'] if previous.exists() else {}
     changes = {k: {'previous': old.get(k), 'desired': value} for k, value in public.items() if old.get(k) != value}
-    print(json.dumps({'mode': args.mode, 'phase': state['phase'], 'settings': public,
+    print(json.dumps({'mode': args.mode, 'reporting': 'github' if v['GKEYLL_CI_SETUP_GITHUB_APP_ID'] else 'local', 'phase': state['phase'], 'settings': public,
       'changes': changes, 'plugins': json.loads((HERE / 'jenkins-plugins.json').read_text())[args.mode],
       'allocations': {lane: slurm_config.allocation(config['profile'], lane) for lane in slurm_config.LANES} if args.mode == 'slurm' else {},
       'action': 'validate, bootstrap, install plugins, configure, verify, enable'}, indent=2))
@@ -415,7 +424,7 @@ def main():
     result = invoke(config, 'inspect')
     print(json.dumps(result, indent=2))
     return 0 if result['ready'] else 1
-  if state['phase'] not in ('new', 'preparing'):
+  if state['phase'] not in ('new', 'preparing') and v['GKEYLL_CI_SETUP_GITHUB_APP_PRIVATE_KEY_FILE']:
     protected(v['GKEYLL_CI_SETUP_GITHUB_APP_PRIVATE_KEY_FILE'])
   if state['phase'] == 'new':
     # Publish ownership and progress together; never leave an unmarked partial home.
