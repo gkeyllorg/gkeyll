@@ -3,8 +3,9 @@
 -- periodic axial cell (metric diag(1, r^2, 1), radial jump at r = 1 on 0.5 < r < 1.5) (2x3v). The
 -- states (n, T) = (1, 1) and (0.125, 0.8) are at rest on either side of the jump; with collision
 -- frequency 1000.0 the solution is the Euler one with gamma = 5/3. The driver runs the tensor p = 1
--- hybrid basis (p = 2 in velocity space) and must reproduce the 1x3v driver at the same radial
--- resolution. The exact planar Riemann solution bounds the early-time profile. Figures of merit
+-- hybrid basis (p = 2 in velocity space); the axial direction is uniform, so the solution must stay
+-- independent of z (its z-dependent modes stay at round-off). The exact planar Riemann solution
+-- bounds the early-time profile. Figures of merit
 -- (tensor p1 hybrid, 16 x 1 x 6 x 6 x 6 cells, 140 steps): L1 density error 0.0339 against the
 -- planar exact solution, shock at r = 1.2031, contact at 1.0469; mass conserved to round-off and
 -- energy to the moment-correction tolerance (1e-12).

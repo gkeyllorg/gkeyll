@@ -10,7 +10,7 @@
 -- The three fluxes give Lorentz factors there within 5% of each other, where the finite-volume
 -- twins (256 x 256 cells) give 14.8 (HLLC), 3.52 (HLL) and 2.98 (Lax). The largest Lorentz factor
 -- of the cell averages is 22.0; rho ranges from 5.41e-3 to 1.393. The solution is symmetric about
--- the diagonal; the cell averages of the final frame depart from that by less than 5e-9 in L1 of
+-- the diagonal; the cell averages of the final frame depart from that by less than 1e-8 in L1 of
 -- rho.
 -- References: L. Del Zanna & N. Bucciantini (2002), Astron. Astrophys. 390, 1177; A. Mignone & G.
 -- Bodo (2005), Mon. Not. R. Astron. Soc. 364, 126.

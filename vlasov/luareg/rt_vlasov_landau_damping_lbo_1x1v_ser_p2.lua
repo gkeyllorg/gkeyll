@@ -3,7 +3,7 @@
 -- in density at k lambda_D = 0.5 with amplitude 1e-4; the electric field follows from Gauss's law.
 -- LBO self-collisions at nu = 0.05 omega_pe act on the electrons.
 -- Collisionless linear theory at k lambda_D = 0.5: omega = 1.4157 omega_pe, damping rate gamma =
--- 0.1533 omega_pe.
+-- 0.1534 omega_pe.
 -- Figures of merit (serendipity p2, 32 x 32 cells): the field-energy peaks over t = 0.5-12 decay at
 -- gamma = 0.1232 and recur at omega = 1.403; the field energy at t = 20 is 0.002 of its initial
 -- value. The collisions slow the damping below the collisionless value.

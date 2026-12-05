@@ -6,7 +6,7 @@
 -- step in each SSP-RK3 stage, so the transport alone sets the time step.
 -- Figures of merit (100 x 16 cells) at t = 2, with nu dt = 8000 on average: the L1 differences of
 -- the cell averages from the exact Euler solution (adiabatic index 5/3) are 0.17% (density) and
--- below 0.01% (pressure), the velocity stays below 4e-07, and the density between 0.9809 and 1.42.
+-- below 0.01% (pressure), the largest velocity is 4.4e-07, and the density between 0.9809 and 1.42.
 
 local Vlasov = G0.Vlasov
 

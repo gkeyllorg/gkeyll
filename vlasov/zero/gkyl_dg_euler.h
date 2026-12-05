@@ -58,9 +58,9 @@ struct gkyl_dg_eqn *gkyl_dg_euler_cu_dev_inew(const struct gkyl_dg_euler_inp *in
 /**
  * The flux through the absorbing wall at one edge, integrated over the wall face of each
  * boundary cell (with its physical area on a position map): the flux stored on the wall face,
- * the one the surface term of the equation object reads. Component k of a cell is the integral of the flux of
- * component k of the state along the coordinate direction (negative when it leaves through a
- * lower wall, positive through an upper wall).
+ * which the surface term of the equation object reads. Component k of a cell is the integral of
+ * the flux of component k of the state along the coordinate direction (negative when it leaves
+ * through a lower wall, positive through an upper wall).
  *
  * @param eqn Euler equation object.
  * @param grid Configuration-space grid.

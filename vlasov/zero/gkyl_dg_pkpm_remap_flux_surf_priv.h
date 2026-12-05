@@ -159,7 +159,7 @@ struct gkyl_dg_pkpm_remap_flux_surf {
   pkpm_remap_flux_trace_t trace[3]; // Block traces in each direction.
   pkpm_remap_flux_to_face_t to_face; // Blocks of a velocity cell at a node, in both frames.
   pkpm_remap_flux_interval_t interval[3]; // Supermesh interval in each direction.
-  pkpm_remap_flux_interval_flux_t interval_flux[3]; // Its flux part (the device version).
+  pkpm_remap_flux_interval_flux_t interval_flux[3]; // Flux part of interval, used on the device.
   pkpm_remap_flux_from_face_t from_face[3]; // Face-frame projection back to a side, stored.
   pkpm_remap_flux_label_t label[3]; // Label-paired flux of a velocity cell in each direction.
   pkpm_remap_flux_store_t store[3]; // Store of projections in each direction.

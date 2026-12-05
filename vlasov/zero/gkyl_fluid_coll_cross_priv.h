@@ -91,7 +91,8 @@ struct gkyl_fluid_coll_cross {
   enum gkyl_fluid_coll_cross_model model[FLUID_COLL_CROSS_MAX_PAIRS]; // Model of each pair.
   const struct gkyl_array *coef[FLUID_COLL_CROSS_MAX_PAIRS]; // Node values of its coefficient.
   fluid_coll_cross_matrix_t matrix[FLUID_COLL_CROSS_MAX_PAIRS]; // Its matrix.
-  // Solve of the linear step: in closed form for two or three species, by factorization for more.
+  // Solve of the linear step: in closed form for two or three species, by an elimination without
+  // subtraction for more.
   fluid_coll_cross_greene_solve_t greene_solve;
   // Step of a cell: the linear step if every pair has the Greene closure, the Newton solve
   // otherwise.
@@ -141,23 +142,12 @@ void gkyl_fluid_coll_cross_advance_cu(
 );
 
 /**
- * The step on the device with the pair matrices of given states (see
- * gkyl_fluid_coll_cross_advance_at).
- *
- * @param up Updater.
- * @param conf_range Configuration-space range.
- * @param dt Time step.
- * @param jacob Position-map Jacobian.
- * @param fluid_rate Fluid states of the species at which the pair matrices are evaluated.
- * @param fluid Fluid states of the species.
- */
-/**
  * The momentum and energy each species gained from each of its partners in the linear step, with
  * arrays on the device (see gkyl_fluid_coll_cross_transfer).
  *
  * @param up Updater.
  * @param conf_range Configuration-space range.
- * @param dt Time step of the step.
+ * @param dt Time step.
  * @param jacob Position-map Jacobian (first component, constant in a cell).
  * @param prim Node values [n, u (3), vtsq] of each species after the step.
  * @param transfer Output, for each species: four components for each of its partners.
@@ -168,6 +158,17 @@ void gkyl_fluid_coll_cross_transfer_cu(
   struct gkyl_array *const transfer[]
 );
 
+/**
+ * The step on the device with the pair matrices of given states (see
+ * gkyl_fluid_coll_cross_advance_at).
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range.
+ * @param dt Time step.
+ * @param jacob Position-map Jacobian.
+ * @param fluid_rate Fluid states of the species at which the pair matrices are evaluated.
+ * @param fluid Fluid states of the species.
+ */
 void gkyl_fluid_coll_cross_advance_at_cu(
   const struct gkyl_fluid_coll_cross *up, const struct gkyl_range *conf_range, double dt,
   const struct gkyl_array *jacob, struct gkyl_array *const fluid_rate[],
@@ -574,14 +575,15 @@ fluid_coll_cross_state_sr(
 // Residual of the node solve at the unknowns var of all species,
 //   res_s = pvec_s(var_s) - pvec_s^0 + dt sum_r L_sr (beta_s - beta_r),
 // with the frozen pair matrices lmat, and (if jac is not NULL) its Jacobian (row-major, one row
-// per unknown) and the derivatives jac_b of beta of each species. res is the gradient, with respect to the entropy gradients
-// theta_s = -beta_s, of the concave function
-//   sum_s [theta_s . (P_s - P_s^0) - s_s] - (dt/2) sum_pairs (theta_s - theta_r) . L (theta_s - theta_r),
+// per unknown) and the derivatives jac_b of beta of each species. res is the gradient, with
+// respect to the entropy gradients theta_s = -beta_s, of the concave function
+//   sum_s [theta_s . (P_s - P_s^0) - s_s]
+//     - (dt/2) sum_pairs (theta_s - theta_r) . L (theta_s - theta_r),
 // which is returned; mag is the sum of the magnitudes of its parts. With jac, rhs is minus the
-// residual, except that the rows of the species last (in jac and in rhs) are those of the sum of
-// the residuals of all species, the conservation of the totals, formed without the exchange
-// terms: they cancel in it, and the system stays well conditioned when dt times the exchange
-// rates is large.
+// residual, except in the rows of the species last (in jac and in rhs): those are the sum of the
+// residuals of all species (the conservation of the totals), formed without the exchange terms,
+// which cancel in it, so the system stays well conditioned when dt times the exchange rates is
+// large.
 GKYL_CU_DH static inline double
 fluid_coll_cross_residual(
   const struct gkyl_fluid_coll_cross *up, double dt,
@@ -691,16 +693,15 @@ fluid_coll_cross_node_species_init(
  *
  * with the pair matrices L_sr of the states species_rate (fluid_coll_cross_matrix_greene,
  * fluid_coll_cross_matrix_coulomb; the states before the step, or in a further iteration of the
- * step those a previous iteration predicted) and beta = [-W, u]/T after it. -beta is the gradient of the
- * entropy density with respect to P (at fixed density), so the equations are the stationarity of a
- * strictly concave function of the entropy gradients (fluid_coll_cross_residual): the step has one
- * solution, the entropy does not decrease, and the species tend to a common flow and temperature
- * as dt grows. It is solved by Newton's method in [u, ln(Theta)] of every species (at least one
- * step), until the residuals are below their tolerances or the step is at round-off; a step is halved until that
- * function increases (the Newton direction is one of ascent). The new states
- * are those of the solution, except for the species with the largest energy, which takes the
- * opposite of the changes of the others, so the total momentum and energy are conserved to
- * round-off.
+ * step those a previous iteration predicted) and beta = [-W, u]/T after it. -beta is the gradient
+ * of the entropy density with respect to P (at fixed density), so the equations are the
+ * stationarity of a strictly concave function of the entropy gradients
+ * (fluid_coll_cross_residual): the step has one solution and the entropy does not decrease. It is
+ * solved by Newton's method in [u, ln(Theta)] of every species (at least one step) until the
+ * residuals are below their tolerances or the step is at round-off; a step is halved until that
+ * function increases. The new states are those of the solution, except for the species with the
+ * largest energy, which takes the opposite of the changes of the others, so the total momentum
+ * and energy are conserved to round-off.
  *
  * @param up Updater.
  * @param dt Time step.
@@ -1037,8 +1038,8 @@ fluid_coll_cross_greene_solve_3(
 // Laplacian of non-negative couplings), with
 //   diag_i += f_ik diag_k,   off_ij += f_ik off_kj,   rhs_i += f_ik rhs_k,   f_ik = off_ik / p_k,
 // and the pivot p_k = diag_k + sum_{j > k} off_kj: sums and products of non-negative terms only
-// (the factorization of the matrix itself takes its pivots as differences, which lose the
-// diagonal where the couplings are large: a relative error of round-off times the rate times dt).
+// (an LU factorization of the matrix takes its pivots as differences, which lose the diagonal
+// where the couplings are large).
 GKYL_CU_DH static inline void
 fluid_coll_cross_greene_solve_factor(
   int num, const double *diag, const double (*off)[GKYL_MAX_SPECIES], int num_rhs,
@@ -1101,12 +1102,10 @@ fluid_coll_cross_greene_solve(int num)
 // which is linear in the flows and then in the temperatures: each flow after the step is a
 // weighted average of the flows before it, and each temperature a weighted average of the
 // temperatures before it plus a non-negative heating. Each pair has one coefficient (the array of
-// its first species), so both matrices are symmetric; they are solved in closed form for two or
-// three species (fluid_coll_cross_greene_solve_2) and by an elimination without subtraction for
-// more. The fluid states [rho, M (3), E] times the
-// Jacobian jacob (expansions) are updated in place, from the node values [n, u (3), vtsq] of the
-// species; the temperature ratios are written. The updater must be the copy that lives where this
-// runs (the device copy in a kernel).
+// its first species), so both matrices are symmetric (solved by up->greene_solve). The fluid
+// states [rho, M (3), E] times the Jacobian jacob (expansions) are updated in place, from the
+// node values [n, u (3), vtsq] of the species; the temperature ratios are written. The updater
+// must be the copy that lives where this runs (the device copy in a kernel).
 GKYL_CU_DH static inline void
 fluid_coll_cross_advance_cell_greene(
   const struct gkyl_fluid_coll_cross *up, double dt, double jacob, double *const fluid[], long loc

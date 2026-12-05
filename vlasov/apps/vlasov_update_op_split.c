@@ -76,9 +76,6 @@ vlasov_update_op_split(gkyl_vlasov_app *app, double dt0)
 {
   vlasov_op_split_unsync(app);
 
-  if (app->op_split_dt_suggested > 0.0) {
-    dt0 = fmin(dt0, app->op_split_dt_suggested);
-  }
   // the leapfrog of the kinetic currents resolves their plasma frequency
   double dt_src = vm_fluid_em_coupling_dt(app, app->fl_em);
   dt0 = fmin(dt0, dt_src);
@@ -123,12 +120,11 @@ vlasov_update_op_split(gkyl_vlasov_app *app, double dt0)
     dt0 = st.dt_actual;
   }
 
-  // the update is complete: what the species exchanged with static species in its source step
+  // Record what the species exchanged with static species in the source step of the update.
   vm_coll_static_source_commit(app);
 
   st.dt_suggested = fmin(st.dt_suggested, dt_src);
   app->op_split_dt_prev = st.dt_actual;
-  app->op_split_dt_suggested = st.dt_suggested;
 
   return st;
 }
@@ -196,7 +192,7 @@ op_split_write_array(
     .poly_order = app->poly_order,
     .basis_type = app->basis.id,
     .dt_prev = app->op_split_dt_prev,
-    .dt_suggested = app->op_split_dt_suggested,
+    .dt_suggested = app->dt_suggested,
   });
   if (app->use_gpu) {
     // Copy data from device to host before writing it out.
@@ -304,7 +300,6 @@ vlasov_op_split_restart(gkyl_vlasov_app *app, int frame)
 
   app->op_split_synced = false;
   app->op_split_dt_prev = meta.dt_prev;
-  app->op_split_dt_suggested = meta.dt_suggested;
 
   return rstat;
 }

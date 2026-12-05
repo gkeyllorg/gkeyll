@@ -1,6 +1,8 @@
 #include <gkyl_vlasov_priv.h>
 
-// Take a time-step with SSP-RK3; the status holds the step taken and the
+// Take a time-step with SSP-RK3; the boundary conditions of each stage are
+// applied at the time of that stage's forward-Euler step (tcurr, tcurr + dt,
+// tcurr + dt/2). The status holds the step taken and the
 // step suggested, the smallest of the bounds of the three stages of the step
 // taken: each stage evaluates its bound on its own state, and a step suggested
 // from the last stage alone is retaken wherever an earlier stage allows less
@@ -70,7 +72,7 @@ update_ssp_rk3(gkyl_vlasov_app *app, double dt0, bool retake)
           );
 
           dt_suggested = fmin(dt_suggested, st.dt_suggested);
-          vm_apply_bc(app, tcurr, fout, fluidout, app->field->emnew);
+          vm_apply_bc(app, tcurr + dt, fout, fluidout, app->field->emnew);
 
           // Limit fluid and EM solutions if desired (done after update as post-hoc fix)
           for (int i = 0; i < num_species; ++i) {
@@ -122,7 +124,7 @@ update_ssp_rk3(gkyl_vlasov_app *app, double dt0, bool retake)
           );
 
           dt_suggested = fmin(dt_suggested, st.dt_suggested);
-          vm_apply_bc(app, tcurr, fout, fluidout, app->field->emnew);
+          vm_apply_bc(app, tcurr + dt / 2, fout, fluidout, app->field->emnew);
 
           // Limit fluid and EM solutions if desired (done after update as post-hoc fix)
           for (int i = 0; i < num_species; ++i) {

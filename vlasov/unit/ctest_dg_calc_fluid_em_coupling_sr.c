@@ -140,11 +140,9 @@ test_sr_node_solve(void)
             max_energy = fmax(max_energy, fabs(de) / etot);
           }
           // Every species Newtonian: the Newtonian node solve called with G = 1, the same
-          // operations on the same numbers. The two results are equal unless the compiler
-          // evaluates the two inlined copies in a different order (it does with fast-math), and
-          // then they differ by the round-off of the node solve, which stays at round-off of the
-          // momenta and of E for every omega_p dt and Omega dt (the solve is split along and across
-          // B).
+          // operations on the same numbers. The results are equal unless the compiler orders the
+          // two inlined copies differently (fast-math), and then agree to round-off of the momenta
+          // and of E.
           bool none[3] = {false, false, false};
           struct sr_euler_eos sr_eos[3] = {eos, eos, eos};
           double rho[3], energy[3] = {0.0}, M[9], M_ref[9], E[3], E_ref[3], B[3], den[3];

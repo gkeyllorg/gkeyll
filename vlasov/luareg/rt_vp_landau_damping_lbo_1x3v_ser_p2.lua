@@ -4,10 +4,10 @@
 -- The 3V Maxwellian keeps vy and vz on 4 cells each. LBO self-collisions at nu = 0.05 omega_pe act
 -- on the electrons.
 -- Collisionless linear theory at k lambda_D = 0.5: omega = 1.4157 omega_pe, damping rate gamma =
--- 0.1533 omega_pe.
+-- 0.1534 omega_pe.
 -- Figures of merit (serendipity p2, 8 x 16 x 4 x 4 cells): the field-energy peaks over t = 0.5-12
 -- decay at gamma = 0.1454 and recur at omega = 1.388; the field energy at t = 20 is 0.00059 of its
--- initial value. The fitted rate is below the collisionless linear-theory rate 0.1533.
+-- initial value. The fitted rate is below the collisionless linear-theory rate 0.1534.
 
 local Vlasov = G0.Vlasov
 

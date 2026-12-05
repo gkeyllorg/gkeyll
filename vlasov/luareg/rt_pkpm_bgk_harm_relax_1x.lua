@@ -13,7 +13,7 @@
 -- harmonic at the collision frequency: int w M0_y dw, int w N_y dw and int N_y dw all decay at rate
 -- 1.00001, fitted over the frames, and each stays within 2e-7 (relative) of one exponential down to
 -- 0.0067 of its initial value (Vlasov 1x3v: the off-diagonal pressure at 1.00003 and the
--- perpendicular heat flux at 1.00007).
+-- perpendicular heat flux at 1.00003).
 local Vlasov = G0.Vlasov
 
 -- Mathematical constants (dimensionless).

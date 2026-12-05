@@ -488,7 +488,7 @@ test_moments(int cdim, int vdim, int poly_order, bool use_tensor, bool use_nonun
     gkyl_cart_modal_tensor(&cbasis, cdim, poly_order);
     gkyl_cart_modal_tensor(&vbasis, vdim, poly_order);
   } else if (poly_order == 1) {
-    // Serendipity p=1 IS the hybrid: p=1 conf x p=2 Serendipity velocity basis.
+    // Serendipity p=1 is the hybrid: p=1 conf x p=2 Serendipity velocity basis.
     gkyl_cart_modal_ser_hybrid(&pbasis, cdim, vdim);
     gkyl_cart_modal_serendip(&cbasis, cdim, poly_order);
     gkyl_cart_modal_serendip(&vbasis, vdim, 2);

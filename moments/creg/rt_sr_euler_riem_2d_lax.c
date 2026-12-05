@@ -1,7 +1,7 @@
-// Two-dimensional relativistic Riemann problem (Del Zanna & Bucciantini 2002; section 4.7 of Mignone &
-// Bodo 2005) for the special relativistic Euler equations with an ideal gas, gas_gamma = 5/3, and the
-// Lax Riemann solver, on [-1, 1]^2 with 256 x 256 cells to t = 0.8. Quadrants (rho, v_x, v_y, p):
-// (5.477875e-3, 0, 0, 2.762987e-3) for x, y > 0; (0.1, 0.99, 0, 1) for x < 0 < y;
+// Two-dimensional relativistic Riemann problem (Del Zanna & Bucciantini 2002; section 4.7 of
+// Mignone & Bodo 2005) for the special relativistic Euler equations with an ideal gas, gas_gamma =
+// 5/3, and the Lax Riemann solver, on [-1, 1]^2 with 256 x 256 cells to t = 0.8. Quadrants (rho,
+// v_x, v_y, p): (5.477875e-3, 0, 0, 2.762987e-3) for x, y > 0; (0.1, 0.99, 0, 1) for x < 0 < y;
 // (0.5, 0, 0, 1) for x, y < 0; (0.1, 0, 0.99, 1) for y < 0 < x. Rho is the rest-frame density.
 // The lower-left quadrant is bounded by two tangential discontinuities and a jet emerges along the
 // main diagonal.

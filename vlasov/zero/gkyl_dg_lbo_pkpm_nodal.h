@@ -9,7 +9,7 @@
 // Input packaged as a struct
 struct gkyl_dg_lbo_pkpm_nodal_inp {
   const struct gkyl_basis *conf_basis; // Configuration-space basis functions (p=1 serendipity).
-  const struct gkyl_basis *phase_basis; // Phase-space basis functions (hybrid).
+  const struct gkyl_basis *phase_basis; // Phase-space basis functions (p=1 serendipity hybrid).
   const struct gkyl_range *conf_range; // Configuration-space range for indexing nu and prim_moms.
   const struct gkyl_range *vel_range; // Velocity-space range of the velocity map.
   const struct gkyl_vlasov_velocity_map
@@ -34,7 +34,7 @@ struct gkyl_dg_lbo_pkpm_nodal_inp {
  *
  * The velocity grid is the image of the computational one under the velocity map, linear in each
  * cell, and the blocks are stored with its Jacobian (a constant of the cell). The terms of one
- * cell act on the stored blocks with the physical centre w_c and width dw of the cell; at a
+ * cell act on the stored blocks with the physical center w_c and width dw of the cell; at a
  * velocity face each of the two cells is divided by its Jacobian, and the value and slope of the
  * diffusion come from the polynomial recovered on the two physical cells.
  *

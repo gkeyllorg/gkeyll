@@ -52,6 +52,7 @@ gkyl_fluid_coll_cross_advance_cu(
   );
 }
 
+// One thread per configuration cell.
 __global__ static void
 gkyl_fluid_coll_cross_advance_at_cu_kernel(
   const struct gkyl_fluid_coll_cross *up, struct gkyl_range conf_range, double dt,

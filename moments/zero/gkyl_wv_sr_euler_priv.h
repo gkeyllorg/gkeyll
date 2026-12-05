@@ -3,8 +3,8 @@
 // Private header of wv_sr_euler: the equation of state, the primitive recovery, the fluxes and the
 // Riemann solvers of the special relativistic Euler equations, in the state [D, S_x, S_y, S_z, tau]
 // (gkyl_wv_sr_euler.h). The primitive variables are the rest-frame density rho, Theta = p/rho and
-// the spatial four-velocity u = W v. Everything is GKYL_CU_DH static inline so that other solvers
-// can use it through the equation object.
+// the spatial four-velocity u = W v. The functions are static so that other solvers (the DG SR
+// Euler updaters of the Vlasov app) can include them; all but sr_euler_eos_init are GKYL_CU_DH.
 
 #include <float.h>
 #include <math.h>
@@ -359,7 +359,7 @@ sr_euler_q(const double *q)
 /**
  * Starting value of the primitive recovery: the smaller of the cold estimate, Theta at the
  * specific internal energy W_c q/D (exact for a gas at rest), and the ultra-relativistic closure
- * p = a_ur rho h (accurate when h >> 1 and observed never to fall below the root).
+ * p = a_ur rho h (accurate when h >> 1).
  *
  * @param eos Equation of state.
  * @param q Conserved state, D > 0.
@@ -622,13 +622,12 @@ sr_euler_wave_lax(
 
 /**
  * Davis wave speeds lambda_L = min lambda-, lambda_R = max lambda+, widened by 1e-8 of the largest
- * speed, and the HLL state. The HLL state divides the flux jump by the bracket width, and a cold
- * ultra-relativistic flow has lambda+- within 1e-12 of each other: there a last-bit difference of
- * the two fluxes (fast-math rounds the two inlined evaluations differently) would give waves of
- * 1e-5 of the state. The widening bounds that to about 1e-8; it changes the flux only where the
- * bracket straddles zero, by 1e-8 of the dissipation. The state is written as
- * q_l + (lambda_R (q_r - q_l) - (f_r - f_l))/(lambda_R - lambda_L) so that it is q_l exactly when the
- * states are equal (the form with lambda_R q_r - lambda_L q_l loses digits in narrow brackets).
+ * speed, and the HLL state. The HLL state divides the flux jump by the bracket width, which is
+ * near zero in a cold ultra-relativistic flow; the widening bounds the waves that a last-bit
+ * difference of the two fluxes gives there, and changes the flux by 1e-8 of the dissipation where
+ * the bracket straddles zero. The state is written as
+ * q_l + (lambda_R (q_r - q_l) - (f_r - f_l))/(lambda_R - lambda_L), which is q_l when the states
+ * are equal and keeps its digits in narrow brackets.
  *
  * @param ql Left state.
  * @param qr Right state.
@@ -732,15 +731,14 @@ sr_euler_hllc_star(
 }
 
 /**
- * HLLC waves (Mignone & Bodo 2005, the eq. (17) sign fixed). lambda* is the stable root of their
- * eq. (18), clamped into the HLL bracket with a margin of at least a few ulps of the speeds; p* is
- * the one of the HLL relation p* = F_mx - lambda* F_E for both sides, so the three-wave
- * decomposition is conservative for any lambda*. The star states are then scaled toward the HLL
- * state by one theta in [0, 1]: the largest that keeps both admissible, capped by a conditioning
- * factor that goes to 0 when lambda* comes within 1e-6 of the largest speed of an outer speed. The
- * decomposition stays conservative; theta = 1 is HLLC and theta = 0 is HLL. theta < 1 guards
- * round-off in cold, ultra-relativistic, high-contrast pairs; in exact arithmetic the admissibility
- * bound was never needed in the Phase 0 tests.
+ * HLLC waves (Mignone & Bodo 2005, with the sign of their eq. (17) corrected). lambda* is the
+ * stable root of their eq. (18), clamped into the HLL bracket with a margin of at least a few ulps
+ * of the speeds; p* is that of the HLL relation p* = F_mx - lambda* F_E for both sides, so the
+ * three-wave decomposition is conservative for any lambda*. The star states are scaled toward the
+ * HLL state by one theta in [0, 1], which keeps the decomposition conservative: the largest theta
+ * that keeps both admissible, capped by a conditioning factor that goes to 0 as the distance of
+ * lambda* to an outer speed falls to 1e-6 of the largest speed. theta = 1 is HLLC and theta = 0 is
+ * HLL; theta < 1 guards round-off in cold, ultra-relativistic, high-contrast pairs.
  *
  * @param ql Left state.
  * @param qr Right state.
@@ -779,7 +777,7 @@ sr_euler_hllc_waves(
   double ps = fh[1] - ls * feh;
 
   // Conditioning: the star states carry 1/(lambda - lambda*), so their round-off is about
-  // eps |lambda|/(lambda - lambda*). theta_cond goes from 1 to 0 as the smaller distance of
+  // eps |lambda|/(lambda - lambda*). th_cond goes from 1 to 0 as the smaller distance of
   // lambda* to an outer speed falls from 2e-6 to 1e-6 of the largest speed (cold,
   // ultra-relativistic brackets), keeping that round-off below about 1e-10 of the state.
   double r = fmin(ls - sl, sr - ls);
@@ -1044,7 +1042,7 @@ sr_euler_no_slip(
 }
 
 // Riemann variables are the conserved variables (no characteristic decomposition for a general
-// equation of state yet).
+// equation of state).
 GKYL_CU_DH static inline void
 sr_euler_cons_to_riem(
   const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout

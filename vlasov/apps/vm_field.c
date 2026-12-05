@@ -1097,14 +1097,15 @@ vm_field_write(gkyl_vlasov_app *app, double tm, int frame, const struct gkyl_arr
 {
   struct timespec wst = gkyl_wall_clock();
 
-  // The field frame also stores the steps of the staggered operator split (zero without it).
+  // The field frame also stores the last step of the staggered operator split (zero without it)
+  // and the suggested step.
   struct gkyl_msgpack_data *mt = vlasov_array_meta_new((struct vlasov_output_meta){
     .frame = frame,
     .stime = tm,
     .poly_order = app->poly_order,
     .basis_type = app->basis.id,
     .dt_prev = app->op_split_dt_prev,
-    .dt_suggested = app->op_split_dt_suggested,
+    .dt_suggested = app->dt_suggested,
   });
 
   const char *fmt = "%s-field_%d.gkyl";

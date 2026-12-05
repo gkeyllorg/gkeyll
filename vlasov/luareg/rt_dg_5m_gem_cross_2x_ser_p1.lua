@@ -8,7 +8,7 @@
 -- T_i / m_i)^(3/2), is 1.63e-3 at t = 0 (0.016 mu_0 v_A d_i; uniform, as the temperatures are), and
 -- the field starts at E_z = eta J_z, whose force on each species balances the friction. In the cell
 -- averages of the midplane nu_ei is 0.042 at t = 0 (the electron cyclotron frequency is 2.5) and
--- 0.001 to 0.009 at the end, as the electrons heat.
+-- 0.001 to 0.010 at the end, as the electrons heat.
 --
 -- Figures of merit at t = 25 / Omega_ci (64 x 32 cells, serendipity p1, 4167 steps): the internal
 -- energy of the electrons rises from 0.114 to 0.300 (0.183 without collisions,

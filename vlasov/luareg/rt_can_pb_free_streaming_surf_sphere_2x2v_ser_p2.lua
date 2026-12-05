@@ -6,7 +6,7 @@
 -- 213 steps): at t = 0.5 the density differs from the characteristics solution by 2.6e-3 in
 -- relative L1 (int |n - n_exact| dA / int n_exact dA) and by at most 0.018 pointwise (at the cell
 -- edges) while the pattern has decayed from the range 0.3-2.30 to 0.66-1.07; mass and energy
--- conserved to round-off.
+-- conserved to round-off (below 5e-14).
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

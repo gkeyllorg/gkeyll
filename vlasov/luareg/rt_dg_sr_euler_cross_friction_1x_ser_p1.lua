@@ -16,9 +16,9 @@
 -- Figures of merit (2 cells, to t = 4, 13 steps, nu dt between 0.48 and 0.59): each step multiplies
 -- the difference of the momenta by R(nu dt) to 2e-4, with
 -- R(z) = [1/3 + (2/3) (3/4 + (1/4)/(1 + z))/(1 + z/4)]/(1 + 2 z/3), the factor of the three
--- backward-Euler stage steps of a step with z = nu dt; the difference ends at 2.35e-3 of its initial
--- value and the temperatures at 0.500062 (the frictional heating). The total momentum stays zero,
--- the densities do not change, and the total energy changes by less than 2e-15 of its value
+-- backward-Euler stage steps of a step with z = nu dt; the difference ends at 2.35e-3 of its
+-- initial value and the temperatures at 0.500062 (the frictional heating). The total momentum stays
+-- zero, the densities do not change, and the total energy changes by less than 2e-15 of its value
 -- (round-off).
 
 local Vlasov = G0.Vlasov

@@ -15,7 +15,7 @@
 -- detunes the cyclotron frequency Omega_c / (h W).
 --
 -- Figures of merit (2 cells, cfl_frac = 0.1, 119 steps): at t = 10, S_y / D = 0.426462 and S_z / D
--- = -0.019033, errors 2.3e-4 and 4.3e-5; D does not change and the state stays uniform.
+-- = -0.019033, errors 2.2e-4 and 4.3e-5; D does not change and the state stays uniform.
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
 

@@ -45,8 +45,8 @@ pkpm_vel_map_dev(const struct gkyl_range *vel_range, const struct gkyl_vlasov_ve
   };
 }
 
-// The host arrays of a map for the length of one call: nothing is acquired or released. (The
-// host copies of the arrays, which are the arrays themselves unless the map is on a device.)
+// The host arrays of a map (vmap_host and jacob_vel_host, the arrays themselves unless the map
+// is on a device) for the length of one call: nothing is acquired or released.
 static inline struct pkpm_vel_map
 pkpm_vel_map_borrow(const struct gkyl_vlasov_velocity_map *vel_map)
 {

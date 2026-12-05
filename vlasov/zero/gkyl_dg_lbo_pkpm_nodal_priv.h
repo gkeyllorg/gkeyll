@@ -117,7 +117,7 @@ vol(
 
   const double *vmap = pkpm_vel_map_vmap(&lbo->vel_map, idx[cdim]);
 
-  // The rate of the cell is the largest of the rates of its nodes, with the physical centre and
+  // The rate of the cell is the largest of the rates of its nodes, with the physical center and
   // width of the cell.
   double w_abs, rdv, rate_max = 0.0;
   pkpm_vel_map_cell_extent(vmap, &w_abs, &rdv);

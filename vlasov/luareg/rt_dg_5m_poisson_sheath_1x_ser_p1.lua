@@ -1,5 +1,5 @@
--- Sheath formation with two DG Euler (5-moment, gas_gamma = 5/3) fluids, electrons and ions, and the
--- Poisson field: the fluid counterpart of rt_vp_sheath_1x1v.c.
+-- Sheath formation with two DG Euler (5-moment, gas_gamma = 5/3) fluids, electrons and ions, and
+-- the Poisson field: the fluid counterpart of rt_vp_sheath_1x1v.c.
 -- Half domain: symmetry plane at x = 0 (reflecting fluids, zero normal field), absorbing grounded
 -- wall at x = Lx (phi = 0). The absorbing wall of a fluid is a boundary flux: that of the particles
 -- of the Maxwellian of the wall cell that move toward the wall (none come back). A boundary-flux
@@ -8,9 +8,10 @@
 -- the pre-sheath plasma at that temperature. The position map clusters the cells at the wall.
 -- Run to t = 1000/omega_pe.
 -- Figures of merit at t = 1000 (16 cells): midplane-to-wall potential drop e*dphi/Te = 2.129, ion
--- wall flux / (n_mid c_s) = 0.493, ion speed at the wall / c_s = 1.749, with c_s = sqrt((Te + Ti)/mi)
--- (rt_vp_sheath_1x1v.c: 1.925, 0.509, 1.629). Both species lose particles at the same rate, so the
--- total charge stays constant.
+-- wall flux / (n_mid c_s) = 0.493, ion speed at the wall / c_s = 1.749, with
+-- c_s = sqrt((Te + Ti)/mi) (rt_vp_sheath_1x1v.c: 1.925, 0.509, 1.629). The total charge N_i - N_e
+-- rises to 1.14 at t = 6.2 and ends at 0.553; at t = 1000 the electron and ion wall fluxes differ
+-- by 0.3%.
 
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler

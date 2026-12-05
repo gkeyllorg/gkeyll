@@ -6,7 +6,7 @@
 -- In the Euler limit the pulse returns unchanged to its starting position. With collisions at nu =
 -- 100 the heat flux relaxes at nu, so the gas conducts heat with thermal diffusivity chi = T/(m nu)
 -- and the pulse, a temperature perturbation at constant pressure, decays as exp(-chi k^2 t), k^2 =
--- 2 pi^2; the measured decay beyond it is the numerical diffusion of the scheme.
+-- 2 pi^2; the measured amplitudes are below this estimate.
 -- Figures of merit (16 x 16 x 8 cells): at t = 2 the mode with k along b has amplitude 0.651 and
 -- the mode with k across b 0.642, against exp(-chi k^2 t) = 0.674 for chi = T/(m nu). BGK relaxes
 -- the first harmonic toward its gyrotropic target at nu, so the gas conducts heat across b as along

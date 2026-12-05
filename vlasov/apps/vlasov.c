@@ -41,10 +41,12 @@ vlasov_array_meta_new(struct vlasov_output_meta meta)
   mpack_write_cstr(&writer, "basisType");
   mpack_write_cstr(&writer, meta.basis_type);
 
-  // the staggered operator split's last and suggested steps (for a restart)
-  if (meta.dt_prev > 0.0 || meta.dt_suggested > 0.0) {
+  // the last step of the staggered operator split and the suggested step (for a restart)
+  if (meta.dt_prev > 0.0) {
     mpack_write_cstr(&writer, "dt_prev");
     mpack_write_double(&writer, meta.dt_prev);
+  }
+  if (meta.dt_suggested > 0.0) {
     mpack_write_cstr(&writer, "dt_suggested");
     mpack_write_double(&writer, meta.dt_suggested);
   }
@@ -132,11 +134,10 @@ vlasov_fluid_is_euler_3dof(const struct gkyl_vlasov_fluid_species *fluid)
 
 // Collisions of a special relativistic Euler fluid: Coulomb collisions with other such fluids
 // (the Coulomb model of gkyl_fluid_coll_cross). The rates are those of Maxwell-Juttner
-// distributions in three velocity dimensions, the Synge gas with vdim = 3 or its RC fit
-// (fundamental). Deferred: a Newtonian partner (the node solve takes such a pair; it needs the
-// choice of its collision model and of the units of the Newtonian species, c = 1, and tests) and
-// prescribed frequencies (cross_nu fixes neither the dependence on the temperatures nor that on
-// the drift, which the Coulomb rates carry; it needs a relativistic form of the Greene matrix).
+// distributions in three velocity dimensions, so the equation of state must be the Synge gas
+// with vdim = 3 or its RC fit. Newtonian partners and prescribed frequencies are not available
+// (cross_nu fixes neither the dependence on the temperatures nor that on the drift, which the
+// Coulomb rates carry).
 static void
 vlasov_check_sr_fluid_collisions(
   const gkyl_vlasov_app *app, const struct gkyl_vm *vm, const struct gkyl_vlasov_species *inp
@@ -423,6 +424,23 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
     memcpy(&app->local, &app->global, sizeof(struct gkyl_range));
     memcpy(&app->local_ext, &app->global_ext, sizeof(struct gkyl_range));
   } else {
+    // The decomposition has one block per rank of the communicator.
+    int comm_rank, comm_size;
+    gkyl_comm_get_rank(vm->parallelism.comm, &comm_rank);
+    gkyl_comm_get_size(vm->parallelism.comm, &comm_size);
+    int ncuts = 1;
+    for (int d = 0; d < cdim; ++d) {
+      ncuts *= vm->parallelism.cuts[d];
+    }
+    if (ncuts != comm_size) {
+      if (comm_rank == 0) {
+        fprintf(
+          stderr, "*** Number of ranks, %d, does not match total cuts, %d!\n", comm_size, ncuts
+        );
+      }
+      gkyl_exit("gkyl_vlasov_app_new: the cuts do not match the number of ranks.");
+    }
+
     // Create decomp.
     app->decomp = gkyl_rect_decomp_new_from_cuts(app->cdim, vm->parallelism.cuts, &app->global);
 
@@ -623,8 +641,8 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   app->src_dt_func = vlasov_src_dt_none;
   app->src_omega_p_sq = 0;
   app->op_split_dt_prev = 0.0;
-  app->op_split_dt_suggested = 0.0;
   app->op_split_synced = false;
+  app->dt_suggested = 0.0;
   if (num_coupled_fluids > 0 && app->has_field && app->field->field_id == GKYL_FIELD_PHI) {
     if (app->use_explicit_sources) {
       gkyl_exit(
@@ -884,10 +902,10 @@ void
 gkyl_vlasov_app_apply_ic(gkyl_vlasov_app *app, double t0)
 {
   app->tcurr = t0;
-  // a new run of the staggered operator split
+  // a new run: no previous update
   app->op_split_dt_prev = 0.0;
-  app->op_split_dt_suggested = 0.0;
   app->op_split_synced = false;
+  app->dt_suggested = 0.0;
   for (int i = 0; i < app->num_species; ++i) {
     vlasov_species_apply_ic(app, &app->species[i], t0);
   }
@@ -1036,8 +1054,14 @@ gkyl_vlasov_update(gkyl_vlasov_app *app, double dt)
   app->stat.nup += 1;
 
   struct timespec wst = gkyl_wall_clock();
+  if (app->dt_suggested > 0.0) {
+    dt = fmin(dt, app->dt_suggested);
+  }
   struct gkyl_update_status status = app->update_func(app, dt);
   app->tcurr += status.dt_actual;
+  if (status.success) {
+    app->dt_suggested = status.dt_suggested;
+  }
 
   app->stat.total_tm += gkyl_time_diff_now_sec(wst);
 
@@ -1415,6 +1439,7 @@ vlasov_header_from_file(gkyl_vlasov_app *app, const char *fname)
 
     rstat.frame = meta.frame;
     rstat.stime = meta.stime;
+    rstat.dt_suggested = meta.dt_suggested;
 
     gkyl_grid_sub_array_header_release(&hdr);
   }
@@ -1568,6 +1593,7 @@ gkyl_vlasov_app_read_from_frame(gkyl_vlasov_app *app, int frame)
     return sstat;
   }
 
+  app->dt_suggested = rstat.dt_suggested;
   return rstat;
 }
 

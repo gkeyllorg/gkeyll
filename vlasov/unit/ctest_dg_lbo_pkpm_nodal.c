@@ -145,7 +145,7 @@ case_init(
   gkyl_array_clear(s->fnodal, 0.0);
 }
 
-// The physical centre and width of velocity cell vel_idx and its Jacobian.
+// The physical center and width of velocity cell vel_idx and its Jacobian.
 static void
 case_vel_cell(const struct lbo_case *s, int vel_idx, double *w_cell, double *dw, double *jacob)
 {
@@ -306,7 +306,7 @@ test_moments(int cdim, bool stretched)
   TEST_MSG("cdim %d: moments of the operator off by %g (largest %g)", cdim, err_mom, max_mom);
 
   // largest node rate: 2.5 (2/dw) nu |u - w_c| + 3 nu + 9 (2/dw)^2 nu vtsq, with the physical
-  // centre and width of the velocity cell
+  // center and width of the velocity cell
   double err_cfl = 0.0, max_cfl = 0.0;
   gkyl_range_iter_init(&iter, &s.prange);
   while (gkyl_range_iter_next(&iter)) {

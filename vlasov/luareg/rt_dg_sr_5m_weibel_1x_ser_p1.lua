@@ -2,8 +2,8 @@
 -- relativistic Euler fluids and the Maxwell field of the Vlasov app (1x; c = 1). Two electron beams
 -- (RC equation of state, Theta = 1e-4) of velocities +/- 0.9 c along z (Lorentz factor W = 2.294),
 -- each with half of the density n0 = 1 in the laboratory frame. The ions are a neutralizing
--- background that does not move: they are not a species of the run, as in the kinetic tests, and
--- the Maxwell field advances E from the current of the beams. The transverse mode (E_z, B_y) of
+-- background that does not move: they are not a species of the run, as in rt_vlasov_sr_weibel_1x2v,
+-- and the Maxwell field advances E from the current of the beams. The transverse mode (E_z, B_y) of
 -- cold beams with the wave vector k along x, across the beams, obeys
 --   omega^4 - omega^2 (c^2 k^2 + omega_p^2 / W^3) - omega_p^2 k^2 v^2 / W = 0,
 -- with omega_p^2 = n0 q^2 / (epsilon_0 m) = 1, and grows at Gamma with Gamma^2 = [sqrt(a^2 + 4
@@ -12,10 +12,10 @@
 -- the implicit fluid-Maxwell source step.
 --
 -- Figures of merit (32 cells, to t = 25, 382 steps): the amplitude of B_y grows at the rate
--- 0.51208, half of the slope of the logarithm of the B_y field energy over 15 <= t <= 25, where
--- that energy rises from 1.7e-7 to 4.8e-3 (the energy tau of the beams is 8.13). The sum of the
--- field energy and of the fluid energies tau changes by 8.3e-8 of its value, and the totals of D by
--- less than 5e-14 (round-off).
+-- 0.51208, half of the slope of the logarithm of the B_y field energy int B_y^2 dx / (2 mu_0) over
+-- 15 <= t <= 25, where that energy rises from 8.5e-8 to 2.4e-3 (the energy tau of the beams is
+-- 8.13). The sum of the field energy and of the fluid energies tau changes by 8.3e-8 of its value,
+-- and the totals of D by less than 5e-14 (round-off).
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
 

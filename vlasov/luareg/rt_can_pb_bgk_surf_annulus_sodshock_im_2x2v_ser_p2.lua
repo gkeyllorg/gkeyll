@@ -1,9 +1,10 @@
 -- Sod shock tube on an annulus run through the 2x2v canonical Poisson-bracket solver with a single
 -- periodic angular cell (2x2v). Same problem as the 1x2v annulus test (polar metric diag(1, r^2),
 -- jump at r = 1, implicit BGK at collision frequency 2000.0); the angular direction is uniform, so
--- the 2x2v kernels must reproduce the 1x2v run. Figures of merit (serendipity p2, 32 x 1 x 8 x 12
--- cells, 262 steps): L1 density error 0.0130 against the planar exact solution, shock at r =
--- 1.1927, contact at 1.0781; mass and energy conserved to round-off.
+-- the solution must stay independent of theta (its theta-dependent modes stay at round-off).
+-- Figures of merit (serendipity p2, 32 x 1 x 8 x 12 cells, 262 steps): L1 density error 0.0130
+-- against the planar exact solution, shock at r = 1.1927, contact at 1.0781; mass conserved to
+-- round-off (below 5e-14) and energy to the moment-correction tolerance (1e-12).
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

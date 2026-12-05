@@ -12,7 +12,7 @@
 -- Figures of merit (32 x 16 cells): the shock at 0.686 and the contact at 0.581 (where the cell
 -- averages of the density cross the middle of each jump) lie within 0.1 cells of the exact Euler
 -- positions; over the three cells between them the density averages 0.230 and the velocity 0.827,
--- with 0.874 (3.9% high) in the cell behind the shock; the L1 error of the cell averages of the
+-- with 0.874 (3.9% high) in the middle one; the L1 error of the cell averages of the
 -- density against the exact solution is 0.0069. The constraints hold to the correction tolerance of
 -- the BGK target (1e-14).
 

@@ -5,7 +5,8 @@
 -- the solution is the Euler one with gamma = 2. The exact planar Riemann solution bounds the
 -- early-time profile. Figures of merit
 -- (serendipity p2, 64 x 12 x 12 cells, 197 steps): L1 density error 0.0076 against the planar exact
--- solution, shock at theta = 1.7702, contact at 1.6475; mass and energy conserved to round-off.
+-- solution, shock at theta = 1.7702, contact at 1.6475; mass conserved to round-off (below 5e-14)
+-- and energy to the moment-correction tolerance (1e-12).
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

@@ -4,8 +4,8 @@
 -- E_z = cos(omega t) is along z and the background magnetic field B_0 = 1 along x; omega = 0.5
 -- Omega_c with Omega_c = q B_0 / m the cyclotron frequency, the non-resonant case. The fields are
 -- external and the species does not feed back on them. Momenta are in units of mc and the
--- temperature is 0.25 mc^2. The drive accelerates the bulk to relativistic speed, so the
--- relativistic cyclotron frequency Omega_c / gamma detunes it: the mean momentum |<p>| = |M1| / M0
+-- temperature is 0.25 mc^2. The drive accelerates the bulk to relativistic speed: the mean momentum
+-- |<p>| = |M1| / M0
 -- from the integrated moments peaks at 4.72 mc at t = 9.4 (sqrt(1 + |<p>|^2) = 4.82), and the mean
 -- Lorentz factor (integrated energy over M0) rises from 1.47 to 5.00 at t = 9.4. The momentum box
 -- (+-8 mc in p_y and p_z) contains the distribution: at t = 10 the outermost p_y and p_z cells hold

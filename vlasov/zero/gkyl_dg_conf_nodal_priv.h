@@ -25,7 +25,7 @@ GKYL_CU_D static const gkyl_dg_conf_nodal_kern_list dg_conf_nodal_conf_to_modal_
   dg_conf_nodal_conf_to_modal_3x_ser_p1
 };
 
-// Phase-space kernels (hybrid basis), by cdim and then by vdim.
+// Phase-space kernels (serendipity hybrid basis), by cdim and then by vdim.
 GKYL_CU_D static const gkyl_dg_conf_nodal_kern_list dg_conf_nodal_phase_to_nodal_kernels[] = {
   // 1x kernels
   {dg_conf_nodal_phase_to_nodal_1x1v_serhyb_p1, NULL, NULL}, // 0

@@ -11,7 +11,7 @@ typedef struct gkyl_dg_conf_nodal gkyl_dg_conf_nodal;
 struct gkyl_dg_conf_nodal_inp {
   const struct gkyl_basis *conf_basis; // Configuration-space basis functions (p=1 serendipity).
   const struct gkyl_basis *
-    phase_basis; // Phase-space basis functions (hybrid), or 0 if only configuration-space arrays are converted.
+    phase_basis; // Phase-space basis (p=1 serendipity hybrid), NULL for configuration arrays only.
   bool use_gpu; // bool to determine if on GPU.
 };
 
@@ -28,10 +28,10 @@ struct gkyl_dg_conf_nodal_inp {
  *
  * A configuration-space expansion becomes its 2^cdim node values. A phase-space expansion, in a
  * basis that is the tensor product of the configuration basis and a velocity basis of NV
- * functions (the hybrid basis), becomes fnodal[q*NV + j]: the velocity mode j at node q, so each
- * node holds a contiguous velocity-space expansion. Nodal arrays have the same number of
- * components as the modal ones, and arrays with several expansions per cell (blocks) are
- * converted block by block.
+ * functions (the serendipity hybrid basis), becomes fnodal[q*NV + j]: the velocity mode j at
+ * node q, so each node holds a contiguous velocity-space expansion. Nodal arrays have the same
+ * number of components as the modal ones, and arrays with several expansions per cell (blocks)
+ * are converted block by block.
  *
  * At p=1 the weak product (or division) of configuration-space expansions has the pointwise
  * product (or quotient) of their node values, so operators with configuration-dependent

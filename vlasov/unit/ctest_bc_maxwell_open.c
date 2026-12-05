@@ -11,7 +11,7 @@
 //     cell;
 //   * a boundary cell that holds the held field gives a ghost cell with the held field (a held
 //     field has no psi);
-//   * the updater on the device gives the ghost cells of the host.
+//   * the updater on the device passes the same checks.
 #include <math.h>
 
 #include <acutest.h>
@@ -122,9 +122,8 @@ test_open(int cdim, bool use_gpu)
             h[c] = basis.eval_expand(xi_ghost, &held_d[c * nb]);
           }
           if (pass == 1) {
-            // the boundary cell holds what the test put there, not the held field of its own
-            // position, so only the form of the check below applies; here the ghost cell of a
-            // boundary cell equal to the mirror image of the held ghost field is tested instead
+            // not checked: the boundary cell does not hold the mirror image of the held field
+            // (that case is tested below)
             continue;
           }
           // state of the face: the average of the two sides
@@ -199,7 +198,7 @@ test_open(int cdim, bool use_gpu)
   TEST_MSG("%dx: normal E and phi off the mirror image by %.3e", cdim, max_normal);
   TEST_CHECK(max_held < 1.0e-14);
   TEST_MSG("%dx: ghost cell of the held field off by %.3e", cdim, max_held);
-  // the updater holds one reference to the held field while it lives
+  // the updaters released the references they held to the held field
   TEST_CHECK(held_run->ref_count.count == 1);
 
 #ifdef GKYL_HAVE_CUDA

@@ -829,8 +829,9 @@ gk_neut_species_kinetic_init(
     io_meta_conf_union, &gkns->io_meta_conf_len
   );
 
-  // Metadata for phase-space quantities. The configuration/velocity split is written for the
-  // p=1 (tensor) hybrid basis, whose id and component count alone do not fix it.
+  // Metadata for phase-space quantities. The configuration/velocity split (num_cdim, num_vdim) is
+  // written for the p=1 (tensor) hybrid basis, so readers need not infer it from the basis id and
+  // component count.
   struct gkyl_msgpack_map_elem io_meta_phase[] = {
     {.key = "value_form", .elem_type = GKYL_MP_STRING, .cval = "modal"},
     {.key = "poly_order", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = gkns->basis.poly_order},

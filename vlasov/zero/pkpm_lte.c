@@ -11,7 +11,7 @@
 #include <gkyl_pkpm_vel_map_priv.h>
 
 struct gkyl_pkpm_lte {
-  struct pkpm_vel_map vel_map; // Velocity map: the physical centre and width of every cell.
+  struct pkpm_vel_map vel_map; // Velocity map: the physical center and width of every cell.
   struct gkyl_range vel_range;
   int num_quad;
   double eps;
@@ -55,7 +55,7 @@ gkyl_pkpm_lte_proj(const struct gkyl_pkpm_lte *up, const double *moms, struct gk
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &up->vel_range);
   while (gkyl_range_iter_next(&iter)) {
-    // the physical centre and half width of the cell, w = vmap[0]/sqrt(2) + sqrt(3/2) vmap[1] eta
+    // the physical center and half width of the cell, w = vmap[0]/sqrt(2) + sqrt(3/2) vmap[1] eta
     const double *vmap = pkpm_vel_map_vmap(&up->vel_map, iter.idx[0]);
     double wc = 0.7071067811865475 * vmap[0], half_dw = 1.224744871391589 * vmap[1];
     double *f_d = gkyl_array_fetch(f_lte, gkyl_range_idx(&up->vel_range, iter.idx));

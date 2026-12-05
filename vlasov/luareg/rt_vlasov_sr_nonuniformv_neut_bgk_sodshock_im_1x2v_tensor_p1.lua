@@ -2,22 +2,21 @@
 -- (special-relativistic Vlasov, 1x2v, hybrid basis: p = 1 in x, p = 2 in velocity). Density 1 and
 -- pressure 1 on the left, density 1/8 and pressure 1/10 on the right, at rest. The collision
 -- frequency 1e4 puts the mean free path, about c/nu, at 1/160 of a uniform cell, so the kinetic
--- solution should follow the Euler equations of the Maxwell-Juttner (Synge) gas in two velocity
+-- solution follows the Euler equations of the Maxwell-Juttner (Synge) gas in two velocity
 -- dimensions; the collisions are advanced by backward Euler. Temperatures are in units of mc^2.
 -- The BGK target is the Maxwell-Juttner distribution with the lab-frame density, momentum and
 -- energy of f (Landau matching), so the operator conserves all three.
 -- Quadratic velocity maps cluster the cells at the origin of velocity space.
 -- A cubic position map clusters the configuration cells at the initial discontinuity (smallest cell
--- Lx/256), which the p = 1 bases need to keep the stationary-frame temperature positive through the
--- first stage.
+-- Lx/256).
 -- Exact solution at t = 0.3: shock at x = 0.742, contact at 0.635, post-shock lab-frame density
 -- 0.2817, velocity 0.4489.
 -- Measured at t = 0.3 from frame 1: the post-shock lab-frame density and velocity (M0 and M1x/M0 at
--- x = 0.689, midway between the exact contact and shock) are 0.2813 and 0.4504, and the shock,
+-- x = 0.688, midway between the exact contact and shock) are 0.2812 and 0.4504, and the shock,
 -- where M0 crosses the midpoint between that density and the upstream 0.125, sits at x = 0.746; the
 -- L1 error of the M0 cell averages against the exact solution is 0.63%. Over the run M0 and the
--- integrated energy int gamma f change by less than 5e-9, and the correction converges at every
--- step with no cell dropped.
+-- integrated energy int gamma f change by up to 1.3e-9 and 1.7e-9, and the correction converges at
+-- every step with no cell dropped.
 -- The DG fluid test rt_dg_sr_euler_sodshock_synge_2v_1x (p = 1, 400 cells) gives rho = 0.2517 and
 -- v = 0.4489 on the post-shock plateau (exact 0.2517 and 0.4489) and an L1 error of D of 0.20%.
 --

@@ -6,7 +6,7 @@
 -- scales", Physics of Plasmas 14 (5): 056104: the plasma frequency falls as omega_p deltaT = 25 (1
 -- - x)^5 with deltaT = 0.01 / c, here on a uniform background with omega_p deltaT = 0.025, and an
 -- antenna current J_y = -J_0 sin(omega_drive t) on 1 - 1/400 < x < 1 drives a wave with
--- omega_drive deltaT = pi / 10 toward the cutoff omega_p = omega_drive at x = 0.583. The upper
+-- omega_drive deltaT = pi / 10 toward the cutoff omega_p = omega_drive at x = 0.584. The upper
 -- boundary of the field, next to the antenna, is absorbing (G0.FieldBc.bcAbsorb). The electron
 -- current is explicit in the SSP-RK3 stages, so the time step resolves the plasma frequency of
 -- every cell (omega_p dt = 0.9 in the cell at x = 0), where the 5-moment beach, with its implicit
@@ -25,7 +25,7 @@
 -- |E_y| is 0.992 V/m at x = 0.625, 2.11 times the amplitude mu_0 c J_0 / 800 the antenna radiates
 -- to each side in free space (1.90 times that of the projected current, as in the 5-moment beach),
 -- and |E_y| stays below 0.3% of the maximum for x < 0.485, beyond the cutoff. |E_x| stays below
--- 1e-7 V/m, the density at its initial value to within 2e-10 and |u_x| below 1e-10 v_te.
+-- 2e-7 V/m, the density at its initial value to within 2e-10 and |u_x| below 1e-10 v_te.
 
 local Vlasov = G0.Vlasov
 

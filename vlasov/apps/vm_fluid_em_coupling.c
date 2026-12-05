@@ -94,14 +94,14 @@ fluid_em_coupling_sample(
 {
   gkyl_eval_on_quad_nodes_advance(eval, tm, nodal_host);
   if (app->use_gpu) {
-    // Note: nodal_host is the same as nodal when not on GPUs.
+    // On the CPU nodal_host is nodal itself.
     gkyl_array_copy(nodal, nodal_host);
   }
 }
 
-// The functions of position and time of the solve at its nodes: the external fields of the
-// field and, if the solve takes it, its applied current, each sampled here at t = 0 (a
-// time-dependent one again at the time of every source step); zero where there is none.
+// The external fields and, if the solve takes it, the applied current at the nodes of the solve,
+// sampled here at t = 0 (a time-dependent one again in every source step); zero where there is
+// none.
 static void
 fluid_em_coupling_nodal_init(
   struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, bool has_app_current
@@ -156,14 +156,14 @@ fluid_em_coupling_nodal_init(
   }
 }
 
-// The solve of a source step. It advances the momentum of the fluids and the electric field (with
-// the resistive layer, if any), and the energy of a fluid that has one by the change of the bulk
-// kinetic energy (the work of the field): the density is unchanged, and so is the internal energy
-// at the nodes of the solve, unless the species collides with static species: the solve then
-// takes their friction and the relaxation of the internal energy as well (vm_coll_static.c). A special relativistic Euler fluid keeps D and its entropy at the
-// nodes instead: its tau gains the work of the field along the isentrope of the old state, so its
-// temperature follows the Lorentz factor (the rest-frame density is D/W). It acts on the physical
-// fluids and field (without the position-map Jacobian).
+// The solve of a source step, on the physical fluids and field (without the position-map
+// Jacobian). It advances the momenta of the fluids and the electric field (with the resistive
+// layer, if any), and the energy of a fluid that has one by the work of the field, the change of
+// the bulk kinetic energy. The density is unchanged, and so is the internal energy at the nodes
+// unless the species collides with static species, whose friction and relaxation of the internal
+// energy the solve then takes as well (vm_coll_static.c). A special relativistic Euler fluid keeps
+// D and its entropy at the nodes: its tau gains the work of the field along the isentrope of the
+// old state.
 static void
 fluid_em_coupling_advance(
   struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, double dt,
@@ -353,7 +353,7 @@ fluid_em_coupling_update_maxwell(
   }
 
   // Collisions with static species: their coefficients from the fluid states at the start of the
-  // step, and what the species gained from them in it.
+  // step, and the gains of the species over the step.
   vm_coll_static_source_coefs(app);
   fl_em->advance_func(app, fl_em, dt, fluids);
   vm_coll_static_source_record(app, dt);
@@ -419,7 +419,7 @@ fluid_em_coupling_update_null(
 
 // The collisions of the gathered species with static species for the solver: the coefficients
 // and the time averages of each species with static partners, and for the others an array of
-// zeros and a scratch array (shared). has_fric: whether any species has static partners.
+// zeros and a buffer (both shared). Returns whether any species has static partners.
 static bool
 fluid_em_coupling_fric_arrays(
   struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em,
@@ -654,9 +654,7 @@ vm_fluid_em_coupling_new(struct gkyl_vlasov_app *app)
   if (app->poly_order != 1) {
     gkyl_exit("vm_fluid_em_coupling: fluid-EM coupling requires polynomial order 1.");
   }
-  // Collisions with static species are in the solve of Newtonian species.
-  // cost to lift: the friction coefficients in the linear solves of the node solve with
-  // relativistic species and in their Jacobian (fluid_em_coupling_sr_node_solve)
+  // Collisions with static species enter the solve of Newtonian species only.
   bool has_sr = false;
   for (int i = 0; i < fl_em->num_fluid; ++i) {
     has_sr = has_sr || sr_eqn[i] != 0;

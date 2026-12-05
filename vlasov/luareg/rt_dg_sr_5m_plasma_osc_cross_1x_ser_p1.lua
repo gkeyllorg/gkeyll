@@ -6,7 +6,8 @@
 -- 2 omega_p^2/h (omega_p = 1 of one species, h = 4.4), which the Coulomb collisions between the
 -- species (gkyl_fluid_coll_cross, one backward-Euler step in each SSP-RK3 stage) damp through
 -- the friction: the difference of the momenta decays at
---   nu = 2 kappa n a0 / (h T) = 0.05716,  kappa = nu_frac q^4 ln(Lambda)/(8 pi epsilon_0^2) = 0.13986
+--   nu = 2 kappa n a0 / (h T) = 0.05716,
+--   kappa = nu_frac q^4 ln(Lambda)/(8 pi epsilon_0^2) = 0.13986
 -- (nu_frac = 2; ln(Lambda) = 1.7576 at the reference parameters), with a0 = 0.89911 the friction
 -- coefficient of a pair at Theta = 1 and zero drift (the closed form in
 -- rt_dg_sr_euler_cross_friction_1x.c), so that the field energy decays at nu and the frequency is

@@ -1487,8 +1487,8 @@ struct vm_fluid_species {
 
   // Vertex positivity limiter of the fluid state (Euler, isothermal Euler and SR Euler at
   // polynomial order 1; a no-op otherwise).
-  double positivity_eps; // relative floor of the vertex density (and internal energy, or q for SR
-    // Euler)
+  // relative floor of the vertex density (and of the internal energy, or q for SR Euler)
+  double positivity_eps;
   void (*positivity_func)(
     gkyl_vlasov_app *app, struct vm_fluid_species *f, struct gkyl_array *fluid
   );
@@ -4282,8 +4282,9 @@ void vm_coll_exchange_restart(gkyl_vlasov_app *app);
  */
 void vm_coll_exchange_check_rates(const gkyl_vlasov_app *app);
 // The momentum and energy exchange between the species with partners over dt, on the given
-// fluid states (indexed by the species of the app), which it updates in place. It first forms
-// the node values of those states (and the self frequencies of implicit operators).
+// fluid states (indexed by the species of the app), which it updates in place, in SSP-RK3 stage
+// stage (which sets the weight of its gains in the diagnostics). It first forms the node values
+// of those states (and the self frequencies of implicit operators).
 void vm_coll_exchange_advance(
   gkyl_vlasov_app *app, int stage, double dt, struct gkyl_array *fluid[]
 );

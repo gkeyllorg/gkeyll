@@ -3,7 +3,7 @@
 -- 0.01 just below the equator moves poleward with unit momentum while co-rotating with the sphere;
 -- in the inertial frame its mean momentum follows the great circle through (theta_0, phi_0) = (1.4,
 -- pi) with physical velocity (-1, omega sin theta_0), x(t) = x_0 cos(s t) + (v/s) sin(s t) with s =
--- |v| = 1.405, and in the rotating frame phi_rot = phi_inertial - omega t, so the centroid must
+-- |v| = 1.404, and in the rotating frame phi_rot = phi_inertial - omega t, so the centroid must
 -- reach (theta, phi) = (1.113, 3.167) at t = 0.3 (thermal corrections are of order T t^2 = 1e-3);
 -- the drift in phi relative to the meridian is the Coriolis effect. Figures of merit (tensor p1, 10
 -- x 20 x 11 x 8 cells): at t = 0.3 the number-weighted centroid (int x M0 dtheta dphi / int M0

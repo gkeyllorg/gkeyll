@@ -12,7 +12,7 @@
 -- the initial wave. The totals of D and tau are kept to round-off (below 5e-14).
 -- The kinetic test rt_vlasov_sr_nonuniformv_neut_bgk_sound_wave_im_1x2v runs the same wave with
 -- implicit BGK collisions in the Euler limit.
---
+
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
 

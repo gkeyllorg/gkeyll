@@ -17,9 +17,9 @@ struct gkyl_dg_calc_sr_fluid_vars_inp {
 
 /**
  * Create an updater for the variables of the special relativistic Euler equations at polynomial
- * order 1, in the state [D, S_x, S_y, S_z, tau] (gkyl_wv_sr_euler.h): the primitive variables at the
- * 2^cdim interior Gauss-Legendre nodes of each cell (the node order of gkyl_dg_conf_nodal), their
- * expansions for output, and the vertex positivity limiter. Every node takes one primitive
+ * order 1, in the state [D, S_x, S_y, S_z, tau] (gkyl_wv_sr_euler.h): the primitive variables at
+ * the 2^cdim interior Gauss-Legendre nodes of each cell (the node order of gkyl_dg_conf_nodal),
+ * their expansions for output, and the vertex positivity limiter. Every node takes one primitive
  * recovery from its own node value of the state.
  *
  * @param inp Input parameters defined in gkyl_dg_calc_sr_fluid_vars_inp struct.
@@ -99,9 +99,8 @@ void gkyl_dg_calc_sr_fluid_vars_prim_out(
 /**
  * Fill the ghost cells of an inflow boundary: at every interior node of a ghost cell, the state
  * with the rest-frame density and the temperature of the held state (fixed) at that node and the
- * four-velocity of the same node of the adjacent boundary cell. The plasma enters with the held
- * density and temperature at the speed the interior asks for (an inflow held at rest carries no
- * magnetic flux in), and leaves freely where the flow is outward.
+ * four-velocity of the same node of the adjacent boundary cell, so that the interior sets the speed
+ * of the flow through the boundary.
  *
  * @param up Updater.
  * @param dir Direction of the boundary.
@@ -117,14 +116,12 @@ void gkyl_dg_calc_sr_fluid_vars_bc_inflow(
 );
 
 /**
- * Fill the ghost cells of an open boundary, for any side of an open system. A boundary cell
- * whose mean momentum along the normal points into the domain gets the ghost cell of the inflow
- * boundary (gkyl_dg_calc_sr_fluid_vars_bc_inflow): the held density and temperature with the
- * four-velocity of the boundary cell, so that what is advected in comes from outside. Any other
- * boundary cell is copied (zero gradient): what is advected out comes from inside. The velocity
- * is always that of the boundary cell: in a magnetized plasma the fields set it, and a held
- * velocity or a held pressure on the outflow starves or empties the boundary cells. A boundary
- * cell without an admissible state at every node is copied.
+ * Fill the ghost cells of an open boundary. A boundary cell whose mean momentum along the normal
+ * points into the domain gets the ghost cell of the inflow boundary
+ * (gkyl_dg_calc_sr_fluid_vars_bc_inflow): the held density and temperature with the four-velocity
+ * of the boundary cell. Any other boundary cell, and one without an admissible state at every
+ * node, is copied (zero gradient). The velocity is always that of the boundary cell, which the
+ * fields set in a magnetized plasma.
  *
  * @param up Updater.
  * @param dir Direction of the boundary.
@@ -142,11 +139,12 @@ void gkyl_dg_calc_sr_fluid_vars_bc_open(
 /**
  * Vertex positivity limiter of the state (Zhang & Shu 2010 with the admissible set of Wu & Tang
  * 2015): in every cell the D slopes are scaled so that the vertex values of D stay above eps times
- * the cell average, then all slopes are scaled so that q = tau - |S|^2/(D + sqrt(D^2 + |S|^2)) stays
- * above eps times its value at the cell average at every vertex. q is concave and the p = 1
- * expansion multilinear, so the minimum of D and of q over the cell are at its vertices, and the
- * state is admissible at every point of the cell, the Gauss-Legendre nodes included. The cell
- * averages are untouched; a cell whose average is itself inadmissible is left as is.
+ * the cell average, then all slopes are scaled so that
+ * q = tau - |S|^2/(D + sqrt(D^2 + |S|^2)) stays above eps times its value at the cell average at
+ * every vertex. q is concave and the p = 1 expansion multilinear, so the minimum of D and of q over
+ * the cell are at its vertices, and the state is admissible at every point of the cell, the
+ * Gauss-Legendre nodes included. The cell averages are untouched; a cell whose average is itself
+ * inadmissible is left as is.
  *
  * @param up Updater.
  * @param conf_range Configuration-space range.

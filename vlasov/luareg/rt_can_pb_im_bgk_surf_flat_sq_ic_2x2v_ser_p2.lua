@@ -5,7 +5,8 @@
 -- density, momentum and energy. Figures of merit (serendipity p2, 2 x 2 x 16 x 16 cells): the
 -- projected square has n = 1.8368 and T = 0.2981 (quadrature of the discontinuity); after
 -- relaxation every cell carries exactly these moments and the cell averages of f agree with those
--- of the Maxwellian(n, T) to 1.5e-6 of its peak; mass and energy conserved to round-off.
+-- of the Maxwellian(n, T) to 1.5e-6 of its peak; mass conserved to round-off and energy to the
+-- moment-correction tolerance (1e-12).
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

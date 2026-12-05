@@ -151,12 +151,13 @@ struct vm_field {
       struct gkyl_array *bc_buffer; // buffer for applying non-periodic BCs
       struct gkyl_array *bc_buffer_lo_fixed[3],
         *bc_buffer_up_fixed[3]; // fixed buffers for time independent BCs
+      // fixed buffers for GR fields without Jc
       struct gkyl_array *bc_buffer_lo_fixed_no_J[3], *bc_buffer_up_fixed_no_J[3];
       // Open BCs: the held field (the initial condition, read in the ghost cells) and the
       // updaters of the open edges (NULL without one).
       struct gkyl_array *em_open_held;
       struct gkyl_bc_maxwell_open *bc_open_lo[3],
-        *bc_open_up[3]; // fixed buffers for GR fields without Jc
+        *bc_open_up[3];
 
       struct gkyl_array *em_host; // host copy for use IO and initialization
 

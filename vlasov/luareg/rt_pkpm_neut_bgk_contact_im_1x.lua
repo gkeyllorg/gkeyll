@@ -4,7 +4,7 @@
 -- at uniform pressure 1. The collision frequency
 -- puts the mean free path at 1/100 of a cell (adiabatic index 5/3). A static magnetic field along
 -- x sets the field direction.
--- The BGK relaxation takes one backward-Euler step in each SSP-RK3 stage (nu dt = 2.1).
+-- The BGK relaxation takes one backward-Euler step in each SSP-RK3 stage (nu dt = 2.5).
 -- Exact Euler solution: the contact does not move. At this collision frequency the gas conducts
 -- heat (thermal diffusivity T/(m nu) = 1e-4), which spreads the contact over 2 sqrt(chi t) = 0.03
 -- by t = 2.

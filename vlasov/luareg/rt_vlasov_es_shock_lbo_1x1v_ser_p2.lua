@@ -4,11 +4,11 @@
 -- Maxwellians fixed (reservoir). Ions slower than the shock potential are reflected ahead of it.
 -- Weak LBO self-collisions act on both species.
 -- Figures of merit at t_end from frame 1 (serendipity p2; units lambda_D, n0, the upstream Te and
--- c_s = sqrt(Te/mi)): the shock front, located at the maximum of E_x, sits at x_f = 54 lambda_D;
--- the mean ion density between the wall and x_f/2 is 2.46 n0; the potential drop across the front,
--- phi(x_f - 10) - phi(x_f + 10) with phi = -int E_x dx, is e*dphi/Te = 1.54; the ions moving away
--- from the wall (v > 0) average 0.29 n0 over x_f + 10 <= x <= x_f + 50, at a mean velocity of
--- 2.8 c_s.
+-- c_s = sqrt(Te/mi)): the shock front, located at the maximum of E_x away from the inflow
+-- boundary, sits at x_f = 54 lambda_D; the mean ion density between the wall and x_f/2 is 2.46
+-- n0; the potential drop across the front, phi(x_f - 10) - phi(x_f + 10) with phi = -int E_x dx,
+-- is e*dphi/Te = 1.53; the ions moving away from the wall (v > 0) average 0.29 n0 over x_f + 10 <=
+-- x <= x_f + 50, at a mean velocity of 2.8 c_s.
 
 local Vlasov = G0.Vlasov
 

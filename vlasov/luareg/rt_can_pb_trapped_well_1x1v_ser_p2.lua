@@ -6,7 +6,8 @@
 -- zero outside, and no particle reaches the walls (all energies are below the rim, 1). Figures of
 -- merit (serendipity p2, 32 x 32 cells, 133 steps): at t = T/8 = 0.5554 the density differs from
 -- the exact top hat by 0.032 in relative L1 (edge smearing), the plateau averages 1.998 (exact 2)
--- and the density outside |x| > 0.8 stays below 3.4e-2; mass and energy conserved to 1e-4.
+-- and the density outside |x| > 0.8 stays below 3.4e-2; mass and energy fall by up to 2.0e-5 and
+-- 6.3e-5 through the absorbing walls.
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

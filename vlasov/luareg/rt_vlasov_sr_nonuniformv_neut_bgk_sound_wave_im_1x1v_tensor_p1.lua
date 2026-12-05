@@ -14,8 +14,9 @@
 -- Measured from frames 0 and 1: the k = 2 pi Fourier mode of M0 (from the p = 1 expansions) returns
 -- with a phase change that gives the phase speed c_s (1 - 1.8e-4) and with 0.99836 of its
 -- amplitude, and the cell averages of M0 differ from the initial ones by 2.6e-3 of the L1 norm of
--- the initial wave. Over the run the integrated M0 and energy int gamma f change by less than 5e-14
--- and the integrated momentum by less than 2e-15 of M0 m c (round-off).
+-- the initial wave. Over the run the integrated M0 changes by less than 5e-14 (round-off), and the
+-- momentum and energy int gamma f by less than the moment-correction tolerance, 1e-12, of M0 m c
+-- and the energy.
 -- The DG fluid test rt_dg_sr_euler_sound_wave_synge_1v_1x (p = 1, 32 cells) gives the phase speed
 -- c_s (1 + 5.8e-6) and 0.99858 of the amplitude.
 --

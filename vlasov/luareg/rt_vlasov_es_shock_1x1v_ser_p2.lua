@@ -4,7 +4,7 @@
 -- Maxwellians fixed (reservoir). Ions slower than the shock potential are reflected ahead of it.
 -- Figures of merit at t_end = 600 / omega_pe (serendipity p2, 96 cells): the ion density (M0
 -- interpolated within cells) crosses the midpoint between its downstream (x = 10-60 lambda_D) and
--- upstream (x = 80-140 lambda_D) averages, 2.20 n0 and 1.27 n0, at x = 66.7 lambda_D, a mean front
+-- upstream (x = 80-140 lambda_D) averages, 2.19 n0 and 1.27 n0, at x = 66.7 lambda_D, a mean front
 -- speed x / t_end = 1.11 c_s; the potential jump between the same two windows is e*dphi/Te = 3.3;
 -- the reflected ions (v > 0) in the upstream window have density 0.26 n0 and mean velocity 3.4 c_s.
 

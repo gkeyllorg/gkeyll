@@ -8,7 +8,7 @@
 -- kicks of the kick-drift-kick split between the SSP-RK3 transport steps, with phi solved from the
 -- density at the start of each kick.
 -- Collisionless linear theory at k lambda_D = 0.5: omega = 1.4157 omega_pe, damping rate gamma =
--- 0.1533 omega_pe.
+-- 0.1534 omega_pe.
 -- Figures of merit (32 x 32 cells, 1267 steps at the CFL step, omega_pe dt = 0.016): the
 -- field-energy peaks over t = 0.5-12 decay at gamma = 0.1446 and recur at omega = 1.387; the field
 -- energy at t = 20 is 0.00052 of its initial value (rt_pkpm_landau_damping_lbo_1x.c, with the

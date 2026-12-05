@@ -16,8 +16,8 @@ coll_rate_polarization(double alpha, double mass_chg, double charge, double mass
   return 2.21 * M_PI * sqrt(alpha * charge * charge / (4.0 * M_PI * GKYL_EPSILON0 * mu));
 }
 
-// Rate coefficient of the fit f sqrt(T_r) (1 - b log10(T_r))^2 [cm^3/s] of the collision
-// frequency of an ion per neutral in resonant charge exchange [m^3/s].
+// Rate coefficient [m^3/s] of the fit fac sqrt(T_r) (1 - log_fac log10(T_r))^2 [cm^3/s] of the
+// collision frequency of an ion per neutral in resonant charge exchange.
 static double
 coll_rate_resonant(double fac, double log_fac, double temp_K, double mass_chg, double mass_neut)
 {

@@ -8,8 +8,8 @@
 -- velocity 0.841.
 -- Measured at t = 0.1 from the density n of frame 1: the shock and the contact, located where n
 -- crosses the midpoint of its exact jump, sit at x = 0.678 and 0.573; the mean of n over the middle
--- half of each plateau (bounded by the exact wave positions) is 6.6% low on the rarefaction side
--- (exact 0.480) and 1.2% high behind the shock (exact 0.230); the density L1 error
+-- half of each plateau (bounded by the exact wave positions) is 7.3% low on the rarefaction side
+-- (exact 0.480) and 1.4% high behind the shock (exact 0.230); the density L1 error
 -- int |n - n_exact| dx is 0.018.
 local Vlasov = G0.Vlasov
 

@@ -12,10 +12,11 @@
 -- energy of f (Landau matching), so the operator conserves all three.
 -- Quadratic velocity maps cluster the cells at the origin of velocity space.
 -- Measured from frames 0 and 1: the k = 2 pi Fourier mode of M0 (from the p = 1 expansions) returns
--- with a phase change that gives the phase speed c_s (1 - 2.7e-3) and with 0.98803 of its
+-- with a phase change that gives the phase speed c_s (1 - 2.6e-3) and with 0.98803 of its
 -- amplitude, and the cell averages of M0 differ from the initial ones by 3.4e-2 of the L1 norm of
--- the initial wave. Over the run the integrated M0 and energy int gamma f change by less than 1e-13
--- and the integrated momentum by less than 1e-14 of M0 m c (round-off).
+-- the initial wave. Over the run the integrated M0 changes by less than 2e-14 (round-off), and the
+-- momentum and energy int gamma f by less than the moment-correction tolerance, 1e-12, of M0 m c
+-- and the energy.
 -- The DG fluid test rt_dg_sr_euler_sound_wave_synge_3v_1x (p = 1, 32 cells) gives the phase speed
 -- c_s (1 + 5.8e-6) and 0.99858 of the amplitude.
 --

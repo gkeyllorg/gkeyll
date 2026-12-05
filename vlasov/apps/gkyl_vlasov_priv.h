@@ -48,8 +48,8 @@ struct vlasov_output_meta {
   int poly_order; // polynomial order
   const char *basis_type; // name of basis functions (write)
   char basis_type_nm[64]; // name of basis functions (read)
-  // Staggered operator split (0: none): the step of the last update and the step it suggested, so a
-  // restart continues as the uninterrupted run. Written when nonzero (field frames only).
+  // Step of the last update of the staggered operator split, and the step the last update
+  // suggested, so a restart continues as the uninterrupted run. Each is written when nonzero.
   double dt_prev, dt_suggested;
   // Phase-space split of a hybrid basis (written when num_vdim > 0): the distribution file of a
   // PKPM species holds PKPM_DIST_NUM_BLOCKS blocks, whose component count alone does not determine it.
@@ -145,7 +145,8 @@ struct vm_fluid_em_coupling {
   // array of zeros for the coefficients and a scratch array for the time averages (NULL if no
   // species of the solve has static partners).
   struct gkyl_array *fric_zero, *fric_avg_scratch;
-  struct gkyl_array *em_null; // the zero field of the solve of a run without a field (NULL otherwise)
+  // the zero field of the solve of a run without a field (NULL otherwise)
+  struct gkyl_array *em_null;
 
   // Staggered states (fluids, field): those at the start of an update while it runs (for a
   // transport step that takes less than planned), and those kept while the app holds the
@@ -254,8 +255,12 @@ struct gkyl_vlasov_app {
   // half the last step. Output and diagnostics synchronize it (vlasov_op_split_sync) and the next
   // update restores the staggered state.
   double op_split_dt_prev; // step taken by the previous operator-split update (0: none yet)
-  double op_split_dt_suggested; // step suggested by the previous operator-split update (0: none yet)
   bool op_split_synced; // the fluids and the field hold the synchronized state
+
+  // Step suggested by the previous update (0: none yet). Every frame stores it and a restart
+  // reads it back, and gkyl_vlasov_update takes no larger step, so that a restart continues as
+  // the uninterrupted run.
+  double dt_suggested;
 
   // Boolean for implicit operators of the species in the RK3 stages (BGK collisions,
   // temperature sources)

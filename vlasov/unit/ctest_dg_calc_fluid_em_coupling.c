@@ -699,10 +699,10 @@ test_no_energy_3x()
 
 // Resistive layer, 1x: a neutral species (q/m = 0) decouples the fluid, so E alone is damped by
 // exp(-sigma dt) at each node; sigma varies linearly in each cell, so the two nodes have different
-// factors. B and the fluid are unchanged. The damped field is exact to round-off of the field
-// before the step, not of its own value: E^{n+1} = (phi/phi2) Ebar - (phi^2/phi2 - g2) E^n is the
-// difference of two terms of the size (phi^2/phi2) E^n, about 1/(sigma dt) of E^n where sigma dt
-// is large, and the expansion carries both nodes. It keeps the sign of E^n.
+// factors. B and the fluid are unchanged. The damped field is exact to round-off relative to the
+// field before the step: E^{n+1} = (phi/phi2) Ebar - (phi^2/phi2 - g2) E^n is the difference of
+// two terms of the size (phi^2/phi2) E^n, about 1/(sigma dt) of E^n where sigma dt is large, and
+// the expansion carries both nodes. It keeps the sign of E^n.
 static void
 test_resistive_layer(double dt)
 {
@@ -1184,10 +1184,8 @@ mat_vec(const double mat[3][3], bool is_transpose, const double *v, double *out)
 // species; three species of which two have the same charge to mass ratio). With B along z the
 // Cartesian components of a vector are its parts along and across B. The same node rotated to a
 // general orientation, solved, and rotated back gives the same result to round-off only if the
-// solve keeps the two parts apart: the field responds less along B than across it by up to
-// 1 + min(sum_s (omega_ps dt)^2/4, max_s (Omega_s dt)^2/4), and a solve that lets the round-off
-// of one part into the other differs by that factor times round-off (1e-8 of the vector at
-// omega_p dt = 1e4 and Omega dt = 1e8).
+// solve keeps the two parts apart, since the field responds less along B than across it by up to
+// 1 + min(sum_s (omega_ps dt)^2/4, max_s (Omega_s dt)^2/4).
 static void
 test_node_solve_magnetized(void)
 {

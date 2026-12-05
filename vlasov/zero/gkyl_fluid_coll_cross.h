@@ -95,10 +95,8 @@ struct gkyl_fluid_coll_cross *gkyl_fluid_coll_cross_inew(const struct gkyl_fluid
  *   (3/2) n_s (T_s' - T_s) = dt sum_r K_sr [3 (T_r' - T_s') + m_r |u_r' - u_s'|^2] / (m_s + m_r)
  *                            + rho_s |u_s' - u_s|^2 / 2,
  *
- * two symmetric systems (a positive diagonal plus the Laplacian of the collisions), solved in
- * closed form for two or three species (the cofactors and the determinant as sums of products of
- * non-negative terms) and by an elimination without subtraction for more: no cancellation at
- * any dt.
+ * two symmetric systems (a positive diagonal plus the Laplacian of the collisions) solved without
+ * cancellation at any dt.
  *
  * Otherwise (any pair with Coulomb collisions) it is P_s' - P_s = -dt sum_r L_sr (beta_s' -
  * beta_r'), with the matrices L_sr of the states before the step and beta after it, solved by
@@ -148,13 +146,12 @@ void gkyl_fluid_coll_cross_advance_at(
  *
  * with the exchange coefficients of the step. The two species of a pair gain opposite amounts,
  * and the gains of a species from all its partners sum to the changes of its momentum and energy
- * in the step. The gains are formed from the differences of the flows and of the
- * temperatures after the step, so their relative round-off is that of a difference of two species
- * that the step has brought within 1 / (dt times the exchange rate) of each other.
+ * in the step. The gains are differences of flows and temperatures that the step brings together,
+ * so their relative round-off grows with dt times the exchange rate.
  *
  * @param up Updater.
  * @param conf_range Configuration-space range.
- * @param dt Time step of the step.
+ * @param dt Time step.
  * @param jacob Position-map Jacobian (first component, constant in a cell).
  * @param prim Node values [n, u (3), vtsq] of each species after the step, in the order of the
  *   creation of the updater.

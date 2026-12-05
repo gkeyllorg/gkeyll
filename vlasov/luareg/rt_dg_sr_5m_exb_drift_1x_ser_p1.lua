@@ -7,7 +7,7 @@
 -- source step of the staggered operator split, a time-centred node solve.
 --
 -- Figures of merit (2 cells, to t = 20, 54 steps): the electrons stay at the drift at Omega_c dt /
--- (h W) = 55 to 63, S and tau changing by less than 2e-14 of their values. The positrons gyrate
+-- (h W) = 55 to 64, S and tau changing by less than 2e-14 of their values. The positrons gyrate
 -- about the drift (S_x between 0 and 10.9, tau between 4.8 and 10.2) and keep tau - v_E S_x, which
 -- the force q (E + v x B) does not change, to round-off (below 5e-12 of tau). D does not change
 -- (below 5e-16).

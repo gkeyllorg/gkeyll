@@ -4,7 +4,7 @@
 -- state. Flat-space Kerr-Schild geometry with M = 0 and a = 0, so D = E and the solution is that of
 -- the Maxwell solver; the GR solver carries hyperbolic divergence cleaning. After five periods on
 -- the coarse 16-cube grid the field returns to its initial state to 4e-3 in the relative L2 norm,
--- with the energy conserved to 7e-3.
+-- with the energy conserved to 6.5e-3.
 local Vlasov = G0.Vlasov
 
 pi = math.pi -- Pi.

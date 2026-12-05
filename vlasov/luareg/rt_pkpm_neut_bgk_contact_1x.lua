@@ -6,7 +6,7 @@
 -- cells. rt_pkpm_neut_lbo_contact_1x has the same collision frequency and grid.
 -- Figures of merit (100 x 16 cells) at t = 2, with nu dt = 0.024 on average: the L1 differences of
 -- the cell averages from the exact Euler solution (adiabatic index 5/3) are 6.1% (density) and
--- 0.25% (pressure), the velocity stays below 0.01, and the density between 1.011 and 1.392.
+-- 0.25% (pressure), the largest velocity is 0.011, and the density between 1.011 and 1.392.
 
 local Vlasov = G0.Vlasov
 

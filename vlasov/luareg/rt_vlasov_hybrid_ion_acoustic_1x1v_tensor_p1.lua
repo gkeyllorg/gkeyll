@@ -20,9 +20,9 @@
 -- moments, of which the LBO damps moment m >= 3 at m nu_ii, and the electron fluid) the theory
 -- gives omega = 0.09466 omega_pi and a damping rate of 0.01314 omega_pi. Figures of merit (tensor
 -- p1 with the hybrid phase basis, 32 x 48 cells, omega_pe dt = 1.01): between t = 1 and 3 wave
--- periods the ion density wave decays at 0.01307 omega_pi (-0.5% against the theory with
--- collisions) with omega = 0.09448 omega_pi (-0.2%). The total energy changes by less than 1e-12
--- (4e-5 of twice the initial kinetic energy of the ion flow).
+-- periods the ion density wave decays at 0.01308 omega_pi (-0.5% against the theory with
+-- collisions) with omega = 0.09452 omega_pi (-0.15%). The total energy changes by less than 1e-12
+-- (1e-4 of twice the initial kinetic energy of the ion flow).
 
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler

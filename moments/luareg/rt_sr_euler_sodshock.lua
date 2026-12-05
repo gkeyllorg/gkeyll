@@ -1,7 +1,7 @@
--- Relativistic blast wave (problem 1 of Marti & Muller 1996, problem 3 of Mignone & Bodo 2005) for the
--- special relativistic Euler equations with an ideal gas, gas_gamma = 5/3, and the HLLC Riemann solver:
--- rho = 10, p = 40/3 (left) and rho = 1, p = 2/3 x 10^-6 (right), at rest, discontinuity at x = 0.5,
--- t = 0.4. Rho is the rest-frame density.
+-- Relativistic blast wave (problem 1 of Marti & Muller 1996, problem 3 of Mignone & Bodo 2005) for
+-- the special relativistic Euler equations with an ideal gas, gas_gamma = 5/3, and the HLLC Riemann
+-- solver: rho = 10, p = 40/3 (left) and rho = 1, p = 2/3 x 10^-6 (right), at rest, discontinuity at
+-- x = 0.5, t = 0.4. Rho is the rest-frame density.
 -- Exact: a rarefaction (-0.716 to 0.167), the contact at v* = 0.7140 and a shock at 0.8284, with
 -- p* = 1.448 and rho = 2.639 (left of the contact) and 5.071 (right). The final frame (400 cells)
 -- gives rho = 2.638 and 5.057, p = 1.448 and v = 0.7141 on the plateaus.

@@ -764,6 +764,7 @@ vm_species_write_dynamic(gkyl_vlasov_app *app, struct vm_species *vms, double tm
   struct gkyl_msgpack_data *mt = vlasov_array_meta_new((struct vlasov_output_meta){
     .frame = frame,
     .stime = tm,
+    .dt_suggested = app->dt_suggested,
     .poly_order = app->poly_order,
     .basis_type = vms->basis.id,
     .num_cdim = app->cdim,

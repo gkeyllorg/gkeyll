@@ -18,8 +18,8 @@
 -- each species at every step equal those of the source steps of the uniform state with the
 -- collision frequencies of Schunk and Nagy written in their own units (cm^-3, K): to round-off
 -- through the same table (below 2e-13 for the electrons; below 5e-14 for the ions with e^2 / (4 pi
--- epsilon_0) of the app, 2e-8 with the charge in esu), and to 7e-7 (electrons) and 2e-9 (ions) with
--- the frequencies themselves, the error of the table. The electrons end at 1.3678e-2 of their
+-- epsilon_0) of the app, 1.5e-8 with the charge in esu), and to 7e-7 (electrons) and 2e-9 (ions)
+-- with the frequencies themselves, the error of the table. The electrons end at 1.3678e-2 of their
 -- velocity and 0.100752 eV, the ions at 0.83290 of theirs and 0.096174 eV. The changes of the
 -- momentum and of the energy of each species equal the sums of its recorded gains from the three
 -- neutral species to round-off (below 2e-14): the electrons lost 0.83886, 0.04384 and 0.10362 of

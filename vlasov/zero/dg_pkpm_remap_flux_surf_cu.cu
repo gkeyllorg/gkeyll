@@ -164,7 +164,7 @@ gkyl_dg_pkpm_remap_flux_surf_face_cu_kernel(
   double rate = 1.5 * (2.0 / up->phase_grid.dx[dir]) * fmax(jdinv[0], jdinv[1]);
 
   // 1. The modal block traces of this thread's velocity cell on both sides. The remap flux of the
-  // cell is summed over the nodes in its place in the output, the label-paired flux here.
+  // cell is summed over the nodes directly in conf_flux_surf, the label-paired flux in label_flux.
   double block_traces[2][REMAP_FLUX_MAX_FLUX], label_flux[REMAP_FLUX_MAX_FLUX];
   double cell_speed[2] = {0.0, 0.0};
   double jvinv = 1.0 / up->vel_jacob[cell];

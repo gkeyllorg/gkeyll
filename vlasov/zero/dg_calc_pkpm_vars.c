@@ -198,9 +198,8 @@ gkyl_dg_calc_pkpm_vars_scale_jacobvel(
 }
 
 // The six constraints of the normalized distributions [M0(F), M1(F), (M2(F) + 2 M0(G))/3,
-// int M0_perp dw (x, y, z)] from the raw moments [M0, M2, M0_G, M1, M3, M1_G,
-// int M0_perp dw (x, y, z), ...]; they are [1, 0, 1, 0, 0, 0] in every mode of every cell when
-// the closures hold.
+// int M0_perp dw (x, y, z)] from the raw moments [M0, M2, M0_G, M1, int M0_perp dw (x, y, z),
+// ...]; they are [1, 0, 1, 0, 0, 0] in every mode of every cell when the closures hold.
 void
 gkyl_dg_calc_pkpm_vars_constraints(
   struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range, int num_basis,

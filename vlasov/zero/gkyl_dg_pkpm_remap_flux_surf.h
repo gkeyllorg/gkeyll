@@ -104,9 +104,29 @@ void gkyl_dg_pkpm_remap_flux_surf_advance(
   struct gkyl_array *rate_surf_fluid, struct gkyl_array *cflrate_f,
   struct gkyl_array *cflrate_fluid, struct gkyl_array *blend
 );
+
 /**
- * Compute the face fluxes and time-step rates on NV-GPU. See the advance method for the
- * documentation of the arguments, which are the same.
+ * Compute the face fluxes and time-step rates on NV-GPU. See
+ * gkyl_dg_pkpm_remap_flux_surf_advance for the documentation of the arguments.
+ *
+ * @param up Updater.
+ * @param conf_range Configuration-space range of the interior cells.
+ * @param conf_range_ext Extended configuration-space range.
+ * @param phase_range Phase-space range of the interior cells.
+ * @param phase_range_ext Extended phase-space range.
+ * @param bvar Input magnetic field unit vector.
+ * @param fluid Input physical fluid state.
+ * @param u Input flow velocity.
+ * @param xi Input thermal speed.
+ * @param theta Input T_perp/T.
+ * @param fin Input Jacobian-weighted normalized distributions.
+ * @param conf_flux_surf Output kinetic fluxes.
+ * @param fluid_flux_surf Output fluid fluxes.
+ * @param rate_surf_f Output kinetic rate of the lower face per direction.
+ * @param rate_surf_fluid Output fluid rate of the lower face per direction.
+ * @param cflrate_f Kinetic rate, incremented in every cell.
+ * @param cflrate_fluid Fluid rate, incremented in every cell.
+ * @param blend Output weight of the label-paired flux of the lower face per direction.
  */
 void gkyl_dg_pkpm_remap_flux_surf_advance_cu(
   struct gkyl_dg_pkpm_remap_flux_surf *up, const struct gkyl_range *conf_range,

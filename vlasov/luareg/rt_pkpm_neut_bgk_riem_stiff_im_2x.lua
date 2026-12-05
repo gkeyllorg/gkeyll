@@ -8,7 +8,8 @@
 -- Stiff collisions, nu = 5.0e7 (nu dt of order 1e4): the BGK relaxation takes one backward-Euler
 -- step in each SSP-RK3 stage, so the transport alone sets the time step.
 -- Figures of merit (24 x 24 x 8 cells) at t = 0.3, with nu dt = 7900 on average: the density stays
--- between 0.1379 and 1.5786, and the solution is symmetric about the diagonal to round-off.
+-- between 0.1379 and 1.5786, and the solution is symmetric about the diagonal to round-off (below
+-- 5e-14).
 
 local Vlasov = G0.Vlasov
 

@@ -6,7 +6,7 @@
 -- velocity space) and must reproduce the 1x3v driver. The exact planar Riemann solution is quoted
 -- for comparison. Figures of merit (tensor p1 hybrid, 16 x 1 x 6 x 6 x 6 cells on cubic velocity
 -- maps, 62 steps): density L1 error 0.0341 against the planar exact solution; shock at 1.2031; mass
--- and energy conserved to round-off.
+-- and energy conserved to round-off (below 5e-14).
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

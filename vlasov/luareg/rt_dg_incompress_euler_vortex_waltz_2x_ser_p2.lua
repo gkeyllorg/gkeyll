@@ -4,7 +4,7 @@
 -- circulation Gamma = pi w^2 would co-rotate with the period T = 2 pi^2 d^2 / Gamma = 88.4 in an
 -- unbounded plane, and the energy int |grad phi|^2 is an exact invariant. Figures of merit
 -- (serendipity p2, 64 x 64 cells, 1523 steps): at t = 100 the vortices have merged into one core
--- whose two vorticity maxima are 0.64 apart (3.0 at t = 0); over the run the energy changes by
+-- whose two vorticity maxima are 0.65 apart (3.0 at t = 0); over the run the energy changes by
 -- -1.8e-6 and the enstrophy int zeta^2 by -8.4% (upwind dissipation of the filaments).
 local Vlasov = G0.Vlasov
 local IncompressEuler = G0.Vlasov.Eq.IncompressEuler

@@ -33,7 +33,7 @@
 -- cells) gives 0.1916, 7.0e-3 at t = 72.9 and 1.1e-3. It has one velocity dimension, which takes
 -- all of the frictional heat (electron temperature +37.4% up to t = 40, +14.6% here), and its
 -- figures are quoted as they are, not as the values to reproduce here. At t = 80 the cell averages
--- of F in the two end cells of the w grid are at most 1e-4 (electrons) and 3e-4 (ions) of the
+-- of F in the two end cells of the w grid are at most 4e-5 (electrons) and 3e-4 (ions) of the
 -- largest cell average. Electron and ion number are conserved to round-off (below 5e-12).
 
 local Vlasov = G0.Vlasov

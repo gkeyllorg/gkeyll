@@ -8,7 +8,7 @@
 -- R(z) = [1/3 + (2/3) (3/4 + (1/4)/(1 + z))/(1 + z/4)]/(1 + 2 z/3).
 -- Figures of merit (serendipity p1, 2 cells, to t = 0.5): density and momentum are conserved to
 -- round-off. Each step multiplies T - T_Q by R(z) to within 5e-11 while the departure is above
--- round-off (z between 1.2 and 2.1; the explicit update needs z below 1), and the temperature stays
+-- round-off (z between 1.3 and 2.1; the explicit update needs z below 1), and the temperature stays
 -- between T_0 and T_Q: 7.3994 and 0.36006 after the first step.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler

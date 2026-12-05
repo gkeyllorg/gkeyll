@@ -60,6 +60,7 @@ vm_fluid_species_euler_write(gkyl_vlasov_app *app, struct vm_fluid_species *f, d
   struct gkyl_msgpack_data *mt = vlasov_array_meta_new((struct vlasov_output_meta){
     .frame = frame,
     .stime = tm,
+    .dt_suggested = app->dt_suggested,
     .poly_order = app->poly_order,
     .basis_type = app->basis.id,
   });
@@ -342,6 +343,7 @@ vm_fluid_species_sr_euler_write(
   struct gkyl_msgpack_data *mt = vlasov_array_meta_new((struct vlasov_output_meta){
     .frame = frame,
     .stime = tm,
+    .dt_suggested = app->dt_suggested,
     .poly_order = app->poly_order,
     .basis_type = app->basis.id,
   });
@@ -395,8 +397,8 @@ vm_fluid_species_sr_euler_positivity(
 }
 
 // Initialize the necessary pieces to solve the special relativistic Euler equations with DG.
-// Rejected, all deferred: polynomial orders above 1 and the characteristic limiter (both need
-// the eigenvectors of the equations for a general equation of state).
+// Polynomial orders above 1 and the characteristic limiter are not available (both need the
+// eigenvectors of the equations for a general equation of state).
 static void
 vm_fluid_species_sr_euler_init(
   struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm_fluid_species *f
@@ -511,6 +513,7 @@ vm_fluid_species_advect_write(gkyl_vlasov_app *app, struct vm_fluid_species *f, 
   struct gkyl_msgpack_data *mt = vlasov_array_meta_new((struct vlasov_output_meta){
     .frame = frame,
     .stime = tm,
+    .dt_suggested = app->dt_suggested,
     .poly_order = app->poly_order,
     .basis_type = app->basis.id,
   });
@@ -697,6 +700,7 @@ vm_fluid_species_can_pb_fluid_write(
   struct gkyl_msgpack_data *mt = vlasov_array_meta_new((struct vlasov_output_meta){
     .frame = frame,
     .stime = tm,
+    .dt_suggested = app->dt_suggested,
     .poly_order = app->poly_order,
     .basis_type = app->basis.id,
   });
@@ -1442,8 +1446,8 @@ vm_fluid_species_init_static(struct gkyl_vlasov_app *app, struct vm_fluid_specie
     gkyl_exit("vm_fluid_species: a held background needs an evolving species.");
   }
   if (f->has_wall_flux) {
-    // cost to lift: the wall flux of the fixed state, computed once with the initial condition
-    // (it is formed from the face fluxes of the solver, which a static species never runs).
+    // The wall losses are formed from the face fluxes of the solver, which a static species never
+    // runs.
     gkyl_exit(
       "vm_fluid_species: a static species cannot have absorbing walls (deferred: its fixed wall losses are not computed)."
     );
@@ -1546,12 +1550,11 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   bool is_euler = f->eqn_type == GKYL_EQN_EULER || f->eqn_type == GKYL_EQN_ISO_EULER;
   bool is_sr_euler = f->eqn_type == GKYL_EQN_SR_EULER;
 
-  // Position map: an Euler, isothermal Euler or SR Euler fluid evolves J times its state (the map is
-  // separable and J constant in a cell), with the physical state in fluid_no_J. Deferred for the
-  // advection and canonical Poisson-bracket fluids (their kernels and the canonical-PB Poisson
-  // solve have no metric; the advection kernels would take the physical cell size as Euler's do)
-  // and for fluid diffusion (its kernels take the computational cell size and need the metric of
-  // the second derivative).
+  // Position map: an Euler, isothermal Euler or SR Euler fluid evolves J times its state (the map
+  // is separable and J constant in a cell), with the physical state in fluid_no_J. Not available
+  // for the advection and canonical Poisson-bracket fluids (their kernels and the canonical-PB
+  // Poisson solve have no metric) or with fluid diffusion (its kernels take the computational
+  // cell size and need the metric of the second derivative).
   f->weight_by_pos_jacob = !app->pos_map->is_identity;
   if (f->weight_by_pos_jacob &&
       (!(is_euler || is_sr_euler) || f->info.diffusion.D || f->info.diffusion.Dij)) {
@@ -1643,7 +1646,7 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   // allocate fluid arrays
   f->fluid = mkarr(app->use_gpu, f->num_equations * app->basis.num_basis, app->local_ext.volume);
   if (f->info.is_static) {
-    // When using static species, only need one allocation.
+    // A static species has one state: fluid1 and fluidnew are the same array.
     f->fluid1 = gkyl_array_acquire(f->fluid);
     f->fluidnew = gkyl_array_acquire(f->fluid);
   } else {
@@ -1788,8 +1791,7 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     f->rhs_force_func = vm_fluid_species_rhs_force_app_accel;
   }
   if (f->has_app_accel && f->eqn_type == GKYL_EQN_SR_EULER) {
-    // cost to lift: the force D a and work D v . a at the nodes (as the Lorentz force of
-    // gkyl_dg_calc_sr_fluid_vars_em_source), with a test of a relativistic fluid in an applied field
+    // The force kernel of the applied acceleration is the Newtonian one.
     gkyl_exit(
       "vm_fluid_species: an applied acceleration or a held background is not supported for a special relativistic Euler fluid (deferred: the force kernel is the Newtonian one)."
     );

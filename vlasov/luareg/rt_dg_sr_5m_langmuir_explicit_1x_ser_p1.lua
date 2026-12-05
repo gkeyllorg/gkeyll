@@ -12,10 +12,10 @@
 --
 -- Figures of merit at t = 50 (32 cells, serendipity p1, 240 steps, omega dt = 0.145): the frequency
 -- from the upward crossings of the mid level of the E_x field energy is 0.6964 (0.6954 with the
--- implicit source step). The sum of the field energy and of the fluid energies tau changes by
--- 1.9e-11 of its value, 4.5e-3 of the largest field energy of the wave (4.1e-7), and the totals of
--- D by less than 5e-14.
---
+-- implicit source step). The sum of the field energy and of the fluid energies tau changes by less
+-- than 5e-11 of its value, 4.5e-3 of the largest field energy of the wave (4.1e-7), and the totals
+-- of D by less than 5e-14.
+
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
 

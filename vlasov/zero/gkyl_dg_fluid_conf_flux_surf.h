@@ -34,11 +34,11 @@ struct gkyl_dg_fluid_conf_flux_surf_inp {
 
 /**
  * Create a new updater to compute the numerical fluxes of a DG fluid on the faces of the
- * configuration-space grid, the program flow of the kinetic equations
- * (gkyl_dg_vlasov_conf_flux_surf): every face is visited once, its flux is stored as an expansion
- * on the surface basis on the *lower* face of each cell (the flux of the upper face of the last
- * cell of a direction is stored in the ghost cell beyond it), and the surface term of the
- * equation object reads the stored fluxes of the two faces of a cell.
+ * configuration-space grid, with the layout of gkyl_dg_vlasov_conf_flux_surf: every face is
+ * visited once, its flux is stored as an expansion on the surface basis on the lower face of each
+ * cell (the flux of the upper face of the last cell of a direction is stored in the ghost cell
+ * beyond it), and the surface term of the equation object reads the stored fluxes of the two
+ * faces of a cell.
  *
  * The flux of an interface is that of the equation: the Riemann solver of the wave equation
  * object at the surface Gauss-Legendre points (Euler, isothermal Euler, SR Euler), or the upwind

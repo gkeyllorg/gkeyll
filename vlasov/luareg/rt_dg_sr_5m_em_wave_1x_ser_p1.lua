@@ -10,7 +10,7 @@
 --
 -- Figures of merit at t = 20, 3.84 wave periods (32 cells, serendipity p1, 306 steps): the
 -- projection of E_y on cos(k x) and sin(k x) has the amplitude E_0 (1 - 6.8e-4) and the phase error
--- 1.4e-2 rad. The relative L2 errors are 2.7e-2 (E_y), 3.2e-2 (B_z) and 1.9e-2 (electron S_y / (D
+-- 1.4e-2 rad. The relative L2 errors are 2.6e-2 (E_y), 3.2e-2 (B_z) and 1.9e-2 (electron S_y / (D
 -- h)). The total energy (field plus the fluid energies tau) changes by 1.4e-6 of the initial field
 -- energy.
 local Vlasov = G0.Vlasov

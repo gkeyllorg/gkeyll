@@ -3,9 +3,10 @@
 #include <gkyl_wv_eqn.h>
 
 // Special relativistic Euler equations (c = 1) in the state [D, S_x, S_y, S_z, tau]: D = rho W is
-// the lab-frame mass density, S = rho h W^2 v the momentum density and tau = E - D the energy density
-// less the rest mass. rho is the rest-frame mass density, h the specific enthalpy, v the velocity and
-// W the Lorentz factor. The equation of state is p = rho Theta with h a function of Theta.
+// the lab-frame mass density, S = rho h W^2 v the momentum density and tau = E - D the energy
+// density less the rest mass. rho is the rest-frame mass density, h the specific enthalpy, v the
+// velocity and W the Lorentz factor. The equation of state is p = rho Theta with h a function of
+// Theta.
 
 // Equation of state.
 enum gkyl_wv_sr_euler_eos {

@@ -2,7 +2,7 @@
 -- (special-relativistic Vlasov, 1x3v, hybrid basis: p = 1 in x, p = 2 in velocity). Density 1 and
 -- pressure 1 on the left, density 1/8 and pressure 1/10 on the right, at rest. The collision
 -- frequency 1e4 puts the mean free path, about c/nu, at 1/300 of a uniform cell, so the kinetic
--- solution should follow the Euler equations of the Maxwell-Juttner (Synge) gas in three velocity
+-- solution follows the Euler equations of the Maxwell-Juttner (Synge) gas in three velocity
 -- dimensions; the collisions are advanced by backward Euler. Temperatures are in units of mc^2.
 -- The BGK target is the Maxwell-Juttner distribution with the lab-frame density, momentum and
 -- energy of f (Landau matching), so the operator conserves all three.

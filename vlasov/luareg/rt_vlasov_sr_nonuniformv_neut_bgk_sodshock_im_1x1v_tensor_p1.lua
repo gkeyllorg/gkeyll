@@ -2,14 +2,13 @@
 -- (special-relativistic Vlasov, 1x1v, hybrid basis: p = 1 in x, p = 2 in velocity). Density 1 and
 -- pressure 1 on the left, density 1/8 and pressure 1/10 on the right, at rest. The collision
 -- frequency 1e4 puts the mean free path, about c/nu, at 1/80 of a uniform cell, so the kinetic
--- solution should follow the Euler equations of the Maxwell-Juttner (Synge) gas in one velocity
+-- solution follows the Euler equations of the Maxwell-Juttner (Synge) gas in one velocity
 -- dimension; the collisions are advanced by backward Euler. Temperatures are in units of mc^2.
 -- The BGK target is the Maxwell-Juttner distribution with the lab-frame density, momentum and
 -- energy of f (Landau matching), so the operator conserves all three.
 -- Quadratic velocity maps cluster the cells at the origin of velocity space.
 -- A cubic position map clusters the configuration cells at the initial discontinuity (smallest cell
--- Lx/256), which the p = 1 bases need to keep the stationary-frame temperature positive through the
--- first stage.
+-- Lx/256).
 -- Exact solution at t = 0.3: shock at x = 0.787, contact at 0.627, post-shock lab-frame density
 -- 0.2249, velocity 0.4243.
 -- Measured at t = 0.3 from frame 1: the post-shock lab-frame density and velocity (M0 and M1x/M0 at

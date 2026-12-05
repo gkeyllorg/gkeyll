@@ -1,7 +1,6 @@
--- Relaxation of PKPM electrons on a static DG Euler fluid for the ions (1x): the collisions with a
--- species that does not change, the counterpart of rt_pkpm_hybrid_cross_relax_1x.lua (in which the
--- ions evolve and the pair exchanges in the stages) and of
--- rt_dg_euler_cross_relax_static_1x_ser_p1.lua (Euler electrons).
+-- Relaxation of PKPM electrons on a static DG Euler fluid for the ions (1x), the counterpart of
+-- rt_pkpm_hybrid_cross_relax_1x.lua (in which the ions evolve and the pair exchanges in the stages)
+-- and of rt_dg_euler_cross_relax_static_1x_ser_p1.lua (Euler electrons).
 -- Homogeneous neutral electrons (T = 1, drifting along the magnetic field at half the ion thermal
 -- speed, T_perp / T_par = 1.3, BGK collisions) and ions (mass 100, T = 0.5, at rest, an Euler fluid
 -- with gamma = 5/3) with constant collision frequencies nu_ee = nu_ei = 1 and nu_ie = (m_e / m_i)
@@ -15,8 +14,8 @@
 -- initial value at every step to round-off (below 5e-15), and ends at 6.7379e-3 of it. The internal
 -- energy of the electrons, (p_par + 2 p_perp) / 2, equals that of the source steps of the uniform
 -- state (see rt_dg_euler_cross_relax_static_1x_ser_p1.lua) to round-off (below 1e-13) and follows
--- the solution of the equations to 2.9e-9; the temperature ends at 0.95324. The collisions bring
--- T_perp / T_par from 1.3 to 1.000012.
+-- the solution of the friction and relaxation equations to 2.9e-9; the temperature ends at
+-- 0.95324. The collisions bring T_perp / T_par from 1.3 to 1.000012.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

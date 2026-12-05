@@ -4,7 +4,7 @@
 -- frequency 5000 the solution is the Euler one with gamma = 3. The exact planar Riemann solution is
 -- quoted for comparison. Figures of merit (serendipity p2, 128 x 32 cells, 510 steps): density L1
 -- error 0.0052 against the planar exact solution; shock at 0.7279, contact at 0.5586; mass and
--- energy conserved to round-off.
+-- energy conserved to round-off (below 5e-14).
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

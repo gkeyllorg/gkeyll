@@ -21,6 +21,7 @@
 #include <lualib.h>
 #include <lauxlib.h>
 #include <limits.h>
+#include <math.h>
 
 #include <string.h>
 
@@ -440,7 +441,7 @@ static struct luaL_Reg eqn_iso_euler_ctor[] = {{"new", eqn_iso_euler_lw_new}, {0
 // where eos is one of G0.SrEulerEOS.Ideal (with gasGamma), G0.SrEulerEOS.RC or
 // G0.SrEulerEOS.Synge (with vdim), and rpType one of G0.SrEulerRP.HLLC, G0.SrEulerRP.HLL or
 // G0.SrEulerRP.Lax (default HLLC): the Riemann solver of the numerical flux of the DG SR Euler
-// fluid. Not available on the GPU.
+// fluid.
 static int
 eqn_sr_euler_lw_new(lua_State *L)
 {
@@ -484,7 +485,7 @@ eqn_sr_euler_lw_get(lua_State *L)
 }
 
 // SrEuler.consVars(eqn, rho, theta, ux, uy, uz) returns D, Sx, Sy, Sz, tau: the conserved state
-// of rest-frame density rho, Theta = p/rho and four-velocity u with the equation of state of eqn.
+// of rest-frame density rho, theta = p/rho and four-velocity u with the equation of state of eqn.
 static int
 eqn_sr_euler_lw_cons_vars(lua_State *L)
 {
@@ -3588,7 +3589,7 @@ emission_in_species(lua_State *L, char in_species[][128])
 //   spectrum = { spectrum_model }, yield = { yield_model },
 //   elastic = elastic_model, -- optional
 // }
-// A wall with elastic backscattering only takes the elastic model alone.
+// inSpecies may be absent when the elastic model is given (elastic backscattering only).
 static int
 emission_lw_new(lua_State *L)
 {
@@ -4411,7 +4412,7 @@ vm_app_new(lua_State *L)
   }
   vm.num_species += num_pkpm_species;
 
-  // Set field input. The field's fieldID selects the solver (Maxwell by default).
+  // Iterations of the collisional exchange of the fluid states (see struct gkyl_vm).
   vm.coll_exchange_iters = glua_tbl_get_integer(L, "collExchangeIters", 1);
 
   // Collision rates of pairs of species (see struct gkyl_vlasov_coll_rate): a list of entries
@@ -4473,6 +4474,8 @@ vm_app_new(lua_State *L)
       lua_pop(L, 1);
     }
   }
+
+  // Set field input. The field's fieldID selects the solver (Maxwell by default).
   vm.skip_field = glua_tbl_get_bool(L, "skipField", false);
   if (glua_tbl_has_key(L, "isElectrostatic")) {
     return luaL_error(
@@ -4934,15 +4937,6 @@ write_data(struct gkyl_tm_trigger *iot, gkyl_vlasov_app *app, double t_curr, boo
   }
 }
 
-// Snap a trigger whose next time exceeds t_end only by round-off back to t_end.
-static void
-snap_trigger_to_t_end(struct gkyl_tm_trigger *trig, double t_end)
-{
-  if (trig->tcurr > t_end && trig->tcurr <= t_end * (1.0 + 1.0e-10)) {
-    trig->tcurr = t_end;
-  }
-}
-
 // Calculate and append field energy to dynvector.
 static void
 calc_field_energy(struct gkyl_tm_trigger *fet, gkyl_vlasov_app *app, double t_curr, bool force_calc)
@@ -5293,6 +5287,7 @@ vm_app_run(lua_State *L)
   int restart_frame = script_cli.restart_frame;
 
   int frame_curr = 0;
+  double dt_suggested = 0.0; // step suggested before the restart frame was written (0: none)
   if (is_restart) {
     struct gkyl_app_restart_status status = gkyl_vlasov_app_read_from_frame(app, restart_frame);
 
@@ -5305,6 +5300,7 @@ vm_app_run(lua_State *L)
 
     frame_curr = status.frame;
     t_curr = status.stime;
+    dt_suggested = status.dt_suggested;
 
     gkyl_vlasov_app_cout(app, stdout, "Restarting from frame %d", frame_curr);
     gkyl_vlasov_app_cout(app, stdout, " at time = %g\n", t_curr);
@@ -5360,13 +5356,11 @@ vm_app_run(lua_State *L)
     app, stdout, "Initialization completed in %g sec\n\n", gkyl_time_diff_now_sec(tm_ic0)
   );
 
-  // Compute initial guess of maximum stable time-step.
-  double dt = t_end - t_curr;
-
-  // The requested time-step is shortened near the end of the simulation so that
-  // the final step lands exactly on t_end.
-  bool is_dt_clipped = false; // Was the requested dt shortened below the stable dt?
-  bool is_last_step = true; // Does the requested dt reach t_end?
+  // The requested time-step is shortened near the end of the simulation so that the final step
+  // lands exactly on t_end. The first update of a new run is asked for the time left; a restart
+  // asks for what the uninterrupted run asked for.
+  struct gkyl_tm_step tms = {.t_end = t_end};
+  gkyl_tm_step_request(&tms, t_curr, dt_suggested > 0.0 ? dt_suggested : t_end - t_curr);
 
   // Initialize small time-step check.
   double dt_init = -1.0, dt_failure_tol = app_lw->dt_failure_tol;
@@ -5379,47 +5373,26 @@ vm_app_run(lua_State *L)
     if (use_verbose) {
       gkyl_vlasov_app_cout(app, stdout, "Taking time-step %ld at t = %g ...", step, t_curr);
     }
-    struct gkyl_update_status status = gkyl_vlasov_update(app, dt);
+    struct gkyl_update_status status = gkyl_vlasov_update(app, tms.dt);
     if (use_verbose) {
       gkyl_vlasov_app_cout(app, stdout, " dt = %g\n", status.dt_actual);
     }
 
-    if (!status.success) {
+    // A step that is not positive and finite (from a NaN rate) is a failed update.
+    if (!status.success || !(status.dt_actual > 0.0) || !isfinite(status.dt_actual)) {
       gkyl_vlasov_app_cout(app, stdout, "** Update method failed! Aborting simulation ....\n");
       break;
     }
 
-    // Only a step that took the full requested dt counts as shortened/final.
-    bool took_requested_dt = status.dt_actual == dt;
-    bool was_dt_clipped = is_dt_clipped && took_requested_dt;
-    if (is_last_step && took_requested_dt) {
-      // Avoid round-off leaving t_curr just short of t_end.
-      t_curr = t_end;
-      // Trigger times are accumulated sums and can exceed t_end by round-off.
-      // Snap them so the final frame and diagnostics are still produced.
-      snap_trigger_to_t_end(&fe_trig, t_end);
-      snap_trigger_to_t_end(&im_trig, t_end);
-      snap_trigger_to_t_end(&l2f_trig, t_end);
-      snap_trigger_to_t_end(&io_trig, t_end);
-    } else {
-      t_curr += status.dt_actual;
+    bool is_clipped = gkyl_tm_step_is_clipped(&tms, status.dt_actual);
+    t_curr = gkyl_tm_step_advance(&tms, t_curr, status.dt_actual);
+    if (t_curr == t_end) {
+      gkyl_tm_trigger_snap_to_end(&fe_trig, t_end);
+      gkyl_tm_trigger_snap_to_end(&im_trig, t_end);
+      gkyl_tm_trigger_snap_to_end(&l2f_trig, t_end);
+      gkyl_tm_trigger_snap_to_end(&io_trig, t_end);
     }
-
-    // Request the next time-step. If the remaining time fits in one stable step,
-    // take exactly the remaining time; if it fits in less than two, split it into
-    // two equal steps so the final step is never a sliver of the stable dt.
-    double t_left = t_end - t_curr;
-    dt = status.dt_suggested;
-    is_dt_clipped = false;
-    is_last_step = false;
-    if (t_left <= dt) {
-      dt = t_left;
-      is_dt_clipped = true;
-      is_last_step = true;
-    } else if (t_left < 2.0 * dt) {
-      dt = 0.5 * t_left;
-      is_dt_clipped = true;
-    }
+    gkyl_tm_step_request(&tms, t_curr, status.dt_suggested);
 
     calc_field_energy(&fe_trig, app, t_curr, false);
     calc_integrated_mom(&im_trig, app, t_curr, false);
@@ -5429,7 +5402,7 @@ vm_app_run(lua_State *L)
 
     if (dt_init < 0.0) {
       dt_init = status.dt_actual;
-    } else if (!was_dt_clipped && status.dt_actual < dt_failure_tol * dt_init) {
+    } else if (!is_clipped && status.dt_actual < dt_failure_tol * dt_init) {
       num_failures += 1;
 
       gkyl_vlasov_app_cout(app, stdout, "WARNING: Time-step dt = %g", status.dt_actual);

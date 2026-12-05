@@ -21,7 +21,7 @@
 //     the step gave (the node solve with these matrices);
 //   * the updater with special relativistic species on the device against the host (three
 //     species, the Synge gas and RC, 1x, 2x and 3x): the step, the temperature ratios and a
-//     further iteration.
+//     further iteration;
 //   * the solves of the linear step (the closed forms for two and three species, the elimination
 //     without subtraction for more) on systems with a known solution and a right-hand side that
 //     is exact in double precision (flows after the step that differ by multiples of 2^-s, with
@@ -34,9 +34,8 @@
 //     temperature ratios, and for a large dt a common flow and temperature; the momentum and
 //     energy each species gained from each partner (gkyl_fluid_coll_cross_transfer), at the first
 //     dt: opposite for the two species of a pair, and summing to the change of every species.
-// An updater whose pairs all have the Greene closure takes the linear step instead of the node
-// solve; that step is tested in ctest_pkpm_coll_cross.c, with the exchange coefficients of
-// gkyl_pkpm_coll_cross.
+// The linear step is also tested in ctest_pkpm_coll_cross.c, with the exchange coefficients of
+// gkyl_pkpm_coll_cross, on the host and on the device.
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -833,9 +832,6 @@ test_updater_sr_2x(void)
   test_updater(2);
 }
 
-// The updater with a static species (the linear step): three Newtonian species that all collide,
-// the heaviest static. Its state is unchanged to the last bit; the two others satisfy their
-// backward-Euler equations with its flow and temperature held; with a large dt they take them.
 // The solves of the linear step on systems with a known solution. The flows after the step are
 // x_a = X + m_a 2^-s with integers X and m_a, the diagonal d_a and the couplings k_ab 2^(s_ab),
 // s_ab <= s, have odd integers d_a and k_ab below 64: every term of the right-hand side

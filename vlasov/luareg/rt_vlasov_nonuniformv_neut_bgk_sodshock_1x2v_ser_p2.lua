@@ -10,7 +10,7 @@
 -- crosses the midpoint of its exact jump, sit at x = 0.696 and 0.574; the mean of n over the middle
 -- half of each plateau (bounded by the exact wave positions) is 0.5% low on the rarefaction side
 -- (exact 0.535) and 0.03% high behind the shock (exact 0.204); the density L1 error
--- int |n - n_exact| dx is 0.0048.
+-- int |n - n_exact| dx is 0.0047.
 local Vlasov = G0.Vlasov
 
 -- Physical constants (using normalized code units).

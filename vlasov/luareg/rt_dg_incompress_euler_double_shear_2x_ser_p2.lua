@@ -4,7 +4,7 @@
 -- 1e-3 and roll up; the Rayleigh equation gives the k = 1 mode the growth rate 0.7006, and the
 -- energy int |grad phi|^2 is an exact invariant. Figures of merit (serendipity p2, 64 x 64 cells,
 -- 786 steps): the layers have rolled up by t = 12, where the x-dependent part of zeta (all k_x != 0
--- Fourier modes) holds 0.738 of int zeta^2 against 2.5e-7 at t = 0; over the run the energy changes
+-- Fourier modes) holds 0.739 of int zeta^2 against 2.5e-7 at t = 0; over the run the energy changes
 -- by -1.2e-7 and the enstrophy int zeta^2 by -1.6%.
 local Vlasov = G0.Vlasov
 local IncompressEuler = G0.Vlasov.Eq.IncompressEuler

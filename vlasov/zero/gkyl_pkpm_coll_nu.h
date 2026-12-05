@@ -10,8 +10,9 @@ typedef struct gkyl_pkpm_coll_nu gkyl_pkpm_coll_nu;
 // Input packaged as a struct
 struct gkyl_pkpm_coll_nu_inp {
   const struct gkyl_basis *conf_basis; // Configuration-space basis functions (p=1 serendipity).
-  bool
-    spitzer; // True to scale the reference frequency by n_r / (vtsq_s + vtsq_r)^(3/2), false to use it as it is.
+  // True to scale the reference frequency by n_r / (vtsq_s + vtsq_r)^(3/2), false to use it
+  // unscaled.
+  bool spitzer;
   double vtsq_min; // Floor on each thermal speed squared (used only if spitzer is true).
   // Tabulated scaling of the reference frequency (not with spitzer): num_table (at least 2) values
   // of ln(G) at points uniform in ln(vtsq_s + vtsq_r), from ln_w_lower to ln_w_upper. The values

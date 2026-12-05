@@ -11,14 +11,13 @@
 -- velocity dimensions (T = (T_xx + T_yy)/2, the collisions exchange energy between T_xx and T_yy)
 -- where PKPM has three degrees of freedom (T = (T_par + 2 T_perp)/3): it checks the same rates on a
 -- different system.
--- Figures of merit (2 x 48 cells, to t = 5): density and momentum are conserved to round-off and
--- the constraints stay at [1, 0, 1]. The collisions leave the temperature to the source: it follows
--- T_Q + (T_0 - T_Q) exp(-nu_Q t), 9.9394 and 0.10606 at t = 5, with T - T_Q decaying at rate
--- 1.0000. The pressure anisotropy p_par - p_perp decays at the summed rate nu_Q + nu_c, 2.0000 for
--- both species, although the normalized distributions relax at nu_Q T_Q/T + nu_c. That rate enters
--- the explicit time step ((nu_Q T_Q/T + nu_c) dt = 0.35 at the start of the heated species), where
--- the anisotropy of that species departs from exp(-(nu_Q + nu_c) t) by 6.7e-4, third order in the
--- time step.
+-- Figures of merit (2 x 48 cells, to t = 5): density and momentum are conserved to round-off (below
+-- 2e-13) and the constraints stay at [1, 0, 1]. The collisions leave the temperature to the source:
+-- it follows T_Q + (T_0 - T_Q) exp(-nu_Q t), 9.9394 and 0.10606 at t = 5, with T - T_Q decaying at
+-- rate 1.0000. The pressure anisotropy p_par - p_perp decays at the summed rate nu_Q + nu_c, 2.0000
+-- for both species, although the normalized distributions relax at nu_Q T_Q/T + nu_c. That rate
+-- enters the explicit time step ((nu_Q T_Q/T + nu_c) dt = 0.35 at the start of the heated species),
+-- where the anisotropy of that species departs from exp(-(nu_Q + nu_c) t) by 6.7e-4.
 
 local Vlasov = G0.Vlasov
 

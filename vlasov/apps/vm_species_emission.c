@@ -102,10 +102,8 @@ vm_species_emission_cross_init(
 
   // Initialize elastic component of emission
   if (emit->elastic) {
-    // The elastic yield multiplies the stored distribution with a phase-space weak multiply,
-    // whose kernels exist (for every basis) up to 3 phase-space dimensions; refuse larger phase
-    // spaces with an actionable message instead of an assert in gkyl_dg_mul_op. Deferred, not
-    // fundamental: lifting it needs 4D-6D same-basis multiply kernels.
+    // The elastic yield multiplies the stored distribution with a same-basis weak multiply
+    // (gkyl_dg_mul_op), whose kernels exist up to 3 phase-space dimensions.
     if (vms->basis.ndim > 3) {
       gkyl_exit(
         "vm_species_emission: elastic emission needs a phase space of at most 3 dimensions (1x1v, 1x2v, 2x1v)."

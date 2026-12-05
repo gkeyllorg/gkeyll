@@ -12,9 +12,9 @@
 -- constraints hold to within 1e-13. The LBO relaxes the Hermite mode k (in w) of M0_perp at
 -- (k + 1) nu and that of N_perp - 2 M0_perp at (k + 3) nu: int w M0_y dw and int w N_y dw (k = 1,
 -- with N_y = 2 M0_y) decay at rate 2.00000, and int N_y dw (k = 0, with M0_y = 0) at 3.00000,
--- fitted over the frames; each stays within 1e-9 (relative) of one exponential, down to 0.018 and
+-- fitted over the frames; each stays within 7e-10 (relative) of one exponential, down to 0.018 and
 -- 0.0025 of its initial value (Vlasov 1x3v: the off-diagonal pressure at 2.00000 and the
--- perpendicular heat flux at 3.00006).
+-- perpendicular heat flux at 2.99978).
 local Vlasov = G0.Vlasov
 
 -- Mathematical constants (dimensionless).

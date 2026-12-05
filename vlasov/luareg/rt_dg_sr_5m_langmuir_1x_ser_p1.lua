@@ -15,7 +15,7 @@
 -- (2/dt) atan(omega dt/2) of the time-centred source step. The sum of the field energy and of the
 -- fluid energies tau changes by less than 2e-13 of its value (round-off; the largest field energy
 -- of the wave is 4.1e-7), and the totals of D by less than 5e-14.
---
+
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
 

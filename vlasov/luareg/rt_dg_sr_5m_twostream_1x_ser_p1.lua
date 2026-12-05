@@ -2,8 +2,8 @@
 -- fluids and the Maxwell field of the Vlasov app (1x; c = 1). Two electron beams (RC equation of
 -- state, Theta = 1e-4) of velocities +/- 0.9 c along x (Lorentz factor W = 2.294), each with half
 -- of the density n0 = 1 in the laboratory frame. The ions are a neutralizing background that does
--- not move: they are not a species of the run, as in the kinetic tests, and the Maxwell field
--- advances E from the current of the beams. The electrostatic modes of cold beams obey 1 =
+-- not move: they are not a species of the run, as in rt_vlasov_sr_twostream_1x1v, and the Maxwell
+-- field advances E from the current of the beams. The electrostatic modes of cold beams obey 1 =
 -- omega_b^2 [1 / (omega - k v)^2 + 1 / (omega + k v)^2], with omega_b^2 = n0 q^2 / (2 epsilon_0 m
 -- W^3) the plasma frequency of a beam with its longitudinal mass W^3 m: they grow for k v < sqrt(2)
 -- omega_b, fastest at k v = (sqrt(3) / 2) omega_b, the mode of the domain, at the rate omega_b / 2
@@ -12,10 +12,10 @@
 -- fluid-Maxwell source step.
 --
 -- Figures of merit (64 cells, to t = 90, 539 steps): the amplitude of E_x grows at the rate
--- 0.10167, half of the slope of the logarithm of the E_x field energy over 60 <= t <= 90, where
--- that energy rises from 1.2e-6 to 5.4e-4 (the energy tau of the beams is 41.5). The sum of the
--- field energy and of the fluid energies tau changes by less than 5e-13 of its value and the totals
--- of D by less than 1e-13 (round-off).
+-- 0.10167, half of the slope of the logarithm of the E_x field energy (epsilon_0 / 2) int E_x^2 dx
+-- over 60 <= t <= 90, where that energy rises from 6.2e-7 to 2.7e-4 (the energy tau of the beams is
+-- 41.5). The sum of the field energy and of the fluid energies tau changes by less than 5e-13 of
+-- its value and the totals of D by less than 1e-13 (round-off).
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
 

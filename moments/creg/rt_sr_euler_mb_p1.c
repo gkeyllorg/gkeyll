@@ -1,9 +1,9 @@
-// Problem 1 of Mignone & Bodo (2005) for the special relativistic Euler equations with an ideal gas,
-// gas_gamma = 4/3, and the HLLC Riemann solver: rho = 1, p = 1, v_x = 0.9 (left) and rho = 1, p = 10,
-// at rest (right), discontinuity at x = 0.5, t = 0.4. Rho is the rest-frame density.
+// Problem 1 of Mignone & Bodo (2005) for the special relativistic Euler equations with an ideal
+// gas, gas_gamma = 4/3, and the HLLC Riemann solver: rho = 1, p = 1, v_x = 0.9 (left) and rho = 1,
+// p = 10, at rest (right), discontinuity at x = 0.5, t = 0.4. Rho is the rest-frame density.
 // Exact: two shocks (at -0.0922 and 0.6584) around the contact at v* = 0.2425, with p* = 17.79 and
-// rho = 6.597 (left of the contact) and 1.536 (right). The final frame (400 cells) gives rho = 6.600
-// and 1.536, p = 17.79 and v = 0.2425 on the plateaus.
+// rho = 6.597 (left of the contact) and 1.536 (right). The final frame (400 cells) gives rho =
+// 6.600 and 1.536, p = 17.79 and v = 0.2425 on the plateaus.
 // The exact solution is that of the SR Riemann problem for a general equation of state (J. A. Pons,
 // J. M. Marti & E. Muller (2000), J. Fluid Mech. 422, 125).
 // A. Mignone & G. Bodo (2005), "An HLLC Riemann solver for relativistic flows - I. Hydrodynamics",

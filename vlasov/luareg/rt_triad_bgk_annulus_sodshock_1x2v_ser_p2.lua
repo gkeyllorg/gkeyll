@@ -6,8 +6,8 @@
 -- and a non-uniform radial mesh and must reproduce this driver. The exact planar Riemann solution
 -- is quoted for comparison. Figures of merit (serendipity p2, 64 x 12 x 12 cells, 340 steps):
 -- density L1 error 0.0115 against the planar exact solution; shock at 1.1953, contact at 1.0755;
--- mass and energy conserved to round-off. The vierbein and preset-geometry variants reproduce this
--- driver to round-off.
+-- mass and energy conserved to round-off (below 1e-13). The vierbein and preset-geometry variants
+-- reproduce this driver to round-off.
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

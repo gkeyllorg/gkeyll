@@ -319,7 +319,7 @@ test_riemann_properties(void)
         // grows in narrow (supersonic, cold) brackets, to about 1e-10 |lambda|/(lambda - lambda*)
         // of the state with the conditioning factor; the fluctuations do not. Fast-math may round
         // the two recoveries of the same state differently, which the conditioning of hot vdim 1
-        // Synge states amplifies to about 1e-13.
+        // Synge states amplifies above round-off.
         TEST_CHECK(wmax <= (rp_types[r] == WV_SR_EULER_RP_HLLC ? 1e-8 : 1e-12) && fmx <= 1e-12);
         TEST_MSG(
           "eos %d, rp %d: trivial problem, largest wave %.1e, fluctuation %.1e (relative to E)", e,

@@ -16,7 +16,7 @@
 -- div(B) leave, and the incoming waves are those of the initial field) and GKYL_SPECIES_OPEN for
 -- the fluids (the initial density and temperature where a boundary cell flows in, a copy where it
 -- flows out). The cleaning of div(B) is damped (mgnErrorDampFactor). The field has no slope
--- limiter: it creates a divergence of B, and the layer wanders with it.
+-- limiter, which would create a divergence of B that moves the current layer.
 
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
@@ -102,8 +102,8 @@ end
 -- Coefficient f of the resistive field of the pair, E = (kappa n0 / (q m)) f(|u|) u, with u the
 -- four-velocity of the species of charge q: the field whose force on each species balances the
 -- friction of the collisions between two species of equal temperature Theta = 0.01 and opposite
--- four-velocities -/+ u (f = l^{zz} 2/(Theta W) for u along z, with l the pair matrix of
--- gkyl_sr_fluid_coll_cross per unit kappa n^2). ln(f) at |u| = 0, 0.025, ..., 0.25 from the pair
+-- four-velocities -/+ u (f = l^{zz} 2/(Theta W) for u along z, with l the Coulomb pair matrix of
+-- gkyl_fluid_coll_cross per unit kappa n^2). ln(f) at |u| = 0, 0.025, ..., 0.25 from the pair
 -- matrix, interpolated with cubic Lagrange polynomials (error below 3e-4). f falls from 757.7 at
 -- rest (the Spitzer value) to 127.8 at |u| = 0.2: the friction force f |u| is largest near
 -- |u| = 0.1, the thermal speed.

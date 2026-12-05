@@ -154,7 +154,7 @@ setup_cells(struct test_setup *s, int cdim, int nv, double wmax, const int *nx)
   setup_cells_map(s, cdim, nv, wmax, nx, NULL);
 }
 
-// The physical centre and width of velocity cell vel_idx and its Jacobian.
+// The physical center and width of velocity cell vel_idx and its Jacobian.
 static void
 vel_cell(const struct test_setup *s, int vel_idx, double *w_cell, double *dw, double *jacob)
 {

@@ -15,6 +15,7 @@ struct gkyl_app_restart_status {
   enum gkyl_array_rio_status io_status; // status of the file read
   int frame; // frame number of file read
   double stime; // simulation time at which data was read
+  double dt_suggested; // time-step suggested by the last update before the write (0: none)
 };
 
 // inputs from user for specifying range and communicator to use
@@ -54,8 +55,7 @@ enum gkyl_species_bc_type {
   // Inflow BCs: the density and temperature of the initial condition with the velocity of the
   // boundary cell
   GKYL_SPECIES_INFLOW,
-  // Open BCs, for any side of an open system: inflow BCs where the boundary cell flows in, copy
-  // BCs where it flows out
+  // Open BCs: inflow BCs where the boundary cell flows in, copy BCs where it flows out
   GKYL_SPECIES_OPEN
 };
 
@@ -73,7 +73,8 @@ enum gkyl_field_bc_type {
   GKYL_FIELD_NEUMANN, // Nemann boundary conditions
   GKYL_FIELD_THETA_POLE, // Specialized BCs for theta=0 and theta=pi in spherical and spherical-like coordinates
   GKYL_FIELD_NONE, // Do not apply any boundary conditions
-  GKYL_FIELD_ABSORB, // Maxwell's absorbing (outflow) BC: only the outgoing waves at the boundary face
+  // Maxwell's absorbing (outflow) BC: only the outgoing waves at the boundary face
+  GKYL_FIELD_ABSORB,
   // Maxwell's open (characteristic) BC: the incoming waves are those of the initial condition,
   // the outgoing ones leave
   GKYL_FIELD_OPEN

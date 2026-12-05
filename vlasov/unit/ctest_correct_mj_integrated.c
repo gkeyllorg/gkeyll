@@ -1000,11 +1000,10 @@ test_1x3v(int poly_order)
   gkyl_array_release(gamma_inv);
 }
 
-// Target moments of a cell whose drift varies strongly across it: the stage-2 BGK target of the
-// cell just downstream of the discontinuity in the 1x3v relativistic Sod shock, as matched to the
-// number four-current and the rest-frame pressure (DG coefficients of n, u_x, u_y, u_z, T/m for
-// p=2 in 1x). The Landau-matched iteration converges on it; with its slopes scaled by
-// mj_fallback_slope it does not converge within 100 iterations.
+// Target moments of a cell whose drift varies strongly across it (DG coefficients of n, u_x, u_y,
+// u_z, T/m for p=2 in 1x), from a stage-2 BGK target of the cell just downstream of the
+// discontinuity in a 1x3v relativistic Sod shock. The iteration converges on it; with its slopes
+// scaled by mj_fallback_slope it does not converge within 100 iterations.
 static const double mj_fallback_target[15] = {2.06320760498451466e-01,  -5.46987598627980132e-02,
                                               7.24594823326405874e-02,  2.55979252925000109e-02,
                                               -1.39957476198517006e-01, 2.21202617756487557e-01,
@@ -1016,8 +1015,8 @@ static const double mj_fallback_target[15] = {2.06320760498451466e-01,  -5.46987
 
 static const double mj_fallback_slope = 1.5;
 
-// Two cells: a Maxwell-Juttner at rest that converges, next to the target above with its slopes
-// scaled, that does not. The converged cell must keep its corrected distribution and the other must fall back
+// Two cells: a Maxwell-Juttner at rest that converges, next to the target above with scaled slopes
+// that does not. The converged cell must keep its corrected distribution, the other must fall back
 // to the projection of its target moments.
 void
 test_1x3v_fallback(bool use_last_converged)
@@ -1158,9 +1157,8 @@ test_1x3v_fallback(bool use_last_converged)
   for (int c = 0; c < num_comp; ++c) {
     TEST_CHECK(gkyl_compare_double(m1[c * nc], tg1[c * nc], 1e-12));
   }
-  // The reported errors are those of the returned distribution over both cells. The projection
-  // rescales the dropped cell to its target density through weak products, which leaves 4e-3 of
-  // it in this strongly varying cell.
+  // The reported errors are those of the returned distribution over both cells, including the
+  // dropped cell, which the projection rescales to its target density through weak products.
   TEST_CHECK(status.error[0] < 1e-2);
 
   // The dropped cell is the projection of its target moments.

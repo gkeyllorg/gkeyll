@@ -12,7 +12,7 @@
 -- momentum and total energy change by less than 2e-14 of their values (round-off). The species end
 -- at T = 0.829492 and the four-velocity 0.323100 c, the common temperature and flow that have the
 -- momentum sum of D h u and the energy sum of D (h W - Theta / W) of the initial state (h of each
--- equation of state), to 1e-9. The distance of the momentum of each species from its final value
+-- equation of state), to 2e-14. The distance of the momentum of each species from its final value
 -- falls by a factor e in 2 steps (t = 0.37; the ions in 3) and by 1e6 at t = 4.1 to 4.4.
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
@@ -49,7 +49,8 @@ integrated_L2_f_calcs = GKYL_MAX_INT -- Number of times to calculate integrated 
 dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
--- Electrons (Synge gas with three velocity dimensions, HLLC fluxes): every species collides with the other two.
+-- Electrons (Synge gas with three velocity dimensions, HLLC fluxes): every species collides with
+-- the other two.
 elc_euler = SrEuler.new { eos = G0.SrEulerEOS.Synge, gasGamma = 5.0 / 3.0, vdim = 3, rpType = G0.SrEulerRP.HLLC }
 
 -- Positrons (RC equation of state, HLLC fluxes).

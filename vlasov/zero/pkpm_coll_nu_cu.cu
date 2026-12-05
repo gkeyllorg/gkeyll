@@ -6,8 +6,8 @@ extern "C" {
 #include <gkyl_util.h>
 }
 
-// One thread per configuration cell. The updater has no kernels, so its two constants are passed
-// by value.
+// One thread per configuration cell. The updater has no device copy, so its two constants are
+// passed by value.
 __global__ static void
 pkpm_coll_nu_advance_spitzer_cu_kernel(
   int num_nodes, double vtsq_min, struct gkyl_range range, const struct gkyl_array *nu_ref,

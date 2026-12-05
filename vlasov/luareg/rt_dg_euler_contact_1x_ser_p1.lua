@@ -5,8 +5,8 @@
 --
 -- Figures of merit (serendipity p1, 100 cells, 861 steps): every DG coefficient at t = 2 equals its
 -- initial value to round-off (below 5e-13), so the density jump stays at the cell face at x = 0.5,
--- the velocity stays 0 and the pressure stays 1 to round-off (below 5e-14), and the L1 errors of
--- the cell averages are below 5e-14.
+-- the velocity stays 0 and the pressure stays 1 to round-off (below 1e-13), and the L1 errors of
+-- the cell averages are below 1e-13.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

@@ -417,8 +417,8 @@ vlasov_fluid_species_init(
 
   sp->coll_cross = &sp->fluid->coll_cross;
   sp->calc_self_moms_func = fluid_calc_self_moms;
-  // (a static special relativistic Euler fluid keeps them: its current is formed from the node
-  // velocities of the stage)
+  // A static Newtonian fluid has no coupled variables; a static special relativistic Euler fluid
+  // keeps them, since its current is formed from the node velocities of the stage.
   bool is_static_newtonian = inp->fluid.is_static && inp->fluid.equation->type != GKYL_EQN_SR_EULER;
   sp->calc_coupled_vars_func = is_static_newtonian ? fluid_no_coupled_vars :
                                                      fluid_calc_coupled_vars;

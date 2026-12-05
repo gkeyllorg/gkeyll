@@ -84,6 +84,7 @@ enum gkyl_vlasov_coll_side_kind {
   GKYL_VLASOV_COLL_SIDE_NEUTRAL // Every species without a charge.
 };
 
+// A side of an entry of the collision rates.
 struct gkyl_vlasov_coll_side {
   enum gkyl_vlasov_coll_side_kind kind; // Named species, or a kind of species.
   int num_species; // Number of names (GKYL_VLASOV_COLL_SIDE_NAMED).
@@ -115,8 +116,8 @@ struct gkyl_vlasov_collisions {
   // Whether to output diagnostics. A PKPM species or a fluid writes, with its integrated moments,
   // the momentum (3) and the energy it gained from each of the partners it collides with through
   // the fluid states since the start of the run, integrated over the domain, to
-  // <species>-coll_exch_<partner>; a static species writes what its partners lost to it. The gains
-  // start again at a restart.
+  // <app>-<species>-coll_exch_<partner>.gkyl; a static species writes what its partners lost to
+  // it. The gains start again at a restart.
   bool write_coll_diagnostics;
 
   // Function for computing self-collision frequency.
@@ -465,12 +466,11 @@ struct gkyl_vlasov_fluid_species {
 
   // Equation object: Euler (gkyl_wv_euler), isothermal Euler (gkyl_wv_iso_euler; p = vt^2 rho,
   // state [rho, rho ux, rho uy, rho uz], not on the GPU), special relativistic Euler
-  // (gkyl_wv_sr_euler; state [D, S_x, S_y, S_z, tau], polynomial order 1; a charged
-  // one couples to the Maxwell field through the implicit source step, together with the Euler
-  // fluids of the run, or through explicit sources with use_explicit_sources, with any of its
-  // equations of state),
-  // scalar advection, or a canonical Poisson bracket fluid. Its Riemann solver is the numerical
-  // flux of an Euler, isothermal Euler or SR Euler fluid.
+  // (gkyl_wv_sr_euler; state [D, S_x, S_y, S_z, tau], polynomial order 1; a charged one couples to
+  // the Maxwell field through the implicit source step, together with the Euler fluids of the
+  // run, or through explicit sources with use_explicit_sources, with any of its equations of
+  // state), scalar advection, or a canonical Poisson bracket fluid. Its Riemann solver is the
+  // numerical flux of an Euler, isothermal Euler or SR Euler fluid.
   struct gkyl_wv_eqn *equation;
   // Limiters of an Euler or isothermal Euler fluid. The vertex positivity limiter (Zhang-Shu,
   // polynomial order 1) is always applied: after every stage and after the implicit fluid-EM source
@@ -548,7 +548,12 @@ struct gkyl_vlasov_fluid_species {
   // density, flow and temperature) that move toward the wall, none coming back, the fluid
   // counterpart of the kinetic flux of a kinetic or PKPM species against the empty ghost cells of
   // its absorbing walls. The wall losses are recorded for boundary-flux sources. The ghost cells
-  // hold a copy of the boundary cell for the slope limiter.
+  // hold a copy of the boundary cell for the slope limiter. An inflow boundary
+  // (GKYL_SPECIES_INFLOW) of a special relativistic Euler fluid fills the ghost cells with the
+  // rest-frame density and temperature of the initial condition and the four-velocity of the
+  // boundary cell, at every node. An open boundary (GKYL_SPECIES_OPEN) of such a fluid does the
+  // same in the cells whose mean momentum along the normal points into the domain and copies the
+  // boundary cell elsewhere. Neither is available on a position map.
   enum gkyl_species_bc_type bcx[2], bcy[2], bcz[2];
 };
 
@@ -583,7 +588,7 @@ struct gkyl_vlasov_fluid_species {
 //   with the constant part alpha_E of Morse's energy-exchange coefficient at the reference
 //   parameters (nu_ss = nu_frac alpha_E n_s / (2 vtsq_s)^(3/2) for the self frequency).
 //   is_implicit (BGK): one backward-Euler step in each SSP-RK3 stage, over the time weight of
-//   the stage, instead of the explicit update (with its CFL limit); not available on the GPU.
+//   the stage, instead of the explicit update (with its CFL limit).
 //   write_coll_diagnostics writes the gains from the partners of the exchange (see struct
 //   gkyl_vlasov_collisions); fixed_temp_relax is not available (source_bgk is the temperature
 //   source).
@@ -627,15 +632,9 @@ struct gkyl_vlasov_fluid_species {
 // ghost cells of [rho, M, E], which set the frame (rho, u, xi) of the ghost cell: GKYL_SPECIES_COPY,
 // GKYL_SPECIES_ABSORB (the mirror image of the skin cell, even in the wall direction, so the
 // primitive variables and their gradients are one-sided at the wall), GKYL_SPECIES_REFLECT (the
-// mirror image with the momentum reflected), GKYL_SPECIES_FIXED_FUNC, or GKYL_SPECIES_INFLOW (a
-// special relativistic Euler fluid: the density and temperature of the initial condition with
-// the velocity of the boundary cell; with GKYL_FIELD_OPEN for the field, whose incoming waves
-// are those of the initial condition (gkyl_bc_maxwell_open), the upstream state of an open
-// inflow boundary is held and flux enters at the rate the interior asks for), or
-// GKYL_SPECIES_OPEN (a special relativistic Euler fluid, for any side of an open system: the
-// inflow condition where the boundary cell flows in, a copy where it flows out). The same type
-// in both blocks is the natural pair: an absorbing wall records its losses, and a reflecting
-// wall passes no mass and no energy.
+// mirror image with the momentum reflected) or GKYL_SPECIES_FIXED_FUNC. The same type in both
+// blocks is the natural pair: an absorbing wall records its losses, and a reflecting wall passes
+// no mass and no energy.
 
 // Parameters for one Vlasov species. The type selects which block is read
 // (GKYL_SPECIES_VLASOV: 'kinetic', GKYL_SPECIES_FLUID: 'fluid', GKYL_SPECIES_PKPM:
@@ -709,7 +708,9 @@ struct gkyl_vlasov_field {
   bool use_ghost_current;
   bool use_geom_sources; // Include the geometric source terms of the GR Maxwell (D, B) field.
 
-  // Vlasov-Maxwell boundary conditions.
+  // Vlasov-Maxwell boundary conditions. GKYL_FIELD_OPEN (the Maxwell field on the identity map)
+  // is the characteristic boundary of gkyl_bc_maxwell_open: the outgoing waves leave and the
+  // incoming waves are those of the initial condition.
   enum gkyl_field_bc_type bcx[2], bcy[2], bcz[2];
 
   // Vlasov-Poisson boundary conditions.

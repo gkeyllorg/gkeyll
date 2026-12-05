@@ -28,8 +28,8 @@ dg_calc_fluid_em_coupling_setup(
     up->app_accel[n] = gkyl_array_acquire(inp->app_accel[n]);
   }
   // Special relativistic species: their equation of state, which gives the isentrope of the solve.
-  // An equation of state with an entropy function has no tables, so its copy is valid on the
-  // device as well (whether the equation object lives on the host or on the device).
+  // The device updater takes instead the copy whose tables are in device memory
+  // (gkyl_dg_calc_fluid_em_coupling_cu_dev_inew).
   up->num_sr = 0;
   for (int n = 0; n < inp->num_species; ++n) {
     up->is_sr[n] = inp->sr_eqn && inp->sr_eqn[n];

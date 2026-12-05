@@ -9,7 +9,7 @@
 -- zero, so the field only names the direction of the kinetic velocity.
 -- The collision frequency puts the mean free path below 1/400 of a cell, the Euler limit of a gas
 -- with adiabatic index 5/3. The BGK relaxation takes one backward-Euler step in each SSP-RK3 stage
--- (nu dt = 1.7).
+-- (nu dt = 1.6).
 -- Figures of merit (24 x 24 x 8 cells) at t = 0.3: the largest cell average of the density is
 -- 1.578; the smallest cell averages of the density and the pressure are 0.1379 and 0.02897 (initial
 -- 0.138 and 0.029). The solution is symmetric about the diagonal to round-off (density below 2e-14,

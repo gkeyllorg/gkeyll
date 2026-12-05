@@ -5,7 +5,7 @@
 -- current J_y = -J_0 sin(omega_drive t) on 1 - 1/400 < x < 1 drives a wave with omega_drive deltaT
 -- = pi / 10 into the density gradient. The external field B_x gives Omega_ce = 0.5 omega_drive: the
 -- wave splits into its two circular polarizations, with the cutoff of the right-handed one at x =
--- 0.611 (omega_p^2 = omega (omega - Omega_ce)) and of the left-handed one at x = 0.566 (omega_p^2 =
+-- 0.612 (omega_p^2 = omega (omega - Omega_ce)) and of the left-handed one at x = 0.566 (omega_p^2 =
 -- omega (omega + Omega_ce)), and its plane of polarization rotates. J_0 is such that the wave the
 -- antenna radiates to each side in free space has a magnetic field of 0.02 B_x, so the magnetic
 -- unit vector changes in time up to the edge. The upper boundary of the field, next to the antenna,

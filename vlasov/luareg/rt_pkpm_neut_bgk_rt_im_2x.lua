@@ -15,8 +15,9 @@
 -- with the Atwood number A = 1/3.
 -- Figures of merit (12 x 24 x 8 cells): the integral of rho u_y^2 grows at the rate 0.78 between
 -- t = 1.5 and 2.3 (half the logarithmic slope), below the rate of the linear theory. At t = 3.5 the
--- spike of heavy gas has fallen to y = 0.18 and the bubble risen to 0.30; the density stays between
--- 0.86 and 2.22, and the solution is symmetric about the middle of the box in x to round-off.
+-- spike of heavy gas has fallen to y = 0.18 and the bubble risen to 0.31; the density stays between
+-- 0.86 and 2.22, and the solution is symmetric about the middle of the box in x to round-off (below
+-- 1e-13).
 -- Mass is conserved to round-off (below 5e-13).
 
 local Vlasov = G0.Vlasov

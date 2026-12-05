@@ -1,10 +1,10 @@
-// Relativistic Sod shock tube for the special relativistic Euler equations with the Ryu, Chattopadhyay
-// & Choi (2006) equation of state, a fit to the Maxwell-Juttner gas in three velocity dimensions, and
-// the HLLC Riemann solver: the states of rt_sr_euler_sodshock_synge_3v (rho = 1, Theta = 1 | rho =
-// 0.125, Theta = 0.8, at rest, discontinuity at x = 0.5, t = 0.2).
+// Relativistic Sod shock tube for the special relativistic Euler equations with the Ryu,
+// Chattopadhyay & Choi (2006) equation of state, a fit to the Maxwell-Juttner gas in three velocity
+// dimensions, and the HLLC Riemann solver: the states of rt_sr_euler_sodshock_synge_3v (rho = 1,
+// Theta = 1 | rho = 0.125, Theta = 0.8, at rest, discontinuity at x = 0.5, t = 0.2).
 // Exact: a rarefaction (-0.556 to -0.141), the contact at v* = 0.4365 and a shock at 0.7272, with
-// p* = 0.3124 and rho = 0.4275 (left of the contact) and 0.2814 (right), against 0.4280, 0.2812 and a
-// contact at 0.4376 for the exact gas. The final frame (400 cells) gives rho = 0.4271 and 0.2812,
+// p* = 0.3124 and rho = 0.4275 (left of the contact) and 0.2814 (right), against 0.4280, 0.2812 and
+// a contact at 0.4376 for the exact gas. The final frame (400 cells) gives rho = 0.4271 and 0.2812,
 // p = 0.3124, v = 0.4366 and 0.4367 on the plateaus.
 // Reference: D. Ryu, I. Chattopadhyay & E. Choi (2006), Astrophys. J. Suppl. 166, 410.
 // The exact solution is that of the SR Riemann problem for a general equation of state (J. A. Pons,

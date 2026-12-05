@@ -8,7 +8,7 @@
 -- velocity, and the shear across b is carried by the first harmonic.
 -- The collision frequency puts the mean free path at 1/300 of a cell, the Euler limit of a gas with
 -- adiabatic index 5/3 with a small viscosity p/nu. The BGK relaxation takes one backward-Euler step
--- in each SSP-RK3 stage (nu dt = 5).
+-- in each SSP-RK3 stage (nu dt = 8).
 -- Figures of merit (16 x 16 x 8 cells):
 -- - The integral of rho u_y^2 grows at the rate 1.20 between t = 1 and 2 (half the logarithmic
 --   slope); it is 1.3e-4, 1.6e-3 and 1.2e-2 at t = 1, 2 and 3.

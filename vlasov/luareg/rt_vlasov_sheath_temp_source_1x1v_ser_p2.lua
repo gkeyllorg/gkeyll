@@ -10,7 +10,7 @@
 -- the cells at the wall. The temperature source is the operator of the BGK collisions relaxing to a
 -- fixed temperature of rt_vlasov_sheath_1x1v.c, which takes the temperature from the initial
 -- condition.
--- Figures of merit at t = 1000 (serendipity p2): midplane-to-wall potential drop e*dphi/Te = 1.786,
+-- Figures of merit at t = 1000 (serendipity p2): midplane-to-wall potential drop e*dphi/Te = 1.785,
 -- ion wall flux / (n_mid c_s) = 0.507, ion speed at the wall / c_s = 1.585, with c_s =
 -- sqrt((Te + Ti)/mi). At x = 0 the electron temperature is 0.966 and the ion temperature 0.783 of
 -- the source temperature. Without the LBO and the electron-ion collisions, rt_vlasov_sheath_1x1v.c

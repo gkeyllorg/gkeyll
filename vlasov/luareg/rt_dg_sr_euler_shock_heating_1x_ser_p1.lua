@@ -4,10 +4,10 @@
 -- cells, t = 2. The inflow is admissible by a margin q/E of 2 x 10^-14 only (q = tau - |S|^2/(D +
 -- sqrt(D^2 + |S|^2)), E = tau + D).
 -- Exact (as in rt_dg_sr_euler_shock_reflection_1x): the reflected shock moves at -0.33333 and
--- leaves the gas at rest with rho = D = 2.828457 x 10^5 and p = 6.66664 x 10^9. The final frame
--- gives D = 2.82836 x 10^5 and p = 6.6675 x 10^9 (medians between x = 0.43 and 0.95), the
--- post-shock D within 0.5% of the exact value in every cell there, and the shock at x = 0.3322
--- (exact 0.3333; the D half-way between the two states).
+-- leaves the gas at rest with rho = D = 2.828457 x 10^5 and p = 6.66753 x 10^9 (6.66664 x 10^9 for
+-- a cold inflow). The final frame gives D = 2.82836 x 10^5 and p = 6.6675 x 10^9 (medians between
+-- x = 0.43 and 0.95), the post-shock D within 0.5% of the exact value in every cell there, and the
+-- shock at x = 0.3322 (exact 0.3333; the D half-way between the two states).
 -- K. Wu & H. Tang (2015), "High-order accurate physical-constraints-preserving finite difference
 -- WENO schemes for special relativistic hydrodynamics", J. Comput. Phys. 298, 539.
 

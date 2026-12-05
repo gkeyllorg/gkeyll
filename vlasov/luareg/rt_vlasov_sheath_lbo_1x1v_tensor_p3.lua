@@ -1,4 +1,4 @@
--- Sheath formation with the Vlasov-Maxwell system of equations, run to a steady state.
+-- Sheath formation with the Vlasov-Maxwell system of equations, run to t = 1200/omega_pe.
 -- Half domain: symmetry boundary at x = 0, absorbing conducting wall at x = Lx. A boundary-flux
 -- source replaces the particles lost to the wall. LBO self-collisions act upstream (x < L_nu) and
 -- electron-ion collisions use Spitzer frequencies computed from the local moments. Unlike the

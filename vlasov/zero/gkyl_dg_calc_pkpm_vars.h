@@ -35,7 +35,10 @@ struct gkyl_dg_calc_pkpm_vars *gkyl_dg_calc_pkpm_vars_inew(
 );
 
 /**
- * Create new updater on NV-GPU.
+ * Create new updater on NV-GPU. See gkyl_dg_calc_pkpm_vars_inew for documentation.
+ *
+ * @param inp Input parameters defined in gkyl_dg_calc_pkpm_vars_inp struct.
+ * @return New updater pointer.
  */
 struct gkyl_dg_calc_pkpm_vars *gkyl_dg_calc_pkpm_vars_cu_dev_inew(
   const struct gkyl_dg_calc_pkpm_vars_inp *inp
@@ -159,7 +162,7 @@ void gkyl_dg_calc_pkpm_vars_int(
 
 /**
  * The constraints of the normalized distributions, [M0(F), M1(F), (M2(F) + 2 M0(G))/3,
- * int M0_perp dw (x, y, z)], from the raw normalized moments [M0, M2, M0_G, M1, M3, M1_G,
+ * int M0_perp dw (x, y, z)], from the raw normalized moments [M0, M2, M0_G, M1,
  * int M0_perp dw (x, y, z), ...]: they are [1, 0, 1, 0, 0, 0] in every mode of every cell when
  * the closures hold.
  *

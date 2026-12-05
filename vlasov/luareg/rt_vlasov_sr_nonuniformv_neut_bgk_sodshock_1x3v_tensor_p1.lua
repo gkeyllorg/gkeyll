@@ -1,6 +1,7 @@
 -- Sod shock tube for a neutral gas with BGK collisions (special-relativistic Vlasov, 1x3v).
 -- Density 1 and pressure 1 on the left, density 1/8 and pressure 1/10 on the right, at rest. The
--- collision frequency puts the mean free path at one cell. Temperatures are in units of mc^2, so
+-- collision frequency puts the mean free path, about c/nu, at a third of a cell. Temperatures are
+-- in units of mc^2, so
 -- the gas is relativistically hot; the reference is the exact Riemann solution of the
 -- Maxwell-Juttner gas.
 -- The BGK target is the Maxwell-Juttner distribution with the lab-frame density, momentum and

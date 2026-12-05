@@ -278,21 +278,21 @@ GKYL_CU_D static const gkyl_dg_fluid_flux_surf_wall_kern_list
     {NULL, iso_euler_wall_fluxz_3x_ser_p1, NULL, NULL} // 2
 };
 
-// SR Euler: interface flux kernel list: x-direction (polynomial order 1: the Serendipity and tensor bases coincide)
+// SR Euler: interface flux kernel list: x-direction (p=1: Serendipity and tensor coincide)
 GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list sr_euler_flux_surf_x_kernels[] = {
   {NULL, sr_euler_flux_surfx_1x_ser_p1, NULL, NULL}, // 0
   {NULL, sr_euler_flux_surfx_2x_ser_p1, NULL, NULL}, // 1
   {NULL, sr_euler_flux_surfx_3x_ser_p1, NULL, NULL} // 2
 };
 
-// SR Euler: interface flux kernel list: y-direction (polynomial order 1: the Serendipity and tensor bases coincide)
+// SR Euler: interface flux kernel list: y-direction (p=1: Serendipity and tensor coincide)
 GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list sr_euler_flux_surf_y_kernels[] = {
   {NULL, NULL, NULL, NULL}, // 0
   {NULL, sr_euler_flux_surfy_2x_ser_p1, NULL, NULL}, // 1
   {NULL, sr_euler_flux_surfy_3x_ser_p1, NULL, NULL} // 2
 };
 
-// SR Euler: interface flux kernel list: z-direction (polynomial order 1: the Serendipity and tensor bases coincide)
+// SR Euler: interface flux kernel list: z-direction (p=1: Serendipity and tensor coincide)
 GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list sr_euler_flux_surf_z_kernels[] = {
   {NULL, NULL, NULL, NULL}, // 0
   {NULL, NULL, NULL, NULL}, // 1

@@ -6,7 +6,7 @@
 -- In the Euler limit the pulse returns unchanged to its starting position. With collisions at nu =
 -- 100 the heat flux relaxes at 3 nu, so the gas conducts heat with thermal diffusivity chi = T/(m 3
 -- nu) and the pulse, a temperature perturbation at constant pressure, decays as exp(-chi k^2 t),
--- k^2 = 2 pi^2; the measured decay beyond it is the numerical diffusion of the scheme.
+-- k^2 = 2 pi^2; the measured amplitudes are below this estimate.
 -- Figures of merit (12 x 12 x 8 cells): at t = 2 the mode with k along b has amplitude 0.852 and
 -- the mode with k across b 0.850, against exp(-chi k^2 t) = 0.877 for chi = T/(3 m nu). The LBO
 -- relaxes the first harmonic (M0_perp at nu, N_perp at 3 nu), so the perpendicular heat flux

@@ -16,7 +16,7 @@
 -- The Vlasov test with the same sources and collisions, rt_vlasov_sheath_temp_source_1x1v.c, has
 -- one velocity dimension, and PKPM three velocity degrees of freedom (collisions in one dimension
 -- cannot exchange parallel and perpendicular energy), so its figures are not the values to
--- reproduce here: it gives 1.786, 0.507, 1.585 and the temperatures 0.966 and 0.783 at x = 0.
+-- reproduce here: it gives 1.785, 0.507, 1.585 and the temperatures 0.966 and 0.783 at x = 0.
 
 local Vlasov = G0.Vlasov
 

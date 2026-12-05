@@ -11,8 +11,8 @@
 -- Figures of merit (serendipity p2, 32 x 12 x 12 cells, 2307 steps): the LTE projection reproduces
 -- the companion's directly projected f = exp(-H/T) to 1.0e-4 of its peak and its LTE moments return
 -- zero drift and T = 1 to round-off; under implicit BGK at nu = 10 the density, temperature and
--- mean p_phi change by at most 2.2e-4, 1.9e-4 and 6.5e-5 over t = 2; mass and energy conserved to
--- round-off.
+-- mean p_phi change by at most 2.2e-4, 1.9e-4 and 6.5e-5 over t = 2; mass conserved to round-off
+-- (below 5e-13) and energy to the moment-correction tolerance (1e-12).
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

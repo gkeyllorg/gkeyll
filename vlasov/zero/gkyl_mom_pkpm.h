@@ -43,7 +43,9 @@ struct gkyl_mom_pkpm_inp {
 struct gkyl_mom_type *gkyl_mom_pkpm_inew(const struct gkyl_mom_pkpm_inp *inp);
 
 /**
- * Create new Vlasov moment type object on NV-GPU: see new() method
- * above for documentation.
+ * Create new PKPM moment type object on NV-GPU. See gkyl_mom_pkpm_inew for documentation.
+ *
+ * @param inp Input parameters defined in gkyl_mom_pkpm_inp struct.
+ * @return New moment type object.
  */
 struct gkyl_mom_type *gkyl_mom_pkpm_cu_dev_inew(const struct gkyl_mom_pkpm_inp *inp);

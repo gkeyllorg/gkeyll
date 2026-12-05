@@ -15,9 +15,8 @@ gkyl_dg_calc_canonical_pb_vars_new(
   const struct gkyl_basis *phase_basis, bool use_gpu
 )
 {
-  // The p=2 canonical-PB moment kernels stop at 1x3v and 2x2v (no 2x3v or 3x3v,
-  // for either basis); fail loudly instead of selecting a NULL kernel, on both host
-  // and device.
+  // The p=2 canonical-PB moment kernels stop at 1x3v and 2x2v (no 2x3v or 3x3v for either
+  // basis).
   assert(!(
     phase_basis->poly_order > 1 && conf_basis->ndim > 1 && phase_basis->ndim - conf_basis->ndim == 3
   ));

@@ -1989,6 +1989,7 @@ vm_pkpm_species_write(gkyl_vlasov_app *app, struct vlasov_species *s, double tm,
   struct gkyl_msgpack_data *mt = vlasov_array_meta_new((struct vlasov_output_meta){
     .frame = frame,
     .stime = tm,
+    .dt_suggested = app->dt_suggested,
     .poly_order = app->poly_order,
     .basis_type = s->kinetic->basis.id,
     .num_cdim = app->cdim,
@@ -2023,6 +2024,7 @@ vm_pkpm_species_write(gkyl_vlasov_app *app, struct vlasov_species *s, double tm,
   struct gkyl_msgpack_data *mt_fluid = vlasov_array_meta_new((struct vlasov_output_meta){
     .frame = frame,
     .stime = tm,
+    .dt_suggested = app->dt_suggested,
     .poly_order = app->poly_order,
     .basis_type = app->basis.id,
   });

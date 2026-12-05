@@ -1,12 +1,12 @@
 -- Sod shock tube for a neutral gas with LBO collisions (Vlasov, 1x2v).
 -- Density 1 and pressure 1 on the left, density 1/8 and pressure 1/10 on the right, at rest. The
--- collision frequency puts the mean free path at one cell, so the solution follows the Euler Sod
--- solution of a gas with adiabatic index (d+2)/d = 2 with the discontinuities smoothed over a few
--- mean free paths.
+-- collision frequency puts the mean free path at 0.6 of a cell, so the solution follows the Euler
+-- Sod solution of a gas with adiabatic index (d+2)/d = 2 with the discontinuities smoothed over a
+-- few mean free paths.
 -- Exact solution at t = 0.1: shock at x = 0.696, contact at 0.576, post-shock density 0.204,
 -- velocity 0.760.
 -- The kinetic shock position agrees within 1%, the plateaus within 5%; the density L1 error against
--- the exact solution is 0.013.
+-- the exact solution is 0.014.
 local Vlasov = G0.Vlasov
 
 -- Physical constants (using normalized code units).

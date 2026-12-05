@@ -19,15 +19,13 @@ struct gkyl_dg_calc_fluid_em_coupling_inp {
   const bool *has_energy;
   // Equation object of each species that is a special relativistic Euler fluid (gkyl_wv_sr_euler,
   // state [D, S, tau]) and NULL for the others (num_species values). NULL: no species is
-  // relativistic. The equation of state of a relativistic species must have an entropy function
-  // (ideal gas, RC, Synge gas in two velocity dimensions).
+  // relativistic. Its equation of state gives the isentrope of the solve. With use_gpu the
+  // equation objects must be on the device.
   const struct gkyl_wv_eqn *const *sr_eqn;
-  // The arrays of the solve that are the same in every step (their values may change). The
-  // updater holds them: it acquires them at its creation and reads their current values in
-  // every step; they must live where the updater does. The functions of position and time, the
-  // external fields, the applied current and the resistive layer, are given at the 2^cdim
-  // Gauss-Legendre nodes of each cell (the nodes of the solve, in the order of
-  // gkyl_eval_on_quad_nodes), where they enter as they are: they are sampled, not projected.
+  // The arrays below are acquired at the creation of the updater, which reads their current
+  // values in every step; they must live where the updater does. The external fields, the
+  // applied current and the resistive layer are values at the 2^cdim Gauss-Legendre nodes of
+  // each cell (the nodes of the solve, in the order of gkyl_eval_on_quad_nodes), not expansions.
   // Expansions of the applied acceleration [ax, ay, az] of each species (num_species arrays).
   const struct gkyl_array *const *app_accel;
   // External electromagnetic fields [Ex, Ey, Ez, Bx, By, Bz] at the nodes (6 values per node,
@@ -39,7 +37,8 @@ struct gkyl_dg_calc_fluid_em_coupling_inp {
   // Expansions of the other known currents of the step [Jx, Jy, Jz]: the effective current of
   // the curl of B and the currents of species outside the solve.
   const struct gkyl_array *curl_current;
-  const struct gkyl_array *sigma; // Resistive layer, the damping rate of E at the nodes (NULL: none).
+  // Resistive layer, the damping rate of E at the nodes (NULL: none).
+  const struct gkyl_array *sigma;
   // Collisions of the species with static species (NULL: none; not with a special relativistic
   // species). fric: for each species (num_species arrays) the 11 values per node
   // [nu, V (3), lam, C, W_0, u_c (3), sum_n W_n |u_n - u_c|^2] of its friction and temperature
@@ -57,36 +56,35 @@ struct gkyl_dg_calc_fluid_em_coupling_inp {
 };
 
 /**
- * Create new updater for the locally implicit (time-centered) fluid-Maxwell source update
- * of p=1 DG fluids with state [rho, rho u, (E)], solved at each of the 2^cdim
- * Gauss-Legendre nodes of each cell (one linear system per node, solved directly; Wang et al.
- * JCP 2020 in the unknowns [Mbar_s, epsilon0 Ebar]), with a resistive layer dE/dt = -sigma E
- * (sigma >= 0):
+ * Create new updater for the locally implicit (time-centered) fluid-Maxwell source update of p=1
+ * DG fluids with state [rho, rho u, (E)], solved directly at each of the 2^cdim Gauss-Legendre
+ * nodes of each cell (Wang et al. JCP 2020, appendix D) in the unknowns [Mbar_s, epsilon0 Ebar],
+ * with a resistive layer dE/dt = -sigma E (sigma >= 0):
  *
- *   Mbar_s - dt/2 q_s/m_s (rho_s Ebar + Mbar_s x B^n) = M_s^n + dt/2 (q_s/m_s rho_s E_ext + rho_s a_s)
+ *   Mbar_s - dt/2 q_s/m_s (rho_s Ebar + Mbar_s x B^n)
+ *     = M_s^n + dt/2 (q_s/m_s rho_s E_ext + rho_s a_s)
  *   epsilon0 Ebar + dt phi2 sum_s q_s/m_s Mbar_s = epsilon0 phi E^n - dt phi2 J_app
  *
  * then M^{n+1} = 2 Mbar - M^n, E^{n+1} = (phi/phi2) Ebar - (phi^2/phi2 - g2) E^n, with
- * x = sigma dt, g2 = exp(-x), phi = (1 - g2)/x, phi2 = (1 - phi)/x. E^{n+1} is the exact solution
- * of dE/dt = -sigma E + S with the current S held at its midpoint value, and Ebar its exact time
- * average; at x = 0 (phi = 1, phi2 = 1/2) this is the implicit midpoint rule. The products rho E
- * and M x B of two p=1 fields are integrated exactly by the 2-point rule, so without a layer the
- * nodal solve equals the modal solve with exact weak products (no aliasing). Node by node,
- * sum_s |M_s|^2/(2 rho_s) + epsilon0 |E|^2/2 changes by -epsilon0 sigma int |E|^2 dt -
- * dt J_app.Ebar. rho^n and B^n are unchanged by the sources.
+ * x = sigma dt, g2 = exp(-x), phi = (1 - g2)/x, phi2 = (1 - phi)/x (phi = 1, phi2 = 1/2 at x = 0:
+ * the implicit midpoint rule). B^n includes B_ext, and J_app is the applied current plus the other
+ * known currents. The parts along and across B are solved separately to avoid round-off
+ * amplification at large omega_p dt and Omega dt. Without a layer the nodal solve equals the modal
+ * solve with exact weak products. Node by node, sum_s |M_s|^2/(2 rho_s) + epsilon0 |E|^2/2
+ * changes by -epsilon0 sigma int |E|^2 dt - dt J_app.Ebar; rho and B are unchanged.
  *
- * With collisions with static species (fric), a species has in addition the friction
+ * With collisions with static species (fric), species s has in addition the friction
  * -nu_s M_s + V_s and the relaxation of its internal energy e_s = (3/2) n_s T_s,
- * de_s/dt = -lam_s e_s + C_s + P_s, P_s its share of the frictional heating. Both are integrated
- * exactly over the step with the other forces at their time-centred values (as the resistive
- * layer; x_s = nu_s dt with coefficients g_s, phi_s, phi2_s): the momentum equation keeps its
- * form with dt/2 -> dt phi2_s and M_s^n -> phi_s M_s^n + dt phi2_s V_s on the right, Mbar_s is
- * the time average of the momentum, M^{n+1} = (phi_s/phi2_s) Mbar - (phi_s^2/phi2_s - g_s) M^n,
- * and Ampere's law takes the averaged current. The friction damps by exp(-x_s) for any x_s, the
- * balance of the friction with the forces and that of the temperature with the static species
- * are steady states of the step for any dt, and the internal energy stays positive. Node by node
- * the energy of a species changes by the work of the field and by what it exchanged with the
- * static species at the time averages of its flow and temperature.
+ * de_s/dt = -lam_s e_s + C_s + P_s (P_s its share of the frictional heating), integrated exactly
+ * with the other forces at their time-centred values. With x_s = nu_s dt and g_s, phi_s, phi2_s
+ * the coefficients above at x_s, dt/2 -> dt phi2_s and M_s^n -> phi_s M_s^n + dt phi2_s V_s in
+ * the momentum equation, Mbar_s is the time average of the momentum, and
+ * M_s^{n+1} = (phi_s/phi2_s) Mbar_s - (phi_s^2/phi2_s - g_s) M_s^n. The balances of the friction
+ * and of the relaxation are steady states of the step for any dt, and e_s stays positive.
+ *
+ * A special relativistic species (sr_eqn) keeps D and its entropy: the solve above is iterated by
+ * Newton's method on the secant inertia G_s of each such species, with rho_s -> D_s G_s and
+ * q_s/m_s -> (q_s/m_s)/G_s, and tau gains the work of the field along the isentrope.
  *
  * @param inp Input parameters defined in gkyl_dg_calc_fluid_em_coupling_inp struct.
  * @return New updater pointer.
@@ -102,12 +100,13 @@ struct gkyl_dg_calc_fluid_em_coupling *gkyl_dg_calc_fluid_em_coupling_inew(
  * static species that of the internal energy; the density is unchanged.
  * The applied accelerations, the external fields, the known currents, the resistive layer and the
  * collisions with static species are read from the arrays given at the creation of the updater,
- * and the time averages of the latter are written to them.
+ * and the time averages of the collisions are written to fric_avg.
  *
  * @param up Updater for computing fluid-EM coupling.
  * @param dt Time step.
- * @param fluid Fluid state [rho, rho ux, rho uy, rho uz, E] of each species (no E without
- *   energy; num_species arrays, in the order of the creation): old time in, new time out.
+ * @param fluid Fluid state [rho, rho ux, rho uy, rho uz, E] of each species ([D, S, tau] of a
+ *   relativistic species, no E without energy; num_species arrays, in the order of the creation):
+ *   old time in, new time out.
  * @param em EM fields: electric field at the old time in, new time out.
  */
 void gkyl_dg_calc_fluid_em_coupling_advance(

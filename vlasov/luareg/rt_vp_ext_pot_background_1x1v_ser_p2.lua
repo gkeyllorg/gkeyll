@@ -10,7 +10,7 @@
 -- cos(omega_p(x) t)), with omega_p(x)^2 = omega_pe^2 (1 + 0.5 cos(k x)), so the total field is
 -- E_ext cos(omega_p(x) t). Thermal corrections are of the order of (k lambda_D)^2. The potential
 -- of the electrons is solved from their departure from the background, in every SSP-RK3 stage
--- (cfl_frac = 0.5; omega_p dt up to 0.15). LBO self-collisions at nu = 0.01 omega_pe act on the
+-- (cfl_frac = 0.5; omega_p dt up to 0.16). LBO self-collisions at nu = 0.01 omega_pe act on the
 -- electrons, as in the PKPM test. The same problem with the other models and fields:
 -- rt_dg_5m_poisson_ext_pot_background_1x_ser_p1.lua, rt_pkpm_poisson_ext_pot_background_1x.lua,
 -- rt_dg_5m_ext_field_background_1x_ser_p1.lua, rt_vlasov_ext_field_background_1x1v_ser_p2.lua.

@@ -1,6 +1,7 @@
 -- Sod shock tube for a neutral gas with BGK collisions (special-relativistic Vlasov, 1x2v).
 -- Density 1 and pressure 1 on the left, density 1/8 and pressure 1/10 on the right, at rest. The
--- collision frequency puts the mean free path at one cell. Temperatures are in units of mc^2, so
+-- collision frequency puts the mean free path, about c/nu, at two thirds of a uniform cell.
+-- Temperatures are in units of mc^2, so
 -- the gas is relativistically hot; the reference is the exact Riemann solution of the
 -- Maxwell-Juttner gas.
 -- The BGK target is the Maxwell-Juttner distribution with the lab-frame density, momentum and
@@ -13,7 +14,7 @@
 -- Exact solution at t = 0.3: shock at x = 0.742, contact at 0.635, post-shock lab-frame density
 -- 0.282, velocity 0.449.
 -- Measured at t = 0.3 from frame 1: the post-shock lab-frame density and velocity (M0 and M1x/M0 at
--- x = 0.689, midway between the exact contact and shock) are 0.288 and 0.452, and the shock, where
+-- x = 0.688, midway between the exact contact and shock) are 0.288 and 0.452, and the shock, where
 -- M0 crosses the midpoint between that density and the upstream 0.125, sits at x = 0.742.
 -- rt_vlasov_sr_nonuniformv_neut_bgk_sodshock_im_1x2v runs the problem in the Euler limit.
 local Vlasov = G0.Vlasov

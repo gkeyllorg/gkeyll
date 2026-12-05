@@ -38,7 +38,7 @@
 -- 0.1922 over t = 20-65 (both species PKPM: 0.1921; the test with kinetic electrons and the same
 -- ion fluid, 16 x 64 cells, which has no friction and no frictional heating: 0.1946). It peaks at
 -- 7.1e-3 at t = 72.6 (both PKPM: 7.0e-3 at t = 72.6) and is 1.2e-3 at t = 80. At t = 80 the cell
--- averages of F in the two end cells of the electron w grid are at most 6e-5 of the largest cell
+-- averages of F in the two end cells of the electron w grid are at most 3e-5 of the largest cell
 -- average. Electron and ion number are conserved to round-off (below 5e-12). The total energy
 -- (field and the fluid energies of both species from the histories) changes by less than 5e-12 of
 -- itself up to t = 40 and by less than 2e-11 up to t = 80. The mean of E_x is at round-off (below

@@ -21,7 +21,7 @@
 -- are kept to round-off (below 2e-13). The run amplifies round-off: the final states of the Lua
 -- input and of the C input differ by up to 23% of their largest value (the reconnected flux by
 -- 1.3%), and the mirror symmetry of the problem about the midplane y = 0 is lost.
---
+
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
 

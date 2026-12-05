@@ -11,7 +11,7 @@
 -- changes by less than 2e-14 of the sum of |rho u| and the total energy by less than 2e-14 of its
 -- value (round-off). The species end at the common flow and temperature that have the momentum and
 -- the energy of the initial state, u = sum(rho u) / sum(rho) = -0.061905 (to below 1e-15) and T =
--- [E - sum(rho) u^2 / 2] / [(3/2) sum(n)] = 0.585503 (to 5e-9). The distance of the velocity from u
+-- [E - sum(rho) u^2 / 2] / [(3/2) sum(n)] = 0.585503 (to 2e-9). The distance of the velocity from u
 -- falls by a factor e in 5 steps for the electrons (t = 0.55), 3 for the ions and 4 for the heavy
 -- ions.
 local Vlasov = G0.Vlasov

@@ -290,6 +290,70 @@ int gkyl_tm_trigger_check_and_bump(struct gkyl_tm_trigger *tmt, double tcurr);
 double gkyl_tm_trigger_anchor(double dt, double tstart);
 
 /**
+ * Move the next time of a trigger to t_end when it exceeds t_end only by
+ * round-off (trigger times are accumulated sums), so that a run which ends
+ * exactly at t_end still fires the trigger there.
+ *
+ * @param tmt Time trigger object.
+ * @param t_end End time of the simulation.
+ */
+void gkyl_tm_trigger_snap_to_end(struct gkyl_tm_trigger *tmt, double t_end);
+
+/**
+ * Time-step requests of a simulation that ends exactly at t_end. When the
+ * time left fits in one suggested step the request is the time left; when it
+ * fits in less than two, the request is half of it, so the last step is never a
+ * sliver of the suggested step. Typical use:
+ *
+ * struct gkyl_tm_step tms = {.t_end = t_end};
+ * gkyl_tm_step_request(&tms, tcurr, dt_suggested);
+ * while (tcurr < t_end) {
+ *   status = update(app, tms.dt);
+ *   bool is_clipped = gkyl_tm_step_is_clipped(&tms, status.dt_actual);
+ *   tcurr = gkyl_tm_step_advance(&tms, tcurr, status.dt_actual);
+ *   gkyl_tm_step_request(&tms, tcurr, status.dt_suggested);
+ * }
+ */
+struct gkyl_tm_step {
+  double t_end; // End time of the simulation.
+  double dt; // Time-step to request from the next update.
+  bool is_clipped; // Is dt shorter than the suggested time-step?
+  bool is_last; // Does dt reach t_end?
+};
+
+/**
+ * Set the time-step to request from the next update.
+ *
+ * @param tms Time-step request object.
+ * @param tcurr Current time.
+ * @param dt_suggested Time-step suggested by the last update (or the stable
+ *   time-step estimate before the first one).
+ */
+void gkyl_tm_step_request(struct gkyl_tm_step *tms, double tcurr, double dt_suggested);
+
+/**
+ * Time after an update that took dt_actual: t_end when the update took the
+ * last requested step in full (so round-off cannot leave the time just short of
+ * t_end), tcurr + dt_actual otherwise.
+ *
+ * @param tms Time-step request object, as set for the update.
+ * @param tcurr Time before the update.
+ * @param dt_actual Time-step the update took.
+ * @return Time after the update.
+ */
+double gkyl_tm_step_advance(const struct gkyl_tm_step *tms, double tcurr, double dt_actual);
+
+/**
+ * Was the step an update took shortened to reach t_end? Such a step is not a
+ * small time-step of the solution.
+ *
+ * @param tms Time-step request object, as set for the update.
+ * @param dt_actual Time-step the update took.
+ * @return True if the update took the full request and the request was clipped.
+ */
+bool gkyl_tm_step_is_clipped(const struct gkyl_tm_step *tms, double dt_actual);
+
+/**
  * Print error message to stderr and exit.
  *
  * @param msg Error message.

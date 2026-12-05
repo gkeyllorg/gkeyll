@@ -1,12 +1,12 @@
-// Relativistic planar shock reflection for the special relativistic Euler equations with an ideal gas,
-// gas_gamma = 4/3, and the HLLC Riemann solver: a cold gas (rho = 1, p = 10^-6) moving at v_x =
-// 0.99999 (W = 223.6) onto a reflecting wall at x = 1, t = 2.
-// Exact: the reflected shock moves at -0.3318 into the inflow and leaves the gas at rest with
-// rho = 897.4, the compression ratio (gas_gamma + 1)/(gas_gamma - 1) + gas_gamma (W - 1)/(gas_gamma - 1)
-// of a cold inflow, and p = 6.659 x 10^4. The final frame (400 cells) gives rho = 900.5 and
-// p = 6.659 x 10^4 behind the shock (median of the cells away from the shock and the wall).
-// Reference: J. M. Marti & E. Muller (2003), "Numerical hydrodynamics in special relativity", Living
-// Rev. Relativ. 6, 7.
+// Relativistic planar shock reflection for the special relativistic Euler equations with an ideal
+// gas, gas_gamma = 4/3, and the HLLC Riemann solver: a cold gas (rho = 1, p = 10^-6) moving at
+// v_x = 0.99999 (W = 223.6) onto a reflecting wall at x = 1, t = 2.
+// Exact: the reflected shock moves at -0.3318 into the inflow and leaves the gas at rest with rho =
+// 897.4, the compression ratio (gas_gamma + 1)/(gas_gamma - 1) + gas_gamma (W - 1)/(gas_gamma - 1)
+// of a cold inflow, and p = 6.659 x 10^4. The final frame (400 cells) gives rho = 900.5 and p =
+// 6.659 x 10^4 behind the shock (median of the cells away from the shock and the wall).
+// Reference: J. M. Marti & E. Muller (2003), "Numerical hydrodynamics in special relativity",
+// Living Rev. Relativ. 6, 7.
 // The exact solution is that of the SR Riemann problem for a general equation of state (J. A. Pons,
 // J. M. Marti & E. Muller (2000), J. Fluid Mech. 422, 125).
 

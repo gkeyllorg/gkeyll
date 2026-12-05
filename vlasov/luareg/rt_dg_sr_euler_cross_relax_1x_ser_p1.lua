@@ -12,7 +12,7 @@
 -- momentum and total energy change by less than 2e-14 of their values (round-off). The species end
 -- at T = 0.908245 and the four-velocity 0.501982 c, the common temperature and flow that have the
 -- momentum sum of D h u and the energy sum of D (h W - Theta/W) of the initial state (h of each
--- equation of state), to 2e-11. The distance of the electron momentum from its final value falls by
+-- equation of state), to 1e-13. The distance of the electron momentum from its final value falls by
 -- a factor e in t = 0.94 (5 steps) and by 1e6 at t = 9.2.
 
 local Vlasov = G0.Vlasov

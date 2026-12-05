@@ -97,7 +97,7 @@ test_sr_vars(int vdim, int poly_order, bool use_tensor, bool use_nonuniform, boo
 
   struct gkyl_basis pbasis, cbasis, vbasis;
   if (use_tensor && poly_order == 1) {
-    // Tensor p=1 IS the hybrid: p=1 conf x p=2 tensor velocity basis.
+    // Tensor p=1 is the hybrid: p=1 conf x p=2 tensor velocity basis.
     gkyl_cart_modal_tensor_hybrid(&pbasis, cdim, vdim);
     gkyl_cart_modal_tensor(&cbasis, cdim, poly_order);
     gkyl_cart_modal_tensor(&vbasis, vdim, 2);
@@ -106,7 +106,7 @@ test_sr_vars(int vdim, int poly_order, bool use_tensor, bool use_nonuniform, boo
     gkyl_cart_modal_tensor(&cbasis, cdim, poly_order);
     gkyl_cart_modal_tensor(&vbasis, vdim, poly_order);
   } else if (poly_order == 1) {
-    // Serendipity p=1 IS the hybrid: p=1 conf x p=2 Serendipity velocity basis.
+    // Serendipity p=1 is the hybrid: p=1 conf x p=2 Serendipity velocity basis.
     gkyl_cart_modal_ser_hybrid(&pbasis, cdim, vdim);
     gkyl_cart_modal_serendip(&cbasis, cdim, poly_order);
     gkyl_cart_modal_serendip(&vbasis, vdim, 2);

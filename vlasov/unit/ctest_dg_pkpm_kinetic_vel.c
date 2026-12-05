@@ -268,7 +268,7 @@ compute_grad_u(struct test_setup *s)
 
 // A velocity map on the computational grid [-4, 4]: linear near w = 0 and quadratic towards the
 // ends, w = 4 (0.4 z + 0.6 z |z|) with z = zc/4 (the cells at the ends are 2.8 times wider than
-// those at the centre of an 8-cell grid).
+// those at the center of an 8-cell grid).
 static void
 eval_stretched_vmap(double t, const double *zc, double *restrict vp, void *ctx)
 {
@@ -956,8 +956,8 @@ test_vel_vol(int cdim)
   teardown(&s);
 }
 
-// Largest perpendicular part of int M0_perp dw (constraint moments mom, components 4-6) at the 2^cdim
-// Gauss-Legendre nodes of cell cidx, where b is a unit vector.
+// Largest perpendicular part of int M0_perp dw (constraint moments mom, components 4-6) at the
+// 2^cdim Gauss-Legendre nodes of cell cidx, where b is a unit vector.
 static double
 perp_moment_max(struct test_setup *s, long cidx, const struct gkyl_array *mom)
 {

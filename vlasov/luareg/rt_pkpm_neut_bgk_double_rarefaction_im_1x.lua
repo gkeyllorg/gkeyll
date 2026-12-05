@@ -8,8 +8,8 @@
 -- Exact Euler solution at t = 0.15: density 0.0062 and pressure 8.3e-5 at the centre.
 -- Figures of merit (100 x 16 cells): the L1 errors of the cell averages against the exact solution
 -- are 2.0% (density), 1.1% (velocity) and 2.3% (pressure); the two centre cells have density 0.0069
--- and pressure 1.4e-3, the excess internal energy every conservative scheme leaves at the centre of
--- this problem. The run needs no time-step reduction beyond the first steps (747 steps); the
+-- and pressure 1.4e-3 (exact 0.0062 and 8.3e-5), an excess of internal energy at the centre. The
+-- run takes 747 steps, and after the first 14 the time step stays above 1.1e-4; the
 -- positivity limiter of the fluid state acts on the internal energy in one cell per step. Mass and
 -- energy change by the boundary fluxes of the initial states to 1e-5.
 

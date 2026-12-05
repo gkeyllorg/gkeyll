@@ -93,8 +93,9 @@ local function population_init(xn, mass, charge, T_frac, side)
   local n = n0 * (sech_sq + nb_over_n0) -- Total number density of the species.
   local Jz = -(B0 / lambda) * sech_sq -- Total current density (z-direction).
 
-  -- Fraction of the species in this population, and its derivative over tanh(y / lambda) (the
-  -- profile of B_x), which is y lambda / split_width^2 times the rest at the null.
+  -- Fraction of the species in this population, and its derivative divided by tanh(y / lambda)
+  -- (the profile of B_x); at the null tanh^2(y / split_width) / tanh(y / lambda) takes its limit
+  -- y lambda / split_width^2.
   local tanh_split = math.tanh(y / split_width)
   local sech_sq_split = (1.0 / math.cosh(y / split_width)) * (1.0 / math.cosh(y / split_width))
   local frac = 0.5 + side * (0.5 - split_floor) * tanh_split * tanh_split * tanh_split

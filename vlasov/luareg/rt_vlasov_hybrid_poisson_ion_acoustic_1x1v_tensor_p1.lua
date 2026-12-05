@@ -18,7 +18,7 @@
 -- omega = 0.09466 omega_pi and a damping rate of 0.01314 omega_pi.
 -- Figures of merit (tensor p1 with the hybrid phase basis, 32 x 48 cells, omega_pe dt = 0.995, 2001
 -- steps): between t = 1 and 3 wave periods the ion density wave decays at 0.01303 omega_pi (-0.9%
--- against the theory with collisions) with omega = 0.09274 omega_pi (-2.0%); the total energy
+-- against the theory with collisions) with omega = 0.09276 omega_pi (-2.0%); the total energy
 -- changes by 2.0e-2 of twice the initial kinetic energy of the ion flow.
 
 local Vlasov = G0.Vlasov

@@ -10,7 +10,7 @@
 --
 -- Figures of merit (32 cells, serendipity p1, t = 50, 67 steps at the CFL step, omega_pe dt =
 -- 0.756): a least-squares fit of the field energy gives omega = 1.0275 omega_pe; the leapfrog phase
--- error omega_pe^2 dt^2/24 = 2.4% accounts for the difference from Bohm-Gross to 0.01%. The total
+-- error omega_pe^2 dt^2/24 = 2.4% accounts for the difference from Bohm-Gross to 0.02%. The total
 -- energy (fluid energy plus eps0/2 int |grad phi|^2, from the frames) stays between 0 and -14.5%
 -- of the initial field energy with no drift: the bounded error (omega_pe dt)^2/4 = 14% of the
 -- leapfrog. Mass is conserved to round-off.

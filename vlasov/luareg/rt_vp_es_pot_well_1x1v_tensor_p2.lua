@@ -3,7 +3,8 @@
 -- i.e. the field E = -sin(x) of the original Vlasov-Maxwell test, and the self-consistent potential
 -- of the plasma response (omega_p = 1, Debye length 1) is solved from Poisson's equation on top of
 -- it. Electrons bunch at the bottom of the well and partially screen it. Particle number is
--- conserved to round-off and the total energy (kinetic, external potential q int n phi_ext from
+-- conserved to round-off (below 1e-13) and the total energy (kinetic, external potential q int n
+-- phi_ext from
 -- frames 0 and 1, and self-consistent field energy epsilon0/2 int |grad phi|^2) to 1e-8 relative.
 -- By t = 3 the density ranges from 0.65 to 1.37 and the peak-to-peak self-consistent potential
 -- reaches 0.37 of the external one.

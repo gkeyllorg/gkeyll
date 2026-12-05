@@ -57,6 +57,43 @@ gkyl_tm_trigger_anchor(double dt, double tstart)
 }
 
 void
+gkyl_tm_trigger_snap_to_end(struct gkyl_tm_trigger *tmt, double t_end)
+{
+  if (tmt->tcurr > t_end && tmt->tcurr <= t_end * (1.0 + 1.0e-10)) {
+    tmt->tcurr = t_end;
+  }
+}
+
+void
+gkyl_tm_step_request(struct gkyl_tm_step *tms, double tcurr, double dt_suggested)
+{
+  double t_left = tms->t_end - tcurr;
+  tms->dt = dt_suggested;
+  tms->is_clipped = false;
+  tms->is_last = false;
+  if (t_left <= dt_suggested) {
+    tms->dt = t_left;
+    tms->is_clipped = true;
+    tms->is_last = true;
+  } else if (t_left < 2.0 * dt_suggested) {
+    tms->dt = 0.5 * t_left;
+    tms->is_clipped = true;
+  }
+}
+
+double
+gkyl_tm_step_advance(const struct gkyl_tm_step *tms, double tcurr, double dt_actual)
+{
+  return tms->is_last && dt_actual == tms->dt ? tms->t_end : tcurr + dt_actual;
+}
+
+bool
+gkyl_tm_step_is_clipped(const struct gkyl_tm_step *tms, double dt_actual)
+{
+  return tms->is_clipped && dt_actual == tms->dt;
+}
+
+void
 gkyl_exit(const char *msg)
 {
   fprintf(stderr, "Error: %s\n", msg);

@@ -23,9 +23,9 @@
 -- changes seven-fold in the first step of the heated species.
 -- Figures of merit (2 x 48 cells, to t = 0.5): density and momentum are conserved to round-off and
 -- the constraints stay at [1, 0, 1]. Each step multiplies T - T_Q by R(nu_Q dt) to within 1e-9 and
--- the pressure anisotropy p_par - p_perp by R((nu_c + nu_Q) dt) to 1e-6 over the 12 steps in which
--- it exceeds 1e-9 of its initial value, and the temperature stays between T_0 and T_Q: 6.9697 and
--- 0.40303 after the first step.
+-- the pressure anisotropy p_par - p_perp by R((nu_c + nu_Q) dt) to within 2e-6 over the 12 steps in
+-- which it exceeds 1e-9 of its initial value, and the temperature stays between T_0 and T_Q: 6.9697
+-- and 0.40303 after the first step.
 
 local Vlasov = G0.Vlasov
 

@@ -7,7 +7,7 @@
 -- (serendipity p2, 32 x 12 x 12 cells, 995 steps): over t = 0.5 the density changes by at most
 -- 5.0e-3 (relative), the temperature by 5.1e-3 and the rotation velocity by 8.0e-4; the projected
 -- profiles match T = r^(3/2) and V_theta = sqrt(3 r^(3/2) / 2) to 2e-7; mass and energy conserved
--- to round-off.
+-- to round-off (below 2e-13).
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

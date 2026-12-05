@@ -9,7 +9,8 @@
 //
 // Schunk and Nagy, Ionospheres (2nd edition, 2009):
 // - Electrons with N2, O2 and O: the fits of the collision frequency in the electron temperature
-//   T_e [K] (for electrons the reduced temperature is T_e to m_e / m_r), per neutral [cm^3/s],
+//   T_e [K] (for electrons the reduced temperature is T_e to order m_e / m_r), per neutral
+//   [cm^3/s],
 //     N2: 2.33e-11 (1 - 1.21e-4 T_e) T_e,
 //     O2: 1.82e-10 (1 + 3.6e-2 sqrt(T_e)) sqrt(T_e),
 //     O:  8.9e-11 (1 + 5.7e-4 T_e) sqrt(T_e).

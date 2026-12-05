@@ -22,11 +22,11 @@
 // The step is that of gkyl_fluid_coll_cross. Newtonian species (Euler fluids, PKPM species)
 // collide through the Greene closure with the exchange coefficient
 // K = 2 A_s A_r/(A_s + A_r), A_s = m_s n_s nu_sr (one coefficient for each pair), and a run with
-// such pairs only takes its linear step, solved in closed form for two or three species and by
-// an elimination without subtraction for more. Special relativistic Euler fluids collide with each other
-// through Coulomb collisions (the Beliaev-Budker operator between drifting Maxwell-Juttner
-// distributions), with the coefficient of the pair from the same reference parameters and nu_frac
-// (vm_coll_exchange_sr_coef); a run with such a pair takes the Newton solve for all of its pairs.
+// such pairs only takes the linear step of the updater. Special relativistic Euler fluids collide
+// with each other through Coulomb collisions (the Beliaev-Budker operator between drifting
+// Maxwell-Juttner distributions), with the coefficient of the pair from the same reference
+// parameters and nu_frac (vm_coll_exchange_sr_coef); a run with such a pair takes the Newton
+// solve for all of its pairs.
 
 // The collisions input of a species with a fluid aspect.
 static const struct gkyl_vlasov_collisions *
@@ -390,7 +390,8 @@ vm_coll_cross_partners_release(const struct vm_coll_cross *cross)
 // fluids, in the form that gives the Spitzer frequencies of the Newtonian exchange for slow drifts
 // of cold species: kappa = (3/4) sqrt(pi/2) m_s m_r alpha, alpha the harmonic mean of
 // nu_frac alpha_E of the two species (each with its reference parameters), as in the exchange
-// coefficient of the Newtonian pair. Symmetric in the two species to the last bit.
+// coefficient of the Newtonian pair. The pair is taken in the order of the species list, so the
+// result is bitwise symmetric in the two species.
 static double
 vm_coll_exchange_sr_coef(const struct vlasov_species *s, const struct vlasov_species *r)
 {
@@ -611,8 +612,6 @@ vm_coll_exchange_diag_init(gkyl_vlasov_app *app)
     return;
   }
   if (has_sr) {
-    // cost to lift: the gains -dt L_sr (beta_s' - beta_r') of the pairs from the solution of the
-    // node solve, as an output of its cell kernels (host and device)
     gkyl_exit(
       "vm_coll_exchange: collision diagnostics (write_coll_diagnostics) are not available in a run with collisions between special relativistic Euler fluids (deferred: the Newton solve of their exchange does not return the gains of the pairs)."
     );
@@ -798,8 +797,6 @@ vm_coll_exchange_init(gkyl_vlasov_app *app)
       }
     }
     for (int j = 0; j < cross->num_sr_partners; ++j) {
-      // cost to lift: the friction and the heat exchange of a relativistic species with a
-      // reservoir, in the node solve of the source step with relativistic species
       if (is_static || vlasov_species_is_static(cross->sr_partner[j])) {
         gkyl_exit(
           "vm_coll_exchange: a static species cannot collide with a special relativistic Euler fluid (deferred: the source solve of a relativistic species has no friction)."
