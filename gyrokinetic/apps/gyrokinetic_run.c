@@ -34,36 +34,6 @@ reached_requested_step_limit(long step, int num_steps)
   return num_steps < INT_MAX && step == num_steps;
 }
 
-// Return the first time on a trigger's global time grid strictly after t_curr.
-// Restart frames can be written between nominal trigger times, so their frame
-// number cannot in general be used to reconstruct the next trigger time.
-static double
-next_trigger_time(double t_curr, double dt)
-{
-  double t_next = (floor(t_curr / dt) + 1.0) * dt;
-  return t_next > t_curr ? t_next : t_next + dt;
-}
-
-// A force-written frame can precede its nominal trigger time. Decouple the
-// next unused frame number from the time triggers after loading a restart:
-// preserve all existing frames, and resume each global output cadence at its
-// first trigger strictly after the actual restart time.
-static void
-reset_restart_output_triggers(
-  bool is_restart, int frame_curr, double t_curr, struct gkyl_tm_trigger *trig_write_conf,
-  struct gkyl_tm_trigger *trig_write_phase
-)
-{
-  if (!is_restart) {
-    return;
-  }
-
-  trig_write_conf->curr = frame_curr + 1;
-  trig_write_conf->tcurr = next_trigger_time(t_curr, trig_write_conf->dt);
-  trig_write_phase->curr = frame_curr + 1;
-  trig_write_phase->tcurr = next_trigger_time(t_curr, trig_write_phase->dt);
-}
-
 //
 // ............. Single block simulations ............... //
 //
@@ -234,8 +204,6 @@ gyrokinetic_run_singleb_simulation(struct gkyl_gyrokinetic_run_inp *inp)
   // Create triggers for IO. On restart, resume each frame writer on its own grid
   // (the last grid point at or before the restart time) rather than offset by the
   // restart stime, which would drift the cadence and drop the final frame.
-  // After rewriting the restart frame, reset_restart_output_triggers decouples
-  // frame numbers from trigger times, including force-written off-cadence frames.
   int num_frames = time_stepping.num_frames, num_int_diag_calc = time_stepping.int_diag_calc_num;
   double dt_write_conf = t_end / num_frames;
   double dt_write_phase = t_end / (time_stepping.write_phase_freq * num_frames);
@@ -261,9 +229,6 @@ gyrokinetic_run_singleb_simulation(struct gkyl_gyrokinetic_run_inp *inp)
   );
   write_data_singleb(
     &trig_write_conf, &trig_write_phase, app, t_curr, time_stepping.is_restart, false
-  );
-  reset_restart_output_triggers(
-    time_stepping.is_restart, frame_curr, t_curr, &trig_write_conf, &trig_write_phase
   );
 
   if (verbose.enabled) {
@@ -565,8 +530,6 @@ gyrokinetic_run_multib_simulation(struct gkyl_gyrokinetic_run_inp *inp)
   // Create triggers for IO. On restart, resume each frame writer on its own grid
   // (the last grid point at or before the restart time) rather than offset by the
   // restart stime, which would drift the cadence and drop the final frame.
-  // After rewriting the restart frame, reset_restart_output_triggers decouples
-  // frame numbers from trigger times, including force-written off-cadence frames.
   int num_frames = time_stepping.num_frames, num_int_diag_calc = time_stepping.int_diag_calc_num;
   double dt_write_conf = t_end / num_frames;
   double dt_write_phase = t_end / (time_stepping.write_phase_freq * num_frames);
@@ -592,9 +555,6 @@ gyrokinetic_run_multib_simulation(struct gkyl_gyrokinetic_run_inp *inp)
   );
   write_data_multib(
     &trig_write_conf, &trig_write_phase, app, t_curr, time_stepping.is_restart, false
-  );
-  reset_restart_output_triggers(
-    time_stepping.is_restart, frame_curr, t_curr, &trig_write_conf, &trig_write_phase
   );
 
   if (verbose.enabled) {
