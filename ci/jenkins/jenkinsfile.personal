@@ -222,8 +222,8 @@ def buildTree(String label, String prefix, String mkdeps, String configure, Stri
     withEnv(["PREFIX=${prefix}", "MPI_HOME=${mpiHome}"]) {
         guardedSh """#!/bin/bash
             set -euo pipefail
-            ./machines/${mkdeps}
-            ./machines/${configure}
+            bash "${mkdeps}"
+            bash "${configure}"
         """
         timeCommand("${metricDirectory}${label}-unit-build-seconds.txt", "make -j${jobs} unit")
         timeCommand("${metricDirectory}${label}-unit-test-seconds.txt", "GKYL_UNIT_RESULTS='${env.WORKSPACE}/${label}-unit-results.txt' make unit-run")
