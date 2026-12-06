@@ -1,5 +1,78 @@
 #include <gkyl_gk_species_priv.h>
+#include <gkyl_array_rio_async.h>
 #include <mpack.h>
+
+// Whether writes to 'comm' may use the asynchronous writer and still produce
+// exactly the bytes of a synchronous gkyl_comm_array_write. Only the null
+// communicator writes the single-block field format; MPI-IO writes a multi-range
+// file even with one rank, so it stays on the synchronous path.
+static bool
+gk_species_async_enabled(struct gkyl_comm *comm, bool use_gpu)
+{
+  if (!use_gpu || !comm || strcmp(comm->id, "null_comm") != 0) {
+    return false;
+  }
+  int nrank = 0;
+  return gkyl_comm_get_size(comm, &nrank) == 0 && nrank == 1;
+}
+
+// Lazily create the writer so species that never write files pay nothing.
+// Queue depth covers f, optional cflrate, and all diagnostic moments of one
+// frame so moment writes do not stall waiting for f's fsync to finish.
+static struct gkyl_array_rio_async *
+gk_species_async_writer(struct gk_species *gks)
+{
+  if (!gks->async_rio) {
+    int qdepth = 3 + gks->info.num_diag_moments;
+    if (qdepth < 4) {
+      qdepth = 4;
+    }
+    gks->async_rio = gkyl_array_rio_async_new(qdepth);
+    if (!gks->async_rio) {
+      fprintf(
+        stderr, "gk_species '%s': could not create the asynchronous .gkyl writer.\n", gks->info.name
+      );
+      gkyl_exit("async .gkyl writer creation failed");
+    }
+  }
+  return gks->async_rio;
+}
+
+// Snapshot and enqueue one write; metadata and data are copied by the writer.
+static void
+gk_species_async_write(
+  struct gk_species *gks, const struct gkyl_rect_grid *grid, const struct gkyl_range *range,
+  const struct gkyl_msgpack_data *mt, const struct gkyl_array *arr, const char *fname
+)
+{
+  enum gkyl_array_rio_status status =
+    gkyl_array_rio_async_write(gk_species_async_writer(gks), grid, range, mt, arr, fname);
+  if (status != GKYL_ARRAY_RIO_SUCCESS) {
+    fprintf(
+      stderr, "gk_species '%s': asynchronous write of '%s' failed: %s.\n", gks->info.name, fname,
+      gkyl_array_rio_status_msg(status)
+    );
+    gkyl_exit("asynchronous .gkyl write failed");
+  }
+  gks->n_async_writes += 1;
+}
+
+// Wait for all pending writes before any read-back or release.
+enum gkyl_array_rio_status
+gk_species_async_flush(const struct gk_species *gks, const char *what)
+{
+  if (!gks->async_rio) {
+    return GKYL_ARRAY_RIO_SUCCESS;
+  }
+  enum gkyl_array_rio_status status = gkyl_array_rio_async_flush(gks->async_rio);
+  if (status != GKYL_ARRAY_RIO_SUCCESS) {
+    fprintf(
+      stderr, "gk_species '%s': asynchronous writes failed before %s: %s.\n", gks->info.name, what,
+      gkyl_array_rio_status_msg(status)
+    );
+  }
+  return status;
+}
 
 // Validate supplied metadata for either species model; missing metadata is allowed.
 static bool
@@ -38,6 +111,11 @@ gk_species_read_metadata(const struct gk_species *gks, const struct gkyl_array_h
 enum gkyl_array_rio_status
 gk_species_read(gkyl_gyrokinetic_app *app, struct gk_species *gks, const char *fname)
 {
+  enum gkyl_array_rio_status async_status = gk_species_async_flush(gks, "reading a file");
+  if (async_status != GKYL_ARRAY_RIO_SUCCESS) {
+    return async_status;
+  }
+
   struct gkyl_rect_grid grid;
   struct gkyl_array_header_info hdr = {0};
   enum gkyl_array_rio_status status = gkyl_grid_sub_array_header_read(&grid, &hdr, fname);
@@ -58,12 +136,19 @@ gk_species_read(gkyl_gyrokinetic_app *app, struct gk_species *gks, const char *f
     return GKYL_ARRAY_RIO_DATA_MISMATCH;
   }
 
-  status = gkyl_comm_array_read(gks->comm, &gks->grid, &gks->local, gks->f_host, fname);
-  if (status == GKYL_ARRAY_RIO_SUCCESS && app->use_gpu) {
-    gkyl_array_copy(gks->f, gks->f_host);
-  }
+  // Stage the read (in a temporary host array, not the lazily allocated f_host) so that
+  // a failed or truncated read leaves the live f untouched. On device the ghost cells of
+  // f are cleared, as the copy of a freshly read host array did.
+  return app_array_read_staged(gks->comm, &gks->grid, &gks->local, gks->f, fname);
+}
 
-  return status;
+struct gkyl_array *
+gk_species_ensure_f_host(const struct gkyl_gyrokinetic_app *app, struct gk_species *gks)
+{
+  if (!gks->f_host) {
+    gks->f_host = app->use_gpu ? mkarr(false, gks->f->ncomp, gks->f->size) : gks->f;
+  }
+  return gks->f_host;
 }
 
 void
@@ -71,6 +156,10 @@ gk_species_file_import_init(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gkyl_gyrokinetic_ic_import inp
 )
 {
+  if (gk_species_async_flush(gks, "importing an initial condition") != GKYL_ARRAY_RIO_SUCCESS) {
+    gkyl_exit("asynchronous .gkyl writes failed before an initial-condition import");
+  }
+
   if (gks->is_fluid) {
     gk_species_fluid_file_import_init(app, gks, inp);
   } else {
@@ -133,10 +222,35 @@ gk_species_phi_wall_advance_enabled(
   gkyl_gyrokinetic_app *app, const struct gk_species_wall_potential *wall, double tm
 )
 {
-  gkyl_eval_on_nodes_advance(wall->projector, tm, &app->local_ext, wall->phi_host);
+  // Only the wall skin is read (the sheath BC at the skin cell along the field, the
+  // loss-cone mask at the global boundary cell): evaluate and copy only there. The skin
+  // is not contiguous in memory (z is the innermost direction), so it is packed for the
+  // copy to the device.
+  gkyl_eval_on_nodes_advance(wall->projector, tm, &wall->skin, wall->phi_host);
   if (app->use_gpu) {
-    gkyl_array_copy(wall->phi, wall->phi_host);
+    gkyl_array_copy_to_buffer(wall->skin_buff_host->data, wall->phi_host, &wall->skin);
+    gkyl_array_copy(wall->skin_buff, wall->skin_buff_host);
+    gkyl_array_copy_from_buffer(wall->phi, wall->skin_buff->data, &wall->skin);
   }
+}
+
+// Release what only re-evaluating the profile needs.
+static void
+gk_species_phi_wall_release_projector(
+  const gkyl_gyrokinetic_app *app, struct gk_species_wall_potential *wall
+)
+{
+  if (wall->projector) {
+    gkyl_eval_on_nodes_release(wall->projector);
+    if (app->use_gpu) {
+      gkyl_array_release(wall->phi_host);
+      gkyl_array_release(wall->skin_buff_host);
+      gkyl_array_release(wall->skin_buff);
+    }
+  }
+  wall->projector = 0;
+  wall->phi_host = app->use_gpu ? 0 : wall->phi;
+  wall->skin_buff_host = wall->skin_buff = 0;
 }
 
 void
@@ -156,14 +270,25 @@ gk_species_phi_wall_init(
 
   wall->phi_host = wall->phi;
   if (bc->aux_profile) {
+    // The skin of the wall (across the whole extended range in the other directions).
+    wall->skin = bc->edge == GKYL_LOWER_EDGE ? app->local_lower_skin[bc->dir] :
+                                               app->local_upper_skin[bc->dir];
     if (app->use_gpu) {
       wall->phi_host = mkarr(false, wall->phi->ncomp, wall->phi->size);
+      wall->skin_buff_host = mkarr(false, wall->phi->ncomp, wall->skin.volume);
+      wall->skin_buff = mkarr(true, wall->phi->ncomp, wall->skin.volume);
     }
 
     wall->projector =
       gkyl_eval_on_nodes_new(&app->grid, &app->basis, 1, bc->aux_profile, bc->aux_ctx);
     wall->advance_func = gk_species_phi_wall_advance_enabled;
     gk_species_phi_wall_advance(app, wall, 0.0);
+
+    // A time-independent profile (opt-in) is evaluated once.
+    if (bc->aux_profile_static) {
+      gk_species_phi_wall_release_projector(app, wall);
+      wall->advance_func = gk_species_phi_wall_advance_disabled;
+    }
   }
 }
 
@@ -189,12 +314,8 @@ gk_species_phi_wall_release(
   }
 
   gkyl_array_release(wall->phi);
-  if (wall->projector) {
-    gkyl_eval_on_nodes_release(wall->projector);
-    if (app->use_gpu) {
-      gkyl_array_release(wall->phi_host);
-    }
-  }
+  struct gk_species_wall_potential w = *wall;
+  gk_species_phi_wall_release_projector(app, &w);
 }
 
 void
@@ -208,29 +329,11 @@ gk_species_apply_bc_static(
 void
 gk_species_step_f_dynamic(struct gkyl_array *out, double dt, const struct gkyl_array *inp)
 {
-  gkyl_array_accumulate(gkyl_array_scale(out, dt), 1.0, inp);
+  gkyl_gk_ssp_rk3_stage_forward_euler(out, dt, inp);
 }
 
 void
 gk_species_step_f_static(struct gkyl_array *out, double dt, const struct gkyl_array *inp)
-{
-  // do nothing
-}
-
-void
-gk_species_combine_dynamic(
-  struct gkyl_array *out, double c1, const struct gkyl_array *arr1, double c2,
-  const struct gkyl_array *arr2, const struct gkyl_range *rng
-)
-{
-  gkyl_array_accumulate_range(gkyl_array_set_range(out, c1, arr1, rng), c2, arr2, rng);
-}
-
-void
-gk_species_combine_static(
-  struct gkyl_array *out, double c1, const struct gkyl_array *arr1, double c2,
-  const struct gkyl_array *arr2, const struct gkyl_range *rng
-)
 {
   // do nothing
 }
@@ -246,6 +349,24 @@ gk_species_copy_range_dynamic(
 void
 gk_species_copy_range_static(
   struct gkyl_array *out, const struct gkyl_array *inp, const struct gkyl_range *range
+)
+{
+  // do nothing
+}
+
+void
+gk_species_rk3_stage_dynamic(
+  struct gkyl_array *out, double c_prev, const struct gkyl_array *f_prev, double c_fe, double dt,
+  const struct gkyl_array *rhs, const struct gkyl_array *fin
+)
+{
+  gkyl_gk_ssp_rk3_stage_combine(out, c_prev, f_prev, c_fe, dt, rhs, fin);
+}
+
+void
+gk_species_rk3_stage_static(
+  struct gkyl_array *out, double c_prev, const struct gkyl_array *f_prev, double c_fe, double dt,
+  const struct gkyl_array *rhs, const struct gkyl_array *fin
 )
 {
   // do nothing
@@ -324,11 +445,18 @@ gk_species_write_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks, doub
   char fileNm[sz + 1]; // ensures no buffer overflow
   snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, frame);
 
-  // copy data from device to host before writing it out
-  if (app->use_gpu) {
-    gkyl_array_copy(gks->f_host, gks->f);
+  if (gk_species_async_enabled(gks->comm, app->use_gpu)) {
+    // Pass the device array directly so gkyl_array_rio_async stages via its
+    // pinned D2H buffer without a redundant pageable f_host copy.
+    gk_species_async_write(gks, &gks->grid, &gks->local, mt, gks->f, fileNm);
+  } else {
+    // copy data from device to host before writing it out
+    struct gkyl_array *f_host = gk_species_ensure_f_host(app, gks);
+    if (app->use_gpu) {
+      gkyl_array_copy(f_host, gks->f);
+    }
+    gkyl_comm_array_write(gks->comm, &gks->grid, &gks->local, mt, f_host, fileNm);
   }
-  gkyl_comm_array_write(gks->comm, &gks->grid, &gks->local, mt, gks->f_host, fileNm);
 
   gkyl_msgpack_data_release(mt);
 
@@ -385,8 +513,12 @@ gk_species_write_cfl_enabled(gkyl_gyrokinetic_app *app, struct gk_species *gks, 
   int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, frame);
   char fileNm[sz + 1]; // ensures no buffer overflow
   snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, frame);
-  gkyl_array_copy(gks->cflrate_ho, gks->cflrate);
-  gkyl_comm_array_write(gks->comm, &gks->grid, &gks->local, mt, gks->cflrate_ho, fileNm);
+  if (gk_species_async_enabled(gks->comm, app->use_gpu)) {
+    gk_species_async_write(gks, &gks->grid, &gks->local, mt, gks->cflrate, fileNm);
+  } else {
+    gkyl_array_copy(gks->cflrate_ho, gks->cflrate);
+    gkyl_comm_array_write(gks->comm, &gks->grid, &gks->local, mt, gks->cflrate_ho, fileNm);
+  }
 
   gkyl_msgpack_data_release(mt);
 
@@ -419,7 +551,8 @@ gk_species_write_mom_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks, 
     app->stat.species_diag_calc_tm += gkyl_time_diff_now_sec(wtm);
 
     struct timespec wst = gkyl_wall_clock();
-    if (app->use_gpu) {
+    bool use_async_mom = gk_species_async_enabled(app->comm, app->use_gpu);
+    if (app->use_gpu && !use_async_mom) {
       gkyl_array_copy(gks->moms[m].marr_host, gks->moms[m].marr);
     }
 
@@ -448,7 +581,11 @@ gk_species_write_mom_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks, 
       gkyl_distribution_moments_strs[gks->info.diag_moments[m]], frame
     );
 
-    gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, gks->moms[m].marr_host, fileNm);
+    if (use_async_mom) {
+      gk_species_async_write(gks, &app->grid, &app->local, mt, gks->moms[m].marr, fileNm);
+    } else {
+      gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, gks->moms[m].marr_host, fileNm);
+    }
     gkyl_msgpack_data_release(mt);
     app->stat.species_diag_io_tm += gkyl_time_diff_now_sec(wst);
     app->stat.n_diag_io += 1;
@@ -628,8 +765,8 @@ gk_species_init_static(
   gks->bc_func = gk_species_apply_bc_static;
   gks->release_func = gk_species_release_static;
   gks->step_f_func = gk_species_step_f_static;
-  gks->combine_func = gk_species_combine_static;
   gks->copy_func = gk_species_copy_range_static;
+  gks->rk3_stage_func = gk_species_rk3_stage_static;
   gks->write_func = gk_species_write_static;
   gks->write_cfl_func = gk_species_write_cfl_disabled;
   gks->write_mom_func = gk_species_write_mom_static;
@@ -646,12 +783,17 @@ gk_species_apply_ic(gkyl_gyrokinetic_app *app, struct gk_species *gks, double t0
   if (gks->time_rate_diags) {
     gk_integ_moms_clear_dt(&gks->fdot_integ_moms, gks->fdot_mom_old, gks->fdot_mom_new);
   }
+
+  gk_species_lte_acquire(app, gks);
   if (gks->info.init_from_file.type == 0) {
     gk_species_projection_calc(app, gks, &gks->proj_init, gks->f, t0);
+    gk_species_projection_reclaim(&gks->proj_init);
   }
 
   // We are pre-computing source for now as it is time-independent.
-  gk_species_source_calc(app, gks, &gks->src, gks->lte.f_lte, t0);
+  gk_species_source_calc(app, gks, &gks->src, t0);
+
+  gk_species_lte_reclaim(app, gks);
 }
 
 void
@@ -732,21 +874,22 @@ gk_species_step_f(
 }
 
 void
-gk_species_combine(
-  struct gk_species *species, struct gkyl_array *out, double c1, const struct gkyl_array *arr1,
-  double c2, const struct gkyl_array *arr2, const struct gkyl_range *rng
-)
-{
-  species->combine_func(out, c1, arr1, c2, arr2, rng);
-}
-
-void
 gk_species_copy_range(
   struct gk_species *species, struct gkyl_array *out, const struct gkyl_array *inp,
   const struct gkyl_range *range
 )
 {
   species->copy_func(out, inp, range);
+}
+
+void
+gk_species_rk3_stage(
+  struct gk_species *species, struct gkyl_array *out, double c_prev,
+  const struct gkyl_array *f_prev, double c_fe, double dt, const struct gkyl_array *rhs,
+  const struct gkyl_array *fin
+)
+{
+  species->rk3_stage_func(out, c_prev, f_prev, c_fe, dt, rhs, fin);
 }
 
 void
@@ -946,5 +1089,21 @@ gk_species_init(struct gkyl_gk *inp, struct gkyl_gyrokinetic_app *app, struct gk
 void
 gk_species_release(const gkyl_gyrokinetic_app *app, const struct gk_species *gks)
 {
+  if (gks->async_rio) {
+    // Release flushes and joins the worker; check both the explicit barrier
+    // and the final status so no failed write is silently dropped.
+    enum gkyl_array_rio_status flush_status = gk_species_async_flush(gks, "releasing the species");
+    enum gkyl_array_rio_status release_status = gkyl_array_rio_async_release(gks->async_rio);
+    if (release_status != GKYL_ARRAY_RIO_SUCCESS && flush_status == GKYL_ARRAY_RIO_SUCCESS) {
+      fprintf(
+        stderr, "gk_species '%s': asynchronous writer release failed: %s.\n", gks->info.name,
+        gkyl_array_rio_status_msg(release_status)
+      );
+    }
+    if (flush_status != GKYL_ARRAY_RIO_SUCCESS || release_status != GKYL_ARRAY_RIO_SUCCESS) {
+      gkyl_exit("asynchronous .gkyl writes failed before species release");
+    }
+  }
+
   gks->release_species_func(app, gks);
 }

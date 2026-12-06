@@ -224,6 +224,7 @@ gk_neut_species_lte_kinetic_init(
       .use_extended_hamil_def = false,
       .eps = iter_eps,
       .use_last_converged = use_last_converged,
+      .proj_lte = lte->proj_lte, // same inputs: share its quadrature buffers
     };
     lte->n_iter = 0;
     lte->corr_lte = gkyl_vlasov_lte_correct_inew(&inp_corr);

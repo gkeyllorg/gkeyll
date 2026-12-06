@@ -222,10 +222,23 @@ gkyl_bc_sheath_gyrokinetic_new(
 
   up->dir = dir;
   up->cdim = cdim;
+  up->poly_order = poly_order;
   up->edge = edge;
   up->use_gpu = use_gpu;
   up->q2Dm = q2Dm;
   up->basis = basis;
+#ifdef GKYL_HAVE_CUDA
+  if (use_gpu) {
+    // On GPU, callers pass basis_on_dev (a device pointer); copy metadata safely to host.
+    struct gkyl_basis basis_ho;
+    gkyl_cu_memcpy(&basis_ho, basis, sizeof(struct gkyl_basis), GKYL_CU_MEMCPY_D2H);
+    up->b_type = basis_ho.b_type;
+  } else {
+    up->b_type = basis->b_type;
+  }
+#else
+  up->b_type = basis->b_type;
+#endif
   up->skin_r = skin_r;
   up->ghost_r = ghost_r;
   up->vel_map = gkyl_velocity_map_acquire(vel_map);
@@ -294,12 +307,20 @@ gkyl_bc_sheath_gyrokinetic_new(
   up->kernels = gkyl_malloc(sizeof(struct gkyl_bc_sheath_gyrokinetic_kernels));
 #ifdef GKYL_HAVE_CUDA
   if (use_gpu) {
-    up->kernels_cu = gkyl_cu_malloc(sizeof(struct gkyl_bc_sheath_gyrokinetic_kernels));
-    gkyl_bc_gksheath_choose_reflectedf_kernel_cu(basis, edge, up->kernels_cu);
-    if (type == GKYL_BC_GK_SPECIES_SHEATH_SURROGATE) {
-      gkyl_bc_gksheath_choose_surrogate_kernels_cu(basis, edge, up->kernels_cu);
+    bool has_direct_p1 =
+      (up->poly_order == 1) &&
+      (up->b_type == GKYL_BASIS_MODAL_GKHYBRID || up->b_type == GKYL_BASIS_MODAL_SERENDIPITY) &&
+      (skin_r->ndim >= 3 && skin_r->ndim <= 5);
+    if (has_direct_p1) {
+      up->kernels_cu = NULL;
     } else {
-      gkyl_bc_gksheath_choose_const_kernels_cu(basis, edge, up->kernels_cu);
+      up->kernels_cu = gkyl_cu_malloc(sizeof(struct gkyl_bc_sheath_gyrokinetic_kernels));
+      gkyl_bc_gksheath_choose_reflectedf_kernel_cu(basis, edge, up->kernels_cu);
+      if (type == GKYL_BC_GK_SPECIES_SHEATH_SURROGATE) {
+        gkyl_bc_gksheath_choose_surrogate_kernels_cu(basis, edge, up->kernels_cu);
+      } else {
+        gkyl_bc_gksheath_choose_const_kernels_cu(basis, edge, up->kernels_cu);
+      }
     }
   } else {
     up->kernels->reflectedf = bc_gksheath_choose_reflectedf_kernel(basis, edge);
@@ -421,7 +442,7 @@ gkyl_bc_sheath_gyrokinetic_release(struct gkyl_bc_sheath_gyrokinetic *up)
 {
   // Release memory associated with this updater.
 #ifdef GKYL_HAVE_CUDA
-  if (up->use_gpu) {
+  if (up->use_gpu && up->kernels_cu) {
     gkyl_cu_free(up->kernels_cu);
   }
 #endif

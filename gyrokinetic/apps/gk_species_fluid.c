@@ -66,8 +66,8 @@ gk_species_fluid_init_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks)
   gks->bc_func = gk_species_apply_bc_static; // No spatial fluid operators yet.
   gks->release_func = gk_species_fluid_release_dynamic;
   gks->step_f_func = gk_species_step_f_dynamic;
-  gks->combine_func = gk_species_combine_dynamic;
   gks->copy_func = gk_species_copy_range_dynamic;
+  gks->rk3_stage_func = gk_species_rk3_stage_dynamic;
   gks->write_func = gk_species_write_dynamic;
   gks->write_cfl_func = gk_species_write_cfl_disabled;
   gks->write_mom_func = gk_species_write_mom_dynamic;

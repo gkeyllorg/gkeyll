@@ -79,9 +79,16 @@ gkyl_gk_neut_fluid_prim_vars_udrift_advance_cu(
   int out_coff
 )
 {
+  if (up == nullptr || up->mem_range.volume <= 0) {
+    return;
+  }
+  if (gkyl_gk_neut_fluid_prim_vars_udrift_advance_fast_cu(up, moms, out, out_coff)) {
+    return;
+  }
   struct gkyl_range conf_range = up->mem_range;
 
-  gkyl_gk_neut_fluid_prim_vars_udrift_set_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  gkyl_gk_neut_fluid_prim_vars_udrift_set_cu_kernel<<<
+    conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->As->on_dev, up->xs->on_dev, conf_range, moms->on_dev
   );
 
@@ -90,7 +97,8 @@ gkyl_gk_neut_fluid_prim_vars_udrift_advance_cu(
     assert(status);
   }
 
-  gkyl_gk_neut_fluid_prim_vars_udrift_copy_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  gkyl_gk_neut_fluid_prim_vars_udrift_copy_cu_kernel<<<
+    conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->xs->on_dev, conf_range, out->on_dev, out_coff
   );
 }
@@ -142,9 +150,16 @@ gkyl_gk_neut_fluid_prim_vars_pressure_advance_cu(
   int out_coff
 )
 {
+  if (up == nullptr || up->mem_range.volume <= 0) {
+    return;
+  }
+  if (gkyl_gk_neut_fluid_prim_vars_pressure_advance_fast_cu(up, moms, out, out_coff)) {
+    return;
+  }
   struct gkyl_range conf_range = up->mem_range;
 
-  gkyl_gk_neut_fluid_prim_vars_udrift_set_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  gkyl_gk_neut_fluid_prim_vars_udrift_set_cu_kernel<<<
+    conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->As->on_dev, up->xs->on_dev, conf_range, moms->on_dev
   );
 
@@ -153,7 +168,8 @@ gkyl_gk_neut_fluid_prim_vars_pressure_advance_cu(
     assert(status);
   }
 
-  gkyl_gk_neut_fluid_prim_vars_pressure_copy_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  gkyl_gk_neut_fluid_prim_vars_pressure_copy_cu_kernel<<<
+    conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->xs->on_dev, conf_range, moms->on_dev, out->on_dev, out_coff
   );
 }
@@ -225,9 +241,16 @@ gkyl_gk_neut_fluid_prim_vars_temp_advance_cu(
   int out_coff
 )
 {
+  if (up == nullptr || up->mem_range.volume <= 0) {
+    return;
+  }
+  if (gkyl_gk_neut_fluid_prim_vars_temp_advance_fast_cu(up, moms, out, out_coff)) {
+    return;
+  }
   struct gkyl_range conf_range = up->mem_range;
 
-  gkyl_gk_neut_fluid_prim_vars_temp_set_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  gkyl_gk_neut_fluid_prim_vars_temp_set_cu_kernel<<<
+    conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->As->on_dev, up->xs->on_dev, conf_range, moms->on_dev
   );
 
@@ -236,7 +259,8 @@ gkyl_gk_neut_fluid_prim_vars_temp_advance_cu(
     assert(status);
   }
 
-  gkyl_gk_neut_fluid_prim_vars_temp_copy_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  gkyl_gk_neut_fluid_prim_vars_temp_copy_cu_kernel<<<
+    conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->xs->on_dev, conf_range, moms->on_dev, out->on_dev, out_coff
   );
 }
@@ -288,9 +312,16 @@ gkyl_gk_neut_fluid_prim_vars_udrift_pressure_advance_cu(
   int out_coff
 )
 {
+  if (up == nullptr || up->mem_range.volume <= 0) {
+    return;
+  }
+  if (gkyl_gk_neut_fluid_prim_vars_udrift_pressure_advance_fast_cu(up, moms, out, out_coff)) {
+    return;
+  }
   struct gkyl_range conf_range = up->mem_range;
 
-  gkyl_gk_neut_fluid_prim_vars_udrift_set_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  gkyl_gk_neut_fluid_prim_vars_udrift_set_cu_kernel<<<
+    conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->As->on_dev, up->xs->on_dev, conf_range, moms->on_dev
   );
 
@@ -300,7 +331,7 @@ gkyl_gk_neut_fluid_prim_vars_udrift_pressure_advance_cu(
   }
 
   gkyl_gk_neut_fluid_prim_vars_udrift_pressure_copy_cu_kernel<<<
-    conf_range.nblocks, conf_range.nthreads>>>(
+    conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->xs->on_dev, conf_range, moms->on_dev, out->on_dev, out_coff
   );
 }
@@ -375,9 +406,16 @@ gkyl_gk_neut_fluid_prim_vars_udrift_temp_advance_cu(
   int out_coff
 )
 {
+  if (up == nullptr || up->mem_range.volume <= 0) {
+    return;
+  }
+  if (gkyl_gk_neut_fluid_prim_vars_udrift_temp_advance_fast_cu(up, moms, out, out_coff)) {
+    return;
+  }
   struct gkyl_range conf_range = up->mem_range;
 
-  gkyl_gk_neut_fluid_prim_vars_udrift_temp_set_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  gkyl_gk_neut_fluid_prim_vars_udrift_temp_set_cu_kernel<<<
+    conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->As->on_dev, up->xs->on_dev, conf_range, moms->on_dev
   );
 
@@ -386,7 +424,8 @@ gkyl_gk_neut_fluid_prim_vars_udrift_temp_advance_cu(
     assert(status);
   }
 
-  gkyl_gk_neut_fluid_prim_vars_udrift_temp_copy_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  gkyl_gk_neut_fluid_prim_vars_udrift_temp_copy_cu_kernel<<<
+    conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->xs->on_dev, conf_range, moms->on_dev, out->on_dev, out_coff
   );
 }
@@ -442,9 +481,16 @@ gkyl_gk_neut_fluid_prim_vars_lte_advance_cu(
   int out_coff
 )
 {
+  if (up == nullptr || up->mem_range.volume <= 0) {
+    return;
+  }
+  if (gkyl_gk_neut_fluid_prim_vars_lte_advance_fast_cu(up, moms, out, out_coff)) {
+    return;
+  }
   struct gkyl_range conf_range = up->mem_range;
 
-  gkyl_gk_neut_fluid_prim_vars_udrift_temp_set_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  gkyl_gk_neut_fluid_prim_vars_udrift_temp_set_cu_kernel<<<
+    conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->As->on_dev, up->xs->on_dev, conf_range, moms->on_dev
   );
 
@@ -453,7 +499,8 @@ gkyl_gk_neut_fluid_prim_vars_lte_advance_cu(
     assert(status);
   }
 
-  gkyl_gk_neut_fluid_prim_vars_lte_copy_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  gkyl_gk_neut_fluid_prim_vars_lte_copy_cu_kernel<<<
+    conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->xs->on_dev, conf_range, moms->on_dev, out->on_dev, out_coff
   );
 }
@@ -526,9 +573,16 @@ gkyl_gk_neut_fluid_prim_vars_flow_energy_advance_cu(
   int out_coff
 )
 {
+  if (up == nullptr || up->mem_range.volume <= 0) {
+    return;
+  }
+  if (gkyl_gk_neut_fluid_prim_vars_flow_energy_advance_fast_cu(up, moms, out, out_coff)) {
+    return;
+  }
   struct gkyl_range conf_range = up->mem_range;
 
-  gkyl_gk_neut_fluid_prim_vars_flow_energy_set_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  gkyl_gk_neut_fluid_prim_vars_flow_energy_set_cu_kernel<<<
+    conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->As->on_dev, up->xs->on_dev, conf_range, moms->on_dev
   );
 
@@ -537,7 +591,8 @@ gkyl_gk_neut_fluid_prim_vars_flow_energy_advance_cu(
     assert(status);
   }
 
-  gkyl_gk_neut_fluid_prim_vars_flow_energy_copy_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  gkyl_gk_neut_fluid_prim_vars_flow_energy_copy_cu_kernel<<<
+    conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->xs->on_dev, conf_range, moms->on_dev, out->on_dev, out_coff
   );
 }
@@ -595,9 +650,18 @@ gkyl_gk_neut_fluid_prim_vars_mass_momentum_flow_thermal_energy_advance_cu(
   int out_coff
 )
 {
+  if (up == nullptr || up->mem_range.volume <= 0) {
+    return;
+  }
+  if (gkyl_gk_neut_fluid_prim_vars_mass_momentum_flow_thermal_energy_advance_fast_cu(
+        up, moms, out, out_coff
+      )) {
+    return;
+  }
   struct gkyl_range conf_range = up->mem_range;
 
-  gkyl_gk_neut_fluid_prim_vars_flow_energy_set_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  gkyl_gk_neut_fluid_prim_vars_flow_energy_set_cu_kernel<<<
+    conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->As->on_dev, up->xs->on_dev, conf_range, moms->on_dev
   );
 
@@ -607,7 +671,7 @@ gkyl_gk_neut_fluid_prim_vars_mass_momentum_flow_thermal_energy_advance_cu(
   }
 
   gkyl_gk_neut_fluid_prim_vars_mass_momentum_flow_thermal_energy_copy_cu_kernel<<<
-    conf_range.nblocks, conf_range.nthreads>>>(
+    conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->xs->on_dev, conf_range, moms->on_dev, out->on_dev, out_coff
   );
 }
@@ -648,6 +712,7 @@ gkyl_gk_neut_fluid_prim_vars_cu_dev_new(
   enum gkyl_basis_type b_type = cbasis->b_type;
   up->cdim = cdim;
   up->poly_order = poly_order;
+  up->b_type = b_type;
   up->num_basis = cbasis->num_basis;
   up->udrift_ncomp = 3;
   up->mem_range = *mem_range;

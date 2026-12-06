@@ -34,13 +34,14 @@ gk_species_source_bgk_rhs_feq_enabled(
 {
   // compute -nu * (f - feq) and add to the rhs.
   // Use f_lte to store Jrate*feq (coming from the projection done at initialization)
-  gkyl_array_clear(species->lte.f_lte, 0.0);
-  gkyl_array_accumulate(species->lte.f_lte, 1.0, src->Jrate_df);
+  struct gkyl_array *f_buffer = gk_species_lte_f_lte(app, species, &species->lte);
+  gkyl_array_clear(f_buffer, 0.0);
+  gkyl_array_accumulate(f_buffer, 1.0, src->Jrate_df);
   // Compute Jrate_df
   gkyl_array_clear(src->Jrate_df, 0.0);
   gkyl_bgk_collisions_advance(
-    src->bgk_op, &app->local, &species->local, src->rate, species->lte.f_lte, fin,
-    src->implicit_step, src->dt_implicit, src->Jrate_df, species->cflrate
+    src->bgk_op, &app->local, &species->local, src->rate, f_buffer, fin, src->implicit_step,
+    src->dt_implicit, src->Jrate_df, species->cflrate
   );
   // Add to the rhs.
   gkyl_array_accumulate(rhs, 1.0, src->Jrate_df);
@@ -48,7 +49,7 @@ gk_species_source_bgk_rhs_feq_enabled(
   src->update_integrated_diags_rhs_func(app, species, src, step_moms_out);
   // Reset Jrate_df to Jrate*feq.
   gkyl_array_clear(src->Jrate_df, 0.0);
-  gkyl_array_accumulate(src->Jrate_df, 1.0, species->lte.f_lte);
+  gkyl_array_accumulate(src->Jrate_df, 1.0, f_buffer);
 }
 
 static void
@@ -91,19 +92,19 @@ gk_species_source_bgk_rhs_heating_enabled(
   );
 
   // Compute the Maxwellian (this overwrite f_lte).
-  gk_species_lte_from_moms(app, species, &species->lte, species->lte.moms.marr);
+  struct gkyl_array *f_max =
+    gk_species_lte_from_moms(app, species, &species->lte, species->lte.moms.marr);
 
   // Multiply the Maxwellian by Jrate and keep it in lte.f_lte
   gkyl_dg_mul_conf_phase_op_range(
-    &app->basis, &species->basis, species->lte.f_lte, src->Jrate, species->lte.f_lte, &app->local,
-    &species->local
+    &app->basis, &species->basis, f_max, src->Jrate, f_max, &app->local, &species->local
   );
 
   // Assemble the BGK-like term and add it to rhs.
   gkyl_array_clear(src->Jrate_df, 0.0);
   gkyl_bgk_collisions_advance(
-    src->bgk_op, &app->local, &species->local, src->rate, species->lte.f_lte, fin,
-    src->implicit_step, src->dt_implicit, src->Jrate_df, species->cflrate
+    src->bgk_op, &app->local, &species->local, src->rate, f_max, fin, src->implicit_step,
+    src->dt_implicit, src->Jrate_df, species->cflrate
   );
   gkyl_array_accumulate(rhs, 1.0, src->Jrate_df);
   src->update_integrated_diags_rhs_func(app, species, src, step_moms_out);
@@ -111,7 +112,9 @@ gk_species_source_bgk_rhs_heating_enabled(
   app->stat.species_source_bgk_tm += gkyl_time_diff_now_sec(wst);
 }
 
-static void
+// Accumulate onto out the Maxwellian of the moments of fin shifted by the source rates, and return
+// the species' f_lte, which holds that Maxwellian.
+static struct gkyl_array *
 gk_species_source_bgk_rhs_accumulate_maxwellian(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_source_bgk *src,
   const struct gkyl_array *fin, struct gkyl_array *out
@@ -199,12 +202,14 @@ gk_species_source_bgk_rhs_accumulate_maxwellian(
   gkyl_array_set_offset(species->lte.moms.marr, 1.0, src->Jrate_mom, 2 * app->basis.num_basis);
 
   // Project with LTE moments
-  gk_species_lte_from_moms(app, species, &species->lte, species->lte.moms.marr);
+  struct gkyl_array *f_max =
+    gk_species_lte_from_moms(app, species, &species->lte, species->lte.moms.marr);
 
   // Add this Maxwellian onto the average of Maxwellians.
-  gkyl_array_accumulate_range(out, 1.0, species->lte.f_lte, &species->local);
+  gkyl_array_accumulate_range(out, 1.0, f_max, &species->local);
 
   app->stat.species_source_bgk_tm += gkyl_time_diff_now_sec(wst);
+  return f_max;
 }
 
 static void
@@ -215,18 +220,18 @@ gk_species_source_bgk_rhs_external_enabled(
 {
   gkyl_array_clear(src->Jrate_df, 0.0);
 
-  gk_species_source_bgk_rhs_accumulate_maxwellian(app, species, src, fin, src->Jrate_df);
+  struct gkyl_array *f_buffer =
+    gk_species_source_bgk_rhs_accumulate_maxwellian(app, species, src, fin, src->Jrate_df);
 
   // Multiply the Maxwellian by Jrate.
   gkyl_dg_mul_conf_phase_op_range(
-    &app->basis, &species->basis, species->lte.f_lte, src->Jrate, src->Jrate_df, &app->local,
-    &species->local
+    &app->basis, &species->basis, f_buffer, src->Jrate, src->Jrate_df, &app->local, &species->local
   );
   // Assemble the BGK-like term and add it to Jrate_feq to conserve -nu*(f-feq) term for use in diagnostics.
   gkyl_array_clear(src->Jrate_df, 0.0);
   gkyl_bgk_collisions_advance(
-    src->bgk_op, &app->local, &species->local, src->rate, species->lte.f_lte, fin,
-    src->implicit_step, src->dt_implicit, src->Jrate_df, species->cflrate
+    src->bgk_op, &app->local, &species->local, src->rate, f_buffer, fin, src->implicit_step,
+    src->dt_implicit, src->Jrate_df, species->cflrate
   );
   gkyl_array_accumulate(rhs, 1.0, src->Jrate_df);
   src->update_integrated_diags_rhs_func(app, species, src, step_moms_out);

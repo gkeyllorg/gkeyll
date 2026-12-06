@@ -75,6 +75,30 @@ void gkyl_gk_maxwellian_moments_advance(
 );
 
 /**
+ * Same as gkyl_gk_maxwellian_moments_advance, for a caller that already holds J*M0 and J*M1 of
+ * fin: they are copied from jm0m1 instead of being integrated again. J*M2 is still integrated
+ * here: the combined moment kernels (GKYL_F_MOMENT_M0M1M2) round J*M2 differently from the J*M2
+ * kernel (other order of the sums, other constants), while their J*M0 and J*M1 are the same
+ * expressions as the M0 and M1 kernels'. So with jm0m1 a GKYL_F_MOMENT_M0M1M2 moment of fin over
+ * the same ranges, moms_out is bitwise that of gkyl_gk_maxwellian_moments_advance wherever the
+ * moment sums are deterministic (CPU, and the 3x2v p1 GPU path), given that the host moment
+ * kernels are compiled without value-changing FP optimizations (gyrokinetic/Makefile-gyrokinetic).
+ *
+ * @param up Maxwellian moments updater
+ * @param phase_local Phase-space range on which to compute moments.
+ * @param conf_local Configuration-space range on which to compute moments.
+ * @param fin Input distribution function
+ * @param jm0m1 J*M0 and J*M1 of fin in its first two blocks of conf-basis components, of the
+ *   size of moms_out (e.g. a GKYL_F_MOMENT_M0M1M2 moment of fin).
+ * @param moms_out Output Maxwellian moments (n, u_par, T/m)
+ */
+void gkyl_gk_maxwellian_moments_advance_with_jm0m1(
+  struct gkyl_gk_maxwellian_moments *up, const struct gkyl_range *phase_local,
+  const struct gkyl_range *conf_local, const struct gkyl_array *fin, const struct gkyl_array *jm0m1,
+  struct gkyl_array *moms_out
+);
+
+/**
  * Compute the moments of an arbitrary distribution function for the equivalent 
  * *Bi*-Maxwellian distribution function for the gyrokinetic system of equations.
  * Computes (n, u_par, T_par/m, T_perp/m) where T_par/m and T_perp/m are the stationary frame 

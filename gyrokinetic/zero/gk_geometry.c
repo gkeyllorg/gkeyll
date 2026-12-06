@@ -6,6 +6,7 @@
 #include <gkyl_array_rio.h>
 #include <gkyl_math.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_bin_ops.h>
 #include <gkyl_deflate_geo.h>
 #include <gkyl_gk_geometry.h>
 #include <gkyl_gen_miller_eqdsk_priv.h>
@@ -660,9 +661,6 @@ gkyl_gk_geometry_deflate(const struct gk_geometry *up_3d, struct gkyl_gk_geometr
   gkyl_deflate_geo_advance(
     deflator, &up_3d->local, &up->local, up_3d->geo_corn.bmag, up->geo_corn.bmag, 1
   );
-  gkyl_deflate_geo_advance(
-    deflator, &up_3d->local, &up->local, up_3d->geo_corn.bmag_inv, up->geo_corn.bmag_inv, 1
-  );
 
   gkyl_deflate_geo_advance(
     deflator, &up_3d->local, &up->local, up_3d->geo_int.mc2p, up->geo_int.mc2p, 3
@@ -696,9 +694,6 @@ gkyl_gk_geometry_deflate(const struct gk_geometry *up_3d, struct gkyl_gk_geometr
     1
   );
   gkyl_deflate_geo_advance(
-    deflator, &up_3d->local, &up->local, up_3d->geo_int.jacobgeo_inv, up->geo_int.jacobgeo_inv, 1
-  );
-  gkyl_deflate_geo_advance(
     deflator, &up_3d->local, &up->local, up_3d->geo_int.gij, up->geo_int.gij, 6
   );
   gkyl_deflate_geo_advance(
@@ -715,9 +710,6 @@ gkyl_gk_geometry_deflate(const struct gk_geometry *up_3d, struct gkyl_gk_geometr
   );
   gkyl_deflate_geo_advance(
     deflator, &up_3d->local, &up->local, up_3d->geo_int.jacobtot, up->geo_int.jacobtot, 1
-  );
-  gkyl_deflate_geo_advance(
-    deflator, &up_3d->local, &up->local, up_3d->geo_int.jacobtot_inv, up->geo_int.jacobtot_inv, 1
   );
   gkyl_deflate_geo_advance(
     deflator, &up_3d->local, &up->local, up_3d->geo_int.gxxj, up->geo_int.gxxj, 1
@@ -754,6 +746,17 @@ gkyl_gk_geometry_deflate(const struct gk_geometry *up_3d, struct gkyl_gk_geometr
     deflator, &up_3d->local, &up->local, up_3d->geo_int.qprofile, up->geo_int.qprofile, 1
   );
   // Done deflating modal
+
+  // The reciprocals 1/B, 1/J and 1/(J*B) are not deflated. Deflation averages a field over the
+  // removed directions, and the average of a reciprocal is not the reciprocal of the average.
+  // For J = J0*(1+d*xi) across a removed cell (xi in [-1,1]), the deflated p1 reciprocal, the
+  // mean of 1/J at the two Gauss nodes, is 1/(J0*(1-d^2/3)), so f -> f/J -> J*(f/J) scaled f by
+  // 1/(1-d^2/3), about 1+1.4e-6 per cell on WHAM's 1x geometry. Instead each reciprocal is the
+  // weak inverse of its deflated field, P(J*J_inv) = 1. That is how the 3x geometry defines
+  // bmag_inv, and at p1 its Gauss-node reciprocals 1/J and 1/(J*B) are weak inverses too.
+  gkyl_dg_inv_op_range(&up->basis, 0, up->geo_corn.bmag_inv, 0, up->geo_corn.bmag, &up->local);
+  gkyl_dg_inv_op_range(&up->basis, 0, up->geo_int.jacobgeo_inv, 0, up->geo_int.jacobgeo, &up->local);
+  gkyl_dg_inv_op_range(&up->basis, 0, up->geo_int.jacobtot_inv, 0, up->geo_int.jacobtot, &up->local);
 
   // Deflate nodal quantities
   gkyl_deflate_geo_advance_nodal(

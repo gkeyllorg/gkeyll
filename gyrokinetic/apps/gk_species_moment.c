@@ -344,6 +344,17 @@ gk_species_moment_calc(
 }
 
 void
+gk_species_moment_maxwellian_calc_with_jm0m1(
+  const struct gk_species_moment *sm, const struct gkyl_range phase_rng,
+  const struct gkyl_range conf_rng, const struct gkyl_array *fin, const struct gkyl_array *jm0m1
+)
+{
+  gkyl_gk_maxwellian_moments_advance_with_jm0m1(
+    sm->gyrokinetic_maxwellian_moms, &phase_rng, &conf_rng, fin, jm0m1, sm->marr
+  );
+}
+
+void
 gk_species_moment_calc_weighted(
   const struct gkyl_gyrokinetic_app *app, const struct gk_species_moment *sm,
   const struct gkyl_range species_rng, const struct gkyl_range conf_rng,

@@ -2,17 +2,26 @@
 #include <gkyl_gk_collisionless_flux_kernels.h>
 
 #include <gkyl_alloc.h>
+#include <gkyl_array.h>
+#include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_geom.h>
 #include <gkyl_dg_gyrokinetic.h>
 #include <gkyl_dg_gyrokinetic_priv.h>
+#include <gkyl_dg_updater_gyrokinetic.h>
+#include <gkyl_gk_collisionless_flux.h>
+#include <gkyl_gk_collisionless_fused_1x2v_priv.h>
+#include <gkyl_gk_collisionless_fused_2x2v_priv.h>
+#include <gkyl_gk_collisionless_fused_3x2v_priv.h>
+#include <gkyl_gk_dg_geom.h>
 #include <gkyl_gk_geometry.h>
 #include <gkyl_gk_geometry_mapc2p.h>
-#include <gkyl_rect_grid.h>
-#include <gkyl_rect_decomp.h>
-#include <gkyl_range.h>
-#include <gkyl_velocity_map.h>
-#include <gkyl_basis.h>
 #include <gkyl_position_map.h>
+#include <gkyl_range.h>
+#include <gkyl_rect_decomp.h>
+#include <gkyl_rect_grid.h>
+#include <gkyl_velocity_map.h>
+#include <math.h>
 
 void
 mapc2p(double t, const double *xc, double *GKYL_RESTRICT xp, void *ctx)
@@ -218,13 +227,242 @@ test_dg_gyrokinetic_parallel_only_1x(void)
 }
 
 #ifdef GKYL_HAVE_CUDA
+static void
+bfield_var_func(double t, const double *xc, double *GKYL_RESTRICT fout, void *ctx)
+{
+  fout[0] = 0.05 * xc[2];
+  fout[1] = -0.05 * xc[0];
+  fout[2] = 1.0 + 0.2 * xc[2];
+}
 
+static void
+cmp_dev_arr(
+  const struct gkyl_range *rng, const struct gkyl_array *ho, const struct gkyl_array *dev, int nc
+)
+{
+  struct gkyl_array *cmp = gkyl_array_new(GKYL_DOUBLE, nc, ho->size);
+  gkyl_array_copy(cmp, dev);
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, rng);
+  while (gkyl_range_iter_next(&it)) {
+    long loc = gkyl_range_idx(rng, it.idx);
+    const double *hv = gkyl_array_cfetch(ho, loc), *dv = gkyl_array_cfetch(cmp, loc);
+    for (int k = 0; k < nc; ++k) {
+      TEST_CHECK(fabs(hv[k] - dv[k]) <= 1e-11 * fmax(1.0, fabs(hv[k])));
+    }
+  }
+  gkyl_array_release(cmp);
+}
+
+#define INIT_FUSED_INP(inp)                       \
+  (inp).phase_grid = pgrid;                       \
+  (inp).conf_range = crng;                        \
+  (inp).phase_range = prng;                       \
+  (inp).conf_ext_range = crng_ext;                \
+  (inp).phase_ext_range = prng_ext;               \
+  (inp).charge = 1.0;                             \
+  (inp).mass = 1.5;                               \
+  (inp).scale_fac = 1.0;                          \
+  (inp).collless_type = GKYL_GK_COLLISIONLESS_ES; \
+  (inp).overwrite_rhs = true;                     \
+  (inp).overwrite_cflrate = true;                 \
+  (inp).gk_geom = g_dev;                          \
+  (inp).dg_geom = dg_dev;                         \
+  (inp).gk_dg_geom = gdg_dev;                     \
+  (inp).vel_map = v_dev
+
+static void
+check_collisionless_parity_dev(int cdim)
+{
+  int vdim = 2, pdim = cdim + vdim, pcells[5], pghost[5] = {0}, vcells[2] = {4, 2};
+  double plo[5], pup[5], lo[3] = {0.0, 0.0, -1.0}, up[3] = {1.0, 1.0, 1.0};
+  double vlo[2] = {-2.0, 0.0}, vup[2] = {2.0, 2.0};
+  for (int d = 0; d < cdim; ++d) {
+    plo[d] = lo[d];
+    pup[d] = up[d];
+    pcells[d] = 2;
+    pghost[d] = 1;
+  }
+  for (int d = 0; d < vdim; ++d) {
+    plo[cdim + d] = vlo[d];
+    pup[cdim + d] = vup[d];
+    pcells[cdim + d] = vcells[d];
+  }
+  struct gkyl_rect_grid cgrid, pgrid, vgrid;
+  struct gkyl_range crng, crng_ext, prng, prng_ext, vrng, vrng_ext;
+  gkyl_rect_grid_init(&cgrid, cdim, plo, pup, pcells);
+  gkyl_rect_grid_init(&pgrid, pdim, plo, pup, pcells);
+  gkyl_rect_grid_init(&vgrid, vdim, vlo, vup, vcells);
+  gkyl_create_grid_ranges(&cgrid, pghost, &crng_ext, &crng);
+  gkyl_create_grid_ranges(&pgrid, pghost, &prng_ext, &prng);
+  gkyl_create_grid_ranges(&vgrid, (int[]){0, 0}, &vrng_ext, &vrng);
+
+  struct gkyl_basis cbasis, pbasis, sbasis, svpar_basis;
+  gkyl_cart_modal_serendip(&cbasis, cdim, 1);
+  gkyl_cart_modal_gkhybrid(&pbasis, cdim, vdim);
+  gkyl_cart_modal_serendip(&svpar_basis, pdim - 1, 1);
+  gkyl_cart_modal_gkhybrid(&sbasis, cdim - 1, vdim);
+
+  struct gkyl_position_map *pmap = gkyl_position_map_null_new();
+  struct gkyl_gk_geometry_inp g_inp = {.geometry_id = GKYL_GEOMETRY_MAPC2P, .world = {0.2, 0.1}};
+  g_inp.mapc2p = mapc2p;
+  g_inp.bfield_func = bfield_var_func;
+  g_inp.position_map = pmap;
+  g_inp.grid = g_inp.geo_grid = cgrid;
+  g_inp.basis = g_inp.geo_basis = cbasis;
+  g_inp.local = g_inp.global = g_inp.geo_local = g_inp.geo_global = crng;
+  g_inp.local_ext = g_inp.global_ext = g_inp.geo_local_ext = g_inp.geo_global_ext = crng_ext;
+  if (cdim < 3) {
+    g_inp.geo_grid = gkyl_gk_geometry_augment_grid(cgrid, g_inp);
+    gkyl_cart_modal_serendip(&g_inp.geo_basis, 3, 1);
+    gkyl_create_grid_ranges(
+      &g_inp.geo_grid, (int[]){1, 1, 1}, &g_inp.geo_local_ext, &g_inp.geo_local
+    );
+    g_inp.geo_global = g_inp.geo_local;
+    g_inp.geo_global_ext = g_inp.geo_local_ext;
+  }
+  struct gk_geometry *g3 = gkyl_gk_geometry_mapc2p_new(&g_inp);
+  struct gk_geometry *g_ho = cdim < 3 ? gkyl_gk_geometry_deflate(g3, &g_inp) :
+                                        gkyl_gk_geometry_acquire(g3);
+  gkyl_gk_geometry_release(g3);
+  struct gk_geometry *g_dev = gkyl_gk_geometry_new(g_ho, &g_inp, true);
+
+  struct gkyl_dg_geom_inp dgi = {.grid = &cgrid, .range = &crng_ext, .nquad = 2};
+  struct gkyl_gk_dg_geom_inp gdgi = {.grid = &cgrid, .range = &crng_ext, .nquad = 2};
+  struct gkyl_dg_geom *dg_ho = gkyl_dg_geom_new(&dgi);
+  struct gkyl_gk_dg_geom *gdg_ho = gkyl_gk_dg_geom_new(&gdgi);
+  gkyl_gk_dg_geom_populate_vol(dg_ho, gdg_ho, g_ho);
+  gkyl_gk_dg_geom_populate_surf(dg_ho, gdg_ho, g_ho);
+  struct gkyl_dg_geom *dg_dev = gkyl_dg_geom_new_from_host(&dgi, dg_ho, true);
+  struct gkyl_gk_dg_geom *gdg_dev = gkyl_gk_dg_geom_new_from_host(&gdgi, gdg_ho, true);
+  struct gkyl_mapc2p_inp c2p = {};
+  struct gkyl_velocity_map *v_ho =
+    gkyl_velocity_map_new(c2p, pgrid, vgrid, prng, prng_ext, vrng, vrng_ext, false);
+  struct gkyl_velocity_map *v_dev =
+    gkyl_velocity_map_new(c2p, pgrid, vgrid, prng, prng_ext, vrng, vrng_ext, true);
+
+  int nc = cbasis.num_basis, np = pbasis.num_basis,
+      nflux = cdim * sbasis.num_basis + svpar_basis.num_basis;
+  int ncs[4] = {nc, np, np, 1};
+  long szs[4] = {crng_ext.volume, prng_ext.volume, prng_ext.volume, prng_ext.volume};
+  struct gkyl_array *ho[4], *dev[4], *fs_ho = gkyl_array_new(GKYL_DOUBLE, nflux, prng_ext.volume);
+  for (int i = 0; i < 4; ++i) {
+    ho[i] = gkyl_array_new(GKYL_DOUBLE, ncs[i], szs[i]);
+    dev[i] = gkyl_array_cu_dev_new(GKYL_DOUBLE, ncs[i], szs[i]);
+  }
+  for (long i = 0; i < crng_ext.volume; ++i) {
+    double *p = gkyl_array_fetch(ho[0], i);
+    for (int k = 0; k < nc; ++k) {
+      p[k] = 0.2 * sin(0.31 * (i + 1) + 0.17 * k);
+    }
+  }
+  for (long i = 0; i < prng_ext.volume; ++i) {
+    double *f = gkyl_array_fetch(ho[1], i);
+    for (int k = 0; k < np; ++k) {
+      f[k] = 0.4 + 0.15 * cos(0.23 * (i + 1) + 0.11 * k);
+    }
+  }
+  gkyl_array_copy(dev[0], ho[0]);
+  gkyl_array_copy(dev[1], ho[1]);
+  gkyl_array_clear(ho[2], 0.0);
+  gkyl_array_clear(ho[3], 0.0);
+
+  bool zf[2 * GKYL_MAX_DIM] = {false};
+  enum gkyl_gyrokinetic_bc_type bcs[2 * GKYL_MAX_CDIM];
+  for (int i = 0; i < 2 * GKYL_MAX_CDIM; ++i) {
+    bcs[i] = GKYL_BC_GK_SPECIES_COPY;
+  }
+  struct gkyl_gk_collisionless_flux *fl_ho = gkyl_gk_collisionless_flux_new(
+    &pgrid, &cbasis, &pbasis, 1.0, 1.5, GKYL_GK_COLLISIONLESS_ES, g_ho, dg_ho, gdg_ho, v_ho, bcs,
+    false
+  );
+  gkyl_gk_collisionless_flux_surf(
+    fl_ho, &crng, &prng, &crng_ext, &prng_ext, ho[0], ho[1], fs_ho, ho[3]
+  );
+  struct gkyl_dg_gyrokinetic_auxfields aux_ho = {.flux_surf = fs_ho, .phi = ho[0]};
+  struct gkyl_dg_updater_gyrokinetic *up_ho = gkyl_dg_updater_gyrokinetic_new(
+    &pgrid, &cbasis, &pbasis, &crng, &prng, zf, 1.0, 1.5, GKYL_GK_COLLISIONLESS_ES, g_ho, v_ho,
+    &aux_ho, false
+  );
+  gkyl_dg_updater_gyrokinetic_advance(up_ho, &prng, ho[1], ho[3], ho[2]);
+
+  if (cdim == 1) {
+    struct gkyl_gk_collisionless_fused_1x2v_inp finp = {0};
+    INIT_FUSED_INP(finp);
+    gkyl_gk_collisionless_fused_1x2v_advance_cu(&finp, dev[0], dev[1], dev[3], dev[2]);
+  } else if (cdim == 2) {
+    struct gkyl_gk_collisionless_fused_2x2v_inp finp = {0};
+    INIT_FUSED_INP(finp);
+    gkyl_gk_collisionless_fused_2x2v_advance_cu(&finp, dev[0], dev[1], dev[3], dev[2]);
+  } else {
+    struct gkyl_gk_collisionless_fused_3x2v_inp finp = {0};
+    INIT_FUSED_INP(finp);
+    gkyl_gk_collisionless_fused_3x2v_advance_cu(&finp, dev[0], dev[1], dev[3], dev[2]);
+  }
+  cmp_dev_arr(&prng, ho[2], dev[2], np);
+  cmp_dev_arr(&prng, ho[3], dev[3], 1);
+
+  if (cdim == 3) {
+    struct gkyl_array *fs_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, nflux, prng_ext.volume);
+    gkyl_array_clear(dev[2], 0.0);
+    gkyl_array_clear(dev[3], 0.0);
+    struct gkyl_gk_collisionless_flux *fl_dev = gkyl_gk_collisionless_flux_new(
+      &pgrid, &cbasis, &pbasis, 1.0, 1.5, GKYL_GK_COLLISIONLESS_ES, g_dev, dg_dev, gdg_dev, v_dev,
+      bcs, true
+    );
+    gkyl_gk_collisionless_flux_surf(
+      fl_dev, &crng, &prng, &crng_ext, &prng_ext, dev[0], dev[1], fs_dev, dev[3]
+    );
+    struct gkyl_dg_gyrokinetic_auxfields aux_dev = {
+      .flux_surf = fs_dev,
+      .phi = dev[0],
+      .apar = dev[0],
+      .apardot = dev[0],
+    };
+    struct gkyl_dg_updater_gyrokinetic *up_dev = gkyl_dg_updater_gyrokinetic_new(
+      &pgrid, &cbasis, &pbasis, &crng, &prng, zf, 1.0, 1.5, GKYL_GK_COLLISIONLESS_ES, g_dev, v_dev,
+      &aux_dev, true
+    );
+    gkyl_dg_updater_gyrokinetic_advance(up_dev, &prng, dev[1], dev[3], dev[2]);
+    cmp_dev_arr(&prng, ho[2], dev[2], np);
+    gkyl_dg_updater_gyrokinetic_release(up_dev);
+    gkyl_gk_collisionless_flux_release(fl_dev);
+    gkyl_array_release(fs_dev);
+  }
+
+  gkyl_dg_updater_gyrokinetic_release(up_ho);
+  gkyl_gk_collisionless_flux_release(fl_ho);
+  gkyl_array_release(fs_ho);
+  for (int i = 0; i < 4; ++i) {
+    gkyl_array_release(ho[i]);
+    gkyl_array_release(dev[i]);
+  }
+  gkyl_velocity_map_release(v_ho);
+  gkyl_velocity_map_release(v_dev);
+  gkyl_gk_dg_geom_release(gdg_ho);
+  gkyl_gk_dg_geom_release(gdg_dev);
+  gkyl_dg_geom_release(dg_ho);
+  gkyl_dg_geom_release(dg_dev);
+  gkyl_gk_geometry_release(g_ho);
+  gkyl_gk_geometry_release(g_dev);
+  gkyl_position_map_release(pmap);
+}
+#undef INIT_FUSED_INP
+
+void
+test_dg_gyrokinetic_collisionless_dev(void)
+{
+  check_collisionless_parity_dev(1);
+  check_collisionless_parity_dev(2);
+  check_collisionless_parity_dev(3);
+}
 #endif
 
 TEST_LIST = {
   {"dg_gyrokinetic_parallel_only_1x", test_dg_gyrokinetic_parallel_only_1x},
   {"dg_gyrokinetic_ho", test_dg_gyrokinetic_ho},
 #ifdef GKYL_HAVE_CUDA
+  {"dg_gyrokinetic_collisionless_dev", test_dg_gyrokinetic_collisionless_dev},
 #endif
   {NULL, NULL}
 };

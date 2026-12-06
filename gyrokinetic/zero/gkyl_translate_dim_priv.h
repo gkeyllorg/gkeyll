@@ -187,6 +187,9 @@ struct gkyl_translate_dim {
   int num_basis_do; // Number of polynomials in donor basis.
   int num_basis_tar; // Number of polynomials in target basis.
   int dir; // Direction to remove when going to lower dimensionality.
+  enum gkyl_basis_type b_type; // Basis type of donor/target fields.
+  int poly_order; // Polynomial order of donor/target fields.
+  enum gkyl_edge_loc edge; // Edge location when deflating.
   bool use_gpu;
   struct gkyl_translate_dim_kernels *kernels;
   void (*range_check_func)(
@@ -194,6 +197,31 @@ struct gkyl_translate_dim {
     const struct gkyl_range *rng_tar
   );
 };
+
+static inline bool
+trans_dim_is_direct_p1(
+  int cdim_do, int vdim_do, int cdim_tar, int dir, enum gkyl_edge_loc edge,
+  enum gkyl_basis_type b_type, int poly_order
+)
+{
+  if (poly_order != 1) {
+    return false;
+  }
+  if (b_type == GKYL_BASIS_MODAL_GKHYBRID) {
+    return vdim_do == 2 &&
+           ((cdim_do == 1 && (cdim_tar == 2 || cdim_tar == 3)) || (cdim_do == 2 && cdim_tar == 3));
+  }
+  if (b_type == GKYL_BASIS_MODAL_SERENDIPITY && vdim_do == 0) {
+    if ((cdim_do == 1 && cdim_tar == 2) || (cdim_do == 2 && cdim_tar == 3)) {
+      return true;
+    }
+    if ((cdim_do == 2 && cdim_tar == 1) || (cdim_do == 3 && cdim_tar == 2)) {
+      bool valid_edge = edge == GKYL_LOWER_EDGE || edge == GKYL_NO_EDGE || edge == GKYL_UPPER_EDGE;
+      return valid_edge && dir >= 0 && dir < cdim_do;
+    }
+  }
+  return false;
+}
 
 #ifdef GKYL_HAVE_CUDA
 // Declaration of cuda device functions.

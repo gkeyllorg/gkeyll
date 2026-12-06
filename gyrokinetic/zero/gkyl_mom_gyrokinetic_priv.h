@@ -4,6 +4,11 @@
 
 #include <gkyl_mom_gyrokinetic.h>
 #include <gkyl_mom_gyrokinetic_kernels.h>
+#ifdef GKYL_HAVE_CUDA
+#include <gkyl_mom_calc_gyrokinetic_1x2v.h>
+#include <gkyl_mom_calc_gyrokinetic_2x2v.h>
+#include <gkyl_mom_calc_gyrokinetic_3x2v.h>
+#endif
 #include <gkyl_util.h>
 #include <assert.h>
 
@@ -45,6 +50,11 @@ struct gkyl_mom_gyrokinetic {
   const struct gkyl_velocity_map *vel_map; // Pointer to velocity mapping object.
   bool use_gpu; // Whether to run on the GPU.
   struct gkyl_mom_gyrokinetic_kernels *kernels;
+#ifdef GKYL_HAVE_CUDA
+  struct gkyl_mom_calc_gyrokinetic_3x2v *calc_3x2v; // Specialized 3x2v p1 GPU calculator (or NULL).
+  struct gkyl_mom_calc_gyrokinetic_2x2v *calc_2x2v; // Specialized 2x2v p1 GPU calculator (or NULL).
+  struct gkyl_mom_calc_gyrokinetic_1x2v *calc_1x2v; // Specialized 1x2v p1 GPU calculator (or NULL).
+#endif
   int num_mom; // Number of moments to compute.
 };
 

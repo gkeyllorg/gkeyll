@@ -57,8 +57,21 @@ struct dg_diffusion_gyrokinetic {
   bool const_coeff;
   bool diff_in_dir[GKYL_MAX_CDIM];
   int num_basis;
+  // Immutable identity/dispatch metadata for the self-contained non-RDC fast path. The CPU
+  // constructor leaves these zero; the CUDA constructor sets them together with fast_magic.
+  enum gkyl_basis_type b_type;
+  int cdim;
+  int vdim;
+  int poly_order;
+  int diff_order;
+  unsigned long long fast_magic;
 };
 
+// Identity of a diffusion-gyrokinetic equation object created by the CUDA constructor. The fast
+// path (gk_p2_deflate_fast_cu.cu) accepts only objects carrying this value.
+#define GKYL_DG_DIFFUSION_GYROKINETIC_FAST_MAGIC 0x44474b4449464655ULL
+
+#ifndef GKYL_DG_DIFFUSION_GYROKINETIC_NO_KERN_TABLES
 #define _cfD(idx)                                                                                \
   diffusion->const_coeff ? (const double *)gkyl_array_cfetch(diffusion->auxfields.D, 0) :        \
                            (const double *)gkyl_array_cfetch(                                    \
@@ -1863,6 +1876,9 @@ boundary_diag(
 
 #undef _cfD
 #undef _cfJacInv
+#endif // GKYL_DG_DIFFUSION_GYROKINETIC_NO_KERN_TABLES
+
+EXTERN_C_BEG
 
 /**
  * Free diffusion equation object
@@ -1887,4 +1903,26 @@ struct gkyl_dg_eqn *gkyl_dg_diffusion_gyrokinetic_cu_dev_new(
   const struct gkyl_basis *basis, const struct gkyl_basis *cbasis, bool is_diff_const,
   const bool *diff_in_dir, int diff_order, const struct gkyl_range *diff_range
 );
+
+struct gkyl_hyper_dg;
+
+/**
+ * Positive activation probe for the non-RDC diffusion hyper_dg fast path
+ * (gk_p2_deflate_fast_cu.cu). Supported (0 B stack / 0 B spill on sm_80 & sm_120): 2nd-order
+ * serendipity/gkhyb 1x1v p=1,2 (const/var), 1x2v p=1,2 (const/var), 2x2v p=1 (const/var),
+ * 2x2v p=2 (const), and 3x2v p=1 (const). Excluded (stock fallback, register-spilling Maxima
+ * bodies): 3x2v p=1 var, 2x2v p=2 var, 3x2v p=2 const/var. Must be CUDA-constructed.
+ */
+bool gkyl_dg_diffusion_gyrokinetic_is_fast_cu(const struct gkyl_dg_eqn *eqn);
+
+/**
+ * hyper_dg fast callback: returns false for an unsupported equation/range so the caller keeps the
+ * stock path. Install with gkyl_hyper_dg_set_fast_cu(up, gkyl_dg_diffusion_gyrokinetic_try_fast_cu).
+ */
+bool gkyl_dg_diffusion_gyrokinetic_try_fast_cu(
+  const struct gkyl_hyper_dg *up, const struct gkyl_range *update_range,
+  const struct gkyl_array *fIn, struct gkyl_array *cflrate, struct gkyl_array *rhs
+);
 #endif
+
+EXTERN_C_END

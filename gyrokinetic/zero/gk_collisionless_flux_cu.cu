@@ -119,7 +119,10 @@ gkyl_gk_collisionless_flux_surf_conf_cu_kernel(
           xc, up->phase_grid.dx, vmap_d, vmapSq_d, up->charge, up->mass, dgs, gkdgs, bmag_d,
           jacgeo_rat_surfL_d, jacgeo_rat_surfR_d, phi_d, fL, fR, flux_surf_ext_d
         );
-        cflrate_ext_d[0] = GKYL_MAX2(cflrate_ext_d[0], cflrate_edge);
+        // Only physical upper domain boundary lacks a right-neighbor cell to account for this face in CFL.
+        if (idx[dir] == up->phase_grid.cells[dir]) {
+          cflrate_ext_d[0] = GKYL_MAX2(cflrate_ext_d[0], cflrate_edge);
+        }
       }
     }
   }
@@ -199,21 +202,16 @@ gkyl_gk_collisionless_flux_surf_cu(
   const struct gkyl_array *fin, struct gkyl_array *flux_surf, struct gkyl_array *cflrate
 )
 {
-  gkyl_gk_collisionless_flux_surf_conf_cu_kernel<<<phase_range->volume, GKYL_DEFAULT_NUM_THREADS>>>(
+  gkyl_gk_collisionless_flux_surf_conf_cu_kernel<<<
+    phase_range->nblocks, phase_range->nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, *phase_range, *conf_ext_range, *phase_ext_range, phi->on_dev,
     fin->on_dev, flux_surf->on_dev, cflrate->on_dev
   );
 
   struct gkyl_range vpar_range;
-  int sublower[GKYL_MAX_DIM];
-  int subupper[GKYL_MAX_DIM];
-  for (int i = 0; i < up->pdim; i++) {
-    sublower[i] = phase_range->lower[i];
-    subupper[i] = phase_range->upper[i];
-  }
-  sublower[up->cdim] += 1;
-  gkyl_sub_range_init(&vpar_range, phase_ext_range, sublower, subupper);
-  gkyl_gk_collisionless_flux_surf_surfvpar_cu_kernel<<<vpar_range.volume, GKYL_DEFAULT_NUM_THREADS>>>(
+  gk_collisionless_flux_vpar_range(&vpar_range, phase_range, phase_ext_range, up->cdim);
+  gkyl_gk_collisionless_flux_surf_surfvpar_cu_kernel<<<
+    vpar_range.nblocks, vpar_range.nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, *phase_range, *conf_ext_range, *phase_ext_range, vpar_range,
     phi->on_dev, fin->on_dev, flux_surf->on_dev, cflrate->on_dev
   );
@@ -291,6 +289,12 @@ gkyl_gk_collisionless_flux_cu_dev_new(
   up->dg_geom = dg_geom_ho->on_dev;
   up->gk_dg_geom = gk_dg_geom_ho->on_dev;
   up->vel_map = vel_map_ho->on_dev;
+
+  up->surf_cu =
+    gkyl_gk_collisionless_flux_3x2v_select_cu(conf_basis, phase_basis, type, bctype_conf);
+  if (!up->surf_cu) {
+    up->surf_cu = gkyl_gk_collisionless_flux_surf_cu;
+  }
 
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);

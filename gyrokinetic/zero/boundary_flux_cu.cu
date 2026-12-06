@@ -8,6 +8,40 @@ extern "C" {
 #include <gkyl_boundary_flux_priv.h>
 }
 
+// Kernel for any list of equation objects, each called through its boundary_diag_term pointer.
+__global__ static void
+gkyl_boundary_flux_advance_cu_ker(
+  const struct gkyl_boundary_flux *up, const struct gkyl_array *fIn, struct gkyl_array *fluxOut
+)
+{
+  struct boundary_flux_cell cell;
+
+  for (unsigned long tid =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       tid < up->ghost_r.volume; tid += (unsigned long)blockDim.x * (unsigned long)gridDim.x) {
+    boundary_flux_cell_set(up, tid, fIn, fluxOut, &cell);
+
+    for (int i = 0; i < up->num_eqns; i++) {
+      up->eqns[i]->boundary_diag_term(
+        up->eqns[i], up->dir, cell.xc_s, cell.xc_g, up->grid.dx, up->grid.dx, cell.idx_s,
+        cell.idx_g, up->edge == GKYL_LOWER_EDGE ? -1 : 1, cell.fs_c, cell.fg_c, cell.fluxOut_g
+      );
+    }
+  }
+}
+
+static void
+boundary_flux_advance_cu_eqns(
+  const struct gkyl_boundary_flux *up, const struct gkyl_array *fIn, struct gkyl_array *fluxOut
+)
+{
+  int nblocks = up->ghost_r.nblocks, nthreads = up->ghost_r.nthreads;
+
+  gkyl_boundary_flux_advance_cu_ker<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
+    up->on_dev, fIn->on_dev, fluxOut->on_dev
+  );
+}
+
 struct gkyl_boundary_flux *
 gkyl_boundary_flux_cu_dev_new(
   int dir, enum gkyl_edge_loc edge, const struct gkyl_rect_grid *grid,
@@ -24,6 +58,10 @@ gkyl_boundary_flux_cu_dev_new(
   up->skin_r = *skin_r;
   up->ghost_r = *ghost_r;
   up->use_gpu = true;
+
+  // The gyrokinetic equation's own launcher where one applies (see gkyl_boundary_flux_priv.h).
+  boundary_flux_advance_t gk_advance = gkyl_dg_gyrokinetic_select_boundary_flux_cu(num_eqns, eqns);
+  up->advance_cu = gk_advance ? gk_advance : boundary_flux_advance_cu_eqns;
 
   // Acquire pointers to on_dev objects so memcpy below copies those too.
   up->flags = 0;
@@ -54,46 +92,20 @@ gkyl_boundary_flux_cu_dev_new(
   return up;
 }
 
-__global__ static void
-gkyl_boundary_flux_advance_cu_ker(
-  const struct gkyl_boundary_flux *up, const struct gkyl_array *fIn, struct gkyl_array *fluxOut
-)
-{
-  int idx_g[GKYL_MAX_DIM], idx_s[GKYL_MAX_DIM];
-  double xc_g[GKYL_MAX_DIM], xc_s[GKYL_MAX_DIM];
-
-  for (unsigned long tid = threadIdx.x + blockIdx.x * blockDim.x; tid < up->ghost_r.volume;
-       tid += blockDim.x * gridDim.x) {
-    gkyl_sub_range_inv_idx(&up->ghost_r, tid, idx_g);
-
-    gkyl_copy_int_arr(up->ghost_r.ndim, idx_g, idx_s);
-    idx_s[up->dir] = up->edge == GKYL_LOWER_EDGE ? idx_g[up->dir] + 1 : idx_g[up->dir] - 1;
-
-    gkyl_rect_grid_cell_center(&up->grid, idx_g, xc_g);
-    gkyl_rect_grid_cell_center(&up->grid, idx_s, xc_s);
-
-    long linidx_g = gkyl_range_idx(&up->ghost_r, idx_g);
-    long linidx_s = gkyl_range_idx(&up->skin_r, idx_s);
-
-    const double *fg_c = (const double *)gkyl_array_cfetch(fIn, linidx_g);
-    const double *fs_c = (const double *)gkyl_array_cfetch(fIn, linidx_s);
-    double *fluxOut_g = (double *)gkyl_array_fetch(fluxOut, linidx_g);
-
-    for (int i = 0; i < up->num_eqns; i++) {
-      up->eqns[i]->boundary_diag_term(
-        up->eqns[i], up->dir, xc_s, xc_g, up->grid.dx, up->grid.dx, idx_s, idx_g,
-        up->edge == GKYL_LOWER_EDGE ? -1 : 1, fs_c, fg_c, fluxOut_g
-      );
-    }
-  }
-}
-
 void
 gkyl_boundary_flux_advance_cu(
   struct gkyl_boundary_flux *up, const struct gkyl_array *fIn, struct gkyl_array *fluxOut
 )
 {
-  int nblocks = up->ghost_r.nblocks, nthreads = up->ghost_r.nthreads;
+  // Fast path: every equation is a supported gyrokinetic object, so run all of them through the
+  // direct non-RDC kernels and never touch the RDC launcher (which bounds the stack by every
+  // address-taken boundary_diag_term of the library).
+  if (gkyl_boundary_flux_is_fast_cu(up)) {
+    for (int i = 0; i < up->num_eqns; i++) {
+      gkyl_boundary_flux_try_eqn_fast_cu(up, i, fIn, fluxOut);
+    }
+    return;
+  }
 
-  gkyl_boundary_flux_advance_cu_ker<<<nblocks, nthreads>>>(up->on_dev, fIn->on_dev, fluxOut->on_dev);
+  up->advance_cu(up, fIn, fluxOut);
 }

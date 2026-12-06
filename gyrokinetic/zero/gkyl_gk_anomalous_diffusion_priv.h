@@ -1,31 +1,12 @@
 #pragma once
 
+#include <gkyl_array.h>
 #include <gkyl_gk_anomalous_diffusion.h>
 #include <gkyl_gk_anomalous_diffusion_kernels.h>
+#include <gkyl_gk_anomalous_diffusion_struct_priv.h>
 #include <gkyl_ref_count.h>
 
-// Types for various kernels
-typedef double (*gk_anom_diff_surf_t)(
-  const double *wc, const double *dxc, const double *nul, const double *nuc, const double *nur,
-  const double *jacobgeo_invl, const double *jacobgeo_invc, const double *jacobgeo_invr,
-  const double *Jfl, const double *Jfc, const double *Jfr, double *GKYL_RESTRICT out
-);
-
-typedef double (*gk_anom_diff_boundary_surf_t)(
-  const double *wSkin, const double *dxSkin, const double *nuEdge, const double *nuSkin,
-  const double *jacobgeo_invEdge, const double *jacobgeo_invSkin, int edge, const double *JfEdge,
-  const double *JfSkin, double *GKYL_RESTRICT out
-);
-
-struct gk_anomalous_diffusion {
-  struct gkyl_dg_eqn eqn;
-  gk_anom_diff_surf_t surf;
-  gk_anom_diff_boundary_surf_t boundary_surf[2]; // 2=lower,upper.
-  gk_anom_diff_boundary_surf_t boundary_diag[2]; // 2=lower,upper.
-  struct gkyl_range conf_range;
-  struct gkyl_gk_anomalous_diffusion_auxfields auxfields;
-  int num_basis;
-};
+struct gkyl_hyper_dg;
 
 #define _cfnu(idx) \
   (const double *)gkyl_array_cfetch(gkad->auxfields.nu, gkyl_range_idx(&gkad->conf_range, idx))
@@ -253,6 +234,30 @@ struct gkyl_dg_eqn *gkyl_gk_anomalous_diffusion_cu_dev_new(
  */
 void gkyl_gk_anomalous_diffusion_set_auxfields_cu(
   const struct gkyl_dg_eqn *eqn, struct gkyl_gk_anomalous_diffusion_auxfields auxin
+);
+
+/**
+ * True iff eqn is a 2x2v serendipity p1 anomalous-diffusion object with a zero-stack non-RDC
+ * fast path (see gk_anomalous_diffusion_fast_cu.cu). Positive activation probe.
+ *
+ * @param eqn Equation object.
+ * @return true if the fast hyper_dg path supports this equation.
+ */
+bool gkyl_gk_anomalous_diffusion_is_fast_cu(const struct gkyl_dg_eqn *eqn);
+
+/**
+ * Run a hyper_dg update through the non-RDC fast path.
+ *
+ * @param up Hyper DG updater object.
+ * @param update_range Range on which to compute.
+ * @param fIn Input to updater.
+ * @param cflrate CFL scalar rate array.
+ * @param rhs RHS output.
+ * @return true if the fast path ran; false if the equation/update is unsupported.
+ */
+bool gkyl_gk_anomalous_diffusion_try_fast_cu(
+  const struct gkyl_hyper_dg *up, const struct gkyl_range *update_range,
+  const struct gkyl_array *fIn, struct gkyl_array *cflrate, struct gkyl_array *rhs
 );
 
 #endif

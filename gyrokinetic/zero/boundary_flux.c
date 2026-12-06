@@ -31,6 +31,7 @@ gkyl_boundary_flux_new(
   up->skin_r = *skin_r;
   up->ghost_r = *ghost_r;
   up->use_gpu = use_gpu;
+  up->advance_cu = 0;
 
   up->num_eqns = num_eqns;
   up->eqns = gkyl_malloc(up->num_eqns * sizeof(struct gkyl_dg_eqn *));

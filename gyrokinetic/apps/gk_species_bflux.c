@@ -1,4 +1,7 @@
 #include <assert.h>
+#include <gkyl_gk_collisionless_fused_1x2v_priv.h>
+#include <gkyl_gk_collisionless_fused_2x2v_priv.h>
+#include <gkyl_gk_collisionless_fused_3x2v_priv.h>
 #include <gkyl_gyrokinetic_priv.h>
 #include <gkyl_translate_dim.h>
 
@@ -42,11 +45,200 @@ gk_species_bflux_rhs_calc(
 )
 {
   struct timespec wst = gkyl_wall_clock();
+#ifdef GKYL_HAVE_CUDA
+  if (bflux->use_fused_cless_3x2v) {
+    const struct gk_species *gk_s = bflux->species;
+    for (int b = 0; b < bflux->num_boundaries; ++b) {
+      struct gkyl_gk_collisionless_fused_3x2v_bflux_inp binp = {
+        .phase_grid = gk_s->grid,
+        .conf_range = app->local,
+        .conf_ext_range = app->local_ext,
+        .phase_ext_range = gk_s->local_ext,
+        .skin_r = *bflux->boundaries_phase_skin[b],
+        .ghost_r = *bflux->boundaries_phase_ghost[b],
+        .ghost_nosub_r = bflux->boundaries_phase_ghost_nosub[b],
+        .dir = bflux->boundaries_dir[b],
+        .edge = bflux->boundaries_edge[b],
+        .charge = gk_s->info.charge,
+        .mass = gk_s->info.mass,
+        .collless_type = gk_s->collisionless.collisionless_id,
+        .gk_geom = app->gk_geom,
+        .dg_geom = app->dg_geom,
+        .gk_dg_geom = app->gk_dg_geom,
+        .vel_map = gk_s->vel_map,
+      };
+      if (bflux->num_eqns == 0) {
+        // Case 1 (collisionless-only): single alias-safe fused pass overwrites rhs[ghost] and
+        // bflux->flux[b] directly after reading fin[skin] and fin[ghost] into registers.
+        binp.overwrite_rhs = true;
+        binp.fin_ghost_uses_nosub = false;
+        gkyl_gk_collisionless_fused_3x2v_bflux_cu(
+          &binp, gk_s->gyro_phi, fin, fin, rhs, bflux->flux[b]
+        );
+      } else if (fin != rhs) {
+        // Case 2 (e.g. anom_diff active during RK stages, non-aliased): run other eqns first, then
+        // accumulate fused collisionless bflux into rhs[ghost] and mirror total to bflux->flux[b].
+        gkyl_array_clear_range(rhs, 0.0, bflux->boundaries_phase_ghost[b]);
+        gkyl_boundary_flux_advance(bflux->flux_slvr[b], fin, rhs);
+        binp.overwrite_rhs = false;
+        binp.fin_ghost_uses_nosub = false;
+        gkyl_gk_collisionless_fused_3x2v_bflux_cu(
+          &binp, gk_s->gyro_phi, fin, fin, rhs, bflux->flux[b]
+        );
+      } else {
+        // Case 3 (other eqns active AND fin == rhs, e.g. apply_ic/from_frame): preserve fin's
+        // ghost cells in bflux->flux[b] before clearing rhs[ghost] for other eqns, then accumulate
+        // fused collisionless bflux reading fin_ghost from bflux->flux[b] into registers before
+        // overwriting bflux->flux[b] with the combined total.
+        gkyl_array_copy_range_to_range(
+          bflux->flux[b], fin, &bflux->boundaries_phase_ghost_nosub[b],
+          bflux->boundaries_phase_ghost[b]
+        );
+        gkyl_array_clear_range(rhs, 0.0, bflux->boundaries_phase_ghost[b]);
+        gkyl_boundary_flux_advance(bflux->flux_slvr[b], fin, rhs);
+        binp.overwrite_rhs = false;
+        binp.fin_ghost_uses_nosub = true;
+        gkyl_gk_collisionless_fused_3x2v_bflux_cu(
+          &binp, gk_s->gyro_phi, fin, bflux->flux[b], rhs, bflux->flux[b]
+        );
+      }
+    }
+    app->stat.species_bflux_calc_tm += gkyl_time_diff_now_sec(wst);
+    return;
+  }
+  if (bflux->use_fused_cless_2x2v) {
+    const struct gk_species *gk_s = bflux->species;
+    for (int b = 0; b < bflux->num_boundaries; ++b) {
+      struct gkyl_gk_collisionless_fused_2x2v_bflux_inp binp = {
+        .phase_grid = gk_s->grid,
+        .conf_range = app->local,
+        .conf_ext_range = app->local_ext,
+        .phase_ext_range = gk_s->local_ext,
+        .skin_r = *bflux->boundaries_phase_skin[b],
+        .ghost_r = *bflux->boundaries_phase_ghost[b],
+        .ghost_nosub_r = bflux->boundaries_phase_ghost_nosub[b],
+        .dir = bflux->boundaries_dir[b],
+        .edge = bflux->boundaries_edge[b],
+        .charge = gk_s->info.charge,
+        .mass = gk_s->info.mass,
+        .collless_type = gk_s->collisionless.collisionless_id,
+        .gk_geom = app->gk_geom,
+        .dg_geom = app->dg_geom,
+        .gk_dg_geom = app->gk_dg_geom,
+        .vel_map = gk_s->vel_map,
+      };
+      if (bflux->num_eqns == 0) {
+        // Case 1 (collisionless-only): single alias-safe fused pass overwrites rhs[ghost] and
+        // bflux->flux[b] directly after reading fin[skin] and fin[ghost] into registers.
+        binp.overwrite_rhs = true;
+        binp.fin_ghost_uses_nosub = false;
+        gkyl_gk_collisionless_fused_2x2v_bflux_cu(
+          &binp, gk_s->gyro_phi, fin, fin, rhs, bflux->flux[b]
+        );
+      } else if (fin != rhs) {
+        // Case 2 (e.g. anom_diff active during RK stages, non-aliased): run other eqns first, then
+        // accumulate fused collisionless bflux into rhs[ghost] and mirror total to bflux->flux[b].
+        gkyl_array_clear_range(rhs, 0.0, bflux->boundaries_phase_ghost[b]);
+        gkyl_boundary_flux_advance(bflux->flux_slvr[b], fin, rhs);
+        binp.overwrite_rhs = false;
+        binp.fin_ghost_uses_nosub = false;
+        gkyl_gk_collisionless_fused_2x2v_bflux_cu(
+          &binp, gk_s->gyro_phi, fin, fin, rhs, bflux->flux[b]
+        );
+      } else {
+        // Case 3 (other eqns active AND fin == rhs, e.g. apply_ic/from_frame): preserve fin's
+        // ghost cells in bflux->flux[b] before clearing rhs[ghost] for other eqns, then accumulate
+        // fused collisionless bflux reading fin_ghost from bflux->flux[b] into registers before
+        // overwriting bflux->flux[b] with the combined total.
+        gkyl_array_copy_range_to_range(
+          bflux->flux[b], fin, &bflux->boundaries_phase_ghost_nosub[b],
+          bflux->boundaries_phase_ghost[b]
+        );
+        gkyl_array_clear_range(rhs, 0.0, bflux->boundaries_phase_ghost[b]);
+        gkyl_boundary_flux_advance(bflux->flux_slvr[b], fin, rhs);
+        binp.overwrite_rhs = false;
+        binp.fin_ghost_uses_nosub = true;
+        gkyl_gk_collisionless_fused_2x2v_bflux_cu(
+          &binp, gk_s->gyro_phi, fin, bflux->flux[b], rhs, bflux->flux[b]
+        );
+      }
+    }
+    app->stat.species_bflux_calc_tm += gkyl_time_diff_now_sec(wst);
+    return;
+  }
+  if (bflux->use_fused_cless_1x2v) {
+    const struct gk_species *gk_s = bflux->species;
+    for (int b = 0; b < bflux->num_boundaries; ++b) {
+      struct gkyl_gk_collisionless_fused_1x2v_bflux_inp binp = {
+        .phase_grid = gk_s->grid,
+        .conf_range = app->local,
+        .conf_ext_range = app->local_ext,
+        .phase_ext_range = gk_s->local_ext,
+        .skin_r = *bflux->boundaries_phase_skin[b],
+        .ghost_r = *bflux->boundaries_phase_ghost[b],
+        .ghost_nosub_r = bflux->boundaries_phase_ghost_nosub[b],
+        .dir = bflux->boundaries_dir[b],
+        .edge = bflux->boundaries_edge[b],
+        .charge = gk_s->info.charge,
+        .mass = gk_s->info.mass,
+        .collless_type = gk_s->collisionless.collisionless_id,
+        .gk_geom = app->gk_geom,
+        .dg_geom = app->dg_geom,
+        .gk_dg_geom = app->gk_dg_geom,
+        .vel_map = gk_s->vel_map,
+      };
+      if (bflux->num_eqns == 0) {
+        // Case 1 (collisionless-only): single alias-safe fused pass overwrites rhs[ghost] and
+        // bflux->flux[b] directly after reading fin[skin] and fin[ghost] into registers.
+        binp.overwrite_rhs = true;
+        binp.fin_ghost_uses_nosub = false;
+        gkyl_gk_collisionless_fused_1x2v_bflux_cu(
+          &binp, gk_s->gyro_phi, fin, fin, rhs, bflux->flux[b]
+        );
+      } else if (fin != rhs) {
+        // Case 2 (e.g. anom_diff active during RK stages, non-aliased): run other eqns first, then
+        // accumulate fused collisionless bflux into rhs[ghost] and mirror total to bflux->flux[b].
+        gkyl_array_clear_range(rhs, 0.0, bflux->boundaries_phase_ghost[b]);
+        gkyl_boundary_flux_advance(bflux->flux_slvr[b], fin, rhs);
+        binp.overwrite_rhs = false;
+        binp.fin_ghost_uses_nosub = false;
+        gkyl_gk_collisionless_fused_1x2v_bflux_cu(
+          &binp, gk_s->gyro_phi, fin, fin, rhs, bflux->flux[b]
+        );
+      } else {
+        // Case 3 (other eqns active AND fin == rhs, e.g. apply_ic/from_frame): preserve fin's
+        // ghost cells in bflux->flux[b] before clearing rhs[ghost] for other eqns, then accumulate
+        // fused collisionless bflux reading fin_ghost from bflux->flux[b] into registers before
+        // overwriting bflux->flux[b] with the combined total.
+        gkyl_array_copy_range_to_range(
+          bflux->flux[b], fin, &bflux->boundaries_phase_ghost_nosub[b],
+          bflux->boundaries_phase_ghost[b]
+        );
+        gkyl_array_clear_range(rhs, 0.0, bflux->boundaries_phase_ghost[b]);
+        gkyl_boundary_flux_advance(bflux->flux_slvr[b], fin, rhs);
+        binp.overwrite_rhs = false;
+        binp.fin_ghost_uses_nosub = true;
+        gkyl_gk_collisionless_fused_1x2v_bflux_cu(
+          &binp, gk_s->gyro_phi, fin, bflux->flux[b], rhs, bflux->flux[b]
+        );
+      }
+    }
+    app->stat.species_bflux_calc_tm += gkyl_time_diff_now_sec(wst);
+    return;
+  }
+#endif
+  // Stock path (RDC gkyl_boundary_flux_advance, dispatching through gkyl_dg_eqn device function
+  // pointers, so nvlink bounds its stack by every candidate callee of the device-link unit). It
+  // is taken on purpose when the fused 1x2v/3x2v collisionless kernels are not supported, e.g. with
+  // collisionless.write_diagnostics (rt_gk_mirror_boltz_elc_1x2v_p1 ions): the diagnostic writes
+  // gkcls->flux_surf, which only the stock collisionless updater fills.
   for (int b = 0; b < bflux->num_boundaries; ++b) {
     // Ghost cells of the rhs array are filled with the bflux. This is overwritten
     // by the boundary conditions, but it is used before that happens.
     gkyl_array_clear_range(rhs, 0.0, bflux->boundaries_phase_ghost[b]);
-    gkyl_boundary_flux_advance(bflux->flux_slvr[b], fin, rhs);
+    if (bflux->flux_slvr[b]) {
+      gkyl_boundary_flux_advance(bflux->flux_slvr[b], fin, rhs);
+    }
     gkyl_array_copy_range_to_range(
       bflux->flux[b], rhs, &bflux->boundaries_phase_ghost_nosub[b], bflux->boundaries_phase_ghost[b]
     );
@@ -180,6 +372,13 @@ gk_species_bflux_get_flux(
 )
 {
   bflux->bflux_get_flux_func(bflux, dir, edge, out, out_rng);
+}
+
+const struct gkyl_range *
+gk_species_bflux_get_flux_range(struct gk_boundary_fluxes *bflux, int dir, enum gkyl_edge_loc edge)
+{
+  int b = gk_species_bflux_boundary_idx(bflux, dir, edge);
+  return bflux->boundaries_phase_ghost[b];
 }
 
 static void
@@ -481,6 +680,10 @@ gk_species_bflux_init(
   bflux->allocated_solver = false;
   bflux->allocated_moms = false;
   bflux->allocated_diags = false;
+  bflux->use_fused_cless_3x2v = false;
+  bflux->use_fused_cless_2x2v = false;
+  bflux->use_fused_cless_1x2v = false;
+  bflux->species = gk_s;
 
   // Set function pointers to empty functions.
   bflux->bflux_rhs_func = gk_species_bflux_rhs_disabled;
@@ -536,35 +739,48 @@ gk_species_bflux_init(
     bflux->num_boundaries = num_bound;
 
     // Create an array of equation objects with terms that produce boundary fluxes.
+    bflux->use_fused_cless_3x2v = gk_s->collisionless.use_fused_3x2v;
+    bflux->use_fused_cless_1x2v = gk_s->collisionless.use_fused_1x2v;
+    bflux->use_fused_cless_2x2v = gk_s->collisionless.use_fused_2x2v;
     bflux->num_eqns = 0;
-    if (gk_s->collisionless.collisionless_id) {
+    if (gk_s->collisionless.collisionless_id && !bflux->use_fused_cless_3x2v &&
+        !bflux->use_fused_cless_1x2v && !bflux->use_fused_cless_2x2v) {
       bflux->num_eqns += 1; // Collisionless terms.
     }
     if (gk_s->anom_diff.anom_diff_id) {
       bflux->num_eqns += 1; // Diffusion term.
     }
 
-    bflux->eqns = gkyl_malloc(bflux->num_eqns * sizeof(struct gkyl_dg_eqn *));
+    if (bflux->num_eqns > 0) {
+      bflux->eqns = gkyl_malloc(bflux->num_eqns * sizeof(struct gkyl_dg_eqn *));
 
-    int eqc = 0;
-    if (gk_s->collisionless.collisionless_id == GKYL_GK_COLLISIONLESS_PASSIVE) {
-      bflux->eqns[eqc++] =
-        gkyl_dg_updater_gyrokinetic_passive_acquire_eqn(gk_s->collisionless.passive_slvr);
-    } else if (gk_s->collisionless.collisionless_id) {
-      bflux->eqns[eqc++] = gkyl_dg_updater_gyrokinetic_acquire_eqn(gk_s->collisionless.slvr);
-    }
+      int eqc = 0;
+      if (gk_s->collisionless.collisionless_id == GKYL_GK_COLLISIONLESS_PASSIVE) {
+        bflux->eqns[eqc++] =
+          gkyl_dg_updater_gyrokinetic_passive_acquire_eqn(gk_s->collisionless.passive_slvr);
+      } else if (gk_s->collisionless.collisionless_id && !bflux->use_fused_cless_3x2v &&
+                 !bflux->use_fused_cless_1x2v && !bflux->use_fused_cless_2x2v) {
+        bflux->eqns[eqc++] = gkyl_dg_updater_gyrokinetic_acquire_eqn(gk_s->collisionless.slvr);
+      }
 
-    if (gk_s->anom_diff.anom_diff_id) {
-      bflux->eqns[eqc++] = gkyl_dg_updater_gk_anomalous_diffusion_acquire_eqn(gk_s->anom_diff.slvr);
-    }
+      if (gk_s->anom_diff.anom_diff_id) {
+        bflux->eqns[eqc++] =
+          gkyl_dg_updater_gk_anomalous_diffusion_acquire_eqn(gk_s->anom_diff.slvr);
+      }
 
-    // Allocate updater that computes boundary fluxes.
-    for (int b = 0; b < bflux->num_boundaries; ++b) {
-      int dir = bflux->boundaries_dir[b];
-      bflux->flux_slvr[b] = gkyl_boundary_flux_new(
-        dir, bflux->boundaries_edge[b], &gk_s->grid, bflux->boundaries_phase_skin[b],
-        bflux->boundaries_phase_ghost[b], bflux->num_eqns, bflux->eqns, app->use_gpu
-      );
+      // Allocate updater that computes boundary fluxes.
+      for (int b = 0; b < bflux->num_boundaries; ++b) {
+        int dir = bflux->boundaries_dir[b];
+        bflux->flux_slvr[b] = gkyl_boundary_flux_new(
+          dir, bflux->boundaries_edge[b], &gk_s->grid, bflux->boundaries_phase_skin[b],
+          bflux->boundaries_phase_ghost[b], bflux->num_eqns, bflux->eqns, app->use_gpu
+        );
+      }
+    } else {
+      bflux->eqns = NULL;
+      for (int b = 0; b < bflux->num_boundaries; ++b) {
+        bflux->flux_slvr[b] = NULL;
+      }
     }
 
     // Create a ghost range that the flux lives on, and allocate the array that stores the flux.
@@ -882,13 +1098,15 @@ gk_species_bflux_release(
   gk_stepped_moms_release(&bflux->step_moms);
 
   if (bflux->allocated_solver) {
-    for (int b = 0; b < bflux->num_boundaries; ++b) {
-      gkyl_boundary_flux_release(bflux->flux_slvr[b]);
+    if (bflux->num_eqns > 0) {
+      for (int b = 0; b < bflux->num_boundaries; ++b) {
+        gkyl_boundary_flux_release(bflux->flux_slvr[b]);
+      }
+      for (int i = 0; i < bflux->num_eqns; i++) {
+        gkyl_dg_eqn_release(bflux->eqns[i]);
+      }
+      gkyl_free(bflux->eqns);
     }
-    for (int i = 0; i < bflux->num_eqns; i++) {
-      gkyl_dg_eqn_release(bflux->eqns[i]);
-    }
-    gkyl_free(bflux->eqns);
 
     for (int b = 0; b < bflux->num_boundaries; ++b) {
       gkyl_array_release(bflux->flux[b]);

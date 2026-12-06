@@ -316,6 +316,8 @@ gk_field_2x3x_add_TS_updaters(
       .upsample_factor = app->core_parallel_bcs.ts_upsample_factor,
       .filter_half_width = app->core_parallel_bcs.ts_filter_half_width,
       .filter_cutoff_wavelength = app->core_parallel_bcs.ts_filter_cutoff_wavelength,
+      .mm_mem = gk_app_twistshift_mm_mem(app),
+      .workspace = gk_app_twistshift_ws(app),
     };
     // User shift functions are projected on the (possibly upsampled) twist-shift grid.
     if (app->core_parallel_bcs.lower_shift_func) {
@@ -341,6 +343,8 @@ gk_field_2x3x_add_TS_updaters(
       .upsample_factor = app->core_parallel_bcs.ts_upsample_factor,
       .filter_half_width = app->core_parallel_bcs.ts_filter_half_width,
       .filter_cutoff_wavelength = app->core_parallel_bcs.ts_filter_cutoff_wavelength,
+      .mm_mem = gk_app_twistshift_mm_mem(app),
+      .workspace = gk_app_twistshift_ws(app),
     };
     // User shift functions are projected on the (possibly upsampled) twist-shift grid.
     if (app->core_parallel_bcs.upper_shift_func) {
@@ -428,6 +432,8 @@ gk_field_2x3x_add_IWL_updaters(
       .upsample_factor = app->core_parallel_bcs.ts_upsample_factor,
       .filter_half_width = app->core_parallel_bcs.ts_filter_half_width,
       .filter_cutoff_wavelength = app->core_parallel_bcs.ts_filter_cutoff_wavelength,
+      .mm_mem = gk_app_twistshift_mm_mem(app),
+      .workspace = gk_app_twistshift_ws(app),
     };
     // User shift functions are projected on the (possibly upsampled) twist-shift grid.
     if (app->core_parallel_bcs.lower_shift_func) {

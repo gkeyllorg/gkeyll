@@ -3,7 +3,10 @@
 // Private header for the gyrokinetic RAD drag equation object.
 // Not for direct use in user code.
 
+#include <gkyl_basis.h>
 #include <gkyl_rad_gyrokinetic_kernels.h>
+
+struct gkyl_hyper_dg;
 
 // Types for various kernels
 typedef double (*rad_gyrokinetic_surf_t)(
@@ -49,6 +52,8 @@ struct dg_rad_gyrokinetic_drag {
   struct gkyl_dg_eqn eqn; // Base object.
   int cdim; // Config-space dimensions.
   int pdim; // Phase-space dimensions.
+  int poly_order; // Polynomial order (used by the non-RDC fast path).
+  enum gkyl_basis_type b_type; // Config basis type (kernel table and fast-path key).
   double cellav_norm_conf; // Norm factor to multiply 0th DG coeff to get cell ave.
   rad_gyrokinetic_surf_t surf[2]; // Surface terms for acceleration.
   rad_gyrokinetic_boundary_surf_t boundary_surf[2]; // Surface terms for acceleration.
@@ -58,6 +63,9 @@ struct dg_rad_gyrokinetic_drag {
   struct gkyl_dg_rad_gyrokinetic_auxfields auxfields; // Auxiliary fields.
 };
 
+void gkyl_rad_gyrokinetic_free(const struct gkyl_ref_count *ref);
+
+#ifndef GKYL_DG_RAD_GYROKINETIC_DRAG_NO_KERN_TABLES
 //
 // Serendipity volume kernels
 // Need to be separated like this for GPU build
@@ -195,8 +203,6 @@ GKYL_CU_D static const gkyl_dg_rad_gyrokinetic_boundary_surf_kern_list
     {NULL, rad_gyrokinetic_boundary_surfmu_3x2v_ser_p1, NULL} // 3
 };
 
-void gkyl_rad_gyrokinetic_free(const struct gkyl_ref_count *ref);
-
 GKYL_CU_D static double
 surf(
   const struct gkyl_dg_eqn *eqn, int dir, const double *xcL, const double *xcC, const double *xcR,
@@ -278,6 +284,7 @@ boundary_surf(
   }
   return 0.;
 }
+#endif // GKYL_DG_RAD_GYROKINETIC_DRAG_NO_KERN_TABLES
 
 #ifdef GKYL_HAVE_CUDA
 /**
@@ -301,5 +308,14 @@ struct gkyl_dg_eqn *gkyl_dg_rad_gyrokinetic_drag_cu_dev_new(
  */
 void gkyl_rad_gyrokinetic_drag_set_auxfields_cu(
   const struct gkyl_dg_eqn *eqn, struct gkyl_dg_rad_gyrokinetic_auxfields auxin
+);
+
+// Self-contained non-RDC fast path (gk_neut_rad_bgk_fast_cu.cu). The try
+// callback mirrors gkyl_hyper_dg_advance_cu for this equation and returns true
+// when it handled the update (false requests the stock indirect path).
+bool gkyl_dg_rad_gyrokinetic_drag_has_fast_cu(const struct gkyl_dg_eqn *eqn);
+bool gkyl_dg_rad_gyrokinetic_drag_try_fast_cu(
+  const struct gkyl_hyper_dg *up, const struct gkyl_range *update_range,
+  const struct gkyl_array *fIn, struct gkyl_array *cflrate, struct gkyl_array *rhs
 );
 #endif

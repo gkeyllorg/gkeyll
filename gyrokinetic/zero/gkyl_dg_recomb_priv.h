@@ -40,3 +40,14 @@ struct gkyl_dg_recomb {
 
   struct gkyl_dg_recomb *on_dev; // pointer to itself or device data
 };
+
+#ifdef GKYL_HAVE_CUDA
+// Self-contained non-RDC fast path (gk_neut_rad_bgk_fast_cu.cu). The reaction
+// rate is basis-agnostic: only cdim and the DG order enter. Returns true when
+// the fast path handled the call.
+bool gkyl_dg_recomb_has_fast_cu(int cdim, int poly_order);
+bool gkyl_dg_recomb_coll_fast_cu(
+  const struct gkyl_dg_recomb *up, const struct gkyl_array *prim_vars_elc,
+  struct gkyl_array *coef_recomb, struct gkyl_array *cflrate
+);
+#endif

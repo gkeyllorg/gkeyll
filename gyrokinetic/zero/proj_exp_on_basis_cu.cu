@@ -1,6 +1,7 @@
 /* -*- c++ -*- */
 
 extern "C" {
+#include <gkyl_alloc.h>
 #include <gkyl_proj_exp_on_basis.h>
 #include <gkyl_proj_exp_on_basis_priv.h>
 #include <gkyl_const.h>
@@ -63,7 +64,7 @@ gkyl_proj_exp_on_basis_advance_cu(
 )
 {
   int nblocks = range->nblocks, nthreads = range->nthreads;
-  gkyl_proj_exp_on_basis_advance_cu_ker<<<nblocks, nthreads>>>(
+  gkyl_proj_exp_on_basis_advance_cu_ker<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->num_quad, *range, up->basis_at_ords->on_dev, up->weights->on_dev, alpha, beta, fIn->on_dev,
     fOut->on_dev
   );

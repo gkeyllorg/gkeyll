@@ -57,4 +57,14 @@ void gkyl_dg_iz_coll_cu(
   struct gkyl_array *vtSq_iz1, struct gkyl_array *vtSq_iz2, struct gkyl_array *coef_iz,
   struct gkyl_array *cflrate
 );
+
+// Self-contained non-RDC fast path (gk_neut_rad_bgk_fast_cu.cu). The reaction
+// rate is basis-agnostic: only cdim and the DG order enter. Returns true when
+// the fast path handled the call.
+bool gkyl_dg_iz_has_fast_cu(int cdim, int poly_order);
+bool gkyl_dg_iz_coll_fast_cu(
+  const struct gkyl_dg_iz *up, const struct gkyl_array *maxwellian_moms_elc,
+  struct gkyl_array *vtSq_iz1, struct gkyl_array *vtSq_iz2, struct gkyl_array *coef_iz,
+  struct gkyl_array *cflrate
+);
 #endif

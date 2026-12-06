@@ -20,12 +20,18 @@ gkyl_positivity_shift_gyrokinetic_new(
   up->ffloor_fac = 0.0; // ffloor will be set to max(f)*ffloor_fac.
   up->grid = grid;
   up->num_cbasis = cbasis.num_basis;
+  up->cbasis = cbasis;
+  up->pbasis = pbasis;
   up->mass = mass;
+
+  enum gkyl_positivity_shift_type shift_type = GKYL_POSITIVITY_SHIFT_TYPE_SHIFT_ONLY;
+  up->shift_type = shift_type;
 
   up->gk_geom = gkyl_gk_geometry_acquire(gk_geom);
   up->vel_map = gkyl_velocity_map_acquire(vel_map);
   up->use_gpu = use_gpu;
   up->cellav_fac = 1. / pow(sqrt(2.), pbasis.ndim);
+  up->kernels = NULL;
 
   if (!use_gpu) {
     up->kernels = gkyl_malloc(sizeof(struct gkyl_positivity_shift_gyrokinetic_kernels));
@@ -35,7 +41,14 @@ gkyl_positivity_shift_gyrokinetic_new(
   }
 #ifdef GKYL_HAVE_CUDA
   if (use_gpu) {
-    up->kernels = gkyl_cu_malloc(sizeof(struct gkyl_positivity_shift_gyrokinetic_kernels));
+    // gkyl_positivity_shift_gyrokinetic_advance_shift_cu_ker holds a phase-space cell in the
+    // thread-local array fshift_c[48] and conf-space cell moments in arrays of 20.
+    assert(pbasis.num_basis <= 48);
+    assert(cbasis.num_basis <= 20);
+
+    if (!pos_shift_gk_is_direct_p1(cbasis, pbasis, shift_type)) {
+      up->kernels = gkyl_cu_malloc(sizeof(struct gkyl_positivity_shift_gyrokinetic_kernels));
+    }
 
     up->ffloor = gkyl_cu_malloc(sizeof(double[1]));
     double ffloor_zero[] = {0.}; // Gets updated after 1st call to _advance.
@@ -49,9 +62,9 @@ gkyl_positivity_shift_gyrokinetic_new(
 #endif
 
   // Choose kernels that shift f and compute int moms of Deltaf.
-
-  enum gkyl_positivity_shift_type shift_type = GKYL_POSITIVITY_SHIFT_TYPE_SHIFT_ONLY;
-  pos_shift_gk_choose_shift_kernel(up->kernels, cbasis, pbasis, shift_type, use_gpu);
+  if (!use_gpu || up->kernels != NULL) {
+    pos_shift_gk_choose_shift_kernel(up->kernels, cbasis, pbasis, shift_type, use_gpu);
+  }
 
   return up;
 }
@@ -124,23 +137,28 @@ gkyl_positivity_shift_gyrokinetic_advance(
         m0in_c[k] += m0phase_in_c[k];
       }
 
-      // Shift f if needed.
-      bool shifted_node = false;
-
-      // Divide by jacobtot and jacobvel so that we are shifting just f.
-      up->kernels->conf_phase_mul_op(jacobtot_inv_c, distf_c, distf_c);
+      // Divide a copy by jacobtot and jacobvel so that we test and shift just f. The copy
+      // matters: the weak products with geo_int.jacobtot_inv and geo_int.jacobtot undo each other
+      // only to roundoff, and only because jacobtot_inv is the weak inverse of jacobtot (until the
+      // 1x and 2x deflation in gk_geometry.c made it so, the round trip scaled the cell average by
+      // 1 + O(1e-6) in the WHAM mirror). Writing the copy back in cells that need no shift would
+      // apply that round trip to the whole distribution every step, a particle and energy source
+      // the M0 accounting below never sees. Cells that need no shift are left untouched.
+      double fshift_c[distf->ncomp];
+      up->kernels->conf_phase_mul_op(jacobtot_inv_c, distf_c, fshift_c);
       for (int k = 0; k < distf->ncomp; k++) {
-        distf_c[k] /= jacobvel_c[0];
+        fshift_c[k] /= jacobvel_c[0];
       }
       // Shift f to enforce positivity if needed.
-      shifted_node = up->kernels->shift(up->ffloor[0], distf_c);
-      // Multiply by jacobtot and jacobvel to compute M0.
-      up->kernels->conf_phase_mul_op(jacobtot_c, distf_c, distf_c);
-      for (int k = 0; k < distf->ncomp; k++) {
-        distf_c[k] *= jacobvel_c[0];
-      }
+      bool shifted_node = up->kernels->shift(up->ffloor[0], fshift_c);
 
       if (shifted_node) {
+        // Multiply by jacobtot and jacobvel to compute M0.
+        up->kernels->conf_phase_mul_op(jacobtot_c, fshift_c, distf_c);
+        for (int k = 0; k < distf->ncomp; k++) {
+          distf_c[k] *= jacobvel_c[0];
+        }
+
         // Compute the new number density in this phase-space cell.
         double m0phase_out_c[num_cbasis];
         for (int k = 0; k < num_cbasis; k++) {
@@ -300,7 +318,9 @@ gkyl_positivity_shift_gyrokinetic_release(gkyl_positivity_shift_gyrokinetic *up)
 #ifdef GKYL_HAVE_CUDA
   if (up->use_gpu) {
     gkyl_cu_free(up->ffloor);
-    gkyl_cu_free(up->kernels);
+    if (up->kernels) {
+      gkyl_cu_free(up->kernels);
+    }
     gkyl_array_release(up->shiftedf);
 #ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
     gkyl_cu_free(up->max_buffer_dev);

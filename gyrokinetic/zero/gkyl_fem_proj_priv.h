@@ -667,13 +667,17 @@ GKYL_CU_D static const fem_proj_bias_src_t fem_proj_bias_src_list[2][3][4] = {
  * @param bcs Lower/upper boundary conditions for each direction.
  * @return Selected kernels; num_nodes, mass and bias_lhs are host-only.
  */
-GKYL_CU_D static inline struct fem_proj_kernels
+GKYL_CU_D static inline void
 fem_proj_choose_kernels(
   int dim, int porder, bool weighted_left, bool weighted_right, int periodic_mask,
-  const struct gkyl_fem_proj_bc *bcs
+  const struct gkyl_fem_proj_bc *bcs, struct fem_proj_kernels *kers
 )
 {
-  struct fem_proj_kernels kers = {0};
+  // Zero output struct byte-wise in place to avoid allocating a large stack copy on GPU.
+  unsigned char *raw = (unsigned char *)kers;
+  for (size_t i = 0; i < sizeof(*kers); i++) {
+    raw[i] = 0;
+  }
 
   // Consistency checks.
   assert(dim >= 1 && dim <= 2);
@@ -683,15 +687,15 @@ fem_proj_choose_kernels(
   // Local to global index translation kernel.
   for (int upper = 0; upper < (1 << dim); upper++) {
     if (dim == 1) {
-      kers.local_to_global[upper] = fem_proj_l2g_1x[periodic_mask][porder][upper];
+      kers->local_to_global[upper] = fem_proj_l2g_1x[periodic_mask][porder][upper];
     } else if (dim == 2) {
-      kers.local_to_global[upper] = fem_proj_l2g_2x[periodic_mask][porder][upper];
+      kers->local_to_global[upper] = fem_proj_l2g_2x[periodic_mask][porder][upper];
     }
   }
 
 #ifndef __CUDA_ARCH__
   // Number of nodes is only needed on the CPU.
-  kers.num_nodes = fem_proj_num_nodes_list[dim - 1][porder];
+  kers->num_nodes = fem_proj_num_nodes_list[dim - 1][porder];
 #endif
 
   // Each direction has interior, lower, upper and both-boundaries locations.
@@ -714,21 +718,20 @@ fem_proj_choose_kernels(
 
 #ifndef __CUDA_ARCH__
     // Mass kernel only needed on CPU.
-    kers.mass[location] = dim == 1 ? fem_proj_mass_1x[porder][weighted_left][mass_code] :
-                                     fem_proj_mass_2x[porder][weighted_left][mass_code];
+    kers->mass[location] = dim == 1 ? fem_proj_mass_1x[porder][weighted_left][mass_code] :
+                                      fem_proj_mass_2x[porder][weighted_left][mass_code];
 #endif
 
-    kers.src[location] = dim == 1 ? fem_proj_src_1x[porder][weighted_right][src_code] :
-                                    fem_proj_src_2x[porder][weighted_right][src_code];
+    kers->src[location] = dim == 1 ? fem_proj_src_1x[porder][weighted_right][src_code] :
+                                     fem_proj_src_2x[porder][weighted_right][src_code];
   }
   for (int face = 0; face < 2 * dim; face++) {
 #ifndef __CUDA_ARCH__
-    kers.bias_lhs[face] = fem_proj_bias_lhs_list[dim - 1][porder][face];
+    kers->bias_lhs[face] = fem_proj_bias_lhs_list[dim - 1][porder][face];
 #endif
-    kers.bias_src[face] = fem_proj_bias_src_list[dim - 1][porder][face];
+    kers->bias_src[face] = fem_proj_bias_src_list[dim - 1][porder][face];
   }
-  kers.sol = fem_proj_sol_list[dim - 1][porder];
-  return kers;
+  kers->sol = fem_proj_sol_list[dim - 1][porder];
 }
 
 // Compute compact global node indices using a cell's parent-range coordinates.
@@ -794,14 +797,37 @@ struct gkyl_fem_proj {
   struct gkyl_superlu_prob *prob; // CPU sparse linear solver.
 #ifdef GKYL_HAVE_CUDA
   struct fem_proj_kernels *kernels_cu; // Device kernel function pointers.
+  int src_code_cu[1 << (2 * 2)]; // Precomputed src code per cell location for 1x/2x direct p1.
   int num_bias_blocks; // Fixed launch size for the largest incident face range.
   struct fem_proj_bias_face *bias_faces_cu; // Device copy of bias metadata.
   double *bc_values_cu; // Device copy of constant boundary values.
   struct gkyl_culinsolver_prob *prob_cu; // GPU sparse linear solver.
+  void (*load_cu)(
+    struct gkyl_fem_proj *up, const struct gkyl_array *rhs,
+    const struct gkyl_array *boundary_values, double *load
+  );
+  void (*bias_cu)(struct gkyl_fem_proj *up, double *rhs);
+  void (*solution_cu)(struct gkyl_fem_proj *up, const double *sol, struct gkyl_array *out);
 #endif
 };
 
 #ifdef GKYL_HAVE_CUDA
+// Self-contained -rdc=false 1x/2x_ser_p1 fast paths (fem_proj_fast_cu.cu).
+void fem_proj_load_fast_cu(
+  const struct gkyl_range *range, int dim, int periodic_mask, const int *src_code,
+  const struct gkyl_array *weight, const struct gkyl_array *input, const double *bc_values,
+  const struct gkyl_array *boundary_values, double *rhs
+);
+void fem_proj_bias_fast_cu(
+  const struct gkyl_range *range, int dim, int periodic_mask, const int *src_code,
+  const struct fem_proj_bias_face *bias_faces, int num_bias_face, double *rhs, int num_bias_blocks,
+  int nthreads
+);
+void fem_proj_solution_fast_cu(
+  const struct gkyl_range *range, int dim, int periodic_mask, const int *src_code,
+  const double *solution, struct gkyl_array *out
+);
+
 // Allocate device kernel pointers during construction.
 void fem_proj_init_cu(struct gkyl_fem_proj *up);
 

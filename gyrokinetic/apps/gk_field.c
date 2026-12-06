@@ -7,6 +7,9 @@
 #include <gkyl_gk_field_priv.h>
 #include <gkyl_array_rio_priv.h>
 #include <gkyl_comm_io.h>
+#ifdef GKYL_HAVE_CUDA
+#include <gkyl_fem_parproj_1x_priv.h>
+#endif
 
 #include <assert.h>
 #include <float.h>
@@ -309,7 +312,7 @@ gk_field_adiabatic_energy_none(
 struct gk_field *
 gk_field_new(struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app)
 {
-  struct gk_field *gkf = gkyl_malloc(sizeof(struct gk_field));
+  struct gk_field *gkf = gkyl_calloc(1, sizeof(struct gk_field));
 
   gkf->info = gk->field;
 
@@ -339,6 +342,9 @@ gk_field_new(struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app)
   for (int i = 0; i < app->num_species; ++i) {
     if (app->species[i].info.scaling.type == GKYL_GK_SPECIES_SCALING_ADIABATIC) {
       gkf->gk_adiab.species_idx[gkf->gk_adiab.num_species++] = i;
+    } else if (gk_field_is_boltzmann(gkf->gkfield_id) && app->species[i].info.charge <= 0.0) {
+      // Boltzmann field equation only uses positively charged (ion) species density.
+      continue;
     } else {
       gkf->rhoc_species_idx[gkf->num_rhoc_species++] = i;
     }
@@ -480,6 +486,16 @@ gk_field_fem_projection_par(
 {
   // Project a DG field onto the parallel FEM basis to make it
   // continuous along z (or to solve a Poisson equation in 1x).
+#ifdef GKYL_HAVE_CUDA
+  if (app->use_gpu) {
+    int comm_sz;
+    gkyl_comm_get_size(app->comm, &comm_sz);
+    if (comm_sz == 1 &&
+        gkyl_fem_parproj_advance_1x_p1_cu(field->fem_parproj, arr_dg, arr_dg, arr_fem)) {
+      return;
+    }
+  }
+#endif
 
   // Gather the DG array into a global (in z) array.
   gkyl_comm_array_allgather(app->comm, &app->local, &app->global, arr_dg, field->rho_c_global_dg);

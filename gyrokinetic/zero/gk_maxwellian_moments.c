@@ -112,16 +112,13 @@ gkyl_gk_maxwellian_density_moment_advance(
   }
 }
 
-void
-gkyl_gk_maxwellian_moments_advance(
+// The Maxwellian moments (n, u_par, T/m) of fin, given its J*M0 and J*M1 in up->M0 and up->M1.
+static void
+gk_max_moms_from_m0_m1(
   struct gkyl_gk_maxwellian_moments *up, const struct gkyl_range *phase_range,
   const struct gkyl_range *conf_range, const struct gkyl_array *fin, struct gkyl_array *moms_out
 )
 {
-  // compute J*M0 and J*M1 where J is the configurations-space Jacobian
-  gkyl_mom_gyrokinetic_advance(up->M0_calc, phase_range, conf_range, NULL, fin, up->M0);
-  gkyl_mom_gyrokinetic_advance(up->M1_calc, phase_range, conf_range, NULL, fin, up->M1);
-
   // Isolate u_par by dividing J*M1 by J*M0
   gkyl_dg_div_op_range(up->mem, &up->conf_basis, 0, up->u_par, 0, up->M1, 0, up->M0, conf_range);
 
@@ -151,6 +148,33 @@ gkyl_gk_maxwellian_moments_advance(
   int num_conf_basis = up->num_conf_basis;
   gkyl_array_set_offset_range(moms_out, 1.0, up->u_par, 1 * num_conf_basis, conf_range);
   gkyl_array_set_offset_range(moms_out, 1.0, up->temperature, 2 * num_conf_basis, conf_range);
+}
+
+void
+gkyl_gk_maxwellian_moments_advance(
+  struct gkyl_gk_maxwellian_moments *up, const struct gkyl_range *phase_range,
+  const struct gkyl_range *conf_range, const struct gkyl_array *fin, struct gkyl_array *moms_out
+)
+{
+  // compute J*M0 and J*M1 where J is the configurations-space Jacobian
+  gkyl_mom_gyrokinetic_advance(up->M0_calc, phase_range, conf_range, NULL, fin, up->M0);
+  gkyl_mom_gyrokinetic_advance(up->M1_calc, phase_range, conf_range, NULL, fin, up->M1);
+
+  gk_max_moms_from_m0_m1(up, phase_range, conf_range, fin, moms_out);
+}
+
+void
+gkyl_gk_maxwellian_moments_advance_with_jm0m1(
+  struct gkyl_gk_maxwellian_moments *up, const struct gkyl_range *phase_range,
+  const struct gkyl_range *conf_range, const struct gkyl_array *fin, const struct gkyl_array *jm0m1,
+  struct gkyl_array *moms_out
+)
+{
+  // Take J*M0 and J*M1 from the caller's moment instead of integrating fin again.
+  gkyl_array_set_offset_range(up->M0, 1.0, jm0m1, 0, conf_range);
+  gkyl_array_set_offset_range(up->M1, 1.0, jm0m1, up->num_conf_basis, conf_range);
+
+  gk_max_moms_from_m0_m1(up, phase_range, conf_range, fin, moms_out);
 }
 
 void

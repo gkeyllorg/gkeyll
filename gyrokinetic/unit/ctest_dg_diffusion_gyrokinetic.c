@@ -5,11 +5,17 @@
 // functions, and that reference counting via acquire/release works.
 #include <acutest.h>
 
+#include <gkyl_array.h>
+#include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
-#include <gkyl_dg_eqn.h>
 #include <gkyl_dg_diffusion_gyrokinetic.h>
 #include <gkyl_dg_diffusion_gyrokinetic_priv.h>
+#include <gkyl_dg_eqn.h>
+#include <gkyl_dg_updater_diffusion_gyrokinetic.h>
 #include <gkyl_range.h>
+#include <gkyl_rect_decomp.h>
+#include <gkyl_rect_grid.h>
+#include <math.h>
 
 static void
 check_diffusion(int cdim, int vdim, int poly_order, bool const_coeff, const bool *diff_in_dir)
@@ -127,6 +133,110 @@ test_diff_ctor_acquire()
   gkyl_dg_eqn_release(eqn2);
 }
 
+#ifdef GKYL_HAVE_CUDA
+static void
+check_diffusion_parity_dev(int cdim, int vdim, int poly_order, bool const_coeff)
+{
+  int pdim = cdim + vdim, cells[5] = {4, 3, 2, 2, 2}, pghost[5] = {0};
+  double lo[5] = {0.0, 0.0, 0.0, -2.0, 0.0}, up[5] = {1.0, 1.0, 1.0, 2.0, 2.0};
+  for (int d = 0; d < cdim; ++d) {
+    pghost[d] = 1;
+  }
+  struct gkyl_rect_grid cgrid, pgrid;
+  struct gkyl_range crng, crng_ext, prng, prng_ext;
+  gkyl_rect_grid_init(&cgrid, cdim, lo, up, cells);
+  gkyl_rect_grid_init(&pgrid, pdim, lo, up, cells);
+  gkyl_create_grid_ranges(&cgrid, pghost, &crng_ext, &crng);
+  gkyl_create_grid_ranges(&pgrid, pghost, &prng_ext, &prng);
+
+  struct gkyl_basis cbasis, pbasis;
+  gkyl_cart_modal_serendip(&cbasis, cdim, poly_order);
+  if (poly_order == 1) {
+    gkyl_cart_modal_gkhybrid(&pbasis, cdim, vdim);
+  } else {
+    gkyl_cart_modal_serendip(&pbasis, pdim, poly_order);
+  }
+  int nc = cbasis.num_basis, np = pbasis.num_basis, d_nc = const_coeff ? cdim : cdim * nc;
+  long d_sz = const_coeff ? 1 : crng_ext.volume;
+  int ncs[5] = {d_nc, nc, np, np, 1};
+  long szs[5] = {d_sz, crng_ext.volume, prng_ext.volume, prng_ext.volume, prng_ext.volume};
+  struct gkyl_array *ho[5], *dev[5];
+  for (int i = 0; i < 5; ++i) {
+    ho[i] = gkyl_array_new(GKYL_DOUBLE, ncs[i], szs[i]);
+    dev[i] = gkyl_array_cu_dev_new(GKYL_DOUBLE, ncs[i], szs[i]);
+  }
+  for (long i = 0; i < d_sz; ++i) {
+    double *dp = gkyl_array_fetch(ho[0], i);
+    for (int k = 0; k < d_nc; ++k) {
+      dp[k] = const_coeff ? (0.3 + 0.1 * k) : ((k % nc == 0 ? 0.5 : 0.03) + 0.01 * sin(i + k));
+    }
+  }
+  for (long i = 0; i < crng_ext.volume; ++i) {
+    double *jp = gkyl_array_fetch(ho[1], i);
+    for (int k = 0; k < nc; ++k) {
+      jp[k] = (k == 0 ? 1.4 : 0.02) + 0.01 * cos(0.3 * (i + 1) + k);
+    }
+  }
+  for (long i = 0; i < prng_ext.volume; ++i) {
+    double *fp = gkyl_array_fetch(ho[2], i);
+    for (int k = 0; k < np; ++k) {
+      fp[k] = 0.25 + 0.1 * sin(0.19 * (i + 1) + 0.13 * k);
+    }
+  }
+  for (int i = 0; i < 3; ++i) {
+    gkyl_array_copy(dev[i], ho[i]);
+  }
+  for (int i = 3; i < 5; ++i) {
+    gkyl_array_clear(ho[i], 0.0);
+    gkyl_array_clear(dev[i], 0.0);
+  }
+
+  bool diff_dirs[3] = {true, true, true}, zf[2 * GKYL_MAX_DIM] = {true};
+  struct gkyl_dg_updater_diffusion_gyrokinetic *up_ho = gkyl_dg_updater_diffusion_gyrokinetic_new(
+    &pgrid, &pbasis, &cbasis, const_coeff, diff_dirs, 2, &crng, zf, ho[0], ho[1], false
+  );
+  struct gkyl_dg_updater_diffusion_gyrokinetic *up_dev = gkyl_dg_updater_diffusion_gyrokinetic_new(
+    &pgrid, &pbasis, &cbasis, const_coeff, diff_dirs, 2, &crng, zf, dev[0], dev[1], true
+  );
+  gkyl_dg_updater_diffusion_gyrokinetic_advance(up_ho, &prng, ho[2], ho[4], ho[3]);
+  gkyl_dg_updater_diffusion_gyrokinetic_advance(up_dev, &prng, dev[2], dev[4], dev[3]);
+
+  struct gkyl_array *rhs_cmp = gkyl_array_new(GKYL_DOUBLE, np, prng_ext.volume);
+  struct gkyl_array *cfl_cmp = gkyl_array_new(GKYL_DOUBLE, 1, prng_ext.volume);
+  gkyl_array_copy(rhs_cmp, dev[3]);
+  gkyl_array_copy(cfl_cmp, dev[4]);
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, &prng);
+  while (gkyl_range_iter_next(&it)) {
+    long loc = gkyl_range_idx(&prng, it.idx);
+    const double *rh = gkyl_array_cfetch(ho[3], loc), *rd = gkyl_array_cfetch(rhs_cmp, loc);
+    for (int k = 0; k < np; ++k) {
+      TEST_CHECK(fabs(rh[k] - rd[k]) <= 1e-11 * fmax(1.0, fabs(rh[k])));
+    }
+    const double *ch = gkyl_array_cfetch(ho[4], loc), *cd = gkyl_array_cfetch(cfl_cmp, loc);
+    TEST_CHECK(fabs(ch[0] - cd[0]) <= 1e-11 * fmax(1.0, fabs(ch[0])));
+  }
+  gkyl_dg_updater_diffusion_gyrokinetic_release(up_ho);
+  gkyl_dg_updater_diffusion_gyrokinetic_release(up_dev);
+  gkyl_array_release(rhs_cmp);
+  gkyl_array_release(cfl_cmp);
+  for (int i = 0; i < 5; ++i) {
+    gkyl_array_release(ho[i]);
+    gkyl_array_release(dev[i]);
+  }
+}
+
+void
+test_dg_diffusion_gyrokinetic_parity_dev(void)
+{
+  check_diffusion_parity_dev(1, 2, 1, false);
+  check_diffusion_parity_dev(1, 2, 2, false);
+  check_diffusion_parity_dev(2, 2, 1, false);
+  check_diffusion_parity_dev(2, 2, 2, true);
+  check_diffusion_parity_dev(3, 2, 1, true);
+}
+#endif
+
 TEST_LIST = {
   {"diff_ctor_1x1v_p1_const", test_diff_ctor_1x1v_p1_const},
   {"diff_ctor_1x2v_p1_var", test_diff_ctor_1x2v_p1_var},
@@ -135,5 +245,8 @@ TEST_LIST = {
   {"diff_ctor_3x2v_p1", test_diff_ctor_3x2v_p1},
   {"diff_ctor_1x1v_p2_const", test_diff_ctor_1x1v_p2_const},
   {"diff_ctor_acquire", test_diff_ctor_acquire},
+#ifdef GKYL_HAVE_CUDA
+  {"dg_diffusion_gyrokinetic_parity_dev", test_dg_diffusion_gyrokinetic_parity_dev},
+#endif
   {NULL, NULL}
 };

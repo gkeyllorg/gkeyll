@@ -7,9 +7,27 @@
 #include <gkyl_dg_lbo_gyrokinetic_drag.h>
 #include <gkyl_dg_lbo_gyrokinetic_diff.h>
 #include <gkyl_dg_updater_lbo_gyrokinetic.h>
-#include <gkyl_dg_updater_collisions_priv.h>
+#include <gkyl_dg_updater_lbo_gyrokinetic_1x2v_priv.h>
+#include <gkyl_dg_updater_lbo_gyrokinetic_2x2v_priv.h>
+#include <gkyl_dg_updater_lbo_gyrokinetic_priv.h>
 #include <gkyl_hyper_dg.h>
 #include <gkyl_util.h>
+
+static void
+dg_updater_lbo_gyrokinetic_advance_hyper_dg(
+  struct dg_updater_lbo_gyrokinetic *up, const struct gkyl_range *update_rng,
+  const struct gkyl_array *fin, struct gkyl_array *cflrate, struct gkyl_array *rhs
+)
+{
+  struct gkyl_dg_updater_collisions *lbo = &up->coll;
+  struct timespec wst = gkyl_wall_clock();
+  gkyl_hyper_dg_advance(lbo->drag, update_rng, fin, cflrate, rhs);
+  lbo->drag_tm += gkyl_time_diff_now_sec(wst);
+
+  wst = gkyl_wall_clock();
+  gkyl_hyper_dg_advance(lbo->diff, update_rng, fin, cflrate, rhs);
+  lbo->diff_tm += gkyl_time_diff_now_sec(wst);
+}
 
 struct gkyl_dg_updater_collisions *
 gkyl_dg_updater_lbo_gyrokinetic_new(
@@ -20,7 +38,8 @@ gkyl_dg_updater_lbo_gyrokinetic_new(
   const struct gk_geometry *gk_geom, const struct gkyl_velocity_map *vel_map, bool use_gpu
 )
 {
-  struct gkyl_dg_updater_collisions *up = gkyl_malloc(sizeof(gkyl_dg_updater_collisions));
+  struct dg_updater_lbo_gyrokinetic *lbo_gk = gkyl_malloc(sizeof(*lbo_gk));
+  struct gkyl_dg_updater_collisions *up = &lbo_gk->coll;
 
   up->use_gpu = use_gpu;
 
@@ -57,6 +76,39 @@ gkyl_dg_updater_lbo_gyrokinetic_new(
   up->diff_tm = 0.0;
   up->drag_tm = 0.0;
 
+  lbo_gk->grid = *phase_grid;
+  lbo_gk->advance = dg_updater_lbo_gyrokinetic_advance_hyper_dg;
+#ifdef GKYL_HAVE_CUDA
+  if (use_gpu) {
+    dg_updater_lbo_gyrokinetic_advance_t advance_3x2v =
+      gkyl_dg_updater_lbo_gyrokinetic_3x2v_select_cu(
+        conf_basis, phase_basis, conf_range, drag_inp, diff_inp, mass, gk_geom, vel_map,
+        &lbo_gk->inp_3x2v
+      );
+    if (advance_3x2v) {
+      lbo_gk->advance = advance_3x2v;
+    } else {
+      dg_updater_lbo_gyrokinetic_advance_t advance_2x2v =
+        gkyl_dg_updater_lbo_gyrokinetic_2x2v_select_cu(
+          conf_basis, phase_basis, conf_range, drag_inp, diff_inp, mass, gk_geom, vel_map,
+          &lbo_gk->inp_3x2v
+        );
+      if (advance_2x2v) {
+        lbo_gk->advance = advance_2x2v;
+      } else {
+        dg_updater_lbo_gyrokinetic_advance_t advance_1x2v =
+          gkyl_dg_updater_lbo_gyrokinetic_1x2v_select_cu(
+            conf_basis, phase_basis, conf_range, drag_inp, diff_inp, mass, gk_geom, vel_map,
+            &lbo_gk->inp_3x2v
+          );
+        if (advance_1x2v) {
+          lbo_gk->advance = advance_1x2v;
+        }
+      }
+    }
+  }
+#endif
+
   return up;
 }
 
@@ -67,13 +119,9 @@ gkyl_dg_updater_lbo_gyrokinetic_advance(
   struct gkyl_array *GKYL_RESTRICT rhs
 )
 {
-  struct timespec wst = gkyl_wall_clock();
-  gkyl_hyper_dg_advance(lbo->drag, update_rng, fIn, cflrate, rhs);
-  lbo->drag_tm += gkyl_time_diff_now_sec(wst);
-
-  wst = gkyl_wall_clock();
-  gkyl_hyper_dg_advance(lbo->diff, update_rng, fIn, cflrate, rhs);
-  lbo->diff_tm += gkyl_time_diff_now_sec(wst);
+  struct dg_updater_lbo_gyrokinetic *lbo_gk =
+    container_of(lbo, struct dg_updater_lbo_gyrokinetic, coll);
+  lbo_gk->advance(lbo_gk, update_rng, fIn, cflrate, rhs);
 }
 
 struct gkyl_dg_updater_lbo_gyrokinetic_tm
@@ -92,5 +140,5 @@ gkyl_dg_updater_lbo_gyrokinetic_release(gkyl_dg_updater_collisions *coll)
   gkyl_dg_eqn_release(coll->coll_diff);
   gkyl_hyper_dg_release(coll->drag);
   gkyl_hyper_dg_release(coll->diff);
-  gkyl_free(coll);
+  gkyl_free(container_of(coll, struct dg_updater_lbo_gyrokinetic, coll));
 }

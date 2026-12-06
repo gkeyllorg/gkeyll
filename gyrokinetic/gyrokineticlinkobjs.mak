@@ -8,3 +8,8 @@ GYROKINETIC_INCS = -I../gyrokinetic/$(KERNELS_DIR)/boltz_potential -I../gyrokine
 GYROKINETIC_LINK_OBJS = ../$(BUILD_DIR)/gyrokinetic/zero/*.o ../$(BUILD_DIR)/gyrokinetic/apps/*.o ../$(BUILD_DIR)/gyrokinetic/data/adas/*.o ../$(BUILD_DIR)/gyrokinetic/$(KERNELS_DIR)/*/*.o
 # ... with GPUs
 GYROKINETIC_LINK_CU_OBJS = 
+
+# Separate device-link unit (core/cudlink.mak): the perpendicular FEM Poisson solver. Its
+# kernels call only the kernel tables its own set_cu_*_ptrs kernels fill
+# (gkyl_fem_poisson_perp_priv.h).
+GYROKINETIC_FEM_POISSON_PERP_DLINK_OBJS = ../$(BUILD_DIR)/gyrokinetic/zero/fem_poisson_perp_cu.cu.o ../$(BUILD_DIR)/gyrokinetic/$(KERNELS_DIR)/fem_poisson_perp/*.o

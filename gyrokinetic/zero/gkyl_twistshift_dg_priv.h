@@ -143,9 +143,14 @@ struct gkyl_twistshift_dg {
   // Evaluations of a function at 1D nodes.
   struct gkyl_array *func_nod1d;
 
-  struct gkyl_nmat *scimat; // Subcell integral matrices.
+  struct gkyl_nmat *scimat; // Subcell integral matrices (possibly shared, see ws).
   struct gkyl_nmat *fmat; // Distribution function matrices.
   struct gkyl_nmat *mm_contr; // Contribution resulting from a mat-mat mult.
+  size_t fmat_num, fmat_nr, fmat_nc; // Shape of fmat and mm_contr.
+  struct gkyl_twistshift_dg_ws *ws; // Shared workspace (NULL: fmat, mm_contr owned).
+  long ws_gen; // Workspace generation fmat and mm_contr are views of.
+  int cdim; // Configuration space dimensions.
+  gkyl_mat_mm_mem *mm_mem; // Memory (cuBLAS handle on the GPU) of the mat-mat mults, owned here.
 
   long *num_numcol_fidx_do; // 1D indexer, from a index identitying the num-numcol
     // plane (in the num-numcol-num_basis space), to a

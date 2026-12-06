@@ -79,6 +79,7 @@ struct gkyl_gk_neut_fluid_prim_vars {
 
   int cdim; // Configuration space dimensionality.
   int poly_order; // Polynomial order.
+  enum gkyl_basis_type b_type; // Basis type (used by the non-RDC fast path).
   int num_basis; // Number of basis functions.
   struct gkyl_range mem_range; // Configuration space range for linear solve.
 
@@ -467,6 +468,43 @@ void gkyl_gk_neut_fluid_prim_vars_flow_energy_advance_cu(
  * @param out_coff Offset in out where to place thermal energy.
  */
 void gkyl_gk_neut_fluid_prim_vars_mass_momentum_flow_thermal_energy_advance_cu(
+  struct gkyl_gk_neut_fluid_prim_vars *up, const struct gkyl_array *moms, struct gkyl_array *out,
+  int out_coff
+);
+
+// Self-contained non-RDC fast path (gk_neut_rad_bgk_fast_cu.cu). Each advance
+// returns true when the fast path handled the call and false when the caller
+// must fall back to the stock indirect-kernel path.
+bool gkyl_gk_neut_fluid_prim_vars_has_fast_cu(enum gkyl_basis_type b_type, int cdim, int poly_order);
+bool gkyl_gk_neut_fluid_prim_vars_udrift_advance_fast_cu(
+  struct gkyl_gk_neut_fluid_prim_vars *up, const struct gkyl_array *moms, struct gkyl_array *out,
+  int out_coff
+);
+bool gkyl_gk_neut_fluid_prim_vars_pressure_advance_fast_cu(
+  struct gkyl_gk_neut_fluid_prim_vars *up, const struct gkyl_array *moms, struct gkyl_array *out,
+  int out_coff
+);
+bool gkyl_gk_neut_fluid_prim_vars_temp_advance_fast_cu(
+  struct gkyl_gk_neut_fluid_prim_vars *up, const struct gkyl_array *moms, struct gkyl_array *out,
+  int out_coff
+);
+bool gkyl_gk_neut_fluid_prim_vars_udrift_pressure_advance_fast_cu(
+  struct gkyl_gk_neut_fluid_prim_vars *up, const struct gkyl_array *moms, struct gkyl_array *out,
+  int out_coff
+);
+bool gkyl_gk_neut_fluid_prim_vars_udrift_temp_advance_fast_cu(
+  struct gkyl_gk_neut_fluid_prim_vars *up, const struct gkyl_array *moms, struct gkyl_array *out,
+  int out_coff
+);
+bool gkyl_gk_neut_fluid_prim_vars_lte_advance_fast_cu(
+  struct gkyl_gk_neut_fluid_prim_vars *up, const struct gkyl_array *moms, struct gkyl_array *out,
+  int out_coff
+);
+bool gkyl_gk_neut_fluid_prim_vars_flow_energy_advance_fast_cu(
+  struct gkyl_gk_neut_fluid_prim_vars *up, const struct gkyl_array *moms, struct gkyl_array *out,
+  int out_coff
+);
+bool gkyl_gk_neut_fluid_prim_vars_mass_momentum_flow_thermal_energy_advance_fast_cu(
   struct gkyl_gk_neut_fluid_prim_vars *up, const struct gkyl_array *moms, struct gkyl_array *out,
   int out_coff
 );

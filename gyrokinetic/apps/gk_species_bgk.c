@@ -164,11 +164,11 @@ gkbgk_rhs_enabled(
 
   // Compute the self-collisions Maxwellian.
   struct gk_lte *lte = &gks->lte;
-  gk_species_lte_from_moms(app, gks, lte, lte->moms.marr);
+  struct gkyl_array *f_max = gk_species_lte_from_moms(app, gks, lte, lte->moms.marr);
 
   // Multiply the Maxwellian by self-species collision frequency.
   gkyl_dg_mul_conf_phase_op_range(
-    &app->basis, &gks->basis, bgk->nu_fmax, bgk->self_nu, lte->f_lte, &app->local, &gks->local
+    &app->basis, &gks->basis, bgk->nu_fmax, bgk->self_nu, f_max, &app->local, &gks->local
   );
 
   // Cross-collisions nu*fmax.
@@ -177,13 +177,13 @@ gkbgk_rhs_enabled(
     bgk->cross_moms_func(app, gks, bgk, i);
 
     // Compute the cross-collisions Maxwellian.
-    gk_species_lte_from_moms(app, gks, lte, bgk->cross_prim_moms);
+    f_max = gk_species_lte_from_moms(app, gks, lte, bgk->cross_prim_moms);
 
     // Compute and accumulate nu*fmax.
     gkyl_dg_mul_conf_phase_op_range(
-      &app->basis, &gks->basis, lte->f_lte, bgk->cross_nu[i], lte->f_lte, &app->local, &gks->local
+      &app->basis, &gks->basis, f_max, bgk->cross_nu[i], f_max, &app->local, &gks->local
     );
-    gkyl_array_accumulate(bgk->nu_fmax, 1.0, lte->f_lte);
+    gkyl_array_accumulate(bgk->nu_fmax, 1.0, f_max);
   }
 
   // Multiply the Maxwellian by the configuration-space Jacobian.

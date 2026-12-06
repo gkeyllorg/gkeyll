@@ -28,8 +28,9 @@ gkyl_gk_maxwellian_proj_on_basis_geom_quad_vars_cu_ker(
 
   int cidx[GKYL_MAX_CDIM];
 
-  for (unsigned long tid = threadIdx.x + blockIdx.x * blockDim.x; tid < conf_range.volume;
-       tid += blockDim.x * gridDim.x) {
+  for (unsigned long tid =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       tid < conf_range.volume; tid += (unsigned long)blockDim.x * (unsigned long)gridDim.x) {
     gkyl_sub_range_inv_idx(&conf_range, tid, cidx);
     long lincC = gkyl_range_idx(&conf_range, cidx);
     const double *bmag_d = (const double *)gkyl_array_cfetch(bmag, lincC);
@@ -56,8 +57,15 @@ gkyl_gk_maxwellian_proj_on_basis_geom_quad_vars_cu(
   const struct gkyl_array *bmag, const struct gkyl_array *jacobtot
 )
 {
-  int nblocks = conf_range->nblocks, nthreads = conf_range->nthreads;
-  gkyl_gk_maxwellian_proj_on_basis_geom_quad_vars_cu_ker<<<nblocks, nthreads>>>(
+  if (!conf_range || conf_range->volume <= 0) {
+    return;
+  }
+  int nthreads = (conf_range->nthreads > 0 && conf_range->nthreads <= 1024) ?
+                   conf_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(conf_range->volume, nthreads, 65535);
+  gkyl_gk_maxwellian_proj_on_basis_geom_quad_vars_cu_ker<<<
+    nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     *conf_range, up->conf_basis_at_ords->on_dev, bmag->on_dev, jacobtot->on_dev,
     up->bmag_quad->on_dev, up->jacobtot_quad->on_dev
   );
@@ -73,7 +81,7 @@ gkyl_parallelize_components_kernel_launch_dims(
   dimBlock->y = ncomp; // ncomp *must* be less than 256
   dimGrid->y = 1;
   dimBlock->x = GKYL_DEFAULT_NUM_THREADS / ncomp;
-  dimGrid->x = gkyl_int_div_up(range.volume, dimBlock->x);
+  dimGrid->x = gkyl_cu_nblocks_capped(range.volume, (int)dimBlock->x, 65535);
 }
 
 __global__ static void
@@ -92,8 +100,9 @@ gkyl_gk_maxwellian_proj_on_basis_moms_quad_ker(
   // 2D thread grid
   // linc2 goes from 0 to tot_conf_quad
   long linc2 = threadIdx.y + blockIdx.y * blockDim.y;
-  for (unsigned long tid = threadIdx.x + blockIdx.x * blockDim.x; tid < conf_range.volume;
-       tid += blockDim.x * gridDim.x) {
+  for (unsigned long tid =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       tid < conf_range.volume; tid += (unsigned long)blockDim.x * (unsigned long)gridDim.x) {
     gkyl_sub_range_inv_idx(&conf_range, tid, cidx);
 
     long lincC = gkyl_range_idx(&conf_range, cidx);
@@ -163,8 +172,9 @@ gkyl_gk_maxwellian_proj_on_basis_f_quad_ker(
   // 2D thread grid
   // linc2 goes from 0 to tot_phase_quad
   long linc2 = threadIdx.y + blockIdx.y * blockDim.y;
-  for (unsigned long tid = threadIdx.x + blockIdx.x * blockDim.x; tid < phase_range.volume;
-       tid += blockDim.x * gridDim.x) {
+  for (unsigned long tid =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       tid < phase_range.volume; tid += (unsigned long)blockDim.x * (unsigned long)gridDim.x) {
     gkyl_sub_range_inv_idx(&phase_range, tid, pidx);
 
     // get configuration-space linear index.
@@ -228,6 +238,25 @@ gkyl_gk_maxwellian_proj_on_basis_advance_cu(
   struct gkyl_array *f_maxwellian
 )
 {
+  if (!phase_range || !conf_range || phase_range->volume <= 0 || conf_range->volume <= 0) {
+    return;
+  }
+  if (up->proj_3x2v) {
+    return gk_max_proj_3x2v_advance_cu(
+      up, phase_range, conf_range, moms_maxwellian, use_jacobtot, f_maxwellian
+    );
+  }
+  if (up->proj_2x2v) {
+    return gk_max_proj_2x2v_advance_cu(
+      up, phase_range, conf_range, moms_maxwellian, use_jacobtot, f_maxwellian
+    );
+  }
+  if (up->proj_1x2v) {
+    return gk_max_proj_1x2v_advance_cu(
+      up, phase_range, conf_range, moms_maxwellian, use_jacobtot, f_maxwellian
+    );
+  }
+
   int vdim = up->pdim - up->cdim;
   int vdim_phys = vdim == 1 ? 1 : 3;
 
@@ -237,7 +266,8 @@ gkyl_gk_maxwellian_proj_on_basis_advance_cu(
   gkyl_parallelize_components_kernel_launch_dims(
     &dimGrid_conf, &dimBlock_conf, *conf_range, tot_conf_quad
   );
-  gkyl_gk_maxwellian_proj_on_basis_moms_quad_ker<<<dimGrid_conf, dimBlock_conf>>>(
+  gkyl_gk_maxwellian_proj_on_basis_moms_quad_ker<<<
+    dimGrid_conf, dimBlock_conf, 0, gkyl_cu_active_stream()>>>(
     *conf_range, vdim_phys, up->num_comp, up->bimaxwellian, use_jacobtot,
     up->conf_basis_at_ords->on_dev, moms_maxwellian->on_dev, up->bmag_quad->on_dev,
     up->jacobtot_quad->on_dev, up->moms_maxwellian_quad->on_dev, up->expamp_quad->on_dev
@@ -247,7 +277,7 @@ gkyl_gk_maxwellian_proj_on_basis_advance_cu(
   dim3 dimGrid, dimBlock;
   int tot_phase_quad = up->basis_at_ords->size;
   gkyl_parallelize_components_kernel_launch_dims(&dimGrid, &dimBlock, *phase_range, tot_phase_quad);
-  gkyl_gk_maxwellian_proj_on_basis_f_quad_ker<<<dimGrid, dimBlock>>>(
+  gkyl_gk_maxwellian_proj_on_basis_f_quad_ker<<<dimGrid, dimBlock, 0, gkyl_cu_active_stream()>>>(
     up->phase_grid, *phase_range, *conf_range, gvm->local_ext_vel, up->bimaxwellian, up->mass,
     up->conf_basis_at_ords->on_dev, up->ordinates->on_dev, up->moms_maxwellian_quad->on_dev,
     up->expamp_quad->on_dev, up->bmag_quad->on_dev, up->p2c_qidx, gvm->vmap->on_dev,

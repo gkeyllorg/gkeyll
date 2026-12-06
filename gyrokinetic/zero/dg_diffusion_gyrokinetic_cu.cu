@@ -31,7 +31,7 @@ gkyl_dg_diffusion_gyrokinetic_set_auxfields_cu(
 )
 {
   gkyl_dg_diffusion_gyrokinetic_set_auxfields_cu_kernel<<<1, 1>>>(
-    eqn, auxin.D->on_dev, auxin.jacobgeo_inv->on_dev
+    eqn, auxin.D ? auxin.D->on_dev : 0, auxin.jacobgeo_inv ? auxin.jacobgeo_inv->on_dev : 0
   );
 }
 
@@ -139,9 +139,20 @@ gkyl_dg_diffusion_gyrokinetic_cu_dev_new(
 
   diffusion->const_coeff = is_diff_const;
   diffusion->num_basis = basis->num_basis;
+  for (int d = 0; d < GKYL_MAX_CDIM; d++) {
+    diffusion->diff_in_dir[d] = false;
+  }
   for (int d = 0; d < cdim; d++) {
     diffusion->diff_in_dir[d] = diff_in_dir[d];
   }
+  diffusion->auxfields.D = 0;
+  diffusion->auxfields.jacobgeo_inv = 0;
+  diffusion->b_type = cbasis->b_type;
+  diffusion->cdim = cdim;
+  diffusion->vdim = vdim;
+  diffusion->poly_order = poly_order;
+  diffusion->diff_order = diff_order;
+  diffusion->fast_magic = GKYL_DG_DIFFUSION_GYROKINETIC_FAST_MAGIC;
 
   int dirs_linidx = diffdirs_linidx(diff_in_dir, cdim);
 

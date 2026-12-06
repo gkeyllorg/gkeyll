@@ -262,48 +262,60 @@ gkyl_gk_maxwellian_proj_on_basis_inew(const struct gkyl_gk_maxwellian_proj_on_ba
     up->num_comp = 3;
   }
 
+  up->proj_3x2v = 0;
 #ifdef GKYL_HAVE_CUDA
+  up->proj_2x2v = 0;
+  up->proj_1x2v = 0;
   if (up->use_gpu) {
-    // Allocate device copies of arrays needed for quadrature.
-
-    int p2c_qidx_ho[up->phase_qrange.volume];
-    up->p2c_qidx = (int *)gkyl_cu_malloc(sizeof(int) * up->phase_qrange.volume);
-
-    // Allocate f_maxwellian_quad at phase-space quadrature points
-    // moms_maxwellian_quad (n, upar, T/m) at configuration-space quadrature points.
-    // expamp_quad, the exponential pre-factor in the Maxwellian distribution, at quadrature points.
-    up->f_maxwellian_quad = gkyl_array_cu_dev_new(
-      GKYL_DOUBLE, up->tot_quad, inp->conf_range_ext->volume * inp->vel_range->volume
-    );
-    up->moms_maxwellian_quad = gkyl_array_cu_dev_new(
-      GKYL_DOUBLE, up->tot_conf_quad * up->num_comp, inp->conf_range_ext->volume
-    );
-    up->expamp_quad =
-      gkyl_array_cu_dev_new(GKYL_DOUBLE, up->tot_conf_quad, inp->conf_range_ext->volume);
-
-    // Allocate the memory for computing the specific phase nodal to modal calculation
-    struct gkyl_mat_mm_array_mem *phase_nodal_to_modal_mem_ho;
-    phase_nodal_to_modal_mem_ho = gkyl_mat_mm_array_mem_new(
-      up->num_phase_basis, up->tot_quad, 1.0, 0.0, GKYL_NO_TRANS, GKYL_NO_TRANS, false
-    );
-
-    // Compute the matrix A for the phase nodal to modal memory
+    // Compute the matrix A for the phase nodal to modal conversion
+    struct gkyl_mat *phase_nodal_to_modal_ho = gkyl_mat_new(up->num_phase_basis, up->tot_quad, 0.0);
     const double *phase_w = (const double *)up->weights->data;
     const double *phaseb_o = (const double *)up->basis_at_ords->data;
     for (int n = 0; n < up->tot_quad; ++n) {
       for (int k = 0; k < up->num_phase_basis; ++k) {
         gkyl_mat_set(
-          phase_nodal_to_modal_mem_ho->A, k, n, phase_w[n] * phaseb_o[k + up->num_phase_basis * n]
+          phase_nodal_to_modal_ho, k, n, phase_w[n] * phaseb_o[k + up->num_phase_basis * n]
         );
       }
     }
 
-    // copy to device
-    up->phase_nodal_to_modal_mem = gkyl_mat_mm_array_mem_new(
-      up->num_phase_basis, up->tot_quad, 1.0, 0.0, GKYL_NO_TRANS, GKYL_NO_TRANS, up->use_gpu
+    // 3x2v/2x2v/1x2v p1 Maxwellians are projected by specialized kernels; every other case uses
+    // the generic kernels and the device arrays below.
+    up->proj_3x2v = gk_max_proj_3x2v_cu_dev_new(
+      inp, up->ordinates, up->conf_ordinates, up->conf_basis_at_ords, phase_nodal_to_modal_ho
     );
-    gkyl_mat_copy(up->phase_nodal_to_modal_mem->A, phase_nodal_to_modal_mem_ho->A);
-    gkyl_mat_mm_array_mem_release(phase_nodal_to_modal_mem_ho);
+    if (!up->proj_3x2v) {
+      up->proj_2x2v = gk_max_proj_2x2v_cu_dev_new(
+        inp, up->ordinates, up->conf_ordinates, up->conf_basis_at_ords, phase_nodal_to_modal_ho
+      );
+    }
+    if (!up->proj_3x2v && !up->proj_2x2v) {
+      up->proj_1x2v = gk_max_proj_1x2v_cu_dev_new(
+        inp, up->ordinates, up->conf_ordinates, up->conf_basis_at_ords, phase_nodal_to_modal_ho
+      );
+    }
+    if (!up->proj_3x2v && !up->proj_2x2v && !up->proj_1x2v) {
+      up->p2c_qidx = (int *)gkyl_cu_malloc(sizeof(int) * up->phase_qrange.volume);
+
+      // Allocate f_maxwellian_quad at phase-space quadrature points
+      // moms_maxwellian_quad (n, upar, T/m) at configuration-space quadrature points.
+      // expamp_quad, the exponential pre-factor in the Maxwellian distribution, at quadrature points.
+      up->f_maxwellian_quad = gkyl_array_cu_dev_new(
+        GKYL_DOUBLE, up->tot_quad, inp->conf_range_ext->volume * inp->vel_range->volume
+      );
+      up->moms_maxwellian_quad = gkyl_array_cu_dev_new(
+        GKYL_DOUBLE, up->tot_conf_quad * up->num_comp, inp->conf_range_ext->volume
+      );
+      up->expamp_quad =
+        gkyl_array_cu_dev_new(GKYL_DOUBLE, up->tot_conf_quad, inp->conf_range_ext->volume);
+
+      // Memory for the phase nodal to modal conversion, with the matrix A on the device
+      up->phase_nodal_to_modal_mem = gkyl_mat_mm_array_mem_new(
+        up->num_phase_basis, up->tot_quad, 1.0, 0.0, GKYL_NO_TRANS, GKYL_NO_TRANS, up->use_gpu
+      );
+      gkyl_mat_copy(up->phase_nodal_to_modal_mem->A, phase_nodal_to_modal_ho);
+    }
+    gkyl_mat_release(phase_nodal_to_modal_ho);
 
     // Replace the host quadrature arrays with device ones.
     gkyl_array_release(up->conf_ordinates);
@@ -325,15 +337,18 @@ gkyl_gk_maxwellian_proj_on_basis_inew(const struct gkyl_gk_maxwellian_proj_on_ba
       &up->basis_at_ords, up->use_gpu
     );
 
-    int pidx[GKYL_MAX_DIM];
-    for (int n = 0; n < up->tot_quad; ++n) {
-      gkyl_range_inv_idx(&up->phase_qrange, n, pidx);
-      int cqidx = gkyl_range_idx(&up->conf_qrange, pidx);
-      p2c_qidx_ho[n] = cqidx;
+    if (!up->proj_3x2v && !up->proj_2x2v && !up->proj_1x2v) {
+      int p2c_qidx_ho[up->phase_qrange.volume];
+      int pidx[GKYL_MAX_DIM];
+      for (int n = 0; n < up->tot_quad; ++n) {
+        gkyl_range_inv_idx(&up->phase_qrange, n, pidx);
+        int cqidx = gkyl_range_idx(&up->conf_qrange, pidx);
+        p2c_qidx_ho[n] = cqidx;
+      }
+      gkyl_cu_memcpy(
+        up->p2c_qidx, p2c_qidx_ho, sizeof(int) * up->phase_qrange.volume, GKYL_CU_MEMCPY_H2D
+      );
     }
-    gkyl_cu_memcpy(
-      up->p2c_qidx, p2c_qidx_ho, sizeof(int) * up->phase_qrange.volume, GKYL_CU_MEMCPY_H2D
-    );
   }
 #endif
   // Allocate and obtain geometric variables at quadrature points
@@ -565,9 +580,20 @@ gkyl_gk_maxwellian_proj_on_basis_advance(
   );
 }
 
+#ifdef GKYL_HAVE_CUDA
+bool
+gkyl_gk_maxwellian_proj_on_basis_is_fast_cu(const gkyl_gk_maxwellian_proj_on_basis *up)
+{
+  return up != NULL && up->use_gpu && up->proj_2x2v != NULL;
+}
+#endif
+
 void
 gkyl_gk_maxwellian_proj_on_basis_release(gkyl_gk_maxwellian_proj_on_basis *up)
 {
+  if (!up) {
+    return;
+  }
   gkyl_velocity_map_release(up->vel_map);
 
   gkyl_array_release(up->ordinates);
@@ -584,11 +610,23 @@ gkyl_gk_maxwellian_proj_on_basis_release(gkyl_gk_maxwellian_proj_on_basis *up)
   gkyl_dg_bin_op_mem_release(up->mem);
 
   if (up->use_gpu) {
-    gkyl_cu_free(up->p2c_qidx);
-    gkyl_array_release(up->f_maxwellian_quad);
-    gkyl_array_release(up->moms_maxwellian_quad);
-    gkyl_array_release(up->expamp_quad);
-    gkyl_mat_mm_array_mem_release(up->phase_nodal_to_modal_mem);
+    if (up->proj_3x2v) {
+#ifdef GKYL_HAVE_CUDA
+      gk_max_proj_3x2v_release(up->proj_3x2v);
+#endif
+#ifdef GKYL_HAVE_CUDA
+    } else if (up->proj_2x2v) {
+      gk_max_proj_2x2v_release(up->proj_2x2v);
+    } else if (up->proj_1x2v) {
+      gk_max_proj_1x2v_release(up->proj_1x2v);
+#endif
+    } else {
+      gkyl_cu_free(up->p2c_qidx);
+      gkyl_array_release(up->f_maxwellian_quad);
+      gkyl_array_release(up->moms_maxwellian_quad);
+      gkyl_array_release(up->expamp_quad);
+      gkyl_mat_mm_array_mem_release(up->phase_nodal_to_modal_mem);
+    }
   }
 
   gkyl_gk_maxwellian_moments_release(up->moments_up);
