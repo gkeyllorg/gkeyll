@@ -1,9 +1,7 @@
 # Set up Gkeyll Jenkins CI
 
-Start with local reporting: install Jenkins, run CI, and inspect its reports
-without a GitHub App or waiting for a GitHub administrator. You can enable GitHub
-Checks later by adding App credentials and rerunning setup. No reinstall is
-needed; accounts, jobs, build history, caches, and runner identity are preserved.
+Install Jenkins and run a first comparison before adding optional GitHub
+reporting. You do not need an App key to complete setup or inspect results.
 
 Use this guide for personal, Slurm, or team installations created by the setup
 helper. A fresh installation needs an empty Jenkins home and CI root. The helper
@@ -56,9 +54,8 @@ Slurm runs as your cluster account. On systems with a dedicated controller
 account, run configuration-file commands as that account too: `$HOME`, file
 ownership, and the saved CLI selection must all refer to it.
 
-Local reporting still needs internet access to fetch source, dependencies, and
-public PR/ancestry information. It means reports stay in Jenkins, not offline
-execution. Jenkins login and any team-agent SSH credentials are still required.
+Allow network access to fetch source, dependencies, and GitHub repository
+information, even when you keep reports local.
 
 ## Prepare the local configuration
 
@@ -120,10 +117,9 @@ adding GitHub reporting; simultaneous machines need distinct IDs.
    ./ci/jenkins/gkeyll-ci.sh personal artifact --build 1 --fetch
    ```
 
-Setup itself does not submit personal builds. Open the downloaded `ci-report.md`
-for the report, or use the build's Jenkins artifact page. The
-[personal guide](README.personal.md) covers candidate/baseline selection and
-normal operation. Enable GitHub reporting later using the steps below.
+Open `gkeyll-ci-build-1/ci-report.md`, substituting your build number, or use the
+build's Jenkins artifact page. Continue with the [personal guide](README.personal.md)
+for everyday use. Setup itself does not submit personal builds.
 
 ## Slurm installation
 
@@ -156,9 +152,9 @@ normal operation. Enable GitHub reporting later using the steps below.
    ./ci/jenkins/gkeyll-ci.sh slurm artifact --build 1 --fetch
    ```
 
+Open the downloaded `ci-report.md`; use the [Slurm guide](README.slurm_cluster.md)
+to inspect queued jobs, change resource requests, or recover interrupted runs.
 Keep the agent-reachable controller URL independent of laptop tunnel URLs.
-If you later enable GitHub reporting, the key stays on the controller and is
-not an input to batch jobs.
 
 ## Team installation
 
@@ -203,12 +199,10 @@ not an input to batch jobs.
    ./ci/jenkins/gkeyll-ci.sh team artifact --build 1 --fetch
    ```
 
-The controller has zero build executors; the SSH agent defaults to one. Setup
-enables discovery after checks pass, which can schedule builds automatically.
-Each independent team installation tests eligible PRs; controllers do not share
-out work. The [team guide](README.team_workstation.md) explains child jobs and
-remote access. App credentials can be added later without replacing the agent
-or controller.
+Setup enables discovery after checks pass, so PR builds may start automatically.
+Leave the controller at zero build executors and use the SSH agent for builds.
+Continue with the [team guide](README.team_workstation.md) for child-job selection
+and remote access. Each workstation tests eligible PRs independently.
 
 ## Enable GitHub reporting later
 
@@ -242,27 +236,19 @@ generated installation token is needed; Jenkins renews short-lived tokens.
    `Gkeyll / personal / RUNNER`, `Gkeyll / slurm / RUNNER`, or
    `Gkeyll / team / RUNNER`. Local artifacts remain available as before.
 
-Providing both App ID and key path enables publication. Supplying only one, an
-unreadable key, or an invalid App configuration is an error; setup does not
-silently fall back to local reporting. The owner setting alone does not enable
-publication. Existing configurations with valid App settings keep reporting.
+Supply both App ID and key path; an incomplete or invalid configuration is an
+error. Keep the same runner ID when enabling reporting.
 
-There is no reporting-mode switch. To return to local reporting, remove both
-App ID and key-path assignments, including any shell overrides, and rerun setup
-while idle. Stored credentials remain unused and key files are not deleted.
-Reports from previous local builds are not published retroactively. Local runs
-cannot satisfy required GitHub Checks.
+To return to local reporting, remove both App ID and key-path assignments,
+including any shell overrides, and rerun setup while idle. Key files are not
+deleted. Rerun CI to obtain a new Check; earlier local builds are not published
+retroactively, and local-only runs cannot satisfy required GitHub Checks.
 
 ## Update a managed installation
 
-Keep any old acknowledgment list you still need as a local file before updating
-the checkout: the tracked default list is retired. No historical entries are
-activated automatically. Follow the shared
-[acknowledgment workflow](README.md#numerical-regression-differences) to submit a
-file or publish a revision-matched GitHub comment.
-
-Edit the existing protected configuration, wait for builds and queued work to
-finish, and rerun setup. For personal CI:
+Update your checkout. Edit your existing protected configuration if settings
+need to change; do not replace it with a fresh template. Wait for builds and
+queued work to finish, then run:
 
 ```sh
 ./ci/jenkins/gkeyll-ci.sh personal setup --dry-run
@@ -274,42 +260,27 @@ Use `slurm` or `team` for those installations. To select a different configurati
 file, pass `--config /absolute/path/to/config.sh` explicitly. Follow any restart
 instructions and rerun setup until ready.
 
-Setup installs the acknowledgment plugins and managed team polling job when
-needed. Advisory comparison reports need no additional plugins or settings.
-Existing caches remain usable; naturally rebuilt baselines collect the saved
-observations. Cluster baseline creation now also compiles and runs baseline unit
-tests. Accounts, history, credentials, and caches are preserved.
+Setup preserves accounts, history, credentials, and caches. After an interruption,
+correct the reported problem and rerun with the same file. Before the first
+successful setup, always pass `--config` explicitly. Do not remove authentication
+to force a bootstrap or change the administrator username in an existing
+installation. Make persistent changes in the setup file: a later setup run
+overwrites browser edits to managed settings.
 
-Setup keeps protected backups and progress records. After an interruption, correct the reported problem and rerun with the same file.
-The last successfully applied configuration is reused by subsequent CLI
-commands. Before the first successful setup, always pass `--config` explicitly.
-Do not remove authentication to force a bootstrap or change the administrator
-username in an existing installation. Browser edits to managed settings are
-overwritten by setup.
+## Troubleshoot setup
 
-## Results and troubleshooting
+| Symptom | Next step |
+| --- | --- |
+| `first setup requires --config` | Rerun with the copied configuration path until setup succeeds. Then use `setup --check`. |
+| Setup requests a start or restart | Run the printed service/launcher command, then repeat setup with the same configuration. |
+| Plugin installation fails | Read the Jenkins service log and check download access, proxy, and certificate settings before retrying. |
+| CLI cannot reach Jenkins | Check the service, configured port, OS account, and protected CLI authentication file. On Linux, run as the service account. |
+| App authentication fails | Check App ID, PEM path, repository installation, and the permissions listed below. |
+| GitHub lookup is rate-limited | Wait until the reported retry/reset time. An App key enables authenticated pipeline reads; team discovery still uses anonymous access. |
 
-Every run archives its report as `ci-report.md`, plus logs, timings, and available
-regression artifacts. GitHub-enabled runs also maintain `ci-check-run.json` and
-publish a Check. CI does not post report comments or legacy commit statuses;
-historical comments remain. Publication failure warns without discarding the
-numerical result or local artifacts. Abrupt controller termination may leave an
-unfinished Check or prevent final artifacts from being written.
-
-Required PR/ancestry lookups remain mandatory in both modes. Anonymous GitHub
-requests share a [60-request/hour public-IP limit](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
-The helper retries briefly when permitted, then reports the retry/reset time
-instead of skipping validation. Team discovery also uses anonymous access.
-Wait and retry, or obtain an App key for the pipeline's authenticated reads.
-
-For GitHub authentication errors, check App ID, installation/repository access,
-private key, and permissions. For Jenkins authentication errors, check the
-separate CLI auth file and service account. Keep administrator credentials off
-build agents; setup provisions a restricted cache-reader identity.
-
-Local tests cover setup, reporting, and pipeline behavior. Real App publication,
-fork-PR visibility, Linux services, SSH agents, and CPU/GPU Slurm execution need
-site verification before changing required-check rules.
+For a failed CI run after setup succeeds, follow
+[inspect a result](README.md#inspect-a-result). Verify a real build on each new
+installation before making its GitHub Check a merge requirement.
 
 ## Administer the optional App
 

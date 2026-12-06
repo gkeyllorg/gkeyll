@@ -1,20 +1,14 @@
 # Gkeyll CI on a personal computer
 
-Personal CI runs only the PRs or candidate/baseline comparisons you request. It
-uses your local Jenkins installation to compile the code, run tests, and retain
-reports. It does not scan for PRs automatically.
+Use personal CI to test a PR, branch, or commit on your computer. Builds start
+when you request them.
 
 ## Installation
 
-Follow the [shared setup guide](README.setup.md), then its
-[personal installation steps](README.setup.md#personal-installation). The guide
-covers macOS/Linux prerequisites and service settings. Use a fresh Jenkins home
-for a first installation; update an installation created by the setup helper in
-place. Jenkins browser configuration is not required.
-
-Start without an App key. You can later [enable GitHub reporting](README.setup.md#enable-github-reporting-later)
-by adding a shared or individual App key and rerunning setup while idle. This
-preserves jobs, history, caches, and runner identity.
+For a first installation, read the [setup prerequisites](README.setup.md#prerequisites-and-platform-differences)
+and follow the [personal installation steps](README.setup.md#personal-installation).
+For an existing managed installation, use [update a managed installation](README.setup.md#update-a-managed-installation).
+Neither requires an App key; you can [enable GitHub reporting later](README.setup.md#enable-github-reporting-later).
 
 ## Run a comparison
 
@@ -53,22 +47,17 @@ Replace `42` with the build number from your run:
 
 ```sh
 ./ci/jenkins/gkeyll-ci.sh personal active
+./ci/jenkins/gkeyll-ci.sh personal recent --limit 5
 ./ci/jenkins/gkeyll-ci.sh personal info --build 42
 ./ci/jenkins/gkeyll-ci.sh personal artifact --build 42 --fetch
 ```
 
-Open `gkeyll-ci-build-42/ci-report.md` for the summary. Add `--only ci-report.md`
-to fetch just that file. Reports include test results, finalization failures, and the shared
-[advisory comparisons](README.md#advisory-comparisons). Baseline observations are
-saved once when the baseline cache is built; later candidates reuse them. Download
-`ci-report-details.md` and the observation artifacts for complete diagnostics.
-Logs and regression artifacts help diagnose failures. Jenkins retains
-archived reports according to its build-retention settings. The workspace remains
-available until the next checkout.
-
-If App reporting is enabled, the commit or PR also receives a
-`Gkeyll / personal / RUNNER` Check. Each machine needs a unique runner ID, even
-when several machines share an App.
+Open `gkeyll-ci-build-42/ci-report.md` and start with the failed stage or test.
+Add `--only ci-report.md` to fetch just that file, or `--output-dir DIR` to use
+a new download destination. See [inspect a result](README.md#inspect-a-result)
+for which artifacts to open next. In Jenkins, open the build's **Console Output**
+or **Artifacts**. With App reporting enabled, you can also open the commit or
+PR's `Gkeyll / personal / RUNNER` Check.
 
 To reconnect to a running console, use `personal follow --build 42`. To stop
 that build:
@@ -96,6 +85,6 @@ Local reporting still needs internet access. If a required GitHub PR/ancestry
 lookup is rate-limited, follow the reported retry/reset time. CI does not skip
 the check. GitHub publication failures leave the local results available.
 
-For expected numerical changes, follow the shared
-[numerical regression differences policy](README.md#numerical-regression-differences).
-It explains acknowledgments, candidate-only tests, and new diagnostic files.
+For expected numerical changes, [submit an acknowledgment list](README.md#numerical-regression-differences).
+To change installation settings, edit the protected setup file and rerun setup
+while idle; use the [managed update steps](README.setup.md#update-a-managed-installation).

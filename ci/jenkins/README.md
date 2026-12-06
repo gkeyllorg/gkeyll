@@ -1,214 +1,156 @@
 # Gkeyll Jenkins CI
 
-Use Jenkins CI to build and test a candidate revision against a baseline. The
-candidate is the PR, branch, or commit you want to test; the baseline is the
-revision whose regression results it is compared with. For a PR, CI selects its
-target branch as the baseline. For a branch or commit, you supply both references.
+Use CI to build and test a **candidate** PR, branch, or commit against a
+**baseline** revision. For a PR, CI uses its target branch as the baseline.
+For another comparison, supply both references.
 
-Each installation runs independently and retains its reports in Jenkins. You can
-set up and use CI without a GitHub App. Adding App credentials later also
-publishes the reports as GitHub Checks, without reinstalling Jenkins. Local
-reporting still requires internet access for source, dependencies, and repository
-information.
+## Start here
 
-## Choose an installation
+Choose a platform, then follow the [setup guide](README.setup.md). Setup and
+normal operation use the CLI; the Jenkins browser is optional. You can start
+without a GitHub App and [enable GitHub reporting later](README.setup.md#enable-github-reporting-later).
+Local reporting still needs network access to fetch code and repository information.
 
-| Platform | Use it for | Setup and operation |
+| Platform | When to use it | Run and inspect builds |
 | --- | --- | --- |
-| Personal | Manually test selected PRs or revisions on your computer. | [Personal guide](README.personal.md) |
-| Slurm | Run CPU or GPU tests through a cluster scheduler. | [Slurm guide](README.slurm_cluster.md) |
-| Team | Automatically discover and test PRs targeting `main` on a shared workstation. | [Team guide](README.team_workstation.md) |
+| Personal | Test selected revisions on your computer. | [Personal guide](README.personal.md) |
+| Slurm | Submit CPU or GPU tests to a cluster. | [Slurm guide](README.slurm_cluster.md) |
+| Team | Automatically test PRs targeting `main` on a shared workstation. | [Team guide](README.team_workstation.md) |
 
-Start with the [shared setup guide](README.setup.md). It covers prerequisites,
-macOS/Linux differences, and step-by-step installation for all three platforms.
-A *controller* is the Jenkins service that manages jobs; an *agent* is where
-build commands execute. Personal and Slurm setups use the controller host as
-the Jenkins agent; Slurm test jobs execute on allocated compute nodes. Team
-setups use a separate SSH agent account.
+The **controller** is the Jenkins service that manages jobs; the **agent** runs
+build commands. Personal and Slurm installations use the controller host as the
+agent, with Slurm tests running on compute nodes. Team installations use a
+separate SSH agent account.
 
-## Unified local command
+## Run and follow a build
 
-Run commands from the root of your Gkeyll checkout. The wrapper selects the
-appropriate client and reuses the configuration saved by successful setup.
-Use `personal`, `slurm`, or `team` as the platform:
+Run commands from the root of your Gkeyll checkout, using the account that ran
+setup. The CLI reuses the saved connection settings. These examples use personal
+CI; replace `personal` with `slurm` or `team` as appropriate:
 
 ```sh
-./ci/jenkins/gkeyll-ci.sh --help
 ./ci/jenkins/gkeyll-ci.sh personal run --pr 1234 --follow
+# Or select both revisions:
+./ci/jenkins/gkeyll-ci.sh personal run \
+  --candidate-ref feature/new-solver --baseline-ref main --follow
 ```
 
-Replace example PR and build numbers with your own. `run` first prints a queue
-ID; `--follow` waits for a build number and streams its console output. Ctrl-C
-stops following without cancelling the build. See each platform's guide for
-candidate/baseline comparisons, Slurm profile selection, and team PR jobs.
+Replace example PR numbers and refs with your own. References accept branch
+names or full 40-character commit SHAs. Do not combine `--pr` with explicit refs.
+For automatic team PR builds, [select the correct child job](README.team_workstation.md#automatic-pr-jobs).
 
-### CI client
-
-Once you know the build number, inspect its result and download its artifacts:
+`run` first prints a **queue ID**. Once Jenkins starts the job, `--follow` prints
+its **build number** and streams the console. These are different identifiers;
+use the build number for reports and artifacts. Ctrl-C stops following without
+cancelling the build. Omit `--follow` to submit and return immediately.
 
 ```sh
-./ci/jenkins/gkeyll-ci.sh personal info --build 42
-./ci/jenkins/gkeyll-ci.sh personal artifact --build 42 --fetch
+./ci/jenkins/gkeyll-ci.sh personal recent --limit 5
+./ci/jenkins/gkeyll-ci.sh personal follow --build 42
+./ci/jenkins/gkeyll-ci.sh personal abort --build 42
+# For work that has not started:
+./ci/jenkins/gkeyll-ci.sh personal abort --queue 7
 ```
 
-To cancel work, use `abort --queue ID` for queued work or `abort --build NUMBER`
-for a running build. Run `./ci/jenkins/gkeyll-ci.sh PLATFORM COMMAND --help` for
-command-specific options. Shell environment overrides apply to the local client;
-edit the protected setup configuration and rerun setup to change Jenkins's
-persistent settings.
+In Jenkins, open the job's **Build with Parameters** page and set `CANDIDATE_PR`,
+or both `CANDIDATE_REF` and `BASELINE_REF`. Use
+`./ci/jenkins/gkeyll-ci.sh PLATFORM COMMAND --help` for CLI options.
 
-### Build details and artifacts
+## Inspect a result
 
-`info --build NUMBER` shows retained build metadata, the failure summary when
-present, queryable regression failures, and the artifact list. `artifact --build
-NUMBER` lists artifacts; adding `--fetch` downloads them into a new
-`gkeyll-ci-build-NUMBER` directory. Open `ci-report.md` there for the report.
-Use `--only PATH[,PATH...]` to fetch selected artifacts, or `--output-dir DIR`
-to choose a new destination. Downloads retain the Jenkins-relative directory
-hierarchy. You can also inspect the same reports through the Jenkins browser.
+1. Find the build number with `active` or `recent`, then inspect it:
 
-## Results in Jenkins and GitHub
+   ```sh
+   ./ci/jenkins/gkeyll-ci.sh personal info --build 42
+   ```
 
-The archived `ci-report.md` includes candidate/baseline SHAs, failures, regression
-results, acknowledged differences, and advisory warning, timing, and test-inventory
-comparisons. The console and report identify whether GitHub publication is enabled.
-Personal, team, and Slurm installations use the same reporting rules.
+2. Fetch the report first, or download all artifacts for diagnosis:
 
-If the setup configuration supplies an App ID and private-key path, CI also
-publishes a Check named `Gkeyll / personal / RUNNER`, `Gkeyll / slurm / RUNNER`,
-or `Gkeyll / team / RUNNER`. Open the commit or PR's Checks to read it. Each
-build has its own Check; concurrent machines and reruns do not overwrite one
-another. Reinstalling Jenkins does not reuse the previous installation's Checks.
-These runs also
-archive `ci-check-run.json`.
+   ```sh
+   ./ci/jenkins/gkeyll-ci.sh personal artifact --build 42 --fetch --only ci-report.md
+   # Use a different destination for a second download:
+   ./ci/jenkins/gkeyll-ci.sh personal artifact --build 42 --fetch --output-dir build-42-details
+   ```
 
-The recommended group arrangement is a shared organization-owned App with one
-key per user, reusable on several machines. Individual Apps also work. Give
-each installation a unique runner ID. Without App settings, publication and
-credential binding are skipped, even if Jenkins retains an older credential.
-Local runs cannot satisfy required GitHub Checks.
+   The first command creates `gkeyll-ci-build-42/ci-report.md`. Open that file
+   and start with the failed stage or test. Downloads require a new destination;
+   `--only PATH[,PATH...]` selects files. Without `--fetch`, `artifact` lists them.
+3. If more detail is needed, use the downloaded files below. In the browser,
+   open the build's **Console Output** or **Artifacts** instead.
 
-Publication failures warn and preserve local artifacts and the numerical result.
-Required PR/ancestry reads can still fail on network errors or rate limits;
-CI does not bypass them. Abrupt controller termination may prevent finalization.
-CI no longer creates report comments or legacy commit statuses. Historical
-comments remain. Administrators choose required Checks and Apps after verifying
-them; personal runners are optional by default.
+| To investigate | Open |
+| --- | --- |
+| A failed stage | `ci-report.md`, then the console and named build/test logs |
+| A warning or timing comparison | `ci-report-details.md`, then `ci-observation-logs/` |
+| Which revisions and settings were used | `ci-selection.txt`; on Slurm, `ci-slurm-profile.json` |
+| Which numerical differences were accepted | `ci-ok2fail-effective.txt` and `ci-ok2fail.json` |
+| Saved measurements | `ci-candidate-observations.json` and `ci-baseline-observations.json` |
 
-App keys stay in controller credentials. Only trusted API/reporting commands
-receive short-lived tokens; candidate compilation and tests do not. Keys for
-the same App have the same authority, regardless of runner names. See the
-[App administration guide](README.setup.md#administer-the-optional-app) for
-key distribution and official team Checks.
+Some artifacts are absent when a build stops before the corresponding stage.
+Download anything you need before Jenkins's build-retention policy removes it.
 
-## Advisory comparisons
+With App reporting enabled, open the commit or PR's **Checks** and select
+`Gkeyll / personal / RUNNER`, `Gkeyll / slurm / RUNNER`, or
+`Gkeyll / team / RUNNER`. Use the matching runner and build when several machines
+or reruns are listed. If publication fails, inspect the local Jenkins artifacts.
+CI reports use Checks rather than PR comments.
 
-CI saves baseline observations when it creates the baseline cache, then compares
-candidate observations against that snapshot. Cache hits do not rebuild or rerun
-the baseline to produce reports. Baseline measurement dates and execution context
-remain visible, rather than being replaced by the candidate's environment.
-
-The report includes:
-
-- New compiler warnings from matching completed build steps. Checkout roots,
-  terminal colors, and shifted source locations do not make a warning new.
-  Generated-code warnings remain visible.
-- New runtime warnings, grouped by test or execution step. Repeated small-time-step
-  warnings show occurrence counts and recorded value ranges. Warnings from newly
-  selected tests have no baseline counterpart.
-- Regression timing changes of at least **2× and 10 seconds**, in either direction,
-  plus tests taking **at least 60 seconds** on either revision and the 20 slowest
-  completed tests per revision. Times exclude compilation, output comparison, and
-  scheduler waiting. Failed runs cannot appear as speedups.
-- Added/removed selected tests, exclusions, skipped tests, and selected tests without
-  completed results. Unit inventory covers executables, not their internal cases;
-  regression inventory covers the suites actually selected by CI. Renames appear
-  as additions/removals. Incomplete selection data is not evidence of removal.
-- Measurement dates, compiler/configuration, CPU/GPU model, MPI, worker counts,
-  allocation context, and runner information. Relative timing alerts require
-  matching execution modes, rank decompositions, and compatible recorded context.
-
-These are single-run observations, not statistical performance findings. System
-load and cached measurements can affect timing. Advisory warnings do not change
-CI's pass/fail result; actual compilation failures, crashes, timeouts, and numerical
-failures retain their existing meaning. No extra benchmark repetitions are run.
-
-Missing or incompatible data is labeled **comparison unavailable**, not interpreted
-as zero warnings or improved performance. Older caches remain usable: retained
-observation records can be exported, but missing measurements are not reconstructed
-from the current machine or obtained by rerunning tests. A naturally rebuilt cache
-collects the new data.
-
-The GitHub Check and `ci-report.md` use bounded previews (at most 20 entries per
-section). Download `ci-report-details.md` for complete comparison details,
-`ci-candidate-observations.json` and `ci-baseline-observations.json` for the saved
-measurements, and `ci-observation-logs/` for original step logs and records. These
-artifacts also work without GitHub credentials. Thresholds are shared reporter
-defaults, not additional Jenkins parameters.
+Warnings and timing comparisons are advisory; they do not change pass/fail.
+For an unexpected timing alert, check the measurement dates, workers, and hardware
+in `ci-report-details.md` before drawing a conclusion. Baseline measurements are
+reused from the cache. **Comparison unavailable** means evidence is missing or
+incompatible, including older caches without observations; it does not mean a
+clean comparison. Do not rebuild a valid cache solely to obtain these reports.
 
 ## Candidate freshness
 
-Before building, CI resolves both references to commit SHAs and requires the
-candidate to contain the baseline commit. A behind candidate fails immediately,
-before dependency builds or Slurm submission. Update the candidate with its
-baseline before rerunning. For an intentional historical comparison, pass
-`--allow-behind-candidate` (or enable `ALLOW_BEHIND_CANDIDATE` in Jenkins); the
-CI report records that override.
+If CI says the candidate is behind its baseline, merge or rebase the baseline
+into the candidate and rerun. For an intentional historical comparison, add
+`--allow-behind-candidate`, or select `ALLOW_BEHIND_CANDIDATE` in Jenkins.
 
 ## Numerical regression differences
 
-CI always executes the selected tests. An acknowledgment can accept an expected
-**numerical difference**, but cannot excuse a crash, timeout, compilation failure,
-missing expected file, corrupt/nonfinite output, incompatible layout, or unit-test
-failure. A test with both numerical and ineligible failures still fails. Unknown
-comparison classifications also remain failures; update an older candidate to
-include the current comparison tooling before acknowledging its differences.
-
-Additional diagnostic files have no baseline yet: CI lists them without failing
-the comparison. Existing baseline files must still be produced. A genuinely new
-C regression is executed and reported as candidate-only until it exists in a
-baseline; it must still compile, finish successfully, and write output.
+For an expected numerical change, provide an acknowledgment list using either
+method below. Acknowledgments cannot excuse crashes, timeouts, compilation or
+unit-test failures, missing expected files, or invalid output. New diagnostic
+files need no acknowledgment; CI permits additional files while requiring the
+existing baseline files. New tests must still compile, run, and produce output.
 
 ### Supply a list for one build
 
-Create a UTF-8 text file with one test per line and an optional reason:
+1. Create a UTF-8 file with one test per line and an optional reason:
 
-```text
-moments/rt_euler_sodshock # Expected difference from the revised numerical method
-```
+   ```text
+   moments/rt_euler_sodshock # Expected difference from the revised numerical method
+   ```
 
-Use qualified names from the report, such as `moments/creg/rt_euler_sodshock` or
-`moments/rt_euler_sodshock`. Unambiguous basenames also work. Wildcards are not
-supported. Blank lines and lines beginning with `#` are ignored; the limit is
-32 KiB. Replace the illustrative test and reason with your actual changes.
+   Copy names from the report. Qualified names such as
+   `moments/creg/rt_euler_sodshock` and `moments/rt_euler_sodshock` work, as do
+   unambiguous basenames. Wildcards are not supported. Blank lines and `#`
+   comments are ignored; the file limit is 32 KiB.
+2. Submit it with the build:
 
-Upload it when submitting a build:
+   ```sh
+   ./ci/jenkins/gkeyll-ci.sh personal run --pr 1234 --ok2fail accepted-tests.txt --follow
+   ```
 
-```sh
-./ci/jenkins/gkeyll-ci.sh personal run --pr 1234 --ok2fail accepted-tests.txt
-./ci/jenkins/gkeyll-ci.sh personal run --pr 1234 --ok2fail /absolute/path/accepted-tests.txt
-./ci/jenkins/gkeyll-ci.sh personal run --pr 1234 --ok2fail
-```
+   Use the same flag for Slurm or team CI. Relative paths resolve from your
+   current directory. Bare `--ok2fail` reads the local, Git-ignored
+   `ci/jenkins/expected_regression_diffs.txt`; merely keeping that file on disk
+   does not activate it.
+3. Alternatively, upload the file through **GKEYLL_CI_OK2FAIL_FILE** in Jenkins
+   **Build with Parameters**. Select a file on the computer running your browser,
+   not a path on the Jenkins agent.
+4. After the build, inspect `ci-ok2fail-effective.txt` and the report to confirm
+   which entries applied. Missing or invalid selected files are errors.
 
-Use the same flag with `slurm`, `team`, or candidate/baseline selectors. An explicit
-relative path resolves from your current directory. Bare `--ok2fail` reads
-`ci/jenkins/expected_regression_diffs.txt` in the invoking checkout. That file is
-local and ignored by Git; simply keeping it on disk does not activate it.
-
-In Jenkins **Build with Parameters**, choose your local file in
-**GKEYLL_CI_OK2FAIL_FILE**, alongside the candidate and baseline parameters. This
-uploads the file from the computer running your browser; it is not a path on the
-Jenkins agent. Both CLI and browser submissions freeze the uploaded contents.
-An uploaded empty file explicitly acknowledges nothing. Missing or invalid
-selected files are errors.
-
-An explicit file replaces all comment-derived acknowledgments for that build.
-Without a file, CI looks for matching GitHub comments.
+An explicit file replaces comment-derived lists for that build. Upload an empty
+file to acknowledge nothing. Without a file, CI checks matching GitHub comments.
+Both CLI and browser submissions freeze their uploaded contents.
 
 ### Share a list through GitHub
 
-Install GitHub CLI and authenticate as yourself with `gh auth login`. To publish
-or update your dedicated **Gkeyll CI acknowledgments** PR comment:
+Install GitHub CLI and authenticate as yourself with `gh auth login`, then run:
 
 ```sh
 ./ci/jenkins/gkeyll-ci.sh ok2fail --pr 1234 --ok2fail accepted-tests.txt
@@ -216,19 +158,24 @@ or update your dedicated **Gkeyll CI acknowledgments** PR comment:
 ./ci/jenkins/gkeyll-ci.sh ok2fail --pr 1234 --ok2fail
 ```
 
-This command needs neither Jenkins access nor an App key. It fills in the current
-candidate and target-branch SHAs, validates the file, and prints the comment URL.
-It updates your dedicated comment without editing Git history. Publishing an
-empty file replaces your list with an empty list.
+This needs neither Jenkins access nor an App key. The command fills in both
+revision SHAs, updates your dedicated acknowledgment comment, and prints its URL.
+After either revision changes, rerun it for the new comparison. Publish an empty
+list to clear your acknowledgments; deleting a comment can expose an older list.
 
-For a comparison outside a PR, repository writers can publish a commit-page comment:
+Personal and Slurm users must submit another build after updating a comment.
+Team CI polls for changes and queues a fresh PR build when the effective list
+changes. A running build keeps its original list. A controller operator can
+request polling immediately with `./ci/jenkins/gkeyll-ci.sh team scan`.
+
+For a comparison outside a PR, repository writers can publish a commit comment:
 
 ```sh
 ./ci/jenkins/gkeyll-ci.sh ok2fail --commit COMMIT --baseline-ref main --ok2fail accepted-tests.txt
 ```
 
-Users may also post the structured block manually in a PR conversation or on a
-GitHub commit page. This is a **GitHub comment, not a Git commit message**:
+To post manually, put this block in a **GitHub PR or commit comment**, replacing
+both SHAs with the exact full revisions being compared:
 
 ````markdown
 ### Gkeyll CI acknowledgments
@@ -242,186 +189,30 @@ moments/rt_euler_sodshock # Expected difference from the revised numerical metho
 ```
 ````
 
-Replace both illustrative SHAs with the exact full SHAs for the comparison.
-Acknowledgments expire for a comparison if either revision changes; rerun
-`ok2fail` to publish a list for the new pair.
+Only the PR author or a repository writer can authorize a PR list; commit-page
+lists require repository write access. The newest matching authorized PR list
+wins, with commit comments as a fallback. Lists are not combined. If lookup or
+permission verification fails, CI warns and uses no unverifiable entries.
+Without an App, use PR-author comments or an explicit file: anonymous access
+cannot verify other authors' repository write permissions.
 
-Only the PR author or a repository writer can authorize a PR acknowledgment.
-Commit-page acknowledgments require repository write access. The newest matching,
-authorized PR list wins; commit comments are a fallback when no matching PR list
-exists. Lists are not combined. An empty matching PR list overrides commit lists.
-Deleting a comment can expose an older eligible list, so publish an empty list
-when you explicitly want no acknowledgments.
+## Retained data and cleanup
 
-Incomplete comment/permission lookups produce a prominent warning and CI proceeds
-without unverifiable acknowledgments. In particular, installations without an
-App may read public PR-author comments but cannot verify repository write access
-for other authors. Explicit file inputs remain available without an App.
+Fetch artifacts before starting another run if you need to keep a candidate's
+files. The latest candidate tree remains until the next run, while a valid
+baseline is reused. CI stores these under:
 
-### Reruns and the historical record
-
-Personal and Slurm users submit another build after publishing a comment. Team CI
-polls for comment changes and queues a fresh build when the effective list changes.
-If a build is already running, its frozen list and result remain unchanged; the
-new build executes the tests again. An unchanged list does not repeatedly trigger
-builds. A controller operator can request scanning with `gkeyll-ci.sh team scan`.
-Polling waits for an available agent and respects GitHub rate limits.
-
-Each run archives `ci-ok2fail.json`, `ci-ok2fail-input.txt`, and
-`ci-ok2fail-effective.txt`, including both SHAs, reasons, source and comment
-provenance. The local report and optional GitHub Check distinguish actual passes,
-acknowledged differences, ineligible failures, and unmatched/unused entries.
-Reports link the selected comment; later edits do not rewrite historical reports.
-
-The checker comes from the trusted CI revision, recorded in
-`ci-trusted-checker-commit.txt`. CI runs it with the baseline executable using `-S`.
-It never reads an acknowledgment list from the candidate or baseline checkout.
-
-## Persistent regression data
-
-Every Jenkins controller requires a writable, agent-visible `GKEYLL_CI_ROOT`.
-A complete baseline lives at
-`$GKEYLL_CI_ROOT/baseline-cache/<platform>/<baseline-sha>/` and is reused
-until the resolved baseline SHA changes. Slurm profiles also require a matching
-configuration fingerprint, including the trusted CI revision; a mismatch triggers
-a rebuild once existing users finish. A failed or incomplete baseline build
-is removed after diagnostics are collected. A later candidate failure leaves
-a valid baseline intact. The latest candidate attempt, including its source,
-build, and results, stays at
-`$GKEYLL_CI_ROOT/candidate-cache/<platform>/<build-tag>/<candidate-sha>/`
-until the next run starts. Every run rebuilds the candidate, including when
-its SHA is unchanged. Within each build tree, `gkeyll/` is the source checkout
-and `gkylsoft/` contains the install and regression results. Baseline
-`ci-observations.json` and its `ci-observations/` logs are retained alongside them.
-Every build archives its own copies before releasing its cache references.
-
-At startup, `cache_manager.py` removes inactive prior candidates and, on
-Slurm profiles, inactive build-tag workspaces. It preserves trees used
-by a running Jenkins build or surviving Slurm job. Concurrent runs can
-temporarily leave multiple candidate and baseline trees. When their cleanup
-stages finish, the candidate from the most recently started run remains,
-regardless of which run finished last. A newly started run removes that
-completed candidate; at most one completed candidate and one valid baseline
-remain after all runs finish. The cleanup uses a
-filesystem lock and queries Jenkins and Slurm before deleting an old tree.
-If either required query fails, CI stops cleanup and preserves the files.
-`cache-runs/` stores small ownership records and `cache-control/` contains
-reviewed cache scripts for each run. Jenkins still archives summaries and
-small diagnostics and retains its configured build history separately.
-
-Setup provisions a restricted Jenkins identity for cache activity checks and
-sets `CI_JENKINS_READ_AUTH_FILE` to its protected authentication file. Team agents
-receive their own accessible copy; do not substitute the administrator's CLI
-credentials. If Jenkins or Slurm activity cannot be checked, cleanup preserves
-the files and fails rather than deleting potentially active work.
-
-On clusters, use shared storage with cross-process `flock` support. Cache
-namespaces are `personal`, `team-workstation`, or the selected Slurm profile's
-namespace. Different toolchains need distinct namespaces. Fresh installations
-need a new CI root; updates through the setup helper preserve existing caches.
-
-## Regression worker budget
-
-`gkeyll runregression run --jobs N` uses a worker pool for C compilation and
-test execution. Each finished job releases its slots immediately so the next
-test can start without waiting for a whole batch. Compilation finishes before
-execution starts, with each compiler invocation limited to `make -j1`.
-
-Serial tests use one slot; `--parallel` tests reserve one slot per MPI rank.
-For example, `--parallel --jobs 12` can launch a four-rank test and an eight-rank
-test concurrently, or three four-rank tests.
-A test requiring more ranks than the budget runs alone. The default remains
-`--jobs 1`; `--jobs 0` detects the available CPU count.
-
-Worker slots only account for concurrency within one runregression invocation.
-They do not assign CPU IDs or reserve physical cores, and separate invocations
-have independent budgets. The MPI launcher controls CPU and GPU placement;
-GPU jobs share the available devices. Set the budget to fit your allocation,
-and configure the launcher for concurrent tests as described below.
-
-### Concurrent MPI tests and placement
-
-Configure launcher options with `runregression configure --mpi-args`; these
-options apply to each MPI launch. Keep your existing source, prefix, results
-subdirectory, and other configuration options when configuring your suite.
-
-For Open MPI, independent `mpirun` launches can bind ranks to the same cores.
-For concurrent tests on a shared CPU allocation, disabling binding lets the
-operating system schedule ranks across the available CPUs:
-
-```sh
-gkeyll runregression configure --source-dir /path/to/gkeyll \
-  --mpiexec /path/to/openmpi/bin/mpirun --mpi-args="--bind-to none"
-gkeyll runregression run --parallel --jobs 12 check
+```text
+$GKEYLL_CI_ROOT/candidate-cache/<platform>/<build-tag>/<candidate-sha>/
+$GKEYLL_CI_ROOT/baseline-cache/<platform>/<baseline-sha>/
 ```
 
-`--bind-to none` does not give tests exclusive cores. Guaranteed disjoint core
-placement requires a resource manager or launcher wrapper that assigns separate
-CPU sets to concurrent tests; runregression does not allocate those sets.
-See the [Open MPI launcher documentation](https://docs.open-mpi.org/en/v5.0.10/man-openmpi/man1/mpirun.1.html).
+Each tree contains the `gkeyll/` checkout and `gkylsoft/` installation/results.
+Do not manually delete trees used by running builds or Slurm jobs. If cleanup
+fails, restore Jenkins/scheduler access and inspect the reported error before
+retrying. For a cluster, follow the [Slurm recovery steps](README.slurm_cluster.md#retained-data-and-cleanup).
 
-For Slurm, use `--exact` when launching concurrent steps inside an existing job
-allocation. By default, a step can consume all non-GRES resources on its nodes,
-causing another step to wait even when its rank count fits the worker budget.
-`--exact` limits each step to its requested resources:
-
-```sh
-gkeyll runregression configure --source-dir /path/to/gkeyll \
-  --mpiexec /path/to/srun --mpi-args="--exact"
-# Run inside a Slurm allocation with sufficient resources for these ranks.
-gkeyll runregression run --parallel --jobs 12 check
-```
-
-Slurm placement still depends on the allocation, site configuration, and other
-resource requests, including CPUs per task, node count, and GPUs. `--exact`
-does not guarantee that every step can start immediately. See the
-[Slurm srun documentation](https://slurm.schedmd.com/srun.html).
-
-`--timeout` measures the whole launcher invocation, including startup and time
-spent waiting for a Slurm step allocation. Waiting for runregression's own worker
-slots occurs before this timer starts.
-
-Use `--parallel --jobs 1` to serialize MPI tests when concurrent placement is
-unsuitable. Each test still launches its full manifest-defined MPI rank count;
-`--jobs 1` does not reduce it to one rank. This prevents overlap between tests
-within that invocation only.
-
-## Process cleanup
-
-Personal and team builds and regressions run under the trusted
-`process_guard.py` supervisor. Slurm agent builds and batch payloads use the same
-helper; allocation cancellation remains the authority for remote Slurm tasks.
-Python 3 must be available on batch nodes before a site payload loads modules.
-
-The supervisor cleans descendants after success, failure, timeout, interruption,
-or loss of its parent. CI callers capture the expected parent before Python
-starts; orphaned startup or a changed parent is rejected before launching work.
-It sends TERM, escalates to KILL, and waits for children.
-Linux uses a child subreaper for orphaned descendants. macOS uses a unique
-inherited process cookie to find descendants that changed groups or sessions;
-environment snapshots remain in memory. Nested supervisors retain ancestor
-ownership so outer cleanup can recover their descendants too. Cleanup never
-selects processes by executable name or all processes belonging to a user.
-
-`runregression` uses the supplied `GKYL_PROCESS_GUARD` for each compile/test and
-its worker coordinator. Surrounding CI supervision also covers older baseline
-executables. Cleanup failure returns a nonzero status rather than reporting a
-successful command. Supervisor infrastructure/cleanup errors stop the runner
-before regression storage and cannot be acknowledged as simulation failures;
-actual command execution failures also remain failures. Signals
-received during cleanup still produce an interrupted status. Standalone timeout
-escalation remains a timeout, while an unrelated SIGKILL remains a crash.
-No containers or additional Jenkins permissions are needed.
-As with any userspace supervisor, forcibly killing all supervisors, losing the
-host, or an uninterruptible kernel task can prevent cleanup; Slurm allocation
-recovery still runs when the Pipeline can finalize.
-
-Verify local cleanup with:
-
-```sh
-python3 -m unittest discover -s ci/jenkins -p test_process_guard.py
-```
-
-On macOS these tests require permission to inspect the current user's process
-environments. The opt-in disposable-controller tests
-also exercise a real sandboxed Pipeline completing and being aborted.
+To change controller settings, credentials, or machine configuration, edit the
+protected setup file and follow [update a managed installation](README.setup.md#update-a-managed-installation).
+Shell overrides affect the current CLI invocation; they do not update Jenkins's
+persistent configuration.

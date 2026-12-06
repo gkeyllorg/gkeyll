@@ -2,8 +2,10 @@
 
 This directory contains the settings and submitted job scripts for each cluster.
 For installation, CLI use and adding a new cluster, see the
-[Slurm CI setup guide](../README.slurm_cluster.md). The
-[profile reference](#shell-profile-reference) below lists every editable option.
+[Slurm CI setup guide](../README.slurm_cluster.md). Use the
+[profile reference](#shell-profile-reference) to choose settings, the
+[site script contract](#site-script-contract) when editing job scripts, and
+[verification steps](#verification-before-enabling-a-profile) before deployment.
 
 ## Profile and test scripts
 
@@ -13,7 +15,7 @@ A cluster can have separate CPU and GPU profiles.
 | File pattern | Purpose |
 | --- | --- |
 | `slurm_ci_profile_PROFILE.sh` | Bash assignments selecting machine scripts, submitted scripts, resource requests and controller defaults. Read by the shared configuration loader; not submitted to Slurm. |
-| `slurm-unit-tests.PROFILE.sh` | Submitted job script that prepares the site environment and runs candidate unit tests. |
+| `slurm-unit-tests.PROFILE.sh` | Submitted job script that prepares the site environment and runs candidate or baseline unit tests. |
 | `slurm-serial-regression-tests.PROFILE.sh` | Submitted job script that creates serial regression baselines or checks candidate results against them. Serial tests may run concurrently within the allocation. |
 | `slurm-parallel-regression-tests.PROFILE.sh` | Submitted job script that creates or checks parallel regression results; the regression driver launches each MPI test. |
 
@@ -27,7 +29,7 @@ rather than duplicating them in `#SBATCH` directives.
 
 All shipped profiles compile on the Jenkins agent. A cluster that compiles
 inside Slurm also supplies its own `SLURM_CI_BUILD_SCRIPT`; see the
-[build script contract](../README.slurm_cluster.md#compilation-inside-slurm).
+[build script contract](#compilation-inside-slurm).
 Shared Jenkins code and submission/build helpers remain in the parent directory.
 
 ## Shell profile reference
@@ -155,3 +157,81 @@ Keep credentials and Jenkins-only variables in the protected setup configuration
 not in committed profiles. The JSON snapshot is generated automatically; you do
 not edit it.
 
+## Site script contract
+
+### Scripts submitted to Slurm
+
+Start from the three test scripts for a shipped profile. Each runs on compute
+nodes for candidate testing and, on cache misses, for baseline creation.
+
+Keep site module loads, unloads, runtime exports and launch commands in these
+scripts, before test execution. Do not duplicate profile resources in `#SBATCH`
+directives. Preserve `set -euo pipefail` and propagate preparation/test failures.
+Parallel regression drivers launch MPI tests using manifest cuts: provide enough
+resources, retain the `parallel-c-4` results directory, and do not wrap the
+driver in an outer MPI launch.
+
+### Inputs and outputs
+
+The Pipeline exports `CI_WORKSPACE`, candidate/baseline source directories
+(`CI_CANDIDATE_DIR`, `CI_BASELINE_DIR`) and installation prefixes
+(`CI_CANDIDATE_PREFIX`, `CI_BASELINE_PREFIX`) as appropriate for the job type.
+Regression scripts receive `CI_REGRESSION_MODE` (`baseline-create` or
+`candidate-check`) and `CI_TRUSTED_CHECKER`; serial scripts also receive
+`CI_SERIAL_REGRESSION_JOBS` and `CI_SERIAL_REGRESSION_TEST_TIMEOUT`.
+`CI_SLURM_CPUS_PER_TASK` and `CI_SLURM_GPUS_PER_TASK` describe the allocation.
+All resolved scalar `SLURM_CI_*` settings are inherited. Unit payloads receive
+`CI_UNIT_DIR` and `CI_UNIT_LABEL` (`candidate` or `baseline`); write results to
+`$CI_WORKSPACE/$CI_UNIT_LABEL-unit-results.txt` and duration to
+`$CI_WORKSPACE/$CI_UNIT_LABEL-unit-test-seconds.txt`. Keep the trusted reporter
+wrapper around build/test commands so their observations are captured on the
+machine that executes them.
+
+Submitted scripts and the checker come from the pinned trusted snapshot.
+Preserve the shipped scripts' summary/timing filenames, including
+`ci-serial-regression-summary.txt`, `ci-parallel-regression-summary.txt`, and
+candidate/baseline `*-serial-c-*` / `*-parallel-c-*` timing files. The checker
+receives the frozen `$CI_WORKSPACE/ci-ok2fail-effective.txt` input, the summary
+path, and the baseline results directory. Keep these arguments when adapting
+a shipped script; do not replace the frozen input with a checkout-local list.
+
+### Compilation inside Slurm
+
+With `SLURM_CI_BUILD_LOCATION=slurm`, each build operation submits your
+`SLURM_CI_BUILD_SCRIPT`. That script prepares its environment and calls the
+shared helper:
+
+```sh
+#!/bin/bash -l
+set -euo pipefail
+# Site-specific preparation here.
+bash "$CI_BUILD_HELPER"
+```
+
+The helper receives `CI_BUILD_ACTION` (`deps`, `configure`, `unit`, `install`,
+`serial-compile`, `parallel-compile`), `CI_BUILD_SOURCE`, `CI_BUILD_PREFIX`,
+`CI_BUILD_LABEL` and `CI_WORKSPACE`. It sources `SLURM_CI_ENV_SCRIPT` and uses
+the machine scripts in the corresponding candidate/baseline tree. The environment
+script must initialize any required module functions. Each operation completes
+before its dependent stage.
+
+## Verification before enabling a profile
+
+From the repository root, run the available CI development tests:
+
+```sh
+python3 -m unittest discover -s ci/jenkins -p 'test_*.py'
+bash ci/jenkins/test_baseline_cache.sh
+java -cp /path/to/groovy-all.jar groovy.ui.GroovyMain ci/jenkins/test_slurm_pipeline.groovy
+```
+
+The Groovy fixtures exercise bootstrap, cache reuse/builds, failures and cleanup
+with mocked Pipeline steps, and syntax-check reached shell steps. Use Jenkins's
+Groovy JAR. These checks do not validate site modules, storage visibility,
+scheduler policy or actual CPU/GPU execution.
+
+Before enabling a new site, try its machine/build scripts in a disposable shared
+checkout. In live Jenkins, run a same-SHA candidate/baseline comparison through
+unit, serial and parallel jobs, then repeat to confirm a baseline-cache hit.
+Abort short queued and running jobs and an agent-side compilation. Verify that
+allocations and test/compiler processes disappear after completion or abort.
