@@ -1642,13 +1642,27 @@ struct gkyl_app_restart_status gkyl_gyrokinetic_app_from_file_neut_species(
 );
 
 /**
- * Initialize the gyrokinetic app from a specific frame.
+ * Restore the gyrokinetic app and its clock from a specific frame.
+ * A static field uses its frame-zero checkpoint.
  *
  * @param app App object
  * @param frame frame to read
  */
 struct gkyl_app_restart_status gkyl_gyrokinetic_app_read_from_frame(
   gkyl_gyrokinetic_app *app, int frame
+);
+
+/**
+ * Restore a checkpoint taken after a field was frozen at a phase boundary.
+ * Rebuild the Boltzmann reference from the boundary ions before loading the
+ * checkpoint distributions. An evolving field is solved at the checkpoint.
+ *
+ * @param app App object.
+ * @param frame Distribution frame to read.
+ * @param field_frame Frame holding the frozen potential (ignored for evolving fields).
+ */
+struct gkyl_app_restart_status gkyl_gyrokinetic_app_read_from_frame_with_field(
+  gkyl_gyrokinetic_app *app, int frame, int field_frame
 );
 
 /**
