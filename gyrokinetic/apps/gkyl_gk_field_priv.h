@@ -49,6 +49,11 @@ void gk_field_fem_new_boltzmann(struct gkyl_gyrokinetic_app *app, struct gk_fiel
  */
 const struct gkyl_array *gk_field_boltzmann_nphi_ref(const struct gk_field *field);
 
+// Update the sheath reference using the current charge density and the supplied ion distributions.
+void gk_field_boltzmann_calc_reference(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, double tcurr, const struct gkyl_array *fin[]
+);
+
 /**
  * Initialize the FEM object for 1D (1x) field solves.
  * Used for simulations with one configuration space dimension.
