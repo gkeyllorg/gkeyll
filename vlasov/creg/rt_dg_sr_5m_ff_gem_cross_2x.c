@@ -26,10 +26,12 @@
 // not zero: the sheet diffuses).
 //
 // Figures of merit at t = 87 w0/c (64 x 32 cells, serendipity p1, 1330 steps): the reconnected flux
-// int |B_y(x, y = 0)| dx / 2 grows from 0.200 to 0.659 B0 w0. The field energy falls from 987.4 to
-// 842.3 and the fluid energy (the sum of tau of the two species) rises from 73.37 to 219.4; their
-// sum changes by at most 1.1e-3 of its value, and the totals of D are kept to round-off (below
-// 2e-13). The run amplifies round-off: the Lua input gives the reconnected flux 0.673.
+// int |B_y(x, y = 0)| dx / 2 grows from 0.200 to 0.728 B0 w0. The field energy falls from 987.5 to
+// 838.3 and the fluid energy (the sum of tau of the two species) rises from 73.37 to 222.5; their
+// sum changes by at most 1.9e-6 of its value, and the totals of D are kept to round-off (below
+// 2e-13). The final state keeps the symmetry of the problem under the half-turn about the z
+// axis ((x, y) -> (-x, -y), which reverses the x and y components of E, B and the momenta): E and
+// its image differ by less than 5e-10 of the L2 norm of E. The Lua input gives the same figures.
 
 #include <math.h>
 #include <stdio.h>
@@ -317,7 +319,6 @@ main(int argc, char **argv)
     .epsilon0 = ctx.epsilon0,
     .mu0 = ctx.mu0,
     .mgnErrorSpeedFactor = 1.0,
-    .limit_em = true,
 
     .init = evalFieldInit,
     .ctx = &ctx,

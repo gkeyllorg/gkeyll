@@ -694,6 +694,10 @@ struct gkyl_vlasov_field {
   // no damping). The damping is an explicit source of the transport step, and the step is bounded
   // with it.
   double mgnErrorDampFactor;
+  // Upwind penalty of the interface fluxes of the Maxwell solver (E_B): the flux is the average of
+  // the fluxes of the two cells minus upwind_tau times half the jump of the characteristic waves,
+  // weighted by the magnitudes of their speeds (0, the default: central fluxes; 1: upwind fluxes).
+  double upwind_tau;
   double K_phi, K_psi; // Geometric source coefficients for electric/magnetic cleaning fields.
 
   void *ctx; // Context for initial condition init function for Vlasov-Maxwell.
@@ -708,9 +712,10 @@ struct gkyl_vlasov_field {
   bool use_ghost_current;
   bool use_geom_sources; // Include the geometric source terms of the GR Maxwell (D, B) field.
 
-  // Vlasov-Maxwell boundary conditions. GKYL_FIELD_OPEN (the Maxwell field on the identity map)
-  // is the characteristic boundary of gkyl_bc_maxwell_open: the outgoing waves leave and the
-  // incoming waves are those of the initial condition.
+  // Vlasov-Maxwell boundary conditions. GKYL_FIELD_ABSORB and GKYL_FIELD_OPEN (the Maxwell field
+  // E_B) are upwind fluxes through the boundary face: with ABSORB the outgoing waves leave and no
+  // wave enters; with OPEN (on the identity map) the incoming waves are those of the initial
+  // condition.
   enum gkyl_field_bc_type bcx[2], bcy[2], bcz[2];
 
   // Vlasov-Poisson boundary conditions.

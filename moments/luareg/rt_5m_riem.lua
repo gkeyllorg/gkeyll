@@ -3,6 +3,10 @@
 -- A. Hakim, J. Loverich and U. Shumlak (2006), "A high resolution wave propagation scheme for ideal Two-Fluid plasma equations",
 -- Journal of Computational Physics, Volume 219 (1): 418-442.
 -- https://www.sciencedirect.com/science/article/pii/S0021999106001707
+--
+-- The interval [0, 1] of the article is extended by 5 on each side: a light signal (c = 1) from the
+-- jump at x = 0.5 that reaches a copy edge returns to [0, 1] no earlier than t = 10.5, after the
+-- end of the run.
 
 local Moments = G0.Moments
 local Euler = G0.Moments.Eq.Euler
@@ -33,8 +37,8 @@ rhol_elc = rhol_ion * mass_elc / mass_ion -- Left electron mass density.
 rhor_elc = rhor_ion * mass_elc / mass_ion -- Right electron mass density.
 
 -- Simulation parameters.
-Nx = 1024 -- Cell count (x-direction).
-Lx = 1.0 -- Domain size (x-direction).
+Nx = 8192 -- Cell count (x-direction).
+x_ext = 5.0 -- Extent of the domain beyond [0, 1] on each side (x-direction).
 cfl_frac = 0.95 -- CFL coefficient.
 
 t_end = 10.0 -- Final simulation time.
@@ -52,8 +56,8 @@ momentApp = Moments.App.new {
   integratedMomentCalcs = integrated_mom_calcs,
   dtFailureTol = dt_failure_tol,
   numFailuresMax = num_failures_max,
-  lower = { 0.0 },
-  upper = { Lx },
+  lower = { -x_ext },
+  upper = { 1.0 + x_ext },
   cells = { Nx },
   cflFrac = cfl_frac,
 

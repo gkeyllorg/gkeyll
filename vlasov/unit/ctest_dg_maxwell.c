@@ -5,11 +5,14 @@
 #include <gkyl_alloc.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_maxwell.h>
+#include <gkyl_dg_maxwell_conf_flux_surf.h>
 #include <gkyl_dg_maxwell_priv.h>
 #include <gkyl_hyper_dg.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_vlasov_position_map.h>
+#include <gkyl_wave_geom.h>
+#include <gkyl_wv_maxwell.h>
 
 void
 test_dg_max_ho()
@@ -27,13 +30,15 @@ test_dg_max_ho()
   struct gkyl_vlasov_position_map_inp inp_pmap[GKYL_MAX_CDIM] = {0};
   struct gkyl_vlasov_position_map *pos_map =
     gkyl_vlasov_position_map_new(&grid, &crange, &crange_ext, &basis, inp_pmap, false);
+  struct gkyl_array *conf_flux_surf =
+    gkyl_array_new(GKYL_DOUBLE, gkyl_dg_maxwell_conf_flux_surf_num_comp(&basis), crange_ext.volume);
 
   // Input structure for building the dg eqn object
   struct gkyl_dg_maxwell_inp inp_dg_maxwell = {
     .cbasis = &basis,
     .crange = &crange,
     .jacob_pos = pos_map->jacob_pos,
-    .conf_flux_surf = 0,
+    .conf_flux_surf = conf_flux_surf,
     .lightSpeed = 1.0,
     .field_id = GKYL_FIELD_E_B,
     .elcErrorSpeedFactor = 0.5,
@@ -59,17 +64,38 @@ test_dg_max_ho()
   TEST_CHECK(m_on_dev->maxwell_data.gamma == 0.25);
 
   gkyl_dg_eqn_release(eqn);
+  gkyl_array_release(conf_flux_surf);
   gkyl_vlasov_position_map_release(pos_map);
 }
 
-// Absorbing boundaries: with the central flux on the interior faces and the boundary surface
-// kernels on every edge of the domain, the rate of change of the energy
+// Energy of the face-flux update. With the interface flux
+//   Fhat = (F_l + F_r)/2 - tau s (Q_r - Q_l)/2
+// (s the speed of each component: c for the tangential fields, c chi for (E_n, phi) and c gamma
+// for (B_n, psi)) and absorbing boundaries on every edge of the domain, the rate of change of the
+// energy
 //   (1/2) int [ |E|^2 + c^2 phi^2 + c^2 |B|^2 + psi^2 ] dx
-// of any state is minus one half of the boundary integral of the wave speeds times the energy
-// densities of the pairs they carry: c for the tangential fields, c chi for (E_n, phi) and
-// c gamma for (B_n, psi). The ghost cells hold large values that must not enter.
+// of any state is minus one half of the boundary integral of the speeds times the energy
+// densities of the components, minus tau/2 times the integral over the interior faces of the
+// speeds times the energy densities of the jumps. The ghost cells hold large values that must not
+// enter.
+
+// Speeds times the energy densities of the components of q on a face of direction dir.
+static double
+maxwell_face_energy_density(int dir, double c, double chi, double gamma, const double *q)
+{
+  double c2 = c * c, density = 0.0;
+  for (int d = 0; d < 3; ++d) {
+    if (d == dir) {
+      density += c * chi * q[d] * q[d] + c * gamma * c2 * q[3 + d] * q[3 + d];
+    } else {
+      density += c * q[d] * q[d] + c * c2 * q[3 + d] * q[3 + d];
+    }
+  }
+  return density + c * chi * c2 * q[6] * q[6] + c * gamma * q[7] * q[7];
+}
+
 static void
-test_dg_maxwell_absorb(int cdim, int poly_order, bool use_tensor)
+test_dg_maxwell_energy(int cdim, int poly_order, bool use_tensor, double tau)
 {
   struct gkyl_basis basis;
   if (use_tensor) {
@@ -89,27 +115,40 @@ test_dg_maxwell_absorb(int cdim, int poly_order, bool use_tensor)
   struct gkyl_vlasov_position_map *pos_map =
     gkyl_vlasov_position_map_new(&grid, &crange, &crange_ext, &basis, inp_pmap, false);
 
-  double light_speed = 1.5, elc_error_speed_fact = 0.75, mgn_error_speed_fact = 1.25;
+  double light_speed = 1.5, chi = 0.75, gamma = 1.25;
+  struct gkyl_wv_eqn *maxwell = gkyl_wv_maxwell_new(light_speed, chi, gamma, false);
+  struct gkyl_wave_geom *geom = gkyl_wave_geom_new(&grid, &crange_ext, 0, 0, false);
+  struct gkyl_array *conf_flux_surf =
+    gkyl_array_new(GKYL_DOUBLE, gkyl_dg_maxwell_conf_flux_surf_num_comp(&basis), crange_ext.volume);
+  struct gkyl_dg_maxwell_conf_flux_surf_inp inp_flux = {
+    .conf_basis = &basis,
+    .conf_range = &crange,
+    .wv_eqn = maxwell,
+    .geom = geom,
+    .jacob_pos = pos_map->jacob_pos,
+    .tau = tau,
+    .use_gpu = false,
+  };
+  for (int d = 0; d < 2 * cdim; ++d) {
+    inp_flux.bc[d] = GKYL_DG_MAXWELL_FLUX_BC_ABSORB;
+  }
+  struct gkyl_dg_maxwell_conf_flux_surf *calc_flux = gkyl_dg_maxwell_conf_flux_surf_inew(&inp_flux);
+
   struct gkyl_dg_maxwell_inp inp_dg_maxwell = {
     .cbasis = &basis,
     .crange = &crange,
     .jacob_pos = pos_map->jacob_pos,
-    .conf_flux_surf = 0,
+    .conf_flux_surf = conf_flux_surf,
     .lightSpeed = light_speed,
     .field_id = GKYL_FIELD_E_B,
-    .elcErrorSpeedFactor = elc_error_speed_fact,
-    .mgnErrorSpeedFactor = mgn_error_speed_fact,
+    .elcErrorSpeedFactor = chi,
+    .mgnErrorSpeedFactor = gamma,
     .use_gpu = false,
   };
   struct gkyl_dg_eqn *eqn = gkyl_dg_maxwell_inew(&inp_dg_maxwell);
-  double chi = light_speed * elc_error_speed_fact, gamma = light_speed * mgn_error_speed_fact;
   double light_speed_sq = light_speed * light_speed;
 
-  // Boundary surface kernels on every edge.
   int up_dirs[GKYL_MAX_DIM] = {0, 1, 2}, zero_flux_flags[2 * GKYL_MAX_DIM] = {0};
-  for (int d = 0; d < cdim; ++d) {
-    zero_flux_flags[d] = zero_flux_flags[d + cdim] = 1;
-  }
   struct gkyl_hyper_dg *slvr =
     gkyl_hyper_dg_new(&grid, &basis, eqn, cdim, up_dirs, zero_flux_flags, 1, false);
 
@@ -132,12 +171,12 @@ test_dg_maxwell_absorb(int cdim, int poly_order, bool use_tensor)
 
   gkyl_array_clear(rhs, 0.0);
   gkyl_array_clear(cflrate, 0.0);
+  gkyl_dg_maxwell_conf_flux_surf_advance(calc_flux, &crange, em, conf_flux_surf);
   gkyl_hyper_dg_advance(slvr, &crange, em, cflrate, rhs);
 
   // Energy weights of the eight components.
   double weight[8] = {1.0, 1.0, 1.0, light_speed_sq, light_speed_sq, light_speed_sq, light_speed_sq,
                       1.0};
-
   double cell_fac = grid.cellVolume / pow(2.0, cdim);
   double energy_rate = 0.0;
   gkyl_range_iter_init(&iter, &crange);
@@ -152,7 +191,7 @@ test_dg_maxwell_absorb(int cdim, int poly_order, bool use_tensor)
     }
   }
 
-  // Boundary integral with a four-point Gauss-Legendre rule in each direction of the face.
+  // Face integrals with a four-point Gauss-Legendre rule in each direction of the face.
   double gl_node[4] = {
     -0.8611363115940526, -0.3399810435848563, 0.3399810435848563, 0.8611363115940526
   };
@@ -161,90 +200,104 @@ test_dg_maxwell_absorb(int cdim, int poly_order, bool use_tensor)
   };
   int num_face_quad = cdim == 1 ? 1 : (cdim == 2 ? 4 : 16);
 
-  double boundary_rate = 0.0;
+  double face_rate = 0.0;
   for (int dir = 0; dir < cdim; ++dir) {
     double face_fac = grid.cellVolume / grid.dx[dir] / pow(2.0, cdim - 1);
-    for (int edge = 0; edge < 2; ++edge) {
-      gkyl_range_iter_init(&iter, &crange);
-      while (gkyl_range_iter_next(&iter)) {
-        if (iter.idx[dir] != (edge == 0 ? crange.lower[dir] : crange.upper[dir])) {
-          continue;
+    // The lower face of every cell and the upper face of the last cell of the direction.
+    gkyl_range_iter_init(&iter, &crange);
+    while (gkyl_range_iter_next(&iter)) {
+      const double *em_d = gkyl_array_cfetch(em, gkyl_range_idx(&crange, iter.idx));
+      bool is_lower_edge = iter.idx[dir] == crange.lower[dir];
+      bool is_upper_edge = iter.idx[dir] == crange.upper[dir];
+      int idx_l[GKYL_MAX_DIM];
+      gkyl_copy_int_arr(cdim, iter.idx, idx_l);
+      idx_l[dir] -= 1;
+      const double *em_l = gkyl_array_cfetch(em, gkyl_range_idx(&crange, idx_l));
+
+      for (int n = 0; n < num_face_quad; ++n) {
+        // Reference coordinates of the quadrature node on the face.
+        double xi_lo[3], xi_up[3], xi_l[3], quad_weight = 1.0;
+        int node = n;
+        for (int d = 0; d < cdim; ++d) {
+          if (d == dir) {
+            xi_lo[d] = -1.0;
+            xi_up[d] = xi_l[d] = 1.0;
+          } else {
+            xi_lo[d] = xi_up[d] = xi_l[d] = gl_node[node % 4];
+            quad_weight *= gl_weight[node % 4];
+            node /= 4;
+          }
         }
-        const double *em_d = gkyl_array_cfetch(em, gkyl_range_idx(&crange, iter.idx));
-
-        for (int n = 0; n < num_face_quad; ++n) {
-          // Reference coordinates of the quadrature node on the face.
-          double xi[3], quad_weight = 1.0;
-          int node = n;
-          for (int d = 0; d < cdim; ++d) {
-            if (d == dir) {
-              xi[d] = edge == 0 ? -1.0 : 1.0;
-            } else {
-              xi[d] = gl_node[node % 4];
-              quad_weight *= gl_weight[node % 4];
-              node /= 4;
-            }
-          }
-          double val[8];
-          for (int c = 0; c < 8; ++c) {
-            val[c] = basis.eval_expand(xi, &em_d[c * num_basis]);
-          }
-
-          double density = 0.0;
-          for (int c = 0; c < 3; ++c) {
-            if (c == dir) {
-              density += light_speed * chi * val[c] * val[c];
-              density += light_speed * gamma * light_speed_sq * val[3 + c] * val[3 + c];
-            } else {
-              density += light_speed * val[c] * val[c];
-              density += light_speed * light_speed_sq * val[3 + c] * val[3 + c];
-            }
-          }
-          density += light_speed * chi * light_speed_sq * val[6] * val[6];
-          density += light_speed * gamma * val[7] * val[7];
-
-          boundary_rate -= 0.5 * face_fac * quad_weight * density;
+        double q_lo[8], q_up[8], jump[8];
+        for (int c = 0; c < 8; ++c) {
+          q_lo[c] = basis.eval_expand(xi_lo, &em_d[c * num_basis]);
+          q_up[c] = basis.eval_expand(xi_up, &em_d[c * num_basis]);
+          jump[c] = is_lower_edge ? 0.0 : q_lo[c] - basis.eval_expand(xi_l, &em_l[c * num_basis]);
         }
+        double density = 0.0;
+        if (is_lower_edge) {
+          density += maxwell_face_energy_density(dir, light_speed, chi, gamma, q_lo);
+        }
+        if (is_upper_edge) {
+          density += maxwell_face_energy_density(dir, light_speed, chi, gamma, q_up);
+        }
+        density += tau * maxwell_face_energy_density(dir, light_speed, chi, gamma, jump);
+        face_rate -= 0.5 * face_fac * quad_weight * density;
       }
     }
   }
 
-  TEST_CHECK(boundary_rate < 0.0);
-  TEST_CHECK(gkyl_compare(energy_rate, boundary_rate, 1e-12));
-  TEST_MSG("energy rate %.15e, boundary integral %.15e", energy_rate, boundary_rate);
+  TEST_CHECK(face_rate < 0.0);
+  TEST_CHECK(gkyl_compare(energy_rate, face_rate, 1e-12));
+  TEST_MSG(
+    "%dx p%d tau = %g: energy rate %.15e, face integrals %.15e", cdim, poly_order, tau, energy_rate,
+    face_rate
+  );
 
   gkyl_array_release(em);
   gkyl_array_release(rhs);
   gkyl_array_release(cflrate);
   gkyl_hyper_dg_release(slvr);
   gkyl_dg_eqn_release(eqn);
+  gkyl_dg_maxwell_conf_flux_surf_release(calc_flux);
+  gkyl_array_release(conf_flux_surf);
+  gkyl_wave_geom_release(geom);
+  gkyl_wv_eqn_release(maxwell);
   gkyl_vlasov_position_map_release(pos_map);
 }
 
-void
-test_dg_maxwell_absorb_1x()
+static void
+test_dg_maxwell_energy_all(int cdim, int poly_order, bool use_tensor)
 {
-  test_dg_maxwell_absorb(1, 1, false);
-  test_dg_maxwell_absorb(1, 2, false);
-  test_dg_maxwell_absorb(1, 3, false);
+  test_dg_maxwell_energy(cdim, poly_order, use_tensor, 0.0);
+  test_dg_maxwell_energy(cdim, poly_order, use_tensor, 0.6);
+  test_dg_maxwell_energy(cdim, poly_order, use_tensor, 1.0);
 }
 
 void
-test_dg_maxwell_absorb_2x()
+test_dg_maxwell_energy_1x()
 {
-  test_dg_maxwell_absorb(2, 1, false);
-  test_dg_maxwell_absorb(2, 2, false);
-  test_dg_maxwell_absorb(2, 3, false);
-  test_dg_maxwell_absorb(2, 2, true);
-  test_dg_maxwell_absorb(2, 3, true);
+  test_dg_maxwell_energy_all(1, 1, false);
+  test_dg_maxwell_energy_all(1, 2, false);
+  test_dg_maxwell_energy_all(1, 3, false);
 }
 
 void
-test_dg_maxwell_absorb_3x()
+test_dg_maxwell_energy_2x()
 {
-  test_dg_maxwell_absorb(3, 1, false);
-  test_dg_maxwell_absorb(3, 2, false);
-  test_dg_maxwell_absorb(3, 2, true);
+  test_dg_maxwell_energy_all(2, 1, false);
+  test_dg_maxwell_energy_all(2, 2, false);
+  test_dg_maxwell_energy_all(2, 3, false);
+  test_dg_maxwell_energy_all(2, 2, true);
+  test_dg_maxwell_energy_all(2, 3, true);
+}
+
+void
+test_dg_maxwell_energy_3x()
+{
+  test_dg_maxwell_energy_all(3, 1, false);
+  test_dg_maxwell_energy_all(3, 2, false);
+  test_dg_maxwell_energy_all(3, 2, true);
 }
 
 #ifdef GKYL_HAVE_CUDA
@@ -267,13 +320,16 @@ test_dg_max_dev()
   struct gkyl_vlasov_position_map_inp inp_pmap[GKYL_MAX_CDIM] = {0};
   struct gkyl_vlasov_position_map *pos_map =
     gkyl_vlasov_position_map_new(&grid, &crange, &crange_ext, &basis, inp_pmap, true);
+  struct gkyl_array *conf_flux_surf = gkyl_array_cu_dev_new(
+    GKYL_DOUBLE, gkyl_dg_maxwell_conf_flux_surf_num_comp(&basis), crange_ext.volume
+  );
 
   // Input structure for building the dg eqn object
   struct gkyl_dg_maxwell_inp inp_dg_maxwell = {
     .cbasis = &basis,
     .crange = &crange,
     .jacob_pos = pos_map->jacob_pos,
-    .conf_flux_surf = 0,
+    .conf_flux_surf = conf_flux_surf,
     .lightSpeed = 1.0,
     .field_id = GKYL_FIELD_E_B,
     .elcErrorSpeedFactor = 0.5,
@@ -296,6 +352,7 @@ test_dg_max_dev()
   /* TEST_CHECK( nfail == 0 ); */
 
   gkyl_dg_eqn_release(eqn);
+  gkyl_array_release(conf_flux_surf);
   gkyl_vlasov_position_map_release(pos_map);
 }
 
@@ -303,9 +360,9 @@ test_dg_max_dev()
 
 TEST_LIST = {
   {"dg_max_ho", test_dg_max_ho},
-  {"dg_maxwell_absorb_1x", test_dg_maxwell_absorb_1x},
-  {"dg_maxwell_absorb_2x", test_dg_maxwell_absorb_2x},
-  {"dg_maxwell_absorb_3x", test_dg_maxwell_absorb_3x},
+  {"dg_maxwell_energy_1x", test_dg_maxwell_energy_1x},
+  {"dg_maxwell_energy_2x", test_dg_maxwell_energy_2x},
+  {"dg_maxwell_energy_3x", test_dg_maxwell_energy_3x},
 #ifdef GKYL_HAVE_CUDA
   {"dg_max_dev", test_dg_max_dev},
 #endif

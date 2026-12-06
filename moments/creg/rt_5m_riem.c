@@ -3,6 +3,10 @@
 // A. Hakim, J. Loverich and U. Shumlak (2006), "A high resolution wave propagation scheme for ideal Two-Fluid plasma equations",
 // Journal of Computational Physics, Volume 219 (1): 418-442.
 // https://www.sciencedirect.com/science/article/pii/S0021999106001707
+//
+// The interval [0, 1] of the article is extended by 5 on each side: a light signal (c = 1) from the
+// jump at x = 0.5 that reaches a copy edge returns to [0, 1] no earlier than t = 10.5, after the
+// end of the run.
 
 #include <math.h>
 #include <stdio.h>
@@ -53,7 +57,7 @@ struct riem_ctx {
 
   // Simulation parameters.
   int Nx; // Cell count (x-direction).
-  double Lx; // Domain size (x-direction).
+  double x_ext; // Extent of the domain beyond [0, 1] on each side (x-direction).
   double cfl_frac; // CFL coefficient.
 
   double t_end; // Final simulation time.
@@ -93,8 +97,8 @@ create_ctx(void)
   double rhor_elc = rhor_ion * mass_elc / mass_ion; // Right electron mass density.
 
   // Simulation parameters.
-  int Nx = 1024; // Cell count (x-direction).
-  double Lx = 1.0; // Domain size (x-direction).
+  int Nx = 8192; // Cell count (x-direction).
+  double x_ext = 5.0; // Extent of the domain beyond [0, 1] on each side (x-direction).
   double cfl_frac = 0.95; // CFL coefficient.
 
   double t_end = 10.0; // Final simulation time.
@@ -124,7 +128,7 @@ create_ctx(void)
     .rhol_elc = rhol_elc,
     .rhor_elc = rhor_elc,
     .Nx = Nx,
-    .Lx = Lx,
+    .x_ext = x_ext,
     .cfl_frac = cfl_frac,
     .t_end = t_end,
     .num_frames = num_frames,
@@ -328,8 +332,8 @@ main(int argc, char **argv)
   struct gkyl_moment app_inp = {
 
     .ndim = 1,
-    .lower = {0.0},
-    .upper = {ctx.Lx},
+    .lower = {-ctx.x_ext},
+    .upper = {1.0 + ctx.x_ext},
     .cells = {NX},
 
     .cfl_frac = ctx.cfl_frac,

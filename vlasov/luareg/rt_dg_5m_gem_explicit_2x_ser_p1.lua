@@ -8,14 +8,13 @@
 -- is explicit (use_explicit_sources); the light-wave CFL condition keeps omega_pe dt at 0.33, so
 -- the rate of the source does not set the time-step. The fluids use the HLLC flux of the Riemann
 -- solver (rp_type) with the characteristic slope limiter (limit_fluid) and the vertex positivity
--- limiter, and the field its slope limiter (limit_em) and divergence cleaning of the magnetic field
--- (mgnErrorSpeedFactor = 1).
+-- limiter, and the field the central flux (upwind_tau = 0, no slope limiter) with divergence
+-- cleaning of the magnetic field (mgnErrorSpeedFactor = 1).
 --
 -- Figures of merit at t = 25 / Omega_ci (64 x 32 cells, serendipity p1, 4167 steps): the
--- reconnected flux int |B_y(x, y = 0)| dx / 2 grows from 0.0200 to 0.1208 and the field energy
--- falls from 1.511 to 1.260, while the total energy (field plus fluid kinetic and internal energy)
--- falls by 0.17%. The run amplifies round-off, so the late-time figures agree between runs only to
--- a few percent: the C input gives the flux 0.1178.
+-- reconnected flux int |B_y(x, y = 0)| dx / 2 grows from 0.0200 to 0.1430 and the field energy
+-- falls from 1.511 to 1.253, while the total energy (field plus fluid kinetic and internal energy)
+-- falls by 2.7e-5 of its value; the C input gives the same figures.
 
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
@@ -140,7 +139,6 @@ vlasovApp = Vlasov.App.new {
   field = Vlasov.Field.new {
     epsilon0 = epsilon0, mu0 = mu0,
     mgnErrorSpeedFactor = 1.0,
-    limitField = true,
 
     init = function (t, xn)
       local x, y = xn[1], xn[2]

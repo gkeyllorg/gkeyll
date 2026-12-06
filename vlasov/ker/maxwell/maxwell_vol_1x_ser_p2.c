@@ -50,7 +50,8 @@ GKYL_CU_DH double maxwell_vol_1x_ser_p2(const gkyl_maxwell_inp *meq, const doubl
   outPs[1] += 1.7320508075688772*bx[0]*c2gamma*dx0*jacob_cx_inv; 
   outPs[2] += 3.872983346207417*bx[1]*c2gamma*dx0*jacob_cx_inv; 
 
+  const double max_speed = meq->c*fmax(1.0, fmax(chi, gamma)); 
   double cflFreq = 0.0; 
-  cflFreq += meq->c/dx[0]*jacob_cx_inv; 
+  cflFreq += max_speed/dx[0]*jacob_cx_inv; 
   return 5.0*cflFreq; 
 } 

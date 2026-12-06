@@ -330,7 +330,7 @@ fluid_em_coupling_update_maxwell(
     // the start of the step (B is not changed by the sources) entering as the effective current
     // -eps0 c^2 curl B; the transport step then drifts B with this E.
     gkyl_array_clear(fl_em->curl_rhs, 0.0);
-    gkyl_hyper_dg_advance(field->slvr, &app->local, field->em, field->cflrate, fl_em->curl_rhs);
+    vm_field_maxwell_rhs(app, field, field->em, fl_em->curl_rhs);
     // Leapfrog in the kinetic currents: each kinetic species deposits -q/eps0 M1 of its
     // distribution at the start of the step on the E rows, as it does on the stage right-hand
     // side of an explicit update; the transport step then moves it with the E of this step.

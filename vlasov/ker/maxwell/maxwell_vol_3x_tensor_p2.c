@@ -248,9 +248,10 @@ GKYL_CU_DH double maxwell_vol_3x_tensor_p2(const gkyl_maxwell_inp *meq, const do
   outPs[25] += 3.872983346207417*bz[18]*c2gamma*dx2*jacob_cz_inv+3.872983346207417*by[19]*c2gamma*dx1*jacob_cy_inv+1.7320508075688772*bx[22]*c2gamma*dx0*jacob_cx_inv; 
   outPs[26] += 3.872983346207417*bz[23]*c2gamma*dx2*jacob_cz_inv+3.872983346207417*by[24]*c2gamma*dx1*jacob_cy_inv+3.872983346207417*bx[25]*c2gamma*dx0*jacob_cx_inv; 
 
+  const double max_speed = meq->c*fmax(1.0, fmax(chi, gamma)); 
   double cflFreq = 0.0; 
-  cflFreq += meq->c/dx[0]*jacob_cx_inv; 
-  cflFreq += meq->c/dx[1]*jacob_cy_inv; 
-  cflFreq += meq->c/dx[2]*jacob_cz_inv; 
+  cflFreq += max_speed/dx[0]*jacob_cx_inv; 
+  cflFreq += max_speed/dx[1]*jacob_cy_inv; 
+  cflFreq += max_speed/dx[2]*jacob_cz_inv; 
   return 5.0*cflFreq; 
 } 

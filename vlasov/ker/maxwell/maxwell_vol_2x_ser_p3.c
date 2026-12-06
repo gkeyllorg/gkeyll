@@ -125,8 +125,9 @@ GKYL_CU_DH double maxwell_vol_2x_ser_p3(const gkyl_maxwell_inp *meq, const doubl
   outPs[10] += 1.7320508075688772*by[8]*c2gamma*dx1*jacob_cy_inv+5.916079783099615*bx[6]*c2gamma*dx0*jacob_cx_inv+2.6457513110645907*bx[2]*c2gamma*dx0*jacob_cx_inv; 
   outPs[11] += 5.916079783099615*by[7]*c2gamma*dx1*jacob_cy_inv+2.6457513110645907*by[1]*c2gamma*dx1*jacob_cy_inv+1.7320508075688772*bx[9]*c2gamma*dx0*jacob_cx_inv; 
 
+  const double max_speed = meq->c*fmax(1.0, fmax(chi, gamma)); 
   double cflFreq = 0.0; 
-  cflFreq += meq->c/dx[0]*jacob_cx_inv; 
-  cflFreq += meq->c/dx[1]*jacob_cy_inv; 
+  cflFreq += max_speed/dx[0]*jacob_cx_inv; 
+  cflFreq += max_speed/dx[1]*jacob_cy_inv; 
   return 7.0*cflFreq; 
 } 

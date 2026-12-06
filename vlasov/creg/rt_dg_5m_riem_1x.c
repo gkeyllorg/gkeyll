@@ -4,15 +4,21 @@
 // (https://ammar-hakim.org/sj/je/je4/je4-twofluid-shock.html), adapted from Section 7.1 of A.
 // Hakim, J. Loverich and U. Shumlak (2006), "A high resolution wave propagation scheme for ideal
 // Two-Fluid plasma equations", Journal of Computational Physics 219 (1): 418-442: m_i / m_e =
-// 1836.2, c = 1, and the ion skin depth equal to the domain length. The fluid-field coupling is the
-// staggered operator split with the implicit fluid-Maxwell source step.
+// 1836.2, c = 1, and the ion skin depth equal to the width of [0, 1], the interval of the original
+// problem, with the jump at x = 0.5. The domain extends 5 beyond it on each side: a light signal
+// from the jump that reaches a copy edge returns to [0, 1] no earlier than t = 10.5, after the end
+// of the run. The fluid-field coupling is the staggered operator split with the implicit
+// fluid-Maxwell source step.
 //
 // The fluids use the HLLC flux of the Riemann solver (rp_type) with the vertex positivity limiter,
-// and the field its slope limiter (limit_em).
+// and the field the central flux plus a quarter of the upwind penalty of its Riemann solver
+// (upwind_tau = 0.25), with no slope limiter.
 //
-// Figures of merit at t = 10 (256 cells, serendipity p1, 8534 steps): the cell averages of the ion
-// density lie between 0.118 and 1.06, those of the electron pressure between 4.1e-6 and 5.6e-5, and
-// those of B_y between -0.0137 and 0.0059.
+// Figures of merit at t = 10 (2048 cells, serendipity p1, 6207 steps), from the cell averages of
+// the whole domain: the ion density lies between 0.122 and 1.03, the electron pressure between
+// 3.97e-6 and 5.27e-5, and B_y between -0.00699 and 0.00411. The converged values, from the
+// finite-volume counterpart at 32768 cells (-x 32768), which 16384 cells and this input at 8192
+// cells reproduce to 0.1%, are 0.122 and 1.03, 3.96e-6 and 5.36e-5, and -0.00708 and 0.00417.
 
 #include <math.h>
 #include <stdio.h>
@@ -62,7 +68,7 @@ struct riem_ctx {
 
   // Simulation parameters.
   int Nx; // Cell count (configuration space: x-direction).
-  double Lx; // Domain size (configuration space: x-direction).
+  double x_ext; // Extent beyond [0, 1] on each side (configuration space: x-direction).
   int poly_order; // Polynomial order.
   double cfl_frac; // CFL coefficient.
 
@@ -101,8 +107,8 @@ create_ctx(void)
   double rhor_elc = rhor_ion * mass_elc / mass_ion; // Right electron mass density.
 
   // Simulation parameters.
-  int Nx = 256; // Cell count (configuration space: x-direction).
-  double Lx = 1.0; // Domain size (configuration space: x-direction).
+  int Nx = 2048; // Cell count (configuration space: x-direction).
+  double x_ext = 5.0; // Extent beyond [0, 1] on each side (configuration space: x-direction).
   int poly_order = 1; // Polynomial order.
   double cfl_frac = 0.9; // CFL coefficient.
 
@@ -133,7 +139,7 @@ create_ctx(void)
     .rhol_elc = rhol_elc,
     .rhor_elc = rhor_elc,
     .Nx = Nx,
-    .Lx = Lx,
+    .x_ext = x_ext,
     .poly_order = poly_order,
     .cfl_frac = cfl_frac,
     .t_end = t_end,
@@ -266,7 +272,7 @@ main(int argc, char **argv)
     .epsilon0 = ctx.epsilon0,
     .mu0 = ctx.mu0,
 
-    .limit_em = true,
+    .upwind_tau = 0.25,
 
     .init = evalFieldInit,
     .ctx = &ctx,
@@ -309,8 +315,8 @@ main(int argc, char **argv)
 
     .cdim = 1,
     .vdim = 0,
-    .lower = {0.0},
-    .upper = {ctx.Lx},
+    .lower = {-ctx.x_ext},
+    .upper = {1.0 + ctx.x_ext},
     .cells = {NX},
 
     .poly_order = ctx.poly_order,
@@ -322,20 +328,22 @@ main(int argc, char **argv)
 
     .num_species = 2,
     .species =
-      {{
-         .name = "elc",
-         .type = GKYL_SPECIES_FLUID,
-         .charge = ctx.charge_elc,
-         .mass = ctx.mass_elc,
-         .fluid = elc,
-       },
-       {
-         .name = "ion",
-         .type = GKYL_SPECIES_FLUID,
-         .charge = ctx.charge_ion,
-         .mass = ctx.mass_ion,
-         .fluid = ion,
-       }},
+      {
+        {
+          .name = "elc",
+          .type = GKYL_SPECIES_FLUID,
+          .charge = ctx.charge_elc,
+          .mass = ctx.mass_elc,
+          .fluid = elc,
+        },
+        {
+          .name = "ion",
+          .type = GKYL_SPECIES_FLUID,
+          .charge = ctx.charge_ion,
+          .mass = ctx.mass_ion,
+          .fluid = ion,
+        },
+      },
 
     .field = field,
 

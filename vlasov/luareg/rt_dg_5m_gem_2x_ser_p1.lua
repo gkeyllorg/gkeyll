@@ -8,14 +8,14 @@
 -- is the staggered operator split with the implicit fluid-Maxwell source step; with divergence
 -- cleaning the transport step advances B and the correction potential together through its stages.
 -- The fluids use the HLLC flux of the Riemann solver (rp_type) with the characteristic slope
--- limiter (limit_fluid) and the vertex positivity limiter, and the field its slope limiter
--- (limit_em) and divergence cleaning of the magnetic field (mgnErrorSpeedFactor = 1).
+-- limiter (limit_fluid) and the vertex positivity limiter, and the field the central flux
+-- (upwind_tau = 0, no slope limiter) with divergence cleaning of the magnetic field
+-- (mgnErrorSpeedFactor = 1).
 --
 -- Figures of merit at t = 25 / Omega_ci (64 x 32 cells, serendipity p1, 4167 steps): the
--- reconnected flux int |B_y(x, y = 0)| dx / 2 grows from 0.0200 to 0.1305 and the field energy
--- falls from 1.511 to 1.267, while the total energy (field plus fluid kinetic and internal energy)
--- rises by 0.15%. The run amplifies round-off, so the late-time figures agree between runs only to
--- a few percent: the C input gives the flux 0.1277.
+-- reconnected flux int |B_y(x, y = 0)| dx / 2 grows from 0.0200 to 0.1611 and the field energy
+-- falls from 1.511 to 1.205, while the total energy (field plus fluid kinetic and internal energy)
+-- changes by less than 1e-5 of its value; the C input gives the same figures.
 
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
@@ -137,7 +137,6 @@ vlasovApp = Vlasov.App.new {
   field = Vlasov.Field.new {
     epsilon0 = epsilon0, mu0 = mu0,
     mgnErrorSpeedFactor = 1.0,
-    limitField = true,
 
     init = function (t, xn)
       local x, y = xn[1], xn[2]

@@ -8,9 +8,9 @@
 #include <gkyl_array.h>
 #include <gkyl_array_integrate.h>
 #include <gkyl_bc_basic.h>
-#include <gkyl_bc_maxwell_open.h>
 #include <gkyl_dg_calc_em_vars.h>
 #include <gkyl_dg_gr_maxwell_conf_flux_surf.h>
+#include <gkyl_dg_maxwell_conf_flux_surf.h>
 #include <gkyl_dg_gr_maxwell_geom_source.h>
 #include <gkyl_dynvec.h>
 #include <gkyl_eqn_type.h>
@@ -154,11 +154,9 @@ struct vm_field {
         *bc_buffer_up_fixed[3]; // fixed buffers for time independent BCs
       // fixed buffers for GR fields without Jc
       struct gkyl_array *bc_buffer_lo_fixed_no_J[3], *bc_buffer_up_fixed_no_J[3];
-      // Open BCs: the held field (the initial condition, read in the ghost cells) and the
-      // updaters of the open edges (NULL without one).
+      // Open BCs: the held field (the initial condition, read in the ghost cells; NULL without an
+      // open edge).
       struct gkyl_array *em_open_held;
-      struct gkyl_bc_maxwell_open *bc_open_lo[3],
-        *bc_open_up[3];
 
       struct gkyl_array *em_host; // host copy for use IO and initialization
 
@@ -168,6 +166,12 @@ struct vm_field {
       double sigma_max; // largest sigma over the local range (0 without a layer)
 
       gkyl_hyper_dg *slvr; // Maxwell solver
+      // Face fluxes of the standard Maxwell solve (NULL for GR Maxwell).
+      struct gkyl_dg_maxwell_conf_flux_surf *calc_flux_surf;
+      // Face fluxes of the solve from em (its ghost cells set) into conf_flux_surf.
+      void (*flux_surf_func)(
+        gkyl_vlasov_app *app, struct vm_field *field, const struct gkyl_array *em
+      );
 
       double psi_damp_rate; // decay rate of the correction potential psi (0: no damping)
       struct gkyl_array *psi_damp; // psi, for its damping (NULL without damping)
@@ -247,7 +251,7 @@ struct vm_field {
   struct gkyl_array *em_no_J; // EM field without its Jacobian weight (GR: det_h; mapped E_B: J)
   struct gkyl_array *em_no_J_host; // host copy for I/O
   int num_surf_conf_nodes; // number of surface nodes at configuration-space surfaces
-  struct gkyl_array *conf_flux_surf; // Modal expansion of surface fluxes at conf-space surfaces.
+  struct gkyl_array *conf_flux_surf; // Modal expansions of the face fluxes of the Maxwell solve.
   struct gkyl_dg_gr_maxwell_conf_flux_surf
     *calc_conf_flux; // Updater for computing modal expansion of surface fluxes (conf).
 
@@ -618,6 +622,20 @@ void vm_field_buffer_fixed_func_bc(gkyl_vlasov_app *app, struct vm_field *field)
  * @return Maximum stable time-step
  */
 double vm_field_rhs(
+  gkyl_vlasov_app *app, struct vm_field *field, const struct gkyl_array *em, struct gkyl_array *rhs
+);
+
+/**
+ * Accumulate the right-hand side of Maxwell's equations (curl and cleaning terms) of a field onto
+ * rhs: the face fluxes of em, then the volume and surface terms of the solver. Accumulates the CFL
+ * frequency onto the cflrate of the field.
+ *
+ * @param app Vlasov app object
+ * @param field Pointer to field
+ * @param em Input field, with its ghost cells set
+ * @param rhs Right-hand side to increment
+ */
+void vm_field_maxwell_rhs(
   gkyl_vlasov_app *app, struct vm_field *field, const struct gkyl_array *em, struct gkyl_array *rhs
 );
 

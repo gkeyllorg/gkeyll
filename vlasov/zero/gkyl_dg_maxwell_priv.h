@@ -12,18 +12,6 @@
 // functions
 
 // Types for various kernels
-typedef double (*maxwell_surf_t)(
-  const gkyl_maxwell_inp *meq, const double *w, const double *dx, const double *jacob_pos_l,
-  const double *jacob_pos_c, const double *jacob_pos_r, const double *ql, const double *qc,
-  const double *qr, double *GKYL_RESTRICT out
-);
-
-typedef double (*maxwell_boundary_surf_t)(
-  const gkyl_maxwell_inp *meq, const double *w, const double *dx, const double *jacob_pos_edge,
-  const double *jacob_pos_skin, const int edge, const double *qedge, const double *qskin,
-  double *GKYL_RESTRICT out
-);
-
 typedef double (*maxwell_surf_from_flux_t)(
   const double *w, const double *dx, const double *flux_l, const double *flux_r,
   double *GKYL_RESTRICT out
@@ -41,12 +29,6 @@ typedef struct {
   vol_termf_t kernels[4];
 } gkyl_dg_maxwell_vol_kern_list;
 typedef struct {
-  maxwell_surf_t kernels[4];
-} gkyl_dg_maxwell_surf_kern_list;
-typedef struct {
-  maxwell_boundary_surf_t kernels[4];
-} gkyl_dg_maxwell_boundary_surf_kern_list;
-typedef struct {
   maxwell_gr_maxwell_vol_t kernels[4];
 } gkyl_dg_maxwell_gr_maxwell_vol_kern_list;
 typedef struct {
@@ -62,14 +44,10 @@ struct dg_maxwell {
     *jacob_pos; // Configuration-space position-map Jacobian (borrowed; never NULL:
   // callers without a nonuniform map pass an identity position map).
 
-  maxwell_surf_t surf[3]; // pointers to surface kernels
-  // Surface kernels of the cells on an edge of the domain whose boundary condition is a flux
-  // through the boundary face (absorbing boundaries; see the zero_flux_flags of hyper_dg).
-  maxwell_boundary_surf_t boundary_surf[3];
-  bool use_conf_flux_surf; // If using configuration-space fluxes for streaming terms (GR Maxwell).
+  bool is_gr; // If the fields are those of GR Maxwell (with nodal geometry).
   const struct gkyl_array
-    *conf_flux_surf; // Nodal expansion of fluxes at configuration space surfaces.
-  maxwell_surf_from_flux_t surf_from_flux[3]; // Surface terms for streaming using fluxes.
+    *conf_flux_surf; // Modal expansion of fluxes at configuration space surfaces.
+  maxwell_surf_from_flux_t surf_from_flux[3]; // Surface terms from the stored face fluxes.
 
   maxwell_gr_maxwell_vol_t vol; // pointers to volume kernels (for nodal geometry)
   const struct gkyl_surf_and_vol_node_arrays *lapse; // nodal expansion of lapse
@@ -248,89 +226,46 @@ GKYL_CU_D static const gkyl_dg_maxwell_gr_maxwell_vol_kern_list ten_gr_maxwell_v
   {NULL, gr_maxwell_vol_3x_tensor_p1, gr_maxwell_vol_3x_tensor_p2, NULL} // 2
 };
 
-// Surface kernel list: x-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_maxwell_surf_kern_list ser_surf_x_kernels[] = {
+// Surface kernel list (lift of the stored face fluxes): x-direction (Serendipity basis)
+GKYL_CU_D static const gkyl_dg_maxwell_surf_from_flux_kern_list ser_surf_x_kernels[] = {
   {NULL, maxwell_surfx_1x_ser_p1, maxwell_surfx_1x_ser_p2, maxwell_surfx_1x_ser_p3}, // 0
   {NULL, maxwell_surfx_2x_ser_p1, maxwell_surfx_2x_ser_p2, maxwell_surfx_2x_ser_p3}, // 1
   {NULL, maxwell_surfx_3x_ser_p1, maxwell_surfx_3x_ser_p2, NULL} // 2
 };
 
 // Surface kernel list: x-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_maxwell_surf_kern_list ten_surf_x_kernels[] = {
+GKYL_CU_D static const gkyl_dg_maxwell_surf_from_flux_kern_list ten_surf_x_kernels[] = {
   {NULL, maxwell_surfx_1x_ser_p1, maxwell_surfx_1x_ser_p2, maxwell_surfx_1x_ser_p3}, // 0
   {NULL, maxwell_surfx_2x_ser_p1, maxwell_surfx_2x_tensor_p2, maxwell_surfx_2x_tensor_p3}, // 1
   {NULL, maxwell_surfx_3x_ser_p1, maxwell_surfx_3x_tensor_p2, NULL} // 2
 };
 
 // Surface kernel list: y-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_maxwell_surf_kern_list ser_surf_y_kernels[] = {
+GKYL_CU_D static const gkyl_dg_maxwell_surf_from_flux_kern_list ser_surf_y_kernels[] = {
   {NULL, NULL, NULL, NULL}, // 0
   {NULL, maxwell_surfy_2x_ser_p1, maxwell_surfy_2x_ser_p2, maxwell_surfy_2x_ser_p3}, // 1
   {NULL, maxwell_surfy_3x_ser_p1, maxwell_surfy_3x_ser_p2, NULL} // 2
 };
 
 // Surface kernel list: y-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_maxwell_surf_kern_list ten_surf_y_kernels[] = {
+GKYL_CU_D static const gkyl_dg_maxwell_surf_from_flux_kern_list ten_surf_y_kernels[] = {
   {NULL, NULL, NULL, NULL}, // 0
   {NULL, maxwell_surfy_2x_ser_p1, maxwell_surfy_2x_tensor_p2, maxwell_surfy_2x_tensor_p3}, // 1
   {NULL, maxwell_surfy_3x_ser_p1, maxwell_surfy_3x_tensor_p2, NULL} // 2
 };
 
 // Surface kernel list: z-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_maxwell_surf_kern_list ser_surf_z_kernels[] = {
+GKYL_CU_D static const gkyl_dg_maxwell_surf_from_flux_kern_list ser_surf_z_kernels[] = {
   {NULL, NULL, NULL, NULL}, // 0
   {NULL, NULL, NULL, NULL}, // 1
   {NULL, maxwell_surfz_3x_ser_p1, maxwell_surfz_3x_ser_p2, NULL} // 2
 };
 
 // Surface kernel list: z-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_maxwell_surf_kern_list ten_surf_z_kernels[] = {
+GKYL_CU_D static const gkyl_dg_maxwell_surf_from_flux_kern_list ten_surf_z_kernels[] = {
   {NULL, NULL, NULL, NULL}, // 0
   {NULL, NULL, NULL, NULL}, // 1
   {NULL, maxwell_surfz_3x_ser_p1, maxwell_surfz_3x_tensor_p2, NULL} // 2
-};
-
-// Boundary surface kernel lists (the cell on an edge of the domain with a flux boundary condition)
-GKYL_CU_D static const gkyl_dg_maxwell_boundary_surf_kern_list ser_boundary_surf_x_kernels[] = {
-  {NULL, maxwell_boundary_surfx_1x_ser_p1, maxwell_boundary_surfx_1x_ser_p2,
-   maxwell_boundary_surfx_1x_ser_p3}, // 0
-  {NULL, maxwell_boundary_surfx_2x_ser_p1, maxwell_boundary_surfx_2x_ser_p2,
-   maxwell_boundary_surfx_2x_ser_p3}, // 1
-  {NULL, maxwell_boundary_surfx_3x_ser_p1, maxwell_boundary_surfx_3x_ser_p2, NULL} // 2
-};
-
-GKYL_CU_D static const gkyl_dg_maxwell_boundary_surf_kern_list ten_boundary_surf_x_kernels[] = {
-  {NULL, maxwell_boundary_surfx_1x_ser_p1, maxwell_boundary_surfx_1x_ser_p2,
-   maxwell_boundary_surfx_1x_ser_p3}, // 0
-  {NULL, maxwell_boundary_surfx_2x_ser_p1, maxwell_boundary_surfx_2x_tensor_p2,
-   maxwell_boundary_surfx_2x_tensor_p3}, // 1
-  {NULL, maxwell_boundary_surfx_3x_ser_p1, maxwell_boundary_surfx_3x_tensor_p2, NULL} // 2
-};
-
-GKYL_CU_D static const gkyl_dg_maxwell_boundary_surf_kern_list ser_boundary_surf_y_kernels[] = {
-  {NULL, NULL, NULL, NULL}, // 0
-  {NULL, maxwell_boundary_surfy_2x_ser_p1, maxwell_boundary_surfy_2x_ser_p2,
-   maxwell_boundary_surfy_2x_ser_p3}, // 1
-  {NULL, maxwell_boundary_surfy_3x_ser_p1, maxwell_boundary_surfy_3x_ser_p2, NULL} // 2
-};
-
-GKYL_CU_D static const gkyl_dg_maxwell_boundary_surf_kern_list ten_boundary_surf_y_kernels[] = {
-  {NULL, NULL, NULL, NULL}, // 0
-  {NULL, maxwell_boundary_surfy_2x_ser_p1, maxwell_boundary_surfy_2x_tensor_p2,
-   maxwell_boundary_surfy_2x_tensor_p3}, // 1
-  {NULL, maxwell_boundary_surfy_3x_ser_p1, maxwell_boundary_surfy_3x_tensor_p2, NULL} // 2
-};
-
-GKYL_CU_D static const gkyl_dg_maxwell_boundary_surf_kern_list ser_boundary_surf_z_kernels[] = {
-  {NULL, NULL, NULL, NULL}, // 0
-  {NULL, NULL, NULL, NULL}, // 1
-  {NULL, maxwell_boundary_surfz_3x_ser_p1, maxwell_boundary_surfz_3x_ser_p2, NULL} // 2
-};
-
-GKYL_CU_D static const gkyl_dg_maxwell_boundary_surf_kern_list ten_boundary_surf_z_kernels[] = {
-  {NULL, NULL, NULL, NULL}, // 0
-  {NULL, NULL, NULL, NULL}, // 1
-  {NULL, maxwell_boundary_surfz_3x_ser_p1, maxwell_boundary_surfz_3x_tensor_p2, NULL} // 2
 };
 
 // DG GR Maxwell surface kernel list: x-direction (Serendipity basis)
@@ -412,31 +347,21 @@ vol(
   const double *qIn, double *GKYL_RESTRICT qRhsOut
 )
 {
+  // GR Maxwell volume term from the nodal geometry; the CFL frequency comes from the face fluxes.
   struct dg_maxwell *maxwell = container_of(eqn, struct dg_maxwell, eqn);
-
-  // For GR problems, use conf_flux_surf
-  if (maxwell->use_conf_flux_surf) {
-    // Each cell owns the *lower* edge surface flux
-    long cidx = gkyl_range_idx(&maxwell->crange, idx);
-    const double *lapse = (const double *)gkyl_array_cfetch(maxwell->lapse->nodal_arr_vol, cidx);
-    const double *shift = (const double *)gkyl_array_cfetch(maxwell->shift->nodal_arr_vol, cidx);
-    const double *h_ij = (const double *)gkyl_array_cfetch(maxwell->h_ij->nodal_arr_vol, cidx);
-    const double *h_ij_inv =
-      (const double *)gkyl_array_cfetch(maxwell->h_ij_inv->nodal_arr_vol, cidx);
-    const double *det_h = (const double *)gkyl_array_cfetch(maxwell->det_h->nodal_arr_vol, cidx);
-    const double *jacob_pos_d = (const double *)gkyl_array_cfetch(maxwell->jacob_pos, cidx);
-
-    // For GR Maxwell the volume term does not contribute to CFL, only the conf-flux.
-    maxwell->vol(
-      &maxwell->gr_maxwell_data, xc, dx, jacob_pos_d, lapse, shift, h_ij, h_ij_inv, det_h, qIn,
-      qRhsOut
-    );
-
-    return 0.0;
-  } else {
-    // For non-GR problems, use regular volume kernel (which includes streaming terms)
-    assert(false);
-  }
+  long cidx = gkyl_range_idx(&maxwell->crange, idx);
+  const double *lapse = (const double *)gkyl_array_cfetch(maxwell->lapse->nodal_arr_vol, cidx);
+  const double *shift = (const double *)gkyl_array_cfetch(maxwell->shift->nodal_arr_vol, cidx);
+  const double *h_ij = (const double *)gkyl_array_cfetch(maxwell->h_ij->nodal_arr_vol, cidx);
+  const double *h_ij_inv =
+    (const double *)gkyl_array_cfetch(maxwell->h_ij_inv->nodal_arr_vol, cidx);
+  const double *det_h = (const double *)gkyl_array_cfetch(maxwell->det_h->nodal_arr_vol, cidx);
+  const double *jacob_pos_d = (const double *)gkyl_array_cfetch(maxwell->jacob_pos, cidx);
+  maxwell->vol(
+    &maxwell->gr_maxwell_data, xc, dx, jacob_pos_d, lapse, shift, h_ij, h_ij_inv, det_h, qIn,
+    qRhsOut
+  );
+  return 0.0;
 }
 
 GKYL_CU_D static double
@@ -447,53 +372,57 @@ surf(
   double *GKYL_RESTRICT qRhsOut
 )
 {
+  // Each cell owns the flux of its lower face; the upper face is the lower face of the cell to the
+  // right.
   struct dg_maxwell *maxwell = container_of(eqn, struct dg_maxwell, eqn);
-
-  // For GR problems, use conf_flux_surf
-  if (maxwell->use_conf_flux_surf) {
-    // Each cell owns the *lower* edge surface flux
-    long cidxC = gkyl_range_idx(&maxwell->crange, idxC);
-    long cidxR = gkyl_range_idx(&maxwell->crange, idxR);
-    const double *conf_flux_surf_l =
-      (const double *)gkyl_array_cfetch(maxwell->conf_flux_surf, cidxC);
-    const double *conf_flux_surf_r =
-      (const double *)gkyl_array_cfetch(maxwell->conf_flux_surf, cidxR);
-
-    return maxwell->surf_from_flux[dir](xcC, dxC, conf_flux_surf_l, conf_flux_surf_r, qRhsOut);
-  } else {
-    // Position-map Jacobian of the left, center, and right cells; the surface
-    // kernel divides each side's stored J*field by its own normal-direction
-    // Jacobian to recover the physical field for the interface flux. With no
-    // position map this is the owned identity array (J = 1), bit-identical to
-    // the uniform-grid kernels.
-    long cidxL = gkyl_range_idx(&maxwell->crange, idxL);
-    long cidxC = gkyl_range_idx(&maxwell->crange, idxC);
-    long cidxR = gkyl_range_idx(&maxwell->crange, idxR);
-    const double *jpl = (const double *)gkyl_array_cfetch(maxwell->jacob_pos, cidxL);
-    const double *jpc = (const double *)gkyl_array_cfetch(maxwell->jacob_pos, cidxC);
-    const double *jpr = (const double *)gkyl_array_cfetch(maxwell->jacob_pos, cidxR);
-    return maxwell->surf[dir](
-      &maxwell->maxwell_data, xcC, dxC, jpl, jpc, jpr, qInL, qInC, qInR, qRhsOut
-    );
-  }
+  long cidxC = gkyl_range_idx(&maxwell->crange, idxC);
+  long cidxR = gkyl_range_idx(&maxwell->crange, idxR);
+  const double *conf_flux_surf_l =
+    (const double *)gkyl_array_cfetch(maxwell->conf_flux_surf, cidxC);
+  const double *conf_flux_surf_r =
+    (const double *)gkyl_array_cfetch(maxwell->conf_flux_surf, cidxR);
+  return maxwell->surf_from_flux[dir](xcC, dxC, conf_flux_surf_l, conf_flux_surf_r, qRhsOut);
 }
 
-GKYL_CU_D static double
-boundary_surf(
-  const struct gkyl_dg_eqn *eqn, int dir, const double *xcEdge, const double *xcSkin,
-  const double *dxEdge, const double *dxSkin, const int *idxEdge, const int *idxSkin,
-  const int edge, const double *qInEdge, const double *qInSkin, double *GKYL_RESTRICT qRhsOut
+// "Choose Kernel" based on cdim and polyorder
+#define DG_MAXWELL_CK(lst, cdim, poly_order) lst[cdim - 1].kernels[poly_order]
+
+// Set the volume and surface kernels by the basis; host function called by the host constructor,
+// device function called on the device copy.
+GKYL_CU_D static void
+dg_maxwell_set_kernels(
+  struct dg_maxwell *maxwell, enum gkyl_basis_type b_type, int cdim, int poly_order
 )
 {
-  struct dg_maxwell *maxwell = container_of(eqn, struct dg_maxwell, eqn);
-
-  // The cell on an edge of the domain with a flux boundary condition: the central flux on its
-  // interior face and the outgoing waves only on the boundary face (absorbing boundary).
-  long cidx_edge = gkyl_range_idx(&maxwell->crange, idxEdge);
-  long cidx_skin = gkyl_range_idx(&maxwell->crange, idxSkin);
-  const double *jp_edge = (const double *)gkyl_array_cfetch(maxwell->jacob_pos, cidx_edge);
-  const double *jp_skin = (const double *)gkyl_array_cfetch(maxwell->jacob_pos, cidx_skin);
-  return maxwell->boundary_surf[dir](
-    &maxwell->maxwell_data, xcSkin, dxSkin, jp_edge, jp_skin, edge, qInEdge, qInSkin, qRhsOut
-  );
+  bool is_ser = b_type == GKYL_BASIS_MODAL_SERENDIPITY;
+  assert(is_ser || b_type == GKYL_BASIS_MODAL_TENSOR);
+  const gkyl_dg_maxwell_surf_from_flux_kern_list *surf_kernels[3];
+  if (maxwell->is_gr) {
+    const gkyl_dg_maxwell_gr_maxwell_vol_kern_list *vol_gr_kernels =
+      is_ser ? ser_gr_maxwell_vol_kernels : ten_gr_maxwell_vol_kernels;
+    maxwell->eqn.vol_term = vol;
+    maxwell->vol = DG_MAXWELL_CK(vol_gr_kernels, cdim, poly_order);
+    surf_kernels[0] = is_ser ? ser_gr_maxwell_surf_from_flux_x_kernels :
+                               tensor_gr_maxwell_surf_from_flux_x_kernels;
+    surf_kernels[1] = is_ser ? ser_gr_maxwell_surf_from_flux_y_kernels :
+                               tensor_gr_maxwell_surf_from_flux_y_kernels;
+    surf_kernels[2] = is_ser ? ser_gr_maxwell_surf_from_flux_z_kernels :
+                               tensor_gr_maxwell_surf_from_flux_z_kernels;
+  } else {
+    const gkyl_dg_maxwell_vol_kern_list *vol_kernels = is_ser ? ser_vol_kernels : ten_vol_kernels;
+    maxwell->eqn.vol_term = DG_MAXWELL_CK(vol_kernels, cdim, poly_order);
+    surf_kernels[0] = is_ser ? ser_surf_x_kernels : ten_surf_x_kernels;
+    surf_kernels[1] = is_ser ? ser_surf_y_kernels : ten_surf_y_kernels;
+    surf_kernels[2] = is_ser ? ser_surf_z_kernels : ten_surf_z_kernels;
+  }
+  maxwell->eqn.surf_term = surf;
+  // Flux boundary conditions are face fluxes (gkyl_dg_maxwell_conf_flux_surf).
+  maxwell->eqn.boundary_surf_term = 0;
+  for (int d = 0; d < 3; ++d) {
+    maxwell->surf_from_flux[d] = 0;
+  }
+  for (int d = 0; d < cdim; ++d) {
+    maxwell->surf_from_flux[d] = DG_MAXWELL_CK(surf_kernels[d], cdim, poly_order);
+    assert(maxwell->surf_from_flux[d]);
+  }
 }

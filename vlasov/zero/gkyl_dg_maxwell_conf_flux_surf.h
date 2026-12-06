@@ -1,0 +1,118 @@
+#pragma once
+
+#include <gkyl_array.h>
+#include <gkyl_basis.h>
+#include <gkyl_range.h>
+#include <gkyl_util.h>
+#include <gkyl_wave_geom.h>
+#include <gkyl_wv_eqn.h>
+
+// Object type
+typedef struct gkyl_dg_maxwell_conf_flux_surf gkyl_dg_maxwell_conf_flux_surf;
+
+// Flux boundary conditions of a face on an edge of the domain.
+enum gkyl_dg_maxwell_flux_bc {
+  GKYL_DG_MAXWELL_FLUX_BC_NONE = 0, // Interface flux with the ghost cell (ghost-cell BCs).
+  GKYL_DG_MAXWELL_FLUX_BC_ABSORB, // Outgoing waves only: a zero field outside.
+  GKYL_DG_MAXWELL_FLUX_BC_OPEN // Outgoing waves, and the incoming waves of a held field.
+};
+
+// Input packaged as a struct
+struct gkyl_dg_maxwell_conf_flux_surf_inp {
+  const struct gkyl_basis *conf_basis; // Configuration-space basis functions.
+  // Configuration-space range for indexing the arrays below (a sub-range of their extended range).
+  const struct gkyl_range *conf_range;
+  const struct gkyl_wv_eqn *wv_eqn; // Wave equation of Maxwell's equations (gkyl_wv_maxwell).
+  const struct gkyl_wave_geom *geom; // Wave geometry of the faces.
+  // Position-map Jacobian per cell (cdim blocks of polyOrder + 1 equal entries; ones without a
+  // map): the evolved fields carry it.
+  const struct gkyl_array *jacob_pos;
+  double tau; // Fraction of the upwind penalty on the interfaces (0: central, 1: upwind).
+  // Flux boundary condition of each edge: [d] the lower edge of direction d, [d + cdim] the upper
+  // one. Set only on the ranks whose range holds that edge of the global domain.
+  enum gkyl_dg_maxwell_flux_bc bc[2 * GKYL_MAX_CDIM];
+  // Held field [E (3), B (3), phi, psi] read in the ghost cells of the open edges (NULL without
+  // open edges).
+  const struct gkyl_array *held;
+  bool use_gpu; // bool to determine if on GPU.
+};
+
+/**
+ * Create a new updater to compute the numerical fluxes of Maxwell's equations on the faces of the
+ * configuration-space grid, with the layout of gkyl_dg_fluid_conf_flux_surf: every face is visited
+ * once, its flux is stored as an expansion on the surface basis on the lower face of each cell
+ * (the flux of the upper face of the last cell of a direction is stored in the ghost cell beyond
+ * it), and the surface term of the Maxwell equation object reads the stored fluxes of the two
+ * faces of a cell.
+ *
+ * The flux of an interface is computed at the surface Gauss-Legendre points from the waves of the
+ * wave equation object: Fhat = (F_l + F_r)/2 - tau (A^+ dq - A^- dq)/2, the central flux for
+ * tau = 0 and the upwind (exact Riemann) flux for tau = 1. A face with a flux boundary condition
+ * takes the upwind flux between the boundary cell and an exterior state, whatever tau:
+ * - absorbing: a zero exterior, so only the waves that leave the domain cross the face;
+ * - open: the tangential E and B of the held field (the incoming waves of the held field), and
+ *   the normal E, the potential phi and the normal B of the boundary cell, with no potential psi
+ *   (the errors of div B that reach the boundary leave the domain). The waves are those of the
+ *   vacuum: a plasma wave slower than c is partly reflected. Not with a position map.
+ *
+ * @param inp Input parameters defined in gkyl_dg_maxwell_conf_flux_surf_inp struct.
+ * @return Pointer to the surface flux updater.
+ */
+struct gkyl_dg_maxwell_conf_flux_surf *gkyl_dg_maxwell_conf_flux_surf_inew(
+  const struct gkyl_dg_maxwell_conf_flux_surf_inp *inp
+);
+
+/**
+ * Create a new updater to compute the numerical fluxes of Maxwell's equations on NV-GPU. See the
+ * inew() method for documentation.
+ *
+ * @param inp Input parameters defined in gkyl_dg_maxwell_conf_flux_surf_inp struct.
+ * @return Pointer to the surface flux updater.
+ */
+struct gkyl_dg_maxwell_conf_flux_surf *gkyl_dg_maxwell_conf_flux_surf_cu_dev_inew(
+  const struct gkyl_dg_maxwell_conf_flux_surf_inp *inp
+);
+
+/**
+ * Number of components per cell of the flux array: cdim directions times the 8 components times
+ * the surface basis functions.
+ *
+ * @param conf_basis Configuration-space basis functions.
+ * @return Number of components.
+ */
+int gkyl_dg_maxwell_conf_flux_surf_num_comp(const struct gkyl_basis *conf_basis);
+
+/**
+ * Compute the numerical fluxes on every face of the cells of a range.
+ *
+ * @param up Surface flux updater.
+ * @param conf_range Configuration-space range to update: a sub-range of the extended range the
+ *   arrays are defined on, with one layer of ghost cells beyond it in every direction.
+ * @param em Input fields (times the position-map Jacobian), with their ghost cells set.
+ * @param conf_flux_surf Output surface expansions of the fluxes: for each direction, each
+ *   component, on the lower face of the cell (gkyl_dg_maxwell_conf_flux_surf_num_comp components).
+ */
+void gkyl_dg_maxwell_conf_flux_surf_advance(
+  struct gkyl_dg_maxwell_conf_flux_surf *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *em, struct gkyl_array *conf_flux_surf
+);
+
+/**
+ * Host-side wrapper for computing the numerical fluxes on device.
+ *
+ * @param up Surface flux updater.
+ * @param conf_range Configuration-space range to update.
+ * @param em Input fields.
+ * @param conf_flux_surf Output surface expansions of the fluxes.
+ */
+void gkyl_dg_maxwell_conf_flux_surf_advance_cu(
+  struct gkyl_dg_maxwell_conf_flux_surf *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *em, struct gkyl_array *conf_flux_surf
+);
+
+/**
+ * Delete the updater.
+ *
+ * @param up Updater to delete.
+ */
+void gkyl_dg_maxwell_conf_flux_surf_release(struct gkyl_dg_maxwell_conf_flux_surf *up);

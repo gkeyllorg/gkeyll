@@ -11,16 +11,18 @@
 -- (use_explicit_sources): the Lorentz force is in the right-hand side of the fluids and their
 -- currents on that of Ampere's law in every SSP-RK3 stage, and the step resolves omega_p +
 -- |Omega_c| of each fluid. The variant of rt_dg_sr_5m_ff_gem_2x with the explicit coupling. The
--- fluids use the HLLC flux and the vertex positivity limiter, the field its slope limiter
--- (limit_em) and divergence cleaning of the magnetic field (mgnErrorSpeedFactor = 1).
+-- fluids use the HLLC flux and the vertex positivity limiter, the field the central flux
+-- (upwind_tau = 0, no slope limiter) and divergence cleaning of the magnetic field
+-- (mgnErrorSpeedFactor = 1).
 --
 -- Figures of merit at t = 87 w0/c (64 x 32 cells, serendipity p1, 1330 steps): the reconnected flux
--- int |B_y(x, y = 0)| dx / 2 grows from 0.200 to 1.682 B0 w0 (1.423 with the implicit source step).
--- The field energy falls from 987.3 to 937.6 and the fluid energy (the sum of tau of the two
--- species) rises from 73.37 to 120.5; their sum falls by 2.5e-3 of its value, and the totals of D
--- are kept to round-off (below 2e-13). The run amplifies round-off: the final states of the Lua
--- input and of the C input differ by up to 23% of their largest value (the reconnected flux by
--- 1.3%), and the mirror symmetry of the problem about the midplane y = 0 is lost.
+-- int |B_y(x, y = 0)| dx / 2 grows from 0.200 to 1.395 B0 w0 (1.365 with the implicit source step).
+-- The field energy falls from 987.4 to 953.8 and the fluid energy (the sum of tau of the two
+-- species) rises from 73.37 to 106.9; their sum falls by 8.1e-6 of its value, and the totals of D
+-- are kept to round-off (below 2e-13). The final state keeps the symmetry of the problem under
+-- the half-turn about the z axis ((x, y) -> (-x, -y), which reverses the x and y components of E, B
+-- and the momenta): E and its image differ by less than 5e-9 of the L2 norm of E. The C input gives
+-- the same figures.
 
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
@@ -135,7 +137,6 @@ vlasovApp = Vlasov.App.new {
   field = Vlasov.Field.new {
     epsilon0 = epsilon0, mu0 = mu0,
     mgnErrorSpeedFactor = 1.0,
-    limitField = true,
 
     init = function (t, xn)
       local x, y = xn[1], xn[2]

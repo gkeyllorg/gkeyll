@@ -68,6 +68,47 @@ vm_field_buffer_fixed_func_bc(gkyl_vlasov_app *app, struct vm_field *field)
   }
 }
 
+// Face fluxes of the standard Maxwell solve from em (its ghost cells set).
+static void
+vm_field_flux_surf_eb(gkyl_vlasov_app *app, struct vm_field *field, const struct gkyl_array *em)
+{
+  gkyl_dg_maxwell_conf_flux_surf_advance(
+    field->calc_flux_surf, &app->local, em, field->conf_flux_surf
+  );
+}
+
+// Face fluxes of the GR Maxwell solve from em (its ghost cells set): the fields without the
+// Jacobian, with their ghost cells, then the fluxes and their CFL frequency.
+static void
+vm_field_flux_surf_gr(gkyl_vlasov_app *app, struct vm_field *field, const struct gkyl_array *em)
+{
+  // Divide out configuration-space Jacobian.
+  gkyl_dg_gr_maxwell_divide_Jc(
+    &app->basis, &app->local, app->vm_geom->det_h, em, field->em_no_J, app->use_gpu
+  );
+
+  // Apply BCs after dividing out J so ghost cells are populated for
+  // conf_flux_surf, which references the ghost cells for the flux (except on
+  // theta-pole faces, whose flux is built from the cell next to the pole).
+  vm_field_apply_bc(app, field, field->em_no_J);
+
+  // Compute the surface expansion of the GR-Maxwell flux at configuration-space surfaces.
+  gkyl_dg_gr_maxwell_conf_flux_surf_advance(
+    field->calc_conf_flux, &app->local, &app->local_ext, field->geom->lapse, field->geom->shift,
+    field->geom->h_ij, field->geom->h_ij_inv, field->geom->det_h, em, field->em_no_J,
+    field->cflrate, field->conf_flux_surf
+  );
+}
+
+void
+vm_field_maxwell_rhs(
+  gkyl_vlasov_app *app, struct vm_field *field, const struct gkyl_array *em, struct gkyl_array *rhs
+)
+{
+  field->flux_surf_func(app, field, em);
+  gkyl_hyper_dg_advance(field->slvr, &app->local, em, field->cflrate, rhs);
+}
+
 // initialize field object
 struct vm_field *
 vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
@@ -81,9 +122,6 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     f->bc_buffer_lo_fixed_no_J[d] = f->bc_buffer_up_fixed_no_J[d] = 0;
   }
   f->em_open_held = 0;
-  for (int d = 0; d < 3; ++d) {
-    f->bc_open_lo[d] = f->bc_open_up[d] = 0;
-  }
 
   // A PKPM species takes the magnetic unit vector b = B/|B|, its gradient and d_t B/|B| of the
   // stage from the field, and reads the physical fields of the stage in em_no_J.
@@ -271,7 +309,12 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
 
   struct gkyl_dg_eqn *eqn;
 
-  // Modal surface expansion of the configuration-space flux (GR-Maxwell).
+  // Wave equation of Maxwell's equations: the Riemann solves of the face fluxes and the limiter.
+  struct gkyl_wv_eqn *maxwell = gkyl_wv_maxwell_new(c, ef, mf, app->use_gpu);
+
+  // Face fluxes of the solve, stored on the lower face of each cell.
+  f->calc_conf_flux = 0;
+  f->calc_flux_surf = 0;
   if (f->field_id == GKYL_FIELD_GR_D_B) {
     // Number of surface nodes of the tensor basis.
     f->num_surf_conf_nodes = pow(app->poly_order + 1, app->cdim - 1);
@@ -290,6 +333,57 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
       .use_gpu = app->use_gpu,
     };
     f->calc_conf_flux = gkyl_dg_gr_maxwell_conf_flux_surf_inew(&inp_conf_flux);
+    f->flux_surf_func = vm_field_flux_surf_gr;
+  } else {
+    // The Riemann problem of each interface, with upwind_tau of the upwind penalty; absorbing and
+    // open edges are upwind fluxes with an exterior state on the ranks that own the edge (their
+    // ghost cells are filled by the BC updaters below for the operations that read them).
+    struct gkyl_dg_maxwell_conf_flux_surf_inp inp_flux = {
+      .conf_basis = &app->basis,
+      .conf_range = &app->local,
+      .wv_eqn = maxwell,
+      .geom = app->geom,
+      .jacob_pos = app->pos_map->jacob_pos,
+      .tau = f->info.upwind_tau,
+      .use_gpu = app->use_gpu,
+    };
+    bool has_open = false;
+    for (int d = 0; d < app->cdim; ++d) {
+      const enum gkyl_field_bc_type *bc = d == 0 ? f->info.bcx :
+                                                   (d == 1 ? f->info.bcy : f->info.bcz);
+      bool is_periodic = false;
+      for (int i = 0; i < app->num_periodic_dir; ++i) {
+        is_periodic = is_periodic || app->periodic_dirs[i] == d;
+      }
+      for (int e = 0; e < 2; ++e) {
+        enum gkyl_dg_maxwell_flux_bc flux_bc = GKYL_DG_MAXWELL_FLUX_BC_NONE;
+        if (!is_periodic && bc[e] == GKYL_FIELD_ABSORB) {
+          flux_bc = GKYL_DG_MAXWELL_FLUX_BC_ABSORB;
+        }
+        if (!is_periodic && bc[e] == GKYL_FIELD_OPEN) {
+          flux_bc = GKYL_DG_MAXWELL_FLUX_BC_OPEN;
+          has_open = true;
+        }
+        bool owns_edge = e == 0 ? app->local.lower[d] == app->global.lower[d] :
+                                  app->local.upper[d] == app->global.upper[d];
+        inp_flux.bc[d + e * app->cdim] = owns_edge ? flux_bc : GKYL_DG_MAXWELL_FLUX_BC_NONE;
+      }
+    }
+    if (has_open) {
+      if (!app->pos_map->is_identity) {
+        gkyl_exit("vm_field: open boundaries need the Maxwell field (E, B) without a position map."
+        );
+      }
+      // The held field of the open edges: the initial condition, read in the ghost cells.
+      f->em_open_held = mkarr(app->use_gpu, 8 * app->basis.num_basis, app->local_ext.volume);
+      inp_flux.held = f->em_open_held;
+    }
+    f->conf_flux_surf = mkarr(
+      app->use_gpu, gkyl_dg_maxwell_conf_flux_surf_num_comp(&app->basis), app->local_ext.volume
+    );
+    gkyl_array_clear(f->conf_flux_surf, 0.0);
+    f->calc_flux_surf = gkyl_dg_maxwell_conf_flux_surf_inew(&inp_flux);
+    f->flux_surf_func = vm_field_flux_surf_eb;
   }
 
   // Input structure for building the dg eqn object
@@ -298,7 +392,7 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     .crange = &app->local,
     .jacob_pos =
       app->pos_map->jacob_pos, // position-map Jacobian for the mapped curl (identity => no effect)
-    .conf_flux_surf = (f->field_id == GKYL_FIELD_GR_D_B) ? f->conf_flux_surf : 0,
+    .conf_flux_surf = f->conf_flux_surf,
     .lapse = (f->field_id == GKYL_FIELD_GR_D_B) ? app->vm_geom->lapse : 0,
     .shift = (f->field_id == GKYL_FIELD_GR_D_B) ? app->vm_geom->shift : 0,
     .h_ij = (f->field_id == GKYL_FIELD_GR_D_B) ? app->vm_geom->h_ij : 0,
@@ -313,25 +407,18 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
   eqn = gkyl_dg_maxwell_inew(&inp_dg_maxwell);
 
   int up_dirs[GKYL_MAX_DIM] = {0, 1, 2}, zero_flux_flags[2 * GKYL_MAX_DIM] = {false};
-
-  // Absorbing edges: the solver updates the cells of the edge with the boundary surface kernels of
-  // the equation (the outgoing waves only), on the ranks that own the edge. The BC updaters below
-  // fill the ghost cells of the edge for the operations that read them (limiter).
   for (int d = 0; d < app->cdim; ++d) {
     const enum gkyl_field_bc_type *bc = d == 0 ? f->info.bcx : (d == 1 ? f->info.bcy : f->info.bcz);
     bool is_periodic = false;
     for (int i = 0; i < app->num_periodic_dir; ++i) {
       is_periodic = is_periodic || app->periodic_dirs[i] == d;
     }
-    bool absorb_lo = !is_periodic && bc[0] == GKYL_FIELD_ABSORB;
-    bool absorb_up = !is_periodic && bc[1] == GKYL_FIELD_ABSORB;
-    if ((absorb_lo || absorb_up) && f->field_id != GKYL_FIELD_E_B) {
-      gkyl_exit(
-        "vm_field: absorbing boundaries are only supported with the standard Maxwell field (E_B)."
-      );
+    bool has_flux_bc = !is_periodic && (bc[0] == GKYL_FIELD_ABSORB || bc[1] == GKYL_FIELD_ABSORB ||
+                                        bc[0] == GKYL_FIELD_OPEN || bc[1] == GKYL_FIELD_OPEN);
+    if (has_flux_bc && f->field_id != GKYL_FIELD_E_B) {
+      gkyl_exit("vm_field: absorbing and open boundaries are only supported with the standard "
+                "Maxwell field (E_B).");
     }
-    zero_flux_flags[d] = absorb_lo && app->local.lower[d] == app->global.lower[d];
-    zero_flux_flags[d + app->cdim] = absorb_up && app->local.upper[d] == app->global.upper[d];
   }
 
   // Maxwell solver
@@ -352,7 +439,6 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     );
   }
 
-  struct gkyl_wv_eqn *maxwell = gkyl_wv_maxwell_new(c, ef, mf, app->use_gpu);
   // Create updaters for limiting EM fields
   f->calc_em_vars = gkyl_dg_calc_em_vars_new(
     &app->grid, &app->basis, &app->local_ext, maxwell, app->geom, limiter_fac, 0, app->use_gpu
@@ -489,34 +575,6 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
       f->em->ncomp, app->cdim, app->use_gpu
     );
 
-    if (f->lower_bc[d] == GKYL_FIELD_OPEN || f->upper_bc[d] == GKYL_FIELD_OPEN) {
-      if (f->field_id != GKYL_FIELD_E_B || f->weight_by_pos_jacob) {
-        gkyl_exit("vm_field: open boundaries need the Maxwell field (E, B) without a position map."
-        );
-      }
-      if (!f->em_open_held) {
-        f->em_open_held = mkarr(app->use_gpu, f->em->ncomp, app->local_ext.volume);
-      }
-      // The updater of the edge in bc_lo/bc_up is the copy one (the default); the ghost cells are
-      // filled by these.
-      struct gkyl_bc_maxwell_open_inp open_inp = {
-        .dir = d,
-        .basis = app->basis_on_dev,
-        .light_speed = 1.0 / sqrt(f->info.epsilon0 * f->info.mu0),
-        .held = f->em_open_held,
-        .use_gpu = app->use_gpu,
-      };
-      if (f->lower_bc[d] == GKYL_FIELD_OPEN) {
-        open_inp.edge = GKYL_LOWER_EDGE;
-        open_inp.ghost_range = &app->lower_ghost[d];
-        f->bc_open_lo[d] = gkyl_bc_maxwell_open_inew(&open_inp);
-      }
-      if (f->upper_bc[d] == GKYL_FIELD_OPEN) {
-        open_inp.edge = GKYL_UPPER_EDGE;
-        open_inp.ghost_range = &app->upper_ghost[d];
-        f->bc_open_up[d] = gkyl_bc_maxwell_open_inew(&open_inp);
-      }
-    }
     if (f->lower_bc[d] == GKYL_FIELD_FIXED_FUNC) {
       f->bc_buffer_lo_fixed[d] = mkarr(app->use_gpu, f->em->ncomp, app->lower_ghost[d].volume);
       if (f->field_id == GKYL_FIELD_GR_D_B) {
@@ -815,7 +873,7 @@ vm_field_calc_diag_vars(gkyl_vlasov_app *app, struct vm_field *field)
     // emnew is free scratch between time steps.
     gkyl_array_clear(field->cflrate, 0.0);
     gkyl_array_clear(field->emnew, 0.0);
-    gkyl_hyper_dg_advance(field->slvr, &app->local, field->em, field->cflrate, field->emnew);
+    vm_field_maxwell_rhs(app, field, field->em, field->emnew);
     vm_field_calc_dtB(app, field, field->emnew);
   }
 }
@@ -965,28 +1023,8 @@ vm_field_rhs(
   gkyl_array_clear(field->cflrate, 0.0);
   gkyl_array_clear(rhs, 0.0);
 
-  if (field->field_id == GKYL_FIELD_GR_D_B) {
-    // Divide out configuration-space Jacobian.
-    gkyl_dg_gr_maxwell_divide_Jc(
-      &app->basis, &app->local, app->vm_geom->det_h, em, field->em_no_J, app->use_gpu
-    );
-
-    // Apply BCs after dividing out J so ghost cells are populated for
-    // conf_flux_surf, which references the ghost cells for the flux (except on
-    // theta-pole faces, whose flux is built from the cell next to the pole). The
-    // input em already has its BCs applied by the caller.
-    vm_field_apply_bc(app, field, field->em_no_J);
-
-    // Compute the surface expansion of the GR-Maxwell flux at configuration-space surfaces.
-    gkyl_dg_gr_maxwell_conf_flux_surf_advance(
-      field->calc_conf_flux, &app->local, &app->local_ext, field->geom->lapse, field->geom->shift,
-      field->geom->h_ij, field->geom->h_ij_inv, field->geom->det_h, em, field->em_no_J,
-      field->cflrate, field->conf_flux_surf
-    );
-  }
-
   if (!field->info.is_static) {
-    gkyl_hyper_dg_advance(field->slvr, &app->local, em, field->cflrate, rhs);
+    vm_field_maxwell_rhs(app, field, em, rhs);
 
     gkyl_array_reduce_range(field->omega_cfl, field->cflrate, GKYL_MAX, &app->local);
 
@@ -1044,6 +1082,7 @@ vm_field_apply_bc(gkyl_vlasov_app *app, const struct vm_field *field, struct gky
         case GKYL_FIELD_SYM_WALL:
         case GKYL_FIELD_THETA_POLE:
         case GKYL_FIELD_RESERVOIR:
+        case GKYL_FIELD_OPEN:
           gkyl_bc_basic_advance(field->bc_lo[d], field->bc_buffer, f);
           break;
 
@@ -1051,10 +1090,6 @@ vm_field_apply_bc(gkyl_vlasov_app *app, const struct vm_field *field, struct gky
           gkyl_bc_basic_advance(
             field->bc_lo[d], vm_field_get_fixed_func_bc_buffer(field, f, d, GKYL_LOWER_EDGE), f
           );
-          break;
-
-        case GKYL_FIELD_OPEN:
-          gkyl_bc_maxwell_open_advance(field->bc_open_lo[d], f);
           break;
 
         default:
@@ -1068,6 +1103,7 @@ vm_field_apply_bc(gkyl_vlasov_app *app, const struct vm_field *field, struct gky
         case GKYL_FIELD_SYM_WALL:
         case GKYL_FIELD_THETA_POLE:
         case GKYL_FIELD_RESERVOIR:
+        case GKYL_FIELD_OPEN:
           gkyl_bc_basic_advance(field->bc_up[d], field->bc_buffer, f);
           break;
 
@@ -1075,10 +1111,6 @@ vm_field_apply_bc(gkyl_vlasov_app *app, const struct vm_field *field, struct gky
           gkyl_bc_basic_advance(
             field->bc_up[d], vm_field_get_fixed_func_bc_buffer(field, f, d, GKYL_UPPER_EDGE), f
           );
-          break;
-
-        case GKYL_FIELD_OPEN:
-          gkyl_bc_maxwell_open_advance(field->bc_open_up[d], f);
           break;
 
         default:
@@ -1335,13 +1367,16 @@ vm_field_release(const gkyl_vlasov_app *app, struct vm_field *f)
     gkyl_array_release(f->em_no_J);
     gkyl_array_release(f->em_no_J_host);
     gkyl_dg_gr_maxwell_conf_flux_surf_release(f->calc_conf_flux);
-    gkyl_array_release(f->conf_flux_surf);
     if (f->use_geom_sources) {
       gkyl_dg_gr_maxwell_geom_source_release(f->calc_geom_source);
       gkyl_array_release(f->geom_source);
     }
   }
   gkyl_array_release(f->em_host);
+  gkyl_array_release(f->conf_flux_surf);
+  if (f->calc_flux_surf) {
+    gkyl_dg_maxwell_conf_flux_surf_release(f->calc_flux_surf);
+  }
 
   gkyl_array_release(f->bc_buffer);
   gkyl_array_release(f->cflrate);
@@ -1395,14 +1430,6 @@ vm_field_release(const gkyl_vlasov_app *app, struct vm_field *f)
   }
   if (f->em_open_held) {
     gkyl_array_release(f->em_open_held);
-  }
-  for (int d = 0; d < 3; ++d) {
-    if (f->bc_open_lo[d]) {
-      gkyl_bc_maxwell_open_release(f->bc_open_lo[d]);
-    }
-    if (f->bc_open_up[d]) {
-      gkyl_bc_maxwell_open_release(f->bc_open_up[d]);
-    }
   }
   // Copy BCs are allocated by default. Need to free.
   for (int d = 0; d < app->cdim; ++d) {

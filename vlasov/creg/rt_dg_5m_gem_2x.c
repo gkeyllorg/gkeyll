@@ -8,16 +8,17 @@
 // is the staggered operator split with the implicit fluid-Maxwell source step; with divergence
 // cleaning the transport step advances B and the correction potential together through its stages.
 // The fluids use the HLLC flux of the Riemann solver (rp_type) with the characteristic slope
-// limiter (limit_fluid) and the vertex positivity limiter, and the field its slope limiter
-// (limit_em) and divergence cleaning of the magnetic field (mgnErrorSpeedFactor = 1).
+// limiter (limit_fluid) and the vertex positivity limiter, and the field the central flux
+// (upwind_tau = 0, no slope limiter) with divergence cleaning of the magnetic field
+// (mgnErrorSpeedFactor = 1).
 //
 // Figures of merit at t = 25 / Omega_ci (64 x 32 cells, serendipity p1, 4167 steps): the
-// reconnected flux int |B_y(x, y = 0)| dx / 2 grows from 0.0200 to 0.1277 and the field energy
-// falls from 1.511 to 1.267, while the total energy (field plus fluid kinetic and internal energy)
-// rises by 0.16%. The run amplifies round-off, so the late-time figures agree between runs only to
-// a few percent: the Lua input gives the flux 0.1305. From the cell averages of the two rows next
-// to y = 0 the flux is 0.128 here and 0.114 in the finite-volume counterpart (HLLC flux, 128 x 64
-// cells, as many values as here), whose field energy falls from 1.510 to 1.370.
+// reconnected flux int |B_y(x, y = 0)| dx / 2 grows from 0.0200 to 0.1611 and the field energy
+// falls from 1.511 to 1.205, while the total energy (field plus fluid kinetic and internal energy)
+// changes by less than 1e-5 of its value; the Lua input gives the same figures. From the cell
+// averages of the two rows next to y = 0 the flux is 0.164 here and 0.114 in the finite-volume
+// counterpart (HLLC flux, 128 x 64 cells, as many values as here), whose field energy falls from
+// 1.510 to 1.370.
 
 #include <math.h>
 #include <stdio.h>
@@ -295,7 +296,6 @@ main(int argc, char **argv)
     .epsilon0 = ctx.epsilon0,
     .mu0 = ctx.mu0,
     .mgnErrorSpeedFactor = 1.0,
-    .limit_em = true,
 
     .init = evalFieldInit,
     .ctx = &ctx,
@@ -353,24 +353,27 @@ main(int argc, char **argv)
 
     .num_species = 2,
     .species =
-      {{
-         .name = "elc",
-         .type = GKYL_SPECIES_FLUID,
-         .charge = ctx.charge_elc,
-         .mass = ctx.mass_elc,
-         .fluid = elc,
-       },
-       {
-         .name = "ion",
-         .type = GKYL_SPECIES_FLUID,
-         .charge = ctx.charge_ion,
-         .mass = ctx.mass_ion,
-         .fluid = ion,
-       }},
+      {
+        {
+          .name = "elc",
+          .type = GKYL_SPECIES_FLUID,
+          .charge = ctx.charge_elc,
+          .mass = ctx.mass_elc,
+          .fluid = elc,
+        },
+        {
+          .name = "ion",
+          .type = GKYL_SPECIES_FLUID,
+          .charge = ctx.charge_ion,
+          .mass = ctx.mass_ion,
+          .fluid = ion,
+        },
+      },
 
     .field = field,
 
-    .parallelism = {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0], app_args.cuts[1]}, .comm = comm},
+    .parallelism =
+      {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0], app_args.cuts[1]}, .comm = comm},
   };
 
   // Set app output name from the executable name (argv[0]).

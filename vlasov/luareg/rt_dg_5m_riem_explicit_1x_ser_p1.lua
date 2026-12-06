@@ -4,16 +4,21 @@
 -- (https://ammar-hakim.org/sj/je/je4/je4-twofluid-shock.html), adapted from Section 7.1 of A.
 -- Hakim, J. Loverich and U. Shumlak (2006), "A high resolution wave propagation scheme for ideal
 -- Two-Fluid plasma equations", Journal of Computational Physics 219 (1): 418-442: m_i / m_e =
--- 1836.2, c = 1, and the ion skin depth equal to the domain length. The fluid-field coupling is
--- explicit (use_explicit_sources); the light-wave CFL condition keeps omega_pe dt at 0.05, so the
--- rate of the source does not set the time-step.
+-- 1836.2, c = 1, and the ion skin depth equal to the width of [0, 1], the interval of the original
+-- problem, with the jump at x = 0.5. The domain extends 5 beyond it on each side: a light signal
+-- from the jump that reaches a copy edge returns to [0, 1] no earlier than t = 10.5, after the end
+-- of the run. The fluid-field coupling is explicit (use_explicit_sources); the light-wave CFL
+-- condition keeps omega_pe dt at 0.05, so the rate of the source does not set the time-step.
 --
 -- The fluids use the HLLC flux of the Riemann solver (rp_type) with the vertex positivity limiter,
 -- and the field its slope limiter (limit_em).
 --
--- Figures of merit at t = 10 (256 cells, serendipity p1, 8534 steps): the cell averages of the ion
--- density lie between 0.118 and 1.06, those of the electron pressure between 4.0e-6 and 5.6e-5, and
--- those of B_y between -0.0136 and 0.0059.
+-- Figures of merit at t = 10 (2048 cells, serendipity p1, 6207 steps), from the cell averages of
+-- the whole domain: the ion density lies between 0.122 and 1.03, the electron pressure between
+-- 3.96e-6 and 5.28e-5, and B_y between -0.00705 and 0.00417; the run amplifies round-off, which
+-- moves the B_y minimum in its third digit. The converged values, from the finite-volume
+-- counterpart at 32768 cells (-x 32768), which 16384 cells and this input at 8192 cells reproduce
+-- to 0.1%, are 0.122 and 1.03, 3.96e-6 and 5.36e-5, and -0.00708 and 0.00417.
 
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
@@ -41,8 +46,8 @@ rhol_elc = rhol_ion * mass_elc / mass_ion -- Left electron mass density.
 rhor_elc = rhor_ion * mass_elc / mass_ion -- Right electron mass density.
 
 -- Simulation parameters.
-Nx = 256 -- Cell count (configuration space: x-direction).
-Lx = 1.0 -- Domain size (configuration space: x-direction).
+Nx = 2048 -- Cell count (configuration space: x-direction).
+x_ext = 5.0 -- Extent beyond [0, 1] on each side (configuration space: x-direction).
 poly_order = 1 -- Polynomial order.
 basis_type = "serendipity" -- Basis function set.
 time_stepper = "rk3" -- Time integrator.
@@ -65,8 +70,8 @@ vlasovApp = Vlasov.App.new {
   integratedMomentCalcs = integrated_mom_calcs,
   dtFailureTol = dt_failure_tol,
   numFailuresMax = num_failures_max,
-  lower = { 0.0 },
-  upper = { Lx },
+  lower = { -x_ext },
+  upper = { 1.0 + x_ext },
   cells = { Nx },
   cflFrac = cfl_frac,
 

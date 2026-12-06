@@ -9,14 +9,14 @@
 // coupling is the staggered operator split with the implicit fluid-Maxwell source step, in which
 // the isothermal fluids carry no energy. The fluids use the Lax flux of the isothermal wave
 // equation object (rp_type) with the characteristic slope limiter (limit_fluid) and the vertex
-// positivity limiter of the density, and the field its slope limiter (limit_em) and divergence
-// cleaning of the magnetic field (mgnErrorSpeedFactor = 1).
+// positivity limiter of the density, and the field the central flux (upwind_tau = 0, no slope
+// limiter) with divergence cleaning of the magnetic field (mgnErrorSpeedFactor = 1).
 //
 // Figures of merit at t = 25 / Omega_ci (64 x 32 cells, serendipity p1, 4167 steps): the
-// reconnected flux int |B_y(x, y = 0)| dx / 2 grows from 0.0200 to 0.1569 (0.1570 in the Lua input)
-// and the field energy falls from 1.511 to 1.052. From the cell averages of the two rows next to
-// y = 0 the flux is 0.158 here and 0.179 in the finite-volume counterpart (Lax flux, 128 x 64
-// cells, as many values as here), whose field energy falls from 1.510 to 1.240.
+// reconnected flux int |B_y(x, y = 0)| dx / 2 grows from 0.0200 to 0.1566 and the field energy
+// falls from 1.511 to 1.077; the Lua input gives the same figures. From the cell averages of the
+// two rows next to y = 0 the flux is 0.160 here and 0.179 in the finite-volume counterpart (Lax
+// flux, 128 x 64 cells, as many values as here), whose field energy falls from 1.510 to 1.240.
 
 #include <math.h>
 #include <stdio.h>
@@ -285,7 +285,6 @@ main(int argc, char **argv)
     .epsilon0 = ctx.epsilon0,
     .mu0 = ctx.mu0,
     .mgnErrorSpeedFactor = 1.0,
-    .limit_em = true,
 
     .init = evalFieldInit,
     .ctx = &ctx,

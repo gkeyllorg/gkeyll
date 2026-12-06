@@ -9,17 +9,19 @@
 // reconnection. Periodic in x (8 pi w0), with reflecting walls for the fluids and perfectly
 // conducting walls for the field in y (4 pi w0). The fluid-field coupling is the staggered operator
 // split with the implicit fluid-Maxwell source step (the isentropic node solve of the relativistic
-// species). The fluids use the HLLC flux and the vertex positivity limiter, the field its slope
-// limiter (limit_em) and divergence cleaning of the magnetic field (mgnErrorSpeedFactor = 1).
+// species). The fluids use the HLLC flux and the vertex positivity limiter, the field the central
+// flux (upwind_tau = 0, no slope limiter) and divergence cleaning of the magnetic field
+// (mgnErrorSpeedFactor = 1).
 //
 // Figures of merit at t = 87 w0/c (64 x 32 cells, serendipity p1, 1330 steps): the reconnected flux
-// int |B_y(x, y = 0)| dx / 2 grows from 0.200 to 1.461 B0 w0 (1.661 with the explicit coupling,
-// rt_dg_sr_5m_ff_gem_explicit_2x). The field energy falls from 987.3 to 944.2 and the fluid energy
-// (the sum of tau of the two species) rises from 73.37 to 117.0; their sum changes by 3.8e-4 of its
-// value by the end and by at most 1.6e-3 during the run, and the totals of D are kept to round-off
-// (below 2e-13). The run amplifies round-off: the final states of the C input and of the Lua input
-// differ by up to 16% of their largest value (the reconnected flux by 0.2%), and the mirror
-// symmetry of the problem about the midplane y = 0 is lost.
+// int |B_y(x, y = 0)| dx / 2 grows from 0.200 to 1.365 B0 w0 (1.395 with the explicit coupling,
+// rt_dg_sr_5m_ff_gem_explicit_2x). The field energy falls from 987.4 to 949.7 and the fluid energy
+// (the sum of tau of the two species) rises from 73.37 to 111.0; their sum falls by 1.7e-6 of its
+// value by the end and changes by at most 2.0e-6 during the run, and the totals of D are kept to
+// round-off (below 2e-13). The final state keeps the symmetry of the problem under the
+// half-turn about the z axis ((x, y) -> (-x, -y), which reverses the x and y components of E, B and
+// the momenta): E and its image differ by less than 2e-4 of the L2 norm of E. The Lua input gives
+// the same figures.
 
 #include <math.h>
 #include <stdio.h>
@@ -256,7 +258,6 @@ main(int argc, char **argv)
     .epsilon0 = ctx.epsilon0,
     .mu0 = ctx.mu0,
     .mgnErrorSpeedFactor = 1.0,
-    .limit_em = true,
 
     .init = evalFieldInit,
     .ctx = &ctx,

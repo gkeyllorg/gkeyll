@@ -10,8 +10,8 @@
 // Input packaged as a struct
 struct gkyl_dg_maxwell_inp {
   const struct gkyl_basis *cbasis; // Configuration-space basis functions.
-  const struct gkyl_range
-    *crange; // Configuration-space range for use in indexing forces (EM fields, potentials, etc.).
+  // Configuration-space range for indexing the face fluxes, the Jacobian and the geometry.
+  const struct gkyl_range *crange;
   const struct gkyl_array
     *jacob_pos; // Configuration-space (position-map) Jacobian, per conf cell (required).
   // Callers without a nonuniform map pass an identity position map's Jacobian.
@@ -20,8 +20,9 @@ struct gkyl_dg_maxwell_inp {
   double lightSpeed; // Speed of light
   double elcErrorSpeedFactor; // Factor multiplying lightSpeed for div E correction
   double mgnErrorSpeedFactor; // Factor multiplying lightSpeed for div B correction
-  const struct gkyl_array
-    *conf_flux_surf; // Modal expansion of fluxes at configuration space surfaces.
+  // Modal expansions of the numerical fluxes on the lower faces of the cells
+  // (gkyl_dg_maxwell_conf_flux_surf, or the GR Maxwell flux updater).
+  const struct gkyl_array *conf_flux_surf;
   const struct gkyl_surf_and_vol_node_arrays *lapse; // nodal expansion of lapse
   const struct gkyl_surf_and_vol_node_arrays *shift; // nodal expansion of shift
   const struct gkyl_surf_and_vol_node_arrays *h_ij; // nodal expansion of spatial
