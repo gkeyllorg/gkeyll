@@ -485,6 +485,7 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
 static bool
 check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
+  // The comparisons are written so that a NaN fails the check.
   const struct wv_iso_euler_mixture *iso_euler_mixture =
     container_of(eqn, struct wv_iso_euler_mixture, eqn);
   int num_species = iso_euler_mixture->num_species;
@@ -494,7 +495,7 @@ check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
   gkyl_iso_euler_mixture_prim_vars(num_species, vt_s, q, v);
 
   for (int i = 0; i < num_species; i++) {
-    if (v[3 + num_species + i] < 0.0) {
+    if (!(v[3 + num_species + i] >= 0.0)) {
       gkyl_free(v);
       return false;
     }
@@ -504,12 +505,12 @@ check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
   for (int i = 0; i < num_species - 1; i++) {
     vol_frac_total += v[4 + i];
   }
-  if (vol_frac_total > 1.0) {
+  if (!(vol_frac_total <= 1.0)) {
     gkyl_free(v);
     return false;
   }
 
-  if (v[0] < 0.0) {
+  if (!(v[0] >= 0.0)) {
     gkyl_free(v);
     return false;
   } else {

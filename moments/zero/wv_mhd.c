@@ -189,8 +189,11 @@ wave_roe(
   double a2 = (2 - gamma) * X + (gamma - 1) * (Hgas - 0.5 * v2); // for sound speed
 
   double astar2 = a2 + b2;
-  double cf2 = (astar2 + sqrt(sq(astar2) - 4 * a2 * ca2)) / 2; // fast wave speed
-  double cs2 = (astar2 - sqrt(sq(astar2) - 4 * a2 * ca2)) / 2; // slow wave speed
+  // Where the transverse field vanishes the discriminant is (a2 - ca2)^2 and the slow speed can
+  // be zero; round-off can make either slightly negative, so both are kept non-negative.
+  double disc = sqrt(fmax(sq(astar2) - 4 * a2 * ca2, 0.0));
+  double cf2 = (astar2 + disc) / 2; // fast wave speed
+  double cs2 = fmax((astar2 - disc) / 2, 0.0); // slow wave speed
 
   double a = sqrt(a2); // sound speed
   double ca = sqrt(ca2); // alfven speed due to normal B field
@@ -209,8 +212,11 @@ wave_roe(
     betay = betaz = 1 / sqrt(2);
   }
 
-  double alphaf2 = (a2 - cs2) / (cf2 - cs2);
-  double alphas2 = (cf2 - a2) / (cf2 - cs2);
+  // alphaf2 + alphas2 = 1 with both in [0, 1]; where the fast and slow speeds coincide the
+  // pair is (1, 0).
+  double dc2 = cf2 - cs2;
+  double alphaf2 = dc2 > 0.0 ? fmin(fmax((a2 - cs2) / dc2, 0.0), 1.0) : 1.0;
+  double alphas2 = dc2 > 0.0 ? fmin(fmax((cf2 - a2) / dc2, 0.0), 1.0) : 0.0;
   double alphaf = sqrt(alphaf2);
   double alphas = sqrt(alphas2);
 
@@ -809,16 +815,9 @@ check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
   const struct wv_mhd *mhd = container_of(eqn, struct wv_mhd, eqn);
 
-  if (q[0] < 0.0) {
-    return false;
-  }
-
+  // A NaN fails both comparisons, so a state that is not a number is not in the domain.
   double pr = gkyl_mhd_pressure(mhd->gas_gamma, q);
-  if (pr < 0.0) {
-    return false;
-  }
-
-  return true;
+  return q[0] >= 0.0 && pr >= 0.0;
 }
 
 static double

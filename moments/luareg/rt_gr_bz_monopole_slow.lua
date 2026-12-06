@@ -1,18 +1,19 @@
 -- 2D Blandford-Znajek magnetosphere problem for a slowly-rotating (Kerr) black hole, for the general relativistic Maxwell equations.
--- Input parameters describe a (purely radial) monopole magnetic field surrounding a slowly-rotating black hole.
+-- Input parameters describe an in-plane monopole magnetic field surrounding a slowly-rotating black hole.
 -- Based on the perturbative analytical solution for force-free electrodynamics presented in the article:
 -- R. D. Blandford and R. L. Znajek (1977), "Electromagnetic extraction of energy from Kerr black holes",
 -- Monthly Notices of the Royal Astronomical Society, Volume 179 (3): 433-456.
 -- https://academic.oup.com/mnras/article/179/3/433/962905
 -- The state is sqrt(gamma) (D, B, phi, psi). Lax flux with the largest coordinate speed of each
 -- face.
+-- Initial data: the in-plane monopole sqrt(gamma) (B^x, B^y) = B0 (x, y)/(x^2 + y^2) (the field of
+-- a line source, divergence free in the plane) and D = 0.
 
 local Moments = G0.Moments
 local GRMaxwell = G0.Moments.Eq.GRMaxwell
 local BlackHole = G0.Moments.Spacetime.BlackHole
 
 -- Mathematical constants (dimensionless).
-pi = math.pi
 
 -- Physical constants (using normalized code units).
 e_fact = 1.0 -- Factor of speed of light for electric field correction.
@@ -81,28 +82,18 @@ momentApp = Moments.App.new {
     init = function (t, xn)
       local x, y = xn[1], xn[2]
 
-      local r = math.sqrt((x * x) + (y * y))
-      local phi = 0.5 * pi
-    
-      local theta = 0.0;
-      if math.abs(y) < math.pow(10.0, -6.0) then
-        theta = 0.5 * pi;
-      else
-        theta = math.atan(x / y);
-      end
-
       local spatial_det = BlackHole.spatialMetricDeterminant(mass, spin, pos_x, pos_y, pos_z, 0.0, x, y, 0.0)
       local in_excision_region = BlackHole.excisionRegion(mass, spin, pos_x, pos_y, pos_z, 0.0, x, y, 0.0)
-
-      local B_r = B0 * math.sin(theta) / math.sqrt(spatial_det)
 
       local Dx = 0.0 -- Total electric field (x-direction).
       local Dy = 0.0 -- Total electric field (y-direction).
       local Dz = 0.0 -- Total electric field (z-direction).
 
-      local Bx = math.sin(theta) * math.sin(phi) * B_r -- Total magnetic field (x-direction).
-      local By = math.sin(theta) * math.cos(phi) * B_r -- Total magnetic field (y-direction).
-      local Bz = math.cos(theta) * B_r -- Total magnetic field (z-direction).
+      -- In-plane monopole: sqrt(gamma) (B^x, B^y) = B0 (x, y) / (x^2 + y^2).
+      local rho_sq = (x * x) + (y * y)
+      local Bx = B0 * x / rho_sq -- Densitised magnetic field (x-direction).
+      local By = B0 * y / rho_sq -- Densitised magnetic field (y-direction).
+      local Bz = 0.0 -- Densitised magnetic field (z-direction).
 
       -- The state is sqrt(gamma) (D, B, phi, psi); cells in the excision region start empty.
       if in_excision_region then
@@ -110,7 +101,7 @@ momentApp = Moments.App.new {
       end
 
       local sqrt_det = math.sqrt(spatial_det)
-      return sqrt_det * Dx, sqrt_det * Dy, sqrt_det * Dz, sqrt_det * Bx, sqrt_det * By, sqrt_det * Bz, 0.0, 0.0
+      return sqrt_det * Dx, sqrt_det * Dy, sqrt_det * Dz, Bx, By, Bz, 0.0, 0.0
     end,
 
     evolve = true, -- Evolve species?

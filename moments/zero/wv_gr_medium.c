@@ -257,13 +257,14 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
 static bool
 check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
+  // The comparisons are written so that a NaN fails the check.
   const struct wv_gr_medium *gr_medium = container_of(eqn, struct wv_gr_medium, eqn);
   double gas_gamma = gr_medium->gas_gamma;
 
   double v[15] = {0.0};
   gkyl_gr_medium_prim_vars(gas_gamma, q, v);
 
-  if (v[13] < 0.0) {
+  if (!(v[13] >= 0.0)) {
     return false;
   } else {
     return true;

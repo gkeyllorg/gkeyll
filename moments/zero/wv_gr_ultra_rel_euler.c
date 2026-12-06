@@ -4,6 +4,7 @@
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
 #include <gkyl_wv_gr_ultra_rel_euler.h>
+#include <gkyl_wv_gr_admissible_priv.h>
 #include <gkyl_wv_gr_ultra_rel_euler_priv.h>
 
 void
@@ -152,15 +153,15 @@ gkyl_gr_ultra_rel_euler_prim_vars(double gas_gamma, const double q[70], double v
   spatial_metric_der[1][2][1] = q[55];
   spatial_metric_der[1][2][2] = q[56];
 
-  spatial_metric_der[0][0][0] = q[57];
-  spatial_metric_der[0][0][1] = q[58];
-  spatial_metric_der[0][0][2] = q[59];
-  spatial_metric_der[0][1][0] = q[60];
-  spatial_metric_der[0][1][1] = q[61];
-  spatial_metric_der[0][1][2] = q[62];
-  spatial_metric_der[0][2][0] = q[63];
-  spatial_metric_der[0][2][1] = q[64];
-  spatial_metric_der[0][2][2] = q[65];
+  spatial_metric_der[2][0][0] = q[57];
+  spatial_metric_der[2][0][1] = q[58];
+  spatial_metric_der[2][0][2] = q[59];
+  spatial_metric_der[2][1][0] = q[60];
+  spatial_metric_der[2][1][1] = q[61];
+  spatial_metric_der[2][1][2] = q[62];
+  spatial_metric_der[2][2][0] = q[63];
+  spatial_metric_der[2][2][1] = q[64];
+  spatial_metric_der[2][2][2] = q[65];
 
   double evol_param = q[66];
   double x = q[67];
@@ -475,12 +476,12 @@ gkyl_gr_ultra_rel_euler_stress_energy_tensor(
     double inv_spacetime_metric[4][4];
     inv_spacetime_metric[0][0] = -(1.0 / (lapse * lapse));
     for (int i = 0; i < 3; i++) {
-      inv_spacetime_metric[0][i] = (1.0 / (lapse * lapse)) * shift[i];
-      inv_spacetime_metric[i][0] = (1.0 / (lapse * lapse)) * shift[i];
+      inv_spacetime_metric[0][i + 1] = (1.0 / (lapse * lapse)) * shift[i];
+      inv_spacetime_metric[i + 1][0] = (1.0 / (lapse * lapse)) * shift[i];
     }
     for (int i = 0; i < 3; i++) {
       for (int j = 0; j < 3; j++) {
-        inv_spacetime_metric[i][j] =
+        inv_spacetime_metric[i + 1][j + 1] =
           inv_spatial_metric[i][j] - ((1.0 / (lapse * lapse)) * shift[i] * shift[j]);
       }
     }
@@ -1840,18 +1841,12 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
 static bool
 check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
-  const struct wv_gr_ultra_rel_euler *gr_ultra_rel_euler =
-    container_of(eqn, struct wv_gr_ultra_rel_euler, eqn);
-  double gas_gamma = gr_ultra_rel_euler->gas_gamma;
-
-  double v[70] = {0.0};
-  gkyl_gr_ultra_rel_euler_prim_vars(gas_gamma, q, v);
-
-  if (v[0] < 0.0) {
-    return false;
-  } else {
+  // A state in the excision region is not evolved. Elsewhere the conserved state must be in
+  // the invariant domain of the equations.
+  if (q[26] < pow(10.0, -8.0)) {
     return true;
   }
+  return gkyl_wv_gr_admissible_ultra_rel_euler(&q[0], &q[8]);
 }
 
 static double
@@ -1951,15 +1946,15 @@ gr_ultra_rel_euler_source(const struct gkyl_wv_eqn *eqn, const double *qin, doub
   spatial_metric_der[1][2][1] = v[55];
   spatial_metric_der[1][2][2] = v[56];
 
-  spatial_metric_der[0][0][0] = v[57];
-  spatial_metric_der[0][0][1] = v[58];
-  spatial_metric_der[0][0][2] = v[59];
-  spatial_metric_der[0][1][0] = v[60];
-  spatial_metric_der[0][1][1] = v[61];
-  spatial_metric_der[0][1][2] = v[62];
-  spatial_metric_der[0][2][0] = v[63];
-  spatial_metric_der[0][2][1] = v[64];
-  spatial_metric_der[0][2][2] = v[65];
+  spatial_metric_der[2][0][0] = v[57];
+  spatial_metric_der[2][0][1] = v[58];
+  spatial_metric_der[2][0][2] = v[59];
+  spatial_metric_der[2][1][0] = v[60];
+  spatial_metric_der[2][1][1] = v[61];
+  spatial_metric_der[2][1][2] = v[62];
+  spatial_metric_der[2][2][0] = v[63];
+  spatial_metric_der[2][2][1] = v[64];
+  spatial_metric_der[2][2][2] = v[65];
 
   double **stress_energy = gkyl_malloc(sizeof(double *[4]));
   for (int i = 0; i < 4; i++) {
@@ -2081,7 +2076,7 @@ struct gkyl_wv_eqn *
 gkyl_wv_gr_ultra_rel_euler_inew(const struct gkyl_wv_gr_ultra_rel_euler_inp *inp)
 {
   struct wv_gr_ultra_rel_euler *gr_ultra_rel_euler =
-    gkyl_malloc(sizeof(struct wv_gr_ultra_rel_euler));
+    gkyl_calloc(1, sizeof(struct wv_gr_ultra_rel_euler));
 
   gr_ultra_rel_euler->eqn.type = GKYL_EQN_GR_ULTRA_REL_EULER;
   gr_ultra_rel_euler->eqn.num_equations = 70;

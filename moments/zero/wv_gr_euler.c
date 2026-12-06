@@ -4,6 +4,7 @@
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
 #include <gkyl_wv_gr_euler.h>
+#include <gkyl_wv_gr_admissible_priv.h>
 #include <gkyl_wv_gr_euler_priv.h>
 
 void
@@ -148,15 +149,15 @@ gkyl_gr_euler_prim_vars(double gas_gamma, const double q[71], double v[71])
   spatial_metric_der[1][2][1] = q[56];
   spatial_metric_der[1][2][2] = q[57];
 
-  spatial_metric_der[0][0][0] = q[58];
-  spatial_metric_der[0][0][1] = q[59];
-  spatial_metric_der[0][0][2] = q[60];
-  spatial_metric_der[0][1][0] = q[61];
-  spatial_metric_der[0][1][1] = q[62];
-  spatial_metric_der[0][1][2] = q[63];
-  spatial_metric_der[0][2][0] = q[64];
-  spatial_metric_der[0][2][1] = q[65];
-  spatial_metric_der[0][2][2] = q[66];
+  spatial_metric_der[2][0][0] = q[58];
+  spatial_metric_der[2][0][1] = q[59];
+  spatial_metric_der[2][0][2] = q[60];
+  spatial_metric_der[2][1][0] = q[61];
+  spatial_metric_der[2][1][1] = q[62];
+  spatial_metric_der[2][1][2] = q[63];
+  spatial_metric_der[2][2][0] = q[64];
+  spatial_metric_der[2][2][1] = q[65];
+  spatial_metric_der[2][2][2] = q[66];
 
   double evol_param = q[67];
   double x = q[68];
@@ -182,14 +183,18 @@ gkyl_gr_euler_prim_vars(double gas_gamma, const double q[71], double v[71])
     double momz = q[3] / sqrt(spatial_det);
     double Etot = q[4] / sqrt(spatial_det);
 
-    double C =
-      D / sqrt(((Etot + D) * (Etot + D)) - ((momx * momx) + (momy * momy) + (momz * momz)));
-    double C0 = (D + Etot) /
-                sqrt(((Etot + D) * (Etot + D)) - ((momx * momx) + (momy * momy) + (momz * momz)));
-    if (((Etot + D) * (Etot + D)) - ((momx * momx) + (momy * momy) + (momz * momz)) <
-        pow(10.0, -8.0)) {
-      C = D / sqrt(pow(10.0, -8.0));
-      C0 = (D + Etot) / sqrt(pow(10.0, -8.0));
+    // |S|² = γ_ij·S^i·S^j. The slot stores contravariant momentum
+    // S^i := ρhW²·v^i, so the Lorentz scalar contracts with γ_ij.
+    double mom_sq = (spatial_metric[0][0] * momx * momx) + (spatial_metric[1][1] * momy * momy) +
+                    (spatial_metric[2][2] * momz * momz) +
+                    2.0 * (spatial_metric[0][1] * momx * momy + spatial_metric[0][2] * momx * momz +
+                           spatial_metric[1][2] * momy * momz);
+
+    double C = D / sqrt(((Etot + D) * (Etot + D)) - mom_sq);
+    double C0 = (D + Etot) / sqrt(((Etot + D) * (Etot + D)) - mom_sq);
+    if (((Etot + D) * (Etot + D)) - mom_sq < pow(10.0, -10.0)) {
+      C = D / sqrt(pow(10.0, -10.0));
+      C0 = (D + Etot) / sqrt(pow(10.0, -10.0));
     }
 
     double alpha0 = -1.0 / (gas_gamma * gas_gamma);
@@ -210,7 +215,10 @@ gkyl_gr_euler_prim_vars(double gas_gamma, const double q[71], double v[71])
 
       double guess_new = guess - (poly / poly_der);
 
-      if (fabs(guess - guess_new) < pow(10.0, -8.0)) {
+      // Converge to machine precision; accept the latest iterate so the
+      // closed-form W expression below uses the converged value.
+      if (fabs(guess - guess_new) < pow(10.0, -14.0)) {
+        guess = guess_new;
         iter = 100;
       } else {
         iter += 1;
@@ -461,12 +469,12 @@ gkyl_gr_euler_stress_energy_tensor(double gas_gamma, const double q[71], double 
     double inv_spacetime_metric[4][4];
     inv_spacetime_metric[0][0] = -(1.0 / (lapse * lapse));
     for (int i = 0; i < 3; i++) {
-      inv_spacetime_metric[0][i] = (1.0 / (lapse * lapse)) * shift[i];
-      inv_spacetime_metric[i][0] = (1.0 / (lapse * lapse)) * shift[i];
+      inv_spacetime_metric[0][i + 1] = (1.0 / (lapse * lapse)) * shift[i];
+      inv_spacetime_metric[i + 1][0] = (1.0 / (lapse * lapse)) * shift[i];
     }
     for (int i = 0; i < 3; i++) {
       for (int j = 0; j < 3; j++) {
-        inv_spacetime_metric[i][j] =
+        inv_spacetime_metric[i + 1][j + 1] =
           inv_spatial_metric[i][j] - ((1.0 / (lapse * lapse)) * shift[i] * shift[j]);
       }
     }
@@ -1340,21 +1348,43 @@ wave_roe(
   double vz_r = vr[3];
   double p_r = vr[4];
 
-  double Etot_l = ql[4];
-  double Etot_r = qr[4];
-
   double W_l = 1.0 / sqrt(1.0 - ((vx_l * vx_l) + (vy_l * vy_l) + (vz_l * vz_l)));
   double W_r = 1.0 / sqrt(1.0 - ((vx_r * vx_r) + (vy_r * vy_r) + (vz_r * vz_r)));
 
-  double K_l = sqrt(Etot_l + p_l) / W_l;
-  double K_r = sqrt(Etot_r + p_r) / W_r;
+  // Eulderink–Mellema (1995) Roe averaging weights. K² = √(−g) ρh; for the
+  // 3+1 split (D = √γ ρW, τ = √γ (ρhW²−p−ρW)) this gives K = √(D+τ+p)/W
+  // after stripping the √γ prefactor from D and τ. The previous formulation
+  // K = √(τ+p)/W and v₄ = avg(p/K) does not match EM and breaks both Roe
+  // wave-sum and flux-jump identities; see wv_gr_euler_roe_derivation.md.
+  //
+  // Compute spatial_det inline from the packed spacetime block (q[9..17]).
+  double sdet_l =
+    (ql[9] * (ql[13] * ql[17] - ql[16] * ql[14]) - ql[10] * (ql[12] * ql[17] - ql[15] * ql[14]) +
+     ql[11] * (ql[12] * ql[16] - ql[15] * ql[13]));
+  double sdet_r =
+    (qr[9] * (qr[13] * qr[17] - qr[16] * qr[14]) - qr[10] * (qr[12] * qr[17] - qr[15] * qr[14]) +
+     qr[11] * (qr[12] * qr[16] - qr[15] * qr[13]));
+  double sqrt_det_l = sqrt(sdet_l);
+  double sqrt_det_r = sqrt(sdet_r);
+  double D_sr_l = ql[0] / sqrt_det_l;
+  double D_sr_r = qr[0] / sqrt_det_r;
+  double tau_sr_l = ql[4] / sqrt_det_l;
+  double tau_sr_r = qr[4] / sqrt_det_r;
+
+  double h_l = 1.0 + ((p_l / rho_l) * gas_gamma / (gas_gamma - 1.0));
+  double h_r = 1.0 + ((p_r / rho_r) * gas_gamma / (gas_gamma - 1.0));
+  double eps_l = p_l / (rho_l * h_l);
+  double eps_r = p_r / (rho_r * h_r);
+
+  double K_l = sqrt(D_sr_l + tau_sr_l + p_l) / W_l;
+  double K_r = sqrt(D_sr_r + tau_sr_r + p_r) / W_r;
   double K_avg = 1.0 / (K_l + K_r);
 
   double v0 = ((K_l * W_l) + (K_r * W_r)) * K_avg;
   double v1 = ((K_l * W_l * vx_l) + (K_r * W_r * vx_r)) * K_avg;
   double v2 = ((K_l * W_l * vy_l) + (K_r * W_r * vy_r)) * K_avg;
   double v3 = ((K_l * W_l * vz_l) + (K_r * W_r * vz_r)) * K_avg;
-  double v4 = ((p_l / K_l) + (p_r / K_r)) * K_avg;
+  double v4 = ((K_l * eps_l) + (K_r * eps_r)) * K_avg;
 
   double c_minus = 1.0 - ((gas_gamma / (gas_gamma - 1.0)) * v4);
   double c_plus = 1.0 + ((gas_gamma / (gas_gamma - 1.0)) * v4);
@@ -1365,30 +1395,36 @@ wave_roe(
   double energy = (v0 * v0) - (v1 * v1);
   double y = sqrt(((1.0 - (gas_gamma * v4)) * energy) + s_sq);
 
-  double k = (v0 * delta[4]) - (v1 * delta[1]);
-  double v_delta = (-v0 * delta[4]) + (v1 * delta[1]) + (v2 * delta[2]) + (v3 * delta[3]);
-  double a1 = -((s_sq * k) + (sqrt(s_sq) * y * ((v0 * delta[1]) - (v1 * delta[4])) +
-                              ((gas_gamma - 1.0) * energy * (delta[0] + (c_plus * v_delta))))) /
-              (2.0 * energy * s_sq);
-  double a2 = -((s_sq * k) - (sqrt(s_sq) * y * ((v0 * delta[1]) - (v1 * delta[4])) +
-                              ((gas_gamma - 1.0) * energy * (delta[0] + (c_plus * v_delta))))) /
-              (2.0 * energy * s_sq);
-  double a3 = ((2.0 * s_sq * k) + ((gas_gamma - 1.0) * energy * (delta[0] + (c_plus * v_delta)))) /
-              (energy * s_sq);
-  double a4 = delta[2] - ((k * v2) / energy);
-  double a5 = delta[3] - ((k * v3) / energy);
+  // Wave amplitudes from inverting the corrected 5×5 eigenvector system.
+  // See wv_gr_euler_roe_derivation.md for the Row-0+Row-4 collapse that
+  // yields A = a1+a2+a3 = [v⁰(δ₀+δ₄) − v¹δ₁] / E and B = a2−a1.
+  double sum04 = delta[0] + delta[4];
+  double A_sum = ((v0 * sum04) - (v1 * delta[1])) / energy;
+  double B_diff = y * ((v0 * delta[1]) - (v1 * sum04)) / (sqrt(s_sq) * energy);
+
+  double a4 = delta[2] - (v2 * A_sum);
+  double a5 = delta[3] - (v3 * A_sum);
+
+  double a3 = ((gas_gamma - 1.0) / s_sq) *
+              (delta[0] - (A_sum * c_minus) + (c_plus * ((v2 * a4) + (v3 * a5))));
+
+  double a1 = 0.5 * (A_sum - a3 - B_diff);
+  double a2 = 0.5 * (A_sum - a3 + B_diff);
 
   for (int i = 0; i < 71 * 3; i++) {
     waves[i] = 0;
   }
 
+  // Eigenvectors with the rest-mass-subtraction τ-slot terms (paper Eq.
+  // 10.15 translated from (D, E, Sx, Sy, Sz) to (D, Sx, Sy, Sz, τ) via
+  // τ = E − D). Original code was missing the −c_- / +c_+·v_i terms.
   double *wv;
   wv = &waves[0 * 71];
   wv[0] = a1 * c_minus;
   wv[1] = a1 * (v1 - ((sqrt(s_sq) * v0) / y));
   wv[2] = a1 * v2;
   wv[3] = a1 * v3;
-  wv[4] = a1 * (v0 - ((sqrt(s_sq) * v1) / y));
+  wv[4] = a1 * (v0 - ((sqrt(s_sq) * v1) / y) - c_minus);
   s[0] = (((1.0 - (gas_gamma * v4)) * v0 * v1) - (sqrt(s_sq) * y)) /
          (((1.0 - (gas_gamma * v4)) * v0 * v0) + s_sq);
 
@@ -1397,7 +1433,8 @@ wave_roe(
   wv[1] = a3 * v1;
   wv[2] = (a3 * v2) + a4;
   wv[3] = (a3 * v3) + a5;
-  wv[4] = a3 * v0;
+  wv[4] =
+    (a3 * (v0 - c_minus - (s_sq / (gas_gamma - 1.0)))) + (a4 * c_plus * v2) + (a5 * c_plus * v3);
   s[1] = v1 / v0;
 
   wv = &waves[2 * 71];
@@ -1405,7 +1442,7 @@ wave_roe(
   wv[1] = a2 * (v1 + ((sqrt(s_sq) * v0) / y));
   wv[2] = a2 * v2;
   wv[3] = a2 * v3;
-  wv[4] = a2 * (v0 + ((sqrt(s_sq) * v1) / y));
+  wv[4] = a2 * (v0 + ((sqrt(s_sq) * v1) / y) - c_minus);
   s[2] = (((1.0 - (gas_gamma * v4)) * v0 * v1) + (sqrt(s_sq) * y)) /
          (((1.0 - (gas_gamma * v4)) * v0 * v0) + s_sq);
 
@@ -1571,7 +1608,7 @@ wave_hll(
           curved_spacetime_r = true;
         }
       } else {
-        if (fabs(spatial_metric_l[i][j]) > pow(10.0, -8.0)) {
+        if (fabs(spatial_metric_r[i][j]) > pow(10.0, -8.0)) {
           curved_spacetime_r = true;
         }
       }
@@ -1679,22 +1716,22 @@ wave_hll(
       material_eigs_r[i] = (lapse_r * vel_r[i]) - shift_r[i];
 
       fast_acoustic_eigs_r[i] =
-        (lapse_r / (1.0 - (v_sq_r * (c_sl * c_sl)))) *
-          ((vel_r[i] * (1.0 - (c_sl * c_sl))) +
-           (c_sl *
+        (lapse_r / (1.0 - (v_sq_r * (c_sr * c_sr)))) *
+          ((vel_r[i] * (1.0 - (c_sr * c_sr))) +
+           (c_sr *
             sqrt(
-              (1.0 - v_sq_r) * (inv_spatial_metric_r[i][i] * (1.0 - (v_sq_r * (c_sl * c_sl))) -
-                                (vel_r[i] * vel_r[i]) * (1.0 - (c_sl * c_sl)))
+              (1.0 - v_sq_r) * (inv_spatial_metric_r[i][i] * (1.0 - (v_sq_r * (c_sr * c_sr))) -
+                                (vel_r[i] * vel_r[i]) * (1.0 - (c_sr * c_sr)))
             ))) -
         shift_r[i];
 
       slow_acoustic_eigs_r[i] =
-        (lapse_r / (1.0 - (v_sq_r * (c_sl * c_sl)))) *
-          ((vel_r[i] * (1.0 - (c_sl * c_sl))) -
-           (c_sl *
+        (lapse_r / (1.0 - (v_sq_r * (c_sr * c_sr)))) *
+          ((vel_r[i] * (1.0 - (c_sr * c_sr))) -
+           (c_sr *
             sqrt(
-              (1.0 - v_sq_r) * (inv_spatial_metric_r[i][i] * (1.0 - (v_sq_r * (c_sl * c_sl))) -
-                                (vel_r[i] * vel_r[i]) * (1.0 - (c_sl * c_sl)))
+              (1.0 - v_sq_r) * (inv_spatial_metric_r[i][i] * (1.0 - (v_sq_r * (c_sr * c_sr))) -
+                                (vel_r[i] * vel_r[i]) * (1.0 - (c_sr * c_sr)))
             ))) -
         shift_r[i];
     }
@@ -1840,17 +1877,12 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
 static bool
 check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
-  const struct wv_gr_euler *gr_euler = container_of(eqn, struct wv_gr_euler, eqn);
-  double gas_gamma = gr_euler->gas_gamma;
-
-  double v[71] = {0.0};
-  gkyl_gr_euler_prim_vars(gas_gamma, q, v);
-
-  if (v[0] < 0.0 || v[4] < 0.0) {
-    return false;
-  } else {
+  // A state in the excision region is not evolved. Elsewhere the conserved state must be in
+  // the invariant domain of the equations.
+  if (q[27] < pow(10.0, -8.0)) {
     return true;
   }
+  return gkyl_wv_gr_admissible_euler_con(&q[0], &q[9]);
 }
 
 static double
@@ -1948,15 +1980,15 @@ gr_euler_source(const struct gkyl_wv_eqn *eqn, const double *qin, double *sout)
   spatial_metric_der[1][2][1] = v[56];
   spatial_metric_der[1][2][2] = v[57];
 
-  spatial_metric_der[0][0][0] = v[58];
-  spatial_metric_der[0][0][1] = v[59];
-  spatial_metric_der[0][0][2] = v[60];
-  spatial_metric_der[0][1][0] = v[61];
-  spatial_metric_der[0][1][1] = v[62];
-  spatial_metric_der[0][1][2] = v[63];
-  spatial_metric_der[0][2][0] = v[64];
-  spatial_metric_der[0][2][1] = v[65];
-  spatial_metric_der[0][2][2] = v[66];
+  spatial_metric_der[2][0][0] = v[58];
+  spatial_metric_der[2][0][1] = v[59];
+  spatial_metric_der[2][0][2] = v[60];
+  spatial_metric_der[2][1][0] = v[61];
+  spatial_metric_der[2][1][1] = v[62];
+  spatial_metric_der[2][1][2] = v[63];
+  spatial_metric_der[2][2][0] = v[64];
+  spatial_metric_der[2][2][1] = v[65];
+  spatial_metric_der[2][2][2] = v[66];
 
   double **stress_energy = gkyl_malloc(sizeof(double *[4]));
   for (int i = 0; i < 4; i++) {
@@ -2077,7 +2109,7 @@ gkyl_wv_gr_euler_new(
 struct gkyl_wv_eqn *
 gkyl_wv_gr_euler_inew(const struct gkyl_wv_gr_euler_inp *inp)
 {
-  struct wv_gr_euler *gr_euler = gkyl_malloc(sizeof(struct wv_gr_euler));
+  struct wv_gr_euler *gr_euler = gkyl_calloc(1, sizeof(struct wv_gr_euler));
 
   gr_euler->eqn.type = GKYL_EQN_GR_EULER;
   gr_euler->eqn.num_equations = 71;

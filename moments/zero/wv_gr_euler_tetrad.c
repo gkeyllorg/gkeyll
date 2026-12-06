@@ -4,6 +4,7 @@
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
 #include <gkyl_wv_gr_euler_tetrad.h>
+#include <gkyl_wv_gr_admissible_priv.h>
 #include <gkyl_wv_gr_euler_tetrad_priv.h>
 
 void
@@ -527,12 +528,12 @@ gkyl_gr_euler_tetrad_stress_energy_tensor(
     double inv_spacetime_metric[4][4];
     inv_spacetime_metric[0][0] = -(1.0 / (lapse * lapse));
     for (int i = 0; i < 3; i++) {
-      inv_spacetime_metric[0][i] = (1.0 / (lapse * lapse)) * shift[i];
-      inv_spacetime_metric[i][0] = (1.0 / (lapse * lapse)) * shift[i];
+      inv_spacetime_metric[0][i + 1] = (1.0 / (lapse * lapse)) * shift[i];
+      inv_spacetime_metric[i + 1][0] = (1.0 / (lapse * lapse)) * shift[i];
     }
     for (int i = 0; i < 3; i++) {
       for (int j = 0; j < 3; j++) {
-        inv_spacetime_metric[i][j] =
+        inv_spacetime_metric[i + 1][j + 1] =
           inv_spatial_metric[i][j] - ((1.0 / (lapse * lapse)) * shift[i] * shift[j]);
       }
     }
@@ -1919,18 +1920,12 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
 static bool
 check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
-  const struct wv_gr_euler_tetrad *gr_euler_tetrad =
-    container_of(eqn, struct wv_gr_euler_tetrad, eqn);
-  double gas_gamma = gr_euler_tetrad->gas_gamma;
-
-  double v[71] = {0.0};
-  gkyl_gr_euler_tetrad_prim_vars(gas_gamma, q, v);
-
-  if (v[0] < 0.0 || v[4] < 0.0) {
-    return false;
-  } else {
+  // A state in the excision region is not evolved. Elsewhere the conserved state must be in
+  // the invariant domain of the equations.
+  if (q[27] < pow(10.0, -8.0)) {
     return true;
   }
+  return gkyl_wv_gr_admissible_euler_con(&q[0], &q[9]);
 }
 
 static double

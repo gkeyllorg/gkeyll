@@ -1,11 +1,13 @@
 // 2D Blandford-Znajek magnetosphere problem for a rapidly-rotating (Kerr) black hole, for the general relativistic Maxwell equations.
-// Input parameters describe a (purely radial) monopole magnetic field surrounding a rapidly-rotating black hole.
+// Input parameters describe an in-plane monopole magnetic field surrounding a rapidly-rotating black hole.
 // Based on the perturbative analytical solution for force-free electrodynamics presented in the article:
 // R. D. Blandford and R. L. Znajek (1977), "Electromagnetic extraction of energy from Kerr black holes",
 // Monthly Notices of the Royal Astronomical Society, Volume 179 (3): 433-456.
 // https://academic.oup.com/mnras/article/179/3/433/962905
 // The state is sqrt(gamma) (D, B, phi, psi). Lax flux with the largest coordinate speed of each
 // face.
+// Initial data: the in-plane monopole sqrt(gamma) (B^x, B^y) = B0 (x, y)/(x^2 + y^2) (the field of
+// a line source, divergence free in the plane) and D = 0.
 
 #include <math.h>
 #include <stdio.h>
@@ -32,7 +34,6 @@
 
 struct bz_monopole_fast_ctx {
   // Mathematical constants (dimensionless).
-  double pi;
 
   // Physical constants (using normalized code units).
   double e_fact; // Factor of speed of light for electric field correction.
@@ -70,7 +71,6 @@ struct bz_monopole_fast_ctx
 create_ctx(void)
 {
   // Mathematical constants (dimensionless).
-  double pi = M_PI;
 
   // Physical constants (using normalized code units).
   double e_fact = 1.0; // Factor of speed of light for electric field correction.
@@ -105,7 +105,6 @@ create_ctx(void)
   int num_failures_max = 20; // Maximum allowable number of consecutive small time-steps.
 
   struct bz_monopole_fast_ctx ctx = {
-    .pi = pi,
     .e_fact = e_fact,
     .b_fact = b_fact,
     .B0 = B0,
@@ -139,36 +138,25 @@ evalGRMaxwellInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRIC
 
   struct gkyl_gr_spacetime *spacetime = app->spacetime;
 
-  double pi = app->pi;
   double B0 = app->B0;
-
-  double r = sqrt((x * x) + (y * y));
-  double phi = 0.5 * pi;
-
-  double theta = 0.0;
-  if (fabs(y) < pow(10.0, -6.0)) {
-    theta = 0.5 * pi;
-  } else {
-    theta = atan(x / y);
-  }
 
   double spatial_det;
   bool in_excision_region;
   spacetime->spatial_metric_det_func(spacetime, 0.0, x, y, 0.0, &spatial_det);
   spacetime->excision_region_func(spacetime, 0.0, x, y, 0.0, &in_excision_region);
 
-  double B_r = B0 * sin(theta) / sqrt(spatial_det);
-
   double Dx = 0.0; // Total electric field (x-direction).
   double Dy = 0.0; // Total electric field (y-direction).
   double Dz = 0.0; // Total electric field (z-direction).
 
-  double Bx = sin(theta) * sin(phi) * B_r; // Total magnetic field (x-direction).
-  double By = sin(theta) * cos(phi) * B_r; // Total magnetic field (y-direction).
-  double Bz = cos(theta) * B_r; // Total magnetic field (z-direction).
-
   // The state is sqrt(gamma) (D, B, phi, psi).
   double sqrt_det = sqrt(spatial_det);
+
+  // In-plane monopole: sqrt(gamma) (B^x, B^y) = B0 (x, y) / (x^2 + y^2).
+  double rho_sq = (x * x) + (y * y);
+  double Bx = B0 * x / (rho_sq * sqrt_det); // Total magnetic field (x-direction).
+  double By = B0 * y / (rho_sq * sqrt_det); // Total magnetic field (y-direction).
+  double Bz = 0.0; // Total magnetic field (z-direction).
 
   // Set electric field.
   fout[0] = sqrt_det * Dx;

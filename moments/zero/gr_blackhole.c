@@ -693,14 +693,19 @@ blackhole_excision_region(
   double pos_y = blackhole->pos_y;
   double pos_z = blackhole->pos_z;
 
-  double r =
-    sqrt(((x - pos_x) * (x - pos_x)) + ((y - pos_y) * (y - pos_y)) + ((z - pos_z) * (z - pos_z)));
+  // The excision region is the interior of the outer horizon, r <= r+ = M (1 + sqrt(1 - spin^2)),
+  // with r the Kerr-Schild radius: the root of r^4 - (X^2 + Y^2 + Z^2 - a^2) r^2 - a^2 Z^2 = 0,
+  // a = M spin and (X, Y, Z) the position relative to the black hole. The coordinate ball of the
+  // same radius lies inside it and, in the equatorial plane, approaches the ring singularity
+  // X^2 + Y^2 = a^2 as the spin approaches 1.
+  double mspin_sq = (mass * spin) * (mass * spin);
+  double pos_sq_z = (z - pos_z) * (z - pos_z);
+  double norm_sq = ((x - pos_x) * (x - pos_x)) + ((y - pos_y) * (y - pos_y)) + pos_sq_z;
+  double disc = sqrt(((norm_sq - mspin_sq) * (norm_sq - mspin_sq)) + (4.0 * mspin_sq * pos_sq_z));
+  double rad_sq = 0.5 * (norm_sq - mspin_sq + disc);
+  double rad_horizon = mass * (1.0 + sqrt(1.0 - (spin * spin)));
 
-  if (r <= (mass * (1.0 + sqrt(1.0 - (spin * spin))))) {
-    *in_excision_region = true;
-  } else {
-    *in_excision_region = false;
-  }
+  *in_excision_region = rad_sq <= rad_horizon * rad_horizon;
 }
 
 // Kerr-Schild form gamma_ij = delta_ij + 2 H l_i l_j, alpha = (1 + 2 H)^(-1/2),

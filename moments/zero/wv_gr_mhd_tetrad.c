@@ -784,12 +784,12 @@ gkyl_gr_mhd_tetrad_stress_energy_tensor(
     double inv_spacetime_metric[4][4];
     inv_spacetime_metric[0][0] = -(1.0 / (lapse * lapse));
     for (int i = 0; i < 3; i++) {
-      inv_spacetime_metric[0][i] = (1.0 / (lapse * lapse)) * shift[i];
-      inv_spacetime_metric[i][0] = (1.0 / (lapse * lapse)) * shift[i];
+      inv_spacetime_metric[0][i + 1] = (1.0 / (lapse * lapse)) * shift[i];
+      inv_spacetime_metric[i + 1][0] = (1.0 / (lapse * lapse)) * shift[i];
     }
     for (int i = 0; i < 3; i++) {
       for (int j = 0; j < 3; j++) {
-        inv_spacetime_metric[i][j] =
+        inv_spacetime_metric[i + 1][j + 1] =
           inv_spatial_metric[i][j] - ((1.0 / (lapse * lapse)) * shift[i] * shift[j]);
       }
     }
@@ -2101,13 +2101,14 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
 static bool
 check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
+  // The comparisons are written so that a NaN fails the check.
   const struct wv_gr_mhd_tetrad *gr_mhd_tetrad = container_of(eqn, struct wv_gr_mhd_tetrad, eqn);
   double gas_gamma = gr_mhd_tetrad->gas_gamma;
 
   double v[75] = {0.0};
   gkyl_gr_mhd_tetrad_prim_vars(gas_gamma, q, v);
 
-  if (v[0] < 0.0 || v[4] < 0.0) {
+  if (!(v[0] >= 0.0) || !(v[4] >= 0.0)) {
     return false;
   } else {
     return true;

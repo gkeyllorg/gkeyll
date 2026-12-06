@@ -28,7 +28,11 @@ HAVE_APP_FLAGS = -DGKYL_HAVE_GYROKINETIC -DGKYL_HAVE_VLASOV -DGKYL_HAVE_MOMENTS
 -include config.mak
 
 # Floating-point model. The default build allows value-changing optimizations
-# (fast math). A strict build (USE_STRICT_FP=1 in config.mak, set by
+# (fast math) but does not assume that values are finite (-fno-finite-math-only),
+# so that isnan and isfinite work and a NaN or an infinity can be detected.
+# Compilers do not define __FAST_MATH__ for this flag set, so GKYL_FAST_MATH
+# marks the build for code that depends on the evaluation order.
+# A strict build (USE_STRICT_FP=1 in config.mak, set by
 # ./configure --strict-fp=yes) keeps IEEE evaluation order and disables FMA
 # contraction, so that results are reproducible across compilers and between
 # CPU and GPU builds.
@@ -36,8 +40,8 @@ ifeq (${USE_STRICT_FP}, 1)
 	FP_FLAGS = -std=gnu11 -ffp-contract=off
 	NVCC_FP_FLAGS = --fmad=false -ffp-contract=off
 else
-	FP_FLAGS = -ffast-math
-	NVCC_FP_FLAGS = --use_fast_math -ffast-math
+	FP_FLAGS = -ffast-math -fno-finite-math-only -DGKYL_FAST_MATH
+	NVCC_FP_FLAGS = --use_fast_math -ffast-math -fno-finite-math-only -DGKYL_FAST_MATH
 endif
 -include alltargets.mak
 

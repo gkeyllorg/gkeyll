@@ -329,7 +329,7 @@ test_array_reduce_extended_ho(void)
 }
 
 // Fast-math permits reassociation, so evaluation-order checks require a strict build.
-#ifndef __FAST_MATH__
+#if !defined(__FAST_MATH__) && !defined(GKYL_FAST_MATH)
 /**
  * Check weighted squared sums whose unweighted squares overflow or underflow.
  *
@@ -666,7 +666,7 @@ test_array_reduce_extended_dev(void)
 {
   array_reduce_extended_test(true);
 }
-#ifndef __FAST_MATH__
+#if !defined(__FAST_MATH__) && !defined(GKYL_FAST_MATH)
 /**
  * Run the extreme weighted squared-sum checks on the GPU in strict builds.
  */
@@ -684,7 +684,7 @@ TEST_LIST = {
   {"array_reduce_range_ho", test_reduce_range_ho},
   {"array_reduce_sum_range_ho", test_sum_reduce_range_ho},
   {"array_reduce_extended_ho", test_array_reduce_extended_ho},
-#ifndef __FAST_MATH__
+#if !defined(__FAST_MATH__) && !defined(GKYL_FAST_MATH)
   {"array_reduce_weighted_sq_sum_extreme_ho", test_array_reduce_weighted_sq_sum_extreme_ho},
 #endif
 #ifdef GKYL_HAVE_CUDA
@@ -697,7 +697,7 @@ TEST_LIST = {
   {"array_reduce_range_max_timer_32x32x32x32_dev", test_array_reduce_range_max_timer_32x32x32x32_dev
   },
   {"array_reduce_extended_dev", test_array_reduce_extended_dev},
-#ifndef __FAST_MATH__
+#if !defined(__FAST_MATH__) && !defined(GKYL_FAST_MATH)
   {"array_reduce_weighted_sq_sum_extreme_dev", test_array_reduce_weighted_sq_sum_extreme_dev},
 #endif
 #endif

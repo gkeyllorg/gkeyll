@@ -6,6 +6,9 @@
 // https://journals.aps.org/prd/abstract/10.1103/PhysRevD.10.1680
 // The state is sqrt(gamma) (D, B, phi, psi). Lax flux with the largest coordinate speed of each
 // face.
+// Initial data: uniform in-plane field sqrt(gamma) B^x = B0 and D = 0, which is divergence free.
+// A 2x slice of this metric is not a symmetry reduction of it: the data are not Wald's stationary
+// solution, and the field evolves.
 
 #include <math.h>
 #include <stdio.h>
@@ -143,12 +146,12 @@ evalGRMaxwellInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRIC
   double Dy = 0.0; // Total electric field (y-direction).
   double Dz = 0.0; // Total electric field (z-direction).
 
-  double Bx = 0.125 * x * B0; // Total magnetic field (x-direction).
-  double By = 0.0; // Total magnetic field (y-direction).
-  double Bz = 0.0; // Total magnetic field (z-direction).
-
   // The state is sqrt(gamma) (D, B, phi, psi).
   double sqrt_det = sqrt(spatial_det);
+
+  double Bx = B0 / sqrt_det; // Total magnetic field (x-direction): sqrt(gamma) B^x = B0.
+  double By = 0.0; // Total magnetic field (y-direction).
+  double Bz = 0.0; // Total magnetic field (z-direction).
 
   // Set electric field.
   fout[0] = sqrt_det * Dx;

@@ -1501,7 +1501,8 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
 static bool
 check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
-  if (q[9] < 0.0) {
+  // The comparisons are written so that a NaN fails the check.
+  if (!(q[9] >= 0.0)) {
     return false;
   } else {
     return true;

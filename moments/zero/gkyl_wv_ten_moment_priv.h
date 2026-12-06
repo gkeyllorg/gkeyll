@@ -626,13 +626,14 @@ qfluct(
 GKYL_CU_DH static bool
 check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
-  if (q[0] < 0.0) {
+  // The comparisons are written so that a NaN fails the check.
+  if (!(q[0] >= 0.0)) {
     return false;
   }
 
   double P[3];
   gkyl_ten_moment_diag_pressure(q, P);
-  if (P[0] < 0.0 || P[1] < 0.0 || P[2] < 0.0) {
+  if (!(P[0] >= 0.0) || !(P[1] >= 0.0) || !(P[2] >= 0.0)) {
     return false;
   }
 

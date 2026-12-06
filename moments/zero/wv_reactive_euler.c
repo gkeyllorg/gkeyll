@@ -358,6 +358,7 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
 static bool
 check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
+  // The comparisons are written so that a NaN fails the check.
   const struct wv_reactive_euler *reactive_euler = container_of(eqn, struct wv_reactive_euler, eqn);
   double gas_gamma = reactive_euler->gas_gamma;
   double energy_of_formation = reactive_euler->energy_of_formation;
@@ -365,7 +366,7 @@ check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
   double v[6] = {0.0};
   gkyl_reactive_euler_prim_vars(gas_gamma, energy_of_formation, q, v);
 
-  if (v[0] < 0.0 || v[4] < 0.0) {
+  if (!(v[0] >= 0.0) || !(v[4] >= 0.0)) {
     return false;
   } else {
     return true;

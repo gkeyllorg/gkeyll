@@ -211,6 +211,51 @@ test_mhd_qfluct_roe_ho()
   do_test_mhd_qfluct(WV_MHD_RP_ROE, ftype, divb, vl, vr, d, eps);
 }
 
+// Roe waves where the Roe-averaged transverse field vanishes to round-off (By of opposite sign
+// on the two sides, Bz = 0): the waves are finite and the fluctuations sum to the flux jump.
+void
+test_mhd_qfluct_roe_no_transverse_field_ho()
+{
+  double gas_gamma = 5.0 / 3.0;
+  struct gkyl_wv_eqn *eqn = gkyl_wv_mhd_new(&(struct gkyl_wv_mhd_inp){
+    .rp_type = WV_MHD_RP_ROE,
+    .gas_gamma = gas_gamma,
+    .divergence_constraint = GKYL_MHD_DIVB_EIGHT_WAVES,
+  });
+  int meq = eqn->num_equations;
+  int mwv = eqn->num_waves;
+
+  // States in the frame of the face.
+  double ql[8] = {0x1.c4b517c0a0844p-3, -0x1.e2ec4091e3f3ap-5, 0x1.c4868e5df0b93p-3, 0.0,
+                  0x1.47e9250001238p-2, -0x1.342522426bb66p-4, 0x1.c56243cae342ap-7, 0.0};
+  double qr[8] = {0x1.c4b517c0a0844p-3, -0x1.e2ec4091e3f3ap-5, 0x1.c4868e5df0b93p-3,  0.0,
+                  0x1.47e9250001238p-2, -0x1.342522426bb66p-4, -0x1.c56243cae3452p-7, 0.0};
+
+  double delta[meq], speeds[mwv], waves[mwv * meq], amdq[meq], apdq[meq], fl[meq], fr[meq];
+  for (int i = 0; i < meq; ++i) {
+    delta[i] = qr[i] - ql[i];
+  }
+  gkyl_wv_eqn_waves(eqn, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves, speeds);
+  gkyl_wv_eqn_qfluct(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, speeds, amdq, apdq);
+  gkyl_mhd_flux(gas_gamma, ql, fl);
+  gkyl_mhd_flux(gas_gamma, qr, fr);
+
+  for (int mw = 0; mw < mwv; ++mw) {
+    TEST_CHECK(isfinite(speeds[mw]));
+  }
+  for (int i = 0; i < mwv * meq; ++i) {
+    TEST_CHECK(isfinite(waves[i]));
+  }
+  for (int i = 0; i < meq; ++i) {
+    TEST_CHECK(gkyl_compare(fr[i] - fl[i], amdq[i] + apdq[i], 1e-13));
+    TEST_MSG(
+      "component %d: flux jump %.16e, fluctuations %.16e", i, fr[i] - fl[i], amdq[i] + apdq[i]
+    );
+  }
+
+  gkyl_wv_eqn_release(eqn);
+}
+
 void
 test_mhd_qfluct_hlld_ho()
 {
@@ -272,6 +317,7 @@ TEST_LIST = {
   {"mhd_basic_ho", test_mhd_basic_ho},
   {"mhd_qfluct_lax_ho", test_mhd_qfluct_lax_ho},
   {"mhd_qfluct_roe_ho", test_mhd_qfluct_roe_ho},
+  {"mhd_qfluct_roe_no_transverse_field_ho", test_mhd_qfluct_roe_no_transverse_field_ho},
   {"mhd_qfluct_hlld_ho", test_mhd_qfluct_hlld_ho},
   {"glm_mhd_qfluct_lax_ho", test_glm_mhd_qfluct_lax_ho},
   {"glm_mhd_qfluct_roe_ho", test_glm_mhd_qfluct_roe_ho},

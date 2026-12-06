@@ -2,6 +2,7 @@
 #include <gkyl_array_ops.h>
 #include <gkyl_fv_proj.h>
 #include <gkyl_sources_explicit_priv.h>
+#include <gkyl_wv_gr_admissible_priv.h>
 #include <gkyl_moment_em_coupling_priv.h>
 #include <gkyl_mat.h>
 
@@ -737,12 +738,12 @@ explicit_gr_ultra_rel_source_update_euler(
     double inv_spacetime_metric[4][4];
     inv_spacetime_metric[0][0] = -(1.0 / (lapse * lapse));
     for (int i = 0; i < 3; i++) {
-      inv_spacetime_metric[0][i] = (1.0 / (lapse * lapse)) * shift[i];
-      inv_spacetime_metric[i][0] = (1.0 / (lapse * lapse)) * shift[i];
+      inv_spacetime_metric[0][i + 1] = (1.0 / (lapse * lapse)) * shift[i];
+      inv_spacetime_metric[i + 1][0] = (1.0 / (lapse * lapse)) * shift[i];
     }
     for (int i = 0; i < 3; i++) {
       for (int j = 0; j < 3; j++) {
-        inv_spacetime_metric[i][j] =
+        inv_spacetime_metric[i + 1][j + 1] =
           inv_spatial_metric[i][j] - ((1.0 / (lapse * lapse)) * shift[i] * shift[j]);
       }
     }
@@ -813,33 +814,38 @@ explicit_gr_ultra_rel_source_update_euler(
     // Energy density source.
     for (int i = 0; i < 3; i++) {
       for (int j = 0; j < 3; j++) {
-        fluid_new[0] +=
-          dt * (stress_energy[0][0] * shift[i] * shift[j] * extrinsic_curvature[i][j]);
-        fluid_new[0] += dt * (2.0 * stress_energy[0][i + 1] * shift[j] * extrinsic_curvature[i][j]);
-        fluid_new[0] += dt * (stress_energy[i + 1][j + 1] * extrinsic_curvature[i][j]);
+        fluid_new[0] += dt * sqrt(spatial_det) * lapse *
+                        (stress_energy[0][0] * shift[i] * shift[j] * extrinsic_curvature[i][j]);
+        fluid_new[0] += dt * sqrt(spatial_det) * lapse *
+                        (2.0 * stress_energy[0][i + 1] * shift[j] * extrinsic_curvature[i][j]);
+        fluid_new[0] += dt * sqrt(spatial_det) * lapse *
+                        (stress_energy[i + 1][j + 1] * extrinsic_curvature[i][j]);
       }
 
-      fluid_new[0] -= dt * (stress_energy[0][0] * shift[i] * lapse_der[i]);
-      fluid_new[0] -= dt * (stress_energy[0][i + 1] * lapse_der[i]);
+      fluid_new[0] -=
+        dt * sqrt(spatial_det) * lapse * (stress_energy[0][0] * shift[i] * lapse_der[i]);
+      fluid_new[0] -= dt * sqrt(spatial_det) * lapse * (stress_energy[0][i + 1] * lapse_der[i]);
     }
 
     // Momentum density sources.
     for (int j = 0; j < 3; j++) {
-      fluid_new[1 + j] -= dt * (stress_energy[0][0] * lapse * lapse_der[j]);
+      fluid_new[1 + j] -=
+        dt * sqrt(spatial_det) * lapse * (stress_energy[0][0] * lapse * lapse_der[j]);
 
       for (int k = 0; k < 3; k++) {
         for (int l = 0; l < 3; l++) {
           fluid_new[1 + j] +=
-            dt * (0.5 * stress_energy[0][0] * shift[k] * shift[l] * spatial_metric_der[j][k][l]);
-          fluid_new[1 + j] +=
-            dt * (0.5 * stress_energy[k + 1][l + 1] * spatial_metric_der[j][k][l]);
+            dt * sqrt(spatial_det) * lapse *
+            (0.5 * stress_energy[0][0] * shift[k] * shift[l] * spatial_metric_der[j][k][l]);
+          fluid_new[1 + j] += dt * sqrt(spatial_det) * lapse *
+                              (0.5 * stress_energy[k + 1][l + 1] * spatial_metric_der[j][k][l]);
         }
 
-        fluid_new[1 + j] += dt * ((mom[k] / lapse) * shift_der[j][k]);
+        fluid_new[1 + j] += dt * sqrt(spatial_det) * lapse * ((mom[k] / lapse) * shift_der[j][k]);
 
         for (int i = 0; i < 3; i++) {
-          fluid_new[1 + j] +=
-            dt * (stress_energy[0][i + 1] * shift[k] * spatial_metric_der[j][i][k]);
+          fluid_new[1 + j] += dt * sqrt(spatial_det) * lapse *
+                              (stress_energy[0][i + 1] * shift[k] * spatial_metric_der[j][i][k]);
         }
       }
     }
@@ -848,6 +854,9 @@ explicit_gr_ultra_rel_source_update_euler(
       fluid_new[i] = fluid_old[i];
     }
   }
+
+  // The step is scaled so that the fluid state stays in its invariant domain.
+  gkyl_wv_gr_admissible_ultra_rel_euler_limit_step(&fluid_old[0], &fluid_new[0], &fluid_old[8]);
 }
 
 void
@@ -1055,12 +1064,12 @@ explicit_gr_euler_source_update_euler(
     double inv_spacetime_metric[4][4];
     inv_spacetime_metric[0][0] = -(1.0 / (lapse * lapse));
     for (int i = 0; i < 3; i++) {
-      inv_spacetime_metric[0][i] = (1.0 / (lapse * lapse)) * shift[i];
-      inv_spacetime_metric[i][0] = (1.0 / (lapse * lapse)) * shift[i];
+      inv_spacetime_metric[0][i + 1] = (1.0 / (lapse * lapse)) * shift[i];
+      inv_spacetime_metric[i + 1][0] = (1.0 / (lapse * lapse)) * shift[i];
     }
     for (int i = 0; i < 3; i++) {
       for (int j = 0; j < 3; j++) {
-        inv_spacetime_metric[i][j] =
+        inv_spacetime_metric[i + 1][j + 1] =
           inv_spatial_metric[i][j] - ((1.0 / (lapse * lapse)) * shift[i] * shift[j]);
       }
     }
@@ -1121,9 +1130,9 @@ explicit_gr_euler_source_update_euler(
     spatial_metric_der[2][2][2] = fluid_old[66];
 
     double mom[3];
-    mom[0] = (rho + p) * (W * W) * vx;
-    mom[1] = (rho + p) * (W * W) * vy;
-    mom[2] = (rho + p) * (W * W) * vz;
+    mom[0] = (rho * h) * (W * W) * vx;
+    mom[1] = (rho * h) * (W * W) * vy;
+    mom[2] = (rho * h) * (W * W) * vz;
 
     for (int i = 0; i < 71; i++) {
       fluid_new[i] = fluid_old[i];
@@ -1132,33 +1141,38 @@ explicit_gr_euler_source_update_euler(
     // Energy density source.
     for (int i = 0; i < 3; i++) {
       for (int j = 0; j < 3; j++) {
-        fluid_new[4] +=
-          dt * (stress_energy[0][0] * shift[i] * shift[j] * extrinsic_curvature[i][j]);
-        fluid_new[4] += dt * (2.0 * stress_energy[0][i + 1] * shift[j] * extrinsic_curvature[i][j]);
-        fluid_new[4] += dt * (stress_energy[i + 1][j + 1] * extrinsic_curvature[i][j]);
+        fluid_new[4] += dt * sqrt(spatial_det) * lapse *
+                        (stress_energy[0][0] * shift[i] * shift[j] * extrinsic_curvature[i][j]);
+        fluid_new[4] += dt * sqrt(spatial_det) * lapse *
+                        (2.0 * stress_energy[0][i + 1] * shift[j] * extrinsic_curvature[i][j]);
+        fluid_new[4] += dt * sqrt(spatial_det) * lapse *
+                        (stress_energy[i + 1][j + 1] * extrinsic_curvature[i][j]);
       }
 
-      fluid_new[4] -= dt * (stress_energy[0][0] * shift[i] * lapse_der[i]);
-      fluid_new[4] -= dt * (stress_energy[0][i + 1] * lapse_der[i]);
+      fluid_new[4] -=
+        dt * sqrt(spatial_det) * lapse * (stress_energy[0][0] * shift[i] * lapse_der[i]);
+      fluid_new[4] -= dt * sqrt(spatial_det) * lapse * (stress_energy[0][i + 1] * lapse_der[i]);
     }
 
     // Momentum density sources.
     for (int j = 0; j < 3; j++) {
-      fluid_new[1 + j] -= dt * (stress_energy[0][0] * lapse * lapse_der[j]);
+      fluid_new[1 + j] -=
+        dt * sqrt(spatial_det) * lapse * (stress_energy[0][0] * lapse * lapse_der[j]);
 
       for (int k = 0; k < 3; k++) {
         for (int l = 0; l < 3; l++) {
           fluid_new[1 + j] +=
-            dt * (0.5 * stress_energy[0][0] * shift[k] * shift[l] * spatial_metric_der[j][k][l]);
-          fluid_new[1 + j] +=
-            dt * (0.5 * stress_energy[k + 1][l + 1] * spatial_metric_der[j][k][l]);
+            dt * sqrt(spatial_det) * lapse *
+            (0.5 * stress_energy[0][0] * shift[k] * shift[l] * spatial_metric_der[j][k][l]);
+          fluid_new[1 + j] += dt * sqrt(spatial_det) * lapse *
+                              (0.5 * stress_energy[k + 1][l + 1] * spatial_metric_der[j][k][l]);
         }
 
-        fluid_new[1 + j] += dt * ((mom[k] / lapse) * shift_der[j][k]);
+        fluid_new[1 + j] += dt * sqrt(spatial_det) * lapse * ((mom[k] / lapse) * shift_der[j][k]);
 
         for (int i = 0; i < 3; i++) {
-          fluid_new[1 + j] +=
-            dt * (stress_energy[0][i + 1] * shift[k] * spatial_metric_der[j][i][k]);
+          fluid_new[1 + j] += dt * sqrt(spatial_det) * lapse *
+                              (stress_energy[0][i + 1] * shift[k] * spatial_metric_der[j][i][k]);
         }
       }
     }
@@ -1167,6 +1181,9 @@ explicit_gr_euler_source_update_euler(
       fluid_new[i] = fluid_old[i];
     }
   }
+
+  // The step is scaled so that the fluid state stays in its invariant domain.
+  gkyl_wv_gr_admissible_euler_con_limit_step(&fluid_old[0], &fluid_new[0], &fluid_old[9]);
 }
 
 void
@@ -1360,6 +1377,9 @@ explicit_gr_twofluid_source_update_elc_euler(
     fluid_new[4] += (lapse * sqrt(spatial_det)) * dt * (charge_elc / mass_elc) * rho_elc * W_elc *
                     vz_elc * covD[2];
   }
+
+  // The step is scaled so that the fluid state stays in its invariant domain.
+  gkyl_wv_gr_admissible_euler_con_limit_step(&fluid_old[0], &fluid_new[0], &fluid_old[22]);
 }
 
 void
@@ -1515,6 +1535,9 @@ explicit_gr_twofluid_source_update_ion_euler(
     fluid_new[9] += (lapse * sqrt(spatial_det)) * dt * (charge_ion / mass_ion) * rho_ion * W_ion *
                     vz_ion * covD[2];
   }
+
+  // The step is scaled so that the fluid state stays in its invariant domain.
+  gkyl_wv_gr_admissible_euler_con_limit_step(&fluid_old[5], &fluid_new[5], &fluid_old[22]);
 }
 
 void
@@ -1887,12 +1910,12 @@ explicit_gr_twofluid_source_update_elc_spacetime_euler(
     double inv_spacetime_metric[4][4];
     inv_spacetime_metric[0][0] = -(1.0 / (lapse * lapse));
     for (int i = 0; i < 3; i++) {
-      inv_spacetime_metric[0][i] = (1.0 / (lapse * lapse)) * shift[i];
-      inv_spacetime_metric[i][0] = (1.0 / (lapse * lapse)) * shift[i];
+      inv_spacetime_metric[0][i + 1] = (1.0 / (lapse * lapse)) * shift[i];
+      inv_spacetime_metric[i + 1][0] = (1.0 / (lapse * lapse)) * shift[i];
     }
     for (int i = 0; i < 3; i++) {
       for (int j = 0; j < 3; j++) {
-        inv_spacetime_metric[i][j] =
+        inv_spacetime_metric[i + 1][j + 1] =
           inv_spatial_metric[i][j] - ((1.0 / (lapse * lapse)) * shift[i] * shift[j]);
       }
     }
@@ -2000,6 +2023,9 @@ explicit_gr_twofluid_source_update_elc_spacetime_euler(
       fluid_new[i] = fluid_old[i];
     }
   }
+
+  // The step is scaled so that the fluid state stays in its invariant domain.
+  gkyl_wv_gr_admissible_euler_con_limit_step(&fluid_old[0], &fluid_new[0], &fluid_old[22]);
 }
 
 void
@@ -2179,12 +2205,12 @@ explicit_gr_twofluid_source_update_ion_spacetime_euler(
     double inv_spacetime_metric[4][4];
     inv_spacetime_metric[0][0] = -(1.0 / (lapse * lapse));
     for (int i = 0; i < 3; i++) {
-      inv_spacetime_metric[0][i] = (1.0 / (lapse * lapse)) * shift[i];
-      inv_spacetime_metric[i][0] = (1.0 / (lapse * lapse)) * shift[i];
+      inv_spacetime_metric[0][i + 1] = (1.0 / (lapse * lapse)) * shift[i];
+      inv_spacetime_metric[i + 1][0] = (1.0 / (lapse * lapse)) * shift[i];
     }
     for (int i = 0; i < 3; i++) {
       for (int j = 0; j < 3; j++) {
-        inv_spacetime_metric[i][j] =
+        inv_spacetime_metric[i + 1][j + 1] =
           inv_spatial_metric[i][j] - ((1.0 / (lapse * lapse)) * shift[i] * shift[j]);
       }
     }
@@ -2292,6 +2318,9 @@ explicit_gr_twofluid_source_update_ion_spacetime_euler(
       fluid_new[i] = fluid_old[i];
     }
   }
+
+  // The step is scaled so that the fluid state stays in its invariant domain.
+  gkyl_wv_gr_admissible_euler_con_limit_step(&fluid_old[5], &fluid_new[5], &fluid_old[22]);
 }
 
 void
@@ -3894,12 +3923,12 @@ explicit_gr_mhd_source_update_euler(
     double inv_spacetime_metric[4][4];
     inv_spacetime_metric[0][0] = -(1.0 / (lapse * lapse));
     for (int i = 0; i < 3; i++) {
-      inv_spacetime_metric[0][i] = (1.0 / (lapse * lapse)) * shift[i];
-      inv_spacetime_metric[i][0] = (1.0 / (lapse * lapse)) * shift[i];
+      inv_spacetime_metric[0][i + 1] = (1.0 / (lapse * lapse)) * shift[i];
+      inv_spacetime_metric[i + 1][0] = (1.0 / (lapse * lapse)) * shift[i];
     }
     for (int i = 0; i < 3; i++) {
       for (int j = 0; j < 3; j++) {
-        inv_spacetime_metric[i][j] =
+        inv_spacetime_metric[i + 1][j + 1] =
           inv_spatial_metric[i][j] - ((1.0 / (lapse * lapse)) * shift[i] * shift[j]);
       }
     }

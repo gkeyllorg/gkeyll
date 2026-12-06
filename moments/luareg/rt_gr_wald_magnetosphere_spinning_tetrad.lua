@@ -6,6 +6,9 @@
 -- https://journals.aps.org/prd/abstract/10.1103/PhysRevD.10.1680
 -- The state is sqrt(gamma) (D, B, phi, psi). Upwind flux of the Riemann problem in the frame of
 -- each face.
+-- Initial data: uniform in-plane field sqrt(gamma) B^x = B0 and D = 0, which is divergence free.
+-- A 2x slice of this metric is not a symmetry reduction of it: the data are not Wald's stationary
+-- solution, and the field evolves.
 
 local Moments = G0.Moments
 local GRMaxwell = G0.Moments.Eq.GRMaxwell
@@ -30,7 +33,7 @@ Nx = 256 -- Cell count (x-direction).
 Ny = 256 -- Cell count (y-direction).
 Lx = 10.0 -- Domain size (x-direction).
 Ly = 10.0 -- Domain size (y-direction).
-cfl_frac = 0.95 -- CFL coefficient.
+cfl_frac = 0.8 -- CFL coefficient.
 
 
 t_end = 50.0 -- Final simulation time.
@@ -83,9 +86,9 @@ momentApp = Moments.App.new {
       local Dy = 0.0 -- Total electric field (y-direction).
       local Dz = 0.0 -- Total electric field (z-direction).
 
-      local Bx = 0.125 * x * B0 -- Total magnetic field (x-direction).
-      local By = 0.0 -- Total magnetic field (y-direction).
-      local Bz = 0.0 -- Total magnetic field (z-direction).
+      local Bx = B0 -- Densitised magnetic field (x-direction): sqrt(gamma) B^x = B0.
+      local By = 0.0 -- Densitised magnetic field (y-direction).
+      local Bz = 0.0 -- Densitised magnetic field (z-direction).
 
       local spatial_det = BlackHole.spatialMetricDeterminant(mass, spin, pos_x, pos_y, pos_z, 0.0, x, y, 0.0)
       local in_excision_region = BlackHole.excisionRegion(mass, spin, pos_x, pos_y, pos_z, 0.0, x, y, 0.0)
@@ -96,7 +99,7 @@ momentApp = Moments.App.new {
       end
 
       local sqrt_det = math.sqrt(spatial_det)
-      return sqrt_det * Dx, sqrt_det * Dy, sqrt_det * Dz, sqrt_det * Bx, sqrt_det * By, sqrt_det * Bz, 0.0, 0.0
+      return sqrt_det * Dx, sqrt_det * Dy, sqrt_det * Dz, Bx, By, Bz, 0.0, 0.0
     end,
 
     evolve = true, -- Evolve species?

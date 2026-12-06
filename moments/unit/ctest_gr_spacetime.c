@@ -2085,10 +2085,59 @@ test_gr_spacetime_brill_lindquist_ho()
   gkyl_gr_spacetime_release(spacetime);
 }
 
+// Excision region of a Kerr black hole: the interior of the outer horizon in the Kerr-Schild
+// radius r, with X^2 + Y^2 = r^2 + a^2 in the equatorial plane and r = |Z| on the axis.
+void
+test_gr_spacetime_kerr_excision_ho()
+{
+  double mass = 1.3, spin = 0.999;
+  double mspin = mass * spin;
+  double rad_horizon = mass * (1.0 + sqrt(1.0 - spin * spin));
+  double rho_horizon = sqrt(rad_horizon * rad_horizon + mspin * mspin);
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, mass, spin, 0.2, -0.1, 0.3);
+
+  bool exc;
+  // Equatorial plane, on either side of the horizon, in two directions.
+  spacetime->excision_region_func(spacetime, 0.0, 0.2 + 0.999 * rho_horizon, -0.1, 0.3, &exc);
+  TEST_CHECK(exc);
+  spacetime->excision_region_func(spacetime, 0.0, 0.2 + 1.001 * rho_horizon, -0.1, 0.3, &exc);
+  TEST_CHECK(!exc);
+  double dir = sqrt(0.5);
+  spacetime->excision_region_func(
+    spacetime, 0.0, 0.2 - 0.999 * rho_horizon * dir, -0.1 + 0.999 * rho_horizon * dir, 0.3, &exc
+  );
+  TEST_CHECK(exc);
+  spacetime->excision_region_func(
+    spacetime, 0.0, 0.2 - 1.001 * rho_horizon * dir, -0.1 + 1.001 * rho_horizon * dir, 0.3, &exc
+  );
+  TEST_CHECK(!exc);
+  // A point of the equatorial plane outside the coordinate ball of radius r+ and inside the
+  // horizon.
+  TEST_CHECK(1.05 * rad_horizon < rho_horizon);
+  spacetime->excision_region_func(spacetime, 0.0, 0.2 + 1.05 * rad_horizon, -0.1, 0.3, &exc);
+  TEST_CHECK(exc);
+  // Axis.
+  spacetime->excision_region_func(spacetime, 0.0, 0.2, -0.1, 0.3 + 0.999 * rad_horizon, &exc);
+  TEST_CHECK(exc);
+  spacetime->excision_region_func(spacetime, 0.0, 0.2, -0.1, 0.3 - 1.001 * rad_horizon, &exc);
+  TEST_CHECK(!exc);
+
+  gkyl_gr_spacetime_release(spacetime);
+
+  // Without spin the region is the ball of radius 2 M.
+  spacetime = gkyl_gr_blackhole_new(false, mass, 0.0, 0.0, 0.0, 0.0);
+  spacetime->excision_region_func(spacetime, 0.0, 1.2 * mass, -1.2 * mass, 1.0 * mass, &exc);
+  TEST_CHECK(exc);
+  spacetime->excision_region_func(spacetime, 0.0, 1.2 * mass, -1.2 * mass, 1.1 * mass, &exc);
+  TEST_CHECK(!exc);
+  gkyl_gr_spacetime_release(spacetime);
+}
+
 TEST_LIST = {
   {"gr_spacetime_minkowski_ho", test_gr_spacetime_minkowski_ho},
   {"gr_spacetime_schwarzschild_ho", test_gr_spacetime_schwarzschild_ho},
   {"gr_spacetime_kerr_ho", test_gr_spacetime_kerr_ho},
+  {"gr_spacetime_kerr_excision_ho", test_gr_spacetime_kerr_excision_ho},
   {"gr_spacetime_neutronstar_static_ho", test_gr_spacetime_neutronstar_static_ho},
   {"gr_spacetime_neutronstar_spinning_ho", test_gr_spacetime_neutronstar_spinning_ho},
   {"gr_spacetime_brill_lindquist_ho", test_gr_spacetime_brill_lindquist_ho},

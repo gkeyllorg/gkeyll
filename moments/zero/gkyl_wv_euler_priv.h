@@ -780,14 +780,15 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
 GKYL_CU_DH static bool
 check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
+  // The comparisons are written so that a NaN fails the check.
   const struct wv_euler *euler = container_of(eqn, struct wv_euler, eqn);
 
-  if (q[0] < 0.0) {
+  if (!(q[0] >= 0.0)) {
     return false;
   }
 
   double pr = gkyl_euler_pressure(euler->gas_gamma, q);
-  if (pr < 0.0) {
+  if (!(pr >= 0.0)) {
     return false;
   }
 
