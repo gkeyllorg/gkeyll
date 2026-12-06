@@ -1151,12 +1151,17 @@ test_dg_em_vars_3x_tensor_p2_dev()
 
 #endif
 
-// Slope limiter of the field: a slope along the sweep direction of the field component along it
-// that the limiter removes takes with it the higher coefficients of that component and of the
-// correction potential of its pair (E_n with phi, B_n with psi), in every sweep direction, and
-// leaves those of every other component.
+// Slope limiter of the field (c = 1). A slope along the sweep direction of the field component
+// along it (E_n or B_n) that the neighbours do not support is removed: the two waves that carry it
+// (E_n -+ c phi or B_n -+ psi/c) lose all of their slope, min(|beta|, 2 |removed|) of each
+// amplitude beta of a pure higher coefficient (a power of the sweep coordinate, p = 2 in 1x) and the
+// fraction |removed| / (|slope| + sum |beta|) of the mixed ones (p = 1 in 2x and 3x), so the higher
+// coefficients of that component and of its correction potential change and those of every other
+// component do not. A slope above the support of the neighbours by a relative 1e-9 loses the
+// excess, and no higher coefficient changes by more than twice the excess: the limiter is continuous
+// in the data.
 static void
-test_dg_em_vars_limiter(int cdim, bool is_magnetic)
+test_dg_em_vars_limiter(int cdim, int poly_order, bool is_magnetic)
 {
   double lower[] = {0.0, 0.0, 0.0}, upper[] = {1.0, 1.0, 1.0};
   int cells[] = {4, 4, 4}, ghost[] = {1, 1, 1}, idx_cell[] = {2, 2, 2};
@@ -1164,8 +1169,9 @@ test_dg_em_vars_limiter(int cdim, bool is_magnetic)
   struct gkyl_rect_grid grid;
   gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
   struct gkyl_basis basis;
-  gkyl_cart_modal_serendip(&basis, cdim, 1);
-  int num_basis = basis.num_basis;
+  gkyl_cart_modal_serendip(&basis, cdim, poly_order);
+  int num_basis = basis.num_basis, num_higher = num_basis - 1 - cdim;
+  bool is_pure = cdim == 1;
   struct gkyl_range local, local_ext;
   gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
 
@@ -1176,40 +1182,72 @@ test_dg_em_vars_limiter(int cdim, bool is_magnetic)
 
   double uniform[8] = {0.3, 0.2, 0.1, 0.5, 0.4, 0.6, 0.05, 0.07};
   double avg_coeff = sqrt((double)(1 << cdim));
+  double slope = 0.5, higher = 0.1;
 
   for (int dir = 0; dir < cdim; ++dir) {
-    struct gkyl_array *em = mkarr(8 * num_basis, local_ext.volume);
-    for (long linc = 0; linc < local_ext.volume; ++linc) {
-      double *em_d = gkyl_array_fetch(em, linc);
-      for (int c = 0; c < 8; ++c) {
-        em_d[c * num_basis] = uniform[c] * avg_coeff;
-      }
-    }
-
-    // In one cell: a slope along dir of the field component along dir, which its neighbours do
-    // not support, and the same higher coefficients in all eight components.
     int comp_normal = (is_magnetic ? 3 : 0) + dir, comp_potential = is_magnetic ? 7 : 6;
-    double *em_d = gkyl_array_fetch(em, gkyl_range_idx(&local_ext, idx_cell));
-    em_d[comp_normal * num_basis + 1 + dir] = 0.01;
-    for (int c = 0; c < 8; ++c) {
-      for (int k = cdim + 1; k < num_basis; ++k) {
-        em_d[c * num_basis + k] = 0.1;
+    for (int is_ramp = 0; is_ramp < 2; ++is_ramp) {
+      // Uniform averages, or a ramp of the normal component along dir (the differences of
+      // neighbouring averages over sqrt(3), the limiter's estimate of a slope, are support).
+      double ramp = 0.03, support = ramp * avg_coeff / sqrt(3.0);
+      struct gkyl_array *em = mkarr(8 * num_basis, local_ext.volume);
+      struct gkyl_range_iter iter;
+      gkyl_range_iter_init(&iter, &local_ext);
+      while (gkyl_range_iter_next(&iter)) {
+        double *em_d = gkyl_array_fetch(em, gkyl_range_idx(&local_ext, iter.idx));
+        for (int c = 0; c < 8; ++c) {
+          em_d[c * num_basis] = uniform[c] * avg_coeff;
+        }
+        em_d[comp_normal * num_basis] += is_ramp ? ramp * avg_coeff * iter.idx[dir] : 0.0;
       }
-    }
 
-    gkyl_dg_calc_em_vars_limiter(calc_em_vars, &local, em);
-
-    TEST_CHECK(em_d[comp_normal * num_basis + 1 + dir] == 0.0);
-    for (int c = 0; c < 8; ++c) {
-      bool is_dropped = c == comp_normal || c == comp_potential;
-      for (int k = cdim + 1; k < num_basis; ++k) {
-        TEST_CHECK(em_d[c * num_basis + k] == (is_dropped ? 0.0 : 0.1));
-        TEST_MSG("sweep %d, component %d, coefficient %d: %g", dir, c, k, em_d[c * num_basis + k]);
+      // In one cell: a slope along dir of the field component along dir (unsupported, or above
+      // its support by a relative 1e-9), and the same higher coefficients in all eight components.
+      double *em_d = gkyl_array_fetch(em, gkyl_range_idx(&local_ext, idx_cell));
+      double slope_in = is_ramp ? support * (1.0 + 1.0e-9) : slope;
+      em_d[comp_normal * num_basis + 1 + dir] = slope_in;
+      for (int c = 0; c < 8; ++c) {
+        for (int k = cdim + 1; k < num_basis; ++k) {
+          em_d[c * num_basis + k] = higher;
+        }
       }
-      TEST_CHECK(em_d[c * num_basis] == uniform[c] * avg_coeff);
-    }
+      double avg_in = em_d[comp_normal * num_basis];
 
-    gkyl_array_release(em);
+      gkyl_dg_calc_em_vars_limiter(calc_em_vars, &local, em);
+
+      // The amplitudes of the higher coefficients on the two waves are 0 and higher (c = 1), and
+      // the second wave loses min(higher, 2 removed) (pure) or the fraction removed / (slope_in/2 +
+      // num_higher*higher) (mixed).
+      double removed = is_ramp ? 0.5 * (slope_in - support) : 0.5 * slope_in;
+      double kept = is_pure ? higher - fmin(higher, 2.0 * removed) :
+                              higher * (1.0 - removed / (0.5 * slope_in + num_higher * higher));
+      double slope_out = is_ramp ? support : 0.0;
+      TEST_CHECK(fabs(em_d[comp_normal * num_basis + 1 + dir] - slope_out) < 1.0e-15);
+      TEST_MSG(
+        "sweep %d: slope %.17g, expected %.17g", dir, em_d[comp_normal * num_basis + 1 + dir],
+        slope_out
+      );
+      for (int c = 0; c < 8; ++c) {
+        bool is_limited = c == comp_normal || c == comp_potential;
+        for (int k = cdim + 1; k < num_basis; ++k) {
+          if (is_limited) {
+            TEST_CHECK(gkyl_compare(em_d[c * num_basis + k], kept, 1e-14));
+          } else {
+            TEST_CHECK(em_d[c * num_basis + k] == higher);
+          }
+          TEST_MSG(
+            "sweep %d, component %d, coefficient %d: %.17g (kept %.17g)", dir, c, k,
+            em_d[c * num_basis + k], kept
+          );
+          if (is_ramp) {
+            TEST_CHECK(fabs(em_d[c * num_basis + k] - higher) <= 2.0 * (slope_in - support));
+          }
+        }
+      }
+      TEST_CHECK(em_d[comp_normal * num_basis] == avg_in);
+
+      gkyl_array_release(em);
+    }
   }
 
   gkyl_dg_calc_em_vars_release(calc_em_vars);
@@ -1218,20 +1256,28 @@ test_dg_em_vars_limiter(int cdim, bool is_magnetic)
 }
 
 void
+test_dg_em_vars_limiter_1x_p2()
+{
+  test_dg_em_vars_limiter(1, 2, false);
+  test_dg_em_vars_limiter(1, 2, true);
+}
+
+void
 test_dg_em_vars_limiter_2x()
 {
-  test_dg_em_vars_limiter(2, false);
-  test_dg_em_vars_limiter(2, true);
+  test_dg_em_vars_limiter(2, 1, false);
+  test_dg_em_vars_limiter(2, 1, true);
 }
 
 void
 test_dg_em_vars_limiter_3x()
 {
-  test_dg_em_vars_limiter(3, false);
-  test_dg_em_vars_limiter(3, true);
+  test_dg_em_vars_limiter(3, 1, false);
+  test_dg_em_vars_limiter(3, 1, true);
 }
 
 TEST_LIST = {
+  {"test_dg_em_vars_limiter_1x_p2", test_dg_em_vars_limiter_1x_p2},
   {"test_dg_em_vars_limiter_2x", test_dg_em_vars_limiter_2x},
   {"test_dg_em_vars_limiter_3x", test_dg_em_vars_limiter_3x},
   {"test_dg_em_vars_1x_p1_ho", test_dg_em_vars_1x_p1_ho},

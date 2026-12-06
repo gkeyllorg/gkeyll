@@ -8,10 +8,15 @@
 //   positivity : the limiter scales the slopes of a cell with an inadmissible vertex density or
 //                internal energy until the vertices are at the floor, leaves the cell averages
 //                alone, and does not touch an admissible cell.
-//   limiter    : a slope along the sweep direction of the momentum component along it that the
-//                limiter removes takes with it the higher coefficients of the density, of that
-//                momentum component and of the energy (the components of the acoustic waves), in
-//                every sweep direction, and leaves those of the tangential momenta.
+//   limiter    : a slope along the sweep direction of the momentum along it that the neighbours
+//                do not support is removed: the sound waves that carry it lose all of their slope,
+//                min(|beta|, 2 |removed|) of each amplitude beta of a pure higher coefficient (a
+//                power of the sweep coordinate, p = 2 in 1x) and the fraction |removed| / (|slope| +
+//                sum |beta|) of the mixed ones (p = 1 in 2x and 3x), which changes the higher
+//                coefficients of the density, of that momentum and of the energy and leaves those of
+//                the tangential momenta. A density slope above the support of the neighbours by a
+//                relative 1e-9 loses the excess, and no higher coefficient changes by more than twice
+//                the excess (the limiter is continuous).
 //   lax_flux   : the surface kernels with the Lax solver of the wave equation object leave the
 //                cell averages of a uniform state alone, and across a jump the rates of the cell
 //                averages on the two sides of an interface are those of the Lax-Friedrichs flux.
@@ -34,7 +39,7 @@
 #include <gkyl_wv_euler.h>
 #include <gkyl_wv_iso_euler.h>
 
-// Grid, ranges, geometry and updater of a cdim-dimensional p = 1 test.
+// Grid, ranges, geometry and updater of a cdim-dimensional test (serendipity basis).
 struct fluid_vars_test {
   struct gkyl_basis basis;
   struct gkyl_rect_grid grid;
@@ -44,14 +49,14 @@ struct fluid_vars_test {
   struct gkyl_dg_calc_fluid_vars *up;
 };
 
-// The test of an equation object (which the test then owns).
+// The test of an equation object (which the test then owns) at polynomial order poly_order.
 static struct fluid_vars_test
-fluid_vars_test_from_eqn(int cdim, struct gkyl_wv_eqn *wv_eqn)
+fluid_vars_test_from_eqn(int cdim, int poly_order, struct gkyl_wv_eqn *wv_eqn)
 {
   struct fluid_vars_test ft;
   double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
   int cells[3] = {4, 4, 4}, nghost[3] = {1, 1, 1};
-  gkyl_cart_modal_serendip(&ft.basis, cdim, 1);
+  gkyl_cart_modal_serendip(&ft.basis, cdim, poly_order);
   gkyl_rect_grid_init(&ft.grid, cdim, lower, upper, cells);
   gkyl_create_grid_ranges(&ft.grid, nghost, &ft.local_ext, &ft.local);
   ft.geom = gkyl_wave_geom_new(&ft.grid, &ft.local_ext, NULL, NULL, false);
@@ -60,23 +65,32 @@ fluid_vars_test_from_eqn(int cdim, struct gkyl_wv_eqn *wv_eqn)
   return ft;
 }
 
+// Euler (gas_gamma = 5/3) at polynomial order poly_order.
 static struct fluid_vars_test
-fluid_vars_test_new(int cdim, enum gkyl_wv_euler_rp rp_type)
+fluid_vars_test_p_new(int cdim, int poly_order, enum gkyl_wv_euler_rp rp_type)
 {
   return fluid_vars_test_from_eqn(
-    cdim, gkyl_wv_euler_inew(&(struct gkyl_wv_euler_inp){
-            .gas_gamma = 5.0 / 3.0,
-            .rp_type = rp_type,
-            .use_gpu = false,
-          })
+    cdim, poly_order,
+    gkyl_wv_euler_inew(&(struct gkyl_wv_euler_inp){
+      .gas_gamma = 5.0 / 3.0,
+      .rp_type = rp_type,
+      .use_gpu = false,
+    })
   );
 }
 
-// Isothermal Euler, [rho, rho ux, rho uy, rho uz] with p = vt^2 rho.
+// Euler (gas_gamma = 5/3) at p = 1.
+static struct fluid_vars_test
+fluid_vars_test_new(int cdim, enum gkyl_wv_euler_rp rp_type)
+{
+  return fluid_vars_test_p_new(cdim, 1, rp_type);
+}
+
+// Isothermal Euler, [rho, rho ux, rho uy, rho uz] with p = vt^2 rho, at p = 1.
 static struct fluid_vars_test
 fluid_vars_iso_test_new(int cdim, double vt)
 {
-  return fluid_vars_test_from_eqn(cdim, gkyl_wv_iso_euler_new(vt, false));
+  return fluid_vars_test_from_eqn(cdim, 1, gkyl_wv_iso_euler_new(vt, false));
 }
 
 static void
@@ -433,15 +447,52 @@ test_positivity_3x()
   test_positivity(3);
 }
 
+// Higher coefficients that the limiter leaves after removing an unsupported slope s of the normal
+// momentum of a uniform state at rest with the same higher coefficients h in every component: the
+// two sound waves (amplitudes -+ s / (2 a) of the slope and beta_m, beta_p of each higher
+// coefficient) lose min(|beta|, 2 s / (2 a)) of a pure higher amplitude (is_pure: every higher
+// coefficient is a power of the sweep coordinate, as in 1x), with the sign of beta, or the fraction
+// (s / (2 a)) / (s / (2 a) + num_higher |beta|) of the mixed ones. out: [density, normal momentum,
+// energy] (the tangential momenta keep h). a is the sound speed, enth the enthalpy per mass (energy
+// row of the sound eigenvectors).
 static void
-test_limiter(int cdim)
+limiter_rest_expected(
+  double s, double h, int num_higher, bool is_pure, double a, double beta_m, double beta_p,
+  double enth, double out[3]
+)
 {
-  int nb = 1 << cdim;
+  double amp = s / (2.0 * a);
+  double dbeta_m = is_pure ? copysign(fmin(fabs(beta_m), 2.0 * amp), beta_m) :
+                             amp / (amp + num_higher * fabs(beta_m)) * beta_m;
+  double dbeta_p = is_pure ? copysign(fmin(fabs(beta_p), 2.0 * amp), beta_p) :
+                             amp / (amp + num_higher * fabs(beta_p)) * beta_p;
+  out[0] = h - (dbeta_m + dbeta_p);
+  out[1] = h - a * (dbeta_p - dbeta_m);
+  out[2] = h - enth * (dbeta_m + dbeta_p);
+}
+
+static void
+test_limiter(int cdim, int poly_order)
+{
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, cdim, poly_order);
+  int nb = basis.num_basis, num_higher = nb - 1 - cdim;
+  bool is_pure = cdim == 1;
   double c0 = avg_coeff(cdim);
   int idx_cell[3] = {2, 2, 2};
+  double slope = 0.05, higher = 0.1;
+
+  // Sound speed, enthalpy and the sound amplitudes of the higher coefficients (all equal to h) of a
+  // gas at rest with rho = 1, E = 1 and gas_gamma = 5/3.
+  double g1 = 2.0 / 3.0, enth = 5.0 / 3.0, a = sqrt(g1 * enth);
+  double a4 = g1 / (a * a) * (enth - 1.0) * higher;
+  double beta_m = 0.5 * (a * higher - higher - a * a4) / a;
+  double beta_p = 0.5 * (a * higher + higher - a * a4) / a;
+  double expected[3];
+  limiter_rest_expected(slope, higher, num_higher, is_pure, a, beta_m, beta_p, enth, expected);
 
   for (int dir = 0; dir < cdim; ++dir) {
-    struct fluid_vars_test ft = fluid_vars_test_new(cdim, WV_EULER_RP_ROE);
+    struct fluid_vars_test ft = fluid_vars_test_p_new(cdim, poly_order, WV_EULER_RP_ROE);
     struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 5 * nb, ft.local_ext.volume);
     gkyl_array_clear(fluid, 0.0);
 
@@ -455,25 +506,70 @@ test_limiter(int cdim)
     // In one cell: a slope along dir of the momentum along dir, which its neighbours do not
     // support, and the same higher coefficients in all five components.
     double *fluid_d = gkyl_array_fetch(fluid, gkyl_range_idx(&ft.local_ext, idx_cell));
-    fluid_d[(1 + dir) * nb + 1 + dir] = 0.05;
+    fluid_d[(1 + dir) * nb + 1 + dir] = slope;
     for (int c = 0; c < 5; ++c) {
       for (int k = cdim + 1; k < nb; ++k) {
-        fluid_d[c * nb + k] = 0.1;
+        fluid_d[c * nb + k] = higher;
       }
     }
 
     gkyl_dg_calc_fluid_vars_limiter(ft.up, &ft.local, fluid);
 
-    TEST_CHECK(fluid_d[(1 + dir) * nb + 1 + dir] == 0.0);
+    TEST_CHECK(fabs(fluid_d[(1 + dir) * nb + 1 + dir]) < 1.0e-15);
+    TEST_MSG("sweep %d: slope %g", dir, fluid_d[(1 + dir) * nb + 1 + dir]);
     for (int c = 0; c < 5; ++c) {
-      bool is_acoustic = c == 0 || c == 1 + dir || c == 4;
       for (int k = cdim + 1; k < nb; ++k) {
-        TEST_CHECK(fluid_d[c * nb + k] == (is_acoustic ? 0.0 : 0.1));
-        TEST_MSG("sweep %d, component %d, coefficient %d: %g", dir, c, k, fluid_d[c * nb + k]);
+        if (c == 0 || c == 1 + dir || c == 4) {
+          double ex = expected[c == 0 ? 0 : (c == 4 ? 2 : 1)];
+          TEST_CHECK(gkyl_compare(fluid_d[c * nb + k], ex, 1e-14));
+          TEST_MSG(
+            "sweep %d, component %d, coefficient %d: %.17g, expected %.17g", dir, c, k,
+            fluid_d[c * nb + k], ex
+          );
+        } else {
+          TEST_CHECK(fluid_d[c * nb + k] == higher);
+          TEST_MSG("sweep %d, component %d, coefficient %d: %.17g", dir, c, k, fluid_d[c * nb + k]);
+        }
       }
     }
     // The cell averages are untouched.
     TEST_CHECK(fluid_d[0] == c0 && fluid_d[4 * nb] == c0);
+
+    // A density ramp along dir across all cells (the differences of neighbouring averages over
+    // sqrt(3), the limiter's estimate of a slope, are support) and in the cell a density slope
+    // above the support by a relative 1e-9: the slope loses the excess, and no higher coefficient
+    // changes by more than twice the excess (to round-off: the excess is in one wave).
+    double ramp = 0.02, support = ramp * c0 / sqrt(3.0);
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &ft.local_ext);
+    while (gkyl_range_iter_next(&iter)) {
+      double *ramp_d = gkyl_array_fetch(fluid, gkyl_range_idx(&ft.local_ext, iter.idx));
+      for (int k = 0; k < 5 * nb; ++k) {
+        ramp_d[k] = 0.0;
+      }
+      ramp_d[0] = (1.0 + ramp * iter.idx[dir]) * c0;
+      ramp_d[4 * nb] = c0;
+    }
+    double excess = 1.0e-9 * support;
+    fluid_d[1 + dir] = support + excess;
+    for (int c = 0; c < 5; ++c) {
+      for (int k = cdim + 1; k < nb; ++k) {
+        fluid_d[c * nb + k] = higher;
+      }
+    }
+    gkyl_dg_calc_fluid_vars_limiter(ft.up, &ft.local, fluid);
+    TEST_CHECK(gkyl_compare(fluid_d[1 + dir], support, 1e-14));
+    TEST_MSG("sweep %d: density slope %.17g of %.17g", dir, fluid_d[1 + dir], support);
+    for (int c = 0; c < 5; ++c) {
+      for (int k = cdim + 1; k < nb; ++k) {
+        TEST_CHECK(fabs(fluid_d[c * nb + k] - higher) <= 2.0 * excess + 1.0e-15);
+        TEST_MSG(
+          "sweep %d, component %d, coefficient %d: change %g, excess %g", dir, c, k,
+          fluid_d[c * nb + k] - higher, excess
+        );
+      }
+    }
+    TEST_CHECK(fluid_d[0 * nb + cdim + 1] < higher);
 
     gkyl_array_release(fluid);
     fluid_vars_test_release(&ft);
@@ -481,15 +577,21 @@ test_limiter(int cdim)
 }
 
 static void
+test_limiter_1x_p2()
+{
+  test_limiter(1, 2);
+}
+
+static void
 test_limiter_2x()
 {
-  test_limiter(2);
+  test_limiter(2, 1);
 }
 
 static void
 test_limiter_3x()
 {
-  test_limiter(3);
+  test_limiter(3, 1);
 }
 
 // Isothermal Euler: the pressure is vt^2 rho, the sources are those of Euler on the density and
@@ -679,18 +781,27 @@ test_iso_positivity(int cdim)
   fluid_vars_test_release(&ft);
 }
 
-// Isothermal Euler: the slope limiter removes a momentum slope its neighbours do not support
-// and drops the higher coefficients of the components of the limited (sound) waves; a density
-// ramp its neighbours support is kept.
+// Isothermal Euler: the slope limiter removes a momentum slope its neighbours do not support, and
+// the sound waves that carried it lose the fraction |removed| / (|slope| + sum |beta|) of their
+// (mixed) higher amplitudes (the higher coefficients of the tangential momenta are untouched); a
+// density ramp its neighbours support is kept.
 static void
 test_iso_limiter(int cdim)
 {
-  int nb = 1 << cdim;
+  int nb = 1 << cdim, num_higher = nb - 1 - cdim;
   double c0 = avg_coeff(cdim);
   int idx_cell[3] = {2, 2, 2};
+  double slope = 0.05, higher = 0.1, vt = 0.7;
+
+  // The sound amplitudes of the higher coefficients (all equal to h) at rest, and the coefficients
+  // the limiter leaves for the density and the normal momentum (the eigenvectors are those of the
+  // Euler sound waves with a = vt, without the energy row).
+  double beta_m = 0.5 * higher * (1.0 - 1.0 / vt), beta_p = 0.5 * higher * (1.0 + 1.0 / vt);
+  double expected[3];
+  limiter_rest_expected(slope, higher, num_higher, false, vt, beta_m, beta_p, 0.0, expected);
 
   for (int dir = 0; dir < cdim; ++dir) {
-    struct fluid_vars_test ft = fluid_vars_iso_test_new(cdim, 0.7);
+    struct fluid_vars_test ft = fluid_vars_iso_test_new(cdim, vt);
     struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 4 * nb, ft.local_ext.volume);
     gkyl_array_clear(fluid, 0.0);
 
@@ -703,21 +814,25 @@ test_iso_limiter(int cdim)
     // In one cell: a slope along dir of the momentum along dir, which its neighbours do not
     // support, and the same higher coefficients in all four components.
     double *fluid_d = gkyl_array_fetch(fluid, gkyl_range_idx(&ft.local_ext, idx_cell));
-    fluid_d[(1 + dir) * nb + 1 + dir] = 0.05;
+    fluid_d[(1 + dir) * nb + 1 + dir] = slope;
     for (int c = 0; c < 4; ++c) {
       for (int k = cdim + 1; k < nb; ++k) {
-        fluid_d[c * nb + k] = 0.1;
+        fluid_d[c * nb + k] = higher;
       }
     }
 
     gkyl_dg_calc_fluid_vars_limiter(ft.up, &ft.local, fluid);
 
-    TEST_CHECK(fluid_d[(1 + dir) * nb + 1 + dir] == 0.0);
+    TEST_CHECK(fabs(fluid_d[(1 + dir) * nb + 1 + dir]) < 1.0e-15);
+    TEST_MSG("sweep %d: slope %g", dir, fluid_d[(1 + dir) * nb + 1 + dir]);
     for (int c = 0; c < 4; ++c) {
-      bool is_acoustic = c == 0 || c == 1 + dir;
       for (int k = cdim + 1; k < nb; ++k) {
-        TEST_CHECK(fluid_d[c * nb + k] == (is_acoustic ? 0.0 : 0.1));
-        TEST_MSG("sweep %d, component %d, coefficient %d: %g", dir, c, k, fluid_d[c * nb + k]);
+        if (c == 0 || c == 1 + dir) {
+          TEST_CHECK(gkyl_compare(fluid_d[c * nb + k], expected[c == 0 ? 0 : 1], 1e-14));
+        } else {
+          TEST_CHECK(fluid_d[c * nb + k] == higher);
+        }
+        TEST_MSG("sweep %d, component %d, coefficient %d: %.17g", dir, c, k, fluid_d[c * nb + k]);
       }
     }
     // The cell averages are untouched.
@@ -807,6 +922,7 @@ TEST_LIST = {
   {"positivity_2x", test_positivity_2x},
   {"positivity_3x", test_positivity_3x},
   {"lax_flux_1x", test_lax_flux_1x},
+  {"limiter_1x_p2", test_limiter_1x_p2},
   {"limiter_2x", test_limiter_2x},
   {"limiter_3x", test_limiter_3x},
   {"iso_sources_1x", test_iso_sources_1x},

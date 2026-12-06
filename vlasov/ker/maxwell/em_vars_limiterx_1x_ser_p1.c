@@ -1,3 +1,4 @@
+#include <float.h> 
 #include <gkyl_maxwell_kernels.h> 
 GKYL_CU_DH void em_vars_limiterx_1x_ser_p1(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, 
   const struct gkyl_wave_cell_geom *geom, 
@@ -11,8 +12,6 @@ GKYL_CU_DH void em_vars_limiterx_1x_ser_p1(double limiter_fac, const struct gkyl
   const double *norm = geom->norm[0]; 
   const double *tau1 = geom->tau1[0]; 
   const double *tau2 = geom->tau2[0]; 
-  const double c = container_of(wv_eqn, struct wv_maxwell, eqn)->c; 
-  const double rc = 1.0/c; 
 
   double *ex_l = &em_l[0]; 
   double *ey_l = &em_l[2]; 
@@ -102,13 +101,15 @@ GKYL_CU_DH void em_vars_limiterx_1x_ser_p1(double limiter_fac, const struct gkyl
   delta_r[5] = limiter_fac*(q_r_local[5] - q_c_local[5]); 
   delta_r[6] = limiter_fac*(q_r_local[6] - q_c_local[6]); 
   delta_r[7] = limiter_fac*(q_r_local[7] - q_c_local[7]); 
-
   double delta_c_local[8] = {0.0}; 
   rot_to_local(wv_eqn, tau1, tau2, norm, delta_c, delta_c_local); 
 
-  // Characteristic amplitudes of the three slopes: those of the Roe waves of wv_maxwell, 
-  // [B_n - psi/c, B_n + psi/c, E_n - c phi, E_n + c phi, E_t1 - c B_t2, E_t1 + c B_t2, 
-  // E_t2 - c B_t1, E_t2 + c B_t1]/2 in the local frame. 
+  // Eigenvectors of the flux Jacobian of Maxwell's equations (with the cleaning potentials) in
+  // the local frame: those of the Roe waves of wv_maxwell.
+  const double c = container_of(wv_eqn, struct wv_maxwell, eqn)->c; 
+  const double rc = 1.0/c; 
+
+  // Amplitudes of the three slopes. 
   const double amp_l[8] = {0.5*(delta_l[3] - rc*delta_l[7]), 0.5*(delta_l[3] + rc*delta_l[7]), 
     0.5*(delta_l[0] - c*delta_l[6]), 0.5*(delta_l[0] + c*delta_l[6]), 
     0.5*(delta_l[1] - c*delta_l[5]), 0.5*(delta_l[1] + c*delta_l[5]), 
@@ -122,34 +123,23 @@ GKYL_CU_DH void em_vars_limiterx_1x_ser_p1(double limiter_fac, const struct gkyl
     0.5*(delta_r[1] - c*delta_r[5]), 0.5*(delta_r[1] + c*delta_r[5]), 
     0.5*(delta_r[2] - c*delta_r[4]), 0.5*(delta_r[2] + c*delta_r[4])}; 
 
-  // minmod of the three slopes of each amplitude (min + max form: no branch on the data), 
-  // its change of the slope of the cell and the size of the three slopes. 
-  double mm[8], amp_change[8], amp_size[8]; 
+  // minmod of the three slopes of each amplitude (min + max form: no branch on the data) 
+  // and the part of the amplitude of the cell it removes. 
+  double da[8]; 
   for (int i = 0; i < 8; ++i) { 
     const double amp_min = fmin(fmin(amp_c[i], amp_l[i]), amp_r[i]); 
     const double amp_max = fmax(fmax(amp_c[i], amp_l[i]), amp_r[i]); 
-    mm[i] = fmax(amp_min, 0.0) + fmin(amp_max, 0.0); 
-    amp_change[i] = fabs(mm[i] - amp_c[i]); 
-    amp_size[i] = fabs(amp_c[i]) + fabs(amp_l[i]) + fabs(amp_r[i]); 
+    da[i] = amp_c[i] - (fmax(amp_min, 0.0) + fmin(amp_max, 0.0)); 
   } 
 
-  double slope[8]; 
-  slope[0] = mm[2] + mm[3]; 
-  slope[1] = mm[4] + mm[5]; 
-  slope[2] = mm[6] + mm[7]; 
-  slope[3] = mm[0] + mm[1]; 
-  slope[4] = (mm[7] - mm[6])*rc; 
-  slope[5] = (mm[5] - mm[4])*rc; 
-  slope[6] = (mm[3] - mm[2])*rc; 
-  slope[7] = (mm[1] - mm[0])*c; 
-
-  // Rotate limited slope back to global coordinates 
-  ex_c[1] = slope[0]*norm[0] + slope[1]*tau1[0] + slope[2]*tau2[0]; 
-  ey_c[1] = slope[0]*norm[1] + slope[1]*tau1[1] + slope[2]*tau2[1]; 
-  ez_c[1] = slope[0]*norm[2] + slope[1]*tau1[2] + slope[2]*tau2[2]; 
-  bx_c[1] = slope[3]*norm[0] + slope[4]*tau1[0] + slope[5]*tau2[0]; 
-  by_c[1] = slope[3]*norm[1] + slope[4]*tau1[1] + slope[5]*tau2[1]; 
-  bz_c[1] = slope[3]*norm[2] + slope[4]*tau1[2] + slope[5]*tau2[2]; 
-  phi_c[1] = slope[6]; 
-  psi_c[1] = slope[7]; 
+  // The cell loses the eigenvectors times the removed amplitudes. 
+  const double dslope[8] = {da[2] + da[3], da[4] + da[5], da[6] + da[7], da[0] + da[1], (da[7] - da[6])*rc, (da[5] - da[4])*rc, (da[3] - da[2])*rc, (da[1] - da[0])*c}; 
+  ex_c[1] -= dslope[0]*norm[0] + dslope[1]*tau1[0] + dslope[2]*tau2[0]; 
+  ey_c[1] -= dslope[0]*norm[1] + dslope[1]*tau1[1] + dslope[2]*tau2[1]; 
+  ez_c[1] -= dslope[0]*norm[2] + dslope[1]*tau1[2] + dslope[2]*tau2[2]; 
+  bx_c[1] -= dslope[3]*norm[0] + dslope[4]*tau1[0] + dslope[5]*tau2[0]; 
+  by_c[1] -= dslope[3]*norm[1] + dslope[4]*tau1[1] + dslope[5]*tau2[1]; 
+  bz_c[1] -= dslope[3]*norm[2] + dslope[4]*tau1[2] + dslope[5]*tau2[2]; 
+  phi_c[1] -= dslope[6]; 
+  psi_c[1] -= dslope[7]; 
 } 

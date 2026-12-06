@@ -1,3 +1,4 @@
+#include <float.h> 
 #include <gkyl_euler_kernels.h> 
 GKYL_CU_DH void fluid_vars_limitery_2x_ser_p1(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, 
   const struct gkyl_wave_cell_geom *geom, 
@@ -73,13 +74,12 @@ GKYL_CU_DH void fluid_vars_limitery_2x_ser_p1(double limiter_fac, const struct g
   delta_r[2] = limiter_fac*(q_r_local[2] - q_c_local[2]); 
   delta_r[3] = limiter_fac*(q_r_local[3] - q_c_local[3]); 
   delta_r[4] = limiter_fac*(q_r_local[4] - q_c_local[4]); 
-
   double delta_c_local[5] = {0.0}; 
   rot_to_local(wv_eqn, tau1, tau2, norm, delta_c, delta_c_local); 
 
-  // Flux Jacobian of the Euler equations at the cell average (the Roe average of two 
-  // equal states): the sound waves (u -+ a), by their amplitudes, and the middle wave 
-  // (u: entropy and shear), by its components. 
+  // Flux Jacobian of the Euler equations at the cell average (the Roe average of two equal
+  // states): the sound waves (u -+ a), by their amplitudes, and the middle wave (u: entropy and
+  // shear), by its components.
   const double g1 = container_of(wv_eqn, struct wv_euler, eqn)->gas_gamma - 1.0; 
   const double rrho = 1.0/q_c_local[0]; 
   const double u = q_c_local[1]*rrho; 
@@ -94,79 +94,94 @@ GKYL_CU_DH void fluid_vars_limitery_2x_ser_p1(double limiter_fac, const struct g
   const double euv = enth - q2; 
   const double evec_m[5] = {1.0, u - a, v, w, enth - u*a}; 
   const double evec_p[5] = {1.0, u + a, v, w, enth + u*a}; 
-  const double a4_l = g1a2*(euv*delta_l[0] + u*delta_l[1] + v*delta_l[2] + w*delta_l[3] - delta_l[4]); 
-  const double a2_l = delta_l[2] - v*delta_l[0]; 
-  const double a3_l = delta_l[3] - w*delta_l[0]; 
-  const double a5_l = 0.5*(delta_l[1] + (a - u)*delta_l[0] - a*a4_l)*ra; 
-  const double a1_l = delta_l[0] - a4_l - a5_l; 
-  const double amp_l[7] = {a1_l, a5_l, a4_l, a4_l*u, a4_l*v + a2_l, a4_l*w + a3_l, 
-    0.5*a4_l*q2 + a2_l*v + a3_l*w}; 
-  const double a4_c = g1a2*(euv*delta_c_local[0] + u*delta_c_local[1] + v*delta_c_local[2] + w*delta_c_local[3] - delta_c_local[4]); 
-  const double a2_c = delta_c_local[2] - v*delta_c_local[0]; 
-  const double a3_c = delta_c_local[3] - w*delta_c_local[0]; 
-  const double a5_c = 0.5*(delta_c_local[1] + (a - u)*delta_c_local[0] - a*a4_c)*ra; 
-  const double a1_c = delta_c_local[0] - a4_c - a5_c; 
-  const double amp_c[7] = {a1_c, a5_c, a4_c, a4_c*u, a4_c*v + a2_c, a4_c*w + a3_c, 
-    0.5*a4_c*q2 + a2_c*v + a3_c*w}; 
-  const double a4_r = g1a2*(euv*delta_r[0] + u*delta_r[1] + v*delta_r[2] + w*delta_r[3] - delta_r[4]); 
-  const double a2_r = delta_r[2] - v*delta_r[0]; 
-  const double a3_r = delta_r[3] - w*delta_r[0]; 
-  const double a5_r = 0.5*(delta_r[1] + (a - u)*delta_r[0] - a*a4_r)*ra; 
-  const double a1_r = delta_r[0] - a4_r - a5_r; 
-  const double amp_r[7] = {a1_r, a5_r, a4_r, a4_r*u, a4_r*v + a2_r, a4_r*w + a3_r, 
-    0.5*a4_r*q2 + a2_r*v + a3_r*w}; 
 
-  // minmod of the three slopes of each amplitude (min + max form: no branch on the data), 
-  // its change of the slope of the cell and the size of the three slopes. 
-  double mm[7], amp_change[7], amp_size[7]; 
+  // Amplitudes of the three slopes. 
+  double amp_l[7]; 
+  { 
+    const double a4 = g1a2*(euv*delta_l[0] + u*delta_l[1] + v*delta_l[2] + w*delta_l[3] - delta_l[4]); 
+    const double a2 = delta_l[2] - v*delta_l[0]; 
+    const double a3 = delta_l[3] - w*delta_l[0]; 
+    amp_l[0] = 0.5*((a + u)*delta_l[0] - delta_l[1] - a*a4)*ra; 
+    amp_l[1] = 0.5*((a - u)*delta_l[0] + delta_l[1] - a*a4)*ra; 
+    amp_l[2] = a4; 
+    amp_l[3] = a4*u; 
+    amp_l[4] = a4*v + a2; 
+    amp_l[5] = a4*w + a3; 
+    amp_l[6] = 0.5*a4*q2 + a2*v + a3*w; 
+  } 
+  double amp_c[7]; 
+  { 
+    const double a4 = g1a2*(euv*delta_c_local[0] + u*delta_c_local[1] + v*delta_c_local[2] + w*delta_c_local[3] - delta_c_local[4]); 
+    const double a2 = delta_c_local[2] - v*delta_c_local[0]; 
+    const double a3 = delta_c_local[3] - w*delta_c_local[0]; 
+    amp_c[0] = 0.5*((a + u)*delta_c_local[0] - delta_c_local[1] - a*a4)*ra; 
+    amp_c[1] = 0.5*((a - u)*delta_c_local[0] + delta_c_local[1] - a*a4)*ra; 
+    amp_c[2] = a4; 
+    amp_c[3] = a4*u; 
+    amp_c[4] = a4*v + a2; 
+    amp_c[5] = a4*w + a3; 
+    amp_c[6] = 0.5*a4*q2 + a2*v + a3*w; 
+  } 
+  double amp_r[7]; 
+  { 
+    const double a4 = g1a2*(euv*delta_r[0] + u*delta_r[1] + v*delta_r[2] + w*delta_r[3] - delta_r[4]); 
+    const double a2 = delta_r[2] - v*delta_r[0]; 
+    const double a3 = delta_r[3] - w*delta_r[0]; 
+    amp_r[0] = 0.5*((a + u)*delta_r[0] - delta_r[1] - a*a4)*ra; 
+    amp_r[1] = 0.5*((a - u)*delta_r[0] + delta_r[1] - a*a4)*ra; 
+    amp_r[2] = a4; 
+    amp_r[3] = a4*u; 
+    amp_r[4] = a4*v + a2; 
+    amp_r[5] = a4*w + a3; 
+    amp_r[6] = 0.5*a4*q2 + a2*v + a3*w; 
+  } 
+
+  // minmod of the three slopes of each amplitude (min + max form: no branch on the data) 
+  // and the part of the amplitude of the cell it removes. 
+  double da[7]; 
   for (int i = 0; i < 7; ++i) { 
     const double amp_min = fmin(fmin(amp_c[i], amp_l[i]), amp_r[i]); 
     const double amp_max = fmax(fmax(amp_c[i], amp_l[i]), amp_r[i]); 
-    mm[i] = fmax(amp_min, 0.0) + fmin(amp_max, 0.0); 
-    amp_change[i] = fabs(mm[i] - amp_c[i]); 
-    amp_size[i] = fabs(amp_c[i]) + fabs(amp_l[i]) + fabs(amp_r[i]); 
+    da[i] = amp_c[i] - (fmax(amp_min, 0.0) + fmin(amp_max, 0.0)); 
   } 
 
-  double slope[5]; 
-  slope[0] = mm[0]*evec_m[0] + mm[2] + mm[1]*evec_p[0]; 
-  slope[1] = mm[0]*evec_m[1] + mm[3] + mm[1]*evec_p[1]; 
-  slope[2] = mm[0]*evec_m[2] + mm[4] + mm[1]*evec_p[2]; 
-  slope[3] = mm[0]*evec_m[3] + mm[5] + mm[1]*evec_p[3]; 
-  slope[4] = mm[0]*evec_m[4] + mm[6] + mm[1]*evec_p[4]; 
+  // The cell loses the eigenvectors times the removed amplitudes. 
+  const double dslope[5] = {da[0]*evec_m[0] + da[2] + da[1]*evec_p[0], da[0]*evec_m[1] + da[3] + da[1]*evec_p[1], da[0]*evec_m[2] + da[4] + da[1]*evec_p[2], da[0]*evec_m[3] + da[5] + da[1]*evec_p[3], da[0]*evec_m[4] + da[6] + da[1]*evec_p[4]}; 
+  rho_c[2] -= dslope[0]; 
+  rhoux_c[2] -= dslope[1]*norm[0] + dslope[2]*tau1[0] + dslope[3]*tau2[0]; 
+  rhouy_c[2] -= dslope[1]*norm[1] + dslope[2]*tau1[1] + dslope[3]*tau2[1]; 
+  rhouz_c[2] -= dslope[1]*norm[2] + dslope[2]*tau1[2] + dslope[3]*tau2[2]; 
+  energy_c[2] -= dslope[4]; 
 
-  // Rotate limited slope back to global coordinates 
-  rho_c[2] = slope[0]; 
-  rhoux_c[2] = slope[1]*norm[0] + slope[2]*tau1[0] + slope[3]*tau2[0]; 
-  rhouy_c[2] = slope[1]*norm[1] + slope[2]*tau1[1] + slope[3]*tau2[1]; 
-  rhouz_c[2] = slope[1]*norm[2] + slope[2]*tau1[2] + slope[3]*tau2[2]; 
-  energy_c[2] = slope[4]; 
-  // Components (in the local frame) whose slope the limiter changed by more than round-off: 
-  // the change summed over the waves against the size of the component and of its slopes in 
-  // the three cells. 
-  int is_limited[5]; 
-  is_limited[0] = amp_change[0]*fabs(evec_m[0]) + amp_change[1]*fabs(evec_p[0]) + amp_change[2] 
-    > 1.0e-12*(fabs(q_l_local[0]) + fabs(q_c_local[0]) + fabs(q_r_local[0]) 
-    + amp_size[0]*fabs(evec_m[0]) + amp_size[1]*fabs(evec_p[0]) + amp_size[2]); 
-  is_limited[1] = amp_change[0]*fabs(evec_m[1]) + amp_change[1]*fabs(evec_p[1]) + amp_change[3] 
-    > 1.0e-12*(fabs(q_l_local[1]) + fabs(q_c_local[1]) + fabs(q_r_local[1]) 
-    + amp_size[0]*fabs(evec_m[1]) + amp_size[1]*fabs(evec_p[1]) + amp_size[3]); 
-  is_limited[2] = amp_change[0]*fabs(evec_m[2]) + amp_change[1]*fabs(evec_p[2]) + amp_change[4] 
-    > 1.0e-12*(fabs(q_l_local[2]) + fabs(q_c_local[2]) + fabs(q_r_local[2]) 
-    + amp_size[0]*fabs(evec_m[2]) + amp_size[1]*fabs(evec_p[2]) + amp_size[4]); 
-  is_limited[3] = amp_change[0]*fabs(evec_m[3]) + amp_change[1]*fabs(evec_p[3]) + amp_change[5] 
-    > 1.0e-12*(fabs(q_l_local[3]) + fabs(q_c_local[3]) + fabs(q_r_local[3]) 
-    + amp_size[0]*fabs(evec_m[3]) + amp_size[1]*fabs(evec_p[3]) + amp_size[5]); 
-  is_limited[4] = amp_change[0]*fabs(evec_m[4]) + amp_change[1]*fabs(evec_p[4]) + amp_change[6] 
-    > 1.0e-12*(fabs(q_l_local[4]) + fabs(q_c_local[4]) + fabs(q_r_local[4]) 
-    + amp_size[0]*fabs(evec_m[4]) + amp_size[1]*fabs(evec_p[4]) + amp_size[6]); 
-  // A limited local momentum component drops the higher coefficients of the global 
-  // momentum components it projects onto. 
-  int is_limited_ux = (is_limited[1] && norm[0] != 0.0) || (is_limited[2] && tau1[0] != 0.0) || (is_limited[3] && tau2[0] != 0.0); 
-  int is_limited_uy = (is_limited[1] && norm[1] != 0.0) || (is_limited[2] && tau1[1] != 0.0) || (is_limited[3] && tau2[1] != 0.0); 
-  int is_limited_uz = (is_limited[1] && norm[2] != 0.0) || (is_limited[2] && tau1[2] != 0.0) || (is_limited[3] && tau2[2] != 0.0); 
-  rho_c[3] = is_limited[0] ? 0.0 : rho_c[3]; 
-  rhoux_c[3] = is_limited_ux ? 0.0 : rhoux_c[3]; 
-  rhouy_c[3] = is_limited_uy ? 0.0 : rhouy_c[3]; 
-  rhouz_c[3] = is_limited_uz ? 0.0 : rhouz_c[3]; 
-  energy_c[3] = is_limited[4] ? 0.0 : energy_c[3]; 
+  // Amplitudes of the higher coefficients on the same eigenvectors. 
+  double hi3[5] = {rho_c[3], rhoux_c[3], rhouy_c[3], rhouz_c[3], energy_c[3]}; 
+  double hi3_local[5] = {0.0}; 
+  rot_to_local(wv_eqn, tau1, tau2, norm, hi3, hi3_local); 
+  double beta3[7]; 
+  { 
+    const double a4 = g1a2*(euv*hi3_local[0] + u*hi3_local[1] + v*hi3_local[2] + w*hi3_local[3] - hi3_local[4]); 
+    const double a2 = hi3_local[2] - v*hi3_local[0]; 
+    const double a3 = hi3_local[3] - w*hi3_local[0]; 
+    beta3[0] = 0.5*((a + u)*hi3_local[0] - hi3_local[1] - a*a4)*ra; 
+    beta3[1] = 0.5*((a - u)*hi3_local[0] + hi3_local[1] - a*a4)*ra; 
+    beta3[2] = a4; 
+    beta3[3] = a4*u; 
+    beta3[4] = a4*v + a2; 
+    beta3[5] = a4*w + a3; 
+    beta3[6] = 0.5*a4*q2 + a2*v + a3*w; 
+  } 
+
+  // The mixed and transverse higher amplitudes of each wave lose the fraction 
+  // |da| / (|amp_c| + sum |beta|) of them. 
+  double frac[7]; 
+  for (int i = 0; i < 7; ++i) 
+    frac[i] = fabs(da[i])/fmax(fabs(amp_c[i]) + fabs(beta3[i]), DBL_MIN); 
+  double dbeta3[7]; 
+  for (int i = 0; i < 7; ++i) dbeta3[i] = frac[i]*beta3[i]; 
+  const double dhi3[5] = {dbeta3[0]*evec_m[0] + dbeta3[2] + dbeta3[1]*evec_p[0], dbeta3[0]*evec_m[1] + dbeta3[3] + dbeta3[1]*evec_p[1], dbeta3[0]*evec_m[2] + dbeta3[4] + dbeta3[1]*evec_p[2], dbeta3[0]*evec_m[3] + dbeta3[5] + dbeta3[1]*evec_p[3], dbeta3[0]*evec_m[4] + dbeta3[6] + dbeta3[1]*evec_p[4]}; 
+  rho_c[3] -= dhi3[0]; 
+  rhoux_c[3] -= dhi3[1]*norm[0] + dhi3[2]*tau1[0] + dhi3[3]*tau2[0]; 
+  rhouy_c[3] -= dhi3[1]*norm[1] + dhi3[2]*tau1[1] + dhi3[3]*tau2[1]; 
+  rhouz_c[3] -= dhi3[1]*norm[2] + dhi3[2]*tau1[2] + dhi3[3]*tau2[2]; 
+  energy_c[3] -= dhi3[4]; 
 } 

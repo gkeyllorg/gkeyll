@@ -12,8 +12,8 @@
 // cleaning of the magnetic field (mgnErrorSpeedFactor = 1).
 //
 // Figures of merit at t = 25 / Omega_ci (64 x 32 cells, serendipity p1, 4167 steps): the
-// reconnected flux int |B_y(x, y = 0)| dx / 2 grows from 0.0200 to 0.1430 and the field energy
-// falls from 1.511 to 1.253, while the total energy (field plus fluid kinetic and internal energy)
+// reconnected flux int |B_y(x, y = 0)| dx / 2 grows from 0.0200 to 0.1563 and the field energy
+// falls from 1.511 to 1.247, while the total energy (field plus fluid kinetic and internal energy)
 // falls by 2.7e-5 of its value; the Lua input gives the same figures.
 
 #include <math.h>

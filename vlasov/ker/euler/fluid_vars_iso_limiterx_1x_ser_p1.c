@@ -1,3 +1,4 @@
+#include <float.h> 
 #include <gkyl_iso_euler_kernels.h> 
 #include <gkyl_wv_iso_euler_priv.h> 
 GKYL_CU_DH void fluid_vars_iso_limiterx_1x_ser_p1(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, 
@@ -65,12 +66,11 @@ GKYL_CU_DH void fluid_vars_iso_limiterx_1x_ser_p1(double limiter_fac, const stru
   delta_r[1] = limiter_fac*(q_r_local[1] - q_c_local[1]); 
   delta_r[2] = limiter_fac*(q_r_local[2] - q_c_local[2]); 
   delta_r[3] = limiter_fac*(q_r_local[3] - q_c_local[3]); 
-
   double delta_c_local[4] = {0.0}; 
   iso_euler_rot_to_local(wv_eqn, tau1, tau2, norm, delta_c, delta_c_local); 
 
-  // Flux Jacobian of the isothermal equations at the cell average: the sound waves 
-  // (u -+ vt), by their amplitudes, and the shear wave (u), by its components. 
+  // Flux Jacobian of the isothermal equations at the cell average: the sound waves (u -+ vt),
+  // by their amplitudes, and the shear wave (u), by its components.
   const double vt = container_of(wv_eqn, struct wv_iso_euler, eqn)->vt; 
   const double rrho = 1.0/q_c_local[0]; 
   const double rvt = 1.0/vt; 
@@ -79,6 +79,8 @@ GKYL_CU_DH void fluid_vars_iso_limiterx_1x_ser_p1(double limiter_fac, const stru
   const double w = q_c_local[3]*rrho; 
   const double evec_m[4] = {1.0, u - vt, v, w}; 
   const double evec_p[4] = {1.0, u + vt, v, w}; 
+
+  // Amplitudes of the three slopes. 
   const double amp_l[4] = {0.5*(delta_l[0]*(vt + u) - delta_l[1])*rvt, 0.5*(delta_l[0]*(vt - u) + delta_l[1])*rvt, 
     delta_l[2] - delta_l[0]*v, delta_l[3] - delta_l[0]*w}; 
   const double amp_c[4] = {0.5*(delta_c_local[0]*(vt + u) - delta_c_local[1])*rvt, 0.5*(delta_c_local[0]*(vt - u) + delta_c_local[1])*rvt, 
@@ -86,26 +88,19 @@ GKYL_CU_DH void fluid_vars_iso_limiterx_1x_ser_p1(double limiter_fac, const stru
   const double amp_r[4] = {0.5*(delta_r[0]*(vt + u) - delta_r[1])*rvt, 0.5*(delta_r[0]*(vt - u) + delta_r[1])*rvt, 
     delta_r[2] - delta_r[0]*v, delta_r[3] - delta_r[0]*w}; 
 
-  // minmod of the three slopes of each amplitude (min + max form: no branch on the data), 
-  // its change of the slope of the cell and the size of the three slopes. 
-  double mm[4], amp_change[4], amp_size[4]; 
+  // minmod of the three slopes of each amplitude (min + max form: no branch on the data) 
+  // and the part of the amplitude of the cell it removes. 
+  double da[4]; 
   for (int i = 0; i < 4; ++i) { 
     const double amp_min = fmin(fmin(amp_c[i], amp_l[i]), amp_r[i]); 
     const double amp_max = fmax(fmax(amp_c[i], amp_l[i]), amp_r[i]); 
-    mm[i] = fmax(amp_min, 0.0) + fmin(amp_max, 0.0); 
-    amp_change[i] = fabs(mm[i] - amp_c[i]); 
-    amp_size[i] = fabs(amp_c[i]) + fabs(amp_l[i]) + fabs(amp_r[i]); 
+    da[i] = amp_c[i] - (fmax(amp_min, 0.0) + fmin(amp_max, 0.0)); 
   } 
 
-  double slope[4]; 
-  slope[0] = mm[0]*evec_m[0] + mm[1]*evec_p[0]; 
-  slope[1] = mm[0]*evec_m[1] + mm[1]*evec_p[1]; 
-  slope[2] = mm[0]*evec_m[2] + mm[2] + mm[1]*evec_p[2]; 
-  slope[3] = mm[0]*evec_m[3] + mm[3] + mm[1]*evec_p[3]; 
-
-  // Rotate limited slope back to global coordinates 
-  rho_c[1] = slope[0]; 
-  rhoux_c[1] = slope[1]*norm[0] + slope[2]*tau1[0] + slope[3]*tau2[0]; 
-  rhouy_c[1] = slope[1]*norm[1] + slope[2]*tau1[1] + slope[3]*tau2[1]; 
-  rhouz_c[1] = slope[1]*norm[2] + slope[2]*tau1[2] + slope[3]*tau2[2]; 
+  // The cell loses the eigenvectors times the removed amplitudes. 
+  const double dslope[4] = {da[0]*evec_m[0] + da[1]*evec_p[0], da[0]*evec_m[1] + da[1]*evec_p[1], da[0]*evec_m[2] + da[2] + da[1]*evec_p[2], da[0]*evec_m[3] + da[3] + da[1]*evec_p[3]}; 
+  rho_c[1] -= dslope[0]; 
+  rhoux_c[1] -= dslope[1]*norm[0] + dslope[2]*tau1[0] + dslope[3]*tau2[0]; 
+  rhouy_c[1] -= dslope[1]*norm[1] + dslope[2]*tau1[1] + dslope[3]*tau2[1]; 
+  rhouz_c[1] -= dslope[1]*norm[2] + dslope[2]*tau1[2] + dslope[3]*tau2[2]; 
 } 
