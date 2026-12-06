@@ -4,6 +4,16 @@
 #include <gkyl_rect_grid.h>
 #include <gkyl_util.h>
 
+struct gkyl_hyper_dg;
+
+// Optional host-only self-contained non-RDC GPU fast-path advance callback.
+// Installed by subsystem updaters (e.g. gyrokinetic, pkpm) after gkyl_hyper_dg_new;
+// always NULL on device copies and CPU builds.
+typedef bool (*gkyl_hyper_dg_advance_cu_t)(
+  const struct gkyl_hyper_dg *up, const struct gkyl_range *update_range,
+  const struct gkyl_array *fIn, struct gkyl_array *cflrate, struct gkyl_array *rhs
+);
+
 struct gkyl_hyper_dg {
   struct gkyl_rect_grid grid; // grid object
   int ndim; // number of dimensions
@@ -18,7 +28,16 @@ struct gkyl_hyper_dg {
   uint32_t flags;
   struct gkyl_hyper_dg *on_dev; // pointer to itself or device data
   bool use_gpu; // Whether to run on the gpu.
+  gkyl_hyper_dg_advance_cu_t advance_fast_cu; // Host-only non-RDC fast path (NULL on device)
 };
+
+static inline void
+gkyl_hyper_dg_set_fast_cu(struct gkyl_hyper_dg *up, gkyl_hyper_dg_advance_cu_t fn)
+{
+  if (up) {
+    up->advance_fast_cu = fn;
+  }
+}
 
 #ifdef GKYL_HAVE_CUDA
 
@@ -65,4 +84,27 @@ void gkyl_hyper_dg_advance_cu(
  */
 void gkyl_hyper_dg_set_update_vol_cu(gkyl_hyper_dg *up, int update_vol_term);
 
+/**
+ * True iff up's equation has a zero-stack non-RDC fast path (see hyper_dg_fast_cu.cu).
+ * Positive activation probe.
+ *
+ * @param up Hyper DG updater object
+ * @return true if gkyl_hyper_dg_advance_cu runs through the fast path.
+ */
+bool gkyl_hyper_dg_is_fast_cu(const struct gkyl_hyper_dg *up);
+
+/**
+ * Run the hyper DG update through the non-RDC fast path.
+ *
+ * @param up Hyper DG updater object
+ * @param update_range Range on which to compute.
+ * @param fIn Input to updater
+ * @param cflrate CFL scalar rate array
+ * @param rhs RHS output
+ * @return true if the fast path ran; false if the equation is unsupported.
+ */
+bool gkyl_hyper_dg_try_fast_cu(
+  const struct gkyl_hyper_dg *up, const struct gkyl_range *update_range,
+  const struct gkyl_array *fIn, struct gkyl_array *cflrate, struct gkyl_array *rhs
+);
 #endif

@@ -6,6 +6,7 @@ extern "C" {
 #include <gkyl_array_ops_priv.h>
 #include <gkyl_alloc.h>
 #include <gkyl_prim_bgk_cross_calc.h>
+#include <gkyl_prim_bgk_cross_calc_priv.h>
 }
 
 __global__ void
@@ -27,8 +28,9 @@ gkyl_prim_bgk_cross_calc_advance_cu_kernel(
 
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < range.volume; linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -120,10 +122,16 @@ gkyl_prim_bgk_cross_calc_advance_cu(
   const struct gkyl_range *range, struct gkyl_array *crossprims
 )
 {
+  if (gkyl_prim_bgk_cross_calc_advance_fast_cu(
+        basis, vdim_phys, m0sdeltas, massself, primsself, massother, primsother, range, crossprims
+      )) {
+    return;
+  }
+
   int nblocks = range->nblocks;
   int nthreads = range->nthreads;
 
-  gkyl_prim_bgk_cross_calc_advance_cu_kernel<<<nblocks, nthreads>>>(
+  gkyl_prim_bgk_cross_calc_advance_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     basis, vdim_phys, m0sdeltas->on_dev, massself, primsself->on_dev, massother, primsother->on_dev,
     *range, crossprims->on_dev
   );

@@ -67,6 +67,9 @@ struct gkyl_dg_calc_sr_vars {
   bool use_vmap; // bool to determine if we are using a mapped Momentum (four-velocity)-space grid
   const struct gkyl_array *vmap; // mapping for Momentum (four-velocity)-space
 
+  enum gkyl_basis_type b_type; // Configuration-space basis type.
+  int cdim; // Configuration-space dimensions.
+  int vdim; // Velocity-space dimensions.
   int poly_order; // polynomial order (determines whether we solve linear system or use basis_inv method).
   struct gkyl_range mem_range; // Configuration-space range for linear solve.
 
@@ -91,8 +94,11 @@ struct gkyl_dg_calc_sr_vars {
 };
 
 // Selection tables and PTX targets are generated from the same metadata.
+#ifndef GKYL_DG_CALC_SR_VARS_NO_KERN_TABLES
 #include <gkyl_dg_calc_sr_vars_registry_priv.h>
+#endif
 
+#ifndef GKYL_DG_CALC_SR_VARS_NO_KERN_TABLES
 GKYL_CU_D static sr_n_set_t
 choose_sr_vars_n_set_kern(enum gkyl_basis_type b_type, int cdim, int vdim, int poly_order)
 {
@@ -156,3 +162,43 @@ choose_sr_vars_pressure_kern(enum gkyl_basis_type b_type, int cdim, int vdim, in
       break;
   }
 }
+#endif // GKYL_DG_CALC_SR_VARS_NO_KERN_TABLES
+
+#ifdef GKYL_HAVE_CUDA
+/**
+ * True when the self-contained non-RDC fast path (dg_calc_sr_vars_fast_cu.cu) covers this
+ * configuration: serendipity p=1,2 for 1x1v/1x2v/1x3v/2x1v/2x2v/2x3v, and 3x3v p=1.
+ */
+bool gkyl_dg_calc_sr_vars_has_fast_cu(
+  enum gkyl_basis_type b_type, int cdim, int vdim, int poly_order
+);
+
+/**
+ * Non-RDC fast paths for the rest-frame density linear system (set + copy), the bulk
+ * four-velocity Lorentz factor, and the rest-frame pressure moment. All are no-ops for an empty
+ * range.
+ */
+void gkyl_dg_calc_sr_vars_n_set_fast_cu(
+  struct gkyl_dg_calc_sr_vars *up, const struct gkyl_range *conf_range, const struct gkyl_array *M0,
+  const struct gkyl_array *M1i
+);
+
+void gkyl_dg_calc_sr_vars_n_copy_fast_cu(
+  struct gkyl_dg_calc_sr_vars *up, const struct gkyl_range *conf_range, const struct gkyl_array *M0,
+  struct gkyl_array *n
+);
+
+void gkyl_dg_calc_sr_vars_GammaV_fast_cu(
+  struct gkyl_dg_calc_sr_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *u_i, struct gkyl_array *u_i_sq, struct gkyl_array *GammaV,
+  struct gkyl_array *GammaV_sq
+);
+
+void gkyl_dg_calc_sr_vars_pressure_fast_cu(
+  struct gkyl_dg_calc_sr_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_range *phase_range, const struct gkyl_array *gamma,
+  const struct gkyl_array *gamma_inv, const struct gkyl_array *u_i, const struct gkyl_array *u_i_sq,
+  const struct gkyl_array *GammaV, const struct gkyl_array *GammaV_sq, const struct gkyl_array *f,
+  struct gkyl_array *sr_pressure
+);
+#endif

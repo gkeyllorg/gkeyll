@@ -79,7 +79,9 @@ struct gkyl_vlasov_lte_proj_on_basis {
 
   int *p2c_qidx; // Mapping between Configuration-space and Phase-space ordinates.
   int *p2v_qidx; // Mapping between Velocity-space and Phase-space ordinates.
-  struct gkyl_array *f_lte_quad; // Array keeping f_lte at phase-space quadrature nodes
+  struct gkyl_array
+    *f_lte_quad; // Array keeping f_lte at phase-space quadrature nodes (NULL when fused)
+  bool use_fused_2x3v; // GPU: fused 2x3v non-relativistic projection, without f_lte_quad
   struct gkyl_array *moms_lte_quad; // Array keeping moms_lte (n, V_drift, T/m)
     // at configuration-space quadrature nodes
   struct gkyl_array *expamp_quad; // Array keeping exponential pre-factor
@@ -110,3 +112,20 @@ struct gkyl_vlasov_lte_proj_on_basis {
     // stores the info to convert phase
     // space nodal to modal gkyl arrays
 };
+
+#ifdef GKYL_HAVE_CUDA
+/**
+ * Fused GPU projection of the non-relativistic LTE distribution in 2x3v (before the density
+ * rescale): the distribution at the quadrature nodes of each cell is kept in shared memory
+ * and turned into modal coefficients in the same kernel (no f_lte_quad). Defined in
+ * vlasov_lte_proj_on_basis_2x3v_cu.cu, compiled without relocatable device code.
+ */
+void gkyl_vlasov_lte_proj_on_basis_2x3v_advance_cu(
+  struct gkyl_rect_grid phase_grid, const struct gkyl_range *phase_range,
+  const struct gkyl_range *vel_range, const struct gkyl_range *conf_range, int tot_conf_quad,
+  int tot_quad, int num_basis, const double *ordinates, const double *n2m,
+  const struct gkyl_array *moms_lte_quad, const struct gkyl_array *expamp_quad, const int *p2c_qidx,
+  const int *p2v_qidx, bool use_vmap, const struct gkyl_array *vmap,
+  const struct gkyl_array *jacob_vel_gauss, struct gkyl_array *f_lte
+);
+#endif

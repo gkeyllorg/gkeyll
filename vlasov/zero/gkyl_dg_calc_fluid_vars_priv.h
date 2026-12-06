@@ -72,6 +72,7 @@ struct gkyl_dg_calc_fluid_vars {
 
   int cdim; // Configuration space dimensionality
   int poly_order; // polynomial order (determines whether we solve linear system or use basis_inv method)
+  enum gkyl_basis_type b_type; // Basis type for fast-path dispatch guard
   struct gkyl_range mem_range; // Configuration space range for linear solve
 
   double
@@ -92,8 +93,39 @@ struct gkyl_dg_calc_fluid_vars {
 
   uint32_t flags;
   struct gkyl_dg_calc_fluid_vars *on_dev; // pointer to itself or device data
+
+  // Set to true when the self-contained non-RDC fast path
+  // (dg_calc_fluid_vars_fast_cu.cu) handled the last advance call.
+  bool fast_cu_used;
 };
 
+// Self-contained -rdc=false fast paths (dg_calc_fluid_vars_fast_cu.cu).
+bool gkyl_dg_calc_fluid_vars_has_fast_cu(int cdim, int poly_order);
+bool gkyl_dg_calc_fluid_vars_set_fast_cu(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_array *fluid,
+  struct gkyl_array *cell_avg_prim, struct gkyl_array *prim, struct gkyl_array *prim_surf
+);
+bool gkyl_dg_calc_fluid_vars_copy_fast_cu(
+  struct gkyl_dg_calc_fluid_vars *up, struct gkyl_array *prim, struct gkyl_array *prim_surf
+);
+bool gkyl_dg_calc_fluid_vars_pressure_fast_cu(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, const struct gkyl_array *u, struct gkyl_array *p,
+  struct gkyl_array *p_surf
+);
+bool gkyl_dg_calc_fluid_vars_ke_fast_cu(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, const struct gkyl_array *u, struct gkyl_array *ke
+);
+bool gkyl_dg_calc_fluid_vars_source_fast_cu(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *app_accel, const struct gkyl_array *fluid, struct gkyl_array *rhs
+);
+bool gkyl_dg_calc_fluid_vars_limiter_fast_cu(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, struct gkyl_array *fluid
+);
+
+#ifndef GKYL_DG_CALC_FLUID_VARS_NO_KERN_TABLES
 // Set matrices for computing fluid flow velocity (Serendipity kernels)
 GKYL_CU_D static const gkyl_dg_fluid_set_kern_list ser_fluid_set_kernels[] = {
   {NULL, fluid_vars_u_set_1x_ser_p1, fluid_vars_u_set_1x_ser_p2, fluid_vars_u_set_1x_ser_p3}, // 0
@@ -357,3 +389,5 @@ choose_fluid_source_kern(enum gkyl_basis_type b_type, int cdim, int poly_order)
       break;
   }
 }
+
+#endif // GKYL_DG_CALC_FLUID_VARS_NO_KERN_TABLES

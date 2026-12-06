@@ -16,6 +16,10 @@ gkyl_vlasov_cross_prim_moms_bgk_new(
 #endif
   gkyl_vlasov_cross_prim_moms_bgk *up = gkyl_malloc(sizeof(*up));
   up->use_gpu = use_gpu;
+  up->cu_cdim = 0;
+  up->cu_vdim = 0;
+  up->cu_poly_order = 0;
+  up->cu_b_type = GKYL_BASIS_MODAL_SERENDIPITY;
 
   int cdim = cbasis->ndim;
   int pdim = pbasis->ndim;

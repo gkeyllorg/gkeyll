@@ -37,6 +37,7 @@ gkyl_dg_calc_fluid_vars_new(
   enum gkyl_basis_type b_type = cbasis->b_type;
   up->cdim = cdim;
   up->poly_order = poly_order;
+  up->b_type = b_type;
   up->Ncomp = 3;
   up->mem_range = *mem_range;
 
@@ -99,7 +100,9 @@ gkyl_dg_calc_fluid_vars_advance(
 
     int *cell_avg_prim_d = gkyl_array_fetch(cell_avg_prim, loc);
 
-    cell_avg_prim_d[0] = up->fluid_set(count, up->As, up->xs, fluid_d);
+    struct gkyl_nmat As_cell = gkyl_nmat_view_at(up->As, (size_t)count);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(up->xs, (size_t)count);
+    cell_avg_prim_d[0] = up->fluid_set(0, &As_cell, &xs_cell, fluid_d);
 
     count += up->Ncomp;
   }
@@ -117,7 +120,8 @@ gkyl_dg_calc_fluid_vars_advance(
     double *u_d = gkyl_array_fetch(u, loc);
     double *u_surf_d = gkyl_array_fetch(u_surf, loc);
 
-    up->fluid_copy(count, up->xs, u_d, u_surf_d);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(up->xs, (size_t)count);
+    up->fluid_copy(0, &xs_cell, u_d, u_surf_d);
 
     count += up->Ncomp;
   }

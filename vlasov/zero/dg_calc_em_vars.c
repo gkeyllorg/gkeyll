@@ -32,6 +32,8 @@ gkyl_dg_calc_em_vars_new(
   enum gkyl_basis_type b_type = cbasis->b_type;
   up->cdim = cdim;
   up->poly_order = poly_order;
+  up->b_type = b_type;
+  up->use_fast_cu = false;
   up->mem_range = *mem_range;
 
   up->wv_eqn = gkyl_wv_eqn_acquire(wv_eqn);
@@ -98,16 +100,21 @@ gkyl_dg_calc_em_vars_advance(
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &up->mem_range);
   long count = 0;
+  long cell_idx = 0;
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&up->mem_range, iter.idx);
 
     const double *em_d = gkyl_array_cfetch(em, loc);
     int *cell_avg_magB2_d = gkyl_array_fetch(cell_avg_magB2, loc);
 
-    up->em_calc_temp(em_d, gkyl_array_fetch(up->temp_var, loc));
-    cell_avg_magB2_d[0] = up->em_set(count, up->As, up->xs, gkyl_array_cfetch(up->temp_var, loc));
+    up->em_calc_temp(em_d, gkyl_array_fetch(up->temp_var, cell_idx));
+    struct gkyl_nmat As_cell = gkyl_nmat_view_at(up->As, (size_t)count);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(up->xs, (size_t)count);
+    cell_avg_magB2_d[0] =
+      up->em_set(0, &As_cell, &xs_cell, gkyl_array_cfetch(up->temp_var, cell_idx));
 
     count += up->Ncomp;
+    cell_idx++;
   }
 
   if (up->poly_order > 1) {
@@ -125,7 +132,8 @@ gkyl_dg_calc_em_vars_advance(
     double *out_d = gkyl_array_fetch(out, loc);
     double *out_surf_d = gkyl_array_fetch(out_surf, loc);
 
-    up->em_copy(count, up->xs, em_d, cell_avg_magB2_d, out_d, out_surf_d);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(up->xs, (size_t)count);
+    up->em_copy(0, &xs_cell, em_d, cell_avg_magB2_d, out_d, out_surf_d);
 
     count += up->Ncomp;
   }

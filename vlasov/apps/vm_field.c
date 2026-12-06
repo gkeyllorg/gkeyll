@@ -1,7 +1,9 @@
 #include <gkyl_alloc.h>
+#include <gkyl_array_combine.h>
 #include <gkyl_array_ops.h>
 #include <gkyl_bc_basic.h>
 #include <gkyl_dg_eqn.h>
+#include <gkyl_dg_maxwell_ser_p2_priv.h>
 #include <gkyl_util.h>
 #include <gkyl_vlasov_priv.h>
 
@@ -227,7 +229,13 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
   double ef = f->info.elcErrorSpeedFactor, mf = f->info.mgnErrorSpeedFactor;
   double K_phi = f->info.K_phi, K_psi = f->info.K_psi;
 
-  struct gkyl_dg_eqn *eqn;
+  f->light_speed = c;
+  f->elc_error_speed_factor = ef;
+  f->mgn_error_speed_factor = mf;
+  f->use_direct_maxwell_ser_p2 =
+    gkyl_dg_maxwell_ser_p2_supported(&app->basis, f->field_id, app->use_gpu);
+
+  struct gkyl_dg_eqn *eqn = 0;
 
   // Allocate nodal surface expansion of Configuration space flux array.
   if (f->field_id == GKYL_FIELD_GR_D_B) {
@@ -251,32 +259,37 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     f->calc_conf_flux = gkyl_dg_gr_maxwell_conf_flux_surf_inew(&inp_conf_flux);
   }
 
-  // Input structure for building the dg eqn object
-  struct gkyl_dg_maxwell_inp inp_dg_maxwell = {
-    .cbasis = &app->basis,
-    .crange = &app->local,
-    .jacob_pos =
-      app->pos_map->jacob_pos, // position-map Jacobian for the mapped curl (identity => no effect)
-    .conf_flux_surf = (f->field_id == GKYL_FIELD_GR_D_B) ? f->conf_flux_surf : 0,
-    .lapse = (f->field_id == GKYL_FIELD_GR_D_B) ? app->vm_geom->lapse : 0,
-    .shift = (f->field_id == GKYL_FIELD_GR_D_B) ? app->vm_geom->shift : 0,
-    .h_ij = (f->field_id == GKYL_FIELD_GR_D_B) ? app->vm_geom->h_ij : 0,
-    .h_ij_inv = (f->field_id == GKYL_FIELD_GR_D_B) ? app->vm_geom->h_ij_inv : 0,
-    .det_h = (f->field_id == GKYL_FIELD_GR_D_B) ? app->vm_geom->det_h : 0,
-    .lightSpeed = c,
-    .field_id = f->field_id,
-    .elcErrorSpeedFactor = ef,
-    .mgnErrorSpeedFactor = mf,
-    .use_gpu = app->use_gpu,
-  };
-  eqn = gkyl_dg_maxwell_inew(&inp_dg_maxwell);
+  if (f->use_direct_maxwell_ser_p2) {
+    // Direct non-RDC CUDA solver handles 1x/2x/3x serendipity p=2 E_B without hyper_dg.
+    f->slvr = 0;
+  } else {
+    // Input structure for building the dg eqn object
+    struct gkyl_dg_maxwell_inp inp_dg_maxwell = {
+      .cbasis = &app->basis,
+      .crange = &app->local,
+      .jacob_pos =
+        app->pos_map->jacob_pos, // position-map Jacobian for the mapped curl (identity => no effect)
+      .conf_flux_surf = (f->field_id == GKYL_FIELD_GR_D_B) ? f->conf_flux_surf : 0,
+      .lapse = (f->field_id == GKYL_FIELD_GR_D_B) ? app->vm_geom->lapse : 0,
+      .shift = (f->field_id == GKYL_FIELD_GR_D_B) ? app->vm_geom->shift : 0,
+      .h_ij = (f->field_id == GKYL_FIELD_GR_D_B) ? app->vm_geom->h_ij : 0,
+      .h_ij_inv = (f->field_id == GKYL_FIELD_GR_D_B) ? app->vm_geom->h_ij_inv : 0,
+      .det_h = (f->field_id == GKYL_FIELD_GR_D_B) ? app->vm_geom->det_h : 0,
+      .lightSpeed = c,
+      .field_id = f->field_id,
+      .elcErrorSpeedFactor = ef,
+      .mgnErrorSpeedFactor = mf,
+      .use_gpu = app->use_gpu,
+    };
+    eqn = gkyl_dg_maxwell_inew(&inp_dg_maxwell);
 
-  int up_dirs[GKYL_MAX_DIM] = {0, 1, 2}, zero_flux_flags[2 * GKYL_MAX_DIM] = {false};
+    int up_dirs[GKYL_MAX_DIM] = {0, 1, 2}, zero_flux_flags[2 * GKYL_MAX_DIM] = {false};
 
-  // Maxwell solver
-  f->slvr = gkyl_hyper_dg_new(
-    &app->grid, &app->basis, eqn, app->cdim, up_dirs, zero_flux_flags, 1, app->use_gpu
-  );
+    // Maxwell solver
+    f->slvr = gkyl_hyper_dg_new(
+      &app->grid, &app->basis, eqn, app->cdim, up_dirs, zero_flux_flags, 1, app->use_gpu
+    );
+  }
 
   // Check if limiter_fac is specified for adjusting how much diffusion is applied through slope limiter
   // If not specified, set to 0.0 and updater sets default behavior (1/sqrt(3); see gkyl_dg_calc_em_vars.h)
@@ -415,12 +428,13 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     }
   }
 
-  gkyl_dg_eqn_release(eqn);
+  if (eqn) {
+    gkyl_dg_eqn_release(eqn);
+  }
 
   // Set the type-specific dispatch methods (Vlasov-Maxwell).
   f->update_func = vm_field_update;
   f->combine_func = vm_field_combine;
-  f->copy_range_func = vm_field_copy_range;
   f->apply_ic_func = vm_field_apply_ic;
   f->apply_bc_func = vm_field_apply_bc;
   f->limiter_func = vm_field_limiter;
@@ -595,7 +609,8 @@ vm_field_limiter(gkyl_vlasov_app *app, struct vm_field *field, struct gkyl_array
   }
 }
 
-// Combine the RK stages of the field state (out = c1*arr1 + c2*arr2). The field
+// Combine the RK stages of the field state (out = c1*arr1 + c2*arr2 over the whole
+// arrays, which are allocated over the extended range). The field
 // is part of the RK state vector only for Vlasov-Maxwell (E_B/GR_D_B); for
 // Vlasov-Poisson the potential is re-solved from the charge density each stage
 // (see vp_field_solve), so this is a no-op. Note: for Vlasov-Poisson the em/em1/
@@ -607,16 +622,7 @@ vm_field_combine(
   const struct gkyl_array *arr1, double c2, const struct gkyl_array *arr2
 )
 {
-  array_combine(out, c1, arr1, c2, arr2, &app->local_ext);
-}
-
-// Copy the field state (out = inp). No-op for Vlasov-Poisson (see vm_field_combine).
-void
-vm_field_copy_range(
-  gkyl_vlasov_app *app, struct vm_field *field, struct gkyl_array *out, const struct gkyl_array *inp
-)
-{
-  gkyl_array_copy_range(out, inp, &app->local_ext);
+  gkyl_array_combine(out, c1, arr1, c2, arr2);
 }
 
 // Vlasov-Maxwell field update: compute the RHS of Maxwell's equations.
@@ -653,8 +659,9 @@ vm_field_complete_update(
   }
 
   // complete update of field (even when field is static, it is
-  // safest to do this accumulate as it ensure emout = emin)
-  gkyl_array_accumulate(gkyl_array_scale(emout, dt), 1.0, emin);
+  // safest to do this accumulate as it ensure emout = emin): emout = dt*emout + emin
+  // in one pass, with the rounding of a scale followed by an accumulate.
+  gkyl_array_combine(emout, dt, emout, 1.0, emin);
 }
 
 // Compute the RHS for field update, returning maximum stable time-step.
@@ -690,7 +697,24 @@ vm_field_rhs(
   }
 
   if (!field->info.is_static) {
+#ifdef GKYL_HAVE_CUDA
+    if (field->use_direct_maxwell_ser_p2) {
+      struct gkyl_dg_maxwell_ser_p2_inp maxwell_inp = {
+        .grid = &app->grid,
+        .conf_range = &app->local,
+        .jacob_pos = app->pos_map->jacob_pos,
+        .light_speed = field->light_speed,
+        .elc_error_speed_factor = field->elc_error_speed_factor,
+        .mgn_error_speed_factor = field->mgn_error_speed_factor,
+        .is_identity_jacob = app->pos_map->is_identity,
+      };
+      gkyl_dg_maxwell_ser_p2_advance_cu(&maxwell_inp, em, field->cflrate, rhs);
+    } else {
+      gkyl_hyper_dg_advance(field->slvr, &app->local, em, field->cflrate, rhs);
+    }
+#else
     gkyl_hyper_dg_advance(field->slvr, &app->local, em, field->cflrate, rhs);
+#endif
 
     // Accumulate resistive layer to EM fields if present.
     if (app->field->has_sigma && field->field_id != GKYL_FIELD_GR_D_B) {
@@ -1042,7 +1066,9 @@ vm_field_release(const gkyl_vlasov_app *app, struct vm_field *f)
     gkyl_proj_on_basis_release(f->app_current_proj);
   }
 
-  gkyl_hyper_dg_release(f->slvr);
+  if (f->slvr) {
+    gkyl_hyper_dg_release(f->slvr);
+  }
 
   gkyl_dg_calc_em_vars_release(f->calc_em_vars);
 

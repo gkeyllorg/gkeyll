@@ -14,7 +14,7 @@ gkyl_mom_calc_new(const struct gkyl_rect_grid *grid, const struct gkyl_mom_type 
     return gkyl_mom_calc_cu_dev_new(grid, momt);
   }
 #endif
-  gkyl_mom_calc *up = gkyl_malloc(sizeof(gkyl_mom_calc));
+  gkyl_mom_calc *up = gkyl_calloc(1, sizeof(gkyl_mom_calc));
 
   up->grid = *grid;
   up->momt = gkyl_mom_type_acquire(momt);

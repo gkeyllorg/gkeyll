@@ -153,3 +153,17 @@ cross_prim(
     boundary_corrections, nu
   );
 }
+
+#ifdef GKYL_HAVE_CUDA
+/**
+ * Install the single-launch warp-LU CUDA advance of the Vlasov
+ * self-primitive-moment type of `calc`, if the type has one
+ * (prim_lbo_vlasov_fast_cu.cu). Leaves the generic advance installed otherwise.
+ */
+void prim_lbo_vlasov_calc_set_advance_cu(struct gkyl_prim_lbo_calc *calc);
+
+/**
+ * Same as prim_lbo_vlasov_calc_set_advance_cu, for the cross-primitive moments.
+ */
+void prim_lbo_vlasov_cross_calc_set_advance_cu(struct gkyl_prim_lbo_cross_calc *calc);
+#endif

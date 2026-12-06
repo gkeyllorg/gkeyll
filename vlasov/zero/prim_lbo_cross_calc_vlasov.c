@@ -7,6 +7,7 @@
 #include <gkyl_mat.h>
 #include <assert.h>
 #include <gkyl_prim_lbo_vlasov.h>
+#include <gkyl_prim_lbo_vlasov_priv.h>
 
 // "derived" class constructors
 struct gkyl_prim_lbo_cross_calc *
@@ -19,5 +20,10 @@ gkyl_prim_lbo_vlasov_cross_calc_new(
   prim = gkyl_prim_lbo_vlasov_new(cbasis, pbasis, use_gpu);
   struct gkyl_prim_lbo_cross_calc *calc = gkyl_prim_lbo_cross_calc_new(grid, prim, use_gpu);
   gkyl_prim_lbo_type_release(prim);
+#ifdef GKYL_HAVE_CUDA
+  if (use_gpu) {
+    prim_lbo_vlasov_cross_calc_set_advance_cu(calc);
+  }
+#endif
   return calc;
 }
