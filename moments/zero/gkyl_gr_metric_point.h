@@ -22,6 +22,7 @@ struct gkyl_gr_face_frame {
   double norm[3]; // Unit normal (contravariant components).
   double tau1[3]; // First tangent (contravariant components).
   double tau2[3]; // Second tangent (contravariant components).
+  double lapse; // alpha.
   double lenr; // alpha sqrt(gamma^ij n_i n_j), n_i the covector of the face.
   // lenr beta^(a)/alpha, beta^(a) the components of the shift along norm, tau1, tau2. shift[0] is
   // n_i beta^i, the coordinate shift through the face.
@@ -237,6 +238,7 @@ gkyl_gr_metric_point_face_frame(
     ltau2[i] /= nrm;
   }
 
+  frame->lapse = mp->lapse;
   frame->lenr = mp->lapse * sgnn;
   const double *beta = mp->shift;
   frame->shift[0] = norm_flat[0] * beta[0] + norm_flat[1] * beta[1] + norm_flat[2] * beta[2];

@@ -2453,6 +2453,8 @@ gkyl_wv_gr_mhd_tetrad_inew(const struct gkyl_wv_gr_mhd_tetrad_inp *inp)
 
   gr_mhd_tetrad->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gr_mhd_tetrad->eqn.flags);
+  gr_mhd_tetrad->eqn.set_face_geom_func = 0;
+  gr_mhd_tetrad->eqn.flux_func = 0;
   gr_mhd_tetrad->eqn.ref_count = gkyl_ref_count_init(gkyl_gr_mhd_tetrad_free);
   gr_mhd_tetrad->eqn.on_dev =
     &gr_mhd_tetrad->eqn; // On the CPU, the equation object points to itself.

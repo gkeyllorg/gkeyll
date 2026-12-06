@@ -1,97 +1,30 @@
 #pragma once
 
 #include <gkyl_wv_eqn.h>
-#include <gkyl_gr_spacetime.h>
 
-// Type of Riemann-solver to use:
+// Type of Riemann solver to use.
 enum gkyl_wv_gr_maxwell_rp {
-  WV_GR_MAXWELL_RP_ROE = 0, // Default (Roe fluxes).
-  WV_GR_MAXWELL_RP_LAX
+  WV_GR_MAXWELL_RP_UPWIND = 0, // Flux of the exact solution of the Riemann problem (default).
+  WV_GR_MAXWELL_RP_LAX // Lax flux with the largest coordinate speed of the face.
 };
 
-// Input context, packaged as a struct.
+// Input of the equation object.
 struct gkyl_wv_gr_maxwell_inp {
-  double light_speed; // Speed of light.
-  double e_fact; // Factor of speed of light for electric field correction.
-  double b_fact; // Factor of speed of light for magnetic field correction.
-
-  enum gkyl_spacetime_gauge spacetime_gauge; // Spacetime gauge choice.
-  int reinit_freq; // Spacetime reinitialization frequency.
-  struct gkyl_gr_spacetime *spacetime; // Pointer to base spacetime object.
-
-  enum gkyl_wv_gr_maxwell_rp rp_type; // Type of Riemann-solver to use.
-  bool use_gpu; // Whether the wave equation object is on the host (false) or the device (true).
+  double e_fact; // Speed of the electric correction potential (in units of the speed of light).
+  double b_fact; // Speed of the magnetic correction potential (in units of the speed of light).
+  enum gkyl_wv_gr_maxwell_rp rp_type; // Riemann solver.
+  bool use_gpu; // Whether the object lives on the device.
 };
 
 /**
-* Create a new general relativistic Maxwell equations object.
-*
-* @param light_speed Speed of light.
-* @param e_fact Factor of speed of light for electric field correction.
-* @param b_fact Factor of speed of light for magnetic field correction.
-* @param spacetime_gauge Spacetime gauge choice.
-* @param reinit_freq Spacetime reinitialization frequency.
-* @param spacetime Pointer to base spacetime object.
-* @param use_gpu Whether the wave equation object is on the host (false) or the device (true).
-* @return Pointer to the general relativistic Maxwell equations object.
-*/
-struct gkyl_wv_eqn *gkyl_wv_gr_maxwell_new(
-  double light_speed, double e_fact, double b_fact, enum gkyl_spacetime_gauge spacetime_gauge,
-  int reinit_freq, struct gkyl_gr_spacetime *spacetime, bool use_gpu
-);
-
-/**
-* Create a new general relativistic Maxwell equations object, from an input context struct.
-*
-* @param inp Input context struct.
-* @return Pointer to the general relativistic Maxwell equations object.
-*/
+ * Create a new equation object for Maxwell's equations in a curved spacetime, solved in the frame
+ * of each face (see gkyl_gr_maxwell_frame.h), with the speed of light equal to 1. The state is
+ * sqrt(gamma) [D^x, D^y, D^z, B^x, B^y, B^z, phi, psi]. The geometry comes from a wave geometry
+ * built with a spacetime, which the solver hands to the object face by face. A masked cell
+ * (the excision region of the spacetime) is empty: the flux through a face next to it carries out
+ * what leaves the unmasked cell and brings nothing in, and the masked cell is left as it is.
+ *
+ * @param inp Input parameters.
+ * @return Pointer to the equation object.
+ */
 struct gkyl_wv_eqn *gkyl_wv_gr_maxwell_inew(const struct gkyl_wv_gr_maxwell_inp *inp);
-
-/**
-* Get speed of light.
-*
-* @param eqn General relativistic Maxwell equations object.
-* @return Speed of light.
-*/
-double gkyl_wv_gr_maxwell_light_speed(const struct gkyl_wv_eqn *eqn);
-
-/**
-* Get factor of speed of light for electric field correction.
-*
-* @param eqn General relativistic Maxwell equations object.
-* @return Factor of speed of light for electric field correction.
-*/
-double gkyl_wv_gr_maxwell_e_fact(const struct gkyl_wv_eqn *eqn);
-
-/**
-* Get factor of speed of light for magnetic field correction.
-*
-* @param eqn General relativistic Maxwell equations object.
-* @return Factor of speed of light for magnetic field correction.
-*/
-double gkyl_wv_gr_maxwell_b_fact(const struct gkyl_wv_eqn *eqn);
-
-/**
-* Get spacetime gauge choice.
-*
-* @param eqn General relativistic Maxwell equations object.
-* @return Spacetime gauge choice.
-*/
-enum gkyl_spacetime_gauge gkyl_wv_gr_maxwell_spacetime_gauge(const struct gkyl_wv_eqn *eqn);
-
-/**
-* Get spacetime reinitialization frequency.
-*
-* @param eqn General relativistic Maxwell equations object.
-* @return Spacetime reinitialization frequency.
-*/
-int gkyl_wv_gr_maxwell_reinit_freq(const struct gkyl_wv_eqn *eqn);
-
-/**
-* Get base spacetime object.
-*
-* @param eqn General relativistic Maxwell equations object.
-* @return Pointer to the base spacetime object.
-*/
-struct gkyl_gr_spacetime *gkyl_wv_gr_maxwell_spacetime(const struct gkyl_wv_eqn *eqn);

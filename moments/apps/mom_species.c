@@ -386,6 +386,33 @@ moment_species_init(
     gkyl_wv_embed_geo_new_mask(mom_sp->equation->embed_geo, &app->grid, &app->local, sp->embed_mask);
   }
 
+  // Cells whose centre lies in the excision region of the spacetime are masked.
+  if (mom->spacetime && mom->use_spacetime_excision) {
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &app->local_ext);
+    while (gkyl_range_iter_next(&iter)) {
+      double xc[GKYL_MAX_CDIM] = {0.0}, xp[GKYL_MAX_CDIM] = {0.0};
+      gkyl_rect_grid_cell_center(&app->grid, iter.idx, xc);
+      for (int i = 0; i < app->ndim; ++i) {
+        xp[i] = xc[i];
+      }
+      if (app->has_mapc2p) {
+        app->mapc2p(0.0, xc, xp, app->c2p_ctx);
+      }
+      for (int i = app->ndim; i < GKYL_MAX_CDIM; ++i) {
+        xp[i] = 0.0;
+      }
+      bool in_excision_region;
+      mom->spacetime->excision_region_func(
+        mom->spacetime, 0.0, xp[0], xp[1], xp[2], &in_excision_region
+      );
+      if (in_excision_region) {
+        double *mask = gkyl_array_fetch(sp->embed_mask, gkyl_range_idx(&app->local_ext, iter.idx));
+        mask[0] = -1.0;
+      }
+    }
+  }
+
   sp->nT_source = mkarr(false, 2, app->local_ext.volume);
   sp->nT_source_is_set = false;
   sp->proj_nT_source = 0;

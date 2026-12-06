@@ -13,6 +13,15 @@
 
 #include <gkyl_level_set.h>
 
+struct gkyl_wave_prop;
+
+// Function pointer type for the correction of the update of a cell by the flux of its own state
+// through its two faces in direction dir.
+typedef void (*wave_prop_geom_flux_update_t)(
+  const struct gkyl_wave_prop *wv, int dir, const struct gkyl_wave_cell_geom *cg_lo,
+  const struct gkyl_wave_cell_geom *cg_up, double dtdx, const double *qin, double *qout
+);
+
 struct gkyl_wave_prop {
   struct gkyl_rect_grid grid; // grid object
   int ndim; // number of dimensions
@@ -30,6 +39,15 @@ struct gkyl_wave_prop {
   struct gkyl_wave_geom *geom; // geometry object
   struct gkyl_comm *comm; // communcator
 
+  // Gives the equation the geometry of a face (does nothing for equations that do not take it).
+  wv_set_face_geom_t set_face_geom;
+  // Corrects the update of a cell by the flux of its own state through its two faces (does
+  // nothing for equations without a flux function).
+  wave_prop_geom_flux_update_t geom_flux_update;
+  // Factor of the second-order update of a masked cell: 0 for equations that take the geometry of
+  // the face (their masked cells are left as they are), 1 otherwise.
+  double masked_update_fac;
+
   // data for 1D slice update
   struct gkyl_array *waves, *apdq, *amdq, *speeds, *flux2;
   // flags to indicate if fluctuations should be recomputed
@@ -41,6 +59,58 @@ struct gkyl_wave_prop {
   long n_bad_cells; // number  of cells fixed
   long n_max_bad_cells; // maximum number of cells fixed in a call
 };
+
+static void
+wave_prop_set_face_geom_none(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir
+)
+{
+}
+
+static void
+wave_prop_geom_flux_update_none(
+  const struct gkyl_wave_prop *wv, int dir, const struct gkyl_wave_cell_geom *cg_lo,
+  const struct gkyl_wave_cell_geom *cg_up, double dtdx, const double *qin, double *qout
+)
+{
+}
+
+// The fluctuations of a face are measured against the flux of each cell's state at the geometry
+// of that face. A cell has two faces, so its update holds F_lo(q) - F_up(q), which is not zero
+// when the geometry varies across the cell. This adds F_up(q) - F_lo(q) back: the update is then
+// the difference of the two face fluxes.
+static void
+wave_prop_geom_flux_update(
+  const struct gkyl_wave_prop *wv, int dir, const struct gkyl_wave_cell_geom *cg_lo,
+  const struct gkyl_wave_cell_geom *cg_up, double dtdx, const double *qin, double *qout
+)
+{
+  const struct gkyl_wv_eqn *eqn = wv->equation;
+  int meqn = eqn->num_equations;
+  double qlocal[meqn], flocal[meqn], flux_lo[meqn], flux_up[meqn];
+
+  eqn->set_face_geom_func(eqn, cg_lo, dir);
+  gkyl_wv_eqn_rotate_to_local(
+    eqn, cg_lo->tau1[dir], cg_lo->tau2[dir], cg_lo->norm[dir], qin, qlocal
+  );
+  eqn->flux_func(eqn, qlocal, flocal);
+  gkyl_wv_eqn_rotate_to_global(
+    eqn, cg_lo->tau1[dir], cg_lo->tau2[dir], cg_lo->norm[dir], flocal, flux_lo
+  );
+
+  eqn->set_face_geom_func(eqn, cg_up, dir);
+  gkyl_wv_eqn_rotate_to_local(
+    eqn, cg_up->tau1[dir], cg_up->tau2[dir], cg_up->norm[dir], qin, qlocal
+  );
+  eqn->flux_func(eqn, qlocal, flocal);
+  gkyl_wv_eqn_rotate_to_global(
+    eqn, cg_up->tau1[dir], cg_up->tau2[dir], cg_up->norm[dir], flocal, flux_up
+  );
+
+  for (int i = 0; i < meqn; ++i) {
+    qout[i] -= dtdx * (flux_up[i] - flux_lo[i]);
+  }
+}
 
 static inline double
 fmax3(double a, double b, double c)
@@ -119,6 +189,13 @@ gkyl_wave_prop_new(const struct gkyl_wave_prop_inp *winp)
   up->limiter = winp->limiter == 0 ? GKYL_MONOTONIZED_CENTERED : winp->limiter;
   up->cfl = winp->cfl;
   up->equation = gkyl_wv_eqn_acquire(winp->equation);
+  // An equation that takes the geometry of the face must also give its flux.
+  assert(!winp->equation->set_face_geom_func == !winp->equation->flux_func);
+  up->set_face_geom = winp->equation->set_face_geom_func ? winp->equation->set_face_geom_func :
+                                                           wave_prop_set_face_geom_none;
+  up->geom_flux_update = winp->equation->flux_func ? wave_prop_geom_flux_update :
+                                                     wave_prop_geom_flux_update_none;
+  up->masked_update_fac = winp->equation->flux_func ? 0.0 : 1.0;
 
   if (winp->comm) {
     up->comm = gkyl_comm_acquire(winp->comm);
@@ -388,6 +465,7 @@ gkyl_wave_prop_advance(
             const double *phil = gkyl_array_cfetch(phi, lidx);
             const double *phir = gkyl_array_cfetch(phi, ridx);
 
+            wv->set_face_geom(wv->equation, cg, dir);
             gkyl_wv_eqn_rotate_to_local(
               wv->equation, cg->tau1[dir], cg->tau2[dir], cg->norm[dir], qinl, ql_local
             );
@@ -406,9 +484,11 @@ gkyl_wave_prop_advance(
             );
             max_speed = max_speed > my_max_speed ? max_speed : my_max_speed;
 
-            double lenr = cg->lenr[dir];
+            // Speeds through the face: rescaled by the face area (and the lapse of a spacetime),
+            // and shifted by the shift of a spacetime through the face (zero without one).
+            double lenr = cg->lenr[dir], shift = cg->shift[dir][0];
             for (int mw = 0; mw < mwaves; ++mw) {
-              s[mw] *= lenr; // rescale speeds
+              s[mw] = lenr * s[mw] - shift;
             }
 
             // compute fluctuations in local coordinates
@@ -474,6 +554,15 @@ gkyl_wave_prop_advance(
             gkyl_array_cfetch(wv->amdq, gkyl_ridx(slice_range, i + 1)),
             gkyl_array_cfetch(wv->apdq, gkyl_ridx(slice_range, i))
           );
+
+          // A masked cell exchanges no flux with its neighbours and is left as it is.
+          const double *phic = gkyl_array_cfetch(phi, lidx);
+          double dtdx_geom = phic[0] > 0.0 ? dtdx / cg->kappa : 0.0;
+          idxr[dir] = i + 1; // cell that owns the upper face
+          wv->geom_flux_update(
+            wv, dir, cg, gkyl_wave_geom_get(wv->geom, idxr), dtdx_geom,
+            gkyl_array_cfetch(qin, lidx), gkyl_array_fetch(qout, lidx)
+          );
         }
 
         if (state == WV_FIRST_SWEEP) {
@@ -530,8 +619,11 @@ gkyl_wave_prop_advance(
             idxl[dir] = i;
             const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(wv->geom, idxl);
 
+            long cidx = gkyl_range_idx(update_range, idxl);
+            const double *phic = gkyl_array_cfetch(phi, cidx);
+            double update_fac = phic[0] > 0.0 ? 1.0 : wv->masked_update_fac;
             calc_second_order_update(
-              meqn, dtdx / cg->kappa, gkyl_array_fetch(qout, gkyl_range_idx(update_range, idxl)),
+              meqn, update_fac * dtdx / cg->kappa, gkyl_array_fetch(qout, cidx),
               gkyl_array_cfetch(wv->flux2, gkyl_ridx(slice_range, i)),
               gkyl_array_cfetch(wv->flux2, gkyl_ridx(slice_range, i + 1))
             );
@@ -575,12 +667,6 @@ gkyl_wave_prop_advance(
 
         if (wv->equation->type == GKYL_EQN_EULER_RGFM) {
           euler_rgfm_reinit_level_set(wv, update_range, idxl, loidx_c, upidx_c, qout, dir);
-        }
-        if (wv->equation->type == GKYL_EQN_GR_MAXWELL) {
-          gr_maxwell_impose_gauge(wv, update_range, idxl, loidx_c, upidx_c, qout, dir);
-        }
-        if (wv->equation->type == GKYL_EQN_GR_MAXWELL_TETRAD) {
-          gr_maxwell_tetrad_impose_gauge(wv, update_range, idxl, loidx_c, upidx_c, qout, dir);
         }
         if (wv->equation->type == GKYL_EQN_GR_EULER) {
           gr_euler_impose_gauge(wv, update_range, idxl, loidx_c, upidx_c, qout, dir);
@@ -663,6 +749,7 @@ gkyl_wave_prop_max_dt(
       double dx = wv->grid.dx[dir];
 
       const double *q = gkyl_array_cfetch(qin, gkyl_range_idx(update_range, iter.idx));
+      wv->set_face_geom(wv->equation, gkyl_wave_geom_get(wv->geom, iter.idx), dir);
       double maxs = gkyl_wv_eqn_max_speed(wv->equation, q);
       max_dt = fmin(max_dt, wv->cfl * dx / maxs);
     }

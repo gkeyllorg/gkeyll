@@ -178,6 +178,13 @@ struct gkyl_moment {
   // coordinates.
   void (*mapc2p)(double t, const double *xc, double *xp, void *ctx);
 
+  // Spacetime whose metric sets the frames of the faces of the grid (see gkyl_wave_geom_inp), for
+  // equations that are solved in the frame of each face. NULL for flat space.
+  const struct gkyl_gr_spacetime *spacetime;
+  // Whether the cells whose centre lies in the excision region of the spacetime are excised: they
+  // are masked, and the faces between them and the other cells let waves out and none in.
+  bool use_spacetime_excision;
+
   void (*embed_geo)(double t, const double *xn, double *phi, void *ctx);
   void *embed_ctx;
 

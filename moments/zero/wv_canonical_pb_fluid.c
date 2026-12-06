@@ -54,6 +54,8 @@ gkyl_wv_can_pb_hasegawa_mima_new()
 
   can_pb_hasegawa_mima->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(can_pb_hasegawa_mima->eqn.flags);
+  can_pb_hasegawa_mima->eqn.set_face_geom_func = 0;
+  can_pb_hasegawa_mima->eqn.flux_func = 0;
   can_pb_hasegawa_mima->eqn.ref_count = gkyl_ref_count_init(gkyl_wv_can_pb_hasegawa_mima_free);
   can_pb_hasegawa_mima->eqn.on_dev = &can_pb_hasegawa_mima->eqn; // CPU eqn obj points to itself
 

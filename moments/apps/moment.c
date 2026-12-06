@@ -182,7 +182,15 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
   }
 
   // create geometry object (no GPU support in fluids right now JJ: 11/26/23)
-  app->geom = gkyl_wave_geom_new(&app->grid, &app->local_ext, app->mapc2p, app->c2p_ctx, false);
+  app->geom = gkyl_wave_geom_inew(&(struct gkyl_wave_geom_inp){
+    .grid = &app->grid,
+    .range = &app->local_ext,
+    .mapc2p = app->mapc2p,
+    .ctx = app->c2p_ctx,
+    .spacetime = mom->spacetime,
+    .use_excision = mom->use_spacetime_excision,
+    .use_gpu = false,
+  });
 
   double cfl_frac = mom->cfl_frac == 0 ? 0.95 : mom->cfl_frac;
   app->cfl = 1.0 * cfl_frac;

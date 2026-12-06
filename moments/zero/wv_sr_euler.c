@@ -87,6 +87,8 @@ gkyl_wv_sr_euler_inew(const struct gkyl_wv_sr_euler_inp *inp)
 
   sr_euler->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(sr_euler->eqn.flags);
+  sr_euler->eqn.set_face_geom_func = 0;
+  sr_euler->eqn.flux_func = 0;
   sr_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_wv_sr_euler_free);
   sr_euler->eqn.on_dev = &sr_euler->eqn; // CPU object points to itself.
 

@@ -906,6 +906,10 @@ gkyl_wv_mhd_new(const struct gkyl_wv_mhd_inp *inp)
 
   mhd->eqn.source_func = mhd_source;
 
+  mhd->eqn.set_face_geom_func = 0;
+
+  mhd->eqn.flux_func = 0;
+
   mhd->eqn.ref_count = gkyl_ref_count_init(mhd_free);
 
   mhd->eqn.embed_geo = NULL;

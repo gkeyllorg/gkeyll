@@ -2316,6 +2316,8 @@ gkyl_wv_gr_mhd_inew(const struct gkyl_wv_gr_mhd_inp *inp)
 
   gr_mhd->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gr_mhd->eqn.flags);
+  gr_mhd->eqn.set_face_geom_func = 0;
+  gr_mhd->eqn.flux_func = 0;
   gr_mhd->eqn.ref_count = gkyl_ref_count_init(gkyl_gr_mhd_free);
   gr_mhd->eqn.on_dev = &gr_mhd->eqn; // On the CPU, the equation object points to itself.
 

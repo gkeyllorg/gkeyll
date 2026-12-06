@@ -68,6 +68,17 @@ typedef void (*wv_cons_to_diag)(const struct gkyl_wv_eqn *eqn, const double *qin
 // Function pointer to compute the forcing/source term vector.
 typedef void (*wv_source_func_t)(const struct gkyl_wv_eqn *eqn, const double *qin, double *sout);
 
+struct gkyl_wave_cell_geom;
+
+// Function pointer to give the equation the geometry of the face of its next calls: the geometry
+// record of the cell that owns the face (its lower face) and the direction of the face.
+typedef void (*wv_set_face_geom_t)(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_wave_cell_geom *geom, int dir
+);
+
+// Function pointer to compute the flux of a state through the face, in the local frame.
+typedef void (*wv_flux_t)(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux);
+
 struct gkyl_wv_eqn {
   enum gkyl_eqn_type type; // Equation type
   int num_equations; // number of equations in system
@@ -94,6 +105,12 @@ struct gkyl_wv_eqn {
   wv_cons_to_diag cons_to_diag; // function for diagnostic variables
 
   wv_source_func_t source_func; // function for computing the forcing/source term vector.
+
+  // Optional (0 for equations of flat space). Equations whose Riemann problem depends on the
+  // geometry of the face set both: the solver hands them the face before each solve, and
+  // corrects the cell update with the flux of the cell's state through its two faces.
+  wv_set_face_geom_t set_face_geom_func; // function to set the geometry of the face
+  wv_flux_t flux_func; // function to compute the flux of a state in the local frame
 
   struct gkyl_wv_embed_geo *embed_geo;
 

@@ -3,15 +3,16 @@
 -- S. S. Komissarov (2004), "Electrodynamics of black hole magnetospheres",
 -- Monthly Notices of the Royal Astronomical Society, Volume 350 (2): 427-448.
 -- https://arxiv.org/abs/astro-ph/0402403
+-- The state is sqrt(gamma) (D, B, phi, psi). Lax flux with the largest coordinate speed of each
+-- face.
 
 local Moments = G0.Moments
 local GRMaxwell = G0.Moments.Eq.GRMaxwell
 local Minkowski = G0.Moments.Spacetime.Minkowski
 
 -- Physical constants (using normalized code units).
-light_speed = 1.0 -- Speed of light.
-e_fact = 0.0 -- Factor of speed of light for electric field correction.
-b_fact = 0.0 -- Factor of speed of light for magnetic field correction.
+e_fact = 1.0 -- Factor of speed of light for electric field correction.
+b_fact = 1.0 -- Factor of speed of light for magnetic field correction.
 
 Bx = 1.0 -- Total magnetic field (x-direction).
 Bz = 0.0 -- Total magnetic field (z-direction).
@@ -30,7 +31,6 @@ Nx = 100 -- Cell count (x-direction).
 Lx = 3.0 -- Domain size (x-direction).
 cfl_frac = 1.0 -- CFL coefficient.
 
-reinit_freq = 10 -- Spacetime reinitialization frequency.
 
 t_end = 1.0 -- Final simulation time.
 num_frames = 1 -- Number of output frames.
@@ -61,10 +61,9 @@ momentApp = Moments.App.new {
   -- Field.
   field = Moments.Species.new {
     equation = GRMaxwell.new {
-      lightSpeed = light_speed,
       elcErrorSpeedFactor = e_fact,
       mgnErrorSpeedFactor = b_fact,
-      reinitFreq = reinit_freq
+      rpType = "lax"
     },
   
     -- Initial conditions function.
@@ -79,35 +78,16 @@ momentApp = Moments.App.new {
         By = By_r -- Right total magnetic field (y-direction).
       end
 
-      local lapse = Minkowski.lapseFunction(0.0, x, 0.0, 0.0)
-      local shift = Minkowski.shiftVector(0.0, x, 0.0, 0.0)
-      local spatial_metric = Minkowski.spatialMetricTensor(0.0, x, 0.0, 0.0)
+      local spatial_det = Minkowski.spatialMetricDeterminant(0.0, x, 0.0, 0.0)
       local in_excision_region = Minkowski.excisionRegion(0.0, x, 0.0, 0.0)
 
-      local excision = 0.0
+      -- The state is sqrt(gamma) (D, B, phi, psi); cells in the excision region start empty.
       if in_excision_region then
-        Dx, Dy, Dz, Bx, By, Bz, lapse = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
-        for i = 1, 3 do
-          shift[i] = 0.0
-          for j = 1, 3 do
-            spatial_metric[i][j] = 0.0
-          end  
-        end
-        
-        excision = -1.0
-      else
-        excision = 1.0
+        return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
       end
-    
-      return Dx, Dy, Dz, Bx, By, Bz, 0.0, 0.0,
-        lapse,
-        shift[1], shift[2], shift[3],
-        spatial_metric[1][1], spatial_metric[1][2], spatial_metric[1][3],
-        spatial_metric[2][1], spatial_metric[2][2], spatial_metric[2][3],
-        spatial_metric[3][1], spatial_metric[3][2], spatial_metric[3][3],
-        excision,
-        0.0,
-        x, 0.0, 0.0
+
+      local sqrt_det = math.sqrt(spatial_det)
+      return sqrt_det * Dx, sqrt_det * Dy, sqrt_det * Dz, sqrt_det * Bx, sqrt_det * By, sqrt_det * Bz, 0.0, 0.0
     end,
 
     evolve = true, -- Evolve species?

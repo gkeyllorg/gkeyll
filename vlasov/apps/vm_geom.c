@@ -2,6 +2,7 @@
 #include <gkyl_vlasov_priv.h>
 #include <gkyl_dg_gr_maxwell_geom.h>
 #include <gkyl_dg_gr_maxwell_surf_and_vol_nodes.h>
+#include <gkyl_gr_spacetime_eval.h>
 #include <gkyl_vlasov_triad_geom.h>
 
 // Create the dg-gr-maxwell geometry
@@ -9,7 +10,29 @@ static void
 vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_geom *vmg)
 {
   // populate the geometry context struct with mass and spin
-  struct gkyl_dg_gr_maxwell_geom_ctx ctx = {.mass_bh = vmg->mass_bh, .spin_bh = vmg->spin_bh};
+  struct gkyl_dg_gr_maxwell_geom_ctx preset_ctx = {.mass_bh = vmg->mass_bh, .spin_bh = vmg->spin_bh};
+  // Geometry functions and their context: those of the spacetime object when one is given, the
+  // preset ones otherwise.
+  struct gkyl_gr_spacetime_eval_ctx spacetime_ctx = {
+    .spacetime = vmg->info.spacetime,
+    .ndim = app->cdim,
+  };
+  bool use_spacetime = vmg->info.spacetime != 0;
+  void *ctx = use_spacetime ? (void *)&spacetime_ctx : (void *)&preset_ctx;
+  evalf_t lapse_func = use_spacetime ? gkyl_gr_spacetime_eval_lapse :
+                                       gkyl_dg_gr_maxwell_preset_lapse(vmg->triad_preset_geom_type);
+  evalf_t shift_func = use_spacetime ? gkyl_gr_spacetime_eval_shift :
+                                       gkyl_dg_gr_maxwell_preset_shift(vmg->triad_preset_geom_type);
+  evalf_t geom_factor_con_func =
+    use_spacetime ? gkyl_gr_spacetime_eval_div_metric_inv :
+                    gkyl_dg_gr_maxwell_preset_geom_factor_con(vmg->triad_preset_geom_type);
+  evalf_t h_ij_func = use_spacetime ? gkyl_gr_spacetime_eval_metric :
+                                      gkyl_dg_gr_maxwell_preset_h_ij(vmg->triad_preset_geom_type);
+  evalf_t h_ij_inv_func = use_spacetime ?
+                            gkyl_gr_spacetime_eval_metric_inv :
+                            gkyl_dg_gr_maxwell_preset_h_ij_inv(vmg->triad_preset_geom_type);
+  evalf_t det_h_func = use_spacetime ? gkyl_gr_spacetime_eval_sqrt_det :
+                                       gkyl_dg_gr_maxwell_preset_det_h(vmg->triad_preset_geom_type);
 
   int is_np[3] = {1, 1, 1};
   for (int d = 0; d < app->num_periodic_dir; ++d) {
@@ -38,8 +61,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
       .basis = &app->basis,
       .num_ret_vals = 1,
       .polyorder = vm_app_inp->poly_order,
-      .eval = gkyl_dg_gr_maxwell_preset_lapse(vmg->triad_preset_geom_type),
-      .ctx = &ctx,
+      .eval = lapse_func,
+      .ctx = ctx,
       // Sample the GR geometry at physical conf coordinates on mapped meshes.
       .c2p_func = vm_pos_c2p,
       .c2p_func_ctx = app->pos_map,
@@ -61,8 +84,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
       .basis = &app->basis,
       .num_ret_vals = 3,
       .polyorder = vm_app_inp->poly_order,
-      .eval = gkyl_dg_gr_maxwell_preset_shift(vmg->triad_preset_geom_type),
-      .ctx = &ctx,
+      .eval = shift_func,
+      .ctx = ctx,
       // Sample the GR geometry at physical conf coordinates on mapped meshes.
       .c2p_func = vm_pos_c2p,
       .c2p_func_ctx = app->pos_map,
@@ -84,8 +107,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
       .basis = &app->basis,
       .num_ret_vals = 3,
       .polyorder = vm_app_inp->poly_order,
-      .eval = gkyl_dg_gr_maxwell_preset_geom_factor_con(vmg->triad_preset_geom_type),
-      .ctx = &ctx,
+      .eval = geom_factor_con_func,
+      .ctx = ctx,
       // Sample the GR geometry at physical conf coordinates on mapped meshes.
       .c2p_func = vm_pos_c2p,
       .c2p_func_ctx = app->pos_map,
@@ -111,8 +134,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
       .basis = &app->basis,
       .num_ret_vals = 6,
       .polyorder = vm_app_inp->poly_order,
-      .eval = gkyl_dg_gr_maxwell_preset_h_ij(vmg->triad_preset_geom_type),
-      .ctx = &ctx,
+      .eval = h_ij_func,
+      .ctx = ctx,
       // Sample the GR geometry at physical conf coordinates on mapped meshes.
       .c2p_func = vm_pos_c2p,
       .c2p_func_ctx = app->pos_map,
@@ -136,8 +159,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
       .basis = &app->basis,
       .num_ret_vals = 6,
       .polyorder = vm_app_inp->poly_order,
-      .eval = gkyl_dg_gr_maxwell_preset_h_ij_inv(vmg->triad_preset_geom_type),
-      .ctx = &ctx,
+      .eval = h_ij_inv_func,
+      .ctx = ctx,
       // Sample the GR geometry at physical conf coordinates on mapped meshes.
       .c2p_func = vm_pos_c2p,
       .c2p_func_ctx = app->pos_map,
@@ -161,8 +184,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
       .basis = &app->basis,
       .num_ret_vals = 1,
       .polyorder = vm_app_inp->poly_order,
-      .eval = gkyl_dg_gr_maxwell_preset_det_h(vmg->triad_preset_geom_type),
-      .ctx = &ctx,
+      .eval = det_h_func,
+      .ctx = ctx,
       // Sample the GR geometry at physical conf coordinates on mapped meshes.
       .c2p_func = vm_pos_c2p,
       .c2p_func_ctx = app->pos_map,
@@ -277,6 +300,12 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
     );
   }
   vmg->has_gr_em_triad_coupling = vmg->has_gr_fields && num_kinetic > 0;
+  // The vierbeins and the Hamiltonian of kinetic species come from the preset geometry only.
+  if (vmg->info.spacetime && num_kinetic > 0) {
+    gkyl_exit(
+      "vm_geom: a spacetime object sets the geometry of GR fields only; kinetic species need the preset geometry."
+    );
+  }
 
   // If the fields are included, and are GR, then build the gr maxwell geometry
   if (vmg->has_gr_fields) {

@@ -320,6 +320,8 @@ gkyl_wv_burgers_inew(const struct gkyl_wv_burgers_inp *inp)
 
   burgers->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(burgers->eqn.flags);
+  burgers->eqn.set_face_geom_func = 0;
+  burgers->eqn.flux_func = 0;
   burgers->eqn.ref_count = gkyl_ref_count_init(gkyl_burgers_free);
   burgers->eqn.on_dev = &burgers->eqn; // On the CPU, the equation object points to itself.
 

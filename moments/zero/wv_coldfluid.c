@@ -262,6 +262,10 @@ gkyl_wv_coldfluid_new(void)
 
   coldfluid->eqn.source_func = coldfluid_source;
 
+  coldfluid->eqn.set_face_geom_func = 0;
+
+  coldfluid->eqn.flux_func = 0;
+
   coldfluid->eqn.ref_count = gkyl_ref_count_init(coldfluid_free);
 
   coldfluid->eqn.embed_geo = NULL;

@@ -89,7 +89,8 @@ gkyl_wave_geom_inew(const struct gkyl_wave_geom_inp *inp)
 
     if (inp->spacetime) {
       wave_geom_set_spacetime_frames(
-        grid->ndim, grid->dx, xc, mapc2p ? mapc2p : nomapc2p, ctx, inp->spacetime, geo
+        grid->ndim, grid->dx, xc, mapc2p ? mapc2p : nomapc2p, ctx, inp->spacetime,
+        inp->use_excision, geo
       );
     }
   }

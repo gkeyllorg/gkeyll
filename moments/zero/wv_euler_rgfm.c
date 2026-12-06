@@ -477,6 +477,8 @@ gkyl_wv_euler_rgfm_inew(const struct gkyl_wv_euler_rgfm_inp *inp)
 
   euler_rgfm->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(euler_rgfm->eqn.flags);
+  euler_rgfm->eqn.set_face_geom_func = 0;
+  euler_rgfm->eqn.flux_func = 0;
   euler_rgfm->eqn.ref_count = gkyl_ref_count_init(gkyl_euler_rgfm_free);
   euler_rgfm->eqn.on_dev = &euler_rgfm->eqn; // On the CPU, the equation object points ot itself.
 

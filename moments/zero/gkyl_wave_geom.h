@@ -33,6 +33,10 @@ struct gkyl_wave_geom_inp {
   // space): norm, tau1 and tau2 become orthonormal in the spatial metric, lenr gains the factor
   // lapse sqrt(gamma^ij n_i n_j), and shift is set. Its coordinates are the physical ones.
   const struct gkyl_gr_spacetime *spacetime;
+  // Whether the cells whose centre lies in the excision region of the spacetime are excised: a
+  // face between two such cells keeps its frame of flat space (no flux is computed there, and the
+  // metric can be singular).
+  bool use_excision;
   bool use_gpu; // Whether the object lives on the device.
 };
 

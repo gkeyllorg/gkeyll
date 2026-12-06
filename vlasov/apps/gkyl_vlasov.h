@@ -7,6 +7,7 @@
 #include <gkyl_util.h>
 #include <gkyl_wv_eqn.h>
 #include <gkyl_fem_poisson_bctype.h>
+#include <gkyl_gr_spacetime.h>
 #include <gkyl_vlasov_comms.h>
 #include <gkyl_mom_type.h>
 #include <gkyl_vlasov_triad_geom.h>
@@ -301,6 +302,11 @@ struct gkyl_vlasov_geom {
   bool use_preset_geom; // Use the preset triad geometry given by triad_preset_geom_type.
   enum gkyl_triad_preset_geom_type
     triad_preset_geom_type; // geom type for preset geometries for triads
+  // Spacetime whose lapse, shift and spatial metric set the geometry of the GR fields, in place of
+  // the preset geometry (NULL to use the preset). The coordinates of the grid are the first cdim
+  // coordinates of the spacetime, the remaining ones being zero. Field only: not with kinetic
+  // species.
+  const struct gkyl_gr_spacetime *spacetime;
 };
 
 // Which evolved quantities a species owns: a kinetic distribution function, a

@@ -24,7 +24,6 @@
 #include <gkyl_gr_neutronstar.h>
 #include <gkyl_gr_brill_lindquist.h>
 #include <gkyl_wv_gr_maxwell.h>
-#include <gkyl_wv_gr_maxwell_tetrad.h>
 #include <gkyl_wv_gr_ultra_rel_euler.h>
 #include <gkyl_wv_gr_ultra_rel_euler_tetrad.h>
 #include <gkyl_wv_gr_euler.h>
@@ -244,11 +243,7 @@ static const struct gkyl_str_int_pair iso_euler_mixture_rp_type[] =
 
 // General relativistic Maxwell Riemann problem -> enum map.
 static const struct gkyl_str_int_pair gr_maxwell_rp_type[] =
-  {{"roe", WV_GR_MAXWELL_RP_ROE}, {"lax", WV_GR_MAXWELL_RP_LAX}, {0, 0}};
-
-// General relativistic Maxwell Riemann problem in the tetrad basis -> enum map.
-static const struct gkyl_str_int_pair gr_maxwell_tetrad_rp_type[] =
-  {{"roe", WV_GR_MAXWELL_TETRAD_RP_ROE}, {"lax", WV_GR_MAXWELL_TETRAD_RP_LAX}, {0, 0}};
+  {{"roe", WV_GR_MAXWELL_RP_UPWIND}, {"lax", WV_GR_MAXWELL_RP_LAX}, {0, 0}};
 
 // General relativistic Euler Riemann problem (ultra-relativistic equation of state) -> enum map.
 static const struct gkyl_str_int_pair gr_ultra_rel_euler_rp_type[] = {
@@ -350,6 +345,16 @@ wv_eqn_get(lua_State *L)
   struct wv_eqn_lw *wv_lw = *l_wv_lw;
 
   return wv_lw->eqn;
+}
+
+// Spacetime of the equation object (0 if it has none).
+static struct gkyl_gr_spacetime *
+wv_eqn_get_spacetime(lua_State *L)
+{
+  struct wv_eqn_lw **l_wv_lw = luaL_checkudata(L, -1, MOMENT_WAVE_EQN_METATABLE_NM);
+  struct wv_eqn_lw *wv_lw = *l_wv_lw;
+
+  return wv_lw->has_spacetime ? wv_lw->spacetime : 0;
 }
 
 /* *************** */
@@ -876,14 +881,15 @@ static const luaL_Reg eqn_iso_euler_mixture_ctor[] = {{"new", eqn_iso_euler_mixt
 /* General Relativistic Maxwell Equations */
 /* ************************************** */
 
-// GRMaxwell.new { lightSpeed = 1.0, elcErrorSpeedFactor = 0.0, mgnErrorSpeedFactor = 0.0, rpType = "roe" }
-// where rpType is one of "roe" or "lax".
+// GRMaxwell.new { elcErrorSpeedFactor = 0.0, mgnErrorSpeedFactor = 0.0, rpType = "roe" }
+// where rpType is one of "roe" (the upwind flux of the Riemann problem in the frame of each face) or
+// "lax", and blackHoleParameters or neutronStarParameters give the spacetime (Minkowski without
+// them). The spacetime also sets the geometry of the app.
 static int
 eqn_gr_maxwell_lw_new(lua_State *L)
 {
   struct wv_eqn_lw *gr_maxwell_lw = gkyl_malloc(sizeof(*gr_maxwell_lw));
 
-  double light_speed = glua_tbl_get_number(L, "lightSpeed", 1.0);
   double e_fact = glua_tbl_get_number(L, "elcErrorSpeedFactor", 0.0);
   double b_fact = glua_tbl_get_number(L, "mgnErrorSpeedFactor", 0.0);
 
@@ -892,7 +898,6 @@ eqn_gr_maxwell_lw_new(lua_State *L)
     gkyl_search_str_int_pair_by_str(gr_maxwell_rp_type, rp_str, WV_GR_MAXWELL_RP_LAX);
 
   struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
-  int reinit_freq = glua_tbl_get_integer(L, "reinitFreq", 100);
 
   with_lua_tbl_tbl(L, "blackHoleParameters")
   {
@@ -923,11 +928,8 @@ eqn_gr_maxwell_lw_new(lua_State *L)
 
   gr_maxwell_lw->magic = MOMENT_EQN_DEFAULT;
   gr_maxwell_lw->eqn = gkyl_wv_gr_maxwell_inew(&(struct gkyl_wv_gr_maxwell_inp){
-    .light_speed = light_speed,
     .e_fact = e_fact,
     .b_fact = b_fact,
-    .spacetime = spacetime,
-    .reinit_freq = reinit_freq,
     .rp_type = rp_type,
     .use_gpu = false,
   });
@@ -949,88 +951,6 @@ eqn_gr_maxwell_lw_new(lua_State *L)
 
 // Equation constructor.
 static struct luaL_Reg eqn_gr_maxwell_ctor[] = {{"new", eqn_gr_maxwell_lw_new}, {0, 0}};
-
-/* ********************************************************** */
-/* General Relativistic Maxwell Equations in the Tetrad Basis */
-/* ********************************************************** */
-
-// GRMaxwellTetrad.new { lightSpeed = 1.0, elcErrorSpeedFactor = 0.0, mgnErrorSpeedFactor = 0.0, rpType = "roe" }
-// where rpType is one of "roe" or "lax".
-static int
-eqn_gr_maxwell_tetrad_lw_new(lua_State *L)
-{
-  struct wv_eqn_lw *gr_maxwell_tetrad_lw = gkyl_malloc(sizeof(*gr_maxwell_tetrad_lw));
-
-  double light_speed = glua_tbl_get_number(L, "lightSpeed", 1.0);
-  double e_fact = glua_tbl_get_number(L, "elcErrorSpeedFactor", 0.0);
-  double b_fact = glua_tbl_get_number(L, "mgnErrorSpeedFactor", 0.0);
-
-  const char *rp_str = glua_tbl_get_string(L, "rpType", "lax");
-  enum gkyl_wv_gr_maxwell_tetrad_rp rp_type =
-    gkyl_search_str_int_pair_by_str(gr_maxwell_tetrad_rp_type, rp_str, WV_GR_MAXWELL_TETRAD_RP_LAX);
-
-  struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
-  int reinit_freq = glua_tbl_get_integer(L, "reinitFreq", 100);
-
-  with_lua_tbl_tbl(L, "blackHoleParameters")
-  {
-    double mass = glua_tbl_get_number(L, "mass", 1.0);
-    double spin = glua_tbl_get_number(L, "spin", 0.0);
-    double pos_x = glua_tbl_get_number(L, "posX", 0.0);
-    double pos_y = glua_tbl_get_number(L, "posY", 0.0);
-    double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
-
-    spacetime = gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z);
-  }
-
-  with_lua_tbl_tbl(L, "neutronStarParameters")
-  {
-    double mass = glua_tbl_get_number(L, "mass", 1.0);
-    double spin = glua_tbl_get_number(L, "spin", 0.0);
-    double mass_quadrupole = glua_tbl_get_number(L, "massQuadrupole", 0.0);
-    double spin_octupole = glua_tbl_get_number(L, "spinOctupole", 0.0);
-    double mass_hexadecapole = glua_tbl_get_number(L, "massHexadecapole", 0.0);
-    double pos_x = glua_tbl_get_number(L, "posX", 0.0);
-    double pos_y = glua_tbl_get_number(L, "posY", 0.0);
-    double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
-
-    spacetime = gkyl_gr_neutronstar_new(
-      false, mass, spin, mass_quadrupole, spin_octupole, mass_hexadecapole, pos_x, pos_y, pos_z
-    );
-  }
-
-  gr_maxwell_tetrad_lw->magic = MOMENT_EQN_DEFAULT;
-  gr_maxwell_tetrad_lw->eqn =
-    gkyl_wv_gr_maxwell_tetrad_inew(&(struct gkyl_wv_gr_maxwell_tetrad_inp){
-      .light_speed = light_speed,
-      .e_fact = e_fact,
-      .b_fact = b_fact,
-      .spacetime = spacetime,
-      .reinit_freq = reinit_freq,
-      .rp_type = rp_type,
-      .use_gpu = false,
-    });
-  gr_maxwell_tetrad_lw->has_nn = false;
-  gr_maxwell_tetrad_lw->ann = 0;
-  gr_maxwell_tetrad_lw->has_spacetime = true;
-  gr_maxwell_tetrad_lw->spacetime = spacetime;
-
-  // Create Lua userdata.
-  struct wv_eqn_lw **l_gr_maxwell_tetrad_lw = lua_newuserdata(L, sizeof(struct wv_eqn_lw *));
-  *l_gr_maxwell_tetrad_lw = gr_maxwell_tetrad_lw;
-
-  // Set metatable.
-  luaL_getmetatable(L, MOMENT_WAVE_EQN_METATABLE_NM);
-  lua_setmetatable(L, -2);
-
-  return 1;
-}
-
-// Equation constructor.
-static struct luaL_Reg eqn_gr_maxwell_tetrad_ctor[] = {
-  {"new", eqn_gr_maxwell_tetrad_lw_new},
-  {0, 0}
-};
 
 /* *************************************************************************** */
 /* General Relativistic Euler Equations (Ultra-Relativistic Equation of State) */
@@ -1920,7 +1840,6 @@ eqn_openlibs(lua_State *L)
   luaL_register(L, "G0.Moments.Eq.EulerRGFM", eqn_euler_rgfm_ctor);
   luaL_register(L, "G0.Moments.Eq.IsoEulerMixture", eqn_iso_euler_mixture_ctor);
   luaL_register(L, "G0.Moments.Eq.GRMaxwell", eqn_gr_maxwell_ctor);
-  luaL_register(L, "G0.Moments.Eq.GRMaxwellTetrad", eqn_gr_maxwell_tetrad_ctor);
   luaL_register(L, "G0.Moments.Eq.GRUltraRelEuler", eqn_gr_ultra_rel_euler_ctor);
   luaL_register(L, "G0.Moments.Eq.GRUltraRelEulerTetrad", eqn_gr_ultra_rel_euler_tetrad_ctor);
   luaL_register(L, "G0.Moments.Eq.GREuler", eqn_gr_euler_ctor);
@@ -4741,6 +4660,7 @@ struct moment_species_lw {
   int magic; // This must be first element in the struct.
 
   struct gkyl_moment_species mom_species; // Input struct to construct species.
+  struct gkyl_gr_spacetime *spacetime; // Spacetime of the equation object (0 if it has none).
   bool evolve; // Is this species evolved?
 
   struct lua_func_ctx init_ctx; // Lua registry reference to initialization function.
@@ -4764,9 +4684,11 @@ moment_species_lw_new(lua_State *L)
   mom_species.mass = glua_tbl_get_number(L, "mass", 1.0);
 
   bool has_eqn = false;
+  struct gkyl_gr_spacetime *spacetime = 0;
   with_lua_tbl_key(L, "equation")
   {
     mom_species.equation = wv_eqn_get(L);
+    spacetime = wv_eqn_get_spacetime(L);
     has_eqn = true;
   }
 
@@ -4931,6 +4853,7 @@ moment_species_lw_new(lua_State *L)
   moms_lw->magic = MOMENT_SPECIES_DEFAULT;
   moms_lw->evolve = evolve;
   moms_lw->mom_species = mom_species;
+  moms_lw->spacetime = spacetime;
 
   moms_lw->init_ctx = (struct lua_func_ctx){
     .func_ref = init_ref,
@@ -5270,6 +5193,7 @@ mom_app_new(lua_State *L)
   }
 
   mom.cfl_frac = glua_tbl_get_number(L, "cflFrac", 0.95);
+  mom.use_spacetime_excision = glua_tbl_get_bool(L, "spacetimeExcision", false);
 
   mom.scheme_type = glua_tbl_get_integer(L, "schemeType", 0);
 
@@ -5318,6 +5242,11 @@ mom_app_new(lua_State *L)
 
   for (int s = 0; s < mom.num_species; s++) {
     mom.species[s] = species[s]->mom_species;
+    // Equations solved in the frame of each face take the geometry of the app from their
+    // spacetime.
+    if (mom.species[s].equation->type == GKYL_EQN_GR_MAXWELL) {
+      mom.spacetime = species[s]->spacetime;
+    }
 
     app_lw->species_init_ctx[s] = species[s]->init_ctx;
     mom.species[s].init = gkyl_lw_eval_cb;

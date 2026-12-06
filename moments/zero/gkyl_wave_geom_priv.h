@@ -345,15 +345,46 @@ calc_geom_3d(
   calc_geom_3d_form_nodes(dx, verts, mapc2p, ctx, geo);
 }
 
+// Whether the point xc (computational coordinates) is in the excision region of a spacetime.
+static bool
+wave_geom_in_excision_region(
+  int ndim, const double *xc, evalf_t mapc2p, void *ctx, const struct gkyl_gr_spacetime *spacetime
+)
+{
+  double xcomp[3] = {0.0, 0.0, 0.0}, xphys[3] = {0.0, 0.0, 0.0};
+  for (int i = 0; i < ndim; ++i) {
+    xcomp[i] = xc[i];
+  }
+  mapc2p(0.0, xcomp, xphys, ctx);
+  for (int i = ndim; i < 3; ++i) {
+    xphys[i] = 0.0;
+  }
+  bool in_excision_region;
+  spacetime->excision_region_func(spacetime, 0.0, xphys[0], xphys[1], xphys[2], &in_excision_region);
+  return in_excision_region;
+}
+
 // Set the frames of the lower faces of a cell from the metric of a spacetime at the centre of
 // each face (see gkyl_wave_geom_inp). xc is the centre of the cell in computational coordinates.
+// With use_excision, a face between two cells whose centres are both in the excision region of
+// the spacetime keeps its frame of flat space.
 static void
 wave_geom_set_spacetime_frames(
   int ndim, const double *dx, const double *xc, evalf_t mapc2p, void *ctx,
-  const struct gkyl_gr_spacetime *spacetime, struct gkyl_wave_cell_geom *geo
+  const struct gkyl_gr_spacetime *spacetime, bool use_excision, struct gkyl_wave_cell_geom *geo
 )
 {
+  bool is_excised = use_excision && wave_geom_in_excision_region(ndim, xc, mapc2p, ctx, spacetime);
   for (int dir = 0; dir < ndim; ++dir) {
+    double xlower[3] = {0.0, 0.0, 0.0};
+    for (int i = 0; i < ndim; ++i) {
+      xlower[i] = xc[i];
+    }
+    xlower[dir] -= dx[dir];
+    if (is_excised && wave_geom_in_excision_region(ndim, xlower, mapc2p, ctx, spacetime)) {
+      continue;
+    }
+
     double xface[3] = {0.0, 0.0, 0.0}, xphys[3] = {0.0, 0.0, 0.0};
     for (int i = 0; i < ndim; ++i) {
       xface[i] = xc[i];

@@ -1,0 +1,233 @@
+#pragma once
+
+#include <math.h>
+
+#include <gkyl_gr_metric_point.h>
+#include <gkyl_util.h>
+
+// Maxwell's equations in a curved spacetime (Komissarov 2004) at one face, in the frame of the
+// face (struct gkyl_gr_face_frame), with the speed of light equal to 1. The state is
+// [D^x, D^y, D^z, B^x, B^y, B^z, phi, psi] times sqrt(gamma): contravariant components and the
+// two correction potentials. In the frame its components are
+// [D^(n), D^(1), D^(2), B^(n), B^(1), B^(2), phi, psi], and the flux through the face is
+//
+//   D^(n): c_phi phi                             B^(n): c_psi psi
+//   D^(1): a B^(2) - b_n D^(1) + b_1 D^(n)       B^(1): -a D^(2) - b_n B^(1) + b_1 B^(n)
+//   D^(2): -a B^(1) - b_n D^(2) + b_2 D^(n)      B^(2): a D^(1) - b_n B^(2) + b_2 B^(n)
+//   phi:   c_phi D^(n)                           psi:   c_psi B^(n)
+//
+// with a = lenr and (b_n, b_1, b_2) = shift of the frame. The a terms are the flux of flat space
+// in the frame, -b_n is the motion of the face along its normal, and b_1, b_2 are its motion
+// along the face (the flux of a moving face sees E + w x B). The correction potentials
+// are advected without lapse or shift: c_phi and c_psi are the correction speeds times
+// lenr/lapse.
+
+/**
+ * Components of a state in the frame of a face: the contravariant vectors are contracted with the
+ * reciprocal triple of the frame.
+ *
+ * @param tau1 First tangent of the frame.
+ * @param tau2 Second tangent of the frame.
+ * @param norm Unit normal of the frame.
+ * @param qglobal State.
+ * @param qlocal On output, the state in the frame.
+ */
+GKYL_CU_DH static inline void
+gkyl_gr_maxwell_frame_rot_to_local(
+  const double *tau1, const double *tau2, const double *norm, const double *GKYL_RESTRICT qglobal,
+  double *GKYL_RESTRICT qlocal
+)
+{
+  double conorm[3], cotau1[3], cotau2[3];
+  gkyl_gr_metric_point_recip_triple(norm, tau1, tau2, conorm, cotau1, cotau2);
+  for (int v = 0; v < 6; v += 3) {
+    const double *vec = &qglobal[v];
+    qlocal[v] = vec[0] * conorm[0] + vec[1] * conorm[1] + vec[2] * conorm[2];
+    qlocal[v + 1] = vec[0] * cotau1[0] + vec[1] * cotau1[1] + vec[2] * cotau1[2];
+    qlocal[v + 2] = vec[0] * cotau2[0] + vec[1] * cotau2[1] + vec[2] * cotau2[2];
+  }
+  qlocal[6] = qglobal[6];
+  qlocal[7] = qglobal[7];
+}
+
+/**
+ * State (or flux) from its components in the frame of a face.
+ *
+ * @param tau1 First tangent of the frame.
+ * @param tau2 Second tangent of the frame.
+ * @param norm Unit normal of the frame.
+ * @param qlocal State in the frame.
+ * @param qglobal On output, the state.
+ */
+GKYL_CU_DH static inline void
+gkyl_gr_maxwell_frame_rot_to_global(
+  const double *tau1, const double *tau2, const double *norm, const double *GKYL_RESTRICT qlocal,
+  double *GKYL_RESTRICT qglobal
+)
+{
+  for (int v = 0; v < 6; v += 3) {
+    for (int i = 0; i < 3; ++i) {
+      qglobal[v + i] = qlocal[v] * norm[i] + qlocal[v + 1] * tau1[i] + qlocal[v + 2] * tau2[i];
+    }
+  }
+  qglobal[6] = qlocal[6];
+  qglobal[7] = qlocal[7];
+}
+
+/**
+ * Flux of a state through the face, in the frame.
+ *
+ * @param lenr lenr of the frame.
+ * @param shift Shift of the frame (3 components).
+ * @param c_phi Speed of the electric correction potential through the face.
+ * @param c_psi Speed of the magnetic correction potential through the face.
+ * @param q State in the frame.
+ * @param flux On output, the flux in the frame.
+ */
+GKYL_CU_DH static inline void
+gkyl_gr_maxwell_frame_flux(
+  double lenr, const double *shift, double c_phi, double c_psi, const double *q, double *flux
+)
+{
+  flux[0] = c_phi * q[6];
+  flux[1] = lenr * q[5] - shift[0] * q[1] + shift[1] * q[0];
+  flux[2] = -lenr * q[4] - shift[0] * q[2] + shift[2] * q[0];
+  flux[3] = c_psi * q[7];
+  flux[4] = -lenr * q[2] - shift[0] * q[4] + shift[1] * q[3];
+  flux[5] = lenr * q[1] - shift[0] * q[5] + shift[2] * q[3];
+  flux[6] = c_phi * q[0];
+  flux[7] = c_psi * q[3];
+}
+
+/**
+ * Largest absolute wave speed through the face.
+ *
+ * @param lenr lenr of the frame.
+ * @param shift Shift of the frame (3 components).
+ * @param c_phi Speed of the electric correction potential through the face.
+ * @param c_psi Speed of the magnetic correction potential through the face.
+ * @return Largest absolute wave speed.
+ */
+GKYL_CU_DH static inline double
+gkyl_gr_maxwell_frame_max_speed(double lenr, const double *shift, double c_phi, double c_psi)
+{
+  return fmax(fmax(fabs(c_phi), fabs(c_psi)), lenr + fabs(shift[0]));
+}
+
+/**
+ * Lax flux through the face, in the frame: the mean of the two fluxes minus half the largest
+ * absolute wave speed times the jump.
+ *
+ * @param lenr lenr of the frame.
+ * @param shift Shift of the frame (3 components).
+ * @param c_phi Speed of the electric correction potential through the face.
+ * @param c_psi Speed of the magnetic correction potential through the face.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param flux On output, the flux in the frame.
+ * @return Largest absolute wave speed.
+ */
+GKYL_CU_DH static inline double
+gkyl_gr_maxwell_frame_lax_flux(
+  double lenr, const double *shift, double c_phi, double c_psi, const double *ql, const double *qr,
+  double *flux
+)
+{
+  double fl[8], fr[8];
+  gkyl_gr_maxwell_frame_flux(lenr, shift, c_phi, c_psi, ql, fl);
+  gkyl_gr_maxwell_frame_flux(lenr, shift, c_phi, c_psi, qr, fr);
+  double smax = gkyl_gr_maxwell_frame_max_speed(lenr, shift, c_phi, c_psi);
+  for (int i = 0; i < 8; ++i) {
+    flux[i] = 0.5 * (fl[i] + fr[i]) - 0.5 * smax * (qr[i] - ql[i]);
+  }
+  return smax;
+}
+
+// (|mu| - |nu|)/(mu - nu), the divided difference of the absolute value: the sign of the two
+// speeds when they agree in sign.
+GKYL_CU_DH static inline double
+gr_maxwell_frame_abs_diff(double mu, double nu)
+{
+  double amu = fabs(mu), anu = fabs(nu);
+  double same = mu * nu >= 0.0;
+  double sum = mu + nu;
+  double sgn = (sum > 0.0) - (sum < 0.0);
+  double den = same ? 1.0 : mu - nu;
+  return same ? sgn : (amu - anu) / den;
+}
+
+/**
+ * Upwind flux through the face, in the frame: the flux of the exact solution of the Riemann
+ * problem, (F(ql) + F(qr))/2 - |A| (qr - ql)/2 with A the matrix of the flux above.
+ *
+ * The normal components and their correction potentials form two closed pairs with speeds
+ * -+c_phi and -+c_psi, on which |A| is c_phi and c_psi. The tangential components form four
+ * characteristics, D^(1) +- B^(2) and D^(2) -+ B^(1), with speeds -b_n +- a. A jump of a normal
+ * component moving at nu drives the tangential characteristic of speed mu through b_1 and b_2
+ * with the weight (|mu| - |nu|)/(mu - nu).
+ *
+ * @param lenr lenr of the frame.
+ * @param shift Shift of the frame (3 components).
+ * @param c_phi Speed of the electric correction potential through the face.
+ * @param c_psi Speed of the magnetic correction potential through the face.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param flux On output, the flux in the frame.
+ * @return Largest absolute wave speed.
+ */
+GKYL_CU_DH static inline double
+gkyl_gr_maxwell_frame_upwind_flux(
+  double lenr, const double *shift, double c_phi, double c_psi, const double *ql, const double *qr,
+  double *flux
+)
+{
+  double fl[8], fr[8], dq[8], diss[8];
+  gkyl_gr_maxwell_frame_flux(lenr, shift, c_phi, c_psi, ql, fl);
+  gkyl_gr_maxwell_frame_flux(lenr, shift, c_phi, c_psi, qr, fr);
+  for (int i = 0; i < 8; ++i) {
+    dq[i] = qr[i] - ql[i];
+  }
+
+  // Normal pairs.
+  diss[0] = fabs(c_phi) * dq[0];
+  diss[6] = fabs(c_phi) * dq[6];
+  diss[3] = fabs(c_psi) * dq[3];
+  diss[7] = fabs(c_psi) * dq[7];
+
+  // Tangential characteristics: wp, wm = D^(1) +- B^(2) and vp, vm = D^(2) -+ B^(1), speeds
+  // mu_p = a - b_n and mu_m = -a - b_n.
+  double mu_p = lenr - shift[0], mu_m = -lenr - shift[0];
+  double wp = fabs(mu_p) * (dq[1] + dq[5]), wm = fabs(mu_m) * (dq[1] - dq[5]);
+  double vp = fabs(mu_p) * (dq[2] - dq[4]), vm = fabs(mu_m) * (dq[2] + dq[4]);
+
+  // Normal jumps in their own characteristics, D^(n) +- phi and B^(n) +- psi (speeds +-c), each
+  // carrying half its amplitude in the normal component.
+  double dn_p = 0.5 * (dq[0] + dq[6]), dn_m = 0.5 * (dq[0] - dq[6]);
+  double bn_p = 0.5 * (dq[3] + dq[7]), bn_m = 0.5 * (dq[3] - dq[7]);
+  // Weights of the normal-D jump (speeds +-c_phi) and the normal-B jump (speeds +-c_psi) on the
+  // tangential characteristics of speed mu_p and mu_m.
+  double kd_p =
+    gr_maxwell_frame_abs_diff(mu_p, c_phi) * dn_p + gr_maxwell_frame_abs_diff(mu_p, -c_phi) * dn_m;
+  double kd_m =
+    gr_maxwell_frame_abs_diff(mu_m, c_phi) * dn_p + gr_maxwell_frame_abs_diff(mu_m, -c_phi) * dn_m;
+  double kb_p =
+    gr_maxwell_frame_abs_diff(mu_p, c_psi) * bn_p + gr_maxwell_frame_abs_diff(mu_p, -c_psi) * bn_m;
+  double kb_m =
+    gr_maxwell_frame_abs_diff(mu_m, c_psi) * bn_p + gr_maxwell_frame_abs_diff(mu_m, -c_psi) * bn_m;
+  // The forcing is (b_1, b_2) times the normal-D jump in the D rows and times the normal-B jump
+  // in the B rows: in characteristics, wp, wm get b_1 D +- b_2 B and vp, vm get b_2 D -+ b_1 B.
+  wp += shift[1] * kd_p + shift[2] * kb_p;
+  wm += shift[1] * kd_m - shift[2] * kb_m;
+  vp += shift[2] * kd_p - shift[1] * kb_p;
+  vm += shift[2] * kd_m + shift[1] * kb_m;
+
+  diss[1] = 0.5 * (wp + wm);
+  diss[5] = 0.5 * (wp - wm);
+  diss[2] = 0.5 * (vp + vm);
+  diss[4] = 0.5 * (vm - vp);
+
+  for (int i = 0; i < 8; ++i) {
+    flux[i] = 0.5 * (fl[i] + fr[i]) - 0.5 * diss[i];
+  }
+  return gkyl_gr_maxwell_frame_max_speed(lenr, shift, c_phi, c_psi);
+}
