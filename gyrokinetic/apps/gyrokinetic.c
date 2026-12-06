@@ -15,6 +15,7 @@
 #include <gkyl_util.h>
 
 #include <gkyl_gyrokinetic_priv.h>
+#include <gkyl_gk_field_priv.h>
 #include <gkyl_app_priv.h>
 
 #include <mpack.h>
@@ -4927,10 +4928,53 @@ gkyl_gyrokinetic_app_from_frame_neut_species(gkyl_gyrokinetic_app *app, int sidx
   return rstat;
 }
 
+// The saved potential alone does not specify the Boltzmann electron normalization.
+static enum gkyl_array_rio_status
+restore_boltzmann_reference(gkyl_gyrokinetic_app *app, int field_frame, double field_time)
+{
+  const struct gkyl_array *fin[app->num_species];
+  for (int i = 0; i < app->num_species; ++i) {
+    fin[i] = app->species[i].f;
+  }
+  for (int k = 0; k < app->field->num_rhoc_species; ++k) {
+    int i = app->field->rhoc_species_idx[k];
+    struct gk_species *gks = &app->species[i];
+    if (gks->info.charge <= 0.0 || gks->info.is_static) {
+      continue;
+    }
+    cstr fname = cstr_from_fmt("%s-%s_%d.gkyl", app->name, gks->info.name, field_frame);
+    struct gkyl_app_restart_status ion = header_from_file(app, fname.str);
+    if (ion.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+      if (ion.frame != field_frame || ion.stime != field_time) {
+        ion.io_status = GKYL_ARRAY_RIO_DATA_MISMATCH;
+      } else {
+        ion.io_status = gk_species_read(app, gks, fname.str);
+      }
+    }
+    cstr_drop(&fname);
+    if (ion.io_status != GKYL_ARRAY_RIO_SUCCESS) {
+      return ion.io_status;
+    }
+  }
+  gk_field_accumulate_rho_c(app, app->field, fin);
+  gk_field_boltzmann_calc_reference(app, app->field, field_time, fin);
+  return GKYL_ARRAY_RIO_SUCCESS;
+}
+
 struct gkyl_app_restart_status
 gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
 {
-  struct gkyl_app_restart_status rstat = {.io_status = GKYL_ARRAY_RIO_SUCCESS};
+  return gkyl_gyrokinetic_app_read_from_frame_with_field(app, frame, 0);
+}
+
+struct gkyl_app_restart_status
+gkyl_gyrokinetic_app_read_from_frame_with_field(gkyl_gyrokinetic_app *app, int frame, int field_frame)
+{
+  struct gkyl_app_restart_status rstat = {
+    .io_status = GKYL_ARRAY_RIO_SUCCESS,
+    .frame = frame,
+    .stime = 0.0,
+  };
   for (int i = 0; i < app->num_neut_species; i++) {
     if (app->neut_species[i].info.is_static) {
       gk_neut_species_apply_ic(app, &app->neut_species[i], 0.0);
@@ -4953,6 +4997,27 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
     gk_field_adiabatic_init(app, app->field);
   }
 
+  if (!app->field->update_field) {
+    struct gkyl_app_restart_status field = gkyl_gyrokinetic_app_from_frame_field(app, field_frame);
+    if (field.io_status != GKYL_ARRAY_RIO_SUCCESS) {
+      return field;
+    }
+    if (field.frame != field_frame) {
+      field.io_status = GKYL_ARRAY_RIO_DATA_MISMATCH;
+      return field;
+    }
+    for (int i = 0; i < app->num_species; ++i) {
+      if (gk_field_is_boltzmann(app->field->gkfield_id) &&
+          app->species[i].sca.type == GKYL_GK_SPECIES_SCALING_BOLTZMANN) {
+        field.io_status = restore_boltzmann_reference(app, field.frame, field.stime);
+        if (field.io_status != GKYL_ARRAY_RIO_SUCCESS) {
+          return field;
+        }
+        break;
+      }
+    }
+  }
+
   for (int i = 0; i < app->num_species; ++i) {
     if (!app->species[i].info.is_static) {
       rstat = gkyl_gyrokinetic_app_from_frame_species(app, i, frame);
@@ -4968,6 +5033,7 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
   }
 
   if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+    app->tcurr = rstat.stime;
     // Compute the fields and apply BCs.
     struct gkyl_array *distf[app->num_species];
     struct gkyl_array **bflux[app->num_species];
@@ -4984,9 +5050,6 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
       // MF 2024/09/27/: Need the cast here for consistency. Fixing
       // this may require removing 'const' from a lot of places.
       gyrokinetic_calc_field(app, rstat.stime, (const struct gkyl_array **)distf);
-    } else {
-      // Read the t=0 field.
-      gkyl_gyrokinetic_app_from_frame_field(app, 0);
     }
 
     // Apply boundary conditions.

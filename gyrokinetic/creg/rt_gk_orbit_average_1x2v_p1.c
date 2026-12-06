@@ -456,6 +456,107 @@ orbit_check_boltzmann_initialization(const struct gkyl_gk *reference)
   return global_result == 0;
 }
 
+static void
+orbit_constant(double tm, const double *xn, double *out, void *ctx)
+{
+  out[0] = *(const double *)ctx;
+}
+
+// Compare an accepted OAP step with the same step after a fresh-app restart.
+// The ion source changes the sheath density between frames 0, 1 and 2.
+static bool
+orbit_check_frozen_restart(const struct gkyl_gk *reference)
+{
+  struct gkyl_gk *inp = gkyl_malloc(sizeof(*inp));
+  *inp = *reference;
+  snprintf(inp->name, sizeof(inp->name), "%.100s_frozen_restart", reference->name);
+  struct gkyl_gyrokinetic_species *ion = &inp->species[0];
+  struct gkyl_gyrokinetic_orbit_average orbit = ion->orbit_average;
+  orbit.distribute_source = true;
+  ion->orbit_average = (struct gkyl_gyrokinetic_orbit_average){0};
+  ion->bcs[0].type = ion->bcs[1].type = GKYL_BC_GK_SPECIES_SHEATH_CONDUCTING;
+  ion->source = (struct gkyl_gyrokinetic_source){
+    .source_id = GKYL_PROJ_SOURCE, .num_sources = 1,
+    .projection = {{.proj_id = GKYL_PROJ_FUNC, .func = orbit_initial}},
+  };
+  double one = 1.0, zero = 0.0;
+  inp->num_species = 2;
+  inp->species[1] = (struct gkyl_gyrokinetic_species){
+    .name = "elc", .charge = -1.0, .mass = 0.25, .vdim = 2,
+    .lower = {-8.0, 0.0}, .upper = {8.0, 6.0}, .cells = {12, 4},
+    .projection = {
+      .proj_id = GKYL_PROJ_MAXWELLIAN_PRIM, .density = orbit_constant, .ctx_density = &one,
+      .temp = orbit_constant, .ctx_temp = &one, .upar = orbit_constant, .ctx_upar = &zero,
+    },
+    .collisionless = {.type = GKYL_GK_COLLISIONLESS_NONE},
+    .scaling = {.type = GKYL_GK_SPECIES_SCALING_BOLTZMANN},
+  };
+  inp->field = (struct gkyl_gyrokinetic_field){.gkfield_id = GKYL_GK_FIELD_BOLTZMANN_AMBIPOLAR};
+  gkyl_gyrokinetic_app *app = gkyl_gyrokinetic_app_new(inp);
+  gkyl_gyrokinetic_app_apply_ic(app, 0.0);
+  gkyl_gyrokinetic_app_write_field(app, 0.0, 0);
+  struct gkyl_update_status step = gkyl_gyrokinetic_update(app, 0.1);
+  bool valid = step.success && step.dt_actual > 0.0;
+  double time = step.dt_actual;
+  gkyl_gyrokinetic_app_write_field(app, time, 1);
+  gkyl_gyrokinetic_app_write_species(app, 0, time, 1);
+  struct gkyl_gyrokinetic_field frozen = {.is_static = true};
+  gkyl_gyrokinetic_app_reset_field(app, time, frozen);
+  gkyl_gyrokinetic_app_reset_species_orbit_average(app, "ion", orbit);
+  step = gkyl_gyrokinetic_update(app, 0.1);
+  valid = valid && step.success && step.dt_actual > 0.0;
+  time += step.dt_actual;
+  for (int i = 0; i < inp->num_species; ++i) {
+    gkyl_gyrokinetic_app_write_species(app, i, time, 2);
+  }
+  struct gkyl_update_status continuous = gkyl_gyrokinetic_update(app, 0.1);
+  valid = valid && continuous.success && continuous.dt_actual > 0.0;
+  gkyl_gyrokinetic_app_write_species(app, 1, time + continuous.dt_actual, 3);
+  gkyl_gyrokinetic_app_release(app);
+
+  app = gkyl_gyrokinetic_app_new(inp);
+  gkyl_gyrokinetic_app_reset_field(app, time, frozen);
+  gkyl_gyrokinetic_app_reset_species_orbit_average(app, "ion", orbit);
+  struct gkyl_app_restart_status restored = gkyl_gyrokinetic_app_read_from_frame_with_field(app, 2, 1);
+  valid = valid && restored.io_status == GKYL_ARRAY_RIO_SUCCESS && restored.frame == 2 &&
+          restored.stime == time;
+  if (restored.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+    step = gkyl_gyrokinetic_update(app, 0.1);
+    valid = valid && step.success && fabs(step.dt_actual - continuous.dt_actual) < 1e-13;
+    gkyl_gyrokinetic_app_write_species(app, 1, time + step.dt_actual, 4);
+  }
+
+  int rank;
+  gkyl_comm_barrier(inp->parallelism.comm);
+  gkyl_comm_get_rank(inp->parallelism.comm, &rank);
+  if (rank == 0 && valid) {
+    struct gkyl_rect_grid grid;
+    struct gkyl_array *elc[2];
+    for (int i = 0; i < 2; ++i) {
+      char filename[256];
+      snprintf(filename, sizeof(filename), "%s-elc_%d.gkyl", inp->name, 3 + i);
+      elc[i] = gkyl_grid_array_new_from_file(&grid, filename);
+    }
+    valid = elc[0] && elc[1] && elc[0]->size == elc[1]->size && elc[0]->ncomp == elc[1]->ncomp;
+    for (size_t i = 0; valid && i < elc[0]->size; ++i) {
+      const double *a = gkyl_array_cfetch(elc[0], i), *b = gkyl_array_cfetch(elc[1], i);
+      for (size_t k = 0; k < elc[0]->ncomp; ++k) {
+        valid = valid && fabs(a[k] - b[k]) <= 1e-11 * fmax(1.0, fabs(a[k]));
+      }
+    }
+    for (int i = 0; i < 2; ++i) {
+      if (elc[i]) gkyl_array_release(elc[i]);
+    }
+  }
+  int failed = !valid, global_failed;
+  gkyl_comm_allreduce_host(inp->parallelism.comm, GKYL_INT, GKYL_MAX, 1, &failed, &global_failed);
+  gkyl_gyrokinetic_app_cout(app, stdout, "Frozen Boltzmann OAP restart: %s.\n",
+    global_failed ? "FAILED" : "passed");
+  gkyl_gyrokinetic_app_release(app);
+  gkyl_free(inp);
+  return !global_failed;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -622,6 +723,9 @@ main(int argc, char **argv)
   }
   gkyl_comm_allreduce_host(comm, GKYL_INT, GKYL_MAX, 1, &result, &global_result);
   if (!global_result && num_steps > 0 && !orbit_check_source(&inp)) {
+    global_result = 1;
+  }
+  if (!global_result && num_steps > 0 && !orbit_check_frozen_restart(&inp)) {
     global_result = 1;
   }
   gkyl_gyrokinetic_comms_release(comm);
