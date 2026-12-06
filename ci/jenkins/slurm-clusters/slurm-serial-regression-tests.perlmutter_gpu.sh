@@ -28,7 +28,7 @@ if [[ "$CI_REGRESSION_MODE" == baseline-create ]]; then
   cd "$CI_BASELINE_DIR"
   started="$(date +%s)"
   srun --ntasks=1 --cpus-per-task="${CI_SLURM_CPUS_PER_TASK:-32}" --gpus-per-task="${CI_SLURM_GPUS_PER_TASK:-1}" --cpu-bind=cores \
-    "$baseline_gkeyll" runregression run -c --execute-only create \
+    python3 -I "$CI_TRUSTED_DIR/ci/jenkins/github_report.py" observe --root "${CI_BASELINE_DIR%/gkeyll}" --step serial-regression --workers "$CI_SERIAL_REGRESSION_JOBS" --mpi "$SLURM_CI_MPIEXEC" -- "$baseline_gkeyll" runregression run -c --execute-only create \
     --jobs "$CI_SERIAL_REGRESSION_JOBS" \
     --timeout "$CI_SERIAL_REGRESSION_TEST_TIMEOUT"
   elapsed="$(( $(date +%s) - started ))"
@@ -61,7 +61,7 @@ done
 
 started="$(date +%s)"
 srun --ntasks=1 --cpus-per-task="${CI_SLURM_CPUS_PER_TASK:-32}" --gpus-per-task="${CI_SLURM_GPUS_PER_TASK:-1}" --cpu-bind=cores \
-  "$candidate_gkeyll" runregression run -c --execute-only check \
+  python3 -I "$CI_TRUSTED_DIR/ci/jenkins/github_report.py" observe --root "${CI_CANDIDATE_DIR%/gkeyll}" --step serial-regression --workers "$CI_SERIAL_REGRESSION_JOBS" --mpi "$SLURM_CI_MPIEXEC" -- "$candidate_gkeyll" runregression run -c --execute-only check \
   --jobs "$CI_SERIAL_REGRESSION_JOBS" \
   --timeout "$CI_SERIAL_REGRESSION_TEST_TIMEOUT"
 elapsed="$(( $(date +%s) - started ))"

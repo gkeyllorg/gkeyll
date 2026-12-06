@@ -96,7 +96,11 @@ replace `42` with its build number:
 
 Open `gkeyll-ci-build-42/ci-report.md`. Add `--only ci-report.md` to download just
 the report. Each download requires a new destination; use `--output-dir DIR`
-when fetching identically numbered builds from different child jobs.
+when fetching identically numbered builds from different child jobs. The report
+uses the same [advisory comparisons](README.md#advisory-comparisons) as personal
+and cluster CI. Baseline observations are reused from the shared local cache;
+concurrent builds archive their own copies before releasing that cache. Complete
+comparison details are in `ci-report-details.md`.
 
 To cancel a running build, use `team abort --build NUMBER`; for queued work,
 use `team abort --queue ID`. Make sure the selected child job matches the build.

@@ -70,8 +70,9 @@ hierarchy. You can also inspect the same reports through the Jenkins browser.
 ## Results in Jenkins and GitHub
 
 The archived `ci-report.md` includes candidate/baseline SHAs, failures, regression
-results, acknowledged differences, and timings. The console and report identify
-whether GitHub publication is enabled.
+results, acknowledged differences, and advisory warning, timing, and test-inventory
+comparisons. The console and report identify whether GitHub publication is enabled.
+Personal, team, and Slurm installations use the same reporting rules.
 
 If the setup configuration supplies an App ID and private-key path, CI also
 publishes a Check named `Gkeyll / personal / RUNNER`, `Gkeyll / slurm / RUNNER`,
@@ -99,6 +100,51 @@ receive short-lived tokens; candidate compilation and tests do not. Keys for
 the same App have the same authority, regardless of runner names. See the
 [App administration guide](README.setup.md#administer-the-optional-app) for
 key distribution and official team Checks.
+
+## Advisory comparisons
+
+CI saves baseline observations when it creates the baseline cache, then compares
+candidate observations against that snapshot. Cache hits do not rebuild or rerun
+the baseline to produce reports. Baseline measurement dates and execution context
+remain visible, rather than being replaced by the candidate's environment.
+
+The report includes:
+
+- New compiler warnings from matching completed build steps. Checkout roots,
+  terminal colors, and shifted source locations do not make a warning new.
+  Generated-code warnings remain visible.
+- New runtime warnings, grouped by test or execution step. Repeated small-time-step
+  warnings show occurrence counts and recorded value ranges. Warnings from newly
+  selected tests have no baseline counterpart.
+- Regression timing changes of at least **2× and 10 seconds**, in either direction,
+  plus tests taking **at least 60 seconds** on either revision and the 20 slowest
+  completed tests per revision. Times exclude compilation, output comparison, and
+  scheduler waiting. Failed runs cannot appear as speedups.
+- Added/removed selected tests, exclusions, skipped tests, and selected tests without
+  completed results. Unit inventory covers executables, not their internal cases;
+  regression inventory covers the suites actually selected by CI. Renames appear
+  as additions/removals. Incomplete selection data is not evidence of removal.
+- Measurement dates, compiler/configuration, CPU/GPU model, MPI, worker counts,
+  allocation context, and runner information. Relative timing alerts require
+  matching execution modes, rank decompositions, and compatible recorded context.
+
+These are single-run observations, not statistical performance findings. System
+load and cached measurements can affect timing. Advisory warnings do not change
+CI's pass/fail result; actual compilation failures, crashes, timeouts, and numerical
+failures retain their existing meaning. No extra benchmark repetitions are run.
+
+Missing or incompatible data is labeled **comparison unavailable**, not interpreted
+as zero warnings or improved performance. Older caches remain usable: retained
+observation records can be exported, but missing measurements are not reconstructed
+from the current machine or obtained by rerunning tests. A naturally rebuilt cache
+collects the new data.
+
+The GitHub Check and `ci-report.md` use bounded previews (at most 20 entries per
+section). Download `ci-report-details.md` for complete comparison details,
+`ci-candidate-observations.json` and `ci-baseline-observations.json` for the saved
+measurements, and `ci-observation-logs/` for original step logs and records. These
+artifacts also work without GitHub credentials. Thresholds are shared reporter
+defaults, not additional Jenkins parameters.
 
 ## Candidate freshness
 
@@ -245,7 +291,9 @@ build, and results, stays at
 `$GKEYLL_CI_ROOT/candidate-cache/<platform>/<build-tag>/<candidate-sha>/`
 until the next run starts. Every run rebuilds the candidate, including when
 its SHA is unchanged. Within each build tree, `gkeyll/` is the source checkout
-and `gkylsoft/` contains the install and regression results.
+and `gkylsoft/` contains the install and regression results. Baseline
+`ci-observations.json` and its `ci-observations/` logs are retained alongside them.
+Every build archives its own copies before releasing its cache references.
 
 At startup, `cache_manager.py` removes inactive prior candidates and, on
 Slurm profiles, inactive build-tag workspaces. It preserves trees used

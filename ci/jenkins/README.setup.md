@@ -274,10 +274,11 @@ Use `slurm` or `team` for those installations. To select a different configurati
 file, pass `--config /absolute/path/to/config.sh` explicitly. Follow any restart
 instructions and rerun setup until ready.
 
-The acknowledgment update installs File Parameter on all platforms and Pipeline
-Build Step on team controllers. It adds the `GKEYLL_CI_OK2FAIL_FILE` build
-parameter and a managed team acknowledgment polling job. Accounts, history,
-credentials, and caches are preserved.
+Setup installs the acknowledgment plugins and managed team polling job when
+needed. Advisory comparison reports need no additional plugins or settings.
+Existing caches remain usable; naturally rebuilt baselines collect the saved
+observations. Cluster baseline creation now also compiles and runs baseline unit
+tests. Accounts, history, credentials, and caches are preserved.
 
 Setup keeps protected backups and progress records. After an interruption, correct the reported problem and rerun with the same file.
 The last successfully applied configuration is reused by subsequent CLI

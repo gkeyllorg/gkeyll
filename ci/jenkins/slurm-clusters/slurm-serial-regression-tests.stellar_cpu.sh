@@ -26,7 +26,7 @@ test -x "$baseline_gkeyll"
 if [[ "$CI_REGRESSION_MODE" == baseline-create ]]; then
   cd "$CI_BASELINE_DIR"
   started="$(date +%s)"
-  "$baseline_gkeyll" runregression run -c --execute-only create \
+  python3 -I "$CI_TRUSTED_DIR/ci/jenkins/github_report.py" observe --root "${CI_BASELINE_DIR%/gkeyll}" --step serial-regression --workers "$CI_SERIAL_REGRESSION_JOBS" --mpi "$SLURM_CI_MPIEXEC" -- "$baseline_gkeyll" runregression run -c --execute-only create \
     --jobs "$CI_SERIAL_REGRESSION_JOBS" \
     --timeout "$CI_SERIAL_REGRESSION_TEST_TIMEOUT"
   elapsed="$(( $(date +%s) - started ))"
@@ -58,7 +58,7 @@ done
 # Run the candidate against the baseline outputs and record elapsed time.
 
 started="$(date +%s)"
-"$candidate_gkeyll" runregression run -c --execute-only check \
+python3 -I "$CI_TRUSTED_DIR/ci/jenkins/github_report.py" observe --root "${CI_CANDIDATE_DIR%/gkeyll}" --step serial-regression --workers "$CI_SERIAL_REGRESSION_JOBS" --mpi "$SLURM_CI_MPIEXEC" -- "$candidate_gkeyll" runregression run -c --execute-only check \
   --jobs "$CI_SERIAL_REGRESSION_JOBS" \
   --timeout "$CI_SERIAL_REGRESSION_TEST_TIMEOUT"
 elapsed="$(( $(date +%s) - started ))"

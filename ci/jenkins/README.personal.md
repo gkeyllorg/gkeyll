@@ -58,8 +58,11 @@ Replace `42` with the build number from your run:
 ```
 
 Open `gkeyll-ci-build-42/ci-report.md` for the summary. Add `--only ci-report.md`
-to fetch just that file. Reports include test results and finalization failures;
-logs and regression artifacts help diagnose the failures. Jenkins retains
+to fetch just that file. Reports include test results, finalization failures, and the shared
+[advisory comparisons](README.md#advisory-comparisons). Baseline observations are
+saved once when the baseline cache is built; later candidates reuse them. Download
+`ci-report-details.md` and the observation artifacts for complete diagnostics.
+Logs and regression artifacts help diagnose failures. Jenkins retains
 archived reports according to its build-retention settings. The workspace remains
 available until the next checkout.
 

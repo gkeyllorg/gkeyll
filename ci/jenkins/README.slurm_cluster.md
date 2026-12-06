@@ -165,7 +165,10 @@ build number to inspect results:
 ./ci/jenkins/gkeyll-ci.sh slurm artifact --build 42 --fetch
 ```
 
-Open `gkeyll-ci-build-42/ci-report.md`. Use `slurm follow --build 42` to reconnect
+Open `gkeyll-ci-build-42/ci-report.md` for the shared
+[advisory comparisons](README.md#advisory-comparisons), or `ci-report-details.md`
+for complete comparison details. Execution context is collected inside compute
+allocations. Use `slurm follow --build 42` to reconnect
 to a running console, or `slurm status --queue ID` while a run is still queued.
 
 `run` returns a queue ID; `--follow` streams the console. Ctrl-C stops following
@@ -276,7 +279,12 @@ Regression scripts receive `CI_REGRESSION_MODE` (`baseline-create` or
 `candidate-check`) and `CI_TRUSTED_CHECKER`; serial scripts also receive
 `CI_SERIAL_REGRESSION_JOBS` and `CI_SERIAL_REGRESSION_TEST_TIMEOUT`.
 `CI_SLURM_CPUS_PER_TASK` and `CI_SLURM_GPUS_PER_TASK` describe the allocation.
-All resolved scalar `SLURM_CI_*` settings are inherited.
+All resolved scalar `SLURM_CI_*` settings are inherited. Unit payloads receive
+`CI_UNIT_DIR` and `CI_UNIT_LABEL` (`candidate` or `baseline`); write results to
+`$CI_WORKSPACE/$CI_UNIT_LABEL-unit-results.txt` and duration to
+`$CI_WORKSPACE/$CI_UNIT_LABEL-unit-test-seconds.txt`. Keep the trusted reporter
+wrapper around build/test commands so their observations are captured on the
+machine that executes them.
 
 Submitted scripts and the checker come from the pinned trusted snapshot.
 Preserve the shipped scripts' summary/timing filenames, including
@@ -307,6 +315,13 @@ script must initialize any required module functions. Each operation completes
 before its dependent stage.
 
 ## Retained data and cleanup
+
+On cache misses, cluster CI compiles and runs baseline unit tests as well as
+baseline regressions, matching personal/team coverage. Their warnings, results,
+timings, and context are saved with the baseline. This adds unit build/test work
+and potentially scheduler waiting when creating a cache; cache hits reuse the
+saved observations without another baseline build or run. Partial observations
+are exported before a failed baseline is removed.
 
 Baseline caches are checked against a fingerprint of the build/test settings
 and trusted CI revision. A configuration change can cause a rebuild; active

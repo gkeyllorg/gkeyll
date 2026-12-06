@@ -130,6 +130,7 @@ def prepareTrustedCacheTools(String root) {
     }
     env.CI_CACHE_MANAGER = "${control}/cache_manager.py"
     env.CI_BASELINE_CACHE_TOOL = "${control}/baseline_cache.sh"
+    env.CI_OBSERVATION_REPORTER = "${env.CI_TRUSTED_DIR}/ci/jenkins/github_report.py"
 }
 
 def cacheManager(String command, String sha = '') {
@@ -360,8 +361,22 @@ def submitSlurmJob(String kind, String lane, List<String> extraExports = []) {
     }
 }
 
-def submitUnitTests(String candidateDir) {
-    submitSlurmJob('unit', 'UNIT', ["CI_CANDIDATE_DIR=${candidateDir}/gkeyll"])
+def saveObservations(String root, String role = '', boolean reuse = false) {
+    if (!root) return
+    withEnv(["CI_OBS_ROOT=${root}", "CI_OBS_ROLE=${role}", "CI_OBS_REUSE=${reuse ? '--reuse' : ''}"]) {
+        sh '''#!/bin/bash
+            args=()
+            if [[ -n "$CI_OBS_ROLE" ]]; then
+                args=(--output "ci-$CI_OBS_ROLE-observations.json" --logs-dir "ci-observation-logs/$CI_OBS_ROLE")
+            fi
+            python3 -I "$CI_OBSERVATION_REPORTER" observations --root "$CI_OBS_ROOT" $CI_OBS_REUSE "${args[@]}" || echo 'WARNING: saved observations unavailable'
+        '''
+    }
+}
+
+def submitUnitTests(String tree, String label = 'candidate') {
+    submitSlurmJob(label == 'candidate' ? 'unit' : 'baseline-unit', 'UNIT',
+        ["CI_UNIT_DIR=${tree}/gkeyll", "CI_UNIT_LABEL=${label}"])
 }
 
 def submitRegressionTests(String lane, String mode, String baselineDir, String candidateDir) {
@@ -425,8 +440,8 @@ def writeCiTimingSummary() {
         baseline_install="$(metric baseline-install-seconds.txt __file__)"
         candidate_unit_build="$(metric candidate-unit-build-seconds.txt __file__)"
         baseline_unit_build="$(metric baseline-unit-build-seconds.txt __file__)"
-        candidate_unit_test="$(metric unit-test-seconds.txt __file__)"
-        baseline_unit_test='not-recorded'
+        candidate_unit_test="$(metric candidate-unit-test-seconds.txt __file__)"
+        baseline_unit_test="$(metric baseline-unit-test-seconds.txt __file__)"
         serial_regression_create="$(metric baseline-serial-c-regression-create-seconds.txt __file__)"
         serial_regression_check="$(metric candidate-serial-c-regression-check-seconds.txt __file__)"
         parallel_regression_create="$(metric baseline-parallel-c-regression-create-seconds.txt __file__)"
@@ -620,6 +635,8 @@ def runSlurmPipeline = {
                     buildOperation('baseline', baselineStage, 'deps')
                     buildOperation('baseline', baselineStage, 'configure')
                 }
+                ciStage('Build baseline unit tests') { buildOperation('baseline', baselineStage, 'unit') }
+                ciStage('Run baseline unit tests (SLURM)') { submitUnitTests(baselineStage, 'baseline') }
                 ciStage('Install baseline') { buildOperation('baseline', baselineStage, 'install') }
                 ciStage('Compile baseline serial C regressions') { buildOperation('baseline', baselineStage, 'serial-compile') }
                 ciStage('Run baseline serial C regressions (SLURM)') { submitRegressionTests('SERIAL', 'baseline-create', baselineStage, candidateDir) }
@@ -633,6 +650,7 @@ config_hash=${env.SLURM_CI_CONFIG_HASH}
 serial_c_results=present
 parallel_c_4_results=present
 """
+                    saveObservations(baselineStage)
                     cacheManager('publish-baseline', baselineCommit)
                     baselinePublished = true
                     writeFile file: 'ci-baseline-cache.txt', text: "status=miss\nplatform=${env.CI_CACHE_PLATFORM}\nbaseline_commit=${baselineCommit}\npath=${baselineDir}\n"
@@ -681,13 +699,20 @@ parallel_c_4_results=present
                 recordFinalizationFailure('Write CI timing summary', 'Slurm CI timing summary failed.', err)
             }
             try {
+                saveObservations(candidateDir, 'candidate')
+                saveObservations(baselineDir, 'baseline', true)
+            } catch (err) {
+                if (err.toString().contains('FlowInterruptedException')) recordFinalizationFailure('Export observations', 'Slurm CI was aborted.', err)
+                else echo "WARNING: observation export unavailable: ${err}"
+            }
+            try {
                 restoreAcknowledgments()
                 if (terminalStatus != 'success') writeCiFailureSummary(terminalStatus, env.CI_FAILURE_STAGE, failureMessage ?: terminalDescription)
                 // Include the resolved configuration in retained candidate artifacts too.
                 sh 'cp "$CI_SLURM_CONFIG" ci-slurm-profile.json'
                 if (candidateDir) sh "'${env.CI_BASELINE_CACHE_TOOL}' stage-candidate-artifacts '${gkeyllCiRoot}' '${env.CI_CACHE_PLATFORM}' '${candidateCommit}' '${env.WORKSPACE}'"
                 archiveArtifacts allowEmptyArchive: true,
-                    artifacts: 'ci-ok2fail*,ci-slurm-profile.json,ci-selection.txt,ci-baseline-preflight.txt,ci-baseline-cache.txt,ci-trusted-checker-commit.txt,ci-candidate-commit.txt,ci-baseline-commit.txt,*-unit-results.txt,*-c-compile-seconds.txt,ci-timing-summary.txt,ci-serial-regression-summary.txt,ci-parallel-regression-summary.txt,ci-failure-summary.txt,slurm-*.out,slurm-*-job-id.txt,slurm-*-job-id.txt.owner,slurm-*-job-status.txt,build/**/*.log,gkylsoft/gkeyll-results/**/regressiondb,gkylsoft/gkeyll-results/**/_rr_failures.txt'
+                    artifacts: 'ci-*-observations.json,ci-observation-logs/**/*,ci-ok2fail*,ci-slurm-profile.json,ci-selection.txt,ci-baseline-preflight.txt,ci-baseline-cache.txt,ci-trusted-checker-commit.txt,ci-candidate-commit.txt,ci-baseline-commit.txt,*-unit-results.txt,*-c-compile-seconds.txt,ci-timing-summary.txt,ci-serial-regression-summary.txt,ci-parallel-regression-summary.txt,ci-failure-summary.txt,slurm-*.out,slurm-*-job-id.txt,slurm-*-job-id.txt.owner,slurm-*-job-status.txt,build/**/*.log,gkylsoft/gkeyll-results/**/regressiondb,gkylsoft/gkeyll-results/**/_rr_failures.txt'
             } catch (err) {
                 recordFinalizationFailure('Archive artifacts', 'Slurm CI artifact archival failed.', err)
             }
@@ -731,7 +756,7 @@ parallel_c_4_results=present
                     }
                 }
                 if (!candidateCommit) buildGitHubReport(terminalStatus, candidatePr ?: '')
-                archiveArtifacts allowEmptyArchive: true, artifacts: 'ci-report.md,ci-check-run.json,ci-failure-summary.txt'
+                archiveArtifacts allowEmptyArchive: true, artifacts: 'ci-report-details.md,ci-report.md,ci-check-run.json,ci-failure-summary.txt'
             } catch (err) {
                 recordFinalizationFailure('Archive final report', 'Slurm CI final report archival failed.', err)
                 if (candidateCommit) {

@@ -6,11 +6,18 @@ short-lived App installation token, bound separately for each API operation.
 """
 
 import argparse
+import contextlib
+import math
+import platform
+import shutil
+import sqlite3
+import subprocess
 import datetime
 import email.utils
 import json
 import os
 import re
+import selectors
 import shlex
 import time
 import tempfile
@@ -413,6 +420,11 @@ def build_report(args):
     if acknowledgment:
         parts.append(acknowledgment)
 
+    try:
+        parts.append(observation_sections())
+    except Exception as error:
+        parts.append("**Warning:** advisory observations unavailable: " + code(str(error)))
+
     timings = timing_section()
     if timings:
         parts.append(timings)
@@ -620,6 +632,559 @@ def publish_report(args):
       time.sleep(2)
 
 
+# ---- Saved build/test observations -----------------------------------------
+# Reporting is advisory. The command wrapper returns the command's exit status,
+# even when collection fails. Never bind publishing credentials around it.
+OBSERVATION_VERSION = 1
+OBSERVATION_STEPS = ('unit-build', 'unit-test', 'regression-build', 'install',
+                     'serial-compile', 'parallel-compile', 'serial-regression', 'parallel-regression')
+ANSI_ESCAPE = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
+COMPILER_WARNING = re.compile(r'^\s*"?(.+?)"?(?::\d+(?::\d+)?|\(\d+(?:,\s*\d+)?\)|,\s*line\s+\d+)\s*:\s*warning\b', re.I)
+WARNING = re.compile(r'\bwarning\b(?:\s*#?\d+)?\s*[:\[]|\bWARNING\b', re.I)
+
+
+def observation_write(path, value):
+  path = Path(path)
+  path.parent.mkdir(parents=True, exist_ok=True)
+  descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix='.ci-observations-')
+  try:
+    with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:
+      json.dump(value, stream, ensure_ascii=True, sort_keys=True)
+      stream.write('\n')
+    os.replace(temporary, path)
+  finally:
+    if os.path.exists(temporary):
+      os.unlink(temporary)
+
+
+def observation_probe(command, cwd=None, input_text=None):
+  try:
+    result = subprocess.run(command, cwd=cwd, input=input_text, capture_output=True, text=True, errors='replace', timeout=15)
+    return result.stdout.strip() if result.returncode == 0 else ''
+  except (OSError, subprocess.SubprocessError):
+    return ''
+
+
+def observation_normalize(text, root):
+  text = ANSI_ESCAPE.sub('', text).replace(str(root / 'gkeyll') + '/', '').replace(str(root) + '/', '<tree>/')
+  text = re.sub(r'(?<!\w)/[^\s:]*?/(?:baseline-cache/[^/]+/[0-9a-f]{40}|candidate-cache/[^/]+/[^/]+/[0-9a-f]{40})/gkeyll/', '', text)
+  text = re.sub(r'(?<!\w)(?:\.\./|\./)+', '', text)
+  return text
+
+
+def observation_make_variables(source, names, makefile='Makefile', overrides=()):
+  # Ask make to expand variables on a dedicated, prerequisite-free target. A
+  # dry run of unit-run itself can execute its recursive $(MAKE) recipe.
+  target = '__gkeyll_ci_observation__'
+  recipe = '.PHONY: ' + target + '\n' + target + ': ; @' + ''.join(
+    '$(info GKEYLL_CI_VAR:' + name + '=$(' + name + '))' for name in names) + ':'
+  output = observation_probe(['make', '-n', '-f', makefile, '-f', '-', *overrides, target], source, recipe + '\n')
+  return dict(re.findall(r'^GKEYLL_CI_VAR:([A-Z_]+)=(.*)$', output, re.M))
+
+
+def observation_context(root, workers, mpi='', step=''):
+  source = root / 'gkeyll'
+  config = dict(re.findall(r'^([A-Z][A-Z0-9_]*)\s*[:?+]?=\s*(.*)$', read_text(source / 'config.mak'), re.M))
+  flags = {key: observation_normalize(value, root) for key, value in config.items()
+           if key in ('CC', 'CFLAGS', 'CXXFLAGS', 'NVCC', 'NVCCFLAGS', 'ARCH_FLAGS', 'CUDA_ARCH',
+                      'USE_GPU', 'USE_MPI', 'USE_STRICT_FP', 'USE_DETERMINISTIC_REDUCTIONS_GPU', 'BUILD_APP')}
+  effective = observation_make_variables(source,
+    ('CC', 'CFLAGS', 'ARCH_FLAGS', 'CUDA_ARCH', 'NVCC_FLAGS', 'NVCC_MOM_FLAGS',
+     'NVCC_FLUX_FLAGS', 'NVCC_BINOP_FLAGS', 'NVCC_RAD_FLAGS', 'LDFLAGS'),
+    overrides=('GIT_TIP=<revision>', 'BUILD_DATE_STR=<build-date>'))
+  flags.update({key: observation_normalize(value, root) for key, value in effective.items()})
+  flags_complete = bool(effective)
+  if step in ('serial-compile', 'parallel-compile', 'serial-regression', 'parallel-regression'):
+    # runregression compiles with the installed external-input Makefile, whose
+    # flags can differ from the library/unit-test build.
+    regression = observation_make_variables(source, ('CC', 'CFLAGS', 'ARCH_FLAGS', 'CUDA_ARCH', 'NVCC_FLAGS', 'LDFLAGS'),
+      str(root / 'gkylsoft/gkeyll/share/Makefile'))
+    flags.update({'regression_' + key: observation_normalize(value, root) for key, value in regression.items()})
+    flags_complete = flags_complete and bool(regression)
+  compiler = shlex.split(effective.get('CC', config.get('CC', 'cc')))
+  cpu = observation_probe(['sysctl', '-n', 'machdep.cpu.brand_string']) if sys.platform == 'darwin' else ''
+  if not cpu:
+    match = re.search(r'^(?:model name|Hardware)\s*:\s*(.+)', read_text('/proc/cpuinfo'), re.M)
+    cpu = match.group(1) if match else ''
+  gpu = observation_probe(['nvidia-smi', '--query-gpu=name', '--format=csv,noheader'])
+  mpi_command = shlex.split(mpi) if mpi else [str(root / 'gkylsoft/openmpi/bin/mpiexec')]
+  mpi_version = '' if Path(mpi_command[0]).name == 'srun' else observation_probe(mpi_command + ['--version']).split('\n')[0]
+  if Path(mpi_command[0]).name == 'srun':
+    mpi_version = next((key + '=' + os.environ[key] for key in
+      ('CRAY_MPICH_VERSION', 'I_MPI_VERSION', 'OMPI_VERSION', 'MPICH_VERSION') if os.environ.get(key)), '')
+    if not mpi_version:
+      mpi_version = observation_probe(['mpichversion']).split('\n')[0] or observation_probe(['ompi_info', '--version']).split('\n')[0]
+  return dict(compiler=observation_probe(compiler + ['--version']), flags=flags, flags_complete=flags_complete,
+    cpu=cpu, gpu=sorted(set(gpu.splitlines())), architecture=platform.machine(), system=platform.system(),
+    mpi=mpi_version, workers=workers,
+    node=socket.gethostname(), runner=os.environ.get('GKEYLL_CI_RUNNER_ID', ''),
+    profile=os.environ.get('GKEYLL_CI_CLUSTER', ''),
+    platform=os.environ.get('CI_PLATFORM', os.environ.get('CI_CACHE_PLATFORM', '')),
+    allocated_cpus=os.environ.get('SLURM_CPUS_PER_TASK', os.environ.get('CI_SLURM_CPUS_PER_TASK', '')),
+    allocated_gpus=os.environ.get('SLURM_GPUS_PER_TASK', os.environ.get('CI_SLURM_GPUS_PER_TASK', '')))
+
+
+def observation_inventory(root, step):
+  source = root / 'gkeyll'
+  if step == 'unit-test':
+    settings = observation_make_variables(source, ('BUILD_DIR', 'KERNELS_DIR', 'USING_NVCC',
+      'USING_MPI', 'USING_LUA', 'USING_NCCL', 'USING_CUDSS', 'USING_LAPACK_LITE'))
+    selected, complete = [], bool(settings)
+    for app in ('core', 'moments', 'vlasov', 'gyrokinetic', 'pkpm'):
+      values = observation_make_variables(source / app, ('UNITS', 'LUA_TESTS'), 'Makefile-' + app,
+        tuple(key + '=' + value for key, value in settings.items() if value))
+      complete = complete and 'UNITS' in values
+      names = shlex.split(values.get('UNITS', ''))
+      if app == 'vlasov' and os.access(source / settings.get('BUILD_DIR', 'build') / 'gkeyll/gkeyll', os.X_OK):
+        names += shlex.split(values.get('LUA_TESTS', ''))
+      selected.extend(dict(name=app + '/' + Path(name).name, mode='unit', ranks=1, cuts='') for name in names)
+    available = [str(p.relative_to(source)).removesuffix('.c').replace('/unit/', '/')
+                 for p in sorted(source.glob('*/unit/ctest_*.c'))]
+    available += ['vlasov/' + p.name for p in sorted(source.glob('vlasov/unit/lua/ltest_*.lua'))]
+    return dict(complete=complete, selected=selected, available=available)
+  if not (step.endswith('-regression') or step.endswith('-compile')):
+    return dict(complete=False, selected=[], available=[])
+  driver = root / 'gkylsoft/gkeyll/bin/gkeyll'
+  args = [str(driver), '-S', 'runregression', 'list', '-c']
+  if step.startswith('parallel'):
+    args += ['--parallel']
+  # The driver supplies its real ignore/platform selection and rank decomposition.
+  try:
+    result = subprocess.run(args, cwd=source, capture_output=True, text=True, errors='replace', timeout=60)
+    listing, complete = result.stdout, result.returncode == 0
+  except (OSError, subprocess.SubprocessError):
+    listing, complete = '', False
+  selected = [dict(name=name, ranks=int(ranks or 1), cuts=cuts or '') for name, ranks, cuts in
+              re.findall(r'^\[c\]\s+(\S+)(?:\s+ranks=(\d+) cuts=\{([^}]*)\})?\s*$', listing, re.M)]
+  return dict(complete=complete, selected=selected,
+              available=[str(p.relative_to(source)).removesuffix('.c') for p in sorted(source.glob('*/creg/rt_*.c'))])
+
+
+def observation_results(root, step, previous=None):
+  tests, issues, guids = [], [], {}
+  directory = root / 'gkylsoft/gkeyll-results'
+  if step.startswith('parallel'):
+    directory /= 'parallel-c-4'
+  if not step.endswith('-regression'):
+    return tests, issues, guids
+  for layer in ('moments', 'vlasov', 'gyrokinetic', 'pkpm'):
+    path = directory / layer / 'regressiondb'
+    if not path.is_file():
+      continue
+    try:
+      with contextlib.closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
+        meta = db.execute('SELECT guid,run_mode,ntotal FROM RegressionMeta ORDER BY rowid DESC LIMIT 1').fetchone()
+        last = db.execute('SELECT guid FROM RegressionData ORDER BY rowid DESC LIMIT 1').fetchone()
+        if not meta:
+          continue
+        guid, mode, total = meta
+        guids[layer] = guid
+        if previous is None:
+          continue
+        if guid == previous.get(layer) or (last and last[0] != guid):
+          issues.append(layer + ': latest invocation unfinished or not newly recorded')
+          continue
+        rows = db.execute('SELECT name,test_type,status,runtime,runlog FROM RegressionData WHERE guid=?', (guid,)).fetchall()
+      if len(rows) != total or len({(r[0], r[1]) for r in rows}) != len(rows):
+        issues.append(layer + ': incomplete or duplicate results')
+        continue
+      if mode not in ('cpu_serial', 'cpu_parallel', 'gpu_serial', 'gpu_parallel'):
+        issues.append(layer + ': unknown execution mode')
+        continue
+      for name, kind, status, runtime, log in rows:
+        valid = isinstance(runtime, (float, int)) and not isinstance(runtime, bool) and math.isfinite(runtime) and runtime > 0
+        classification = re.search(r'\nGKEYLL_COMPARISON_V1=(\w+)\s*$', log or '')
+        tests.append(dict(name=name, type=kind, mode=mode, status=status,
+                          seconds=runtime if valid else None, log=log or '',
+                          comparison=classification.group(1) if classification else 'unknown'))
+        if not valid and status in (-2, 0, 1):
+          issues.append(name + ': execution time unavailable or invalid')
+    except (sqlite3.Error, OSError, ValueError) as error:
+      issues.append(layer + ': ' + str(error))
+  return tests, issues, guids
+
+
+def observation_warnings(text, root, step, owner=''):
+  warnings = {}
+  for number, line in enumerate(ANSI_ESCAPE.sub('', text).splitlines(), 1):
+    marker = re.match(r'^\[C\] (?:Compiled|COMPILE FAILED) (\S+)', line)
+    if marker:
+      owner = marker.group(1)
+    if not WARNING.search(line):
+      continue
+    compiler = bool(COMPILER_WARNING.match(line) or re.match(r'^\s*(?:cc|gcc|clang|nvcc|ld)(?:\S*)?:.*\bwarning\b', line, re.I))
+    category = 'compiler' if compiler or step in ('unit-build', 'regression-build', 'install', 'serial-compile', 'parallel-compile') else 'runtime'
+    message = observation_normalize(line.strip(), root)
+    key = re.sub(r':\d+(?::\d+)?(?=:)|\(\d+(?:,\s*\d+)?\)(?=\s*:)|,\s*line\s+\d+(?=\s*:)', '', message)
+    if category == 'runtime' and re.search(r'WARNING:\s*Time[- ]step', key, re.I):
+      key = re.sub(r'(\bdt\s*=|\bnum_failures\s*=)\s*\S+', r'\1 <value>', key)
+      key = re.sub(r'\b(?:step|t)\s*=\s*\S+', '<step/time>', key)
+    identity = (category, owner, key)
+    entry = warnings.setdefault(identity, dict(category=category, owner=owner, key=key, message=message,
+                                               count=0, first_line=number, last_line=number))
+    entry['count'] += 1
+    entry['last_line'] = number
+    if re.search(r'WARNING:\s*Time[- ]step', line, re.I):
+      for field, expression in [('dt', r'\bdt\s*=\s*([^\s,]+)'), ('num_failures', r'\bnum_failures\s*=\s*([^\s,]+)')]:
+        match = re.search(expression, line)
+        try:
+          value = float(match.group(1)) if match else float('nan')
+          if math.isfinite(value):
+            entry[field + '_min'] = min(entry.get(field + '_min', value), value)
+            entry[field + '_max'] = max(entry.get(field + '_max', value), value)
+        except ValueError:
+          pass
+  return list(warnings.values())
+
+
+def observe_command(args):
+  root = Path(args.root).resolve()
+  directory = root / 'ci-observations'
+  record = dict(version=OBSERVATION_VERSION, step=args.step, started_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                complete=False, log_complete=False, exit_code=None, issues=[], tests=[])
+  record_path = directory / (args.step + '.json')
+  previous = {}
+  try:
+    if directory.is_symlink():
+      raise ValueError('observation directory must not be a symlink')
+    directory.mkdir(parents=True, exist_ok=True)
+    record.update(context=observation_context(root, args.workers, args.mpi, args.step),
+                  inventory=observation_inventory(root, args.step))
+    _, _, previous = observation_results(root, args.step)
+    record['previous_guids'] = previous
+    observation_write(record_path, record)
+  except Exception as error:
+    record['issues'].append('Observation setup unavailable: ' + str(error))
+    print('WARNING: observation setup unavailable: ' + str(error), file=sys.stderr)
+  command = args.arguments[1:] if args.arguments[:1] == ['--'] else args.arguments
+  if not command:
+    raise ValueError('observe requires a command')
+  # Store output independently of Jenkins workspace logs, including failures.
+  log = None
+  def close_log():
+    nonlocal log
+    stream, log = log, None
+    if stream is not None:
+      try:
+        stream.close()
+      except OSError as error:
+        record['log_complete'] = False
+        record['issues'].append('Observation log close failed: ' + str(error))
+
+  started = time.monotonic()
+  try:
+    if directory.is_symlink():
+      raise OSError('observation directory must not be a symlink')
+    descriptor = os.open(directory / (args.step + '.log'), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    log = os.fdopen(descriptor, 'wb', buffering=0)
+    record['log_complete'] = True
+  except OSError as error:
+    record['issues'].append('Observation log unavailable: ' + str(error))
+    print('WARNING: observation log unavailable: ' + str(error), file=sys.stderr)
+  try:
+    if log is None:
+      result = subprocess.call(command)
+    else:
+      with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+        os.set_blocking(process.stdout.fileno(), False)
+        with selectors.DefaultSelector() as selector:
+          selector.register(process.stdout, selectors.EVENT_READ)
+          drain_deadline = None
+          while True:
+            # Descendants can keep stdout open after the command exits. Bound
+            # the final drain so the outer process guard can reach cleanup, even
+            # if a surviving descendant continuously writes to the pipe.
+            if process.poll() is not None and drain_deadline is None:
+              drain_deadline = time.monotonic() + 0.25
+            if drain_deadline is not None and time.monotonic() >= drain_deadline:
+              record['log_complete'] = False
+              record['issues'].append('Output remained open after command exit; stopped capture for descendant cleanup.')
+              break
+            if not selector.select(timeout=0.05):
+              continue
+            try:
+              chunk = os.read(process.stdout.fileno(), 65536)
+            except BlockingIOError:
+              continue
+            if not chunk:
+              break
+            sys.stdout.buffer.write(chunk)
+            sys.stdout.buffer.flush()
+            if log:
+              try:
+                written = log.write(chunk)
+                if written != len(chunk):
+                  raise OSError('short observation log write ({} of {} bytes)'.format(written, len(chunk)))
+              except OSError as error:
+                record['log_complete'] = False
+                record['issues'].append('Observation log write failed: ' + str(error))
+                print('WARNING: observation log write failed: ' + str(error), file=sys.stderr)
+                close_log()
+        result = process.wait()
+  finally:
+    close_log()
+  try:
+    if directory.is_symlink():
+      raise ValueError('observation directory must not be a symlink')
+    record.update(complete=result == 0, exit_code=result, elapsed_seconds=time.monotonic() - started)
+    tests, issues, _ = observation_results(root, args.step, previous)
+    record['tests'] = tests
+    record['issues'].extend(issues)
+    if args.step == 'unit-test':
+      unit_path = os.environ.get('GKYL_UNIT_RESULTS', '')
+      record['tests'] = [dict(name=layer + '/' + name, mode='unit', status=1 if status == 'PASS' else 0)
+        for status, layer, name in re.findall(r'^(PASS|FAIL) (\w+): (\S+)\s*$', read_text(unit_path), re.M)] if unit_path else []
+    observation_write(record_path, record)
+  except Exception as error:
+    print('WARNING: observation completion unavailable: ' + str(error), file=sys.stderr)
+  return result if result >= 0 else 128 - result
+
+
+def collect_observations(root):
+  root = Path(root).resolve()
+  value = dict(version=OBSERVATION_VERSION, revision=observation_probe(['git', '-C', str(root / 'gkeyll'), 'rev-parse', 'HEAD']),
+               steps={}, issues=[])
+  for step in OBSERVATION_STEPS:
+    path = root / 'ci-observations' / (step + '.json')
+    log_path = path.with_suffix('.log')
+    if not (path.exists() or path.is_symlink() or log_path.exists() or log_path.is_symlink()):
+      continue
+    try:
+      if path.is_symlink() or path.parent.is_symlink():
+        raise ValueError('observation input must not be a symlink')
+      if path.exists():
+        record = json.loads(path.read_text())
+      else:
+        # A log proves capture started, but cannot establish completion, context,
+        # or selection. Retain its diagnostics without making comparison claims.
+        record = dict(version=OBSERVATION_VERSION, step=step, complete=False,
+                      log_complete=False, exit_code=None, tests=[],
+                      issues=['Observation metadata unavailable: step record is missing.'])
+      if record.get('version') != OBSERVATION_VERSION or record.get('step') != step:
+        raise ValueError('unsupported observation record')
+      try:
+        if log_path.is_symlink():
+          raise OSError('observation log must not be a symlink')
+        log_text = log_path.read_text(encoding='utf-8', errors='replace')
+      except OSError as error:
+        log_text = ''
+        record['log_complete'] = False
+        record.setdefault('issues', []).append('Observation log unavailable: ' + str(error))
+      warnings = observation_warnings(log_text, root, step)
+      for test in record.get('tests', []):
+        warnings += observation_warnings(test.pop('log', ''), root, step, test['name'])
+      # Per-test SQLite output is authoritative when the console also repeats it.
+      distinct = {}
+      for entry in warnings:
+        identity = (entry['category'], entry['owner'], entry['key'])
+        if identity not in distinct or entry['count'] > distinct[identity]['count']:
+          distinct[identity] = entry
+      record['warnings'] = list(distinct.values())
+      value['steps'][step] = record
+    except (ValueError, OSError, TypeError) as error:
+      value['issues'].append(step + ': ' + str(error))
+  if not value['steps']:
+    value['issues'].append('Saved observations unavailable; this cache predates diagnostic collection or collection did not start.')
+  return value
+
+
+def export_observations(args):
+  root = Path(args.root).resolve()
+  saved = root / 'ci-observations.json'
+  if args.reuse and saved.is_file():
+    value = json.loads(saved.read_text())
+    if value.get('version') != OBSERVATION_VERSION:
+      raise ValueError('Unsupported saved observations; comparison unavailable')
+  else:
+    value = collect_observations(root)
+  observation_write(args.output or saved, value)
+  if args.logs_dir:
+    destination = Path(args.logs_dir)
+    if destination.is_symlink() or destination.parent.is_symlink():
+      raise ValueError('observation export directory must not be a symlink')
+    destination.mkdir(parents=True, exist_ok=True)
+    for path in (root / 'ci-observations').iterdir() if (root / 'ci-observations').is_dir() else []:
+      if path.stem not in OBSERVATION_STEPS or path.suffix not in ('.log', '.json'):
+        continue
+      if path.is_file() and not path.is_symlink():
+        target = destination / path.name
+        if target.is_symlink():
+          target.unlink()
+        shutil.copyfile(path, target)
+
+
+def observation_compatible(left, right, timing=False):
+  if not left or not right:
+    return False
+  keys = ['compiler', 'flags']
+  if timing:
+    keys += ['cpu', 'architecture', 'system', 'gpu', 'mpi', 'workers', 'allocated_cpus', 'allocated_gpus']
+  if not left.get('compiler') or not left.get('flags_complete') or not right.get('flags_complete') or (timing and not left.get('cpu')):
+    return False
+  return all(left.get(key) == right.get(key) for key in keys)
+
+
+def observation_sections():
+  snapshots = {}
+  issues = []
+  for role in ('candidate', 'baseline'):
+    try:
+      value = json.loads(Path('ci-' + role + '-observations.json').read_text())
+      if value.get('version') != OBSERVATION_VERSION or not isinstance(value.get('steps'), dict):
+        raise ValueError('unsupported snapshot')
+      expected = read_text('ci-' + role + '-commit.txt').strip()
+      if expected and value.get('revision') != expected:
+        raise ValueError('snapshot revision does not match this build')
+      snapshots[role] = value
+      issues += [role + ': ' + issue for issue in value.get('issues', [])]
+    except (OSError, ValueError, TypeError) as error:
+      snapshots[role] = {'steps': {}}
+      issues.append(role + ': observations unavailable (' + str(error) + ')')
+  full, preview = [], []
+  counts = dict(compiler=0, runtime=0, slower=0, faster=0, slow=0, inventory=0)
+  def safe(value):
+    return str(value).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('|', '&#124;').replace('`', '&#96;').replace('\n', ' ')
+  def section(title, headers, rows):
+    if not rows:
+      return
+    def render(items):
+      return '| ' + ' | '.join(headers) + ' |\n| ' + ' | '.join('---' for _ in headers) + ' |\n' + '\n'.join(
+        '| ' + ' | '.join(safe(cell) for cell in row) + ' |' for row in items)
+    full.append('## ' + title + '\n\n' + render(rows))
+    bounded = []
+    for row in rows[:20]:
+      item = [str(cell) if len(str(cell)) <= 180 else str(cell)[:177] + '...' for cell in row]
+      if bounded and len(render(bounded + [item])) > 2500:
+        break
+      bounded.append(item)
+    note = '\n\n{} additional entries in `ci-report-details.md`.'.format(len(rows) - len(bounded)) if len(rows) > len(bounded) else ''
+    preview.append('<details><summary>' + title + '</summary>\n\n' + render(bounded) + note + '\n\n</details>')
+  candidate, baseline = snapshots['candidate']['steps'], snapshots['baseline']['steps']
+  for category in ('compiler', 'runtime'):
+    rows = []
+    for step, record in candidate.items():
+      before = baseline.get(step, {})
+      compatible = before.get('complete') and before.get('log_complete') and observation_compatible(record.get('context'), before.get('context'))
+      if not compatible:
+        issues.append(step + ': ' + category + ' warning comparison unavailable (baseline incomplete or context incompatible)')
+      prior = {(w['owner'], w['key']) for w in before.get('warnings', []) if w['category'] == category}
+      for warning in record.get('warnings', []):
+        if warning['category'] != category:
+          continue
+        identity = (warning['owner'], warning['key'])
+        test = warning['owner']
+        old_inventory = before.get('inventory', {})
+        if test:
+          if category == 'runtime' or before.get('tests'):
+            previous_tests = {t['name'] for t in before.get('tests', []) if t['status'] in (-2, 1)}
+          else:
+            previous_tests = {t['name'] for t in old_inventory.get('selected', [])} if old_inventory.get('complete') else set()
+          comparable = compatible and test in previous_tests
+        else:
+          comparable = compatible
+        if comparable and identity in prior:
+          continue
+        new_test = test and old_inventory.get('complete') and test not in {t['name'] for t in old_inventory.get('selected', [])}
+        label = 'New' if comparable else ('Newly selected test; no baseline counterpart' if new_test else 'Baseline comparison unavailable')
+        if comparable:
+          counts[category] += 1
+        ranges = ', '.join('{}={:g}..{:g}'.format(key, warning[key + '_min'], warning[key + '_max'])
+                           for key in ('dt', 'num_failures') if key + '_min' in warning)
+        rows.append((step, test or 'step output', label, warning['count'], warning['message'], ranges))
+    section('Compiler warnings' if category == 'compiler' else 'Runtime warnings',
+            ['Step', 'Test', 'Comparison', 'Occurrences', 'Diagnostic', 'Observed range'], rows)
+  inventory, changes, slow, context_rows = [], [], [], []
+  all_timings = {'candidate': [], 'baseline': []}
+  for role, records in (('candidate', candidate), ('baseline', baseline)):
+    for step, record in records.items():
+      context = record.get('context', {})
+      issues += [role + '/' + step + ': ' + issue for issue in record.get('issues', [])]
+      if not record.get('complete'):
+        issues.append(role + '/' + step + ': step did not complete successfully')
+      if not record.get('log_complete'):
+        issues.append(role + '/' + step + ': complete diagnostic log unavailable')
+      context_rows.append((role + ' @ ' + (snapshots[role].get('revision') or 'unknown'), step, record.get('started_utc', 'unknown'),
+        context.get('runner', ''), context.get('node', 'unknown'), context.get('profile') or context.get('platform', ''),
+        context.get('compiler', 'unknown'), json.dumps(context.get('flags', {}), sort_keys=True),
+        context.get('cpu', 'unknown'), ', '.join(context.get('gpu', [])) or 'none recorded',
+        context.get('mpi', ''), context.get('workers', 'unknown'), context.get('allocated_cpus', ''), context.get('allocated_gpus', '')))
+      selected = {t['name']: t for t in record.get('inventory', {}).get('selected', [])}
+      for test in record.get('tests', []):
+        seconds = test.get('seconds')
+        completed = test['status'] in (-2, 1) or (test['status'] == 0 and test.get('comparison') == 'numerical')
+        if not completed or not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds <= 0:
+          continue
+        status = {-2: 'Baseline created', 0: 'Numerical difference', 1: 'Passed'}[test['status']]
+        item = (role, test['name'], test['mode'], selected.get(test['name'], {}).get('ranks', '?'), round(seconds, 3), status)
+        all_timings[role].append(item)
+        if seconds >= 60:
+          slow.append(item)
+  for step, record in candidate.items():
+    if step not in ('unit-test', 'serial-regression', 'parallel-regression'):
+      continue
+    before = baseline.get(step, {})
+    now_inventory, old_inventory = record.get('inventory', {}), before.get('inventory', {})
+    selected = {t['name']: t for t in now_inventory.get('selected', [])}
+    old_selected = {t['name']: t for t in old_inventory.get('selected', [])}
+    tests = {t['name']: t for t in record.get('tests', [])}
+    old_tests = {t['name']: t for t in before.get('tests', [])}
+    if now_inventory.get('complete') and old_inventory.get('complete'):
+      for name in sorted(selected.keys() - old_selected.keys()):
+        inventory.append((step, name, 'Newly selected' if name in old_inventory.get('available', []) else 'Added'))
+      for name in sorted(old_selected.keys() - selected.keys()):
+        inventory.append((step, name, 'Excluded or not selected on this platform' if name in now_inventory.get('available', []) else 'Removed'))
+      for name in sorted(selected):
+        if name in old_selected and selected[name] != old_selected[name]:
+          inventory.append((step, name, 'Execution mode/rank decomposition changed'))
+    else:
+      issues.append(step + ': inventory comparison unavailable (selection not recorded)')
+    for name in sorted(selected):
+      if name not in tests:
+        inventory.append((step, name, 'Selected but no completed result recorded'))
+      elif tests[name]['status'] == -1:
+        inventory.append((step, name, 'Skipped'))
+    if not observation_compatible(record.get('context'), before.get('context'), timing=True):
+      if step != 'unit-test':
+        issues.append(step + ': relative timings unavailable (missing or incompatible measurement context)')
+      continue
+    for name in sorted(tests.keys() & old_tests.keys()):
+      now, old = tests[name], old_tests[name]
+      if now['status'] not in (-2, 1) or old['status'] not in (-2, 1) or now.get('mode') != old.get('mode'):
+        continue
+      context = record.get('context', {})
+      if (now.get('mode', '').startswith('gpu_') and not context.get('gpu')) or (now.get('mode', '').endswith('_parallel') and not context.get('mpi')):
+        issues.append(step + ': relative timings unavailable (GPU model or MPI implementation not recorded)')
+        continue
+      if name not in selected or name not in old_selected or selected[name] != old_selected[name]:
+        continue
+      cand, base = now.get('seconds'), old.get('seconds')
+      if not all(isinstance(n, (float, int)) and math.isfinite(n) and n > 0 for n in (cand, base)):
+        continue
+      if abs(cand - base) >= 10 and max(cand, base) >= 2 * min(cand, base):
+        counts['slower' if cand > base else 'faster'] += 1
+        changes.append((name, now['mode'], selected[name].get('ranks', 1), round(base, 3), round(cand, 3),
+                        round(cand - base, 3), round(cand / base, 3), 'Slower' if cand > base else 'Faster'))
+  counts['slow'], counts['inventory'] = len(slow), len(inventory)
+  section('Regression timing changes (observed)', ['Test', 'Mode', 'Ranks', 'Baseline s', 'Candidate s', 'Change s', 'Ratio', 'Observation'],
+          sorted(changes, key=lambda row: -abs(row[5])))
+  section('Slow regressions (at least 60 seconds)', ['Revision', 'Test', 'Mode', 'Ranks', 'Seconds', 'Status'], sorted(slow, key=lambda row: -row[4]))
+  for role in ('candidate', 'baseline'):
+    section('20 slowest ' + role + ' regressions', ['Revision', 'Test', 'Mode', 'Ranks', 'Seconds', 'Status'],
+            sorted(all_timings[role], key=lambda row: -row[4])[:20])
+  section('Test inventory changes', ['Suite', 'Test', 'Observation'], inventory)
+  section('Comparison context', ['Revision', 'Step', 'Measured UTC', 'Runner', 'Node', 'Platform/profile', 'Compiler', 'Flags', 'CPU', 'GPU', 'MPI', 'Workers', 'Allocated CPUs', 'Allocated GPUs'], context_rows)
+  section('Comparison limitations', ['Detail'], [(issue,) for issue in sorted(set(issues))])
+  summary = ('**Advisory observations:** {compiler} new compiler warnings; {runtime} new runtime warnings; '
+             '{slower} slower / {faster} faster regressions; {slow} slow measurements; {inventory} inventory changes.').format(**counts)
+  if issues:
+    summary += ' Some comparisons are unavailable; see limitations.'
+  note = ('Timing alerts require at least 2× and 10 seconds difference. These are single-run observations, not statistical findings. '
+          'Cached baseline measurements retain their original date and may reflect different system load. '
+          'Advisories do not change CI pass/fail. Complete diagnostics and context: `ci-report-details.md` and observation artifacts.')
+  Path('ci-report-details.md').write_text(summary + '\n\n' + note + '\n\n' + '\n\n'.join(full) + '\n', encoding='utf-8')
+  return summary + '\n\n' + note + '\n\n' + '\n\n'.join(preview)
+
+
 # ---- main ------------------------------------------------------------------
 
 def main(argv):
@@ -663,9 +1228,22 @@ def main(argv):
     publish.add_argument("--repo", default=DEFAULT_REPO)
     publish.set_defaults(func=publish_report)
 
+  observe = sub.add_parser('observe', help='capture advisory observations around a build/test command')
+  observe.add_argument('--root', required=True)
+  observe.add_argument('--step', required=True, choices=OBSERVATION_STEPS)
+  observe.add_argument('--workers', type=int, default=1)
+  observe.add_argument('--mpi', default='')
+  observe.add_argument('arguments', nargs=argparse.REMAINDER)
+  observe.set_defaults(func=observe_command)
+  observations = sub.add_parser('observations', help='save or export a revision observation snapshot')
+  observations.add_argument('--root', required=True)
+  observations.add_argument('--output')
+  observations.add_argument('--logs-dir')
+  observations.add_argument('--reuse', action='store_true')
+  observations.set_defaults(func=export_observations)
   args = parser.parse_args(argv)
   try:
-    args.func(args)
+    return args.func(args)
   except (RuntimeError, ValueError) as err:
     parser.exit(1, str(err) + "\n")
 

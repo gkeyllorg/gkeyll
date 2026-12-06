@@ -23,7 +23,11 @@ case "$CI_BUILD_ACTION" in
         ;;
     unit|install)
         started="$(date +%s)"
-        make -j"$SLURM_CI_BUILD_JOBS" "$CI_BUILD_ACTION"
+        step="$CI_BUILD_ACTION"
+        [[ "$step" != unit ]] || step=unit-build
+        python3 -I "$CI_TRUSTED_DIR/ci/jenkins/github_report.py" observe \
+            --root "${CI_BUILD_SOURCE%/gkeyll}" --step "$step" --workers "$SLURM_CI_BUILD_JOBS" \
+            -- make -j"$SLURM_CI_BUILD_JOBS" "$CI_BUILD_ACTION"
         if [[ "$CI_BUILD_ACTION" == unit ]]; then metric=unit-build; else metric=install; fi
         ;;
     serial-compile|parallel-compile)
@@ -37,7 +41,9 @@ case "$CI_BUILD_ACTION" in
         run_args+=(--jobs "$SLURM_CI_BUILD_JOBS")
         "$driver" runregression configure "${configure_args[@]}"
         started="$(date +%s)"
-        "$driver" runregression run "${run_args[@]}" compile
+        python3 -I "$CI_TRUSTED_DIR/ci/jenkins/github_report.py" observe \
+            --root "${CI_BUILD_SOURCE%/gkeyll}" --step "$CI_BUILD_ACTION" --workers "$SLURM_CI_BUILD_JOBS" \
+            --mpi "$SLURM_CI_MPIEXEC" -- "$driver" runregression -v run "${run_args[@]}" compile
         metric="${CI_BUILD_ACTION%-compile}-c-compile"
         ;;
     *) echo "Unknown build action: $CI_BUILD_ACTION" >&2; exit 2 ;;
