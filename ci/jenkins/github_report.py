@@ -231,7 +231,9 @@ def unit_section(label, results_file, log_file):
 def status_description(result, stage, unit_fail, unit_failing, regression_files):
     """One line for the GitHub status: name what failed, or what passed."""
     if result == "success":
-        return "Passed: unit tests and C regressions."
+        count = sum(int(first(read_kv(path), 'c_regression_acknowledged', '0')) for path in regression_files)
+        return ("Passed with {} acknowledged numerical difference(s).".format(count) if count
+                else "Passed: unit tests and C regressions.")
     if result == "error":
         return "Aborted or errored at stage: {}.".format(stage)
     if unit_fail:
@@ -292,6 +294,50 @@ def artifact_command(platform, build_number):
   else:
     command = "GKEYLL_CI_CLUSTER={} {} slurm".format(shlex.quote(platform), command)
   return "{} artifact --build {} --fetch".format(command, shlex.quote(str(build_number)))
+
+
+def acknowledgment_section(summary_paths):
+  path = Path('ci-ok2fail.json')
+  if not path.exists():
+    return ''
+  value = json.loads(path.read_text(encoding='utf-8'))
+  lines = ['**Acknowledgments:** ' + code(value['source'])]
+  if value.get('comment_url'):
+    lines.append('Selected [GitHub comment]({}) by {}.'.format(value['comment_url'], code(value['author'])))
+  lines += ['**Warning:** ' + warning for warning in value.get('warnings', [])]
+  observed, acknowledged = {}, set()
+  for path in summary_paths:
+    data = read_kv(path)
+    acknowledged.update(data.get('c_regression_acknowledged_test', []))
+    for row in data.get('c_regression_observed', []):
+      name, status, kind = row.split('|', 2)
+      observed.setdefault(name, []).append((status, kind))
+  if value['entries']:
+    lines += ['', '| Test | Reason | Outcome |', '| --- | --- | --- |']
+  for entry in value['entries']:
+    name = entry['test']
+    matches = [test for test in observed if name in (test, test.split('/')[0] + '/' + test.split('/')[-1], test.split('/')[-1])]
+    if len(matches) > 1:
+      outcome = 'Ambiguous name; not acknowledged'
+    elif not matches:
+      outcome = 'No executed test matched'
+    else:
+      test = matches[0]
+      results = observed[test]
+      states = []
+      if test in acknowledged:
+        states.append('Numerical differences acknowledged')
+      if any(status == 'pass' for status, kind in results):
+        states.append('Passed')
+      if any(status in ('skip', 'create') for status, kind in results):
+        states.append('Not executed for comparison')
+      if any(status == 'fail' and kind not in ('numerical', 'no_baseline') or status in ('crash', 'timeout', 'compile_fail', 'no_output') for status, kind in results):
+        states.append('Failure cannot be acknowledged')
+      outcome = '; '.join(states) or 'See regression results'
+    escape = lambda text: str(text).replace('|', '&#124;').replace('\n', ' ').replace('<', '&lt;').replace('>', '&gt;')
+    lines.append('| {} | {} | {} |'.format(code(name), escape(entry['reason'] or 'Unspecified'), outcome))
+  lines.append('Exact input, effective list, and revision provenance are archived as `ci-ok2fail*` artifacts.')
+  return '\n'.join(lines)
 
 
 def build_report(args):
@@ -363,6 +409,10 @@ def build_report(args):
         if section:
             parts.append(section)
 
+    acknowledgment = acknowledgment_section([path for _, path in regression_summaries])
+    if acknowledgment:
+        parts.append(acknowledgment)
+
     timings = timing_section()
     if timings:
         parts.append(timings)
@@ -383,13 +433,15 @@ def build_report(args):
 
 # ---- publish ---------------------------------------------------------------
 
-def api(method, url, token=None, payload=None):
+def api(method, url, token=None, payload=None, cache=None):
   data = json.dumps(payload).encode() if payload is not None else None
   headers = {
     "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
     "Content-Type": "application/json", "User-Agent": "gkeyll-ci-report"}
   if token:
     headers["Authorization"] = "Bearer " + token
+  if cache and method == 'GET' and cache.get('etag'):
+    headers['If-None-Match'] = cache['etag']
   request = urllib.request.Request(url, data=data, method=method, headers=headers)
   # POST creation is recovered by external_id on the next publication attempt.
   attempts = 1 if method == "POST" else 3
@@ -399,10 +451,18 @@ def api(method, url, token=None, payload=None):
       with urllib.request.urlopen(request, timeout=45) as response:
         body = response.read().decode("utf-8", "replace")
         try:
-          return (json.loads(body) if body else None), response.headers.get("Link", "")
+          value = json.loads(body) if body else None
+          if cache is not None and method == 'GET':
+            cache.update(etag=response.headers.get('ETag', ''), value=value,
+                         remaining=response.headers.get('X-RateLimit-Remaining'))
+          return value, response.headers.get("Link", "")
         except ValueError:
           raise RuntimeError("GitHub API returned invalid JSON") from None
     except urllib.error.HTTPError as err:
+      if err.code == 304 and cache is not None and 'value' in cache:
+        cache['remaining'] = err.headers.get('X-RateLimit-Remaining')
+        err.close()
+        return cache['value'], ''
       primary_exhausted = err.headers.get("X-RateLimit-Remaining") == "0"
       limited = err.code == 429 or (err.code == 403 and (
         err.headers.get("Retry-After") or primary_exhausted))
@@ -563,6 +623,13 @@ def publish_report(args):
 # ---- main ------------------------------------------------------------------
 
 def main(argv):
+  if argv and argv[0] == 'acknowledgments':
+    import importlib.util
+    path = Path(__file__).resolve().with_name('acknowledgments.py')
+    spec = importlib.util.spec_from_file_location('ci_acknowledgments', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.main(argv[1:])
   parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   sub = parser.add_subparsers(dest="command", required=True)
 
@@ -604,4 +671,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-  main(sys.argv[1:])
+  sys.exit(main(sys.argv[1:]))

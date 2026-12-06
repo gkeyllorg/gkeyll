@@ -42,7 +42,10 @@ immediately.
 
 In the Jenkins browser, open `gkeyll-ci-personal` (or your configured job name),
 choose **Build with Parameters**, and enter either `CANDIDATE_PR` or both
-`CANDIDATE_REF` and `BASELINE_REF`.
+`CANDIDATE_REF` and `BASELINE_REF`. Optionally select a local acknowledgment file
+in `GKEYLL_CI_OK2FAIL_FILE`. From the CLI, add `--ok2fail accepted-tests.txt`.
+Omitting the file enables GitHub comment lookup; uploading an empty file explicitly
+acknowledges nothing. See the shared [acknowledgment workflow](README.md#numerical-regression-differences).
 
 ## Inspect results and cancel work
 

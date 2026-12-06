@@ -187,6 +187,10 @@ def load_config(path, mode, environ=None):
     require(values['GKEYLL_CI_SETUP_GITHUB_APP_OWNER'] == 'gkeyllorg', 'GitHub App installation owner must be gkeyllorg')
   require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', values['GKEYLL_CI_RUNNER_ID']), 'GKEYLL_CI_RUNNER_ID must be a stable 1–64 character identifier')
   if mode == 'team':
+    minutes = int(values['GKEYLL_CI_SETUP_SCAN_MINUTES'])
+    require((minutes < 60 and 60 % minutes == 0) or
+            (minutes % 60 == 0 and minutes <= 1440 and 1440 % minutes == 0),
+            'SCAN_MINUTES must divide 60 below one hour, or be a whole number of hours dividing 24 (at most 1440 minutes)')
     for suffix in ('AGENT_HOST', 'AGENT_USER', 'AGENT_KEY_FILE', 'AGENT_HOST_KEY_FILE', 'AGENT_JAVA'):
       require(values['GKEYLL_CI_SETUP_' + suffix], f'{suffix} is required')
   prefix = 'PERSONAL_' if mode == 'personal' else 'TEAM_WORKSTATION_'

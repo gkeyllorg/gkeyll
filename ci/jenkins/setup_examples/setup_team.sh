@@ -23,6 +23,7 @@ GKEYLL_CI_SETUP_AGENT_HOST_KEY_FILE=/protected/controller/path/agent-host-key.pu
 GKEYLL_CI_SETUP_AGENT_JAVA=/absolute/agent/path/java21/bin/java
 GKEYLL_CI_SETUP_WORK_DIR=/absolute/agent/path/workspace
 CI_JENKINS_READ_AUTH_FILE=/absolute/agent/path/jenkins-read.auth
+# Minutes must divide 60, or be whole hours dividing 24; see README.team_workstation.md.
 GKEYLL_CI_SETUP_SCAN_MINUTES=15
 GKEYLL_CI_SETUP_EXECUTORS=1
 GKEYLL_CI_SETUP_SERVICE_MANAGER=systemd

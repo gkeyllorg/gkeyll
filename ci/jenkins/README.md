@@ -111,27 +111,125 @@ CI report records that override.
 
 ## Numerical regression differences
 
-Expected numerical changes require a reviewed, new or updated entry in
-`expected_regression_diffs.txt`. For a candidate/baseline comparison, CI
-honors only lines that are new or changed in the candidate file relative to
-the baseline file. Unchanged inherited entries are inert, so a later PR can
-safely remove stale lines. Updating an inherited line's reason explicitly
-acknowledges a new intentional change for that test.
+CI always executes the selected tests. An acknowledgment can accept an expected
+**numerical difference**, but cannot excuse a crash, timeout, compilation failure,
+missing expected file, corrupt/nonfinite output, incompatible layout, or unit-test
+failure. A test with both numerical and ineligible failures still fails. Unknown
+comparison classifications also remain failures; update an older candidate to
+include the current comparison tooling before acknowledging its differences.
 
-A C regression test introduced by the candidate is executed, but is not
-numerically compared until it exists in a baseline. CI reports it as
-candidate-only. It must still compile, finish without a timeout or crash, and
-write output.
+Additional diagnostic files have no baseline yet: CI lists them without failing
+the comparison. Existing baseline files must still be produced. A genuinely new
+C regression is executed and reported as candidate-only until it exists in a
+baseline; it must still compile, finish successfully, and write output.
 
-New diagnostic files produced by an existing test are reported but do not fail
-comparison: they have no baseline yet. Every file present in the baseline must
-still be produced and match within tolerance. Missing baseline files, changed
-values, crashes, and timeouts retain their existing failure handling.
+### Supply a list for one build
 
-The regression-result checker comes from the reviewed trusted CI commit,
-recorded in `ci-trusted-checker-commit.txt`. CI runs it with the baseline
-executable from the baseline source directory, using `-S` because this Lua
-check does not require MPI.
+Create a UTF-8 text file with one test per line and an optional reason:
+
+```text
+moments/rt_euler_sodshock # Expected difference from the revised numerical method
+```
+
+Use qualified names from the report, such as `moments/creg/rt_euler_sodshock` or
+`moments/rt_euler_sodshock`. Unambiguous basenames also work. Wildcards are not
+supported. Blank lines and lines beginning with `#` are ignored; the limit is
+32 KiB. Replace the illustrative test and reason with your actual changes.
+
+Upload it when submitting a build:
+
+```sh
+./ci/jenkins/gkeyll-ci.sh personal run --pr 1234 --ok2fail accepted-tests.txt
+./ci/jenkins/gkeyll-ci.sh personal run --pr 1234 --ok2fail /absolute/path/accepted-tests.txt
+./ci/jenkins/gkeyll-ci.sh personal run --pr 1234 --ok2fail
+```
+
+Use the same flag with `slurm`, `team`, or candidate/baseline selectors. An explicit
+relative path resolves from your current directory. Bare `--ok2fail` reads
+`ci/jenkins/expected_regression_diffs.txt` in the invoking checkout. That file is
+local and ignored by Git; simply keeping it on disk does not activate it.
+
+In Jenkins **Build with Parameters**, choose your local file in
+**GKEYLL_CI_OK2FAIL_FILE**, alongside the candidate and baseline parameters. This
+uploads the file from the computer running your browser; it is not a path on the
+Jenkins agent. Both CLI and browser submissions freeze the uploaded contents.
+An uploaded empty file explicitly acknowledges nothing. Missing or invalid
+selected files are errors.
+
+An explicit file replaces all comment-derived acknowledgments for that build.
+Without a file, CI looks for matching GitHub comments.
+
+### Share a list through GitHub
+
+Install GitHub CLI and authenticate as yourself with `gh auth login`. To publish
+or update your dedicated **Gkeyll CI acknowledgments** PR comment:
+
+```sh
+./ci/jenkins/gkeyll-ci.sh ok2fail --pr 1234 --ok2fail accepted-tests.txt
+# Or use the local default file:
+./ci/jenkins/gkeyll-ci.sh ok2fail --pr 1234 --ok2fail
+```
+
+This command needs neither Jenkins access nor an App key. It fills in the current
+candidate and target-branch SHAs, validates the file, and prints the comment URL.
+It updates your dedicated comment without editing Git history. Publishing an
+empty file replaces your list with an empty list.
+
+For a comparison outside a PR, repository writers can publish a commit-page comment:
+
+```sh
+./ci/jenkins/gkeyll-ci.sh ok2fail --commit COMMIT --baseline-ref main --ok2fail accepted-tests.txt
+```
+
+Users may also post the structured block manually in a PR conversation or on a
+GitHub commit page. This is a **GitHub comment, not a Git commit message**:
+
+````markdown
+### Gkeyll CI acknowledgments
+
+```gkeyll-ok2fail
+version=1
+candidate=0123456789abcdef0123456789abcdef01234567
+baseline=abcdef0123456789abcdef0123456789abcdef01
+
+moments/rt_euler_sodshock # Expected difference from the revised numerical method
+```
+````
+
+Replace both illustrative SHAs with the exact full SHAs for the comparison.
+Acknowledgments expire for a comparison if either revision changes; rerun
+`ok2fail` to publish a list for the new pair.
+
+Only the PR author or a repository writer can authorize a PR acknowledgment.
+Commit-page acknowledgments require repository write access. The newest matching,
+authorized PR list wins; commit comments are a fallback when no matching PR list
+exists. Lists are not combined. An empty matching PR list overrides commit lists.
+Deleting a comment can expose an older eligible list, so publish an empty list
+when you explicitly want no acknowledgments.
+
+Incomplete comment/permission lookups produce a prominent warning and CI proceeds
+without unverifiable acknowledgments. In particular, installations without an
+App may read public PR-author comments but cannot verify repository write access
+for other authors. Explicit file inputs remain available without an App.
+
+### Reruns and the historical record
+
+Personal and Slurm users submit another build after publishing a comment. Team CI
+polls for comment changes and queues a fresh build when the effective list changes.
+If a build is already running, its frozen list and result remain unchanged; the
+new build executes the tests again. An unchanged list does not repeatedly trigger
+builds. A controller operator can request scanning with `gkeyll-ci.sh team scan`.
+Polling waits for an available agent and respects GitHub rate limits.
+
+Each run archives `ci-ok2fail.json`, `ci-ok2fail-input.txt`, and
+`ci-ok2fail-effective.txt`, including both SHAs, reasons, source and comment
+provenance. The local report and optional GitHub Check distinguish actual passes,
+acknowledged differences, ineligible failures, and unmatched/unused entries.
+Reports link the selected comment; later edits do not rewrite historical reports.
+
+The checker comes from the trusted CI revision, recorded in
+`ci-trusted-checker-commit.txt`. CI runs it with the baseline executable using `-S`.
+It never reads an acknowledgment list from the candidate or baseline checkout.
 
 ## Persistent regression data
 
@@ -262,7 +360,7 @@ its worker coordinator. Surrounding CI supervision also covers older baseline
 executables. Cleanup failure returns a nonzero status rather than reporting a
 successful command. Supervisor infrastructure/cleanup errors stop the runner
 before regression storage and cannot be acknowledged as simulation failures;
-actual command exit codes retain their existing acknowledgment policy. Signals
+actual command execution failures also remain failures. Signals
 received during cleanup still produce an interrupted status. Standalone timeout
 escalation remains a timeout, while an unrelated SIGKILL remains a crash.
 No containers or additional Jenkins permissions are needed.

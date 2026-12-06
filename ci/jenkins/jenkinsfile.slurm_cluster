@@ -1,3 +1,5 @@
+import groovy.transform.Field
+@Field Map frozenAcknowledgments = [:]
 // One Slurm Jenkinsfile for bootstrap and the candidate/baseline workflow.
 // Configure the job from reviewed SCM, never from the PR under test.
 // The first pass pins trusted sources and loads this same file from that snapshot.
@@ -78,6 +80,8 @@ properties([
         artifactNumToKeepStr: '20'
     )),
     parameters([
+        base64File(name: 'GKEYLL_CI_OK2FAIL_FILE', description: 'Optional local acknowledgment file. Empty uploaded file acknowledges nothing; no upload uses GitHub comments.'),
+        text(name: 'GKEYLL_CI_OK2FAIL_SNAPSHOT', defaultValue: '', description: 'Reserved for frozen team-scan inputs; normally leave empty.'),
         string(
             name: 'CANDIDATE_PR',
             defaultValue: '',
@@ -238,13 +242,38 @@ def githubRead(String credentialId, String command, List<String> arguments) {
             sh(returnStdout: true, script: """#!/bin/bash -l
                 set -euo pipefail
                 . "\$(dirname "\$CI_CACHE_MANAGER")/module_load.sh" >&2
-                python3 \"\$CI_REPORT_SCRIPT\" ${command} \$CI_GITHUB_AUTH_ARG
+                python3 -I \"\$CI_REPORT_SCRIPT\" ${command} \$CI_GITHUB_AUTH_ARG
             """).trim()
         }
         if (credentialId) {
             return withCredentials([usernamePassword(credentialsId: credentialId, usernameVariable: 'GITHUB_USERNAME', passwordVariable: 'GITHUB_TOKEN')]) { read() }
         }
         return read()
+    }
+}
+
+def freezeAcknowledgments(String credential, String candidate, String baseline, String pr) {
+    sh 'rm -f -- ci-ok2fail-upload.txt ci-ok2fail-scheduled.json ci-ok2fail.json ci-ok2fail-input.txt ci-ok2fail-effective.txt'
+    def arguments = ["CI_ACK_CANDIDATE=${candidate}", "CI_ACK_BASELINE=${baseline}", "CI_ACK_PR=${pr ?: ''}"]
+    def command = 'acknowledgments freeze --candidate "$CI_ACK_CANDIDATE" --baseline "$CI_ACK_BASELINE" --pr "$CI_ACK_PR"'
+    if (env.GKEYLL_CI_OK2FAIL_FILE_FILENAME) {
+        if ((params.GKEYLL_CI_OK2FAIL_FILE ?: '').length() > 43692) error('Acknowledgment upload exceeds 32 KiB.')
+        writeFile file: 'ci-ok2fail-upload.txt', text: params.GKEYLL_CI_OK2FAIL_FILE ?: '', encoding: 'Base64'
+        command += ' --file ci-ok2fail-upload.txt'
+    } else if (params.GKEYLL_CI_OK2FAIL_SNAPSHOT?.trim()) {
+        writeFile file: 'ci-ok2fail-scheduled.json', text: params.GKEYLL_CI_OK2FAIL_SNAPSHOT
+        command += ' --snapshot ci-ok2fail-scheduled.json'
+    }
+    echo githubRead(credential, command, arguments)
+    ['ci-ok2fail.json', 'ci-ok2fail-input.txt', 'ci-ok2fail-effective.txt'].each { name ->
+        frozenAcknowledgments[name] = readFile(file: name, encoding: 'UTF-8')
+    }
+}
+
+def restoreAcknowledgments() {
+    frozenAcknowledgments.each { name, contents ->
+        sh "rm -f -- ${name}"
+        writeFile file: name, text: contents, encoding: 'UTF-8'
     }
 }
 
@@ -263,7 +292,7 @@ def startGitHubCheck(String credentialId, String commit) {
     try {
         withEnv(["CI_CHECK_COMMIT=${commit}", "CI_REPORT_SCRIPT=${trustedReportScript()}"]) {
             withCredentials([usernamePassword(credentialsId: credentialId, usernameVariable: 'GITHUB_USERNAME', passwordVariable: 'GITHUB_TOKEN')]) {
-                sh '''python3 "$CI_REPORT_SCRIPT" start --commit "$CI_CHECK_COMMIT" --platform slurm'''
+                sh '''python3 -I "$CI_REPORT_SCRIPT" start --commit "$CI_CHECK_COMMIT" --platform slurm'''
             }
         }
     } catch (err) {
@@ -291,7 +320,7 @@ def buildGitHubReport(String state, String candidatePr) {
         sh '''#!/bin/bash -l
             set -euo pipefail
             . "$(dirname "$CI_CACHE_MANAGER")/module_load.sh" >&2
-            python3 "$CI_REPORT_SCRIPT" build --platform "$CI_REPORT_PLATFORM" --context "$CI_REPORT_CONTEXT" --result "$CI_REPORT_RESULT" --pr "${CI_REPORT_PR:-}" --output ci-report.md $CI_REPORT_GITHUB_FLAG
+            python3 -I "$CI_REPORT_SCRIPT" build --platform "$CI_REPORT_PLATFORM" --context "$CI_REPORT_CONTEXT" --result "$CI_REPORT_RESULT" --pr "${CI_REPORT_PR:-}" --output ci-report.md $CI_REPORT_GITHUB_FLAG
         '''
     }
 }
@@ -309,7 +338,7 @@ def publishGitHubReport(String statusCredentialsId, String commit, String state,
             sh '''#!/bin/bash -l
                 set -euo pipefail
                 . "$(dirname "$CI_CACHE_MANAGER")/module_load.sh" >&2
-                python3 "$CI_REPORT_SCRIPT" publish --report ci-report.md --commit "$CI_REPORT_COMMIT" --context "$CI_REPORT_CONTEXT" --pr "${CI_REPORT_PR:-}" --platform slurm --result "$CI_CHECK_CONCLUSION"
+                python3 -I "$CI_REPORT_SCRIPT" publish --report ci-report.md --commit "$CI_REPORT_COMMIT" --context "$CI_REPORT_CONTEXT" --pr "${CI_REPORT_PR:-}" --platform slurm --result "$CI_CHECK_CONCLUSION"
             '''
         }
     }
@@ -560,6 +589,7 @@ def runSlurmPipeline = {
                 }
                 if (behind > 0) echo("WARNING: allowing candidate behind baseline by ${behind} commit(s).")
             }
+            ciStage('Freeze acknowledgments') { freezeAcknowledgments(statusCredentialsId, candidateCommit, baselineCommit, candidatePr) }
             ciStage('Prepare candidate build') {
                 candidateDir = sh(returnStdout: true, script: "'${env.CI_BASELINE_CACHE_TOOL}' prepare-candidate '${gkeyllCiRoot}' '${env.CI_CACHE_PLATFORM}' '${candidateCommit}' '${env.WORKSPACE}' '${baselineCommit}'").trim()
             }
@@ -613,6 +643,7 @@ parallel_c_4_results=present
             ciStage('Run candidate serial C regressions (SLURM)') { submitRegressionTests('SERIAL', 'candidate-check', baselineDir, candidateDir) }
             ciStage('Compile candidate parallel C regressions') { buildOperation('candidate', candidateDir, 'parallel-compile') }
             ciStage('Run candidate parallel C regressions (SLURM)') { submitRegressionTests('PARALLEL', 'candidate-check', baselineDir, candidateDir) }
+            ciStage('Validate acknowledgment names') { restoreAcknowledgments(); githubRead('', 'acknowledgments check-usage', []) }
             terminalStatus = 'success'
             terminalDescription = 'Slurm unit and C regression tests passed.'
         } catch (err) {
@@ -650,12 +681,13 @@ parallel_c_4_results=present
                 recordFinalizationFailure('Write CI timing summary', 'Slurm CI timing summary failed.', err)
             }
             try {
+                restoreAcknowledgments()
                 if (terminalStatus != 'success') writeCiFailureSummary(terminalStatus, env.CI_FAILURE_STAGE, failureMessage ?: terminalDescription)
                 // Include the resolved configuration in retained candidate artifacts too.
                 sh 'cp "$CI_SLURM_CONFIG" ci-slurm-profile.json'
                 if (candidateDir) sh "'${env.CI_BASELINE_CACHE_TOOL}' stage-candidate-artifacts '${gkeyllCiRoot}' '${env.CI_CACHE_PLATFORM}' '${candidateCommit}' '${env.WORKSPACE}'"
                 archiveArtifacts allowEmptyArchive: true,
-                    artifacts: 'ci-slurm-profile.json,ci-selection.txt,ci-baseline-preflight.txt,ci-baseline-cache.txt,ci-trusted-checker-commit.txt,ci-candidate-commit.txt,ci-baseline-commit.txt,*-unit-results.txt,*-c-compile-seconds.txt,ci-timing-summary.txt,ci-serial-regression-summary.txt,ci-parallel-regression-summary.txt,ci-failure-summary.txt,slurm-*.out,slurm-*-job-id.txt,slurm-*-job-id.txt.owner,slurm-*-job-status.txt,build/**/*.log,gkylsoft/gkeyll-results/**/regressiondb,gkylsoft/gkeyll-results/**/_rr_failures.txt'
+                    artifacts: 'ci-ok2fail*,ci-slurm-profile.json,ci-selection.txt,ci-baseline-preflight.txt,ci-baseline-cache.txt,ci-trusted-checker-commit.txt,ci-candidate-commit.txt,ci-baseline-commit.txt,*-unit-results.txt,*-c-compile-seconds.txt,ci-timing-summary.txt,ci-serial-regression-summary.txt,ci-parallel-regression-summary.txt,ci-failure-summary.txt,slurm-*.out,slurm-*-job-id.txt,slurm-*-job-id.txt.owner,slurm-*-job-status.txt,build/**/*.log,gkylsoft/gkeyll-results/**/regressiondb,gkylsoft/gkeyll-results/**/_rr_failures.txt'
             } catch (err) {
                 recordFinalizationFailure('Archive artifacts', 'Slurm CI artifact archival failed.', err)
             }
@@ -680,6 +712,7 @@ parallel_c_4_results=present
             // candidate. Build the authoritative report only from workspace copies,
             // after all cleanup outcomes are known; never reopen the candidate here.
             try {
+                restoreAcknowledgments()
                 if (terminalStatus != 'success') writeCiFailureSummary(terminalStatus, env.CI_FAILURE_STAGE, failureMessage ?: terminalDescription)
                 if (candidateCommit) {
                     try {

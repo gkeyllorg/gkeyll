@@ -86,6 +86,10 @@ if (data.operation == 'inspect') {
     if (!job) result.differences << 'job missing'
     if (data.mode == 'team' && !j.getComputer(v.GKEYLL_CI_SETUP_NODE_NAME)?.online) result.differences << 'agent offline'
     if (job && job.disabled) result.differences << 'job disabled'
+    if (data.mode == 'team') {
+        def scanner = j.getItemByFullName(v.JENKINS_JOB + '-acknowledgments')
+        if (!scanner || scanner.disabled) result.differences << 'acknowledgment scanner missing or disabled'
+    }
     def manifest = new File(root, 'manifest.json')
     if (!manifest.exists()) result.differences << 'verification manifest missing'
     else new JsonSlurper().parse(manifest).each { path, hash ->
@@ -204,6 +208,15 @@ if (oldJob) {
     new File(backup, 'job.xml').text = oldJob.configFile.asString()
     oldJob.disabled = true
     oldJob.save()
+}
+if (data.mode == 'team') {
+    def scanner = j.getItemByFullName(v.JENKINS_JOB + '-acknowledgments')
+    if (scanner) {
+        if (scanner.class.name != 'org.jenkinsci.plugins.workflow.job.WorkflowJob') throw new IllegalStateException('Scanner job type mismatch')
+        new File(backup, 'acknowledgment-job.xml').text = scanner.configFile.asString()
+        scanner.disabled = true
+        scanner.save()
+    }
 }
 // Quiet mode does not stop folder indexing. Disabling the managed folder blocks
 // new scans; catch a scan that started before the disable before changing it.
@@ -416,6 +429,22 @@ if (data.mode == 'team') {
     factory.sandbox = true
     job.projectFactory = factory
     job.addTrigger(cls('com.cloudbees.hudson.plugins.folder.computed.PeriodicFolderTrigger').newInstance(v.GKEYLL_CI_SETUP_SCAN_MINUTES + 'm'))
+    def scanner = j.getItemByFullName(v.JENKINS_JOB + '-acknowledgments') ?: j.createProject(cls('org.jenkinsci.plugins.workflow.job.WorkflowJob'), v.JENKINS_JOB + '-acknowledgments')
+    scanner.disabled = true
+    [cls('org.jenkinsci.plugins.workflow.job.properties.DisableConcurrentBuildsJobProperty'), jenkins.model.BuildDiscarderProperty, cls('org.jenkinsci.plugins.workflow.job.properties.PipelineTriggersJobProperty')].each { type ->
+        while (scanner.getProperty(type) != null) scanner.removeProperty(type)
+    }
+    scanner.definition = cls('org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition').newInstance("withEnv(['CI_TEAM_ACK_SCAN=true']) {\n" + data.teamBootstrap + "\n}", true)
+    scanner.addProperty(cls('org.jenkinsci.plugins.workflow.job.properties.DisableConcurrentBuildsJobProperty').newInstance())
+    scanner.addProperty(new jenkins.model.BuildDiscarderProperty(new hudson.tasks.LogRotator(-1, 20, -1, 20)))
+    def minutes = v.GKEYLL_CI_SETUP_SCAN_MINUTES.toInteger()
+    if (!(minutes > 0 && ((minutes < 60 && 60 % minutes == 0) ||
+        (minutes % 60 == 0 && minutes <= 1440 && 1440 % minutes == 0)))) {
+        throw new IllegalArgumentException('Unsupported SCAN_MINUTES; use an interval that divides an hour or whole hours that divide a day.')
+    }
+    def interval = minutes < 60 ? "H/${minutes} * * * *" : "H H/${(int)(minutes / 60)} * * *"
+    scanner.addProperty(cls('org.jenkinsci.plugins.workflow.job.properties.PipelineTriggersJobProperty').newInstance([new hudson.triggers.TimerTrigger(interval)]))
+    scanner.save()
     job.save()
 } else {
 def ref = v.GKEYLL_CI_TRUSTED_REF
@@ -439,7 +468,11 @@ def descriptions = data.mode == 'slurm' ? [
 [ hudson.model.ParametersDefinitionProperty, cls('org.jenkinsci.plugins.workflow.job.properties.DisableConcurrentBuildsJobProperty'), jenkins.model.BuildDiscarderProperty ].each { type ->
     while (job.getProperty(type) != null) job.removeProperty(type)
 }
+def upload = cls('io.jenkins.plugins.file_parameters.Base64FileParameterDefinition').newInstance('GKEYLL_CI_OK2FAIL_FILE')
+upload.description = 'Optional local acknowledgment file. Empty uploaded file acknowledges nothing; no upload uses GitHub comments.'
 job.addProperty(new hudson.model.ParametersDefinitionProperty([
+    upload,
+    new hudson.model.TextParameterDefinition('GKEYLL_CI_OK2FAIL_SNAPSHOT', '', 'Reserved for frozen team-scan inputs; normally leave empty.'),
     new hudson.model.StringParameterDefinition('CANDIDATE_PR', '', descriptions[0], true),
     new hudson.model.StringParameterDefinition('CANDIDATE_REF', '', descriptions[1], true),
     new hudson.model.StringParameterDefinition('BASELINE_REF', '', descriptions[2], true),
@@ -484,7 +517,13 @@ def managed = j.getItemByFullName(v.JENKINS_JOB)
 managed.disabled = false
 managed.save()
 def files = [j.configFile.file, managed.configFile.file, theme.configFile.file, provider.configFile.file, location.configFile.file]
-if (data.mode == 'team') files << new File(agent.rootDir, 'config.xml')
+if (data.mode == 'team') {
+    files << new File(agent.rootDir, 'config.xml')
+    def scanner = j.getItemByFullName(v.JENKINS_JOB + '-acknowledgments')
+    scanner.disabled = false
+    scanner.save()
+    files << scanner.configFile.file
+}
 if (data.mode == 'slurm') files << new File(v.GKEYLL_CI_SLURM_OVERRIDES_FILE)
 new File(root, 'plugin-inventory.json').text = JsonOutput.toJson(j.pluginManager.plugins.collectEntries { [(it.shortName):it.version] })
 new File(root, 'manifest.json').text = JsonOutput.toJson(files.findAll { it.exists() }.collectEntries { file -> [(file.absolutePath): digest(file)] })

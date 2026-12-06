@@ -38,7 +38,8 @@ node(nodeLabel) {
         "TRUSTED_CI_DIR=${env.WORKSPACE}/${trustedDir}"
     ]) {
         dir(env.WORKSPACE) {
-            load "${env.WORKSPACE}/${trustedDir}/ci/jenkins/jenkinsfile.team_workstation"
+            def workflow = env.CI_TEAM_ACK_SCAN == 'true' ? 'jenkinsfile.team_scan' : 'jenkinsfile.team_workstation'
+            load "${env.WORKSPACE}/${trustedDir}/ci/jenkins/${workflow}"
         }
     }
 }

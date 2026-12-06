@@ -353,6 +353,57 @@
     "version": "0.3.0.1-29.v67e9a_1c969b_b_",
     "wiki": "https://plugins.jenkins.io/eddsa-api"
   },
+  "file-parameters": {
+    "buildDate": "Aug 26, 2026",
+    "defaultBranch": "master",
+    "dependencies": [
+      {
+        "name": "workflow-api",
+        "optional": false,
+        "version": "1373.v7b_813f10efa_b_"
+      },
+      {
+        "name": "structs",
+        "optional": false,
+        "version": "350.v3b_30f09f2363"
+      }
+    ],
+    "developers": [
+      {
+        "developerId": "jglick",
+        "name": "Jesse Glick"
+      },
+      {
+        "developerId": "olamy",
+        "name": "Olivier Lamy"
+      }
+    ],
+    "excerpt": "Provides an alternative set of file parameters that work with Pipeline, unlike the type built into Jenkins core.",
+    "gav": "io.jenkins.plugins:file-parameters:433.va_0b_80359d54d",
+    "health": 100,
+    "issueTrackers": [
+      {
+        "reportUrl": "https://github.com/jenkinsci/file-parameters-plugin/issues/new/choose",
+        "type": "github",
+        "viewUrl": "https://github.com/jenkinsci/file-parameters-plugin/issues"
+      }
+    ],
+    "labels": [],
+    "name": "file-parameters",
+    "popularity": 9014,
+    "previousTimestamp": "2025-12-30T13:07:35.00Z",
+    "previousVersion": "425.v3fa_801681b_5e",
+    "releaseTimestamp": "2026-08-26T14:34:35.00Z",
+    "requiredCore": "2.479.3",
+    "scm": "https://github.com/jenkinsci/file-parameters-plugin",
+    "sha1": "8tYk1+4xFOqpmpRl3/SOuq6Hkwk=",
+    "sha256": "TRWD1Mm11nks08nX0ICAI7xnGEKMHaoGiyZQwMaNNpY=",
+    "size": 29704,
+    "title": "File Parameter",
+    "url": "https://updates.jenkins.io/download/plugins/file-parameters/433.va_0b_80359d54d/file-parameters.hpi",
+    "version": "433.va_0b_80359d54d",
+    "wiki": "https://plugins.jenkins.io/file-parameters"
+  },
   "git": {
     "dependencies": [
       {
@@ -1218,6 +1269,98 @@
     "url": "https://updates.jenkins.io/download/plugins/okhttp-api/5.5.0-242.v1482d48d3ea_3/okhttp-api.hpi",
     "version": "5.5.0-242.v1482d48d3ea_3",
     "wiki": "https://plugins.jenkins.io/okhttp-api"
+  },
+  "pipeline-build-step": {
+    "buildDate": "Dec 04, 2026",
+    "defaultBranch": "master",
+    "dependencies": [
+      {
+        "name": "workflow-api",
+        "optional": false,
+        "version": "1363.v03f731255494"
+      },
+      {
+        "name": "workflow-step-api",
+        "optional": false,
+        "version": "686.v603d058a_e148"
+      },
+      {
+        "name": "workflow-support",
+        "optional": false,
+        "version": "944.v5a_859593b_98a_"
+      },
+      {
+        "name": "script-security",
+        "optional": false,
+        "version": "1369.v9b_98a_4e95b_2d"
+      },
+      {
+        "name": "structs",
+        "optional": false,
+        "version": "338.v848422169819"
+      }
+    ],
+    "developers": [
+      {
+        "developerId": "jglick",
+        "name": "Jesse Glick"
+      },
+      {
+        "developerId": "abayer",
+        "name": "Andrew Bayer"
+      },
+      {
+        "developerId": "dnusbaum",
+        "name": "Devin Nusbaum"
+      },
+      {
+        "developerId": "rsandell",
+        "name": "rsandell"
+      },
+      {
+        "developerId": "carroll",
+        "name": "Carroll Chiou"
+      },
+      {
+        "developerId": "bitwiseman",
+        "name": "Liam Newman"
+      },
+      {
+        "developerId": "kshultz",
+        "name": "Karl Shultz"
+      },
+      {
+        "developerId": "olamy",
+        "name": "Olivier Lamy"
+      }
+    ],
+    "excerpt": "Adds the Pipeline step <code>build</code> to trigger builds of other jobs.",
+    "gav": "org.jenkins-ci.plugins:pipeline-build-step:609.v509153b_3e9ed",
+    "health": 100,
+    "issueTrackers": [
+      {
+        "reportUrl": "https://github.com/jenkinsci/pipeline-build-step-plugin/issues/new/choose",
+        "type": "github",
+        "viewUrl": "https://github.com/jenkinsci/pipeline-build-step-plugin/issues"
+      }
+    ],
+    "labels": [
+      "misc"
+    ],
+    "name": "pipeline-build-step",
+    "popularity": 219603,
+    "previousTimestamp": "2026-11-11T21:52:29.00Z",
+    "previousVersion": "605.v00486e8f4b_3e",
+    "releaseTimestamp": "2026-12-04T19:09:47.00Z",
+    "requiredCore": "2.479.3",
+    "scm": "https://github.com/jenkinsci/pipeline-build-step-plugin",
+    "sha1": "87fA+ttntfWuCI16jvkR2OJrCpQ=",
+    "sha256": "diONGMgsGO7YNpb5vE82JBKAzBa6D21a6WLKQopcqGQ=",
+    "size": 55403,
+    "title": "Pipeline: Build Step",
+    "url": "https://updates.jenkins.io/download/plugins/pipeline-build-step/609.v509153b_3e9ed/pipeline-build-step.hpi",
+    "version": "609.v509153b_3e9ed",
+    "wiki": "https://plugins.jenkins.io/pipeline-build-step"
   },
   "pipeline-stage-step": {
     "dependencies": [

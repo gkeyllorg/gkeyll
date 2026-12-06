@@ -61,7 +61,6 @@ echo "Candidate parallel C-regression check runtime: $elapsed seconds"
 cd "$CI_BASELINE_DIR"
 "$baseline_gkeyll" -S "$CI_TRUSTED_CHECKER" \
   "$CI_CANDIDATE_PREFIX/gkeyll-results/parallel-c-4" \
-  "$CI_CANDIDATE_DIR/ci/jenkins/expected_regression_diffs.txt" \
+  "$CI_WORKSPACE/ci-ok2fail-effective.txt" \
   "$CI_WORKSPACE/ci-parallel-regression-summary.txt" \
-  "$CI_BASELINE_DIR/ci/jenkins/expected_regression_diffs.txt" \
   "$CI_BASELINE_PREFIX/gkeyll-results/parallel-c-4"

@@ -463,10 +463,10 @@ submit_build() {
     headers="$(mktemp "$JENKINS_TMPDIR/jenkins-headers.XXXXXX")"
 
     if ! curl_auth --dump-header "$headers" --output /dev/null --request POST \
-        --data-urlencode "CANDIDATE_PR=$candidate_pr" \
-        --data-urlencode "CANDIDATE_REF=$candidate_ref" \
-        --data-urlencode "BASELINE_REF=$baseline_ref" \
-        --data-urlencode "ALLOW_BEHIND_CANDIDATE=$allow_behind" \
+        ${CI_OK2FAIL_CURL_ARGS[@]+"${CI_OK2FAIL_CURL_ARGS[@]}"} --form-string "CANDIDATE_PR=$candidate_pr" \
+        --form-string "CANDIDATE_REF=$candidate_ref" \
+        --form-string "BASELINE_REF=$baseline_ref" \
+        --form-string "ALLOW_BEHIND_CANDIDATE=$allow_behind" \
         "$JENKINS_URL/job/$JENKINS_JOB/buildWithParameters"; then
         rm -f "$headers"
         die 'Jenkins rejected the build submission'

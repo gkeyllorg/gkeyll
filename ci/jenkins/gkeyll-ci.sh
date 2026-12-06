@@ -21,6 +21,7 @@ usage() {
 Usage:
   gkeyll-ci.sh <platform> <command> [flags]
   gkeyll-ci.sh <command> -h
+  gkeyll-ci.sh ok2fail (--pr NUMBER | --commit REF --baseline-ref REF) --ok2fail [FILE]
 
 Platforms:
   personal       Local personal-computer Jenkins CI.
@@ -77,6 +78,7 @@ Flags:
   --candidate-ref REF   Candidate branch or commit; requires --baseline-ref.
   --baseline-ref REF    Baseline branch or commit; requires --candidate-ref.
   --allow-behind-candidate  Permit a candidate that does not contain the baseline.
+  --ok2fail [FILE]      Upload a local acknowledgment list (bare flag uses the local default).
   --follow              Stream the build console after Jenkins queues it.
 
 Specify a platform to run the build: gkeyll-ci.sh <platform> run ...
@@ -182,6 +184,10 @@ main() {
     (($# > 0)) || { usage >&2; exit 2; }
 
     local platform="$1" client cluster
+    if (($# == 3)) && [[ "$platform" == personal || "$platform" == slurm || "$platform" == team ]] && [[ "$2" == run && ( "$3" == -h || "$3" == --help ) ]]; then
+        command_usage run | sed "s/gkeyll-ci.sh run/gkeyll-ci.sh $platform run/; /^Specify a platform/d"
+        return
+    fi
     case "$platform" in
         setup|scan|start|validate|run|active|recent|info|artifact|status|follow|abort)
             if (($# == 2)) && [[ "$2" == -h || "$2" == --help ]]; then
@@ -219,6 +225,19 @@ main() {
     (($# > 0)) || die "provide a command for the $platform CI client (try: gkeyll-ci.sh $platform --help)"
     exec "$SCRIPT_DIR/$client" "$@"
 }
+
+# Snapshot local inputs before setup/client re-exec. The helper owns temporary cleanup.
+if [[ "${1:-}" == ok2fail ]]; then
+    shift
+    exec python3 "$SCRIPT_DIR/acknowledgments.py" publish "$@"
+fi
+if [[ "${2:-}" == run && -z "${GKEYLL_CI_OK2FAIL_UPLOAD:-}" ]]; then
+    for argument in "$@"; do
+        if [[ "$argument" == --ok2fail ]]; then
+            exec python3 "$SCRIPT_DIR/acknowledgments.py" submit -- "$0" "$@"
+        fi
+    done
+fi
 
 # Resolve installation settings before platform dispatch (not PR-controlled).
 if (( $# >= 2 )) && [[ "$1" == personal || "$1" == slurm || "$1" == team ]]; then

@@ -45,7 +45,22 @@ JENKINS_JOB=gkeyll-ci-team-workstation/PR-1234 \
 ```
 
 Use the same job selection for `follow`, `status`, or `abort`. The `scan` command
-addresses the parent multibranch job through `JENKINS_ROOT_JOB`.
+addresses the parent multibranch job through `JENKINS_ROOT_JOB` and also queues
+its managed `-acknowledgments` polling job. That job logs which reruns it schedules.
+
+To acknowledge expected numerical differences without Jenkins access, publish a
+list with `gkeyll-ci.sh ok2fail --pr 1234 --ok2fail accepted-tests.txt`. The polling
+job uses the configured scan interval, checks revision-matched authorized lists,
+and queues another PR build when the effective list changes. A running build
+keeps its original input. Unchanged lists do not cause repeated reruns. Scans wait
+for an available agent; rate-limited scans retain their state and retry later.
+See the shared [acknowledgment workflow](README.md#numerical-regression-differences)
+for authorization, precedence, and the structured-comment format.
+
+`GKEYLL_CI_SETUP_SCAN_MINUTES` defaults to 15. Supported values are 1, 2, 3, 4,
+5, 6, 10, 12, 15, 20, 30, 60, 120, 180, 240, 360, 480, 720, and 1440 minutes.
+These divide an hour or a day evenly; setup rejects other values rather than
+rounding the polling interval. Manual `team scan` requests do not wait for the timer.
 
 ## Request an explicit comparison
 
@@ -66,7 +81,9 @@ References accept branch names or full 40-character commit SHAs. Supply both
 references together; do not combine them with `--pr`. Clear any `JENKINS_JOB`
 override from an earlier automatic-job inspection before using these examples.
 The Jenkins browser offers the same parameters under the `main` child's
-**Build with Parameters** page.
+**Build with Parameters** page. Select a local file in
+`GKEYLL_CI_OK2FAIL_FILE`, or add `--ok2fail accepted-tests.txt` to the CLI command,
+to override comments for one build. An uploaded empty file acknowledges nothing.
 
 `run` prints a queue ID; `--follow` waits for a build number and streams the
 console. Ctrl-C stops following without aborting the build. After the run,

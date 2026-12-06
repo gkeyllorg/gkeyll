@@ -288,7 +288,7 @@ submit() {
     local pr="$1" candidate="$2" baseline="$3" allow_behind="$4" headers queue
     headers="$(mktemp "${TMPDIR:-/tmp}/gkeyll-jenkins-headers.XXXXXX")"
     curl_auth --dump-header "$headers" --output /dev/null --request POST \
-        --data-urlencode "CANDIDATE_PR=$pr" --data-urlencode "CANDIDATE_REF=$candidate" --data-urlencode "BASELINE_REF=$baseline" --data-urlencode "ALLOW_BEHIND_CANDIDATE=$allow_behind" \
+        ${CI_OK2FAIL_CURL_ARGS[@]+"${CI_OK2FAIL_CURL_ARGS[@]}"} --form-string "CANDIDATE_PR=$pr" --form-string "CANDIDATE_REF=$candidate" --form-string "BASELINE_REF=$baseline" --form-string "ALLOW_BEHIND_CANDIDATE=$allow_behind" \
         "${JENKINS_URL}$(job_path)/buildWithParameters" || { rm -f "$headers"; die 'Jenkins rejected the build'; }
     queue="$(awk 'BEGIN{IGNORECASE=1} /^Location:/{sub(/^[^:]*: /,""); sub(/\r$/,""); print; exit}' "$headers")"; rm -f "$headers"
     [[ "$queue" =~ /queue/item/([0-9]+)/ ]] || die 'Jenkins accepted the build but returned no queue ID'

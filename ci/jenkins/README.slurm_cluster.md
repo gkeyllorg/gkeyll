@@ -175,8 +175,11 @@ NUMBER`. Use `gkeyll-ci.sh slurm COMMAND --help` for command-specific flags.
 In **Build with Parameters**, set `CANDIDATE_PR`, or both `CANDIDATE_REF` and
 `BASELINE_REF`. Candidates must contain their baseline; use
 `--allow-behind-candidate` / `ALLOW_BEHIND_CANDIDATE` only for intentional
-historical comparisons. Accepted regression differences still use the tracked
-file described in [Numerical regression differences](README.md#numerical-regression-differences).
+historical comparisons. For one-build acknowledgments, add
+`--ok2fail accepted-tests.txt` to the CLI command or upload a local file through
+`GKEYLL_CI_OK2FAIL_FILE` in the browser. Without an explicit upload, CI discovers
+revision-matched GitHub comments. An uploaded empty file acknowledges nothing.
+See [Numerical regression differences](README.md#numerical-regression-differences).
 
 ## Changing settings
 
@@ -279,7 +282,8 @@ Submitted scripts and the checker come from the pinned trusted snapshot.
 Preserve the shipped scripts' summary/timing filenames, including
 `ci-serial-regression-summary.txt`, `ci-parallel-regression-summary.txt`, and
 candidate/baseline `*-serial-c-*` / `*-parallel-c-*` timing files. The checker
-receives the candidate/baseline acknowledgment files. Use the shipped scripts as
+receives the frozen `$CI_WORKSPACE/ci-ok2fail-effective.txt` input, the summary
+path, and the baseline results directory. It does not read checkout-local lists. Use the shipped scripts as
 executable examples of the full contract.
 
 ### Compilation inside Slurm
