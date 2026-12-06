@@ -33,8 +33,27 @@ gkyl_wave_geom_new(
   bool use_gpu
 )
 {
+  return gkyl_wave_geom_inew(&(struct gkyl_wave_geom_inp){
+    .grid = grid,
+    .range = range,
+    .mapc2p = mapc2p,
+    .ctx = ctx,
+    .use_gpu = use_gpu,
+  });
+}
+
+struct gkyl_wave_geom *
+gkyl_wave_geom_inew(const struct gkyl_wave_geom_inp *inp)
+{
+  const struct gkyl_rect_grid *grid = inp->grid;
+  struct gkyl_range *range = inp->range;
+  evalf_t mapc2p = inp->mapc2p;
+  void *ctx = inp->ctx;
+
+  // The frames of a spacetime are set on the host only.
+  assert(!(inp->use_gpu && inp->spacetime));
 #ifdef GKYL_HAVE_CUDA
-  if (use_gpu) {
+  if (inp->use_gpu) {
     return gkyl_wave_geom_cu_dev_new(grid, range, mapc2p, ctx);
   }
 #endif
@@ -67,6 +86,12 @@ gkyl_wave_geom_new(
         calc_geom_3d(grid->dx, xc, mapc2p ? mapc2p : nomapc2p, ctx, geo);
         break;
     };
+
+    if (inp->spacetime) {
+      wave_geom_set_spacetime_frames(
+        grid->ndim, grid->dx, xc, mapc2p ? mapc2p : nomapc2p, ctx, inp->spacetime, geo
+      );
+    }
   }
 
   wg->flags = 0;

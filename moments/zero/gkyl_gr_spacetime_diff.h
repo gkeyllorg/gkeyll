@@ -7,6 +7,22 @@
 #include <gkyl_util.h>
 
 /**
+* Compute the lapse, shift and spatial metric at a given point in spacetime from the functions of the spacetime, and their first spatial derivatives using fourth-order central differences of those functions.
+*
+* @param spacetime Base spacetime object.
+* @param t Time coordinate.
+* @param x Spatial coordinate (x-direction).
+* @param y Spatial coordinate (y-direction).
+* @param z Spatial coordinate (z-direction).
+* @param h Spacing of the differences.
+* @param metric_point Lapse, shift, spatial metric and their first spatial derivatives (output).
+*/
+void gkyl_gr_metric_point_diff(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, const double h, struct gkyl_gr_metric_point *metric_point
+);
+
+/**
 * Compute the rank-3 (spatial) partial derivative of the spatial metric tensor at a given point in spacetime, using finite differences.
 *
 * @param spacetime Base spacetime object.

@@ -1,8 +1,9 @@
 #pragma once
 
+#include <gkyl_evalf_def.h>
+#include <gkyl_gr_metric_point.h>
 #include <gkyl_ref_count.h>
 #include <gkyl_util.h>
-#include <gkyl_evalf_def.h>
 
 // Spacetime gauge choices.
 enum gkyl_spacetime_gauge {
@@ -217,6 +218,12 @@ typedef void (*gr_excision_region_t)(
   const double z, bool *in_excision_region
 );
 
+// Function pointer to compute the lapse, shift and spatial metric, with their first spatial derivatives, at a given point in spacetime.
+typedef void (*gr_metric_point_t)(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, struct gkyl_gr_metric_point *metric_point
+);
+
 struct gkyl_gr_spacetime {
   gr_spatial_metric_tensor_t spatial_metric_tensor_func; // Function to compute spatial metric tensor.
   gr_spacetime_metric_tensor_t
@@ -287,6 +294,8 @@ struct gkyl_gr_spacetime {
 
   gr_excision_region_t
     excision_region_func; // Function to determine whether point lies within excision region.
+  gr_metric_point_t
+    metric_point_func; // Function to compute lapse, shift, spatial metric and their derivatives.
 
   uint32_t flags;
   struct gkyl_ref_count ref_count; // Reference count.
@@ -816,6 +825,25 @@ GKYL_CU_DH static inline void gkyl_gr_excision_region(
   const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
   const double z, bool *in_excision_region
 );
+
+/**
+* Compute the lapse, shift and spatial metric, with their first spatial derivatives, at a given point in spacetime.
+*
+* @param spacetime Base spacetime object.
+* @param t Time coordinate.
+* @param x Spatial coordinate (x-direction).
+* @param y Spatial coordinate (y-direction).
+* @param z Spatial coordinate (z-direction).
+* @param metric_point Lapse, shift, spatial metric and their first spatial derivatives (output).
+*/
+GKYL_CU_DH static inline void
+gkyl_gr_spacetime_metric_point(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, struct gkyl_gr_metric_point *metric_point
+)
+{
+  spacetime->metric_point_func(spacetime, t, x, y, z, metric_point);
+}
 
 /**
 * Check whether the spacetime is on device.

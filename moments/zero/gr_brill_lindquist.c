@@ -589,6 +589,18 @@ brill_lindquist_excision_region(
   }
 }
 
+// Spacing of the differences of the metric-point derivatives.
+#define GR_BRILL_LINDQUIST_DIFF_SPACING 1.0e-4
+
+static void
+brill_lindquist_metric_point(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, struct gkyl_gr_metric_point *metric_point
+)
+{
+  gkyl_gr_metric_point_diff(spacetime, t, x, y, z, GR_BRILL_LINDQUIST_DIFF_SPACING, metric_point);
+}
+
 void
 gkyl_gr_brill_lindquist_free(const struct gkyl_ref_count *ref)
 {
@@ -698,6 +710,7 @@ gkyl_gr_brill_lindquist_inew(const struct gkyl_gr_brill_lindquist_inp *inp)
     brill_lindquist_bssn_conformal_factor_der2;
 
   gr_brill_lindquist->spacetime.excision_region_func = brill_lindquist_excision_region;
+  gr_brill_lindquist->spacetime.metric_point_func = brill_lindquist_metric_point;
 
   gr_brill_lindquist->spacetime.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gr_brill_lindquist->spacetime.flags);

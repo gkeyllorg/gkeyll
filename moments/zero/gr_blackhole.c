@@ -703,6 +703,92 @@ blackhole_excision_region(
   }
 }
 
+// Kerr-Schild form gamma_ij = delta_ij + 2 H l_i l_j, alpha = (1 + 2 H)^(-1/2),
+// beta^i = 2 H alpha^2 l_i, with H = M r^3/(r^4 + a^2 Z^2), l = ((r X + a Y)/(r^2 + a^2),
+// (r Y - a X)/(r^2 + a^2), Z/r), a = M spin, (X, Y, Z) the position relative to the black hole
+// and r the root of r^4 - (X^2 + Y^2 + Z^2 - a^2) r^2 - a^2 Z^2 = 0. H and l are minus the
+// Kerr-Schild scalar and vector of the functions above. Derivatives are analytic.
+static void
+blackhole_metric_point(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, struct gkyl_gr_metric_point *metric_point
+)
+{
+  const struct gr_blackhole *blackhole = container_of(spacetime, struct gr_blackhole, spacetime);
+
+  double mass = blackhole->mass;
+  double mspin = blackhole->mass * blackhole->spin;
+  double mspin_sq = mspin * mspin;
+  double pos[3] = {x - blackhole->pos_x, y - blackhole->pos_y, z - blackhole->pos_z};
+
+  double norm_sq = (pos[0] * pos[0]) + (pos[1] * pos[1]) + (pos[2] * pos[2]);
+  double disc =
+    sqrt(((norm_sq - mspin_sq) * (norm_sq - mspin_sq)) + (4.0 * mspin_sq * (pos[2] * pos[2])));
+  double rad_sq = 0.5 * (norm_sq - mspin_sq + disc);
+  double rad = sqrt(rad_sq);
+
+  // d_k r from the implicit relation; 2 r^2 - (X^2 + Y^2 + Z^2 - a^2) is disc.
+  double drad[3];
+  for (int k = 0; k < 3; k++) {
+    drad[k] = (pos[k] * rad) / disc;
+  }
+  drad[2] += (mspin_sq * pos[2]) / (rad * disc);
+
+  double denom = (rad_sq * rad_sq) + (mspin_sq * (pos[2] * pos[2]));
+  double ks_scalar = (mass * rad * rad_sq) / denom;
+  double dks_scalar[3];
+  for (int k = 0; k < 3; k++) {
+    double ddenom = 4.0 * rad * rad_sq * drad[k];
+    if (k == 2) {
+      ddenom += 2.0 * mspin_sq * pos[2];
+    }
+    dks_scalar[k] =
+      mass * (((3.0 * rad_sq * drad[k]) * denom) - ((rad * rad_sq) * ddenom)) / (denom * denom);
+  }
+
+  double sum = rad_sq + mspin_sq;
+  double num_x = (rad * pos[0]) + (mspin * pos[1]);
+  double num_y = (rad * pos[1]) - (mspin * pos[0]);
+  double ks_vector[3] = {num_x / sum, num_y / sum, pos[2] / rad};
+  double dks_vector[3][3]; // dks_vector[k][i] = d_k l_i.
+  for (int k = 0; k < 3; k++) {
+    double dsum = 2.0 * rad * drad[k];
+    double dnum_x = (drad[k] * pos[0]) + (k == 0 ? rad : 0.0) + (k == 1 ? mspin : 0.0);
+    double dnum_y = (drad[k] * pos[1]) + (k == 1 ? rad : 0.0) - (k == 0 ? mspin : 0.0);
+    dks_vector[k][0] = (dnum_x / sum) - ((num_x * dsum) / (sum * sum));
+    dks_vector[k][1] = (dnum_y / sum) - ((num_y * dsum) / (sum * sum));
+    dks_vector[k][2] = ((k == 2 ? 1.0 : 0.0) / rad) - ((pos[2] * drad[k]) / rad_sq);
+  }
+
+  double lapse_sq = 1.0 / (1.0 + (2.0 * ks_scalar));
+  double lapse = sqrt(lapse_sq);
+  metric_point->lapse = lapse;
+  for (int i = 0; i < 3; i++) {
+    metric_point->shift[i] = 2.0 * ks_scalar * lapse_sq * ks_vector[i];
+    // Upper triangle, mirrored, so the metric is symmetric to the last bit.
+    for (int j = i; j < 3; j++) {
+      metric_point->metric[i][j] =
+        (i == j ? 1.0 : 0.0) + (2.0 * ks_scalar * ks_vector[i] * ks_vector[j]);
+      metric_point->metric[j][i] = metric_point->metric[i][j];
+    }
+  }
+  for (int k = 0; k < 3; k++) {
+    metric_point->dlapse[k] = -lapse * lapse_sq * dks_scalar[k];
+    for (int i = 0; i < 3; i++) {
+      metric_point->dshift[k][i] =
+        (2.0 * lapse_sq * ((dks_scalar[k] * ks_vector[i]) + (ks_scalar * dks_vector[k][i]))) -
+        (4.0 * ks_scalar * (lapse_sq * lapse_sq) * dks_scalar[k] * ks_vector[i]);
+      for (int j = i; j < 3; j++) {
+        metric_point->dmetric[k][i][j] =
+          (2.0 * dks_scalar[k] * ks_vector[i] * ks_vector[j]) +
+          (2.0 * ks_scalar * ((dks_vector[k][i] * ks_vector[j]) + (ks_vector[i] * dks_vector[k][j]))
+          );
+        metric_point->dmetric[k][j][i] = metric_point->dmetric[k][i][j];
+      }
+    }
+  }
+}
+
 void
 gkyl_gr_blackhole_free(const struct gkyl_ref_count *ref)
 {
@@ -790,6 +876,7 @@ gkyl_gr_blackhole_inew(const struct gkyl_gr_blackhole_inp *inp)
   gr_blackhole->spacetime.bssn_conformal_factor_der2_func = blackhole_bssn_conformal_factor_der2;
 
   gr_blackhole->spacetime.excision_region_func = blackhole_excision_region;
+  gr_blackhole->spacetime.metric_point_func = blackhole_metric_point;
 
   gr_blackhole->spacetime.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gr_blackhole->spacetime.flags);

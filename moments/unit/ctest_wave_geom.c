@@ -1,5 +1,7 @@
 #include <acutest.h>
 
+#include <gkyl_gr_blackhole.h>
+#include <gkyl_gr_minkowski.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
@@ -494,6 +496,127 @@ test_wv_geom_3d_dev()
 }
 #endif
 
+// Geometry with the frames of a spacetime, on a uniform grid of ndim dimensions.
+static struct gkyl_wave_geom *
+new_spacetime_geom(
+  int ndim, const struct gkyl_gr_spacetime *spacetime, struct gkyl_rect_grid *grid,
+  struct gkyl_range *range
+)
+{
+  double lower[] = {0.6, -1.0, 0.3}, upper[] = {2.6, 1.0, 1.3};
+  int cells[] = {8, 6, 4};
+  gkyl_rect_grid_init(grid, ndim, lower, upper, cells);
+  int nghost[GKYL_MAX_DIM] = {0};
+  struct gkyl_range ext_range;
+  gkyl_create_grid_ranges(grid, nghost, &ext_range, range);
+  return gkyl_wave_geom_inew(&(struct gkyl_wave_geom_inp){
+    .grid = grid,
+    .range = range,
+    .spacetime = spacetime,
+  });
+}
+
+// Minkowski: the geometry of flat space, to the last bit.
+void
+test_wv_geom_spacetime_flat()
+{
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
+  for (int ndim = 1; ndim <= 3; ++ndim) {
+    struct gkyl_rect_grid grid;
+    struct gkyl_range range;
+    struct gkyl_wave_geom *wg = new_spacetime_geom(ndim, spacetime, &grid, &range);
+    struct gkyl_wave_geom *wg_flat = gkyl_wave_geom_new(&grid, &range, 0, 0, false);
+
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &range);
+    while (gkyl_range_iter_next(&iter)) {
+      const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(wg, iter.idx);
+      const struct gkyl_wave_cell_geom *cg_flat = gkyl_wave_geom_get(wg_flat, iter.idx);
+      TEST_CHECK(cg->kappa == cg_flat->kappa);
+      for (int d = 0; d < ndim; ++d) {
+        TEST_CHECK(cg->lenr[d] == cg_flat->lenr[d]);
+        for (int i = 0; i < 3; ++i) {
+          TEST_CHECK(cg->norm[d][i] == cg_flat->norm[d][i]);
+          TEST_CHECK(cg->tau1[d][i] == cg_flat->tau1[d][i]);
+          TEST_CHECK(cg->tau2[d][i] == cg_flat->tau2[d][i]);
+          TEST_CHECK(cg->shift[d][i] == 0.0);
+          TEST_CHECK(cg_flat->shift[d][i] == 0.0);
+        }
+      }
+    }
+    gkyl_wave_geom_release(wg);
+    gkyl_wave_geom_release(wg_flat);
+  }
+  gkyl_gr_spacetime_release(spacetime);
+}
+
+// Kerr in Kerr-Schild coordinates: frames from the metric at the centre of each lower face.
+void
+test_wv_geom_spacetime_kerr()
+{
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 0.3, 0.9, 0.0, 0.0, 0.0);
+  for (int ndim = 1; ndim <= 3; ++ndim) {
+    struct gkyl_rect_grid grid;
+    struct gkyl_range range;
+    struct gkyl_wave_geom *wg = new_spacetime_geom(ndim, spacetime, &grid, &range);
+
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &range);
+    while (gkyl_range_iter_next(&iter)) {
+      const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(wg, iter.idx);
+      double xc[GKYL_MAX_CDIM];
+      gkyl_rect_grid_cell_center(&grid, iter.idx, xc);
+      // The state is densitised, so the cell volume ratio stays that of flat space.
+      TEST_CHECK(gkyl_compare(cg->kappa, 1.0, 1.0e-14));
+
+      for (int d = 0; d < ndim; ++d) {
+        double xface[3] = {0.0, 0.0, 0.0};
+        for (int i = 0; i < ndim; ++i) {
+          xface[i] = xc[i];
+        }
+        xface[d] -= 0.5 * grid.dx[d];
+        struct gkyl_gr_metric_point mp;
+        gkyl_gr_spacetime_metric_point(spacetime, 0.0, xface[0], xface[1], xface[2], &mp);
+        double inv[3][3];
+        gkyl_gr_metric_point_inv(&mp, inv);
+
+        // Coordinate speeds: lenr = alpha sqrt(gamma^{dd}), shift[d][0] = beta^d.
+        TEST_CHECK(gkyl_compare(cg->lenr[d], mp.lapse * sqrt(inv[d][d]), 1.0e-14));
+        TEST_CHECK(gkyl_compare(cg->shift[d][0], mp.shift[d], 1.0e-14));
+
+        // Normal along gamma^{di}, triple orthonormal in the metric.
+        const double *legs[3] = {cg->norm[d], cg->tau1[d], cg->tau2[d]};
+        for (int i = 0; i < 3; ++i) {
+          TEST_CHECK(gkyl_compare(cg->norm[d][i] * sqrt(inv[d][d]), inv[d][i], 1.0e-14));
+        }
+        for (int a = 0; a < 3; ++a) {
+          for (int b = 0; b < 3; ++b) {
+            double prod = 0.0;
+            for (int i = 0; i < 3; ++i) {
+              for (int j = 0; j < 3; ++j) {
+                prod += mp.metric[i][j] * legs[a][i] * legs[b][j];
+              }
+            }
+            TEST_CHECK(fabs(prod - (a == b ? 1.0 : 0.0)) < 1.0e-14);
+          }
+        }
+
+        // The shift rebuilt from its frame components.
+        for (int i = 0; i < 3; ++i) {
+          double beta = 0.0;
+          for (int a = 0; a < 3; ++a) {
+            beta += cg->shift[d][a] * legs[a][i];
+          }
+          beta *= mp.lapse / cg->lenr[d];
+          TEST_CHECK(fabs(beta - mp.shift[i]) < 1.0e-14);
+        }
+      }
+    }
+    gkyl_wave_geom_release(wg);
+  }
+  gkyl_gr_spacetime_release(spacetime);
+}
+
 TEST_LIST = {
   {"wv_geom_1d_1_ho", test_wv_geom_1d_1_ho},
   {"wv_geom_1d_2_ho", test_wv_geom_1d_2_ho},
@@ -502,6 +625,8 @@ TEST_LIST = {
   {"wv_geom_2d_3_ho", test_wv_geom_2d_3_ho},
   {"wv_geom_3d_1_ho", test_wv_geom_3d_1_ho},
   {"wv_geom_3d_2_ho", test_wv_geom_3d_2_ho},
+  {"wv_geom_spacetime_flat", test_wv_geom_spacetime_flat},
+  {"wv_geom_spacetime_kerr", test_wv_geom_spacetime_kerr},
 #ifdef GKYL_HAVE_CUDA
   {"wv_geom_3d_dev", test_wv_geom_3d_dev},
 #endif

@@ -1197,3 +1197,72 @@ gkyl_gr_bssn_conformal_factor_diff2(
   gkyl_free(bssn_conformal_factor_der_y_backward);
   gkyl_free(bssn_conformal_factor_der_z_backward);
 }
+
+// Lapse, shift and spatial metric of a spacetime at a point, without derivatives.
+static void
+gr_spacetime_diff_metric_values(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, double **metric_buffer, double *shift_buffer,
+  struct gkyl_gr_metric_point *metric_point
+)
+{
+  spacetime->lapse_function_func(spacetime, t, x, y, z, &metric_point->lapse);
+  spacetime->shift_vector_func(spacetime, t, x, y, z, &shift_buffer);
+  spacetime->spatial_metric_tensor_func(spacetime, t, x, y, z, &metric_buffer);
+  for (int i = 0; i < 3; i++) {
+    metric_point->shift[i] = shift_buffer[i];
+    for (int j = 0; j < 3; j++) {
+      metric_point->metric[i][j] = metric_buffer[i][j];
+    }
+  }
+}
+
+void
+gkyl_gr_metric_point_diff(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, const double h, struct gkyl_gr_metric_point *metric_point
+)
+{
+  double **metric_buffer = gkyl_malloc(sizeof(double *[3]));
+  for (int i = 0; i < 3; i++) {
+    metric_buffer[i] = gkyl_malloc(sizeof(double[3]));
+  }
+  double *shift_buffer = gkyl_malloc(sizeof(double[3]));
+
+  gr_spacetime_diff_metric_values(spacetime, t, x, y, z, metric_buffer, shift_buffer, metric_point);
+
+  // Fourth-order central difference: (f(-2h) - 8 f(-h) + 8 f(h) - f(2h))/(12 h).
+  const double offsets[4] = {-2.0, -1.0, 1.0, 2.0};
+  const double weights[4] = {1.0 / 12.0, -8.0 / 12.0, 8.0 / 12.0, -1.0 / 12.0};
+  for (int k = 0; k < 3; k++) {
+    metric_point->dlapse[k] = 0.0;
+    for (int i = 0; i < 3; i++) {
+      metric_point->dshift[k][i] = 0.0;
+      for (int j = 0; j < 3; j++) {
+        metric_point->dmetric[k][i][j] = 0.0;
+      }
+    }
+    for (int m = 0; m < 4; m++) {
+      double xp[3] = {x, y, z};
+      xp[k] += offsets[m] * h;
+      struct gkyl_gr_metric_point side;
+      gr_spacetime_diff_metric_values(
+        spacetime, t, xp[0], xp[1], xp[2], metric_buffer, shift_buffer, &side
+      );
+      double weight = weights[m] / h;
+      metric_point->dlapse[k] += weight * side.lapse;
+      for (int i = 0; i < 3; i++) {
+        metric_point->dshift[k][i] += weight * side.shift[i];
+        for (int j = 0; j < 3; j++) {
+          metric_point->dmetric[k][i][j] += weight * side.metric[i][j];
+        }
+      }
+    }
+  }
+
+  for (int i = 0; i < 3; i++) {
+    gkyl_free(metric_buffer[i]);
+  }
+  gkyl_free(metric_buffer);
+  gkyl_free(shift_buffer);
+}

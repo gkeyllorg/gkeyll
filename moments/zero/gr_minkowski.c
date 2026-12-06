@@ -394,6 +394,18 @@ minkowski_excision_region(
   *in_excision_region = false;
 }
 
+static void
+minkowski_metric_point(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, struct gkyl_gr_metric_point *metric_point
+)
+{
+  *metric_point = (struct gkyl_gr_metric_point){.lapse = 1.0};
+  for (int i = 0; i < 3; i++) {
+    metric_point->metric[i][i] = 1.0;
+  }
+}
+
 void
 gkyl_gr_minkowski_free(const struct gkyl_ref_count *ref)
 {
@@ -465,6 +477,7 @@ gkyl_gr_minkowski_inew(const struct gkyl_gr_minkowski_inp *inp)
   gr_minkowski->spacetime.bssn_conformal_factor_der2_func = minkowski_bssn_conformal_factor_der2;
 
   gr_minkowski->spacetime.excision_region_func = minkowski_excision_region;
+  gr_minkowski->spacetime.metric_point_func = minkowski_metric_point;
 
   gr_minkowski->spacetime.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gr_minkowski->spacetime.flags);

@@ -15,6 +15,25 @@ struct gkyl_wave_cell_geom {
   // tau1[d] X tau2[d] = norm[d] are tangents to face perp to direction 'd'
   double tau1[GKYL_MAX_CDIM][GKYL_MAX_CDIM];
   double tau2[GKYL_MAX_CDIM][GKYL_MAX_CDIM];
+  // shift[d] is the shift of a spacetime through the face perp to direction 'd', in components
+  // along norm[d], tau1[d], tau2[d] and in the units of lenr[d]: a wave of speed s in the frame
+  // of the face has the coordinate speed lenr[d] s - shift[d][0]. Zero without a spacetime.
+  double shift[GKYL_MAX_CDIM][3];
+};
+
+struct gkyl_gr_spacetime;
+
+// Input of the wave geometry.
+struct gkyl_wave_geom_inp {
+  const struct gkyl_rect_grid *grid; // Grid on which geometry lives.
+  struct gkyl_range *range; // Range on which geometry should be constructed.
+  evalf_t mapc2p; // Mapping from computational to physical space (NULL for none).
+  void *ctx; // Context for use in mapping.
+  // Spacetime whose metric at the centre of each face sets the frame of the face (NULL for flat
+  // space): norm, tau1 and tau2 become orthonormal in the spatial metric, lenr gains the factor
+  // lapse sqrt(gamma^ij n_i n_j), and shift is set. Its coordinates are the physical ones.
+  const struct gkyl_gr_spacetime *spacetime;
+  bool use_gpu; // Whether the object lives on the device.
 };
 
 // geometry information over a range of cells
@@ -39,6 +58,14 @@ struct gkyl_wave_geom *gkyl_wave_geom_new(
   const struct gkyl_rect_grid *grid, struct gkyl_range *range, evalf_t mapc2p, void *ctx,
   bool use_gpu
 );
+
+/**
+ * Create a new wave geometry object from its input.
+ *
+ * @param inp Input parameters.
+ * @return Pointer to the wave geometry object.
+ */
+struct gkyl_wave_geom *gkyl_wave_geom_inew(const struct gkyl_wave_geom_inp *inp);
 
 /**
  * Create a new wave geometry object that lives on NV-GPU: see new() method

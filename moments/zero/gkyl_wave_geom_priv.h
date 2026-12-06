@@ -7,7 +7,9 @@
 #include <gkyl_array.h>
 #include <gkyl_math.h>
 #include <gkyl_evalf_def.h>
+#include <gkyl_gr_spacetime.h>
 #include <gkyl_range.h>
+#include <gkyl_rect_grid.h>
 #include <gkyl_util.h>
 #include <gkyl_wave_geom.h>
 
@@ -341,4 +343,41 @@ calc_geom_3d(
   }
 
   calc_geom_3d_form_nodes(dx, verts, mapc2p, ctx, geo);
+}
+
+// Set the frames of the lower faces of a cell from the metric of a spacetime at the centre of
+// each face (see gkyl_wave_geom_inp). xc is the centre of the cell in computational coordinates.
+static void
+wave_geom_set_spacetime_frames(
+  int ndim, const double *dx, const double *xc, evalf_t mapc2p, void *ctx,
+  const struct gkyl_gr_spacetime *spacetime, struct gkyl_wave_cell_geom *geo
+)
+{
+  for (int dir = 0; dir < ndim; ++dir) {
+    double xface[3] = {0.0, 0.0, 0.0}, xphys[3] = {0.0, 0.0, 0.0};
+    for (int i = 0; i < ndim; ++i) {
+      xface[i] = xc[i];
+    }
+    xface[dir] -= 0.5 * dx[dir];
+    mapc2p(0.0, xface, xphys, ctx);
+    for (int i = ndim; i < 3; ++i) {
+      xphys[i] = 0.0;
+    }
+
+    struct gkyl_gr_metric_point metric_point;
+    gkyl_gr_spacetime_metric_point(spacetime, 0.0, xphys[0], xphys[1], xphys[2], &metric_point);
+    struct gkyl_gr_face_frame frame;
+    gkyl_gr_metric_point_face_frame(
+      &metric_point, geo->norm[dir], geo->tau1[dir], geo->tau2[dir], &frame
+    );
+
+    double area = geo->lenr[dir];
+    for (int i = 0; i < 3; ++i) {
+      geo->norm[dir][i] = frame.norm[i];
+      geo->tau1[dir][i] = frame.tau1[i];
+      geo->tau2[dir][i] = frame.tau2[i];
+      geo->shift[dir][i] = area * frame.shift[i];
+    }
+    geo->lenr[dir] = area * frame.lenr;
+  }
 }

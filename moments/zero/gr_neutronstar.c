@@ -1033,6 +1033,18 @@ neutronstar_excision_region(
   }
 }
 
+// Spacing of the differences of the metric-point derivatives.
+#define GR_NEUTRONSTAR_DIFF_SPACING 1.0e-4
+
+static void
+neutronstar_metric_point(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, struct gkyl_gr_metric_point *metric_point
+)
+{
+  gkyl_gr_metric_point_diff(spacetime, t, x, y, z, GR_NEUTRONSTAR_DIFF_SPACING, metric_point);
+}
+
 void
 gkyl_gr_neutronstar_free(const struct gkyl_ref_count *ref)
 {
@@ -1123,6 +1135,7 @@ gkyl_gr_neutronstar_inew(const struct gkyl_gr_neutronstar_inp *inp)
     neutronstar_extrinsic_curvature_tensor;
 
   gr_neutronstar->spacetime.excision_region_func = neutronstar_excision_region;
+  gr_neutronstar->spacetime.metric_point_func = neutronstar_metric_point;
 
   gr_neutronstar->spacetime.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gr_neutronstar->spacetime.flags);

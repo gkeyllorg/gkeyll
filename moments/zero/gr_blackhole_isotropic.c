@@ -588,6 +588,20 @@ blackhole_isotropic_excision_region(
   }
 }
 
+// Spacing of the differences of the metric-point derivatives.
+#define GR_BLACKHOLE_ISOTROPIC_DIFF_SPACING 1.0e-4
+
+static void
+blackhole_isotropic_metric_point(
+  const struct gkyl_gr_spacetime *spacetime, const double t, const double x, const double y,
+  const double z, struct gkyl_gr_metric_point *metric_point
+)
+{
+  gkyl_gr_metric_point_diff(
+    spacetime, t, x, y, z, GR_BLACKHOLE_ISOTROPIC_DIFF_SPACING, metric_point
+  );
+}
+
 void
 gkyl_gr_blackhole_isotropic_free(const struct gkyl_ref_count *ref)
 {
@@ -689,6 +703,7 @@ gkyl_gr_blackhole_isotropic_inew(const struct gkyl_gr_blackhole_isotropic_inp *i
     blackhole_isotropic_extrinsic_curvature_tensor;
 
   gr_blackhole_isotropic->spacetime.excision_region_func = blackhole_isotropic_excision_region;
+  gr_blackhole_isotropic->spacetime.metric_point_func = blackhole_isotropic_metric_point;
 
   gr_blackhole_isotropic->spacetime.flags = 0;
   GKYL_CLEAR_CU_ALLOC(gr_blackhole_isotropic->spacetime.flags);
