@@ -71,7 +71,9 @@ chmod 600 "$HOME/.config/gkeyll/jenkins/setup_personal.sh"
 
 Use `setup_slurm.sh` or `setup_team.sh` for those platforms. Edit the copied
 file to set Jenkins/Java paths, CI root, toolchain PATH, platform settings, and
-`GKEYLL_CI_RUNNER_ID`. This Bash file is trusted operator code; use assignments
+`GKEYLL_CI_RUNNER_ID`. See the [configuration reference](setup_examples/README.md)
+for all accepted variables, defaults, and platform-specific options.
+This Bash file is trusted operator code; use assignments
 and quoted absolute paths. Choose the Jenkins administrator username with
 `GKEYLL_CI_SETUP_ADMIN_USER` now; it is part of the installation identity and
 cannot be changed by rerunning setup. Leave the optional App settings commented
