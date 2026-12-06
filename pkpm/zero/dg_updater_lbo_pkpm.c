@@ -7,6 +7,7 @@
 #include <gkyl_dg_updater_lbo_pkpm.h>
 #include <gkyl_dg_updater_collisions_priv.h>
 #include <gkyl_hyper_dg.h>
+#include <gkyl_hyper_dg_priv.h>
 #include <gkyl_util.h>
 
 struct gkyl_dg_updater_collisions *
@@ -46,6 +47,26 @@ gkyl_dg_updater_lbo_pkpm_new(
   up->diff = gkyl_hyper_dg_new(
     phase_grid, phase_basis, up->coll_diff, num_up_dirs, up_dirs, zero_flux_flags, 1, use_gpu
   );
+
+#ifdef GKYL_HAVE_CUDA
+  if (use_gpu && conf_basis->poly_order == 1 &&
+      (conf_basis->b_type == GKYL_BASIS_MODAL_SERENDIPITY ||
+       conf_basis->b_type == GKYL_BASIS_MODAL_TENSOR) &&
+      phase_basis->b_type == GKYL_BASIS_MODAL_HYBRID && phase_basis->poly_order == 1) {
+    extern bool gkyl_dg_lbo_pkpm_drag_hyper_fast_supported(const struct gkyl_hyper_dg *);
+    extern bool gkyl_dg_lbo_pkpm_diff_hyper_fast_supported(const struct gkyl_hyper_dg *);
+    extern bool
+    gkyl_dg_lbo_pkpm_drag_hyper_fast_cu(const struct gkyl_hyper_dg *, const struct gkyl_range *, const struct gkyl_array *, struct gkyl_array *, struct gkyl_array *);
+    extern bool
+    gkyl_dg_lbo_pkpm_diff_hyper_fast_cu(const struct gkyl_hyper_dg *, const struct gkyl_range *, const struct gkyl_array *, struct gkyl_array *, struct gkyl_array *);
+    if (gkyl_dg_lbo_pkpm_drag_hyper_fast_supported(up->drag)) {
+      gkyl_hyper_dg_set_fast_cu(up->drag, gkyl_dg_lbo_pkpm_drag_hyper_fast_cu);
+    }
+    if (gkyl_dg_lbo_pkpm_diff_hyper_fast_supported(up->diff)) {
+      gkyl_hyper_dg_set_fast_cu(up->diff, gkyl_dg_lbo_pkpm_diff_hyper_fast_cu);
+    }
+  }
+#endif
 
   up->diff_tm = 0.0;
   up->drag_tm = 0.0;

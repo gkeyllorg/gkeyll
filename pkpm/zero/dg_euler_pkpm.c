@@ -33,7 +33,6 @@ gkyl_euler_pkpm_set_auxfields(
 #ifdef GKYL_HAVE_CUDA
   if (gkyl_dg_eqn_is_cu_dev(eqn)) {
     gkyl_euler_pkpm_set_auxfields_cu(eqn->on_dev, auxin);
-    return;
   }
 #endif
 

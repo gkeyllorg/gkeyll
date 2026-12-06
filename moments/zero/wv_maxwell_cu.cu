@@ -34,7 +34,7 @@ wv_maxwell_set_cu_dev_ptrs(struct wv_maxwell *maxwell)
 struct gkyl_wv_eqn *
 gkyl_wv_maxwell_cu_dev_new(double c, double e_fact, double b_fact)
 {
-  struct wv_maxwell *maxwell = (struct wv_maxwell *)gkyl_malloc(sizeof(struct wv_maxwell));
+  struct wv_maxwell *maxwell = (struct wv_maxwell *)gkyl_calloc(1, sizeof(struct wv_maxwell));
 
   maxwell->eqn.type = GKYL_EQN_MAXWELL;
   maxwell->eqn.num_equations = 8;

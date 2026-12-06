@@ -1,4 +1,7 @@
 #include <acutest.h>
+#include <string.h>
+
+#include <gkyl_alloc.h>
 
 #include <gkyl_util.h>
 #include <gkyl_moment_prim_sr_euler.h>
@@ -15,6 +18,26 @@ calcq(double gas_gamma, const double pv[5], double q[5])
   q[2] = gamma * gamma * rhoh * u;
   q[3] = gamma * gamma * rhoh * v;
   q[4] = gamma * gamma * rhoh * w;
+}
+
+// Every field of the equation object is set. The object (struct wv_sr_euler: the gkyl_wv_eqn header and
+// gas_gamma) is built in a heap chunk left dirty by a block of its size, so a field the constructor skips reads 0xa5
+// bytes, not the zero pages of a fresh heap. SR Euler has no f-wave splitting, so ffluct_func must be null.
+void
+test_sr_euler_init_ho()
+{
+  const size_t sz = sizeof(struct gkyl_wv_eqn) + sizeof(double);
+  void *dirty = gkyl_malloc(sz);
+  memset(dirty, 0xa5, sz);
+  gkyl_free(dirty);
+  struct gkyl_wv_eqn *eqn = gkyl_wv_sr_euler_new(1.333);
+  TEST_CHECK(eqn->ffluct_func == 0);
+  TEST_CHECK(eqn->flux_jump == 0);
+  TEST_CHECK(eqn->wall_bc_func == 0);
+  TEST_CHECK(eqn->no_slip_bc_func == 0);
+  TEST_CHECK(eqn->embed_geo == 0);
+  TEST_CHECK(eqn->on_dev == eqn);
+  gkyl_wv_eqn_release(eqn);
 }
 
 void
@@ -218,6 +241,7 @@ test_sr_euler_waves2_ho()
 }
 
 TEST_LIST = {
+  {"sr_euler_init_ho", test_sr_euler_init_ho},
   {"sr_euler_prim1_ho", test_sr_euler_prim1_ho},
   {"test_sr_euler_waves_ho", test_sr_euler_waves_ho},
   {"test_sr_euler_waves2_ho", test_sr_euler_waves2_ho},

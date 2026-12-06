@@ -10,6 +10,7 @@
 #include <gkyl_rect_grid.h>
 #include <gkyl_array_rio.h>
 #include <gkyl_fem_poisson.h>
+#include <gkyl_fem_poisson_priv.h>
 #include <gkyl_array_reduce.h>
 
 void
@@ -5734,7 +5735,101 @@ test_fem_mass_projection_dev(void)
 }
 #endif
 
+static void
+run_fem_poisson_singleton_cases(bool check_gpu)
+{
+  const int dims[2] = {1, 2}, cells[2][2] = {{1, 1}, {1, 3}};
+  int ng = check_gpu ? 2 : 1;
+  for (int c = 0; c < 2; ++c) {
+    int dim = dims[c], ghost[] = {1, 1};
+    double lo[] = {0.0, 0.0}, hi[] = {1.0, 1.0};
+    struct gkyl_rect_grid grid;
+    gkyl_rect_grid_init(&grid, dim, lo, hi, cells[c]);
+    struct gkyl_basis basis;
+    gkyl_cart_modal_serendip(&basis, dim, 1);
+    struct gkyl_range loc, ext;
+    gkyl_create_grid_ranges(&grid, ghost, &ext, &loc);
+    struct gkyl_poisson_bc bc = {0};
+    bc.lo_type[0] = c ? GKYL_POISSON_NEUMANN : GKYL_POISSON_DIRICHLET;
+    bc.up_type[0] = GKYL_POISSON_DIRICHLET;
+    bc.lo_value[0].v[0] = c ? 0.2 : 1.5;
+    bc.up_value[0].v[0] = c ? -0.3 : -0.5;
+    if (c) {
+      bc.lo_type[1] = GKYL_POISSON_DIRICHLET;
+      bc.up_type[1] = GKYL_POISSON_NEUMANN;
+      bc.lo_value[1].v[0] = 1.0;
+      bc.up_value[1].v[0] = 0.4;
+    }
+    struct gkyl_array *a[2][3] = {{0}}; // 0:eps 1:rho 2:phi
+    for (int j = 0; j < 3; ++j) {
+      a[0][j] = mkarr(false, basis.num_basis, ext.volume);
+    }
+    gkyl_array_shiftc(a[0][0], pow(sqrt(2.0), dim), 0);
+    for (long i = 0; i < ext.volume; ++i) {
+      double *r = gkyl_array_fetch(a[0][1], i);
+      for (int k = 0; k < basis.num_basis; ++k) {
+        r[k] = 0.25 + 0.1 * (double)i + 0.03 * (double)k;
+      }
+    }
+    for (int g = 0; g < ng; ++g) {
+      if (g) {
+        for (int j = 0; j < 3; ++j) {
+          a[1][j] = mkarr(true, basis.num_basis, ext.volume);
+          gkyl_array_copy(a[1][j], a[0][j]);
+        }
+      }
+      gkyl_fem_poisson *up =
+        gkyl_fem_poisson_new(&loc, &grid, basis, &bc, NULL, a[g][0], NULL, true, g);
+      gkyl_fem_poisson_set_rhs(up, a[g][1], NULL);
+      gkyl_fem_poisson_solve(up, a[g][2]);
+      gkyl_fem_poisson_release(up);
+    }
+    if (check_gpu) {
+      gkyl_array_copy(a[0][1], a[1][2]);
+    }
+    struct gkyl_range_iter it;
+    gkyl_range_iter_init(&it, &loc);
+    while (gkyl_range_iter_next(&it)) {
+      long l = gkyl_range_idx(&loc, it.idx);
+      const double *w = gkyl_array_cfetch(a[0][2], l), *g = gkyl_array_cfetch(a[0][1], l);
+      for (int k = 0; k < basis.num_basis; ++k) {
+        TEST_CHECK(isfinite(w[k]));
+        if (check_gpu) {
+          TEST_CHECK(gkyl_compare(g[k], w[k], 1e-12));
+        }
+      }
+    }
+    for (int g = 0; g < ng; ++g) {
+      for (int j = 0; j < 3; ++j) {
+        gkyl_array_release(a[g][j]);
+      }
+    }
+  }
+}
+
+void
+test_poisson_singleton_nonper_ho()
+{
+  run_fem_poisson_singleton_cases(false);
+}
+
+#ifdef GKYL_HAVE_CUDA
+void
+test_poisson_singleton_nonper_dev()
+{
+  TEST_CHECK(gkyl_fem_poisson_has_fast_sol_cu(1, 1, GKYL_BASIS_MODAL_SERENDIPITY));
+  TEST_CHECK(gkyl_fem_poisson_has_fast_sol_cu(2, 1, GKYL_BASIS_MODAL_SERENDIPITY));
+  TEST_CHECK(!gkyl_fem_poisson_has_fast_sol_cu(2, 2, GKYL_BASIS_MODAL_SERENDIPITY));
+  TEST_CHECK(!gkyl_fem_poisson_has_fast_sol_cu(1, 1, GKYL_BASIS_MODAL_TENSOR));
+  run_fem_poisson_singleton_cases(true);
+}
+#endif
+
 TEST_LIST = {
+  {"test_poisson_singleton_nonper_ho", test_poisson_singleton_nonper_ho},
+#ifdef GKYL_HAVE_CUDA
+  {"test_poisson_singleton_nonper_dev", test_poisson_singleton_nonper_dev},
+#endif
   {"test_fem_mass_projection_ho", test_fem_mass_projection_ho},
 #ifdef GKYL_HAVE_CUDA
   {"test_fem_mass_projection_dev", test_fem_mass_projection_dev},

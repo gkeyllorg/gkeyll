@@ -23,6 +23,7 @@
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_calc_pkpm_vars.h>
+#include <gkyl_dg_calc_pkpm_vars_priv.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
@@ -430,11 +431,109 @@ test_accel_dispatch_all()
     }
   }
 }
+static void
+test_pkpm_vars_fast_gpu_parity_dev()
+{
+  TEST_CHECK(gkyl_dg_calc_pkpm_vars_limiter_has_fast_cu(GKYL_BASIS_MODAL_SERENDIPITY, 1, 1));
+  TEST_CHECK(gkyl_dg_calc_pkpm_vars_limiter_has_fast_cu(GKYL_BASIS_MODAL_SERENDIPITY, 1, 2));
+  TEST_CHECK(gkyl_dg_calc_pkpm_vars_io_has_fast_cu(GKYL_BASIS_MODAL_SERENDIPITY, 3, 1));
+  TEST_CHECK(!gkyl_dg_calc_pkpm_vars_io_has_fast_cu(GKYL_BASIS_MODAL_TENSOR, 2, 2));
+  const int cfgs[4][2] = {{1, 1}, {1, 2}, {2, 1}, {3, 1}};
+  for (int c = 0; c < 4; ++c) {
+    int cdim = cfgs[c][0], order = cfgs[c][1], cells[] = {3, 2, 2}, gh[] = {1, 1, 1};
+    double lo[] = {-1.0, -1.0, -1.0}, hi[] = {1.0, 1.2, 1.4}, s = pow(sqrt(2.0), cdim);
+    struct gkyl_rect_grid grid;
+    gkyl_rect_grid_init(&grid, cdim, lo, hi, cells);
+    struct gkyl_range loc, ext;
+    gkyl_create_grid_ranges(&grid, gh, &ext, &loc);
+    struct gkyl_basis cbasis;
+    gkyl_cart_modal_serendip(&cbasis, cdim, order);
+    int nb = cbasis.num_basis, nbs = nb / (order + 1);
+    struct gkyl_wv_eqn *eqn[2];
+    struct gkyl_wave_geom *geom[2];
+    struct gkyl_dg_calc_pkpm_vars *up[2];
+    for (int g = 0; g < 2; ++g) {
+      eqn[g] = gkyl_wv_ten_moment_new(0.0, false, false, 0, 0, g);
+      geom[g] = gkyl_wave_geom_new(&grid, &ext, 0, 0, g);
+      up[g] = gkyl_dg_calc_pkpm_vars_new(&grid, &cbasis, &loc, eqn[g], geom[g], 0.0, g);
+    }
+    int sz[] = {3 * nb, 3 * nb, 9 * nb,         nb,     6 * nb,     4 * nb,
+                6 * nb, 9 * nb, 8 * cdim * nbs, 3 * nb, cdim * nbs, 3 * cdim * nbs,
+                9,      3 * nb, 10 * nb,        8 * nb};
+    struct gkyl_array *a[2][16], *ca[2];
+    for (int f = 0; f < 16; ++f) {
+      a[0][f] = mkarr(sz[f], ext.volume);
+      a[1][f] = gkyl_array_cu_dev_new(GKYL_DOUBLE, sz[f], ext.volume);
+      for (long i = 0; i < ext.volume; ++i) {
+        double *p = gkyl_array_fetch(a[0][f], i);
+        for (int k = 0; k < sz[f]; ++k) {
+          double base = (f == 0 && k % nb == 0) ? 3.5 * s :
+                                                  ((f == 2 && (k == 0 || k == 3 * nb)) ? s : 0.05);
+          p[k] = (f >= 10 && f <= 13) ? 0.0 : base + 0.011 * (double)((i * 5 + k * 3 + f) % 17);
+        }
+      }
+      gkyl_array_copy(a[1][f], a[0][f]);
+    }
+    ca[0] = gkyl_array_new(GKYL_INT, 1, ext.volume);
+    ca[1] = gkyl_array_cu_dev_new(GKYL_INT, 1, ext.volume);
+    gkyl_array_copy(ca[1], ca[0]);
+    for (int g = 0; g < 2; ++g) {
+      gkyl_dg_calc_pkpm_vars_pressure(up[g], &loc, a[g][2], a[g][0], a[g][6]);
+      gkyl_dg_calc_pkpm_vars_advance(
+        up[g], a[g][0], a[g][1], a[g][6], a[g][3], ca[g], a[g][7], a[g][8]
+      );
+      gkyl_dg_calc_pkpm_vars_u(up[g], a[g][0], a[g][1], ca[g], a[g][9]);
+      gkyl_dg_calc_pkpm_vars_penalization(
+        up[g], &loc, &ext, a[g][0], a[g][6], a[g][7], a[g][1], a[g][10], a[g][11]
+      );
+      gkyl_dg_calc_pkpm_integrated_vars(up[g], &loc, a[g][0], a[g][1], a[g][7], a[g][12]);
+      gkyl_dg_calc_pkpm_vars_source(up[g], &loc, a[g][4], a[g][0], a[g][1], a[g][13]);
+      gkyl_dg_calc_pkpm_vars_io(
+        up[g], &loc, a[g][0], a[g][1], a[g][6], a[g][7], a[g][5], a[g][14], a[g][15]
+      );
+      gkyl_dg_calc_pkpm_vars_limiter(up[g], &loc, a[g][7], a[g][0], a[g][6], a[g][1]);
+    }
+    struct gkyl_range er = loc;
+    er.volume = 0;
+    gkyl_dg_calc_pkpm_vars_limiter(up[1], &er, a[1][7], a[1][0], a[1][6], a[1][1]);
+    gkyl_dg_calc_pkpm_vars_io(
+      up[1], &er, a[1][0], a[1][1], a[1][6], a[1][7], a[1][5], a[1][14], a[1][15]
+    );
+    const int outs[11] = {6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1};
+    for (int o = 0; o < 11; ++o) {
+      int f = outs[o];
+      const struct gkyl_range *r = (f == 10 || f == 11) ? &ext : &loc;
+      struct gkyl_array *got = mkarr(sz[f], ext.volume);
+      gkyl_array_copy(got, a[1][f]);
+      struct gkyl_range_iter it;
+      gkyl_range_iter_init(&it, r);
+      while (gkyl_range_iter_next(&it)) {
+        long l = gkyl_range_idx(r, it.idx);
+        const double *w = gkyl_array_cfetch(a[0][f], l), *g = gkyl_array_cfetch(got, l);
+        for (int k = 0; k < sz[f]; ++k) {
+          TEST_CHECK(gkyl_compare(g[k], w[k], 1e-11));
+        }
+      }
+      gkyl_array_release(got);
+    }
+    for (int f = 0; f < 16; ++f) {
+      gkyl_array_release(a[1][f]);
+      gkyl_array_release(a[0][f]);
+    }
+    for (int g = 0; g < 2; ++g) {
+      gkyl_array_release(ca[g]);
+      gkyl_dg_calc_pkpm_vars_release(up[g]);
+      gkyl_wave_geom_release(geom[g]);
+      gkyl_wv_eqn_release(eqn[g]);
+    }
+  }
+}
 #endif
 
 TEST_LIST = {
 #ifdef GKYL_HAVE_CUDA
   {"accel_dispatch_all", test_accel_dispatch_all},
+  {"pkpm_vars_fast_gpu_parity_dev", test_pkpm_vars_fast_gpu_parity_dev},
 #endif
   {"pressure_1x_p1", test_pressure_1x_p1},
   {"u_1x_p1", test_u_1x_p1},

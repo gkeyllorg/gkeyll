@@ -32,7 +32,7 @@ gkyl_lbo_pkpm_diff_set_auxfields_cu(
   const struct gkyl_dg_eqn *eqn, struct gkyl_dg_lbo_pkpm_diff_auxfields auxin
 )
 {
-  gkyl_lbo_pkpm_diff_set_auxfields_cu_kernel<<<1, 1>>>(
+  gkyl_lbo_pkpm_diff_set_auxfields_cu_kernel<<<1, 1, 0, gkyl_cu_active_stream()>>>(
     eqn, auxin.nuSum->on_dev, auxin.nuPrimMomsSum->on_dev
   );
 }
@@ -88,7 +88,7 @@ gkyl_dg_lbo_pkpm_diff_cu_dev_new(
 )
 {
   struct dg_lbo_pkpm_diff *lbo_pkpm_diff =
-    (struct dg_lbo_pkpm_diff *)gkyl_malloc(sizeof(struct dg_lbo_pkpm_diff));
+    (struct dg_lbo_pkpm_diff *)gkyl_calloc(1, sizeof(struct dg_lbo_pkpm_diff));
 
   int cdim = cbasis->ndim, pdim = pbasis->ndim;
   int poly_order = cbasis->poly_order;

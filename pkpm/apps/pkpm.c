@@ -927,6 +927,8 @@ gkyl_pkpm_app_test_mom(
 
   gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, s->pkpm_moms_diag.marr_host, fileNm);
 
+  pkpm_array_meta_release(mt);
+
   struct gkyl_range_iter iter_old;
   gkyl_range_iter_init(&iter_old, &app->local);
   long count_old = 0;
@@ -974,12 +976,12 @@ gkyl_pkpm_update(gkyl_pkpm_app *app, double dt)
   struct gkyl_update_status status = app->update_func(app, dt);
   app->tcurr += status.dt_actual;
 
-  app->stat.total_tm += gkyl_time_diff_now_sec(wst);
-
-  // Check for any CUDA errors during time step
+  // Synchronize device before closing outer step timer and checking CUDA errors.
   if (app->use_gpu) {
+    checkCuda(cudaDeviceSynchronize());
     checkCuda(cudaGetLastError());
   }
+  app->stat.total_tm += gkyl_time_diff_now_sec(wst);
   return status;
 }
 
@@ -1274,6 +1276,7 @@ gkyl_pkpm_app_from_file_field(gkyl_pkpm_app *app, const char *fname)
     }
     if (GKYL_ARRAY_RIO_SUCCESS == rstat.io_status) {
       pkpm_field_apply_bc(app, app->field, app->field->em);
+      app->tcurr = rstat.stime;
     }
   }
 
@@ -1301,6 +1304,7 @@ gkyl_pkpm_app_from_file_species(gkyl_pkpm_app *app, int sidx, const char *fname)
     }
     if (GKYL_ARRAY_RIO_SUCCESS == rstat.io_status) {
       pkpm_species_apply_bc(app, s, s->f);
+      app->tcurr = rstat.stime;
     }
   }
 
@@ -1331,6 +1335,7 @@ gkyl_pkpm_app_from_file_fluid_species(gkyl_pkpm_app *app, int sidx, const char *
     gkyl_array_set_offset(s->fluid, 1.0, s->fluid_io, app->confBasis.num_basis);
     if (GKYL_ARRAY_RIO_SUCCESS == rstat.io_status) {
       pkpm_fluid_species_apply_bc(app, s, s->fluid);
+      app->tcurr = rstat.stime;
     }
   }
 
@@ -1359,10 +1364,14 @@ gkyl_pkpm_app_from_frame_species(gkyl_pkpm_app *app, int sidx, int frame)
   cstr fileNm_fluid = cstr_from_fmt("%s-%s_pkpm_fluid_%d.gkyl", app->name, s->info.name, frame);
   struct gkyl_app_restart_status rstat_fluid =
     gkyl_pkpm_app_from_file_fluid_species(app, sidx, fileNm_fluid.str);
+  if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+    rstat.io_status = rstat_fluid.io_status;
+  }
 
   app->species[sidx].is_first_integ_write_call = false; // append to existing diagnostic
   app->species[sidx].is_first_integ_L2_write_call = false; // append to existing diagnostic
   cstr_drop(&fileNm);
+  cstr_drop(&fileNm_fluid);
 
   return rstat;
 }
@@ -1370,12 +1379,19 @@ gkyl_pkpm_app_from_frame_species(gkyl_pkpm_app *app, int sidx, int frame)
 struct gkyl_app_restart_status
 gkyl_pkpm_app_read_from_frame(gkyl_pkpm_app *app, int frame)
 {
-  struct gkyl_app_restart_status rstat;
-
-  rstat = gkyl_pkpm_app_from_frame_field(app, frame);
+  struct gkyl_app_restart_status rstat = gkyl_pkpm_app_from_frame_field(app, frame);
 
   for (int i = 0; i < app->num_species; i++) {
-    rstat = gkyl_pkpm_app_from_frame_species(app, i, frame);
+    struct gkyl_app_restart_status s_rstat = gkyl_pkpm_app_from_frame_species(app, i, frame);
+    rstat.frame = s_rstat.frame;
+    rstat.stime = s_rstat.stime;
+    if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+      rstat.io_status = s_rstat.io_status;
+    }
+  }
+
+  if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+    app->tcurr = rstat.stime;
   }
 
   return rstat;

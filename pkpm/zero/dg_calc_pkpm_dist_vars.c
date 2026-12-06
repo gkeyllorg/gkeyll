@@ -25,6 +25,9 @@ gkyl_dg_calc_pkpm_dist_vars_new(
   int cdim = cbasis->ndim;
   up->cdim = cdim;
   int poly_order = cbasis->poly_order;
+  // Dispatch key (also copied into the device updater for the CUDA switch).
+  up->b_type = b_type;
+  up->poly_order = poly_order;
 
   up->pkpm_dist_mirror_force = choose_pkpm_dist_mirror_force_kern(b_type, cdim, poly_order);
   // Fetch the kernels in each direction

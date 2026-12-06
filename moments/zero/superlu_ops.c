@@ -42,6 +42,7 @@ struct gkyl_superlu_prob {
 gkyl_superlu_prob *
 gkyl_superlu_prob_new(int nprob, int mrow, int ncol, int nrhs)
 {
+  assert(nprob > 0 && mrow > 0 && ncol > 0 && nrhs > 0);
   assert((nprob == 1) || (nrhs == 1));
 
   struct gkyl_superlu_prob *prob = gkyl_malloc(sizeof(*prob));
@@ -51,25 +52,26 @@ gkyl_superlu_prob_new(int nprob, int mrow, int ncol, int nrhs)
   prob->ncol = ncol;
   prob->nrhs = nrhs;
 
-  prob->A = gkyl_malloc(prob->nprob * sizeof(SuperMatrix *));
-  prob->B = gkyl_malloc(prob->nprob * sizeof(SuperMatrix *));
-  prob->L = gkyl_malloc(prob->nprob * sizeof(SuperMatrix *));
-  prob->U = gkyl_malloc(prob->nprob * sizeof(SuperMatrix *));
-  for (size_t k = 0; k < prob->nprob; k++) {
+  prob->A = gkyl_malloc((size_t)prob->nprob * sizeof(SuperMatrix *));
+  prob->B = gkyl_malloc((size_t)prob->nprob * sizeof(SuperMatrix *));
+  prob->L = gkyl_malloc((size_t)prob->nprob * sizeof(SuperMatrix *));
+  prob->U = gkyl_malloc((size_t)prob->nprob * sizeof(SuperMatrix *));
+  for (size_t k = 0; k < (size_t)prob->nprob; k++) {
     prob->A[k] = gkyl_malloc(sizeof(SuperMatrix));
     prob->B[k] = gkyl_malloc(sizeof(SuperMatrix));
     prob->L[k] = gkyl_malloc(sizeof(SuperMatrix));
     prob->U[k] = gkyl_malloc(sizeof(SuperMatrix));
   }
 
-  prob->rhs = doubleMalloc(mrow * GKYL_MAX2(nprob, nrhs));
+  size_t total_rhs = (size_t)mrow * (size_t)GKYL_MAX2(nprob, nrhs);
+  prob->rhs = doubleMalloc(total_rhs);
   prob->perm_c = intMalloc(ncol);
-  prob->perm_r = gkyl_malloc(prob->nprob * sizeof(int *));
-  for (size_t k = 0; k < prob->nprob; k++) {
+  prob->perm_r = gkyl_malloc((size_t)prob->nprob * sizeof(int *));
+  for (size_t k = 0; k < (size_t)prob->nprob; k++) {
     prob->perm_r[k] = intMalloc(mrow);
   }
 
-  prob->Glu = gkyl_malloc(prob->nprob * sizeof(GlobalLU_t));
+  prob->Glu = gkyl_malloc((size_t)prob->nprob * sizeof(GlobalLU_t));
 
   // Set the default input options.
   set_default_options(&prob->options);
@@ -89,14 +91,14 @@ gkyl_superlu_prob_new(int nprob, int mrow, int ncol, int nrhs)
   prob->trans = NOTRANS;
 
   // Create the RHS matrix B, with random data for now.
-  for (size_t k = 0; k < mrow * GKYL_MAX2(nprob, nrhs); k++) {
+  for (size_t k = 0; k < total_rhs; k++) {
     prob->rhs[k] = 1.0;
   }
 
-  for (size_t k = 0; k < prob->nprob; k++) {
+  for (size_t k = 0; k < (size_t)prob->nprob; k++) {
     dCreate_Dense_Matrix(
-      prob->B[k], prob->mrow, prob->nrhs, &prob->rhs[k * prob->mrow], prob->mrow, SLU_DN, SLU_D,
-      SLU_GE
+      prob->B[k], prob->mrow, prob->nrhs, &prob->rhs[k * (size_t)prob->mrow], prob->mrow, SLU_DN,
+      SLU_D, SLU_GE
     );
   }
 
@@ -266,9 +268,9 @@ gkyl_superlu_brhs_from_triples(struct gkyl_superlu_prob *prob, struct gkyl_mat_t
 
   // sorted (column-major order) keys (linear indices to flattened matrix)
   gkyl_mat_triples_iter *iter = gkyl_mat_triples_iter_new(tri);
-  for (size_t k = 0; k < prob->nprob; k++) {
+  for (size_t k = 0; k < (size_t)prob->nprob; k++) {
     double *B_curr = (double *)((DNformat *)prob->B[k]->Store)->nzval;
-    for (size_t i = 0; i < prob->mrow * prob->nrhs; i++) {
+    for (size_t i = 0; i < (size_t)prob->mrow * (size_t)prob->nrhs; i++) {
       gkyl_mat_triples_iter_next(iter); // bump iterator
       struct gkyl_mtriple mt = gkyl_mat_triples_iter_at(iter);
       B_curr[i] = mt.val;
@@ -280,10 +282,11 @@ gkyl_superlu_brhs_from_triples(struct gkyl_superlu_prob *prob, struct gkyl_mat_t
 void
 gkyl_superlu_brhs_from_array(struct gkyl_superlu_prob *prob, const double *bin)
 {
-  for (size_t k = 0; k < prob->nprob; k++) {
+  for (size_t k = 0; k < (size_t)prob->nprob; k++) {
     double *B_curr = (double *)((DNformat *)prob->B[k]->Store)->nzval;
-    for (size_t i = 0; i < prob->mrow * prob->nrhs; i++) {
-      B_curr[i] = bin[k * prob->mrow * prob->nrhs + i];
+    size_t n_entries = (size_t)prob->mrow * (size_t)prob->nrhs;
+    for (size_t i = 0; i < n_entries; i++) {
+      B_curr[i] = bin[k * n_entries + i];
     }
   }
 }
@@ -422,7 +425,7 @@ gkyl_superlu_amat_update_from_triples(struct gkyl_superlu_prob *prob, struct gky
 double
 gkyl_superlu_get_rhs_ij(struct gkyl_superlu_prob *prob, long ielement, long jprob)
 {
-  return prob->rhs[jprob * prob->mrow + ielement];
+  return prob->rhs[(size_t)jprob * (size_t)prob->mrow + (size_t)ielement];
 }
 
 double

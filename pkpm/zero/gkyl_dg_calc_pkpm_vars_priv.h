@@ -152,10 +152,34 @@ struct gkyl_dg_calc_pkpm_vars {
   pkpm_penalization_t
     pkpm_penalization[3]; // kernel for computing pkpm acceleration and Lax variables
   pkpm_limiter_t pkpm_limiter[3]; // kernel for limiting slopes of fluid variables
+  bool use_fast_limiter_cu; // true if the -rdc=false direct-dispatch limiter handles this basis
+  bool use_fast_vars_cu; // true if the -rdc=false direct-dispatch vars kernels handle this basis
+  enum gkyl_basis_type b_type; // basis type (host mirror, for fast dispatch)
 
   uint32_t flags;
   struct gkyl_dg_calc_pkpm_vars *on_dev; // pointer to itself or device data
 };
+
+#ifdef GKYL_HAVE_CUDA
+// Self-contained -rdc=false limiter/io fast paths (dg_calc_pkpm_vars_fast_cu.cu).
+EXTERN_C_BEG
+bool gkyl_dg_calc_pkpm_vars_limiter_has_fast_cu(
+  enum gkyl_basis_type b_type, int cdim, int poly_order
+);
+bool gkyl_dg_calc_pkpm_vars_io_has_fast_cu(enum gkyl_basis_type b_type, int cdim, int poly_order);
+bool gkyl_dg_calc_pkpm_vars_limiter_fast_cu(
+  struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *prim, const struct gkyl_array *vlasov_pkpm_moms,
+  const struct gkyl_array *p_ij, struct gkyl_array *fluid
+);
+bool gkyl_dg_calc_pkpm_vars_io_fast_cu(
+  struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *vlasov_pkpm_moms, const struct gkyl_array *euler_pkpm,
+  const struct gkyl_array *p_ij, const struct gkyl_array *prim, const struct gkyl_array *pkpm_accel,
+  struct gkyl_array *fluid_io, struct gkyl_array *pkpm_vars_io
+);
+EXTERN_C_END
+#endif
 
 // Set matrices for computing pkpm primitive vars, e.g., ux,uy,uz (Serendipity kernels)
 GKYL_CU_D static const gkyl_dg_pkpm_set_kern_list ser_pkpm_set_kernels[] = {

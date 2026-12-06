@@ -1,6 +1,167 @@
 #include <gkyl_fem_poisson.h>
 #include <gkyl_fem_poisson_priv.h>
 #include <gkyl_array_reduce.h>
+#include <limits.h>
+
+static void
+fem_poisson_eval_local_lhs(
+  lhsstencil_t ker, const double *eps_p, const double *kSq_p, const double *dx,
+  const double *bcvals, int nb, double M[8][8]
+)
+{
+  long loc_idx[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+  for (int i = 0; i < nb; ++i) {
+    for (int j = 0; j < nb; ++j) {
+      M[i][j] = 0.0;
+    }
+  }
+  struct gkyl_mat_triples *lt = gkyl_mat_triples_new(nb, nb);
+  ker(eps_p, kSq_p, dx, bcvals, loc_idx, lt);
+  struct gkyl_mat_triples_iter *it = gkyl_mat_triples_iter_new(lt);
+  while (gkyl_mat_triples_iter_next(it)) {
+    struct gkyl_mtriple mt = gkyl_mat_triples_iter_at(it);
+    M[mt.row][mt.col] = mt.val;
+  }
+  gkyl_mat_triples_iter_release(it);
+  gkyl_mat_triples_release(lt);
+}
+
+static void
+fem_poisson_lhs_assemble_singleton_cell(
+  const struct gkyl_fem_poisson *up, const double *eps_p, const double *kSq_p, const int *idx1,
+  struct gkyl_mat_triples *tri
+)
+{
+  const int nb = up->num_basis;
+  assert(nb <= 8);
+  double A_in[8][8], A_tot[8][8], A_f[8][8];
+  bool pinned[8] = {false};
+
+  fem_poisson_eval_local_lhs(up->kernels->lhsker[0], eps_p, kSq_p, up->dx, up->bcvals, nb, A_in);
+  for (int i = 0; i < nb; ++i) {
+    for (int j = 0; j < nb; ++j) {
+      A_tot[i][j] = A_in[i][j];
+    }
+  }
+
+  for (int d = 0; d < up->ndim; ++d) {
+    if (up->isdirperiodic[d]) {
+      continue;
+    }
+    for (int side = 0; side < 2; ++side) {
+      bool active = (side == 0) ? (idx1[d] == 1) : (idx1[d] == up->num_cells[d]);
+      if (!active) {
+        continue;
+      }
+      enum gkyl_poisson_bc_type bc = (side == 0) ? up->bc_lo[d] : up->bc_up[d];
+      if (fem_poisson_bc_is_dirichlet(bc)) {
+        for (int i = 0; i < nb; ++i) {
+          if (fem_poisson_node_on_face(up->ndim, up->poly_order, i, d, side)) {
+            pinned[i] = true;
+          }
+        }
+      } else {
+        int kf = fem_poisson_single_face_keri(d, side);
+        fem_poisson_eval_local_lhs(
+          up->kernels->lhsker[kf], eps_p, kSq_p, up->dx, up->bcvals, nb, A_f
+        );
+        for (int i = 0; i < nb; ++i) {
+          for (int j = 0; j < nb; ++j) {
+            A_tot[i][j] += (A_f[i][j] - A_in[i][j]);
+          }
+        }
+      }
+    }
+  }
+
+  for (int i = 0; i < nb; ++i) {
+    if (pinned[i]) {
+      for (int j = 0; j < nb; ++j) {
+        gkyl_mat_triples_insert(tri, up->globalidx[i], up->globalidx[j], 0.0);
+      }
+      gkyl_mat_triples_insert(tri, up->globalidx[i], up->globalidx[i], 1.0);
+    } else {
+      for (int j = 0; j < nb; ++j) {
+        gkyl_mat_triples_accum(tri, up->globalidx[i], up->globalidx[j], A_tot[i][j]);
+      }
+    }
+  }
+}
+
+static void
+fem_poisson_rhs_assemble_singleton_cell(
+  const struct gkyl_fem_poisson *up, const double *eps_p, const double *rhsin_p,
+  const double *phibc_p, const int *idx1, double *brhs_p
+)
+{
+  const int nb = up->num_basis;
+  assert(nb <= 8);
+  long loc_idx[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+  double b_in[8] = {0.0};
+  double b_tot[8] = {0.0};
+  bool pinned[8] = {false};
+
+  up->kernels->srcker[0](eps_p, up->dx, rhsin_p, up->bcvals, phibc_p, loc_idx, b_in);
+  for (int i = 0; i < nb; ++i) {
+    b_tot[i] = b_in[i];
+  }
+
+  // Pass 1: accumulate additive non-Dirichlet (Neumann/Robin) face deltas.
+  for (int d = 0; d < up->ndim; ++d) {
+    if (up->isdirperiodic[d]) {
+      continue;
+    }
+    for (int side = 0; side < 2; ++side) {
+      bool active = (side == 0) ? (idx1[d] == 1) : (idx1[d] == up->num_cells[d]);
+      if (!active) {
+        continue;
+      }
+      enum gkyl_poisson_bc_type bc = (side == 0) ? up->bc_lo[d] : up->bc_up[d];
+      if (!fem_poisson_bc_is_dirichlet(bc)) {
+        double b_f[8] = {0.0};
+        int kf = fem_poisson_single_face_keri(d, side);
+        up->kernels->srcker[kf](eps_p, up->dx, rhsin_p, up->bcvals, phibc_p, loc_idx, b_f);
+        for (int i = 0; i < nb; ++i) {
+          b_tot[i] += (b_f[i] - b_in[i]);
+        }
+      }
+    }
+  }
+
+  // Pass 2: apply Dirichlet / Dirichlet-varying face overwrites in stock
+  // dimension precedence (higher dimension overrides lower at corners).
+  for (int d = 0; d < up->ndim; ++d) {
+    if (up->isdirperiodic[d]) {
+      continue;
+    }
+    for (int side = 0; side < 2; ++side) {
+      bool active = (side == 0) ? (idx1[d] == 1) : (idx1[d] == up->num_cells[d]);
+      if (!active) {
+        continue;
+      }
+      enum gkyl_poisson_bc_type bc = (side == 0) ? up->bc_lo[d] : up->bc_up[d];
+      if (fem_poisson_bc_is_dirichlet(bc)) {
+        double b_f[8] = {0.0};
+        int kf = fem_poisson_single_face_keri(d, side);
+        up->kernels->srcker[kf](eps_p, up->dx, rhsin_p, up->bcvals, phibc_p, loc_idx, b_f);
+        for (int i = 0; i < nb; ++i) {
+          if (fem_poisson_node_on_face(up->ndim, up->poly_order, i, d, side)) {
+            b_tot[i] = b_f[i];
+            pinned[i] = true;
+          }
+        }
+      }
+    }
+  }
+
+  for (int i = 0; i < nb; ++i) {
+    if (pinned[i]) {
+      brhs_p[up->globalidx[i]] = b_tot[i];
+    } else {
+      brhs_p[up->globalidx[i]] += b_tot[i];
+    }
+  }
+}
 
 static void
 fem_poisson_bias_src_disabled(gkyl_fem_poisson *up, struct gkyl_array *rhsin)
@@ -20,15 +181,16 @@ fem_poisson_bias_src_enabled(gkyl_fem_poisson *up, struct gkyl_array *rhsin)
 #endif
 
   gkyl_range_iter_init(&up->solve_iter, up->solve_range);
-  int idx0[GKYL_MAX_CDIM];
+  int idx0[GKYL_MAX_CDIM], idx1[GKYL_MAX_CDIM];
   double *brhs_p = gkyl_array_fetch(up->brhs, 0);
   while (gkyl_range_iter_next(&up->solve_iter)) {
     long linidx = gkyl_range_idx(up->solve_range, up->solve_iter.idx);
 
-    int keri = idx_to_inup_ker(up->ndim, up->num_cells, up->solve_iter.idx);
     for (size_t d = 0; d < up->ndim; d++) {
-      idx0[d] = up->solve_iter.idx[d] - 1;
+      idx0[d] = up->solve_iter.idx[d] - up->solve_range->lower[d];
+      idx1[d] = idx0[d] + 1;
     }
+    int keri = idx_to_inup_ker(up->ndim, up->num_cells, idx1);
     up->kernels->l2g[keri](up->num_cells, idx0, up->globalidx);
 
     for (int i = 0; i < up->num_bias_plane; i++) {
@@ -153,8 +315,14 @@ gkyl_fem_poisson_new(
       assert(false);
     }
   }
+  up->has_singleton_nonper = false;
   for (int d = 0; d < up->ndim; d++) {
     up->isdirperiodic[d] = bcs->lo_type[d] == GKYL_POISSON_PERIODIC;
+    up->bc_lo[d] = bcs->lo_type[d];
+    up->bc_up[d] = bcs->up_type[d];
+    if (!up->isdirperiodic[d] && up->num_cells[d] == 1) {
+      up->has_singleton_nonper = true;
+    }
   }
   up->isdomperiodic = true;
   for (int d = 0; d < up->ndim; d++) {
@@ -265,20 +433,23 @@ gkyl_fem_poisson_new(
 
 #ifdef GKYL_HAVE_CUDA
   if (up->use_gpu) {
-    fem_poisson_choose_kernels_cu(&basis, bcs, up->isvareps, up->isdirperiodic, up->kernels_cu);
+    fem_poisson_choose_kernels_cu(up, bcs);
   }
 #endif
 
   // Create a linear Ax=B problem. Here A is the discrete (global) matrix
   // representation of the LHS of the Helmholtz equation.
+  // SuperLU / cuDSS / cuSOLVER backends use 32-bit int dimensions.
+  assert(up->numnodes_global > 0 && up->numnodes_global <= INT_MAX);
 #ifdef GKYL_HAVE_CUDA
   if (up->use_gpu) {
-    up->prob_cu = gkyl_culinsolver_prob_new(1, up->numnodes_global, up->numnodes_global, 1);
+    up->prob_cu =
+      gkyl_culinsolver_prob_new(1, (int)up->numnodes_global, (int)up->numnodes_global, 1);
   } else {
-    up->prob = gkyl_superlu_prob_new(1, up->numnodes_global, up->numnodes_global, 1);
+    up->prob = gkyl_superlu_prob_new(1, (int)up->numnodes_global, (int)up->numnodes_global, 1);
   }
 #else
-  up->prob = gkyl_superlu_prob_new(1, up->numnodes_global, up->numnodes_global, 1);
+  up->prob = gkyl_superlu_prob_new(1, (int)up->numnodes_global, (int)up->numnodes_global, 1);
 #endif
 
   // Assign non-zero elements in A.
@@ -290,7 +461,7 @@ gkyl_fem_poisson_new(
   }
 #endif
   gkyl_range_iter_init(&up->solve_iter, up->solve_range);
-  int idx0[GKYL_MAX_CDIM];
+  int idx0[GKYL_MAX_CDIM], idx1[GKYL_MAX_CDIM];
   while (gkyl_range_iter_next(&up->solve_iter)) {
     long linidx = gkyl_range_idx(up->solve_range, up->solve_iter.idx);
 
@@ -299,15 +470,20 @@ gkyl_fem_poisson_new(
     double *kSq_p = up->ishelmholtz ? gkyl_array_fetch(kSq_ho, linidx) :
                                       gkyl_array_fetch(kSq_ho, 0);
 
-    int keri = idx_to_inup_ker(up->ndim, up->num_cells, up->solve_iter.idx);
     for (size_t d = 0; d < up->ndim; d++) {
-      idx0[d] = up->solve_iter.idx[d] - 1;
+      idx0[d] = up->solve_iter.idx[d] - up->solve_range->lower[d];
+      idx1[d] = idx0[d] + 1;
     }
+    int keri = idx_to_inup_ker(up->ndim, up->num_cells, idx1);
     up->kernels->l2g[keri](up->num_cells, idx0, up->globalidx);
 
     // Apply the -nabla . (epsilon*nabla)-kSq stencil.
-    keri = idx_to_inloup_ker(up->ndim, up->num_cells, up->solve_iter.idx);
-    up->kernels->lhsker[keri](eps_p, kSq_p, up->dx, up->bcvals, up->globalidx, tri[0]);
+    if (up->has_singleton_nonper) {
+      fem_poisson_lhs_assemble_singleton_cell(up, eps_p, kSq_p, idx1, tri[0]);
+    } else {
+      keri = idx_to_inloup_ker(up->ndim, up->num_cells, idx1);
+      up->kernels->lhsker[keri](eps_p, kSq_p, up->dx, up->bcvals, up->globalidx, tri[0]);
+    }
   }
 
   if (up->num_bias_plane > 0) {
@@ -317,10 +493,11 @@ gkyl_fem_poisson_new(
     while (gkyl_range_iter_next(&up->solve_iter)) {
       long linidx = gkyl_range_idx(up->solve_range, up->solve_iter.idx);
 
-      int keri = idx_to_inup_ker(up->ndim, up->num_cells, up->solve_iter.idx);
       for (size_t d = 0; d < up->ndim; d++) {
-        idx0[d] = up->solve_iter.idx[d] - 1;
+        idx0[d] = up->solve_iter.idx[d] - up->solve_range->lower[d];
+        idx1[d] = idx0[d] + 1;
       }
+      int keri = idx_to_inup_ker(up->ndim, up->num_cells, idx1);
       up->kernels->l2g[keri](up->num_cells, idx0, up->globalidx);
 
       for (int i = 0; i < bias_planes->num_bias_plane; i++) {
@@ -442,7 +619,7 @@ gkyl_fem_poisson_set_rhs(
   gkyl_array_clear(up->brhs, 0.0);
 
   gkyl_range_iter_init(&up->solve_iter, up->solve_range);
-  int idx0[GKYL_MAX_CDIM];
+  int idx0[GKYL_MAX_CDIM], idx1[GKYL_MAX_CDIM];
   double *brhs_p = gkyl_array_fetch(up->brhs, 0);
   while (gkyl_range_iter_next(&up->solve_iter)) {
     long linidx = gkyl_range_idx(up->solve_range, up->solve_iter.idx);
@@ -452,16 +629,21 @@ gkyl_fem_poisson_set_rhs(
     double *rhsin_p = gkyl_array_fetch(rhsin, linidx);
     const double *phibc_p = up->isdirichletvar ? gkyl_array_cfetch(phibc, linidx) : NULL;
 
-    int keri = idx_to_inup_ker(up->ndim, up->num_cells, up->solve_iter.idx);
     for (size_t d = 0; d < up->ndim; d++) {
-      idx0[d] = up->solve_iter.idx[d] - 1;
+      idx0[d] = up->solve_iter.idx[d] - up->solve_range->lower[d];
+      idx1[d] = idx0[d] + 1;
     }
+    int keri = idx_to_inup_ker(up->ndim, up->num_cells, idx1);
     up->kernels->l2g[keri](up->num_cells, idx0, up->globalidx);
 
     // Apply the RHS source stencil. It's mostly the mass matrix times a
     // modal-to-nodal operator times the source, modified by BCs in skin cells.
-    keri = idx_to_inloup_ker(up->ndim, up->num_cells, up->solve_iter.idx);
-    up->kernels->srcker[keri](eps_p, up->dx, rhsin_p, up->bcvals, phibc_p, up->globalidx, brhs_p);
+    if (up->has_singleton_nonper) {
+      fem_poisson_rhs_assemble_singleton_cell(up, eps_p, rhsin_p, phibc_p, idx1, brhs_p);
+    } else {
+      keri = idx_to_inloup_ker(up->ndim, up->num_cells, idx1);
+      up->kernels->srcker[keri](eps_p, up->dx, rhsin_p, up->bcvals, phibc_p, up->globalidx, brhs_p);
+    }
   }
   if (up->pin_gauge) {
     brhs_p[0] = 0.0; // gauge equation phi_0 = 0 (see the matrix assembly).
@@ -491,17 +673,18 @@ gkyl_fem_poisson_solve(gkyl_fem_poisson *up, struct gkyl_array *phiout)
 
   gkyl_array_clear(phiout, 0.0);
 
-  int idx0[GKYL_MAX_CDIM];
+  int idx0[GKYL_MAX_CDIM], idx1[GKYL_MAX_CDIM];
   gkyl_range_iter_init(&up->solve_iter, up->solve_range);
   while (gkyl_range_iter_next(&up->solve_iter)) {
     long linidx = gkyl_range_idx(up->solve_range, up->solve_iter.idx);
 
     double *phiout_p = gkyl_array_fetch(phiout, linidx);
 
-    int keri = idx_to_inup_ker(up->ndim, up->num_cells, up->solve_iter.idx);
     for (size_t d = 0; d < up->ndim; d++) {
-      idx0[d] = up->solve_iter.idx[d] - 1;
+      idx0[d] = up->solve_iter.idx[d] - up->solve_range->lower[d];
+      idx1[d] = idx0[d] + 1;
     }
+    int keri = idx_to_inup_ker(up->ndim, up->num_cells, idx1);
     up->kernels->l2g[keri](up->num_cells, idx0, up->globalidx);
 
     up->kernels->solker(gkyl_superlu_get_rhs_ptr(up->prob, 0), up->globalidx, phiout_p);

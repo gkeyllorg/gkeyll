@@ -33,6 +33,11 @@ typedef struct {
 struct gkyl_dg_calc_pkpm_dist_vars {
   struct gkyl_rect_grid phase_grid; // Phase space grid for cell spacing and cell center
   int cdim; // Configuration space dimensionality
+  // Basis dispatch key: the CUDA updater selects a specialized __global__ kernel
+  // per (b_type, cdim, poly_order) on the host instead of registering a device
+  // function pointer (see dg_calc_pkpm_dist_vars_cu.cu).
+  enum gkyl_basis_type b_type;
+  int poly_order;
   pkpm_dist_mirror_force_t
     pkpm_dist_mirror_force; // kernel for computing distribution function sources
   pkpm_dist_div_ppar_t pkpm_dist_div_ppar[3]; // kernel for computing consistent div(p_par b)

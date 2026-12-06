@@ -61,8 +61,8 @@ forward_euler(
 struct gkyl_update_status
 moment_update_ssp_rk3(gkyl_moment_app *app, double dt0)
 {
-  const struct gkyl_array *fin[app->num_species];
-  struct gkyl_array *fout[app->num_species];
+  const struct gkyl_array *fin[GKYL_MAX_SPECIES];
+  struct gkyl_array *fout[GKYL_MAX_SPECIES];
   struct gkyl_update_status st = {.success = true};
 
   // time-stepper state

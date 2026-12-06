@@ -129,30 +129,25 @@ pkpm_update_explicit_ssp_rk3(gkyl_pkpm_app *app, double dt0)
 
             dt = st.dt_actual;
             state = RK_STAGE_1; // restart from stage 1
-
-            app->stat.nstage_2_fail += 1;
           } else {
+            // Combine into the state in place: f, fluid and em are only written once the step is
+            // accepted, so a rejection above restarts from them unchanged.
             for (int i = 0; i < ns; ++i) {
               array_combine(
-                app->species[i].f1, 1.0 / 3.0, app->species[i].f, 2.0 / 3.0, app->species[i].fnew,
+                app->species[i].f, 1.0 / 3.0, app->species[i].f, 2.0 / 3.0, app->species[i].fnew,
                 &app->species[i].local_ext
               );
-              gkyl_array_copy_range(
-                app->species[i].f, app->species[i].f1, &app->species[i].local_ext
-              );
             }
             for (int i = 0; i < ns; ++i) {
               array_combine(
-                app->species[i].fluid1, 1.0 / 3.0, app->species[i].fluid, 2.0 / 3.0,
+                app->species[i].fluid, 1.0 / 3.0, app->species[i].fluid, 2.0 / 3.0,
                 app->species[i].fluidnew, &app->local_ext
               );
-              gkyl_array_copy_range(app->species[i].fluid, app->species[i].fluid1, &app->local_ext);
             }
             array_combine(
-              app->field->em1, 1.0 / 3.0, app->field->em, 2.0 / 3.0, app->field->emnew,
+              app->field->em, 1.0 / 3.0, app->field->em, 2.0 / 3.0, app->field->emnew,
               &app->local_ext
             );
-            gkyl_array_copy_range(app->field->em, app->field->em1, &app->local_ext);
 
             state = RK_COMPLETE;
           }

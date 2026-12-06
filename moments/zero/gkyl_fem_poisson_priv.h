@@ -7193,6 +7193,9 @@ struct gkyl_fem_poisson {
 #endif
   bool isdirichletvar; // True if using a spatially varying Dirichlet BC.
   bool isdirperiodic[GKYL_MAX_CDIM]; // =true if direction is periodic.
+  enum gkyl_poisson_bc_type bc_lo[GKYL_MAX_CDIM];
+  enum gkyl_poisson_bc_type bc_up[GKYL_MAX_CDIM];
+  bool has_singleton_nonper; // =true if any non-periodic axis has num_cells[d] == 1.
 
   struct gkyl_array *epsilon; // permittivity.
   bool isvareps; // indicate if permittivity is a tensor/varies in space.
@@ -7220,6 +7223,14 @@ struct gkyl_fem_poisson {
 #ifdef GKYL_HAVE_CUDA
   struct gkyl_culinsolver_prob *prob_cu;
   struct gkyl_array *brhs_cu;
+  int lo_state_cu[GKYL_MAX_CDIM];
+  int up_state_cu[GKYL_MAX_CDIM];
+  void (*set_rhs_cu)(
+    struct gkyl_fem_poisson *up, struct gkyl_array *rhsin, const struct gkyl_array *phibc_cu,
+    double *rhs_cu
+  );
+  void (*bias_src_cu)(struct gkyl_fem_poisson *up, struct gkyl_array *rhsin, double *rhs_cu);
+  void (*get_sol_cu)(struct gkyl_fem_poisson *up, struct gkyl_array *phiout, double *x_cu);
 #endif
 
   long *globalidx;
@@ -7233,10 +7244,16 @@ struct gkyl_fem_poisson {
   bias_src_func_t bias_plane_src; // Function to enforce biasing in RHS source.
 };
 
-void fem_poisson_choose_kernels_cu(
-  const struct gkyl_basis *basis, const struct gkyl_poisson_bc *bcs, bool isvareps,
-  const bool *isdirperiodic, struct gkyl_fem_poisson_kernels *kers
+#ifdef GKYL_HAVE_CUDA
+void fem_poisson_choose_kernels_cu(struct gkyl_fem_poisson *up, const struct gkyl_poisson_bc *bcs);
+
+// Self-contained -rdc=false fast path (fem_poisson_fast_cu.cu): direct
+// solution-transfer stencils for 1x/2x serendipity p1.
+bool gkyl_fem_poisson_has_fast_sol_cu(int dim, int poly_order, enum gkyl_basis_type b_type);
+bool gkyl_fem_poisson_get_sol_fast_cu(
+  struct gkyl_fem_poisson *up, struct gkyl_array *phiout, double *x_cu
 );
+#endif
 
 static long
 gkyl_fem_poisson_global_num_nodes(
@@ -7590,6 +7607,43 @@ idx_to_inloup_ker(const int dim, const int *num_cells, const int *idx)
     }
   }
   return iout;
+}
+
+GKYL_CU_DH static inline bool
+fem_poisson_bc_is_dirichlet(enum gkyl_poisson_bc_type t)
+{
+  return t == GKYL_POISSON_DIRICHLET || t == GKYL_POISSON_DIRICHLET_VARYING;
+}
+
+GKYL_CU_DH static inline int
+fem_poisson_single_face_keri(int dir, int is_upper)
+{
+  return (dir == 0 ? 1 : 3) + (is_upper ? 1 : 0);
+}
+
+GKYL_CU_DH static inline bool
+fem_poisson_node_on_face(int ndim, int poly_order, int node, int dir, int is_upper)
+{
+  if (ndim == 1) {
+    if (poly_order == 1) {
+      return is_upper ? (node == 1) : (node == 0);
+    }
+    return is_upper ? (node == 2) : (node == 0);
+  }
+  if (ndim == 2) {
+    if (poly_order == 1) {
+      if (dir == 0) {
+        return is_upper ? (node == 1 || node == 3) : (node == 0 || node == 2);
+      }
+      return is_upper ? (node == 2 || node == 3) : (node == 0 || node == 1);
+    }
+    if (dir == 0) {
+      return is_upper ? (node == 2 || node == 4 || node == 7) :
+                        (node == 0 || node == 3 || node == 5);
+    }
+    return is_upper ? (node == 5 || node == 6 || node == 7) : (node == 0 || node == 1 || node == 2);
+  }
+  return false;
 }
 
 #ifdef GKYL_HAVE_CUDA

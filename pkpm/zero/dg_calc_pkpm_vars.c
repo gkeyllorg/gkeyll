@@ -35,6 +35,9 @@ gkyl_dg_calc_pkpm_vars_new(
   up->cdim = cdim;
   up->poly_order = poly_order;
   up->Ncomp = 9;
+  up->use_fast_limiter_cu = false;
+  up->use_fast_vars_cu = false;
+  up->b_type = cbasis->b_type;
   up->mem_range = *mem_range;
 
   up->wv_eqn = gkyl_wv_eqn_acquire(wv_eqn);
@@ -120,8 +123,10 @@ gkyl_dg_calc_pkpm_vars_advance(
 
     int *cell_avg_prim_d = gkyl_array_fetch(cell_avg_prim, loc);
 
+    struct gkyl_nmat As_cell = gkyl_nmat_view_at(up->As, (size_t)count);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(up->xs, (size_t)count);
     cell_avg_prim_d[0] = up->pkpm_set(
-      count, up->As, up->xs, vlasov_pkpm_moms_d, euler_pkpm_d, p_ij_d, pkpm_div_ppar_d
+      0, &As_cell, &xs_cell, vlasov_pkpm_moms_d, euler_pkpm_d, p_ij_d, pkpm_div_ppar_d
     );
 
     count += up->Ncomp;
@@ -140,7 +145,8 @@ gkyl_dg_calc_pkpm_vars_advance(
     double *prim_d = gkyl_array_fetch(prim, loc);
     double *prim_surf_d = gkyl_array_fetch(prim_surf, loc);
 
-    up->pkpm_copy(count, up->xs, prim_d, prim_surf_d);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(up->xs, (size_t)count);
+    up->pkpm_copy(0, &xs_cell, prim_d, prim_surf_d);
 
     count += up->Ncomp;
   }
@@ -170,8 +176,10 @@ gkyl_dg_calc_pkpm_vars_u(
 
     int *cell_avg_prim_d = gkyl_array_fetch(cell_avg_prim, loc);
 
+    struct gkyl_nmat As_u_cell = gkyl_nmat_view_at(up->As_u, (size_t)count);
+    struct gkyl_nmat xs_u_cell = gkyl_nmat_view_at(up->xs_u, (size_t)count);
     cell_avg_prim_d[0] =
-      up->pkpm_u_set(count, up->As_u, up->xs_u, vlasov_pkpm_moms_d, euler_pkpm_d);
+      up->pkpm_u_set(0, &As_u_cell, &xs_u_cell, vlasov_pkpm_moms_d, euler_pkpm_d);
 
     count += 3;
   }
@@ -188,7 +196,8 @@ gkyl_dg_calc_pkpm_vars_u(
 
     double *pkpm_u_d = gkyl_array_fetch(pkpm_u, loc);
 
-    up->pkpm_u_copy(count, up->xs_u, pkpm_u_d);
+    struct gkyl_nmat xs_u_cell = gkyl_nmat_view_at(up->xs_u, (size_t)count);
+    up->pkpm_u_copy(0, &xs_u_cell, pkpm_u_d);
 
     count += 3;
   }

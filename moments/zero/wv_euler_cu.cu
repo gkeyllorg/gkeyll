@@ -60,7 +60,7 @@ wv_euler_set_cu_dev_ptrs(enum gkyl_wv_euler_rp rp_type, struct wv_euler *euler)
 struct gkyl_wv_eqn *
 gkyl_wv_euler_cu_dev_inew(const struct gkyl_wv_euler_inp *inp)
 {
-  struct wv_euler *euler = (struct wv_euler *)gkyl_malloc(sizeof(struct wv_euler));
+  struct wv_euler *euler = (struct wv_euler *)gkyl_calloc(1, sizeof(struct wv_euler));
 
   euler->eqn.type = GKYL_EQN_EULER;
   euler->eqn.num_equations = 5;
@@ -71,10 +71,10 @@ gkyl_wv_euler_cu_dev_inew(const struct gkyl_wv_euler_inp *inp)
   euler->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(euler->eqn.flags);
   euler->eqn.ref_count = gkyl_ref_count_init(gkyl_euler_free);
-
-  // copy the host struct to device struct
+  // Device copy must not carry a host embed_geo pointer (zeroed by gkyl_calloc).
   struct wv_euler *euler_cu = (struct wv_euler *)gkyl_cu_malloc(sizeof(struct wv_euler));
   gkyl_cu_memcpy(euler_cu, euler, sizeof(struct wv_euler), GKYL_CU_MEMCPY_H2D);
+  euler->eqn.embed_geo = inp->embed_geo;
 
   wv_euler_set_cu_dev_ptrs<<<1, 1>>>(inp->rp_type, euler_cu);
 

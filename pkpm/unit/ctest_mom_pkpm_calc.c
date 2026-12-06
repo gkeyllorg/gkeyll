@@ -17,6 +17,8 @@
 
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_updater_moment_pkpm.h>
+#include <gkyl_dg_updater_moment_priv.h>
 #include <gkyl_mom_calc.h>
 #include <gkyl_mom_pkpm.h>
 #include <gkyl_mom_type.h>
@@ -122,4 +124,82 @@ test_mom_pkpm_calc_1x1v_p1()
   gkyl_proj_on_basis_release(proj);
 }
 
-TEST_LIST = {{"mom_pkpm_calc_1x1v_p1", test_mom_pkpm_calc_1x1v_p1}, {NULL, NULL}};
+#ifdef GKYL_HAVE_CUDA
+extern bool gkyl_mom_pkpm_is_fast_cu(const struct gkyl_mom_calc *calc);
+
+void
+test_mom_pkpm_fast_dev()
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    for (int diag = 0; diag < 2; ++diag) {
+      double lo[] = {-1.0, -1.0, -1.0, -3.0}, hi[] = {1.0, 1.0, 1.0, 3.0};
+      int cells[] = {3, 2, 2, 4}, cgh[] = {1, 1, 1}, pgh[] = {1, 1, 1, 0};
+      lo[cdim] = -3.0;
+      hi[cdim] = 3.0;
+      cells[cdim] = 4;
+      pgh[cdim] = 0;
+      struct gkyl_rect_grid cgrid, pgrid;
+      gkyl_rect_grid_init(&cgrid, cdim, lo, hi, cells);
+      gkyl_rect_grid_init(&pgrid, cdim + 1, lo, hi, cells);
+      struct gkyl_basis cbasis, pbasis;
+      gkyl_cart_modal_serendip(&cbasis, cdim, 1);
+      gkyl_cart_modal_hybrid(&pbasis, cdim, 1);
+      struct gkyl_range cloc, cext, ploc, pext, vloc;
+      gkyl_create_grid_ranges(&cgrid, cgh, &cext, &cloc);
+      gkyl_create_grid_ranges(&pgrid, pgh, &pext, &ploc);
+      gkyl_range_init(&vloc, 1, (int[]){1}, (int[]){4});
+
+      struct gkyl_dg_updater_moment *uph = gkyl_dg_updater_moment_pkpm_new(
+        &pgrid, &cbasis, &pbasis, &cloc, &vloc, 1.5, diag != 0, false
+      );
+      struct gkyl_dg_updater_moment *upd = gkyl_dg_updater_moment_pkpm_new(
+        &pgrid, &cbasis, &pbasis, &cloc, &vloc, 1.5, diag != 0, true
+      );
+#ifndef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+      TEST_CHECK(gkyl_mom_pkpm_is_fast_cu(upd->up_moment));
+#endif
+      int nc[2] = {2 * pbasis.num_basis, (diag ? 8 : 4) * cbasis.num_basis};
+      long vol[2] = {pext.volume, cext.volume};
+      struct gkyl_array *h[2], *d[2], *mc = mkarr(nc[1], vol[1]);
+      for (int j = 0; j < 2; ++j) {
+        h[j] = mkarr(nc[j], vol[j]);
+        d[j] = gkyl_array_cu_dev_new(GKYL_DOUBLE, nc[j], vol[j]);
+      }
+      for (long i = 0; i < vol[0]; ++i) {
+        double *f = gkyl_array_fetch(h[0], i);
+        for (int k = 0; k < nc[0]; ++k) {
+          f[k] = 0.25 + 0.017 * (double)((i * 3 + k) % 19);
+        }
+      }
+      gkyl_array_copy(d[0], h[0]);
+      gkyl_dg_updater_moment_pkpm_advance(uph, &ploc, &cloc, h[0], h[1]);
+      gkyl_dg_updater_moment_pkpm_advance(upd, &ploc, &cloc, d[0], d[1]);
+      gkyl_array_copy(mc, d[1]);
+      struct gkyl_range_iter it;
+      gkyl_range_iter_init(&it, &cloc);
+      while (gkyl_range_iter_next(&it)) {
+        long l = gkyl_range_idx(&cloc, it.idx);
+        const double *w = gkyl_array_cfetch(h[1], l), *g = gkyl_array_cfetch(mc, l);
+        for (int k = 0; k < nc[1]; ++k) {
+          TEST_CHECK(gkyl_compare(g[k], w[k], 1e-11));
+        }
+      }
+      gkyl_array_release(mc);
+      for (int j = 0; j < 2; ++j) {
+        gkyl_array_release(d[j]);
+        gkyl_array_release(h[j]);
+      }
+      gkyl_dg_updater_moment_pkpm_release(upd);
+      gkyl_dg_updater_moment_pkpm_release(uph);
+    }
+  }
+}
+#endif
+
+TEST_LIST = {
+  {"mom_pkpm_calc_1x1v_p1", test_mom_pkpm_calc_1x1v_p1},
+#ifdef GKYL_HAVE_CUDA
+  {"mom_pkpm_fast_dev", test_mom_pkpm_fast_dev},
+#endif
+  {NULL, NULL}
+};

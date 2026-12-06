@@ -41,7 +41,7 @@ gkyl_wv_ten_moment_cu_dev_inew(const struct gkyl_wv_ten_moment_inp *inp)
   bool use_gpu = inp->use_gpu;
 
   struct wv_ten_moment *ten_moment =
-    (struct wv_ten_moment *)gkyl_malloc(sizeof(struct wv_ten_moment));
+    (struct wv_ten_moment *)gkyl_calloc(1, sizeof(struct wv_ten_moment));
 
   ten_moment->k0 = k0;
   ten_moment->use_grad_closure = use_grad_closure;
@@ -57,11 +57,11 @@ gkyl_wv_ten_moment_cu_dev_inew(const struct gkyl_wv_ten_moment_inp *inp)
   ten_moment->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(ten_moment->eqn.flags);
   ten_moment->eqn.ref_count = gkyl_ref_count_init(gkyl_ten_moment_free);
-
-  // copy the host struct to device struct
+  // Device copy must not carry a host embed_geo pointer (zeroed by gkyl_calloc).
   struct wv_ten_moment *ten_moment_cu =
     (struct wv_ten_moment *)gkyl_cu_malloc(sizeof(struct wv_ten_moment));
   gkyl_cu_memcpy(ten_moment_cu, ten_moment, sizeof(struct wv_ten_moment), GKYL_CU_MEMCPY_H2D);
+  ten_moment->eqn.embed_geo = inp->embed_geo;
 
   wv_ten_moment_set_cu_dev_ptrs<<<1, 1>>>(ten_moment_cu);
 
