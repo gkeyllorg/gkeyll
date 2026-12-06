@@ -514,6 +514,79 @@ test_null_comm_io_p1_p4_ho(void)
   gkyl_array_release(p_arr);
 }
 
+static void
+null_comm_per_sync_thin_check(bool use_gpu)
+{
+  const int cases[][6] = {{1, 4, 2, 2, 0, 0}, {4, 3, 1, 1, 0, 0}, {3, 2, 1, 1, 1, 2}};
+  const int ndims[] = {2, 2, 3};
+  for (int c = 0; c < 3; ++c) {
+    int nd = ndims[c], lo[3] = {1, 1, 1}, cuts[3] = {1, 1, 1}, dirs[3] = {0, 1, 2};
+    const int *cells = cases[c], *nghost = cases[c] + nd;
+    struct gkyl_range range, loc, ext;
+    gkyl_range_init(&range, nd, lo, cells);
+    struct gkyl_rect_decomp *decomp = gkyl_rect_decomp_new_from_cuts(nd, cuts, &range);
+    gkyl_create_ranges(&decomp->ranges[0], nghost, &ext, &loc);
+    for (int corners = 0; corners < 2; ++corners) {
+      struct gkyl_comm *comm = gkyl_null_comm_inew(&(struct gkyl_null_comm_inp){
+        .decomp = decomp,
+        .use_gpu = use_gpu,
+        .sync_corners = corners,
+      });
+      struct gkyl_array *ah = gkyl_array_new(GKYL_DOUBLE, 2, ext.volume);
+      struct gkyl_range_iter it;
+      gkyl_range_iter_init(&it, &ext);
+      while (gkyl_range_iter_next(&it)) {
+        double *v = gkyl_array_fetch(ah, gkyl_range_idx(&ext, it.idx));
+        v[0] = 100.0 * it.idx[0] + 10.0 * it.idx[1] + (nd > 2 ? it.idx[2] : 0);
+        v[1] = -v[0];
+      }
+      struct gkyl_array *arr = use_gpu ? gkyl_array_cu_dev_new(GKYL_DOUBLE, 2, ext.volume) :
+                                         gkyl_array_acquire(ah);
+      gkyl_array_copy(arr, ah);
+      TEST_CHECK(0 == gkyl_comm_array_sync_begin(comm, &loc, &ext, arr));
+      TEST_CHECK(0 == gkyl_comm_array_sync_wait(comm));
+      TEST_CHECK(0 == gkyl_comm_array_per_sync(comm, &loc, &ext, nd, dirs, arr));
+      gkyl_array_copy(ah, arr);
+
+      if (cells[0] >= nghost[0] && cells[1] >= nghost[1] && (nd < 3 || cells[2] >= nghost[2])) {
+        gkyl_range_iter_init(&it, &ext);
+        while (gkyl_range_iter_next(&it)) {
+          int w[3], out_cnt = 0;
+          for (int d = 0; d < nd; ++d) {
+            bool o = it.idx[d] < loc.lower[d] || it.idx[d] > loc.upper[d];
+            out_cnt += o;
+            int sh = loc.upper[d] - loc.lower[d] + 1;
+            w[d] = loc.lower[d] + ((it.idx[d] - loc.lower[d]) % sh + sh) % sh;
+          }
+          if (out_cnt <= 1 || corners) {
+            const double *v = gkyl_array_cfetch(ah, gkyl_range_idx(&ext, it.idx));
+            double ex = 100.0 * w[0] + 10.0 * w[1] + (nd > 2 ? w[2] : 0);
+            TEST_CHECK(v[0] == ex && v[1] == -ex);
+          }
+        }
+      }
+      gkyl_array_release(arr);
+      gkyl_array_release(ah);
+      gkyl_comm_release(comm);
+    }
+    gkyl_rect_decomp_release(decomp);
+  }
+}
+
+void
+test_null_comm_per_sync_thin_ho()
+{
+  null_comm_per_sync_thin_check(false);
+}
+
+#ifdef GKYL_HAVE_CUDA
+void
+test_null_comm_per_sync_thin_dev()
+{
+  null_comm_per_sync_thin_check(true);
+}
+#endif
+
 TEST_LIST = {
   {"test_null_comm_1d_ho", test_null_comm_1d_ho},
   {"test_null_comm_allgather_1d_ho", test_null_comm_allgather_1d_ho},
@@ -523,5 +596,9 @@ TEST_LIST = {
   {"test_null_comm_bcast_2d_ho", test_null_comm_bcast_2d_ho},
   {"test_null_comm_io_2d_ho", test_null_comm_io_2d_ho},
   {"test_null_comm_io_p1_p4_ho", test_null_comm_io_p1_p4_ho},
+  {"test_null_comm_per_sync_thin_ho", test_null_comm_per_sync_thin_ho},
+#ifdef GKYL_HAVE_CUDA
+  {"test_null_comm_per_sync_thin_dev", test_null_comm_per_sync_thin_dev},
+#endif
   {NULL, NULL}
 };

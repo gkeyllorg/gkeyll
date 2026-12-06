@@ -588,11 +588,12 @@ test_array_reduce_range_2d_max_dev()
   }
 
   gkyl_free(a1max);
+  gkyl_free(a1max_correct);
   gkyl_cu_free(a1max_cu);
   gkyl_array_release(a1);
   gkyl_array_release(a1_cu);
 
-  gkyl_cu_free(b1max);
+  gkyl_free(b1max);
   gkyl_cu_free(b1max_cu);
   gkyl_array_release(b1);
   gkyl_array_release(b1_cu);
@@ -644,25 +645,106 @@ test_cu_array_reduce_range_max_timer(int NX, int NY, int VX, int VY)
   // Component-wise reduce array on subrange
   gkyl_cu_memset(a1max_cu, 0, sizeof(double) * numComp);
 
-  struct timespec tm = gkyl_wall_clock();
+  struct timespec tm = gkyl_wall_clock_sync();
 
   for (int i = 0; i < 100; ++i) {
     gkyl_array_reduce_range(a1max_cu, a1_cu, GKYL_MAX, &range);
   }
-  double red_tm = gkyl_time_diff_now_sec(tm);
+  double red_tm = gkyl_time_diff_now_sec_sync(tm);
 
   // printf("100 reductions on (%d,%d,%d,%d) took %g sec\n", NX, NY, VX, VY,
   // red_tm);
 
   gkyl_free(a1max);
+  gkyl_free(a1max_correct);
   gkyl_cu_free(a1max_cu);
   gkyl_array_release(a1);
   gkyl_array_release(a1_cu);
 
-  gkyl_cu_free(b1max);
+  gkyl_free(b1max);
   gkyl_cu_free(b1max_cu);
   gkyl_array_release(b1);
   gkyl_array_release(b1_cu);
+}
+
+static void
+check_array_reduce_launch_dev(
+  unsigned long ncomp, unsigned long ncells, const struct gkyl_range *rng
+)
+{
+  struct gkyl_array *ah = gkyl_array_new(GKYL_DOUBLE, ncomp, ncells);
+  struct gkyl_array *ac = gkyl_array_cu_dev_new(GKYL_DOUBLE, ncomp, ncells);
+  double max_r[ncomp], min_r[ncomp], sum_r[ncomp], out_h[ncomp], pre[3][ncomp];
+  double *d = ah->data;
+  for (unsigned long i = 0; i < ncells * ncomp; ++i) {
+    d[i] = (double)((i % ncomp) << 20) + (rng ? ((i / ncomp) % 2 ? 131072.0 : -131072.0) : 0.0);
+  }
+  struct gkyl_range whole;
+  if (!rng) {
+    gkyl_range_init_from_shape(&whole, 1, (int[]){(int)ncells});
+  }
+  const struct gkyl_range *r = rng ? rng : &whole;
+  for (unsigned long k = 0; k < ncomp; ++k) {
+    max_r[k] = (double)(k << 20) + 32768.0;
+    min_r[k] = (double)(k << 20) - 32768.0;
+    sum_r[k] = 0.0;
+  }
+  long li = 0;
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, r);
+  while (gkyl_range_iter_next(&it)) {
+    double *cell = gkyl_array_fetch(ah, gkyl_range_idx(r, it.idx));
+    for (unsigned long k = 0; k < ncomp; ++k) {
+      double off = 0.25 * (double)((li * 7919 + k * 104729) % 65536);
+      if (li == (long)k) {
+        off = 32768.0;
+      } else if (li == GKYL_DEFAULT_NUM_THREADS - 1 - (long)k) {
+        off = -32768.0;
+      }
+      cell[k] = (double)(k << 20) + off;
+      sum_r[k] += cell[k];
+    }
+    ++li;
+  }
+  gkyl_array_copy(ac, ah);
+  for (unsigned long k = 0; k < ncomp; ++k) {
+    pre[0][k] = max_r[k] + 1.0;
+    pre[1][k] = min_r[k] - 1.0;
+    pre[2][k] = sum_r[k] + 1.0;
+  }
+  const enum gkyl_array_op ops[3] = {GKYL_MAX, GKYL_MIN, GKYL_SUM};
+  const double *refs[3] = {max_r, min_r, sum_r};
+  double *out_c = gkyl_cu_malloc(ncomp * sizeof(double));
+  for (int rep = 0; rep < 4; ++rep) {
+    for (int op = 0; op < 3; ++op) {
+      gkyl_cu_memcpy(out_c, pre[op], ncomp * sizeof(double), GKYL_CU_MEMCPY_H2D);
+      if (rng) {
+        gkyl_array_reduce_range(out_c, ac, ops[op], rng);
+      } else {
+        gkyl_array_reduce(out_c, ac, ops[op]);
+      }
+      gkyl_cu_memcpy(out_h, out_c, ncomp * sizeof(double), GKYL_CU_MEMCPY_D2H);
+      for (unsigned long k = 0; k < ncomp; ++k) {
+        TEST_CHECK(out_h[k] == refs[op][k]);
+      }
+    }
+  }
+  gkyl_cu_free(out_c);
+  gkyl_array_release(ah);
+  gkyl_array_release(ac);
+}
+
+void
+test_array_reduce_multiblock_dev()
+{
+  check_array_reduce_launch_dev(4, (1ul << 18) + 1, NULL);
+  struct gkyl_rect_grid grid;
+  struct gkyl_range rng, ext;
+  gkyl_rect_grid_init(
+    &grid, 4, (double[]){0, 0, 0, 0}, (double[]){1, 1, 1, 1}, (int[]){16, 16, 16, 16}
+  );
+  gkyl_create_grid_ranges(&grid, (int[]){1, 1, 0, 0}, &ext, &rng);
+  check_array_reduce_launch_dev(3, ext.volume, &rng);
 }
 
 void
@@ -760,6 +842,7 @@ TEST_LIST = {
   {"array_reduce_max_big_dev", test_array_reduce_max_big_dev},
   {"array_reduce_range_1d_max_dev", test_array_reduce_range_1d_max_dev},
   {"array_reduce_range_2d_max_dev", test_array_reduce_range_2d_max_dev},
+  {"array_reduce_multiblock_dev", test_array_reduce_multiblock_dev},
   {"array_reduce_range_max_timer_32x32x40x40_dev", test_array_reduce_range_max_timer_32x32x40x40_dev
   },
   {"array_reduce_range_max_timer_32x32x32x32_dev", test_array_reduce_range_max_timer_32x32x32x32_dev

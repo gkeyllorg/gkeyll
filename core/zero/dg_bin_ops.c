@@ -32,6 +32,8 @@ gkyl_dg_bin_op_mem_cu_dev_new(size_t nbatch, size_t neqn)
   mem->batch_sz = nbatch;
   mem->ncols = mem->nrows = neqn;
 
+  // Always allocated: a division the fused kernel of dg_bin_ops_cu.cu cannot take (no fused kernel
+  // for the basis, or a range of more dimensions than the basis) runs the generic path on them.
   mem->As = gkyl_nmat_cu_dev_new(nbatch, neqn, neqn);
   mem->xs = gkyl_nmat_cu_dev_new(nbatch, neqn, 1);
   mem->lu_mem = gkyl_nmat_linsolve_lu_cu_dev_new(mem->As->num, mem->As->nr);

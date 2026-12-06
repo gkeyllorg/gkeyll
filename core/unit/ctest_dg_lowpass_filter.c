@@ -402,6 +402,53 @@ test_dg_lowpass_filter_3x_conservation_dev()
 {
   dg_lowpass_filter_conservation(true, 3, (int[]){64, 8, 6});
 }
+
+void
+test_dg_lowpass_filter_3x2v_dev()
+{
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(
+    &grid, 5, (double[]){0, 0, 0, -3, 0}, (double[]){1, 1, 1, 3, 4}, (int[]){10, 4, 4, 4, 2}
+  );
+  struct gkyl_basis basis;
+  gkyl_cart_modal_gkhybrid(&basis, 3, 2);
+  struct gkyl_range loc, ext, sub;
+  gkyl_create_grid_ranges(&grid, (int[]){1, 1, 1, 0, 0}, &ext, &loc);
+  gkyl_sub_range_init(&sub, &loc, (int[]){3, 1, 1, 1, 1}, (int[]){8, 4, 4, 4, 2});
+
+  struct gkyl_array *fh = mkarr(false, basis.num_basis, ext.volume),
+                    *fd = mkarr(true, basis.num_basis, ext.volume),
+                    *oh = mkarr(false, basis.num_basis, ext.volume),
+                    *od = mkarr(true, basis.num_basis, ext.volume),
+                    *oc = mkarr(false, basis.num_basis, ext.volume);
+  for (size_t i = 0; i < ext.volume * basis.num_basis; ++i) {
+    ((double *)fh->data)[i] = sin(0.17 * (double)i) + 0.5 * cos(0.31 * (double)i);
+  }
+  gkyl_array_copy(fd, fh);
+  const struct gkyl_range *rngs[2] = {&loc, &sub};
+  for (int r = 0; r < 2; ++r) {
+    gkyl_array_clear(oh, FOUT_FILL);
+    gkyl_array_clear(od, FOUT_FILL);
+    struct gkyl_dg_lowpass_filter *lh =
+      gkyl_dg_lowpass_filter_new(0, 4, grid.dx[0] / 0.25, &basis, &grid, rngs[r], false);
+    struct gkyl_dg_lowpass_filter *ld =
+      gkyl_dg_lowpass_filter_new(0, 4, grid.dx[0] / 0.25, &basis, &grid, rngs[r], true);
+    gkyl_dg_lowpass_filter_advance(lh, fh, oh);
+    gkyl_dg_lowpass_filter_advance(ld, fd, od);
+    gkyl_array_copy(oc, od);
+    const double *h = oh->data, *d = oc->data;
+    for (size_t i = 0; i < ext.volume * basis.num_basis; ++i) {
+      TEST_CHECK(fabs(h[i] - d[i]) <= 1e-13 * fmax(1.0, fabs(h[i])));
+    }
+    gkyl_dg_lowpass_filter_release(lh);
+    gkyl_dg_lowpass_filter_release(ld);
+  }
+  gkyl_array_release(oc);
+  gkyl_array_release(od);
+  gkyl_array_release(oh);
+  gkyl_array_release(fd);
+  gkyl_array_release(fh);
+}
 #endif
 
 TEST_LIST = {
@@ -418,6 +465,7 @@ TEST_LIST = {
   {"test_dg_lowpass_filter_1x_conservation_dev", test_dg_lowpass_filter_1x_conservation_dev},
   {"test_dg_lowpass_filter_2x_conservation_dev", test_dg_lowpass_filter_2x_conservation_dev},
   {"test_dg_lowpass_filter_3x_conservation_dev", test_dg_lowpass_filter_3x_conservation_dev},
+  {"test_dg_lowpass_filter_3x2v_dev", test_dg_lowpass_filter_3x2v_dev},
 #endif
   {NULL, NULL}
 };

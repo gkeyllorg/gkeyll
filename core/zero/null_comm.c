@@ -10,6 +10,54 @@
 
 #include <gkyl_range.h>
 
+// Periodic sync of direction dir by direct copies: the skin of each edge to the ghost of the
+// other, which are disjoint when the direction has at least as many cells as ghost layers.
+static void
+null_comm_per_sync_direct(
+  struct null_comm *null_comm, const struct skin_ghost_ranges *sgr, int dir, struct gkyl_array *f
+)
+{
+  gkyl_array_copy_range_to_range(f, f, &sgr->upper_ghost[dir], &sgr->lower_skin[dir]);
+  gkyl_array_copy_range_to_range(f, f, &sgr->lower_ghost[dir], &sgr->upper_skin[dir]);
+}
+
+// Periodic sync of direction dir through the buffer: each skin is read as it was before the sync,
+// which matters when it overlaps the opposite ghost (fewer cells than ghost layers).
+static void
+null_comm_per_sync_buffered(
+  struct null_comm *null_comm, const struct skin_ghost_ranges *sgr, int dir, struct gkyl_array *f
+)
+{
+  long max_vol_esnz = sgr->max_vol * f->esznc;
+  if (max_vol_esnz > gkyl_mem_buff_size(null_comm->pbuff)) {
+    // A fresh buffer, not gkyl_mem_buff_resize: its content-preserving copy would read the never
+    // written old buffer (initcheck), and every read below follows a gkyl_array_copy_to_buffer.
+    gkyl_mem_buff_release(null_comm->pbuff);
+    null_comm->pbuff = null_comm->use_gpu ? gkyl_mem_buff_cu_new(max_vol_esnz) :
+                                            gkyl_mem_buff_new(max_vol_esnz);
+  }
+  char *data = gkyl_mem_buff_data(null_comm->pbuff);
+
+  gkyl_array_copy_to_buffer(data, f, &sgr->lower_skin[dir]);
+  gkyl_array_copy_from_buffer(f, data, &sgr->upper_ghost[dir]);
+
+  gkyl_array_copy_to_buffer(data, f, &sgr->upper_skin[dir]);
+  gkyl_array_copy_from_buffer(f, data, &sgr->lower_ghost[dir]);
+}
+
+// Chooses the periodic sync of each direction: direct copies when the lower skin and the upper
+// ghost are disjoint (then so are the upper skin and the lower ghost), through the buffer when
+// they overlap.
+static void
+null_comm_per_sync_init(struct skin_ghost_ranges *sgr, int ndim)
+{
+  for (int d = 0; d < ndim; ++d) {
+    struct gkyl_range overlap;
+    bool disjoint = !gkyl_range_intersect(&overlap, &sgr->lower_skin[d], &sgr->upper_ghost[d]);
+    sgr->per_sync[d] = disjoint ? null_comm_per_sync_direct : null_comm_per_sync_buffered;
+  }
+}
+
 // Create ghost and skin sub-ranges given a parent range
 static void
 skin_ghost_ranges_init(
@@ -38,6 +86,7 @@ skin_ghost_ranges_init(
   }
 
   sgr->max_vol = max_vol;
+  null_comm_per_sync_init(sgr, ndim);
 #undef G_MAX
 }
 
@@ -70,6 +119,7 @@ skin_ghost_ranges_with_corners_init(
   }
 
   sgr->max_vol = max_vol;
+  null_comm_per_sync_init(sgr, ndim);
 #undef G_MAX
 }
 
@@ -154,15 +204,19 @@ array_sync(
   return 0;
 }
 
-// apply periodic BCs
-static void
-apply_periodic_bc(const struct skin_ghost_ranges *sgr, char *data, int dir, struct gkyl_array *f)
+static int
+array_sync_begin(
+  struct gkyl_comm *comm, const struct gkyl_range *local, const struct gkyl_range *local_ext,
+  struct gkyl_array *array
+)
 {
-  gkyl_array_copy_to_buffer(data, f, &(sgr->lower_skin[dir]));
-  gkyl_array_copy_from_buffer(f, data, &(sgr->upper_ghost[dir]));
+  return 0; // no halo exchange to overlap: the null comm has a single rank.
+}
 
-  gkyl_array_copy_to_buffer(data, f, &(sgr->upper_skin[dir]));
-  gkyl_array_copy_from_buffer(f, data, &(sgr->lower_ghost[dir]));
+static int
+array_sync_wait(struct gkyl_comm *comm)
+{
+  return 0;
 }
 
 static int
@@ -187,16 +241,8 @@ array_per_no_corners_sync(
   }
 
   const cmap_l2sgr_value *val = cmap_l2sgr_get(&null_comm->l2sgr, lkey);
-  long max_vol_esnz = val->second.max_vol * array->esznc;
-
-  if (max_vol_esnz > gkyl_mem_buff_size(null_comm->pbuff)) {
-    gkyl_mem_buff_resize(null_comm->pbuff, max_vol_esnz);
-  }
-
-  char *data = gkyl_mem_buff_data(null_comm->pbuff);
-
   for (int d = 0; d < nper_dirs; ++d) {
-    apply_periodic_bc(&val->second, data, per_dirs[d], array);
+    val->second.per_sync[per_dirs[d]](null_comm, &val->second, per_dirs[d], array);
   }
 
   return 0;
@@ -224,16 +270,8 @@ array_per_with_corners_sync(
   }
 
   const cmap_l2sgr_value *val = cmap_l2sgr_get(&null_comm->l2sgr_wc, lkey);
-  long max_vol_esnz = val->second.max_vol * array->esznc;
-
-  if (max_vol_esnz > gkyl_mem_buff_size(null_comm->pbuff)) {
-    gkyl_mem_buff_resize(null_comm->pbuff, max_vol_esnz);
-  }
-
-  char *data = gkyl_mem_buff_data(null_comm->pbuff);
-
   for (int d = 0; d < nper_dirs; ++d) {
-    apply_periodic_bc(&val->second, data, per_dirs[d], array);
+    val->second.per_sync[per_dirs[d]](null_comm, &val->second, per_dirs[d], array);
   }
 
   return 0;
@@ -377,8 +415,13 @@ gkyl_null_comm_inew(const struct gkyl_null_comm_inp *inp)
   comm->priv_comm.gkyl_array_allgather_host = array_allgather;
   comm->priv_comm.gkyl_array_bcast = array_bcast;
   comm->priv_comm.gkyl_array_bcast_host = array_bcast;
+  comm->priv_comm.sync_state.array = 0;
+  comm->priv_comm.sync_state.stage = 0;
+  comm->priv_comm.sync_state.pending = false;
   comm->priv_comm.gkyl_array_sync = array_sync;
   comm->priv_comm.gkyl_array_per_sync = array_per_sync;
+  comm->priv_comm.pub_comm.array_sync_begin = array_sync_begin;
+  comm->priv_comm.pub_comm.array_sync_wait = array_sync_wait;
   comm->priv_comm.barrier = barrier;
   comm->priv_comm.gkyl_array_write = array_write;
   comm->priv_comm.gkyl_array_read = array_read;

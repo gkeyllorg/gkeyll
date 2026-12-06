@@ -444,6 +444,25 @@ test_msgpack_set_string()
   gkyl_msgpack_map_elem_release(1, owned);
 }
 
+void
+test_util_nblocks_and_clock_ho()
+{
+  long nelem = 34L * 138 * 4096 * 112;
+  TEST_CHECK(gkyl_int_div_up(nelem, 256) == 8408064);
+  TEST_CHECK(gkyl_int_div_up(nelem + 1, 256) == 8408065);
+  TEST_CHECK(gkyl_int_div_up(256L * INT_MAX, 256) == INT_MAX);
+  TEST_CHECK(gkyl_cu_nblocks_capped(0, 256, 65535) == 0);
+  TEST_CHECK(gkyl_cu_nblocks_capped(549755813888L, 256, 65535) == 65535);
+  TEST_CHECK(gkyl_cu_nblocks_capped(2147483646L, 128, INT_MAX) == 16777216);
+  TEST_CHECK(gkyl_cu_nblocks_capped_sz(0, 256, 65535) == 0);
+  TEST_CHECK(gkyl_cu_nblocks_capped_sz((size_t)1 << 40, 256, 65535) == 65535);
+
+  struct timespec t0 = gkyl_wall_clock();
+  TEST_CHECK(gkyl_time_diff_now_sec(t0) >= 0.0);
+  struct timespec ts0 = gkyl_wall_clock_sync();
+  TEST_CHECK(gkyl_time_diff_now_sec_sync(ts0) >= 0.0);
+}
+
 TEST_LIST = {
   {"msgpack_unique_keys", test_msgpack_unique_keys},
   {"msgpack_set_string", test_msgpack_set_string},
@@ -464,5 +483,6 @@ TEST_LIST = {
   {"tm_trigger_anchor", test_tm_trigger_anchor},
   {"search_str_int_pair", test_search_str_int_pair},
   {"constants", test_constants},
+  {"util_nblocks_and_clock_ho", test_util_nblocks_and_clock_ho},
   {NULL, NULL}
 };
