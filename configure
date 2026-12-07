@@ -27,6 +27,11 @@ USE_LUA=
 USE_MPI=
 USE_NCCL=
 USE_LAPACK_LITE=
+USE_STRICT_FP=
+USE_DETERMINISTIC_REDUCTIONS_GPU=
+
+# Optional heavy kernel set (see --build-vlasov-ten-2x3v-p2 below)
+BUILD_VLASOV_TEN_2X3V_P2=
 
 CONF_LUA_LIB=luajit-5.1
 
@@ -66,6 +71,14 @@ CUDA_ARCH                  CUDA architecture flag to specify compute capability.
 --use-lapack-lite          [no] Build LAPACK-lite (lower efficiency that OpenBLAS)
                            Cannot be combined with --lapack-* options or
                            LAPACK_INC_DIR/LAPACK_LIB_DIR/LAPACK_LIB_NAME overrides.
+--strict-fp                [no] Strict floating point: no fast math and no FMA
+                           contraction, for reproducible results (slower).
+--deterministic-reductions-gpu [no] Fixed-order GPU reductions (currently Vlasov moments).
+--build-vlasov-ten-2x3v-p2 [no] Build the 2x3v tensor p=2 Vlasov kernels
+                           (velocity-space Hamiltonians: moments, velocity-map
+                           Jacobians, sparse/dense H, E/phi/B/radiation forces,
+                           LBO, BGK). No phase-space Hamiltonian or triads.
+                           Adds ~30 MB of kernels.
 --app                      [all] What app to build? One of
 			   core, moments, vlasov, gyrokinetic, pkpm, all
 
@@ -163,7 +176,15 @@ do
    --use-lapack-lite)
       [ -n "$value" ] || die "Missing value in flag $key."
       USE_LAPACK_LITE="$value"
+      ;;
+   --strict-fp)
+      [ -n "$value" ] || die "Missing value in flag $key."
+      USE_STRICT_FP="$value"
       ;;       
+   --deterministic-reductions-gpu)
+      [ -n "$value" ] || die "Missing value in flag $key."
+      USE_DETERMINISTIC_REDUCTIONS_GPU="$value"
+      ;;
    --lapack-inc)
       [ -n "$value" ] || die "Missing value in flag $key."
       LAPACK_INC_DIR="$value"
@@ -228,6 +249,10 @@ do
       [ -n "$value" ] || die "Missing value in flag $key."
       USE_LUA="$value"
       ;;       
+   --build-vlasov-ten-2x3v-p2)
+      [ -n "$value" ] || die "Missing value in flag $key."
+      BUILD_VLASOV_TEN_2X3V_P2="$value"
+      ;;
    --lua-inc)
       [ -n "$value" ] || die "Missing value in flag $key."
       CONF_LUA_INC_DIR="$value"
@@ -275,6 +300,20 @@ else
     USE_LUA=
 fi
 
+if [ "$USE_STRICT_FP" = "yes" ] || [ "$USE_STRICT_FP" = "1" ]
+then
+    USE_STRICT_FP=1
+else
+    USE_STRICT_FP=
+fi
+
+if [ "$USE_DETERMINISTIC_REDUCTIONS_GPU" = "yes" ] || [ "$USE_DETERMINISTIC_REDUCTIONS_GPU" = "1" ]
+then
+    USE_DETERMINISTIC_REDUCTIONS_GPU=1
+else
+    USE_DETERMINISTIC_REDUCTIONS_GPU=
+fi
+
 if [ "$USE_LAPACK_LITE" = "yes" ] || [ "$USE_LAPACK_LITE" = "1" ]
 then
     # Check explicit settings before filling in the default OpenBLAS paths.
@@ -285,6 +324,13 @@ then
     USE_LAPACK_LITE=1
 else
     USE_LAPACK_LITE=
+fi
+
+if [ "$BUILD_VLASOV_TEN_2X3V_P2" = "yes" ]
+then
+    BUILD_VLASOV_TEN_2X3V_P2=1
+else
+    BUILD_VLASOV_TEN_2X3V_P2=
 fi
 
 echo "Building APP " $APP
@@ -354,10 +400,11 @@ fi
 : "${CONF_CUDSS_INC_DIR=$PREFIX/cuDSS/include/}"
 : "${CONF_CUDSS_LIB_DIR=$PREFIX/cuDSS/lib/}"
 
-# SuperLU includes and librararies
+# SuperLU includes and libraries
 : "${SUPERLU_INC_DIR=$PREFIX/superlu/include/}"
-if [ "$OSTYPE" = "linux-gnu"* ]
-then
+
+# Verify the existence of the lib64 directory
+if [ -d "$PREFIX/superlu/lib64" ]; then
     : "${SUPERLU_LIB_DIR=$PREFIX/superlu/lib64/}"
 else
     : "${SUPERLU_LIB_DIR=$PREFIX/superlu/lib/}"
@@ -393,6 +440,8 @@ CONF_MPI_INC_DIR=$CONF_MPI_INC_DIR
 CONF_MPI_LIB_DIR=$CONF_MPI_LIB_DIR
 
 USE_LAPACK_LITE=$USE_LAPACK_LITE
+USE_STRICT_FP=$USE_STRICT_FP
+USE_DETERMINISTIC_REDUCTIONS_GPU=$USE_DETERMINISTIC_REDUCTIONS_GPU
 
 USE_NCCL=$USE_NCCL
 CONF_NCCL_INC_DIR=$CONF_NCCL_INC_DIR
@@ -403,6 +452,9 @@ CONF_CUDSS_INC_DIR=$CONF_CUDSS_INC_DIR
 CONF_CUDSS_LIB_DIR=$CONF_CUDSS_LIB_DIR
 
 USE_LUA=$USE_LUA
+
+# Optional heavy kernel set
+BUILD_VLASOV_TEN_2X3V_P2=$BUILD_VLASOV_TEN_2X3V_P2
 CONF_LUA_INC_DIR=$CONF_LUA_INC_DIR
 CONF_LUA_LIB_DIR=$CONF_LUA_LIB_DIR
 CONF_LUA_LIB=$CONF_LUA_LIB
