@@ -547,7 +547,10 @@ gk_species_fdot_multiplier_init(
   }
 
   fdot_mult->advance_times_cfl_func = gk_fdot_multiplier_advance_times_cfl_enabled;
-  fdot_mult->advance_times_rate_func = gk_fdot_multiplier_advance_times_rate_enabled;
+  // Static fstates alias the accepted distribution, which must not be multiplied as a rate.
+  if (!gks->info.is_static) {
+    fdot_mult->advance_times_rate_func = gk_fdot_multiplier_advance_times_rate_enabled;
+  }
 }
 
 void

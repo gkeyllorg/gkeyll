@@ -49,8 +49,8 @@ gk_rhs_operator_advance(
   struct gkyl_array *cflrate
 )
 {
-  // Run only callbacks belonging to both the requested groups and this operator.
-  uint64_t selected_methods = methods & op->methods;
+  // Honor species exclusions even for sources dispatched outside the species RHS.
+  uint64_t selected_methods = methods & op->methods & app->species[op->species_idx].rhs_methods;
   for (int method = 0; method < GKYL_TIME_STEPPING_TYPE_COUNT; ++method) {
     if (selected_methods & GKYL_TIME_STEPPING_TYPE_BIT(method)) {
       op->advance[method](app, op, args, dt, cflrate);
