@@ -1629,6 +1629,7 @@ gkyl_gyrokinetic_multib_app_write_mom(gkyl_gyrokinetic_multib_app *app, double t
   for (int i = 0; i < app->num_species_neut; ++i) {
     gkyl_gyrokinetic_multib_app_write_species_mom(app, app->species_idx_neut[i], tm, frame);
     gkyl_gyrokinetic_multib_app_write_species_source_mom(app, app->species_idx_neut[i], tm, frame);
+    gkyl_gyrokinetic_multib_app_write_species_bgk_mom(app, app->species_idx_neut[i], tm, frame);
   }
 }
 

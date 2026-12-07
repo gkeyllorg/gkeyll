@@ -2831,8 +2831,6 @@ gkyl_gyrokinetic_app_write_species_conf(gkyl_gyrokinetic_app *app, int sidx, dou
 
     gkyl_gyrokinetic_app_write_species_lbo_mom(app, sidx, tm, frame);
 
-    gkyl_gyrokinetic_app_write_species_bgk_mom(app, sidx, tm, frame);
-
     gkyl_gyrokinetic_app_write_species_rad_emissivity(app, sidx, tm, frame);
 
     struct gk_species *gks = &app->species[sidx];
@@ -2843,6 +2841,7 @@ gkyl_gyrokinetic_app_write_species_conf(gkyl_gyrokinetic_app *app, int sidx, dou
       gkyl_gyrokinetic_app_write_species_react_neut(app, sidx, j, tm, frame);
     }
   }
+  gkyl_gyrokinetic_app_write_species_bgk_mom(app, sidx, tm, frame);
   gkyl_gyrokinetic_app_write_species_boundary_flux_mom(app, sidx, tm, frame);
 }
 
@@ -2870,6 +2869,7 @@ gkyl_gyrokinetic_app_write_mom(gkyl_gyrokinetic_app *app, double tm, int frame)
   for (int i = 0; i < app->num_species_neut; ++i) {
     gkyl_gyrokinetic_app_write_species_mom(app, app->species_idx_neut[i], tm, frame);
     gkyl_gyrokinetic_app_write_species_source_mom(app, app->species_idx_neut[i], tm, frame);
+    gkyl_gyrokinetic_app_write_species_bgk_mom(app, app->species_idx_neut[i], tm, frame);
     gkyl_gyrokinetic_app_write_species_boundary_flux_mom(app, app->species_idx_neut[i], tm, frame);
   }
 }
