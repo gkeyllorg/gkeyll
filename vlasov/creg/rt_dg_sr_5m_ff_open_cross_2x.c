@@ -12,11 +12,16 @@
 // X-point at x = x_pert, off center: the initial condition is otherwise unchanged by the rotation
 // by pi about z, and the plasmoid that forms at the center of a symmetric run cannot leave.
 //
-// Boundaries, all four sides: GKYL_FIELD_OPEN for the field (waves and the correction potential of
-// div(B) leave, and the incoming waves are those of the initial field) and GKYL_SPECIES_OPEN for
+// Boundaries. Inflow (y) sides: GKYL_FIELD_OPEN for the field (waves and the correction potential
+// of div(B) leave, and the incoming waves are those of the initial field) and GKYL_SPECIES_OPEN for
 // the fluids (the initial density and temperature where a boundary cell flows in, a copy where it
-// flows out). The cleaning of div(B) is damped (mgnErrorDampFactor). The field has no slope
-// limiter, which would create a divergence of B that moves the current layer.
+// flows out). Outflow (x) sides: GKYL_FIELD_OPEN_RELAX for the field (the incoming waves are those
+// of a held field that relaxes to the boundary cells over t_relax) and GKYL_SPECIES_COPY for the
+// fluids. An outflow side that held the initial field would answer the heating of the sheet, whose
+// B_z then falls below the held one, with E_y = c (B_z - B_z^held): an E x B inflow along the sheet
+// that brakes the exhaust and, in larger boxes and on finer grids, has disrupted the layer. The
+// cleaning of div(B) is damped (mgnErrorDampFactor). The field has no slope limiter, which would
+// create a divergence of B that moves the current layer.
 
 #include <math.h>
 #include <stdio.h>
@@ -63,6 +68,7 @@ struct ff_open_ctx {
   double w0; // Half-width of the current sheet.
   double pert_width; // Width of the flux perturbation.
   double x_pert; // Position of the flux perturbation (x-direction).
+  double t_relax; // Relaxation time of the held field of the outflow (x) boundaries.
 
   // Derived physical quantities (using normalized code units).
   double B0; // Reference magnetic field strength.
@@ -122,6 +128,9 @@ create_ctx(void)
   // otherwise unchanged by the rotation by pi about the z-axis and the run keeps that symmetry to
   // round-off, so that the plasmoid that forms at the center cannot leave.
   double x_pert = 0.5 * w0;
+  // Relaxation time of the held field of the outflow (x) boundaries: long against the transit of
+  // a wave across a cell, short against the evolution of the sheet.
+  double t_relax = 5.0 * w0;
 
   // Simulation parameters.
   int Nx = 80; // Cell count (x-direction).
@@ -158,6 +167,7 @@ create_ctx(void)
     .w0 = w0,
     .pert_width = pert_width,
     .x_pert = x_pert,
+    .t_relax = t_relax,
     .B0 = B0,
     .psi0 = psi0,
     .Nx = Nx,
@@ -321,8 +331,9 @@ main(int argc, char **argv)
     .init = evalFieldInit,
     .ctx = &ctx,
 
-    .bcx = {GKYL_FIELD_OPEN, GKYL_FIELD_OPEN},
+    .bcx = {GKYL_FIELD_OPEN_RELAX, GKYL_FIELD_OPEN_RELAX},
     .bcy = {GKYL_FIELD_OPEN, GKYL_FIELD_OPEN},
+    .bc_open_relax_time = ctx.t_relax,
   };
 
   // Construct communicator for use in app.
@@ -357,7 +368,7 @@ main(int argc, char **argv)
         .eps0 = ctx.epsilon0,
       },
 
-    .bcx = {GKYL_SPECIES_OPEN, GKYL_SPECIES_OPEN},
+    .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
     .bcy = {GKYL_SPECIES_OPEN, GKYL_SPECIES_OPEN},
   };
 
@@ -377,7 +388,7 @@ main(int argc, char **argv)
         .eps0 = ctx.epsilon0,
       },
 
-    .bcx = {GKYL_SPECIES_OPEN, GKYL_SPECIES_OPEN},
+    .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
     .bcy = {GKYL_SPECIES_OPEN, GKYL_SPECIES_OPEN},
   };
 

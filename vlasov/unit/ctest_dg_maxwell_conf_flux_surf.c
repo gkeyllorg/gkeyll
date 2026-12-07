@@ -12,6 +12,9 @@
 //     absorbing lower edges, and on the open upper edges an exterior with the tangential E and B
 //     of the held field in the ghost cell, the normal E, phi and normal B of the boundary cell and
 //     no psi. The ghost cells of the fields hold large values that must not enter;
+//   * the relaxation of the held field on the GKYL_DG_MAXWELL_FLUX_BC_OPEN_RELAX edges: by a
+//     fraction towards the mirror image of the boundary cells, nothing else changed, and fully
+//     relaxed a zero-gradient flux of the tangential fields;
 //   * the updater on the device passes the same checks.
 #include <math.h>
 
@@ -261,6 +264,203 @@ test_flux(int cdim, int poly_order, bool use_flux_bc, double tau, bool use_gpu)
   gkyl_array_release(flux);
 }
 
+// Relaxation of the held field (gkyl_dg_maxwell_conf_flux_surf_relax_held). Every edge relaxes
+// except the upper edge of the last direction, which is open. With the fraction 0.3 the held field
+// of each ghost cell beyond a boundary cell of a relaxing edge moves by that fraction to the mirror
+// image of the boundary cell, and the held field of every other cell is unchanged; after the
+// fraction 1 the tangential components of the flux on the faces of a relaxing edge are the fluxes
+// of the trace of the boundary cell (a zero-gradient boundary for the tangential fields).
+static void
+test_relax(int cdim, int poly_order, bool use_gpu)
+{
+  double lower[] = {-2.0, -1.0, 0.5}, upper[] = {2.0, 2.0, 1.75};
+  int cells[] = {4, 3, 2}, ghost[] = {1, 1, 1};
+  double light_speed = 1.7, e_fact = 0.6, b_fact = 1.3, frac = 0.3;
+
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
+  struct gkyl_basis basis, surf_basis;
+  gkyl_cart_modal_serendip(&basis, cdim, poly_order);
+  if (cdim > 1) {
+    gkyl_cart_modal_serendip(&surf_basis, cdim - 1, poly_order);
+  }
+  int nb = basis.num_basis, ns = cdim > 1 ? surf_basis.num_basis : 1, np = poly_order + 1;
+
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+
+  struct gkyl_array *em = gkyl_array_new(GKYL_DOUBLE, 8 * nb, local_ext.volume);
+  struct gkyl_array *held = gkyl_array_new(GKYL_DOUBLE, 8 * nb, local_ext.volume);
+  struct gkyl_array *held_old = gkyl_array_new(GKYL_DOUBLE, 8 * nb, local_ext.volume);
+  struct gkyl_array *jacob = gkyl_array_new(GKYL_DOUBLE, cdim * np, local_ext.volume);
+  struct gkyl_array *flux =
+    gkyl_array_new(GKYL_DOUBLE, gkyl_dg_maxwell_conf_flux_surf_num_comp(&basis), local_ext.volume);
+  fill_array(em, 1.0);
+  fill_array(held, 2.5);
+  gkyl_array_copy(held_old, held);
+  gkyl_array_clear(jacob, 1.0);
+
+  struct gkyl_wv_eqn *maxwell = gkyl_wv_maxwell_new(light_speed, e_fact, b_fact, use_gpu);
+  struct gkyl_wave_geom *geom = gkyl_wave_geom_new(&grid, &local_ext, 0, 0, use_gpu);
+
+  struct gkyl_array *em_run = em, *held_run = held, *jacob_run = jacob, *flux_run = flux;
+#ifdef GKYL_HAVE_CUDA
+  if (use_gpu) {
+    em_run = gkyl_array_cu_dev_new(GKYL_DOUBLE, em->ncomp, em->size);
+    held_run = gkyl_array_cu_dev_new(GKYL_DOUBLE, held->ncomp, held->size);
+    jacob_run = gkyl_array_cu_dev_new(GKYL_DOUBLE, jacob->ncomp, jacob->size);
+    flux_run = gkyl_array_cu_dev_new(GKYL_DOUBLE, flux->ncomp, flux->size);
+    gkyl_array_copy(em_run, em);
+    gkyl_array_copy(held_run, held);
+    gkyl_array_copy(jacob_run, jacob);
+  }
+#endif
+
+  struct gkyl_dg_maxwell_conf_flux_surf_inp inp = {
+    .conf_basis = &basis,
+    .conf_range = &local,
+    .wv_eqn = maxwell,
+    .geom = geom,
+    .jacob_pos = jacob_run,
+    .tau = 0.0,
+    .held = held_run,
+    .use_gpu = use_gpu,
+  };
+  bool relaxes[2 * GKYL_MAX_CDIM];
+  for (int e = 0; e < 2 * cdim; ++e) {
+    relaxes[e] = e != 2 * cdim - 1;
+    inp.bc[e] = relaxes[e] ? GKYL_DG_MAXWELL_FLUX_BC_OPEN_RELAX : GKYL_DG_MAXWELL_FLUX_BC_OPEN;
+  }
+  struct gkyl_dg_maxwell_conf_flux_surf *up = gkyl_dg_maxwell_conf_flux_surf_inew(&inp);
+
+  gkyl_dg_maxwell_conf_flux_surf_relax_held(up, frac, em_run);
+  gkyl_array_copy(held, held_run);
+
+  double max_relax = 0.0, max_other = 0.0;
+  int num_relaxed = 0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&local_ext, iter.idx);
+    const double *new_d = gkyl_array_cfetch(held, loc), *old_d = gkyl_array_cfetch(held_old, loc);
+    // A ghost cell beyond a boundary cell lies outside of the local range in one direction only.
+    int num_out = 0, dir = 0, edge = 0;
+    for (int d = 0; d < cdim; ++d) {
+      if (iter.idx[d] < local.lower[d] || iter.idx[d] > local.upper[d]) {
+        num_out += 1;
+        dir = d;
+        edge = iter.idx[d] < local.lower[d] ? d : d + cdim;
+      }
+    }
+    if (num_out == 1 && relaxes[edge]) {
+      num_relaxed += 1;
+      int idx_skin[GKYL_MAX_DIM];
+      gkyl_copy_int_arr(cdim, iter.idx, idx_skin);
+      idx_skin[dir] += edge < cdim ? 1 : -1;
+      const double *skin_d = gkyl_array_cfetch(em, gkyl_range_idx(&local_ext, idx_skin));
+      for (int c = 0; c < 8; ++c) {
+        double mirror[64];
+        basis.flip_odd_sign(dir, &skin_d[c * nb], mirror);
+        for (int k = 0; k < nb; ++k) {
+          double expect = old_d[c * nb + k] + frac * (mirror[k] - old_d[c * nb + k]);
+          max_relax = fmax(max_relax, fabs(new_d[c * nb + k] - expect));
+        }
+      }
+    } else {
+      for (int k = 0; k < held->ncomp; ++k) {
+        max_other = fmax(max_other, fabs(new_d[k] - old_d[k]));
+      }
+    }
+  }
+  TEST_CHECK(num_relaxed > 0);
+  TEST_CHECK(max_relax < 1.0e-14);
+  TEST_MSG("%dx p%d: relaxed held field off by %.3e", cdim, poly_order, max_relax);
+  TEST_CHECK(max_other == 0.0);
+  TEST_MSG(
+    "%dx p%d: held field changed by %.3e off the relaxing edges", cdim, poly_order, max_other
+  );
+
+  // Fully relaxed: zero-gradient tangential fields on the faces of the relaxing edges.
+  gkyl_dg_maxwell_conf_flux_surf_relax_held(up, 1.0, em_run);
+  gkyl_array_clear(flux_run, 0.0);
+  gkyl_dg_maxwell_conf_flux_surf_advance(up, &local, em_run, flux_run);
+  gkyl_array_copy(flux, flux_run);
+
+  double eta_pts[2][2] = {{0.3, -0.45}, {-0.7, 0.55}};
+  double max_err = 0.0, max_flux = 0.0;
+  for (int e = 0; e < 2 * cdim; ++e) {
+    if (!relaxes[e]) {
+      continue;
+    }
+    int dir = e % cdim, a = (dir + 1) % 3, b = (dir + 2) % 3;
+    bool is_lower = e < cdim;
+    struct gkyl_range skin_range;
+    if (is_lower) {
+      gkyl_range_shorten_from_above(&skin_range, &local, dir, 1);
+    } else {
+      gkyl_range_shorten_from_below(&skin_range, &local, dir, 1);
+    }
+    gkyl_range_iter_init(&iter, &skin_range);
+    while (gkyl_range_iter_next(&iter)) {
+      const double *skin_d = gkyl_array_cfetch(em, gkyl_range_idx(&local_ext, iter.idx));
+      // The face is stored on the cell to its right: the boundary cell on a lower edge, the ghost
+      // cell on an upper edge.
+      int idx_face[GKYL_MAX_DIM];
+      gkyl_copy_int_arr(cdim, iter.idx, idx_face);
+      idx_face[dir] += is_lower ? 0 : 1;
+      const double *flux_d = gkyl_array_cfetch(flux, gkyl_range_idx(&local_ext, idx_face));
+      for (int pt = 0; pt < 2; ++pt) {
+        double xi[3], eta[2];
+        int t = 0;
+        for (int d = 0; d < cdim; ++d) {
+          if (d == dir) {
+            xi[d] = is_lower ? -1.0 : 1.0;
+          } else {
+            xi[d] = eta[t] = eta_pts[pt][t];
+            t += 1;
+          }
+        }
+        double q_skin[8], flux_skin[8];
+        for (int c = 0; c < 8; ++c) {
+          q_skin[c] = basis.eval_expand(xi, &skin_d[c * nb]);
+        }
+        maxwell_flux_ref(dir, light_speed, e_fact, b_fact, q_skin, flux_skin);
+        int tang[4] = {a, b, 3 + a, 3 + b};
+        for (int i = 0; i < 4; ++i) {
+          const double *flux_c = &flux_d[dir * 8 * ns + tang[i] * ns];
+          double stored = cdim > 1 ? surf_basis.eval_expand(eta, flux_c) : flux_c[0];
+          max_err = fmax(max_err, fabs(stored - flux_skin[tang[i]]));
+          max_flux = fmax(max_flux, fabs(flux_skin[tang[i]]));
+        }
+      }
+    }
+  }
+  TEST_CHECK(max_err < 1.0e-13 * max_flux);
+  TEST_MSG(
+    "%dx p%d: tangential fluxes of the fully relaxed edges off by %.3e of fluxes up to %.3e", cdim,
+    poly_order, max_err, max_flux
+  );
+
+  gkyl_dg_maxwell_conf_flux_surf_release(up);
+  TEST_CHECK(held_run->ref_count.count == 1);
+
+  gkyl_wv_eqn_release(maxwell);
+  gkyl_wave_geom_release(geom);
+#ifdef GKYL_HAVE_CUDA
+  if (use_gpu) {
+    gkyl_array_release(em_run);
+    gkyl_array_release(held_run);
+    gkyl_array_release(jacob_run);
+    gkyl_array_release(flux_run);
+  }
+#endif
+  gkyl_array_release(em);
+  gkyl_array_release(held);
+  gkyl_array_release(held_old);
+  gkyl_array_release(jacob);
+  gkyl_array_release(flux);
+}
+
 static void
 test_flux_all(int cdim, bool use_gpu)
 {
@@ -270,6 +470,7 @@ test_flux_all(int cdim, bool use_gpu)
     test_flux(cdim, poly_order, false, 1.0, use_gpu);
     test_flux(cdim, poly_order, true, 0.0, use_gpu);
     test_flux(cdim, poly_order, true, 0.6, use_gpu);
+    test_relax(cdim, poly_order, use_gpu);
   }
 }
 

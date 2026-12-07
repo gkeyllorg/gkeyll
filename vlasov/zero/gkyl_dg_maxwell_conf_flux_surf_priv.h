@@ -40,9 +40,16 @@ struct gkyl_dg_maxwell_conf_flux_surf {
   const struct gkyl_wv_eqn *wv_eqn; // Wave equation object.
   const struct gkyl_wave_geom *geom; // Wave geometry.
   const struct gkyl_array *jacob_pos; // Position-map Jacobian.
-  const struct gkyl_array *held; // Held field of the open edges.
+  struct gkyl_array *held; // Held field of the open edges.
 
   bool bc_flux[2 * GKYL_MAX_CDIM]; // Edges whose faces take a flux boundary condition.
+  // Edges whose held field relaxes (GKYL_DG_MAXWELL_FLUX_BC_OPEN_RELAX): their number, and for each
+  // its direction, its side (-1 lower, +1 upper) and its boundary cells (the layer of conf_range
+  // next to it; the ghost cells are one index beyond along relax_dir).
+  int num_relax;
+  int relax_dir[2 * GKYL_MAX_CDIM];
+  int relax_sign[2 * GKYL_MAX_CDIM];
+  struct gkyl_range relax_skin[2 * GKYL_MAX_CDIM];
   // Exterior state of the faces of an edge, component by component: ext_mirror times the mirror
   // image of the boundary cell plus ext_held times the held field of the ghost cell.
   double ext_mirror[2 * GKYL_MAX_CDIM][8];
@@ -57,8 +64,8 @@ struct gkyl_dg_maxwell_conf_flux_surf {
 
 /**
  * Set the members of the updater that do not depend on where it lives: the sizes, tau, the
- * exterior weights of the flux boundary conditions and the reflection signs of the basis
- * functions (host function).
+ * exterior weights of the flux boundary conditions, the edges whose held field relaxes and the
+ * reflection signs of the basis functions (host function).
  *
  * @param up Updater (host struct).
  * @param inp Input parameters.
@@ -150,6 +157,23 @@ maxwell_conf_flux_surf_exterior(
     for (int k = 0; k < nb; ++k) {
       em_ext[c * nb + k] =
         wm * up->mirror_sign[dir][k] * em_skin[c * nb + k] + wh * held_ghost[c * nb + k];
+    }
+  }
+}
+
+// Relax the held field of the ghost cell beyond a boundary cell of direction dir towards the
+// mirror image of the boundary cell: held <- held + frac (m - held), every component.
+GKYL_CU_DH static inline void
+maxwell_conf_flux_surf_relax_cell(
+  const struct gkyl_dg_maxwell_conf_flux_surf *up, int dir, double frac, const double *em_skin,
+  double *GKYL_RESTRICT held_ghost
+)
+{
+  int nb = up->num_basis;
+  for (int c = 0; c < 8; ++c) {
+    for (int k = 0; k < nb; ++k) {
+      double em_mirror = up->mirror_sign[dir][k] * em_skin[c * nb + k];
+      held_ghost[c * nb + k] += frac * (em_mirror - held_ghost[c * nb + k]);
     }
   }
 }

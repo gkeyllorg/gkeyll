@@ -77,7 +77,11 @@ enum gkyl_field_bc_type {
   GKYL_FIELD_ABSORB,
   // Maxwell's open (characteristic) BC: the incoming waves are those of the initial condition,
   // the outgoing ones leave
-  GKYL_FIELD_OPEN
+  GKYL_FIELD_OPEN,
+  // Maxwell's open BC for an outflow side: as GKYL_FIELD_OPEN, with a held field that relaxes to
+  // the field of the boundary cell, so the field of the plasma that flows out is not pulled back
+  // to the initial one
+  GKYL_FIELD_OPEN_RELAX
 };
 
 // Type of file import for initial conditions

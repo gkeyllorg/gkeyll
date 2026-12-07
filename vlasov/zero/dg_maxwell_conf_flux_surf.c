@@ -54,6 +54,7 @@ maxwell_conf_flux_surf_setup(
   assert(inp->wv_eqn->type == GKYL_EQN_MAXWELL);
 
   bool has_open = false;
+  up->num_relax = 0;
   for (int e = 0; e < 2 * cdim; ++e) {
     int dir = e % cdim;
     enum gkyl_dg_maxwell_flux_bc bc = inp->bc[e];
@@ -62,7 +63,18 @@ maxwell_conf_flux_surf_setup(
       up->ext_mirror[e][c] = 0.0;
       up->ext_held[e][c] = 0.0;
     }
-    if (bc == GKYL_DG_MAXWELL_FLUX_BC_OPEN) {
+    if (bc == GKYL_DG_MAXWELL_FLUX_BC_OPEN_RELAX) {
+      int r = up->num_relax;
+      up->relax_dir[r] = dir;
+      up->relax_sign[r] = e < cdim ? -1 : 1;
+      if (e < cdim) {
+        gkyl_range_shorten_from_above(&up->relax_skin[r], &up->conf_range, dir, 1);
+      } else {
+        gkyl_range_shorten_from_below(&up->relax_skin[r], &up->conf_range, dir, 1);
+      }
+      up->num_relax += 1;
+    }
+    if (bc == GKYL_DG_MAXWELL_FLUX_BC_OPEN || bc == GKYL_DG_MAXWELL_FLUX_BC_OPEN_RELAX) {
       has_open = true;
       // Normal E, phi and normal B of the boundary cell; tangential E and B held; no psi.
       up->ext_mirror[e][dir] = 1.0;
@@ -177,6 +189,33 @@ gkyl_dg_maxwell_conf_flux_surf_advance(
 }
 
 void
+gkyl_dg_maxwell_conf_flux_surf_relax_held(
+  const struct gkyl_dg_maxwell_conf_flux_surf *up, double frac, const struct gkyl_array *em
+)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (up->use_gpu) {
+    return gkyl_dg_maxwell_conf_flux_surf_relax_held_cu(up, frac, em);
+  }
+#endif
+  for (int r = 0; r < up->num_relax; ++r) {
+    int dir = up->relax_dir[r];
+    const struct gkyl_range *skin_range = &up->relax_skin[r];
+    int idx_ghost[GKYL_MAX_DIM];
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, skin_range);
+    while (gkyl_range_iter_next(&iter)) {
+      gkyl_copy_int_arr(up->cdim, iter.idx, idx_ghost);
+      idx_ghost[dir] += up->relax_sign[r];
+      maxwell_conf_flux_surf_relax_cell(
+        up, dir, frac, gkyl_array_cfetch(em, gkyl_range_idx(skin_range, iter.idx)),
+        gkyl_array_fetch(up->held, gkyl_range_idx(skin_range, idx_ghost))
+      );
+    }
+  }
+}
+
+void
 gkyl_dg_maxwell_conf_flux_surf_release(struct gkyl_dg_maxwell_conf_flux_surf *up)
 {
   gkyl_wv_eqn_release(up->wv_eqn);
@@ -204,6 +243,14 @@ void
 gkyl_dg_maxwell_conf_flux_surf_advance_cu(
   struct gkyl_dg_maxwell_conf_flux_surf *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *em, struct gkyl_array *conf_flux_surf
+)
+{
+  assert(false);
+}
+
+void
+gkyl_dg_maxwell_conf_flux_surf_relax_held_cu(
+  const struct gkyl_dg_maxwell_conf_flux_surf *up, double frac, const struct gkyl_array *em
 )
 {
   assert(false);

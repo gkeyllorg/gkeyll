@@ -14,7 +14,10 @@ typedef struct gkyl_dg_maxwell_conf_flux_surf gkyl_dg_maxwell_conf_flux_surf;
 enum gkyl_dg_maxwell_flux_bc {
   GKYL_DG_MAXWELL_FLUX_BC_NONE = 0, // Interface flux with the ghost cell (ghost-cell BCs).
   GKYL_DG_MAXWELL_FLUX_BC_ABSORB, // Outgoing waves only: a zero field outside.
-  GKYL_DG_MAXWELL_FLUX_BC_OPEN // Outgoing waves, and the incoming waves of a held field.
+  GKYL_DG_MAXWELL_FLUX_BC_OPEN, // Outgoing waves, and the incoming waves of a held field.
+  // As GKYL_DG_MAXWELL_FLUX_BC_OPEN, with a held field that gkyl_dg_maxwell_conf_flux_surf_relax_held
+  // relaxes to the mirror image of the boundary cells.
+  GKYL_DG_MAXWELL_FLUX_BC_OPEN_RELAX
 };
 
 // Input packaged as a struct
@@ -32,8 +35,9 @@ struct gkyl_dg_maxwell_conf_flux_surf_inp {
   // one. Set only on the ranks whose range holds that edge of the global domain.
   enum gkyl_dg_maxwell_flux_bc bc[2 * GKYL_MAX_CDIM];
   // Held field [E (3), B (3), phi, psi] read in the ghost cells of the open edges (NULL without
-  // open edges).
-  const struct gkyl_array *held;
+  // open edges), and written there by gkyl_dg_maxwell_conf_flux_surf_relax_held on the
+  // GKYL_DG_MAXWELL_FLUX_BC_OPEN_RELAX edges.
+  struct gkyl_array *held;
   bool use_gpu; // bool to determine if on GPU.
 };
 
@@ -54,6 +58,8 @@ struct gkyl_dg_maxwell_conf_flux_surf_inp {
  *   the normal E, the potential phi and the normal B of the boundary cell, with no potential psi
  *   (the errors of div B that reach the boundary leave the domain). The waves are those of the
  *   vacuum: a plasma wave slower than c is partly reflected. Not with a position map.
+ * - open with relaxation: as open, with a held field that gkyl_dg_maxwell_conf_flux_surf_relax_held
+ *   moves to the mirror image of the boundary cells.
  *
  * @param inp Input parameters defined in gkyl_dg_maxwell_conf_flux_surf_inp struct.
  * @return Pointer to the surface flux updater.
@@ -108,6 +114,35 @@ void gkyl_dg_maxwell_conf_flux_surf_advance(
 void gkyl_dg_maxwell_conf_flux_surf_advance_cu(
   struct gkyl_dg_maxwell_conf_flux_surf *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *em, struct gkyl_array *conf_flux_surf
+);
+
+/**
+ * Relax the held field of the GKYL_DG_MAXWELL_FLUX_BC_OPEN_RELAX edges towards the field of the
+ * boundary cells: in each ghost cell beyond a boundary cell of such an edge, held <- held +
+ * frac (m - held), with m the mirror image of the boundary cell. For an outflow side, with
+ * frac = 1 - exp(-dt/t_relax) once per time step the held field follows the boundary cells over
+ * the time t_relax: waves faster than t_relax still leave against a fixed field, while the
+ * boundary does not pull the slowly changing field of the plasma that flows out back to the
+ * initial one (frac = 1 gives a zero-gradient boundary for the tangential field). The held field
+ * of the other edges is not changed.
+ *
+ * @param up Surface flux updater.
+ * @param frac Fraction of the difference that is removed, in [0, 1].
+ * @param em Fields [E (3), B (3), phi, psi], read in the boundary cells.
+ */
+void gkyl_dg_maxwell_conf_flux_surf_relax_held(
+  const struct gkyl_dg_maxwell_conf_flux_surf *up, double frac, const struct gkyl_array *em
+);
+
+/**
+ * Host-side wrapper for relaxing the held field on device.
+ *
+ * @param up Surface flux updater.
+ * @param frac Fraction of the difference that is removed.
+ * @param em Fields, read in the boundary cells.
+ */
+void gkyl_dg_maxwell_conf_flux_surf_relax_held_cu(
+  const struct gkyl_dg_maxwell_conf_flux_surf *up, double frac, const struct gkyl_array *em
 );
 
 /**

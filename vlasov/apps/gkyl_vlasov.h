@@ -726,11 +726,16 @@ struct gkyl_vlasov_field {
   bool use_ghost_current;
   bool use_geom_sources; // Include the geometric source terms of the GR Maxwell (D, B) field.
 
-  // Vlasov-Maxwell boundary conditions. GKYL_FIELD_ABSORB and GKYL_FIELD_OPEN (the Maxwell field
-  // E_B) are upwind fluxes through the boundary face: with ABSORB the outgoing waves leave and no
-  // wave enters; with OPEN (on the identity map) the incoming waves are those of the initial
-  // condition.
+  // Vlasov-Maxwell boundary conditions. GKYL_FIELD_ABSORB, GKYL_FIELD_OPEN and
+  // GKYL_FIELD_OPEN_RELAX (the Maxwell field E_B) are upwind fluxes through the boundary face:
+  // with ABSORB the outgoing waves leave and no wave enters; with OPEN (on the identity map) the
+  // incoming waves are those of the initial condition; with OPEN_RELAX those of a held field that
+  // starts as the initial condition and relaxes to the field of the boundary cells.
   enum gkyl_field_bc_type bcx[2], bcy[2], bcz[2];
+  // Time over which the held field of the GKYL_FIELD_OPEN_RELAX boundaries relaxes to the field
+  // of the boundary cells (needed, and positive, with such a boundary). The held field is not
+  // part of a restart: it starts again from the initial condition.
+  double bc_open_relax_time;
 
   // Vlasov-Poisson boundary conditions.
   struct gkyl_poisson_bc poisson_bcs;
