@@ -256,7 +256,7 @@ def githubRead(String credentialId, String command, List<String> arguments) {
 def freezeAcknowledgments(String credential, String candidate, String baseline, String pr) {
     sh 'rm -f -- ci-ok2fail-upload.txt ci-ok2fail-scheduled.json ci-ok2fail.json ci-ok2fail-input.txt ci-ok2fail-effective.txt'
     def arguments = ["CI_ACK_CANDIDATE=${candidate}", "CI_ACK_BASELINE=${baseline}", "CI_ACK_PR=${pr ?: ''}"]
-    def command = 'acknowledgments freeze --candidate "$CI_ACK_CANDIDATE" --baseline "$CI_ACK_BASELINE" --pr "$CI_ACK_PR"'
+    def command = 'acknowledgments freeze --candidate "$CI_ACK_CANDIDATE" --baseline "$CI_ACK_BASELINE" --pr "${CI_ACK_PR:-}"'
     if (env.GKEYLL_CI_OK2FAIL_FILE_FILENAME) {
         if ((params.GKEYLL_CI_OK2FAIL_FILE ?: '').length() > 43692) error('Acknowledgment upload exceeds 32 KiB.')
         writeFile file: 'ci-ok2fail-upload.txt', text: params.GKEYLL_CI_OK2FAIL_FILE ?: '', encoding: 'Base64'
