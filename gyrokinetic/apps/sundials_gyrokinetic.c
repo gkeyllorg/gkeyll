@@ -242,10 +242,14 @@ dfdt_gyrokinetic(sunrealtype t_curr, N_Vector manynvec_y, N_Vector manynvec_ydot
   // Distribute state vector as Gkeyll expects.
   // In the first evaluation of a step SUNDIALS passes yin (its copy of the
   // state at the beginning of the step) instead of ycur, to avoid a yin->ycur
-  // copy at the beginning of every step. Use ycur in that case. Any other
-  // vector is used as passed, so that callers other than the integrator (e.g.
-  // the dominant eigenvalue estimator, which passes a perturbed state while
-  // the stage index is still 0) get df/dt of the state they ask for.
+  // copy at the beginning of every step. Use ycur in that case. It holds the
+  // same state as yin after an accepted step. After a rejected one it does
+  // not, and the STS integrator evaluates df/dt at yin again, so the STS
+  // pre-step function sets ycur back to yin (the SSP-RK integrators keep the
+  // df/dt they already have). Any other vector is used as passed, so that
+  // callers other than the integrator (e.g. the dominant eigenvalue
+  // estimator, which passes a perturbed state while the stage index is still
+  // 0) get df/dt of the state they ask for.
   N_Vector manynvec_yin = 0, manynvec_ycur = 0;
   int flag = ARKodeGetLastState(app_ctx->arkode_mem_outer, &manynvec_yin);
   if (flag == ARK_SUCCESS && manynvec_y == manynvec_yin)
@@ -460,6 +464,20 @@ pre_process_step_gyrokinetic_sts(sunrealtype t_curr, N_Vector manynvec_y, long i
 
   double dt;
   int flag = ARKodeGetCurrentStep(app_ctx->arkode_mem_sts, &dt);
+
+  if (attempt > 1) {
+    // The previous attempt of this step was rejected, and the integrator's
+    // current state (ycur) still holds the rejected solution: LSRKStep does
+    // not set ycur back to the state at the start of the step (yn). The new
+    // attempt begins by recomputing df/dt at yn, for which dfdt_gyrokinetic
+    // uses ycur, so set ycur back to yn first.
+    N_Vector manynvec_yn = 0, manynvec_ycur = 0;
+    flag = ARKodeGetLastState(app_ctx->arkode_mem_sts, &manynvec_yn);
+    if (flag == ARK_SUCCESS)
+      flag = ARKodeGetCurrentState(app_ctx->arkode_mem_sts, &manynvec_ycur);
+    if (flag == ARK_SUCCESS && manynvec_yn != 0 && manynvec_ycur != 0 && manynvec_ycur != manynvec_yn)
+      N_VScale(SUN_RCONST(1.0), manynvec_yn, manynvec_ycur);
+  }
 
   // Distribute state vector as Gkeyll expects.
   struct gkyl_gyrokinetic_fdot_args *fdot_args = app_ctx->fdot_args_ptr;
