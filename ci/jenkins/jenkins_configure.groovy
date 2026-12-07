@@ -451,7 +451,10 @@ def ref = v.GKEYLL_CI_TRUSTED_REF
 def refspec = '+' + ((ref ==~ /[0-9a-fA-F]{40}/) ? ref : 'refs/heads/' + ref) + ':refs/remotes/origin/trusted'
 def remote = cls('hudson.plugins.git.UserRemoteConfig').newInstance('https://github.com/gkeyllorg/gkeyll.git', 'origin', refspec, null)
 def branch = cls('hudson.plugins.git.BranchSpec').newInstance('refs/remotes/origin/trusted')
-def scm = cls('hudson.plugins.git.GitSCM').newInstance([remote], [branch], null, null, [])
+// The initial clone must create the same local ref that the branch spec selects.
+def clone = cls('hudson.plugins.git.extensions.impl.CloneOption').newInstance(false, false, null, 10)
+clone.honorRefspec = true
+def scm = cls('hudson.plugins.git.GitSCM').newInstance([remote], [branch], null, null, [clone])
 def job = oldJob ?: j.createProject(cls('org.jenkinsci.plugins.workflow.job.WorkflowJob'), v.JENKINS_JOB)
 job.disabled = true
 job.definition = cls('org.jenkinsci.plugins.workflow.cps.CpsScmFlowDefinition').newInstance(scm, 'ci/jenkins/jenkinsfile.' + (data.mode == 'slurm' ? 'slurm_cluster' : 'personal'))
