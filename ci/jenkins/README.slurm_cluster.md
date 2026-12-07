@@ -90,7 +90,7 @@ For a permitted StellarAI host with the GPU build toolchain:
 ```sh
 GKEYLL_CI_CLUSTER=stellarai_gpu
 GKEYLL_CI_ROOT=/scratch/gpfs/$USER/gkeyll_ci_stellarai_gpu
-JAVA_HOME=/absolute/path/to/your/java21
+JAVA_HOME=/usr/lib/jvm/java-21-openjdk
 SLURM_CI_QOS='your-gpu-qos'
 # Set this only if your allocation requires an account:
 SLURM_CI_ACCOUNT='your-account'
