@@ -127,7 +127,7 @@ def githubRead(String credentialId, String command, List<String> arguments) {
         def read = {
             sh(returnStdout: true, script: """#!/bin/bash
                 set -euo pipefail
-                python3 -I \"\$CI_REPORT_SCRIPT\" ${command} \$CI_GITHUB_AUTH_ARG
+                python3 -I \"\$CI_REPORT_SCRIPT\" ${command} \${CI_GITHUB_AUTH_ARG:-}
             """).trim()
         }
         if (credentialId) {

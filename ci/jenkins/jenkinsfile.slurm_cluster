@@ -243,7 +243,7 @@ def githubRead(String credentialId, String command, List<String> arguments) {
             sh(returnStdout: true, script: """#!/bin/bash -l
                 set -euo pipefail
                 . "\$(dirname "\$CI_CACHE_MANAGER")/module_load.sh" >&2
-                python3 -I \"\$CI_REPORT_SCRIPT\" ${command} \$CI_GITHUB_AUTH_ARG
+                python3 -I \"\$CI_REPORT_SCRIPT\" ${command} \${CI_GITHUB_AUTH_ARG:-}
             """).trim()
         }
         if (credentialId) {
