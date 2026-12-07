@@ -56,10 +56,6 @@ struct gkyl_moment_species {
   double
     gr_ultra_rel_gas_gamma; // Adiabatic index for general relativistic Euler equations (ultra-relativistic equation of state).
 
-  bool
-    has_gr_euler; // Run with general relativistic source terms (Euler equations, ideal gas equation of state).
-  double
-    gr_euler_gas_gamma; // Adiabatic index for general relativistic Euler equations (ideal gas equation of state).
 
   bool has_gr_twofluid; // Run with general relativistic two-fluid source terms.
   double gr_twofluid_mass_elc; // Electron mass for general relativistic two-fluid equations.

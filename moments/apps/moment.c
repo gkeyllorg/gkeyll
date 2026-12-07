@@ -356,6 +356,24 @@ gkyl_moment_app_apply_ic_species(gkyl_moment_app *app, int sidx, double t0)
   gkyl_fv_proj_advance(proj, t0, &app->local, app->species[sidx].fcurr);
   gkyl_fv_proj_release(proj);
 
+  // Masked (excised) cells of an equation solved in the frame of each face hold no state: the
+  // projection leaves the average of the part of the cell outside the excision region.
+  if (app->species[sidx].equation->flux_func) {
+    struct gkyl_array *fcurr = app->species[sidx].fcurr;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &app->local);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&app->local_ext, iter.idx);
+      const double *mask = gkyl_array_cfetch(app->species[sidx].embed_mask, loc);
+      if (mask[0] < 0.0) {
+        double *q = gkyl_array_fetch(fcurr, loc);
+        for (int c = 0; c < fcurr->ncomp; ++c) {
+          q[c] = 0.0;
+        }
+      }
+    }
+  }
+
   if (app->species[sidx].has_app_accel) {
     gkyl_fv_proj_advance(
       app->species[sidx].app_accel_proj, t0, &app->local, app->species[sidx].app_accel

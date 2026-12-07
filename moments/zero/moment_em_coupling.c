@@ -97,11 +97,6 @@ gkyl_moment_em_coupling_new(struct gkyl_moment_em_coupling_inp inp)
     mom_em->gr_ultra_rel_gas_gamma = inp.gr_ultra_rel_gas_gamma;
   }
 
-  mom_em->has_gr_euler_sources = inp.has_gr_euler_sources;
-  if (mom_em->has_gr_euler_sources) {
-    mom_em->gr_euler_gas_gamma = inp.gr_euler_gas_gamma;
-  }
-
   mom_em->has_gr_twofluid_sources = inp.has_gr_twofluid_sources;
   if (mom_em->has_gr_twofluid_sources) {
     mom_em->gr_twofluid_mass_elc = inp.gr_twofluid_mass_elc;

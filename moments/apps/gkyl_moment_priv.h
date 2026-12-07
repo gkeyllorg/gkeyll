@@ -39,6 +39,7 @@
 #include <gkyl_wave_prop.h>
 #include <gkyl_wv_apply_bc.h>
 #include <gkyl_wv_euler.h>
+#include <gkyl_gr_euler_source.h>
 #include <gkyl_wv_embed_geo.h>
 #include <gkyl_wv_iso_euler.h>
 #include <gkyl_wv_maxwell.h>
@@ -106,10 +107,6 @@ struct moment_species {
   double
     gr_ultra_rel_gas_gamma; // Adiabatic index for general relativistic Euler equations (ultra-relativistic equation of state).
 
-  bool
-    has_gr_euler; // Run with general relativistic source terms (Euler equations, ideal gas equation of state).
-  double
-    gr_euler_gas_gamma; // Adiabatic index for general relativistic Euler equations (ideal gas equation of state).
 
   bool has_gr_twofluid; // Run with general relativistic two-fluid source terms.
   double gr_twofluid_mass_elc; // Electron mass for general relativistic two-fluid equations.
@@ -162,6 +159,8 @@ struct moment_species {
   struct gkyl_array *bc_buffer; // buffer for periodic BCs
 
   struct gkyl_array *embed_mask;
+  // Geometric source of a general relativistic Euler species on the spacetime of the app (0 if none).
+  struct gkyl_gr_euler_source *gr_euler_source;
 
   enum gkyl_eqn_type eqn_type; // type ID of equation
   int num_equations; // number of equations in species

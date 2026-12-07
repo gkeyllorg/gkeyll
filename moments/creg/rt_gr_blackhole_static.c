@@ -1,5 +1,6 @@
 // 2D ring-accretion problem onto a static (Schwarzschild) black hole, for the general relativistic Euler equations.
 // Input parameters describe an asymmetrical ring of cold relativistic gas accreting onto a non-rotating black hole.
+// Uses the Lax flux with the largest speed in the curved coordinates.
 
 #include <math.h>
 #include <stdio.h>
@@ -25,6 +26,7 @@
 #include <rt_arg_parse.h>
 
 struct blackhole_static_ctx {
+  struct gkyl_wv_eqn *equation; // Equation object (builds the initial state).
   // Mathematical constants (dimensionless).
   double pi;
 
@@ -60,9 +62,6 @@ struct blackhole_static_ctx {
   double Lx; // Domain size (x-direction).
   double Ly; // Domain size (y-direction).
   double cfl_frac; // CFL coefficient.
-
-  enum gkyl_spacetime_gauge spacetime_gauge; // Spacetime gauge choice.
-  int reinit_freq; // Spacetime reinitialization frequency.
 
   double t_end; // Final simulation time.
   int num_frames; // Number of output frames.
@@ -115,9 +114,6 @@ create_ctx(void)
   double Ly = 5.0; // Domain size (y-direction).
   double cfl_frac = 0.95; // CFL coefficient.
 
-  enum gkyl_spacetime_gauge spacetime_gauge = GKYL_STATIC_GAUGE; // Spacetime gauge choice.
-  int reinit_freq = INT_MAX; // Spacetime reinitialization frequency.
-
   double t_end = 5.0; // Final simulation time.
   int num_frames = 1; // Number of output frames.
   int field_energy_calcs = INT_MAX; // Number of times to calculate field energy.
@@ -151,8 +147,6 @@ create_ctx(void)
     .Lx = Lx,
     .Ly = Ly,
     .cfl_frac = cfl_frac,
-    .spacetime_gauge = spacetime_gauge,
-    .reinit_freq = reinit_freq,
     .t_end = t_end,
     .num_frames = num_frames,
     .field_energy_calcs = field_energy_calcs,
@@ -186,8 +180,6 @@ evalGREulerInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT 
   double ur = app->ur;
   double pr = app->pr;
 
-  struct gkyl_gr_spacetime *spacetime = app->spacetime;
-
   double r_inner = app->r_inner;
   double r_outer = app->r_outer;
 
@@ -216,207 +208,20 @@ evalGREulerInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT 
     p = pb; // Fluid pressure (background).
   }
 
-  double spatial_det, lapse;
-  double *shift = gkyl_malloc(sizeof(double[3]));
+  struct gkyl_gr_spacetime *spacetime = app->spacetime;
+
+  // The state is sqrt(gamma) (D, S_i, tau); cells in the excision region start empty.
+  for (int i = 0; i < 5; i++) {
+    fout[i] = 0.0;
+  }
   bool in_excision_region;
-
-  double **spatial_metric = gkyl_malloc(sizeof(double *[3]));
-  for (int i = 0; i < 3; i++) {
-    spatial_metric[i] = gkyl_malloc(sizeof(double[3]));
-  }
-
-  double **extrinsic_curvature = gkyl_malloc(sizeof(double *[3]));
-  for (int i = 0; i < 3; i++) {
-    extrinsic_curvature[i] = gkyl_malloc(sizeof(double[3]));
-  }
-
-  double *lapse_der = gkyl_malloc(sizeof(double[3]));
-  double **shift_der = gkyl_malloc(sizeof(double *[3]));
-  for (int i = 0; i < 3; i++) {
-    shift_der[i] = gkyl_malloc(sizeof(double[3]));
-  }
-
-  double ***spatial_metric_der = gkyl_malloc(sizeof(double **[3]));
-  for (int i = 0; i < 3; i++) {
-    spatial_metric_der[i] = gkyl_malloc(sizeof(double *[3]));
-
-    for (int j = 0; j < 3; j++) {
-      spatial_metric_der[i][j] = gkyl_malloc(sizeof(double[3]));
-    }
-  }
-
-  spacetime->spatial_metric_det_func(spacetime, 0.0, x, y, 0.0, &spatial_det);
-  spacetime->lapse_function_func(spacetime, 0.0, x, y, 0.0, &lapse);
-  spacetime->shift_vector_func(spacetime, 0.0, x, y, 0.0, &shift);
   spacetime->excision_region_func(spacetime, 0.0, x, y, 0.0, &in_excision_region);
-
-  spacetime->spatial_metric_tensor_func(spacetime, 0.0, x, y, 0.0, &spatial_metric);
-  spacetime->extrinsic_curvature_tensor_func(
-    spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-    &extrinsic_curvature
-  );
-
-  spacetime->lapse_function_der_func(
-    spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &lapse_der
-  );
-  spacetime->shift_vector_der_func(
-    spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &shift_der
-  );
-  spacetime->spatial_metric_tensor_der_func(
-    spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-    &spatial_metric_der
-  );
-
-  double *vel = gkyl_malloc(sizeof(double[3]));
-  double v_sq = 0.0;
-  vel[0] = u;
-  vel[1] = 0.0;
-  vel[2] = 0.0;
-
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      v_sq += spatial_metric[i][j] * vel[i] * vel[j];
-    }
+  if (!in_excision_region) {
+    struct gkyl_gr_metric_point mp;
+    spacetime->metric_point_func(spacetime, 0.0, x, y, 0.0, &mp);
+    double vel[3] = {u, 0.0, 0.0};
+    gkyl_wv_gr_euler_cons_vars(app->equation, &mp, rho, p, vel, fout);
   }
-
-  double W = 1.0 / (sqrt(1.0 - v_sq));
-  if (v_sq > 1.0 - pow(10.0, -8.0)) {
-    W = 1.0 / sqrt(1.0 - pow(10.0, -8.0));
-  }
-
-  double h = 1.0 + ((p / rho) * (gas_gamma / (gas_gamma - 1.0)));
-
-  double rho_rel = sqrt(spatial_det) * rho * W; // Fluid relativistic mass density.
-  double mom_x = sqrt(spatial_det) * rho * h * (W * W) * u; // Fluid momentum density (x-direction).
-  double mom_y = 0.0; // Fluid momentum density (y-direction).
-  double mom_z = 0.0; // Fluid momentum density (z-direction).
-  double Etot =
-    sqrt(spatial_det) * ((rho * h * (W * W)) - p - (rho * W)); // Fluid total energy density.
-
-  // Set fluid relativistic mass density.
-  fout[0] = rho_rel;
-  // Set fluid momentum density.
-  fout[1] = mom_x;
-  fout[2] = mom_y;
-  fout[3] = mom_z;
-  // Set fluid total energy density.
-  fout[4] = Etot;
-
-  // Set lapse gauge variable.
-  fout[5] = lapse;
-  // Set shift gauge variables.
-  fout[6] = shift[0];
-  fout[7] = shift[1];
-  fout[8] = shift[2];
-
-  // Set spatial metric tensor.
-  fout[9] = spatial_metric[0][0];
-  fout[10] = spatial_metric[0][1];
-  fout[11] = spatial_metric[0][2];
-  fout[12] = spatial_metric[1][0];
-  fout[13] = spatial_metric[1][1];
-  fout[14] = spatial_metric[1][2];
-  fout[15] = spatial_metric[2][0];
-  fout[16] = spatial_metric[2][1];
-  fout[17] = spatial_metric[2][2];
-
-  // Set extrinsic curvature tensor.
-  fout[18] = extrinsic_curvature[0][0];
-  fout[19] = extrinsic_curvature[0][1];
-  fout[20] = extrinsic_curvature[0][2];
-  fout[21] = extrinsic_curvature[1][0];
-  fout[22] = extrinsic_curvature[1][1];
-  fout[23] = extrinsic_curvature[1][2];
-  fout[24] = extrinsic_curvature[2][0];
-  fout[25] = extrinsic_curvature[2][1];
-  fout[26] = extrinsic_curvature[2][2];
-
-  // Set excision boundary conditions.
-  if (in_excision_region) {
-    fout[27] = -1.0;
-  } else {
-    fout[27] = 1.0;
-  }
-
-  // Set lapse function derivatives.
-  fout[28] = lapse_der[0];
-  fout[29] = lapse_der[1];
-  fout[30] = lapse_der[2];
-  // Set shift vector derivatives.
-  fout[31] = shift_der[0][0];
-  fout[32] = shift_der[0][1];
-  fout[33] = shift_der[0][2];
-  fout[34] = shift_der[1][0];
-  fout[35] = shift_der[1][1];
-  fout[36] = shift_der[1][2];
-  fout[37] = shift_der[2][0];
-  fout[38] = shift_der[2][1];
-  fout[39] = shift_der[2][2];
-
-  // Set spatial metric tensor derivatives.
-  fout[40] = spatial_metric_der[0][0][0];
-  fout[41] = spatial_metric_der[0][0][1];
-  fout[42] = spatial_metric_der[0][0][2];
-  fout[43] = spatial_metric_der[0][1][0];
-  fout[44] = spatial_metric_der[0][1][1];
-  fout[45] = spatial_metric_der[0][1][2];
-  fout[46] = spatial_metric_der[0][2][0];
-  fout[47] = spatial_metric_der[0][2][1];
-  fout[48] = spatial_metric_der[0][2][2];
-
-  fout[49] = spatial_metric_der[1][0][0];
-  fout[50] = spatial_metric_der[1][0][1];
-  fout[51] = spatial_metric_der[1][0][2];
-  fout[52] = spatial_metric_der[1][1][0];
-  fout[53] = spatial_metric_der[1][1][1];
-  fout[54] = spatial_metric_der[1][1][2];
-  fout[55] = spatial_metric_der[1][2][0];
-  fout[56] = spatial_metric_der[1][2][1];
-  fout[57] = spatial_metric_der[1][2][2];
-
-  fout[58] = spatial_metric_der[2][0][0];
-  fout[59] = spatial_metric_der[2][0][1];
-  fout[60] = spatial_metric_der[2][0][2];
-  fout[61] = spatial_metric_der[2][1][0];
-  fout[62] = spatial_metric_der[2][1][1];
-  fout[63] = spatial_metric_der[2][1][2];
-  fout[64] = spatial_metric_der[2][2][0];
-  fout[65] = spatial_metric_der[2][2][1];
-  fout[66] = spatial_metric_der[2][2][2];
-
-  // Set evolution parameter.
-  fout[67] = 0.0;
-
-  // Set spatial coordinates.
-  fout[68] = x;
-  fout[69] = y;
-  fout[70] = 0.0;
-
-  if (in_excision_region) {
-    for (int i = 0; i < 67; i++) {
-      fout[i] = 0.0;
-    }
-    fout[27] = -1.0;
-  }
-
-  // Free all tensorial quantities.
-  for (int i = 0; i < 3; i++) {
-    gkyl_free(spatial_metric[i]);
-    gkyl_free(extrinsic_curvature[i]);
-    gkyl_free(shift_der[i]);
-
-    for (int j = 0; j < 3; j++) {
-      gkyl_free(spatial_metric_der[i][j]);
-    }
-    gkyl_free(spatial_metric_der[i]);
-  }
-  gkyl_free(spatial_metric);
-  gkyl_free(extrinsic_curvature);
-  gkyl_free(shift);
-  gkyl_free(vel);
-  gkyl_free(lapse_der);
-  gkyl_free(shift_der);
-  gkyl_free(spatial_metric_der);
 }
 
 int
@@ -445,20 +250,19 @@ main(int argc, char **argv)
   int NY = APP_ARGS_CHOOSE(app_args.xcells[1], ctx.Ny);
 
   // Fluid equations.
-  struct gkyl_wv_eqn *gr_euler = gkyl_wv_gr_euler_new(
-    ctx.gas_gamma, ctx.spacetime_gauge, ctx.reinit_freq, ctx.spacetime, app_args.use_gpu
-  );
+  struct gkyl_wv_eqn *gr_euler = gkyl_wv_gr_euler_inew(&(struct gkyl_wv_gr_euler_inp){
+    .eos = WV_SR_EULER_EOS_IDEAL,
+    .gas_gamma = ctx.gas_gamma,
+    .rp_type = WV_GR_EULER_RP_LAX,
+  });
+  ctx.equation = gr_euler;
 
   struct gkyl_moment_species fluid = {
     .name = "gr_euler",
     .equation = gr_euler,
 
     .init = evalGREulerInit,
-    .force_low_order_flux = true, // Use Lax fluxes.
     .ctx = &ctx,
-
-    .has_gr_euler = true,
-    .gr_euler_gas_gamma = ctx.gas_gamma,
 
     .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
     .bcy = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
@@ -477,6 +281,8 @@ main(int argc, char **argv)
     .mp_recon = app_args.mp_recon,
 
     .cfl_frac = ctx.cfl_frac,
+    .spacetime = ctx.spacetime,
+    .use_spacetime_excision = true,
 
     .num_species = 1,
     .species = {fluid},

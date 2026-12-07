@@ -10,7 +10,7 @@
 #include <gkyl_range.h>
 #include <gkyl_util.h>
 
-struct wv_gr_euler_tetrad {
+struct wv_gr_euler_packed {
   struct gkyl_wv_eqn eqn; // Base equation object.
   struct gkyl_gr_spacetime *spacetime; // Pointer to base spacetime object.
   double gas_gamma; // Adiabatic index.
@@ -26,19 +26,7 @@ struct wv_gr_euler_tetrad {
 * @param q Conserved variable vector.
 * @param flux Flux vector in direction 'dir' (output).
 */
-GKYL_CU_D void gkyl_gr_euler_tetrad_flux(double gas_gamma, const double q[71], double flux[71]);
-
-/**
-* Compute general relativistic correction to special relativistic flux. Assumes rotation to local coordinate system.
-*
-* @param gas_gamma Adiabatic index.
-* @param q Conserved variable vector.
-* @param flux_sr Special relativistic flux vector in direction 'dir'.
-* @param flux_gr General relativistic flux vector in direction 'dir' (output).
-*/
-GKYL_CU_D void gkyl_gr_euler_tetrad_flux_correction(
-  double gas_gamma, const double q[71], const double flux_sr[71], double flux_gr[71]
-);
+GKYL_CU_D void gkyl_gr_euler_packed_flux(double gas_gamma, const double q[71], double flux[71]);
 
 /**
 * Compute primitive variables given the conserved variables.
@@ -47,7 +35,7 @@ GKYL_CU_D void gkyl_gr_euler_tetrad_flux_correction(
 * @param q Conserved variable vector.
 * @param v Primitive variable vector (output).
 */
-GKYL_CU_D void gkyl_gr_euler_tetrad_prim_vars(double gas_gamma, const double q[71], double v[71]);
+GKYL_CU_D void gkyl_gr_euler_packed_prim_vars(double gas_gamma, const double q[71], double v[71]);
 
 /**
 * Compute inverse spatial metric tensor (in covariant component form) given the conserved variables.
@@ -55,9 +43,7 @@ GKYL_CU_D void gkyl_gr_euler_tetrad_prim_vars(double gas_gamma, const double q[7
 * @param q Conserved variable vector.
 * @param inv_spatial_metric Inverse spatial metric tensor (output).
 */
-GKYL_CU_D void gkyl_gr_euler_tetrad_inv_spatial_metric(
-  const double q[71], double ***inv_spatial_metric
-);
+GKYL_CU_D void gkyl_gr_euler_packed_inv_spatial_metric(const double q[71], double ***inv_spatial_metric);
 
 /**
 * Compute perfect fluid stress-energy tensor (in contravariant component form) given the conserved variables.
@@ -66,7 +52,7 @@ GKYL_CU_D void gkyl_gr_euler_tetrad_inv_spatial_metric(
 * @param q Conserved variable vector.
 * @param stress_energy Stress-energy tensor (output).
 */
-GKYL_CU_D void gkyl_gr_euler_tetrad_stress_energy_tensor(
+GKYL_CU_D void gkyl_gr_euler_packed_stress_energy_tensor(
   double gas_gamma, const double q[71], double ***stress_energy
 );
 
@@ -77,9 +63,7 @@ GKYL_CU_D void gkyl_gr_euler_tetrad_stress_energy_tensor(
 * @param q Conserved variable vector.
 * @return Maximum absolute wave speed for a given q.
 */
-GKYL_CU_D static inline double gkyl_gr_euler_tetrad_max_abs_speed(
-  double gas_gamma, const double q[71]
-);
+GKYL_CU_D static inline double gkyl_gr_euler_packed_max_abs_speed(double gas_gamma, const double q[71]);
 
 /**
 * Compute Riemann variables given the conserved variables.
@@ -106,7 +90,7 @@ GKYL_CU_D static inline void riem_to_cons(
 );
 
 /**
-* Boundary condition function for applying wall boundary conditions for the general relativistic Euler equations in the tetrad basis with ideal gas equation of state.
+* Boundary condition function for applying wall boundary conditions for the general relativistic Euler equations with ideal gas equation of state.
 *
 * @param eqn Base equation object.
 * @param t Current simulation time.
@@ -115,13 +99,13 @@ GKYL_CU_D static inline void riem_to_cons(
 * @param ghost Ghost cells in boundary region (to which values are copied).
 * @param ctx Context to pass to the function.
 */
-GKYL_CU_D static void gr_euler_tetrad_wall(
+GKYL_CU_D static void gr_euler_wall(
   const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
   void *ctx
 );
 
 /**
-* Boundary condition function for applying no-slip boundary conditions for the general relativistic Euler equations in the tetrad basis with ideal gas equation of state.
+* Boundary condition function for applying no-slip boundary conditions for the general relativistic Euler equations with ideal gas equation of state.
 *
 * @param eqn Base equation object.
 * @param t Current simulation time.
@@ -130,7 +114,7 @@ GKYL_CU_D static void gr_euler_tetrad_wall(
 * @param ghost Ghost cells in boundary region (to which values are copied).
 * @param ctx Context to pass to the function.
 */
-GKYL_CU_D static void gr_euler_tetrad_no_slip(
+GKYL_CU_D static void gr_euler_no_slip(
   const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
   void *ctx
 );
@@ -380,7 +364,7 @@ GKYL_CU_D static double flux_jump(
 );
 
 /**
-* Determine whether invariant domain of the general relativistic Euler equations in the tetrad basis with ideal gas equation of state is satisfied.
+* Determine whether invariant domain of the general relativistic Euler equations with ideal gas equation of state is satisfied.
 *
 * @param eqn Base equation object.
 * @param q Conserved variable vector.
@@ -404,7 +388,7 @@ GKYL_CU_D static double max_speed(const struct gkyl_wv_eqn *eqn, const double *q
 * @param qin Conserved variable vector (input).
 * @param diag Diagnostic variable vector (output).
 */
-GKYL_CU_D static inline void gr_euler_tetrad_cons_to_diag(
+GKYL_CU_D static inline void gr_euler_cons_to_diag(
   const struct gkyl_wv_eqn *eqn, const double *qin, double *diag
 );
 
@@ -415,13 +399,13 @@ GKYL_CU_D static inline void gr_euler_tetrad_cons_to_diag(
 * @param qin Conserved variable vector (input).
 * @param sout Forcing/source term vector (output).
 */
-GKYL_CU_DH static inline void gr_euler_tetrad_source(
+GKYL_CU_DH static inline void gr_euler_source(
   const struct gkyl_wv_eqn *eqn, const double *qin, double *sout
 );
 
 /**
-* Free general relativistic Euler equations object in the tetrad basis with ideal gas equation of state.
+* Free general relativistic Euler equations object with ideal gas equation of state.
 *
-* @param ref Reference counter for general relativistic Euler equations in the tetrad basis with ideal gas equation of state.
+* @param ref Reference counter for general relativistic Euler equations with ideal gas equation of state.
 */
-void gkyl_gr_euler_tetrad_free(const struct gkyl_ref_count *ref);
+void gkyl_gr_euler_packed_free(const struct gkyl_ref_count *ref);

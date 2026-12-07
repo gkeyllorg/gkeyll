@@ -136,17 +136,6 @@ moment_coupling_init(const struct gkyl_moment_app *app, struct moment_coupling *
     }
   }
 
-  src_inp.has_gr_euler_sources = false;
-  for (int i = 0; i < app->num_species; i++) {
-    if (app->species[i].has_gr_euler) {
-      src_inp.has_gr_euler_sources = true;
-
-      if (app->species[i].gr_euler_gas_gamma != 0.0) {
-        src_inp.gr_euler_gas_gamma = app->species[i].gr_euler_gas_gamma;
-      }
-    }
-  }
-
   src_inp.has_gr_twofluid_sources = false;
   for (int i = 0; i < app->num_species; i++) {
     if (app->species[i].has_gr_twofluid) {

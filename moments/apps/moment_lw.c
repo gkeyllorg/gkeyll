@@ -27,7 +27,6 @@
 #include <gkyl_wv_gr_ultra_rel_euler.h>
 #include <gkyl_wv_gr_ultra_rel_euler_tetrad.h>
 #include <gkyl_wv_gr_euler.h>
-#include <gkyl_wv_gr_euler_tetrad.h>
 #include <gkyl_wv_gr_medium.h>
 #include <gkyl_wv_vacuum_einstein.h>
 #include <gkyl_wv_vacuum_einstein_conformal.h>
@@ -263,15 +262,7 @@ static const struct gkyl_str_int_pair gr_ultra_rel_euler_tetrad_rp_type[] = {
 
 // General relativistic Euler Riemann problem (general equation of state) -> enum map.
 static const struct gkyl_str_int_pair gr_euler_rp_type[] =
-  {{"hll", WV_GR_EULER_RP_HLL}, {"roe", WV_GR_EULER_RP_ROE}, {"lax", WV_GR_EULER_RP_LAX}, {0, 0}};
-
-// General relativistic Euler Riemann problem in the tetrad basis (general equation of state) -> enum map.
-static const struct gkyl_str_int_pair gr_euler_tetrad_rp_type[] = {
-  {"hll", WV_GR_EULER_TETRAD_RP_HLL},
-  {"roe", WV_GR_EULER_TETRAD_RP_ROE},
-  {"lax", WV_GR_EULER_TETRAD_RP_LAX},
-  {0, 0}
-};
+  {{"hllc", WV_GR_EULER_RP_HLLC}, {"hll", WV_GR_EULER_RP_HLL}, {"lax", WV_GR_EULER_RP_LAX}, {0, 0}};
 
 // Coupled fluid-Einstein Riemann problem (plane-polarized Gowdy spacetimes) -> enum map.
 static const struct gkyl_str_int_pair gr_medium_rp_type[] = {{"lax", WV_GR_MEDIUM_RP_LAX}, {0, 0}};
@@ -1116,8 +1107,9 @@ static struct luaL_Reg eqn_gr_ultra_rel_euler_tetrad_ctor[] = {
 /* General Relativistic Euler Equations (General Equation of State) */
 /* **************************************************************** */
 
-// GREuler.new { gasGamma = 5.0 / 3.0, rpType = "hll" }
-// where rpType is one of "hll", "roe" or "lax".
+// GREuler.new { gasGamma = 5.0 / 3.0, rpType = "hllc" }
+// where rpType is one of "hllc", "hll" (in the locally flat frame of the face) or "lax" (in the
+// curved coordinates). The state is sqrt(gamma) (D, S_i, tau).
 static int
 eqn_gr_euler_lw_new(lua_State *L)
 {
@@ -1125,12 +1117,11 @@ eqn_gr_euler_lw_new(lua_State *L)
 
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 5.0 / 3.0);
 
-  const char *rp_str = glua_tbl_get_string(L, "rpType", "hll");
+  const char *rp_str = glua_tbl_get_string(L, "rpType", "hllc");
   enum gkyl_wv_gr_euler_rp rp_type =
-    gkyl_search_str_int_pair_by_str(gr_euler_rp_type, rp_str, WV_GR_EULER_RP_HLL);
+    gkyl_search_str_int_pair_by_str(gr_euler_rp_type, rp_str, WV_GR_EULER_RP_HLLC);
 
   struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
-  int reinit_freq = glua_tbl_get_integer(L, "reinitFreq", 100);
 
   with_lua_tbl_tbl(L, "blackHoleParameters")
   {
@@ -1161,9 +1152,8 @@ eqn_gr_euler_lw_new(lua_State *L)
 
   gr_euler_lw->magic = MOMENT_EQN_DEFAULT;
   gr_euler_lw->eqn = gkyl_wv_gr_euler_inew(&(struct gkyl_wv_gr_euler_inp){
+    .eos = WV_SR_EULER_EOS_IDEAL,
     .gas_gamma = gas_gamma,
-    .spacetime = spacetime,
-    .reinit_freq = reinit_freq,
     .rp_type = rp_type,
     .use_gpu = false,
   });
@@ -1189,76 +1179,6 @@ static struct luaL_Reg eqn_gr_euler_ctor[] = {{"new", eqn_gr_euler_lw_new}, {0, 
 /* ************************************************************************************ */
 /* General Relativistic Euler Equations in the Tetrad Basis (General Equation of State) */
 /* ************************************************************************************ */
-
-// GREulerTetrad.new { gasGamma = 5.0 / 3.0, rpType = "hll" }
-// where rpType is one of "hll", "roe" or "lax".
-static int
-eqn_gr_euler_tetrad_lw_new(lua_State *L)
-{
-  struct wv_eqn_lw *gr_euler_tetrad_lw = gkyl_malloc(sizeof(*gr_euler_tetrad_lw));
-
-  double gas_gamma = glua_tbl_get_number(L, "gasGamma", 5.0 / 3.0);
-
-  const char *rp_str = glua_tbl_get_string(L, "rpType", "hll");
-  enum gkyl_wv_gr_euler_tetrad_rp rp_type =
-    gkyl_search_str_int_pair_by_str(gr_euler_tetrad_rp_type, rp_str, WV_GR_EULER_TETRAD_RP_HLL);
-
-  struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
-  int reinit_freq = glua_tbl_get_integer(L, "reinitFreq", 100);
-
-  with_lua_tbl_tbl(L, "blackHoleParameters")
-  {
-    double mass = glua_tbl_get_number(L, "mass", 1.0);
-    double spin = glua_tbl_get_number(L, "spin", 0.0);
-    double pos_x = glua_tbl_get_number(L, "posX", 0.0);
-    double pos_y = glua_tbl_get_number(L, "posY", 0.0);
-    double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
-
-    spacetime = gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z);
-  }
-
-  with_lua_tbl_tbl(L, "neutronStarParameters")
-  {
-    double mass = glua_tbl_get_number(L, "mass", 1.0);
-    double spin = glua_tbl_get_number(L, "spin", 0.0);
-    double mass_quadrupole = glua_tbl_get_number(L, "massQuadrupole", 0.0);
-    double spin_octupole = glua_tbl_get_number(L, "spinOctupole", 0.0);
-    double mass_hexadecapole = glua_tbl_get_number(L, "massHexadecapole", 0.0);
-    double pos_x = glua_tbl_get_number(L, "posX", 0.0);
-    double pos_y = glua_tbl_get_number(L, "posY", 0.0);
-    double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
-
-    spacetime = gkyl_gr_neutronstar_new(
-      false, mass, spin, mass_quadrupole, spin_octupole, mass_hexadecapole, pos_x, pos_y, pos_z
-    );
-  }
-
-  gr_euler_tetrad_lw->magic = MOMENT_EQN_DEFAULT;
-  gr_euler_tetrad_lw->eqn = gkyl_wv_gr_euler_tetrad_inew(&(struct gkyl_wv_gr_euler_tetrad_inp){
-    .gas_gamma = gas_gamma,
-    .spacetime = spacetime,
-    .reinit_freq = reinit_freq,
-    .rp_type = rp_type,
-    .use_gpu = false,
-  });
-  gr_euler_tetrad_lw->has_nn = false;
-  gr_euler_tetrad_lw->ann = 0;
-  gr_euler_tetrad_lw->has_spacetime = true;
-  gr_euler_tetrad_lw->spacetime = spacetime;
-
-  // Create Lua userdata.
-  struct wv_eqn_lw **l_gr_euler_tetrad_lw = lua_newuserdata(L, sizeof(struct wv_eqn_lw *));
-  *l_gr_euler_tetrad_lw = gr_euler_tetrad_lw;
-
-  // Set metatable.
-  luaL_getmetatable(L, MOMENT_WAVE_EQN_METATABLE_NM);
-  lua_setmetatable(L, -2);
-
-  return 1;
-}
-
-// Equation constructor.
-static struct luaL_Reg eqn_gr_euler_tetrad_ctor[] = {{"new", eqn_gr_euler_tetrad_lw_new}, {0, 0}};
 
 /* ******************************************************************* */
 /* Coupled Fluid-Einstein Equations (Plane-Polarized Gowdy Spacetimes) */
@@ -1843,7 +1763,6 @@ eqn_openlibs(lua_State *L)
   luaL_register(L, "G0.Moments.Eq.GRUltraRelEuler", eqn_gr_ultra_rel_euler_ctor);
   luaL_register(L, "G0.Moments.Eq.GRUltraRelEulerTetrad", eqn_gr_ultra_rel_euler_tetrad_ctor);
   luaL_register(L, "G0.Moments.Eq.GREuler", eqn_gr_euler_ctor);
-  luaL_register(L, "G0.Moments.Eq.GREulerTetrad", eqn_gr_euler_tetrad_ctor);
   luaL_register(L, "G0.Moments.Eq.GRMedium", eqn_gr_medium_ctor);
   luaL_register(L, "G0.Moments.Eq.VacuumEinstein", eqn_vacuum_einstein_ctor);
   luaL_register(L, "G0.Moments.Eq.VacuumEinsteinConformal", eqn_vacuum_einstein_conformal_ctor);
@@ -4824,11 +4743,6 @@ moment_species_lw_new(lua_State *L)
     mom_species.gr_ultra_rel_gas_gamma = glua_tbl_get_number(L, "GRUltraRelGasGamma", 5.0 / 3.0);
   }
 
-  mom_species.has_gr_euler = glua_tbl_get_bool(L, "hasGREuler", false);
-  if (mom_species.has_gr_euler) {
-    mom_species.gr_euler_gas_gamma = glua_tbl_get_number(L, "GREulerGasGamma", 5.0 / 3.0);
-  }
-
   mom_species.has_gr_twofluid = glua_tbl_get_bool(L, "hasGRTwoFluid", false);
   if (mom_species.has_gr_twofluid) {
     mom_species.gr_twofluid_mass_elc = glua_tbl_get_number(L, "GRTwoFluidMassElc", 1.0 / 1836.2);
@@ -5244,7 +5158,8 @@ mom_app_new(lua_State *L)
     mom.species[s] = species[s]->mom_species;
     // Equations solved in the frame of each face take the geometry of the app from their
     // spacetime.
-    if (mom.species[s].equation->type == GKYL_EQN_GR_MAXWELL) {
+    if (mom.species[s].equation->type == GKYL_EQN_GR_MAXWELL ||
+        mom.species[s].equation->type == GKYL_EQN_GR_EULER) {
       mom.spacetime = species[s]->spacetime;
     }
 

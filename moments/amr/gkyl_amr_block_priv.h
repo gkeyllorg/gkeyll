@@ -25,7 +25,7 @@
 #include <gkyl_wave_prop.h>
 #include <gkyl_wv_apply_bc.h>
 #include <gkyl_wv_euler.h>
-#include <gkyl_wv_gr_euler.h>
+#include <gkyl_wv_gr_euler_packed.h>
 #include <gkyl_wv_ten_moment.h>
 #include <gkyl_wv_maxwell.h>
 #include <gkyl_wv_euler_mixture.h>

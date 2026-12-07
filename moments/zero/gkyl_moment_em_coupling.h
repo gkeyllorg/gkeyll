@@ -74,10 +74,6 @@ struct gkyl_moment_em_coupling_inp {
   double
     gr_ultra_rel_gas_gamma; // Adiabatic index for general relativistic Euler equations (ultra-relativistic equation of state).
 
-  bool
-    has_gr_euler_sources; // Run with general relativistic source terms (Euler equations, general equation of state).
-  double
-    gr_euler_gas_gamma; // Adiabatic index for general relativistic Euler equations (general equation of state).
 
   bool has_gr_twofluid_sources; // Run with general relativistic two-fluid source terms.
   double gr_twofluid_mass_elc; // Electron mass for general relativistic two-fluid equations.

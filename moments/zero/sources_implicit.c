@@ -964,9 +964,6 @@ implicit_source_coupling_update(
   if (mom_em->has_gr_ultra_rel_sources) {
     explicit_gr_ultra_rel_source_update(mom_em, t_curr, dt, fluid_s);
   }
-  if (mom_em->has_gr_euler_sources) {
-    explicit_gr_euler_source_update(mom_em, t_curr, dt, fluid_s);
-  }
   if (mom_em->has_gr_twofluid_sources) {
     // Subcycling capabilities: ratio set to 1 by default.
     for (int i = 0; i < 1; i++) {

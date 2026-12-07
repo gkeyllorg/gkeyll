@@ -641,8 +641,14 @@ gkyl_wave_prop_advance(
           // of each bad cell
           for (int i = loidx_c; i <= upidx_c; ++i) {
             idxl[dir] = i;
-            const double *qt = gkyl_array_cfetch(qout, gkyl_range_idx(update_range, idxl));
-            if (!gkyl_wv_eqn_check_inv(wv->equation, qt)) {
+            long cidx = gkyl_range_idx(update_range, idxl);
+            const double *qt = gkyl_array_cfetch(qout, cidx);
+            // An equation that takes the geometry of the face checks the state in the frame
+            // of the lower face of the cell; its masked cells hold no state and are not checked.
+            wv->set_face_geom(wv->equation, gkyl_wave_geom_get(wv->geom, idxl), dir);
+            const double *phic = gkyl_array_cfetch(phi, cidx);
+            bool is_checked = phic[0] > 0.0 || wv->masked_update_fac != 0.0;
+            if (is_checked && !gkyl_wv_eqn_check_inv(wv->equation, qt)) {
               double *redo_fluct_l = gkyl_array_fetch(wv->redo_fluct, gkyl_ridx(slice_range, i));
               double *redo_fluct_r =
                 gkyl_array_fetch(wv->redo_fluct, gkyl_ridx(slice_range, i + 1));
@@ -668,11 +674,8 @@ gkyl_wave_prop_advance(
         if (wv->equation->type == GKYL_EQN_EULER_RGFM) {
           euler_rgfm_reinit_level_set(wv, update_range, idxl, loidx_c, upidx_c, qout, dir);
         }
-        if (wv->equation->type == GKYL_EQN_GR_EULER) {
+        if (wv->equation->type == GKYL_EQN_GR_EULER_PACKED) {
           gr_euler_impose_gauge(wv, update_range, idxl, loidx_c, upidx_c, qout, dir);
-        }
-        if (wv->equation->type == GKYL_EQN_GR_EULER_TETRAD) {
-          gr_euler_tetrad_impose_gauge(wv, update_range, idxl, loidx_c, upidx_c, qout, dir);
         }
         if (wv->equation->type == GKYL_EQN_GR_ULTRA_REL_EULER) {
           gr_ultra_rel_euler_impose_gauge(wv, update_range, idxl, loidx_c, upidx_c, qout, dir);

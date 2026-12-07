@@ -65,6 +65,16 @@ moment_update_one_step(gkyl_moment_app *app, double dt0)
       case FIELD_UPDATE:
         state = SPECIES_UPDATE; // next state
 
+        // First half step of the geometric sources of general relativistic species.
+        for (int i = 0; i < ns; ++i) {
+          if (app->species[i].gr_euler_source) {
+            gkyl_gr_euler_source_advance(
+              app->species[i].gr_euler_source, dt / 2, app->species[i].f[0]
+            );
+            moment_species_apply_bc(app, tcurr, &app->species[i], app->species[i].f[0]);
+          }
+        }
+
         if (app->has_field) {
           struct timespec fl_tm = gkyl_wall_clock();
           struct gkyl_update_status s = moment_field_update(app, &app->field, tcurr, dt);
@@ -118,6 +128,16 @@ moment_update_one_step(gkyl_moment_app *app, double dt0)
 
       case POST_UPDATE:
         state = UPDATE_DONE;
+
+        // Second half step of the geometric sources of general relativistic species.
+        for (int i = 0; i < ns; ++i) {
+          if (app->species[i].gr_euler_source) {
+            gkyl_gr_euler_source_advance(
+              app->species[i].gr_euler_source, dt / 2, app->species[i].f[ndim]
+            );
+            moment_species_apply_bc(app, tcurr, &app->species[i], app->species[i].f[ndim]);
+          }
+        }
 
         // copy solution in prep for next time-step
         for (int i = 0; i < ns; ++i) {

@@ -3,57 +3,15 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
-#include <gkyl_wv_gr_euler_tetrad.h>
+#include <gkyl_wv_gr_euler_packed.h>
 #include <gkyl_wv_gr_admissible_priv.h>
-#include <gkyl_wv_gr_euler_tetrad_priv.h>
+#include <gkyl_wv_gr_euler_packed_priv.h>
 
 void
-gkyl_gr_euler_tetrad_flux(double gas_gamma, const double q[71], double flux[71])
+gkyl_gr_euler_packed_flux(double gas_gamma, const double q[71], double flux[71])
 {
   double v[71] = {0.0};
-  gkyl_gr_euler_tetrad_prim_vars(gas_gamma, q, v);
-  double rho = v[0];
-  double vx = v[1];
-  double vy = v[2];
-  double vz = v[3];
-  double p = v[4];
-
-  bool in_excision_region = false;
-  if (v[27] < pow(10.0, -8.0)) {
-    in_excision_region = true;
-  }
-
-  if (!in_excision_region) {
-    double W = 1.0 / (sqrt(1.0 - ((vx * vx) + (vy * vy) + (vz * vz))));
-    if ((vx * vx) + (vy * vy) + (vz * vz) > 1.0 - pow(10.0, -8.0)) {
-      W = 1.0 / sqrt(pow(10.0, -8.0));
-    }
-
-    double h = 1.0 + ((p / rho) * (gas_gamma / (gas_gamma - 1.0)));
-
-    flux[0] = rho * W * vx;
-    flux[1] = (rho * h * (W * W) * (vx * vx)) + p;
-    flux[2] = rho * h * (W * W) * (vy * vx);
-    flux[3] = rho * h * (W * W) * (vz * vx);
-    flux[4] = ((rho * h * (W * W)) - (rho * W)) * vx;
-
-    for (int i = 5; i < 71; i++) {
-      flux[i] = 0.0;
-    }
-  } else {
-    for (int i = 0; i < 71; i++) {
-      flux[i] = 0.0;
-    }
-  }
-}
-
-void
-gkyl_gr_euler_tetrad_flux_correction(
-  double gas_gamma, const double q[71], const double flux_sr[71], double flux_gr[71]
-)
-{
-  double v[71] = {0.0};
-  gkyl_gr_euler_tetrad_prim_vars(gas_gamma, q, v);
+  gkyl_gr_euler_packed_prim_vars(gas_gamma, q, v);
   double rho = v[0];
   double vx = v[1];
   double vy = v[2];
@@ -99,55 +57,33 @@ gkyl_gr_euler_tetrad_flux_correction(
       }
     }
 
-    double W_flat = 1.0 / (sqrt(1.0 - ((vx * vx) + (vy * vy) + (vz * vz))));
-    if ((vx * vx) + (vy * vy) + (vz * vz) > 1.0 - pow(10.0, -8.0)) {
-      W_flat = 1.0 / sqrt(pow(10.0, -8.0));
-    }
-
-    double W_curved = 1.0 / (sqrt(1.0 - v_sq));
+    double W = 1.0 / (sqrt(1.0 - v_sq));
     if (v_sq > 1.0 - pow(10.0, -8.0)) {
-      W_curved = 1.0 / sqrt(pow(10.0, -8.0));
+      W = 1.0 / sqrt(pow(10.0, -8.0));
     }
 
-    if (fabs(vx) < pow(10.0, -8.0)) {
-      if (vx > 0.0) {
-        vx = pow(10.0, -8.0);
-      } else {
-        vx = -pow(10.0, -8.0);
-      }
-    }
+    double h = 1.0 + ((p / rho) * (gas_gamma / (gas_gamma - 1.0)));
 
-    flux_gr[0] = (lapse * sqrt(spatial_det)) *
-                 ((flux_sr[0] * (vx - (shift_x / lapse)) * W_curved) / (vx * W_flat));
-    flux_gr[1] = (lapse * sqrt(spatial_det)) *
-                 ((((flux_sr[1] - p) * (vx - (shift_x / lapse)) * (W_curved * W_curved)) /
-                   (vx * (W_flat * W_flat))) +
-                  p);
-    flux_gr[2] =
-      (lapse * sqrt(spatial_det)) *
-      ((flux_sr[2] * (vx - (shift_x / lapse)) * (W_curved * W_curved)) / (vx * (W_flat * W_flat)));
-    flux_gr[3] =
-      (lapse * sqrt(spatial_det)) *
-      ((flux_sr[3] * (vx - (shift_x / lapse)) * (W_curved * W_curved)) / (vx * (W_flat * W_flat)));
-    flux_gr[4] =
-      (lapse * sqrt(spatial_det)) *
-      (((((flux_sr[4] + (rho * vx * W_flat)) * (W_curved * W_curved)) / (vx * (W_flat * W_flat))) -
-        p - (rho * W_curved)) *
-         (vx - (shift_x / lapse)) +
-       (p * vx));
+    flux[0] = (lapse * sqrt(spatial_det)) * (rho * W * (vx - (shift_x / lapse)));
+    flux[1] =
+      (lapse * sqrt(spatial_det)) * (rho * h * (W * W) * (vx * (vx - (shift_x / lapse))) + p);
+    flux[2] = (lapse * sqrt(spatial_det)) * (rho * h * (W * W) * (vy * (vx - (shift_x / lapse))));
+    flux[3] = (lapse * sqrt(spatial_det)) * (rho * h * (W * W) * (vz * (vx - (shift_x / lapse))));
+    flux[4] = (lapse * sqrt(spatial_det)) *
+              (((rho * h * (W * W)) - p - (rho * W)) * (vx - (shift_x / lapse)) + (p * vx));
 
     for (int i = 5; i < 71; i++) {
-      flux_gr[i] = 0.0;
+      flux[i] = 0.0;
     }
   } else {
     for (int i = 0; i < 71; i++) {
-      flux_gr[i] = 0.0;
+      flux[i] = 0.0;
     }
   }
 }
 
 void
-gkyl_gr_euler_tetrad_prim_vars(double gas_gamma, const double q[71], double v[71])
+gkyl_gr_euler_packed_prim_vars(double gas_gamma, const double q[71], double v[71])
 {
   double lapse = q[5];
   double shift_x = q[6];
@@ -213,15 +149,15 @@ gkyl_gr_euler_tetrad_prim_vars(double gas_gamma, const double q[71], double v[71
   spatial_metric_der[1][2][1] = q[56];
   spatial_metric_der[1][2][2] = q[57];
 
-  spatial_metric_der[0][0][0] = q[58];
-  spatial_metric_der[0][0][1] = q[59];
-  spatial_metric_der[0][0][2] = q[60];
-  spatial_metric_der[0][1][0] = q[61];
-  spatial_metric_der[0][1][1] = q[62];
-  spatial_metric_der[0][1][2] = q[63];
-  spatial_metric_der[0][2][0] = q[64];
-  spatial_metric_der[0][2][1] = q[65];
-  spatial_metric_der[0][2][2] = q[66];
+  spatial_metric_der[2][0][0] = q[58];
+  spatial_metric_der[2][0][1] = q[59];
+  spatial_metric_der[2][0][2] = q[60];
+  spatial_metric_der[2][1][0] = q[61];
+  spatial_metric_der[2][1][1] = q[62];
+  spatial_metric_der[2][1][2] = q[63];
+  spatial_metric_der[2][2][0] = q[64];
+  spatial_metric_der[2][2][1] = q[65];
+  spatial_metric_der[2][2][2] = q[66];
 
   double evol_param = q[67];
   double x = q[68];
@@ -247,14 +183,18 @@ gkyl_gr_euler_tetrad_prim_vars(double gas_gamma, const double q[71], double v[71
     double momz = q[3] / sqrt(spatial_det);
     double Etot = q[4] / sqrt(spatial_det);
 
-    double C =
-      D / sqrt(((Etot + D) * (Etot + D)) - ((momx * momx) + (momy * momy) + (momz * momz)));
-    double C0 = (D + Etot) /
-                sqrt(((Etot + D) * (Etot + D)) - ((momx * momx) + (momy * momy) + (momz * momz)));
-    if (((Etot + D) * (Etot + D)) - ((momx * momx) + (momy * momy) + (momz * momz)) <
-        pow(10.0, -8.0)) {
-      C = D / sqrt(pow(10.0, -8.0));
-      C0 = (D + Etot) / sqrt(pow(10.0, -8.0));
+    // |S|² = γ_ij·S^i·S^j. The slot stores contravariant momentum
+    // S^i := ρhW²·v^i, so the Lorentz scalar contracts with γ_ij.
+    double mom_sq = (spatial_metric[0][0] * momx * momx) + (spatial_metric[1][1] * momy * momy) +
+                    (spatial_metric[2][2] * momz * momz) +
+                    2.0 * (spatial_metric[0][1] * momx * momy + spatial_metric[0][2] * momx * momz +
+                           spatial_metric[1][2] * momy * momz);
+
+    double C = D / sqrt(((Etot + D) * (Etot + D)) - mom_sq);
+    double C0 = (D + Etot) / sqrt(((Etot + D) * (Etot + D)) - mom_sq);
+    if (((Etot + D) * (Etot + D)) - mom_sq < pow(10.0, -10.0)) {
+      C = D / sqrt(pow(10.0, -10.0));
+      C0 = (D + Etot) / sqrt(pow(10.0, -10.0));
     }
 
     double alpha0 = -1.0 / (gas_gamma * gas_gamma);
@@ -275,7 +215,10 @@ gkyl_gr_euler_tetrad_prim_vars(double gas_gamma, const double q[71], double v[71
 
       double guess_new = guess - (poly / poly_der);
 
-      if (fabs(guess - guess_new) < pow(10.0, -8.0)) {
+      // Converge to machine precision; accept the latest iterate so the
+      // closed-form W expression below uses the converged value.
+      if (fabs(guess - guess_new) < pow(10.0, -14.0)) {
+        guess = guess_new;
         iter = 100;
       } else {
         iter += 1;
@@ -388,7 +331,7 @@ gkyl_gr_euler_tetrad_prim_vars(double gas_gamma, const double q[71], double v[71
 }
 
 void
-gkyl_gr_euler_tetrad_inv_spatial_metric(const double q[71], double ***inv_spatial_metric)
+gkyl_gr_euler_packed_inv_spatial_metric(const double q[71], double ***inv_spatial_metric)
 {
   double spatial_metric[3][3];
   spatial_metric[0][0] = q[9];
@@ -454,12 +397,10 @@ gkyl_gr_euler_tetrad_inv_spatial_metric(const double q[71], double ***inv_spatia
 }
 
 void
-gkyl_gr_euler_tetrad_stress_energy_tensor(
-  double gas_gamma, const double q[71], double ***stress_energy
-)
+gkyl_gr_euler_packed_stress_energy_tensor(double gas_gamma, const double q[71], double ***stress_energy)
 {
   double v[71] = {0.0};
-  gkyl_gr_euler_tetrad_prim_vars(gas_gamma, q, v);
+  gkyl_gr_euler_packed_prim_vars(gas_gamma, q, v);
   double rho = v[0];
   double vx = v[1];
   double vy = v[2];
@@ -487,7 +428,7 @@ gkyl_gr_euler_tetrad_stress_energy_tensor(
     inv_spatial_metric[i] = gkyl_malloc(sizeof(double[3]));
   }
 
-  gkyl_gr_euler_tetrad_inv_spatial_metric(q, &inv_spatial_metric);
+  gkyl_gr_euler_packed_inv_spatial_metric(q, &inv_spatial_metric);
 
   bool in_excision_region = false;
   if (v[27] < pow(10.0, -8.0)) {
@@ -559,10 +500,10 @@ gkyl_gr_euler_tetrad_stress_energy_tensor(
 }
 
 static inline double
-gkyl_gr_euler_tetrad_max_abs_speed(double gas_gamma, const double q[71])
+gkyl_gr_euler_packed_max_abs_speed(double gas_gamma, const double q[71])
 {
   double v[71] = {0.0};
-  gkyl_gr_euler_tetrad_prim_vars(gas_gamma, q, v);
+  gkyl_gr_euler_packed_prim_vars(gas_gamma, q, v);
   double rho = v[0];
   double vx = v[1];
   double vy = v[2];
@@ -590,7 +531,7 @@ gkyl_gr_euler_tetrad_max_abs_speed(double gas_gamma, const double q[71])
     inv_spatial_metric[i] = gkyl_malloc(sizeof(double[3]));
   }
 
-  gkyl_gr_euler_tetrad_inv_spatial_metric(q, &inv_spatial_metric);
+  gkyl_gr_euler_packed_inv_spatial_metric(q, &inv_spatial_metric);
 
   double num = (gas_gamma * p) / rho;
   double den = 1.0 + ((p / rho) * (gas_gamma) / (gas_gamma - 1.0));
@@ -723,7 +664,7 @@ riem_to_cons(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *
 }
 
 static void
-gr_euler_tetrad_wall(
+gr_euler_wall(
   const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
   void *ctx
 )
@@ -736,7 +677,7 @@ gr_euler_tetrad_wall(
 }
 
 static void
-gr_euler_tetrad_no_slip(
+gr_euler_no_slip(
   const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
   void *ctx
 )
@@ -1009,7 +950,7 @@ rot_to_local(
   qlocal[56] = (s13[1] * tau1[0]) + (s23[1] * tau1[1]) + (s33[1] * tau1[2]);
   qlocal[57] = (s13[2] * tau1[0]) + (s23[2] * tau1[1]) + (s33[2] * tau1[2]);
 
-  qlocal[59] = (s11[0] * tau2[0]) + (s21[0] * tau2[1]) + (s31[0] * tau2[2]);
+  qlocal[58] = (s11[0] * tau2[0]) + (s21[0] * tau2[1]) + (s31[0] * tau2[2]);
   qlocal[59] = (s11[1] * tau2[0]) + (s21[1] * tau2[1]) + (s31[1] * tau2[2]);
   qlocal[60] = (s11[2] * tau2[0]) + (s21[2] * tau2[1]) + (s31[2] * tau2[2]);
 
@@ -1307,21 +1248,16 @@ wave_lax(
   double *waves, double *s
 )
 {
-  const struct wv_gr_euler_tetrad *gr_euler_tetrad =
-    container_of(eqn, struct wv_gr_euler_tetrad, eqn);
-  double gas_gamma = gr_euler_tetrad->gas_gamma;
+  const struct wv_gr_euler_packed *gr_euler = container_of(eqn, struct wv_gr_euler_packed, eqn);
+  double gas_gamma = gr_euler->gas_gamma;
 
-  double sl = gkyl_gr_euler_tetrad_max_abs_speed(gas_gamma, ql);
-  double sr = gkyl_gr_euler_tetrad_max_abs_speed(gas_gamma, qr);
+  double sl = gkyl_gr_euler_packed_max_abs_speed(gas_gamma, ql);
+  double sr = gkyl_gr_euler_packed_max_abs_speed(gas_gamma, qr);
   double amax = fmax(sl, sr);
 
-  double fl_sr[71], fr_sr[71];
-  gkyl_gr_euler_tetrad_flux(gas_gamma, ql, fl_sr);
-  gkyl_gr_euler_tetrad_flux(gas_gamma, qr, fr_sr);
-
-  double fl_gr[71], fr_gr[71];
-  gkyl_gr_euler_tetrad_flux_correction(gas_gamma, ql, fl_sr, fl_gr);
-  gkyl_gr_euler_tetrad_flux_correction(gas_gamma, qr, fr_sr, fr_gr);
+  double fl[71], fr[71];
+  gkyl_gr_euler_packed_flux(gas_gamma, ql, fl);
+  gkyl_gr_euler_packed_flux(gas_gamma, qr, fr);
 
   bool in_excision_region_l = false;
   if (ql[27] < pow(10.0, -8.0)) {
@@ -1336,8 +1272,8 @@ wave_lax(
   double *w0 = &waves[0], *w1 = &waves[71];
   if (!in_excision_region_l && !in_excision_region_r) {
     for (int i = 0; i < 71; i++) {
-      w0[i] = 0.5 * ((qr[i] - ql[i]) - (fr_gr[i] - fl_gr[i]) / amax);
-      w1[i] = 0.5 * ((qr[i] - ql[i]) + (fr_gr[i] - fl_gr[i]) / amax);
+      w0[i] = 0.5 * ((qr[i] - ql[i]) - (fr[i] - fl[i]) / amax);
+      w1[i] = 0.5 * ((qr[i] - ql[i]) + (fr[i] - fl[i]) / amax);
     }
   } else {
     for (int i = 0; i < 71; i++) {
@@ -1393,13 +1329,12 @@ wave_roe(
   double *waves, double *s
 )
 {
-  const struct wv_gr_euler_tetrad *gr_euler_tetrad =
-    container_of(eqn, struct wv_gr_euler_tetrad, eqn);
+  const struct wv_gr_euler_packed *gr_euler = container_of(eqn, struct wv_gr_euler_packed, eqn);
   double vl[71], vr[71];
-  double gas_gamma = gr_euler_tetrad->gas_gamma;
+  double gas_gamma = gr_euler->gas_gamma;
 
-  gkyl_gr_euler_tetrad_prim_vars(gas_gamma, ql, vl);
-  gkyl_gr_euler_tetrad_prim_vars(gas_gamma, qr, vr);
+  gkyl_gr_euler_packed_prim_vars(gas_gamma, ql, vl);
+  gkyl_gr_euler_packed_prim_vars(gas_gamma, qr, vr);
 
   double rho_l = vl[0];
   double vx_l = vl[1];
@@ -1413,21 +1348,43 @@ wave_roe(
   double vz_r = vr[3];
   double p_r = vr[4];
 
-  double Etot_l = ql[4];
-  double Etot_r = qr[4];
-
   double W_l = 1.0 / sqrt(1.0 - ((vx_l * vx_l) + (vy_l * vy_l) + (vz_l * vz_l)));
   double W_r = 1.0 / sqrt(1.0 - ((vx_r * vx_r) + (vy_r * vy_r) + (vz_r * vz_r)));
 
-  double K_l = sqrt(Etot_l + p_l) / W_l;
-  double K_r = sqrt(Etot_r + p_r) / W_r;
+  // Eulderink–Mellema (1995) Roe averaging weights. K² = √(−g) ρh; for the
+  // 3+1 split (D = √γ ρW, τ = √γ (ρhW²−p−ρW)) this gives K = √(D+τ+p)/W
+  // after stripping the √γ prefactor from D and τ. The previous formulation
+  // K = √(τ+p)/W and v₄ = avg(p/K) does not match EM and breaks both Roe
+  // wave-sum and flux-jump identities; see wv_gr_euler_roe_derivation.md.
+  //
+  // Compute spatial_det inline from the packed spacetime block (q[9..17]).
+  double sdet_l =
+    (ql[9] * (ql[13] * ql[17] - ql[16] * ql[14]) - ql[10] * (ql[12] * ql[17] - ql[15] * ql[14]) +
+     ql[11] * (ql[12] * ql[16] - ql[15] * ql[13]));
+  double sdet_r =
+    (qr[9] * (qr[13] * qr[17] - qr[16] * qr[14]) - qr[10] * (qr[12] * qr[17] - qr[15] * qr[14]) +
+     qr[11] * (qr[12] * qr[16] - qr[15] * qr[13]));
+  double sqrt_det_l = sqrt(sdet_l);
+  double sqrt_det_r = sqrt(sdet_r);
+  double D_sr_l = ql[0] / sqrt_det_l;
+  double D_sr_r = qr[0] / sqrt_det_r;
+  double tau_sr_l = ql[4] / sqrt_det_l;
+  double tau_sr_r = qr[4] / sqrt_det_r;
+
+  double h_l = 1.0 + ((p_l / rho_l) * gas_gamma / (gas_gamma - 1.0));
+  double h_r = 1.0 + ((p_r / rho_r) * gas_gamma / (gas_gamma - 1.0));
+  double eps_l = p_l / (rho_l * h_l);
+  double eps_r = p_r / (rho_r * h_r);
+
+  double K_l = sqrt(D_sr_l + tau_sr_l + p_l) / W_l;
+  double K_r = sqrt(D_sr_r + tau_sr_r + p_r) / W_r;
   double K_avg = 1.0 / (K_l + K_r);
 
   double v0 = ((K_l * W_l) + (K_r * W_r)) * K_avg;
   double v1 = ((K_l * W_l * vx_l) + (K_r * W_r * vx_r)) * K_avg;
   double v2 = ((K_l * W_l * vy_l) + (K_r * W_r * vy_r)) * K_avg;
   double v3 = ((K_l * W_l * vz_l) + (K_r * W_r * vz_r)) * K_avg;
-  double v4 = ((p_l / K_l) + (p_r / K_r)) * K_avg;
+  double v4 = ((K_l * eps_l) + (K_r * eps_r)) * K_avg;
 
   double c_minus = 1.0 - ((gas_gamma / (gas_gamma - 1.0)) * v4);
   double c_plus = 1.0 + ((gas_gamma / (gas_gamma - 1.0)) * v4);
@@ -1438,30 +1395,36 @@ wave_roe(
   double energy = (v0 * v0) - (v1 * v1);
   double y = sqrt(((1.0 - (gas_gamma * v4)) * energy) + s_sq);
 
-  double k = (v0 * delta[4]) - (v1 * delta[1]);
-  double v_delta = (-v0 * delta[4]) + (v1 * delta[1]) + (v2 * delta[2]) + (v3 * delta[3]);
-  double a1 = -((s_sq * k) + (sqrt(s_sq) * y * ((v0 * delta[1]) - (v1 * delta[4])) +
-                              ((gas_gamma - 1.0) * energy * (delta[0] + (c_plus * v_delta))))) /
-              (2.0 * energy * s_sq);
-  double a2 = -((s_sq * k) - (sqrt(s_sq) * y * ((v0 * delta[1]) - (v1 * delta[4])) +
-                              ((gas_gamma - 1.0) * energy * (delta[0] + (c_plus * v_delta))))) /
-              (2.0 * energy * s_sq);
-  double a3 = ((2.0 * s_sq * k) + ((gas_gamma - 1.0) * energy * (delta[0] + (c_plus * v_delta)))) /
-              (energy * s_sq);
-  double a4 = delta[2] - ((k * v2) / energy);
-  double a5 = delta[3] - ((k * v3) / energy);
+  // Wave amplitudes from inverting the corrected 5×5 eigenvector system.
+  // See wv_gr_euler_roe_derivation.md for the Row-0+Row-4 collapse that
+  // yields A = a1+a2+a3 = [v⁰(δ₀+δ₄) − v¹δ₁] / E and B = a2−a1.
+  double sum04 = delta[0] + delta[4];
+  double A_sum = ((v0 * sum04) - (v1 * delta[1])) / energy;
+  double B_diff = y * ((v0 * delta[1]) - (v1 * sum04)) / (sqrt(s_sq) * energy);
+
+  double a4 = delta[2] - (v2 * A_sum);
+  double a5 = delta[3] - (v3 * A_sum);
+
+  double a3 = ((gas_gamma - 1.0) / s_sq) *
+              (delta[0] - (A_sum * c_minus) + (c_plus * ((v2 * a4) + (v3 * a5))));
+
+  double a1 = 0.5 * (A_sum - a3 - B_diff);
+  double a2 = 0.5 * (A_sum - a3 + B_diff);
 
   for (int i = 0; i < 71 * 3; i++) {
     waves[i] = 0;
   }
 
+  // Eigenvectors with the rest-mass-subtraction τ-slot terms (paper Eq.
+  // 10.15 translated from (D, E, Sx, Sy, Sz) to (D, Sx, Sy, Sz, τ) via
+  // τ = E − D). Original code was missing the −c_- / +c_+·v_i terms.
   double *wv;
   wv = &waves[0 * 71];
   wv[0] = a1 * c_minus;
   wv[1] = a1 * (v1 - ((sqrt(s_sq) * v0) / y));
   wv[2] = a1 * v2;
   wv[3] = a1 * v3;
-  wv[4] = a1 * (v0 - ((sqrt(s_sq) * v1) / y));
+  wv[4] = a1 * (v0 - ((sqrt(s_sq) * v1) / y) - c_minus);
   s[0] = (((1.0 - (gas_gamma * v4)) * v0 * v1) - (sqrt(s_sq) * y)) /
          (((1.0 - (gas_gamma * v4)) * v0 * v0) + s_sq);
 
@@ -1470,7 +1433,8 @@ wave_roe(
   wv[1] = a3 * v1;
   wv[2] = (a3 * v2) + a4;
   wv[3] = (a3 * v3) + a5;
-  wv[4] = a3 * v0;
+  wv[4] =
+    (a3 * (v0 - c_minus - (s_sq / (gas_gamma - 1.0)))) + (a4 * c_plus * v2) + (a5 * c_plus * v3);
   s[1] = v1 / v0;
 
   wv = &waves[2 * 71];
@@ -1478,13 +1442,14 @@ wave_roe(
   wv[1] = a2 * (v1 + ((sqrt(s_sq) * v0) / y));
   wv[2] = a2 * v2;
   wv[3] = a2 * v3;
-  wv[4] = a2 * (v0 + ((sqrt(s_sq) * v1) / y));
+  wv[4] = a2 * (v0 + ((sqrt(s_sq) * v1) / y) - c_minus);
   s[2] = (((1.0 - (gas_gamma * v4)) * v0 * v1) + (sqrt(s_sq) * y)) /
          (((1.0 - (gas_gamma * v4)) * v0 * v0) + s_sq);
 
   return (((1.0 - (gas_gamma * v4)) * v0 * fabs(v1)) + (sqrt(s_sq) * y)) /
          (((1.0 - (gas_gamma * v4)) * v0 * v0) + s_sq);
 }
+
 static void
 qfluct_roe(
   const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, const double *waves,
@@ -1507,6 +1472,7 @@ qfluct_roe(
     apdq[i] = 0.0;
   }
 }
+
 static double
 wave_roe_l(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
@@ -1519,6 +1485,7 @@ wave_roe_l(
     return wave_lax(eqn, delta, ql, qr, waves, s);
   }
 }
+
 static void
 qfluct_roe_l(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
@@ -1539,13 +1506,12 @@ wave_hll(
   double *waves, double *s
 )
 {
-  const struct wv_gr_euler_tetrad *gr_euler_tetrad =
-    container_of(eqn, struct wv_gr_euler_tetrad, eqn);
-  double gas_gamma = gr_euler_tetrad->gas_gamma;
+  const struct wv_gr_euler_packed *gr_euler = container_of(eqn, struct wv_gr_euler_packed, eqn);
+  double gas_gamma = gr_euler->gas_gamma;
 
   double vl[71], vr[71];
-  gkyl_gr_euler_tetrad_prim_vars(gas_gamma, ql, vl);
-  gkyl_gr_euler_tetrad_prim_vars(gas_gamma, qr, vr);
+  gkyl_gr_euler_packed_prim_vars(gas_gamma, ql, vl);
+  gkyl_gr_euler_packed_prim_vars(gas_gamma, qr, vr);
 
   double rho_l = vl[0];
   double vx_l = vl[1];
@@ -1574,7 +1540,7 @@ wave_hll(
     inv_spatial_metric_l[i] = gkyl_malloc(sizeof(double[3]));
   }
 
-  gkyl_gr_euler_tetrad_inv_spatial_metric(ql, &inv_spatial_metric_l);
+  gkyl_gr_euler_packed_inv_spatial_metric(ql, &inv_spatial_metric_l);
 
   bool in_excision_region_l = false;
   if (vl[27] < pow(10.0, -8.0)) {
@@ -1627,7 +1593,7 @@ wave_hll(
     inv_spatial_metric_r[i] = gkyl_malloc(sizeof(double[3]));
   }
 
-  gkyl_gr_euler_tetrad_inv_spatial_metric(qr, &inv_spatial_metric_r);
+  gkyl_gr_euler_packed_inv_spatial_metric(qr, &inv_spatial_metric_r);
 
   bool in_excision_region_r = false;
   if (vr[27] < pow(10.0, -8.0)) {
@@ -1642,7 +1608,7 @@ wave_hll(
           curved_spacetime_r = true;
         }
       } else {
-        if (fabs(spatial_metric_l[i][j]) > pow(10.0, -8.0)) {
+        if (fabs(spatial_metric_r[i][j]) > pow(10.0, -8.0)) {
           curved_spacetime_r = true;
         }
       }
@@ -1750,22 +1716,22 @@ wave_hll(
       material_eigs_r[i] = (lapse_r * vel_r[i]) - shift_r[i];
 
       fast_acoustic_eigs_r[i] =
-        (lapse_r / (1.0 - (v_sq_r * (c_sl * c_sl)))) *
-          ((vel_r[i] * (1.0 - (c_sl * c_sl))) +
-           (c_sl *
+        (lapse_r / (1.0 - (v_sq_r * (c_sr * c_sr)))) *
+          ((vel_r[i] * (1.0 - (c_sr * c_sr))) +
+           (c_sr *
             sqrt(
-              (1.0 - v_sq_r) * (inv_spatial_metric_r[i][i] * (1.0 - (v_sq_r * (c_sl * c_sl))) -
-                                (vel_r[i] * vel_r[i]) * (1.0 - (c_sl * c_sl)))
+              (1.0 - v_sq_r) * (inv_spatial_metric_r[i][i] * (1.0 - (v_sq_r * (c_sr * c_sr))) -
+                                (vel_r[i] * vel_r[i]) * (1.0 - (c_sr * c_sr)))
             ))) -
         shift_r[i];
 
       slow_acoustic_eigs_r[i] =
-        (lapse_r / (1.0 - (v_sq_r * (c_sl * c_sl)))) *
-          ((vel_r[i] * (1.0 - (c_sl * c_sl))) -
-           (c_sl *
+        (lapse_r / (1.0 - (v_sq_r * (c_sr * c_sr)))) *
+          ((vel_r[i] * (1.0 - (c_sr * c_sr))) -
+           (c_sr *
             sqrt(
-              (1.0 - v_sq_r) * (inv_spatial_metric_r[i][i] * (1.0 - (v_sq_r * (c_sl * c_sl))) -
-                                (vel_r[i] * vel_r[i]) * (1.0 - (c_sl * c_sl)))
+              (1.0 - v_sq_r) * (inv_spatial_metric_r[i][i] * (1.0 - (v_sq_r * (c_sr * c_sr))) -
+                                (vel_r[i] * vel_r[i]) * (1.0 - (c_sr * c_sr)))
             ))) -
         shift_r[i];
     }
@@ -1792,17 +1758,13 @@ wave_hll(
     sr = (vx_avg + cs_avg) / (1.0 + (vx_avg * cs_avg));
   }
 
-  double fl_sr[71], fr_sr[71];
-  gkyl_gr_euler_tetrad_flux(gas_gamma, ql, fl_sr);
-  gkyl_gr_euler_tetrad_flux(gas_gamma, qr, fr_sr);
-
-  double fl_gr[71], fr_gr[71];
-  gkyl_gr_euler_tetrad_flux_correction(gas_gamma, ql, fl_sr, fl_gr);
-  gkyl_gr_euler_tetrad_flux_correction(gas_gamma, qr, fr_sr, fr_gr);
+  double fl[71], fr[71];
+  gkyl_gr_euler_packed_flux(gas_gamma, ql, fl);
+  gkyl_gr_euler_packed_flux(gas_gamma, qr, fr);
 
   double qm[71];
   for (int i = 0; i < 71; i++) {
-    qm[i] = ((sr * qr[i]) - (sl * ql[i]) + (fl_gr[i] - fr_gr[i])) / (sr - sl);
+    qm[i] = ((sr * qr[i]) - (sl * ql[i]) + (fl[i] - fr[i])) / (sr - sl);
   }
 
   double *w0 = &waves[0], *w1 = &waves[71];
@@ -1879,17 +1841,12 @@ qfluct_hll_l(
 static double
 flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump)
 {
-  const struct wv_gr_euler_tetrad *gr_euler_tetrad =
-    container_of(eqn, struct wv_gr_euler_tetrad, eqn);
-  double gas_gamma = gr_euler_tetrad->gas_gamma;
+  const struct wv_gr_euler_packed *gr_euler = container_of(eqn, struct wv_gr_euler_packed, eqn);
+  double gas_gamma = gr_euler->gas_gamma;
 
-  double fr_sr[71], fl_sr[71];
-  gkyl_gr_euler_tetrad_flux(gas_gamma, ql, fl_sr);
-  gkyl_gr_euler_tetrad_flux(gas_gamma, qr, fr_sr);
-
-  double fr_gr[71], fl_gr[71];
-  gkyl_gr_euler_tetrad_flux_correction(gas_gamma, ql, fl_sr, fl_gr);
-  gkyl_gr_euler_tetrad_flux_correction(gas_gamma, qr, fr_sr, fr_gr);
+  double fr[71], fl[71];
+  gkyl_gr_euler_packed_flux(gas_gamma, ql, fl);
+  gkyl_gr_euler_packed_flux(gas_gamma, qr, fr);
 
   bool in_excision_region_l = false;
   if (ql[27] < pow(10.0, -8.0)) {
@@ -1903,7 +1860,7 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
 
   if (!in_excision_region_l && !in_excision_region_r) {
     for (int m = 0; m < 71; m++) {
-      flux_jump[m] = fr_gr[m] - fl_gr[m];
+      flux_jump[m] = fr[m] - fl[m];
     }
   } else {
     for (int m = 0; m < 71; m++) {
@@ -1911,8 +1868,8 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
     }
   }
 
-  double amaxl = gkyl_gr_euler_tetrad_max_abs_speed(gas_gamma, ql);
-  double amaxr = gkyl_gr_euler_tetrad_max_abs_speed(gas_gamma, qr);
+  double amaxl = gkyl_gr_euler_packed_max_abs_speed(gas_gamma, ql);
+  double amaxr = gkyl_gr_euler_packed_max_abs_speed(gas_gamma, qr);
 
   return fmax(amaxl, amaxr);
 }
@@ -1931,15 +1888,14 @@ check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 static double
 max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
 {
-  const struct wv_gr_euler_tetrad *gr_euler_tetrad =
-    container_of(eqn, struct wv_gr_euler_tetrad, eqn);
-  double gas_gamma = gr_euler_tetrad->gas_gamma;
+  const struct wv_gr_euler_packed *gr_euler = container_of(eqn, struct wv_gr_euler_packed, eqn);
+  double gas_gamma = gr_euler->gas_gamma;
 
-  return gkyl_gr_euler_tetrad_max_abs_speed(gas_gamma, q);
+  return gkyl_gr_euler_packed_max_abs_speed(gas_gamma, q);
 }
 
 static inline void
-gr_euler_tetrad_cons_to_diag(const struct gkyl_wv_eqn *eqn, const double *qin, double *diag)
+gr_euler_cons_to_diag(const struct gkyl_wv_eqn *eqn, const double *qin, double *diag)
 {
   for (int i = 0; i < 5; i++) {
     diag[i] = qin[i];
@@ -1947,14 +1903,13 @@ gr_euler_tetrad_cons_to_diag(const struct gkyl_wv_eqn *eqn, const double *qin, d
 }
 
 static inline void
-gr_euler_tetrad_source(const struct gkyl_wv_eqn *eqn, const double *qin, double *sout)
+gr_euler_source(const struct gkyl_wv_eqn *eqn, const double *qin, double *sout)
 {
-  const struct wv_gr_euler_tetrad *gr_euler_tetrad =
-    container_of(eqn, struct wv_gr_euler_tetrad, eqn);
-  double gas_gamma = gr_euler_tetrad->gas_gamma;
+  const struct wv_gr_euler_packed *gr_euler = container_of(eqn, struct wv_gr_euler_packed, eqn);
+  double gas_gamma = gr_euler->gas_gamma;
 
   double v[71] = {0.0};
-  gkyl_gr_euler_tetrad_prim_vars(gas_gamma, qin, v);
+  gkyl_gr_euler_packed_prim_vars(gas_gamma, qin, v);
   double rho = v[0];
   double vx = v[1];
   double vy = v[2];
@@ -2025,25 +1980,25 @@ gr_euler_tetrad_source(const struct gkyl_wv_eqn *eqn, const double *qin, double 
   spatial_metric_der[1][2][1] = v[56];
   spatial_metric_der[1][2][2] = v[57];
 
-  spatial_metric_der[0][0][0] = v[58];
-  spatial_metric_der[0][0][1] = v[59];
-  spatial_metric_der[0][0][2] = v[60];
-  spatial_metric_der[0][1][0] = v[61];
-  spatial_metric_der[0][1][1] = v[62];
-  spatial_metric_der[0][1][2] = v[63];
-  spatial_metric_der[0][2][0] = v[64];
-  spatial_metric_der[0][2][1] = v[65];
-  spatial_metric_der[0][2][2] = v[66];
+  spatial_metric_der[2][0][0] = v[58];
+  spatial_metric_der[2][0][1] = v[59];
+  spatial_metric_der[2][0][2] = v[60];
+  spatial_metric_der[2][1][0] = v[61];
+  spatial_metric_der[2][1][1] = v[62];
+  spatial_metric_der[2][1][2] = v[63];
+  spatial_metric_der[2][2][0] = v[64];
+  spatial_metric_der[2][2][1] = v[65];
+  spatial_metric_der[2][2][2] = v[66];
 
   double **stress_energy = gkyl_malloc(sizeof(double *[4]));
   for (int i = 0; i < 4; i++) {
     stress_energy[i] = gkyl_malloc(sizeof(double[4]));
   }
 
-  gkyl_gr_euler_tetrad_stress_energy_tensor(gas_gamma, qin, &stress_energy);
+  gkyl_gr_euler_packed_stress_energy_tensor(gas_gamma, qin, &stress_energy);
 
   bool in_excision_region = false;
-  if (v[26] < pow(10.0, -8.0)) {
+  if (v[27] < pow(10.0, -8.0)) {
     in_excision_region = true;
   }
 
@@ -2121,130 +2076,124 @@ gr_euler_tetrad_source(const struct gkyl_wv_eqn *eqn, const double *qin, double 
 }
 
 void
-gkyl_gr_euler_tetrad_free(const struct gkyl_ref_count *ref)
+gkyl_gr_euler_packed_free(const struct gkyl_ref_count *ref)
 {
   struct gkyl_wv_eqn *base = container_of(ref, struct gkyl_wv_eqn, ref_count);
 
   if (gkyl_wv_eqn_is_cu_dev(base)) {
     // Free inner on_dev object.
-    struct wv_gr_euler_tetrad *gr_euler_tetrad =
-      container_of(base->on_dev, struct wv_gr_euler_tetrad, eqn);
-    gkyl_cu_free(gr_euler_tetrad);
+    struct wv_gr_euler_packed *gr_euler = container_of(base->on_dev, struct wv_gr_euler_packed, eqn);
+    gkyl_cu_free(gr_euler);
   }
 
-  struct wv_gr_euler_tetrad *gr_euler_tetrad = container_of(base, struct wv_gr_euler_tetrad, eqn);
-  gkyl_free(gr_euler_tetrad);
+  struct wv_gr_euler_packed *gr_euler = container_of(base, struct wv_gr_euler_packed, eqn);
+  gkyl_free(gr_euler);
 }
 
 struct gkyl_wv_eqn *
-gkyl_wv_gr_euler_tetrad_new(
+gkyl_wv_gr_euler_packed_new(
   double gas_gamma, enum gkyl_spacetime_gauge spacetime_gauge, int reinit_freq,
   struct gkyl_gr_spacetime *spacetime, bool use_gpu
 )
 {
-  return gkyl_wv_gr_euler_tetrad_inew(&(struct gkyl_wv_gr_euler_tetrad_inp){
+  return gkyl_wv_gr_euler_packed_inew(&(struct gkyl_wv_gr_euler_packed_inp){
     .gas_gamma = gas_gamma,
     .spacetime_gauge = spacetime_gauge,
     .reinit_freq = reinit_freq,
     .spacetime = spacetime,
-    .rp_type = WV_GR_EULER_TETRAD_RP_HLL,
+    .rp_type = WV_GR_EULER_PACKED_RP_HLL,
     .use_gpu = use_gpu,
   });
 }
 
 struct gkyl_wv_eqn *
-gkyl_wv_gr_euler_tetrad_inew(const struct gkyl_wv_gr_euler_tetrad_inp *inp)
+gkyl_wv_gr_euler_packed_inew(const struct gkyl_wv_gr_euler_packed_inp *inp)
 {
-  struct wv_gr_euler_tetrad *gr_euler_tetrad = gkyl_malloc(sizeof(struct wv_gr_euler_tetrad));
+  struct wv_gr_euler_packed *gr_euler = gkyl_calloc(1, sizeof(struct wv_gr_euler_packed));
 
-  gr_euler_tetrad->eqn.type = GKYL_EQN_GR_EULER_TETRAD;
-  gr_euler_tetrad->eqn.num_equations = 71;
-  gr_euler_tetrad->eqn.num_diag = 5;
+  gr_euler->eqn.type = GKYL_EQN_GR_EULER_PACKED;
+  gr_euler->eqn.num_equations = 71;
+  gr_euler->eqn.num_diag = 5;
 
-  gr_euler_tetrad->gas_gamma = inp->gas_gamma;
-  gr_euler_tetrad->spacetime_gauge = inp->spacetime_gauge;
-  gr_euler_tetrad->reinit_freq = inp->reinit_freq;
-  gr_euler_tetrad->spacetime = inp->spacetime;
+  gr_euler->gas_gamma = inp->gas_gamma;
+  gr_euler->spacetime_gauge = inp->spacetime_gauge;
+  gr_euler->reinit_freq = inp->reinit_freq;
+  gr_euler->spacetime = inp->spacetime;
 
-  if (inp->rp_type == WV_GR_EULER_TETRAD_RP_LAX) {
-    gr_euler_tetrad->eqn.num_waves = 2;
-    gr_euler_tetrad->eqn.waves_func = wave_lax_l;
-    gr_euler_tetrad->eqn.qfluct_func = qfluct_lax_l;
-  } else if (inp->rp_type == WV_GR_EULER_TETRAD_RP_ROE) {
-    gr_euler_tetrad->eqn.num_waves = 3;
-    gr_euler_tetrad->eqn.waves_func = wave_roe_l;
-    gr_euler_tetrad->eqn.qfluct_func = qfluct_roe_l;
-  } else if (inp->rp_type == WV_GR_EULER_TETRAD_RP_HLL) {
-    gr_euler_tetrad->eqn.num_waves = 2;
-    gr_euler_tetrad->eqn.waves_func = wave_hll_l;
-    gr_euler_tetrad->eqn.qfluct_func = qfluct_hll_l;
+  if (inp->rp_type == WV_GR_EULER_PACKED_RP_LAX) {
+    gr_euler->eqn.num_waves = 2;
+    gr_euler->eqn.waves_func = wave_lax_l;
+    gr_euler->eqn.qfluct_func = qfluct_lax_l;
+  } else if (inp->rp_type == WV_GR_EULER_PACKED_RP_ROE) {
+    gr_euler->eqn.num_waves = 3;
+    gr_euler->eqn.waves_func = wave_roe_l;
+    gr_euler->eqn.qfluct_func = qfluct_roe_l;
+  } else if (inp->rp_type == WV_GR_EULER_PACKED_RP_HLL) {
+    gr_euler->eqn.num_waves = 2;
+    gr_euler->eqn.waves_func = wave_hll_l;
+    gr_euler->eqn.qfluct_func = qfluct_hll_l;
   }
 
-  gr_euler_tetrad->eqn.flux_jump = flux_jump;
-  gr_euler_tetrad->eqn.check_inv_func = check_inv;
-  gr_euler_tetrad->eqn.max_speed_func = max_speed;
-  gr_euler_tetrad->eqn.rotate_to_local_func = rot_to_local;
-  gr_euler_tetrad->eqn.rotate_to_global_func = rot_to_global;
+  gr_euler->eqn.flux_jump = flux_jump;
+  gr_euler->eqn.check_inv_func = check_inv;
+  gr_euler->eqn.max_speed_func = max_speed;
+  gr_euler->eqn.rotate_to_local_func = rot_to_local;
+  gr_euler->eqn.rotate_to_global_func = rot_to_global;
 
-  gr_euler_tetrad->eqn.wall_bc_func = gr_euler_tetrad_wall;
-  gr_euler_tetrad->eqn.no_slip_bc_func = gr_euler_tetrad_no_slip;
+  gr_euler->eqn.wall_bc_func = gr_euler_wall;
+  gr_euler->eqn.no_slip_bc_func = gr_euler_no_slip;
 
-  gr_euler_tetrad->eqn.cons_to_riem = cons_to_riem;
-  gr_euler_tetrad->eqn.riem_to_cons = riem_to_cons;
+  gr_euler->eqn.cons_to_riem = cons_to_riem;
+  gr_euler->eqn.riem_to_cons = riem_to_cons;
 
-  gr_euler_tetrad->eqn.cons_to_diag = gr_euler_tetrad_cons_to_diag;
+  gr_euler->eqn.cons_to_diag = gr_euler_cons_to_diag;
 
-  gr_euler_tetrad->eqn.source_func = gr_euler_tetrad_source;
+  gr_euler->eqn.source_func = gr_euler_source;
 
-  gr_euler_tetrad->eqn.flags = 0;
-  GKYL_CLEAR_CU_ALLOC(gr_euler_tetrad->eqn.flags);
-  gr_euler_tetrad->eqn.set_face_geom_func = 0;
-  gr_euler_tetrad->eqn.flux_func = 0;
-  gr_euler_tetrad->eqn.ref_count = gkyl_ref_count_init(gkyl_gr_euler_tetrad_free);
-  gr_euler_tetrad->eqn.on_dev =
-    &gr_euler_tetrad->eqn; // On the CPU, the equation object points to itself.
+  gr_euler->eqn.flags = 0;
+  GKYL_CLEAR_CU_ALLOC(gr_euler->eqn.flags);
+  gr_euler->eqn.set_face_geom_func = 0;
+  gr_euler->eqn.flux_func = 0;
+  gr_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_gr_euler_packed_free);
+  gr_euler->eqn.on_dev = &gr_euler->eqn; // On the CPU, the equation object points to itself.
 
-  gr_euler_tetrad->eqn.embed_geo = NULL;
+  gr_euler->eqn.embed_geo = NULL;
 
-  return &gr_euler_tetrad->eqn;
+  return &gr_euler->eqn;
 }
 
 double
-gkyl_wv_gr_euler_tetrad_gas_gamma(const struct gkyl_wv_eqn *eqn)
+gkyl_wv_gr_euler_packed_gas_gamma(const struct gkyl_wv_eqn *eqn)
 {
-  const struct wv_gr_euler_tetrad *gr_euler_tetrad =
-    container_of(eqn, struct wv_gr_euler_tetrad, eqn);
-  double gas_gamma = gr_euler_tetrad->gas_gamma;
+  const struct wv_gr_euler_packed *gr_euler = container_of(eqn, struct wv_gr_euler_packed, eqn);
+  double gas_gamma = gr_euler->gas_gamma;
 
   return gas_gamma;
 }
 
 enum gkyl_spacetime_gauge
-gkyl_wv_gr_euler_tetrad_spacetime_gauge(const struct gkyl_wv_eqn *eqn)
+gkyl_wv_gr_euler_packed_spacetime_gauge(const struct gkyl_wv_eqn *eqn)
 {
-  const struct wv_gr_euler_tetrad *gr_euler_tetrad =
-    container_of(eqn, struct wv_gr_euler_tetrad, eqn);
-  enum gkyl_spacetime_gauge spacetime_gauge = gr_euler_tetrad->spacetime_gauge;
+  const struct wv_gr_euler_packed *gr_euler = container_of(eqn, struct wv_gr_euler_packed, eqn);
+  enum gkyl_spacetime_gauge spacetime_gauge = gr_euler->spacetime_gauge;
 
   return spacetime_gauge;
 }
 
 int
-gkyl_wv_gr_euler_tetrad_reinit_freq(const struct gkyl_wv_eqn *eqn)
+gkyl_wv_gr_euler_packed_reinit_freq(const struct gkyl_wv_eqn *eqn)
 {
-  const struct wv_gr_euler_tetrad *gr_euler_tetrad =
-    container_of(eqn, struct wv_gr_euler_tetrad, eqn);
-  int reinit_freq = gr_euler_tetrad->reinit_freq;
+  const struct wv_gr_euler_packed *gr_euler = container_of(eqn, struct wv_gr_euler_packed, eqn);
+  int reinit_freq = gr_euler->reinit_freq;
 
   return reinit_freq;
 }
 
 struct gkyl_gr_spacetime *
-gkyl_wv_gr_euler_tetrad_spacetime(const struct gkyl_wv_eqn *eqn)
+gkyl_wv_gr_euler_packed_spacetime(const struct gkyl_wv_eqn *eqn)
 {
-  const struct wv_gr_euler_tetrad *gr_euler_tetrad =
-    container_of(eqn, struct wv_gr_euler_tetrad, eqn);
-  struct gkyl_gr_spacetime *spacetime = gr_euler_tetrad->spacetime;
+  const struct wv_gr_euler_packed *gr_euler = container_of(eqn, struct wv_gr_euler_packed, eqn);
+  struct gkyl_gr_spacetime *spacetime = gr_euler->spacetime;
 
   return spacetime;
 }
