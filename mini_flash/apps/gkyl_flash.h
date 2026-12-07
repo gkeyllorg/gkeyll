@@ -2,6 +2,7 @@
 
 #include <gkyl_app.h>
 #include <gkyl_wave_prop.h>
+#include <gkyl_wv_euler.h>
 
 // Object type.
 typedef struct gkyl_flash_app gkyl_flash_app;
@@ -23,7 +24,8 @@ struct gkyl_flash_stat {
   double field_vars_tm; // Time to compute b_hat, div(b) and max(b).
   double species_mom_tm; // Time to compute PKPM moments and variables for the kinetic update.
   double species_coll_mom_tm; // Time to compute collision operator moments.
-  double coupling_tm; // Time to interpolate between kinetic and fluid grids and compute coupling fluxes.
+  double
+    coupling_tm; // Time to interpolate between kinetic and fluid grids and compute coupling fluxes.
 
   double species_rhs_tm; // Time to compute collisionless kinetic RHS.
   double species_coll_tm; // Time to compute collision operator RHS.
@@ -46,9 +48,15 @@ struct gkyl_flash_collisions {
   char collide_with[GKYL_MAX_SPECIES][128];
 };
 
+// Finite-volume scheme used to advance the Euler equations.
+enum gkyl_flash_fluid_scheme {
+  GKYL_FLASH_FLUID_WAVE_PROP = 0, // Wave propagation, stepped with SSP-RK3 (default).
+  GKYL_FLASH_FLUID_MUSCL_HANCOCK // Single-step MUSCL-Hancock with characteristic tracing (1D, CFL < 1).
+};
+
 // Input parameters for species in mini-FLASH hybrid updater.
-// User specifies velocity space grid information and initial conditions 
-// for the PKPM distribution functions (F0, G) and 
+// User specifies velocity space grid information and initial conditions
+// for the PKPM distribution functions (F0, G) and
 // Euler fluid variables (rho, rho u_x, rho u_y, rho u_z, energy_dens).
 struct gkyl_flash_species {
   char name_kinetic[128], name_fluid[128]; // Species name.
@@ -64,6 +72,10 @@ struct gkyl_flash_species {
   void (*init_fluid)(double t, const double *xn, double *fout, void *ctx);
 
   double gas_gamma;
+  // Euler Riemann solver (defaults to Roe). Only used by the MUSCL-Hancock scheme:
+  // the wave-propagation scheme uses low-order fluxes, which are Lax-Friedrichs for every type.
+  enum gkyl_wv_euler_rp rp_type;
+  bool entropy_fix; // Harten-Hyman entropy fix for the Roe solver (MUSCL-Hancock only, default off).
 
   enum gkyl_wave_limiter limiter;
   double limiter_fac; // Optional input parameter for adjusting diffusion in slope limiter.
@@ -75,15 +87,17 @@ struct gkyl_flash_species {
   enum gkyl_species_bc_type bcx[2], bcy[2], bcz[2];
 
   bool write_pkpm_diags; // Optional flag to write PKPM diagnostic moments:
-                         // (rho, M1, p_par, p_perp, q_par, q_perp, r_parpar, r_parperp).
+    // (rho, M1, p_par, p_perp, q_par, q_perp, r_parpar, r_parperp).
 
-  bool init_dist_from_arrays; // Flag to initialize the distribution function as a Maxwellian from moment
-                              // arrays [n, T/m] instead of the init_dist function. The moments are either
-                              // given in init_dist_moms, or set after app creation with the interface
-                              // functions (gkyl_flash_app_init_maxwellian_from_moms).
-  struct gkyl_array *init_dist_moms; // Optional DG moments [n, T/m] on the extended kinetic configuration-space
-                                     // range (2*num_conf_basis components). Copied at app creation and
-                                     // projected onto a Maxwellian when initial conditions are applied.
+  bool
+    init_dist_from_arrays; // Flag to initialize the distribution function as a Maxwellian from moment
+  // arrays [n, T/m] instead of the init_dist function. The moments are either
+  // given in init_dist_moms, or set after app creation with the interface
+  // functions (gkyl_flash_app_init_maxwellian_from_moms).
+  struct gkyl_array
+    *init_dist_moms; // Optional DG moments [n, T/m] on the extended kinetic configuration-space
+  // range (2*num_conf_basis components). Copied at app creation and
+  // projected onto a Maxwellian when initial conditions are applied.
 
   bool skip_init_dist; // Flag to skip initializing the distribution function.
 };
@@ -97,25 +111,32 @@ struct gkyl_flash_field {
   double limiter_fac; // Limiter factor for adjusting diffusion in slope limiter.
 
   void *ctx; // Context structure for initial condition init function.
-  void (*init)(double t, const double *xn, double *fout, void *ctx); // Initialization function pointer
+  void (*init)(
+    double t, const double *xn, double *fout, void *ctx
+  ); // Initialization function pointer
 
   void *ext_em_ctx; // Context structure for external field initial condition init function.
-  void (*ext_em_init)(double t, const double *xn, double *fout, void *ctx); // Initialization function pointer for external field
+  void (*ext_em_init)(
+    double t, const double *xn, double *fout, void *ctx
+  ); // Initialization function pointer for external field
 
   enum gkyl_field_bc_type bcx[2], bcy[2], bcz[2]; // Boundary conditions.
 };
 
 // Top-level input parameters for `gkyl_flash_app`.
 // User specifies configuration space grid for finite volume fluid quantities.
-// The kinetic grid is constructed from the fluid grid with half the resolution 
+// The kinetic grid is constructed from the fluid grid with half the resolution
 // in configuration space.
 struct gkyl_flash_inp {
   char name[128];
   int cdim, vdim; // Configuration and velocity space dimensionality.
   double lower_conf[GKYL_MAX_CDIM], upper_conf[GKYL_MAX_CDIM]; // Configuration space bounds.
   int cells_fluid[GKYL_MAX_CDIM]; // Number of configuration space cells for finite volume fluid species.
-  int nghost_kinetic[GKYL_MAX_CDIM], nghost_fluid[GKYL_MAX_CDIM]; // Number of ghost cells for kinetic/fluid vars (defaults to 1/2).
+  int nghost_kinetic[GKYL_MAX_CDIM],
+    nghost_fluid[GKYL_MAX_CDIM]; // Number of ghost cells for kinetic/fluid vars (defaults to 1/2).
   double cfl_frac;
+
+  enum gkyl_flash_fluid_scheme fluid_scheme; // Euler solver (defaults to wave propagation).
 
   int num_species;
   struct gkyl_flash_species species[GKYL_MAX_SPECIES]; // Species input object.
@@ -137,8 +158,7 @@ struct gkyl_flash_inp {
  * @param inp 
  * @return gkyl_flash_app* 
  */
-gkyl_flash_app*
-gkyl_flash_app_new(struct gkyl_flash_inp *inp);
+gkyl_flash_app *gkyl_flash_app_new(struct gkyl_flash_inp *inp);
 
 /**
  * Initialize species and field by projecting initial conditions on
@@ -147,8 +167,7 @@ gkyl_flash_app_new(struct gkyl_flash_inp *inp);
  * @param app App object.
  * @param t0 Time for initial conditions.
  */
-void 
-gkyl_flash_app_apply_ic(gkyl_flash_app* app, double t0);
+void gkyl_flash_app_apply_ic(gkyl_flash_app *app, double t0);
 
 /**
  * Initialize species by projecting initial conditions on basis
@@ -159,8 +178,7 @@ gkyl_flash_app_apply_ic(gkyl_flash_app* app, double t0);
  * @param sidx Index of species to initialize.
  * @param t0 Time for initial conditions
  */
-void 
-gkyl_flash_app_apply_ic_species(gkyl_flash_app* app, int sidx, double t0);
+void gkyl_flash_app_apply_ic_species(gkyl_flash_app *app, int sidx, double t0);
 
 /**
  * Initialize field by projecting initial conditions on basis functions.
@@ -168,8 +186,7 @@ gkyl_flash_app_apply_ic_species(gkyl_flash_app* app, int sidx, double t0);
  * @param app 
  * @param t0 
 */
-void 
-gkyl_flash_app_apply_ic_field(gkyl_flash_app* app, double t0);
+void gkyl_flash_app_apply_ic_field(gkyl_flash_app *app, double t0);
 
 /**
  * Store DG moments [n, T/m] on the extended kinetic configuration-space range
@@ -179,8 +196,7 @@ gkyl_flash_app_apply_ic_field(gkyl_flash_app* app, double t0);
  * @param app App object.
  * @param init_dist_moms DG moments [n, T/m] (copied).
  */
-void
-gkyl_flash_app_set_init_dist_moms(gkyl_flash_app *app, const struct gkyl_array *init_dist_moms);
+void gkyl_flash_app_set_init_dist_moms(gkyl_flash_app *app, const struct gkyl_array *init_dist_moms);
 
 /**
  * Initialize the distribution function as a Maxwellian matching DG moments
@@ -191,8 +207,9 @@ gkyl_flash_app_set_init_dist_moms(gkyl_flash_app *app, const struct gkyl_array *
  * @param app App object.
  * @param init_dist_moms DG moments [n, T/m] (copied).
  */
-void
-gkyl_flash_app_init_maxwellian_from_moms(gkyl_flash_app *app, const struct gkyl_array *init_dist_moms);
+void gkyl_flash_app_init_maxwellian_from_moms(
+  gkyl_flash_app *app, const struct gkyl_array *init_dist_moms
+);
 
 /**
  * Compute the maximum timestep for the kinetic update without actually 
@@ -201,8 +218,7 @@ gkyl_flash_app_init_maxwellian_from_moms(gkyl_flash_app *app, const struct gkyl_
  * @param app 
  * @return double 
  */
-double
-gkyl_flash_app_compute_dt_max(gkyl_flash_app *app);
+double gkyl_flash_app_compute_dt_max(gkyl_flash_app *app);
 
 /**
  * Advance the mini-FLASH hybrid system by a single timestep with suggested
@@ -214,8 +230,7 @@ gkyl_flash_app_compute_dt_max(gkyl_flash_app *app);
  * @param dt Suggested timestep.
  * @return struct gkyl_update_status 
  */
-struct gkyl_update_status 
-gkyl_flash_update(gkyl_flash_app* app, double dt);
+struct gkyl_update_status gkyl_flash_update(gkyl_flash_app *app, double dt);
 
 /**
  * Write field and species data to file.
@@ -224,7 +239,7 @@ gkyl_flash_update(gkyl_flash_app* app, double dt);
  * @param tm Time-stamp
  * @param frame Frame number
  */
-void gkyl_flash_app_write(gkyl_flash_app* app, double tm, int frame);
+void gkyl_flash_app_write(gkyl_flash_app *app, double tm, int frame);
 
 /**
  * Write species data to file: distribution function and fluid moments.
@@ -234,10 +249,9 @@ void gkyl_flash_app_write(gkyl_flash_app* app, double tm, int frame);
  * @param tm 
  * @param frame 
  */
-void gkyl_flash_app_write_species(gkyl_flash_app* app, int sidx, double tm, int frame);
+void gkyl_flash_app_write_species(gkyl_flash_app *app, int sidx, double tm, int frame);
 
-void
-gkyl_flash_app_write_fluid_species(gkyl_flash_app *app, int sidx, double tm, int frame);
+void gkyl_flash_app_write_fluid_species(gkyl_flash_app *app, int sidx, double tm, int frame);
 
 /**
  * Compute and write PKPM diagnostic moments to file:
@@ -248,8 +262,7 @@ gkyl_flash_app_write_fluid_species(gkyl_flash_app *app, int sidx, double tm, int
  * @param tm 
  * @param frame 
  */
-void 
-gkyl_flash_app_write_pkpm_moms(gkyl_flash_app* app, int sidx, double tm, int frame);
+void gkyl_flash_app_write_pkpm_moms(gkyl_flash_app *app, int sidx, double tm, int frame);
 
 /**
  * Write electromagnetic field data to file.
@@ -258,8 +271,7 @@ gkyl_flash_app_write_pkpm_moms(gkyl_flash_app* app, int sidx, double tm, int fra
  * @param tm 
  * @param frame 
  */
-void
-gkyl_flash_app_write_field(gkyl_flash_app *app, double tm, int frame);
+void gkyl_flash_app_write_field(gkyl_flash_app *app, double tm, int frame);
 
 /**
  * Write output to console: this is mainly for diagnostic messages the
@@ -271,8 +283,7 @@ gkyl_flash_app_write_field(gkyl_flash_app *app, double tm, int frame);
  * @param fmt Format string for console output
  * @param argp Objects to write
  */
-void
-gkyl_flash_app_cout(const gkyl_flash_app *app, FILE *fp, const char *fmt, ...);
+void gkyl_flash_app_cout(const gkyl_flash_app *app, FILE *fp, const char *fmt, ...);
 
 /**
  * Return the extended configuration space range over the fluid grid.
@@ -280,8 +291,7 @@ gkyl_flash_app_cout(const gkyl_flash_app *app, FILE *fp, const char *fmt, ...);
  * @param app App object.
  * @return Extended local fluid range.
  */
-struct gkyl_range
-gkyl_flash_app_get_fluid_conf_ext_range(gkyl_flash_app *app);
+struct gkyl_range gkyl_flash_app_get_fluid_conf_ext_range(gkyl_flash_app *app);
 
 /**
  * Return the configuration space range over the fluid grid.
@@ -289,8 +299,7 @@ gkyl_flash_app_get_fluid_conf_ext_range(gkyl_flash_app *app);
  * @param app App object.
  * @return Local fluid range.
  */
-struct gkyl_range
-gkyl_flash_app_get_fluid_conf_range(gkyl_flash_app *app);
+struct gkyl_range gkyl_flash_app_get_fluid_conf_range(gkyl_flash_app *app);
 
 /**
  * Get struct containing simulations statistics.
@@ -298,8 +307,7 @@ gkyl_flash_app_get_fluid_conf_range(gkyl_flash_app *app);
  * @param app 
  * @return struct gkyl_flash_stat 
  */
-struct gkyl_flash_stat
-gkyl_flash_app_stat(gkyl_flash_app *app);
+struct gkyl_flash_stat gkyl_flash_app_stat(gkyl_flash_app *app);
 
 /**
  * Print timing statistics to console (from rank 0 only).
@@ -307,13 +315,11 @@ gkyl_flash_app_stat(gkyl_flash_app *app);
  * @param app App object.
  * @param fp File pointer for output.
  */
-void
-gkyl_flash_app_print_timings(gkyl_flash_app *app, FILE *fp);
+void gkyl_flash_app_print_timings(gkyl_flash_app *app, FILE *fp);
 
 /**
  * Release memory for app and associated pointer members.
  * 
  * @param app App object.
  */
-void
-gkyl_flash_app_release(gkyl_flash_app *app);
+void gkyl_flash_app_release(gkyl_flash_app *app);

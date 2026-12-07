@@ -14,6 +14,7 @@
 #include <gkyl_dg_updater_moment_pkpm.h>
 #include <gkyl_dynvec.h>
 #include <gkyl_flash.h>
+#include <gkyl_flash_euler_mh.h>
 #include <gkyl_flash_interp_vars.h>
 #include <gkyl_mom_calc_bcorr.h>
 #include <gkyl_prim_lbo_calc.h>
@@ -63,7 +64,10 @@ struct flash_fluid_species {
   double gas_gamma;
   struct gkyl_wave_geom *wv_geom; // Geometry object for Euler equation.
   struct gkyl_wv_eqn *wv_eqn; // Euler wave equation object.
-  struct gkyl_wave_prop *up_wave_prop; // Euler equation wave propagation updater.
+  struct gkyl_wave_prop
+    *up_wave_prop; // Euler wave propagation updater (GKYL_FLASH_FLUID_WAVE_PROP only).
+  struct gkyl_flash_euler_mh
+    *up_mh; // Euler MUSCL-Hancock updater (GKYL_FLASH_FLUID_MUSCL_HANCOCK only).
 
   // Boundary conditions on lower/upper edges in each direction.
   enum gkyl_species_bc_type lower_bc[3], upper_bc[3];
@@ -243,6 +247,7 @@ struct gkyl_flash_app {
     *interp_vars; // Updater to interpolate between modal DG and finite volume representations.
 
   bool skip_fluid_species; // Flag to not initialize fluid species.
+  enum gkyl_flash_fluid_scheme fluid_scheme; // Euler solver.
 
   int num_species;
   struct flash_species *species; // Pointer to species objects.
@@ -538,6 +543,36 @@ double flash_fluid_species_update(
 );
 
 /**
+ * Advance fluid solution by one step of size dt with the MUSCL-Hancock scheme,
+ * then add the kinetic closure fluxes as an operator-split source using the
+ * time-n velocity from fluidin.
+ *
+ * @param app App object.
+ * @param dt Time step (must not exceed flash_fluid_species_max_dt).
+ * @param s Kinetic species (supplies the coupling fluxes).
+ * @param fs Fluid species.
+ * @param fluidin Fluid variables at t^n.
+ * @param fluidout Fluid variables at t^{n+1}.
+ */
+void flash_fluid_species_update_mh(
+  gkyl_flash_app *app, double dt, struct flash_species *s, struct flash_fluid_species *fs,
+  const struct gkyl_array *fluidin, struct gkyl_array *fluidout
+);
+
+/**
+ * Maximum stable time step of the MUSCL-Hancock fluid update on the local range
+ * (no communication).
+ *
+ * @param app App object.
+ * @param fs Fluid species.
+ * @param fluid Fluid variables.
+ * @return Maximum stable time step.
+ */
+double flash_fluid_species_max_dt(
+  gkyl_flash_app *app, struct flash_fluid_species *fs, const struct gkyl_array *fluid
+);
+
+/**
  * Compute primitive variables (rho, ux, uy, uz, p) from conservative fluid quantities.
  * 
  * @param app 
@@ -647,3 +682,17 @@ void flash_vlasov_forward_euler(
  * @return struct gkyl_update_status 
  */
 struct gkyl_update_status gkyl_flash_update_ssp_rk3(gkyl_flash_app *app, double dt);
+
+/**
+ * Advance hybrid system by a single timestep with the MUSCL-Hancock fluid scheme
+ * (fluid: MUSCL-Hancock plus operator-split coupling; kinetic: forward Euler),
+ * both evaluated from the time-n state. Timestep is never larger than the
+ * suggested timestep dt, but may be smaller. The true dt used is returned in the
+ * `gkyl_update_status` struct; success is false (and nothing is updated) if the
+ * fluid state is unphysical.
+ *
+ * @param app App object.
+ * @param dt Suggested time step.
+ * @return Status of the update.
+ */
+struct gkyl_update_status gkyl_flash_update_mh(gkyl_flash_app *app, double dt);

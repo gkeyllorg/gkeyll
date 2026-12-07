@@ -63,6 +63,7 @@ gkyl_flash_singleb_app_new(
   }
 
   inp.cfl_frac = mbinp->cfl_frac == 0.0 ? 1.0 : mbinp->cfl_frac;
+  inp.fluid_scheme = mbinp->fluid_scheme;
 
   // Skip initializing a fluid species?
   inp.skip_fluid_species = mbinp->skip_fluid_species;
@@ -78,6 +79,8 @@ gkyl_flash_singleb_app_new(
 
     spec_inp.mass = mb_spec->mass;
     spec_inp.gas_gamma = mb_spec->gas_gamma;
+    spec_inp.rp_type = mb_spec->rp_type;
+    spec_inp.entropy_fix = mb_spec->entropy_fix;
     spec_inp.limiter = mb_spec->limiter;
     // spec_inp.collisions = mb_spec->collisions;
     memcpy(&spec_inp.collisions, &mb_spec->collisions, sizeof(mb_spec->collisions));
