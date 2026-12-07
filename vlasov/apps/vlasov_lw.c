@@ -3,6 +3,8 @@
 #include <gkyl_alloc.h>
 #include <gkyl_bc_emission.h>
 #include <gkyl_eqn_type.h>
+#include <gkyl_gr_blackhole.h>
+#include <gkyl_gr_minkowski.h>
 #include <gkyl_lua_utils.h>
 #include <gkyl_lw_priv.h>
 #include <gkyl_null_comm.h>
@@ -13,8 +15,11 @@
 #include <gkyl_wv_advect.h>
 #include <gkyl_wv_canonical_pb_fluid.h>
 #include <gkyl_wv_euler.h>
+#include <gkyl_wv_gr_euler.h>
+#include <gkyl_wv_gr_ultra_rel_euler.h>
 #include <gkyl_wv_iso_euler.h>
 #include <gkyl_wv_sr_euler.h>
+#include <gkyl_wv_sr_ultra_rel_euler.h>
 #include <gkyl_zero_lw.h>
 
 #include <lua.h>
@@ -505,6 +510,193 @@ static struct luaL_Reg eqn_sr_euler_ctor[] = {
   {0, 0}
 };
 
+/* ******************************************************************************* */
+/* Special Relativistic Euler Equations (Ultra-Relativistic Equation of State) */
+/* ******************************************************************************* */
+
+// SrUltraRelEuler.new { gasGamma = 4/3, rpType = G0.SrUltraRelEulerRP.Roe }
+// where rpType is one of G0.SrUltraRelEulerRP.Roe, G0.SrUltraRelEulerRP.HLL or
+// G0.SrUltraRelEulerRP.Lax (default Roe): the Riemann solver of the numerical flux of the DG SR
+// Euler fluid of an ultra-relativistic gas, state [E, S_x, S_y, S_z].
+static int
+eqn_sr_ultra_rel_euler_lw_new(lua_State *L)
+{
+  struct wv_eqn_lw *sr_ultra_rel_euler_lw = gkyl_malloc(sizeof(*sr_ultra_rel_euler_lw));
+
+  double gas_gamma = glua_tbl_get_number(L, "gasGamma", 4.0 / 3.0);
+  enum gkyl_wv_sr_ultra_rel_euler_rp rp_type =
+    glua_tbl_get_integer(L, "rpType", WV_SR_ULTRA_REL_EULER_RP_ROE);
+
+  sr_ultra_rel_euler_lw->magic = VLASOV_EQN_DEFAULT;
+  sr_ultra_rel_euler_lw->eqn =
+    gkyl_wv_sr_ultra_rel_euler_inew(&(struct gkyl_wv_sr_ultra_rel_euler_inp){
+      .gas_gamma = gas_gamma,
+      .rp_type = rp_type,
+      .use_gpu = vm_lw_use_gpu(L),
+    });
+
+  // Create Lua userdata.
+  struct wv_eqn_lw **l_sr_ultra_rel_euler_lw = lua_newuserdata(L, sizeof(struct wv_eqn_lw *));
+  *l_sr_ultra_rel_euler_lw = sr_ultra_rel_euler_lw; // Point userdata to the equation object.
+
+  // Set metatable.
+  luaL_getmetatable(L, VLASOV_WAVE_EQN_METATABLE_NM);
+  lua_setmetatable(L, -2);
+
+  return 1;
+}
+
+// The ultra-relativistic SR Euler equation object at Lua stack index 1.
+static const struct gkyl_wv_eqn *
+eqn_sr_ultra_rel_euler_lw_get(lua_State *L)
+{
+  struct wv_eqn_lw **l_wv_lw = luaL_checkudata(L, 1, VLASOV_WAVE_EQN_METATABLE_NM);
+  const struct gkyl_wv_eqn *eqn = (*l_wv_lw)->eqn;
+  if (eqn->type != GKYL_EQN_SR_ULTRA_REL_EULER) {
+    luaL_error(
+      L, "SrUltraRelEuler: the equation object is not an ultra-relativistic SR Euler object!"
+    );
+  }
+  return eqn;
+}
+
+// SrUltraRelEuler.consVars(eqn, e, vx, vy, vz) returns E, Sx, Sy, Sz: the conserved state of
+// rest-frame energy density e and velocity v with the adiabatic index of eqn.
+static int
+eqn_sr_ultra_rel_euler_lw_cons_vars(lua_State *L)
+{
+  const struct gkyl_wv_eqn *eqn = eqn_sr_ultra_rel_euler_lw_get(L);
+  double vel[3] = {luaL_checknumber(L, 3), luaL_checknumber(L, 4), luaL_checknumber(L, 5)};
+  double q[4];
+  gkyl_wv_sr_ultra_rel_euler_cons_vars(eqn, luaL_checknumber(L, 2), vel, q);
+  for (int i = 0; i < 4; ++i) {
+    lua_pushnumber(L, q[i]);
+  }
+  return 4;
+}
+
+// SrUltraRelEuler.primVars(eqn, E, Sx, Sy, Sz) returns e, vx, vy, vz.
+static int
+eqn_sr_ultra_rel_euler_lw_prim_vars(lua_State *L)
+{
+  const struct gkyl_wv_eqn *eqn = eqn_sr_ultra_rel_euler_lw_get(L);
+  double q[4], v[4];
+  for (int i = 0; i < 4; ++i) {
+    q[i] = luaL_checknumber(L, 2 + i);
+  }
+  gkyl_wv_sr_ultra_rel_euler_prim_vars(eqn, q, v);
+  for (int i = 0; i < 4; ++i) {
+    lua_pushnumber(L, v[i]);
+  }
+  return 4;
+}
+
+// Equation constructor and state maps.
+static struct luaL_Reg eqn_sr_ultra_rel_euler_ctor[] = {
+  {"new", eqn_sr_ultra_rel_euler_lw_new},
+  {"consVars", eqn_sr_ultra_rel_euler_lw_cons_vars},
+  {"primVars", eqn_sr_ultra_rel_euler_lw_prim_vars},
+  {0, 0}
+};
+
+/* ************************************************************************ */
+/* General Relativistic Euler Equations (Ideal and Ultra-Relativistic Gases) */
+/* ************************************************************************ */
+
+// Riemann solvers of the GR Euler objects by name.
+static const struct gkyl_str_int_pair vm_gr_euler_rp_type[] =
+  {{"hllc", WV_GR_EULER_RP_HLLC}, {"hll", WV_GR_EULER_RP_HLL}, {"lax", WV_GR_EULER_RP_LAX}, {0, 0}};
+static const struct gkyl_str_int_pair vm_gr_ultra_rel_euler_rp_type[] = {
+  {"roe", WV_GR_ULTRA_REL_EULER_RP_ROE},
+  {"hll", WV_GR_ULTRA_REL_EULER_RP_HLL},
+  {"lax", WV_GR_ULTRA_REL_EULER_RP_LAX},
+  {0, 0}
+};
+
+// Value of the Riemann solver named by the "rpType" field of the table on top of the stack
+// (default_name when absent); an unknown name is an error.
+static int
+vm_gr_rp_type(
+  lua_State *L, const struct gkyl_str_int_pair *pairs, const char *default_name,
+  const char *eqn_name
+)
+{
+  const char *rp_str = glua_tbl_get_string(L, "rpType", default_name);
+  int rp_type = gkyl_search_str_int_pair_by_str(pairs, rp_str, -1);
+  if (rp_type < 0) {
+    luaL_error(L, "%s: unknown rpType \"%s\".", eqn_name, rp_str);
+  }
+  return rp_type;
+}
+
+// GREuler.new { gasGamma = 5/3, rpType = "hllc" }
+// where rpType is one of "hllc", "hll" (in the locally flat frame of each face node) or "lax"
+// (in the curved coordinates): the DG GR Euler fluid of an ideal gas, state
+// sqrt(gamma) [D, S_x, S_y, S_z, tau], on the spacetime of the app geometry (Geom.new).
+static int
+eqn_gr_euler_lw_new(lua_State *L)
+{
+  struct wv_eqn_lw *gr_euler_lw = gkyl_malloc(sizeof(*gr_euler_lw));
+
+  double gas_gamma = glua_tbl_get_number(L, "gasGamma", 5.0 / 3.0);
+  enum gkyl_wv_gr_euler_rp rp_type = vm_gr_rp_type(L, vm_gr_euler_rp_type, "hllc", "GREuler");
+
+  gr_euler_lw->magic = VLASOV_EQN_DEFAULT;
+  gr_euler_lw->eqn = gkyl_wv_gr_euler_inew(&(struct gkyl_wv_gr_euler_inp){
+    .eos = WV_SR_EULER_EOS_IDEAL,
+    .gas_gamma = gas_gamma,
+    .rp_type = rp_type,
+  });
+
+  // Create Lua userdata.
+  struct wv_eqn_lw **l_gr_euler_lw = lua_newuserdata(L, sizeof(struct wv_eqn_lw *));
+  *l_gr_euler_lw = gr_euler_lw; // Point userdata to the equation object.
+
+  // Set metatable.
+  luaL_getmetatable(L, VLASOV_WAVE_EQN_METATABLE_NM);
+  lua_setmetatable(L, -2);
+
+  return 1;
+}
+
+// Equation constructor.
+static struct luaL_Reg eqn_gr_euler_ctor[] = {{"new", eqn_gr_euler_lw_new}, {0, 0}};
+
+// GRUltraRelEuler.new { gasGamma = 4/3, rpType = "roe" }
+// where rpType is one of "roe", "hll" (in the locally flat frame of each face node) or "lax" (in
+// the curved coordinates): the DG GR Euler fluid of an ultra-relativistic gas, state
+// sqrt(gamma) [E, S_x, S_y, S_z], on the spacetime of the app geometry (Geom.new).
+static int
+eqn_gr_ultra_rel_euler_lw_new(lua_State *L)
+{
+  struct wv_eqn_lw *gr_ultra_rel_euler_lw = gkyl_malloc(sizeof(*gr_ultra_rel_euler_lw));
+
+  double gas_gamma = glua_tbl_get_number(L, "gasGamma", 4.0 / 3.0);
+  enum gkyl_wv_gr_ultra_rel_euler_rp rp_type =
+    vm_gr_rp_type(L, vm_gr_ultra_rel_euler_rp_type, "roe", "GRUltraRelEuler");
+
+  gr_ultra_rel_euler_lw->magic = VLASOV_EQN_DEFAULT;
+  gr_ultra_rel_euler_lw->eqn = gkyl_wv_gr_ultra_rel_euler_inew(
+    &(struct gkyl_wv_gr_ultra_rel_euler_inp){.gas_gamma = gas_gamma, .rp_type = rp_type}
+  );
+
+  // Create Lua userdata.
+  struct wv_eqn_lw **l_gr_ultra_rel_euler_lw = lua_newuserdata(L, sizeof(struct wv_eqn_lw *));
+  *l_gr_ultra_rel_euler_lw = gr_ultra_rel_euler_lw; // Point userdata to the equation object.
+
+  // Set metatable.
+  luaL_getmetatable(L, VLASOV_WAVE_EQN_METATABLE_NM);
+  lua_setmetatable(L, -2);
+
+  return 1;
+}
+
+// Equation constructor.
+static struct luaL_Reg eqn_gr_ultra_rel_euler_ctor[] = {
+  {"new", eqn_gr_ultra_rel_euler_lw_new},
+  {0, 0}
+};
+
 /* ****************************** */
 /* Advection Equation */
 /* ****************************** */
@@ -636,6 +828,9 @@ eqn_openlibs(lua_State *L)
   luaL_register(L, "G0.Vlasov.Eq.Euler", eqn_euler_ctor);
   luaL_register(L, "G0.Vlasov.Eq.IsoEuler", eqn_iso_euler_ctor);
   luaL_register(L, "G0.Vlasov.Eq.SrEuler", eqn_sr_euler_ctor);
+  luaL_register(L, "G0.Vlasov.Eq.SrUltraRelEuler", eqn_sr_ultra_rel_euler_ctor);
+  luaL_register(L, "G0.Vlasov.Eq.GREuler", eqn_gr_euler_ctor);
+  luaL_register(L, "G0.Vlasov.Eq.GRUltraRelEuler", eqn_gr_ultra_rel_euler_ctor);
   luaL_register(L, "G0.Vlasov.Eq.LinearAdvection", eqn_advect_ctor);
   luaL_register(L, "G0.Vlasov.Eq.IncompressEuler", eqn_incompress_euler_ctor);
   luaL_register(L, "G0.Vlasov.Eq.HasegawaMima", eqn_hasegawa_mima_ctor);
@@ -1718,8 +1913,52 @@ static struct luaL_Reg vm_species_ctor[] = {{"new", vlasov_species_lw_new}, {0, 
 struct vlasov_geom_lw {
   int magic; // This must be first element in the struct.
   struct gkyl_vlasov_geom vlasov_geom; // Input struct to construct geometry.
+  struct gkyl_gr_spacetime *spacetime; // Spacetime owned by this object (0 for none).
 };
 
+// Release the spacetime of a geometry object.
+static int
+vlasov_geom_lw_gc(lua_State *L)
+{
+  struct vlasov_geom_lw *geom_lw = luaL_checkudata(L, 1, VLASOV_GEOM_METATABLE_NM);
+  if (geom_lw->spacetime) {
+    gkyl_gr_spacetime_release(geom_lw->spacetime);
+  }
+  return 0;
+}
+
+// Spacetime of the geometry table on top of the stack: spacetime = "minkowski" or "blackHole"
+// (with blackHoleParameters = { mass = 1, spin = 0, posX = 0, posY = 0, posZ = 0 }); 0 when the
+// table has no spacetime.
+static struct gkyl_gr_spacetime *
+vlasov_geom_lw_spacetime(lua_State *L)
+{
+  const char *name = glua_tbl_get_string(L, "spacetime", "");
+  if (strcmp(name, "") == 0) {
+    return 0;
+  }
+  if (strcmp(name, "minkowski") == 0) {
+    return gkyl_gr_minkowski_new(false);
+  }
+  if (strcmp(name, "blackHole") != 0) {
+    luaL_error(L, "Geom: unknown spacetime \"%s\" (minkowski or blackHole).", name);
+  }
+  double mass = 1.0, spin = 0.0, pos[3] = {0.0, 0.0, 0.0};
+  with_lua_tbl_tbl(L, "blackHoleParameters")
+  {
+    mass = glua_tbl_get_number(L, "mass", 1.0);
+    spin = glua_tbl_get_number(L, "spin", 0.0);
+    pos[0] = glua_tbl_get_number(L, "posX", 0.0);
+    pos[1] = glua_tbl_get_number(L, "posY", 0.0);
+    pos[2] = glua_tbl_get_number(L, "posZ", 0.0);
+  }
+  return gkyl_gr_blackhole_new(false, mass, spin, pos[0], pos[1], pos[2]);
+}
+
+// Geom.new { massBH = 1, spinBH = 0, usePresetGeom = false, triadPresetGeomType = 0,
+// spacetime = "blackHole", blackHoleParameters = { mass = 1, spin = 0 } }
+// where spacetime (absent for none) gives geom.spacetime: the geometry of the GR fields and of
+// the GR Euler fluid species.
 static int
 vlasov_geom_lw_new(lua_State *L)
 {
@@ -1733,9 +1972,13 @@ vlasov_geom_lw_new(lua_State *L)
   bool use_preset_geom = glua_tbl_get_bool(L, "usePresetGeom", false);
   vm_geom.use_preset_geom = use_preset_geom;
 
+  struct gkyl_gr_spacetime *spacetime = vlasov_geom_lw_spacetime(L);
+  vm_geom.spacetime = spacetime;
+
   struct vlasov_geom_lw *geom_lw = lua_newuserdata(L, sizeof(*geom_lw));
   geom_lw->magic = VLASOV_GEOM_DEFAULT;
   geom_lw->vlasov_geom = vm_geom;
+  geom_lw->spacetime = spacetime;
 
   // Set metatable.
   luaL_getmetatable(L, VLASOV_GEOM_METATABLE_NM);
@@ -5521,6 +5764,9 @@ app_openlibs(lua_State *L)
   // Register Geometry input struct.
   do {
     luaL_newmetatable(L, VLASOV_GEOM_METATABLE_NM);
+    lua_pushstring(L, "__gc");
+    lua_pushcfunction(L, vlasov_geom_lw_gc);
+    lua_settable(L, -3);
     luaL_register(L, "G0.Vlasov.Geom", vm_geom_ctor);
   } while (0);
 

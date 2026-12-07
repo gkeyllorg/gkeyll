@@ -62,6 +62,8 @@ gkyl_dg_fluid_conf_flux_surf_inew(const struct gkyl_dg_fluid_conf_flux_surf_inp 
   // Objects and arrays of the flux of the equation.
   up->wv_eqn = gkyl_wv_eqn_acquire(inp->wv_eqn);
   up->geom = 0;
+  up->face_frame = 0;
+  up->num_face_nodes = 1 << (up->cdim - 1);
   up->u_i = 0;
   up->alpha_surf = 0;
   up->sgn_alpha_surf = 0;
@@ -69,6 +71,9 @@ gkyl_dg_fluid_conf_flux_surf_inew(const struct gkyl_dg_fluid_conf_flux_surf_inp 
   if (up->face_flux == fluid_face_flux_riemann) {
     assert(inp->geom);
     up->geom = gkyl_wave_geom_acquire(inp->geom);
+  } else if (up->face_flux == fluid_face_flux_gr) {
+    assert(inp->face_frame);
+    up->face_frame = gkyl_array_acquire(inp->face_frame);
   } else if (up->face_flux == fluid_face_flux_advection) {
     assert(inp->u_i);
     up->u_i = gkyl_array_acquire(inp->u_i);
@@ -151,6 +156,9 @@ gkyl_dg_fluid_conf_flux_surf_release(struct gkyl_dg_fluid_conf_flux_surf *up)
   gkyl_wv_eqn_release(up->wv_eqn);
   if (up->geom) {
     gkyl_wave_geom_release(up->geom);
+  }
+  if (up->face_frame) {
+    gkyl_array_release(up->face_frame);
   }
   if (up->u_i) {
     gkyl_array_release(up->u_i);

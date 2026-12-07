@@ -506,6 +506,47 @@ sr_ultra_rel_euler_qfluct_waves(
   }
 }
 
+/**
+ * Numerical flux F(q_l) + amdq of the Riemann solver of the object between two states in the frame
+ * of an interface (x along the normal), recovering the primitive variables of each state once: the
+ * flux of the DG surface terms.
+ *
+ * @param eqn Equation object.
+ * @param ql Left state.
+ * @param qr Right state.
+ * @param flux On output, the numerical flux.
+ * @return Largest absolute wave speed.
+ */
+GKYL_CU_DH static inline double
+sr_ultra_rel_euler_numerical_flux(
+  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux
+)
+{
+  const struct wv_sr_ultra_rel_euler *wv = container_of(eqn, struct wv_sr_ultra_rel_euler, eqn);
+  struct sr_ultra_rel_euler_prim pl, pr;
+  double fl[4], fr[4], lam[4], waves[12], s[3], amdq[4], apdq[4];
+  sr_ultra_rel_euler_riemann_sides(wv->gas_gamma, ql, qr, &pl, &pr, fl, fr, lam);
+  double smax = 0.0;
+  int nwaves = 2;
+  switch (wv->rp_type) {
+    case WV_SR_ULTRA_REL_EULER_RP_ROE:
+      smax = sr_ultra_rel_euler_roe_waves(wv->gas_gamma, ql, qr, &pl, &pr, waves, s);
+      nwaves = 3;
+      break;
+    case WV_SR_ULTRA_REL_EULER_RP_HLL:
+      smax = sr_ultra_rel_euler_hll_waves(ql, qr, fl, fr, lam, waves, s);
+      break;
+    case WV_SR_ULTRA_REL_EULER_RP_LAX:
+      smax = sr_ultra_rel_euler_lax_waves(ql, qr, fl, fr, lam, waves, s);
+      break;
+  }
+  sr_ultra_rel_euler_qfluct_waves(nwaves, waves, s, amdq, apdq);
+  for (int i = 0; i < 4; ++i) {
+    flux[i] = fl[i] + amdq[i];
+  }
+  return smax;
+}
+
 // Waves of each solver with the low-order fluxes of wave propagation (Lax), and their fluctuations.
 
 GKYL_CU_DH static double

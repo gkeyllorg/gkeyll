@@ -1,0 +1,57 @@
+#pragma once
+
+#include <gkyl_array.h>
+#include <gkyl_basis.h>
+#include <gkyl_dg_eqn.h>
+#include <gkyl_range.h>
+#include <gkyl_vlasov_position_map.h>
+#include <gkyl_wv_eqn.h>
+
+// Auxiliary arrays of the general relativistic Euler equations as passed through the fluid
+// updater (aux_inp of gkyl_dg_updater_fluid_inp).
+struct gkyl_dg_gr_euler_auxfields {
+  const struct gkyl_array *prim; // Node primitive variables (see gkyl_dg_gr_euler_inp).
+  const struct gkyl_array *node_geom; // Geometry of the interior nodes.
+  const struct gkyl_array *face_frame; // Frames of the nodes of the lower faces.
+};
+
+// Input packaged as a struct
+struct gkyl_dg_gr_euler_inp {
+  const struct gkyl_basis *cbasis; // Configuration-space basis functions (polynomial order 1).
+  // Configuration-space range for indexing the arrays below.
+  const struct gkyl_range *conf_range;
+  // Wave equation object: gkyl_wv_gr_euler or gkyl_wv_gr_ultra_rel_euler, which selects the
+  // system.
+  const struct gkyl_wv_eqn *wv_eqn;
+  // Configuration-space position map (required). Each cell has its physical size J_d dx_d
+  // (constant J_d per cell), and the geometry is that of the physical positions of its nodes.
+  const struct gkyl_vlasov_position_map *pos_map;
+  // Metric, its gradient and an orthonormal frame at the 2^cdim interior Gauss-Legendre nodes of
+  // each cell (gkyl_dg_gr_fluid_geom; required).
+  const struct gkyl_array *node_geom;
+  // Primitive variables at the same nodes, in the node order of gkyl_dg_conf_nodal and in blocks
+  // [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2], as computed by gkyl_dg_calc_gr_fluid_vars_advance
+  // (required).
+  const struct gkyl_array *prim;
+  // Numerical fluxes on the lower faces of each cell, filled by gkyl_dg_fluid_conf_flux_surf
+  // before the surface terms are evaluated (required).
+  const struct gkyl_array *conf_flux_surf;
+  bool use_gpu; // Must be false: the object is host only.
+};
+
+/**
+ * Create a new equation object of the general relativistic Euler equations on a fixed spacetime
+ * at polynomial order 1, for the state sqrt(gamma) [D, S_x, S_y, S_z, tau] of a gas with a
+ * rest-mass density (gkyl_wv_gr_euler.h) or the state sqrt(gamma) [E, S_x, S_y, S_z] of an
+ * ultra-relativistic gas (gkyl_wv_gr_ultra_rel_euler.h), with the momentum index down in the
+ * coordinate basis. The volume term is the Gauss-Legendre quadrature at the interior nodes of the
+ * flux in the coordinates of the spacetime, lapse f - shift q, and of the geometric source of a
+ * metric that does not depend on time, with the primitive variables recovered there; the surface
+ * term reads the numerical fluxes stored on the faces (gkyl_dg_fluid_conf_flux_surf: the Riemann
+ * solver of the wave equation object at each surface node, in the frame of the face). There is
+ * no boundary surface term.
+ *
+ * @param inp Input parameters defined in gkyl_dg_gr_euler_inp struct.
+ * @return Pointer to the equation object.
+ */
+struct gkyl_dg_eqn *gkyl_dg_gr_euler_inew(const struct gkyl_dg_gr_euler_inp *inp);

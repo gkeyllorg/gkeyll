@@ -23,12 +23,14 @@ struct gkyl_dg_updater_fluid_inp {
   const struct gkyl_basis *cbasis; // Configuration-space basis functions.
   const struct gkyl_range *conf_range; // Configuration-space range.
   const struct gkyl_wv_eqn *wv_eqn; // Wave equation object: selects the fluid equation.
-  const struct gkyl_wave_geom *geom; // Wave geometry of the faces (the Euler equations).
-  const struct gkyl_vlasov_position_map
-    *pos_map; // Position map (REQUIRED for Euler, isothermal Euler and SR Euler).
+  // Wave geometry of the faces (the Euler equations in flat space).
+  const struct gkyl_wave_geom *geom;
+  // Position map (REQUIRED for Euler, isothermal Euler, SR Euler, ultra-relativistic SR Euler and
+  // the GR Euler equations).
+  const struct gkyl_vlasov_position_map *pos_map;
   // Auxiliary arrays: struct gkyl_dg_advection_auxfields, gkyl_dg_euler_auxfields,
-  // gkyl_dg_sr_euler_auxfields or gkyl_dg_canonical_pb_fluid_auxfields, by the equation (the
-  // updater sets their conf_flux_surf).
+  // gkyl_dg_sr_euler_auxfields, gkyl_dg_sr_ultra_rel_euler_auxfields, gkyl_dg_gr_euler_auxfields or
+  // gkyl_dg_canonical_pb_fluid_auxfields, by the equation (the updater sets their conf_flux_surf).
   void *aux_inp;
   // Numerical fluxes on the lower faces of each cell (REQUIRED;
   // gkyl_dg_fluid_conf_flux_surf_num_comp components on the extended range): the updater fills
@@ -43,7 +45,8 @@ struct gkyl_dg_updater_fluid_inp {
 
 /**
  * Create new updater to update fluid equations using hyper dg.
- * Supports advection, isothermal Euler, Euler, SR Euler and canonical Poisson-bracket fluids.
+ * Supports advection, isothermal Euler, Euler, SR Euler, ultra-relativistic SR Euler, GR Euler,
+ * ultra-relativistic GR Euler and canonical Poisson-bracket fluids.
  * Every advance first computes the numerical flux of each face once
  * (gkyl_dg_fluid_conf_flux_surf: the interface flux of the equation, or the flux of a flux
  * boundary condition such as the absorbing wall), then the volume terms and the surface terms,

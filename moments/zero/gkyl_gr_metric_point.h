@@ -29,6 +29,37 @@ struct gkyl_gr_face_frame {
   double shift[3];
 };
 
+// Geometry at a node of a solver that works at points: the metric with its gradient, and an
+// orthonormal frame at the node (that of gkyl_gr_metric_point_face_frame for the triple of the
+// coordinate directions), whose legs give the inverse metric, gamma^ij = sum_a e_a^i e_a^j.
+struct gkyl_gr_node_geom {
+  struct gkyl_gr_metric_point metric; // Metric and its gradient.
+  struct gkyl_gr_face_frame frame; // Orthonormal frame, normal along gamma^xi.
+};
+
+/**
+ * Metric of the slab through a point: the same lapse, shift and spatial metric, independent of
+ * the coordinates beyond the first ndim, so that their derivatives along those coordinates vanish.
+ * A fluid solved on an ndim-dimensional grid of a spacetime is the fluid of this slab spacetime:
+ * its equations then have no transverse metric gradient that a transverse flux would balance.
+ *
+ * @param ndim Number of coordinates the metric depends on.
+ * @param mp Metric at the point; on output, that of the slab.
+ */
+GKYL_CU_DH static inline void
+gkyl_gr_metric_point_slab(int ndim, struct gkyl_gr_metric_point *mp)
+{
+  for (int k = ndim; k < 3; ++k) {
+    mp->dlapse[k] = 0.0;
+    for (int i = 0; i < 3; ++i) {
+      mp->dshift[k][i] = 0.0;
+      for (int j = 0; j < 3; ++j) {
+        mp->dmetric[k][i][j] = 0.0;
+      }
+    }
+  }
+}
+
 /**
  * Inverse of the spatial metric.
  *

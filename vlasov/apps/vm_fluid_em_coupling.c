@@ -10,8 +10,10 @@
 bool
 vm_fluid_em_coupling_supported(const struct vlasov_species *sp)
 {
-  // The fluid aspects that carry a momentum: that of a PKPM species, and the Euler, isothermal
-  // Euler and special relativistic Euler equations of a fluid species.
+  // The fluid aspects that carry a charge density and a momentum: that of a PKPM species, and the
+  // Euler, isothermal Euler and special relativistic Euler equations of a fluid species (not the
+  // special relativistic Euler equations of an ultra-relativistic gas, which has no rest-mass
+  // density).
   if (sp->type == GKYL_SPECIES_PKPM) {
     return true;
   }

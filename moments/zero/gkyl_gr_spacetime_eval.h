@@ -72,3 +72,19 @@ void gkyl_gr_spacetime_eval_sqrt_det(double t, const double *xn, double *fout, v
  * @param ctx Pointer to a struct gkyl_gr_spacetime_eval_ctx.
  */
 void gkyl_gr_spacetime_eval_div_metric_inv(double t, const double *xn, double *fout, void *ctx);
+
+// Number of values gkyl_gr_spacetime_eval_metric_point sets.
+#define GKYL_GR_SPACETIME_EVAL_METRIC_POINT_NUM \
+  ((int)(sizeof(struct gkyl_gr_metric_point) / sizeof(double)))
+
+/**
+ * Lapse, shift and spatial metric of a spacetime at a point with their first spatial
+ * derivatives. Sets GKYL_GR_SPACETIME_EVAL_METRIC_POINT_NUM values, the members of a
+ * struct gkyl_gr_metric_point in their order.
+ *
+ * @param t Time.
+ * @param xn Coordinates of the point (ndim of them).
+ * @param fout On output, the struct gkyl_gr_metric_point of the point.
+ * @param ctx Pointer to a struct gkyl_gr_spacetime_eval_ctx.
+ */
+void gkyl_gr_spacetime_eval_metric_point(double t, const double *xn, double *fout, void *ctx);

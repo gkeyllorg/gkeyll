@@ -525,6 +525,368 @@ vm_fluid_species_sr_euler_init(
   f->release_func = vm_fluid_species_sr_euler_release;
 }
 
+// SR Euler of an ultra-relativistic gas: the primitive variables at the interior Gauss-Legendre
+// nodes of every cell (one recovery per node, read by the volume term of the stage), the integrated
+// conserved quantities, output, release and the vertex positivity limiter.
+static void
+vm_fluid_species_sr_ultra_rel_euler_prim_vars(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
+)
+{
+  struct timespec tm = gkyl_wall_clock();
+
+  gkyl_dg_calc_sr_ultra_rel_fluid_vars_advance(
+    f->calc_sr_ultra_rel_fluid_vars, &app->local, f->physical_func(app, f, fluid),
+    f->sr_ultra_rel_prim
+  );
+
+  app->stat.fluid_species_vars_tm += gkyl_time_diff_now_sec(tm);
+}
+
+static void
+vm_fluid_species_sr_ultra_rel_euler_calc_integrated(
+  struct gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm
+)
+{
+  // The integrals of the conserved quantities E, S_x, S_y and S_z over the physical cells (J times
+  // the computational volume on a position map).
+  double avals_fluid[4], avals_fluid_global[4];
+  const struct gkyl_array *fluid_phys = f->physical_func(app, f, f->fluid);
+  for (int m = 0; m < 4; ++m) {
+    gkyl_dg_calc_average_range(&app->basis, m, f->integ_mom, m, fluid_phys, app->local);
+  }
+  f->weight_func(app, f->integ_mom, &app->local);
+  gkyl_array_scale_range(f->integ_mom, app->grid.cellVolume, &app->local);
+  if (app->use_gpu) {
+    gkyl_array_reduce_range(f->red_integ_diag, f->integ_mom, GKYL_SUM, &app->local);
+    gkyl_cu_memcpy(avals_fluid, f->red_integ_diag, sizeof(double[4]), GKYL_CU_MEMCPY_D2H);
+  } else {
+    gkyl_array_reduce_range(avals_fluid, f->integ_mom, GKYL_SUM, &app->local);
+  }
+
+  gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_SUM, 4, avals_fluid, avals_fluid_global);
+  gkyl_dynvec_append(f->integ_diag, tm, avals_fluid_global);
+}
+
+static void
+vm_fluid_species_sr_ultra_rel_euler_write(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm, int frame
+)
+{
+  struct gkyl_msgpack_data *mt = vlasov_array_meta_new((struct vlasov_output_meta){
+    .frame = frame,
+    .stime = tm,
+    .dt_suggested = app->dt_suggested,
+    .poly_order = app->poly_order,
+    .basis_type = app->basis.id,
+  });
+
+  // The physical state (without the position-map Jacobian), copied to the host.
+  cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, f->name, frame);
+  const struct gkyl_array *fluid_phys = f->physical_func(app, f, f->fluid);
+  const struct gkyl_array *fluid_out = fluid_phys;
+  if (app->use_gpu) {
+    gkyl_array_copy(f->fluid_host, fluid_phys);
+    fluid_out = f->fluid_host;
+  }
+  gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, fluid_out, fileNm.str);
+  cstr_drop(&fileNm);
+
+  // The primitive variables [e, v_x, v_y, v_z], copied to the host.
+  gkyl_dg_calc_sr_ultra_rel_fluid_vars_prim_out(
+    f->calc_sr_ultra_rel_fluid_vars, &app->local, fluid_phys, f->sr_ultra_rel_prim_out
+  );
+  if (app->use_gpu) {
+    gkyl_array_copy(f->sr_ultra_rel_prim_out_host, f->sr_ultra_rel_prim_out);
+  }
+  cstr fileNm_prim = cstr_from_fmt("%s-%s_prim_vars_%d.gkyl", app->name, f->name, frame);
+  gkyl_comm_array_write(
+    app->comm, &app->grid, &app->local, mt, f->sr_ultra_rel_prim_out_host, fileNm_prim.str
+  );
+  cstr_drop(&fileNm_prim);
+
+  vlasov_array_meta_release(mt);
+}
+
+static void
+vm_fluid_species_sr_ultra_rel_euler_release(const gkyl_vlasov_app *app, struct vm_fluid_species *f)
+{
+  gkyl_array_release(f->sr_ultra_rel_prim);
+  gkyl_array_release(f->sr_ultra_rel_prim_out);
+  gkyl_array_release(f->sr_ultra_rel_prim_out_host);
+  gkyl_dg_calc_sr_ultra_rel_fluid_vars_release(f->calc_sr_ultra_rel_fluid_vars);
+}
+
+// Vertex positivity limiter of the state of an ultra-relativistic gas (q = E - |S|). q is
+// positively homogeneous of degree one, so on a position map the limiter acts on J times the state
+// as on the physical state.
+static void
+vm_fluid_species_sr_ultra_rel_euler_positivity(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, struct gkyl_array *fluid
+)
+{
+  gkyl_dg_calc_sr_ultra_rel_fluid_vars_positivity(
+    f->calc_sr_ultra_rel_fluid_vars, &app->local, f->positivity_eps, fluid
+  );
+}
+
+// Initialize the necessary pieces to solve the special relativistic Euler equations of an
+// ultra-relativistic gas with DG. The kernels are those of polynomial order 1, and there is no
+// characteristic limiter. The state has no rest-mass density, so the gas carries no charge density
+// and no current: it is never coupled to a field.
+static void
+vm_fluid_species_sr_ultra_rel_euler_init(
+  struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm_fluid_species *f
+)
+{
+  if (app->use_gpu && !gkyl_wv_eqn_is_cu_dev(f->equation)) {
+    gkyl_exit(
+      "vm_fluid_species: on the GPU the ultra-relativistic SR Euler equation object must live on the device (gkyl_wv_sr_ultra_rel_euler_inew with use_gpu = true)."
+    );
+  }
+  if (app->poly_order != 1) {
+    gkyl_exit("vm_fluid_species: ultra-relativistic SR Euler fluid species need polyOrder = 1.");
+  }
+  if (f->info.limit_fluid) {
+    gkyl_exit(
+      "vm_fluid_species: ultra-relativistic SR Euler fluid species have no characteristic limiter (limit_fluid = false)."
+    );
+  }
+  if (app->has_field && f->charge != 0.0) {
+    gkyl_exit(
+      "vm_fluid_species: an ultra-relativistic SR Euler fluid cannot carry a charge (its state has no rest-mass density, so it has no charge density and no current)."
+    );
+  }
+  if (f->info.is_static) {
+    gkyl_exit(
+      "vm_fluid_species: an ultra-relativistic SR Euler fluid cannot be static (nothing couples to its state)."
+    );
+  }
+
+  int nb = app->basis.num_basis;
+  f->sr_ultra_rel_prim = mkarr(app->use_gpu, 5 * nb, app->local_ext.volume);
+  f->sr_ultra_rel_prim_out = mkarr(app->use_gpu, 4 * nb, app->local_ext.volume);
+  f->sr_ultra_rel_prim_out_host = app->use_gpu ? mkarr(false, 4 * nb, app->local_ext.volume) :
+                                                 gkyl_array_acquire(f->sr_ultra_rel_prim_out);
+  f->calc_sr_ultra_rel_fluid_vars =
+    gkyl_dg_calc_sr_ultra_rel_fluid_vars_inew(&(struct gkyl_dg_calc_sr_ultra_rel_fluid_vars_inp){
+      .wv_eqn = f->equation,
+      .cbasis = &app->basis,
+      .use_gpu = app->use_gpu,
+    });
+
+  struct gkyl_dg_sr_ultra_rel_euler_auxfields aux_inp = {.prim = f->sr_ultra_rel_prim};
+  f->advect_slvr = gkyl_dg_updater_fluid_inew(&(struct gkyl_dg_updater_fluid_inp){
+    .grid = &app->grid,
+    .cbasis = &app->basis,
+    .conf_range = &app->local,
+    .wv_eqn = f->equation,
+    .geom = app->geom,
+    .pos_map = app->pos_map,
+    .aux_inp = &aux_inp,
+    .conf_flux_surf = f->conf_flux_surf,
+    .use_gpu = app->use_gpu,
+  });
+
+  // Integrated quantities: E, S_x, S_y, S_z.
+  f->integ_mom = mkarr(app->use_gpu, 4, app->local_ext.volume);
+  if (app->use_gpu) {
+    f->red_integ_diag = gkyl_cu_malloc(sizeof(double[4]));
+  }
+  f->integ_diag = gkyl_dynvec_new(GKYL_DOUBLE, 4);
+  f->is_first_integ_write_call = true;
+
+  f->positivity_eps = f->info.positivity_eps > 0.0 ? f->info.positivity_eps : 1.0e-2;
+  f->positivity_func = vm_fluid_species_sr_ultra_rel_euler_positivity;
+  f->limiter_func = vm_fluid_species_euler_positivity_limiter;
+  f->prim_vars_func = vm_fluid_species_sr_ultra_rel_euler_prim_vars;
+  f->calc_integrated_mom_func = vm_fluid_species_sr_ultra_rel_euler_calc_integrated;
+  f->write_func = vm_fluid_species_sr_ultra_rel_euler_write;
+  f->release_func = vm_fluid_species_sr_ultra_rel_euler_release;
+}
+
+// GR Euler and ultra-relativistic GR Euler on the spacetime of the app: the primitive variables at
+// the interior Gauss-Legendre nodes of every cell (one recovery per node in the frame of the node,
+// read by the volume term of the stage), the integrated conserved quantities, output, release and
+// the positivity limiter.
+static void
+vm_fluid_species_gr_euler_prim_vars(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
+)
+{
+  struct timespec tm = gkyl_wall_clock();
+
+  gkyl_dg_calc_gr_fluid_vars_advance(
+    f->calc_gr_fluid_vars, &app->local, f->physical_func(app, f, fluid), f->gr_prim
+  );
+
+  app->stat.fluid_species_vars_tm += gkyl_time_diff_now_sec(tm);
+}
+
+static void
+vm_fluid_species_gr_euler_calc_integrated(
+  struct gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm
+)
+{
+  // The integrals over the physical cells (J times the computational volume on a position map) of
+  // the components of the state, sqrt(gamma) [D, S_x, S_y, S_z, tau] or sqrt(gamma) [E, S_x, S_y, S_z],
+  // and of the energy at infinity sqrt(gamma) (alpha E - beta^i S_i), with E = tau + D for the gas
+  // with a rest-mass density.
+  int num_integ = gkyl_dg_calc_gr_fluid_vars_num_integrated(f->calc_gr_fluid_vars);
+  double avals_fluid[6], avals_fluid_global[6];
+  const struct gkyl_array *fluid_phys = f->physical_func(app, f, f->fluid);
+  gkyl_dg_calc_gr_fluid_vars_integrated(
+    f->calc_gr_fluid_vars, &app->local, fluid_phys, f->integ_mom
+  );
+  f->weight_func(app, f->integ_mom, &app->local);
+  gkyl_array_scale_range(f->integ_mom, app->grid.cellVolume, &app->local);
+  gkyl_array_reduce_range(avals_fluid, f->integ_mom, GKYL_SUM, &app->local);
+
+  gkyl_comm_allreduce_host(
+    app->comm, GKYL_DOUBLE, GKYL_SUM, num_integ, avals_fluid, avals_fluid_global
+  );
+  gkyl_dynvec_append(f->integ_diag, tm, avals_fluid_global);
+}
+
+static void
+vm_fluid_species_gr_euler_write(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm, int frame
+)
+{
+  struct gkyl_msgpack_data *mt = vlasov_array_meta_new((struct vlasov_output_meta){
+    .frame = frame,
+    .stime = tm,
+    .dt_suggested = app->dt_suggested,
+    .poly_order = app->poly_order,
+    .basis_type = app->basis.id,
+  });
+
+  // The physical state (without the position-map Jacobian).
+  cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, f->name, frame);
+  const struct gkyl_array *fluid_phys = f->physical_func(app, f, f->fluid);
+  gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, fluid_phys, fileNm.str);
+  cstr_drop(&fileNm);
+
+  // The primitive variables without the factor sqrt(gamma): [rho, v^x, v^y, v^z, p], or
+  // [e, v^x, v^y, v^z] for the ultra-relativistic gas.
+  gkyl_dg_calc_gr_fluid_vars_prim_out(
+    f->calc_gr_fluid_vars, &app->local, fluid_phys, f->gr_prim_out
+  );
+  cstr fileNm_prim = cstr_from_fmt("%s-%s_prim_vars_%d.gkyl", app->name, f->name, frame);
+  gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, f->gr_prim_out, fileNm_prim.str);
+  cstr_drop(&fileNm_prim);
+
+  vlasov_array_meta_release(mt);
+}
+
+static void
+vm_fluid_species_gr_euler_release(const gkyl_vlasov_app *app, struct vm_fluid_species *f)
+{
+  gkyl_array_release(f->gr_prim);
+  gkyl_array_release(f->gr_prim_out);
+  gkyl_dg_calc_gr_fluid_vars_release(f->calc_gr_fluid_vars);
+}
+
+// Positivity limiter of the state at the interior and surface Gauss-Legendre nodes of every cell,
+// each in its own frame. The admissible set is a cone, so on a position map the limiter acts on J
+// times the state as on the physical state.
+static void
+vm_fluid_species_gr_euler_positivity(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, struct gkyl_array *fluid
+)
+{
+  gkyl_dg_calc_gr_fluid_vars_positivity(
+    f->calc_gr_fluid_vars, &app->local, f->positivity_eps, fluid
+  );
+}
+
+// Initialize the necessary pieces to solve the general relativistic Euler equations (the gas with
+// a rest-mass density or the ultra-relativistic gas) with DG on the spacetime of the app. The
+// kernels are those of polynomial order 1, and there is no characteristic limiter.
+static void
+vm_fluid_species_gr_euler_init(
+  struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm_fluid_species *f
+)
+{
+  // Deferred, not fundamental: the wave equation objects, the spacetime and the node geometry live
+  // on the host. The device needs device copies of the two objects (as gkyl_wv_sr_euler has) and
+  // of the geometry arrays.
+  if (app->use_gpu) {
+    gkyl_exit("vm_fluid_species: GR Euler fluid species are not available on the GPU.");
+  }
+  if (!app->vm_geom->has_gr_fluids) {
+    gkyl_exit(
+      "vm_fluid_species: GR Euler fluid species need the spacetime of the app (geom.spacetime)."
+    );
+  }
+  if (app->poly_order != 1) {
+    gkyl_exit("vm_fluid_species: GR Euler fluid species need polyOrder = 1.");
+  }
+  if (f->info.limit_fluid) {
+    gkyl_exit(
+      "vm_fluid_species: GR Euler fluid species have no characteristic limiter (limit_fluid = false)."
+    );
+  }
+  // Deferred, not fundamental: the geometry is sampled at the physical positions of the nodes and
+  // every kernel takes the physical size of the cell, but no test covers a position map.
+  if (!app->pos_map->is_identity) {
+    gkyl_exit("vm_fluid_species: GR Euler fluid species are not available on a position map.");
+  }
+  // Deferred, not fundamental: the coupling to the GR Maxwell field needs the current of the
+  // fluid in the densities of that solver and the Lorentz force in the node source.
+  if (app->has_field && f->charge != 0.0) {
+    gkyl_exit("vm_fluid_species: GR Euler fluid species cannot carry a charge.");
+  }
+  if (f->info.is_static) {
+    gkyl_exit("vm_fluid_species: a GR Euler fluid cannot be static (nothing couples to its state)."
+    );
+  }
+
+  int nb = app->basis.num_basis;
+  f->gr_prim = mkarr(false, 6 * nb, app->local_ext.volume);
+  f->gr_prim_out = mkarr(false, f->num_equations * nb, app->local_ext.volume);
+  f->calc_gr_fluid_vars = gkyl_dg_calc_gr_fluid_vars_inew(&(struct gkyl_dg_calc_gr_fluid_vars_inp){
+    .wv_eqn = f->equation,
+    .cbasis = &app->basis,
+    .node_geom = app->vm_geom->gr_node_geom,
+    .face_frame = app->vm_geom->gr_face_frame,
+    .use_gpu = app->use_gpu,
+  });
+
+  struct gkyl_dg_gr_euler_auxfields aux_inp = {
+    .prim = f->gr_prim,
+    .node_geom = app->vm_geom->gr_node_geom,
+    .face_frame = app->vm_geom->gr_face_frame,
+  };
+  f->advect_slvr = gkyl_dg_updater_fluid_inew(&(struct gkyl_dg_updater_fluid_inp){
+    .grid = &app->grid,
+    .cbasis = &app->basis,
+    .conf_range = &app->local,
+    .wv_eqn = f->equation,
+    .pos_map = app->pos_map,
+    .aux_inp = &aux_inp,
+    .conf_flux_surf = f->conf_flux_surf,
+    .use_gpu = app->use_gpu,
+  });
+
+  // Integrated quantities: the components of the state and the energy at infinity.
+  int num_integ = gkyl_dg_calc_gr_fluid_vars_num_integrated(f->calc_gr_fluid_vars);
+  f->integ_mom = mkarr(false, num_integ, app->local_ext.volume);
+  f->integ_diag = gkyl_dynvec_new(GKYL_DOUBLE, num_integ);
+  f->is_first_integ_write_call = true;
+
+  // A fixed-function boundary holds the initial condition of its ghost cells.
+  f->fixed_bc_holds_ghost = true;
+
+  f->positivity_eps = f->info.positivity_eps > 0.0 ? f->info.positivity_eps : 1.0e-2;
+  f->positivity_func = vm_fluid_species_gr_euler_positivity;
+  f->limiter_func = vm_fluid_species_euler_positivity_limiter;
+  f->prim_vars_func = vm_fluid_species_gr_euler_prim_vars;
+  f->calc_integrated_mom_func = vm_fluid_species_gr_euler_calc_integrated;
+  f->write_func = vm_fluid_species_gr_euler_write;
+  f->release_func = vm_fluid_species_gr_euler_release;
+}
+
 // Advection function pointers for primitive/auxiliary variables,
 // and also write method, release method, and method for calculating integrated quantities.
 static void
@@ -1061,17 +1423,31 @@ vm_fluid_species_apply_ic_enabled(
   }
 
   // Copy the initial conditions into the buffers of fixed-function BCs, before
-  // the limiter below applies the BCs.
+  // the limiter below applies the BCs: those of the boundary cells, or those of the ghost cells
+  // themselves (the continuation of the initial condition, as the fixed-function boundary of the
+  // field holds) for the species that ask for it.
   for (int d = 0; d < app->cdim; ++d) {
     if (fluid_species->lower_bc[d] == GKYL_SPECIES_FIXED_FUNC) {
-      gkyl_bc_basic_buffer_fixed_func(
-        fluid_species->bc_lo[d], fluid_species->bc_buffer_lo_fixed[d], fluid_species->fluid
-      );
+      if (fluid_species->fixed_bc_holds_ghost) {
+        gkyl_array_copy_to_buffer(
+          fluid_species->bc_buffer_lo_fixed[d]->data, fluid_species->fluid, &app->lower_ghost[d]
+        );
+      } else {
+        gkyl_bc_basic_buffer_fixed_func(
+          fluid_species->bc_lo[d], fluid_species->bc_buffer_lo_fixed[d], fluid_species->fluid
+        );
+      }
     }
     if (fluid_species->upper_bc[d] == GKYL_SPECIES_FIXED_FUNC) {
-      gkyl_bc_basic_buffer_fixed_func(
-        fluid_species->bc_up[d], fluid_species->bc_buffer_up_fixed[d], fluid_species->fluid
-      );
+      if (fluid_species->fixed_bc_holds_ghost) {
+        gkyl_array_copy_to_buffer(
+          fluid_species->bc_buffer_up_fixed[d]->data, fluid_species->fluid, &app->upper_ghost[d]
+        );
+      } else {
+        gkyl_bc_basic_buffer_fixed_func(
+          fluid_species->bc_up[d], fluid_species->bc_buffer_up_fixed[d], fluid_species->fluid
+        );
+      }
     }
   }
 
@@ -1615,17 +1991,21 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   f->equation = gkyl_wv_eqn_acquire(f->info.equation);
   bool is_euler = f->eqn_type == GKYL_EQN_EULER || f->eqn_type == GKYL_EQN_ISO_EULER;
   bool is_sr_euler = f->eqn_type == GKYL_EQN_SR_EULER;
+  bool is_sr_ultra_rel_euler = f->eqn_type == GKYL_EQN_SR_ULTRA_REL_EULER;
+  bool is_gr_euler = f->eqn_type == GKYL_EQN_GR_EULER || f->eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER;
+  f->fixed_bc_holds_ghost = false;
 
-  // Position map: an Euler, isothermal Euler or SR Euler fluid evolves J times its state (the map
-  // is separable and J constant in a cell), with the physical state in fluid_no_J. Not available
-  // for the advection and canonical Poisson-bracket fluids (their kernels and the canonical-PB
-  // Poisson solve have no metric) or with fluid diffusion (its kernels take the computational
-  // cell size and need the metric of the second derivative).
+  // Position map: an Euler, isothermal Euler, SR Euler or ultra-relativistic SR Euler fluid evolves
+  // J times its state (the map is separable and J constant in a cell), with the physical state in
+  // fluid_no_J. Not available for the advection and canonical Poisson-bracket fluids (their kernels
+  // and the canonical-PB Poisson solve have no metric) or with fluid diffusion (its kernels take
+  // the computational cell size and need the metric of the second derivative).
   f->weight_by_pos_jacob = !app->pos_map->is_identity;
   if (f->weight_by_pos_jacob &&
-      (!(is_euler || is_sr_euler) || f->info.diffusion.D || f->info.diffusion.Dij)) {
+      (!(is_euler || is_sr_euler || is_sr_ultra_rel_euler || is_gr_euler) || f->info.diffusion.D ||
+       f->info.diffusion.Dij)) {
     gkyl_exit(
-      "vm_fluid_species: on a position map a fluid species must be an Euler, isothermal Euler or SR Euler fluid without diffusion."
+      "vm_fluid_species: on a position map a fluid species must be an Euler, isothermal Euler, SR Euler or ultra-relativistic SR Euler fluid without diffusion."
     );
   }
   f->fluid_no_J = 0;
@@ -1691,6 +2071,10 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     vm_fluid_species_euler_init(vm, app, f);
   } else if (is_sr_euler) {
     vm_fluid_species_sr_euler_init(vm, app, f);
+  } else if (is_sr_ultra_rel_euler) {
+    vm_fluid_species_sr_ultra_rel_euler_init(vm, app, f);
+  } else if (is_gr_euler) {
+    vm_fluid_species_gr_euler_init(vm, app, f);
   } else {
     // Equation type is a Canonical Poisson Bracket (PB) fluid such as
     // incompressible Euler, Hasegawa-Mima, or Hasegawa-Wakatani.
@@ -1911,7 +2295,7 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     if (is_inflow || is_open) {
       if (f->eqn_type != GKYL_EQN_SR_EULER) {
         gkyl_exit(
-          "vm_fluid_species: inflow and open boundaries need a special relativistic Euler fluid (the ghost state is built from its equation of state)."
+          "vm_fluid_species: inflow and open boundaries need a special relativistic Euler fluid with a rest-mass density (the ghost state is built from its density, its temperature and its equation of state)."
         );
       }
       if (!app->pos_map->is_identity) {

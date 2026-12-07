@@ -1,0 +1,247 @@
+#pragma once
+
+// Private header of wv_gr_euler: the object and the functions of the general relativistic Euler
+// equations that take the geometry as arguments, for the state sqrt(gamma) [D, S_x, S_y, S_z, tau]
+// (gkyl_wv_gr_euler.h). The functions are static so that other solvers can include them.
+
+#include <float.h>
+#include <math.h>
+
+#include <gkyl_gr_metric_point.h>
+#include <gkyl_wv_eqn.h>
+#include <gkyl_wv_gr_euler.h>
+#include <gkyl_wv_sr_euler_priv.h>
+
+struct wv_gr_euler {
+  // Flat object: its base is the base of this object, and the special relativistic functions
+  // called with that base find their equation of state in it.
+  struct wv_sr_euler sr;
+  enum gkyl_wv_gr_euler_rp rp_type; // Riemann solver.
+
+  // Geometry of the face of the next calls of the wave functions, set by gr_euler_set_face_geom.
+  double lenr; // lenr of the face.
+  double shift_n; // Shift through the face.
+  double norm[3], tau1[3], tau2[3]; // Orthonormal triple of the face.
+};
+
+// The momentum has its index down: its frame components are its contractions with the triple
+// (the special relativistic function), and it is rebuilt with the reciprocal triple.
+GKYL_CU_DH static inline void
+gr_euler_rot_to_global(
+  const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
+  const double *GKYL_RESTRICT qlocal, double *GKYL_RESTRICT qglobal
+)
+{
+  double conorm[3], cotau1[3], cotau2[3];
+  gkyl_gr_metric_point_recip_triple(norm, tau1, tau2, conorm, cotau1, cotau2);
+  qglobal[0] = qlocal[0];
+  for (int i = 0; i < 3; ++i) {
+    qglobal[1 + i] = qlocal[1] * conorm[i] + qlocal[2] * cotau1[i] + qlocal[3] * cotau2[i];
+  }
+  qglobal[4] = qlocal[4];
+}
+
+/**
+ * Lax waves in the curved coordinates: the flux through the face is lenr f - shift q and the two
+ * waves move at -+ the largest |lenr lambda - shift|. The speeds are returned in the frame,
+ * (-+amax + shift)/lenr, so that the map lenr s - shift gives -+amax.
+ *
+ * @param ql Left state in the frame of the face.
+ * @param qr Right state in the frame of the face.
+ * @param fl Flux of ql in the frame.
+ * @param fr Flux of qr in the frame.
+ * @param lam Characteristic speeds of the two states in the frame (see sr_euler_riemann_sides).
+ * @param lenr lenr of the face.
+ * @param shift_n Shift through the face.
+ * @param waves On output, 2 waves.
+ * @param s On output, 2 speeds in the frame.
+ */
+GKYL_CU_DH static inline void
+gr_euler_lax_waves(
+  const double *ql, const double *qr, const double *fl, const double *fr, const double *lam,
+  double lenr, double shift_n, double *waves, double *s
+)
+{
+  double amax = DBL_MIN;
+  for (int k = 0; k < 4; ++k) {
+    amax = fmax(amax, fabs(lenr * lam[k] - shift_n));
+  }
+  for (int i = 0; i < 5; ++i) {
+    double dq = qr[i] - ql[i];
+    double df = lenr * (fr[i] - fl[i]) - shift_n * dq;
+    waves[i] = 0.5 * (dq - df / amax);
+    waves[5 + i] = 0.5 * (dq + df / amax);
+  }
+  s[0] = (-amax + shift_n) / lenr;
+  s[1] = (amax + shift_n) / lenr;
+}
+
+/**
+ * Numerical flux through a face of the Riemann solver of the object between two states in the
+ * orthonormal frame of the face (x along the normal), in the coordinates of the spacetime:
+ * lenr f(q_l) - shift q_l + sum_k min(lenr s_k - shift, 0) W_k, with the waves W_k and speeds s_k
+ * of the solver in the frame (HLLC or HLL), or of the Lax flux in the curved coordinates. The
+ * primitive variables of each state are recovered once. With lenr = 1 and shift = 0 the HLLC and
+ * HLL fluxes are those of sr_euler_numerical_flux.
+ *
+ * @param eqn Equation object.
+ * @param ql Left state in the frame of the face.
+ * @param qr Right state in the frame of the face.
+ * @param lenr lenr of the face, lapse times the length of the covector of the face.
+ * @param shift_n Shift through the face.
+ * @param flux On output, the numerical flux in the frame.
+ * @return Largest absolute wave speed through the face, |lenr s_k - shift|.
+ */
+GKYL_CU_DH static inline double
+gr_euler_numerical_flux(
+  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double lenr, double shift_n,
+  double *flux
+)
+{
+  const struct wv_gr_euler *gr_euler = container_of(eqn, struct wv_gr_euler, sr.eqn);
+  struct sr_euler_prim pl, pr;
+  double fl[5], fr[5], lam[4], waves[15], s[3], amdq[5];
+  sr_euler_riemann_sides(&gr_euler->sr.eos, ql, qr, &pl, &pr, fl, fr, lam);
+  int nwaves = 2;
+  switch (gr_euler->rp_type) {
+    case WV_GR_EULER_RP_HLLC:
+      sr_euler_hllc_waves(ql, qr, &pl, &pr, fl, fr, lam, waves, s);
+      nwaves = 3;
+      break;
+    case WV_GR_EULER_RP_HLL:
+      sr_euler_hll_waves(ql, qr, fl, fr, lam, waves, s);
+      break;
+    case WV_GR_EULER_RP_LAX:
+      gr_euler_lax_waves(ql, qr, fl, fr, lam, lenr, shift_n, waves, s);
+      break;
+  }
+  double smax = 0.0;
+  for (int i = 0; i < 5; ++i) {
+    amdq[i] = 0.0;
+  }
+  for (int k = 0; k < nwaves; ++k) {
+    double sc = lenr * s[k] - shift_n;
+    double sm = fmin(0.0, sc);
+    smax = fmax(smax, fabs(sc));
+    for (int i = 0; i < 5; ++i) {
+      amdq[i] += sm * waves[5 * k + i];
+    }
+  }
+  for (int i = 0; i < 5; ++i) {
+    flux[i] = lenr * fl[i] - shift_n * ql[i] + amdq[i];
+  }
+  return smax;
+}
+
+/**
+ * Primitive variables of a state at a point from its components in an orthonormal frame at the
+ * point, for solvers that work at nodes: the velocity seen by the Eulerian observer with its
+ * index up in the coordinate basis, the pressure (times sqrt(gamma), as the state), the sound
+ * speed squared and 1/W^2.
+ *
+ * @param eqn Equation object.
+ * @param norm First leg of the frame (contravariant components).
+ * @param tau1 Second leg of the frame.
+ * @param tau2 Third leg of the frame.
+ * @param q State sqrt(gamma) [D, S_i, tau], admissible in the metric of the point.
+ * @param prim On output, [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2].
+ */
+GKYL_CU_DH static inline void
+gr_euler_node_prim(
+  const struct gkyl_wv_eqn *eqn, const double *norm, const double *tau1, const double *tau2,
+  const double *q, double *prim
+)
+{
+  const struct wv_gr_euler *gr_euler = container_of(eqn, struct wv_gr_euler, sr.eqn);
+  double qlocal[5];
+  struct sr_euler_prim pv;
+  sr_euler_rot_to_local(eqn, tau1, tau2, norm, q, qlocal);
+  sr_euler_prim_vars(&gr_euler->sr.eos, qlocal, &pv);
+  double winv = 1.0 / pv.w;
+  double vn = pv.u[0] * winv, vt1 = pv.u[1] * winv, vt2 = pv.u[2] * winv;
+  for (int i = 0; i < 3; ++i) {
+    prim[i] = vn * norm[i] + vt1 * tau1[i] + vt2 * tau2[i];
+  }
+  prim[3] = pv.rho * pv.theta;
+  prim[4] = pv.cs2;
+  prim[5] = winv * winv;
+}
+
+/**
+ * Flux of a state through the coordinate surfaces of direction dir at a point, in the coordinates
+ * of the spacetime, lapse f^dir - shift^dir q in closed form:
+ * q (lapse v^dir - shift^dir) + lapse p [0, delta^dir_j, v^dir], and the two acoustic
+ * characteristic speeds through those surfaces, lenr lambda-+ - shift^dir with lambda-+ the
+ * speeds along the unit normal of the surfaces and lenr = lapse sqrt(gamma^dir,dir).
+ *
+ * @param lapse Lapse at the point.
+ * @param shift Shift at the point.
+ * @param inv_dd gamma^dir,dir at the point.
+ * @param dir Direction.
+ * @param q State sqrt(gamma) [D, S_i, tau].
+ * @param prim Its primitive variables (see gr_euler_node_prim).
+ * @param flux On output, the flux.
+ * @param lm On output, the smaller speed.
+ * @param lp On output, the larger speed.
+ */
+GKYL_CU_DH static inline void
+gr_euler_node_flux(
+  double lapse, const double *shift, double inv_dd, int dir, const double *q, const double *prim,
+  double *flux, double *lm, double *lp
+)
+{
+  double adv = lapse * prim[dir] - shift[dir], lapse_p = lapse * prim[3];
+  flux[0] = q[0] * adv;
+  flux[1] = q[1] * adv;
+  flux[2] = q[2] * adv;
+  flux[3] = q[3] * adv;
+  flux[1 + dir] += lapse_p;
+  flux[4] = q[4] * adv + lapse_p * prim[dir];
+
+  // Speeds in the frame whose normal is the unit normal of the surface: the velocity along it is
+  // v^dir / sqrt(gamma^dir,dir), and the speeds depend on the tangential velocity through its
+  // length only.
+  double len = sqrt(inv_dd), w = 1.0 / sqrt(prim[5]);
+  double vn = prim[dir] / len;
+  struct sr_euler_prim pv;
+  pv.w = w;
+  pv.cs2 = prim[4];
+  pv.u[0] = w * vn;
+  pv.u[1] = w * sqrt(fmax(1.0 - prim[5] - vn * vn, 0.0));
+  pv.u[2] = 0.0;
+  double lm_frame, lp_frame;
+  sr_euler_speeds(&pv, &lm_frame, &lp_frame);
+  *lm = lapse * len * lm_frame - shift[dir];
+  *lp = lapse * len * lp_frame - shift[dir];
+}
+
+/**
+ * Rest-frame density, velocity seen by the Eulerian observer and pressure of a state at a node,
+ * for output: the recovery in the frame of the node, without the factor sqrt(gamma) of the
+ * state.
+ *
+ * @param eqn Equation object.
+ * @param node Geometry of the node.
+ * @param q State sqrt(gamma) [D, S_i, tau], admissible in the metric of the node.
+ * @param v On output, [rho, v^x, v^y, v^z, p] (velocity with its index up, coordinate basis).
+ */
+GKYL_CU_DH static inline void
+gr_euler_node_prim_out(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_gr_node_geom *node, const double *q, double *v
+)
+{
+  const struct wv_gr_euler *gr_euler = container_of(eqn, struct wv_gr_euler, sr.eqn);
+  const struct gkyl_gr_face_frame *frame = &node->frame;
+  double qlocal[5], inv[3][3];
+  struct sr_euler_prim pv;
+  sr_euler_rot_to_local(eqn, frame->tau1, frame->tau2, frame->norm, q, qlocal);
+  sr_euler_prim_vars(&gr_euler->sr.eos, qlocal, &pv);
+  double sqrt_det_inv = 1.0 / sqrt(gkyl_gr_metric_point_inv(&node->metric, inv));
+  double winv = 1.0 / pv.w;
+  double vn = pv.u[0] * winv, vt1 = pv.u[1] * winv, vt2 = pv.u[2] * winv;
+  v[0] = pv.rho * sqrt_det_inv;
+  for (int i = 0; i < 3; ++i) {
+    v[1 + i] = vn * frame->norm[i] + vt1 * frame->tau1[i] + vt2 * frame->tau2[i];
+  }
+  v[4] = pv.rho * pv.theta * sqrt_det_inv;
+}

@@ -11,17 +11,26 @@ gkyl_wv_sr_ultra_rel_euler_free(const struct gkyl_ref_count *ref)
   struct gkyl_wv_eqn *base = container_of(ref, struct gkyl_wv_eqn, ref_count);
   struct wv_sr_ultra_rel_euler *sr_ultra_rel_euler =
     container_of(base, struct wv_sr_ultra_rel_euler, eqn);
+  if (gkyl_wv_eqn_is_cu_dev(base)) {
+    // free the inner on_dev object
+    gkyl_cu_free(container_of(base->on_dev, struct wv_sr_ultra_rel_euler, eqn));
+  }
   gkyl_free(sr_ultra_rel_euler);
 }
 
 struct gkyl_wv_eqn *
 gkyl_wv_sr_ultra_rel_euler_inew(const struct gkyl_wv_sr_ultra_rel_euler_inp *inp)
 {
-  assert(!inp->use_gpu);
   if (!(inp->gas_gamma > 1.0 && inp->gas_gamma <= 2.0)) {
     // The sound speed sqrt(gas_gamma - 1) is real, non-zero and at most c in this range only.
     gkyl_exit("gkyl_wv_sr_ultra_rel_euler_inew: the equation of state needs 1 < gas_gamma <= 2.");
   }
+
+#ifdef GKYL_HAVE_CUDA
+  if (inp->use_gpu) {
+    return gkyl_wv_sr_ultra_rel_euler_cu_dev_inew(inp);
+  }
+#endif
 
   struct wv_sr_ultra_rel_euler *sr_ultra_rel_euler =
     gkyl_malloc(sizeof(struct wv_sr_ultra_rel_euler));
@@ -120,3 +129,14 @@ gkyl_wv_sr_ultra_rel_euler_prim_vars(const struct gkyl_wv_eqn *eqn, const double
   v[2] = prim.v[1];
   v[3] = prim.v[2];
 }
+
+#ifndef GKYL_HAVE_CUDA
+
+struct gkyl_wv_eqn *
+gkyl_wv_sr_ultra_rel_euler_cu_dev_inew(const struct gkyl_wv_sr_ultra_rel_euler_inp *inp)
+{
+  assert(false);
+  return 0;
+}
+
+#endif

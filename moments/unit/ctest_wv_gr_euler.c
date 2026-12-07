@@ -7,6 +7,7 @@
 #include <gkyl_gr_metric_point.h>
 #include <gkyl_wave_geom.h>
 #include <gkyl_wv_gr_euler.h>
+#include <gkyl_wv_gr_euler_priv.h>
 #include <gkyl_wv_sr_euler.h>
 
 #define NUM_RP 3
@@ -180,20 +181,26 @@ test_kerr_faces(void)
             TEST_CHECK(fabs(amdq[i] + apdq[i] - (fr[i] - fl[i])) < 1.0e-10 * scale);
           }
 
-          // Next to a masked cell the masked cell takes nothing, and what the other takes is
-          // the difference of its own flux and the flux through the face.
-          gkyl_wv_eqn_waves(gr, GKYL_WV_HIGH_ORDER_FLUX, delta, qll, qrl, -1.0, 1.0, waves, s);
-          for (int k = 0; k < gr->num_waves; ++k) {
-            s[k] = lenr * s[k] - shift;
-          }
-          gkyl_wv_eqn_qfluct(gr, GKYL_WV_HIGH_ORDER_FLUX, qll, qrl, -1.0, 1.0, waves, s, amdq, apdq);
-          for (int i = 0; i < 5; ++i) {
-            double wsum = 0.0;
+          // Next to a masked cell (lower, then upper) the masked side is a copy of the live one:
+          // no waves and no fluctuations, and the speeds are those of the live state.
+          for (int m = 0; m < 2; ++m) {
+            double phil = m == 0 ? -1.0 : 1.0, phir = -phil;
+            gkyl_wv_eqn_waves(gr, GKYL_WV_HIGH_ORDER_FLUX, delta, qll, qrl, phil, phir, waves, s);
+            gkyl_wv_eqn_qfluct(
+              gr, GKYL_WV_HIGH_ORDER_FLUX, qll, qrl, phil, phir, waves, s, amdq, apdq
+            );
+            double amax_live = gkyl_wv_eqn_max_speed(gr, m == 0 ? qr : ql);
+            double smax = 0.0;
             for (int k = 0; k < gr->num_waves; ++k) {
-              wsum += waves[5 * k + i];
+              smax = fmax(smax, fabs(lenr * s[k] - shift));
             }
-            TEST_CHECK(amdq[i] == 0.0);
-            TEST_CHECK(fabs(wsum - qrl[i]) < 1.0e-11 * (1.0 + fabs(qrl[i])));
+            TEST_CHECK(fabs(smax - amax_live) < 1.0e-6 * amax_live);
+            for (int i = 0; i < 5 * gr->num_waves; ++i) {
+              TEST_CHECK(waves[i] == 0.0);
+            }
+            for (int i = 0; i < 5; ++i) {
+              TEST_CHECK(amdq[i] == 0.0 && apdq[i] == 0.0);
+            }
           }
         }
       }
@@ -331,10 +338,158 @@ test_lax_limiter(void)
   gkyl_wv_eqn_release(lax);
 }
 
+// The numerical flux of a face with its lenr and shift, and the functions of a node. With lenr 1
+// and shift 0 the flux is that of the special relativistic object. On faces of a Kerr spacetime
+// it is the flux of the left state through the face plus the left-going fluctuation of the wave
+// functions of the object with the speeds through the face, and the flux of a state through the
+// face when the two states are equal. The primitive variables of a node are those of
+// gkyl_wv_gr_euler_prim_vars, its flux in closed form is the flux in the frame of the face rotated back, its
+// speeds are those of the frame through the face, and its source is that of the cell source.
+void
+test_numerical_flux(void)
+{
+  srand(17);
+  struct gkyl_gr_metric_point flat_mp = {
+    .lapse = 1.0,
+    .metric = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}},
+  };
+  for (int r = 0; r < NUM_RP; ++r) {
+    struct gkyl_wv_eqn *gr = new_gr(gr_rps[r]);
+    struct gkyl_wv_eqn *sr = gkyl_wv_sr_euler_inew(&(struct gkyl_wv_sr_euler_inp){
+      .eos = WV_SR_EULER_EOS_IDEAL,
+      .gas_gamma = 5.0 / 3.0,
+      .rp_type = sr_rps[r],
+    });
+    double worst = 0.0;
+    for (int n = 0; n < 200; ++n) {
+      double ql[5], qr[5], fg[5], fs[5];
+      double rho, pr, vel[3];
+      rand_prim(&flat_mp, &rho, &pr, vel);
+      gkyl_wv_gr_euler_cons_vars(gr, &flat_mp, rho, pr, vel, ql);
+      rand_prim(&flat_mp, &rho, &pr, vel);
+      gkyl_wv_gr_euler_cons_vars(gr, &flat_mp, rho, pr, vel, qr);
+      double sg = gr_euler_numerical_flux(gr, ql, qr, 1.0, 0.0, fg);
+      double ss = sr_euler_numerical_flux(sr, ql, qr, fs);
+      worst = fmax(worst, fabs(sg - ss));
+      for (int i = 0; i < 5; ++i) {
+        worst = fmax(worst, fabs(fg[i] - fs[i]) / (1.0 + fabs(fs[i])));
+      }
+    }
+    TEST_CHECK(worst < 1.0e-14);
+    TEST_MSG("flat flux, solver %d: %g", r, worst);
+    gkyl_wv_eqn_release(sr);
+    gkyl_wv_eqn_release(gr);
+  }
+
+  struct sr_euler_eos eos = sr_euler_eos_init(WV_SR_EULER_EOS_IDEAL, 5.0 / 3.0, 3);
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 1.0, 0.9, 0.0, 0.0, 0.0);
+  double points[4][3] = {{2.5, 0.4, 0.3}, {-1.9, 1.6, -0.5}, {0.3, -2.2, 1.1}, {1.2, 1.1, 0.0}};
+  const double ex[3] = {1.0, 0.0, 0.0}, ey[3] = {0.0, 1.0, 0.0}, ez[3] = {0.0, 0.0, 1.0};
+  for (int r = 0; r < NUM_RP; ++r) {
+    struct gkyl_wv_eqn *gr = new_gr(gr_rps[r]);
+    double worst_fluct = 0.0, worst_same = 0.0, worst_prim = 0.0, worst_node = 0.0;
+    double worst_speed = 0.0, worst_src = 0.0;
+    for (int pt = 0; pt < 4; ++pt) {
+      for (int dir = 0; dir < 3; ++dir) {
+        struct gkyl_gr_metric_point mp;
+        struct gkyl_wave_cell_geom cg;
+        face_geom(spacetime, points[pt], dir, &mp, &cg);
+        gr->set_face_geom_func(gr, &cg, dir);
+        const double *norm = cg.norm[dir], *tau1 = cg.tau1[dir], *tau2 = cg.tau2[dir];
+        double lenr = cg.lenr[dir], shift = cg.shift[dir][0];
+        struct gkyl_gr_node_geom node = {.metric = mp};
+        gkyl_gr_metric_point_face_frame(&mp, ex, ey, ez, &node.frame);
+        double inv[3][3];
+        double sqrt_det = sqrt(gkyl_gr_metric_point_inv(&mp, inv));
+        for (int n = 0; n < 50; ++n) {
+          double ql[5], qr[5], qll[5], qrl[5], delta[5];
+          double rho, pr, vel[3];
+          rand_prim(&mp, &rho, &pr, vel);
+          gkyl_wv_gr_euler_cons_vars(gr, &mp, rho, pr, vel, ql);
+          rand_prim(&mp, &rho, &pr, vel);
+          gkyl_wv_gr_euler_cons_vars(gr, &mp, rho, pr, vel, qr);
+          gkyl_wv_eqn_rotate_to_local(gr, tau1, tau2, norm, ql, qll);
+          gkyl_wv_eqn_rotate_to_local(gr, tau1, tau2, norm, qr, qrl);
+          for (int i = 0; i < 5; ++i) {
+            delta[i] = qrl[i] - qll[i];
+          }
+
+          // Flux of the left state plus the left-going fluctuation.
+          double waves[3 * 5], s[3], amdq[5], apdq[5], fl[5], flux[5];
+          gkyl_wv_eqn_waves(gr, GKYL_WV_HIGH_ORDER_FLUX, delta, qll, qrl, 1.0, 1.0, waves, s);
+          for (int k = 0; k < gr->num_waves; ++k) {
+            s[k] = lenr * s[k] - shift;
+          }
+          gkyl_wv_eqn_qfluct(gr, GKYL_WV_HIGH_ORDER_FLUX, qll, qrl, 1.0, 1.0, waves, s, amdq, apdq);
+          gr->flux_func(gr, qll, fl);
+          gr_euler_numerical_flux(gr, qll, qrl, lenr, shift, flux);
+          for (int i = 0; i < 5; ++i) {
+            double scale = 1.0 + fabs(qll[i]) + fabs(qrl[i]);
+            worst_fluct = fmax(worst_fluct, fabs(flux[i] - (fl[i] + amdq[i])) / scale);
+          }
+
+          // Equal states: the flux of the state through the face.
+          gr_euler_numerical_flux(gr, qll, qll, lenr, shift, flux);
+          for (int i = 0; i < 5; ++i) {
+            worst_same = fmax(worst_same, fabs(flux[i] - fl[i]) / (1.0 + fabs(qll[i])));
+          }
+
+          // Node functions.
+          double prim[6], pv[5], fnode[5], fback[5], lm, lp;
+          gr_euler_node_prim(gr, node.frame.norm, node.frame.tau1, node.frame.tau2, ql, prim);
+          gkyl_wv_gr_euler_prim_vars(gr, &mp, ql, pv);
+          for (int i = 0; i < 3; ++i) {
+            worst_prim = fmax(worst_prim, fabs(prim[i] - pv[1 + i]));
+          }
+          worst_prim = fmax(worst_prim, fabs(prim[3] - sqrt_det * pv[4]) / (ql[0] + ql[4]));
+          gr_euler_node_flux(mp.lapse, mp.shift, inv[dir][dir], dir, ql, prim, fnode, &lm, &lp);
+          gkyl_wv_eqn_rotate_to_global(gr, tau1, tau2, norm, fl, fback);
+          for (int i = 0; i < 5; ++i) {
+            worst_node = fmax(worst_node, fabs(fnode[i] - fback[i]) / (1.0 + fabs(ql[i])));
+          }
+          double lm_frame, lp_frame;
+          struct sr_euler_prim pframe;
+          sr_euler_prim_vars(&eos, qll, &pframe);
+          sr_euler_speeds(&pframe, &lm_frame, &lp_frame);
+          worst_speed = fmax(worst_speed, fabs(lm - (lenr * lm_frame - shift)));
+          worst_speed = fmax(worst_speed, fabs(lp - (lenr * lp_frame - shift)));
+
+          double rate[5], rate_mom[3];
+          gr_euler_source_rate(&eos, &mp, ql, rate);
+          double rate_energy = gr_euler_source_node_rate(
+            &mp, node.frame.norm, node.frame.tau1, node.frame.tau2, &ql[1], ql[4] + ql[0], prim,
+            rate_mom
+          );
+          double scale = 1.0 + fabs(ql[0]);
+          worst_src = fmax(worst_src, fabs(rate_energy - rate[4]) / scale);
+          for (int i = 0; i < 3; ++i) {
+            worst_src = fmax(worst_src, fabs(rate_mom[i] - rate[1 + i]) / scale);
+          }
+        }
+      }
+    }
+    TEST_CHECK(worst_fluct < 1.0e-13);
+    TEST_MSG("flux against flux + fluctuation, solver %d: %g", r, worst_fluct);
+    TEST_CHECK(worst_same < 1.0e-13);
+    TEST_MSG("flux of equal states, solver %d: %g", r, worst_same);
+    TEST_CHECK(worst_prim < 1.0e-9);
+    TEST_MSG("node primitive variables: %g", worst_prim);
+    TEST_CHECK(worst_node < 1.0e-12);
+    TEST_MSG("node flux: %g", worst_node);
+    TEST_CHECK(worst_speed < 1.0e-12);
+    TEST_MSG("node speeds: %g", worst_speed);
+    TEST_CHECK(worst_src < 1.0e-12);
+    TEST_MSG("node source: %g", worst_src);
+    gkyl_wv_eqn_release(gr);
+  }
+  gkyl_gr_spacetime_release(spacetime);
+}
+
 TEST_LIST = {
   {"flat", test_flat},
   {"kerr_faces", test_kerr_faces},
   {"source", test_source},
   {"lax_limiter", test_lax_limiter},
+  {"numerical_flux", test_numerical_flux},
   {NULL, NULL}
 };

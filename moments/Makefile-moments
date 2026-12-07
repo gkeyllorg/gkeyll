@@ -76,11 +76,16 @@ all: $(LLIB) $(SLLIB) ## Build all targets
 	$(MKDIR_P) $(dir $@)
 	$(CC) -c $(CFLAGS) $(NVCC_FLAGS) $(INCS) $< -o $@
 
-# The flux jump of the SR Euler equations has the PTX prototype of the lax_cfl stage pointer of
-# the Vlasov flux advance kernels (four 64-bit parameters and a 64-bit return: PTX does not tell
-# a double from a pointer), so nvlink counts it as a callee of those kernels and it must fit
-# their register cap (see the register-capped kernel families of vlasov/Makefile-vlasov).
+# The flux jump of the SR Euler equations (with a rest-mass density and of an ultra-relativistic
+# gas) has the PTX prototype of the lax_cfl stage pointer of the Vlasov flux advance kernels (four
+# 64-bit parameters and a 64-bit return: PTX does not tell a double from a pointer), so nvlink
+# counts it as a callee of those kernels and it must fit their register cap (see the
+# register-capped kernel families of vlasov/Makefile-vlasov).
 ../$(BUILD_DIR)/moments/zero/wv_sr_euler_cu.cu.o: zero/wv_sr_euler_cu.cu
+	$(MKDIR_P) $(dir $@)
+	$(CC) -c $(CFLAGS) $(NVCC_FLAGS) $(NVCC_FLUX_FLAGS) $(INCS) $< -o $@
+
+../$(BUILD_DIR)/moments/zero/wv_sr_ultra_rel_euler_cu.cu.o: zero/wv_sr_ultra_rel_euler_cu.cu
 	$(MKDIR_P) $(dir $@)
 	$(CC) -c $(CFLAGS) $(NVCC_FLAGS) $(NVCC_FLUX_FLAGS) $(INCS) $< -o $@
 

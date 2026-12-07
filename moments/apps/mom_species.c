@@ -92,14 +92,6 @@ moment_species_init(
     sp->medium_kappa = mom_sp->medium_kappa;
   }
 
-  sp->has_gr_ultra_rel = false;
-  if (mom_sp->has_gr_ultra_rel) {
-    sp->update_sources = true;
-    sp->has_gr_ultra_rel = true;
-
-    sp->gr_ultra_rel_gas_gamma = mom_sp->gr_ultra_rel_gas_gamma;
-  }
-
   sp->has_gr_twofluid = false;
   if (mom_sp->has_gr_twofluid) {
     sp->update_sources = true;
@@ -421,7 +413,8 @@ moment_species_init(
 
   // A general relativistic Euler species takes its geometric source from the spacetime of the app.
   sp->gr_euler_source = 0;
-  if (mom->spacetime && mom_sp->equation->type == GKYL_EQN_GR_EULER) {
+  if (mom->spacetime && (mom_sp->equation->type == GKYL_EQN_GR_EULER ||
+                         mom_sp->equation->type == GKYL_EQN_GR_ULTRA_REL_EULER)) {
     sp->gr_euler_source = gkyl_gr_euler_source_inew(&(struct gkyl_gr_euler_source_inp){
       .grid = &app->grid,
       .range = &app->local,

@@ -19,16 +19,26 @@ enum gkyl_wv_sr_ultra_rel_euler_rp {
 struct gkyl_wv_sr_ultra_rel_euler_inp {
   double gas_gamma; // Adiabatic index, 1 < gas_gamma <= 2.
   enum gkyl_wv_sr_ultra_rel_euler_rp rp_type; // Riemann solver.
-  bool use_gpu; // Whether the object lives on the device (host only: must be false).
+  bool use_gpu; // Whether the object lives on the device.
 };
 
 /**
- * Create a new ultra-relativistic SR Euler equation object (on the host).
+ * Create a new ultra-relativistic SR Euler equation object.
  *
  * @param inp Input parameters.
  * @return Pointer to the ultra-relativistic SR Euler equation object.
  */
 struct gkyl_wv_eqn *gkyl_wv_sr_ultra_rel_euler_inew(const struct gkyl_wv_sr_ultra_rel_euler_inp *inp
+);
+
+/**
+ * Create a new ultra-relativistic SR Euler equation object that lives on NV-GPU.
+ *
+ * @param inp Input parameters (checked by gkyl_wv_sr_ultra_rel_euler_inew, which calls this).
+ * @return Pointer to the ultra-relativistic SR Euler equation object.
+ */
+struct gkyl_wv_eqn *gkyl_wv_sr_ultra_rel_euler_cu_dev_inew(
+  const struct gkyl_wv_sr_ultra_rel_euler_inp *inp
 );
 
 /**

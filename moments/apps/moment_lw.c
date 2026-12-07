@@ -18,6 +18,7 @@
 #include <gkyl_wv_mhd.h>
 #include <gkyl_wv_reactive_euler.h>
 #include <gkyl_wv_sr_euler.h>
+#include <gkyl_wv_sr_ultra_rel_euler.h>
 #include <gkyl_wv_ten_moment.h>
 #include <gkyl_gr_minkowski.h>
 #include <gkyl_gr_blackhole.h>
@@ -25,7 +26,6 @@
 #include <gkyl_gr_brill_lindquist.h>
 #include <gkyl_wv_gr_maxwell.h>
 #include <gkyl_wv_gr_ultra_rel_euler.h>
-#include <gkyl_wv_gr_ultra_rel_euler_tetrad.h>
 #include <gkyl_wv_gr_euler.h>
 #include <gkyl_wv_gr_medium.h>
 #include <gkyl_wv_vacuum_einstein.h>
@@ -95,6 +95,14 @@ static const struct gkyl_str_int_pair sr_euler_eos_type[] = {
   {"Ideal", WV_SR_EULER_EOS_IDEAL},
   {"RC", WV_SR_EULER_EOS_RC},
   {"Synge", WV_SR_EULER_EOS_SYNGE},
+  {0, 0}
+};
+
+// Ultra-relativistic SR Euler Riemann problem -> enum map.
+static const struct gkyl_str_int_pair sr_ultra_rel_euler_rp_type[] = {
+  {"Roe", WV_SR_ULTRA_REL_EULER_RP_ROE},
+  {"HLL", WV_SR_ULTRA_REL_EULER_RP_HLL},
+  {"Lax", WV_SR_ULTRA_REL_EULER_RP_LAX},
   {0, 0}
 };
 
@@ -169,6 +177,12 @@ gkyl_register_sr_euler_types(lua_State *L)
 {
   register_types(L, sr_euler_rp_type, "SrEulerRP");
   register_types(L, sr_euler_eos_type, "SrEulerEOS");
+}
+
+void
+gkyl_register_sr_ultra_rel_euler_rp_types(lua_State *L)
+{
+  register_types(L, sr_ultra_rel_euler_rp_type, "SrUltraRelEulerRP");
 }
 
 void
@@ -249,14 +263,6 @@ static const struct gkyl_str_int_pair gr_ultra_rel_euler_rp_type[] = {
   {"hll", WV_GR_ULTRA_REL_EULER_RP_HLL},
   {"roe", WV_GR_ULTRA_REL_EULER_RP_ROE},
   {"lax", WV_GR_ULTRA_REL_EULER_RP_LAX},
-  {0, 0}
-};
-
-// General relativistic Euler Riemann problem in the tetrad basis (ultra-relativistic equation of state) -> enum map.
-static const struct gkyl_str_int_pair gr_ultra_rel_euler_tetrad_rp_type[] = {
-  {"hll", WV_GR_ULTRA_REL_EULER_TETRAD_RP_HLL},
-  {"roe", WV_GR_ULTRA_REL_EULER_TETRAD_RP_ROE},
-  {"lax", WV_GR_ULTRA_REL_EULER_TETRAD_RP_LAX},
   {0, 0}
 };
 
@@ -521,6 +527,98 @@ static struct luaL_Reg eqn_sr_euler_ctor[] = {
   {"new", eqn_sr_euler_lw_new},
   {"consVars", eqn_sr_euler_lw_cons_vars},
   {"primVars", eqn_sr_euler_lw_prim_vars},
+  {0, 0}
+};
+
+/* ******************************************************************************* */
+/* Special Relativistic Euler Equations (Ultra-Relativistic Equation of State) */
+/* ******************************************************************************* */
+
+// SrUltraRelEuler.new { gasGamma = 4/3, rpType = G0.SrUltraRelEulerRP.Roe }
+// where rpType is one of G0.SrUltraRelEulerRP.Roe, G0.SrUltraRelEulerRP.HLL or
+// G0.SrUltraRelEulerRP.Lax. The state is [E, S_x, S_y, S_z].
+static int
+eqn_sr_ultra_rel_euler_lw_new(lua_State *L)
+{
+  struct wv_eqn_lw *sr_ultra_rel_euler_lw = gkyl_malloc(sizeof(*sr_ultra_rel_euler_lw));
+
+  double gas_gamma = glua_tbl_get_number(L, "gasGamma", 4.0 / 3.0);
+  enum gkyl_wv_sr_ultra_rel_euler_rp rp_type =
+    glua_tbl_get_integer(L, "rpType", WV_SR_ULTRA_REL_EULER_RP_ROE);
+
+  sr_ultra_rel_euler_lw->magic = MOMENT_EQN_DEFAULT;
+  sr_ultra_rel_euler_lw->eqn =
+    gkyl_wv_sr_ultra_rel_euler_inew(&(struct gkyl_wv_sr_ultra_rel_euler_inp){
+      .gas_gamma = gas_gamma,
+      .rp_type = rp_type,
+      .use_gpu = false,
+    });
+  sr_ultra_rel_euler_lw->has_nn = false;
+  sr_ultra_rel_euler_lw->ann = 0;
+  sr_ultra_rel_euler_lw->has_spacetime = false;
+  sr_ultra_rel_euler_lw->spacetime = 0;
+
+  // Create Lua userdata.
+  struct wv_eqn_lw **l_sr_ultra_rel_euler_lw = lua_newuserdata(L, sizeof(struct wv_eqn_lw *));
+  *l_sr_ultra_rel_euler_lw = sr_ultra_rel_euler_lw; // Point userdata to the equation object.
+
+  // Set metatable.
+  luaL_getmetatable(L, MOMENT_WAVE_EQN_METATABLE_NM);
+  lua_setmetatable(L, -2);
+
+  return 1;
+}
+
+// The ultra-relativistic SR Euler equation object at Lua stack index 1.
+static const struct gkyl_wv_eqn *
+eqn_sr_ultra_rel_euler_lw_get(lua_State *L)
+{
+  struct wv_eqn_lw **l_wv_lw = luaL_checkudata(L, 1, MOMENT_WAVE_EQN_METATABLE_NM);
+  const struct gkyl_wv_eqn *eqn = (*l_wv_lw)->eqn;
+  if (eqn->type != GKYL_EQN_SR_ULTRA_REL_EULER) {
+    luaL_error(
+      L, "SrUltraRelEuler: the equation object is not an ultra-relativistic SR Euler object!"
+    );
+  }
+  return eqn;
+}
+
+// SrUltraRelEuler.consVars(eqn, e, vx, vy, vz) returns E, Sx, Sy, Sz: the conserved state of
+// rest-frame energy density e and velocity v with the adiabatic index of eqn.
+static int
+eqn_sr_ultra_rel_euler_lw_cons_vars(lua_State *L)
+{
+  const struct gkyl_wv_eqn *eqn = eqn_sr_ultra_rel_euler_lw_get(L);
+  double vel[3] = {luaL_checknumber(L, 3), luaL_checknumber(L, 4), luaL_checknumber(L, 5)};
+  double q[4];
+  gkyl_wv_sr_ultra_rel_euler_cons_vars(eqn, luaL_checknumber(L, 2), vel, q);
+  for (int i = 0; i < 4; ++i) {
+    lua_pushnumber(L, q[i]);
+  }
+  return 4;
+}
+
+// SrUltraRelEuler.primVars(eqn, E, Sx, Sy, Sz) returns e, vx, vy, vz.
+static int
+eqn_sr_ultra_rel_euler_lw_prim_vars(lua_State *L)
+{
+  const struct gkyl_wv_eqn *eqn = eqn_sr_ultra_rel_euler_lw_get(L);
+  double q[4], v[4];
+  for (int i = 0; i < 4; ++i) {
+    q[i] = luaL_checknumber(L, 2 + i);
+  }
+  gkyl_wv_sr_ultra_rel_euler_prim_vars(eqn, q, v);
+  for (int i = 0; i < 4; ++i) {
+    lua_pushnumber(L, v[i]);
+  }
+  return 4;
+}
+
+// Equation constructor and state maps.
+static struct luaL_Reg eqn_sr_ultra_rel_euler_ctor[] = {
+  {"new", eqn_sr_ultra_rel_euler_lw_new},
+  {"consVars", eqn_sr_ultra_rel_euler_lw_cons_vars},
+  {"primVars", eqn_sr_ultra_rel_euler_lw_prim_vars},
   {0, 0}
 };
 
@@ -898,6 +996,7 @@ eqn_gr_maxwell_lw_new(lua_State *L)
     double pos_y = glua_tbl_get_number(L, "posY", 0.0);
     double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
 
+    gkyl_gr_spacetime_release(spacetime);
     spacetime = gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z);
   }
 
@@ -912,6 +1011,7 @@ eqn_gr_maxwell_lw_new(lua_State *L)
     double pos_y = glua_tbl_get_number(L, "posY", 0.0);
     double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
 
+    gkyl_gr_spacetime_release(spacetime);
     spacetime = gkyl_gr_neutronstar_new(
       false, mass, spin, mass_quadrupole, spin_octupole, mass_hexadecapole, pos_x, pos_y, pos_z
     );
@@ -947,8 +1047,9 @@ static struct luaL_Reg eqn_gr_maxwell_ctor[] = {{"new", eqn_gr_maxwell_lw_new}, 
 /* General Relativistic Euler Equations (Ultra-Relativistic Equation of State) */
 /* *************************************************************************** */
 
-// GRUltraRelativisticEuler.new { gasGamma = 4.0 / 3.0, rpType = "hll" }
-// where rpType is one of "hll", "roe" or "lax".
+// GRUltraRelEuler.new { gasGamma = 4.0 / 3.0, rpType = "roe" }
+// where rpType is one of "roe", "hll" (in the locally flat frame of the face) or "lax" (in the
+// curved coordinates). The state is sqrt(gamma) (E, S_i).
 static int
 eqn_gr_ultra_rel_euler_lw_new(lua_State *L)
 {
@@ -956,13 +1057,12 @@ eqn_gr_ultra_rel_euler_lw_new(lua_State *L)
 
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 4.0 / 3.0);
 
-  const char *rp_str = glua_tbl_get_string(L, "rpType", "hll");
+  const char *rp_str = glua_tbl_get_string(L, "rpType", "roe");
   enum gkyl_wv_gr_ultra_rel_euler_rp rp_type = gkyl_search_str_int_pair_by_str(
-    gr_ultra_rel_euler_rp_type, rp_str, WV_GR_ULTRA_REL_EULER_RP_HLL
+    gr_ultra_rel_euler_rp_type, rp_str, WV_GR_ULTRA_REL_EULER_RP_ROE
   );
 
   struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
-  int reinit_freq = glua_tbl_get_integer(L, "reinitFreq", 100);
 
   with_lua_tbl_tbl(L, "blackHoleParameters")
   {
@@ -972,6 +1072,7 @@ eqn_gr_ultra_rel_euler_lw_new(lua_State *L)
     double pos_y = glua_tbl_get_number(L, "posY", 0.0);
     double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
 
+    gkyl_gr_spacetime_release(spacetime);
     spacetime = gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z);
   }
 
@@ -986,6 +1087,7 @@ eqn_gr_ultra_rel_euler_lw_new(lua_State *L)
     double pos_y = glua_tbl_get_number(L, "posY", 0.0);
     double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
 
+    gkyl_gr_spacetime_release(spacetime);
     spacetime = gkyl_gr_neutronstar_new(
       false, mass, spin, mass_quadrupole, spin_octupole, mass_hexadecapole, pos_x, pos_y, pos_z
     );
@@ -995,8 +1097,6 @@ eqn_gr_ultra_rel_euler_lw_new(lua_State *L)
   gr_ultra_rel_euler_lw->eqn =
     gkyl_wv_gr_ultra_rel_euler_inew(&(struct gkyl_wv_gr_ultra_rel_euler_inp){
       .gas_gamma = gas_gamma,
-      .spacetime = spacetime,
-      .reinit_freq = reinit_freq,
       .rp_type = rp_type,
       .use_gpu = false,
     });
@@ -1019,87 +1119,6 @@ eqn_gr_ultra_rel_euler_lw_new(lua_State *L)
 // Equation constructor.
 static struct luaL_Reg eqn_gr_ultra_rel_euler_ctor[] = {
   {"new", eqn_gr_ultra_rel_euler_lw_new},
-  {0, 0}
-};
-
-/* *********************************************************************************************** */
-/* General Relativistic Euler Equations in the Tetrad Basis (Ultra-Relativistic Equation of State) */
-/* *********************************************************************************************** */
-
-// GRUltraRelativisticEulerTetrad.new { gasGamma = 4.0 / 3.0, rpType = "hll" }
-// where rpType is one of "hll", "roe" or "lax".
-static int
-eqn_gr_ultra_rel_euler_tetrad_lw_new(lua_State *L)
-{
-  struct wv_eqn_lw *gr_ultra_rel_euler_tetrad_lw =
-    gkyl_malloc(sizeof(*gr_ultra_rel_euler_tetrad_lw));
-
-  double gas_gamma = glua_tbl_get_number(L, "gasGamma", 4.0 / 3.0);
-
-  const char *rp_str = glua_tbl_get_string(L, "rpType", "hll");
-  enum gkyl_wv_gr_ultra_rel_euler_tetrad_rp rp_type = gkyl_search_str_int_pair_by_str(
-    gr_ultra_rel_euler_tetrad_rp_type, rp_str, WV_GR_ULTRA_REL_EULER_TETRAD_RP_HLL
-  );
-
-  struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
-  int reinit_freq = glua_tbl_get_integer(L, "reinitFreq", 100);
-
-  with_lua_tbl_tbl(L, "blackHoleParameters")
-  {
-    double mass = glua_tbl_get_number(L, "mass", 1.0);
-    double spin = glua_tbl_get_number(L, "spin", 0.0);
-    double pos_x = glua_tbl_get_number(L, "posX", 0.0);
-    double pos_y = glua_tbl_get_number(L, "posY", 0.0);
-    double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
-
-    spacetime = gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z);
-  }
-
-  with_lua_tbl_tbl(L, "neutronStarParameters")
-  {
-    double mass = glua_tbl_get_number(L, "mass", 1.0);
-    double spin = glua_tbl_get_number(L, "spin", 0.0);
-    double mass_quadrupole = glua_tbl_get_number(L, "massQuadrupole", 0.0);
-    double spin_octupole = glua_tbl_get_number(L, "spinOctupole", 0.0);
-    double mass_hexadecapole = glua_tbl_get_number(L, "massHexadecapole", 0.0);
-    double pos_x = glua_tbl_get_number(L, "posX", 0.0);
-    double pos_y = glua_tbl_get_number(L, "posY", 0.0);
-    double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
-
-    spacetime = gkyl_gr_neutronstar_new(
-      false, mass, spin, mass_quadrupole, spin_octupole, mass_hexadecapole, pos_x, pos_y, pos_z
-    );
-  }
-
-  gr_ultra_rel_euler_tetrad_lw->magic = MOMENT_EQN_DEFAULT;
-  gr_ultra_rel_euler_tetrad_lw->eqn =
-    gkyl_wv_gr_ultra_rel_euler_tetrad_inew(&(struct gkyl_wv_gr_ultra_rel_euler_tetrad_inp){
-      .gas_gamma = gas_gamma,
-      .spacetime = spacetime,
-      .reinit_freq = reinit_freq,
-      .rp_type = rp_type,
-      .use_gpu = false,
-    });
-  gr_ultra_rel_euler_tetrad_lw->has_nn = false;
-  gr_ultra_rel_euler_tetrad_lw->ann = 0;
-  gr_ultra_rel_euler_tetrad_lw->has_spacetime = true;
-  gr_ultra_rel_euler_tetrad_lw->spacetime = spacetime;
-
-  // Create Lua userdata.
-  struct wv_eqn_lw **l_gr_ultra_rel_euler_tetrad_lw =
-    lua_newuserdata(L, sizeof(struct wv_eqn_lw *));
-  *l_gr_ultra_rel_euler_tetrad_lw = gr_ultra_rel_euler_tetrad_lw;
-
-  // Set metatable.
-  luaL_getmetatable(L, MOMENT_WAVE_EQN_METATABLE_NM);
-  lua_setmetatable(L, -2);
-
-  return 1;
-}
-
-// Equation constructor.
-static struct luaL_Reg eqn_gr_ultra_rel_euler_tetrad_ctor[] = {
-  {"new", eqn_gr_ultra_rel_euler_tetrad_lw_new},
   {0, 0}
 };
 
@@ -1131,6 +1150,7 @@ eqn_gr_euler_lw_new(lua_State *L)
     double pos_y = glua_tbl_get_number(L, "posY", 0.0);
     double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
 
+    gkyl_gr_spacetime_release(spacetime);
     spacetime = gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z);
   }
 
@@ -1145,6 +1165,7 @@ eqn_gr_euler_lw_new(lua_State *L)
     double pos_y = glua_tbl_get_number(L, "posY", 0.0);
     double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
 
+    gkyl_gr_spacetime_release(spacetime);
     spacetime = gkyl_gr_neutronstar_new(
       false, mass, spin, mass_quadrupole, spin_octupole, mass_hexadecapole, pos_x, pos_y, pos_z
     );
@@ -1175,10 +1196,6 @@ eqn_gr_euler_lw_new(lua_State *L)
 
 // Equation constructor.
 static struct luaL_Reg eqn_gr_euler_ctor[] = {{"new", eqn_gr_euler_lw_new}, {0, 0}};
-
-/* ************************************************************************************ */
-/* General Relativistic Euler Equations in the Tetrad Basis (General Equation of State) */
-/* ************************************************************************************ */
 
 /* ******************************************************************* */
 /* Coupled Fluid-Einstein Equations (Plane-Polarized Gowdy Spacetimes) */
@@ -1362,6 +1379,7 @@ eqn_gr_twofluid_lw_new(lua_State *L)
     double pos_y = glua_tbl_get_number(L, "posY", 0.0);
     double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
 
+    gkyl_gr_spacetime_release(spacetime);
     spacetime = gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z);
   }
 
@@ -1376,6 +1394,7 @@ eqn_gr_twofluid_lw_new(lua_State *L)
     double pos_y = glua_tbl_get_number(L, "posY", 0.0);
     double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
 
+    gkyl_gr_spacetime_release(spacetime);
     spacetime = gkyl_gr_neutronstar_new(
       false, mass, spin, mass_quadrupole, spin_octupole, mass_hexadecapole, pos_x, pos_y, pos_z
     );
@@ -1455,6 +1474,7 @@ eqn_gr_twofluid_tetrad_lw_new(lua_State *L)
     double pos_y = glua_tbl_get_number(L, "posY", 0.0);
     double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
 
+    gkyl_gr_spacetime_release(spacetime);
     spacetime = gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z);
   }
 
@@ -1469,6 +1489,7 @@ eqn_gr_twofluid_tetrad_lw_new(lua_State *L)
     double pos_y = glua_tbl_get_number(L, "posY", 0.0);
     double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
 
+    gkyl_gr_spacetime_release(spacetime);
     spacetime = gkyl_gr_neutronstar_new(
       false, mass, spin, mass_quadrupole, spin_octupole, mass_hexadecapole, pos_x, pos_y, pos_z
     );
@@ -1543,6 +1564,7 @@ eqn_gr_mhd_lw_new(lua_State *L)
     double pos_y = glua_tbl_get_number(L, "posY", 0.0);
     double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
 
+    gkyl_gr_spacetime_release(spacetime);
     spacetime = gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z);
   }
 
@@ -1557,6 +1579,7 @@ eqn_gr_mhd_lw_new(lua_State *L)
     double pos_y = glua_tbl_get_number(L, "posY", 0.0);
     double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
 
+    gkyl_gr_spacetime_release(spacetime);
     spacetime = gkyl_gr_neutronstar_new(
       false, mass, spin, mass_quadrupole, spin_octupole, mass_hexadecapole, pos_x, pos_y, pos_z
     );
@@ -1624,6 +1647,7 @@ eqn_gr_mhd_tetrad_lw_new(lua_State *L)
     double pos_y = glua_tbl_get_number(L, "posY", 0.0);
     double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
 
+    gkyl_gr_spacetime_release(spacetime);
     spacetime = gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z);
   }
 
@@ -1638,6 +1662,7 @@ eqn_gr_mhd_tetrad_lw_new(lua_State *L)
     double pos_y = glua_tbl_get_number(L, "posY", 0.0);
     double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
 
+    gkyl_gr_spacetime_release(spacetime);
     spacetime = gkyl_gr_neutronstar_new(
       false, mass, spin, mass_quadrupole, spin_octupole, mass_hexadecapole, pos_x, pos_y, pos_z
     );
@@ -1752,6 +1777,7 @@ eqn_openlibs(lua_State *L)
   luaL_register(L, "G0.Moments.Eq.Euler", eqn_euler_ctor);
   luaL_register(L, "G0.Moments.Eq.IsoEuler", eqn_iso_euler_ctor);
   luaL_register(L, "G0.Moments.Eq.SrEuler", eqn_sr_euler_ctor);
+  luaL_register(L, "G0.Moments.Eq.SrUltraRelEuler", eqn_sr_ultra_rel_euler_ctor);
   luaL_register(L, "G0.Moments.Eq.ColdFluid", eqn_coldfluid_ctor);
   luaL_register(L, "G0.Moments.Eq.TenMoment", eqn_tenmoment_ctor);
   luaL_register(L, "G0.Moments.Eq.MHD", eqn_mhd_ctor);
@@ -1761,7 +1787,6 @@ eqn_openlibs(lua_State *L)
   luaL_register(L, "G0.Moments.Eq.IsoEulerMixture", eqn_iso_euler_mixture_ctor);
   luaL_register(L, "G0.Moments.Eq.GRMaxwell", eqn_gr_maxwell_ctor);
   luaL_register(L, "G0.Moments.Eq.GRUltraRelEuler", eqn_gr_ultra_rel_euler_ctor);
-  luaL_register(L, "G0.Moments.Eq.GRUltraRelEulerTetrad", eqn_gr_ultra_rel_euler_tetrad_ctor);
   luaL_register(L, "G0.Moments.Eq.GREuler", eqn_gr_euler_ctor);
   luaL_register(L, "G0.Moments.Eq.GRMedium", eqn_gr_medium_ctor);
   luaL_register(L, "G0.Moments.Eq.VacuumEinstein", eqn_vacuum_einstein_ctor);
@@ -4738,11 +4763,6 @@ moment_species_lw_new(lua_State *L)
       glua_tbl_get_integer(L, "vacuumEinsteinConformalSpacetimeEvolution", GKYL_EINSTEIN_EVOLUTION);
   }
 
-  mom_species.has_gr_ultra_rel = glua_tbl_get_bool(L, "hasGRUltraRel", false);
-  if (mom_species.has_gr_ultra_rel) {
-    mom_species.gr_ultra_rel_gas_gamma = glua_tbl_get_number(L, "GRUltraRelGasGamma", 5.0 / 3.0);
-  }
-
   mom_species.has_gr_twofluid = glua_tbl_get_bool(L, "hasGRTwoFluid", false);
   if (mom_species.has_gr_twofluid) {
     mom_species.gr_twofluid_mass_elc = glua_tbl_get_number(L, "GRTwoFluidMassElc", 1.0 / 1836.2);
@@ -5159,7 +5179,8 @@ mom_app_new(lua_State *L)
     // Equations solved in the frame of each face take the geometry of the app from their
     // spacetime.
     if (mom.species[s].equation->type == GKYL_EQN_GR_MAXWELL ||
-        mom.species[s].equation->type == GKYL_EQN_GR_EULER) {
+        mom.species[s].equation->type == GKYL_EQN_GR_EULER ||
+        mom.species[s].equation->type == GKYL_EQN_GR_ULTRA_REL_EULER) {
       mom.spacetime = species[s]->spacetime;
     }
 
@@ -6188,6 +6209,7 @@ gkyl_moment_lw_openlibs(lua_State *L)
   gkyl_register_euler_rp_types(L);
   gkyl_register_iso_euler_rp_types(L);
   gkyl_register_sr_euler_types(L);
+  gkyl_register_sr_ultra_rel_euler_rp_types(L);
   gkyl_register_mhd_rp_types(L);
   gkyl_register_mhd_divb_types(L);
   gkyl_register_braginskii_types(L);

@@ -102,8 +102,9 @@ gkyl_dg_fluid_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_fluid_conf_flux_su
   // The equations with the Riemann solver of the wave equation object (the wall flux is that of
   // the Euler equations only).
   bool is_riemann = eqn_type == GKYL_EQN_EULER || eqn_type == GKYL_EQN_ISO_EULER ||
-                    eqn_type == GKYL_EQN_SR_EULER;
+                    eqn_type == GKYL_EQN_SR_EULER || eqn_type == GKYL_EQN_SR_ULTRA_REL_EULER;
   bool is_euler = eqn_type == GKYL_EQN_EULER || eqn_type == GKYL_EQN_ISO_EULER;
+  bool is_gr = eqn_type == GKYL_EQN_GR_EULER || eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER;
   bool is_advection = eqn_type == GKYL_EQN_ADVECTION;
 
   up->cdim = inp->conf_basis->ndim;
@@ -117,10 +118,13 @@ gkyl_dg_fluid_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_fluid_conf_flux_su
   // struct).
   struct gkyl_wv_eqn *wv_eqn_ho = gkyl_wv_eqn_acquire(inp->wv_eqn);
   struct gkyl_wave_geom *geom_ho = 0;
+  struct gkyl_array *face_frame_ho = 0;
   struct gkyl_array *u_i_ho = 0, *alpha_surf_ho = 0, *sgn_alpha_surf_ho = 0;
   struct gkyl_array *const_sgn_alpha_ho = 0;
   up->wv_eqn = wv_eqn_ho->on_dev;
   up->geom = 0;
+  up->face_frame = 0;
+  up->num_face_nodes = 1 << (up->cdim - 1);
   up->u_i = 0;
   up->alpha_surf = 0;
   up->sgn_alpha_surf = 0;
@@ -129,6 +133,10 @@ gkyl_dg_fluid_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_fluid_conf_flux_su
     assert(inp->geom);
     geom_ho = gkyl_wave_geom_acquire(inp->geom);
     up->geom = geom_ho->on_dev;
+  } else if (is_gr) {
+    assert(inp->face_frame);
+    face_frame_ho = gkyl_array_acquire(inp->face_frame);
+    up->face_frame = face_frame_ho->on_dev;
   } else if (is_advection) {
     assert(inp->u_i);
     u_i_ho = gkyl_array_acquire(inp->u_i);
@@ -166,6 +174,7 @@ gkyl_dg_fluid_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_fluid_conf_flux_su
   // updater should store host pointers
   up->wv_eqn = wv_eqn_ho;
   up->geom = geom_ho;
+  up->face_frame = face_frame_ho;
   up->u_i = u_i_ho;
   up->alpha_surf = alpha_surf_ho;
   up->sgn_alpha_surf = sgn_alpha_surf_ho;

@@ -1,78 +1,75 @@
 #pragma once
 
+#include <gkyl_gr_metric_point.h>
 #include <gkyl_wv_eqn.h>
-#include <gkyl_gr_spacetime.h>
+#include <gkyl_wv_sr_ultra_rel_euler.h>
 
-// Type of Riemann-solver to use:
+// General relativistic Euler equations (c = 1) of an ultra-relativistic gas, p = (gas_gamma - 1) e,
+// on a fixed spacetime in 3+1 form. The state is sqrt(gamma) [E, S_x, S_y, S_z]:
+// E = (e + p) W^2 - p is the energy density seen by the Eulerian observer and
+// S_i = (e + p) W^2 v_i the momentum density (index down, coordinate basis); e is the rest-frame
+// energy density, v^i the velocity seen by the Eulerian observer,
+// W = (1 - gamma_ij v^i v^j)^(-1/2) and gamma the determinant of the spatial metric. Riemann
+// problems are solved by the special relativistic solvers in the orthonormal frame of the face;
+// the lapse and the shift enter through the speed of the face, lambda -> lenr lambda - shift. The
+// geometric source terms are applied by gkyl_gr_euler_source.
+
+// Riemann solver.
 enum gkyl_wv_gr_ultra_rel_euler_rp {
-  WV_GR_ULTRA_REL_EULER_RP_HLL = 0, // Default (HLL fluxes).
-  WV_GR_ULTRA_REL_EULER_RP_ROE,
-  WV_GR_ULTRA_REL_EULER_RP_LAX
+  WV_GR_ULTRA_REL_EULER_RP_ROE = 0, // Roe in the locally flat frame of the face (default).
+  WV_GR_ULTRA_REL_EULER_RP_HLL, // HLL in the locally flat frame of the face.
+  WV_GR_ULTRA_REL_EULER_RP_LAX // Local Lax-Friedrichs with the largest speed in the curved coordinates.
 };
 
-// Input context, packaged as a struct.
+// Input of the ultra-relativistic GR Euler equation object.
 struct gkyl_wv_gr_ultra_rel_euler_inp {
-  double gas_gamma; // Adiabatic index.
-  enum gkyl_spacetime_gauge spacetime_gauge; // Spacetime gauge choice.
-  int reinit_freq; // Spacetime reinitialization frequency.
-  struct gkyl_gr_spacetime *spacetime; // Pointer to base spacetime object.
-
-  enum gkyl_wv_gr_ultra_rel_euler_rp rp_type; // Type of Riemann-solver to use.
-  bool use_gpu; // Whether the wave equation object is on the host (false) or the device (true).
+  double gas_gamma; // Adiabatic index, 1 < gas_gamma <= 2.
+  enum gkyl_wv_gr_ultra_rel_euler_rp rp_type; // Riemann solver.
+  bool use_gpu; // Whether the object lives on the device (not supported).
 };
 
 /**
-* Create a new general relativistic Euler equations object with ultra-relativistic equation of state.
-*
-* @param gas_gamma Adiabatic index.
-* @param spacetime_gauge Spacetime gauge choice.
-* @param reinit_freq Spacetime reinitialization frequency.
-* @param spacetime Pointer to base spacetime object.
-* @param use_gpu Whether the wave equation object is on the host (false) or the device (true).
-* @return Pointer to the general relativistic Euler equations object with ultra-relativistic equation of state.
-*/
-struct gkyl_wv_eqn *gkyl_wv_gr_ultra_rel_euler_new(
-  double gas_gamma, enum gkyl_spacetime_gauge spacetime_gauge, int reinit_freq,
-  struct gkyl_gr_spacetime *spacetime, bool use_gpu
-);
-
-/**
-* Create a new general relativistic Euler equations object with ultra-relativistic equation of state, from an input context struct.
-*
-* @param inp Input context struct.
-* @return Pointer to the general relativistic Euler equations object with ultra-relativistic equation of state.
-*/
+ * Create a new ultra-relativistic GR Euler equation object.
+ *
+ * @param inp Input parameters.
+ * @return Pointer to the ultra-relativistic GR Euler equation object.
+ */
 struct gkyl_wv_eqn *gkyl_wv_gr_ultra_rel_euler_inew(const struct gkyl_wv_gr_ultra_rel_euler_inp *inp
 );
 
 /**
-* Get adiabatic index.
-*
-* @param eqn General relativistic Euler equations object with ultra-relativistic equation of state.
-* @return Adiabatic index.
-*/
-double gkyl_wv_gr_ultra_rel_euler_gas_gamma(const struct gkyl_wv_eqn *eqn);
+ * Riemann solver of the object.
+ *
+ * @param eqn Ultra-relativistic GR Euler equation object.
+ * @return Riemann solver.
+ */
+enum gkyl_wv_gr_ultra_rel_euler_rp gkyl_wv_gr_ultra_rel_euler_rp_type(const struct gkyl_wv_eqn *eqn
+);
 
 /**
-* Get spacetime gauge choice.
-*
-* @param eqn General relativistic Euler equations object with ultra-relativistic equation of state.
-* @return Spacetime gauge choice.
-*/
-enum gkyl_spacetime_gauge gkyl_wv_gr_ultra_rel_euler_spacetime_gauge(const struct gkyl_wv_eqn *eqn);
+ * Conserved state from the rest-frame energy density and the velocity seen by the Eulerian
+ * observer.
+ *
+ * @param eqn Ultra-relativistic GR Euler equation object.
+ * @param mp Metric at the point.
+ * @param e Rest-frame energy density.
+ * @param vel Velocity v^i (index up, coordinate basis), gamma_ij v^i v^j < 1.
+ * @param q On output, sqrt(gamma) [E, S_i].
+ */
+void gkyl_wv_gr_ultra_rel_euler_cons_vars(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_gr_metric_point *mp, double e,
+  const double vel[3], double q[4]
+);
 
 /**
-* Get spacetime reinitialization frequency.
-*
-* @param eqn General relativistic Euler equations object with ultra-relativistic equation of state.
-* @return Spacetime reinitialization frequency.
-*/
-int gkyl_wv_gr_ultra_rel_euler_reinit_freq(const struct gkyl_wv_eqn *eqn);
-
-/**
-* Get base spacetime object.
-*
-* @param eqn General relativistic Euler equations object with ultra-relativistic equation of state.
-* @return Pointer to the base spacetime object.
-*/
-struct gkyl_gr_spacetime *gkyl_wv_gr_ultra_rel_euler_spacetime(const struct gkyl_wv_eqn *eqn);
+ * Rest-frame energy density and velocity seen by the Eulerian observer of a conserved state.
+ *
+ * @param eqn Ultra-relativistic GR Euler equation object.
+ * @param mp Metric at the point.
+ * @param q sqrt(gamma) [E, S_i], in the invariant domain.
+ * @param v On output, [e, v^x, v^y, v^z] (velocity with its index up, coordinate basis).
+ */
+void gkyl_wv_gr_ultra_rel_euler_prim_vars(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_gr_metric_point *mp, const double q[4],
+  double v[4]
+);

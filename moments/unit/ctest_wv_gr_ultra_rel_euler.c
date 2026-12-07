@@ -1,1949 +1,742 @@
 #include <acutest.h>
+#include <math.h>
+#include <stdlib.h>
 
-#include <gkyl_util.h>
+#include <gkyl_array.h>
+#include <gkyl_array_ops.h>
+#include <gkyl_gr_blackhole.h>
+#include <gkyl_gr_euler_source.h>
+#include <gkyl_gr_euler_source_priv.h>
+#include <gkyl_gr_metric_point.h>
+#include <gkyl_rect_decomp.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_gr_ultra_rel_euler.h>
 #include <gkyl_wv_gr_ultra_rel_euler_priv.h>
-#include <gkyl_gr_minkowski.h>
-#include <gkyl_gr_blackhole.h>
+#include <gkyl_wv_sr_ultra_rel_euler.h>
 
-void
-test_gr_ultra_rel_euler_basic_minkowski_ho()
+#define NUM_RP 3
+static const enum gkyl_wv_gr_ultra_rel_euler_rp gr_rps[NUM_RP] = {
+  WV_GR_ULTRA_REL_EULER_RP_ROE, WV_GR_ULTRA_REL_EULER_RP_HLL, WV_GR_ULTRA_REL_EULER_RP_LAX
+};
+static const enum gkyl_wv_sr_ultra_rel_euler_rp sr_rps[NUM_RP] = {
+  WV_SR_ULTRA_REL_EULER_RP_ROE, WV_SR_ULTRA_REL_EULER_RP_HLL, WV_SR_ULTRA_REL_EULER_RP_LAX
+};
+
+#define NUM_GAS_GAMMA 2
+static const double gas_gammas[NUM_GAS_GAMMA] = {4.0 / 3.0, 2.0};
+
+static double
+rand_in(double lo, double up)
 {
-  double gas_gamma = 2.0;
-  struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
-  struct gkyl_wv_eqn *gr_ultra_rel_euler =
-    gkyl_wv_gr_ultra_rel_euler_new(gas_gamma, GKYL_STATIC_GAUGE, 0, spacetime, false);
-
-  TEST_CHECK(gr_ultra_rel_euler->num_equations == 70);
-  TEST_CHECK(gr_ultra_rel_euler->num_waves == 2);
-
-  for (int x_ind = -10; x_ind < 11; x_ind++) {
-    for (int y_ind = -10; y_ind < 11; y_ind++) {
-      double x = 0.1 * x_ind;
-      double y = 0.1 * y_ind;
-
-      double rho = 1.0, u = 0.1, v = 0.2, w = 0.3;
-      double p = (gas_gamma - 1.0) * rho;
-
-      double spatial_det, lapse;
-      double *shift = gkyl_malloc(sizeof(double[3]));
-
-      double **spatial_metric = gkyl_malloc(sizeof(double *[3]));
-      for (int i = 0; i < 3; i++) {
-        spatial_metric[i] = gkyl_malloc(sizeof(double[3]));
-      }
-
-      double **extrinsic_curvature = gkyl_malloc(sizeof(double *[3]));
-      for (int i = 0; i < 3; i++) {
-        extrinsic_curvature[i] = gkyl_malloc(sizeof(double[3]));
-      }
-
-      double *lapse_der = gkyl_malloc(sizeof(double[3]));
-      double **shift_der = gkyl_malloc(sizeof(double *[3]));
-      for (int i = 0; i < 3; i++) {
-        shift_der[i] = gkyl_malloc(sizeof(double[3]));
-      }
-
-      double ***spatial_metric_der = gkyl_malloc(sizeof(double **[3]));
-      for (int i = 0; i < 3; i++) {
-        spatial_metric_der[i] = gkyl_malloc(sizeof(double *[3]));
-
-        for (int j = 0; j < 3; j++) {
-          spatial_metric_der[i][j] = gkyl_malloc(sizeof(double[3]));
-        }
-      }
-
-      spacetime->spatial_metric_det_func(spacetime, 0.0, x, y, 0.0, &spatial_det);
-      spacetime->lapse_function_func(spacetime, 0.0, x, y, 0.0, &lapse);
-      spacetime->shift_vector_func(spacetime, 0.0, x, y, 0.0, &shift);
-
-      spacetime->spatial_metric_tensor_func(spacetime, 0.0, x, y, 0.0, &spatial_metric);
-      spacetime->extrinsic_curvature_tensor_func(
-        spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &extrinsic_curvature
-      );
-
-      spacetime->lapse_function_der_func(
-        spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &lapse_der
-      );
-      spacetime->shift_vector_der_func(
-        spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &shift_der
-      );
-      spacetime->spatial_metric_tensor_der_func(
-        spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &spatial_metric_der
-      );
-
-      double *vel = gkyl_malloc(sizeof(double[3]));
-      vel[0] = u;
-      vel[1] = v;
-      vel[2] = w;
-
-      double v_sq = 0.0;
-      for (int i = 0; i < 3; i++) {
-        for (int j = 0; j < 3; j++) {
-          v_sq += spatial_metric[i][j] * vel[i] * vel[j];
-        }
-      }
-
-      double W = 1.0 / sqrt(1.0 - v_sq);
-
-      double q[70];
-      q[0] = sqrt(spatial_det) * (((rho + p) * (W * W)) - p);
-      q[1] = sqrt(spatial_det) * (rho + p) * (W * W) * u;
-      q[2] = sqrt(spatial_det) * (rho + p) * (W * W) * v;
-      q[3] = sqrt(spatial_det) * (rho + p) * (W * W) * w;
-
-      q[4] = lapse;
-      q[5] = shift[0];
-      q[6] = shift[1];
-      q[7] = shift[2];
-
-      q[8] = spatial_metric[0][0];
-      q[9] = spatial_metric[0][1];
-      q[10] = spatial_metric[0][2];
-      q[11] = spatial_metric[1][0];
-      q[12] = spatial_metric[1][1];
-      q[13] = spatial_metric[1][2];
-      q[14] = spatial_metric[2][0];
-      q[15] = spatial_metric[2][1];
-      q[16] = spatial_metric[2][2];
-
-      q[17] = extrinsic_curvature[0][0];
-      q[18] = extrinsic_curvature[0][1];
-      q[19] = extrinsic_curvature[0][2];
-      q[20] = extrinsic_curvature[1][0];
-      q[21] = extrinsic_curvature[1][1];
-      q[22] = extrinsic_curvature[1][2];
-      q[23] = extrinsic_curvature[2][0];
-      q[24] = extrinsic_curvature[2][1];
-      q[25] = extrinsic_curvature[2][2];
-
-      q[26] = 1.0;
-
-      q[27] = lapse_der[0];
-      q[28] = lapse_der[1];
-      q[29] = lapse_der[2];
-      q[30] = shift_der[0][0];
-      q[31] = shift_der[0][1];
-      q[32] = shift_der[0][2];
-      q[33] = shift_der[1][0];
-      q[34] = shift_der[1][1];
-      q[35] = shift_der[1][2];
-      q[36] = shift_der[2][0];
-      q[37] = shift_der[2][1];
-      q[38] = shift_der[2][2];
-
-      q[39] = spatial_metric_der[0][0][0];
-      q[40] = spatial_metric_der[0][0][1];
-      q[41] = spatial_metric_der[0][0][2];
-      q[42] = spatial_metric_der[0][1][0];
-      q[43] = spatial_metric_der[0][1][1];
-      q[44] = spatial_metric_der[0][1][2];
-      q[45] = spatial_metric_der[0][2][0];
-      q[46] = spatial_metric_der[0][2][1];
-      q[47] = spatial_metric_der[0][2][2];
-
-      q[48] = spatial_metric_der[1][0][0];
-      q[49] = spatial_metric_der[1][0][1];
-      q[50] = spatial_metric_der[1][0][2];
-      q[51] = spatial_metric_der[1][1][0];
-      q[52] = spatial_metric_der[1][1][1];
-      q[53] = spatial_metric_der[1][1][2];
-      q[54] = spatial_metric_der[1][2][0];
-      q[55] = spatial_metric_der[1][2][1];
-      q[56] = spatial_metric_der[1][2][2];
-
-      q[57] = spatial_metric_der[2][0][0];
-      q[58] = spatial_metric_der[2][0][1];
-      q[59] = spatial_metric_der[2][0][2];
-      q[60] = spatial_metric_der[2][1][0];
-      q[61] = spatial_metric_der[2][1][1];
-      q[62] = spatial_metric_der[2][1][2];
-      q[63] = spatial_metric_der[2][2][0];
-      q[64] = spatial_metric_der[2][2][1];
-      q[65] = spatial_metric_der[2][2][2];
-
-      q[66] = 0.0;
-      q[67] = x;
-      q[68] = y;
-      q[69] = 0.0;
-
-      double prims[70];
-      gkyl_gr_ultra_rel_euler_prim_vars(gas_gamma, q, prims);
-
-      TEST_CHECK(gkyl_compare(prims[0], rho, 1e-13));
-      TEST_CHECK(gkyl_compare(prims[1], u, 1e-13));
-      TEST_CHECK(gkyl_compare(prims[2], v, 1e-13));
-      TEST_CHECK(gkyl_compare(prims[3], w, 1e-13));
-
-      double fluxes[3][4] = {
-        {(lapse * sqrt(spatial_det)) *
-           ((((rho + p) * (W * W)) - p) * (vel[0] - (shift[0] / lapse)) + (p * vel[0])),
-         (lapse * sqrt(spatial_det)) *
-           ((rho + p) * (W * W) * (vel[0] * (vel[0] - (shift[0] / lapse))) + p),
-         (lapse * sqrt(spatial_det)) *
-           ((rho + p) * (W * W) * (vel[1] * (vel[0] - (shift[0] / lapse)))),
-         (lapse * sqrt(spatial_det)) *
-           ((rho + p) * (W * W) * (vel[2] * (vel[0] - (shift[0] / lapse))))},
-        {(lapse * sqrt(spatial_det)) *
-           ((((rho + p) * (W * W)) - p) * (vel[1] - (shift[1] / lapse)) + (p * vel[1])),
-         (lapse * sqrt(spatial_det)) *
-           ((rho + p) * (W * W) * (vel[0] * (vel[1] - (shift[1] / lapse)))),
-         (lapse * sqrt(spatial_det)) *
-           ((rho + p) * (W * W) * (vel[1] * (vel[1] - (shift[1] / lapse))) + p),
-         (lapse * sqrt(spatial_det)) *
-           ((rho + p) * (W * W) * (vel[2] * (vel[1] - (shift[1] / lapse))))},
-        {(lapse * sqrt(spatial_det)) *
-           ((((rho + p) * (W * W)) - p) * (vel[2] - (shift[2] / lapse)) + (p * vel[2])),
-         (lapse * sqrt(spatial_det)) *
-           ((rho + p) * (W * W) * (vel[0] * (vel[2] - (shift[2] / lapse)))),
-         (lapse * sqrt(spatial_det)) *
-           ((rho + p) * (W * W) * (vel[1] * (vel[2] - (shift[2] / lapse)))),
-         (lapse * sqrt(spatial_det)) *
-           ((rho + p) * (W * W) * (vel[2] * (vel[2] - (shift[2] / lapse))) + p)}
-      };
-
-      double norm[3][3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
-
-      double tau1[3][3] = {{0.0, 1.0, 0.0}, {1.0, 0.0, 0.0}, {1.0, 0.0, 0.0}};
-
-      double tau2[3][3] = {{0.0, 0.0, 1.0}, {0.0, 0.0, -1.0}, {0.0, 1.0, 0.0}};
-
-      double q_local[70], flux_local[70], flux[70];
-      for (int d = 0; d < 3; d++) {
-        gr_ultra_rel_euler->rotate_to_local_func(
-          gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], q, q_local
-        );
-        gkyl_gr_ultra_rel_euler_flux(gas_gamma, q_local, flux_local);
-        gr_ultra_rel_euler->rotate_to_global_func(
-          gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], flux_local, flux
-        );
-
-        for (int i = 0; i < 4; i++) {
-          TEST_CHECK(gkyl_compare(flux[i], fluxes[d][i], 1e-13));
-        }
-      }
-
-      double q_l[70], q_g[70];
-      for (int d = 0; d < 3; d++) {
-        gkyl_wv_eqn_rotate_to_local(gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], q, q_l);
-        gkyl_wv_eqn_rotate_to_global(gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], q_l, q_g);
-
-        for (int i = 0; i < 70; i++) {
-          TEST_CHECK(gkyl_compare(q[i], q_g[i], 1e-13));
-        }
-
-        double w1[70], q1[70];
-        gr_ultra_rel_euler->cons_to_riem(gr_ultra_rel_euler, q_local, q_local, w1);
-        gr_ultra_rel_euler->riem_to_cons(gr_ultra_rel_euler, q_local, w1, q1);
-
-        for (int i = 0; i < 70; i++) {
-          TEST_CHECK(gkyl_compare(q_local[i], q1[i], 1e-13));
-        }
-      }
-
-      for (int i = 0; i < 3; i++) {
-        gkyl_free(spatial_metric[i]);
-        gkyl_free(extrinsic_curvature[i]);
-        gkyl_free(shift_der[i]);
-
-        for (int j = 0; j < 3; j++) {
-          gkyl_free(spatial_metric_der[i][j]);
-        }
-        gkyl_free(spatial_metric_der[i]);
-      }
-      gkyl_free(spatial_metric);
-      gkyl_free(extrinsic_curvature);
-      gkyl_free(shift);
-      gkyl_free(vel);
-      gkyl_free(lapse_der);
-      gkyl_free(shift_der);
-      gkyl_free(spatial_metric_der);
-    }
-  }
-
-  gkyl_wv_eqn_release(gr_ultra_rel_euler);
-  gkyl_gr_spacetime_release(spacetime);
+  return lo + (up - lo) * rand() / (double)RAND_MAX;
 }
 
-void
-test_gr_ultra_rel_euler_basic_schwarzschild_ho()
+// Random rest-frame energy density and velocity with gamma_ij v^i v^j < vel_sq_max.
+static void
+rand_prim(const struct gkyl_gr_metric_point *mp, double vel_sq_max, double *e, double *vel)
 {
-  double gas_gamma = 2.0;
-  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 0.1, 0.0, 0.0, 0.0, 0.0);
-  struct gkyl_wv_eqn *gr_ultra_rel_euler =
-    gkyl_wv_gr_ultra_rel_euler_new(gas_gamma, GKYL_STATIC_GAUGE, 0, spacetime, false);
-
-  TEST_CHECK(gr_ultra_rel_euler->num_equations == 70);
-  TEST_CHECK(gr_ultra_rel_euler->num_waves == 2);
-
-  for (int x_ind = -10; x_ind < 11; x_ind++) {
-    for (int y_ind = -10; y_ind < 11; y_ind++) {
-      double x = 0.1 * x_ind;
-      double y = 0.1 * y_ind;
-
-      double rho = 1.0, u = 0.1, v = 0.1, w = 0.1;
-      double p = (gas_gamma - 1.0) * rho;
-
-      double spatial_det, lapse;
-      double *shift = gkyl_malloc(sizeof(double[3]));
-      bool in_excision_region;
-
-      double **spatial_metric = gkyl_malloc(sizeof(double *[3]));
-      for (int i = 0; i < 3; i++) {
-        spatial_metric[i] = gkyl_malloc(sizeof(double[3]));
-      }
-
-      double **extrinsic_curvature = gkyl_malloc(sizeof(double *[3]));
-      for (int i = 0; i < 3; i++) {
-        extrinsic_curvature[i] = gkyl_malloc(sizeof(double[3]));
-      }
-
-      double *lapse_der = gkyl_malloc(sizeof(double[3]));
-      double **shift_der = gkyl_malloc(sizeof(double *[3]));
-      for (int i = 0; i < 3; i++) {
-        shift_der[i] = gkyl_malloc(sizeof(double[3]));
-      }
-
-      double ***spatial_metric_der = gkyl_malloc(sizeof(double **[3]));
-      for (int i = 0; i < 3; i++) {
-        spatial_metric_der[i] = gkyl_malloc(sizeof(double *[3]));
-
-        for (int j = 0; j < 3; j++) {
-          spatial_metric_der[i][j] = gkyl_malloc(sizeof(double[3]));
-        }
-      }
-
-      spacetime->spatial_metric_det_func(spacetime, 0.0, x, y, 0.0, &spatial_det);
-      spacetime->lapse_function_func(spacetime, 0.0, x, y, 0.0, &lapse);
-      spacetime->shift_vector_func(spacetime, 0.0, x, y, 0.0, &shift);
-      spacetime->excision_region_func(spacetime, 0.0, x, y, 0.0, &in_excision_region);
-
-      spacetime->spatial_metric_tensor_func(spacetime, 0.0, x, y, 0.0, &spatial_metric);
-      spacetime->extrinsic_curvature_tensor_func(
-        spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &extrinsic_curvature
-      );
-
-      spacetime->lapse_function_der_func(
-        spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &lapse_der
-      );
-      spacetime->shift_vector_der_func(
-        spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &shift_der
-      );
-      spacetime->spatial_metric_tensor_der_func(
-        spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &spatial_metric_der
-      );
-
-      double *vel = gkyl_malloc(sizeof(double[3]));
-      vel[0] = u;
-      vel[1] = v;
-      vel[2] = w;
-
-      double v_sq = 0.0;
-      for (int i = 0; i < 3; i++) {
-        for (int j = 0; j < 3; j++) {
-          v_sq += spatial_metric[i][j] * vel[i] * vel[j];
-        }
-      }
-
-      double W = 1.0 / sqrt(1.0 - v_sq);
-
-      if (!in_excision_region) {
-        double q[70];
-        q[0] = sqrt(spatial_det) * (((rho + p) * (W * W)) - p);
-        q[1] = sqrt(spatial_det) * (rho + p) * (W * W) * u;
-        q[2] = sqrt(spatial_det) * (rho + p) * (W * W) * v;
-        q[3] = sqrt(spatial_det) * (rho + p) * (W * W) * w;
-
-        q[4] = lapse;
-        q[5] = shift[0];
-        q[6] = shift[1];
-        q[7] = shift[2];
-
-        q[8] = spatial_metric[0][0];
-        q[9] = spatial_metric[0][1];
-        q[10] = spatial_metric[0][2];
-        q[11] = spatial_metric[1][0];
-        q[12] = spatial_metric[1][1];
-        q[13] = spatial_metric[1][2];
-        q[14] = spatial_metric[2][0];
-        q[15] = spatial_metric[2][1];
-        q[16] = spatial_metric[2][2];
-
-        q[17] = extrinsic_curvature[0][0];
-        q[18] = extrinsic_curvature[0][1];
-        q[19] = extrinsic_curvature[0][2];
-        q[20] = extrinsic_curvature[1][0];
-        q[21] = extrinsic_curvature[1][1];
-        q[22] = extrinsic_curvature[1][2];
-        q[23] = extrinsic_curvature[2][0];
-        q[24] = extrinsic_curvature[2][1];
-        q[25] = extrinsic_curvature[2][2];
-
-        q[26] = 1.0;
-
-        q[27] = lapse_der[0];
-        q[28] = lapse_der[1];
-        q[29] = lapse_der[2];
-        q[30] = shift_der[0][0];
-        q[31] = shift_der[0][1];
-        q[32] = shift_der[0][2];
-        q[33] = shift_der[1][0];
-        q[34] = shift_der[1][1];
-        q[35] = shift_der[1][2];
-        q[36] = shift_der[2][0];
-        q[37] = shift_der[2][1];
-        q[38] = shift_der[2][2];
-
-        q[39] = spatial_metric_der[0][0][0];
-        q[40] = spatial_metric_der[0][0][1];
-        q[41] = spatial_metric_der[0][0][2];
-        q[42] = spatial_metric_der[0][1][0];
-        q[43] = spatial_metric_der[0][1][1];
-        q[44] = spatial_metric_der[0][1][2];
-        q[45] = spatial_metric_der[0][2][0];
-        q[46] = spatial_metric_der[0][2][1];
-        q[47] = spatial_metric_der[0][2][2];
-
-        q[48] = spatial_metric_der[1][0][0];
-        q[49] = spatial_metric_der[1][0][1];
-        q[50] = spatial_metric_der[1][0][2];
-        q[51] = spatial_metric_der[1][1][0];
-        q[52] = spatial_metric_der[1][1][1];
-        q[53] = spatial_metric_der[1][1][2];
-        q[54] = spatial_metric_der[1][2][0];
-        q[55] = spatial_metric_der[1][2][1];
-        q[56] = spatial_metric_der[1][2][2];
-
-        q[57] = spatial_metric_der[2][0][0];
-        q[58] = spatial_metric_der[2][0][1];
-        q[59] = spatial_metric_der[2][0][2];
-        q[60] = spatial_metric_der[2][1][0];
-        q[61] = spatial_metric_der[2][1][1];
-        q[62] = spatial_metric_der[2][1][2];
-        q[63] = spatial_metric_der[2][2][0];
-        q[64] = spatial_metric_der[2][2][1];
-        q[65] = spatial_metric_der[2][2][2];
-
-        q[66] = 0.0;
-        q[67] = x;
-        q[68] = y;
-        q[69] = 0.0;
-
-        double prims[70];
-        gkyl_gr_ultra_rel_euler_prim_vars(gas_gamma, q, prims);
-
-        TEST_CHECK(gkyl_compare(prims[0], rho, 1e-1));
-        TEST_CHECK(gkyl_compare(prims[1], u, 1e-1));
-        TEST_CHECK(gkyl_compare(prims[2], v, 1e-1));
-        TEST_CHECK(gkyl_compare(prims[3], w, 1e-1));
-
-        // Calculate the fluxes using the reconstructed primitive variables, for now. -JG
-        rho = prims[0];
-        vel[0] = prims[1];
-        vel[1] = prims[2];
-        vel[2] = prims[3];
-        p = (gas_gamma - 1.0) * rho;
-        lapse = prims[4];
-        shift[0] = prims[5];
-        shift[1] = prims[6];
-        shift[2] = prims[7];
-
-        double fluxes[3][4] = {
-          {(lapse * sqrt(spatial_det)) *
-             ((((rho + p) * (W * W)) - p) * (vel[0] - (shift[0] / lapse)) + (p * vel[0])),
-           (lapse * sqrt(spatial_det)) *
-             ((rho + p) * (W * W) * (vel[0] * (vel[0] - (shift[0] / lapse))) + p),
-           (lapse * sqrt(spatial_det)) *
-             ((rho + p) * (W * W) * (vel[1] * (vel[0] - (shift[0] / lapse)))),
-           (lapse * sqrt(spatial_det)) *
-             ((rho + p) * (W * W) * (vel[2] * (vel[0] - (shift[0] / lapse))))},
-          {(lapse * sqrt(spatial_det)) *
-             ((((rho + p) * (W * W)) - p) * (vel[1] - (shift[1] / lapse)) + (p * vel[1])),
-           (lapse * sqrt(spatial_det)) *
-             ((rho + p) * (W * W) * (vel[0] * (vel[1] - (shift[1] / lapse)))),
-           (lapse * sqrt(spatial_det)) *
-             ((rho + p) * (W * W) * (vel[1] * (vel[1] - (shift[1] / lapse))) + p),
-           (lapse * sqrt(spatial_det)) *
-             ((rho + p) * (W * W) * (vel[2] * (vel[1] - (shift[1] / lapse))))},
-          {(lapse * sqrt(spatial_det)) *
-             ((((rho + p) * (W * W)) - p) * (vel[2] - (shift[2] / lapse)) + (p * vel[2])),
-           (lapse * sqrt(spatial_det)) *
-             ((rho + p) * (W * W) * (vel[0] * (vel[2] - (shift[2] / lapse)))),
-           (lapse * sqrt(spatial_det)) *
-             ((rho + p) * (W * W) * (vel[1] * (vel[2] - (shift[2] / lapse)))),
-           (lapse * sqrt(spatial_det)) *
-             ((rho + p) * (W * W) * (vel[2] * (vel[2] - (shift[2] / lapse))) + p)}
-        };
-
-        double norm[3][3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
-
-        double tau1[3][3] = {{0.0, 1.0, 0.0}, {1.0, 0.0, 0.0}, {1.0, 0.0, 0.0}};
-
-        double tau2[3][3] = {{0.0, 0.0, 1.0}, {0.0, 0.0, -1.0}, {0.0, 1.0, 0.0}};
-
-        double q_local[70], flux_local[70], flux[70];
-        for (int d = 0; d < 3; d++) {
-          gr_ultra_rel_euler->rotate_to_local_func(
-            gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], q, q_local
-          );
-          gkyl_gr_ultra_rel_euler_flux(gas_gamma, q_local, flux_local);
-          gr_ultra_rel_euler->rotate_to_global_func(
-            gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], flux_local, flux
-          );
-
-          for (int i = 0; i < 4; i++) {
-            TEST_CHECK(gkyl_compare(flux[i], fluxes[d][i], 1e-1));
-          }
-        }
-
-        double q_l[70], q_g[70];
-        for (int d = 0; d < 3; d++) {
-          gkyl_wv_eqn_rotate_to_local(gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], q, q_l);
-          gkyl_wv_eqn_rotate_to_global(gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], q_l, q_g);
-
-          for (int i = 0; i < 70; i++) {
-            TEST_CHECK(gkyl_compare(q[i], q_g[i], 1e-13));
-          }
-
-          double w1[70], q1[70];
-          gr_ultra_rel_euler->cons_to_riem(gr_ultra_rel_euler, q_local, q_local, w1);
-          gr_ultra_rel_euler->riem_to_cons(gr_ultra_rel_euler, q_local, w1, q1);
-
-          for (int i = 0; i < 70; i++) {
-            TEST_CHECK(gkyl_compare(q_local[i], q1[i], 1e-13));
-          }
-        }
-      }
-
-      for (int i = 0; i < 3; i++) {
-        gkyl_free(spatial_metric[i]);
-        gkyl_free(extrinsic_curvature[i]);
-        gkyl_free(shift_der[i]);
-
-        for (int j = 0; j < 3; j++) {
-          gkyl_free(spatial_metric_der[i][j]);
-        }
-        gkyl_free(spatial_metric_der[i]);
-      }
-      gkyl_free(spatial_metric);
-      gkyl_free(extrinsic_curvature);
-      gkyl_free(shift);
-      gkyl_free(vel);
-      gkyl_free(lapse_der);
-      gkyl_free(shift_der);
-      gkyl_free(spatial_metric_der);
+  *e = pow(10.0, rand_in(-2.0, 1.0));
+  double vel_sq = 0.0;
+  for (int i = 0; i < 3; ++i) {
+    vel[i] = rand_in(-1.0, 1.0);
+  }
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      vel_sq += mp->metric[i][j] * vel[i] * vel[j];
     }
   }
-
-  gkyl_wv_eqn_release(gr_ultra_rel_euler);
-  gkyl_gr_spacetime_release(spacetime);
+  double fac = sqrt(rand_in(0.0, vel_sq_max) / vel_sq);
+  for (int i = 0; i < 3; ++i) {
+    vel[i] *= fac;
+  }
 }
 
-void
-test_gr_ultra_rel_euler_basic_kerr_ho()
+static struct gkyl_wv_eqn *
+new_gr(double gas_gamma, enum gkyl_wv_gr_ultra_rel_euler_rp rp)
 {
-  double gas_gamma = 2.0;
-  // Currently this test only passes for very low (a = 0.2) values of the black hole spin.
-  // Need to track down why the flux errors appear at higher spin values. -JG
-  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 0.1, 0.2, 0.0, 0.0, 0.0);
-  struct gkyl_wv_eqn *gr_ultra_rel_euler =
-    gkyl_wv_gr_ultra_rel_euler_new(gas_gamma, GKYL_STATIC_GAUGE, 0, spacetime, false);
+  return gkyl_wv_gr_ultra_rel_euler_inew(&(struct gkyl_wv_gr_ultra_rel_euler_inp){
+    .gas_gamma = gas_gamma,
+    .rp_type = rp,
+  });
+}
 
-  TEST_CHECK(gr_ultra_rel_euler->num_equations == 70);
-  TEST_CHECK(gr_ultra_rel_euler->num_waves == 2);
+// Geometry of the face normal to direction dir at a point of a spacetime.
+static void
+face_geom(
+  const struct gkyl_gr_spacetime *spacetime, const double *xp, int dir,
+  struct gkyl_gr_metric_point *mp, struct gkyl_wave_cell_geom *cg
+)
+{
+  double flat[3][3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
+  spacetime->metric_point_func(spacetime, 0.0, xp[0], xp[1], xp[2], mp);
+  struct gkyl_gr_face_frame frame;
+  gkyl_gr_metric_point_face_frame(mp, flat[dir], flat[(dir + 1) % 3], flat[(dir + 2) % 3], &frame);
+  cg->kappa = 1.0;
+  cg->lenr[dir] = frame.lenr;
+  for (int i = 0; i < 3; ++i) {
+    cg->norm[dir][i] = frame.norm[i];
+    cg->tau1[dir][i] = frame.tau1[i];
+    cg->tau2[dir][i] = frame.tau2[i];
+    cg->shift[dir][i] = frame.shift[i];
+  }
+}
 
-  for (int x_ind = -10; x_ind < 11; x_ind++) {
-    for (int y_ind = -10; y_ind < 11; y_ind++) {
-      double x = 0.1 * x_ind;
-      double y = 0.1 * y_ind;
-
-      double rho = 1.0, u = 0.1, v = 0.1, w = 0.1;
-      double p = (gas_gamma - 1.0) * rho;
-
-      double spatial_det, lapse;
-      double *shift = gkyl_malloc(sizeof(double[3]));
-      bool in_excision_region;
-
-      double **spatial_metric = gkyl_malloc(sizeof(double *[3]));
-      for (int i = 0; i < 3; i++) {
-        spatial_metric[i] = gkyl_malloc(sizeof(double[3]));
-      }
-
-      double **extrinsic_curvature = gkyl_malloc(sizeof(double *[3]));
-      for (int i = 0; i < 3; i++) {
-        extrinsic_curvature[i] = gkyl_malloc(sizeof(double[3]));
-      }
-
-      double *lapse_der = gkyl_malloc(sizeof(double[3]));
-      double **shift_der = gkyl_malloc(sizeof(double *[3]));
-      for (int i = 0; i < 3; i++) {
-        shift_der[i] = gkyl_malloc(sizeof(double[3]));
-      }
-
-      double ***spatial_metric_der = gkyl_malloc(sizeof(double **[3]));
-      for (int i = 0; i < 3; i++) {
-        spatial_metric_der[i] = gkyl_malloc(sizeof(double *[3]));
-
-        for (int j = 0; j < 3; j++) {
-          spatial_metric_der[i][j] = gkyl_malloc(sizeof(double[3]));
-        }
-      }
-
-      spacetime->spatial_metric_det_func(spacetime, 0.0, x, y, 0.0, &spatial_det);
-      spacetime->lapse_function_func(spacetime, 0.0, x, y, 0.0, &lapse);
-      spacetime->shift_vector_func(spacetime, 0.0, x, y, 0.0, &shift);
-      spacetime->excision_region_func(spacetime, 0.0, x, y, 0.0, &in_excision_region);
-
-      spacetime->spatial_metric_tensor_func(spacetime, 0.0, x, y, 0.0, &spatial_metric);
-      spacetime->extrinsic_curvature_tensor_func(
-        spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &extrinsic_curvature
+// With the identity metric the waves, speeds and fluctuations are those of the special
+// relativistic object.
+void
+test_flat(void)
+{
+  srand(11);
+  struct gkyl_gr_metric_point mp = {
+    .lapse = 1.0,
+    .metric = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}},
+  };
+  for (int g = 0; g < NUM_GAS_GAMMA; ++g) {
+    for (int r = 0; r < NUM_RP; ++r) {
+      struct gkyl_wv_eqn *gr = new_gr(gas_gammas[g], gr_rps[r]);
+      struct gkyl_wv_eqn *sr = gkyl_wv_sr_ultra_rel_euler_inew(
+        &(struct gkyl_wv_sr_ultra_rel_euler_inp){.gas_gamma = gas_gammas[g], .rp_type = sr_rps[r]}
       );
-
-      spacetime->lapse_function_der_func(
-        spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &lapse_der
-      );
-      spacetime->shift_vector_der_func(
-        spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0), &shift_der
-      );
-      spacetime->spatial_metric_tensor_der_func(
-        spacetime, 0.0, x, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &spatial_metric_der
-      );
-
-      double *vel = gkyl_malloc(sizeof(double[3]));
-      vel[0] = u;
-      vel[1] = v;
-      vel[2] = w;
-
-      double v_sq = 0.0;
-      for (int i = 0; i < 3; i++) {
-        for (int j = 0; j < 3; j++) {
-          v_sq += spatial_metric[i][j] * vel[i] * vel[j];
+      TEST_CHECK(gr->type == GKYL_EQN_GR_ULTRA_REL_EULER);
+      TEST_CHECK(gr->num_equations == 4);
+      TEST_CHECK(gr->num_waves == sr->num_waves);
+      TEST_CHECK(gkyl_wv_gr_ultra_rel_euler_rp_type(gr) == gr_rps[r]);
+      double worst = 0.0;
+      for (int n = 0; n < 200; ++n) {
+        double e, vel[3], ql[4], qr[4], qflat[4], delta[4];
+        rand_prim(&mp, 0.8, &e, vel);
+        gkyl_wv_gr_ultra_rel_euler_cons_vars(gr, &mp, e, vel, ql);
+        gkyl_wv_sr_ultra_rel_euler_cons_vars(sr, e, vel, qflat);
+        for (int i = 0; i < 4; ++i) {
+          TEST_CHECK(fabs(ql[i] - qflat[i]) < 1.0e-14 * (1.0 + fabs(qflat[i])));
+        }
+        rand_prim(&mp, 0.8, &e, vel);
+        gkyl_wv_gr_ultra_rel_euler_cons_vars(gr, &mp, e, vel, qr);
+        for (int i = 0; i < 4; ++i) {
+          delta[i] = qr[i] - ql[i];
+        }
+        double wg[12], ws[12], sg[3], ss[3], amg[4], apg[4], ams[4], aps[4];
+        gkyl_wv_eqn_waves(gr, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, wg, sg);
+        gkyl_wv_eqn_waves(sr, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, ws, ss);
+        gkyl_wv_eqn_qfluct(gr, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, wg, sg, amg, apg);
+        gkyl_wv_eqn_qfluct(sr, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, ws, ss, ams, aps);
+        for (int k = 0; k < gr->num_waves; ++k) {
+          worst = fmax(worst, fabs(sg[k] - ss[k]));
+        }
+        for (int i = 0; i < 4 * gr->num_waves; ++i) {
+          worst = fmax(worst, fabs(wg[i] - ws[i]) / (1.0 + fabs(ws[i])));
+        }
+        for (int i = 0; i < 4; ++i) {
+          worst = fmax(worst, fabs(amg[i] - ams[i]) / (1.0 + fabs(ams[i])));
+          worst = fmax(worst, fabs(apg[i] - aps[i]) / (1.0 + fabs(aps[i])));
         }
       }
-
-      double W = 1.0 / sqrt(1.0 - v_sq);
-
-      if (!in_excision_region) {
-        double q[70];
-        q[0] = sqrt(spatial_det) * (((rho + p) * (W * W)) - p);
-        q[1] = sqrt(spatial_det) * (rho + p) * (W * W) * u;
-        q[2] = sqrt(spatial_det) * (rho + p) * (W * W) * v;
-        q[3] = sqrt(spatial_det) * (rho + p) * (W * W) * w;
-
-        q[4] = lapse;
-        q[5] = shift[0];
-        q[6] = shift[1];
-        q[7] = shift[2];
-
-        q[8] = spatial_metric[0][0];
-        q[9] = spatial_metric[0][1];
-        q[10] = spatial_metric[0][2];
-        q[11] = spatial_metric[1][0];
-        q[12] = spatial_metric[1][1];
-        q[13] = spatial_metric[1][2];
-        q[14] = spatial_metric[2][0];
-        q[15] = spatial_metric[2][1];
-        q[16] = spatial_metric[2][2];
-
-        q[17] = extrinsic_curvature[0][0];
-        q[18] = extrinsic_curvature[0][1];
-        q[19] = extrinsic_curvature[0][2];
-        q[20] = extrinsic_curvature[1][0];
-        q[21] = extrinsic_curvature[1][1];
-        q[22] = extrinsic_curvature[1][2];
-        q[23] = extrinsic_curvature[2][0];
-        q[24] = extrinsic_curvature[2][1];
-        q[25] = extrinsic_curvature[2][2];
-
-        q[26] = 1.0;
-
-        q[27] = lapse_der[0];
-        q[28] = lapse_der[1];
-        q[29] = lapse_der[2];
-        q[30] = shift_der[0][0];
-        q[31] = shift_der[0][1];
-        q[32] = shift_der[0][2];
-        q[33] = shift_der[1][0];
-        q[34] = shift_der[1][1];
-        q[35] = shift_der[1][2];
-        q[36] = shift_der[2][0];
-        q[37] = shift_der[2][1];
-        q[38] = shift_der[2][2];
-
-        q[39] = spatial_metric_der[0][0][0];
-        q[40] = spatial_metric_der[0][0][1];
-        q[41] = spatial_metric_der[0][0][2];
-        q[42] = spatial_metric_der[0][1][0];
-        q[43] = spatial_metric_der[0][1][1];
-        q[44] = spatial_metric_der[0][1][2];
-        q[45] = spatial_metric_der[0][2][0];
-        q[46] = spatial_metric_der[0][2][1];
-        q[47] = spatial_metric_der[0][2][2];
-
-        q[48] = spatial_metric_der[1][0][0];
-        q[49] = spatial_metric_der[1][0][1];
-        q[50] = spatial_metric_der[1][0][2];
-        q[51] = spatial_metric_der[1][1][0];
-        q[52] = spatial_metric_der[1][1][1];
-        q[53] = spatial_metric_der[1][1][2];
-        q[54] = spatial_metric_der[1][2][0];
-        q[55] = spatial_metric_der[1][2][1];
-        q[56] = spatial_metric_der[1][2][2];
-
-        q[57] = spatial_metric_der[2][0][0];
-        q[58] = spatial_metric_der[2][0][1];
-        q[59] = spatial_metric_der[2][0][2];
-        q[60] = spatial_metric_der[2][1][0];
-        q[61] = spatial_metric_der[2][1][1];
-        q[62] = spatial_metric_der[2][1][2];
-        q[63] = spatial_metric_der[2][2][0];
-        q[64] = spatial_metric_der[2][2][1];
-        q[65] = spatial_metric_der[2][2][2];
-
-        q[66] = 0.0;
-        q[67] = x;
-        q[68] = y;
-        q[69] = 0.0;
-
-        double prims[70];
-        gkyl_gr_ultra_rel_euler_prim_vars(gas_gamma, q, prims);
-
-        TEST_CHECK(gkyl_compare(prims[0], rho, 1e-1));
-        TEST_CHECK(gkyl_compare(prims[1], u, 1e-1));
-        TEST_CHECK(gkyl_compare(prims[2], v, 1e-1));
-        TEST_CHECK(gkyl_compare(prims[3], w, 1e-1));
-
-        // Calculate the fluxes using the reconstructed primitive variables, for now. -JG
-        rho = prims[0];
-        vel[0] = prims[1];
-        vel[1] = prims[2];
-        vel[2] = prims[3];
-        p = (gas_gamma - 1.0) * rho;
-        lapse = prims[4];
-        shift[0] = prims[5];
-        shift[1] = prims[6];
-        shift[2] = prims[7];
-
-        double fluxes[3][4] = {
-          {(lapse * sqrt(spatial_det)) *
-             ((((rho + p) * (W * W)) - p) * (vel[0] - (shift[0] / lapse)) + (p * vel[0])),
-           (lapse * sqrt(spatial_det)) *
-             ((rho + p) * (W * W) * (vel[0] * (vel[0] - (shift[0] / lapse))) + p),
-           (lapse * sqrt(spatial_det)) *
-             ((rho + p) * (W * W) * (vel[1] * (vel[0] - (shift[0] / lapse)))),
-           (lapse * sqrt(spatial_det)) *
-             ((rho + p) * (W * W) * (vel[2] * (vel[0] - (shift[0] / lapse))))},
-          {(lapse * sqrt(spatial_det)) *
-             ((((rho + p) * (W * W)) - p) * (vel[1] - (shift[1] / lapse)) + (p * vel[1])),
-           (lapse * sqrt(spatial_det)) *
-             ((rho + p) * (W * W) * (vel[0] * (vel[1] - (shift[1] / lapse)))),
-           (lapse * sqrt(spatial_det)) *
-             ((rho + p) * (W * W) * (vel[1] * (vel[1] - (shift[1] / lapse))) + p),
-           (lapse * sqrt(spatial_det)) *
-             ((rho + p) * (W * W) * (vel[2] * (vel[1] - (shift[1] / lapse))))},
-          {(lapse * sqrt(spatial_det)) *
-             ((((rho + p) * (W * W)) - p) * (vel[2] - (shift[2] / lapse)) + (p * vel[2])),
-           (lapse * sqrt(spatial_det)) *
-             ((rho + p) * (W * W) * (vel[0] * (vel[2] - (shift[2] / lapse)))),
-           (lapse * sqrt(spatial_det)) *
-             ((rho + p) * (W * W) * (vel[1] * (vel[2] - (shift[2] / lapse)))),
-           (lapse * sqrt(spatial_det)) *
-             ((rho + p) * (W * W) * (vel[2] * (vel[2] - (shift[2] / lapse))) + p)}
-        };
-
-        double norm[3][3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
-
-        double tau1[3][3] = {{0.0, 1.0, 0.0}, {1.0, 0.0, 0.0}, {1.0, 0.0, 0.0}};
-
-        double tau2[3][3] = {{0.0, 0.0, 1.0}, {0.0, 0.0, -1.0}, {0.0, 1.0, 0.0}};
-
-        double q_local[70], flux_local[70], flux[70];
-        for (int d = 0; d < 3; d++) {
-          gr_ultra_rel_euler->rotate_to_local_func(
-            gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], q, q_local
-          );
-          gkyl_gr_ultra_rel_euler_flux(gas_gamma, q_local, flux_local);
-          gr_ultra_rel_euler->rotate_to_global_func(
-            gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], flux_local, flux
-          );
-
-          for (int i = 0; i < 4; i++) {
-            TEST_CHECK(gkyl_compare(flux[i], fluxes[d][i], 1e-1));
-          }
-        }
-
-        double q_l[70], q_g[70];
-        for (int d = 0; d < 3; d++) {
-          gkyl_wv_eqn_rotate_to_local(gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], q, q_l);
-          gkyl_wv_eqn_rotate_to_global(gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], q_l, q_g);
-
-          for (int i = 0; i < 70; i++) {
-            TEST_CHECK(gkyl_compare(q[i], q_g[i], 1e-13));
-          }
-
-          double w1[70], q1[70];
-          gr_ultra_rel_euler->cons_to_riem(gr_ultra_rel_euler, q_local, q_local, w1);
-          gr_ultra_rel_euler->riem_to_cons(gr_ultra_rel_euler, q_local, w1, q1);
-
-          for (int i = 0; i < 70; i++) {
-            TEST_CHECK(gkyl_compare(q_local[i], q1[i], 1e-13));
-          }
-        }
-      }
-
-      for (int i = 0; i < 3; i++) {
-        gkyl_free(spatial_metric[i]);
-        gkyl_free(extrinsic_curvature[i]);
-        gkyl_free(shift_der[i]);
-
-        for (int j = 0; j < 3; j++) {
-          gkyl_free(spatial_metric_der[i][j]);
-        }
-        gkyl_free(spatial_metric_der[i]);
-      }
-      gkyl_free(spatial_metric);
-      gkyl_free(extrinsic_curvature);
-      gkyl_free(shift);
-      gkyl_free(vel);
-      gkyl_free(lapse_der);
-      gkyl_free(shift_der);
-      gkyl_free(spatial_metric_der);
+      TEST_CHECK(worst < 1.0e-13);
+      TEST_MSG("gas_gamma %g solver %d: flat difference %.3e", gas_gammas[g], r, worst);
+      gkyl_wv_eqn_release(gr);
+      gkyl_wv_eqn_release(sr);
     }
   }
-
-  gkyl_wv_eqn_release(gr_ultra_rel_euler);
-  gkyl_gr_spacetime_release(spacetime);
 }
 
-void
-test_gr_ultra_rel_euler_waves_minkowski_ho()
+// Characteristic speeds lambda-+ along the normal of a state in the frame of a face, from its
+// velocity in the frame: (v_x (1 - c^2) -+ c sqrt((1 - v^2) (1 - v_x^2 - c^2 v_t^2))) /
+// (1 - v^2 c^2), with c^2 = gas_gamma - 1 and v_t the tangential velocity.
+static void
+frame_speeds(const struct gkyl_wv_eqn *sr, const double *qlocal, double *lm, double *lp)
 {
-  double gas_gamma = 2.0;
-  struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
-  struct gkyl_wv_eqn *gr_ultra_rel_euler =
-    gkyl_wv_gr_ultra_rel_euler_new(gas_gamma, GKYL_STATIC_GAUGE, 0, spacetime, false);
+  double prim[4];
+  gkyl_wv_sr_ultra_rel_euler_prim_vars(sr, qlocal, prim);
+  double c2 = gkyl_wv_sr_ultra_rel_euler_gas_gamma(sr) - 1.0, vx = prim[1];
+  double vt2 = prim[2] * prim[2] + prim[3] * prim[3], v2 = vx * vx + vt2;
+  double root = sqrt(c2 * (1.0 - v2) * (1.0 - vx * vx - c2 * vt2));
+  *lm = (vx * (1.0 - c2) - root) / (1.0 - v2 * c2);
+  *lp = (vx * (1.0 - c2) + root) / (1.0 - v2 * c2);
+}
 
-  for (int x_ind = -10; x_ind < 11; x_ind++) {
-    for (int y_ind = -10; y_ind < 11; y_ind++) {
-      double x = 0.1 * x_ind;
-      double y = 0.1 * y_ind;
-
-      double rho_l = 1.0, u_l = 0.1, v_l = 0.2, w_l = 0.3;
-      double rho_r = 0.1, u_r = 0.2, v_r = 0.3, w_r = 0.4;
-      double p_l = (gas_gamma - 1.0) * rho_l;
-      double p_r = (gas_gamma - 1.0) * rho_r;
-
-      double spatial_det_l, spatial_det_r;
-      double lapse_l, lapse_r;
-      double *shift_l = gkyl_malloc(sizeof(double[3]));
-      double *shift_r = gkyl_malloc(sizeof(double[3]));
-
-      double **spatial_metric_l = gkyl_malloc(sizeof(double *[3]));
-      double **spatial_metric_r = gkyl_malloc(sizeof(double *[3]));
-      double **extrinsic_curvature_l = gkyl_malloc(sizeof(double *[3]));
-      double **extrinsic_curvature_r = gkyl_malloc(sizeof(double *[3]));
-      for (int i = 0; i < 3; i++) {
-        spatial_metric_l[i] = gkyl_malloc(sizeof(double[3]));
-        spatial_metric_r[i] = gkyl_malloc(sizeof(double[3]));
-        extrinsic_curvature_l[i] = gkyl_malloc(sizeof(double[3]));
-        extrinsic_curvature_r[i] = gkyl_malloc(sizeof(double[3]));
-      }
-
-      double *lapse_der_l = gkyl_malloc(sizeof(double[3]));
-      double *lapse_der_r = gkyl_malloc(sizeof(double[3]));
-      double **shift_der_l = gkyl_malloc(sizeof(double *[3]));
-      double **shift_der_r = gkyl_malloc(sizeof(double *[3]));
-      for (int i = 0; i < 3; i++) {
-        shift_der_l[i] = gkyl_malloc(sizeof(double[3]));
-        shift_der_r[i] = gkyl_malloc(sizeof(double[3]));
-      }
-
-      double ***spatial_metric_der_l = gkyl_malloc(sizeof(double **[3]));
-      double ***spatial_metric_der_r = gkyl_malloc(sizeof(double **[3]));
-      for (int i = 0; i < 3; i++) {
-        spatial_metric_der_l[i] = gkyl_malloc(sizeof(double *[3]));
-        spatial_metric_der_r[i] = gkyl_malloc(sizeof(double *[3]));
-
-        for (int j = 0; j < 3; j++) {
-          spatial_metric_der_l[i][j] = gkyl_malloc(sizeof(double[3]));
-          spatial_metric_der_r[i][j] = gkyl_malloc(sizeof(double[3]));
-        }
-      }
-
-      spacetime->spatial_metric_det_func(spacetime, 0.0, x - 0.1, y, 0.0, &spatial_det_l);
-      spacetime->spatial_metric_det_func(spacetime, 0.0, x + 0.1, y, 0.0, &spatial_det_r);
-      spacetime->lapse_function_func(spacetime, 0.0, x - 0.1, y, 0.0, &lapse_l);
-      spacetime->lapse_function_func(spacetime, 0.0, x + 0.1, y, 0.0, &lapse_r);
-      spacetime->shift_vector_func(spacetime, 0.0, x - 0.1, y, 0.0, &shift_l);
-      spacetime->shift_vector_func(spacetime, 0.0, x + 0.1, y, 0.0, &shift_r);
-
-      spacetime->spatial_metric_tensor_func(spacetime, 0.0, x - 0.1, y, 0.0, &spatial_metric_l);
-      spacetime->spatial_metric_tensor_func(spacetime, 0.0, x + 0.1, y, 0.0, &spatial_metric_r);
-      spacetime->extrinsic_curvature_tensor_func(
-        spacetime, 0.0, x - 0.1, y, 0.0, 0.1, 0.1, 0.1, &extrinsic_curvature_l
-      );
-      spacetime->extrinsic_curvature_tensor_func(
-        spacetime, 0.0, x + 0.1, y, 0.0, 0.1, 0.1, 0.1, &extrinsic_curvature_r
-      );
-
-      spacetime->lapse_function_der_func(
-        spacetime, 0.0, x - 0.1, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &lapse_der_l
-      );
-      spacetime->lapse_function_der_func(
-        spacetime, 0.0, x + 0.1, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &lapse_der_r
-      );
-      spacetime->shift_vector_der_func(
-        spacetime, 0.0, x - 0.1, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &shift_der_l
-      );
-      spacetime->shift_vector_der_func(
-        spacetime, 0.0, x + 0.1, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &shift_der_r
-      );
-      spacetime->spatial_metric_tensor_der_func(
-        spacetime, 0.0, x - 0.1, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &spatial_metric_der_l
-      );
-      spacetime->spatial_metric_tensor_der_func(
-        spacetime, 0.0, x + 0.1, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &spatial_metric_der_r
-      );
-
-      double *vel_l = gkyl_malloc(sizeof(double[3]));
-      double *vel_r = gkyl_malloc(sizeof(double[3]));
-      vel_l[0] = u_l;
-      vel_l[1] = v_l;
-      vel_l[2] = w_l;
-      vel_r[0] = u_r;
-      vel_r[1] = v_r;
-      vel_r[2] = w_r;
-
-      double v_sq_l = 0.0, v_sq_r = 0.0;
-      for (int i = 0; i < 3; i++) {
-        for (int j = 0; j < 3; j++) {
-          v_sq_l += spatial_metric_l[i][j] * vel_l[i] * vel_l[j];
-          v_sq_r += spatial_metric_r[i][j] * vel_r[i] * vel_r[j];
-        }
-      }
-
-      double W_l = 1.0 / sqrt(1.0 - v_sq_l);
-      double W_r = 1.0 / sqrt(1.0 - v_sq_r);
-
-      double ql[70], qr[70];
-      ql[0] = sqrt(spatial_det_l) * (((rho_l + p_l) * (W_l * W_l)) - p_l);
-      ql[1] = sqrt(spatial_det_l) * (rho_l + p_l) * (W_l * W_l) * u_l;
-      ql[2] = sqrt(spatial_det_l) * (rho_l + p_l) * (W_l * W_l) * v_l;
-      ql[3] = sqrt(spatial_det_l) * (rho_l + p_l) * (W_l * W_l) * w_l;
-
-      ql[4] = lapse_l;
-      ql[5] = shift_l[0];
-      ql[6] = shift_l[1];
-      ql[7] = shift_l[2];
-
-      ql[8] = spatial_metric_l[0][0];
-      ql[9] = spatial_metric_l[0][1];
-      ql[10] = spatial_metric_l[0][2];
-      ql[11] = spatial_metric_l[1][0];
-      ql[12] = spatial_metric_l[1][1];
-      ql[13] = spatial_metric_l[1][2];
-      ql[14] = spatial_metric_l[2][0];
-      ql[15] = spatial_metric_l[2][1];
-      ql[16] = spatial_metric_l[2][2];
-
-      ql[17] = extrinsic_curvature_l[0][0];
-      ql[18] = extrinsic_curvature_l[0][1];
-      ql[19] = extrinsic_curvature_l[0][2];
-      ql[20] = extrinsic_curvature_l[1][0];
-      ql[21] = extrinsic_curvature_l[1][1];
-      ql[22] = extrinsic_curvature_l[1][2];
-      ql[23] = extrinsic_curvature_l[2][0];
-      ql[24] = extrinsic_curvature_l[2][1];
-      ql[25] = extrinsic_curvature_l[2][2];
-
-      ql[26] = 1.0;
-
-      ql[27] = lapse_der_l[0];
-      ql[28] = lapse_der_l[1];
-      ql[29] = lapse_der_l[2];
-      ql[30] = shift_der_l[0][0];
-      ql[31] = shift_der_l[0][1];
-      ql[32] = shift_der_l[0][2];
-      ql[33] = shift_der_l[1][0];
-      ql[34] = shift_der_l[1][1];
-      ql[35] = shift_der_l[1][2];
-      ql[36] = shift_der_l[2][0];
-      ql[37] = shift_der_l[2][1];
-      ql[38] = shift_der_l[2][2];
-
-      ql[39] = spatial_metric_der_l[0][0][0];
-      ql[40] = spatial_metric_der_l[0][0][1];
-      ql[41] = spatial_metric_der_l[0][0][2];
-      ql[42] = spatial_metric_der_l[0][1][0];
-      ql[43] = spatial_metric_der_l[0][1][1];
-      ql[44] = spatial_metric_der_l[0][1][2];
-      ql[45] = spatial_metric_der_l[0][2][0];
-      ql[46] = spatial_metric_der_l[0][2][1];
-      ql[47] = spatial_metric_der_l[0][2][2];
-
-      ql[48] = spatial_metric_der_l[1][0][0];
-      ql[49] = spatial_metric_der_l[1][0][1];
-      ql[50] = spatial_metric_der_l[1][0][2];
-      ql[51] = spatial_metric_der_l[1][1][0];
-      ql[52] = spatial_metric_der_l[1][1][1];
-      ql[53] = spatial_metric_der_l[1][1][2];
-      ql[54] = spatial_metric_der_l[1][2][0];
-      ql[55] = spatial_metric_der_l[1][2][1];
-      ql[56] = spatial_metric_der_l[1][2][2];
-
-      ql[57] = spatial_metric_der_l[2][0][0];
-      ql[58] = spatial_metric_der_l[2][0][1];
-      ql[59] = spatial_metric_der_l[2][0][2];
-      ql[60] = spatial_metric_der_l[2][1][0];
-      ql[61] = spatial_metric_der_l[2][1][1];
-      ql[62] = spatial_metric_der_l[2][1][2];
-      ql[63] = spatial_metric_der_l[2][2][0];
-      ql[64] = spatial_metric_der_l[2][2][1];
-      ql[65] = spatial_metric_der_l[2][2][2];
-
-      ql[66] = 0.0;
-      ql[67] = x - 0.5;
-      ql[68] = y;
-      ql[69] = 0.0;
-
-      qr[0] = sqrt(spatial_det_r) * (((rho_r + p_r) * (W_r * W_r)) - p_r);
-      qr[1] = sqrt(spatial_det_r) * (rho_r + p_r) * (W_r * W_r) * u_r;
-      qr[2] = sqrt(spatial_det_r) * (rho_r + p_r) * (W_r * W_r) * v_r;
-      qr[3] = sqrt(spatial_det_r) * (rho_r + p_r) * (W_r * W_r) * w_r;
-
-      qr[4] = lapse_r;
-      qr[5] = shift_r[0];
-      qr[6] = shift_r[1];
-      qr[7] = shift_r[2];
-
-      qr[8] = spatial_metric_r[0][0];
-      qr[9] = spatial_metric_r[0][1];
-      qr[10] = spatial_metric_r[0][2];
-      qr[11] = spatial_metric_r[1][0];
-      qr[12] = spatial_metric_r[1][1];
-      qr[13] = spatial_metric_r[1][2];
-      qr[14] = spatial_metric_r[2][0];
-      qr[15] = spatial_metric_r[2][1];
-      qr[16] = spatial_metric_r[2][2];
-
-      qr[17] = extrinsic_curvature_r[0][0];
-      qr[18] = extrinsic_curvature_r[0][1];
-      qr[19] = extrinsic_curvature_r[0][2];
-      qr[20] = extrinsic_curvature_r[1][0];
-      qr[21] = extrinsic_curvature_r[1][1];
-      qr[22] = extrinsic_curvature_r[1][2];
-      qr[23] = extrinsic_curvature_r[2][0];
-      qr[24] = extrinsic_curvature_r[2][1];
-      qr[25] = extrinsic_curvature_r[2][2];
-
-      qr[26] = 1.0;
-
-      qr[27] = lapse_der_r[0];
-      qr[28] = lapse_der_r[1];
-      qr[29] = lapse_der_r[2];
-      qr[30] = shift_der_r[0][0];
-      qr[31] = shift_der_r[0][1];
-      qr[32] = shift_der_r[0][2];
-      qr[33] = shift_der_r[1][0];
-      qr[34] = shift_der_r[1][1];
-      qr[35] = shift_der_r[1][2];
-      qr[36] = shift_der_r[2][0];
-      qr[37] = shift_der_r[2][1];
-      qr[38] = shift_der_r[2][2];
-
-      qr[39] = spatial_metric_der_r[0][0][0];
-      qr[40] = spatial_metric_der_r[0][0][1];
-      qr[41] = spatial_metric_der_r[0][0][2];
-      qr[42] = spatial_metric_der_r[0][1][0];
-      qr[43] = spatial_metric_der_r[0][1][1];
-      qr[44] = spatial_metric_der_r[0][1][2];
-      qr[45] = spatial_metric_der_r[0][2][0];
-      qr[46] = spatial_metric_der_r[0][2][1];
-      qr[47] = spatial_metric_der_r[0][2][2];
-
-      qr[48] = spatial_metric_der_r[1][0][0];
-      qr[49] = spatial_metric_der_r[1][0][1];
-      qr[50] = spatial_metric_der_r[1][0][2];
-      qr[51] = spatial_metric_der_r[1][1][0];
-      qr[52] = spatial_metric_der_r[1][1][1];
-      qr[53] = spatial_metric_der_r[1][1][2];
-      qr[54] = spatial_metric_der_r[1][2][0];
-      qr[55] = spatial_metric_der_r[1][2][1];
-      qr[56] = spatial_metric_der_r[1][2][2];
-
-      qr[57] = spatial_metric_der_r[2][0][0];
-      qr[58] = spatial_metric_der_r[2][0][1];
-      qr[59] = spatial_metric_der_r[2][0][2];
-      qr[60] = spatial_metric_der_r[2][1][0];
-      qr[61] = spatial_metric_der_r[2][1][1];
-      qr[62] = spatial_metric_der_r[2][1][2];
-      qr[63] = spatial_metric_der_r[2][2][0];
-      qr[64] = spatial_metric_der_r[2][2][1];
-      qr[65] = spatial_metric_der_r[2][2][2];
-
-      qr[66] = 0.0;
-      qr[67] = x + 0.5;
-      qr[68] = y;
-      qr[69] = 0.0;
-
-      double norm[3][3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
-
-      double tau1[3][3] = {{0.0, 1.0, 0.0}, {1.0, 0.0, 0.0}, {1.0, 0.0, 0.0}};
-
-      double tau2[3][3] = {{0.0, 0.0, 1.0}, {0.0, 0.0, -1.0}, {0.0, 1.0, 0.0}};
-
-      for (int d = 0; d < 3; d++) {
-        double speeds[3], waves[3 * 70], waves_local[3 * 70];
-
-        double ql_local[70], qr_local[70];
-        gkyl_wv_eqn_rotate_to_local(gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], ql, ql_local);
-        gkyl_wv_eqn_rotate_to_local(gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], qr, qr_local);
-
-        double delta[70];
-        for (int i = 0; i < 70; i++) {
-          delta[i] = qr_local[i] - ql_local[i];
-        }
-
-        gkyl_wv_eqn_waves(
-          gr_ultra_rel_euler, GKYL_WV_LOW_ORDER_FLUX, delta, ql_local, qr_local, 1.0, 1.0,
-          waves_local, speeds
-        );
-
-        double apdq_local[70], amdq_local[70];
-        gkyl_wv_eqn_qfluct(
-          gr_ultra_rel_euler, GKYL_WV_LOW_ORDER_FLUX, ql_local, qr_local, 1.0, 1.0, waves_local,
-          speeds, amdq_local, apdq_local
-        );
-
-        for (int i = 0; i < 3; i++) {
-          gkyl_wv_eqn_rotate_to_global(
-            gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], &waves_local[i * 70], &waves[i * 70]
-          );
-        }
-
-        double apdq[70], amdq[70];
-        gkyl_wv_eqn_rotate_to_global(
-          gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], apdq_local, apdq
-        );
-        gkyl_wv_eqn_rotate_to_global(
-          gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], amdq_local, amdq
-        );
-
-        double fl_local[70], fr_local[70];
-        gkyl_gr_ultra_rel_euler_flux(gas_gamma, ql_local, fl_local);
-        gkyl_gr_ultra_rel_euler_flux(gas_gamma, qr_local, fr_local);
-
-        double fl[70], fr[70];
-        gkyl_wv_eqn_rotate_to_global(gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], fl_local, fl);
-        gkyl_wv_eqn_rotate_to_global(gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], fr_local, fr);
-
-        for (int i = 0; i < 70; i++) {
-          TEST_CHECK(gkyl_compare(fr[i] - fl[i], amdq[i] + apdq[i], 1e-13));
-        }
-      }
-
-      for (int i = 0; i < 3; i++) {
-        gkyl_free(spatial_metric_l[i]);
-        gkyl_free(spatial_metric_r[i]);
-        gkyl_free(extrinsic_curvature_l[i]);
-        gkyl_free(extrinsic_curvature_r[i]);
-        gkyl_free(shift_der_l[i]);
-        gkyl_free(shift_der_r[i]);
-
-        for (int j = 0; j < 3; j++) {
-          gkyl_free(spatial_metric_der_l[i][j]);
-          gkyl_free(spatial_metric_der_r[i][j]);
-        }
-        gkyl_free(spatial_metric_der_l[i]);
-        gkyl_free(spatial_metric_der_r[i]);
-      }
-      gkyl_free(spatial_metric_l);
-      gkyl_free(spatial_metric_r);
-      gkyl_free(extrinsic_curvature_l);
-      gkyl_free(extrinsic_curvature_r);
-      gkyl_free(shift_l);
-      gkyl_free(shift_r);
-      gkyl_free(vel_l);
-      gkyl_free(vel_r);
-      gkyl_free(lapse_der_l);
-      gkyl_free(lapse_der_r);
-      gkyl_free(shift_der_l);
-      gkyl_free(shift_der_r);
-      gkyl_free(spatial_metric_der_l);
-      gkyl_free(spatial_metric_der_r);
-    }
+// Waves of two states in the frame of a face with their speeds through the face, lenr s - shift.
+static void
+face_waves(
+  const struct gkyl_wv_eqn *gr, double lenr, double shift, const double *qll, const double *qrl,
+  double phil, double phir, double *waves, double *s
+)
+{
+  double delta[4];
+  for (int i = 0; i < 4; ++i) {
+    delta[i] = qrl[i] - qll[i];
   }
-
-  gkyl_wv_eqn_release(gr_ultra_rel_euler);
-  gkyl_gr_spacetime_release(spacetime);
+  gkyl_wv_eqn_waves(gr, GKYL_WV_HIGH_ORDER_FLUX, delta, qll, qrl, phil, phir, waves, s);
+  for (int k = 0; k < gr->num_waves; ++k) {
+    s[k] = lenr * s[k] - shift;
+  }
 }
 
-void
-test_gr_ultra_rel_euler_waves_schwarzschild_ho()
+// On faces of a Kerr spacetime: the frame round trip, the invariant domain, the largest speed of
+// a state through the face, and for each solver the waves sum to the jump and the fluctuations,
+// with the speeds through the face, sum to the jump of the flux through the face. The Lax waves
+// move at -+ the largest |lenr lambda - shift| of the two states. Next to a masked cell there are
+// no waves and no fluctuations, and the largest speed is that of the live state.
+static void
+kerr_faces(double gas_gamma)
 {
-  double gas_gamma = 2.0;
-  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 0.1, 0.0, 0.0, 0.0, 0.0);
-  struct gkyl_wv_eqn *gr_ultra_rel_euler =
-    gkyl_wv_gr_ultra_rel_euler_new(gas_gamma, GKYL_STATIC_GAUGE, 0, spacetime, false);
-
-  for (int x_ind = -10; x_ind < 11; x_ind++) {
-    for (int y_ind = -10; y_ind < 11; y_ind++) {
-      double x = 0.1 * x_ind;
-      double y = 0.1 * y_ind;
-
-      double rho_l = 1.0, u_l = 0.1, v_l = 0.2, w_l = 0.3;
-      double rho_r = 0.1, u_r = 0.2, v_r = 0.3, w_r = 0.4;
-      double p_l = (gas_gamma - 1.0) * rho_l;
-      double p_r = (gas_gamma - 1.0) * rho_r;
-
-      double spatial_det_l, spatial_det_r;
-      double lapse_l, lapse_r;
-      double *shift_l = gkyl_malloc(sizeof(double[3]));
-      double *shift_r = gkyl_malloc(sizeof(double[3]));
-      bool in_excision_region_l, in_excision_region_r;
-
-      double **spatial_metric_l = gkyl_malloc(sizeof(double *[3]));
-      double **spatial_metric_r = gkyl_malloc(sizeof(double *[3]));
-      double **extrinsic_curvature_l = gkyl_malloc(sizeof(double *[3]));
-      double **extrinsic_curvature_r = gkyl_malloc(sizeof(double *[3]));
-      for (int i = 0; i < 3; i++) {
-        spatial_metric_l[i] = gkyl_malloc(sizeof(double[3]));
-        spatial_metric_r[i] = gkyl_malloc(sizeof(double[3]));
-        extrinsic_curvature_l[i] = gkyl_malloc(sizeof(double[3]));
-        extrinsic_curvature_r[i] = gkyl_malloc(sizeof(double[3]));
-      }
-
-      double *lapse_der_l = gkyl_malloc(sizeof(double[3]));
-      double *lapse_der_r = gkyl_malloc(sizeof(double[3]));
-      double **shift_der_l = gkyl_malloc(sizeof(double *[3]));
-      double **shift_der_r = gkyl_malloc(sizeof(double *[3]));
-      for (int i = 0; i < 3; i++) {
-        shift_der_l[i] = gkyl_malloc(sizeof(double[3]));
-        shift_der_r[i] = gkyl_malloc(sizeof(double[3]));
-      }
-
-      double ***spatial_metric_der_l = gkyl_malloc(sizeof(double **[3]));
-      double ***spatial_metric_der_r = gkyl_malloc(sizeof(double **[3]));
-      for (int i = 0; i < 3; i++) {
-        spatial_metric_der_l[i] = gkyl_malloc(sizeof(double *[3]));
-        spatial_metric_der_r[i] = gkyl_malloc(sizeof(double *[3]));
-
-        for (int j = 0; j < 3; j++) {
-          spatial_metric_der_l[i][j] = gkyl_malloc(sizeof(double[3]));
-          spatial_metric_der_r[i][j] = gkyl_malloc(sizeof(double[3]));
-        }
-      }
-
-      spacetime->spatial_metric_det_func(spacetime, 0.0, x - 0.1, y, 0.0, &spatial_det_l);
-      spacetime->spatial_metric_det_func(spacetime, 0.0, x + 0.1, y, 0.0, &spatial_det_r);
-      spacetime->lapse_function_func(spacetime, 0.0, x - 0.1, y, 0.0, &lapse_l);
-      spacetime->lapse_function_func(spacetime, 0.0, x + 0.1, y, 0.0, &lapse_r);
-      spacetime->shift_vector_func(spacetime, 0.0, x - 0.1, y, 0.0, &shift_l);
-      spacetime->shift_vector_func(spacetime, 0.0, x + 0.1, y, 0.0, &shift_r);
-      spacetime->excision_region_func(spacetime, 0.0, x - 0.1, y, 0.0, &in_excision_region_l);
-      spacetime->excision_region_func(spacetime, 0.0, x + 0.1, y, 0.0, &in_excision_region_r);
-
-      spacetime->spatial_metric_tensor_func(spacetime, 0.0, x - 0.1, y, 0.0, &spatial_metric_l);
-      spacetime->spatial_metric_tensor_func(spacetime, 0.0, x + 0.1, y, 0.0, &spatial_metric_r);
-      spacetime->extrinsic_curvature_tensor_func(
-        spacetime, 0.0, x - 0.1, y, 0.0, 0.1, 0.1, 0.1, &extrinsic_curvature_l
-      );
-      spacetime->extrinsic_curvature_tensor_func(
-        spacetime, 0.0, x + 0.1, y, 0.0, 0.1, 0.1, 0.1, &extrinsic_curvature_r
-      );
-
-      spacetime->lapse_function_der_func(
-        spacetime, 0.0, x - 0.1, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &lapse_der_l
-      );
-      spacetime->lapse_function_der_func(
-        spacetime, 0.0, x + 0.1, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &lapse_der_r
-      );
-      spacetime->shift_vector_der_func(
-        spacetime, 0.0, x - 0.1, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &shift_der_l
-      );
-      spacetime->shift_vector_der_func(
-        spacetime, 0.0, x + 0.1, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &shift_der_r
-      );
-      spacetime->spatial_metric_tensor_der_func(
-        spacetime, 0.0, x - 0.1, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &spatial_metric_der_l
-      );
-      spacetime->spatial_metric_tensor_der_func(
-        spacetime, 0.0, x + 0.1, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &spatial_metric_der_r
-      );
-
-      double *vel_l = gkyl_malloc(sizeof(double[3]));
-      double *vel_r = gkyl_malloc(sizeof(double[3]));
-      vel_l[0] = u_l;
-      vel_l[1] = v_l;
-      vel_l[2] = w_l;
-      vel_r[0] = u_r;
-      vel_r[1] = v_r;
-      vel_r[2] = w_r;
-
-      double v_sq_l = 0.0, v_sq_r = 0.0;
-      for (int i = 0; i < 3; i++) {
-        for (int j = 0; j < 3; j++) {
-          v_sq_l += spatial_metric_l[i][j] * vel_l[i] * vel_l[j];
-          v_sq_r += spatial_metric_r[i][j] * vel_r[i] * vel_r[j];
-        }
-      }
-
-      double W_l = 1.0 / sqrt(1.0 - v_sq_l);
-      double W_r = 1.0 / sqrt(1.0 - v_sq_r);
-
-      if (!in_excision_region_l && !in_excision_region_r) {
-        double ql[70], qr[70];
-        ql[0] = sqrt(spatial_det_l) * (((rho_l + p_l) * (W_l * W_l)) - p_l);
-        ql[1] = sqrt(spatial_det_l) * (rho_l + p_l) * (W_l * W_l) * u_l;
-        ql[2] = sqrt(spatial_det_l) * (rho_l + p_l) * (W_l * W_l) * v_l;
-        ql[3] = sqrt(spatial_det_l) * (rho_l + p_l) * (W_l * W_l) * w_l;
-
-        ql[4] = lapse_l;
-        ql[5] = shift_l[0];
-        ql[6] = shift_l[1];
-        ql[7] = shift_l[2];
-
-        ql[8] = spatial_metric_l[0][0];
-        ql[9] = spatial_metric_l[0][1];
-        ql[10] = spatial_metric_l[0][2];
-        ql[11] = spatial_metric_l[1][0];
-        ql[12] = spatial_metric_l[1][1];
-        ql[13] = spatial_metric_l[1][2];
-        ql[14] = spatial_metric_l[2][0];
-        ql[15] = spatial_metric_l[2][1];
-        ql[16] = spatial_metric_l[2][2];
-
-        ql[17] = extrinsic_curvature_l[0][0];
-        ql[18] = extrinsic_curvature_l[0][1];
-        ql[19] = extrinsic_curvature_l[0][2];
-        ql[20] = extrinsic_curvature_l[1][0];
-        ql[21] = extrinsic_curvature_l[1][1];
-        ql[22] = extrinsic_curvature_l[1][2];
-        ql[23] = extrinsic_curvature_l[2][0];
-        ql[24] = extrinsic_curvature_l[2][1];
-        ql[25] = extrinsic_curvature_l[2][2];
-
-        ql[26] = 1.0;
-
-        ql[27] = lapse_der_l[0];
-        ql[28] = lapse_der_l[1];
-        ql[29] = lapse_der_l[2];
-        ql[30] = shift_der_l[0][0];
-        ql[31] = shift_der_l[0][1];
-        ql[32] = shift_der_l[0][2];
-        ql[33] = shift_der_l[1][0];
-        ql[34] = shift_der_l[1][1];
-        ql[35] = shift_der_l[1][2];
-        ql[36] = shift_der_l[2][0];
-        ql[37] = shift_der_l[2][1];
-        ql[38] = shift_der_l[2][2];
-
-        ql[39] = spatial_metric_der_l[0][0][0];
-        ql[40] = spatial_metric_der_l[0][0][1];
-        ql[41] = spatial_metric_der_l[0][0][2];
-        ql[42] = spatial_metric_der_l[0][1][0];
-        ql[43] = spatial_metric_der_l[0][1][1];
-        ql[44] = spatial_metric_der_l[0][1][2];
-        ql[45] = spatial_metric_der_l[0][2][0];
-        ql[46] = spatial_metric_der_l[0][2][1];
-        ql[47] = spatial_metric_der_l[0][2][2];
-
-        ql[48] = spatial_metric_der_l[1][0][0];
-        ql[49] = spatial_metric_der_l[1][0][1];
-        ql[50] = spatial_metric_der_l[1][0][2];
-        ql[51] = spatial_metric_der_l[1][1][0];
-        ql[52] = spatial_metric_der_l[1][1][1];
-        ql[53] = spatial_metric_der_l[1][1][2];
-        ql[54] = spatial_metric_der_l[1][2][0];
-        ql[55] = spatial_metric_der_l[1][2][1];
-        ql[56] = spatial_metric_der_l[1][2][2];
-
-        ql[57] = spatial_metric_der_l[2][0][0];
-        ql[58] = spatial_metric_der_l[2][0][1];
-        ql[59] = spatial_metric_der_l[2][0][2];
-        ql[60] = spatial_metric_der_l[2][1][0];
-        ql[61] = spatial_metric_der_l[2][1][1];
-        ql[62] = spatial_metric_der_l[2][1][2];
-        ql[63] = spatial_metric_der_l[2][2][0];
-        ql[64] = spatial_metric_der_l[2][2][1];
-        ql[65] = spatial_metric_der_l[2][2][2];
-
-        ql[66] = 0.0;
-        ql[67] = x - 0.5;
-        ql[68] = y;
-        ql[69] = 0.0;
-
-        qr[0] = sqrt(spatial_det_r) * (((rho_r + p_r) * (W_r * W_r)) - p_r);
-        qr[1] = sqrt(spatial_det_r) * (rho_r + p_r) * (W_r * W_r) * u_r;
-        qr[2] = sqrt(spatial_det_r) * (rho_r + p_r) * (W_r * W_r) * v_r;
-        qr[3] = sqrt(spatial_det_r) * (rho_r + p_r) * (W_r * W_r) * w_r;
-
-        qr[4] = lapse_r;
-        qr[5] = shift_r[0];
-        qr[6] = shift_r[1];
-        qr[7] = shift_r[2];
-
-        qr[8] = spatial_metric_r[0][0];
-        qr[9] = spatial_metric_r[0][1];
-        qr[10] = spatial_metric_r[0][2];
-        qr[11] = spatial_metric_r[1][0];
-        qr[12] = spatial_metric_r[1][1];
-        qr[13] = spatial_metric_r[1][2];
-        qr[14] = spatial_metric_r[2][0];
-        qr[15] = spatial_metric_r[2][1];
-        qr[16] = spatial_metric_r[2][2];
-
-        qr[17] = extrinsic_curvature_r[0][0];
-        qr[18] = extrinsic_curvature_r[0][1];
-        qr[19] = extrinsic_curvature_r[0][2];
-        qr[20] = extrinsic_curvature_r[1][0];
-        qr[21] = extrinsic_curvature_r[1][1];
-        qr[22] = extrinsic_curvature_r[1][2];
-        qr[23] = extrinsic_curvature_r[2][0];
-        qr[24] = extrinsic_curvature_r[2][1];
-        qr[25] = extrinsic_curvature_r[2][2];
-
-        qr[26] = 1.0;
-
-        qr[27] = lapse_der_r[0];
-        qr[28] = lapse_der_r[1];
-        qr[29] = lapse_der_r[2];
-        qr[30] = shift_der_r[0][0];
-        qr[31] = shift_der_r[0][1];
-        qr[32] = shift_der_r[0][2];
-        qr[33] = shift_der_r[1][0];
-        qr[34] = shift_der_r[1][1];
-        qr[35] = shift_der_r[1][2];
-        qr[36] = shift_der_r[2][0];
-        qr[37] = shift_der_r[2][1];
-        qr[38] = shift_der_r[2][2];
-
-        qr[39] = spatial_metric_der_r[0][0][0];
-        qr[40] = spatial_metric_der_r[0][0][1];
-        qr[41] = spatial_metric_der_r[0][0][2];
-        qr[42] = spatial_metric_der_r[0][1][0];
-        qr[43] = spatial_metric_der_r[0][1][1];
-        qr[44] = spatial_metric_der_r[0][1][2];
-        qr[45] = spatial_metric_der_r[0][2][0];
-        qr[46] = spatial_metric_der_r[0][2][1];
-        qr[47] = spatial_metric_der_r[0][2][2];
-
-        qr[48] = spatial_metric_der_r[1][0][0];
-        qr[49] = spatial_metric_der_r[1][0][1];
-        qr[50] = spatial_metric_der_r[1][0][2];
-        qr[51] = spatial_metric_der_r[1][1][0];
-        qr[52] = spatial_metric_der_r[1][1][1];
-        qr[53] = spatial_metric_der_r[1][1][2];
-        qr[54] = spatial_metric_der_r[1][2][0];
-        qr[55] = spatial_metric_der_r[1][2][1];
-        qr[56] = spatial_metric_der_r[1][2][2];
-
-        qr[57] = spatial_metric_der_r[2][0][0];
-        qr[58] = spatial_metric_der_r[2][0][1];
-        qr[59] = spatial_metric_der_r[2][0][2];
-        qr[60] = spatial_metric_der_r[2][1][0];
-        qr[61] = spatial_metric_der_r[2][1][1];
-        qr[62] = spatial_metric_der_r[2][1][2];
-        qr[63] = spatial_metric_der_r[2][2][0];
-        qr[64] = spatial_metric_der_r[2][2][1];
-        qr[65] = spatial_metric_der_r[2][2][2];
-
-        qr[66] = 0.0;
-        qr[67] = x + 0.5;
-        qr[68] = y;
-        qr[69] = 0.0;
-
-        double norm[3][3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
-
-        double tau1[3][3] = {{0.0, 1.0, 0.0}, {1.0, 0.0, 0.0}, {1.0, 0.0, 0.0}};
-
-        double tau2[3][3] = {{0.0, 0.0, 1.0}, {0.0, 0.0, -1.0}, {0.0, 1.0, 0.0}};
-
-        for (int d = 0; d < 3; d++) {
-          double speeds[3], waves[3 * 70], waves_local[3 * 70];
-
-          double ql_local[70], qr_local[70];
-          gkyl_wv_eqn_rotate_to_local(gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], ql, ql_local);
-          gkyl_wv_eqn_rotate_to_local(gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], qr, qr_local);
-
-          double delta[70];
-          for (int i = 0; i < 70; i++) {
-            delta[i] = qr_local[i] - ql_local[i];
+  srand(5);
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 1.0, 0.9, 0.0, 0.0, 0.0);
+  struct gkyl_wv_eqn *sr = gkyl_wv_sr_ultra_rel_euler_inew(&(struct gkyl_wv_sr_ultra_rel_euler_inp){
+    .gas_gamma = gas_gamma,
+    .rp_type = WV_SR_ULTRA_REL_EULER_RP_ROE,
+  });
+  double points[4][3] = {{2.5, 0.4, 0.3}, {-1.9, 1.6, -0.5}, {0.3, -2.2, 1.1}, {1.2, 1.1, 0.0}};
+  for (int r = 0; r < NUM_RP; ++r) {
+    struct gkyl_wv_eqn *gr = new_gr(gas_gamma, gr_rps[r]);
+    double worst_frame = 0.0, worst_speed = 0.0, worst_sum = 0.0, worst_fluct = 0.0;
+    double worst_masked = 0.0;
+    for (int pt = 0; pt < 4; ++pt) {
+      for (int dir = 0; dir < 3; ++dir) {
+        struct gkyl_gr_metric_point mp;
+        struct gkyl_wave_cell_geom cg;
+        face_geom(spacetime, points[pt], dir, &mp, &cg);
+        gr->set_face_geom_func(gr, &cg, dir);
+        const double *norm = cg.norm[dir], *tau1 = cg.tau1[dir], *tau2 = cg.tau2[dir];
+        double lenr = cg.lenr[dir], shift = cg.shift[dir][0];
+        for (int n = 0; n < 50; ++n) {
+          double e, vel[3], ql[4], qr[4], qll[4], qrl[4], back[4];
+          rand_prim(&mp, 0.8, &e, vel);
+          gkyl_wv_gr_ultra_rel_euler_cons_vars(gr, &mp, e, vel, ql);
+          rand_prim(&mp, 0.8, &e, vel);
+          gkyl_wv_gr_ultra_rel_euler_cons_vars(gr, &mp, e, vel, qr);
+          gkyl_wv_eqn_rotate_to_local(gr, tau1, tau2, norm, ql, qll);
+          gkyl_wv_eqn_rotate_to_local(gr, tau1, tau2, norm, qr, qrl);
+          gkyl_wv_eqn_rotate_to_global(gr, tau1, tau2, norm, qll, back);
+          for (int i = 0; i < 4; ++i) {
+            worst_frame = fmax(worst_frame, fabs(back[i] - ql[i]) / (1.0 + fabs(ql[i])));
           }
 
-          gkyl_wv_eqn_waves(
-            gr_ultra_rel_euler, GKYL_WV_LOW_ORDER_FLUX, delta, ql_local, qr_local, 1.0, 1.0,
-            waves_local, speeds
-          );
+          // The domain is E above the length of the momentum in the metric (its length in the
+          // frame); a NaN is outside.
+          double mom_len = sqrt(qll[1] * qll[1] + qll[2] * qll[2] + qll[3] * qll[3]);
+          double edge[4] = {1.01 * mom_len, ql[1], ql[2], ql[3]};
+          TEST_CHECK(gkyl_wv_eqn_check_inv(gr, ql) && gkyl_wv_eqn_check_inv(gr, qr));
+          TEST_CHECK(gkyl_wv_eqn_check_inv(gr, edge));
+          edge[0] = 0.99 * mom_len;
+          TEST_CHECK(!gkyl_wv_eqn_check_inv(gr, edge));
+          edge[0] = NAN;
+          TEST_CHECK(!gkyl_wv_eqn_check_inv(gr, edge));
 
-          double apdq_local[70], amdq_local[70];
-          gkyl_wv_eqn_qfluct(
-            gr_ultra_rel_euler, GKYL_WV_LOW_ORDER_FLUX, ql_local, qr_local, 1.0, 1.0, waves_local,
-            speeds, amdq_local, apdq_local
-          );
+          // Largest speed of each state through the face.
+          double lam[4], amax[2];
+          frame_speeds(sr, qll, &lam[0], &lam[1]);
+          frame_speeds(sr, qrl, &lam[2], &lam[3]);
+          amax[0] = fmax(fabs(lenr * lam[0] - shift), fabs(lenr * lam[1] - shift));
+          amax[1] = fmax(fabs(lenr * lam[2] - shift), fabs(lenr * lam[3] - shift));
+          worst_speed = fmax(worst_speed, fabs(gkyl_wv_eqn_max_speed(gr, ql) - amax[0]));
+          worst_speed = fmax(worst_speed, fabs(gkyl_wv_eqn_max_speed(gr, qr) - amax[1]));
 
-          for (int i = 0; i < 3; i++) {
-            gkyl_wv_eqn_rotate_to_global(
-              gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], &waves_local[i * 70], &waves[i * 70]
+          double waves[12], s[3], amdq[4], apdq[4], fl[4], fr[4], fjump[4];
+          face_waves(gr, lenr, shift, qll, qrl, 1.0, 1.0, waves, s);
+          gkyl_wv_eqn_qfluct(gr, GKYL_WV_HIGH_ORDER_FLUX, qll, qrl, 1.0, 1.0, waves, s, amdq, apdq);
+          gr->flux_func(gr, qll, fl);
+          gr->flux_func(gr, qrl, fr);
+          double jump_speed = gkyl_wv_eqn_flux_jump(gr, qll, qrl, fjump);
+          worst_speed = fmax(worst_speed, fabs(jump_speed - fmax(amax[0], amax[1])));
+          if (gr_rps[r] == WV_GR_ULTRA_REL_EULER_RP_LAX) {
+            worst_speed = fmax(worst_speed, fabs(s[0] + fmax(amax[0], amax[1])));
+            worst_speed = fmax(worst_speed, fabs(s[1] - fmax(amax[0], amax[1])));
+          }
+          for (int i = 0; i < 4; ++i) {
+            double wsum = 0.0, scale = 1.0 + fabs(qll[i]) + fabs(qrl[i]);
+            for (int k = 0; k < gr->num_waves; ++k) {
+              wsum += waves[4 * k + i];
+            }
+            worst_sum = fmax(worst_sum, fabs(wsum - (qrl[i] - qll[i])) / scale);
+            worst_fluct = fmax(worst_fluct, fabs(amdq[i] + apdq[i] - (fr[i] - fl[i])) / scale);
+            worst_fluct = fmax(worst_fluct, fabs(fjump[i] - (fr[i] - fl[i])) / scale);
+          }
+
+          // Masked lower cell, then masked upper cell: the masked side is a copy of the live one,
+          // so there are no waves and no fluctuations, and the speeds are those of the live state.
+          for (int m = 0; m < 2; ++m) {
+            double phil = m == 0 ? -1.0 : 1.0, phir = -phil;
+            face_waves(gr, lenr, shift, qll, qrl, phil, phir, waves, s);
+            gkyl_wv_eqn_qfluct(
+              gr, GKYL_WV_HIGH_ORDER_FLUX, qll, qrl, phil, phir, waves, s, amdq, apdq
             );
+            double smax = 0.0;
+            for (int k = 0; k < gr->num_waves; ++k) {
+              smax = fmax(smax, fabs(s[k]));
+            }
+            worst_masked =
+              fmax(worst_masked, fabs(smax - amax[m == 0 ? 1 : 0]) / amax[m == 0 ? 1 : 0]);
+            for (int i = 0; i < 4 * gr->num_waves; ++i) {
+              TEST_CHECK(waves[i] == 0.0);
+            }
+            for (int i = 0; i < 4; ++i) {
+              TEST_CHECK(amdq[i] == 0.0 && apdq[i] == 0.0);
+            }
           }
 
-          double apdq[70], amdq[70];
-          gkyl_wv_eqn_rotate_to_global(
-            gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], apdq_local, apdq
-          );
-          gkyl_wv_eqn_rotate_to_global(
-            gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], amdq_local, amdq
-          );
-
-          double fl_local[70], fr_local[70];
-          gkyl_gr_ultra_rel_euler_flux(gas_gamma, ql_local, fl_local);
-          gkyl_gr_ultra_rel_euler_flux(gas_gamma, qr_local, fr_local);
-
-          double fl[70], fr[70];
-          gkyl_wv_eqn_rotate_to_global(gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], fl_local, fl);
-          gkyl_wv_eqn_rotate_to_global(gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], fr_local, fr);
-
-          for (int i = 0; i < 70; i++) {
-            TEST_CHECK(gkyl_compare(fr[i] - fl[i], amdq[i] + apdq[i], 5e-12));
+          // Between two masked cells there are no waves.
+          face_waves(gr, lenr, shift, qll, qrl, -1.0, -1.0, waves, s);
+          for (int i = 0; i < 4 * gr->num_waves; ++i) {
+            TEST_CHECK(waves[i] == 0.0);
           }
         }
       }
-
-      for (int i = 0; i < 3; i++) {
-        gkyl_free(spatial_metric_l[i]);
-        gkyl_free(spatial_metric_r[i]);
-        gkyl_free(extrinsic_curvature_l[i]);
-        gkyl_free(extrinsic_curvature_r[i]);
-        gkyl_free(shift_der_l[i]);
-        gkyl_free(shift_der_r[i]);
-
-        for (int j = 0; j < 3; j++) {
-          gkyl_free(spatial_metric_der_l[i][j]);
-          gkyl_free(spatial_metric_der_r[i][j]);
-        }
-        gkyl_free(spatial_metric_der_l[i]);
-        gkyl_free(spatial_metric_der_r[i]);
-      }
-      gkyl_free(spatial_metric_l);
-      gkyl_free(spatial_metric_r);
-      gkyl_free(extrinsic_curvature_l);
-      gkyl_free(extrinsic_curvature_r);
-      gkyl_free(shift_l);
-      gkyl_free(shift_r);
-      gkyl_free(vel_l);
-      gkyl_free(vel_r);
-      gkyl_free(lapse_der_l);
-      gkyl_free(lapse_der_r);
-      gkyl_free(shift_der_l);
-      gkyl_free(shift_der_r);
-      gkyl_free(spatial_metric_der_l);
-      gkyl_free(spatial_metric_der_r);
     }
+    TEST_CHECK(worst_frame < 1.0e-13);
+    TEST_MSG("gas_gamma %g solver %d: frame round trip %.3e", gas_gamma, r, worst_frame);
+    TEST_CHECK(worst_speed < 1.0e-13);
+    TEST_MSG("gas_gamma %g solver %d: speeds through the face %.3e", gas_gamma, r, worst_speed);
+    TEST_CHECK(worst_sum < 1.0e-13);
+    TEST_MSG("gas_gamma %g solver %d: sum of the waves %.3e", gas_gamma, r, worst_sum);
+    TEST_CHECK(worst_fluct < 1.0e-12);
+    TEST_MSG("gas_gamma %g solver %d: sum of the fluctuations %.3e", gas_gamma, r, worst_fluct);
+    // HLL widens the Davis speeds by 1e-8 of the largest one.
+    TEST_CHECK(worst_masked < 1.0e-6);
+    TEST_MSG("gas_gamma %g solver %d: speed next to a masked cell %.3e", gas_gamma, r, worst_masked);
+    gkyl_wv_eqn_release(gr);
   }
-
-  gkyl_wv_eqn_release(gr_ultra_rel_euler);
+  gkyl_wv_eqn_release(sr);
   gkyl_gr_spacetime_release(spacetime);
 }
 
 void
-test_gr_ultra_rel_euler_waves_kerr_ho()
+test_kerr_faces(void)
 {
-  double gas_gamma = 2.0;
-  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 0.1, 0.9, 0.0, 0.0, 0.0);
-  struct gkyl_wv_eqn *gr_ultra_rel_euler =
-    gkyl_wv_gr_ultra_rel_euler_new(gas_gamma, GKYL_STATIC_GAUGE, 0, spacetime, false);
+  kerr_faces(4.0 / 3.0);
+}
 
-  for (int x_ind = -10; x_ind < 11; x_ind++) {
-    for (int y_ind = -10; y_ind < 11; y_ind++) {
-      double x = 0.1 * x_ind;
-      double y = 0.1 * y_ind;
+void
+test_kerr_faces_stiff(void)
+{
+  kerr_faces(2.0);
+}
 
-      double rho_l = 1.0, u_l = 0.1, v_l = 0.2, w_l = 0.3;
-      double rho_r = 0.1, u_r = 0.2, v_r = 0.3, w_r = 0.4;
-      double p_l = (gas_gamma - 1.0) * rho_l;
-      double p_r = (gas_gamma - 1.0) * rho_r;
-
-      double spatial_det_l, spatial_det_r;
-      double lapse_l, lapse_r;
-      double *shift_l = gkyl_malloc(sizeof(double[3]));
-      double *shift_r = gkyl_malloc(sizeof(double[3]));
-      bool in_excision_region_l, in_excision_region_r;
-
-      double **spatial_metric_l = gkyl_malloc(sizeof(double *[3]));
-      double **spatial_metric_r = gkyl_malloc(sizeof(double *[3]));
-      double **extrinsic_curvature_l = gkyl_malloc(sizeof(double *[3]));
-      double **extrinsic_curvature_r = gkyl_malloc(sizeof(double *[3]));
-      for (int i = 0; i < 3; i++) {
-        spatial_metric_l[i] = gkyl_malloc(sizeof(double[3]));
-        spatial_metric_r[i] = gkyl_malloc(sizeof(double[3]));
-        extrinsic_curvature_l[i] = gkyl_malloc(sizeof(double[3]));
-        extrinsic_curvature_r[i] = gkyl_malloc(sizeof(double[3]));
+// Primitive variables of the state built from them, at points of a Kerr spacetime.
+void
+test_prim_round_trip(void)
+{
+  srand(7);
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 1.0, 0.9, 0.0, 0.0, 0.0);
+  double points[4][3] = {{2.5, 0.4, 0.3}, {-1.9, 1.6, -0.5}, {0.3, -2.2, 1.1}, {1.2, 1.1, 0.0}};
+  for (int g = 0; g < NUM_GAS_GAMMA; ++g) {
+    struct gkyl_wv_eqn *gr = new_gr(gas_gammas[g], WV_GR_ULTRA_REL_EULER_RP_ROE);
+    double worst_e = 0.0, worst_vel = 0.0;
+    for (int pt = 0; pt < 4; ++pt) {
+      struct gkyl_gr_metric_point mp;
+      spacetime->metric_point_func(spacetime, 0.0, points[pt][0], points[pt][1], points[pt][2], &mp);
+      for (int n = 0; n < 200; ++n) {
+        double e, vel[3], q[4], prim[4];
+        rand_prim(&mp, 0.8, &e, vel);
+        gkyl_wv_gr_ultra_rel_euler_cons_vars(gr, &mp, e, vel, q);
+        gkyl_wv_gr_ultra_rel_euler_prim_vars(gr, &mp, q, prim);
+        worst_e = fmax(worst_e, fabs(prim[0] - e) / e);
+        for (int i = 0; i < 3; ++i) {
+          worst_vel = fmax(worst_vel, fabs(prim[1 + i] - vel[i]));
+        }
       }
+    }
+    TEST_CHECK(worst_e < 1.0e-12);
+    TEST_MSG("gas_gamma %g: energy density %.3e", gas_gammas[g], worst_e);
+    TEST_CHECK(worst_vel < 1.0e-13);
+    TEST_MSG("gas_gamma %g: velocity %.3e", gas_gammas[g], worst_vel);
+    gkyl_wv_eqn_release(gr);
+  }
+  gkyl_gr_spacetime_release(spacetime);
+}
 
-      double *lapse_der_l = gkyl_malloc(sizeof(double[3]));
-      double *lapse_der_r = gkyl_malloc(sizeof(double[3]));
-      double **shift_der_l = gkyl_malloc(sizeof(double *[3]));
-      double **shift_der_r = gkyl_malloc(sizeof(double *[3]));
-      for (int i = 0; i < 3; i++) {
-        shift_der_l[i] = gkyl_malloc(sizeof(double[3]));
-        shift_der_r[i] = gkyl_malloc(sizeof(double[3]));
+// The source against the form with the stress-energy tensor of the spacetime,
+// T^mu^nu = (e + p) u^mu u^nu + p g^mu^nu:
+// s_j = alpha sqrt(gamma) T^mu^nu d_j g_mu_nu / 2 and
+// s_E = alpha sqrt(gamma) [T^00 (beta^i beta^j K_ij - beta^i d_i alpha)
+//       + T^0i (2 beta^j K_ij - d_i alpha) + T^ij K_ij].
+static void
+source(double gas_gamma)
+{
+  srand(3);
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 1.0, 0.9, 0.0, 0.0, 0.0);
+  struct gkyl_wv_eqn *gr = new_gr(gas_gamma, WV_GR_ULTRA_REL_EULER_RP_ROE);
+  double points[3][3] = {{2.5, 0.4, 0.3}, {-1.9, 1.6, -0.5}, {0.3, -2.2, 1.1}};
+  double worst_mom = 0.0, worst_energy = 0.0;
+  for (int pt = 0; pt < 3; ++pt) {
+    struct gkyl_gr_metric_point mp;
+    spacetime->metric_point_func(spacetime, 0.0, points[pt][0], points[pt][1], points[pt][2], &mp);
+    double inv[3][3], kij[3][3];
+    double sqrt_det = sqrt(gkyl_gr_metric_point_inv(&mp, inv));
+    gkyl_gr_metric_point_extrinsic_curvature(&mp, kij);
+    double alpha = mp.lapse;
+    for (int n = 0; n < 50; ++n) {
+      double e, vel[3], q[4], rate[4];
+      rand_prim(&mp, 0.8, &e, vel);
+      gkyl_wv_gr_ultra_rel_euler_cons_vars(gr, &mp, e, vel, q);
+      gr_euler_source_ultra_rel_rate(gas_gamma, &mp, q, rate);
+      double vel_sq = 0.0;
+      for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+          vel_sq += mp.metric[i][j] * vel[i] * vel[j];
+        }
       }
+      double lorentz = 1.0 / sqrt(1.0 - vel_sq);
+      double pr = (gas_gamma - 1.0) * e;
 
-      double ***spatial_metric_der_l = gkyl_malloc(sizeof(double **[3]));
-      double ***spatial_metric_der_r = gkyl_malloc(sizeof(double **[3]));
-      for (int i = 0; i < 3; i++) {
-        spatial_metric_der_l[i] = gkyl_malloc(sizeof(double *[3]));
-        spatial_metric_der_r[i] = gkyl_malloc(sizeof(double *[3]));
-
-        for (int j = 0; j < 3; j++) {
-          spatial_metric_der_l[i][j] = gkyl_malloc(sizeof(double[3]));
-          spatial_metric_der_r[i][j] = gkyl_malloc(sizeof(double[3]));
+      // u^0 = W/alpha, u^i = W (v^i - beta^i/alpha).
+      double four_vel[4] = {lorentz / alpha, 0.0, 0.0, 0.0}, inv_g[4][4], stress[4][4];
+      inv_g[0][0] = -1.0 / (alpha * alpha);
+      for (int i = 0; i < 3; ++i) {
+        four_vel[1 + i] = lorentz * (vel[i] - mp.shift[i] / alpha);
+        inv_g[0][1 + i] = inv_g[1 + i][0] = mp.shift[i] / (alpha * alpha);
+        for (int j = 0; j < 3; ++j) {
+          inv_g[1 + i][1 + j] = inv[i][j] - mp.shift[i] * mp.shift[j] / (alpha * alpha);
+        }
+      }
+      for (int m = 0; m < 4; ++m) {
+        for (int l = 0; l < 4; ++l) {
+          stress[m][l] = (e + pr) * four_vel[m] * four_vel[l] + pr * inv_g[m][l];
         }
       }
 
-      spacetime->spatial_metric_det_func(spacetime, 0.0, x - 0.1, y, 0.0, &spatial_det_l);
-      spacetime->spatial_metric_det_func(spacetime, 0.0, x + 0.1, y, 0.0, &spatial_det_r);
-      spacetime->lapse_function_func(spacetime, 0.0, x - 0.1, y, 0.0, &lapse_l);
-      spacetime->lapse_function_func(spacetime, 0.0, x + 0.1, y, 0.0, &lapse_r);
-      spacetime->shift_vector_func(spacetime, 0.0, x - 0.1, y, 0.0, &shift_l);
-      spacetime->shift_vector_func(spacetime, 0.0, x + 0.1, y, 0.0, &shift_r);
-      spacetime->excision_region_func(spacetime, 0.0, x - 0.1, y, 0.0, &in_excision_region_l);
-      spacetime->excision_region_func(spacetime, 0.0, x + 0.1, y, 0.0, &in_excision_region_r);
-
-      spacetime->spatial_metric_tensor_func(spacetime, 0.0, x - 0.1, y, 0.0, &spatial_metric_l);
-      spacetime->spatial_metric_tensor_func(spacetime, 0.0, x + 0.1, y, 0.0, &spatial_metric_r);
-      spacetime->extrinsic_curvature_tensor_func(
-        spacetime, 0.0, x - 0.1, y, 0.0, 0.1, 0.1, 0.1, &extrinsic_curvature_l
-      );
-      spacetime->extrinsic_curvature_tensor_func(
-        spacetime, 0.0, x + 0.1, y, 0.0, 0.1, 0.1, 0.1, &extrinsic_curvature_r
-      );
-
-      spacetime->lapse_function_der_func(
-        spacetime, 0.0, x - 0.1, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &lapse_der_l
-      );
-      spacetime->lapse_function_der_func(
-        spacetime, 0.0, x + 0.1, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &lapse_der_r
-      );
-      spacetime->shift_vector_der_func(
-        spacetime, 0.0, x - 0.1, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &shift_der_l
-      );
-      spacetime->shift_vector_der_func(
-        spacetime, 0.0, x + 0.1, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &shift_der_r
-      );
-      spacetime->spatial_metric_tensor_der_func(
-        spacetime, 0.0, x - 0.1, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &spatial_metric_der_l
-      );
-      spacetime->spatial_metric_tensor_der_func(
-        spacetime, 0.0, x + 0.1, y, 0.0, pow(10.0, -8.0), pow(10.0, -8.0), pow(10.0, -8.0),
-        &spatial_metric_der_r
-      );
-
-      double *vel_l = gkyl_malloc(sizeof(double[3]));
-      double *vel_r = gkyl_malloc(sizeof(double[3]));
-      vel_l[0] = u_l;
-      vel_l[1] = v_l;
-      vel_l[2] = w_l;
-      vel_r[0] = u_r;
-      vel_r[1] = v_r;
-      vel_r[2] = w_r;
-
-      double v_sq_l = 0.0, v_sq_r = 0.0;
-      for (int i = 0; i < 3; i++) {
-        for (int j = 0; j < 3; j++) {
-          v_sq_l += spatial_metric_l[i][j] * vel_l[i] * vel_l[j];
-          v_sq_r += spatial_metric_r[i][j] * vel_r[i] * vel_r[j];
-        }
-      }
-
-      double W_l = 1.0 / sqrt(1.0 - v_sq_l);
-      double W_r = 1.0 / sqrt(1.0 - v_sq_r);
-
-      if (!in_excision_region_l && !in_excision_region_r) {
-        double ql[70], qr[70];
-        ql[0] = sqrt(spatial_det_l) * (((rho_l + p_l) * (W_l * W_l)) - p_l);
-        ql[1] = sqrt(spatial_det_l) * (rho_l + p_l) * (W_l * W_l) * u_l;
-        ql[2] = sqrt(spatial_det_l) * (rho_l + p_l) * (W_l * W_l) * v_l;
-        ql[3] = sqrt(spatial_det_l) * (rho_l + p_l) * (W_l * W_l) * w_l;
-
-        ql[4] = lapse_l;
-        ql[5] = shift_l[0];
-        ql[6] = shift_l[1];
-        ql[7] = shift_l[2];
-
-        ql[8] = spatial_metric_l[0][0];
-        ql[9] = spatial_metric_l[0][1];
-        ql[10] = spatial_metric_l[0][2];
-        ql[11] = spatial_metric_l[1][0];
-        ql[12] = spatial_metric_l[1][1];
-        ql[13] = spatial_metric_l[1][2];
-        ql[14] = spatial_metric_l[2][0];
-        ql[15] = spatial_metric_l[2][1];
-        ql[16] = spatial_metric_l[2][2];
-
-        ql[17] = extrinsic_curvature_l[0][0];
-        ql[18] = extrinsic_curvature_l[0][1];
-        ql[19] = extrinsic_curvature_l[0][2];
-        ql[20] = extrinsic_curvature_l[1][0];
-        ql[21] = extrinsic_curvature_l[1][1];
-        ql[22] = extrinsic_curvature_l[1][2];
-        ql[23] = extrinsic_curvature_l[2][0];
-        ql[24] = extrinsic_curvature_l[2][1];
-        ql[25] = extrinsic_curvature_l[2][2];
-
-        ql[26] = 1.0;
-
-        ql[27] = lapse_der_l[0];
-        ql[28] = lapse_der_l[1];
-        ql[29] = lapse_der_l[2];
-        ql[30] = shift_der_l[0][0];
-        ql[31] = shift_der_l[0][1];
-        ql[32] = shift_der_l[0][2];
-        ql[33] = shift_der_l[1][0];
-        ql[34] = shift_der_l[1][1];
-        ql[35] = shift_der_l[1][2];
-        ql[36] = shift_der_l[2][0];
-        ql[37] = shift_der_l[2][1];
-        ql[38] = shift_der_l[2][2];
-
-        ql[39] = spatial_metric_der_l[0][0][0];
-        ql[40] = spatial_metric_der_l[0][0][1];
-        ql[41] = spatial_metric_der_l[0][0][2];
-        ql[42] = spatial_metric_der_l[0][1][0];
-        ql[43] = spatial_metric_der_l[0][1][1];
-        ql[44] = spatial_metric_der_l[0][1][2];
-        ql[45] = spatial_metric_der_l[0][2][0];
-        ql[46] = spatial_metric_der_l[0][2][1];
-        ql[47] = spatial_metric_der_l[0][2][2];
-
-        ql[48] = spatial_metric_der_l[1][0][0];
-        ql[49] = spatial_metric_der_l[1][0][1];
-        ql[50] = spatial_metric_der_l[1][0][2];
-        ql[51] = spatial_metric_der_l[1][1][0];
-        ql[52] = spatial_metric_der_l[1][1][1];
-        ql[53] = spatial_metric_der_l[1][1][2];
-        ql[54] = spatial_metric_der_l[1][2][0];
-        ql[55] = spatial_metric_der_l[1][2][1];
-        ql[56] = spatial_metric_der_l[1][2][2];
-
-        ql[57] = spatial_metric_der_l[2][0][0];
-        ql[58] = spatial_metric_der_l[2][0][1];
-        ql[59] = spatial_metric_der_l[2][0][2];
-        ql[60] = spatial_metric_der_l[2][1][0];
-        ql[61] = spatial_metric_der_l[2][1][1];
-        ql[62] = spatial_metric_der_l[2][1][2];
-        ql[63] = spatial_metric_der_l[2][2][0];
-        ql[64] = spatial_metric_der_l[2][2][1];
-        ql[65] = spatial_metric_der_l[2][2][2];
-
-        ql[66] = 0.0;
-        ql[67] = x - 0.5;
-        ql[68] = y;
-        ql[69] = 0.0;
-
-        qr[0] = sqrt(spatial_det_r) * (((rho_r + p_r) * (W_r * W_r)) - p_r);
-        qr[1] = sqrt(spatial_det_r) * (rho_r + p_r) * (W_r * W_r) * u_r;
-        qr[2] = sqrt(spatial_det_r) * (rho_r + p_r) * (W_r * W_r) * v_r;
-        qr[3] = sqrt(spatial_det_r) * (rho_r + p_r) * (W_r * W_r) * w_r;
-
-        qr[4] = lapse_r;
-        qr[5] = shift_r[0];
-        qr[6] = shift_r[1];
-        qr[7] = shift_r[2];
-
-        qr[8] = spatial_metric_r[0][0];
-        qr[9] = spatial_metric_r[0][1];
-        qr[10] = spatial_metric_r[0][2];
-        qr[11] = spatial_metric_r[1][0];
-        qr[12] = spatial_metric_r[1][1];
-        qr[13] = spatial_metric_r[1][2];
-        qr[14] = spatial_metric_r[2][0];
-        qr[15] = spatial_metric_r[2][1];
-        qr[16] = spatial_metric_r[2][2];
-
-        qr[17] = extrinsic_curvature_r[0][0];
-        qr[18] = extrinsic_curvature_r[0][1];
-        qr[19] = extrinsic_curvature_r[0][2];
-        qr[20] = extrinsic_curvature_r[1][0];
-        qr[21] = extrinsic_curvature_r[1][1];
-        qr[22] = extrinsic_curvature_r[1][2];
-        qr[23] = extrinsic_curvature_r[2][0];
-        qr[24] = extrinsic_curvature_r[2][1];
-        qr[25] = extrinsic_curvature_r[2][2];
-
-        qr[26] = 1.0;
-
-        qr[27] = lapse_der_r[0];
-        qr[28] = lapse_der_r[1];
-        qr[29] = lapse_der_r[2];
-        qr[30] = shift_der_r[0][0];
-        qr[31] = shift_der_r[0][1];
-        qr[32] = shift_der_r[0][2];
-        qr[33] = shift_der_r[1][0];
-        qr[34] = shift_der_r[1][1];
-        qr[35] = shift_der_r[1][2];
-        qr[36] = shift_der_r[2][0];
-        qr[37] = shift_der_r[2][1];
-        qr[38] = shift_der_r[2][2];
-
-        qr[39] = spatial_metric_der_r[0][0][0];
-        qr[40] = spatial_metric_der_r[0][0][1];
-        qr[41] = spatial_metric_der_r[0][0][2];
-        qr[42] = spatial_metric_der_r[0][1][0];
-        qr[43] = spatial_metric_der_r[0][1][1];
-        qr[44] = spatial_metric_der_r[0][1][2];
-        qr[45] = spatial_metric_der_r[0][2][0];
-        qr[46] = spatial_metric_der_r[0][2][1];
-        qr[47] = spatial_metric_der_r[0][2][2];
-
-        qr[48] = spatial_metric_der_r[1][0][0];
-        qr[49] = spatial_metric_der_r[1][0][1];
-        qr[50] = spatial_metric_der_r[1][0][2];
-        qr[51] = spatial_metric_der_r[1][1][0];
-        qr[52] = spatial_metric_der_r[1][1][1];
-        qr[53] = spatial_metric_der_r[1][1][2];
-        qr[54] = spatial_metric_der_r[1][2][0];
-        qr[55] = spatial_metric_der_r[1][2][1];
-        qr[56] = spatial_metric_der_r[1][2][2];
-
-        qr[57] = spatial_metric_der_r[2][0][0];
-        qr[58] = spatial_metric_der_r[2][0][1];
-        qr[59] = spatial_metric_der_r[2][0][2];
-        qr[60] = spatial_metric_der_r[2][1][0];
-        qr[61] = spatial_metric_der_r[2][1][1];
-        qr[62] = spatial_metric_der_r[2][1][2];
-        qr[63] = spatial_metric_der_r[2][2][0];
-        qr[64] = spatial_metric_der_r[2][2][1];
-        qr[65] = spatial_metric_der_r[2][2][2];
-
-        qr[66] = 0.0;
-        qr[67] = x + 0.5;
-        qr[68] = y;
-        qr[69] = 0.0;
-
-        double norm[3][3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
-
-        double tau1[3][3] = {{0.0, 1.0, 0.0}, {1.0, 0.0, 0.0}, {1.0, 0.0, 0.0}};
-
-        double tau2[3][3] = {{0.0, 0.0, 1.0}, {0.0, 0.0, -1.0}, {0.0, 1.0, 0.0}};
-
-        for (int d = 0; d < 3; d++) {
-          double speeds[3], waves[3 * 70], waves_local[3 * 70];
-
-          double ql_local[70], qr_local[70];
-          gkyl_wv_eqn_rotate_to_local(gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], ql, ql_local);
-          gkyl_wv_eqn_rotate_to_local(gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], qr, qr_local);
-
-          double delta[70];
-          for (int i = 0; i < 70; i++) {
-            delta[i] = qr_local[i] - ql_local[i];
+      double scale = alpha * sqrt_det;
+      for (int j = 0; j < 3; ++j) {
+        // d_j g_00 = -2 alpha d_j alpha + d_j (gamma_kl beta^k beta^l), d_j g_0i = d_j (gamma_ik beta^k).
+        double dg00 = -2.0 * alpha * mp.dlapse[j], ref = 0.0;
+        for (int k = 0; k < 3; ++k) {
+          double dg0k = 0.0;
+          for (int l = 0; l < 3; ++l) {
+            dg00 += mp.dmetric[j][k][l] * mp.shift[k] * mp.shift[l] +
+                    2.0 * mp.metric[k][l] * mp.shift[k] * mp.dshift[j][l];
+            dg0k += mp.dmetric[j][k][l] * mp.shift[l] + mp.metric[k][l] * mp.dshift[j][l];
+            ref += 0.5 * stress[1 + k][1 + l] * mp.dmetric[j][k][l];
           }
-
-          gkyl_wv_eqn_waves(
-            gr_ultra_rel_euler, GKYL_WV_LOW_ORDER_FLUX, delta, ql_local, qr_local, 1.0, 1.0,
-            waves_local, speeds
-          );
-
-          double apdq_local[70], amdq_local[70];
-          gkyl_wv_eqn_qfluct(
-            gr_ultra_rel_euler, GKYL_WV_LOW_ORDER_FLUX, ql_local, qr_local, 1.0, 1.0, waves_local,
-            speeds, amdq_local, apdq_local
-          );
-
-          for (int i = 0; i < 3; i++) {
-            gkyl_wv_eqn_rotate_to_global(
-              gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], &waves_local[i * 70], &waves[i * 70]
-            );
-          }
-
-          double apdq[70], amdq[70];
-          gkyl_wv_eqn_rotate_to_global(
-            gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], apdq_local, apdq
-          );
-          gkyl_wv_eqn_rotate_to_global(
-            gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], amdq_local, amdq
-          );
-
-          double fl_local[70], fr_local[70];
-          gkyl_gr_ultra_rel_euler_flux(gas_gamma, ql_local, fl_local);
-          gkyl_gr_ultra_rel_euler_flux(gas_gamma, qr_local, fr_local);
-
-          double fl[70], fr[70];
-          gkyl_wv_eqn_rotate_to_global(gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], fl_local, fl);
-          gkyl_wv_eqn_rotate_to_global(gr_ultra_rel_euler, tau1[d], tau2[d], norm[d], fr_local, fr);
-
-          for (int i = 0; i < 70; i++) {
-            TEST_CHECK(gkyl_compare(fr[i] - fl[i], amdq[i] + apdq[i], 1e-11));
-          }
+          ref += stress[0][1 + k] * dg0k;
+        }
+        ref += 0.5 * stress[0][0] * dg00;
+        worst_mom = fmax(worst_mom, fabs(rate[1 + j] - scale * ref) / (1.0 + fabs(scale * ref)));
+      }
+      double ref = 0.0;
+      for (int i = 0; i < 3; ++i) {
+        ref -= stress[0][0] * mp.shift[i] * mp.dlapse[i] + stress[0][1 + i] * mp.dlapse[i];
+        for (int j = 0; j < 3; ++j) {
+          ref += (stress[0][0] * mp.shift[i] * mp.shift[j] + 2.0 * stress[0][1 + i] * mp.shift[j] +
+                  stress[1 + i][1 + j]) *
+                 kij[i][j];
         }
       }
+      worst_energy = fmax(worst_energy, fabs(rate[0] - scale * ref) / (1.0 + fabs(scale * ref)));
+    }
+  }
+  TEST_CHECK(worst_mom < 1.0e-12);
+  TEST_MSG("gas_gamma %g: momentum source %.3e", gas_gamma, worst_mom);
+  TEST_CHECK(worst_energy < 1.0e-12);
+  TEST_MSG("gas_gamma %g: energy source %.3e", gas_gamma, worst_energy);
+  gkyl_wv_eqn_release(gr);
+  gkyl_gr_spacetime_release(spacetime);
+}
 
-      for (int i = 0; i < 3; i++) {
-        gkyl_free(spatial_metric_l[i]);
-        gkyl_free(spatial_metric_r[i]);
-        gkyl_free(extrinsic_curvature_l[i]);
-        gkyl_free(extrinsic_curvature_r[i]);
-        gkyl_free(shift_der_l[i]);
-        gkyl_free(shift_der_r[i]);
+void
+test_source(void)
+{
+  source(4.0 / 3.0);
+}
 
-        for (int j = 0; j < 3; j++) {
-          gkyl_free(spatial_metric_der_l[i][j]);
-          gkyl_free(spatial_metric_der_r[i][j]);
-        }
-        gkyl_free(spatial_metric_der_l[i]);
-        gkyl_free(spatial_metric_der_r[i]);
-      }
-      gkyl_free(spatial_metric_l);
-      gkyl_free(spatial_metric_r);
-      gkyl_free(extrinsic_curvature_l);
-      gkyl_free(extrinsic_curvature_r);
-      gkyl_free(shift_l);
-      gkyl_free(shift_r);
-      gkyl_free(vel_l);
-      gkyl_free(vel_r);
-      gkyl_free(lapse_der_l);
-      gkyl_free(lapse_der_r);
-      gkyl_free(shift_der_l);
-      gkyl_free(shift_der_r);
-      gkyl_free(spatial_metric_der_l);
-      gkyl_free(spatial_metric_der_r);
+void
+test_source_stiff(void)
+{
+  source(2.0);
+}
+
+// The source updater on a grid around a Kerr black hole: every cell outside the mask takes the
+// Runge-Kutta step of the state sqrt(gamma) [E, S_i] in the metric of the slab (no derivatives
+// along z) and stays in the invariant domain, also for a time-step far above the time scale of
+// the source; masked cells are left as they are.
+void
+test_source_updater(void)
+{
+  srand(13);
+  double gas_gamma = 4.0 / 3.0;
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 0.3, 0.9, 2.5, 2.5, 0.0);
+  struct gkyl_wv_eqn *gr = new_gr(gas_gamma, WV_GR_ULTRA_REL_EULER_RP_ROE);
+
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 2, (double[]){0.0, 0.0}, (double[]){5.0, 5.0}, (int[]){16, 16});
+  struct gkyl_range range, range_ext;
+  gkyl_create_grid_ranges(&grid, (int[]){2, 2}, &range_ext, &range);
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 4, range_ext.volume);
+  struct gkyl_array *ref = gkyl_array_new(GKYL_DOUBLE, 4, range_ext.volume);
+  struct gkyl_array *mask = gkyl_array_new(GKYL_DOUBLE, 1, range_ext.volume);
+  gkyl_array_clear(fluid, 0.0);
+
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&range_ext, iter.idx);
+    double xc[3] = {0.0, 0.0, 0.0};
+    gkyl_rect_grid_cell_center(&grid, iter.idx, xc);
+    bool in_excision_region;
+    spacetime->excision_region_func(spacetime, 0.0, xc[0], xc[1], xc[2], &in_excision_region);
+    double *mask_c = gkyl_array_fetch(mask, loc);
+    mask_c[0] = in_excision_region ? -1.0 : 1.0;
+    if (!in_excision_region) {
+      struct gkyl_gr_metric_point mp;
+      double e, vel[3];
+      spacetime->metric_point_func(spacetime, 0.0, xc[0], xc[1], xc[2], &mp);
+      rand_prim(&mp, 0.95, &e, vel);
+      gkyl_wv_gr_ultra_rel_euler_cons_vars(gr, &mp, e, vel, gkyl_array_fetch(fluid, loc));
     }
   }
 
-  gkyl_wv_eqn_release(gr_ultra_rel_euler);
+  gkyl_gr_euler_source *source = gkyl_gr_euler_source_inew(&(struct gkyl_gr_euler_source_inp){
+    .grid = &grid,
+    .range = &range,
+    .range_ext = &range_ext,
+    .equation = gr,
+    .spacetime = spacetime,
+    .mask = mask,
+  });
+
+  double dts[2] = {0.01, 50.0};
+  int num_masked = 0;
+  for (int d = 0; d < 2; ++d) {
+    gkyl_array_copy(ref, fluid);
+    gkyl_gr_euler_source_advance(source, dts[d], fluid);
+    gkyl_range_iter_init(&iter, &range);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&range_ext, iter.idx);
+      const double *q = gkyl_array_cfetch(fluid, loc), *mask_c = gkyl_array_cfetch(mask, loc);
+      double *q_ref = gkyl_array_fetch(ref, loc);
+      if (mask_c[0] < 0.0) {
+        num_masked += 1;
+        for (int i = 0; i < 4; ++i) {
+          TEST_CHECK(q[i] == 0.0);
+        }
+        continue;
+      }
+      double xc[3] = {0.0, 0.0, 0.0}, inv[3][3], con_mom[3];
+      struct gkyl_gr_metric_point mp;
+      gkyl_rect_grid_cell_center(&grid, iter.idx, xc);
+      spacetime->metric_point_func(spacetime, 0.0, xc[0], xc[1], xc[2], &mp);
+      gkyl_gr_metric_point_slab(grid.ndim, &mp);
+      gr_euler_source_ultra_rel_step(gas_gamma, &mp, dts[d], q_ref);
+      for (int i = 0; i < 4; ++i) {
+        TEST_CHECK(fabs(q[i] - q_ref[i]) <= 1.0e-12 * q_ref[0]);
+      }
+      gkyl_gr_metric_point_inv(&mp, inv);
+      TEST_CHECK(q[0] > sqrt(gr_euler_source_con_mom(inv, q, con_mom)));
+    }
+  }
+  TEST_CHECK(num_masked > 0);
+
+  gkyl_gr_euler_source_release(source);
+  gkyl_array_release(fluid);
+  gkyl_array_release(ref);
+  gkyl_array_release(mask);
+  gkyl_wv_eqn_release(gr);
+  gkyl_gr_spacetime_release(spacetime);
+}
+
+static double
+minmod_limiter(double r, int type)
+{
+  return fmax(0.0, fmin(1.0, r));
+}
+
+// Joint limiter of the Lax pair: present for the Lax flux only; E and the momentum (as one
+// vector) each take their own factor, on both waves.
+void
+test_lax_limiter(void)
+{
+  struct gkyl_wv_eqn *roe = new_gr(4.0 / 3.0, WV_GR_ULTRA_REL_EULER_RP_ROE);
+  struct gkyl_wv_eqn *hll = new_gr(4.0 / 3.0, WV_GR_ULTRA_REL_EULER_RP_HLL);
+  struct gkyl_wv_eqn *lax = new_gr(4.0 / 3.0, WV_GR_ULTRA_REL_EULER_RP_LAX);
+  TEST_CHECK(roe->lax_limiter_func == 0 && hll->lax_limiter_func == 0);
+  TEST_CHECK(lax->lax_limiter_func != 0);
+
+  // Jumps across the face and across its neighbours. First set: E at an extremum on the lower
+  // side (factor 0); the momentum with projections 0.5 and 2 on its jump (factor 0.5), although
+  // its components taken one by one have ratios of both signs. Second set: E with equal jumps
+  // (factor 1); the momentum turned against its jump on the upper side (factor 0).
+  double jump[4] = {1.0, 3.0, 4.0, 0.0};
+  double jumpl[2][4] = {{-0.5, 4.0, 0.125, 7.0}, {1.0, 6.0, 8.0, 2.0}};
+  double jumpr[2][4] = {{2.0, 6.0, 8.0, -1.0}, {1.0, -4.0, 2.0, 5.0}};
+  double fac[2][4] = {{0.0, 0.5, 0.5, 0.5}, {1.0, 0.0, 0.0, 0.0}};
+  for (int c = 0; c < 2; ++c) {
+    double waves[8], ref[8];
+    for (int i = 0; i < 4; ++i) {
+      waves[i] = 0.3 * jump[i] + 0.1 * (i + 1);
+      waves[4 + i] = jump[i] - waves[i];
+      ref[i] = waves[i];
+      ref[4 + i] = waves[4 + i];
+    }
+    lax->lax_limiter_func(lax, minmod_limiter, 0, jumpl[c], jump, jumpr[c], waves);
+    for (int i = 0; i < 4; ++i) {
+      TEST_CHECK(fabs(waves[i] - fac[c][i] * ref[i]) < 1.0e-15);
+      TEST_CHECK(fabs(waves[4 + i] - fac[c][i] * ref[4 + i]) < 1.0e-15);
+    }
+  }
+
+  gkyl_wv_eqn_release(roe);
+  gkyl_wv_eqn_release(hll);
+  gkyl_wv_eqn_release(lax);
+}
+
+// The numerical flux of a face with its lenr and shift, and the functions of a node. With lenr 1
+// and shift 0 the flux is that of the special relativistic object. On faces of a Kerr spacetime
+// it is the flux of the left state through the face plus the left-going fluctuation of the wave
+// functions of the object with the speeds through the face, and the flux of a state through the
+// face when the two states are equal. The primitive variables of a node are those of
+// gkyl_wv_gr_ultra_rel_euler_prim_vars, its flux in closed form is the flux in the frame of the face rotated back, its
+// speeds are those of the frame through the face, and its source is that of the cell source.
+void
+test_numerical_flux(void)
+{
+  srand(17);
+  double gas_gamma = 4.0 / 3.0;
+  struct gkyl_gr_metric_point flat_mp = {
+    .lapse = 1.0,
+    .metric = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}},
+  };
+  for (int r = 0; r < NUM_RP; ++r) {
+    struct gkyl_wv_eqn *gr = new_gr(gas_gamma, gr_rps[r]);
+    struct gkyl_wv_eqn *sr =
+      gkyl_wv_sr_ultra_rel_euler_inew(&(struct gkyl_wv_sr_ultra_rel_euler_inp){
+        .gas_gamma = gas_gamma,
+        .rp_type = sr_rps[r],
+      });
+    double worst = 0.0;
+    for (int n = 0; n < 200; ++n) {
+      double ql[4], qr[4], fg[4], fs[4];
+      double e, vel[3];
+      rand_prim(&flat_mp, 0.8, &e, vel);
+      gkyl_wv_gr_ultra_rel_euler_cons_vars(gr, &flat_mp, e, vel, ql);
+      rand_prim(&flat_mp, 0.8, &e, vel);
+      gkyl_wv_gr_ultra_rel_euler_cons_vars(gr, &flat_mp, e, vel, qr);
+      double sg = gr_ultra_rel_euler_numerical_flux(gr, ql, qr, 1.0, 0.0, fg);
+      double ss = sr_ultra_rel_euler_numerical_flux(sr, ql, qr, fs);
+      worst = fmax(worst, fabs(sg - ss));
+      for (int i = 0; i < 4; ++i) {
+        worst = fmax(worst, fabs(fg[i] - fs[i]) / (1.0 + fabs(fs[i])));
+      }
+    }
+    TEST_CHECK(worst < 1.0e-14);
+    TEST_MSG("flat flux, solver %d: %g", r, worst);
+    gkyl_wv_eqn_release(sr);
+    gkyl_wv_eqn_release(gr);
+  }
+
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 1.0, 0.9, 0.0, 0.0, 0.0);
+  double points[4][3] = {{2.5, 0.4, 0.3}, {-1.9, 1.6, -0.5}, {0.3, -2.2, 1.1}, {1.2, 1.1, 0.0}};
+  const double ex[3] = {1.0, 0.0, 0.0}, ey[3] = {0.0, 1.0, 0.0}, ez[3] = {0.0, 0.0, 1.0};
+  for (int r = 0; r < NUM_RP; ++r) {
+    struct gkyl_wv_eqn *gr = new_gr(gas_gamma, gr_rps[r]);
+    double worst_fluct = 0.0, worst_same = 0.0, worst_prim = 0.0, worst_node = 0.0;
+    double worst_speed = 0.0, worst_src = 0.0;
+    for (int pt = 0; pt < 4; ++pt) {
+      for (int dir = 0; dir < 3; ++dir) {
+        struct gkyl_gr_metric_point mp;
+        struct gkyl_wave_cell_geom cg;
+        face_geom(spacetime, points[pt], dir, &mp, &cg);
+        gr->set_face_geom_func(gr, &cg, dir);
+        const double *norm = cg.norm[dir], *tau1 = cg.tau1[dir], *tau2 = cg.tau2[dir];
+        double lenr = cg.lenr[dir], shift = cg.shift[dir][0];
+        struct gkyl_gr_node_geom node = {.metric = mp};
+        gkyl_gr_metric_point_face_frame(&mp, ex, ey, ez, &node.frame);
+        double inv[3][3];
+        double sqrt_det = sqrt(gkyl_gr_metric_point_inv(&mp, inv));
+        for (int n = 0; n < 50; ++n) {
+          double ql[4], qr[4], qll[4], qrl[4], delta[4];
+          double e, vel[3];
+          rand_prim(&mp, 0.8, &e, vel);
+          gkyl_wv_gr_ultra_rel_euler_cons_vars(gr, &mp, e, vel, ql);
+          rand_prim(&mp, 0.8, &e, vel);
+          gkyl_wv_gr_ultra_rel_euler_cons_vars(gr, &mp, e, vel, qr);
+          gkyl_wv_eqn_rotate_to_local(gr, tau1, tau2, norm, ql, qll);
+          gkyl_wv_eqn_rotate_to_local(gr, tau1, tau2, norm, qr, qrl);
+          for (int i = 0; i < 4; ++i) {
+            delta[i] = qrl[i] - qll[i];
+          }
+
+          // Flux of the left state plus the left-going fluctuation.
+          double waves[3 * 4], s[3], amdq[4], apdq[4], fl[4], flux[4];
+          gkyl_wv_eqn_waves(gr, GKYL_WV_HIGH_ORDER_FLUX, delta, qll, qrl, 1.0, 1.0, waves, s);
+          for (int k = 0; k < gr->num_waves; ++k) {
+            s[k] = lenr * s[k] - shift;
+          }
+          gkyl_wv_eqn_qfluct(gr, GKYL_WV_HIGH_ORDER_FLUX, qll, qrl, 1.0, 1.0, waves, s, amdq, apdq);
+          gr->flux_func(gr, qll, fl);
+          gr_ultra_rel_euler_numerical_flux(gr, qll, qrl, lenr, shift, flux);
+          for (int i = 0; i < 4; ++i) {
+            double scale = 1.0 + fabs(qll[i]) + fabs(qrl[i]);
+            worst_fluct = fmax(worst_fluct, fabs(flux[i] - (fl[i] + amdq[i])) / scale);
+          }
+
+          // Equal states: the flux of the state through the face.
+          gr_ultra_rel_euler_numerical_flux(gr, qll, qll, lenr, shift, flux);
+          for (int i = 0; i < 4; ++i) {
+            worst_same = fmax(worst_same, fabs(flux[i] - fl[i]) / (1.0 + fabs(qll[i])));
+          }
+
+          // Node functions.
+          double prim[6], pv[4], fnode[4], fback[4], lm, lp;
+          gr_ultra_rel_euler_node_prim(
+            gr, node.frame.norm, node.frame.tau1, node.frame.tau2, ql, prim
+          );
+          gkyl_wv_gr_ultra_rel_euler_prim_vars(gr, &mp, ql, pv);
+          for (int i = 0; i < 3; ++i) {
+            worst_prim = fmax(worst_prim, fabs(prim[i] - pv[1 + i]));
+          }
+          worst_prim =
+            fmax(worst_prim, fabs(prim[3] - (gas_gamma - 1.0) * sqrt_det * pv[0]) / ql[0]);
+          gr_ultra_rel_euler_node_flux(
+            mp.lapse, mp.shift, inv[dir][dir], dir, ql, prim, fnode, &lm, &lp
+          );
+          gkyl_wv_eqn_rotate_to_global(gr, tau1, tau2, norm, fl, fback);
+          for (int i = 0; i < 4; ++i) {
+            worst_node = fmax(worst_node, fabs(fnode[i] - fback[i]) / (1.0 + fabs(ql[i])));
+          }
+          double lm_frame, lp_frame;
+          struct sr_ultra_rel_euler_prim pframe;
+          sr_ultra_rel_euler_prim_vars(gas_gamma, qll, &pframe);
+          sr_ultra_rel_euler_speeds(gas_gamma, &pframe, &lm_frame, &lp_frame);
+          worst_speed = fmax(worst_speed, fabs(lm - (lenr * lm_frame - shift)));
+          worst_speed = fmax(worst_speed, fabs(lp - (lenr * lp_frame - shift)));
+
+          double rate[4], rate_mom[3];
+          gr_euler_source_ultra_rel_rate(gas_gamma, &mp, ql, rate);
+          double rate_energy = gr_euler_source_node_rate(
+            &mp, node.frame.norm, node.frame.tau1, node.frame.tau2, &ql[1], ql[0], prim, rate_mom
+          );
+          double scale = 1.0 + fabs(ql[0]);
+          worst_src = fmax(worst_src, fabs(rate_energy - rate[0]) / scale);
+          for (int i = 0; i < 3; ++i) {
+            worst_src = fmax(worst_src, fabs(rate_mom[i] - rate[1 + i]) / scale);
+          }
+        }
+      }
+    }
+    TEST_CHECK(worst_fluct < 1.0e-13);
+    TEST_MSG("flux against flux + fluctuation, solver %d: %g", r, worst_fluct);
+    TEST_CHECK(worst_same < 1.0e-13);
+    TEST_MSG("flux of equal states, solver %d: %g", r, worst_same);
+    TEST_CHECK(worst_prim < 1.0e-12);
+    TEST_MSG("node primitive variables: %g", worst_prim);
+    TEST_CHECK(worst_node < 1.0e-12);
+    TEST_MSG("node flux: %g", worst_node);
+    TEST_CHECK(worst_speed < 1.0e-12);
+    TEST_MSG("node speeds: %g", worst_speed);
+    TEST_CHECK(worst_src < 1.0e-12);
+    TEST_MSG("node source: %g", worst_src);
+    gkyl_wv_eqn_release(gr);
+  }
   gkyl_gr_spacetime_release(spacetime);
 }
 
 TEST_LIST = {
-  {"gr_ultra_rel_euler_basic_minkowski_ho", test_gr_ultra_rel_euler_basic_minkowski_ho},
-  {"gr_ultra_rel_euler_basic_schwarzschild_ho", test_gr_ultra_rel_euler_basic_schwarzschild_ho},
-  {"gr_ultra_rel_euler_basic_kerr_ho", test_gr_ultra_rel_euler_basic_kerr_ho},
-  {"gr_ultra_rel_euler_waves_minkowski_ho", test_gr_ultra_rel_euler_waves_minkowski_ho},
-  {"gr_ultra_rel_euler_waves_schwarzschild_ho", test_gr_ultra_rel_euler_waves_schwarzschild_ho},
-  {"gr_ultra_rel_euler_waves_kerr_ho", test_gr_ultra_rel_euler_waves_kerr_ho},
+  {"flat", test_flat},
+  {"kerr_faces", test_kerr_faces},
+  {"kerr_faces_stiff", test_kerr_faces_stiff},
+  {"prim_round_trip", test_prim_round_trip},
+  {"source", test_source},
+  {"source_stiff", test_source_stiff},
+  {"source_updater", test_source_updater},
+  {"lax_limiter", test_lax_limiter},
+  {"numerical_flux", test_numerical_flux},
   {NULL, NULL}
 };

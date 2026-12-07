@@ -80,6 +80,13 @@ struct vm_geom {
   struct gkyl_surf_and_vol_node_arrays *vierb_cov; // Covariant vierbein components
   struct gkyl_surf_and_vol_node_arrays *vierb_con; // Contravariant vierbein components
 
+  // Geometry of the GR Euler fluid species, from the spacetime (gkyl_dg_gr_fluid_geom): the
+  // metric, its gradient and an orthonormal frame at the interior Gauss-Legendre nodes of each
+  // cell, and the frames of the surface Gauss-Legendre nodes of its lower faces.
+  bool has_gr_fluids; // Whether a fluid species solves the GR Euler equations.
+  struct gkyl_array *gr_node_geom;
+  struct gkyl_array *gr_face_frame;
+
   // Geometry copy for initialization (for GPU only)
   struct gkyl_surf_and_vol_node_arrays *lapse_init; // lapse scalar (ADM \alpha)
   struct gkyl_surf_and_vol_node_arrays

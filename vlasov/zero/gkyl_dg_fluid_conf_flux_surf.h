@@ -16,9 +16,14 @@ struct gkyl_dg_fluid_conf_flux_surf_inp {
   // Configuration-space range for indexing the arrays below (a sub-range of their extended range).
   const struct gkyl_range *conf_range;
   // Wave equation object: selects the fluid equation (advection, Euler, isothermal Euler, SR
-  // Euler, canonical Poisson-bracket fluid) and is the Riemann solver of the Euler systems.
+  // Euler, GR Euler, canonical Poisson-bracket fluid) and is the Riemann solver of the Euler
+  // systems.
   const struct gkyl_wv_eqn *wv_eqn;
-  const struct gkyl_wave_geom *geom; // Wave geometry of the faces (the Euler systems).
+  // Wave geometry of the faces (the Euler systems in flat space).
+  const struct gkyl_wave_geom *geom;
+  // Frames of the surface Gauss-Legendre nodes of the lower faces of each cell (the GR Euler
+  // systems; gkyl_dg_gr_fluid_geom).
+  const struct gkyl_array *face_frame;
   const struct gkyl_array *u_i; // Advection velocity (advection).
   // Surface expansion of the characteristics on the lower faces of each cell, its sign at the
   // surface quadrature points and whether that sign is constant (canonical Poisson-bracket fluid).
@@ -41,7 +46,9 @@ struct gkyl_dg_fluid_conf_flux_surf_inp {
  * faces of a cell.
  *
  * The flux of an interface is that of the equation: the Riemann solver of the wave equation
- * object at the surface Gauss-Legendre points (Euler, isothermal Euler, SR Euler), or the upwind
+ * object at the surface Gauss-Legendre points (Euler, isothermal Euler, SR Euler; GR Euler, in
+ * the orthonormal frame of the face at each point and in the coordinates of the spacetime), or
+ * the upwind
  * flux of the continuous characteristics (advection: the advection velocity; canonical
  * Poisson-bracket fluid: alpha_surf). A face with a flux boundary condition stores the flux of
  * that condition instead: the absorbing wall of the Euler and isothermal Euler fluids, the flux

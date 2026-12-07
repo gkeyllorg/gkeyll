@@ -1,6 +1,6 @@
 // Unit tests of the ultra-relativistic special relativistic Euler equation object
-// (wv_sr_ultra_rel_euler): primitive recovery, fluxes, characteristic speeds and the Roe, HLL and
-// Lax Riemann solvers.
+// (wv_sr_ultra_rel_euler): primitive recovery, fluxes, characteristic speeds, the Roe, HLL and
+// Lax Riemann solvers, and the numerical flux of the DG surface terms.
 #include <acutest.h>
 
 #include <gkyl_util.h>
@@ -599,6 +599,92 @@ test_theta_to_admissible(void)
   gkyl_wv_eqn_release(eqn);
 }
 
+void
+test_numerical_flux(void)
+{
+  // The numerical flux of the DG surface terms, for random admissible pairs in three frames,
+  // relative to the larger E of the pair: it is F(q_l) + amdq and F(q_r) - apdq of the high-order
+  // waves of the object, to the conditioning of the fluxes of the pair (times
+  // 1/sqrt(gas_gamma - 1) for the Roe waves, as in riemann_identities), with the largest speed of
+  // those waves. It is consistent, F(q, q) = F(q), and for Roe and HLL it is F(q_l) when every
+  // wave moves to the right (pairs that flow along the normal faster than sound).
+  for (int g = 0; g < num_gas_gamma; ++g) {
+    double gas_gamma = gas_gammas[g];
+    for (int r = 0; r < 3; ++r) {
+      struct gkyl_wv_eqn *eqn = new_eqn(gas_gamma, rp_types[r]);
+      bool is_roe = rp_types[r] == WV_SR_ULTRA_REL_EULER_RP_ROE;
+      bool is_lax = rp_types[r] == WV_SR_ULTRA_REL_EULER_RP_LAX;
+      double amp = is_roe ? 1.0 / sqrt(gas_gamma - 1.0) : 1.0;
+      uint64_t st = 23;
+      double worst_left_cond = 0.0, worst_right_cond = 0.0, worst_speed = 0.0, worst_same = 0.0;
+      double worst_upwind = 0.0;
+      int num_upwind = 0;
+      for (int n = 0; n < 3000; ++n) {
+        double el, vl[3], er, vr[3], qgl[4], qgr[4];
+        random_prim(&st, n % 4 == 0, &el, vl);
+        random_prim(&st, n % 4 == 1, &er, vr);
+        gkyl_wv_sr_ultra_rel_euler_cons_vars(eqn, el, vl, qgl);
+        gkyl_wv_sr_ultra_rel_euler_cons_vars(eqn, er, vr, qgr);
+        double cond = DBL_EPSILON * fmax(press_cond(gas_gamma, qgl), press_cond(gas_gamma, qgr));
+        for (int d = 0; d < 3; ++d) {
+          double ql[4], qr[4], fl[4], fr[4], waves[12], s[3], amdq[4], apdq[4], flux[4];
+          gkyl_wv_eqn_rotate_to_local(eqn, frames[d][1], frames[d][2], frames[d][0], qgl, ql);
+          gkyl_wv_eqn_rotate_to_local(eqn, frames[d][1], frames[d][2], frames[d][0], qgr, qr);
+          flux_of(gas_gamma, ql, fl);
+          flux_of(gas_gamma, qr, fr);
+          double smax_ref = solve_rp(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, waves, s, amdq, apdq);
+          double smax = sr_ultra_rel_euler_numerical_flux(eqn, ql, qr, flux);
+          double scale = fmax(ql[0], qr[0]);
+          for (int i = 0; i < 4; ++i) {
+            worst_left_cond =
+              fmax(worst_left_cond, fabs(flux[i] - (fl[i] + amdq[i])) / (scale * cond));
+            worst_right_cond =
+              fmax(worst_right_cond, fabs(flux[i] - (fr[i] - apdq[i])) / (scale * cond));
+          }
+          worst_speed = fmax(worst_speed, fabs(smax - smax_ref));
+
+          sr_ultra_rel_euler_numerical_flux(eqn, ql, ql, flux);
+          for (int i = 0; i < 4; ++i) {
+            worst_same = fmax(worst_same, fabs(flux[i] - fl[i]) / ql[0]);
+          }
+        }
+
+        // A pair that flows along x at 0.9 to 0.99 of the speed of light with a small tangential
+        // velocity: every wave moves to the right when the sound speed is below the flow speed.
+        double vlx[3] = {0.9 + 0.09 * rnd(&st), 0.05 * (2.0 * rnd(&st) - 1.0), 0.0};
+        double vrx[3] = {0.9 + 0.09 * rnd(&st), 0.0, 0.05 * (2.0 * rnd(&st) - 1.0)};
+        double ql[4], qr[4], fl[4], waves[12], s[3], amdq[4], apdq[4], flux[4];
+        gkyl_wv_sr_ultra_rel_euler_cons_vars(eqn, el, vlx, ql);
+        gkyl_wv_sr_ultra_rel_euler_cons_vars(eqn, er, vrx, qr);
+        solve_rp(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, waves, s, amdq, apdq);
+        if (s[0] > 0.0 && !is_lax) {
+          flux_of(gas_gamma, ql, fl);
+          sr_ultra_rel_euler_numerical_flux(eqn, ql, qr, flux);
+          for (int i = 0; i < 4; ++i) {
+            worst_upwind = fmax(worst_upwind, fabs(flux[i] - fl[i]) / ql[0]);
+          }
+          num_upwind += 1;
+        }
+      }
+      TEST_CHECK(
+        worst_left_cond <= 16.0 * amp && worst_right_cond <= 16.0 * amp &&
+        worst_speed <= 4.0 * DBL_EPSILON && worst_same <= 4.0 * DBL_EPSILON &&
+        worst_upwind <= 4.0 * DBL_EPSILON
+      );
+      TEST_MSG(
+        "gas_gamma %g, %s: F - (F_l + amdq) %.2f of eps cond, F - (F_r - apdq) %.2f of eps cond, "
+        "speed %.2e, F(q, q) - F(q) %.2e, upwind F - F_l %.2e in %d pairs",
+        gas_gamma, rp_names[r], worst_left_cond, worst_right_cond, worst_speed, worst_same,
+        worst_upwind, num_upwind
+      );
+      // No pair is faster than sound at gas_gamma = 2 (sound moves at the speed of light).
+      TEST_CHECK(is_lax || gas_gamma == 2.0 || num_upwind > 1000);
+      TEST_MSG("gas_gamma %g, %s: %d pairs faster than sound", gas_gamma, rp_names[r], num_upwind);
+      gkyl_wv_eqn_release(eqn);
+    }
+  }
+}
+
 TEST_LIST = {
   {"object", test_object},
   {"prim_round_trip", test_prim_round_trip},
@@ -609,5 +695,6 @@ TEST_LIST = {
   {"roe_consistency", test_roe_consistency},
   {"low_order_lax", test_low_order_lax},
   {"theta_to_admissible", test_theta_to_admissible},
+  {"numerical_flux", test_numerical_flux},
   {NULL, NULL}
 };

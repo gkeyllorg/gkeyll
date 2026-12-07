@@ -1,4 +1,5 @@
 #include <math.h>
+#include <string.h>
 
 #include <gkyl_gr_metric_point.h>
 #include <gkyl_gr_spacetime_eval.h>
@@ -95,4 +96,12 @@ gkyl_gr_spacetime_eval_div_metric_inv(double t, const double *xn, double *fout, 
       fout[i] += dinv + inv[i][j] * dlog;
     }
   }
+}
+
+void
+gkyl_gr_spacetime_eval_metric_point(double t, const double *xn, double *fout, void *ctx)
+{
+  struct gkyl_gr_metric_point metric_point;
+  gr_spacetime_eval_metric_point(t, xn, ctx, &metric_point);
+  memcpy(fout, &metric_point, sizeof(metric_point));
 }

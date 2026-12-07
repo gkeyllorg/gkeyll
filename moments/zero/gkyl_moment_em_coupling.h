@@ -69,12 +69,6 @@ struct gkyl_moment_em_coupling_inp {
   double
     medium_kappa; // Stress-energy prefactor for coupled fluid-Einstein sources in plane-symmetric spacetimes.
 
-  bool
-    has_gr_ultra_rel_sources; // Run with general relativistic source terms (Euler equations, ultra-relativistic equation of state).
-  double
-    gr_ultra_rel_gas_gamma; // Adiabatic index for general relativistic Euler equations (ultra-relativistic equation of state).
-
-
   bool has_gr_twofluid_sources; // Run with general relativistic two-fluid source terms.
   double gr_twofluid_mass_elc; // Electron mass for general relativistic two-fluid equations.
   double gr_twofluid_mass_ion; // Ion mass for general relativistic two-fluid equations.

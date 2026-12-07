@@ -303,9 +303,9 @@ struct gkyl_vlasov_geom {
   enum gkyl_triad_preset_geom_type
     triad_preset_geom_type; // geom type for preset geometries for triads
   // Spacetime whose lapse, shift and spatial metric set the geometry of the GR fields, in place of
-  // the preset geometry (NULL to use the preset). The coordinates of the grid are the first cdim
-  // coordinates of the spacetime, the remaining ones being zero. Field only: not with kinetic
-  // species.
+  // the preset geometry (NULL to use the preset), and the geometry of the GR Euler fluid species.
+  // The coordinates of the grid are the first cdim coordinates of the spacetime, the remaining
+  // ones being zero. Not with kinetic species.
   const struct gkyl_gr_spacetime *spacetime;
 };
 
@@ -475,8 +475,15 @@ struct gkyl_vlasov_fluid_species {
   // (gkyl_wv_sr_euler; state [D, S_x, S_y, S_z, tau], polynomial order 1; a charged one couples to
   // the Maxwell field through the implicit source step, together with the Euler fluids of the
   // run, or through explicit sources with use_explicit_sources, with any of its equations of
-  // state), scalar advection, or a canonical Poisson bracket fluid. Its Riemann solver is the
-  // numerical flux of an Euler, isothermal Euler or SR Euler fluid.
+  // state), special relativistic Euler of an ultra-relativistic gas (gkyl_wv_sr_ultra_rel_euler;
+  // state [E, S_x, S_y, S_z], p = (gas_gamma - 1) e, polynomial order 1; it has no rest-mass
+  // density, so it carries no charge and couples to no field and to no other species), general
+  // relativistic Euler on the spacetime of the app (gkyl_wv_gr_euler; state
+  // sqrt(gamma) [D, S_x, S_y, S_z, tau] with the momentum index down in the coordinate basis,
+  // polynomial order 1, no charge) or of an ultra-relativistic gas (gkyl_wv_gr_ultra_rel_euler;
+  // state sqrt(gamma) [E, S_x, S_y, S_z]), scalar advection, or a canonical Poisson bracket fluid.
+  // Its Riemann solver is the numerical flux of an Euler, isothermal Euler, SR Euler,
+  // ultra-relativistic SR Euler or GR Euler fluid.
   struct gkyl_wv_eqn *equation;
   // Limiters of an Euler or isothermal Euler fluid. The vertex positivity limiter (Zhang-Shu,
   // polynomial order 1) is always applied: after every stage and after the implicit fluid-EM source
@@ -489,7 +496,8 @@ struct gkyl_vlasov_fluid_species {
   // which also flattens smooth extrema. At polynomial order 2 and above there is no positivity
   // limiter and the characteristic limiter is always applied. An SR Euler fluid has the vertex
   // positivity limiter alone, on D and on q = tau - |S|^2/(D + sqrt(D^2 + |S|^2)), which keeps the
-  // state admissible everywhere in the cell.
+  // state admissible everywhere in the cell; that of an ultra-relativistic gas acts on
+  // q = E - |S|.
   bool limit_fluid; // Apply the characteristic slope limiter at polynomial order 1 (default false).
   // A static fluid keeps its initial condition: it is never advanced and nothing adds to it, while
   // the other species and the field read its state (a collision partner that gives and takes

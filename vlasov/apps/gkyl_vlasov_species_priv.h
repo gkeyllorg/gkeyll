@@ -23,7 +23,9 @@
 #include <gkyl_dg_calc_em_vars.h>
 #include <gkyl_dg_calc_prim_vars.h>
 #include <gkyl_dg_calc_fluid_vars.h>
+#include <gkyl_dg_calc_gr_fluid_vars.h>
 #include <gkyl_dg_calc_sr_fluid_vars.h>
+#include <gkyl_dg_calc_sr_ultra_rel_fluid_vars.h>
 #include <gkyl_dg_calc_fluid_em_coupling.h>
 #include <gkyl_dg_calc_sr_vars.h>
 #include <gkyl_dg_canonical_pb_fluid.h>
@@ -35,7 +37,9 @@
 #include <gkyl_dg_gr_maxwell_surf_and_vol_nodes.h>
 #include <gkyl_dg_euler.h>
 #include <gkyl_dg_fluid_conf_flux_surf.h>
+#include <gkyl_dg_gr_euler.h>
 #include <gkyl_dg_sr_euler.h>
+#include <gkyl_dg_sr_ultra_rel_euler.h>
 #include <gkyl_dg_gaussian_filter.h>
 #include <gkyl_dg_maxwell.h>
 #include <gkyl_dg_updater_fluid.h>
@@ -1383,6 +1387,26 @@ struct vm_fluid_species {
       struct gkyl_array *sr_prim_out_host;
       struct gkyl_dg_calc_sr_fluid_vars *calc_sr_fluid_vars; // Recovery and positivity limiter.
     };
+    // Ultra-relativistic SR Euler
+    struct {
+      // Primitive variables at the interior Gauss-Legendre nodes, [v_x, v_y, v_z, p, 1/W^2] (read
+      // by the volume term), and the expansions [e, v_x, v_y, v_z] written with each frame.
+      struct gkyl_array *sr_ultra_rel_prim;
+      struct gkyl_array *sr_ultra_rel_prim_out;
+      struct gkyl_array *sr_ultra_rel_prim_out_host;
+      // Recovery and positivity limiter.
+      struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *calc_sr_ultra_rel_fluid_vars;
+    };
+    // GR Euler and ultra-relativistic GR Euler
+    struct {
+      // Primitive variables at the interior Gauss-Legendre nodes,
+      // [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2] (read by the volume term), and the expansions
+      // [rho, v^x, v^y, v^z, p] or [e, v^x, v^y, v^z] written with each frame.
+      struct gkyl_array *gr_prim;
+      struct gkyl_array *gr_prim_out;
+      // Recovery, positivity limiter and integrated quantities.
+      struct gkyl_dg_calc_gr_fluid_vars *calc_gr_fluid_vars;
+    };
     // Canonical PB Fluid such as incompressible Euler or Hasegawa-Wakatani
     struct {
       struct gkyl_array *
@@ -1441,6 +1465,9 @@ struct vm_fluid_species {
   struct gkyl_bc_basic *bc_up[3];
   // buffers of the fixed-function BCs per direction (allocated for the edges that have one)
   struct gkyl_array *bc_buffer_lo_fixed[3], *bc_buffer_up_fixed[3];
+  // Whether a fixed-function BC holds the initial condition of its ghost cells (GR Euler) or that
+  // of the boundary cells.
+  bool fixed_bc_holds_ghost;
   // Held state of the inflow and open BCs: the initial condition, read in the ghost cells (NULL
   // without such an edge).
   struct gkyl_array *bc_inflow_fixed;

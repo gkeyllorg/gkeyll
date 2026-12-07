@@ -1,5 +1,6 @@
 #include <gkyl_app.h>
 #include <gkyl_vlasov_priv.h>
+#include <gkyl_dg_gr_fluid_geom.h>
 #include <gkyl_dg_gr_maxwell_geom.h>
 #include <gkyl_dg_gr_maxwell_surf_and_vol_nodes.h>
 #include <gkyl_gr_spacetime_eval.h>
@@ -258,6 +259,30 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
   }
 }
 
+// Create the geometry of the GR Euler fluid species from the spacetime: sampled once, at the
+// physical positions of the nodes, on the host.
+static void
+vm_gr_fluid_geom_new(struct gkyl_vlasov_app *app, struct vm_geom *vmg)
+{
+  struct gkyl_dg_gr_fluid_geom *sampler =
+    gkyl_dg_gr_fluid_geom_inew(&(struct gkyl_dg_gr_fluid_geom_inp){
+      .grid = &app->grid,
+      .cbasis = &app->basis,
+      .spacetime = vmg->info.spacetime,
+      .geom = app->geom,
+      .c2p_func = vm_pos_c2p,
+      .c2p_func_ctx = app->pos_map,
+    });
+  vmg->gr_node_geom =
+    gkyl_array_new(GKYL_USER, gkyl_dg_gr_fluid_geom_node_size(&app->basis), app->local_ext.volume);
+  vmg->gr_face_frame =
+    gkyl_array_new(GKYL_USER, gkyl_dg_gr_fluid_geom_face_size(&app->basis), app->local_ext.volume);
+  gkyl_dg_gr_fluid_geom_advance(
+    sampler, 0.0, &app->local_ext, vmg->gr_node_geom, vmg->gr_face_frame
+  );
+  gkyl_dg_gr_fluid_geom_release(sampler);
+}
+
 // Initialize geom object.
 void
 vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_geom *vmg)
@@ -311,11 +336,31 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
   if (vmg->has_gr_fields) {
     vm_dg_maxwell_geom_new(vm_app_inp, app, vmg);
   }
+
+  // GR Euler fluid species take their geometry from the spacetime.
+  vmg->has_gr_fluids = false;
+  for (int i = 0; i < vm_app_inp->num_species; ++i) {
+    if (vm_app_inp->species[i].type == GKYL_SPECIES_FLUID) {
+      enum gkyl_eqn_type eqn_type = vm_app_inp->species[i].fluid.equation->type;
+      vmg->has_gr_fluids = vmg->has_gr_fluids || eqn_type == GKYL_EQN_GR_EULER ||
+                           eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER;
+    }
+  }
+  if (vmg->has_gr_fluids && !vmg->info.spacetime) {
+    gkyl_exit("vm_geom: GR Euler fluid species need a spacetime (geom.spacetime).");
+  }
+  if (vmg->has_gr_fluids) {
+    vm_gr_fluid_geom_new(app, vmg);
+  }
 }
 
 void
 vm_geom_release(const gkyl_vlasov_app *app, const struct vm_geom *vmg)
 {
+  if (vmg->has_gr_fluids) {
+    gkyl_array_release(vmg->gr_node_geom);
+    gkyl_array_release(vmg->gr_face_frame);
+  }
   // Release all variables associated with vm geom for dg-gr-maxwells
   if (vmg->has_gr_fields) {
     gkyl_surf_and_vol_node_arrays_release(vmg->lapse);

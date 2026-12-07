@@ -1,415 +1,245 @@
 #pragma once
 
-// Private header, not for direct use in user-facing code.
+// Private header of wv_gr_ultra_rel_euler: the object and the functions of the general
+// relativistic Euler equations of an ultra-relativistic gas that take the geometry as arguments,
+// for the state sqrt(gamma) [E, S_x, S_y, S_z] (gkyl_wv_gr_ultra_rel_euler.h). The functions are
+// static so that other solvers can include them.
 
+#include <float.h>
 #include <math.h>
-#include <gkyl_array.h>
+
+#include <gkyl_gr_metric_point.h>
 #include <gkyl_wv_eqn.h>
-#include <gkyl_eqn_type.h>
-#include <gkyl_gr_minkowski.h>
-#include <gkyl_range.h>
-#include <gkyl_util.h>
+#include <gkyl_wv_gr_ultra_rel_euler.h>
+#include <gkyl_wv_sr_ultra_rel_euler_priv.h>
 
 struct wv_gr_ultra_rel_euler {
-  struct gkyl_wv_eqn eqn; // Base equation object.
-  struct gkyl_gr_spacetime *spacetime; // Pointer to base spacetime object.
-  double gas_gamma; // Adiabatic index.
+  // Flat object: its base is the base of this object, and the special relativistic functions
+  // called with that base find their adiabatic index in it.
+  struct wv_sr_ultra_rel_euler sr;
+  enum gkyl_wv_gr_ultra_rel_euler_rp rp_type; // Riemann solver.
 
-  enum gkyl_spacetime_gauge spacetime_gauge; // Spacetime gauge choice.
-  int reinit_freq; // Spacetime reinitialization frequency.
+  // Geometry of the face of the next calls of the wave functions, set by
+  // gr_ultra_rel_euler_set_face_geom.
+  double lenr; // lenr of the face.
+  double shift_n; // Shift through the face.
+  double norm[3], tau1[3], tau2[3]; // Orthonormal triple of the face.
 };
 
-/**
-* Compute flux vector. Assumes rotation to local coordinate system.
-*
-* @param gas_gamma Adiabatic index.
-* @param q Conserved variable vector.
-* @param flux Flux vector in direction 'dir' (output).
-*/
-GKYL_CU_D void gkyl_gr_ultra_rel_euler_flux(double gas_gamma, const double q[70], double flux[70]);
-
-/**
-* Compute primitive variables given the conserved variables.
-*
-* @param gas_gamma Adiabatic index.
-* @param q Conserved variable vector.
-* @param v Primitive variable vector (output).
-*/
-GKYL_CU_D void gkyl_gr_ultra_rel_euler_prim_vars(double gas_gamma, const double q[70], double v[70]);
-
-/**
-* Compute inverse spatial metric tensor (in covariant component form) given the conserved variables.
-*
-* @param q Conserved variable vector.
-* @param inv_spatial_metric Inverse spatial metric tensor (output).
-*/
-GKYL_CU_D void gkyl_gr_ultra_rel_euler_inv_spatial_metric(
-  const double q[70], double ***inv_spatial_metric
-);
-
-/**
-* Compute perfect fluid stress-energy tensor (in contravariant component form) given the conserved variables.
-*
-* @param gas_gamma Adiabatic index.
-* @param q Conserved variable vector.
-* @param stress_energy Stress-energy tensor (output).
-*/
-GKYL_CU_D void gkyl_gr_ultra_rel_euler_stress_energy_tensor(
-  double gas_gamma, const double q[70], double ***stress_energy
-);
-
-/**
-* Compute maximum absolute wave speed.
-*
-* @param gas_gamma Adiabatic index.
-* @param q Conserved variable vector.
-* @return Maximum absolute wave speed for a given q.
-*/
-GKYL_CU_D static inline double gkyl_gr_ultra_rel_euler_max_abs_speed(
-  double gas_gamma, const double q[70]
-);
-
-/**
-* Compute Riemann variables given the conserved variables.
-*
-* @param eqn Base equation object.
-* @param qstate Current state vector.
-* @param qin Conserved variable vector (input).
-* @param wout Riemann variable vector (output).
-*/
-GKYL_CU_D static inline void cons_to_riem(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
-);
-
-/**
-* Compute conserved variables given the Riemann variables.
-*
-* @param eqn Base equation object.
-* @param qstate Current state vector.
-* @param win Riemann variable vector (input).
-* @param qout Conserved variable vector (output).
-*/
-GKYL_CU_D static inline void riem_to_cons(
-  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout
-);
-
-/**
-* Boundary condition function for applying wall boundary conditions for the general relativistic Euler equations with ultra-relativistic equation of state.
-*
-* @param eqn Base equation object.
-* @param t Current simulation time.
-* @param nc Number of boundary cells to which to apply wall boundary conditions.
-* @param skin Skin cells in boundary region (from which values are copied).
-* @param ghost Ghost cells in boundary region (to which values are copied).
-* @param ctx Context to pass to the function.
-*/
-GKYL_CU_D static void gr_ultra_rel_euler_wall(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
-);
-
-/**
-* Boundary condition function for applying no-slip boundary conditions for the general relativistic Euler equations with ultra-relativistic equation of state.
-*
-* @param eqn Base equation object.
-* @param t Current simulation time.
-* @param nc Number of boundary cells to which to apply no-slip boundary conditions.
-* @param skin Skin cells in boundary region (from which values are copied).
-* @param ghost Ghost cells in boundary region (to which values are copied).
-* @param ctx Context to pass to the function.
-*/
-GKYL_CU_D static void gr_ultra_rel_euler_no_slip(
-  const struct gkyl_wv_eqn *eqn, double t, int nc, const double *skin, double *GKYL_RESTRICT ghost,
-  void *ctx
-);
-
-/**
-* Rotate state vector from global to local coordinate frame.
-*
-* @param eqn Base equation object.
-* @param tau1 First tangent vector of the coordinate frame.
-* @param tau2 Second tangent vector of the coordinate frame.
-* @param norm Normal vector of the coordinate frame.
-* @param qglobal State vector in global coordinate frame (input).
-* @param qlocal State vector in local coordinate frame (output).
-*/
-GKYL_CU_D static inline void rot_to_local(
-  const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
-  const double *GKYL_RESTRICT qglobal, double *GKYL_RESTRICT qlocal
-);
-
-/**
-* Rotate state vector from local to global coordinate frame.
-*
-* @param eqn Base equation object.
-* @param tau1 First tangent vector of the coordinate frame.
-* @param tau2 Second tangent vector of the coordinate frame.
-* @param norm Normal vector of the coordinate frame.
-* @param qlocal State vector in local coordinate frame (input).
-* @param qglobal State vector in global coordinate frame (output).
-*/
-GKYL_CU_D static inline void rot_to_global(
+// The momentum has its index down: its frame components are its contractions with the triple
+// (the special relativistic function), and it is rebuilt with the reciprocal triple.
+GKYL_CU_DH static inline void
+gr_ultra_rel_euler_rot_to_global(
   const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
   const double *GKYL_RESTRICT qlocal, double *GKYL_RESTRICT qglobal
-);
+)
+{
+  double conorm[3], cotau1[3], cotau2[3];
+  gkyl_gr_metric_point_recip_triple(norm, tau1, tau2, conorm, cotau1, cotau2);
+  qglobal[0] = qlocal[0];
+  for (int i = 0; i < 3; ++i) {
+    qglobal[1 + i] = qlocal[1] * conorm[i] + qlocal[2] * cotau1[i] + qlocal[3] * cotau2[i];
+  }
+}
 
 /**
-* Compute waves and speeds using Lax fluxes.
-*
-* @param eqn Base equation object.
-* @param delta Jump across interface to split.
-* @param ql Conserved variables on the left of the interface.
-* @param qr Conserved variables on the right of the interface.
-* @param waves Waves (output).
-* @param s Wave speeds (output).
-* @return Maximum wave speed.
-*/
-GKYL_CU_D static double wave_lax(
-  const struct gkyl_wv_eqn *eqn, const double *delta, const double *ql, const double *qr,
-  double *waves, double *s
-);
+ * Lax waves in the curved coordinates: the flux through the face is lenr f - shift q and the two
+ * waves move at -+ the largest |lenr lambda - shift|. The speeds are returned in the frame,
+ * (-+amax + shift)/lenr, so that the map lenr s - shift gives -+amax.
+ *
+ * @param ql Left state in the frame of the face.
+ * @param qr Right state in the frame of the face.
+ * @param fl Flux of ql in the frame.
+ * @param fr Flux of qr in the frame.
+ * @param lam Characteristic speeds of the two states in the frame (see
+ *   sr_ultra_rel_euler_riemann_sides).
+ * @param lenr lenr of the face.
+ * @param shift_n Shift through the face.
+ * @param waves On output, 2 waves.
+ * @param s On output, 2 speeds in the frame.
+ */
+GKYL_CU_DH static inline void
+gr_ultra_rel_euler_lax_waves(
+  const double *ql, const double *qr, const double *fl, const double *fr, const double *lam,
+  double lenr, double shift_n, double *waves, double *s
+)
+{
+  double amax = DBL_MIN;
+  for (int k = 0; k < 4; ++k) {
+    amax = fmax(amax, fabs(lenr * lam[k] - shift_n));
+  }
+  for (int i = 0; i < 4; ++i) {
+    double dq = qr[i] - ql[i];
+    double df = lenr * (fr[i] - fl[i]) - shift_n * dq;
+    waves[i] = 0.5 * (dq - df / amax);
+    waves[4 + i] = 0.5 * (dq + df / amax);
+  }
+  s[0] = (-amax + shift_n) / lenr;
+  s[1] = (amax + shift_n) / lenr;
+}
 
 /**
-* Compute fluctuations using Lax fluxes.
-*
-* @param eqn Base equation object.
-* @param ql Conserved variable vector on the left of the interface.
-* @param qr Conserved variable vector on the right of the interface.
-* @param waves Waves (input).
-* @param s Wave speeds (input).
-* @param amdq Left-moving fluctuations (output).
-* @param apdq Right-moving fluctuations (output).
-*/
-GKYL_CU_D static void qfluct_lax(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, const double *waves,
-  const double *s, double *amdq, double *apdq
-);
+ * Numerical flux through a face of the Riemann solver of the object between two states in the
+ * orthonormal frame of the face (x along the normal), in the coordinates of the spacetime:
+ * lenr f(q_l) - shift q_l + sum_k min(lenr s_k - shift, 0) W_k, with the waves W_k and speeds s_k
+ * of the solver in the frame (Roe or HLL), or of the Lax flux in the curved coordinates. The
+ * primitive variables of each state are recovered once. With lenr = 1 and shift = 0 the Roe and
+ * HLL fluxes are those of sr_ultra_rel_euler_numerical_flux.
+ *
+ * @param eqn Equation object.
+ * @param ql Left state in the frame of the face.
+ * @param qr Right state in the frame of the face.
+ * @param lenr lenr of the face, lapse times the length of the covector of the face.
+ * @param shift_n Shift through the face.
+ * @param flux On output, the numerical flux in the frame.
+ * @return Largest absolute wave speed through the face, |lenr s_k - shift|.
+ */
+GKYL_CU_DH static inline double
+gr_ultra_rel_euler_numerical_flux(
+  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double lenr, double shift_n,
+  double *flux
+)
+{
+  const struct wv_gr_ultra_rel_euler *gr_ultra_rel_euler =
+    container_of(eqn, struct wv_gr_ultra_rel_euler, sr.eqn);
+  double gas_gamma = gr_ultra_rel_euler->sr.gas_gamma;
+  struct sr_ultra_rel_euler_prim pl, pr;
+  double fl[4], fr[4], lam[4], waves[12], s[3], amdq[4];
+  sr_ultra_rel_euler_riemann_sides(gas_gamma, ql, qr, &pl, &pr, fl, fr, lam);
+  int nwaves = 2;
+  switch (gr_ultra_rel_euler->rp_type) {
+    case WV_GR_ULTRA_REL_EULER_RP_ROE:
+      sr_ultra_rel_euler_roe_waves(gas_gamma, ql, qr, &pl, &pr, waves, s);
+      nwaves = 3;
+      break;
+    case WV_GR_ULTRA_REL_EULER_RP_HLL:
+      sr_ultra_rel_euler_hll_waves(ql, qr, fl, fr, lam, waves, s);
+      break;
+    case WV_GR_ULTRA_REL_EULER_RP_LAX:
+      gr_ultra_rel_euler_lax_waves(ql, qr, fl, fr, lam, lenr, shift_n, waves, s);
+      break;
+  }
+  double smax = 0.0;
+  for (int i = 0; i < 4; ++i) {
+    amdq[i] = 0.0;
+  }
+  for (int k = 0; k < nwaves; ++k) {
+    double sc = lenr * s[k] - shift_n;
+    double sm = fmin(0.0, sc);
+    smax = fmax(smax, fabs(sc));
+    for (int i = 0; i < 4; ++i) {
+      amdq[i] += sm * waves[4 * k + i];
+    }
+  }
+  for (int i = 0; i < 4; ++i) {
+    flux[i] = lenr * fl[i] - shift_n * ql[i] + amdq[i];
+  }
+  return smax;
+}
 
 /**
-* Compute waves and speeds using Lax fluxes (with potential fallback).
-*
-* @param eqn Base equation object.
-* @param type Type of Riemann-solver flux to use.
-* @param delta Jump across interface to split.
-* @param ql Conserved variables on the left of the interface.
-* @param qr Conserved variables on the right of the interface.
-* @param waves Waves (output).
-* @param s Wave speeds (output).
-* @return Maximum wave speed.
-*/
-GKYL_CU_D static double wave_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
-);
+ * Primitive variables of a state at a point from its components in an orthonormal frame at the
+ * point, for solvers that work at nodes: the velocity seen by the Eulerian observer with its
+ * index up in the coordinate basis, the pressure (times sqrt(gamma), as the state), the sound
+ * speed squared and 1/W^2.
+ *
+ * @param eqn Equation object.
+ * @param norm First leg of the frame (contravariant components).
+ * @param tau1 Second leg of the frame.
+ * @param tau2 Third leg of the frame.
+ * @param q State sqrt(gamma) [E, S_i], admissible in the metric of the point.
+ * @param prim On output, [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2].
+ */
+GKYL_CU_DH static inline void
+gr_ultra_rel_euler_node_prim(
+  const struct gkyl_wv_eqn *eqn, const double *norm, const double *tau1, const double *tau2,
+  const double *q, double *prim
+)
+{
+  const struct wv_gr_ultra_rel_euler *gr_ultra_rel_euler =
+    container_of(eqn, struct wv_gr_ultra_rel_euler, sr.eqn);
+  double gas_gamma = gr_ultra_rel_euler->sr.gas_gamma;
+  double qlocal[4];
+  struct sr_ultra_rel_euler_prim pv;
+  sr_ultra_rel_euler_rot_to_local(eqn, tau1, tau2, norm, q, qlocal);
+  sr_ultra_rel_euler_prim_vars(gas_gamma, qlocal, &pv);
+  for (int i = 0; i < 3; ++i) {
+    prim[i] = pv.v[0] * norm[i] + pv.v[1] * tau1[i] + pv.v[2] * tau2[i];
+  }
+  prim[3] = pv.p;
+  prim[4] = gas_gamma - 1.0;
+  prim[5] = pv.w2inv;
+}
 
 /**
-* Compute fluctuations using Lax fluxes (with potential fallback),
-*
-* @param eqn Base equation object.
-* @param type Type of Riemann-solver flux to use.
-* @param ql Conserved variable vector on the left of the interface.
-* @param qr Conserved variable vector on the right of the interface.
-* @param waves Waves (input).
-* @param s Wave speeds (input).
-* @param amdq Left-moving fluctuations (output).
-* @param apdq Right-moving fluctuations (output).
-*/
-GKYL_CU_D static void qfluct_lax_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
-);
+ * Flux of a state through the coordinate surfaces of direction dir at a point, in the coordinates
+ * of the spacetime, lapse f^dir - shift^dir q in closed form:
+ * q (lapse v^dir - shift^dir) + lapse p [v^dir, delta^dir_j], and the two acoustic characteristic
+ * speeds through those surfaces, lenr lambda-+ - shift^dir with lambda-+ the speeds along the
+ * unit normal of the surfaces and lenr = lapse sqrt(gamma^dir,dir).
+ *
+ * @param lapse Lapse at the point.
+ * @param shift Shift at the point.
+ * @param inv_dd gamma^dir,dir at the point.
+ * @param dir Direction.
+ * @param q State sqrt(gamma) [E, S_i].
+ * @param prim Its primitive variables (see gr_ultra_rel_euler_node_prim).
+ * @param flux On output, the flux.
+ * @param lm On output, the smaller speed.
+ * @param lp On output, the larger speed.
+ */
+GKYL_CU_DH static inline void
+gr_ultra_rel_euler_node_flux(
+  double lapse, const double *shift, double inv_dd, int dir, const double *q, const double *prim,
+  double *flux, double *lm, double *lp
+)
+{
+  double adv = lapse * prim[dir] - shift[dir], lapse_p = lapse * prim[3];
+  flux[0] = q[0] * adv + lapse_p * prim[dir];
+  flux[1] = q[1] * adv;
+  flux[2] = q[2] * adv;
+  flux[3] = q[3] * adv;
+  flux[1 + dir] += lapse_p;
+
+  // Speeds in the frame whose normal is the unit normal of the surface: the velocity along it is
+  // v^dir / sqrt(gamma^dir,dir), and the speeds depend on the tangential velocity through its
+  // length only.
+  double len = sqrt(inv_dd);
+  double vn = prim[dir] / len;
+  struct sr_ultra_rel_euler_prim pv;
+  pv.v[0] = vn;
+  pv.v[1] = sqrt(fmax(1.0 - prim[5] - vn * vn, 0.0));
+  pv.v[2] = 0.0;
+  pv.w2inv = prim[5];
+  double lm_frame, lp_frame;
+  sr_ultra_rel_euler_speeds(1.0 + prim[4], &pv, &lm_frame, &lp_frame);
+  *lm = lapse * len * lm_frame - shift[dir];
+  *lp = lapse * len * lp_frame - shift[dir];
+}
 
 /**
-* Compute waves and speeds using Roe fluxes.
-*
-* @param eqn Base equation object.
-* @param delta Jump across interface to split.
-* @param ql Conserved variables on the left of the interface.
-* @param qr Conserved variables on the right of the interface.
-* @param waves Waves (output).
-* @param s Wave speeds (output).
-* @return Maximum wave speed.
-*/
-GKYL_CU_D static double wave_roe(
-  const struct gkyl_wv_eqn *eqn, const double *delta, const double *ql, const double *qr,
-  double *waves, double *s
-);
-
-/**
-* Compute fluctuations using Roe fluxes.
-*
-* @param eqn Base equation object.
-* @param ql Conserved variable vector on the left of the interface.
-* @param qr Conserved variable vector on the right of the interface.
-* @param waves Waves (input).
-* @param s Wave speeds (input).
-* @param amdq Left-moving fluctuations (output).
-* @param apdq Right-moving fluctuations (output).
-*/
-GKYL_CU_D static void qfluct_roe(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, const double *waves,
-  const double *s, double *amdq, double *apdq
-);
-
-/**
-* Compute waves and speeds using Roe fluxes (with potential fallback).
-*
-* @param eqn Base equation object.
-* @param type Type of Riemann-solver flux to use.
-* @param delta Jump across interface to split.
-* @param ql Conserved variables on the left of the interface.
-* @param qr Conserved variables on the right of the interface.
-* @param waves Waves (output).
-* @param s Wave speeds (output).
-* @return Maximum wave speed.
-*/
-GKYL_CU_D static double wave_roe_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
-);
-
-/**
-* Compute fluctuations using Roe fluxes (with potential fallback).
-*
-* @param eqn Base equation object.
-* @param type Type of Riemann-solver flux to use.
-* @param ql Conserved variable vector on the left of the interface.
-* @param qr Conserved variable vector on the right of the interface.
-* @param waves Waves (input).
-* @param s Wave speeds (input).
-* @param amdq Left-moving fluctuations (output).
-* @param qpdq Right-moving fluctuations (output).
-*/
-GKYL_CU_D static void qfluct_roe_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
-);
-
-/**
-* Compute waves and speeds using HLL fluxes.
-*
-* @param eqn Base equation object.
-* @param delta Jump across interface to split.
-* @param ql Conserved variables on the left of the interface.
-* @param qr Conserved variables on the right of the interface.
-* @param waves Waves (output).
-* @param s Wave speeds (output).
-* @return Maximum wave speed.
-*/
-GKYL_CU_D static double wave_hll(
-  const struct gkyl_wv_eqn *eqn, const double *delta, const double *ql, const double *qr,
-  double *waves, double *s
-);
-
-/**
-* Compute fluctuations using HLL fluxes.
-*
-* @param eqn Base equation object.
-* @param ql Conserved variable vector on the left of the interface.
-* @param qr Conserved variable vector on the right of the interface.
-* @param waves Waves (input).
-* @param s Wave speeds (input).
-* @param amdq Left-moving fluctuations (output).
-* @param apdq Right-moving fluctuations (output).
-*/
-GKYL_CU_D static void qfluct_hll(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, const double *waves,
-  const double *s, double *amdq, double *apdq
-);
-
-/**
-* Compute waves and speeds using HLL fluxes (with potential fallback).
-*
-* @param eqn Base equation object.
-* @param type Type of Riemann-solver flux to use.
-* @param delta Jump across interface to split.
-* @param ql Conserved variables on the left of the interface.
-* @param qr Conserved variables on the right of the interface.
-* @param waves Waves (output).
-* @param s Wave speeds (output).
-* @return Maximum wave speed.
-*/
-GKYL_CU_D static double wave_hll_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
-  const double *qr, const double phil, const double phir, double *waves, double *s
-);
-
-/**
-* Compute fluctuations using HLL fluxes (with potential fallback),
-*
-* @param eqn Base equation object.
-* @param type Type of Riemann-solver flux to use.
-* @param ql Conserved variable vector on the left of the interface.
-* @param qr Conserved variable vector on the right of the interface.
-* @param waves Waves (input).
-* @param s Wave speeds (input).
-* @param amdq Left-moving fluctuations (output).
-* @param apdq Right-moving fluctuations (output).
-*/
-GKYL_CU_D static void qfluct_hll_l(
-  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
-  const double phil, const double phir, const double *waves, const double *s, double *amdq,
-  double *apdq
-);
-
-/**
-* Compute jump in flux given two conserved variable states.
-*
-* @param eqn Base equation object.
-* @param ql Conserved variable vector on the left of the interface (input).
-* @param qr Conserved variable vector on the right of the interface (input).
-* @param flux_jump Jump in flux vector (output).
-* @return Maximum wave speeds for states ql and qr.
-*/
-GKYL_CU_D static double flux_jump(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump
-);
-
-/**
-* Determine whether invariant domain of the general relativistic Euler equations with ultra-relativistic equation of state is satisfied.
-*
-* @param eqn Base equation object.
-* @param q Conserved variable vector.
-* @return Whether the invariant domain is satisfied.
-*/
-GKYL_CU_D static bool check_inv(const struct gkyl_wv_eqn *eqn, const double *q);
-
-/**
-* Compute maximum wave speed from a conserved variable vector.
-*
-* @param eqn Base equation object.
-* @param q Conserved variable vector.
-* @return Maximum absolute wave speed.
-*/
-GKYL_CU_D static double max_speed(const struct gkyl_wv_eqn *eqn, const double *q);
-
-/**
-* Convert conserved variables to diagnostic variables.
-*
-* @param eqn Base equation object.
-* @param qin Conserved variable vector (input).
-* @param diag Diagnostic variable vector (output).
-*/
-GKYL_CU_D static inline void gr_ultra_rel_euler_cons_to_diag(
-  const struct gkyl_wv_eqn *eqn, const double *qin, double *diag
-);
-
-/**
-* Compute forcing/source term vector from conserved variable.
-*
-* @param eqn Base equation object.
-* @param qin Conserved variable vector (input).
-* @param sout Forcing/source term vector (output).
-*/
-GKYL_CU_DH static inline void gr_ultra_rel_euler_source(
-  const struct gkyl_wv_eqn *eqn, const double *qin, double *sout
-);
-
-/**
-* Free general relativistic Euler equations object with ultra-relativistic equation of state.
-*
-* @param ref Reference counter for general relativistic Euler equations with ultra-relativistic equation of state.
-*/
-void gkyl_gr_ultra_rel_euler_free(const struct gkyl_ref_count *ref);
+ * Rest-frame energy density and velocity seen by the Eulerian observer of a state at a node, for
+ * output: the recovery in the frame of the node, without the factor sqrt(gamma) of the state.
+ *
+ * @param eqn Equation object.
+ * @param node Geometry of the node.
+ * @param q State sqrt(gamma) [E, S_i], admissible in the metric of the node.
+ * @param v On output, [e, v^x, v^y, v^z] (velocity with its index up, coordinate basis).
+ */
+GKYL_CU_DH static inline void
+gr_ultra_rel_euler_node_prim_out(
+  const struct gkyl_wv_eqn *eqn, const struct gkyl_gr_node_geom *node, const double *q, double *v
+)
+{
+  const struct wv_gr_ultra_rel_euler *gr_ultra_rel_euler =
+    container_of(eqn, struct wv_gr_ultra_rel_euler, sr.eqn);
+  const struct gkyl_gr_face_frame *frame = &node->frame;
+  double qlocal[4], inv[3][3];
+  struct sr_ultra_rel_euler_prim pv;
+  sr_ultra_rel_euler_rot_to_local(eqn, frame->tau1, frame->tau2, frame->norm, q, qlocal);
+  sr_ultra_rel_euler_prim_vars(gr_ultra_rel_euler->sr.gas_gamma, qlocal, &pv);
+  v[0] = pv.e / sqrt(gkyl_gr_metric_point_inv(&node->metric, inv));
+  for (int i = 0; i < 3; ++i) {
+    v[1 + i] = pv.v[0] * frame->norm[i] + pv.v[1] * frame->tau1[i] + pv.v[2] * frame->tau2[i];
+  }
+}

@@ -47,6 +47,14 @@ void gkyl_register_iso_euler_rp_types(lua_State *L);
 void gkyl_register_sr_euler_types(lua_State *L);
 
 /**
+* Add Riemann problem type flags for the SR Euler equations of an ultra-relativistic gas
+* (G0.SrUltraRelEulerRP) into Lua interpreter.
+*
+* @param L Lua state to use.
+ */
+void gkyl_register_sr_ultra_rel_euler_rp_types(lua_State *L);
+
+/**
 * Add Riemann problem type flags for MHD equations into Lua interpreter.
 *
 * @param L Lua state to use.

@@ -6,8 +6,8 @@
 #include <gkyl_rect_grid.h>
 #include <gkyl_wv_eqn.h>
 
-// Updater for the geometric source of the general relativistic Euler equations (gkyl_wv_gr_euler)
-// on a stationary spacetime.
+// Updater for the geometric source of the general relativistic Euler equations (gkyl_wv_gr_euler
+// and gkyl_wv_gr_ultra_rel_euler) on a stationary spacetime.
 
 // Object type.
 typedef struct gkyl_gr_euler_source gkyl_gr_euler_source;
@@ -17,13 +17,15 @@ struct gkyl_gr_euler_source_inp {
   const struct gkyl_rect_grid *grid; // Grid.
   const struct gkyl_range *range; // Range of the cells to update.
   const struct gkyl_range *range_ext; // Range the arrays are indexed with.
-  const struct gkyl_wv_eqn *equation; // GR Euler equation object.
+  const struct gkyl_wv_eqn *equation; // GR Euler or ultra-relativistic GR Euler equation object.
   const struct gkyl_gr_spacetime *spacetime; // Spacetime, with a metric that does not depend on time.
   const struct gkyl_array *mask; // Cells with a negative value are left as they are (may be 0).
 };
 
 /**
- * Create a new updater. The metric and its gradient are evaluated at the cell centres.
+ * Create a new updater. The metric and its gradient are evaluated at the cell centres; the
+ * gradient is that of the slab metric with the coordinates of the grid
+ * (gkyl_gr_metric_point_slab).
  *
  * @param inp Input parameters.
  * @return New updater.
@@ -36,7 +38,8 @@ gkyl_gr_euler_source *gkyl_gr_euler_source_inew(const struct gkyl_gr_euler_sourc
  *
  * @param up Updater.
  * @param dt Time-step.
- * @param fluid Fluid state sqrt(gamma) [D, S_i, tau]; updated in place.
+ * @param fluid Fluid state of the equation, sqrt(gamma) [D, S_i, tau] or sqrt(gamma) [E, S_i];
+ *   updated in place.
  */
 void gkyl_gr_euler_source_advance(
   const gkyl_gr_euler_source *up, double dt, struct gkyl_array *fluid

@@ -221,6 +221,13 @@ vlasov_check_species_partners(const gkyl_vlasov_app *app, const struct gkyl_vm *
           "gkyl_vlasov_app_new: a special relativistic Euler fluid collides with special relativistic Euler fluids only (collisions with Newtonian species are not available yet)."
         );
       }
+      // The collision models take the densities and the masses of both species.
+      if (other_inp->type == GKYL_SPECIES_FLUID &&
+          other_inp->fluid.equation->type == GKYL_EQN_SR_ULTRA_REL_EULER) {
+        gkyl_exit(
+          "gkyl_vlasov_app_new: no species collides with the special relativistic Euler fluid of an ultra-relativistic gas (its state has no rest-mass density)."
+        );
+      }
       const struct gkyl_vlasov_collisions *other_coll = other->type == GKYL_SPECIES_FLUID ?
                                                           &other_inp->fluid.collisions :
                                                           &other_inp->kinetic.collisions;
@@ -606,8 +613,10 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   // Fluid-EM coupling: supported for the fluid aspects that carry a momentum (PKPM species;
   // fluid species with the Euler, isothermal Euler or special relativistic Euler equations)
   // under the standard Maxwell field and the Poisson field. Scalar advection and canonical-PB
-  // fluids carry no current and are never coupled; a momentum-carrying fluid under any
-  // other field type has no coupling formulation and is rejected. The Maxwell coupling
+  // fluids carry no current and are never coupled, and neither is the special relativistic Euler
+  // fluid of an ultra-relativistic gas, whose state has no rest-mass density (a charged one is
+  // rejected); a momentum-carrying fluid under any other field type has no coupling formulation
+  // and is rejected. The Maxwell coupling
   // is implicit (the staggered operator split, see vlasov_update_op_split)
   // unless use_explicit_sources puts the Lorentz force in the fluid RHS and the
   // fluid current on the Ampere RHS of every SSP-RK3 stage. The Poisson coupling is the

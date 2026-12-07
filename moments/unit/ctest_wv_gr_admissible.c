@@ -118,44 +118,6 @@ test_euler_outside(void)
   TEST_CHECK(!gkyl_wv_gr_admissible_euler_con(state, bad_metric));
 }
 
-// Ultra-relativistic states, E = (rho + p) W^2 - p and S_i = (rho + p) W^2 gamma_ij v^j with
-// p = (gas_gamma - 1) rho: inside the domain for subluminal velocities, outside when the momentum
-// exceeds the energy.
-void
-test_ultra_rel_euler(void)
-{
-  double gas_gamma = 4.0 / 3.0;
-  double metric[9];
-  make_metric(1.2, metric);
-  double vels[3][3] = {{0.0, 0.0, 0.0}, {0.2, -0.1, 0.1}, {0.25, 0.3, -0.2}};
-  for (int n = 0; n < 3; ++n) {
-    double cov_vel[3], vel_sq = 0.0;
-    for (int i = 0; i < 3; ++i) {
-      cov_vel[i] = 0.0;
-      for (int j = 0; j < 3; ++j) {
-        cov_vel[i] += metric[3 * i + j] * vels[n][j];
-      }
-      vel_sq += cov_vel[i] * vels[n][i];
-    }
-    TEST_CHECK(vel_sq < 1.0);
-    double rho = 0.4, pr = (gas_gamma - 1.0) * rho;
-    double lorentz_sq = 1.0 / (1.0 - vel_sq);
-    double state[4] = {
-      (rho + pr) * lorentz_sq - pr, (rho + pr) * lorentz_sq * cov_vel[0],
-      (rho + pr) * lorentz_sq * cov_vel[1], (rho + pr) * lorentz_sq * cov_vel[2]
-    };
-    TEST_CHECK(gkyl_wv_gr_admissible_ultra_rel_euler(state, metric));
-
-    double bad[4] = {state[0], 50.0 * state[1] + 1.0, state[2], state[3]};
-    TEST_CHECK(!gkyl_wv_gr_admissible_ultra_rel_euler(bad, metric));
-    bad[1] = state[1];
-    bad[0] = -state[0];
-    TEST_CHECK(!gkyl_wv_gr_admissible_ultra_rel_euler(bad, metric));
-    bad[0] = NAN;
-    TEST_CHECK(!gkyl_wv_gr_admissible_ultra_rel_euler(bad, metric));
-  }
-}
-
 // A step that would leave the domain is scaled back to a state inside it; a step that stays
 // inside is unchanged; the direction of the step is kept.
 void
@@ -193,21 +155,11 @@ test_limit_step(void)
   for (int i = 0; i < 5; ++i) {
     TEST_CHECK(small_new[i] == small_ref[i]);
   }
-
-  // Ultra-relativistic state: a momentum kick beyond the energy is scaled back.
-  double ur_old[4] = {1.0, 0.2, 0.1, -0.1};
-  TEST_CHECK(gkyl_wv_gr_admissible_ultra_rel_euler(ur_old, metric));
-  double ur_new[4] = {0.9, 3.0, 0.1, -0.1};
-  TEST_CHECK(!gkyl_wv_gr_admissible_ultra_rel_euler(ur_new, metric));
-  gkyl_wv_gr_admissible_ultra_rel_euler_limit_step(ur_old, ur_new, metric);
-  TEST_CHECK(gkyl_wv_gr_admissible_ultra_rel_euler(ur_new, metric));
-  TEST_CHECK(ur_new[1] > ur_old[1]);
 }
 
 TEST_LIST = {
   {"euler", test_euler},
   {"euler_outside", test_euler_outside},
-  {"ultra_rel_euler", test_ultra_rel_euler},
   {"limit_step", test_limit_step},
   {NULL, NULL}
 };

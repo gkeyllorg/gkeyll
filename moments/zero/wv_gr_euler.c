@@ -6,19 +6,7 @@
 #include <gkyl_gr_metric_point.h>
 #include <gkyl_wave_geom.h>
 #include <gkyl_wv_gr_euler.h>
-#include <gkyl_wv_sr_euler_priv.h>
-
-struct wv_gr_euler {
-  // Flat object: its base is the base of this object, and the special relativistic functions
-  // called with that base find their equation of state in it.
-  struct wv_sr_euler sr;
-  enum gkyl_wv_gr_euler_rp rp_type; // Riemann solver.
-
-  // Geometry of the face of the next calls, set by gr_euler_set_face_geom.
-  double lenr; // lenr of the face.
-  double shift_n; // Shift through the face.
-  double norm[3], tau1[3], tau2[3]; // Orthonormal triple of the face.
-};
+#include <gkyl_wv_gr_euler_priv.h>
 
 static void
 gr_euler_free(const struct gkyl_ref_count *ref)
@@ -45,87 +33,6 @@ gr_euler_set_face_geom(
   }
 }
 
-// The momentum has its index down: its frame components are its contractions with the triple
-// (the special relativistic function), and it is rebuilt with the reciprocal triple.
-static void
-gr_euler_rot_to_global(
-  const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
-  const double *GKYL_RESTRICT qlocal, double *GKYL_RESTRICT qglobal
-)
-{
-  double conorm[3], cotau1[3], cotau2[3];
-  gkyl_gr_metric_point_recip_triple(norm, tau1, tau2, conorm, cotau1, cotau2);
-  qglobal[0] = qlocal[0];
-  for (int i = 0; i < 3; ++i) {
-    qglobal[1 + i] = qlocal[1] * conorm[i] + qlocal[2] * cotau1[i] + qlocal[3] * cotau2[i];
-  }
-  qglobal[4] = qlocal[4];
-}
-
-// States, fluxes and characteristic speeds of the two sides of a face in its frame. A masked
-// (excised) side is empty: no state, no flux, and the speeds of the other side.
-static void
-gr_euler_sides(
-  const struct wv_gr_euler *gr_euler, const double *ql, const double *qr, double phil, double phir,
-  const double **ql_eff, const double **qr_eff, struct sr_euler_prim *pl, struct sr_euler_prim *pr,
-  double *fl, double *fr, double *lam
-)
-{
-  static const double empty[5] = {0.0};
-  bool has_l = !(phil < 0.0), has_r = !(phir < 0.0);
-  *ql_eff = has_l ? ql : empty;
-  *qr_eff = has_r ? qr : empty;
-  for (int i = 0; i < 5; ++i) {
-    fl[i] = 0.0;
-    fr[i] = 0.0;
-  }
-  for (int i = 0; i < 4; ++i) {
-    lam[i] = 0.0;
-  }
-  if (has_l) {
-    sr_euler_prim_vars(&gr_euler->sr.eos, ql, pl);
-    sr_euler_flux(ql, pl, fl);
-    sr_euler_speeds(pl, &lam[0], &lam[1]);
-  }
-  if (has_r) {
-    sr_euler_prim_vars(&gr_euler->sr.eos, qr, pr);
-    sr_euler_flux(qr, pr, fr);
-    sr_euler_speeds(pr, &lam[2], &lam[3]);
-  }
-  if (!has_l) {
-    lam[0] = lam[2];
-    lam[1] = lam[3];
-  }
-  if (!has_r) {
-    lam[2] = lam[0];
-    lam[3] = lam[1];
-  }
-}
-
-// Lax waves in the curved coordinates: the flux through the face is lenr f - shift q and the
-// two waves move at -+ the largest |lenr lambda - shift|. The speeds are returned in the frame,
-// (-+amax + shift)/lenr, as the solver maps every speed by lenr s - shift.
-static void
-gr_euler_lax_waves(
-  const struct wv_gr_euler *gr_euler, const double *ql, const double *qr, const double *fl,
-  const double *fr, const double *lam, double *waves, double *s
-)
-{
-  double lenr = gr_euler->lenr, shift_n = gr_euler->shift_n;
-  double amax = DBL_MIN;
-  for (int k = 0; k < 4; ++k) {
-    amax = fmax(amax, fabs(lenr * lam[k] - shift_n));
-  }
-  for (int i = 0; i < 5; ++i) {
-    double dq = qr[i] - ql[i];
-    double df = lenr * (fr[i] - fl[i]) - shift_n * dq;
-    waves[i] = 0.5 * (dq - df / amax);
-    waves[5 + i] = 0.5 * (dq + df / amax);
-  }
-  s[0] = (-amax + shift_n) / lenr;
-  s[1] = (amax + shift_n) / lenr;
-}
-
 static double
 gr_euler_wave(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
@@ -144,22 +51,24 @@ gr_euler_wave(
     return 0.0;
   }
 
-  const double *ql_eff, *qr_eff;
+  // A masked (excised) side is a copy of the other side, an outflow boundary: the face carries
+  // the flux of the live state and no waves.
+  const double *ql_eff = phil < 0.0 ? qr : ql, *qr_eff = phir < 0.0 ? ql : qr;
   struct sr_euler_prim pl, pr;
   double fl[5], fr[5], lam[4];
-  gr_euler_sides(gr_euler, ql, qr, phil, phir, &ql_eff, &qr_eff, &pl, &pr, fl, fr, lam);
+  sr_euler_riemann_sides(&gr_euler->sr.eos, ql_eff, qr_eff, &pl, &pr, fl, fr, lam);
   double lam_max = fmax(fmax(fabs(lam[0]), fabs(lam[1])), fmax(fabs(lam[2]), fabs(lam[3])));
 
   bool masked = phil < 0.0 || phir < 0.0;
   if (type == GKYL_WV_LOW_ORDER_FLUX || gr_euler->rp_type == WV_GR_EULER_RP_LAX) {
-    gr_euler_lax_waves(gr_euler, ql_eff, qr_eff, fl, fr, lam, waves, s);
+    gr_euler_lax_waves(ql_eff, qr_eff, fl, fr, lam, gr_euler->lenr, gr_euler->shift_n, waves, s);
     // A third wave carries nothing.
     for (int k = 2; k < num_waves; ++k) {
       s[k] = s[1];
     }
   } else if (gr_euler->rp_type == WV_GR_EULER_RP_HLL || masked) {
-    // Next to an empty side there is no contact to resolve: the two outer waves of HLL, put in
-    // the first and last places.
+    // Next to a masked cell the two states are equal, and HLL waves are then exactly zero (HLLC's
+    // are round-off). The two outer waves of HLL, put in the first and last places.
     double w2[10], s2[2];
     sr_euler_hll_waves(ql_eff, qr_eff, fl, fr, lam, w2, s2);
     for (int i = 0; i < 5; ++i) {
@@ -177,7 +86,7 @@ gr_euler_wave(
   return lam_max;
 }
 
-// Fluctuations from the waves and their speeds through the face. A masked cell takes none.
+// Fluctuations from the waves and their speeds through the face (none next to a masked cell).
 static void
 gr_euler_qfluct(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
@@ -186,11 +95,6 @@ gr_euler_qfluct(
 )
 {
   sr_euler_qfluct_waves(eqn->num_waves, waves, s, amdq, apdq);
-  double keep_l = phil < 0.0 ? 0.0 : 1.0, keep_r = phir < 0.0 ? 0.0 : 1.0;
-  for (int i = 0; i < 5; ++i) {
-    amdq[i] *= keep_l;
-    apdq[i] *= keep_r;
-  }
 }
 
 // Flux of a state in the frame of the face through the face, lenr f - shift q. An empty state
