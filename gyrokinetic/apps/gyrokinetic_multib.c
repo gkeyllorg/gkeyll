@@ -1155,50 +1155,61 @@ gkyl_gyrokinetic_multib_app_from_file_species(
 struct gkyl_app_restart_status
 gkyl_gyrokinetic_multib_app_read_from_frame(gkyl_gyrokinetic_multib_app *app, int frame)
 {
-  struct gkyl_app_restart_status rstat;
+  struct gkyl_app_restart_status rstat = {.io_status = GKYL_ARRAY_RIO_SUCCESS};
+  int io_status = GKYL_ARRAY_RIO_SUCCESS;
   for (int b = 0; b < app->num_local_blocks; ++b) {
     struct gkyl_gyrokinetic_app *sbapp = app->singleb_apps[b];
-    for (int i_neut = 0; i_neut < app->num_species_neut; ++i_neut) {
-      int i = app->species_idx_neut[i_neut];
-      int neut_frame = frame;
+    for (int i = 0; i < app->num_species; ++i) {
       if (sbapp->species[i].info.is_static) {
-        neut_frame = 0;
+        // Reapply static ICs at t=0, as in the single-block restart path.
+        gkyl_gyrokinetic_app_apply_ic_species(sbapp, i, 0.0);
+        continue;
       }
-      rstat =
-        gkyl_gyrokinetic_app_from_frame_species(sbapp, app->species_idx_neut[i_neut], neut_frame);
-    }
-    for (int i = 0; i < app->num_species_char; i++) {
-      rstat = gkyl_gyrokinetic_app_from_frame_species(sbapp, app->species_idx_char[i], frame);
+      struct gkyl_app_restart_status species_status =
+        gkyl_gyrokinetic_app_from_frame_species(sbapp, i, frame);
+      if (species_status.io_status != GKYL_ARRAY_RIO_SUCCESS) {
+        io_status = species_status.io_status;
+      } else {
+        rstat = species_status;
+      }
     }
   }
 
-  if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
-    // Compute the fields and apply BCs.
-    struct gkyl_array *distf[app->num_species * app->num_local_blocks];
-
-    for (int b = 0; b < app->num_local_blocks; ++b) {
-      struct gkyl_gyrokinetic_app *sbapp = app->singleb_apps[b];
-      int li = b * app->num_species;
-      for (int i = 0; i < app->num_species; ++i) {
-        distf[li + i] = sbapp->species[i].f;
-      }
-    }
-    //    if (app->update_field && gk_field_is_boltzmann(app->field->gkfield_id)) {
-    //      for (int i=0; i<app->num_species_char; ++i) {
-    //        struct gk_species *s = &app->species[i];
-    //
-    //        // Compute advection speeds so we can compute the initial boundary flux.
-    //        gkyl_gk_collisionless_flux_alpha_surf(s->calc_gk_vars,
-    //          &app->local, &s->local, &s->local_ext, app->field->phi_smooth,
-    //          s->alpha_surf, s->sgn_alpha_surf, s->const_sgn_alpha);
-    //
-    //        // Compute and store (in the ghost cell of of out) the boundary fluxes.
-    //        // NOTE: this overwrites ghost cells that may be used for sourcing.
-    //        gk_species_bflux_rhs(app, s, &s->bflux, distf[i], distf[i]);
-    //      }
-    //    }
-    gyrokinetic_multib_calc_field_and_apply_bc(app, rstat.stime, distf);
+  // All ranks must agree to proceed before entering field/BC communications.
+  int io_status_global;
+  gkyl_comm_allreduce_host(app->comm, GKYL_INT, GKYL_MAX, 1, &io_status, &io_status_global);
+  rstat.io_status = io_status_global;
+  if (rstat.io_status != GKYL_ARRAY_RIO_SUCCESS) {
+    return rstat;
   }
+
+  app->tcurr = rstat.stime;
+  // Compute the fields and apply BCs.
+  struct gkyl_array *distf[app->num_species * app->num_local_blocks];
+
+  for (int b = 0; b < app->num_local_blocks; ++b) {
+    struct gkyl_gyrokinetic_app *sbapp = app->singleb_apps[b];
+    sbapp->tcurr = rstat.stime;
+    int li = b * app->num_species;
+    for (int i = 0; i < app->num_species; ++i) {
+      distf[li + i] = sbapp->species[i].f;
+    }
+  }
+  //    if (app->update_field && gk_field_is_boltzmann(app->field->gkfield_id)) {
+  //      for (int i=0; i<app->num_species_char; ++i) {
+  //        struct gk_species *s = &app->species[i];
+  //
+  //        // Compute advection speeds so we can compute the initial boundary flux.
+  //        gkyl_gk_collisionless_flux_alpha_surf(s->calc_gk_vars,
+  //          &app->local, &s->local, &s->local_ext, app->field->phi_smooth,
+  //          s->alpha_surf, s->sgn_alpha_surf, s->const_sgn_alpha);
+  //
+  //        // Compute and store (in the ghost cell of of out) the boundary fluxes.
+  //        // NOTE: this overwrites ghost cells that may be used for sourcing.
+  //        gk_species_bflux_rhs(app, s, &s->bflux, distf[i], distf[i]);
+  //      }
+  //    }
+  gyrokinetic_multib_calc_field_and_apply_bc(app, rstat.stime, distf);
 
   for (int b = 0; b < app->num_local_blocks; ++b) {
     // Append to existing diagnostics.
