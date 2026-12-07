@@ -1,5 +1,8 @@
 #include <assert.h>
+#include <gkyl_gk_maxwellian_correct_priv.h>
 #include <gkyl_gyrokinetic_priv.h>
+
+enum { GK_LTE_CORR_STAT_RING_CAP = 1024 };
 
 static struct gkyl_gk_maxwellian_proj_on_basis *
 gk_species_lte_ensure_proj_max(
@@ -44,6 +47,15 @@ gk_species_lte_init(
   double iter_eps = corr_inp.iter_eps > 0 ? corr_inp.iter_eps : 1e-10;
   bool use_last_converged = corr_inp.use_last_converged;
 
+  lte->corr_stat_ring_dev = 0;
+  lte->corr_stat_ring_ho = 0;
+  lte->corr_stat_ring_tm = 0;
+  lte->corr_stat_ring_len = 0;
+  lte->corr_stat_ring_cap = 0;
+  lte->corr_stat_graph_slots_dev = 0;
+  lte->corr_stat_graph_slots_cap = 0;
+  lte->corr_stat_graph_slots_used = 0;
+
   if (lte->correct_all_moms) {
     struct gkyl_gk_maxwellian_correct_inp inp_corr = {
       .phase_grid = &gks->grid,
@@ -66,6 +78,22 @@ gk_species_lte_init(
 
     lte->corr_stat = gkyl_dynvec_new(GKYL_DOUBLE, 5);
     lte->is_first_corr_status_write_call = true;
+
+#ifdef GKYL_HAVE_CUDA
+    if (app->use_gpu && gkyl_gk_maxwellian_correct_is_fast_cu(lte->corr_max)) {
+      lte->corr_stat_ring_cap = GK_LTE_CORR_STAT_RING_CAP;
+      lte->corr_stat_ring_dev =
+        gkyl_cu_malloc((size_t)lte->corr_stat_ring_cap * sizeof(struct gk_max_correct_dev_status));
+      lte->corr_stat_ring_ho =
+        gkyl_malloc((size_t)lte->corr_stat_ring_cap * sizeof(struct gk_max_correct_dev_status));
+      lte->corr_stat_ring_tm = gkyl_malloc((size_t)lte->corr_stat_ring_cap * sizeof(double));
+      lte->corr_stat_graph_slots_cap = GKYL_MAX_SPECIES + 2;
+      lte->corr_stat_graph_slots_used = 0;
+      lte->corr_stat_graph_slots_dev = gkyl_cu_malloc(
+        (size_t)lte->corr_stat_graph_slots_cap * sizeof(struct gk_max_correct_dev_status)
+      );
+    }
+#endif
   }
 
   lte->f_lte = 0;
@@ -142,6 +170,76 @@ gk_species_lte_reclaim(const struct gkyl_gyrokinetic_app *app, struct gk_species
   }
 }
 
+void
+gk_species_lte_flush_corr_stats(gkyl_gyrokinetic_app *app, struct gk_lte *lte)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (!lte || lte->corr_stat_ring_len <= 0 || !lte->corr_stat_ring_dev) {
+    return;
+  }
+  const int n = lte->corr_stat_ring_len;
+  struct gk_max_correct_dev_status *ring_ho =
+    (struct gk_max_correct_dev_status *)lte->corr_stat_ring_ho;
+  gkyl_cu_memcpy(
+    ring_ho, lte->corr_stat_ring_dev, (size_t)n * sizeof(struct gk_max_correct_dev_status),
+    GKYL_CU_MEMCPY_D2H
+  );
+
+  double *vecs_local = gkyl_malloc((size_t)(5 * n) * sizeof(double));
+  double *vecs_global = gkyl_malloc((size_t)(5 * n) * sizeof(double));
+  for (int i = 0; i < n; ++i) {
+    struct gkyl_gk_maxwellian_correct_status st;
+    gk_max_correct_fast_cu_decode_status(&ring_ho[i], 3, &st);
+    vecs_local[5 * i + 0] = (double)st.num_iter;
+    vecs_local[5 * i + 1] = (double)st.iter_converged;
+    vecs_local[5 * i + 2] = st.error[0];
+    vecs_local[5 * i + 3] = st.error[1];
+    vecs_local[5 * i + 4] = st.error[2];
+    lte->n_iter += st.num_iter;
+    lte->num_corr += 1;
+  }
+  gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_MAX, 5 * n, vecs_local, vecs_global);
+  for (int i = 0; i < n; ++i) {
+    gkyl_dynvec_append(lte->corr_stat, lte->corr_stat_ring_tm[i], &vecs_global[5 * i]);
+  }
+  gkyl_free(vecs_local);
+  gkyl_free(vecs_global);
+  lte->corr_stat_ring_len = 0;
+#else
+  (void)app;
+  (void)lte;
+#endif
+}
+
+void
+gk_species_lte_record_graph_stats(gkyl_gyrokinetic_app *app, struct gk_lte *lte, int ncalls)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (!lte || !lte->correct_all_moms || !lte->corr_stat_ring_dev ||
+      !lte->corr_stat_graph_slots_dev || ncalls <= 0) {
+    return;
+  }
+  const int n = (ncalls <= lte->corr_stat_graph_slots_cap) ? ncalls :
+                                                             lte->corr_stat_graph_slots_cap;
+  for (int i = 0; i < n; ++i) {
+    if (lte->corr_stat_ring_len >= lte->corr_stat_ring_cap) {
+      gk_species_lte_flush_corr_stats(app, lte);
+    }
+    struct gk_max_correct_dev_status *dst =
+      (struct gk_max_correct_dev_status *)lte->corr_stat_ring_dev + lte->corr_stat_ring_len;
+    const struct gk_max_correct_dev_status *src =
+      (const struct gk_max_correct_dev_status *)lte->corr_stat_graph_slots_dev + i;
+    gkyl_cu_memcpy_async(dst, src, sizeof(struct gk_max_correct_dev_status), GKYL_CU_MEMCPY_D2D, 0);
+    lte->corr_stat_ring_tm[lte->corr_stat_ring_len] = app->tcurr;
+    lte->corr_stat_ring_len += 1;
+  }
+#else
+  (void)app;
+  (void)lte;
+  (void)ncalls;
+#endif
+}
+
 // Compute f_lte from input Maxwellian (LTE=local thermodynamic equilibrium) moments
 struct gkyl_array *
 gk_species_lte_from_moms(
@@ -154,6 +252,41 @@ gk_species_lte_from_moms(
   struct gkyl_array *f_lte = gk_species_lte_f_lte(app, species, lte);
   gkyl_array_clear(f_lte, 0.0);
 
+#ifdef GKYL_HAVE_CUDA
+  if (app->use_gpu && lte->correct_all_moms && lte->corr_stat_ring_dev &&
+      gkyl_gk_maxwellian_correct_is_fast_cu(lte->corr_max)) {
+    if (gkyl_cu_capture_active()) {
+      if (lte->corr_stat_graph_slots_dev &&
+          lte->corr_stat_graph_slots_used < lte->corr_stat_graph_slots_cap) {
+        struct gk_max_correct_dev_status *slot_dev =
+          (struct gk_max_correct_dev_status *)lte->corr_stat_graph_slots_dev +
+          lte->corr_stat_graph_slots_used;
+        lte->corr_stat_graph_slots_used += 1;
+        gkyl_gk_maxwellian_correct_proj_and_correct_async_cu(
+          lte->corr_max, f_lte, moms_lte, &species->local, &app->local, slot_dev
+        );
+      } else {
+        gkyl_cu_capture_abort_mark();
+      }
+      app->stat.species_lte_tm += gkyl_time_diff_now_sec(wst);
+      return f_lte;
+    }
+    if (lte->corr_stat_ring_len >= lte->corr_stat_ring_cap) {
+      gk_species_lte_flush_corr_stats(app, lte);
+    }
+    struct gk_max_correct_dev_status *slot_dev =
+      (struct gk_max_correct_dev_status *)lte->corr_stat_ring_dev + lte->corr_stat_ring_len;
+    gkyl_gk_maxwellian_correct_proj_and_correct_async_cu(
+      lte->corr_max, f_lte, moms_lte, &species->local, &app->local, slot_dev
+    );
+    lte->corr_stat_ring_tm[lte->corr_stat_ring_len] = app->tcurr;
+    lte->corr_stat_ring_len += 1;
+
+    app->stat.species_lte_tm += gkyl_time_diff_now_sec(wst);
+    return f_lte;
+  }
+#endif
+
   // Project the Maxwellian distribution function to obtain f_lte.
   // Projection routine also corrects the density of the projected distribution function.
   gkyl_gk_maxwellian_proj_on_basis_advance(
@@ -163,6 +296,13 @@ gk_species_lte_from_moms(
 
   // Correct all the moments of the projected Maxwellian distribution function.
   if (lte->correct_all_moms) {
+#ifdef GKYL_HAVE_CUDA
+    if (gkyl_cu_capture_active()) {
+      gkyl_cu_capture_abort_mark();
+      app->stat.species_lte_tm += gkyl_time_diff_now_sec(wst);
+      return f_lte;
+    }
+#endif
     struct gkyl_gk_maxwellian_correct_status status_corr;
     status_corr = gkyl_gk_maxwellian_correct_all_moments(
       lte->corr_max, f_lte, moms_lte, &species->local, &app->local
@@ -210,6 +350,7 @@ gk_species_lte_write_max_corr_status(gkyl_gyrokinetic_app *app, struct gk_specie
 {
   if (gks->lte.correct_all_moms) {
     struct timespec wst = gkyl_wall_clock();
+    gk_species_lte_flush_corr_stats(app, &gks->lte);
 
     int rank;
     gkyl_comm_get_rank(app->comm, &rank);
@@ -263,4 +404,14 @@ gk_species_lte_release(const struct gkyl_gyrokinetic_app *app, const struct gk_l
     gkyl_gk_maxwellian_correct_release(lte->corr_max);
     gkyl_dynvec_release(lte->corr_stat);
   }
+#ifdef GKYL_HAVE_CUDA
+  if (lte->corr_stat_ring_dev) {
+    gkyl_cu_free(lte->corr_stat_ring_dev);
+  }
+  if (lte->corr_stat_graph_slots_dev) {
+    gkyl_cu_free(lte->corr_stat_graph_slots_dev);
+  }
+#endif
+  gkyl_free(lte->corr_stat_ring_ho);
+  gkyl_free(lte->corr_stat_ring_tm);
 }

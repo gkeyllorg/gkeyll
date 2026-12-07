@@ -14,8 +14,9 @@
 #include <gkyl_translate_dim.h>
 #include <gkyl_util.h>
 
-#include <gkyl_gyrokinetic_priv.h>
 #include <gkyl_app_priv.h>
+#include <gkyl_gk_maxwellian_correct_priv.h>
+#include <gkyl_gyrokinetic_priv.h>
 
 #include <mpack.h>
 
@@ -438,6 +439,7 @@ gyrokinetic_app_new_geom(struct gkyl_gk *gk, bool is_multib)
   app->is_multib = is_multib;
   app->n_batched_cfl_reduce = 0;
   app->n_async_sync = 0;
+  app->cuda_graph_cache = 0;
 
   int cdim = app->cdim = gk->cdim;
   int poly_order = app->poly_order = gk->poly_order;
@@ -1139,17 +1141,42 @@ gkyl_gyrokinetic_app_new_geom(struct gkyl_gk *gk)
   return gyrokinetic_app_new_geom(gk, false);
 }
 
+struct gk_cg_field_ctx {
+  gkyl_gyrokinetic_app *app;
+  double tcurr;
+  const struct gkyl_array **fin;
+};
+
+static void
+gyrokinetic_calc_field_body(void *vctx)
+{
+  struct gk_cg_field_ctx *c = vctx;
+  // Compute electrostatic potential from gyrokinetic Poisson's equation.
+  gk_field_accumulate_rho_c(c->app, c->app->field, c->fin);
+
+  // Solve the field equation.
+  gk_field_rhs(c->app, c->app->field, c->tcurr, c->fin);
+}
+
 static void
 gyrokinetic_calc_field_enabled(
   gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_array *fin[]
 )
 {
   struct timespec wtm = gkyl_wall_clock();
-  // Compute electrostatic potential from gyrokinetic Poisson's equation.
-  gk_field_accumulate_rho_c(app, app->field, fin);
-
-  // Solve the field equation.
-  gk_field_rhs(app, app->field, tcurr, fin);
+  struct gk_cg_field_ctx fctx = {.app = app, .tcurr = tcurr, .fin = fin};
+  if (gk_cuda_graph_cache_enabled(app->cuda_graph_cache) && app->use_gpu && app->num_species > 0 &&
+      !gk_field_is_boltzmann(app->field->gkfield_id) &&
+      app->num_species + 1 <= GK_CUDA_GRAPH_MAX_PTRS) {
+    struct gk_cuda_graph_key key = {.phase_id = GK_CG_PHASE_CALC_FIELD, .nptrs = 0};
+    for (int i = 0; i < app->num_species; ++i) {
+      key.ptrs[key.nptrs++] = (uintptr_t)fin[i];
+    }
+    key.ptrs[key.nptrs++] = (uintptr_t)app->field->phi_smooth;
+    gk_cuda_graph_run(app->cuda_graph_cache, &key, gyrokinetic_calc_field_body, &fctx);
+  } else {
+    gyrokinetic_calc_field_body(&fctx);
+  }
   app->stat.field_tm += gkyl_time_diff_now_sec(wtm);
 }
 
@@ -1492,6 +1519,22 @@ gkyl_gyrokinetic_app_new_solver(struct gkyl_gk *gk, gkyl_gyrokinetic_app *app)
   app->is_first_dt_write_call = true;
 
   gyrokinetic_fdot_args_init(app);
+
+  // Opt-in CUDA Graph cache for hot stepping phases (enable via GKYL_GK_CUDA_GRAPH=1).
+  // Only single-process null-comm runs qualify: MPI and NCCL comms (even with one rank)
+  // record events on and synchronize the legacy stream inside the captured bodies, and
+  // GKYL_SYNC_TIMERS inserts device-wide synchronizations into them.
+  int num_ranks = 1;
+  gkyl_comm_get_size(app->comm, &num_ranks);
+  bool is_null_comm = app->comm && strcmp(app->comm->id, "null_comm") == 0;
+  const char *cg_env = getenv("GKYL_GK_CUDA_GRAPH");
+  bool cg_opt_in = cg_env && cg_env[0] != '\0' && strcmp(cg_env, "0") != 0;
+  const char *sync_timers_env = getenv("GKYL_SYNC_TIMERS");
+  bool sync_timers = sync_timers_env && sync_timers_env[0] != '\0' &&
+                     strcmp(sync_timers_env, "0") != 0;
+  app->cuda_graph_cache = gk_cuda_graph_cache_new(
+    app->use_gpu && cg_opt_in && !app->is_multib && num_ranks == 1 && is_null_comm && !sync_timers
+  );
 }
 
 gkyl_gyrokinetic_app *
@@ -1512,6 +1555,22 @@ gyrokinetic_calc_field(gkyl_gyrokinetic_app *app, double tcurr, const struct gky
   app->calc_field_func(app, tcurr, fin);
 }
 
+struct gk_cg_bc_ctx {
+  gkyl_gyrokinetic_app *app;
+  double tcurr;
+  struct gkyl_array **distf;
+};
+
+static void
+gyrokinetic_apply_bc_body(void *vctx)
+{
+  struct gk_cg_bc_ctx *c = vctx;
+  gkyl_gyrokinetic_app *app = c->app;
+  for (int i = 0; i < app->num_species; ++i) {
+    gk_species_apply_bc(app, &app->species[i], c->tcurr, c->distf[i]);
+  }
+}
+
 void
 gyrokinetic_calc_field_and_apply_bc(
   gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_array *distf[],
@@ -1527,6 +1586,28 @@ gyrokinetic_calc_field_and_apply_bc(
 
   // Apply boundary conditions.
   struct timespec wst = gkyl_wall_clock();
+  bool can_graph_bc = gk_cuda_graph_cache_enabled(app->cuda_graph_cache) && app->use_gpu &&
+                      app->num_neut_species == 0 && app->num_species > 0 &&
+                      app->num_species + 1 <= GK_CUDA_GRAPH_MAX_PTRS;
+  if (can_graph_bc) {
+    for (int i = 0; i < app->num_species; ++i) {
+      if (app->species[i].phi_wall_lo.projector || app->species[i].phi_wall_up.projector) {
+        can_graph_bc = false;
+        break;
+      }
+    }
+  }
+  if (can_graph_bc) {
+    struct gk_cg_bc_ctx bctx = {.app = app, .tcurr = tcurr, .distf = distf};
+    struct gk_cuda_graph_key key = {.phase_id = GK_CG_PHASE_APPLY_BC, .nptrs = 0};
+    for (int i = 0; i < app->num_species; ++i) {
+      key.ptrs[key.nptrs++] = (uintptr_t)distf[i];
+    }
+    key.ptrs[key.nptrs++] = (uintptr_t)app->field->phi_smooth;
+    gk_cuda_graph_run(app->cuda_graph_cache, &key, gyrokinetic_apply_bc_body, &bctx);
+    app->stat.bc_tm += gkyl_time_diff_now_sec(wst);
+    return;
+  }
 
   if (app->num_species >= 2) {
     // Start non-blocking halo exchanges and overlap them across species whose
@@ -3136,6 +3217,53 @@ gkyl_gyrokinetic_app_write(gkyl_gyrokinetic_app *app, double tm, int frame)
 // ............. End of write functions ............... //
 //
 
+struct gk_cg_dfdt_ctx {
+  gkyl_gyrokinetic_app *app;
+  const struct gkyl_array **fin;
+  struct gkyl_array **fout;
+  struct gkyl_array ***smom_out;
+  double *dt_species;
+  bool *deferred;
+};
+
+static void
+gyrokinetic_dfdt_gpu_graph_body(void *vctx)
+{
+  struct gk_cg_dfdt_ctx *c = vctx;
+  gkyl_gyrokinetic_app *app = c->app;
+
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gk_s = &app->species[i];
+    gk_species_lbo_moms(app, gk_s, &gk_s->lbo, c->fin[i]);
+    gk_species_bgk_moms(app, gk_s, &gk_s->bgk, c->fin[i]);
+  }
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gk_s = &app->species[i];
+    gk_species_lbo_cross_moms(app, gk_s, &gk_s->lbo, c->fin[i]);
+    gk_species_bgk_cross_moms(app, gk_s, &gk_s->bgk, c->fin[i]);
+    gk_species_react_cross_moms(app, gk_s, &gk_s->react, c->fin, 0);
+    gk_species_react_cross_moms(app, gk_s, &gk_s->react_neut, c->fin, 0);
+    gk_species_radiation_moms(app, gk_s, &gk_s->rad, c->fin, 0);
+    gk_species_scaling_cross_moms(app, gk_s, &gk_s->sca, c->fin, 0);
+  }
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gk_s = &app->species[i];
+    c->dt_species[i] = DBL_MAX;
+    c->deferred[i] = gk_species_rhs_launch(
+      app, gk_s, c->fin[i], c->fout[i], c->smom_out[i], true, &c->dt_species[i]
+    );
+  }
+  for (int i = 0; i < app->num_species; ++i) {
+    gk_species_source_rhs(app, &app->species[i], &app->species[i].src, c->fin[i], c->fout[i]);
+  }
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gks = &app->species[i];
+    gk_species_fdot_multiplier_advance_times_rate(
+      app, gks, &gks->fdot_mult, app->field->phi_smooth, c->fin[i], c->fout[i]
+    );
+  }
+}
+
 double
 gyrokinetic_dfdt(
   gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_gyrokinetic_fdot_args *fdot_args
@@ -3149,6 +3277,85 @@ gyrokinetic_dfdt(
   struct gkyl_array ***smom_out_neut = fdot_args->smom_out_neut;
 
   double dtmin = DBL_MAX;
+
+  // Opt-in CUDA Graph fast path for single-GPU static-source kinetic df/dt.
+  bool can_graph_dfdt = gk_cuda_graph_cache_enabled(app->cuda_graph_cache) && app->use_gpu &&
+                        app->num_neut_species == 0 && app->eirene->info.num_coupling_species == 0 &&
+                        app->num_species > 0 && 3 * app->num_species + 1 <= GK_CUDA_GRAPH_MAX_PTRS;
+  if (can_graph_dfdt) {
+    bool any_correct_all_moms = false;
+    bool any_react = false;
+    for (int i = 0; i < app->num_species && can_graph_dfdt; ++i) {
+      const struct gk_species *gks = &app->species[i];
+      if (gks->is_fluid || gks->info.is_static || gks->src.evolve ||
+          gks->bgk_src.source_bgk_id != GKYL_NO_SOURCE_BGK ||
+          gks->damping.type == GKYL_GK_DAMPING_USER_INPUT ||
+          gks->info.source.num_adapt_sources > 0) {
+        can_graph_dfdt = false;
+        break;
+      }
+      if (gks->bgk.collision_id == GKYL_BGK_COLLISIONS && !gks->bgk.implicit_step &&
+          gks->lte.correct_all_moms) {
+        can_graph_dfdt = false;
+        break;
+      }
+      if (gks->lte.correct_all_moms) {
+        any_correct_all_moms = true;
+      }
+      if (gks->react.num_react > 0 || gks->react_neut.num_react > 0) {
+        any_react = true;
+      }
+      for (int k = 0; k < gks->fdot_mult.num_multipliers; ++k) {
+        enum gkyl_gyrokinetic_fdot_multiplier_type mtype = gks->fdot_mult.comp[k].type;
+        bool static_mult =
+          (mtype == GKYL_GK_FDOT_MULTIPLIER_NONE || mtype == GKYL_GK_FDOT_MULTIPLIER_USER_INPUT ||
+           mtype == GKYL_GK_FDOT_MULTIPLIER_CONSTANT || mtype == GKYL_GK_FDOT_MULTIPLIER_FIXED_DT ||
+           mtype == GKYL_GK_FDOT_MULTIPLIER_LOSS_CONE);
+        if (gks->fdot_mult.comp[k].evolve || !static_mult) {
+          can_graph_dfdt = false;
+          break;
+        }
+      }
+    }
+    if (any_react && any_correct_all_moms) {
+      can_graph_dfdt = false;
+    }
+  }
+  if (can_graph_dfdt) {
+    double dt_species[GKYL_MAX_SPECIES];
+    bool deferred[GKYL_MAX_SPECIES];
+    for (int i = 0; i < app->num_species; ++i) {
+      dt_species[i] = DBL_MAX;
+      deferred[i] = true;
+    }
+    struct gk_cg_dfdt_ctx dctx = {
+      .app = app,
+      .fin = fin,
+      .fout = fout,
+      .smom_out = smom_out,
+      .dt_species = dt_species,
+      .deferred = deferred,
+    };
+    struct gk_cuda_graph_key key = {.phase_id = GK_CG_PHASE_DFDT_GPU, .nptrs = 0};
+    for (int i = 0; i < app->num_species; ++i) {
+      key.ptrs[key.nptrs++] = (uintptr_t)fin[i];
+      key.ptrs[key.nptrs++] = (uintptr_t)fout[i];
+      key.ptrs[key.nptrs++] = (uintptr_t)(smom_out && smom_out[i] ? smom_out[i][0] : 0);
+    }
+    key.ptrs[key.nptrs++] = (uintptr_t)app->field->phi_smooth;
+    bool graphed =
+      gk_cuda_graph_run(app->cuda_graph_cache, &key, gyrokinetic_dfdt_gpu_graph_body, &dctx);
+    for (int i = 0; i < app->num_species; ++i) {
+      if (graphed || deferred[i]) {
+        dt_species[i] = gk_species_rhs_collect_dt(app, &app->species[i], fin[i]);
+      }
+      dtmin = fmin(dtmin, dt_species[i]);
+    }
+    if (app->num_species >= 2) {
+      app->n_batched_cfl_reduce += 1;
+    }
+    return dtmin;
+  }
 
   // Compute moments needed by various modules.
   for (int i = 0; i < app->num_species; ++i) {
@@ -3295,6 +3502,30 @@ gyrokinetic_rhs(
   app->stat.dfdt_dt_reduce_tm += gkyl_time_diff_now_sec(wtm);
 }
 
+struct gk_cg_bgk_imp_ctx {
+  gkyl_gyrokinetic_app *app;
+  const struct gkyl_array **fin;
+};
+
+static void
+gyrokinetic_rhs_implicit_bgk_prep_body(void *vctx)
+{
+  struct gk_cg_bgk_imp_ctx *c = vctx;
+  gkyl_gyrokinetic_app *app = c->app;
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gk_s = &app->species[i];
+    gk_species_bgk_moms_implicit(app, gk_s, &gk_s->bgk, c->fin[i]);
+  }
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gk_s = &app->species[i];
+    gk_species_bgk_cross_moms_implicit(app, gk_s, &gk_s->bgk, c->fin[i]);
+  }
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gk_s = &app->species[i];
+    gk_species_bgk_rhs_prep_implicit(app, gk_s, &gk_s->bgk);
+  }
+}
+
 void
 gyrokinetic_rhs_implicit(
   gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *fdot_args,
@@ -3307,6 +3538,56 @@ gyrokinetic_rhs_implicit(
   struct gkyl_array **fout_neut = fdot_args->fout_neut;
   struct gkyl_array ***smom_out = fdot_args->smom_out;
   struct gkyl_array ***smom_out_neut = fdot_args->smom_out_neut;
+
+  // Opt-in CUDA Graph fast path for single-GPU kinetic implicit BGK prep + zero-sync apply.
+  bool can_graph_imp = gk_cuda_graph_cache_enabled(app->cuda_graph_cache) && app->use_gpu &&
+                       app->num_neut_species == 0 && app->num_species > 0 &&
+                       app->num_species <= GK_CUDA_GRAPH_MAX_PTRS;
+  if (can_graph_imp) {
+    for (int i = 0; i < app->num_species; ++i) {
+      const struct gk_species *gks = &app->species[i];
+      if (gks->is_fluid || gks->info.is_static ||
+          (gks->bgk.collision_id == GKYL_BGK_COLLISIONS && gks->bgk.implicit_step &&
+           !gks->info.collisions.not_in_dfdt && gks->lte.correct_all_moms &&
+           !gkyl_gk_maxwellian_correct_is_fast_cu(gks->lte.corr_max))) {
+        can_graph_imp = false;
+        break;
+      }
+    }
+  }
+  if (can_graph_imp) {
+    for (int i = 0; i < app->num_species; ++i) {
+      app->species[i].lte.corr_stat_graph_slots_used = 0;
+    }
+    struct gk_cg_bgk_imp_ctx bctx = {.app = app, .fin = fin};
+    struct gk_cuda_graph_key key = {.phase_id = GK_CG_PHASE_IMPLICIT_BGK_PREP, .nptrs = 0};
+    for (int i = 0; i < app->num_species; ++i) {
+      key.ptrs[key.nptrs++] = (uintptr_t)fin[i];
+    }
+    bool graphed =
+      gk_cuda_graph_run(app->cuda_graph_cache, &key, gyrokinetic_rhs_implicit_bgk_prep_body, &bctx);
+    if (graphed) {
+      for (int i = 0; i < app->num_species; ++i) {
+        struct gk_species *gks = &app->species[i];
+        if (gks->bgk.collision_id == GKYL_BGK_COLLISIONS && gks->bgk.implicit_step &&
+            !gks->info.collisions.not_in_dfdt && gks->lte.correct_all_moms) {
+          gk_species_lte_record_graph_stats(app, &gks->lte, 1 + gks->bgk.num_cross_collisions);
+        }
+      }
+    }
+    for (int i = 0; i < app->num_species; ++i) {
+      struct gk_species *gks = &app->species[i];
+      gkyl_array_clear(fout[i], 0.0);
+      // Match the non-graph implicit step: the implicit update contributes no CFL rate, so cflrate
+      // is cleared and omega_cfl reduced from it (kept on the device; no host read-back needed).
+      gkyl_array_clear(gks->cflrate, 0.0);
+      gk_species_bgk_rhs_apply_implicit(app, gks, &gks->bgk, fin[i], dt, fout[i]);
+      gkyl_array_accumulate(gkyl_array_scale(fout[i], dt), 1.0, fin[i]);
+      gkyl_array_reduce_range(gks->omega_cfl, gks->cflrate, GKYL_MAX, &gks->local);
+      app->stat.n_species_omega_cfl += 1;
+    }
+    return;
+  }
 
   // Compute moments needed by various modules.
   for (int i = 0; i < app->num_species; ++i) {
@@ -5192,6 +5473,9 @@ gkyl_gyrokinetic_app_release_geom(gkyl_gyrokinetic_app *app)
 void
 gkyl_gyrokinetic_app_release(gkyl_gyrokinetic_app *app)
 {
+  gk_cuda_graph_cache_release(app->cuda_graph_cache);
+  app->cuda_graph_cache = 0;
+
   gyrokinetic_fdot_args_release(&app->fdot_args);
 
   // Release solver objects before geometry: field and species teardown inspect
@@ -5256,6 +5540,7 @@ gkyl_gyrokinetic_app_reset_cfl_frac_omegaH(
 {
   double new_cfl_frac_omegaH = fabs(cfl_frac_omegaH) < 1e-16 ? 1.7 : cfl_frac_omegaH;
   app->cfl_omegaH = new_cfl_frac_omegaH;
+  gk_cuda_graph_cache_invalidate(app->cuda_graph_cache);
 }
 
 void
@@ -5266,6 +5551,7 @@ gkyl_gyrokinetic_app_reset_species_fdot_multiplier(
 {
   struct gk_species *gks = gk_find_species(app, species_name);
   gk_species_fdot_multiplier_reset(app, tm, gks, &gks->fdot_mult, fdot_mult_inp);
+  gk_cuda_graph_cache_invalidate(app->cuda_graph_cache);
 }
 
 void
@@ -5276,6 +5562,7 @@ gkyl_gyrokinetic_app_reset_species_collisionless(
 {
   struct gk_species *gks = gk_find_species(app, species_name);
   gk_species_collisionless_reset(app, tm, gks, &gks->collisionless, gkcls_inp);
+  gk_cuda_graph_cache_invalidate(app->cuda_graph_cache);
 }
 
 void
@@ -5286,6 +5573,7 @@ gkyl_gyrokinetic_app_reset_species_positivity(
 {
   struct gk_species *gks = gk_find_species(app, species_name);
   gk_species_positivity_reset(app, tm, gks, &gks->positivity, pos_inp);
+  gk_cuda_graph_cache_invalidate(app->cuda_graph_cache);
 }
 
 void
@@ -5300,4 +5588,5 @@ gkyl_gyrokinetic_app_reset_field(
   } else {
     app->calc_field_func = gyrokinetic_calc_field_disabled;
   }
+  gk_cuda_graph_cache_invalidate(app->cuda_graph_cache);
 }

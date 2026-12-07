@@ -1,4 +1,5 @@
 #include <acutest.h>
+#include <gkyl_alloc.h>
 #include <gkyl_array.h>
 #include <gkyl_array_ops.h>
 #include <gkyl_array_rio.h>
@@ -6,6 +7,7 @@
 #include <gkyl_gk_geometry.h>
 #include <gkyl_gk_geometry_mapc2p.h>
 #include <gkyl_gk_maxwellian_correct.h>
+#include <gkyl_gk_maxwellian_correct_priv.h>
 #include <gkyl_gk_maxwellian_moments.h>
 #include <gkyl_gk_maxwellian_proj_on_basis.h>
 #include <gkyl_proj_on_basis.h>
@@ -16,6 +18,8 @@
 #include <gkyl_rect_decomp.h>
 #include <gkyl_util.h>
 #include <math.h>
+#include <stdint.h>
+#include <string.h>
 
 static struct gkyl_array *
 mkarr(bool on_gpu, long nc, long size)
@@ -992,6 +996,232 @@ test_correct_maxwellian_upar_error_normalization_dev()
   gkyl_array_release(abs_diff);
   gkyl_array_release(abs_diff_ho);
 }
+
+static bool
+is_nan_bits(double v)
+{
+  uint64_t bits = 0;
+  memcpy(&bits, &v, sizeof(bits));
+  return ((bits & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL) &&
+         ((bits & 0x000fffffffffffffULL) != 0ULL);
+}
+
+static double
+rel_l2_diff(const struct gkyl_array *a, const struct gkyl_array *b, const struct gkyl_range *rng)
+{
+  double num = 0.0, den = 0.0;
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, rng);
+  while (gkyl_range_iter_next(&it)) {
+    long loc = gkyl_range_idx(rng, it.idx);
+    const double *pa = gkyl_array_cfetch(a, loc), *pb = gkyl_array_cfetch(b, loc);
+    for (size_t k = 0; k < a->ncomp; ++k) {
+      num += (pa[k] - pb[k]) * (pa[k] - pb[k]);
+      den += pb[k] * pb[k];
+    }
+  }
+  return den > 0.0 ? sqrt(num / den) : sqrt(num);
+}
+
+static void
+eval_vtsq_fast_1x(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  (void)t;
+  (void)ctx;
+  fout[0] = (10.0 * 1.602e-19 / 9.1e-31) * (1.0 + 0.15 * cos(xn[0]));
+}
+
+static void
+eval_upar_fast_1x(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  double vtsq[1];
+  eval_vtsq_fast_1x(t, xn, vtsq, ctx);
+  fout[0] = 0.5 * sqrt(vtsq[0]);
+}
+
+static void
+eval_vtsq_perp_1x(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  eval_vtsq_fast_1x(t, xn, fout, ctx);
+  fout[0] *= 1.15;
+}
+
+static void
+run_fast_cu_case(int cdim, int nvpar, int nmu, bool bimax, bool div_j, bool check_async, bool edges)
+{
+  const double mass = 9.1e-31, vt = sqrt(10.0 * 1.602e-19 / mass);
+  double plo[4] = {-M_PI, -M_PI}, phi[4] = {M_PI, M_PI};
+  double vlo[2] = {-4.0 * vt, 0.0}, vhi[2] = {4.0 * vt, 12.0 * vt * vt * mass};
+  int pcells[4] = {3, 3}, cghost[3] = {1, 1, 1}, pghost[4] = {1, cdim > 1 ? 1 : 0, 0, 0};
+  plo[cdim] = vlo[0];
+  phi[cdim] = vhi[0];
+  pcells[cdim] = nvpar;
+  plo[cdim + 1] = vlo[1];
+  phi[cdim + 1] = vhi[1];
+  pcells[cdim + 1] = nmu;
+
+  struct gkyl_rect_grid pgrid, cgrid, vgrid;
+  gkyl_rect_grid_init(&pgrid, cdim + 2, plo, phi, pcells);
+  gkyl_rect_grid_init(&cgrid, cdim, plo, phi, pcells);
+  gkyl_rect_grid_init(&vgrid, 2, vlo, vhi, (int[]){nvpar, nmu});
+  struct gkyl_basis cb, pb;
+  gkyl_cart_modal_serendip(&cb, cdim, 1);
+  gkyl_cart_modal_gkhybrid(&pb, cdim, 2);
+  struct gkyl_range crng, crng_ext, vrng, vrng_ext, prng, prng_ext;
+  gkyl_create_grid_ranges(&cgrid, cghost, &crng_ext, &crng);
+  gkyl_create_grid_ranges(&vgrid, (int[]){0, 0}, &vrng_ext, &vrng);
+  gkyl_create_grid_ranges(&pgrid, pghost, &prng_ext, &prng);
+
+  struct gkyl_position_map *pmap = gkyl_position_map_null_new();
+  struct gkyl_gk_geometry_inp g_inp = {.geometry_id = GKYL_GEOMETRY_MAPC2P, .mapc2p = mapc2p_3x};
+  g_inp.bfield_func = bfield_func_3x;
+  g_inp.position_map = pmap;
+  g_inp.grid = cgrid;
+  g_inp.local = g_inp.global = crng;
+  g_inp.local_ext = g_inp.global_ext = crng_ext;
+  g_inp.basis = cb;
+  g_inp.geo_grid = gkyl_gk_geometry_augment_grid(cgrid, g_inp);
+  gkyl_create_grid_ranges(&g_inp.geo_grid, cghost, &g_inp.geo_local_ext, &g_inp.geo_local);
+  gkyl_cart_modal_serendip(&g_inp.geo_basis, 3, 1);
+  struct gk_geometry *geom3 = gkyl_gk_geometry_mapc2p_new(&g_inp);
+  struct gk_geometry *geom_h = gkyl_gk_geometry_deflate(geom3, &g_inp);
+  struct gk_geometry *geom_d = gkyl_gk_geometry_new(geom_h, &g_inp, true);
+  gkyl_gk_geometry_release(geom3);
+
+  struct gkyl_mapc2p_inp vmap_inp = {};
+  struct gkyl_velocity_map *gvm_h =
+    gkyl_velocity_map_new(vmap_inp, pgrid, vgrid, prng, prng_ext, vrng, vrng_ext, false);
+  struct gkyl_velocity_map *gvm_d =
+    gkyl_velocity_map_new(vmap_inp, pgrid, vgrid, prng, prng_ext, vrng, vrng_ext, true);
+
+  const int ncomp = bimax ? 4 : 3, nc = cb.num_basis;
+  struct gkyl_array *moms_h = mkarr(false, ncomp * nc, crng_ext.volume);
+  struct gkyl_array *moms_d = mkarr(true, ncomp * nc, crng_ext.volume);
+  struct gkyl_array *tmp = mkarr(false, nc, crng_ext.volume);
+  gkyl_array_clear(moms_h, 0.0);
+  evalf_t fns[4] = {
+    cdim == 1 ? eval_n : eval_n_2x, cdim == 1 ? eval_upar_fast_1x : eval_upar_2x,
+    cdim == 1 ? eval_vtsq_fast_1x : eval_vtsq_2x, eval_vtsq_perp_1x
+  };
+  for (int c = 0; c < ncomp; ++c) {
+    gkyl_proj_on_basis *p = gkyl_proj_on_basis_new(&cgrid, &cb, 2, 1, fns[c], 0);
+    gkyl_proj_on_basis_advance(p, 0.0, &crng, tmp);
+    gkyl_array_set_offset(moms_h, 1.0, tmp, c * nc);
+    gkyl_proj_on_basis_release(p);
+  }
+  gkyl_array_copy(moms_d, moms_h);
+
+  struct gkyl_gk_maxwellian_correct_inp cinp = {.phase_grid = &pgrid, .conf_basis = &cb};
+  cinp.phase_basis = &pb;
+  cinp.conf_range = &crng;
+  cinp.conf_range_ext = &crng_ext;
+  cinp.vel_range = &vrng;
+  cinp.gk_geom = geom_d;
+  cinp.vel_map = gvm_d;
+  cinp.mass = mass;
+  cinp.bimaxwellian = bimax;
+  cinp.divide_jacobgeo = div_j;
+  cinp.max_iter = 50;
+  cinp.eps = 1.0e-10;
+  cinp.use_gpu = true;
+  gkyl_gk_maxwellian_correct *corr_d = gkyl_gk_maxwellian_correct_inew(&cinp);
+  struct gkyl_gk_maxwellian_correct_inp cinp_h = cinp;
+  cinp_h.gk_geom = geom_h;
+  cinp_h.vel_map = gvm_h;
+  cinp_h.use_gpu = false;
+  gkyl_gk_maxwellian_correct *corr_h = gkyl_gk_maxwellian_correct_inew(&cinp_h);
+  TEST_CHECK(
+    !gkyl_gk_maxwellian_correct_is_fast_cu(corr_h) && gkyl_gk_maxwellian_correct_is_fast_cu(corr_d)
+  );
+
+  struct gkyl_array *f_h = mkarr(false, pb.num_basis, prng_ext.volume);
+  struct gkyl_array *f_d = mkarr(true, pb.num_basis, prng_ext.volume);
+  struct gkyl_array *f_g = mkarr(false, pb.num_basis, prng_ext.volume);
+  gkyl_gk_maxwellian_proj_on_basis_advance(corr_h->proj_max, &prng, &crng, moms_h, false, f_h);
+  gkyl_gk_maxwellian_proj_on_basis_advance(corr_d->proj_max, &prng, &crng, moms_d, false, f_d);
+  struct gkyl_gk_maxwellian_correct_status st_h =
+    gkyl_gk_maxwellian_correct_all_moments(corr_h, f_h, moms_h, &prng, &crng);
+  struct gkyl_gk_maxwellian_correct_status st_d =
+    gkyl_gk_maxwellian_correct_all_moments(corr_d, f_d, moms_d, &prng, &crng);
+  gkyl_array_copy(f_g, f_d);
+  TEST_CHECK(
+    !st_h.iter_converged && !st_d.iter_converged && st_d.num_iter > 0 && st_d.num_iter < 50
+  );
+  TEST_MSG(
+    "cdim=%d nv=%d nm=%d bimax=%d div_j=%d st_h(conv=%d n=%d e=%.3e,%.3e,%.3e,%.3e) "
+    "st_d(conv=%d n=%d e=%.3e,%.3e,%.3e,%.3e)",
+    cdim, nvpar, nmu, bimax, div_j, st_h.iter_converged, st_h.num_iter, st_h.error[0],
+    st_h.error[1], st_h.error[2], st_h.error[3], st_d.iter_converged, st_d.num_iter, st_d.error[0],
+    st_d.error[1], st_d.error[2], st_d.error[3]
+  );
+  double l2d = rel_l2_diff(f_g, f_h, &prng);
+  TEST_CHECK(l2d < 1e-9);
+  TEST_MSG("cdim=%d bimax=%d div_j=%d rel_l2_diff=%.6e", cdim, bimax, div_j, l2d);
+
+  if (check_async) {
+    struct gkyl_array *fa_d = mkarr(true, pb.num_basis, prng_ext.volume);
+    struct gk_max_correct_dev_status *slot_d = gkyl_cu_malloc(sizeof(*slot_d)), slot_h;
+    gkyl_gk_maxwellian_correct_proj_and_correct_async_cu(corr_d, fa_d, moms_d, &prng, &crng, slot_d);
+    gkyl_cu_memcpy(&slot_h, slot_d, sizeof(slot_h), GKYL_CU_MEMCPY_D2H);
+    struct gkyl_gk_maxwellian_correct_status st_a;
+    gk_max_correct_fast_cu_decode_status(&slot_h, ncomp, &st_a);
+    gkyl_array_copy(f_h, fa_d);
+    TEST_CHECK(
+      !st_a.iter_converged && st_a.num_iter == st_d.num_iter && rel_l2_diff(f_h, f_g, &prng) < 1e-13
+    );
+    gkyl_cu_free(slot_d);
+    gkyl_array_release(fa_d);
+  }
+
+  if (edges) {
+    // NaN temperature cell: must fail, reproject when !use_last_converged, and preserve NaN error.
+    double *m2 = gkyl_array_fetch(moms_h, gkyl_range_idx(&crng, (int[]){2}));
+    m2[2 * nc] = NAN;
+    gkyl_array_copy(moms_d, moms_h);
+    struct gkyl_gk_maxwellian_correct_status st_n =
+      gkyl_gk_maxwellian_correct_all_moments(corr_d, f_d, moms_d, &prng, &crng);
+    TEST_CHECK(st_n.iter_converged && is_nan_bits(st_n.error[2]));
+
+    // Empty range zero-crash check and max_iter=0 with use_last_converged=true leaves f_d untouched.
+    struct gkyl_range ep = prng, ec = crng;
+    ep.volume = ec.volume = 0;
+    TEST_CHECK(gkyl_gk_maxwellian_correct_all_moments(corr_d, f_d, moms_d, &ep, &ec).num_iter == 0);
+    cinp.max_iter = 0;
+    cinp.use_last_converged = true;
+    gkyl_gk_maxwellian_correct *corr_z = gkyl_gk_maxwellian_correct_inew(&cinp);
+    gkyl_array_clear(f_d, 42.0);
+    struct gkyl_gk_maxwellian_correct_status st_z =
+      gkyl_gk_maxwellian_correct_all_moments(corr_z, f_d, moms_d, &prng, &crng);
+    gkyl_array_copy(f_h, f_d);
+    TEST_CHECK(st_z.iter_converged && st_z.num_iter == 0);
+    TEST_CHECK(
+      ((const double *)gkyl_array_cfetch(f_h, gkyl_range_idx(&prng, (int[]){1, 1, 1})))[0] == 42.0
+    );
+    gkyl_gk_maxwellian_correct_release(corr_z);
+  }
+
+  gkyl_gk_maxwellian_correct_release(corr_h);
+  gkyl_gk_maxwellian_correct_release(corr_d);
+  gkyl_array_release(tmp);
+  gkyl_array_release(moms_h);
+  gkyl_array_release(moms_d);
+  gkyl_array_release(f_h);
+  gkyl_array_release(f_d);
+  gkyl_array_release(f_g);
+  gkyl_velocity_map_release(gvm_h);
+  gkyl_velocity_map_release(gvm_d);
+  gkyl_gk_geometry_release(geom_h);
+  gkyl_gk_geometry_release(geom_d);
+  gkyl_position_map_release(pmap);
+}
+
+void
+test_correct_maxwellian_fast_cu_dev(void)
+{
+  run_fast_cu_case(1, 12, 10, false, false, true, true);
+  run_fast_cu_case(1, 12, 10, true, true, false, false);
+  run_fast_cu_case(2, 16, 10, false, true, true, false);
+}
 #endif
 
 TEST_LIST = {
@@ -1004,6 +1234,7 @@ TEST_LIST = {
   {"test_correct_maxwellian_2x2v_p1_dev", test_correct_maxwellian_2x2v_p1_dev},
   {"test_correct_maxwellian_upar_error_normalization_dev",
    test_correct_maxwellian_upar_error_normalization_dev},
+  {"test_correct_maxwellian_fast_cu_dev", test_correct_maxwellian_fast_cu_dev},
 #endif
   {NULL, NULL}
 };

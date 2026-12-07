@@ -213,7 +213,7 @@ bool gk_species_kinetic_apply_bc_begin(
 
 void gk_species_kinetic_apply_bc_wait(gkyl_gyrokinetic_app *app, struct gk_species *species);
 
-void gk_species_n_iter_corr(gkyl_gyrokinetic_app *app, const struct gk_species *gks, int sidx);
+void gk_species_n_iter_corr(gkyl_gyrokinetic_app *app, struct gk_species *gks, int sidx);
 
 void gk_species_write(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame);
 

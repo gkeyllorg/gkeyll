@@ -34,6 +34,7 @@
 #include <gkyl_dg_bin_ops.h>
 #include <gkyl_dg_calc_gk_rad_vars.h>
 #include <gkyl_gk_collisionless_flux.h>
+#include <gkyl_gk_cuda_graph_priv.h>
 #include <gkyl_gk_ssp_rk3_stage.h>
 #include <gkyl_gk_collisionless_passive_flux.h>
 #include <gkyl_dg_cx.h>
@@ -252,6 +253,18 @@ struct gk_lte {
   bool correct_all_moms; // Boolean if we are correcting all the moments.
   gkyl_dynvec corr_stat;
   bool is_first_corr_status_write_call;
+
+  // Deferred GPU correction status ring buffer (avoids per-step D2H syncs and MPI allreduces).
+  void *corr_stat_ring_dev;
+  void *corr_stat_ring_ho;
+  double *corr_stat_ring_tm;
+  int corr_stat_ring_len;
+  int corr_stat_ring_cap;
+
+  // Fixed per-call device status slots for CUDA Graph capture/replay.
+  void *corr_stat_graph_slots_dev;
+  int corr_stat_graph_slots_cap;
+  int corr_stat_graph_slots_used;
 
   // Methods chosen at runtime.
   void (*from_moms_func)(
@@ -554,6 +567,13 @@ struct gk_bgk_collisions {
     const struct gkyl_array *fin, double dt, struct gkyl_array *rhs
   );
   void (*rhs_func_implicit)(
+    gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_bgk_collisions *bgk,
+    const struct gkyl_array *fin, double dt, struct gkyl_array *rhs
+  );
+  void (*rhs_prep_func_implicit)(
+    gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_bgk_collisions *bgk
+  );
+  void (*rhs_apply_func_implicit)(
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_bgk_collisions *bgk,
     const struct gkyl_array *fin, double dt, struct gkyl_array *rhs
   );
@@ -1964,6 +1984,9 @@ struct gkyl_gyrokinetic_app {
   long n_batched_cfl_reduce;
   long n_async_sync;
 
+  // Opt-in single-GPU CUDA Graph capture/replay cache for hot stepping phases.
+  struct gk_cuda_graph_cache *cuda_graph_cache;
+
   struct gkyl_msgpack_map_elem *io_meta_basic; // Basic metadata for I/O.
   int io_meta_basic_len; // Number of elements in io_meta_basic.
   struct gkyl_msgpack_map_elem *io_meta_dg; // Metadata for I/O of grid quantities.
@@ -2993,6 +3016,8 @@ void gk_species_lte(
  * @param app Gyrokinetic app object
  * @param gks Pointer to species
  */
+void gk_species_lte_flush_corr_stats(gkyl_gyrokinetic_app *app, struct gk_lte *lte);
+
 void gk_species_lte_write_max_corr_status(gkyl_gyrokinetic_app *app, struct gk_species *gks);
 
 /**
@@ -3429,6 +3454,14 @@ void gk_species_bgk_rhs_implicit(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_bgk_collisions *bgk,
   const struct gkyl_array *fin, double dt, struct gkyl_array *rhs
 );
+void gk_species_bgk_rhs_prep_implicit(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_bgk_collisions *bgk
+);
+void gk_species_bgk_rhs_apply_implicit(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_bgk_collisions *bgk,
+  const struct gkyl_array *fin, double dt, struct gkyl_array *rhs
+);
+void gk_species_lte_record_graph_stats(gkyl_gyrokinetic_app *app, struct gk_lte *lte, int ncalls);
 
 /**
  * Write moments from BGK object.
@@ -4483,7 +4516,7 @@ void gk_species_coll_tm(gkyl_gyrokinetic_app *app);
  * @param gks Species object.
  * @param sidx Index of current species.
  */
-void gk_species_n_iter_corr(gkyl_gyrokinetic_app *app, const struct gk_species *gks, int sidx);
+void gk_species_n_iter_corr(gkyl_gyrokinetic_app *app, struct gk_species *gks, int sidx);
 
 /**
  * Species write function.

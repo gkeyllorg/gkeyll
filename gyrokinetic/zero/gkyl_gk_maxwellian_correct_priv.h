@@ -4,10 +4,22 @@
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
 #include <gkyl_gk_geometry.h>
+#include <gkyl_gk_maxwellian_correct.h>
 #include <gkyl_gk_maxwellian_moments.h>
 #include <gkyl_gk_maxwellian_proj_on_basis.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
+
+struct gk_max_correct_fast_cu;
+
+// Compact device-side summary written atomically by the fused GPU moment corrector.
+// Non-negative errors are stored as IEEE-754 ordered unsigned long long (NaN -> 0x7ff8000000000000ULL)
+// so atomicMax computes the exact max across CTAs with NaN dominating finite values.
+struct gk_max_correct_dev_status {
+  unsigned long long err_bits[4];
+  int max_iter;
+  int failed;
+};
 
 struct gkyl_gk_maxwellian_correct {
   int num_conf_basis; // Number of configuration-space basis functions
@@ -34,4 +46,42 @@ struct gkyl_gk_maxwellian_correct {
   bool use_gpu; // Boolean if we are performing projection on device.
   double *error_cu; // error on device if using GPUs
   struct gkyl_array *abs_diff_moms;
+  struct gk_max_correct_fast_cu
+    *fast_cu; // Fused 1-CTA-per-cell GPU corrector (1x2v/2x2v/3x2v p1), or NULL.
 };
+
+bool gkyl_gk_maxwellian_correct_is_fast_cu(const struct gkyl_gk_maxwellian_correct *up);
+
+void gkyl_gk_maxwellian_correct_proj_and_correct_async_cu(
+  struct gkyl_gk_maxwellian_correct *up, struct gkyl_array *f_max,
+  const struct gkyl_array *moms_target, const struct gkyl_range *phase_range,
+  const struct gkyl_range *conf_range, struct gk_max_correct_dev_status *status_slot_dev
+);
+
+void gk_max_correct_fast_cu_decode_status(
+  const struct gk_max_correct_dev_status *dev_st, int num_comp,
+  struct gkyl_gk_maxwellian_correct_status *out
+);
+
+#ifdef GKYL_HAVE_CUDA
+struct gk_max_correct_fast_cu *gk_max_correct_fast_cu_new(
+  const struct gkyl_gk_maxwellian_correct_inp *inp,
+  const struct gkyl_gk_maxwellian_proj_on_basis *proj_max
+);
+
+struct gkyl_gk_maxwellian_correct_status gk_max_correct_fast_cu_advance(
+  struct gk_max_correct_fast_cu *fast, struct gkyl_array *f_max,
+  const struct gkyl_array *moms_target, const struct gkyl_range *phase_range,
+  const struct gkyl_range *conf_range, bool fuse_init, double eps, int max_iter,
+  bool use_last_converged
+);
+
+void gk_max_correct_fast_cu_advance_async(
+  struct gk_max_correct_fast_cu *fast, struct gkyl_array *f_max,
+  const struct gkyl_array *moms_target, const struct gkyl_range *phase_range,
+  const struct gkyl_range *conf_range, bool fuse_init, double eps, int max_iter,
+  bool use_last_converged, struct gk_max_correct_dev_status *status_slot_dev
+);
+
+void gk_max_correct_fast_cu_release(struct gk_max_correct_fast_cu *fast);
+#endif

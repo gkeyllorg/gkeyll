@@ -155,9 +155,16 @@ gkbgk_rhs_disabled(
 }
 
 static void
-gkbgk_rhs_enabled(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_bgk_collisions *bgk,
-  const struct gkyl_array *fin, double dt, struct gkyl_array *rhs
+gkbgk_rhs_prep_disabled(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_bgk_collisions *bgk
+)
+{
+  // Empty method.
+}
+
+static void
+gkbgk_rhs_prep_enabled(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_bgk_collisions *bgk
 )
 {
   struct timespec wst = gkyl_wall_clock();
@@ -192,6 +199,17 @@ gkbgk_rhs_enabled(
     &app->local, &gks->local
   );
 
+  app->stat.species_coll_tm += gkyl_time_diff_now_sec(wst);
+}
+
+static void
+gkbgk_rhs_apply_enabled(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_bgk_collisions *bgk,
+  const struct gkyl_array *fin, double dt, struct gkyl_array *rhs
+)
+{
+  struct timespec wst = gkyl_wall_clock();
+
   // Apply BGK collisions.
   gkyl_bgk_collisions_advance(
     bgk->up_bgk, &app->local, &gks->local, bgk->nu_sum, bgk->nu_fmax, fin, bgk->implicit_step, dt,
@@ -199,6 +217,16 @@ gkbgk_rhs_enabled(
   );
 
   app->stat.species_coll_tm += gkyl_time_diff_now_sec(wst);
+}
+
+static void
+gkbgk_rhs_enabled(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_bgk_collisions *bgk,
+  const struct gkyl_array *fin, double dt, struct gkyl_array *rhs
+)
+{
+  gkbgk_rhs_prep_enabled(app, gks, bgk);
+  gkbgk_rhs_apply_enabled(app, gks, bgk, fin, dt, rhs);
 }
 
 static void
@@ -257,6 +285,8 @@ gk_species_bgk_init(
   bgk->rhs_func = gkbgk_rhs_disabled;
   bgk->moms_func_implicit = gkbgk_moms_disabled;
   bgk->rhs_func_implicit = gkbgk_rhs_disabled;
+  bgk->rhs_prep_func_implicit = gkbgk_rhs_prep_disabled;
+  bgk->rhs_apply_func_implicit = gkbgk_rhs_disabled;
   bgk->write_mom_func = gkbgk_write_mom_disabled;
 
   if (bgk->collision_id == GKYL_BGK_COLLISIONS) {
@@ -354,6 +384,8 @@ gk_species_bgk_init(
       bgk->moms_func_implicit = gkbgk_moms_kinetic;
       if (!gks->info.collisions.not_in_dfdt) {
         bgk->rhs_func_implicit = gkbgk_rhs_enabled;
+        bgk->rhs_prep_func_implicit = gkbgk_rhs_prep_enabled;
+        bgk->rhs_apply_func_implicit = gkbgk_rhs_apply_enabled;
       }
     } else {
       bgk->moms_func = gkbgk_moms_kinetic;
@@ -362,6 +394,8 @@ gk_species_bgk_init(
       }
       bgk->moms_func_implicit = gkbgk_moms_disabled;
       bgk->rhs_func_implicit = gkbgk_rhs_disabled;
+      bgk->rhs_prep_func_implicit = gkbgk_rhs_prep_disabled;
+      bgk->rhs_apply_func_implicit = gkbgk_rhs_disabled;
     }
     if (bgk->write_diagnostics) {
       bgk->write_mom_func = gkbgk_write_mom_enabled;
@@ -578,6 +612,23 @@ gk_species_bgk_rhs_implicit(
 )
 {
   bgk->rhs_func_implicit(app, gks, bgk, fin, dt, rhs);
+}
+
+void
+gk_species_bgk_rhs_prep_implicit(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_bgk_collisions *bgk
+)
+{
+  bgk->rhs_prep_func_implicit(app, gks, bgk);
+}
+
+void
+gk_species_bgk_rhs_apply_implicit(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_bgk_collisions *bgk,
+  const struct gkyl_array *fin, double dt, struct gkyl_array *rhs
+)
+{
+  bgk->rhs_apply_func_implicit(app, gks, bgk, fin, dt, rhs);
 }
 
 void

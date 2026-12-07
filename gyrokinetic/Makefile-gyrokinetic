@@ -123,6 +123,9 @@ NVCC_NORDC_FLAGS = $(filter-out -dc -rdc=true,$(NVCC_FLAGS)) -rdc=false
 ../$(BUILD_DIR)/gyrokinetic/zero/gk_collisionless_fused_3x2v_cu.cu.o \
 ../$(BUILD_DIR)/gyrokinetic/zero/gk_lbo_prep_1x2v_cu.cu.o \
 ../$(BUILD_DIR)/gyrokinetic/zero/gk_anomalous_diffusion_fast_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/gk_cuda_graph_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/gk_max_correct_fast_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/gk_maxwellian_correct_cu.cu.o \
 ../$(BUILD_DIR)/gyrokinetic/zero/gk_maxwellian_proj_on_basis_1x2v_cu.cu.o \
 ../$(BUILD_DIR)/gyrokinetic/zero/gk_max_proj_2x2v_cu.cu.o \
 ../$(BUILD_DIR)/gyrokinetic/zero/gk_maxwellian_proj_on_basis_3x2v_cu.cu.o \

@@ -901,8 +901,9 @@ gk_species_apply_bc(
 }
 
 void
-gk_species_n_iter_corr(gkyl_gyrokinetic_app *app, const struct gk_species *gks, int sidx)
+gk_species_n_iter_corr(gkyl_gyrokinetic_app *app, struct gk_species *gks, int sidx)
 {
+  gk_species_lte_flush_corr_stats(app, &gks->lte);
   app->stat.num_corr[sidx] = gks->lte.num_corr;
   app->stat.n_iter_corr[sidx] = gks->lte.n_iter;
 }

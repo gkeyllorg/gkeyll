@@ -70,7 +70,8 @@ gkyl_gk_maxwellian_correct_all_moments_abs_diff_cu(
   const struct gkyl_array *moms_iter, struct gkyl_array *moms_abs_diff
 )
 {
-  if (!conf_range || conf_range->volume <= 0 || num_comp <= 0) {
+  if (!conf_range || conf_range->volume <= 0 || num_comp <= 0 || num_comp > 252 || !moms_target ||
+      !moms_iter || !moms_abs_diff) {
     return;
   }
   dim3 dimGrid, dimBlock;
