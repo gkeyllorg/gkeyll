@@ -2198,6 +2198,7 @@ gkyl_wv_gr_ultra_rel_euler_tetrad_inew(const struct gkyl_wv_gr_ultra_rel_euler_t
   GKYL_CLEAR_CU_ALLOC(gr_ultra_rel_euler_tetrad->eqn.flags);
   gr_ultra_rel_euler_tetrad->eqn.set_face_geom_func = 0;
   gr_ultra_rel_euler_tetrad->eqn.flux_func = 0;
+  gr_ultra_rel_euler_tetrad->eqn.lax_limiter_func = 0;
   gr_ultra_rel_euler_tetrad->eqn.ref_count =
     gkyl_ref_count_init(gkyl_gr_ultra_rel_euler_tetrad_free);
   gr_ultra_rel_euler_tetrad->eqn.on_dev =

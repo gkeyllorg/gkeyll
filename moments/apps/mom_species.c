@@ -1,3 +1,4 @@
+#include <gkyl_wv_gr_euler.h>
 #include <gkyl_moment_priv.h>
 #include <gkyl_util.h>
 #include <gkyl_wv_euler.h>
@@ -295,6 +296,7 @@ moment_species_init(
           break;
 
         case GKYL_SPECIES_COPY:
+        case GKYL_SPECIES_FIXED_FUNC: // ghost cells are set from the fixed state afterwards
         case GKYL_SPECIES_WEDGE: // wedge also uses bc_copy
           sp->lower_bc[dir] = gkyl_wv_apply_bc_new(
             &app->grid, mom_sp->equation, app->geom, dir, GKYL_LOWER_EDGE, nghost, bc_copy, 0
@@ -336,6 +338,7 @@ moment_species_init(
           break;
 
         case GKYL_SPECIES_COPY:
+        case GKYL_SPECIES_FIXED_FUNC: // ghost cells are set from the fixed state afterwards
         case GKYL_SPECIES_WEDGE:
           sp->upper_bc[dir] = gkyl_wv_apply_bc_new(
             &app->grid, mom_sp->equation, app->geom, dir, GKYL_UPPER_EDGE, nghost, bc_copy, 0
@@ -405,6 +408,17 @@ moment_species_init(
     }
   }
 
+  // State held in the ghost cells of the edges with a fixed boundary condition: the initial
+  // condition of the species there (set when the initial condition is applied).
+  sp->fixed_bc_state = 0;
+  for (int d = 0; d < app->ndim; ++d) {
+    if (sp->lower_bct[d] == GKYL_SPECIES_FIXED_FUNC ||
+        sp->upper_bct[d] == GKYL_SPECIES_FIXED_FUNC) {
+      sp->fixed_bc_state = sp->fixed_bc_state ? sp->fixed_bc_state :
+                                                mkarr(false, meqn, app->local_ext.volume);
+    }
+  }
+
   // A general relativistic Euler species takes its geometric source from the spacetime of the app.
   sp->gr_euler_source = 0;
   if (mom->spacetime && mom_sp->equation->type == GKYL_EQN_GR_EULER) {
@@ -470,6 +484,13 @@ moment_species_apply_bc(
       }
       if (sp->upper_bct[d] != GKYL_SPECIES_WEDGE) {
         gkyl_wv_apply_bc_advance(sp->upper_bc[d], tcurr, &app->local, f);
+      }
+      // Edges with a fixed boundary condition hold their fixed state.
+      if (sp->lower_bct[d] == GKYL_SPECIES_FIXED_FUNC) {
+        gkyl_array_copy_range(f, sp->fixed_bc_state, &app->skin_ghost.lower_ghost[d]);
+      }
+      if (sp->upper_bct[d] == GKYL_SPECIES_FIXED_FUNC) {
+        gkyl_array_copy_range(f, sp->fixed_bc_state, &app->skin_ghost.upper_ghost[d]);
       }
 
       // wedge BCs for upper/lower must be handled in one shot
@@ -630,6 +651,9 @@ moment_species_release(const struct moment_species *sp)
   gkyl_array_release(sp->embed_mask);
   if (sp->gr_euler_source) {
     gkyl_gr_euler_source_release(sp->gr_euler_source);
+  }
+  if (sp->fixed_bc_state) {
+    gkyl_array_release(sp->fixed_bc_state);
   }
 
   gkyl_array_release(sp->bc_buffer);

@@ -32,7 +32,8 @@ enum gkyl_eqn_type {
   GKYL_EQN_CAN_PB_INCOMPRESS_EULER, // Canonical Poisson Bracket form of incompressible Euler.
   GKYL_EQN_CAN_PB_HASEGAWA_MIMA, // Canonical Poisson Bracket form of Hasegawa-Mima.
   GKYL_EQN_CAN_PB_HASEGAWA_WAKATANI, // Canonical Poisson Bracket form of Hasegawa-Wakatani.
-  GKYL_EQN_GR_EULER_PACKED // General relativistic Euler equations with the spacetime packed in the state (adaptive-mesh drivers).
+  GKYL_EQN_GR_EULER_PACKED, // General relativistic Euler equations with the spacetime packed in the state (adaptive-mesh drivers).
+  GKYL_EQN_SR_ULTRA_REL_EULER // Special relativistic Euler equations with ultra-relativistic equation of state.
 };
 
 // Identifiers for specific gyrokinetic field object types.

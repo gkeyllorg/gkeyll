@@ -1925,6 +1925,7 @@ gkyl_wv_vacuum_einstein_inew(const struct gkyl_wv_vacuum_einstein_inp *inp)
   GKYL_CLEAR_CU_ALLOC(vacuum_einstein->eqn.flags);
   vacuum_einstein->eqn.set_face_geom_func = 0;
   vacuum_einstein->eqn.flux_func = 0;
+  vacuum_einstein->eqn.lax_limiter_func = 0;
   vacuum_einstein->eqn.ref_count = gkyl_ref_count_init(gkyl_vacuum_einstein_free);
   vacuum_einstein->eqn.on_dev =
     &vacuum_einstein->eqn; // On the CPU, the equation object points to itself.

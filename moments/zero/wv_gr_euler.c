@@ -218,13 +218,26 @@ gr_euler_flux_jump(
   const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump
 )
 {
-  double fl[5], fr[5];
+  const struct wv_gr_euler *gr_euler = container_of(eqn, struct wv_gr_euler, sr.eqn);
+  double fl[5], fr[5], amax = 0.0;
   gr_euler_flux(eqn, ql, fl);
   gr_euler_flux(eqn, qr, fr);
   for (int i = 0; i < 5; ++i) {
     flux_jump[i] = fr[i] - fl[i];
   }
-  return 0.0;
+  // Largest speed of the two states through the face (an empty state has none).
+  const double *sides[2] = {ql, qr};
+  for (int k = 0; k < 2; ++k) {
+    if (sides[k][0] > 0.0) {
+      struct sr_euler_prim prim;
+      double lm, lp;
+      sr_euler_prim_vars(&gr_euler->sr.eos, sides[k], &prim);
+      sr_euler_speeds(&prim, &lm, &lp);
+      amax = fmax(amax, fabs(gr_euler->lenr * lm - gr_euler->shift_n));
+      amax = fmax(amax, fabs(gr_euler->lenr * lp - gr_euler->shift_n));
+    }
+  }
+  return amax;
 }
 
 // Frame components of a state in the coordinate basis, with the triple of the current face.
@@ -263,6 +276,17 @@ gr_euler_max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
   return fmax(
     fabs(gr_euler->lenr * lm - gr_euler->shift_n), fabs(gr_euler->lenr * lp - gr_euler->shift_n)
   );
+}
+
+// Joint limiter of the Lax pair: D and tau are scalars, the momentum is one vector.
+static void
+gr_euler_lax_limiter(
+  const struct gkyl_wv_eqn *eqn, wv_limiter_func_t limiter, int type, const double *jumpl,
+  const double *jump, const double *jumpr, double *waves
+)
+{
+  static const int var_start[4] = {0, 1, 4, 5};
+  gkyl_wv_eqn_lax_limit_vars(3, var_start, limiter, type, jumpl, jump, jumpr, waves);
 }
 
 struct gkyl_wv_eqn *
@@ -319,6 +343,8 @@ gkyl_wv_gr_euler_inew(const struct gkyl_wv_gr_euler_inp *inp)
 
   eqn->set_face_geom_func = gr_euler_set_face_geom;
   eqn->flux_func = gr_euler_flux;
+  // The waves of the Lax flux are limited jointly; those of HLL and HLLC one by one.
+  eqn->lax_limiter_func = inp->rp_type == WV_GR_EULER_RP_LAX ? gr_euler_lax_limiter : 0;
 
   eqn->embed_geo = 0;
 

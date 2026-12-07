@@ -431,6 +431,7 @@ gkyl_wv_iso_euler_inew(const struct gkyl_wv_iso_euler_inp *inp)
   GKYL_CLEAR_CU_ALLOC(iso_euler->eqn.flags);
   iso_euler->eqn.set_face_geom_func = 0;
   iso_euler->eqn.flux_func = 0;
+  iso_euler->eqn.lax_limiter_func = 0;
   iso_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_iso_euler_free);
   iso_euler->eqn.on_dev = &iso_euler->eqn; // On the CPU, the equation object points to itself.
 

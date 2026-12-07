@@ -88,7 +88,7 @@ create_ctx(void)
     gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z);
 
   // Simulation parameters.
-  int Nx = 128; // Cell count (x-direction).
+  int Nx = 256; // Cell count (x-direction).
   int Ny = 256; // Cell count (y-direction).
   double Lx = 5.0; // Domain size (x-direction).
   double Ly = 5.0; // Domain size (y-direction).
@@ -207,7 +207,7 @@ main(int argc, char **argv)
     .init = evalGREulerInit,
     .ctx = &ctx,
 
-    .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
+    .bcx = {GKYL_SPECIES_FIXED_FUNC, GKYL_SPECIES_COPY}, // The wind is held at the lower edge.
     .bcy = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
   };
 

@@ -107,7 +107,6 @@ struct moment_species {
   double
     gr_ultra_rel_gas_gamma; // Adiabatic index for general relativistic Euler equations (ultra-relativistic equation of state).
 
-
   bool has_gr_twofluid; // Run with general relativistic two-fluid source terms.
   double gr_twofluid_mass_elc; // Electron mass for general relativistic two-fluid equations.
   double gr_twofluid_mass_ion; // Ion mass for general relativistic two-fluid equations.
@@ -161,6 +160,8 @@ struct moment_species {
   struct gkyl_array *embed_mask;
   // Geometric source of a general relativistic Euler species on the spacetime of the app (0 if none).
   struct gkyl_gr_euler_source *gr_euler_source;
+  // State held in the ghost cells of edges with a fixed boundary condition (0 if none).
+  struct gkyl_array *fixed_bc_state;
 
   enum gkyl_eqn_type eqn_type; // type ID of equation
   int num_equations; // number of equations in species

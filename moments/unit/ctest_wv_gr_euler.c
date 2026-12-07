@@ -289,5 +289,52 @@ test_source(void)
   gkyl_gr_spacetime_release(spacetime);
 }
 
-TEST_LIST =
-  {{"flat", test_flat}, {"kerr_faces", test_kerr_faces}, {"source", test_source}, {NULL, NULL}};
+static double
+minmod_limiter(double r, int type)
+{
+  return fmax(0.0, fmin(1.0, r));
+}
+
+// Joint limiter of the Lax pair: present for the Lax flux only; each of D, the momentum (as one
+// vector) and tau takes its own factor, on both waves.
+void
+test_lax_limiter(void)
+{
+  struct gkyl_wv_eqn *hllc = new_gr(WV_GR_EULER_RP_HLLC);
+  struct gkyl_wv_eqn *hll = new_gr(WV_GR_EULER_RP_HLL);
+  struct gkyl_wv_eqn *lax = new_gr(WV_GR_EULER_RP_LAX);
+  TEST_CHECK(hllc->lax_limiter_func == 0 && hll->lax_limiter_func == 0);
+  TEST_CHECK(lax->lax_limiter_func != 0);
+
+  // Jumps across the face and across its neighbours: D at an extremum on the lower side (factor
+  // 0); the momentum with projections 0.5 and 2 on its jump (factor 0.5), although its
+  // components taken one by one have ratios of both signs; tau with equal jumps (factor 1).
+  double jump[5] = {1.0, 3.0, 4.0, 0.0, 2.0};
+  double jumpl[5] = {-0.5, 4.0, 0.125, 7.0, 2.0};
+  double jumpr[5] = {2.0, 6.0, 8.0, -1.0, 2.0};
+  double waves[10], ref[10];
+  for (int i = 0; i < 5; ++i) {
+    waves[i] = 0.3 * jump[i] + 0.1 * (i + 1);
+    waves[5 + i] = jump[i] - waves[i];
+    ref[i] = waves[i];
+    ref[5 + i] = waves[5 + i];
+  }
+  lax->lax_limiter_func(lax, minmod_limiter, 0, jumpl, jump, jumpr, waves);
+  double fac[5] = {0.0, 0.5, 0.5, 0.5, 1.0};
+  for (int i = 0; i < 5; ++i) {
+    TEST_CHECK(fabs(waves[i] - fac[i] * ref[i]) < 1.0e-15);
+    TEST_CHECK(fabs(waves[5 + i] - fac[i] * ref[5 + i]) < 1.0e-15);
+  }
+
+  gkyl_wv_eqn_release(hllc);
+  gkyl_wv_eqn_release(hll);
+  gkyl_wv_eqn_release(lax);
+}
+
+TEST_LIST = {
+  {"flat", test_flat},
+  {"kerr_faces", test_kerr_faces},
+  {"source", test_source},
+  {"lax_limiter", test_lax_limiter},
+  {NULL, NULL}
+};

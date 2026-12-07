@@ -79,6 +79,20 @@ typedef void (*wv_set_face_geom_t)(
 // Function pointer to compute the flux of a state through the face, in the local frame.
 typedef void (*wv_flux_t)(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux);
 
+// Limiter function of a ratio r of consecutive jumps; type selects the limiter of the solver.
+typedef double (*wv_limiter_func_t)(double r, int type);
+
+// Function to limit the two waves of a Lax flux through a face jointly. The two waves move at
+// equal and opposite speeds and sum to the jump of the state across the face, so their
+// second-order correction depends on that jump only and neither has an upwind side. The
+// equation limits the jump variable by variable (it knows which components are scalars and
+// which form a vector): a variable takes the smaller of the limiter function of its jump against
+// its jumps across the two neighbouring faces (jumpl, jumpr), at most 1, on both waves.
+typedef void (*wv_lax_limiter_t)(
+  const struct gkyl_wv_eqn *eqn, wv_limiter_func_t limiter, int type, const double *jumpl,
+  const double *jump, const double *jumpr, double *waves
+);
+
 struct gkyl_wv_eqn {
   enum gkyl_eqn_type type; // Equation type
   int num_equations; // number of equations in system
@@ -112,12 +126,59 @@ struct gkyl_wv_eqn {
   wv_set_face_geom_t set_face_geom_func; // function to set the geometry of the face
   wv_flux_t flux_func; // function to compute the flux of a state in the local frame
 
+  // Optional (0 if the waves of the equation's solver are not the pair of a Lax flux, or are to
+  // be limited one by one). Limits the pair of waves of a Lax flux jointly, variable by variable.
+  wv_lax_limiter_t lax_limiter_func;
+
   struct gkyl_wv_embed_geo *embed_geo;
 
   uint32_t flags;
   struct gkyl_ref_count ref_count; // reference count
   struct gkyl_wv_eqn *on_dev; // pointer to itself or device data
 };
+
+/**
+ * Joint limiting of the two waves of a Lax flux for a state made of variables stored one after
+ * the other: variable b holds components var_start[b] to var_start[b + 1] - 1 (one component for
+ * a scalar, three for a vector), and var_start[num_vars] is the number of components. For each
+ * variable, with r_l and r_r the projections of its jumps across the neighbouring faces on its
+ * jump across the face, divided by the square of that jump, both waves are scaled by
+ * min(1, limiter(r_l), limiter(r_r)).
+ *
+ * @param num_vars Number of variables.
+ * @param var_start First component of each variable, and the number of components.
+ * @param limiter Limiter function.
+ * @param type Limiter choice passed to the limiter function.
+ * @param jumpl Jump of the state across the neighbouring face on the lower side.
+ * @param jump Jump of the state across the face.
+ * @param jumpr Jump of the state across the neighbouring face on the upper side.
+ * @param waves The two waves of the face, one after the other; scaled in place.
+ */
+GKYL_CU_DH static inline void
+gkyl_wv_eqn_lax_limit_vars(
+  int num_vars, const int *var_start, wv_limiter_func_t limiter, int type, const double *jumpl,
+  const double *jump, const double *jumpr, double *waves
+)
+{
+  int meqn = var_start[num_vars];
+  for (int b = 0; b < num_vars; ++b) {
+    double norm2 = 0.0, dotl = 0.0, dotr = 0.0;
+    for (int c = var_start[b]; c < var_start[b + 1]; ++c) {
+      norm2 += jump[c] * jump[c];
+      dotl += jumpl[c] * jump[c];
+      dotr += jumpr[c] * jump[c];
+    }
+    if (norm2 > 0.0) {
+      double fac_l = limiter(dotl / norm2, type), fac_r = limiter(dotr / norm2, type);
+      double fac = fac_l < fac_r ? fac_l : fac_r;
+      fac = fac < 1.0 ? fac : 1.0;
+      for (int c = var_start[b]; c < var_start[b + 1]; ++c) {
+        waves[c] *= fac;
+        waves[meqn + c] *= fac;
+      }
+    }
+  }
+}
 
 /**
  * Check if equation is on device.

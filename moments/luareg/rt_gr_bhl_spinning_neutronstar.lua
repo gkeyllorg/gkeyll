@@ -137,7 +137,7 @@ momentApp = Moments.App.new {
     end,
 
     evolve = true, -- Evolve species?
-    bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy }, -- Copy boundary conditions (x-direction).
+    bcx = { G0.SpeciesBc.bcFixedFunc, G0.SpeciesBc.bcCopy }, -- The wind is held at the lower edge; copy at the upper edge (x-direction).
     bcy = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy } -- Copy boundary conditions (y-direction).
   }
 }

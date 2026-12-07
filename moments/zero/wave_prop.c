@@ -333,6 +333,13 @@ calc_second_order_update(
   }
 }
 
+// The limiter function of the solver, in the form the joint limiter of an equation takes.
+static double
+wave_prop_limiter(double r, int type)
+{
+  return limiter_function(r, type);
+}
+
 static void
 limit_waves(
   const gkyl_wave_prop *wv, int mwaves, const struct gkyl_range *slice_range, int lower, int upper,
@@ -340,6 +347,34 @@ limit_waves(
 )
 {
   int meqn = wv->equation->num_equations;
+
+  if (wv->equation->lax_limiter_func) {
+    // The waves are the pair of a Lax flux: the equation limits them jointly from the jump of
+    // the state across the face (the sum of the two waves) and across the two neighbouring
+    // faces.
+    double jumpl[meqn], jump[meqn], jumpr[meqn];
+    const double *wl = gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, lower - 1));
+    const double *wr = gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, lower));
+    for (int c = 0; c < meqn; ++c) {
+      jumpl[c] = wl[c] + wl[meqn + c];
+      jump[c] = wr[c] + wr[meqn + c];
+    }
+    for (int i = lower; i <= upper; ++i) {
+      double *GKYL_RESTRICT wi = gkyl_array_fetch(waves, gkyl_ridx(*slice_range, i));
+      const double *GKYL_RESTRICT wi1 = gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, i + 1));
+      for (int c = 0; c < meqn; ++c) {
+        jumpr[c] = wi1[c] + wi1[meqn + c];
+      }
+      wv->equation->lax_limiter_func(
+        wv->equation, wave_prop_limiter, wv->limiter, jumpl, jump, jumpr, wi
+      );
+      for (int c = 0; c < meqn; ++c) {
+        jumpl[c] = jump[c];
+        jump[c] = jumpr[c];
+      }
+    }
+    return;
+  }
 
   for (int mw = 0; mw < mwaves; ++mw) {
     const double *wl = gkyl_array_cfetch(waves, gkyl_ridx(*slice_range, lower - 1));

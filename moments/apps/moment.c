@@ -354,6 +354,19 @@ gkyl_moment_app_apply_ic_species(gkyl_moment_app *app, int sidx, double t0)
   );
 
   gkyl_fv_proj_advance(proj, t0, &app->local, app->species[sidx].fcurr);
+  // Edges with a fixed boundary condition keep the initial condition in their ghost cells.
+  for (int d = 0; d < app->ndim; ++d) {
+    if (app->species[sidx].lower_bct[d] == GKYL_SPECIES_FIXED_FUNC) {
+      gkyl_fv_proj_advance(
+        proj, t0, &app->skin_ghost.lower_ghost[d], app->species[sidx].fixed_bc_state
+      );
+    }
+    if (app->species[sidx].upper_bct[d] == GKYL_SPECIES_FIXED_FUNC) {
+      gkyl_fv_proj_advance(
+        proj, t0, &app->skin_ghost.upper_ghost[d], app->species[sidx].fixed_bc_state
+      );
+    }
+  }
   gkyl_fv_proj_release(proj);
 
   // Masked (excised) cells of an equation solved in the frame of each face hold no state: the

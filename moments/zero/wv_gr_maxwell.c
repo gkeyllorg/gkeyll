@@ -339,6 +339,7 @@ gkyl_wv_gr_maxwell_inew(const struct gkyl_wv_gr_maxwell_inp *inp)
 
   gr_maxwell->eqn.set_face_geom_func = gr_maxwell_set_face_geom;
   gr_maxwell->eqn.flux_func = gr_maxwell_flux;
+  gr_maxwell->eqn.lax_limiter_func = 0;
 
   gr_maxwell->eqn.embed_geo = 0;
 
