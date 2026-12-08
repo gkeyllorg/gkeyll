@@ -1,17 +1,18 @@
 // Two-dimensional Riemann problem for the special relativistic Euler equations of an
 // ultra-relativistic gas, p = (gas_gamma - 1) e with gas_gamma = 4/3, with the DG solver (2x,
-// polynomial order 1, vertex positivity limiter only) and the Roe flux, on [-1, 1]^2 with 128 x 128
+// polynomial order 1, vertex positivity limiter only) and the HLL flux, on [-1, 1]^2 with 128 x 128
 // cells to t = 0.8: the pressures and velocities of the problem of Del Zanna & Bucciantini (2002)
 // (rt_dg_sr_euler_riem_2x) with e = 3 p. Quadrants (e, v_x, v_y): (8.288961e-3, 0, 0) for x, y > 0;
 // (3, 0.99, 0) for x < 0 < y; (3, 0, 0) for x, y < 0; (3, 0, 0.99) for y < 0 < x. e is the
 // rest-frame energy density.
-// In the final frame (cell averages) e ranges from 8.24e-3 to 590 and the largest Lorentz factor is
-// 8.16; on the diagonal at x = y = -0.2 the Lorentz factor is 5.74 (e = 0.467), against 4.81 with
-// rt_dg_sr_ultra_rel_euler_riem_hll_2x and 4.36 with rt_dg_sr_ultra_rel_euler_riem_lax_2x. The mean
-// difference of the cell averages of E from the HLL run is 0.89% of the mean E, and from the Lax
-// run 0.96%. The initial condition is symmetric about the diagonal; the cell averages of the final
-// frame depart from that symmetry by 2.2e-3 in L1 of E, relative to the L1 norm of E (below 1e-11
-// with the HLL flux and below 5e-12 with the Lax flux).
+// In the final frame (cell averages) e ranges from 7.92e-3 (below the smallest initial value,
+// 8.29e-3) to 604 and the largest Lorentz factor is 8.18; on the diagonal at x = y = -0.2 the
+// Lorentz factor is 4.81 (e = 0.627), against 2.94 with the characteristic slope limiter
+// (rt_dg_sr_ultra_rel_euler_riem_limited_2x) and 4.36 with the Lax flux
+// (rt_dg_sr_ultra_rel_euler_riem_lax_2x). The mean difference of the cell averages of E from the
+// limited run is 0.88% of the mean E, and from the Lax run 0.23%. The solution is symmetric about
+// the diagonal; the cell averages of the final frame depart from that by less than 1e-11 in L1 of
+// E, relative to the L1 norm of E.
 // Reference: L. Del Zanna & N. Bucciantini (2002), Astron. Astrophys. 390, 1177.
 
 #include <math.h>
@@ -217,7 +218,7 @@ main(int argc, char **argv)
   struct gkyl_wv_eqn *sr_ultra_rel_euler =
     gkyl_wv_sr_ultra_rel_euler_inew(&(struct gkyl_wv_sr_ultra_rel_euler_inp){
       .gas_gamma = ctx.gas_gamma,
-      .rp_type = WV_SR_ULTRA_REL_EULER_RP_ROE,
+      .rp_type = WV_SR_ULTRA_REL_EULER_RP_HLL,
       .use_gpu = app_args.use_gpu,
     });
   ctx.equation = sr_ultra_rel_euler;
