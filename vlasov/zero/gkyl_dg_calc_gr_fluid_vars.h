@@ -19,6 +19,12 @@ struct gkyl_dg_calc_gr_fluid_vars_inp {
   // of each cell (gkyl_dg_gr_fluid_geom).
   const struct gkyl_array *node_geom;
   const struct gkyl_array *face_frame;
+  // Orthonormal frames of the center of each cell, one per direction (gkyl_dg_gr_fluid_geom), to
+  // which the characteristic limiter rotates (NULL without gkyl_dg_calc_gr_fluid_vars_limiter).
+  const struct gkyl_array *center_frame;
+  // Factor of the differences of the neighboring cell averages in the characteristic limiter
+  // (0: the default, 1/sqrt(3)).
+  double limiter_fac;
   bool use_gpu; // Must be false: the updater is host only.
 };
 
@@ -27,7 +33,8 @@ struct gkyl_dg_calc_gr_fluid_vars_inp {
  * order 1, in the state sqrt(gamma) [D, S_x, S_y, S_z, tau] (gkyl_wv_gr_euler.h) or
  * sqrt(gamma) [E, S_x, S_y, S_z] (gkyl_wv_gr_ultra_rel_euler.h): the primitive variables at the
  * 2^cdim interior Gauss-Legendre nodes of each cell (the node order of gkyl_dg_conf_nodal), their
- * expansions for output, the positivity limiter and the integrated quantities. Every node takes
+ * expansions for output, the characteristic slope limiter, the positivity limiter and the
+ * integrated quantities. Every node takes
  * one primitive recovery, that of the special relativistic system from the components of its own
  * node value of the state in the orthonormal frame of the node.
  *
@@ -96,6 +103,30 @@ void gkyl_dg_calc_gr_fluid_vars_prim_out(
  */
 void gkyl_dg_calc_gr_fluid_vars_positivity(
   const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
+  struct gkyl_array *fluid
+);
+
+/**
+ * Characteristic slope limiter (Cockburn & Shu 1998), direction by direction: in the orthonormal
+ * frame of the center of a cell for the direction, the slope of the cell and limiter_fac times the
+ * differences of its cell average with those of its two neighbors are decomposed on the
+ * eigenvectors of the flux Jacobian of the special relativistic system at the primitive variables
+ * of the cell average, for any equation of state: the two acoustic waves by their amplitudes and
+ * the middle wave by the changes of the rest-frame density (with a rest-mass density only) and of
+ * the two tangential velocities at fixed pressure and normal velocity. The state sqrt(gamma) q is
+ * limited as it is (the eigenvectors of the flux at sqrt(gamma) q are those at q), and its momentum
+ * is rebuilt with the reciprocal triple of the frame. Each amplitude is limited by minmod, and the
+ * cell loses the eigenvectors times the removed amplitudes; the mixed coefficients lose the same
+ * fraction of their amplitudes. The cell averages are untouched, and a cell in which no amplitude
+ * is limited keeps its coefficients exactly.
+ *
+ * @param up Updater (created with center_frame).
+ * @param conf_range Configuration-space range: every cell of it and its neighbors hold cell
+ *   averages admissible in the frame of the cell.
+ * @param fluid In/out state.
+ */
+void gkyl_dg_calc_gr_fluid_vars_limiter(
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_range *conf_range,
   struct gkyl_array *fluid
 );
 

@@ -4,7 +4,11 @@
 // spacetime in Kerr-Schild coordinates the volume term is the quadrature of the flux in the
 // coordinates and of the source of the finite-volume solver, the interface flux of two equal
 // states is their flux in the coordinates, a face that every wave crosses toward lower x takes
-// the flux of its upper state, and the two cells of a face take opposite increments.
+// the flux of its upper state, and the two cells of a face take opposite increments. The
+// characteristic limiter is that of the special relativistic updater with the identity metric,
+// and on the Kerr spacetime that of the special relativistic kernel applied to the components of
+// the states in the frame of the cell center, with the momentum rebuilt with the reciprocal
+// triple.
 #include <acutest.h>
 
 #include <float.h>
@@ -15,8 +19,11 @@
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_calc_gr_fluid_vars.h>
+#include <gkyl_dg_calc_gr_fluid_vars_priv.h>
 #include <gkyl_dg_calc_sr_fluid_vars.h>
+#include <gkyl_dg_calc_sr_fluid_vars_priv.h>
 #include <gkyl_dg_calc_sr_ultra_rel_fluid_vars.h>
+#include <gkyl_dg_calc_sr_ultra_rel_fluid_vars_priv.h>
 #include <gkyl_dg_fluid_conf_flux_surf.h>
 #include <gkyl_dg_fluid_conf_flux_surf_priv.h>
 #include <gkyl_dg_gr_euler.h>
@@ -60,7 +67,7 @@ struct gr_eqn_test {
   struct gkyl_wave_geom *geom;
   struct gkyl_vlasov_position_map *pos_map;
   struct gkyl_gr_spacetime *spacetime;
-  struct gkyl_array *node_geom, *face_frame;
+  struct gkyl_array *node_geom, *face_frame, *center_frame;
   struct gkyl_wv_eqn *wv, *wv_flat;
   struct gkyl_array *prim, *prim_flat;
   struct gkyl_array *conf_flux_surf, *conf_flux_surf_flat;
@@ -100,7 +107,11 @@ gr_eqn_test_new(int cdim, bool is_ultra_rel, int rp, bool is_curved)
     gkyl_array_new(GKYL_USER, gkyl_dg_gr_fluid_geom_node_size(&et.basis), et.local_ext.volume);
   et.face_frame =
     gkyl_array_new(GKYL_USER, gkyl_dg_gr_fluid_geom_face_size(&et.basis), et.local_ext.volume);
-  gkyl_dg_gr_fluid_geom_advance(sampler, 0.0, &et.local_ext, et.node_geom, et.face_frame);
+  et.center_frame =
+    gkyl_array_new(GKYL_USER, gkyl_dg_gr_fluid_geom_center_size(&et.basis), et.local_ext.volume);
+  gkyl_dg_gr_fluid_geom_advance(
+    sampler, 0.0, &et.local_ext, et.node_geom, et.face_frame, et.center_frame
+  );
   gkyl_dg_gr_fluid_geom_release(sampler);
 
   if (is_ultra_rel) {
@@ -158,6 +169,7 @@ gr_eqn_test_new(int cdim, bool is_ultra_rel, int rp, bool is_curved)
     .cbasis = &et.basis,
     .node_geom = et.node_geom,
     .face_frame = et.face_frame,
+    .center_frame = et.center_frame,
   });
   if (is_ultra_rel) {
     et.eqn_flat = gkyl_dg_sr_ultra_rel_euler_inew(&(struct gkyl_dg_sr_ultra_rel_euler_inp){
@@ -168,9 +180,12 @@ gr_eqn_test_new(int cdim, bool is_ultra_rel, int rp, bool is_curved)
       .prim = et.prim_flat,
       .conf_flux_surf = et.conf_flux_surf_flat,
     });
-    et.calc_flat_ultra_rel = gkyl_dg_calc_sr_ultra_rel_fluid_vars_inew(
-      &(struct gkyl_dg_calc_sr_ultra_rel_fluid_vars_inp){.wv_eqn = et.wv_flat, .cbasis = &et.basis}
-    );
+    et.calc_flat_ultra_rel =
+      gkyl_dg_calc_sr_ultra_rel_fluid_vars_inew(&(struct gkyl_dg_calc_sr_ultra_rel_fluid_vars_inp){
+        .wv_eqn = et.wv_flat,
+        .cbasis = &et.basis,
+        .geom = et.geom,
+      });
   } else {
     et.eqn_flat = gkyl_dg_sr_euler_inew(&(struct gkyl_dg_sr_euler_inp){
       .cbasis = &et.basis,
@@ -183,6 +198,7 @@ gr_eqn_test_new(int cdim, bool is_ultra_rel, int rp, bool is_curved)
     et.calc_flat = gkyl_dg_calc_sr_fluid_vars_inew(&(struct gkyl_dg_calc_sr_fluid_vars_inp){
       .wv_eqn = et.wv_flat,
       .cbasis = &et.basis,
+      .geom = et.geom,
     });
   }
   return et;
@@ -205,6 +221,7 @@ gr_eqn_test_release(struct gr_eqn_test *et)
   gkyl_array_release(et->conf_flux_surf_flat);
   gkyl_array_release(et->node_geom);
   gkyl_array_release(et->face_frame);
+  gkyl_array_release(et->center_frame);
   gkyl_wv_eqn_release(et->wv);
   gkyl_wv_eqn_release(et->wv_flat);
   gkyl_gr_spacetime_release(et->spacetime);
@@ -665,6 +682,195 @@ test_horizon_flux(bool is_ultra_rel)
   }
 }
 
+// Identity metric: the characteristic limiter of the updater is that of the special relativistic
+// updater, on random cells (random averages and slopes, so that many cells are limited).
+static void
+test_flat_limiter(int cdim, bool is_ultra_rel)
+{
+  struct gr_eqn_test et = gr_eqn_test_new(cdim, is_ultra_rel, 0, false);
+  int ncomp = et.num_eq * et.basis.num_basis;
+  struct gkyl_array *f_gr = gkyl_array_new(GKYL_DOUBLE, ncomp, et.local_ext.volume);
+  struct gkyl_array *f_sr = gkyl_array_new(GKYL_DOUBLE, ncomp, et.local_ext.volume);
+  struct gkyl_array *f_in = gkyl_array_new(GKYL_DOUBLE, ncomp, et.local_ext.volume);
+  uint64_t st = 7;
+  random_fill(&et, 0.3, &st, f_in);
+  gkyl_array_copy(f_gr, f_in);
+  gkyl_array_copy(f_sr, f_in);
+
+  gkyl_dg_calc_gr_fluid_vars_limiter(et.calc, &et.local, f_gr);
+  if (is_ultra_rel) {
+    gkyl_dg_calc_sr_ultra_rel_fluid_vars_limiter(et.calc_flat_ultra_rel, &et.local, f_sr);
+  } else {
+    gkyl_dg_calc_sr_fluid_vars_limiter(et.calc_flat, &et.local, f_sr);
+  }
+  double diff = array_diff(&et.local, f_gr, f_sr);
+  double change = array_diff(&et.local, f_gr, f_in);
+  TEST_CHECK(diff < 1.0e-15);
+  TEST_MSG("GR - SR limiter: %g", diff);
+  TEST_CHECK(change > 1.0e-2);
+  TEST_MSG("largest change by the limiter: %g", change);
+
+  gkyl_array_release(f_gr);
+  gkyl_array_release(f_sr);
+  gkyl_array_release(f_in);
+  gr_eqn_test_release(&et);
+}
+
+// Components of the vectors of the coefficients of a cell in a frame: the momentum (components 1
+// to 3) contracted with the triple (to_frame) or rebuilt from frame components with the
+// reciprocal triple (from_frame).
+static void
+cell_to_frame(
+  const struct gkyl_gr_face_frame *frame, int num_eq, int nb, const double *in, double *out
+)
+{
+  for (int k = 0; k < num_eq * nb; ++k) {
+    out[k] = in[k];
+  }
+  const double *legs[3] = {frame->norm, frame->tau1, frame->tau2};
+  for (int m = 0; m < nb; ++m) {
+    for (int a = 0; a < 3; ++a) {
+      out[(1 + a) * nb + m] =
+        in[nb + m] * legs[a][0] + in[2 * nb + m] * legs[a][1] + in[3 * nb + m] * legs[a][2];
+    }
+  }
+}
+
+static void
+cell_from_frame(
+  const struct gkyl_gr_face_frame *frame, int num_eq, int nb, const double *in, double *out
+)
+{
+  double co[3][3];
+  gkyl_gr_metric_point_recip_triple(frame->norm, frame->tau1, frame->tau2, co[0], co[1], co[2]);
+  for (int k = 0; k < num_eq * nb; ++k) {
+    out[k] = in[k];
+  }
+  for (int m = 0; m < nb; ++m) {
+    for (int i = 0; i < 3; ++i) {
+      out[(1 + i) * nb + m] =
+        in[nb + m] * co[0][i] + in[2 * nb + m] * co[1][i] + in[3 * nb + m] * co[2][i];
+    }
+  }
+}
+
+// Kerr spacetime, in every cell and direction: (1) the limited cell is the special relativistic
+// kernel applied to the components of the three states in the frame of the cell center (the
+// identity triple in that kernel), rebuilt with the reciprocal triple; (2) with neighbors of the
+// same average the slope along the direction is removed; (3) a slope of half limiter_fac times the
+// differences of the neighboring averages is kept to the last bit.
+static void
+test_curved_limiter(int cdim, bool is_ultra_rel)
+{
+  struct gr_eqn_test et = gr_eqn_test_new(cdim, is_ultra_rel, 0, true);
+  int nb = et.basis.num_basis, ne = et.num_eq, ncomp = ne * nb;
+  const double limiter_fac = 1.0 / sqrt(3.0);
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, et.local_ext.volume);
+  uint64_t st = 11;
+  random_fill(&et, 0.3, &st, fluid);
+
+  // Identity triple in every direction: the special relativistic kernel takes frame components.
+  struct gkyl_wave_cell_geom id = {0};
+  for (int d = 0; d < 3; ++d) {
+    id.norm[d][0] = 1.0;
+    id.tau1[d][1] = 1.0;
+    id.tau2[d][2] = 1.0;
+  }
+
+  double worst_frame = 0.0, worst_removed = 0.0;
+  int num_limited = 0, num_cases = 0, num_kept = 0;
+  double l[5 * 8], c[5 * 8], r[5 * 8], lf[5 * 8], cf[5 * 8], rf[5 * 8], back[5 * 8];
+  int idx_nb[GKYL_MAX_DIM];
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &et.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&et.local, iter.idx);
+    const struct gkyl_gr_face_frame *frame = gkyl_array_cfetch(et.center_frame, loc);
+    const double *fc = gkyl_array_cfetch(fluid, loc);
+    for (int d = 0; d < cdim; ++d) {
+      gr_fluid_vars_limiter_t gr_lim =
+        gr_fluid_vars_limiter_kernels[is_ultra_rel ? 1 : 0][cdim - 1][d];
+      gkyl_copy_int_arr(cdim, iter.idx, idx_nb);
+      idx_nb[d] = iter.idx[d] - 1;
+      const double *fl = gkyl_array_cfetch(fluid, gkyl_range_idx(&et.local, idx_nb));
+      idx_nb[d] = iter.idx[d] + 1;
+      const double *fr = gkyl_array_cfetch(fluid, gkyl_range_idx(&et.local, idx_nb));
+      num_cases += 1;
+
+      // (1) Against the special relativistic kernel in the frame.
+      for (int k = 0; k < ncomp; ++k) {
+        l[k] = fl[k];
+        c[k] = fc[k];
+        r[k] = fr[k];
+      }
+      cell_to_frame(&frame[d], ne, nb, fl, lf);
+      cell_to_frame(&frame[d], ne, nb, fc, cf);
+      cell_to_frame(&frame[d], ne, nb, fr, rf);
+      gr_lim(limiter_fac, et.wv, frame, l, c, r);
+      if (is_ultra_rel) {
+        sr_ultra_rel_fluid_vars_limiter_kernels[cdim - 1][d](
+          limiter_fac, et.wv_flat, &id, lf, cf, rf
+        );
+      } else {
+        sr_fluid_vars_limiter_kernels[cdim - 1][d](limiter_fac, et.wv_flat, &id, lf, cf, rf);
+      }
+      cell_from_frame(&frame[d], ne, nb, cf, back);
+      double scale = 0.0, diff = 0.0;
+      bool is_limited = false;
+      for (int k = 0; k < ncomp; ++k) {
+        scale = fmax(scale, fabs(fc[k]));
+        diff = fmax(diff, fabs(c[k] - back[k]));
+        is_limited = is_limited || c[k] != fc[k];
+      }
+      worst_frame = fmax(worst_frame, diff / scale);
+      num_limited += is_limited ? 1 : 0;
+
+      // (2) Neighbors with the average of the cell.
+      for (int k = 0; k < ncomp; ++k) {
+        c[k] = fc[k];
+      }
+      gr_lim(limiter_fac, et.wv, frame, (double *)fc, c, (double *)fc);
+      for (int m = 0; m < ne; ++m) {
+        worst_removed = fmax(worst_removed, fabs(c[m * nb + 1 + d]) / scale);
+      }
+
+      // (3) Neighbors at -+ delta, the slope half limiter_fac delta (random delta).
+      for (int k = 0; k < ncomp; ++k) {
+        l[k] = 0.0;
+        r[k] = 0.0;
+        c[k] = fc[k];
+      }
+      for (int m = 0; m < ne; ++m) {
+        double delta = 0.1 * (2.0 * rnd(&st) - 1.0) * fc[0];
+        l[m * nb] = fc[m * nb] - delta;
+        r[m * nb] = fc[m * nb] + delta;
+        c[m * nb + 1 + d] = 0.5 * limiter_fac * delta;
+      }
+      double kept[5 * 8];
+      for (int k = 0; k < ncomp; ++k) {
+        kept[k] = c[k];
+      }
+      gr_lim(limiter_fac, et.wv, frame, l, c, r);
+      bool is_kept = true;
+      for (int k = 0; k < ncomp; ++k) {
+        is_kept = is_kept && c[k] == kept[k];
+      }
+      num_kept += is_kept ? 1 : 0;
+    }
+  }
+  TEST_CHECK(worst_frame < 1.0e-13);
+  TEST_MSG("GR kernel - SR kernel in the frame: %g", worst_frame);
+  TEST_CHECK(2 * num_limited > num_cases);
+  TEST_MSG("limited in %d of %d cases", num_limited, num_cases);
+  TEST_CHECK(worst_removed < 1.0e-13);
+  TEST_MSG("slope left with equal neighbors: %g", worst_removed);
+  TEST_CHECK(num_kept == num_cases);
+  TEST_MSG("kept in %d of %d cases", num_kept, num_cases);
+
+  gkyl_array_release(fluid);
+  gr_eqn_test_release(&et);
+}
+
 void
 test_flat_vol_euler_1x(void)
 {
@@ -796,6 +1002,67 @@ test_horizon_flux_ultra_rel(void)
   test_horizon_flux(true);
 }
 
+void
+test_flat_limiter_euler_1x(void)
+{
+  test_flat_limiter(1, false);
+}
+void
+test_flat_limiter_euler_2x(void)
+{
+  test_flat_limiter(2, false);
+}
+void
+test_flat_limiter_euler_3x(void)
+{
+  test_flat_limiter(3, false);
+}
+void
+test_flat_limiter_ultra_rel_1x(void)
+{
+  test_flat_limiter(1, true);
+}
+void
+test_flat_limiter_ultra_rel_2x(void)
+{
+  test_flat_limiter(2, true);
+}
+void
+test_flat_limiter_ultra_rel_3x(void)
+{
+  test_flat_limiter(3, true);
+}
+void
+test_curved_limiter_euler_1x(void)
+{
+  test_curved_limiter(1, false);
+}
+void
+test_curved_limiter_euler_2x(void)
+{
+  test_curved_limiter(2, false);
+}
+void
+test_curved_limiter_euler_3x(void)
+{
+  test_curved_limiter(3, false);
+}
+void
+test_curved_limiter_ultra_rel_1x(void)
+{
+  test_curved_limiter(1, true);
+}
+void
+test_curved_limiter_ultra_rel_2x(void)
+{
+  test_curved_limiter(2, true);
+}
+void
+test_curved_limiter_ultra_rel_3x(void)
+{
+  test_curved_limiter(3, true);
+}
+
 TEST_LIST = {
   {"flat_vol_euler_1x", test_flat_vol_euler_1x},
   {"flat_vol_euler_2x", test_flat_vol_euler_2x},
@@ -823,5 +1090,17 @@ TEST_LIST = {
   {"curved_flux_ultra_rel_3x", test_curved_flux_ultra_rel_3x},
   {"horizon_flux_euler", test_horizon_flux_euler},
   {"horizon_flux_ultra_rel", test_horizon_flux_ultra_rel},
+  {"flat_limiter_euler_1x", test_flat_limiter_euler_1x},
+  {"flat_limiter_euler_2x", test_flat_limiter_euler_2x},
+  {"flat_limiter_euler_3x", test_flat_limiter_euler_3x},
+  {"flat_limiter_ultra_rel_1x", test_flat_limiter_ultra_rel_1x},
+  {"flat_limiter_ultra_rel_2x", test_flat_limiter_ultra_rel_2x},
+  {"flat_limiter_ultra_rel_3x", test_flat_limiter_ultra_rel_3x},
+  {"curved_limiter_euler_1x", test_curved_limiter_euler_1x},
+  {"curved_limiter_euler_2x", test_curved_limiter_euler_2x},
+  {"curved_limiter_euler_3x", test_curved_limiter_euler_3x},
+  {"curved_limiter_ultra_rel_1x", test_curved_limiter_ultra_rel_1x},
+  {"curved_limiter_ultra_rel_2x", test_curved_limiter_ultra_rel_2x},
+  {"curved_limiter_ultra_rel_3x", test_curved_limiter_ultra_rel_3x},
   {NULL, NULL}
 };

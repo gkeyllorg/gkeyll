@@ -1519,6 +1519,11 @@ struct vm_fluid_species {
   void (*positivity_func)(
     gkyl_vlasov_app *app, struct vm_fluid_species *f, struct gkyl_array *fluid
   );
+  // Characteristic slope limiter of the physical fluid state (Euler, isothermal Euler, SR Euler
+  // and ultra-relativistic SR Euler with limit_fluid).
+  void (*slope_limiter_func)(
+    gkyl_vlasov_app *app, struct vm_fluid_species *f, struct gkyl_array *fluid
+  );
 
   // Forces in the fluid's own RHS: the applied acceleration in every case (with the pressure
   // gradient it may balance), and with it the Lorentz force of a Maxwell field coupled explicitly

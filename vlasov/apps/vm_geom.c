@@ -277,8 +277,11 @@ vm_gr_fluid_geom_new(struct gkyl_vlasov_app *app, struct vm_geom *vmg)
     gkyl_array_new(GKYL_USER, gkyl_dg_gr_fluid_geom_node_size(&app->basis), app->local_ext.volume);
   vmg->gr_face_frame =
     gkyl_array_new(GKYL_USER, gkyl_dg_gr_fluid_geom_face_size(&app->basis), app->local_ext.volume);
+  vmg->gr_center_frame = gkyl_array_new(
+    GKYL_USER, gkyl_dg_gr_fluid_geom_center_size(&app->basis), app->local_ext.volume
+  );
   gkyl_dg_gr_fluid_geom_advance(
-    sampler, 0.0, &app->local_ext, vmg->gr_node_geom, vmg->gr_face_frame
+    sampler, 0.0, &app->local_ext, vmg->gr_node_geom, vmg->gr_face_frame, vmg->gr_center_frame
   );
   gkyl_dg_gr_fluid_geom_release(sampler);
 }
@@ -360,6 +363,7 @@ vm_geom_release(const gkyl_vlasov_app *app, const struct vm_geom *vmg)
   if (vmg->has_gr_fluids) {
     gkyl_array_release(vmg->gr_node_geom);
     gkyl_array_release(vmg->gr_face_frame);
+    gkyl_array_release(vmg->gr_center_frame);
   }
   // Release all variables associated with vm geom for dg-gr-maxwells
   if (vmg->has_gr_fields) {

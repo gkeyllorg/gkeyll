@@ -13,6 +13,10 @@
 #include <gkyl_wv_eqn.h>
 #include <assert.h>
 
+// Largest number of coefficients of a limited cell (5 equations, 9 basis functions in 2x tensor
+// p = 2).
+#define DG_CALC_FLUID_VARS_LIMITER_MAX_NCOMP 45
+
 typedef int (*fluid_set_t)(
   int count, struct gkyl_nmat *A, struct gkyl_nmat *rhs, const double *fluid
 );
@@ -532,4 +536,49 @@ choose_fluid_positivity_kern(
   }
   return eqn_type == GKYL_EQN_ISO_EULER ? fluid_iso_positivity_kernels[cdim - 1] :
                                           fluid_positivity_kernels[cdim - 1];
+}
+
+/**
+ * Characteristic limiter of one cell. The first direction limits the cell in place; every other
+ * direction limits a copy of the unlimited cell and adds its change, so each direction sees the
+ * same cell and the result does not depend on the order of the directions. The kernels read only
+ * the cell averages of the neighbors, which the limiter does not change.
+ *
+ * @param up Updater.
+ * @param range Range of the state array.
+ * @param idx Index of the cell.
+ * @param fluid In/out state.
+ */
+GKYL_CU_DH static inline void
+fluid_vars_limiter_cell(
+  const struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *range, const int *idx,
+  struct gkyl_array *fluid
+)
+{
+  int ncomp = fluid->ncomp, idx_nb[GKYL_MAX_DIM];
+  double fluid_unlim[DG_CALC_FLUID_VARS_LIMITER_MAX_NCOMP];
+  double fluid_dir[DG_CALC_FLUID_VARS_LIMITER_MAX_NCOMP];
+  const struct gkyl_wave_cell_geom *geom = gkyl_wave_geom_get(up->geom, idx);
+  double *fluid_c = (double *)gkyl_array_fetch(fluid, gkyl_range_idx(range, idx));
+  for (int k = 0; k < ncomp; ++k) {
+    fluid_unlim[k] = fluid_c[k];
+  }
+  for (int dir = 0; dir < up->cdim; ++dir) {
+    gkyl_copy_int_arr(up->cdim, idx, idx_nb);
+    idx_nb[dir] = idx[dir] - 1;
+    double *fluid_l = (double *)gkyl_array_fetch(fluid, gkyl_range_idx(range, idx_nb));
+    idx_nb[dir] = idx[dir] + 1;
+    double *fluid_r = (double *)gkyl_array_fetch(fluid, gkyl_range_idx(range, idx_nb));
+    if (dir == 0) {
+      up->fluid_limiter[dir](up->limiter_fac, up->wv_eqn, geom, fluid_l, fluid_c, fluid_r);
+    } else {
+      for (int k = 0; k < ncomp; ++k) {
+        fluid_dir[k] = fluid_unlim[k];
+      }
+      up->fluid_limiter[dir](up->limiter_fac, up->wv_eqn, geom, fluid_l, fluid_dir, fluid_r);
+      for (int k = 0; k < ncomp; ++k) {
+        fluid_c[k] += fluid_dir[k] - fluid_unlim[k];
+      }
+    }
+  }
 }

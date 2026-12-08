@@ -16,6 +16,7 @@
 #include <gkyl_wv_eqn.h>
 #include <gkyl_wv_maxwell.h>
 #include <gkyl_util.h>
+#include <stdint.h>
 #include <time.h>
 
 // allocate array (filled with zeros)
@@ -1276,10 +1277,155 @@ test_dg_em_vars_limiter_3x()
   test_dg_em_vars_limiter(3, 1, true);
 }
 
+// Uniform random number in [0, 1) (linear congruential generator).
+static double
+rnd(uint64_t *s)
+{
+  *s = *s * 6364136223846793005ULL + 1442695040888963407ULL;
+  return (*s >> 11) * 0x1.0p-53;
+}
+
+// Coefficient positions under the exchange of x and y: f(y, x) has the coefficient f[k] at
+// perm[k] (a generic point and its mirror image identify the basis functions).
+static void
+mirror_xy_perm(const struct gkyl_basis *basis, int *perm)
+{
+  double z[3] = {0.31, -0.67, 0.43}, zm[3] = {-0.67, 0.31, 0.43}, b[27], bm[27];
+  basis->eval(z, b);
+  basis->eval(zm, bm);
+  for (int k = 0; k < basis->num_basis; ++k) {
+    for (int j = 0; j < basis->num_basis; ++j) {
+      if (fabs(bm[k] - b[j]) < 1.0e-12) {
+        perm[k] = j;
+      }
+    }
+  }
+}
+
+// Image of the field under the reflection that exchanges x and y, on a range of equal extents in
+// x and y: the cell (i, j, k) takes the field of (j, i, k), with the coefficients at perm, E_x and
+// E_y exchanged, B -> -(B_y, B_x, B_z) and psi -> -psi (axial), phi unchanged.
+static void
+mirror_xy_em(
+  const struct gkyl_range *range, int nb, const int *perm, const struct gkyl_array *in,
+  struct gkyl_array *out
+)
+{
+  const int comp[8] = {1, 0, 2, 4, 3, 5, 6, 7};
+  const double sign[8] = {1.0, 1.0, 1.0, -1.0, -1.0, -1.0, 1.0, -1.0};
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    int idx_m[3] = {iter.idx[1], iter.idx[0], iter.idx[2]};
+    const double *em_in = gkyl_array_cfetch(in, gkyl_range_idx(range, idx_m));
+    double *em_out = gkyl_array_fetch(out, gkyl_range_idx(range, iter.idx));
+    for (int m = 0; m < 8; ++m) {
+      for (int k = 0; k < nb; ++k) {
+        em_out[comp[m] * nb + perm[k]] = sign[m] * em_in[m * nb + k];
+      }
+    }
+  }
+}
+
+// Random cells (averages up to 1 in every component, every other coefficient up to 0.5, so the
+// limiter clips many slopes and mixed coefficients) and their images under the reflection that
+// exchanges x and y give limited fields that are images of each other to round-off: the limiter
+// does not depend on the order of the directions.
+static void
+test_dg_em_vars_limiter_diagonal(int cdim, int poly_order)
+{
+  double lower[] = {0.0, 0.0, 0.0}, upper[] = {1.0, 1.0, 1.0};
+  int cells[] = {4, 4, 4}, ghost[] = {1, 1, 1};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
+  struct gkyl_basis basis;
+  if (poly_order == 1) {
+    gkyl_cart_modal_serendip(&basis, cdim, poly_order);
+  } else {
+    gkyl_cart_modal_tensor(&basis, cdim, poly_order);
+  }
+  int nb = basis.num_basis, perm[27];
+  mirror_xy_perm(&basis, perm);
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+  struct gkyl_wave_geom *geom = gkyl_wave_geom_new(&grid, &local_ext, NULL, NULL, false);
+  struct gkyl_wv_eqn *maxwell = gkyl_wv_maxwell_new(1.0, 1.0, 1.0, false);
+  struct gkyl_dg_calc_em_vars *calc_em_vars =
+    gkyl_dg_calc_em_vars_new(&grid, &basis, &local_ext, maxwell, geom, 0.0, false, false);
+
+  struct gkyl_array *em = mkarr(8 * nb, local_ext.volume);
+  struct gkyl_array *before = mkarr(8 * nb, local_ext.volume);
+  struct gkyl_array *image = mkarr(8 * nb, local_ext.volume);
+  struct gkyl_array *image_out = mkarr(8 * nb, local_ext.volume);
+  uint64_t st = 9 + 3 * cdim + poly_order;
+  double avg_coeff = sqrt((double)(1 << cdim));
+  for (long i = 0; i < local_ext.volume; ++i) {
+    double *em_d = gkyl_array_fetch(em, i);
+    for (int m = 0; m < 8; ++m) {
+      em_d[m * nb] = avg_coeff * (2.0 * rnd(&st) - 1.0);
+      for (int k = 1; k < nb; ++k) {
+        em_d[m * nb + k] = 0.5 * avg_coeff * (2.0 * rnd(&st) - 1.0);
+      }
+    }
+  }
+  gkyl_array_copy(before, em);
+  mirror_xy_em(&local_ext, nb, perm, em, image);
+
+  gkyl_dg_calc_em_vars_limiter(calc_em_vars, &local, em);
+  gkyl_dg_calc_em_vars_limiter(calc_em_vars, &local, image);
+  mirror_xy_em(&local_ext, nb, perm, em, image_out);
+
+  double max_diff = 0.0, max_change = 0.0, max_val = 0.0;
+  int n_mixed = 0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&local, iter.idx);
+    const double *f = gkyl_array_cfetch(em, loc), *f0 = gkyl_array_cfetch(before, loc);
+    const double *g = gkyl_array_cfetch(image, loc), *h = gkyl_array_cfetch(image_out, loc);
+    for (int k = 0; k < 8 * nb; ++k) {
+      max_diff = fmax(max_diff, fabs(g[k] - h[k]));
+      max_change = fmax(max_change, fabs(f[k] - f0[k]));
+      max_val = fmax(max_val, fabs(f0[k]));
+    }
+    // The coefficient after the slopes (xy) of E_x changed.
+    n_mixed += f[cdim + 1] != f0[cdim + 1];
+  }
+  TEST_CHECK(max_change > 0.1 * avg_coeff);
+  TEST_MSG("largest change by the limiter %g", max_change);
+  TEST_CHECK(2 * n_mixed > local.volume);
+  TEST_MSG("xy coefficient of E_x changed in %d of %ld cells", n_mixed, local.volume);
+  TEST_CHECK(max_diff < 1.0e-14 * max_val);
+  TEST_MSG("images differ by %g of the largest coefficient", max_diff / max_val);
+
+  gkyl_array_release(em);
+  gkyl_array_release(before);
+  gkyl_array_release(image);
+  gkyl_array_release(image_out);
+  gkyl_dg_calc_em_vars_release(calc_em_vars);
+  gkyl_wv_eqn_release(maxwell);
+  gkyl_wave_geom_release(geom);
+}
+
+void
+test_dg_em_vars_limiter_diagonal_2x()
+{
+  test_dg_em_vars_limiter_diagonal(2, 1);
+  test_dg_em_vars_limiter_diagonal(2, 2);
+}
+
+void
+test_dg_em_vars_limiter_diagonal_3x()
+{
+  test_dg_em_vars_limiter_diagonal(3, 1);
+}
+
 TEST_LIST = {
   {"test_dg_em_vars_limiter_1x_p2", test_dg_em_vars_limiter_1x_p2},
   {"test_dg_em_vars_limiter_2x", test_dg_em_vars_limiter_2x},
   {"test_dg_em_vars_limiter_3x", test_dg_em_vars_limiter_3x},
+  {"test_dg_em_vars_limiter_diagonal_2x", test_dg_em_vars_limiter_diagonal_2x},
+  {"test_dg_em_vars_limiter_diagonal_3x", test_dg_em_vars_limiter_diagonal_3x},
   {"test_dg_em_vars_1x_p1_ho", test_dg_em_vars_1x_p1_ho},
   {"test_dg_em_vars_2x_p1_ho", test_dg_em_vars_2x_p1_ho},
   {"test_dg_em_vars_3x_p1_ho", test_dg_em_vars_3x_p1_ho},

@@ -52,6 +52,7 @@ gkyl_dg_calc_em_vars_new(
       up->em_div_b[d] = choose_em_div_b_kern(d, b_type, cdim, poly_order);
       up->em_limiter[d] = choose_em_limiter_kern(d, b_type, cdim, poly_order);
     }
+    assert(!up->em_limiter[0] || 8 * nc <= DG_CALC_EM_VARS_LIMITER_MAX_NCOMP);
   }
 
   // Limiter factor for relationship between slopes and cell average differences
@@ -188,32 +189,10 @@ gkyl_dg_calc_em_vars_limiter(
     return gkyl_dg_calc_em_vars_limiter_cu(up, conf_range, em);
   }
 #endif
-  int cdim = up->cdim;
-  int idxl[GKYL_MAX_DIM], idxc[GKYL_MAX_DIM], idxr[GKYL_MAX_DIM];
-
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
-    gkyl_copy_int_arr(cdim, iter.idx, idxc);
-    long linc = gkyl_range_idx(conf_range, idxc);
-    const struct gkyl_wave_cell_geom *geom = gkyl_wave_geom_get(up->geom, idxc);
-
-    double *em_c = gkyl_array_fetch(em, linc);
-    for (int dir = 0; dir < cdim; ++dir) {
-      gkyl_copy_int_arr(cdim, iter.idx, idxl);
-      gkyl_copy_int_arr(cdim, iter.idx, idxr);
-
-      idxl[dir] = idxl[dir] - 1;
-      idxr[dir] = idxr[dir] + 1;
-
-      long linl = gkyl_range_idx(conf_range, idxl);
-      long linr = gkyl_range_idx(conf_range, idxr);
-
-      double *em_l = gkyl_array_fetch(em, linl);
-      double *em_r = gkyl_array_fetch(em, linr);
-
-      up->em_limiter[dir](up->limiter_fac, up->wv_eqn, geom, em_l, em_c, em_r);
-    }
+    em_vars_limiter_cell(up, conf_range, iter.idx, em);
   }
 }
 

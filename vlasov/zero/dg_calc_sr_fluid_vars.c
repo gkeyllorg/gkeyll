@@ -25,6 +25,12 @@ gkyl_dg_calc_sr_fluid_vars_inew(const struct gkyl_dg_calc_sr_fluid_vars_inp *inp
   up->to_nodal = sr_fluid_vars_to_nodal_kernels[cdim - 1];
   up->to_modal = sr_fluid_vars_to_modal_kernels[cdim - 1];
   up->positivity = sr_fluid_vars_positivity_kernels[cdim - 1];
+  up->cdim = cdim;
+  up->geom = inp->geom ? gkyl_wave_geom_acquire(inp->geom) : 0;
+  up->limiter_fac = inp->limiter_fac == 0.0 ? 1.0 / sqrt(3.0) : inp->limiter_fac;
+  for (int d = 0; d < 3; ++d) {
+    up->limiter[d] = sr_fluid_vars_limiter_kernels[cdim - 1][d];
+  }
   up->flags = 0;
   GKYL_CLEAR_CU_ALLOC(up->flags);
   up->on_dev = up; // self-reference on host
@@ -200,9 +206,31 @@ gkyl_dg_calc_sr_fluid_vars_positivity(
 }
 
 void
+gkyl_dg_calc_sr_fluid_vars_limiter(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
+  struct gkyl_array *fluid
+)
+{
+  assert(up->geom);
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(fluid)) {
+    return gkyl_dg_calc_sr_fluid_vars_limiter_cu(up, conf_range, fluid);
+  }
+#endif
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    sr_fluid_vars_limiter_cell(up, conf_range, iter.idx, fluid);
+  }
+}
+
+void
 gkyl_dg_calc_sr_fluid_vars_release(struct gkyl_dg_calc_sr_fluid_vars *up)
 {
   gkyl_wv_eqn_release(up->wv_eqn);
+  if (up->geom) {
+    gkyl_wave_geom_release(up->geom);
+  }
   if (GKYL_IS_CU_ALLOC(up->flags)) {
     gkyl_cu_free(up->on_dev);
   }
@@ -239,6 +267,15 @@ gkyl_dg_calc_sr_fluid_vars_prim_out_cu(
 void
 gkyl_dg_calc_sr_fluid_vars_positivity_cu(
   const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
+  struct gkyl_array *fluid
+)
+{
+  assert(false);
+}
+
+void
+gkyl_dg_calc_sr_fluid_vars_limiter_cu(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
   struct gkyl_array *fluid
 )
 {

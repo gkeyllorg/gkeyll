@@ -3,6 +3,7 @@
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
 #include <gkyl_range.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_eqn.h>
 
 // Object type
@@ -12,6 +13,12 @@ typedef struct gkyl_dg_calc_sr_fluid_vars gkyl_dg_calc_sr_fluid_vars;
 struct gkyl_dg_calc_sr_fluid_vars_inp {
   const struct gkyl_wv_eqn *wv_eqn; // SR Euler wave equation object (its equation of state).
   const struct gkyl_basis *cbasis; // Configuration-space basis functions (polynomial order 1).
+  // Geometry of the cells, whose face frames the characteristic limiter rotates to (NULL without
+  // gkyl_dg_calc_sr_fluid_vars_limiter).
+  const struct gkyl_wave_geom *geom;
+  // Factor of the differences of the neighboring cell averages in the characteristic limiter
+  // (0: 1/sqrt(3)).
+  double limiter_fac;
   bool use_gpu; // bool to determine if on GPU.
 };
 
@@ -19,8 +26,8 @@ struct gkyl_dg_calc_sr_fluid_vars_inp {
  * Create an updater for the variables of the special relativistic Euler equations at polynomial
  * order 1, in the state [D, S_x, S_y, S_z, tau] (gkyl_wv_sr_euler.h): the primitive variables at
  * the 2^cdim interior Gauss-Legendre nodes of each cell (the node order of gkyl_dg_conf_nodal),
- * their expansions for output, and the vertex positivity limiter. Every node takes one primitive
- * recovery from its own node value of the state.
+ * their expansions for output, the characteristic slope limiter and the vertex positivity
+ * limiter. Every node takes one primitive recovery from its own node value of the state.
  *
  * @param inp Input parameters defined in gkyl_dg_calc_sr_fluid_vars_inp struct.
  * @return New updater pointer.
@@ -153,6 +160,27 @@ void gkyl_dg_calc_sr_fluid_vars_bc_open(
  */
 void gkyl_dg_calc_sr_fluid_vars_positivity(
   const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
+  struct gkyl_array *fluid
+);
+
+/**
+ * Characteristic slope limiter (Cockburn & Shu 1998), direction by direction: the slope of a cell
+ * and limiter_fac times the differences of its cell average with those of its two neighbors are
+ * decomposed, in the frame of the face normal, on the eigenvectors of the flux Jacobian at the
+ * primitive variables of the cell average, for any equation of state: the two acoustic waves by
+ * their amplitudes and the middle wave by the changes of the rest-frame density and of the two
+ * tangential velocities at fixed pressure and normal velocity. Each amplitude is limited by
+ * minmod, and the cell loses the eigenvectors times the removed amplitudes; the mixed coefficient
+ * loses the same fraction of its amplitudes. The cell averages are untouched, and a cell in which
+ * no amplitude is limited keeps its coefficients exactly.
+ *
+ * @param up Updater (created with a geometry).
+ * @param conf_range Configuration-space range: every cell of it and its neighbors hold
+ *   admissible cell averages.
+ * @param fluid In/out state [D, S_x, S_y, S_z, tau].
+ */
+void gkyl_dg_calc_sr_fluid_vars_limiter(
+  const struct gkyl_dg_calc_sr_fluid_vars *up, const struct gkyl_range *conf_range,
   struct gkyl_array *fluid
 );
 

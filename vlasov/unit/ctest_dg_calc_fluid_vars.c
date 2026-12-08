@@ -17,6 +17,10 @@
 //                the tangential momenta. A density slope above the support of the neighbours by a
 //                relative 1e-9 loses the excess, and no higher coefficient changes by more than twice
 //                the excess (the limiter is continuous).
+//   diagonal   : random cells and their images under the exchange of x and y (2x and 3x, p = 1, and
+//                2x tensor p = 2; Euler and isothermal Euler) give limited states that are images of
+//                each other to round-off: the limiter does not depend on the order of the
+//                directions.
 //   lax_flux   : the surface kernels with the Lax solver of the wave equation object leave the
 //                cell averages of a uniform state alone, and across a jump the rates of the cell
 //                averages on the two sides of an interface are those of the Lax-Friedrichs flux.
@@ -24,8 +28,10 @@
 
 #include <float.h>
 #include <math.h>
+#include <stdint.h>
 
 #include <gkyl_array.h>
+#include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_calc_fluid_vars.h>
 #include <gkyl_dg_euler.h>
@@ -914,6 +920,168 @@ test_iso_limiter_3x()
   test_iso_limiter(3);
 }
 
+// Uniform random number in [0, 1) (linear congruential generator).
+static double
+rnd(uint64_t *s)
+{
+  *s = *s * 6364136223846793005ULL + 1442695040888963407ULL;
+  return (*s >> 11) * 0x1.0p-53;
+}
+
+// Coefficient positions under the exchange of x and y: f(y, x) has the coefficient f[k] at
+// perm[k] (a generic point and its mirror image identify the basis functions).
+static void
+mirror_xy_perm(const struct gkyl_basis *basis, int *perm)
+{
+  double z[3] = {0.31, -0.67, 0.43}, zm[3] = {-0.67, 0.31, 0.43}, b[27], bm[27];
+  basis->eval(z, b);
+  basis->eval(zm, bm);
+  for (int k = 0; k < basis->num_basis; ++k) {
+    for (int j = 0; j < basis->num_basis; ++j) {
+      if (fabs(bm[k] - b[j]) < 1.0e-12) {
+        perm[k] = j;
+      }
+    }
+  }
+}
+
+// Image of a state array under the exchange of x and y, on a range of equal extents in x and y:
+// the cell (i, j, k) takes the state of (j, i, k), with the coefficients at perm and the component
+// m at comp[m].
+static void
+mirror_xy(
+  const struct gkyl_range *range, int num_eq, int nb, const int *perm, const int *comp,
+  const struct gkyl_array *in, struct gkyl_array *out
+)
+{
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    int idx_m[3] = {iter.idx[1], iter.idx[0], iter.idx[2]};
+    const double *fin = gkyl_array_cfetch(in, gkyl_range_idx(range, idx_m));
+    double *fout = gkyl_array_fetch(out, gkyl_range_idx(range, iter.idx));
+    for (int m = 0; m < num_eq; ++m) {
+      for (int k = 0; k < nb; ++k) {
+        fout[comp[m] * nb + perm[k]] = fin[m * nb + k];
+      }
+    }
+  }
+}
+
+// Random cells (averages of rho in [0.7, 1.3], u up to 0.4 per component and p (Euler) in
+// [0.7, 1.3]; every other coefficient up to 0.3 of the scale of its component, so the limiter
+// clips many slopes and mixed coefficients) and their images under the exchange of x and y give
+// limited states that are images of each other to round-off.
+static void
+test_limiter_diagonal(int cdim, int poly_order, bool is_iso)
+{
+  double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
+  int cells[3] = {4, 4, 4}, nghost[3] = {1, 1, 1};
+  struct gkyl_basis basis;
+  if (poly_order == 1) {
+    gkyl_cart_modal_serendip(&basis, cdim, poly_order);
+  } else {
+    gkyl_cart_modal_tensor(&basis, cdim, poly_order);
+  }
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, nghost, &local_ext, &local);
+  struct gkyl_wave_geom *geom = gkyl_wave_geom_new(&grid, &local_ext, NULL, NULL, false);
+  double gas_gamma = 5.0 / 3.0, vt = 0.7;
+  struct gkyl_wv_eqn *eqn = is_iso ? gkyl_wv_iso_euler_new(vt, false) :
+                                     gkyl_wv_euler_inew(&(struct gkyl_wv_euler_inp){
+                                       .gas_gamma = gas_gamma,
+                                       .rp_type = WV_EULER_RP_ROE,
+                                       .use_gpu = false,
+                                     });
+  struct gkyl_dg_calc_fluid_vars *up =
+    gkyl_dg_calc_fluid_vars_new(eqn, geom, &basis, &local_ext, 0.0, false);
+
+  int nb = basis.num_basis, num_eq = is_iso ? 4 : 5, perm[27], comp[5] = {0, 2, 1, 3, 4};
+  mirror_xy_perm(&basis, perm);
+  double c0 = avg_coeff(cdim);
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, num_eq * nb, local_ext.volume);
+  struct gkyl_array *before = gkyl_array_new(GKYL_DOUBLE, num_eq * nb, local_ext.volume);
+  struct gkyl_array *image = gkyl_array_new(GKYL_DOUBLE, num_eq * nb, local_ext.volume);
+  struct gkyl_array *image_out = gkyl_array_new(GKYL_DOUBLE, num_eq * nb, local_ext.volume);
+  uint64_t st = 5 + 3 * cdim + poly_order;
+  for (long i = 0; i < local_ext.volume; ++i) {
+    double *fluid_d = gkyl_array_fetch(fluid, i);
+    double rho = 0.7 + 0.6 * rnd(&st), p = 0.7 + 0.6 * rnd(&st), u[3], u2 = 0.0;
+    for (int d = 0; d < 3; ++d) {
+      u[d] = 0.4 * (2.0 * rnd(&st) - 1.0);
+      u2 += u[d] * u[d];
+    }
+    double q[5] = {rho, rho * u[0], rho * u[1], rho * u[2], p / (gas_gamma - 1.0) + 0.5 * rho * u2};
+    for (int m = 0; m < num_eq; ++m) {
+      double scale = fabs(q[m]) + 0.3;
+      fluid_d[m * nb] = c0 * q[m];
+      for (int k = 1; k < nb; ++k) {
+        fluid_d[m * nb + k] = 0.3 * c0 * scale * (2.0 * rnd(&st) - 1.0);
+      }
+    }
+  }
+  gkyl_array_copy(before, fluid);
+  mirror_xy(&local_ext, num_eq, nb, perm, comp, fluid, image);
+
+  gkyl_dg_calc_fluid_vars_limiter(up, &local, fluid);
+  gkyl_dg_calc_fluid_vars_limiter(up, &local, image);
+  mirror_xy(&local_ext, num_eq, nb, perm, comp, fluid, image_out);
+
+  double max_diff = 0.0, max_change = 0.0, max_val = 0.0;
+  int n_mixed = 0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&local, iter.idx);
+    const double *f = gkyl_array_cfetch(fluid, loc), *f0 = gkyl_array_cfetch(before, loc);
+    const double *g = gkyl_array_cfetch(image, loc), *h = gkyl_array_cfetch(image_out, loc);
+    for (int k = 0; k < num_eq * nb; ++k) {
+      max_diff = fmax(max_diff, fabs(g[k] - h[k]));
+      max_change = fmax(max_change, fabs(f[k] - f0[k]));
+      max_val = fmax(max_val, fabs(f0[k]));
+    }
+    // The coefficient after the slopes (xy) of the density changed.
+    n_mixed += f[cdim + 1] != f0[cdim + 1];
+  }
+  TEST_CHECK(max_change > 0.1 * c0);
+  TEST_MSG("largest change by the limiter %g", max_change);
+  TEST_CHECK(2 * n_mixed > local.volume);
+  TEST_MSG("xy coefficient of the density changed in %d of %ld cells", n_mixed, local.volume);
+  TEST_CHECK(max_diff < 1.0e-14 * max_val);
+  TEST_MSG("images differ by %g of the largest coefficient", max_diff / max_val);
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(before);
+  gkyl_array_release(image);
+  gkyl_array_release(image_out);
+  gkyl_dg_calc_fluid_vars_release(up);
+  gkyl_wv_eqn_release(eqn);
+  gkyl_wave_geom_release(geom);
+}
+
+static void
+test_limiter_diagonal_2x()
+{
+  test_limiter_diagonal(2, 1, false);
+  test_limiter_diagonal(2, 1, true);
+}
+
+static void
+test_limiter_diagonal_3x()
+{
+  test_limiter_diagonal(3, 1, false);
+  test_limiter_diagonal(3, 1, true);
+}
+
+static void
+test_limiter_diagonal_2x_tensor_p2()
+{
+  test_limiter_diagonal(2, 2, false);
+  test_limiter_diagonal(2, 2, true);
+}
+
 TEST_LIST = {
   {"em_source_1x", test_em_source_1x},
   {"em_source_2x", test_em_source_2x},
@@ -934,5 +1102,8 @@ TEST_LIST = {
   {"iso_limiter_1x", test_iso_limiter_1x},
   {"iso_limiter_2x", test_iso_limiter_2x},
   {"iso_limiter_3x", test_iso_limiter_3x},
+  {"limiter_diagonal_2x", test_limiter_diagonal_2x},
+  {"limiter_diagonal_3x", test_limiter_diagonal_3x},
+  {"limiter_diagonal_2x_tensor_p2", test_limiter_diagonal_2x_tensor_p2},
   {NULL, NULL}
 };

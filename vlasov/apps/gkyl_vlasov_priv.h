@@ -82,10 +82,12 @@ struct vm_geom {
 
   // Geometry of the GR Euler fluid species, from the spacetime (gkyl_dg_gr_fluid_geom): the
   // metric, its gradient and an orthonormal frame at the interior Gauss-Legendre nodes of each
-  // cell, and the frames of the surface Gauss-Legendre nodes of its lower faces.
+  // cell, the frames of the surface Gauss-Legendre nodes of its lower faces, and the frames of
+  // its center, one per direction.
   bool has_gr_fluids; // Whether a fluid species solves the GR Euler equations.
   struct gkyl_array *gr_node_geom;
   struct gkyl_array *gr_face_frame;
+  struct gkyl_array *gr_center_frame;
 
   // Geometry copy for initialization (for GPU only)
   struct gkyl_surf_and_vol_node_arrays *lapse_init; // lapse scalar (ADM \alpha)
