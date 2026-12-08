@@ -4875,7 +4875,8 @@ void gyrokinetic_tinteg_ops_forward_euler(
  * Advance an SSP substep, preserving its initial moment integrals on retries.
  * Preserves the input and unlisted fstates. Does not sample diagnostics, adapt sources,
  * scale species, prepare final fields/BCs, or publish accepted rates. The caller
- * must prepare the completed substep before consuming it.
+ * must bind and prepare the completed substep before consuming it; fdot_args
+ * retains internal stage bindings on return.
  *
  * @param app Gyrokinetic app, with the substep's initial field and BCs prepared.
  * @param tcurr Substep initial time.

@@ -78,8 +78,6 @@ gyrokinetic_step_ssp_rk2(
 
           app->stat.time_stepper_arithmetic_tm += gkyl_time_diff_now_sec(wst);
 
-          gyrokinetic_tinteg_ops_bind(app, idx_in, idx_out, fdot_args);
-
           state = SSPRK_2_2_STAGE_COMPLETE;
         }
         break;
