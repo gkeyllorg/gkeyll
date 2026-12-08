@@ -18,6 +18,7 @@ pkpm_lbo_moms_setup(struct gkyl_pkpm_lbo_moms *up, const struct gkyl_pkpm_lbo_mo
   assert(inp->phase_basis->num_basis == PKPM_NUM_VEL_MODES * inp->conf_basis->num_basis);
 
   up->cdim = inp->conf_basis->ndim;
+  up->vdim = inp->phase_basis->ndim - inp->conf_basis->ndim;
   up->num_nodes = inp->conf_basis->num_basis;
   pkpm_vel_map_bounds(inp->vel_map, &up->vel_bounds[0], &up->vel_bounds[1]);
   struct pkpm_vel_map vel_map = pkpm_vel_map_borrow(inp->vel_map);
@@ -44,7 +45,8 @@ gkyl_pkpm_lbo_moms_inew(const struct gkyl_pkpm_lbo_moms_inp *inp)
 #endif
   struct gkyl_pkpm_lbo_moms *up = gkyl_malloc(sizeof(*up));
   pkpm_lbo_moms_setup(up, inp);
-  up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_kernels.kernels[up->cdim - 1];
+  pkpm_lbo_moms_choose_kernels(up);
+  assert(up->phase_to_nodal);
   up->flags = 0;
   GKYL_CLEAR_CU_ALLOC(up->flags);
   up->on_dev = up; // self-reference on host
@@ -54,13 +56,13 @@ gkyl_pkpm_lbo_moms_inew(const struct gkyl_pkpm_lbo_moms_inp *inp)
 void
 gkyl_pkpm_lbo_moms_advance(
   const struct gkyl_pkpm_lbo_moms *up, const struct gkyl_range *conf_range,
-  const struct gkyl_range *phase_range, const struct gkyl_array *moms,
-  const struct gkyl_array *fnodal, struct gkyl_array *prim_moms
+  const struct gkyl_range *phase_range, const struct gkyl_array *moms, const struct gkyl_array *fin,
+  struct gkyl_array *prim_moms
 )
 {
 #ifdef GKYL_HAVE_CUDA
   if (gkyl_array_is_cu_dev(prim_moms)) {
-    return gkyl_pkpm_lbo_moms_advance_cu(up, conf_range, phase_range, moms, fnodal, prim_moms);
+    return gkyl_pkpm_lbo_moms_advance_cu(up, conf_range, phase_range, moms, fin, prim_moms);
   }
 #endif
   int cdim = up->cdim;
@@ -78,8 +80,8 @@ gkyl_pkpm_lbo_moms_advance(
     pidx[cdim] = phase_range->upper[cdim];
     long ploc_upper = gkyl_range_idx(phase_range, pidx);
     pkpm_lbo_moms_cell(
-      up, gkyl_array_cfetch(moms, loc), gkyl_array_cfetch(fnodal, ploc_lower),
-      gkyl_array_cfetch(fnodal, ploc_upper), gkyl_array_fetch(prim_moms, loc)
+      up, gkyl_array_cfetch(moms, loc), gkyl_array_cfetch(fin, ploc_lower),
+      gkyl_array_cfetch(fin, ploc_upper), gkyl_array_fetch(prim_moms, loc)
     );
   }
 }
@@ -105,8 +107,8 @@ gkyl_pkpm_lbo_moms_cu_dev_inew(const struct gkyl_pkpm_lbo_moms_inp *inp)
 void
 gkyl_pkpm_lbo_moms_advance_cu(
   const struct gkyl_pkpm_lbo_moms *up, const struct gkyl_range *conf_range,
-  const struct gkyl_range *phase_range, const struct gkyl_array *moms,
-  const struct gkyl_array *fnodal, struct gkyl_array *prim_moms
+  const struct gkyl_range *phase_range, const struct gkyl_array *moms, const struct gkyl_array *fin,
+  struct gkyl_array *prim_moms
 )
 {
   assert(false);

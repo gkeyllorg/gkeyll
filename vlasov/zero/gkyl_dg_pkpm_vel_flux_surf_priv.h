@@ -32,6 +32,7 @@ struct gkyl_dg_pkpm_vel_flux_surf {
   int num_surf_basis; // Surface modal basis size per component.
   struct pkpm_vel_map vel_map; // Velocity map of the normalized velocity.
   bool use_gpu; // bool to determine if on GPU.
+  // Kernels of the host updater (0 on the device, whose kernel calls them directly).
   pkpm_vel_flux_nodes_t vel_nodes; // Node values of the w flux of a configuration cell.
   pkpm_vel_flux_t vel_flux; // Flux kernel on the v_par face.
 
@@ -44,15 +45,17 @@ void gkyl_dg_pkpm_vel_flux_surf_setup(
   struct gkyl_dg_pkpm_vel_flux_surf *up, const struct gkyl_dg_pkpm_vel_flux_surf_inp *inp
 );
 
-// Node-value and v_par flux kernels (p=1 serendipity only; indexed by cdim-1)
-GKYL_CU_D static const pkpm_vel_flux_nodes_t ser_pkpm_vel_flux_nodes_kernels[] = {
+// Node-value and v_par flux kernels of the host updater (p=1 serendipity only; indexed by
+// cdim-1). The device kernel takes them as template arguments (dg_pkpm_vel_flux_surf_cu.cu), so
+// these tables are host only.
+static const pkpm_vel_flux_nodes_t ser_pkpm_vel_flux_nodes_kernels[] = {
   pkpm_vel_flux_nodes_1x_ser_p1, pkpm_vel_flux_nodes_2x_ser_p1, pkpm_vel_flux_nodes_3x_ser_p1
 };
-GKYL_CU_D static const pkpm_vel_flux_t ser_pkpm_vel_flux_kernels[] = {
+static const pkpm_vel_flux_t ser_pkpm_vel_flux_kernels[] = {
   pkpm_vel_flux_vpar_1x1v_ser_p1, pkpm_vel_flux_vpar_2x1v_ser_p1, pkpm_vel_flux_vpar_3x1v_ser_p1
 };
 
-GKYL_CU_D static pkpm_vel_flux_t
+static inline pkpm_vel_flux_t
 choose_pkpm_vel_flux_kern(enum gkyl_basis_type b_type, int cdim, int poly_order)
 {
   assert(poly_order == 1);

@@ -15,11 +15,10 @@ extern "C" {
 __global__ static void
 dg_sr_euler_set_cu_dev_ptrs(struct dg_sr_euler *sr_euler, int cdim)
 {
-  sr_euler->vol = dg_sr_euler_vol_kernels.kernels[cdim - 1];
   for (int d = 0; d < cdim; ++d) {
     sr_euler->surf[d] = dg_sr_euler_surf_kernels[d].kernels[cdim - 1];
   }
-  sr_euler->eqn.vol_term = dg_sr_euler_vol;
+  sr_euler->eqn.vol_term = dg_sr_euler_vol_kernels.kernels[cdim - 1];
   sr_euler->eqn.surf_term = dg_sr_euler_surf;
 }
 
@@ -28,7 +27,6 @@ gkyl_dg_sr_euler_cu_dev_inew(const struct gkyl_dg_sr_euler_inp *inp)
 {
   struct dg_sr_euler *sr_euler = (struct dg_sr_euler *)gkyl_malloc(sizeof(struct dg_sr_euler));
   dg_sr_euler_setup(sr_euler, inp);
-  sr_euler->vol = 0;
   for (int d = 0; d < 3; ++d) {
     sr_euler->surf[d] = 0;
   }

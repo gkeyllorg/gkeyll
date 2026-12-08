@@ -5,6 +5,17 @@
 #include <gkyl_mat.h> 
 EXTERN_C_BEG 
 
+// The bound q0 + q1 W + q2 W^2 of the w-flux speed at |w| <= W at a w-face node of the closure 
+// kernels pkpm_vars_closure_*: from the node's kw_rest (their _wnode stage) and the closures 
+// alpha_0 (a0) and c_h (ch) at the node (zero where the closures are undefined). 
+GKYL_CU_DH static inline void 
+pkpm_vars_closure_node_rate(const double *kw_rest, double a0, double ch, double* GKYL_RESTRICT q) 
+{ 
+  q[0] = fabs(a0) + kw_rest[1]; 
+  q[1] = fabs(ch + kw_rest[0]) + kw_rest[2]; 
+  q[2] = kw_rest[3]; 
+} 
+
 GKYL_CU_DH void pkpm_bvar_grad_x_1x_ser_p1(const double *dxv, const double *jacob_pos, const double *b_l, const double *b_c, const double *b_r, double* GKYL_RESTRICT grad_b); 
 GKYL_CU_DH void pkpm_vars_in_cell_grad_x_1x_ser_p1(const double *dxv, const double *jacob_pos, double blend_lo, double blend_up, const double *q_l, const double *q_c, const double *q_r, double* GKYL_RESTRICT grad); 
 GKYL_CU_DH double pkpm_mom_diffusion_order2_x_1x_ser_p1(const double *dxv, double D, const double *jac_l, const double *jac_c,
@@ -18,6 +29,20 @@ GKYL_CU_DH int pkpm_vars_closure_1x_ser_p1(double w_lo, double w_up, const doubl
   double* GKYL_RESTRICT c_0, double* alpha_0, double* c_h, double* GKYL_RESTRICT a_perp,
   double* GKYL_RESTRICT flux_lo, double* GKYL_RESTRICT flux_up, double* GKYL_RESTRICT rate_coef,
   double* GKYL_RESTRICT cond); 
+GKYL_CU_DH void pkpm_vars_closure_1x_ser_p1_nodes(const double *f, double* GKYL_RESTRICT fn); 
+GKYL_CU_DH void pkpm_vars_closure_1x_ser_p1_proj(const double *v, double* GKYL_RESTRICT out); 
+GKYL_CU_DH void pkpm_vars_closure_1x_ser_p1_trace_nodes(int e, const double *fblk, double* GKYL_RESTRICT un); 
+GKYL_CU_DH void pkpm_vars_closure_1x_ser_p1_wnode(int n, double w_lo, double w_up, double jlo_inv, double jup_inv,
+  const double *wn, const double *un, const double *fld, double *Kn, double* GKYL_RESTRICT gn,
+  double* GKYL_RESTRICT kw_rest); 
+GKYL_CU_DH void pkpm_vars_closure_1x_ser_p1_gauss(const double *h, double* GKYL_RESTRICT hq); 
+GKYL_CU_DH int pkpm_vars_closure_1x_ser_p1_solve_node(int n, double w_lo, double w_up, const double *q,
+  double* GKYL_RESTRICT sol, double* GKYL_RESTRICT cond); 
+GKYL_CU_DH void pkpm_vars_closure_1x_ser_p1_modal_closures(const double *sol, double* GKYL_RESTRICT c_0,
+  double* GKYL_RESTRICT alpha_0, double* GKYL_RESTRICT c_h); 
+GKYL_CU_DH void pkpm_vars_closure_1x_ser_p1_modal_perp(const double *ap_s, double* GKYL_RESTRICT a_perp); 
+GKYL_CU_DH void pkpm_vars_closure_1x_ser_p1_modal_flux(const double *fl_s, double* GKYL_RESTRICT flux); 
+GKYL_CU_DH double pkpm_vars_closure_1x_ser_p1_src(const double *c_0, const double *c_h); 
 GKYL_CU_DH int pkpm_vars_grad_ln_n_1x_ser_p1(const double *rho, const double *grad_rho, double* GKYL_RESTRICT grad_ln_n); 
 GKYL_CU_DH int pkpm_vars_prim_1x_ser_p1(const double *fluid, double* GKYL_RESTRICT u, double* GKYL_RESTRICT xi); 
 GKYL_CU_DH int pkpm_dtB_over_magB_1x_ser_p1(const double *em, const double *dt_em, double* GKYL_RESTRICT out); 
@@ -45,6 +70,20 @@ GKYL_CU_DH int pkpm_vars_closure_2x_ser_p1(double w_lo, double w_up, const doubl
   double* GKYL_RESTRICT c_0, double* alpha_0, double* c_h, double* GKYL_RESTRICT a_perp,
   double* GKYL_RESTRICT flux_lo, double* GKYL_RESTRICT flux_up, double* GKYL_RESTRICT rate_coef,
   double* GKYL_RESTRICT cond); 
+GKYL_CU_DH void pkpm_vars_closure_2x_ser_p1_nodes(const double *f, double* GKYL_RESTRICT fn); 
+GKYL_CU_DH void pkpm_vars_closure_2x_ser_p1_proj(const double *v, double* GKYL_RESTRICT out); 
+GKYL_CU_DH void pkpm_vars_closure_2x_ser_p1_trace_nodes(int e, const double *fblk, double* GKYL_RESTRICT un); 
+GKYL_CU_DH void pkpm_vars_closure_2x_ser_p1_wnode(int n, double w_lo, double w_up, double jlo_inv, double jup_inv,
+  const double *wn, const double *un, const double *fld, double *Kn, double* GKYL_RESTRICT gn,
+  double* GKYL_RESTRICT kw_rest); 
+GKYL_CU_DH void pkpm_vars_closure_2x_ser_p1_gauss(const double *h, double* GKYL_RESTRICT hq); 
+GKYL_CU_DH int pkpm_vars_closure_2x_ser_p1_solve_node(int n, double w_lo, double w_up, const double *q,
+  double* GKYL_RESTRICT sol, double* GKYL_RESTRICT cond); 
+GKYL_CU_DH void pkpm_vars_closure_2x_ser_p1_modal_closures(const double *sol, double* GKYL_RESTRICT c_0,
+  double* GKYL_RESTRICT alpha_0, double* GKYL_RESTRICT c_h); 
+GKYL_CU_DH void pkpm_vars_closure_2x_ser_p1_modal_perp(const double *ap_s, double* GKYL_RESTRICT a_perp); 
+GKYL_CU_DH void pkpm_vars_closure_2x_ser_p1_modal_flux(const double *fl_s, double* GKYL_RESTRICT flux); 
+GKYL_CU_DH double pkpm_vars_closure_2x_ser_p1_src(const double *c_0, const double *c_h); 
 GKYL_CU_DH int pkpm_vars_grad_ln_n_2x_ser_p1(const double *rho, const double *grad_rho, double* GKYL_RESTRICT grad_ln_n); 
 GKYL_CU_DH int pkpm_vars_prim_2x_ser_p1(const double *fluid, double* GKYL_RESTRICT u, double* GKYL_RESTRICT xi); 
 GKYL_CU_DH int pkpm_dtB_over_magB_2x_ser_p1(const double *em, const double *dt_em, double* GKYL_RESTRICT out); 
@@ -78,6 +117,20 @@ GKYL_CU_DH int pkpm_vars_closure_3x_ser_p1(double w_lo, double w_up, const doubl
   double* GKYL_RESTRICT c_0, double* alpha_0, double* c_h, double* GKYL_RESTRICT a_perp,
   double* GKYL_RESTRICT flux_lo, double* GKYL_RESTRICT flux_up, double* GKYL_RESTRICT rate_coef,
   double* GKYL_RESTRICT cond); 
+GKYL_CU_DH void pkpm_vars_closure_3x_ser_p1_nodes(const double *f, double* GKYL_RESTRICT fn); 
+GKYL_CU_DH void pkpm_vars_closure_3x_ser_p1_proj(const double *v, double* GKYL_RESTRICT out); 
+GKYL_CU_DH void pkpm_vars_closure_3x_ser_p1_trace_nodes(int e, const double *fblk, double* GKYL_RESTRICT un); 
+GKYL_CU_DH void pkpm_vars_closure_3x_ser_p1_wnode(int n, double w_lo, double w_up, double jlo_inv, double jup_inv,
+  const double *wn, const double *un, const double *fld, double *Kn, double* GKYL_RESTRICT gn,
+  double* GKYL_RESTRICT kw_rest); 
+GKYL_CU_DH void pkpm_vars_closure_3x_ser_p1_gauss(const double *h, double* GKYL_RESTRICT hq); 
+GKYL_CU_DH int pkpm_vars_closure_3x_ser_p1_solve_node(int n, double w_lo, double w_up, const double *q,
+  double* GKYL_RESTRICT sol, double* GKYL_RESTRICT cond); 
+GKYL_CU_DH void pkpm_vars_closure_3x_ser_p1_modal_closures(const double *sol, double* GKYL_RESTRICT c_0,
+  double* GKYL_RESTRICT alpha_0, double* GKYL_RESTRICT c_h); 
+GKYL_CU_DH void pkpm_vars_closure_3x_ser_p1_modal_perp(const double *ap_s, double* GKYL_RESTRICT a_perp); 
+GKYL_CU_DH void pkpm_vars_closure_3x_ser_p1_modal_flux(const double *fl_s, double* GKYL_RESTRICT flux); 
+GKYL_CU_DH double pkpm_vars_closure_3x_ser_p1_src(const double *c_0, const double *c_h); 
 GKYL_CU_DH int pkpm_vars_grad_ln_n_3x_ser_p1(const double *rho, const double *grad_rho, double* GKYL_RESTRICT grad_ln_n); 
 GKYL_CU_DH int pkpm_vars_prim_3x_ser_p1(const double *fluid, double* GKYL_RESTRICT u, double* GKYL_RESTRICT xi); 
 GKYL_CU_DH int pkpm_dtB_over_magB_3x_ser_p1(const double *em, const double *dt_em, double* GKYL_RESTRICT out); 

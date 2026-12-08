@@ -11,67 +11,303 @@ extern "C" {
 #include <gkyl_array_ops_priv.h>
 #include <gkyl_dg_calc_pkpm_vars.h>
 #include <gkyl_dg_calc_pkpm_vars_priv.h>
+#include <gkyl_pkpm_layout.h>
 #include <gkyl_util.h>
 }
 
-__global__ void
+// The stages of the closure kernel pkpm_vars_closure_<c>x_ser_p1 (gkyl_pkpm_vars_kernels.h) and the
+// sizes of a configuration cell: modes nc, Gauss-Legendre closure nodes nn, w-face nodes nf. The
+// stages are called directly: through a table indexed by cdim, the device linker would size the
+// stack of every call for the largest candidate.
+static constexpr int
+pkpm_closure_pow(int b, int e)
+{
+  return e == 0 ? 1 : b * pkpm_closure_pow(b, e - 1);
+}
+
+#define PKPM_CLOSURE_STAGES(c)                                                               \
+  struct pkpm_closure_stages_##c##x {                                                        \
+    static constexpr int cdim = c, nc = pkpm_closure_pow(2, c), nn = pkpm_closure_pow(2, c), \
+                         nf = pkpm_closure_pow(5, c);                                        \
+    __device__ static void nodes(const double *f, double *fn)                                \
+    {                                                                                        \
+      pkpm_vars_closure_##c##x_ser_p1_nodes(f, fn);                                          \
+    }                                                                                        \
+    __device__ static void proj(const double *v, double *out)                                \
+    {                                                                                        \
+      pkpm_vars_closure_##c##x_ser_p1_proj(v, out);                                          \
+    }                                                                                        \
+    __device__ static void trace_nodes(int e, const double *fblk, double *un)                \
+    {                                                                                        \
+      pkpm_vars_closure_##c##x_ser_p1_trace_nodes(e, fblk, un);                              \
+    }                                                                                        \
+    __device__ static void wnode(                                                            \
+      int n, double w_lo, double w_up, double jlo_inv, double jup_inv, const double *wn,     \
+      const double *un, const double *fld, double *Kn, double *gn, double *kw_rest           \
+    )                                                                                        \
+    {                                                                                        \
+      pkpm_vars_closure_##c##x_ser_p1_wnode(                                                 \
+        n, w_lo, w_up, jlo_inv, jup_inv, wn, un, fld, Kn, gn, kw_rest                        \
+      );                                                                                     \
+    }                                                                                        \
+    __device__ static void gauss(const double *h, double *hq)                                \
+    {                                                                                        \
+      pkpm_vars_closure_##c##x_ser_p1_gauss(h, hq);                                          \
+    }                                                                                        \
+    __device__ static int solve_node(                                                        \
+      int n, double w_lo, double w_up, const double *q, double *sol, double *cond            \
+    )                                                                                        \
+    {                                                                                        \
+      return pkpm_vars_closure_##c##x_ser_p1_solve_node(n, w_lo, w_up, q, sol, cond);        \
+    }                                                                                        \
+    __device__ static void modal_closures(                                                   \
+      const double *sol, double *c_0, double *alpha_0, double *c_h                           \
+    )                                                                                        \
+    {                                                                                        \
+      pkpm_vars_closure_##c##x_ser_p1_modal_closures(sol, c_0, alpha_0, c_h);                \
+    }                                                                                        \
+    __device__ static void modal_perp(const double *ap_s, double *a_perp)                    \
+    {                                                                                        \
+      pkpm_vars_closure_##c##x_ser_p1_modal_perp(ap_s, a_perp);                              \
+    }                                                                                        \
+    __device__ static void modal_flux(const double *fl_s, double *flux)                      \
+    {                                                                                        \
+      pkpm_vars_closure_##c##x_ser_p1_modal_flux(fl_s, flux);                                \
+    }                                                                                        \
+    __device__ static double src(const double *c_0, const double *c_h)                       \
+    {                                                                                        \
+      return pkpm_vars_closure_##c##x_ser_p1_src(c_0, c_h);                                  \
+    }                                                                                        \
+  }
+
+PKPM_CLOSURE_STAGES(1);
+PKPM_CLOSURE_STAGES(2);
+PKPM_CLOSURE_STAGES(3);
+
+// Threads of a closure block: one per w-face node, rounded up to whole warps.
+template <class S>
+static constexpr int
+pkpm_closure_threads()
+{
+  return 32 * ((S::nf + 31) / 32);
+}
+
+// Dynamic shared memory of a closure block, in doubles: the projections of the edge fluxes' parts
+// [K, g][e][block][mode] (32 nc), then a work area used by the w-face stages, [traces, then K_e]
+// [e][block][node] (16 nf), g_e (16 nf) and the fields of the w flux (6 nf), and afterwards by the
+// closure-node stages, q (49 nn), sol (22 nn), the p=1 closures (3 nc), alpha_0 and c_h at the
+// w-face nodes (2 nf), the rate coefficients (3 nf + 1) and the undefined flags and conditioning
+// of the closure nodes (2 nn).
+template <class S>
+static constexpr int
+pkpm_closure_shared_doubles()
+{
+  return 32 * S::nc + (38 * S::nf > 71 * S::nn + 3 * S::nc + 5 * S::nf + 1 + 2 * S::nn ?
+                         38 * S::nf :
+                         71 * S::nn + 3 * S::nc + 5 * S::nf + 1 + 2 * S::nn);
+}
+
+// One block per configuration cell: the stages of the closure kernel spread over the threads (one
+// per edge trace, per w-face node, per projection, per closure node, ...), with shared memory in
+// between. Each value comes from the same expressions as in the closure kernel (the compiler may
+// still contract them into FMAs differently, a last-bit difference).
+template <class S>
+__global__ static void
 gkyl_dg_calc_pkpm_vars_closure_cu_kernel(
-  struct gkyl_dg_calc_pkpm_vars *up, struct gkyl_range conf_range, struct gkyl_range phase_range,
-  double w_lo, double w_up, struct pkpm_vel_map vm, const struct gkyl_array *norm_moms,
-  const struct gkyl_array *rhs_moms, const struct gkyl_array *bvar, const struct gkyl_array *wnode,
-  const struct gkyl_array *theta, const struct gkyl_array *fin, struct gkyl_array *c_0,
-  struct gkyl_array *alpha_0, struct gkyl_array *c_h, struct gkyl_array *a_perp,
-  struct gkyl_array *vel_flux_surf, struct gkyl_array *cflrate, int *num_null,
-  unsigned long long *cond_min
+  struct gkyl_range conf_range, struct gkyl_range phase_range, double w_lo, double w_up,
+  struct pkpm_vel_map vm, const struct gkyl_array *norm_moms, const struct gkyl_array *rhs_moms,
+  const struct gkyl_array *bvar, const struct gkyl_array *wnode, const struct gkyl_array *theta,
+  const struct gkyl_array *fin, struct gkyl_array *c_0, struct gkyl_array *alpha_0,
+  struct gkyl_array *c_h, struct gkyl_array *a_perp, struct gkyl_array *vel_flux_surf,
+  struct gkyl_array *cflrate, int *num_null, unsigned long long *cond_min
 )
 {
-  int cdim = conf_range.ndim;
-  int v_lo = phase_range.lower[cdim], v_up = phase_range.upper[cdim];
-  int num_nodes = 1;
-  for (int d = 0; d < cdim; ++d) {
-    num_nodes *= 5;
-  }
+  const int cdim = S::cdim, nc = S::nc, nn = S::nn, nf = S::nf;
+  extern __shared__ double pkpm_closure_shared[];
+  double *KG = pkpm_closure_shared;
+  // w-face stages
+  double *un = &KG[32 * nc], *gn = &un[16 * nf], *fld = &gn[16 * nf];
+  // closure-node stages
+  double *q = &KG[32 * nc], *sol = &q[49 * nn], *clo = &sol[22 * nn], *a0f = &clo[3 * nc];
+  double *cf = &a0f[nf], *rate = &cf[nf], *cnd = &rate[3 * nf + 1];
+  int *nul = (int *)&cnd[nn];
+
+  const int tid = threadIdx.x, nt = blockDim.x;
+  const int np = fin->ncomp / PKPM_DIST_NUM_BLOCKS;
+  const int v_lo = phase_range.lower[cdim], v_up = phase_range.upper[cdim];
+  // an edge trace is divided by the Jacobian of its own velocity cell
+  const double jlo_inv = 1.0 / pkpm_vel_map_jacob(&vm, v_lo)[0];
+  const double jup_inv = 1.0 / pkpm_vel_map_jacob(&vm, v_up)[0];
   int idx[GKYL_MAX_DIM];
-  double rate_coef[PKPM_CLOSURE_RATE_COEF], cond[1];
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
-    gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
+  double kw_rest[4];
+  for (long linc = blockIdx.x; linc < conf_range.volume; linc += gridDim.x) {
+    gkyl_sub_range_inv_idx(&conf_range, linc, idx);
     long loc = gkyl_range_idx(&conf_range, idx);
-    idx[cdim] = phase_range.lower[cdim];
+    idx[cdim] = v_lo;
     long plo = gkyl_range_idx(&phase_range, idx);
-    idx[cdim] = phase_range.upper[cdim];
+    idx[cdim] = v_up;
     long pup = gkyl_range_idx(&phase_range, idx);
-    idx[cdim] = phase_range.upper[cdim] + 1; // velocity ghost cell: its slot is the upper edge face
+    idx[cdim] = v_up + 1; // velocity ghost cell: its slot is the upper edge face
     long pgh = gkyl_range_idx(&phase_range, idx);
-    // an edge trace is divided by the Jacobian of its own velocity cell
-    int null = up->pkpm_closure(
-      w_lo, w_up, pkpm_vel_map_jacob(&vm, v_lo), pkpm_vel_map_jacob(&vm, v_up),
-      (const double *)gkyl_array_cfetch(norm_moms, loc),
-      (const double *)gkyl_array_cfetch(rhs_moms, loc),
-      (const double *)gkyl_array_cfetch(bvar, loc), (const double *)gkyl_array_cfetch(wnode, loc),
-      (const double *)gkyl_array_cfetch(theta, loc),
-      (const double *)gkyl_array_cfetch(alpha_0, loc), (const double *)gkyl_array_cfetch(c_h, loc),
-      (const double *)gkyl_array_cfetch(fin, plo), (const double *)gkyl_array_cfetch(fin, pup),
-      (double *)gkyl_array_fetch(c_0, loc), (double *)gkyl_array_fetch(alpha_0, loc),
-      (double *)gkyl_array_fetch(c_h, loc), (double *)gkyl_array_fetch(a_perp, loc),
-      (double *)gkyl_array_fetch(vel_flux_surf, plo),
-      (double *)gkyl_array_fetch(vel_flux_surf, pgh), rate_coef, cond
-    );
+    const double *f_lo = (const double *)gkyl_array_cfetch(fin, plo);
+    const double *f_up = (const double *)gkyl_array_cfetch(fin, pup);
+    const double *nm = (const double *)gkyl_array_cfetch(norm_moms, loc);
+    const double *rm = (const double *)gkyl_array_cfetch(rhs_moms, loc);
+    const double *bv = (const double *)gkyl_array_cfetch(bvar, loc);
+    const double *wn = (const double *)gkyl_array_cfetch(wnode, loc);
+    // the closures of the previous stage (the edge speeds), overwritten below
+    const double *a0_prev = (const double *)gkyl_array_cfetch(alpha_0, loc);
+    const double *ch_prev = (const double *)gkyl_array_cfetch(c_h, loc);
+
+    // the edge traces [e][block] and the fields [theta, b, alpha_0_prev, c_h_prev] of the w flux
+    // at the w-face nodes
+    for (int j = tid; j < 22; j += nt) {
+      if (j < 16) {
+        S::trace_nodes(j / 8, &(j < 8 ? f_lo : f_up)[(j % 8) * np], &un[j * nf]);
+      } else {
+        const double *src = j == 16 ? (const double *)gkyl_array_cfetch(theta, loc) :
+                            j < 20  ? &bv[(j - 17) * nc] :
+                            j == 20 ? a0_prev :
+                                      ch_prev;
+        S::nodes(src, &fld[(j - 16) * nf]);
+      }
+    }
+    __syncthreads();
+    // the edge fluxes' parts at the w-face nodes (K_e replaces the traces)
+    if (tid < nf) {
+      S::wnode(tid, w_lo, w_up, jlo_inv, jup_inv, wn, un, fld, un, gn, kw_rest);
+    }
+    __syncthreads();
+    // their p=1 projections [K, g][e][block]
+    for (int j = tid; j < 32; j += nt) {
+      S::proj(&un[j * nf], &KG[j * nc]);
+    }
+    __syncthreads();
+    // the fields at the closure nodes: [norm_moms, rhs_moms, bvar, K_e, g_e]
+    for (int j = tid; j < 49; j += nt) {
+      const double *h = j < 7  ? &nm[j * nc] :
+                        j < 14 ? &rm[(j - 7) * nc] :
+                        j < 17 ? &bv[(j - 14) * nc] :
+                                 &KG[(j - 17) * nc];
+      S::gauss(h, &q[j * nn]);
+    }
+    __syncthreads();
+    // the closures and the edge fluxes at the closure nodes
+    if (tid < nn) {
+      nul[tid] = S::solve_node(tid, w_lo, w_up, q, sol, &cnd[tid]);
+    }
+    __syncthreads();
+    int null = 0;
+    for (int n = 0; n < nn; ++n) {
+      null += nul[n];
+    }
+
+    // p=1 closures, a_perp and edge fluxes in the stored face format; a node where the closures
+    // are undefined zeroes everything in the cell
+    double *a_perp_c = (double *)gkyl_array_fetch(a_perp, loc);
+    double *flux_lo = (double *)gkyl_array_fetch(vel_flux_surf, plo);
+    double *flux_up = (double *)gkyl_array_fetch(vel_flux_surf, pgh);
+    if (null == 0) {
+      for (int j = tid; j < 20; j += nt) {
+        if (j == 0) {
+          S::modal_closures(sol, &clo[0], &clo[nc], &clo[2 * nc]);
+        } else if (j < 4) {
+          S::modal_perp(&sol[(2 + j) * nn], &a_perp_c[(j - 1) * nc]);
+        } else {
+          S::modal_flux(
+            &sol[(2 + j) * nn], j < 12 ? &flux_lo[(j - 4) * nc] : &flux_up[(j - 12) * nc]
+          );
+        }
+      }
+    } else {
+      for (int k = tid; k < 3 * nc; k += nt) {
+        clo[k] = 0.0;
+        a_perp_c[k] = 0.0;
+      }
+      for (int k = tid; k < 8 * nc; k += nt) {
+        flux_lo[k] = 0.0;
+        flux_up[k] = 0.0;
+      }
+    }
+    __syncthreads();
+    double *c_0_c = (double *)gkyl_array_fetch(c_0, loc);
+    double *alpha_0_c = (double *)gkyl_array_fetch(alpha_0, loc);
+    double *c_h_c = (double *)gkyl_array_fetch(c_h, loc);
+    for (int k = tid; k < nc; k += nt) {
+      c_0_c[k] = clo[k];
+      alpha_0_c[k] = clo[nc + k];
+      c_h_c[k] = clo[2 * nc + k];
+    }
+    // the bound of the w-flux speed at the w-face nodes and the source rate, with the new closures
+    // (those of the known w fluxes where the closures are undefined)
+    if (null == 0) {
+      if (tid == 0) {
+        S::nodes(&clo[nc], a0f);
+      } else if (tid == 1) {
+        S::nodes(&clo[2 * nc], cf);
+      } else if (tid == 2) {
+        rate[3 * nf] = S::src(&clo[0], &clo[2 * nc]);
+      }
+    } else if (tid == 0) {
+      rate[3 * nf] = 0.0;
+    }
+    __syncthreads();
+    if (tid < nf) {
+      pkpm_vars_closure_node_rate(
+        kw_rest, null == 0 ? a0f[tid] : 0.0, null == 0 ? cf[tid] : 0.0, &rate[3 * tid]
+      );
+    }
+    __syncthreads();
     // the rate of the velocity-space terms in every cell of the column, at its own width
-    for (int v = v_lo; v <= v_up; ++v) {
+    for (int v = v_lo + tid; v <= v_up; v += nt) {
       idx[cdim] = v;
       double *c = (double *)gkyl_array_fetch(cflrate, gkyl_range_idx(&phase_range, idx));
-      c[0] += pkpm_closure_cell_rate(rate_coef, num_nodes, pkpm_vel_map_vmap(&vm, v));
+      c[0] += pkpm_closure_cell_rate(rate, nf, pkpm_vel_map_vmap(&vm, v));
     }
-    if (null > 0) {
-      atomicAdd(num_null, null);
+    if (tid == 0) {
+      if (null > 0) {
+        atomicAdd(num_null, null);
+      }
+      // minimum of the conditioning: for non-negative doubles the bit pattern orders like the
+      // value; a negative ratio (a nulled node) is recorded as 0
+      double cmin = 1.0;
+      for (int n = 0; n < nn; ++n) {
+        cmin = fmin(cmin, cnd[n]);
+      }
+      double cpos = cmin > 0.0 ? cmin : 0.0;
+      atomicMin(cond_min, (unsigned long long)__double_as_longlong(cpos));
     }
-    // minimum of the conditioning: for non-negative doubles the bit pattern orders like the
-    // value; a negative ratio (a nulled node) is recorded as 0
-    double cpos = cond[0] > 0.0 ? cond[0] : 0.0;
-    atomicMin(cond_min, (unsigned long long)__double_as_longlong(cpos));
+    // the next cell reuses the shared memory
+    __syncthreads();
   }
 }
+
+typedef void (*pkpm_vars_closure_cu_kernel_t)(
+  struct gkyl_range conf_range, struct gkyl_range phase_range, double w_lo, double w_up,
+  struct pkpm_vel_map vm, const struct gkyl_array *norm_moms, const struct gkyl_array *rhs_moms,
+  const struct gkyl_array *bvar, const struct gkyl_array *wnode, const struct gkyl_array *theta,
+  const struct gkyl_array *fin, struct gkyl_array *c_0, struct gkyl_array *alpha_0,
+  struct gkyl_array *c_h, struct gkyl_array *a_perp, struct gkyl_array *vel_flux_surf,
+  struct gkyl_array *cflrate, int *num_null, unsigned long long *cond_min
+);
+
+// The closure kernels of each configuration-space dimension (p=1 serendipity and tensor, which
+// coincide; indexed by cdim-1), with their threads and dynamic shared memory per block.
+static const struct {
+  pkpm_vars_closure_cu_kernel_t kern;
+  int nthreads;
+  size_t shared_bytes;
+} pkpm_vars_closure_cu_launch[] = {
+  {gkyl_dg_calc_pkpm_vars_closure_cu_kernel<pkpm_closure_stages_1x>,
+   pkpm_closure_threads<pkpm_closure_stages_1x>(),
+   sizeof(double) * pkpm_closure_shared_doubles<pkpm_closure_stages_1x>()},
+  {gkyl_dg_calc_pkpm_vars_closure_cu_kernel<pkpm_closure_stages_2x>,
+   pkpm_closure_threads<pkpm_closure_stages_2x>(),
+   sizeof(double) * pkpm_closure_shared_doubles<pkpm_closure_stages_2x>()},
+  {gkyl_dg_calc_pkpm_vars_closure_cu_kernel<pkpm_closure_stages_3x>,
+   pkpm_closure_threads<pkpm_closure_stages_3x>(),
+   sizeof(double) * pkpm_closure_shared_doubles<pkpm_closure_stages_3x>()}
+};
 
 // Host-side wrapper for the closures
 int
@@ -90,13 +326,15 @@ gkyl_dg_calc_pkpm_vars_closure_cu(
   gkyl_cu_memset(up->num_null_rho_dev, 0, sizeof(int));
   unsigned long long one = 0x3FF0000000000000ULL; // bit pattern of 1.0
   gkyl_cu_memcpy(up->closure_cond_min_dev, &one, sizeof(unsigned long long), GKYL_CU_MEMCPY_H2D);
-  gkyl_dg_calc_pkpm_vars_closure_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
-    up->on_dev, *conf_range, *phase_range, w_lo, w_up,
-    pkpm_vel_map_dev(&vel_map->local_vel, vel_map), norm_moms->on_dev, rhs_moms->on_dev,
-    bvar->on_dev, wnode->on_dev, theta->on_dev, fin->on_dev, c_0->on_dev, alpha_0->on_dev,
-    c_h->on_dev, a_perp->on_dev, vel_flux_surf->on_dev, cflrate->on_dev, up->num_null_rho_dev,
-    up->closure_cond_min_dev
-  );
+  if (conf_range->volume > 0) {
+    const auto &launch = pkpm_vars_closure_cu_launch[up->cdim - 1];
+    launch.kern<<<conf_range->volume, launch.nthreads, launch.shared_bytes>>>(
+      *conf_range, *phase_range, w_lo, w_up, pkpm_vel_map_dev(&vel_map->local_vel, vel_map),
+      norm_moms->on_dev, rhs_moms->on_dev, bvar->on_dev, wnode->on_dev, theta->on_dev, fin->on_dev,
+      c_0->on_dev, alpha_0->on_dev, c_h->on_dev, a_perp->on_dev, vel_flux_surf->on_dev,
+      cflrate->on_dev, up->num_null_rho_dev, up->closure_cond_min_dev
+    );
+  }
   int num_null = 0;
   gkyl_cu_memcpy(&num_null, up->num_null_rho_dev, sizeof(int), GKYL_CU_MEMCPY_D2H);
   unsigned long long cmin = 0;
@@ -178,22 +416,26 @@ gkyl_dg_calc_pkpm_vars_int_cu(
   );
 }
 
-// One thread per phase cell.
+// One thread per coefficient of a phase cell: consecutive threads access consecutive
+// coefficients.
 __global__ static void
 gkyl_dg_calc_pkpm_vars_scale_jacobvel_cu_kernel(
   struct gkyl_range phase_range, struct pkpm_vel_map vm, bool divide, const struct gkyl_array *fin,
   struct gkyl_array *fout
 )
 {
-  int cdim = phase_range.ndim - 1;
+  int cdim = phase_range.ndim - 1, ncomp = fin->ncomp;
   int idx[GKYL_MAX_DIM];
-  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < phase_range.volume;
-       linc += gridDim.x * blockDim.x) {
-    gkyl_sub_range_inv_idx(&phase_range, linc, idx);
+  // 64-bit thread indices: the number of coefficients can exceed 2^32
+  unsigned long num_items = phase_range.volume * ncomp;
+  for (unsigned long linc = threadIdx.x + (unsigned long)blockIdx.x * blockDim.x; linc < num_items;
+       linc += (unsigned long)gridDim.x * blockDim.x) {
+    int k = linc % ncomp;
+    gkyl_sub_range_inv_idx(&phase_range, linc / ncomp, idx);
     long loc = gkyl_range_idx(&phase_range, idx);
     pkpm_vars_scale_jacobvel_cell(
-      fin->ncomp, pkpm_vel_map_jacob(&vm, idx[cdim])[0], divide,
-      (const double *)gkyl_array_cfetch(fin, loc), (double *)gkyl_array_fetch(fout, loc)
+      1, pkpm_vel_map_jacob(&vm, idx[cdim])[0], divide,
+      &((const double *)gkyl_array_cfetch(fin, loc))[k], &((double *)gkyl_array_fetch(fout, loc))[k]
     );
   }
 }
@@ -205,7 +447,9 @@ gkyl_dg_calc_pkpm_vars_scale_jacobvel_cu(
   const struct gkyl_array *fin, struct gkyl_array *fout
 )
 {
-  gkyl_dg_calc_pkpm_vars_scale_jacobvel_cu_kernel<<<phase_range->nblocks, phase_range->nthreads>>>(
+  int nthreads = phase_range->nthreads;
+  long nblocks = (phase_range->volume * fin->ncomp + nthreads - 1) / nthreads;
+  gkyl_dg_calc_pkpm_vars_scale_jacobvel_cu_kernel<<<nblocks, nthreads>>>(
     *phase_range, pkpm_vel_map_dev(&vel_map->local_vel, vel_map), divide, fin->on_dev, fout->on_dev
   );
 }
@@ -400,13 +644,17 @@ gkyl_dg_calc_pkpm_vars_normalize_dist_cu(
   return num_null;
 }
 
-__global__ void
+// One thread per configuration cell. The diagnostic kernel of the basis is a template argument (a
+// direct call): an indirect call would size this kernel's stack for any address-taken function of
+// the same parameter shape (one of them has 33 KB of local arrays).
+template <pkpm_diag_t diag>
+__global__ static void
 gkyl_dg_calc_pkpm_vars_diag_cu_kernel(
-  struct gkyl_dg_calc_pkpm_vars *up, struct gkyl_range conf_range,
-  const struct gkyl_array *vlasov_pkpm_moms, const struct gkyl_array *bvar,
-  const struct gkyl_array *grad_b, const struct gkyl_array *u, const struct gkyl_array *grad_u,
-  const struct gkyl_array *theta, const struct gkyl_array *alpha_0, const struct gkyl_array *xi,
-  const struct gkyl_array *c_h, struct gkyl_array *pkpm_prim_io, struct gkyl_array *pkpm_vars_io
+  struct gkyl_range conf_range, const struct gkyl_array *vlasov_pkpm_moms,
+  const struct gkyl_array *bvar, const struct gkyl_array *grad_b, const struct gkyl_array *u,
+  const struct gkyl_array *grad_u, const struct gkyl_array *theta, const struct gkyl_array *alpha_0,
+  const struct gkyl_array *xi, const struct gkyl_array *c_h, struct gkyl_array *pkpm_prim_io,
+  struct gkyl_array *pkpm_vars_io
 )
 {
   int idx[GKYL_MAX_DIM];
@@ -414,7 +662,7 @@ gkyl_dg_calc_pkpm_vars_diag_cu_kernel(
        linc1 += gridDim.x * blockDim.x) {
     gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
     long loc = gkyl_range_idx(&conf_range, idx);
-    up->pkpm_diag(
+    diag(
       (const double *)gkyl_array_cfetch(vlasov_pkpm_moms, loc),
       (const double *)gkyl_array_cfetch(bvar, loc), (const double *)gkyl_array_cfetch(grad_b, loc),
       (const double *)gkyl_array_cfetch(u, loc), (const double *)gkyl_array_cfetch(grad_u, loc),
@@ -426,6 +674,21 @@ gkyl_dg_calc_pkpm_vars_diag_cu_kernel(
   }
 }
 
+typedef void (*pkpm_vars_diag_cu_kernel_t)(
+  struct gkyl_range conf_range, const struct gkyl_array *vlasov_pkpm_moms,
+  const struct gkyl_array *bvar, const struct gkyl_array *grad_b, const struct gkyl_array *u,
+  const struct gkyl_array *grad_u, const struct gkyl_array *theta, const struct gkyl_array *alpha_0,
+  const struct gkyl_array *xi, const struct gkyl_array *c_h, struct gkyl_array *pkpm_prim_io,
+  struct gkyl_array *pkpm_vars_io
+);
+
+// The diagnostic kernels of each configuration-space dimension (p=1 serendipity and tensor, which
+// coincide; indexed by cdim-1).
+static const pkpm_vars_diag_cu_kernel_t pkpm_vars_diag_cu_kernels[] =
+  {gkyl_dg_calc_pkpm_vars_diag_cu_kernel<pkpm_vars_diag_1x_ser_p1>,
+   gkyl_dg_calc_pkpm_vars_diag_cu_kernel<pkpm_vars_diag_2x_ser_p1>,
+   gkyl_dg_calc_pkpm_vars_diag_cu_kernel<pkpm_vars_diag_3x_ser_p1>};
+
 void
 gkyl_dg_calc_pkpm_vars_diag_cu(
   struct gkyl_dg_calc_pkpm_vars *up, const struct gkyl_range *conf_range,
@@ -435,9 +698,9 @@ gkyl_dg_calc_pkpm_vars_diag_cu(
   const struct gkyl_array *c_h, struct gkyl_array *pkpm_prim_io, struct gkyl_array *pkpm_vars_io
 )
 {
-  gkyl_dg_calc_pkpm_vars_diag_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
-    up->on_dev, *conf_range, vlasov_pkpm_moms->on_dev, bvar->on_dev, grad_b->on_dev, u->on_dev,
-    grad_u->on_dev, theta->on_dev, alpha_0->on_dev, xi->on_dev, c_h->on_dev, pkpm_prim_io->on_dev,
+  pkpm_vars_diag_cu_kernels[up->cdim - 1]<<<conf_range->nblocks, conf_range->nthreads>>>(
+    *conf_range, vlasov_pkpm_moms->on_dev, bvar->on_dev, grad_b->on_dev, u->on_dev, grad_u->on_dev,
+    theta->on_dev, alpha_0->on_dev, xi->on_dev, c_h->on_dev, pkpm_prim_io->on_dev,
     pkpm_vars_io->on_dev
   );
 }
@@ -543,7 +806,6 @@ dg_calc_pkpm_vars_set_cu_dev_ptrs(
   for (int d = 0; d < cdim; ++d) {
     up->pkpm_in_cell_grad[d] = choose_pkpm_in_cell_grad_kern(b_type, cdim, poly_order, d);
   }
-  up->pkpm_closure = choose_pkpm_closure_kern(b_type, cdim, poly_order);
   up->pkpm_prim = choose_pkpm_prim_kern(b_type, cdim, poly_order);
   up->pkpm_int = choose_pkpm_int_kern(b_type, cdim, poly_order);
   up->pkpm_grad_ln_n = choose_pkpm_grad_ln_n_kern(b_type, cdim, poly_order);
@@ -551,7 +813,6 @@ dg_calc_pkpm_vars_set_cu_dev_ptrs(
   up->pkpm_normalize = choose_pkpm_normalize_kern(b_type, cdim, poly_order);
   up->pkpm_transverse = choose_pkpm_transverse_kern(b_type, cdim, poly_order);
   up->pkpm_source = choose_pkpm_source_kern(b_type, cdim, poly_order);
-  up->pkpm_diag = choose_pkpm_diag_kern(b_type, cdim, poly_order);
 }
 
 gkyl_dg_calc_pkpm_vars *
@@ -574,6 +835,13 @@ gkyl_dg_calc_pkpm_vars_cu_dev_inew(const struct gkyl_dg_calc_pkpm_vars_inp *inp)
   up->closure_cond_min = 1.0;
   up->closure_cond_min_dev = (unsigned long long *)gkyl_cu_malloc(sizeof(unsigned long long));
   up->num_pos_dev = (int *)gkyl_cu_malloc(sizeof(int[3]));
+  // the device kernel calls the closure kernel of the basis directly
+  // (pkpm_vars_closure_cu_kernels)
+  assert(choose_pkpm_closure_kern(b_type, cdim, poly_order));
+  up->pkpm_closure = 0;
+  // likewise the diagnostic kernel (pkpm_vars_diag_cu_kernels)
+  assert(choose_pkpm_diag_kern(b_type, cdim, poly_order));
+  up->pkpm_diag = 0;
 
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);

@@ -13,7 +13,7 @@ extern "C" {
 __global__ static void
 gkyl_pkpm_lbo_moms_advance_cu_kernel(
   const struct gkyl_pkpm_lbo_moms *up, struct gkyl_range conf_range, struct gkyl_range phase_range,
-  const struct gkyl_array *moms, const struct gkyl_array *fnodal, struct gkyl_array *prim_moms
+  const struct gkyl_array *moms, const struct gkyl_array *fin, struct gkyl_array *prim_moms
 )
 {
   int cdim = up->cdim;
@@ -28,9 +28,8 @@ gkyl_pkpm_lbo_moms_advance_cu_kernel(
     long ploc_upper = gkyl_range_idx(&phase_range, idx);
     pkpm_lbo_moms_cell(
       up, (const double *)gkyl_array_cfetch(moms, loc),
-      (const double *)gkyl_array_cfetch(fnodal, ploc_lower),
-      (const double *)gkyl_array_cfetch(fnodal, ploc_upper),
-      (double *)gkyl_array_fetch(prim_moms, loc)
+      (const double *)gkyl_array_cfetch(fin, ploc_lower),
+      (const double *)gkyl_array_cfetch(fin, ploc_upper), (double *)gkyl_array_fetch(prim_moms, loc)
     );
   }
 }
@@ -38,19 +37,19 @@ gkyl_pkpm_lbo_moms_advance_cu_kernel(
 void
 gkyl_pkpm_lbo_moms_advance_cu(
   const struct gkyl_pkpm_lbo_moms *up, const struct gkyl_range *conf_range,
-  const struct gkyl_range *phase_range, const struct gkyl_array *moms,
-  const struct gkyl_array *fnodal, struct gkyl_array *prim_moms
+  const struct gkyl_range *phase_range, const struct gkyl_array *moms, const struct gkyl_array *fin,
+  struct gkyl_array *prim_moms
 )
 {
   gkyl_pkpm_lbo_moms_advance_cu_kernel<<<conf_range->nblocks, conf_range->nthreads>>>(
-    up->on_dev, *conf_range, *phase_range, moms->on_dev, fnodal->on_dev, prim_moms->on_dev
+    up->on_dev, *conf_range, *phase_range, moms->on_dev, fin->on_dev, prim_moms->on_dev
   );
 }
 
 __global__ static void
 pkpm_lbo_moms_set_cu_dev_ptrs(struct gkyl_pkpm_lbo_moms *up)
 {
-  up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_kernels.kernels[up->cdim - 1];
+  pkpm_lbo_moms_choose_kernels(up);
 }
 
 struct gkyl_pkpm_lbo_moms *
@@ -59,6 +58,7 @@ gkyl_pkpm_lbo_moms_cu_dev_inew(const struct gkyl_pkpm_lbo_moms_inp *inp)
   struct gkyl_pkpm_lbo_moms *up = (struct gkyl_pkpm_lbo_moms *)gkyl_malloc(sizeof(*up));
   pkpm_lbo_moms_setup(up, inp);
   up->conf_to_nodal = 0;
+  up->phase_to_nodal = 0;
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
 

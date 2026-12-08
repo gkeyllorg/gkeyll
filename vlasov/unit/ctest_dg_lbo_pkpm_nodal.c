@@ -1,5 +1,7 @@
-// The PKPM LBO in the configuration-nodal, velocity-modal form (velocity-only kernels at each node
-// through hyper_dg). On each of the 8 blocks h = [F, G, M0_perp (3), N_perp (3)] the operator is
+// The PKPM LBO in the configuration-nodal, velocity-modal form (velocity-only kernels at each node;
+// the updater takes and returns expansions, converted to and from that form cell by cell). The
+// states are set and the checks made in the nodal form. On each of the 8 blocks
+// h = [F, G, M0_perp (3), N_perp (3)] the operator is
 //   d_w[nu (w - u) h + nu vtsq d_w h] + S,
 // with zero flux at the ends of the velocity grid and the couplings S_G = 2 nu (vtsq F - G),
 // S_M0 = -nu M0_perp and S_N = 4 nu vtsq M0_perp - 3 nu N_perp. Checked here:
@@ -25,6 +27,7 @@
 #include <gkyl_array.h>
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_conf_nodal.h>
 #include <gkyl_dg_updater_lbo_pkpm_nodal.h>
 #include <gkyl_gauss_quad_data.h>
 #include <gkyl_range.h>
@@ -77,8 +80,9 @@ eval_stretched_vmap(double t, const double *zc, double *restrict vp, void *ctx)
 
 // One application of the operator on a grid of num_cells^cdim configuration cells and num_vel
 // velocity cells: the node values of nu and [u, vtsq], the nodal form of the stored distributions
-// and the outputs. The velocity cells are the image of a uniform grid on [w_lo, w_up] under the
-// velocity map; w_ends are the physical ends of the grid.
+// and the outputs, and the expansions the updater takes and returns. The velocity cells are the
+// image of a uniform grid on [w_lo, w_up] under the velocity map; w_ends are the physical ends of
+// the grid.
 struct lbo_case {
   int cdim, num_nodes, num_basis, num_vel;
   struct gkyl_basis cbasis, pbasis;
@@ -87,6 +91,7 @@ struct lbo_case {
   struct gkyl_vlasov_velocity_map *vel_map;
   double zeta_max, w_ends[2];
   struct gkyl_array *nu, *prim, *fnodal, *rhs, *cfl;
+  struct gkyl_array *fin, *rhs_modal; // expansions of fnodal and of rhs
 };
 
 // stretched: the map eval_stretched_vmap in place of the identity map.
@@ -140,6 +145,8 @@ case_init(
   s->fnodal = gkyl_array_new(GKYL_DOUBLE, NB * s->num_basis, s->prange_ext.volume);
   s->rhs = gkyl_array_new(GKYL_DOUBLE, NB * s->num_basis, s->prange_ext.volume);
   s->cfl = gkyl_array_new(GKYL_DOUBLE, 1, s->prange_ext.volume);
+  s->fin = gkyl_array_new(GKYL_DOUBLE, NB * s->num_basis, s->prange_ext.volume);
+  s->rhs_modal = gkyl_array_new(GKYL_DOUBLE, NB * s->num_basis, s->prange_ext.volume);
   gkyl_array_clear(s->nu, 0.0);
   gkyl_array_clear(s->prim, 0.0);
   gkyl_array_clear(s->fnodal, 0.0);
@@ -156,9 +163,17 @@ case_vel_cell(const struct lbo_case *s, int vel_idx, double *w_cell, double *dw,
   *jacob = ((const double *)gkyl_array_cfetch(s->vel_map->jacob_vel, vloc))[0];
 }
 
+// The operator on the expansions of the nodal state, with its increment in the nodal form.
 static void
 case_advance(struct lbo_case *s)
 {
+  struct gkyl_dg_conf_nodal *conf_nodal = gkyl_dg_conf_nodal_inew(&(struct gkyl_dg_conf_nodal_inp){
+    .conf_basis = &s->cbasis,
+    .phase_basis = &s->pbasis,
+    .use_gpu = false,
+  });
+  gkyl_array_clear(s->fin, 0.0);
+  gkyl_dg_conf_nodal_phase_to_modal_accumulate(conf_nodal, &s->prange, s->fnodal, s->fin);
   struct gkyl_dg_updater_lbo_pkpm_nodal *up =
     gkyl_dg_updater_lbo_pkpm_nodal_inew(&(struct gkyl_dg_updater_lbo_pkpm_nodal_inp){
       .phase_grid = &s->phase_grid,
@@ -171,10 +186,13 @@ case_advance(struct lbo_case *s)
       .prim_moms = s->prim,
       .use_gpu = false,
     });
-  gkyl_array_clear(s->rhs, 0.0);
+  gkyl_array_clear(s->rhs_modal, 0.0);
   gkyl_array_clear(s->cfl, 0.0);
-  gkyl_dg_updater_lbo_pkpm_nodal_advance(up, &s->prange, s->fnodal, s->cfl, s->rhs);
+  gkyl_dg_updater_lbo_pkpm_nodal_advance(up, &s->prange, s->fin, s->cfl, s->rhs_modal);
+  gkyl_array_clear(s->rhs, 0.0);
+  gkyl_dg_conf_nodal_phase_to_nodal(conf_nodal, &s->prange, s->rhs_modal, s->rhs);
   gkyl_dg_updater_lbo_pkpm_nodal_release(up);
+  gkyl_dg_conf_nodal_release(conf_nodal);
 }
 
 static void
@@ -186,6 +204,8 @@ case_release(struct lbo_case *s)
   gkyl_array_release(s->fnodal);
   gkyl_array_release(s->rhs);
   gkyl_array_release(s->cfl);
+  gkyl_array_release(s->fin);
+  gkyl_array_release(s->rhs_modal);
 }
 
 // A frequency near 2, a flow inside the velocity grid (so the drag changes direction inside it)
@@ -646,7 +666,7 @@ test_device(int cdim, bool stretched)
   struct gkyl_vlasov_velocity_map *vel_map_dev =
     gkyl_vlasov_velocity_map_new(&vel_grid, &s.vrange, &vel_basis, inp_vmap, false, true);
 
-  const struct gkyl_array *arr_ho[5] = {s.nu, s.prim, s.fnodal, s.rhs, s.cfl};
+  const struct gkyl_array *arr_ho[5] = {s.nu, s.prim, s.fin, s.rhs_modal, s.cfl};
   struct gkyl_array *arr_dev[5];
   for (int i = 0; i < 5; ++i) {
     arr_dev[i] = gkyl_array_cu_dev_new(GKYL_DOUBLE, arr_ho[i]->ncomp, arr_ho[i]->size);

@@ -17,20 +17,10 @@ typedef double (*maxwell_surf_from_flux_t)(
   double *GKYL_RESTRICT out
 );
 
-typedef void (*maxwell_gr_maxwell_vol_t)(
-  const gkyl_dg_gr_maxwell_inp *meq, const double *w, const double *dx, const double *jacob_pos,
-  const double *lapse_nodal, const double *shift_nodal, const double *h_ij_nodal,
-  const double *h_ij_inv_nodal, const double *det_h_nodal, const double *fields_no_J,
-  double *GKYL_RESTRICT out
-);
-
 // for use in kernel tables
 typedef struct {
   vol_termf_t kernels[4];
 } gkyl_dg_maxwell_vol_kern_list;
-typedef struct {
-  maxwell_gr_maxwell_vol_t kernels[4];
-} gkyl_dg_maxwell_gr_maxwell_vol_kern_list;
 typedef struct {
   maxwell_surf_from_flux_t kernels[4];
 } gkyl_dg_maxwell_surf_from_flux_kern_list;
@@ -49,7 +39,6 @@ struct dg_maxwell {
     *conf_flux_surf; // Modal expansion of fluxes at configuration space surfaces.
   maxwell_surf_from_flux_t surf_from_flux[3]; // Surface terms from the stored face fluxes.
 
-  maxwell_gr_maxwell_vol_t vol; // pointers to volume kernels (for nodal geometry)
   const struct gkyl_surf_and_vol_node_arrays *lapse; // nodal expansion of lapse
   const struct gkyl_surf_and_vol_node_arrays *shift; // nodal expansion of shift
   const struct gkyl_surf_and_vol_node_arrays *h_ij; // nodal expansion of spatial metric
@@ -212,18 +201,57 @@ GKYL_CU_D static const gkyl_dg_maxwell_vol_kern_list ten_vol_kernels[] = {
   {NULL, kernel_maxwell_vol_3x_ser_p1, kernel_maxwell_vol_3x_tensor_p2, NULL} // 2
 };
 
-// Volume kernel list (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_maxwell_gr_maxwell_vol_kern_list ser_gr_maxwell_vol_kernels[] = {
-  {NULL, gr_maxwell_vol_1x_ser_p1, gr_maxwell_vol_1x_ser_p2, NULL}, // 0
-  {NULL, gr_maxwell_vol_2x_ser_p1, gr_maxwell_vol_2x_ser_p2, NULL}, // 1
-  {NULL, gr_maxwell_vol_3x_ser_p1, gr_maxwell_vol_3x_ser_p2, NULL} // 2
+// GR Maxwell volume terms from the nodal geometry (the CFL frequency comes from the face fluxes),
+// one per kernel: each calls its kernel directly. An indirect call through a kernel pointer would
+// make the device linker size the stack of every kernel calling volume terms
+// (gkyl_hyper_dg_advance_cu_kernel) for any address-taken function of the same parameter shape
+// (11 pointers, among them a 33 KB SR pressure kernel), and the driver reserves that stack for
+// every resident thread.
+#define DG_MAXWELL_GR_VOL(suffix)                                                          \
+  GKYL_CU_D static double dg_maxwell_gr_vol_##suffix(                                      \
+    const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,     \
+    const double *qIn, double *GKYL_RESTRICT qRhsOut                                       \
+  )                                                                                        \
+  {                                                                                        \
+    struct dg_maxwell *maxwell = container_of(eqn, struct dg_maxwell, eqn);                \
+    long cidx = gkyl_range_idx(&maxwell->crange, idx);                                     \
+    gr_maxwell_vol_##suffix(                                                               \
+      &maxwell->gr_maxwell_data, xc, dx,                                                   \
+      (const double *)gkyl_array_cfetch(maxwell->jacob_pos, cidx),                         \
+      (const double *)gkyl_array_cfetch(maxwell->lapse->nodal_arr_vol, cidx),              \
+      (const double *)gkyl_array_cfetch(maxwell->shift->nodal_arr_vol, cidx),              \
+      (const double *)gkyl_array_cfetch(maxwell->h_ij->nodal_arr_vol, cidx),               \
+      (const double *)gkyl_array_cfetch(maxwell->h_ij_inv->nodal_arr_vol, cidx),           \
+      (const double *)gkyl_array_cfetch(maxwell->det_h->nodal_arr_vol, cidx), qIn, qRhsOut \
+    );                                                                                     \
+    return 0.0;                                                                            \
+  }
+DG_MAXWELL_GR_VOL(1x_ser_p1)
+DG_MAXWELL_GR_VOL(1x_ser_p2)
+DG_MAXWELL_GR_VOL(2x_ser_p1)
+DG_MAXWELL_GR_VOL(2x_ser_p2)
+DG_MAXWELL_GR_VOL(3x_ser_p1)
+DG_MAXWELL_GR_VOL(3x_ser_p2)
+DG_MAXWELL_GR_VOL(1x_tensor_p1)
+DG_MAXWELL_GR_VOL(1x_tensor_p2)
+DG_MAXWELL_GR_VOL(2x_tensor_p1)
+DG_MAXWELL_GR_VOL(2x_tensor_p2)
+DG_MAXWELL_GR_VOL(3x_tensor_p1)
+DG_MAXWELL_GR_VOL(3x_tensor_p2)
+#undef DG_MAXWELL_GR_VOL
+
+// GR Maxwell volume term list (Serendipity basis)
+GKYL_CU_D static const gkyl_dg_maxwell_vol_kern_list ser_gr_maxwell_vol_kernels[] = {
+  {NULL, dg_maxwell_gr_vol_1x_ser_p1, dg_maxwell_gr_vol_1x_ser_p2, NULL}, // 0
+  {NULL, dg_maxwell_gr_vol_2x_ser_p1, dg_maxwell_gr_vol_2x_ser_p2, NULL}, // 1
+  {NULL, dg_maxwell_gr_vol_3x_ser_p1, dg_maxwell_gr_vol_3x_ser_p2, NULL} // 2
 };
 
-// Volume kernel list (Tensor basis)
-GKYL_CU_D static const gkyl_dg_maxwell_gr_maxwell_vol_kern_list ten_gr_maxwell_vol_kernels[] = {
-  {NULL, gr_maxwell_vol_1x_tensor_p1, gr_maxwell_vol_1x_tensor_p2, NULL}, // 0
-  {NULL, gr_maxwell_vol_2x_tensor_p1, gr_maxwell_vol_2x_tensor_p2, NULL}, // 1
-  {NULL, gr_maxwell_vol_3x_tensor_p1, gr_maxwell_vol_3x_tensor_p2, NULL} // 2
+// GR Maxwell volume term list (Tensor basis)
+GKYL_CU_D static const gkyl_dg_maxwell_vol_kern_list ten_gr_maxwell_vol_kernels[] = {
+  {NULL, dg_maxwell_gr_vol_1x_tensor_p1, dg_maxwell_gr_vol_1x_tensor_p2, NULL}, // 0
+  {NULL, dg_maxwell_gr_vol_2x_tensor_p1, dg_maxwell_gr_vol_2x_tensor_p2, NULL}, // 1
+  {NULL, dg_maxwell_gr_vol_3x_tensor_p1, dg_maxwell_gr_vol_3x_tensor_p2, NULL} // 2
 };
 
 // Surface kernel list (lift of the stored face fluxes): x-direction (Serendipity basis)
@@ -342,29 +370,6 @@ GKYL_CU_D static const gkyl_dg_maxwell_surf_from_flux_kern_list
 void gkyl_maxwell_free(const struct gkyl_ref_count *ref);
 
 GKYL_CU_D static double
-vol(
-  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
-  const double *qIn, double *GKYL_RESTRICT qRhsOut
-)
-{
-  // GR Maxwell volume term from the nodal geometry; the CFL frequency comes from the face fluxes.
-  struct dg_maxwell *maxwell = container_of(eqn, struct dg_maxwell, eqn);
-  long cidx = gkyl_range_idx(&maxwell->crange, idx);
-  const double *lapse = (const double *)gkyl_array_cfetch(maxwell->lapse->nodal_arr_vol, cidx);
-  const double *shift = (const double *)gkyl_array_cfetch(maxwell->shift->nodal_arr_vol, cidx);
-  const double *h_ij = (const double *)gkyl_array_cfetch(maxwell->h_ij->nodal_arr_vol, cidx);
-  const double *h_ij_inv =
-    (const double *)gkyl_array_cfetch(maxwell->h_ij_inv->nodal_arr_vol, cidx);
-  const double *det_h = (const double *)gkyl_array_cfetch(maxwell->det_h->nodal_arr_vol, cidx);
-  const double *jacob_pos_d = (const double *)gkyl_array_cfetch(maxwell->jacob_pos, cidx);
-  maxwell->vol(
-    &maxwell->gr_maxwell_data, xc, dx, jacob_pos_d, lapse, shift, h_ij, h_ij_inv, det_h, qIn,
-    qRhsOut
-  );
-  return 0.0;
-}
-
-GKYL_CU_D static double
 surf(
   const struct gkyl_dg_eqn *eqn, int dir, const double *xcL, const double *xcC, const double *xcR,
   const double *dxL, const double *dxC, const double *dxR, const int *idxL, const int *idxC,
@@ -398,10 +403,10 @@ dg_maxwell_set_kernels(
   assert(is_ser || b_type == GKYL_BASIS_MODAL_TENSOR);
   const gkyl_dg_maxwell_surf_from_flux_kern_list *surf_kernels[3];
   if (maxwell->is_gr) {
-    const gkyl_dg_maxwell_gr_maxwell_vol_kern_list *vol_gr_kernels =
-      is_ser ? ser_gr_maxwell_vol_kernels : ten_gr_maxwell_vol_kernels;
-    maxwell->eqn.vol_term = vol;
-    maxwell->vol = DG_MAXWELL_CK(vol_gr_kernels, cdim, poly_order);
+    const gkyl_dg_maxwell_vol_kern_list *vol_gr_kernels = is_ser ? ser_gr_maxwell_vol_kernels :
+                                                                   ten_gr_maxwell_vol_kernels;
+    maxwell->eqn.vol_term = DG_MAXWELL_CK(vol_gr_kernels, cdim, poly_order);
+    assert(maxwell->eqn.vol_term);
     surf_kernels[0] = is_ser ? ser_gr_maxwell_surf_from_flux_x_kernels :
                                tensor_gr_maxwell_surf_from_flux_x_kernels;
     surf_kernels[1] = is_ser ? ser_gr_maxwell_surf_from_flux_y_kernels :

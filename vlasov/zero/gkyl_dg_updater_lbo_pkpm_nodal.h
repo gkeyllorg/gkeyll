@@ -24,10 +24,12 @@ struct gkyl_dg_updater_lbo_pkpm_nodal_inp {
 };
 
 /**
- * Create a new updater for the Lenard-Bernstein (Dougherty) operator of the PKPM distributions
- * in the configuration-nodal, velocity-modal form: the equation object gkyl_dg_lbo_pkpm_nodal
- * with a hyper_dg solver over the velocity directions (zero flux at the ends of the velocity
- * grid).
+ * Create a new updater for the Lenard-Bernstein (Dougherty) operator of the PKPM distributions,
+ * the equation object gkyl_dg_lbo_pkpm_nodal (zero flux at the ends of the velocity grid). The
+ * operator acts in the configuration-nodal, velocity-modal form (gkyl_dg_conf_nodal): the updater
+ * converts the expansions of each cell and of its velocity neighbors to that form, applies the
+ * terms of the equation object to them as gkyl_hyper_dg would, and converts the increment back,
+ * so that no nodal copy of the distributions is stored.
  *
  * @param inp Input parameters defined in gkyl_dg_updater_lbo_pkpm_nodal_inp struct.
  * @return New updater pointer.
@@ -37,19 +39,35 @@ struct gkyl_dg_updater_lbo_pkpm_nodal *gkyl_dg_updater_lbo_pkpm_nodal_inew(
 );
 
 /**
- * Accumulate the operator onto rhs and its rate onto cflrate. The distributions and the
- * right-hand side are in the configuration-nodal, velocity-modal form.
+ * Accumulate the operator onto rhs and its rate onto cflrate.
  *
  * @param up Updater.
- * @param update_rng Phase-space range on which to compute the update.
- * @param fnodal Input distributions (8 blocks).
+ * @param update_rng Phase-space range on which to compute the update (its velocity extent is the
+ *   velocity grid, with zero flux at its ends).
+ * @param fin Input distributions (expansions in the phase basis, 8 blocks).
  * @param cflrate CFL rate in each cell, incremented.
- * @param rhs_nodal Right-hand side, incremented.
+ * @param rhs Right-hand side (expansions in the phase basis), incremented.
  */
 void gkyl_dg_updater_lbo_pkpm_nodal_advance(
   struct gkyl_dg_updater_lbo_pkpm_nodal *up, const struct gkyl_range *update_rng,
-  const struct gkyl_array *GKYL_RESTRICT fnodal, struct gkyl_array *GKYL_RESTRICT cflrate,
-  struct gkyl_array *GKYL_RESTRICT rhs_nodal
+  const struct gkyl_array *GKYL_RESTRICT fin, struct gkyl_array *GKYL_RESTRICT cflrate,
+  struct gkyl_array *GKYL_RESTRICT rhs
+);
+
+/**
+ * Accumulate the operator onto rhs and its rate onto cflrate on NV-GPU. See the advance method
+ * for documentation.
+ *
+ * @param up Updater.
+ * @param update_rng Phase-space range on which to compute the update.
+ * @param fin Input distributions (on the device).
+ * @param cflrate CFL rate in each cell, incremented (on the device).
+ * @param rhs Right-hand side, incremented (on the device).
+ */
+void gkyl_dg_updater_lbo_pkpm_nodal_advance_cu(
+  struct gkyl_dg_updater_lbo_pkpm_nodal *up, const struct gkyl_range *update_rng,
+  const struct gkyl_array *GKYL_RESTRICT fin, struct gkyl_array *GKYL_RESTRICT cflrate,
+  struct gkyl_array *GKYL_RESTRICT rhs
 );
 
 /**

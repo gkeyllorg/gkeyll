@@ -86,7 +86,7 @@ gkyl_dg_pkpm_harm_vol_inew(const struct gkyl_dg_pkpm_harm_vol_inp *inp)
 int
 gkyl_dg_pkpm_harm_vol_num_coef(const struct gkyl_dg_pkpm_harm_vol *up)
 {
-  return up->nop * up->n2;
+  return PKPM_HM_RATE(up) + 1;
 }
 
 int
@@ -122,13 +122,15 @@ gkyl_dg_pkpm_harm_vol_coef(
   gkyl_range_iter_init(&citer, conf_range);
   while (gkyl_range_iter_next(&citer)) {
     long cidx = gkyl_range_idx(conf_range, citer.idx);
+    double *ho = gkyl_array_fetch(coef, cidx);
     up->build_kern(
       up->qbym, gkyl_array_cfetch(bvar, cidx), gkyl_array_cfetch(grad_b, cidx),
       gkyl_array_cfetch(u, cidx), gkyl_array_cfetch(grad_u, cidx), gkyl_array_cfetch(xi, cidx),
       gkyl_array_cfetch(grad_xi, cidx), gkyl_array_cfetch(grad_ln_n, cidx),
       gkyl_array_cfetch(theta, cidx), gkyl_array_cfetch(dtB_over_magB, cidx),
-      gkyl_array_cfetch(em, cidx), gkyl_array_fetch(coef, cidx), gkyl_array_fetch(wnode, cidx)
+      gkyl_array_cfetch(em, cidx), ho, gkyl_array_fetch(wnode, cidx)
     );
+    ho[PKPM_HM_RATE(up)] = pkpm_hm_src_bound(up, ho);
   }
 }
 
@@ -154,8 +156,11 @@ gkyl_dg_pkpm_harm_vol_advance(
     long cidx = gkyl_range_idx(conf_range, citer.idx);
     // the matrices of the stored operator of the configuration cell and the source rate of its column
     const double *ho = gkyl_array_cfetch(coef, cidx);
-    up->mat_kern(up->phase_grid.dx, gkyl_array_cfetch(up->jacob_pos, cidx), ho, mat);
-    double rate = pkpm_hm_src_bound(up, ho);
+    const double *jacob_pos = gkyl_array_cfetch(up->jacob_pos, cidx);
+    for (int e = 0; e < up->nop; ++e) {
+      up->mat_kern(e, up->phase_grid.dx, jacob_pos, ho, mat);
+    }
+    double rate = ho[PKPM_HM_RATE(up)];
     gkyl_copy_int_arr(cdim, citer.idx, idx);
     for (int v = phase_range->lower[cdim]; v <= phase_range->upper[cdim]; ++v) {
       idx[cdim] = v;

@@ -1485,6 +1485,241 @@ void test_transverse_1x() { test_transverse(1); }
 void test_transverse_2x() { test_transverse(2); }
 void test_transverse_3x() { test_transverse(3); }
 
+#ifdef GKYL_HAVE_CUDA
+
+// A device copy of a host array.
+static struct gkyl_array *
+dev_copy(const struct gkyl_array *arr_ho)
+{
+  struct gkyl_array *arr = gkyl_array_cu_dev_new(arr_ho->type, arr_ho->ncomp, arr_ho->size);
+  gkyl_array_copy(arr, arr_ho);
+  return arr;
+}
+
+// Largest |a - b| over the cells of range, relative to the largest |a|, of a host array a and a
+// device array b.
+static double
+rel_diff_dev(const struct gkyl_array *arr_ho, const struct gkyl_array *arr_dev,
+  const struct gkyl_range *range)
+{
+  struct gkyl_array *arr = mkarr(arr_dev->ncomp, arr_dev->size);
+  gkyl_array_copy(arr, arr_dev);
+  double max_diff = 0.0, max_val = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(range, iter.idx);
+    const double *a = gkyl_array_cfetch(arr_ho, loc), *b = gkyl_array_cfetch(arr, loc);
+    for (int k = 0; k < arr->ncomp; ++k) {
+      max_diff = fmax(max_diff, fabs(a[k] - b[k]));
+      max_val = fmax(max_val, fabs(a[k]));
+    }
+  }
+  gkyl_array_release(arr);
+  return max_val > 0.0 ? max_diff / max_val : max_diff;
+}
+
+// The device updaters of the pass (the stored operator with the source rate, its volume terms
+// and the w fluxes) against the host updaters on the same fields, with the map vmap (0: the
+// identity map). The device kernels of the volume terms and the w fluxes run one block per
+// configuration cell with the per-cell matrices or node values in shared memory (more than the
+// default 48 KB per block in 3x).
+static void
+test_vel_pass_dev(int cdim, evalf_t vmap)
+{
+  struct test_setup s;
+  setup_vmap(&s, cdim, vmap);
+  int nc = s.cbasis.num_basis, np = s.pbasis.num_basis;
+
+  // the device maps of the same grids
+  struct gkyl_vlasov_position_map_inp inp_pmap[GKYL_MAX_CDIM] = {0};
+  struct gkyl_vlasov_position_map *pos_map_dev =
+    gkyl_vlasov_position_map_new(&s.cgrid, &s.clocal, &s.clocal_ext, &s.cbasis, inp_pmap, true);
+  struct gkyl_rect_grid vgrid;
+  gkyl_rect_grid_init(&vgrid, 1, &s.pgrid.lower[cdim], &s.pgrid.upper[cdim], &s.pgrid.cells[cdim]);
+  struct gkyl_basis vbasis;
+  gkyl_cart_modal_serendip(&vbasis, 1, 2);
+  struct gkyl_vlasov_velocity_map_inp inp_vmap[GKYL_MAX_CDIM] = {{.eval_vmap = vmap}};
+  struct gkyl_vlasov_velocity_map *vel_map_dev =
+    gkyl_vlasov_velocity_map_new(&vgrid, &s.vlocal, &vbasis, inp_vmap, false, true);
+
+  struct gkyl_array *bvar = dev_copy(s.bvar), *grad_b = dev_copy(s.grad_b), *u = dev_copy(s.u);
+  struct gkyl_array *grad_u = dev_copy(s.grad_u), *xi = dev_copy(s.xi);
+  struct gkyl_array *grad_xi = dev_copy(s.grad_xi), *grad_ln_n = dev_copy(s.grad_ln_n);
+  struct gkyl_array *theta = dev_copy(s.theta), *dtb = dev_copy(s.dtb), *em = dev_copy(s.em);
+  struct gkyl_array *alpha_0 = dev_copy(s.alpha_0), *c_h = dev_copy(s.c_h), *f = dev_copy(s.f);
+
+  // the stored operator, its volume terms and their rate (s.hcoef, s.hwn: the host build)
+  struct gkyl_dg_pkpm_harm_vol_inp hinp = {.phase_grid = &s.pgrid, .conf_basis = &s.cbasis,
+    .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map, .qbym = qbym_test,
+    .pos_map = s.pos_map, .use_gpu = false};
+  struct gkyl_dg_pkpm_harm_vol *harm_ho = gkyl_dg_pkpm_harm_vol_inew(&hinp);
+  hinp.vel_map = vel_map_dev;
+  hinp.pos_map = pos_map_dev;
+  hinp.use_gpu = true;
+  struct gkyl_dg_pkpm_harm_vol *harm_dev = gkyl_dg_pkpm_harm_vol_inew(&hinp);
+  struct gkyl_array *hcoef = gkyl_array_cu_dev_new(GKYL_DOUBLE, s.hcoef->ncomp, s.hcoef->size);
+  struct gkyl_array *hwn = gkyl_array_cu_dev_new(GKYL_DOUBLE, s.hwn->ncomp, s.hwn->size);
+  gkyl_dg_pkpm_harm_vol_coef(harm_dev, &s.clocal, bvar, grad_b, u, grad_u, xi, grad_xi, grad_ln_n,
+    theta, dtb, em, hcoef, hwn);
+  double diff_coef = rel_diff_dev(s.hcoef, hcoef, &s.clocal);
+  double diff_wn = rel_diff_dev(s.hwn, hwn, &s.clocal);
+
+  struct gkyl_array *rhs_ho = mkarr(8 * np, s.plocal_ext.volume), *cfl_ho = mkarr(1, s.plocal_ext.volume);
+  struct gkyl_array *rhs = gkyl_array_cu_dev_new(GKYL_DOUBLE, 8 * np, s.plocal_ext.volume);
+  struct gkyl_array *cfl = gkyl_array_cu_dev_new(GKYL_DOUBLE, 1, s.plocal_ext.volume);
+  gkyl_array_clear(rhs_ho, 0.0);
+  gkyl_array_clear(cfl_ho, 0.0);
+  gkyl_array_clear(rhs, 0.0);
+  gkyl_array_clear(cfl, 0.0);
+  gkyl_dg_pkpm_harm_vol_advance(harm_ho, &s.clocal, &s.plocal, s.hcoef, s.f, cfl_ho, rhs_ho);
+  gkyl_dg_pkpm_harm_vol_advance(harm_dev, &s.clocal, &s.plocal, hcoef, f, cfl, rhs);
+  double diff_rhs = rel_diff_dev(rhs_ho, rhs, &s.plocal);
+  double diff_cfl = rel_diff_dev(cfl_ho, cfl, &s.plocal);
+
+  // the w fluxes of the interior faces
+  struct gkyl_dg_pkpm_vel_flux_surf_inp vinp = {.phase_grid = &s.pgrid, .conf_basis = &s.cbasis,
+    .phase_basis = &s.pbasis, .vel_range = &s.vlocal, .vel_map = s.vel_map, .use_gpu = false};
+  struct gkyl_dg_pkpm_vel_flux_surf *vflux_ho = gkyl_dg_pkpm_vel_flux_surf_inew(&vinp);
+  vinp.vel_map = vel_map_dev;
+  vinp.use_gpu = true;
+  struct gkyl_dg_pkpm_vel_flux_surf *vflux_dev = gkyl_dg_pkpm_vel_flux_surf_inew(&vinp);
+  struct gkyl_array *flux_ho = mkarr(8 * nc, s.plocal_ext.volume);
+  struct gkyl_array *flux = gkyl_array_cu_dev_new(GKYL_DOUBLE, 8 * nc, s.plocal_ext.volume);
+  gkyl_array_clear(flux_ho, 0.0);
+  gkyl_array_clear(flux, 0.0);
+  gkyl_dg_pkpm_vel_flux_surf_advance(vflux_ho, &s.clocal, &s.plocal, s.hwn, s.theta, s.bvar,
+    s.alpha_0, s.c_h, s.f, flux_ho);
+  gkyl_dg_pkpm_vel_flux_surf_advance(vflux_dev, &s.clocal, &s.plocal, hwn, theta, bvar, alpha_0, c_h,
+    f, flux);
+  double diff_flux = rel_diff_dev(flux_ho, flux, &s.plocal);
+
+  TEST_CHECK(diff_coef < 1e-13);
+  TEST_MSG("cdim=%d: stored operator %g, raw w-flux node values %g", cdim, diff_coef, diff_wn);
+  TEST_CHECK(diff_wn < 1e-13);
+  TEST_CHECK(diff_rhs < 1e-13);
+  TEST_MSG("cdim=%d: volume terms %g, rates %g", cdim, diff_rhs, diff_cfl);
+  TEST_CHECK(diff_cfl < 1e-13);
+  TEST_CHECK(diff_flux < 1e-13);
+  TEST_MSG("cdim=%d: w fluxes %g", cdim, diff_flux);
+
+  // the closures with the velocity-domain edge fluxes and the rate of the column (the moments of
+  // the volume terms above as those of the configuration-space pass; the device kernel runs one
+  // block per configuration cell)
+  struct gkyl_dg_updater_moment *mcalc = gkyl_dg_updater_moment_pkpm_inew(&(struct gkyl_dg_updater_moment_pkpm_inp){
+    .phase_grid = &s.pgrid,
+    .conf_basis = &s.cbasis,
+    .phase_basis = &s.pbasis,
+    .conf_range = &s.clocal,
+    .vel_range = &s.vlocal,
+    .vel_map = s.vel_map,
+    .mass = 1.0,
+    .mom_set = GKYL_MOM_PKPM_CONSTRAINT,
+    .use_gpu = false,
+  });
+  struct gkyl_array *moms_ho = mkarr(7 * nc, s.clocal_ext.volume), *rmoms_ho = mkarr(7 * nc, s.clocal_ext.volume);
+  gkyl_array_clear(moms_ho, 0.0);
+  gkyl_array_clear(rmoms_ho, 0.0);
+  gkyl_dg_updater_moment_pkpm_advance(mcalc, &s.plocal, &s.clocal, s.f, moms_ho);
+  gkyl_dg_updater_moment_pkpm_advance(mcalc, &s.plocal, &s.clocal, rhs_ho, rmoms_ho);
+  struct gkyl_array *moms = dev_copy(moms_ho), *rmoms = dev_copy(rmoms_ho);
+  struct gkyl_array *c_0 = dev_copy(s.c_0), *a_perp = dev_copy(s.a_perp);
+  struct gkyl_dg_calc_pkpm_vars_inp vars_inp = {.conf_grid = &s.cgrid, .conf_basis = &s.cbasis,
+    .pos_map = s.pos_map, .use_gpu = false};
+  struct gkyl_dg_calc_pkpm_vars *vars_ho = gkyl_dg_calc_pkpm_vars_inew(&vars_inp);
+  vars_inp.pos_map = pos_map_dev;
+  vars_inp.use_gpu = true;
+  struct gkyl_dg_calc_pkpm_vars *vars_dev = gkyl_dg_calc_pkpm_vars_inew(&vars_inp);
+  gkyl_array_clear(flux_ho, 0.0);
+  gkyl_array_clear(flux, 0.0);
+  gkyl_array_clear(cfl_ho, 0.0);
+  gkyl_array_clear(cfl, 0.0);
+  int null_ho = gkyl_dg_calc_pkpm_vars_closure(vars_ho, &s.clocal, &s.plocal, s.vel_map, moms_ho,
+    rmoms_ho, s.bvar, s.hwn, s.theta, s.f, s.c_0, s.alpha_0, s.c_h, s.a_perp, flux_ho, cfl_ho);
+  int null_dev = gkyl_dg_calc_pkpm_vars_closure(vars_dev, &s.clocal, &s.plocal, vel_map_dev, moms,
+    rmoms, bvar, hwn, theta, f, c_0, alpha_0, c_h, a_perp, flux, cfl);
+  double diff_clo = fmax(fmax(rel_diff_dev(s.c_0, c_0, &s.clocal), rel_diff_dev(s.alpha_0, alpha_0, &s.clocal)),
+    fmax(rel_diff_dev(s.c_h, c_h, &s.clocal), rel_diff_dev(s.a_perp, a_perp, &s.clocal)));
+  double diff_eflux = rel_diff_dev(flux_ho, flux, &s.plocal_ext);
+  double diff_ecfl = rel_diff_dev(cfl_ho, cfl, &s.plocal);
+  double cond_ho = gkyl_dg_calc_pkpm_vars_closure_cond_min(vars_ho);
+  double cond_dev = gkyl_dg_calc_pkpm_vars_closure_cond_min(vars_dev);
+
+  TEST_CHECK(null_ho == 0 && null_dev == 0);
+  TEST_MSG("cdim=%d: undefined closure nodes host %d, device %d", cdim, null_ho, null_dev);
+  TEST_CHECK(diff_clo < 1e-12);
+  TEST_CHECK(diff_eflux < 1e-12);
+  TEST_CHECK(diff_ecfl < 1e-12);
+  TEST_MSG("cdim=%d: closures %g, edge fluxes %g, rates %g", cdim, diff_clo, diff_eflux, diff_ecfl);
+  TEST_CHECK(fabs(cond_ho - cond_dev) < 1e-12);
+  TEST_MSG("cdim=%d: conditioning host %.17g, device %.17g", cdim, cond_ho, cond_dev);
+
+  // a cell with M0 < 0: its closures are undefined, and everything is zero there
+  double *m_lo = gkyl_array_fetch(moms_ho, gkyl_range_idx(&s.clocal, s.clocal.lower));
+  for (int k = 0; k < 7 * nc; ++k) {
+    m_lo[k] = -m_lo[k];
+  }
+  gkyl_array_copy(moms, moms_ho);
+  gkyl_array_clear(flux_ho, 0.0);
+  gkyl_array_clear(flux, 0.0);
+  gkyl_array_clear(cfl_ho, 0.0);
+  gkyl_array_clear(cfl, 0.0);
+  null_ho = gkyl_dg_calc_pkpm_vars_closure(vars_ho, &s.clocal, &s.plocal, s.vel_map, moms_ho,
+    rmoms_ho, s.bvar, s.hwn, s.theta, s.f, s.c_0, s.alpha_0, s.c_h, s.a_perp, flux_ho, cfl_ho);
+  null_dev = gkyl_dg_calc_pkpm_vars_closure(vars_dev, &s.clocal, &s.plocal, vel_map_dev, moms,
+    rmoms, bvar, hwn, theta, f, c_0, alpha_0, c_h, a_perp, flux, cfl);
+  diff_clo = fmax(fmax(rel_diff_dev(s.c_0, c_0, &s.clocal), rel_diff_dev(s.alpha_0, alpha_0, &s.clocal)),
+    fmax(rel_diff_dev(s.c_h, c_h, &s.clocal), rel_diff_dev(s.a_perp, a_perp, &s.clocal)));
+  diff_eflux = rel_diff_dev(flux_ho, flux, &s.plocal_ext);
+  diff_ecfl = rel_diff_dev(cfl_ho, cfl, &s.plocal);
+  TEST_CHECK(null_ho > 0 && null_dev == null_ho);
+  TEST_MSG("cdim=%d, M0 < 0 in a cell: undefined closure nodes host %d, device %d", cdim, null_ho, null_dev);
+  TEST_CHECK(diff_clo < 1e-12);
+  TEST_CHECK(diff_eflux < 1e-12);
+  TEST_CHECK(diff_ecfl < 1e-12);
+  TEST_MSG("cdim=%d, M0 < 0 in a cell: closures %g, edge fluxes %g, rates %g", cdim, diff_clo,
+    diff_eflux, diff_ecfl);
+
+  gkyl_dg_calc_pkpm_vars_release(vars_ho);
+  gkyl_dg_calc_pkpm_vars_release(vars_dev);
+  gkyl_dg_updater_moment_pkpm_release(mcalc);
+  gkyl_array_release(moms_ho);
+  gkyl_array_release(rmoms_ho);
+  gkyl_array_release(moms);
+  gkyl_array_release(rmoms);
+  gkyl_array_release(c_0);
+  gkyl_array_release(a_perp);
+  gkyl_array_release(flux_ho);
+  gkyl_array_release(flux);
+  gkyl_dg_pkpm_vel_flux_surf_release(vflux_ho);
+  gkyl_dg_pkpm_vel_flux_surf_release(vflux_dev);
+  gkyl_array_release(rhs_ho);
+  gkyl_array_release(cfl_ho);
+  gkyl_array_release(rhs);
+  gkyl_array_release(cfl);
+  gkyl_array_release(hcoef);
+  gkyl_array_release(hwn);
+  gkyl_dg_pkpm_harm_vol_release(harm_ho);
+  gkyl_dg_pkpm_harm_vol_release(harm_dev);
+  struct gkyl_array *dev_arrs[] = {bvar, grad_b, u, grad_u, xi, grad_xi, grad_ln_n, theta, dtb, em,
+    alpha_0, c_h, f};
+  for (int i = 0; i < sizeof(dev_arrs) / sizeof(dev_arrs[0]); ++i) {
+    gkyl_array_release(dev_arrs[i]);
+  }
+  gkyl_vlasov_velocity_map_release(vel_map_dev);
+  gkyl_vlasov_position_map_release(pos_map_dev);
+  teardown(&s);
+}
+
+void test_vel_pass_dev_1x() { test_vel_pass_dev(1, 0); }
+void test_vel_pass_dev_2x() { test_vel_pass_dev(2, 0); }
+void test_vel_pass_dev_3x() { test_vel_pass_dev(3, 0); }
+void test_vel_pass_dev_vmap_1x() { test_vel_pass_dev(1, eval_stretched_vmap); }
+void test_vel_pass_dev_vmap_2x() { test_vel_pass_dev(2, eval_stretched_vmap); }
+void test_vel_pass_dev_vmap_3x() { test_vel_pass_dev(3, eval_stretched_vmap); }
+
+#endif
+
 
 TEST_LIST = {
   {"test_edge_closure_1x", test_edge_closure_1x},
@@ -1513,5 +1748,13 @@ TEST_LIST = {
   {"test_transverse_1x", test_transverse_1x},
   {"test_transverse_2x", test_transverse_2x},
   {"test_transverse_3x", test_transverse_3x},
+#ifdef GKYL_HAVE_CUDA
+  {"test_vel_pass_dev_1x", test_vel_pass_dev_1x},
+  {"test_vel_pass_dev_2x", test_vel_pass_dev_2x},
+  {"test_vel_pass_dev_3x", test_vel_pass_dev_3x},
+  {"test_vel_pass_dev_vmap_1x", test_vel_pass_dev_vmap_1x},
+  {"test_vel_pass_dev_vmap_2x", test_vel_pass_dev_vmap_2x},
+  {"test_vel_pass_dev_vmap_3x", test_vel_pass_dev_vmap_3x},
+#endif
   {NULL, NULL},
 };

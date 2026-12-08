@@ -16,9 +16,16 @@
 #define FLUID_COLL_CROSS_MAX_NODES 8
 // Largest number of pairs of species.
 #define FLUID_COLL_CROSS_MAX_PAIRS (GKYL_MAX_SPECIES * (GKYL_MAX_SPECIES - 1) / 2)
+// Largest number of species of the Newton step (a pair not of the Greene closure), and of their
+// pairs. Its node solve holds a dense Jacobian of the unknowns of all species, whose size sets the
+// stack of its kernels, and the driver reserves the largest stack of a launched kernel for every
+// resident thread.
+#define FLUID_COLL_CROSS_NEWTON_MAX_SPECIES 4
+#define FLUID_COLL_CROSS_NEWTON_MAX_PAIRS \
+  (FLUID_COLL_CROSS_NEWTON_MAX_SPECIES * (FLUID_COLL_CROSS_NEWTON_MAX_SPECIES - 1) / 2)
 // Number of unknowns of a species in the node solve, [u (3), ln(Theta)], and of all species.
 #define FLUID_COLL_CROSS_NUM_VAR 4
-#define FLUID_COLL_CROSS_MAX_VAR (FLUID_COLL_CROSS_NUM_VAR * GKYL_MAX_SPECIES)
+#define FLUID_COLL_CROSS_MAX_VAR (FLUID_COLL_CROSS_NUM_VAR * FLUID_COLL_CROSS_NEWTON_MAX_SPECIES)
 // Maximum number of Newton steps of the node solve, and of halvings of a step.
 #define FLUID_COLL_CROSS_MAX_ITER 60
 #define FLUID_COLL_CROSS_MAX_HALVE 30
@@ -95,7 +102,7 @@ struct gkyl_fluid_coll_cross {
   // subtraction for more.
   fluid_coll_cross_greene_solve_t greene_solve;
   // Step of a cell: the linear step if every pair has the Greene closure, the Newton solve
-  // otherwise.
+  // otherwise. Host only: the device kernels call the step directly (fluid_coll_cross_cu.cu).
   fluid_coll_cross_cell_t advance_cell;
   // The same with the pair matrices of given states (a further iteration of the step).
   fluid_coll_cross_cell_at_t advance_cell_at;
@@ -593,8 +600,8 @@ fluid_coll_cross_residual(
 )
 {
   int ns = up->num_species, nv = FLUID_COLL_CROSS_NUM_VAR, ntot = nv * ns;
-  double beta[GKYL_MAX_SPECIES][4];
-  double jac_p_all[GKYL_MAX_SPECIES][4][4];
+  double beta[FLUID_COLL_CROSS_NEWTON_MAX_SPECIES][4];
+  double jac_p_all[FLUID_COLL_CROSS_NEWTON_MAX_SPECIES][4][4];
   double func = 0.0;
   *mag = 0.0;
   for (int s = 0; s < ns; ++s) {
@@ -742,7 +749,7 @@ fluid_coll_cross_node_solve_at(
 
   // Pair matrices, of the states species_rate; the round-off of the exchange terms adds to the
   // tolerances.
-  double lmat[FLUID_COLL_CROSS_MAX_PAIRS][4][4];
+  double lmat[FLUID_COLL_CROSS_NEWTON_MAX_PAIRS][4][4];
   for (int p = 0; p < up->num_pairs; ++p) {
     int s = up->pair[p][0], r = up->pair[p][1];
     up->matrix[p](coef[p], &species_rate[s], &species_rate[r], lmat[p]);
@@ -768,10 +775,10 @@ fluid_coll_cross_node_solve_at(
 
   // The residual, its Jacobian and the right-hand side of the Newton step at the iterate; a trial
   // step is evaluated with them, so an accepted step needs one evaluation.
-  double pvec[GKYL_MAX_SPECIES][4], res[FLUID_COLL_CROSS_MAX_VAR];
+  double pvec[FLUID_COLL_CROSS_NEWTON_MAX_SPECIES][4], res[FLUID_COLL_CROSS_MAX_VAR];
   double jac[FLUID_COLL_CROSS_MAX_VAR * FLUID_COLL_CROSS_MAX_VAR];
   double step[FLUID_COLL_CROSS_MAX_VAR];
-  double jac_b[GKYL_MAX_SPECIES][4][4], mag = 0.0;
+  double jac_b[FLUID_COLL_CROSS_NEWTON_MAX_SPECIES][4][4], mag = 0.0;
   double func =
     fluid_coll_cross_residual(up, dt, species, lmat, var, pvec, res, jac, jac_b, last, step, &mag);
   int it = 0;
@@ -806,7 +813,7 @@ fluid_coll_cross_node_solve_at(
     double lam = fmin(1.0, log(4.0) / fmax(dln, DBL_MIN));
     double var_new[FLUID_COLL_CROSS_MAX_VAR], res_new[FLUID_COLL_CROSS_MAX_VAR];
     double step_new[FLUID_COLL_CROSS_MAX_VAR];
-    double pvec_new[GKYL_MAX_SPECIES][4], func_new = func, mag_new = mag;
+    double pvec_new[FLUID_COLL_CROSS_NEWTON_MAX_SPECIES][4], func_new = func, mag_new = mag;
     int halve = 0;
     for (halve = 0; halve < FLUID_COLL_CROSS_MAX_HALVE; ++halve) {
       for (int k = 0; k < ntot; ++k) {
@@ -862,16 +869,43 @@ fluid_coll_cross_node_solve(
   double *temp_ratio
 )
 {
-  struct fluid_coll_cross_node_species species[GKYL_MAX_SPECIES];
+  struct fluid_coll_cross_node_species species[FLUID_COLL_CROSS_NEWTON_MAX_SPECIES];
   fluid_coll_cross_node_species_init(up, state, species);
   return fluid_coll_cross_node_solve_at(up, dt, coef, species, species, state, temp_ratio);
+}
+
+// Newton step at the node q of the cell at the linear index loc (any pair models): the node values
+// state[s] of the fluid states of the species (without the Jacobian), in place, with the pair
+// matrices of the node values state_rate[s] (state itself for those of the states before the
+// step: they are read before it); the temperature ratios of the species at the node are written.
+// The updater must be the copy that lives where this runs (the device copy in a kernel).
+GKYL_CU_DH static inline void
+fluid_coll_cross_node_newton(
+  const struct gkyl_fluid_coll_cross *up, double dt, long loc, int q, double state_rate[][5],
+  double state[][5]
+)
+{
+  double coef[FLUID_COLL_CROSS_NEWTON_MAX_PAIRS], ratio[FLUID_COLL_CROSS_NEWTON_MAX_SPECIES];
+  for (int p = 0; p < up->num_pairs; ++p) {
+    const double *coef_d = (const double *)gkyl_array_cfetch(up->coef[p], loc);
+    coef[p] = coef_d[q];
+  }
+  struct fluid_coll_cross_node_species species[FLUID_COLL_CROSS_NEWTON_MAX_SPECIES];
+  struct fluid_coll_cross_node_species species_rate[FLUID_COLL_CROSS_NEWTON_MAX_SPECIES];
+  fluid_coll_cross_node_species_init(up, state, species);
+  fluid_coll_cross_node_species_init(up, state_rate, species_rate);
+  fluid_coll_cross_node_solve_at(up, dt, coef, species, species_rate, state, ratio);
+  for (int s = 0; s < up->num_species; ++s) {
+    double *ratio_d = (double *)gkyl_array_fetch(up->temp_ratio[s], loc);
+    ratio_d[q] = ratio[s];
+  }
 }
 
 // Node values of the fluid states of the species of one cell, without the Jacobian.
 GKYL_CU_DH static inline void
 fluid_coll_cross_cell_nodal(
   const struct gkyl_fluid_coll_cross *up, double jacob, const double *const fluid[],
-  double nodal[GKYL_MAX_SPECIES][5][FLUID_COLL_CROSS_MAX_NODES]
+  double nodal[FLUID_COLL_CROSS_NEWTON_MAX_SPECIES][5][FLUID_COLL_CROSS_MAX_NODES]
 )
 {
   int nn = up->num_nodes;
@@ -889,8 +923,7 @@ fluid_coll_cross_cell_nodal(
 // Newton step of the cell at the linear index loc (any pair models): the fluid states of the
 // species times the Jacobian jacob (expansions), in place, and the temperature ratios of the
 // species at its nodes. The pair matrices are those of the states fluid_rate (times the
-// Jacobian). The updater must be the copy that lives where this runs (the device copy in a
-// kernel).
+// Jacobian). The updater must be the copy that lives where this runs.
 GKYL_CU_DH static inline void
 fluid_coll_cross_advance_cell_newton_at(
   const struct gkyl_fluid_coll_cross *up, double dt, double jacob, const double *const fluid_rate[],
@@ -898,32 +931,22 @@ fluid_coll_cross_advance_cell_newton_at(
 )
 {
   int nn = up->num_nodes, ns = up->num_species;
-  double nodal[GKYL_MAX_SPECIES][5][FLUID_COLL_CROSS_MAX_NODES];
-  double nodal_rate[GKYL_MAX_SPECIES][5][FLUID_COLL_CROSS_MAX_NODES];
-  double incr[GKYL_MAX_SPECIES][4][FLUID_COLL_CROSS_MAX_NODES];
+  double nodal[FLUID_COLL_CROSS_NEWTON_MAX_SPECIES][5][FLUID_COLL_CROSS_MAX_NODES];
+  double nodal_rate[FLUID_COLL_CROSS_NEWTON_MAX_SPECIES][5][FLUID_COLL_CROSS_MAX_NODES];
+  double incr[FLUID_COLL_CROSS_NEWTON_MAX_SPECIES][4][FLUID_COLL_CROSS_MAX_NODES];
   fluid_coll_cross_cell_nodal(up, jacob, (const double *const *)fluid, nodal);
   fluid_coll_cross_cell_nodal(up, jacob, fluid_rate, nodal_rate);
   for (int q = 0; q < nn; ++q) {
-    double state[GKYL_MAX_SPECIES][5], state_rate[GKYL_MAX_SPECIES][5];
-    double coef[FLUID_COLL_CROSS_MAX_PAIRS], ratio[GKYL_MAX_SPECIES];
+    double state[FLUID_COLL_CROSS_NEWTON_MAX_SPECIES][5];
+    double state_rate[FLUID_COLL_CROSS_NEWTON_MAX_SPECIES][5];
     for (int s = 0; s < ns; ++s) {
       for (int c = 0; c < 5; ++c) {
         state[s][c] = nodal[s][c][q];
         state_rate[s][c] = nodal_rate[s][c][q];
       }
     }
-    for (int p = 0; p < up->num_pairs; ++p) {
-      const double *coef_d = (const double *)gkyl_array_cfetch(up->coef[p], loc);
-      coef[p] = coef_d[q];
-    }
-    struct fluid_coll_cross_node_species species[GKYL_MAX_SPECIES];
-    struct fluid_coll_cross_node_species species_rate[GKYL_MAX_SPECIES];
-    fluid_coll_cross_node_species_init(up, state, species);
-    fluid_coll_cross_node_species_init(up, state_rate, species_rate);
-    fluid_coll_cross_node_solve_at(up, dt, coef, species, species_rate, state, ratio);
+    fluid_coll_cross_node_newton(up, dt, loc, q, state_rate, state);
     for (int s = 0; s < ns; ++s) {
-      double *ratio_d = (double *)gkyl_array_fetch(up->temp_ratio[s], loc);
-      ratio_d[q] = ratio[s];
       for (int c = 0; c < 4; ++c) {
         incr[s][c][q] = jacob * (state[s][c + 1] - nodal[s][c + 1][q]);
       }
@@ -946,40 +969,7 @@ fluid_coll_cross_advance_cell_newton(
   const struct gkyl_fluid_coll_cross *up, double dt, double jacob, double *const fluid[], long loc
 )
 {
-  int nn = up->num_nodes, ns = up->num_species;
-  double nodal[GKYL_MAX_SPECIES][5][FLUID_COLL_CROSS_MAX_NODES];
-  double incr[GKYL_MAX_SPECIES][4][FLUID_COLL_CROSS_MAX_NODES];
-  fluid_coll_cross_cell_nodal(up, jacob, (const double *const *)fluid, nodal);
-  for (int q = 0; q < nn; ++q) {
-    double state[GKYL_MAX_SPECIES][5];
-    double coef[FLUID_COLL_CROSS_MAX_PAIRS], ratio[GKYL_MAX_SPECIES];
-    for (int s = 0; s < ns; ++s) {
-      for (int c = 0; c < 5; ++c) {
-        state[s][c] = nodal[s][c][q];
-      }
-    }
-    for (int p = 0; p < up->num_pairs; ++p) {
-      const double *coef_d = (const double *)gkyl_array_cfetch(up->coef[p], loc);
-      coef[p] = coef_d[q];
-    }
-    fluid_coll_cross_node_solve(up, dt, coef, state, ratio);
-    for (int s = 0; s < ns; ++s) {
-      double *ratio_d = (double *)gkyl_array_fetch(up->temp_ratio[s], loc);
-      ratio_d[q] = ratio[s];
-      for (int c = 0; c < 4; ++c) {
-        incr[s][c][q] = jacob * (state[s][c + 1] - nodal[s][c + 1][q]);
-      }
-    }
-  }
-  for (int s = 0; s < ns; ++s) {
-    for (int c = 0; c < 4; ++c) {
-      double incr_modal[FLUID_COLL_CROSS_MAX_NODES];
-      up->conf_to_modal(incr[s][c], incr_modal);
-      for (int i = 0; i < nn; ++i) {
-        fluid[s][(c + 1) * nn + i] += incr_modal[i];
-      }
-    }
-  }
+  fluid_coll_cross_advance_cell_newton_at(up, dt, jacob, (const double *const *)fluid, fluid, loc);
 }
 
 // Solves of the equations of the linear step. The matrix of num species has the diagonal diag[a]

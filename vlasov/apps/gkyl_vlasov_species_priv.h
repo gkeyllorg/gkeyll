@@ -927,12 +927,7 @@ struct vm_pkpm_kinetic {
     local_ext_conf; // local range extended in configuration space only (moments, distribution BCs, sync)
   struct gkyl_array *blk_in,
     *blk_out; // one-block (F or G) scratch for configuration x phase products
-  struct gkyl_array *f_no_J_host; // host copy of f_no_J for I/O
-  // The LBO acts on a nodal copy of the distributions: one conversion per stage, and one
-  // conversion of its increment back.
-  bool has_nodal_ops; // true if the species has an operator at the nodes: the LBO
-  struct gkyl_array *f_nodal; // distributions in the configuration-nodal, velocity-modal form
-  struct gkyl_array *rhs_nodal; // increment of the nodal operator, in the same form
+  struct gkyl_array *f_no_J_host; // host array of the output distributions (fnew on CPU)
 
   struct vm_pkpm_species_moment moms_diag; // for computing pkpm moments diagnostics
   // Raw moments of the normalized distributions (mass 1), with mu, m1, m2 = int (1, w, w^2)
@@ -1133,6 +1128,7 @@ struct vm_species {
 
   struct gkyl_array *f_no_J; // Distribution function without velocity-space Jacobian.
     // When using uniform velocity-space mesh, just stores the distribution function at that RK stage.
+    // NULL for the kinetic aspect of a PKPM species, which computes it in fnew when needed.
 
   // Organization of the different equation objects and the required data.
   bool has_rad; // Do we have a radiation drag force?
@@ -4107,13 +4103,13 @@ void vm_pkpm_species_lbo_moms(
 );
 
 /**
- * Accumulate the LBO increment of the nodal distributions onto kin->pkpm.rhs_nodal.
+ * Accumulate the LBO (applied at the configuration-space nodes) onto rhs.
  *
  * @param app Vlasov app object
  * @param kin Kinetic aspect of the species
  * @param lbo Pointer to LBO
- * @param fin Input distribution function (unused)
- * @param rhs RHS (unused)
+ * @param fin Input distribution function
+ * @param rhs RHS, incremented
  */
 void vm_pkpm_species_lbo_rhs(
   gkyl_vlasov_app *app, const struct vm_species *kin, struct vm_pkpm_lbo_collisions *lbo,
@@ -4141,30 +4137,6 @@ void vm_pkpm_species_lbo_release(
  */
 void vm_pkpm_species_init(
   struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct vlasov_species *s
-);
-
-/**
- * Convert the distributions of the stage to the configuration-nodal, velocity-modal form and
- * clear the increments of the nodal operators (species with such operators only).
- *
- * @param app Vlasov app object
- * @param species Pointer to species
- * @param fin Input distribution functions
- */
-void vm_pkpm_species_nodal_dist(
-  gkyl_vlasov_app *app, const struct vlasov_species *species, const struct gkyl_array *fin
-);
-
-/**
- * Accumulate the increments of the nodal operators onto modal distributions (species with
- * such operators only).
- *
- * @param app Vlasov app object
- * @param kin Kinetic aspect of the species
- * @param out Modal distributions to increment
- */
-void vm_pkpm_species_nodal_accumulate(
-  gkyl_vlasov_app *app, const struct vm_species *kin, struct gkyl_array *out
 );
 
 /**

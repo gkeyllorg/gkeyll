@@ -63,6 +63,223 @@ GKYL_CU_DH static inline void pkpm_vars_closure_2x_ser_p1_prj(const double *v, d
   out[3] = 0.26295072534780084*pr1[9]+0.31564963775813704*pr1[8]-0.31564963775813704*pr1[6]-0.26295072534780084*pr1[5]; 
 } 
 
+// The p=1 field f (gkyl basis) at the 25 w-face nodes. 
+GKYL_CU_DH void pkpm_vars_closure_2x_ser_p1_nodes(const double *f, double* GKYL_RESTRICT fn) 
+{ 
+  pkpm_vars_closure_2x_ser_p1_p1(f, fn); 
+} 
+
+// Projection of the values at the 25 w-face nodes onto the p=1 basis. 
+GKYL_CU_DH void pkpm_vars_closure_2x_ser_p1_proj(const double *v, double* GKYL_RESTRICT out) 
+{ 
+  pkpm_vars_closure_2x_ser_p1_prj(v, out); 
+} 
+
+// The trace of one block fblk of a stored distribution (velocity-space Jacobian included) at the 
+// lower (e = 0) or upper (e = 1) edge of its velocity cell, at the 25 w-face nodes. 
+GKYL_CU_DH void pkpm_vars_closure_2x_ser_p1_trace_nodes(int e, const double *fblk, double* GKYL_RESTRICT un) 
+{ 
+  double tr[4]; 
+  if (e == 0) { 
+    tr[0] = 1.5811388300841895*fblk[7]-1.224744871391589*fblk[3]+0.7071067811865475*fblk[0]; 
+    tr[1] = 1.5811388300841895*fblk[9]-1.224744871391589*fblk[5]+0.7071067811865475*fblk[1]; 
+    tr[2] = 1.5811388300841895*fblk[10]-1.224744871391589*fblk[6]+0.7071067811865475*fblk[2]; 
+    tr[3] = 1.5811388300841895*fblk[11]-1.224744871391589*fblk[8]+0.7071067811865475*fblk[4]; 
+  } else { 
+    tr[0] = 1.5811388300841895*fblk[7]+1.224744871391589*fblk[3]+0.7071067811865475*fblk[0]; 
+    tr[1] = 1.5811388300841895*fblk[9]+1.224744871391589*fblk[5]+0.7071067811865475*fblk[1]; 
+    tr[2] = 1.5811388300841895*fblk[10]+1.224744871391589*fblk[6]+0.7071067811865475*fblk[2]; 
+    tr[3] = 1.5811388300841895*fblk[11]+1.224744871391589*fblk[8]+0.7071067811865475*fblk[4]; 
+  } 
+  pkpm_vars_closure_2x_ser_p1_p1(tr, un); 
+} 
+
+// The edge fluxes at w-face node n, constructed as on the interior w faces (traces, raw node 
+// values, HLL against the empty exterior with the previous closures): 
+// Phi_e = K_e + (alpha_0 + c w_e) g_e, K_e = wf (k_e U + T(U)) + wu U, g_e = wf U, e = lower, upper. 
+// un: [e][block][node] traces at the w-face nodes (pkpm_vars_closure_2x_ser_p1_trace_nodes). 
+// fld: [theta, b_x, b_y, b_z, alpha_0_prev, c_h_prev][node] at the w-face nodes (pkpm_vars_closure_2x_ser_p1_nodes). 
+// Kn, gn: output [e][block][node]; Kn may alias un (node n reads and writes only its own entries). 
+// kw_rest: output [4]: the coefficient -K of w in the w-flux speed and the coefficients of the 
+//          rest of its bound (pkpm_harm_node_speed_rest_coeffs). 
+GKYL_CU_DH void pkpm_vars_closure_2x_ser_p1_wnode(int n, double w_lo, double w_up, double jlo_inv, double jup_inv,
+  const double *wn, const double *un, const double *fld, double *Kn, double* GKYL_RESTRICT gn,
+  double* GKYL_RESTRICT kw_rest) 
+{ 
+  const double *th_n = &fld[0], *b0_n = &fld[25], *b1_n = &fld[50], *b2_n = &fld[75]; 
+  const double *a0_n = &fld[100], *ch_n = &fld[125]; 
+  double nv[PKPM_HS_NODE_NV]; 
+  for (int s = 0; s < PKPM_HS_W_END; ++s) nv[s] = wn[n*PKPM_HS_W_END + s]; 
+  nv[PKPM_HS_NODE_THETA] = th_n[n]; 
+  nv[PKPM_HS_NODE_B] = b0_n[n]; nv[PKPM_HS_NODE_B + 1] = b1_n[n]; nv[PKPM_HS_NODE_B + 2] = b2_n[n]; 
+  nv[PKPM_HS_NODE_A0] = a0_n[n]; nv[PKPM_HS_NODE_CH] = ch_n[n]; 
+  pkpm_harm_node_spec(nv); 
+  kw_rest[0] = nv[PKPM_HS_KW]; 
+  pkpm_harm_node_speed_rest_coeffs(nv, &kw_rest[1]); 
+  for (int e = 0; e < 2; ++e) { 
+    const double w = e == 0 ? w_lo : w_up; 
+    double U[8], T[8], lo, hi; 
+    for (int c = 0; c < 8; ++c) U[c] = e == 0 ? jlo_inv*un[c*25 + n] : jup_inv*un[(8 + c)*25 + n]; 
+    pkpm_harm_node_coupling(nv, w, U, T); 
+    pkpm_harm_node_bounds(nv, w, &lo, &hi); 
+    const double k = pkpm_harm_node_alpha_k(nv, w); 
+    const double ap = nv[PKPM_HS_NODE_A0] + nv[PKPM_HS_NODE_CH]*w + k; 
+    const double sl = ap + lo, sr = ap + hi; 
+    // the HLL flux against the empty exterior (below the lower edge, above the upper one): 
+    // wf (alpha U + T(U)) + wu U 
+    double wf = 0.0, wu = 0.0; 
+    if (e == 0) { 
+      if (sr < 0.0) { 
+        wf = 1.0; 
+      } else if (sl < 0.0) { 
+        wf = -sl/(sr - sl); wu = sl*sr/(sr - sl); 
+      } 
+    } else { 
+      if (sl > 0.0) { 
+        wf = 1.0; 
+      } else if (sr > 0.0) { 
+        wf = sr/(sr - sl); wu = -sl*sr/(sr - sl); 
+      } 
+    } 
+    for (int c = 0; c < 8; ++c) { 
+      Kn[(8*e + c)*25 + n] = wf*(k*U[c] + T[c]) + wu*U[c]; 
+      gn[(8*e + c)*25 + n] = wf*U[c]; 
+    } 
+  } 
+} 
+
+// The p=1 field h (gkyl basis) at the 4 Gauss-Legendre closure nodes. 
+GKYL_CU_DH void pkpm_vars_closure_2x_ser_p1_gauss(const double *h, double* GKYL_RESTRICT hq) 
+{ 
+  hq[0] = 0.5*h[3]-0.5*h[2]-0.5*h[1]+0.5*h[0]; 
+  hq[1] = -(0.5*h[3])+0.5*h[2]-0.5*h[1]+0.5*h[0]; 
+  hq[2] = -(0.5*h[3])-0.5*h[2]+0.5*h[1]+0.5*h[0]; 
+  hq[3] = 0.5*h[3]+0.5*h[2]+0.5*h[1]+0.5*h[0]; 
+} 
+
+// The closures at Gauss-Legendre node n, with the edge fluxes there. 
+// q: [field][node] values at the closure nodes (pkpm_vars_closure_2x_ser_p1_gauss) of the fields 
+//    [norm_moms (7), rhs_moms (7), bvar (3), K_lo (8), K_up (8), g_lo (8), g_up (8)]. 
+// sol: output [field][node]: [c_0, alpha_0, c_h, a_perp (3), flux_lo (8), flux_up (8)] (unset where 
+//      the closures are undefined). 
+// cond: output [1]: the determinant of the 3x3 system relative to its edge-free value (1 where that 
+//       is not positive). 
+// Returns 1 where the closures are undefined (M0 <= 0 or a non-positive determinant), 0 otherwise. 
+GKYL_CU_DH int pkpm_vars_closure_2x_ser_p1_solve_node(int n, double w_lo, double w_up, const double *q,
+  double* GKYL_RESTRICT sol, double* GKYL_RESTRICT cond) 
+{ 
+  const double n0_q = q[n], n2_q = q[4 + n], nG_q = q[8 + n], n1_q = q[12 + n]; 
+  const double mu_q[3] = {q[16 + n], q[20 + n], q[24 + n]}; 
+  const double r0_q = q[28 + n], r1_q = q[40 + n]; 
+  const double r2_q = q[32 + n] + 2.0*(q[36 + n]); 
+  const double rM_q[3] = {q[44 + n], q[48 + n], q[52 + n]}; 
+  const double b_q[3] = {q[56 + n], q[60 + n], q[64 + n]}; 
+  // the p=1 projections of the edge fluxes' parts at the node 
+  double Klo[8], Kup[8], glo[8], gup[8]; 
+  for (int c = 0; c < 8; ++c) { 
+    Klo[c] = q[(17 + c)*4 + n]; Kup[c] = q[(25 + c)*4 + n]; 
+    glo[c] = q[(33 + c)*4 + n]; gup[c] = q[(41 + c)*4 + n]; 
+  } 
+  // edge contributions to the moment rates: the k-th moment gains sgn_e w_e^k Phi_e per edge, 
+  // sgn_e = +1 lo, -1 up: closure part (alpha_0 + c w_e) g_e and known part K_e 
+  const double eF0 = glo[0] - gup[0]; 
+  const double eF1 = w_lo*glo[0] - w_up*gup[0]; 
+  const double eF2 = w_lo*w_lo*glo[0] - w_up*w_up*gup[0]; 
+  const double eF3 = w_lo*w_lo*w_lo*glo[0] - w_up*w_up*w_up*gup[0]; 
+  const double eG0 = glo[1] - gup[1]; 
+  const double eG1 = w_lo*glo[1] - w_up*gup[1]; 
+  const double KF0 = Klo[0] - Kup[0]; 
+  const double KF1 = w_lo*Klo[0] - w_up*Kup[0]; 
+  const double KF2 = w_lo*w_lo*Klo[0] - w_up*w_up*Kup[0]; 
+  const double KG0 = Klo[1] - Kup[1]; 
+  // perpendicular rows M0 a_perp + (c_0 + c) Q + alpha_0 A_a + c A_c = -P (b is a unit vector here) 
+  double P[3], Q[3], Aa[3], Ac[3], v[3]; 
+  for (int a = 0; a < 3; ++a) v[a] = rM_q[a] + Klo[2 + a] - Kup[2 + a]; 
+  pkpm_harm_perp(b_q, v, P); 
+  pkpm_harm_perp(b_q, mu_q, Q); 
+  for (int a = 0; a < 3; ++a) v[a] = glo[2 + a] - gup[2 + a]; 
+  pkpm_harm_perp(b_q, v, Aa); 
+  for (int a = 0; a < 3; ++a) v[a] = w_lo*glo[2 + a] - w_up*gup[2 + a]; 
+  pkpm_harm_perp(b_q, v, Ac); 
+  // eliminated into the energy row, which carries 2 mu . a_perp (Schur complement) 
+  const double fac = n0_q > 0.0 ? 2.0/n0_q : 0.0; 
+  const double sQQ = pkpm_harm_dot(Q, Q), sQP = pkpm_harm_dot(Q, P), sQA = pkpm_harm_dot(Q, Aa), sQC = pkpm_harm_dot(Q, Ac); 
+  // 3x3 system A [c_0, alpha_0, c] = rhs: configuration-pass rates + interior velocity-pass rates + edge rates = 0 
+  const double A00 = n0_q, A01 = eF0, A02 = eF1; 
+  const double A10 = n1_q, A11 = n0_q + eF1, A12 = n1_q + eF2; 
+  const double A20 = n2_q + 2.0*nG_q - fac*sQQ, A21 = 2.0*n1_q + eF2 + 2.0*eG0 - fac*sQA, A22 = 2.0*(n2_q + 2.0*nG_q) + eF3 + 2.0*eG1 - fac*(sQQ + sQC); 
+  const double b0 = -r0_q - KF0, b1 = -r1_q - KF1, b2 = -r2_q - KF2 - 2.0*KG0 + fac*sQP; 
+  const double det = A00*(A11*A22 - A12*A21) - A01*(A10*A22 - A12*A20) + A02*(A10*A21 - A11*A20); 
+  // conditioning proxy: the determinant relative to its edge-free value 
+  // n0 (2 n0 (M2 + 2 M0G) - 2 M1^2) (positive for admissible moments); a small or negative 
+  // ratio means the traces at the velocity-domain edges are not small 
+  const double det0 = n0_q*(2.0*n0_q*(n2_q + 2.0*nG_q) - 2.0*n1_q*n1_q); 
+  cond[0] = det0 > 0.0 ? det/det0 : 1.0; 
+  if (n0_q > 0.0 && det > 0.0) { 
+    const double c0_q = (b0*(A11*A22 - A12*A21) - A01*(b1*A22 - A12*b2) + A02*(b1*A21 - A11*b2))/det; 
+    const double a0_q = (A00*(b1*A22 - A12*b2) - b0*(A10*A22 - A12*A20) + A02*(A10*b2 - b1*A20))/det; 
+    const double c_q = (A00*(A11*b2 - b1*A21) - A01*(A10*b2 - b1*A20) + b0*(A10*A21 - A11*A20))/det; 
+    sol[n] = c0_q; sol[4 + n] = a0_q; sol[8 + n] = c_q; 
+    for (int a = 0; a < 3; ++a) 
+      sol[(3 + a)*4 + n] = -(P[a] + (c0_q + c_q)*Q[a] + Aa[a]*a0_q + Ac[a]*c_q)/n0_q; 
+    for (int c = 0; c < 8; ++c) { 
+      sol[(6 + c)*4 + n] = (a0_q + c_q*w_lo)*glo[c] + Klo[c]; 
+      sol[(14 + c)*4 + n] = (a0_q + c_q*w_up)*gup[c] + Kup[c]; 
+    } 
+    return 0; 
+  } 
+  return 1; 
+} 
+
+// The closures c_0, alpha_0, c_h (p=1) from their values sol at the closure nodes (pkpm_vars_closure_2x_ser_p1_solve_node). 
+GKYL_CU_DH void pkpm_vars_closure_2x_ser_p1_modal_closures(const double *sol, double* GKYL_RESTRICT c_0,
+  double* GKYL_RESTRICT alpha_0, double* GKYL_RESTRICT c_h) 
+{ 
+  const double *c0_s = &sol[0], *a0_s = &sol[4], *c_s = &sol[8]; 
+  c_0[0] = 0.5*c0_s[3]+0.5*c0_s[2]+0.5*c0_s[1]+0.5*c0_s[0]; 
+  c_0[1] = 0.5*c0_s[3]+0.5*c0_s[2]-0.5*c0_s[1]-0.5*c0_s[0]; 
+  c_0[2] = 0.5*c0_s[3]-0.5*c0_s[2]+0.5*c0_s[1]-0.5*c0_s[0]; 
+  c_0[3] = 0.5*c0_s[3]-0.5*c0_s[2]-0.5*c0_s[1]+0.5*c0_s[0]; 
+  alpha_0[0] = 0.5*a0_s[3]+0.5*a0_s[2]+0.5*a0_s[1]+0.5*a0_s[0]; 
+  alpha_0[1] = 0.5*a0_s[3]+0.5*a0_s[2]-0.5*a0_s[1]-0.5*a0_s[0]; 
+  alpha_0[2] = 0.5*a0_s[3]-0.5*a0_s[2]+0.5*a0_s[1]-0.5*a0_s[0]; 
+  alpha_0[3] = 0.5*a0_s[3]-0.5*a0_s[2]-0.5*a0_s[1]+0.5*a0_s[0]; 
+  c_h[0] = 0.5*c_s[3]+0.5*c_s[2]+0.5*c_s[1]+0.5*c_s[0]; 
+  c_h[1] = 0.5*c_s[3]+0.5*c_s[2]-0.5*c_s[1]-0.5*c_s[0]; 
+  c_h[2] = 0.5*c_s[3]-0.5*c_s[2]+0.5*c_s[1]-0.5*c_s[0]; 
+  c_h[3] = 0.5*c_s[3]-0.5*c_s[2]-0.5*c_s[1]+0.5*c_s[0]; 
+} 
+
+// One component of a_perp (p=1) from its values ap_s at the closure nodes. 
+GKYL_CU_DH void pkpm_vars_closure_2x_ser_p1_modal_perp(const double *ap_s, double* GKYL_RESTRICT a_perp) 
+{ 
+  a_perp[0] = (0.5)*ap_s[0] + (0.5)*ap_s[1] + (0.5)*ap_s[2] + (0.5)*ap_s[3]; 
+  a_perp[1] = (-0.5)*ap_s[0] + (-0.5)*ap_s[1] + (0.5)*ap_s[2] + (0.5)*ap_s[3]; 
+  a_perp[2] = (-0.5)*ap_s[0] + (0.5)*ap_s[1] + (-0.5)*ap_s[2] + (0.5)*ap_s[3]; 
+  a_perp[3] = (0.5)*ap_s[0] + (-0.5)*ap_s[1] + (-0.5)*ap_s[2] + (0.5)*ap_s[3]; 
+} 
+
+// The edge flux of one block in the stored face format from its values fl_s at the closure nodes. 
+GKYL_CU_DH void pkpm_vars_closure_2x_ser_p1_modal_flux(const double *fl_s, double* GKYL_RESTRICT flux) 
+{ 
+  flux[0] = (1.0)*fl_s[0] + (1.0)*fl_s[1] + (1.0)*fl_s[2] + (1.0)*fl_s[3]; 
+  flux[1] = (-1.4433756729740645)*fl_s[0] + (-1.4433756729740645)*fl_s[1] + (1.4433756729740645)*fl_s[2] + (1.4433756729740645)*fl_s[3]; 
+  flux[2] = (-1.4433756729740645)*fl_s[0] + (1.4433756729740645)*fl_s[1] + (-1.4433756729740645)*fl_s[2] + (1.4433756729740645)*fl_s[3]; 
+  flux[3] = (2.0833333333333335)*fl_s[0] + (-2.0833333333333335)*fl_s[1] + (-2.0833333333333335)*fl_s[2] + (2.0833333333333335)*fl_s[3]; 
+} 
+
+// The rate of the closure sources: max over the cell of |c_0| + 3 |c_h|, bounded by the absolute 
+// modal coefficients times the largest value of each mode. 
+GKYL_CU_DH double pkpm_vars_closure_2x_ser_p1_src(const double *c_0, const double *c_h) 
+{ 
+  double src = 0.0; 
+  src += 0.5*(fabs(c_0[0]) + 3.0*fabs(c_h[0])); 
+  src += 0.8660254037844386*(fabs(c_0[1]) + 3.0*fabs(c_h[1])); 
+  src += 0.8660254037844386*(fabs(c_0[2]) + 3.0*fabs(c_h[2])); 
+  src += 1.5*(fabs(c_0[3]) + 3.0*fabs(c_h[3])); 
+  return src; 
+} 
+
 GKYL_CU_DH int pkpm_vars_closure_2x_ser_p1(double w_lo, double w_up, const double *jacob_vel_lo, const double *jacob_vel_up,
   const double *norm_moms, const double *rhs_moms,
   const double *bvar, const double *wn, const double *theta, const double *alpha_0_prev, const double *c_h_prev,
@@ -91,473 +308,48 @@ GKYL_CU_DH int pkpm_vars_closure_2x_ser_p1(double w_lo, double w_up, const doubl
   // Returns the number of nodes where the closures are undefined (everything is zero in the cell then). 
  
   const double jlo_inv = 1.0/jacob_vel_lo[0], jup_inv = 1.0/jacob_vel_up[0]; 
-  const double *n0 = &norm_moms[0]; 
-  const double *n2 = &norm_moms[4]; 
-  const double *nG = &norm_moms[8]; 
-  const double *n1 = &norm_moms[12]; 
-  const double *r0 = &rhs_moms[0]; 
-  const double *r2 = &rhs_moms[4]; 
-  const double *rG = &rhs_moms[8]; 
-  const double *r1 = &rhs_moms[12]; 
-  const double *mu0 = &norm_moms[16]; 
-  const double *mu1 = &norm_moms[20]; 
-  const double *mu2 = &norm_moms[24]; 
-  const double *rM0 = &rhs_moms[16]; 
-  const double *rM1 = &rhs_moms[20]; 
-  const double *rM2 = &rhs_moms[24]; 
-  const double *b0 = &bvar[0]; 
-  const double *b1 = &bvar[4]; 
-  const double *b2 = &bvar[8]; 
- 
-  // The edge fluxes at the 25 w-face nodes, constructed as on the interior w faces (traces, raw 
-  // node values, HLL against the empty exterior with the previous closures): 
-  // Phi_e = K_e + (alpha_0 + c w_e) g_e, K_e = wf (k_e U + T(U)) + wu U, g_e = wf U, e = lower, upper. 
-  double tr[4], ulo[8][25], uup[8][25]; 
-  tr[0] = 1.5811388300841895*f_lo[7]-1.224744871391589*f_lo[3]+0.7071067811865475*f_lo[0]; 
-  tr[1] = 1.5811388300841895*f_lo[9]-1.224744871391589*f_lo[5]+0.7071067811865475*f_lo[1]; 
-  tr[2] = 1.5811388300841895*f_lo[10]-1.224744871391589*f_lo[6]+0.7071067811865475*f_lo[2]; 
-  tr[3] = 1.5811388300841895*f_lo[11]-1.224744871391589*f_lo[8]+0.7071067811865475*f_lo[4]; 
-  pkpm_vars_closure_2x_ser_p1_p1(tr, ulo[0]); 
-  tr[0] = 1.5811388300841895*f_up[7]+1.224744871391589*f_up[3]+0.7071067811865475*f_up[0]; 
-  tr[1] = 1.5811388300841895*f_up[9]+1.224744871391589*f_up[5]+0.7071067811865475*f_up[1]; 
-  tr[2] = 1.5811388300841895*f_up[10]+1.224744871391589*f_up[6]+0.7071067811865475*f_up[2]; 
-  tr[3] = 1.5811388300841895*f_up[11]+1.224744871391589*f_up[8]+0.7071067811865475*f_up[4]; 
-  pkpm_vars_closure_2x_ser_p1_p1(tr, uup[0]); 
-  tr[0] = 1.5811388300841895*f_lo[19]-1.224744871391589*f_lo[15]+0.7071067811865475*f_lo[12]; 
-  tr[1] = 1.5811388300841895*f_lo[21]-1.224744871391589*f_lo[17]+0.7071067811865475*f_lo[13]; 
-  tr[2] = 1.5811388300841895*f_lo[22]-1.224744871391589*f_lo[18]+0.7071067811865475*f_lo[14]; 
-  tr[3] = 1.5811388300841895*f_lo[23]-1.224744871391589*f_lo[20]+0.7071067811865475*f_lo[16]; 
-  pkpm_vars_closure_2x_ser_p1_p1(tr, ulo[1]); 
-  tr[0] = 1.5811388300841895*f_up[19]+1.224744871391589*f_up[15]+0.7071067811865475*f_up[12]; 
-  tr[1] = 1.5811388300841895*f_up[21]+1.224744871391589*f_up[17]+0.7071067811865475*f_up[13]; 
-  tr[2] = 1.5811388300841895*f_up[22]+1.224744871391589*f_up[18]+0.7071067811865475*f_up[14]; 
-  tr[3] = 1.5811388300841895*f_up[23]+1.224744871391589*f_up[20]+0.7071067811865475*f_up[16]; 
-  pkpm_vars_closure_2x_ser_p1_p1(tr, uup[1]); 
-  tr[0] = 1.5811388300841895*f_lo[31]-1.224744871391589*f_lo[27]+0.7071067811865475*f_lo[24]; 
-  tr[1] = 1.5811388300841895*f_lo[33]-1.224744871391589*f_lo[29]+0.7071067811865475*f_lo[25]; 
-  tr[2] = 1.5811388300841895*f_lo[34]-1.224744871391589*f_lo[30]+0.7071067811865475*f_lo[26]; 
-  tr[3] = 1.5811388300841895*f_lo[35]-1.224744871391589*f_lo[32]+0.7071067811865475*f_lo[28]; 
-  pkpm_vars_closure_2x_ser_p1_p1(tr, ulo[2]); 
-  tr[0] = 1.5811388300841895*f_up[31]+1.224744871391589*f_up[27]+0.7071067811865475*f_up[24]; 
-  tr[1] = 1.5811388300841895*f_up[33]+1.224744871391589*f_up[29]+0.7071067811865475*f_up[25]; 
-  tr[2] = 1.5811388300841895*f_up[34]+1.224744871391589*f_up[30]+0.7071067811865475*f_up[26]; 
-  tr[3] = 1.5811388300841895*f_up[35]+1.224744871391589*f_up[32]+0.7071067811865475*f_up[28]; 
-  pkpm_vars_closure_2x_ser_p1_p1(tr, uup[2]); 
-  tr[0] = 1.5811388300841895*f_lo[43]-1.224744871391589*f_lo[39]+0.7071067811865475*f_lo[36]; 
-  tr[1] = 1.5811388300841895*f_lo[45]-1.224744871391589*f_lo[41]+0.7071067811865475*f_lo[37]; 
-  tr[2] = 1.5811388300841895*f_lo[46]-1.224744871391589*f_lo[42]+0.7071067811865475*f_lo[38]; 
-  tr[3] = 1.5811388300841895*f_lo[47]-1.224744871391589*f_lo[44]+0.7071067811865475*f_lo[40]; 
-  pkpm_vars_closure_2x_ser_p1_p1(tr, ulo[3]); 
-  tr[0] = 1.5811388300841895*f_up[43]+1.224744871391589*f_up[39]+0.7071067811865475*f_up[36]; 
-  tr[1] = 1.5811388300841895*f_up[45]+1.224744871391589*f_up[41]+0.7071067811865475*f_up[37]; 
-  tr[2] = 1.5811388300841895*f_up[46]+1.224744871391589*f_up[42]+0.7071067811865475*f_up[38]; 
-  tr[3] = 1.5811388300841895*f_up[47]+1.224744871391589*f_up[44]+0.7071067811865475*f_up[40]; 
-  pkpm_vars_closure_2x_ser_p1_p1(tr, uup[3]); 
-  tr[0] = 1.5811388300841895*f_lo[55]-1.224744871391589*f_lo[51]+0.7071067811865475*f_lo[48]; 
-  tr[1] = 1.5811388300841895*f_lo[57]-1.224744871391589*f_lo[53]+0.7071067811865475*f_lo[49]; 
-  tr[2] = 1.5811388300841895*f_lo[58]-1.224744871391589*f_lo[54]+0.7071067811865475*f_lo[50]; 
-  tr[3] = 1.5811388300841895*f_lo[59]-1.224744871391589*f_lo[56]+0.7071067811865475*f_lo[52]; 
-  pkpm_vars_closure_2x_ser_p1_p1(tr, ulo[4]); 
-  tr[0] = 1.5811388300841895*f_up[55]+1.224744871391589*f_up[51]+0.7071067811865475*f_up[48]; 
-  tr[1] = 1.5811388300841895*f_up[57]+1.224744871391589*f_up[53]+0.7071067811865475*f_up[49]; 
-  tr[2] = 1.5811388300841895*f_up[58]+1.224744871391589*f_up[54]+0.7071067811865475*f_up[50]; 
-  tr[3] = 1.5811388300841895*f_up[59]+1.224744871391589*f_up[56]+0.7071067811865475*f_up[52]; 
-  pkpm_vars_closure_2x_ser_p1_p1(tr, uup[4]); 
-  tr[0] = 1.5811388300841895*f_lo[67]-1.224744871391589*f_lo[63]+0.7071067811865475*f_lo[60]; 
-  tr[1] = 1.5811388300841895*f_lo[69]-1.224744871391589*f_lo[65]+0.7071067811865475*f_lo[61]; 
-  tr[2] = 1.5811388300841895*f_lo[70]-1.224744871391589*f_lo[66]+0.7071067811865475*f_lo[62]; 
-  tr[3] = 1.5811388300841895*f_lo[71]-1.224744871391589*f_lo[68]+0.7071067811865475*f_lo[64]; 
-  pkpm_vars_closure_2x_ser_p1_p1(tr, ulo[5]); 
-  tr[0] = 1.5811388300841895*f_up[67]+1.224744871391589*f_up[63]+0.7071067811865475*f_up[60]; 
-  tr[1] = 1.5811388300841895*f_up[69]+1.224744871391589*f_up[65]+0.7071067811865475*f_up[61]; 
-  tr[2] = 1.5811388300841895*f_up[70]+1.224744871391589*f_up[66]+0.7071067811865475*f_up[62]; 
-  tr[3] = 1.5811388300841895*f_up[71]+1.224744871391589*f_up[68]+0.7071067811865475*f_up[64]; 
-  pkpm_vars_closure_2x_ser_p1_p1(tr, uup[5]); 
-  tr[0] = 1.5811388300841895*f_lo[79]-1.224744871391589*f_lo[75]+0.7071067811865475*f_lo[72]; 
-  tr[1] = 1.5811388300841895*f_lo[81]-1.224744871391589*f_lo[77]+0.7071067811865475*f_lo[73]; 
-  tr[2] = 1.5811388300841895*f_lo[82]-1.224744871391589*f_lo[78]+0.7071067811865475*f_lo[74]; 
-  tr[3] = 1.5811388300841895*f_lo[83]-1.224744871391589*f_lo[80]+0.7071067811865475*f_lo[76]; 
-  pkpm_vars_closure_2x_ser_p1_p1(tr, ulo[6]); 
-  tr[0] = 1.5811388300841895*f_up[79]+1.224744871391589*f_up[75]+0.7071067811865475*f_up[72]; 
-  tr[1] = 1.5811388300841895*f_up[81]+1.224744871391589*f_up[77]+0.7071067811865475*f_up[73]; 
-  tr[2] = 1.5811388300841895*f_up[82]+1.224744871391589*f_up[78]+0.7071067811865475*f_up[74]; 
-  tr[3] = 1.5811388300841895*f_up[83]+1.224744871391589*f_up[80]+0.7071067811865475*f_up[76]; 
-  pkpm_vars_closure_2x_ser_p1_p1(tr, uup[6]); 
-  tr[0] = 1.5811388300841895*f_lo[91]-1.224744871391589*f_lo[87]+0.7071067811865475*f_lo[84]; 
-  tr[1] = 1.5811388300841895*f_lo[93]-1.224744871391589*f_lo[89]+0.7071067811865475*f_lo[85]; 
-  tr[2] = 1.5811388300841895*f_lo[94]-1.224744871391589*f_lo[90]+0.7071067811865475*f_lo[86]; 
-  tr[3] = 1.5811388300841895*f_lo[95]-1.224744871391589*f_lo[92]+0.7071067811865475*f_lo[88]; 
-  pkpm_vars_closure_2x_ser_p1_p1(tr, ulo[7]); 
-  tr[0] = 1.5811388300841895*f_up[91]+1.224744871391589*f_up[87]+0.7071067811865475*f_up[84]; 
-  tr[1] = 1.5811388300841895*f_up[93]+1.224744871391589*f_up[89]+0.7071067811865475*f_up[85]; 
-  tr[2] = 1.5811388300841895*f_up[94]+1.224744871391589*f_up[90]+0.7071067811865475*f_up[86]; 
-  tr[3] = 1.5811388300841895*f_up[95]+1.224744871391589*f_up[92]+0.7071067811865475*f_up[88]; 
-  pkpm_vars_closure_2x_ser_p1_p1(tr, uup[7]); 
-  double th_n[25]; 
-  pkpm_vars_closure_2x_ser_p1_p1(theta, th_n); 
-  double b0_n[25]; 
-  pkpm_vars_closure_2x_ser_p1_p1(&bvar[0], b0_n); 
-  double b1_n[25]; 
-  pkpm_vars_closure_2x_ser_p1_p1(&bvar[4], b1_n); 
-  double b2_n[25]; 
-  pkpm_vars_closure_2x_ser_p1_p1(&bvar[8], b2_n); 
-  double a0_n[25]; 
-  pkpm_vars_closure_2x_ser_p1_p1(alpha_0_prev, a0_n); 
-  double ch_n[25]; 
-  pkpm_vars_closure_2x_ser_p1_p1(c_h_prev, ch_n); 
-  double Kn[2][8][25], gn[2][8][25], kw[25], rest[25][3]; 
-  for (int n = 0; n < 25; ++n) { 
-    double nv[PKPM_HS_NODE_NV]; 
-    for (int s = 0; s < PKPM_HS_W_END; ++s) nv[s] = wn[n*PKPM_HS_W_END + s]; 
-    nv[PKPM_HS_NODE_THETA] = th_n[n]; 
-    nv[PKPM_HS_NODE_B] = b0_n[n]; nv[PKPM_HS_NODE_B + 1] = b1_n[n]; nv[PKPM_HS_NODE_B + 2] = b2_n[n]; 
-    nv[PKPM_HS_NODE_A0] = a0_n[n]; nv[PKPM_HS_NODE_CH] = ch_n[n]; 
-    pkpm_harm_node_spec(nv); 
-    kw[n] = nv[PKPM_HS_KW]; 
-    pkpm_harm_node_speed_rest_coeffs(nv, rest[n]); 
-    for (int e = 0; e < 2; ++e) { 
-      const double w = e == 0 ? w_lo : w_up; 
-      double U[8], T[8], lo, hi; 
-      for (int c = 0; c < 8; ++c) U[c] = e == 0 ? jlo_inv*ulo[c][n] : jup_inv*uup[c][n]; 
-      pkpm_harm_node_coupling(nv, w, U, T); 
-      pkpm_harm_node_bounds(nv, w, &lo, &hi); 
-      const double k = pkpm_harm_node_alpha_k(nv, w); 
-      const double ap = nv[PKPM_HS_NODE_A0] + nv[PKPM_HS_NODE_CH]*w + k; 
-      const double sl = ap + lo, sr = ap + hi; 
-      // the HLL flux against the empty exterior (below the lower edge, above the upper one): 
-      // wf (alpha U + T(U)) + wu U 
-      double wf = 0.0, wu = 0.0; 
-      if (e == 0) { 
-        if (sr < 0.0) { 
-          wf = 1.0; 
-        } else if (sl < 0.0) { 
-          wf = -sl/(sr - sl); wu = sl*sr/(sr - sl); 
-        } 
-      } else { 
-        if (sl > 0.0) { 
-          wf = 1.0; 
-        } else if (sr > 0.0) { 
-          wf = sr/(sr - sl); wu = -sl*sr/(sr - sl); 
-        } 
-      } 
-      for (int c = 0; c < 8; ++c) { 
-        Kn[e][c][n] = wf*(k*U[c] + T[c]) + wu*U[c]; 
-        gn[e][c][n] = wf*U[c]; 
-      } 
-    } 
+  // the edge traces [e][block] and the fields of the w flux at the w-face nodes 
+  double un[400], fld[150]; 
+  for (int c = 0; c < 8; ++c) { 
+    pkpm_vars_closure_2x_ser_p1_trace_nodes(0, &f_lo[c*12], &un[c*25]); 
+    pkpm_vars_closure_2x_ser_p1_trace_nodes(1, &f_up[c*12], &un[(8 + c)*25]); 
   } 
-  double Kh[2][32], gh[2][32]; 
-  for (int e = 0; e < 2; ++e) { 
-    for (int c = 0; c < 8; ++c) { 
-      pkpm_vars_closure_2x_ser_p1_prj(Kn[e][c], &Kh[e][c*4]); 
-      pkpm_vars_closure_2x_ser_p1_prj(gn[e][c], &gh[e][c*4]); 
-    } 
+  pkpm_vars_closure_2x_ser_p1_p1(theta, &fld[0]); 
+  pkpm_vars_closure_2x_ser_p1_p1(&bvar[0], &fld[25]); 
+  pkpm_vars_closure_2x_ser_p1_p1(&bvar[4], &fld[50]); 
+  pkpm_vars_closure_2x_ser_p1_p1(&bvar[8], &fld[75]); 
+  pkpm_vars_closure_2x_ser_p1_p1(alpha_0_prev, &fld[100]); 
+  pkpm_vars_closure_2x_ser_p1_p1(c_h_prev, &fld[125]); 
+  // the edge fluxes' parts at the w-face nodes and their p=1 projections [K, g][e][block] 
+  double Kn[400], gn[400], kw_rest[25][4]; 
+  for (int n = 0; n < 25; ++n) 
+    pkpm_vars_closure_2x_ser_p1_wnode(n, w_lo, w_up, jlo_inv, jup_inv, wn, un, fld, Kn, gn, kw_rest[n]); 
+  double KG[128]; 
+  for (int j = 0; j < 16; ++j) { 
+    pkpm_vars_closure_2x_ser_p1_prj(&Kn[j*25], &KG[j*4]); 
+    pkpm_vars_closure_2x_ser_p1_prj(&gn[j*25], &KG[(16 + j)*4]); 
   } 
- 
-  // The closures at the 4 Gauss-Legendre nodes, with the edge fluxes' p=1 projections there. 
-  double c0_s[4] = {0.0}, a0_s[4] = {0.0}, c_s[4] = {0.0}; 
-  double ap_s[3][4] = {{0.0}}, flo_s[8][4] = {{0.0}}, fup_s[8][4] = {{0.0}}; 
+  // the fields at the closure nodes and the closures there 
+  double q[196]; 
+  for (int j = 0; j < 7; ++j) { 
+    pkpm_vars_closure_2x_ser_p1_gauss(&norm_moms[j*4], &q[j*4]); 
+    pkpm_vars_closure_2x_ser_p1_gauss(&rhs_moms[j*4], &q[(7 + j)*4]); 
+  } 
+  for (int j = 0; j < 3; ++j) pkpm_vars_closure_2x_ser_p1_gauss(&bvar[j*4], &q[(14 + j)*4]); 
+  for (int j = 0; j < 32; ++j) pkpm_vars_closure_2x_ser_p1_gauss(&KG[j*4], &q[(17 + j)*4]); 
+  double sol[88], cond_min = 1.0; 
   int num_null = 0; 
-  double cond_min = 1.0; 
- 
-  { 
-    const double n0_q = 0.5*n0[3]-0.5*n0[2]-0.5*n0[1]+0.5*n0[0]; 
-    const double n1_q = 0.5*n1[3]-0.5*n1[2]-0.5*n1[1]+0.5*n1[0]; 
-    const double n2_q = 0.5*n2[3]-0.5*n2[2]-0.5*n2[1]+0.5*n2[0]; 
-    const double nG_q = 0.5*nG[3]-0.5*nG[2]-0.5*nG[1]+0.5*nG[0]; 
-    const double r0_q = 0.5*r0[3]-0.5*r0[2]-0.5*r0[1]+0.5*r0[0]; 
-    const double r1_q = 0.5*r1[3]-0.5*r1[2]-0.5*r1[1]+0.5*r1[0]; 
-    const double r2_q = 0.5*r2[3]-0.5*r2[2]-0.5*r2[1]+0.5*r2[0] + 2.0*(0.5*rG[3]-0.5*rG[2]-0.5*rG[1]+0.5*rG[0]); 
-    const double mu_q[3] = {0.5*mu0[3]-0.5*mu0[2]-0.5*mu0[1]+0.5*mu0[0], 0.5*mu1[3]-0.5*mu1[2]-0.5*mu1[1]+0.5*mu1[0], 0.5*mu2[3]-0.5*mu2[2]-0.5*mu2[1]+0.5*mu2[0]}; 
-    const double rM_q[3] = {0.5*rM0[3]-0.5*rM0[2]-0.5*rM0[1]+0.5*rM0[0], 0.5*rM1[3]-0.5*rM1[2]-0.5*rM1[1]+0.5*rM1[0], 0.5*rM2[3]-0.5*rM2[2]-0.5*rM2[1]+0.5*rM2[0]}; 
-    const double b_q[3] = {0.5*b0[3]-0.5*b0[2]-0.5*b0[1]+0.5*b0[0], 0.5*b1[3]-0.5*b1[2]-0.5*b1[1]+0.5*b1[0], 0.5*b2[3]-0.5*b2[2]-0.5*b2[1]+0.5*b2[0]}; 
-    // the p=1 projections of the edge fluxes' parts at the node 
-    double Klo[8], Kup[8], glo[8], gup[8]; 
-    for (int c = 0; c < 8; ++c) { 
-      const double *h = &Kh[0][c*4]; 
-      Klo[c] = 0.5*h[3]-0.5*h[2]-0.5*h[1]+0.5*h[0]; 
-      h = &Kh[1][c*4]; 
-      Kup[c] = 0.5*h[3]-0.5*h[2]-0.5*h[1]+0.5*h[0]; 
-      h = &gh[0][c*4]; 
-      glo[c] = 0.5*h[3]-0.5*h[2]-0.5*h[1]+0.5*h[0]; 
-      h = &gh[1][c*4]; 
-      gup[c] = 0.5*h[3]-0.5*h[2]-0.5*h[1]+0.5*h[0]; 
-    } 
-    // edge contributions to the moment rates: the k-th moment gains sgn_e w_e^k Phi_e per edge, 
-    // sgn_e = +1 lo, -1 up: closure part (alpha_0 + c w_e) g_e and known part K_e 
-    const double eF0 = glo[0] - gup[0]; 
-    const double eF1 = w_lo*glo[0] - w_up*gup[0]; 
-    const double eF2 = w_lo*w_lo*glo[0] - w_up*w_up*gup[0]; 
-    const double eF3 = w_lo*w_lo*w_lo*glo[0] - w_up*w_up*w_up*gup[0]; 
-    const double eG0 = glo[1] - gup[1]; 
-    const double eG1 = w_lo*glo[1] - w_up*gup[1]; 
-    const double KF0 = Klo[0] - Kup[0]; 
-    const double KF1 = w_lo*Klo[0] - w_up*Kup[0]; 
-    const double KF2 = w_lo*w_lo*Klo[0] - w_up*w_up*Kup[0]; 
-    const double KG0 = Klo[1] - Kup[1]; 
-    // perpendicular rows M0 a_perp + (c_0 + c) Q + alpha_0 A_a + c A_c = -P (b is a unit vector here) 
-    double P[3], Q[3], Aa[3], Ac[3], v[3]; 
-    for (int a = 0; a < 3; ++a) v[a] = rM_q[a] + Klo[2 + a] - Kup[2 + a]; 
-    pkpm_harm_perp(b_q, v, P); 
-    pkpm_harm_perp(b_q, mu_q, Q); 
-    for (int a = 0; a < 3; ++a) v[a] = glo[2 + a] - gup[2 + a]; 
-    pkpm_harm_perp(b_q, v, Aa); 
-    for (int a = 0; a < 3; ++a) v[a] = w_lo*glo[2 + a] - w_up*gup[2 + a]; 
-    pkpm_harm_perp(b_q, v, Ac); 
-    // eliminated into the energy row, which carries 2 mu . a_perp (Schur complement) 
-    const double fac = n0_q > 0.0 ? 2.0/n0_q : 0.0; 
-    const double sQQ = pkpm_harm_dot(Q, Q), sQP = pkpm_harm_dot(Q, P), sQA = pkpm_harm_dot(Q, Aa), sQC = pkpm_harm_dot(Q, Ac); 
-    // 3x3 system A [c_0, alpha_0, c] = rhs: configuration-pass rates + interior velocity-pass rates + edge rates = 0 
-    const double A00 = n0_q, A01 = eF0, A02 = eF1; 
-    const double A10 = n1_q, A11 = n0_q + eF1, A12 = n1_q + eF2; 
-    const double A20 = n2_q + 2.0*nG_q - fac*sQQ, A21 = 2.0*n1_q + eF2 + 2.0*eG0 - fac*sQA, A22 = 2.0*(n2_q + 2.0*nG_q) + eF3 + 2.0*eG1 - fac*(sQQ + sQC); 
-    const double b0 = -r0_q - KF0, b1 = -r1_q - KF1, b2 = -r2_q - KF2 - 2.0*KG0 + fac*sQP; 
-    const double det = A00*(A11*A22 - A12*A21) - A01*(A10*A22 - A12*A20) + A02*(A10*A21 - A11*A20); 
-    // conditioning proxy: the determinant relative to its edge-free value 
-    // n0 (2 n0 (M2 + 2 M0G) - 2 M1^2) (positive for admissible moments); a small or negative 
-    // ratio means the traces at the velocity-domain edges are not small 
-    const double det0 = n0_q*(2.0*n0_q*(n2_q + 2.0*nG_q) - 2.0*n1_q*n1_q); 
-    if (det0 > 0.0) cond_min = fmin(cond_min, det/det0); 
-    if (n0_q > 0.0 && det > 0.0) { 
-      c0_s[0] = (b0*(A11*A22 - A12*A21) - A01*(b1*A22 - A12*b2) + A02*(b1*A21 - A11*b2))/det; 
-      a0_s[0] = (A00*(b1*A22 - A12*b2) - b0*(A10*A22 - A12*A20) + A02*(A10*b2 - b1*A20))/det; 
-      c_s[0] = (A00*(A11*b2 - b1*A21) - A01*(A10*b2 - b1*A20) + b0*(A10*A21 - A11*A20))/det; 
-      for (int a = 0; a < 3; ++a) 
-        ap_s[a][0] = -(P[a] + (c0_s[0] + c_s[0])*Q[a] + Aa[a]*a0_s[0] + Ac[a]*c_s[0])/n0_q; 
-      for (int c = 0; c < 8; ++c) { 
-        flo_s[c][0] = (a0_s[0] + c_s[0]*w_lo)*glo[c] + Klo[c]; 
-        fup_s[c][0] = (a0_s[0] + c_s[0]*w_up)*gup[c] + Kup[c]; 
-      } 
-    } else { 
-      num_null += 1; 
-    } 
+  for (int n = 0; n < 4; ++n) { 
+    double cond_n; 
+    num_null += pkpm_vars_closure_2x_ser_p1_solve_node(n, w_lo, w_up, q, sol, &cond_n); 
+    cond_min = fmin(cond_min, cond_n); 
   } 
-  { 
-    const double n0_q = -(0.5*n0[3])+0.5*n0[2]-0.5*n0[1]+0.5*n0[0]; 
-    const double n1_q = -(0.5*n1[3])+0.5*n1[2]-0.5*n1[1]+0.5*n1[0]; 
-    const double n2_q = -(0.5*n2[3])+0.5*n2[2]-0.5*n2[1]+0.5*n2[0]; 
-    const double nG_q = -(0.5*nG[3])+0.5*nG[2]-0.5*nG[1]+0.5*nG[0]; 
-    const double r0_q = -(0.5*r0[3])+0.5*r0[2]-0.5*r0[1]+0.5*r0[0]; 
-    const double r1_q = -(0.5*r1[3])+0.5*r1[2]-0.5*r1[1]+0.5*r1[0]; 
-    const double r2_q = -(0.5*r2[3])+0.5*r2[2]-0.5*r2[1]+0.5*r2[0] + 2.0*(-(0.5*rG[3])+0.5*rG[2]-0.5*rG[1]+0.5*rG[0]); 
-    const double mu_q[3] = {-(0.5*mu0[3])+0.5*mu0[2]-0.5*mu0[1]+0.5*mu0[0], -(0.5*mu1[3])+0.5*mu1[2]-0.5*mu1[1]+0.5*mu1[0], -(0.5*mu2[3])+0.5*mu2[2]-0.5*mu2[1]+0.5*mu2[0]}; 
-    const double rM_q[3] = {-(0.5*rM0[3])+0.5*rM0[2]-0.5*rM0[1]+0.5*rM0[0], -(0.5*rM1[3])+0.5*rM1[2]-0.5*rM1[1]+0.5*rM1[0], -(0.5*rM2[3])+0.5*rM2[2]-0.5*rM2[1]+0.5*rM2[0]}; 
-    const double b_q[3] = {-(0.5*b0[3])+0.5*b0[2]-0.5*b0[1]+0.5*b0[0], -(0.5*b1[3])+0.5*b1[2]-0.5*b1[1]+0.5*b1[0], -(0.5*b2[3])+0.5*b2[2]-0.5*b2[1]+0.5*b2[0]}; 
-    // the p=1 projections of the edge fluxes' parts at the node 
-    double Klo[8], Kup[8], glo[8], gup[8]; 
-    for (int c = 0; c < 8; ++c) { 
-      const double *h = &Kh[0][c*4]; 
-      Klo[c] = -(0.5*h[3])+0.5*h[2]-0.5*h[1]+0.5*h[0]; 
-      h = &Kh[1][c*4]; 
-      Kup[c] = -(0.5*h[3])+0.5*h[2]-0.5*h[1]+0.5*h[0]; 
-      h = &gh[0][c*4]; 
-      glo[c] = -(0.5*h[3])+0.5*h[2]-0.5*h[1]+0.5*h[0]; 
-      h = &gh[1][c*4]; 
-      gup[c] = -(0.5*h[3])+0.5*h[2]-0.5*h[1]+0.5*h[0]; 
-    } 
-    // edge contributions to the moment rates: the k-th moment gains sgn_e w_e^k Phi_e per edge, 
-    // sgn_e = +1 lo, -1 up: closure part (alpha_0 + c w_e) g_e and known part K_e 
-    const double eF0 = glo[0] - gup[0]; 
-    const double eF1 = w_lo*glo[0] - w_up*gup[0]; 
-    const double eF2 = w_lo*w_lo*glo[0] - w_up*w_up*gup[0]; 
-    const double eF3 = w_lo*w_lo*w_lo*glo[0] - w_up*w_up*w_up*gup[0]; 
-    const double eG0 = glo[1] - gup[1]; 
-    const double eG1 = w_lo*glo[1] - w_up*gup[1]; 
-    const double KF0 = Klo[0] - Kup[0]; 
-    const double KF1 = w_lo*Klo[0] - w_up*Kup[0]; 
-    const double KF2 = w_lo*w_lo*Klo[0] - w_up*w_up*Kup[0]; 
-    const double KG0 = Klo[1] - Kup[1]; 
-    // perpendicular rows M0 a_perp + (c_0 + c) Q + alpha_0 A_a + c A_c = -P (b is a unit vector here) 
-    double P[3], Q[3], Aa[3], Ac[3], v[3]; 
-    for (int a = 0; a < 3; ++a) v[a] = rM_q[a] + Klo[2 + a] - Kup[2 + a]; 
-    pkpm_harm_perp(b_q, v, P); 
-    pkpm_harm_perp(b_q, mu_q, Q); 
-    for (int a = 0; a < 3; ++a) v[a] = glo[2 + a] - gup[2 + a]; 
-    pkpm_harm_perp(b_q, v, Aa); 
-    for (int a = 0; a < 3; ++a) v[a] = w_lo*glo[2 + a] - w_up*gup[2 + a]; 
-    pkpm_harm_perp(b_q, v, Ac); 
-    // eliminated into the energy row, which carries 2 mu . a_perp (Schur complement) 
-    const double fac = n0_q > 0.0 ? 2.0/n0_q : 0.0; 
-    const double sQQ = pkpm_harm_dot(Q, Q), sQP = pkpm_harm_dot(Q, P), sQA = pkpm_harm_dot(Q, Aa), sQC = pkpm_harm_dot(Q, Ac); 
-    // 3x3 system A [c_0, alpha_0, c] = rhs: configuration-pass rates + interior velocity-pass rates + edge rates = 0 
-    const double A00 = n0_q, A01 = eF0, A02 = eF1; 
-    const double A10 = n1_q, A11 = n0_q + eF1, A12 = n1_q + eF2; 
-    const double A20 = n2_q + 2.0*nG_q - fac*sQQ, A21 = 2.0*n1_q + eF2 + 2.0*eG0 - fac*sQA, A22 = 2.0*(n2_q + 2.0*nG_q) + eF3 + 2.0*eG1 - fac*(sQQ + sQC); 
-    const double b0 = -r0_q - KF0, b1 = -r1_q - KF1, b2 = -r2_q - KF2 - 2.0*KG0 + fac*sQP; 
-    const double det = A00*(A11*A22 - A12*A21) - A01*(A10*A22 - A12*A20) + A02*(A10*A21 - A11*A20); 
-    // conditioning proxy: the determinant relative to its edge-free value 
-    // n0 (2 n0 (M2 + 2 M0G) - 2 M1^2) (positive for admissible moments); a small or negative 
-    // ratio means the traces at the velocity-domain edges are not small 
-    const double det0 = n0_q*(2.0*n0_q*(n2_q + 2.0*nG_q) - 2.0*n1_q*n1_q); 
-    if (det0 > 0.0) cond_min = fmin(cond_min, det/det0); 
-    if (n0_q > 0.0 && det > 0.0) { 
-      c0_s[1] = (b0*(A11*A22 - A12*A21) - A01*(b1*A22 - A12*b2) + A02*(b1*A21 - A11*b2))/det; 
-      a0_s[1] = (A00*(b1*A22 - A12*b2) - b0*(A10*A22 - A12*A20) + A02*(A10*b2 - b1*A20))/det; 
-      c_s[1] = (A00*(A11*b2 - b1*A21) - A01*(A10*b2 - b1*A20) + b0*(A10*A21 - A11*A20))/det; 
-      for (int a = 0; a < 3; ++a) 
-        ap_s[a][1] = -(P[a] + (c0_s[1] + c_s[1])*Q[a] + Aa[a]*a0_s[1] + Ac[a]*c_s[1])/n0_q; 
-      for (int c = 0; c < 8; ++c) { 
-        flo_s[c][1] = (a0_s[1] + c_s[1]*w_lo)*glo[c] + Klo[c]; 
-        fup_s[c][1] = (a0_s[1] + c_s[1]*w_up)*gup[c] + Kup[c]; 
-      } 
-    } else { 
-      num_null += 1; 
-    } 
-  } 
-  { 
-    const double n0_q = -(0.5*n0[3])-0.5*n0[2]+0.5*n0[1]+0.5*n0[0]; 
-    const double n1_q = -(0.5*n1[3])-0.5*n1[2]+0.5*n1[1]+0.5*n1[0]; 
-    const double n2_q = -(0.5*n2[3])-0.5*n2[2]+0.5*n2[1]+0.5*n2[0]; 
-    const double nG_q = -(0.5*nG[3])-0.5*nG[2]+0.5*nG[1]+0.5*nG[0]; 
-    const double r0_q = -(0.5*r0[3])-0.5*r0[2]+0.5*r0[1]+0.5*r0[0]; 
-    const double r1_q = -(0.5*r1[3])-0.5*r1[2]+0.5*r1[1]+0.5*r1[0]; 
-    const double r2_q = -(0.5*r2[3])-0.5*r2[2]+0.5*r2[1]+0.5*r2[0] + 2.0*(-(0.5*rG[3])-0.5*rG[2]+0.5*rG[1]+0.5*rG[0]); 
-    const double mu_q[3] = {-(0.5*mu0[3])-0.5*mu0[2]+0.5*mu0[1]+0.5*mu0[0], -(0.5*mu1[3])-0.5*mu1[2]+0.5*mu1[1]+0.5*mu1[0], -(0.5*mu2[3])-0.5*mu2[2]+0.5*mu2[1]+0.5*mu2[0]}; 
-    const double rM_q[3] = {-(0.5*rM0[3])-0.5*rM0[2]+0.5*rM0[1]+0.5*rM0[0], -(0.5*rM1[3])-0.5*rM1[2]+0.5*rM1[1]+0.5*rM1[0], -(0.5*rM2[3])-0.5*rM2[2]+0.5*rM2[1]+0.5*rM2[0]}; 
-    const double b_q[3] = {-(0.5*b0[3])-0.5*b0[2]+0.5*b0[1]+0.5*b0[0], -(0.5*b1[3])-0.5*b1[2]+0.5*b1[1]+0.5*b1[0], -(0.5*b2[3])-0.5*b2[2]+0.5*b2[1]+0.5*b2[0]}; 
-    // the p=1 projections of the edge fluxes' parts at the node 
-    double Klo[8], Kup[8], glo[8], gup[8]; 
-    for (int c = 0; c < 8; ++c) { 
-      const double *h = &Kh[0][c*4]; 
-      Klo[c] = -(0.5*h[3])-0.5*h[2]+0.5*h[1]+0.5*h[0]; 
-      h = &Kh[1][c*4]; 
-      Kup[c] = -(0.5*h[3])-0.5*h[2]+0.5*h[1]+0.5*h[0]; 
-      h = &gh[0][c*4]; 
-      glo[c] = -(0.5*h[3])-0.5*h[2]+0.5*h[1]+0.5*h[0]; 
-      h = &gh[1][c*4]; 
-      gup[c] = -(0.5*h[3])-0.5*h[2]+0.5*h[1]+0.5*h[0]; 
-    } 
-    // edge contributions to the moment rates: the k-th moment gains sgn_e w_e^k Phi_e per edge, 
-    // sgn_e = +1 lo, -1 up: closure part (alpha_0 + c w_e) g_e and known part K_e 
-    const double eF0 = glo[0] - gup[0]; 
-    const double eF1 = w_lo*glo[0] - w_up*gup[0]; 
-    const double eF2 = w_lo*w_lo*glo[0] - w_up*w_up*gup[0]; 
-    const double eF3 = w_lo*w_lo*w_lo*glo[0] - w_up*w_up*w_up*gup[0]; 
-    const double eG0 = glo[1] - gup[1]; 
-    const double eG1 = w_lo*glo[1] - w_up*gup[1]; 
-    const double KF0 = Klo[0] - Kup[0]; 
-    const double KF1 = w_lo*Klo[0] - w_up*Kup[0]; 
-    const double KF2 = w_lo*w_lo*Klo[0] - w_up*w_up*Kup[0]; 
-    const double KG0 = Klo[1] - Kup[1]; 
-    // perpendicular rows M0 a_perp + (c_0 + c) Q + alpha_0 A_a + c A_c = -P (b is a unit vector here) 
-    double P[3], Q[3], Aa[3], Ac[3], v[3]; 
-    for (int a = 0; a < 3; ++a) v[a] = rM_q[a] + Klo[2 + a] - Kup[2 + a]; 
-    pkpm_harm_perp(b_q, v, P); 
-    pkpm_harm_perp(b_q, mu_q, Q); 
-    for (int a = 0; a < 3; ++a) v[a] = glo[2 + a] - gup[2 + a]; 
-    pkpm_harm_perp(b_q, v, Aa); 
-    for (int a = 0; a < 3; ++a) v[a] = w_lo*glo[2 + a] - w_up*gup[2 + a]; 
-    pkpm_harm_perp(b_q, v, Ac); 
-    // eliminated into the energy row, which carries 2 mu . a_perp (Schur complement) 
-    const double fac = n0_q > 0.0 ? 2.0/n0_q : 0.0; 
-    const double sQQ = pkpm_harm_dot(Q, Q), sQP = pkpm_harm_dot(Q, P), sQA = pkpm_harm_dot(Q, Aa), sQC = pkpm_harm_dot(Q, Ac); 
-    // 3x3 system A [c_0, alpha_0, c] = rhs: configuration-pass rates + interior velocity-pass rates + edge rates = 0 
-    const double A00 = n0_q, A01 = eF0, A02 = eF1; 
-    const double A10 = n1_q, A11 = n0_q + eF1, A12 = n1_q + eF2; 
-    const double A20 = n2_q + 2.0*nG_q - fac*sQQ, A21 = 2.0*n1_q + eF2 + 2.0*eG0 - fac*sQA, A22 = 2.0*(n2_q + 2.0*nG_q) + eF3 + 2.0*eG1 - fac*(sQQ + sQC); 
-    const double b0 = -r0_q - KF0, b1 = -r1_q - KF1, b2 = -r2_q - KF2 - 2.0*KG0 + fac*sQP; 
-    const double det = A00*(A11*A22 - A12*A21) - A01*(A10*A22 - A12*A20) + A02*(A10*A21 - A11*A20); 
-    // conditioning proxy: the determinant relative to its edge-free value 
-    // n0 (2 n0 (M2 + 2 M0G) - 2 M1^2) (positive for admissible moments); a small or negative 
-    // ratio means the traces at the velocity-domain edges are not small 
-    const double det0 = n0_q*(2.0*n0_q*(n2_q + 2.0*nG_q) - 2.0*n1_q*n1_q); 
-    if (det0 > 0.0) cond_min = fmin(cond_min, det/det0); 
-    if (n0_q > 0.0 && det > 0.0) { 
-      c0_s[2] = (b0*(A11*A22 - A12*A21) - A01*(b1*A22 - A12*b2) + A02*(b1*A21 - A11*b2))/det; 
-      a0_s[2] = (A00*(b1*A22 - A12*b2) - b0*(A10*A22 - A12*A20) + A02*(A10*b2 - b1*A20))/det; 
-      c_s[2] = (A00*(A11*b2 - b1*A21) - A01*(A10*b2 - b1*A20) + b0*(A10*A21 - A11*A20))/det; 
-      for (int a = 0; a < 3; ++a) 
-        ap_s[a][2] = -(P[a] + (c0_s[2] + c_s[2])*Q[a] + Aa[a]*a0_s[2] + Ac[a]*c_s[2])/n0_q; 
-      for (int c = 0; c < 8; ++c) { 
-        flo_s[c][2] = (a0_s[2] + c_s[2]*w_lo)*glo[c] + Klo[c]; 
-        fup_s[c][2] = (a0_s[2] + c_s[2]*w_up)*gup[c] + Kup[c]; 
-      } 
-    } else { 
-      num_null += 1; 
-    } 
-  } 
-  { 
-    const double n0_q = 0.5*n0[3]+0.5*n0[2]+0.5*n0[1]+0.5*n0[0]; 
-    const double n1_q = 0.5*n1[3]+0.5*n1[2]+0.5*n1[1]+0.5*n1[0]; 
-    const double n2_q = 0.5*n2[3]+0.5*n2[2]+0.5*n2[1]+0.5*n2[0]; 
-    const double nG_q = 0.5*nG[3]+0.5*nG[2]+0.5*nG[1]+0.5*nG[0]; 
-    const double r0_q = 0.5*r0[3]+0.5*r0[2]+0.5*r0[1]+0.5*r0[0]; 
-    const double r1_q = 0.5*r1[3]+0.5*r1[2]+0.5*r1[1]+0.5*r1[0]; 
-    const double r2_q = 0.5*r2[3]+0.5*r2[2]+0.5*r2[1]+0.5*r2[0] + 2.0*(0.5*rG[3]+0.5*rG[2]+0.5*rG[1]+0.5*rG[0]); 
-    const double mu_q[3] = {0.5*mu0[3]+0.5*mu0[2]+0.5*mu0[1]+0.5*mu0[0], 0.5*mu1[3]+0.5*mu1[2]+0.5*mu1[1]+0.5*mu1[0], 0.5*mu2[3]+0.5*mu2[2]+0.5*mu2[1]+0.5*mu2[0]}; 
-    const double rM_q[3] = {0.5*rM0[3]+0.5*rM0[2]+0.5*rM0[1]+0.5*rM0[0], 0.5*rM1[3]+0.5*rM1[2]+0.5*rM1[1]+0.5*rM1[0], 0.5*rM2[3]+0.5*rM2[2]+0.5*rM2[1]+0.5*rM2[0]}; 
-    const double b_q[3] = {0.5*b0[3]+0.5*b0[2]+0.5*b0[1]+0.5*b0[0], 0.5*b1[3]+0.5*b1[2]+0.5*b1[1]+0.5*b1[0], 0.5*b2[3]+0.5*b2[2]+0.5*b2[1]+0.5*b2[0]}; 
-    // the p=1 projections of the edge fluxes' parts at the node 
-    double Klo[8], Kup[8], glo[8], gup[8]; 
-    for (int c = 0; c < 8; ++c) { 
-      const double *h = &Kh[0][c*4]; 
-      Klo[c] = 0.5*h[3]+0.5*h[2]+0.5*h[1]+0.5*h[0]; 
-      h = &Kh[1][c*4]; 
-      Kup[c] = 0.5*h[3]+0.5*h[2]+0.5*h[1]+0.5*h[0]; 
-      h = &gh[0][c*4]; 
-      glo[c] = 0.5*h[3]+0.5*h[2]+0.5*h[1]+0.5*h[0]; 
-      h = &gh[1][c*4]; 
-      gup[c] = 0.5*h[3]+0.5*h[2]+0.5*h[1]+0.5*h[0]; 
-    } 
-    // edge contributions to the moment rates: the k-th moment gains sgn_e w_e^k Phi_e per edge, 
-    // sgn_e = +1 lo, -1 up: closure part (alpha_0 + c w_e) g_e and known part K_e 
-    const double eF0 = glo[0] - gup[0]; 
-    const double eF1 = w_lo*glo[0] - w_up*gup[0]; 
-    const double eF2 = w_lo*w_lo*glo[0] - w_up*w_up*gup[0]; 
-    const double eF3 = w_lo*w_lo*w_lo*glo[0] - w_up*w_up*w_up*gup[0]; 
-    const double eG0 = glo[1] - gup[1]; 
-    const double eG1 = w_lo*glo[1] - w_up*gup[1]; 
-    const double KF0 = Klo[0] - Kup[0]; 
-    const double KF1 = w_lo*Klo[0] - w_up*Kup[0]; 
-    const double KF2 = w_lo*w_lo*Klo[0] - w_up*w_up*Kup[0]; 
-    const double KG0 = Klo[1] - Kup[1]; 
-    // perpendicular rows M0 a_perp + (c_0 + c) Q + alpha_0 A_a + c A_c = -P (b is a unit vector here) 
-    double P[3], Q[3], Aa[3], Ac[3], v[3]; 
-    for (int a = 0; a < 3; ++a) v[a] = rM_q[a] + Klo[2 + a] - Kup[2 + a]; 
-    pkpm_harm_perp(b_q, v, P); 
-    pkpm_harm_perp(b_q, mu_q, Q); 
-    for (int a = 0; a < 3; ++a) v[a] = glo[2 + a] - gup[2 + a]; 
-    pkpm_harm_perp(b_q, v, Aa); 
-    for (int a = 0; a < 3; ++a) v[a] = w_lo*glo[2 + a] - w_up*gup[2 + a]; 
-    pkpm_harm_perp(b_q, v, Ac); 
-    // eliminated into the energy row, which carries 2 mu . a_perp (Schur complement) 
-    const double fac = n0_q > 0.0 ? 2.0/n0_q : 0.0; 
-    const double sQQ = pkpm_harm_dot(Q, Q), sQP = pkpm_harm_dot(Q, P), sQA = pkpm_harm_dot(Q, Aa), sQC = pkpm_harm_dot(Q, Ac); 
-    // 3x3 system A [c_0, alpha_0, c] = rhs: configuration-pass rates + interior velocity-pass rates + edge rates = 0 
-    const double A00 = n0_q, A01 = eF0, A02 = eF1; 
-    const double A10 = n1_q, A11 = n0_q + eF1, A12 = n1_q + eF2; 
-    const double A20 = n2_q + 2.0*nG_q - fac*sQQ, A21 = 2.0*n1_q + eF2 + 2.0*eG0 - fac*sQA, A22 = 2.0*(n2_q + 2.0*nG_q) + eF3 + 2.0*eG1 - fac*(sQQ + sQC); 
-    const double b0 = -r0_q - KF0, b1 = -r1_q - KF1, b2 = -r2_q - KF2 - 2.0*KG0 + fac*sQP; 
-    const double det = A00*(A11*A22 - A12*A21) - A01*(A10*A22 - A12*A20) + A02*(A10*A21 - A11*A20); 
-    // conditioning proxy: the determinant relative to its edge-free value 
-    // n0 (2 n0 (M2 + 2 M0G) - 2 M1^2) (positive for admissible moments); a small or negative 
-    // ratio means the traces at the velocity-domain edges are not small 
-    const double det0 = n0_q*(2.0*n0_q*(n2_q + 2.0*nG_q) - 2.0*n1_q*n1_q); 
-    if (det0 > 0.0) cond_min = fmin(cond_min, det/det0); 
-    if (n0_q > 0.0 && det > 0.0) { 
-      c0_s[3] = (b0*(A11*A22 - A12*A21) - A01*(b1*A22 - A12*b2) + A02*(b1*A21 - A11*b2))/det; 
-      a0_s[3] = (A00*(b1*A22 - A12*b2) - b0*(A10*A22 - A12*A20) + A02*(A10*b2 - b1*A20))/det; 
-      c_s[3] = (A00*(A11*b2 - b1*A21) - A01*(A10*b2 - b1*A20) + b0*(A10*A21 - A11*A20))/det; 
-      for (int a = 0; a < 3; ++a) 
-        ap_s[a][3] = -(P[a] + (c0_s[3] + c_s[3])*Q[a] + Aa[a]*a0_s[3] + Ac[a]*c_s[3])/n0_q; 
-      for (int c = 0; c < 8; ++c) { 
-        flo_s[c][3] = (a0_s[3] + c_s[3]*w_lo)*glo[c] + Klo[c]; 
-        fup_s[c][3] = (a0_s[3] + c_s[3]*w_up)*gup[c] + Kup[c]; 
-      } 
-    } else { 
-      num_null += 1; 
-    } 
-  } 
- 
   cond[0] = cond_min; 
   if (num_null > 0) { 
     // a node with M0 <= 0 or a non-positive determinant zeroes everything in the cell (the 
     // closures it would have needed are not applied); the rate is that of the known w fluxes 
-    for (int n = 0; n < 25; ++n) { 
-      rate_coef[3*n] = rest[n][0]; 
-      rate_coef[3*n + 1] = fabs(kw[n]) + rest[n][1]; 
-      rate_coef[3*n + 2] = rest[n][2]; 
-    } 
+    for (int n = 0; n < 25; ++n) 
+      pkpm_vars_closure_node_rate(kw_rest[n], 0.0, 0.0, &rate_coef[3*n]); 
     rate_coef[75] = 0.0; 
     for (int k = 0; k < 4; ++k) { 
       c_0[k] = 0.0; alpha_0[k] = 0.0; c_h[k] = 0.0; 
@@ -570,52 +362,19 @@ GKYL_CU_DH int pkpm_vars_closure_2x_ser_p1(double w_lo, double w_up, const doubl
     } 
     return num_null; 
   } 
- 
-  c_0[0] = 0.5*c0_s[3]+0.5*c0_s[2]+0.5*c0_s[1]+0.5*c0_s[0]; 
-  c_0[1] = 0.5*c0_s[3]+0.5*c0_s[2]-0.5*c0_s[1]-0.5*c0_s[0]; 
-  c_0[2] = 0.5*c0_s[3]-0.5*c0_s[2]+0.5*c0_s[1]-0.5*c0_s[0]; 
-  c_0[3] = 0.5*c0_s[3]-0.5*c0_s[2]-0.5*c0_s[1]+0.5*c0_s[0]; 
-  alpha_0[0] = 0.5*a0_s[3]+0.5*a0_s[2]+0.5*a0_s[1]+0.5*a0_s[0]; 
-  alpha_0[1] = 0.5*a0_s[3]+0.5*a0_s[2]-0.5*a0_s[1]-0.5*a0_s[0]; 
-  alpha_0[2] = 0.5*a0_s[3]-0.5*a0_s[2]+0.5*a0_s[1]-0.5*a0_s[0]; 
-  alpha_0[3] = 0.5*a0_s[3]-0.5*a0_s[2]-0.5*a0_s[1]+0.5*a0_s[0]; 
-  c_h[0] = 0.5*c_s[3]+0.5*c_s[2]+0.5*c_s[1]+0.5*c_s[0]; 
-  c_h[1] = 0.5*c_s[3]+0.5*c_s[2]-0.5*c_s[1]-0.5*c_s[0]; 
-  c_h[2] = 0.5*c_s[3]-0.5*c_s[2]+0.5*c_s[1]-0.5*c_s[0]; 
-  c_h[3] = 0.5*c_s[3]-0.5*c_s[2]-0.5*c_s[1]+0.5*c_s[0]; 
- 
-  for (int a = 0; a < 3; ++a) { 
-    a_perp[a*4 + 0] = (0.5)*ap_s[a][0] + (0.5)*ap_s[a][1] + (0.5)*ap_s[a][2] + (0.5)*ap_s[a][3]; 
-    a_perp[a*4 + 1] = (-0.5)*ap_s[a][0] + (-0.5)*ap_s[a][1] + (0.5)*ap_s[a][2] + (0.5)*ap_s[a][3]; 
-    a_perp[a*4 + 2] = (-0.5)*ap_s[a][0] + (0.5)*ap_s[a][1] + (-0.5)*ap_s[a][2] + (0.5)*ap_s[a][3]; 
-    a_perp[a*4 + 3] = (0.5)*ap_s[a][0] + (-0.5)*ap_s[a][1] + (-0.5)*ap_s[a][2] + (0.5)*ap_s[a][3]; 
-  } 
+  pkpm_vars_closure_2x_ser_p1_modal_closures(sol, c_0, alpha_0, c_h); 
+  for (int a = 0; a < 3; ++a) pkpm_vars_closure_2x_ser_p1_modal_perp(&sol[(3 + a)*4], &a_perp[a*4]); 
   for (int c = 0; c < 8; ++c) { 
-    flux_lo[c*4 + 0] = (1.0)*flo_s[c][0] + (1.0)*flo_s[c][1] + (1.0)*flo_s[c][2] + (1.0)*flo_s[c][3]; 
-    flux_up[c*4 + 0] = (1.0)*fup_s[c][0] + (1.0)*fup_s[c][1] + (1.0)*fup_s[c][2] + (1.0)*fup_s[c][3]; 
-    flux_lo[c*4 + 1] = (-1.4433756729740645)*flo_s[c][0] + (-1.4433756729740645)*flo_s[c][1] + (1.4433756729740645)*flo_s[c][2] + (1.4433756729740645)*flo_s[c][3]; 
-    flux_up[c*4 + 1] = (-1.4433756729740645)*fup_s[c][0] + (-1.4433756729740645)*fup_s[c][1] + (1.4433756729740645)*fup_s[c][2] + (1.4433756729740645)*fup_s[c][3]; 
-    flux_lo[c*4 + 2] = (-1.4433756729740645)*flo_s[c][0] + (1.4433756729740645)*flo_s[c][1] + (-1.4433756729740645)*flo_s[c][2] + (1.4433756729740645)*flo_s[c][3]; 
-    flux_up[c*4 + 2] = (-1.4433756729740645)*fup_s[c][0] + (1.4433756729740645)*fup_s[c][1] + (-1.4433756729740645)*fup_s[c][2] + (1.4433756729740645)*fup_s[c][3]; 
-    flux_lo[c*4 + 3] = (2.0833333333333335)*flo_s[c][0] + (-2.0833333333333335)*flo_s[c][1] + (-2.0833333333333335)*flo_s[c][2] + (2.0833333333333335)*flo_s[c][3]; 
-    flux_up[c*4 + 3] = (2.0833333333333335)*fup_s[c][0] + (-2.0833333333333335)*fup_s[c][1] + (-2.0833333333333335)*fup_s[c][2] + (2.0833333333333335)*fup_s[c][3]; 
+    pkpm_vars_closure_2x_ser_p1_modal_flux(&sol[(6 + c)*4], &flux_lo[c*4]); 
+    pkpm_vars_closure_2x_ser_p1_modal_flux(&sol[(14 + c)*4], &flux_up[c*4]); 
   } 
  
   // the bound of the w-flux speed at the nodes and the source rate, with the new closures 
   double a0f[25], cf[25]; 
   pkpm_vars_closure_2x_ser_p1_p1(alpha_0, a0f); 
   pkpm_vars_closure_2x_ser_p1_p1(c_h, cf); 
-  for (int n = 0; n < 25; ++n) { 
-    rate_coef[3*n] = fabs(a0f[n]) + rest[n][0]; 
-    rate_coef[3*n + 1] = fabs(cf[n] + kw[n]) + rest[n][1]; 
-    rate_coef[3*n + 2] = rest[n][2]; 
-  } 
-  double src = 0.0; 
-  src += 0.5*(fabs(c_0[0]) + 3.0*fabs(c_h[0])); 
-  src += 0.8660254037844386*(fabs(c_0[1]) + 3.0*fabs(c_h[1])); 
-  src += 0.8660254037844386*(fabs(c_0[2]) + 3.0*fabs(c_h[2])); 
-  src += 1.5*(fabs(c_0[3]) + 3.0*fabs(c_h[3])); 
-  rate_coef[75] = src; 
- 
+  for (int n = 0; n < 25; ++n) 
+    pkpm_vars_closure_node_rate(kw_rest[n], a0f[n], cf[n], &rate_coef[3*n]); 
+  rate_coef[75] = pkpm_vars_closure_2x_ser_p1_src(c_0, c_h); 
   return 0; 
 } 

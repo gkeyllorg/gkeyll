@@ -87,8 +87,8 @@ struct gkyl_dg_calc_pkpm_vars {
     *jacob_pos; // Per-direction Jacobians (borrowed from pos_map; device pointer on device)
 
   pkpm_in_cell_grad_t pkpm_in_cell_grad[3]; // in-cell gradient of a 3-vector in each direction
-  pkpm_closure_t
-    pkpm_closure; // closures c_0, a_P/xi, c, a_perp from the configuration-pass rhs moments
+  // closures c_0, a_P/xi, c, a_perp from the configuration-pass rhs moments (host updater only)
+  pkpm_closure_t pkpm_closure;
   pkpm_prim_t pkpm_prim; // nodal flow and thermal speed [xi, xi^2, p] of the fluid state
   pkpm_int_t pkpm_int; // cell integrals of the diagnostics of the [rho, M, E] state
   pkpm_grad_ln_n_t pkpm_grad_ln_n; // grad(ln n) by nodal quotient of the gradient of rho
@@ -96,7 +96,7 @@ struct gkyl_dg_calc_pkpm_vars {
   pkpm_normalize_t pkpm_normalize; // nodal constraint enforcement of the initial distributions
   pkpm_transverse_t pkpm_transverse; // transversality projection of the first-harmonic blocks
   pkpm_source_t pkpm_source; // explicit electromagnetic source of [rho, M, E]
-  pkpm_diag_t pkpm_diag; // diagnostic arrays
+  pkpm_diag_t pkpm_diag; // diagnostic arrays (host updater only)
   int *num_null_rho_dev; // device counter of the null nodes of the last nodal call (0 on host)
   double closure_cond_min; // smallest det/det0 of the closure solves of the last call (host copy)
   unsigned long long *closure_cond_min_dev; // device minimum (bit pattern of the positive double)
@@ -106,7 +106,9 @@ struct gkyl_dg_calc_pkpm_vars {
   struct gkyl_dg_calc_pkpm_vars *on_dev; // pointer to itself or device data
 };
 
-GKYL_CU_D static const pkpm_diag_t ser_pkpm_diag_kernels[] = {
+// Diagnostic arrays (p=1 serendipity). Host updater only: the device kernel takes the diagnostic
+// kernel as a template argument (dg_calc_pkpm_vars_cu.cu).
+static const pkpm_diag_t ser_pkpm_diag_kernels[] = {
   pkpm_vars_diag_1x_ser_p1, pkpm_vars_diag_2x_ser_p1, pkpm_vars_diag_3x_ser_p1
 };
 
@@ -128,7 +130,7 @@ choose_pkpm_in_cell_grad_kern(enum gkyl_basis_type b_type, int cdim, int poly_or
   return 0;
 }
 
-GKYL_CU_D static pkpm_diag_t
+static inline pkpm_diag_t
 choose_pkpm_diag_kern(enum gkyl_basis_type b_type, int cdim, int poly_order)
 {
   if (poly_order == 1 &&
@@ -139,11 +141,12 @@ choose_pkpm_diag_kern(enum gkyl_basis_type b_type, int cdim, int poly_order)
 }
 
 // Closures of the normalized kinetic update: c_0, a_P/xi, the heating rate c and a_perp, with
-// the velocity-space edge fluxes (p=1 serendipity)
-GKYL_CU_D static const pkpm_closure_t ser_pkpm_closure_kernels[] = {
+// the velocity-space edge fluxes (p=1 serendipity). Host updater only: the device kernel takes the
+// closure kernel as a template argument (dg_calc_pkpm_vars_cu.cu).
+static const pkpm_closure_t ser_pkpm_closure_kernels[] = {
   pkpm_vars_closure_1x_ser_p1, pkpm_vars_closure_2x_ser_p1, pkpm_vars_closure_3x_ser_p1
 };
-GKYL_CU_D static pkpm_closure_t
+static inline pkpm_closure_t
 choose_pkpm_closure_kern(enum gkyl_basis_type b_type, int cdim, int poly_order)
 {
   if (poly_order == 1 &&

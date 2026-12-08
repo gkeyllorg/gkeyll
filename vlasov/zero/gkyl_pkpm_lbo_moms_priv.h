@@ -14,7 +14,9 @@ struct gkyl_pkpm_lbo_moms {
   double vel_bounds[2]; // lower and upper bound of the (physical) velocity grid
   double edge_jacob_inv[2]; // one over the velocity Jacobian of the lowest and highest cell
   double edge_modes[2][PKPM_NUM_VEL_MODES]; // velocity modes at the lower and upper edge of a cell
+  int vdim; // velocity-space dimension
   dg_conf_nodal_kern_t conf_to_nodal; // expansion to node values
+  dg_conf_nodal_kern_t phase_to_nodal; // phase-space expansion (one block) to its nodal form
 
   uint32_t flags;
   struct gkyl_pkpm_lbo_moms *on_dev; // pointer to itself or device data
@@ -36,12 +38,12 @@ pkpm_lbo_moms_edge_values(
 }
 
 // The primitive moments [u, vtsq] at the nodes of one configuration cell, from its moments
-// [M0, M2, M0_G, M1, ...] and the nodal form of the distributions in the lowest and in the
-// highest velocity cell of its column.
+// [M0, M2, M0_G, M1, ...] and the distributions (expansions) in the lowest and in the highest
+// velocity cell of its column, of which the leading block F is converted to the nodal form here.
 GKYL_CU_DH static inline void
 pkpm_lbo_moms_cell(
-  const struct gkyl_pkpm_lbo_moms *up, const double *moms, const double *fnodal_lower,
-  const double *fnodal_upper, double *GKYL_RESTRICT prim_moms
+  const struct gkyl_pkpm_lbo_moms *up, const double *moms, const double *fin_lower,
+  const double *fin_upper, double *GKYL_RESTRICT prim_moms
 )
 {
   int num_nodes = up->num_nodes;
@@ -54,6 +56,11 @@ pkpm_lbo_moms_cell(
   up->conf_to_nodal(&moms[num_nodes], m2);
   up->conf_to_nodal(&moms[2 * num_nodes], m0_g);
   up->conf_to_nodal(&moms[3 * num_nodes], m1);
+
+  // the nodal form of the leading block, F, in the two cells
+  double fnodal_lower[PKPM_MAX_PHASE_BASIS], fnodal_upper[PKPM_MAX_PHASE_BASIS];
+  up->phase_to_nodal(fin_lower, fnodal_lower);
+  up->phase_to_nodal(fin_upper, fnodal_upper);
 
   // F at the two edges of the velocity grid at the nodes
   double f_lower[PKPM_MAX_CONF_BASIS], f_upper[PKPM_MAX_CONF_BASIS];
@@ -75,9 +82,17 @@ pkpm_lbo_moms_cell(
   }
 }
 
+// Set the kernels of the updater (the device copy sets its own in a device kernel).
+GKYL_CU_D static void
+pkpm_lbo_moms_choose_kernels(struct gkyl_pkpm_lbo_moms *up)
+{
+  up->conf_to_nodal = dg_conf_nodal_conf_to_nodal_kernels.kernels[up->cdim - 1];
+  up->phase_to_nodal = dg_conf_nodal_phase_to_nodal_kernels[up->cdim - 1].kernels[up->vdim - 1];
+}
+
 /**
- * Sizes and constants of the updater (shared by the host and device constructors); the kernel
- * is not set.
+ * Sizes and constants of the updater (shared by the host and device constructors); the kernels
+ * are not set.
  *
  * @param up Updater to fill.
  * @param inp Input parameters.

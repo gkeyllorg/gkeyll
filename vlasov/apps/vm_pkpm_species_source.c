@@ -169,10 +169,12 @@ vm_pkpm_species_source_init(
   src->bvar_host = app->use_gpu ? mkarr(false, 3 * nc, app->local_ext.volume) : 0;
   src->div_mem = app->use_gpu ? gkyl_dg_bin_op_mem_cu_dev_new(app->local.volume, nc) :
                                 gkyl_dg_bin_op_mem_new(app->local.volume, nc);
+  // the quadrature of the Vlasov projections (3 points per direction for the hybrid basis)
   src->proj_f = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
     .grid = &s->kinetic->grid,
     .basis = &s->kinetic->basis,
-    .num_quad = 4,
+    .qtype = GKYL_GAUSS_QUAD,
+    .num_quad = gkyl_basis_proj_num_quad(&s->kinetic->basis),
     .num_ret_vals = 2,
     .eval = eval_source_dist,
     .ctx = &src->eval_ctx,

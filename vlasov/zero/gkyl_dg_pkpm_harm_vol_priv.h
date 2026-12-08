@@ -22,6 +22,10 @@
 // The nc x nc matrices of the stored operator of a configuration cell (pkpm_harm_mat_*).
 #define PKPM_HM_MAT (PKPM_HO_NOP_MAX * PKPM_MAX_CONF_BASIS * PKPM_MAX_CONF_BASIS)
 
+// Slot of the source rate of the column in the stored coefficients of a configuration cell
+// (gkyl_dg_pkpm_harm_vol_coef): after the nop entries of n2 modes.
+#define PKPM_HM_RATE(up) ((up)->nop * (up)->n2)
+
 // Generated kernels: the stored operator of a configuration cell from the p=1 fields (with the raw
 // w-flux values at the w-face nodes), its matrices, and the volume terms of a phase cell from them.
 typedef void (*pkpm_harm_build_t)(
@@ -30,7 +34,7 @@ typedef void (*pkpm_harm_build_t)(
   const double *dtb, const double *em, double *GKYL_RESTRICT ho, double *GKYL_RESTRICT wn
 );
 typedef void (*pkpm_harm_mat_t)(
-  const double *dxv, const double *jacob_pos, const double *ho, double *GKYL_RESTRICT mat
+  int e, const double *dxv, const double *jacob_pos, const double *ho, double *GKYL_RESTRICT mat
 );
 typedef void (*pkpm_harm_vol_t)(
   const double *w, const double *dxv, const double *vmap, const double *mat, const double *f,
@@ -48,8 +52,9 @@ struct gkyl_dg_pkpm_harm_vol {
   // the (output, input) source pairs of the rate estimate: the source entry of each power of w
   // (-1 if absent); the gyration is rated apart (pkpm_hm_src_bound)
   int nsrc, src_o[PKPM_HM_MAXSRC], src_i[PKPM_HM_MAXSRC], src_ent[PKPM_HM_MAXSRC][3];
+  // Kernels of the host updater (0 on the device, whose kernels call them directly).
   pkpm_harm_build_t build_kern; // stored operator of a configuration cell
-  pkpm_harm_mat_t mat_kern; // matrices of the stored operator of a configuration cell
+  pkpm_harm_mat_t mat_kern; // matrix of an entry of the stored operator of a configuration cell
   pkpm_harm_vol_t vol_kern; // volume terms of a phase cell
   const struct gkyl_vlasov_position_map
     *pos_map; // Position map (acquired; host pointer, 0 on the device copy).
@@ -68,14 +73,15 @@ void gkyl_dg_pkpm_harm_vol_setup(
   struct gkyl_dg_pkpm_harm_vol *up, const struct gkyl_dg_pkpm_harm_vol_inp *inp
 );
 
-// Generated kernels (p=1 serendipity; indexed by cdim-1).
-GKYL_CU_D static const pkpm_harm_build_t ser_pkpm_harm_build_kernels[] = {
+// Generated kernels of the host updater (p=1 serendipity; indexed by cdim-1). The device kernels
+// take them as template arguments (dg_pkpm_harm_vol_cu.cu), so these tables are host only.
+static const pkpm_harm_build_t ser_pkpm_harm_build_kernels[] = {
   pkpm_harm_build_1x_ser_p1, pkpm_harm_build_2x_ser_p1, pkpm_harm_build_3x_ser_p1
 };
-GKYL_CU_D static const pkpm_harm_mat_t ser_pkpm_harm_mat_kernels[] = {
+static const pkpm_harm_mat_t ser_pkpm_harm_mat_kernels[] = {
   pkpm_harm_mat_1x_ser_p1, pkpm_harm_mat_2x_ser_p1, pkpm_harm_mat_3x_ser_p1
 };
-GKYL_CU_D static const pkpm_harm_vol_t ser_pkpm_harm_vol_kernels[] = {
+static const pkpm_harm_vol_t ser_pkpm_harm_vol_kernels[] = {
   pkpm_harm_vol_1x1v_ser_p1, pkpm_harm_vol_2x1v_ser_p1, pkpm_harm_vol_3x1v_ser_p1
 };
 

@@ -65,6 +65,12 @@ fluid_coll_cross_setup(struct gkyl_fluid_coll_cross *up, const struct gkyl_fluid
   for (int p = 0; p < up->num_pairs; ++p) {
     up->all_greene = up->all_greene && up->model[p] == GKYL_FLUID_COLL_CROSS_GREENE;
   }
+  if (!up->all_greene && up->num_species > FLUID_COLL_CROSS_NEWTON_MAX_SPECIES) {
+    gkyl_exit(
+      "gkyl_fluid_coll_cross: the Newton step (a pair not of the Greene closure) takes at most "
+      "FLUID_COLL_CROSS_NEWTON_MAX_SPECIES (4) species."
+    );
+  }
 }
 
 // The methods of the species and of the pairs on the host.

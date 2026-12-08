@@ -12,11 +12,6 @@
 // Private header for use in the SR Euler DG equation object.
 
 // Types for various kernels
-typedef double (*sr_euler_vol_t)(
-  const double *w, const double *dxv, const double *jacob_pos, const double *prim,
-  const double *fluid, double *GKYL_RESTRICT out
-);
-
 typedef double (*sr_euler_surf_t)(
   const double *w, const double *dxv, const double *jacob_pos, const double *flux_l,
   const double *flux_r, double *GKYL_RESTRICT out
@@ -24,7 +19,7 @@ typedef double (*sr_euler_surf_t)(
 
 // For use in kernel tables: polynomial order 1 only (the serendipity and tensor bases coincide).
 typedef struct {
-  sr_euler_vol_t kernels[3];
+  vol_termf_t kernels[3];
 } gkyl_dg_sr_euler_vol_kern_list;
 typedef struct {
   sr_euler_surf_t kernels[3];
@@ -32,7 +27,6 @@ typedef struct {
 
 struct dg_sr_euler {
   struct gkyl_dg_eqn eqn; // Base object.
-  sr_euler_vol_t vol; // Volume kernel.
   sr_euler_surf_t surf[3]; // Surface kernels.
   struct gkyl_range conf_range; // Configuration-space range.
   const struct gkyl_array *prim; // Node primitive variables [v_x, v_y, v_z, p, cs^2].
@@ -43,11 +37,6 @@ struct dg_sr_euler {
   // Position map (acquired) and its Jacobian per direction (borrowed), constant in each cell.
   struct gkyl_vlasov_position_map *pos_map;
   const struct gkyl_array *jacob_pos;
-};
-
-// Volume kernels by cdim.
-GKYL_CU_D static const gkyl_dg_sr_euler_vol_kern_list dg_sr_euler_vol_kernels = {
-  sr_euler_vol_1x_ser_p1, sr_euler_vol_2x_ser_p1, sr_euler_vol_3x_ser_p1
 };
 
 // Surface kernels by direction, then by cdim.
@@ -73,21 +62,68 @@ void gkyl_dg_sr_euler_free(const struct gkyl_ref_count *ref);
  */
 void dg_sr_euler_setup(struct dg_sr_euler *sr_euler, const struct gkyl_dg_sr_euler_inp *inp);
 
-// Volume term. The kernel takes the position-map Jacobian of the cell (its physical size in
-// direction d is J_d dx_d) and the primitive variables at its interior nodes.
+/**
+ * Cell data the volume kernels take: the position-map Jacobian of the cell (its physical size in
+ * direction d is J_d dx_d) and the primitive variables at its interior nodes.
+ *
+ * @param eqn Equation object.
+ * @param idx Configuration-space index of the cell.
+ * @param jacob_pos On output, the position-map Jacobian of the cell.
+ * @param prim On output, the primitive variables of the cell.
+ */
+GKYL_CU_DH static inline void
+dg_sr_euler_vol_cell_data(
+  const struct gkyl_dg_eqn *eqn, const int *idx, const double **jacob_pos, const double **prim
+)
+{
+  const struct dg_sr_euler *sr_euler = container_of(eqn, struct dg_sr_euler, eqn);
+  long cidx = gkyl_range_idx(&sr_euler->conf_range, idx);
+  *jacob_pos = (const double *)gkyl_array_cfetch(sr_euler->jacob_pos, cidx);
+  *prim = (const double *)gkyl_array_cfetch(sr_euler->prim, cidx);
+}
+
+// Volume terms, one per cdim, each calling its kernel directly. The kernels take six pointers
+// and return a double, the shape of the volume term itself: a call through a pointer of the
+// kernel type would let the device linker match the volume term as its own callee, see a
+// recursion, and leave the stack of gkyl_hyper_dg undetermined (the driver then runs it with the
+// current stack limit, 1 KB by default, which it overflows).
 GKYL_CU_DH static double
-dg_sr_euler_vol(
+dg_sr_euler_vol_1x(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
   const double *qIn, double *GKYL_RESTRICT qRhsOut
 )
 {
-  struct dg_sr_euler *sr_euler = container_of(eqn, struct dg_sr_euler, eqn);
-  long cidx = gkyl_range_idx(&sr_euler->conf_range, idx);
-  return sr_euler->vol(
-    xc, dx, (const double *)gkyl_array_cfetch(sr_euler->jacob_pos, cidx),
-    (const double *)gkyl_array_cfetch(sr_euler->prim, cidx), qIn, qRhsOut
-  );
+  const double *jacob_pos, *prim;
+  dg_sr_euler_vol_cell_data(eqn, idx, &jacob_pos, &prim);
+  return sr_euler_vol_1x_ser_p1(xc, dx, jacob_pos, prim, qIn, qRhsOut);
 }
+
+GKYL_CU_DH static double
+dg_sr_euler_vol_2x(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  const double *jacob_pos, *prim;
+  dg_sr_euler_vol_cell_data(eqn, idx, &jacob_pos, &prim);
+  return sr_euler_vol_2x_ser_p1(xc, dx, jacob_pos, prim, qIn, qRhsOut);
+}
+
+GKYL_CU_DH static double
+dg_sr_euler_vol_3x(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  const double *jacob_pos, *prim;
+  dg_sr_euler_vol_cell_data(eqn, idx, &jacob_pos, &prim);
+  return sr_euler_vol_3x_ser_p1(xc, dx, jacob_pos, prim, qIn, qRhsOut);
+}
+
+// Volume terms by cdim.
+GKYL_CU_D static const gkyl_dg_sr_euler_vol_kern_list dg_sr_euler_vol_kernels = {
+  dg_sr_euler_vol_1x, dg_sr_euler_vol_2x, dg_sr_euler_vol_3x
+};
 
 // Surface term: the increments of the cell from the stored numerical fluxes of its two faces in
 // the direction. Each cell owns the flux of its lower face, so the flux of its upper face is that

@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <gkyl_gauss_quad_data.h>
 #include <gkyl_vlasov_priv.h>
 
 // A new array on the device of the app (the host array itself in a CPU run) with the values of the
@@ -63,12 +64,14 @@ vm_pkpm_species_coll_self_nu_new(
 struct gkyl_array *
 vm_pkpm_species_bgk_target_new(gkyl_vlasov_app *app, struct vlasov_species *s)
 {
-  // The target is projected and corrected on the host.
+  // The target is projected once, and corrected, on the host. The largest tabulated Gauss rule
+  // makes it the L2 projection of the Maxwellian to round-off on cells up to 1.5 thermal speeds
+  // wide (3 points leave 2e-3 in its fourth moment there, 4 points 8e-5).
   struct gkyl_array *f_lte = mkarr(false, 3, s->kinetic->local_ext_vel.volume);
   gkyl_pkpm_lte *lte = gkyl_pkpm_lte_inew(&(struct gkyl_pkpm_lte_inp){
     .vel_map = s->kinetic->vel_map,
     .vel_range = &s->kinetic->local_vel,
-    .num_quad = 4,
+    .num_quad = gkyl_gauss_max,
     .eps = 1.0e-14,
     .max_iter = 100,
   });
