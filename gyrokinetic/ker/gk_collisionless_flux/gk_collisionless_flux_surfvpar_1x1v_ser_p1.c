@@ -55,8 +55,6 @@ GKYL_CU_DH double gk_collisionless_flux_surfvpar_1x1v_ser_p1(
   bioverJB_quad[2] = gkdgv[0].bioverJB.x[2]; 
 
   alpha_quad = -(0.8660254037844386*hamil[1]*rdx2)/m_/bmag_quad * B3_quad; 
-  alpha_quad += -(0.8660254037844386*hamil[1]*rdx2)/m_/bmag_quad * 1/q_*dualcurlbhat_quad[2]*((0.8164965809277261*(0.8660254037844386*hamil[2]-3.3541019662496847*hamil[4]))/vmap[1]); 
-  alpha_quad += -1.0/m_/bmag_quad * (0.8660254037844386*(0.7071067811865475*apar[0]-0.7071067811865475*apar[1])*hamil[1]*rdx2)*dualcurlbhat_quad[2]; 
   alpha_quad += -q_/m_*(0.7071067811865475*apardot[0]-0.7071067811865475*apardot[1]); 
 
   cfl = fmax(fabs(alpha_quad), fabs(cfl)) ;
@@ -76,8 +74,6 @@ GKYL_CU_DH double gk_collisionless_flux_surfvpar_1x1v_ser_p1(
   bioverJB_quad[2] = gkdgv[1].bioverJB.x[2]; 
 
   alpha_quad = -(0.8660254037844386*hamil[1]*rdx2)/m_/bmag_quad * B3_quad; 
-  alpha_quad += -(0.8660254037844386*hamil[1]*rdx2)/m_/bmag_quad * 1/q_*dualcurlbhat_quad[2]*((0.8164965809277261*(0.8660254037844386*hamil[2]-3.3541019662496847*hamil[4]))/vmap[1]); 
-  alpha_quad += -1.0/m_/bmag_quad * (0.8660254037844386*(0.7071067811865475*apar[1]+0.7071067811865475*apar[0])*hamil[1]*rdx2)*dualcurlbhat_quad[2]; 
   alpha_quad += -q_/m_*(0.7071067811865475*apardot[1]+0.7071067811865475*apardot[0]); 
 
   cfl = fmax(fabs(alpha_quad), fabs(cfl)) ;
