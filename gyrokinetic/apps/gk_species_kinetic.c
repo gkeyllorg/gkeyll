@@ -1449,7 +1449,7 @@ gk_species_kinetic_init(
 
   // Initialize a BGK source.
   gks->bgk_src = (struct gk_source_bgk){};
-  gk_species_source_bgk_init(app, gks, &gks->bgk_src);
+  gk_species_source_bgk_init(app, gks, &gks->bgk_src, gks->info.source_bgk.time_stepping_type);
 
   // Initialize positivity enforcing operator.
   gks->positivity = (struct gk_positivity){};

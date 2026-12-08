@@ -1059,7 +1059,6 @@ struct gk_fdot_multiplier {
 };
 
 struct gk_source_bgk {
-  enum gkyl_time_stepping_type time_stepping_type; // Method supplied by an external source owner.
   struct gk_rhs_operator rhs_op; // Method-selected preparation and RHS evaluation.
   enum gkyl_source_bgk_id source_bgk_id; // Type of source_bgk source.
   bool write_diagnostics; // Whether to write diagnostics out.
@@ -3578,9 +3577,11 @@ void gk_species_anomalous_diff_release(
  * @param app Gyrokinetic app object.
  * @param gks Species object.
  * @param src Species source_bgk object.
+ * @param time_stepping_type Time-stepping method for this source.
  */
 void gk_species_source_bgk_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source_bgk *src
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source_bgk *src,
+  enum gkyl_time_stepping_type time_stepping_type
 );
 
 /**

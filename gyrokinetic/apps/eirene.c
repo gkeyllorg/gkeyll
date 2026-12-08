@@ -200,10 +200,9 @@ gk_eirene_init(struct gkyl_gyrokinetic_app *app, struct gkyl_gk *gk)
     }
     eirene->bgk_src[i].injection_time = eirene->info.injection_time[i] / coll_factor;
     eirene->bgk_src[i].damping_factor = eirene->info.damping_factor[i];
-    eirene->bgk_src[i].time_stepping_type = eirene->info.time_stepping_type[i];
     eirene->bgk_src[i].source_bgk_id = GKYL_SOURCE_BGK_EXTERNAL;
     eirene->bgk_src[i].write_diagnostics = true;
-    gk_species_source_bgk_init(app, gks, &eirene->bgk_src[i]);
+    gk_species_source_bgk_init(app, gks, &eirene->bgk_src[i], eirene->info.time_stepping_type[i]);
   }
 
   // Read initial EIRENE data.

@@ -229,7 +229,7 @@ gk_species_fluid_init(struct gkyl_gk *inp, gkyl_gyrokinetic_app *app, struct gk_
   gks->step_moms = (struct gk_stepped_moms){};
 
   // Disable the BGK source.
-  gk_species_source_bgk_init(app, gks, &gks->bgk_src);
+  gk_species_source_bgk_init(app, gks, &gks->bgk_src, gks->info.source_bgk.time_stepping_type);
 
   // Disable positivity correction.
   gk_species_positivity_init(app, gks, &gks->positivity);
