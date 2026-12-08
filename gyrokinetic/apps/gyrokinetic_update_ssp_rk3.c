@@ -124,17 +124,7 @@ gyrokinetic_step_ssp_rk3(
 
           app->stat.time_stepper_arithmetic_tm += gkyl_time_diff_now_sec(wst);
 
-          // Apply positivity shift if requested.
-          for (int c = 0; c < app->num_species_char; ++c) {
-            int i = app->species_idx_char[c];
-            struct gk_species *gks = &app->species[i];
-            gk_species_positivity_apply(app, gks, &gks->positivity, gks->fstates[idx_out]);
-          }
-
           gyrokinetic_tinteg_ops_bind(app, idx_in, idx_out, fdot_args);
-
-          // Enforce quasineutrality of the positivity shifts.
-          gyrokinetic_post_positivity_quasineut(app, fout);
 
           state = SSPRK_3_3_STAGE_COMPLETE;
         }

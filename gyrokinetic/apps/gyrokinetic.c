@@ -1297,6 +1297,24 @@ gyrokinetic_post_positivity_quasineut(gkyl_gyrokinetic_app *app, struct gkyl_arr
 }
 
 void
+gyrokinetic_positivity_advance(
+  gkyl_gyrokinetic_app *app, int idx_in, int idx_out, struct gkyl_gyrokinetic_fdot_args *fdot_args
+)
+{
+  // Apply positivity shift if requested.
+  for (int c = 0; c < app->num_species_char; ++c) {
+    int i = app->species_idx_char[c];
+    struct gk_species *gks = &app->species[i];
+    gk_species_positivity_apply(app, gks, &gks->positivity, gks->fstates[idx_out]);
+  }
+
+  gyrokinetic_tinteg_ops_bind(app, idx_in, idx_out, fdot_args);
+
+  // Enforce quasineutrality of the positivity shifts.
+  gyrokinetic_post_positivity_quasineut(app, fdot_args->fout);
+}
+
+void
 gyrokinetic_post_positivity_quasineut_release(gkyl_gyrokinetic_app *app)
 {
   if (app->post_positivity_quasineut) {

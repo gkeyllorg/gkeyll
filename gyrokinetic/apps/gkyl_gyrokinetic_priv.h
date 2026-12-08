@@ -4980,6 +4980,18 @@ void gyrokinetic_post_positivity_quasineut_init(gkyl_gyrokinetic_app *app);
 void gyrokinetic_post_positivity_quasineut(gkyl_gyrokinetic_app *app, struct gkyl_array *fout[]);
 
 /**
+ * Apply charged-species positivity shifts and their quasineutrality correction.
+ *
+ * @param app Gyrokinetic app object.
+ * @param idx_in Input fstate index to bind.
+ * @param idx_out Output fstate index to correct and bind.
+ * @param fdot_args Step arguments rebound to the supplied fstate indices.
+ */
+void gyrokinetic_positivity_advance(
+  gkyl_gyrokinetic_app *app, int idx_in, int idx_out, struct gkyl_gyrokinetic_fdot_args *fdot_args
+);
+
+/**
  * Release resources used to enforce quasineutrality of the guiding centers after
  * applying the positivity operator to enforce f>=0 of each charged species.
  *

@@ -390,6 +390,7 @@ gyrokinetic_tinteg_ops_post_process_step(
 {
   gyrokinetic_tinteg_ops_publish(app, idx_out, args);
   gyrokinetic_tinteg_ops_normalize_old_step_diagnostics(app, dt);
+  gyrokinetic_positivity_advance(app, 0, 0, args);
   gyrokinetic_tinteg_ops_prepare_substep(app, t_end, dt, 1, args);
   gyrokinetic_tinteg_ops_save_new_step_diagnostics(app, dt, args);
   gk_field_calc_energy_dt(app, app->field, dt, false);
