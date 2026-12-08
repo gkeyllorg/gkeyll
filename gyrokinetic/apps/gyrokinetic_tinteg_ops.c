@@ -238,9 +238,11 @@ gyrokinetic_tinteg_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokin
 
 void
 gyrokinetic_tinteg_ops_pre_process_step(
-  gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_gyrokinetic_fdot_args *args
+  gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_gyrokinetic_fdot_args *args
 )
 {
+  gyrokinetic_tinteg_ops_bind(app, 0, 0, args);
+
   // Adapt sources using the previous accepted average rates.
   struct gkyl_array **rates[app->num_species];
   for (int i = 0; i < app->num_species; ++i) {
@@ -256,6 +258,7 @@ gyrokinetic_tinteg_ops_pre_process_step(
     struct gk_stepped_moms *sm = &app->species[i].step_moms;
     gk_stepped_moms_clear(sm, sm->fstates[0], 0.0);
   }
+  gyrokinetic_tinteg_ops_save_old_step_diagnostics(app, 1.0, args);
 }
 
 void
@@ -381,9 +384,12 @@ gyrokinetic_tinteg_ops_prepare_substep(
 
 void
 gyrokinetic_tinteg_ops_post_process_step(
-  gkyl_gyrokinetic_app *app, double t_end, double dt, struct gkyl_gyrokinetic_fdot_args *args
+  gkyl_gyrokinetic_app *app, double t_end, double dt, int idx_out,
+  struct gkyl_gyrokinetic_fdot_args *args
 )
 {
+  gyrokinetic_tinteg_ops_publish(app, idx_out, args);
+  gyrokinetic_tinteg_ops_normalize_old_step_diagnostics(app, dt);
   gyrokinetic_tinteg_ops_prepare_substep(app, t_end, dt, 1, args);
   gyrokinetic_tinteg_ops_save_new_step_diagnostics(app, dt, args);
   gk_field_calc_energy_dt(app, app->field, dt, false);

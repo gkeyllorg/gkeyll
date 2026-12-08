@@ -4664,15 +4664,16 @@ void gyrokinetic_tinteg_ops_init(
 
 /**
  * Operations called once before the first substep or stage, not on step failure retries.
- * Adapt sources using accepted rates, then zero whole-step moment integrals.
+ * Bind fstate index 0, adapt sources using accepted rates, zero whole-step moment
+ * integrals, and save initial diagnostics before timestep normalization.
  * This does not prepare the field or BCs or change accepted rates.
  *
  * @param app Gyrokinetic app.
  * @param tcurr Initial step time.
- * @param args Step arguments (currently unused; initialization uses app-owned moments).
+ * @param args Step arguments, rebound to fstate index 0 for both input and output.
  */
 void gyrokinetic_tinteg_ops_pre_process_step(
-  gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_gyrokinetic_fdot_args *args
+  gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_gyrokinetic_fdot_args *args
 );
 
 /**
@@ -4724,17 +4725,20 @@ void gyrokinetic_tinteg_ops_prepare_substep(
 );
 
 /**
- * Operations called at the end of a step, e.g. sample distribution moments and field
- * energy, and publish average moment rates. Does not append time-series records.
+ * Publish the completed state and normalize initial diagnostics, then prepare the
+ * accepted state, sample final diagnostics, and publish average moment rates.
+ * Does not append time-series records. Pair with whole-step preprocessing.
  * Multiblock retains its own finalization.
  *
  * @param app Gyrokinetic app.
  * @param t_end Accepted-state time for field and boundary data.
  * @param dt Accepted whole-step duration.
- * @param args Output pointers bound to accepted fstate index 0; index 1 is temporary.
+ * @param idx_out Fstate index containing the completed step, copied to accepted index 0.
+ * @param args Step arguments, rebound to accepted index 0; index 1 is temporary.
  */
 void gyrokinetic_tinteg_ops_post_process_step(
-  gkyl_gyrokinetic_app *app, double t_end, double dt, struct gkyl_gyrokinetic_fdot_args *args
+  gkyl_gyrokinetic_app *app, double t_end, double dt, int idx_out,
+  struct gkyl_gyrokinetic_fdot_args *args
 );
 
 /**
