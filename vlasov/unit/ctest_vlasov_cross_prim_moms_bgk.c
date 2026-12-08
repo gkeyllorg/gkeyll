@@ -127,7 +127,7 @@ check_cross_moms(int cdim, int vdim, int poly_order, bool use_gpu)
 }
 
 static void
-test_cross_moms_dev(void)
+test_cross_moms_ho(void)
 {
   for (int vdim = 1; vdim <= 3; ++vdim) {
     for (int poly_order = 1; poly_order <= 2; ++poly_order) {
