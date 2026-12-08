@@ -41,6 +41,7 @@
 #include <gkyl_dg_sr_euler.h>
 #include <gkyl_dg_sr_ultra_rel_euler.h>
 #include <gkyl_dg_gaussian_filter.h>
+#include <gkyl_dg_limiter_ghost.h>
 #include <gkyl_dg_maxwell.h>
 #include <gkyl_dg_updater_fluid.h>
 #include <gkyl_dg_updater_diffusion_fluid.h>
@@ -1471,6 +1472,11 @@ struct vm_fluid_species {
   // Held state of the inflow and open BCs: the initial condition, read in the ghost cells (NULL
   // without such an edge).
   struct gkyl_array *bc_inflow_fixed;
+  // Ghost cell averages read by the characteristic slope limiter at the edges of the global domain
+  // whose ghost cells hold a copy or a mirror image of the boundary cells (copy, absorbing,
+  // reflecting and no-slip edges), set before the limiter and replaced by the BCs after it.
+  int num_lim_ghost; // number of such edges this rank holds
+  struct gkyl_dg_limiter_ghost *lim_ghost[2 * GKYL_MAX_CDIM];
   // Absorbing walls of an Euler or isothermal Euler fluid: the wall flux stored on the faces of
   // the edges this rank holds, and the particle loss rate through them in the last stage.
   bool has_wall_flux; // some edge of the global domain is an absorbing wall
