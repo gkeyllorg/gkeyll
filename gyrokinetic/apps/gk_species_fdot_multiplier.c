@@ -97,6 +97,9 @@ gk_fdot_multiplier_advance_times_cfl_enabled(
     struct gk_fdot_multiplier_comp *fdmul = &fdot_mult->comp[i];
     fdmul->advance_func(app, gks, fdmul, phi, f, cflrate, fdot_mult->multiplier);
   }
+  for (int i = 0; i < fdot_mult->num_frozen; ++i) {
+    gkyl_array_scale_by_cell(fdot_mult->multiplier, fdot_mult->static_comp[i]->buffer);
+  }
   gkyl_array_scale_by_cell(cflrate, fdot_mult->multiplier);
 
   app->stat.species_fdot_mult_tm += gkyl_time_diff_now_sec(wst);
@@ -132,6 +135,20 @@ gk_species_fdot_multiplier_advance_disabled(
 {
 }
 
+static void
+gk_fdot_multiplier_advance_times_cfl_first(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_fdot_multiplier *fdot_mult,
+  const struct gkyl_array *phi, const struct gkyl_array *f, struct gkyl_array *cflrate
+)
+{
+  gk_fdot_multiplier_advance_times_cfl_enabled(app, gks, fdot_mult, phi, f, cflrate);
+  for (int i = 0; i < fdot_mult->num_static; ++i) {
+    fdot_mult->static_comp[i]->advance_func = gk_species_fdot_multiplier_advance_disabled;
+  }
+  fdot_mult->num_frozen = fdot_mult->num_static;
+  fdot_mult->advance_times_cfl_func = gk_fdot_multiplier_advance_times_cfl_enabled;
+}
+
 // Advance: multiply combined_multiplier by this component's precomputed buffer array.
 static void
 gk_species_fdot_multiplier_advance_mult(
@@ -141,18 +158,6 @@ gk_species_fdot_multiplier_advance_mult(
 )
 {
   gkyl_array_scale_by_cell(combined_multiplier, fdmul->buffer);
-}
-
-// Compute the initial multiplier, then reuse its buffer on all subsequent evaluations.
-static void
-gk_species_fdot_multiplier_advance_once(
-  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_fdot_multiplier_comp *fdmul,
-  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate,
-  struct gkyl_array *combined_multiplier
-)
-{
-  fdmul->advance_once_func(app, gks, fdmul, phi, f, cflrate, combined_multiplier);
-  fdmul->advance_func = gk_species_fdot_multiplier_advance_mult;
 }
 
 // Advance: apply constant scale to combined_multiplier.
@@ -495,13 +500,6 @@ gk_species_fdot_multiplier_init_comp(
         fdmul->cfl_mask = gkyl_dg_array_mask_new(cfl_mask_inp);
       }
     }
-
-    // These types are already static; all other active types compute into buffer.
-    if (fdot_mult_inp->is_static && fdmul->type != GKYL_GK_FDOT_MULTIPLIER_USER_INPUT &&
-        fdmul->type != GKYL_GK_FDOT_MULTIPLIER_CONSTANT) {
-      fdmul->advance_once_func = fdmul->advance_func;
-      fdmul->advance_func = gk_species_fdot_multiplier_advance_once;
-    }
   }
 }
 
@@ -520,11 +518,18 @@ gk_species_fdot_multiplier_init(
   }
 
   // Initialize multiplier components and determine if any component requests diagnostics.
+  fdot_mult->num_static = fdot_mult->num_frozen = 0;
   fdot_mult->write_diagnostics = false;
   for (int i = 0; i < fdot_mult->num_multipliers; ++i) {
     gk_species_fdot_multiplier_init_comp(
       app, gks, &fdot_mult->comp[i], &gks->info.time_rate_multiplier.multiplier[i]
     );
+    struct gk_fdot_multiplier_comp *comp = &fdot_mult->comp[i];
+    if (gks->info.time_rate_multiplier.multiplier[i].is_static && comp->type &&
+        comp->type != GKYL_GK_FDOT_MULTIPLIER_USER_INPUT &&
+        comp->type != GKYL_GK_FDOT_MULTIPLIER_CONSTANT) {
+      fdot_mult->static_comp[fdot_mult->num_static++] = comp;
+    }
     if (gks->info.time_rate_multiplier.multiplier[i].write_diagnostics) {
       fdot_mult->write_diagnostics = true;
     }
@@ -540,7 +545,9 @@ gk_species_fdot_multiplier_init(
     fdot_mult->write_func = gk_species_fdot_multiplier_write_enabled;
   }
 
-  fdot_mult->advance_times_cfl_func = gk_fdot_multiplier_advance_times_cfl_enabled;
+  fdot_mult->advance_times_cfl_func = fdot_mult->num_static ?
+                                        gk_fdot_multiplier_advance_times_cfl_first :
+                                        gk_fdot_multiplier_advance_times_cfl_enabled;
   fdot_mult->advance_times_rate_func = gk_fdot_multiplier_advance_times_rate_enabled;
 }
 
@@ -656,7 +663,5 @@ gk_species_fdot_multiplier_reset(
 
   gks->info.time_rate_multiplier = fdot_mult_inp;
 
-  // Rearm static components so the next fresh CFL evaluation recomputes their
-  // buffers before the combined multiplier is applied to the RHS.
   gk_species_fdot_multiplier_init(app, gks, fdot_mult);
 }

@@ -1091,14 +1091,7 @@ struct gk_fdot_multiplier_comp {
   struct gk_species
     *species_dt_is_set_from; // Pointer to another species which sets dt for the present species.
 
-  // Original update used once when a time-dependent component is frozen.
-  void (*advance_once_func)(
-    gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_fdot_multiplier_comp *fdmul,
-    const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate,
-    struct gkyl_array *combined_multiplier
-  );
-
-  // Function chosen at runtime: computes this component's contribution and multiplies it into combined_multiplier.
+  // Compute this component's contribution and multiply it into combined_multiplier.
   void (*advance_func)(
     gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_fdot_multiplier_comp *fdmul,
     const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate,
@@ -1109,6 +1102,8 @@ struct gk_fdot_multiplier_comp {
 struct gk_fdot_multiplier {
   int num_multipliers; // Number of df/dt multipliers in chain.
   struct gk_fdot_multiplier_comp comp[GKYL_MAX_FDOT_MUL]; // Array of df/dt multiplier components.
+  int num_static, num_frozen; // Components selected for freezing, and those already frozen.
+  struct gk_fdot_multiplier_comp *static_comp[GKYL_MAX_FDOT_MUL];
   struct gkyl_array *multiplier; // Combined product of all component multipliers.
   struct gkyl_array *multiplier_host; // Host copy for I/O and projecting.
   bool write_diagnostics; // Whether to write the combined multiplier as a diagnostic.
@@ -1476,7 +1471,7 @@ struct gk_species {
     struct gkyl_array *field_gyroavg
   );
 
-  double dt_omegaH; // Recorded at the end of the rhs evaluation.
+  double dt_omegaH; // Omega_H timestep constraint for the current RHS evaluation.
   double dt_cfl_global_ho; // Global maximum Omega_CFL across all MPI processes.
   double *omega_cfl; // Maximum Omega_CFL in this MPI process.
   double *m0_max; // Maximum number density in this MPI process.

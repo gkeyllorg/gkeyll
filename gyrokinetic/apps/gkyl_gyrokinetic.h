@@ -462,7 +462,7 @@ struct gkyl_gyrokinetic_fdot_multiplier_comp {
   void (*profile)(double t, const double *xn, double *fout, void *ctx);
   void *profile_ctx;
 
-  bool is_static; // Default false. If true, freeze this component at its first CFL evaluation.
+  bool is_static; // Whether to freeze this component at its first CFL evaluation.
   bool cellwise_const; // If true, multiplier is constant within each cell (p=0 basis).
   bool write_diagnostics; // If true, write multiplier array to file.
 
