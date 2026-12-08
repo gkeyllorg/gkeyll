@@ -4,8 +4,10 @@
 // alpha = (1 + 2 M/x)^(-1/2), so the ingoing characteristic sqrt(gamma) (D^y - B^z) moves at
 // exactly -1: a pulse with sqrt(gamma) D^y = -sqrt(gamma) B^z = F(x)/2 is F(x + t)/2 at time t.
 // The pulse starts at x = 7 M and is centred on the horizon x = 2 M at the end.
-// At t = 5 the relative L2 error of sqrt(gamma) D^y (and of sqrt(gamma) B^z) against F(x + t)/2 is
-// 9.1e-5, and the outgoing characteristic sqrt(gamma) (D^y + B^z) stays zero.
+// Lax flux with the largest coordinate speed at each node of the face; variant of
+// rt_dg_gr_maxwell_ks_pulse_tetrad_1x with the other Riemann solver. At t = 5 the relative L2 error
+// of sqrt(gamma) D^y (and of sqrt(gamma) B^z) against F(x + t)/2 is 9.1e-5, and the outgoing
+// characteristic sqrt(gamma) (D^y + B^z) stays zero.
 
 #include <math.h>
 #include <stdio.h>

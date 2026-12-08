@@ -2,8 +2,10 @@
 -- (2x). The flat annulus geometry in (r, phi) with perfectly conducting walls at r = 2 and r = 5
 -- carries the m = 4 TM mode D_z = R(r) cos(4 phi), R a combination of Bessel functions of order 4
 -- vanishing at both walls, at frequency 2.4303. It is advanced for two periods, after which the
--- field must coincide with its initial state. After two periods the field returns to its initial
--- state to 9e-6 in the relative L2 norm. The
+-- field must coincide with its initial state. Lax flux with the largest coordinate speed at each
+-- node of the face; variant of rt_dg_gr_maxwell_cylindrical_wg_tetrad_2x with the other Riemann
+-- solver. After two periods the field returns to its initial state to 9e-6 in the relative L2 norm.
+-- The
 -- field-energy time series sums the squared coordinate components of the fields without the metric,
 -- so it is not the conserved energy and swings by up to 70% within the run; after two periods it
 -- returns to its initial value to 4e-6.

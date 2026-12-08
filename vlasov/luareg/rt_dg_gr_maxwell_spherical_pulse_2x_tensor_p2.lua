@@ -2,8 +2,9 @@
 -- spherical (r, theta) geometry between r = 2 and r = 5, two discontinuous shells of width 0.3
 -- carry D_theta = A0 sin(theta) with B_phi = +A0 (outgoing shell at r = 3) and -A0
 -- (incoming shell at r = 4). The shells propagate at the speed of light through open (copy) radial
--- boundaries and pole conditions at theta = 0 and pi. At t = 1.5 the leading edges of the two
--- shells have moved by 1.5 to within a cell
+-- boundaries and pole conditions at theta = 0 and pi. Lax flux with the largest coordinate speed at
+-- each node of the face; variant of rt_dg_gr_maxwell_spherical_pulse_tetrad_2x with the other
+-- Riemann solver. At t = 1.5 the leading edges of the two shells have moved by 1.5 to within a cell
 -- (the outgoing one to r = 4.65, the incoming one to r = 2.35), the incoming shell having steepened
 -- as it converges; the energy changes by 0.5%.
 local Vlasov = G0.Vlasov

@@ -4,8 +4,8 @@
 
 // Type of Riemann solver to use.
 enum gkyl_wv_gr_maxwell_rp {
-  WV_GR_MAXWELL_RP_UPWIND = 0, // Flux of the exact solution of the Riemann problem (default).
-  WV_GR_MAXWELL_RP_LAX // Lax flux with the largest coordinate speed of the face.
+  WV_GR_MAXWELL_RP_LAX = 0, // Lax flux with the largest coordinate speed of the face (default).
+  WV_GR_MAXWELL_RP_UPWIND // Flux of the exact solution of the Riemann problem.
 };
 
 // Input of the equation object.

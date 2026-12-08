@@ -4,10 +4,10 @@
 // alpha = (1 + 2 M/x)^(-1/2), so the ingoing characteristic sqrt(gamma) (D^y - B^z) moves at
 // exactly -1: a pulse with sqrt(gamma) D^y = -sqrt(gamma) B^z = F(x)/2 is F(x + t)/2 at time t.
 // The pulse starts at x = 7 M and is centred on the horizon x = 2 M at the end. The state is
-// sqrt(gamma) (D, B, phi, psi). Finite-volume twin of rt_dg_gr_maxwell_ks_pulse_1x.
-// At t = 5 the relative L2 error of the cell averages of sqrt(gamma) D^y (and of sqrt(gamma) B^z)
-// against those of F(x + t)/2 is 1.4e-4, and the outgoing characteristic sqrt(gamma) (D^y + B^z)
-// stays zero.
+// sqrt(gamma) (D, B, phi, psi). Lax flux with the largest coordinate speed of each face.
+// Finite-volume twin of rt_dg_gr_maxwell_ks_pulse_1x. At t = 5 the relative L2 error of the cell
+// averages of sqrt(gamma) D^y (and of sqrt(gamma) B^z) against those of F(x + t)/2 is 1.4e-4, and
+// the outgoing characteristic sqrt(gamma) (D^y + B^z) stays zero.
 
 #include <math.h>
 #include <stdio.h>
@@ -128,7 +128,7 @@ main(int argc, char **argv)
   struct gkyl_wv_eqn *gr_maxwell = gkyl_wv_gr_maxwell_inew(&(struct gkyl_wv_gr_maxwell_inp){
     .e_fact = ctx.e_fact,
     .b_fact = ctx.b_fact,
-    .rp_type = WV_GR_MAXWELL_RP_UPWIND,
+    .rp_type = WV_GR_MAXWELL_RP_LAX,
   });
 
   struct gkyl_moment_species field = {

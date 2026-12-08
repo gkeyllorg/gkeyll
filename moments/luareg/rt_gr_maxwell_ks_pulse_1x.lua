@@ -4,10 +4,10 @@
 -- alpha = (1 + 2 M/x)^(-1/2), so the ingoing characteristic sqrt(gamma) (D^y - B^z) moves at
 -- exactly -1: a pulse with sqrt(gamma) D^y = -sqrt(gamma) B^z = F(x)/2 is F(x + t)/2 at time t.
 -- The pulse starts at x = 7 M and is centred on the horizon x = 2 M at the end. The state is
--- sqrt(gamma) (D, B, phi, psi). Finite-volume twin of rt_dg_gr_maxwell_ks_pulse_1x.
--- At t = 5 the relative L2 error of the cell averages of sqrt(gamma) D^y (and of sqrt(gamma) B^z)
--- against those of F(x + t)/2 is 1.4e-4, and the outgoing characteristic sqrt(gamma) (D^y + B^z)
--- stays zero.
+-- sqrt(gamma) (D, B, phi, psi). Lax flux with the largest coordinate speed of each face.
+-- Finite-volume twin of rt_dg_gr_maxwell_ks_pulse_1x. At t = 5 the relative L2 error of the cell
+-- averages of sqrt(gamma) D^y (and of sqrt(gamma) B^z) against those of F(x + t)/2 is 1.4e-4, and
+-- the outgoing characteristic sqrt(gamma) (D^y + B^z) stays zero.
 
 local Moments = G0.Moments
 local GRMaxwell = G0.Moments.Eq.GRMaxwell
@@ -56,7 +56,7 @@ momentApp = Moments.App.new {
     equation = GRMaxwell.new {
       elcErrorSpeedFactor = e_fact,
       mgnErrorSpeedFactor = b_fact,
-      rpType = "roe",
+      rpType = "lax",
       blackHoleParameters = {
         mass = mass_bh,
         spin = 0.0,

@@ -3,8 +3,9 @@
 -- field B_0 = 1 threading the hole is an exact stationary vacuum solution
 -- (Komissarov 2004, Eq. 101), held at the radial boundaries by fixed-function conditions with pole
 -- conditions at theta = 0 and pi. Advanced for five time units, the field must remain stationary.
--- Over five time units the field changes by 1e-2 in the relative L2 norm, with the energy
--- conserved to 4e-5.
+-- Lax flux with the largest coordinate speed at each node of the face; variant of
+-- rt_dg_gr_maxwell_wald_kerr_tetrad_2x with the other Riemann solver. Over five time units the
+-- field changes by 1e-2 in the relative L2 norm, with the energy conserved to 4e-5.
 local Vlasov = G0.Vlasov
 
 pi = math.pi -- Pi.
