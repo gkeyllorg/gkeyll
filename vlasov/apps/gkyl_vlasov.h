@@ -721,6 +721,10 @@ struct gkyl_vlasov_field {
   // the fluxes of the two cells minus upwind_tau times half the jump of the characteristic waves,
   // weighted by the magnitudes of their speeds (0, the default: central fluxes; 1: upwind fluxes).
   double upwind_tau;
+  // Interface flux of the GR Maxwell solver (GR_D_B) through the faces off the theta poles, in the
+  // orthonormal frame of each face: the Lax flux (false, the default) or the upwind flux, the flux
+  // of the exact solution of the Riemann problem (true).
+  bool gr_upwind;
   double K_phi, K_psi; // Geometric source coefficients for electric/magnetic cleaning fields.
 
   void *ctx; // Context for initial condition init function for Vlasov-Maxwell.

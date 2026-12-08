@@ -337,6 +337,11 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
       .theta_pole_up = app->vm_geom->theta_pole_up,
       .chi = ef,
       .gamma = mf,
+      .rp_type = f->info.gr_upwind ? WV_GR_MAXWELL_RP_UPWIND : WV_GR_MAXWELL_RP_LAX,
+      .conf_range_ext = &app->local_ext,
+      .lapse = app->vm_geom->lapse_init,
+      .shift = app->vm_geom->shift_init,
+      .h_ij = app->vm_geom->h_ij_init,
       .use_gpu = app->use_gpu,
     };
     f->calc_conf_flux = gkyl_dg_gr_maxwell_conf_flux_surf_inew(&inp_conf_flux);

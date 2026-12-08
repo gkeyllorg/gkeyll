@@ -42,11 +42,8 @@ gr_maxwell_set_face_geom(
   // that lenr holds. The reciprocal of the normal is the unit covector of the face over
   // sqrt(gamma^ij n_i n_j), so its Euclidean length gives the factor. The area of the face is
   // taken as 1 (grid without a map).
-  double conorm[3], cotau1[3], cotau2[3];
-  gkyl_gr_metric_point_recip_triple(
-    geom->norm[dir], geom->tau1[dir], geom->tau2[dir], conorm, cotau1, cotau2
-  );
-  double inv_len = sqrt(conorm[0] * conorm[0] + conorm[1] * conorm[1] + conorm[2] * conorm[2]);
+  double inv_len =
+    gkyl_gr_maxwell_frame_inv_normal_len(geom->tau1[dir], geom->tau2[dir], geom->norm[dir]);
   gr_maxwell->c_phi = gr_maxwell->e_fact / inv_len;
   gr_maxwell->c_psi = gr_maxwell->b_fact / inv_len;
 }

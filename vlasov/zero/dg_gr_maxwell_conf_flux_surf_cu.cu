@@ -21,7 +21,7 @@ __global__ void
 gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu_kernel(
   struct gkyl_dg_gr_maxwell_conf_flux_surf *up, const struct gkyl_range conf_range,
   const struct gkyl_range conf_range_ext, const struct gkyl_array *jacob_pos,
-  const struct gkyl_surf_and_vol_node_arrays *lapse,
+  const struct gkyl_array *face_frame, const struct gkyl_surf_and_vol_node_arrays *lapse,
   const struct gkyl_surf_and_vol_node_arrays *shift,
   const struct gkyl_surf_and_vol_node_arrays *h_ij,
   const struct gkyl_surf_and_vol_node_arrays *h_ij_inv,
@@ -49,6 +49,9 @@ gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu_kernel(
     const double *field_con_c = (const double *)gkyl_array_cfetch(field_con, cidx);
     double *cflrate_d = (double *)gkyl_array_fetch(cflrate, cidx);
     double *flux = (double *)gkyl_array_fetch(conf_flux_surf, cidx);
+    // Frames of the lower faces of this cell.
+    const struct gkyl_gr_face_frame *frame_c =
+      (const struct gkyl_gr_face_frame *)gkyl_array_cfetch(face_frame, cidx);
 
     // Each cell owns *lower* fluxes in each configuration-space direction.
     // So we need the field in our current cell, and the cell
@@ -105,10 +108,10 @@ gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu_kernel(
         field_no_J_con_l = field_no_J_con_m;
       }
 
-      cflrate_d[0] += up->conf_flux_surf(
+      cflrate_d[0] += conf_flux_surf_face(
         up, dir, xcC, up->conf_grid.dx, theta_pole, jacob_pos_l, jacob_pos_c, lapse_d, shift_d,
-        h_ij_d, h_ij_inv_d, det_h_d, field_con_l, field_con_c, field_no_J_con_l, field_no_J_con_c,
-        flux
+        h_ij_d, h_ij_inv_d, det_h_d, frame_c + dir * up->num_surf_nodes, field_con_l, field_con_c,
+        field_no_J_con_l, field_no_J_con_c, flux
       );
 
       // If at the right boundary compute flux owned by the point in the ghost cell
@@ -122,6 +125,8 @@ gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu_kernel(
         const double *field_con_r = (const double *)gkyl_array_cfetch(field_con, cidx_r);
         double *flux_r = (double *)gkyl_array_fetch(conf_flux_surf, cidx_r);
         double *cflrate_d_r = (double *)gkyl_array_fetch(cflrate, cidx_r);
+        const struct gkyl_gr_face_frame *frame_r =
+          (const struct gkyl_gr_face_frame *)gkyl_array_cfetch(face_frame, cidx_r);
 
         // Grab the geometry information at the right interface surface
         if (dir == 0) {
@@ -157,10 +162,10 @@ gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu_kernel(
 
         gkyl_rect_grid_cell_center(&up->conf_grid, idx_r, xcR);
         const double *jacob_pos_r = (const double *)gkyl_array_cfetch(jacob_pos, cidx_r);
-        cflrate_d_r[0] += up->conf_flux_surf(
+        cflrate_d_r[0] += conf_flux_surf_face(
           up, dir, xcR, up->conf_grid.dx, theta_pole, jacob_pos_c, jacob_pos_r, lapse_d, shift_d,
-          h_ij_d, h_ij_inv_d, det_h_d, field_con_c, field_con_r, field_no_J_con_c, field_no_J_con_r,
-          flux_r
+          h_ij_d, h_ij_inv_d, det_h_d, frame_r + dir * up->num_surf_nodes, field_con_c, field_con_r,
+          field_no_J_con_c, field_no_J_con_r, flux_r
         );
       }
     }
@@ -182,9 +187,9 @@ gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu(
   int nblocks = conf_range->nblocks;
   int nthreads = conf_range->nthreads;
   gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu_kernel<<<nblocks, nthreads>>>(
-    up->on_dev, *conf_range, *conf_range_ext, up->jacob_pos->on_dev, lapse->on_dev, shift->on_dev,
-    h_ij->on_dev, h_ij_inv->on_dev, det_h->on_dev, field_con->on_dev, field_no_J_con->on_dev,
-    cflrate->on_dev, conf_flux_surf->on_dev
+    up->on_dev, *conf_range, *conf_range_ext, up->jacob_pos->on_dev, up->face_frame->on_dev,
+    lapse->on_dev, shift->on_dev, h_ij->on_dev, h_ij_inv->on_dev, det_h->on_dev, field_con->on_dev,
+    field_no_J_con->on_dev, cflrate->on_dev, conf_flux_surf->on_dev
   );
 }
 
@@ -198,6 +203,10 @@ gkyl_dg_gr_maxwell_conf_flux_surf_set_cu_dev_ptrs(
 {
   switch (b_type) {
     case GKYL_BASIS_MODAL_SERENDIPITY:
+      // Kernels of the numerical flux in the frame of the faces.
+      up->flux_surf[0] = ser_gr_maxwell_flux_surf_x_kernels[cdim - 1].kernels[poly_order];
+      up->flux_surf[1] = ser_gr_maxwell_flux_surf_y_kernels[cdim - 1].kernels[poly_order];
+      up->flux_surf[2] = ser_gr_maxwell_flux_surf_z_kernels[cdim - 1].kernels[poly_order];
       // Kernels to compute the lax flux using the maximum eigenvalue and the left and right fluxes.
       up->lax_flux[0] = ser_lax_flux_x_kernels[cdim - 1].kernels[poly_order];
       up->lax_flux[1] = ser_lax_flux_y_kernels[cdim - 1].kernels[poly_order];
@@ -214,6 +223,10 @@ gkyl_dg_gr_maxwell_conf_flux_surf_set_cu_dev_ptrs(
       break;
 
     case GKYL_BASIS_MODAL_TENSOR:
+      // Kernels of the numerical flux in the frame of the faces.
+      up->flux_surf[0] = ten_gr_maxwell_flux_surf_x_kernels[cdim - 1].kernels[poly_order];
+      up->flux_surf[1] = ten_gr_maxwell_flux_surf_y_kernels[cdim - 1].kernels[poly_order];
+      up->flux_surf[2] = ten_gr_maxwell_flux_surf_z_kernels[cdim - 1].kernels[poly_order];
       // Kernels to compute the lax flux using the maximum eigenvalue and the left and right fluxes.
       up->lax_flux[0] = ten_lax_flux_x_kernels[cdim - 1].kernels[poly_order];
       up->lax_flux[1] = ten_lax_flux_y_kernels[cdim - 1].kernels[poly_order];
@@ -258,6 +271,7 @@ gkyl_dg_gr_maxwell_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_gr_maxwell_co
   up->gr_maxwell_data.gamma = inp->gamma;
   up->gr_maxwell_data.K_phi = 0.0;
   up->gr_maxwell_data.K_psi = 0.0;
+  up->gr_maxwell_data.rp_type = inp->rp_type;
   up->use_gpu = true;
 
   // Set the theta direction pole bc flags
@@ -267,6 +281,18 @@ gkyl_dg_gr_maxwell_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_gr_maxwell_co
   }
   // Reflection signs of the basis functions, for the state beyond a theta-pole face.
   conf_flux_surf_set_mirror_sign(up, inp->conf_basis);
+
+  // Frames of the faces, built on the host and copied to the device.
+  up->num_surf_nodes = (int)pow(poly_order + 1, cdim - 1);
+  size_t frame_size = cdim * up->num_surf_nodes * sizeof(struct gkyl_gr_face_frame);
+  struct gkyl_array *face_frame_ho =
+    gkyl_array_new(GKYL_USER, frame_size, inp->conf_range_ext->volume);
+  conf_flux_surf_face_frames(
+    cdim, up->num_surf_nodes, inp->conf_range_ext, inp->lapse, inp->shift, inp->h_ij, face_frame_ho
+  );
+  up->face_frame = gkyl_array_cu_dev_new(GKYL_USER, frame_size, inp->conf_range_ext->volume);
+  gkyl_array_copy(up->face_frame, face_frame_ho);
+  gkyl_array_release(face_frame_ho);
 
   up->flags = 0;
 

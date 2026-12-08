@@ -4,6 +4,7 @@
 
 #include <gkyl_gr_metric_point.h>
 #include <gkyl_util.h>
+#include <gkyl_wv_gr_maxwell.h>
 
 // Maxwell's equations in a curved spacetime (Komissarov 2004) at one face, in the frame of the
 // face (struct gkyl_gr_face_frame), with the speed of light equal to 1. The state is
@@ -21,6 +22,32 @@
 // along the face (the flux of a moving face sees E + w x B). The correction potentials
 // are advected without lapse or shift: c_phi and c_psi are the correction speeds times
 // lenr/lapse.
+
+/**
+ * Components of a state in the frame of a face, from the reciprocal triple of the frame
+ * (gkyl_gr_metric_point_recip_triple): the contravariant vectors are contracted with it.
+ *
+ * @param conorm Reciprocal of the unit normal of the frame.
+ * @param cotau1 Reciprocal of the first tangent of the frame.
+ * @param cotau2 Reciprocal of the second tangent of the frame.
+ * @param qglobal State.
+ * @param qlocal On output, the state in the frame.
+ */
+GKYL_CU_DH static inline void
+gkyl_gr_maxwell_frame_rot_to_local_recip(
+  const double *conorm, const double *cotau1, const double *cotau2,
+  const double *GKYL_RESTRICT qglobal, double *GKYL_RESTRICT qlocal
+)
+{
+  for (int v = 0; v < 6; v += 3) {
+    const double *vec = &qglobal[v];
+    qlocal[v] = vec[0] * conorm[0] + vec[1] * conorm[1] + vec[2] * conorm[2];
+    qlocal[v + 1] = vec[0] * cotau1[0] + vec[1] * cotau1[1] + vec[2] * cotau1[2];
+    qlocal[v + 2] = vec[0] * cotau2[0] + vec[1] * cotau2[1] + vec[2] * cotau2[2];
+  }
+  qlocal[6] = qglobal[6];
+  qlocal[7] = qglobal[7];
+}
 
 /**
  * Components of a state in the frame of a face: the contravariant vectors are contracted with the
@@ -72,6 +99,24 @@ gkyl_gr_maxwell_frame_rot_to_global(
   }
   qglobal[6] = qlocal[6];
   qglobal[7] = qlocal[7];
+}
+
+/**
+ * 1/sqrt(gamma^ij n_i n_j) of a face, from its frame: n_i is the covector of the face of unit
+ * Euclidean length, and the reciprocal of the unit normal is n_i/sqrt(gamma^ij n_i n_j). The
+ * correction potentials move through the face at their speeds over this factor.
+ *
+ * @param tau1 First tangent of the frame.
+ * @param tau2 Second tangent of the frame.
+ * @param norm Unit normal of the frame.
+ * @return 1/sqrt(gamma^ij n_i n_j).
+ */
+GKYL_CU_DH static inline double
+gkyl_gr_maxwell_frame_inv_normal_len(const double *tau1, const double *tau2, const double *norm)
+{
+  double conorm[3], cotau1[3], cotau2[3];
+  gkyl_gr_metric_point_recip_triple(norm, tau1, tau2, conorm, cotau1, cotau2);
+  return sqrt(conorm[0] * conorm[0] + conorm[1] * conorm[1] + conorm[2] * conorm[2]);
 }
 
 /**
@@ -230,4 +275,65 @@ gkyl_gr_maxwell_frame_upwind_flux(
     flux[i] = 0.5 * (fl[i] + fr[i]) - 0.5 * diss[i];
   }
   return gkyl_gr_maxwell_frame_max_speed(lenr, shift, c_phi, c_psi);
+}
+
+/**
+ * Flux through the face, in the frame, of a Riemann solver: the Lax flux
+ * (gkyl_gr_maxwell_frame_lax_flux) or the upwind flux (gkyl_gr_maxwell_frame_upwind_flux).
+ *
+ * @param rp_type Riemann solver.
+ * @param lenr lenr of the frame.
+ * @param shift Shift of the frame (3 components).
+ * @param c_phi Speed of the electric correction potential through the face.
+ * @param c_psi Speed of the magnetic correction potential through the face.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param flux On output, the flux in the frame.
+ * @return Largest absolute wave speed.
+ */
+GKYL_CU_DH static inline double
+gkyl_gr_maxwell_frame_numerical_flux(
+  enum gkyl_wv_gr_maxwell_rp rp_type, double lenr, const double *shift, double c_phi, double c_psi,
+  const double *ql, const double *qr, double *flux
+)
+{
+  return rp_type == WV_GR_MAXWELL_RP_LAX ?
+           gkyl_gr_maxwell_frame_lax_flux(lenr, shift, c_phi, c_psi, ql, qr, flux) :
+           gkyl_gr_maxwell_frame_upwind_flux(lenr, shift, c_phi, c_psi, ql, qr, flux);
+}
+
+/**
+ * Flux through a face of two states in the coordinates of the spacetime, along the coordinate
+ * direction of the face: the states go to the frame of the face, the Riemann solver gives the
+ * flux there (gkyl_gr_maxwell_frame_numerical_flux, with the correction speeds over the factor of
+ * gkyl_gr_maxwell_frame_inv_normal_len), and the flux goes back to the coordinates.
+ *
+ * @param rp_type Riemann solver.
+ * @param e_fact Speed of the electric correction potential (in units of the speed of light).
+ * @param b_fact Speed of the magnetic correction potential (in units of the speed of light).
+ * @param frame Frame of the face.
+ * @param ql Left state.
+ * @param qr Right state.
+ * @param flux On output, the flux.
+ * @return Largest absolute coordinate wave speed through the face.
+ */
+GKYL_CU_DH static inline double
+gkyl_gr_maxwell_frame_face_flux(
+  enum gkyl_wv_gr_maxwell_rp rp_type, double e_fact, double b_fact,
+  const struct gkyl_gr_face_frame *frame, const double *GKYL_RESTRICT ql,
+  const double *GKYL_RESTRICT qr, double *GKYL_RESTRICT flux
+)
+{
+  double conorm[3], cotau1[3], cotau2[3];
+  gkyl_gr_metric_point_recip_triple(frame->norm, frame->tau1, frame->tau2, conorm, cotau1, cotau2);
+  double inv_len = sqrt(conorm[0] * conorm[0] + conorm[1] * conorm[1] + conorm[2] * conorm[2]);
+  double c_phi = e_fact / inv_len, c_psi = b_fact / inv_len;
+  double ql_local[8], qr_local[8], flux_local[8];
+  gkyl_gr_maxwell_frame_rot_to_local_recip(conorm, cotau1, cotau2, ql, ql_local);
+  gkyl_gr_maxwell_frame_rot_to_local_recip(conorm, cotau1, cotau2, qr, qr_local);
+  double smax = gkyl_gr_maxwell_frame_numerical_flux(
+    rp_type, frame->lenr, frame->shift, c_phi, c_psi, ql_local, qr_local, flux_local
+  );
+  gkyl_gr_maxwell_frame_rot_to_global(frame->tau1, frame->tau2, frame->norm, flux_local, flux);
+  return smax;
 }
