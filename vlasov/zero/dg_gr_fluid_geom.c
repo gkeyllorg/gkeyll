@@ -14,6 +14,9 @@ struct gkyl_dg_gr_fluid_geom {
   // Sampler of the metric at the interior nodes and at the nodes of the lower faces.
   struct gkyl_dg_gr_maxwell_surf_and_vol_nodes *nodes;
   const struct gkyl_wave_geom *geom; // Wave geometry in flat space (acquired).
+  struct gkyl_rect_grid grid; // Grid, for the cell centers.
+  gkyl_dg_gr_fluid_geom_c2p_t c2p_func; // Computational to physical coordinates (0: identity).
+  void *c2p_func_ctx; // Context for c2p_func.
 };
 
 struct gkyl_dg_gr_fluid_geom *
@@ -37,6 +40,9 @@ gkyl_dg_gr_fluid_geom_inew(const struct gkyl_dg_gr_fluid_geom_inp *inp)
       .c2p_func_ctx = inp->c2p_func_ctx,
     });
   up->geom = gkyl_wave_geom_acquire(inp->geom);
+  up->grid = *inp->grid;
+  up->c2p_func = inp->c2p_func;
+  up->c2p_func_ctx = inp->c2p_func_ctx;
   return up;
 }
 
@@ -50,6 +56,12 @@ size_t
 gkyl_dg_gr_fluid_geom_face_size(const struct gkyl_basis *cbasis)
 {
   return cbasis->ndim * (1 << (cbasis->ndim - 1)) * sizeof(struct gkyl_gr_face_frame);
+}
+
+size_t
+gkyl_dg_gr_fluid_geom_center_size(const struct gkyl_basis *cbasis)
+{
+  return cbasis->ndim * sizeof(struct gkyl_gr_face_frame);
 }
 
 // Metric of node k of a cell from the samples of the cell: value c of node k is sample
@@ -69,12 +81,15 @@ dg_gr_fluid_geom_metric_point(
 void
 gkyl_dg_gr_fluid_geom_advance(
   const struct gkyl_dg_gr_fluid_geom *up, double tm, const struct gkyl_range *range,
-  struct gkyl_array *node_geom, struct gkyl_array *face_frame
+  struct gkyl_array *node_geom, struct gkyl_array *face_frame, struct gkyl_array *center_frame
 )
 {
   int cdim = up->cdim, num_nodes = up->num_nodes, num_face_nodes = up->num_face_nodes;
   assert(node_geom->esznc == num_nodes * sizeof(struct gkyl_gr_node_geom));
   assert(face_frame->esznc == cdim * num_face_nodes * sizeof(struct gkyl_gr_face_frame));
+  assert(center_frame->esznc == cdim * sizeof(struct gkyl_gr_face_frame));
+  // The metric function takes the context as non-const.
+  struct gkyl_gr_spacetime_eval_ctx eval_ctx = up->eval_ctx;
 
   struct gkyl_surf_and_vol_node_arrays *samples =
     gkyl_surf_and_vol_node_arrays_new(up->nodes, node_geom->size, false);
@@ -93,6 +108,7 @@ gkyl_dg_gr_fluid_geom_advance(
     long loc = gkyl_range_idx(range, iter.idx);
     struct gkyl_gr_node_geom *node = gkyl_array_fetch(node_geom, loc);
     struct gkyl_gr_face_frame *frame = gkyl_array_fetch(face_frame, loc);
+    struct gkyl_gr_face_frame *frame_c = gkyl_array_fetch(center_frame, loc);
     const struct gkyl_wave_cell_geom *flat = gkyl_wave_geom_get(up->geom, iter.idx);
 
     const double *samples_vol = gkyl_array_cfetch(samples->nodal_arr_vol, loc);
@@ -111,6 +127,23 @@ gkyl_dg_gr_fluid_geom_advance(
           &metric_point, flat->norm[d], flat->tau1[d], flat->tau2[d], &frame[d * num_face_nodes + k]
         );
       }
+    }
+    // Frames of the cell center, with the triples of the lower faces in flat space.
+    double xc[GKYL_MAX_CDIM], xp[GKYL_MAX_CDIM];
+    gkyl_rect_grid_cell_center(&up->grid, iter.idx, xc);
+    if (up->c2p_func) {
+      up->c2p_func(xc, xp, up->c2p_func_ctx);
+    } else {
+      gkyl_copy_double_arr(cdim, xc, xp);
+    }
+    double vals[GKYL_GR_SPACETIME_EVAL_METRIC_POINT_NUM];
+    gkyl_gr_spacetime_eval_metric_point(tm, xp, vals, &eval_ctx);
+    struct gkyl_gr_metric_point metric_c;
+    memcpy(&metric_c, vals, sizeof(metric_c));
+    for (int d = 0; d < cdim; ++d) {
+      gkyl_gr_metric_point_face_frame(
+        &metric_c, flat->norm[d], flat->tau1[d], flat->tau2[d], &frame_c[d]
+      );
     }
   }
 

@@ -16,13 +16,13 @@
 // populations are equal.
 //
 // Figures of merit at t = 25 / Omega_ci (64 x 32 cells, serendipity p1, 4167 steps): the
-// reconnected flux int |B_y(x, y = 0)| dx / 2 grows from 0.0200 to 0.162 and the field energy
-// falls from 1.511 to 1.22, while the total energy (field plus fluid kinetic and internal energy)
+// reconnected flux int |B_y(x, y = 0)| dx / 2 grows from 0.0200 to 0.127 and the field energy
+// falls from 1.511 to 1.28, while the total energy (field plus fluid kinetic and internal energy)
 // changes by less than 1e-5 of its value. In the exhaust the lower population moves up through the
 // upper one: in the cells where the densities of the two differ by less than 10%, u_y(lower) -
-// u_y(upper) reaches 0.36 v_A for the ions and stays below 0.13 v_A for the electrons (cell
-// averages). Away from the exhaust the populations stay apart: the upper one is 0.74 (ions) and
-// 0.75 (electrons) of the density above the midplane and 0.26 and 0.25 of that below it. The Lua
+// u_y(upper) reaches 0.34 v_A for the ions and stays below 0.16 v_A for the electrons (cell
+// averages). Away from the exhaust the populations stay apart: the upper one is 0.75 (ions) and
+// 0.76 (electrons) of the density above the midplane and 0.25 and 0.24 of that below it. The Lua
 // input gives the same figures.
 
 #include <math.h>

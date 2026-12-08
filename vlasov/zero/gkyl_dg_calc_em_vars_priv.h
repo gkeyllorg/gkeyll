@@ -11,6 +11,10 @@
 #include <gkyl_wv_eqn.h>
 #include <assert.h>
 
+// Largest number of coefficients of a cell with a limiter kernel (8 components, 9 basis functions
+// in 2x tensor p = 2).
+#define DG_CALC_EM_VARS_LIMITER_MAX_NCOMP 72
+
 typedef void (*em_calc_temp_t)(const double *em, double *GKYL_RESTRICT out);
 
 typedef int (*em_set_t)(int count, struct gkyl_nmat *A, struct gkyl_nmat *rhs, const double *temp);
@@ -407,5 +411,50 @@ choose_em_limiter_kern(int dir, enum gkyl_basis_type b_type, int cdim, int poly_
     default:
       assert(false);
       break;
+  }
+}
+
+/**
+ * Characteristic limiter of one cell. The first direction limits the cell in place; every other
+ * direction limits a copy of the unlimited cell and adds its change, so each direction sees the
+ * same cell and the result does not depend on the order of the directions. The kernels read only
+ * the cell averages of the neighbors, which the limiter does not change.
+ *
+ * @param up Updater.
+ * @param range Range of the state array.
+ * @param idx Index of the cell.
+ * @param em In/out electromagnetic field.
+ */
+GKYL_CU_DH static inline void
+em_vars_limiter_cell(
+  const struct gkyl_dg_calc_em_vars *up, const struct gkyl_range *range, const int *idx,
+  struct gkyl_array *em
+)
+{
+  int ncomp = em->ncomp, idx_nb[GKYL_MAX_DIM];
+  double em_unlim[DG_CALC_EM_VARS_LIMITER_MAX_NCOMP];
+  double em_dir[DG_CALC_EM_VARS_LIMITER_MAX_NCOMP];
+  const struct gkyl_wave_cell_geom *geom = gkyl_wave_geom_get(up->geom, idx);
+  double *em_c = (double *)gkyl_array_fetch(em, gkyl_range_idx(range, idx));
+  for (int k = 0; k < ncomp; ++k) {
+    em_unlim[k] = em_c[k];
+  }
+  for (int dir = 0; dir < up->cdim; ++dir) {
+    gkyl_copy_int_arr(up->cdim, idx, idx_nb);
+    idx_nb[dir] = idx[dir] - 1;
+    double *em_l = (double *)gkyl_array_fetch(em, gkyl_range_idx(range, idx_nb));
+    idx_nb[dir] = idx[dir] + 1;
+    double *em_r = (double *)gkyl_array_fetch(em, gkyl_range_idx(range, idx_nb));
+    if (dir == 0) {
+      up->em_limiter[dir](up->limiter_fac, up->wv_eqn, geom, em_l, em_c, em_r);
+    } else {
+      for (int k = 0; k < ncomp; ++k) {
+        em_dir[k] = em_unlim[k];
+      }
+      up->em_limiter[dir](up->limiter_fac, up->wv_eqn, geom, em_l, em_dir, em_r);
+      for (int k = 0; k < ncomp; ++k) {
+        em_c[k] += em_dir[k] - em_unlim[k];
+      }
+    }
   }
 }

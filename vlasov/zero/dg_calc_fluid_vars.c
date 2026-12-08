@@ -55,6 +55,7 @@ gkyl_dg_calc_fluid_vars_new(
   for (int d = 0; d < cdim; ++d) {
     up->fluid_limiter[d] = choose_fluid_limiter_kern(up->eqn_type, d, b_type, cdim, poly_order);
   }
+  assert(5 * nc <= DG_CALC_FLUID_VARS_LIMITER_MAX_NCOMP);
 
   // Limiter factor for relationship between slopes and cell average differences
   // By default, this factor is 1/sqrt(3) because cell_avg(f) = f0/sqrt(2^cdim)
@@ -192,32 +193,10 @@ gkyl_dg_calc_fluid_vars_limiter(
     return gkyl_dg_calc_fluid_vars_limiter_cu(up, conf_range, fluid);
   }
 #endif
-  int cdim = up->cdim;
-  int idxl[GKYL_MAX_DIM], idxc[GKYL_MAX_DIM], idxr[GKYL_MAX_DIM];
-
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
-    gkyl_copy_int_arr(cdim, iter.idx, idxc);
-    long linc = gkyl_range_idx(conf_range, idxc);
-    const struct gkyl_wave_cell_geom *geom = gkyl_wave_geom_get(up->geom, idxc);
-
-    double *fluid_c = gkyl_array_fetch(fluid, linc);
-    for (int dir = 0; dir < cdim; ++dir) {
-      gkyl_copy_int_arr(cdim, iter.idx, idxl);
-      gkyl_copy_int_arr(cdim, iter.idx, idxr);
-
-      idxl[dir] = idxl[dir] - 1;
-      idxr[dir] = idxr[dir] + 1;
-
-      long linl = gkyl_range_idx(conf_range, idxl);
-      long linr = gkyl_range_idx(conf_range, idxr);
-
-      double *fluid_l = gkyl_array_fetch(fluid, linl);
-      double *fluid_r = gkyl_array_fetch(fluid, linr);
-
-      up->fluid_limiter[dir](up->limiter_fac, up->wv_eqn, geom, fluid_l, fluid_c, fluid_r);
-    }
+    fluid_vars_limiter_cell(up, conf_range, iter.idx, fluid);
   }
 }
 

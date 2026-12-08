@@ -34,9 +34,10 @@ struct gkyl_dg_gr_fluid_geom_inp {
  * metric, its gradient (that of the slab metric of gkyl_gr_metric_point_slab with cdim
  * coordinates) and an orthonormal frame (struct gkyl_gr_node_geom), and at the
  * 2^(cdim-1) surface Gauss-Legendre nodes of the lower face of each cell in each direction the
- * orthonormal frame of the face, its lenr and its shift (struct gkyl_gr_face_frame). The
- * geometry of a face is that of the metric at the node of the face, so it is the same for the
- * two cells of the face. The spacetime is evaluated on the host.
+ * orthonormal frame of the face, its lenr and its shift (struct gkyl_gr_face_frame), and at the
+ * center of each cell the frame of each direction (struct gkyl_gr_face_frame, its unit normal along
+ * gamma^ij n_j of the direction). The geometry of a face is that of the metric at the node of the
+ * face, so it is the same for the two cells of the face. The spacetime is evaluated on the host.
  *
  * @param inp Input parameters defined in gkyl_dg_gr_fluid_geom_inp struct.
  * @return New updater pointer.
@@ -62,6 +63,15 @@ size_t gkyl_dg_gr_fluid_geom_node_size(const struct gkyl_basis *cbasis);
 size_t gkyl_dg_gr_fluid_geom_face_size(const struct gkyl_basis *cbasis);
 
 /**
+ * Size in bytes of the frames of the center of a cell: one struct gkyl_gr_face_frame per
+ * direction.
+ *
+ * @param cbasis Configuration-space basis functions.
+ * @return Size of an element of the array of center frames.
+ */
+size_t gkyl_dg_gr_fluid_geom_center_size(const struct gkyl_basis *cbasis);
+
+/**
  * Sample the geometry at a time on the cells of a range.
  *
  * @param up Updater.
@@ -72,10 +82,12 @@ size_t gkyl_dg_gr_fluid_geom_face_size(const struct gkyl_basis *cbasis);
  *   cell: elements of gkyl_dg_gr_fluid_geom_node_size bytes.
  * @param face_frame Output host array (GKYL_USER) of the frames of the nodes of the lower faces
  *   of each cell, direction by direction: elements of gkyl_dg_gr_fluid_geom_face_size bytes.
+ * @param center_frame Output host array (GKYL_USER) of the frames of the center of each cell,
+ *   direction by direction: elements of gkyl_dg_gr_fluid_geom_center_size bytes.
  */
 void gkyl_dg_gr_fluid_geom_advance(
   const struct gkyl_dg_gr_fluid_geom *up, double tm, const struct gkyl_range *range,
-  struct gkyl_array *node_geom, struct gkyl_array *face_frame
+  struct gkyl_array *node_geom, struct gkyl_array *face_frame, struct gkyl_array *center_frame
 );
 
 /**

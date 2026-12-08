@@ -1,0 +1,181 @@
+#include <float.h> 
+#include <gkyl_sr_ultra_rel_euler_kernels.h> 
+GKYL_CU_DH void fluid_vars_sr_ultra_rel_limiterx_2x_ser_p1(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, 
+  const struct gkyl_wave_cell_geom *geom, 
+  double *fluid_l, double *fluid_c, double *fluid_r)
+{ 
+  // limiter_fac:            Factor for relationship between cell slopes and cell average differences (by default: 1/sqrt(3)).
+  // wv_eqn:                 Wave equation for computing waves for limiting characteristics.
+  // geom:                   Geometry on the left (*only works with Cartesian components*).
+  // fluid_l/c/r: [E, S_x, S_y, S_z], Fluid input state vector in left/center/right cells.
+
+  const double *norm = geom->norm[0]; 
+  const double *tau1 = geom->tau1[0]; 
+  const double *tau2 = geom->tau2[0]; 
+
+  double *E_l = &fluid_l[0]; 
+  double *Sx_l = &fluid_l[4]; 
+  double *Sy_l = &fluid_l[8]; 
+  double *Sz_l = &fluid_l[12]; 
+
+  double *E_c = &fluid_c[0]; 
+  double *Sx_c = &fluid_c[4]; 
+  double *Sy_c = &fluid_c[8]; 
+  double *Sz_c = &fluid_c[12]; 
+
+  double *E_r = &fluid_r[0]; 
+  double *Sx_r = &fluid_r[4]; 
+  double *Sy_r = &fluid_r[8]; 
+  double *Sz_r = &fluid_r[12]; 
+
+  double q_avg_l[4] = {0.0}; 
+  q_avg_l[0] = E_l[0]; 
+  q_avg_l[1] = Sx_l[0]; 
+  q_avg_l[2] = Sy_l[0]; 
+  q_avg_l[3] = Sz_l[0]; 
+  double q_avg_c[4] = {0.0}; 
+  q_avg_c[0] = E_c[0]; 
+  q_avg_c[1] = Sx_c[0]; 
+  q_avg_c[2] = Sy_c[0]; 
+  q_avg_c[3] = Sz_c[0]; 
+  double q_avg_r[4] = {0.0}; 
+  q_avg_r[0] = E_r[0]; 
+  q_avg_r[1] = Sx_r[0]; 
+  q_avg_r[2] = Sy_r[0]; 
+  q_avg_r[3] = Sz_r[0]; 
+  double q_l_local[4] = {0.0}; 
+  double q_c_local[4] = {0.0}; 
+  double q_r_local[4] = {0.0}; 
+  sr_ultra_rel_euler_rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_l, q_l_local); 
+  sr_ultra_rel_euler_rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_c, q_c_local); 
+  sr_ultra_rel_euler_rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_r, q_r_local); 
+
+  double delta_l[4] = {0.0}; 
+  double delta_c[4] = {0.0}; 
+  double delta_r[4] = {0.0}; 
+  delta_l[0] = limiter_fac*(q_c_local[0] - q_l_local[0]); 
+  delta_l[1] = limiter_fac*(q_c_local[1] - q_l_local[1]); 
+  delta_l[2] = limiter_fac*(q_c_local[2] - q_l_local[2]); 
+  delta_l[3] = limiter_fac*(q_c_local[3] - q_l_local[3]); 
+  delta_c[0] = E_c[1]; 
+  delta_c[1] = Sx_c[1]; 
+  delta_c[2] = Sy_c[1]; 
+  delta_c[3] = Sz_c[1]; 
+  delta_r[0] = limiter_fac*(q_r_local[0] - q_c_local[0]); 
+  delta_r[1] = limiter_fac*(q_r_local[1] - q_c_local[1]); 
+  delta_r[2] = limiter_fac*(q_r_local[2] - q_c_local[2]); 
+  delta_r[3] = limiter_fac*(q_r_local[3] - q_c_local[3]); 
+  double delta_c_local[4] = {0.0}; 
+  sr_ultra_rel_euler_rot_to_local(wv_eqn, tau1, tau2, norm, delta_c, delta_c_local); 
+
+  // Flux Jacobian of the ultra-relativistic SR Euler equations at the primitive variables of
+  // the cell average (the Roe waves of two equal states): the acoustic waves (lambda-+), by
+  // their amplitudes, and the shear wave (v_x), by the amplitudes dv_y, dv_z at fixed e, v_x.
+  const double gas_gamma = container_of(wv_eqn, struct wv_sr_ultra_rel_euler, eqn)->gas_gamma; 
+  struct sr_ultra_rel_euler_prim pc; 
+  sr_ultra_rel_euler_prim_vars(gas_gamma, q_c_local, &pc); 
+  double smid, shalf; 
+  sr_ultra_rel_euler_speeds_mid(gas_gamma, &pc, &smid, &shalf); 
+  const double lm = smid - shalf; 
+  const double lp = smid + shalf; 
+  const double rhalf = 1.0/shalf; 
+  const double vx = pc.v[0]; 
+  const double vy = pc.v[1]; 
+  const double vz = pc.v[2]; 
+  const double vt2 = vy*vy + vz*vz; 
+  const double dinv = 1.0/(pc.w2inv + vt2); 
+  const double rw2inv = 1.0/pc.w2inv; 
+  const double ep = q_c_local[0] + pc.p; 
+  const double rep = 1.0/ep; 
+  const double epw = ep*rw2inv; 
+  const double tm = (1.0 - lm*vx)*dinv; 
+  const double tp = (1.0 - lp*vx)*dinv; 
+  const double r_m[4] = {1.0, lm, vy*tm, vz*tm}; 
+  const double r_p[4] = {1.0, lp, vy*tp, vz*tp}; 
+  const double r_vy[4] = {2.0*epw*vy, 2.0*epw*vy*vx, 2.0*epw*vy*vy + ep, 2.0*epw*vy*vz}; 
+  const double r_vz[4] = {2.0*epw*vz, 2.0*epw*vz*vx, 2.0*epw*vz*vy, 2.0*epw*vz*vz + ep}; 
+
+  // Amplitudes of the three slopes. 
+  double amp_l[4]; 
+  { 
+    const double dn = (delta_l[0] - vx*delta_l[1])*dinv; 
+    const double sig = (vy*delta_l[2] + vz*delta_l[3] - vt2*dn)*rw2inv; 
+    const double de = delta_l[0] - 2.0*sig; 
+    const double ds = delta_l[1] - 2.0*vx*sig; 
+    const double ac = 0.5*(smid*de - ds)*rhalf; 
+    amp_l[0] = 0.5*de + ac; 
+    amp_l[1] = 0.5*de - ac; 
+    amp_l[2] = (delta_l[2] - vy*dn)*rep; 
+    amp_l[3] = (delta_l[3] - vz*dn)*rep; 
+  } 
+  double amp_c[4]; 
+  { 
+    const double dn = (delta_c_local[0] - vx*delta_c_local[1])*dinv; 
+    const double sig = (vy*delta_c_local[2] + vz*delta_c_local[3] - vt2*dn)*rw2inv; 
+    const double de = delta_c_local[0] - 2.0*sig; 
+    const double ds = delta_c_local[1] - 2.0*vx*sig; 
+    const double ac = 0.5*(smid*de - ds)*rhalf; 
+    amp_c[0] = 0.5*de + ac; 
+    amp_c[1] = 0.5*de - ac; 
+    amp_c[2] = (delta_c_local[2] - vy*dn)*rep; 
+    amp_c[3] = (delta_c_local[3] - vz*dn)*rep; 
+  } 
+  double amp_r[4]; 
+  { 
+    const double dn = (delta_r[0] - vx*delta_r[1])*dinv; 
+    const double sig = (vy*delta_r[2] + vz*delta_r[3] - vt2*dn)*rw2inv; 
+    const double de = delta_r[0] - 2.0*sig; 
+    const double ds = delta_r[1] - 2.0*vx*sig; 
+    const double ac = 0.5*(smid*de - ds)*rhalf; 
+    amp_r[0] = 0.5*de + ac; 
+    amp_r[1] = 0.5*de - ac; 
+    amp_r[2] = (delta_r[2] - vy*dn)*rep; 
+    amp_r[3] = (delta_r[3] - vz*dn)*rep; 
+  } 
+
+  // minmod of the three slopes of each amplitude (min + max form: no branch on the data) 
+  // and the part of the amplitude of the cell it removes. 
+  double da[4]; 
+  for (int i = 0; i < 4; ++i) { 
+    const double amp_min = fmin(fmin(amp_c[i], amp_l[i]), amp_r[i]); 
+    const double amp_max = fmax(fmax(amp_c[i], amp_l[i]), amp_r[i]); 
+    da[i] = amp_c[i] - (fmax(amp_min, 0.0) + fmin(amp_max, 0.0)); 
+  } 
+
+  // The cell loses the eigenvectors times the removed amplitudes. 
+  const double dslope[4] = {da[0]*r_m[0] + da[1]*r_p[0] + da[2]*r_vy[0] + da[3]*r_vz[0], da[0]*r_m[1] + da[1]*r_p[1] + da[2]*r_vy[1] + da[3]*r_vz[1], da[0]*r_m[2] + da[1]*r_p[2] + da[2]*r_vy[2] + da[3]*r_vz[2], da[0]*r_m[3] + da[1]*r_p[3] + da[2]*r_vy[3] + da[3]*r_vz[3]}; 
+  E_c[1] -= dslope[0]; 
+  Sx_c[1] -= dslope[1]*norm[0] + dslope[2]*tau1[0] + dslope[3]*tau2[0]; 
+  Sy_c[1] -= dslope[1]*norm[1] + dslope[2]*tau1[1] + dslope[3]*tau2[1]; 
+  Sz_c[1] -= dslope[1]*norm[2] + dslope[2]*tau1[2] + dslope[3]*tau2[2]; 
+
+  // Amplitudes of the higher coefficients on the same eigenvectors. 
+  double hi3[4] = {E_c[3], Sx_c[3], Sy_c[3], Sz_c[3]}; 
+  double hi3_local[4] = {0.0}; 
+  sr_ultra_rel_euler_rot_to_local(wv_eqn, tau1, tau2, norm, hi3, hi3_local); 
+  double beta3[4]; 
+  { 
+    const double dn = (hi3_local[0] - vx*hi3_local[1])*dinv; 
+    const double sig = (vy*hi3_local[2] + vz*hi3_local[3] - vt2*dn)*rw2inv; 
+    const double de = hi3_local[0] - 2.0*sig; 
+    const double ds = hi3_local[1] - 2.0*vx*sig; 
+    const double ac = 0.5*(smid*de - ds)*rhalf; 
+    beta3[0] = 0.5*de + ac; 
+    beta3[1] = 0.5*de - ac; 
+    beta3[2] = (hi3_local[2] - vy*dn)*rep; 
+    beta3[3] = (hi3_local[3] - vz*dn)*rep; 
+  } 
+
+  // The mixed and transverse higher amplitudes of each wave lose the fraction 
+  // |da| / (|amp_c| + sum |beta|) of them. 
+  double frac[4]; 
+  for (int i = 0; i < 4; ++i) 
+    frac[i] = fabs(da[i])/fmax(fabs(amp_c[i]) + fabs(beta3[i]), DBL_MIN); 
+  double dbeta3[4]; 
+  for (int i = 0; i < 4; ++i) dbeta3[i] = frac[i]*beta3[i]; 
+  const double dhi3[4] = {dbeta3[0]*r_m[0] + dbeta3[1]*r_p[0] + dbeta3[2]*r_vy[0] + dbeta3[3]*r_vz[0], dbeta3[0]*r_m[1] + dbeta3[1]*r_p[1] + dbeta3[2]*r_vy[1] + dbeta3[3]*r_vz[1], dbeta3[0]*r_m[2] + dbeta3[1]*r_p[2] + dbeta3[2]*r_vy[2] + dbeta3[3]*r_vz[2], dbeta3[0]*r_m[3] + dbeta3[1]*r_p[3] + dbeta3[2]*r_vy[3] + dbeta3[3]*r_vz[3]}; 
+  E_c[3] -= dhi3[0]; 
+  Sx_c[3] -= dhi3[1]*norm[0] + dhi3[2]*tau1[0] + dhi3[3]*tau2[0]; 
+  Sy_c[3] -= dhi3[1]*norm[1] + dhi3[2]*tau1[1] + dhi3[3]*tau2[1]; 
+  Sz_c[3] -= dhi3[1]*norm[2] + dhi3[2]*tau1[2] + dhi3[3]*tau2[2]; 
+} 

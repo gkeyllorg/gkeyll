@@ -24,6 +24,10 @@ typedef void (*gr_fluid_vars_node_prim_t)(
 typedef void (*gr_fluid_vars_node_prim_out_t)(
   const struct gkyl_wv_eqn *eqn, const struct gkyl_gr_node_geom *node, const double *q, double *v
 );
+typedef void (*gr_fluid_vars_limiter_t)(
+  double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_gr_face_frame *frame,
+  double *fluid_l, double *fluid_c, double *fluid_r
+);
 typedef int (*gr_fluid_vars_positivity_t)(
   double eps, const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_gr_node_geom *geom,
   const struct gkyl_gr_face_frame *const *frame_lo,
@@ -48,6 +52,18 @@ GKYL_CU_D static const gr_fluid_vars_positivity_t gr_fluid_vars_positivity_kerne
    fluid_vars_gr_ultra_rel_positivity_3x_ser_p1}
 };
 
+// Characteristic slope limiter by system, cdim and direction.
+GKYL_CU_D static const gr_fluid_vars_limiter_t gr_fluid_vars_limiter_kernels[2][3][3] = {
+  {{fluid_vars_gr_limiterx_1x_ser_p1, NULL, NULL},
+   {fluid_vars_gr_limiterx_2x_ser_p1, fluid_vars_gr_limitery_2x_ser_p1, NULL},
+   {fluid_vars_gr_limiterx_3x_ser_p1, fluid_vars_gr_limitery_3x_ser_p1,
+    fluid_vars_gr_limiterz_3x_ser_p1}},
+  {{fluid_vars_gr_ultra_rel_limiterx_1x_ser_p1, NULL, NULL},
+   {fluid_vars_gr_ultra_rel_limiterx_2x_ser_p1, fluid_vars_gr_ultra_rel_limitery_2x_ser_p1, NULL},
+   {fluid_vars_gr_ultra_rel_limiterx_3x_ser_p1, fluid_vars_gr_ultra_rel_limitery_3x_ser_p1,
+    fluid_vars_gr_ultra_rel_limiterz_3x_ser_p1}}
+};
+
 struct gkyl_dg_calc_gr_fluid_vars {
   const struct gkyl_wv_eqn *wv_eqn; // Wave equation object (acquired).
   int cdim; // Configuration-space dimensions.
@@ -60,15 +76,66 @@ struct gkyl_dg_calc_gr_fluid_vars {
   double rest_fac;
   const struct gkyl_array *node_geom; // Geometry of the interior nodes (acquired).
   const struct gkyl_array *face_frame; // Frames of the nodes of the lower faces (acquired).
+  const struct gkyl_array *center_frame; // Frames of the cell centers (acquired, or NULL).
+  double limiter_fac; // Factor of the neighbor differences in the characteristic limiter.
   gr_fluid_vars_nodal_t to_nodal; // Expansion to node values.
   gr_fluid_vars_nodal_t to_modal; // Node values to expansion.
   gr_fluid_vars_node_prim_t node_prim; // Primitive variables of a node.
   gr_fluid_vars_node_prim_out_t node_prim_out; // Primitive variables of a node for output.
   gr_fluid_vars_positivity_t positivity; // Positivity limiter.
+  gr_fluid_vars_limiter_t limiter[3]; // Characteristic slope limiter of each direction.
 
   uint32_t flags;
   struct gkyl_dg_calc_gr_fluid_vars *on_dev; // pointer to itself or device data
 };
+
+/**
+ * Characteristic limiter of one cell, in the orthonormal frame of the cell center. The first
+ * direction limits the cell in place; every other direction limits a copy of the unlimited cell
+ * and adds its change, so each direction sees the same cell and the result does not depend on the
+ * order of the directions. The kernels read only the cell averages of the neighbors, which the
+ * limiter does not change.
+ *
+ * @param up Updater.
+ * @param range Range of the state array.
+ * @param idx Index of the cell.
+ * @param fluid In/out state.
+ */
+GKYL_CU_DH static inline void
+gr_fluid_vars_limiter_cell(
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_range *range, const int *idx,
+  struct gkyl_array *fluid
+)
+{
+  int ncomp = up->num_equations * up->num_nodes, idx_nb[GKYL_MAX_DIM];
+  double fluid_unlim[DG_CALC_GR_FLUID_VARS_MAX_EQNS * DG_CALC_GR_FLUID_VARS_MAX_NODES];
+  double fluid_dir[DG_CALC_GR_FLUID_VARS_MAX_EQNS * DG_CALC_GR_FLUID_VARS_MAX_NODES];
+  long loc = gkyl_range_idx(range, idx);
+  const struct gkyl_gr_face_frame *frame =
+    (const struct gkyl_gr_face_frame *)gkyl_array_cfetch(up->center_frame, loc);
+  double *fluid_c = (double *)gkyl_array_fetch(fluid, loc);
+  for (int k = 0; k < ncomp; ++k) {
+    fluid_unlim[k] = fluid_c[k];
+  }
+  for (int dir = 0; dir < up->cdim; ++dir) {
+    gkyl_copy_int_arr(up->cdim, idx, idx_nb);
+    idx_nb[dir] = idx[dir] - 1;
+    double *fluid_l = (double *)gkyl_array_fetch(fluid, gkyl_range_idx(range, idx_nb));
+    idx_nb[dir] = idx[dir] + 1;
+    double *fluid_r = (double *)gkyl_array_fetch(fluid, gkyl_range_idx(range, idx_nb));
+    if (dir == 0) {
+      up->limiter[dir](up->limiter_fac, up->wv_eqn, frame, fluid_l, fluid_c, fluid_r);
+    } else {
+      for (int k = 0; k < ncomp; ++k) {
+        fluid_dir[k] = fluid_unlim[k];
+      }
+      up->limiter[dir](up->limiter_fac, up->wv_eqn, frame, fluid_l, fluid_dir, fluid_r);
+      for (int k = 0; k < ncomp; ++k) {
+        fluid_c[k] += fluid_dir[k] - fluid_unlim[k];
+      }
+    }
+  }
+}
 
 // Node values of the state of a cell: num_equations blocks of num_nodes.
 GKYL_CU_DH static inline void

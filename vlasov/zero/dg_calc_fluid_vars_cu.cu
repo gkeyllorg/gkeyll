@@ -185,37 +185,14 @@ gkyl_dg_calc_fluid_vars_limiter_cu_kernel(
   struct gkyl_dg_calc_fluid_vars *up, struct gkyl_range conf_range, struct gkyl_array *fluid
 )
 {
-  int cdim = up->cdim;
-  int idxl[GKYL_MAX_DIM], idxc[GKYL_MAX_DIM], idxr[GKYL_MAX_DIM];
+  int idxc[GKYL_MAX_DIM];
   for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
        linc1 += gridDim.x * blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
     gkyl_sub_range_inv_idx(&conf_range, linc1, idxc);
-    const struct gkyl_wave_cell_geom *geom = gkyl_wave_geom_get(up->geom, idxc);
-
-    // convert back to a linear index on the super-range (with ghost cells)
-    // linc will have jumps in it to jump over ghost cells
-    long linc = gkyl_range_idx(&conf_range, idxc);
-
-    double *fluid_c = (double *)gkyl_array_fetch(fluid, linc);
-
-    for (int dir = 0; dir < cdim; ++dir) {
-      gkyl_copy_int_arr(cdim, idxc, idxl);
-      gkyl_copy_int_arr(cdim, idxc, idxr);
-
-      idxl[dir] = idxl[dir] - 1;
-      idxr[dir] = idxr[dir] + 1;
-
-      long linl = gkyl_range_idx(&conf_range, idxl);
-      long linr = gkyl_range_idx(&conf_range, idxr);
-
-      double *fluid_l = (double *)gkyl_array_fetch(fluid, linl);
-      double *fluid_r = (double *)gkyl_array_fetch(fluid, linr);
-
-      up->fluid_limiter[dir](up->limiter_fac, up->wv_eqn, geom, fluid_l, fluid_c, fluid_r);
-    }
+    fluid_vars_limiter_cell(up, &conf_range, idxc, fluid);
   }
 }
 
@@ -455,6 +432,7 @@ gkyl_dg_calc_fluid_vars_cu_dev_new(
   up->poly_order = poly_order;
   up->Ncomp = 3;
   up->mem_range = *mem_range;
+  assert(5 * nc <= DG_CALC_FLUID_VARS_LIMITER_MAX_NCOMP);
 
   // Limiter factor for relationship between slopes and cell average differences
   // By default, this factor is 1/sqrt(3) because cell_avg(f) = f0/sqrt(2^cdim)

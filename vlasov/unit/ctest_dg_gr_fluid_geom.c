@@ -1,6 +1,7 @@
 // Tests of the geometry of the DG GR fluids: the metric at the interior Gauss-Legendre nodes in
-// the node order of gkyl_dg_conf_nodal, the frames of the interior and surface nodes against the
-// metric of the spacetime at the same points, and the flat triples with the identity metric.
+// the node order of gkyl_dg_conf_nodal, the frames of the interior and surface nodes and of the
+// cell centers against the metric of the spacetime at the same points, and the flat triples with
+// the identity metric.
 #include <acutest.h>
 
 #include <math.h>
@@ -24,7 +25,7 @@ struct geom_test {
   struct gkyl_range local, local_ext;
   struct gkyl_wave_geom *geom;
   struct gkyl_gr_spacetime *spacetime;
-  struct gkyl_array *node_geom, *face_frame;
+  struct gkyl_array *node_geom, *face_frame, *center_frame;
 };
 
 static struct geom_test
@@ -51,7 +52,11 @@ geom_test_new(int cdim, bool is_curved)
     gkyl_array_new(GKYL_USER, gkyl_dg_gr_fluid_geom_node_size(&gt.basis), gt.local_ext.volume);
   gt.face_frame =
     gkyl_array_new(GKYL_USER, gkyl_dg_gr_fluid_geom_face_size(&gt.basis), gt.local_ext.volume);
-  gkyl_dg_gr_fluid_geom_advance(sampler, 0.0, &gt.local_ext, gt.node_geom, gt.face_frame);
+  gt.center_frame =
+    gkyl_array_new(GKYL_USER, gkyl_dg_gr_fluid_geom_center_size(&gt.basis), gt.local_ext.volume);
+  gkyl_dg_gr_fluid_geom_advance(
+    sampler, 0.0, &gt.local_ext, gt.node_geom, gt.face_frame, gt.center_frame
+  );
   gkyl_dg_gr_fluid_geom_release(sampler);
   return gt;
 }
@@ -61,6 +66,7 @@ geom_test_release(struct geom_test *gt)
 {
   gkyl_array_release(gt->node_geom);
   gkyl_array_release(gt->face_frame);
+  gkyl_array_release(gt->center_frame);
   gkyl_gr_spacetime_release(gt->spacetime);
   gkyl_wave_geom_release(gt->geom);
 }
@@ -102,7 +108,7 @@ test_curved(int cdim)
 {
   struct geom_test gt = geom_test_new(cdim, true);
   int nn = 1 << cdim, nsurf = 1 << (cdim - 1);
-  double worst_metric = 0.0, worst_frame = 0.0, worst_face = 0.0;
+  double worst_metric = 0.0, worst_frame = 0.0, worst_face = 0.0, worst_center = 0.0;
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &gt.local_ext);
   while (gkyl_range_iter_next(&iter)) {
@@ -145,6 +151,13 @@ test_curved(int cdim)
         worst_face = fmax(worst_face, frame_error(&mp, &frame[dir * nsurf + n], dir));
       }
     }
+
+    const struct gkyl_gr_face_frame *center = gkyl_array_cfetch(gt.center_frame, loc);
+    struct gkyl_gr_metric_point mpc;
+    gkyl_gr_spacetime_metric_point(gt.spacetime, 0.0, xc[0], xc[1], xc[2], &mpc);
+    for (int dir = 0; dir < cdim; ++dir) {
+      worst_center = fmax(worst_center, frame_error(&mpc, &center[dir], dir));
+    }
   }
   TEST_CHECK(worst_metric < 1.0e-14);
   TEST_MSG("metric at the interior nodes: %g", worst_metric);
@@ -152,6 +165,8 @@ test_curved(int cdim)
   TEST_MSG("frames of the interior nodes: %g", worst_frame);
   TEST_CHECK(worst_face < 1.0e-13);
   TEST_MSG("frames of the surface nodes: %g", worst_face);
+  TEST_CHECK(worst_center < 1.0e-13);
+  TEST_MSG("frames of the cell centers: %g", worst_center);
   geom_test_release(&gt);
 }
 
@@ -180,9 +195,10 @@ test_node_order(void)
   geom_test_release(&gt);
 }
 
-// Identity metric: the frames are the flat triples of the wave geometry with lenr 1 and no shift,
-// to the last bit in 1x and 2x. In 3x the flat normals of the wave geometry are unit vectors only
-// to round-off, and the frame normalises them, so the frames agree to round-off there.
+// Identity metric: the frames (of the interior and surface nodes and of the cell centers) are the
+// flat triples of the wave geometry with lenr 1 and no shift, to the last bit in 1x and 2x. In 3x
+// the flat normals of the wave geometry are unit vectors only to round-off, and the frame
+// normalises them, so the frames agree to round-off there.
 static void
 test_flat(int cdim)
 {
@@ -196,6 +212,7 @@ test_flat(int cdim)
     long loc = gkyl_range_idx(&gt.local_ext, iter.idx);
     const struct gkyl_gr_node_geom *node = gkyl_array_cfetch(gt.node_geom, loc);
     const struct gkyl_gr_face_frame *frame = gkyl_array_cfetch(gt.face_frame, loc);
+    const struct gkyl_gr_face_frame *center = gkyl_array_cfetch(gt.center_frame, loc);
     const struct gkyl_wave_cell_geom *flat = gkyl_wave_geom_get(gt.geom, iter.idx);
     for (int n = 0; n < nn; ++n) {
       for (int i = 0; i < 3; ++i) {
@@ -214,6 +231,13 @@ test_flat(int cdim)
         }
         is_same = is_same && fabs(fr->lenr - 1.0) <= tol;
       }
+      const struct gkyl_gr_face_frame *fc = &center[dir];
+      for (int i = 0; i < 3; ++i) {
+        is_same = is_same && fabs(fc->norm[i] - flat->norm[dir][i]) <= tol &&
+                  fabs(fc->tau1[i] - flat->tau1[dir][i]) <= tol &&
+                  fabs(fc->tau2[i] - flat->tau2[dir][i]) <= tol && fc->shift[i] == 0.0;
+      }
+      is_same = is_same && fabs(fc->lenr - 1.0) <= tol;
     }
   }
   TEST_CHECK(is_same);

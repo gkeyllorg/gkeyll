@@ -189,6 +189,15 @@ vm_fluid_species_euler_positivity(
   gkyl_dg_calc_fluid_vars_positivity(f->calc_fluid_vars, &app->local, f->positivity_eps, fluid);
 }
 
+// Characteristic slope limiter of the Euler or isothermal Euler state.
+static void
+vm_fluid_species_euler_slope_limiter(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, struct gkyl_array *fluid
+)
+{
+  gkyl_dg_calc_fluid_vars_limiter(f->calc_fluid_vars, &app->local, fluid);
+}
+
 // No positivity limiter (higher polynomial orders; advection and canonical-PB fluids).
 static void
 vm_fluid_species_no_positivity(
@@ -214,6 +223,18 @@ vm_fluid_species_euler_positivity_limiter(
   vm_fluid_species_apply_bc(app, f, fluid);
 }
 
+// Ghost cell averages the characteristic limiter reads at the copy, absorbing, reflecting and
+// no-slip edges of the global domain (see vm_fluid_species_limiter_ghost_init).
+static void
+vm_fluid_species_limiter_ghost(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, struct gkyl_array *fluid
+)
+{
+  for (int i = 0; i < f->num_lim_ghost; ++i) {
+    gkyl_dg_limiter_ghost_advance(f->lim_ghost[i], fluid);
+  }
+}
+
 // With limit_fluid: limit the slopes with the characteristic limiter, then apply the vertex
 // positivity limiter (last, so that its guarantee holds), then reapply the boundary conditions.
 static void
@@ -224,7 +245,8 @@ vm_fluid_species_euler_limiter(
   struct timespec tm = gkyl_wall_clock();
 
   // Limit the slopes of the solution
-  gkyl_dg_calc_fluid_vars_limiter(f->calc_fluid_vars, &app->local, fluid);
+  vm_fluid_species_limiter_ghost(app, f, fluid);
+  f->slope_limiter_func(app, f, fluid);
   // Keep the vertex density and (Euler) internal energy positive
   f->positivity_func(app, f, fluid);
 
@@ -244,7 +266,8 @@ vm_fluid_species_euler_limiter_mapped(
   struct timespec tm = gkyl_wall_clock();
 
   f->physical_func(app, f, fluid);
-  gkyl_dg_calc_fluid_vars_limiter(f->calc_fluid_vars, &app->local, f->fluid_no_J);
+  vm_fluid_species_limiter_ghost(app, f, f->fluid_no_J);
+  f->slope_limiter_func(app, f, f->fluid_no_J);
   f->positivity_func(app, f, f->fluid_no_J);
   gkyl_vlasov_position_map_rescale_jacobpos_conf(app->pos_map, &app->local, f->fluid_no_J, fluid);
 
@@ -350,6 +373,7 @@ vm_fluid_species_euler_init(
   // before it on request; at higher orders there is no positivity limiter and the characteristic
   // limiter is always applied.
   bool use_char_limiter = f->info.limit_fluid || app->poly_order > 1;
+  f->slope_limiter_func = vm_fluid_species_euler_slope_limiter;
   f->limiter_func = !use_char_limiter      ? vm_fluid_species_euler_positivity_limiter :
                     f->weight_by_pos_jacob ? vm_fluid_species_euler_limiter_mapped :
                                              vm_fluid_species_euler_limiter;
@@ -462,9 +486,17 @@ vm_fluid_species_sr_euler_positivity(
   );
 }
 
-// Initialize the necessary pieces to solve the special relativistic Euler equations with DG.
-// Polynomial orders above 1 and the characteristic limiter are not available (both need the
-// eigenvectors of the equations for a general equation of state).
+// Characteristic slope limiter of the SR Euler state.
+static void
+vm_fluid_species_sr_euler_slope_limiter(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, struct gkyl_array *fluid
+)
+{
+  gkyl_dg_calc_sr_fluid_vars_limiter(f->calc_sr_fluid_vars, &app->local, fluid);
+}
+
+// Initialize the necessary pieces to solve the special relativistic Euler equations with DG
+// (polynomial order 1).
 static void
 vm_fluid_species_sr_euler_init(
   struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm_fluid_species *f
@@ -478,11 +510,6 @@ vm_fluid_species_sr_euler_init(
   if (app->poly_order != 1) {
     gkyl_exit("vm_fluid_species: SR Euler fluid species need polyOrder = 1.");
   }
-  if (f->info.limit_fluid) {
-    gkyl_exit(
-      "vm_fluid_species: SR Euler fluid species have no characteristic limiter (limit_fluid = false)."
-    );
-  }
 
   int nb = app->basis.num_basis;
   f->sr_prim = mkarr(app->use_gpu, 5 * nb, app->local_ext.volume);
@@ -492,6 +519,8 @@ vm_fluid_species_sr_euler_init(
   f->calc_sr_fluid_vars = gkyl_dg_calc_sr_fluid_vars_inew(&(struct gkyl_dg_calc_sr_fluid_vars_inp){
     .wv_eqn = f->equation,
     .cbasis = &app->basis,
+    .geom = app->geom,
+    .limiter_fac = f->info.limiter_fac,
     .use_gpu = app->use_gpu,
   });
 
@@ -518,7 +547,10 @@ vm_fluid_species_sr_euler_init(
 
   f->positivity_eps = f->info.positivity_eps > 0.0 ? f->info.positivity_eps : 1.0e-2;
   f->positivity_func = vm_fluid_species_sr_euler_positivity;
-  f->limiter_func = vm_fluid_species_euler_positivity_limiter;
+  f->slope_limiter_func = vm_fluid_species_sr_euler_slope_limiter;
+  f->limiter_func = !f->info.limit_fluid   ? vm_fluid_species_euler_positivity_limiter :
+                    f->weight_by_pos_jacob ? vm_fluid_species_euler_limiter_mapped :
+                                             vm_fluid_species_euler_limiter;
   f->prim_vars_func = vm_fluid_species_sr_euler_prim_vars;
   f->calc_integrated_mom_func = vm_fluid_species_sr_euler_calc_integrated;
   f->write_func = vm_fluid_species_sr_euler_write;
@@ -630,10 +662,19 @@ vm_fluid_species_sr_ultra_rel_euler_positivity(
   );
 }
 
+// Characteristic slope limiter of the state of an ultra-relativistic gas.
+static void
+vm_fluid_species_sr_ultra_rel_euler_slope_limiter(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, struct gkyl_array *fluid
+)
+{
+  gkyl_dg_calc_sr_ultra_rel_fluid_vars_limiter(f->calc_sr_ultra_rel_fluid_vars, &app->local, fluid);
+}
+
 // Initialize the necessary pieces to solve the special relativistic Euler equations of an
-// ultra-relativistic gas with DG. The kernels are those of polynomial order 1, and there is no
-// characteristic limiter. The state has no rest-mass density, so the gas carries no charge density
-// and no current: it is never coupled to a field.
+// ultra-relativistic gas with DG. The kernels are those of polynomial order 1. The state has no
+// rest-mass density, so the gas carries no charge density and no current: it is never coupled to
+// a field.
 static void
 vm_fluid_species_sr_ultra_rel_euler_init(
   struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm_fluid_species *f
@@ -646,11 +687,6 @@ vm_fluid_species_sr_ultra_rel_euler_init(
   }
   if (app->poly_order != 1) {
     gkyl_exit("vm_fluid_species: ultra-relativistic SR Euler fluid species need polyOrder = 1.");
-  }
-  if (f->info.limit_fluid) {
-    gkyl_exit(
-      "vm_fluid_species: ultra-relativistic SR Euler fluid species have no characteristic limiter (limit_fluid = false)."
-    );
   }
   if (app->has_field && f->charge != 0.0) {
     gkyl_exit(
@@ -672,6 +708,8 @@ vm_fluid_species_sr_ultra_rel_euler_init(
     gkyl_dg_calc_sr_ultra_rel_fluid_vars_inew(&(struct gkyl_dg_calc_sr_ultra_rel_fluid_vars_inp){
       .wv_eqn = f->equation,
       .cbasis = &app->basis,
+      .geom = app->geom,
+      .limiter_fac = f->info.limiter_fac,
       .use_gpu = app->use_gpu,
     });
 
@@ -698,7 +736,10 @@ vm_fluid_species_sr_ultra_rel_euler_init(
 
   f->positivity_eps = f->info.positivity_eps > 0.0 ? f->info.positivity_eps : 1.0e-2;
   f->positivity_func = vm_fluid_species_sr_ultra_rel_euler_positivity;
-  f->limiter_func = vm_fluid_species_euler_positivity_limiter;
+  f->slope_limiter_func = vm_fluid_species_sr_ultra_rel_euler_slope_limiter;
+  f->limiter_func = !f->info.limit_fluid   ? vm_fluid_species_euler_positivity_limiter :
+                    f->weight_by_pos_jacob ? vm_fluid_species_euler_limiter_mapped :
+                                             vm_fluid_species_euler_limiter;
   f->prim_vars_func = vm_fluid_species_sr_ultra_rel_euler_prim_vars;
   f->calc_integrated_mom_func = vm_fluid_species_sr_ultra_rel_euler_calc_integrated;
   f->write_func = vm_fluid_species_sr_ultra_rel_euler_write;
@@ -800,9 +841,19 @@ vm_fluid_species_gr_euler_positivity(
   );
 }
 
+// Characteristic slope limiter of the GR Euler state, in the frame of the center of each cell.
+static void
+vm_fluid_species_gr_euler_slope_limiter(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, struct gkyl_array *fluid
+)
+{
+  gkyl_dg_calc_gr_fluid_vars_limiter(f->calc_gr_fluid_vars, &app->local, fluid);
+}
+
 // Initialize the necessary pieces to solve the general relativistic Euler equations (the gas with
 // a rest-mass density or the ultra-relativistic gas) with DG on the spacetime of the app. The
-// kernels are those of polynomial order 1, and there is no characteristic limiter.
+// kernels are those of polynomial order 1; limit_fluid adds the characteristic slope limiter
+// before the positivity limiter.
 static void
 vm_fluid_species_gr_euler_init(
   struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm_fluid_species *f
@@ -821,11 +872,6 @@ vm_fluid_species_gr_euler_init(
   }
   if (app->poly_order != 1) {
     gkyl_exit("vm_fluid_species: GR Euler fluid species need polyOrder = 1.");
-  }
-  if (f->info.limit_fluid) {
-    gkyl_exit(
-      "vm_fluid_species: GR Euler fluid species have no characteristic limiter (limit_fluid = false)."
-    );
   }
   // Deferred, not fundamental: the geometry is sampled at the physical positions of the nodes and
   // every kernel takes the physical size of the cell, but no test covers a position map.
@@ -850,6 +896,8 @@ vm_fluid_species_gr_euler_init(
     .cbasis = &app->basis,
     .node_geom = app->vm_geom->gr_node_geom,
     .face_frame = app->vm_geom->gr_face_frame,
+    .center_frame = app->vm_geom->gr_center_frame,
+    .limiter_fac = f->info.limiter_fac,
     .use_gpu = app->use_gpu,
   });
 
@@ -880,7 +928,9 @@ vm_fluid_species_gr_euler_init(
 
   f->positivity_eps = f->info.positivity_eps > 0.0 ? f->info.positivity_eps : 1.0e-2;
   f->positivity_func = vm_fluid_species_gr_euler_positivity;
-  f->limiter_func = vm_fluid_species_euler_positivity_limiter;
+  f->slope_limiter_func = vm_fluid_species_gr_euler_slope_limiter;
+  f->limiter_func = !f->info.limit_fluid ? vm_fluid_species_euler_positivity_limiter :
+                                           vm_fluid_species_euler_limiter;
   f->prim_vars_func = vm_fluid_species_gr_euler_prim_vars;
   f->calc_integrated_mom_func = vm_fluid_species_gr_euler_calc_integrated;
   f->write_func = vm_fluid_species_gr_euler_write;
@@ -1907,6 +1957,61 @@ vm_fluid_species_init_static(struct gkyl_vlasov_app *app, struct vm_fluid_specie
   f->write_integrated_mom_func = vm_fluid_species_write_integrated_mom_static;
 }
 
+// Ghost cell averages of the characteristic limiter at the edges of the global domain this rank
+// holds whose ghost cells hold a copy or a mirror image of the boundary cells. The averages are
+// extrapolated linearly from the two cells next to the edge, so the limiter of the boundary cell
+// compares its slope with the one-sided difference of averages instead of zero (copy, absorbing)
+// or a mirrored difference (walls); at a reflecting wall the normal momentum, at a no-slip wall
+// every momentum component, is mirrored (odd). Periodic edges, the edges between ranks and
+// fixed-function, inflow and open edges (whose ghost cells hold the exterior state) keep their
+// ghost cells.
+static void
+vm_fluid_species_limiter_ghost_init(
+  struct gkyl_vlasov_app *app, struct vm_fluid_species *f, const int *is_np
+)
+{
+  assert(f->num_equations <= 5);
+  f->num_lim_ghost = 0;
+  for (int d = 0; d < app->cdim; ++d) {
+    for (int e = 0; e < 2; ++e) {
+      bool is_lower = e == 0;
+      bool holds_edge = is_lower ? app->local.lower[d] == app->global.lower[d] :
+                                   app->local.upper[d] == app->global.upper[d];
+      enum gkyl_species_bc_type bc = is_lower ? f->lower_bc[d] : f->upper_bc[d];
+      bool is_odd[5] = {false}; // components of an Euler-family state (at most 5)
+      bool fill = true;
+      switch (bc) {
+        case GKYL_SPECIES_COPY:
+        case GKYL_SPECIES_ABSORB:
+          break;
+        case GKYL_SPECIES_REFLECT:
+          is_odd[1 + d] = true;
+          break;
+        case GKYL_SPECIES_NO_SLIP:
+          is_odd[1] = is_odd[2] = is_odd[3] = true;
+          break;
+        default:
+          fill = false;
+          break;
+      }
+      if (is_np[d] && holds_edge && fill) {
+        struct gkyl_dg_limiter_ghost_inp inp = {
+          .dir = d,
+          .edge = is_lower ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE,
+          .num_comp = f->num_equations,
+          .num_basis = app->basis.num_basis,
+          .is_odd = is_odd,
+          .range = &app->local,
+          .range_ext = &app->local_ext,
+          .ghost_r = is_lower ? &app->lower_ghost[d] : &app->upper_ghost[d],
+          .use_gpu = app->use_gpu,
+        };
+        f->lim_ghost[f->num_lim_ghost++] = gkyl_dg_limiter_ghost_inew(&inp);
+      }
+    }
+  }
+}
+
 // The physical state of a state on the identity map: the state itself.
 static const struct gkyl_array *
 vm_fluid_species_physical_identity(
@@ -2309,7 +2414,7 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   }
 
   // Ghost cells: an absorbing wall is a boundary flux that reads no ghost cell, which holds a copy
-  // of the boundary cell for the stencil of the slope limiter.
+  // of the boundary cell.
   for (int d = 0; d < app->cdim; ++d) {
     // Lower BC updater. Copy BCs by default.
     enum gkyl_bc_basic_type bctype = GKYL_BC_COPY;
@@ -2344,6 +2449,12 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
       d, GKYL_UPPER_EDGE, bctype, app->basis_on_dev, &app->upper_skin[d], &app->upper_ghost[d],
       f->fluid->ncomp, app->cdim, app->use_gpu
     );
+  }
+
+  // Ghost cell averages of the characteristic limiter (Euler-family fluids).
+  f->num_lim_ghost = 0;
+  if (is_euler || is_sr_euler || is_sr_ultra_rel_euler || is_gr_euler) {
+    vm_fluid_species_limiter_ghost_init(app, f, is_np);
   }
 
   if (f->info.is_static) {
@@ -2637,5 +2748,8 @@ vm_fluid_species_release(const gkyl_vlasov_app *app, struct vm_fluid_species *f)
   for (int d = 0; d < app->cdim; ++d) {
     gkyl_bc_basic_release(f->bc_lo[d]);
     gkyl_bc_basic_release(f->bc_up[d]);
+  }
+  for (int i = 0; i < f->num_lim_ghost; ++i) {
+    gkyl_dg_limiter_ghost_release(f->lim_ghost[i]);
   }
 }

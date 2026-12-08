@@ -485,19 +485,28 @@ struct gkyl_vlasov_fluid_species {
   // Its Riemann solver is the numerical flux of an Euler, isothermal Euler, SR Euler,
   // ultra-relativistic SR Euler or GR Euler fluid.
   struct gkyl_wv_eqn *equation;
-  // Limiters of an Euler or isothermal Euler fluid. The vertex positivity limiter (Zhang-Shu,
-  // polynomial order 1) is always applied: after every stage and after the implicit fluid-EM source
-  // steps of an update, the vertex density and internal energy are kept above positivity_eps times
-  // the cell values, so the sound speed is real everywhere in the cell (the density only for an
-  // isothermal fluid). It scales the slopes toward the cell averages, keeps the cell averages, and
-  // acts only in cells with a vertex value below that floor. With limit_fluid the characteristic
-  // (minmod) slope limiter is applied before it in every stage: the slopes of the characteristic
-  // variables are bounded by limiter_fac times the differences of the neighboring cell averages,
-  // which also flattens smooth extrema. At polynomial order 2 and above there is no positivity
-  // limiter and the characteristic limiter is always applied. An SR Euler fluid has the vertex
-  // positivity limiter alone, on D and on q = tau - |S|^2/(D + sqrt(D^2 + |S|^2)), which keeps the
-  // state admissible everywhere in the cell; that of an ultra-relativistic gas acts on
-  // q = E - |S|.
+  // Limiters of an Euler, isothermal Euler, SR Euler or GR Euler fluid. The vertex positivity
+  // limiter (Zhang-Shu, polynomial order 1) is always applied: after every stage and after the
+  // implicit fluid-EM source steps of an update, the vertex density and internal energy are kept
+  // above positivity_eps times the cell values, so the sound speed is real everywhere in the cell
+  // (the density only for an isothermal fluid). It scales the slopes toward the cell averages,
+  // keeps the cell averages, and acts only in cells with a vertex value below that floor. With
+  // limit_fluid the characteristic (minmod) slope limiter is applied before it in every stage: the
+  // slopes of the characteristic variables are bounded by limiter_fac times the differences of the
+  // neighboring cell averages, which also flattens smooth extrema. Its middle wave is limited by
+  // the changes of the density (the rest-frame density of a relativistic gas; none in the
+  // isothermal and ultra-relativistic gases) and of the two tangential velocities at fixed pressure
+  // and normal velocity. At a copy, absorbing, reflecting or no-slip edge of the domain the
+  // neighbor of a boundary cell is the linear extrapolation of the averages of the two cells next
+  // to the edge, with the momentum normal to a reflecting wall (every momentum component at a
+  // no-slip wall) mirrored instead, so a linear profile keeps its slope there; at the other edges
+  // it is the ghost cell of the boundary condition. At polynomial order 2 and above there is no
+  // positivity limiter and the characteristic limiter is always applied. The vertex positivity
+  // limiter of an SR Euler fluid acts on D and on q = tau - |S|^2/(D + sqrt(D^2 + |S|^2)), which
+  // keeps the state admissible everywhere in the cell, and that of an ultra-relativistic gas on
+  // q = E - |S|. The positivity limiter of a GR Euler fluid acts on the same quantities at the
+  // interior and surface Gauss-Legendre nodes, each in the orthonormal frame of its node, and its
+  // characteristic limiter works in the orthonormal frame of the cell center.
   bool limit_fluid; // Apply the characteristic slope limiter at polynomial order 1 (default false).
   // A static fluid keeps its initial condition: it is never advanced and nothing adds to it, while
   // the other species and the field read its state (a collision partner that gives and takes
@@ -562,7 +571,7 @@ struct gkyl_vlasov_fluid_species {
   // density, flow and temperature) that move toward the wall, none coming back, the fluid
   // counterpart of the kinetic flux of a kinetic or PKPM species against the empty ghost cells of
   // its absorbing walls. The wall losses are recorded for boundary-flux sources. The ghost cells
-  // hold a copy of the boundary cell for the slope limiter. An inflow boundary
+  // hold a copy of the boundary cell. An inflow boundary
   // (GKYL_SPECIES_INFLOW) of a special relativistic Euler fluid fills the ghost cells with the
   // rest-frame density and temperature of the initial condition and the four-velocity of the
   // boundary cell, at every node. An open boundary (GKYL_SPECIES_OPEN) of such a fluid does the

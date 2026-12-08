@@ -1,17 +1,20 @@
 // Two-dimensional Riemann problem for the special relativistic Euler equations of an
 // ultra-relativistic gas, p = (gas_gamma - 1) e with gas_gamma = 4/3, with the DG solver (2x,
-// polynomial order 1, vertex positivity limiter only) and the HLL flux, on [-1, 1]^2 with 128 x 128
-// cells to t = 0.8: the pressures and velocities of the problem of Del Zanna & Bucciantini (2002)
-// (rt_dg_sr_euler_riem_2x) with e = 3 p. Quadrants (e, v_x, v_y): (8.288961e-3, 0, 0) for x, y > 0;
-// (3, 0.99, 0) for x < 0 < y; (3, 0, 0) for x, y < 0; (3, 0, 0.99) for y < 0 < x. e is the
-// rest-frame energy density.
-// In the final frame (cell averages) e ranges from 7.92e-3 to 604 and the largest Lorentz factor is
-// 8.18; on the diagonal at x = y = -0.2 the Lorentz factor is 4.81 (e = 0.627), against 5.74 with
-// the Roe flux of rt_dg_sr_ultra_rel_euler_riem_2x and 4.36 with
-// rt_dg_sr_ultra_rel_euler_riem_lax_2x. The mean difference of the cell averages of E from the Roe
-// run is 0.89% of the mean E, and from the Lax run 0.23%. The solution is symmetric about the
-// diagonal; the cell averages of the final frame depart from that by less than 1e-11 in L1 of E,
-// relative to the L1 norm of E.
+// polynomial order 1, characteristic slope limiter (limit_fluid) and vertex positivity limiter) and
+// the HLL flux, on [-1, 1]^2 with 128 x 128 cells to t = 0.8: rt_dg_sr_ultra_rel_euler_riem_2x with
+// the slope limiter. The pressures and velocities are those of the problem of Del Zanna &
+// Bucciantini (2002) (rt_dg_sr_euler_riem_2x) with e = 3 p. Quadrants (e, v_x, v_y):
+// (8.288961e-3, 0, 0) for x, y > 0; (3, 0.99, 0) for x < 0 < y; (3, 0, 0) for x, y < 0; (3, 0,
+// 0.99) for y < 0 < x. e is the rest-frame energy density.
+// In the final frame (cell averages) e ranges from 8.29e-3, the smallest initial value, to 530
+// (7.92e-3 to 604 without the limiter) and the largest Lorentz factor is 7.71 (8.18 without); on
+// the diagonal at x = y = -0.2 the Lorentz factor is 2.94 (e = 1.99), against 4.81 without the
+// limiter and 4.36 with the Lax flux (rt_dg_sr_ultra_rel_euler_riem_lax_2x). The mean difference
+// of the cell averages of E from the unlimited run is 0.88% of the mean E, and from the Lax run
+// 0.88%. The initial condition is symmetric about the diagonal; the cell averages of the final
+// frame depart from that symmetry by 9.6e-5 in L1 of E, relative to the L1 norm of E (below 1e-11
+// without the limiter); the departure grows from round-off, and 79% of it lies within 0.1 of the
+// initial slip lines.
 // Reference: L. Del Zanna & N. Bucciantini (2002), Astron. Astrophys. 390, 1177.
 
 #include <math.h>
@@ -226,6 +229,7 @@ main(int argc, char **argv)
     .equation = sr_ultra_rel_euler,
     .init = evalSRUltraRelEulerInit,
     .ctx = &ctx,
+    .limit_fluid = true,
 
     .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
     .bcy = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
