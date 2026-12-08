@@ -1070,6 +1070,10 @@ gkyl_vlasov_update(gkyl_vlasov_app *app, double dt)
   app->tcurr += status.dt_actual;
   if (status.success) {
     app->dt_suggested = status.dt_suggested;
+    if (app->has_field) {
+      // The held field of the relaxing open boundaries follows the field of the step taken.
+      vm_field_relax_open_bc(app, app->field, status.dt_actual);
+    }
   }
 
   app->stat.total_tm += gkyl_time_diff_now_sec(wst);

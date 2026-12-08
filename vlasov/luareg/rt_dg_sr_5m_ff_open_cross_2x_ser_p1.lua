@@ -12,11 +12,16 @@
 -- X-point at x = x_pert, off center: the initial condition is otherwise unchanged by the rotation
 -- by pi about z, and the plasmoid that forms at the center of a symmetric run cannot leave.
 --
--- Boundaries, all four sides: GKYL_FIELD_OPEN for the field (waves and the correction potential of
--- div(B) leave, and the incoming waves are those of the initial field) and GKYL_SPECIES_OPEN for
+-- Boundaries. Inflow (y) sides: GKYL_FIELD_OPEN for the field (waves and the correction potential
+-- of div(B) leave, and the incoming waves are those of the initial field) and GKYL_SPECIES_OPEN for
 -- the fluids (the initial density and temperature where a boundary cell flows in, a copy where it
--- flows out). The cleaning of div(B) is damped (mgnErrorDampFactor). The field has no slope
--- limiter, which would create a divergence of B that moves the current layer.
+-- flows out). Outflow (x) sides: GKYL_FIELD_OPEN_RELAX for the field (the incoming waves are those
+-- of a held field that relaxes to the boundary cells over t_relax) and GKYL_SPECIES_COPY for the
+-- fluids. An outflow side that held the initial field would answer the heating of the sheet, whose
+-- B_z then falls below the held one, with E_y = c (B_z - B_z^held): an E x B inflow along the sheet
+-- that brakes the exhaust and, in larger boxes and on finer grids, has disrupted the layer. The
+-- cleaning of div(B) is damped (mgnErrorDampFactor). The field has no slope limiter, which would
+-- create a divergence of B that moves the current layer.
 
 local Vlasov = G0.Vlasov
 local SrEuler = G0.Vlasov.Eq.SrEuler
@@ -54,6 +59,9 @@ pert_width = 2.0 * w0 -- Width of the flux perturbation.
 -- otherwise unchanged by the rotation by pi about the z-axis and the run keeps that symmetry to
 -- round-off, so that the plasmoid that forms at the center cannot leave.
 x_pert = 0.5 * w0
+-- Relaxation time of the held field of the outflow (x) boundaries: long against the transit of a
+-- wave across a cell, short against the evolution of the sheet.
+t_relax = 5.0 * w0
 
 -- Simulation parameters.
 Nx = 80 -- Cell count (x-direction).
@@ -163,7 +171,7 @@ vlasovApp = Vlasov.App.new {
       n0 = n0, T0 = T_ref, hbar = 1.0, epsilon0 = epsilon0,
     },
 
-    bcx = { G0.SpeciesBc.bcOpen, G0.SpeciesBc.bcOpen },
+    bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy },
     bcy = { G0.SpeciesBc.bcOpen, G0.SpeciesBc.bcOpen },
   },
 
@@ -183,7 +191,7 @@ vlasovApp = Vlasov.App.new {
       n0 = n0, T0 = T_ref, hbar = 1.0, epsilon0 = epsilon0,
     },
 
-    bcx = { G0.SpeciesBc.bcOpen, G0.SpeciesBc.bcOpen },
+    bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy },
     bcy = { G0.SpeciesBc.bcOpen, G0.SpeciesBc.bcOpen },
   },
 
@@ -215,8 +223,9 @@ vlasovApp = Vlasov.App.new {
       return resist * ux, 0.0, resist * uz, Bx, By, Bz, 0.0, 0.0
     end,
 
-    bcx = { G0.FieldBc.bcOpen, G0.FieldBc.bcOpen },
+    bcx = { G0.FieldBc.bcOpenRelax, G0.FieldBc.bcOpenRelax },
     bcy = { G0.FieldBc.bcOpen, G0.FieldBc.bcOpen },
+    bcOpenRelaxTime = t_relax,
   },
 }
 

@@ -109,6 +109,13 @@ vm_field_maxwell_rhs(
   gkyl_hyper_dg_advance(field->slvr, &app->local, em, field->cflrate, rhs);
 }
 
+// Is the BC an open one (an upwind flux with the incoming waves of a held field)?
+static bool
+vm_field_bc_is_open(enum gkyl_field_bc_type bc)
+{
+  return bc == GKYL_FIELD_OPEN || bc == GKYL_FIELD_OPEN_RELAX;
+}
+
 // initialize field object
 struct vm_field *
 vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
@@ -364,6 +371,15 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
           flux_bc = GKYL_DG_MAXWELL_FLUX_BC_OPEN;
           has_open = true;
         }
+        if (!is_periodic && bc[e] == GKYL_FIELD_OPEN_RELAX) {
+          if (!(f->info.bc_open_relax_time > 0.0)) {
+            gkyl_exit(
+              "vm_field: GKYL_FIELD_OPEN_RELAX boundaries need a positive bc_open_relax_time."
+            );
+          }
+          flux_bc = GKYL_DG_MAXWELL_FLUX_BC_OPEN_RELAX;
+          has_open = true;
+        }
         bool owns_edge = e == 0 ? app->local.lower[d] == app->global.lower[d] :
                                   app->local.upper[d] == app->global.upper[d];
         inp_flux.bc[d + e * app->cdim] = owns_edge ? flux_bc : GKYL_DG_MAXWELL_FLUX_BC_NONE;
@@ -374,7 +390,8 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
         gkyl_exit("vm_field: open boundaries need the Maxwell field (E, B) without a position map."
         );
       }
-      // The held field of the open edges: the initial condition, read in the ghost cells.
+      // The held field of the open edges: the initial condition, read in the ghost cells (and
+      // relaxed there on the GKYL_FIELD_OPEN_RELAX edges, see vm_field_relax_open_bc).
       f->em_open_held = mkarr(app->use_gpu, 8 * app->basis.num_basis, app->local_ext.volume);
       inp_flux.held = f->em_open_held;
     }
@@ -414,7 +431,7 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
       is_periodic = is_periodic || app->periodic_dirs[i] == d;
     }
     bool has_flux_bc = !is_periodic && (bc[0] == GKYL_FIELD_ABSORB || bc[1] == GKYL_FIELD_ABSORB ||
-                                        bc[0] == GKYL_FIELD_OPEN || bc[1] == GKYL_FIELD_OPEN);
+                                        vm_field_bc_is_open(bc[0]) || vm_field_bc_is_open(bc[1]));
     if (has_flux_bc && f->field_id != GKYL_FIELD_E_B) {
       gkyl_exit("vm_field: absorbing and open boundaries are only supported with the standard "
                 "Maxwell field (E_B).");
@@ -1056,6 +1073,19 @@ vm_field_rhs(
   return dt_out;
 }
 
+void
+vm_field_relax_open_bc(gkyl_vlasov_app *app, struct vm_field *field, double dt)
+{
+  // Only the Maxwell field (E, B) has open boundaries (field_id and info are read before the
+  // members of the Maxwell field); the updater relaxes the held field of its
+  // GKYL_FIELD_OPEN_RELAX edges, if any.
+  if (field->field_id == GKYL_FIELD_E_B && field->info.bc_open_relax_time > 0.0) {
+    // The exact relaxation over the step of d(held)/dt = (mirror image - held)/t_relax.
+    double frac = -expm1(-dt / field->info.bc_open_relax_time);
+    gkyl_dg_maxwell_conf_flux_surf_relax_held(field->calc_flux_surf, frac, field->em);
+  }
+}
+
 // Determine which directions are periodic and which directions are not periodic,
 // and then apply boundary conditions for EM fields
 void
@@ -1083,6 +1113,7 @@ vm_field_apply_bc(gkyl_vlasov_app *app, const struct vm_field *field, struct gky
         case GKYL_FIELD_THETA_POLE:
         case GKYL_FIELD_RESERVOIR:
         case GKYL_FIELD_OPEN:
+        case GKYL_FIELD_OPEN_RELAX:
           gkyl_bc_basic_advance(field->bc_lo[d], field->bc_buffer, f);
           break;
 
@@ -1104,6 +1135,7 @@ vm_field_apply_bc(gkyl_vlasov_app *app, const struct vm_field *field, struct gky
         case GKYL_FIELD_THETA_POLE:
         case GKYL_FIELD_RESERVOIR:
         case GKYL_FIELD_OPEN:
+        case GKYL_FIELD_OPEN_RELAX:
           gkyl_bc_basic_advance(field->bc_up[d], field->bc_buffer, f);
           break;
 

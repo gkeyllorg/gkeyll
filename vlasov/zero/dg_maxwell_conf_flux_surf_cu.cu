@@ -92,6 +92,43 @@ gkyl_dg_maxwell_conf_flux_surf_advance_cu(
   );
 }
 
+// Relax the held field of the relaxing edge r: one thread per boundary cell of the edge.
+__global__ static void
+gkyl_dg_maxwell_conf_flux_surf_relax_held_cu_kernel(
+  const struct gkyl_dg_maxwell_conf_flux_surf *up, int r, double frac, const struct gkyl_array *em
+)
+{
+  int dir = up->relax_dir[r];
+  const struct gkyl_range *skin_range = &up->relax_skin[r];
+  int idx[GKYL_MAX_DIM];
+  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < skin_range->volume;
+       linc1 += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(skin_range, linc1, idx);
+    long loc_skin = gkyl_range_idx(skin_range, idx);
+    // the ghost cell beyond the boundary cell
+    idx[dir] += up->relax_sign[r];
+    long loc_ghost = gkyl_range_idx(skin_range, idx);
+    maxwell_conf_flux_surf_relax_cell(
+      up, dir, frac, (const double *)gkyl_array_cfetch(em, loc_skin),
+      (double *)gkyl_array_fetch(up->held, loc_ghost)
+    );
+  }
+}
+
+// Host-side wrapper for relaxing the held field on device
+void
+gkyl_dg_maxwell_conf_flux_surf_relax_held_cu(
+  const struct gkyl_dg_maxwell_conf_flux_surf *up, double frac, const struct gkyl_array *em
+)
+{
+  for (int r = 0; r < up->num_relax; ++r) {
+    const struct gkyl_range *skin_range = &up->relax_skin[r];
+    gkyl_dg_maxwell_conf_flux_surf_relax_held_cu_kernel<<<skin_range->nblocks, skin_range->nthreads>>>(
+      up->on_dev, r, frac, em->on_dev
+    );
+  }
+}
+
 // CUDA kernel to set the device pointers of the flux kernels.
 // Doing function pointer stuff in here avoids troublesome cudaMemcpyFromSymbol
 __global__ static void

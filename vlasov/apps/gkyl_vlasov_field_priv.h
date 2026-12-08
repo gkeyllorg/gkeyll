@@ -154,7 +154,8 @@ struct vm_field {
         *bc_buffer_up_fixed[3]; // fixed buffers for time independent BCs
       // fixed buffers for GR fields without Jc
       struct gkyl_array *bc_buffer_lo_fixed_no_J[3], *bc_buffer_up_fixed_no_J[3];
-      // Open BCs: the held field (the initial condition, read in the ghost cells; NULL without an
+      // Open BCs: the held field (the initial condition, read in the ghost cells; that of a
+      // GKYL_FIELD_OPEN_RELAX edge relaxes to the field of the boundary cells; NULL without an
       // open edge).
       struct gkyl_array *em_open_held;
 
@@ -789,6 +790,16 @@ void vm_field_copy_range(
  * @param f Field to apply BCs
  */
 void vm_field_apply_bc(gkyl_vlasov_app *app, const struct vm_field *field, struct gkyl_array *f);
+
+/**
+ * Relax the held field of the GKYL_FIELD_OPEN_RELAX boundaries to the field of the boundary
+ * cells over a completed time step.
+ *
+ * @param app Vlasov app object
+ * @param field Pointer to field
+ * @param dt Time step that was taken
+ */
+void vm_field_relax_open_bc(gkyl_vlasov_app *app, struct vm_field *field, double dt);
 
 /**
  * Write out electromagnetic fields.

@@ -54,6 +54,7 @@ static const struct gkyl_str_int_pair field_bcs[] = {
   {"bcThetaPole", GKYL_FIELD_THETA_POLE},
   {"bcAbsorb", GKYL_FIELD_ABSORB},
   {"bcOpen", GKYL_FIELD_OPEN},
+  {"bcOpenRelax", GKYL_FIELD_OPEN_RELAX},
   {0, 0}
 };
 
