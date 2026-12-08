@@ -2,6 +2,11 @@
 # Shared build operation. A site's build Slurm script may prepare its environment
 # and then invoke this helper; the helper never chooses a process launcher.
 set -euo pipefail
+if [[ "${1:-}" != --guarded ]]; then
+    exec python3 "$CI_TRUSTED_DIR/ci/jenkins/process_guard.py" --expected-parent "$PPID" -- bash "$0" --guarded
+fi
+shift
+export GKYL_PROCESS_GUARD="$CI_TRUSTED_DIR/ci/jenkins/process_guard.py"
 : "${CI_BUILD_SOURCE:?}" "${CI_BUILD_PREFIX:?}" "${CI_BUILD_ACTION:?}" "${CI_WORKSPACE:?}"
 cd "$CI_BUILD_SOURCE"
 export PREFIX="$CI_BUILD_PREFIX"
@@ -18,7 +23,11 @@ case "$CI_BUILD_ACTION" in
         ;;
     unit|install)
         started="$(date +%s)"
-        make -j"$SLURM_CI_BUILD_JOBS" "$CI_BUILD_ACTION"
+        step="$CI_BUILD_ACTION"
+        [[ "$step" != unit ]] || step=unit-build
+        python3 -I "$CI_TRUSTED_DIR/ci/jenkins/github_report.py" observe \
+            --root "${CI_BUILD_SOURCE%/gkeyll}" --step "$step" --workers "$SLURM_CI_BUILD_JOBS" \
+            -- make -j"$SLURM_CI_BUILD_JOBS" "$CI_BUILD_ACTION"
         if [[ "$CI_BUILD_ACTION" == unit ]]; then metric=unit-build; else metric=install; fi
         ;;
     serial-compile|parallel-compile)
@@ -32,7 +41,9 @@ case "$CI_BUILD_ACTION" in
         run_args+=(--jobs "$SLURM_CI_BUILD_JOBS")
         "$driver" runregression configure "${configure_args[@]}"
         started="$(date +%s)"
-        "$driver" runregression run "${run_args[@]}" compile
+        python3 -I "$CI_TRUSTED_DIR/ci/jenkins/github_report.py" observe \
+            --root "${CI_BUILD_SOURCE%/gkeyll}" --step "$CI_BUILD_ACTION" --workers "$SLURM_CI_BUILD_JOBS" \
+            --mpi "$SLURM_CI_MPIEXEC" -- "$driver" runregression -v run "${run_args[@]}" compile
         metric="${CI_BUILD_ACTION%-compile}-c-compile"
         ;;
     *) echo "Unknown build action: $CI_BUILD_ACTION" >&2; exit 2 ;;

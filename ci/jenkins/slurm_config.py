@@ -33,7 +33,7 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def load(profile, root=HERE, environ=None):
+def load(profile, root=HERE, environ=None, overrides=None):
     environ = dict(os.environ if environ is None else environ)
     require(ID.fullmatch(profile) and profile not in ('personal', 'team', 'slurm'), 'invalid Slurm profile ID')
     path = root / 'slurm-clusters' / f'slurm_ci_profile_{profile}.sh'
@@ -68,6 +68,20 @@ def load(profile, root=HERE, environ=None):
                           SESSION='JENKINS_SESSION', JOB_NAME='JENKINS_JOB').items():
         if name in environ:
             config[key] = environ[name]
+    saved_path = environ.get('GKEYLL_CI_SLURM_OVERRIDES_FILE')
+    if saved_path:
+        saved_file = Path(saved_path)
+        require(saved_file.is_absolute() and not saved_file.is_symlink(), 'invalid installed Slurm settings path')
+        metadata = saved_file.stat()
+        require(metadata.st_uid == os.getuid() and not metadata.st_mode & 0o077, 'installed Slurm settings must be owner-only')
+        saved = json.loads(saved_file.read_text())
+        require(saved['profile'] == profile, 'installed Slurm settings belong to another profile')
+        for key, value in saved['arrays'].items():
+            require(key in ARRAYS and isinstance(value, list), 'invalid installed Slurm array')
+            config[key] = value
+    for key, value in (overrides or {}).items():
+        require(key in defaults or key in ARRAYS, f'unknown profile override: {key}')
+        config[key] = value
     require(config['CONFIG_VERSION'] == '1', 'unsupported profile version')
     require(ID.fullmatch(config['CACHE_NAMESPACE']), 'invalid cache namespace')
     for key in ('JOB_NAME', 'SESSION'):

@@ -1,67 +1,39 @@
 #!/usr/bin/env bash
-# Focused acceptance test for candidate-versus-baseline regression acknowledgments.
-# Usage: ci/jenkins/test_check_regression_results.sh /path/to/gkeyll
+# Focused numerical-only acknowledgment policy, using disposable result databases.
 set -euo pipefail
-
 gkeyll="${1:?Usage: $0 /path/to/gkeyll}"
-test -x "$gkeyll"
-
 readonly script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly work_dir="$(mktemp -d "${TMPDIR:-/tmp}/gkeyll-ci-ack-test.XXXXXX")"
 trap 'rm -rf "$work_dir"' EXIT
-
-results_dir="$work_dir/gkeyll-results"
-baseline_results_dir="$work_dir/baseline-gkeyll-results"
-mkdir -p "$results_dir/moments" "$baseline_results_dir/moments"
-sqlite3 "$results_dir/moments/regressiondb" <<'SQL'
+results="$work_dir/results"
+baseline="$work_dir/baseline"
+mkdir -p "$results/moments" "$baseline/moments"
+for tree in "$results" "$baseline"; do
+  sqlite3 "$tree/moments/regressiondb" <<'SQL'
 CREATE TABLE RegressionMeta (guid TEXT, run_mode TEXT);
 INSERT INTO RegressionMeta VALUES ('fixture', 'check');
 CREATE TABLE RegressionData (guid TEXT, name TEXT, status INTEGER, runlog TEXT);
-INSERT INTO RegressionData VALUES ('fixture', 'moments/creg/rt_ack_delta', 0, '--- Comparison failures ---\nfixture difference');
 SQL
-sqlite3 "$baseline_results_dir/moments/regressiondb" <<'SQL'
-CREATE TABLE RegressionMeta (guid TEXT, run_mode TEXT);
-INSERT INTO RegressionMeta VALUES ('baseline', 'create');
-CREATE TABLE RegressionData (guid TEXT, name TEXT, status INTEGER, runlog TEXT);
-INSERT INTO RegressionData VALUES ('baseline', 'moments/creg/rt_ack_delta', -2, '');
-SQL
-
+done
+sqlite3 "$baseline/moments/regressiondb" "INSERT INTO RegressionData VALUES ('fixture','moments/creg/rt_test',-2,'');"
 run_case() {
-  local name="$1" candidate_line="$2" baseline_line="$3" expected_status="$4"
-  local expected_acked="$5" expected_unacked="$6" expected_candidate_only="$7"
-  local candidate_file="$work_dir/${name}-candidate.txt"
-  local baseline_file="$work_dir/${name}-baseline.txt"
-  local summary_file="$work_dir/${name}-summary.txt"
-
-  printf '%s\n' "$candidate_line" > "$candidate_file"
-  printf '%s\n' "$baseline_line" > "$baseline_file"
-
-  set +e
-  "$gkeyll" -S "$script_dir/check_regression_results.lua" "$results_dir" \
-    "$candidate_file" "$summary_file" "$baseline_file" "$baseline_results_dir" > "$work_dir/${name}.log" 2>&1
-  local status=$?
-  set -e
-  test "$status" -eq "$expected_status"
-  grep -Fx "c_regression_acknowledged=$expected_acked" "$summary_file"
-  grep -Fx "c_regression_unacknowledged=$expected_unacked" "$summary_file"
-  grep -Fx "c_regression_candidate_only=$expected_candidate_only" "$summary_file"
+  local name="$1" status="$2" kind="$3" input="$4" expected="$5" acked="$6" candidate_only="$7"
+  sqlite3 "$results/moments/regressiondb" "DELETE FROM RegressionData; INSERT INTO RegressionData VALUES ('fixture','moments/creg/$name',$status,char(10)||'GKEYLL_COMPARISON_V1=$kind'||char(10));"
+  printf '%s\n' "$input" > "$work_dir/input.txt"
+  local result=0
+  "$gkeyll" -S "$script_dir/check_regression_results.lua" "$results" "$work_dir/input.txt" "$work_dir/summary.txt" "$baseline" > "$work_dir/log" 2>&1 || result=$?
+  if [[ "$result" != "$expected" ]]; then cat "$work_dir/log"; exit 1; fi
+  grep -Fx "c_regression_acknowledged=$acked" "$work_dir/summary.txt"
+  grep -Fx "c_regression_candidate_only=$candidate_only" "$work_dir/summary.txt"
 }
-
-run_case added \
-  'moments/creg/rt_ack_delta # intentional algorithm change' '' 0 1 0 0
-run_case inherited \
-  'moments/creg/rt_ack_delta # intentional algorithm change' \
-  'moments/creg/rt_ack_delta # intentional algorithm change' 1 0 1 0
-run_case removed '' \
-  'moments/creg/rt_ack_delta # intentional algorithm change' 1 0 1 0
-run_case refreshed \
-  'moments/creg/rt_ack_delta # updated algorithm rationale' \
-  'moments/creg/rt_ack_delta # intentional algorithm change' 0 1 0 0
-
-sqlite3 "$results_dir/moments/regressiondb" <<'SQL'
-DELETE FROM RegressionData;
-INSERT INTO RegressionData VALUES ('fixture', 'moments/creg/rt_candidate_only', 0, '');
-SQL
-run_case candidate_only '' '' 0 0 0 1
-
-echo 'check_regression_results acknowledgment tests passed'
+run_case rt_test 0 numerical '' 1 0 0
+run_case rt_test 0 numerical 'moments/rt_test # expected' 0 1 0
+run_case rt_test 0 numerical 'rt_test # expected' 0 1 0
+run_case rt_test 0 invalid 'rt_test' 1 0 0
+run_case rt_test 0 unknown 'rt_test' 1 0 0
+run_case rt_test 0 no_baseline 'rt_test' 1 0 0
+for status in -3 -4 -5 -6; do run_case rt_test "$status" numerical 'rt_test' 1 0 0; done
+run_case rt_new 0 no_baseline '' 0 0 1
+run_case rt_new 0 invalid 'rt_new' 1 0 0
+run_case rt_test 1 pass 'rt_test' 0 0 0
+echo 'Numerical-only acknowledgment tests passed'
