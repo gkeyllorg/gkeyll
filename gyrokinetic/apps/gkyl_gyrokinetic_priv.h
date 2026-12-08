@@ -222,11 +222,13 @@ struct gk_stepped_moms {
   const struct gkyl_range **range; // Range each array is stepped on.
 };
 
+#define GKYL_GK_NUM_RHS_OPS 10 // Maximum number of registered RHS operators per species.
+
 // A module's RHS method dispatch.
 struct gk_rhs_operator {
-  void *ctx; // Owning physics module.
-  int species_idx; // Index in the charged or neutral species array.
-  uint64_t methods; // Methods with an enabled RHS contribution.
+  void *ctx; // Pointer to app/module for this operator.
+  int species_idx; // Index in the species array.
+  uint64_t methods; // Methods using this operator.
   void (*advance[GKYL_TIME_STEPPING_TYPE_COUNT])(
     gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
     const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
@@ -773,7 +775,6 @@ struct gk_react {
 
 struct gk_scaling {
   struct gk_rhs_operator rhs_op; // Method-selected preparation and RHS evaluation.
-  void (*set_density_func)(gkyl_gyrokinetic_app *, struct gk_species *, struct gkyl_array *, struct gkyl_array *);
   bool write_diagnostics; // Whether to write diagnostics.
   enum gkyl_gk_species_scaling_type type; // Type of scaling operation.
 
@@ -832,6 +833,7 @@ struct gk_scaling {
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_scaling *sca, int ridx, double tm,
     int frame
   );
+  void (*set_density_func)(gkyl_gyrokinetic_app *, struct gk_species *, struct gkyl_array *, struct gkyl_array *);
 };
 
 // Context for c2p function passed to proj_on_basis.
@@ -846,13 +848,6 @@ struct gk_proj {
   struct gk_proj_on_basis_c2p_func_ctx proj_on_basis_c2p_ctx; // c2p function context.
 
   struct gkyl_array *fluid_prim; // Four primitive fields on the selected device.
-  // Function that performs the projection.
-  void (*calc_func)(
-    gkyl_gyrokinetic_app *, struct gk_species *, struct gk_proj *, struct gkyl_array *, double
-  );
-  void (*from_moms_func)(
-    gkyl_gyrokinetic_app *, struct gk_species *, struct gk_proj *, struct gkyl_array *, double
-  );
 
   union {
     // Function projection.
@@ -922,6 +917,13 @@ struct gk_proj {
     double tm
   );
   void (*release_func)(const struct gkyl_gyrokinetic_app *app, const struct gk_proj *proj);
+  // Function that performs the projection.
+  void (*calc_func)(
+    gkyl_gyrokinetic_app *, struct gk_species *, struct gk_proj *, struct gkyl_array *, double
+  );
+  void (*from_moms_func)(
+    gkyl_gyrokinetic_app *, struct gk_species *, struct gk_proj *, struct gkyl_array *, double
+  );
 };
 
 struct gk_adapt_source {
@@ -954,10 +956,6 @@ struct gk_adapt_source {
 };
 
 struct gk_source {
-  void (*calc_func)(
-    gkyl_gyrokinetic_app *, struct gk_species *, struct gk_source *, struct gkyl_array *, double
-  );
-  void (*release_func)(const gkyl_gyrokinetic_app *, const struct gk_source *);
   struct gk_rhs_operator rhs_op; // Method-selected preparation and RHS evaluation.
   enum gkyl_source_id source_id; // Type of source.
   bool evolve; // Whether the source is time dependent.
@@ -982,6 +980,10 @@ struct gk_source {
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source *src,
     struct gkyl_array *f_buffer, struct gkyl_array **bflux_moms[], double tm
   );
+  void (*calc_func)(
+    gkyl_gyrokinetic_app *, struct gk_species *, struct gk_source *, struct gkyl_array *, double
+  );
+  void (*release_func)(const gkyl_gyrokinetic_app *, const struct gk_source *);
 };
 
 struct gk_damping {
@@ -1035,7 +1037,6 @@ struct gk_fdot_multiplier_comp {
 };
 
 struct gk_fdot_multiplier {
-  void (*check_split_func)(void); // Reject CFL-dependent multipliers for split RHS calls.
   int num_multipliers; // Number of df/dt multipliers in chain.
   struct gk_fdot_multiplier_comp comp[GKYL_MAX_FDOT_MUL]; // Array of df/dt multiplier components.
   struct gkyl_array *multiplier; // Combined product of all component multipliers.
@@ -1054,6 +1055,7 @@ struct gk_fdot_multiplier {
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_fdot_multiplier *fdot_mult,
     const struct gkyl_array *phi, const struct gkyl_array *f, struct gkyl_array *rhs
   );
+  void (*check_split_func)(void); // Reject CFL-dependent multipliers for split RHS calls.
 };
 
 struct gk_source_bgk {
@@ -1262,7 +1264,8 @@ struct gk_species {
   struct gkyl_array *f; // Non-owning alias of fstates[0].
   struct gkyl_array *cflrate; // Combined CFL rate in each cell.
   struct gkyl_array *cflrate_method[GKYL_TIME_STEPPING_TYPE_COUNT]; // Active explicit groups.
-  struct gk_rhs_operator *rhs_ops[10]; // Enabled species operators, in accumulation order.
+  struct gk_rhs_operator
+    *rhs_ops[GKYL_GK_NUM_RHS_OPS]; // Enabled species operators, in accumulation order.
   int num_rhs_ops; // Number of entries in rhs_ops.
   uint64_t rhs_methods; // Methods contributing to this species.
   struct gkyl_array *cflrate_ho; // CFL rate in each cell on host-side.
