@@ -77,7 +77,6 @@ test_moms(int cdim, bool stretched)
 
   struct gkyl_array *moms = gkyl_array_new(GKYL_DOUBLE, NM * nc, crange.volume);
   struct gkyl_array *fin = gkyl_array_new(GKYL_DOUBLE, NB * np, prange.volume);
-  struct gkyl_array *fnodal = gkyl_array_new(GKYL_DOUBLE, NB * np, prange.volume);
   struct gkyl_array *prim = gkyl_array_new(GKYL_DOUBLE, 2 * nc, crange.volume);
   struct gkyl_array *coord = gkyl_array_new(GKYL_DOUBLE, cdim * nc, crange.volume);
   struct gkyl_array *coord_nodal = gkyl_array_new(GKYL_DOUBLE, cdim * nc, crange.volume);
@@ -167,8 +166,7 @@ test_moms(int cdim, bool stretched)
     .phase_basis = &pbasis,
     .use_gpu = false,
   });
-  gkyl_dg_conf_nodal_phase_to_nodal(conf_nodal, &prange, fin, fnodal);
-  gkyl_pkpm_lbo_moms_advance(up, &crange, &prange, moms, fnodal, prim);
+  gkyl_pkpm_lbo_moms_advance(up, &crange, &prange, moms, fin, prim);
   gkyl_dg_conf_nodal_conf_to_nodal(conf_nodal, &crange, coord, coord_nodal);
 
   double err_res = 0.0, max_corr = 0.0;
@@ -224,12 +222,12 @@ test_moms(int cdim, bool stretched)
       .use_gpu = true,
     });
     struct gkyl_array *moms_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, moms->ncomp, moms->size);
-    struct gkyl_array *fnodal_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, fnodal->ncomp, fnodal->size);
+    struct gkyl_array *fin_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, fin->ncomp, fin->size);
     struct gkyl_array *prim_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, prim->ncomp, prim->size);
     struct gkyl_array *prim_dev_ho = gkyl_array_new(GKYL_DOUBLE, prim->ncomp, prim->size);
     gkyl_array_copy(moms_dev, moms);
-    gkyl_array_copy(fnodal_dev, fnodal);
-    gkyl_pkpm_lbo_moms_advance(up_dev, &crange, &prange, moms_dev, fnodal_dev, prim_dev);
+    gkyl_array_copy(fin_dev, fin);
+    gkyl_pkpm_lbo_moms_advance(up_dev, &crange, &prange, moms_dev, fin_dev, prim_dev);
     gkyl_array_copy(prim_dev_ho, prim_dev);
     const double *prim_ho_d = prim->data, *prim_dev_d = prim_dev_ho->data;
     double max_val = 0.0, max_diff = 0.0;
@@ -241,7 +239,7 @@ test_moms(int cdim, bool stretched)
     TEST_CHECK(max_diff <= 1e-13 * max_val);
     TEST_MSG("device differs from host by %g (largest value %g)", max_diff, max_val);
     gkyl_array_release(moms_dev);
-    gkyl_array_release(fnodal_dev);
+    gkyl_array_release(fin_dev);
     gkyl_array_release(prim_dev);
     gkyl_array_release(prim_dev_ho);
     gkyl_pkpm_lbo_moms_release(up_dev);
@@ -251,7 +249,6 @@ test_moms(int cdim, bool stretched)
 
   gkyl_pkpm_lbo_moms_release(up);
   gkyl_dg_conf_nodal_release(conf_nodal);
-  gkyl_array_release(fnodal);
   gkyl_array_release(moms);
   gkyl_array_release(fin);
   gkyl_array_release(prim);

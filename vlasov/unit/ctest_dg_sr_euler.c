@@ -139,7 +139,6 @@ test_ctor(int cdim)
   TEST_CHECK(et.eqn->vol_term != 0);
   TEST_CHECK(et.eqn->surf_term != 0);
   TEST_CHECK(et.eqn->boundary_surf_term == 0);
-  TEST_CHECK(sr_euler->vol == dg_sr_euler_vol_kernels.kernels[cdim - 1]);
   for (int d = 0; d < cdim; ++d) {
     TEST_CHECK(sr_euler->surf[d] == dg_sr_euler_surf_kernels[d].kernels[cdim - 1]);
   }

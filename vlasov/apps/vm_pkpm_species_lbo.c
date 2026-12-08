@@ -9,21 +9,20 @@ vm_pkpm_species_lbo_moms_nodal(
 )
 {
   gkyl_pkpm_lbo_moms_advance(
-    lbo->up_moms, &app->local, &species->kinetic->local, species->kinetic->pkpm.nmoms.marr,
-    species->kinetic->pkpm.f_nodal, lbo->prim_moms
+    lbo->up_moms, &app->local, &species->kinetic->local, species->kinetic->pkpm.nmoms.marr, fin,
+    lbo->prim_moms
   );
 }
 
-// The operator at the nodes, accumulated onto the nodal right-hand side of the species.
+// The operator at the nodes (the updater converts the distributions of each cell to the nodal
+// form and its increment back), accumulated onto rhs.
 static void
 vm_pkpm_species_lbo_kinetic_rhs_nodal(
   gkyl_vlasov_app *app, const struct vm_species *kin, struct vm_pkpm_lbo_collisions *lbo,
   const struct gkyl_array *fin, struct gkyl_array *rhs
 )
 {
-  gkyl_dg_updater_lbo_pkpm_nodal_advance(
-    lbo->up_coll, &kin->local, kin->pkpm.f_nodal, kin->cflrate, kin->pkpm.rhs_nodal
-  );
+  gkyl_dg_updater_lbo_pkpm_nodal_advance(lbo->up_coll, &kin->local, fin, kin->cflrate, rhs);
 }
 
 // The operator at the configuration-space nodes: the collision frequency (the profile of the
@@ -100,7 +99,6 @@ vm_pkpm_species_lbo_rhs(
 {
   struct timespec wst = gkyl_wall_clock();
 
-  // accumulate the increment onto the nodal right-hand side, kin->pkpm.rhs_nodal
   lbo->kinetic_rhs(app, kin, lbo, fin, rhs);
 
   app->stat.species_coll_tm += gkyl_time_diff_now_sec(wst);

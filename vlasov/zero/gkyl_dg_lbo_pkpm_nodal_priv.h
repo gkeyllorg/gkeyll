@@ -4,6 +4,7 @@
 
 #include <math.h>
 
+#include <gkyl_dg_conf_nodal_priv.h>
 #include <gkyl_dg_lbo_pkpm_nodal.h>
 #include <gkyl_lbo_pkpm_nodal_kernels.h>
 #include <gkyl_pkpm_layout.h>
@@ -68,6 +69,10 @@ struct dg_lbo_pkpm_nodal {
   lbo_pkpm_nodal_vol_t vol; // Volume term at a node
   lbo_pkpm_nodal_surf_t surf; // Surface term at a node
   lbo_pkpm_nodal_boundary_surf_t boundary_surf; // Boundary surface term at a node
+  // Conversions of a block of a cell between its expansion and the nodal form the terms act on
+  // (for the updater, gkyl_dg_updater_lbo_pkpm_nodal).
+  dg_conf_nodal_kern_t phase_to_nodal; // expansion to the nodal form
+  dg_conf_nodal_kern_t phase_to_modal; // accumulate the nodal form onto an expansion
   struct gkyl_range conf_range; // Configuration space range.
   // Arrays the terms read (acquired).
   const struct gkyl_array *nu;
@@ -94,6 +99,8 @@ dg_lbo_pkpm_nodal_choose_kernels(struct dg_lbo_pkpm_nodal *lbo)
   lbo->vol = lbo_pkpm_nodal_vol_kernels.kernels[lbo->vdim - 1];
   lbo->surf = lbo_pkpm_nodal_surf_vpar_kernels.kernels[lbo->vdim - 1];
   lbo->boundary_surf = lbo_pkpm_nodal_boundary_surf_vpar_kernels.kernels[lbo->vdim - 1];
+  lbo->phase_to_nodal = dg_conf_nodal_phase_to_nodal_kernels[lbo->cdim - 1].kernels[lbo->vdim - 1];
+  lbo->phase_to_modal = dg_conf_nodal_phase_to_modal_kernels[lbo->cdim - 1].kernels[lbo->vdim - 1];
 }
 
 // The operator acts at a node only if its thermal speed squared is positive and inside the grid.
@@ -103,6 +110,75 @@ lbo_pkpm_nodal_check_vtsq(const struct dg_lbo_pkpm_nodal *lbo, double nu, double
   return nu_vtsq > 0.0 && nu_vtsq < nu * lbo->vMaxSq;
 }
 
+// The terms at one node q of a configuration cell, on the velocity modes of the blocks at the node
+// (f, consecutive blocks stride apart), incremented onto out. nu_p and prim_moms_p are the
+// collision frequency and the primitive moments [u, vtsq] of the cell at its nodes, w and dxv the
+// velocity center and width of the cell, v its velocity index. The volume term returns the rate
+// of the node (zero where the operator does not act).
+GKYL_CU_DH static inline double
+lbo_pkpm_nodal_vol_node(
+  const struct dg_lbo_pkpm_nodal *lbo, int q, const double *nu_p, const double *prim_moms_p,
+  const double *w, const double *dxv, int v, int stride, const double *f, double *GKYL_RESTRICT out
+)
+{
+  int num_nodes = lbo->num_nodes;
+  double nu = nu_p[q], nu_u = nu * prim_moms_p[q], nu_vtsq = nu * prim_moms_p[num_nodes + q];
+  if (!lbo_pkpm_nodal_check_vtsq(lbo, nu, nu_vtsq)) {
+    return 0.0;
+  }
+  const double *vmap = pkpm_vel_map_vmap(&lbo->vel_map, v);
+  lbo->vol(w, dxv, vmap, nu, nu_u, nu_vtsq, stride, f, out);
+  // the rate, with the physical center and width of the cell
+  double w_abs, rdv;
+  pkpm_vel_map_cell_extent(vmap, &w_abs, &rdv);
+  double w_cell = 0.7071067811865475 * vmap[0];
+  return 2.5 * rdv * fabs(nu_u - nu * w_cell) + 3.0 * nu + 9.0 * rdv * rdv * nu_vtsq;
+}
+
+// The surface term at node q (see lbo_pkpm_nodal_vol_node), with the left and right velocity
+// neighbors vl, vr of the cell vc.
+GKYL_CU_DH static inline void
+lbo_pkpm_nodal_surf_node(
+  const struct dg_lbo_pkpm_nodal *lbo, int q, const double *nu_p, const double *prim_moms_p,
+  const double *w, const double *dxv, int vl, int vc, int vr, int stride, const double *fl,
+  const double *fc, const double *fr, double *GKYL_RESTRICT out
+)
+{
+  int num_nodes = lbo->num_nodes;
+  double nu = nu_p[q], nu_u = nu * prim_moms_p[q], nu_vtsq = nu * prim_moms_p[num_nodes + q];
+  if (lbo_pkpm_nodal_check_vtsq(lbo, nu, nu_vtsq)) {
+    const struct pkpm_vel_map *vm = &lbo->vel_map;
+    lbo->surf(
+      w, dxv, pkpm_vel_map_vmap(vm, vl), pkpm_vel_map_vmap(vm, vc), pkpm_vel_map_vmap(vm, vr),
+      pkpm_vel_map_jacob(vm, vl), pkpm_vel_map_jacob(vm, vc), pkpm_vel_map_jacob(vm, vr), nu, nu_u,
+      nu_vtsq, stride, fl, fc, fr, out
+    );
+  }
+}
+
+// The zero-flux boundary term at node q (see lbo_pkpm_nodal_vol_node) of the cell v_skin at the
+// edge (-1 lower, 1 upper) of the velocity range, with its interior neighbor v_edge.
+GKYL_CU_DH static inline void
+lbo_pkpm_nodal_boundary_surf_node(
+  const struct dg_lbo_pkpm_nodal *lbo, int q, const double *nu_p, const double *prim_moms_p,
+  const double *w, const double *dxv, int v_edge, int v_skin, int edge, int stride,
+  const double *fedge, const double *fskin, double *GKYL_RESTRICT out
+)
+{
+  int num_nodes = lbo->num_nodes;
+  double nu = nu_p[q], nu_u = nu * prim_moms_p[q], nu_vtsq = nu * prim_moms_p[num_nodes + q];
+  if (lbo_pkpm_nodal_check_vtsq(lbo, nu, nu_vtsq)) {
+    const struct pkpm_vel_map *vm = &lbo->vel_map;
+    lbo->boundary_surf(
+      w, dxv, pkpm_vel_map_vmap(vm, v_edge), pkpm_vel_map_vmap(vm, v_skin),
+      pkpm_vel_map_jacob(vm, v_edge), pkpm_vel_map_jacob(vm, v_skin), nu, nu_u, nu_vtsq, stride,
+      edge, fedge, fskin, out
+    );
+  }
+}
+
+// The terms of a cell apply those of its nodes (in the nodal form: the velocity modes of node q
+// of a block at q*num_vel_basis). The rate of the cell is the largest rate of its nodes.
 GKYL_CU_D static double
 vol(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
@@ -113,25 +189,14 @@ vol(
   long cidx = gkyl_range_idx(&lbo->conf_range, idx);
   const double *nu_p = (const double *)gkyl_array_cfetch(lbo->nu, cidx);
   const double *prim_moms_p = (const double *)gkyl_array_cfetch(lbo->prim_moms, cidx);
-  int cdim = lbo->cdim, num_nodes = lbo->num_nodes, num_vel_basis = lbo->num_vel_basis;
-
-  const double *vmap = pkpm_vel_map_vmap(&lbo->vel_map, idx[cdim]);
-
-  // The rate of the cell is the largest of the rates of its nodes, with the physical center and
-  // width of the cell.
-  double w_abs, rdv, rate_max = 0.0;
-  pkpm_vel_map_cell_extent(vmap, &w_abs, &rdv);
-  double w_cell = 0.7071067811865475 * vmap[0];
-  for (int q = 0; q < num_nodes; ++q) {
-    double nu = nu_p[q], nu_u = nu * prim_moms_p[q], nu_vtsq = nu * prim_moms_p[num_nodes + q];
-    if (lbo_pkpm_nodal_check_vtsq(lbo, nu, nu_vtsq)) {
-      lbo->vol(
-        &xc[cdim], &dx[cdim], vmap, nu, nu_u, nu_vtsq, lbo->stride, &qIn[q * num_vel_basis],
-        &qRhsOut[q * num_vel_basis]
-      );
-      double rate = 2.5 * rdv * fabs(nu_u - nu * w_cell) + 3.0 * nu + 9.0 * rdv * rdv * nu_vtsq;
-      rate_max = fmax(rate_max, rate);
-    }
+  int cdim = lbo->cdim, num_vel_basis = lbo->num_vel_basis;
+  double rate_max = 0.0;
+  for (int q = 0; q < lbo->num_nodes; ++q) {
+    double rate = lbo_pkpm_nodal_vol_node(
+      lbo, q, nu_p, prim_moms_p, &xc[cdim], &dx[cdim], idx[cdim], lbo->stride,
+      &qIn[q * num_vel_basis], &qRhsOut[q * num_vel_basis]
+    );
+    rate_max = fmax(rate_max, rate);
   }
   return rate_max;
 }
@@ -145,29 +210,19 @@ surf(
 )
 {
   struct dg_lbo_pkpm_nodal *lbo = container_of(eqn, struct dg_lbo_pkpm_nodal, eqn);
-  int cdim = lbo->cdim, num_nodes = lbo->num_nodes, num_vel_basis = lbo->num_vel_basis;
+  int cdim = lbo->cdim, num_vel_basis = lbo->num_vel_basis;
   if (dir < cdim) {
     return 0.;
   }
   long cidx = gkyl_range_idx(&lbo->conf_range, idxC);
   const double *nu_p = (const double *)gkyl_array_cfetch(lbo->nu, cidx);
   const double *prim_moms_p = (const double *)gkyl_array_cfetch(lbo->prim_moms, cidx);
-  const double *vmap_l = pkpm_vel_map_vmap(&lbo->vel_map, idxL[cdim]);
-  const double *vmap_c = pkpm_vel_map_vmap(&lbo->vel_map, idxC[cdim]);
-  const double *vmap_r = pkpm_vel_map_vmap(&lbo->vel_map, idxR[cdim]);
-  const double *jacob_vel_l = pkpm_vel_map_jacob(&lbo->vel_map, idxL[cdim]);
-  const double *jacob_vel_c = pkpm_vel_map_jacob(&lbo->vel_map, idxC[cdim]);
-  const double *jacob_vel_r = pkpm_vel_map_jacob(&lbo->vel_map, idxR[cdim]);
-
-  for (int q = 0; q < num_nodes; ++q) {
-    double nu = nu_p[q], nu_u = nu * prim_moms_p[q], nu_vtsq = nu * prim_moms_p[num_nodes + q];
-    if (lbo_pkpm_nodal_check_vtsq(lbo, nu, nu_vtsq)) {
-      lbo->surf(
-        &xcC[cdim], &dxC[cdim], vmap_l, vmap_c, vmap_r, jacob_vel_l, jacob_vel_c, jacob_vel_r, nu,
-        nu_u, nu_vtsq, lbo->stride, &qInL[q * num_vel_basis], &qInC[q * num_vel_basis],
-        &qInR[q * num_vel_basis], &qRhsOut[q * num_vel_basis]
-      );
-    }
+  for (int q = 0; q < lbo->num_nodes; ++q) {
+    int o = q * num_vel_basis;
+    lbo_pkpm_nodal_surf_node(
+      lbo, q, nu_p, prim_moms_p, &xcC[cdim], &dxC[cdim], idxL[cdim], idxC[cdim], idxR[cdim],
+      lbo->stride, &qInL[o], &qInC[o], &qInR[o], &qRhsOut[o]
+    );
   }
   return 0.;
 }
@@ -180,27 +235,19 @@ boundary_surf(
 )
 {
   struct dg_lbo_pkpm_nodal *lbo = container_of(eqn, struct dg_lbo_pkpm_nodal, eqn);
-  int cdim = lbo->cdim, num_nodes = lbo->num_nodes, num_vel_basis = lbo->num_vel_basis;
+  int cdim = lbo->cdim, num_vel_basis = lbo->num_vel_basis;
   if (dir < cdim) {
     return 0.;
   }
   long cidx = gkyl_range_idx(&lbo->conf_range, idxSkin);
   const double *nu_p = (const double *)gkyl_array_cfetch(lbo->nu, cidx);
   const double *prim_moms_p = (const double *)gkyl_array_cfetch(lbo->prim_moms, cidx);
-  const double *vmap_edge = pkpm_vel_map_vmap(&lbo->vel_map, idxEdge[cdim]);
-  const double *vmap_skin = pkpm_vel_map_vmap(&lbo->vel_map, idxSkin[cdim]);
-  const double *jacob_vel_edge = pkpm_vel_map_jacob(&lbo->vel_map, idxEdge[cdim]);
-  const double *jacob_vel_skin = pkpm_vel_map_jacob(&lbo->vel_map, idxSkin[cdim]);
-
-  for (int q = 0; q < num_nodes; ++q) {
-    double nu = nu_p[q], nu_u = nu * prim_moms_p[q], nu_vtsq = nu * prim_moms_p[num_nodes + q];
-    if (lbo_pkpm_nodal_check_vtsq(lbo, nu, nu_vtsq)) {
-      lbo->boundary_surf(
-        &xcSkin[cdim], &dxSkin[cdim], vmap_edge, vmap_skin, jacob_vel_edge, jacob_vel_skin, nu,
-        nu_u, nu_vtsq, lbo->stride, edge, &qInEdge[q * num_vel_basis], &qInSkin[q * num_vel_basis],
-        &qRhsOut[q * num_vel_basis]
-      );
-    }
+  for (int q = 0; q < lbo->num_nodes; ++q) {
+    int o = q * num_vel_basis;
+    lbo_pkpm_nodal_boundary_surf_node(
+      lbo, q, nu_p, prim_moms_p, &xcSkin[cdim], &dxSkin[cdim], idxEdge[cdim], idxSkin[cdim], edge,
+      lbo->stride, &qInEdge[o], &qInSkin[o], &qRhsOut[o]
+    );
   }
   return 0.;
 }

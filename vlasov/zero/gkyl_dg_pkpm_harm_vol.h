@@ -16,7 +16,8 @@ struct gkyl_dg_pkpm_harm_vol_inp {
   const struct gkyl_basis *conf_basis; // Configuration-space basis (p=1 serendipity).
   const struct gkyl_basis *phase_basis; // Phase-space basis (p=1 hybrid, one velocity dimension).
   double qbym; // Charge to mass ratio of the species (gyration of the first harmonic).
-  const struct gkyl_vlasov_position_map *pos_map; // Configuration-space position map (REQUIRED; the flux divergence carries 1/J_d).
+  const struct gkyl_vlasov_position_map
+    *pos_map; // Configuration-space position map (REQUIRED; the flux divergence carries 1/J_d).
   const struct gkyl_range *vel_range; // Velocity-space range of the velocity map.
   const struct gkyl_vlasov_velocity_map
     *vel_map; // Velocity map of the normalized velocity (the identity map on a uniform grid).
@@ -41,7 +42,8 @@ struct gkyl_dg_pkpm_harm_vol_inp {
  * @param inp Input parameters.
  * @return New updater pointer.
  */
-struct gkyl_dg_pkpm_harm_vol *gkyl_dg_pkpm_harm_vol_inew(const struct gkyl_dg_pkpm_harm_vol_inp *inp);
+struct gkyl_dg_pkpm_harm_vol *gkyl_dg_pkpm_harm_vol_inew(const struct gkyl_dg_pkpm_harm_vol_inp *inp
+);
 
 /**
  * Create the updater on NV-GPU. See the inew method for documentation.
@@ -51,7 +53,8 @@ struct gkyl_dg_pkpm_harm_vol *gkyl_dg_pkpm_harm_vol_cu_dev_inew(
 );
 
 /**
- * Number of components per configuration cell of the stored operator (entries x 3^cdim modes).
+ * Number of components per configuration cell of the stored operator (entries x 3^cdim modes),
+ * followed by the bound of the source rate of the column.
  *
  * @param up Updater.
  * @return Number of components.
@@ -68,10 +71,11 @@ int gkyl_dg_pkpm_harm_vol_num_coef(const struct gkyl_dg_pkpm_harm_vol *up);
 int gkyl_dg_pkpm_harm_vol_num_wnode(const struct gkyl_dg_pkpm_harm_vol *up);
 
 /**
- * Build the stored operator of the configuration cells of conf_range, and the raw values of the
- * w-flux coefficients (the same pointwise products, before projection) at the w-face nodes: the
- * w fluxes (interior faces and the closure's velocity-domain edges) are formed there from the
- * actual local operator.
+ * Build the stored operator of the configuration cells of conf_range with the bound of the source
+ * rate of their columns (see gkyl_dg_pkpm_harm_vol_advance), and the raw values of the w-flux
+ * coefficients (the same pointwise products, before projection) at the w-face nodes: the w fluxes
+ * (interior faces and the closure's velocity-domain edges) are formed there from the actual local
+ * operator.
  *
  * @param up Updater.
  * @param conf_range Configuration-space range of the cells to build.

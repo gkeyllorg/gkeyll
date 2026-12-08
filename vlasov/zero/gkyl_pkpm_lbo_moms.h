@@ -58,14 +58,13 @@ struct gkyl_pkpm_lbo_moms *gkyl_pkpm_lbo_moms_cu_dev_inew(const struct gkyl_pkpm
  * @param conf_range Configuration-space range.
  * @param phase_range Phase-space range (its velocity extent locates the edge cells).
  * @param moms Moments [M0, M2, M0_G, M1, ...] of the normalized distributions (p=1 expansions).
- * @param fnodal Distribution functions in the configuration-nodal, velocity-modal form
- *   (gkyl_dg_conf_nodal; the leading block is F).
+ * @param fin Distribution functions (expansions in the phase basis; the leading block is F).
  * @param prim_moms Output primitive moments [u, vtsq] in w at the nodes (one value per node each).
  */
 void gkyl_pkpm_lbo_moms_advance(
   const struct gkyl_pkpm_lbo_moms *up, const struct gkyl_range *conf_range,
-  const struct gkyl_range *phase_range, const struct gkyl_array *moms,
-  const struct gkyl_array *fnodal, struct gkyl_array *prim_moms
+  const struct gkyl_range *phase_range, const struct gkyl_array *moms, const struct gkyl_array *fin,
+  struct gkyl_array *prim_moms
 );
 
 /**
@@ -76,13 +75,13 @@ void gkyl_pkpm_lbo_moms_advance(
  * @param conf_range Configuration-space range.
  * @param phase_range Phase-space range (its velocity extent locates the edge cells).
  * @param moms Moments [M0, M2, M0_G, M1, ...] of the normalized distributions (p=1 expansions).
- * @param fnodal Distribution functions in the configuration-nodal, velocity-modal form.
+ * @param fin Distribution functions (expansions in the phase basis; the leading block is F).
  * @param prim_moms Output primitive moments [u, vtsq] in w at the nodes.
  */
 void gkyl_pkpm_lbo_moms_advance_cu(
   const struct gkyl_pkpm_lbo_moms *up, const struct gkyl_range *conf_range,
-  const struct gkyl_range *phase_range, const struct gkyl_array *moms,
-  const struct gkyl_array *fnodal, struct gkyl_array *prim_moms
+  const struct gkyl_range *phase_range, const struct gkyl_array *moms, const struct gkyl_array *fin,
+  struct gkyl_array *prim_moms
 );
 
 /**

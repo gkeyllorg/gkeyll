@@ -66,6 +66,7 @@ gkyl_dg_lbo_pkpm_nodal_inew(const struct gkyl_dg_lbo_pkpm_nodal_inp *inp)
   assert(lbo->vol);
   assert(lbo->surf);
   assert(lbo->boundary_surf);
+  assert(lbo->phase_to_nodal && lbo->phase_to_modal);
 
   lbo->nu = gkyl_array_acquire(inp->nu);
   lbo->prim_moms = gkyl_array_acquire(inp->prim_moms);

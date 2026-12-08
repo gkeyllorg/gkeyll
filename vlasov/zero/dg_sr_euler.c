@@ -58,13 +58,12 @@ gkyl_dg_sr_euler_inew(const struct gkyl_dg_sr_euler_inp *inp)
   dg_sr_euler_setup(sr_euler, inp);
   int cdim = inp->cbasis->ndim;
 
-  sr_euler->vol = dg_sr_euler_vol_kernels.kernels[cdim - 1];
   for (int d = 0; d < cdim; ++d) {
     sr_euler->surf[d] = dg_sr_euler_surf_kernels[d].kernels[cdim - 1];
     assert(sr_euler->surf[d]);
   }
 
-  sr_euler->eqn.vol_term = dg_sr_euler_vol;
+  sr_euler->eqn.vol_term = dg_sr_euler_vol_kernels.kernels[cdim - 1];
   sr_euler->eqn.surf_term = dg_sr_euler_surf;
 
   sr_euler->eqn.flags = 0;

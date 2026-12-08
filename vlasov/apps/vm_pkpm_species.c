@@ -484,12 +484,12 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
   int nc_dist = PKPM_DIST_NUM_BLOCKS * s->kinetic->basis.num_basis;
   s->kinetic->f = mkarr(app->use_gpu, nc_dist, s->kinetic->local_ext.volume);
   s->kinetic->f1 = mkarr(app->use_gpu, nc_dist, s->kinetic->local_ext.volume);
-  // physical distributions (position-map Jacobian divided out) for the output and the L2 norm
-  s->kinetic->f_no_J = mkarr(app->use_gpu, nc_dist, s->kinetic->local_ext.volume);
   s->kinetic->fnew = mkarr(app->use_gpu, nc_dist, s->kinetic->local_ext.volume);
+  // The physical distributions (the Jacobians divided out) of the output and the L2 norm are
+  // computed in fnew, free scratch between time steps: no persistent array (f_no_J stays NULL).
+  s->kinetic->f_no_J = 0;
   gkyl_array_clear(s->kinetic->f, 0.0);
   gkyl_array_clear(s->kinetic->f1, 0.0);
-  gkyl_array_clear(s->kinetic->f_no_J, 0.0);
   gkyl_array_clear(s->kinetic->fnew, 0.0);
   s->kinetic->pkpm.blk_in =
     mkarr(app->use_gpu, s->kinetic->basis.num_basis, s->kinetic->local_ext.volume);
@@ -502,7 +502,7 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
 
   // create host arrays if on GPUs so initialization occurs host-side
   s->kinetic->f_host = s->kinetic->f;
-  s->kinetic->pkpm.f_no_J_host = s->kinetic->f_no_J;
+  s->kinetic->pkpm.f_no_J_host = s->kinetic->fnew; // the output is written from fnew on the host
   s->fluid->fluid_host = s->fluid->fluid;
   if (app->use_gpu) {
     s->kinetic->f_host = mkarr(false, nc_dist, s->kinetic->local_ext.volume);
@@ -868,16 +868,6 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
       });
   }
 
-  // The LBO acts at the configuration-space nodes on a nodal copy of the distributions. The BGK
-  // operator and the temperature source are weak products and need none.
-  s->kinetic->pkpm.has_nodal_ops = s->kinetic->pkpm.collision_id == GKYL_LBO_COLLISIONS;
-  if (s->kinetic->pkpm.has_nodal_ops) {
-    s->kinetic->pkpm.f_nodal =
-      mkarr(app->use_gpu, s->kinetic->f->ncomp, s->kinetic->local_ext.volume);
-    s->kinetic->pkpm.rhs_nodal =
-      mkarr(app->use_gpu, s->kinetic->f->ncomp, s->kinetic->local_ext.volume);
-  }
-
   // momentum diffusion, if present, on the position map (orders 2 and 4)
   s->fluid->has_diffusion = false;
   if (s->fluid->info.diffusion.D) {
@@ -1101,10 +1091,12 @@ vm_pkpm_kinetic_species_project(
     .pos_map = app->pos_map,
     .vel_map = kin->vel_map,
   };
+  // the quadrature of the Vlasov projections (3 points per direction for the hybrid basis)
   gkyl_proj_on_basis *proj_dist = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
     .grid = &kin->grid,
     .basis = &kin->basis,
-    .num_quad = 8,
+    .qtype = GKYL_GAUSS_QUAD,
+    .num_quad = gkyl_basis_proj_num_quad(&kin->basis),
     .num_ret_vals = PKPM_DIST_NUM_BLOCKS,
     .eval = func,
     .ctx = ctx,
@@ -1636,8 +1628,6 @@ vm_pkpm_kinetic_species_rhs(
   if (kin->pkpm.collision_id == GKYL_LBO_COLLISIONS) {
     vm_pkpm_species_lbo_rhs(app, kin, &kin->pkpm.lbo, fin, rhs);
   }
-  // The nodal increment of the LBO, converted and added to rhs.
-  vm_pkpm_species_nodal_accumulate(app, kin, rhs);
 
   tm = gkyl_wall_clock();
   int num_null = vm_pkpm_species_kinetic_closure(app, kin, fin, rhs, kin->pkpm.closure_from_step);
@@ -1744,8 +1734,6 @@ vm_pkpm_species_calc_self_moms(
   // Configuration-space variables of the stage: the moments of the normalized distributions,
   // the flow and thermal speed, the kinetic coupling moments and T_perp/T.
   vm_pkpm_species_calc_pkpm_vars(app, sp, fin, fluidin);
-  // The distributions of the stage at the configuration-space nodes, for the LBO.
-  vm_pkpm_species_nodal_dist(app, sp, fin);
   // compute necessary moments and boundary corrections for collisions
   if (sp->kinetic->pkpm.collision_id == GKYL_LBO_COLLISIONS) {
     vm_pkpm_species_lbo_moms(app, sp, &sp->kinetic->pkpm.lbo, fin);
@@ -1927,12 +1915,11 @@ vm_pkpm_kinetic_species_calc_L2(gkyl_vlasov_app *app, struct vm_species *kin, do
 {
   struct timespec wst = gkyl_wall_clock();
   // The evolved f carries the position-map and velocity-map Jacobians J:
-  // int f^2 dx dw = int (f/J) f dxi dzeta.
-  gkyl_vlasov_position_map_divide_jacobpos(
-    app->pos_map, &kin->basis, &kin->local, kin->f, kin->f_no_J
-  );
-  vm_pkpm_species_scale_jacobvel(kin, &kin->local, true, kin->f_no_J, kin->f_no_J);
-  gkyl_dg_calc_prod_op_range(kin->basis, 0, kin->L2_f, 0, kin->f_no_J, 0, kin->f, kin->local);
+  // int f^2 dx dw = int (f/J) f dxi dzeta, with f/J in fnew (free scratch between time steps).
+  struct gkyl_array *f_no_J = kin->fnew;
+  gkyl_vlasov_position_map_divide_jacobpos(app->pos_map, &kin->basis, &kin->local, kin->f, f_no_J);
+  vm_pkpm_species_scale_jacobvel(kin, &kin->local, true, f_no_J, f_no_J);
+  gkyl_dg_calc_prod_op_range(kin->basis, 0, kin->L2_f, 0, f_no_J, 0, kin->f, kin->local);
   gkyl_array_scale_range(kin->L2_f, kin->grid.cellVolume, &kin->local);
 
   double L2[1] = {0.0};
@@ -1951,34 +1938,6 @@ vm_pkpm_kinetic_species_calc_L2(gkyl_vlasov_app *app, struct vm_species *kin, do
   app->stat.n_diag += 1;
 }
 
-void
-vm_pkpm_species_nodal_dist(
-  gkyl_vlasov_app *app, const struct vlasov_species *species, const struct gkyl_array *fin
-)
-{
-  if (species->kinetic->pkpm.has_nodal_ops) {
-    struct timespec tm = gkyl_wall_clock();
-    gkyl_dg_conf_nodal_phase_to_nodal(
-      app->conf_nodal, &species->kinetic->local, fin, species->kinetic->pkpm.f_nodal
-    );
-    gkyl_array_clear_range(species->kinetic->pkpm.rhs_nodal, 0.0, &species->kinetic->local);
-    app->stat.species_coll_tm += gkyl_time_diff_now_sec(tm);
-  }
-}
-
-void
-vm_pkpm_species_nodal_accumulate(
-  gkyl_vlasov_app *app, const struct vm_species *kin, struct gkyl_array *out
-)
-{
-  if (kin->pkpm.has_nodal_ops) {
-    struct timespec tm = gkyl_wall_clock();
-    gkyl_dg_conf_nodal_phase_to_modal_accumulate(
-      app->conf_nodal, &kin->local, kin->pkpm.rhs_nodal, out
-    );
-    app->stat.species_coll_tm += gkyl_time_diff_now_sec(tm);
-  }
-}
 // Write the evolved state of a PKPM species for a frame: the distributions [F, G, M0_perp,
 // N_perp] in <name>_<frame>, the fluid state [rho, rho ux, rho uy, rho uz, E] in
 // <name>_fluid_<frame> and the closures of the last completed step.
@@ -2002,16 +1961,15 @@ vm_pkpm_species_write(gkyl_vlasov_app *app, struct vlasov_species *s, double tm,
   snprintf(fileNm, sizeof fileNm, fmt, app->name, s->name, frame);
 
   // The evolved distributions carry the position-map and velocity-map Jacobians; write the
-  // physical ones.
+  // physical ones, computed in fnew (free scratch between time steps).
+  struct gkyl_array *f_no_J = s->kinetic->fnew;
   gkyl_vlasov_position_map_divide_jacobpos(
-    app->pos_map, &s->kinetic->basis, &s->kinetic->local, s->kinetic->f, s->kinetic->f_no_J
+    app->pos_map, &s->kinetic->basis, &s->kinetic->local, s->kinetic->f, f_no_J
   );
-  vm_pkpm_species_scale_jacobvel(
-    s->kinetic, &s->kinetic->local, true, s->kinetic->f_no_J, s->kinetic->f_no_J
-  );
+  vm_pkpm_species_scale_jacobvel(s->kinetic, &s->kinetic->local, true, f_no_J, f_no_J);
   if (app->use_gpu) {
     // copy data from device to host before writing it out
-    gkyl_array_copy(s->kinetic->pkpm.f_no_J_host, s->kinetic->f_no_J);
+    gkyl_array_copy(s->kinetic->pkpm.f_no_J_host, f_no_J);
   }
   gkyl_comm_array_write(
     s->kinetic->comm, &s->kinetic->grid, &s->kinetic->local, mt, s->kinetic->pkpm.f_no_J_host,
@@ -2486,10 +2444,6 @@ vm_pkpm_species_release(const gkyl_vlasov_app *app, struct vlasov_species *s)
   gkyl_array_release(s->kinetic->f_no_J);
   gkyl_array_release(s->kinetic->f1);
   gkyl_array_release(s->kinetic->fnew);
-  if (s->kinetic->pkpm.has_nodal_ops) {
-    gkyl_array_release(s->kinetic->pkpm.f_nodal);
-    gkyl_array_release(s->kinetic->pkpm.rhs_nodal);
-  }
   gkyl_array_release(s->kinetic->pkpm.blk_in);
   gkyl_array_release(s->kinetic->pkpm.blk_out);
   gkyl_array_release(s->fluid->fluid);
