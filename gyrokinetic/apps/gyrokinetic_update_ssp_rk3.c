@@ -6,9 +6,12 @@ gyrokinetic_step_ssp_rk3(
   const int idx_buffers[]
 )
 {
-  assert(idx_buffers && idx_in != idx_out);
+  assert(idx_buffers && idx_in != idx_out); // Require buffer space, and distinct states.
+
+  // Require that the buffer is not the same as input/out state.
   const int idx_buffer = idx_buffers[0];
   assert(idx_buffer != idx_in && idx_buffer != idx_out);
+
   struct gkyl_gyrokinetic_fdot_args *fdot_args = &app->fdot_args;
   const struct gkyl_array **fin = fdot_args->fin;
   struct gkyl_array **fout = fdot_args->fout;
