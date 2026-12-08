@@ -966,6 +966,8 @@ dynvec_diff_lw(lua_State *L)
     lua_newtable(L);
     lua_pushboolean(L, 1);
     lua_setfield(L, -2, "is_compatible");
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "is_finite");
     lua_pushnumber(L, 0.0);
     lua_setfield(L, -2, "max_abs_diff");
     lua_pushnumber(L, 0.0);
@@ -1004,9 +1006,18 @@ dynvec_diff_lw(lua_State *L)
 
   struct gkyl_array_diff ddiff = gkyl_array_diff(da1, da2, &rng);
   struct gkyl_array_diff tdiff = gkyl_array_diff(tm1, tm2, &rng);
+  bool is_finite = true;
+  for (size_t i = 0; i < nsteps; ++i) {
+    const double *first = gkyl_array_cfetch(da1, i), *second = gkyl_array_cfetch(da2, i);
+    const double *time_first = gkyl_array_cfetch(tm1, i), *time_second = gkyl_array_cfetch(tm2, i);
+    is_finite = is_finite && finite_double(time_first[0]) && finite_double(time_second[0]);
+    for (size_t c = 0; c < enc1.ncomp; ++c) {
+      is_finite = is_finite && finite_double(first[c]) && finite_double(second[c]);
+    }
+  }
   bool check_tol = !lua_isnoneornil(L, 3) && !lua_isnoneornil(L, 4);
   bool passed =
-    check_tol && ddiff.is_compatible &&
+    check_tol && ddiff.is_compatible && is_finite &&
     array_within_combined_tol(da1, da2, &rng, luaL_checknumber(L, 3), luaL_checknumber(L, 4));
 
   gkyl_array_release(tm1);
@@ -1016,6 +1027,8 @@ dynvec_diff_lw(lua_State *L)
 
   lua_newtable(L);
 
+  lua_pushboolean(L, is_finite);
+  lua_setfield(L, -2, "is_finite");
   lua_pushboolean(L, ddiff.is_compatible);
   lua_setfield(L, -2, "is_compatible");
 

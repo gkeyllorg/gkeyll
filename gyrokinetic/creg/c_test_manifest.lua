@@ -8,6 +8,7 @@ return {
          "rt_gk_multib_asdex_solonly_3x2v_p1",
          "rt_gk_multib_nstx_solonly_3x2v_p1",
          "rt_gk_multib_tcv_x21_3x2v_p1",
+	 "rt_gk_multib_step_nonuniform_2x2v_p1",
          "rt_gk_sheath_cons_3x2v_p1",
          "rt_gk_multib_step_2x2v_p1",
       },

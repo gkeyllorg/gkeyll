@@ -110,7 +110,18 @@ printf '%s\n' "$owner" > "$CI_SLURM_JOB_ID_FILE.owner"
 sbatch_args=(--parsable "--job-name=$owner")
 while IFS= read -r arg; do sbatch_args+=("$arg"); done <<< "$resource_lines"
 sbatch_args+=("--output=${CI_WORKSPACE}/${CI_SLURM_OUTPUT}" "--chdir=${CI_WORKSPACE}" --export=ALL)
-submission="$(sbatch "${sbatch_args[@]}" "$CI_SLURM_PAYLOAD")"
+# --wrap uses /bin/sh. Enter the same Bash login environment as a batch script
+# before launching Python, then preserve the site's own login-shell behavior.
+payload_wrap="$(cat <<'GKEYLL_CI_PAYLOAD'
+exec /bin/bash -lc '
+set -euo pipefail
+: "${CI_TRUSTED_DIR:?}" "${CI_SLURM_PAYLOAD:?}"
+export GKYL_PROCESS_GUARD="$CI_TRUSTED_DIR/ci/jenkins/process_guard.py"
+exec python3 "$GKYL_PROCESS_GUARD" --expected-parent "$PPID" -- bash -l "$CI_SLURM_PAYLOAD"
+'
+GKEYLL_CI_PAYLOAD
+)"
+submission="$(sbatch "${sbatch_args[@]}" --wrap="$payload_wrap")"
 job_id="${submission%%;*}"
 if [[ ! "$job_id" =~ ^[0-9]+(_[0-9]+)?$ ]]; then
     echo "ERROR: Could not parse Slurm job ID from: $submission" >&2

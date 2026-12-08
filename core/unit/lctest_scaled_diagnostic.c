@@ -291,6 +291,8 @@ test_scale_aware_comparison(void)
     "assert(math.abs(xd.min_abs_diff)>1e-7 and xd.max_rel_diff==1 and xd.within_combined_tol)\n"
     "assert(not z.arrayDiff(xb,xf,xr,1e-7,1e-7).within_combined_tol)\n"
     "local yd=z.dynvecDiff('mixed-base-dyn.gkyl','mixed-close-dyn.gkyl',1e-7,1e-7)\n"
+    "assert(yd.is_finite)\n"
+    "assert(not z.dynvecDiff('integrated-baseline.gkyl','integrated-nonfinite.gkyl',1e-7,1e-7).is_finite)\n"
     "assert(yd.is_compatible and math.abs(yd.min_abs_diff)>1e-7 and yd.max_rel_diff==1 and yd.within_combined_tol)\n"
     "assert(not z.dynvecDiff('mixed-base-dyn.gkyl','mixed-far-dyn.gkyl',1e-7,1e-7).within_combined_tol)\n"
     "assert(z.scaledGyrokineticBalanceDiff('balance-base.gkyl','balance-roundoff.gkyl',1e-7,1e-7))\n"
