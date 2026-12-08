@@ -1060,6 +1060,12 @@ struct gk_damping {
   void (*write_func)(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame);
 };
 
+struct gk_fdot_multiplier_comp;
+typedef void (*gk_fdot_multiplier_advance_t)(
+  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_fdot_multiplier_comp *fdmul,
+  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate
+);
+
 struct gk_fdot_multiplier_comp {
   enum gkyl_gyrokinetic_fdot_multiplier_type type; // Type of multiplicative function term.
   struct gkyl_array *buffer; // Per-component working storage.
@@ -1091,19 +1097,12 @@ struct gk_fdot_multiplier_comp {
   struct gk_species
     *species_dt_is_set_from; // Pointer to another species which sets dt for the present species.
 
-  // Compute this component's contribution and multiply it into combined_multiplier.
-  void (*advance_func)(
-    gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_fdot_multiplier_comp *fdmul,
-    const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate,
-    struct gkyl_array *combined_multiplier
-  );
+  gk_fdot_multiplier_advance_t advance_func; // Update the component buffer.
 };
 
 struct gk_fdot_multiplier {
   int num_multipliers; // Number of df/dt multipliers in chain.
   struct gk_fdot_multiplier_comp comp[GKYL_MAX_FDOT_MUL]; // Array of df/dt multiplier components.
-  int num_static, num_frozen; // Components selected for freezing, and those already frozen.
-  struct gk_fdot_multiplier_comp *static_comp[GKYL_MAX_FDOT_MUL];
   struct gkyl_array *multiplier; // Combined product of all component multipliers.
   struct gkyl_array *multiplier_host; // Host copy for I/O and projecting.
   bool write_diagnostics; // Whether to write the combined multiplier as a diagnostic.

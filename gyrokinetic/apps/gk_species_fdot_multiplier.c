@@ -84,28 +84,6 @@ gk_fdot_multiplier_advance_times_cfl_disabled(
 }
 
 static void
-gk_fdot_multiplier_advance_times_cfl_enabled(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_fdot_multiplier *fdot_mult,
-  const struct gkyl_array *phi, const struct gkyl_array *f, struct gkyl_array *cflrate
-)
-{
-  struct timespec wst = gkyl_wall_clock();
-
-  // Reset combined to 1; each component multiplies its contribution in.
-  gkyl_array_clear(fdot_mult->multiplier, 1.0);
-  for (int i = 0; i < fdot_mult->num_multipliers; ++i) {
-    struct gk_fdot_multiplier_comp *fdmul = &fdot_mult->comp[i];
-    fdmul->advance_func(app, gks, fdmul, phi, f, cflrate, fdot_mult->multiplier);
-  }
-  for (int i = 0; i < fdot_mult->num_frozen; ++i) {
-    gkyl_array_scale_by_cell(fdot_mult->multiplier, fdot_mult->static_comp[i]->buffer);
-  }
-  gkyl_array_scale_by_cell(cflrate, fdot_mult->multiplier);
-
-  app->stat.species_fdot_mult_tm += gkyl_time_diff_now_sec(wst);
-}
-
-static void
 gk_fdot_multiplier_advance_times_rate_disabled(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_fdot_multiplier *fdot_mult,
   const struct gkyl_array *phi, const struct gkyl_array *f, struct gkyl_array *rhs
@@ -129,44 +107,24 @@ gk_fdot_multiplier_advance_times_rate_enabled(
 static void
 gk_species_fdot_multiplier_advance_disabled(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_fdot_multiplier_comp *fdmul,
-  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate,
-  struct gkyl_array *combined_multiplier
+  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate
 )
 {
 }
 
 static void
-gk_fdot_multiplier_advance_times_cfl_first(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_fdot_multiplier *fdot_mult,
-  const struct gkyl_array *phi, const struct gkyl_array *f, struct gkyl_array *cflrate
-)
+apply_none(const struct gk_fdot_multiplier_comp *fdmul, struct gkyl_array *combined_multiplier)
 {
-  gk_fdot_multiplier_advance_times_cfl_enabled(app, gks, fdot_mult, phi, f, cflrate);
-  for (int i = 0; i < fdot_mult->num_static; ++i) {
-    fdot_mult->static_comp[i]->advance_func = gk_species_fdot_multiplier_advance_disabled;
-  }
-  fdot_mult->num_frozen = fdot_mult->num_static;
-  fdot_mult->advance_times_cfl_func = gk_fdot_multiplier_advance_times_cfl_enabled;
 }
 
-// Advance: multiply combined_multiplier by this component's precomputed buffer array.
 static void
-gk_species_fdot_multiplier_advance_mult(
-  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_fdot_multiplier_comp *fdmul,
-  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate,
-  struct gkyl_array *combined_multiplier
-)
+apply_buffer(const struct gk_fdot_multiplier_comp *fdmul, struct gkyl_array *combined_multiplier)
 {
   gkyl_array_scale_by_cell(combined_multiplier, fdmul->buffer);
 }
 
-// Advance: apply constant scale to combined_multiplier.
 static void
-gk_species_fdot_multiplier_advance_const(
-  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_fdot_multiplier_comp *fdmul,
-  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate,
-  struct gkyl_array *combined_multiplier
-)
+apply_const(const struct gk_fdot_multiplier_comp *fdmul, struct gkyl_array *combined_multiplier)
 {
   gkyl_array_scale(combined_multiplier, fdmul->time_dilation_scale_const);
 }
@@ -174,8 +132,7 @@ gk_species_fdot_multiplier_advance_const(
 static void
 gk_species_fdot_multiplier_advance_loss_cone_mult(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_fdot_multiplier_comp *fdmul,
-  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate,
-  struct gkyl_array *combined_multiplier
+  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate
 )
 {
   gkyl_comm_array_allgather(app->comm, &app->local, &app->global, phi, fdmul->phi_global);
@@ -197,10 +154,9 @@ gk_species_fdot_multiplier_advance_loss_cone_mult(
     fdmul->phi_wall_lo_global, fdmul->phi_wall_up_global, fdmul->buffer
   );
   gkyl_array_scale(fdmul->buffer, fdmul->time_dilation_scale_const);
-  gkyl_array_scale_by_cell(combined_multiplier, fdmul->buffer);
 }
 
-// Compute cell-wise clamp factor min(1, omega_max/cflrate)*scale into combined_multiplier.
+// Compute cell-wise clamp factor min(1, omega_max/cflrate)*scale into the component buffer.
 // Hopkins, P. F., & Most, E. R. (2025). Time-Dilation Methods for Extreme Multiscale Timestepping Problems. arXiv:2510.09756.
 static double
 compute_global_array_max(
@@ -225,7 +181,7 @@ compute_global_array_max(
 static void
 clamp_cflrate_by_omega_max(
   const struct gk_fdot_multiplier_comp *fdmul, const double omega_max,
-  const struct gkyl_array *cflrate, struct gkyl_array *combined_multiplier
+  const struct gkyl_array *cflrate
 )
 {
   // buffer = min(1, omega_max/cflrate) * time_dilation_scale_const
@@ -233,59 +189,53 @@ clamp_cflrate_by_omega_max(
   gkyl_array_scale(fdmul->buffer, omega_max);
   gkyl_array_min_by_cell(fdmul->buffer, fdmul->buffer, 1.0);
   gkyl_array_scale(fdmul->buffer, fdmul->time_dilation_scale_const);
-  gkyl_array_scale_by_cell(combined_multiplier, fdmul->buffer);
 }
 
 static void
 gk_species_fdot_multiplier_advance_time_dilation_cfl_dt_omegaH(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_fdot_multiplier_comp *fdmul,
-  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate,
-  struct gkyl_array *combined_multiplier
+  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate
 )
 {
   double omega_max = 1.0 / gks->dt_omegaH;
-  clamp_cflrate_by_omega_max(fdmul, omega_max, cflrate, combined_multiplier);
+  clamp_cflrate_by_omega_max(fdmul, omega_max, cflrate);
 }
 
 static void
 gk_species_fdot_multiplier_advance_time_dilation_cfl_dt_user_specified(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_fdot_multiplier_comp *fdmul,
-  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate,
-  struct gkyl_array *combined_multiplier
+  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate
 )
 {
   double omega_max = 1.0 / fdmul->cfl_dt_min_value;
-  clamp_cflrate_by_omega_max(fdmul, omega_max, cflrate, combined_multiplier);
+  clamp_cflrate_by_omega_max(fdmul, omega_max, cflrate);
 }
 
 static void
 gk_species_fdot_multiplier_advance_time_dilation_cfl_dt_set_by_species(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_fdot_multiplier_comp *fdmul,
-  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate,
-  struct gkyl_array *combined_multiplier
+  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate
 )
 {
   double omega_max = 1.0 / fdmul->species_dt_is_set_from->dt_cfl_global_ho;
-  clamp_cflrate_by_omega_max(fdmul, omega_max, cflrate, combined_multiplier);
+  clamp_cflrate_by_omega_max(fdmul, omega_max, cflrate);
 }
 
 static void
 gk_species_fdot_multiplier_advance_time_dilation_cfl_factor_user_specified(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_fdot_multiplier_comp *fdmul,
-  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate,
-  struct gkyl_array *combined_multiplier
+  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate
 )
 {
   double omega_max = compute_global_array_max(app, fdmul, cflrate);
   omega_max = fdmul->cfl_factor_times_omega_max * omega_max;
-  clamp_cflrate_by_omega_max(fdmul, omega_max, cflrate, combined_multiplier);
+  clamp_cflrate_by_omega_max(fdmul, omega_max, cflrate);
 }
 
 static void
 gk_species_fdot_multiplier_advance_time_dilation_cfl_f_frac_global(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_fdot_multiplier_comp *fdmul,
-  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate,
-  struct gkyl_array *combined_multiplier
+  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate
 )
 {
   gkyl_array_reduce(fdmul->local_max_f, f, GKYL_MAX);
@@ -298,21 +248,75 @@ gk_species_fdot_multiplier_advance_time_dilation_cfl_f_frac_global(
   gkyl_dg_array_mask_scale_by_cell(fdmul->cfl_mask, cflrate);
   const struct gkyl_array *mask_array = gkyl_dg_array_mask_get_mask(fdmul->cfl_mask);
   double omega_max = compute_global_array_max(app, fdmul, mask_array);
-  clamp_cflrate_by_omega_max(fdmul, omega_max, cflrate, combined_multiplier);
+  clamp_cflrate_by_omega_max(fdmul, omega_max, cflrate);
 }
 
 static void
 gk_species_fdot_multiplier_advance_time_dilation_cfl_f_frac_local(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_fdot_multiplier_comp *fdmul,
-  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate,
-  struct gkyl_array *combined_multiplier
+  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate
 )
 {
   gkyl_dg_array_mask_advance(fdmul->cfl_mask, f);
   gkyl_dg_array_mask_scale_by_cell(fdmul->cfl_mask, cflrate);
   const struct gkyl_array *mask_array = gkyl_dg_array_mask_get_mask(fdmul->cfl_mask);
   double omega_max = compute_global_array_max(app, fdmul, mask_array);
-  clamp_cflrate_by_omega_max(fdmul, omega_max, cflrate, combined_multiplier);
+  clamp_cflrate_by_omega_max(fdmul, omega_max, cflrate);
+}
+
+static const struct {
+  gk_fdot_multiplier_advance_t advance;
+  void (*apply)(const struct gk_fdot_multiplier_comp *, struct gkyl_array *);
+} comp_ops[] = {
+  [GKYL_GK_FDOT_MULTIPLIER_NONE] = {gk_species_fdot_multiplier_advance_disabled, apply_none},
+  [GKYL_GK_FDOT_MULTIPLIER_USER_INPUT] = {gk_species_fdot_multiplier_advance_disabled, apply_buffer},
+  [GKYL_GK_FDOT_MULTIPLIER_CONSTANT] = {gk_species_fdot_multiplier_advance_disabled, apply_const},
+  [GKYL_GK_FDOT_MULTIPLIER_LOSS_CONE] =
+    {gk_species_fdot_multiplier_advance_loss_cone_mult, apply_buffer},
+  [GKYL_GK_FDOT_MULTIPLIER_FIXED_DT] =
+    {gk_species_fdot_multiplier_advance_time_dilation_cfl_dt_user_specified, apply_buffer},
+  [GKYL_GK_FDOT_MULTIPLIER_FIXED_FACTOR_TIMES_OMEGA_MAX] =
+    {gk_species_fdot_multiplier_advance_time_dilation_cfl_factor_user_specified, apply_buffer},
+  [GKYL_GK_FDOT_MULTIPLIER_FIXED_DT_OMEGAH] =
+    {gk_species_fdot_multiplier_advance_time_dilation_cfl_dt_omegaH, apply_buffer},
+  [GKYL_GK_FDOT_MULTIPLIER_DT_SET_BY_SPECIES] =
+    {gk_species_fdot_multiplier_advance_time_dilation_cfl_dt_set_by_species, apply_buffer},
+  [GKYL_GK_FDOT_MULTIPLIER_MASK_F_THRESHOLD] =
+    {gk_species_fdot_multiplier_advance_time_dilation_cfl_f_frac_local, apply_buffer},
+  [GKYL_GK_FDOT_MULTIPLIER_MASK_F_FRAC_LOCAL] =
+    {gk_species_fdot_multiplier_advance_time_dilation_cfl_f_frac_local, apply_buffer},
+  [GKYL_GK_FDOT_MULTIPLIER_MASK_F_FRAC_GLOBAL] =
+    {gk_species_fdot_multiplier_advance_time_dilation_cfl_f_frac_global, apply_buffer},
+};
+
+static void
+gk_species_fdot_multiplier_advance_once(
+  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_fdot_multiplier_comp *fdmul,
+  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate
+)
+{
+  comp_ops[fdmul->type].advance(app, gks, fdmul, phi, f, cflrate);
+  fdmul->advance_func = gk_species_fdot_multiplier_advance_disabled;
+}
+
+static void
+gk_fdot_multiplier_advance_times_cfl_enabled(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_fdot_multiplier *fdot_mult,
+  const struct gkyl_array *phi, const struct gkyl_array *f, struct gkyl_array *cflrate
+)
+{
+  struct timespec wst = gkyl_wall_clock();
+
+  // Reset combined to 1; each component multiplies its contribution in.
+  gkyl_array_clear(fdot_mult->multiplier, 1.0);
+  for (int i = 0; i < fdot_mult->num_multipliers; ++i) {
+    struct gk_fdot_multiplier_comp *fdmul = &fdot_mult->comp[i];
+    fdmul->advance_func(app, gks, fdmul, phi, f, cflrate);
+    comp_ops[fdmul->type].apply(fdmul, fdot_mult->multiplier);
+  }
+  gkyl_array_scale_by_cell(cflrate, fdot_mult->multiplier);
+
+  app->stat.species_fdot_mult_tm += gkyl_time_diff_now_sec(wst);
 }
 
 static void
@@ -339,8 +343,11 @@ gk_species_fdot_multiplier_init_comp(
 {
   fdmul->type = fdot_mult_inp->type;
 
-  // Default function pointer: no-op for GKYL_GK_FDOT_MULTIPLIER_NONE.
-  fdmul->advance_func = gk_species_fdot_multiplier_advance_disabled;
+  if ((unsigned)fdmul->type >= sizeof(comp_ops) / sizeof(comp_ops[0])) {
+    fdmul->type = GKYL_GK_FDOT_MULTIPLIER_NONE;
+  }
+  fdmul->advance_func = fdot_mult_inp->is_static ? gk_species_fdot_multiplier_advance_once :
+                                                   comp_ops[fdmul->type].advance;
 
   if (fdmul->type) {
     bool cellwise_const = fdot_mult_inp->cellwise_const;
@@ -386,8 +393,6 @@ gk_species_fdot_multiplier_init_comp(
 
       gkyl_array_copy(fdmul->buffer, buffer_ho);
       gkyl_array_release(buffer_ho);
-
-      fdmul->advance_func = gk_species_fdot_multiplier_advance_mult;
     } else if (fdmul->type == GKYL_GK_FDOT_MULTIPLIER_LOSS_CONE) {
       // Operator that projects the loss cone mask.
       fdmul->phi_wall_lo_global = 0;
@@ -420,8 +425,6 @@ gk_species_fdot_multiplier_init_comp(
       gkyl_comm_array_allgather(
         app->comm, &app->local, &app->global, app->gk_geom->geo_corn.bmag, fdmul->bmag_global
       );
-
-      fdmul->advance_func = gk_species_fdot_multiplier_advance_loss_cone_mult;
     } else if ((fdmul->type == GKYL_GK_FDOT_MULTIPLIER_FIXED_DT) ||
                (fdmul->type == GKYL_GK_FDOT_MULTIPLIER_FIXED_FACTOR_TIMES_OMEGA_MAX) ||
                (fdmul->type == GKYL_GK_FDOT_MULTIPLIER_FIXED_DT_OMEGAH) ||
@@ -434,9 +437,7 @@ gk_species_fdot_multiplier_init_comp(
       fdmul->f_threshold = fdot_mult_inp->f_threshold;
       fdmul->cfl_factor_times_omega_max = fdot_mult_inp->cfl_factor_times_omega_max;
 
-      if (fdmul->type == GKYL_GK_FDOT_MULTIPLIER_CONSTANT) {
-        fdmul->advance_func = gk_species_fdot_multiplier_advance_const;
-      } else {
+      if (fdmul->type != GKYL_GK_FDOT_MULTIPLIER_CONSTANT) {
         fdmul->buffer = mkarr(app->use_gpu, basis_mult.num_basis, gks->local_ext.volume);
 
         if (app->use_gpu) {
@@ -450,37 +451,22 @@ gk_species_fdot_multiplier_init_comp(
         enum gkyl_dg_array_mask_types mask_type = GKYL_DG_ARRAY_MASK_NONE;
         switch (fdmul->type) {
           case GKYL_GK_FDOT_MULTIPLIER_FIXED_DT:
-            mask_type = GKYL_DG_ARRAY_MASK_NONE;
-            fdmul->advance_func =
-              gk_species_fdot_multiplier_advance_time_dilation_cfl_dt_user_specified;
-            break;
           case GKYL_GK_FDOT_MULTIPLIER_FIXED_FACTOR_TIMES_OMEGA_MAX:
-            mask_type = GKYL_DG_ARRAY_MASK_NONE;
-            fdmul->advance_func =
-              gk_species_fdot_multiplier_advance_time_dilation_cfl_factor_user_specified;
-            break;
           case GKYL_GK_FDOT_MULTIPLIER_FIXED_DT_OMEGAH:
             mask_type = GKYL_DG_ARRAY_MASK_NONE;
-            fdmul->advance_func = gk_species_fdot_multiplier_advance_time_dilation_cfl_dt_omegaH;
             break;
           case GKYL_GK_FDOT_MULTIPLIER_DT_SET_BY_SPECIES:
             mask_type = GKYL_DG_ARRAY_MASK_NONE;
             fdmul->species_dt_is_set_from = gk_find_species(app, fdot_mult_inp->dt_set_by_species);
-            fdmul->advance_func =
-              gk_species_fdot_multiplier_advance_time_dilation_cfl_dt_set_by_species;
             break;
           case GKYL_GK_FDOT_MULTIPLIER_MASK_F_THRESHOLD:
             mask_type = GKYL_DG_ARRAY_MASK_C0_GREATER;
-            fdmul->advance_func = gk_species_fdot_multiplier_advance_time_dilation_cfl_f_frac_local;
             break;
           case GKYL_GK_FDOT_MULTIPLIER_MASK_F_FRAC_LOCAL:
             mask_type = GKYL_DG_ARRAY_MASK_C0_GREATER_FRAC_CONF;
-            fdmul->advance_func = gk_species_fdot_multiplier_advance_time_dilation_cfl_f_frac_local;
             break;
           case GKYL_GK_FDOT_MULTIPLIER_MASK_F_FRAC_GLOBAL:
             mask_type = GKYL_DG_ARRAY_MASK_C0_GREATER_FRAC;
-            fdmul->advance_func =
-              gk_species_fdot_multiplier_advance_time_dilation_cfl_f_frac_global;
             break;
           default:
             assert(false); // Unknown fdot_multiplier type.
@@ -518,18 +504,11 @@ gk_species_fdot_multiplier_init(
   }
 
   // Initialize multiplier components and determine if any component requests diagnostics.
-  fdot_mult->num_static = fdot_mult->num_frozen = 0;
   fdot_mult->write_diagnostics = false;
   for (int i = 0; i < fdot_mult->num_multipliers; ++i) {
     gk_species_fdot_multiplier_init_comp(
       app, gks, &fdot_mult->comp[i], &gks->info.time_rate_multiplier.multiplier[i]
     );
-    struct gk_fdot_multiplier_comp *comp = &fdot_mult->comp[i];
-    if (gks->info.time_rate_multiplier.multiplier[i].is_static && comp->type &&
-        comp->type != GKYL_GK_FDOT_MULTIPLIER_USER_INPUT &&
-        comp->type != GKYL_GK_FDOT_MULTIPLIER_CONSTANT) {
-      fdot_mult->static_comp[fdot_mult->num_static++] = comp;
-    }
     if (gks->info.time_rate_multiplier.multiplier[i].write_diagnostics) {
       fdot_mult->write_diagnostics = true;
     }
@@ -545,9 +524,7 @@ gk_species_fdot_multiplier_init(
     fdot_mult->write_func = gk_species_fdot_multiplier_write_enabled;
   }
 
-  fdot_mult->advance_times_cfl_func = fdot_mult->num_static ?
-                                        gk_fdot_multiplier_advance_times_cfl_first :
-                                        gk_fdot_multiplier_advance_times_cfl_enabled;
+  fdot_mult->advance_times_cfl_func = gk_fdot_multiplier_advance_times_cfl_enabled;
   fdot_mult->advance_times_rate_func = gk_fdot_multiplier_advance_times_rate_enabled;
 }
 
