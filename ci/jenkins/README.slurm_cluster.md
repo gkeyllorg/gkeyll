@@ -48,8 +48,8 @@ For Stellar CPU:
 
 ```sh
 GKEYLL_CI_CLUSTER=stellar_cpu
-GKEYLL_CI_ROOT=/scratch/gpfs/$USER/gkeyll_ci
-JAVA_HOME=/usr/lib/jvm/java-21-openjdk-21.0.13.0.9-1.1.el8.x86_64
+GKEYLL_CI_ROOT=/scratch/gpfs/$USER/gkeyll_ci/jenkins
+JAVA_HOME=/usr/lib/jvm/java-21-openjdk-21.0.13.1.2-1.1.el8.x86_64
 SLURM_CI_QOS='your-qos'
 # Set this only if your allocation requires an account:
 SLURM_CI_ACCOUNT='your-account'
@@ -63,7 +63,7 @@ For Perlmutter GPU:
 
 ```sh
 GKEYLL_CI_CLUSTER=perlmutter_gpu
-GKEYLL_CI_ROOT=/pscratch/sd/${USER:0:1}/$USER/gkeyll_ci
+GKEYLL_CI_ROOT=/pscratch/sd/${USER:0:1}/$USER/gkeyll_ci/jenkins
 JAVA_HOME=/absolute/path/to/your/java21
 SLURM_CI_ACCOUNT='your-project'
 ```
@@ -89,7 +89,7 @@ For a permitted StellarAI host with the GPU build toolchain:
 
 ```sh
 GKEYLL_CI_CLUSTER=stellarai_gpu
-GKEYLL_CI_ROOT=/scratch/gpfs/$USER/gkeyll_ci_stellarai_gpu
+GKEYLL_CI_ROOT=/scratch/gpfs/$USER/gkeyll_ci/jenkins
 JAVA_HOME=/usr/lib/jvm/java-21-openjdk
 SLURM_CI_QOS='your-gpu-qos'
 # Set this only if your allocation requires an account:
