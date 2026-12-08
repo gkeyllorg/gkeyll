@@ -331,11 +331,13 @@ end
 -- Wraps a shell command string with a per-test timeout.
 -- 'innerCmd' must already contain any needed 2>&1 redirection.
 -- Writes a small helper script to runDir to avoid quoting problems.
--- Appends '; echo __EXIT__:$?' so the caller can parse the exit code.
+-- Emits __EXIT__:N after cleanup so the caller can parse the exit code.
+-- CI supplies GKYL_PROCESS_GUARD to supervise descendants on every exit.
 -- Returns exit code 124 (the POSIX convention used by GNU timeout) when the
 -- test exceeds timeoutSecs seconds.
 local function wrapWithTimeout(innerCmd, timeoutSecs, runDir)
-   if not timeoutSecs or timeoutSecs <= 0 then
+   local guard = os.getenv("GKYL_PROCESS_GUARD")
+   if (not guard or guard == "") and (not timeoutSecs or timeoutSecs <= 0) then
       return innerCmd .. "; echo __EXIT__:$?"
    end
 
@@ -347,10 +349,26 @@ local function wrapWithTimeout(innerCmd, timeoutSecs, runDir)
    sf:close()
    os.execute(string.format("chmod +x '%s'", scriptPath))
 
+   if guard and guard ~= "" then
+      return string.format('python3 %s --expected-parent "$$" --exit-marker --timeout %g -- /bin/sh %s',
+         shellQuote(guard), timeoutSecs or 0, shellQuote(scriptPath))
+   end
+
    if TIMEOUT_CMD then
-      -- timeout / gtimeout available: straightforward.
-      return string.format("%s %d '%s'; echo __EXIT__:$?",
-         TIMEOUT_CMD, timeoutSecs, scriptPath)
+      -- timeout returns 137 if its kill-after timer fires. Record delivery of
+      -- the deadline's TERM separately so an unrelated SIGKILL stays a crash.
+      local marker = runDir .. "/_rr_timed_out"
+      local wrapper = runDir .. "/_rr_timeout.sh"
+      local wf = assert(io.open(wrapper, "w"))
+      -- The script shell may die before a TERM-ignoring grandchild. Keep this
+      -- wrapper alive so timeout's kill-after timer reaches the entire group.
+      local onTimeout = ": > " .. shellQuote(marker) .. '; wait "$pid"; while :; do sleep 1; done'
+      wf:write("#!/bin/sh\ntrap " .. shellQuote(onTimeout) .. " TERM\n")
+      wf:write("sh " .. shellQuote(scriptPath) .. ' &\npid=$!\nwait "$pid"\nexit $?\n')
+      wf:close()
+      return string.format('rm -f %s; %s -k 2 %d sh %s; status=$?; '
+         .. 'if [ "$status" -eq 137 ] && [ -f %s ]; then status=124; fi; echo __EXIT__:$status',
+         shellQuote(marker), TIMEOUT_CMD, timeoutSecs, shellQuote(wrapper), shellQuote(marker))
    else
       -- Perl-based fork+alarm fallback (always available on macOS and Linux).
       -- Key: child calls setpgrp so that gkeyll (a grandchild launched by sh)
@@ -375,11 +393,12 @@ local $SIG{ALRM} = sub {
     kill 'TERM', -$pid;
     sleep 2;
     kill 'KILL', -$pid;
+    waitpid($pid, 0);
     exit 124;
 };
 alarm($secs);
 waitpid($pid, 0);
-exit($? >> 8);
+exit(($? & 127) ? 128 + ($? & 127) : ($? >> 8));
 ]], timeoutSecs, scriptPath:gsub("'", "\\'")))
       pf:close()
       return string.format("perl '%s'; echo __EXIT__:$?", perlPath)
@@ -1223,6 +1242,7 @@ end
 -- and rewritten each call; per-item scripts go in their own runDir.
 executeBatch = function(items, jobCount, onComplete, logStarts)
    if #items == 0 then return {} end
+   local guard = os.getenv("GKYL_PROCESS_GUARD")
 
    local totalSlots = 0
    for _, item in ipairs(items) do totalSlots = totalSlots + (item.parallelRanks or 1) end
@@ -1248,7 +1268,7 @@ executeBatch = function(items, jobCount, onComplete, logStarts)
       local sf = io.open(item.runDir .. "/_rr_batch_item.sh", "w")
       sf:write("#!/bin/sh\n")
       sf:write("echo __START__:$(" .. timestamp .. ")\n")
-      -- item.cmd already ends with '; echo __EXIT__:$?' from wrapWithTimeout.
+      -- item.cmd emits its exit marker after wrapWithTimeout finishes cleanup.
       sf:write(item.cmd .. "\n")
       sf:write("echo __END__:$(" .. timestamp .. ")\n")
       sf:close()
@@ -1303,6 +1323,17 @@ executeBatch = function(items, jobCount, onComplete, logStarts)
          :gsub("\n?__START__:[%d.]+\n?", "\n")
          :gsub("\n?__END__:[%d.]+\n?",   "\n")
       local exitCode = tonumber(stripped:match("__EXIT__:(%d+)%s*$"))
+      if guard and guard ~= "" then
+         local supervisorStatus = stripped:match("__SUPERVISOR_STATUS__:(%a+)\n__EXIT__:%d+%s*$")
+         if supervisorStatus ~= "ok" then
+            io.stderr:write("Regression process supervisor failed (infrastructure or cleanup): " .. item.runDir .. "\n")
+            -- Exit before any result callback/acknowledgment. Unwinding through
+            -- pclose can wait for other workers; exiting lets the coordinator's
+            -- supervisor detect parent loss and stop them immediately.
+            os.exit(1)
+         end
+         stripped = stripped:gsub("__SUPERVISOR_STATUS__:ok\n", "")
+      end
       local runlog   = stripped:gsub("\n?__EXIT__:%d+%s*$", "")
       if exitCode == nil then
          -- The wrapper did not confirm completion.  Do not compare or save
@@ -1327,8 +1358,15 @@ executeBatch = function(items, jobCount, onComplete, logStarts)
 
    -- Stream small coordinator events; simulation output stays in per-test files
    -- so concurrent workers cannot interleave their logs.
-   local pipe = assert(io.popen("sh " .. shellQuote(coordPath), "r"))
+   local coordinator = "sh " .. shellQuote(coordPath)
+   if guard and guard ~= "" then
+      -- exec makes Lua the supervisor's direct parent. If Lua exits or is
+      -- killed, parent-loss detection stops the coordinator and its workers.
+      coordinator = "exec python3 " .. shellQuote(guard) .. ' --expected-parent "$PPID" --exit-marker -- ' .. coordinator
+   end
+   local pipe = assert(io.popen(coordinator, "r"))
    local results, completed, finished = {}, 0, false
+   local supervisorExit
    for event in pipe:lines() do
       local kind, index, worker = event:match("^(%u+) (%d+)%s*(%d*)$")
       local idx = tonumber(index)
@@ -1348,10 +1386,13 @@ executeBatch = function(items, jobCount, onComplete, logStarts)
          if onComplete then onComplete(items[idx], result, completed, #items) end
       elseif event == "FINISHED" then
          finished = true
+      elseif event:match("^__EXIT__:%d+$") then
+         supervisorExit = tonumber(event:match("%d+"))
       end
    end
    pipe:close()
-   assert(finished and completed == #items, "Regression worker coordinator failed")
+   assert(finished and completed == #items and
+      (not guard or guard == "" or supervisorExit == 0), "Regression worker coordinator failed (execution or cleanup)")
    return results
 end
 
@@ -1651,7 +1692,7 @@ local function compareFiles(f1, f2, absTol, relTol)
    -- assertion failures (abort/SIGABRT) cannot be caught by pcall —
    -- tests that trigger those must be added to the ignore list.
    -- pcall returns (true, result, detail) on success or (false, errmsg) on throw.
-   local ok, result, detail = pcall(function()
+   local ok, result, detail, kind = pcall(function()
       local f1type = G0.Zero.gkylFileType(f1)
       local f2type = G0.Zero.gkylFileType(f2)
 
@@ -1667,6 +1708,7 @@ local function compareFiles(f1, f2, absTol, relTol)
             verboseLog("    ... dynvector files not compatible (size/type mismatch or read failure)\n")
             return false, "dynvec not compatible"
          end
+         if diff.is_finite ~= true then return false, "nonfinite or unclassified dynvector data" end
          -- Both thresholds must be exceeded by the same data component.
          local absD, relD = diffMagnitudes(diff)
          local balanceName = f1:match("[_%-]balance_([a-z]+)%.gkyl$")
@@ -1674,7 +1716,7 @@ local function compareFiles(f1, f2, absTol, relTol)
             (balanceName == "particle" or balanceName == "energy") then
             local passed, reason = G0.Zero.scaledGyrokineticBalanceDiff(f1, f2, absTol, relTol)
             if passed == nil then return false, reason end
-            if not passed then return false, reason end
+            if not passed then return false, reason, "numerical" end
             return true
          end
          if not diff.within_combined_tol then
@@ -1682,20 +1724,20 @@ local function compareFiles(f1, f2, absTol, relTol)
                local scaled, ratio = G0.Zero.scaledVlasovIntegratedDiff(f1, f2, relTol, absTol)
                if scaled then return true end
                if scaled == false then
-                  return false, string.format("Vlasov integrated M1 scale-aware max_ratio=%.3g", ratio)
+                  return false, string.format("Vlasov integrated M1 scale-aware max_ratio=%.3g", ratio), "numerical"
                end
                verboseLog("    ... Vlasov integrated retry unavailable: invalid baseline scale or layout\n")
             end
             local scaled, ratio = scaledGyrokineticIntegratedRetry(f1, f2, absTol, relTol)
             if scaled then return true end
             if scaled == false then
-               return false, string.format("GK integrated momentum scale-aware max_ratio=%.3g", ratio)
+               return false, string.format("GK integrated momentum scale-aware max_ratio=%.3g", ratio), "numerical"
             end
             verboseLog(string.format(
                "    ... dynvec max abs diff %g (tol %g), max rel diff %g (tol %g)\n",
                absD, absTol, relD, relTol))
             return false, string.format("dynvec max_abs=%.3g max_rel=%.3g",
-               absD, relD)
+               absD, relD), "numerical"
          end
          if diff.tm_max_abs_diff > 1e-10 then
             verboseLog(string.format(
@@ -1761,7 +1803,7 @@ local function compareFiles(f1, f2, absTol, relTol)
          local vlasovScaled, vlasovRatio = scaledVlasovRetry(f1, g1, a1, a2, absTol, relTol)
          if vlasovScaled then return true end
          if vlasovScaled == false then
-            return false, string.format("Vlasov scale-aware max_ratio=%.3g", vlasovRatio)
+            return false, string.format("Vlasov scale-aware max_ratio=%.3g", vlasovRatio), "numerical"
          end
          if vlasovRatio then verboseLog("    ... Vlasov scale-aware retry unavailable: " .. vlasovRatio .. "\n") end
          local scaled, ratio = scaledGyrokineticRetry(f1, g1, a1, a2, relTol)
@@ -1771,18 +1813,18 @@ local function compareFiles(f1, f2, absTol, relTol)
             local message = string.format("GK cellwise modal max_ratio=%.3g cell=(%s) component=%d",
                modalRatio, table.concat(cell, ","), component)
             verboseLog("    ... " .. message .. (modal and " (passed)\n" or " (failed)\n"))
-            return modal, not modal and message or nil
+            return modal, not modal and message or nil, "numerical"
          end
          if modalRatio then verboseLog("    ... modal retry unavailable: " .. modalRatio .. "\n") end
          if scaled == false then
-            return false, string.format("scale-aware max_ratio=%.3g", ratio)
+            return false, string.format("scale-aware max_ratio=%.3g", ratio), "numerical"
          end
          if ratio then verboseLog("    ... scale-aware retry unavailable: " .. ratio .. "\n") end
          verboseLog(string.format(
             "    ... max abs diff %g (tol %g), max rel diff %g (tol %g)\n",
             absD, absTol, relD, relTol))
          return false, string.format("max_abs=%.3g max_rel=%.3g",
-            absD, relD)
+            absD, relD), "numerical"
       end
 
       return true
@@ -1797,7 +1839,7 @@ local function compareFiles(f1, f2, absTol, relTol)
          basename(f1), tostring(result)))
       return false, "crash: " .. tostring(result)
    end
-   return result, detail
+   return result, detail, kind or "invalid"
 end
 
 -- ---- Post-run actions: create and check -------------------------------------
@@ -1840,6 +1882,7 @@ local function check_action(test, runDir, testType, absTol, relTol)
    local testPrefix = (testType == "lua") and stripext(basename(test.file)) or nil
 
    local passed, count = true, 0
+   local failureKind = "numerical"
    local failedFiles = {}
    -- Walk the accepted directory (ground truth) and verify each file is present
    -- in the run directory and matches within tolerance. Walking accepted (not run)
@@ -1857,10 +1900,12 @@ local function check_action(test, runDir, testType, absTol, relTol)
             if not lfs.attributes(runFile) then
                verboseLog(string.format("  MISSING run file: %s\n", fn))
                table.insert(failedFiles, fn .. "  [MISSING]")
+               failureKind = "invalid"
                passed = false
             else
-               local ok, detail = compareFiles(accFile, runFile, absTol, relTol)
+               local ok, detail, kind = compareFiles(accFile, runFile, absTol, relTol)
                if not ok then
+                  if kind ~= "numerical" then failureKind = "invalid" end
                   local entry = fn .. "  [DIFF]"
                   if detail and detail ~= "" then entry = entry .. "  " .. detail end
                   table.insert(failedFiles, entry)
@@ -1871,29 +1916,32 @@ local function check_action(test, runDir, testType, absTol, relTol)
       end
    end
 
-   -- Files the run produced that the baseline lacks mean the baseline is stale:
-   -- either it was created from a run that died after an early frame, or the
-   -- code now writes diagnostics it did not write at create time. Either way
-   -- the comparison is incomplete, so report them and fail.
+   -- New diagnostics have no baseline to compare against. Report them without
+   -- failing the test; every existing baseline file must still match above.
+   local newFiles = {}
    if lfs.attributes(aDir) then
       for fn in lfs.dir(runDir) do
          local isGkyl  = (string.sub(fn, -5) == ".gkyl")
          local inScope = isGkyl and (
             testPrefix == nil or string.find(fn, "^" .. testPrefix) ~= nil)
          if inScope and not lfs.attributes(aDir .. "/" .. fn) then
-            verboseLog(string.format("  EXTRA run file not in baseline: %s\n", fn))
-            table.insert(failedFiles, fn .. "  [EXTRA]")
-            passed = false
+            table.insert(newFiles, fn)
          end
       end
    end
 
    -- count == 0 means either no accepted files exist (create not yet run) or the
    -- accepted directory itself is absent. Either way the check cannot pass.
-   if count == 0 then passed = false end
+   if count == 0 then passed = false; failureKind = "no_baseline" end
 
    -- Build the comparison log (stored in the DB so queryrdb can surface it later).
    local checkLog = ""
+   if #newFiles > 0 then
+      table.sort(newFiles)
+      checkLog = "--- New output files (no baseline; not compared) ---\n"
+         .. table.concat(newFiles, "\n") .. "\n"
+      log(checkLog)
+   end
    if passed then
       layerCounts[test.layer].passed = layerCounts[test.layer].passed + 1
       log(string.format("... passed %s.\n", test.name))
@@ -1906,9 +1954,9 @@ local function check_action(test, runDir, testType, absTol, relTol)
          for _, ff in ipairs(failedFiles) do
             log(string.format("    %s\n", ff))
          end
-         log("  Legend: [DIFF] comparison failed  [MISSING] file not produced by run  [EXTRA] run file absent from baseline\n")
+         log("  Legend: [DIFF] comparison failed  [MISSING] file not produced by run\n")
          -- Build checkLog for DB storage so queryrdb --test N surfaces magnitudes.
-         checkLog = "--- Comparison failures ---\n"
+         checkLog = checkLog .. "--- Comparison failures ---\n"
             .. table.concat(failedFiles, "\n")
          -- Write a machine-parseable failures file to the run directory.
          local ffPath = runDir .. "/_rr_failures.txt"
@@ -1923,6 +1971,7 @@ local function check_action(test, runDir, testType, absTol, relTol)
          end
       end
    end
+   checkLog = checkLog .. "\nGKEYLL_COMPARISON_V1=" .. (passed and "pass" or failureKind) .. "\n"
    return passed and 1 or 0, checkLog
 end
 

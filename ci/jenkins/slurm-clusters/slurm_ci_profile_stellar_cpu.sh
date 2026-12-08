@@ -5,7 +5,7 @@
 SLURM_CI_CONFIG_VERSION=1
 SLURM_CI_DISPLAY_NAME="Stellar CPU"
 SLURM_CI_ROOT="/scratch/gpfs/${USER:?}/gkeyll_ci"
-SLURM_CI_JAVA_HOME=/usr/lib/jvm/java-21-openjdk-21.0.13.0.9-1.1.el8.x86_64
+SLURM_CI_JAVA_HOME=/usr/lib/jvm/java-21-openjdk-21.0.13.1.2-1.1.el8.x86_64
 SLURM_CI_ENV_SCRIPT=machines/module_load.stellar-intel.sh
 SLURM_CI_MKDEPS_SCRIPT=machines/mkdeps.stellar-intel.sh
 SLURM_CI_CONFIGURE_SCRIPT=machines/configure.stellar-intel.sh
@@ -20,3 +20,4 @@ SLURM_CI_SERIAL_CPUS_PER_TASK=8
 SLURM_CI_PARALLEL_SCRIPT=ci/jenkins/slurm-clusters/slurm-parallel-regression-tests.stellar_cpu.sh
 # Defaults: one node; unit/serial one task; parallel four tasks, one CPU each;
 # no GPU request; 00:30:00 unit and 04:00:00 regression wall time.
+SLURM_CI_SERIAL_TEST_TIMEOUT=1100
