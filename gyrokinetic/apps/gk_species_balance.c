@@ -82,11 +82,10 @@ gk_species_balance_getlast_integ_mom(
 // Total flux of the quantity balanced by diagnostic d through the boundaries.
 static double
 gk_species_balance_bflux_tot(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_balance *gksbal, int d,
-  double tm
+  gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gk_species_balance *gksbal,
+  int d, double tm
 )
 {
-  struct gk_boundary_fluxes *bflux = &gks->bflux;
   int bm = -1;
   for (int m = 0; m < bflux->num_calc_integ_moms; m++) {
     enum gkyl_distribution_moments type = bflux->moms_op[bflux->calc_integ_mom_idx[m]].type;
@@ -150,7 +149,7 @@ gk_species_balance_calc_diag(
 
     // Total flux through the boundaries.
     double bflux_tot = gksbal->has_term[GK_SPECIES_BALANCE_TERM_BFLUX] ?
-                         gk_species_balance_bflux_tot(app, gks, gksbal, d, tm) :
+                         gk_species_balance_bflux_tot(app, &gks->bflux, gksbal, d, tm) :
                          0.0;
 
     // Quantity gained/lost in the last step, also relative to mom.
@@ -253,6 +252,9 @@ gk_species_balance_pre_init(
   gksbal->has_term[GK_SPECIES_BALANCE_TERM_F] = true;
   gksbal->has_term[GK_SPECIES_BALANCE_TERM_SRC] = info->source.source_id != 0;
   gksbal->has_term[GK_SPECIES_BALANCE_TERM_SRC_BGK] = info->source_bgk.source_bgk_id != 0;
+  if (gks->is_fluid) {
+    return; // Fluid species have no boundary transport.
+  }
   // Boundaries with a boundary flux (same as in gk_species_bflux_init).
   for (int d = 0; d < app->cdim; ++d) {
     if (gks->bc_is_np[d] && (gks->lower_bc[d].type != GKYL_BC_GK_SPECIES_ZERO_FLUX ||
@@ -284,9 +286,7 @@ gk_species_balance_pre_init(
 }
 
 void
-gk_species_balance_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_balance *gksbal
-)
+gk_species_balance_init(struct gkyl_gyrokinetic_app *app, struct gk_species_balance *gksbal)
 {
   if (gksbal->num_diags == 0) {
     return;
@@ -311,11 +311,11 @@ gk_species_balance_calc(
 }
 
 void
-gk_species_balance_write(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_balance *gksbal
+gk_species_balance_write_diag(
+  gkyl_gyrokinetic_app *app, const char *name, int num_meta,
+  const struct gkyl_msgpack_map_elem *meta, struct gk_species_balance *gksbal
 )
 {
-  struct timespec wst = gkyl_wall_clock();
   int rank;
   gkyl_comm_get_rank(app->comm, &rank);
   for (int d = 0; d < gksbal->num_diags; d++) {
@@ -323,11 +323,11 @@ gk_species_balance_write(
       // File named after the balance, e.g. <name>-<species>_balance_particle.gkyl.
       const char *fmt = "%s-%s_balance_%s.gkyl";
       const char *diag_name = gkyl_gyrokinetic_balance_diag_strs[gksbal->diag_types[d]];
-      int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, diag_name);
+      int sz = gkyl_calc_strlen(fmt, app->name, name, diag_name);
       char fileNm[sz + 1]; // ensures no buffer overflow
-      snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, diag_name);
+      snprintf(fileNm, sizeof fileNm, fmt, app->name, name, diag_name);
 
-      if (gksbal->is_first_write[d]) {
+      if (gksbal->is_first_write[d] || !gkyl_check_file_exists(fileNm)) {
         struct gkyl_msgpack_map_elem io_meta_bal[] = {
           {
             .key = "Description",
@@ -341,9 +341,9 @@ gk_species_balance_write(
             .cval = "mom_err, mom_err_norm, mom_dot, src_mom, src_bgk_mom, bflux_tot_mom",
           },
         };
-        int io_meta_len[] = {gks->io_meta_basic_len, app->gk_geom->io_meta_basic_len, 2};
+        int io_meta_len[] = {num_meta, app->gk_geom->io_meta_basic_len, 2};
         const struct gkyl_msgpack_map_elem *io_meta[] = {
-          gks->io_meta_basic, app->gk_geom->io_meta_basic, io_meta_bal
+          meta, app->gk_geom->io_meta_basic, io_meta_bal
         };
         struct gkyl_msgpack_data *mt =
           gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
@@ -353,11 +353,22 @@ gk_species_balance_write(
       } else {
         gkyl_dynvec_awrite(gksbal->diag[d], fileNm);
       }
-      app->stat.n_diag_io += 1;
     }
     gksbal->is_first_write[d] = false;
     gkyl_dynvec_clear(gksbal->diag[d]);
   }
+}
+
+void
+gk_species_balance_write(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_balance *gksbal
+)
+{
+  struct timespec wst = gkyl_wall_clock();
+  gk_species_balance_write_diag(
+    app, gks->info.name, gks->io_meta_basic_len, gks->io_meta_basic, gksbal
+  );
+  app->stat.n_diag_io += gksbal->num_diags;
   app->stat.species_diag_io_tm += gkyl_time_diff_now_sec(wst);
 }
 
@@ -403,8 +414,10 @@ gk_app_balance_calc(
       bal_vals[k] = 0.0;
     }
     double mom_tot = 0.0;
-    for (int i = 0; i < app->num_species; ++i) {
-      struct gk_species_balance *gksbal = &app->species[i].gksbal;
+    for (int i = 0; i < app->num_species + app->num_neut_species; ++i) {
+      struct gk_species_balance *gksbal = i < app->num_species ?
+                                            &app->species[i].gksbal :
+                                            &app->neut_species[i - app->num_species].gksbal;
       if (gksbal->num_diags == 0) {
         continue;
       }

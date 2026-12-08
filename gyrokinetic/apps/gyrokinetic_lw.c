@@ -71,8 +71,9 @@ static const struct gkyl_str_int_pair gk_species_scaling_type[] = {
 
 // Gyrokinetic field type -> enum map.
 static const struct gkyl_str_int_pair gk_field_type[] = {
-  {"Default", GKYL_GK_FIELD_ES},
-  {"Boltzmann", GKYL_GK_FIELD_BOLTZMANN},
+  {"Electrostatic", GKYL_GK_FIELD_ES},
+  {"BoltzmannZeroCurrent", GKYL_GK_FIELD_BOLTZMANN_ZERO_CURRENT},
+  {"BoltzmannAmbipolar", GKYL_GK_FIELD_BOLTZMANN_AMBIPOLAR},
   {"Electromagnetic", GKYL_GK_FIELD_EM},
   {0, 0}
 };
@@ -1032,6 +1033,19 @@ gyrokinetic_neutral_species_lw_new(lua_State *L)
     }
 
     gk_neut_species.num_diag_moments = num_diag_moments;
+  }
+  gk_neut_species.time_rate_diagnostics = glua_tbl_get_bool(L, "timeRateDiagnostics", false);
+
+  with_lua_tbl_tbl(L, "balanceDiags")
+  {
+    int count = glua_objlen(L);
+    if (count > GKYL_GK_BALANCE_COUNT) {
+      return luaL_error(L, "Too many neutral balance diagnostics.");
+    }
+    gk_neut_species.num_balance_diags = count;
+    for (int d = 0; d < count; d++) {
+      gk_neut_species.balance_diags[d] = glua_tbl_iget_integer(L, d + 1, 0);
+    }
   }
 
   with_lua_tbl_tbl(L, "bcs")

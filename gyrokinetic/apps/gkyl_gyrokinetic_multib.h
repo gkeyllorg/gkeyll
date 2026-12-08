@@ -90,6 +90,10 @@ struct gkyl_gyrokinetic_multib_neut_species {
 
   bool is_static; // Set to true if neutral species does not change in time.
 
+  bool time_rate_diagnostics; // Write integrated moments of df/dt.
+  int num_balance_diags; // Number of particle/energy balance diagnostics.
+  enum gkyl_gyrokinetic_balance_diag balance_diags[GKYL_GK_BALANCE_COUNT];
+
   int num_diag_moments; // Number of diagnostic moments.
   enum gkyl_distribution_moments diag_moments[GKYL_F_MOMENT_COUNT]; // List of diagnostic moments.
 
@@ -448,6 +452,17 @@ void gkyl_gyrokinetic_multib_app_calc_species_boundary_flux_integrated_mom(
 );
 
 /**
+ * Calculate neutral boundary-flux integrated moments on each local block.
+ *
+ * @param app Multiblock app object.
+ * @param sidx Neutral species index.
+ * @param tm Current simulation time.
+ */
+void gkyl_gyrokinetic_multib_app_calc_neut_species_boundary_flux_integrated_mom(
+  gkyl_gyrokinetic_multib_app *app, int sidx, double tm
+);
+
+/**
  * Write integrated diagnostic moments for charged species to file. Integrated
  * moments are appended to the same file.
  * 
@@ -481,6 +496,16 @@ void gkyl_gyrokinetic_multib_app_write_species_boundary_flux_integrated_mom(
 );
 
 /**
+ * Write neutral boundary-flux integrated moments on each local block.
+ *
+ * @param app Multiblock app object.
+ * @param sidx Neutral species index.
+ */
+void gkyl_gyrokinetic_multib_app_write_neut_species_boundary_flux_integrated_mom(
+  gkyl_gyrokinetic_multib_app *app, int sidx
+);
+
+/**
  * Compute the moment balance of a charged species from its
  * integrated moment diagnostics (f, df/dt, source and boundary fluxes), which
  * must have been computed first.
@@ -502,6 +527,28 @@ void gkyl_gyrokinetic_multib_app_calc_species_balance(
  * @param sidx Index of species whose balance to write.
  */
 void gkyl_gyrokinetic_multib_app_write_species_balance(gkyl_gyrokinetic_multib_app *app, int sidx);
+
+/**
+ * Calculate neutral balances after its integrated moments, sources and boundary fluxes.
+ *
+ * @param app App object.
+ * @param sidx Neutral species index.
+ * @param tm Current simulation time.
+ * @param dt Last accepted step size (zero at initialization).
+ */
+void gkyl_gyrokinetic_multib_app_calc_neut_species_balance(
+  gkyl_gyrokinetic_multib_app *app, int sidx, double tm, double dt
+);
+
+/**
+ * Write and clear buffered neutral balance diagnostics.
+ *
+ * @param app App object.
+ * @param sidx Neutral species index.
+ */
+void gkyl_gyrokinetic_multib_app_write_neut_species_balance(
+  gkyl_gyrokinetic_multib_app *app, int sidx
+);
 
 /**
  * Compute the balance diagnostics summed over species. Must be called after

@@ -342,7 +342,7 @@ gk_species_source_bgk_update_integrated_diags_enabled(
 {
   // Integrated moments of the source term, put in the stepped moments so the
   // stepper averages them over the time step as it does the rhs.
-  gk_integ_moms_calc(app, gks, &src->integ_moms, src->Jrate_df);
+  gk_integ_moms_charged_calc(app, gks, &src->integ_moms, src->Jrate_df);
   for (int m = 0; m < src->integ_moms.num; m++) {
     gkyl_array_copy(step_moms_out[src->step_moms_idx + m], src->integ_moms.ops[m].marr);
   }
@@ -364,7 +364,7 @@ gk_species_source_bgk_calc_integrated_diags_enabled(
   struct timespec wst = gkyl_wall_clock();
 
   // Volume integral of the source term averaged over the last time step.
-  gk_integ_moms_reduce_append(app, &src->integ_moms, src->step_moms.f, tm);
+  gk_integ_moms_reduce_append(app, &src->integ_moms, src->step_moms.rate, tm);
 
   app->stat.species_diag_calc_tm += gkyl_time_diff_now_sec(wst);
   app->stat.n_diag += 1;
@@ -384,7 +384,7 @@ gk_species_source_bgk_write_integrated_diags_enabled(
 )
 {
   struct timespec wst = gkyl_wall_clock();
-  gk_integ_moms_write(
+  gk_integ_moms_charged_write(
     app, gks, &src->integ_moms, "source_bgk_", "Volume integrated moments of the BGK source."
   );
   app->stat.species_diag_io_tm += gkyl_time_diff_now_sec(wst);

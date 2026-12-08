@@ -6,10 +6,12 @@
 #include <gkyl_array_rio.h>
 #include <gkyl_array_rio_format_desc.h>
 #include <gkyl_block_topo.h>
+#include <gkyl_basis.h>
 #include <gkyl_dynvec.h>
 #include <gkyl_elem_type.h>
 #include <gkyl_lua_utils.h>
 #include <gkyl_lw_priv.h>
+#include <gkyl_mom_type.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
@@ -19,7 +21,29 @@
 #include <lualib.h>
 #include <lauxlib.h>
 
+#include <float.h>
+#include <math.h>
+#include <stdint.h>
 #include <string.h>
+
+// The core is built with -ffast-math, which can optimize isfinite away.
+static bool
+finite_double(double value)
+{
+  volatile uint64_t bits;
+  memcpy((void *)&bits, &value, sizeof bits);
+  return (bits & UINT64_C(0x7ff0000000000000)) != UINT64_C(0x7ff0000000000000);
+}
+
+static double
+infinite_double(void)
+{
+  // Construct infinity from its bits so fast-math cannot fold it away.
+  uint64_t bits = UINT64_C(0x7ff0000000000000);
+  double value;
+  memcpy(&value, &bits, sizeof value);
+  return value;
+}
 
 struct gkyl_tool_args *
 gkyl_tool_args_new(lua_State *L)
@@ -372,9 +396,48 @@ create_grid_ranges_lw(lua_State *L)
   return 2; // (range_ud, ext_range_ud)
 }
 
-/* -- G0.Zero.arrayDiff(a1_ud, a2_ud, range_ud) -> table -- */
+// Preserve the ordinary comparison's absolute and symmetric-relative semantics.
+static bool
+coefficient_within_combined_tol(double baseline, double candidate, double abs_tol, double rel_tol)
+{
+  double diff = fabs(baseline - candidate);
+  if (!finite_double(baseline) || !finite_double(candidate) || !finite_double(diff)) {
+    return false;
+  }
+  if (diff <= abs_tol) {
+    return true;
+  }
+  double sum = fabs(baseline) + fabs(candidate);
+  double rel_diff = baseline == 0 || candidate == 0 || sum < DBL_MIN ? diff :
+                                                                       diff / fmin(sum, DBL_MAX);
+  return rel_diff <= rel_tol;
+}
+
+// Apply absolute and relative tolerances to each coefficient together.
+static bool
+array_within_combined_tol(
+  const struct gkyl_array *a, const struct gkyl_array *b, const struct gkyl_range *range,
+  double abs_tol, double rel_tol
+)
+{
+  // Each coefficient passes if either its absolute or relative error is small.
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(range, iter.idx);
+    const double *av = gkyl_array_cfetch(a, loc), *bv = gkyl_array_cfetch(b, loc);
+    for (int c = 0; c < a->ncomp; ++c) {
+      if (!coefficient_within_combined_tol(av[c], bv[c], abs_tol, rel_tol)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/* -- G0.Zero.arrayDiff(a1_ud, a2_ud, range_ud, abs_tol?, rel_tol?) -> table -- */
 // Returned table has fields: is_compatible, max_abs_diff, min_abs_diff,
-//                             max_rel_diff, min_rel_diff.
+//                             max_rel_diff, min_rel_diff, within_combined_tol.
 static int
 array_diff_lw(lua_State *L)
 {
@@ -382,8 +445,11 @@ array_diff_lw(lua_State *L)
   struct array_lw **l_a2 = luaL_checkudata(L, 2, ARRAY_METATABLE_NM);
   struct range_lw **l_r = luaL_checkudata(L, 3, RANGE_METATABLE_NM);
 
+  double abs_tol = luaL_optnumber(L, 4, 1e-12);
+  double rel_tol = luaL_optnumber(L, 5, 1e-12);
+  luaL_argcheck(L, finite_double(abs_tol) && abs_tol >= 0, 4, "invalid absolute tolerance");
+  luaL_argcheck(L, finite_double(rel_tol) && rel_tol >= 0, 5, "invalid relative tolerance");
   struct gkyl_array_diff diff = gkyl_array_diff((*l_a1)->arr, (*l_a2)->arr, &(*l_r)->range);
-
   lua_newtable(L);
 
   lua_pushboolean(L, diff.is_compatible);
@@ -401,6 +467,409 @@ array_diff_lw(lua_State *L)
   lua_pushnumber(L, diff.min_rel_diff);
   lua_setfield(L, -2, "min_rel_diff");
 
+  if (!lua_isnoneornil(L, 4) && !lua_isnoneornil(L, 5)) {
+    bool passed = diff.is_compatible && array_within_combined_tol(
+                                          (*l_a1)->arr, (*l_a2)->arr, &(*l_r)->range,
+                                          luaL_checknumber(L, 4), luaL_checknumber(L, 5)
+                                        );
+    lua_pushboolean(L, passed);
+    lua_setfield(L, -2, "within_combined_tol");
+  }
+
+  return 1;
+}
+
+// Compare each scalar modal block independently, using its baseline L2 norm.
+// For these orthonormal bases, ||candidate-baseline||_2 / ||baseline||_2
+// is the relative cellwise field norm; include the mean along with higher modes.
+// Returns (passed, worst_ratio, cell_indices, component), or (nil, reason).
+static int
+modal_field_diff_lw(lua_State *L)
+{
+  struct gkyl_array *baseline =
+    (*(struct array_lw **)luaL_checkudata(L, 1, ARRAY_METATABLE_NM))->arr;
+  struct gkyl_array *candidate =
+    (*(struct array_lw **)luaL_checkudata(L, 2, ARRAY_METATABLE_NM))->arr;
+  struct gkyl_rect_grid *grid =
+    &(*(struct rect_grid_lw **)luaL_checkudata(L, 3, RECT_GRID_METATABLE_NM))->grid;
+  const char *basis_type = luaL_checkstring(L, 4);
+  double order = luaL_checknumber(L, 5);
+  double abs_tol = luaL_checknumber(L, 6), rel_tol = luaL_checknumber(L, 7);
+  luaL_argcheck(L, finite_double(abs_tol) && abs_tol >= 0, 6, "invalid absolute tolerance");
+  luaL_argcheck(L, finite_double(rel_tol) && rel_tol >= 0, 7, "invalid relative tolerance");
+
+  // Validate before calling basis constructors, which assert on unsupported inputs.
+  if (grid->ndim < 1 || grid->ndim > 3 || !finite_double(order) || order < 0 || order > 3 ||
+      order != floor(order) ||
+      (strcmp(basis_type, "serendipity") && strcmp(basis_type, "tensor"))) {
+    lua_pushnil(L);
+    lua_pushliteral(L, "unsupported modal basis");
+    return 2;
+  }
+  struct gkyl_basis basis;
+  if (strcmp(basis_type, "tensor") == 0) {
+    gkyl_cart_modal_tensor(&basis, grid->ndim, (int)order);
+  } else {
+    gkyl_cart_modal_serendip(&basis, grid->ndim, (int)order);
+  }
+  int nghost[GKYL_MAX_DIM] = {0};
+  struct gkyl_range range, ext_range;
+  gkyl_create_grid_ranges(grid, nghost, &ext_range, &range);
+  int nb = basis.num_basis;
+  if (baseline->type != GKYL_DOUBLE || candidate->type != GKYL_DOUBLE ||
+      baseline->size != range.volume || candidate->size != baseline->size || !baseline->ncomp ||
+      baseline->ncomp != candidate->ncomp || baseline->ncomp % nb) {
+    lua_pushnil(L);
+    lua_pushliteral(L, "incompatible modal array layout");
+    return 2;
+  }
+
+  bool passed = true;
+  double worst = 0;
+  int worst_idx[GKYL_MAX_DIM] = {0}, worst_component = 0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&range, iter.idx);
+    const double *base = gkyl_array_cfetch(baseline, loc),
+                 *cand = gkyl_array_cfetch(candidate, loc);
+    for (int offset = 0; offset < baseline->ncomp; offset += nb) {
+      bool ordinary = true, finite = true;
+      double magnitude = 0;
+      for (int k = offset; k < offset + nb; ++k) {
+        finite = finite && finite_double(base[k]) && finite_double(cand[k]);
+        ordinary = ordinary && coefficient_within_combined_tol(base[k], cand[k], abs_tol, rel_tol);
+        magnitude = fmax(magnitude, fmax(fabs(base[k]), fabs(cand[k])));
+      }
+      if (ordinary) {
+        continue;
+      }
+
+      // Power-of-two scaling prevents overflow without changing the baseline denominator.
+      double ratio = infinite_double();
+      if (finite && magnitude > 0) {
+        int exponent;
+        frexp(magnitude, &exponent);
+        double base_norm = 0, diff_norm = 0;
+        for (int k = offset; k < offset + nb; ++k) {
+          double bv = scalbn(base[k], -exponent), cv = scalbn(cand[k], -exponent);
+          base_norm = hypot(base_norm, bv);
+          diff_norm = hypot(diff_norm, cv - bv);
+        }
+        if (base_norm > 0) {
+          ratio = diff_norm / base_norm;
+        }
+      }
+      // A zero tolerance cannot accept a nonzero error whose ratio underflows.
+      passed = passed && rel_tol > 0 && finite_double(ratio) && ratio <= rel_tol;
+      if (worst_component == 0 || ratio > worst) {
+        worst = ratio;
+        memcpy(worst_idx, iter.idx, grid->ndim * sizeof(int));
+        worst_component = offset / nb + 1;
+      }
+    }
+  }
+  lua_pushboolean(L, passed);
+  lua_pushnumber(L, worst);
+  lua_newtable(L);
+  for (int d = 0; d < grid->ndim; ++d) {
+    lua_pushinteger(L, worst_idx[d]);
+    lua_rawseti(L, -2, d + 1);
+  }
+  lua_pushinteger(L, worst_component);
+  return 4;
+}
+
+// Expose the canonical names and descriptions without a separate Lua catalog.
+static int
+moment_descriptions_lw(lua_State *L)
+{
+  lua_newtable(L);
+  for (int m = 0; m < GKYL_F_MOMENT_COUNT; ++m) {
+    lua_pushstring(L, gkyl_distribution_moments_descriptions[m]);
+    lua_setfield(L, -2, gkyl_distribution_moments_strs[m]);
+  }
+  return 1;
+}
+
+// Compare a selected gyrokinetic moment using baseline-only physical scales.
+// nil means the required companion data cannot establish a valid scale.
+static int
+scaled_moment_diff_lw(lua_State *L)
+{
+  struct array_lw **bl = luaL_checkudata(L, 1, ARRAY_METATABLE_NM);
+  struct array_lw **cl = luaL_checkudata(L, 2, ARRAY_METATABLE_NM);
+  struct gkyl_array *b = (*bl)->arr, *c = (*cl)->arr;
+  const char *kind = luaL_checkstring(L, 3);
+  double tol = luaL_checknumber(L, 4);
+  struct gkyl_array *m0 = NULL, *mp = NULL, *mt = NULL;
+  if (!lua_isnoneornil(L, 5)) {
+    m0 = (*(struct array_lw **)luaL_checkudata(L, 5, ARRAY_METATABLE_NM))->arr;
+  }
+  if (!lua_isnoneornil(L, 6)) {
+    mp = (*(struct array_lw **)luaL_checkudata(L, 6, ARRAY_METATABLE_NM))->arr;
+  }
+  if (!lua_isnoneornil(L, 7)) {
+    mt = (*(struct array_lw **)luaL_checkudata(L, 7, ARRAY_METATABLE_NM))->arr;
+  }
+  if (b->type != GKYL_DOUBLE || c->type != GKYL_DOUBLE || b->ncomp == 0 || b->ncomp != c->ncomp ||
+      b->size != c->size) {
+    lua_pushnil(L);
+    return 1;
+  }
+  int ncomp = b->ncomp, offset = 0, nb = ncomp;
+  // Maxwellian files pack several moments; compare only their drift block here.
+  bool maxwell = strcmp(kind, "Maxwellian") == 0, bimax = strcmp(kind, "BiMaxwellian") == 0;
+  if (maxwell || bimax) {
+    int nmom = bimax ? 4 : 3;
+    if (ncomp % nmom) {
+      lua_pushnil(L);
+      return 1;
+    }
+    nb = ncomp / nmom;
+    offset = nb;
+  } else if (!m0 || !mp || m0->type != GKYL_DOUBLE || mp->type != GKYL_DOUBLE || m0->ncomp == 0 ||
+             mp->ncomp == 0 || m0->size != b->size || mp->size != b->size ||
+             (strcmp(kind, "M3perp") == 0 &&
+              (!mt || mt->type != GKYL_DOUBLE || mt->ncomp == 0 || mt->size != b->size))) {
+    lua_pushnil(L);
+    return 1;
+  }
+  // Use baseline moments over the whole file to set one physical scale.
+  double n = 0, p = 0, t = 0;
+  for (long i = 0; i < b->size; ++i) {
+    if (maxwell || bimax) {
+      const double *v = gkyl_array_cfetch(b, i);
+      if (!finite_double(v[2 * nb])) {
+        lua_pushnil(L);
+        return 1;
+      }
+      t = fmax(t, v[2 * nb]);
+    } else {
+      double n0 = *(const double *)gkyl_array_cfetch(m0, i);
+      double p0 = *(const double *)gkyl_array_cfetch(mp, i);
+      if (!finite_double(n0) || !finite_double(p0)) {
+        lua_pushnil(L);
+        return 1;
+      }
+      n = fmax(n, fabs(n0));
+      p = fmax(p, fabs(p0));
+      if (mt) {
+        double t0 = *(const double *)gkyl_array_cfetch(mt, i);
+        if (!finite_double(t0)) {
+          lua_pushnil(L);
+          return 1;
+        }
+        t = fmax(t, fabs(t0));
+      }
+    }
+  }
+  double scale = 0;
+  if (maxwell || bimax) {
+    struct rect_grid_lw **grid = luaL_checkudata(L, 8, RECT_GRID_METATABLE_NM);
+    int ndim = (*grid)->grid.ndim;
+    double basis_zero = pow(2.0, ndim / 2.0);
+    scale = basis_zero * sqrt(t / basis_zero);
+  } else if (n > 0 && p > 0) {
+    if (strcmp(kind, "M1") == 0) {
+      scale = sqrt(n) * sqrt(p);
+    }
+    if (strcmp(kind, "M3par") == 0) {
+      scale = p * sqrt(p / n);
+    }
+    if (strcmp(kind, "M3perp") == 0) {
+      scale = t * sqrt(p / n);
+    }
+  }
+  if (!(scale > 0) || !finite_double(scale)) {
+    lua_pushnil(L);
+    return 1;
+  }
+  // Check the mean coefficient and the combined higher-mode error separately.
+  double worst = 0;
+  bool passed = true;
+  for (long i = 0; i < b->size; ++i) {
+    const double *bv = gkyl_array_cfetch(b, i), *cv = gkyl_array_cfetch(c, i);
+    double high_sq = 0;
+    for (int k = 0; k < nb; ++k) {
+      double diff = fabs(cv[offset + k] - bv[offset + k]);
+      if (!finite_double(bv[offset + k]) || !finite_double(cv[offset + k]) ||
+          !finite_double(diff)) {
+        lua_pushboolean(L, 0);
+        lua_pushnumber(L, infinite_double());
+        return 2;
+      }
+      if (k == 0) {
+        double ratio = diff / fmax(fabs(bv[offset]), scale);
+        worst = fmax(worst, ratio);
+        if (ratio > tol) {
+          passed = false;
+        }
+      } else {
+        high_sq += (diff / scale) * (diff / scale);
+      }
+    }
+    double high_ratio = sqrt(high_sq);
+    worst = fmax(worst, high_ratio);
+    if (high_ratio > tol) {
+      passed = false;
+    }
+    if (maxwell || bimax) {
+      for (int k = 0; k < ncomp; ++k) {
+        if (k >= offset && k < offset + nb) {
+          continue;
+        }
+        double diff = fabs(cv[k] - bv[k]);
+        if (!finite_double(diff) || !finite_double(cv[k]) || !finite_double(bv[k]) ||
+            (diff > tol && diff > tol * fabs(bv[k]))) {
+          passed = false;
+        }
+      }
+    }
+  }
+  lua_pushboolean(L, passed);
+  lua_pushnumber(L, worst);
+  return 2;
+}
+
+// Compare Vlasov vector moments against a global baseline density/thermal scale.
+static int
+scaled_vlasov_moment_diff_lw(lua_State *L)
+{
+  struct gkyl_array *b = (*(struct array_lw **)luaL_checkudata(L, 1, ARRAY_METATABLE_NM))->arr;
+  struct gkyl_array *c = (*(struct array_lw **)luaL_checkudata(L, 2, ARRAY_METATABLE_NM))->arr;
+  const char *kind = luaL_checkstring(L, 3);
+  double tol = luaL_checknumber(L, 4), abs_tol = luaL_checknumber(L, 5);
+  struct gkyl_array *m0 = (*(struct array_lw **)luaL_checkudata(L, 6, ARRAY_METATABLE_NM))->arr;
+  struct gkyl_array *energy =
+    lua_isnoneornil(L, 7) ? NULL :
+                            (*(struct array_lw **)luaL_checkudata(L, 7, ARRAY_METATABLE_NM))->arr;
+  struct gkyl_array *lte = lua_isnoneornil(L, 8) ?
+                             NULL :
+                             (*(struct array_lw **)luaL_checkudata(L, 8, ARRAY_METATABLE_NM))->arr;
+  struct rect_grid_lw **grid = luaL_checkudata(L, 9, RECT_GRID_METATABLE_NM);
+  bool is_lte = strcmp(kind, "LTE") == 0;
+  if ((!is_lte && strcmp(kind, "M1") != 0) || b->type != GKYL_DOUBLE || c->type != GKYL_DOUBLE ||
+      m0->type != GKYL_DOUBLE || b->size != c->size || b->size != m0->size ||
+      b->ncomp != c->ncomp || m0->ncomp < 1) {
+    lua_pushnil(L);
+    return 1;
+  }
+  int nb = m0->ncomp, vdim = b->ncomp / nb - (is_lte ? 2 : 0);
+  if (vdim < 1 || vdim > 3 || b->ncomp != (vdim + (is_lte ? 2 : 0)) * nb ||
+      (energy && (energy->type != GKYL_DOUBLE || energy->size != b->size || energy->ncomp != nb)) ||
+      (lte && (lte->type != GKYL_DOUBLE || lte->size != b->size || lte->ncomp != (vdim + 2) * nb)
+      ) ||
+      (!is_lte && !energy && !lte)) {
+    lua_pushnil(L);
+    return 1;
+  }
+  // Extract a global density and thermal scale from baseline diagnostics.
+  double n = 0, p = 0, t = 0;
+  for (long i = 0; i < b->size; ++i) {
+    double n0 = *(const double *)gkyl_array_cfetch(m0, i);
+    if (!finite_double(n0)) {
+      lua_pushnil(L);
+      return 1;
+    }
+    n = fmax(n, fabs(n0));
+    if (energy) {
+      double e0 = *(const double *)gkyl_array_cfetch(energy, i);
+      if (!finite_double(e0)) {
+        lua_pushnil(L);
+        return 1;
+      }
+      p = fmax(p, e0);
+    }
+    if (lte || is_lte) {
+      const double *lv = gkyl_array_cfetch(is_lte ? b : lte, i);
+      double t0 = lv[(vdim + 1) * nb];
+      if (!finite_double(t0)) {
+        lua_pushnil(L);
+        return 1;
+      }
+      t = fmax(t, t0);
+    }
+  }
+  double basis_zero = pow(2.0, (*grid)->grid.ndim / 2.0);
+  double scale = is_lte ? sqrt(basis_zero * t) : (energy ? sqrt(n * p) : n * sqrt(t / basis_zero));
+  if (!(scale > 0) || !finite_double(scale)) {
+    lua_pushnil(L);
+    return 1;
+  }
+  // LTE stores density and temperature around its drift-velocity blocks.
+  bool passed = true;
+  double worst = 0;
+  for (long i = 0; i < b->size; ++i) {
+    const double *bv = gkyl_array_cfetch(b, i), *cv = gkyl_array_cfetch(c, i);
+    for (int d = 0; d < vdim; ++d) {
+      int offset = (d + (is_lte ? 1 : 0)) * nb;
+      double high_sq = 0;
+      for (int k = 0; k < nb; ++k) {
+        double diff = fabs(cv[offset + k] - bv[offset + k]);
+        if (!finite_double(bv[offset + k]) || !finite_double(cv[offset + k]) ||
+            !finite_double(diff)) {
+          lua_pushboolean(L, 0);
+          lua_pushnumber(L, infinite_double());
+          return 2;
+        }
+        if (k == 0) {
+          double ratio = diff / fmax(fabs(bv[offset]), scale);
+          worst = fmax(worst, ratio);
+          if (ratio > tol) {
+            passed = false;
+          }
+        } else {
+          high_sq += (diff / scale) * (diff / scale);
+        }
+      }
+      double ratio = sqrt(high_sq);
+      worst = fmax(worst, ratio);
+      if (ratio > tol) {
+        passed = false;
+      }
+    }
+    if (is_lte) {
+      for (int block = 0; block <= vdim + 1; block += vdim + 1) {
+        for (int k = 0; k < nb; ++k) {
+          int j = block * nb + k;
+          double diff = fabs(cv[j] - bv[j]);
+          if (!finite_double(bv[j]) || !finite_double(cv[j]) || !finite_double(diff)) {
+            lua_pushboolean(L, 0);
+            lua_pushnumber(L, infinite_double());
+            return 2;
+          }
+          if (diff > abs_tol && diff > tol * (fabs(bv[j]) + fabs(cv[j]))) {
+            passed = false;
+          }
+        }
+      }
+    }
+  }
+  lua_pushboolean(L, passed);
+  lua_pushnumber(L, worst);
+  return 2;
+}
+
+// Reject nonfinite coefficients before a tolerance or scale-aware comparison.
+static int
+array_finite_lw(lua_State *L)
+{
+  struct array_lw **a = luaL_checkudata(L, 1, ARRAY_METATABLE_NM);
+  if ((*a)->arr->type != GKYL_DOUBLE) {
+    lua_pushboolean(L, 0);
+    return 1;
+  }
+  for (long i = 0; i < (*a)->arr->size; ++i) {
+    const double *v = gkyl_array_cfetch((*a)->arr, i);
+    for (int k = 0; k < (*a)->arr->ncomp; ++k) {
+      if (!finite_double(v[k])) {
+        lua_pushboolean(L, 0);
+        return 1;
+      }
+    }
+  }
+  lua_pushboolean(L, 1);
   return 1;
 }
 
@@ -427,7 +896,7 @@ dynvec_incompat(lua_State *L)
   return 1;
 }
 
-// G0.Zero.dynvecDiff(f1, f2) -> table
+// G0.Zero.dynvecDiff(f1, f2, abs_tol?, rel_tol?) -> table
 // Reads two dynvector files, compares their data payloads, and returns a
 // table with the same fields as arrayDiff plus two informational timestamp
 // fields (tm_max_abs_diff, tm_min_abs_diff).  Timestamp differences are
@@ -438,6 +907,10 @@ dynvec_diff_lw(lua_State *L)
 {
   const char *f1 = luaL_checkstring(L, 1);
   const char *f2 = luaL_checkstring(L, 2);
+  double abs_tol = luaL_optnumber(L, 3, 1e-12);
+  double rel_tol = luaL_optnumber(L, 4, 1e-12);
+  luaL_argcheck(L, finite_double(abs_tol) && abs_tol >= 0, 3, "invalid absolute tolerance");
+  luaL_argcheck(L, finite_double(rel_tol) && rel_tol >= 0, 4, "invalid relative tolerance");
 
   // Read metadata (fast: header only, no data allocation).
   struct gkyl_dynvec_etype_ncomp enc1 = gkyl_dynvec_read_ncomp(f1);
@@ -493,6 +966,8 @@ dynvec_diff_lw(lua_State *L)
     lua_newtable(L);
     lua_pushboolean(L, 1);
     lua_setfield(L, -2, "is_compatible");
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "is_finite");
     lua_pushnumber(L, 0.0);
     lua_setfield(L, -2, "max_abs_diff");
     lua_pushnumber(L, 0.0);
@@ -505,6 +980,10 @@ dynvec_diff_lw(lua_State *L)
     lua_setfield(L, -2, "tm_max_abs_diff");
     lua_pushnumber(L, 0.0);
     lua_setfield(L, -2, "tm_min_abs_diff");
+    if (!lua_isnoneornil(L, 3) && !lua_isnoneornil(L, 4)) {
+      lua_pushboolean(L, 1);
+      lua_setfield(L, -2, "within_combined_tol");
+    }
     return 1;
   }
 
@@ -527,6 +1006,19 @@ dynvec_diff_lw(lua_State *L)
 
   struct gkyl_array_diff ddiff = gkyl_array_diff(da1, da2, &rng);
   struct gkyl_array_diff tdiff = gkyl_array_diff(tm1, tm2, &rng);
+  bool is_finite = true;
+  for (size_t i = 0; i < nsteps; ++i) {
+    const double *first = gkyl_array_cfetch(da1, i), *second = gkyl_array_cfetch(da2, i);
+    const double *time_first = gkyl_array_cfetch(tm1, i), *time_second = gkyl_array_cfetch(tm2, i);
+    is_finite = is_finite && finite_double(time_first[0]) && finite_double(time_second[0]);
+    for (size_t c = 0; c < enc1.ncomp; ++c) {
+      is_finite = is_finite && finite_double(first[c]) && finite_double(second[c]);
+    }
+  }
+  bool check_tol = !lua_isnoneornil(L, 3) && !lua_isnoneornil(L, 4);
+  bool passed =
+    check_tol && ddiff.is_compatible && is_finite &&
+    array_within_combined_tol(da1, da2, &rng, luaL_checknumber(L, 3), luaL_checknumber(L, 4));
 
   gkyl_array_release(tm1);
   gkyl_array_release(tm2);
@@ -535,6 +1027,8 @@ dynvec_diff_lw(lua_State *L)
 
   lua_newtable(L);
 
+  lua_pushboolean(L, is_finite);
+  lua_setfield(L, -2, "is_finite");
   lua_pushboolean(L, ddiff.is_compatible);
   lua_setfield(L, -2, "is_compatible");
 
@@ -550,6 +1044,11 @@ dynvec_diff_lw(lua_State *L)
   lua_pushnumber(L, ddiff.min_rel_diff);
   lua_setfield(L, -2, "min_rel_diff");
 
+  if (check_tol) {
+    lua_pushboolean(L, passed);
+    lua_setfield(L, -2, "within_combined_tol");
+  }
+
   // Timestamp fields: informational only, never cause a test failure.
   lua_pushnumber(L, tdiff.is_compatible ? tdiff.max_abs_diff : 0.0);
   lua_setfield(L, -2, "tm_max_abs_diff");
@@ -558,6 +1057,334 @@ dynvec_diff_lw(lua_State *L)
   lua_setfield(L, -2, "tm_min_abs_diff");
 
   return 1;
+}
+
+// Compare balance residuals using the rates and normalized error in the baseline.
+// All other terms retain the ordinary per-component tolerances.
+static int
+scaled_gyrokinetic_balance_diff_lw(lua_State *L)
+{
+  const char *bf = luaL_checkstring(L, 1), *cf = luaL_checkstring(L, 2);
+  double abs_tol = luaL_checknumber(L, 3), rel_tol = luaL_checknumber(L, 4);
+  struct gkyl_dynvec_etype_ncomp be = gkyl_dynvec_read_ncomp(bf);
+  struct gkyl_dynvec_etype_ncomp ce = gkyl_dynvec_read_ncomp(cf);
+  if (be.type != GKYL_DOUBLE || ce.type != GKYL_DOUBLE || be.ncomp != ce.ncomp ||
+      (be.ncomp != 6 && be.ncomp != 8)) {
+    lua_pushnil(L);
+    lua_pushstring(L, "invalid balance layout or type");
+    return 2;
+  }
+
+  int nc = be.ncomp;
+  gkyl_dynvec b = gkyl_dynvec_new(GKYL_DOUBLE, nc), c = gkyl_dynvec_new(GKYL_DOUBLE, nc);
+  bool valid = gkyl_dynvec_read(b, bf) && gkyl_dynvec_read(c, cf) &&
+               gkyl_dynvec_size(b) == gkyl_dynvec_size(c);
+  if (!valid) {
+    gkyl_dynvec_release(b);
+    gkyl_dynvec_release(c);
+    lua_pushnil(L);
+    lua_pushstring(L, "balance read failure or record count mismatch");
+    return 2;
+  }
+
+  // Flatten the records so each time step can be checked component by component.
+  size_t count = gkyl_dynvec_size(b);
+  struct gkyl_array *ba = gkyl_array_new(GKYL_DOUBLE, nc, count ? count : 1);
+  struct gkyl_array *ca = gkyl_array_new(GKYL_DOUBLE, nc, count ? count : 1);
+  struct gkyl_array *bt = gkyl_array_new(GKYL_DOUBLE, 1, count ? count : 1);
+  struct gkyl_array *ct = gkyl_array_new(GKYL_DOUBLE, 1, count ? count : 1);
+  if (count) {
+    gkyl_dynvec_to_array(b, bt, ba);
+    gkyl_dynvec_to_array(c, ct, ca);
+  }
+
+  const char *failure = NULL;
+  double baseline_norm_max = 0.0;
+  // Reject nonfinite data and find the baseline scale of the normalized error.
+  for (size_t i = 0; i < count && !failure; ++i) {
+    const double *bv = gkyl_array_cfetch(ba, i), *cv = gkyl_array_cfetch(ca, i);
+    for (int k = 0; k < nc; ++k) {
+      if (!finite_double(bv[k]) || !finite_double(cv[k])) {
+        failure = "nonfinite balance value";
+        break;
+      }
+    }
+    if (!failure) {
+      baseline_norm_max = fmax(baseline_norm_max, fabs(bv[1]));
+    }
+  }
+
+  double norm_noise = 10.0 * fmin(fmax(baseline_norm_max, DBL_EPSILON), 64.0 * DBL_EPSILON);
+  for (size_t i = 0; i < count && !failure; ++i) {
+    const double *bv = gkyl_array_cfetch(ba, i), *cv = gkyl_array_cfetch(ca, i);
+    double rate_scale = 0.0;
+    // Keep the ordinary tolerance for rates, which also set the raw-error scale.
+    for (int k = 2; k < nc; ++k) {
+      rate_scale += fabs(bv[k]);
+      double diff = fabs(cv[k] - bv[k]);
+      double sum = fabs(cv[k]) + fabs(bv[k]);
+      double relative = bv[k] == 0 || cv[k] == 0 || sum < DBL_MIN ? diff :
+                                                                    diff / fmin(sum, DBL_MAX);
+      if (!finite_double(diff) || (diff > abs_tol && relative > rel_tol)) {
+        failure = "balance rate term exceeds ordinary tolerance";
+        break;
+      }
+    }
+    if (failure) {
+      break;
+    }
+    // A raw residual can vary at roundoff level relative to the large rates.
+    double raw_diff = fabs(cv[0] - bv[0]);
+    double raw_sum = fabs(cv[0]) + fabs(bv[0]);
+    double raw_relative =
+      bv[0] == 0 || cv[0] == 0 || raw_sum < DBL_MIN ? raw_diff : raw_diff / fmin(raw_sum, DBL_MAX);
+    if (!finite_double(rate_scale) || !finite_double(raw_diff) ||
+        (raw_diff > abs_tol && raw_relative > rel_tol && raw_diff > rel_tol * rate_scale)) {
+      failure = "raw balance residual exceeds rate scale";
+      break;
+    }
+    // Guard conservation accuracy even if the ordinary absolute check passed.
+    double norm_diff = fabs(cv[1] - bv[1]);
+    if (!finite_double(norm_diff) || norm_diff > norm_noise + rel_tol * fabs(bv[1])) {
+      failure = "normalized balance error exceeds baseline scale";
+    }
+  }
+
+  gkyl_array_release(ba);
+  gkyl_array_release(ca);
+  gkyl_array_release(bt);
+  gkyl_array_release(ct);
+  gkyl_dynvec_release(b);
+  gkyl_dynvec_release(c);
+  lua_pushboolean(L, failure == NULL);
+  lua_pushstring(L, failure ? failure : "");
+  return 2;
+}
+
+// Read a diagnostic only when its layout is suitable for the requested scale.
+static gkyl_dynvec
+read_scale_dynvec(const char *path, int ncomp)
+{
+  struct gkyl_dynvec_etype_ncomp et = gkyl_dynvec_read_ncomp(path);
+  if (et.type != GKYL_DOUBLE || et.ncomp != ncomp) {
+    return NULL;
+  }
+  gkyl_dynvec vec = gkyl_dynvec_new(GKYL_DOUBLE, ncomp);
+  if (!gkyl_dynvec_read(vec, path)) {
+    gkyl_dynvec_release(vec);
+    return NULL;
+  }
+  return vec;
+}
+
+// Match baseline companions by time, since diagnostic cadences can differ.
+static bool
+scale_dynvec_at_time(gkyl_dynvec vec, double tm, size_t *idx, double *values)
+{
+  if (!finite_double(tm)) {
+    return false;
+  }
+  double tol = 64 * DBL_EPSILON * fmax(fabs(tm), DBL_MIN);
+  while (*idx < gkyl_dynvec_size(vec)) {
+    double st = gkyl_dynvec_get_tm(vec, *idx);
+    if (!finite_double(st)) {
+      return false;
+    }
+    if (st < tm - tol) {
+      ++*idx;
+      continue;
+    }
+    return fabs(st - tm) <= tol && gkyl_dynvec_get(vec, *idx, values);
+  }
+  return false;
+}
+
+// Retry only momentum; other components keep the ordinary combined tolerances.
+static int
+scaled_gyrokinetic_integrated_diff_lw(lua_State *L)
+{
+  const char *bf = luaL_checkstring(L, 1), *cf = luaL_checkstring(L, 2);
+  double rel_tol = luaL_checknumber(L, 3);
+  const char *kind = luaL_optstring(L, 4, "M0M1M2parM2perp");
+  const char *sf = luaL_optstring(L, 5, bf), *df = luaL_optstring(L, 6, NULL);
+  double mass = luaL_optnumber(L, 7, 1.0), abs_tol = luaL_optnumber(L, 8, rel_tol);
+  int nc = strcmp(kind, "M1") == 0                 ? 1 :
+           strcmp(kind, "HamiltonianMoments") == 0 ? 3 :
+           strcmp(kind, "M0M1M2parM2perp") == 0    ? 4 :
+                                                     0;
+  if (!nc || !finite_double(mass) || mass <= 0 || !finite_double(rel_tol) || rel_tol < 0 ||
+      !finite_double(abs_tol) || abs_tol < 0) {
+    lua_pushnil(L);
+    return 1;
+  }
+  int m1 = nc == 1 ? 0 : 1;
+  gkyl_dynvec base = read_scale_dynvec(bf, nc), cand = read_scale_dynvec(cf, nc);
+  gkyl_dynvec scale = read_scale_dynvec(sf, 4);
+  gkyl_dynvec steps = df ? read_scale_dynvec(df, 1) : NULL;
+  bool valid = base && cand && scale && (!df || steps);
+  if (valid) {
+    valid = gkyl_dynvec_size(base) == gkyl_dynvec_size(cand);
+  }
+  bool passed = true;
+  double worst = 0;
+  size_t si = 0, di = 0;
+  for (size_t i = 0; valid && i < gkyl_dynvec_size(base); ++i) {
+    double bv[4], cv[4];
+    gkyl_dynvec_get(base, i, bv);
+    gkyl_dynvec_get(cand, i, cv);
+    for (int k = 0; k < nc; ++k) {
+      double diff = fabs(cv[k] - bv[k]);
+      if (!finite_double(bv[k]) || !finite_double(cv[k]) || !finite_double(diff)) {
+        passed = false;
+        worst = infinite_double();
+        break;
+      }
+      // Use exactly the regular check before considering a physical momentum scale.
+      double sum = fabs(bv[k]) + fabs(cv[k]);
+      double rel = bv[k] == 0 || cv[k] == 0 || sum < DBL_MIN ? diff : diff / fmin(sum, DBL_MAX);
+      if (diff <= abs_tol || rel <= rel_tol) {
+        continue;
+      }
+      if (k != m1) {
+        passed = false;
+        break;
+      }
+
+      // Corrections use the distribution's moments, never their signed M0 or M2.
+      double sv[4], dt = 1, tm = gkyl_dynvec_get_tm(base, i);
+      valid = scale_dynvec_at_time(scale, tm, &si, sv);
+      if (valid && steps) {
+        valid = scale_dynvec_at_time(steps, tm, &di, &dt);
+      }
+      if (!valid) {
+        break;
+      }
+      for (int j = 0; j < 4; ++j) {
+        valid = valid && finite_double(sv[j]);
+      }
+      valid = valid && finite_double(dt) && dt > 0 && sv[0] > 0 && sv[2] > 0;
+      if (!valid) {
+        break;
+      }
+      // fdot has momentum/time units; Hamiltonian momentum additionally contains mass.
+      double norm = sqrt(sv[0]) * sqrt(sv[2]) / dt;
+      if (nc == 3) {
+        norm *= mass;
+      }
+      valid = finite_double(norm) && norm > 0;
+      if (!valid) {
+        break;
+      }
+      double ratio = diff / fmax(fabs(bv[k]), norm);
+      worst = fmax(worst, ratio);
+      if (ratio > rel_tol) {
+        passed = false;
+        break;
+      }
+    }
+    if (!passed) {
+      break;
+    }
+  }
+  if (base) {
+    gkyl_dynvec_release(base);
+  }
+  if (cand) {
+    gkyl_dynvec_release(cand);
+  }
+  if (scale) {
+    gkyl_dynvec_release(scale);
+  }
+  if (steps) {
+    gkyl_dynvec_release(steps);
+  }
+  if (!valid) {
+    lua_pushnil(L);
+    return 1;
+  }
+  lua_pushboolean(L, passed);
+  lua_pushnumber(L, worst);
+  return 2;
+}
+
+// Compare Vlasov integrated M0, vector M1, M2 records with a baseline M1 scale.
+static int
+scaled_vlasov_integrated_diff_lw(lua_State *L)
+{
+  const char *bf = luaL_checkstring(L, 1), *cf = luaL_checkstring(L, 2);
+  double tol = luaL_checknumber(L, 3), abs_tol = luaL_checknumber(L, 4);
+  struct gkyl_dynvec_etype_ncomp be = gkyl_dynvec_read_ncomp(bf);
+  struct gkyl_dynvec_etype_ncomp ce = gkyl_dynvec_read_ncomp(cf);
+  if (be.type != GKYL_DOUBLE || ce.type != GKYL_DOUBLE || be.ncomp != ce.ncomp || be.ncomp < 3 ||
+      be.ncomp > 5) {
+    lua_pushnil(L);
+    return 1;
+  }
+  int nc = be.ncomp;
+  gkyl_dynvec b = gkyl_dynvec_new(GKYL_DOUBLE, nc), c = gkyl_dynvec_new(GKYL_DOUBLE, nc);
+  bool valid = gkyl_dynvec_read(b, bf) && gkyl_dynvec_read(c, cf) &&
+               gkyl_dynvec_size(b) == gkyl_dynvec_size(c);
+  if (!valid) {
+    gkyl_dynvec_release(b);
+    gkyl_dynvec_release(c);
+    lua_pushnil(L);
+    return 1;
+  }
+  size_t count = gkyl_dynvec_size(b);
+  // Empty vectors use one allocated slot, but have no records to compare.
+  struct gkyl_array *ba = gkyl_array_new(GKYL_DOUBLE, nc, count ? count : 1);
+  struct gkyl_array *ca = gkyl_array_new(GKYL_DOUBLE, nc, count ? count : 1);
+  struct gkyl_array *bt = gkyl_array_new(GKYL_DOUBLE, 1, count ? count : 1);
+  struct gkyl_array *ct = gkyl_array_new(GKYL_DOUBLE, 1, count ? count : 1);
+  if (count) {
+    gkyl_dynvec_to_array(b, bt, ba);
+    gkyl_dynvec_to_array(c, ct, ca);
+  }
+  bool passed = true;
+  double worst = 0;
+  for (size_t i = 0; i < count; ++i) {
+    const double *bv = gkyl_array_cfetch(ba, i), *cv = gkyl_array_cfetch(ca, i);
+    if (!finite_double(bv[0]) || !finite_double(bv[nc - 1]) || !(bv[0] > 0) || !(bv[nc - 1] > 0)) {
+      valid = false;
+      break;
+    }
+    // Baseline density and energy normalize every momentum component.
+    double scale = sqrt(bv[0]) * sqrt(bv[nc - 1]);
+    if (!(scale > 0) || !finite_double(scale)) {
+      valid = false;
+      break;
+    }
+    for (int k = 0; k < nc; ++k) {
+      double diff = fabs(cv[k] - bv[k]);
+      if (!finite_double(bv[k]) || !finite_double(cv[k]) || !finite_double(diff)) {
+        passed = false;
+        worst = infinite_double();
+        break;
+      }
+      if (k > 0 && k < nc - 1) {
+        double ratio = diff / fmax(fabs(bv[k]), scale);
+        worst = fmax(worst, ratio);
+        if (ratio > tol) {
+          passed = false;
+        }
+      } else if (diff > abs_tol && diff > tol * (fabs(bv[k]) + fabs(cv[k]))) {
+        passed = false;
+      }
+    }
+  }
+  gkyl_array_release(ba);
+  gkyl_array_release(ca);
+  gkyl_array_release(bt);
+  gkyl_array_release(ct);
+  gkyl_dynvec_release(b);
+  gkyl_dynvec_release(c);
+  if (!valid) {
+    lua_pushnil(L);
+    return 1;
+  }
+  lua_pushboolean(L, passed);
+  lua_pushnumber(L, worst);
+  return 2;
 }
 
 // G0.Zero.blockTopoCmp(f1, f2) -> bool
@@ -613,10 +1440,22 @@ block_topo_cmp_lw(lua_State *L)
 
 // Module-level functions registered under G0.Zero
 static struct luaL_Reg zero_array_funcs[] = {
-  {"gkylFileType", gkyl_file_type_lw}, {"arrayNewFromFile", array_new_from_file_lw},
-  {"rectGridCmp", rect_grid_cmp_lw},   {"createGridRanges", create_grid_ranges_lw},
-  {"arrayDiff", array_diff_lw},        {"dynvecDiff", dynvec_diff_lw},
-  {"blockTopoCmp", block_topo_cmp_lw}, {0, 0}
+  {"gkylFileType", gkyl_file_type_lw},
+  {"arrayNewFromFile", array_new_from_file_lw},
+  {"rectGridCmp", rect_grid_cmp_lw},
+  {"createGridRanges", create_grid_ranges_lw},
+  {"arrayDiff", array_diff_lw},
+  {"modalFieldDiff", modal_field_diff_lw},
+  {"momentDescriptions", moment_descriptions_lw},
+  {"dynvecDiff", dynvec_diff_lw},
+  {"scaledGyrokineticBalanceDiff", scaled_gyrokinetic_balance_diff_lw},
+  {"scaledMomentDiff", scaled_moment_diff_lw},
+  {"scaledGyrokineticIntegratedDiff", scaled_gyrokinetic_integrated_diff_lw},
+  {"scaledVlasovMomentDiff", scaled_vlasov_moment_diff_lw},
+  {"scaledVlasovIntegratedDiff", scaled_vlasov_integrated_diff_lw},
+  {"arrayFinite", array_finite_lw},
+  {"blockTopoCmp", block_topo_cmp_lw},
+  {0, 0}
 };
 
 void

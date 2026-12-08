@@ -21,8 +21,16 @@ typedef struct gkyl_culinsolver_prob gkyl_culinsolver_prob;
  *   a) nprob=1 and nrhs>=1: B is a matrix with nrhs columns, and x a matrix
  *      with the same number of columns.
  *   b) nprob>=1 and nrhs=1: nprob problems with different A_i of the same
- *      dimensions and sparsity pattern, solved together as a cuDSS uniform batch.
+ *      dimensions and sparsity pattern, solved together as a cuDSS uniform batch
+ *      in regular builds, or individually in deterministic GPU builds.
  * The B_i (and x_i) of all problems are stored contiguously.
+ * Deterministic GPU builds also solve multiple RHS columns individually.
+ *
+ * @param nprob Number of problems, at least one.
+ * @param mrow Number of rows in each matrix.
+ * @param ncol Number of columns in each matrix.
+ * @param nrhs Number of RHS columns; must be one when nprob is greater than one.
+ * @return New solver object.
  */
 struct gkyl_culinsolver_prob *gkyl_culinsolver_prob_new(int nprob, int mrow, int ncol, int nrhs);
 

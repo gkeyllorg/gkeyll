@@ -30,6 +30,8 @@ description: Apply Gkeyll naming conventions when creating, editing, or reviewin
 - Names of functions ran as unit tests, the public name of that test, should
   contain the name of the module tested or a meaningful abbreviation (e.g. for a
   mom_gyrokinetic test one could use test_mom_gyrokinetic_ or test_mom_gk_).
+- Names of functions ran as unit tests, the public name of that test, should
+  end in _ho if it's a CPU test or in _dev if it's a GPU test.
 
 ### Variables
 
