@@ -67,7 +67,9 @@ write_cocos_variant(
 
 // Sample an analytic poloidal flux on a GEQDSK grid with constant F and q.
 static gkyl_efit *
-read_analytic_efit(double (*flux)(double, double), double sibry, int rz_order, int n, bool reflect)
+read_analytic_efit(
+  double (*flux)(double, double), double sibry, int rz_order, int n, bool reflect, double psi_offset
+)
 {
   char path[] = "gkyl_efit_xpt_XXXXXX";
   int fd = mkstemp(path);
@@ -75,13 +77,16 @@ read_analytic_efit(double (*flux)(double, double), double sibry, int rz_order, i
   FILE *file = fdopen(fd, "w");
   TEST_ASSERT(file != NULL);
   fprintf(file, "analytic %d %d\n", n, n);
-  fprintf(file, "1 1 1.5 1 0\n1.5 0 0 %.17g 1\n1 0 0 1.5 0\n0 0 %.17g 0 0\n", sibry, sibry);
+  fprintf(
+    file, "1 1 1.5 1 0\n1.5 0 %.17g %.17g 1\n1 %.17g 0 1.5 0\n0 0 %.17g 0 0\n", psi_offset,
+    sibry + psi_offset, psi_offset, sibry + psi_offset
+  );
   for (int i = 0; i < 4 * n; i++) {
     fprintf(file, "%d\n", i < n ? 1 : 0);
   }
   for (int iz = 0; iz < n; iz++) {
     for (int ir = 0; ir < n; ir++) {
-      fprintf(file, "%.17g\n", flux(1.0 + ir / (n - 1.0), -0.5 + iz / (n - 1.0)));
+      fprintf(file, "%.17g\n", flux(1.0 + ir / (n - 1.0), -0.5 + iz / (n - 1.0)) + psi_offset);
     }
   }
   for (int i = 0; i < n; i++) {
@@ -136,7 +141,7 @@ test_efit_reflected_null_pair_ho(void)
   double sibry = flux_lower_null(1.427, -0.29);
   for (int upper = 0; upper < 2; ++upper) {
     gkyl_efit *efit =
-      read_analytic_efit(upper ? flux_upper_null : flux_lower_null, sibry, 2, 33, true);
+      read_analytic_efit(upper ? flux_upper_null : flux_lower_null, sibry, 2, 33, true, 0.0);
     TEST_ASSERT(efit->num_xpts == 2 && efit->num_xpts_cubic == 2);
     TEST_CHECK(fabs(efit->Zxpt[0] + 0.29) < 0.002);
     TEST_CHECK(efit->Zxpt[1] == -efit->Zxpt[0]);
@@ -144,6 +149,43 @@ test_efit_reflected_null_pair_ho(void)
     TEST_CHECK(efit->Zxpt_cubic[1] == -efit->Zxpt_cubic[0]);
     TEST_CHECK(fabs(efit->psisep - sibry) < 1e-5);
     TEST_CHECK(fabs(efit->psisep_cubic - sibry) < 1e-5);
+    gkyl_efit_release(efit);
+  }
+}
+
+// A minimum away from the reflection plane has no physical X-point.
+static double
+flux_shallow_minimum(double R, double Z)
+{
+  return (R - 1.427) * (R - 1.427) + 0.1 * (Z - 0.171) * (Z - 0.171);
+}
+
+// Saddles at (1.427, +/-0.025), each within one nodal spacing of the midplane.
+static double
+flux_close_nulls(double R, double Z)
+{
+  return (R - 1.427) * (R - 1.427) + Z * Z * (0.025 / 2.0 - fabs(Z) / 3.0);
+}
+
+static void
+test_efit_reflected_flux_offset_ho(void)
+{
+  for (int shifted = 0; shifted <= 1; ++shifted) {
+    double offset = 2.0 * shifted;
+    gkyl_efit *efit = read_analytic_efit(flux_shallow_minimum, 0.09, 2, 33, true, offset);
+    TEST_CHECK(efit->num_xpts_cubic == 0);
+    TEST_CHECK(efit->num_xpts == 0);
+    TEST_CHECK(efit->psisep_cubic == efit->sibry);
+    TEST_CHECK(efit->psisep == efit->sibry);
+    gkyl_efit_release(efit);
+
+    efit =
+      read_analytic_efit(flux_close_nulls, flux_close_nulls(1.427, 0.025), 2, 33, true, offset);
+    TEST_ASSERT(efit->num_xpts_cubic == 2 && efit->num_xpts == 2);
+    TEST_CHECK(fabs(efit->Zxpt_cubic[0] + 0.025) < 0.01);
+    TEST_CHECK(fabs(efit->Zxpt[0] + 0.025) < 0.01);
+    TEST_CHECK(efit->Zxpt_cubic[1] == -efit->Zxpt_cubic[0]);
+    TEST_CHECK(efit->Zxpt[1] == -efit->Zxpt[0]);
     gkyl_efit_release(efit);
   }
 }
@@ -166,7 +208,7 @@ check_one_xpt(const gkyl_efit *efit, double R, double Z, double psi)
 static void
 test_efit_opoint_only_ho(void)
 {
-  gkyl_efit *efit = read_analytic_efit(flux_minimum, 0.09, 2, 17, false);
+  gkyl_efit *efit = read_analytic_efit(flux_minimum, 0.09, 2, 17, false, 0.0);
   TEST_CHECK(efit->num_xpts == 0);
   TEST_CHECK(efit->num_xpts_cubic == 0);
   TEST_CHECK(efit->psisep == efit->sibry);
@@ -188,7 +230,7 @@ static void
 test_efit_single_saddle_ho(void)
 {
   for (int order = 1; order <= 2; order++) {
-    gkyl_efit *efit = read_analytic_efit(flux_saddle, 0.09, order, 17, false);
+    gkyl_efit *efit = read_analytic_efit(flux_saddle, 0.09, order, 17, false, 0.0);
     check_one_xpt(efit, 1.427, 0.171, 0.0);
 
     // Exercise the DG search independently of the cubic fallback.
@@ -214,7 +256,7 @@ test_efit_competing_saddles_ho(void)
   const double radii[] = {1.28, 1.72};
   for (int i = 0; i < 2; i++) {
     double R = radii[i], psi = 0.04 * R;
-    gkyl_efit *efit = read_analytic_efit(flux_two_saddles, psi, 2, 17, false);
+    gkyl_efit *efit = read_analytic_efit(flux_two_saddles, psi, 2, 17, false, 0.0);
     check_one_xpt(efit, R, -0.04 / (2 * R - 3), psi);
     gkyl_efit_release(efit);
   }
@@ -586,6 +628,7 @@ test_efit_ltx_ho()
 }
 
 TEST_LIST = {
+  {"test_efit_reflected_flux_offset_ho", test_efit_reflected_flux_offset_ho},
   {"test_efit_reflected_null_pair_ho", test_efit_reflected_null_pair_ho},
   {"test_efit_opoint_only_ho", test_efit_opoint_only_ho},
   {"test_efit_single_saddle_ho", test_efit_single_saddle_ho},
