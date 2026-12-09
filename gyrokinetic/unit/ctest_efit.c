@@ -120,6 +120,20 @@ flux_vertex_saddle(double R, double Z)
 }
 
 static double
+flux_quadratic_vertex_saddle(double R, double Z)
+{
+  double u = R - 1.375, v = Z + 0.25;
+  return u * u + u * v + 0.01 * v * v;
+}
+
+static double
+flux_rotated_vertex_saddle(double R, double Z)
+{
+  double u = R - 1.375, v = Z + 0.25;
+  return 0.3 * u * v + 0.05 * (u * u - v * v);
+}
+
+static double
 flux_exterior_saddle(double R, double Z)
 {
   return (R - (1.0 - 1e-10)) * (Z + 0.25);
@@ -320,11 +334,24 @@ test_efit_cubic_vertex_saddle_ho(void)
   check_one_xpt(efit, 1.375, -0.25, 0.0);
   gkyl_efit_release(efit);
 
-  // A stationary point just outside the R domain must not be pulled onto its edge.
-  efit = read_analytic_efit(flux_exterior_saddle, 0.09, 2, 17, false, 0.0);
-  TEST_CHECK(efit->num_xpts_cubic == 0);
-  TEST_CHECK(efit->psisep_cubic == efit->sibry);
-  gkyl_efit_release(efit);
+  // A constant shifts the separatrix flux while preserving the saddle location.
+  const double offsets[] = {0.0, 0.037, 1.0, -5.0};
+  for (size_t i = 0; i < sizeof(offsets) / sizeof(offsets[0]); ++i) {
+    double offset = offsets[i];
+    efit = read_analytic_efit(flux_quadratic_vertex_saddle, 0.09, 2, 17, false, offset);
+    check_one_xpt(efit, 1.375, -0.25, offset);
+    gkyl_efit_release(efit);
+
+    efit = read_analytic_efit(flux_rotated_vertex_saddle, 0.09, 2, 17, false, offset);
+    check_one_xpt(efit, 1.375, -0.25, offset);
+    gkyl_efit_release(efit);
+
+    // A stationary point 1e-10 m outside the R domain must stay outside.
+    efit = read_analytic_efit(flux_exterior_saddle, 0.09, 2, 17, false, offset);
+    TEST_CHECK(efit->num_xpts_cubic == 0);
+    TEST_CHECK(efit->psisep_cubic == efit->sibry);
+    gkyl_efit_release(efit);
+  }
 }
 
 static void

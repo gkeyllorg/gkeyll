@@ -148,6 +148,69 @@ efit_flux_hessian(
 }
 
 /**
+ * Estimate reference-gradient roundoff from the local modal flux scale.
+ * Include the constant mode because a flux offset can leak into higher modes
+ * during reconstruction. Reference derivatives of the tensor modes reach 21 at P3.
+ *
+ * @param coeffs Modal flux coefficients in one cell.
+ * @param num_basis Number of modal coefficients.
+ * @return Estimated absolute error in each reference-gradient component.
+ */
+static double
+efit_grad_roundoff(const double *coeffs, int num_basis)
+{
+  double flux_scale = 0.0;
+  for (int k = 0; k < num_basis; ++k) {
+    flux_scale += fabs(coeffs[k]);
+  }
+  return 32 * DBL_EPSILON * flux_scale;
+}
+
+/**
+ * Check whether a converged cubic root lies in the reference cell, accounting
+ * for reconstruction roundoff at shared faces and vertices.
+ *
+ * @param up EFIT equilibrium.
+ * @param coeffs Cubic modal flux coefficients.
+ * @param x Newton root in reference coordinates, snapped to the cell on success if outside.
+ * @return True for an interior root or a boundary point consistent with stationarity.
+ */
+static bool
+efit_cubic_root_in_cell(const struct gkyl_efit *up, const double *coeffs, double *x)
+{
+  if (fabs(x[0]) <= 1.0 && fabs(x[1]) <= 1.0) {
+    return true;
+  }
+  // Keep the Hessian estimate local even for an ill-conditioned root. At this
+  // displacement the squared reference-coordinate correction is at most epsilon.
+  const double limit = 1.0 + sqrt(DBL_EPSILON);
+  if (!(fabs(x[0]) <= limit && fabs(x[1]) <= limit)) {
+    return false;
+  }
+
+  double face[] = {efit_clamp(x[0], -1.0, 1.0), efit_clamp(x[1], -1.0, 1.0)};
+  double hess[2][2];
+  double det = efit_flux_hessian(up, coeffs, face, true, hess);
+  if (!(det < 0.0)) {
+    return false;
+  }
+  const struct gkyl_basis *basis = &up->rzbasis_cubic;
+  double grad_error = efit_grad_roundoff(coeffs, basis->num_basis);
+  for (int d = 0; d < 2; ++d) {
+    // The absolute row sum of the inverse Hessian maps gradient error to
+    // position error in this direction. Also test the actual gradient at the face.
+    double inv_row = (fabs(hess[1 - d][1 - d]) + fabs(hess[0][1])) / fabs(det);
+    if (!(fabs(x[d] - face[d]) <= 8 * DBL_EPSILON + grad_error * inv_row &&
+          fabs(basis->eval_grad_expand(d, face, coeffs)) <= grad_error)) {
+      return false;
+    }
+  }
+  x[0] = face[0];
+  x[1] = face[1];
+  return true;
+}
+
+/**
  * Classify a stationary point by its Hessian and check whether reflection
  * would give it a numerically distinguishable partner.
  *
@@ -180,16 +243,10 @@ efit_is_resolved_saddle(
     return true; // This cell does not touch the reflection plane.
   }
 
-  // A constant flux offset can leak into the gradient during reconstruction.
-  // Estimate the gradient roundoff on the local modal scale (reference derivatives
-  // of the normalized tensor modes reach 21 at p3). The Z row of the inverse
-  // Hessian converts this into uncertainty in the vertical location of the root.
+  // The Z row of the inverse Hessian converts gradient roundoff into
+  // uncertainty in the vertical location of the root.
   int num_basis = cubics ? up->rzbasis_cubic.num_basis : up->rzbasis.num_basis;
-  double flux_scale = 0.0;
-  for (int k = 0; k < num_basis; ++k) {
-    flux_scale += fabs(coeffs[k]);
-  }
-  double grad_error = 32 * DBL_EPSILON * flux_scale;
+  double grad_error = efit_grad_roundoff(coeffs, num_basis);
   double z_error = grad_error * (fabs(hess[0][0]) + fabs(hess[0][1])) / fabs(det);
   return fabs(zcenter_ref + x[1]) > z_error;
 }
@@ -343,7 +400,7 @@ efit_xpt_is_admissible(
         seed[d] = efit_clamp(2.0 * (point[d] - xc[d]) / grid->dx[d], -1.0, 1.0);
       }
       if (!newton_raphson_seed(up, psi, seed, root, true) ||
-          fabs(root[0]) > 1.0 + 8 * DBL_EPSILON || fabs(root[1]) > 1.0 + 8 * DBL_EPSILON ||
+          !efit_cubic_root_in_cell(up, psi, root) ||
           !efit_is_resolved_saddle(up, psi, root, iz, true)) {
         continue;
       }
@@ -724,8 +781,6 @@ find_xpts(
 int
 find_xpts_cubic(gkyl_efit *up, const struct efit_source_strip *source, double *Rxpt, double *Zxpt)
 {
-  // Neighboring Newton solves can finish a few ulps outside a shared face or vertex.
-  const double ref_limit = 1.0 + 8 * DBL_EPSILON;
   bool found_xpt = false;
   double Rsep, Zsep;
   double psisep = DBL_MAX;
@@ -736,12 +791,9 @@ find_xpts_cubic(gkyl_efit *up, const struct efit_source_strip *source, double *R
       const double *psi =
         gkyl_array_cfetch(up->psizr_cubic, gkyl_range_idx(&up->rzlocal_cubic, iter.idx));
       double xsol[2];
-      if (!(newton_raphson(up, psi, xsol, true) && fabs(xsol[0]) <= ref_limit &&
-            fabs(xsol[1]) <= ref_limit)) {
+      if (!newton_raphson(up, psi, xsol, true) || !efit_cubic_root_in_cell(up, psi, xsol)) {
         continue;
       }
-      xsol[0] = efit_clamp(xsol[0], -1.0, 1.0);
-      xsol[1] = efit_clamp(xsol[1], -1.0, 1.0);
       if (efit_is_resolved_saddle(up, psi, xsol, iter.idx[1], true)) {
         double xc[2];
         gkyl_rect_grid_cell_center(&up->rzgrid_cubic, iter.idx, xc);
