@@ -270,7 +270,6 @@ tok_require_xpts(const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_
       // Single-null core blocks supply the upper turning-point bracket explicitly.
       required = inp->zmax ? 1 : 2;
       break;
-    case GKYL_GEOMETRY_TOKAMAK_LSN_SOL:
     case GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO:
     case GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID:
     case GKYL_GEOMETRY_TOKAMAK_LSN_SOL_UP:
@@ -309,7 +308,8 @@ tok_geo_set_extent(
   const double del = 1.0e-14;
   // The full contour spans both endpoints and needs no X-point subdivision.
   if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT ||
-      inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN || inp->ftype == GKYL_GEOMETRY_TOKAMAK_IWL) {
+      inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN ||
+      inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL || inp->ftype == GKYL_GEOMETRY_TOKAMAK_IWL) {
     *theta_lo = -M_PI + del;
     *theta_up = M_PI - del;
     return;
@@ -452,8 +452,7 @@ tok_geo_set_extent(
                                      M_PI - del - arcL_l / arcL_tot * 2.0 * M_PI;
       *theta_up = M_PI - del;
     }
-  } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL ||
-             inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO ||
+  } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO ||
              inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID ||
              inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_UP) {
     // Immediately set rleft and rright. Will need both
@@ -514,10 +513,7 @@ tok_geo_set_extent(
     );
     double arcL_tot = arcL_lo + arcL_mid_l + arcL_mid_r + arcL_up;
 
-    if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL) {
-      *theta_lo = -M_PI + del;
-      *theta_up = M_PI - del;
-    } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO) {
+    if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO) {
       *theta_lo = -M_PI + del;
       *theta_up = -M_PI + del + arcL_lo / arcL_tot * 2.0 * M_PI;
     } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID) {
