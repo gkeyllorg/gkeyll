@@ -23,7 +23,7 @@ baseline_gkeyll="$CI_BASELINE_PREFIX/gkeyll/bin/gkeyll"
 if [[ "$CI_REGRESSION_MODE" == baseline-create ]]; then
   cd "$CI_BASELINE_DIR"
   started="$(date +%s)"
-  "$baseline_gkeyll" runregression run -c --parallel --execute-only create
+  python3 -I "$CI_TRUSTED_DIR/ci/jenkins/github_report.py" observe --root "${CI_BASELINE_DIR%/gkeyll}" --step parallel-regression --workers "1" --mpi "$SLURM_CI_MPIEXEC" -- "$baseline_gkeyll" runregression run -c --parallel --execute-only create
   elapsed="$(( $(date +%s) - started ))"
   printf '%s\n' "$elapsed" > "$CI_WORKSPACE/baseline-parallel-c-regression-create-seconds.txt"
   echo "Baseline parallel C-regression create runtime: $elapsed seconds"
@@ -49,7 +49,7 @@ done
 
 # Run the candidate against the baseline outputs and record elapsed time.
 started="$(date +%s)"
-"$candidate_gkeyll" runregression run -c --parallel --execute-only check
+python3 -I "$CI_TRUSTED_DIR/ci/jenkins/github_report.py" observe --root "${CI_CANDIDATE_DIR%/gkeyll}" --step parallel-regression --workers "1" --mpi "$SLURM_CI_MPIEXEC" -- "$candidate_gkeyll" runregression run -c --parallel --execute-only check
 elapsed="$(( $(date +%s) - started ))"
 printf '%s\n' "$elapsed" > "$CI_WORKSPACE/candidate-parallel-c-regression-check-seconds.txt"
 echo "Candidate parallel C-regression check runtime: $elapsed seconds"
@@ -58,7 +58,6 @@ echo "Candidate parallel C-regression check runtime: $elapsed seconds"
 cd "$CI_BASELINE_DIR"
 "$baseline_gkeyll" -S "$CI_TRUSTED_CHECKER" \
   "$CI_CANDIDATE_PREFIX/gkeyll-results/parallel-c-4" \
-  "$CI_CANDIDATE_DIR/ci/jenkins/expected_regression_diffs.txt" \
+  "$CI_WORKSPACE/ci-ok2fail-effective.txt" \
   "$CI_WORKSPACE/ci-parallel-regression-summary.txt" \
-  "$CI_BASELINE_DIR/ci/jenkins/expected_regression_diffs.txt" \
   "$CI_BASELINE_PREFIX/gkeyll-results/parallel-c-4"
