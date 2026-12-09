@@ -510,7 +510,9 @@ struct gkyl_gyrokinetic_species {
 
   double polarization_density; // Density factor in LHS of quasineutrality eqn.
 
-  // Whether to scale the density using a polarization solve
+  // Whether to scale the initial density of this species so the charge density, with the
+  // gyroaveraged densities, is the polarization density of the field's polarization_potential,
+  // or zero without one (FLR effects only).
   bool scale_with_polarization;
 
   int num_diag_moments; // number of diagnostic moments

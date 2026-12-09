@@ -48,6 +48,28 @@ gk_species_flr_none_gyroaverage_phi(
 }
 
 static void
+gk_species_flr_none_correct_density(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+  const struct gkyl_array *target
+)
+{
+  // Scale f so its density is the target.
+  struct gkyl_dg_bin_op_mem *div_mem =
+    app->use_gpu ? gkyl_dg_bin_op_mem_cu_dev_new(app->local.volume, app->basis.num_basis) :
+                   gkyl_dg_bin_op_mem_new(app->local.volume, app->basis.num_basis);
+  struct gkyl_array *den_mod = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+
+  gk_species_moment_calc(app, &gks->m0, gks->local, app->local, gks->f);
+  gkyl_dg_div_op_range(div_mem, &app->basis, 0, den_mod, 0, target, 0, gks->m0.marr, &app->local);
+  gkyl_dg_mul_conf_phase_op_range(
+    &app->basis, &gks->basis, gks->f, den_mod, gks->f, &app->local_ext, &gks->local_ext
+  );
+
+  gkyl_array_release(den_mod);
+  gkyl_dg_bin_op_mem_release(div_mem);
+}
+
+static void
 gk_species_flr_none_release(const gkyl_gyrokinetic_app *app, const struct gk_species *gks)
 {
 }
@@ -64,6 +86,7 @@ gk_species_flr_none_new(gkyl_gyrokinetic_app *app, struct gk_species *gks)
   gks->flr.gyroaverage_apar_func = gk_species_flr_none_gyroaverage_field;
   gks->flr.gyroaverage_apardot_func = gk_species_flr_none_gyroaverage_field;
   gks->flr.gyroaverage_mom_func = gk_species_flr_none_gyroaverage_mom;
+  gks->flr.correct_density_func = gk_species_flr_none_correct_density;
   gks->flr.release_func = gk_species_flr_none_release;
 }
 
@@ -214,6 +237,123 @@ gk_species_flr_pade_mu_gyroaverage_mom(
   app->stat.species_gyroavg_tm += gkyl_time_diff_now_sec(wst);
 }
 
+// Largest absolute value of the DG coefficients of arr in the local range of all ranks.
+static double
+gk_species_flr_max_abs(gkyl_gyrokinetic_app *app, const struct gkyl_array *arr)
+{
+  int ncomp = arr->ncomp;
+  double red_ho[ncomp];
+  if (app->use_gpu) {
+    double *red_dev = gkyl_cu_malloc(sizeof(double[ncomp]));
+    gkyl_array_reduce_range(red_dev, arr, GKYL_ABS_MAX, &app->local);
+    gkyl_cu_memcpy(red_ho, red_dev, sizeof(double[ncomp]), GKYL_CU_MEMCPY_D2H);
+    gkyl_cu_free(red_dev);
+  } else {
+    gkyl_array_reduce_range(red_ho, arr, GKYL_ABS_MAX, &app->local);
+  }
+  double local_max = 0.0, global_max = 0.0;
+  for (int k = 0; k < ncomp; k++) {
+    local_max = fmax(local_max, red_ho[k]);
+  }
+  gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_MAX, 1, &local_max, &global_max);
+  return global_max;
+}
+
+static void
+gk_species_flr_pade_mu_seen(
+  gkyl_gyrokinetic_app *app, struct gk_species_flr *flr, const struct gkyl_array *dens,
+  struct gkyl_array *dens_seen
+)
+{
+  // Part of a density seen by the gyroaverage and the field solve (continuous along z and
+  // perpendicular to it), J*P_0^{-1}*S(dens), P_0 being the operator of the first mu cell.
+  struct gk_species_flr_pade_mu *pm = &flr->pade_mu;
+  gkyl_array_set(pm->buff, 1.0, dens);
+  gk_species_flr_pade_mu_smooth_rho(app, pm->buff);
+  gk_species_flr_pade_mu_solve(pm->ops[0], pm->buff, dens_seen);
+  gkyl_dg_mul_op_range(
+    &app->basis, 0, dens_seen, 0, app->gk_geom->geo_int.jacobgeo, 0, dens_seen, &app->local
+  );
+}
+
+static void
+gk_species_flr_pade_mu_correct_density(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+  const struct gkyl_array *target
+)
+{
+  // Scale f by a factor c(x) until the gyroaveraged density is the target, as far as the
+  // gyroaverage and the field solve see them: c <- c + seen(target - nbar)/n0, n0 being the density
+  // of the initial f.
+  int num_basis = app->basis.num_basis;
+  long size = app->local_ext.volume;
+  struct gkyl_array *resid = mkarr(app->use_gpu, num_basis, size);
+  struct gkyl_array *resid_seen = mkarr(app->use_gpu, num_basis, size);
+  struct gkyl_array *inv_n0 = mkarr(app->use_gpu, num_basis, size);
+  struct gkyl_array *fac = mkarr(app->use_gpu, num_basis, size);
+  struct gkyl_dg_bin_op_mem *div_mem =
+    app->use_gpu ? gkyl_dg_bin_op_mem_cu_dev_new(app->local.volume, num_basis) :
+                   gkyl_dg_bin_op_mem_new(app->local.volume, num_basis);
+
+  gk_species_flr_pade_mu_seen(app, flr, target, resid_seen);
+  double target_max = gk_species_flr_max_abs(app, resid_seen);
+  if (target_max == 0.0) {
+    gkyl_exit("scale_with_polarization needs another species or a polarization potential.");
+  }
+
+  // Initial f, kept in f1 (free before the first time step) unless f1 is f (static species).
+  bool f1_is_free = gks->f1 != gks->f;
+  struct gkyl_array *f_init = f1_is_free ? gkyl_array_acquire(gks->f1) :
+                                           mkarr(app->use_gpu, gks->f->ncomp, gks->f->size);
+  gkyl_array_copy(f_init, gks->f);
+  gk_species_moment_calc(app, &gks->m0, gks->local, app->local, f_init);
+  // DG coefficient of the constant 1.
+  gkyl_array_clear(fac, 0.0);
+  gkyl_array_shiftc(fac, pow(sqrt(2.0), app->cdim), 0);
+  gkyl_dg_div_op_range(div_mem, &app->basis, 0, inv_n0, 0, fac, 0, gks->m0.marr, &app->local);
+
+  double tol = 1e-12, err = 1.0;
+  int max_iter = 1000, iter = 0;
+  while (true) {
+    gkyl_dg_mul_conf_phase_op_range(
+      &app->basis, &gks->basis, gks->f, fac, f_init, &app->local_ext, &gks->local_ext
+    );
+    gk_species_moment_calc(app, &gks->m0, gks->local, app->local, gks->f);
+    gk_species_flr_pade_mu_gyroaverage_mom(app, gks, flr, &gks->m0, gks->f, gks->m0_gyroavg);
+    gkyl_array_set(resid, 1.0, target);
+    gkyl_array_accumulate(resid, -1.0, gks->m0_gyroavg);
+    gk_species_flr_pade_mu_seen(app, flr, resid, resid_seen);
+    err = gk_species_flr_max_abs(app, resid_seen) / target_max;
+    if (err < tol || iter == max_iter) {
+      break;
+    }
+    gkyl_dg_mul_op_range(&app->basis, 0, resid, 0, inv_n0, 0, resid_seen, &app->local);
+    gkyl_array_accumulate_range(fac, 1.0, resid, &app->local);
+    iter++;
+  }
+  gkyl_gyrokinetic_app_cout(
+    app, stdout, "Quasineutral initial density of %s: %d corrections, relative residual %.3e\n",
+    gks->info.name, iter, err
+  );
+  if (err >= tol) {
+    gkyl_gyrokinetic_app_cout(
+      app, stdout, "Warning: the quasineutral initial density of %s did not converge.\n",
+      gks->info.name
+    );
+  }
+
+  // Leave f1 zero, as the initialization of the fields expects.
+  if (f1_is_free) {
+    gkyl_array_clear(gks->f1, 0.0);
+  }
+  gkyl_array_release(f_init);
+  gkyl_dg_bin_op_mem_release(div_mem);
+  gkyl_array_release(fac);
+  gkyl_array_release(inv_n0);
+  gkyl_array_release(resid_seen);
+  gkyl_array_release(resid);
+}
+
 static void
 gk_species_flr_pade_mu_average_mu(
   gkyl_gyrokinetic_app *app, struct gk_species_flr *flr, const struct gkyl_array *field_mu,
@@ -285,21 +425,23 @@ gk_species_flr_pade_mu_release(const gkyl_gyrokinetic_app *app, const struct gk_
 }
 
 static struct gkyl_fem_poisson_perp **
-gk_species_flr_pade_mu_ops_new(
-  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gkyl_poisson_bc *bcs
-)
+gk_species_flr_pade_mu_ops_new(gkyl_gyrokinetic_app *app, const struct gk_species *gks)
 {
-  // Gyroaverage operator of each mu cell with the boundary conditions bcs.
+  // Gyroaverage operator of each mu cell.
   const struct gk_species_flr_pade_mu *pm = &gks->flr.pade_mu;
   int num_basis = app->basis.num_basis;
   long size = app->local_ext.volume;
 
-  // Only zero boundary values are supported.
+  // Zero-slope x boundaries, so the gyroaverage does not pin fields and densities to zero at the
+  // walls. The operators are invertible without a Dirichlet boundary because kSq < 0.
+  struct gkyl_poisson_bc bcs = {0};
   for (int d = 0; d < app->cdim - 1; d++) {
-    bool lo_nonzero = bcs->lo_type[d] != GKYL_POISSON_PERIODIC && bcs->lo_value[d].v[0] != 0.0;
-    bool up_nonzero = bcs->up_type[d] != GKYL_POISSON_PERIODIC && bcs->up_value[d].v[0] != 0.0;
-    if (lo_nonzero || up_nonzero) {
-      gkyl_exit("The Pade-mu FLR model requires zero boundary values of phi and A_parallel.");
+    if (app->field->poisson_bcs.lo_type[d] == GKYL_POISSON_PERIODIC) {
+      bcs.lo_type[d] = bcs.up_type[d] = GKYL_POISSON_PERIODIC;
+    } else if (d == 0) {
+      bcs.lo_type[d] = bcs.up_type[d] = GKYL_POISSON_NEUMANN;
+    } else {
+      gkyl_exit("The Pade-mu FLR model requires a periodic y direction.");
     }
   }
 
@@ -329,7 +471,7 @@ gk_species_flr_pade_mu_ops_new(
     struct gkyl_array *rhoSqD4 = mkarr(app->use_gpu, num_metric * num_basis, size);
     gkyl_array_set(rhoSqD4, pm->mu_node[j] * mass / (2.0 * charge * charge), metric_over_bmag);
     ops[j] = gkyl_fem_poisson_perp_new(
-      &app->local, &app->grid, app->basis, bcs, 0, rhoSqD4, kSq, app->use_gpu
+      &app->local, &app->grid, app->basis, &bcs, 0, rhoSqD4, kSq, app->use_gpu
     );
     gkyl_array_release(rhoSqD4);
   }
@@ -357,7 +499,7 @@ gk_species_flr_pade_mu_new(gkyl_gyrokinetic_app *app, struct gk_species *gks)
 
   pm->buff = mkarr(app->use_gpu, num_basis, size);
   pm->buff_gyroavg = mkarr(app->use_gpu, num_basis, size);
-  pm->ops = gk_species_flr_pade_mu_ops_new(app, gks, &app->field->poisson_bcs);
+  pm->ops = gk_species_flr_pade_mu_ops_new(app, gks);
 
   // Phase space range of each mu cell.
   int pdim = gks->local.ndim;
@@ -377,7 +519,12 @@ gk_species_flr_pade_mu_new(gkyl_gyrokinetic_app *app, struct gk_species *gks)
   pm->div_mem = app->use_gpu ? gkyl_dg_bin_op_mem_cu_dev_new(app->local.volume, num_basis) :
                                gkyl_dg_bin_op_mem_new(app->local.volume, num_basis);
 
-  // Density, whose gyroaverage has the offset of the initial condition removed.
+  // Density, whose gyroaverage has the offset of the initial condition removed unless a species
+  // density is corrected to make the initial condition quasineutral.
+  bool qn_init = false;
+  for (int i = 0; i < app->num_species; i++) {
+    qn_init = qn_init || app->species[i].info.scale_with_polarization;
+  }
   struct gk_species_flr_pade_mu_mom *dens = &pm->mom[0];
   gk_species_moment_init(app, gks, &dens->calc, GKYL_F_MOMENT_M0, GKYL_F_MOMENT_WEIGHT_NONE, false);
   dens->mom_mu = mkarr(app->use_gpu, num_mu * num_basis, size);
@@ -388,8 +535,9 @@ gk_species_flr_pade_mu_new(gkyl_gyrokinetic_app *app, struct gk_species *gks)
   // Smoothed like the potential it is paired with in the energy balance.
   dens->smooth_func = gk_species_flr_pade_mu_smooth_rho;
   dens->offset = mkarr(app->use_gpu, num_basis, size);
-  dens->offset_func = gk_species_flr_pade_mu_offset_store;
-  gks->flr.dens_offset_from_ic = true;
+  dens->offset_func = qn_init ? gk_species_flr_pade_mu_offset_none :
+                                gk_species_flr_pade_mu_offset_store;
+  gks->flr.dens_offset_from_ic = !qn_init;
 
   // Gyroaveraged potential and density, and the potential of the Hamiltonian in each mu cell.
   gks->gyro_phi = mkarr(app->use_gpu, num_basis, size);
@@ -402,6 +550,7 @@ gk_species_flr_pade_mu_new(gkyl_gyrokinetic_app *app, struct gk_species *gks)
   gks->flr.gyroaverage_apar_func = gk_species_flr_none_gyroaverage_field;
   gks->flr.gyroaverage_apardot_func = gk_species_flr_none_gyroaverage_field;
   gks->flr.gyroaverage_mom_func = gk_species_flr_pade_mu_gyroaverage_mom;
+  gks->flr.correct_density_func = gk_species_flr_pade_mu_correct_density;
   gks->flr.release_func = gk_species_flr_pade_mu_release;
 }
 
@@ -447,12 +596,13 @@ gk_species_flr_em_new(gkyl_gyrokinetic_app *app, struct gk_species *gks)
     pm->use_em = true;
     gks->flr.gyroaverage_apar_func = gk_species_flr_pade_mu_gyroaverage_apar;
     gks->flr.gyroaverage_apardot_func = gk_species_flr_pade_mu_gyroaverage_apardot;
-    // The gyroaverage operators have the boundary conditions of the potential.
+    // The gyroaverage operators are periodic where the potential is.
     for (int d = 0; d < app->cdim - 1; d++) {
-      if (app->field->ampere_bcs.lo_type[d] != app->field->poisson_bcs.lo_type[d] ||
-          app->field->ampere_bcs.up_type[d] != app->field->poisson_bcs.up_type[d]) {
+      bool phi_periodic = app->field->poisson_bcs.lo_type[d] == GKYL_POISSON_PERIODIC;
+      bool apar_periodic = app->field->ampere_bcs.lo_type[d] == GKYL_POISSON_PERIODIC;
+      if (phi_periodic != apar_periodic) {
         gkyl_exit(
-          "The Pade-mu FLR model requires the same boundary conditions of phi and A_parallel."
+          "The Pade-mu FLR model requires the same periodic directions of phi and A_parallel."
         );
       }
     }
@@ -511,6 +661,15 @@ gk_species_flr_gyroaverage_mom(
 )
 {
   flr->gyroaverage_mom_func(app, gks, flr, mom, fin, mom_gyroavg);
+}
+
+void
+gk_species_flr_correct_density(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+  const struct gkyl_array *target
+)
+{
+  flr->correct_density_func(app, gks, flr, target);
 }
 
 void

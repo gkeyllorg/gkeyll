@@ -580,6 +580,8 @@ main(int argc, char **argv)
     .polarization_density = ctx.n0,
 
     .flr = true,
+    // Quasineutral initial condition with the gyroaveraged densities.
+    .scale_with_polarization = true,
 
     .projection =
       {

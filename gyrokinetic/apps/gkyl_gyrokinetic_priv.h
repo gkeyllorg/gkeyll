@@ -1356,6 +1356,11 @@ struct gk_species_flr {
     const struct gk_species_moment *mom, const struct gkyl_array *fin,
     struct gkyl_array *mom_gyroavg
   );
+  // Function scaling the distribution so its gyroaveraged density is a target.
+  void (*correct_density_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+    const struct gkyl_array *target
+  );
   // Pointer to function releasing the objects of the model.
   void (*release_func)(const gkyl_gyrokinetic_app *app, const struct gk_species *gks);
 };
@@ -4070,6 +4075,20 @@ void gk_species_flr_gyroaverage_apardot(
 void gk_species_flr_gyroaverage_mom(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
   const struct gk_species_moment *mom, const struct gkyl_array *fin, struct gkyl_array *mom_gyroavg
+);
+
+/**
+ * Scale the distribution function of a species so its gyroaveraged density is a target, as far
+ * as the gyroaverage and the field solve see it. Used to make the initial condition quasineutral.
+ *
+ * @param app Gyrokinetic app.
+ * @param gks Species, whose f is scaled (with FLR effects f1 is used as a buffer and cleared).
+ * @param flr FLR model of the species.
+ * @param target Gyroaveraged density to reach.
+ */
+void gk_species_flr_correct_density(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+  const struct gkyl_array *target
 );
 
 /**
