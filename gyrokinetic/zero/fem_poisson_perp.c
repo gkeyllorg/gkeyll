@@ -72,6 +72,24 @@ fem_poisson_perp_bias_src_enabled(gkyl_fem_poisson_perp *up, struct gkyl_array *
   }
 }
 
+#ifdef GKYL_HAVE_CUDA
+// Row and column of a matrix entry, and its position in the list of triples.
+struct fem_poisson_perp_mat_entry {
+  long row, col, pos;
+};
+
+static int
+fem_poisson_perp_mat_entry_cmp(const void *entry_a, const void *entry_b)
+{
+  // Order by row, then by column.
+  const struct fem_poisson_perp_mat_entry *mea = entry_a, *meb = entry_b;
+  if (mea->row != meb->row) {
+    return mea->row < meb->row ? -1 : 1;
+  }
+  return mea->col == meb->col ? 0 : (mea->col < meb->col ? -1 : 1);
+}
+#endif
+
 struct gkyl_fem_poisson_perp *
 gkyl_fem_poisson_perp_new(
   const struct gkyl_range *solve_range, const struct gkyl_rect_grid *grid,
@@ -498,6 +516,22 @@ gkyl_fem_poisson_perp_new(
     while (gkyl_range_iter_next(&up->par_iter1d)) {
       long paridx = gkyl_range_idx(&up->par_range1d, up->par_iter1d.idx);
 
+      // Matrix entries sorted by row and column, each with its position in the mat_triples list.
+      size_t nnz = gkyl_mat_triples_size(up->tri[paridx]); // Number of nonzero elements.
+      struct fem_poisson_perp_mat_entry *mat_entries =
+        gkyl_malloc(sizeof(struct fem_poisson_perp_mat_entry[nnz]));
+      gkyl_mat_triples_iter *mtt_iter = gkyl_mat_triples_iter_new(up->tri[paridx]);
+      for (size_t m = 0; m < nnz; ++m) {
+        gkyl_mat_triples_iter_next(mtt_iter); // bump iterator.
+        struct gkyl_mtriple mt = gkyl_mat_triples_iter_at(mtt_iter);
+        mat_entries[m] =
+          (struct fem_poisson_perp_mat_entry){.row = mt.row, .col = mt.col, .pos = m};
+      }
+      gkyl_mat_triples_iter_release(mtt_iter);
+      qsort(
+        mat_entries, nnz, sizeof(struct fem_poisson_perp_mat_entry), fem_poisson_perp_mat_entry_cmp
+      );
+
       gkyl_range_iter_init(&up->perp_iter2d, &up->perp_range2d);
       while (gkyl_range_iter_next(&up->perp_iter2d)) {
         long perpidx = gkyl_range_idx(&up->perp_range2d, up->perp_iter2d.idx);
@@ -519,24 +553,22 @@ gkyl_fem_poisson_perp_new(
 
         for (int k = 0; k < up->basis.num_basis; k++) {
           for (int l = 0; l < up->basis.num_basis; l++) {
-            size_t nnz = gkyl_mat_triples_size(up->tri[paridx]); // Number of nonzero elements.
-            // Given the global i,j (row-col) place in the LHS matrix, find the linear index into the mat_triples list.
-            // Here we do a brute-force search as we are unsure of the order, and this is done only once at t=0.
-            long off = -1;
-            gkyl_mat_triples_iter *mtt_iter = gkyl_mat_triples_iter_new(up->tri[paridx]);
-            for (size_t m = 0; m < nnz; ++m) {
-              gkyl_mat_triples_iter_next(mtt_iter); // bump iterator.
-              struct gkyl_mtriple mt = gkyl_mat_triples_iter_at(mtt_iter);
-              if ((up->globalidx[k] == mt.row) && (up->globalidx[l] == mt.col)) {
-                off = m;
-                break;
-              }
-            }
-            gkyl_mat_triples_iter_release(mtt_iter);
+            // Given the global i,j (row-col) place in the LHS matrix, find the linear index into the
+            // mat_triples list by a binary search of the sorted entries (-1 if the matrix lacks it).
+            struct fem_poisson_perp_mat_entry target = {
+              .row = up->globalidx[k],
+              .col = up->globalidx[l],
+            };
+            const struct fem_poisson_perp_mat_entry *found = bsearch(
+              &target, mat_entries, nnz, sizeof(struct fem_poisson_perp_mat_entry),
+              fem_poisson_perp_mat_entry_cmp
+            );
+            long off = found ? found->pos : -1;
             csr_val_idx_p[k * up->basis.num_basis + l] = paridx * nnz + off;
           }
         }
       }
+      gkyl_free(mat_entries);
     }
 
     gkyl_array_copy(up->csr_val_idx, csr_val_idx_ho);
