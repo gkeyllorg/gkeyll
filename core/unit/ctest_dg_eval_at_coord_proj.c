@@ -2,6 +2,7 @@
 #include <acutest.h>
 
 #include <gkyl_array.h>
+#include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
 #include <gkyl_proj_on_basis.h>
 #include <gkyl_range.h>
@@ -778,6 +779,57 @@ test_dg_evproj_3x_to_scalar_p1_dev(void)
 {
   test_3x_to_scalar(1, true);
 }
+
+void
+test_dg_eval_at_coord_proj_fast_dev(void)
+{
+  // 3D serendipity p2 -> 1D serendipity p2 (eval_dirs = {0, 2}) GPU vs CPU + empty target.
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 3, (double[]){0, 0, 0}, (double[]){1, 1, 1}, (int[]){2, 3, 2});
+  struct gkyl_range loc, ext, tar, emp;
+  gkyl_create_grid_ranges(&grid, (int[]){1, 1, 1}, &ext, &loc);
+  gkyl_range_init(&tar, 1, (int[]){1}, (int[]){3});
+  emp = tar;
+  emp.volume = 0;
+  struct gkyl_basis b;
+  gkyl_cart_modal_serendip(&b, 3, 2);
+
+  struct gkyl_array *fdo = gkyl_array_new(GKYL_DOUBLE, b.num_basis, ext.volume),
+                    *fdo_d = gkyl_array_cu_dev_new(GKYL_DOUBLE, b.num_basis, ext.volume);
+  for (size_t i = 0; i < ext.volume * b.num_basis; ++i) {
+    ((double *)fdo->data)[i] = sin(0.25 * (double)(i + 1));
+  }
+  gkyl_array_copy(fdo_d, fdo);
+
+  int eval_dirs[2] = {0, 2}, known[3] = {-1, -1, -1};
+  double coords[2] = {0.35, 0.72};
+  bool pick_lo[3] = {false, false, false};
+  struct gkyl_dg_eval_at_coord_proj *uh =
+                                      gkyl_dg_eval_at_coord_proj_new(3, &b, 2, eval_dirs, false),
+                                    *ud = gkyl_dg_eval_at_coord_proj_new(3, &b, 2, eval_dirs, true);
+  struct gkyl_array *th = gkyl_array_new(GKYL_DOUBLE, 3, tar.volume),
+                    *td = gkyl_array_cu_dev_new(GKYL_DOUBLE, 3, tar.volume),
+                    *tg = gkyl_array_new(GKYL_DOUBLE, 3, tar.volume);
+  gkyl_dg_eval_at_coord_proj_advance(uh, coords, &grid, pick_lo, known, &loc, &tar, fdo, th);
+  gkyl_dg_eval_at_coord_proj_advance(ud, coords, &grid, pick_lo, known, &loc, &tar, fdo_d, td);
+  gkyl_array_copy(tg, td);
+  for (size_t i = 0; i < tar.volume * 3; ++i) {
+    TEST_CHECK(gkyl_compare(((double *)th->data)[i], ((double *)tg->data)[i], 1e-12));
+  }
+  gkyl_array_clear(td, 91.0);
+  gkyl_dg_eval_at_coord_proj_advance(ud, coords, &grid, pick_lo, known, &loc, &emp, fdo_d, td);
+  gkyl_array_copy(tg, td);
+  for (size_t i = 0; i < tar.volume * 3; ++i) {
+    TEST_CHECK(((double *)tg->data)[i] == 91.0);
+  }
+  gkyl_dg_eval_at_coord_proj_release(uh);
+  gkyl_dg_eval_at_coord_proj_release(ud);
+  gkyl_array_release(fdo);
+  gkyl_array_release(fdo_d);
+  gkyl_array_release(th);
+  gkyl_array_release(td);
+  gkyl_array_release(tg);
+}
 #endif
 
 TEST_LIST = {
@@ -800,6 +852,7 @@ TEST_LIST = {
   {"test_dg_evproj_3x_to_2x_p1_dev", test_dg_evproj_3x_to_2x_p1_dev},
   {"test_dg_evproj_3x_to_1x_p1_dev", test_dg_evproj_3x_to_1x_p1_dev},
   {"test_dg_evproj_3x_to_scalar_p1_dev", test_dg_evproj_3x_to_scalar_p1_dev},
+  {"test_dg_eval_at_coord_proj_fast_dev", test_dg_eval_at_coord_proj_fast_dev},
 #endif
   {NULL, NULL}
 };

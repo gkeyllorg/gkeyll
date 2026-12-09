@@ -88,7 +88,6 @@ null_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
 
   f->update_func = null_field_update;
   f->combine_func = vp_field_combine; // no-op (shared with Vlasov-Poisson)
-  f->copy_range_func = vp_field_copy_range; // no-op
   f->apply_ic_func = null_field_apply_ic;
   f->apply_bc_func = vp_field_apply_bc; // no-op
   f->limiter_func = vp_field_limiter; // no-op
@@ -157,12 +156,6 @@ vlasov_field_combine(
 )
 {
   app->field->combine_func(app, app->field, out, c1, arr1, c2, arr2);
-}
-
-void
-vlasov_field_copy_range(gkyl_vlasov_app *app, struct gkyl_array *out, const struct gkyl_array *inp)
-{
-  app->field->copy_range_func(app, app->field, out, inp);
 }
 
 void

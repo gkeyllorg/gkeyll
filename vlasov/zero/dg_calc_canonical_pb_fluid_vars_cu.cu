@@ -24,12 +24,14 @@ gkyl_dg_calc_canonical_pb_fluid_vars_alpha_surf_cu_kernel(
   int cdim = up->cdim;
   int idx[GKYL_MAX_DIM], idx_edge[GKYL_MAX_DIM];
   double xc[GKYL_MAX_DIM];
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
-    gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
+    gkyl_sub_range_inv_idx(&conf_range, (long)linc1, idx);
     long loc = gkyl_range_idx(&conf_range, idx);
     gkyl_rect_grid_cell_center(&up->conf_grid, idx, xc);
 
@@ -72,9 +74,24 @@ gkyl_dg_calc_canonical_pb_fluid_vars_alpha_surf_cu(
   struct gkyl_array *const_sgn_alpha
 )
 {
-  int nblocks = conf_range->nblocks;
-  int nthreads = conf_range->nthreads;
-  gkyl_dg_calc_canonical_pb_fluid_vars_alpha_surf_cu_kernel<<<nblocks, nthreads>>>(
+  if (!up || !conf_range || conf_range->volume <= 0 || !conf_ext_range ||
+      conf_ext_range->volume <= 0) {
+    return; // empty range: nothing to compute
+  }
+
+  if (gkyl_dg_calc_canonical_pb_fluid_vars_has_fast_cu(up->b_type, up->cdim, up->poly_order)) {
+    // Self-contained non-RDC path (no device function pointers).
+    return gkyl_dg_calc_canonical_pb_fluid_vars_alpha_surf_fast_cu(
+      up, conf_range, conf_ext_range, phi, alpha_surf, sgn_alpha_surf, const_sgn_alpha
+    );
+  }
+
+  int nthreads = (conf_range->nthreads > 0 && conf_range->nthreads <= 1024) ?
+                   conf_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(conf_range->volume, nthreads, 65535);
+  gkyl_dg_calc_canonical_pb_fluid_vars_alpha_surf_cu_kernel<<<
+    nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, *conf_ext_range, phi->on_dev, alpha_surf->on_dev,
     sgn_alpha_surf->on_dev, const_sgn_alpha->on_dev
   );
@@ -88,12 +105,14 @@ gkyl_canonical_pb_fluid_vars_subtract_zonal_cu_kernel(
 )
 {
   int idx[GKYL_MAX_DIM];
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
-    gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
+    gkyl_sub_range_inv_idx(&conf_range, (long)linc1, idx);
 
     // convert back to a linear index on the super-range (with ghost cells)
     // linc will have jumps in it to jump over ghost cells
@@ -116,12 +135,14 @@ gkyl_canonical_pb_fluid_vars_source_cu_kernel(
 )
 {
   int idx[GKYL_MAX_DIM];
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
-    gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
+    gkyl_sub_range_inv_idx(&conf_range, (long)linc1, idx);
 
     // convert back to a linear index on the super-range (with ghost cells)
     // linc will have jumps in it to jump over ghost cells
@@ -148,30 +169,52 @@ gkyl_canonical_pb_fluid_vars_source_cu(
   struct gkyl_array *rhs
 )
 {
-  int nblocks = conf_range->nblocks;
-  int nthreads = conf_range->nthreads;
-
   // If alpha is specified, we are solving Hasegawa-Wakatani and need to check
   // whether we are solving the modified version of Hasegawa-Wakatani which
   // requires computing the zonal components of phi, n: f_zonal = 1/Ly int f dy
   // and subtracting the zonal components off the adiabatic coupling, f_tilde = f - f_zonal.
   // Otherwise, we just copy n and phi into a temporary array for use in the updater.
+  if (!up || !conf_range || conf_range->volume <= 0) {
+    return; // empty range: nothing to compute
+  }
+
+  const bool use_fast =
+    gkyl_dg_calc_canonical_pb_fluid_vars_has_fast_cu(up->b_type, up->cdim, up->poly_order);
+  int nthreads = (conf_range->nthreads > 0 && conf_range->nthreads <= 1024) ?
+                   conf_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(conf_range->volume, nthreads, 65535);
+
   if (up->alpha > 0.0) {
     gkyl_array_set_offset(up->n, 1.0, fluid, up->conf_basis.num_basis);
     gkyl_array_set_offset(up->adiabatic_coupling_phi_n, 1.0, phi, 0);
     gkyl_array_set_offset(up->adiabatic_coupling_phi_n, 1.0, up->n, up->conf_basis.num_basis);
-    if (up->is_modified) {
+    if (up->is_modified && up->x_local.volume > 0) {
       // Compute the zonal components of phi and n.
       gkyl_array_average_advance(up->int_y, phi, up->phi_zonal);
       gkyl_array_average_advance(up->int_y, up->n, up->n_zonal);
-      gkyl_canonical_pb_fluid_vars_subtract_zonal_cu_kernel<<<nblocks, nthreads>>>(
-        up->on_dev, *conf_range, up->x_local, up->phi_zonal->on_dev, up->n_zonal->on_dev,
-        up->adiabatic_coupling_phi_n->on_dev
-      );
+      if (use_fast) {
+        gkyl_dg_calc_canonical_pb_fluid_vars_subtract_zonal_fast_cu(
+          up, conf_range, &up->x_local, up->phi_zonal, up->n_zonal, up->adiabatic_coupling_phi_n
+        );
+      } else {
+        gkyl_canonical_pb_fluid_vars_subtract_zonal_cu_kernel<<<
+          nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
+          up->on_dev, *conf_range, up->x_local, up->phi_zonal->on_dev, up->n_zonal->on_dev,
+          up->adiabatic_coupling_phi_n->on_dev
+        );
+      }
     }
   }
 
-  gkyl_canonical_pb_fluid_vars_source_cu_kernel<<<nblocks, nthreads>>>(
+  if (use_fast) {
+    // Self-contained non-RDC path (no device function pointers).
+    return gkyl_dg_calc_canonical_pb_fluid_vars_source_fast_cu(
+      up, conf_range, phi, n0, up->adiabatic_coupling_phi_n, rhs
+    );
+  }
+
+  gkyl_canonical_pb_fluid_vars_source_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, phi->on_dev, n0->on_dev,
     up->adiabatic_coupling_phi_n ? up->adiabatic_coupling_phi_n->on_dev : 0, rhs->on_dev
   );
@@ -221,6 +264,9 @@ gkyl_dg_calc_canonical_pb_fluid_vars_cu_dev_new(
   int cdim = conf_basis->ndim;
   int poly_order = conf_basis->poly_order;
   up->cdim = cdim;
+  up->b_type = conf_basis->b_type;
+  up->poly_order = poly_order;
+  up->eqn_type = wv_eqn->type;
   up->alpha = 0.0;
   up->is_modified = 0;
 
@@ -273,7 +319,7 @@ gkyl_dg_calc_canonical_pb_fluid_vars_cu_dev_new(
     );
   gkyl_cu_memcpy(up_cu, up, sizeof(gkyl_dg_calc_canonical_pb_fluid_vars), GKYL_CU_MEMCPY_H2D);
 
-  dg_calc_canoncial_pb_vars_set_cu_dev_ptrs<<<1, 1>>>(
+  dg_calc_canoncial_pb_vars_set_cu_dev_ptrs<<<1, 1, 0, gkyl_cu_active_stream()>>>(
     up_cu, conf_basis->b_type, cdim, poly_order, wv_eqn->type, up->is_modified
   );
 

@@ -199,13 +199,14 @@ gkyl_geometry_set_int_cu(struct gk_geometry *gk_geom, struct gk_geom_int *geo_in
     geo_int->gxxj->on_dev, geo_int->gxyj->on_dev, geo_int->gyyj->on_dev, geo_int->gxzj->on_dev,
     geo_int->eps2->on_dev, geo_int->B3overB->on_dev, geo_int->dualcurlbhatoverB->on_dev,
     geo_int->bioverJB->on_dev, geo_int->B3->on_dev, geo_int->dualcurlbhat->on_dev,
-    geo_int->mc2p_nodal_fd->on_dev, geo_int->mc2p_nodal->on_dev, geo_int->bmag_nodal->on_dev,
-    geo_int->ddtheta_nodal->on_dev, geo_int->ddpsi_nodal->on_dev, geo_int->curlbhat_nodal->on_dev,
-    geo_int->dualcurlbhat_nodal->on_dev, geo_int->jacobgeo_nodal->on_dev,
-    geo_int->g_ij_nodal->on_dev, geo_int->g_ij_neut_nodal->on_dev, geo_int->dxdz_nodal->on_dev,
-    geo_int->dxdz_grad_nodal->on_dev, geo_int->dzdx_nodal->on_dev, geo_int->dualmag_nodal->on_dev,
-    geo_int->normals_nodal->on_dev, geo_int->gij_neut_nodal->on_dev, geo_int->b_i_nodal->on_dev,
-    geo_int->b_i_nodal_fd->on_dev, geo_int->bcart_nodal->on_dev, geo_int->B3_nodal->on_dev,
+    (geo_int->mc2p_nodal_fd ? geo_int->mc2p_nodal_fd->on_dev : 0), geo_int->mc2p_nodal->on_dev,
+    geo_int->bmag_nodal->on_dev, geo_int->ddtheta_nodal->on_dev, geo_int->ddpsi_nodal->on_dev,
+    geo_int->curlbhat_nodal->on_dev, geo_int->dualcurlbhat_nodal->on_dev,
+    geo_int->jacobgeo_nodal->on_dev, geo_int->g_ij_nodal->on_dev, geo_int->g_ij_neut_nodal->on_dev,
+    geo_int->dxdz_nodal->on_dev, geo_int->dxdz_grad_nodal->on_dev, geo_int->dzdx_nodal->on_dev,
+    geo_int->dualmag_nodal->on_dev, geo_int->normals_nodal->on_dev, geo_int->gij_neut_nodal->on_dev,
+    geo_int->b_i_nodal->on_dev, (geo_int->b_i_nodal_fd ? geo_int->b_i_nodal_fd->on_dev : 0),
+    geo_int->bcart_nodal->on_dev, geo_int->B3_nodal->on_dev,
     geo_int->dualcurlbhatoverB_nodal->on_dev, geo_int->B3overB_nodal->on_dev,
     geo_int->bioverJB_nodal->on_dev, geo_int->qprofile->on_dev
   );
@@ -220,15 +221,17 @@ gkyl_geometry_set_surf_cu(struct gk_geometry *gk_geom, struct gk_geom_surf *geo_
     geo_surf->jacobgeo_ratio->on_dev, geo_surf->b_i->on_dev, geo_surf->cmag->on_dev,
     geo_surf->jacobtot_inv->on_dev, geo_surf->B3->on_dev, geo_surf->normcurlbhat->on_dev,
     geo_surf->dxdz->on_dev, geo_surf->normals->on_dev, geo_surf->lenr->on_dev,
-    geo_surf->bimpactangle->on_dev, geo_surf->deltats->on_dev, geo_surf->mc2p_nodal_fd->on_dev,
-    geo_surf->mc2p_nodal->on_dev, geo_surf->bmag_nodal->on_dev, geo_surf->curlbhat_nodal->on_dev,
+    geo_surf->bimpactangle->on_dev, geo_surf->deltats->on_dev,
+    (geo_surf->mc2p_nodal_fd ? geo_surf->mc2p_nodal_fd->on_dev : 0), geo_surf->mc2p_nodal->on_dev,
+    geo_surf->bmag_nodal->on_dev, geo_surf->curlbhat_nodal->on_dev,
     geo_surf->normcurlbhat_nodal->on_dev, geo_surf->ddtheta_nodal->on_dev,
     geo_surf->ddpsi_nodal->on_dev, geo_surf->jacobgeo_nodal->on_dev, geo_surf->b_i_nodal->on_dev,
-    geo_surf->b_i_nodal_fd->on_dev, geo_surf->cmag_nodal->on_dev,
+    (geo_surf->b_i_nodal_fd ? geo_surf->b_i_nodal_fd->on_dev : 0), geo_surf->cmag_nodal->on_dev,
     geo_surf->jacobtot_inv_nodal->on_dev, geo_surf->g_ij_nodal->on_dev,
     geo_surf->dxdz_nodal->on_dev, geo_surf->dzdx_nodal->on_dev, geo_surf->normals_nodal->on_dev,
     geo_surf->dualmag_nodal->on_dev, geo_surf->bcart_nodal->on_dev, geo_surf->B3_nodal->on_dev,
-    geo_surf->lenr_nodal->on_dev, geo_surf->bimpactangle->on_dev, geo_surf->deltats_nodal->on_dev
+    geo_surf->lenr_nodal->on_dev, geo_surf->bimpactangle_nodal->on_dev,
+    geo_surf->deltats_nodal->on_dev
   );
 }
 
@@ -356,10 +359,7 @@ gk_geometry_int_cu_dev_alloc(struct gk_geom_int up_int_host)
     up_int_host.qprofile->type, up_int_host.qprofile->ncomp, up_int_host.qprofile->size
   );
   // Nodal.
-  up_int_dev->mc2p_nodal_fd = gkyl_array_cu_dev_new(
-    up_int_host.mc2p_nodal_fd->type, up_int_host.mc2p_nodal_fd->ncomp,
-    up_int_host.mc2p_nodal_fd->size
-  );
+  up_int_dev->mc2p_nodal_fd = 0; // host-only finite-difference temporaries: no device readers
   up_int_dev->mc2p_nodal = gkyl_array_cu_dev_new(
     up_int_host.mc2p_nodal->type, up_int_host.mc2p_nodal->ncomp, up_int_host.mc2p_nodal->size
   );
@@ -417,9 +417,7 @@ gk_geometry_int_cu_dev_alloc(struct gk_geom_int up_int_host)
   up_int_dev->b_i_nodal = gkyl_array_cu_dev_new(
     up_int_host.b_i_nodal->type, up_int_host.b_i_nodal->ncomp, up_int_host.b_i_nodal->size
   );
-  up_int_dev->b_i_nodal_fd = gkyl_array_cu_dev_new(
-    up_int_host.b_i_nodal_fd->type, up_int_host.b_i_nodal_fd->ncomp, up_int_host.b_i_nodal_fd->size
-  );
+  up_int_dev->b_i_nodal_fd = 0; // host-only finite-difference temporaries: no device readers
   up_int_dev->bcart_nodal = gkyl_array_cu_dev_new(
     up_int_host.bcart_nodal->type, up_int_host.bcart_nodal->ncomp, up_int_host.bcart_nodal->size
   );
@@ -489,10 +487,7 @@ gk_geometry_surf_cu_dev_alloc(struct gk_geom_surf up_surf_host)
     up_surf_host.deltats->type, up_surf_host.deltats->ncomp, up_surf_host.deltats->size
   );
   // Nodal.
-  up_surf_dev->mc2p_nodal_fd = gkyl_array_cu_dev_new(
-    up_surf_host.mc2p_nodal_fd->type, up_surf_host.mc2p_nodal_fd->ncomp,
-    up_surf_host.mc2p_nodal_fd->size
-  );
+  up_surf_dev->mc2p_nodal_fd = 0; // host-only finite-difference temporaries: no device readers
   up_surf_dev->mc2p_nodal = gkyl_array_cu_dev_new(
     up_surf_host.mc2p_nodal->type, up_surf_host.mc2p_nodal->ncomp, up_surf_host.mc2p_nodal->size
   );
@@ -521,10 +516,7 @@ gk_geometry_surf_cu_dev_alloc(struct gk_geom_surf up_surf_host)
   up_surf_dev->b_i_nodal = gkyl_array_cu_dev_new(
     up_surf_host.b_i_nodal->type, up_surf_host.b_i_nodal->ncomp, up_surf_host.b_i_nodal->size
   );
-  up_surf_dev->b_i_nodal_fd = gkyl_array_cu_dev_new(
-    up_surf_host.b_i_nodal_fd->type, up_surf_host.b_i_nodal_fd->ncomp,
-    up_surf_host.b_i_nodal_fd->size
-  );
+  up_surf_dev->b_i_nodal_fd = 0; // host-only finite-difference temporaries: no device readers
   up_surf_dev->cmag_nodal = gkyl_array_cu_dev_new(
     up_surf_host.cmag_nodal->type, up_surf_host.cmag_nodal->ncomp, up_surf_host.cmag_nodal->size
   );
@@ -668,7 +660,6 @@ gkyl_gk_geometry_cu_dev_new(struct gk_geometry *geo_host, struct gkyl_gk_geometr
   gkyl_array_copy(geo_int_dev->dualcurlbhat, geo_host->geo_int.dualcurlbhat);
   gkyl_array_copy(geo_int_dev->qprofile, geo_host->geo_int.qprofile);
   // Nodal.
-  gkyl_array_copy(geo_int_dev->mc2p_nodal_fd, geo_host->geo_int.mc2p_nodal_fd);
   gkyl_array_copy(geo_int_dev->mc2p_nodal, geo_host->geo_int.mc2p_nodal);
   gkyl_array_copy(geo_int_dev->bmag_nodal, geo_host->geo_int.bmag_nodal);
   gkyl_array_copy(geo_int_dev->ddtheta_nodal, geo_host->geo_int.ddtheta_nodal);
@@ -685,7 +676,6 @@ gkyl_gk_geometry_cu_dev_new(struct gk_geometry *geo_host, struct gkyl_gk_geometr
   gkyl_array_copy(geo_int_dev->normals_nodal, geo_host->geo_int.normals_nodal);
   gkyl_array_copy(geo_int_dev->gij_neut_nodal, geo_host->geo_int.gij_neut_nodal);
   gkyl_array_copy(geo_int_dev->b_i_nodal, geo_host->geo_int.b_i_nodal);
-  gkyl_array_copy(geo_int_dev->b_i_nodal_fd, geo_host->geo_int.b_i_nodal_fd);
   gkyl_array_copy(geo_int_dev->bcart_nodal, geo_host->geo_int.bcart_nodal);
   gkyl_array_copy(geo_int_dev->B3_nodal, geo_host->geo_int.B3_nodal);
   gkyl_array_copy(geo_int_dev->dualcurlbhatoverB_nodal, geo_host->geo_int.dualcurlbhatoverB_nodal);
@@ -708,7 +698,6 @@ gkyl_gk_geometry_cu_dev_new(struct gk_geometry *geo_host, struct gkyl_gk_geometr
     gkyl_array_copy(geo_surf_dev[dir]->bimpactangle, geo_host->geo_surf[dir].bimpactangle);
     gkyl_array_copy(geo_surf_dev[dir]->deltats, geo_host->geo_surf[dir].deltats);
     // Nodal.
-    gkyl_array_copy(geo_surf_dev[dir]->mc2p_nodal_fd, geo_host->geo_surf[dir].mc2p_nodal_fd);
     gkyl_array_copy(geo_surf_dev[dir]->mc2p_nodal, geo_host->geo_surf[dir].mc2p_nodal);
     gkyl_array_copy(geo_surf_dev[dir]->bmag_nodal, geo_host->geo_surf[dir].bmag_nodal);
     gkyl_array_copy(geo_surf_dev[dir]->curlbhat_nodal, geo_host->geo_surf[dir].curlbhat_nodal);
@@ -719,7 +708,6 @@ gkyl_gk_geometry_cu_dev_new(struct gk_geometry *geo_host, struct gkyl_gk_geometr
     gkyl_array_copy(geo_surf_dev[dir]->ddpsi_nodal, geo_host->geo_surf[dir].ddpsi_nodal);
     gkyl_array_copy(geo_surf_dev[dir]->jacobgeo_nodal, geo_host->geo_surf[dir].jacobgeo_nodal);
     gkyl_array_copy(geo_surf_dev[dir]->b_i_nodal, geo_host->geo_surf[dir].b_i_nodal);
-    gkyl_array_copy(geo_surf_dev[dir]->b_i_nodal_fd, geo_host->geo_surf[dir].b_i_nodal_fd);
     gkyl_array_copy(geo_surf_dev[dir]->cmag_nodal, geo_host->geo_surf[dir].cmag_nodal);
     gkyl_array_copy(
       geo_surf_dev[dir]->jacobtot_inv_nodal, geo_host->geo_surf[dir].jacobtot_inv_nodal

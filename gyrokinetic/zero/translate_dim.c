@@ -19,6 +19,10 @@ gkyl_translate_dim_new(
   up->num_basis_do = basis_do.num_basis;
   up->num_basis_tar = basis_tar.num_basis;
   up->dir = dir;
+  up->b_type = basis_tar.b_type;
+  up->poly_order = basis_tar.poly_order;
+  up->edge = edge;
+  up->kernels = NULL;
 
   // Perform some basic checks:
   assert(up->vdim_do == up->vdim_tar);
@@ -38,12 +42,18 @@ gkyl_translate_dim_new(
   }
 #ifdef GKYL_HAVE_CUDA
   if (use_gpu) {
-    up->kernels = gkyl_cu_malloc(sizeof(struct gkyl_translate_dim_kernels));
+    if (!trans_dim_is_direct_p1(
+          cdim_do, up->vdim_do, cdim_tar, dir, edge, up->b_type, up->poly_order
+        )) {
+      up->kernels = gkyl_cu_malloc(sizeof(struct gkyl_translate_dim_kernels));
+    }
   }
 #endif
 
   // Choose kernels that translates the DG coefficients.
-  trans_dim_choose_kernel(up->kernels, cdim_do, basis_do, cdim_tar, basis_tar, dir, edge, use_gpu);
+  if (!use_gpu || up->kernels != NULL) {
+    trans_dim_choose_kernel(up->kernels, cdim_do, basis_do, cdim_tar, basis_tar, dir, edge, use_gpu);
+  }
 
   return up;
 }
@@ -94,7 +104,7 @@ gkyl_translate_dim_release(gkyl_translate_dim *up)
     gkyl_free(up->kernels);
   }
 #ifdef GKYL_HAVE_CUDA
-  if (up->use_gpu) {
+  if (up->use_gpu && up->kernels) {
     gkyl_cu_free(up->kernels);
   }
 #endif

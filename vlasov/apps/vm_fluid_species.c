@@ -1,3 +1,4 @@
+#include <gkyl_array_combine.h>
 #include <gkyl_vlasov_priv.h>
 
 // Euler and isothermal Euler function pointers for primitive/auxiliary variables,
@@ -759,28 +760,21 @@ vm_fluid_species_rhs_enabled(
 
   return app->cfl / omegaCfl;
 }
-// Forward-Euler accumulate for the fluid state (out = dt*out + inp).
+// Forward-Euler accumulate for the fluid state (out = dt*out + inp), in one pass with
+// the rounding of gkyl_array_scale followed by gkyl_array_accumulate.
 static void
 vm_fluid_species_step_f_enabled(struct gkyl_array *out, double dt, const struct gkyl_array *inp)
 {
-  gkyl_array_accumulate(gkyl_array_scale(out, dt), 1.0, inp);
+  gkyl_array_combine(out, dt, out, 1.0, inp);
 }
-// Combine fluid RK stages (out = c1*arr1 + c2*arr2 over rng).
+// Combine fluid RK stages (out = c1*arr1 + c2*arr2 over the whole arrays).
 static void
 vm_fluid_species_combine_enabled(
   struct gkyl_array *out, double c1, const struct gkyl_array *arr1, double c2,
-  const struct gkyl_array *arr2, const struct gkyl_range *rng
+  const struct gkyl_array *arr2
 )
 {
-  gkyl_array_accumulate_range(gkyl_array_set_range(out, c1, arr1, rng), c2, arr2, rng);
-}
-// Copy the fluid state (out = inp over range).
-static void
-vm_fluid_species_copy_range_enabled(
-  struct gkyl_array *out, const struct gkyl_array *inp, const struct gkyl_range *range
-)
-{
-  gkyl_array_copy_range(out, inp, range);
+  gkyl_array_combine(out, c1, arr1, c2, arr2);
 }
 
 // initialize fluid species object
@@ -821,7 +815,6 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   f->rhs_func = vm_fluid_species_rhs_enabled;
   f->step_f_func = vm_fluid_species_step_f_enabled;
   f->combine_func = vm_fluid_species_combine_enabled;
-  f->copy_func = vm_fluid_species_copy_range_enabled;
 
   // allocate fluid arrays
   f->fluid = mkarr(app->use_gpu, f->num_equations * app->basis.num_basis, app->local_ext.volume);
@@ -1067,20 +1060,10 @@ vm_fluid_species_step_f(
 void
 vm_fluid_species_combine(
   struct vm_fluid_species *fluid_species, struct gkyl_array *out, double c1,
-  const struct gkyl_array *arr1, double c2, const struct gkyl_array *arr2,
-  const struct gkyl_range *rng
+  const struct gkyl_array *arr1, double c2, const struct gkyl_array *arr2
 )
 {
-  fluid_species->combine_func(out, c1, arr1, c2, arr2, rng);
-}
-
-void
-vm_fluid_species_copy_range(
-  struct vm_fluid_species *fluid_species, struct gkyl_array *out, const struct gkyl_array *inp,
-  const struct gkyl_range *range
-)
-{
-  fluid_species->copy_func(out, inp, range);
+  fluid_species->combine_func(out, c1, arr1, c2, arr2);
 }
 
 // Determine which directions are periodic and which directions are not periodic,

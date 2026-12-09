@@ -16,11 +16,6 @@ static const size_t ARRAY_ALIGN_BND = 32;
   for (size_t i = 0; i < arr->size * arr->ncomp; ++i) \
   data[i] = 0
 
-#define set_arr_dat_zero_dev(arr, data_ho)            \
-  for (size_t i = 0; i < arr->size * arr->ncomp; ++i) \
-    data_ho[i] = 0;                                   \
-  gkyl_cu_memcpy(arr->data, data_ho, arr->size * arr->esznc, GKYL_CU_MEMCPY_H2D);
-
 static void *
 g_array_alloc(size_t num, size_t sz)
 {
@@ -269,6 +264,14 @@ gkyl_array_release(const struct gkyl_array *arr)
   }
 }
 
+int
+gkyl_array_grid_stride_nblocks(size_t nelem, int nthreads)
+{
+  size_t nblocks = nelem / nthreads + (nelem % nthreads != 0);
+  size_t nblocks_max = UINT32_MAX / nthreads < INT_MAX ? UINT32_MAX / nthreads : INT_MAX;
+  return (int)(nblocks < nblocks_max ? nblocks : nblocks_max);
+}
+
 // CUDA specific code
 
 #ifdef GKYL_HAVE_CUDA
@@ -292,7 +295,7 @@ gkyl_array_cu_dev_new(enum gkyl_elem_type type, size_t ncomp, size_t size)
   arr->ref_count = gkyl_ref_count_init(array_free);
   arr->data = gkyl_cu_malloc(arr->size * arr->esznc);
   arr->nthreads = GKYL_DEFAULT_NUM_THREADS;
-  arr->nblocks = gkyl_int_div_up(arr->size * arr->ncomp, arr->nthreads);
+  arr->nblocks = gkyl_array_grid_stride_nblocks(arr->size * arr->ncomp, arr->nthreads);
 
   cudaStreamCreate(&arr->iostream);
 
@@ -304,23 +307,10 @@ gkyl_array_cu_dev_new(enum gkyl_elem_type type, size_t ncomp, size_t size)
   // (which is the host-side pointer to the device data)
   gkyl_cu_memcpy(&((arr->on_dev)->data), &arr->data, sizeof(void *), GKYL_CU_MEMCPY_H2D);
 
-  // Zero out array elements (not for user-defined type).
-  if (type == GKYL_INT) {
-    int *data_ho = gkyl_malloc(arr->size * arr->esznc);
-    set_arr_dat_zero_dev(arr, data_ho);
-    gkyl_free(data_ho);
-  } else if (type == GKYL_LONG) {
-    long *data_ho = gkyl_malloc(arr->size * arr->esznc);
-    set_arr_dat_zero_dev(arr, data_ho);
-    gkyl_free(data_ho);
-  } else if (type == GKYL_FLOAT) {
-    float *data_ho = gkyl_malloc(arr->size * arr->esznc);
-    set_arr_dat_zero_dev(arr, data_ho);
-    gkyl_free(data_ho);
-  } else if (type == GKYL_DOUBLE) {
-    double *data_ho = gkyl_malloc(arr->size * arr->esznc);
-    set_arr_dat_zero_dev(arr, data_ho);
-    gkyl_free(data_ho);
+  // Numeric zero is all-zero bytes on CUDA; user-defined storage remains uninitialized.
+  // Use the default stream, as the former H2D initialization did.
+  if (type != GKYL_USER && arr->size * arr->esznc > 0) {
+    gkyl_cu_memset(arr->data, 0, arr->size * arr->esznc);
   }
 
   return arr;

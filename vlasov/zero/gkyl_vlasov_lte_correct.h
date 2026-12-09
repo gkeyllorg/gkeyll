@@ -1,5 +1,7 @@
 #pragma once
 
+#include <gkyl_vlasov_lte_proj_on_basis.h>
+
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
 #include <gkyl_eqn_type.h>
@@ -36,6 +38,11 @@ struct gkyl_vlasov_lte_correct_inp {
     *h_ij_inv; // (Can-pb quantitiy) inverse metric tensor (contravariant components)
   const struct gkyl_array *det_h; // (Can-pb quantitiy) determinant of the metric tensor
   enum gkyl_quad_type quad_type; // type of quadrature to use: defaults to Gaussian
+  // Optional: LTE projection updater built from these same inputs, used for the
+  // iterations instead of creating one (saves its distribution-sized quadrature
+  // buffers). It is borrowed, not released: it must outlive the correction updater, and
+  // the two must not be advanced concurrently.
+  struct gkyl_vlasov_lte_proj_on_basis *proj_lte;
   bool use_last_converged; // In cells that do not converge within max_iter, keep the last
     // iterate when it is closer to the target than the uncorrected projection (true), or
     // always fall back to the uncorrected projection (false).

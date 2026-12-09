@@ -35,7 +35,8 @@ particle_flux_parallel_cu_init(struct gkyl_gk_particle_flux_parallel *up)
   up->on_dev = (struct gkyl_gk_particle_flux_parallel *)gkyl_cu_malloc(sizeof(*up));
   device.on_dev = up->on_dev;
   gkyl_cu_memcpy(up->on_dev, &device, sizeof(device), GKYL_CU_MEMCPY_H2D);
-  particle_flux_parallel_init_cu_ker<<<up->compact.nblocks, up->compact.nthreads>>>(up->on_dev);
+  particle_flux_parallel_init_cu_ker<<<
+    up->compact.nblocks, up->compact.nthreads, 0, gkyl_cu_active_stream()>>>(up->on_dev);
 }
 
 __global__ static void
@@ -62,7 +63,11 @@ particle_flux_parallel_advance_cu(
   struct gkyl_gk_particle_flux_parallel *up, const struct gkyl_array *fin, struct gkyl_array *flux
 )
 {
-  particle_flux_parallel_advance_cu_ker<<<up->phase_skin.nblocks, up->phase_skin.nthreads>>>(
+  if (!up || up->phase_skin.volume <= 0) {
+    return;
+  }
+  particle_flux_parallel_advance_cu_ker<<<
+    up->phase_skin.nblocks, up->phase_skin.nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, fin->on_dev, flux->on_dev
   );
 }

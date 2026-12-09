@@ -247,6 +247,8 @@ gkyl_vlasov_lte_proj_on_basis_inew(const struct gkyl_vlasov_lte_proj_on_basis_in
   up->num_conf_basis = up->conf_basis.num_basis;
   up->num_phase_basis = up->phase_basis.num_basis;
   up->use_gpu = inp->use_gpu;
+  up->use_fused_2x3v = false;
+  up->f_lte_quad = 0;
 
   int num_quad = up->conf_basis.poly_order + 1;
   // initialize data needed for conf-space quadrature
@@ -324,12 +326,21 @@ gkyl_vlasov_lte_proj_on_basis_inew(const struct gkyl_vlasov_lte_proj_on_basis_in
     int p2v_qidx_ho[up->phase_qrange.volume];
     up->p2v_qidx = (int *)gkyl_cu_malloc(sizeof(int) * up->phase_qrange.volume);
 
+    // The non-relativistic 2x3v p=2 projection runs fused (no f_lte_quad), when its
+    // nodes and coefficients fit a thread block.
+    up->use_fused_2x3v = inp->model_id == GKYL_MODEL_DEFAULT && !inp->is_bimaxwellian &&
+                         up->cdim == 2 && vdim == 3 && up->phase_basis.poly_order == 2 &&
+                         up->tot_quad <= 1024 && up->num_phase_basis <= 1024 &&
+                         !inp->disable_fused_kernel;
+
     // Allocate f_lte_quad at phase-space quadrature points
     // moms_lte_quad (n, V_drift, T/m) at configuration-space quadrature points.
     // expamp_quad, the exponential pre-factor in the LTE distribution, at quadrature points.
-    up->f_lte_quad = gkyl_array_cu_dev_new(
-      GKYL_DOUBLE, up->tot_quad, inp->conf_range_ext->volume * inp->vel_range->volume
-    );
+    up->f_lte_quad = up->use_fused_2x3v ? 0 :
+                                          gkyl_array_cu_dev_new(
+                                            GKYL_DOUBLE, up->tot_quad,
+                                            inp->conf_range_ext->volume * inp->vel_range->volume
+                                          );
     up->moms_lte_quad = gkyl_array_cu_dev_new(
       GKYL_DOUBLE, up->tot_conf_quad * (vdim + 2), inp->conf_range_ext->volume
     );

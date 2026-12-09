@@ -2,6 +2,9 @@
 #include <gkyl_gyrokinetic_priv.h>
 #include <gkyl_gk_field_priv.h>
 #include <gkyl_gk_fluid_moments.h>
+#ifdef GKYL_HAVE_CUDA
+#include <gkyl_gk_boltzmann_scaling_1x.h>
+#endif
 
 // The target density includes J. Scale all conserved fields by the density ratio.
 static void
@@ -70,6 +73,14 @@ copy_lower_z_ghost_to_all_z_conf(
   // interior cells of 'arr_out' for configuration-space ranges and arrays.
   int cdim = app->cdim;
   int idx_par = cdim - 1;
+#ifdef GKYL_HAVE_CUDA
+  if (app->use_gpu) {
+    gkyl_gk_copy_lower_z_ghost_to_all_z_cu(
+      arr_out, arr_in, comp_in, &app->local, &app->local_lower_ghost[idx_par]
+    );
+    return;
+  }
+#endif
 
   // Copy lower ghost of input field into buffer.
   struct gkyl_range *lower_ghost = &app->local_lower_ghost[idx_par];

@@ -89,7 +89,8 @@ gkyl_vlasov_lte_proj_on_basis_geom_quad_vars_cu(
 {
   int vdim = up->pdim - up->cdim;
   int nblocks = conf_range->nblocks, nthreads = conf_range->nthreads;
-  gkyl_vlasov_lte_proj_on_basis_geom_quad_vars_cu_ker<<<nblocks, nthreads>>>(
+  gkyl_vlasov_lte_proj_on_basis_geom_quad_vars_cu_ker<<<
+    nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     *conf_range, up->conf_basis_at_ords->on_dev, vdim, h_ij->on_dev, h_ij_inv->on_dev,
     det_h->on_dev, up->use_extended_hamil_def,
     up->use_extended_hamil_def ? background_flows->on_dev : 0,
@@ -168,6 +169,30 @@ gkyl_vlasov_lte_proj_on_basis_moms_lte_quad_ker(
   }
 }
 
+__device__ __forceinline__ static double
+vmap_eval_expand_1d(int poly_order, double z0, const double *f)
+{
+  // Exact inline equivalents of eval_expand_1d_ser_p{0,1,2,3} from
+  // core/ker/basis/basis_eval_ser.c to avoid an indirect function-pointer call
+  // in the RDC device link (which otherwise inflates per-thread stack to ~3.9 KB).
+  switch (poly_order) {
+    case 0:
+      return 7.0710678118654757e-01 * f[0];
+    case 1:
+      return 7.0710678118654757e-01 * f[0] + 1.2247448713915889e+00 * z0 * f[1];
+    case 2:
+      return 2.3717082451262845e+00 * (z0 * z0) * f[2] + 7.0710678118654757e-01 * f[0] +
+             1.2247448713915889e+00 * f[1] * z0 + -7.9056941504209488e-01 * f[2];
+    case 3:
+      return 2.3717082451262845e+00 * f[2] * (z0 * z0) + -7.9056941504209488e-01 * f[2] +
+             7.0710678118654757e-01 * f[0] + 4.6770717334674270e+00 * f[3] * (z0 * z0 * z0) +
+             1.2247448713915889e+00 * f[1] * z0 + -2.8062430400804561e+00 * f[3] * z0;
+    default:
+      assert(false);
+      return 0.0;
+  }
+}
+
 __global__ static void
 gkyl_vlasov_lte_proj_on_basis_f_lte_quad_ker(
   struct gkyl_rect_grid phase_grid, struct gkyl_range phase_range, struct gkyl_range vel_range,
@@ -224,10 +249,10 @@ gkyl_vlasov_lte_proj_on_basis_f_lte_quad_ker(
       long loc_vel = gkyl_range_idx(&vel_range, vidx);
       const double *vmap_d = (const double *)gkyl_array_cfetch(vmap, loc_vel);
       const double *jacob_vel_quad_d = (const double *)gkyl_array_cfetch(jacob_vel_gauss, loc_vel);
-      double xcomp[1];
+      int vmap_p = vmap_basis->poly_order;
+      int vmap_nb = vmap_basis->num_basis;
       for (int vd = 0; vd < vdim; vd++) {
-        xcomp[0] = xcomp_d[cdim + vd];
-        xmu[cdim + vd] = vmap_basis->eval_expand(xcomp, vmap_d + vd * vmap_basis->num_basis);
+        xmu[cdim + vd] = vmap_eval_expand_1d(vmap_p, xcomp_d[cdim + vd], vmap_d + vd * vmap_nb);
       }
       jacob_vel_qidx = jacob_vel_quad_d[vqidx];
     } else {
@@ -315,28 +340,43 @@ gkyl_vlasov_lte_proj_on_basis_advance_cu(
   gkyl_parallelize_components_kernel_launch_dims(
     &dimGrid_conf, &dimBlock_conf, *conf_range, tot_conf_quad
   );
-  gkyl_vlasov_lte_proj_on_basis_moms_lte_quad_ker<<<dimGrid_conf, dimBlock_conf>>>(
+  gkyl_vlasov_lte_proj_on_basis_moms_lte_quad_ker<<<
+    dimGrid_conf, dimBlock_conf, 0, gkyl_cu_active_stream()>>>(
     *conf_range, vdim, up->conf_basis_at_ords->on_dev, moms_lte->on_dev,
     up->is_canonical_pb ? up->det_h_quad->on_dev : 0, up->is_relativistic, up->is_canonical_pb,
     up->moms_lte_quad->on_dev, up->expamp_quad->on_dev
   );
 
-  dim3 dimGrid, dimBlock;
-  int tot_phase_quad = up->basis_at_ords->size;
-  gkyl_parallelize_components_kernel_launch_dims(&dimGrid, &dimBlock, *phase_range, tot_phase_quad);
-  gkyl_vlasov_lte_proj_on_basis_f_lte_quad_ker<<<dimGrid, dimBlock>>>(
-    up->phase_grid, *phase_range, up->vel_range, *conf_range, up->conf_basis_at_ords->on_dev,
-    up->ordinates->on_dev, up->moms_lte_quad->on_dev, up->expamp_quad->on_dev,
-    up->is_canonical_pb ? up->h_ij_inv_quad->on_dev : 0, up->p2c_qidx, up->p2v_qidx,
-    up->is_relativistic, up->is_canonical_pb, up->use_extended_hamil_def,
-    up->use_extended_hamil_def ? up->background_flows_quad->on_dev : 0,
-    up->use_extended_hamil_def ? up->effective_potential_quad->on_dev : 0, up->use_vmap,
-    up->use_vmap ? up->vmap->on_dev : 0, up->use_vmap ? up->jacob_vel_gauss->on_dev : 0,
-    up->use_vmap ? up->vmap_basis_on_dev : 0, up->f_lte_quad->on_dev
-  );
+  if (up->use_fused_2x3v) {
+    // Nodal values and nodal-to-modal in one kernel; cells outside phase_range are cleared,
+    // as the product over the whole f_lte_quad array produced zeros there.
+    gkyl_array_clear(f_lte, 0.0);
+    gkyl_vlasov_lte_proj_on_basis_2x3v_advance_cu(
+      up->phase_grid, phase_range, &up->vel_range, conf_range, tot_conf_quad,
+      up->basis_at_ords->size, up->num_phase_basis, (const double *)up->ordinates->data,
+      up->phase_nodal_to_modal_mem->A->data, up->moms_lte_quad, up->expamp_quad, up->p2c_qidx,
+      up->p2v_qidx, up->use_vmap, up->vmap, up->jacob_vel_gauss, f_lte
+    );
+  } else {
+    dim3 dimGrid, dimBlock;
+    int tot_phase_quad = up->basis_at_ords->size;
+    gkyl_parallelize_components_kernel_launch_dims(
+      &dimGrid, &dimBlock, *phase_range, tot_phase_quad
+    );
+    gkyl_vlasov_lte_proj_on_basis_f_lte_quad_ker<<<dimGrid, dimBlock, 0, gkyl_cu_active_stream()>>>(
+      up->phase_grid, *phase_range, up->vel_range, *conf_range, up->conf_basis_at_ords->on_dev,
+      up->ordinates->on_dev, up->moms_lte_quad->on_dev, up->expamp_quad->on_dev,
+      up->is_canonical_pb ? up->h_ij_inv_quad->on_dev : 0, up->p2c_qidx, up->p2v_qidx,
+      up->is_relativistic, up->is_canonical_pb, up->use_extended_hamil_def,
+      up->use_extended_hamil_def ? up->background_flows_quad->on_dev : 0,
+      up->use_extended_hamil_def ? up->effective_potential_quad->on_dev : 0, up->use_vmap,
+      up->use_vmap ? up->vmap->on_dev : 0, up->use_vmap ? up->jacob_vel_gauss->on_dev : 0,
+      up->use_vmap ? up->vmap_basis_on_dev : 0, up->f_lte_quad->on_dev
+    );
 
-  // Call cublas to do the matrix multiplication nodal to modal conversion
-  gkyl_mat_mm_array(up->phase_nodal_to_modal_mem, up->f_lte_quad, f_lte);
+    // Call cublas to do the matrix multiplication nodal to modal conversion
+    gkyl_mat_mm_array(up->phase_nodal_to_modal_mem, up->f_lte_quad, f_lte);
+  }
 
   // Correct the density of the projected LTE distribution function through rescaling.
   // This correction is needed especially for the relativistic LTE, whose pre-factor

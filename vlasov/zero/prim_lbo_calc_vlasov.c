@@ -7,6 +7,7 @@
 #include <gkyl_mat.h>
 #include <assert.h>
 #include <gkyl_prim_lbo_vlasov.h>
+#include <gkyl_prim_lbo_vlasov_priv.h>
 
 // "derived" class constructors
 struct gkyl_prim_lbo_calc *
@@ -21,5 +22,10 @@ gkyl_prim_lbo_vlasov_calc_new(
   // Since calc now has pointer to specific type, decrease reference counter of type
   // so that eventual gkyl_prim_lbo_calc_release method on calculator deallocates specific type data
   gkyl_prim_lbo_type_release(prim);
+#ifdef GKYL_HAVE_CUDA
+  if (use_gpu) {
+    prim_lbo_vlasov_calc_set_advance_cu(calc);
+  }
+#endif
   return calc;
 }

@@ -2,6 +2,160 @@
 #include <gkyl_fem_poisson_perp_priv.h>
 #include <gkyl_array_reduce.h>
 
+#include <stdlib.h>
+
+// A nonzero of one perpendicular problem's triples: its (row, col) and its position in the
+// triples' iteration order, which is its position in the CSR arrays built from those triples.
+struct fem_poisson_perp_nonzero {
+  size_t row, col;
+  long pos;
+};
+
+static int
+fem_poisson_perp_nonzero_cmp(const void *a, const void *b)
+{
+  const struct fem_poisson_perp_nonzero *nza = a, *nzb = b;
+  if (nza->row != nzb->row) {
+    return nza->row < nzb->row ? -1 : 1;
+  }
+  return nza->col < nzb->col ? -1 : (nza->col > nzb->col ? 1 : 0);
+}
+
+// Fills nonzeros (nnz entries) with the triples' keys and iteration positions, sorted by
+// (row, col) whatever the triples' ordering, so positions can be found by binary search.
+static void
+fem_poisson_perp_nonzeros_sorted(
+  const struct gkyl_mat_triples *tri, size_t nnz, struct fem_poisson_perp_nonzero *nonzeros
+)
+{
+  gkyl_mat_triples_iter *iter = gkyl_mat_triples_iter_new(tri);
+  for (size_t m = 0; m < nnz; ++m) {
+    gkyl_mat_triples_iter_next(iter);
+    struct gkyl_mtriple mt = gkyl_mat_triples_iter_at(iter);
+    nonzeros[m] = (struct fem_poisson_perp_nonzero){.row = mt.row, .col = mt.col, .pos = (long)m};
+  }
+  gkyl_mat_triples_iter_release(iter);
+  qsort(nonzeros, nnz, sizeof(nonzeros[0]), fem_poisson_perp_nonzero_cmp);
+}
+
+// Iteration position of the nonzero at (row, col), or -1 if the triples have none there.
+static long
+fem_poisson_perp_nonzero_pos(
+  const struct fem_poisson_perp_nonzero *nonzeros, size_t nnz, size_t row, size_t col
+)
+{
+  struct fem_poisson_perp_nonzero key = {.row = row, .col = col};
+  const struct fem_poisson_perp_nonzero *found =
+    bsearch(&key, nonzeros, nnz, sizeof(nonzeros[0]), fem_poisson_perp_nonzero_cmp);
+  return found ? found->pos : -1;
+}
+
+// Whether the triples of every perpendicular problem have the nonzeros of plane 0, in the
+// same iteration order (hence at the same CSR positions).
+static bool
+fem_poisson_perp_planes_share_pattern(const struct gkyl_fem_poisson_perp *up)
+{
+  size_t nnz0 = gkyl_mat_triples_size(up->tri[0]);
+  for (size_t p = 1; p < up->par_range.volume; ++p) {
+    if (gkyl_mat_triples_size(up->tri[p]) != nnz0 ||
+        gkyl_mat_triples_is_rowmaj(up->tri[p]) != gkyl_mat_triples_is_rowmaj(up->tri[0])) {
+      return false;
+    }
+  }
+
+  bool same = true;
+  for (size_t p = 1; same && p < up->par_range.volume; ++p) {
+    gkyl_mat_triples_iter *iter0 = gkyl_mat_triples_iter_new(up->tri[0]);
+    gkyl_mat_triples_iter *iter = gkyl_mat_triples_iter_new(up->tri[p]);
+    for (size_t m = 0; same && m < nnz0; ++m) {
+      gkyl_mat_triples_iter_next(iter0);
+      gkyl_mat_triples_iter_next(iter);
+      struct gkyl_mtriple mt0 = gkyl_mat_triples_iter_at(iter0);
+      struct gkyl_mtriple mt = gkyl_mat_triples_iter_at(iter);
+      same = mt.row == mt0.row && mt.col == mt0.col;
+    }
+    gkyl_mat_triples_iter_release(iter);
+    gkyl_mat_triples_iter_release(iter0);
+  }
+  return same;
+}
+
+struct gkyl_array *
+fem_poisson_perp_csr_val_idx_ho_new(struct gkyl_fem_poisson_perp *up, bool share_planes)
+{
+  int nb = up->basis.num_basis, nb2 = nb * nb;
+  struct gkyl_array *csr_val_idx_ho = gkyl_array_new(GKYL_LONG, nb2, up->epsilon->size);
+
+  // Every perpendicular problem has the same stencil (the local-to-global map depends on
+  // the perpendicular cell only), so unless bias lines edit some of them the nonzeros of
+  // plane p are those of plane 0 shifted by p*nnz in the batched CSR values. Sort and
+  // search plane 0 only, then, after checking that the patterns indeed agree.
+  bool shared = share_planes && up->num_bias_line == 0 && fem_poisson_perp_planes_share_pattern(up);
+  size_t nnz0 = gkyl_mat_triples_size(up->tri[0]);
+  long *perp_off = shared ? gkyl_malloc(sizeof(long) * up->perp_range2d.volume * nb2) : 0;
+
+  int idx0[GKYL_MAX_CDIM], idx1[GKYL_MAX_CDIM];
+  bool first_plane = true;
+  gkyl_range_iter_init(&up->par_iter1d, &up->par_range1d);
+  while (gkyl_range_iter_next(&up->par_iter1d)) {
+    long paridx = gkyl_range_idx(&up->par_range1d, up->par_iter1d.idx);
+    bool search = !shared || first_plane;
+
+    // Given the global i,j (row-col) place in the LHS matrix, find the linear index into the
+    // mat_triples list: binary search in this problem's nonzeros, sorted once.
+    size_t nnz = gkyl_mat_triples_size(up->tri[paridx]); // Number of nonzero elements.
+    struct fem_poisson_perp_nonzero *nonzeros = 0;
+    if (search) {
+      nonzeros = gkyl_malloc(sizeof(struct fem_poisson_perp_nonzero) * nnz);
+      fem_poisson_perp_nonzeros_sorted(up->tri[paridx], nnz, nonzeros);
+    }
+
+    gkyl_range_iter_init(&up->perp_iter2d, &up->perp_range2d);
+    while (gkyl_range_iter_next(&up->perp_iter2d)) {
+      long perpidx = gkyl_range_idx(&up->perp_range2d, up->perp_iter2d.idx);
+
+      for (size_t d = 0; d < up->ndim_perp; d++) {
+        idx1[d] = up->perp_iter2d.idx[d];
+      }
+      idx1[up->pardir] = up->par_iter1d.idx[0];
+
+      long linidx = gkyl_range_idx(up->solve_range, idx1);
+      long *csr_val_idx_p = gkyl_array_fetch(csr_val_idx_ho, linidx);
+
+      if (!search) {
+        const long *off_p = &perp_off[perpidx * nb2];
+        for (int m = 0; m < nb2; m++) {
+          csr_val_idx_p[m] = paridx * nnz0 + off_p[m];
+        }
+        continue;
+      }
+
+      int keri = idx_to_inup_ker(up->ndim_perp, up->num_cells, up->perp_iter2d.idx);
+      for (size_t d = 0; d < up->ndim; d++) {
+        idx0[d] = idx1[d] - 1;
+      }
+      up->kernels->l2g[keri](up->num_cells, idx0, up->globalidx);
+
+      for (int k = 0; k < nb; k++) {
+        for (int l = 0; l < nb; l++) {
+          long off =
+            fem_poisson_perp_nonzero_pos(nonzeros, nnz, up->globalidx[k], up->globalidx[l]);
+          csr_val_idx_p[k * nb + l] = paridx * nnz + off;
+          if (shared) {
+            perp_off[perpidx * nb2 + k * nb + l] = off;
+          }
+        }
+      }
+    }
+
+    gkyl_free(nonzeros);
+    first_plane = false;
+  }
+
+  gkyl_free(perp_off);
+  return csr_val_idx_ho;
+}
+
 static void
 fem_poisson_perp_bias_src_disabled(gkyl_fem_poisson_perp *up, struct gkyl_array *rhsin)
 {
@@ -91,6 +245,7 @@ gkyl_fem_poisson_perp_new(
   up->poly_order = basis.poly_order;
   up->pardir = grid->ndim - 1; // Assume parallel direction is always the last.
   up->basis = basis;
+  up->bcs = *bcs;
   up->use_gpu = use_gpu;
   up->epsilon = gkyl_array_acquire(epsilon);
 
@@ -139,7 +294,7 @@ gkyl_fem_poisson_perp_new(
     long paridx = gkyl_range_idx(&up->par_range1d, up->par_iter1d.idx);
     int removeDim[] = {0, 0, 0}, loc[] = {0, 0, 0};
     removeDim[up->pardir] = 1;
-    loc[up->pardir] = paridx;
+    loc[up->pardir] = up->par_iter1d.idx[0];
     gkyl_range_deflate(&up->perp_range[paridx], up->solve_range, removeDim, loc);
   }
   // Range of parallel cells.
@@ -262,7 +417,7 @@ gkyl_fem_poisson_perp_new(
 
 #ifdef GKYL_HAVE_CUDA
   if (up->use_gpu) {
-    fem_poisson_perp_choose_kernels_cu(&basis, bcs, up->isdirperiodic, up->kernels_cu);
+    fem_poisson_perp_choose_kernels_cu(up);
   }
 #endif
 
@@ -480,56 +635,8 @@ gkyl_fem_poisson_perp_new(
 #ifdef GKYL_HAVE_CUDA
   if (up->use_gpu) {
     // Store offsets into csr_val in cudss_ops.cu so we can update the LHS matrix on the GPU.
-    up->csr_val_idx =
-      gkyl_array_cu_dev_new(GKYL_LONG, pow(up->basis.num_basis, 2), up->epsilon->size);
-    struct gkyl_array *csr_val_idx_ho =
-      gkyl_array_new(GKYL_LONG, up->csr_val_idx->ncomp, up->csr_val_idx->size);
-
-    gkyl_range_iter_init(&up->par_iter1d, &up->par_range1d);
-    while (gkyl_range_iter_next(&up->par_iter1d)) {
-      long paridx = gkyl_range_idx(&up->par_range1d, up->par_iter1d.idx);
-
-      gkyl_range_iter_init(&up->perp_iter2d, &up->perp_range2d);
-      while (gkyl_range_iter_next(&up->perp_iter2d)) {
-        long perpidx = gkyl_range_idx(&up->perp_range2d, up->perp_iter2d.idx);
-
-        for (size_t d = 0; d < up->ndim_perp; d++) {
-          idx1[d] = up->perp_iter2d.idx[d];
-        }
-        idx1[up->pardir] = up->par_iter1d.idx[0];
-
-        long linidx = gkyl_range_idx(up->solve_range, idx1);
-
-        long *csr_val_idx_p = gkyl_array_fetch(csr_val_idx_ho, linidx);
-
-        int keri = idx_to_inup_ker(up->ndim_perp, up->num_cells, up->perp_iter2d.idx);
-        for (size_t d = 0; d < up->ndim; d++) {
-          idx0[d] = idx1[d] - 1;
-        }
-        up->kernels->l2g[keri](up->num_cells, idx0, up->globalidx);
-
-        for (int k = 0; k < up->basis.num_basis; k++) {
-          for (int l = 0; l < up->basis.num_basis; l++) {
-            size_t nnz = gkyl_mat_triples_size(up->tri[paridx]); // Number of nonzero elements.
-            // Given the global i,j (row-col) place in the LHS matrix, find the linear index into the mat_triples list.
-            // Here we do a brute-force search as we are unsure of the order, and this is done only once at t=0.
-            long off = -1;
-            gkyl_mat_triples_iter *mtt_iter = gkyl_mat_triples_iter_new(up->tri[paridx]);
-            for (size_t m = 0; m < nnz; ++m) {
-              gkyl_mat_triples_iter_next(mtt_iter); // bump iterator.
-              struct gkyl_mtriple mt = gkyl_mat_triples_iter_at(mtt_iter);
-              if ((up->globalidx[k] == mt.row) && (up->globalidx[l] == mt.col)) {
-                off = m;
-                break;
-              }
-            }
-            gkyl_mat_triples_iter_release(mtt_iter);
-            csr_val_idx_p[k * up->basis.num_basis + l] = paridx * nnz + off;
-          }
-        }
-      }
-    }
-
+    struct gkyl_array *csr_val_idx_ho = fem_poisson_perp_csr_val_idx_ho_new(up, true);
+    up->csr_val_idx = gkyl_array_cu_dev_new(GKYL_LONG, csr_val_idx_ho->ncomp, csr_val_idx_ho->size);
     gkyl_array_copy(up->csr_val_idx, csr_val_idx_ho);
     gkyl_array_release(csr_val_idx_ho);
   }

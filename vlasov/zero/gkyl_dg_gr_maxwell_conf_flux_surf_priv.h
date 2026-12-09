@@ -6,6 +6,7 @@
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_gr_maxwell_kernels.h>
+#include <gkyl_dg_gr_maxwell_surf_and_vol_nodes.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_util.h>
@@ -49,6 +50,8 @@ struct gkyl_dg_gr_maxwell_conf_flux_surf {
   struct gkyl_rect_grid conf_grid; // Conf-space grid.
   gkyl_dg_gr_maxwell_inp gr_maxwell_data; // Parameters needed by GR-Maxwell kernels.
   int cdim; // Configuration-space dimensions.
+  enum gkyl_basis_type b_type; // Configuration-space basis type.
+  int poly_order; // Configuration-space polynomial order.
   dg_gr_maxwell_alpha_quad_conf_t
     dg_gr_maxwell_alpha_quad[3]; // Contribution to alpha_c at quadrature points.
   lax_flux_t lax_flux[3]; // Convert nodal Lax-Friedrichs flux to modal surface expansion.
@@ -68,6 +71,7 @@ struct gkyl_dg_gr_maxwell_conf_flux_surf {
   struct gkyl_dg_gr_maxwell_conf_flux_surf *on_dev; // pointer to itself or device data.
 };
 
+#ifndef GKYL_DG_GR_MAXWELL_CONF_FLUX_SURF_NO_KERN_TABLES
 GKYL_CU_DH static void inline conf_flux_surf_alpha_quad(
   struct gkyl_dg_gr_maxwell_conf_flux_surf *up, int dir, const double *w, const double *dxv,
   const int geom_edge, const double *jacob_pos_l, const double *jacob_pos_r, const double *lapse,
@@ -398,3 +402,29 @@ GKYL_CU_D static const gkyl_dg_gr_maxwell_alpha_quad_kern_list
     {NULL, dg_gr_maxwell_alpha_quad_z_3x_tensor_p1, dg_gr_maxwell_alpha_quad_z_3x_tensor_p2, NULL
     } // 2
 };
+#endif // GKYL_DG_GR_MAXWELL_CONF_FLUX_SURF_NO_KERN_TABLES
+
+#ifdef GKYL_HAVE_CUDA
+/**
+ * True when the self-contained non-RDC fast path (dg_gr_maxwell_fast_cu.cu) covers this
+ * configuration: serendipity p=1,2 for 1x/2x/3x, and tensor p=1 (which shares the serendipity
+ * p1 kernels).
+ */
+bool gkyl_dg_gr_maxwell_conf_flux_surf_has_fast_cu(
+  enum gkyl_basis_type b_type, int cdim, int poly_order
+);
+
+/**
+ * Non-RDC fast path for the configuration-space flux surface terms. No-op for an empty range.
+ */
+void gkyl_dg_gr_maxwell_conf_flux_surf_advance_fast_cu(
+  struct gkyl_dg_gr_maxwell_conf_flux_surf *up, const struct gkyl_range *conf_range,
+  const struct gkyl_range *conf_range_ext, const struct gkyl_surf_and_vol_node_arrays *lapse,
+  const struct gkyl_surf_and_vol_node_arrays *shift,
+  const struct gkyl_surf_and_vol_node_arrays *h_ij,
+  const struct gkyl_surf_and_vol_node_arrays *h_ij_inv,
+  const struct gkyl_surf_and_vol_node_arrays *det_h, const struct gkyl_array *field_con,
+  const struct gkyl_array *field_no_J_con, struct gkyl_array *cflrate,
+  struct gkyl_array *conf_flux_surf
+);
+#endif

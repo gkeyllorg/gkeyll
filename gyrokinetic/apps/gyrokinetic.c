@@ -14,8 +14,9 @@
 #include <gkyl_translate_dim.h>
 #include <gkyl_util.h>
 
-#include <gkyl_gyrokinetic_priv.h>
 #include <gkyl_app_priv.h>
+#include <gkyl_gk_maxwellian_correct_priv.h>
+#include <gkyl_gyrokinetic_priv.h>
 
 #include <mpack.h>
 
@@ -430,10 +431,15 @@ gyrokinetic_app_new_geom(struct gkyl_gk *gk, bool is_multib)
   assert(gk->num_species <= GKYL_MAX_SPECIES);
 
   gkyl_gyrokinetic_app *app = gkyl_malloc(sizeof(gkyl_gyrokinetic_app));
+  app->ts_mm_mem = 0;
+  app->ts_ws = 0;
   app->fdot_args = (struct gkyl_gyrokinetic_fdot_args){0};
 
   // Only the private multiblock construction path supplies this flag.
   app->is_multib = is_multib;
+  app->n_batched_cfl_reduce = 0;
+  app->n_async_sync = 0;
+  app->cuda_graph_cache = 0;
 
   int cdim = app->cdim = gk->cdim;
   int poly_order = app->poly_order = gk->poly_order;
@@ -657,6 +663,8 @@ gyrokinetic_app_new_geom(struct gkyl_gk *gk, bool is_multib)
     .mapc2p = gk->geometry.mapc2p,
     .bfield_ctx = gk->geometry.bfield_ctx,
     .bfield_func = gk->geometry.bfield_func,
+    .mapc2p_thread_safe = gk->geometry.mapc2p_thread_safe,
+    .mapc2p_num_threads = gk->geometry.mapc2p_num_threads,
     .efit_info = gk->geometry.efit_info,
     .tok_grid_info = gk->geometry.tok_grid_info,
     .mirror_grid_info = gk->geometry.mirror_grid_info,
@@ -777,7 +785,7 @@ gyrokinetic_app_new_geom(struct gkyl_gk *gk, bool is_multib)
     }
   } else {
     app->gk_geom = gkyl_gk_geometry_acquire(gk_geom_3d);
-    gkyl_gyrokinetic_app_read_geometry(app, &geometry_inp);
+    gyrokinetic_app_read_geometry_cached(app, &geometry_inp, &gk->geometry);
     gkyl_gk_geometry_populate_nodal(app->gk_geom);
   }
 
@@ -1114,8 +1122,11 @@ gyrokinetic_app_new_geom(struct gkyl_gk *gk, bool is_multib)
     }
   }
 
-  // Write geometric quantities to file.
-  gkyl_gyrokinetic_app_write_geometry(app, &geometry_inp);
+  // Write geometric quantities to file (unless the run opts out, e.g. a restart or branch
+  // whose geometry files the run it continues already wrote).
+  if (!gk->geometry.skip_write_geometry) {
+    gkyl_gyrokinetic_app_write_geometry(app, &geometry_inp);
+  }
 
   if (gk->geometry.set_gk_geometry) {
     gk->geometry.set_gk_geometry(app->gk_geom_ho, gk->geometry.set_gk_geometry_ctx);
@@ -1130,17 +1141,42 @@ gkyl_gyrokinetic_app_new_geom(struct gkyl_gk *gk)
   return gyrokinetic_app_new_geom(gk, false);
 }
 
+struct gk_cg_field_ctx {
+  gkyl_gyrokinetic_app *app;
+  double tcurr;
+  const struct gkyl_array **fin;
+};
+
+static void
+gyrokinetic_calc_field_body(void *vctx)
+{
+  struct gk_cg_field_ctx *c = vctx;
+  // Compute electrostatic potential from gyrokinetic Poisson's equation.
+  gk_field_accumulate_rho_c(c->app, c->app->field, c->fin);
+
+  // Solve the field equation.
+  gk_field_rhs(c->app, c->app->field, c->tcurr, c->fin);
+}
+
 static void
 gyrokinetic_calc_field_enabled(
   gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_array *fin[]
 )
 {
   struct timespec wtm = gkyl_wall_clock();
-  // Compute electrostatic potential from gyrokinetic Poisson's equation.
-  gk_field_accumulate_rho_c(app, app->field, fin);
-
-  // Solve the field equation.
-  gk_field_rhs(app, app->field, tcurr, fin);
+  struct gk_cg_field_ctx fctx = {.app = app, .tcurr = tcurr, .fin = fin};
+  if (gk_cuda_graph_cache_enabled(app->cuda_graph_cache) && app->use_gpu && app->num_species > 0 &&
+      !gk_field_is_boltzmann(app->field->gkfield_id) &&
+      app->num_species + 1 <= GK_CUDA_GRAPH_MAX_PTRS) {
+    struct gk_cuda_graph_key key = {.phase_id = GK_CG_PHASE_CALC_FIELD, .nptrs = 0};
+    for (int i = 0; i < app->num_species; ++i) {
+      key.ptrs[key.nptrs++] = (uintptr_t)fin[i];
+    }
+    key.ptrs[key.nptrs++] = (uintptr_t)app->field->phi_smooth;
+    gk_cuda_graph_run(app->cuda_graph_cache, &key, gyrokinetic_calc_field_body, &fctx);
+  } else {
+    gyrokinetic_calc_field_body(&fctx);
+  }
   app->stat.field_tm += gkyl_time_diff_now_sec(wtm);
 }
 
@@ -1254,6 +1290,8 @@ gyrokinetic_post_positivity_quasineut_enabled(gkyl_gyrokinetic_app *app, struct 
     struct gk_species *gks = &app->species[i];
     struct gk_positivity *pos = &gks->positivity;
     if (pos->quasineut_rescale) {
+      // Add the rescale's change to the shift's change already in fbuffer.
+      gkyl_array_accumulate(pos->fbuffer_ptr, -1.0, fout[i]);
       gkyl_positivity_shift_gyrokinetic_quasineutrality_scale(
         pos->shift_op_gk, &app->local, &gks->local, pos->delta_m0, pos->delta_m0s_tot,
         pos->delta_m0r_tot, gks->m0.marr, fout[i]
@@ -1452,6 +1490,11 @@ gkyl_gyrokinetic_app_new_solver(struct gkyl_gk *gk, gkyl_gyrokinetic_app *app)
   // Initialize EIRENE.
   app->eirene = gk_eirene_init(app, gk);
 
+  // Allocate LTE workspace now only for species whose time-stepping operators use it.
+  for (int i = 0; i < ns; ++i) {
+    gk_species_lte_acquire_if_in_use(app, &app->species[i]);
+  }
+
   // Set the appropriate update function for taking a single time step
   // If we have implicit BGK collisions for either the gyrokinetic or neutral species,
   // we perform a first-order operator split and treat those terms implicitly.
@@ -1476,6 +1519,22 @@ gkyl_gyrokinetic_app_new_solver(struct gkyl_gk *gk, gkyl_gyrokinetic_app *app)
   app->is_first_dt_write_call = true;
 
   gyrokinetic_fdot_args_init(app);
+
+  // Opt-in CUDA Graph cache for hot stepping phases (enable via GKYL_GK_CUDA_GRAPH=1).
+  // Only single-process null-comm runs qualify: MPI and NCCL comms (even with one rank)
+  // record events on and synchronize the legacy stream inside the captured bodies, and
+  // GKYL_SYNC_TIMERS inserts device-wide synchronizations into them.
+  int num_ranks = 1;
+  gkyl_comm_get_size(app->comm, &num_ranks);
+  bool is_null_comm = app->comm && strcmp(app->comm->id, "null_comm") == 0;
+  const char *cg_env = getenv("GKYL_GK_CUDA_GRAPH");
+  bool cg_opt_in = cg_env && cg_env[0] != '\0' && strcmp(cg_env, "0") != 0;
+  const char *sync_timers_env = getenv("GKYL_SYNC_TIMERS");
+  bool sync_timers = sync_timers_env && sync_timers_env[0] != '\0' &&
+                     strcmp(sync_timers_env, "0") != 0;
+  app->cuda_graph_cache = gk_cuda_graph_cache_new(
+    app->use_gpu && cg_opt_in && !app->is_multib && num_ranks == 1 && is_null_comm && !sync_timers
+  );
 }
 
 gkyl_gyrokinetic_app *
@@ -1496,6 +1555,22 @@ gyrokinetic_calc_field(gkyl_gyrokinetic_app *app, double tcurr, const struct gky
   app->calc_field_func(app, tcurr, fin);
 }
 
+struct gk_cg_bc_ctx {
+  gkyl_gyrokinetic_app *app;
+  double tcurr;
+  struct gkyl_array **distf;
+};
+
+static void
+gyrokinetic_apply_bc_body(void *vctx)
+{
+  struct gk_cg_bc_ctx *c = vctx;
+  gkyl_gyrokinetic_app *app = c->app;
+  for (int i = 0; i < app->num_species; ++i) {
+    gk_species_apply_bc(app, &app->species[i], c->tcurr, c->distf[i]);
+  }
+}
+
 void
 gyrokinetic_calc_field_and_apply_bc(
   gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_array *distf[],
@@ -1511,8 +1586,55 @@ gyrokinetic_calc_field_and_apply_bc(
 
   // Apply boundary conditions.
   struct timespec wst = gkyl_wall_clock();
-  for (int i = 0; i < app->num_species; ++i) {
-    gk_species_apply_bc(app, &app->species[i], tcurr, distf[i]);
+  bool can_graph_bc = gk_cuda_graph_cache_enabled(app->cuda_graph_cache) && app->use_gpu &&
+                      app->num_neut_species == 0 && app->num_species > 0 &&
+                      app->num_species + 1 <= GK_CUDA_GRAPH_MAX_PTRS;
+  if (can_graph_bc) {
+    for (int i = 0; i < app->num_species; ++i) {
+      if (app->species[i].phi_wall_lo.projector || app->species[i].phi_wall_up.projector) {
+        can_graph_bc = false;
+        break;
+      }
+    }
+  }
+  if (can_graph_bc) {
+    struct gk_cg_bc_ctx bctx = {.app = app, .tcurr = tcurr, .distf = distf};
+    struct gk_cuda_graph_key key = {.phase_id = GK_CG_PHASE_APPLY_BC, .nptrs = 0};
+    for (int i = 0; i < app->num_species; ++i) {
+      key.ptrs[key.nptrs++] = (uintptr_t)distf[i];
+    }
+    key.ptrs[key.nptrs++] = (uintptr_t)app->field->phi_smooth;
+    gk_cuda_graph_run(app->cuda_graph_cache, &key, gyrokinetic_apply_bc_body, &bctx);
+    app->stat.bc_tm += gkyl_time_diff_now_sec(wst);
+    return;
+  }
+
+  if (app->num_species >= 2) {
+    // Start non-blocking halo exchanges and overlap them across species whose
+    // communicators are distinct. Every MPI rank iterates species 0..num_species-1
+    // in identical order, preserving deterministic MPI tag matching on the
+    // shared underlying MPI_Comm. A single comm holds at most one outstanding
+    // exchange, so flush a pending species before reusing its comm.
+    bool pending[GKYL_MAX_SPECIES] = {false};
+    for (int i = 0; i < app->num_species; ++i) {
+      pending[i] = false;
+      for (int j = 0; j < i; ++j) {
+        if (pending[j] && app->species[j].comm == app->species[i].comm) {
+          gk_species_apply_bc_wait(app, &app->species[j]);
+          pending[j] = false;
+        }
+      }
+      pending[i] = gk_species_apply_bc_begin(app, &app->species[i], tcurr, distf[i]);
+    }
+    for (int i = 0; i < app->num_species; ++i) {
+      if (pending[i]) {
+        gk_species_apply_bc_wait(app, &app->species[i]);
+      }
+    }
+  } else {
+    for (int i = 0; i < app->num_species; ++i) {
+      gk_species_apply_bc(app, &app->species[i], tcurr, distf[i]);
+    }
   }
   for (int i = 0; i < app->num_neut_species; ++i) {
     gk_neut_species_apply_bc(app, &app->neut_species[i], distf_neut[i]);
@@ -1799,9 +1921,11 @@ gyrokinetic_app_geometry_copy_and_write_surf(
   gkyl_array_copy(arr_host, arr);
 
   gkyl_array_set_offset(arr_host_doubled, 1.0, arr_host, 0);
-  gkyl_array_copy_range_to_range(
-    arr_host, arr_host, &app->local_upper_skin[dir], &app->local_upper_ghost[dir]
-  );
+  if (app->local.upper[dir] == app->global.upper[dir]) {
+    gkyl_array_copy_range_to_range(
+      arr_host, arr_host, &app->local_upper_skin[dir], &app->local_upper_ghost[dir]
+    );
+  }
   gkyl_array_set_offset(arr_host_doubled, 1.0, arr_host, arr_host->ncomp);
 
   const char *fmt = "%s-geo_surf%d_%s.gkyl";
@@ -3093,6 +3217,53 @@ gkyl_gyrokinetic_app_write(gkyl_gyrokinetic_app *app, double tm, int frame)
 // ............. End of write functions ............... //
 //
 
+struct gk_cg_dfdt_ctx {
+  gkyl_gyrokinetic_app *app;
+  const struct gkyl_array **fin;
+  struct gkyl_array **fout;
+  struct gkyl_array ***smom_out;
+  double *dt_species;
+  bool *deferred;
+};
+
+static void
+gyrokinetic_dfdt_gpu_graph_body(void *vctx)
+{
+  struct gk_cg_dfdt_ctx *c = vctx;
+  gkyl_gyrokinetic_app *app = c->app;
+
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gk_s = &app->species[i];
+    gk_species_lbo_moms(app, gk_s, &gk_s->lbo, c->fin[i]);
+    gk_species_bgk_moms(app, gk_s, &gk_s->bgk, c->fin[i]);
+  }
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gk_s = &app->species[i];
+    gk_species_lbo_cross_moms(app, gk_s, &gk_s->lbo, c->fin[i]);
+    gk_species_bgk_cross_moms(app, gk_s, &gk_s->bgk, c->fin[i]);
+    gk_species_react_cross_moms(app, gk_s, &gk_s->react, c->fin, 0);
+    gk_species_react_cross_moms(app, gk_s, &gk_s->react_neut, c->fin, 0);
+    gk_species_radiation_moms(app, gk_s, &gk_s->rad, c->fin, 0);
+    gk_species_scaling_cross_moms(app, gk_s, &gk_s->sca, c->fin, 0);
+  }
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gk_s = &app->species[i];
+    c->dt_species[i] = DBL_MAX;
+    c->deferred[i] = gk_species_rhs_launch(
+      app, gk_s, c->fin[i], c->fout[i], c->smom_out[i], true, &c->dt_species[i]
+    );
+  }
+  for (int i = 0; i < app->num_species; ++i) {
+    gk_species_source_rhs(app, &app->species[i], &app->species[i].src, c->fin[i], c->fout[i]);
+  }
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gks = &app->species[i];
+    gk_species_fdot_multiplier_advance_times_rate(
+      app, gks, &gks->fdot_mult, app->field->phi_smooth, c->fin[i], c->fout[i]
+    );
+  }
+}
+
 double
 gyrokinetic_dfdt(
   gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_gyrokinetic_fdot_args *fdot_args
@@ -3106,6 +3277,85 @@ gyrokinetic_dfdt(
   struct gkyl_array ***smom_out_neut = fdot_args->smom_out_neut;
 
   double dtmin = DBL_MAX;
+
+  // Opt-in CUDA Graph fast path for single-GPU static-source kinetic df/dt.
+  bool can_graph_dfdt = gk_cuda_graph_cache_enabled(app->cuda_graph_cache) && app->use_gpu &&
+                        app->num_neut_species == 0 && app->eirene->info.num_coupling_species == 0 &&
+                        app->num_species > 0 && 3 * app->num_species + 1 <= GK_CUDA_GRAPH_MAX_PTRS;
+  if (can_graph_dfdt) {
+    bool any_correct_all_moms = false;
+    bool any_react = false;
+    for (int i = 0; i < app->num_species && can_graph_dfdt; ++i) {
+      const struct gk_species *gks = &app->species[i];
+      if (gks->is_fluid || gks->info.is_static || gks->src.evolve ||
+          gks->bgk_src.source_bgk_id != GKYL_NO_SOURCE_BGK ||
+          gks->damping.type == GKYL_GK_DAMPING_USER_INPUT ||
+          gks->info.source.num_adapt_sources > 0) {
+        can_graph_dfdt = false;
+        break;
+      }
+      if (gks->bgk.collision_id == GKYL_BGK_COLLISIONS && !gks->bgk.implicit_step &&
+          gks->lte.correct_all_moms) {
+        can_graph_dfdt = false;
+        break;
+      }
+      if (gks->lte.correct_all_moms) {
+        any_correct_all_moms = true;
+      }
+      if (gks->react.num_react > 0 || gks->react_neut.num_react > 0) {
+        any_react = true;
+      }
+      for (int k = 0; k < gks->fdot_mult.num_multipliers; ++k) {
+        enum gkyl_gyrokinetic_fdot_multiplier_type mtype = gks->fdot_mult.comp[k].type;
+        bool static_mult =
+          (mtype == GKYL_GK_FDOT_MULTIPLIER_NONE || mtype == GKYL_GK_FDOT_MULTIPLIER_USER_INPUT ||
+           mtype == GKYL_GK_FDOT_MULTIPLIER_CONSTANT || mtype == GKYL_GK_FDOT_MULTIPLIER_FIXED_DT ||
+           mtype == GKYL_GK_FDOT_MULTIPLIER_LOSS_CONE);
+        if (gks->fdot_mult.comp[k].evolve || !static_mult) {
+          can_graph_dfdt = false;
+          break;
+        }
+      }
+    }
+    if (any_react && any_correct_all_moms) {
+      can_graph_dfdt = false;
+    }
+  }
+  if (can_graph_dfdt) {
+    double dt_species[GKYL_MAX_SPECIES];
+    bool deferred[GKYL_MAX_SPECIES];
+    for (int i = 0; i < app->num_species; ++i) {
+      dt_species[i] = DBL_MAX;
+      deferred[i] = true;
+    }
+    struct gk_cg_dfdt_ctx dctx = {
+      .app = app,
+      .fin = fin,
+      .fout = fout,
+      .smom_out = smom_out,
+      .dt_species = dt_species,
+      .deferred = deferred,
+    };
+    struct gk_cuda_graph_key key = {.phase_id = GK_CG_PHASE_DFDT_GPU, .nptrs = 0};
+    for (int i = 0; i < app->num_species; ++i) {
+      key.ptrs[key.nptrs++] = (uintptr_t)fin[i];
+      key.ptrs[key.nptrs++] = (uintptr_t)fout[i];
+      key.ptrs[key.nptrs++] = (uintptr_t)(smom_out && smom_out[i] ? smom_out[i][0] : 0);
+    }
+    key.ptrs[key.nptrs++] = (uintptr_t)app->field->phi_smooth;
+    bool graphed =
+      gk_cuda_graph_run(app->cuda_graph_cache, &key, gyrokinetic_dfdt_gpu_graph_body, &dctx);
+    for (int i = 0; i < app->num_species; ++i) {
+      if (graphed || deferred[i]) {
+        dt_species[i] = gk_species_rhs_collect_dt(app, &app->species[i], fin[i]);
+      }
+      dtmin = fmin(dtmin, dt_species[i]);
+    }
+    if (app->num_species >= 2) {
+      app->n_batched_cfl_reduce += 1;
+    }
+    return dtmin;
+  }
 
   // Compute moments needed by various modules.
   for (int i = 0; i < app->num_species; ++i) {
@@ -3147,10 +3397,53 @@ gyrokinetic_dfdt(
   }
 
   // Compute df/dt (not including sources).
+  // On the GPU, batch the device CFL reductions of multiple kinetic species:
+  // launch every species' RHS and device reduction first, then read back the
+  // reduced scalars. Species that keep a dt read by another species' df/dt
+  // multiplier, and species that do not reduce omega_cfl on the device, take
+  // the exact existing immediate path.
+  int n_gpu_kinetic = 0;
+  if (app->use_gpu) {
+    for (int i = 0; i < app->num_species; ++i) {
+      if (!app->species[i].is_fluid && !app->species[i].info.is_static) {
+        n_gpu_kinetic += 1;
+      }
+    }
+  }
+  bool batch_cfl = app->use_gpu && app->num_species >= 2 && n_gpu_kinetic >= 2;
+  double dt_species[GKYL_MAX_SPECIES];
+  bool deferred[GKYL_MAX_SPECIES];
+  bool any_deferred = false;
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *gk_s = &app->species[i];
-    double dt1 = gk_species_rhs(app, gk_s, fin[i], fout[i], smom_out[i]);
-    dtmin = fmin(dtmin, dt1);
+    bool defer_cfl = batch_cfl;
+    if (defer_cfl) {
+      // A species whose dt_cfl_global_ho is consumed by another species'
+      // df/dt multiplier must be read back before that species' RHS runs.
+      for (int j = 0; j < app->num_species && defer_cfl; ++j) {
+        const struct gk_fdot_multiplier *fdmul = &app->species[j].fdot_mult;
+        for (int k = 0; k < fdmul->num_multipliers; ++k) {
+          if (fdmul->comp[k].type == GKYL_GK_FDOT_MULTIPLIER_DT_SET_BY_SPECIES &&
+              fdmul->comp[k].species_dt_is_set_from == gk_s) {
+            defer_cfl = false;
+            break;
+          }
+        }
+      }
+    }
+    dt_species[i] = DBL_MAX;
+    deferred[i] =
+      gk_species_rhs_launch(app, gk_s, fin[i], fout[i], smom_out[i], defer_cfl, &dt_species[i]);
+    any_deferred = any_deferred || deferred[i];
+  }
+  for (int i = 0; i < app->num_species; ++i) {
+    if (deferred[i]) {
+      dt_species[i] = gk_species_rhs_collect_dt(app, &app->species[i], fin[i]);
+    }
+    dtmin = fmin(dtmin, dt_species[i]);
+  }
+  if (batch_cfl && any_deferred) {
+    app->n_batched_cfl_reduce += 1;
   }
   for (int i = 0; i < app->num_neut_species; ++i) {
     struct gk_neut_species *gkns = &app->neut_species[i];
@@ -3209,6 +3502,30 @@ gyrokinetic_rhs(
   app->stat.dfdt_dt_reduce_tm += gkyl_time_diff_now_sec(wtm);
 }
 
+struct gk_cg_bgk_imp_ctx {
+  gkyl_gyrokinetic_app *app;
+  const struct gkyl_array **fin;
+};
+
+static void
+gyrokinetic_rhs_implicit_bgk_prep_body(void *vctx)
+{
+  struct gk_cg_bgk_imp_ctx *c = vctx;
+  gkyl_gyrokinetic_app *app = c->app;
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gk_s = &app->species[i];
+    gk_species_bgk_moms_implicit(app, gk_s, &gk_s->bgk, c->fin[i]);
+  }
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gk_s = &app->species[i];
+    gk_species_bgk_cross_moms_implicit(app, gk_s, &gk_s->bgk, c->fin[i]);
+  }
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gk_s = &app->species[i];
+    gk_species_bgk_rhs_prep_implicit(app, gk_s, &gk_s->bgk);
+  }
+}
+
 void
 gyrokinetic_rhs_implicit(
   gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *fdot_args,
@@ -3221,6 +3538,56 @@ gyrokinetic_rhs_implicit(
   struct gkyl_array **fout_neut = fdot_args->fout_neut;
   struct gkyl_array ***smom_out = fdot_args->smom_out;
   struct gkyl_array ***smom_out_neut = fdot_args->smom_out_neut;
+
+  // Opt-in CUDA Graph fast path for single-GPU kinetic implicit BGK prep + zero-sync apply.
+  bool can_graph_imp = gk_cuda_graph_cache_enabled(app->cuda_graph_cache) && app->use_gpu &&
+                       app->num_neut_species == 0 && app->num_species > 0 &&
+                       app->num_species <= GK_CUDA_GRAPH_MAX_PTRS;
+  if (can_graph_imp) {
+    for (int i = 0; i < app->num_species; ++i) {
+      const struct gk_species *gks = &app->species[i];
+      if (gks->is_fluid || gks->info.is_static ||
+          (gks->bgk.collision_id == GKYL_BGK_COLLISIONS && gks->bgk.implicit_step &&
+           !gks->info.collisions.not_in_dfdt && gks->lte.correct_all_moms &&
+           !gkyl_gk_maxwellian_correct_is_fast_cu(gks->lte.corr_max))) {
+        can_graph_imp = false;
+        break;
+      }
+    }
+  }
+  if (can_graph_imp) {
+    for (int i = 0; i < app->num_species; ++i) {
+      app->species[i].lte.corr_stat_graph_slots_used = 0;
+    }
+    struct gk_cg_bgk_imp_ctx bctx = {.app = app, .fin = fin};
+    struct gk_cuda_graph_key key = {.phase_id = GK_CG_PHASE_IMPLICIT_BGK_PREP, .nptrs = 0};
+    for (int i = 0; i < app->num_species; ++i) {
+      key.ptrs[key.nptrs++] = (uintptr_t)fin[i];
+    }
+    bool graphed =
+      gk_cuda_graph_run(app->cuda_graph_cache, &key, gyrokinetic_rhs_implicit_bgk_prep_body, &bctx);
+    if (graphed) {
+      for (int i = 0; i < app->num_species; ++i) {
+        struct gk_species *gks = &app->species[i];
+        if (gks->bgk.collision_id == GKYL_BGK_COLLISIONS && gks->bgk.implicit_step &&
+            !gks->info.collisions.not_in_dfdt && gks->lte.correct_all_moms) {
+          gk_species_lte_record_graph_stats(app, &gks->lte, 1 + gks->bgk.num_cross_collisions);
+        }
+      }
+    }
+    for (int i = 0; i < app->num_species; ++i) {
+      struct gk_species *gks = &app->species[i];
+      gkyl_array_clear(fout[i], 0.0);
+      // Match the non-graph implicit step: the implicit update contributes no CFL rate, so cflrate
+      // is cleared and omega_cfl reduced from it (kept on the device; no host read-back needed).
+      gkyl_array_clear(gks->cflrate, 0.0);
+      gk_species_bgk_rhs_apply_implicit(app, gks, &gks->bgk, fin[i], dt, fout[i]);
+      gkyl_array_accumulate(gkyl_array_scale(fout[i], dt), 1.0, fin[i]);
+      gkyl_array_reduce_range(gks->omega_cfl, gks->cflrate, GKYL_MAX, &gks->local);
+      app->stat.n_species_omega_cfl += 1;
+    }
+    return;
+  }
 
   // Compute moments needed by various modules.
   for (int i = 0; i < app->num_species; ++i) {
@@ -3259,11 +3626,12 @@ gkyl_gyrokinetic_update(gkyl_gyrokinetic_app *app, double dt)
   struct gkyl_update_status status = app->update_func(app, dt);
   app->tcurr += status.dt_actual;
 
-  app->stat.time_loop_tm += gkyl_time_diff_now_sec(wst);
-  // Check for any CUDA errors during time step
+  // Synchronize device before closing outer step timer and checking CUDA errors.
   if (app->use_gpu) {
+    checkCuda(cudaDeviceSynchronize());
     checkCuda(cudaGetLastError());
   }
+  app->stat.time_loop_tm += gkyl_time_diff_now_sec(wst);
   return status;
 }
 
@@ -4434,13 +4802,26 @@ gyrokinetic_app_geometry_read_and_copy_surf(
   if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
     rstat.io_status =
       gkyl_comm_array_read(app->comm, &app->grid, &app->local, arr_host_doubled, fileNm.str);
+    gkyl_array_clear(arr_host, 0.0);
     gkyl_array_set_offset_range(arr_host, 1.0, arr_host_doubled, 0, &app->local);
-    gkyl_array_copy_range_to_range(
-      arr_host_doubled, arr_host_doubled, &app->local_upper_ghost[dir], &app->local_upper_skin[dir]
-    );
-    gkyl_array_set_offset_range(
-      arr_host, 1.0, arr_host_doubled, arr_host->ncomp, &app->local_upper_ghost[dir]
-    );
+    if (app->use_gpu) {
+      struct gkyl_array *arr_sync = mkarr(true, arr_host->ncomp, arr_host->size);
+      gkyl_array_copy(arr_sync, arr_host);
+      gkyl_comm_array_sync(app->comm, &app->local, &app->local_ext, arr_sync);
+      gkyl_array_copy(arr_host, arr_sync);
+      gkyl_array_release(arr_sync);
+    } else {
+      gkyl_comm_array_sync(app->comm, &app->local, &app->local_ext, arr_host);
+    }
+    if (app->local.upper[dir] == app->global.upper[dir]) {
+      gkyl_array_copy_range_to_range(
+        arr_host_doubled, arr_host_doubled, &app->local_upper_ghost[dir],
+        &app->local_upper_skin[dir]
+      );
+      gkyl_array_set_offset_range(
+        arr_host, 1.0, arr_host_doubled, arr_host->ncomp, &app->local_upper_ghost[dir]
+      );
+    }
     gkyl_array_copy(arr, arr_host);
 
   } else {
@@ -4451,6 +4832,104 @@ gyrokinetic_app_geometry_read_and_copy_surf(
     assert(false);
   }
   cstr_drop(&fileNm);
+}
+
+// Geometry type, numerical-equilibrium conventions and I/O metadata from the metadata of a
+// geometry file (also replayed from a geometry bundle, gk_geometry_bundle.c).
+void
+gyrokinetic_app_read_geometry_meta(
+  gkyl_gyrokinetic_app *app, const struct gkyl_array_header_info *hdr_in
+)
+{
+  struct gkyl_array_header_info hdr = *hdr_in;
+  // Read geometry ID from header.
+  struct gkyl_msgpack_map_elem elem_list[] = {
+    {.key = "geometry_type", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = 0},
+  };
+  int elem_list_len = sizeof(elem_list) / sizeof(elem_list[0]);
+  gkyl_msgpack_to_map_elem_list(
+    &(struct gkyl_msgpack_data){.meta = hdr.meta, .meta_sz = hdr.meta_size}, elem_list_len,
+    elem_list
+  );
+  app->gk_geom->geometry_id =
+    gkyl_msgpack_map_elem_get_uint(elem_list_len, elem_list, "geometry_type");
+
+  if ((app->gk_geom->geometry_id == GKYL_GEOMETRY_TOKAMAK) ||
+      (app->gk_geom->geometry_id == GKYL_GEOMETRY_MIRROR)) {
+    // Read other metadata for numerical equilibrium from header.
+    struct gkyl_msgpack_map_elem elem_list_numeq[] = {
+      {.key = "geqdsk_sign_convention", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = 0},
+    };
+    int elem_list_numeq_len = sizeof(elem_list) / sizeof(elem_list[0]);
+    gkyl_msgpack_to_map_elem_list(
+      &(struct gkyl_msgpack_data){.meta = hdr.meta, .meta_sz = hdr.meta_size}, elem_list_numeq_len,
+      elem_list_numeq
+    );
+    app->gk_geom->geqdsk_sign_convention = gkyl_msgpack_map_elem_get_uint(
+      elem_list_numeq_len, elem_list_numeq, "geqdsk_sign_convention"
+    );
+  }
+
+  if (app->gk_geom->geometry_id == GKYL_GEOMETRY_TOKAMAK) {
+    // Read other metadata for numerical equilibrium from header.
+    struct gkyl_msgpack_map_elem elem_list_numeq[] = {
+      {.key = "half_domain", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = 0},
+    };
+    int elem_list_numeq_len = sizeof(elem_list) / sizeof(elem_list[0]);
+    gkyl_msgpack_to_map_elem_list(
+      &(struct gkyl_msgpack_data){.meta = hdr.meta, .meta_sz = hdr.meta_size}, elem_list_numeq_len,
+      elem_list_numeq
+    );
+    app->gk_geom->half_domain =
+      gkyl_msgpack_map_elem_get_uint(elem_list_numeq_len, elem_list_numeq, "half_domain");
+  }
+
+  if (app->gk_geom->geometry_id == GKYL_GEOMETRY_TOKAMAK) {
+    struct gkyl_msgpack_map_elem convention[] = {
+      {.key = "equilibrium_cocos", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = 0},
+      {.key = "parallel_coordinate", .elem_type = GKYL_MP_STRING, .cval = NULL},
+    };
+    gkyl_msgpack_to_map_elem_list(
+      &(struct gkyl_msgpack_data){.meta = hdr.meta, .meta_sz = hdr.meta_size}, 2, convention
+    );
+    if (convention[0].uval != 0) {
+      struct gkyl_msgpack_map_elem theta_meta[] = {
+        {.key = "equilibrium_cocos", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = convention[0].uval},
+        {.key = "parallel_coordinate", .elem_type = GKYL_MP_STRING, .cval = convention[1].cval},
+      };
+      // Existing geometry owns its strings. Replace those values explicitly;
+      // only new keys may be appended by a metadata union.
+      int num_missing = 0;
+      for (int i = 0; i < (convention[1].cval ? 2 : 1); ++i) {
+        if (gkyl_msgpack_map_elem_has_key(
+              app->gk_geom->io_meta_basic_len, app->gk_geom->io_meta_basic, theta_meta[i].key
+            )) {
+          if (i == 0) {
+            gkyl_msgpack_map_elem_set_uint(
+              app->gk_geom->io_meta_basic_len, app->gk_geom->io_meta_basic, theta_meta[i].key,
+              theta_meta[i].uval
+            );
+          } else {
+            gkyl_msgpack_map_elem_set_string(
+              app->gk_geom->io_meta_basic_len, app->gk_geom->io_meta_basic, theta_meta[i].key,
+              theta_meta[i].cval
+            );
+          }
+        } else {
+          theta_meta[num_missing++] = theta_meta[i];
+        }
+      }
+      int lengths[] = {app->gk_geom->io_meta_basic_len, num_missing};
+      const struct gkyl_msgpack_map_elem *lists[] = {app->gk_geom->io_meta_basic, theta_meta};
+      int new_len;
+      struct gkyl_msgpack_map_elem *metadata =
+        gkyl_msgpack_map_elem_union(2, lengths, lists, &new_len);
+      gkyl_msgpack_map_elem_release(app->gk_geom->io_meta_basic_len, app->gk_geom->io_meta_basic);
+      app->gk_geom->io_meta_basic = metadata;
+      app->gk_geom->io_meta_basic_len = new_len;
+    }
+    gkyl_free((void *)convention[1].cval);
+  }
 }
 
 void
@@ -4473,98 +4952,7 @@ gkyl_gyrokinetic_app_read_geometry(
   {
     int status = gkyl_grid_sub_array_header_read_fp(&app->grid, &hdr, fp);
 
-    // Read geometry ID from header.
-    struct gkyl_msgpack_map_elem elem_list[] = {
-      {.key = "geometry_type", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = 0},
-    };
-    int elem_list_len = sizeof(elem_list) / sizeof(elem_list[0]);
-    gkyl_msgpack_to_map_elem_list(
-      &(struct gkyl_msgpack_data){.meta = hdr.meta, .meta_sz = hdr.meta_size}, elem_list_len,
-      elem_list
-    );
-    app->gk_geom->geometry_id =
-      gkyl_msgpack_map_elem_get_uint(elem_list_len, elem_list, "geometry_type");
-
-    if ((app->gk_geom->geometry_id == GKYL_GEOMETRY_TOKAMAK) ||
-        (app->gk_geom->geometry_id == GKYL_GEOMETRY_MIRROR)) {
-      // Read other metadata for numerical equilibrium from header.
-      struct gkyl_msgpack_map_elem elem_list_numeq[] = {
-        {.key = "geqdsk_sign_convention", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = 0},
-      };
-      int elem_list_numeq_len = sizeof(elem_list) / sizeof(elem_list[0]);
-      gkyl_msgpack_to_map_elem_list(
-        &(struct gkyl_msgpack_data){.meta = hdr.meta, .meta_sz = hdr.meta_size},
-        elem_list_numeq_len, elem_list_numeq
-      );
-      app->gk_geom->geqdsk_sign_convention = gkyl_msgpack_map_elem_get_uint(
-        elem_list_numeq_len, elem_list_numeq, "geqdsk_sign_convention"
-      );
-    }
-
-    if (app->gk_geom->geometry_id == GKYL_GEOMETRY_TOKAMAK) {
-      // Read other metadata for numerical equilibrium from header.
-      struct gkyl_msgpack_map_elem elem_list_numeq[] = {
-        {.key = "half_domain", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = 0},
-      };
-      int elem_list_numeq_len = sizeof(elem_list) / sizeof(elem_list[0]);
-      gkyl_msgpack_to_map_elem_list(
-        &(struct gkyl_msgpack_data){.meta = hdr.meta, .meta_sz = hdr.meta_size},
-        elem_list_numeq_len, elem_list_numeq
-      );
-      app->gk_geom->half_domain =
-        gkyl_msgpack_map_elem_get_uint(elem_list_numeq_len, elem_list_numeq, "half_domain");
-    }
-
-    if (app->gk_geom->geometry_id == GKYL_GEOMETRY_TOKAMAK) {
-      struct gkyl_msgpack_map_elem convention[] = {
-        {.key = "equilibrium_cocos", .elem_type = GKYL_MP_UNSIGNED_INT, .uval = 0},
-        {.key = "parallel_coordinate", .elem_type = GKYL_MP_STRING, .cval = NULL},
-      };
-      gkyl_msgpack_to_map_elem_list(
-        &(struct gkyl_msgpack_data){.meta = hdr.meta, .meta_sz = hdr.meta_size}, 2, convention
-      );
-      if (convention[0].uval != 0) {
-        struct gkyl_msgpack_map_elem theta_meta[] = {
-          {
-            .key = "equilibrium_cocos",
-            .elem_type = GKYL_MP_UNSIGNED_INT,
-            .uval = convention[0].uval,
-          },
-          {.key = "parallel_coordinate", .elem_type = GKYL_MP_STRING, .cval = convention[1].cval},
-        };
-        // Existing geometry owns its strings. Replace those values explicitly;
-        // only new keys may be appended by a metadata union.
-        int num_missing = 0;
-        for (int i = 0; i < (convention[1].cval ? 2 : 1); ++i) {
-          if (gkyl_msgpack_map_elem_has_key(
-                app->gk_geom->io_meta_basic_len, app->gk_geom->io_meta_basic, theta_meta[i].key
-              )) {
-            if (i == 0) {
-              gkyl_msgpack_map_elem_set_uint(
-                app->gk_geom->io_meta_basic_len, app->gk_geom->io_meta_basic, theta_meta[i].key,
-                theta_meta[i].uval
-              );
-            } else {
-              gkyl_msgpack_map_elem_set_string(
-                app->gk_geom->io_meta_basic_len, app->gk_geom->io_meta_basic, theta_meta[i].key,
-                theta_meta[i].cval
-              );
-            }
-          } else {
-            theta_meta[num_missing++] = theta_meta[i];
-          }
-        }
-        int lengths[] = {app->gk_geom->io_meta_basic_len, num_missing};
-        const struct gkyl_msgpack_map_elem *lists[] = {app->gk_geom->io_meta_basic, theta_meta};
-        int new_len;
-        struct gkyl_msgpack_map_elem *metadata =
-          gkyl_msgpack_map_elem_union(2, lengths, lists, &new_len);
-        gkyl_msgpack_map_elem_release(app->gk_geom->io_meta_basic_len, app->gk_geom->io_meta_basic);
-        app->gk_geom->io_meta_basic = metadata;
-        app->gk_geom->io_meta_basic_len = new_len;
-      }
-      gkyl_free((void *)convention[1].cval);
-    }
+    gyrokinetic_app_read_geometry_meta(app, &hdr);
 
     gkyl_grid_sub_array_header_release(&hdr);
   }
@@ -4790,6 +5178,9 @@ gkyl_gyrokinetic_app_from_file_field(gkyl_gyrokinetic_app *app, const char *fnam
     if (app->use_gpu) {
       gkyl_array_copy(app->field->phi_smooth, app->field->phi_host);
     }
+    if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+      app->tcurr = rstat.stime;
+    }
   }
 
   return rstat;
@@ -4798,9 +5189,19 @@ gkyl_gyrokinetic_app_from_file_field(gkyl_gyrokinetic_app *app, const char *fnam
 struct gkyl_app_restart_status
 gkyl_gyrokinetic_app_from_file_species(gkyl_gyrokinetic_app *app, int sidx, const char *fname)
 {
-  struct gkyl_app_restart_status rstat = header_from_file(app, fname);
-
   struct gk_species *gk_s = &app->species[sidx];
+
+  // Flush any pending asynchronous writes before reading the header so an
+  // in-process write-then-read sees the committed file rather than ENOENT or a
+  // stale header from an earlier frame.
+  enum gkyl_array_rio_status async_status = gk_species_async_flush(gk_s, "reading a file");
+  if (async_status != GKYL_ARRAY_RIO_SUCCESS) {
+    struct gkyl_app_restart_status rstat = {0};
+    rstat.io_status = async_status;
+    return rstat;
+  }
+
+  struct gkyl_app_restart_status rstat = header_from_file(app, fname);
 
   if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
     rstat.io_status = gk_species_read(app, gk_s, fname);
@@ -4809,7 +5210,10 @@ gkyl_gyrokinetic_app_from_file_species(gkyl_gyrokinetic_app *app, int sidx, cons
       if (gk_s->time_rate_diags) {
         gk_integ_moms_clear_dt(&gk_s->fdot_integ_moms, gk_s->fdot_mom_old, gk_s->fdot_mom_new);
       }
-      gk_species_source_calc(app, gk_s, &gk_s->src, gk_s->lte.f_lte, 0.0);
+      gk_species_lte_acquire(app, gk_s);
+      gk_species_source_calc(app, gk_s, &gk_s->src, 0.0);
+      gk_species_lte_reclaim(app, gk_s);
+      app->tcurr = rstat.stime;
     }
   }
 
@@ -4835,6 +5239,7 @@ gkyl_gyrokinetic_app_from_file_neut_species(gkyl_gyrokinetic_app *app, int sidx,
         gk_integ_moms_clear_dt(&gkns->fdot_integ_moms, gkns->fdot_mom_old, gkns->fdot_mom_new);
       }
       gk_neut_species_source_calc(app, gkns, &gkns->src, gkns->lte.f_lte, 0.0);
+      app->tcurr = rstat.stime;
     }
   }
 
@@ -4930,7 +5335,7 @@ gkyl_gyrokinetic_app_from_frame_neut_species(gkyl_gyrokinetic_app *app, int sidx
 struct gkyl_app_restart_status
 gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
 {
-  struct gkyl_app_restart_status rstat = {.io_status = GKYL_ARRAY_RIO_SUCCESS};
+  struct gkyl_app_restart_status rstat = {.io_status = GKYL_ARRAY_RIO_SUCCESS, .frame = frame};
   for (int i = 0; i < app->num_neut_species; i++) {
     if (app->neut_species[i].info.is_static) {
       gk_neut_species_apply_ic(app, &app->neut_species[i], 0.0);
@@ -4968,6 +5373,8 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
   }
 
   if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+    // Resume the app clock at the frame time (the neutral cross ICs above set it to 0).
+    app->tcurr = rstat.stime;
     // Compute the fields and apply BCs.
     struct gkyl_array *distf[app->num_species];
     struct gkyl_array **bflux[app->num_species];
@@ -4985,8 +5392,12 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
       // this may require removing 'const' from a lot of places.
       gyrokinetic_calc_field(app, rstat.stime, (const struct gkyl_array **)distf);
     } else {
-      // Read the t=0 field.
-      gkyl_gyrokinetic_app_from_frame_field(app, 0);
+      // Read the t=0 field, keeping the app clock at the frame time.
+      struct gkyl_app_restart_status f_rstat = gkyl_gyrokinetic_app_from_frame_field(app, 0);
+      app->tcurr = rstat.stime;
+      if (f_rstat.io_status != GKYL_ARRAY_RIO_SUCCESS) {
+        rstat.io_status = f_rstat.io_status;
+      }
     }
 
     // Apply boundary conditions.
@@ -5062,18 +5473,15 @@ gkyl_gyrokinetic_app_release_geom(gkyl_gyrokinetic_app *app)
 void
 gkyl_gyrokinetic_app_release(gkyl_gyrokinetic_app *app)
 {
+  gk_cuda_graph_cache_release(app->cuda_graph_cache);
+  app->cuda_graph_cache = 0;
+
   gyrokinetic_fdot_args_release(&app->fdot_args);
 
-  gkyl_array_release(app->jacobtot_inv_weak);
-  gkyl_array_release(app->delta_ts_x_lo);
-  gkyl_array_release(app->delta_ts_x_up);
-  gkyl_gk_geometry_release(app->gk_geom);
-  gkyl_dg_geom_release(app->dg_geom);
-  gkyl_gk_dg_geom_release(app->gk_dg_geom);
+  // Release solver objects before geometry: field and species teardown inspect
+  // app->gk_geom (e.g. app->gk_geom->has_LCFS).
   gk_field_release(app, app->field);
   gk_eirene_release(app, app->eirene);
-
-  gkyl_position_map_release(app->position_map);
 
   for (int i = 0; i < app->num_species; ++i) {
     gk_species_release(app, &app->species[i]);
@@ -5090,6 +5498,14 @@ gkyl_gyrokinetic_app_release(gkyl_gyrokinetic_app *app)
     gkyl_free(app->neut_species);
   }
 
+  gkyl_array_release(app->jacobtot_inv_weak);
+  gkyl_array_release(app->delta_ts_x_lo);
+  gkyl_array_release(app->delta_ts_x_up);
+  gkyl_gk_geometry_release(app->gk_geom);
+  gkyl_dg_geom_release(app->dg_geom);
+  gkyl_gk_dg_geom_release(app->gk_dg_geom);
+  gkyl_position_map_release(app->position_map);
+
   for (int dir = 0; dir < app->cdim; ++dir) {
     gkyl_rect_decomp_release(app->decomp_plane[dir]);
     gkyl_comm_release(app->comm_plane[dir]);
@@ -5104,6 +5520,8 @@ gkyl_gyrokinetic_app_release(gkyl_gyrokinetic_app *app)
   }
 
   gkyl_dynvec_release(app->dts);
+  gkyl_mat_mm_mem_release(app->ts_mm_mem);
+  gkyl_twistshift_dg_ws_release(app->ts_ws);
   gk_app_balance_release(&app->gkbal);
 
   gkyl_msgpack_map_elem_release(app->io_meta_basic_len, app->io_meta_basic);
@@ -5122,6 +5540,7 @@ gkyl_gyrokinetic_app_reset_cfl_frac_omegaH(
 {
   double new_cfl_frac_omegaH = fabs(cfl_frac_omegaH) < 1e-16 ? 1.7 : cfl_frac_omegaH;
   app->cfl_omegaH = new_cfl_frac_omegaH;
+  gk_cuda_graph_cache_invalidate(app->cuda_graph_cache);
 }
 
 void
@@ -5132,6 +5551,7 @@ gkyl_gyrokinetic_app_reset_species_fdot_multiplier(
 {
   struct gk_species *gks = gk_find_species(app, species_name);
   gk_species_fdot_multiplier_reset(app, tm, gks, &gks->fdot_mult, fdot_mult_inp);
+  gk_cuda_graph_cache_invalidate(app->cuda_graph_cache);
 }
 
 void
@@ -5142,6 +5562,7 @@ gkyl_gyrokinetic_app_reset_species_collisionless(
 {
   struct gk_species *gks = gk_find_species(app, species_name);
   gk_species_collisionless_reset(app, tm, gks, &gks->collisionless, gkcls_inp);
+  gk_cuda_graph_cache_invalidate(app->cuda_graph_cache);
 }
 
 void
@@ -5152,6 +5573,7 @@ gkyl_gyrokinetic_app_reset_species_positivity(
 {
   struct gk_species *gks = gk_find_species(app, species_name);
   gk_species_positivity_reset(app, tm, gks, &gks->positivity, pos_inp);
+  gk_cuda_graph_cache_invalidate(app->cuda_graph_cache);
 }
 
 void
@@ -5166,4 +5588,5 @@ gkyl_gyrokinetic_app_reset_field(
   } else {
     app->calc_field_func = gyrokinetic_calc_field_disabled;
   }
+  gk_cuda_graph_cache_invalidate(app->cuda_graph_cache);
 }

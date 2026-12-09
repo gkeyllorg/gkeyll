@@ -1,17 +1,127 @@
+// Tests of gk_geometry.c: the reciprocal geometry fields of a deflated (1x, 2x) geometry are weak
+// inverses of their deflated fields, P(J*J_inv) = 1 in every cell, plus Miller/COCOS geometry
+// query tests.
 #include <acutest.h>
 
+#include <gkyl_array.h>
+#include <gkyl_array_ops.h>
+#include <gkyl_basis.h>
+#include <gkyl_dg_bin_ops.h>
+#include <gkyl_gen_miller_eqdsk_priv.h>
 #include <gkyl_gk_geometry.h>
 #include <gkyl_gk_geometry_mapc2p.h>
+#include <gkyl_gk_geometry_mirror.h>
 #include <gkyl_nodal_ops.h>
-#include <gkyl_rect_decomp.h>
-#include <gkyl_gen_miller_eqdsk_priv.h>
+#include <gkyl_position_map.h>
 #include <gkyl_proj_on_basis.h>
-#include <gkyl_array_ops.h>
+#include <gkyl_range.h>
+#include <gkyl_rect_decomp.h>
+#include <gkyl_rect_grid.h>
+
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+static const double weak_roundtrip_tol = 4e-15;
+
+// Non-axisymmetric paraxial mirror exercising 1x, 2x, and 3x geometry deflation weak inverses.
+static void
+mirror_ellipse_mapc2p(double t, const double *xc, double *GKYL_RESTRICT xp, void *ctx)
+{
+  double bz = 0.5 * (1.0 + 9.0 * xc[2] * xc[2]);
+  double radius = xc[0] * (1.0 + 0.3 * cos(2.0 * xc[1])) * sqrt(0.5 / bz);
+  xp[0] = radius * cos(xc[1]);
+  xp[1] = radius * sin(xc[1]);
+  xp[2] = xc[2];
+}
+
+static void
+mirror_ellipse_bfield(double t, const double *xc, double *GKYL_RESTRICT fout, void *ctx)
+{
+  double bz = 0.5 * (1.0 + 9.0 * xc[2] * xc[2]), radius = xc[0] * sqrt(0.5 / bz);
+  double dbz = 9.0 * xc[2];
+  fout[0] = -0.5 * radius * dbz * cos(xc[1]);
+  fout[1] = -0.5 * radius * dbz * sin(xc[1]);
+  fout[2] = bz;
+}
+
+static double
+weak_roundtrip_error(
+  const struct gkyl_basis *basis, const struct gkyl_range *local, const struct gkyl_array *fld,
+  const struct gkyl_array *fld_inv
+)
+{
+  struct gkyl_array *prod = gkyl_array_new(GKYL_DOUBLE, basis->num_basis, fld->size);
+  gkyl_dg_mul_op_range(basis, 0, prod, 0, fld, 0, fld_inv, local);
+  double one_0 = pow(sqrt(2.0), basis->ndim), err_max = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, local);
+  while (gkyl_range_iter_next(&iter)) {
+    const double *p = gkyl_array_cfetch(prod, gkyl_range_idx(local, iter.idx));
+    for (int k = 0; k < basis->num_basis; ++k) {
+      err_max = fmax(err_max, fabs(p[k] - (k == 0 ? one_0 : 0.0)) / one_0);
+    }
+  }
+  gkyl_array_release(prod);
+  return err_max;
+}
+
+static void
+test_deflate_weak_inverse_mapc2p(void)
+{
+  double r_lo = 0.005, r_hi = 0.015, th0 = M_PI / 4.0;
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    struct gkyl_rect_grid grid;
+    if (cdim == 1) {
+      gkyl_rect_grid_init(&grid, 1, (double[]){-1.0}, (double[]){1.0}, (int[]){12});
+    } else if (cdim == 2) {
+      gkyl_rect_grid_init(&grid, 2, (double[]){r_lo, -1.0}, (double[]){r_hi, 1.0}, (int[]){4, 12});
+    } else {
+      gkyl_rect_grid_init(
+        &grid, 3, (double[]){r_lo, th0 - 0.1, -1.0}, (double[]){r_hi, th0 + 0.1, 1.0},
+        (int[]){4, 2, 12}
+      );
+    }
+    struct gkyl_gk_geometry_inp inp = {
+      .geometry_id = GKYL_GEOMETRY_MAPC2P,
+      .mapc2p = mirror_ellipse_mapc2p,
+      .bfield_func = mirror_ellipse_bfield,
+      .world = {cdim == 1 ? 0.5 * (r_lo + r_hi) : th0, th0},
+    };
+    gkyl_cart_modal_serendip(&inp.basis, cdim, 1);
+    gkyl_create_grid_ranges(&grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+    inp.grid = inp.geo_grid = grid;
+    inp.geo_basis = inp.basis;
+    inp.global = inp.geo_local = inp.geo_global = inp.local;
+    inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
+    inp.position_map = gkyl_position_map_null_new();
+    if (cdim < 3) {
+      inp.geo_grid = gkyl_gk_geometry_augment_grid(grid, inp);
+      gkyl_cart_modal_serendip(&inp.geo_basis, 3, 1);
+      gkyl_create_grid_ranges(&inp.geo_grid, (int[]){1, 1, 1}, &inp.geo_global_ext, &inp.geo_global);
+      inp.geo_local = inp.geo_global;
+      inp.geo_local_ext = inp.geo_global_ext;
+    }
+    struct gk_geometry *g3 = gkyl_gk_geometry_mapc2p_new(&inp);
+    struct gk_geometry *geo = cdim < 3 ? gkyl_gk_geometry_deflate(g3, &inp) :
+                                         gkyl_gk_geometry_acquire(g3);
+    gkyl_gk_geometry_release(g3);
+
+    const struct gkyl_array *f[3] = {
+      geo->geo_corn.bmag, geo->geo_int.jacobgeo, geo->geo_int.jacobtot
+    };
+    const struct gkyl_array *fi[3] = {
+      geo->geo_corn.bmag_inv, geo->geo_int.jacobgeo_inv, geo->geo_int.jacobtot_inv
+    };
+    for (int i = 0; i < 3; ++i) {
+      TEST_CHECK(weak_roundtrip_error(&geo->basis, &geo->local, f[i], fi[i]) <= weak_roundtrip_tol);
+    }
+    gkyl_gk_geometry_release(geo);
+    gkyl_position_map_release(inp.position_map);
+  }
+}
 
 static void
 miller_shape_constant(double t, const double *xc, double *GKYL_RESTRICT out, void *ctx)
@@ -511,6 +621,7 @@ test_metadata_growth(void)
 }
 
 TEST_LIST = {
+  {"test_deflate_weak_inverse_mapc2p", test_deflate_weak_inverse_mapc2p},
   {"gk_geo_world_slice", test_world_slice},
   {"gk_geo_metadata_growth", test_metadata_growth},
   {"gk_geo_modal_queries", test_modal_queries},

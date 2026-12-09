@@ -59,6 +59,12 @@ struct gkyl_gyrokinetic_cross_prim_moms_bgk {
   gyrokinetic_cross_prim_moms_bgk_t
     cross_prim_moms_calc; // a pointer to the cross primitive moments kernel
 
+  // Identity of the configuration/velocity bases (used by the non-RDC fast path).
+  enum gkyl_basis_type b_type;
+  int cdim;
+  int vdim;
+  int poly_order;
+
   struct gkyl_gyrokinetic_cross_prim_moms_bgk *on_dev;
 };
 
@@ -75,6 +81,16 @@ gkyl_gyrokinetic_cross_prim_moms_bgk *gkyl_gyrokinetic_cross_prim_moms_bgk_cu_de
  * Host-side wrappers for cross BGK moments operations on device
  */
 void gkyl_gyrokinetic_cross_prim_moms_bgk_advance_cu(
+  gkyl_gyrokinetic_cross_prim_moms_bgk *up, const struct gkyl_range *conf_rng, double delta_sr,
+  double betap1, double m_self, const struct gkyl_array *prim_moms_self, double m_other,
+  const struct gkyl_array *prim_moms_other, struct gkyl_array *prim_moms_cross
+);
+
+// Self-contained non-RDC fast path (gk_neut_rad_bgk_fast_cu.cu).
+bool gkyl_gyrokinetic_cross_prim_moms_bgk_has_fast_cu(
+  enum gkyl_basis_type b_type, int cdim, int vdim, int poly_order
+);
+bool gkyl_gyrokinetic_cross_prim_moms_bgk_advance_fast_cu(
   gkyl_gyrokinetic_cross_prim_moms_bgk *up, const struct gkyl_range *conf_rng, double delta_sr,
   double betap1, double m_self, const struct gkyl_array *prim_moms_self, double m_other,
   const struct gkyl_array *prim_moms_other, struct gkyl_array *prim_moms_cross

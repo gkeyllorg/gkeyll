@@ -48,8 +48,9 @@ struct gkyl_dg_vlasov_inp {
   const struct gkyl_array
     *conf_flux_surf; // Modal expansion of fluxes at configuration space surfaces.
   const struct gkyl_array *vel_flux_surf; // Modal expansion of fluxes at velocity space surfaces.
-  const struct gkyl_array *
-    f_no_J; // Distribution function without velocity-space Jacobian. Used by magnetic field updates.
+  const struct gkyl_array
+    *f_no_J; // Distribution function without velocity-space Jacobian, used by the magnetic
+  // field updates; NULL on the identity velocity map, where the input f is used.
   bool use_lo; // bool to determine if using high-order kernels for non-canonical Hamiltonian models.
   bool use_gpu; // bool to determine if on GPU.
 };

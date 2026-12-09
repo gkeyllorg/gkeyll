@@ -2022,12 +2022,12 @@ gkyl_gyrokinetic_multib_update(gkyl_gyrokinetic_multib_app *app, double dt)
   struct gkyl_update_status status = gyrokinetic_multib_update_ssp_rk3(app, dt);
   app->tcurr += status.dt_actual;
 
-  app->stat.time_loop_tm += gkyl_time_diff_now_sec(wst);
-
-  // Check for any CUDA errors during time step
+  // Synchronize device before closing outer step timer and checking CUDA errors.
   if (app->use_gpu) {
+    checkCuda(cudaDeviceSynchronize());
     checkCuda(cudaGetLastError());
   }
+  app->stat.time_loop_tm += gkyl_time_diff_now_sec(wst);
 
   return status;
 }

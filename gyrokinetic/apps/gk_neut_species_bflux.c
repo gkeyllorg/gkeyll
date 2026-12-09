@@ -140,7 +140,9 @@ gk_neut_species_bflux_get_flux_enabled(
 )
 {
   int b = gk_neut_species_bflux_idx(bflux, dir, edge);
-  gkyl_array_copy_range_to_range(out, bflux->flux[b], out_rng, bflux->boundaries_phase_ghost[b]);
+  gkyl_array_copy_range_to_range(
+    out, bflux->flux[b], out_rng, &bflux->boundaries_phase_ghost_nosub[b]
+  );
 }
 
 static void

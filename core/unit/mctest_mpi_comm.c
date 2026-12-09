@@ -7,6 +7,7 @@
 #include <mpi.h>
 #include <stc/cstr.h>
 
+#include <gkyl_array_ops.h>
 #include <gkyl_array_rio.h>
 #include <gkyl_comm_io.h>
 #include <gkyl_elem_type_priv.h>
@@ -1662,6 +1663,84 @@ mpi_bcast_2d_host_ho()
   }
 }
 
+static void
+mpi_comm_sync_overlap_check(bool sync_corners, bool use_gpu)
+{
+  int sz = 1, rank = 0;
+  MPI_Comm_size(MPI_COMM_WORLD, &sz);
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  int cuts[2] = {sz == 4 ? 2 : sz, sz == 4 ? 2 : 1};
+  struct gkyl_range global, loc, ext;
+  gkyl_range_init(&global, 2, (int[]){1, 1}, (int[]){8 * cuts[0], 6 * cuts[1]});
+  struct gkyl_rect_decomp *decomp = gkyl_rect_decomp_new_from_cuts(2, cuts, &global);
+  struct gkyl_comm *comm = gkyl_mpi_comm_new(&(struct gkyl_mpi_comm_inp){
+    .mpi_comm = MPI_COMM_WORLD,
+    .decomp = decomp,
+    .sync_corners = sync_corners,
+  });
+  gkyl_create_ranges(&decomp->ranges[rank], (int[]){1, 1}, &ext, &loc);
+
+  struct gkyl_array *init = gkyl_array_new(GKYL_DOUBLE, 3, ext.volume),
+                    *ref = use_gpu ? gkyl_array_cu_dev_new(GKYL_DOUBLE, 3, ext.volume) :
+                                     gkyl_array_new(GKYL_DOUBLE, 3, ext.volume),
+                    *got = use_gpu ? gkyl_array_cu_dev_new(GKYL_DOUBLE, 3, ext.volume) :
+                                     gkyl_array_new(GKYL_DOUBLE, 3, ext.volume),
+                    *ref_h = gkyl_array_new(GKYL_DOUBLE, 3, ext.volume),
+                    *got_h = gkyl_array_new(GKYL_DOUBLE, 3, ext.volume);
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, &ext);
+  while (gkyl_range_iter_next(&it)) {
+    double *v = gkyl_array_fetch(init, gkyl_range_idx(&ext, it.idx));
+    bool in = gkyl_range_contains_idx(&loc, it.idx);
+    for (int c = 0; c < 3; ++c) {
+      v[c] = in ? 1000.0 * rank + 10.0 * it.idx[0] + it.idx[1] + 0.1 * c : -1.0;
+    }
+  }
+  gkyl_array_copy(ref, init);
+  gkyl_array_copy(got, init);
+  TEST_CHECK(0 == gkyl_comm_array_sync_wait(comm)); // wait without begin is a no-op
+  TEST_CHECK(0 == gkyl_comm_array_sync(comm, &loc, &ext, ref));
+  TEST_CHECK(0 == gkyl_comm_array_sync_begin(comm, &loc, &ext, got));
+  gkyl_array_scale_range(got, 2.0, &loc); // interior mutation during overlap
+  TEST_CHECK(0 == gkyl_comm_array_sync_wait(comm));
+  gkyl_array_copy(ref_h, ref);
+  gkyl_array_copy(got_h, got);
+
+  gkyl_range_iter_init(&it, &ext);
+  while (gkyl_range_iter_next(&it)) {
+    if (!gkyl_range_contains_idx(&loc, it.idx)) {
+      long l = gkyl_range_idx(&ext, it.idx);
+      const double *a = gkyl_array_cfetch(got_h, l), *b = gkyl_array_cfetch(ref_h, l);
+      for (int c = 0; c < 3; ++c) {
+        TEST_CHECK(a[c] == b[c]);
+      }
+    }
+  }
+  gkyl_array_release(init);
+  gkyl_array_release(ref);
+  gkyl_array_release(got);
+  gkyl_array_release(ref_h);
+  gkyl_array_release(got_h);
+  gkyl_comm_release(comm);
+  gkyl_rect_decomp_release(decomp);
+}
+
+static void
+mpi_comm_sync_overlap_ho()
+{
+  mpi_comm_sync_overlap_check(false, false);
+  mpi_comm_sync_overlap_check(true, false);
+}
+
+#ifdef GKYL_HAVE_CUDA
+static void
+mpi_comm_sync_overlap_dev()
+{
+  mpi_comm_sync_overlap_check(false, true);
+  mpi_comm_sync_overlap_check(true, true);
+}
+#endif
+
 TEST_LIST = {
   {"mpi_0_ho", mpi_0_ho},
   {"mpi_1_ho", mpi_1_ho},
@@ -1704,6 +1783,10 @@ TEST_LIST = {
 
   {"mpi_bcast_1d_host_ho", mpi_bcast_1d_host_ho},
   {"mpi_bcast_2d_host_ho", mpi_bcast_2d_host_ho},
+  {"mpi_comm_sync_overlap_ho", mpi_comm_sync_overlap_ho},
+#ifdef GKYL_HAVE_CUDA
+  {"mpi_comm_sync_overlap_dev", mpi_comm_sync_overlap_dev},
+#endif
 
   {NULL, NULL}
 };

@@ -18,6 +18,7 @@ struct gkyl_dg_array_mask {
   double frac_threshold; // Fractional threshold, which is 0-1 for global fraction mask.
   const struct gkyl_range *
     mask_rng; // Pointer to range over which mask is applied (phase_rng for kinetic, conf_rng for fluid).
+  struct gkyl_range mask_rng_val; // By-value copy of *mask_rng for host/device kernel evaluation.
   int mask_rng_ndim; // Dimensionality of the mask's range.
   const struct gkyl_range *mask_rng_ext; // Pointer to extended range for mask allocation.
   const struct gkyl_range *conf_rng; // Configuration-space range.
@@ -65,7 +66,7 @@ eval_idx_ker_disabled(struct gkyl_dg_array_mask *mask, const int *idx)
 GKYL_CU_DH static bool
 eval_idx_ker_enabled(struct gkyl_dg_array_mask *mask, const int *idx)
 {
-  long linidx = gkyl_range_idx(mask->mask_rng, idx);
+  long linidx = gkyl_range_idx(&mask->mask_rng_val, idx);
   const double *mask_c = (const double *)gkyl_array_cfetch(mask->mask_arr, linidx);
   return *mask_c > 0; // Returns true if the mask is true.
 }

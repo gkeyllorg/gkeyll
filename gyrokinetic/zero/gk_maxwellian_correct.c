@@ -1,4 +1,6 @@
 #include <math.h>
+#include <stdint.h>
+#include <string.h>
 
 #include <gkyl_alloc.h>
 #include <gkyl_array.h>
@@ -92,8 +94,43 @@ gkyl_gk_maxwellian_correct_inew(const struct gkyl_gk_maxwellian_correct_inp *inp
     .use_gpu = inp->use_gpu,
   };
   up->proj_max = gkyl_gk_maxwellian_proj_on_basis_inew(&inp_proj);
+  up->fast_cu = 0;
+#ifdef GKYL_HAVE_CUDA
+  if (up->use_gpu) {
+    up->fast_cu = gk_max_correct_fast_cu_new(inp, up->proj_max);
+  }
+#endif
 
   return up;
+}
+
+bool
+gkyl_gk_maxwellian_correct_is_fast_cu(const struct gkyl_gk_maxwellian_correct *up)
+{
+  return up && up->use_gpu && up->fast_cu != 0;
+}
+
+void
+gkyl_gk_maxwellian_correct_proj_and_correct_async_cu(
+  struct gkyl_gk_maxwellian_correct *up, struct gkyl_array *f_max,
+  const struct gkyl_array *moms_target, const struct gkyl_range *phase_range,
+  const struct gkyl_range *conf_range, struct gk_max_correct_dev_status *status_slot_dev
+)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (up && up->fast_cu) {
+    // Deferred (zero-sync) fused path. Failure handling is per cell: a cell that turns
+    // non-positive or hits max_iter is reprojected from the target moments on its own when
+    // !use_last_converged, while converged cells keep their correction. The synchronous
+    // gkyl_gk_maxwellian_correct_all_moments below restores the reference all-cells reprojection.
+    gk_max_correct_fast_cu_advance_async(
+      up->fast_cu, f_max, moms_target, phase_range, conf_range, true, up->eps, up->max_iter,
+      up->use_last_converged, status_slot_dev
+    );
+    return;
+  }
+#endif
+  assert(false);
 }
 
 struct gkyl_gk_maxwellian_correct_status
@@ -102,6 +139,50 @@ gkyl_gk_maxwellian_correct_all_moments(
   const struct gkyl_range *phase_range, const struct gkyl_range *conf_range
 )
 {
+#ifdef GKYL_HAVE_CUDA
+  if (up->fast_cu) {
+    struct gkyl_gk_maxwellian_correct_status st = gk_max_correct_fast_cu_advance(
+      up->fast_cu, f_max, moms_target, phase_range, conf_range, false, up->eps, up->max_iter,
+      up->use_last_converged
+    );
+    // Match the reference iteration: if any cell failed and we are not keeping the last iterate,
+    // every cell is reprojected from the target moments (the fused kernel only resets the failed
+    // cells), then the moments of the new projection are recomputed. Note the Gkeyll convention:
+    // status.iter_converged == true means the correction FAILED (it holds corr_status).
+    bool nonempty = phase_range && conf_range && phase_range->volume > 0 && conf_range->volume > 0;
+    if (nonempty && st.iter_converged && !up->use_last_converged) {
+      gkyl_gk_maxwellian_proj_on_basis_advance(
+        up->proj_max, phase_range, conf_range, moms_target, false, f_max
+      );
+      if (up->bimaxwellian) {
+        gkyl_gk_bimaxwellian_moments_advance(
+          up->moments_up, phase_range, conf_range, f_max, up->moms_iter
+        );
+      } else {
+        gkyl_gk_maxwellian_moments_advance(
+          up->moments_up, phase_range, conf_range, f_max, up->moms_iter
+        );
+      }
+      gkyl_gk_maxwellian_correct_all_moments_abs_diff_cu(
+        conf_range, up->num_comp, up->num_conf_basis, moms_target, up->moms_iter, up->abs_diff_moms
+      );
+      gkyl_array_reduce_range(up->error_cu, up->abs_diff_moms, GKYL_MAX, conf_range);
+      gkyl_cu_memcpy(up->error, up->error_cu, sizeof(double[up->num_comp]), GKYL_CU_MEMCPY_D2H);
+      for (int i = 0; i < up->num_comp; ++i) {
+        // Preserve NaN reported by the fused kernel's NaN-dominant reduction (array_reduce uses
+        // fmax under --use_fast_math, which silently drops NaNs). Bit-test avoids -ffast-math elision.
+        uint64_t bits = 0;
+        memcpy(&bits, &st.error[i], sizeof(bits));
+        bool st_is_nan = ((bits & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL) &&
+                         ((bits & 0x000fffffffffffffULL) != 0ULL);
+        if (!st_is_nan) {
+          st.error[i] = up->error[i];
+        }
+      }
+    }
+    return st;
+  }
+#endif
   int num_comp = up->num_comp;
   int nc = up->num_conf_basis;
   double tol = up->eps; // tolerance of the iterative scheme
@@ -332,6 +413,11 @@ gkyl_gk_maxwellian_correct_release(gkyl_gk_maxwellian_correct *up)
   if (up->use_gpu) {
     gkyl_array_release(up->abs_diff_moms);
     gkyl_cu_free(up->error_cu);
+#ifdef GKYL_HAVE_CUDA
+    if (up->fast_cu) {
+      gk_max_correct_fast_cu_release(up->fast_cu);
+    }
+#endif
   }
   gkyl_free(up->error);
 
@@ -342,6 +428,18 @@ gkyl_gk_maxwellian_correct_release(gkyl_gk_maxwellian_correct *up)
 }
 
 #ifndef GKYL_HAVE_CUDA
+
+void
+gk_max_correct_fast_cu_decode_status(
+  const struct gk_max_correct_dev_status *dev_st, int num_comp,
+  struct gkyl_gk_maxwellian_correct_status *out
+)
+{
+  (void)dev_st;
+  (void)num_comp;
+  (void)out;
+  assert(false);
+}
 
 void
 gkyl_gk_maxwellian_correct_all_moments_abs_diff_cu(

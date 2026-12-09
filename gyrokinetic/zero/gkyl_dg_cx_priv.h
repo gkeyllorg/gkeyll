@@ -41,6 +41,7 @@ struct gkyl_dg_cx {
 
   uint32_t flags;
   dg_cx_react_ratef_t react_rate; // pointer to reaction rate kernel
+  bool use_direct_cu; // true when the self-contained direct GPU kernels are selected
 
   struct gkyl_dg_cx *on_dev; // pointer to itself or device data
 };

@@ -35,6 +35,7 @@ struct gkyl_vlasov_lte_correct {
 
   struct gkyl_vlasov_lte_moments *moments_up;
   struct gkyl_vlasov_lte_proj_on_basis *proj_lte;
+  bool owns_proj_lte; // false if proj_lte was borrowed from the caller
 
   double *error; // Maximum error of each moment over the cells being corrected.
   double eps; // tolerance for the iterator
@@ -84,3 +85,10 @@ vlasov_lte_correct_cell_errors(
     abs_diff[c] = mask[0] > 0.0 ? err[c] : 0.0;
   }
 }
+
+void gkyl_vlasov_lte_correct_iter_step_cu(
+  const struct gkyl_range *conf_range, int num_comp, int nc, double tol, bool save_init,
+  const struct gkyl_array *moms_target, struct gkyl_array *moms_iter, struct gkyl_array *d_moms,
+  struct gkyl_array *abs_diff_init, struct gkyl_array *corr_mask, struct gkyl_array *abs_diff_moms,
+  double *error_cu
+);

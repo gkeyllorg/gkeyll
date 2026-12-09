@@ -112,14 +112,15 @@ gkyl_gk_collisionless_passive_flux_surf_conf_cu_kernel(
 
         double *flux_surf_ghost_d = (double *)gkyl_array_fetch(flux_surf, loc_phase_ghost);
 
-        cflrate_ghost_d[0] = GKYL_MAX2(
-          cflrate_ghost_d[0],
-          up->flux_surf_edge_up[dir](
-            xc, up->phase_grid.dx, vmap_d, vmapSq_d, up->charge, up->mass, dgs_ghost, gkdgs_ghost,
-            bmag_d, jacgeo_rat_surf_skin, jacgeo_rat_surf_ghost, speeds_skin, speeds_ghost, f_skin,
-            f_ghost, flux_surf_ghost_d
-          )
+        double cflrate_edge = up->flux_surf_edge_up[dir](
+          xc, up->phase_grid.dx, vmap_d, vmapSq_d, up->charge, up->mass, dgs_ghost, gkdgs_ghost,
+          bmag_d, jacgeo_rat_surf_skin, jacgeo_rat_surf_ghost, speeds_skin, speeds_ghost, f_skin,
+          f_ghost, flux_surf_ghost_d
         );
+        // Only physical upper domain boundary lacks a right-neighbor cell to account for this face in CFL.
+        if (idx[dir] == up->phase_grid.cells[dir]) {
+          cflrate_ghost_d[0] = GKYL_MAX2(cflrate_ghost_d[0], cflrate_edge);
+        }
       }
     }
     // No vpar loop: passive advection is conf-space only.
@@ -136,7 +137,7 @@ gkyl_gk_collisionless_passive_flux_surf_cu(
 )
 {
   gkyl_gk_collisionless_passive_flux_surf_conf_cu_kernel<<<
-    phase_range->volume, GKYL_DEFAULT_NUM_THREADS>>>(
+    phase_range->volume, GKYL_DEFAULT_NUM_THREADS, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, *phase_range, *conf_ext_range, *phase_ext_range, fin->on_dev,
     flux_surf->on_dev, cflrate->on_dev
   );

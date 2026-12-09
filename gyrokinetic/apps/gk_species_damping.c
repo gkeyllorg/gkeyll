@@ -128,14 +128,15 @@ gk_species_damping_init(
 
 void
 gk_species_damping_advance(
-  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_damping *damp,
-  const struct gkyl_array *phi, const struct gkyl_array *fin, struct gkyl_array *f_buffer,
-  struct gkyl_array *rhs, struct gkyl_array *cflrate
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_damping *damp,
+  const struct gkyl_array *phi, const struct gkyl_array *fin, struct gkyl_array *rhs,
+  struct gkyl_array *cflrate
 )
 {
   if (damp->type) {
     struct timespec wst = gkyl_wall_clock();
     if (damp->type == GKYL_GK_DAMPING_USER_INPUT) {
+      struct gkyl_array *f_buffer = gk_species_lte_f_lte(app, gks, &gks->lte);
       gkyl_array_set(f_buffer, 1.0, fin);
       gkyl_array_scale_by_cell(f_buffer, damp->rate);
       gkyl_array_accumulate(rhs, -1.0, f_buffer);

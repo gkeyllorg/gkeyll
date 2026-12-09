@@ -1,5 +1,6 @@
 #pragma once
 
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -379,12 +380,64 @@ gkyl_copy_double_arr(int n, const double *GKYL_RESTRICT inp, double *GKYL_RESTRI
 }
 
 /**
- *   Round a/b to nearest higher integer value
+ * Round a/b up to the nearest integer. On the host, exits with an error if the
+ * quotient exceeds INT_MAX.
+ *
+ * @param a Dividend.
+ * @param b Divisor.
+ * @return Ceiling of a/b as an int.
  */
 GKYL_CU_DH static inline int
-gkyl_int_div_up(int a, int b)
+gkyl_int_div_up(long a, long b)
 {
-  return (a % b != 0) ? (a / b + 1) : (a / b);
+  long q = (a % b != 0) ? (a / b + 1) : (a / b);
+#ifndef __CUDA_ARCH__
+  if (q > INT_MAX) {
+    gkyl_exit("gkyl_int_div_up: quotient exceeds INT_MAX");
+  }
+#endif
+  return (int)q;
+}
+
+/**
+ * Compute an overflow-free 64-bit ceiling block count for a CUDA grid-stride
+ * launch, capped at @a max_blocks. Returns 0 if volume, nthreads, or
+ * max_blocks is non-positive.
+ *
+ * @param volume Number of work items.
+ * @param nthreads Number of threads per block.
+ * @param max_blocks Maximum number of blocks to launch.
+ * @return Number of blocks to launch, in [0, max_blocks].
+ */
+GKYL_CU_DH static inline int
+gkyl_cu_nblocks_capped(long volume, int nthreads, int max_blocks)
+{
+  if (volume <= 0 || nthreads <= 0 || max_blocks <= 0) {
+    return 0;
+  }
+  long nt = (long)nthreads;
+  long q = (volume - 1L) / nt + 1L;
+  return q > (long)max_blocks ? max_blocks : (int)q;
+}
+
+/**
+ * Compute an overflow-free unsigned 64-bit ceiling block count for a CUDA
+ * grid-stride launch over array sizes, capped at @a max_blocks.
+ *
+ * @param nelem Number of elements.
+ * @param nthreads Number of threads per block.
+ * @param max_blocks Maximum number of blocks to launch.
+ * @return Number of blocks to launch, in [0, max_blocks].
+ */
+GKYL_CU_DH static inline int
+gkyl_cu_nblocks_capped_sz(size_t nelem, int nthreads, int max_blocks)
+{
+  if (nelem == 0 || nthreads <= 0 || max_blocks <= 0) {
+    return 0;
+  }
+  size_t nt = (size_t)nthreads;
+  size_t q = (nelem - 1UL) / nt + 1UL;
+  return q > (size_t)max_blocks ? max_blocks : (int)q;
 }
 
 /**
@@ -409,10 +462,21 @@ gkyl_minmod(double a, double b, double c)
 
 /**
  * Gets wall-clock time in secs/nanoseconds.
- * 
+ * Does not force a GPU device synchronization by default; set the environment
+ * variable GKYL_SYNC_TIMERS=1 to enable legacy cudaDeviceSynchronize() before
+ * reading the clock, or call gkyl_wall_clock_sync() explicitly.
+ *
  * @return Time object.
  */
 struct timespec gkyl_wall_clock(void);
+
+/**
+ * Synchronizes the GPU device (when built with CUDA) and gets wall-clock time
+ * in secs/nanoseconds. Use at outer timing boundaries and GPU microbenchmarks.
+ *
+ * @return Time object.
+ */
+struct timespec gkyl_wall_clock_sync(void);
 
 /**
  * Difference between two timespec objects.
@@ -425,11 +489,21 @@ struct timespec gkyl_time_diff(struct timespec tstart, struct timespec tend);
 
 /**
  * Difference between timespec object and "now", returned in seconds.
- * 
- * @param tm Timespec
- * @return Time in seconds
+ * Does not force a GPU device synchronization unless GKYL_SYNC_TIMERS=1.
+ *
+ * @param tm Timespec.
+ * @return Time in seconds.
  */
 double gkyl_time_diff_now_sec(struct timespec tm);
+
+/**
+ * Synchronize the GPU device (when built with CUDA) and return the
+ * difference between timespec object and "now" in seconds.
+ *
+ * @param tm Timespec.
+ * @return Time in seconds.
+ */
+double gkyl_time_diff_now_sec_sync(struct timespec tm);
 
 /**
  * Compute in secs time stored in timespec object.

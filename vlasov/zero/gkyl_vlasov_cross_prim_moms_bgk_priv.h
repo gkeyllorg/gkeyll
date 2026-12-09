@@ -19,6 +19,14 @@ typedef void (*vlasov_cross_prim_moms_bgk_t)(
   const double m_other, const double *prim_moms_other, double *prim_moms_cross
 );
 
+// The host-side CPU path (vlasov_cross_prim_moms_bgk.c) selects its kernels from the tables
+// below. The GPU path (vlasov_cross_prim_moms_bgk_cu.cu) is a self-contained -rdc=false
+// translation unit that dispatches directly to __global__ kernels, so it defines
+// GKYL_VLASOV_CROSS_PRIM_MOMS_BGK_NO_KERN_TABLES before including this header: a table of
+// device function pointers in that TU would force relocatable device code (and a large
+// per-thread stack frame) back into the cross-BGK advance kernel.
+#ifndef GKYL_VLASOV_CROSS_PRIM_MOMS_BGK_NO_KERN_TABLES
+
 // The cv_index[cd].vdim[vd] is used to index the various list of
 // kernels below
 GKYL_CU_D static struct {
@@ -83,16 +91,37 @@ GKYL_CU_D static const gkyl_vlasov_cross_prim_moms_bgk_kern_list
     {NULL, vlasov_cross_prim_moms_bgk_3x3v_ser_p1, NULL, NULL} // 5
 };
 
+#endif // GKYL_VLASOV_CROSS_PRIM_MOMS_BGK_NO_KERN_TABLES
+
 // Primary struct in this updater
 struct gkyl_vlasov_cross_prim_moms_bgk {
   bool use_gpu;
   vlasov_cross_prim_moms_bgk_t
     cross_prim_moms_calc; // a pointer to the cross primitive moments kernel
 
+  // Configuration of the direct-dispatch GPU kernels (vlasov_cross_prim_moms_bgk_cu.cu).
+  // The GPU path selects one __global__ entry point per (basis type, cdim, vdim, poly_order)
+  // from these values, so it needs no device function pointers at all.
+  int cu_cdim, cu_vdim, cu_poly_order;
+  enum gkyl_basis_type cu_b_type;
+
   struct gkyl_vlasov_cross_prim_moms_bgk *on_dev;
 };
 
 #ifdef GKYL_HAVE_CUDA
+/**
+ * Check if the direct-dispatch (non-RDC) GPU path supports this basis configuration.
+ *
+ * @param cdim Number of configuration space dimensions.
+ * @param vdim Number of velocity space dimensions.
+ * @param poly_order Polynomial order of the configuration basis.
+ * @param b_type Basis type (serendipity or tensor).
+ * @return true if the GPU path can compute cross primitive moments for this basis.
+ */
+bool gkyl_vlasov_cross_prim_moms_bgk_fast_supported(
+  int cdim, int vdim, int poly_order, enum gkyl_basis_type b_type
+);
+
 /**
  * Create new updater to compute cross BGK moments on
  * NV-GPU. See new() method for documentation.

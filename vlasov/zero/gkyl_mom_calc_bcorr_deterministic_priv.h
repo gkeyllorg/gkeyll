@@ -114,11 +114,12 @@ mom_calc_bcorr_advance_edge_cu(
   for (long start = 0; start < conf_rng->volume; start += batch_conf) {
     long count = conf_rng->volume - start < batch_conf ? conf_rng->volume - start : batch_conf;
     long segments = count * ncomp;
-    mom_calc_bcorr_partial_cu_ker<<<count * num_tiles, MOM_CALC_BCORR_TILE_SIZE>>>(
+    mom_calc_bcorr_partial_cu_ker<<<
+      count * num_tiles, MOM_CALC_BCORR_TILE_SIZE, 0, gkyl_cu_active_stream()>>>(
       bcorr->on_dev, *conf_rng, *vel_rng, edge, fin->on_dev, buffer->partial_dev, start, num_tiles,
       num_vel, ncomp
     );
-    mom_calc_bcorr_finish_cu_ker<<<segments, MOM_CALC_BCORR_TILE_SIZE>>>(
+    mom_calc_bcorr_finish_cu_ker<<<segments, MOM_CALC_BCORR_TILE_SIZE, 0, gkyl_cu_active_stream()>>>(
       *conf_rng, out->on_dev, buffer->partial_dev, start, num_tiles, ncomp
     );
   }

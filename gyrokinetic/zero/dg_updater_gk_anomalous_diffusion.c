@@ -7,7 +7,9 @@
 #include <gkyl_gk_anomalous_diffusion.h>
 #include <gkyl_dg_updater_gk_anomalous_diffusion.h>
 #include <gkyl_dg_updater_gk_anomalous_diffusion_priv.h>
+#include <gkyl_gk_anomalous_diffusion_priv.h>
 #include <gkyl_hyper_dg.h>
+#include <gkyl_hyper_dg_priv.h>
 #include <gkyl_util.h>
 
 struct gkyl_dg_eqn *
@@ -74,6 +76,12 @@ gkyl_dg_updater_gk_anomalous_diffusion_new(
   up->hyperdg = gkyl_hyper_dg_new(
     grid, basis, up->dgeqn, num_up_dirs, up_dirs, use_boundary_surf, 1, up->use_gpu
   );
+
+#ifdef GKYL_HAVE_CUDA
+  if (up->use_gpu && gkyl_gk_anomalous_diffusion_is_fast_cu(up->dgeqn)) {
+    gkyl_hyper_dg_set_fast_cu(up->hyperdg, gkyl_gk_anomalous_diffusion_try_fast_cu);
+  }
+#endif
 
   up->diffusion_tm = 0.0;
 

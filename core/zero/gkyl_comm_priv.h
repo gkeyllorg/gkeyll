@@ -78,10 +78,26 @@ typedef int (*barrier_t)(struct gkyl_comm *comm);
 typedef void (*comm_group_call_start_t)();
 typedef void (*comm_group_call_end_t)();
 
+// State of a split (non-blocking) halo synchronization. A backend fills this in
+// array_sync_begin and consumes it in array_sync_wait, so the post and complete
+// halves share the posted-operation counts and the data being synchronized.
+struct gkyl_comm_sync_state {
+  struct gkyl_array *array; // array being synchronized
+  struct gkyl_range local; // local range passed to begin
+  struct gkyl_range local_ext; // extended range passed to begin
+  void *stage; // device staging buffer for GPU arrays (may be NULL)
+  int nrecv; // number of posted receives
+  int nsend; // number of posted sends
+  bool pending; // true between begin and wait
+};
+
 // Private structure: not available to public-facing API but to
 // specific comm types
 struct gkyl_comm_priv {
   struct gkyl_comm pub_comm; // public facing communicator
+
+  // State shared by the split (begin/wait) halo sync implementation.
+  struct gkyl_comm_sync_state sync_state;
 
   // FOLLOWING DO NOT NEED A DECOMP
 

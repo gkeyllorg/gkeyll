@@ -1,6 +1,7 @@
 /* -*- c++ -*- */
 
 extern "C" {
+#include <gkyl_alloc.h>
 #include <gkyl_mom_gyrokinetic.h>
 #include <gkyl_mom_gyrokinetic_priv.h>
 #include <gkyl_array_ops.h>
@@ -141,13 +142,14 @@ gkyl_mom_gyrokinetic_advance_cu(
   for (int d = conf_rng->ndim; d < phase_rng->ndim; ++d) {
     num_vel *= phase_rng->upper[d] - phase_rng->lower[d] + 1;
   }
-  mom_gk_advance_deterministic_cu_ker<<<conf_rng->volume, MOM_GK_BLOCK_SIZE>>>(
+  mom_gk_advance_deterministic_cu_ker<<<
+    conf_rng->volume, MOM_GK_BLOCK_SIZE, 0, gkyl_cu_active_stream()>>>(
     up->mass, up->charge, up->kernels, up->phase_grid, *conf_rng, up->vel_map->local_vel,
     *phase_rng, up->gk_geom->geo_corn.bmag->on_dev, up->vel_map->vmap->on_dev, phi_on_dev,
     fin->on_dev, mout->on_dev, num_vel
   );
 #else
-  gkyl_mom_gk_advance_cu_ker<<<phase_rng->nblocks, phase_rng->nthreads>>>(
+  gkyl_mom_gk_advance_cu_ker<<<phase_rng->nblocks, phase_rng->nthreads, 0, gkyl_cu_active_stream()>>>(
     up->mass, up->charge, up->kernels, up->phase_grid, *conf_rng, up->vel_map->local_vel,
     *phase_rng, up->gk_geom->geo_corn.bmag->on_dev, up->vel_map->vmap->on_dev, phi_on_dev,
     fin->on_dev, mout->on_dev

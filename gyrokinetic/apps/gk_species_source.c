@@ -35,11 +35,12 @@ gk_species_source_write_enabled(
   snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, frame);
 
   // Copy data from device to host before writing it out.
+  struct gkyl_array *source_host = gk_species_source_ensure_host(app, &gks->src);
   if (app->use_gpu) {
-    gkyl_array_copy(gks->src.source_host, gks->src.source);
+    gkyl_array_copy(source_host, gks->src.source);
   }
 
-  gkyl_comm_array_write(gks->comm, &gks->grid, &gks->local, mt, gks->src.source_host, fileNm);
+  gkyl_comm_array_write(gks->comm, &gks->grid, &gks->local, mt, source_host, fileNm);
   app->stat.n_io += 1;
 
   gkyl_msgpack_data_release(mt);
@@ -53,6 +54,22 @@ gk_species_source_write_init_only(
 {
   gk_species_source_write_enabled(app, gks, tm, frame);
   gks->src.write_func = gk_species_source_write_disabled;
+  // A static source is written once: drop the host copy on device (a later write
+  // would allocate it again).
+  if (app->use_gpu) {
+    gkyl_array_release(gks->src.source_host);
+    gks->src.source_host = 0;
+  }
+}
+
+struct gkyl_array *
+gk_species_source_ensure_host(const struct gkyl_gyrokinetic_app *app, struct gk_source *src)
+{
+  if (!src->source_host) {
+    src->source_host = app->use_gpu ? mkarr(false, src->source->ncomp, src->source->size) :
+                                      src->source;
+  }
+  return src->source_host;
 }
 
 void
@@ -257,16 +274,19 @@ gk_species_source_write_integrated_mom_enabled(gkyl_gyrokinetic_app *app, struct
 
 void
 gk_species_source_calc(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source *src,
-  struct gkyl_array *f_buffer, double tm
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source *src, double tm
 )
 {
   // A file-imported source's shape was already read once in gk_species_source_init.
   if (src->source_id && src->source_id != GKYL_SOURCE_FROMFILE) {
+    struct gkyl_array *f_buffer = gk_species_lte_f_lte(app, gks, &gks->lte);
     gkyl_array_clear(src->source, 0.0);
     for (int k = 0; k < gks->info.source.num_sources; k++) {
       gk_species_projection_calc(app, gks, &src->proj_source[k], f_buffer, tm);
       gkyl_array_accumulate(src->source, 1., f_buffer);
+      if (!src->evolve) {
+        gk_species_projection_reclaim(&src->proj_source[k]);
+      }
     }
   }
 }
@@ -274,12 +294,12 @@ gk_species_source_calc(
 void
 gk_species_source_adapt(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source *src,
-  struct gkyl_array *f_buffer, struct gkyl_array **bflux_moms[], double tm
+  struct gkyl_array **bflux_moms[], double tm
 )
 {
   struct timespec wst = gkyl_wall_clock();
 
-  src->adapt_func(app, gks, src, f_buffer, bflux_moms, tm);
+  src->adapt_func(app, gks, src, bflux_moms, tm);
 
   app->stat.species_src_tm += gkyl_time_diff_now_sec(wst);
 }
@@ -287,7 +307,7 @@ gk_species_source_adapt(
 static void
 gk_species_source_adapt_disabled(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source *src,
-  struct gkyl_array *f_buffer, struct gkyl_array **bflux_moms[], double tm
+  struct gkyl_array **bflux_moms[], double tm
 )
 {
   // Empty.
@@ -296,7 +316,7 @@ gk_species_source_adapt_disabled(
 static void
 gk_species_source_adapt_enabled(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source *src,
-  struct gkyl_array *f_buffer, struct gkyl_array **bflux_moms[], double tm
+  struct gkyl_array **bflux_moms[], double tm
 )
 {
   for (int k = 0; k < gks->info.source.num_adapt_sources; ++k) {
@@ -395,7 +415,7 @@ gk_species_source_adapt_enabled(
   }
 
   // Reproject the source
-  gk_species_source_calc(app, gks, &gks->src, f_buffer, tm);
+  gk_species_source_calc(app, gks, &gks->src, tm);
 }
 
 void
@@ -415,10 +435,8 @@ gk_species_source_init(
   if (src->source_id) {
     // Allocate source array.
     src->source = mkarr(app->use_gpu, gks->basis.num_basis, gks->local_ext.volume);
-    src->source_host = src->source;
-    if (app->use_gpu) {
-      src->source_host = mkarr(false, src->source->ncomp, src->source->size);
-    }
+    // Host copy for I/O: allocated on first use on device (gk_species_source_ensure_host).
+    src->source_host = app->use_gpu ? 0 : src->source;
 
     src->evolve = gks->info.source.evolve ||
                   gks->info.source.num_adapt_sources > 0; // Whether the source is time dependent.
@@ -644,7 +662,7 @@ gk_species_source_release(const struct gkyl_gyrokinetic_app *app, const struct g
   if (src->source_id) {
     gkyl_array_release(src->source);
     if (app->use_gpu) {
-      gkyl_array_release(src->source_host);
+      gkyl_array_release(src->source_host); // NULL if never allocated or dropped
     }
     if (src->source_id != GKYL_SOURCE_FROMFILE) {
       for (int k = 0; k < src->num_sources; k++) {

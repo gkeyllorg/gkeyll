@@ -23,8 +23,9 @@ gkyl_dg_calc_fluid_vars_set_cu_kernel(
 {
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < conf_range.volume; linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -40,7 +41,9 @@ gkyl_dg_calc_fluid_vars_set_cu_kernel(
 
     int *cell_avg_prim_d = (int *)gkyl_array_fetch(cell_avg_prim, loc);
 
-    cell_avg_prim_d[0] = up->fluid_set(count, As, xs, fluid_d);
+    struct gkyl_nmat As_cell = gkyl_nmat_view_at(As, (size_t)count);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(xs, (size_t)count);
+    cell_avg_prim_d[0] = up->fluid_set(0, &As_cell, &xs_cell, fluid_d);
   }
 }
 
@@ -52,8 +55,9 @@ gkyl_dg_calc_fluid_vars_copy_cu_kernel(
 {
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < conf_range.volume; linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -68,7 +72,8 @@ gkyl_dg_calc_fluid_vars_copy_cu_kernel(
     double *prim_d = (double *)gkyl_array_fetch(prim, loc);
     double *prim_surf_d = (double *)gkyl_array_fetch(prim_surf, loc);
 
-    up->fluid_copy(count, xs, prim_d, prim_surf_d);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(xs, (size_t)count);
+    up->fluid_copy(0, &xs_cell, prim_d, prim_surf_d);
   }
 }
 
@@ -81,18 +86,27 @@ gkyl_dg_calc_fluid_vars_advance_cu(
 {
   struct gkyl_range conf_range = up->mem_range;
 
-  gkyl_dg_calc_fluid_vars_set_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
-    up->on_dev, up->As->on_dev, up->xs->on_dev, conf_range, fluid->on_dev, cell_avg_prim->on_dev
-  );
+  bool fast_set = gkyl_dg_calc_fluid_vars_set_fast_cu(up, fluid, cell_avg_prim, prim, prim_surf);
+  if (!fast_set) {
+    gkyl_dg_calc_fluid_vars_set_cu_kernel<<<
+      conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
+      up->on_dev, up->As->on_dev, up->xs->on_dev, conf_range, fluid->on_dev, cell_avg_prim->on_dev
+    );
+  }
+  up->fast_cu_used = fast_set;
 
   if (up->poly_order > 1) {
     bool status = gkyl_nmat_linsolve_lu_pa(up->mem, up->As, up->xs);
     assert(status);
   }
 
-  gkyl_dg_calc_fluid_vars_copy_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
-    up->on_dev, up->xs->on_dev, conf_range, prim->on_dev, prim_surf->on_dev
-  );
+  bool fast_copy = gkyl_dg_calc_fluid_vars_copy_fast_cu(up, prim, prim_surf);
+  if (!fast_copy) {
+    gkyl_dg_calc_fluid_vars_copy_cu_kernel<<<
+      conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
+      up->on_dev, up->xs->on_dev, conf_range, prim->on_dev, prim_surf->on_dev
+    );
+  }
 }
 
 __global__ void
@@ -103,8 +117,9 @@ gkyl_calc_fluid_vars_pressure_cu_kernel(
 {
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < conf_range.volume; linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -131,9 +146,12 @@ gkyl_dg_calc_fluid_vars_pressure_cu(
   struct gkyl_array *p_surf
 )
 {
+  if (gkyl_dg_calc_fluid_vars_pressure_fast_cu(up, conf_range, fluid, u, p, p_surf)) {
+    return;
+  }
   int nblocks = conf_range->nblocks;
   int nthreads = conf_range->nthreads;
-  gkyl_calc_fluid_vars_pressure_cu_kernel<<<nblocks, nthreads>>>(
+  gkyl_calc_fluid_vars_pressure_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, fluid->on_dev, u->on_dev, p->on_dev, p_surf->on_dev
   );
 }
@@ -146,8 +164,9 @@ gkyl_calc_fluid_vars_ke_cu_kernel(
 {
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < conf_range.volume; linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -172,9 +191,12 @@ gkyl_dg_calc_fluid_vars_ke_cu(
   const struct gkyl_array *fluid, const struct gkyl_array *u, struct gkyl_array *ke
 )
 {
+  if (gkyl_dg_calc_fluid_vars_ke_fast_cu(up, conf_range, fluid, u, ke)) {
+    return;
+  }
   int nblocks = conf_range->nblocks;
   int nthreads = conf_range->nthreads;
-  gkyl_calc_fluid_vars_ke_cu_kernel<<<nblocks, nthreads>>>(
+  gkyl_calc_fluid_vars_ke_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, fluid->on_dev, u->on_dev, ke->on_dev
   );
 }
@@ -186,8 +208,9 @@ gkyl_dg_calc_fluid_vars_limiter_cu_kernel(
 {
   int cdim = up->cdim;
   int idxl[GKYL_MAX_DIM], idxc[GKYL_MAX_DIM], idxr[GKYL_MAX_DIM];
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < conf_range.volume; linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -224,9 +247,12 @@ gkyl_dg_calc_fluid_vars_limiter_cu(
   struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, struct gkyl_array *fluid
 )
 {
+  if (gkyl_dg_calc_fluid_vars_limiter_fast_cu(up, conf_range, fluid)) {
+    return;
+  }
   int nblocks = conf_range->nblocks;
   int nthreads = conf_range->nthreads;
-  gkyl_dg_calc_fluid_vars_limiter_cu_kernel<<<nblocks, nthreads>>>(
+  gkyl_dg_calc_fluid_vars_limiter_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, fluid->on_dev
   );
 }
@@ -239,8 +265,9 @@ gkyl_dg_calc_fluid_integrated_vars_cu_kernel(
 {
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < conf_range.volume; linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -269,7 +296,7 @@ gkyl_dg_calc_fluid_integrated_vars_cu(
 {
   int nblocks = conf_range->nblocks;
   int nthreads = conf_range->nthreads;
-  gkyl_dg_calc_fluid_integrated_vars_cu_kernel<<<nblocks, nthreads>>>(
+  gkyl_dg_calc_fluid_integrated_vars_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, fluid->on_dev, u_i->on_dev, p_ij->on_dev, int_fluid_vars->on_dev
   );
 }
@@ -282,8 +309,9 @@ gkyl_dg_calc_fluid_vars_source_cu_kernel(
 {
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < conf_range.volume; linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -308,9 +336,12 @@ gkyl_dg_calc_fluid_vars_source_cu(
   const struct gkyl_array *app_accel, const struct gkyl_array *fluid, struct gkyl_array *rhs
 )
 {
+  if (gkyl_dg_calc_fluid_vars_source_fast_cu(up, conf_range, app_accel, fluid, rhs)) {
+    return;
+  }
   int nblocks = conf_range->nblocks;
   int nthreads = conf_range->nthreads;
-  gkyl_dg_calc_fluid_vars_source_cu_kernel<<<nblocks, nthreads>>>(
+  gkyl_dg_calc_fluid_vars_source_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, app_accel->on_dev, fluid->on_dev, rhs->on_dev
   );
 }
@@ -363,6 +394,7 @@ gkyl_dg_calc_fluid_vars_cu_dev_new(
   enum gkyl_basis_type b_type = cbasis->b_type;
   up->cdim = cdim;
   up->poly_order = poly_order;
+  up->b_type = b_type;
   up->Ncomp = 3;
   up->mem_range = *mem_range;
 
@@ -385,12 +417,15 @@ gkyl_dg_calc_fluid_vars_cu_dev_new(
 
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
+  up->fast_cu_used = false;
 
   struct gkyl_dg_calc_fluid_vars *up_cu =
     (struct gkyl_dg_calc_fluid_vars *)gkyl_cu_malloc(sizeof(gkyl_dg_calc_fluid_vars));
   gkyl_cu_memcpy(up_cu, up, sizeof(gkyl_dg_calc_fluid_vars), GKYL_CU_MEMCPY_H2D);
 
-  dg_calc_fluid_vars_set_cu_dev_ptrs<<<1, 1>>>(up_cu, wv_eqn->on_dev, b_type, cdim, poly_order);
+  dg_calc_fluid_vars_set_cu_dev_ptrs<<<1, 1, 0, gkyl_cu_active_stream()>>>(
+    up_cu, wv_eqn->on_dev, b_type, cdim, poly_order
+  );
 
   // set parent on_dev pointer
   up->on_dev = up_cu;

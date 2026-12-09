@@ -47,10 +47,13 @@ gkyl_dg_maxwell_inew(const struct gkyl_dg_maxwell_inp *inp)
     return gkyl_dg_maxwell_cu_dev_inew(inp);
   }
 #endif
-  struct dg_maxwell *maxwell = gkyl_malloc(sizeof(struct dg_maxwell));
+  struct dg_maxwell *maxwell = gkyl_calloc(1, sizeof(struct dg_maxwell));
 
   int cdim = inp->cbasis->ndim;
   int poly_order = inp->cbasis->poly_order;
+  maxwell->cbasis_type = inp->cbasis->b_type;
+  maxwell->cdim = cdim;
+  maxwell->poly_order = poly_order;
 
   // Configuration-space range + position-map Jacobian for the curl kernels.
   // The Jacobian (borrowed) is the per-conf-cell J of the C^0 linear position

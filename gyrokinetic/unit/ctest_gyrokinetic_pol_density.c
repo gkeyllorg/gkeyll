@@ -13,6 +13,9 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef GKYL_HAVE_CUDA
+#include <cuda_runtime.h>
+#endif
 
 // Allocate array (filled with zeros).
 static struct gkyl_array *
@@ -465,12 +468,79 @@ test_pol_density_3x_flat_dev()
   test_3x_flat(true);
 }
 
+#ifdef GKYL_HAVE_CUDA
+void
+test_pol_density_3x_stack_dev()
+{
+  size_t stack_before = 0, stack_after = 0;
+  TEST_CHECK(cudaDeviceGetLimit(&stack_before, cudaLimitStackSize) == cudaSuccess);
+
+  // Exercise 1x/2x quad GPU paths plus 3x quad CPU-vs-GPU parity under zero-stack check.
+  test_1x_quad(true);
+  test_2x_quad(true);
+
+  int cells[3] = {5, 4, 4}, ghost[3] = {1, 1, 1};
+  double lo[3] = {0.0, 0.0, 0.0}, up[3] = {1.0, 1.0, 1.0};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 3, lo, up, cells);
+  struct gkyl_basis basis, phi_basis;
+  gkyl_cart_modal_serendip(&basis, 3, 1);
+  gkyl_cart_modal_tensor(&phi_basis, 3, 2);
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+
+  struct gkyl_array *eps_ho = mkarr(false, basis.num_basis, local_ext.volume);
+  struct gkyl_array *eps_dev = mkarr(true, basis.num_basis, local_ext.volume);
+  struct gkyl_array *phi_ho = mkarr(false, phi_basis.num_basis, local_ext.volume);
+  struct gkyl_array *phi_dev = mkarr(true, phi_basis.num_basis, local_ext.volume);
+  struct gkyl_array *npol_ho = mkarr(false, basis.num_basis, local_ext.volume);
+  struct gkyl_array *npol_dev = mkarr(true, basis.num_basis, local_ext.volume);
+  struct gkyl_array *npol_cmp = mkarr(false, basis.num_basis, local_ext.volume);
+
+  struct gkyl_eval_on_nodes *ep = gkyl_eval_on_nodes_new(&grid, &basis, 1, evalFunc3x_quad, NULL);
+  gkyl_eval_on_nodes_advance(ep, 0.0, &local, eps_ho);
+  gkyl_eval_on_nodes_release(ep);
+  gkyl_array_copy(eps_dev, eps_ho);
+  struct gkyl_eval_on_nodes *pp =
+    gkyl_eval_on_nodes_new(&grid, &phi_basis, 1, evalFunc3x_quad, NULL);
+  gkyl_eval_on_nodes_advance(pp, 0.0, &local, phi_ho);
+  gkyl_eval_on_nodes_release(pp);
+  gkyl_array_copy(phi_dev, phi_ho);
+
+  struct gkyl_gyrokinetic_pol_density *op_ho = gkyl_gyrokinetic_pol_density_new(basis, grid, false);
+  struct gkyl_gyrokinetic_pol_density *op_dev = gkyl_gyrokinetic_pol_density_new(basis, grid, true);
+  gkyl_gyrokinetic_pol_density_advance(op_ho, &local, eps_ho, phi_ho, npol_ho);
+  gkyl_gyrokinetic_pol_density_advance(op_dev, &local, eps_dev, phi_dev, npol_dev);
+  gkyl_array_copy(npol_cmp, npol_dev);
+
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local);
+  while (gkyl_range_iter_next(&iter)) {
+    long idx = gkyl_range_idx(&local, iter.idx);
+    const double *hv = gkyl_array_cfetch(npol_ho, idx), *dv = gkyl_array_cfetch(npol_cmp, idx);
+    for (int k = 0; k < basis.num_basis; ++k) {
+      TEST_CHECK(gkyl_compare(hv[k], dv[k], 1e-12));
+    }
+  }
+  gkyl_gyrokinetic_pol_density_release(op_dev);
+  gkyl_gyrokinetic_pol_density_release(op_ho);
+  struct gkyl_array *arrs[] = {npol_cmp, npol_dev, npol_ho, phi_dev, phi_ho, eps_dev, eps_ho};
+  for (size_t i = 0; i < sizeof(arrs) / sizeof(arrs[0]); ++i) {
+    gkyl_array_release(arrs[i]);
+  }
+  TEST_CHECK(cudaDeviceSynchronize() == cudaSuccess);
+  TEST_CHECK(cudaDeviceGetLimit(&stack_after, cudaLimitStackSize) == cudaSuccess);
+  TEST_CHECK(stack_after <= stack_before);
+}
+#endif
+
 TEST_LIST = {
   {"test_pol_density_1x_flat_ho", test_pol_density_1x_flat_ho},
   {"test_pol_density_1x_quad_ho", test_pol_density_1x_quad_ho},
   {"test_pol_density_2x_quad_ho", test_pol_density_2x_quad_ho},
   {"test_pol_density_3x_flat_ho", test_pol_density_3x_flat_ho},
 #ifdef GKYL_HAVE_CUDA
+  {"test_pol_density_3x_stack_dev", test_pol_density_3x_stack_dev},
   {"test_pol_density_1x_flat_dev", test_pol_density_1x_flat_dev},
   {"test_pol_density_1x_quad_dev", test_pol_density_1x_quad_dev},
   {"test_pol_density_2x_quad_dev", test_pol_density_2x_quad_dev},

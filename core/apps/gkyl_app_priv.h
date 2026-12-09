@@ -4,7 +4,9 @@
 
 #include <gkyl_array.h>
 #include <gkyl_array_ops.h>
+#include <gkyl_array_rio.h>
 #include <gkyl_comm.h>
+#include <gkyl_comm_io.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,6 +43,39 @@ mk_int_arr(bool on_gpu, long nc, long size)
     a = gkyl_array_new(GKYL_INT, nc, size);
   }
   return a;
+}
+
+// Read the cells of 'range' of arr (on the host or the device) from the file fname,
+// changing arr only if the read succeeds on every rank: a failed or truncated read on
+// any rank returns an error on every rank and leaves arr as it was across all ranks.
+// The file is read into a temporary host array, then copied into arr. On the device the
+// whole array is copied, so its other cells (the ghost cells) are cleared, as the copy
+// of a freshly read host array did; on the host only 'range' is copied and the other
+// cells of arr are kept.
+static inline int
+app_array_read_staged(
+  struct gkyl_comm *comm, const struct gkyl_rect_grid *grid, const struct gkyl_range *range,
+  struct gkyl_array *arr, const char *fname
+)
+{
+  struct gkyl_array *stage = gkyl_array_new(arr->type, arr->ncomp, arr->size);
+  int status = gkyl_comm_array_read(comm, grid, range, stage, fname);
+  int local_err = (status != GKYL_ARRAY_RIO_SUCCESS);
+  int global_err = local_err;
+  int allreduce_rc = gkyl_comm_allreduce_host(comm, GKYL_INT, GKYL_MAX, 1, &local_err, &global_err);
+  if (allreduce_rc != 0 || global_err) {
+    if (status == GKYL_ARRAY_RIO_SUCCESS) {
+      status = GKYL_ARRAY_RIO_FREAD_FAILED;
+    }
+  } else {
+    if (gkyl_array_is_cu_dev(arr)) {
+      gkyl_array_copy(arr, stage);
+    } else {
+      gkyl_array_copy_range(arr, stage, range);
+    }
+  }
+  gkyl_array_release(stage);
+  return status;
 }
 
 // Compute out = c1*arr1 + c2*arr2

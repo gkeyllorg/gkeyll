@@ -343,8 +343,8 @@ gk_neut_species_kinetic_init_dynamic(
   gkns->release_func = gk_neut_species_kinetic_release;
   gkns->release_is_static_func = gk_neut_species_kinetic_release_dynamic;
   gkns->step_f_func = gk_neut_species_step_f_dynamic;
-  gkns->combine_func = gk_neut_species_combine_dynamic;
   gkns->copy_func = gk_neut_species_copy_range_dynamic;
+  gkns->rk3_stage_func = gk_neut_species_rk3_stage_dynamic;
   gkns->write_func = gk_neut_species_write_dynamic;
   gkns->write_mom_func = gk_neut_species_write_mom_dynamic;
   gkns->calc_integrated_mom_func = gk_neut_species_calc_integrated_mom_dynamic;
@@ -368,8 +368,8 @@ gk_neut_species_kinetic_init_static(
   gkns->release_func = gk_neut_species_kinetic_release;
   gkns->release_is_static_func = gk_neut_species_release_static;
   gkns->step_f_func = gk_neut_species_step_f_static;
-  gkns->combine_func = gk_neut_species_combine_static;
   gkns->copy_func = gk_neut_species_copy_range_static;
+  gkns->rk3_stage_func = gk_neut_species_rk3_stage_static;
   gkns->write_func = gk_neut_species_write_init_only;
   gkns->write_mom_func = gk_neut_species_write_mom_static;
   gkns->calc_integrated_mom_func = gk_neut_species_calc_integrated_mom_static;

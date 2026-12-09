@@ -235,6 +235,8 @@ gks_pos_apply_enabled(
   gkyl_positivity_shift_gyrokinetic_advance(
     pos->shift_op_gk, &app->local, &gks->local, fout, gks->m0.marr, pos->delta_m0
   );
+  // fbuffer = f_after - f_before is the change the shift made, read by the diagnostics.
+  gkyl_array_accumulate(pos->fbuffer_ptr, 1.0, fout);
 
   app->stat.species_pos_shift_tm += gkyl_time_diff_now_sec(wtm);
 }

@@ -7,12 +7,20 @@
 #include <gkyl_array_reduce.h>
 #include <gkyl_array_rio.h>
 #include <gkyl_dg_bin_ops.h>
+#define GKYL_DG_CALC_FLUID_VARS_NO_KERN_TABLES
+#define GKYL_DG_CALC_FLUID_EM_COUPLING_NO_KERN_TABLES
 #include <gkyl_dg_calc_em_vars.h>
+#include <gkyl_dg_calc_fluid_em_coupling.h>
+#include <gkyl_dg_calc_fluid_em_coupling_priv.h>
+#include <gkyl_dg_calc_fluid_vars.h>
+#include <gkyl_dg_calc_fluid_vars_priv.h>
 #include <gkyl_proj_on_basis.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_eqn.h>
+#include <gkyl_wv_euler.h>
 #include <gkyl_wv_maxwell.h>
 #include <gkyl_util.h>
 #include <time.h>
@@ -661,7 +669,7 @@ test(
   gkyl_wv_eqn_release(maxwell);
   gkyl_wave_geom_release(geom);
 
-  struct timespec tm = gkyl_wall_clock();
+  struct timespec tm = gkyl_wall_clock_sync();
 
   // Updaters to compute bvar and ExB with minimum number of loops and grouped operations
   // Note order of operations is designed to minimize aliasing errors
@@ -682,7 +690,7 @@ test(
     gkyl_dg_calc_em_vars_advance(calc_ExB, field, cell_avg_magB2, ExB, bvar_surf);
   }
 
-  double em_tm = gkyl_time_diff_now_sec(tm);
+  double em_tm = gkyl_time_diff_now_sec_sync(tm);
 
   // printf("\nEM variable computation on (%d)^%d took %g sec\n", cells[0], ndim, em_tm);
 
@@ -706,7 +714,7 @@ test(
   alt_bibj = mkarr(9 * basis.num_basis, local_ext.volume);
   alt_ExB = mkarr(3 * basis.num_basis, local_ext.volume);
 
-  struct timespec tm2 = gkyl_wall_clock();
+  struct timespec tm2 = gkyl_wall_clock_sync();
   if (use_gpu) {
     alt_bibj_cu = gkyl_array_cu_dev_new(GKYL_DOUBLE, 9 * basis.num_basis, local_ext.volume);
     alt_ExB_cu = gkyl_array_cu_dev_new(GKYL_DOUBLE, 3 * basis.num_basis, local_ext.volume);
@@ -787,7 +795,7 @@ test(
     }
   }
 
-  double em_2_tm = gkyl_time_diff_now_sec(tm2);
+  double em_2_tm = gkyl_time_diff_now_sec_sync(tm2);
 
   // printf("dg_bin_op EM variable computation on (%d)^%d took %g sec\n", cells[0], ndim, em_2_tm);
 
@@ -1148,6 +1156,159 @@ test_dg_em_vars_3x_tensor_p2_dev()
   test(3, 8, 2, 1.0e-12, 1, 0, true);
 }
 
+static double
+em_fluid_rel_l2(const struct gkyl_array *a, const struct gkyl_array *b, const struct gkyl_range *rng)
+{
+  double num = 0.0, den = 0.0;
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, rng);
+  while (gkyl_range_iter_next(&it)) {
+    long loc = gkyl_range_idx(rng, it.idx);
+    const double *pa = gkyl_array_cfetch(a, loc), *pb = gkyl_array_cfetch(b, loc);
+    for (size_t k = 0; k < a->ncomp; ++k) {
+      double d = pa[k] - pb[k];
+      num += d * d;
+      den += pb[k] * pb[k];
+    }
+  }
+  return den > 0.0 ? sqrt(num / den) : sqrt(num);
+}
+
+static void
+test_dg_em_vars_fluid_fast_dev(void)
+{
+  // Exercise dg_calc_fluid_vars_fast and dg_calc_fluid_em_coupling_fast across 1x/2x/3x.
+  const int cases[4][3] = {{1, 1, 2}, {1, 2, 2}, {2, 1, 2}, {3, 1, 1}};
+  for (int t = 0; t < 4; ++t) {
+    int cdim = cases[t][0], poly = cases[t][1], nf = cases[t][2];
+    double lo[3] = {0.0, 0.0, 0.0}, hi[3] = {1.0, 1.0, 1.0};
+    int cells[3] = {3, 3, 3}, gh[3] = {1, 1, 1};
+    struct gkyl_rect_grid grid;
+    gkyl_rect_grid_init(&grid, cdim, lo, hi, cells);
+    struct gkyl_range rng, rng_e;
+    gkyl_create_grid_ranges(&grid, gh, &rng_e, &rng);
+    struct gkyl_basis cb;
+    gkyl_cart_modal_serendip(&cb, cdim, poly);
+    int nc = cb.num_basis, nsurf = nc / (poly + 1);
+    TEST_CHECK(gkyl_dg_calc_fluid_vars_has_fast_cu(cdim, poly));
+    TEST_CHECK(gkyl_dg_calc_fluid_em_coupling_has_fast_cu(cdim, poly, nf));
+
+    struct gkyl_wv_eqn *wvh = gkyl_wv_euler_new(5.0 / 3.0, false),
+                       *wvd = gkyl_wv_euler_new(5.0 / 3.0, true);
+    struct gkyl_wave_geom *wgh = gkyl_wave_geom_new(&grid, &rng_e, 0, 0, false),
+                          *wgd = gkyl_wave_geom_new(&grid, &rng_e, 0, 0, true);
+    gkyl_dg_calc_fluid_vars *fvh = gkyl_dg_calc_fluid_vars_new(wvh, wgh, &cb, &rng, 0.0, false);
+    gkyl_dg_calc_fluid_vars *fvd = gkyl_dg_calc_fluid_vars_new(wvd, wgd, &cb, &rng, 0.0, true);
+
+    struct gkyl_array *flh = mkarr(5 * nc, rng_e.volume), *acch = mkarr(3 * nc, rng_e.volume);
+    double sc = pow(2.0, 0.5 * cdim);
+    for (long c = 0; c < rng_e.volume; ++c) {
+      double *fl = gkyl_array_fetch(flh, c), *ac = gkyl_array_fetch(acch, c);
+      fl[0] = (2.0 + 0.07 * (c % 5)) * sc;
+      fl[nc] = (0.3 + 0.02 * (c % 3)) * sc;
+      fl[2 * nc] = -0.2 * sc;
+      fl[3 * nc] = 0.1 * sc;
+      fl[4 * nc] = (4.5 + 0.09 * (c % 7)) * sc;
+      for (int k = 1; k < nc; ++k) {
+        fl[k] = 0.02 * k * ((c % 2) ? 1.0 : -1.0);
+      }
+      for (int k = 0; k < 3 * nc; ++k) {
+        ac[k] = 0.05 * sin(0.3 * (double)(c + k + 1));
+      }
+    }
+    struct gkyl_array *fld =
+      gkyl_array_copy(gkyl_array_cu_dev_new(GKYL_DOUBLE, 5 * nc, rng_e.volume), flh);
+    struct gkyl_array *accd =
+      gkyl_array_copy(gkyl_array_cu_dev_new(GKYL_DOUBLE, 3 * nc, rng_e.volume), acch);
+    struct gkyl_array *cah = mk_int_arr(1, rng_e.volume),
+                      *cad = gkyl_array_cu_dev_new(GKYL_INT, 1, rng_e.volume);
+    struct gkyl_array *uh = mkarr(3 * nc, rng_e.volume),
+                      *ud = gkyl_array_cu_dev_new(GKYL_DOUBLE, 3 * nc, rng_e.volume);
+    struct gkyl_array *ush = mkarr(2 * cdim * 3 * nsurf, rng_e.volume),
+                      *usd = gkyl_array_cu_dev_new(GKYL_DOUBLE, 2 * cdim * 3 * nsurf, rng_e.volume);
+    struct gkyl_array *ph = mkarr(nc, rng_e.volume),
+                      *pd = gkyl_array_cu_dev_new(GKYL_DOUBLE, nc, rng_e.volume);
+    struct gkyl_array *psh = mkarr(2 * cdim * nsurf, rng_e.volume),
+                      *psd = gkyl_array_cu_dev_new(GKYL_DOUBLE, 2 * cdim * nsurf, rng_e.volume);
+    struct gkyl_array *keh = mkarr(nc, rng_e.volume),
+                      *ked = gkyl_array_cu_dev_new(GKYL_DOUBLE, nc, rng_e.volume);
+    struct gkyl_array *rhsh = mkarr(5 * nc, rng_e.volume),
+                      *rhsd = gkyl_array_cu_dev_new(GKYL_DOUBLE, 5 * nc, rng_e.volume);
+    gkyl_array_clear(ud, 0.0);
+    gkyl_array_clear(usd, 0.0);
+    gkyl_array_clear(pd, 0.0);
+    gkyl_array_clear(psd, 0.0);
+    gkyl_array_clear(ked, 0.0);
+    gkyl_array_clear(rhsd, 0.0);
+
+    gkyl_dg_calc_fluid_vars_advance(fvh, flh, cah, uh, ush);
+    gkyl_dg_calc_fluid_vars_advance(fvd, fld, cad, ud, usd);
+    TEST_CHECK(fvd->fast_cu_used);
+    gkyl_dg_calc_fluid_vars_pressure(fvh, &rng, flh, uh, ph, psh);
+    gkyl_dg_calc_fluid_vars_pressure(fvd, &rng, fld, ud, pd, psd);
+    gkyl_dg_calc_fluid_vars_ke(fvh, &rng, flh, uh, keh);
+    gkyl_dg_calc_fluid_vars_ke(fvd, &rng, fld, ud, ked);
+    gkyl_dg_calc_fluid_vars_source(fvh, &rng, acch, flh, rhsh);
+    gkyl_dg_calc_fluid_vars_source(fvd, &rng, accd, fld, rhsd);
+
+    struct gkyl_array *ug = gkyl_array_copy(mkarr(3 * nc, rng_e.volume), ud);
+    struct gkyl_array *pg = gkyl_array_copy(mkarr(nc, rng_e.volume), pd);
+    struct gkyl_array *keg = gkyl_array_copy(mkarr(nc, rng_e.volume), ked);
+    struct gkyl_array *rhsg = gkyl_array_copy(mkarr(5 * nc, rng_e.volume), rhsd);
+    TEST_CHECK(em_fluid_rel_l2(ug, uh, &rng) < 1e-12);
+    TEST_CHECK(em_fluid_rel_l2(pg, ph, &rng) < 1e-12);
+    TEST_CHECK(em_fluid_rel_l2(keg, keh, &rng) < 1e-12);
+    TEST_CHECK(em_fluid_rel_l2(rhsg, rhsh, &rng) < 1e-12);
+
+    // Fluid-EM coupling fast path (nf species).
+    double qbym[GKYL_MAX_SPECIES] = {-1.0, 0.5};
+    gkyl_dg_calc_fluid_em_coupling *feh =
+      gkyl_dg_calc_fluid_em_coupling_new(&cb, &rng, nf, qbym, 1.0, false);
+    gkyl_dg_calc_fluid_em_coupling *fed =
+      gkyl_dg_calc_fluid_em_coupling_new(&cb, &rng, nf, qbym, 1.0, true);
+    struct gkyl_array *fh_arr[GKYL_MAX_SPECIES] = {
+      flh, gkyl_array_copy(mkarr(5 * nc, rng_e.volume), flh)
+    };
+    struct gkyl_array *fd_arr[GKYL_MAX_SPECIES] = {
+      fld, gkyl_array_copy(gkyl_array_cu_dev_new(GKYL_DOUBLE, 5 * nc, rng_e.volume), flh)
+    };
+    const struct gkyl_array *ah_arr[GKYL_MAX_SPECIES] = {acch, acch};
+    const struct gkyl_array *ad_arr[GKYL_MAX_SPECIES] = {accd, accd};
+    struct gkyl_array *exth = mkarr(6 * nc, rng_e.volume), *curh = mkarr(3 * nc, rng_e.volume),
+                      *emh = mkarr(8 * nc, rng_e.volume);
+    for (size_t i = 0; i < emh->size * emh->ncomp; ++i) {
+      ((double *)emh->data)[i] = 0.2 + 0.05 * sin(0.17 * (double)(i + 1));
+    }
+    struct gkyl_array *extd =
+      gkyl_array_copy(gkyl_array_cu_dev_new(GKYL_DOUBLE, 6 * nc, rng_e.volume), exth);
+    struct gkyl_array *curd =
+      gkyl_array_copy(gkyl_array_cu_dev_new(GKYL_DOUBLE, 3 * nc, rng_e.volume), curh);
+    struct gkyl_array *emd =
+      gkyl_array_copy(gkyl_array_cu_dev_new(GKYL_DOUBLE, 8 * nc, rng_e.volume), emh);
+    gkyl_dg_calc_fluid_em_coupling_advance(feh, 0.05, ah_arr, exth, curh, fh_arr, emh);
+    gkyl_dg_calc_fluid_em_coupling_advance(fed, 0.05, ad_arr, extd, curd, fd_arr, emd);
+    TEST_CHECK(fed->fast_cu_used);
+    struct gkyl_array *emg = gkyl_array_copy(mkarr(8 * nc, rng_e.volume), emd);
+    TEST_CHECK(em_fluid_rel_l2(emg, emh, &rng) < 1e-12);
+
+    gkyl_dg_calc_fluid_em_coupling_release(fed);
+    gkyl_dg_calc_fluid_em_coupling_release(feh);
+    gkyl_dg_calc_fluid_vars_release(fvd);
+    gkyl_dg_calc_fluid_vars_release(fvh);
+    gkyl_wave_geom_release(wgd);
+    gkyl_wave_geom_release(wgh);
+    gkyl_wv_eqn_release(wvd);
+    gkyl_wv_eqn_release(wvh);
+    struct gkyl_array *all[] = {flh,  acch, fld, accd, cah,  cad,  uh,        ud,
+                                ush,  usd,  ph,  pd,   psh,  psd,  keh,       ked,
+                                rhsh, rhsd, ug,  pg,   keg,  rhsg, fh_arr[1], fd_arr[1],
+                                exth, curh, emh, extd, curd, emd,  emg};
+    for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); ++i) {
+      gkyl_array_release(all[i]);
+    }
+  }
+}
+
 #endif
 
 TEST_LIST = {
@@ -1170,6 +1331,7 @@ TEST_LIST = {
   {"test_dg_em_vars_3x_p1_dev", test_dg_em_vars_3x_p1_dev},
 
   {"test_dg_em_vars_1x_p2_dev", test_dg_em_vars_1x_p2_dev},
+  {"test_dg_em_vars_fluid_fast_dev", test_dg_em_vars_fluid_fast_dev},
 // Disabled for the same positivity-fallback reason as the CPU tensor tests.
 // { "test_dg_em_vars_2x_tensor_p2_dev", test_dg_em_vars_2x_tensor_p2_dev },
 // { "test_dg_em_vars_3x_tensor_p2_dev", test_dg_em_vars_3x_tensor_p2_dev },

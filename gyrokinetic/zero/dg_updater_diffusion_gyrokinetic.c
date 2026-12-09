@@ -5,9 +5,12 @@
 #include <gkyl_alloc.h>
 #include <gkyl_dg_eqn.h>
 #include <gkyl_dg_diffusion_gyrokinetic.h>
+#define GKYL_DG_DIFFUSION_GYROKINETIC_NO_KERN_TABLES
+#include <gkyl_dg_diffusion_gyrokinetic_priv.h>
 #include <gkyl_dg_updater_diffusion_gyrokinetic.h>
 #include <gkyl_dg_updater_diffusion_gyrokinetic_priv.h>
 #include <gkyl_hyper_dg.h>
+#include <gkyl_hyper_dg_priv.h>
 #include <gkyl_util.h>
 
 struct gkyl_dg_eqn *
@@ -55,8 +58,8 @@ gkyl_dg_updater_diffusion_gyrokinetic_new(
   for (int d = 0; d < cdim; ++d) {
     if (is_dir_diffusive[d]) {
       up_dirs[linc] = d;
+      linc += 1;
     }
-    linc += 1;
 
     zero_flux_flags[d] = is_zero_flux_bc[d] ? 1 : 0;
     zero_flux_flags[d + pdim] = is_zero_flux_bc[d + pdim] ? 1 : 0;
@@ -65,6 +68,12 @@ gkyl_dg_updater_diffusion_gyrokinetic_new(
   up->hyperdg = gkyl_hyper_dg_new(
     grid, basis, up->dgeqn, num_up_dirs, up_dirs, zero_flux_flags, 1, up->use_gpu
   );
+
+#ifdef GKYL_HAVE_CUDA
+  if (up->use_gpu && gkyl_dg_diffusion_gyrokinetic_is_fast_cu(up->dgeqn)) {
+    gkyl_hyper_dg_set_fast_cu(up->hyperdg, gkyl_dg_diffusion_gyrokinetic_try_fast_cu);
+  }
+#endif
 
   up->diffusion_tm = 0.0;
 

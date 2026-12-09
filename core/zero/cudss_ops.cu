@@ -4,6 +4,7 @@
 
 extern "C" {
 #include <gkyl_alloc.h>
+#include <gkyl_cu_capture_check_priv.h>
 #include <gkyl_mat_triples.h>
 #include <gkyl_array_ops.h>
 #include <gkyl_range.h>
@@ -67,16 +68,18 @@ gkyl_culinsolver_prob_new(int nprob, int mrow, int ncol, int nrhs)
   prob->rhs_batches = nrhs;
 #endif
 
-  prob->rhs_ho = (double *)gkyl_malloc(nprob * nrhs * mrow * sizeof(double));
-  prob->rhs_cu = (double *)gkyl_cu_malloc(nprob * nrhs * mrow * sizeof(double));
-  prob->x_ho = (double *)gkyl_malloc(nprob * nrhs * mrow * sizeof(double));
-  prob->x_cu = (double *)gkyl_cu_malloc(nprob * nrhs * mrow * sizeof(double));
+  size_t total_rhs = (size_t)nprob * (size_t)nrhs * (size_t)mrow;
+  size_t rhs_bytes = total_rhs * sizeof(double);
+  prob->rhs_ho = (double *)gkyl_malloc(rhs_bytes);
+  prob->rhs_cu = (double *)gkyl_cu_malloc(rhs_bytes);
+  prob->x_ho = (double *)gkyl_malloc(rhs_bytes);
+  prob->x_cu = (double *)gkyl_cu_malloc(rhs_bytes);
 
   cudssStatus_t status = CUDSS_STATUS_SUCCESS;
 
   /* Create a CUDA stream */
   prob->stream = NULL;
-  checkCuda(cudaStreamCreate(&prob->stream));
+  gkyl_cu_check_capture(cudaStreamCreate(&prob->stream));
 
   /* Creating the cuDSS library handle */
   checkCUDSS(cudssCreate(&prob->handle), status, "cudssCreate");
@@ -115,13 +118,11 @@ gkyl_culinsolver_prob_new(int nprob, int mrow, int ncol, int nrhs)
   /* Create matrix objects for the right-hand side b and solution x (as dense matrices). */
   int64_t mrow_64 = mrow, ncol_64 = ncol;
   int ldb = ncol_64, ldx = mrow_64;
-  for (int i = 0; i < nprob * nrhs * mrow; i++) {
+  for (size_t i = 0; i < total_rhs; i++) {
     prob->rhs_ho[i] = 1.0;
   }
-  gkyl_cu_memcpy(
-    prob->rhs_cu, prob->rhs_ho, nprob * nrhs * mrow * sizeof(double), GKYL_CU_MEMCPY_H2D
-  );
-  gkyl_cu_memcpy(prob->x_cu, prob->rhs_ho, nprob * nrhs * mrow * sizeof(double), GKYL_CU_MEMCPY_H2D);
+  gkyl_cu_memcpy(prob->rhs_cu, prob->rhs_ho, rhs_bytes, GKYL_CU_MEMCPY_H2D);
+  gkyl_cu_memcpy(prob->x_cu, prob->rhs_ho, rhs_bytes, GKYL_CU_MEMCPY_H2D);
 
   prob->b =
     (cudssMatrix_t *)gkyl_malloc(prob->num_solvers * prob->rhs_batches * sizeof(cudssMatrix_t));
@@ -166,11 +167,12 @@ gkyl_culinsolver_amat_from_triples(struct gkyl_culinsolver_prob *prob, struct gk
 
   // Convert triples to CSR arrays on device.
   // Use CSR format
-  prob->csr_val_ho =
-    (double *)gkyl_malloc(prob->nprob * prob->nnz * sizeof(double)); // non-zero matrix elements.
-  int *csr_colind = (int *)gkyl_malloc(sizeof(int) * prob->nnz); // col index of entries in csrvalA.
+  size_t csr_val_bytes = (size_t)prob->nprob * (size_t)prob->nnz * sizeof(double);
+  prob->csr_val_ho = (double *)gkyl_malloc(csr_val_bytes); // non-zero matrix elements.
+  int *csr_colind =
+    (int *)gkyl_malloc(sizeof(int) * (size_t)prob->nnz); // col index of entries in csrvalA.
   int *csr_rowptr = (int *)gkyl_malloc(
-    sizeof(int) * (prob->mrow + 1)
+    sizeof(int) * ((size_t)prob->mrow + 1)
   ); // 1st entry of each row as index in csrvalA.
 
   bool *csr_rowptr_assigned = (bool *)gkyl_malloc(sizeof(bool) * prob->mrow);
@@ -201,19 +203,18 @@ gkyl_culinsolver_amat_from_triples(struct gkyl_culinsolver_prob *prob, struct gk
   gkyl_free(csr_rowptr_assigned);
 
   // Copy arrays to device.
-  prob->csr_val_cu =
-    (double *)gkyl_cu_malloc(prob->nprob * prob->nnz * sizeof(double)); // Non-zero matrix elements.
+  prob->csr_val_cu = (double *)gkyl_cu_malloc(csr_val_bytes); // Non-zero matrix elements.
   prob->csr_colind_cu =
-    (int *)gkyl_cu_malloc(sizeof(int) * prob->nnz); // Col index of entries in csrvalA.
+    (int *)gkyl_cu_malloc(sizeof(int) * (size_t)prob->nnz); // Col index of entries in csrvalA.
   prob->csr_rowptr_cu = (int *)gkyl_cu_malloc(
-    sizeof(int) * (prob->mrow + 1)
+    sizeof(int) * ((size_t)prob->mrow + 1)
   ); // 1st entry of each row as index in csrvalA.
+  gkyl_cu_memcpy(prob->csr_val_cu, prob->csr_val_ho, csr_val_bytes, GKYL_CU_MEMCPY_H2D);
   gkyl_cu_memcpy(
-    prob->csr_val_cu, prob->csr_val_ho, prob->nprob * prob->nnz * sizeof(double), GKYL_CU_MEMCPY_H2D
+    prob->csr_colind_cu, csr_colind, sizeof(int) * (size_t)prob->nnz, GKYL_CU_MEMCPY_H2D
   );
-  gkyl_cu_memcpy(prob->csr_colind_cu, csr_colind, sizeof(int) * prob->nnz, GKYL_CU_MEMCPY_H2D);
   gkyl_cu_memcpy(
-    prob->csr_rowptr_cu, csr_rowptr, sizeof(int) * (prob->mrow + 1), GKYL_CU_MEMCPY_H2D
+    prob->csr_rowptr_cu, csr_rowptr, sizeof(int) * ((size_t)prob->mrow + 1), GKYL_CU_MEMCPY_H2D
   );
 
   // Create a matrix object for the sparse input matrix.
@@ -262,6 +263,10 @@ gkyl_culinsolver_amat_update_from_triples(
   struct gkyl_culinsolver_prob *prob, struct gkyl_mat_triples **tri
 )
 {
+  if (gkyl_cu_capture_active()) {
+    gkyl_cu_capture_abort_mark();
+    return;
+  }
   // Convert triples to CSR arrays on device.
   // Sorted (row-major order) keys (linear indices to flattened matrix).
   for (size_t k = 0; k < prob->nprob; k++) {
@@ -276,7 +281,8 @@ gkyl_culinsolver_amat_update_from_triples(
 
   // Copy arrays to device.
   gkyl_cu_memcpy(
-    prob->csr_val_cu, prob->csr_val_ho, prob->nprob * prob->nnz * sizeof(double), GKYL_CU_MEMCPY_H2D
+    prob->csr_val_cu, prob->csr_val_ho, (size_t)prob->nprob * (size_t)prob->nnz * sizeof(double),
+    GKYL_CU_MEMCPY_H2D
   );
 
   for (int i = 0; i < prob->num_solvers; i++) {
@@ -303,6 +309,10 @@ gkyl_culinsolver_amat_update_from_triples(
 void
 gkyl_culinsolver_amat_update(struct gkyl_culinsolver_prob *prob, double *csr_values)
 {
+  if (gkyl_cu_capture_active()) {
+    gkyl_cu_capture_abort_mark();
+    return;
+  }
   for (int i = 0; i < prob->num_solvers; i++) {
     long off = i * prob->nnz;
 
@@ -339,7 +349,8 @@ gkyl_culinsolver_brhs_from_triples(struct gkyl_culinsolver_prob *prob, gkyl_mat_
   gkyl_mat_triples_iter_release(iter);
 
   gkyl_cu_memcpy(
-    prob->rhs_cu, prob->rhs_ho, prob->nprob * prob->mrow * prob->nrhs * sizeof(double),
+    prob->rhs_cu, prob->rhs_ho,
+    (size_t)prob->nprob * (size_t)prob->mrow * (size_t)prob->nrhs * sizeof(double),
     GKYL_CU_MEMCPY_H2D
   );
 }
@@ -347,6 +358,14 @@ gkyl_culinsolver_brhs_from_triples(struct gkyl_culinsolver_prob *prob, gkyl_mat_
 void
 gkyl_culinsolver_solve(struct gkyl_culinsolver_prob *prob)
 {
+  // cuDSS 0.7.x internally issues cudaMalloc + host-buffer cudaMemcpyAsync inside
+  // cudssExecute(CUDSS_PHASE_SOLVE), which corrupts CUDA Graph replay if captured.
+  // Mark capture aborted cleanly so the caller transitions the slot to UNCAPTURABLE
+  // and runs cuDSS on its normal stream while pure-CUDA phases stay graphed.
+  if (gkyl_cu_capture_active()) {
+    gkyl_cu_capture_abort_mark();
+    return;
+  }
   cudssStatus_t status = CUDSS_STATUS_SUCCESS;
 
   for (size_t i = 0; i < prob->num_solvers; i++) {
@@ -366,6 +385,9 @@ gkyl_culinsolver_solve(struct gkyl_culinsolver_prob *prob)
 void
 gkyl_culinsolver_sync(struct gkyl_culinsolver_prob *prob)
 {
+  if (gkyl_cu_active_stream() != 0) {
+    return;
+  }
   cudaStreamSynchronize(prob->stream);
 }
 
@@ -374,7 +396,8 @@ gkyl_culinsolver_finish_host(struct gkyl_culinsolver_prob *prob)
 {
   //cudaStreamSynchronize(prob->stream); // not needed when using blocking stream
   gkyl_cu_memcpy(
-    prob->x_ho, prob->x_cu, prob->nprob * prob->mrow * prob->nrhs * sizeof(double),
+    prob->x_ho, prob->x_cu,
+    (size_t)prob->nprob * (size_t)prob->mrow * (size_t)prob->nrhs * sizeof(double),
     GKYL_CU_MEMCPY_D2H
   );
 }
@@ -382,13 +405,16 @@ gkyl_culinsolver_finish_host(struct gkyl_culinsolver_prob *prob)
 void
 gkyl_culinsolver_clear_rhs(struct gkyl_culinsolver_prob *prob, double val)
 {
-  gkyl_cu_memset(prob->rhs_cu, val, prob->nprob * prob->mrow * prob->nrhs * sizeof(double));
+  gkyl_cu_memset(
+    prob->rhs_cu, val,
+    (size_t)prob->nprob * (size_t)prob->mrow * (size_t)prob->nrhs * sizeof(double)
+  );
 }
 
 void
 gkyl_culinsolver_clear_csr_values(struct gkyl_culinsolver_prob *prob, double val)
 {
-  gkyl_cu_memset(prob->csr_val_cu, val, prob->nprob * prob->nnz * sizeof(double));
+  gkyl_cu_memset(prob->csr_val_cu, val, (size_t)prob->nprob * (size_t)prob->nnz * sizeof(double));
 }
 
 double *
@@ -442,7 +468,7 @@ gkyl_culinsolver_prob_release(struct gkyl_culinsolver_prob *prob)
   gkyl_cu_free(prob->csr_val_cu);
   gkyl_free(prob->csr_val_ho);
 
-  checkCuda(cudaStreamSynchronize(prob->stream));
+  gkyl_cu_check_capture(cudaStreamSynchronize(prob->stream));
   cudaStreamDestroy(prob->stream);
 
   gkyl_free(prob->rhs_ho);

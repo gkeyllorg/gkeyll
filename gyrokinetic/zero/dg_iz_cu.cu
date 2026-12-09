@@ -115,7 +115,21 @@ gkyl_dg_iz_coll_cu(
   struct gkyl_array *cflrate
 )
 {
-  gkyl_iz_react_rate_cu_ker<<<up->conf_rng->nblocks, up->conf_rng->nthreads>>>(
+  if (up == nullptr || up->conf_rng == nullptr || up->conf_rng->volume <= 0 ||
+      up->adas_rng.volume <= 0) {
+    return;
+  }
+  if (gkyl_dg_iz_coll_fast_cu(up, maxwellian_moms_elc, vtSq_iz1, vtSq_iz2, coef_iz, cflrate)) {
+    return;
+  }
+  int nthreads = (up->conf_rng->nthreads > 0 && up->conf_rng->nthreads <= 1024) ?
+                   up->conf_rng->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(up->conf_rng->volume, nthreads, 65535);
+  if (nblocks <= 0) {
+    return;
+  }
+  gkyl_iz_react_rate_cu_ker<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *up->conf_rng, up->adas_rng, up->basis_on_dev, maxwellian_moms_elc->on_dev,
     vtSq_iz1->on_dev, vtSq_iz2->on_dev, coef_iz->on_dev, up->ioniz_data->on_dev, up->type_self,
     up->mass_elc, up->elem_charge, up->E, up->maxLogTe, up->minLogTe, up->dlogTe, up->resTe,

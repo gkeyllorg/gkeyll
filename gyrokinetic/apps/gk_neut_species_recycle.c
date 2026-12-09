@@ -29,7 +29,7 @@ gk_neut_species_recycle_write_flux_enabled(
     struct gk_species *gks = recyc->impact_species[i];
 
     gk_species_bflux_get_flux(
-      &gks->bflux, recyc->dir, recyc->edge, recyc->phase_flux_gk[i], &recyc->impact_buff_r[i]
+      &gks->bflux, recyc->dir, recyc->edge, recyc->phase_flux_gk[i], &recyc->impact_flux_r[i]
     );
     gkyl_mom_gyrokinetic_advance(
       recyc->m0op_gk[i], &recyc->impact_normal_r[i], &recyc->impact_cbuff_r[i], 0,
@@ -384,6 +384,14 @@ gk_neut_species_recycle_cross_init(
     gkyl_range_init(&recyc->impact_cbuff_r[i], cdim, phase_ghost_r->lower, phase_ghost_r->upper);
 
     recyc->phase_flux_gk[i] = mkarr(app->use_gpu, gks->basis.num_basis, phase_ghost_r->volume);
+    // The ion flux fills only the part of the buffer where the ions compute it. With an LCFS the
+    // parallel boundary of the core has no wall: no flux there, so nothing is recycled.
+    const struct gkyl_range *flux_ghost_r =
+      gk_species_bflux_get_flux_range(&gks->bflux, recyc->dir, recyc->edge);
+    gkyl_sub_range_init(
+      &recyc->impact_flux_r[i], &recyc->impact_buff_r[i], flux_ghost_r->lower, flux_ghost_r->upper
+    );
+    gkyl_array_clear(recyc->phase_flux_gk[i], 0.0);
     recyc->m0_flux_gk[i] =
       mkarr(app->use_gpu, app->basis.num_basis, recyc->impact_cbuff_r[i].volume);
 
@@ -432,7 +440,7 @@ gk_neut_species_recycle_apply_bc(
 
     // Calculate M0 moment of ion flux.
     gk_species_bflux_get_flux(
-      &gks->bflux, recyc->dir, recyc->edge, recyc->phase_flux_gk[i], &recyc->impact_buff_r[i]
+      &gks->bflux, recyc->dir, recyc->edge, recyc->phase_flux_gk[i], &recyc->impact_flux_r[i]
     );
     gkyl_mom_gyrokinetic_advance(
       recyc->m0op_gk[i], &recyc->impact_normal_r[i], &recyc->impact_cbuff_r[i], 0,

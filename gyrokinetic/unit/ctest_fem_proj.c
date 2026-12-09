@@ -939,8 +939,8 @@ test_fem_proj_node_indexing(void)
             bcs.lo_type[d] = bcs.up_type[d] = GKYL_FEM_PROJ_PERIODIC;
           }
         }
-        struct fem_proj_kernels kernels =
-          fem_proj_choose_kernels(ndim, order, false, false, mask, &bcs);
+        struct fem_proj_kernels kernels;
+        fem_proj_choose_kernels(ndim, order, false, false, mask, &bcs, &kernels);
         bool periodic[2] = {(mask & 1) != 0, (mask & 2) != 0};
 
         for (int nx = 1; nx <= 3; nx++) {
@@ -1148,6 +1148,28 @@ test_fem_proj_repeat_dev()
 }
 #endif
 
+#if defined(GKYL_HAVE_CUDA) && !defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
+static void
+test_fem_proj_p1_stack_dev(void)
+{
+  size_t stack_before = 0, stack_after = 0;
+  cudaDeviceGetLimit(&stack_before, cudaLimitStackSize);
+  // Exercise 1x and 2x serendipity p=1 solvers (unweighted + weighted, periodic + Dirichlet +
+  // varying Dirichlet) and p=1 bias faces without invoking p=2 fallback kernels.
+  fproj_distinct_boundary_combos(1, 1, true);
+  fproj_distinct_boundary_combos(2, 1, true);
+  fproj_bias_case(1, 1, 0, 0, 0, 2, true);
+  fproj_bias_case(1, 1, 0, 3, 0, 3, true);
+  fproj_bias_case(2, 1, 0, 0, 0, 4, true);
+  fproj_bias_case(2, 1, 1, 3, 0, 5, true);
+  fproj_poisson_comparison(true);
+  cudaDeviceSynchronize();
+  cudaDeviceGetLimit(&stack_after, cudaLimitStackSize);
+  TEST_CHECK(stack_after == stack_before);
+  TEST_MSG("cudaLimitStackSize: %zu B before fem_proj p1, %zu B after", stack_before, stack_after);
+}
+#endif
+
 TEST_LIST = {
   {"fem_proj_node_indexing", test_fem_proj_node_indexing},
   {"fem_proj_solver_1x_p1_ho", test_fem_proj_solver_1x_p1_ho},
@@ -1163,6 +1185,9 @@ TEST_LIST = {
   {"fem_proj_bias_2x_ho", test_fem_proj_bias_2x_ho},
   {"fem_proj_invalid_input", test_fem_proj_invalid_input},
 #ifdef GKYL_HAVE_CUDA
+#ifndef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  {"fem_proj_p1_stack_dev", test_fem_proj_p1_stack_dev},
+#endif
   {"fem_proj_solver_1x_p1_dev", test_fem_proj_solver_1x_p1_dev},
   {"fem_proj_solver_1x_p2_dev", test_fem_proj_solver_1x_p2_dev},
   {"fem_proj_solver_2x_p1_dev", test_fem_proj_solver_2x_p1_dev},

@@ -37,6 +37,15 @@ copy_idx_arrays(int cdim, int pdim, const int *cidx, const int *vidx, int *out)
   }
 }
 
+// GPU projection specialized for 3x2v p1 (gk_maxwellian_proj_on_basis_3x2v_cu.cu),
+// 2x2v p1 (gk_max_proj_2x2v_cu.cu) and 1x2v p1
+// (gk_maxwellian_proj_on_basis_1x2v_cu.cu).
+struct gk_max_proj_3x2v;
+struct gk_max_proj_2x2v;
+#ifdef GKYL_HAVE_CUDA
+#include <gkyl_gk_maxwellian_proj_on_basis_1x2v_priv.h>
+#endif
+
 struct gkyl_gk_maxwellian_proj_on_basis {
   struct gkyl_rect_grid phase_grid;
   int cdim; // Configuration-space dimension
@@ -90,9 +99,111 @@ struct gkyl_gk_maxwellian_proj_on_basis {
   struct gkyl_mat_mm_array_mem *phase_nodal_to_modal_mem; // structure of data which converts
   // stores the info to convert phase
   // space nodal to modal gkyl arrays
+
+  struct gk_max_proj_3x2v *proj_3x2v; // GPU projection specialized for 3x2v p1, or NULL (then
+  // the GPU projection uses the generic kernels and the arrays above).
+#ifdef GKYL_HAVE_CUDA
+  struct gk_max_proj_2x2v *proj_2x2v; // GPU projection specialized for 2x2v p1, or NULL.
+  struct gk_max_proj_1x2v *proj_1x2v; // GPU projection specialized for 1x2v p1, or NULL.
+#endif
 };
 
 #ifdef GKYL_HAVE_CUDA
+/**
+ * True iff up's GPU projection is the specialized 2x2v p1 path. Positive activation probe.
+ *
+ * @param up Projection updater.
+ * @return true if the specialized 2x2v p1 projection is active.
+ */
+bool gkyl_gk_maxwellian_proj_on_basis_is_fast_cu(const struct gkyl_gk_maxwellian_proj_on_basis *up);
+
+/**
+ * Create the GPU projection of a Maxwellian specialized for 3x2v p1 (serendipity configuration
+ * basis, GK hybrid phase basis, Gauss-Legendre nodes), which computes in one kernel what
+ * gkyl_gk_maxwellian_proj_on_basis_advance_cu computes with the generic kernels. Returns NULL for
+ * any other basis, quadrature or node numbering, for a bi-Maxwellian and with divide_jacobgeo.
+ *
+ * @param inp Input of the projection updater
+ * @param ordinates_ho Phase-space quadrature ordinates (host array)
+ * @param conf_ordinates_ho Configuration-space quadrature ordinates (host array)
+ * @param conf_basis_at_ords_ho Configuration basis functions at the ordinates (host array)
+ * @param nodal_to_modal_ho Nodal-to-modal matrix of the phase-space quadrature (host matrix)
+ * @return New specialized projection, or NULL
+ */
+struct gk_max_proj_3x2v *gk_max_proj_3x2v_cu_dev_new(
+  const struct gkyl_gk_maxwellian_proj_on_basis_inp *inp, const struct gkyl_array *ordinates_ho,
+  const struct gkyl_array *conf_ordinates_ho, const struct gkyl_array *conf_basis_at_ords_ho,
+  const struct gkyl_mat *nodal_to_modal_ho
+);
+
+/**
+ * Project the Maxwellian of moms_maxwellian and correct its density with up's specialized
+ * projection (up->proj_3x2v): the contract of gkyl_gk_maxwellian_proj_on_basis_advance on the
+ * cells of phase_range, whose configuration cells must be in conf_range.
+ *
+ * @param up Projection updater with a specialized projection
+ * @param phase_range Phase-space range
+ * @param conf_range Configuration-space range
+ * @param moms_maxwellian Moments (n, upar, T/m) (device array)
+ * @param use_jacobtot Weight the exponential by the total Jacobian instead of bmag
+ * @param f_maxwellian Output distribution function (device array)
+ */
+void gk_max_proj_3x2v_advance_cu(
+  const struct gkyl_gk_maxwellian_proj_on_basis *up, const struct gkyl_range *phase_range,
+  const struct gkyl_range *conf_range, const struct gkyl_array *moms_maxwellian, bool use_jacobtot,
+  struct gkyl_array *f_maxwellian
+);
+
+/**
+ * Delete a specialized projection.
+ *
+ * @param proj Specialized projection to delete
+ */
+void gk_max_proj_3x2v_release(struct gk_max_proj_3x2v *proj);
+
+/**
+ * Create the GPU projection of a Maxwellian specialized for 2x2v p1 (serendipity configuration
+ * basis, GK hybrid phase basis, Gauss-Legendre or positivity nodes), which computes in one kernel
+ * what gkyl_gk_maxwellian_proj_on_basis_advance_cu computes with the generic kernels. Returns
+ * NULL for any other basis, quadrature or node numbering.
+ *
+ * @param inp Input of the projection updater
+ * @param ordinates_ho Phase-space quadrature ordinates (host array)
+ * @param conf_ordinates_ho Configuration-space quadrature ordinates (host array)
+ * @param conf_basis_at_ords_ho Configuration basis functions at the ordinates (host array)
+ * @param nodal_to_modal_ho Nodal-to-modal matrix of the phase-space quadrature (host matrix)
+ * @return New specialized projection, or NULL
+ */
+struct gk_max_proj_2x2v *gk_max_proj_2x2v_cu_dev_new(
+  const struct gkyl_gk_maxwellian_proj_on_basis_inp *inp, const struct gkyl_array *ordinates_ho,
+  const struct gkyl_array *conf_ordinates_ho, const struct gkyl_array *conf_basis_at_ords_ho,
+  const struct gkyl_mat *nodal_to_modal_ho
+);
+
+/**
+ * Project the Maxwellian of moms_maxwellian and correct its density with up's specialized
+ * projection (up->proj_2x2v).
+ *
+ * @param up Projection updater with a specialized projection
+ * @param phase_range Phase-space range
+ * @param conf_range Configuration-space range
+ * @param moms_maxwellian Moments (n, upar, T/m) (device array)
+ * @param use_jacobtot Weight the exponential by the total Jacobian instead of bmag
+ * @param f_maxwellian Output distribution function (device array)
+ */
+void gk_max_proj_2x2v_advance_cu(
+  const struct gkyl_gk_maxwellian_proj_on_basis *up, const struct gkyl_range *phase_range,
+  const struct gkyl_range *conf_range, const struct gkyl_array *moms_maxwellian, bool use_jacobtot,
+  struct gkyl_array *f_maxwellian
+);
+
+/**
+ * Delete a specialized projection.
+ *
+ * @param proj Specialized projection to delete
+ */
+void gk_max_proj_2x2v_release(struct gk_max_proj_2x2v *proj);
+
 /**
  * Evaluate geometry variables at configuration-space quadrature points on the GPU.
  *

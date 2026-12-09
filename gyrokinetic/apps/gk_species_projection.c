@@ -215,6 +215,24 @@ gk_species_projection_from_prim_moms_kinetic(
   double tm
 )
 {
+  if (!proj->proj_max) {
+    struct gkyl_gk_maxwellian_proj_on_basis_inp inp_proj = {
+      .phase_grid = &gks->grid,
+      .conf_basis = &app->basis,
+      .phase_basis = &gks->basis,
+      .conf_range = &app->local,
+      .conf_range_ext = &app->local_ext,
+      .vel_range = &gks->local_vel,
+      .gk_geom = app->gk_geom,
+      .vel_map = gks->vel_map,
+      .quad_type = proj->quad_type,
+      .mass = gks->info.mass,
+      .bimaxwellian = proj->bimaxwellian,
+      .divide_jacobgeo = false, // final Jacobian multiplication will be handled in advance
+      .use_gpu = app->use_gpu,
+    };
+    proj->proj_max = gkyl_gk_maxwellian_proj_on_basis_inew(&inp_proj);
+  }
   gkyl_gk_maxwellian_proj_on_basis_advance(
     proj->proj_max, &gks->local, &app->local, proj->prim_moms, false, f
   );
@@ -348,8 +366,8 @@ gk_species_projection_calc_max_gauss(
 {
   bool correct_mom_setting = gks->lte.correct_all_moms;
   gks->lte.correct_all_moms = false; // Turn off moment correction for the max gauss projection.
-  gk_species_lte_from_moms(app, gks, &gks->lte, proj->prim_moms);
-  gkyl_array_copy(f, gks->lte.f_lte);
+  const struct gkyl_array *f_max = gk_species_lte_from_moms(app, gks, &gks->lte, proj->prim_moms);
+  gkyl_array_copy(f, f_max);
   gks->lte.correct_all_moms = correct_mom_setting; // Reset to original setting.
 }
 
@@ -495,23 +513,11 @@ init_maxwellian_bimaxwellian(
     return;
   }
 
-  // Maxwellian (or bi-Maxwellian) projection updater.
-  struct gkyl_gk_maxwellian_proj_on_basis_inp inp_proj = {
-    .phase_grid = &gks->grid,
-    .conf_basis = &app->basis,
-    .phase_basis = &gks->basis,
-    .conf_range = &app->local,
-    .conf_range_ext = &app->local_ext,
-    .vel_range = &gks->local_vel,
-    .gk_geom = app->gk_geom,
-    .vel_map = gks->vel_map,
-    .quad_type = inp.quad_type,
-    .mass = gks->info.mass,
-    .bimaxwellian = bimaxwellian,
-    .divide_jacobgeo = false, // final Jacobian multiplication will be handled in advance
-    .use_gpu = app->use_gpu,
-  };
-  proj->proj_max = gkyl_gk_maxwellian_proj_on_basis_inew(&inp_proj);
+  // Maxwellian (or bi-Maxwellian) projection updater is allocated lazily on first projection so
+  // static IC/source projections can reclaim generic GPU buffers right after projection.
+  proj->bimaxwellian = bimaxwellian;
+  proj->quad_type = inp.quad_type;
+  proj->proj_max = 0;
 
   proj->correct_all_moms = false;
   if (inp.correct_all_moms) {
@@ -818,6 +824,16 @@ gk_species_projection_calc(
 )
 {
   proj->calc_func(app, gks, proj, f, tm);
+}
+
+void
+gk_species_projection_reclaim(struct gk_proj *proj)
+{
+  if ((proj->proj_id == GKYL_PROJ_MAXWELLIAN_PRIM || proj->proj_id == GKYL_PROJ_BIMAXWELLIAN) &&
+      proj->proj_max) {
+    gkyl_gk_maxwellian_proj_on_basis_release(proj->proj_max);
+    proj->proj_max = 0;
+  }
 }
 
 void

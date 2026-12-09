@@ -7,6 +7,7 @@
 #include <gkyl_superlu_ops.h>
 #ifdef GKYL_HAVE_CUDA
 #include <gkyl_culinsolver_ops.h>
+#include <gkyl_fem_parproj_1x_priv.h>
 #endif
 
 static long
@@ -734,14 +735,45 @@ get_dirichlet_value_enabled_ghost(
   const struct gkyl_array *phibc
 )
 {
+  (void)par_num_cells;
   int dirichlet_idx[GKYL_MAX_CDIM];
   for (size_t d = 0; d < par_dir + 1; d++) {
     dirichlet_idx[d] = idx[d];
   }
 
-  dirichlet_idx[par_dir] = dirichlet_idx[par_dir] == par_num_cells ? dirichlet_idx[par_dir] + 1 :
-                                                                     dirichlet_idx[par_dir] - 1;
+  dirichlet_idx[par_dir] = dirichlet_idx[par_dir] == solve_range->upper[par_dir] ?
+                             dirichlet_idx[par_dir] + 1 :
+                             dirichlet_idx[par_dir] - 1;
   return (const double *)gkyl_array_cfetch(phibc, gkyl_range_idx(solve_range, dirichlet_idx));
+}
+
+// Dirichlet BC ghost fetch for a specific parallel edge (edge_dir = -1 lower, +1 upper).
+GKYL_CU_D static const double *
+get_dirichlet_value_enabled_ghost_edge(
+  int par_dir, int edge_dir, const int *idx, const struct gkyl_range *solve_range,
+  const struct gkyl_array *phibc
+)
+{
+  int dirichlet_idx[GKYL_MAX_CDIM];
+  for (size_t d = 0; d < par_dir + 1; d++) {
+    dirichlet_idx[d] = idx[d];
+  }
+
+  dirichlet_idx[par_dir] = idx[par_dir] + edge_dir;
+  return (const double *)gkyl_array_cfetch(phibc, gkyl_range_idx(solve_range, dirichlet_idx));
+}
+
+// Number of nodes on a single parallel face (lower or upper) for serendipity p=1/p=2.
+GKYL_CU_DH static inline int
+fem_parproj_num_face_nodes(int ndim, int poly_order)
+{
+  if (ndim == 1) {
+    return 1;
+  } else if (ndim == 2) {
+    return poly_order == 1 ? 2 : 3;
+  } else {
+    return poly_order == 1 ? 4 : 8;
+  }
 }
 
 // Dirichlet BC using the skin value.
@@ -788,7 +820,8 @@ struct gkyl_fem_parproj {
   int pardir; // Parallel (z) direction.
   int parnum_cells; // Number of cells in parallel (z) direction.
   bool isperiodic; // =true if parallel direction is periodic.
-  bool isdirichlet; // =true if parallel direction has periodic BCs.
+  bool isdirichlet; // =true if parallel direction has Dirichlet BCs.
+  enum gkyl_fem_parproj_bc_type bctype;
   bool has_weight_rhs; // Whether there's a weight on the RHS.
   struct gkyl_array *weight_rhs; // The RHS weight.
 
@@ -806,7 +839,14 @@ struct gkyl_fem_parproj {
   struct gkyl_superlu_prob *prob;
 #ifdef GKYL_HAVE_CUDA
   struct gkyl_culinsolver_prob *prob_cu;
+  struct gkyl_fem_parproj_thomas_1x thomas_1x;
   struct gkyl_array *brhs_cu;
+  void (*set_rhs_cu)(
+    struct gkyl_fem_parproj *up, const struct gkyl_array *rhsin, const struct gkyl_array *wgt_cu,
+    const struct gkyl_array *phibc_cu, double *rhs_cu
+  );
+  void (*bias_src_cu)(struct gkyl_fem_parproj *up, const struct gkyl_array *rhsin, double *rhs_cu);
+  void (*get_sol_cu)(struct gkyl_fem_parproj *up, struct gkyl_array *phiout, const double *x_cu);
 #endif
 
   long *globalidx;
@@ -824,6 +864,28 @@ struct gkyl_fem_parproj {
 #define CK(lst, dim, bc, poly_order, loc) lst[dim - 1].list[bc].list[poly_order - 1].kernels[loc]
 
 #ifdef GKYL_HAVE_CUDA
+// Self-contained -rdc=false 2x_ser_p1 fast paths (fem_parproj_2x_cu.cu).
+void gkyl_fem_parproj_set_rhs_2x_ser_p1_cu(
+  double *rhs_cu, const struct gkyl_array *rhsin, const struct gkyl_array *weight_rhs,
+  const struct gkyl_array *phibc, const struct gkyl_range *solve_range,
+  const struct gkyl_range *perp_range2d, const struct gkyl_range *par_range1d, long numnodes_global,
+  enum gkyl_fem_parproj_bc_type bctype, bool has_weight_rhs
+);
+
+void gkyl_fem_parproj_bias_src_2x_ser_p1_cu(
+  double *rhs_cu, struct gkyl_rect_grid grid, const struct gkyl_range *solve_range,
+  const struct gkyl_range *perp_range2d, const struct gkyl_range *par_range1d, long numnodes_global,
+  int num_bias_line, struct gkyl_poisson_bias_line *bias_lines, bool isperiodic
+);
+
+void gkyl_fem_parproj_get_sol_2x_ser_p1_cu(
+  struct gkyl_array *phiout, const double *x_cu, const struct gkyl_range *solve_range,
+  const struct gkyl_range *perp_range2d, const struct gkyl_range *par_range1d, long numnodes_global,
+  bool isperiodic
+);
+
+void fem_parproj_choose_launchers_cu(struct gkyl_fem_parproj *up);
+
 void fem_parproj_choose_kernels_cu(
   const struct gkyl_basis *basis, bool has_weight_lhs, bool has_weight_rhs,
   enum gkyl_fem_parproj_bc_type bctype, struct gkyl_fem_parproj_kernels *kers

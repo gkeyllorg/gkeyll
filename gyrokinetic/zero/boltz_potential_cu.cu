@@ -1,4 +1,5 @@
 extern "C" {
+#include <gkyl_alloc.h>
 #include <gkyl_boltz_potential_priv.h>
 }
 
@@ -31,7 +32,10 @@ boltz_potential_boundary_cu(
   const struct gkyl_array *wall, struct gkyl_array *end_vals
 )
 {
-  boltz_potential_boundary_cu_ker<<<skin->nblocks, skin->nthreads>>>(
+  if (!skin || skin->volume <= 0) {
+    return;
+  }
+  boltz_potential_boundary_cu_ker<<<skin->nblocks, skin->nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, edge == GKYL_UPPER_EDGE, *skin, flux->on_dev, area->on_dev, m0_elc->on_dev,
     wall ? wall->on_dev : NULL, end_vals->on_dev
   );
@@ -62,7 +66,10 @@ boltz_potential_reference_cu(
   const struct gkyl_array *upper, struct gkyl_array *nphi_ref
 )
 {
-  boltz_potential_reference_cu_ker<<<ghost->nblocks, ghost->nthreads>>>(
+  if (!ghost || ghost->volume <= 0) {
+    return;
+  }
+  boltz_potential_reference_cu_ker<<<ghost->nblocks, ghost->nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *ghost, lower->on_dev, upper->on_dev, nphi_ref->on_dev
   );
 }
@@ -95,7 +102,10 @@ boltz_potential_phi_calc_cu(
   const struct gkyl_array *nphi_ref, struct gkyl_array *phi
 )
 {
-  boltz_potential_phi_cu_ker<<<local->nblocks, local->nthreads>>>(
+  if (!local || local->volume <= 0) {
+    return;
+  }
+  boltz_potential_phi_cu_ker<<<local->nblocks, local->nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *local, *local_ext, m0_elc->on_dev, nphi_ref->on_dev, phi->on_dev
   );
 }

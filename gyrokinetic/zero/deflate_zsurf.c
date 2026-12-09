@@ -22,6 +22,9 @@ gkyl_deflate_zsurf_new(
   up->num_basis = cbasis->num_basis;
   up->num_deflated_basis = deflated_cbasis->num_basis;
   up->cdim = cbasis->ndim;
+  up->b_type = cbasis->b_type;
+  up->poly_order = cbasis->poly_order;
+  up->edge = edge;
   up->kernel = deflate_zsurf_choose_kernel(
     cbasis->b_type, cbasis->ndim, edge,
     cbasis->poly_order
@@ -73,7 +76,7 @@ void
 gkyl_deflate_zsurf_release(gkyl_deflate_zsurf *up)
 {
 #ifdef GKYL_HAVE_CUDA
-  if (up->use_gpu) {
+  if (up->use_gpu && up->on_dev) {
     gkyl_cu_free(up->on_dev);
   }
 #endif

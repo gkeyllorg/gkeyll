@@ -581,29 +581,29 @@ bench_case(
   }
 
   // Interleaved A/B timing on device, mirroring the CPU loop above.
-  // gkyl_wall_clock() synchronizes the device before reading the clock.
+  // gkyl_wall_clock_sync() synchronizes the device before reading the clock.
   for (int n = 0; n < nrep; ++n) {
     for (int fl = 0; fl < 2; ++fl) {
       if (is_triad) {
-        tm = gkyl_wall_clock();
+        tm = gkyl_wall_clock_sync();
         gkyl_dg_vlasov_conf_flux_surf_advance(
           calc_conf_flux_cu[fl], &confRange, &phaseRange, &phaseRange_ext, poisson_tensor_conf_cu,
           hamil_cu, fin_cu, cflrate_cu, conf_flux_surf_cu[fl]
         );
-        t_cflux_gpu[fl] += gkyl_time_diff_now_sec(tm);
+        t_cflux_gpu[fl] += gkyl_time_diff_now_sec_sync(tm);
       }
-      tm = gkyl_wall_clock();
+      tm = gkyl_wall_clock_sync();
       gkyl_dg_vlasov_vel_flux_surf_advance(
         calc_vel_flux_cu[fl], &confRange, &phaseRange, poisson_tensor_conf_cu, hamil_cu, qmem_cu,
         pot_tot_cu, rad_cu, f_no_J_cu, cflrate_cu, vel_flux_surf_cu[fl]
       );
-      t_flux_gpu[fl] += gkyl_time_diff_now_sec(tm);
+      t_flux_gpu[fl] += gkyl_time_diff_now_sec_sync(tm);
 
       gkyl_array_clear(rhs_cu[fl], 0.0);
       gkyl_array_clear(cflrate_cu, 0.0);
-      tm = gkyl_wall_clock();
+      tm = gkyl_wall_clock_sync();
       gkyl_hyper_dg_advance(slvr_cu[fl], &phaseRange, fin_cu, cflrate_cu, rhs_cu[fl]);
-      t_hyper_gpu[fl] += gkyl_time_diff_now_sec(tm);
+      t_hyper_gpu[fl] += gkyl_time_diff_now_sec_sync(tm);
     }
   }
   for (int fl = 0; fl < 2; ++fl) {

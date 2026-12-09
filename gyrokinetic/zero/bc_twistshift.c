@@ -132,6 +132,8 @@ gkyl_bc_twistshift_inew(const struct gkyl_bc_twistshift_inp *inp)
       .shift_dg = inp->shift_dg,
       .use_gpu = inp->use_gpu,
       .shift_poly_order = inp->shift_poly_order,
+      .mm_mem = inp->mm_mem,
+      .workspace = inp->workspace,
     };
     up->ts = gkyl_twistshift_dg_inew(&tsinp);
     up->advance_func = bc_twistshift_advance_ts;
@@ -262,6 +264,8 @@ gkyl_bc_twistshift_inew(const struct gkyl_bc_twistshift_inp *inp)
     .shift_dg = shift_dg,
     .use_gpu = inp->use_gpu,
     .shift_poly_order = inp->shift_poly_order,
+    .mm_mem = inp->mm_mem,
+    .workspace = inp->workspace,
   };
   up->ts = gkyl_twistshift_dg_inew(&tsinp);
   up->advance_func = bc_twistshift_advance_ts_filtered;

@@ -9,20 +9,27 @@ gkyl_gyrokinetic_pol_density_new(struct gkyl_basis cbasis, struct gkyl_rect_grid
   struct gkyl_gyrokinetic_pol_density *up = gkyl_malloc(sizeof(*up));
 
   up->grid = cgrid;
+  up->b_type = cbasis.b_type;
+  up->cdim = cbasis.ndim;
+  up->poly_order = cbasis.poly_order;
   up->use_gpu = use_gpu;
+  up->kernels = NULL;
 
   if (!use_gpu) {
     up->kernels = gkyl_malloc(sizeof(struct gkyl_gyrokinetic_pol_density_kernels));
+    gk_pol_den_choose_kernel(up->kernels, cbasis, use_gpu);
   }
-
 #ifdef GKYL_HAVE_CUDA
   if (use_gpu) {
-    up->kernels = gkyl_cu_malloc(sizeof(struct gkyl_gyrokinetic_pol_density_kernels));
+    bool has_direct_p1 =
+      (up->b_type == GKYL_BASIS_MODAL_SERENDIPITY && up->poly_order == 1 && up->cdim >= 1 &&
+       up->cdim <= 3);
+    if (!has_direct_p1) {
+      up->kernels = gkyl_cu_malloc(sizeof(struct gkyl_gyrokinetic_pol_density_kernels));
+      gk_pol_den_choose_kernel(up->kernels, cbasis, use_gpu);
+    }
   }
 #endif
-
-  // Choose kernels that shift f and compute int moms of Deltaf.
-  gk_pol_den_choose_kernel(up->kernels, cbasis, use_gpu);
 
   return up;
 }
@@ -62,7 +69,7 @@ gkyl_gyrokinetic_pol_density_release(gkyl_gyrokinetic_pol_density *up)
     gkyl_free(up->kernels);
   }
 #ifdef GKYL_HAVE_CUDA
-  if (up->use_gpu) {
+  if (up->use_gpu && up->kernels) {
     gkyl_cu_free(up->kernels);
   }
 #endif

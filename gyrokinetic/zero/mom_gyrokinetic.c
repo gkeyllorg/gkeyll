@@ -35,9 +35,25 @@ gkyl_mom_gyrokinetic_new(
     mom_gk_choose_kernel(up->kernels, &up->num_mom, cbasis, pbasis, mom_type, is_integrated);
   }
 #ifdef GKYL_HAVE_CUDA
+  up->calc_3x2v = 0;
+  up->calc_2x2v = 0;
+  up->calc_1x2v = 0;
   if (use_gpu) {
     up->kernels = gkyl_cu_malloc(sizeof(struct gkyl_mom_gyrokinetic_kernels));
     mom_gk_choose_kernel_cu(up->kernels, &up->num_mom, cbasis, pbasis, mom_type, is_integrated);
+    up->calc_3x2v = gkyl_mom_calc_gyrokinetic_3x2v_cu_dev_new(
+      phase_grid, cbasis, pbasis, mass, charge, vel_map, gk_geom, mom_type, is_integrated
+    );
+    if (!up->calc_3x2v) {
+      up->calc_2x2v = gkyl_mom_calc_gyrokinetic_2x2v_cu_dev_new(
+        phase_grid, cbasis, pbasis, mass, charge, vel_map, gk_geom, mom_type, is_integrated
+      );
+    }
+    if (!up->calc_3x2v && !up->calc_2x2v) {
+      up->calc_1x2v = gkyl_mom_calc_gyrokinetic_1x2v_cu_dev_new(
+        phase_grid, cbasis, pbasis, mass, charge, vel_map, gk_geom, mom_type, is_integrated
+      );
+    }
   }
 #endif
 
@@ -63,6 +79,18 @@ gkyl_mom_gyrokinetic_advance(
 
 #ifdef GKYL_HAVE_CUDA
   if (up->use_gpu) {
+    if (up->calc_3x2v) {
+      gkyl_mom_calc_gyrokinetic_3x2v_advance_cu(up->calc_3x2v, phase_rng, conf_rng, phi, fin, mout);
+      return;
+    }
+    if (up->calc_2x2v) {
+      gkyl_mom_calc_gyrokinetic_2x2v_advance_cu(up->calc_2x2v, phase_rng, conf_rng, phi, fin, mout);
+      return;
+    }
+    if (up->calc_1x2v) {
+      gkyl_mom_calc_gyrokinetic_1x2v_advance_cu(up->calc_1x2v, phase_rng, conf_rng, phi, fin, mout);
+      return;
+    }
     gkyl_mom_gyrokinetic_advance_cu(up, phase_rng, conf_rng, phi, fin, mout);
     return;
   }
@@ -114,6 +142,15 @@ gkyl_mom_gyrokinetic_release(struct gkyl_mom_gyrokinetic *up)
     gkyl_free(up->kernels);
   }
 #ifdef GKYL_HAVE_CUDA
+  if (up->calc_3x2v) {
+    gkyl_mom_calc_gyrokinetic_3x2v_release(up->calc_3x2v);
+  }
+  if (up->calc_2x2v) {
+    gkyl_mom_calc_gyrokinetic_2x2v_release(up->calc_2x2v);
+  }
+  if (up->calc_1x2v) {
+    gkyl_mom_calc_gyrokinetic_1x2v_release(up->calc_1x2v);
+  }
   if (up->use_gpu) {
     gkyl_cu_free(up->kernels);
   }

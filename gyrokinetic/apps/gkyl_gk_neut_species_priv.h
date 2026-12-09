@@ -62,22 +62,22 @@ void gk_neut_species_step_f_dynamic(struct gkyl_array *out, double dt, const str
 
 void gk_neut_species_step_f_static(struct gkyl_array *out, double dt, const struct gkyl_array *inp);
 
-void gk_neut_species_combine_dynamic(
-  struct gkyl_array *out, double c1, const struct gkyl_array *arr1, double c2,
-  const struct gkyl_array *arr2, const struct gkyl_range *rng
-);
-
-void gk_neut_species_combine_static(
-  struct gkyl_array *out, double c1, const struct gkyl_array *arr1, double c2,
-  const struct gkyl_array *arr2, const struct gkyl_range *rng
-);
-
 void gk_neut_species_copy_range_dynamic(
   struct gkyl_array *out, const struct gkyl_array *inp, const struct gkyl_range *range
 );
 
 void gk_neut_species_copy_range_static(
   struct gkyl_array *out, const struct gkyl_array *inp, const struct gkyl_range *range
+);
+
+void gk_neut_species_rk3_stage_dynamic(
+  struct gkyl_array *out, double c_prev, const struct gkyl_array *f_prev, double c_fe, double dt,
+  const struct gkyl_array *rhs, const struct gkyl_array *fin
+);
+
+void gk_neut_species_rk3_stage_static(
+  struct gkyl_array *out, double c_prev, const struct gkyl_array *f_prev, double c_fe, double dt,
+  const struct gkyl_array *rhs, const struct gkyl_array *fin
 );
 
 void gk_neut_species_write_dynamic(

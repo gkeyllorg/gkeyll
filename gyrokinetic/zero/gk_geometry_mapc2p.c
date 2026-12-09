@@ -16,19 +16,113 @@
 #include <gkyl_nodal_ops.h>
 #include <gkyl_dg_bin_ops.h>
 #include <assert.h>
+#include <pthread.h>
+#include <unistd.h>
+
+// Inputs of a node-evaluation loop (corner, interior or surface nodes, or deltats), split
+// over the alpha (AL_IDX) node index across threads when the user's mapc2p and bfield
+// functions are safe to call concurrently (gkyl_gk_geometry_inp.mapc2p_thread_safe). Each
+// node is written by the one iteration that evaluates it, so threaded and serial loops
+// give identical results.
+struct mapc2p_nodes {
+  struct gk_geometry *up;
+  struct gkyl_range *nrange;
+  int dir; // Surface direction (surface nodes).
+  evalf_t mapc2p_func;
+  void *mapc2p_ctx;
+  evalf_t bfield_func;
+  void *bfield_ctx;
+  struct gkyl_position_map *position_map;
+  int num_threads;
+};
+
+typedef void (*mapc2p_nodes_t)(const struct mapc2p_nodes *nd, int ia_lo, int ia_hi);
+
+struct mapc2p_nodes_job {
+  const struct mapc2p_nodes *nd;
+  mapc2p_nodes_t func;
+  int ia_lo, ia_hi;
+};
+
+static void *
+mapc2p_nodes_job_run(void *arg)
+{
+  const struct mapc2p_nodes_job *job = arg;
+  job->func(job->nd, job->ia_lo, job->ia_hi);
+  return 0;
+}
+
+// Run func over the alpha nodes of nd->nrange, in nd->num_threads contiguous chunks.
+static void
+mapc2p_nodes_run(const struct mapc2p_nodes *nd, mapc2p_nodes_t func)
+{
+  enum { AL_IDX = 1 };
+  int lo = nd->nrange->lower[AL_IDX], hi = nd->nrange->upper[AL_IDX];
+  int num_nodes = hi - lo + 1;
+  int nthr = GKYL_MIN2(nd->num_threads, num_nodes);
+  if (nthr <= 1) {
+    func(nd, lo, hi);
+    return;
+  }
+
+  pthread_t threads[nthr];
+  struct mapc2p_nodes_job jobs[nthr];
+  bool started[nthr];
+  for (int t = 0; t < nthr; ++t) {
+    jobs[t] = (struct mapc2p_nodes_job){
+      .nd = nd,
+      .func = func,
+      .ia_lo = lo + (int)((long)num_nodes * t / nthr),
+      .ia_hi = lo + (int)((long)num_nodes * (t + 1) / nthr) - 1,
+    };
+    started[t] = t > 0 && 0 == pthread_create(&threads[t], 0, mapc2p_nodes_job_run, &jobs[t]);
+  }
+  // This thread takes the first chunk, and any chunk whose thread could not start.
+  mapc2p_nodes_job_run(&jobs[0]);
+  for (int t = 1; t < nthr; ++t) {
+    if (started[t]) {
+      pthread_join(threads[t], 0);
+    } else {
+      mapc2p_nodes_job_run(&jobs[t]);
+    }
+  }
+}
+
+// Threads for the node loops: one unless the user functions are declared thread safe.
+// The position maps are evaluated in the loops too: only user-supplied ones are covered
+// by that declaration (the constant-dB and X-point maps are built by the code), so the
+// others run serially.
+static int
+mapc2p_num_threads(const struct gkyl_gk_geometry_inp *geometry_inp)
+{
+  const struct gkyl_position_map *pmap = geometry_inp->position_map;
+  bool user_pmap = pmap->id == GKYL_PMAP_USER_INPUT ||
+                   pmap->id == GKYL_PMAP_USER_INPUT_W_DERIVATIVE;
+  if (!geometry_inp->mapc2p_thread_safe || !user_pmap) {
+    return 1;
+  }
+  int num = geometry_inp->mapc2p_num_threads;
+  if (num <= 0) {
+    long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+    num = ncpu > 0 ? (int)GKYL_MIN2(ncpu, 16) : 1;
+  }
+  return num;
+}
 
 static void
-gk_geometry_mapc2p_advance(
-  struct gk_geometry *up, struct gkyl_range *nrange, double dzc[3], evalf_t mapc2p_func,
-  void *mapc2p_ctx, evalf_t bfield_func, void *bfield_ctx, struct gkyl_position_map *position_map
-)
+gk_geometry_mapc2p_corner_nodes(const struct mapc2p_nodes *nd, int ia_lo, int ia_hi)
 {
-  //Now project mapc2p and the FD array
+  struct gk_geometry *up = nd->up;
+  struct gkyl_range *nrange = nd->nrange;
+  evalf_t mapc2p_func = nd->mapc2p_func, bfield_func = nd->bfield_func;
+  void *mapc2p_ctx = nd->mapc2p_ctx, *bfield_ctx = nd->bfield_ctx;
+  struct gkyl_position_map *position_map = nd->position_map;
+
   enum { PSI_IDX, AL_IDX, TH_IDX }; // arrangement of computational coordinates
   enum { X_IDX, Y_IDX, Z_IDX }; // arrangement of cartesian coordinates
 
   int cidx[3] = {0};
-  for (int ia = nrange->lower[AL_IDX]; ia <= nrange->upper[AL_IDX]; ++ia) {
+  for (int ia = ia_lo; ia <= ia_hi; ++ia) {
     cidx[AL_IDX] = ia;
     double alpha_curr = gk_geometry_node_coord_world(
       up->world_dim, &up->grid, &up->local, &up->global, nrange, 1, ia, up->basis.poly_order, false
@@ -79,6 +173,14 @@ gk_geometry_mapc2p_advance(
       }
     }
   }
+}
+
+static void
+gk_geometry_mapc2p_advance(const struct mapc2p_nodes *nd)
+{
+  struct gk_geometry *up = nd->up;
+  struct gkyl_range *nrange = nd->nrange;
+  mapc2p_nodes_run(nd, gk_geometry_mapc2p_corner_nodes);
 
   struct gkyl_nodal_ops *n2m = gkyl_nodal_ops_new(&up->basis, &up->grid, false);
   gkyl_nodal_ops_n2m(
@@ -99,29 +201,36 @@ gk_geometry_mapc2p_advance(
   gkyl_dg_inv_op_range(&up->basis, 0, up->geo_corn.bmag_inv, 0, up->geo_corn.bmag, &up->local);
 }
 
+// Finite-difference displacements of the computational coordinates (psi, alpha, theta).
 static void
-gk_geometry_mapc2p_advance_interior(
-  struct gk_geometry *up, struct gkyl_range *nrange, double dzc[3], evalf_t mapc2p_func,
-  void *mapc2p_ctx, evalf_t bfield_func, void *bfield_ctx, struct gkyl_position_map *position_map
-)
+gk_geometry_mapc2p_fd_deltas(const struct gk_geometry *up, double delta[3])
 {
+  for (int d = 0; d < 3; ++d) {
+    delta[d] = up->grid.dx[d] * 1e-2;
+  }
+}
+
+static void
+gk_geometry_mapc2p_interior_nodes(const struct mapc2p_nodes *nd, int ia_lo, int ia_hi)
+{
+  struct gk_geometry *up = nd->up;
+  struct gkyl_range *nrange = nd->nrange;
+  evalf_t mapc2p_func = nd->mapc2p_func, bfield_func = nd->bfield_func;
+  void *mapc2p_ctx = nd->mapc2p_ctx, *bfield_ctx = nd->bfield_ctx;
+  struct gkyl_position_map *position_map = nd->position_map;
+
   //Now project mapc2p and the FD array
   enum { PSI_IDX, AL_IDX, TH_IDX }; // arrangement of computational coordinates
   enum { X_IDX, Y_IDX, Z_IDX }; // arrangement of cartesian coordinates
 
-  double dtheta = up->grid.dx[TH_IDX], dpsi = up->grid.dx[PSI_IDX], dalpha = up->grid.dx[AL_IDX];
-
   // used for finite differences
-  double delta_alpha = dalpha * 1e-2;
-  double delta_psi = dpsi * 1e-2;
-  double delta_theta = dtheta * 1e-2;
-  dzc[0] = delta_psi;
-  dzc[1] = delta_alpha;
-  dzc[2] = delta_theta;
+  double delta[3];
+  gk_geometry_mapc2p_fd_deltas(up, delta);
+  double delta_psi = delta[PSI_IDX], delta_alpha = delta[AL_IDX], delta_theta = delta[TH_IDX];
   int modifiers[5] = {0, -1, 1, -2, 2};
 
   int cidx[3] = {0};
-  for (int ia = nrange->lower[AL_IDX]; ia <= nrange->upper[AL_IDX]; ++ia) {
+  for (int ia = ia_lo; ia <= ia_hi; ++ia) {
     cidx[AL_IDX] = ia;
     for (int ia_delta = 0; ia_delta < 3; ia_delta++) { // interior stencil
       double alpha_curr = gk_geometry_node_coord_world(
@@ -212,6 +321,15 @@ gk_geometry_mapc2p_advance_interior(
       }
     }
   }
+}
+
+static void
+gk_geometry_mapc2p_advance_interior(const struct mapc2p_nodes *nd, double dzc[3])
+{
+  struct gk_geometry *up = nd->up;
+  struct gkyl_range *nrange = nd->nrange;
+  gk_geometry_mapc2p_fd_deltas(up, dzc);
+  mapc2p_nodes_run(nd, gk_geometry_mapc2p_interior_nodes);
 
   struct gkyl_nodal_ops *n2m = gkyl_nodal_ops_new(&up->basis, &up->grid, false);
   gkyl_nodal_ops_n2m(
@@ -308,11 +426,14 @@ gkyl_gk_geometry_mapc2p_z_ends_match(const struct gkyl_gk_geometry_inp *geometry
 // The shift in the y direction is obtained by converting the toroidal shift into units of y
 // using the local dphi/dy at the lower boundary (should be continuous in y).
 static void
-gk_geometry_mapc2p_calc_deltats(
-  struct gk_geometry *up, struct gkyl_range *nrange, evalf_t mapc2p_func, void *mapc2p_ctx,
-  struct gkyl_position_map *position_map
-)
+gk_geometry_mapc2p_deltats_nodes(const struct mapc2p_nodes *nd, int ia_lo, int ia_hi)
 {
+  struct gk_geometry *up = nd->up;
+  struct gkyl_range *nrange = nd->nrange;
+  evalf_t mapc2p_func = nd->mapc2p_func;
+  void *mapc2p_ctx = nd->mapc2p_ctx;
+  struct gkyl_position_map *position_map = nd->position_map;
+
   enum { PSI_IDX, AL_IDX, TH_IDX }; // arrangement of computational coordinates
   const int num_steps = 256; // Steps across the z domain used to follow phi.
 
@@ -324,7 +445,7 @@ gk_geometry_mapc2p_calc_deltats(
   int num_quad = up->basis.poly_order + 1;
 
   int cidx[3] = {0};
-  for (int ia = nrange->lower[AL_IDX]; ia <= nrange->upper[AL_IDX]; ++ia) {
+  for (int ia = ia_lo; ia <= ia_hi; ++ia) {
     cidx[AL_IDX] = ia;
     double y = gk_geometry_node_coord_world(
       up->world_dim, &up->grid, &up->local, &up->global, nrange, AL_IDX, ia, num_quad, true
@@ -382,30 +503,28 @@ gk_geometry_mapc2p_calc_deltats(
   }
 }
 
-void
-gk_geometry_mapc2p_advance_surface(
-  struct gk_geometry *up, int dir, struct gkyl_range *nrange, double dzc[3], evalf_t mapc2p_func,
-  void *mapc2p_ctx, evalf_t bfield_func, void *bfield_ctx, struct gkyl_position_map *position_map,
-  bool calc_deltats
-)
+static void
+gk_geometry_mapc2p_surface_nodes(const struct mapc2p_nodes *nd, int ia_lo, int ia_hi)
 {
+  struct gk_geometry *up = nd->up;
+  struct gkyl_range *nrange = nd->nrange;
+  int dir = nd->dir;
+  evalf_t mapc2p_func = nd->mapc2p_func, bfield_func = nd->bfield_func;
+  void *mapc2p_ctx = nd->mapc2p_ctx, *bfield_ctx = nd->bfield_ctx;
+  struct gkyl_position_map *position_map = nd->position_map;
+
   //Now project mapc2p and the FD array
   enum { PSI_IDX, AL_IDX, TH_IDX }; // arrangement of computational coordinates
   enum { X_IDX, Y_IDX, Z_IDX }; // arrangement of cartesian coordinates
 
-  double dtheta = up->grid.dx[TH_IDX], dpsi = up->grid.dx[PSI_IDX], dalpha = up->grid.dx[AL_IDX];
-
   // used for finite differences
-  double delta_alpha = dalpha * 1e-2;
-  double delta_psi = dpsi * 1e-2;
-  double delta_theta = dtheta * 1e-2;
-  dzc[0] = delta_psi;
-  dzc[1] = delta_alpha;
-  dzc[2] = delta_theta;
+  double delta[3];
+  gk_geometry_mapc2p_fd_deltas(up, delta);
+  double delta_psi = delta[PSI_IDX], delta_alpha = delta[AL_IDX], delta_theta = delta[TH_IDX];
   int modifiers[5] = {0, -1, 1, -2, 2};
 
   int cidx[3] = {0};
-  for (int ia = nrange->lower[AL_IDX]; ia <= nrange->upper[AL_IDX]; ++ia) {
+  for (int ia = ia_lo; ia <= ia_hi; ++ia) {
     cidx[AL_IDX] = ia;
     for (int ia_delta = 0; ia_delta < 5; ia_delta++) { // should be <5
       if ((ia == nrange->lower[AL_IDX]) && (up->local.lower[AL_IDX] == up->global.lower[AL_IDX]) &&
@@ -550,9 +669,19 @@ gk_geometry_mapc2p_advance_surface(
       }
     }
   }
+}
+
+static void
+gk_geometry_mapc2p_advance_surface(const struct mapc2p_nodes *nd, double dzc[3], bool calc_deltats)
+{
+  struct gk_geometry *up = nd->up;
+  struct gkyl_range *nrange = nd->nrange;
+  int dir = nd->dir;
+  gk_geometry_mapc2p_fd_deltas(up, dzc);
+  mapc2p_nodes_run(nd, gk_geometry_mapc2p_surface_nodes);
 
   if (calc_deltats) {
-    gk_geometry_mapc2p_calc_deltats(up, nrange, mapc2p_func, mapc2p_ctx, position_map);
+    mapc2p_nodes_run(nd, gk_geometry_mapc2p_deltats_nodes);
   }
 
   // Now calculate the metrics.
@@ -623,25 +752,28 @@ gk_geometry_mapc2p_init(struct gkyl_gk_geometry_inp *geometry_inp, bool optimize
     gkyl_position_map_optimize(geometry_inp->position_map, up->grid, up->global);
   }
 
+  struct mapc2p_nodes nd = {
+    .up = up,
+    .mapc2p_func = geometry_inp->mapc2p,
+    .mapc2p_ctx = geometry_inp->c2p_ctx,
+    .bfield_func = geometry_inp->bfield_func,
+    .bfield_ctx = geometry_inp->bfield_ctx,
+    .position_map = geometry_inp->position_map,
+    .num_threads = mapc2p_num_threads(geometry_inp),
+  };
   // calculate mapc2p in cartesian coords at corner nodes for
   // getting cell coordinates (used only for plotting)
-  gk_geometry_mapc2p_advance(
-    up, &up->nrange_corn, up->dzc, geometry_inp->mapc2p, geometry_inp->c2p_ctx,
-    geometry_inp->bfield_func, geometry_inp->bfield_ctx, geometry_inp->position_map
-  );
+  nd.nrange = &up->nrange_corn;
+  gk_geometry_mapc2p_advance(&nd);
   // calculate mapc2p in cartesian coords at interior nodes for
   // calculating geo quantity volume expansions
-  gk_geometry_mapc2p_advance_interior(
-    up, &up->nrange_int, up->dzc, geometry_inp->mapc2p, geometry_inp->c2p_ctx,
-    geometry_inp->bfield_func, geometry_inp->bfield_ctx, geometry_inp->position_map
-  );
+  nd.nrange = &up->nrange_int;
+  gk_geometry_mapc2p_advance_interior(&nd, up->dzc);
   // calculate mapc2p in cartesian coords at surfaces
   for (int dir = 0; dir < up->grid.ndim; dir++) {
-    gk_geometry_mapc2p_advance_surface(
-      up, dir, &up->nrange_surf[dir], up->dzc, geometry_inp->mapc2p, geometry_inp->c2p_ctx,
-      geometry_inp->bfield_func, geometry_inp->bfield_ctx, geometry_inp->position_map,
-      dir == 2 && geometry_inp->calc_deltats_mapc2p
-    );
+    nd.nrange = &up->nrange_surf[dir];
+    nd.dir = dir;
+    gk_geometry_mapc2p_advance_surface(&nd, up->dzc, dir == 2 && geometry_inp->calc_deltats_mapc2p);
   }
 
   // Store metadata for I/O.

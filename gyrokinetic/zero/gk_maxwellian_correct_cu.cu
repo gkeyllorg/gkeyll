@@ -1,6 +1,7 @@
 /* -*- c++ -*- */
 
 extern "C" {
+#include <gkyl_alloc.h>
 #include <gkyl_gk_maxwellian_correct.h>
 #include <gkyl_gk_maxwellian_correct_priv.h>
 #include <gkyl_range.h>
@@ -14,9 +15,10 @@ gkyl_parallelize_components_kernel_launch_dims(
   // Create a 2D thread grid so we launch ncomp*range.volume number of threads and can parallelize over components too
   dimBlock->y = ncomp;
   dimGrid->y = 1;
-  dimBlock->x = gkyl_int_div_up(252, ncomp); // ncomp is always 3 or 4 so use closest
+  dimBlock->x = (unsigned int)((252 + ncomp - 1) / ncomp); // ncomp is always 3 or 4 so use closest
   // integer multiple to 256 of both 3 and 4
-  dimGrid->x = gkyl_int_div_up(range.volume, dimBlock->x);
+  long nblocks = (range.volume + (long)dimBlock->x - 1) / (long)dimBlock->x;
+  dimGrid->x = (unsigned int)(nblocks > 65535L ? 65535L : nblocks);
 }
 
 __global__ static void
@@ -52,7 +54,7 @@ gkyl_gk_maxwellian_correct_all_moments_abs_diff_cu_ker(
     // correct target moments in SI units and minimize finite precision issues.
     // However, upar (1st component) may be ~ 0 and if it is,
     // we normalize it with the target thermal veocity instead.
-    if (linc2 == 1 && moms_target_local[linc2 * nc] < sqrt(moms_target_local[2 * nc])) {
+    if (linc2 == 1 && fabs(moms_target_local[linc2 * nc]) < sqrt(moms_target_local[2 * nc])) {
       abs_diff_moms_local[linc2] = fabs(moms_local[linc2 * nc] - moms_target_local[linc2 * nc]) /
                                    sqrt(moms_target_local[2 * nc]);
     } else {
@@ -68,9 +70,14 @@ gkyl_gk_maxwellian_correct_all_moments_abs_diff_cu(
   const struct gkyl_array *moms_iter, struct gkyl_array *moms_abs_diff
 )
 {
+  if (!conf_range || conf_range->volume <= 0 || num_comp <= 0 || num_comp > 252 || !moms_target ||
+      !moms_iter || !moms_abs_diff) {
+    return;
+  }
   dim3 dimGrid, dimBlock;
   gkyl_parallelize_components_kernel_launch_dims(&dimGrid, &dimBlock, *conf_range, num_comp);
-  gkyl_gk_maxwellian_correct_all_moments_abs_diff_cu_ker<<<dimGrid, dimBlock>>>(
+  gkyl_gk_maxwellian_correct_all_moments_abs_diff_cu_ker<<<
+    dimGrid, dimBlock, 0, gkyl_cu_active_stream()>>>(
     *conf_range, num_comp, nc, moms_target->on_dev, moms_iter->on_dev, moms_abs_diff->on_dev
   );
 }

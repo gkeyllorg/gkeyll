@@ -257,6 +257,9 @@ struct gkyl_gyrokinetic_bc {
   // Auxiliary profile. For a species sheath BC, this is the material-wall potential.
   void (*aux_profile)(double t, const double *xn, double *fout, void *ctx);
   void *aux_ctx; // Context for aux_profile.
+  // Optional: aux_profile does not depend on time, so it is evaluated once (default false:
+  // re-evaluated whenever the BC is applied).
+  bool aux_profile_static;
   struct gkyl_gyrokinetic_projection projection; // Projection object input (e.g. for FIXED_FUNC).
   struct gkyl_gyrokinetic_emission_inp emission;
   bool write_diagnostics; // Whether to output diagnostics.
@@ -295,6 +298,27 @@ struct gkyl_gyrokinetic_geometry {
   // Pointer to bfield function.
   void (*bfield_func)(double t, const double *xc, double *xp, void *ctx);
   void *bfield_ctx; // Context for bfield function.
+
+  // Optional: mapc2p and bfield_func (and user position maps) are safe to call
+  // concurrently, so the mapc2p geometry evaluates its nodes on threads
+  // (mapc2p_num_threads <= 0: the online CPUs, at most 16). Default false (serial).
+  bool mapc2p_thread_safe;
+  int mapc2p_num_threads;
+
+  // Optional: do not write the geometry files when creating the app (e.g. a restart or
+  // branched run whose geometry the run it continues wrote). Default false.
+  bool skip_write_geometry;
+
+  // Optional, GKYL_GEOMETRY_FROMFILE: binary geometry bundle (one file per rank,
+  // <bundle_file>.r<rank>-of-<num ranks>.gkylgeo) restoring the geometry in one read. It is
+  // used only if bundle_tag is set, and only if the bundle was written with the same tag
+  // (an explicit provenance label of the geometry: the app name is never used) and matches
+  // the run (format, grid, basis, decomposition, geometry inputs, content digest);
+  // otherwise the geometry files are read and the bundle (re)written. With bundle_required
+  // a missing or mismatched bundle stops the run instead.
+  char bundle_file[256];
+  char bundle_tag[128];
+  bool bundle_required;
 
   double world[3]; // Extra computational coordinates for cases with reduced dimensionality.
 

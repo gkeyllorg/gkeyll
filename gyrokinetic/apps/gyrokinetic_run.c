@@ -223,10 +223,10 @@ gyrokinetic_run_singleb_simulation(struct gkyl_gyrokinetic_run_inp *inp)
     &trig_write_conf, &trig_write_phase, app, t_curr, time_stepping.is_restart, false
   );
 
+  bool use_gpu = inp->app_inp.parallelism.use_gpu;
+  double init_tm = use_gpu ? gkyl_time_diff_now_sec_sync(tm_init) : gkyl_time_diff_now_sec(tm_init);
   if (verbose.enabled) {
-    gkyl_gyrokinetic_app_cout(
-      app, stdout, "Initialization completed in %g sec\n\n", gkyl_time_diff_now_sec(tm_init)
-    );
+    gkyl_gyrokinetic_app_cout(app, stdout, "Initialization completed in %g sec\n\n", init_tm);
   }
 
   // Compute initial guess of maximum stable time-step.
@@ -316,10 +316,10 @@ gyrokinetic_run_singleb_simulation(struct gkyl_gyrokinetic_run_inp *inp)
   struct gkyl_gyrokinetic_stat stat = gkyl_gyrokinetic_app_stat(app);
 
   if (verbose.disable_timings == true) {
+    double total_tm = use_gpu ? gkyl_time_diff_now_sec_sync(tm_init) :
+                                gkyl_time_diff_now_sec(tm_init);
     gkyl_gyrokinetic_app_cout(app, stdout, "\n");
-    gkyl_gyrokinetic_app_cout(
-      app, stdout, "Total simulation time: %g sec\n", gkyl_time_diff_now_sec(tm_init)
-    );
+    gkyl_gyrokinetic_app_cout(app, stdout, "Total simulation time: %g sec\n", total_tm);
   } else {
     gkyl_gyrokinetic_app_cout(app, stdout, "\n");
     gkyl_gyrokinetic_app_cout(app, stdout, "Number of update calls %ld\n", stat.nup);
@@ -542,10 +542,10 @@ gyrokinetic_run_multib_simulation(struct gkyl_gyrokinetic_run_inp *inp)
     &trig_write_conf, &trig_write_phase, app, t_curr, time_stepping.is_restart, false
   );
 
+  bool use_gpu = inp->multib_app_inp.use_gpu;
+  double init_tm = use_gpu ? gkyl_time_diff_now_sec_sync(tm_init) : gkyl_time_diff_now_sec(tm_init);
   if (verbose.enabled) {
-    gkyl_gyrokinetic_multib_app_cout(
-      app, stdout, "Initialization completed in %g sec\n\n", gkyl_time_diff_now_sec(tm_init)
-    );
+    gkyl_gyrokinetic_multib_app_cout(app, stdout, "Initialization completed in %g sec\n\n", init_tm);
   }
 
   // Compute initial guess of maximum stable time-step.
@@ -635,10 +635,10 @@ gyrokinetic_run_multib_simulation(struct gkyl_gyrokinetic_run_inp *inp)
   struct gkyl_gyrokinetic_stat stat = gkyl_gyrokinetic_multib_app_stat(app);
 
   if (verbose.disable_timings == true) {
+    double total_tm = use_gpu ? gkyl_time_diff_now_sec_sync(tm_init) :
+                                gkyl_time_diff_now_sec(tm_init);
     gkyl_gyrokinetic_multib_app_cout(app, stdout, "\n");
-    gkyl_gyrokinetic_multib_app_cout(
-      app, stdout, "Total simulation time: %g sec\n", gkyl_time_diff_now_sec(tm_init)
-    );
+    gkyl_gyrokinetic_multib_app_cout(app, stdout, "Total simulation time: %g sec\n", total_tm);
   } else {
     gkyl_gyrokinetic_multib_app_cout(app, stdout, "\n");
     gkyl_gyrokinetic_multib_app_cout(app, stdout, "Number of update calls %ld\n", stat.nup);

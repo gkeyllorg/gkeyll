@@ -275,7 +275,15 @@ gk_species_fdot_multiplier_advance_time_dilation_cfl_f_frac_global(
   gkyl_comm_allreduce(
     app->comm, GKYL_DOUBLE, GKYL_MAX, app->basis.num_basis, fdmul->local_max_f, fdmul->global_max_f
   );
-  gkyl_dg_array_mask_advance_threshold(fdmul->cfl_mask, fdmul->global_max_f[0]);
+  double global_max_f0 = 0.0;
+  if (app->use_gpu) {
+#ifdef GKYL_HAVE_CUDA
+    gkyl_cu_memcpy(&global_max_f0, fdmul->global_max_f, sizeof(double), GKYL_CU_MEMCPY_D2H);
+#endif
+  } else {
+    global_max_f0 = fdmul->global_max_f[0];
+  }
+  gkyl_dg_array_mask_advance_threshold(fdmul->cfl_mask, global_max_f0);
 
   gkyl_dg_array_mask_advance(fdmul->cfl_mask, f);
   gkyl_dg_array_mask_scale_by_cell(fdmul->cfl_mask, cflrate);
