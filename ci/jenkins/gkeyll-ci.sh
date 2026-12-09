@@ -78,7 +78,7 @@ Flags:
   --candidate-ref REF   Candidate branch or commit; requires --baseline-ref.
   --baseline-ref REF    Baseline branch or commit; requires --candidate-ref.
   --allow-behind-candidate  Permit a candidate that does not contain the baseline.
-  --ok2fail [FILE]      Upload a local acknowledgment list (bare flag uses the local default).
+  --ok2fail [FILE]      Upload numerical/layout acknowledgments (bare flag uses the local default).
   --follow              Stream the build console after Jenkins queues it.
 
 Specify a platform to run the build: gkeyll-ci.sh <platform> run ...
