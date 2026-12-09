@@ -2625,6 +2625,22 @@ gkyl_gyrokinetic_app_write_species_balance(gkyl_gyrokinetic_app *app, int sidx)
 }
 
 void
+gkyl_gyrokinetic_app_calc_neut_species_balance(
+  gkyl_gyrokinetic_app *app, int sidx, double tm, double dt
+)
+{
+  struct gk_neut_species *gkns = &app->neut_species[sidx];
+  gk_neut_species_balance_calc(app, gkns, tm, dt);
+}
+
+void
+gkyl_gyrokinetic_app_write_neut_species_balance(gkyl_gyrokinetic_app *app, int sidx)
+{
+  struct gk_neut_species *gkns = &app->neut_species[sidx];
+  gk_neut_species_balance_write(app, gkns, &gkns->gksbal);
+}
+
+void
 gkyl_gyrokinetic_app_calc_balance(gkyl_gyrokinetic_app *app, double tm, double dt)
 {
   gk_app_balance_calc(app, &app->gkbal, tm, dt);
@@ -2984,13 +3000,14 @@ gkyl_gyrokinetic_app_calc_integrated_mom(gkyl_gyrokinetic_app *app, double tm, d
     gkyl_gyrokinetic_app_calc_species_positivity_integrated_diagnostics(app, i, tm);
     gkyl_gyrokinetic_app_calc_species_balance(app, i, tm, dt);
   }
-  gkyl_gyrokinetic_app_calc_balance(app, tm, dt);
-
   for (int i = 0; i < app->num_neut_species; ++i) {
     gkyl_gyrokinetic_app_calc_neut_species_integrated_mom(app, i, tm);
     gkyl_gyrokinetic_app_calc_neut_species_source_integrated_mom(app, i, tm);
     gkyl_gyrokinetic_app_calc_neut_species_boundary_flux_integrated_mom(app, i, tm);
+    gkyl_gyrokinetic_app_calc_neut_species_balance(app, i, tm, dt);
   }
+
+  gkyl_gyrokinetic_app_calc_balance(app, tm, dt);
 
   gkyl_gyrokinetic_app_calc_eirene_integrated_diagnostics(app, tm);
 }
@@ -3023,6 +3040,7 @@ gkyl_gyrokinetic_app_write_integrated_mom(gkyl_gyrokinetic_app *app)
     gkyl_gyrokinetic_app_write_neut_species_source_integrated_mom(app, i);
     gkyl_gyrokinetic_app_write_neut_species_lte_max_corr_status(app, i);
     gkyl_gyrokinetic_app_write_neut_species_boundary_flux_integrated_mom(app, i);
+    gkyl_gyrokinetic_app_write_neut_species_balance(app, i);
   }
 
   gkyl_gyrokinetic_app_write_eirene_integrated_diagnostics(app);
@@ -4788,6 +4806,9 @@ gkyl_gyrokinetic_app_from_file_species(gkyl_gyrokinetic_app *app, int sidx, cons
     rstat.io_status = gk_species_read(app, gk_s, fname);
 
     if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+      if (gk_s->time_rate_diags) {
+        gk_integ_moms_clear_dt(&gk_s->fdot_integ_moms, gk_s->fdot_mom_old, gk_s->fdot_mom_new);
+      }
       gk_species_source_calc(app, gk_s, &gk_s->src, gk_s->lte.f_lte, 0.0);
     }
   }
@@ -4810,6 +4831,9 @@ gkyl_gyrokinetic_app_from_file_neut_species(gkyl_gyrokinetic_app *app, int sidx,
     }
 
     if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+      if (gkns->time_rate_diags) {
+        gk_integ_moms_clear_dt(&gkns->fdot_integ_moms, gkns->fdot_mom_old, gkns->fdot_mom_new);
+      }
       gk_neut_species_source_calc(app, gkns, &gkns->src, gkns->lte.f_lte, 0.0);
     }
   }
@@ -4878,11 +4902,21 @@ gkyl_gyrokinetic_app_from_frame_neut_species(gkyl_gyrokinetic_app *app, int sidx
   cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, gkns->info.name, frame);
   struct gkyl_app_restart_status rstat =
     gkyl_gyrokinetic_app_from_file_neut_species(app, sidx, fileNm.str);
-  gkns->is_first_integ_write_call = false; // append to existing diagnostic
   cstr_drop(&fileNm);
 
-  // Append to existing integrated diagnostics.
-  gkns->is_first_integ_write_call = false;
+  // Append to existing integrated diagnostics; no rate is known at restart.
+  if (gkns->time_rate_diags) {
+    gkns->fdot_integ_moms.is_first_write = false;
+  }
+  for (int d = 0; d < gkns->gksbal.num_diags; d++) {
+    gkns->gksbal.is_first_write[d] = false;
+  }
+  if (gkns->bflux.num_calc_integ_moms > 0) {
+    for (int b = 0; b < gkns->bflux.num_boundaries; b++) {
+      gkns->bflux.is_first_intmom_write_call[b] = false;
+    }
+  }
+  gkns->integ_moms.is_first_write = false;
   if (gkns->src.source_id) {
     gkns->src.integ_moms.is_first_write = false;
   }

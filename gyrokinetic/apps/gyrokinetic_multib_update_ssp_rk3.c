@@ -368,6 +368,12 @@ gyrokinetic_multib_update_ssp_rk3(struct gkyl_gyrokinetic_multib_app *app, doubl
                 sbapp, gks, fout[b * ns_charged + i], dt, gks->fdot_mom_new
               );
             }
+            for (int i = 0; i < app->num_neut_species; ++i) {
+              struct gk_neut_species *gkns = &sbapp->neut_species[i];
+              gk_neut_species_calc_integ_mom_dt(
+                sbapp, gkns, fout_neut[b * ns_neut + i], dt, gkns->fdot_mom_new
+              );
+            }
 
             // Store the field energies divided by dt for the energy rate and balance diagnostics.
             gk_field_calc_energy_dt(sbapp, sbapp->field, dt, false);

@@ -153,7 +153,7 @@ gk_species_source_calc_integrated_mom_enabled(
 
   struct gk_source *src = &gks->src;
 
-  gk_integ_moms_calc_append(app, gks, &src->integ_moms, src->source, tm);
+  gk_integ_moms_charged_calc_append(app, gks, &src->integ_moms, src->source, tm);
 
   if (gks->src.num_adapt_sources > 0) {
     // Adaptive sources diagnostic.
@@ -182,7 +182,7 @@ gk_species_source_write_integrated_mom_enabled(gkyl_gyrokinetic_app *app, struct
 {
   struct timespec wst = gkyl_wall_clock();
 
-  gk_integ_moms_write(
+  gk_integ_moms_charged_write(
     app, gks, &gks->src.integ_moms, "source_", "Volume integrated moments of the source."
   );
 

@@ -75,3 +75,10 @@ install-deps/*.npy
 !.entire/settings.json
 # Entire per-user/local configuration
 .entire/settings.local.json
+
+# Reviewed Jenkins plugin locks (runtime JSON remains ignored).
+!ci/jenkins/jenkins-plugins.json
+!ci/jenkins/jenkins-plugin-artifacts.json
+
+# Per-build numerical acknowledgments are local input, never inherited CI policy.
+/ci/jenkins/expected_regression_diffs.txt

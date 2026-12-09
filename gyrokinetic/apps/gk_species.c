@@ -471,10 +471,8 @@ gk_species_calc_integ_mom_dt_enabled(
 {
   struct timespec wst = gkyl_wall_clock();
   // Integrated moments of f/dt, at the beginning or at the end of a time step.
-  gk_integ_moms_calc(app, gks, &gks->fdot_integ_moms, fin);
-  for (int m = 0; m < gks->fdot_integ_moms.num; m++) {
-    gkyl_array_set(fdot_integ_mom[m], 1.0 / dt, gks->fdot_integ_moms.ops[m].marr);
-  }
+  gk_integ_moms_charged_calc(app, gks, &gks->fdot_integ_moms, fin);
+  gk_integ_moms_save_dt(&gks->fdot_integ_moms, dt, fdot_integ_mom);
   app->stat.fdot_tm += gkyl_time_diff_now_sec(wst);
 }
 
@@ -500,14 +498,10 @@ gk_species_calc_integrated_mom_dynamic(gkyl_gyrokinetic_app *app, struct gk_spec
 {
   struct timespec wst = gkyl_wall_clock();
 
-  gk_integ_moms_calc_append(app, gks, &gks->integ_moms, gks->f, tm);
+  gk_integ_moms_charged_calc_append(app, gks, &gks->integ_moms, gks->f, tm);
 
   if (gks->time_rate_diags) {
-    // Integrated moments of (f_new - f_old)/dt over the last time step.
-    for (int m = 0; m < gks->fdot_integ_moms.num; m++) {
-      gkyl_array_accumulate(gks->fdot_mom_new[m], -1.0, gks->fdot_mom_old[m]);
-    }
-    gk_integ_moms_reduce_append(app, &gks->fdot_integ_moms, gks->fdot_mom_new, tm);
+    gk_integ_moms_calc_rate(app, &gks->fdot_integ_moms, gks->fdot_mom_old, gks->fdot_mom_new, tm);
   }
 
   app->stat.species_diag_calc_tm += gkyl_time_diff_now_sec(wst);
@@ -525,9 +519,9 @@ gk_species_write_integrated_mom_dynamic(gkyl_gyrokinetic_app *app, struct gk_spe
 {
   struct timespec wst = gkyl_wall_clock();
 
-  gk_integ_moms_write(app, gks, &gks->integ_moms, "", "Volume integrated moments.");
+  gk_integ_moms_charged_write(app, gks, &gks->integ_moms, "", "Volume integrated moments.");
   if (gks->time_rate_diags) {
-    gk_integ_moms_write(
+    gk_integ_moms_charged_write(
       app, gks, &gks->fdot_integ_moms, "fdot_", "Volume integrated moments of time rate of change."
     );
   }
@@ -649,6 +643,9 @@ gk_species_init_static(
 void
 gk_species_apply_ic(gkyl_gyrokinetic_app *app, struct gk_species *gks, double t0)
 {
+  if (gks->time_rate_diags) {
+    gk_integ_moms_clear_dt(&gks->fdot_integ_moms, gks->fdot_mom_old, gks->fdot_mom_new);
+  }
   if (gks->info.init_from_file.type == 0) {
     gk_species_projection_calc(app, gks, &gks->proj_init, gks->f, t0);
   }
@@ -904,13 +901,8 @@ gk_species_init_integrated_mom(struct gkyl_gyrokinetic_app *app, struct gk_speci
     gk_species_balance_add_fdot_moms(&gks->gksbal, &num_fdot_moms, fdot_mom_types);
     gk_integ_moms_init(app, gks, &gks->fdot_integ_moms, num_fdot_moms, fdot_mom_types);
 
-    gks->fdot_mom_old = gkyl_malloc(sizeof(struct gkyl_array *[num_fdot_moms]));
-    gks->fdot_mom_new = gkyl_malloc(sizeof(struct gkyl_array *[num_fdot_moms]));
-    for (int m = 0; m < num_fdot_moms; m++) {
-      struct gkyl_array *marr = gks->fdot_integ_moms.ops[m].marr;
-      gks->fdot_mom_old[m] = mkarr(app->use_gpu, marr->ncomp, marr->size);
-      gks->fdot_mom_new[m] = mkarr(app->use_gpu, marr->ncomp, marr->size);
-    }
+    gks->fdot_mom_old = gk_integ_moms_alloc_dt(app, &gks->fdot_integ_moms);
+    gks->fdot_mom_new = gk_integ_moms_alloc_dt(app, &gks->fdot_integ_moms);
   }
 }
 
@@ -922,13 +914,8 @@ gk_species_release_integrated_mom(
   gk_integ_moms_release(app, &gks->integ_moms);
 
   if (gks->time_rate_diags) {
-    // Free df/dt diagnostics memory.
-    for (int m = 0; m < gks->fdot_integ_moms.num; m++) {
-      gkyl_array_release(gks->fdot_mom_old[m]);
-      gkyl_array_release(gks->fdot_mom_new[m]);
-    }
-    gkyl_free(gks->fdot_mom_old);
-    gkyl_free(gks->fdot_mom_new);
+    gk_integ_moms_release_dt(&gks->fdot_integ_moms, gks->fdot_mom_old);
+    gk_integ_moms_release_dt(&gks->fdot_integ_moms, gks->fdot_mom_new);
     gk_integ_moms_release(app, &gks->fdot_integ_moms);
   }
 }
@@ -936,6 +923,8 @@ gk_species_release_integrated_mom(
 void
 gk_species_init(struct gkyl_gk *inp, struct gkyl_gyrokinetic_app *app, struct gk_species *gks)
 {
+  gks->time_rate_diags = false;
+  gks->fdot_mom_old = gks->fdot_mom_new = 0;
   struct gkyl_gyrokinetic_species info = gks->info;
   if (info.is_static && info.scaling.type) {
     fprintf(stderr, "Static species '%s' cannot use a scaling operation.\n", info.name);

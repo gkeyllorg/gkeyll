@@ -456,10 +456,15 @@ gks_rad_write_integrated_mom_enabled(gkyl_gyrokinetic_app *app, struct gk_specie
   gkyl_comm_get_rank(app->comm, &rank);
   if (rank == 0) {
     // write out integrated diagnostic moments
-    const char *fmt = "%s-%s_radiation_%s.gkyl";
-    int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, "integrated_moms");
+    const char *fmt = "%s-%s_radiation_integrated_%s.gkyl";
+    int sz = gkyl_calc_strlen(
+      fmt, app->name, gks->info.name, gkyl_distribution_moments_strs[gks->rad.integ_moms.type]
+    );
     char fileNm[sz + 1]; // ensures no buffer overflow
-    snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, "integrated_moms");
+    snprintf(
+      fileNm, sizeof fileNm, fmt, app->name, gks->info.name,
+      gkyl_distribution_moments_strs[gks->rad.integ_moms.type]
+    );
 
     if (gks->rad.is_first_integ_write_call) {
       struct gkyl_msgpack_map_elem io_meta_phi[] = {
