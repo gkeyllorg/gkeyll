@@ -471,20 +471,16 @@ find_xpts(
   // callers to read -- fall back to the in-bounds cubic location, taking psi through
   // the same lookup the geometry uses so psi(Rxpt,Zxpt)==psisep still holds.
   if (!found_any && have_cubic && efit_xpt_in_bounds(up, Rtarget_top, Ztarget_top)) {
-    found_any = true;
+    up->xpt_diag_fallback_to_cubic = true;
+    Rxpt[0] = Rtarget_top;
+    Zxpt[0] = up->reflect ? Ztarget_bot : Ztarget_top;
+    up->psisep = efit_eval_psi_quad(up, Rxpt[0], Zxpt[0]);
     if (up->reflect) {
-      found_top = true;
-      found_bot = false;
-      Rtop = Rtarget_top;
-      Ztop = Ztarget_top;
-      psitop = efit_eval_psi_quad(up, Rtarget_top, -Ztarget_top);
-      metric_top = 0.0;
-    } else {
-      Rbest = Rtarget_top;
-      Zbest = Ztarget_top;
-      psibest = efit_eval_psi_quad(up, Rtarget_top, Ztarget_top);
-      metric_best = 0.0;
+      Rxpt[1] = Rtarget_top;
+      Zxpt[1] = Ztarget_top;
+      return 2;
     }
+    return 1;
   }
 
   int num_xpts = 0;
