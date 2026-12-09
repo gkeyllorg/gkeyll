@@ -248,6 +248,51 @@ set_lower_iwl_plate(
   geo->rmin = rzplate[0];
 }
 
+// Validate the chosen flux representation before a block uses its X-point coordinates.
+static void
+tok_require_xpts(const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo)
+{
+  int required;
+  switch (inp->ftype) {
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID:
+    case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP:
+    case GKYL_GEOMETRY_TOKAMAK_PF_UP_L:
+    case GKYL_GEOMETRY_TOKAMAK_PF_UP_R:
+      required = 2;
+      break;
+    case GKYL_GEOMETRY_TOKAMAK_CORE:
+    case GKYL_GEOMETRY_TOKAMAK_CORE_L:
+    case GKYL_GEOMETRY_TOKAMAK_CORE_R:
+      // Single-null core blocks supply the upper turning-point bracket explicitly.
+      required = inp->zmax ? 1 : 2;
+      break;
+    case GKYL_GEOMETRY_TOKAMAK_LSN_SOL:
+    case GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO:
+    case GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID:
+    case GKYL_GEOMETRY_TOKAMAK_LSN_SOL_UP:
+    case GKYL_GEOMETRY_TOKAMAK_PF_LO_L:
+    case GKYL_GEOMETRY_TOKAMAK_PF_LO_R:
+      required = 1;
+      break;
+    default:
+      return;
+  }
+  int found = geo->use_cubics ? geo->efit->num_xpts_cubic : geo->efit->num_xpts;
+  if (found < required) {
+    char message[256];
+    snprintf(
+      message, sizeof message,
+      "Tokamak block type %d requires %d X-point(s), but the %s flux search found %d in %.128s.",
+      inp->ftype, required, geo->use_cubics ? "cubic" : "DG", found, geo->efit->name
+    );
+    gkyl_exit(message);
+  }
+}
+
 void
 tok_geo_set_extent(
   struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo, double *theta_up
@@ -260,6 +305,16 @@ tok_geo_set_extent(
 
   geo->rmax = inp->rmax;
   geo->rmin = inp->rmin;
+
+  const double del = 1.0e-14;
+  // The full contour spans both endpoints and needs no X-point subdivision.
+  if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT ||
+      inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN || inp->ftype == GKYL_GEOMETRY_TOKAMAK_IWL) {
+    *theta_lo = -M_PI + del;
+    *theta_up = M_PI - del;
+    return;
+  }
+  tok_require_xpts(inp, geo);
   int nzcells;
   if (geo->use_cubics) {
     nzcells = geo->rzgrid_cubic.cells[1];
@@ -280,10 +335,7 @@ tok_geo_set_extent(
   };
   struct plate_ctx pctx = {.geo = geo};
 
-  double del = 1.0e-14;
-
-  if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT ||
-      inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO ||
+  if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO ||
       inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID ||
       inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP) {
     // Immediately set rclose
@@ -311,10 +363,7 @@ tok_geo_set_extent(
     double arcL_up = integrate_psi_contour_memo(
       geo, geo->psisep, zxpt_up, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
     );
-    if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT) {
-      *theta_lo = -M_PI + del;
-      *theta_up = M_PI - del;
-    } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO) {
+    if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO) {
       *theta_lo = -M_PI + del;
       *theta_up = -M_PI + del + arcL_lo / arcL_tot * 2.0 * M_PI;
     } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID) {
@@ -326,8 +375,7 @@ tok_geo_set_extent(
     }
   }
 
-  else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN ||
-           inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO ||
+  else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO ||
            inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID ||
            inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP) {
     // Immediately set rclose
@@ -355,10 +403,7 @@ tok_geo_set_extent(
     double arcL_up = integrate_psi_contour_memo(
       geo, geo->psisep, zxpt_up, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
     );
-    if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN) {
-      *theta_lo = -M_PI + del;
-      *theta_up = M_PI - del;
-    } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP) {
+    if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP) {
       *theta_lo = -M_PI + del;
       *theta_up = -M_PI + del + arcL_lo / arcL_tot * 2.0 * M_PI;
     } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID) {
@@ -638,6 +683,8 @@ tok_find_endpoints(
 {
   enum { PH_IDX, AL_IDX, TH_IDX }; // arrangement of computational coordinates
   enum { X_IDX, Y_IDX, Z_IDX }; // arrangement of cartesian coordinates
+
+  tok_require_xpts(inp, geo);
 
   // Set psicurr no matter what
   arc_ctx->psi = psi_curr;

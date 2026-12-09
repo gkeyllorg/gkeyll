@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 struct tok_field_ctx {
   double psi_sign, tor_sign, shear;
@@ -508,7 +509,58 @@ test_tok_qprofile_branches(void)
   gkyl_tok_geo_release(geo);
 }
 
+// The full SOL uses its supplied endpoints. Its middle block needs two nulls.
+static void
+test_tok_extent_missing_xpts_ho(void)
+{
+  const double R[] = {1.5, 1.55, 1.55, 1.5}, Z[] = {-0.1, -0.1, -0.05, -0.05};
+  struct gkyl_efit_inp einp = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+    .reflect = true,
+    .xpt_bound_n = 4,
+    .xpt_bound_R = R,
+    .xpt_bound_Z = Z,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    struct gkyl_tok_geo_grid_inp inp = {
+      .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT,
+      .use_cubics = cubic,
+      .rmin = 0.1,
+      .rmax = 2.0,
+      .rright = 1.5,
+      .zmin = -1.4,
+      .zmax = 1.4,
+    };
+    struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&einp, &inp);
+    TEST_ASSERT(geo->efit->num_xpts == 0 && geo->efit->num_xpts_cubic == 0);
+    double lo, hi;
+    gkyl_tok_geo_set_extent(&inp, geo, &lo, &hi);
+    TEST_CHECK(fabs(lo + M_PI) < 1e-12 && fabs(hi - M_PI) < 1e-12);
+
+    inp.ftype = GKYL_GEOMETRY_TOKAMAK_IWL;
+    lo = hi = 0.0;
+    gkyl_tok_geo_set_extent(&inp, geo, &lo, &hi);
+    TEST_CHECK(fabs(lo + M_PI) < 1e-12 && fabs(hi - M_PI) < 1e-12);
+
+    inp.ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID;
+    fflush(NULL);
+    pid_t child = fork();
+    TEST_ASSERT(child >= 0);
+    if (child == 0) {
+      gkyl_tok_geo_set_extent(&inp, geo, &lo, &hi);
+      _exit(EXIT_SUCCESS);
+    }
+    int status;
+    TEST_ASSERT(waitpid(child, &status, 0) == child);
+    TEST_CHECK(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_FAILURE);
+    gkyl_tok_geo_release(geo);
+  }
+}
+
 TEST_LIST = {
+  {"test_tok_extent_missing_xpts_ho", test_tok_extent_missing_xpts_ho},
   {"tok_qprofile_branches", test_tok_qprofile_branches},
   {"tok_cubic_quadratic_limit", test_tok_cubic_quadratic_limit},
   {"tok_curl_quadratic", test_tok_curl_quadratic},

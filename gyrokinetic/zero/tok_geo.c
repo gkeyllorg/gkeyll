@@ -1072,7 +1072,7 @@ gkyl_tok_geo_calc(
           if (psi_curr == geo->psisep) {
             if (at_ref_upper) {
               if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_UP_L ||
-                  inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R ||
+                  (geo->efit->num_xpts > 1 && inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R) ||
                   inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID ||
                   inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP) {
                 z_curr = geo->efit->Zxpt[1];
@@ -1089,7 +1089,7 @@ gkyl_tok_geo_calc(
             }
             if (at_ref_lower) {
               if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_PF_UP_R ||
-                  inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_L ||
+                  (geo->efit->num_xpts > 1 && inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_L) ||
                   inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP ||
                   inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID) {
                 z_curr = geo->efit->Zxpt[1];
@@ -1126,11 +1126,11 @@ gkyl_tok_geo_calc(
         double dz_curr = choose_closest(rclose, R, dZ, nr);
 
         if (psi_curr == geo->psisep) {
-          if (z_curr == geo->efit->Zxpt[0]) {
+          if (geo->efit->num_xpts > 0 && z_curr == geo->efit->Zxpt[0]) {
             nr = 1;
             r_curr = geo->efit->Rxpt[0];
           }
-          if (z_curr == geo->efit->Zxpt[1]) {
+          if (geo->efit->num_xpts > 1 && z_curr == geo->efit->Zxpt[1]) {
             nr = 1;
             r_curr = geo->efit->Rxpt[1];
           }
@@ -1373,11 +1373,11 @@ gkyl_tok_geo_calc_interior(
           double dz_curr = choose_closest(rclose, R, dZ, nr);
 
           if (psi_curr == geo->psisep && ip_delta == 0) {
-            if (z_curr == geo->efit->Zxpt[0]) {
+            if (geo->efit->num_xpts > 0 && z_curr == geo->efit->Zxpt[0]) {
               nr = 1;
               r_curr = geo->efit->Rxpt[0];
             }
-            if (z_curr == geo->efit->Zxpt[1]) {
+            if (geo->efit->num_xpts > 1 && z_curr == geo->efit->Zxpt[1]) {
               nr = 1;
               r_curr = geo->efit->Rxpt[1];
             }
@@ -1696,11 +1696,11 @@ gkyl_tok_geo_calc_surface(
           double dz_curr = choose_closest(rclose, R, dZ, nr);
 
           if (psi_curr == geo->psisep && ip_delta == 0) {
-            if (z_curr == geo->efit->Zxpt[0]) {
+            if (geo->efit->num_xpts > 0 && z_curr == geo->efit->Zxpt[0]) {
               nr = 1;
               r_curr = geo->efit->Rxpt[0];
             }
-            if (z_curr == geo->efit->Zxpt[1]) {
+            if (geo->efit->num_xpts > 1 && z_curr == geo->efit->Zxpt[1]) {
               nr = 1;
               r_curr = geo->efit->Rxpt[1];
             }

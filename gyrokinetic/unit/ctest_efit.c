@@ -65,16 +65,15 @@ write_cocos_variant(
   fclose(output);
 }
 
-// Sample an analytic poloidal flux on a 17 x 17 GEQDSK grid with constant F and q.
+// Sample an analytic poloidal flux on a GEQDSK grid with constant F and q.
 static gkyl_efit *
-read_analytic_efit(double (*flux)(double, double), double sibry, int rz_order)
+read_analytic_efit(double (*flux)(double, double), double sibry, int rz_order, int n, bool reflect)
 {
   char path[] = "gkyl_efit_xpt_XXXXXX";
   int fd = mkstemp(path);
   TEST_ASSERT(fd >= 0);
   FILE *file = fdopen(fd, "w");
   TEST_ASSERT(file != NULL);
-  const int n = 17;
   fprintf(file, "analytic %d %d\n", n, n);
   fprintf(file, "1 1 1.5 1 0\n1.5 0 0 %.17g 1\n1 0 0 1.5 0\n0 0 %.17g 0 0\n", sibry, sibry);
   for (int i = 0; i < 4 * n; i++) {
@@ -89,7 +88,7 @@ read_analytic_efit(double (*flux)(double, double), double sibry, int rz_order)
     fputs("1\n", file);
   }
   TEST_ASSERT(fclose(file) == 0);
-  struct gkyl_efit_inp inp = {.rz_poly_order = rz_order, .flux_poly_order = 1};
+  struct gkyl_efit_inp inp = {.rz_poly_order = rz_order, .flux_poly_order = 1, .reflect = reflect};
   snprintf(inp.filepath, sizeof inp.filepath, "%s", path);
   gkyl_efit *efit = gkyl_efit_new(&inp);
   unlink(path);
@@ -115,6 +114,40 @@ flux_two_saddles(double R, double Z)
   return (R - 1.28) * (R - 1.72) * Z + 0.04 * R;
 }
 
+// The two stationary points are the axis at Z = 0.14 and a saddle at Z = -0.29.
+static double
+flux_lower_null(double R, double Z)
+{
+  double axis = 0.14, saddle = -0.29;
+  double fz = Z * Z * Z / 3.0 - (axis + saddle) * Z * Z / 2.0 + axis * saddle * Z;
+  double fa = axis * axis * axis / 3.0 - (axis + saddle) * axis * axis / 2.0 + axis * saddle * axis;
+  return (R - 1.427) * (R - 1.427) + fz - fa;
+}
+
+static double
+flux_upper_null(double R, double Z)
+{
+  return flux_lower_null(R, -Z);
+}
+
+static void
+test_efit_reflected_null_pair_ho(void)
+{
+  double sibry = flux_lower_null(1.427, -0.29);
+  for (int upper = 0; upper < 2; ++upper) {
+    gkyl_efit *efit =
+      read_analytic_efit(upper ? flux_upper_null : flux_lower_null, sibry, 2, 33, true);
+    TEST_ASSERT(efit->num_xpts == 2 && efit->num_xpts_cubic == 2);
+    TEST_CHECK(fabs(efit->Zxpt[0] + 0.29) < 0.002);
+    TEST_CHECK(efit->Zxpt[1] == -efit->Zxpt[0]);
+    TEST_CHECK(fabs(efit->Zxpt_cubic[0] + 0.29) < 0.002);
+    TEST_CHECK(efit->Zxpt_cubic[1] == -efit->Zxpt_cubic[0]);
+    TEST_CHECK(fabs(efit->psisep - sibry) < 1e-5);
+    TEST_CHECK(fabs(efit->psisep_cubic - sibry) < 1e-5);
+    gkyl_efit_release(efit);
+  }
+}
+
 static void
 check_one_xpt(const gkyl_efit *efit, double R, double Z, double psi)
 {
@@ -133,7 +166,7 @@ check_one_xpt(const gkyl_efit *efit, double R, double Z, double psi)
 static void
 test_efit_opoint_only_ho(void)
 {
-  gkyl_efit *efit = read_analytic_efit(flux_minimum, 0.09, 2);
+  gkyl_efit *efit = read_analytic_efit(flux_minimum, 0.09, 2, 17, false);
   TEST_CHECK(efit->num_xpts == 0);
   TEST_CHECK(efit->num_xpts_cubic == 0);
   TEST_CHECK(efit->psisep == efit->sibry);
@@ -155,7 +188,7 @@ static void
 test_efit_single_saddle_ho(void)
 {
   for (int order = 1; order <= 2; order++) {
-    gkyl_efit *efit = read_analytic_efit(flux_saddle, 0.09, order);
+    gkyl_efit *efit = read_analytic_efit(flux_saddle, 0.09, order, 17, false);
     check_one_xpt(efit, 1.427, 0.171, 0.0);
 
     // Exercise the DG search independently of the cubic fallback.
@@ -181,7 +214,7 @@ test_efit_competing_saddles_ho(void)
   const double radii[] = {1.28, 1.72};
   for (int i = 0; i < 2; i++) {
     double R = radii[i], psi = 0.04 * R;
-    gkyl_efit *efit = read_analytic_efit(flux_two_saddles, psi, 2);
+    gkyl_efit *efit = read_analytic_efit(flux_two_saddles, psi, 2, 17, false);
     check_one_xpt(efit, R, -0.04 / (2 * R - 3), psi);
     gkyl_efit_release(efit);
   }
@@ -553,6 +586,7 @@ test_efit_ltx_ho()
 }
 
 TEST_LIST = {
+  {"test_efit_reflected_null_pair_ho", test_efit_reflected_null_pair_ho},
   {"test_efit_opoint_only_ho", test_efit_opoint_only_ho},
   {"test_efit_single_saddle_ho", test_efit_single_saddle_ho},
   {"test_efit_competing_saddles_ho", test_efit_competing_saddles_ho},
