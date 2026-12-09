@@ -66,12 +66,11 @@ write_cocos_variant(
 }
 
 // Sample an analytic poloidal flux on a GEQDSK grid with constant F and q.
-static gkyl_efit *
-read_analytic_efit(
-  double (*flux)(double, double), double sibry, int rz_order, int n, bool reflect, double psi_offset
+static void
+write_analytic_eqdsk(
+  char *path, double (*flux)(double, double), double sibry, int n, double psi_offset
 )
 {
-  char path[] = "gkyl_efit_xpt_XXXXXX";
   int fd = mkstemp(path);
   TEST_ASSERT(fd >= 0);
   FILE *file = fdopen(fd, "w");
@@ -93,6 +92,15 @@ read_analytic_efit(
     fputs("1\n", file);
   }
   TEST_ASSERT(fclose(file) == 0);
+}
+
+static gkyl_efit *
+read_analytic_efit(
+  double (*flux)(double, double), double sibry, int rz_order, int n, bool reflect, double psi_offset
+)
+{
+  char path[] = "gkyl_efit_xpt_XXXXXX";
+  write_analytic_eqdsk(path, flux, sibry, n, psi_offset);
   struct gkyl_efit_inp inp = {.rz_poly_order = rz_order, .flux_poly_order = 1, .reflect = reflect};
   snprintf(inp.filepath, sizeof inp.filepath, "%s", path);
   gkyl_efit *efit = gkyl_efit_new(&inp);
@@ -391,6 +399,59 @@ test_efit_cubic_vertex_saddle_ho(void)
     TEST_CHECK(efit->psisep_cubic == efit->sibry);
     gkyl_efit_release(efit);
   }
+}
+
+static void
+test_efit_xpt_polygon_boundary_ho(void)
+{
+  char path[] = "gkyl_efit_xpt_XXXXXX";
+  write_analytic_eqdsk(path, flux_vertex_saddle, 0.09, 17, 0.0);
+  // Translate a right triangle to place the saddle on each edge, at a vertex,
+  // just beyond an edge by roundoff, and clearly outside the finite segments.
+  const double width = 0.125, mid = width / 2;
+  const struct {
+    double r, z;
+    bool inside;
+  } cases[] = {
+    {mid, 0, true},
+    {0, mid, true},
+    {mid, mid, true},
+    {width, 0, true},
+    {mid, mid / 2, true},
+    {-DBL_EPSILON, mid, true},
+    {mid, mid + DBL_EPSILON, true},
+    {-1e-10, mid, false},
+    {mid, -1e-10, false},
+    {mid, mid + 1e-10, false},
+    {width + 1e-10, 0, false}
+  };
+  for (int sign = -1; sign <= 1; sign += 2) {
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+      double r = 1.375 - sign * cases[i].r, z = -0.25 - sign * cases[i].z;
+      double rs[] = {r, r + sign * width, r, r}, zs[] = {z, z, z + sign * width, z};
+      struct gkyl_efit_inp inp = {
+        .rz_poly_order = 2,
+        .flux_poly_order = 1,
+        .xpt_bound_n = 4,
+        .xpt_bound_R = rs,
+        .xpt_bound_Z = zs,
+      };
+      snprintf(inp.filepath, sizeof inp.filepath, "%s", path);
+      for (int reflect = 0; reflect <= 1; ++reflect) {
+        inp.reflect = reflect;
+        gkyl_efit *efit = gkyl_efit_new(&inp);
+        TEST_ASSERT(efit != NULL);
+        int expected = cases[i].inside ? 1 + reflect : 0;
+        TEST_CHECK(efit->num_xpts_cubic == expected && efit->num_xpts == expected);
+        TEST_MSG(
+          "case %zu, sign %d, reflect %d: cubic %d, DG %d", i, sign, reflect, efit->num_xpts_cubic,
+          efit->num_xpts
+        );
+        gkyl_efit_release(efit);
+      }
+    }
+  }
+  unlink(path);
 }
 
 static void
@@ -780,6 +841,7 @@ TEST_LIST = {
   {"test_efit_single_saddle_ho", test_efit_single_saddle_ho},
   {"test_efit_cubic_vertex_saddle_ho", test_efit_cubic_vertex_saddle_ho},
   {"test_efit_competing_saddles_ho", test_efit_competing_saddles_ho},
+  {"test_efit_xpt_polygon_boundary_ho", test_efit_xpt_polygon_boundary_ho},
   {"test_efit_cocos_conversion_ho", test_efit_cocos_conversion_ho},
   {"test_efit_cocos_conversion_reflected_ho", test_efit_cocos_conversion_reflected_ho},
   {"test_efit_solovev_ho", test_efit_solovev_ho},

@@ -37,12 +37,26 @@ efit_xpt_in_bounds(const struct gkyl_efit *up, double R, double Z)
   if (up->xpt_bound_n <= 0 || !up->xpt_bound_R || !up->xpt_bound_Z) {
     return true;
   }
+  if (up->xpt_bound_n < 3) {
+    return false;
+  }
 
   double z = -fabs(Z);
+  // Allow a few units of roundoff when converting a root to physical coordinates.
+  double rtol = 8 * DBL_EPSILON * fmax(fabs(up->rmin), fabs(up->rmax));
+  double ztol = 8 * DBL_EPSILON * fmax(fabs(up->zmin), fabs(up->zmax));
   bool inside = false;
   for (int i = 0, j = up->xpt_bound_n - 1; i < up->xpt_bound_n; j = i++) {
     double Ri = up->xpt_bound_R[i], Zi = up->xpt_bound_Z[i];
     double Rj = up->xpt_bound_R[j], Zj = up->xpt_bound_Z[j];
+    double dr = Rj - Ri, dz = Zj - Zi;
+    // Include the finite segment when the cross product is zero to coordinate roundoff.
+    // Repeating the first vertex to close the polygon adds a zero-length edge.
+    if ((dr != 0.0 || dz != 0.0) && R >= fmin(Ri, Rj) - rtol && R <= fmax(Ri, Rj) + rtol &&
+        z >= fmin(Zi, Zj) - ztol && z <= fmax(Zi, Zj) + ztol &&
+        fabs(dr * (z - Zi) - dz * (R - Ri)) <= fabs(dr) * ztol + fabs(dz) * rtol) {
+      return true;
+    }
     // Standard crossing-number test: count edges the rightward ray from (R,z) crosses.
     if ((Zi > z) != (Zj > z)) {
       double Rcross = Ri + (z - Zi) / (Zj - Zi) * (Rj - Ri);

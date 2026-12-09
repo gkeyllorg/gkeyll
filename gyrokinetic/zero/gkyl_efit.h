@@ -25,7 +25,7 @@ struct gkyl_efit_inp {
   // psi has real saddle points outside the machine (coil-induced); the search picks
   // the critical point closest in flux to sibry, which without a spatial constraint
   // can select one of those instead of the plasma X-point.  When xpt_bound_n > 0,
-  // candidates outside this polygon are rejected.  Leave unset (0/NULL) to search
+  // the search includes the polygon interior, edges and vertices. Leave unset (0/NULL) to search
   // the whole domain, which is the previous behaviour.
   int xpt_bound_n; // number of polygon vertices (0 disables the filter)
   const double *xpt_bound_R; // vertex R coordinates
