@@ -613,6 +613,8 @@ find_xpts(
 int
 find_xpts_cubic(gkyl_efit *up, double *Rxpt, double *Zxpt)
 {
+  // Neighboring Newton solves can finish a few ulps outside a shared face or vertex.
+  const double ref_limit = 1.0 + 8 * DBL_EPSILON;
   bool found_xpt = false;
   double Rsep, Zsep;
   double psisep = DBL_MAX;
@@ -623,15 +625,17 @@ find_xpts_cubic(gkyl_efit *up, double *Rxpt, double *Zxpt)
       const double *psi =
         gkyl_array_cfetch(up->psizr_cubic, gkyl_range_idx(&up->rzlocal_cubic, iter.idx));
       double xsol[2];
-      bool status = newton_raphson(up, psi, xsol, true);
-      double x0 = xsol[0];
-      double y0 = xsol[1];
-      if (status && x0 >= -1 && x0 <= 1 && y0 >= -1 && y0 <= 1 &&
-          efit_is_resolved_saddle(up, psi, xsol, iter.idx[1], true)) {
+      if (!(newton_raphson(up, psi, xsol, true) && fabs(xsol[0]) <= ref_limit &&
+            fabs(xsol[1]) <= ref_limit)) {
+        continue;
+      }
+      xsol[0] = efit_clamp(xsol[0], -1.0, 1.0);
+      xsol[1] = efit_clamp(xsol[1], -1.0, 1.0);
+      if (efit_is_resolved_saddle(up, psi, xsol, iter.idx[1], true)) {
         double xc[2];
         gkyl_rect_grid_cell_center(&up->rzgrid_cubic, iter.idx, xc);
-        double R0 = up->rzgrid_cubic.dx[0] * x0 / 2.0 + xc[0];
-        double Z0 = up->rzgrid_cubic.dx[1] * y0 / 2.0 + xc[1];
+        double R0 = up->rzgrid_cubic.dx[0] * xsol[0] / 2.0 + xc[0];
+        double Z0 = up->rzgrid_cubic.dx[1] * xsol[1] / 2.0 + xc[1];
         if (!efit_xpt_is_admissible(up, R0, Z0)) {
           continue;
         }
