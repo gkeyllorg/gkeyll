@@ -326,7 +326,8 @@ gk_field_boltzmann_parameters(struct gkyl_gyrokinetic_app *app, struct gk_field 
   // Establish one electron parameter set.
 
   const struct gkyl_gyrokinetic_species *elc = NULL;
-  for (int i = 0; i < app->num_species; ++i) {
+  for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
+    int i = app->species_idx_char[i_char];
     const struct gkyl_gyrokinetic_species *species = &app->species[i].info;
     if (species->scaling.type == GKYL_GK_SPECIES_SCALING_BOLTZMANN) {
       if (elc) {
@@ -483,7 +484,8 @@ gk_field_fem_new_boltzmann(struct gkyl_gyrokinetic_app *app, struct gk_field *gk
   // Create operator needed for FLR effects.
   gkf->use_flr = false;
   gkf->invert_flr = gk_field_invert_flr_none;
-  for (int i = 0; i < app->num_species; ++i) {
+  for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
+    int i = app->species_idx_char[i_char];
     struct gk_species *gks = &app->species[i];
     if (gks->info.flr.type) {
       gkf->use_flr = gkf->use_flr || gks->info.flr.type;

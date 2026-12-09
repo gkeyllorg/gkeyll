@@ -336,7 +336,8 @@ gk_field_new(struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app)
   // gk_field_adiabatic.c).
   memset(&gkf->gk_adiab, 0, sizeof(gkf->gk_adiab));
   gkf->num_rhoc_species = 0;
-  for (int i = 0; i < app->num_species; ++i) {
+  for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
+    int i = app->species_idx_char[i_char];
     if (app->species[i].info.scaling.type == GKYL_GK_SPECIES_SCALING_ADIABATIC) {
       gkf->gk_adiab.species_idx[gkf->gk_adiab.num_species++] = i;
     } else {
@@ -413,6 +414,31 @@ gk_field_calc_energy(gkyl_gyrokinetic_app *app, double tm, const struct gk_field
   struct timespec wst = gkyl_wall_clock();
   field->calc_energy_func(app, field, tm);
   app->stat.field_diag_calc_tm += gkyl_time_diff_now_sec(wst);
+}
+
+void
+gk_field_normalize_old_energy(gkyl_gyrokinetic_app *app, struct gk_field *field, double dt)
+{
+  if (field->time_rate_diags) {
+    struct timespec wst = gkyl_wall_clock();
+    // Normalize the two saved scalars, retaining their separate CPU/GPU allocations.
+    double *energies[] = {field->em_energy_red_old, field->bg_energy_red_old};
+    for (int i = 0; i < 2; ++i) {
+      double energy_ho;
+      if (app->use_gpu) {
+        gkyl_cu_memcpy(&energy_ho, energies[i], sizeof(double), GKYL_CU_MEMCPY_D2H);
+      } else {
+        energy_ho = energies[i][0];
+      }
+      energy_ho *= 1.0 / dt;
+      if (app->use_gpu) {
+        gkyl_cu_memcpy(energies[i], &energy_ho, sizeof(double), GKYL_CU_MEMCPY_H2D);
+      } else {
+        energies[i][0] = energy_ho;
+      }
+    }
+    app->stat.phidot_tm += gkyl_time_diff_now_sec(wst);
+  }
 }
 
 void

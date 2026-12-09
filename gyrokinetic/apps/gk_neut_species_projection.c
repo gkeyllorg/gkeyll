@@ -3,8 +3,8 @@
 
 static void
 gk_neut_species_projection_kinetic_calc(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_proj *proj,
-  struct gkyl_array *f, double tm
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_proj *proj, struct gkyl_array *f,
+  double tm
 )
 {
   if (proj->proj_id == GKYL_PROJ_FUNC) {
@@ -80,8 +80,8 @@ gk_neut_species_projection_kinetic_release(
 
 static void
 gk_neut_species_projection_kinetic_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns,
-  struct gkyl_gyrokinetic_projection inp, struct gk_proj *proj
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gkyl_gyrokinetic_projection inp,
+  struct gk_proj *proj
 )
 {
   proj->proj_id = inp.proj_id;
@@ -162,14 +162,14 @@ gk_neut_species_projection_kinetic_init(
     }
   }
 
-  proj->neut_calc_func = gk_neut_species_projection_kinetic_calc;
+  proj->calc_func = gk_neut_species_projection_kinetic_calc;
   proj->release_func = gk_neut_species_projection_kinetic_release;
 }
 
 static void
 gk_neut_species_projection_fluid_calc(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_proj *proj,
-  struct gkyl_array *f, double tm
+  gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_proj *proj, struct gkyl_array *f,
+  double tm
 )
 {
   if (proj->proj_id == GKYL_PROJ_FUNC) {
@@ -247,8 +247,8 @@ gk_neut_species_projection_fluid_release(
 
 static void
 gk_neut_species_projection_fluid_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns,
-  struct gkyl_gyrokinetic_projection inp, struct gk_proj *proj
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gkyl_gyrokinetic_projection inp,
+  struct gk_proj *proj
 )
 {
   proj->proj_id = inp.proj_id;
@@ -284,14 +284,14 @@ gk_neut_species_projection_fluid_init(
     );
   }
 
-  proj->neut_calc_func = gk_neut_species_projection_fluid_calc;
+  proj->calc_func = gk_neut_species_projection_fluid_calc;
   proj->release_func = gk_neut_species_projection_fluid_release;
 }
 
 void
 gk_neut_species_projection_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns,
-  struct gkyl_gyrokinetic_projection inp, struct gk_proj *proj
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gkyl_gyrokinetic_projection inp,
+  struct gk_proj *proj
 )
 {
   if (gkns->is_fluid) {
@@ -299,21 +299,4 @@ gk_neut_species_projection_init(
   } else {
     gk_neut_species_projection_kinetic_init(app, gkns, inp, proj);
   }
-}
-
-void
-gk_neut_species_projection_calc(
-  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_proj *proj,
-  struct gkyl_array *f, double tm
-)
-{
-  proj->neut_calc_func(app, gkns, proj, f, tm);
-}
-
-void
-gk_neut_species_projection_release(
-  const struct gkyl_gyrokinetic_app *app, const struct gk_proj *proj
-)
-{
-  proj->release_func(app, proj);
 }

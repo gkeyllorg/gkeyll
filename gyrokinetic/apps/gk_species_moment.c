@@ -301,6 +301,14 @@ gk_species_moment_init(
   enum gkyl_distribution_moments mom_type, enum gkyl_mom_weight_type weight_type, bool is_integrated
 )
 {
+  if (gks->info.charge == 0.0) {
+    if (weight_type != GKYL_F_MOMENT_WEIGHT_NONE) {
+      gkyl_exit("Weighted neutral moments are not supported.");
+    }
+    gk_neut_species_moment_init(app, gks, sm, mom_type, is_integrated);
+    return;
+  }
+
   sm->is_integrated = is_integrated;
   sm->type = mom_type;
   sm->diag_jacobgeo_div_func = gk_species_moment_diag_jacobgeo_div_disabled;

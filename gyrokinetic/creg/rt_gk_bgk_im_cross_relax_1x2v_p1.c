@@ -366,7 +366,7 @@ main(int argc, char **argv)
         .temp_ref = ctx.Te,
         .num_cross_collisions = 1,
         .collide_with = {"ion"},
-        .is_implicit = true,
+        .time_stepping_type = GKYL_TIME_STEPPING_TYPE_IMPLICIT,
       },
 
     .num_diag_moments = 6,
@@ -415,7 +415,7 @@ main(int argc, char **argv)
         .temp_ref = ctx.Ti,
         .num_cross_collisions = 1,
         .collide_with = {"elc"},
-        .is_implicit = true,
+        .time_stepping_type = GKYL_TIME_STEPPING_TYPE_IMPLICIT,
       },
 
     .num_diag_moments = 6,

@@ -448,7 +448,8 @@ gk_species_fdot_multiplier_init_comp(
             break;
           case GKYL_GK_FDOT_MULTIPLIER_DT_SET_BY_SPECIES:
             mask_type = GKYL_DG_ARRAY_MASK_NONE;
-            fdmul->species_dt_is_set_from = gk_find_species(app, fdot_mult_inp->dt_set_by_species);
+            fdmul->species_dt_is_set_from =
+              gk_find_species_char(app, fdot_mult_inp->dt_set_by_species);
             fdmul->advance_func =
               gk_species_fdot_multiplier_advance_time_dilation_cfl_dt_set_by_species;
             break;
@@ -486,11 +487,25 @@ gk_species_fdot_multiplier_init_comp(
   }
 }
 
+static void
+gk_fdot_multiplier_check_split_supported(void)
+{
+}
+
+static void
+gk_fdot_multiplier_check_split_unsupported(void)
+{
+  gkyl_exit(
+    "Independent method-group RHS evaluation does not support CFL-dependent df/dt multipliers."
+  );
+}
+
 void
 gk_species_fdot_multiplier_init(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_fdot_multiplier *fdot_mult
 )
 {
+  fdot_mult->check_split_func = gk_fdot_multiplier_check_split_supported;
   fdot_mult->num_multipliers = gks->info.time_rate_multiplier.num_multipliers;
   fdot_mult->write_func = gk_species_fdot_multiplier_write_disabled;
   fdot_mult->advance_times_cfl_func = gk_fdot_multiplier_advance_times_cfl_disabled;
@@ -506,6 +521,16 @@ gk_species_fdot_multiplier_init(
     gk_species_fdot_multiplier_init_comp(
       app, gks, &fdot_mult->comp[i], &gks->info.time_rate_multiplier.multiplier[i]
     );
+    switch (fdot_mult->comp[i].type) {
+      case GKYL_GK_FDOT_MULTIPLIER_NONE:
+      case GKYL_GK_FDOT_MULTIPLIER_USER_INPUT:
+      case GKYL_GK_FDOT_MULTIPLIER_CONSTANT:
+      case GKYL_GK_FDOT_MULTIPLIER_LOSS_CONE:
+        break;
+      default:
+        fdot_mult->check_split_func = gk_fdot_multiplier_check_split_unsupported;
+        break;
+    }
     if (gks->info.time_rate_multiplier.multiplier[i].write_diagnostics) {
       fdot_mult->write_diagnostics = true;
     }
@@ -522,7 +547,10 @@ gk_species_fdot_multiplier_init(
   }
 
   fdot_mult->advance_times_cfl_func = gk_fdot_multiplier_advance_times_cfl_enabled;
-  fdot_mult->advance_times_rate_func = gk_fdot_multiplier_advance_times_rate_enabled;
+  // Static fstates alias the accepted distribution, which must not be multiplied as a rate.
+  if (!gks->info.is_static) {
+    fdot_mult->advance_times_rate_func = gk_fdot_multiplier_advance_times_rate_enabled;
+  }
 }
 
 void

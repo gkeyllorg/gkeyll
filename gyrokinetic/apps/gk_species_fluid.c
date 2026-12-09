@@ -20,33 +20,21 @@ gk_species_fluid_file_import_init(
 }
 
 // No explicit fluid evolution equations are implemented yet: df/dt = 0.
-static double
+static void
 gk_species_fluid_rhs_dynamic(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_gyrokinetic_fdot_args *args,
+  uint64_t methods, double dt, struct gkyl_array *cflrate
 )
 {
-  gkyl_array_clear(rhs, 0.0);
-  return DBL_MAX;
+  int idx = gks - app->species;
+  gkyl_array_clear(args->fout[idx], 0.0);
+  gk_stepped_moms_clear(&gks->step_moms, args->smom_out[idx], 0.0);
 }
 
-// No implicit fluid terms are implemented yet: f_new = f_in.
-static double
-gk_species_fluid_rhs_implicit_dynamic(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **bflux_moms, double dt
-)
-{
-  gkyl_array_copy(rhs, fin);
-  return DBL_MAX;
-}
-
-// Release the independently allocated stage arrays and dynamic diagnostics.
+// Release dynamic diagnostics.
 static void
 gk_species_fluid_release_dynamic(const gkyl_gyrokinetic_app *app, const struct gk_species *gks)
 {
-  gkyl_array_release(gks->f1);
-  gkyl_array_release(gks->fnew);
   gk_species_release_integrated_mom(app, gks);
   gk_species_balance_release(app, &gks->gksbal);
 }
@@ -55,14 +43,11 @@ gk_species_fluid_release_dynamic(const gkyl_gyrokinetic_app *app, const struct g
 static void
 gk_species_fluid_init_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks)
 {
-  gks->f1 = mkarr(app->use_gpu, gks->f->ncomp, gks->f->size);
-  gks->fnew = mkarr(app->use_gpu, gks->f->ncomp, gks->f->size);
-
   gk_species_init_integrated_mom(app, gks);
   gk_species_balance_init(app, &gks->gksbal);
 
+  gks->rhs_cfl_func = gk_species_rhs_cfl_static;
   gks->rhs_func = gk_species_fluid_rhs_dynamic;
-  gks->rhs_implicit_func = gk_species_fluid_rhs_implicit_dynamic;
   gks->bc_func = gk_species_apply_bc_static; // No spatial fluid operators yet.
   gks->release_func = gk_species_fluid_release_dynamic;
   gks->step_f_func = gk_species_step_f_dynamic;
@@ -99,11 +84,10 @@ gk_species_fluid_release(const gkyl_gyrokinetic_app *app, const struct gk_specie
   gk_species_scaling_release(app, &gks->sca);
   gk_species_lbo_release(app, &gks->lbo);
   gk_species_bgk_release(app, &gks->bgk);
-  gk_stepped_moms_release_view(&gks->step_moms);
+  gk_stepped_moms_release_window(&gks->step_moms);
 
   gkyl_array_release(gks->m0_gyroavg);
   gkyl_array_release(gks->gyro_phi);
-  gkyl_array_release(gks->f);
   if (app->use_gpu) {
     gkyl_array_release(gks->f_host);
   }
@@ -113,6 +97,13 @@ gk_species_fluid_release(const gkyl_gyrokinetic_app *app, const struct gk_specie
   gkyl_msgpack_map_elem_release(gks->io_meta_basic_len, gks->io_meta_basic);
   gkyl_msgpack_map_elem_release(gks->io_meta_conf_len, gks->io_meta_conf);
   gkyl_msgpack_map_elem_release(gks->io_meta_phase_len, gks->io_meta_phase);
+}
+
+// Fluid species do not project or correct a kinetic LTE distribution.
+static void
+gk_species_fluid_lte_write_max_corr_status(gkyl_gyrokinetic_app *app, struct gk_species *gks)
+{
+  // Do nothing.
 }
 
 void
@@ -158,6 +149,7 @@ gk_species_fluid_init(struct gkyl_gk *inp, gkyl_gyrokinetic_app *app, struct gk_
   }
 
   gks->release_species_func = gk_species_fluid_release;
+  gks->lte.write_max_corr_status_func = gk_species_fluid_lte_write_max_corr_status;
 
   gks->comm = gkyl_comm_acquire(app->comm); // Species comm, same as app/conf comm.
 
@@ -237,9 +229,7 @@ gk_species_fluid_init(struct gkyl_gk *inp, gkyl_gyrokinetic_app *app, struct gk_
   gks->step_moms = (struct gk_stepped_moms){};
 
   // Disable the BGK source.
-  gk_species_source_bgk_init(app, gks, &gks->bgk_src);
-  gks->bgk_src.step_moms_idx =
-    gk_stepped_moms_append_refs(&gks->step_moms, &gks->bgk_src.step_moms);
+  gk_species_source_bgk_init(app, gks, &gks->bgk_src, gks->info.source_bgk.time_stepping_type);
 
   // Disable positivity correction.
   gk_species_positivity_init(app, gks, &gks->positivity);

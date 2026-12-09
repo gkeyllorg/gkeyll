@@ -78,7 +78,7 @@ gk_neut_species_kinetic_moment_release(
 
 static void
 gk_neut_species_kinetic_moment_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_species_moment *sm,
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_species_moment *sm,
   enum gkyl_distribution_moments mom_type, bool is_integrated
 )
 {
@@ -246,7 +246,7 @@ gk_neut_species_fluid_moment_release(
 
 static void
 gk_neut_species_fluid_moment_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_species_moment *sm,
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_species_moment *sm,
   enum gkyl_distribution_moments mom_type, bool is_integrated
 )
 {
@@ -318,7 +318,7 @@ gk_neut_species_fluid_moment_init(
 
 void
 gk_neut_species_moment_init(
-  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_species_moment *sm,
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gkns, struct gk_species_moment *sm,
   enum gkyl_distribution_moments mom_type, bool is_integrated
 )
 {
@@ -331,30 +331,4 @@ gk_neut_species_moment_init(
   } else {
     gk_neut_species_kinetic_moment_init(app, gkns, sm, mom_type, is_integrated);
   }
-}
-
-void
-gk_neut_species_moment_calc(
-  const struct gkyl_gyrokinetic_app *app, const struct gk_species_moment *sm,
-  const struct gkyl_range phase_rng, const struct gkyl_range conf_rng, const struct gkyl_array *fin
-)
-{
-  sm->calc_func(app, sm, phase_rng, conf_rng, fin);
-}
-
-void
-gk_neut_species_moment_diag_jacobgeo_div(
-  const struct gkyl_gyrokinetic_app *app, struct gk_species_moment *sm, struct gkyl_array *Jmom_in,
-  struct gkyl_array *mom_out
-)
-{
-  sm->diag_jacobgeo_div_func(app, sm, Jmom_in, mom_out);
-}
-
-void
-gk_neut_species_moment_release(
-  const struct gkyl_gyrokinetic_app *app, const struct gk_species_moment *sm
-)
-{
-  sm->release_func(app, sm);
 }

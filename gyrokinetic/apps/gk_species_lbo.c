@@ -50,11 +50,6 @@ gklbo_moms_kinetic(
     lbo->prim_moms
   );
 
-  // Scale upar and vtSq by self nu.
-  for (int d = 0; d < 2; d++) {
-    gkyl_dg_mul_op(&app->basis, d, lbo->nu_prim_moms, d, lbo->prim_moms, 0, lbo->self_nu);
-  }
-
   app->stat.species_coll_mom_tm += gkyl_time_diff_now_sec(wst);
 }
 
@@ -79,12 +74,6 @@ gklbo_moms_fluid(
   );
 
   lbo->self_nu_func(app, species, lbo, fin);
-
-  for (int d = 0; d < 2; ++d) {
-    gkyl_dg_mul_op_range(
-      &app->basis, d, lbo->nu_prim_moms, d, lbo->prim_moms, 0, lbo->self_nu, &app->local
-    );
-  }
 
   app->stat.species_coll_mom_tm += gkyl_time_diff_now_sec(wst);
 }
@@ -115,8 +104,6 @@ gklbo_self_nu_calc_normNu(
     lbo->spitzer_calc, &app->local, species->lte.moms.marr, lbo->vtsq_min, species->lte.moms.marr,
     lbo->vtsq_min, lbo->norm_nu_fac_self, lbo->self_nu
   );
-
-  gkyl_array_set(lbo->nu_sum, 1.0, lbo->self_nu);
 }
 
 static void
@@ -140,8 +127,6 @@ gklbo_cross_nu_calc_normNu(
     lbo->collide_with[coll_idx]->lte.moms.marr, lbo->collide_with[coll_idx]->lbo.vtsq_min,
     lbo->norm_nu_fac_cross[coll_idx], lbo->cross_nu[coll_idx]
   );
-
-  gkyl_array_accumulate(lbo->nu_sum, 1.0, lbo->cross_nu[coll_idx]);
 }
 
 static void
@@ -185,9 +170,19 @@ gklbo_cross_moms_enabled(
   // Compute primitive moments for cross-species collisions.
   struct timespec wst = gkyl_wall_clock();
 
+  // Initialize this operator's sums only when evaluating its own collisions.
+  // Preparing a partner's moments must preserve that partner's diagnostic sums.
+  gkyl_array_set(lbo->nu_sum, 1.0, lbo->self_nu);
+  for (int d = 0; d < 2; ++d) {
+    gkyl_dg_mul_op_range(
+      &app->basis, d, lbo->nu_prim_moms, d, lbo->prim_moms, 0, lbo->self_nu, &app->local
+    );
+  }
+
   for (int i = 0; i < lbo->num_cross_collisions; ++i) {
     // Compute the cross-species collision frequency.
     lbo->cross_nu_func(app, gks, lbo, i);
+    gkyl_array_accumulate(lbo->nu_sum, 1.0, lbo->cross_nu[i]);
 
     // Compute alpha_E.
     lbo->alpha_E_func(app, gks, lbo, i);
@@ -222,27 +217,20 @@ gklbo_cross_moms_enabled(
   app->stat.species_coll_mom_tm += gkyl_time_diff_now_sec(wst);
 }
 
+// Partner preparation preserves their collision sums; only this operator builds its sums.
 static void
-gklbo_rhs_disabled(
-  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_lbo_collisions *lbo,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
+gklbo_prepare(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_lbo_collisions *lbo,
+  const struct gkyl_array *fin[]
 )
 {
-  // Empty method.
-}
-
-static void
-gklbo_rhs_enabled(
-  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_lbo_collisions *lbo,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
-)
-{
-  struct timespec wst = gkyl_wall_clock();
-
-  // Accumulate update due to collisions onto rhs.
-  gkyl_dg_updater_lbo_gyrokinetic_advance(lbo->coll_slvr, &gks->local, fin, gks->cflrate, rhs);
-
-  app->stat.species_coll_tm += gkyl_time_diff_now_sec(wst);
+  int idx = gks - app->species;
+  gk_species_lbo_moms(app, gks, lbo, fin[idx]);
+  for (int i = 0; i < lbo->num_cross_collisions; ++i) {
+    struct gk_species *other = lbo->collide_with[i];
+    gk_species_lbo_moms(app, other, &other->lbo, fin[lbo->collide_with_idx[i]]);
+  }
+  gk_species_lbo_cross_moms(app, gks, lbo, fin[idx]);
 }
 
 static void
@@ -254,6 +242,14 @@ gklbo_write_mom_disabled(gkyl_gyrokinetic_app *app, struct gk_species *gks, doub
 static void
 gklbo_write_mom_enabled(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame)
 {
+  // Diagnostics describe the accepted state even for static or moment-only species.
+  const struct gkyl_array *fin[GKYL_MAX_SPECIES];
+  for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
+    int i = app->species_idx_char[i_char];
+    fin[i] = app->species[i].f;
+  }
+  gklbo_prepare(app, gks, &gks->lbo, fin);
+
   struct timespec wtm = gkyl_wall_clock();
   // Package metadata.
   gkyl_msgpack_map_elem_set_double(gks->io_meta_conf_len, gks->io_meta_conf, "time", tm);
@@ -313,6 +309,27 @@ gklbo_write_mom_enabled(gkyl_gyrokinetic_app *app, struct gk_species *gks, doubl
   app->stat.species_diag_io_tm += gkyl_time_diff_now_sec(wtm);
 }
 
+// Apply the collision RHS using quantities prepared for this trial state.
+static void
+gk_species_lbo_rhs(
+  gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
+  const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
+)
+{
+  int idx = op->species_idx;
+  struct gk_species *gks = &app->species[idx];
+  struct gk_lbo_collisions *lbo = op->ctx;
+
+  struct timespec wst = gkyl_wall_clock();
+
+  // Accumulate update due to collisions onto the RHS.
+  gkyl_dg_updater_lbo_gyrokinetic_advance(
+    lbo->coll_slvr, &gks->local, args->fin[idx], cflrate, args->fout[idx]
+  );
+
+  app->stat.species_coll_tm += gkyl_time_diff_now_sec(wst);
+}
+
 void
 gk_species_lbo_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_lbo_collisions *lbo
@@ -323,7 +340,6 @@ gk_species_lbo_init(
 
   // Empty methods.
   lbo->moms_func = gklbo_moms_disabled;
-  lbo->rhs_func = gklbo_rhs_disabled;
   lbo->write_mom_func = gklbo_write_mom_disabled;
 
   if (lbo->collision_id == GKYL_LBO_COLLISIONS) {
@@ -456,13 +472,16 @@ gk_species_lbo_init(
 
     // Methods chosen at runtime.
     lbo->moms_func = gks->is_fluid ? gklbo_moms_fluid : gklbo_moms_kinetic;
-    if (!gks->info.collisions.not_in_dfdt) {
-      lbo->rhs_func = gklbo_rhs_enabled;
-    }
     if (lbo->write_diagnostics) {
       lbo->write_mom_func = gklbo_write_mom_enabled;
     }
   }
+
+  gk_rhs_operator_init(
+    &lbo->rhs_op, lbo, gks - app->species, gks->info.name, "gk_species_lbo",
+    lbo->collision_id == GKYL_LBO_COLLISIONS, gks->info.collisions.time_stepping_type,
+    GK_RHS_EVAL_RATE, gks->is_fluid || gks->info.collisions.not_in_dfdt ? NULL : gk_species_lbo_rhs
+  );
 }
 
 void
@@ -475,6 +494,7 @@ gk_species_lbo_cross_init(
   lbo->cross_moms_func = gklbo_cross_moms_disabled;
 
   if (lbo->collision_id == GKYL_LBO_COLLISIONS) {
+    lbo->cross_moms_func = gklbo_cross_moms_enabled;
     if (gks->lbo.num_cross_collisions) {
       lbo->betaGreenep1 = 1.0; // Greene's beta factor + 1.
       lbo->delta_sr = 2.0; // delta_sr free parameter.
@@ -482,12 +502,13 @@ gk_species_lbo_cross_init(
       // Set pointers to species we cross-collide with.
       int my_idx_in_other[GKYL_MAX_SPECIES];
       for (int i = 0; i < lbo->num_cross_collisions; ++i) {
-        lbo->collide_with[i] = gk_find_species(app, gks->info.collisions.collide_with[i]);
+        lbo->collide_with[i] = gk_find_species_char(app, gks->info.collisions.collide_with[i]);
         if (!lbo->collide_with[i] ||
             lbo->collide_with[i]->info.collisions.collision_id != lbo->collision_id ||
             lbo->collide_with[i]->info.vdim != gks->info.vdim) {
           gkyl_exit("Cross collisions require matching collision models and velocity dimensions.");
         }
+        lbo->collide_with_idx[i] = lbo->collide_with[i] - app->species;
         my_idx_in_other[i] = -1;
         for (int j = 0; j < lbo->collide_with[i]->lbo.num_cross_collisions; ++j) {
           if (0 == strcmp(gks->info.name, lbo->collide_with[i]->info.collisions.collide_with[j])) {
@@ -602,7 +623,6 @@ gk_species_lbo_cross_init(
       gkyl_prim_lbo_type_release(prim);
 
       // Methods chosen at runtime.
-      lbo->cross_moms_func = gklbo_cross_moms_enabled;
     }
   }
 }
@@ -623,15 +643,6 @@ gk_species_lbo_cross_moms(
 )
 {
   lbo->cross_moms_func(app, species, lbo);
-}
-
-void
-gk_species_lbo_rhs(
-  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_lbo_collisions *lbo,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
-)
-{
-  lbo->rhs_func(app, gks, lbo, fin, rhs);
 }
 
 void
