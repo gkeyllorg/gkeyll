@@ -873,6 +873,74 @@ array_finite_lw(lua_State *L)
   return 1;
 }
 
+// Describe a validated field layout for comparison diagnostics.
+static int
+array_layout_lw(lua_State *L)
+{
+  struct rect_grid_lw **grid = luaL_checkudata(L, 1, RECT_GRID_METATABLE_NM);
+  struct array_lw **array = luaL_checkudata(L, 2, ARRAY_METATABLE_NM);
+  luaL_Buffer buffer;
+  luaL_buffinit(L, &buffer);
+  char text[160];
+  snprintf(text, sizeof text, "components=%zu grid=(", (*array)->arr->ncomp);
+  luaL_addstring(&buffer, text);
+  for (int d = 0; d < (*grid)->grid.ndim; ++d) {
+    snprintf(
+      text, sizeof text, "%s%d:[%.17g,%.17g]", d ? "," : "", (*grid)->grid.cells[d],
+      (*grid)->grid.lower[d], (*grid)->grid.upper[d]
+    );
+    luaL_addstring(&buffer, text);
+  }
+  luaL_addstring(&buffer, ")");
+  luaL_pushresult(&buffer);
+  return 1;
+}
+
+// Load a complete supported dynvector; finiteness is independent of its shape.
+static gkyl_dynvec
+read_diagnostic_dynvec(const char *path)
+{
+  struct gkyl_dynvec_etype_ncomp enc = gkyl_dynvec_read_ncomp(path);
+  if (!enc.ncomp || enc.type != GKYL_DOUBLE) {
+    return 0;
+  }
+  gkyl_dynvec vec = gkyl_dynvec_new(enc.type, enc.ncomp);
+  if (!gkyl_dynvec_read(vec, path)) {
+    gkyl_dynvec_release(vec);
+    return 0;
+  }
+  return vec;
+}
+
+static bool
+diagnostic_dynvec_finite(gkyl_dynvec vec)
+{
+  size_t ncomp = gkyl_dynvec_ncomp(vec);
+  double *values = gkyl_malloc(ncomp * sizeof(double));
+  bool finite = true;
+  for (size_t i = 0; i < gkyl_dynvec_size(vec) && finite; ++i) {
+    finite = finite_double(gkyl_dynvec_get_tm(vec, i));
+    gkyl_dynvec_get(vec, i, values);
+    for (size_t c = 0; c < ncomp; ++c) {
+      finite = finite && finite_double(values[c]);
+    }
+  }
+  gkyl_free(values);
+  return finite;
+}
+
+// G0.Zero.dynvecValid(path) checks a file without requiring a baseline.
+static int
+dynvec_valid_lw(lua_State *L)
+{
+  gkyl_dynvec vec = read_diagnostic_dynvec(luaL_checkstring(L, 1));
+  lua_pushboolean(L, vec && diagnostic_dynvec_finite(vec));
+  if (vec) {
+    gkyl_dynvec_release(vec);
+  }
+  return 1;
+}
+
 // Returns a Lua table with all diff fields set to zero and is_compatible=false.
 // Used as the early-exit return value whenever two dynvec files cannot be compared.
 static int
@@ -912,46 +980,35 @@ dynvec_diff_lw(lua_State *L)
   luaL_argcheck(L, finite_double(abs_tol) && abs_tol >= 0, 3, "invalid absolute tolerance");
   luaL_argcheck(L, finite_double(rel_tol) && rel_tol >= 0, 4, "invalid relative tolerance");
 
-  // Read metadata (fast: header only, no data allocation).
-  struct gkyl_dynvec_etype_ncomp enc1 = gkyl_dynvec_read_ncomp(f1);
-  struct gkyl_dynvec_etype_ncomp enc2 = gkyl_dynvec_read_ncomp(f2);
-
-  // ncomp == 0 means the file couldn't be read or has an invalid header.
-  if (enc1.ncomp == 0 || enc2.ncomp == 0) {
+  gkyl_dynvec dv1 = read_diagnostic_dynvec(f1), dv2 = read_diagnostic_dynvec(f2);
+  if (!dv1 || !dv2) {
+    if (dv1) {
+      gkyl_dynvec_release(dv1);
+    }
+    if (dv2) {
+      gkyl_dynvec_release(dv2);
+    }
     return dynvec_incompat(L);
   }
-
-  // gkyl_array_diff only handles GKYL_DOUBLE safely.
-  if (enc1.type != GKYL_DOUBLE || enc2.type != GKYL_DOUBLE) {
-    return dynvec_incompat(L);
-  }
-
-  // Number of components must match.
-  if (enc1.ncomp != enc2.ncomp) {
-    return dynvec_incompat(L);
-  }
-
-  // Read full dynvecs.
-  gkyl_dynvec dv1 = gkyl_dynvec_new(enc1.type, enc1.ncomp);
-  gkyl_dynvec dv2 = gkyl_dynvec_new(enc2.type, enc2.ncomp);
-
-  bool ok1 = gkyl_dynvec_read(dv1, f1);
-  bool ok2 = gkyl_dynvec_read(dv2, f2);
-
-  if (!ok1 || !ok2) {
+  size_t n1 = gkyl_dynvec_size(dv1), n2 = gkyl_dynvec_size(dv2);
+  size_t nc1 = gkyl_dynvec_ncomp(dv1), nc2 = gkyl_dynvec_ncomp(dv2);
+  bool finite = diagnostic_dynvec_finite(dv1) && diagnostic_dynvec_finite(dv2);
+  if (!finite || n1 != n2 || nc1 != nc2) {
     gkyl_dynvec_release(dv1);
     gkyl_dynvec_release(dv2);
-    return dynvec_incompat(L);
-  }
-
-  size_t n1 = gkyl_dynvec_size(dv1);
-  size_t n2 = gkyl_dynvec_size(dv2);
-
-  // Different number of time steps -> incompatible.
-  if (n1 != n2) {
-    gkyl_dynvec_release(dv1);
-    gkyl_dynvec_release(dv2);
-    return dynvec_incompat(L);
+    dynvec_incompat(L);
+    lua_pushboolean(L, finite);
+    lua_setfield(L, -2, "is_finite");
+    lua_pushstring(L, finite ? "layout" : "invalid");
+    lua_setfield(L, -2, "failure_kind");
+    char detail[160];
+    snprintf(
+      detail, sizeof detail, "components=%zu samples=%zu -> components=%zu samples=%zu", nc1, n1,
+      nc2, n2
+    );
+    lua_pushstring(L, detail);
+    lua_setfield(L, -2, "layout_detail");
+    return 1;
   }
 
   size_t nsteps = n1;
@@ -987,11 +1044,11 @@ dynvec_diff_lw(lua_State *L)
     return 1;
   }
 
-  // Allocate flat arrays for timestamps (ncomp=1) and data (ncomp=enc1.ncomp).
+  // Allocate flat arrays for timestamps (ncomp=1) and data (ncomp=nc1).
   struct gkyl_array *tm1 = gkyl_array_new(GKYL_DOUBLE, 1, nsteps);
   struct gkyl_array *tm2 = gkyl_array_new(GKYL_DOUBLE, 1, nsteps);
-  struct gkyl_array *da1 = gkyl_array_new(GKYL_DOUBLE, enc1.ncomp, nsteps);
-  struct gkyl_array *da2 = gkyl_array_new(GKYL_DOUBLE, enc2.ncomp, nsteps);
+  struct gkyl_array *da1 = gkyl_array_new(GKYL_DOUBLE, nc1, nsteps);
+  struct gkyl_array *da2 = gkyl_array_new(GKYL_DOUBLE, nc2, nsteps);
 
   gkyl_dynvec_to_array(dv1, tm1, da1);
   gkyl_dynvec_to_array(dv2, tm2, da2);
@@ -1006,15 +1063,7 @@ dynvec_diff_lw(lua_State *L)
 
   struct gkyl_array_diff ddiff = gkyl_array_diff(da1, da2, &rng);
   struct gkyl_array_diff tdiff = gkyl_array_diff(tm1, tm2, &rng);
-  bool is_finite = true;
-  for (size_t i = 0; i < nsteps; ++i) {
-    const double *first = gkyl_array_cfetch(da1, i), *second = gkyl_array_cfetch(da2, i);
-    const double *time_first = gkyl_array_cfetch(tm1, i), *time_second = gkyl_array_cfetch(tm2, i);
-    is_finite = is_finite && finite_double(time_first[0]) && finite_double(time_second[0]);
-    for (size_t c = 0; c < enc1.ncomp; ++c) {
-      is_finite = is_finite && finite_double(first[c]) && finite_double(second[c]);
-    }
-  }
+  bool is_finite = finite;
   bool check_tol = !lua_isnoneornil(L, 3) && !lua_isnoneornil(L, 4);
   bool passed =
     check_tol && ddiff.is_compatible && is_finite &&
@@ -1454,6 +1503,8 @@ static struct luaL_Reg zero_array_funcs[] = {
   {"scaledVlasovMomentDiff", scaled_vlasov_moment_diff_lw},
   {"scaledVlasovIntegratedDiff", scaled_vlasov_integrated_diff_lw},
   {"arrayFinite", array_finite_lw},
+  {"arrayLayout", array_layout_lw},
+  {"dynvecValid", dynvec_valid_lw},
   {"blockTopoCmp", block_topo_cmp_lw},
   {0, 0}
 };

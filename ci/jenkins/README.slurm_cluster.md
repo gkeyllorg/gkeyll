@@ -160,11 +160,13 @@ NUMBER`. Use `gkeyll-ci.sh slurm COMMAND --help` for command-specific flags.
 In **Build with Parameters**, set `CANDIDATE_PR`, or both `CANDIDATE_REF` and
 `BASELINE_REF`. Candidates must contain their baseline; use
 `--allow-behind-candidate` / `ALLOW_BEHIND_CANDIDATE` only for intentional
-historical comparisons. For one-build acknowledgments, add
-`--ok2fail accepted-tests.txt` to the CLI command or upload a local file through
-`GKEYLL_CI_OK2FAIL_FILE` in the browser. Without an explicit upload, CI discovers
-revision-matched GitHub comments. An uploaded empty file acknowledges nothing.
-See [Numerical regression differences](README.md#numerical-regression-differences).
+historical comparisons.
+
+For expected numerical or output layout changes, follow the shared
+[acknowledgment workflow](README.md#regression-differences). To supply a list for
+one build, add `--ok2fail accepted-tests.txt` to the CLI command or select a local
+file in **GKEYLL_CI_OK2FAIL_FILE** in Jenkins. Without a file, CI looks for matching
+GitHub comments; an empty upload acknowledges nothing.
 
 For browser access from your laptop, open an SSH tunnel to the controller host.
 For the default port 8080:

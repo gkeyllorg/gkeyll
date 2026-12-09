@@ -83,7 +83,8 @@ or both `CANDIDATE_REF` and `BASELINE_REF`. Use
 | A failed stage | `ci-report.md`, then the console and named build/test logs |
 | A warning or timing comparison | `ci-report-details.md`, then `ci-observation-logs/` |
 | Which revisions and settings were used | `ci-selection.txt`; on Slurm, `ci-slurm-profile.json` |
-| Which numerical differences were accepted | `ci-ok2fail-effective.txt` and `ci-ok2fail.json` |
+| Which differences were acknowledged | The Acknowledgments section of `ci-report.md` |
+| Which acknowledgment list and source were used | `ci-ok2fail-input.txt`, `ci-ok2fail-effective.txt`, and `ci-ok2fail.json` |
 | Saved measurements | `ci-candidate-observations.json` and `ci-baseline-observations.json` |
 
 Some artifacts are absent when a build stops before the corresponding stage.
@@ -108,13 +109,27 @@ If CI says the candidate is behind its baseline, merge or rebase the baseline
 into the candidate and rerun. For an intentional historical comparison, add
 `--allow-behind-candidate`, or select `ALLOW_BEHIND_CANDIDATE` in Jenkins.
 
-## Numerical regression differences
+## Regression differences
 
-For an expected numerical change, provide an acknowledgment list using either
-method below. Acknowledgments cannot excuse crashes, timeouts, compilation or
-unit-test failures, missing expected files, or invalid output. New diagnostic
-files need no acknowledgment; CI permits additional files while requiring the
-existing baseline files. New tests must still compile, run, and produce output.
+An acknowledgment list names tests whose output is expected to change. Each
+entry permits numerical differences and changes in output layout: grid dimensions,
+cell counts, domain bounds, array component counts, and dynvector component or
+sample counts within the same file type. Compatible files still undergo numerical
+comparison. When layouts differ, CI validates the files but cannot establish
+numerical agreement between them.
+
+Acknowledgments apply only to valid output. Candidate and baseline files must be
+readable and complete, with finite data and timestamps and valid grid geometry. Crashes,
+timeouts, compilation or unit-test failures, missing expected files, NaNs,
+infinities, and changes in file type, topology, or structural multiblock metadata
+still fail CI. New tests and additional diagnostic files need no acknowledgment
+when they have no baseline counterpart. Tests must still run successfully, and
+all output must pass validation.
+
+Supply a file for one build or share a list through GitHub using the workflows
+below. An uploaded file replaces the GitHub-derived list for that build; an
+empty upload acknowledges nothing. Without an upload, CI looks for matching
+GitHub comments. Each build keeps the list selected when it starts.
 
 ### Supply a list for one build
 
@@ -126,8 +141,10 @@ existing baseline files. New tests must still compile, run, and produce output.
 
    Copy names from the report. Qualified names such as
    `moments/creg/rt_euler_sodshock` and `moments/rt_euler_sodshock` work, as do
-   unambiguous basenames. Wildcards are not supported. Blank lines and `#`
-   comments are ignored; the file limit is 32 KiB.
+   unambiguous basenames. Wildcards are not supported. Put an optional reason
+   after `#` on the same line; standalone comments and blank lines are ignored.
+   A missing reason appears as "Unspecified" in the report and does not affect
+   acknowledgment. The file limit is 32 KiB.
 2. Submit it with the build:
 
    ```sh
@@ -137,20 +154,20 @@ existing baseline files. New tests must still compile, run, and produce output.
    Use the same flag for Slurm or team CI. Relative paths resolve from your
    current directory. Bare `--ok2fail` reads the local, Git-ignored
    `ci/jenkins/expected_regression_diffs.txt`; merely keeping that file on disk
-   does not activate it.
-3. Alternatively, upload the file through **GKEYLL_CI_OK2FAIL_FILE** in Jenkins
-   **Build with Parameters**. Select a file on the computer running your browser,
-   not a path on the Jenkins agent.
-4. After the build, inspect `ci-ok2fail-effective.txt` and the report to confirm
-   which entries applied. Missing or invalid selected files are errors.
+   does not activate it. A missing or invalid selected file is an error.
 
-An explicit file replaces comment-derived lists for that build. Upload an empty
-file to acknowledge nothing. Without a file, CI checks matching GitHub comments.
-Both CLI and browser submissions freeze their uploaded contents.
+   Alternatively, upload the file through **GKEYLL_CI_OK2FAIL_FILE** in Jenkins
+   **Build with Parameters**. Select a file on the computer running your browser,
+   not a path on the Jenkins agent. Both methods freeze the uploaded contents.
+3. After the build, check `ci-ok2fail-effective.txt` for the loaded entries and
+   the Acknowledgments section of `ci-report.md` for their outcomes. The report
+   distinguishes numerical differences from output layout changes, includes
+   file-level details, and identifies entries that matched no executed test.
 
 ### Share a list through GitHub
 
-Install GitHub CLI and authenticate as yourself with `gh auth login`, then run:
+Prepare a file in the same format as above. Install GitHub CLI and authenticate
+as yourself with `gh auth login`, then publish the list:
 
 ```sh
 ./ci/jenkins/gkeyll-ci.sh ok2fail --pr 1234 --ok2fail accepted-tests.txt
@@ -165,8 +182,8 @@ list to clear your acknowledgments; deleting a comment can expose an older list.
 
 Personal and Slurm users must submit another build after updating a comment.
 Team CI polls for changes and queues a fresh PR build when the effective list
-changes. A running build keeps its original list. A controller operator can
-request polling immediately with `./ci/jenkins/gkeyll-ci.sh team scan`.
+changes. A controller operator can request polling immediately with
+`./ci/jenkins/gkeyll-ci.sh team scan`.
 
 For a comparison outside a PR, repository writers can publish a commit comment:
 

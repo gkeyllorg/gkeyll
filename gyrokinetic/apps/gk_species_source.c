@@ -550,14 +550,15 @@ gk_species_source_init(
         adapt_src->integ_m0 = gkyl_calloc_hodev(app->use_gpu, 1, sizeof(double));
         adapt_src->integ_m2 = gkyl_calloc_hodev(app->use_gpu, 1, sizeof(double));
 
-        adapt_src->num_boundaries = gks->info.source.adapt[k].num_boundaries;
         bool is_dir_periodic[GKYL_MAX_CDIM] = {0};
         for (int j = 0; j < app->num_periodic_dir; ++j) {
           is_dir_periodic[app->periodic_dirs[j]] = true;
         }
-        for (int j = 0; j < adapt_src->num_boundaries; ++j) {
-          int dir = gks->info.source.adapt[k].dir[j];
-          int edge = gks->info.source.adapt[k].edge[j];
+        // Only consider the boundaries that are physical domain edges.
+        adapt_src->num_boundaries = 0;
+        for (int i = 0; i < gks->info.source.adapt[k].num_boundaries; ++i) {
+          int dir = gks->info.source.adapt[k].dir[i];
+          int edge = gks->info.source.adapt[k].edge[i];
 
           // Source adaptation on periodic, zero flux, or reflect boundary is not allowed.
           assert(is_dir_periodic[dir] == 0);
@@ -569,6 +570,14 @@ gk_species_source_init(
             assert(gks->upper_bc[dir].type != GKYL_BC_GK_SPECIES_REFLECT);
           }
 
+          bool is_domain_edge = edge == GKYL_LOWER_EDGE ?
+                                  app->local.lower[dir] == app->global.lower[dir] :
+                                  app->local.upper[dir] == app->global.upper[dir];
+          if (!is_domain_edge) {
+            continue;
+          }
+
+          int j = adapt_src->num_boundaries++;
           // Default scenario: we set the ranges to the full range of the ghost cells.
           adapt_src->boundaries_phase_ghost[j] =
             edge == GKYL_LOWER_EDGE ? gks->local_lower_ghost[dir] : gks->local_upper_ghost[dir];

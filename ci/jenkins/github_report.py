@@ -239,7 +239,7 @@ def status_description(result, stage, unit_fail, unit_failing, regression_files)
     """One line for the GitHub status: name what failed, or what passed."""
     if result == "success":
         count = sum(int(first(read_kv(path), 'c_regression_acknowledged', '0')) for path in regression_files)
-        return ("Passed with {} acknowledged numerical difference(s).".format(count) if count
+        return ("Passed with {} acknowledged difference(s).".format(count) if count
                 else "Passed: unit tests and C regressions.")
     if result == "error":
         return "Aborted or errored at stage: {}.".format(stage)
@@ -312,10 +312,13 @@ def acknowledgment_section(summary_paths):
   if value.get('comment_url'):
     lines.append('Selected [GitHub comment]({}) by {}.'.format(value['comment_url'], code(value['author'])))
   lines += ['**Warning:** ' + warning for warning in value.get('warnings', [])]
-  observed, acknowledged = {}, set()
+  observed, acknowledged, details = {}, set(), {}
   for path in summary_paths:
     data = read_kv(path)
     acknowledged.update(data.get('c_regression_acknowledged_test', []))
+    for row in data.get('c_regression_acknowledged_detail', []):
+      name, detail = row.split('|', 1)
+      details.setdefault(name, []).append(detail)
     for row in data.get('c_regression_observed', []):
       name, status, kind = row.split('|', 2)
       observed.setdefault(name, []).append((status, kind))
@@ -333,16 +336,22 @@ def acknowledgment_section(summary_paths):
       results = observed[test]
       states = []
       if test in acknowledged:
-        states.append('Numerical differences acknowledged')
+        if any(status == 'fail' and kind == 'layout' for status, kind in results):
+          states.append('Output layout changes acknowledged')
+        if any(status == 'fail' and kind == 'numerical' for status, kind in results):
+          states.append('Numerical differences acknowledged')
       if any(status == 'pass' for status, kind in results):
         states.append('Passed')
       if any(status in ('skip', 'create') for status, kind in results):
         states.append('Not executed for comparison')
-      if any(status == 'fail' and kind not in ('numerical', 'no_baseline') or status in ('crash', 'timeout', 'compile_fail', 'no_output') for status, kind in results):
+      if any(status == 'fail' and kind not in ('numerical', 'layout', 'no_baseline') or status in ('crash', 'timeout', 'compile_fail', 'no_output') for status, kind in results):
         states.append('Failure cannot be acknowledged')
       outcome = '; '.join(states) or 'See regression results'
     escape = lambda text: str(text).replace('|', '&#124;').replace('\n', ' ').replace('<', '&lt;').replace('>', '&gt;')
     lines.append('| {} | {} | {} |'.format(code(name), escape(entry['reason'] or 'Unspecified'), outcome))
+  for name, rows in sorted(details.items()):
+    lines += ['', '<details><summary>{}: acknowledged differences</summary>'.format(code(name)),
+              '', fenced('\n'.join(dict.fromkeys(rows))), '', '</details>']
   lines.append('Exact input, effective list, and revision provenance are archived as `ci-ok2fail*` artifacts.')
   return '\n'.join(lines)
 
@@ -1111,10 +1120,10 @@ def observation_sections():
       selected = {t['name']: t for t in record.get('inventory', {}).get('selected', [])}
       for test in record.get('tests', []):
         seconds = test.get('seconds')
-        completed = test['status'] in (-2, 1) or (test['status'] == 0 and test.get('comparison') == 'numerical')
+        completed = test['status'] in (-2, 1) or (test['status'] == 0 and test.get('comparison') in ('numerical', 'layout'))
         if not completed or not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds <= 0:
           continue
-        status = {-2: 'Baseline created', 0: 'Numerical difference', 1: 'Passed'}[test['status']]
+        status = {-2: 'Baseline created', 0: 'Output layout change' if test.get('comparison') == 'layout' else 'Numerical difference', 1: 'Passed'}[test['status']]
         item = (role, test['name'], test['mode'], selected.get(test['name'], {}).get('ranks', '?'), round(seconds, 3), status)
         all_timings[role].append(item)
         if seconds >= 60:
