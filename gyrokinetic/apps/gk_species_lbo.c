@@ -177,47 +177,74 @@ gklbo_cross_moms_disabled(
   // Empty method.
 }
 
+// Compute unscaled cross primitive moments (u_par_sr, vtsq_sr) for cross-collision species coll_idx.
+// Result is written into lbo->nu_boundary_corrections, which is used as scratch.
+static void
+gklbo_calc_cross_prim_moms(
+  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_lbo_collisions *lbo,
+  int coll_idx
+)
+{
+  lbo->alpha_E_func(app, gks, lbo, coll_idx);
+
+  // Multiply moments and boundary corrections by cross nu.
+  for (int d = 0; d < 3; d++) {
+    gkyl_dg_mul_op(&app->basis, d, lbo->nu_moms, d, lbo->moms.marr, 0, lbo->cross_nu[coll_idx]);
+  }
+  for (int d = 0; d < 2; d++) {
+    gkyl_dg_mul_op(
+      &app->basis, d, lbo->nu_boundary_corrections, d, lbo->boundary_corrections, 0,
+      lbo->cross_nu[coll_idx]
+    );
+  }
+
+  // Compute cross primitive moments.
+  // Recycle the boundary_corrections array because we don't need those anymore.
+  gkyl_prim_lbo_cross_calc_advance(
+    lbo->cross_calc, &app->local, lbo->alpha_E, gks->info.mass, lbo->nu_moms, lbo->prim_moms,
+    lbo->other_m[coll_idx], lbo->collide_with[coll_idx]->lbo.moms.marr,
+    lbo->other_prim_moms[coll_idx], lbo->nu_boundary_corrections, lbo->cross_nu[coll_idx],
+    lbo->nu_boundary_corrections
+  );
+
+  struct gkyl_array *cross_prim_moms = lbo->nu_boundary_corrections;
+
+  // Floor vtSq_{sr} to the minimum representable value, zeroing higher coefficients when floored.
+  gkyl_array_set_offset_range(
+    lbo->cross_vtsq, 1.0, cross_prim_moms, 1 * app->basis.num_basis, &app->local
+  );
+  gkyl_array_max_by_cell_per_cell_avg_range(lbo->cross_vtsq, lbo->cross_vtsq_floor, &app->local);
+  gkyl_array_set_offset_range(
+    cross_prim_moms, 1.0, lbo->cross_vtsq, 1 * app->basis.num_basis, &app->local
+  );
+}
+
+static void
+gklbo_accumulate_cross_prim_moms(
+  gkyl_gyrokinetic_app *app, struct gk_lbo_collisions *lbo, int coll_idx
+)
+{
+  struct gkyl_array *cross_prim_moms = lbo->nu_boundary_corrections;
+  // Scale upar_{sr} and vtSq_{sr} by nu_{sr}.
+  for (int d = 0; d < 2; d++) {
+    gkyl_dg_mul_op(&app->basis, d, cross_prim_moms, d, cross_prim_moms, 0, lbo->cross_nu[coll_idx]);
+  }
+
+  gkyl_array_accumulate(lbo->nu_prim_moms, 1.0, cross_prim_moms);
+}
+
 static void
 gklbo_cross_moms_enabled(
   gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_lbo_collisions *lbo
 )
 {
-  // Compute primitive moments for cross-species collisions.
   struct timespec wst = gkyl_wall_clock();
 
   for (int i = 0; i < lbo->num_cross_collisions; ++i) {
-    // Compute the cross-species collision frequency.
     lbo->cross_nu_func(app, gks, lbo, i);
+    gklbo_calc_cross_prim_moms(app, gks, lbo, i);
 
-    // Compute alpha_E.
-    lbo->alpha_E_func(app, gks, lbo, i);
-
-    // Multiply moments and boundary corrections by cross nu.
-    for (int d = 0; d < 3; d++) {
-      gkyl_dg_mul_op(&app->basis, d, lbo->nu_moms, d, lbo->moms.marr, 0, lbo->cross_nu[i]);
-    }
-    for (int d = 0; d < 2; d++) {
-      gkyl_dg_mul_op(
-        &app->basis, d, lbo->nu_boundary_corrections, d, lbo->boundary_corrections, 0,
-        lbo->cross_nu[i]
-      );
-    }
-
-    // Compute cross primitive moments.
-    // Recycle the boundary_corrections array because we don't need those anymore.
-    struct gkyl_array *cross_prim_moms = lbo->nu_boundary_corrections;
-    gkyl_prim_lbo_cross_calc_advance(
-      lbo->cross_calc, &app->local, lbo->alpha_E, gks->info.mass, lbo->nu_moms, lbo->prim_moms,
-      lbo->other_m[i], lbo->collide_with[i]->lbo.moms.marr, lbo->other_prim_moms[i],
-      lbo->nu_boundary_corrections, lbo->cross_nu[i], cross_prim_moms
-    );
-
-    // Scale upar_{sr} and vtSq_{sr} by nu_{sr}.
-    for (int d = 0; d < 2; d++) {
-      gkyl_dg_mul_op(&app->basis, d, cross_prim_moms, d, cross_prim_moms, 0, lbo->cross_nu[i]);
-    }
-
-    gkyl_array_accumulate(lbo->nu_prim_moms, 1.0, cross_prim_moms);
+    gklbo_accumulate_cross_prim_moms(app, lbo, i);
   }
   app->stat.species_coll_mom_tm += gkyl_time_diff_now_sec(wst);
 }
@@ -252,64 +279,78 @@ gklbo_write_mom_disabled(gkyl_gyrokinetic_app *app, struct gk_species *gks, doub
 }
 
 static void
+gklbo_write_field(
+  gkyl_gyrokinetic_app *app, const struct gk_species *gks, const char *partner,
+  const char *quantity, int frame, const char *description, struct gkyl_array *field,
+  struct gkyl_array *host_buffer
+)
+{
+  const char *fmt = partner ? "%s-%s_lbo_cross_%s_%s_%d.gkyl" : "%s-%s_lbo_%s%s_%d.gkyl";
+  const char *name = partner ? partner : "";
+  int len = gkyl_calc_strlen(fmt, app->name, gks->info.name, name, quantity, frame);
+  char filename[len + 1];
+  snprintf(filename, sizeof filename, fmt, app->name, gks->info.name, name, quantity, frame);
+
+  struct gkyl_msgpack_map_elem desc = {
+    .key = "Description",
+    .elem_type = GKYL_MP_STRING,
+    .cval = description,
+  };
+  int lengths[] = {gks->io_meta_conf_len, app->gk_geom->io_meta_basic_len, 1};
+  const struct gkyl_msgpack_map_elem *maps[] = {
+    gks->io_meta_conf, app->gk_geom->io_meta_basic, &desc
+  };
+  struct gkyl_msgpack_data *meta = gkyl_msgpack_create_union(3, lengths, maps);
+  if (app->use_gpu) {
+    gkyl_array_copy(host_buffer, field);
+    field = host_buffer;
+  }
+  gkyl_comm_array_write(app->comm, &app->grid, &app->local, meta, field, filename);
+  gkyl_msgpack_data_release(meta);
+  app->stat.n_diag_io += 1;
+}
+
+static void
 gklbo_write_mom_enabled(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame)
 {
   struct timespec wtm = gkyl_wall_clock();
-  // Package metadata.
+  struct gk_lbo_collisions *lbo = &gks->lbo;
   gkyl_msgpack_map_elem_set_double(gks->io_meta_conf_len, gks->io_meta_conf, "time", tm);
   gkyl_msgpack_map_elem_set_uint(gks->io_meta_conf_len, gks->io_meta_conf, "frame", frame);
-  struct gkyl_msgpack_map_elem desc_nu_sum[] = {
-    {.key = "Description", .elem_type = GKYL_MP_STRING, .cval = "Sum of collision frequencies."},
-  };
-  int io_meta_nu_sum_len[] = {gks->io_meta_conf_len, app->gk_geom->io_meta_basic_len, 1};
-  const struct gkyl_msgpack_map_elem *io_meta_nu_sum[] = {
-    gks->io_meta_conf, app->gk_geom->io_meta_basic, desc_nu_sum
-  };
-  struct gkyl_msgpack_data *mt_nu_sum = gkyl_msgpack_create_union(
-    sizeof(io_meta_nu_sum_len) / sizeof(int), io_meta_nu_sum_len, io_meta_nu_sum
+
+  // The first frame precedes the first RHS evaluation. Later frames use the accepted RK state.
+  gk_species_lbo_moms(app, gks, lbo, gks->f);
+  gklbo_write_field(
+    app, gks, NULL, "self_prim_moms", frame,
+    "Self-collision parallel drift velocity and thermal speed squared.", lbo->prim_moms,
+    lbo->nu_prim_moms_host
   );
 
-  struct gkyl_msgpack_map_elem desc_nu_prim[] = {
-    {
-      .key = "Description",
-      .elem_type = GKYL_MP_STRING,
-      .cval = "Drift velocity and thermal speed squared, times collision frequency, summed over "
-              "colliding species.",
-    },
-  };
-  int io_meta_nu_prim_len[] = {gks->io_meta_conf_len, app->gk_geom->io_meta_basic_len, 1};
-  const struct gkyl_msgpack_map_elem *io_meta_nu_prim[] = {
-    gks->io_meta_conf, app->gk_geom->io_meta_basic, desc_nu_prim
-  };
-  struct gkyl_msgpack_data *mt_nu_prim = gkyl_msgpack_create_union(
-    sizeof(io_meta_nu_prim_len) / sizeof(int), io_meta_nu_prim_len, io_meta_nu_prim
-  );
-
-  // Write out nu_sum and nu_prim_moms.
-  const char *fmt = "%s-%s_lbo_nu_sum_%d.gkyl";
-  int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, frame);
-  char fileNm[sz + 1]; // ensures no buffer overflow
-  snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, frame);
-
-  const char *fmt_nu_prim = "%s-%s_lbo_nu_prim_moms_%d.gkyl";
-  int sz_nu_prim = gkyl_calc_strlen(fmt_nu_prim, app->name, gks->info.name, frame);
-  char fileNm_nu_prim[sz_nu_prim + 1]; // ensures no buffer overflow
-  snprintf(fileNm_nu_prim, sizeof fileNm_nu_prim, fmt_nu_prim, app->name, gks->info.name, frame);
-
-  // Copy data from device to host before writing it out.
-  if (app->use_gpu) {
-    gkyl_array_copy(gks->lbo.nu_sum_host, gks->lbo.nu_sum);
-    gkyl_array_copy(gks->lbo.nu_prim_moms_host, gks->lbo.nu_prim_moms);
+  for (int i = 0; i < lbo->num_cross_collisions; ++i) {
+    struct gk_species *other = lbo->collide_with[i];
+    gk_species_lbo_moms(app, other, &other->lbo, other->f);
+    lbo->cross_nu_func(app, gks, lbo, i);
+    gklbo_calc_cross_prim_moms(app, gks, lbo, i);
+    gklbo_write_field(
+      app, gks, other->info.name, "prim_moms", frame,
+      "Cross-species parallel drift velocity and thermal speed squared.",
+      lbo->nu_boundary_corrections, lbo->nu_prim_moms_host
+    );
+    gklbo_write_field(
+      app, gks, other->info.name, "nu", frame, "Cross-species collision frequency.",
+      lbo->cross_nu[i], lbo->nu_sum_host
+    );
+    gklbo_accumulate_cross_prim_moms(app, lbo, i);
   }
-
-  gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt_nu_sum, gks->lbo.nu_sum_host, fileNm);
-  gkyl_comm_array_write(
-    app->comm, &app->grid, &app->local, mt_nu_prim, gks->lbo.nu_prim_moms_host, fileNm_nu_prim
+  gklbo_write_field(
+    app, gks, NULL, "nu_sum", frame, "Sum of collision frequencies.", lbo->nu_sum, lbo->nu_sum_host
   );
-  app->stat.n_diag_io += 2;
+  gklbo_write_field(
+    app, gks, NULL, "nu_prim_moms", frame,
+    "Drift velocity and thermal speed squared, times collision frequency, summed over colliding species.",
+    lbo->nu_prim_moms, lbo->nu_prim_moms_host
+  );
 
-  gkyl_msgpack_data_release(mt_nu_sum);
-  gkyl_msgpack_data_release(mt_nu_prim);
   app->stat.species_diag_io_tm += gkyl_time_diff_now_sec(wtm);
 }
 
@@ -337,6 +378,19 @@ gk_species_lbo_init(
 
     double nu_frac = gks->info.collisions.nu_frac ? gks->info.collisions.nu_frac : 1.0;
 
+    double bmag_ref = gks->info.collisions.bmag_ref ? gks->info.collisions.bmag_ref : app->bmag_ref;
+
+    // Compute a minimum representable temperature based on the smallest dv in the grid.
+    lbo->vtsq_min = 0.0;
+    if (!gks->is_fluid) {
+      double dv_min[vdim];
+      gkyl_velocity_map_reduce_dv_range(gks->vel_map, GKYL_MIN, dv_min, gks->vel_map->local_vel);
+
+      double tpar_min = (gks->info.mass / 6.0) * pow(dv_min[0], 2);
+      double tperp_min = vdim > 1 ? (bmag_ref / 3.0) * dv_min[1] : tpar_min;
+      lbo->vtsq_min = (tpar_min + 2.0 * tperp_min) / (3.0 * gks->info.mass);
+    }
+
     if (gks->info.collisions.self_nu) {
       // Project user's self-species collision frequency.
       lbo->norm_nu_self = false;
@@ -363,18 +417,6 @@ gk_species_lbo_init(
       double eps0 = gks->info.collisions.eps0 ? gks->info.collisions.eps0 : GKYL_EPSILON0;
       double hbar = gks->info.collisions.hbar ? gks->info.collisions.hbar :
                                                 GKYL_PLANCKS_CONSTANT_H / 2 / M_PI;
-      double bmag_ref = gks->info.collisions.bmag_ref ? gks->info.collisions.bmag_ref :
-                                                        app->bmag_ref;
-
-      // Compute a minimum representable temperature based on the smallest dv in the grid.
-      if (!gks->is_fluid) {
-        double dv_min[vdim];
-        gkyl_velocity_map_reduce_dv_range(gks->vel_map, GKYL_MIN, dv_min, gks->vel_map->local_vel);
-
-        double tpar_min = (gks->info.mass / 6.0) * pow(dv_min[0], 2);
-        double tperp_min = vdim > 1 ? (bmag_ref / 3.0) * dv_min[1] : tpar_min;
-        lbo->vtsq_min = (tpar_min + 2.0 * tperp_min) / (3.0 * gks->info.mass);
-      }
 
       lbo->spitzer_calc =
         gkyl_spitzer_coll_freq_new(&app->basis, app->poly_order + 1, 1.0, 1.0, 1.0, app->use_gpu);
@@ -499,6 +541,13 @@ gk_species_lbo_cross_init(
 
       // Morse's alpha_E.
       lbo->alpha_E = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+
+      // Scratch space for flooring the vtSq component of the cross-prim moments.
+      lbo->cross_vtsq = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+      lbo->cross_vtsq_floor = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+      gkyl_array_clear(lbo->cross_vtsq_floor, 0.0);
+      gkyl_array_shiftc(lbo->cross_vtsq_floor, lbo->vtsq_min * pow(sqrt(2.0), app->cdim), 0);
+
       for (int i = 0; i < lbo->num_cross_collisions; ++i) {
         // Cross-species collision frequency, nu_sr.
         lbo->cross_nu[i] = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
@@ -652,6 +701,8 @@ gk_species_lbo_release(const struct gkyl_gyrokinetic_app *app, const struct gk_l
       }
 
       gkyl_array_release(lbo->alpha_E);
+      gkyl_array_release(lbo->cross_vtsq);
+      gkyl_array_release(lbo->cross_vtsq_floor);
     }
 
     if (lbo->coll_slvr) {
