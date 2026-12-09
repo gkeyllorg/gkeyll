@@ -1117,7 +1117,8 @@ gk_field_fem_new_2x3x(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
         app->use_gpu
       );
       gkf->fem_apar_parproj_sol = gkyl_fem_parproj_new(
-        &app->global_sol, &app->grid, &app->basis, GKYL_FEM_PARPROJ_DIRICHLET_SKIN, 0, 0, 0, app->use_gpu
+        &app->global_sol, &app->grid, &app->basis, GKYL_FEM_PARPROJ_DIRICHLET_SKIN, 0, 0, 0,
+        app->use_gpu
       );
     } else {
       // Periodic along z unless the parallel direction is not periodic (twist-shift below).
