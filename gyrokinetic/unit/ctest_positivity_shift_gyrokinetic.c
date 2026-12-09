@@ -117,7 +117,7 @@ check_drag_1x2v(
   struct gkyl_array *net_delta = mkarr(false, basis->num_basis, phase_size);
 
   // Check feasible cooling, positivity-limited cooling and zero injection.
-  const double amplitude[] = {0.01, 1.e4, 0.0, 0.01};
+  const double amplitude[] = {0.01, 1.e4, 0.0, 0.01, 0.01};
   for (unsigned trial = 0; trial < sizeof(amplitude) / sizeof(amplitude[0]); ++trial) {
     struct gkyl_range_iter iter;
     gkyl_range_iter_init(&iter, phase_rng);
@@ -130,11 +130,16 @@ check_drag_1x2v(
       fc[2] = -0.05;
       fc[3] = 0.01;
       fc[8] = 0.03;
+      if (trial == 4 && iter.idx[1] == phase_rng->lower[1] + 2 &&
+          iter.idx[2] == phase_rng->lower[2] + 2) {
+        // Check that an empty velocity cell permits feasible donor-transfer cooling.
+        memset(fc, 0, basis->num_basis * sizeof(double));
+      }
       // Parallel energy increases in the first configuration cell and
       // perpendicular energy increases in the second. The other direction cools.
       double sign = iter.idx[0] == conf_rng->lower[0] ? 1.0 : -1.0;
       df[8] = sign * amplitude[trial];
-      // The last trial injects both energies into the same configuration cell.
+      // Trial 3 injects both energies into the same configuration cell.
       df[3] = (trial == 3 ? sign : -sign) * amplitude[trial];
     }
     gkyl_array_copy(distf, shifted);
