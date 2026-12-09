@@ -119,12 +119,7 @@ gk_species_projection_calc_proj_func(
   double tm
 )
 {
-  if (app->use_gpu) {
-    gkyl_proj_on_basis_advance(proj->proj_func, tm, &gks->local, proj->proj_host);
-    gkyl_array_copy(f, proj->proj_host);
-  } else {
-    gkyl_proj_on_basis_advance(proj->proj_func, tm, &gks->local, f);
-  }
+  gkyl_proj_on_basis_advance_staged(proj->proj_func, tm, &gks->local, f);
   // Multiply by the gyrocenter coord jacobian (bmag).
   gkyl_dg_mul_conf_phase_op_range(
     &app->basis, &gks->basis, f, app->gk_geom->geo_corn.bmag, f, &app->local, &gks->local
@@ -688,9 +683,6 @@ gk_species_projection_release_impl(
 {
   if (proj->proj_id == GKYL_PROJ_FUNC) {
     gkyl_proj_on_basis_release(proj->proj_func);
-    if (app->use_gpu) {
-      gkyl_array_release(proj->proj_host);
-    }
   } else if (proj->proj_id == GKYL_PROJ_MAXWELLIAN_PRIM ||
              proj->proj_id == GKYL_PROJ_BIMAXWELLIAN) {
     gkyl_array_release(proj->dens);
@@ -790,9 +782,6 @@ gk_species_projection_init(
       .c2p_func = proj_on_basis_c2p_phase_func,
       .c2p_func_ctx = &proj->proj_on_basis_c2p_ctx,
     });
-    if (app->use_gpu) {
-      proj->proj_host = mkarr(false, gks->basis.num_basis, gks->local_ext.volume);
-    }
 
     proj->projection_calc = gk_species_projection_calc_proj_func;
     proj->moms_correct = gk_species_projection_correct_all_moms_disabled;

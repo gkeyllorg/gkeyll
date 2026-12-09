@@ -60,9 +60,6 @@ vm_species_projection_init(
       .c2p_func = vm_proj_c2p_phase,
       .c2p_func_ctx = &proj->c2p_ctx,
     });
-    if (app->use_gpu) {
-      proj->proj_host = mkarr(false, vms->basis.num_basis, vms->local_ext.volume);
-    }
   } else if (proj->proj_id == GKYL_PROJ_VLASOV_LTE) {
     int vdim = app->vdim;
     proj->dens = mkarr(false, app->basis.num_basis, app->local_ext.volume);
@@ -185,12 +182,7 @@ vm_species_projection_calc(
 )
 {
   if (proj->proj_id == GKYL_PROJ_FUNC) {
-    if (app->use_gpu) {
-      gkyl_proj_on_basis_advance(proj->proj_func, tm, &vms->local_ext, proj->proj_host);
-      gkyl_array_copy(f, proj->proj_host);
-    } else {
-      gkyl_proj_on_basis_advance(proj->proj_func, tm, &vms->local_ext, f);
-    }
+    gkyl_proj_on_basis_advance_staged(proj->proj_func, tm, &vms->local_ext, f);
 
     // The function is evaluated at physical velocities, so weight by the
     // velocity-space Jacobian to obtain the J_v*f the DG update evolves (the LTE
@@ -249,9 +241,6 @@ vm_species_projection_release(const struct gkyl_vlasov_app *app, const struct vm
 {
   if (proj->proj_id == GKYL_PROJ_FUNC) {
     gkyl_proj_on_basis_release(proj->proj_func);
-    if (app->use_gpu) {
-      gkyl_array_release(proj->proj_host);
-    }
   } else if (proj->proj_id == GKYL_PROJ_VLASOV_LTE) {
     gkyl_array_release(proj->dens);
     gkyl_array_release(proj->V_drift);

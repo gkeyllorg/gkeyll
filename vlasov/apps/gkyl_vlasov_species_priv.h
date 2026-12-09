@@ -143,7 +143,6 @@ struct vm_proj {
     // function projection
     struct {
       struct gkyl_proj_on_basis *proj_func; // projection operator for specified function
-      struct gkyl_array *proj_host; // array for projection on host-side if running on GPUs
     };
     // LTE (Local thermodynamic equilibrium) distribution function project with moment correction
     // (Maxwellian for non-relativistic, Maxwell-Juttner for relativistic)

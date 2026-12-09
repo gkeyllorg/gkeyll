@@ -82,7 +82,7 @@ ifdef USING_NVCC
 NVCC_NORDC_FLAGS = $(filter-out -dc -rdc=true,$(NVCC_FLAGS)) -rdc=false
 ../$(BUILD_DIR)/core/zero/dg_interpolate_p1_cu.cu.o ../$(BUILD_DIR)/core/zero/dg_lowpass_filter_cu.cu.o \
   ../$(BUILD_DIR)/core/zero/array_reduce_cu.cu.o ../$(BUILD_DIR)/core/zero/dg_bin_ops_fast_cu.cu.o \
-  ../$(BUILD_DIR)/core/zero/dg_core_ops_fast_cu.cu.o : \
+  ../$(BUILD_DIR)/core/zero/dg_core_ops_fast_cu.cu.o ../$(BUILD_DIR)/core/zero/proj_on_basis_staged_cu.cu.o : \
   ../$(BUILD_DIR)/core/zero/%.cu.o : zero/%.cu
 	$(MKDIR_P) $(dir $@)
 	$(CC) -c $(CFLAGS) $(NVCC_NORDC_FLAGS) $(INCS) $< -o $@
