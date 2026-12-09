@@ -1248,7 +1248,7 @@ enum gk_species_balance_comp {
 enum gk_app_balance_comp {
   GK_APP_BALANCE_COMP_FIELD_DOT = GK_SPECIES_BALANCE_COMP_COUNT, // dE_field/dt.
   GK_APP_BALANCE_COMP_BG_DOT, // d/dt int rho_bg phi.
-  GK_APP_BALANCE_COMP_APAR_DOT, // d/dt of -int |grad_perp A_par|^2/(2 mu0) (0 if electrostatic).
+  GK_APP_BALANCE_COMP_APAR_DOT, // d/dt of -int |grad_perp A_par|^2/(2 mu0) (EM only).
   GK_APP_BALANCE_COMP_COUNT // Number of components (for internal use).
 };
 
@@ -2781,7 +2781,8 @@ void gk_species_balance_release(
 );
 
 /**
- * Initialize the balance diagnostics of the app (summed over species).
+ * Initialize the balance diagnostics of the app (summed over species). Must be
+ * called after the field is created (the energy balance has an apar_dot column if EM).
  *
  * @param app Gyrokinetic app object.
  * @param gkbal App balance diagnostic object.

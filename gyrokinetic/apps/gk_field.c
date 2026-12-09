@@ -424,12 +424,6 @@ gk_field_energy_new(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
   gkf->calc_apar_energy_dt_func = gk_field_calc_energy_dt_none;
   gkf->energy_bg_func = gk_field_energy_bg_none;
 
-  // The energy balance of the app needs the energy rate diagnostic and the
-  // background-charge energy.
-  gkf->energy_balance = false;
-  for (int d = 0; d < app->gkbal.num_diags; d++) {
-    gkf->energy_balance = gkf->energy_balance || app->gkbal.diag_types[d] == GKYL_GK_BALANCE_ENERGY;
-  }
   gkf->time_rate_diags = gkf->info.time_rate_diagnostics || gkf->energy_balance;
   if (gkf->time_rate_diags) {
     gk_field_energy_dt_new(app, gkf);
@@ -513,11 +507,13 @@ gk_field_new(struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app)
 
   gkf->gkfield_id = gkf->info.gkfield_id ? gkf->info.gkfield_id : GKYL_GK_FIELD_ES;
 
-  gkf->is_em = gkf->info.gkfield_id == GKYL_GK_FIELD_EM;
-  // Ensure that if any species is electromagnetic, the field is electromagnetic.
+  gkf->is_em = gkf->gkfield_id == GKYL_GK_FIELD_EM;
+  // EM collisionless terms need EM field.
   for (int i = 0; i < app->num_species; ++i) {
-    struct gk_species *s = &app->species[i];
-    gkf->is_em = gkf->is_em || (s->info.collisionless.type == GKYL_GK_COLLISIONLESS_EM);
+    if (app->species[i].info.collisionless.type == GKYL_GK_COLLISIONLESS_EM && !gkf->is_em) {
+      gkyl_exit("Species with EM collisionless terms require the field gkfield_id = "
+                "GKYL_GK_FIELD_EM.");
+    }
   }
   if (gkf->is_em) {
     gkf->mu0 = gkf->info.mu0 > 0.0 ? gkf->info.mu0 : GKYL_MU0;
@@ -542,6 +538,14 @@ gk_field_new(struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app)
     gk_field_polarization_potential_new(gkf, app);
   } else if (gkf->info.polarization_potential_import.type != GKYL_IC_IMPORT_NONE) {
     gk_field_polarization_potential_from_file_new(gkf, app, gkf->info.polarization_potential_import);
+  }
+
+  // The energy balance of the app needs the energy rate diagnostic and the
+  // background-charge energy.
+  gkf->energy_balance = false;
+  for (int d = 0; d < gk->diagnostics.num_balance_diags; d++) {
+    gkf->energy_balance = gkf->energy_balance ||
+                          gk->diagnostics.balance_diags[d] == GKYL_GK_BALANCE_ENERGY;
   }
 
   // Initialize energy diagnostics.

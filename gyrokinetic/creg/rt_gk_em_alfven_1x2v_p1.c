@@ -421,6 +421,7 @@ main(int argc, char **argv)
 
   // field
   struct gkyl_gyrokinetic_field field = {
+    .gkfield_id = GKYL_GK_FIELD_EM,
     .kperpSq = ctx.kperp * ctx.kperp,
     .mu0 = ctx.mu0,
     .poisson_bcs =

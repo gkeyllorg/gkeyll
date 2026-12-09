@@ -1404,10 +1404,10 @@ gkyl_gyrokinetic_app_new_solver(struct gkyl_gk *gk, gkyl_gyrokinetic_app *app)
     app->neut_species[i].info = gk->neut_species[i];
   }
 
+  app->field = gk_field_new(gk, app); // Initialize field, even if we are  skipping field updates.
+
   // Balance diagnostics summed over species, whose terms the species and the field compute.
   gk_app_balance_init(app, &app->gkbal, &gk->diagnostics);
-
-  app->field = gk_field_new(gk, app); // Initialize field, even if we are  skipping field updates.
 
   // Choose the function that updates the fields in time.
   app->calc_field_func = app->field->update_field ? gyrokinetic_calc_field_enabled :
