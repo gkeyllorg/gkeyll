@@ -165,6 +165,57 @@ test_efit_reflected_null_pair_ho(void)
   }
 }
 
+// Mirroring the tilted axis creates an artificial saddle close to the midplane.
+static double
+flux_tilted_lower_null(double R, double Z)
+{
+  // In these coordinates the axis is at z=0 and the lower saddle is at z=-span.
+  double z = Z - 0.025, span = 0.315, r = R - 1.427 + 0.9 * z;
+  return r * r + 0.38 * z * z * (0.5 + z / (3.0 * span));
+}
+
+static double
+flux_tilted_upper_null(double R, double Z)
+{
+  return flux_tilted_lower_null(R, -Z);
+}
+
+static double
+flux_tilted_minimum(double R, double Z)
+{
+  double z = Z - 0.025, r = R - 1.427 + 0.9 * z;
+  return r * r + 0.19 * z * z;
+}
+
+static void
+test_efit_reflected_tilted_null_ho(void)
+{
+  double R = 1.427 + 0.9 * 0.315, sibry = flux_tilted_lower_null(R, -0.29);
+  for (int upper = 0; upper < 2; ++upper) {
+    gkyl_efit *efit = read_analytic_efit(
+      upper ? flux_tilted_upper_null : flux_tilted_lower_null, sibry, 2, 33, true, 0.0
+    );
+    TEST_ASSERT(efit->num_xpts == 2 && efit->num_xpts_cubic == 2);
+    for (int i = 0; i < 2; ++i) {
+      double Z = i == 0 ? -0.29 : 0.29;
+      TEST_CHECK(fabs(efit->Rxpt[i] - R) < 0.002 && fabs(efit->Zxpt[i] - Z) < 0.002);
+      TEST_CHECK(fabs(efit->Rxpt_cubic[i] - R) < 0.002 && fabs(efit->Zxpt_cubic[i] - Z) < 0.002);
+    }
+    TEST_CHECK(fabs(efit->psisep - sibry) < 1e-5);
+    TEST_CHECK(fabs(efit->psisep_cubic - sibry) < 1e-5);
+    gkyl_efit_release(efit);
+  }
+
+  // With only a tilted minimum, neither half can supply an X-point. Exercise
+  // both a plane between nodes (32) and a plane on a node (33).
+  for (int n = 32; n <= 33; ++n) {
+    gkyl_efit *efit = read_analytic_efit(flux_tilted_minimum, sibry, n == 32 ? 1 : 2, n, true, 0.0);
+    TEST_CHECK(efit->num_xpts == 0 && efit->num_xpts_cubic == 0);
+    TEST_CHECK(efit->psisep == efit->sibry && efit->psisep_cubic == efit->sibry);
+    gkyl_efit_release(efit);
+  }
+}
+
 // A minimum away from the reflection plane has no physical X-point.
 static double
 flux_shallow_minimum(double R, double Z)
@@ -229,7 +280,7 @@ test_efit_opoint_only_ho(void)
   // A nearby cubic target should survive refinement if the DG field has only an O-point.
   const double target_R = 1.437, target_Z = 0.171;
   double R, Z;
-  TEST_ASSERT(find_xpts(efit, 1, &target_R, &target_Z, &R, &Z) == 1);
+  TEST_ASSERT(find_xpts(efit, NULL, 1, &target_R, &target_Z, &R, &Z) == 1);
   TEST_CHECK(R == target_R && Z == target_Z);
   TEST_CHECK(fabs(efit->psisep - flux_minimum(target_R, target_Z)) < 1e-10);
   TEST_CHECK(!efit->xpt_diag_quadratic_found && efit->xpt_diag_fallback_to_cubic);
@@ -247,12 +298,12 @@ test_efit_single_saddle_ho(void)
 
     // Exercise the DG search independently of the cubic fallback.
     double R, Z;
-    TEST_ASSERT(find_xpts(efit, 0, NULL, NULL, &R, &Z) == 1);
+    TEST_ASSERT(find_xpts(efit, NULL, 0, NULL, NULL, &R, &Z) == 1);
     TEST_CHECK(fabs(R - 1.427) < 1e-10 && fabs(Z - 0.171) < 1e-10);
 
     // A distant cubic target triggers fallback while retaining the measured DG saddle.
     const double target_R = 1.527, target_Z = 0.171;
-    TEST_ASSERT(find_xpts(efit, 1, &target_R, &target_Z, &R, &Z) == 1);
+    TEST_ASSERT(find_xpts(efit, NULL, 1, &target_R, &target_Z, &R, &Z) == 1);
     TEST_CHECK(R == target_R && Z == target_Z);
     TEST_CHECK(efit->xpt_diag_quadratic_found && efit->xpt_diag_fallback_to_cubic);
     TEST_CHECK(fabs(efit->xpt_diag_quad_R - 1.427) < 1e-10);
@@ -657,6 +708,7 @@ test_efit_ltx_ho()
 TEST_LIST = {
   {"test_efit_reflected_flux_offset_ho", test_efit_reflected_flux_offset_ho},
   {"test_efit_reflected_null_pair_ho", test_efit_reflected_null_pair_ho},
+  {"test_efit_reflected_tilted_null_ho", test_efit_reflected_tilted_null_ho},
   {"test_efit_opoint_only_ho", test_efit_opoint_only_ho},
   {"test_efit_single_saddle_ho", test_efit_single_saddle_ho},
   {"test_efit_cubic_vertex_saddle_ho", test_efit_cubic_vertex_saddle_ho},

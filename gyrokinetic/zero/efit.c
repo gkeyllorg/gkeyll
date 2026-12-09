@@ -11,6 +11,7 @@
 #include <gkyl_efit_priv.h>
 
 #include <gkyl_array.h>
+#include <gkyl_array_ops.h>
 #include <gkyl_range.h>
 #include <gkyl_nodal_ops.h>
 #include <assert.h>
@@ -50,12 +51,26 @@ efit_cocos_factors(int index, double *psi_factor, double *f_factor, double *q_fa
   return true;
 }
 
+/**
+ * Read an X-point coordinate for diagnostic output.
+ *
+ * @param arr Array of R or Z coordinates.
+ * @param n Number of X-points found.
+ * @param idx Nonnegative index to report.
+ * @return Coordinate at idx, or DBL_MAX if that X-point is absent.
+ */
 static double
 efit_xpt_value(const double *arr, int n, int idx)
 {
   return idx < n ? arr[idx] : DBL_MAX;
 }
 
+/**
+ * In verbose mode, report the selected X-points to stderr and append a CSV row.
+ * Skip the path whose CSV row was most recently written successfully.
+ *
+ * @param up Equilibrium selected for use by the geometry.
+ */
 static void
 write_xpt_diag_once(const struct gkyl_efit *up)
 {
@@ -106,9 +121,42 @@ write_xpt_diag_once(const struct gkyl_efit *up)
     fprintf(stderr, "XPT_DIAG failed_to_write_csv=%s\n", csv_path);
     return;
   }
+  // Remember the path only after closing the CSV so a failed write can be retried.
   snprintf(last_written, sizeof(last_written), "%s", up->filepath);
 }
 
+// Reconstruct just the source cells needed to check near-plane saddles.
+static struct efit_source_strip
+efit_source_strip_new(gkyl_efit *up, const struct gkyl_range *nodes, const struct gkyl_array *psi)
+{
+  int mid = (up->nz - 1) / 2;
+  // Cover the affected cells on the retained side, their immediate neighbors,
+  // and one more node for the cubic's centered derivative stencil.
+  int lo[] = {0, GKYL_MAX2(0, mid - 4)}, hi[] = {up->nr - 1, GKYL_MIN2(up->nz - 1, mid + 2)};
+  struct gkyl_range strip_nodes;
+  gkyl_sub_range_init(&strip_nodes, nodes, lo, hi);
+  struct gkyl_array *values = gkyl_array_new(GKYL_DOUBLE, 1, strip_nodes.volume);
+  gkyl_array_copy_to_buffer(values->data, psi, &strip_nodes);
+
+  struct efit_source_strip strip;
+  gkyl_range_init(&strip.cells, 2, (int[]){1, lo[1] + 1}, hi);
+  strip.flux = gkyl_array_new(GKYL_DOUBLE, up->rzbasis_cubic.num_basis, strip.cells.volume);
+  int cells[] = {hi[0], hi[1] - lo[1]};
+  gkyl_dg_basis_op_mem *mem = gkyl_dg_alloc_cubic_2d(cells);
+  gkyl_dg_calc_cubic_2d_from_nodal_vals(mem, cells, up->rzgrid_cubic.dx, values, strip.flux);
+  gkyl_dg_basis_op_mem_release(mem);
+  gkyl_array_release(values);
+  return strip;
+}
+
+/**
+ * Read one orientation of a GEQDSK file, reconstruct the equilibrium fields,
+ * and find the cubic and DG X-points for that orientation.
+ *
+ * @param inp File path and equilibrium reconstruction settings.
+ * @param flip_z Reverse the nodal rows in Z to try the file's upper half for reflection.
+ * @return Newly allocated equilibrium, or NULL for an unsupported COCOS index.
+ */
 static gkyl_efit *
 efit_new_impl(const struct gkyl_efit_inp *inp, bool flip_z)
 {
@@ -205,10 +253,12 @@ efit_new_impl(const struct gkyl_efit_inp *inp, bool flip_z)
   up->bcentr *= f_factor;
   up->current *= f_factor;
 
+  // Each reconstruction keeps the file boundary flux until its search finds an X-point.
   up->psisep = up->sibry;
   up->psisep_cubic = up->sibry;
 
-  // Set zmid to 0 for double null
+  // Reflection pairs rows about the file's box center (zmid) and labels that
+  // plane Z=0. The input magnetic axis (zmaxis) can be at a different height.
   if (up->reflect) {
     up->zmid = 0.0;
     up->zmaxis = 0.0;
@@ -400,7 +450,9 @@ efit_new_impl(const struct gkyl_efit_inp *inp, bool flip_z)
       }
     }
   }
+  struct efit_source_strip source = {0};
   if (up->reflect) {
+    source = efit_source_strip_new(up, &nrange, psizr_n);
     // The reflected (double-null) equilibrium: the LOWER half is the
     // equilibrium, the upper half is its mirror image.  The quadratic DG
     // coefficients get that mirroring below (the flip_odd_sign block), but
@@ -576,7 +628,8 @@ efit_new_impl(const struct gkyl_efit_inp *inp, bool flip_z)
   double Rxpt[num_max_xpts];
   double Zxpt[num_max_xpts];
 
-  up->num_xpts_cubic = find_xpts_cubic(up, Rxpt, Zxpt);
+  // Search the cubic flux first so its X-points can guide the local DG search.
+  up->num_xpts_cubic = find_xpts_cubic(up, &source, Rxpt, Zxpt);
   up->Rxpt_cubic = gkyl_malloc(sizeof(double) * fmax(2, up->num_xpts_cubic));
   up->Zxpt_cubic = gkyl_malloc(sizeof(double) * fmax(2, up->num_xpts_cubic));
   // Use the same missing-value sentinel as the cubic coordinate diagnostics.
@@ -591,7 +644,11 @@ efit_new_impl(const struct gkyl_efit_inp *inp, bool flip_z)
     //  printf("cubic: Rxpt[%d] = %1.16f, Zxpt[%d] = %1.16f | psisep = %1.16f\n", i, up->Rxpt_cubic[i], i, up->Zxpt_cubic[i], up->psisep_cubic);
   }
 
-  up->num_xpts = find_xpts(up, up->num_xpts_cubic, up->Rxpt_cubic, up->Zxpt_cubic, Rxpt, Zxpt);
+  up->num_xpts =
+    find_xpts(up, &source, up->num_xpts_cubic, up->Rxpt_cubic, up->Zxpt_cubic, Rxpt, Zxpt);
+  if (up->reflect) {
+    gkyl_array_release(source.flux);
+  }
   up->Rxpt = gkyl_malloc(sizeof(double) * fmax(2, up->num_xpts));
   up->Zxpt = gkyl_malloc(sizeof(double) * fmax(2, up->num_xpts));
   // Callers index Rxpt[0]/Zxpt[0] unconditionally.  If no X-point was found (possible

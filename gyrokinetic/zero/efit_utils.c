@@ -27,7 +27,7 @@ efit_clamp(double x, double lo, double hi)
 
 // Check the reflected-pair and optional vessel constraints before ranking candidates.
 static bool
-efit_xpt_is_admissible(const struct gkyl_efit *up, double R, double Z)
+efit_xpt_in_bounds(const struct gkyl_efit *up, double R, double Z)
 {
   // Mirroring one half can create a saddle on Z=0. Its mirror is the same point.
   // Allow for roundoff in the conversion from cell coordinates to physical Z.
@@ -82,6 +82,14 @@ efit_eval_psi_quad(const struct gkyl_efit *up, double R, double Z)
   return up->rzbasis.eval_expand(xy, coeffs);
 }
 
+/**
+ * Evaluate one diagonal entry of the flux Hessian in a tensor P2 reference cell.
+ *
+ * @param dir Reference direction (0 for R, 1 for Z).
+ * @param z Reference coordinates of the evaluation point.
+ * @param f Modal flux coefficients.
+ * @return Second derivative along dir.
+ */
 static double
 eval_laplacian_expand_2d_tensor_p2(int dir, const double *z, const double *f)
 {
@@ -99,6 +107,13 @@ eval_laplacian_expand_2d_tensor_p2(int dir, const double *z, const double *f)
   return 0.0; // can't happen, suppresses warning
 }
 
+/**
+ * Evaluate the off-diagonal entry of the flux Hessian in a tensor P2 reference cell.
+ *
+ * @param z Reference coordinates of the evaluation point.
+ * @param f Modal flux coefficients.
+ * @return Mixed second derivative with respect to the two reference coordinates.
+ */
 static double
 eval_mixedpartial_expand_2d_tensor_p2(const double *z, const double *f)
 {
@@ -132,6 +147,17 @@ efit_flux_hessian(
   return hess[0][0] * hess[1][1] - hess[0][1] * hess[1][0];
 }
 
+/**
+ * Classify a stationary point by its Hessian and check whether reflection
+ * would give it a numerically distinguishable partner.
+ *
+ * @param up EFIT equilibrium.
+ * @param coeffs Modal flux coefficients in the candidate cell.
+ * @param x Reference coordinates of the stationary point.
+ * @param iz Vertical cell index on the selected grid.
+ * @param cubics True for cubic flux, false for DG flux.
+ * @return True for a saddle that passes the reflection-plane check when applicable.
+ */
 static bool
 efit_is_resolved_saddle(
   const struct gkyl_efit *up, const double *coeffs, const double *x, int iz, bool cubics
@@ -195,6 +221,16 @@ newton_raphson(struct gkyl_efit *up, const double *coeffs, double *xsol, bool cu
   return newton_raphson_seed(up, coeffs, (double[2]){0.0, 0.0}, xsol, cubics);
 }
 
+/**
+ * Solve for a zero of the local flux gradient starting at the supplied seed.
+ *
+ * @param up EFIT equilibrium.
+ * @param coeffs Modal flux coefficients in the candidate cell.
+ * @param xinit Initial guess in reference coordinates.
+ * @param xsol On success, stationary point in reference coordinates, possibly outside the cell.
+ * @param cubics True for cubic flux, false for DG flux.
+ * @return True when the gradient norm or Newton step meets its tolerance.
+ */
 static bool
 newton_raphson_seed(
   struct gkyl_efit *up, const double *coeffs, const double *xinit, double *xsol, bool cubics
@@ -234,6 +270,7 @@ newton_raphson_seed(
       p[i] = -fvec[i];
     }
 
+    // The Hessian is the Jacobian of the flux gradient. Solve H dx = -grad(psi).
     double det = efit_flux_hessian(up, coeffs, x, cubics, fjac);
     if (det == 0.0) {
       return false;
@@ -262,10 +299,83 @@ newton_raphson_seed(
   return false;
 }
 
+/**
+ * Check the search bounds and, where mirroring can alter the flux stencil,
+ * look for a nearby saddle in the original flux on the retained side.
+ *
+ * @param up EFIT equilibrium.
+ * @param source Original cubic flux near the reflection plane. May be NULL for unreflected input.
+ * @param R Candidate radius in meters.
+ * @param Z Candidate height in meters on the equilibrium grid.
+ * @return True if the candidate can enter the X-point ranking.
+ */
+static bool
+efit_xpt_is_admissible(
+  struct gkyl_efit *up, const struct efit_source_strip *source, double R, double Z
+)
+{
+  if (!efit_xpt_in_bounds(up, R, Z)) {
+    return false;
+  }
+  const struct gkyl_rect_grid *grid = &up->rzgrid_cubic;
+  // Only cells whose derivative stencil touches a replaced node can acquire
+  // a saddle from the mirror. For even node counts the plane bisects a cell.
+  if (!up->reflect || fabs(Z) > (up->nz % 2 ? 1.0 : 1.5) * grid->dx[1]) {
+    return true;
+  }
+
+  // Both members of a pair come from the retained (oriented lower) half.
+  // Seed the source solve at the reflected candidate. Allow it to cross a cell
+  // face, but require a saddle on the same half within one nodal spacing.
+  double point[] = {R, -fabs(Z)};
+  int cell[2];
+  gkyl_rect_grid_coord_idx(grid, point, cell);
+  for (int ir = cell[0] - 1; ir <= cell[0] + 1; ++ir) {
+    for (int iz = cell[1] - 1; iz <= cell[1] + 1; ++iz) {
+      int idx[] = {ir, iz};
+      if (!gkyl_range_contains_idx(&source->cells, idx)) {
+        continue;
+      }
+      const double *psi = gkyl_array_cfetch(source->flux, gkyl_range_idx(&source->cells, idx));
+      double xc[2], seed[2], root[2];
+      gkyl_rect_grid_cell_center(grid, idx, xc);
+      for (int d = 0; d < 2; ++d) {
+        seed[d] = efit_clamp(2.0 * (point[d] - xc[d]) / grid->dx[d], -1.0, 1.0);
+      }
+      if (!newton_raphson_seed(up, psi, seed, root, true) ||
+          fabs(root[0]) > 1.0 + 8 * DBL_EPSILON || fabs(root[1]) > 1.0 + 8 * DBL_EPSILON ||
+          !efit_is_resolved_saddle(up, psi, root, iz, true)) {
+        continue;
+      }
+      double r = xc[0] + 0.5 * grid->dx[0] * root[0];
+      double z = xc[1] + 0.5 * grid->dx[1] * root[1];
+      if (z < 0.0 && fabs(r - R) <= grid->dx[0] && fabs(z - point[1]) <= grid->dx[1] &&
+          efit_xpt_in_bounds(up, r, z)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Search a 5-by-5 neighborhood of DG cells around a cubic X-point. Prefer
+ * candidates inside their own cell, then rank by distance to the target.
+ *
+ * @param up EFIT equilibrium.
+ * @param source Original cubic flux near the reflection plane. May be NULL for unreflected input.
+ * @param Rtar Target radius in meters.
+ * @param Ztar Target height in meters.
+ * @param Rout Selected radius in meters on success.
+ * @param Zout Selected height in meters on success.
+ * @param psiout DG flux at the selected point on success.
+ * @param metric_out Squared distance to the target in square meters on success.
+ * @return True if the neighborhood contains an admissible candidate.
+ */
 static bool
 find_quadratic_xpt_near_target(
-  gkyl_efit *up, double Rtar, double Ztar, double *Rout, double *Zout, double *psiout,
-  double *metric_out
+  gkyl_efit *up, const struct efit_source_strip *source, double Rtar, double Ztar, double *Rout,
+  double *Zout, double *psiout, double *metric_out
 )
 {
   // A true X-point often sits within rounding of a cell interface, in which case the
@@ -303,6 +413,7 @@ find_quadratic_xpt_near_target(
       double xc[2];
       gkyl_rect_grid_cell_center(&up->rzgrid, idx, xc);
 
+      // Start Newton's iteration inside each cell, toward the cubic target.
       double xinit[2] = {
         2.0 * (Rtar - xc[0]) / up->rzgrid.dx[0], 2.0 * (Ztar - xc[1]) / up->rzgrid.dx[1]
       };
@@ -332,7 +443,7 @@ find_quadratic_xpt_near_target(
       zr = efit_clamp(zr, -1.0, 1.0);
       double R0 = up->rzgrid.dx[0] * xr / 2.0 + xc[0];
       double Z0 = up->rzgrid.dx[1] * zr / 2.0 + xc[1];
-      if (!efit_xpt_is_admissible(up, R0, Z0)) {
+      if (!efit_xpt_is_admissible(up, source, R0, Z0)) {
         continue;
       }
       // Evaluate through the same lookup the geometry uses, so psi(Rxpt,Zxpt)==psisep
@@ -391,8 +502,8 @@ find_quadratic_xpt_near_target(
 
 int
 find_xpts(
-  gkyl_efit *up, int num_cubic_xpts, const double *Rxpt_cubic, const double *Zxpt_cubic,
-  double *Rxpt, double *Zxpt
+  gkyl_efit *up, const struct efit_source_strip *source, int num_cubic_xpts,
+  const double *Rxpt_cubic, const double *Zxpt_cubic, double *Rxpt, double *Zxpt
 )
 {
   up->xpt_diag_quadratic_found = false;
@@ -422,15 +533,15 @@ find_xpts(
   if (have_cubic) {
     if (up->reflect) {
       found_top = find_quadratic_xpt_near_target(
-        up, Rtarget_top, Ztarget_top, &Rtop, &Ztop, &psitop, &metric_top
+        up, source, Rtarget_top, Ztarget_top, &Rtop, &Ztop, &psitop, &metric_top
       );
       found_bot = find_quadratic_xpt_near_target(
-        up, Rtarget_bot, Ztarget_bot, &Rbot, &Zbot, &psibot, &metric_bot
+        up, source, Rtarget_bot, Ztarget_bot, &Rbot, &Zbot, &psibot, &metric_bot
       );
       found_any = found_top || found_bot;
     } else {
       found_any = find_quadratic_xpt_near_target(
-        up, Rtarget_top, Ztarget_top, &Rbest, &Zbest, &psibest, &metric_best
+        up, source, Rtarget_top, Ztarget_top, &Rbest, &Zbest, &psibest, &metric_best
       );
     }
   }
@@ -454,7 +565,7 @@ find_xpts(
       gkyl_rect_grid_cell_center(&up->rzgrid, iter.idx, xc);
       double R0 = up->rzgrid.dx[0] * x0 / 2.0 + xc[0];
       double Z0 = up->rzgrid.dx[1] * y0 / 2.0 + xc[1];
-      if (!efit_xpt_is_admissible(up, R0, Z0)) {
+      if (!efit_xpt_is_admissible(up, source, R0, Z0)) {
         continue;
       }
 
@@ -501,7 +612,7 @@ find_xpts(
   // Rather than report no X-point at all -- which leaves Rxpt/Zxpt unwritten for
   // callers to read -- fall back to the in-bounds cubic location, taking psi through
   // the same lookup the geometry uses so psi(Rxpt,Zxpt)==psisep still holds.
-  if (!found_any && have_cubic && efit_xpt_is_admissible(up, Rtarget_top, Ztarget_top)) {
+  if (!found_any && have_cubic && efit_xpt_is_admissible(up, source, Rtarget_top, Ztarget_top)) {
     up->xpt_diag_fallback_to_cubic = true;
     Rxpt[0] = Rtarget_top;
     Zxpt[0] = up->reflect ? Ztarget_bot : Ztarget_top;
@@ -611,7 +722,7 @@ find_xpts(
 }
 
 int
-find_xpts_cubic(gkyl_efit *up, double *Rxpt, double *Zxpt)
+find_xpts_cubic(gkyl_efit *up, const struct efit_source_strip *source, double *Rxpt, double *Zxpt)
 {
   // Neighboring Newton solves can finish a few ulps outside a shared face or vertex.
   const double ref_limit = 1.0 + 8 * DBL_EPSILON;
@@ -636,7 +747,7 @@ find_xpts_cubic(gkyl_efit *up, double *Rxpt, double *Zxpt)
         gkyl_rect_grid_cell_center(&up->rzgrid_cubic, iter.idx, xc);
         double R0 = up->rzgrid_cubic.dx[0] * xsol[0] / 2.0 + xc[0];
         double Z0 = up->rzgrid_cubic.dx[1] * xsol[1] / 2.0 + xc[1];
-        if (!efit_xpt_is_admissible(up, R0, Z0)) {
+        if (!efit_xpt_is_admissible(up, source, R0, Z0)) {
           continue;
         }
         // Only count a candidate as found once it is actually selectable, so an
