@@ -25,13 +25,15 @@ efit_clamp(double x, double lo, double hi)
   return x < lo ? lo : (x > hi ? hi : x);
 }
 
-// Is an X-point candidate inside the caller-supplied vessel outline?  Candidates are
-// tested at -|Z| against the lower-half polygon, since a reflected equilibrium yields
-// X-points in +/- pairs.  Always true when no bounds were supplied, so the default
-// behaviour is unchanged.
+// Check the reflected-pair and optional vessel constraints before ranking candidates.
 static bool
-efit_xpt_in_bounds(const struct gkyl_efit *up, double R, double Z)
+efit_xpt_is_admissible(const struct gkyl_efit *up, double R, double Z)
 {
+  // Mirroring one half can create a saddle on Z=0. Its mirror is the same point.
+  // Allow for roundoff in the conversion from cell coordinates to physical Z.
+  if (up->reflect && fabs(Z) <= 8 * DBL_EPSILON * up->zdim) {
+    return false;
+  }
   if (up->xpt_bound_n <= 0 || !up->xpt_bound_R || !up->xpt_bound_Z) {
     return true;
   }
@@ -301,7 +303,7 @@ find_quadratic_xpt_near_target(
       zr = efit_clamp(zr, -1.0, 1.0);
       double R0 = up->rzgrid.dx[0] * xr / 2.0 + xc[0];
       double Z0 = up->rzgrid.dx[1] * zr / 2.0 + xc[1];
-      if (!efit_xpt_in_bounds(up, R0, Z0)) {
+      if (!efit_xpt_is_admissible(up, R0, Z0)) {
         continue;
       }
       // Evaluate through the same lookup the geometry uses, so psi(Rxpt,Zxpt)==psisep
@@ -423,7 +425,7 @@ find_xpts(
       gkyl_rect_grid_cell_center(&up->rzgrid, iter.idx, xc);
       double R0 = up->rzgrid.dx[0] * x0 / 2.0 + xc[0];
       double Z0 = up->rzgrid.dx[1] * y0 / 2.0 + xc[1];
-      if (!efit_xpt_in_bounds(up, R0, Z0)) {
+      if (!efit_xpt_is_admissible(up, R0, Z0)) {
         continue;
       }
 
@@ -470,7 +472,7 @@ find_xpts(
   // Rather than report no X-point at all -- which leaves Rxpt/Zxpt unwritten for
   // callers to read -- fall back to the in-bounds cubic location, taking psi through
   // the same lookup the geometry uses so psi(Rxpt,Zxpt)==psisep still holds.
-  if (!found_any && have_cubic && efit_xpt_in_bounds(up, Rtarget_top, Ztarget_top)) {
+  if (!found_any && have_cubic && efit_xpt_is_admissible(up, Rtarget_top, Ztarget_top)) {
     up->xpt_diag_fallback_to_cubic = true;
     Rxpt[0] = Rtarget_top;
     Zxpt[0] = up->reflect ? Ztarget_bot : Ztarget_top;
@@ -601,7 +603,7 @@ find_xpts_cubic(gkyl_efit *up, double *Rxpt, double *Zxpt)
         gkyl_rect_grid_cell_center(&up->rzgrid_cubic, iter.idx, xc);
         double R0 = up->rzgrid_cubic.dx[0] * x0 / 2.0 + xc[0];
         double Z0 = up->rzgrid_cubic.dx[1] * y0 / 2.0 + xc[1];
-        if (!efit_xpt_in_bounds(up, R0, Z0)) {
+        if (!efit_xpt_is_admissible(up, R0, Z0)) {
           continue;
         }
         // Only count a candidate as found once it is actually selectable, so an

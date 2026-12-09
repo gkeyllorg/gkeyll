@@ -579,6 +579,11 @@ efit_new_impl(const struct gkyl_efit_inp *inp, bool flip_z)
   up->num_xpts_cubic = find_xpts_cubic(up, Rxpt, Zxpt);
   up->Rxpt_cubic = gkyl_malloc(sizeof(double) * fmax(2, up->num_xpts_cubic));
   up->Zxpt_cubic = gkyl_malloc(sizeof(double) * fmax(2, up->num_xpts_cubic));
+  // Use the same missing-value sentinel as the cubic coordinate diagnostics.
+  for (int i = up->num_xpts_cubic; i < 2; ++i) {
+    up->Rxpt_cubic[i] = DBL_MAX;
+    up->Zxpt_cubic[i] = DBL_MAX;
+  }
   for (int i = 0; i < up->num_xpts_cubic; i++) {
     up->Rxpt_cubic[i] = Rxpt[i];
     up->Zxpt_cubic[i] = Zxpt[i];
