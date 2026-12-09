@@ -7,6 +7,7 @@
 #include <gkyl_dg_updater_pkpm.h>
 #include <gkyl_dg_updater_pkpm_priv.h>
 #include <gkyl_hyper_dg.h>
+#include <gkyl_hyper_dg_priv.h>
 #include <gkyl_util.h>
 
 gkyl_dg_updater_pkpm *
@@ -54,6 +55,26 @@ gkyl_dg_updater_pkpm_new(
     conf_grid, conf_basis, up->eqn_fluid, num_up_dirs_conf, up_dirs_conf, zero_flux_flags_conf, 1,
     up->use_gpu
   );
+
+#ifdef GKYL_HAVE_CUDA
+  if (up->use_gpu && conf_basis->poly_order == 1 &&
+      (conf_basis->b_type == GKYL_BASIS_MODAL_SERENDIPITY ||
+       conf_basis->b_type == GKYL_BASIS_MODAL_TENSOR)) {
+    extern bool gkyl_dg_vlasov_pkpm_hyper_fast_supported(const struct gkyl_hyper_dg *);
+    extern bool gkyl_dg_euler_pkpm_hyper_fast_supported(const struct gkyl_hyper_dg *);
+    extern bool
+    gkyl_dg_vlasov_pkpm_hyper_fast_cu(const struct gkyl_hyper_dg *, const struct gkyl_range *, const struct gkyl_array *, struct gkyl_array *, struct gkyl_array *);
+    extern bool
+    gkyl_dg_euler_pkpm_hyper_fast_cu(const struct gkyl_hyper_dg *, const struct gkyl_range *, const struct gkyl_array *, struct gkyl_array *, struct gkyl_array *);
+    if (phase_basis->b_type == GKYL_BASIS_MODAL_HYBRID && phase_basis->poly_order == 1 &&
+        gkyl_dg_vlasov_pkpm_hyper_fast_supported(up->up_vlasov)) {
+      gkyl_hyper_dg_set_fast_cu(up->up_vlasov, gkyl_dg_vlasov_pkpm_hyper_fast_cu);
+    }
+    if (gkyl_dg_euler_pkpm_hyper_fast_supported(up->up_fluid)) {
+      gkyl_hyper_dg_set_fast_cu(up->up_fluid, gkyl_dg_euler_pkpm_hyper_fast_cu);
+    }
+  }
+#endif
 
   up->vlasov_tm = 0.0;
   up->fluid_tm = 0.0;

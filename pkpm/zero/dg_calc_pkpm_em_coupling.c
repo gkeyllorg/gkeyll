@@ -28,6 +28,10 @@ gkyl_dg_calc_pkpm_em_coupling_new(
   int poly_order = cbasis->poly_order;
   enum gkyl_basis_type b_type = cbasis->b_type;
   up->mem_range = *mem_range;
+  up->cdim = cdim;
+  up->poly_order = poly_order;
+  up->b_type = b_type;
+  up->use_fast_cu = false;
 
   up->pkpm_em_coupling_set = choose_pkpm_em_coupling_set_kern(b_type, cdim, poly_order);
   up->pkpm_em_coupling_copy = choose_pkpm_em_coupling_copy_kern(b_type, cdim, poly_order);
@@ -94,8 +98,10 @@ gkyl_dg_calc_pkpm_em_coupling_advance(
     const double *app_current_d = gkyl_array_cfetch(app_current, loc);
     double *em_d = gkyl_array_fetch(em, loc);
 
+    struct gkyl_nmat As_cell = gkyl_nmat_view_at(up->As, (size_t)count);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(up->xs, (size_t)count);
     up->pkpm_em_coupling_set(
-      count, up->num_species, up->qbym, up->epsilon0, up->pkpm_field_static, dt, up->As, up->xs,
+      0, up->num_species, up->qbym, up->epsilon0, up->pkpm_field_static, dt, &As_cell, &xs_cell,
       app_accels, ext_em_d, app_current_d, pkpm_moms, pkpm_flows, em_d
     );
 
@@ -117,8 +123,9 @@ gkyl_dg_calc_pkpm_em_coupling_advance(
     }
     double *em_d = gkyl_array_fetch(em, loc);
 
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(up->xs, (size_t)count);
     up->pkpm_em_coupling_copy(
-      count, up->num_species, up->qbym, up->epsilon0, up->xs, pkpm_moms, pkpm_flows, fluids, em_d
+      0, up->num_species, up->qbym, up->epsilon0, &xs_cell, pkpm_moms, pkpm_flows, fluids, em_d
     );
 
     count += 1;

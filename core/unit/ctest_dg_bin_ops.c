@@ -488,6 +488,12 @@ test_1d(int poly_order, bool use_gpu)
     gkyl_array_release(fvdgv1_cu);
     gkyl_array_release(fvdgv2_cu);
     gkyl_array_release(fvdgv3_cu);
+    gkyl_array_release(fv1_cu);
+    gkyl_array_release(gv1_cu);
+    gkyl_array_release(fv2_cu);
+    gkyl_array_release(gv2_cu);
+    gkyl_array_release(fv3_cu);
+    gkyl_array_release(gv3_cu);
   } else {
     gkyl_array_release(h);
   }
@@ -1454,6 +1460,10 @@ test_2d(int poly_order, bool use_gpu)
     gkyl_array_release(h_cu);
     gkyl_array_release(fvdgv2_cu);
     gkyl_array_release(fvdgv3_cu);
+    gkyl_array_release(fv2_cu);
+    gkyl_array_release(gv2_cu);
+    gkyl_array_release(fv3_cu);
+    gkyl_array_release(gv3_cu);
   } else {
     gkyl_array_release(h);
   }
@@ -2387,6 +2397,8 @@ test_3d(int poly_order, bool use_gpu)
     gkyl_array_release(w_bar_cu);
     gkyl_array_release(h_cu);
     gkyl_array_release(fvdgv3_cu);
+    gkyl_array_release(fv3_cu);
+    gkyl_array_release(gv3_cu);
   } else {
     gkyl_array_release(h);
   }
@@ -3502,7 +3514,152 @@ test_bin_ops_conf_phase_accumulate_subtract_p2_dev()
   test_subspace_accumulate(2, true);
 }
 
+static void
+bin_ops_fill(struct gkyl_array *a, int nb, double avg, double slope)
+{
+  double *d = a->data;
+  for (size_t i = 0; i < a->size * a->ncomp; ++i) {
+    d[i] = (i % nb == 0) ? avg * (1.0 + 0.3 * sin(0.37 * (double)i)) :
+                           slope * sin(0.91 * (double)i);
+  }
+}
+
+void
+test_dg_bin_ops_fast_dev()
+{
+  // 3x p1 serendipity fast mul, dot, WHT inv, and 3x2v gkhyb p1 conf_phase_mul + edge cases.
+  struct gkyl_basis cb, pb;
+  gkyl_cart_modal_serendip(&cb, 3, 1);
+  gkyl_cart_modal_gkhybrid(&pb, 3, 2);
+  struct gkyl_range cr, ce, pr, pe, ps, pemp;
+  gkyl_range_init(&ce, 3, (int[]){0, 0, 0}, (int[]){3, 3, 3});
+  gkyl_sub_range_init(&cr, &ce, (int[]){1, 1, 1}, (int[]){2, 2, 2});
+  gkyl_range_init(&pe, 5, (int[]){0, 0, 0, 0, 0}, (int[]){3, 3, 3, 1, 1});
+  gkyl_sub_range_init(&pr, &pe, (int[]){1, 1, 1, 0, 0}, (int[]){2, 2, 2, 1, 1});
+  ps = pr;
+  ps.nblocks = -1; // verify nonempty range executes even with stale negative cached nblocks
+  pemp = pr;
+  pemp.volume = 0;
+
+  struct gkyl_array *ah = gkyl_array_new(GKYL_DOUBLE, cb.num_basis, ce.volume),
+                    *bh = gkyl_array_new(GKYL_DOUBLE, cb.num_basis, ce.volume),
+                    *ad = gkyl_array_cu_dev_new(GKYL_DOUBLE, cb.num_basis, ce.volume),
+                    *bd = gkyl_array_cu_dev_new(GKYL_DOUBLE, cb.num_basis, ce.volume),
+                    *oh = gkyl_array_new(GKYL_DOUBLE, cb.num_basis, ce.volume),
+                    *od = gkyl_array_cu_dev_new(GKYL_DOUBLE, cb.num_basis, ce.volume),
+                    *og = gkyl_array_new(GKYL_DOUBLE, cb.num_basis, ce.volume);
+  bin_ops_fill(ah, cb.num_basis, 2.5, 0.15);
+  bin_ops_fill(bh, cb.num_basis, 1.7, 0.12);
+  gkyl_array_copy(ad, ah);
+  gkyl_array_copy(bd, bh);
+
+  // Fast 3x p1 WHT inv (whole and range), mul (whole and range), and dot_product.
+  gkyl_dg_inv_op(&cb, 0, oh, 0, ah);
+  gkyl_dg_inv_op(&cb, 0, od, 0, ad);
+  gkyl_array_copy(og, od);
+  for (size_t i = 0; i < ce.volume * cb.num_basis; ++i) {
+    TEST_CHECK(gkyl_compare(((double *)oh->data)[i], ((double *)og->data)[i], 1e-12));
+  }
+  gkyl_array_clear(oh, -5.0);
+  gkyl_array_clear(od, -5.0);
+  gkyl_dg_inv_op_range(&cb, 0, oh, 0, ah, &cr);
+  gkyl_dg_inv_op_range(&cb, 0, od, 0, ad, &cr);
+  gkyl_array_copy(og, od);
+  for (size_t i = 0; i < ce.volume * cb.num_basis; ++i) {
+    TEST_CHECK(gkyl_compare(((double *)oh->data)[i], ((double *)og->data)[i], 1e-12));
+  }
+  gkyl_dg_mul_op(&cb, 0, oh, 0, ah, 0, bh);
+  gkyl_dg_mul_op(&cb, 0, od, 0, ad, 0, bd);
+  gkyl_array_copy(og, od);
+  for (size_t i = 0; i < ce.volume * cb.num_basis; ++i) {
+    TEST_CHECK(gkyl_compare(((double *)oh->data)[i], ((double *)og->data)[i], 1e-12));
+  }
+  // Dot product with high nthreads exercises the 48 KiB dynamic shared-memory cap.
+  struct gkyl_range cr_hi = cr;
+  cr_hi.nthreads = 1024;
+  gkyl_dg_dot_product_op_range(&cb, oh, ah, bh, &cr);
+  gkyl_dg_dot_product_op_range(&cb, od, ad, bd, &cr_hi);
+  gkyl_array_copy(og, od);
+  for (size_t i = 0; i < ce.volume * cb.num_basis; ++i) {
+    TEST_CHECK(gkyl_compare(((double *)oh->data)[i], ((double *)og->data)[i], 1e-12));
+  }
+
+  // Fast 3x2v gkhyb conf*phase range + ghost preservation + empty accumulate no-op.
+  struct gkyl_array *ph = gkyl_array_new(GKYL_DOUBLE, pb.num_basis, pe.volume),
+                    *pd = gkyl_array_cu_dev_new(GKYL_DOUBLE, pb.num_basis, pe.volume),
+                    *poh = gkyl_array_new(GKYL_DOUBLE, pb.num_basis, pe.volume),
+                    *pod = gkyl_array_cu_dev_new(GKYL_DOUBLE, pb.num_basis, pe.volume),
+                    *pog = gkyl_array_new(GKYL_DOUBLE, pb.num_basis, pe.volume);
+  bin_ops_fill(ph, pb.num_basis, 1.2, 0.1);
+  gkyl_array_copy(pd, ph);
+  gkyl_array_clear(poh, -9.0);
+  gkyl_array_clear(pod, -9.0);
+  gkyl_dg_mul_conf_phase_op_range(&cb, &pb, poh, ah, ph, &cr, &pr);
+  gkyl_dg_mul_conf_phase_op_range(&cb, &pb, pod, ad, pd, &cr, &ps);
+  gkyl_dg_mul_conf_phase_op_accumulate_range(&cb, &pb, pod, 1.5, ad, pd, &cr, &pemp);
+  gkyl_array_copy(pog, pod);
+  for (size_t i = 0; i < pe.volume * pb.num_basis; ++i) {
+    TEST_CHECK(gkyl_compare(((double *)poh->data)[i], ((double *)pog->data)[i], 1e-12));
+  }
+  struct gkyl_array *rel[] = {ah, bh, ad, bd, oh, od, og, ph, pd, poh, pod, pog};
+  for (int i = 0; i < 12; ++i) {
+    gkyl_array_release(rel[i]);
+  }
+}
+
+void
+test_dg_bin_ops_div_fast_dev()
+{
+  // Fused warp-LU division on 2D tensor p=2 (9 modes) and large batch (> 4096 cells), plus empty.
+  struct gkyl_basis b;
+  gkyl_cart_modal_tensor(&b, 2, 2);
+  struct gkyl_range ext, sub, emp;
+  gkyl_range_init(&ext, 2, (int[]){0, 0}, (int[]){65, 65});
+  gkyl_sub_range_init(&sub, &ext, (int[]){1, 1}, (int[]){65, 64}); // 4160 > 4096 cells
+  emp = sub;
+  emp.volume = 0;
+
+  struct gkyl_array *nh = gkyl_array_new(GKYL_DOUBLE, b.num_basis, ext.volume),
+                    *dh = gkyl_array_new(GKYL_DOUBLE, b.num_basis, ext.volume),
+                    *nd = gkyl_array_cu_dev_new(GKYL_DOUBLE, b.num_basis, ext.volume),
+                    *dd = gkyl_array_cu_dev_new(GKYL_DOUBLE, b.num_basis, ext.volume),
+                    *oh = gkyl_array_new(GKYL_DOUBLE, b.num_basis, ext.volume),
+                    *od = gkyl_array_cu_dev_new(GKYL_DOUBLE, b.num_basis, ext.volume),
+                    *og = gkyl_array_new(GKYL_DOUBLE, b.num_basis, ext.volume);
+  bin_ops_fill(nh, b.num_basis, 1.5, 0.2);
+  bin_ops_fill(dh, b.num_basis, 4.0, 0.05);
+  gkyl_array_copy(nd, nh);
+  gkyl_array_copy(dd, dh);
+  gkyl_array_clear(oh, -3.75);
+  gkyl_array_clear(od, -3.75);
+
+  gkyl_dg_bin_op_mem *mh = gkyl_dg_bin_op_mem_new(sub.volume, b.num_basis);
+  gkyl_dg_bin_op_mem *md = gkyl_dg_bin_op_mem_cu_dev_new(sub.volume, b.num_basis);
+  gkyl_dg_div_op_range(mh, &b, 0, oh, 0, nh, 0, dh, &sub);
+  gkyl_dg_div_op_range(md, &b, 0, od, 0, nd, 0, dd, &sub);
+  gkyl_dg_div_op_range(md, &b, 0, od, 0, nd, 0, dd, &emp);
+  gkyl_array_copy(og, od);
+  for (size_t i = 0; i < ext.volume * b.num_basis; ++i) {
+    TEST_CHECK(gkyl_compare(((double *)oh->data)[i], ((double *)og->data)[i], 1e-11));
+  }
+  gkyl_dg_bin_op_mem_release(mh);
+  gkyl_dg_bin_op_mem_release(md);
+  struct gkyl_array *rel[] = {nh, dh, nd, dd, oh, od, og};
+  for (int i = 0; i < 7; ++i) {
+    gkyl_array_release(rel[i]);
+  }
+}
+
 #endif
+
+void
+test_dg_bin_ops_wide_nblocks_ho()
+{
+  struct gkyl_range wide;
+  gkyl_range_init_from_shape(&wide, 4, (int[]){128, 128, 256, 131072});
+  TEST_CHECK(wide.volume == 549755813888L && wide.nblocks > 0);
+  TEST_CHECK((unsigned long)wide.nblocks * (unsigned long)wide.nthreads <= UINT32_MAX);
+}
 
 TEST_LIST = {
   {"test_bin_ops_1d_p1_ho", test_bin_ops_1d_p1_ho},
@@ -3523,6 +3680,7 @@ TEST_LIST = {
    test_bin_ops_conf_phase_accumulate_subtract_p1_ho},
   {"test_bin_ops_conf_phase_accumulate_subtract_p2_ho",
    test_bin_ops_conf_phase_accumulate_subtract_p2_ho},
+  {"test_dg_bin_ops_wide_nblocks_ho", test_dg_bin_ops_wide_nblocks_ho},
 #ifdef GKYL_HAVE_CUDA
   {"test_bin_ops_1d_p1_dev", test_bin_ops_1d_p1_dev},
   {"test_bin_ops_inv_1d_p0_dev", test_bin_ops_inv_1d_p0_dev},
@@ -3540,6 +3698,8 @@ TEST_LIST = {
    test_bin_ops_conf_phase_accumulate_subtract_p1_dev},
   {"test_bin_ops_conf_phase_accumulate_subtract_p2_dev",
    test_bin_ops_conf_phase_accumulate_subtract_p2_dev},
+  {"test_dg_bin_ops_fast_dev", test_dg_bin_ops_fast_dev},
+  {"test_dg_bin_ops_div_fast_dev", test_dg_bin_ops_div_fast_dev},
 #endif
   {NULL, NULL}
 };

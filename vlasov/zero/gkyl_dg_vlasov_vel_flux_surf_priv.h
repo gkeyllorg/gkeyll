@@ -184,10 +184,23 @@ struct gkyl_dg_vlasov_vel_flux_surf {
   vel_flux_surf_edge_t
     vel_flux_surf_edge; // Edge-of-velocity-space Assembly function for computing velocity-space fluxes.
 
+  // Explicit host-side metadata for the self-contained non-RDC fast path.
+  enum gkyl_basis_type b_type;
+  int poly_order;
+  enum gkyl_model_id model_id;
+  enum gkyl_hamil_id hamil_id;
+  bool has_E;
+  bool has_phi;
+  bool has_B;
+  bool has_rad;
+  bool use_lo;
+
   uint32_t flags;
   bool use_gpu;
   struct gkyl_dg_vlasov_vel_flux_surf *on_dev; // pointer to itself or device data.
 };
+
+#ifndef GKYL_VFS_STRUCT_ONLY
 
 static inline int
 vel_flux_surf_num_surf_basis_ipow(int b, int e)
@@ -3131,3 +3144,16 @@ GKYL_CU_D static const gkyl_hamil_alpha_quad_kern_list
 // with distinct lo/ho variants) this holds the ho_ kernels; tensor p>1
 // entries are the single (high-order by design) variant shared with the
 // plain tensor list.
+
+#ifdef GKYL_HAVE_CUDA
+bool gkyl_dg_vlasov_vel_flux_surf_is_fast_cu(const struct gkyl_dg_vlasov_vel_flux_surf *up);
+bool gkyl_dg_vlasov_vel_flux_surf_try_fast_cu(
+  struct gkyl_dg_vlasov_vel_flux_surf *up, const struct gkyl_range *conf_range,
+  const struct gkyl_range *phase_range, const struct gkyl_array *poisson_tensor_conf,
+  const struct gkyl_array *hamil, const struct gkyl_array *qmem, const struct gkyl_array *pot_tot,
+  const struct gkyl_array *rad, const struct gkyl_array *fin, struct gkyl_array *cflrate,
+  struct gkyl_array *vel_flux_surf
+);
+#endif
+
+#endif // GKYL_VFS_STRUCT_ONLY

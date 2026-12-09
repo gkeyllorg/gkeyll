@@ -15,6 +15,25 @@ extern "C" {
 #include <gkyl_util.h>
 }
 
+extern "C" bool
+gkyl_dg_calc_pkpm_vars_pressure_fast_cu(struct gkyl_dg_calc_pkpm_vars *, const struct gkyl_range *, const struct gkyl_array *, const struct gkyl_array *, struct gkyl_array *);
+extern "C" bool
+gkyl_dg_calc_pkpm_vars_set_fast_cu(struct gkyl_dg_calc_pkpm_vars *, const struct gkyl_range *, const struct gkyl_array *, const struct gkyl_array *, const struct gkyl_array *, const struct gkyl_array *, struct gkyl_array *);
+extern "C" bool
+gkyl_dg_calc_pkpm_vars_copy_fast_cu(struct gkyl_dg_calc_pkpm_vars *, const struct gkyl_range *, struct gkyl_array *, struct gkyl_array *);
+extern "C" bool
+gkyl_dg_calc_pkpm_vars_u_set_fast_cu(struct gkyl_dg_calc_pkpm_vars *, const struct gkyl_range *, const struct gkyl_array *, const struct gkyl_array *, struct gkyl_array *);
+extern "C" bool
+gkyl_dg_calc_pkpm_vars_u_copy_fast_cu(struct gkyl_dg_calc_pkpm_vars *, const struct gkyl_range *, struct gkyl_array *);
+extern "C" bool
+gkyl_dg_calc_pkpm_vars_accel_fast_cu(struct gkyl_dg_calc_pkpm_vars *, const struct gkyl_range *, const struct gkyl_array *, const struct gkyl_array *, const struct gkyl_array *, const struct gkyl_array *, const struct gkyl_array *, struct gkyl_array *);
+extern "C" bool
+gkyl_dg_calc_pkpm_vars_penalization_fast_cu(struct gkyl_dg_calc_pkpm_vars *, const struct gkyl_range *, const struct gkyl_range *, const struct gkyl_array *, const struct gkyl_array *, const struct gkyl_array *, const struct gkyl_array *, struct gkyl_array *, struct gkyl_array *);
+extern "C" bool
+gkyl_dg_calc_pkpm_integrated_vars_fast_cu(struct gkyl_dg_calc_pkpm_vars *, const struct gkyl_range *, const struct gkyl_array *, const struct gkyl_array *, const struct gkyl_array *, struct gkyl_array *);
+extern "C" bool
+gkyl_dg_calc_pkpm_vars_source_fast_cu(struct gkyl_dg_calc_pkpm_vars *, const struct gkyl_range *, const struct gkyl_array *, const struct gkyl_array *, const struct gkyl_array *, struct gkyl_array *);
+
 // Constrain the indirect call to this interface's registry. The runtime pointer
 // still selects the kernel; unrelated functions with the same PTX signature are
 // not candidates. Every selected kernel must occur in the registry.
@@ -54,8 +73,10 @@ gkyl_dg_calc_pkpm_vars_set_cu_kernel(
 {
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -74,8 +95,11 @@ gkyl_dg_calc_pkpm_vars_set_cu_kernel(
 
     int *cell_avg_prim_d = (int *)gkyl_array_fetch(cell_avg_prim, loc);
 
-    cell_avg_prim_d[0] =
-      up->pkpm_set(count, As, xs, vlasov_pkpm_moms_d, euler_pkpm_d, p_ij_d, pkpm_div_ppar_d);
+    struct gkyl_nmat As_cell = gkyl_nmat_view_at(As, (size_t)count);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(xs, (size_t)count);
+    cell_avg_prim_d[0] = up->pkpm_set(
+      0, &As_cell, &xs_cell, vlasov_pkpm_moms_d, euler_pkpm_d, p_ij_d, pkpm_div_ppar_d
+    );
   }
 }
 
@@ -87,8 +111,10 @@ gkyl_dg_calc_pkpm_vars_copy_cu_kernel(
 {
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -103,7 +129,8 @@ gkyl_dg_calc_pkpm_vars_copy_cu_kernel(
     double *prim_d = (double *)gkyl_array_fetch(prim, loc);
     double *prim_surf_d = (double *)gkyl_array_fetch(prim_surf, loc);
 
-    up->pkpm_copy(count, xs, prim_d, prim_surf_d);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(xs, (size_t)count);
+    up->pkpm_copy(0, &xs_cell, prim_d, prim_surf_d);
   }
 }
 
@@ -117,8 +144,27 @@ gkyl_dg_calc_pkpm_vars_advance_cu(
 )
 {
   struct gkyl_range conf_range = up->mem_range;
+  if (conf_range.volume <= 0) {
+    return;
+  }
 
-  gkyl_dg_calc_pkpm_vars_set_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  if (up->use_fast_vars_cu) {
+    if (gkyl_dg_calc_pkpm_vars_set_fast_cu(
+          up, &conf_range, vlasov_pkpm_moms, euler_pkpm, p_ij, pkpm_div_ppar, cell_avg_prim
+        ) &&
+        gkyl_dg_calc_pkpm_vars_copy_fast_cu(up, &conf_range, prim, prim_surf)) {
+      return;
+    }
+  }
+
+  int nthreads = (conf_range.nthreads > 0 && conf_range.nthreads <= 1024) ?
+                   conf_range.nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(conf_range.volume, nthreads, 65535);
+  if (nblocks <= 0) {
+    return;
+  }
+  gkyl_dg_calc_pkpm_vars_set_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->As->on_dev, up->xs->on_dev, conf_range, vlasov_pkpm_moms->on_dev,
     euler_pkpm->on_dev, p_ij->on_dev, pkpm_div_ppar->on_dev, cell_avg_prim->on_dev
   );
@@ -128,7 +174,7 @@ gkyl_dg_calc_pkpm_vars_advance_cu(
     assert(status);
   }
 
-  gkyl_dg_calc_pkpm_vars_copy_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  gkyl_dg_calc_pkpm_vars_copy_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->xs->on_dev, conf_range, prim->on_dev, prim_surf->on_dev
   );
 }
@@ -142,8 +188,10 @@ gkyl_dg_calc_pkpm_vars_u_set_cu_kernel(
 {
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -160,7 +208,9 @@ gkyl_dg_calc_pkpm_vars_u_set_cu_kernel(
 
     int *cell_avg_prim_d = (int *)gkyl_array_fetch(cell_avg_prim, loc);
 
-    cell_avg_prim_d[0] = up->pkpm_u_set(count, As, xs, vlasov_pkpm_moms_d, euler_pkpm_d);
+    struct gkyl_nmat As_cell = gkyl_nmat_view_at(As, (size_t)count);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(xs, (size_t)count);
+    cell_avg_prim_d[0] = up->pkpm_u_set(0, &As_cell, &xs_cell, vlasov_pkpm_moms_d, euler_pkpm_d);
   }
 }
 
@@ -172,8 +222,10 @@ gkyl_dg_calc_pkpm_vars_u_copy_cu_kernel(
 {
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -187,7 +239,8 @@ gkyl_dg_calc_pkpm_vars_u_copy_cu_kernel(
 
     double *pkpm_u_d = (double *)gkyl_array_fetch(pkpm_u, loc);
 
-    up->pkpm_u_copy(count, xs, pkpm_u_d);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(xs, (size_t)count);
+    up->pkpm_u_copy(0, &xs_cell, pkpm_u_d);
   }
 }
 
@@ -199,8 +252,27 @@ gkyl_dg_calc_pkpm_vars_u_cu(
 )
 {
   struct gkyl_range conf_range = up->mem_range;
+  if (conf_range.volume <= 0) {
+    return;
+  }
 
-  gkyl_dg_calc_pkpm_vars_u_set_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  if (up->use_fast_vars_cu) {
+    if (gkyl_dg_calc_pkpm_vars_u_set_fast_cu(
+          up, &conf_range, vlasov_pkpm_moms, euler_pkpm, cell_avg_prim
+        ) &&
+        gkyl_dg_calc_pkpm_vars_u_copy_fast_cu(up, &conf_range, pkpm_u)) {
+      return;
+    }
+  }
+
+  int nthreads = (conf_range.nthreads > 0 && conf_range.nthreads <= 1024) ?
+                   conf_range.nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(conf_range.volume, nthreads, 65535);
+  if (nblocks <= 0) {
+    return;
+  }
+  gkyl_dg_calc_pkpm_vars_u_set_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->As_u->on_dev, up->xs_u->on_dev, conf_range, vlasov_pkpm_moms->on_dev,
     euler_pkpm->on_dev, cell_avg_prim->on_dev
   );
@@ -210,7 +282,7 @@ gkyl_dg_calc_pkpm_vars_u_cu(
     assert(status);
   }
 
-  gkyl_dg_calc_pkpm_vars_u_copy_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  gkyl_dg_calc_pkpm_vars_u_copy_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->xs_u->on_dev, conf_range, pkpm_u->on_dev
   );
 }
@@ -223,8 +295,10 @@ gkyl_calc_pkpm_vars_pressure_cu_kernel(
 {
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -249,9 +323,20 @@ gkyl_dg_calc_pkpm_vars_pressure_cu(
   const struct gkyl_array *bvar, const struct gkyl_array *vlasov_pkpm_moms, struct gkyl_array *p_ij
 )
 {
-  int nblocks = conf_range->nblocks;
-  int nthreads = conf_range->nthreads;
-  gkyl_calc_pkpm_vars_pressure_cu_kernel<<<nblocks, nthreads>>>(
+  if (!conf_range || conf_range->volume <= 0) {
+    return;
+  }
+  if (gkyl_dg_calc_pkpm_vars_pressure_fast_cu(up, conf_range, bvar, vlasov_pkpm_moms, p_ij)) {
+    return;
+  }
+  int nthreads = (conf_range->nthreads > 0 && conf_range->nthreads <= 1024) ?
+                   conf_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(conf_range->volume, nthreads, 65535);
+  if (nblocks <= 0) {
+    return;
+  }
+  gkyl_calc_pkpm_vars_pressure_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, bvar->on_dev, vlasov_pkpm_moms->on_dev, p_ij->on_dev
   );
 }
@@ -265,8 +350,10 @@ gkyl_dg_calc_pkpm_vars_accel_cu_kernel(
 {
   int cdim = up->cdim;
   int idxl[GKYL_MAX_DIM], idxc[GKYL_MAX_DIM], idxr[GKYL_MAX_DIM];
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -317,9 +404,22 @@ gkyl_dg_calc_pkpm_vars_accel_cu(
   const struct gkyl_array *div_b, const struct gkyl_array *nu, struct gkyl_array *pkpm_accel
 )
 {
-  int nblocks = conf_range->nblocks;
-  int nthreads = conf_range->nthreads;
-  gkyl_dg_calc_pkpm_vars_accel_cu_kernel<<<nblocks, nthreads>>>(
+  if (!conf_range || conf_range->volume <= 0) {
+    return;
+  }
+  if (gkyl_dg_calc_pkpm_vars_accel_fast_cu(
+        up, conf_range, prim_surf, prim, bvar, div_b, nu, pkpm_accel
+      )) {
+    return;
+  }
+  int nthreads = (conf_range->nthreads > 0 && conf_range->nthreads <= 1024) ?
+                   conf_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(conf_range->volume, nthreads, 65535);
+  if (nblocks <= 0) {
+    return;
+  }
+  gkyl_dg_calc_pkpm_vars_accel_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, prim_surf->on_dev, prim->on_dev, bvar->on_dev, div_b->on_dev,
     nu->on_dev, pkpm_accel->on_dev
   );
@@ -335,8 +435,10 @@ gkyl_dg_calc_pkpm_vars_penalization_cu_kernel(
 {
   int cdim = up->cdim;
   int idxl[GKYL_MAX_DIM], idxc[GKYL_MAX_DIM], idxr[GKYL_MAX_DIM];
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -415,9 +517,24 @@ gkyl_dg_calc_pkpm_vars_penalization_cu(
   struct gkyl_array *pkpm_lax, struct gkyl_array *pkpm_penalization
 )
 {
-  int nblocks = conf_range->nblocks;
-  int nthreads = conf_range->nthreads;
-  gkyl_dg_calc_pkpm_vars_penalization_cu_kernel<<<nblocks, nthreads>>>(
+  if (!up || !conf_range || conf_range->volume <= 0 || !conf_range_ext ||
+      conf_range_ext->volume <= 0) {
+    return;
+  }
+  if (gkyl_dg_calc_pkpm_vars_penalization_fast_cu(
+        up, conf_range, conf_range_ext, vlasov_pkpm_moms, p_ij, prim, euler_pkpm, pkpm_lax,
+        pkpm_penalization
+      )) {
+    return;
+  }
+  int nthreads = (conf_range->nthreads > 0 && conf_range->nthreads <= 1024) ?
+                   conf_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(conf_range->volume, nthreads, 65535);
+  if (nblocks <= 0) {
+    return;
+  }
+  gkyl_dg_calc_pkpm_vars_penalization_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, *conf_range_ext, vlasov_pkpm_moms->on_dev, p_ij->on_dev, prim->on_dev,
     euler_pkpm->on_dev, pkpm_lax->on_dev, pkpm_penalization->on_dev
   );
@@ -432,8 +549,10 @@ gkyl_dg_calc_pkpm_integrated_vars_cu_kernel(
 {
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -460,9 +579,22 @@ gkyl_dg_calc_pkpm_integrated_vars_cu(
   const struct gkyl_array *prim, struct gkyl_array *int_pkpm_vars
 )
 {
-  int nblocks = conf_range->nblocks;
-  int nthreads = conf_range->nthreads;
-  gkyl_dg_calc_pkpm_integrated_vars_cu_kernel<<<nblocks, nthreads>>>(
+  if (!conf_range || conf_range->volume <= 0) {
+    return;
+  }
+  if (gkyl_dg_calc_pkpm_integrated_vars_fast_cu(
+        up, conf_range, vlasov_pkpm_moms, euler_pkpm, prim, int_pkpm_vars
+      )) {
+    return;
+  }
+  int nthreads = (conf_range->nthreads > 0 && conf_range->nthreads <= 1024) ?
+                   conf_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(conf_range->volume, nthreads, 65535);
+  if (nblocks <= 0) {
+    return;
+  }
+  gkyl_dg_calc_pkpm_integrated_vars_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, vlasov_pkpm_moms->on_dev, euler_pkpm->on_dev, prim->on_dev,
     int_pkpm_vars->on_dev
   );
@@ -477,8 +609,10 @@ gkyl_dg_calc_pkpm_vars_source_cu_kernel(
 {
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -505,9 +639,22 @@ gkyl_dg_calc_pkpm_vars_source_cu(
   const struct gkyl_array *euler_pkpm, struct gkyl_array *rhs
 )
 {
-  int nblocks = conf_range->nblocks;
-  int nthreads = conf_range->nthreads;
-  gkyl_dg_calc_pkpm_vars_source_cu_kernel<<<nblocks, nthreads>>>(
+  if (!conf_range || conf_range->volume <= 0) {
+    return;
+  }
+  if (gkyl_dg_calc_pkpm_vars_source_fast_cu(
+        up, conf_range, qmem, vlasov_pkpm_moms, euler_pkpm, rhs
+      )) {
+    return;
+  }
+  int nthreads = (conf_range->nthreads > 0 && conf_range->nthreads <= 1024) ?
+                   conf_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(conf_range->volume, nthreads, 65535);
+  if (nblocks <= 0) {
+    return;
+  }
+  gkyl_dg_calc_pkpm_vars_source_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, qmem->on_dev, vlasov_pkpm_moms->on_dev, euler_pkpm->on_dev, rhs->on_dev
   );
 }
@@ -522,8 +669,10 @@ gkyl_dg_calc_pkpm_vars_io_cu_kernel(
 {
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -556,9 +705,22 @@ gkyl_dg_calc_pkpm_vars_io_cu(
   struct gkyl_array *fluid_io, struct gkyl_array *pkpm_vars_io
 )
 {
-  int nblocks = conf_range->nblocks;
-  int nthreads = conf_range->nthreads;
-  gkyl_dg_calc_pkpm_vars_io_cu_kernel<<<nblocks, nthreads>>>(
+  if (!conf_range || conf_range->volume <= 0) {
+    return;
+  }
+  if (gkyl_dg_calc_pkpm_vars_io_fast_cu(
+        up, conf_range, vlasov_pkpm_moms, euler_pkpm, p_ij, prim, pkpm_accel, fluid_io, pkpm_vars_io
+      )) {
+    return;
+  }
+  int nthreads = (conf_range->nthreads > 0 && conf_range->nthreads <= 1024) ?
+                   conf_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(conf_range->volume, nthreads, 65535);
+  if (nblocks <= 0) {
+    return;
+  }
+  gkyl_dg_calc_pkpm_vars_io_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, vlasov_pkpm_moms->on_dev, euler_pkpm->on_dev, p_ij->on_dev,
     prim->on_dev, pkpm_accel->on_dev, fluid_io->on_dev, pkpm_vars_io->on_dev
   );
@@ -572,8 +734,10 @@ gkyl_dg_calc_pkpm_vars_limiter_cu_kernel(
 {
   int cdim = up->cdim;
   int idxl[GKYL_MAX_DIM], idxc[GKYL_MAX_DIM], idxr[GKYL_MAX_DIM];
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -623,9 +787,23 @@ gkyl_dg_calc_pkpm_vars_limiter_cu(
   const struct gkyl_array *p_ij, struct gkyl_array *fluid
 )
 {
-  int nblocks = conf_range->nblocks;
-  int nthreads = conf_range->nthreads;
-  gkyl_dg_calc_pkpm_vars_limiter_cu_kernel<<<nblocks, nthreads>>>(
+  if (!conf_range || conf_range->volume <= 0) {
+    return;
+  }
+  if (gkyl_dg_calc_pkpm_vars_limiter_fast_cu(up, conf_range, prim, vlasov_pkpm_moms, p_ij, fluid)) {
+    return;
+  }
+
+  // Fallback for bases without a direct-dispatch specialization (1x p3,
+  // 2x tensor p2): the original indirect-call kernel.
+  int nthreads = (conf_range->nthreads > 0 && conf_range->nthreads <= 1024) ?
+                   conf_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(conf_range->volume, nthreads, 65535);
+  if (nblocks <= 0) {
+    return;
+  }
+  gkyl_dg_calc_pkpm_vars_limiter_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, prim->on_dev, vlasov_pkpm_moms->on_dev, p_ij->on_dev, fluid->on_dev
   );
 }
@@ -662,7 +840,7 @@ gkyl_dg_calc_pkpm_vars_cu_dev_new(
 )
 {
   struct gkyl_dg_calc_pkpm_vars *up =
-    (struct gkyl_dg_calc_pkpm_vars *)gkyl_malloc(sizeof(gkyl_dg_calc_pkpm_vars));
+    (struct gkyl_dg_calc_pkpm_vars *)gkyl_calloc(1, sizeof(gkyl_dg_calc_pkpm_vars));
 
   up->conf_grid = *conf_grid;
   int nc = cbasis->num_basis;
@@ -673,6 +851,16 @@ gkyl_dg_calc_pkpm_vars_cu_dev_new(
   up->poly_order = poly_order;
   up->Ncomp = 9;
   up->mem_range = *mem_range;
+
+  // The direct-dispatch -rdc=false limiter specializes 1x p1/p2 and 2x/3x p1.
+  // Tensor p1/p2 select the same generated limiter kernels in those bases.
+  up->use_fast_limiter_cu =
+    ((b_type == GKYL_BASIS_MODAL_SERENDIPITY || b_type == GKYL_BASIS_MODAL_TENSOR) &&
+     ((cdim == 1 && (poly_order == 1 || poly_order == 2)) ||
+      ((cdim == 2 || cdim == 3) && poly_order == 1)));
+  up->b_type = b_type;
+  up->use_fast_vars_cu =
+    (b_type == GKYL_BASIS_MODAL_SERENDIPITY && poly_order == 1 && cdim >= 1 && cdim <= 3);
 
   // acquire pointer to wave equation object
   struct gkyl_wv_eqn *eqn = gkyl_wv_eqn_acquire(wv_eqn);

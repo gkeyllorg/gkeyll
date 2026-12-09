@@ -9,6 +9,9 @@
 #include <gkyl_eqn_type.h>
 #include <gkyl_mom_type.h>
 #include <gkyl_mom_calc.h>
+#include <gkyl_mom_vlasov_hyb_p1_priv.h>
+#include <gkyl_mom_vlasov_lowd_ser_p2_priv.h>
+#include <gkyl_mom_vlasov_ser_p2_priv.h>
 #include <gkyl_range.h>
 
 struct gkyl_vlasov_lte_moments {
@@ -31,6 +34,21 @@ struct gkyl_vlasov_lte_moments {
   struct gkyl_mom_calc *M0_calc;
   struct gkyl_mom_calc *M1i_calc;
   struct gkyl_mom_calc *Pcalc;
+
+  bool use_ser_p2_fast; // Direct non-RDC CUDA 1x3v/2x3v ser p=2 moment fast path.
+  bool use_lowd_ser_p2_fast; // Direct non-RDC CUDA 1x2v/2x2v ser p=2 moment fast path.
+  struct gkyl_mom_vlasov_ser_p2_cfg ser_p2_m0;
+  struct gkyl_mom_vlasov_ser_p2_cfg ser_p2_m1;
+  struct gkyl_mom_vlasov_ser_p2_cfg ser_p2_m2;
+  struct gkyl_mom_vlasov_lowd_ser_p2_cfg lowd_ser_p2_m0;
+  struct gkyl_mom_vlasov_lowd_ser_p2_cfg lowd_ser_p2_m1;
+  struct gkyl_mom_vlasov_lowd_ser_p2_cfg lowd_ser_p2_m2;
+  const struct gkyl_vlasov_velocity_map *ser_p2_vel_map;
+  struct gkyl_array *ser_p2_hamil;
+
+  // Direct non-RDC CUDA hybrid p=1 (conf p=1, vel p=2) M0 moment fast path.
+  bool use_hyb_p1; // True when the hybrid p=1 M0 fast path is active.
+  struct gkyl_mom_vlasov_hyb_p1_cfg hyb_p1_m0;
 
   union {
     // special relativistic Vlasov-Maxwell model

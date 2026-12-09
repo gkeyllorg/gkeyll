@@ -51,31 +51,121 @@ gkyl_vlasov_lte_moments_inew(const struct gkyl_vlasov_lte_moments_inp *inp)
   }
 
   // Create moment updaters for computing LTE moments.
-  struct gkyl_mom_vlasov_inp inp_mom = {
-    .conf_basis = inp->conf_basis,
-    .phase_basis = inp->phase_basis,
-    .vel_range = inp->vel_range,
-    .vel_map = inp->vel_map,
-    .hamil_range = inp->hamil_range,
-    .hamil = inp->hamil,
-    .model_id = inp->model_id,
-    .hamil_id = inp->hamil_id,
-    .use_gpu = inp->use_gpu,
-  };
-  inp_mom.mom_type = GKYL_F_MOMENT_M0;
-  struct gkyl_mom_type *M0_type = gkyl_mom_vlasov_inew(&inp_mom);
-  inp_mom.mom_type = GKYL_F_MOMENT_M1;
-  struct gkyl_mom_type *M1_type = gkyl_mom_vlasov_inew(&inp_mom);
-  inp_mom.mom_type = GKYL_F_MOMENT_M2;
-  struct gkyl_mom_type *M2_type = gkyl_mom_vlasov_inew(&inp_mom);
+  up->use_ser_p2_fast = false;
+  up->use_lowd_ser_p2_fast = false;
+  up->use_hyb_p1 = false;
+  up->ser_p2_vel_map = 0;
+  up->ser_p2_hamil = 0;
+  up->M0_calc = 0;
+  up->M1i_calc = 0;
+  up->Pcalc = 0;
+  if (inp->phase_grid && inp->vel_range && inp->hamil_range && inp->hamil &&
+      gkyl_mom_vlasov_ser_p2_supported(
+        inp->conf_basis, inp->phase_basis, inp->model_id, inp->hamil_id, inp->vel_map,
+        GKYL_F_MOMENT_M0, false, 0.0, 0.0, inp->use_gpu
+      )) {
+    up->use_ser_p2_fast = true;
+    up->ser_p2_vel_map = gkyl_vlasov_velocity_map_acquire(inp->vel_map);
+    up->ser_p2_hamil = gkyl_array_acquire(inp->hamil);
+    struct gkyl_mom_vlasov_ser_p2_cfg base_cfg = {
+      .phase_grid = *inp->phase_grid,
+      .vel_range = *inp->vel_range,
+      .hamil_range = *inp->hamil_range,
+      .vel_map = up->ser_p2_vel_map,
+      .hamil = up->ser_p2_hamil,
+      .cdim = inp->conf_basis->ndim,
+      .mom_type = GKYL_F_MOMENT_M0,
+      .is_integrated = false,
+    };
+    up->ser_p2_m0 = base_cfg;
+    up->ser_p2_m1 = base_cfg;
+    up->ser_p2_m1.mom_type = GKYL_F_MOMENT_M1;
+    up->ser_p2_m2 = base_cfg;
+    up->ser_p2_m2.mom_type = GKYL_F_MOMENT_M2;
+  } else if (inp->phase_grid && inp->vel_range && inp->hamil_range && inp->hamil &&
+             gkyl_mom_vlasov_lowd_ser_p2_supported(
+               inp->conf_basis, inp->phase_basis, inp->model_id, inp->hamil_id, inp->vel_map,
+               GKYL_F_MOMENT_M0, false, 0.0, 0.0, inp->use_gpu
+             )) {
+    up->use_lowd_ser_p2_fast = true;
+    up->ser_p2_vel_map = gkyl_vlasov_velocity_map_acquire(inp->vel_map);
+    up->ser_p2_hamil = gkyl_array_acquire(inp->hamil);
+    struct gkyl_mom_vlasov_lowd_ser_p2_cfg base_cfg = {
+      .phase_grid = *inp->phase_grid,
+      .vel_range = *inp->vel_range,
+      .hamil_range = *inp->hamil_range,
+      .vel_map = up->ser_p2_vel_map,
+      .hamil = up->ser_p2_hamil,
+      .cdim = inp->conf_basis->ndim,
+      .mom_type = GKYL_F_MOMENT_M0,
+      .is_integrated = false,
+    };
+    up->lowd_ser_p2_m0 = base_cfg;
+    up->lowd_ser_p2_m1 = base_cfg;
+    up->lowd_ser_p2_m1.mom_type = GKYL_F_MOMENT_M1;
+    up->lowd_ser_p2_m2 = base_cfg;
+    up->lowd_ser_p2_m2.mom_type = GKYL_F_MOMENT_M2;
+  } else {
+    // Hybrid p=1 (conf p=1, vel p=2) M0 fast path. The M0 moment is a
+    // constant-weight velocity functional, so it is self-contained and needs
+    // no Hamiltonian/Jacobian arrays. M1i and P still use the stock kernels,
+    // which this branch also creates below.
+    if (inp->phase_grid && inp->vel_range &&
+        gkyl_mom_vlasov_hyb_p1_supported(
+          inp->conf_basis, inp->phase_basis, inp->model_id, inp->hamil_id, inp->vel_map,
+          GKYL_F_MOMENT_M0, false, 0.0, 0.0, inp->use_gpu
+        )) {
+      int cdim = inp->conf_basis->ndim;
+      int vdim = up->vdim;
+      double vol_fact = 1.0;
+      for (int d = cdim; d < cdim + vdim; ++d) {
+        vol_fact *= inp->phase_grid->dx[d];
+      }
+      vol_fact /= (double)(1 << vdim);
+      struct gkyl_mom_vlasov_hyb_p1_cfg hyb_cfg = {
+        .phase_grid = *inp->phase_grid,
+        .vel_range = *inp->vel_range,
+        .cdim = cdim,
+        .vdim = vdim,
+        .num_conf_basis = up->num_conf_basis,
+        .mom_type = GKYL_F_MOMENT_M0,
+        .is_integrated = false,
+        .vol_fact = vol_fact,
+        .idx_c0 = {0, 0, 0, 0},
+      };
+      up->use_hyb_p1 =
+        gkyl_mom_vlasov_hyb_p1_idx_table(inp->conf_basis, inp->phase_basis, hyb_cfg.idx_c0);
+      if (up->use_hyb_p1) {
+        up->hyb_p1_m0 = hyb_cfg;
+      }
+    }
 
-  up->M0_calc = gkyl_mom_calc_new(inp->phase_grid, M0_type, inp->use_gpu);
-  up->M1i_calc = gkyl_mom_calc_new(inp->phase_grid, M1_type, inp->use_gpu);
-  up->Pcalc = gkyl_mom_calc_new(inp->phase_grid, M2_type, inp->use_gpu);
+    struct gkyl_mom_vlasov_inp inp_mom = {
+      .conf_basis = inp->conf_basis,
+      .phase_basis = inp->phase_basis,
+      .vel_range = inp->vel_range,
+      .vel_map = inp->vel_map,
+      .hamil_range = inp->hamil_range,
+      .hamil = inp->hamil,
+      .model_id = inp->model_id,
+      .hamil_id = inp->hamil_id,
+      .use_gpu = inp->use_gpu,
+    };
+    inp_mom.mom_type = GKYL_F_MOMENT_M0;
+    struct gkyl_mom_type *M0_type = gkyl_mom_vlasov_inew(&inp_mom);
+    inp_mom.mom_type = GKYL_F_MOMENT_M1;
+    struct gkyl_mom_type *M1_type = gkyl_mom_vlasov_inew(&inp_mom);
+    inp_mom.mom_type = GKYL_F_MOMENT_M2;
+    struct gkyl_mom_type *M2_type = gkyl_mom_vlasov_inew(&inp_mom);
 
-  gkyl_mom_type_release(M0_type);
-  gkyl_mom_type_release(M1_type);
-  gkyl_mom_type_release(M2_type);
+    up->M0_calc = gkyl_mom_calc_new(inp->phase_grid, M0_type, inp->use_gpu);
+    up->M1i_calc = gkyl_mom_calc_new(inp->phase_grid, M1_type, inp->use_gpu);
+    up->Pcalc = gkyl_mom_calc_new(inp->phase_grid, M2_type, inp->use_gpu);
+
+    gkyl_mom_type_release(M0_type);
+    gkyl_mom_type_release(M1_type);
+    gkyl_mom_type_release(M2_type);
+  }
 
   // Allocate model-specific data for obtaining LTE moments from base moments.
   if (up->model_id == GKYL_MODEL_SR || up->model_id == GKYL_MODEL_TRIAD_GR) {
@@ -142,7 +232,24 @@ gkyl_vlasov_lte_density_moment_advance(
 )
 {
   // compute lab frame moment M0
-  gkyl_mom_calc_advance(lte_moms->M0_calc, phase_local, conf_local, fin, lte_moms->M0);
+#ifdef GKYL_HAVE_CUDA
+  if (lte_moms->use_ser_p2_fast) {
+    gkyl_mom_vlasov_ser_p2_advance_cu(
+      &lte_moms->ser_p2_m0, phase_local, conf_local, fin, lte_moms->M0
+    );
+  } else if (lte_moms->use_lowd_ser_p2_fast) {
+    gkyl_mom_vlasov_lowd_ser_p2_advance_cu(
+      &lte_moms->lowd_ser_p2_m0, phase_local, conf_local, fin, lte_moms->M0
+    );
+  } else if (lte_moms->use_hyb_p1) {
+    gkyl_mom_vlasov_hyb_p1_advance_cu(
+      &lte_moms->hyb_p1_m0, phase_local, conf_local, fin, lte_moms->M0
+    );
+  } else
+#endif
+  {
+    gkyl_mom_calc_advance(lte_moms->M0_calc, phase_local, conf_local, fin, lte_moms->M0);
+  }
 
   // If we are relativistic, compute M1i and find the rest-frame density
   // n = Gamma_inv*M0 where Gamma_inv = sqrt(1 - |V_drift|^2) and V_drift = M1i/M0
@@ -164,8 +271,32 @@ gkyl_vlasov_lte_moments_advance(
   int num_conf_basis = lte_moms->num_conf_basis;
 
   // compute lab frame moments M0 and M1i
-  gkyl_mom_calc_advance(lte_moms->M0_calc, phase_local, conf_local, fin, lte_moms->M0);
-  gkyl_mom_calc_advance(lte_moms->M1i_calc, phase_local, conf_local, fin, lte_moms->M1i);
+#ifdef GKYL_HAVE_CUDA
+  if (lte_moms->use_ser_p2_fast) {
+    gkyl_mom_vlasov_ser_p2_advance_cu(
+      &lte_moms->ser_p2_m0, phase_local, conf_local, fin, lte_moms->M0
+    );
+    gkyl_mom_vlasov_ser_p2_advance_cu(
+      &lte_moms->ser_p2_m1, phase_local, conf_local, fin, lte_moms->M1i
+    );
+  } else if (lte_moms->use_lowd_ser_p2_fast) {
+    gkyl_mom_vlasov_lowd_ser_p2_advance_cu(
+      &lte_moms->lowd_ser_p2_m0, phase_local, conf_local, fin, lte_moms->M0
+    );
+    gkyl_mom_vlasov_lowd_ser_p2_advance_cu(
+      &lte_moms->lowd_ser_p2_m1, phase_local, conf_local, fin, lte_moms->M1i
+    );
+  } else if (lte_moms->use_hyb_p1) {
+    gkyl_mom_vlasov_hyb_p1_advance_cu(
+      &lte_moms->hyb_p1_m0, phase_local, conf_local, fin, lte_moms->M0
+    );
+    gkyl_mom_calc_advance(lte_moms->M1i_calc, phase_local, conf_local, fin, lte_moms->M1i);
+  } else
+#endif
+  {
+    gkyl_mom_calc_advance(lte_moms->M0_calc, phase_local, conf_local, fin, lte_moms->M0);
+    gkyl_mom_calc_advance(lte_moms->M1i_calc, phase_local, conf_local, fin, lte_moms->M1i);
+  }
 
   if (lte_moms->model_id == GKYL_MODEL_SR || lte_moms->model_id == GKYL_MODEL_TRIAD_GR) {
     // If we are relativistic, first compute rest-frame density n = Gamma_inv*M0,
@@ -247,7 +378,20 @@ gkyl_vlasov_lte_moments_advance(
       assert(false);
     } else {
       // Compute the lab frame M2 = 0.5*(vdim*P/m + V_drift dot M1i).
-      gkyl_mom_calc_advance(lte_moms->Pcalc, phase_local, conf_local, fin, lte_moms->pressure);
+#ifdef GKYL_HAVE_CUDA
+      if (lte_moms->use_ser_p2_fast) {
+        gkyl_mom_vlasov_ser_p2_advance_cu(
+          &lte_moms->ser_p2_m2, phase_local, conf_local, fin, lte_moms->pressure
+        );
+      } else if (lte_moms->use_lowd_ser_p2_fast) {
+        gkyl_mom_vlasov_lowd_ser_p2_advance_cu(
+          &lte_moms->lowd_ser_p2_m2, phase_local, conf_local, fin, lte_moms->pressure
+        );
+      } else
+#endif
+      {
+        gkyl_mom_calc_advance(lte_moms->Pcalc, phase_local, conf_local, fin, lte_moms->pressure);
+      }
       // Subtract off V_drift dot M1i from total M2
       gkyl_array_clear(lte_moms->V_drift_dot_M1i, 0.0);
       gkyl_dg_dot_product_op_range(
@@ -313,8 +457,13 @@ gkyl_vlasov_lte_moments_release(gkyl_vlasov_lte_moments *lte_moms)
     gkyl_array_release(lte_moms->V_drift_cov);
   }
 
-  gkyl_mom_calc_release(lte_moms->M0_calc);
-  gkyl_mom_calc_release(lte_moms->M1i_calc);
-  gkyl_mom_calc_release(lte_moms->Pcalc);
+  if (lte_moms->use_ser_p2_fast || lte_moms->use_lowd_ser_p2_fast) {
+    gkyl_vlasov_velocity_map_release(lte_moms->ser_p2_vel_map);
+    gkyl_array_release(lte_moms->ser_p2_hamil);
+  } else {
+    gkyl_mom_calc_release(lte_moms->M0_calc);
+    gkyl_mom_calc_release(lte_moms->M1i_calc);
+    gkyl_mom_calc_release(lte_moms->Pcalc);
+  }
   gkyl_free(lte_moms);
 }

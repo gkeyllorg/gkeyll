@@ -171,8 +171,85 @@ test_em_coupling_new_2x_p1()
   gkyl_dg_calc_pkpm_em_coupling_release(up);
 }
 
+#ifdef GKYL_HAVE_CUDA
+void
+test_em_coupling_gpu_parity_dev()
+{
+  const int cfgs[7][4] = {{1, 1, 1, 0}, {1, 1, 2, 0}, {1, 2, 2, 0}, {2, 1, 2, 0},
+                          {3, 1, 1, 0}, {3, 1, 2, 0}, {3, 1, 2, 1}};
+  for (int c = 0; c < 7; ++c) {
+    int cdim = cfgs[c][0], order = cfgs[c][1], ns = cfgs[c][2];
+    bool fstat = cfgs[c][3] != 0;
+    double lo[] = {-1.0, -1.0, -1.0}, hi[] = {1.0, 1.0, 1.0}, qbym[GKYL_MAX_SPECIES] = {-1.5, 0.8};
+    int cells[] = {3, 2, 2}, gh[] = {1, 1, 1};
+    struct gkyl_rect_grid grid;
+    gkyl_rect_grid_init(&grid, cdim, lo, hi, cells);
+    struct gkyl_basis cbasis;
+    gkyl_cart_modal_serendip(&cbasis, cdim, order);
+    int nb = cbasis.num_basis;
+    struct gkyl_range loc, ext;
+    gkyl_create_grid_ranges(&grid, gh, &ext, &loc);
+    struct gkyl_dg_calc_pkpm_em_coupling *uh =
+      gkyl_dg_calc_pkpm_em_coupling_new(&cbasis, &loc, ns, qbym, 1.2, fstat, false);
+    struct gkyl_dg_calc_pkpm_em_coupling *ud =
+      gkyl_dg_calc_pkpm_em_coupling_new(&cbasis, &loc, ns, qbym, 1.2, fstat, true);
+
+    // 0..1:aa 2..3:moms 4..5:u 6..7:euler 8:ext_em 9:app_cur 10:em
+    int sz[11] = {3 * nb, 3 * nb, 3 * nb, 3 * nb, 3 * nb, 3 * nb,
+                  3 * nb, 3 * nb, 6 * nb, 3 * nb, 6 * nb};
+    struct gkyl_array *h[11], *d[11];
+    for (int f = 0; f < 11; ++f) {
+      h[f] = mkarr(sz[f], ext.volume);
+      d[f] = gkyl_array_cu_dev_new(GKYL_DOUBLE, sz[f], ext.volume);
+      for (long i = 0; i < ext.volume; ++i) {
+        double *p = gkyl_array_fetch(h[f], i);
+        for (int k = 0; k < sz[f]; ++k) {
+          double base = (f == 2 || f == 3) ? (k % nb == 0 ? 2.5 : 0.05) : 0.1;
+          p[k] = (f == 6 || f == 7) ? 0.0 : base + 0.017 * (double)((i * 5 + k * 3 + f) % 19);
+        }
+      }
+      gkyl_array_copy(d[f], h[f]);
+    }
+    const struct gkyl_array *aah[GKYL_MAX_SPECIES] = {h[0], h[1]},
+                            *aad[GKYL_MAX_SPECIES] = {d[0], d[1]};
+    const struct gkyl_array *mmh[GKYL_MAX_SPECIES] = {h[2], h[3]},
+                            *mmd[GKYL_MAX_SPECIES] = {d[2], d[3]};
+    const struct gkyl_array *uuh[GKYL_MAX_SPECIES] = {h[4], h[5]},
+                            *uud[GKYL_MAX_SPECIES] = {d[4], d[5]};
+    struct gkyl_array *euh[GKYL_MAX_SPECIES] = {h[6], h[7]}, *eud[GKYL_MAX_SPECIES] = {d[6], d[7]};
+    gkyl_dg_calc_pkpm_em_coupling_advance(uh, 0.15, aah, h[8], h[9], mmh, uuh, euh, h[10]);
+    gkyl_dg_calc_pkpm_em_coupling_advance(ud, 0.15, aad, d[8], d[9], mmd, uud, eud, d[10]);
+    const int outs[3] = {10, 6, 7};
+    for (int o = 0; o < 1 + ns; ++o) {
+      int f = outs[o];
+      struct gkyl_array *got = mkarr(sz[f], ext.volume);
+      gkyl_array_copy(got, d[f]);
+      struct gkyl_range_iter it;
+      gkyl_range_iter_init(&it, &loc);
+      while (gkyl_range_iter_next(&it)) {
+        long l = gkyl_range_idx(&loc, it.idx);
+        const double *w = gkyl_array_cfetch(h[f], l), *g = gkyl_array_cfetch(got, l);
+        for (int k = 0; k < sz[f]; ++k) {
+          TEST_CHECK(gkyl_compare(g[k], w[k], 1e-11));
+        }
+      }
+      gkyl_array_release(got);
+    }
+    for (int f = 0; f < 11; ++f) {
+      gkyl_array_release(d[f]);
+      gkyl_array_release(h[f]);
+    }
+    gkyl_dg_calc_pkpm_em_coupling_release(ud);
+    gkyl_dg_calc_pkpm_em_coupling_release(uh);
+  }
+}
+#endif
+
 TEST_LIST = {
   {"em_coupling_static_Epush_1x_p1", test_em_coupling_static_Epush_1x_p1},
   {"em_coupling_new_2x_p1", test_em_coupling_new_2x_p1},
+#ifdef GKYL_HAVE_CUDA
+  {"em_coupling_gpu_parity_dev", test_em_coupling_gpu_parity_dev},
+#endif
   {NULL, NULL}
 };

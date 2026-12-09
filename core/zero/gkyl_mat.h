@@ -45,6 +45,10 @@ typedef struct gkyl_nmat_mem gkyl_nmat_mem;
 // mat_mm_array
 typedef struct gkyl_mat_mm_array_mem gkyl_mat_mm_array_mem;
 
+// Type for storing the memory reused by matrix-matrix multiplies
+// (gkyl_mat_mm_pa, gkyl_nmat_mm_pa): a cuBLAS handle on the GPU
+typedef struct gkyl_mat_mm_mem gkyl_mat_mm_mem;
+
 /**
  * Construct new matrix with all elements initialized to @a
  * val. Delete using gkyl_mat_release method.
@@ -137,11 +141,67 @@ void gkyl_mat_show(const char *name, FILE *fp, const struct gkyl_mat *mat);
  * where OP(A) indicates transpose/no-transpose based on the
  * transa/transb flags.
  *
- * C is returned
+ * C is returned. With on_gpu, this creates and destroys a cuBLAS handle
+ * in each call; callers that multiply repeatedly should own a
+ * gkyl_mat_mm_mem and call gkyl_mat_mm_pa instead.
  */
 struct gkyl_mat *gkyl_mat_mm(
   double alpha, double beta, enum gkyl_mat_trans transa, const struct gkyl_mat *A,
   enum gkyl_mat_trans transb, const struct gkyl_mat *B, struct gkyl_mat *, bool on_gpu
+);
+
+/**
+ * Allocate the memory reused by gkyl_mat_mm_pa and gkyl_nmat_mm_pa: on
+ * the GPU, one cuBLAS handle created here and destroyed when the last
+ * reference is released via gkyl_mat_mm_mem_release. The handle uses
+ * the default stream. A cuBLAS handle must not be used by several host
+ * threads at once, so each thread that multiplies needs its own
+ * gkyl_mat_mm_mem (which may be shared across updaters on that thread
+ * via gkyl_mat_mm_mem_acquire).
+ *
+ * @param use_gpu Whether the multiplies run on the GPU.
+ * @return New memory for matrix-matrix multiplies.
+ */
+gkyl_mat_mm_mem *gkyl_mat_mm_mem_new(bool use_gpu);
+
+/**
+ * Acquire a reference to an existing gkyl_mat_mm_mem. Must be paired
+ * with gkyl_mat_mm_mem_release.
+ *
+ * @param mem Memory to acquire.
+ * @return Pointer to acquired memory.
+ */
+gkyl_mat_mm_mem *gkyl_mat_mm_mem_acquire(const gkyl_mat_mm_mem *mem);
+
+/**
+ * Release a reference to memory allocated by gkyl_mat_mm_mem_new
+ * (safe no-op on NULL).
+ *
+ * @param mem Memory to release.
+ */
+void gkyl_mat_mm_mem_release(gkyl_mat_mm_mem *mem);
+
+/**
+ * Compute the matrix-matrix product of gkyl_mat_mm,
+ *
+ * C = alpha*OP(A)*OP(B) + beta*C,
+ *
+ * with preallocated memory. The matrices are on the GPU if mem was
+ * created with use_gpu, else on the host.
+ *
+ * @param mem Memory from gkyl_mat_mm_mem_new.
+ * @param alpha Prefactor on A*B.
+ * @param beta Prefactor on C.
+ * @param transa Whether or not to transpose A.
+ * @param A Left input matrix.
+ * @param transb Whether or not to transpose B.
+ * @param B Right input matrix.
+ * @param C Output matrix.
+ * @return Pointer to C.
+ */
+struct gkyl_mat *gkyl_mat_mm_pa(
+  gkyl_mat_mm_mem *mem, double alpha, double beta, enum gkyl_mat_trans transa,
+  const struct gkyl_mat *A, enum gkyl_mat_trans transb, const struct gkyl_mat *B, struct gkyl_mat *C
 );
 
 /**
@@ -188,9 +248,36 @@ void gkyl_nmat_mv(
  * @param A batch of matrices to be multiplied 
  * @param B batch of matrices to be multiplied
  * @param C batch f output matrices
+ *
+ * On the GPU this creates and destroys a cuBLAS handle in each call;
+ * callers that multiply repeatedly should own a gkyl_mat_mm_mem and call
+ * gkyl_nmat_mm_pa instead.
  */
 void gkyl_nmat_mm(
   double alpha, double beta, enum gkyl_mat_trans transa, struct gkyl_nmat *A,
+  enum gkyl_mat_trans transb, struct gkyl_nmat *B, struct gkyl_nmat *C
+);
+
+/**
+ * Perform the batch of matrix-matrix products of gkyl_nmat_mm,
+ *
+ * C[i] = alpha*OP(A[i])*OP(B[i]) + beta*C[i],
+ *
+ * with preallocated memory. The batch runs on the GPU if A, B and C are
+ * all on the GPU, which requires mem to be created with use_gpu; else on
+ * the host.
+ *
+ * @param mem Memory from gkyl_mat_mm_mem_new.
+ * @param alpha Prefactor on A*B.
+ * @param beta Prefactor on C.
+ * @param transa Whether or not to transpose A.
+ * @param A Batch of left input matrices.
+ * @param transb Whether or not to transpose B.
+ * @param B Batch of right input matrices.
+ * @param C Batch of output matrices.
+ */
+void gkyl_nmat_mm_pa(
+  gkyl_mat_mm_mem *mem, double alpha, double beta, enum gkyl_mat_trans transa, struct gkyl_nmat *A,
   enum gkyl_mat_trans transb, struct gkyl_nmat *B, struct gkyl_nmat *C
 );
 
@@ -275,6 +362,22 @@ struct gkyl_mat *gkyl_mat_cu_dev_new(size_t nr, size_t nc);
 struct gkyl_nmat *gkyl_nmat_cu_dev_new(size_t num, size_t nr, size_t nc);
 
 /**
+ * Construct a multi-matrix of num matrices of nr x nc laid over the data of
+ * parent (on the host or the device, as parent), which must hold at least
+ * num*nr*nc elements. The view holds a reference to parent, so the two can be
+ * released in any order. Delete using gkyl_nmat_release.
+ *
+ * @param num Number of matrices.
+ * @param nr Number of rows.
+ * @param nc Number of columns.
+ * @param parent Multi-matrix owning the data.
+ * @return Pointer to new multi-matrix.
+ */
+struct gkyl_nmat *gkyl_nmat_new_view(
+  size_t num, size_t nr, size_t nc, const struct gkyl_nmat *parent
+);
+
+/**
  * Copy into nmat: pointer to dest nmat is returned. 'dest' and 'src'
  * must not point to same data.
  *
@@ -308,6 +411,39 @@ gkyl_nmat_get(struct gkyl_nmat *mat, size_t num)
     .nc = mat->nc,
     .data = mat->data + num * mat->nr * mat->nc,
   };
+}
+
+/**
+ * Compute the 64-bit element offset into gkyl_nmat::data for matrix index @a offset.
+ *
+ * @param offset Matrix index.
+ * @param nr Number of rows per matrix.
+ * @param nc Number of columns per matrix.
+ * @return Element offset offset * nr * nc.
+ */
+GKYL_CU_DH static inline size_t
+gkyl_nmat_elem_offset(size_t offset, size_t nr, size_t nc)
+{
+  return offset * nr * nc;
+}
+
+/**
+ * Create a shallow sub-view of a multi-matrix starting at 64-bit matrix index @a offset.
+ * Allows kernels with narrow `int count` signatures to address matrices beyond INT_MAX
+ * without reallocating or changing generated kernel ABIs. Do not free or release the result.
+ *
+ * @param mat Multi-matrix to slice.
+ * @param offset Starting matrix index (64-bit).
+ * @return Shallow gkyl_nmat view shifted by @a offset.
+ */
+GKYL_CU_DH static inline struct gkyl_nmat
+gkyl_nmat_view_at(const struct gkyl_nmat *mat, size_t offset)
+{
+  struct gkyl_nmat view = *mat;
+  view.data = mat->data + gkyl_nmat_elem_offset(offset, mat->nr, mat->nc);
+  view.num = mat->num > offset ? mat->num - offset : 0;
+  view.mptr = mat->mptr ? mat->mptr + offset : NULL;
+  return view;
 }
 
 /**

@@ -1,15 +1,9 @@
 #include <gkyl_vlasov_priv.h>
 
-// Take a forward Euler step of the Vlasov-Maxwell system of equations
-// with the suggested time-step dt. Also supports just Maxwell's equations
-// and fluid equations (Euler's) with potential Vlasov-fluid coupling.
-// Note: this may not be the actual time-step taken. However, the function will never
-// take a time-step larger than dt even if it is allowed by stability.
-// The actual time-step and dt_suggested are returned in the status object.
-// Species loops run over the overall species count; the RK-state arrays are
-// NULL where a species lacks that aspect.
+// Evaluate all species and field RHSs for one forward-Euler stage and perform
+// the global CFL minimum reduction without modifying the input RK states.
 void
-vlasov_forward_euler(
+vlasov_forward_euler_rhs(
   gkyl_vlasov_app *app, double tcurr, double dt, const struct gkyl_array *fin[],
   const struct gkyl_array *fluidin[], const struct gkyl_array *emin, struct gkyl_array *fout[],
   struct gkyl_array *fluidout[], struct gkyl_array *emout, struct gkyl_update_status *st
@@ -21,7 +15,7 @@ vlasov_forward_euler(
   int num_species = app->num_species;
 
   // Compute external EM field or applied currents if present and time-dependent.
-  // Note: external EM field and  applied currents use proj_on_basis
+  // Note: external EM field and applied currents use proj_on_basis
   // so does copy to GPU every call if app->use_gpu = true.
   if (app->field->app_current_evolve && !app->has_fluid_em_coupling) {
     vlasov_field_calc_app_current(app, tcurr);
@@ -70,21 +64,42 @@ vlasov_forward_euler(
   }
 
   double dt_max_rel_diff = 0.01;
-  // check if dtmin is slightly smaller than dt. Use dt if it is
+  // Check if dtmin is slightly smaller than dt. Use dt if it is
   // (avoids retaking steps if dt changes are very small).
   double dt_rel_diff = (dt - dtmin) / dt;
   if (dt_rel_diff > 0 && dt_rel_diff < dt_max_rel_diff) {
     dtmin = dt;
   }
 
-  // compute minimum time-step across all processors
+  // Compute minimum time-step across all processors.
   double dtmin_local = dtmin, dtmin_global;
   gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_MIN, 1, &dtmin_local, &dtmin_global);
   dtmin = dtmin_global;
 
-  // don't take a time-step larger that input dt
-  double dta = st->dt_actual = dt < dtmin ? dt : dtmin;
+  // Don't take a time-step larger than input dt.
+  st->dt_actual = dt < dtmin ? dt : dtmin;
   st->dt_suggested = dtmin;
+}
+
+// Take a forward Euler step of the Vlasov-Maxwell system of equations
+// with the suggested time-step dt. Also supports just Maxwell's equations
+// and fluid equations (Euler's) with potential Vlasov-fluid coupling.
+// Note: this may not be the actual time-step taken. However, the function will never
+// take a time-step larger than dt even if it is allowed by stability.
+// The actual time-step and dt_suggested are returned in the status object.
+// Species loops run over the overall species count; the RK-state arrays are
+// NULL where a species lacks that aspect.
+void
+vlasov_forward_euler(
+  gkyl_vlasov_app *app, double tcurr, double dt, const struct gkyl_array *fin[],
+  const struct gkyl_array *fluidin[], const struct gkyl_array *emin, struct gkyl_array *fout[],
+  struct gkyl_array *fluidout[], struct gkyl_array *emout, struct gkyl_update_status *st
+)
+{
+  vlasov_forward_euler_rhs(app, tcurr, dt, fin, fluidin, emin, fout, fluidout, emout, st);
+
+  double dta = st->dt_actual;
+  int num_species = app->num_species;
 
   // Complete the update of the species (distribution and/or fluid).
   for (int i = 0; i < num_species; ++i) {

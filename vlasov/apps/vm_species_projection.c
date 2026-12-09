@@ -172,6 +172,7 @@ vm_species_projection_init(
         .max_iter = max_iter,
         .eps = iter_eps,
         .use_last_converged = use_last_converged,
+        .proj_lte = proj->proj_lte, // same inputs: share its quadrature buffers
       };
       proj->corr_lte = gkyl_vlasov_lte_correct_inew(&inp_corr);
     }
@@ -263,9 +264,9 @@ vm_species_projection_release(const struct gkyl_vlasov_app *app, const struct vm
     gkyl_proj_on_basis_release(proj->proj_V_drift);
     gkyl_proj_on_basis_release(proj->proj_temp);
 
-    gkyl_vlasov_lte_proj_on_basis_release(proj->proj_lte);
     if (proj->correct_all_moms) {
       gkyl_vlasov_lte_correct_release(proj->corr_lte);
     }
+    gkyl_vlasov_lte_proj_on_basis_release(proj->proj_lte);
   }
 }

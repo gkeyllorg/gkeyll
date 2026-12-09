@@ -10,6 +10,8 @@ vm_species_moment_init(
 {
   sm->is_integrated = is_integrated;
   sm->is_vlasov_lte_moms = mom_type == GKYL_F_MOMENT_LTE;
+  sm->use_ser_p2_fast = false;
+  sm->use_lowd_ser_p2_fast = false;
 
   sm->mom_hamil = gkyl_array_acquire(vms->mom_hamil);
   sm->mom_hamil_range = &vms->mom_hamil_range;
@@ -43,6 +45,48 @@ vm_species_moment_init(
     sm->vlasov_lte_moms = gkyl_vlasov_lte_moments_inew(&inp_mom);
     num_mom = app->vdim + 2;
     sm->marr = mkarr(app->use_gpu, num_mom * app->basis.num_basis, app->local_ext.volume);
+  } else if (sm->mom_hamil && gkyl_mom_vlasov_ser_p2_supported(
+                                &app->basis, &vms->basis, vms->model_id, vms->mom_hamil_id,
+                                vms->vel_map, mom_type, is_integrated, 0.0, 0.0, app->use_gpu
+                              )) {
+    sm->use_ser_p2_fast = true;
+    sm->ser_p2_cfg = (struct gkyl_mom_vlasov_ser_p2_cfg){
+      .phase_grid = vms->grid,
+      .vel_range = vms->local_vel,
+      .hamil_range = vms->mom_hamil_range,
+      .vel_map = gkyl_vlasov_velocity_map_acquire(vms->vel_map),
+      .hamil = sm->mom_hamil,
+      .cdim = app->basis.ndim,
+      .mom_type = mom_type,
+      .is_integrated = is_integrated,
+    };
+    num_mom = gkyl_mom_vlasov_ser_p2_num_mom(mom_type, is_integrated);
+    if (is_integrated) {
+      sm->marr = mkarr(app->use_gpu, num_mom, app->local_ext.volume);
+    } else {
+      sm->marr = mkarr(app->use_gpu, num_mom * app->basis.num_basis, app->local_ext.volume);
+    }
+  } else if (sm->mom_hamil && gkyl_mom_vlasov_lowd_ser_p2_supported(
+                                &app->basis, &vms->basis, vms->model_id, vms->mom_hamil_id,
+                                vms->vel_map, mom_type, is_integrated, 0.0, 0.0, app->use_gpu
+                              )) {
+    sm->use_lowd_ser_p2_fast = true;
+    sm->lowd_ser_p2_cfg = (struct gkyl_mom_vlasov_lowd_ser_p2_cfg){
+      .phase_grid = vms->grid,
+      .vel_range = vms->local_vel,
+      .hamil_range = vms->mom_hamil_range,
+      .vel_map = gkyl_vlasov_velocity_map_acquire(vms->vel_map),
+      .hamil = sm->mom_hamil,
+      .cdim = app->basis.ndim,
+      .mom_type = mom_type,
+      .is_integrated = is_integrated,
+    };
+    num_mom = gkyl_mom_vlasov_lowd_ser_p2_num_mom(mom_type, is_integrated);
+    if (is_integrated) {
+      sm->marr = mkarr(app->use_gpu, num_mom, app->local_ext.volume);
+    } else {
+      sm->marr = mkarr(app->use_gpu, num_mom * app->basis.num_basis, app->local_ext.volume);
+    }
   } else {
     struct gkyl_mom_vlasov_inp inp_mom = {
       .conf_basis = &app->basis,
@@ -81,6 +125,14 @@ vm_species_moment_calc(
 {
   if (sm->is_vlasov_lte_moms) {
     gkyl_vlasov_lte_moments_advance(sm->vlasov_lte_moms, &phase_rng, &conf_rng, fin, sm->marr);
+#ifdef GKYL_HAVE_CUDA
+  } else if (sm->use_ser_p2_fast) {
+    gkyl_mom_vlasov_ser_p2_advance_cu(&sm->ser_p2_cfg, &phase_rng, &conf_rng, fin, sm->marr);
+  } else if (sm->use_lowd_ser_p2_fast) {
+    gkyl_mom_vlasov_lowd_ser_p2_advance_cu(
+      &sm->lowd_ser_p2_cfg, &phase_rng, &conf_rng, fin, sm->marr
+    );
+#endif
   } else {
     gkyl_mom_calc_advance(sm->mom_calc, &phase_rng, &conf_rng, fin, sm->marr);
   }
@@ -112,6 +164,10 @@ vm_species_moment_release(const struct gkyl_vlasov_app *app, const struct vm_spe
 
   if (sm->is_vlasov_lte_moms) {
     gkyl_vlasov_lte_moments_release(sm->vlasov_lte_moms);
+  } else if (sm->use_ser_p2_fast) {
+    gkyl_vlasov_velocity_map_release(sm->ser_p2_cfg.vel_map);
+  } else if (sm->use_lowd_ser_p2_fast) {
+    gkyl_vlasov_velocity_map_release(sm->lowd_ser_p2_cfg.vel_map);
   } else {
     gkyl_mom_type_release(sm->mom_type);
     gkyl_mom_calc_release(sm->mom_calc);

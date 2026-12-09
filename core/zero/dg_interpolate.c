@@ -15,8 +15,12 @@ gkyl_dg_interpolate_new(
 
   up->use_gpu = use_gpu;
   up->ndim = basis->ndim;
+  up->cdim = cdim;
+  up->basis = *basis;
   up->grid_do = *grid_do;
   up->grid_tar = *grid_tar;
+  up->offset_upper = NULL;
+  up->kernels = NULL;
 
   // Perform some basic checks:
   assert(grid_do->ndim == grid_tar->ndim);
@@ -163,7 +167,8 @@ gkyl_dg_interpolate_new(
     memcpy(up->offset_upper, offset_upper, sizeof(int[3]));
   }
 #ifdef GKYL_HAVE_CUDA
-  if (up->use_gpu) {
+  bool use_direct_p1_cu = up->use_gpu && dg_interp_is_direct_p1(cdim, *basis, up->dir);
+  if (up->use_gpu && !use_direct_p1_cu) {
     up->offset_upper = gkyl_cu_malloc(sizeof(int[3]));
     gkyl_cu_memcpy(up->offset_upper, offset_upper, sizeof(int[3]), GKYL_CU_MEMCPY_H2D);
   }
@@ -184,7 +189,7 @@ gkyl_dg_interpolate_new(
     }
   }
 #ifdef GKYL_HAVE_CUDA
-  if (up->use_gpu) {
+  if (up->use_gpu && !use_direct_p1_cu) {
     up->kernels = gkyl_cu_malloc(sizeof(struct gkyl_dg_interpolate_kernels));
     dg_interp_choose_kernel_cu(up->kernels, cdim, *basis, up->dir, up->dxRat);
   }
@@ -212,9 +217,13 @@ dg_interpolate_advance_1x(
   gkyl_array_clear_range(ftar, 0.0, range_tar);
 
   int idx_tar[GKYL_MAX_DIM] = {-1};
-  int idx_tar_lo;
   double xc_do[GKYL_MAX_DIM];
   double xc_tar[GKYL_MAX_DIM];
+  int dir = up->dir;
+  int n_do = up->grid_do.cells[dir];
+  int n_tar = up->grid_tar.cells[dir];
+  int tar_lo_bound = range_tar->lower[dir];
+  int tar_up_bound = range_tar->upper[dir];
 
   // Loop over the donor range.
   struct gkyl_range_iter iter_do;
@@ -227,21 +236,29 @@ dg_interpolate_advance_1x(
     long linidx_do = gkyl_range_idx(range_do, idx_do);
     const double *fdo_c = gkyl_array_cfetch(fdo, linidx_do);
 
-    // Compute the index of the lower target cell this cell contributes to.
-    double eveOI = up->dxRat * (idx_do[up->dir] - 1);
-    idx_tar_lo = ceil(eveOI) + ((int)ceil(eveOI - floor(eveOI)) + 1) % 2;
-
-    // Get the index to the stencil for this donor cell.
-    int idx_sten =
-      up->kernels->grid2stencil(idx_do[up->dir], up->grid_do.cells[up->dir], up->dxRat);
+    // Exact integer overlap bounds for donor cell idx_do[dir] onto target cells,
+    // avoiding floating-point floor/ceil drift on non-dyadic ratios (e.g. 6 -> 4).
+    int i_do = idx_do[dir];
+    long num_lo = (long)(i_do - 1) * (long)n_tar;
+    long q_lo = num_lo >= 0 ? (num_lo / (long)n_do) : -((-num_lo + (long)n_do - 1L) / (long)n_do);
+    long num_up = (long)i_do * (long)n_tar;
+    long q_up = num_up >= 0 ? ((num_up + (long)n_do - 1L) / (long)n_do) : -((-num_up) / (long)n_do);
+    int i_tar_lo = (int)(1L + q_lo);
+    int i_tar_up = (int)q_up;
+    if (i_tar_lo < tar_lo_bound) {
+      i_tar_lo = tar_lo_bound;
+    }
+    if (i_tar_up > tar_up_bound) {
+      i_tar_up = tar_up_bound;
+    }
 
     for (int d = 0; d < up->ndim; d++) {
       idx_tar[d] = idx_do[d];
     }
 
-    // Loop over the target-grid cells this donor cell contributes to.
-    for (int off = 0; off < up->offset_upper[idx_sten]; off++) {
-      idx_tar[up->dir] = idx_tar_lo + off;
+    // Loop over the target-grid cells this donor cell overlaps.
+    for (int it = i_tar_lo; it <= i_tar_up; it++) {
+      idx_tar[dir] = it;
 
       gkyl_rect_grid_cell_center(&up->grid_tar, idx_tar, xc_tar);
 
@@ -279,8 +296,12 @@ gkyl_dg_interpolate_release(gkyl_dg_interpolate *up)
     }
 #ifdef GKYL_HAVE_CUDA
     if (up->use_gpu) {
-      gkyl_cu_free(up->offset_upper);
-      gkyl_cu_free(up->kernels);
+      if (up->offset_upper) {
+        gkyl_cu_free(up->offset_upper);
+      }
+      if (up->kernels) {
+        gkyl_cu_free(up->kernels);
+      }
     }
 #endif
   }

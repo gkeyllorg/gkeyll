@@ -22,9 +22,11 @@ gkyl_dg_gr_maxwell_geom_source_advance_cu_kernel(
 {
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < conf_range.volume;
-       linc += gridDim.x * blockDim.x) {
-    gkyl_sub_range_inv_idx(&conf_range, linc, idx);
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
+    gkyl_sub_range_inv_idx(&conf_range, (long)linc1, idx);
     long cidx = gkyl_range_idx(&conf_range, idx);
 
     double xc[GKYL_MAX_DIM];
@@ -48,9 +50,22 @@ gkyl_dg_gr_maxwell_geom_source_advance_cu(
   struct gkyl_array *rhs
 )
 {
-  int nblocks = conf_range->nblocks;
-  int nthreads = conf_range->nthreads;
-  gkyl_dg_gr_maxwell_geom_source_advance_cu_kernel<<<nblocks, nthreads>>>(
+  if (!conf_range || conf_range->volume <= 0) {
+    return; // empty range: nothing to compute
+  }
+
+  if (gkyl_dg_gr_maxwell_geom_source_has_fast_cu(up->b_type, up->cdim, up->poly_order)) {
+    // Self-contained non-RDC path (no device function pointers).
+    return gkyl_dg_gr_maxwell_geom_source_advance_fast_cu(
+      up, conf_range, geom_factor_con, field_con, rhs
+    );
+  }
+
+  int nthreads = (conf_range->nthreads > 0 && conf_range->nthreads <= 1024) ?
+                   conf_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(conf_range->volume, nthreads, 65535);
+  gkyl_dg_gr_maxwell_geom_source_advance_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, geom_factor_con->on_dev, field_con->on_dev, rhs->on_dev
   );
 }
@@ -89,6 +104,8 @@ gkyl_dg_gr_maxwell_geom_source_cu_dev_inew(const struct gkyl_dg_gr_maxwell_geom_
 
   up->conf_grid = *inp->conf_grid;
   up->cdim = cdim;
+  up->b_type = inp->conf_basis->b_type;
+  up->poly_order = poly_order;
   up->gr_maxwell_data.chi = inp->chi;
   up->gr_maxwell_data.gamma = inp->gamma;
   up->gr_maxwell_data.K_phi = inp->K_phi;
@@ -102,7 +119,7 @@ gkyl_dg_gr_maxwell_geom_source_cu_dev_inew(const struct gkyl_dg_gr_maxwell_geom_
     (struct gkyl_dg_gr_maxwell_geom_source *)gkyl_cu_malloc(sizeof(*up_cu));
   gkyl_cu_memcpy(up_cu, up, sizeof(gkyl_dg_gr_maxwell_geom_source), GKYL_CU_MEMCPY_H2D);
 
-  gkyl_dg_gr_maxwell_geom_source_set_cu_dev_ptrs<<<1, 1>>>(
+  gkyl_dg_gr_maxwell_geom_source_set_cu_dev_ptrs<<<1, 1, 0, gkyl_cu_active_stream()>>>(
     up_cu, inp->conf_basis->b_type, cdim, poly_order, inp->field_id
   );
 

@@ -59,6 +59,7 @@ struct gkyl_culinsolver_prob {
 gkyl_culinsolver_prob *
 gkyl_culinsolver_prob_new(int nprob, int mrow, int ncol, int nrhs)
 {
+  assert(nprob > 0 && mrow > 0 && ncol > 0 && nrhs > 0);
   assert((nprob == 1) || (nrhs == 1));
 
   struct gkyl_culinsolver_prob *prob = (struct gkyl_culinsolver_prob *)gkyl_malloc(sizeof(*prob));
@@ -68,17 +69,18 @@ gkyl_culinsolver_prob_new(int nprob, int mrow, int ncol, int nrhs)
   prob->ncol = ncol;
   prob->nrhs = GKYL_MAX2(nprob, nrhs);
 
-  prob->rhs = (double *)gkyl_malloc(mrow * prob->nrhs * sizeof(double));
-  prob->rhs_cu = (double *)gkyl_cu_malloc(mrow * prob->nrhs * sizeof(double));
+  size_t rhs_bytes = (size_t)mrow * (size_t)prob->nrhs * sizeof(double);
+  prob->rhs = (double *)gkyl_malloc(rhs_bytes);
+  prob->rhs_cu = (double *)gkyl_cu_malloc(rhs_bytes);
 
   if (prob->nrhs > 1) {
-    double **rhspointers = (double **)gkyl_malloc(prob->nrhs * sizeof(double *));
-    prob->rhspointers_cu = (double **)gkyl_cu_malloc(prob->nrhs * sizeof(double *));
-    for (size_t k = 0; k < prob->nrhs; k++) {
-      rhspointers[k] = &prob->rhs_cu[k * mrow];
+    double **rhspointers = (double **)gkyl_malloc((size_t)prob->nrhs * sizeof(double *));
+    prob->rhspointers_cu = (double **)gkyl_cu_malloc((size_t)prob->nrhs * sizeof(double *));
+    for (size_t k = 0; k < (size_t)prob->nrhs; k++) {
+      rhspointers[k] = &prob->rhs_cu[k * (size_t)mrow];
     }
     gkyl_cu_memcpy(
-      prob->rhspointers_cu, rhspointers, prob->nrhs * sizeof(double *), GKYL_CU_MEMCPY_H2D
+      prob->rhspointers_cu, rhspointers, (size_t)prob->nrhs * sizeof(double *), GKYL_CU_MEMCPY_H2D
     );
     gkyl_free(rhspointers);
   }
@@ -133,11 +135,13 @@ gkyl_culinsolver_amat_from_triples(struct gkyl_culinsolver_prob *prob, struct gk
 
   // Convert triples to CSR arrays on device.
   // Use CSR format
-  double *csrvalA =
-    (double *)gkyl_malloc(prob->nprob * prob->nnz * sizeof(double)); // non-zero matrix elements.
-  int *csrcolindA = (int *)gkyl_malloc(sizeof(int) * prob->nnz); // col index of entries in csrvalA.
+  double *csrvalA = (double *)gkyl_malloc(
+    (size_t)prob->nprob * (size_t)prob->nnz * sizeof(double)
+  ); // non-zero matrix elements.
+  int *csrcolindA =
+    (int *)gkyl_malloc(sizeof(int) * (size_t)prob->nnz); // col index of entries in csrvalA.
   int *csrrowptrA = (int *)gkyl_malloc(
-    sizeof(int) * (prob->mrow + 1)
+    sizeof(int) * ((size_t)prob->mrow + 1)
   ); // 1st entry of each row as index in csrvalA.
 
   bool *csrrowptrA_assigned = (bool *)gkyl_malloc(sizeof(bool) * prob->mrow);
@@ -168,33 +172,34 @@ gkyl_culinsolver_amat_from_triples(struct gkyl_culinsolver_prob *prob, struct gk
   gkyl_free(csrrowptrA_assigned);
 
   // copy arrays to device
-  prob->csrvalA_cu =
-    (double *)gkyl_cu_malloc(prob->nprob * prob->nnz * sizeof(double)); // non-zero matrix elements.
+  size_t csr_val_bytes = (size_t)prob->nprob * (size_t)prob->nnz * sizeof(double);
+  prob->csrvalA_cu = (double *)gkyl_cu_malloc(csr_val_bytes); // non-zero matrix elements.
   prob->csrcolindA_cu =
-    (int *)gkyl_cu_malloc(sizeof(int) * prob->nnz); // col index of entries in csrvalA.
+    (int *)gkyl_cu_malloc(sizeof(int) * (size_t)prob->nnz); // col index of entries in csrvalA.
   prob->csrrowptrA_cu = (int *)gkyl_cu_malloc(
-    sizeof(int) * (prob->mrow + 1)
+    sizeof(int) * ((size_t)prob->mrow + 1)
   ); // 1st entry of each row as index in csrvalA.
+  gkyl_cu_memcpy(prob->csrvalA_cu, csrvalA, csr_val_bytes, GKYL_CU_MEMCPY_H2D);
   gkyl_cu_memcpy(
-    prob->csrvalA_cu, csrvalA, prob->nprob * prob->nnz * sizeof(double), GKYL_CU_MEMCPY_H2D
+    prob->csrcolindA_cu, csrcolindA, sizeof(int) * (size_t)prob->nnz, GKYL_CU_MEMCPY_H2D
   );
-  gkyl_cu_memcpy(prob->csrcolindA_cu, csrcolindA, sizeof(int) * prob->nnz, GKYL_CU_MEMCPY_H2D);
   gkyl_cu_memcpy(
-    prob->csrrowptrA_cu, csrrowptrA, sizeof(int) * (prob->mrow + 1), GKYL_CU_MEMCPY_H2D
+    prob->csrrowptrA_cu, csrrowptrA, sizeof(int) * ((size_t)prob->mrow + 1), GKYL_CU_MEMCPY_H2D
   );
 
   double **csrvalApointers;
   if (prob->nrhs > 1) {
     // cusolverRfBatch also needs an array of pointers to
     // the various A matrices (all the same if nprob=1).
-    csrvalApointers = (double **)gkyl_malloc(prob->nrhs * sizeof(double *));
-    prob->csrvalApointers_cu = (double **)gkyl_cu_malloc(prob->nrhs * sizeof(double *));
-    for (size_t k = 0; k < prob->nrhs; k++) {
+    csrvalApointers = (double **)gkyl_malloc((size_t)prob->nrhs * sizeof(double *));
+    prob->csrvalApointers_cu = (double **)gkyl_cu_malloc((size_t)prob->nrhs * sizeof(double *));
+    for (size_t k = 0; k < (size_t)prob->nrhs; k++) {
       csrvalApointers[k] = prob->nprob == 1 ? &prob->csrvalA_cu[0] :
-                                              &prob->csrvalA_cu[k * prob->nnz];
+                                              &prob->csrvalA_cu[k * (size_t)prob->nnz];
     }
     gkyl_cu_memcpy(
-      prob->csrvalApointers_cu, csrvalApointers, sizeof(double *) * prob->nrhs, GKYL_CU_MEMCPY_H2D
+      prob->csrvalApointers_cu, csrvalApointers, sizeof(double *) * (size_t)prob->nrhs,
+      GKYL_CU_MEMCPY_H2D
     );
   }
 
@@ -423,11 +428,11 @@ gkyl_culinsolver_amat_from_triples(struct gkyl_culinsolver_prob *prob, struct gk
 
   if (prob->nrhs == 1) {
     prob->d_T = (double *)gkyl_cu_malloc(
-      sizeof(double) * prob->mrow
+      sizeof(double) * (size_t)prob->mrow
     ); // Working space in cusolverRfSolve, |d_T| = n * nrhs.
   } else {
     prob->d_T = (double *)gkyl_cu_malloc(
-      sizeof(double) * prob->mrow * prob->nrhs * 2
+      sizeof(double) * (size_t)prob->mrow * (size_t)prob->nrhs * 2
     ); // Working space in cusolverRfSolve, |d_T| = 2*n*nrhs*batchSize.
   }
 
@@ -480,7 +485,8 @@ gkyl_culinsolver_brhs_from_triples(struct gkyl_culinsolver_prob *prob, gkyl_mat_
   gkyl_mat_triples_iter_release(iter);
 
   gkyl_cu_memcpy(
-    prob->rhs_cu, prob->rhs, sizeof(double) * prob->mrow * prob->nrhs, GKYL_CU_MEMCPY_H2D
+    prob->rhs_cu, prob->rhs, sizeof(double) * (size_t)prob->mrow * (size_t)prob->nrhs,
+    GKYL_CU_MEMCPY_H2D
   );
 }
 
@@ -507,14 +513,15 @@ gkyl_culinsolver_finish_host(struct gkyl_culinsolver_prob *prob)
 {
   //cudaStreamSynchronize(prob->stream); // not needed when using blocking stream
   gkyl_cu_memcpy(
-    prob->rhs, prob->rhs_cu, sizeof(double) * prob->mrow * prob->nrhs, GKYL_CU_MEMCPY_D2H
+    prob->rhs, prob->rhs_cu, sizeof(double) * (size_t)prob->mrow * (size_t)prob->nrhs,
+    GKYL_CU_MEMCPY_D2H
   );
 }
 
 void
 gkyl_culinsolver_clear_rhs(struct gkyl_culinsolver_prob *prob, double val)
 {
-  gkyl_cu_memset(prob->rhs_cu, val, prob->mrow * prob->nrhs * sizeof(double));
+  gkyl_cu_memset(prob->rhs_cu, val, (size_t)prob->mrow * (size_t)prob->nrhs * sizeof(double));
 }
 
 double *
@@ -532,7 +539,7 @@ gkyl_culinsolver_get_sol_ptr(struct gkyl_culinsolver_prob *prob, long loc)
 double
 gkyl_culinsolver_get_sol_ij(struct gkyl_culinsolver_prob *prob, long ielement, long jprob)
 {
-  return prob->rhs[jprob * prob->mrow + ielement];
+  return prob->rhs[(size_t)jprob * (size_t)prob->mrow + (size_t)ielement];
 }
 
 double

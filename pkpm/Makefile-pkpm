@@ -6,6 +6,7 @@ include ../moments/momentslinkobjs.mak
 include ../vlasov/vlasovlinkobjs.mak
 include ../gyrokinetic/gyrokineticlinkobjs.mak
 include ../pkpm/pkpmlinkobjs.mak
+include ../core/cudlink.mak
 
 SRC_DIRS := $(KERNELS_DIR) zero apps
 UNIT_DIRS := unit
@@ -93,6 +94,20 @@ ifdef USING_NVCC
 	$(MKDIR_P) $(dir $@)
 	$(CC) $(CFLAGS) $(NVCC_FLAGS) $(INCS) -c $< -o $@
 
+# Non-RDC fast-kernel flag set (mirrors vlasov/Makefile-vlasov). Self-contained
+# host-dispatched PKPM .cu TUs (zero cross-TU device calls, STACK:0 LOCAL:0 on
+# sm_80 and sm_120) are compiled with -rdc=false to eliminate RDC stack inflation.
+NVCC_NORDC_FLAGS = $(filter-out -dc -rdc=true,$(NVCC_FLAGS)) -rdc=false
+PKPM_NORDC_OBJS = dg_calc_pkpm_dist_vars_cu.cu.o dg_calc_pkpm_dist_vars_heavy_cu.cu.o \
+	dg_calc_pkpm_vars_fast_cu.cu.o dg_calc_pkpm_em_coupling_fast_cu.cu.o \
+	mom_calc_bcorr_pkpm_fast_cu.cu.o dg_pkpm_hyper_fast_cu.cu.o \
+	mom_pkpm_fast_cu.cu.o prim_lbo_pkpm_fast_cu.cu.o
+ifneq ($(strip $(PKPM_NORDC_OBJS)),)
+$(addprefix ../$(BUILD_DIR)/pkpm/zero/,$(PKPM_NORDC_OBJS)) : ../$(BUILD_DIR)/pkpm/zero/%.cu.o : zero/%.cu
+	$(MKDIR_P) $(dir $@)
+	$(CC) -c $(CFLAGS) $(NVCC_NORDC_FLAGS) $(INCS) $< -o $@
+endif
+
 # Moment family (mom_pkpm_*, mom_bcorr_lbo_pkpm_*): register-capped with MOM_MAX_REGS
 # (see the top-level Makefile). Shorter stem than the pkpm/%.c.o rule above.
 ../$(BUILD_DIR)/pkpm/$(KERNELS_DIR)/pkpm/mom_%.c.o : $(KERNELS_DIR)/pkpm/mom_%.c
@@ -104,13 +119,22 @@ ifdef USING_NVCC
 	$(CC) -c $(CFLAGS) $(NVCC_FLAGS) $(NVCC_MOM_FLAGS) $(INCS) $< -o $@
 endif
 
+# Device-link units of the library (core/cudlink.mak): the FEM Poisson solver on its own
+# (closed: its kernels call only the fem_poisson kernel tables its own set_cu_*_ptrs kernels
+# fill), everything else in the main unit. This mirrors gyrokinetic/Makefile-gyrokinetic and
+# cuts the fem_poisson image in libg0pkpm.so from 8,064 B to the closed unit's own bound.
+PKPM_DLINK_DIR = ../$(BUILD_DIR)/pkpm/dlink
+PKPM_DLINK_GROUPS = MOMENTS_FEM_POISSON_DLINK_OBJS \
+	$(if $(strip $(GYROKINETIC_FEM_POISSON_PERP_DLINK_OBJS)),GYROKINETIC_FEM_POISSON_PERP_DLINK_OBJS)
+
 # build lib
 $(LLIB): $(OBJS) ../$(BUILD_DIR)/gyrokinetic/libg0gyrokinetic.so
 	$(MKDIR_P) $(dir $@)
 
 ifeq ($(UNAME),Linux)
 ifdef USING_NVCC
-	$(CC) -shared -o $@ ${CORE_LINK_OBJS} ${MOMENTS_LINK_OBJS} ${VLASOV_LINK_OBJS} ${GYROKINETIC_LINK_OBJS} ${PKPM_LINK_OBJS} ${PKPM_LINK_CU_OBJS} -Xlinker=-soname -Xlinker=libg0pkpm.so -L${LAPACK_LIB_DIR} -L${SUPERLU_LIB_DIR} -L${MPI_LIB_DIR} -L${NCCL_LIB_DIR} -L${CUDSS_LIB_DIR} -L${LUA_LIB_DIR} ${SUPERLU_LIBS} ${LAPACK_LIBS} ${CUDA_LIBS} ${MPI_RPATH} ${MPI_LIBS} ${NCCL_LIBS} ${CUDSS_RPATH} ${CUDSS_LIBS} ${LUA_RPATH} ${LUA_LIBS} -lm -lpthread -ldl -arch=sm_${CUDA_ARCH} -rdc=true --compiler-options="-fPIC"
+	$(call gkyl_cu_dlink,$(PKPM_DLINK_DIR),$(PKPM_DLINK_GROUPS),${CORE_LINK_OBJS} ${MOMENTS_LINK_OBJS} ${VLASOV_LINK_OBJS} ${GYROKINETIC_LINK_OBJS} ${PKPM_LINK_OBJS} ${PKPM_LINK_CU_OBJS})
+	$(CC) -shared -o $@ ${CORE_LINK_OBJS} ${MOMENTS_LINK_OBJS} ${VLASOV_LINK_OBJS} ${GYROKINETIC_LINK_OBJS} ${PKPM_LINK_OBJS} ${PKPM_LINK_CU_OBJS} $(call gkyl_cu_dlink_objs,$(PKPM_DLINK_DIR),$(PKPM_DLINK_GROUPS)) -Xlinker=-soname -Xlinker=libg0pkpm.so -L${LAPACK_LIB_DIR} -L${SUPERLU_LIB_DIR} -L${MPI_LIB_DIR} -L${NCCL_LIB_DIR} -L${CUDSS_LIB_DIR} -L${LUA_LIB_DIR} ${SUPERLU_LIBS} ${LAPACK_LIBS} ${CUDA_LIBS} ${MPI_RPATH} ${MPI_LIBS} ${NCCL_LIBS} ${CUDSS_RPATH} ${CUDSS_LIBS} ${LUA_RPATH} ${LUA_LIBS} -lm -lpthread -ldl -nodlink --compiler-options="-fPIC"
 else
 ## Darwin
 	$(CC) -shared -o $@ ${CORE_LINK_OBJS} ${MOMENTS_LINK_OBJS} ${VLASOV_LINK_OBJS} ${GYROKINETIC_LINK_OBJS} ${PKPM_LINK_OBJS}  -Wl,-soname,libg0pkpm.so -L${LAPACK_LIB_DIR} -L${SUPERLU_LIB_DIR} -L${MPI_LIB_DIR} -L${NCCL_LIB_DIR} -L${CUDSS_LIB_DIR} -L${LUA_LIB_DIR} ${SUPERLU_LIBS} ${LAPACK_LIBS} ${CUDA_LIBS} ${MPI_RPATH} ${MPI_LIBS} ${NCCL_LIBS} ${CUDSS_RPATH} ${CUDSS_LIBS} ${LUA_RPATH} ${LUA_LIBS} -lm -lpthread -ldl

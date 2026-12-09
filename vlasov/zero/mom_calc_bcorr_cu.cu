@@ -57,6 +57,23 @@ gkyl_mom_calc_bcorr_advance_cu_ker(
 #include <gkyl_mom_calc_bcorr_deterministic_priv.h>
 #endif
 
+#ifndef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+// The generic edge launch: one thread per face cell, each adding its corrections to its
+// configuration cell with atomicAdd.
+static void
+mom_calc_bcorr_edge_advance_generic_cu(
+  const struct gkyl_mom_calc_bcorr *bcorr, enum gkyl_vel_edge edge,
+  const struct gkyl_range *conf_rng, const struct gkyl_range *vel_rng, const struct gkyl_array *fin,
+  struct gkyl_array *out
+)
+{
+  gkyl_mom_calc_bcorr_advance_cu_ker<<<
+    vel_rng->nblocks, vel_rng->nthreads, 0, gkyl_cu_active_stream()>>>(
+    bcorr->on_dev, *conf_rng, *vel_rng, edge, fin->on_dev, out->on_dev
+  );
+}
+#endif
+
 void
 gkyl_mom_calc_bcorr_advance_cu(
   const struct gkyl_mom_calc_bcorr *bcorr, const struct gkyl_range *phase_rng,
@@ -65,9 +82,6 @@ gkyl_mom_calc_bcorr_advance_cu(
 )
 {
   struct gkyl_range vel_rng;
-#ifndef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-  int nblocks, nthreads;
-#endif
   int vlower_idx[GKYL_MAX_DIM], vupper_idx[GKYL_MAX_DIM] = {0};
   for (int dim = 0; dim < phase_rng->ndim; ++dim) {
     vlower_idx[dim] = phase_rng->lower[dim];
@@ -85,12 +99,7 @@ gkyl_mom_calc_bcorr_advance_cu(
 #ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
     mom_calc_bcorr_advance_edge_cu(bcorr, conf_rng, &vel_rng, edge, fin, out);
 #else
-    nblocks = vel_rng.nblocks;
-    nthreads = vel_rng.nthreads;
-
-    gkyl_mom_calc_bcorr_advance_cu_ker<<<nblocks, nthreads>>>(
-      bcorr->on_dev, *conf_rng, vel_rng, edge, fin->on_dev, out->on_dev
-    );
+    bcorr->edge_advance_cu(bcorr, edge, conf_rng, &vel_rng, fin, out);
 #endif
 
     edge = gkyl_vel_edge(d);
@@ -100,12 +109,7 @@ gkyl_mom_calc_bcorr_advance_cu(
 #ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
     mom_calc_bcorr_advance_edge_cu(bcorr, conf_rng, &vel_rng, edge, fin, out);
 #else
-    nblocks = vel_rng.nblocks;
-    nthreads = vel_rng.nthreads;
-
-    gkyl_mom_calc_bcorr_advance_cu_ker<<<nblocks, nthreads>>>(
-      bcorr->on_dev, *conf_rng, vel_rng, edge, fin->on_dev, out->on_dev
-    );
+    bcorr->edge_advance_cu(bcorr, edge, conf_rng, &vel_rng, fin, out);
 #endif
 
     // Reset indices for loop over each velocity dimension
@@ -132,11 +136,16 @@ gkyl_mom_calc_bcorr_cu_dev_new(const struct gkyl_rect_grid *grid, const struct g
   up->buffer = 0;
 #endif
 
+  up->edge_advance_cu = 0; // host callbacks must not be copied to the device
+
   gkyl_mom_calc_bcorr *up_cu = (gkyl_mom_calc_bcorr *)gkyl_cu_malloc(sizeof(gkyl_mom_calc_bcorr));
   gkyl_cu_memcpy(up_cu, up, sizeof(gkyl_mom_calc_bcorr), GKYL_CU_MEMCPY_H2D);
 
   up->momt = mt;
   up->on_dev = up_cu;
+#ifndef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  up->edge_advance_cu = mom_calc_bcorr_edge_advance_generic_cu;
+#endif
 
   return up;
 }

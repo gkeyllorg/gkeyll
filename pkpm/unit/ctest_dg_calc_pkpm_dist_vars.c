@@ -140,8 +140,107 @@ test_dist_vars_new_2x2v_p1()
   gkyl_dg_calc_pkpm_dist_vars_release(up);
 }
 
+#ifdef GKYL_HAVE_CUDA
+void
+test_dist_vars_gpu_parity_dev()
+{
+  const int cfgs[6][3] = {{1, 1, 0}, {1, 2, 0}, {1, 2, 1}, {2, 1, 0}, {2, 2, 1}, {3, 1, 0}};
+  for (int c = 0; c < 6; ++c) {
+    int cdim = cfgs[c][0], order = cfgs[c][1], tensor = cfgs[c][2];
+    double lo[] = {-1.0, -1.0, -1.0, -3.0}, hi[] = {1.0, 1.2, 1.4, 3.0};
+    int cells[] = {3, 2, 2, 4}, cgh[] = {1, 1, 1}, pgh[] = {1, 1, 1, 0};
+    lo[cdim] = -3.0;
+    hi[cdim] = 3.0;
+    cells[cdim] = 4;
+    pgh[cdim] = 0;
+    struct gkyl_rect_grid pgrid, cgrid;
+    gkyl_rect_grid_init(&pgrid, cdim + 1, lo, hi, cells);
+    gkyl_rect_grid_init(&cgrid, cdim, lo, hi, cells);
+    struct gkyl_basis cbasis, pbasis;
+    if (tensor) {
+      gkyl_cart_modal_tensor(&cbasis, cdim, order);
+      gkyl_cart_modal_tensor(&pbasis, cdim + 1, order);
+    } else {
+      gkyl_cart_modal_serendip(&cbasis, cdim, order);
+      if (order == 1) {
+        gkyl_cart_modal_hybrid(&pbasis, cdim, 1);
+      } else {
+        gkyl_cart_modal_serendip(&pbasis, cdim + 1, order);
+      }
+    }
+    struct gkyl_range cloc, cext, ploc, pext;
+    gkyl_create_grid_ranges(&cgrid, cgh, &cext, &cloc);
+    gkyl_create_grid_ranges(&pgrid, pgh, &pext, &ploc);
+
+    int nbc = cbasis.num_basis, nbp = pbasis.num_basis, nbs = nbc / (order + 1);
+    int sz[12] = {9 * nbc,        2 * nbc, nbc,     4 * nbc, 8 * cdim * nbs, 9 * nbc,
+                  2 * cdim * nbs, nbc,     2 * nbp, nbp,     2 * nbp,        nbp};
+    struct gkyl_array *h[12], *d[12];
+    for (int i = 0; i < 12; ++i) {
+      long vol = i < 8 ? cext.volume : pext.volume;
+      h[i] = mkarr(sz[i], vol);
+      d[i] = gkyl_array_cu_dev_new(GKYL_DOUBLE, sz[i], vol);
+      for (long j = 0; j < vol; ++j) {
+        double *p = gkyl_array_fetch(h[i], j);
+        for (int k = 0; k < sz[i]; ++k) {
+          p[k] = i == 7 ? 0.0 : 0.1 + 0.017 * (double)((j * 7 + k * 3 + i) % 29);
+        }
+      }
+      gkyl_array_copy(d[i], h[i]);
+    }
+    struct gkyl_dg_calc_pkpm_dist_vars *uh =
+      gkyl_dg_calc_pkpm_dist_vars_new(&pgrid, &cbasis, false);
+    struct gkyl_dg_calc_pkpm_dist_vars *ud = gkyl_dg_calc_pkpm_dist_vars_new(&pgrid, &cbasis, true);
+    gkyl_dg_calc_pkpm_dist_vars_mirror_force(
+      uh, &cloc, &ploc, h[0], h[1], h[2], h[3], h[8], h[9], h[10], h[11]
+    );
+    gkyl_dg_calc_pkpm_dist_vars_mirror_force(
+      ud, &cloc, &ploc, d[0], d[1], d[2], d[3], d[8], d[9], d[10], d[11]
+    );
+    gkyl_dg_calc_pkpm_dist_vars_div_ppar(uh, &cloc, &ploc, h[4], h[5], h[8], h[6], h[7]);
+    gkyl_dg_calc_pkpm_dist_vars_div_ppar(ud, &cloc, &ploc, d[4], d[5], d[8], d[6], d[7]);
+    struct gkyl_range er = ploc;
+    er.volume = 0;
+    gkyl_dg_calc_pkpm_dist_vars_mirror_force(
+      ud, &cloc, &er, d[0], d[1], d[2], d[3], d[8], d[9], d[10], d[11]
+    );
+    gkyl_dg_calc_pkpm_dist_vars_div_ppar(ud, &cloc, &er, d[4], d[5], d[8], d[6], d[7]);
+    const int outs[3] = {10, 11, 7};
+    for (int o = 0; o < 3; ++o) {
+      int f = outs[o];
+      const struct gkyl_range *r = f < 8 ? &cloc : &ploc;
+      struct gkyl_array *got = mkarr(h[f]->ncomp, h[f]->size);
+      gkyl_array_copy(got, d[f]);
+      struct gkyl_range_iter it;
+      gkyl_range_iter_init(&it, r);
+      while (gkyl_range_iter_next(&it)) {
+        long l = gkyl_range_idx(r, it.idx);
+        const double *w = gkyl_array_cfetch(h[f], l), *g = gkyl_array_cfetch(got, l);
+        for (size_t k = 0; k < h[f]->ncomp; ++k) {
+          TEST_CHECK(fabs(g[k] - w[k]) <= 1e-12 * (1.0 + fabs(w[k])));
+          TEST_MSG(
+            "cfg=%d (cdim=%d p=%d ten=%d) arr=%d loc=%ld k=%zu got=%.17g want=%.17g diff=%.3e", c,
+            cdim, order, tensor, f, l, k, g[k], w[k], fabs(g[k] - w[k])
+          );
+        }
+      }
+      gkyl_array_release(got);
+    }
+    gkyl_dg_calc_pkpm_dist_vars_release(ud);
+    gkyl_dg_calc_pkpm_dist_vars_release(uh);
+    for (int i = 0; i < 12; ++i) {
+      gkyl_array_release(d[i]);
+      gkyl_array_release(h[i]);
+    }
+  }
+}
+#endif
+
 TEST_LIST = {
   {"div_ppar_uniform_1x1v_p1", test_div_ppar_uniform_1x1v_p1},
   {"dist_vars_new_2x2v_p1", test_dist_vars_new_2x2v_p1},
+#ifdef GKYL_HAVE_CUDA
+  {"dist_vars_gpu_parity_dev", test_dist_vars_gpu_parity_dev},
+#endif
   {NULL, NULL}
 };

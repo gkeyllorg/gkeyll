@@ -175,8 +175,17 @@ gkyl_dg_vlasov_inew(const struct gkyl_dg_vlasov_inp *inp)
     vlasov->conf_flux_surf = gkyl_array_acquire(inp->conf_flux_surf);
   }
   vlasov->vel_flux_surf = gkyl_array_acquire(inp->vel_flux_surf);
-  vlasov->f_no_J = gkyl_array_acquire(inp->f_no_J);
+  vlasov->f_no_J = inp->f_no_J ? gkyl_array_acquire(inp->f_no_J) : 0;
 
+  vlasov->b_type = gkyl_basis_phase_kernel_type(inp->conf_basis, inp->phase_basis);
+  vlasov->poly_order = poly_order;
+  vlasov->model_id = inp->model_id;
+  vlasov->hamil_id = inp->hamil_id;
+  vlasov->has_E = inp->has_E;
+  vlasov->has_phi = inp->has_phi;
+  vlasov->has_B = inp->has_B;
+  vlasov->has_rad = inp->has_rad;
+  vlasov->use_lo = inp->use_lo;
   vlasov->eqn.num_equations = 1;
   vlasov->eqn.vol_term = vlasov_vol;
   vlasov->eqn.surf_term = surf;

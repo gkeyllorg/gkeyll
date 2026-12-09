@@ -10,6 +10,7 @@
 struct gkyl_nodal_ops {
   struct gkyl_array *nodes;
   int poly_order;
+  enum gkyl_basis_type basis_type;
 };
 
 /**

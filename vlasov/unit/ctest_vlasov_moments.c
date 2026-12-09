@@ -33,6 +33,10 @@
 #include <gkyl_eqn_type.h>
 #include <gkyl_gauss_quad_data.h>
 #include <gkyl_mom_calc.h>
+#include <gkyl_mom_calc_priv.h>
+#include <gkyl_mom_vlasov_hyb_p1_priv.h>
+#include <gkyl_mom_vlasov_lowd_ser_p2_priv.h>
+#include <gkyl_mom_vlasov_ser_p2_priv.h>
 #include <gkyl_mom_vlasov.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
@@ -1018,6 +1022,243 @@ t_3x3v_ser_p1_uni_gpu(void)
 {
   test_moments(3, 3, 1, false, false, true);
 }
+
+static double
+mom_fast_rel_l2(const struct gkyl_array *a, const struct gkyl_array *b, const struct gkyl_range *r)
+{
+  double num = 0.0, den = 0.0;
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, r);
+  while (gkyl_range_iter_next(&it)) {
+    long loc = gkyl_range_idx(r, it.idx);
+    const double *pa = gkyl_array_cfetch(a, loc), *pb = gkyl_array_cfetch(b, loc);
+    for (size_t k = 0; k < a->ncomp; ++k) {
+      double d = pa[k] - pb[k];
+      num += d * d;
+      den += pb[k] * pb[k];
+    }
+  }
+  return den > 0.0 ? sqrt(num / den) : sqrt(num);
+}
+
+struct mom_fast_ctx {
+  int cdim, vdim;
+  struct gkyl_rect_grid pgrid, cgrid, vgrid;
+  struct gkyl_range pr, pr_e, cr, cr_e, vr, vr_e;
+  struct gkyl_basis cb, vb, pb;
+  struct gkyl_vlasov_velocity_map *vm_h, *vm_d;
+  struct gkyl_array *ham_h, *ham_d, *ginv_h, *f_h, *f_d;
+};
+
+static void
+mom_fast_ctx_init(struct mom_fast_ctx *c, int cdim, int vdim, int poly, bool hybrid)
+{
+  int pdim = cdim + vdim;
+  c->cdim = cdim;
+  c->vdim = vdim;
+  double lo[5], hi[5];
+  int cells[5], pgh[5] = {0}, cgh[2] = {1, 1}, vgh[3] = {0};
+  for (int d = 0; d < pdim; ++d) {
+    lo[d] = d < cdim ? 0.0 : -3.0;
+    hi[d] = d < cdim ? 1.0 : 3.0;
+    cells[d] = d < cdim ? 3 : 2;
+    pgh[d] = d < cdim ? 1 : 0;
+  }
+  gkyl_rect_grid_init(&c->pgrid, pdim, lo, hi, cells);
+  gkyl_rect_grid_init(&c->cgrid, cdim, lo, hi, cells);
+  gkyl_rect_grid_init(&c->vgrid, vdim, lo + cdim, hi + cdim, cells + cdim);
+  gkyl_create_grid_ranges(&c->pgrid, pgh, &c->pr_e, &c->pr);
+  gkyl_create_grid_ranges(&c->cgrid, cgh, &c->cr_e, &c->cr);
+  gkyl_create_grid_ranges(&c->vgrid, vgh, &c->vr_e, &c->vr);
+  if (hybrid) {
+    gkyl_cart_modal_tensor(&c->cb, cdim, 1);
+    gkyl_cart_modal_tensor(&c->vb, vdim, 2);
+    gkyl_cart_modal_hybrid(&c->pb, cdim, vdim);
+  } else {
+    gkyl_cart_modal_serendip(&c->cb, cdim, poly);
+    gkyl_cart_modal_serendip(&c->vb, vdim, poly);
+    gkyl_cart_modal_serendip(&c->pb, pdim, poly);
+  }
+  struct gkyl_vlasov_velocity_map_inp vinp[GKYL_MAX_CDIM] = {0};
+  c->vm_h = gkyl_vlasov_velocity_map_new(&c->vgrid, &c->vr, &c->vb, vinp, false, false);
+  c->vm_d = gkyl_vlasov_velocity_map_new(&c->vgrid, &c->vr, &c->vb, vinp, false, true);
+  c->ham_h = mkarr(false, c->vb.num_basis, c->vr.volume);
+  c->ginv_h = mkarr(false, c->vb.num_basis, c->vr.volume);
+  gkyl_dg_vlasov_calc_hamil(
+    &c->vgrid, &c->vb, &c->vr, GKYL_MODEL_DEFAULT, c->vm_h, c->ham_h, c->ginv_h, false
+  );
+  c->ham_d = gkyl_array_copy(mkarr(true, c->vb.num_basis, c->vr.volume), c->ham_h);
+  c->f_h = mkarr(false, c->pb.num_basis, c->pr_e.volume);
+  for (size_t i = 0; i < c->f_h->size * c->f_h->ncomp; ++i) {
+    ((double *)c->f_h->data)[i] = 1.0 + 0.02 * sin(0.13 * (double)(i + 1));
+  }
+  c->f_d = gkyl_array_copy(mkarr(true, c->pb.num_basis, c->pr_e.volume), c->f_h);
+}
+
+static void
+mom_fast_ctx_release(struct mom_fast_ctx *c)
+{
+  gkyl_array_release(c->f_d);
+  gkyl_array_release(c->f_h);
+  gkyl_array_release(c->ham_d);
+  gkyl_array_release(c->ginv_h);
+  gkyl_array_release(c->ham_h);
+  gkyl_vlasov_velocity_map_release(c->vm_d);
+  gkyl_vlasov_velocity_map_release(c->vm_h);
+}
+
+static void
+check_mom_ser_p2_fast_case(int cdim, int vdim)
+{
+  struct mom_fast_ctx c;
+  mom_fast_ctx_init(&c, cdim, vdim, 2, false);
+  const enum gkyl_distribution_moments moms[] = {
+    GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_M2, GKYL_F_MOMENT_M2IJ, GKYL_F_MOMENT_M0M1M2
+  };
+  for (int m = 0; m < 6; ++m) {
+    bool is_int = (m == 5);
+    enum gkyl_distribution_moments mt = is_int ? GKYL_F_MOMENT_M0M1M2 : moms[m];
+    struct gkyl_mom_vlasov_inp minp = {0};
+    minp.conf_basis = &c.cb;
+    minp.phase_basis = &c.pb;
+    minp.vel_range = &c.vr;
+    minp.vel_map = c.vm_h;
+    minp.hamil_range = &c.vr;
+    minp.hamil = c.ham_h;
+    minp.model_id = GKYL_MODEL_DEFAULT;
+    minp.hamil_id = GKYL_HAMIL_VEL_SPARSE;
+    minp.mom_type = mt;
+    struct gkyl_mom_type *mtype = is_int ? gkyl_int_mom_vlasov_inew(&minp) :
+                                           gkyl_mom_vlasov_inew(&minp);
+    gkyl_mom_calc *mc = gkyl_mom_calc_new(&c.pgrid, mtype, false);
+    int nc = is_int ? mtype->num_mom : mtype->num_mom * c.cb.num_basis;
+    struct gkyl_array *ref = mkarr(false, nc, c.cr_e.volume),
+                      *out_d = mkarr(true, nc, c.cr_e.volume);
+    gkyl_mom_calc_advance(mc, &c.pr, &c.cr, c.f_h, ref);
+    if (vdim == 3) {
+      TEST_CHECK(gkyl_mom_vlasov_ser_p2_supported(
+        &c.cb, &c.pb, GKYL_MODEL_DEFAULT, GKYL_HAMIL_VEL_SPARSE, c.vm_d, mt, is_int, 0.0, 0.0, true
+      ));
+      struct gkyl_mom_vlasov_ser_p2_cfg cfg = {c.pgrid, c.vr, c.vr, c.vm_d,
+                                               c.ham_d, cdim, mt,   is_int};
+      gkyl_mom_vlasov_ser_p2_advance_cu(&cfg, &c.pr, &c.cr, c.f_d, out_d);
+    } else {
+      TEST_CHECK(gkyl_mom_vlasov_lowd_ser_p2_supported(
+        &c.cb, &c.pb, GKYL_MODEL_DEFAULT, GKYL_HAMIL_VEL_SPARSE, c.vm_d, mt, is_int, 0.0, 0.0, true
+      ));
+      struct gkyl_mom_vlasov_lowd_ser_p2_cfg cfg = {c.pgrid, c.vr, c.vr, c.vm_d,
+                                                    c.ham_d, cdim, mt,   is_int};
+      gkyl_mom_vlasov_lowd_ser_p2_advance_cu(&cfg, &c.pr, &c.cr, c.f_d, out_d);
+    }
+    struct gkyl_array *out_g = gkyl_array_copy(mkarr(false, nc, c.cr_e.volume), out_d);
+    TEST_CHECK(mom_fast_rel_l2(out_g, ref, &c.cr) < 1e-12);
+    gkyl_array_release(out_g);
+    gkyl_array_release(out_d);
+    gkyl_array_release(ref);
+    gkyl_mom_calc_release(mc);
+    gkyl_mom_type_release(mtype);
+  }
+  mom_fast_ctx_release(&c);
+}
+
+static void
+test_vlasov_moments_ser_p2_fast_dev(void)
+{
+  check_mom_ser_p2_fast_case(1, 2);
+  check_mom_ser_p2_fast_case(2, 2);
+  check_mom_ser_p2_fast_case(1, 3);
+  check_mom_ser_p2_fast_case(2, 3);
+}
+
+static void
+test_vlasov_moments_hyb_p1_and_fast_dev(void)
+{
+  const int hyb_dims[3][2] = {{1, 2}, {2, 2}, {2, 3}};
+  for (int t = 0; t < 3; ++t) {
+    struct mom_fast_ctx c;
+    mom_fast_ctx_init(&c, hyb_dims[t][0], hyb_dims[t][1], 1, true);
+    TEST_CHECK(gkyl_mom_vlasov_hyb_p1_supported(
+      &c.cb, &c.pb, GKYL_MODEL_DEFAULT, GKYL_HAMIL_VEL_SPARSE, 0, GKYL_F_MOMENT_M0, false, 0.0, 0.0,
+      true
+    ));
+    struct gkyl_mom_vlasov_hyb_p1_cfg hcfg = {0};
+    hcfg.phase_grid = c.pgrid;
+    hcfg.vel_range = c.vr;
+    hcfg.cdim = c.cdim;
+    hcfg.vdim = c.vdim;
+    hcfg.num_conf_basis = c.cb.num_basis;
+    hcfg.mom_type = GKYL_F_MOMENT_M0;
+    hcfg.vol_fact = 1.0;
+    for (int d = 0; d < c.vdim; ++d) {
+      hcfg.vol_fact *= 0.5 * c.pgrid.dx[c.cdim + d];
+    }
+    TEST_CHECK(gkyl_mom_vlasov_hyb_p1_idx_table(&c.cb, &c.pb, hcfg.idx_c0));
+    struct gkyl_mom_vlasov_inp minp = {0};
+    minp.conf_basis = &c.cb;
+    minp.phase_basis = &c.pb;
+    minp.vel_range = &c.vr;
+    minp.vel_map = c.vm_h;
+    minp.hamil_range = &c.vr;
+    minp.hamil = c.ham_h;
+    minp.model_id = GKYL_MODEL_DEFAULT;
+    minp.hamil_id = GKYL_HAMIL_VEL_SPARSE;
+    minp.mom_type = GKYL_F_MOMENT_M0;
+    struct gkyl_mom_type *mtype = gkyl_mom_vlasov_inew(&minp);
+    gkyl_mom_calc *mc = gkyl_mom_calc_new(&c.pgrid, mtype, false);
+    struct gkyl_array *ref = mkarr(false, c.cb.num_basis, c.cr_e.volume);
+    struct gkyl_array *out_d = mkarr(true, c.cb.num_basis, c.cr_e.volume);
+    gkyl_mom_calc_advance(mc, &c.pr, &c.cr, c.f_h, ref);
+    gkyl_mom_vlasov_hyb_p1_advance_cu(&hcfg, &c.pr, &c.cr, c.f_d, out_d);
+    struct gkyl_array *out_g = gkyl_array_copy(mkarr(false, c.cb.num_basis, c.cr_e.volume), out_d);
+    TEST_CHECK(mom_fast_rel_l2(out_g, ref, &c.cr) < 1e-12);
+    gkyl_array_release(out_g);
+    gkyl_array_release(out_d);
+    gkyl_array_release(ref);
+    gkyl_mom_calc_release(mc);
+    gkyl_mom_type_release(mtype);
+    mom_fast_ctx_release(&c);
+  }
+
+  // mom_calc_fast positive activation & parity (1x3v ser p=1 M0M1M2).
+  struct mom_fast_ctx c;
+  mom_fast_ctx_init(&c, 1, 3, 1, false);
+  struct gkyl_mom_vlasov_inp minp = {0};
+  minp.conf_basis = &c.cb;
+  minp.phase_basis = &c.pb;
+  minp.vel_range = &c.vr;
+  minp.vel_map = c.vm_h;
+  minp.hamil_range = &c.vr;
+  minp.hamil = c.ham_h;
+  minp.model_id = GKYL_MODEL_DEFAULT;
+  minp.hamil_id = GKYL_HAMIL_VEL_SPARSE;
+  minp.mom_type = GKYL_F_MOMENT_M0M1M2;
+  struct gkyl_mom_type *mth = gkyl_mom_vlasov_inew(&minp);
+  gkyl_mom_calc *mch = gkyl_mom_calc_new(&c.pgrid, mth, false);
+  minp.vel_map = c.vm_d;
+  minp.hamil = c.ham_d;
+  minp.use_gpu = true;
+  struct gkyl_mom_type *mtd = gkyl_mom_vlasov_inew(&minp);
+  gkyl_mom_calc *mcd = gkyl_mom_calc_new(&c.pgrid, mtd, true);
+#ifndef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  TEST_CHECK(gkyl_mom_calc_is_fast_cu(mcd));
+#else
+  TEST_CHECK(!gkyl_mom_calc_is_fast_cu(mcd));
+#endif
+  int nc = mth->num_mom * c.cb.num_basis;
+  struct gkyl_array *mh = mkarr(false, nc, c.cr_e.volume), *md = mkarr(true, nc, c.cr_e.volume);
+  gkyl_mom_calc_advance(mch, &c.pr, &c.cr, c.f_h, mh);
+  gkyl_mom_calc_advance(mcd, &c.pr, &c.cr, c.f_d, md);
+  struct gkyl_array *mg = gkyl_array_copy(mkarr(false, nc, c.cr_e.volume), md);
+  TEST_CHECK(mom_fast_rel_l2(mg, mh, &c.cr) < 1e-12);
+  gkyl_array_release(mg);
+  gkyl_array_release(md);
+  gkyl_array_release(mh);
+  gkyl_mom_calc_release(mcd);
+  gkyl_mom_type_release(mtd);
+  gkyl_mom_calc_release(mch);
+  gkyl_mom_type_release(mth);
+  mom_fast_ctx_release(&c);
+}
 #endif
 
 TEST_LIST = {
@@ -1072,6 +1313,8 @@ TEST_LIST = {
   {"mom_2x2v_ser_p2_nonuniform_gpu", t_2x2v_ser_p2_non_gpu},
   {"mom_2x2v_tensor_p2_uniform_gpu", t_2x2v_ten_p2_uni_gpu},
   {"mom_2x2v_tensor_p2_nonuniform_gpu", t_2x2v_ten_p2_non_gpu},
+  {"vlasov_moments_ser_p2_fast_dev", test_vlasov_moments_ser_p2_fast_dev},
+  {"vlasov_moments_hyb_p1_and_fast_dev", test_vlasov_moments_hyb_p1_and_fast_dev},
 #endif
   {NULL, NULL}
 };

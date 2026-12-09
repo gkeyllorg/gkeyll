@@ -100,6 +100,22 @@ ifdef USING_NVCC
 ../$(BUILD_DIR)/moments/$(KERNELS_DIR)/fem_poisson/%.c.o : $(KERNELS_DIR)/fem_poisson/%.c
 	$(MKDIR_P) $(dir $@)
 	$(CC) $(CFLAGS) $(NVCC_FLAGS) $(INCS) -c $< -o $@
+
+# Self-contained non-RDC fast kernels (no cross-TU device calls): compiling with -rdc=false
+# avoids relocatable-device-code register/stack inflation (STACK:0 LOCAL:0 on sm_80) while
+# linking cleanly into libg0moments.so.
+#
+# Only wave_geom_cu.cu qualifies: it is host-only (no kernels, no __device__ symbols) and
+# just builds/copies the geometry array. The wv_{euler,maxwell,ten_moment}_cu.cu TUs *must*
+# stay -rdc=true: they only store __device__ function pointers (waves_func, qfluct_func,
+# flux_jump, ...) into the device eqn struct, and those pointers are called indirectly from
+# wave_prop's kernels in another TU. Built with -rdc=false they still pass the cuobjdump
+# STACK:0/LOCAL:0 audit, but the registered static kernels are not device-linkable and the
+# wv_euler_dev unit test dies with "CUDA error: an illegal memory access was encountered".
+NVCC_NORDC_FLAGS = $(filter-out -dc -rdc=true,$(NVCC_FLAGS)) -rdc=false
+../$(BUILD_DIR)/moments/zero/wave_geom_cu.cu.o ../$(BUILD_DIR)/moments/zero/fem_poisson_fast_cu.cu.o : ../$(BUILD_DIR)/moments/zero/%.cu.o : zero/%.cu
+	$(MKDIR_P) $(dir $@)
+	$(CC) -c $(CFLAGS) $(NVCC_NORDC_FLAGS) $(INCS) $< -o $@
 endif
 
 # build lib

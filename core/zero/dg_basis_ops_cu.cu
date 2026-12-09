@@ -1,6 +1,7 @@
 /* -*- c++ -*- */
 
 extern "C" {
+#include <gkyl_alloc.h>
 #include <gkyl_util.h>
 #include <gkyl_dg_basis_ops.h>
 #include <gkyl_dg_basis_ops_priv.h>
@@ -47,7 +48,14 @@ gkyl_dg_basis_ops_eval_array_at_coord_comp_cu(
   const struct gkyl_rect_grid *grid, const struct gkyl_range *rng, double *out
 )
 {
-  gkyl_dg_basis_ops_eval_array_at_coord_comp_cu_ker_eval<<<1, 1>>>(
+  // An empty range is a clean no-op: never launch a kernel for it.
+  if (!arr || !coord || !basis || !grid || !rng || !out || rng->volume <= 0) {
+    return;
+  }
+  if (gkyl_dg_basis_ops_eval_array_at_coord_comp_fast_cu(arr, coord, basis, grid, rng, out)) {
+    return;
+  }
+  gkyl_dg_basis_ops_eval_array_at_coord_comp_cu_ker_eval<<<1, 1, 0, gkyl_cu_active_stream()>>>(
     arr->on_dev, coord, basis, *grid, *rng, out
   );
 }

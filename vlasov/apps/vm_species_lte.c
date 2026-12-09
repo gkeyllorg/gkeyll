@@ -9,8 +9,19 @@ vm_species_lte_init(
 {
   int cdim = app->cdim, vdim = app->vdim;
 
-  // allocate moments needed for lte update
+  // Collision frequencies can need LTE moments without projecting a distribution.
   vm_species_moment_init(app, vms, &lte->moms, GKYL_F_MOMENT_LTE, false);
+
+  lte->correct_all_moms = corr_inp.correct_all_moms;
+  // Keep correction-status channels even when there is no distribution consumer.
+  lte->num_corr_channels = 0;
+  lte->corr_channel_diag = vm_species_lte_add_corr_channel(lte, "lte");
+
+  bool needs_distribution = vms->info.collisions.collision_id == GKYL_BGK_COLLISIONS ||
+                            (!vms->info.is_static && vms->info.correct.output_f_lte);
+  if (!needs_distribution) {
+    return;
+  }
 
   struct gkyl_vlasov_lte_proj_on_basis_inp inp_proj = {
     .phase_grid = &vms->grid,
@@ -38,7 +49,6 @@ vm_species_lte_init(
   };
   lte->proj_lte = gkyl_vlasov_lte_proj_on_basis_inew(&inp_proj);
 
-  lte->correct_all_moms = corr_inp.correct_all_moms;
   // corr_inp arrives with defaults already applied by the caller (vm_species_init).
   int max_iter = corr_inp.max_iter;
   double iter_eps = corr_inp.iter_eps;
@@ -71,14 +81,11 @@ vm_species_lte_init(
       .max_iter = max_iter,
       .eps = iter_eps,
       .use_last_converged = use_last_converged,
+      .proj_lte = lte->proj_lte, // same inputs: share its quadrature buffers
     };
     lte->n_iter = 0;
     lte->corr_lte = gkyl_vlasov_lte_correct_inew(&inp_corr);
   }
-
-  // Correction status of the LTE diagnostic; other users (e.g. BGK) add their own.
-  lte->num_corr_channels = 0;
-  lte->corr_channel_diag = vm_species_lte_add_corr_channel(lte, "lte");
 
   lte->f_lte = mkarr(app->use_gpu, vms->basis.num_basis, vms->local_ext.volume);
 }
@@ -258,13 +265,14 @@ vm_species_lte_write_corr_status(gkyl_vlasov_app *app, struct vm_species *vms)
 void
 vm_species_lte_release(const struct gkyl_vlasov_app *app, const struct vm_lte *lte)
 {
-  gkyl_array_release(lte->f_lte);
-
   vm_species_moment_release(app, &lte->moms);
 
-  gkyl_vlasov_lte_proj_on_basis_release(lte->proj_lte);
-  if (lte->correct_all_moms) {
-    gkyl_vlasov_lte_correct_release(lte->corr_lte);
+  if (lte->f_lte) {
+    gkyl_array_release(lte->f_lte);
+    if (lte->correct_all_moms) {
+      gkyl_vlasov_lte_correct_release(lte->corr_lte);
+    }
+    gkyl_vlasov_lte_proj_on_basis_release(lte->proj_lte);
   }
   for (int c = 0; c < lte->num_corr_channels; ++c) {
     gkyl_dynvec_release(lte->corr_channels[c].stats);

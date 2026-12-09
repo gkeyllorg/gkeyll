@@ -16,19 +16,43 @@ gkyl_dg_vlasov_calc_hamil(
   struct gkyl_array *hamil_inv, bool use_gpu
 )
 {
-#ifdef GKYL_HAVE_CUDA
-  if (use_gpu) {
-    gkyl_dg_vlasov_calc_hamil_cu(
-      vel_grid, vel_basis, vel_range, model_id, vel_map, hamil, hamil_inv
-    );
-    return;
-  }
-#endif
-
   // The velocity map is required: the kernels always evaluate the velocity
   // coordinate from the stored map (identity map for uniform grids).
   assert(vel_map);
+
   const struct gkyl_array *vmap = vel_map->vmap;
+  struct gkyl_array *hamil_dst = hamil;
+  struct gkyl_array *hamil_inv_dst = hamil_inv;
+  bool host_init_for_gpu = false;
+
+#ifdef GKYL_HAVE_CUDA
+  if (use_gpu) {
+    if (vel_range->volume <= 0) {
+      return;
+    }
+    if (!vel_map->vmap_host) {
+      gkyl_dg_vlasov_calc_hamil_cu(
+        vel_grid, vel_basis, vel_range, model_id, vel_map, hamil, hamil_inv
+      );
+      return;
+    }
+    // Compute the velocity-grid Hamiltonian on host (mirroring gkyl_vlasov_velocity_map_new)
+    // and copy to device. This avoids launching the RDC indirect-call GPU kernel at app_new,
+    // keeping CU_LIMIT_STACK_SIZE at the 1024 B CUDA default (-0.16 GiB H100 / -0.15 GiB A100).
+    host_init_for_gpu = true;
+    vmap = vel_map->vmap_host;
+    hamil_dst = gkyl_array_new(hamil->type, hamil->ncomp, hamil->size);
+    hamil_inv_dst = gkyl_array_new(hamil_inv->type, hamil_inv->ncomp, hamil_inv->size);
+    if ((size_t)vel_range->volume < hamil->size) {
+      gkyl_array_copy(hamil_dst, hamil);
+    }
+    if ((size_t)vel_range->volume < hamil_inv->size) {
+      gkyl_array_copy(hamil_inv_dst, hamil_inv);
+    }
+  }
+#else
+  (void)use_gpu;
+#endif
 
   int vdim = vel_basis->ndim;
   int poly_order = vel_basis->poly_order;
@@ -56,8 +80,15 @@ gkyl_dg_vlasov_calc_hamil(
     gkyl_rect_grid_cell_center(vel_grid, iter.idx, xc);
     long vidx = gkyl_range_idx(vel_range, iter.idx);
 
-    double *hamil_d = gkyl_array_fetch(hamil, vidx);
-    double *hamil_inv_d = gkyl_array_fetch(hamil_inv, vidx);
+    double *hamil_d = gkyl_array_fetch(hamil_dst, vidx);
+    double *hamil_inv_d = gkyl_array_fetch(hamil_inv_dst, vidx);
     calc_hamil(xc, vel_grid->dx, vmap ? gkyl_array_cfetch(vmap, vidx) : 0, hamil_d, hamil_inv_d);
+  }
+
+  if (host_init_for_gpu) {
+    gkyl_array_copy(hamil, hamil_dst);
+    gkyl_array_copy(hamil_inv, hamil_inv_dst);
+    gkyl_array_release(hamil_dst);
+    gkyl_array_release(hamil_inv_dst);
   }
 }

@@ -18,6 +18,12 @@ gkyl_prim_lbo_pkpm_calc_new(
   struct gkyl_prim_lbo_type *prim; // LBO primitive moments type
   prim = gkyl_prim_lbo_pkpm_new(cbasis, pbasis, conf_rng, use_gpu);
   struct gkyl_prim_lbo_calc *calc = gkyl_prim_lbo_calc_new(grid, prim, use_gpu);
+#ifdef GKYL_HAVE_CUDA
+  if (use_gpu) {
+    extern void gkyl_prim_lbo_pkpm_calc_set_advance_cu(struct gkyl_prim_lbo_calc *);
+    gkyl_prim_lbo_pkpm_calc_set_advance_cu(calc);
+  }
+#endif
   // Since calc now has pointer to specific type, decrease reference counter of type
   // so that eventual gkyl_prim_lbo_calc_release method on calculator deallocates specific type data
   gkyl_prim_lbo_type_release(prim);

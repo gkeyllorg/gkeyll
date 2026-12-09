@@ -42,6 +42,11 @@ struct gkyl_dg_calc_pkpm_em_coupling {
   pkpm_em_coupling_set_t pkpm_em_coupling_set; // kernel for setting matrices for linear solve
   pkpm_em_coupling_copy_t pkpm_em_coupling_copy; // kernel for copying solution to output
 
+  bool use_fast_cu; // true if the -rdc=false direct-dispatch path handles this basis
+  int cdim; // configuration space dimensionality (host dispatch key)
+  int poly_order; // polynomial order (host dispatch key)
+  enum gkyl_basis_type b_type; // basis type (host dispatch key)
+
   bool
     pkpm_field_static; // bool to determine if we are updating the self-consistent EM fields (dE/dt)
 

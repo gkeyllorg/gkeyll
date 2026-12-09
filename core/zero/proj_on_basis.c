@@ -4,6 +4,7 @@
 #include <gkyl_alloc.h>
 #include <gkyl_array.h>
 #include <gkyl_gauss_quad_data.h>
+#include <gkyl_mat.h>
 #include <gkyl_proj_on_basis.h>
 #include <gkyl_range.h>
 
@@ -19,6 +20,8 @@ struct gkyl_proj_on_basis {
   struct gkyl_array *ordinates; // ordinates for quadrature
   struct gkyl_array *weights; // weights for quadrature
   struct gkyl_array *basis_at_ords; // basis functions at ordinates
+  // Quadrature matrix: weights[imu]*basis_k(ordinate imu), column-major tot_quad x num_basis.
+  double *wbasis;
 
   proj_on_basis_c2p_t c2p; // Function transformin comp to phys coords.
   void *c2p_ctx; // Context for the c2p mapping.
@@ -136,6 +139,16 @@ gkyl_proj_on_basis_inew(const struct gkyl_proj_on_basis_inp *inp)
     inp->basis->eval(gkyl_array_fetch(up->ordinates, n), gkyl_array_fetch(up->basis_at_ords, n));
   }
 
+  // ... and weighted by the quadrature weights, as the matrix of the projection.
+  int num_basis = inp->basis->num_basis;
+  up->wbasis = gkyl_malloc(sizeof(double[tot_quad * num_basis]));
+  const double *wgt = up->weights->data, *bao = up->basis_at_ords->data;
+  for (int k = 0; k < num_basis; ++k) {
+    for (int imu = 0; imu < tot_quad; ++imu) {
+      up->wbasis[k * tot_quad + imu] = wgt[imu] * bao[k + num_basis * imu];
+    }
+  }
+
   return up;
 }
 
@@ -195,6 +208,9 @@ gkyl_proj_on_basis_quad(
   }
 }
 
+// Cells projected per matrix-matrix product in gkyl_proj_on_basis_advance.
+#define PROJ_ON_BASIS_BATCH 256
+
 void
 gkyl_proj_on_basis_advance(
   const struct gkyl_proj_on_basis *up, double tm, const struct gkyl_range *update_range,
@@ -204,26 +220,69 @@ gkyl_proj_on_basis_advance(
   double xc[GKYL_MAX_DIM], xmu[GKYL_MAX_DIM];
 
   int num_ret_vals = up->num_ret_vals;
+  int num_basis = up->num_basis;
   int tot_quad = up->tot_quad;
-  struct gkyl_array *fun_at_ords = gkyl_array_new(GKYL_DOUBLE, num_ret_vals, tot_quad);
+  int ncoeff = num_ret_vals * num_basis; // leading components of arr set in each cell
+  // Components written per cell. A caller may project more values than the array holds
+  // (the serial loop wrote past the element, the next cell overwriting the excess, and past
+  // the array at its end): keep the leading ones, which is what every projected cell held.
+  int nwrite = (int)GKYL_MIN2((long)ncoeff, (long)arr->ncomp);
+
+  // The function is evaluated cell by cell and node by node, the order of a serial loop
+  // over the cells (callbacks may keep state), into the columns of a batch of cells:
+  //   fun (column-major, tot_quad x R, R = num_ret_vals*ncells): column c*num_ret_vals + n
+  //   holds component n at the nodes of cell c.
+  // The coefficients of the batch are then one product (BLAS dgemm),
+  //   coeff (column-major, num_basis x R) = wbasis^T * fun,
+  // whose columns c*num_ret_vals + n, n < num_ret_vals, are the coefficients of cell c,
+  // contiguous and laid out as in arr.
+  int max_cells = (int)GKYL_MIN2(PROJ_ON_BASIS_BATCH, GKYL_MAX2(update_range->volume, 1));
+  double *fun = gkyl_malloc(sizeof(double[tot_quad * num_ret_vals * max_cells]));
+  double *coeff = gkyl_malloc(sizeof(double[ncoeff * max_cells]));
+  double *fnode = gkyl_malloc(sizeof(double[num_ret_vals]));
+  long *lidx = gkyl_malloc(sizeof(long[max_cells]));
+
+  const struct gkyl_mat wmat = {.nr = tot_quad, .nc = num_basis, .data = up->wbasis};
 
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, update_range);
-
-  while (gkyl_range_iter_next(&iter)) {
-    gkyl_rect_grid_cell_center(&up->grid, iter.idx, xc);
-
-    for (int i = 0; i < tot_quad; ++i) {
-      log_to_comp(up->grid.ndim, gkyl_array_cfetch(up->ordinates, i), up->grid.dx, xc, xmu);
-      up->c2p(xmu, xmu, up->c2p_ctx);
-      up->eval(tm, xmu, gkyl_array_fetch(fun_at_ords, i), up->ctx);
+  bool more = gkyl_range_iter_next(&iter);
+  while (more) {
+    int ncells = 0;
+    for (; more && ncells < max_cells; more = gkyl_range_iter_next(&iter)) {
+      gkyl_rect_grid_cell_center(&up->grid, iter.idx, xc);
+      double *fun_c = &fun[ncells * num_ret_vals * tot_quad];
+      for (int i = 0; i < tot_quad; ++i) {
+        log_to_comp(up->grid.ndim, gkyl_array_cfetch(up->ordinates, i), up->grid.dx, xc, xmu);
+        up->c2p(xmu, xmu, up->c2p_ctx);
+        if (num_ret_vals == 1) {
+          up->eval(tm, xmu, &fun_c[i], up->ctx);
+        } else {
+          up->eval(tm, xmu, fnode, up->ctx);
+          for (int n = 0; n < num_ret_vals; ++n) {
+            fun_c[n * tot_quad + i] = fnode[n];
+          }
+        }
+      }
+      lidx[ncells] = gkyl_range_idx(update_range, iter.idx);
+      ncells += 1;
     }
 
-    long lidx = gkyl_range_idx(update_range, iter.idx);
-    gkyl_proj_on_basis_quad(up, fun_at_ords, gkyl_array_fetch(arr, lidx));
+    struct gkyl_mat fmat = {.nr = tot_quad, .nc = num_ret_vals * ncells, .data = fun};
+    struct gkyl_mat cmat = {.nr = num_basis, .nc = num_ret_vals * ncells, .data = coeff};
+    gkyl_mat_mm(1.0, 0.0, GKYL_TRANS, &wmat, GKYL_NO_TRANS, &fmat, &cmat, false);
+
+    if (nwrite > 0) {
+      for (int c = 0; c < ncells; ++c) {
+        memcpy(gkyl_array_fetch(arr, lidx[c]), &coeff[c * ncoeff], (size_t)nwrite * sizeof(double));
+      }
+    }
   }
 
-  gkyl_array_release(fun_at_ords);
+  gkyl_free(lidx);
+  gkyl_free(fnode);
+  gkyl_free(coeff);
+  gkyl_free(fun);
 }
 
 void
@@ -232,5 +291,6 @@ gkyl_proj_on_basis_release(struct gkyl_proj_on_basis *up)
   gkyl_array_release(up->ordinates);
   gkyl_array_release(up->weights);
   gkyl_array_release(up->basis_at_ords);
+  gkyl_free(up->wbasis);
   gkyl_free(up);
 }

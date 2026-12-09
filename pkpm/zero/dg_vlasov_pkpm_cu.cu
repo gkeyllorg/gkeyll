@@ -41,7 +41,7 @@ gkyl_vlasov_pkpm_set_auxfields_cu(
   const struct gkyl_dg_eqn *eqn, struct gkyl_dg_vlasov_pkpm_auxfields auxin
 )
 {
-  gkyl_vlasov_pkpm_set_auxfields_cu_kernel<<<1, 1>>>(
+  gkyl_vlasov_pkpm_set_auxfields_cu_kernel<<<1, 1, 0, gkyl_cu_active_stream()>>>(
     eqn, auxin.bvar->on_dev, auxin.bvar_surf->on_dev, auxin.pkpm_prim->on_dev,
     auxin.pkpm_prim_surf->on_dev, auxin.max_b->on_dev, auxin.pkpm_lax->on_dev, auxin.div_b->on_dev,
     auxin.pkpm_accel_vars->on_dev, auxin.g_dist_source->on_dev
@@ -122,7 +122,7 @@ gkyl_dg_vlasov_pkpm_cu_dev_new(
 )
 {
   struct dg_vlasov_pkpm *vlasov_pkpm =
-    (struct dg_vlasov_pkpm *)gkyl_malloc(sizeof(struct dg_vlasov_pkpm));
+    (struct dg_vlasov_pkpm *)gkyl_calloc(1, sizeof(struct dg_vlasov_pkpm));
 
   int cdim = cbasis->ndim, pdim = pbasis->ndim;
   int poly_order = cbasis->poly_order;

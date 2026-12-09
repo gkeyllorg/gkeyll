@@ -55,6 +55,8 @@
 #include <gkyl_mom_calc.h>
 #include <gkyl_mom_calc_bcorr.h>
 #include <gkyl_mom_vlasov.h>
+#include <gkyl_mom_vlasov_lowd_ser_p2_priv.h>
+#include <gkyl_mom_vlasov_ser_p2_priv.h>
 #include <gkyl_null_pool.h>
 #include <gkyl_prim_lbo_calc.h>
 #include <gkyl_prim_lbo_cross_calc.h>
@@ -107,6 +109,14 @@ struct vm_species_moment {
       struct gkyl_mom_type *mom_type; // Moment type.
       struct gkyl_mom_calc *mom_calc; // Moment calculator.
     };
+    struct {
+      struct gkyl_mom_vlasov_ser_p2_cfg
+        ser_p2_cfg; // Direct non-RDC CUDA 1x3v/2x3v ser p=2 moment config.
+    };
+    struct {
+      struct gkyl_mom_vlasov_lowd_ser_p2_cfg
+        lowd_ser_p2_cfg; // Direct non-RDC CUDA 1x2v/2x2v ser p=2 moment config.
+    };
   };
 
   // Moment specific pointers for the moment hamiltonian and it's range
@@ -115,6 +125,8 @@ struct vm_species_moment {
 
   bool is_vlasov_lte_moms;
   bool is_integrated; // =True means volume integrated moment.
+  bool use_ser_p2_fast; // =True uses direct non-RDC CUDA 1x3v/2x3v ser p=2 moment kernels.
+  bool use_lowd_ser_p2_fast; // =True uses direct non-RDC CUDA 1x2v/2x2v ser p=2 moment kernels.
 };
 
 // forward declare species struct
@@ -193,6 +205,7 @@ struct vm_lte_corr_channel {
 };
 
 struct vm_lte {
+  // Distribution storage and projectors are owned only for BGK or enabled LTE output.
   struct gkyl_array *f_lte;
 
   // LTE moments (n, V_drift, T/m) of the stored J_x J_v f, with the configuration-space
@@ -213,6 +226,22 @@ struct vm_lte {
   int num_corr_channels;
   struct vm_lte_corr_channel corr_channels[VM_LTE_MAX_CORR_CHANNELS];
   int corr_channel_diag; // Channel of the LTE diagnostic (vm_species_lte).
+};
+
+// Storage layout of collisionless velocity-space surface fluxes.
+enum vm_colless_vel_flux_mode {
+  VM_COLLESS_VEL_FLUX_EXT = 0, // Stock path: vel_flux_surf allocated on local_ext.volume.
+  VM_COLLESS_VEL_FLUX_LOCAL, // Direct split path: vel_flux_surf packed on local.volume.
+  VM_COLLESS_VEL_FLUX_NONE // Fused or disabled path: vel_flux_surf is NULL.
+};
+
+// Capabilities reported by the active collisionless solver path.
+struct vm_colless_caps {
+  enum vm_colless_vel_flux_mode vel_flux_mode; // Allocation mode for cls->vel_flux_surf.
+  bool supports_local_rhs; // True if rhs_func writes packed local_packed rhs safely.
+  bool overwrites_rhs; // True if rhs_func writes every local rhs cell (including 0 on skipped cells).
+  bool
+    overwrites_cflrate; // True if rhs_func writes every local cflrate cell (including 0 on skipped cells).
 };
 
 struct vm_collisionless {
@@ -252,6 +281,9 @@ struct vm_collisionless {
 
   struct gkyl_dg_eqn *eqn; // Vlasov equation object.
   struct gkyl_hyper_dg *slvr; // Vlasov solver.
+
+  struct vm_colless_caps caps; // Capabilities of the selected collisionless solver path.
+  int zero_flux_flags[2 * GKYL_MAX_DIM]; // Zero-flux flags on local boundary faces.
 
   void (*rhs_func)(
     gkyl_vlasov_app *app, struct vm_species *vms, struct vm_collisionless *cls,
@@ -520,6 +552,8 @@ struct vm_source {
 };
 
 // ---- kinetic and fluid aspect objects ----
+struct gkyl_array_rio_async;
+
 // species data
 struct vm_species {
   struct gkyl_vlasov_kinetic_species info; // data for species
@@ -535,6 +569,8 @@ struct vm_species {
   struct gkyl_job_pool *job_pool; // Job pool
   struct gkyl_rect_grid grid;
   struct gkyl_range local, local_ext; // local, local-ext phase-space ranges
+  struct gkyl_range local_packed; // Packed local phase-space range (0..local.volume-1).
+  struct gkyl_range fnew_range; // Range indexing fnew/rhs (local or local_packed).
   struct gkyl_range global, global_ext; // global, global-ext phase-space ranges
 
   struct gkyl_comm *comm; // communicator object for phase-space arrays
@@ -549,9 +585,14 @@ struct vm_species {
   struct gkyl_array *bc_buffer_lo_fixed,
     *bc_buffer_up_fixed; // fixed buffers for time independent BCs
 
-  struct gkyl_array *f_host; // Host-side distribution function for I/O on GPUs.
+  struct gkyl_array *f_host; // Host-side f for I/O on GPUs (vm_species_ensure_f_host).
   struct gkyl_array *cflrate_host; // Host-side cflrate for I/O on GPUs.
   bool write_cell_avg; // Boolean for only writing cell average of f.
+
+  // Asynchronous .gkyl writer, lazily created on the first eligible single-rank
+  // GPU write; runs that write no files never allocate it.
+  struct gkyl_array_rio_async *async_rio;
+  long n_async_writes; // Successful asynchronous write submissions.
 
   enum gkyl_field_id field_id; // Type of field equation.
   enum gkyl_model_id model_id; // type of Vlasov equation (e.g., non-relativistic vs. relativistic).
@@ -569,8 +610,9 @@ struct vm_species {
   struct gkyl_vlasov_position_map
     *pos_map; // Configuration-space mapping object (acquired reference to the app's pos_map).
 
-  struct gkyl_array *f_no_J; // Distribution function without velocity-space Jacobian.
-    // When using uniform velocity-space mesh, just stores the distribution function at that RK stage.
+  struct gkyl_array *f_no_J; // Distribution function without velocity-space Jacobian, or with
+    // both Jacobians divided out for output. NULL when both maps are the identity, where the
+    // stored distribution already is the physical one and is used directly.
 
   // Organization of the different equation objects and the required data.
   bool has_rad; // Do we have a radiation drag force?
@@ -649,7 +691,6 @@ struct vm_species {
   struct gkyl_range global_upper_ghost[GKYL_MAX_DIM];
 
   int num_init; // Number of initial condition functions.
-  struct vm_proj proj_init[GKYL_MAX_PROJ]; // projectors for initial conditions
 
   struct vm_lte lte; // object needed for the lte equilibrium
 
@@ -665,6 +706,11 @@ struct vm_species {
   struct vm_source src; // applied source
 
   double *omega_cfl;
+  bool skip_cflrate_clear; // True if collisionless RHS overwrites all local cflrate cells.
+  bool skip_rhs_clear; // True if collisionless RHS overwrites all local rhs cells safely.
+  bool use_fused_rk; // True if SSP-RK3 fuses step_f + Stage 2/3 combine3 + post-combine BC.
+  bool fnew_is_local; // True if fnew is allocated packed on local.volume (no ghosts).
+  const struct gkyl_array *m1i_fused_fin; // Non-NULL iff m1i.marr holds fused M1i for this fin.
 
   // Pointer to various functions selected at runtime.
   void (*apply_ic_func)(gkyl_vlasov_app *app, struct vm_species *vms, double tm);
@@ -676,17 +722,20 @@ struct vm_species {
     gkyl_vlasov_app *app, struct vm_species *vms, const struct gkyl_array *fin,
     struct gkyl_array *rhs, double dt
   );
-  void (*bc_func)(
-    gkyl_vlasov_app *app, const struct vm_species *vms, struct gkyl_array *f, double tcurr
-  );
+  void (*bc_func)(gkyl_vlasov_app *app, struct vm_species *vms, struct gkyl_array *f, double tcurr);
   void (*release_func)(const gkyl_vlasov_app *app, const struct vm_species *vms);
   void (*step_f_func)(struct gkyl_array *out, double dt, const struct gkyl_array *inp);
+  void (*step_f_to_func)(
+    struct vm_species *vms, struct gkyl_array *out, double dt, const struct gkyl_array *fin,
+    const struct gkyl_array *rhs
+  );
   void (*combine_func)(
     struct gkyl_array *out, double c1, const struct gkyl_array *arr1, double c2,
-    const struct gkyl_array *arr2, const struct gkyl_range *rng
+    const struct gkyl_array *arr2
   );
-  void (*copy_func)(
-    struct gkyl_array *out, const struct gkyl_array *inp, const struct gkyl_range *range
+  void (*combine3_rk_func)(
+    struct vm_species *vms, struct gkyl_array *out, double c1, const struct gkyl_array *arr1,
+    double c2, const struct gkyl_array *arr2, double c3, const struct gkyl_array *rhs
   );
   void (*write_func)(gkyl_vlasov_app *app, struct vm_species *vms, double tm, int frame);
   void (*write_lte_func)(gkyl_vlasov_app *app, struct vm_species *vms, double tm, int frame);
@@ -842,10 +891,7 @@ struct vm_fluid_species {
   void (*step_f_func)(struct gkyl_array *out, double dt, const struct gkyl_array *inp);
   void (*combine_func)(
     struct gkyl_array *out, double c1, const struct gkyl_array *arr1, double c2,
-    const struct gkyl_array *arr2, const struct gkyl_range *rng
-  );
-  void (*copy_func)(
-    struct gkyl_array *out, const struct gkyl_array *inp, const struct gkyl_range *range
+    const struct gkyl_array *arr2
   );
   // Function pointers for computing primitive/auxiliary variables,
   // and also write method, release method, and method for calculating integrated quantities.
@@ -1056,7 +1102,7 @@ void vlasov_species_step_f(
 
 /**
  * Combine RK buffers, out = c1*b1 + c2*b2, for each present aspect. The
- * stepper selects the buffers.
+ * stepper selects the buffers; out may be b1 but not b2.
  *
  * @param app Vlasov app object
  * @param sp Species container
@@ -1069,18 +1115,6 @@ void vlasov_species_step_f(
 void vlasov_species_combine(
   gkyl_vlasov_app *app, struct vlasov_species *sp, enum vm_rk_buf out, double c1, enum vm_rk_buf b1,
   double c2, enum vm_rk_buf b2
-);
-
-/**
- * Copy one RK buffer into another, out = inp, for each present aspect.
- *
- * @param app Vlasov app object
- * @param sp Species container
- * @param out Output buffer
- * @param inp Input buffer
- */
-void vlasov_species_copy_range(
-  gkyl_vlasov_app *app, struct vlasov_species *sp, enum vm_rk_buf out, enum vm_rk_buf inp
 );
 
 /**
@@ -1246,6 +1280,8 @@ void vlasov_species_write_lte_corr_status(gkyl_vlasov_app *app, struct vlasov_sp
  * @param fname File to read
  * @return Restart status
  */
+enum gkyl_array_rio_status vm_species_async_flush(const struct vm_species *vms, const char *what);
+
 struct gkyl_app_restart_status vlasov_species_from_file(
   gkyl_vlasov_app *app, struct vlasov_species *sp, const char *fname
 );
@@ -1470,7 +1506,8 @@ void vm_species_projection_release(const struct gkyl_vlasov_app *app, const stru
 /** vm_species_lte API */
 
 /**
- * Initialize species lte object.
+ * Initialize LTE moments and status; allocate distribution storage only for BGK or LTE output.
+ * The lte object must be zero-initialized.
  *
  * @param app Vlasov app object
  * @param s Species object
@@ -1588,6 +1625,15 @@ bool vm_species_has_gr_em_triad_coupling(
 void vm_species_collisionless_init(
   struct gkyl_vlasov_app *app, struct vm_species *vms, struct vm_collisionless *cls
 );
+
+/**
+ * Query capabilities of the species collisionless solver (vel_flux_surf
+ * allocation mode, packed local rhs support, and overwrite guarantees).
+ *
+ * @param cls Species collisionless object.
+ * @return Capability descriptor for the active collisionless path.
+ */
+struct vm_colless_caps vm_species_collisionless_caps(const struct vm_collisionless *cls);
 
 /**
  * Compute species applied acceleration term
@@ -2050,6 +2096,16 @@ void vm_species_source_release(const struct gkyl_vlasov_app *app, const struct v
 void vm_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm_species *s);
 
 /**
+ * Host copy of the distribution function for I/O, allocated on first use (on the
+ * host it is f itself). Idempotent.
+ *
+ * @param app Vlasov app object
+ * @param vms Species object
+ * @return Host array of the size and layout of vms->f
+ */
+struct gkyl_array *vm_species_ensure_f_host(const gkyl_vlasov_app *app, struct vm_species *vms);
+
+/**
  * Compute species initial conditions.
  *
  * @param app Vlasov app object
@@ -2057,6 +2113,21 @@ void vm_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm_
  * @param t0 Time for use in ICs
  */
 void vm_species_apply_ic(gkyl_vlasov_app *app, struct vm_species *species, double t0);
+
+/**
+ * Physical distribution f from a stored J_x*J_v*f over the local range, for output and
+ * diagnostics. On identity velocity and position maps the stored array already is the
+ * physical one and is returned unchanged; otherwise both Jacobians are divided out into
+ * the species' f_no_J buffer, which is returned (and overwritten by the next call).
+ *
+ * @param app Vlasov app object
+ * @param vms Species object
+ * @param Jf Stored distribution J_x*J_v*f (the species f, its LTE f or its source)
+ * @return Physical f (Jf itself or vms->f_no_J)
+ */
+const struct gkyl_array *vm_species_divide_jacob(
+  const gkyl_vlasov_app *app, const struct vm_species *vms, const struct gkyl_array *Jf
+);
 
 /**
  * Compute RHS from species distribution function
@@ -2101,7 +2172,23 @@ void vm_species_step_f(
 );
 
 /**
- * Combine for rk3 method.
+ * Forward-Euler update into a distinct output over the local range:
+ * out[local] = fin[local] + dt*rhs[fnew_range]. No-op for static species.
+ *
+ * @param vms Pointer to species.
+ * @param out Output array (extended layout).
+ * @param dt Time-step.
+ * @param fin Input state array (extended layout).
+ * @param rhs Input RHS array (indexed by vms->fnew_range).
+ */
+void vm_species_step_f_to(
+  struct vm_species *vms, struct gkyl_array *out, double dt, const struct gkyl_array *fin,
+  const struct gkyl_array *rhs
+);
+
+/**
+ * Combine for rk3 method, out = c1*arr1 + c2*arr2 over the whole arrays (the RK
+ * buffers, allocated over the extended range). out may alias arr1 but not arr2.
  *
  * @param species Pointer to species.
  * @param out Output array.
@@ -2109,24 +2196,51 @@ void vm_species_step_f(
  * @param arr1 Input array.
  * @param c2 Scaling factor.
  * @param arr2 Input array.
- * @param rng Range.
  */
 void vm_species_combine(
   struct vm_species *vms, struct gkyl_array *out, double c1, const struct gkyl_array *arr1,
-  double c2, const struct gkyl_array *arr2, const struct gkyl_range *rng
+  double c2, const struct gkyl_array *arr2
 );
 
 /**
- * Copy for rk3 method.
+ * Fused SSP-RK3 combine over the local range:
+ * out[local] = c1*arr1[local] + c2*arr2[local] + c3*rhs[fnew_range].
+ * out may alias arr1 or arr2. No-op for static species.
  *
- * @param species Pointer to species.
- * @param out Output array.
- * @param inp Input array.
- * @param range Range.
+ * @param vms Pointer to species.
+ * @param out Output array (extended layout).
+ * @param c1 Coefficient of arr1.
+ * @param arr1 First input state array (extended layout).
+ * @param c2 Coefficient of arr2.
+ * @param arr2 Second input state array (extended layout).
+ * @param c3 Coefficient of rhs.
+ * @param rhs Input RHS array (indexed by vms->fnew_range).
  */
-void vm_species_copy_range(
-  struct vm_species *vms, struct gkyl_array *out, const struct gkyl_array *inp,
-  const struct gkyl_range *range
+void vm_species_combine3_rk(
+  struct vm_species *vms, struct gkyl_array *out, double c1, const struct gkyl_array *arr1,
+  double c2, const struct gkyl_array *arr2, double c3, const struct gkyl_array *rhs
+);
+
+/**
+ * Compute the RHS of all species and fields for one forward-Euler stage and
+ * set the globally reduced stable time-step in st->dt_actual / st->dt_suggested,
+ * without modifying the input RK state arrays.
+ *
+ * @param app Vlasov app object.
+ * @param tcurr Stage evaluation time.
+ * @param dt Suggested time-step.
+ * @param fin Input kinetic distributions (per overall species).
+ * @param fluidin Input fluid moments (per overall species).
+ * @param emin Input EM field.
+ * @param fout Output kinetic RHS arrays.
+ * @param fluidout Output fluid RHS arrays.
+ * @param emout Output EM field RHS array.
+ * @param st On output, dt_actual and dt_suggested.
+ */
+void vlasov_forward_euler_rhs(
+  gkyl_vlasov_app *app, double tcurr, double dt, const struct gkyl_array *fin[],
+  const struct gkyl_array *fluidin[], const struct gkyl_array *emin, struct gkyl_array *fout[],
+  struct gkyl_array *fluidout[], struct gkyl_array *emout, struct gkyl_update_status *st
 );
 
 /**
@@ -2138,7 +2252,7 @@ void vm_species_copy_range(
  * @param tcurr Current time
  */
 void vm_species_apply_bc(
-  gkyl_vlasov_app *app, const struct vm_species *species, struct gkyl_array *f, double tcurr
+  gkyl_vlasov_app *app, struct vm_species *species, struct gkyl_array *f, double tcurr
 );
 
 /**
@@ -2343,20 +2457,12 @@ void vm_fluid_species_step_f(
 );
 
 /**
- * Combine fluid RK stages: out = c1*arr1 + c2*arr2 over rng.
+ * Combine fluid RK stages: out = c1*arr1 + c2*arr2 over the whole arrays (the RK
+ * buffers, allocated over the extended range). out may alias arr1 but not arr2.
  */
 void vm_fluid_species_combine(
   struct vm_fluid_species *fluid_species, struct gkyl_array *out, double c1,
-  const struct gkyl_array *arr1, double c2, const struct gkyl_array *arr2,
-  const struct gkyl_range *rng
-);
-
-/**
- * Copy the fluid state: out = inp over range.
- */
-void vm_fluid_species_copy_range(
-  struct vm_fluid_species *fluid_species, struct gkyl_array *out, const struct gkyl_array *inp,
-  const struct gkyl_range *range
+  const struct gkyl_array *arr1, double c2, const struct gkyl_array *arr2
 );
 
 /**

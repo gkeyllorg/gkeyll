@@ -79,25 +79,25 @@ gkyl_bgk_collisions_advance_cu_kernel(
 
     const double *nu_d = (const double *)gkyl_array_cfetch(nu, cstart);
 
-    // Add contribution to CFL frequency.
-    if (implicit_step) {
-      // Add nu*f_M.
-      array_acc1(pnum_basis, out_d, 1.0 / (1.0 + nu_d[0] * cellav_fac * dt), nufM_d);
+    // Compute nu*f BEFORE mutating out so out == fin and out == nufM are alias-safe.
+    double incr[216];
+    mul_op(nu_d, fin_d, incr);
 
-      // Calculate and add -nu*f.
-      double incr[216]; // mul_op assigns, but need increment, so use a buffer.
-      mul_op(nu_d, fin_d, incr);
-      array_acc1(pnum_basis, out_d, -1.0 / (1.0 + nu_d[0] * cellav_fac * dt), incr);
+    if (implicit_step) {
+      double fac = 1.0 / (1.0 + nu_d[0] * cellav_fac * dt);
+      for (int k = 0; k < pnum_basis; ++k) {
+        double m_k = nufM_d[k];
+        out_d[k] += fac * m_k;
+        out_d[k] += (-fac) * incr[k];
+      }
 
       // No CFL contribution in the implicit case
     } else {
-      // Add nu*f_M.
-      array_acc1(pnum_basis, out_d, 1., nufM_d);
-
-      // Calculate -nu*f.
-      double incr[216]; // mul_op assigns, but need increment, so use a buffer.
-      mul_op(nu_d, fin_d, incr);
-      array_acc1(pnum_basis, out_d, -1., incr);
+      for (int k = 0; k < pnum_basis; ++k) {
+        double m_k = nufM_d[k];
+        out_d[k] += m_k;
+        out_d[k] -= incr[k];
+      }
 
       // Add contribution to CFL frequency.
       double *cflfreq_d = (double *)gkyl_array_fetch(cflfreq, pstart);
@@ -114,7 +114,7 @@ gkyl_bgk_collisions_correct_nu_cu(
 {
   int nblocks = crange->nblocks;
   int nthreads = crange->nthreads;
-  gkyl_bgk_collisions_correct_nu_cu_kernel<<<nblocks, nthreads>>>(
+  gkyl_bgk_collisions_correct_nu_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->vdim, up->cnum_basis, *crange, marr->on_dev, nu_input->on_dev, actual_nu->on_dev
   );
 }
@@ -128,7 +128,7 @@ gkyl_bgk_collisions_advance_cu(
 {
   int nblocks = prange->nblocks;
   int nthreads = prange->nthreads;
-  gkyl_bgk_collisions_advance_cu_kernel<<<nblocks, nthreads>>>(
+  gkyl_bgk_collisions_advance_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->cdim, up->vdim, up->poly_order, up->pnum_basis, up->pb_type, up->cellav_fac, *crange,
     *prange, nu->on_dev, nufM->on_dev, fin->on_dev, implicit_step, dt, out->on_dev, cflfreq->on_dev
   );

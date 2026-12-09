@@ -134,6 +134,8 @@ choose_ten_differentiate_kern(int ndim, int dir, int poly_order, int diff_order)
   return ten_differentiate_list[ndim - 1][dir][diff_order - 1].kernels[poly_order - 1];
 }
 
+#ifdef GKYL_HAVE_CUDA
+EXTERN_C_BEG
 /**
  * Host-side wrappers for GPU implementations.
  */
@@ -146,3 +148,25 @@ void gkyl_dg_differentiate_op_local_range_cu(
   const struct gkyl_basis *basis, int dir, int diff_order, double dx, int c_oop,
   struct gkyl_array *out, int c_iop, const struct gkyl_array *inp, const struct gkyl_range *range
 );
+
+/**
+ * Positive activation probe for the non-RDC differentiation fast path
+ * (dg_core_ops_fast_cu.cu): serendipity 1x/2x p=1,2 and 3x p=1 (the orders with canonical
+ * differentiation kernels), first or second derivative, any direction.
+ */
+bool gkyl_dg_differentiate_has_fast_cu(
+  enum gkyl_basis_type b_type, int ndim, int poly_order, int dir, int diff_order
+);
+
+bool gkyl_dg_differentiate_op_local_fast_cu(
+  enum gkyl_basis_type b_type, int ndim, int poly_order, int dir, int diff_order, int num_basis,
+  double dx, int c_oop, struct gkyl_array *out, int c_iop, const struct gkyl_array *inp
+);
+
+bool gkyl_dg_differentiate_op_local_range_fast_cu(
+  enum gkyl_basis_type b_type, int ndim, int poly_order, int dir, int diff_order, int num_basis,
+  double dx, int c_oop, struct gkyl_array *out, int c_iop, const struct gkyl_array *inp,
+  const struct gkyl_range *range
+);
+EXTERN_C_END
+#endif

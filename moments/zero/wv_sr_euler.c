@@ -1,6 +1,7 @@
 #include <math.h>
 
 #include <gkyl_alloc.h>
+#include <gkyl_alloc_flags_priv.h>
 #include <gkyl_moment_prim_sr_euler.h>
 #include <gkyl_wv_sr_euler.h>
 
@@ -204,11 +205,16 @@ gkyl_wv_sr_euler_new(double gas_gamma)
   sr_euler->gas_gamma = gas_gamma;
   sr_euler->eqn.waves_func = wave_roe;
   sr_euler->eqn.qfluct_func = qfluct_roe;
+  sr_euler->eqn.ffluct_func = 0; // No f-wave splitting for SR Euler.
 
+  sr_euler->eqn.flux_jump = 0;
   sr_euler->eqn.check_inv_func = check_inv;
   sr_euler->eqn.max_speed_func = max_speed;
   sr_euler->eqn.rotate_to_local_func = rot_to_local;
   sr_euler->eqn.rotate_to_global_func = rot_to_global;
+
+  sr_euler->eqn.wall_bc_func = 0;
+  sr_euler->eqn.no_slip_bc_func = 0;
 
   sr_euler->eqn.cons_to_riem = cons_to_riem;
   sr_euler->eqn.riem_to_cons = riem_to_cons;
@@ -217,7 +223,11 @@ gkyl_wv_sr_euler_new(double gas_gamma)
 
   sr_euler->eqn.source_func = sr_euler_source;
 
+  sr_euler->eqn.flags = 0;
+  GKYL_CLEAR_CU_ALLOC(sr_euler->eqn.flags);
   sr_euler->eqn.ref_count = gkyl_ref_count_init(sr_euler_free);
+  sr_euler->eqn.on_dev = &sr_euler->eqn;
+  sr_euler->eqn.embed_geo = 0;
 
   return &sr_euler->eqn;
 }

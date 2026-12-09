@@ -347,24 +347,13 @@ vm_species_source_write(
   // Calculate adaptive source before I/O if source is adaptive.
   vm_species_source_adapt(app, vms, src);
 
-  // Divide out the velocity space Jacobian from source distribution if present
-  // We do the division before I/O to increase the accuracy since we know
-  // the velocity-space Jacobian at specific quadrature points.
-  gkyl_vlasov_velocity_map_divide_jacobvel(
-    vms->vel_map, &app->basis, &vms->basis, &vms->local, src->source, vms->f_no_J
-  );
-  // Also divide out the configuration-space Jacobian for physical output.
-  gkyl_vlasov_position_map_divide_jacobpos(
-    vms->pos_map, &vms->basis, &vms->local, vms->f_no_J, vms->f_no_J
-  );
-
-  // If we are on device, copy the source distribution function without the velocity-space
-  // Jacobian to the host, otherwise just write out the f_no_J array.
+  // Write the physical source distribution; on device through the host copy.
+  const struct gkyl_array *src_phys = vm_species_divide_jacob(app, vms, src->source);
   if (app->use_gpu) {
-    gkyl_array_copy(src->source_host, vms->f_no_J);
+    gkyl_array_copy(src->source_host, src_phys);
     gkyl_comm_array_write(vms->comm, &vms->grid, &vms->local, mt, src->source_host, fileNm);
   } else {
-    gkyl_comm_array_write(vms->comm, &vms->grid, &vms->local, mt, vms->f_no_J, fileNm);
+    gkyl_comm_array_write(vms->comm, &vms->grid, &vms->local, mt, src_phys, fileNm);
   }
 
   vlasov_array_meta_release(mt);

@@ -1,7 +1,9 @@
 #include <gkyl_alloc.h>
 #include <gkyl_app.h>
 #include <gkyl_array.h>
+#include <gkyl_array_combine.h>
 #include <gkyl_array_ops.h>
+#include <gkyl_array_rio_async.h>
 #include <gkyl_bc_basic.h>
 #include <gkyl_dynvec.h>
 #include <gkyl_elem_type.h>
@@ -10,7 +12,80 @@
 #include <gkyl_vlasov_priv.h>
 
 #include <assert.h>
+#include <string.h>
 #include <time.h>
+
+// Whether writes to 'comm' may use the asynchronous writer and still produce
+// exactly the bytes of a synchronous gkyl_comm_array_write. Only the null
+// communicator writes the single-block field format; MPI-IO writes a multi-range
+// file even with one rank, so it stays on the synchronous path.
+static bool
+vm_species_async_enabled(struct gkyl_comm *comm, bool use_gpu)
+{
+  if (!use_gpu || !comm || strcmp(comm->id, "null_comm") != 0) {
+    return false;
+  }
+  int nrank = 0;
+  return gkyl_comm_get_size(comm, &nrank) == 0 && nrank == 1;
+}
+
+// Lazily create the writer so species that never write files pay nothing.
+// Queue depth covers f, optional diagnostics, and all moments of one frame so
+// subsequent writes do not stall waiting for f's fsync to finish.
+static struct gkyl_array_rio_async *
+vm_species_async_writer(struct vm_species *vms)
+{
+  if (!vms->async_rio) {
+    int qdepth = 3 + vms->info.num_diag_moments;
+    if (qdepth < 4) {
+      qdepth = 4;
+    }
+    vms->async_rio = gkyl_array_rio_async_new(qdepth);
+    if (!vms->async_rio) {
+      fprintf(
+        stderr, "vm_species '%s': could not create the asynchronous .gkyl writer.\n", vms->name
+      );
+      gkyl_exit("async .gkyl writer creation failed");
+    }
+  }
+  return vms->async_rio;
+}
+
+// Snapshot and enqueue one write; metadata and data are copied by the writer.
+static void
+vm_species_async_write(
+  struct vm_species *vms, const struct gkyl_rect_grid *grid, const struct gkyl_range *range,
+  const struct gkyl_msgpack_data *mt, const struct gkyl_array *arr, const char *fname
+)
+{
+  enum gkyl_array_rio_status status =
+    gkyl_array_rio_async_write(vm_species_async_writer(vms), grid, range, mt, arr, fname);
+  if (status != GKYL_ARRAY_RIO_SUCCESS) {
+    fprintf(
+      stderr, "vm_species '%s': asynchronous write of '%s' failed: %s.\n", vms->name, fname,
+      gkyl_array_rio_status_msg(status)
+    );
+    gkyl_exit("asynchronous .gkyl write failed");
+  }
+  vms->n_async_writes += 1;
+}
+
+// Wait for all pending writes before any read-back or release.
+enum gkyl_array_rio_status
+vm_species_async_flush(const struct vm_species *vms, const char *what)
+{
+  if (!vms->async_rio) {
+    return GKYL_ARRAY_RIO_SUCCESS;
+  }
+  enum gkyl_array_rio_status status = gkyl_array_rio_async_flush(vms->async_rio);
+  if (status != GKYL_ARRAY_RIO_SUCCESS) {
+    fprintf(
+      stderr, "vm_species '%s': asynchronous writes failed before %s: %s.\n", vms->name, what,
+      gkyl_array_rio_status_msg(status)
+    );
+  }
+  return status;
+}
 
 // Configuration-space Poisson tensor of the triads from the geometry inputs.
 static void
@@ -455,17 +530,32 @@ vm_species_new_radiation(
   }
 }
 
+// Project initial condition k into f. The projector lives only for this call: an LTE
+// projector holds distribution-sized quadrature arrays (with moment correction, two), which
+// would otherwise stay allocated for the whole run although only the initial condition uses
+// them, and building one projector at a time keeps a single set alive.
+static void
+vm_species_project_ic(
+  gkyl_vlasov_app *app, struct vm_species *vms, int k, struct gkyl_array *f, double tm
+)
+{
+  struct vm_proj proj = {};
+  vm_species_projection_init(app, vms, vms->info.projection[k], &proj);
+  vm_species_projection_calc(app, vms, &proj, f, tm);
+  vm_species_projection_release(app, &proj);
+}
+
 static void
 vm_species_apply_ic_dynamic(gkyl_vlasov_app *app, struct vm_species *vms, double tm)
 {
   if (vms->num_init > 1) {
     gkyl_array_clear(vms->f, 0.0);
     for (int k = 0; k < vms->num_init; k++) {
-      vm_species_projection_calc(app, vms, &vms->proj_init[k], vms->f1, tm);
+      vm_species_project_ic(app, vms, k, vms->f1, tm);
       gkyl_array_accumulate(vms->f, 1.0, vms->f1);
     }
   } else {
-    vm_species_projection_calc(app, vms, &vms->proj_init[0], vms->f, tm);
+    vm_species_project_ic(app, vms, 0, vms->f, tm);
   }
 
   // Pre-compute applied acceleration in case it's time-independent
@@ -501,12 +591,12 @@ vm_species_apply_ic_static(gkyl_vlasov_app *app, struct vm_species *vms, double 
     gkyl_array_clear(vms->f, 0.0);
     struct gkyl_array *f_tmp = mkarr(app->use_gpu, vms->basis.num_basis, vms->local_ext.volume);
     for (int k = 0; k < vms->num_init; k++) {
-      vm_species_projection_calc(app, vms, &vms->proj_init[k], f_tmp, tm);
+      vm_species_project_ic(app, vms, k, f_tmp, tm);
       gkyl_array_accumulate(vms->f, 1.0, f_tmp);
     }
     gkyl_array_release(f_tmp);
   } else {
-    vm_species_projection_calc(app, vms, &vms->proj_init[0], vms->f, tm);
+    vm_species_project_ic(app, vms, 0, vms->f, tm);
   }
 
   // The boundary fluxes of the static f are fixed, so compute them once. f1 aliases f
@@ -523,8 +613,15 @@ vm_species_rhs_dynamic(
   const struct gkyl_array *em, struct gkyl_array *rhs
 )
 {
-  gkyl_array_clear(vms->cflrate, 0.0);
-  gkyl_array_clear(rhs, 0.0);
+  // Invalidate any prior stage's fused M1i before computing this stage's RHS.
+  vms->m1i_fused_fin = 0;
+
+  if (!vms->skip_cflrate_clear) {
+    gkyl_array_clear(vms->cflrate, 0.0);
+  }
+  if (!vms->skip_rhs_clear) {
+    gkyl_array_clear(rhs, 0.0);
+  }
 
   // Update RHS due to collisionless terms.
   vm_species_collisionless_rhs(app, vms, &vms->collisionless, fin, em, rhs);
@@ -560,6 +657,7 @@ vm_species_rhs_implicit_dynamic(
   struct gkyl_array *rhs, double dt
 )
 {
+  vms->m1i_fused_fin = 0;
   gkyl_array_clear(vms->cflrate, 0.0);
   gkyl_array_clear(rhs, 0.0);
 
@@ -598,7 +696,7 @@ vm_species_rhs_implicit_static(
 
 static void
 vm_species_apply_bc_dynamic(
-  gkyl_vlasov_app *app, const struct vm_species *vms, struct gkyl_array *f, double tcurr
+  gkyl_vlasov_app *app, struct vm_species *vms, struct gkyl_array *f, double tcurr
 )
 {
   struct timespec wst = gkyl_wall_clock();
@@ -668,16 +766,18 @@ vm_species_apply_bc_dynamic(
 
 static void
 vm_species_apply_bc_static(
-  gkyl_vlasov_app *app, const struct vm_species *vms, struct gkyl_array *f, double tcurr
+  gkyl_vlasov_app *app, struct vm_species *vms, struct gkyl_array *f, double tcurr
 )
 {
   // do nothing
 }
 
+// Forward-Euler accumulate out = dt*out + inp, in one pass with the rounding of
+// gkyl_array_scale followed by gkyl_array_accumulate.
 static void
 vm_species_step_f_dynamic(struct gkyl_array *out, double dt, const struct gkyl_array *inp)
 {
-  gkyl_array_accumulate(gkyl_array_scale(out, dt), 1.0, inp);
+  gkyl_array_combine(out, dt, out, 1.0, inp);
 }
 
 static void
@@ -687,37 +787,107 @@ vm_species_step_f_static(struct gkyl_array *out, double dt, const struct gkyl_ar
 }
 
 static void
-vm_species_combine_dynamic(
-  struct gkyl_array *out, double c1, const struct gkyl_array *arr1, double c2,
-  const struct gkyl_array *arr2, const struct gkyl_range *rng
+vm_species_step_f_to_dynamic(
+  struct vm_species *vms, struct gkyl_array *out, double dt, const struct gkyl_array *fin,
+  const struct gkyl_array *rhs
 )
 {
-  gkyl_array_accumulate_range(gkyl_array_set_range(out, c1, arr1, rng), c2, arr2, rng);
+  gkyl_array_combine_range(out, 1.0, fin, dt, rhs, &vms->local, &vms->fnew_range);
+}
+
+static void
+vm_species_step_f_to_static(
+  struct vm_species *vms, struct gkyl_array *out, double dt, const struct gkyl_array *fin,
+  const struct gkyl_array *rhs
+)
+{
+  // do nothing
+}
+
+static void
+vm_species_combine_dynamic(
+  struct gkyl_array *out, double c1, const struct gkyl_array *arr1, double c2,
+  const struct gkyl_array *arr2
+)
+{
+  gkyl_array_combine(out, c1, arr1, c2, arr2);
 }
 
 static void
 vm_species_combine_static(
   struct gkyl_array *out, double c1, const struct gkyl_array *arr1, double c2,
-  const struct gkyl_array *arr2, const struct gkyl_range *rng
+  const struct gkyl_array *arr2
 )
 {
   // do nothing
 }
 
 static void
-vm_species_copy_range_dynamic(
-  struct gkyl_array *out, const struct gkyl_array *inp, const struct gkyl_range *range
+vm_species_combine3_rk_dynamic(
+  struct vm_species *vms, struct gkyl_array *out, double c1, const struct gkyl_array *arr1,
+  double c2, const struct gkyl_array *arr2, double c3, const struct gkyl_array *rhs
 )
 {
-  gkyl_array_copy_range(out, inp, range);
+  gkyl_array_combine3_range(out, c1, arr1, c2, arr2, c3, rhs, &vms->local, &vms->fnew_range);
 }
 
 static void
-vm_species_copy_range_static(
-  struct gkyl_array *out, const struct gkyl_array *inp, const struct gkyl_range *range
+vm_species_combine3_rk_static(
+  struct vm_species *vms, struct gkyl_array *out, double c1, const struct gkyl_array *arr1,
+  double c2, const struct gkyl_array *arr2, double c3, const struct gkyl_array *rhs
 )
 {
   // do nothing
+}
+
+// Return true if every non-periodic boundary condition is affine-commuting with
+// SSP-RK3 convex combinations (no emitting walls or nonlinear BCs).
+static bool
+vm_species_bcs_commute_with_rk(const struct gkyl_vlasov_app *app, const struct vm_species *vms)
+{
+  int is_np[3] = {1, 1, 1};
+  for (int d = 0; d < app->num_periodic_dir; ++d) {
+    is_np[app->periodic_dirs[d]] = 0;
+  }
+  for (int d = 0; d < app->cdim; ++d) {
+    if (!is_np[d]) {
+      continue;
+    }
+    enum gkyl_species_bc_type edges[2] = {vms->lower_bc[d].type, vms->upper_bc[d].type};
+    for (int e = 0; e < 2; ++e) {
+      switch (edges[e]) {
+        case GKYL_SPECIES_COPY:
+        case GKYL_SPECIES_REFLECT:
+        case GKYL_SPECIES_ABSORB:
+        case GKYL_SPECIES_FIXED_FUNC:
+        case GKYL_SPECIES_ZERO_FLUX:
+          break;
+        default:
+          return false;
+      }
+    }
+  }
+  return true;
+}
+
+const struct gkyl_array *
+vm_species_divide_jacob(
+  const gkyl_vlasov_app *app, const struct vm_species *vms, const struct gkyl_array *Jf
+)
+{
+  if (!vms->f_no_J) {
+    // Identity velocity and position maps: Jf is the physical f.
+    return Jf;
+  }
+  // Divide out the velocity-space Jacobian at its quadrature points (more accurate than a
+  // modal division), then the per-conf-cell constant configuration-space Jacobian.
+  gkyl_vlasov_velocity_map_divide_jacobvel(
+    vms->vel_map, &app->basis, &vms->basis, &vms->local, Jf, vms->f_no_J
+  );
+  gkyl_vlasov_position_map_divide_jacobpos(
+    vms->pos_map, &vms->basis, &vms->local, vms->f_no_J, vms->f_no_J
+  );
+  return vms->f_no_J;
 }
 
 static void
@@ -739,25 +909,20 @@ vm_species_write_dynamic(gkyl_vlasov_app *app, struct vm_species *vms, double tm
   char fileNm[sz + 1]; // Ensures no buffer overflow.
   snprintf(fileNm, sizeof fileNm, fmt, app->name, vms->name, frame);
 
-  // Divide out the velocity space Jacobian if present
-  // We do the division before I/O to increase the accuracy since we know
-  // the velocity-space Jacobian at specific quadrature points.
-  gkyl_vlasov_velocity_map_divide_jacobvel(
-    vms->vel_map, &app->basis, &vms->basis, &vms->local, vms->f, vms->f_no_J
-  );
-  // Also divide out the (per-conf-cell constant) configuration-space Jacobian so
-  // the written distribution is the physical f (J_x*J_v*f -> f).
-  gkyl_vlasov_position_map_divide_jacobpos(
-    vms->pos_map, &vms->basis, &vms->local, vms->f_no_J, vms->f_no_J
-  );
-
-  // If we are on device, copy the distribution function without the velocity-space
-  // Jacobian to the host, otherwise just write out the f_no_J array.
+  // Write the physical f (J_x*J_v*f -> f). When async GPU I/O is enabled, pass
+  // the device array directly so gkyl_array_rio_async stages via its pinned D2H
+  // buffer without an extra pageable f_host copy.
+  const struct gkyl_array *f_phys = vm_species_divide_jacob(app, vms, vms->f);
   if (app->use_gpu) {
-    gkyl_array_copy(vms->f_host, vms->f_no_J);
-    gkyl_comm_array_write(vms->comm, &vms->grid, &vms->local, mt, vms->f_host, fileNm);
+    if (vm_species_async_enabled(vms->comm, app->use_gpu)) {
+      vm_species_async_write(vms, &vms->grid, &vms->local, mt, f_phys, fileNm);
+    } else {
+      struct gkyl_array *f_host = vm_species_ensure_f_host(app, vms);
+      gkyl_array_copy(f_host, f_phys);
+      gkyl_comm_array_write(vms->comm, &vms->grid, &vms->local, mt, f_host, fileNm);
+    }
   } else {
-    gkyl_comm_array_write(vms->comm, &vms->grid, &vms->local, mt, vms->f_no_J, fileNm);
+    gkyl_comm_array_write(vms->comm, &vms->grid, &vms->local, mt, f_phys, fileNm);
   }
 
   vlasov_array_meta_release(mt);
@@ -787,8 +952,12 @@ vm_species_write_cfl_enabled(gkyl_vlasov_app *app, struct vm_species *vms, doubl
   int sz = gkyl_calc_strlen(fmt, app->name, vms->name, frame);
   char fileNm[sz + 1]; // ensures no buffer overflow
   snprintf(fileNm, sizeof fileNm, fmt, app->name, vms->name, frame);
-  gkyl_array_copy(vms->cflrate_host, vms->cflrate);
-  gkyl_comm_array_write(vms->comm, &vms->grid, &vms->local, mt, vms->cflrate_host, fileNm);
+  if (vm_species_async_enabled(vms->comm, app->use_gpu)) {
+    vm_species_async_write(vms, &vms->grid, &vms->local, mt, vms->cflrate, fileNm);
+  } else {
+    gkyl_array_copy(vms->cflrate_host, vms->cflrate);
+    gkyl_comm_array_write(vms->comm, &vms->grid, &vms->local, mt, vms->cflrate_host, fileNm);
+  }
 
   vlasov_array_meta_release(mt);
 
@@ -818,20 +987,16 @@ vm_species_write_cell_avg_enabled(gkyl_vlasov_app *app, struct vm_species *vms, 
   char fileNm[sz + 1]; // ensures no buffer overflow
   snprintf(fileNm, sizeof fileNm, fmt, app->name, vms->name, frame);
 
-  // Divide out the velocity space Jacobian if present
-  // We do the division before I/O to increase the accuracy since we know
-  // the velocity-space Jacobian at specific quadrature points.
-  gkyl_vlasov_velocity_map_divide_jacobvel(
-    vms->vel_map, &app->basis, &vms->basis, &vms->local, vms->f, vms->f_no_J
-  );
-  gkyl_vlasov_position_map_divide_jacobpos(
-    vms->pos_map, &vms->basis, &vms->local, vms->f_no_J, vms->f_no_J
-  );
+  const struct gkyl_array *f_phys = vm_species_divide_jacob(app, vms, vms->f);
 
   // Copy the cell average into a temporary array and re-scale
-  gkyl_array_set_offset(vms->cflrate, 1.0 / pow(2.0, (app->cdim + app->vdim) / 2.0), vms->f_no_J, 0);
-  gkyl_array_copy(vms->cflrate_host, vms->cflrate);
-  gkyl_comm_array_write(vms->comm, &vms->grid, &vms->local, mt, vms->cflrate_host, fileNm);
+  gkyl_array_set_offset(vms->cflrate, 1.0 / pow(2.0, (app->cdim + app->vdim) / 2.0), f_phys, 0);
+  if (vm_species_async_enabled(vms->comm, app->use_gpu)) {
+    vm_species_async_write(vms, &vms->grid, &vms->local, mt, vms->cflrate, fileNm);
+  } else {
+    gkyl_array_copy(vms->cflrate_host, vms->cflrate);
+    gkyl_comm_array_write(vms->comm, &vms->grid, &vms->local, mt, vms->cflrate_host, fileNm);
+  }
 
   vlasov_array_meta_release(mt);
 
@@ -865,23 +1030,19 @@ vm_species_write_lte_enabled(gkyl_vlasov_app *app, struct vm_species *vms, doubl
 
   vm_species_lte(app, vms, &vms->lte, vms->f, vms->lte.corr_channel_diag);
 
-  // Divide out the velocity space Jacobian from LTE distribution if present
-  // We do the division before I/O to increase the accuracy since we know
-  // the velocity-space Jacobian at specific quadrature points.
-  gkyl_vlasov_velocity_map_divide_jacobvel(
-    vms->vel_map, &app->basis, &vms->basis, &vms->local, vms->lte.f_lte, vms->f_no_J
-  );
-  gkyl_vlasov_position_map_divide_jacobpos(
-    vms->pos_map, &vms->basis, &vms->local, vms->f_no_J, vms->f_no_J
-  );
-
-  // If we are on device, copy the LTE distribution function without the velocity-space
-  // Jacobian to the host, otherwise just write out the f_no_J array.
+  // Write the physical LTE distribution; pass directly on async GPU I/O for
+  // pinned D2H staging.
+  const struct gkyl_array *f_lte_phys = vm_species_divide_jacob(app, vms, vms->lte.f_lte);
   if (app->use_gpu) {
-    gkyl_array_copy(vms->f_host, vms->f_no_J);
-    gkyl_comm_array_write(vms->comm, &vms->grid, &vms->local, mt, vms->f_host, fileNm);
+    if (vm_species_async_enabled(vms->comm, app->use_gpu)) {
+      vm_species_async_write(vms, &vms->grid, &vms->local, mt, f_lte_phys, fileNm);
+    } else {
+      struct gkyl_array *f_host = vm_species_ensure_f_host(app, vms);
+      gkyl_array_copy(f_host, f_lte_phys);
+      gkyl_comm_array_write(vms->comm, &vms->grid, &vms->local, mt, f_host, fileNm);
+    }
   } else {
-    gkyl_comm_array_write(vms->comm, &vms->grid, &vms->local, mt, vms->f_no_J, fileNm);
+    gkyl_comm_array_write(vms->comm, &vms->grid, &vms->local, mt, f_lte_phys, fileNm);
   }
 
   vlasov_array_meta_release(mt);
@@ -930,7 +1091,11 @@ vm_species_write_mom_dynamic(gkyl_vlasov_app *app, struct vm_species *vms, doubl
       gkyl_distribution_moments_strs[vms->info.diag_moments[m]], frame
     );
 
-    gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, vms->moms[m].marr_host, fileNm);
+    if (vm_species_async_enabled(app->comm, app->use_gpu)) {
+      vm_species_async_write(vms, &app->grid, &app->local, mt, vms->moms[m].marr_host, fileNm);
+    } else {
+      gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, vms->moms[m].marr_host, fileNm);
+    }
     app->stat.species_diag_io_tm += gkyl_time_diff_now_sec(wst);
     app->stat.n_diag_io += 1;
   }
@@ -1019,25 +1184,31 @@ vm_species_calc_L2_dynamic(gkyl_vlasov_app *app, struct vm_species *vms, double 
 {
   struct timespec wst = gkyl_wall_clock();
 
+  // Reuse cflrate when omega_cfl is not written out (cflrate is cleared at the
+  // start of every RHS evaluation). When write_omega_cfl is enabled, allocate
+  // L2_f lazily on first call so cflrate is preserved for output.
+  struct gkyl_array *L2_buf = vms->cflrate;
+  if (vms->info.write_omega_cfl) {
+    if (!vms->L2_f) {
+      vms->L2_f = mkarr(app->use_gpu, 1, vms->local_ext.volume);
+    }
+    L2_buf = vms->L2_f;
+  }
+
   // L^2 energy with nonuniform meshes is (J_x J_v f)*f. Dividing both the
   // velocity- and configuration-space Jacobians out of one factor leaves the
   // physical f; multiplied by the stored J_x J_v f this gives the Jacobian-
   // weighted f^2 integrated over the computational grid.
-  gkyl_vlasov_velocity_map_divide_jacobvel(
-    vms->vel_map, &app->basis, &vms->basis, &vms->local, vms->f, vms->f_no_J
-  );
-  gkyl_vlasov_position_map_divide_jacobpos(
-    vms->pos_map, &vms->basis, &vms->local, vms->f_no_J, vms->f_no_J
-  );
-  gkyl_dg_calc_prod_op_range(vms->basis, 0, vms->L2_f, 0, vms->f_no_J, 0, vms->f, vms->local);
-  gkyl_array_scale_range(vms->L2_f, vms->grid.cellVolume, &vms->local);
+  const struct gkyl_array *f_phys = vm_species_divide_jacob(app, vms, vms->f);
+  gkyl_dg_calc_prod_op_range(vms->basis, 0, L2_buf, 0, f_phys, 0, vms->f, vms->local);
+  gkyl_array_scale_range(L2_buf, vms->grid.cellVolume, &vms->local);
 
   double L2[1] = {0.0};
   if (app->use_gpu) {
-    gkyl_array_reduce_range(vms->red_L2_f, vms->L2_f, GKYL_SUM, &vms->local);
+    gkyl_array_reduce_range(vms->red_L2_f, L2_buf, GKYL_SUM, &vms->local);
     gkyl_cu_memcpy(L2, vms->red_L2_f, sizeof(double), GKYL_CU_MEMCPY_D2H);
   } else {
-    gkyl_array_reduce_range(L2, vms->L2_f, GKYL_SUM, &vms->local);
+    gkyl_array_reduce_range(L2, L2_buf, GKYL_SUM, &vms->local);
   }
   double L2_global[1] = {0.0};
   gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_SUM, 1, L2, L2_global);
@@ -1154,9 +1325,22 @@ vm_species_new_dynamic(
   int cdim = app->cdim, vdim = app->vdim;
   int pdim = cdim + vdim;
 
+  struct vm_colless_caps cls_caps = vm_species_collisionless_caps(&vms->collisionless);
+  vms->use_fused_rk = vm_species_bcs_commute_with_rk(app, vms);
+  bool has_bflux = vms->calc_bflux || !vms->use_fused_rk;
+  vms->fnew_is_local = vms->use_fused_rk && !has_bflux &&
+                       vms->lbo.collision_id == GKYL_NO_COLLISIONS &&
+                       vms->bgk.collision_id == GKYL_NO_COLLISIONS &&
+                       vms->source_id == GKYL_NO_SOURCE && cls_caps.supports_local_rhs;
+  vms->fnew_range = vms->fnew_is_local ? vms->local_packed : vms->local;
+
   // Allocate remaining distribution function arrays for RK time stepping.
+  // When fnew_is_local is true, fnew holds interior cells only (no ghosts).
   vms->f1 = mkarr(app->use_gpu, vms->basis.num_basis, vms->local_ext.volume);
-  vms->fnew = mkarr(app->use_gpu, vms->basis.num_basis, vms->local_ext.volume);
+  vms->fnew = mkarr(
+    app->use_gpu, vms->basis.num_basis,
+    vms->fnew_is_local ? vms->local.volume : vms->local_ext.volume
+  );
 
   // Allocate cflrate (scalar array) and maximum frequency for stable time step.
   vms->cflrate = mkarr(app->use_gpu, 1, vms->local_ext.volume);
@@ -1171,8 +1355,8 @@ vm_species_new_dynamic(
 
   // Allocate data for integrated moments.
   vm_species_moment_init(app, vms, &vms->integ_moms, GKYL_F_MOMENT_M0M1M2, true);
-  // Array for storing f^2 in each cell.
-  vms->L2_f = mkarr(app->use_gpu, 1, vms->local_ext.volume);
+  // L2_f is allocated lazily only when write_omega_cfl prevents reusing cflrate.
+  vms->L2_f = 0;
   if (app->use_gpu) {
     vms->red_L2_f = gkyl_cu_malloc(sizeof(double));
     vms->red_integ_diag = gkyl_cu_malloc(sizeof(double[vdim + 2]));
@@ -1183,16 +1367,46 @@ vm_species_new_dynamic(
   vms->is_first_integ_L2_write_call = true;
   vms->is_first_integ_write_call = true;
 
-  // Allocate buffer for applying BCs.
-  long buff_sz = 0;
-  for (int dir = 0; dir < cdim; ++dir) {
-    long vol = GKYL_MAX2(vms->lower_skin[dir].volume, vms->upper_skin[dir].volume);
-    buff_sz = buff_sz > vol ? buff_sz : vol;
+  // Allocate BC buffers only for non-periodic edges whose BC types use them.
+  int is_np[3] = {1, 1, 1};
+  for (int d = 0; d < app->num_periodic_dir; ++d) {
+    is_np[app->periodic_dirs[d]] = 0;
   }
-  vms->bc_buffer = mkarr(app->use_gpu, vms->basis.num_basis, buff_sz);
-  // Buffers for fixed function BCs on distribution function.
-  vms->bc_buffer_lo_fixed = mkarr(app->use_gpu, vms->basis.num_basis, buff_sz);
-  vms->bc_buffer_up_fixed = mkarr(app->use_gpu, vms->basis.num_basis, buff_sz);
+  long bc_buff_sz = 0, lo_fixed_sz = 0, up_fixed_sz = 0;
+  for (int dir = 0; dir < cdim; ++dir) {
+    if (!is_np[dir]) {
+      continue;
+    }
+    long lo_vol = GKYL_MAX2(vms->lower_skin[dir].volume, vms->lower_ghost[dir].volume);
+    long up_vol = GKYL_MAX2(vms->upper_skin[dir].volume, vms->upper_ghost[dir].volume);
+    enum gkyl_species_bc_type lo_type = vms->lower_bc[dir].type;
+    enum gkyl_species_bc_type up_type = vms->upper_bc[dir].type;
+
+    if (lo_type == GKYL_SPECIES_COPY || lo_type == GKYL_SPECIES_REFLECT ||
+        lo_type == GKYL_SPECIES_ABSORB || lo_type == GKYL_SPECIES_EMISSION) {
+      bc_buff_sz = GKYL_MAX2(bc_buff_sz, lo_vol);
+    }
+    if (up_type == GKYL_SPECIES_COPY || up_type == GKYL_SPECIES_REFLECT ||
+        up_type == GKYL_SPECIES_ABSORB || up_type == GKYL_SPECIES_EMISSION) {
+      bc_buff_sz = GKYL_MAX2(bc_buff_sz, up_vol);
+    }
+    if (lo_type == GKYL_SPECIES_FIXED_FUNC) {
+      lo_fixed_sz = GKYL_MAX2(lo_fixed_sz, lo_vol);
+    }
+    if (up_type == GKYL_SPECIES_FIXED_FUNC) {
+      up_fixed_sz = GKYL_MAX2(up_fixed_sz, up_vol);
+    }
+  }
+  vms->bc_buffer = bc_buff_sz > 0 ? mkarr(app->use_gpu, vms->basis.num_basis, bc_buff_sz) : 0;
+  vms->bc_buffer_lo_fixed =
+    lo_fixed_sz > 0 ? mkarr(app->use_gpu, vms->basis.num_basis, lo_fixed_sz) : 0;
+  vms->bc_buffer_up_fixed =
+    up_fixed_sz > 0 ? mkarr(app->use_gpu, vms->basis.num_basis, up_fixed_sz) : 0;
+
+  vms->skip_cflrate_clear = !vms->info.no_collisionless_terms && cls_caps.overwrites_cflrate;
+  vms->skip_rhs_clear = vms->use_fused_rk && !vms->info.no_collisionless_terms &&
+                        cls_caps.overwrites_rhs;
+  vms->m1i_fused_fin = 0;
 
   for (int d = 0; d < cdim; ++d) {
     // Lower BC updater. Copy BCs by default.
@@ -1257,8 +1471,9 @@ vm_species_new_dynamic(
   vms->bc_func = vm_species_apply_bc_dynamic;
   vms->release_func = vm_species_release_dynamic;
   vms->step_f_func = vm_species_step_f_dynamic;
+  vms->step_f_to_func = vm_species_step_f_to_dynamic;
   vms->combine_func = vm_species_combine_dynamic;
-  vms->copy_func = vm_species_copy_range_dynamic;
+  vms->combine3_rk_func = vm_species_combine3_rk_dynamic;
   vms->write_func = vm_species_write_dynamic;
   if (vms->info.correct.output_f_lte) {
     vms->write_lte_func = vm_species_write_lte_enabled;
@@ -1291,6 +1506,9 @@ vm_species_new_static(
   // When using static species, only need one allocation.
   vms->f1 = vms->f;
   vms->fnew = vms->f;
+  vms->use_fused_rk = false;
+  vms->fnew_is_local = false;
+  vms->m1i_fused_fin = 0;
 
   // Boundary fluxes another species uses (a boundary-flux source or an emitting wall);
   // computed once from the initial condition since f never changes.
@@ -1305,8 +1523,9 @@ vm_species_new_static(
   vms->bc_func = vm_species_apply_bc_static;
   vms->release_func = vm_species_release_static;
   vms->step_f_func = vm_species_step_f_static;
+  vms->step_f_to_func = vm_species_step_f_to_static;
   vms->combine_func = vm_species_combine_static;
-  vms->copy_func = vm_species_copy_range_static;
+  vms->combine3_rk_func = vm_species_combine3_rk_static;
   vms->write_func = vm_species_write_static;
   vms->write_lte_func = vm_species_write_lte_disabled;
   vms->write_cfl_func = vm_species_write_cfl_disabled;
@@ -1432,6 +1651,8 @@ vm_species_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct 
   // local = conf-local X local_vel
   gkyl_range_ten_prod(&local, &app->local, &vms->local_vel);
   gkyl_create_ranges(&local, ghost, &vms->local_ext, &vms->local);
+  gkyl_range_init(&vms->local_packed, pdim, vms->local.lower, vms->local.upper);
+  vms->fnew_range = vms->local;
 
   // Determine which directions are not periodic.
   int num_periodic_dir = app->num_periodic_dir, is_np[3] = {1, 1, 1};
@@ -1463,9 +1684,9 @@ vm_species_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct 
 
   // Allocate distribution function array.
   vms->f = mkarr(app->use_gpu, vms->basis.num_basis, vms->local_ext.volume);
-  // Host-side distribution function for I/O on GPUs.
-  vms->f_host = app->use_gpu ? mkarr(false, vms->f->ncomp, vms->f->size) :
-                               gkyl_array_acquire(vms->f);
+  // Host-side distribution function for I/O on GPUs, allocated on first use
+  // (vm_species_ensure_f_host): a restart stages its read in a temporary host array.
+  vms->f_host = app->use_gpu ? 0 : gkyl_array_acquire(vms->f);
 
   vms->write_cell_avg = vms->info.write_cell_avg; // Write out only the cell averages?
 
@@ -1493,11 +1714,12 @@ vm_species_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct 
   // reference here.
   vms->pos_map = gkyl_vlasov_position_map_acquire(app->pos_map);
 
-  // Allocate array for dividing out velocity-space Jacobian.
-  // If the mesh is uniform, we simply copy the distribution function at that RK stage
-  // into this array for use in the velocity-space surface flux computation and
-  // the magnetic field volume update if magnetic fields are present.
-  vms->f_no_J = mkarr(app->use_gpu, vms->f->ncomp, vms->f->size);
+  // Buffer for f with Jacobians divided out: the velocity-space one for the velocity
+  // flux and the magnetic-field volume terms, both for output. On identity maps the
+  // stored f already is the physical f, so no buffer (one distribution copy) is needed.
+  vms->f_no_J = (vms->vel_map->is_identity && vms->pos_map->is_identity) ?
+                  0 :
+                  mkarr(app->use_gpu, vms->f->ncomp, vms->f->size);
 
   // Copy the geometry pointer
   vms->geom = app->vm_geom;
@@ -1585,11 +1807,8 @@ vm_species_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct 
   };
   vm_species_lte_init(app, vms, &vms->lte, corr_inp);
 
-  // Initialize projection routine for initial conditions.
+  // Initial-condition projectors are built on use, in vm_species_apply_ic.
   vms->num_init = vms->info.num_init;
-  for (int k = 0; k < vms->num_init; k++) {
-    vm_species_projection_init(app, vms, vms->info.projection[k], &vms->proj_init[k]);
-  }
 
   // Initialize empty structs. New methods will fill them if specified.
   vms->src = (struct vm_source){};
@@ -1633,6 +1852,12 @@ vm_species_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct 
 void
 vm_species_apply_ic(gkyl_vlasov_app *app, struct vm_species *vms, double tm)
 {
+  // Restarts may rebuild the initial condition immediately before reading a
+  // frame, so no asynchronous write may still be pending when that read starts.
+  if (vm_species_async_flush(vms, "applying an initial condition") != GKYL_ARRAY_RIO_SUCCESS) {
+    gkyl_exit("asynchronous .gkyl writes failed before an initial condition");
+  }
+  vms->m1i_fused_fin = 0;
   return vms->apply_ic_func(app, vms, tm);
 }
 
@@ -1663,35 +1888,48 @@ vm_species_step_f(
   struct vm_species *vms, struct gkyl_array *out, double a, const struct gkyl_array *inp
 )
 {
+  vms->m1i_fused_fin = 0;
   vms->step_f_func(out, a, inp);
+}
+
+// Forward-Euler update into a distinct output over the local range.
+void
+vm_species_step_f_to(
+  struct vm_species *vms, struct gkyl_array *out, double dt, const struct gkyl_array *fin,
+  const struct gkyl_array *rhs
+)
+{
+  vms->m1i_fused_fin = 0;
+  vms->step_f_to_func(vms, out, dt, fin, rhs);
 }
 
 // Combine function for SSP-RK3 updates.
 void
 vm_species_combine(
   struct vm_species *vms, struct gkyl_array *out, double c1, const struct gkyl_array *arr1,
-  double c2, const struct gkyl_array *arr2, const struct gkyl_range *rng
+  double c2, const struct gkyl_array *arr2
 )
 {
-  vms->combine_func(out, c1, arr1, c2, arr2, rng);
+  vms->m1i_fused_fin = 0;
+  vms->combine_func(out, c1, arr1, c2, arr2);
 }
 
-// Copy function for SSP-RK3 updates.
+// Fused SSP-RK3 3-input combine over the local range.
 void
-vm_species_copy_range(
-  struct vm_species *vms, struct gkyl_array *out, const struct gkyl_array *inp,
-  const struct gkyl_range *range
+vm_species_combine3_rk(
+  struct vm_species *vms, struct gkyl_array *out, double c1, const struct gkyl_array *arr1,
+  double c2, const struct gkyl_array *arr2, double c3, const struct gkyl_array *rhs
 )
 {
-  vms->copy_func(out, inp, range);
+  vms->m1i_fused_fin = 0;
+  vms->combine3_rk_func(vms, out, c1, arr1, c2, arr2, c3, rhs);
 }
 
 // Apply boundary conditions to the distribution function.
 void
-vm_species_apply_bc(
-  gkyl_vlasov_app *app, const struct vm_species *vms, struct gkyl_array *f, double tcurr
-)
+vm_species_apply_bc(gkyl_vlasov_app *app, struct vm_species *vms, struct gkyl_array *f, double tcurr)
 {
+  vms->m1i_fused_fin = 0;
   vms->bc_func(app, vms, f, tcurr);
 }
 
@@ -1761,19 +1999,41 @@ vm_species_n_iter_corr(gkyl_vlasov_app *app)
   }
 }
 
+struct gkyl_array *
+vm_species_ensure_f_host(const gkyl_vlasov_app *app, struct vm_species *vms)
+{
+  if (!vms->f_host) {
+    vms->f_host = app->use_gpu ? mkarr(false, vms->f->ncomp, vms->f->size) :
+                                 gkyl_array_acquire(vms->f);
+  }
+  return vms->f_host;
+}
+
 void
 vm_species_release(const gkyl_vlasov_app *app, const struct vm_species *vms)
 {
+  if (vms->async_rio) {
+    // Release flushes and joins the worker; check both the explicit barrier
+    // and the final status so no failed write is silently dropped.
+    enum gkyl_array_rio_status flush_status = vm_species_async_flush(vms, "releasing the species");
+    enum gkyl_array_rio_status release_status = gkyl_array_rio_async_release(vms->async_rio);
+    if (release_status != GKYL_ARRAY_RIO_SUCCESS && flush_status == GKYL_ARRAY_RIO_SUCCESS) {
+      fprintf(
+        stderr, "vm_species '%s': asynchronous writer release failed: %s.\n", vms->name,
+        gkyl_array_rio_status_msg(release_status)
+      );
+    }
+    if (flush_status != GKYL_ARRAY_RIO_SUCCESS || release_status != GKYL_ARRAY_RIO_SUCCESS) {
+      gkyl_exit("asynchronous .gkyl writes failed before species release");
+    }
+  }
+
   // Release resources for Vlasov species.
   gkyl_array_release(vms->f);
   gkyl_comm_release(vms->comm);
-  gkyl_array_release(vms->f_host);
+  gkyl_array_release(vms->f_host); // NULL if never allocated
   if (app->use_gpu) {
     gkyl_cu_free(vms->basis_on_dev);
-  }
-
-  for (int k = 0; k < vms->num_init; k++) {
-    vm_species_projection_release(app, &vms->proj_init[k]);
   }
 
   gkyl_array_release(vms->rad);

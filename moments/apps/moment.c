@@ -834,6 +834,7 @@ gkyl_moment_app_from_file_field(gkyl_moment_app *app, const char *fname)
       gkyl_comm_array_read(app->comm, &app->grid, &app->local, app->field.fcurr, fname);
     if (GKYL_ARRAY_RIO_SUCCESS == rstat.io_status) {
       moment_field_apply_bc(app, rstat.stime, &app->field, app->field.fcurr);
+      app->tcurr = rstat.stime;
     }
   }
 
@@ -863,6 +864,7 @@ gkyl_moment_app_from_file_species(gkyl_moment_app *app, int sidx, const char *fn
       gkyl_comm_array_read(app->comm, &app->grid, &app->local, app->species[sidx].fcurr, fname);
     if (GKYL_ARRAY_RIO_SUCCESS == rstat.io_status) {
       moment_species_apply_bc(app, rstat.stime, &app->species[sidx], app->species[sidx].fcurr);
+      app->tcurr = rstat.stime;
     }
   }
 
@@ -904,12 +906,27 @@ gkyl_moment_app_from_frame_species(gkyl_moment_app *app, int sidx, int frame)
 struct gkyl_app_restart_status
 gkyl_moment_app_read_from_frame(gkyl_moment_app *app, int frame)
 {
-  struct gkyl_app_restart_status rstat;
+  struct gkyl_app_restart_status rstat = {
+    .io_status = GKYL_ARRAY_RIO_SUCCESS,
+    .frame = frame,
+    .stime = 0.0,
+  };
 
-  rstat = gkyl_moment_app_from_frame_field(app, frame);
+  if (app->has_field == 1) {
+    rstat = gkyl_moment_app_from_frame_field(app, frame);
+  }
 
   for (int i = 0; i < app->num_species; i++) {
-    rstat = gkyl_moment_app_from_frame_species(app, i, frame);
+    struct gkyl_app_restart_status s_rstat = gkyl_moment_app_from_frame_species(app, i, frame);
+    rstat.frame = s_rstat.frame;
+    rstat.stime = s_rstat.stime;
+    if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+      rstat.io_status = s_rstat.io_status;
+    }
+  }
+
+  if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+    app->tcurr = rstat.stime;
   }
 
   return rstat;

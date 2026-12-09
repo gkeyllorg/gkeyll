@@ -38,7 +38,7 @@ gkyl_euler_pkpm_set_auxfields_cu(
   const struct gkyl_dg_eqn *eqn, struct gkyl_dg_euler_pkpm_auxfields auxin
 )
 {
-  gkyl_euler_pkpm_set_auxfields_cu_kernel<<<1, 1>>>(
+  gkyl_euler_pkpm_set_auxfields_cu_kernel<<<1, 1, 0, gkyl_cu_active_stream()>>>(
     eqn, auxin.vlasov_pkpm_moms->on_dev, auxin.pkpm_prim->on_dev, auxin.pkpm_prim_surf->on_dev,
     auxin.pkpm_p_ij->on_dev, auxin.pkpm_lax->on_dev, auxin.pkpm_penalization->on_dev
   );
@@ -98,7 +98,7 @@ struct gkyl_dg_eqn *
 gkyl_dg_euler_pkpm_cu_dev_new(const struct gkyl_basis *cbasis, const struct gkyl_range *conf_range)
 {
   struct dg_euler_pkpm *euler_pkpm =
-    (struct dg_euler_pkpm *)gkyl_malloc(sizeof(struct dg_euler_pkpm));
+    (struct dg_euler_pkpm *)gkyl_calloc(1, sizeof(struct dg_euler_pkpm));
 
   // set basic parameters
   euler_pkpm->eqn.num_equations = 3;
