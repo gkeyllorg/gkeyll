@@ -19,7 +19,7 @@ struct gkyl_efit_inp {
   int flux_poly_order; // poly order to use for DG rep of F(psi)
   bool reflect; // whether to reflect across R axis to preserve symmetry
   bool use_gpu; // whether to use the GPU
-  bool is_verbose; // Print X-point and equilibrium diagnostics to stderr (default off).
+  bool is_verbose; // Report X-points to stderr and to <equilibrium>-xpt_diag.csv.
 };
 
 struct gkyl_efit {
