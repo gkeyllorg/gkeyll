@@ -421,7 +421,8 @@ qprofile_func(void *ctx)
 {
   struct arc_length_ctx *actx = ctx;
   const struct gkyl_tok_geo *geo = actx->geo;
-  if (geo->efit->num_xpts > 0 && actx->psi == geo->psisep) {
+  int num_xpts = geo->use_cubics ? geo->efit->num_xpts_cubic : geo->efit->num_xpts;
+  if (num_xpts > 0 && actx->psi == geo->psisep) {
     return NAN;
   }
 

@@ -1221,7 +1221,73 @@ test_tok_world_slice(void)
   }
 }
 
+// The compressed radial boundary and its two corner nodes must lie on the cubic separatrix.
+static void
+test_tok_compressed_xpts_ho(void)
+{
+  struct gkyl_gk_geometry_inp inp = {
+    .geometry_id = GKYL_GEOMETRY_TOKAMAK,
+    .efit_info =
+      {
+        .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+        .rz_poly_order = 2,
+        .flux_poly_order = 1,
+        .reflect = true,
+      },
+    .tok_grid_info =
+      {
+        .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID,
+        .use_cubics = true,
+        .use_hyperbolic_numbers = true,
+        .quad_param = {.max_levels = 3, .eps = 1e-7},
+        .rmin = 0.1,
+        .rmax = 2.0,
+        .rright = 1.5,
+        .rclose = 1.5,
+        .zmin = -1.4,
+        .zmax = 1.4,
+      },
+  };
+  struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, &inp.tok_grid_info);
+  TEST_ASSERT(tok->efit->num_xpts_cubic == 2);
+  double sep = tok->efit->psisep_cubic;
+  double lower[] = {sep, -0.01, 0}, upper[] = {sep + 0.001, 0.01, 0};
+  gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &lower[2], &upper[2]);
+  gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){1, 1, 1});
+  gkyl_cart_modal_serendip(&inp.basis, 3, 1);
+  gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+  inp.global = inp.geo_local = inp.geo_global = inp.local;
+  inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
+  inp.geo_grid = inp.grid;
+  inp.geo_basis = inp.basis;
+  struct gkyl_position_map_inp map = {
+    .id = GKYL_PMAP_XPT_COMPRESSION,
+    .radial_compression_factor = 0.5,
+  };
+  inp.position_map = gkyl_position_map_new(
+    map, inp.grid, inp.local, inp.local_ext, inp.global, inp.global_ext, inp.basis
+  );
+
+  struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
+  double mapped;
+  inp.position_map->maps[0](0, &sep, &mapped, inp.position_map->ctxs[0]);
+  TEST_CHECK(mapped == sep);
+  const struct gkyl_range *corners = &geo->nrange_corn;
+  for (int end = 0; end < 2; ++end) {
+    int n = tok->theta_orientation > 0 ? end : 1 - end;
+    int theta = end == 0 ? corners->lower[2] : corners->upper[2];
+    int idx[] = {corners->lower[0], corners->lower[1], theta};
+    const double *rz = gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(corners, idx));
+    TEST_CHECK(fabs(rz[0] - tok->efit->Rxpt_cubic[n]) < 1e-12);
+    TEST_CHECK(fabs(rz[1] - tok->efit->Zxpt_cubic[n]) < 1e-12);
+  }
+  gkyl_gk_geometry_release(geo);
+  gkyl_position_map_release(inp.position_map);
+  gkyl_tok_geo_release(tok);
+}
+
 TEST_LIST = {
+  {"test_tok_compressed_xpts_ho", test_tok_compressed_xpts_ho},
   {"gk_geo_tok_world_slice", test_tok_world_slice},
   {"gk_geo_tok_partitions_numeric", test_tok_partitions_numeric},
   {"gk_geo_tok_partitions_analytic", test_tok_partitions_analytic},
