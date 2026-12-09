@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <float.h>
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -144,6 +145,9 @@ test_efit_opoint_only_ho(void)
   TEST_ASSERT(find_xpts(efit, 1, &target_R, &target_Z, &R, &Z) == 1);
   TEST_CHECK(R == target_R && Z == target_Z);
   TEST_CHECK(fabs(efit->psisep - flux_minimum(target_R, target_Z)) < 1e-10);
+  TEST_CHECK(!efit->xpt_diag_quadratic_found && efit->xpt_diag_fallback_to_cubic);
+  TEST_CHECK(efit->xpt_diag_quad_R == 0.0 && efit->xpt_diag_quad_Z == 0.0);
+  TEST_CHECK(efit->xpt_diag_quad_psi == DBL_MAX && efit->xpt_diag_quad_dist_cell == DBL_MAX);
   gkyl_efit_release(efit);
 }
 
@@ -158,6 +162,14 @@ test_efit_single_saddle_ho(void)
     double R, Z;
     TEST_ASSERT(find_xpts(efit, 0, NULL, NULL, &R, &Z) == 1);
     TEST_CHECK(fabs(R - 1.427) < 1e-10 && fabs(Z - 0.171) < 1e-10);
+
+    // A distant cubic target triggers fallback while retaining the measured DG saddle.
+    const double target_R = 1.527, target_Z = 0.171;
+    TEST_ASSERT(find_xpts(efit, 1, &target_R, &target_Z, &R, &Z) == 1);
+    TEST_CHECK(R == target_R && Z == target_Z);
+    TEST_CHECK(efit->xpt_diag_quadratic_found && efit->xpt_diag_fallback_to_cubic);
+    TEST_CHECK(fabs(efit->xpt_diag_quad_R - 1.427) < 1e-10);
+    TEST_CHECK(fabs(efit->xpt_diag_quad_Z - 0.171) < 1e-10);
     gkyl_efit_release(efit);
   }
 }
