@@ -847,11 +847,15 @@ test_tok_asdex_qprofile_sol_ho()
   gkyl_create_grid_ranges(&cgrid, cnghost, &clocal_ext, &clocal);
   gkyl_cart_modal_serendip(&cbasis, 3, cpoly_order);
 
+  // Exclude the X-point. The full plate-to-plate trace uses the supplied endpoints.
+  const double R[] = {1.5, 1.55, 1.55, 1.5}, Z[] = {-0.1, -0.1, -0.05, -0.05};
   struct gkyl_efit_inp efit_inp = {
-    // psiRZ and related inputs
     .filepath = "gyrokinetic/data/eqdsk/asdex.geqdsk",
     .rz_poly_order = 2,
     .flux_poly_order = 1,
+    .xpt_bound_n = 4,
+    .xpt_bound_R = R,
+    .xpt_bound_Z = Z,
   };
 
   struct gkyl_tok_geo_grid_inp ginp = {

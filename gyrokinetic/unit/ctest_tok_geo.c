@@ -548,7 +548,7 @@ test_tok_separatrix_flux_ho(void)
   }
 }
 
-// The full SOL uses its supplied endpoints. Its middle block needs two nulls.
+// Full SOL traces use their supplied endpoints. Split SOL blocks require X-points.
 static void
 test_tok_extent_missing_xpts_ho(void)
 {
@@ -583,17 +583,27 @@ test_tok_extent_missing_xpts_ho(void)
     gkyl_tok_geo_set_extent(&inp, geo, &lo, &hi);
     TEST_CHECK(fabs(lo + M_PI) < 1e-12 && fabs(hi - M_PI) < 1e-12);
 
-    inp.ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID;
-    fflush(NULL);
-    pid_t child = fork();
-    TEST_ASSERT(child >= 0);
-    if (child == 0) {
-      gkyl_tok_geo_set_extent(&inp, geo, &lo, &hi);
-      _exit(EXIT_SUCCESS);
+    inp.ftype = GKYL_GEOMETRY_TOKAMAK_LSN_SOL;
+    lo = hi = 0.0;
+    gkyl_tok_geo_set_extent(&inp, geo, &lo, &hi);
+    TEST_CHECK(fabs(lo + M_PI) < 1e-12 && fabs(hi - M_PI) < 1e-12);
+
+    const enum gkyl_tok_geo_type split[] = {
+      GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID, GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID
+    };
+    for (size_t i = 0; i < sizeof(split) / sizeof(split[0]); ++i) {
+      inp.ftype = split[i];
+      fflush(NULL);
+      pid_t child = fork();
+      TEST_ASSERT(child >= 0);
+      if (child == 0) {
+        gkyl_tok_geo_set_extent(&inp, geo, &lo, &hi);
+        _exit(EXIT_SUCCESS);
+      }
+      int status;
+      TEST_ASSERT(waitpid(child, &status, 0) == child);
+      TEST_CHECK(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_FAILURE);
     }
-    int status;
-    TEST_ASSERT(waitpid(child, &status, 0) == child);
-    TEST_CHECK(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_FAILURE);
     gkyl_tok_geo_release(geo);
   }
 }
