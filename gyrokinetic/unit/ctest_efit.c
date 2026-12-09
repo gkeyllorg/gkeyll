@@ -14,7 +14,7 @@
 #include <gkyl_util.h>
 #include <gkyl_basis.h>
 
-#include <gkyl_efit.h>
+#include <gkyl_efit_priv.h>
 
 static void
 check_same_array(
@@ -62,6 +62,117 @@ write_cocos_variant(
   }
   fclose(input);
   fclose(output);
+}
+
+// Sample an analytic poloidal flux on a 17 x 17 GEQDSK grid with constant F and q.
+static gkyl_efit *
+read_analytic_efit(double (*flux)(double, double), double sibry, int rz_order)
+{
+  char path[] = "gkyl_efit_xpt_XXXXXX";
+  int fd = mkstemp(path);
+  TEST_ASSERT(fd >= 0);
+  FILE *file = fdopen(fd, "w");
+  TEST_ASSERT(file != NULL);
+  const int n = 17;
+  fprintf(file, "analytic %d %d\n", n, n);
+  fprintf(file, "1 1 1.5 1 0\n1.5 0 0 %.17g 1\n1 0 0 1.5 0\n0 0 %.17g 0 0\n", sibry, sibry);
+  for (int i = 0; i < 4 * n; i++) {
+    fprintf(file, "%d\n", i < n ? 1 : 0);
+  }
+  for (int iz = 0; iz < n; iz++) {
+    for (int ir = 0; ir < n; ir++) {
+      fprintf(file, "%.17g\n", flux(1.0 + ir / (n - 1.0), -0.5 + iz / (n - 1.0)));
+    }
+  }
+  for (int i = 0; i < n; i++) {
+    fputs("1\n", file);
+  }
+  TEST_ASSERT(fclose(file) == 0);
+  struct gkyl_efit_inp inp = {.rz_poly_order = rz_order, .flux_poly_order = 1};
+  snprintf(inp.filepath, sizeof inp.filepath, "%s", path);
+  gkyl_efit *efit = gkyl_efit_new(&inp);
+  unlink(path);
+  TEST_ASSERT(efit != NULL);
+  return efit;
+}
+
+static double
+flux_minimum(double R, double Z)
+{
+  return (R - 1.427) * (R - 1.427) + (Z - 0.171) * (Z - 0.171);
+}
+
+static double
+flux_saddle(double R, double Z)
+{
+  return (R - 1.427) * (Z - 0.171);
+}
+
+static double
+flux_two_saddles(double R, double Z)
+{
+  return (R - 1.28) * (R - 1.72) * Z + 0.04 * R;
+}
+
+static void
+check_one_xpt(const gkyl_efit *efit, double R, double Z, double psi)
+{
+  TEST_CHECK(efit->num_xpts == 1);
+  TEST_CHECK(efit->num_xpts_cubic == 1);
+  if (efit->num_xpts == 1 && efit->num_xpts_cubic == 1) {
+    TEST_CHECK(fabs(efit->Rxpt[0] - R) < 1e-10);
+    TEST_CHECK(fabs(efit->Zxpt[0] - Z) < 1e-10);
+    TEST_CHECK(fabs(efit->Rxpt_cubic[0] - R) < 1e-10);
+    TEST_CHECK(fabs(efit->Zxpt_cubic[0] - Z) < 1e-10);
+    TEST_CHECK(fabs(efit->psisep - psi) < 1e-10);
+    TEST_CHECK(fabs(efit->psisep_cubic - psi) < 1e-10);
+  }
+}
+
+static void
+test_efit_opoint_only_ho(void)
+{
+  gkyl_efit *efit = read_analytic_efit(flux_minimum, 0.09, 2);
+  TEST_CHECK(efit->num_xpts == 0);
+  TEST_CHECK(efit->num_xpts_cubic == 0);
+  TEST_CHECK(efit->psisep == efit->sibry);
+  TEST_CHECK(efit->psisep_cubic == efit->sibry);
+
+  // A nearby cubic target should survive refinement if the DG field has only an O-point.
+  const double target_R = 1.437, target_Z = 0.171;
+  double R, Z;
+  TEST_ASSERT(find_xpts(efit, 1, &target_R, &target_Z, &R, &Z) == 1);
+  TEST_CHECK(R == target_R && Z == target_Z);
+  TEST_CHECK(fabs(efit->psisep - flux_minimum(target_R, target_Z)) < 1e-10);
+  gkyl_efit_release(efit);
+}
+
+static void
+test_efit_single_saddle_ho(void)
+{
+  for (int order = 1; order <= 2; order++) {
+    gkyl_efit *efit = read_analytic_efit(flux_saddle, 0.09, order);
+    check_one_xpt(efit, 1.427, 0.171, 0.0);
+
+    // Exercise the DG search independently of the cubic fallback.
+    double R, Z;
+    TEST_ASSERT(find_xpts(efit, 0, NULL, NULL, &R, &Z) == 1);
+    TEST_CHECK(fabs(R - 1.427) < 1e-10 && fabs(Z - 0.171) < 1e-10);
+    gkyl_efit_release(efit);
+  }
+}
+
+static void
+test_efit_competing_saddles_ho(void)
+{
+  // At either radial root of d(psi)/dZ, d(psi)/dR fixes Z and psi = 0.04*R.
+  const double radii[] = {1.28, 1.72};
+  for (int i = 0; i < 2; i++) {
+    double R = radii[i], psi = 0.04 * R;
+    gkyl_efit *efit = read_analytic_efit(flux_two_saddles, psi, 2);
+    check_one_xpt(efit, R, -0.04 / (2 * R - 3), psi);
+    gkyl_efit_release(efit);
+  }
 }
 
 static void
@@ -293,6 +404,10 @@ test_efit_elliptical_ho()
   };
   struct gkyl_efit *efit = gkyl_efit_new(&inp);
 
+  // The reflected elliptical flux has one maximum at the magnetic axis.
+  TEST_CHECK(efit->num_xpts == 0);
+  TEST_CHECK(efit->num_xpts_cubic == 0);
+
   if (write_files) {
     printf(
       "rdim=%g zdim=%g rcentr=%g rleft=%g zmid=%g  rmaxis=%g zmaxis=%g simag=%1.16e sibry=%1.16e bcentr=%g  current=%g simag=%g rmaxis=%g   zmaxis=%g sibry=%g \n",
@@ -426,6 +541,9 @@ test_efit_ltx_ho()
 }
 
 TEST_LIST = {
+  {"test_efit_opoint_only_ho", test_efit_opoint_only_ho},
+  {"test_efit_single_saddle_ho", test_efit_single_saddle_ho},
+  {"test_efit_competing_saddles_ho", test_efit_competing_saddles_ho},
   {"test_efit_cocos_conversion_ho", test_efit_cocos_conversion_ho},
   {"test_efit_cocos_conversion_reflected_ho", test_efit_cocos_conversion_reflected_ho},
   {"test_efit_solovev_ho", test_efit_solovev_ho},

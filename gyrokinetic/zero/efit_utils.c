@@ -106,6 +106,37 @@ eval_mixedpartial_expand_2d_tensor_p2(const double *z, const double *f)
          1.5 * f[3];
 }
 
+// Return the Hessian determinant in reference coordinates. Its sign is invariant
+// under the diagonal scaling from a reference cell to physical (R,Z).
+static double
+efit_flux_hessian(
+  const struct gkyl_efit *up, const double *coeffs, const double *x, bool cubics, double hess[2][2]
+)
+{
+  if (cubics) {
+    hess[0][0] = up->evf->eval_cubic_laplacian(0, x, coeffs);
+    hess[0][1] = up->evf->eval_cubic_mixedpartial(x, coeffs);
+    hess[1][1] = up->evf->eval_cubic_laplacian(1, x, coeffs);
+  } else if (up->rzbasis.poly_order == 1) {
+    // A bilinear cell has only a mixed second derivative.
+    hess[0][0] = hess[1][1] = 0.0;
+    hess[0][1] = 1.5 * coeffs[3];
+  } else {
+    hess[0][0] = eval_laplacian_expand_2d_tensor_p2(0, x, coeffs);
+    hess[0][1] = eval_mixedpartial_expand_2d_tensor_p2(x, coeffs);
+    hess[1][1] = eval_laplacian_expand_2d_tensor_p2(1, x, coeffs);
+  }
+  hess[1][0] = hess[0][1];
+  return hess[0][0] * hess[1][1] - hess[0][1] * hess[1][0];
+}
+
+static bool
+efit_is_saddle(const struct gkyl_efit *up, const double *coeffs, const double *x, bool cubics)
+{
+  double hess[2][2];
+  return efit_flux_hessian(up, coeffs, x, cubics, hess) < 0.0;
+}
+
 static void
 print_result(int n, double x[], double dx[], double errx, double errf, int niter)
 {
@@ -152,23 +183,10 @@ newton_raphson_seed(
     xsol[i] = 0.0;
   }
 
+  const struct gkyl_basis *basis = cubics ? &up->rzbasis_cubic : &up->rzbasis;
   for (int niter = 0; niter < ntrial; niter++) {
-    if (cubics) {
-      for (int i = 0; i < n; i++) {
-        fvec[i] = up->rzbasis_cubic.eval_grad_expand(i, x, coeffs);
-      }
-      fjac[0][0] = up->evf->eval_cubic_laplacian(0, x, coeffs);
-      fjac[0][1] = up->evf->eval_cubic_mixedpartial(x, coeffs);
-      fjac[1][0] = up->evf->eval_cubic_mixedpartial(x, coeffs);
-      fjac[1][1] = up->evf->eval_cubic_laplacian(1, x, coeffs);
-    } else {
-      for (int i = 0; i < n; i++) {
-        fvec[i] = up->rzbasis.eval_grad_expand(i, x, coeffs);
-      }
-      fjac[0][0] = eval_laplacian_expand_2d_tensor_p2(0, x, coeffs);
-      fjac[0][1] = eval_mixedpartial_expand_2d_tensor_p2(x, coeffs);
-      fjac[1][0] = eval_mixedpartial_expand_2d_tensor_p2(x, coeffs);
-      fjac[1][1] = eval_laplacian_expand_2d_tensor_p2(1, x, coeffs);
+    for (int i = 0; i < n; i++) {
+      fvec[i] = basis->eval_grad_expand(i, x, coeffs);
     }
     errf = 0.0;
     for (int i = 0; i < n; i++) {
@@ -185,7 +203,10 @@ newton_raphson_seed(
       p[i] = -fvec[i];
     }
 
-    double det = fjac[0][0] * fjac[1][1] - fjac[0][1] * fjac[1][0];
+    double det = efit_flux_hessian(up, coeffs, x, cubics, fjac);
+    if (det == 0.0) {
+      return false;
+    }
     fjac_inv[0][0] = fjac[1][1] / det;
     fjac_inv[1][1] = fjac[0][0] / det;
     fjac_inv[0][1] = -fjac[0][1] / det;
@@ -262,7 +283,7 @@ find_quadratic_xpt_near_target(
       double xr = xsol[0];
       double zr = xsol[1];
       if (!(status && xr >= -1.0 - eps_ref && xr <= 1.0 + eps_ref && zr >= -1.0 - eps_ref &&
-            zr <= 1.0 + eps_ref)) {
+            zr <= 1.0 + eps_ref && efit_is_saddle(up, psi, xsol, false))) {
         continue;
       }
 
@@ -392,7 +413,8 @@ find_xpts(
       bool status = newton_raphson(up, psi, xsol, false);
       double x0 = xsol[0];
       double y0 = xsol[1];
-      if (!(status && x0 >= -1 && x0 <= 1 && y0 >= -1 && y0 <= 1)) {
+      if (!(status && x0 >= -1 && x0 <= 1 && y0 >= -1 && y0 <= 1 &&
+            efit_is_saddle(up, psi, xsol, false))) {
         continue;
       }
 
@@ -577,8 +599,8 @@ find_xpts_cubic(gkyl_efit *up, double *Rxpt, double *Zxpt)
       bool status = newton_raphson(up, psi, xsol, true);
       double x0 = xsol[0];
       double y0 = xsol[1];
-      double psi0 = up->rzbasis_cubic.eval_expand(xsol, psi);
-      if (x0 >= -1 && x0 <= 1 && y0 >= -1 && y0 <= 1 && status) {
+      if (status && x0 >= -1 && x0 <= 1 && y0 >= -1 && y0 <= 1 &&
+          efit_is_saddle(up, psi, xsol, true)) {
         double xc[2];
         gkyl_rect_grid_cell_center(&up->rzgrid_cubic, iter.idx, xc);
         double R0 = up->rzgrid_cubic.dx[0] * x0 / 2.0 + xc[0];
@@ -588,6 +610,7 @@ find_xpts_cubic(gkyl_efit *up, double *Rxpt, double *Zxpt)
         }
         // Only count a candidate as found once it is actually selectable, so an
         // all-rejected sweep cannot report success with unset Rsep/Zsep.
+        double psi0 = up->rzbasis_cubic.eval_expand(xsol, psi);
         if (fabs(psi0 - up->sibry) <= fabs(psisep - up->sibry)) {
           found_xpt = true;
           Rsep = R0;
