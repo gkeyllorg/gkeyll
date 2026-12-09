@@ -205,7 +205,6 @@ gk_neut_species_scaling_init(
     assert(gkns->is_fluid);
 
     sca->type = sca_inp->type;
-    sca->num_boundaries = sca_inp->num_boundaries;
     sca->recycling_coeff = sca_inp->recycling_coeff;
     sca->write_diagnostics = sca_inp->write_diagnostics;
 
@@ -246,9 +245,11 @@ gk_neut_species_scaling_cross_init(
 
     struct gk_species *gks_ion = &app->species[sca->ion_idx];
 
-    for (int j = 0; j < sca->num_boundaries; ++j) {
-      int dir = sca_inp->boundaries_dir[j];
-      int edge = sca_inp->boundaries_edge[j];
+    // Only consider the boundaries that are physical domain edges.
+    sca->num_boundaries = 0;
+    for (int i = 0; i < sca_inp->num_boundaries; ++i) {
+      int dir = sca_inp->boundaries_dir[i];
+      int edge = sca_inp->boundaries_edge[i];
 
       // Source adaptation on periodic, zero flux, or reflect boundary is not allowed.
       assert(gks_ion->bc_is_np[dir]);
@@ -260,6 +261,14 @@ gk_neut_species_scaling_cross_init(
         assert(gks_ion->upper_bc[dir].type != GKYL_BC_GK_SPECIES_REFLECT);
       }
 
+      bool is_domain_edge = edge == GKYL_LOWER_EDGE ?
+                              app->local.lower[dir] == app->global.lower[dir] :
+                              app->local.upper[dir] == app->global.upper[dir];
+      if (!is_domain_edge) {
+        continue;
+      }
+
+      int j = sca->num_boundaries++;
       // Default scenario: we set the ranges to the full range of the ghost cells.
       sca->boundaries_conf_ghost[j] = edge == GKYL_LOWER_EDGE ? app->local_lower_ghost[dir] :
                                                                 app->local_upper_ghost[dir];
