@@ -360,7 +360,8 @@ newton_raphson_seed(
       x[i] += dx[i];
     }
 
-    if (errx <= 1e-18) {
+    // At a stationary point, roundoff can leave a step of a few epsilons in reference coordinates.
+    if (errx <= 8 * DBL_EPSILON) {
       for (int i = 0; i < n; i++) {
         xsol[i] = x[i];
       }

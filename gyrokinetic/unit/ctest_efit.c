@@ -169,6 +169,39 @@ flux_upper_null(double R, double Z)
   return flux_lower_null(R, -Z);
 }
 
+// The dyadic coefficients give exactly representable flux samples on the 17 x 17 grid.
+static double
+flux_tilted_single_null(double R, double Z)
+{
+  double z = Z - 0.125, r = R - 1.421875 + 0.25 * z;
+  return r * r + z * z * (0.5625 + z);
+}
+
+static double
+flux_tilted_single_null_scaled(double R, double Z)
+{
+  return 8.0 * flux_tilted_single_null(R, Z);
+}
+
+static void
+test_efit_cubic_flux_scale_ho(void)
+{
+  const double saddle_R = 1.515625, saddle_Z = -0.25;
+  double sibry = flux_tilted_single_null(saddle_R, saddle_Z);
+  gkyl_efit *base = read_analytic_efit(flux_tilted_single_null, sibry, 2, 17, false, 0.0);
+  gkyl_efit *scaled =
+    read_analytic_efit(flux_tilted_single_null_scaled, 8.0 * sibry, 2, 17, false, 0.0);
+
+  TEST_ASSERT(base->num_xpts_cubic == 1 && scaled->num_xpts_cubic == 1);
+  TEST_CHECK(fabs(base->Rxpt_cubic[0] - saddle_R) < 0.003);
+  TEST_CHECK(fabs(base->Zxpt_cubic[0] - saddle_Z) < 0.003);
+  TEST_CHECK(fabs(scaled->Rxpt_cubic[0] - base->Rxpt_cubic[0]) < 1e-12);
+  TEST_CHECK(fabs(scaled->Zxpt_cubic[0] - base->Zxpt_cubic[0]) < 1e-12);
+  TEST_CHECK(fabs(scaled->psisep_cubic - 8.0 * base->psisep_cubic) < 1e-12);
+  gkyl_efit_release(scaled);
+  gkyl_efit_release(base);
+}
+
 static void
 test_efit_reflected_null_pair_ho(void)
 {
@@ -840,6 +873,7 @@ TEST_LIST = {
   {"test_efit_opoint_only_ho", test_efit_opoint_only_ho},
   {"test_efit_single_saddle_ho", test_efit_single_saddle_ho},
   {"test_efit_cubic_vertex_saddle_ho", test_efit_cubic_vertex_saddle_ho},
+  {"test_efit_cubic_flux_scale_ho", test_efit_cubic_flux_scale_ho},
   {"test_efit_competing_saddles_ho", test_efit_competing_saddles_ho},
   {"test_efit_xpt_polygon_boundary_ho", test_efit_xpt_polygon_boundary_ho},
   {"test_efit_cocos_conversion_ho", test_efit_cocos_conversion_ho},
