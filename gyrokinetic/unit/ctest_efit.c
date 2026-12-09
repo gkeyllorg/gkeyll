@@ -179,6 +179,45 @@ test_efit_reflected_null_pair_ho(void)
   }
 }
 
+// The lower half has a physical saddle. In the monotonically increasing upper
+// samples, a drop in slope produces an extra saddle in the P2 reconstruction.
+static double
+flux_lower_cubic_null(double R, double Z)
+{
+  double fz = 0.38 * Z * Z * (0.5 + Z / 0.87);
+  if (Z > 0.0) {
+    int row = lround(32.0 * Z);
+    const double first_rows[] = {0.0, 0.00010, 0.00032};
+    fz = row < 3 ? first_rows[row] : 0.00056 + (row - 3) * 0.00006;
+  }
+  return (R - 1.5) * (R - 1.5) + fz;
+}
+
+static double
+flux_upper_cubic_null(double R, double Z)
+{
+  return flux_lower_cubic_null(R, -Z);
+}
+
+static void
+test_efit_reflected_prefer_cubic_ho(void)
+{
+  double sibry = flux_lower_cubic_null(1.5, -0.29);
+  for (int upper = 0; upper < 2; ++upper) {
+    gkyl_efit *efit = read_analytic_efit(
+      upper ? flux_upper_cubic_null : flux_lower_cubic_null, sibry, 2, 33, true, 0.0
+    );
+    TEST_CHECK(efit->num_xpts_cubic == 2 && efit->num_xpts == 2);
+    for (int i = 0; i < efit->num_xpts_cubic; ++i) {
+      TEST_CHECK(fabs(efit->Rxpt_cubic[i] - 1.5) < 0.002);
+      TEST_CHECK(fabs(efit->Zxpt_cubic[i] - (i == 0 ? -0.29 : 0.29)) < 0.002);
+    }
+    TEST_CHECK(fabs(efit->psisep_cubic - sibry) < 1e-5);
+    TEST_CHECK(fabs(efit->psisep - sibry) < 1e-5);
+    gkyl_efit_release(efit);
+  }
+}
+
 // Mirroring the tilted axis creates an artificial saddle close to the midplane.
 static double
 flux_tilted_lower_null(double R, double Z)
@@ -735,6 +774,7 @@ test_efit_ltx_ho()
 TEST_LIST = {
   {"test_efit_reflected_flux_offset_ho", test_efit_reflected_flux_offset_ho},
   {"test_efit_reflected_null_pair_ho", test_efit_reflected_null_pair_ho},
+  {"test_efit_reflected_prefer_cubic_ho", test_efit_reflected_prefer_cubic_ho},
   {"test_efit_reflected_tilted_null_ho", test_efit_reflected_tilted_null_ho},
   {"test_efit_opoint_only_ho", test_efit_opoint_only_ho},
   {"test_efit_single_saddle_ho", test_efit_single_saddle_ho},
