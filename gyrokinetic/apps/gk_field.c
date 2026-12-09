@@ -309,7 +309,7 @@ gk_field_adiabatic_energy_none(
 struct gk_field *
 gk_field_new(struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app)
 {
-  struct gk_field *gkf = gkyl_malloc(sizeof(struct gk_field));
+  struct gk_field *gkf = gkyl_calloc(1, sizeof(struct gk_field));
 
   gkf->info = gk->field;
 
