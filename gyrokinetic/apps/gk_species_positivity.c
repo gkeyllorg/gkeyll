@@ -54,7 +54,7 @@ gks_pos_write_diags_enabled(
     {
       .key = "Description",
       .elem_type = GKYL_MP_STRING,
-      .cval = "M0M1M2PARM2PERP moments of the change in the distribution by the positivity shift.",
+      .cval = "M0M1M2PARM2PERP moments of the net distribution change from positivity enforcement.",
     },
   };
   int io_meta_len[] = {gks->io_meta_conf_len, app->gk_geom->io_meta_basic_len, 1};
@@ -187,7 +187,8 @@ gks_pos_write_integrated_diags_enabled(
         {
           .key = "Description",
           .elem_type = GKYL_MP_STRING,
-          .cval = "Volume integrated moments of change in distribution due to positivity shift.",
+          .cval =
+            "Volume integrated moments of the net distribution change from positivity enforcement.",
         },
       };
       int io_meta_len[] = {gks->io_meta_basic_len, app->gk_geom->io_meta_basic_len, 1};
@@ -239,6 +240,33 @@ gks_pos_apply_enabled(
   app->stat.species_pos_shift_tm += gkyl_time_diff_now_sec(wtm);
 }
 
+static void
+gks_pos_apply_drag_enabled(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_positivity *pos,
+  struct gkyl_array *fbuffer, struct gkyl_array *fout
+)
+{
+  struct timespec wtm = gkyl_wall_clock();
+  gkyl_positivity_shift_gyrokinetic_drag(
+    pos->shift_op_gk, &app->local, &gks->local, pos->fbuffer_ptr, fout, fbuffer
+  );
+  app->stat.species_pos_shift_tm += gkyl_time_diff_now_sec(wtm);
+}
+
+void
+gk_species_positivity_apply_drag(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gkyl_array *fbuffer,
+  struct gkyl_array *fout
+)
+{
+  struct gk_positivity *pos = &gks->positivity;
+  if (pos->type) {
+    // Complete delta f after the shift and any quasineutrality rescaling.
+    gkyl_array_accumulate(pos->fbuffer_ptr, 1.0, fout);
+    pos->apply_drag_func(app, gks, pos, fbuffer, fout);
+  }
+}
+
 void
 gk_species_positivity_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_positivity *pos
@@ -249,11 +277,16 @@ gk_species_positivity_init(
   pos->quasineut_rescale = gks->info.positivity.quasineutrality_rescale;
 
   pos->apply_func = gks_pos_apply_disabled;
+  pos->apply_drag_func = gks_pos_apply_disabled;
   pos->write_diags_func = gks_pos_write_diags_disabled;
   pos->calc_integrated_diags_func = gks_pos_calc_integrated_diags_disabled;
   pos->write_integrated_diags_func = gks_pos_write_integrated_diags_disabled;
 
   if (pos->type) {
+    // Static species alias the RK work arrays to f.
+    if (gks->info.positivity.energy_drag && (gks->info.is_static || gks->is_fluid)) {
+      gkyl_exit("Positivity energy drag requires an evolving kinetic species.");
+    }
     pos->delta_m0 = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
 
     // Positivity shift updater.
@@ -264,6 +297,9 @@ gk_species_positivity_init(
 
     // Methods chosen at runtime.
     pos->apply_func = gks_pos_apply_enabled;
+    if (gks->info.positivity.energy_drag) {
+      pos->apply_drag_func = gks_pos_apply_drag_enabled;
+    }
 
     if (pos->write_diagnostics) {
       // Allocate data for diagnostic moments.

@@ -1,5 +1,6 @@
 #include <gkyl_positivity_shift_gyrokinetic.h>
 #include <gkyl_positivity_shift_gyrokinetic_priv.h>
+#include <gkyl_positivity_shift_gyrokinetic_drag_priv.h>
 #include <gkyl_alloc.h>
 #include <gkyl_array_ops.h>
 #include <float.h>
@@ -26,6 +27,16 @@ gkyl_positivity_shift_gyrokinetic_new(
   up->vel_map = gkyl_velocity_map_acquire(vel_map);
   up->use_gpu = use_gpu;
   up->cellav_fac = 1. / pow(sqrt(2.), pbasis.ndim);
+
+  up->drag_mcalc = gkyl_mom_gyrokinetic_new(
+    mass, 0.0, &cbasis, &pbasis, &grid, vel_map, gk_geom, GKYL_F_MOMENT_M0M1M2PARM2PERP, true,
+    use_gpu
+  );
+  int num_mom = gkyl_mom_gyrokinetic_num_mom(up->drag_mcalc);
+  struct gkyl_array *(*new_array)(enum gkyl_elem_type, size_t, size_t) =
+    use_gpu ? gkyl_array_cu_dev_new : gkyl_array_new;
+  up->shifted_moms = new_array(GKYL_DOUBLE, num_mom, conf_rng_ext->volume);
+  up->injected_moms = new_array(GKYL_DOUBLE, num_mom, conf_rng_ext->volume);
 
   if (!use_gpu) {
     up->kernels = gkyl_malloc(sizeof(struct gkyl_positivity_shift_gyrokinetic_kernels));
@@ -288,9 +299,40 @@ gkyl_positivity_shift_gyrokinetic_quasineutrality_scale(
 }
 
 void
+gkyl_positivity_shift_gyrokinetic_drag(
+  gkyl_positivity_shift_gyrokinetic *up, const struct gkyl_range *conf_rng,
+  const struct gkyl_range *phase_rng, struct gkyl_array *deltaf, struct gkyl_array *distf,
+  struct gkyl_array *buffer
+)
+{
+  gkyl_mom_gyrokinetic_advance(up->drag_mcalc, phase_rng, conf_rng, NULL, distf, up->shifted_moms);
+  gkyl_mom_gyrokinetic_advance(up->drag_mcalc, phase_rng, conf_rng, NULL, deltaf, up->injected_moms);
+
+#ifdef GKYL_HAVE_CUDA
+  if (up->use_gpu) {
+    gkyl_positivity_shift_gyrokinetic_drag_cu(up, conf_rng, phase_rng, deltaf, distf, buffer);
+    return;
+  }
+#endif
+  struct gkyl_range_iter conf_iter;
+  gkyl_range_iter_init(&conf_iter, conf_rng);
+  while (gkyl_range_iter_next(&conf_iter)) {
+    long clin = gkyl_range_idx(conf_rng, conf_iter.idx);
+    pos_shift_gk_drag_cell(
+      up->kernels, &up->grid, up->mass, conf_iter.idx, conf_rng, phase_rng, &up->vel_map->local_vel,
+      up->gk_geom->geo_corn.bmag, up->vel_map->vmap, gkyl_array_cfetch(up->shifted_moms, clin),
+      gkyl_array_cfetch(up->injected_moms, clin), deltaf, distf, buffer
+    );
+  }
+}
+
+void
 gkyl_positivity_shift_gyrokinetic_release(gkyl_positivity_shift_gyrokinetic *up)
 {
   // Release memory associated with this updater.
+  gkyl_mom_gyrokinetic_release(up->drag_mcalc);
+  gkyl_array_release(up->shifted_moms);
+  gkyl_array_release(up->injected_moms);
   gkyl_gk_geometry_release(up->gk_geom);
   gkyl_velocity_map_release(up->vel_map);
   if (!up->use_gpu) {

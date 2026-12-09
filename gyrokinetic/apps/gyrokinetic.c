@@ -1258,8 +1258,6 @@ gyrokinetic_post_positivity_quasineut_enabled(gkyl_gyrokinetic_app *app, struct 
         pos->shift_op_gk, &app->local, &gks->local, pos->delta_m0, pos->delta_m0s_tot,
         pos->delta_m0r_tot, gks->m0.marr, fout[i]
       );
-
-      gkyl_array_accumulate(pos->fbuffer_ptr, 1.0, fout[i]);
     }
   }
   app->stat.pos_shift_quasineut_tm += gkyl_time_diff_now_sec(wst);
