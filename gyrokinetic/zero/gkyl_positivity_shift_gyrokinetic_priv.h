@@ -4,6 +4,7 @@
 
 #include <gkyl_positivity_shift_gyrokinetic.h>
 #include <gkyl_positivity_shift_gyrokinetic_kernels.h>
+#include <gkyl_mom_gyrokinetic.h>
 #include <gkyl_mom_gyrokinetic_kernels.h>
 #include <gkyl_dg_bin_ops_priv.h>
 #include <gkyl_util.h>
@@ -88,6 +89,8 @@ struct gkyl_positivity_shift_gyrokinetic {
   const struct gkyl_velocity_map *vel_map; // Pointer to velocity mapping object.
   bool use_gpu;
   struct gkyl_positivity_shift_gyrokinetic_kernels *kernels;
+  struct gkyl_mom_gyrokinetic *drag_mcalc;
+  struct gkyl_array *shifted_moms, *injected_moms; // Cell-integrated moments before drag.
   struct gkyl_array *shiftedf; // Marks if a shift occured at a given conf-cell.
 #ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
   double *max_buffer_dev; // Per-configuration-cell maxima for the deterministic GPU path.

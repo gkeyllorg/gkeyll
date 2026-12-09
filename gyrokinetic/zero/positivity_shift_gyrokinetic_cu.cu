@@ -330,22 +330,118 @@ gkyl_positivity_shift_gyrokinetic_advance_cu(
   );
 }
 
+// Each destination gathers its retained polynomial and up to two incoming polynomials.
+__device__ static void
+pos_shift_gk_drag_gather(
+  const struct gkyl_range *phase_rng, const struct gkyl_range *vel_rng, int *pidx, int cdim,
+  int dir, double flow, double alpha_dt, const struct gkyl_array *vmap,
+  const struct gkyl_array *distf, struct gkyl_array *buffer
+)
+{
+  int *vidx = &pidx[cdim];
+  int origin = vidx[dir];
+  double *next = (double *)gkyl_array_fetch(buffer, gkyl_range_idx(phase_rng, pidx));
+  const int offsets[] = {0, -1, 1};
+  for (int side : offsets) {
+    vidx[dir] = origin + side;
+    if (vidx[dir] < vel_rng->lower[dir] || vidx[dir] > vel_rng->upper[dir]) {
+      continue;
+    }
+    const double *map = (const double *)gkyl_array_cfetch(vmap, gkyl_range_idx(vel_rng, vidx));
+    const double *fc = (const double *)gkyl_array_cfetch(distf, gkyl_range_idx(phase_rng, pidx));
+    int step = 0;
+    double rate = pos_shift_gk_outflow(
+      map, dir, flow, vidx[dir], vel_rng->lower[dir], vel_rng->upper[dir], &step
+    );
+    double fraction = fc[0] != 0.0 ? fmin(1.0, alpha_dt * rate) : 0.0;
+    if (side == 0) {
+      for (unsigned k = 0; k < distf->ncomp; ++k) {
+        next[k] = (1.0 - fraction) * fc[k];
+      }
+    } else if (step == -side && fraction > 0.0) {
+      for (unsigned k = 0; k < distf->ncomp; ++k) {
+        next[k] += fraction * fc[k];
+      }
+    }
+  }
+}
+
 __global__ static void
 pos_shift_gk_drag_cu_ker(
   const struct gkyl_positivity_shift_gyrokinetic_kernels *kernels, struct gkyl_rect_grid grid,
   double mass, struct gkyl_range conf_rng, struct gkyl_range phase_rng, struct gkyl_range vel_rng,
-  const struct gkyl_array *bmag, const struct gkyl_array *vmap, struct gkyl_array *deltaf,
-  struct gkyl_array *distf, struct gkyl_array *buffer
+  const struct gkyl_array *bmag, const struct gkyl_array *vmap,
+  const struct gkyl_array *shifted_moms, const struct gkyl_array *injected_moms,
+  struct gkyl_array *deltaf, struct gkyl_array *distf, struct gkyl_array *buffer
 )
 {
-  // Each thread owns one configuration cell, including its entire velocity-space stencil.
-  int cidx[GKYL_MAX_CDIM];
-  for (long tid = threadIdx.x + blockIdx.x * blockDim.x; tid < conf_rng.volume;
-       tid += blockDim.x * gridDim.x) {
-    gkyl_sub_range_inv_idx(&conf_rng, tid, cidx);
-    pos_shift_gk_drag_cell(
-      kernels, &grid, mass, cidx, &conf_rng, &phase_rng, &vel_rng, bmag, vmap, deltaf, distf, buffer
-    );
+  // A block owns the velocity stencil of one configuration cell throughout both sweeps.
+  int pidx[GKYL_MAX_DIM];
+  gkyl_sub_range_inv_idx(&conf_rng, blockIdx.x, pidx);
+  long clin = gkyl_range_idx(&conf_rng, pidx);
+  const double *shifted = (const double *)gkyl_array_cfetch(shifted_moms, clin);
+  if (!(shifted[0] > 0.0)) {
+    return;
+  }
+  const double *injected = (const double *)gkyl_array_cfetch(injected_moms, clin);
+  const double *bmag_c = (const double *)gkyl_array_cfetch(bmag, clin);
+  int *vidx = &pidx[conf_rng.ndim];
+  int lane = threadIdx.x;
+  extern __shared__ double loss[];
+  double *outflow = loss + blockDim.x;
+  for (int dir = 0; dir < vel_rng.ndim; ++dir) {
+    double excess = injected[2 + dir];
+    if (!(excess > 32.0 * DBL_EPSILON * fabs(shifted[2 + dir]))) {
+      continue;
+    }
+    double flow = dir == 0 ? shifted[1] / shifted[0] : 0.0;
+    double energy_loss = 0.0, max_outflow = 0.0;
+    for (long i = lane; i < vel_rng.volume; i += blockDim.x) {
+      gkyl_sub_range_inv_idx(&vel_rng, i, vidx);
+      const double *fc = (const double *)gkyl_array_cfetch(distf, gkyl_range_idx(&phase_rng, pidx));
+      pos_shift_gk_drag_response(
+        kernels, &grid, mass, bmag_c, &vel_rng, vmap, vidx, dir, flow, fc, &energy_loss,
+        &max_outflow
+      );
+    }
+    loss[lane] = energy_loss;
+    outflow[lane] = max_outflow;
+    __syncthreads();
+    for (int active = blockDim.x; active > 1; active = (active + 1) / 2) {
+      int stride = (active + 1) / 2;
+      if (lane < active - stride) {
+        loss[lane] += loss[lane + stride];
+        outflow[lane] = fmax(outflow[lane], outflow[lane + stride]);
+      }
+      __syncthreads();
+    }
+    double total_loss = loss[0], peak = outflow[0];
+    // Finish reading the reduction before its storage is reused by the next direction.
+    __syncthreads();
+    if (!(total_loss > 0.0 && peak > 0.0)) {
+      continue;
+    }
+    double alpha_dt = fmin(excess / total_loss, 1.0 / peak);
+    for (long i = lane; i < vel_rng.volume; i += blockDim.x) {
+      gkyl_sub_range_inv_idx(&vel_rng, i, vidx);
+      pos_shift_gk_drag_gather(
+        &phase_rng, &vel_rng, pidx, conf_rng.ndim, dir, flow, alpha_dt, vmap, distf, buffer
+      );
+    }
+    // All neighbor reads must finish before replacing any donor polynomial.
+    __syncthreads();
+    for (long i = lane; i < vel_rng.volume; i += blockDim.x) {
+      gkyl_sub_range_inv_idx(&vel_rng, i, vidx);
+      long plin = gkyl_range_idx(&phase_rng, pidx);
+      const double *next = (const double *)gkyl_array_cfetch(buffer, plin);
+      double *fc = (double *)gkyl_array_fetch(distf, plin);
+      double *df = (double *)gkyl_array_fetch(deltaf, plin);
+      for (unsigned k = 0; k < distf->ncomp; ++k) {
+        df[k] += next[k] - fc[k];
+        fc[k] = next[k];
+      }
+    }
+    __syncthreads();
   }
 }
 
@@ -356,10 +452,16 @@ gkyl_positivity_shift_gyrokinetic_drag_cu(
   struct gkyl_array *buffer
 )
 {
-  pos_shift_gk_drag_cu_ker<<<conf_rng->nblocks, conf_rng->nthreads>>>(
+  long num_vel = up->vel_map->local_vel.volume;
+  if (conf_rng->volume == 0 || num_vel == 0) {
+    return;
+  }
+  int nthreads = num_vel < phase_rng->nthreads ? (int)num_vel : phase_rng->nthreads;
+  size_t shared_bytes = 2 * nthreads * sizeof(double);
+  pos_shift_gk_drag_cu_ker<<<conf_rng->volume, nthreads, shared_bytes>>>(
     up->kernels, up->grid, up->mass, *conf_rng, *phase_rng, up->vel_map->local_vel,
-    up->gk_geom->geo_corn.bmag->on_dev, up->vel_map->vmap->on_dev, deltaf->on_dev, distf->on_dev,
-    buffer->on_dev
+    up->gk_geom->geo_corn.bmag->on_dev, up->vel_map->vmap->on_dev, up->shifted_moms->on_dev,
+    up->injected_moms->on_dev, deltaf->on_dev, distf->on_dev, buffer->on_dev
   );
 }
 
