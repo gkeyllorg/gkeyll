@@ -694,12 +694,14 @@ gkyl_efit_new(const struct gkyl_efit_inp *inp)
     return NULL;
   }
 
-  bool lo_ok = lo->num_xpts_cubic > 0 || lo->num_xpts > 0;
-  bool hi_ok = hi->num_xpts_cubic > 0 || hi->num_xpts > 0;
-  double psi_lo = lo->num_xpts_cubic > 0 ? lo->psisep_cubic : lo->psisep;
-  double psi_hi = hi->num_xpts_cubic > 0 ? hi->psisep_cubic : hi->psisep;
-  // Nearer the axis flux = the first separatrix met going outward.  A tie
-  // keeps the lower half, which is what the reader always did.
+  bool lo_cubic = lo->num_xpts_cubic > 0, hi_cubic = hi->num_xpts_cubic > 0;
+  bool lo_ok = lo_cubic || lo->num_xpts > 0;
+  bool hi_ok = hi_cubic || hi->num_xpts > 0;
+  double psi_lo = lo_cubic ? lo->psisep_cubic : lo->psisep;
+  double psi_hi = hi_cubic ? hi->psisep_cubic : hi->psisep;
+  // A DG interpolant can have a saddle between monotone flux samples. If only
+  // one half has a cubic X-point, keep it so cubic tracing can use that null.
+  // Otherwise prefer the flux nearer the axis, keeping the lower half on a tie.
   //
   // What counts as a tie (2026-10-05, user decision): a difference the data do
   // not resolve.  Each half's X-point flux is known only as well as the two
@@ -711,13 +713,14 @@ gkyl_efit_new(const struct gkyl_efit_inp *inp)
   // upper half; 9 NSTX-U shots are near-balanced double nulls the same way.
   // No threshold is set by hand; a half missing either X point has no
   // measured uncertainty and contributes none.
-  double unc_lo = lo->num_xpts_cubic > 0 && lo->num_xpts > 0 ? fabs(lo->psisep_cubic - lo->psisep) :
-                                                               0.0;
-  double unc_hi = hi->num_xpts_cubic > 0 && hi->num_xpts > 0 ? fabs(hi->psisep_cubic - hi->psisep) :
-                                                               0.0;
-  bool tie = lo_ok && hi_ok &&
-             fabs(fabs(psi_hi - hi->simag) - fabs(psi_lo - lo->simag)) <= fmax(unc_lo, unc_hi);
-  bool use_hi = hi_ok && !tie && (!lo_ok || fabs(psi_hi - hi->simag) < fabs(psi_lo - lo->simag));
+  double unc_lo = lo_cubic && lo->num_xpts > 0 ? fabs(lo->psisep_cubic - lo->psisep) : 0.0;
+  double unc_hi = hi_cubic && hi->num_xpts > 0 ? fabs(hi->psisep_cubic - hi->psisep) : 0.0;
+  bool tie = false, use_hi = hi_cubic;
+  if (lo_cubic == hi_cubic) {
+    double dist_lo = fabs(psi_lo - lo->simag), dist_hi = fabs(psi_hi - hi->simag);
+    tie = lo_ok && hi_ok && fabs(dist_hi - dist_lo) <= fmax(unc_lo, unc_hi);
+    use_hi = hi_ok && !tie && (!lo_ok || dist_hi < dist_lo);
+  }
 
   static char last_filepath[1024] = {0};
   if (inp->is_verbose && strncmp(last_filepath, inp->filepath, sizeof(last_filepath)) != 0) {
