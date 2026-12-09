@@ -2,6 +2,9 @@
 
 extern "C" {
 #include <gkyl_alloc.h>
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+#include <gkyl_fem_assembly_priv.h>
+#endif
 #include <gkyl_alloc_flags_priv.h>
 #include <gkyl_fem_poisson_perp.h>
 #include <gkyl_fem_poisson_perp_priv.h>
@@ -162,6 +165,9 @@ fem_poisson_perp_choose_kernels_cu(
 
 __global__ void
 gkyl_fem_poisson_perp_set_rhs_kernel(
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  int color,
+#endif
   struct gkyl_array *epsilon, const double *dx, double *rhs_global, struct gkyl_array *rhs_local,
   const struct gkyl_range range, struct gkyl_range par_range1d, const double *bcvals,
   struct gkyl_fem_poisson_perp_kernels *kers, long numnodes_global
@@ -185,6 +191,11 @@ gkyl_fem_poisson_perp_set_rhs_kernel(
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
     gkyl_sub_range_inv_idx(&range, linc1, idx);
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+    if (!fem_assembly_in_color(&range, range.ndim - 1, idx, color)) {
+      continue;
+    }
+#endif
 
     // convert back to a linear index on the super-range (with ghost cells)
     // linc will have jumps in it to jump over ghost cells
@@ -215,10 +226,19 @@ gkyl_fem_poisson_perp_set_rhs_cu(gkyl_fem_poisson_perp *up, struct gkyl_array *r
   gkyl_culinsolver_clear_rhs(up->prob_cu, 0);
   double *rhs_cu = gkyl_culinsolver_get_rhs_ptr(up->prob_cu, 0);
 
-  gkyl_fem_poisson_perp_set_rhs_kernel<<<rhsin->nblocks, rhsin->nthreads>>>(
-    up->epsilon->on_dev, up->dx_cu, rhs_cu, rhsin->on_dev, *up->solve_range, up->par_range1d,
-    up->bcvals_cu, up->kernels_cu, up->numnodes_global
-  );
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  for (int color = 0; color < fem_assembly_num_colors(up->solve_range, up->ndim_perp); color++) {
+#endif
+    gkyl_fem_poisson_perp_set_rhs_kernel<<<rhsin->nblocks, rhsin->nthreads>>>(
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+      color,
+#endif
+      up->epsilon->on_dev, up->dx_cu, rhs_cu, rhsin->on_dev, *up->solve_range, up->par_range1d,
+      up->bcvals_cu, up->kernels_cu, up->numnodes_global
+    );
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  }
+#endif
 
   // Set the corresponding entries to the biasing potential.
   up->bias_line_src(up, rhsin);
@@ -226,6 +246,9 @@ gkyl_fem_poisson_perp_set_rhs_cu(gkyl_fem_poisson_perp *up, struct gkyl_array *r
 
 __global__ void
 gkyl_fem_poisson_perp_bias_src_kernel(
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  int color,
+#endif
   double *rhs_global, struct gkyl_rect_grid grid, const struct gkyl_range range,
   struct gkyl_range par_range1d, struct gkyl_fem_poisson_perp_kernels *kers, long numnodes_global,
   int num_bias_line, struct gkyl_poisson_bias_line *bias_lines
@@ -251,6 +274,11 @@ gkyl_fem_poisson_perp_bias_src_kernel(
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
     gkyl_sub_range_inv_idx(&range, linc1, idx);
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+    if (!fem_assembly_in_color(&range, range.ndim - 1, idx, color)) {
+      continue;
+    }
+#endif
 
     int keri = idx_to_inup_ker(ndim_perp, num_cells, idx);
     for (size_t d = 0; d < ndim; d++) {
@@ -291,10 +319,19 @@ void
 gkyl_fem_poisson_perp_bias_src_enabled_cu(gkyl_fem_poisson_perp *up, struct gkyl_array *rhsin)
 {
   double *rhs_cu = gkyl_culinsolver_get_rhs_ptr(up->prob_cu, 0);
-  gkyl_fem_poisson_perp_bias_src_kernel<<<rhsin->nblocks, rhsin->nthreads>>>(
-    rhs_cu, up->grid, *up->solve_range, up->par_range1d, up->kernels_cu, up->numnodes_global,
-    up->num_bias_line, up->bias_lines
-  );
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  for (int color = 0; color < fem_assembly_num_colors(up->solve_range, up->ndim_perp); color++) {
+#endif
+    gkyl_fem_poisson_perp_bias_src_kernel<<<rhsin->nblocks, rhsin->nthreads>>>(
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+      color,
+#endif
+      rhs_cu, up->grid, *up->solve_range, up->par_range1d, up->kernels_cu, up->numnodes_global,
+      up->num_bias_line, up->bias_lines
+    );
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  }
+#endif
 }
 
 __global__ void
@@ -356,6 +393,9 @@ gkyl_fem_poisson_perp_solve_cu(struct gkyl_fem_poisson_perp *up, struct gkyl_arr
 
 __global__ void
 gkyl_fem_poisson_perp_update_lhs_kernel(
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  int color,
+#endif
   bool is_helmholtz, const double *dx, const double *bcvals, const struct gkyl_range range,
   struct gkyl_range par_range1d, struct gkyl_fem_poisson_perp_kernels *kers, long numnodes_global,
   struct gkyl_array *csr_val_idx, struct gkyl_array *epsilon, struct gkyl_array *kSq,
@@ -380,6 +420,11 @@ gkyl_fem_poisson_perp_update_lhs_kernel(
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
     gkyl_sub_range_inv_idx(&range, linc1, idx);
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+    if (!fem_assembly_in_color(&range, range.ndim - 1, idx, color)) {
+      continue;
+    }
+#endif
 
     // convert back to a linear index on the super-range (with ghost cells)
     // linc will have jumps in it to jump over ghost cells
@@ -423,10 +468,19 @@ gkyl_fem_poisson_perp_update_lhs_cu(
     kSq_on_dev = up->kSq_null->on_dev;
   }
 
-  gkyl_fem_poisson_perp_update_lhs_kernel<<<epsilon->nblocks, epsilon->nthreads>>>(
-    up->ishelmholtz, up->dx_cu, up->bcvals_cu, *up->solve_range, up->par_range1d, up->kernels_cu,
-    up->numnodes_global, up->csr_val_idx->on_dev, epsilon->on_dev, kSq_on_dev, csr_val_cu
-  );
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  for (int color = 0; color < fem_assembly_num_colors(up->solve_range, up->ndim_perp); color++) {
+#endif
+    gkyl_fem_poisson_perp_update_lhs_kernel<<<epsilon->nblocks, epsilon->nthreads>>>(
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+      color,
+#endif
+      up->ishelmholtz, up->dx_cu, up->bcvals_cu, *up->solve_range, up->par_range1d, up->kernels_cu,
+      up->numnodes_global, up->csr_val_idx->on_dev, epsilon->on_dev, kSq_on_dev, csr_val_cu
+    );
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  }
+#endif
 
   gkyl_culinsolver_amat_update(up->prob_cu, csr_val_cu);
 }

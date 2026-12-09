@@ -172,10 +172,15 @@ gks_pos_write_integrated_diags_enabled(
 
   if (rank == 0) {
     // Write integrated diagnostic moments.
-    const char *fmt = "%s-%s_positivity_%s.gkyl";
-    int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, "integrated_moms");
+    const char *fmt = "%s-%s_positivity_integrated_%s.gkyl";
+    int sz = gkyl_calc_strlen(
+      fmt, app->name, gks->info.name, gkyl_distribution_moments_strs[pos->integ_moms.type]
+    );
     char fileNm[sz + 1]; // ensures no buffer overflow
-    snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, "integrated_moms");
+    snprintf(
+      fileNm, sizeof fileNm, fmt, app->name, gks->info.name,
+      gkyl_distribution_moments_strs[pos->integ_moms.type]
+    );
 
     if (pos->is_first_integ_write_call) {
       struct gkyl_msgpack_map_elem io_meta_phi[] = {

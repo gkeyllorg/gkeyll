@@ -75,14 +75,7 @@ gk_neut_species_fluid_release_dynamic(
 
   gkyl_free_hodev(app->use_gpu, gkns->omega_cfl);
 
-  // Release integrated mom data.
-  gk_neut_species_moment_release(app, &gkns->integ_moms);
-
-  // Release integrated mom diag data.
-  gkyl_dynvec_release(gkns->integ_diag);
-
-  gkyl_free_hodev(app->use_gpu, gkns->red_integ_diag);
-  gkyl_free_hodev(app->use_gpu, gkns->red_integ_diag_global);
+  gk_neut_species_release_integrated_mom(app, gkns);
 }
 
 static void
@@ -140,16 +133,7 @@ gk_neut_species_fluid_init_dynamic(
 
   gkns->omega_cfl = gkyl_calloc_hodev(app->use_gpu, 1, sizeof(double));
 
-  // Allocate data for integrated moments.
-  gk_neut_species_moment_init(app, gkns, &gkns->integ_moms, GKYL_F_MOMENT_M0M1M2, true);
-
-  // Allocate data for integrated diagnostics.
-  gkns->red_integ_diag = gkyl_calloc_hodev(app->use_gpu, gkns->integ_moms.num_mom, sizeof(double));
-  gkns->red_integ_diag_global =
-    gkyl_calloc_hodev(app->use_gpu, gkns->integ_moms.num_mom, sizeof(double));
-  // Allocate dynamic-vector to store all-reduced integrated moments.
-  gkns->integ_diag = gkyl_dynvec_new(GKYL_DOUBLE, gkns->integ_moms.num_mom);
-  gkns->is_first_integ_write_call = true;
+  gk_neut_species_init_integrated_mom(app, gkns);
 
   // Set function pointers
   gkns->rhs_func = gk_neut_species_fluid_rhs_dynamic;
@@ -355,6 +339,7 @@ gk_neut_species_fluid_init(
   struct gkyl_phase_diagnostics_inp add_bflux_moms_inp = (struct gkyl_phase_diagnostics_inp){};
   // Set the operation type for the bflux app.
   enum gkyl_species_bflux_type bflux_type = GK_SPECIES_BFLUX_NONE;
+  gk_neut_species_balance_pre_init(app, gkns, &gkns->gksbal, &bflux_type, &add_bflux_moms_inp);
   gk_neut_species_bflux_init(app, gkns, &gkns->bflux, bflux_type, add_bflux_moms_inp);
   gkns->bflux.step_moms_idx = gk_stepped_moms_append_refs(&gkns->step_moms, &gkns->bflux.step_moms);
 

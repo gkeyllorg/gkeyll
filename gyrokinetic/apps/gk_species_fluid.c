@@ -57,6 +57,7 @@ gk_species_fluid_release_dynamic(const gkyl_gyrokinetic_app *app, const struct g
   gkyl_array_release(gks->f1);
   gkyl_array_release(gks->fnew);
   gk_species_release_integrated_mom(app, gks);
+  gk_species_balance_release(app, &gks->gksbal);
 }
 
 // Initialize time stepping and diagnostics for a non-static fluid species.
@@ -67,6 +68,7 @@ gk_species_fluid_init_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks)
   gks->fnew = mkarr(app->use_gpu, gks->f->ncomp, gks->f->size);
 
   gk_species_init_integrated_mom(app, gks);
+  gk_species_balance_init(app, &gks->gksbal);
 
   gks->rhs_func = gk_species_fluid_rhs_dynamic;
   gks->rhs_em_complete_func = gk_species_rhs_static;
@@ -85,7 +87,8 @@ gk_species_fluid_init_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks)
   gks->write_integrated_mom_func = gk_species_write_integrated_mom_dynamic;
   gks->calc_L2norm_func = gk_species_calc_L2norm_static;
   gks->write_L2norm_func = gk_species_write_L2norm_static;
-  gks->calc_integ_mom_dt_func = gk_species_calc_integ_mom_dt_disabled;
+  gks->calc_integ_mom_dt_func = gks->time_rate_diags ? gk_species_calc_integ_mom_dt_enabled :
+                                                       gk_species_calc_integ_mom_dt_disabled;
 }
 
 static void
@@ -133,7 +136,7 @@ gk_species_fluid_init(struct gkyl_gk *inp, gkyl_gyrokinetic_app *app, struct gk_
       gks->info.positivity.quasineutrality_rescale || gks->info.damping.type ||
       gks->info.anomalous_diffusion.anomalous_diff_id ||
       gks->info.time_rate_multiplier.num_multipliers || gks->info.scale_with_polarization ||
-      gks->info.time_rate_diagnostics || gks->info.write_omega_cfl || gks->info.mapc2p.mapping ||
+      gks->info.write_omega_cfl || gks->info.mapc2p.mapping ||
       gks->info.boundary_flux_diagnostics.num_diag_moments ||
       gks->info.boundary_flux_diagnostics.num_integrated_diag_moments) {
     gkyl_exit("Fluid gyrokinetic species: requested kinetic-only operator or diagnostic.");
@@ -257,10 +260,11 @@ gk_species_fluid_init(struct gkyl_gk *inp, gkyl_gyrokinetic_app *app, struct gk_
   // Disable reactions with neutral species.
   gk_species_react_init(app, gks, gks->info.react_neut, &gks->react_neut, false);
 
-  // Disable boundary-flux calculations.
-  gk_species_bflux_init(
-    app, gks, &gks->bflux, GK_SPECIES_BFLUX_NONE, (struct gkyl_phase_diagnostics_inp){}
-  );
+  // Collect balance diagnostics; fluid species have no boundary transport.
+  enum gkyl_species_bflux_type bflux_type = GK_SPECIES_BFLUX_NONE;
+  struct gkyl_phase_diagnostics_inp add_bflux_moms_inp = {};
+  gk_species_balance_pre_init(app, gks, &gks->gksbal, &bflux_type, &add_bflux_moms_inp);
+  gk_species_bflux_init(app, gks, &gks->bflux, bflux_type, add_bflux_moms_inp);
 
   // Set up density scaling.
   gk_species_scaling_init(app, gks, &gks->sca);

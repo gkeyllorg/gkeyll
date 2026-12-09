@@ -153,7 +153,7 @@ gk_species_source_calc_integrated_mom_enabled(
 
   struct gk_source *src = &gks->src;
 
-  gk_integ_moms_calc_append(app, gks, &src->integ_moms, src->source, tm);
+  gk_integ_moms_charged_calc_append(app, gks, &src->integ_moms, src->source, tm);
 
   if (gks->src.num_adapt_sources > 0) {
     // Adaptive sources diagnostic.
@@ -182,7 +182,7 @@ gk_species_source_write_integrated_mom_enabled(gkyl_gyrokinetic_app *app, struct
 {
   struct timespec wst = gkyl_wall_clock();
 
-  gk_integ_moms_write(
+  gk_integ_moms_charged_write(
     app, gks, &gks->src.integ_moms, "source_", "Volume integrated moments of the source."
   );
 
@@ -398,17 +398,6 @@ gk_species_source_adapt_enabled(
   gk_species_source_calc(app, gks, &gks->src, f_buffer, tm);
 }
 
-static void
-gk_species_source_adapt_after_first_step(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source *src,
-  struct gkyl_array *f_buffer, struct gkyl_array **bflux_moms[], double tm
-)
-{
-  // Re-point to the function that adapts the source, so it doesn't happen the
-  // first time we call gk_species_source_adapt.
-  src->adapt_func = gk_species_source_adapt_enabled;
-}
-
 void
 gk_species_source_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source *src
@@ -505,7 +494,7 @@ gk_species_source_init(
     ); // Adaptive source should be a subset of the sources.
     if (src->num_adapt_sources > 0) {
       assert(gks->info.vdim > 1); // MF 2025/10/24: hasn't been tested in 1v.
-      src->adapt_func = gk_species_source_adapt_after_first_step;
+      src->adapt_func = gk_species_source_adapt_enabled;
 
       if (src->integ_moms.num > 0) {
         // Allocate dynvecs to store the temperature and particle count diagnostics of the adaptive sources.
@@ -561,14 +550,15 @@ gk_species_source_init(
         adapt_src->integ_m0 = gkyl_calloc_hodev(app->use_gpu, 1, sizeof(double));
         adapt_src->integ_m2 = gkyl_calloc_hodev(app->use_gpu, 1, sizeof(double));
 
-        adapt_src->num_boundaries = gks->info.source.adapt[k].num_boundaries;
         bool is_dir_periodic[GKYL_MAX_CDIM] = {0};
         for (int j = 0; j < app->num_periodic_dir; ++j) {
           is_dir_periodic[app->periodic_dirs[j]] = true;
         }
-        for (int j = 0; j < adapt_src->num_boundaries; ++j) {
-          int dir = gks->info.source.adapt[k].dir[j];
-          int edge = gks->info.source.adapt[k].edge[j];
+        // Only consider the boundaries that are physical domain edges.
+        adapt_src->num_boundaries = 0;
+        for (int i = 0; i < gks->info.source.adapt[k].num_boundaries; ++i) {
+          int dir = gks->info.source.adapt[k].dir[i];
+          int edge = gks->info.source.adapt[k].edge[i];
 
           // Source adaptation on periodic, zero flux, or reflect boundary is not allowed.
           assert(is_dir_periodic[dir] == 0);
@@ -580,6 +570,14 @@ gk_species_source_init(
             assert(gks->upper_bc[dir].type != GKYL_BC_GK_SPECIES_REFLECT);
           }
 
+          bool is_domain_edge = edge == GKYL_LOWER_EDGE ?
+                                  app->local.lower[dir] == app->global.lower[dir] :
+                                  app->local.upper[dir] == app->global.upper[dir];
+          if (!is_domain_edge) {
+            continue;
+          }
+
+          int j = adapt_src->num_boundaries++;
           // Default scenario: we set the ranges to the full range of the ghost cells.
           adapt_src->boundaries_phase_ghost[j] =
             edge == GKYL_LOWER_EDGE ? gks->local_lower_ghost[dir] : gks->local_upper_ghost[dir];

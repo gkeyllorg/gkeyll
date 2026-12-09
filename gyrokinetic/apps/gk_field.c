@@ -424,12 +424,6 @@ gk_field_energy_new(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
   gkf->calc_apar_energy_dt_func = gk_field_calc_energy_dt_none;
   gkf->energy_bg_func = gk_field_energy_bg_none;
 
-  // The energy balance of the app needs the energy rate diagnostic and the
-  // background-charge energy.
-  gkf->energy_balance = false;
-  for (int d = 0; d < app->gkbal.num_diags; d++) {
-    gkf->energy_balance = gkf->energy_balance || app->gkbal.diag_types[d] == GKYL_GK_BALANCE_ENERGY;
-  }
   gkf->time_rate_diags = gkf->info.time_rate_diagnostics || gkf->energy_balance;
   if (gkf->time_rate_diags) {
     gk_field_energy_dt_new(app, gkf);
@@ -514,11 +508,13 @@ gk_field_new(struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app)
 
   gkf->gkfield_id = gkf->info.gkfield_id ? gkf->info.gkfield_id : GKYL_GK_FIELD_ES;
 
-  gkf->is_em = gkf->info.gkfield_id == GKYL_GK_FIELD_EM;
-  // Ensure that if any species is electromagnetic, the field is electromagnetic.
+  gkf->is_em = gkf->gkfield_id == GKYL_GK_FIELD_EM;
+  // EM collisionless terms need EM field.
   for (int i = 0; i < app->num_species; ++i) {
-    struct gk_species *s = &app->species[i];
-    gkf->is_em = gkf->is_em || (s->info.collisionless.type == GKYL_GK_COLLISIONLESS_EM);
+    if (app->species[i].info.collisionless.type == GKYL_GK_COLLISIONLESS_EM && !gkf->is_em) {
+      gkyl_exit("Species with EM collisionless terms require the field gkfield_id = "
+                "GKYL_GK_FIELD_EM.");
+    }
   }
   if (gkf->is_em) {
     gkf->mu0 = gkf->info.mu0 > 0.0 ? gkf->info.mu0 : GKYL_MU0;
@@ -545,6 +541,14 @@ gk_field_new(struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app)
     gk_field_polarization_potential_from_file_new(gkf, app, gkf->info.polarization_potential_import);
   }
 
+  // The energy balance of the app needs the energy rate diagnostic and the
+  // background-charge energy.
+  gkf->energy_balance = false;
+  for (int d = 0; d < gk->diagnostics.num_balance_diags; d++) {
+    gkf->energy_balance = gkf->energy_balance ||
+                          gk->diagnostics.balance_diags[d] == GKYL_GK_BALANCE_ENERGY;
+  }
+
   // Initialize energy diagnostics.
   gk_field_energy_new(app, gkf);
 
@@ -565,7 +569,7 @@ gk_field_new(struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *app)
   gkf->energy_adiab_func = gk_field_adiabatic_energy_none;
 
   // Initialize the field solver
-  if (gkf->gkfield_id == GKYL_GK_FIELD_BOLTZMANN) {
+  if (gk_field_is_boltzmann(gkf->gkfield_id)) {
     gk_field_fem_new_boltzmann(app, gkf);
   } else {
     if (app->cdim == 1) {
@@ -614,11 +618,13 @@ gk_field_fem_parproj_new(
 // RHS functions for calculations
 
 void
-gk_field_rhs(gkyl_gyrokinetic_app *app, struct gk_field *field)
+gk_field_rhs(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, double tcurr, const struct gkyl_array *fin[]
+)
 {
   // Compute the electrostatic potential.
   struct timespec wst = gkyl_wall_clock();
-  field->rhs_phi_func(app, field); // set inside the initialization function
+  field->rhs_phi_func(app, field, tcurr, fin); // set inside the initialization function
   app->stat.field_phi_solve_tm += gkyl_time_diff_now_sec(wst);
 }
 
@@ -731,8 +737,7 @@ gk_field_calc_apar_energy_dt(
 
 void
 gk_field_accumulate_rho_c_poisson(
-  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gk_species *gks,
-  struct gkyl_array **bflux
+  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gk_species *gks
 )
 {
   gkyl_array_accumulate_range(field->rho_c, gks->info.charge, gks->m0_gyroavg, &app->local);
@@ -740,8 +745,7 @@ gk_field_accumulate_rho_c_poisson(
 
 void
 gk_field_accumulate_rho_c(
-  gkyl_gyrokinetic_app *app, struct gk_field *field, const struct gkyl_array *fin[],
-  struct gkyl_array **bflux[]
+  gkyl_gyrokinetic_app *app, struct gk_field *field, const struct gkyl_array *fin[]
 )
 {
   struct timespec wst = gkyl_wall_clock();
@@ -752,7 +756,7 @@ gk_field_accumulate_rho_c(
     gk_species_moment_calc(app, &gks->m0, gks->local, app->local, fin[i]);
     // Gyroaverage the density if the species has FLR effects.
     gk_species_flr_gyroaverage_mom(app, gks, &gks->flr, &gks->m0, fin[i], gks->m0_gyroavg);
-    field->accumulate_rhoc_func(app, field, gks, bflux[i]);
+    field->accumulate_rhoc_func(app, field, gks);
   }
   field->accumulate_rhoc_bg_func(app, field);
   app->stat.field_phi_rhs_tm += gkyl_time_diff_now_sec(wst);
