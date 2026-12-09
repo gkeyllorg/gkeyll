@@ -5,6 +5,15 @@
 #include <gkyl_null_comm.h>
 #include <gkyl_alloc.h>
 
+struct null_comm;
+struct skin_ghost_ranges;
+
+// Periodic sync of one direction: the lower skin to the upper ghost and the upper skin to the
+// lower ghost.
+typedef void (*null_comm_per_sync_t)(
+  struct null_comm *null_comm, const struct skin_ghost_ranges *sgr, int dir, struct gkyl_array *f
+);
+
 // ranges for use in BCs
 struct skin_ghost_ranges {
   struct gkyl_range lower_skin[GKYL_MAX_DIM];
@@ -14,6 +23,10 @@ struct skin_ghost_ranges {
   struct gkyl_range upper_ghost[GKYL_MAX_DIM];
 
   long max_vol; // maximum vol of send/recv region
+
+  // Per direction: direct skin-to-ghost copies, or copies through the buffer when a skin overlaps
+  // the opposite ghost (a direction with fewer cells than ghost layers).
+  null_comm_per_sync_t per_sync[GKYL_MAX_DIM];
 };
 
 // define long -> skin_ghost_ranges ...
@@ -36,5 +49,5 @@ struct null_comm {
   cmap_l2sgr l2sgr; // map from long -> skin_ghost_ranges
   cmap_l2sgr l2sgr_wc; // map from long -> skin_ghost_ranges with corners
 
-  gkyl_mem_buff pbuff; // CUDA buffer for periodic BCs
+  gkyl_mem_buff pbuff; // buffer for the periodic BCs of directions with fewer cells than ghosts
 };

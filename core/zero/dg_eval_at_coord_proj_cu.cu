@@ -1,6 +1,7 @@
 /* -*- c++ -*- */
 
 extern "C" {
+#include <gkyl_alloc.h>
 #include <gkyl_dg_eval_at_coord_proj.h>
 #include <gkyl_dg_eval_at_coord_proj_priv.h>
 #include <gkyl_rect_grid.h>
@@ -17,7 +18,7 @@ dg_eval_at_coord_choose_ker_cu_ker(
 
   int poly_order = basis.poly_order;
 
-  assert(ndim >= 1 && ndim <= 3);
+  assert(ndim >= 1 && ndim <= 6);
   assert(dir_mask >= 1 && dir_mask < (1 << ndim));
   assert(poly_order >= 1 && poly_order <= 3);
 
@@ -73,8 +74,10 @@ dg_eval_at_coord_proj_range_cu_kernel(
   int idx_do[GKYL_MAX_DIM];
   const int ndim_do = rng_do.ndim;
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < rng_tar.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)rng_tar.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     gkyl_sub_range_inv_idx(&rng_tar, linc1, idx_tar);
 
     eval_at_coord_get_idx_do(is_eval.c, ndim_do, idx_tar, cell_idx.c, idx_do);
@@ -86,7 +89,10 @@ dg_eval_at_coord_proj_range_cu_kernel(
     double *ftar_c = (double *)gkyl_array_fetch(ftar, start_tar);
 
     for (int n = 0; n < ncomp; n++) {
-      kers->ev_ker(eval_coords_log.c, fdo_c + n * num_basis_do, ftar_c + n * num_basis_tar);
+      kers->ev_ker(
+        eval_coords_log.c, fdo_c + (size_t)n * (size_t)num_basis_do,
+        ftar_c + (size_t)n * (size_t)num_basis_tar
+      );
     }
   }
 }
@@ -99,6 +105,13 @@ gkyl_dg_eval_at_coord_proj_advance_cu(
   struct gkyl_array *ftar
 )
 {
+  // Empty donor/target ranges are clean no-ops and must never dereference range bounds or launch
+  // a 0-dimension grid.
+  if (!up || !grid || !rng_do || !rng_tar || !fdo || !ftar || rng_do->volume <= 0 ||
+      rng_tar->volume <= 0) {
+    return;
+  }
+
   // We assume that if fdo has multiple DG fields (vector components), ftar has the
   // same number of vector components.
   int ncomp = fdo->ncomp / up->num_basis_do;
@@ -118,12 +131,13 @@ gkyl_dg_eval_at_coord_proj_advance_cu(
   dg_evproj_struct_int_t cell_idx = {0};
   gkyl_rect_grid_find_cell(grid, point, pick_lower, known_index, cell_idx.c);
 
-  // Convert comp eval_coords to logical coords.
+  // Convert comp eval_coords to logical coords, clamped to [-1, 1] matching the CPU path.
   dg_evproj_struct_double_t eval_coords_log = {0};
   for (int i = 0; i < up->num_eval_dirs; i++) {
     int d = up->eval_dirs[i];
     double xc_d = grid->lower[d] + (cell_idx.c[d] - 0.5) * grid->dx[d];
     eval_coords_log.c[i] = 2.0 * (eval_coords[i] - xc_d) / grid->dx[d];
+    eval_coords_log.c[i] = GKYL_MAX2(-1.0, GKYL_MIN2(eval_coords_log.c[i], 1.0));
   }
 
   dg_evproj_struct_bool_t is_eval = {0};
@@ -131,10 +145,19 @@ gkyl_dg_eval_at_coord_proj_advance_cu(
     is_eval.c[d] = up->is_eval[d];
   }
 
-  int nblocks = rng_tar->nblocks;
-  int nthreads = rng_tar->nthreads;
+  if (gkyl_dg_eval_at_coord_proj_advance_fast_cu(
+        up->b_type, up->poly_order, up->ndim_do, up->num_basis_do, num_basis_tar, ncomp,
+        up->num_eval_dirs, up->eval_dirs, is_eval.c, eval_coords_log.c, cell_idx.c, rng_do, rng_tar,
+        fdo, ftar
+      )) {
+    return;
+  }
 
-  dg_eval_at_coord_proj_range_cu_kernel<<<nblocks, nthreads>>>(
+  int nthreads = (rng_tar->nthreads > 0 && rng_tar->nthreads <= 1024) ? rng_tar->nthreads :
+                                                                        GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(rng_tar->volume, nthreads, 65535);
+
+  dg_eval_at_coord_proj_range_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->num_basis_do, num_basis_tar, ncomp, is_eval, eval_coords_log, cell_idx, up->kers, *rng_do,
     *rng_tar, fdo->on_dev, ftar->on_dev
   );

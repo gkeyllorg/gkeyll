@@ -28,6 +28,12 @@ struct gkyl_proj_on_basis_inp {
   proj_on_basis_c2p_t c2p_func; // Function that transforms a set of ndim
   // computational coordinates to physical ones.
   void *c2p_func_ctx; // Context for c2p_func.
+
+  // True if eval and c2p_func (with their contexts) may run concurrently on
+  // several host threads, each call with its own output buffer. When true,
+  // gkyl_proj_on_basis_advance_staged projects device outputs across host
+  // worker threads. Default false runs every call sequentially on the caller.
+  bool eval_thread_safe;
 };
 
 /**
@@ -68,6 +74,35 @@ gkyl_proj_on_basis *gkyl_proj_on_basis_new(
  * @param out Output array
  */
 void gkyl_proj_on_basis_advance(
+  const gkyl_proj_on_basis *pob, double tm, const struct gkyl_range *update_rng,
+  struct gkyl_array *out
+);
+
+/**
+ * Compute projection on basis into either a host or device output array.
+ * For host outputs, this forwards directly to gkyl_proj_on_basis_advance.
+ * For device outputs, cells are projected on the host in row-major chunks
+ * bounded by max(8 MiB, one cell of out), copied to the device, and scattered
+ * into out so only owned cells of update_rng and their leading projected
+ * components are modified. Every other element of out is preserved, including
+ * writes made during eval.
+ *
+ * When pob was created with eval_thread_safe set to true, each chunk's owned
+ * cells are split across host worker threads with the calling thread's
+ * floating-point environment (rounding mode and x86 MXCSR FTZ/DAZ) propagated
+ * so results match host projection bit for bit while eval runs concurrently.
+ * When eval_thread_safe is false, eval runs sequentially in the same count and
+ * order as gkyl_proj_on_basis_advance. Because device staging allocates
+ * temporary buffers and performs synchronous H2D copies, calling this on a
+ * device output during CUDA Graph capture marks the capture aborted and
+ * returns without modifying out.
+ *
+ * @param pob Project on basis updater to run
+ * @param tm Time at which projection must be computed
+ * @param update_rng Range on which to run projection (same contract as gkyl_proj_on_basis_advance).
+ * @param out Output array (host or device)
+ */
+void gkyl_proj_on_basis_advance_staged(
   const gkyl_proj_on_basis *pob, double tm, const struct gkyl_range *update_rng,
   struct gkyl_array *out
 );

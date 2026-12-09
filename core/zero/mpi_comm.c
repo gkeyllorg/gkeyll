@@ -45,6 +45,22 @@ comm_free(const struct gkyl_ref_count *ref)
   struct gkyl_comm *comm = container_of(ref, struct gkyl_comm, ref_count);
   struct mpi_comm *mpi = container_of(comm, struct mpi_comm, priv_comm.pub_comm);
 
+  // Complete any outstanding MPI requests without unpacking into sync_state->array
+  // (the caller may already have released that array on a teardown/error path).
+  if (mpi->priv_comm.sync_state.pending) {
+    struct gkyl_comm_sync_state *sync_state = &mpi->priv_comm.sync_state;
+    for (int r = 0; r < sync_state->nrecv; ++r) {
+      MPI_Wait(&mpi->recv[r].status, MPI_STATUS_IGNORE);
+    }
+    for (int s = 0; s < sync_state->nsend; ++s) {
+      MPI_Wait(&mpi->send[s].status, MPI_STATUS_IGNORE);
+    }
+    sync_state->nrecv = 0;
+    sync_state->nsend = 0;
+    sync_state->array = 0;
+    sync_state->pending = false;
+  }
+
   int ndim = mpi->decomp->ndim;
   gkyl_rect_decomp_release(mpi->decomp);
 
@@ -63,6 +79,9 @@ comm_free(const struct gkyl_ref_count *ref)
 
   gkyl_mem_buff_release(mpi->allgather_buff_local.buff);
   gkyl_mem_buff_release(mpi->allgather_buff_global.buff);
+  if (mpi->priv_comm.sync_state.stage) {
+    gkyl_mem_buff_release((gkyl_mem_buff)mpi->priv_comm.sync_state.stage);
+  }
   gkyl_free(mpi->allgather_counts);
   gkyl_free(mpi->allgather_displs);
 
@@ -130,6 +149,25 @@ array_irecv(
   return ret == MPI_SUCCESS ? 0 : 1;
 }
 
+#ifdef GKYL_HAVE_CUDA
+// True if ptr is device memory. cudaPointerGetAttributes reports
+// cudaErrorInvalidValue for unregistered host pointers; clear only that error,
+// and only after checking it, so an unrelated earlier CUDA error is not hidden.
+static bool
+is_cu_device_ptr(const void *ptr)
+{
+  struct cudaPointerAttributes attr;
+  cudaError_t err = cudaPointerGetAttributes(&attr, ptr);
+  if (err != cudaSuccess) {
+    if (err == cudaErrorInvalidValue) {
+      cudaGetLastError(); // clear the invalid-argument error for a host pointer.
+    }
+    return false;
+  }
+  return attr.type == cudaMemoryTypeDevice;
+}
+#endif
+
 static int
 allreduce(
   struct gkyl_comm *comm, enum gkyl_elem_type type, enum gkyl_array_op op, int nelem,
@@ -137,6 +175,13 @@ allreduce(
 )
 {
   struct mpi_comm *mpi = container_of(comm, struct mpi_comm, priv_comm.pub_comm);
+#ifdef GKYL_HAVE_CUDA
+  // A CUDA-aware MPI reads inp asynchronously on the default stream. Order the
+  // collective after the reductions that produced a device input.
+  if (is_cu_device_ptr(inp)) {
+    cudaStreamSynchronize(0);
+  }
+#endif
   int ret = MPI_Allreduce(inp, out, nelem, g2_mpi_datatype[type], g2_mpi_op[op], mpi->mcomm);
   return ret == MPI_SUCCESS ? 0 : 1;
 }
@@ -218,13 +263,74 @@ array_bcast(
   return 0;
 }
 
+// Copy a strided range of an array into a host buffer. GPU arrays cannot be
+// copied directly into the pageable MPI buffers, so they are staged through a
+// device buffer that is reused across syncs.
+static void
+array_to_host_buffer(
+  struct mpi_comm *mpi, void *buff, const struct gkyl_array *array, const struct gkyl_range *range,
+  size_t vol
+)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(array)) {
+    gkyl_mem_buff stage = (gkyl_mem_buff)mpi->priv_comm.sync_state.stage;
+    if (stage == 0) {
+      stage = gkyl_mem_buff_cu_new(vol);
+      mpi->priv_comm.sync_state.stage = stage;
+    } else if (gkyl_mem_buff_size(stage) < vol) {
+      gkyl_mem_buff_resize(stage, vol);
+    }
+    gkyl_array_copy_to_buffer(gkyl_mem_buff_data(stage), array, range);
+    gkyl_cu_memcpy(buff, gkyl_mem_buff_data(stage), vol, GKYL_CU_MEMCPY_D2H);
+    return;
+  }
+#endif
+  gkyl_array_copy_to_buffer(buff, array, range);
+}
+
+// Copy a host buffer into a strided range of an array, staging GPU arrays
+// through the same device buffer used when packing.
+static void
+host_buffer_to_array(
+  struct mpi_comm *mpi, struct gkyl_array *array, const void *buff, const struct gkyl_range *range,
+  size_t vol
+)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(array)) {
+    gkyl_mem_buff stage = (gkyl_mem_buff)mpi->priv_comm.sync_state.stage;
+    if (stage == 0) {
+      stage = gkyl_mem_buff_cu_new(vol);
+      mpi->priv_comm.sync_state.stage = stage;
+    } else if (gkyl_mem_buff_size(stage) < vol) {
+      gkyl_mem_buff_resize(stage, vol);
+    }
+    gkyl_cu_memcpy(gkyl_mem_buff_data(stage), buff, vol, GKYL_CU_MEMCPY_H2D);
+    gkyl_array_copy_from_buffer(array, gkyl_mem_buff_data(stage), range);
+    return;
+  }
+#endif
+  gkyl_array_copy_from_buffer(array, buff, range);
+}
+
+// Post the receives, pack the skin cells and post the non-blocking sends for one
+// halo sync. Completion is done by sync_complete; the posted-operation counts and
+// the data needed by sync_complete are recorded on the communicator.
 static int
-sync(
+sync_begin(
   struct gkyl_comm *comm, const struct gkyl_range *local, const struct gkyl_range *local_ext,
   struct gkyl_array *array, bool use_corners
 )
 {
   struct mpi_comm *mpi = container_of(comm, struct mpi_comm, priv_comm.pub_comm);
+
+  mpi->priv_comm.sync_state.array = array;
+  mpi->priv_comm.sync_state.local = *local;
+  mpi->priv_comm.sync_state.local_ext = *local_ext;
+  mpi->priv_comm.sync_state.nrecv = 0;
+  mpi->priv_comm.sync_state.nsend = 0;
+  mpi->priv_comm.sync_state.pending = true;
 
   int rank;
   gkyl_comm_get_rank(comm, &rank);
@@ -292,8 +398,8 @@ sync(
         gkyl_mem_buff_resize(mpi->send[nsidx].buff, send_vol);
       }
 
-      gkyl_array_copy_to_buffer(
-        gkyl_mem_buff_data(mpi->send[nsidx].buff), array, &(mpi->send[nsidx].range)
+      array_to_host_buffer(
+        mpi, gkyl_mem_buff_data(mpi->send[nsidx].buff), array, &(mpi->send[nsidx].range), send_vol
       );
 
       MPI_Isend(
@@ -305,8 +411,22 @@ sync(
     }
   }
 
+  mpi->priv_comm.sync_state.nrecv = nridx;
+  mpi->priv_comm.sync_state.nsend = nsidx;
+
+  return 0;
+}
+
+// Complete a halo sync started by sync_begin: wait for the sends and receives
+// and copy the received skin cells into the ghost cells.
+static void
+sync_complete(struct gkyl_comm *comm)
+{
+  struct mpi_comm *mpi = container_of(comm, struct mpi_comm, priv_comm.pub_comm);
+  struct gkyl_comm_sync_state *sync_state = &mpi->priv_comm.sync_state;
+
   // complete send
-  for (int s = 0; s < nsidx; ++s) {
+  for (int s = 0; s < sync_state->nsend; ++s) {
     int issend = mpi->send[s].range.volume;
     if (issend) {
       MPI_Wait(&mpi->send[s].status, MPI_STATUS_IGNORE);
@@ -314,17 +434,45 @@ sync(
   }
 
   // complete recv, copying data into ghost-cells
-  for (int r = 0; r < nridx; ++r) {
+  for (int r = 0; r < sync_state->nrecv; ++r) {
     int isrecv = mpi->recv[r].range.volume;
     if (isrecv) {
       MPI_Wait(&mpi->recv[r].status, MPI_STATUS_IGNORE);
 
-      gkyl_array_copy_from_buffer(
-        array, gkyl_mem_buff_data(mpi->recv[r].buff), &(mpi->recv[r].range)
+      host_buffer_to_array(
+        mpi, sync_state->array, gkyl_mem_buff_data(mpi->recv[r].buff), &(mpi->recv[r].range),
+        sync_state->array->esznc * mpi->recv[r].range.volume
       );
     }
   }
 
+  sync_state->nrecv = 0;
+  sync_state->nsend = 0;
+  sync_state->pending = false;
+}
+
+// Blocking halo sync, kept as the composition of the split begin/complete calls.
+static int
+sync(
+  struct gkyl_comm *comm, const struct gkyl_range *local, const struct gkyl_range *local_ext,
+  struct gkyl_array *array, bool use_corners
+)
+{
+  sync_begin(comm, local, local_ext, array, use_corners);
+  sync_complete(comm);
+  return 0;
+}
+
+static int
+array_sync_wait(struct gkyl_comm *comm)
+{
+  struct mpi_comm *mpi = container_of(comm, struct mpi_comm, priv_comm.pub_comm);
+  struct gkyl_comm_sync_state *sync_state = &mpi->priv_comm.sync_state;
+  if (!sync_state->pending) {
+    return 0;
+  }
+
+  sync_complete(comm);
   return 0;
 }
 
@@ -335,6 +483,10 @@ array_sync(
 )
 {
   struct mpi_comm *mpi = container_of(comm, struct mpi_comm, priv_comm.pub_comm);
+  if (mpi->priv_comm.sync_state.pending) {
+    // Finish a split sync before starting another exchange with shared buffers.
+    array_sync_wait(comm);
+  }
   sync(comm, local, local_ext, array, false);
   if (mpi->sync_corners) {
     for (int i = 1; i < mpi->decomp->ndim; ++i) {
@@ -343,6 +495,28 @@ array_sync(
   }
 
   return 0;
+}
+
+static int
+array_sync_begin(
+  struct gkyl_comm *comm, const struct gkyl_range *local, const struct gkyl_range *local_ext,
+  struct gkyl_array *array
+)
+{
+  struct mpi_comm *mpi = container_of(comm, struct mpi_comm, priv_comm.pub_comm);
+  if (mpi->sync_corners && mpi->decomp->ndim > 1) {
+    // Corner completion requires repacking the skin cells after the interior is
+    // final, so the split path cannot safely defer it to wait(): mutating the
+    // interior between begin and wait would corrupt the corner exchange. Do the
+    // complete blocking sync here and leave pending false, making wait a no-op.
+    return array_sync(comm, local, local_ext, array);
+  }
+  if (mpi->priv_comm.sync_state.pending) {
+    // A previous begin was not waited on; complete it before reusing the state
+    // and the per-neighbor send/recv buffers.
+    array_sync_wait(comm);
+  }
+  return sync_begin(comm, local, local_ext, array, false);
 }
 
 static int
@@ -447,8 +621,9 @@ per_sync(
               gkyl_mem_buff_resize(mpi->send[nsidx].buff, send_vol);
             }
 
-            gkyl_array_copy_to_buffer(
-              gkyl_mem_buff_data(mpi->send[nsidx].buff), array, &(mpi->send[nsidx].range)
+            array_to_host_buffer(
+              mpi, gkyl_mem_buff_data(mpi->send[nsidx].buff), array, &(mpi->send[nsidx].range),
+              send_vol
             );
 
             int tag = per_send_tag(&mpi->dir_edge, dir, e);
@@ -478,8 +653,9 @@ per_sync(
     if (isrecv) {
       MPI_Wait(&mpi->recv[r].status, MPI_STATUS_IGNORE);
 
-      gkyl_array_copy_from_buffer(
-        array, gkyl_mem_buff_data(mpi->recv[r].buff), &(mpi->recv[r].range)
+      host_buffer_to_array(
+        mpi, array, gkyl_mem_buff_data(mpi->recv[r].buff), &(mpi->recv[r].range),
+        array->esznc * mpi->recv[r].range.volume
       );
     }
   }
@@ -496,6 +672,10 @@ array_per_sync(
 )
 {
   struct mpi_comm *mpi = container_of(comm, struct mpi_comm, priv_comm.pub_comm);
+  if (mpi->priv_comm.sync_state.pending) {
+    // Finish a split sync before per_sync reuses the shared send/recv buffers.
+    array_sync_wait(comm);
+  }
   per_sync(comm, local, local_ext, nper_dirs, per_dirs, array, false);
   if (mpi->sync_corners) {
     for (int i = 1; i < mpi->decomp->ndim; ++i) {
@@ -748,6 +928,11 @@ mpi_comm_new(const struct gkyl_mpi_comm_inp *inp, const struct extra_mpi_comm_in
 {
   struct mpi_comm *mpi = gkyl_malloc(sizeof *mpi);
   strcpy(mpi->priv_comm.pub_comm.id, "mpi_comm");
+  mpi->priv_comm.pub_comm.array_sync_begin = array_sync_begin;
+  mpi->priv_comm.pub_comm.array_sync_wait = array_sync_wait;
+  mpi->priv_comm.sync_state.array = 0;
+  mpi->priv_comm.sync_state.stage = 0;
+  mpi->priv_comm.sync_state.pending = false;
 
   mpi->is_mcomm_allocated = extra_inp->is_comm_allocated;
   mpi->mcomm = inp->mpi_comm;

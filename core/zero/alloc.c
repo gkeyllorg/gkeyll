@@ -202,10 +202,131 @@ gkyl_mem_buff_release(gkyl_mem_buff mem)
 #ifdef GKYL_HAVE_CUDA
 
 #include <cuda_runtime.h>
+#include <pthread.h>
+
+static __thread cudaStream_t gkyl_cu_active_stream_tls = 0;
+static __thread bool gkyl_cu_capture_aborted_tls = false;
+
+cudaStream_t
+gkyl_cu_active_stream(void)
+{
+  return gkyl_cu_active_stream_tls;
+}
+
+void
+gkyl_cu_set_active_stream(cudaStream_t stream)
+{
+  gkyl_cu_active_stream_tls = stream;
+}
+
+bool
+gkyl_cu_capture_active(void)
+{
+  return gkyl_cu_active_stream_tls != 0;
+}
+
+void
+gkyl_cu_capture_abort_mark(void)
+{
+  gkyl_cu_capture_aborted_tls = true;
+}
+
+bool
+gkyl_cu_capture_aborted(void)
+{
+  return gkyl_cu_capture_aborted_tls;
+}
+
+void
+gkyl_cu_capture_abort_clear(void)
+{
+  gkyl_cu_capture_aborted_tls = false;
+}
+
+// Allocation calls are prohibited while a ThreadLocal stream capture is active on this thread: they
+// would invalidate the capture and, for cudaMalloc, fail and exit. During capture we therefore mark
+// the capture aborted and skip the CUDA call. Device and pinned-host frees are deferred in
+// dynamically grown mutex-protected lists until gkyl_cu_capture_flush_deferred() runs; pinned-host
+// allocations fall back to pageable memory tracked in a shared mutex-protected list so cross-thread
+// frees and >64 allocations always release with free() cleanly.
+struct gkyl_cu_ptr_list {
+  void **items;
+  size_t len;
+  size_t cap;
+};
+
+static pthread_mutex_t gkyl_cu_capture_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct gkyl_cu_ptr_list gkyl_cu_deferred_free = {0};
+static struct gkyl_cu_ptr_list gkyl_cu_deferred_free_host = {0};
+static struct gkyl_cu_ptr_list gkyl_cu_host_fallback = {0};
+static size_t gkyl_cu_host_fallback_count = 0;
+
+static void
+gkyl_cu_ptr_list_push(struct gkyl_cu_ptr_list *list, void *ptr)
+{
+  if (list->len == list->cap) {
+    size_t new_cap = list->cap ? list->cap * 2 : 64;
+    void **new_items = realloc(list->items, new_cap * sizeof(void *));
+    if (0 == new_items) {
+      gkyl_exit("realloc failed in CUDA capture tracking list!");
+    }
+    list->items = new_items;
+    list->cap = new_cap;
+  }
+  list->items[list->len++] = ptr;
+}
+
+void
+gkyl_cu_capture_flush_deferred(void)
+{
+  pthread_mutex_lock(&gkyl_cu_capture_lock);
+  struct gkyl_cu_ptr_list dev_list = gkyl_cu_deferred_free;
+  struct gkyl_cu_ptr_list host_list = gkyl_cu_deferred_free_host;
+  gkyl_cu_deferred_free = (struct gkyl_cu_ptr_list){0};
+  gkyl_cu_deferred_free_host = (struct gkyl_cu_ptr_list){0};
+  pthread_mutex_unlock(&gkyl_cu_capture_lock);
+
+  for (size_t i = 0; i < dev_list.len; ++i) {
+    cudaFree(dev_list.items[i]);
+  }
+  free(dev_list.items);
+  for (size_t i = 0; i < host_list.len; ++i) {
+    cudaFreeHost(host_list.items[i]);
+  }
+  free(host_list.items);
+}
+
+static bool
+gkyl_cu_take_host_fallback(void *ptr)
+{
+  if (!ptr || __atomic_load_n(&gkyl_cu_host_fallback_count, __ATOMIC_ACQUIRE) == 0) {
+    return false;
+  }
+  bool found = false;
+  pthread_mutex_lock(&gkyl_cu_capture_lock);
+  for (size_t i = 0; i < gkyl_cu_host_fallback.len; ++i) {
+    if (gkyl_cu_host_fallback.items[i] == ptr) {
+      gkyl_cu_host_fallback.items[i] = gkyl_cu_host_fallback.items[--gkyl_cu_host_fallback.len];
+      __atomic_store_n(&gkyl_cu_host_fallback_count, gkyl_cu_host_fallback.len, __ATOMIC_RELEASE);
+      if (gkyl_cu_host_fallback.len == 0) {
+        free(gkyl_cu_host_fallback.items);
+        gkyl_cu_host_fallback = (struct gkyl_cu_ptr_list){0};
+      }
+      found = true;
+      break;
+    }
+  }
+  pthread_mutex_unlock(&gkyl_cu_capture_lock);
+  return found;
+}
 
 void *
 gkyl_cu_malloc_(const char *file, int line, const char *func, size_t size)
 {
+  if (gkyl_cu_active_stream_tls != 0) {
+    gkyl_cu_capture_aborted_tls = true;
+    return 0;
+  }
   void *ptr;
   cudaError_t err = cudaMalloc(&ptr, size);
   if (err != cudaSuccess) {
@@ -220,6 +341,18 @@ gkyl_cu_malloc_(const char *file, int line, const char *func, size_t size)
 void *
 gkyl_cu_malloc_host_(const char *file, int line, const char *func, size_t size)
 {
+  if (gkyl_cu_active_stream_tls != 0) {
+    gkyl_cu_capture_aborted_tls = true;
+    void *hptr = malloc(size > 0 ? size : 1);
+    if (0 == hptr) {
+      gkyl_exit("malloc failed!");
+    }
+    pthread_mutex_lock(&gkyl_cu_capture_lock);
+    gkyl_cu_ptr_list_push(&gkyl_cu_host_fallback, hptr);
+    __atomic_store_n(&gkyl_cu_host_fallback_count, gkyl_cu_host_fallback.len, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&gkyl_cu_capture_lock);
+    return hptr;
+  }
   // Allocate pinned host memory.
   void *ptr;
   cudaError_t err = cudaMallocHost(&ptr, size);
@@ -235,6 +368,15 @@ gkyl_cu_malloc_host_(const char *file, int line, const char *func, size_t size)
 void
 gkyl_cu_free_(const char *file, int line, const char *func, void *ptr)
 {
+  if (gkyl_cu_active_stream_tls != 0) {
+    gkyl_cu_capture_aborted_tls = true;
+    if (ptr) {
+      pthread_mutex_lock(&gkyl_cu_capture_lock);
+      gkyl_cu_ptr_list_push(&gkyl_cu_deferred_free, ptr);
+      pthread_mutex_unlock(&gkyl_cu_capture_lock);
+    }
+    return;
+  }
   GKYL_CU_MEMMSG("%p 1.cudaFree: %s %s:%d\n", ptr, file, func, line);
   cudaFree(ptr);
 }
@@ -242,6 +384,19 @@ gkyl_cu_free_(const char *file, int line, const char *func, void *ptr)
 void
 gkyl_cu_free_host_(const char *file, int line, const char *func, void *ptr)
 {
+  if (gkyl_cu_take_host_fallback(ptr)) {
+    free(ptr);
+    return;
+  }
+  if (gkyl_cu_active_stream_tls != 0) {
+    gkyl_cu_capture_aborted_tls = true;
+    if (ptr) {
+      pthread_mutex_lock(&gkyl_cu_capture_lock);
+      gkyl_cu_ptr_list_push(&gkyl_cu_deferred_free_host, ptr);
+      pthread_mutex_unlock(&gkyl_cu_capture_lock);
+    }
+    return;
+  }
   GKYL_CU_MEMMSG("%p 1.cudaFreeHost: %s %s:%d\n", ptr, file, func, line);
   cudaFreeHost(ptr);
 }
@@ -249,6 +404,19 @@ gkyl_cu_free_host_(const char *file, int line, const char *func, void *ptr)
 void
 gkyl_cu_memcpy(void *dst, const void *src, size_t count, enum gkyl_cu_memcpy_kind kind)
 {
+  if (gkyl_cu_active_stream_tls != 0) {
+    if (kind == GKYL_CU_MEMCPY_D2D) {
+      cudaError_t err =
+        cudaMemcpyAsync(dst, src, count, (enum cudaMemcpyKind)kind, gkyl_cu_active_stream_tls);
+      if (err != cudaSuccess) {
+        gkyl_cu_capture_aborted_tls = true;
+      }
+      return;
+    }
+    // Non-D2D synchronous copies cannot be captured; abort capture cleanly for fallback.
+    gkyl_cu_capture_aborted_tls = true;
+    return;
+  }
   cudaError_t err = cudaMemcpy(dst, src, count, kind);
   if (err != cudaSuccess) {
     char str[1024];
@@ -262,8 +430,14 @@ gkyl_cu_memcpy_async(
   void *dst, const void *src, size_t count, enum gkyl_cu_memcpy_kind kind, cudaStream_t stream
 )
 {
-  cudaError_t err = cudaMemcpyAsync(dst, src, count, kind, stream);
+  cudaStream_t eff = (gkyl_cu_active_stream_tls != 0 && stream == 0) ? gkyl_cu_active_stream_tls :
+                                                                       stream;
+  cudaError_t err = cudaMemcpyAsync(dst, src, count, kind, eff);
   if (err != cudaSuccess) {
+    if (gkyl_cu_active_stream_tls != 0) {
+      gkyl_cu_capture_aborted_tls = true;
+      return;
+    }
     char str[1024];
     sprintf(str, "\nCUDA error: %s\n", cudaGetErrorString(err));
     gkyl_exit(str);
@@ -273,6 +447,13 @@ gkyl_cu_memcpy_async(
 void
 gkyl_cu_memset(void *data, int val, size_t count)
 {
+  if (gkyl_cu_active_stream_tls != 0) {
+    cudaError_t err = cudaMemsetAsync(data, val, count, gkyl_cu_active_stream_tls);
+    if (err != cudaSuccess) {
+      gkyl_cu_capture_aborted_tls = true;
+    }
+    return;
+  }
   cudaError_t err = cudaMemset(data, val, count);
   if (err != cudaSuccess) {
     gkyl_exit("gkyl_cu_memset failed!");

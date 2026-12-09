@@ -5,6 +5,7 @@
 #include <gkyl_array.h>
 #include <gkyl_gauss_quad_data.h>
 #include <gkyl_proj_on_basis.h>
+#include <gkyl_proj_on_basis_priv.h>
 #include <gkyl_range.h>
 
 struct gkyl_proj_on_basis {
@@ -19,9 +20,14 @@ struct gkyl_proj_on_basis {
   struct gkyl_array *ordinates; // ordinates for quadrature
   struct gkyl_array *weights; // weights for quadrature
   struct gkyl_array *basis_at_ords; // basis functions at ordinates
+  // Weighted basis table: weights[imu] * basis_k(ordinate imu), row-major
+  // tot_quad x num_basis so each cell projects with one thread-safe loop.
+  double *wbasis;
 
   proj_on_basis_c2p_t c2p; // Function transformin comp to phys coords.
   void *c2p_ctx; // Context for the c2p mapping.
+
+  bool eval_thread_safe; // True if eval and c2p may run concurrently on host threads.
 };
 
 // Identity comp to phys coord mapping, for when user doesn't provide a map.
@@ -65,6 +71,7 @@ gkyl_proj_on_basis_inew(const struct gkyl_proj_on_basis_inp *inp)
   up->eval = inp->eval;
   up->ctx = inp->ctx;
   up->num_basis = inp->basis->num_basis;
+  up->eval_thread_safe = inp->eval_thread_safe;
 
   if (inp->c2p_func == 0) {
     up->c2p = c2p_identity;
@@ -136,6 +143,18 @@ gkyl_proj_on_basis_inew(const struct gkyl_proj_on_basis_inp *inp)
     inp->basis->eval(gkyl_array_fetch(up->ordinates, n), gkyl_array_fetch(up->basis_at_ords, n));
   }
 
+  // Precompute weighted basis table weights[imu] * basis_k(ordinate imu) in
+  // row-major order (tot_quad x num_basis) for cache-friendly per-cell AXPY.
+  int num_basis = inp->basis->num_basis;
+  up->wbasis = gkyl_malloc((size_t)tot_quad * (size_t)num_basis * sizeof(double));
+  const double *wgt = up->weights->data, *bao = up->basis_at_ords->data;
+  for (int imu = 0; imu < tot_quad; ++imu) {
+    for (int k = 0; k < num_basis; ++k) {
+      up->wbasis[(size_t)imu * (size_t)num_basis + (size_t)k] =
+        wgt[imu] * bao[(size_t)k + (size_t)num_basis * (size_t)imu];
+    }
+  }
+
   return up;
 }
 
@@ -195,35 +214,80 @@ gkyl_proj_on_basis_quad(
   }
 }
 
+// Project one cell's evaluated quadrature values onto the basis using the
+// precomputed weighted basis table. Computing each cell independently on the
+// calling thread avoids external BLAS thread-pool oversubscription, preserves
+// the caller's FP rounding/FTZ environment, and guarantees bit-for-bit
+// invariance across chunk sizes, range splits, and worker thread counts.
+static void
+proj_on_basis_quad_cell(
+  int num_basis, int tot_quad, int num_ret_vals, int nwrite, const double *GKYL_RESTRICT wbasis,
+  const double *GKYL_RESTRICT fun, double *GKYL_RESTRICT coeff, double *GKYL_RESTRICT out
+)
+{
+  for (int n = 0; n < num_ret_vals; ++n) {
+    double *GKYL_RESTRICT cn = &coeff[(size_t)n * (size_t)num_basis];
+    for (int k = 0; k < num_basis; ++k) {
+      cn[k] = 0.0;
+    }
+
+    const double *GKYL_RESTRICT wb = wbasis;
+    for (int imu = 0; imu < tot_quad; ++imu) {
+      double fval = fun[(size_t)imu * (size_t)num_ret_vals + (size_t)n];
+      for (int k = 0; k < num_basis; ++k) {
+        cn[k] += fval * wb[k];
+      }
+      wb += num_basis;
+    }
+  }
+
+  if (nwrite > 0) {
+    memcpy(out, coeff, (size_t)nwrite * sizeof(double));
+  }
+}
+
 void
 gkyl_proj_on_basis_advance(
   const struct gkyl_proj_on_basis *up, double tm, const struct gkyl_range *update_range,
   struct gkyl_array *arr
 )
 {
+  if (update_range->volume <= 0 || gkyl_range_split_len(update_range) <= 0) {
+    return;
+  }
+
   double xc[GKYL_MAX_DIM], xmu[GKYL_MAX_DIM];
 
   int num_ret_vals = up->num_ret_vals;
+  int num_basis = up->num_basis;
   int tot_quad = up->tot_quad;
-  struct gkyl_array *fun_at_ords = gkyl_array_new(GKYL_DOUBLE, num_ret_vals, tot_quad);
+  int ncoeff = num_ret_vals * num_basis;
+  // Clamp writes to arr->ncomp so narrow output arrays never overflow.
+  int nwrite = (int)GKYL_MIN2((size_t)ncoeff, arr->ncomp);
+
+  double *fun = gkyl_malloc((size_t)tot_quad * (size_t)num_ret_vals * sizeof(double));
+  double *coeff = gkyl_malloc((size_t)ncoeff * sizeof(double));
 
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, update_range);
-
   while (gkyl_range_iter_next(&iter)) {
     gkyl_rect_grid_cell_center(&up->grid, iter.idx, xc);
 
     for (int i = 0; i < tot_quad; ++i) {
       log_to_comp(up->grid.ndim, gkyl_array_cfetch(up->ordinates, i), up->grid.dx, xc, xmu);
       up->c2p(xmu, xmu, up->c2p_ctx);
-      up->eval(tm, xmu, gkyl_array_fetch(fun_at_ords, i), up->ctx);
+      up->eval(tm, xmu, &fun[(size_t)i * (size_t)num_ret_vals], up->ctx);
     }
 
     long lidx = gkyl_range_idx(update_range, iter.idx);
-    gkyl_proj_on_basis_quad(up, fun_at_ords, gkyl_array_fetch(arr, lidx));
+    double *out_cell = nwrite > 0 ? gkyl_array_fetch(arr, lidx) : NULL;
+    proj_on_basis_quad_cell(
+      num_basis, tot_quad, num_ret_vals, nwrite, up->wbasis, fun, coeff, out_cell
+    );
   }
 
-  gkyl_array_release(fun_at_ords);
+  gkyl_free(coeff);
+  gkyl_free(fun);
 }
 
 void
@@ -232,5 +296,18 @@ gkyl_proj_on_basis_release(struct gkyl_proj_on_basis *up)
   gkyl_array_release(up->ordinates);
   gkyl_array_release(up->weights);
   gkyl_array_release(up->basis_at_ords);
+  gkyl_free(up->wbasis);
   gkyl_free(up);
+}
+
+int
+proj_on_basis_num_coeff(const struct gkyl_proj_on_basis *up)
+{
+  return up->num_ret_vals * up->num_basis;
+}
+
+bool
+proj_on_basis_eval_thread_safe(const struct gkyl_proj_on_basis *up)
+{
+  return up->eval_thread_safe;
 }

@@ -31,7 +31,7 @@ gkyl_array_average_cu_dev_new(struct gkyl_array_average *up)
   struct gkyl_array_average *up_cu =
     (struct gkyl_array_average *)gkyl_cu_malloc(sizeof(struct gkyl_array_average));
   gkyl_cu_memcpy(up_cu, up, sizeof(struct gkyl_array_average), GKYL_CU_MEMCPY_H2D);
-  gkyl_array_average_set_ker_cu<<<1, 1>>>(up_cu);
+  gkyl_array_average_set_ker_cu<<<1, 1, 0, gkyl_cu_active_stream()>>>(up_cu);
 
   up->weight = weight_ho;
   up->on_dev = up_cu;
@@ -140,18 +140,20 @@ gkyl_array_average_advance_cu(
     unsigned long nout = up->local.volume / navg;
     int nthreads = up->local.nthreads;
     int nblocks = (nout + nthreads - 1) / nthreads;
-    gkyl_array_average_advance_ordered_cu_ker<<<nblocks, nthreads>>>(
+    gkyl_array_average_advance_ordered_cu_ker<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
       up->on_dev, fin->on_dev, avgout->on_dev, nout, navg
     );
   }
 #else
-  gkyl_array_average_advance_cu_ker<<<up->local.nblocks, up->local.nthreads>>>(
+  gkyl_array_average_advance_cu_ker<<<
+    up->local.nblocks, up->local.nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, fin->on_dev, avgout->on_dev
   );
 #endif
 
   if (up->full_dim_out) {
-    gkyl_array_average_broadcast_cu_ker<<<up->local_avg.nblocks, up->local_avg.nthreads>>>(
+    gkyl_array_average_broadcast_cu_ker<<<
+      up->local_avg.nblocks, up->local_avg.nthreads, 0, gkyl_cu_active_stream()>>>(
       up->on_dev, avgout->on_dev
     );
   }

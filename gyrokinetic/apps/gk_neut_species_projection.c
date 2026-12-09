@@ -8,12 +8,7 @@ gk_neut_species_projection_kinetic_calc(
 )
 {
   if (proj->proj_id == GKYL_PROJ_FUNC) {
-    if (app->use_gpu) {
-      gkyl_proj_on_basis_advance(proj->proj_func, tm, &gkns->local_ext, proj->proj_host);
-      gkyl_array_copy(f, proj->proj_host);
-    } else {
-      gkyl_proj_on_basis_advance(proj->proj_func, tm, &gkns->local_ext, f);
-    }
+    gkyl_proj_on_basis_advance_staged(proj->proj_func, tm, &gkns->local_ext, f);
   } else if (proj->proj_id == GKYL_PROJ_MAXWELLIAN_PRIM) {
     int vdim = gkns->info.vdim;
     gkyl_proj_on_basis_advance(proj->proj_dens, tm, &app->local, proj->dens);
@@ -57,9 +52,6 @@ gk_neut_species_projection_kinetic_release(
 {
   if (proj->proj_id == GKYL_PROJ_FUNC) {
     gkyl_proj_on_basis_release(proj->proj_func);
-    if (app->use_gpu) {
-      gkyl_array_release(proj->proj_host);
-    }
   } else if (proj->proj_id == GKYL_PROJ_MAXWELLIAN_PRIM) {
     gkyl_array_release(proj->dens);
     gkyl_array_release(proj->udrift);
@@ -95,9 +87,6 @@ gk_neut_species_projection_kinetic_init(
       .eval = inp.func,
       .ctx = inp.ctx_func,
     });
-    if (app->use_gpu) {
-      proj->proj_host = mkarr(false, gkns->basis.num_basis, gkns->local_ext.volume);
-    }
   } else if (proj->proj_id == GKYL_PROJ_MAXWELLIAN_PRIM) {
     int vdim = gkns->info.vdim;
     proj->dens = mkarr(false, app->basis.num_basis, app->local_ext.volume);
@@ -173,12 +162,7 @@ gk_neut_species_projection_fluid_calc(
 )
 {
   if (proj->proj_id == GKYL_PROJ_FUNC) {
-    if (app->use_gpu) {
-      gkyl_proj_on_basis_advance(proj->proj_func, tm, &gkns->local_ext, proj->proj_host);
-      gkyl_array_copy(f, proj->proj_host);
-    } else {
-      gkyl_proj_on_basis_advance(proj->proj_func, tm, &gkns->local_ext, f);
-    }
+    gkyl_proj_on_basis_advance_staged(proj->proj_func, tm, &gkns->local_ext, f);
   } else if (proj->proj_id == GKYL_PROJ_MAXWELLIAN_PRIM) {
     gkyl_proj_on_basis_advance(proj->proj_dens, tm, &app->local, proj->dens);
     gkyl_proj_on_basis_advance(proj->proj_udrift, tm, &app->local, proj->udrift);
@@ -230,9 +214,6 @@ gk_neut_species_projection_fluid_release(
 {
   if (proj->proj_id == GKYL_PROJ_FUNC) {
     gkyl_proj_on_basis_release(proj->proj_func);
-    if (app->use_gpu) {
-      gkyl_array_release(proj->proj_host);
-    }
   } else if (proj->proj_id == GKYL_PROJ_MAXWELLIAN_PRIM) {
     gkyl_array_release(proj->dens);
     gkyl_array_release(proj->udrift);
@@ -262,10 +243,6 @@ gk_neut_species_projection_fluid_init(
       .eval = inp.func,
       .ctx = inp.ctx_func,
     });
-    if (app->use_gpu) {
-      proj->proj_host =
-        mkarr(false, gkns->num_moments * gkns->basis.num_basis, gkns->local_ext.volume);
-    }
   } else if (proj->proj_id == GKYL_PROJ_MAXWELLIAN_PRIM) {
     int udim = gkns->num_moments - 2;
     proj->dens = mkarr(false, app->basis.num_basis, app->local_ext.volume);

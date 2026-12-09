@@ -632,3 +632,57 @@ dg_cell_mean_fg_prod(int nb, const double *f, const double *g)
   }
   return sum;
 }
+
+// Self-contained -rdc=false fast paths (dg_bin_ops_fast_cu.cu). The predicates are host-side
+// and return true only for configurations with a compilable fast kernel; the host wrappers
+// reproduce the stock semantics on those configurations and are never called otherwise.
+#ifdef GKYL_HAVE_CUDA
+bool gkyl_dg_bin_ops_mul_conf_phase_has_fast_cu(
+  enum gkyl_basis_type b_type, int cdim, int vdim, int poly_order
+);
+bool gkyl_dg_bin_ops_mul_has_fast_cu(enum gkyl_basis_type b_type, int ndim, int poly_order);
+
+bool gkyl_dg_mul_conf_phase_op_range_fast_cu(
+  const struct gkyl_basis *cbasis, const struct gkyl_basis *pbasis, struct gkyl_array *pout,
+  const struct gkyl_array *cop, const struct gkyl_array *pop, const struct gkyl_range *crange,
+  const struct gkyl_range *prange
+);
+void gkyl_dg_mul_op_fast_cu(
+  const struct gkyl_basis *basis, int c_oop, struct gkyl_array *out, int c_lop,
+  const struct gkyl_array *lop, int c_rop, const struct gkyl_array *rop
+);
+bool gkyl_dg_mul_op_range_fast_cu(
+  const struct gkyl_basis *basis, int c_oop, struct gkyl_array *out, int c_lop,
+  const struct gkyl_array *lop, int c_rop, const struct gkyl_array *rop,
+  const struct gkyl_range *range
+);
+void gkyl_dg_dot_product_op_fast_cu(
+  const struct gkyl_basis *basis, struct gkyl_array *out, const struct gkyl_array *lop,
+  const struct gkyl_array *rop
+);
+bool gkyl_dg_dot_product_op_range_fast_cu(
+  const struct gkyl_basis *basis, struct gkyl_array *out, const struct gkyl_array *lop,
+  const struct gkyl_array *rop, const struct gkyl_range *range
+);
+#else
+static inline bool
+gkyl_dg_bin_ops_mul_conf_phase_has_fast_cu(
+  enum gkyl_basis_type b_type, int cdim, int vdim, int poly_order
+)
+{
+  (void)b_type;
+  (void)cdim;
+  (void)vdim;
+  (void)poly_order;
+  return false;
+}
+
+static inline bool
+gkyl_dg_bin_ops_mul_has_fast_cu(enum gkyl_basis_type b_type, int ndim, int poly_order)
+{
+  (void)b_type;
+  (void)ndim;
+  (void)poly_order;
+  return false;
+}
+#endif

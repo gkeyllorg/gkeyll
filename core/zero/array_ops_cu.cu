@@ -1,8 +1,10 @@
 /* -*- c++ -*- */
 
+#include <atomic>
 #include <curand_kernel.h>
 #include <cstdio>
 #include <math.h>
+#include <stdint.h>
 #include <time.h>
 
 extern "C" {
@@ -142,13 +144,17 @@ gkyl_array_min_by_cell_cu_kernel(struct gkyl_array *out, const struct gkyl_array
 void
 gkyl_array_clear_cu(struct gkyl_array *out, double val)
 {
-  gkyl_array_clear_cu_kernel<<<out->nblocks, out->nthreads>>>(out->on_dev, val);
+  gkyl_array_clear_cu_kernel<<<out->nblocks, out->nthreads, 0, gkyl_cu_active_stream()>>>(
+    out->on_dev, val
+  );
 }
 
 void
 gkyl_array_accumulate_cu(struct gkyl_array *out, double a, const struct gkyl_array *inp)
 {
-  gkyl_array_accumulate_cu_kernel<<<out->nblocks, out->nthreads>>>(out->on_dev, a, inp->on_dev);
+  gkyl_array_accumulate_cu_kernel<<<out->nblocks, out->nthreads, 0, gkyl_cu_active_stream()>>>(
+    out->on_dev, a, inp->on_dev
+  );
 }
 
 void
@@ -157,7 +163,7 @@ gkyl_array_accumulate_offset_cu(
 )
 {
   int nblocks = gkyl_int_div_up(out->size, out->nthreads);
-  gkyl_array_accumulate_offset_cu_kernel<<<nblocks, out->nthreads>>>(
+  gkyl_array_accumulate_offset_cu_kernel<<<nblocks, out->nthreads, 0, gkyl_cu_active_stream()>>>(
     out->on_dev, a, inp->on_dev, coff
   );
 }
@@ -165,7 +171,9 @@ gkyl_array_accumulate_offset_cu(
 void
 gkyl_array_set_cu(struct gkyl_array *out, double a, const struct gkyl_array *inp)
 {
-  gkyl_array_set_cu_kernel<<<out->nblocks, out->nthreads>>>(out->on_dev, a, inp->on_dev);
+  gkyl_array_set_cu_kernel<<<out->nblocks, out->nthreads, 0, gkyl_cu_active_stream()>>>(
+    out->on_dev, a, inp->on_dev
+  );
 }
 
 void
@@ -178,7 +186,7 @@ gkyl_array_set_offset_ncoeff_cu(
     return;
   }
   int nblocks = gkyl_int_div_up(out->size, out->nthreads);
-  gkyl_array_set_offset_ncoeff_cu_kernel<<<nblocks, out->nthreads>>>(
+  gkyl_array_set_offset_ncoeff_cu_kernel<<<nblocks, out->nthreads, 0, gkyl_cu_active_stream()>>>(
     out->on_dev, a, inp->on_dev, ncoeff, inp_offset, out_offset
   );
 }
@@ -186,31 +194,41 @@ gkyl_array_set_offset_ncoeff_cu(
 void
 gkyl_array_scale_cu(struct gkyl_array *out, double a)
 {
-  gkyl_array_set_cu_kernel<<<out->nblocks, out->nthreads>>>(out->on_dev, a, out->on_dev);
+  gkyl_array_set_cu_kernel<<<out->nblocks, out->nthreads, 0, gkyl_cu_active_stream()>>>(
+    out->on_dev, a, out->on_dev
+  );
 }
 
 void
 gkyl_array_scale_by_cell_cu(struct gkyl_array *out, const struct gkyl_array *a)
 {
-  gkyl_array_scale_by_cell_cu_kernel<<<out->nblocks, out->nthreads>>>(out->on_dev, a->on_dev);
+  gkyl_array_scale_by_cell_cu_kernel<<<out->nblocks, out->nthreads, 0, gkyl_cu_active_stream()>>>(
+    out->on_dev, a->on_dev
+  );
 }
 
 void
 gkyl_array_divide_by_cell_cu(struct gkyl_array *out, const struct gkyl_array *a)
 {
-  gkyl_array_divide_by_cell_cu_kernel<<<out->nblocks, out->nthreads>>>(out->on_dev, a->on_dev);
+  gkyl_array_divide_by_cell_cu_kernel<<<out->nblocks, out->nthreads, 0, gkyl_cu_active_stream()>>>(
+    out->on_dev, a->on_dev
+  );
 }
 
 void
 gkyl_array_shiftc_cu(struct gkyl_array *out, double a, unsigned k)
 {
-  gkyl_array_shiftc_cu_kernel<<<out->nblocks, out->nthreads>>>(out->on_dev, a, k);
+  gkyl_array_shiftc_cu_kernel<<<out->nblocks, out->nthreads, 0, gkyl_cu_active_stream()>>>(
+    out->on_dev, a, k
+  );
 }
 
 void
 gkyl_array_min_by_cell_cu(struct gkyl_array *out, const struct gkyl_array *inp, double a)
 {
-  gkyl_array_min_by_cell_cu_kernel<<<out->nblocks, out->nthreads>>>(out->on_dev, inp->on_dev, a);
+  gkyl_array_min_by_cell_cu_kernel<<<out->nblocks, out->nthreads, 0, gkyl_cu_active_stream()>>>(
+    out->on_dev, inp->on_dev, a
+  );
 }
 
 // Range-based methods
@@ -710,7 +728,9 @@ gkyl_array_clear_range_cu(struct gkyl_array *out, double val, const struct gkyl_
   dim3 dimGrid, dimBlock;
   gkyl_get_array_range_kernel_launch_dims(&dimGrid, &dimBlock, *range, out->ncomp);
 
-  gkyl_array_clear_range_cu_kernel<<<dimGrid, dimBlock>>>(out->on_dev, val, *range);
+  gkyl_array_clear_range_cu_kernel<<<dimGrid, dimBlock, 0, gkyl_cu_active_stream()>>>(
+    out->on_dev, val, *range
+  );
 }
 
 void
@@ -721,7 +741,9 @@ gkyl_array_accumulate_range_cu(
   dim3 dimGrid, dimBlock;
   gkyl_get_array_range_kernel_launch_dims(&dimGrid, &dimBlock, *range, min(out->ncomp, inp->ncomp));
 
-  gkyl_array_accumulate_range_cu_kernel<<<dimGrid, dimBlock>>>(out->on_dev, a, inp->on_dev, *range);
+  gkyl_array_accumulate_range_cu_kernel<<<dimGrid, dimBlock, 0, gkyl_cu_active_stream()>>>(
+    out->on_dev, a, inp->on_dev, *range
+  );
 }
 
 void
@@ -733,7 +755,7 @@ gkyl_array_accumulate_offset_range_cu(
   dim3 dimGrid, dimBlock;
   gkyl_get_array_range_kernel_launch_dims(&dimGrid, &dimBlock, *range, min(out->ncomp, inp->ncomp));
 
-  gkyl_array_accumulate_offset_range_cu_kernel<<<dimGrid, dimBlock>>>(
+  gkyl_array_accumulate_offset_range_cu_kernel<<<dimGrid, dimBlock, 0, gkyl_cu_active_stream()>>>(
     out->on_dev, a, inp->on_dev, coff, *range
   );
 }
@@ -746,7 +768,9 @@ gkyl_array_set_range_cu(
   dim3 dimGrid, dimBlock;
   gkyl_get_array_range_kernel_launch_dims(&dimGrid, &dimBlock, *range, min(out->ncomp, inp->ncomp));
 
-  gkyl_array_set_range_cu_kernel<<<dimGrid, dimBlock>>>(out->on_dev, a, inp->on_dev, *range, *range);
+  gkyl_array_set_range_cu_kernel<<<dimGrid, dimBlock, 0, gkyl_cu_active_stream()>>>(
+    out->on_dev, a, inp->on_dev, *range, *range
+  );
 }
 
 void
@@ -761,7 +785,7 @@ gkyl_array_set_range_to_range_cu(
       &dimGrid, &dimBlock, *inp_range, min(out->ncomp, inp->ncomp)
     );
 
-    gkyl_array_set_range_cu_kernel<<<dimGrid, dimBlock>>>(
+    gkyl_array_set_range_cu_kernel<<<dimGrid, dimBlock, 0, gkyl_cu_active_stream()>>>(
       out->on_dev, a, inp->on_dev, *out_range, *inp_range
     );
   }
@@ -791,7 +815,7 @@ gkyl_array_set_offset_ncoeff_range_cu(
   dim3 dimGrid, dimBlock;
   gkyl_get_array_range_kernel_launch_dims(&dimGrid, &dimBlock, *range, ncoeff);
 
-  gkyl_array_set_offset_ncoeff_range_cu_kernel<<<dimGrid, dimBlock>>>(
+  gkyl_array_set_offset_ncoeff_range_cu_kernel<<<dimGrid, dimBlock, 0, gkyl_cu_active_stream()>>>(
     out->on_dev, a, inp->on_dev, ncoeff, inp_offset, out_offset, *range
   );
 }
@@ -802,7 +826,9 @@ gkyl_array_scale_range_cu(struct gkyl_array *out, double a, const struct gkyl_ra
   dim3 dimGrid, dimBlock;
   gkyl_get_array_range_kernel_launch_dims(&dimGrid, &dimBlock, *range, out->ncomp);
 
-  gkyl_array_set_range_cu_kernel<<<dimGrid, dimBlock>>>(out->on_dev, a, out->on_dev, *range, *range);
+  gkyl_array_set_range_cu_kernel<<<dimGrid, dimBlock, 0, gkyl_cu_active_stream()>>>(
+    out->on_dev, a, out->on_dev, *range, *range
+  );
 }
 
 void
@@ -813,7 +839,9 @@ gkyl_array_shiftc_range_cu(
   dim3 dimGrid, dimBlock;
   gkyl_get_array_range_kernel_launch_dims(&dimGrid, &dimBlock, *range, 1);
 
-  gkyl_array_shiftc_range_cu_kernel<<<dimGrid, dimBlock>>>(out->on_dev, a, k, *range);
+  gkyl_array_shiftc_range_cu_kernel<<<dimGrid, dimBlock, 0, gkyl_cu_active_stream()>>>(
+    out->on_dev, a, k, *range
+  );
 }
 
 void
@@ -824,7 +852,287 @@ gkyl_array_min_by_cell_range_cu(
   dim3 dimGrid, dimBlock;
   gkyl_get_array_range_kernel_launch_dims(&dimGrid, &dimBlock, *range, out->ncomp);
 
-  gkyl_array_min_by_cell_range_cu_kernel<<<dimGrid, dimBlock>>>(out->on_dev, inp->on_dev, a, *range);
+  gkyl_array_min_by_cell_range_cu_kernel<<<dimGrid, dimBlock, 0, gkyl_cu_active_stream()>>>(
+    out->on_dev, inp->on_dev, a, *range
+  );
+}
+
+// Host-precomputed affine strip layout for zero-stack, coalesced double2 range copies.
+struct copy_strip_desc {
+  int n_outer;
+  unsigned long off_out0;
+  unsigned long off_inp0;
+  unsigned long shape[GKYL_MAX_DIM];
+  unsigned long stride_out[GKYL_MAX_DIM];
+  unsigned long stride_inp[GKYL_MAX_DIM];
+};
+
+struct copy_strip_plan {
+  struct copy_strip_desc desc;
+  unsigned long nstrips;
+  unsigned long strip_nelm;
+  unsigned long total_nelm;
+};
+
+static bool
+copy_range_can_use_strip_plan(
+  const struct gkyl_array *out, const struct gkyl_array *inp, const struct gkyl_range *out_range,
+  const struct gkyl_range *inp_range
+)
+{
+  if (out->type != GKYL_DOUBLE || inp->type != GKYL_DOUBLE) {
+    return false;
+  }
+  if (out->ncomp != inp->ncomp || inp->ncomp == 0) {
+    return false;
+  }
+  if (out_range->ndim != inp_range->ndim || out_range->ndim <= 0 ||
+      out_range->ndim > GKYL_MAX_DIM) {
+    return false;
+  }
+  for (int d = 0; d < inp_range->ndim; ++d) {
+    if (gkyl_range_shape(out_range, d) != gkyl_range_shape(inp_range, d)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static struct copy_strip_plan
+copy_build_strip_plan(
+  const struct gkyl_range *out_range, const struct gkyl_range *inp_range, size_t ncomp
+)
+{
+  struct copy_strip_plan plan = {};
+  long delta = 1;
+  int outer_end = inp_range->ndim;
+  for (int d = inp_range->ndim - 1; d >= 0; --d) {
+    long shape_d = gkyl_range_shape(inp_range, d);
+    if (shape_d == 1 || (out_range->ac[d + 1] == delta && inp_range->ac[d + 1] == delta)) {
+      delta *= shape_d;
+      outer_end = d;
+    } else {
+      break;
+    }
+  }
+
+  unsigned long nc = (unsigned long)ncomp;
+  plan.desc.off_out0 = (unsigned long)gkyl_range_idx(out_range, out_range->lower) * nc;
+  plan.desc.off_inp0 = (unsigned long)gkyl_range_idx(inp_range, inp_range->lower) * nc;
+  plan.strip_nelm = (unsigned long)delta * nc;
+  plan.total_nelm = (unsigned long)inp_range->volume * nc;
+  plan.nstrips = (unsigned long)(inp_range->volume / delta);
+
+  int n_outer = 0;
+  for (int d = outer_end - 1; d >= 0; --d) {
+    unsigned long sd = (unsigned long)gkyl_range_shape(inp_range, d);
+    if (sd == 1UL) {
+      continue;
+    }
+    unsigned long so = (unsigned long)out_range->ac[d + 1] * nc;
+    unsigned long si = (unsigned long)inp_range->ac[d + 1] * nc;
+    if (n_outer > 0 && so == plan.desc.shape[n_outer - 1] * plan.desc.stride_out[n_outer - 1] &&
+        si == plan.desc.shape[n_outer - 1] * plan.desc.stride_inp[n_outer - 1]) {
+      plan.desc.shape[n_outer - 1] *= sd;
+    } else {
+      plan.desc.shape[n_outer] = sd;
+      plan.desc.stride_out[n_outer] = so;
+      plan.desc.stride_inp[n_outer] = si;
+      n_outer += 1;
+    }
+  }
+  plan.desc.n_outer = n_outer;
+  return plan;
+}
+
+static int
+copy_cu_max_blocks(void)
+{
+  int dev = 0;
+  if (cudaGetDevice(&dev) != cudaSuccess) {
+    return 1024;
+  }
+  static std::atomic<int> cached_sm[64];
+  if (dev >= 0 && dev < 64) {
+    int sm = cached_sm[dev].load(std::memory_order_relaxed);
+    if (sm > 0) {
+      return sm * 8;
+    }
+  }
+  int num_sms = 0;
+  if (cudaDeviceGetAttribute(&num_sms, cudaDevAttrMultiProcessorCount, dev) != cudaSuccess ||
+      num_sms <= 0) {
+    return 1024;
+  }
+  if (dev >= 0 && dev < 64) {
+    cached_sm[dev].store(num_sms, std::memory_order_relaxed);
+  }
+  return num_sms * 8;
+}
+
+static int
+copy_cu_nblocks_1d(unsigned long nwork, int nthreads)
+{
+  unsigned long needed = (nwork + (unsigned long)nthreads - 1UL) / (unsigned long)nthreads;
+  unsigned long cap = (unsigned long)copy_cu_max_blocks();
+  if (needed > cap) {
+    needed = cap;
+  }
+  return needed > 0UL ? (int)needed : 1;
+}
+
+static dim3
+copy_cu_grid_2d(unsigned long nstrips, unsigned long strip_work, int nthreads)
+{
+  unsigned long cap = (unsigned long)copy_cu_max_blocks();
+  unsigned long gy = nstrips < cap ? nstrips : cap;
+  if (gy > 65535UL) {
+    gy = 65535UL;
+  }
+  unsigned long needed_gx = (strip_work + (unsigned long)nthreads - 1UL) / (unsigned long)nthreads;
+  unsigned long max_gx = cap / gy;
+  if (max_gx < 1UL) {
+    max_gx = 1UL;
+  }
+  unsigned long gx = needed_gx < max_gx ? needed_gx : max_gx;
+  if (gx > 65535UL) {
+    gx = 65535UL;
+  }
+  if (gx < 1UL) {
+    gx = 1UL;
+  }
+  return dim3((unsigned int)gx, (unsigned int)gy, 1u);
+}
+
+static inline bool
+copy_ptr_is_double2_aligned(const void *p)
+{
+  return (((uintptr_t)p) & 15u) == 0u;
+}
+
+static bool
+copy_desc_strides_even(const struct copy_strip_desc *desc)
+{
+  for (int d = 0; d < desc->n_outer; ++d) {
+    if ((desc->stride_out[d] & 1UL) != 0UL || (desc->stride_inp[d] & 1UL) != 0UL) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool
+copy_plan_is_self_noop(
+  const struct gkyl_array *out, const struct gkyl_array *inp, const struct copy_strip_desc *desc
+)
+{
+  if (out->data != inp->data || desc->off_out0 != desc->off_inp0) {
+    return false;
+  }
+  for (int d = 0; d < desc->n_outer; ++d) {
+    if (desc->stride_out[d] != desc->stride_inp[d]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+__device__ __forceinline__ static void
+copy_strip_offsets(
+  const struct copy_strip_desc &desc, unsigned long strip, unsigned long *off_out_p,
+  unsigned long *off_inp_p
+)
+{
+  unsigned long rem = strip;
+  unsigned long off_out = desc.off_out0;
+  unsigned long off_inp = desc.off_inp0;
+#pragma unroll
+  for (int d = 0; d < GKYL_MAX_DIM; ++d) {
+    if (d + 1 < desc.n_outer) {
+      unsigned long sd = desc.shape[d];
+      unsigned long q = rem % sd;
+      rem /= sd;
+      off_out += q * desc.stride_out[d];
+      off_inp += q * desc.stride_inp[d];
+    } else if (d + 1 == desc.n_outer) {
+      off_out += rem * desc.stride_out[d];
+      off_inp += rem * desc.stride_inp[d];
+    }
+  }
+  *off_out_p = off_out;
+  *off_inp_p = off_inp;
+}
+
+__global__ static void
+gkyl_array_copy_flat_cu_kernel(double *out_d, const double *inp_d, unsigned long nelm)
+{
+  unsigned long tid = (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * blockDim.x;
+  unsigned long stride = (unsigned long)blockDim.x * gridDim.x;
+  for (unsigned long linc = tid; linc < nelm; linc += stride) {
+    out_d[linc] = inp_d[linc];
+  }
+}
+
+__global__ static void
+gkyl_array_copy_flat_vec2_cu_kernel(double *out_d, const double *inp_d, unsigned long nelm)
+{
+  unsigned long nvec = nelm >> 1;
+  double2 *out_v = (double2 *)out_d;
+  const double2 *inp_v = (const double2 *)inp_d;
+  unsigned long tid = (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * blockDim.x;
+  unsigned long stride = (unsigned long)blockDim.x * gridDim.x;
+  for (unsigned long k = tid; k < nvec; k += stride) {
+    out_v[k] = inp_v[k];
+  }
+  if ((nelm & 1UL) && tid == 0UL) {
+    unsigned long tail = nelm - 1UL;
+    out_d[tail] = inp_d[tail];
+  }
+}
+
+__global__ static void
+gkyl_array_copy_strided_cu_kernel(
+  double *out_base, const double *inp_base, struct copy_strip_desc desc, unsigned long nstrips,
+  unsigned long strip_nelm
+)
+{
+  unsigned long tid_x = (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * blockDim.x;
+  unsigned long stride_x = (unsigned long)blockDim.x * gridDim.x;
+  for (unsigned long strip = (unsigned long)blockIdx.y; strip < nstrips; strip += gridDim.y) {
+    unsigned long off_out, off_inp;
+    copy_strip_offsets(desc, strip, &off_out, &off_inp);
+    double *out_d = out_base + off_out;
+    const double *inp_d = inp_base + off_inp;
+    for (unsigned long k = tid_x; k < strip_nelm; k += stride_x) {
+      out_d[k] = inp_d[k];
+    }
+  }
+}
+
+__global__ static void
+gkyl_array_copy_strided_vec2_cu_kernel(
+  double *out_base, const double *inp_base, struct copy_strip_desc desc, unsigned long nstrips,
+  unsigned long strip_nelm
+)
+{
+  unsigned long nvec = strip_nelm >> 1;
+  unsigned long tid_x = (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * blockDim.x;
+  unsigned long stride_x = (unsigned long)blockDim.x * gridDim.x;
+  for (unsigned long strip = (unsigned long)blockIdx.y; strip < nstrips; strip += gridDim.y) {
+    unsigned long off_out, off_inp;
+    copy_strip_offsets(desc, strip, &off_out, &off_inp);
+    double *out_d = out_base + off_out;
+    const double *inp_d = inp_base + off_inp;
+    double2 *out_v = (double2 *)out_d;
+    const double2 *inp_v = (const double2 *)inp_d;
+    for (unsigned long k = tid_x; k < nvec; k += stride_x) {
+      out_v[k] = inp_v[k];
+    }
+    if ((strip_nelm & 1UL) && tid_x == 0UL) {
+      unsigned long tail = strip_nelm - 1UL;
+      out_d[tail] = inp_d[tail];
+    }
+  }
 }
 
 void
@@ -832,10 +1140,7 @@ gkyl_array_copy_range_cu(
   struct gkyl_array *out, const struct gkyl_array *inp, const struct gkyl_range *range
 )
 {
-  dim3 dimGrid, dimBlock;
-  gkyl_get_array_range_kernel_launch_dims(&dimGrid, &dimBlock, *range, out->ncomp);
-
-  gkyl_array_copy_range_cu_kernel<<<dimGrid, dimBlock>>>(out->on_dev, inp->on_dev, *range, *range);
+  gkyl_array_copy_range_to_range_cu(out, inp, range, range);
 }
 
 void
@@ -844,14 +1149,62 @@ gkyl_array_copy_range_to_range_cu(
   const struct gkyl_range *inp_range
 )
 {
-  if (inp_range->volume > 0) {
-    dim3 dimGrid, dimBlock;
-    gkyl_get_array_range_kernel_launch_dims(&dimGrid, &dimBlock, *inp_range, inp->ncomp);
-
-    gkyl_array_copy_range_cu_kernel<<<dimGrid, dimBlock>>>(
-      out->on_dev, inp->on_dev, *out_range, *inp_range
-    );
+  if (inp_range->volume <= 0 || out_range->volume <= 0) {
+    return;
   }
+
+  if (copy_range_can_use_strip_plan(out, inp, out_range, inp_range)) {
+    struct copy_strip_plan plan = copy_build_strip_plan(out_range, inp_range, inp->ncomp);
+    if (plan.total_nelm == 0UL || copy_plan_is_self_noop(out, inp, &plan.desc)) {
+      return;
+    }
+
+    double *out_base = (double *)out->data;
+    const double *inp_base = (const double *)inp->data;
+    const int nthreads = GKYL_DEFAULT_NUM_THREADS;
+
+    if (plan.nstrips == 1UL) {
+      double *out_p = out_base + plan.desc.off_out0;
+      const double *inp_p = inp_base + plan.desc.off_inp0;
+      if (plan.strip_nelm >= 2UL && copy_ptr_is_double2_aligned(out_p) &&
+          copy_ptr_is_double2_aligned(inp_p)) {
+        int nblocks = copy_cu_nblocks_1d(plan.strip_nelm >> 1, nthreads);
+        gkyl_array_copy_flat_vec2_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
+          out_p, inp_p, plan.strip_nelm
+        );
+      } else {
+        int nblocks = copy_cu_nblocks_1d(plan.strip_nelm, nthreads);
+        gkyl_array_copy_flat_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
+          out_p, inp_p, plan.strip_nelm
+        );
+      }
+      return;
+    }
+
+    bool use_vec2 = (plan.strip_nelm >= 2UL) && copy_ptr_is_double2_aligned(out_base) &&
+                    copy_ptr_is_double2_aligned(inp_base) &&
+                    (((plan.desc.off_out0 | plan.desc.off_inp0) & 1UL) == 0UL) &&
+                    copy_desc_strides_even(&plan.desc);
+    if (use_vec2) {
+      dim3 grid = copy_cu_grid_2d(plan.nstrips, plan.strip_nelm >> 1, nthreads);
+      gkyl_array_copy_strided_vec2_cu_kernel<<<grid, nthreads, 0, gkyl_cu_active_stream()>>>(
+        out_base, inp_base, plan.desc, plan.nstrips, plan.strip_nelm
+      );
+    } else {
+      dim3 grid = copy_cu_grid_2d(plan.nstrips, plan.strip_nelm, nthreads);
+      gkyl_array_copy_strided_cu_kernel<<<grid, nthreads, 0, gkyl_cu_active_stream()>>>(
+        out_base, inp_base, plan.desc, plan.nstrips, plan.strip_nelm
+      );
+    }
+    return;
+  }
+
+  dim3 dimGrid, dimBlock;
+  gkyl_get_array_range_kernel_launch_dims(&dimGrid, &dimBlock, *inp_range, inp->ncomp);
+
+  gkyl_array_copy_range_cu_kernel<<<dimGrid, dimBlock, 0, gkyl_cu_active_stream()>>>(
+    out->on_dev, inp->on_dev, *out_range, *inp_range
+  );
 }
 
 void
@@ -862,7 +1215,9 @@ gkyl_array_copy_to_buffer_cu(
   dim3 dimGrid, dimBlock;
   gkyl_get_array_range_kernel_launch_dims(&dimGrid, &dimBlock, *range, arr->ncomp);
 
-  gkyl_array_copy_to_buffer_cu_kernel<<<dimGrid, dimBlock>>>(data, arr->on_dev, *range);
+  gkyl_array_copy_to_buffer_cu_kernel<<<dimGrid, dimBlock, 0, gkyl_cu_active_stream()>>>(
+    data, arr->on_dev, *range
+  );
 }
 
 void
@@ -873,7 +1228,9 @@ gkyl_array_copy_from_buffer_cu(
   int nelem = range->volume * arr->ncomp;
   int nthreads = GKYL_DEFAULT_NUM_THREADS;
   int nblocks = gkyl_int_div_up(nelem, nthreads);
-  gkyl_array_copy_from_buffer_cu_kernel<<<nblocks, nthreads>>>(arr->on_dev, data, *range);
+  gkyl_array_copy_from_buffer_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
+    arr->on_dev, data, *range
+  );
 }
 
 void
@@ -886,7 +1243,9 @@ gkyl_array_copy_to_buffer_fn_cu(
     int nblocks = range->nblocks;
     int nthreads = range->nthreads;
 
-    gkyl_array_copy_to_buffer_fn_cu_kernel<<<nblocks, nthreads>>>(data, arr->on_dev, *range, cf);
+    gkyl_array_copy_to_buffer_fn_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
+      data, arr->on_dev, *range, cf
+    );
   }
 }
 
@@ -903,7 +1262,7 @@ gkyl_array_flip_copy_to_buffer_fn_cu(
     struct gkyl_range buff_range;
     gkyl_range_init(&buff_range, range->ndim, range->lower, range->upper);
 
-    gkyl_array_flip_copy_to_buffer_fn_cu_kernel<<<nblocks, nthreads>>>(
+    gkyl_array_flip_copy_to_buffer_fn_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
       data, arr->on_dev, dir, *range, buff_range, cf
     );
   }
@@ -916,9 +1275,8 @@ gkyl_array_max_by_cell_per_cell_avg_range_cu(
 {
   dim3 dimGrid, dimBlock;
   gkyl_get_array_range_kernel_launch_dims(&dimGrid, &dimBlock, *range, 1);
-  gkyl_array_max_by_cell_per_cell_avg_range_cu_kernel<<<dimGrid, dimBlock>>>(
-    out->on_dev, inp->on_dev, *range
-  );
+  gkyl_array_max_by_cell_per_cell_avg_range_cu_kernel<<<
+    dimGrid, dimBlock, 0, gkyl_cu_active_stream()>>>(out->on_dev, inp->on_dev, *range);
 }
 
 // Each entry uses its own deterministic subsequence, independent of launch shape.
@@ -940,7 +1298,9 @@ gkyl_array_randomize_cu(struct gkyl_array *out, double lo, double hi)
   if (NELM(out) == 0) {
     return;
   }
-  gkyl_array_randomize_cu_kernel<<<out->nblocks, out->nthreads>>>(out->on_dev, lo, hi);
+  gkyl_array_randomize_cu_kernel<<<out->nblocks, out->nthreads, 0, gkyl_cu_active_stream()>>>(
+    out->on_dev, lo, hi
+  );
 }
 
 __global__ void
@@ -1032,33 +1392,33 @@ gkyl_array_comp_op_cu(
 {
   switch (op) {
     case GKYL_ABS:
-      gkyl_array_comp_op_abs_cu_kernel<<<out->nblocks, out->nthreads>>>(
+      gkyl_array_comp_op_abs_cu_kernel<<<out->nblocks, out->nthreads, 0, gkyl_cu_active_stream()>>>(
         out->on_dev, a, in1->on_dev, b, 0
       );
       return;
     case GKYL_INV:
-      gkyl_array_comp_op_inv_cu_kernel<<<out->nblocks, out->nthreads>>>(
+      gkyl_array_comp_op_inv_cu_kernel<<<out->nblocks, out->nthreads, 0, gkyl_cu_active_stream()>>>(
         out->on_dev, a, in1->on_dev, b, 0
       );
       return;
     case GKYL_PROD:
       assert(out->ncomp == in2->ncomp);
       assert(out->size == in2->size);
-      gkyl_array_comp_op_prod_cu_kernel<<<out->nblocks, out->nthreads>>>(
+      gkyl_array_comp_op_prod_cu_kernel<<<out->nblocks, out->nthreads, 0, gkyl_cu_active_stream()>>>(
         out->on_dev, a, in1->on_dev, b, in2->on_dev
       );
       return;
     case GKYL_DIV:
       assert(out->ncomp == in2->ncomp);
       assert(out->size == in2->size);
-      gkyl_array_comp_op_div_cu_kernel<<<out->nblocks, out->nthreads>>>(
+      gkyl_array_comp_op_div_cu_kernel<<<out->nblocks, out->nthreads, 0, gkyl_cu_active_stream()>>>(
         out->on_dev, a, in1->on_dev, b, in2->on_dev
       );
       return;
     case GKYL_AXPBY:
       assert(out->ncomp == in2->ncomp);
       assert(out->size == in2->size);
-      gkyl_array_comp_op_axpby_cu_kernel<<<out->nblocks, out->nthreads>>>(
+      gkyl_array_comp_op_axpby_cu_kernel<<<out->nblocks, out->nthreads, 0, gkyl_cu_active_stream()>>>(
         out->on_dev, a, in1->on_dev, b, in2->on_dev
       );
       return;
@@ -1262,33 +1622,33 @@ gkyl_array_comp_op_range_cu(
 
   switch (op) {
     case GKYL_ABS:
-      gkyl_array_comp_op_range_abs_cu_kernel<<<dimGrid, dimBlock>>>(
+      gkyl_array_comp_op_range_abs_cu_kernel<<<dimGrid, dimBlock, 0, gkyl_cu_active_stream()>>>(
         out->on_dev, a, in1->on_dev, b, 0, *range
       );
       return;
     case GKYL_INV:
-      gkyl_array_comp_op_range_inv_cu_kernel<<<dimGrid, dimBlock>>>(
+      gkyl_array_comp_op_range_inv_cu_kernel<<<dimGrid, dimBlock, 0, gkyl_cu_active_stream()>>>(
         out->on_dev, a, in1->on_dev, b, 0, *range
       );
       return;
     case GKYL_PROD:
       assert(out->ncomp == in2->ncomp);
       assert(out->size == in2->size);
-      gkyl_array_comp_op_range_prod_cu_kernel<<<dimGrid, dimBlock>>>(
+      gkyl_array_comp_op_range_prod_cu_kernel<<<dimGrid, dimBlock, 0, gkyl_cu_active_stream()>>>(
         out->on_dev, a, in1->on_dev, b, in2->on_dev, *range
       );
       return;
     case GKYL_DIV:
       assert(out->ncomp == in2->ncomp);
       assert(out->size == in2->size);
-      gkyl_array_comp_op_range_div_cu_kernel<<<dimGrid, dimBlock>>>(
+      gkyl_array_comp_op_range_div_cu_kernel<<<dimGrid, dimBlock, 0, gkyl_cu_active_stream()>>>(
         out->on_dev, a, in1->on_dev, b, in2->on_dev, *range
       );
       return;
     case GKYL_AXPBY:
       assert(out->ncomp == in2->ncomp);
       assert(out->size == in2->size);
-      gkyl_array_comp_op_range_axpby_cu_kernel<<<dimGrid, dimBlock>>>(
+      gkyl_array_comp_op_range_axpby_cu_kernel<<<dimGrid, dimBlock, 0, gkyl_cu_active_stream()>>>(
         out->on_dev, a, in1->on_dev, b, in2->on_dev, *range
       );
       return;
