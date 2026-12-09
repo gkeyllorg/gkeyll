@@ -253,6 +253,21 @@ endif
 # Command to make dir
 MKDIR_P ?= mkdir -p
 
+# SUNDIALS flags are consumed only by gyrokinetic and its downstream links.
+SUNDIALS_CFLAGS =
+SUNDIALS_LIBS =
+SUNDIALS_RPATH =
+ifeq (${USE_SUNDIALS}, 1)
+  SUNDIALS_CFLAGS = -DGKYL_HAVE_SUNDIALS -I${CONF_SUNDIALS_INC_DIR} -I${CONF_MPI_INC_DIR}
+ifdef USING_NVCC
+  SUNDIALS_RPATH = -Xlinker "-rpath,${CONF_SUNDIALS_LIB_DIR}"
+else
+  SUNDIALS_RPATH = -Wl,-rpath,${CONF_SUNDIALS_LIB_DIR}
+endif
+  SUNDIALS_LIBS = -L${CONF_SUNDIALS_LIB_DIR} ${SUNDIALS_RPATH} -lsundials_arkode -lsundials_nvecmanyvector -lsundials_core
+endif
+export SUNDIALS_CFLAGS SUNDIALS_LIBS
+
 # At this point, export all top-level variables to sub-makes and
 # recurse downwards.
 #

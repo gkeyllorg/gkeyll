@@ -23,6 +23,7 @@ ARCH_FLAGS=-march=native
 CUDA_ARCH=70
 
 USE_CUDSS=
+USE_SUNDIALS=
 USE_LUA=
 USE_MPI=
 USE_NCCL=
@@ -67,6 +68,9 @@ CUDA_ARCH                  CUDA architecture flag to specify compute capability.
 --use-mpi                  [no] Build MPI-dependent code
 --use-nccl                 [no] Build NCCL-dependent code
 --use-cudss                [no] Build CUDSS-dependent code
+--use-sundials             [no] Build gyrokinetic SUNDIALS support (dee_fixes2).
+--sundials-inc             Location of SUNDIALS headers.
+--sundials-lib             Location of SUNDIALS libraries.
 --use-lua                  [no] Build Lua dependent code
 --use-lapack-lite          [no] Build LAPACK-lite (lower efficiency that OpenBLAS)
                            Cannot be combined with --lapack-* options or
@@ -245,6 +249,18 @@ do
       [ -n "$value" ] || die "Missing value in flag $key."
       CONF_CUDSS_LIB_DIR="$value"
       ;;
+   --use-sundials)
+      [ -n "$value" ] || die "Missing value in flag $key."
+      USE_SUNDIALS="$value"
+      ;;
+   --sundials-inc)
+      [ -n "$value" ] || die "Missing value in flag $key."
+      CONF_SUNDIALS_INC_DIR="$value"
+      ;;
+   --sundials-lib)
+      [ -n "$value" ] || die "Missing value in flag $key."
+      CONF_SUNDIALS_LIB_DIR="$value"
+      ;;
    --use-lua)
       [ -n "$value" ] || die "Missing value in flag $key."
       USE_LUA="$value"
@@ -376,6 +392,22 @@ else
     INSTALLTARGET=gkeyll
 fi
 
+# SUNDIALS is optional and only used by the gyrokinetic app.
+: "${CONF_SUNDIALS_INC_DIR=$PREFIX/sundials/include}"
+if [ -d "$PREFIX/sundials/lib64" ]; then
+    : "${CONF_SUNDIALS_LIB_DIR=$PREFIX/sundials/lib64}"
+else
+    : "${CONF_SUNDIALS_LIB_DIR=$PREFIX/sundials/lib}"
+fi
+if [ "$USE_SUNDIALS" = yes ]; then
+    case "$APP" in
+      core|moments|vlasov) die "SUNDIALS support requires the gyrokinetic app." ;;
+    esac
+    USE_SUNDIALS=1
+else
+    USE_SUNDIALS=
+fi
+
 # Default lapack include and libraries: we prefer linking to static library
 : "${LAPACK_INC_DIR:=$PREFIX/OpenBLAS/include/}"
 : "${LAPACK_LIB_DIR=$PREFIX/OpenBLAS/lib/}"
@@ -434,6 +466,10 @@ LAPACK_LIB_NAME=$LAPACK_LIB_NAME
 SUPERLU_INC_DIR=$SUPERLU_INC_DIR
 SUPERLU_LIB_DIR=$SUPERLU_LIB_DIR
 SUPERLU_LIB_NAME=$SUPERLU_LIB_NAME
+
+USE_SUNDIALS=$USE_SUNDIALS
+CONF_SUNDIALS_INC_DIR=$CONF_SUNDIALS_INC_DIR
+CONF_SUNDIALS_LIB_DIR=$CONF_SUNDIALS_LIB_DIR
 
 USE_MPI=$USE_MPI
 CONF_MPI_INC_DIR=$CONF_MPI_INC_DIR

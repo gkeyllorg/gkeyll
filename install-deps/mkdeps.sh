@@ -18,6 +18,10 @@ BUILD_LUAJIT=no
 BUILD_TCC=no
 BUILD_CUDSS=no
 BUILD_EIRENE=no
+BUILD_SUNDIALS=no
+SUNDIALS_REF=bd01b59170f371e1fc713d07413c74705267fbe2
+SUNDIALS_MPI=no
+SUNDIALS_LAPACK=yes
 
 # by default, download as well as build packages
 DOWNLOAD_PKGS=yes
@@ -58,6 +62,10 @@ The following flags specify the libraries to build.
 --build-cudss               [no] Should we build cuDSS?
 --build-tcc                 [no] Should we build tcc?
 --build-adas                [no] Should we download ADAS data? (uses python, needs numpy)
+--build-sundials            [no] Build the pinned dee_fixes2 SUNDIALS revision.
+--sundials-ref              Full reviewed commit hash (defaults to dee_fixes2 pin).
+--sundials-mpi              [no] Enable MPI in SUNDIALS.
+--sundials-lapack           [yes] Enable LAPACK (needed by Arnoldi DEE).
 --build-eirene              [no] Should we build eirene? (includes installing SOLPS-ITER)
 
 EOF
@@ -169,6 +177,22 @@ do
       [ -n "$value" ] || die "Missing value in flag $key."
       BUILD_ADAS="$value"
       ;;
+   --build-sundials)
+      [ -n "$value" ] || die "Missing value in flag $key."
+      BUILD_SUNDIALS="$value"
+      ;;
+   --sundials-ref)
+      [ -n "$value" ] || die "Missing value in flag $key."
+      SUNDIALS_REF="$value"
+      ;;
+   --sundials-mpi)
+      [ -n "$value" ] || die "Missing value in flag $key."
+      SUNDIALS_MPI="$value"
+      ;;
+   --sundials-lapack)
+      [ -n "$value" ] || die "Missing value in flag $key."
+      SUNDIALS_LAPACK="$value"
+      ;;
    --build-eirene)
       [ -n "$value" ] || die "Missing value in flag $key."
       BUILD_EIRENE="$value"
@@ -179,6 +203,18 @@ do
    esac
    shift
 done
+
+# These values are written to the sourced dependency options file.
+for sundials_switch in "$BUILD_SUNDIALS" "$SUNDIALS_MPI" "$SUNDIALS_LAPACK"; do
+    case "$sundials_switch" in
+        yes|no) ;;
+        *) die "SUNDIALS build/MPI/LAPACK switches must be yes or no." ;;
+    esac
+done
+case "$SUNDIALS_REF" in
+    *[!0-9a-fA-F]*|'') die "SUNDIALS reference must be a full hexadecimal commit hash." ;;
+esac
+[ "${#SUNDIALS_REF}" -eq 40 ] || die "SUNDIALS reference must contain 40 hexadecimal digits."
 
 CMAKE_SUPERLU_DIST_GPU=OFF
 # Set package options
@@ -208,6 +244,9 @@ FC=gfortran
 
 # Package options
 CMAKE_SUPERLU_DIST_GPU=$CMAKE_SUPERLU_DIST_GPU
+SUNDIALS_REF=$SUNDIALS_REF
+SUNDIALS_MPI=$SUNDIALS_MPI
+SUNDIALS_LAPACK=$SUNDIALS_LAPACK
 
 EOF1
 
@@ -285,3 +324,7 @@ build_superlu
 build_cudss
 build_adas
 build_eirene
+
+if [ "$BUILD_SUNDIALS" = "yes" ]; then
+    ./build-sundials.sh || die "SUNDIALS build failed."
+fi

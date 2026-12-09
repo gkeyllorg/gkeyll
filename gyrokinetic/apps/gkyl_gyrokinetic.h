@@ -625,8 +625,18 @@ struct gkyl_gyrokinetic_metadata_inp {
   int num_attributes; // Number of attributes.
 };
 
+// Optional SUNDIALS engine. Active engines are added with their implementations.
+enum gkyl_gyrokinetic_sundials_type { GKYL_GK_SUNDIALS_NONE = 0 };
+
+struct gkyl_gyrokinetic_sundials {
+  enum gkyl_gyrokinetic_sundials_type type; // NONE selects native Gkeyll stepping.
+  bool print_arkode_stats; // Print ARKODE statistics at the end of the run.
+  bool write_dom_eig; // Record and write dominant-eigenvalue estimates.
+};
+
 // Ordered time integration method groups; operator inputs determine group membership.
 struct gkyl_gyrokinetic_time_integ {
+  struct gkyl_gyrokinetic_sundials sundials; // Optional SUNDIALS inputs, passed by value.
   enum gkyl_op_splitting_method splitting_method; // Default: Lie-Trotter.
   int num_methods; // Zero selects the active explicit method, then implicit.
   enum gkyl_time_stepping_type methods[GKYL_TIME_STEPPING_TYPE_COUNT]; // Ordered unique methods.
