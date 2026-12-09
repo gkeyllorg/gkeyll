@@ -133,10 +133,39 @@ efit_flux_hessian(
 }
 
 static bool
-efit_is_saddle(const struct gkyl_efit *up, const double *coeffs, const double *x, bool cubics)
+efit_is_resolved_saddle(
+  const struct gkyl_efit *up, const double *coeffs, const double *x, int iz, bool cubics
+)
 {
   double hess[2][2];
-  return efit_flux_hessian(up, coeffs, x, cubics, hess) < 0.0;
+  double det = efit_flux_hessian(up, coeffs, x, cubics, hess);
+  if (!(det < 0.0)) {
+    return false;
+  }
+  if (!up->reflect) {
+    return true;
+  }
+
+  // The reflected box is centered at Z=0. Express distance in reference coordinates
+  // so the cell center and the Newton solution use the same units as the Hessian.
+  int nz = cubics ? up->rzgrid_cubic.cells[1] : up->rzgrid.cells[1];
+  int zcenter_ref = 2 * iz - 1 - nz;
+  if (zcenter_ref < -1 || zcenter_ref > 1) {
+    return true; // This cell does not touch the reflection plane.
+  }
+
+  // A constant flux offset can leak into the gradient during reconstruction.
+  // Estimate the gradient roundoff on the local modal scale (reference derivatives
+  // of the normalized tensor modes reach 21 at p3). The Z row of the inverse
+  // Hessian converts this into uncertainty in the vertical location of the root.
+  int num_basis = cubics ? up->rzbasis_cubic.num_basis : up->rzbasis.num_basis;
+  double flux_scale = 0.0;
+  for (int k = 0; k < num_basis; ++k) {
+    flux_scale += fabs(coeffs[k]);
+  }
+  double grad_error = 32 * DBL_EPSILON * flux_scale;
+  double z_error = grad_error * (fabs(hess[0][0]) + fabs(hess[0][1])) / fabs(det);
+  return fabs(zcenter_ref + x[1]) > z_error;
 }
 
 static void
@@ -285,7 +314,7 @@ find_quadratic_xpt_near_target(
       double xr = xsol[0];
       double zr = xsol[1];
       if (!(status && xr >= -1.0 - eps_ref && xr <= 1.0 + eps_ref && zr >= -1.0 - eps_ref &&
-            zr <= 1.0 + eps_ref && efit_is_saddle(up, psi, xsol, false))) {
+            zr <= 1.0 + eps_ref && efit_is_resolved_saddle(up, psi, xsol, idx[1], false))) {
         continue;
       }
 
@@ -416,7 +445,7 @@ find_xpts(
       double x0 = xsol[0];
       double y0 = xsol[1];
       if (!(status && x0 >= -1 && x0 <= 1 && y0 >= -1 && y0 <= 1 &&
-            efit_is_saddle(up, psi, xsol, false))) {
+            efit_is_resolved_saddle(up, psi, xsol, iter.idx[1], false))) {
         continue;
       }
 
@@ -598,7 +627,7 @@ find_xpts_cubic(gkyl_efit *up, double *Rxpt, double *Zxpt)
       double x0 = xsol[0];
       double y0 = xsol[1];
       if (status && x0 >= -1 && x0 <= 1 && y0 >= -1 && y0 <= 1 &&
-          efit_is_saddle(up, psi, xsol, true)) {
+          efit_is_resolved_saddle(up, psi, xsol, iter.idx[1], true)) {
         double xc[2];
         gkyl_rect_grid_cell_center(&up->rzgrid_cubic, iter.idx, xc);
         double R0 = up->rzgrid_cubic.dx[0] * x0 / 2.0 + xc[0];
