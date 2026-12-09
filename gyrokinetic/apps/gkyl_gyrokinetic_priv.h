@@ -1060,9 +1060,14 @@ struct gk_damping {
   void (*write_func)(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm, int frame);
 };
 
+struct gk_fdot_multiplier_comp;
+typedef void (*gk_fdot_multiplier_advance_t)(
+  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_fdot_multiplier_comp *fdmul,
+  const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate
+);
+
 struct gk_fdot_multiplier_comp {
   enum gkyl_gyrokinetic_fdot_multiplier_type type; // Type of multiplicative function term.
-  bool evolve; // Whether the multiplicative function is time dependent.
   struct gkyl_array *buffer; // Per-component working storage.
   struct gkyl_array *buffer_ho; // Host copy for use in IO and projecting.
   struct gk_proj_on_basis_c2p_func_ctx proj_on_basis_c2p_ctx; // c2p function context.
@@ -1092,12 +1097,7 @@ struct gk_fdot_multiplier_comp {
   struct gk_species
     *species_dt_is_set_from; // Pointer to another species which sets dt for the present species.
 
-  // Function chosen at runtime: computes this component's contribution and multiplies it into combined_multiplier.
-  void (*advance_func)(
-    gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_fdot_multiplier_comp *fdmul,
-    const struct gkyl_array *phi, const struct gkyl_array *f, const struct gkyl_array *cflrate,
-    struct gkyl_array *combined_multiplier
-  );
+  gk_fdot_multiplier_advance_t advance_func; // Update the component buffer.
 };
 
 struct gk_fdot_multiplier {
@@ -1470,7 +1470,7 @@ struct gk_species {
     struct gkyl_array *field_gyroavg
   );
 
-  double dt_omegaH; // Recorded at the end of the rhs evaluation.
+  double dt_omegaH; // Omega_H timestep constraint for the current RHS evaluation.
   double dt_cfl_global_ho; // Global maximum Omega_CFL across all MPI processes.
   double *omega_cfl; // Maximum Omega_CFL in this MPI process.
   double *m0_max; // Maximum number density in this MPI process.
@@ -3926,6 +3926,8 @@ void gk_species_fdot_multiplier_release(
 
 /**
  * Reset the df/dt multiplier operator.
+ * Static components are recomputed at the next CFL/RHS evaluation, then frozen
+ * until the next reset.
  *
  * @param app gyrokinetic app object.
  * @param tm Current simulation time.
