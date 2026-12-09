@@ -1,0 +1,9 @@
+# The five regressions fail because the PR changes which distribution function the Lenard–Bernstein collision diagnostics describe. Main wrote the nu_sum and nu_prim_moms arrays left in memory by the collision operator. Candidate recomputes them from the species distribution gks->f at output time, including the partner contribution for cross-species collisions. All five tests enable these diagnostics.
+# Frame 0 explains the largest difference in every test. The initial write precedes the first right-hand-side evaluation. These inputs use a collision frequency calculated from the plasma moments, so the baseline wrote zero-initialized arrays. The candidate calculates the collision frequency and the frequency-weighted parallel drift and thermal speed squared from the initial distribution.
+# At frame 1, the baseline and candidate sample different Runge–Kutta states. The baseline retained moments from the last right-hand-side evaluation, which used an intermediate stage distribution. The candidate evaluates the same quantities on the accepted distribution for the output frame. Right-hand-side moment calculation · Output-time calculation
+
+gyrokinetic/creg/rt_gk_mirror_boltz_elc_poa_1x2v_p1   # see above
+gyrokinetic/creg/rt_gk_mirror_boltz_elc_poa_2x2v_p1   # see above
+gyrokinetic/creg/rt_gk_wham_1x2v_p1   # see above
+gyrokinetic/creg/rt_gk_wham_boltz_elc_poa_1x2v_p1   # see above
+gyrokinetic/creg/rt_gk_wham_kinetic_poa_1x2v_p1   # see above
