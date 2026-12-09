@@ -375,7 +375,7 @@ gk_species_source_adapt_enabled(
     const double vdim_phys = gks->info.vdim == 1 ? 1.0 : 3.0;
     // With no injected particles, retain the previous source temperature.
     double temperature_new = adapt_src->temperature_curr;
-    if (particle_src_new != 0.0) {
+    if (particle_src_new > 0.0) {
       temperature_new = (2. / vdim_phys) * energy_src_new / particle_src_new;
     }
 
