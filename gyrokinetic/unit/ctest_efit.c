@@ -114,6 +114,18 @@ flux_saddle(double R, double Z)
 }
 
 static double
+flux_vertex_saddle(double R, double Z)
+{
+  return (R - 1.375) * (Z + 0.25);
+}
+
+static double
+flux_exterior_saddle(double R, double Z)
+{
+  return (R - (1.0 - 1e-10)) * (Z + 0.25);
+}
+
+static double
 flux_two_saddles(double R, double Z)
 {
   return (R - 1.28) * (R - 1.72) * Z + 0.04 * R;
@@ -247,6 +259,21 @@ test_efit_single_saddle_ho(void)
     TEST_CHECK(fabs(efit->xpt_diag_quad_Z - 0.171) < 1e-10);
     gkyl_efit_release(efit);
   }
+}
+
+static void
+test_efit_cubic_vertex_saddle_ho(void)
+{
+  // Four cubic cells share this vertex on the 17 x 17 GEQDSK node grid.
+  gkyl_efit *efit = read_analytic_efit(flux_vertex_saddle, 0.09, 2, 17, false, 0.0);
+  check_one_xpt(efit, 1.375, -0.25, 0.0);
+  gkyl_efit_release(efit);
+
+  // A stationary point just outside the R domain must not be pulled onto its edge.
+  efit = read_analytic_efit(flux_exterior_saddle, 0.09, 2, 17, false, 0.0);
+  TEST_CHECK(efit->num_xpts_cubic == 0);
+  TEST_CHECK(efit->psisep_cubic == efit->sibry);
+  gkyl_efit_release(efit);
 }
 
 static void
@@ -632,6 +659,7 @@ TEST_LIST = {
   {"test_efit_reflected_null_pair_ho", test_efit_reflected_null_pair_ho},
   {"test_efit_opoint_only_ho", test_efit_opoint_only_ho},
   {"test_efit_single_saddle_ho", test_efit_single_saddle_ho},
+  {"test_efit_cubic_vertex_saddle_ho", test_efit_cubic_vertex_saddle_ho},
   {"test_efit_competing_saddles_ho", test_efit_competing_saddles_ho},
   {"test_efit_cocos_conversion_ho", test_efit_cocos_conversion_ho},
   {"test_efit_cocos_conversion_reflected_ho", test_efit_cocos_conversion_reflected_ho},
