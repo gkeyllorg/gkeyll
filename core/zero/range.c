@@ -55,6 +55,8 @@ calc_skip_iter(const struct gkyl_range *rng, int *remDir)
   return del;
 }
 
+#include <stdint.h>
+
 // compute volume, safely (for malformed ranges)
 static long
 calc_volume_safely(int ndim, const int *lower, const int *upper)
@@ -69,6 +71,22 @@ calc_volume_safely(int ndim, const int *lower, const int *upper)
     vol = 0;
   }
   return vol;
+}
+
+// Compute a 64-bit overflow-free CUDA block count for a range, keeping
+// nblocks * nthreads <= UINT32_MAX (matching gkyl_array_grid_stride_nblocks)
+// and returning 1 on empty ranges for legacy callers that do not check volume.
+static int
+range_grid_stride_nblocks(long volume, int nthreads)
+{
+  if (volume <= 0) {
+    return 1;
+  }
+  unsigned long max_blocks = (unsigned long)(UINT32_MAX / (unsigned int)nthreads);
+  if (max_blocks > (unsigned long)INT_MAX) {
+    max_blocks = (unsigned long)INT_MAX;
+  }
+  return gkyl_cu_nblocks_capped(volume, nthreads, (int)max_blocks);
 }
 
 void
@@ -108,7 +126,7 @@ gkyl_range_init(struct gkyl_range *rng, int ndim, const int *lower, const int *u
 
   // for CUDA ops
   rng->nthreads = GKYL_DEFAULT_NUM_THREADS;
-  rng->nblocks = rng->volume / rng->nthreads + 1;
+  rng->nblocks = range_grid_stride_nblocks(rng->volume, rng->nthreads);
 }
 
 struct gkyl_range *
@@ -220,7 +238,7 @@ gkyl_sub_range_init(
 
   // for CUDA ops
   rng->nthreads = GKYL_DEFAULT_NUM_THREADS;
-  rng->nblocks = rng->volume / rng->nthreads + 1;
+  rng->nblocks = range_grid_stride_nblocks(rng->volume, rng->nthreads);
 }
 
 struct gkyl_range
@@ -302,7 +320,7 @@ gkyl_range_deflate(
   gkyl_range_init(&sub_range, srng->ndim, srng->lower, srng->upper);
   gkyl_copy_long_arr(GKYL_MAX_DIM + 1, sub_range.ac, srng->iac);
   srng->nthreads = GKYL_DEFAULT_NUM_THREADS;
-  srng->nblocks = srng->volume / srng->nthreads + 1;
+  srng->nblocks = range_grid_stride_nblocks(srng->volume, srng->nthreads);
 }
 
 void

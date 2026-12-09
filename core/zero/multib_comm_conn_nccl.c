@@ -17,6 +17,30 @@ gkyl_multib_comm_conn_array_transfer_nccl(
   int my_rank;
   gkyl_comm_get_rank(comm, &my_rank);
 
+  // Pack all send buffers on the default stream first, then order nccl->custream
+  // after stream 0 via pack_ev before posting the NCCL send/recv group.
+  int nsidx = 0;
+  for (int bI = 0; bI < num_blocks_local; ++bI) {
+    struct gkyl_multib_comm_conn *mbcc_s = mbcc_send[bI];
+    for (int ns = 0; ns < mbcc_s->num_comm_conn; ++ns) {
+      int nid = mbcc_s->comm_conn[ns].rank;
+      if (nid != my_rank) {
+        size_t send_vol = arr_send[bI]->esznc * mbcc_s->comm_conn[ns].range.volume;
+        if (send_vol > 0) {
+          if (gkyl_mem_buff_size(nccl->send[nsidx].buff) < send_vol) {
+            gkyl_mem_buff_resize(nccl->send[nsidx].buff, send_vol);
+          }
+          gkyl_array_copy_to_buffer(
+            gkyl_mem_buff_data(nccl->send[nsidx].buff), arr_send[bI], &mbcc_s->comm_conn[ns].range
+          );
+          nsidx += 1;
+        }
+      }
+    }
+  }
+  checkCuda(cudaEventRecord(nccl->pack_ev, 0));
+  checkCuda(cudaStreamWaitEvent(nccl->custream, nccl->pack_ev, 0));
+
   checkNCCL(ncclGroupStart());
 
   // post nonblocking recv to get data into ghost-cells
@@ -28,8 +52,6 @@ gkyl_multib_comm_conn_array_transfer_nccl(
       int nid = mbcc_r->comm_conn[nr].rank;
 
       if (nid != my_rank) {
-        int bid = mbcc_r->comm_conn[nr].block_id;
-
         size_t recv_vol = arr_recv[bI]->esznc * mbcc_r->comm_conn[nr].range.volume;
 
         if (recv_vol > 0) {
@@ -49,7 +71,7 @@ gkyl_multib_comm_conn_array_transfer_nccl(
   }
 
   // post non-blocking sends of skin-cell data to neighbors
-  int nsidx = 0;
+  nsidx = 0;
   for (int bI = 0; bI < num_blocks_local; ++bI) {
     struct gkyl_multib_comm_conn *mbcc_s = mbcc_send[bI];
 
@@ -60,14 +82,6 @@ gkyl_multib_comm_conn_array_transfer_nccl(
         size_t send_vol = arr_send[bI]->esznc * mbcc_s->comm_conn[ns].range.volume;
 
         if (send_vol > 0) {
-          if (gkyl_mem_buff_size(nccl->send[nsidx].buff) < send_vol) {
-            gkyl_mem_buff_resize(nccl->send[nsidx].buff, send_vol);
-          }
-
-          gkyl_array_copy_to_buffer(
-            gkyl_mem_buff_data(nccl->send[nsidx].buff), arr_send[bI], &mbcc_s->comm_conn[ns].range
-          );
-
           checkNCCL(ncclSend(
             gkyl_mem_buff_data(nccl->send[nsidx].buff), send_vol, ncclChar, nid, nccl->ncomm,
             nccl->custream

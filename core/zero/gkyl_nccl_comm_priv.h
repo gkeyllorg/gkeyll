@@ -49,6 +49,8 @@ struct nccl_comm {
   struct gkyl_comm *mpi_comm; // MPI comm this NCCL comm derives from.
   bool has_decomp; // Whether this comm is associated with a decomposition (e.g. of a range)
   cudaStream_t custream; // Cuda stream for NCCL comms.
+  cudaEvent_t pack_ev; // Marks packed send buffers on the default stream.
+  cudaEvent_t done_ev; // Marks NCCL send/recv completion on custream.
   struct gkyl_rect_decomp *decomp; // pre-computed decomposition
   bool sync_corners; // Whether to sync corners.
   long local_range_offset; // Offset of the local region.

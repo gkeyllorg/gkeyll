@@ -4,6 +4,9 @@
 #include <gkyl_mat_priv.h>
 #include <gkyl_util.h>
 
+#include <math.h>
+#include <string.h>
+
 void
 test_mat_base_ho()
 {
@@ -1107,8 +1110,175 @@ test_nmat_new()
   gkyl_nmat_release(nm);
 }
 
+static void
+ctest_mat_fill(struct gkyl_mat *m, double seed)
+{
+  for (size_t j = 0; j < m->nc; ++j) {
+    for (size_t i = 0; i < m->nr; ++i) {
+      gkyl_mat_set(m, i, j, sin(seed + 0.37 * i + 1.13 * j));
+    }
+  }
+}
+
+void
+test_mat_clone_and_mm_pa_ho()
+{
+  struct gkyl_mat *A = gkyl_mat_new(5, 7, 0.0), *B = gkyl_mat_new(7, 4, 0.0),
+                  *Cr = gkyl_mat_new(5, 4, 0.0), *C = gkyl_mat_new(5, 4, 0.0);
+  ctest_mat_fill(A, 0.1);
+  ctest_mat_fill(B, 0.7);
+  ctest_mat_fill(Cr, 1.3);
+  gkyl_mat_copy(C, Cr);
+
+  struct gkyl_mat *cl = gkyl_mat_clone(A);
+  TEST_CHECK(cl->flags == 0 && cl->on_dev == cl && cl->ref_count.count == 1);
+  TEST_CHECK(memcmp(cl->data, A->data, A->nr * A->nc * sizeof(double)) == 0);
+  gkyl_mat_release(cl);
+
+  gkyl_mat_mm(0.75, -0.5, GKYL_NO_TRANS, A, GKYL_NO_TRANS, B, Cr, false);
+  gkyl_mat_mm_mem *m0 = gkyl_mat_mm_mem_new(false), *m1 = gkyl_mat_mm_mem_acquire(m0);
+  gkyl_mat_mm_mem_release(m0);
+  gkyl_mat_mm_pa(m1, 0.75, -0.5, GKYL_NO_TRANS, A, GKYL_NO_TRANS, B, C);
+  TEST_CHECK(memcmp(C->data, Cr->data, C->nr * C->nc * sizeof(double)) == 0);
+  gkyl_mat_mm_mem_release(m1);
+  gkyl_mat_mm_mem_release(NULL);
+
+  struct gkyl_nmat *p = gkyl_nmat_new(6, 3, 2);
+  struct gkyl_nmat *v = gkyl_nmat_new_view(4, 3, 2, p);
+  struct gkyl_nmat sh = gkyl_nmat_view_at(p, 2);
+  TEST_CHECK(v->data == p->data && sh.num == 4 && sh.data == p->data + 12);
+  gkyl_nmat_release(p);
+  gkyl_nmat_release(v);
+  gkyl_mat_release(A);
+  gkyl_mat_release(B);
+  gkyl_mat_release(Cr);
+  gkyl_mat_release(C);
+}
+
+#ifdef GKYL_HAVE_CUDA
+void
+test_mat_mm_pa_dev()
+{
+  struct gkyl_mat *A = gkyl_mat_new(5, 7, 0.0), *B = gkyl_mat_new(7, 4, 0.0),
+                  *C0 = gkyl_mat_new(5, 4, 0.0), *Cr = gkyl_mat_new(5, 4, 0.0),
+                  *C = gkyl_mat_new(5, 4, 0.0);
+  ctest_mat_fill(A, 0.1);
+  ctest_mat_fill(B, 0.7);
+  ctest_mat_fill(C0, 1.3);
+  struct gkyl_mat *Ad = gkyl_mat_cu_dev_new(5, 7), *Bd = gkyl_mat_cu_dev_new(7, 4),
+                  *Cd = gkyl_mat_cu_dev_new(5, 4);
+  gkyl_mat_copy(Ad, A);
+  gkyl_mat_copy(Bd, B);
+  gkyl_mat_copy(Cd, C0);
+  gkyl_mat_mm(0.75, -0.5, GKYL_NO_TRANS, Ad, GKYL_NO_TRANS, Bd, Cd, true);
+  gkyl_mat_copy(Cr, Cd);
+
+  gkyl_mat_mm_mem *m0 = gkyl_mat_mm_mem_new(true), *m1 = gkyl_mat_mm_mem_acquire(m0);
+  gkyl_mat_mm_mem_release(m0);
+  gkyl_mat_copy(Cd, C0);
+  gkyl_mat_mm_pa(m1, 0.75, -0.5, GKYL_NO_TRANS, Ad, GKYL_NO_TRANS, Bd, Cd);
+  gkyl_mat_copy(C, Cd);
+  TEST_CHECK(memcmp(C->data, Cr->data, 20 * sizeof(double)) == 0);
+
+  // Batched nmat multiply with preallocated handle.
+  const size_t num = 16, nr = 8, nc = 6;
+  struct gkyl_nmat *nA = gkyl_nmat_new(num, nr, nr), *nB = gkyl_nmat_new(num, nr, nc),
+                   *nCr = gkyl_nmat_new(num, nr, nc), *nC = gkyl_nmat_new(num, nr, nc);
+  for (size_t k = 0; k < num; ++k) {
+    struct gkyl_mat Ak = gkyl_nmat_get(nA, k), Bk = gkyl_nmat_get(nB, k);
+    ctest_mat_fill(&Ak, 0.3 * k);
+    ctest_mat_fill(&Bk, 1.7 + 0.1 * k);
+  }
+  struct gkyl_nmat *nAd = gkyl_nmat_cu_dev_new(num, nr, nr),
+                   *nBd = gkyl_nmat_cu_dev_new(num, nr, nc),
+                   *nCd = gkyl_nmat_cu_dev_new(num, nr, nc);
+  gkyl_nmat_copy(nAd, nA);
+  gkyl_nmat_copy(nBd, nB);
+  gkyl_nmat_mm(1.0, 0.0, GKYL_NO_TRANS, nAd, GKYL_NO_TRANS, nBd, nCd);
+  gkyl_nmat_copy(nCr, nCd);
+  gkyl_cu_memset(nCd->data, 0, num * nr * nc * sizeof(double));
+  gkyl_nmat_mm_pa(m1, 1.0, 0.0, GKYL_NO_TRANS, nAd, GKYL_NO_TRANS, nBd, nCd);
+  gkyl_nmat_copy(nC, nCd);
+  TEST_CHECK(memcmp(nC->data, nCr->data, num * nr * nc * sizeof(double)) == 0);
+  gkyl_mat_mm_mem_release(m1);
+
+  gkyl_nmat_release(nA);
+  gkyl_nmat_release(nB);
+  gkyl_nmat_release(nCr);
+  gkyl_nmat_release(nC);
+  gkyl_nmat_release(nAd);
+  gkyl_nmat_release(nBd);
+  gkyl_nmat_release(nCd);
+  gkyl_mat_release(A);
+  gkyl_mat_release(B);
+  gkyl_mat_release(C0);
+  gkyl_mat_release(Cr);
+  gkyl_mat_release(C);
+  gkyl_mat_release(Ad);
+  gkyl_mat_release(Bd);
+  gkyl_mat_release(Cd);
+}
+
+void
+test_mat_warp_lu_dev()
+{
+  const size_t sizes[] = {1, 4, 8, 20, 32, 33};
+  for (size_t si = 0; si < 6; ++si) {
+    size_t n = sizes[si], num = 12, nrhs = 2;
+    struct gkyl_nmat *Ah = gkyl_nmat_new(num, n, n), *xh = gkyl_nmat_new(num, n, nrhs),
+                     *xg = gkyl_nmat_new(num, n, nrhs);
+    for (size_t s = 0; s < num; ++s) {
+      struct gkyl_mat As = gkyl_nmat_get(Ah, s), xs = gkyl_nmat_get(xh, s);
+      ctest_mat_fill(&As, 0.5 * s + 0.1 * n);
+      for (size_t i = 0; i < n; ++i) {
+        gkyl_mat_set(&As, i, i, gkyl_mat_get(&As, i, i) + (double)n + 2.0);
+      }
+      ctest_mat_fill(&xs, 2.0 + 0.2 * s);
+    }
+    struct gkyl_nmat *Ad = gkyl_nmat_cu_dev_new(num, n, n),
+                     *xd = gkyl_nmat_cu_dev_new(num, n, nrhs);
+    gkyl_nmat_copy(Ad, Ah);
+    gkyl_nmat_copy(xd, xh);
+
+    gkyl_nmat_mem *md = gkyl_nmat_linsolve_lu_cu_dev_new(num, n);
+    TEST_CHECK((md->cuh == 0) == (n <= 32));
+    TEST_CHECK(gkyl_nmat_linsolve_lu_pa(md, Ad, xd));
+    TEST_CHECK(gkyl_nmat_linsolve_lu(Ah, xh));
+    gkyl_nmat_copy(xg, xd);
+    for (size_t i = 0; i < num * n * nrhs; ++i) {
+      TEST_CHECK(fabs(xg->data[i] - xh->data[i]) <= 1e-11 * fmax(1.0, fabs(xh->data[i])));
+    }
+    gkyl_nmat_linsolve_lu_release(md);
+    gkyl_nmat_release(Ah);
+    gkyl_nmat_release(xh);
+    gkyl_nmat_release(xg);
+    gkyl_nmat_release(Ad);
+    gkyl_nmat_release(xd);
+  }
+  // Singular system reports false and leaves RHS intact.
+  struct gkyl_nmat *As = gkyl_nmat_new(2, 4, 4), *xs = gkyl_nmat_new(2, 4, 1);
+  memset(As->data, 0, 2 * 16 * sizeof(double));
+  for (size_t i = 0; i < 8; ++i) {
+    xs->data[i] = 42.0 + (double)i;
+  }
+  struct gkyl_nmat *Asd = gkyl_nmat_cu_dev_new(2, 4, 4), *xsd = gkyl_nmat_cu_dev_new(2, 4, 1);
+  gkyl_nmat_copy(Asd, As);
+  gkyl_nmat_copy(xsd, xs);
+  TEST_CHECK(!gkyl_nmat_linsolve_lu(Asd, xsd));
+  struct gkyl_nmat *xout = gkyl_nmat_new(2, 4, 1);
+  gkyl_nmat_copy(xout, xsd);
+  TEST_CHECK(memcmp(xout->data, xs->data, 8 * sizeof(double)) == 0);
+  gkyl_nmat_release(As);
+  gkyl_nmat_release(xs);
+  gkyl_nmat_release(Asd);
+  gkyl_nmat_release(xsd);
+  gkyl_nmat_release(xout);
+}
+#endif
+
 TEST_LIST = {
   {"mat_base_ho", test_mat_base_ho},
+  {"mat_clone_and_mm_pa_ho", test_mat_clone_and_mm_pa_ho},
   {"mat_new_set_get", test_mat_new_set_get},
   {"mat_clear", test_mat_clear},
   {"mat_diag", test_mat_diag},
@@ -1133,6 +1303,8 @@ TEST_LIST = {
   {"mat_mm_dev", test_mat_mm_dev},
   {"nmat_mm_dev", test_nmat_mm_dev},
   {"mat_mm_arrays_dev", test_mat_mm_arrays_dev},
+  {"mat_mm_pa_dev", test_mat_mm_pa_dev},
+  {"mat_warp_lu_dev", test_mat_warp_lu_dev},
 #endif
   {NULL, NULL}
 };

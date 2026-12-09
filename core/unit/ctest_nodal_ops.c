@@ -10,6 +10,9 @@
 #include <gkyl_util.h>
 #include <gkyl_basis.h>
 #include <gkyl_nodal_ops.h>
+#ifdef GKYL_HAVE_CUDA
+#include <cuda_runtime.h>
+#endif
 
 void
 check_same(
@@ -387,6 +390,59 @@ test_nodal_ops_p2_tensor_ho()
   return test_p2_btype(GKYL_BASIS_MODAL_TENSOR);
 }
 
+#ifdef GKYL_HAVE_CUDA
+void
+test_nodal_ops_fast_dev()
+{
+  // Direct p1 GPU nodal_ops must not escalate cudaLimitStackSize.
+  size_t sb = 0, sa = 0;
+  cudaDeviceGetLimit(&sb, cudaLimitStackSize);
+  test_nodal_ops_p1_2x_ho();
+  test_nodal_ops_p1_3x_ho();
+  cudaDeviceSynchronize();
+  cudaDeviceGetLimit(&sa, cudaLimitStackSize);
+  TEST_CHECK(sa == sb);
+
+  // 2x and 3x p2 serendipity non-RDC fast path via public gkyl_nodal_ops_m2n / n2m.
+  for (int ndim = 2; ndim <= 3; ++ndim) {
+    struct gkyl_rect_grid grid;
+    gkyl_rect_grid_init(
+      &grid, ndim, (double[]){0.0, -1.5, -1.0}, (double[]){1.5, 1.5, 1.0},
+      ndim == 2 ? (int[]){4, 6} : (int[]){2, 3, 2}
+    );
+    struct gkyl_range loc, ext, nrng;
+    gkyl_create_grid_ranges(&grid, (int[]){1, 1, 1}, &ext, &loc);
+    int nn[3] = {2 * grid.cells[0] + 1, 2 * grid.cells[1] + 1, ndim > 2 ? 2 * grid.cells[2] + 1 : 1};
+    gkyl_range_init_from_shape(&nrng, ndim, nn);
+    struct gkyl_basis b, *bd = gkyl_cart_modal_serendip_cu_dev_new(ndim, 2);
+    gkyl_cart_modal_serendip(&b, ndim, 2);
+
+    struct gkyl_array *fh = gkyl_array_new(GKYL_DOUBLE, b.num_basis, ext.volume),
+                      *fd = gkyl_array_cu_dev_new(GKYL_DOUBLE, b.num_basis, ext.volume),
+                      *f2d = gkyl_array_cu_dev_new(GKYL_DOUBLE, b.num_basis, ext.volume),
+                      *f2h = gkyl_array_new(GKYL_DOUBLE, b.num_basis, ext.volume),
+                      *nd = gkyl_array_cu_dev_new(GKYL_DOUBLE, 1, nrng.volume);
+    struct gkyl_eval_on_nodes *eon =
+      gkyl_eval_on_nodes_new(&grid, &b, 1, ndim == 2 ? &proj_func : &proj_func3d, 0);
+    gkyl_eval_on_nodes_advance(eon, 0.0, &loc, fh);
+    gkyl_array_copy(fd, fh);
+    struct gkyl_nodal_ops *nop = gkyl_nodal_ops_new(&b, &grid, true);
+    gkyl_nodal_ops_m2n(nop, bd, &grid, &nrng, &loc, 1, nd, fd, false);
+    gkyl_nodal_ops_n2m(nop, bd, &grid, &nrng, &loc, 1, nd, f2d, false);
+    gkyl_array_copy(f2h, f2d);
+    check_same(loc, b, fh, f2h);
+
+    gkyl_nodal_ops_release(nop);
+    gkyl_cart_modal_basis_release_cu(bd);
+    gkyl_eval_on_nodes_release(eon);
+    struct gkyl_array *rel[] = {fh, fd, f2d, f2h, nd};
+    for (int i = 0; i < 5; ++i) {
+      gkyl_array_release(rel[i]);
+    }
+  }
+}
+#endif
+
 TEST_LIST = {
   {"test_nodal_ops_p1_interior_2x_ho", test_nodal_ops_p1_interior_2x_ho},
   {"test_nodal_ops_p1_interior_3x_ho", test_nodal_ops_p1_interior_3x_ho},
@@ -394,5 +450,8 @@ TEST_LIST = {
   {"test_nodal_ops_p1_3x_ho", test_nodal_ops_p1_3x_ho},
   {"test_nodal_ops_p2_ser_ho", test_nodal_ops_p2_ser_ho},
   {"test_nodal_ops_p2_tensor_ho", test_nodal_ops_p2_tensor_ho},
+#ifdef GKYL_HAVE_CUDA
+  {"test_nodal_ops_fast_dev", test_nodal_ops_fast_dev},
+#endif
   {NULL, NULL}
 };

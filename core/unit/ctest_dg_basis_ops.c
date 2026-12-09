@@ -261,6 +261,50 @@ test_basis_ops_eval_array_at_coord_1d_dev()
   // p = 1
   test_eval_array_at_coord_1d_p_hodev(1, true);
 }
+
+void
+test_dg_basis_ops_eval_fast_dev()
+{
+  for (int gk = 0; gk <= 1; ++gk) {
+    struct gkyl_rect_grid grid;
+    gkyl_rect_grid_init(&grid, 2, (double[]){0.0, 0.0}, (double[]){1.0, 1.0}, (int[]){3, 4});
+    struct gkyl_range loc, ext, emp;
+    gkyl_create_grid_ranges(&grid, (int[]){1, 1}, &ext, &loc);
+    emp = loc;
+    emp.volume = 0;
+    struct gkyl_basis b;
+    struct gkyl_basis *bd = 0;
+    if (gk) {
+      gkyl_cart_modal_gkhybrid(&b, 1, 1);
+      bd = gkyl_cart_modal_gkhybrid_cu_dev_new(1, 1);
+    } else {
+      gkyl_cart_modal_serendip(&b, 2, 2);
+      bd = gkyl_cart_modal_serendip_cu_dev_new(2, 2);
+    }
+    struct gkyl_array *ah = mkarr(false, b.num_basis, ext.volume),
+                      *ad = mkarr(true, b.num_basis, ext.volume);
+    for (size_t i = 0; i < ext.volume * b.num_basis; ++i) {
+      ((double *)ah->data)[i] = sin(0.4 * (double)(i + 1));
+    }
+    gkyl_array_copy(ad, ah);
+    double c_h[2] = {0.4, 0.6}, out_h = 0.0, out_g = 0.0, sent = 5.0;
+    double *c_d = gkyl_cu_malloc(2 * sizeof(double)), *out_d = gkyl_cu_malloc(sizeof(double));
+    gkyl_cu_memcpy(c_d, c_h, 2 * sizeof(double), GKYL_CU_MEMCPY_H2D);
+    gkyl_dg_basis_ops_eval_array_at_coord_comp(ah, c_h, &b, &grid, &loc, &out_h);
+    gkyl_dg_basis_ops_eval_array_at_coord_comp(ad, c_d, bd, &grid, &loc, out_d);
+    gkyl_cu_memcpy(&out_g, out_d, sizeof(double), GKYL_CU_MEMCPY_D2H);
+    TEST_CHECK(fabs(out_g - out_h) < 1e-12);
+    gkyl_cu_memcpy(out_d, &sent, sizeof(double), GKYL_CU_MEMCPY_H2D);
+    gkyl_dg_basis_ops_eval_array_at_coord_comp(ad, c_d, bd, &grid, &emp, out_d);
+    gkyl_cu_memcpy(&out_g, out_d, sizeof(double), GKYL_CU_MEMCPY_D2H);
+    TEST_CHECK(out_g == sent);
+    gkyl_cu_free(c_d);
+    gkyl_cu_free(out_d);
+    gkyl_cart_modal_basis_release_cu(bd);
+    gkyl_array_release(ah);
+    gkyl_array_release(ad);
+  }
+}
 #endif
 
 TEST_LIST = {
@@ -270,6 +314,7 @@ TEST_LIST = {
   {"basis_ops_cubic_evalf_2d_ho", test_basis_ops_cubic_evalf_2d_ho},
 #ifdef GKYL_HAVE_CUDA
   {"test_basis_ops_eval_array_at_coord_1d_dev", test_basis_ops_eval_array_at_coord_1d_dev},
+  {"test_dg_basis_ops_eval_fast_dev", test_dg_basis_ops_eval_fast_dev},
 #endif
   {NULL, NULL}
 };

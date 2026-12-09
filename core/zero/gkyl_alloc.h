@@ -135,6 +135,55 @@ void gkyl_cu_memcpy(void *dst, const void *src, size_t count, enum gkyl_cu_memcp
 void gkyl_cu_memcpy_async(
   void *dst, const void *src, size_t count, enum gkyl_cu_memcpy_kind kind, cudaStream_t stream
 );
+
+/**
+ * Return the thread-local active CUDA stream used during CUDA Graph capture.
+ * Returns the default stream (0) when no capture stream is active.
+ *
+ * @return Active CUDA stream for the calling thread.
+ */
+cudaStream_t gkyl_cu_active_stream(void);
+
+/**
+ * Set the thread-local active CUDA stream for CUDA Graph capture.
+ * Pass 0 to restore the default stream after capture ends.
+ *
+ * @param stream CUDA stream to install on the calling thread.
+ */
+void gkyl_cu_set_active_stream(cudaStream_t stream);
+
+/**
+ * Query whether a CUDA Graph capture is currently active on the calling thread.
+ *
+ * @return True if a non-default capture stream is active, false otherwise.
+ */
+bool gkyl_cu_capture_active(void);
+
+/**
+ * Mark the active CUDA Graph capture on the calling thread as aborted so the
+ * caller can replay the captured region outside capture.
+ */
+void gkyl_cu_capture_abort_mark(void);
+
+/**
+ * Query whether the current or most recent CUDA Graph capture on the calling
+ * thread was marked aborted.
+ *
+ * @return True if capture abort was marked, false otherwise.
+ */
+bool gkyl_cu_capture_aborted(void);
+
+/**
+ * Clear the thread-local CUDA Graph capture abort flag.
+ */
+void gkyl_cu_capture_abort_clear(void);
+
+/**
+ * Release all device and pinned-host frees that were deferred while a CUDA
+ * Graph capture was active. Call after ending capture and restoring the
+ * default stream.
+ */
+void gkyl_cu_capture_flush_deferred(void);
 #else
 void gkyl_cu_memcpy_async(
   void *dst, const void *src, size_t count, enum gkyl_cu_memcpy_kind kind, int stream
