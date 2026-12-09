@@ -1640,7 +1640,7 @@ tn_updaters_case(enum tn_rep rep, int cdim, int vdim)
     inp_vmap[b].eval_vmap = tn_eval_vmap;
   }
 
-  struct gkyl_array *rhs[2], *cfl[2], *cflux[2], *vflux[2];
+  struct gkyl_array *rhs[2], *cfl[2], *cflux[2], *vflux[2], *crate[2], *vrate[2];
   for (int g = 0; g < 2; ++g) {
     bool use_gpu = g == 1;
     struct gkyl_vlasov_velocity_map *vel_map =
@@ -1697,6 +1697,10 @@ tn_updaters_case(enum tn_rep rep, int cdim, int vdim)
     );
     rhs[g] = tn_mkarr(use_gpu, pbasis.num_basis, prange_ext.volume);
     cfl[g] = tn_mkarr(use_gpu, 1, prange_ext.volume);
+    crate[g] = tn_mkarr(use_gpu, cdim, prange_ext.volume);
+    vrate[g] = tn_mkarr(use_gpu, vdim, prange_ext.volume);
+    gkyl_array_clear(crate[g], 0.0);
+    gkyl_array_clear(vrate[g], 0.0);
     gkyl_array_clear(cflux[g], 0.0);
     gkyl_array_clear(vflux[g], 0.0);
     gkyl_array_clear(rhs[g], 0.0);
@@ -1738,10 +1742,12 @@ tn_updaters_case(enum tn_rep rep, int cdim, int vdim)
       gkyl_hyper_dg_new(&pgrid, &pbasis, eqn, pdim, up_dirs, zero_flux_flags, 1, use_gpu);
 
     gkyl_dg_vlasov_conf_flux_surf_advance(
-      calc_conf, &crange, &prange, &prange_ext, pt_surf_g, hamil_g, fin_g, cfl[g], cflux[g]
+      calc_conf, &crange, &prange, &prange_ext, pt_surf_g, hamil_g, fin_g, crate[g], cfl[g],
+      cflux[g]
     );
     gkyl_dg_vlasov_vel_flux_surf_advance(
-      calc_vel, &crange, &prange, pt_vol_g, hamil_g, qmem, pot_tot, rad, fin_g, cfl[g], vflux[g]
+      calc_vel, &crange, &prange, pt_vol_g, hamil_g, qmem, pot_tot, rad, fin_g, vrate[g], cfl[g],
+      vflux[g]
     );
     gkyl_hyper_dg_advance(slvr, &prange, fin_g, cfl[g], rhs[g]);
 
@@ -1775,6 +1781,8 @@ tn_updaters_case(enum tn_rep rep, int cdim, int vdim)
     gkyl_array_release(vflux[g]);
     gkyl_array_release(rhs[g]);
     gkyl_array_release(cfl[g]);
+    gkyl_array_release(crate[g]);
+    gkyl_array_release(vrate[g]);
   }
   gkyl_array_release(pt_vol);
   gkyl_array_release(pt_surf);

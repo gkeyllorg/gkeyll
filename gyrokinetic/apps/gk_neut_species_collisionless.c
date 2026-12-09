@@ -25,13 +25,14 @@ gk_neut_species_collisionless_rhs_enabled(
   // Compute the surface expansion of the phase space flux in configuration space.
   gkyl_dg_vlasov_conf_flux_surf_advance(
     gkcls->calc_conf_flux, &app->local, &gkns->local, &gkns->local_ext,
-    gkns->conf_poisson_tensor_surf, gkns->hamil, fin, gkns->cflrate, gkcls->conf_flux_surf
+    gkns->conf_poisson_tensor_surf, gkns->hamil, fin, gkcls->conf_rate_surf, gkns->cflrate,
+    gkcls->conf_flux_surf
   );
 
   // Compute the surface expansion of the phase space flux in velocity space.
   gkyl_dg_vlasov_vel_flux_surf_advance(
     gkcls->calc_vel_flux, &app->local, &gkns->local, gkns->conf_poisson_tensor, gkns->hamil, 0, 0,
-    0, gkns->f_no_J, gkns->cflrate, gkcls->vel_flux_surf
+    0, gkns->f_no_J, gkcls->vel_rate_surf, gkns->cflrate, gkcls->vel_flux_surf
   );
 
   gkyl_hyper_dg_advance(gkcls->slvr_vlasov, &gkns->local, fin, gkns->cflrate, rhs);
@@ -84,6 +85,8 @@ gk_neut_species_collisionless_init(
     // Surface expansion of the phase-space flux in configuration space.
     gkcls->conf_flux_surf =
       mkarr(app->use_gpu, cdim * gkcls->num_surf_conf_nodes, gkns->local_ext.volume);
+    gkcls->conf_rate_surf = mkarr(app->use_gpu, cdim, gkns->local_ext.volume);
+    gkyl_array_clear(gkcls->conf_rate_surf, 0.0);
     struct gkyl_dg_vlasov_conf_flux_surf_inp inp_conf_flux = {
       .phase_grid = &gkns->grid,
       .conf_basis = &app->basis,
@@ -101,6 +104,8 @@ gk_neut_species_collisionless_init(
     // Surface expansion of the phase-space flux in velocity space.
     gkcls->vel_flux_surf =
       mkarr(app->use_gpu, vdim * gkcls->num_surf_vel_nodes, gkns->local_ext.volume);
+    gkcls->vel_rate_surf = mkarr(app->use_gpu, vdim, gkns->local_ext.volume);
+    gkyl_array_clear(gkcls->vel_rate_surf, 0.0);
     struct gkyl_dg_vlasov_vel_flux_surf_inp inp_vel_flux = {
       .phase_grid = &gkns->grid,
       .conf_basis = &app->basis,
@@ -190,8 +195,10 @@ gk_neut_species_collisionless_release(
   if (gkcls->collisionless_id == GKYL_GK_COLLISIONLESS_NEUTRAL) {
     gkyl_dg_vlasov_conf_flux_surf_release(gkcls->calc_conf_flux);
     gkyl_array_release(gkcls->conf_flux_surf);
+    gkyl_array_release(gkcls->conf_rate_surf);
     gkyl_dg_vlasov_vel_flux_surf_release(gkcls->calc_vel_flux);
     gkyl_array_release(gkcls->vel_flux_surf);
+    gkyl_array_release(gkcls->vel_rate_surf);
 
     gkyl_hyper_dg_release(gkcls->slvr_vlasov);
     gkyl_dg_eqn_release(gkcls->eqn_vlasov);

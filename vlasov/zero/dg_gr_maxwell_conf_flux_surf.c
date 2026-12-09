@@ -87,7 +87,8 @@ gkyl_dg_gr_maxwell_conf_flux_surf_inew(const struct gkyl_dg_gr_maxwell_conf_flux
   up->gr_maxwell_data.gamma = inp->gamma;
   up->gr_maxwell_data.K_phi = 0.0;
   up->gr_maxwell_data.K_psi = 0.0;
-  up->gr_maxwell_data.rp_type = inp->rp_type;
+  up->gr_maxwell_data.rp_type =
+    inp->rp_type == GKYL_MAXWELL_FRAME_RP_DEFAULT ? GKYL_MAXWELL_FRAME_RP_LAX : inp->rp_type;
 
   switch (inp->conf_basis->b_type) {
     case GKYL_BASIS_MODAL_SERENDIPITY:
@@ -177,7 +178,7 @@ gkyl_dg_gr_maxwell_conf_flux_surf_advance(
   const struct gkyl_surf_and_vol_node_arrays *h_ij,
   const struct gkyl_surf_and_vol_node_arrays *h_ij_inv,
   const struct gkyl_surf_and_vol_node_arrays *det_h, const struct gkyl_array *field_con,
-  const struct gkyl_array *field_no_J_con, struct gkyl_array *cflrate,
+  const struct gkyl_array *field_no_J_con, struct gkyl_array *rate_surf, struct gkyl_array *cflrate,
   struct gkyl_array *conf_flux_surf
 )
 {
@@ -185,7 +186,7 @@ gkyl_dg_gr_maxwell_conf_flux_surf_advance(
   if (gkyl_array_is_cu_dev(conf_flux_surf)) {
     return gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu(
       up, conf_range, conf_range_ext, lapse, shift, h_ij, h_ij_inv, det_h, field_con,
-      field_no_J_con, cflrate, conf_flux_surf
+      field_no_J_con, rate_surf, cflrate, conf_flux_surf
     );
   }
 #endif
@@ -204,7 +205,7 @@ gkyl_dg_gr_maxwell_conf_flux_surf_advance(
 
     const double *field_no_J_con_c = gkyl_array_cfetch(field_no_J_con, cidx);
     const double *field_con_c = gkyl_array_cfetch(field_con, cidx);
-    double *cflrate_d = gkyl_array_fetch(cflrate, cidx);
+    double *rate_surf_d = gkyl_array_fetch(rate_surf, cidx);
     double *flux = gkyl_array_fetch(conf_flux_surf, cidx);
     // Frames of the lower faces of this cell.
     const struct gkyl_gr_face_frame *frame_c = gkyl_array_cfetch(up->face_frame, cidx);
@@ -265,7 +266,7 @@ gkyl_dg_gr_maxwell_conf_flux_surf_advance(
         field_no_J_con_l = field_no_J_con_m;
       }
 
-      cflrate_d[0] += conf_flux_surf_face(
+      rate_surf_d[dir] = conf_flux_surf_face(
         up, dir, xcC, up->conf_grid.dx, theta_pole, jacob_pos_l, jacob_pos_c, lapse_d, shift_d,
         h_ij_d, h_ij_inv_d, det_h_d, frame_c + dir * up->num_surf_nodes, field_con_l, field_con_c,
         field_no_J_con_l, field_no_J_con_c, flux
@@ -281,7 +282,7 @@ gkyl_dg_gr_maxwell_conf_flux_surf_advance(
         const double *field_no_J_con_r = gkyl_array_cfetch(field_no_J_con, cidx_r);
         const double *field_con_r = gkyl_array_cfetch(field_con, cidx_r);
         double *flux_r = gkyl_array_fetch(conf_flux_surf, cidx_r);
-        double *cflrate_d_r = gkyl_array_fetch(cflrate, cidx_r);
+        double *rate_surf_r = gkyl_array_fetch(rate_surf, cidx_r);
         const struct gkyl_gr_face_frame *frame_r = gkyl_array_cfetch(up->face_frame, cidx_r);
 
         // Grab the geometry information at the right interface surface
@@ -319,12 +320,27 @@ gkyl_dg_gr_maxwell_conf_flux_surf_advance(
         gkyl_rect_grid_cell_center(&up->conf_grid, idx_r, xcR);
         // Ghost-owned flux: the current cell is the l side, the ghost the r side.
         const double *jacob_pos_r = gkyl_array_cfetch(up->jacob_pos, cidx_r);
-        cflrate_d_r[0] += conf_flux_surf_face(
+        rate_surf_r[dir] = conf_flux_surf_face(
           up, dir, xcR, up->conf_grid.dx, theta_pole, jacob_pos_c, jacob_pos_r, lapse_d, shift_d,
           h_ij_d, h_ij_inv_d, det_h_d, frame_r + dir * up->num_surf_nodes, field_con_c, field_con_r,
           field_no_J_con_c, field_no_J_con_r, flux_r
         );
       }
+    }
+  }
+
+  // A cell takes, in each direction, the larger of the rates of its two faces (its own lower
+  // face and that of its upper neighbor); the rates of the directions add.
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(conf_range_ext, iter.idx);
+    const double *rate_lo = gkyl_array_cfetch(rate_surf, loc);
+    double *cflrate_d = gkyl_array_fetch(cflrate, loc);
+    for (int dir = 0; dir < cdim; ++dir) {
+      gkyl_copy_int_arr(cdim, iter.idx, idx_r);
+      idx_r[dir] = idx_r[dir] + 1;
+      const double *rate_up = gkyl_array_cfetch(rate_surf, gkyl_range_idx(conf_range_ext, idx_r));
+      cflrate_d[0] += fmax(rate_lo[dir], rate_up[dir]);
     }
   }
 }

@@ -5,8 +5,8 @@
 -- Quadratic momentum maps cluster the cells at the origin of momentum space.
 -- Linear theory (lab-frame plasma frequency sqrt(gamma_drift)) gives the growth rate gamma = 0.525
 -- of the field amplitude, so the magnetic energy W_B grows as exp(2 gamma t); a least-squares fit
--- of ln W_B over t = 5-20 gives gamma = 0.524. W_B saturates at a first maximum of 3.87 at t = 26.2
--- and reaches its overall maximum, 5.97, at t = 32.0.
+-- of ln W_B over t = 5-20 gives gamma = 0.524. W_B saturates at a first maximum of 3.88 at t = 26.2
+-- and reaches its overall maximum, 5.94, at t = 32.0.
 local Vlasov = G0.Vlasov
 
 -- Mathematical constants (dimensionless).

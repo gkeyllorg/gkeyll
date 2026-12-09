@@ -107,7 +107,7 @@ GKYL_CU_DH double gr_maxwell_flux_surfy_3x_ser_p1(const gkyl_dg_gr_maxwell_inp *
   double alpha_max = 0.0; 
   for (int i=0; i<4; ++i) { 
     double fhat[8]; 
-    double smax = gkyl_gr_maxwell_frame_face_flux(meq->rp_type, meq->chi, meq->gamma, &frame[i], q_l[i], q_r[i], fhat); 
+    double smax = gkyl_maxwell_frame_face_flux(meq->rp_type, 1.0, 1.0, meq->chi, meq->gamma, &frame[i], q_l[i], q_r[i], fhat); 
     alpha_max = fmax(alpha_max, smax); 
     for (int c=0; c<8; ++c) { 
       out[i+c*4] = fhat[c]; 

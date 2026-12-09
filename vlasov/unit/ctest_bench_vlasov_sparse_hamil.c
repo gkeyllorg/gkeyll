@@ -149,6 +149,10 @@ bench_case(
   // Distribution, RHS, CFL, and field arrays with synthetic data.
   struct gkyl_array *fin = gkyl_array_new(GKYL_DOUBLE, basis.num_basis, phaseRange_ext.volume);
   struct gkyl_array *cflrate = gkyl_array_new(GKYL_DOUBLE, 1, phaseRange_ext.volume);
+  struct gkyl_array *conf_rate_surf = gkyl_array_new(GKYL_DOUBLE, cdim, phaseRange_ext.volume);
+  struct gkyl_array *vel_rate_surf = gkyl_array_new(GKYL_DOUBLE, vdim, phaseRange_ext.volume);
+  gkyl_array_clear(conf_rate_surf, 0.0);
+  gkyl_array_clear(vel_rate_surf, 0.0);
   struct gkyl_array *qmem =
     gkyl_array_new(GKYL_DOUBLE, 8 * confBasis.num_basis, confRange_ext.volume);
 
@@ -305,12 +309,12 @@ bench_case(
     if (is_triad) {
       gkyl_dg_vlasov_conf_flux_surf_advance(
         up[fl].calc_conf_flux, &confRange, &phaseRange, &phaseRange_ext, poisson_tensor_conf, hamil,
-        fin, cflrate, conf_flux_surf[fl]
+        fin, conf_rate_surf, cflrate, conf_flux_surf[fl]
       );
     }
     gkyl_dg_vlasov_vel_flux_surf_advance(
       up[fl].calc_vel_flux, &confRange, &phaseRange, poisson_tensor_conf, hamil, qmem, pot_tot, rad,
-      f_no_J, cflrate, vel_flux_surf[fl]
+      f_no_J, vel_rate_surf, cflrate, vel_flux_surf[fl]
     );
     gkyl_hyper_dg_advance(up[fl].slvr, &phaseRange, fin, cflrate, rhs[fl]);
     gkyl_mom_calc_advance(up[fl].mom_calc, &phaseRange, &confRange, fin, marr[fl]);
@@ -328,14 +332,14 @@ bench_case(
         tm = gkyl_wall_clock();
         gkyl_dg_vlasov_conf_flux_surf_advance(
           up[fl].calc_conf_flux, &confRange, &phaseRange, &phaseRange_ext, poisson_tensor_conf,
-          hamil, fin, cflrate, conf_flux_surf[fl]
+          hamil, fin, conf_rate_surf, cflrate, conf_flux_surf[fl]
         );
         t_cflux[fl] += gkyl_time_diff_now_sec(tm);
       }
       tm = gkyl_wall_clock();
       gkyl_dg_vlasov_vel_flux_surf_advance(
         up[fl].calc_vel_flux, &confRange, &phaseRange, poisson_tensor_conf, hamil, qmem, pot_tot,
-        rad, f_no_J, cflrate, vel_flux_surf[fl]
+        rad, f_no_J, vel_rate_surf, cflrate, vel_flux_surf[fl]
       );
       t_flux[fl] += gkyl_time_diff_now_sec(tm);
 
@@ -422,6 +426,12 @@ bench_case(
   struct gkyl_array *f_no_J_cu =
     gkyl_array_cu_dev_new(GKYL_DOUBLE, basis.num_basis, phaseRange_ext.volume);
   struct gkyl_array *cflrate_cu = gkyl_array_cu_dev_new(GKYL_DOUBLE, 1, phaseRange_ext.volume);
+  struct gkyl_array *conf_rate_surf_cu =
+    gkyl_array_cu_dev_new(GKYL_DOUBLE, cdim, phaseRange_ext.volume);
+  struct gkyl_array *vel_rate_surf_cu =
+    gkyl_array_cu_dev_new(GKYL_DOUBLE, vdim, phaseRange_ext.volume);
+  gkyl_array_clear(conf_rate_surf_cu, 0.0);
+  gkyl_array_clear(vel_rate_surf_cu, 0.0);
   struct gkyl_array *qmem_cu =
     gkyl_array_cu_dev_new(GKYL_DOUBLE, 8 * confBasis.num_basis, confRange_ext.volume);
   struct gkyl_array *hamil_cu =
@@ -546,24 +556,24 @@ bench_case(
       gkyl_array_clear(conf_flux_surf_cu[fl], 0.0);
       gkyl_dg_vlasov_conf_flux_surf_advance(
         calc_conf_flux_cu[fl], &confRange, &phaseRange, &phaseRange_ext, poisson_tensor_conf_cu,
-        hamil_cu, fin_cu, cflrate_cu, conf_flux_surf_cu[fl]
+        hamil_cu, fin_cu, conf_rate_surf_cu, cflrate_cu, conf_flux_surf_cu[fl]
       );
     }
     gkyl_dg_vlasov_vel_flux_surf_advance(
       calc_vel_flux_cu[fl], &confRange, &phaseRange, poisson_tensor_conf_cu, hamil_cu, qmem_cu,
-      pot_tot_cu, rad_cu, f_no_J_cu, cflrate_cu, vel_flux_surf_cu[fl]
+      pot_tot_cu, rad_cu, f_no_J_cu, vel_rate_surf_cu, cflrate_cu, vel_flux_surf_cu[fl]
     );
 
     gkyl_array_clear(cflrate_ref, 0.0);
     if (is_triad) {
       gkyl_dg_vlasov_conf_flux_surf_advance(
         up[fl].calc_conf_flux, &confRange, &phaseRange, &phaseRange_ext, poisson_tensor_conf, hamil,
-        fin, cflrate_ref, conf_flux_surf[fl]
+        fin, conf_rate_surf, cflrate_ref, conf_flux_surf[fl]
       );
     }
     gkyl_dg_vlasov_vel_flux_surf_advance(
       up[fl].calc_vel_flux, &confRange, &phaseRange, poisson_tensor_conf, hamil, qmem, pot_tot, rad,
-      f_no_J, cflrate_ref, vel_flux_surf[fl]
+      f_no_J, vel_rate_surf, cflrate_ref, vel_flux_surf[fl]
     );
 
     gkyl_array_copy(vel_flux_ho, vel_flux_surf_cu[fl]);
@@ -604,14 +614,14 @@ bench_case(
         tm = gkyl_wall_clock();
         gkyl_dg_vlasov_conf_flux_surf_advance(
           calc_conf_flux_cu[fl], &confRange, &phaseRange, &phaseRange_ext, poisson_tensor_conf_cu,
-          hamil_cu, fin_cu, cflrate_cu, conf_flux_surf_cu[fl]
+          hamil_cu, fin_cu, conf_rate_surf_cu, cflrate_cu, conf_flux_surf_cu[fl]
         );
         t_cflux_gpu[fl] += gkyl_time_diff_now_sec(tm);
       }
       tm = gkyl_wall_clock();
       gkyl_dg_vlasov_vel_flux_surf_advance(
         calc_vel_flux_cu[fl], &confRange, &phaseRange, poisson_tensor_conf_cu, hamil_cu, qmem_cu,
-        pot_tot_cu, rad_cu, f_no_J_cu, cflrate_cu, vel_flux_surf_cu[fl]
+        pot_tot_cu, rad_cu, f_no_J_cu, vel_rate_surf_cu, cflrate_cu, vel_flux_surf_cu[fl]
       );
       t_flux_gpu[fl] += gkyl_time_diff_now_sec(tm);
 
@@ -690,6 +700,8 @@ bench_case(
   gkyl_array_release(fin_cu);
   gkyl_array_release(f_no_J_cu);
   gkyl_array_release(cflrate_cu);
+  gkyl_array_release(conf_rate_surf_cu);
+  gkyl_array_release(vel_rate_surf_cu);
   gkyl_array_release(qmem_cu);
   gkyl_array_release(hamil_cu);
   gkyl_array_release(poisson_tensor_conf_cu);
@@ -717,6 +729,8 @@ bench_case(
   }
   gkyl_array_release(fin);
   gkyl_array_release(cflrate);
+  gkyl_array_release(conf_rate_surf);
+  gkyl_array_release(vel_rate_surf);
   gkyl_array_release(qmem);
   gkyl_array_release(hamil);
   gkyl_array_release(gamma_inv);

@@ -2,14 +2,17 @@
 #include <math.h>
 #include <stdlib.h>
 
+#include <gkyl_const.h>
 #include <gkyl_gr_blackhole.h>
-#include <gkyl_gr_maxwell_frame.h>
 #include <gkyl_gr_metric_point.h>
 #include <gkyl_gr_minkowski.h>
+#include <gkyl_maxwell_frame.h>
 #include <gkyl_gr_spacetime.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_wave_geom.h>
+#include <gkyl_wv_eqn.h>
+#include <gkyl_wv_maxwell.h>
 #include <gkyl_wv_maxwell_priv.h>
 
 static const double sample_points[][3] = {{1.3, 0.4, 0.7},  {-0.9, 1.1, -0.3}, {0.8, 0.0, 0.0},
@@ -165,18 +168,16 @@ frame_numerical_flux(
 {
   double c_phi = chi * frame->lenr / frame->lapse, c_psi = gam * frame->lenr / frame->lapse;
   double ql_loc[8], qr_loc[8], flux_loc[8];
-  gkyl_gr_maxwell_frame_rot_to_local(frame->tau1, frame->tau2, frame->norm, ql, ql_loc);
-  gkyl_gr_maxwell_frame_rot_to_local(frame->tau1, frame->tau2, frame->norm, qr, qr_loc);
+  gkyl_maxwell_frame_rot_to_local(frame->tau1, frame->tau2, frame->norm, ql, ql_loc);
+  gkyl_maxwell_frame_rot_to_local(frame->tau1, frame->tau2, frame->norm, qr, qr_loc);
   if (upwind) {
-    gkyl_gr_maxwell_frame_upwind_flux(
-      frame->lenr, frame->shift, c_phi, c_psi, ql_loc, qr_loc, flux_loc
+    gkyl_maxwell_frame_roe_flux(
+      frame->lenr, frame->shift, c_phi, c_psi, 1.0, ql_loc, qr_loc, flux_loc
     );
   } else {
-    gkyl_gr_maxwell_frame_lax_flux(
-      frame->lenr, frame->shift, c_phi, c_psi, ql_loc, qr_loc, flux_loc
-    );
+    gkyl_maxwell_frame_lax_flux(frame->lenr, frame->shift, c_phi, c_psi, ql_loc, qr_loc, flux_loc);
   }
-  gkyl_gr_maxwell_frame_rot_to_global(frame->tau1, frame->tau2, frame->norm, flux_loc, flux);
+  gkyl_maxwell_frame_rot_to_global(frame->tau1, frame->tau2, frame->norm, flux_loc, flux);
 }
 
 static void
@@ -212,8 +213,8 @@ check_spacetime(const struct gkyl_gr_spacetime *spacetime, double chi, double ga
 
       // Round trip of the rotations.
       double q_loc[8], q_back[8];
-      gkyl_gr_maxwell_frame_rot_to_local(frame.tau1, frame.tau2, frame.norm, ql, q_loc);
-      gkyl_gr_maxwell_frame_rot_to_global(frame.tau1, frame.tau2, frame.norm, q_loc, q_back);
+      gkyl_maxwell_frame_rot_to_local(frame.tau1, frame.tau2, frame.norm, ql, q_loc);
+      gkyl_maxwell_frame_rot_to_global(frame.tau1, frame.tau2, frame.norm, q_loc, q_back);
       for (int i = 0; i < 8; ++i) {
         TEST_CHECK(fabs(q_back[i] - ql[i]) < 1.0e-14);
       }
@@ -287,7 +288,7 @@ check_spacetime(const struct gkyl_gr_spacetime *spacetime, double chi, double ga
         double flat[8];
         gkyl_maxwell_flux(1.0, chi, gam, q_loc, flat);
         double q_flux[8];
-        gkyl_gr_maxwell_frame_flux(frame.lenr, frame.shift, chi, gam, q_loc, q_flux);
+        gkyl_maxwell_frame_flux(frame.lenr, frame.shift, chi, gam, q_loc, q_flux);
         for (int i = 0; i < 8; ++i) {
           TEST_CHECK(q_flux[i] == flat[i]);
         }
@@ -325,9 +326,205 @@ test_kerr(void)
   gkyl_gr_spacetime_release(spacetime);
 }
 
+// Wave geometry of a Cartesian grid: its cells give the flat triple of each face.
+static struct gkyl_wave_geom *
+flat_wave_geom(void)
+{
+  double lower[3] = {-2.0, -2.0, -2.0}, upper[3] = {2.0, 2.0, 2.0};
+  int cells[3] = {4, 4, 4};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 3, lower, upper, cells);
+  struct gkyl_range range;
+  gkyl_range_init_from_shape(&range, 3, cells);
+  return gkyl_wave_geom_new(&grid, &range, 0, 0, false);
+}
+
+// Random state of the equations with the speed of light c: E and psi of order 1, B and phi of
+// order 1/c.
+static void
+rand_state(double c, double *q)
+{
+  for (int i = 0; i < 8; ++i) {
+    q[i] = rand_unit();
+  }
+  for (int i = 3; i < 7; ++i) {
+    q[i] /= c;
+  }
+}
+
+// Face flux of flat space with the speed of light c, in the frames of the three faces of a
+// Cartesian cell, against the Cartesian flux (gkyl_maxwell_flux) with the Roe fluctuations of the
+// finite-volume Maxwell equation object (Roe flux) or the largest speed c max(1, e_fact, b_fact)
+// (Lax flux).
+static void
+check_flat(double c, double e_fact, double b_fact)
+{
+  struct gkyl_wave_geom *wave_geom = flat_wave_geom();
+  int idx[3] = {1, 2, 3};
+  const struct gkyl_wave_cell_geom *cell_geom = gkyl_wave_geom_get(wave_geom, idx);
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
+  struct gkyl_gr_metric_point mp;
+  gkyl_gr_spacetime_metric_point(spacetime, 0.0, 0.3, -0.2, 0.5, &mp);
+  struct gkyl_wv_eqn *maxwell = gkyl_wv_maxwell_new(c, e_fact, b_fact, false);
+
+  const double smax_ref = c * fmax(1.0, fmax(e_fact, b_fact));
+  const double taus[3] = {0.0, 0.37, 1.0};
+  srand(7);
+  for (int dir = 0; dir < 3; ++dir) {
+    struct gkyl_gr_face_frame frame;
+    face_frame(&mp, cell_geom, dir, &frame);
+    for (int trial = 0; trial < 4; ++trial) {
+      double ql[8], qr[8];
+      rand_state(c, ql);
+      rand_state(c, qr);
+      double ql_loc[8], qr_loc[8], dq[8], fl[8], fr[8];
+      gkyl_maxwell_frame_rot_to_local(frame.tau1, frame.tau2, frame.norm, ql, ql_loc);
+      gkyl_maxwell_frame_rot_to_local(frame.tau1, frame.tau2, frame.norm, qr, qr_loc);
+      for (int i = 0; i < 8; ++i) {
+        dq[i] = qr_loc[i] - ql_loc[i];
+      }
+      gkyl_maxwell_flux(c, e_fact, b_fact, ql_loc, fl);
+      gkyl_maxwell_flux(c, e_fact, b_fact, qr_loc, fr);
+      double waves[6 * 8], speeds[6], amdq[8], apdq[8];
+      gkyl_wv_eqn_waves(
+        maxwell, GKYL_WV_HIGH_ORDER_FLUX, dq, ql_loc, qr_loc, 1.0, 1.0, waves, speeds
+      );
+      gkyl_wv_eqn_qfluct(
+        maxwell, GKYL_WV_HIGH_ORDER_FLUX, ql_loc, qr_loc, 1.0, 1.0, waves, speeds, amdq, apdq
+      );
+
+      for (int it = 0; it < 3; ++it) {
+        for (int roe = 0; roe < 2; ++roe) {
+          enum gkyl_maxwell_frame_rp rp_type = roe ? GKYL_MAXWELL_FRAME_RP_ROE :
+                                                     GKYL_MAXWELL_FRAME_RP_LAX;
+          double ref_loc[8], ref[8], flux[8];
+          for (int i = 0; i < 8; ++i) {
+            double diss = roe ? taus[it] * (apdq[i] - amdq[i]) : smax_ref * dq[i];
+            ref_loc[i] = 0.5 * (fl[i] + fr[i]) - 0.5 * diss;
+          }
+          gkyl_maxwell_frame_rot_to_global(frame.tau1, frame.tau2, frame.norm, ref_loc, ref);
+          double smax = gkyl_maxwell_frame_face_flux(
+            rp_type, taus[it], c, e_fact, b_fact, &frame, ql, qr, flux
+          );
+          TEST_CHECK(fabs(smax - smax_ref) <= 1.0e-15 * smax_ref);
+          for (int i = 0; i < 8; ++i) {
+            // Every term of row i is of the size of smax times the state in row i.
+            double scale = smax_ref * (fabs(ql[i]) + fabs(qr[i]));
+            TEST_CHECK(fabs(flux[i] - ref[i]) <= 1.0e-14 * scale);
+            TEST_MSG(
+              "c %g dir %d roe %d tau %g comp %d: face flux %.16e, reference %.16e", c, dir, roe,
+              taus[it], i, flux[i], ref[i]
+            );
+          }
+        }
+      }
+    }
+  }
+  gkyl_wv_eqn_release(maxwell);
+  gkyl_gr_spacetime_release(spacetime);
+  gkyl_wave_geom_release(wave_geom);
+}
+
+void
+test_flat(void)
+{
+  const double cs[3] = {1.0, 2.0, GKYL_SPEED_OF_LIGHT};
+  for (int k = 0; k < 3; ++k) {
+    check_flat(cs[k], 1.0, 1.0);
+    check_flat(cs[k], 0.7, 1.3);
+    check_flat(cs[k], 0.0, 0.0);
+  }
+}
+
+// Roe flux in the frames of the faces of a curvilinear chart of flat space (lapse 1, zero shift,
+// spatial metric gamma_ij), with the speed of light c. A jump made of the characteristics that
+// move to the right through the face (speeds c lenr, c c_phi, c c_psi) leaves the flux of the left
+// state, and one made of those that move to the left the flux of the right state. With tau = 0
+// the flux is the mean of the two fluxes, and it is linear in tau.
+static void
+check_characteristics(double c, const double metric[3][3])
+{
+  struct gkyl_wave_geom *wave_geom = flat_wave_geom();
+  int idx[3] = {1, 2, 3};
+  const struct gkyl_wave_cell_geom *cell_geom = gkyl_wave_geom_get(wave_geom, idx);
+  struct gkyl_gr_metric_point mp = {.lapse = 1.0};
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      mp.metric[i][j] = metric[i][j];
+    }
+  }
+  const double e_fact = 0.7, b_fact = 1.3;
+  const enum gkyl_maxwell_frame_rp roe = GKYL_MAXWELL_FRAME_RP_ROE;
+
+  srand(5);
+  for (int dir = 0; dir < 3; ++dir) {
+    struct gkyl_gr_face_frame frame;
+    face_frame(&mp, cell_geom, dir, &frame);
+    for (int trial = 0; trial < 4; ++trial) {
+      double ql[8], amp[4];
+      rand_state(c, ql);
+      for (int k = 0; k < 4; ++k) {
+        amp[k] = rand_unit();
+      }
+      // Frame components [D^(n), D^(1), D^(2), B^(n), B^(1), B^(2), phi, psi] of the jumps:
+      // D^(1) +- c B^(2), D^(2) -+ c B^(1), D^(n) +- c phi and c B^(n) +- psi.
+      double right_loc[8] = {amp[2],      amp[0],     amp[1],     amp[3] / c,
+                             -amp[1] / c, amp[0] / c, amp[2] / c, amp[3]};
+      double left_loc[8] = {amp[2],     amp[0],      amp[1],      amp[3] / c,
+                            amp[1] / c, -amp[0] / c, -amp[2] / c, -amp[3]};
+      double jump_r[8], jump_l[8], qr_r[8], qr_l[8];
+      gkyl_maxwell_frame_rot_to_global(frame.tau1, frame.tau2, frame.norm, right_loc, jump_r);
+      gkyl_maxwell_frame_rot_to_global(frame.tau1, frame.tau2, frame.norm, left_loc, jump_l);
+      for (int i = 0; i < 8; ++i) {
+        qr_r[i] = ql[i] + jump_r[i];
+        qr_l[i] = ql[i] + jump_l[i];
+      }
+
+      double f_ql[8], f_qr_r[8], f_qr_l[8];
+      gkyl_maxwell_frame_face_flux(roe, 1.0, c, e_fact, b_fact, &frame, ql, ql, f_ql);
+      gkyl_maxwell_frame_face_flux(roe, 1.0, c, e_fact, b_fact, &frame, qr_r, qr_r, f_qr_r);
+      gkyl_maxwell_frame_face_flux(roe, 1.0, c, e_fact, b_fact, &frame, qr_l, qr_l, f_qr_l);
+
+      double flux_r[8], flux_l[8], flux0[8], flux1[8], flux_t[8];
+      gkyl_maxwell_frame_face_flux(roe, 1.0, c, e_fact, b_fact, &frame, ql, qr_r, flux_r);
+      gkyl_maxwell_frame_face_flux(roe, 1.0, c, e_fact, b_fact, &frame, ql, qr_l, flux_l);
+      gkyl_maxwell_frame_face_flux(roe, 0.0, c, e_fact, b_fact, &frame, ql, qr_r, flux0);
+      gkyl_maxwell_frame_face_flux(roe, 1.0, c, e_fact, b_fact, &frame, ql, qr_r, flux1);
+      gkyl_maxwell_frame_face_flux(roe, 0.37, c, e_fact, b_fact, &frame, ql, qr_r, flux_t);
+      for (int i = 0; i < 8; ++i) {
+        double scale = fabs(f_ql[i]) + fabs(f_qr_r[i]) + fabs(f_qr_l[i]);
+        TEST_CHECK(fabs(flux_r[i] - f_ql[i]) <= 1.0e-13 * scale);
+        TEST_MSG(
+          "c %g dir %d comp %d: right jump %.16e, F(ql) %.16e", c, dir, i, flux_r[i], f_ql[i]
+        );
+        TEST_CHECK(fabs(flux_l[i] - f_qr_l[i]) <= 1.0e-13 * scale);
+        TEST_MSG(
+          "c %g dir %d comp %d: left jump %.16e, F(qr) %.16e", c, dir, i, flux_l[i], f_qr_l[i]
+        );
+        TEST_CHECK(fabs(flux0[i] - 0.5 * (f_ql[i] + f_qr_r[i])) <= 1.0e-13 * scale);
+        TEST_CHECK(fabs(flux_t[i] - (flux0[i] + 0.37 * (flux1[i] - flux0[i]))) <= 1.0e-13 * scale);
+      }
+    }
+  }
+  gkyl_wave_geom_release(wave_geom);
+}
+
+void
+test_characteristics(void)
+{
+  const double cylindrical[3][3] = {{1.0, 0.0, 0.0}, {0.0, 4.0, 0.0}, {0.0, 0.0, 1.0}};
+  const double st = sin(0.7);
+  const double spherical[3][3] = {{1.0, 0.0, 0.0}, {0.0, 4.0, 0.0}, {0.0, 0.0, 4.0 * st * st}};
+  const double skewed[3][3] = {{1.5, 0.3, 0.1}, {0.3, 2.0, -0.2}, {0.1, -0.2, 1.2}};
+  const double cs[3] = {1.0, 2.0, GKYL_SPEED_OF_LIGHT};
+  for (int k = 0; k < 3; ++k) {
+    check_characteristics(cs[k], cylindrical);
+    check_characteristics(cs[k], spherical);
+    check_characteristics(cs[k], skewed);
+  }
+}
+
 TEST_LIST = {
-  {"minkowski", test_minkowski},
-  {"schwarzschild", test_schwarzschild},
-  {"kerr", test_kerr},
-  {NULL, NULL}
+  {"minkowski", test_minkowski}, {"schwarzschild", test_schwarzschild},     {"kerr", test_kerr},
+  {"flat", test_flat},           {"characteristics", test_characteristics}, {NULL, NULL}
 };

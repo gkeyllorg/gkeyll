@@ -374,6 +374,8 @@ struct gk_collisionless {
       struct gkyl_array *conf_flux_surf; // Modal expansion of surface fluxes at conf-space surfaces.
       struct gkyl_array
         *vel_flux_surf; // Modal expansion of surface fluxes at velocity-space surfaces.
+      struct gkyl_array *conf_rate_surf; // time-step rate of each lower conf-space face, [dir]
+      struct gkyl_array *vel_rate_surf; // time-step rate of each lower velocity-space face, [dir]
       struct gkyl_dg_vlasov_conf_flux_surf
         *calc_conf_flux; // Updater for computing surface fluxes (conf).
       struct gkyl_dg_vlasov_vel_flux_surf

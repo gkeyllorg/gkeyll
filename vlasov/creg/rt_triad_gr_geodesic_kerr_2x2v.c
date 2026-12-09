@@ -5,7 +5,7 @@
 // which have a radial component because g_tr is nonzero), so its density centroid must stay at r0
 // and advance in phi at the orbital frequency Omega = sqrt(M) / (r0^(3/2) + a sqrt(M)) over t = 25
 // M; the Kerr and Schwarzschild frequencies differ by 3.5 percent. Figures of merit (serendipity
-// p2, 12 x 24 x 6 x 6 cells, 137 steps): at t = 25 M the number-weighted density centroid (int x M0
+// p2, 12 x 24 x 6 x 6 cells, 142 steps): at t = 25 M the number-weighted density centroid (int x M0
 // dr dphi / int M0 dr dphi, cells 0.333 in r and 0.262 in phi) is at (r, phi) = (8.0018, 4.2105)
 // against the exact (8, 4.2087) after Omega t = 1.067 rad, i.e. within 0.006 cells in r and 0.007
 // cells in phi; mass changes by -3.5e-4 through the absorbing walls.

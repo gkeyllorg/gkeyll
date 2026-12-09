@@ -39,7 +39,7 @@ gkyl_dg_vlasov_conf_flux_surf_advance_cu_kernel(
   struct gkyl_range phase_range, struct gkyl_range phase_range_ext, const struct gkyl_array *vmap,
   const struct gkyl_array *jacob_pos, const struct gkyl_array *jacob_vel_surf,
   const struct gkyl_array *poisson_tensor_conf, const struct gkyl_array *hamil,
-  const struct gkyl_array *fin, struct gkyl_array *cflrate, struct gkyl_array *conf_flux_surf
+  const struct gkyl_array *fin, struct gkyl_array *rate_surf, struct gkyl_array *conf_flux_surf
 )
 {
   // Per-node |alpha| values of the block, reduced to alpha_max per (cell, face)
@@ -107,7 +107,7 @@ gkyl_dg_vlasov_conf_flux_surf_advance_cu_kernel(
   double xcC[GKYL_MAX_DIM];
   const double *poisson_tensor_conf_d = 0, *hamil_d = 0, *f_c = 0;
   const double *vmap_d = 0, *jacob_vel_surf_d = 0, *jacob_pos_c = 0;
-  double *cflrate_d = 0, *flux = 0;
+  double *rate_surf_d = 0, *flux = 0;
   if (valid) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
@@ -125,7 +125,7 @@ gkyl_dg_vlasov_conf_flux_surf_advance_cu_kernel(
     gkyl_rect_grid_cell_center(&up->phase_grid, idx, xcC);
 
     f_c = (const double *)gkyl_array_cfetch(fin, pidx);
-    cflrate_d = (double *)gkyl_array_fetch(cflrate, pidx);
+    rate_surf_d = (double *)gkyl_array_fetch(rate_surf, pidx);
     poisson_tensor_conf_d = (const double *)gkyl_array_cfetch(poisson_tensor_conf, cidx);
     hamil_d = (const double *)gkyl_array_cfetch(hamil, hidx);
     flux = (double *)gkyl_array_fetch(conf_flux_surf, pidx);
@@ -207,13 +207,13 @@ gkyl_dg_vlasov_conf_flux_surf_advance_cu_kernel(
       if (fabs(f_l[0]) < up->skip_cell_thresh && fabs(f_c[0]) < up->skip_cell_thresh) {
         cfl = 0.0;
       }
-      cflrate_d[0] += cfl;
+      rate_surf_d[dir] = cfl;
     }
 
     // If at the right boundary compute flux owned by the point in the ghost cell
     bool at_upper = valid && (idx[dir] == phase_range.upper[dir]);
     const double *f_r = 0;
-    double *flux_r = 0, *cflrate_d_r = 0;
+    double *flux_r = 0, *rate_surf_r = 0;
     const double *jacob_pos_r = 0;
     node_alpha = 0.0;
     if (at_upper) {
@@ -224,7 +224,7 @@ gkyl_dg_vlasov_conf_flux_surf_advance_cu_kernel(
 
       f_r = (const double *)gkyl_array_cfetch(fin, pidx_r);
       flux_r = (double *)gkyl_array_fetch(conf_flux_surf, pidx_r);
-      cflrate_d_r = (double *)gkyl_array_fetch(cflrate, pidx_r);
+      rate_surf_r = (double *)gkyl_array_fetch(rate_surf, pidx_r);
 
       /* As a concequence of not having ghost cells for PT/Hamil, they are shifted here
         and evaluated in the kernels at the upper boundary +1. This is allowed by continuity of hamil/pt */
@@ -275,7 +275,33 @@ gkyl_dg_vlasov_conf_flux_surf_advance_cu_kernel(
       if (fabs(f_c[0]) < up->skip_cell_thresh && fabs(f_r[0]) < up->skip_cell_thresh) {
         cfl = 0.0;
       }
-      cflrate_d_r[0] += cfl;
+      rate_surf_r[dir] = cfl;
+    }
+  }
+}
+
+// A cell takes, in each configuration-space direction, the larger of the rates of its two faces
+// (its own lower face and that of its upper neighbor); the rates of the directions add. One
+// thread per cell.
+__global__ static void
+gkyl_dg_vlasov_conf_flux_surf_rate_cu_kernel(
+  int cdim, struct gkyl_range range, struct gkyl_range range_ext,
+  const struct gkyl_array *rate_surf, struct gkyl_array *cflrate
+)
+{
+  int idx[GKYL_MAX_DIM], idx_up[GKYL_MAX_DIM];
+  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < range.volume;
+       linc += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&range, linc, idx);
+    long loc = gkyl_range_idx(&range_ext, idx);
+    const double *rate_lo = (const double *)gkyl_array_cfetch(rate_surf, loc);
+    double *cflrate_d = (double *)gkyl_array_fetch(cflrate, loc);
+    for (int dir = 0; dir < cdim; ++dir) {
+      gkyl_copy_int_arr(range.ndim, idx, idx_up);
+      idx_up[dir] = idx_up[dir] + 1;
+      const double *rate_up =
+        (const double *)gkyl_array_cfetch(rate_surf, gkyl_range_idx(&range_ext, idx_up));
+      cflrate_d[0] += fmax(rate_lo[dir], rate_up[dir]);
     }
   }
 }
@@ -285,7 +311,8 @@ gkyl_dg_vlasov_conf_flux_surf_advance_cu(
   struct gkyl_dg_vlasov_conf_flux_surf *up, const struct gkyl_range *conf_range,
   const struct gkyl_range *phase_range, const struct gkyl_range *phase_range_ext,
   const struct gkyl_array *poisson_tensor_conf, const struct gkyl_array *hamil,
-  const struct gkyl_array *fin, struct gkyl_array *cflrate, struct gkyl_array *conf_flux_surf
+  const struct gkyl_array *fin, struct gkyl_array *rate_surf, struct gkyl_array *cflrate,
+  struct gkyl_array *conf_flux_surf
 )
 {
   // One thread per surface node of each cell.
@@ -301,7 +328,10 @@ gkyl_dg_vlasov_conf_flux_surf_advance_cu(
   gkyl_dg_vlasov_conf_flux_surf_advance_cu_kernel<<<dimGrid, dimBlock, alpha_smem>>>(
     up->on_dev, *conf_range, *phase_range, *phase_range_ext, up->vmap->on_dev,
     up->jacob_pos->on_dev, up->jacob_vel_surf->on_dev, poisson_tensor_conf->on_dev, hamil->on_dev,
-    fin->on_dev, cflrate->on_dev, conf_flux_surf->on_dev
+    fin->on_dev, rate_surf->on_dev, conf_flux_surf->on_dev
+  );
+  gkyl_dg_vlasov_conf_flux_surf_rate_cu_kernel<<<phase_range->nblocks, phase_range->nthreads>>>(
+    up->cdim, *phase_range, *phase_range_ext, rate_surf->on_dev, cflrate->on_dev
   );
 }
 

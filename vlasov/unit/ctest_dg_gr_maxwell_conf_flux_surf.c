@@ -3,9 +3,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_gr_maxwell_conf_flux_surf.h>
 #include <gkyl_dg_gr_maxwell_conf_flux_surf_priv.h>
+#include <gkyl_rect_decomp.h>
 
 // Largest number of surface nodes (3x p2) and of field components times basis functions.
 #define MAX_NODES 9
@@ -212,7 +214,7 @@ test_lax_equals_coord(void)
     .gamma = 0.7,
     .K_phi = 0.0,
     .K_psi = 0.0,
-    .rp_type = WV_GR_MAXWELL_RP_LAX,
+    .rp_type = GKYL_MAXWELL_FRAME_RP_LAX,
   };
   for (int bidx = 0; bidx < 2; ++bidx) {
     for (int cdim = 1; cdim <= 3; ++cdim) {
@@ -277,10 +279,10 @@ test_upwind_conformal(void)
     .gamma = gam,
     .K_phi = 0.0,
     .K_psi = 0.0,
-    .rp_type = WV_GR_MAXWELL_RP_LAX,
+    .rp_type = GKYL_MAXWELL_FRAME_RP_LAX,
   };
   gkyl_dg_gr_maxwell_inp meq_up = meq_lax;
-  meq_up.rp_type = WV_GR_MAXWELL_RP_UPWIND;
+  meq_up.rp_type = GKYL_MAXWELL_FRAME_RP_ROE;
   for (int bidx = 0; bidx < 2; ++bidx) {
     for (int cdim = 1; cdim <= 3; ++cdim) {
       for (int poly_order = 1; poly_order <= 2; ++poly_order) {
@@ -374,8 +376,146 @@ test_upwind_conformal(void)
   }
 }
 
+// Lapse at node n of the face that the cell idx owns (its lower face) in either direction. Its
+// irregular pattern puts the larger lapse of a cell on its lower face in some cells and on its
+// upper face in others, in the last cells of each direction too.
+static double
+cfl_lapse(const int *idx, int n)
+{
+  return 1.0 + 0.5 * ((7 * idx[0] * idx[0] + 3 * idx[1] + idx[0] * idx[1]) % 5) + 0.1 * n;
+}
+
+// The CFL rate of a cell is the sum over the directions of the larger of the rates of its two
+// faces. With a flat metric, zero shift and a lapse above chi and gamma, the rate of a face is
+// (2p+1) max(lapse) / dx.
+static void
+test_cfl_face_max(void)
+{
+  int cdim = 2, poly_order = 1, num_nodes = poly_order + 1;
+  int cells[] = {3, 4}, nghost[] = {1, 1};
+  double lower[] = {0.0, 0.0}, upper[] = {1.0, 2.0};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, nghost, &local_ext, &local);
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, cdim, poly_order);
+
+  struct gkyl_vlasov_position_map_inp pmap_inp[GKYL_MAX_CDIM] = {{0}};
+  struct gkyl_vlasov_position_map *pos_map =
+    gkyl_vlasov_position_map_new(&grid, &local, &local_ext, &basis, pmap_inp, false);
+
+  // Lapse, shift, metric, inverse metric and sqrt(det) at the surface nodes of each direction.
+  const int ncomp[5] = {1, 3, 6, 6, 1};
+  struct gkyl_array *geo[2][5];
+  struct gkyl_surf_and_vol_node_arrays nodes[5] = {{0}};
+  for (int k = 0; k < 5; ++k) {
+    for (int dir = 0; dir < cdim; ++dir) {
+      geo[dir][k] = gkyl_array_new(GKYL_DOUBLE, ncomp[k] * num_nodes, local_ext.volume);
+      gkyl_array_clear(geo[dir][k], 0.0);
+    }
+    nodes[k].nodal_arr_surf_x = nodes[k].nodal_arr_surf_x_host = geo[0][k];
+    nodes[k].nodal_arr_surf_y = nodes[k].nodal_arr_surf_y_host = geo[1][k];
+  }
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&local_ext, iter.idx);
+    for (int dir = 0; dir < cdim; ++dir) {
+      double *lapse = gkyl_array_fetch(geo[dir][0], loc);
+      double *h_ij = gkyl_array_fetch(geo[dir][2], loc);
+      double *h_ij_inv = gkyl_array_fetch(geo[dir][3], loc);
+      double *det_h = gkyl_array_fetch(geo[dir][4], loc);
+      for (int n = 0; n < num_nodes; ++n) {
+        lapse[n] = cfl_lapse(iter.idx, n);
+        // Components xx, yy, zz of the layout [xx, xy, xz, yy, yz, zz].
+        const int diag[3] = {0, 3, 5};
+        for (int d = 0; d < 3; ++d) {
+          h_ij[diag[d] * num_nodes + n] = h_ij_inv[diag[d] * num_nodes + n] = 1.0;
+        }
+        det_h[n] = 1.0;
+      }
+    }
+  }
+
+  struct gkyl_array *field_con = gkyl_array_new(GKYL_DOUBLE, 8 * basis.num_basis, local_ext.volume);
+  struct gkyl_array *field_no_J_con =
+    gkyl_array_new(GKYL_DOUBLE, 8 * basis.num_basis, local_ext.volume);
+  struct gkyl_array *rate_surf = gkyl_array_new(GKYL_DOUBLE, cdim, local_ext.volume);
+  struct gkyl_array *cflrate = gkyl_array_new(GKYL_DOUBLE, 1, local_ext.volume);
+  struct gkyl_array *flux = gkyl_array_new(GKYL_DOUBLE, cdim * 8 * num_nodes, local_ext.volume);
+  gkyl_array_clear(field_con, 0.0);
+  gkyl_array_clear(field_no_J_con, 0.0);
+  gkyl_array_clear(rate_surf, 0.0);
+
+  int theta_pole[GKYL_MAX_CDIM] = {0};
+  const enum gkyl_maxwell_frame_rp rp_types[2] = {
+    GKYL_MAXWELL_FRAME_RP_LAX, GKYL_MAXWELL_FRAME_RP_ROE
+  };
+  for (int r = 0; r < 2; ++r) {
+    struct gkyl_dg_gr_maxwell_conf_flux_surf_inp inp = {
+      .conf_grid = &grid,
+      .conf_basis = &basis,
+      .pos_map = pos_map,
+      .field_id = GKYL_FIELD_GR_D_B,
+      .theta_pole_lo = theta_pole,
+      .theta_pole_up = theta_pole,
+      .chi = 0.5,
+      .gamma = 0.5,
+      .rp_type = rp_types[r],
+      .conf_range_ext = &local_ext,
+      .lapse = &nodes[0],
+      .shift = &nodes[1],
+      .h_ij = &nodes[2],
+      .use_gpu = false,
+    };
+    struct gkyl_dg_gr_maxwell_conf_flux_surf *up = gkyl_dg_gr_maxwell_conf_flux_surf_inew(&inp);
+    gkyl_array_clear(cflrate, 0.0);
+    gkyl_dg_gr_maxwell_conf_flux_surf_advance(
+      up, &local, &local_ext, &nodes[0], &nodes[1], &nodes[2], &nodes[3], &nodes[4], field_con,
+      field_no_J_con, rate_surf, cflrate, flux
+    );
+
+    // Last cells of a direction whose larger rate is on the lower or on the upper face.
+    int last_lower = 0, last_upper = 0;
+    gkyl_range_iter_init(&iter, &local);
+    while (gkyl_range_iter_next(&iter)) {
+      double expected = 0.0;
+      for (int dir = 0; dir < cdim; ++dir) {
+        int face_up[2] = {iter.idx[0], iter.idx[1]};
+        face_up[dir] += 1;
+        double lapse_lo = cfl_lapse(iter.idx, num_nodes - 1);
+        double lapse_up = cfl_lapse(face_up, num_nodes - 1);
+        expected += (2 * poly_order + 1) * fmax(lapse_lo, lapse_up) / grid.dx[dir];
+        if (iter.idx[dir] == local.upper[dir]) {
+          last_lower += lapse_lo > lapse_up;
+          last_upper += lapse_up > lapse_lo;
+        }
+      }
+      const double *rate = gkyl_array_cfetch(cflrate, gkyl_range_idx(&local, iter.idx));
+      TEST_CHECK(fabs(rate[0] - expected) < 1.0e-14 * expected);
+      TEST_MSG("rp %d cell (%d, %d): %.16e %.16e", r, iter.idx[0], iter.idx[1], rate[0], expected);
+    }
+    TEST_CHECK(last_lower > 0 && last_upper > 0);
+    gkyl_dg_gr_maxwell_conf_flux_surf_release(up);
+  }
+
+  gkyl_array_release(flux);
+  gkyl_array_release(cflrate);
+  gkyl_array_release(rate_surf);
+  gkyl_array_release(field_no_J_con);
+  gkyl_array_release(field_con);
+  for (int k = 0; k < 5; ++k) {
+    for (int dir = 0; dir < cdim; ++dir) {
+      gkyl_array_release(geo[dir][k]);
+    }
+  }
+  gkyl_vlasov_position_map_release(pos_map);
+}
+
 TEST_LIST = {
   {"lax_equals_coord", test_lax_equals_coord},
   {"upwind_conformal", test_upwind_conformal},
+  {"cfl_face_max", test_cfl_face_max},
   {NULL, NULL}
 };

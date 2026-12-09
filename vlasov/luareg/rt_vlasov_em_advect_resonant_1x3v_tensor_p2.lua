@@ -9,9 +9,9 @@
 -- rt_pkpm_em_advect_resonant_explicit_1x: the same species, fields and collisions. The resonant
 -- drive grows the bulk velocity secularly, u ~ (q / m) E_0 t / 2: at t = 10, u_y = -2.72011 and u_z
 -- = 4.46737.
--- Figures of merit (2 x 8 x 8 x 16 cells; 774 steps with serendipity or tensor p2, 752 with tensor
--- p1; Omega_c dt = 0.013): at t = 10, u_y and u_z are exact to 2.5e-6 on every basis (errors
--- +6.6e-7 and -2.3e-6 at p2), and the temperature stays 1 to 5.2e-6.
+-- Figures of merit (2 x 8 x 8 x 16 cells; 813 steps with serendipity or tensor p2, 791 with tensor
+-- p1; Omega_c dt = 0.012 at p2, 0.013 at p1): at t = 10, u_y and u_z are exact to 2.1e-6 on every
+-- basis (errors +5.4e-7 and -1.9e-6 at p2), and the temperature stays 1 to 4.4e-6.
 local Vlasov = G0.Vlasov
 
 -- Mathematical constants (dimensionless).

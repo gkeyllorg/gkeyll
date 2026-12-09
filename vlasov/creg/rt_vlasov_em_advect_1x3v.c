@@ -9,10 +9,10 @@
 // species, fields and collisions. The bulk velocity follows the exact single-particle solution u_y
 // = A (cos(omega t) - cos(Omega_c t)), u_z = A (sin(Omega_c t) - (omega / Omega_c) sin(omega t))
 // with A = Omega_c (q / m) E_0 / (Omega_c^2 - omega^2): at t = 10, u_y = 1.49698 and u_z = 0.08608.
-// Figures of merit (2 x 8 x 8 x 16 cells; 782 steps with serendipity or tensor p2, 760 with tensor
-// p1; Omega_c dt = 0.013): at t = 10, u_y and u_z are exact to 1.1e-6 on every basis (errors
-// -9.7e-7 and -7.2e-7 at p2), and the temperature stays 1 to 1.4e-6 because the Maxwellian only
-// shifts.
+// Figures of merit (2 x 8 x 8 x 16 cells; 810 steps with serendipity or tensor p2, 787 with tensor
+// p1; Omega_c dt = 0.012 at p2, 0.013 at p1): at t = 10, u_y and u_z are exact to 9.7e-7 on every
+// basis (errors -8.9e-7 and -6.4e-7 at p2), and the temperature stays 1 to 1.3e-6 because the
+// Maxwellian only shifts.
 
 #include <math.h>
 #include <stdio.h>

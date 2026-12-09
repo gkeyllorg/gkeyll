@@ -82,6 +82,8 @@ test_vlasov_3x3v_p1_(bool use_gpu)
   fin = mkarr1(use_gpu, basis.num_basis, phaseRange_ext.volume);
   rhs = mkarr1(use_gpu, basis.num_basis, phaseRange_ext.volume);
   cflrate = mkarr1(use_gpu, 1, phaseRange_ext.volume);
+  struct gkyl_array *vel_rate_surf = mkarr1(use_gpu, vdim, phaseRange_ext.volume);
+  gkyl_array_clear(vel_rate_surf, 0.0);
   struct gkyl_array *qmem = mkarr1(use_gpu, 8 * confBasis.num_basis, confRange_ext.volume);
 
   // build hamil and gamma_inv
@@ -196,7 +198,7 @@ test_vlasov_3x3v_p1_(bool use_gpu)
     gkyl_array_clear(cflrate, 0.0);
     gkyl_dg_vlasov_vel_flux_surf_advance(
       calc_vel_flux, &confRange, &phaseRange, poisson_tensor_conf, hamil, qmem, pot_tot, rad,
-      f_no_J, cflrate, vel_flux_surf
+      f_no_J, vel_rate_surf, cflrate, vel_flux_surf
     );
 
     gkyl_hyper_dg_advance(slvr, &phaseRange, fin, cflrate, rhs);
@@ -376,6 +378,7 @@ test_vlasov_3x3v_p1_(bool use_gpu)
   gkyl_array_release(rhs);
   gkyl_array_release(rhs_h);
   gkyl_array_release(cflrate);
+  gkyl_array_release(vel_rate_surf);
 
   gkyl_hyper_dg_release(slvr);
   gkyl_dg_eqn_release(eqn);

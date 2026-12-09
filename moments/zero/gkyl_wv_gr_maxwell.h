@@ -5,7 +5,7 @@
 // Type of Riemann solver to use.
 enum gkyl_wv_gr_maxwell_rp {
   WV_GR_MAXWELL_RP_LAX = 0, // Lax flux with the largest coordinate speed of the face (default).
-  WV_GR_MAXWELL_RP_UPWIND // Flux of the exact solution of the Riemann problem.
+  WV_GR_MAXWELL_RP_ROE // Roe flux (the flux of the exact solution of the Riemann problem).
 };
 
 // Input of the equation object.
@@ -18,7 +18,7 @@ struct gkyl_wv_gr_maxwell_inp {
 
 /**
  * Create a new equation object for Maxwell's equations in a curved spacetime, solved in the frame
- * of each face (see gkyl_gr_maxwell_frame.h), with the speed of light equal to 1. The state is
+ * of each face (see gkyl_maxwell_frame.h), with the speed of light equal to 1. The state is
  * sqrt(gamma) [D^x, D^y, D^z, B^x, B^y, B^z, phi, psi]. The geometry comes from a wave geometry
  * built with a spacetime, which the solver hands to the object face by face. A masked cell
  * (the excision region of the spacetime) is empty: the flux through a face next to it carries out

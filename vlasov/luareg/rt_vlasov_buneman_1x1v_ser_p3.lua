@@ -28,7 +28,7 @@
 -- to round-off (below 2e-12). Most of the difference from the linear theory is the heating of the
 -- electrons: over t = 20-50 the run grows at 0.1946, and the collisionless theory with the drift
 -- and the temperatures of the run gives 0.1951. The total energy (field and both species, from the
--- histories) has changed by less than 2e-12 of itself at t = 60 and by +9.6e-5 at t = 80, after the
+-- histories) has changed by less than 2e-12 of itself at t = 60 and by +9.7e-5 at t = 80, after the
 -- saturation.
 
 local Vlasov = G0.Vlasov

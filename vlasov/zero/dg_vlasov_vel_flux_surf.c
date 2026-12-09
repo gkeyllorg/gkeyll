@@ -521,15 +521,15 @@ gkyl_dg_vlasov_vel_flux_surf_advance(
   struct gkyl_dg_vlasov_vel_flux_surf *up, const struct gkyl_range *conf_range,
   const struct gkyl_range *phase_range, const struct gkyl_array *poisson_tensor_conf,
   const struct gkyl_array *hamil, const struct gkyl_array *qmem, const struct gkyl_array *pot_tot,
-  const struct gkyl_array *rad, const struct gkyl_array *fin, struct gkyl_array *cflrate,
-  struct gkyl_array *vel_flux_surf
+  const struct gkyl_array *rad, const struct gkyl_array *fin, struct gkyl_array *rate_surf,
+  struct gkyl_array *cflrate, struct gkyl_array *vel_flux_surf
 )
 {
 #ifdef GKYL_HAVE_CUDA
   if (gkyl_array_is_cu_dev(vel_flux_surf)) {
     return gkyl_dg_vlasov_vel_flux_surf_advance_cu(
-      up, conf_range, phase_range, poisson_tensor_conf, hamil, qmem, pot_tot, rad, fin, cflrate,
-      vel_flux_surf
+      up, conf_range, phase_range, poisson_tensor_conf, hamil, qmem, pot_tot, rad, fin, rate_surf,
+      cflrate, vel_flux_surf
     );
   }
 #endif
@@ -538,6 +538,7 @@ gkyl_dg_vlasov_vel_flux_surf_advance(
   int cdim = up->cdim;
   int vdim = pdim - cdim;
   int idx[GKYL_MAX_DIM], idx_l[GKYL_MAX_DIM], idx_vel[GKYL_MAX_DIM], idx_hamil[GKYL_MAX_DIM];
+  int idx_up[GKYL_MAX_DIM];
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, phase_range);
 
@@ -566,7 +567,7 @@ gkyl_dg_vlasov_vel_flux_surf_advance(
     const double *pot_tot_d = pot_tot ? gkyl_array_cfetch(pot_tot, cidx) : 0;
     const double *rad_d = rad ? gkyl_array_cfetch(rad, vidx) : 0;
     const double *f_c = gkyl_array_cfetch(fin, pidx);
-    double *cflrate_d = gkyl_array_fetch(cflrate, pidx);
+    double *rate_surf_d = gkyl_array_fetch(rate_surf, pidx);
     double *flux = gkyl_array_fetch(vel_flux_surf, pidx);
 
     // Each cell owns *lower* fluxes in each velocity-space direction.
@@ -577,7 +578,7 @@ gkyl_dg_vlasov_vel_flux_surf_advance(
     // along that velocity-space edge.
     for (int dir = 0; dir < vdim; ++dir) {
       if (idx[cdim + dir] == phase_range->lower[cdim + dir]) {
-        cflrate_d[0] += up->vel_flux_surf_edge(
+        rate_surf_d[dir] = up->vel_flux_surf_edge(
           up, dir, xcC, up->phase_grid.dx,
           jacob_vel_surf ? gkyl_array_cfetch(jacob_vel_surf, vidx) : 0, poisson_tensor_conf_d,
           hamil_d, qmem_d, pot_tot_d, rad_d, f_c, flux
@@ -594,13 +595,34 @@ gkyl_dg_vlasov_vel_flux_surf_advance(
           idx_vel_l[i] = idx_l[cdim + i];
         }
         long vidx_l = gkyl_range_idx(&up->vel_range, idx_vel_l);
-        cflrate_d[0] += up->vel_flux_surf(
+        rate_surf_d[dir] = up->vel_flux_surf(
           up, dir, xcC, up->phase_grid.dx, gkyl_array_cfetch(up->vmap, vidx),
           up->jacob_pos ? gkyl_array_cfetch(up->jacob_pos, cidx) : 0,
           gkyl_array_cfetch(jacob_vel_surf, vidx_l), gkyl_array_cfetch(jacob_vel_surf, vidx),
           poisson_tensor_conf_d, hamil_d, qmem_d, pot_tot_d, rad_d, f_l, f_c, flux
         );
       }
+    }
+  }
+
+  // A cell takes, in each velocity direction, the larger of the rates of its two faces (its own
+  // lower face and that of its upper neighbor); the rates of the directions add. The upper
+  // velocity edge, like the lower one, is a zero-flux boundary with a rate of zero.
+  gkyl_range_iter_init(&iter, phase_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(phase_range, iter.idx);
+    const double *rate_lo = gkyl_array_cfetch(rate_surf, loc);
+    double *cflrate_d = gkyl_array_fetch(cflrate, loc);
+    for (int dir = 0; dir < vdim; ++dir) {
+      double rate_up = 0.0;
+      if (iter.idx[cdim + dir] < phase_range->upper[cdim + dir]) {
+        gkyl_copy_int_arr(pdim, iter.idx, idx_up);
+        idx_up[cdim + dir] = idx_up[cdim + dir] + 1;
+        const double *rate_surf_up =
+          gkyl_array_cfetch(rate_surf, gkyl_range_idx(phase_range, idx_up));
+        rate_up = rate_surf_up[dir];
+      }
+      cflrate_d[0] += fmax(rate_lo[dir], rate_up);
     }
   }
 }

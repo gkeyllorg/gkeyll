@@ -13,7 +13,7 @@
 // Figures of merit (2 x 8 cells, Omega_c dt = 0.088): at t = 10, u_y = 1.49665 and u_z = 0.08587
 // (errors -3.3e-4 and -2.1e-4). SSP-RK3 slightly damps the gyration and the bulk kinetic energy it
 // removes appears as heat: the temperature ends at 1.0004. The Vlasov test with the same collisions
-// is exact to 1.1e-6.
+// is exact to 1.0e-6.
 
 #include <math.h>
 #include <stdio.h>

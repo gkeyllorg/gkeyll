@@ -69,14 +69,18 @@ struct gkyl_dg_vlasov_conf_flux_surf *gkyl_dg_vlasov_conf_flux_surf_cu_dev_inew(
  * @param poisson_tensor_conf Input configuration space expansion of the Poisson Tensor. 
  * @param hamil Input Hamiltonian for computing Hamiltonian forces.  
  * @param fin Input distribution function. 
- * @param cflrate Input cflrate. Accumulated to from maximum alpha_v at quadrature points.  
+ * @param rate_surf Output rate of the lower face per configuration-space direction, [dir], on the
+ *   phase-space cell that owns the face (the upper ghost layer owns the upper boundary faces).
+ * @param cflrate Rate, incremented in every cell, in each configuration-space direction, by the
+ *   larger of the rates of its two faces.
  * @param conf_flux_surf Output modal configuration-space fluxes. 
  */
 void gkyl_dg_vlasov_conf_flux_surf_advance(
   struct gkyl_dg_vlasov_conf_flux_surf *up, const struct gkyl_range *conf_range,
   const struct gkyl_range *phase_range, const struct gkyl_range *phase_range_ext,
   const struct gkyl_array *poisson_tensor_conf, const struct gkyl_array *hamil,
-  const struct gkyl_array *fin, struct gkyl_array *cflrate, struct gkyl_array *conf_flux_surf
+  const struct gkyl_array *fin, struct gkyl_array *rate_surf, struct gkyl_array *cflrate,
+  struct gkyl_array *conf_flux_surf
 );
 
 /**
@@ -86,7 +90,8 @@ void gkyl_dg_vlasov_conf_flux_surf_advance_cu(
   struct gkyl_dg_vlasov_conf_flux_surf *up, const struct gkyl_range *conf_range,
   const struct gkyl_range *phase_range, const struct gkyl_range *phase_range_ext,
   const struct gkyl_array *poisson_tensor_conf, const struct gkyl_array *hamil,
-  const struct gkyl_array *fin, struct gkyl_array *cflrate, struct gkyl_array *conf_flux_surf
+  const struct gkyl_array *fin, struct gkyl_array *rate_surf, struct gkyl_array *cflrate,
+  struct gkyl_array *conf_flux_surf
 );
 
 /**

@@ -4,10 +4,18 @@
 
 #include <gkyl_gr_metric_point.h>
 #include <gkyl_util.h>
-#include <gkyl_wv_gr_maxwell.h>
 
-// Maxwell's equations in a curved spacetime (Komissarov 2004) at one face, in the frame of the
-// face (struct gkyl_gr_face_frame), with the speed of light equal to 1. The state is
+// Riemann solver of the flux through a face. GKYL_MAXWELL_FRAME_RP_DEFAULT stands for the default
+// of the model that computes the flux, which the model resolves before any flux is computed.
+enum gkyl_maxwell_frame_rp {
+  GKYL_MAXWELL_FRAME_RP_DEFAULT = 0, // Default of the model.
+  GKYL_MAXWELL_FRAME_RP_ROE, // Roe flux (the flux of the exact solution of the Riemann problem).
+  GKYL_MAXWELL_FRAME_RP_LAX // Lax flux with the largest wave speed of the face.
+};
+
+// Maxwell's equations at one face, in the frame of the face (struct gkyl_gr_face_frame): in a
+// curved spacetime (Komissarov 2004), and in flat space in any coordinates (lapse 1, zero shift
+// and the metric of the coordinates). With the speed of light equal to 1 the state is
 // [D^x, D^y, D^z, B^x, B^y, B^z, phi, psi] times sqrt(gamma): contravariant components and the
 // two correction potentials. In the frame its components are
 // [D^(n), D^(1), D^(2), B^(n), B^(1), B^(2), phi, psi], and the flux through the face is
@@ -22,6 +30,16 @@
 // along the face (the flux of a moving face sees E + w x B). The correction potentials
 // are advected without lapse or shift: c_phi and c_psi are the correction speeds times
 // lenr/lapse.
+//
+// With a speed of light c the state is [E^x, E^y, E^z, B^x, B^y, B^z, phi, psi] times
+// sqrt(gamma), and the flux of the state q is F(q) = c S^-1 G(S q), with G the flux above and
+// S = diag(1, 1, 1, c, c, c, c, 1): S q holds c B and c phi, in the units of E. In Cartesian
+// coordinates F is the flux of
+//
+//   d_t E - c^2 curl B + chi c^2 grad phi = 0,    d_t phi + chi div E = 0,
+//   d_t B + curl E + gamma grad psi = 0,          d_t psi + gamma c^2 div B = 0,
+//
+// with chi and gamma the correction speeds in units of c (gkyl_maxwell_flux).
 
 /**
  * Components of a state in the frame of a face, from the reciprocal triple of the frame
@@ -34,7 +52,7 @@
  * @param qlocal On output, the state in the frame.
  */
 GKYL_CU_DH static inline void
-gkyl_gr_maxwell_frame_rot_to_local_recip(
+gkyl_maxwell_frame_rot_to_local_recip(
   const double *conorm, const double *cotau1, const double *cotau2,
   const double *GKYL_RESTRICT qglobal, double *GKYL_RESTRICT qlocal
 )
@@ -60,7 +78,7 @@ gkyl_gr_maxwell_frame_rot_to_local_recip(
  * @param qlocal On output, the state in the frame.
  */
 GKYL_CU_DH static inline void
-gkyl_gr_maxwell_frame_rot_to_local(
+gkyl_maxwell_frame_rot_to_local(
   const double *tau1, const double *tau2, const double *norm, const double *GKYL_RESTRICT qglobal,
   double *GKYL_RESTRICT qlocal
 )
@@ -87,7 +105,7 @@ gkyl_gr_maxwell_frame_rot_to_local(
  * @param qglobal On output, the state.
  */
 GKYL_CU_DH static inline void
-gkyl_gr_maxwell_frame_rot_to_global(
+gkyl_maxwell_frame_rot_to_global(
   const double *tau1, const double *tau2, const double *norm, const double *GKYL_RESTRICT qlocal,
   double *GKYL_RESTRICT qglobal
 )
@@ -112,7 +130,7 @@ gkyl_gr_maxwell_frame_rot_to_global(
  * @return 1/sqrt(gamma^ij n_i n_j).
  */
 GKYL_CU_DH static inline double
-gkyl_gr_maxwell_frame_inv_normal_len(const double *tau1, const double *tau2, const double *norm)
+gkyl_maxwell_frame_inv_normal_len(const double *tau1, const double *tau2, const double *norm)
 {
   double conorm[3], cotau1[3], cotau2[3];
   gkyl_gr_metric_point_recip_triple(norm, tau1, tau2, conorm, cotau1, cotau2);
@@ -130,7 +148,7 @@ gkyl_gr_maxwell_frame_inv_normal_len(const double *tau1, const double *tau2, con
  * @param flux On output, the flux in the frame.
  */
 GKYL_CU_DH static inline void
-gkyl_gr_maxwell_frame_flux(
+gkyl_maxwell_frame_flux(
   double lenr, const double *shift, double c_phi, double c_psi, const double *q, double *flux
 )
 {
@@ -154,7 +172,7 @@ gkyl_gr_maxwell_frame_flux(
  * @return Largest absolute wave speed.
  */
 GKYL_CU_DH static inline double
-gkyl_gr_maxwell_frame_max_speed(double lenr, const double *shift, double c_phi, double c_psi)
+gkyl_maxwell_frame_max_speed(double lenr, const double *shift, double c_phi, double c_psi)
 {
   return fmax(fmax(fabs(c_phi), fabs(c_psi)), lenr + fabs(shift[0]));
 }
@@ -173,15 +191,15 @@ gkyl_gr_maxwell_frame_max_speed(double lenr, const double *shift, double c_phi, 
  * @return Largest absolute wave speed.
  */
 GKYL_CU_DH static inline double
-gkyl_gr_maxwell_frame_lax_flux(
+gkyl_maxwell_frame_lax_flux(
   double lenr, const double *shift, double c_phi, double c_psi, const double *ql, const double *qr,
   double *flux
 )
 {
   double fl[8], fr[8];
-  gkyl_gr_maxwell_frame_flux(lenr, shift, c_phi, c_psi, ql, fl);
-  gkyl_gr_maxwell_frame_flux(lenr, shift, c_phi, c_psi, qr, fr);
-  double smax = gkyl_gr_maxwell_frame_max_speed(lenr, shift, c_phi, c_psi);
+  gkyl_maxwell_frame_flux(lenr, shift, c_phi, c_psi, ql, fl);
+  gkyl_maxwell_frame_flux(lenr, shift, c_phi, c_psi, qr, fr);
+  double smax = gkyl_maxwell_frame_max_speed(lenr, shift, c_phi, c_psi);
   for (int i = 0; i < 8; ++i) {
     flux[i] = 0.5 * (fl[i] + fr[i]) - 0.5 * smax * (qr[i] - ql[i]);
   }
@@ -191,7 +209,7 @@ gkyl_gr_maxwell_frame_lax_flux(
 // (|mu| - |nu|)/(mu - nu), the divided difference of the absolute value: the sign of the two
 // speeds when they agree in sign.
 GKYL_CU_DH static inline double
-gr_maxwell_frame_abs_diff(double mu, double nu)
+maxwell_frame_abs_diff(double mu, double nu)
 {
   double amu = fabs(mu), anu = fabs(nu);
   double same = mu * nu >= 0.0;
@@ -202,8 +220,9 @@ gr_maxwell_frame_abs_diff(double mu, double nu)
 }
 
 /**
- * Upwind flux through the face, in the frame: the flux of the exact solution of the Riemann
- * problem, (F(ql) + F(qr))/2 - |A| (qr - ql)/2 with A the matrix of the flux above.
+ * Roe flux through the face, in the frame: (F(ql) + F(qr))/2 - tau |A| (qr - ql)/2 with A the
+ * matrix of the flux above. The flux is linear, so with tau = 1 this is the flux of the exact
+ * solution of the Riemann problem; tau = 0 gives the central flux.
  *
  * The normal components and their correction potentials form two closed pairs with speeds
  * -+c_phi and -+c_psi, on which |A| is c_phi and c_psi. The tangential components form four
@@ -215,20 +234,21 @@ gr_maxwell_frame_abs_diff(double mu, double nu)
  * @param shift Shift of the frame (3 components).
  * @param c_phi Speed of the electric correction potential through the face.
  * @param c_psi Speed of the magnetic correction potential through the face.
+ * @param tau Fraction of the dissipation |A| (qr - ql)/2 in the flux.
  * @param ql Left state in the frame.
  * @param qr Right state in the frame.
  * @param flux On output, the flux in the frame.
  * @return Largest absolute wave speed.
  */
 GKYL_CU_DH static inline double
-gkyl_gr_maxwell_frame_upwind_flux(
-  double lenr, const double *shift, double c_phi, double c_psi, const double *ql, const double *qr,
-  double *flux
+gkyl_maxwell_frame_roe_flux(
+  double lenr, const double *shift, double c_phi, double c_psi, double tau, const double *ql,
+  const double *qr, double *flux
 )
 {
   double fl[8], fr[8], dq[8], diss[8];
-  gkyl_gr_maxwell_frame_flux(lenr, shift, c_phi, c_psi, ql, fl);
-  gkyl_gr_maxwell_frame_flux(lenr, shift, c_phi, c_psi, qr, fr);
+  gkyl_maxwell_frame_flux(lenr, shift, c_phi, c_psi, ql, fl);
+  gkyl_maxwell_frame_flux(lenr, shift, c_phi, c_psi, qr, fr);
   for (int i = 0; i < 8; ++i) {
     dq[i] = qr[i] - ql[i];
   }
@@ -252,13 +272,13 @@ gkyl_gr_maxwell_frame_upwind_flux(
   // Weights of the normal-D jump (speeds +-c_phi) and the normal-B jump (speeds +-c_psi) on the
   // tangential characteristics of speed mu_p and mu_m.
   double kd_p =
-    gr_maxwell_frame_abs_diff(mu_p, c_phi) * dn_p + gr_maxwell_frame_abs_diff(mu_p, -c_phi) * dn_m;
+    maxwell_frame_abs_diff(mu_p, c_phi) * dn_p + maxwell_frame_abs_diff(mu_p, -c_phi) * dn_m;
   double kd_m =
-    gr_maxwell_frame_abs_diff(mu_m, c_phi) * dn_p + gr_maxwell_frame_abs_diff(mu_m, -c_phi) * dn_m;
+    maxwell_frame_abs_diff(mu_m, c_phi) * dn_p + maxwell_frame_abs_diff(mu_m, -c_phi) * dn_m;
   double kb_p =
-    gr_maxwell_frame_abs_diff(mu_p, c_psi) * bn_p + gr_maxwell_frame_abs_diff(mu_p, -c_psi) * bn_m;
+    maxwell_frame_abs_diff(mu_p, c_psi) * bn_p + maxwell_frame_abs_diff(mu_p, -c_psi) * bn_m;
   double kb_m =
-    gr_maxwell_frame_abs_diff(mu_m, c_psi) * bn_p + gr_maxwell_frame_abs_diff(mu_m, -c_psi) * bn_m;
+    maxwell_frame_abs_diff(mu_m, c_psi) * bn_p + maxwell_frame_abs_diff(mu_m, -c_psi) * bn_m;
   // The forcing is (b_1, b_2) times the normal-D jump in the D rows and times the normal-B jump
   // in the B rows: in characteristics, wp, wm get b_1 D +- b_2 B and vp, vm get b_2 D -+ b_1 B.
   wp += shift[1] * kd_p + shift[2] * kb_p;
@@ -272,16 +292,17 @@ gkyl_gr_maxwell_frame_upwind_flux(
   diss[4] = 0.5 * (vm - vp);
 
   for (int i = 0; i < 8; ++i) {
-    flux[i] = 0.5 * (fl[i] + fr[i]) - 0.5 * diss[i];
+    flux[i] = 0.5 * (fl[i] + fr[i]) - 0.5 * tau * diss[i];
   }
-  return gkyl_gr_maxwell_frame_max_speed(lenr, shift, c_phi, c_psi);
+  return gkyl_maxwell_frame_max_speed(lenr, shift, c_phi, c_psi);
 }
 
 /**
  * Flux through the face, in the frame, of a Riemann solver: the Lax flux
- * (gkyl_gr_maxwell_frame_lax_flux) or the upwind flux (gkyl_gr_maxwell_frame_upwind_flux).
+ * (gkyl_maxwell_frame_lax_flux) or the Roe flux (gkyl_maxwell_frame_roe_flux).
  *
- * @param rp_type Riemann solver.
+ * @param rp_type Riemann solver (GKYL_MAXWELL_FRAME_RP_ROE or GKYL_MAXWELL_FRAME_RP_LAX).
+ * @param tau Fraction of the dissipation in the Roe flux (unused by the Lax flux).
  * @param lenr lenr of the frame.
  * @param shift Shift of the frame (3 components).
  * @param c_phi Speed of the electric correction potential through the face.
@@ -292,23 +313,26 @@ gkyl_gr_maxwell_frame_upwind_flux(
  * @return Largest absolute wave speed.
  */
 GKYL_CU_DH static inline double
-gkyl_gr_maxwell_frame_numerical_flux(
-  enum gkyl_wv_gr_maxwell_rp rp_type, double lenr, const double *shift, double c_phi, double c_psi,
-  const double *ql, const double *qr, double *flux
+gkyl_maxwell_frame_numerical_flux(
+  enum gkyl_maxwell_frame_rp rp_type, double tau, double lenr, const double *shift, double c_phi,
+  double c_psi, const double *ql, const double *qr, double *flux
 )
 {
-  return rp_type == WV_GR_MAXWELL_RP_LAX ?
-           gkyl_gr_maxwell_frame_lax_flux(lenr, shift, c_phi, c_psi, ql, qr, flux) :
-           gkyl_gr_maxwell_frame_upwind_flux(lenr, shift, c_phi, c_psi, ql, qr, flux);
+  return rp_type == GKYL_MAXWELL_FRAME_RP_LAX ?
+           gkyl_maxwell_frame_lax_flux(lenr, shift, c_phi, c_psi, ql, qr, flux) :
+           gkyl_maxwell_frame_roe_flux(lenr, shift, c_phi, c_psi, tau, ql, qr, flux);
 }
 
 /**
- * Flux through a face of two states in the coordinates of the spacetime, along the coordinate
- * direction of the face: the states go to the frame of the face, the Riemann solver gives the
- * flux there (gkyl_gr_maxwell_frame_numerical_flux, with the correction speeds over the factor of
- * gkyl_gr_maxwell_frame_inv_normal_len), and the flux goes back to the coordinates.
+ * Flux through a face of two states in coordinates, along the coordinate direction of the face,
+ * with the speed of light c, F(q) = c S^-1 G(S q) (see above): the scaled states S q go to the
+ * frame of the face, the Riemann solver gives the flux G there (gkyl_maxwell_frame_numerical_flux,
+ * with the correction speeds over the factor of gkyl_maxwell_frame_inv_normal_len), and the flux
+ * goes back to the coordinates, where c S^-1 multiplies it.
  *
- * @param rp_type Riemann solver.
+ * @param rp_type Riemann solver (GKYL_MAXWELL_FRAME_RP_ROE or GKYL_MAXWELL_FRAME_RP_LAX).
+ * @param tau Fraction of the dissipation in the Roe flux (unused by the Lax flux).
+ * @param c Speed of light.
  * @param e_fact Speed of the electric correction potential (in units of the speed of light).
  * @param b_fact Speed of the magnetic correction potential (in units of the speed of light).
  * @param frame Frame of the face.
@@ -318,22 +342,32 @@ gkyl_gr_maxwell_frame_numerical_flux(
  * @return Largest absolute coordinate wave speed through the face.
  */
 GKYL_CU_DH static inline double
-gkyl_gr_maxwell_frame_face_flux(
-  enum gkyl_wv_gr_maxwell_rp rp_type, double e_fact, double b_fact,
+gkyl_maxwell_frame_face_flux(
+  enum gkyl_maxwell_frame_rp rp_type, double tau, double c, double e_fact, double b_fact,
   const struct gkyl_gr_face_frame *frame, const double *GKYL_RESTRICT ql,
   const double *GKYL_RESTRICT qr, double *GKYL_RESTRICT flux
 )
 {
+  const double s[8] = {1.0, 1.0, 1.0, c, c, c, c, 1.0};
+  const double c_s_inv[8] = {c, c, c, 1.0, 1.0, 1.0, 1.0, c};
   double conorm[3], cotau1[3], cotau2[3];
   gkyl_gr_metric_point_recip_triple(frame->norm, frame->tau1, frame->tau2, conorm, cotau1, cotau2);
   double inv_len = sqrt(conorm[0] * conorm[0] + conorm[1] * conorm[1] + conorm[2] * conorm[2]);
   double c_phi = e_fact / inv_len, c_psi = b_fact / inv_len;
-  double ql_local[8], qr_local[8], flux_local[8];
-  gkyl_gr_maxwell_frame_rot_to_local_recip(conorm, cotau1, cotau2, ql, ql_local);
-  gkyl_gr_maxwell_frame_rot_to_local_recip(conorm, cotau1, cotau2, qr, qr_local);
-  double smax = gkyl_gr_maxwell_frame_numerical_flux(
-    rp_type, frame->lenr, frame->shift, c_phi, c_psi, ql_local, qr_local, flux_local
+  double ql_s[8], qr_s[8];
+  for (int i = 0; i < 8; ++i) {
+    ql_s[i] = s[i] * ql[i];
+    qr_s[i] = s[i] * qr[i];
+  }
+  double ql_local[8], qr_local[8], flux_local[8], flux_s[8];
+  gkyl_maxwell_frame_rot_to_local_recip(conorm, cotau1, cotau2, ql_s, ql_local);
+  gkyl_maxwell_frame_rot_to_local_recip(conorm, cotau1, cotau2, qr_s, qr_local);
+  double smax = gkyl_maxwell_frame_numerical_flux(
+    rp_type, tau, frame->lenr, frame->shift, c_phi, c_psi, ql_local, qr_local, flux_local
   );
-  gkyl_gr_maxwell_frame_rot_to_global(frame->tau1, frame->tau2, frame->norm, flux_local, flux);
-  return smax;
+  gkyl_maxwell_frame_rot_to_global(frame->tau1, frame->tau2, frame->norm, flux_local, flux_s);
+  for (int i = 0; i < 8; ++i) {
+    flux[i] = c_s_inv[i] * flux_s[i];
+  }
+  return c * smax;
 }

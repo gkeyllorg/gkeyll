@@ -96,7 +96,7 @@ vm_field_flux_surf_gr(gkyl_vlasov_app *app, struct vm_field *field, const struct
   gkyl_dg_gr_maxwell_conf_flux_surf_advance(
     field->calc_conf_flux, &app->local, &app->local_ext, field->geom->lapse, field->geom->shift,
     field->geom->h_ij, field->geom->h_ij_inv, field->geom->det_h, em, field->em_no_J,
-    field->cflrate, field->conf_flux_surf
+    field->rate_surf, field->cflrate, field->conf_flux_surf
   );
 }
 
@@ -328,6 +328,8 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
 
     f->conf_flux_surf =
       mkarr(app->use_gpu, app->cdim * 8 * f->num_surf_conf_nodes, app->local_ext.volume);
+    f->rate_surf = mkarr(app->use_gpu, app->cdim, app->local_ext.volume);
+    gkyl_array_clear(f->rate_surf, 0.0);
     struct gkyl_dg_gr_maxwell_conf_flux_surf_inp inp_conf_flux = {
       .conf_basis = &app->basis,
       .conf_grid = &app->grid,
@@ -337,7 +339,7 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
       .theta_pole_up = app->vm_geom->theta_pole_up,
       .chi = ef,
       .gamma = mf,
-      .rp_type = f->info.gr_upwind ? WV_GR_MAXWELL_RP_UPWIND : WV_GR_MAXWELL_RP_LAX,
+      .rp_type = f->info.gr_upwind ? GKYL_MAXWELL_FRAME_RP_ROE : GKYL_MAXWELL_FRAME_RP_LAX,
       .conf_range_ext = &app->local_ext,
       .lapse = app->vm_geom->lapse_init,
       .shift = app->vm_geom->shift_init,
@@ -1404,6 +1406,7 @@ vm_field_release(const gkyl_vlasov_app *app, struct vm_field *f)
     gkyl_array_release(f->em_no_J);
     gkyl_array_release(f->em_no_J_host);
     gkyl_dg_gr_maxwell_conf_flux_surf_release(f->calc_conf_flux);
+    gkyl_array_release(f->rate_surf);
     if (f->use_geom_sources) {
       gkyl_dg_gr_maxwell_geom_source_release(f->calc_geom_source);
       gkyl_array_release(f->geom_source);

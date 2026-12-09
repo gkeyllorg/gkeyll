@@ -6,7 +6,7 @@
 -- centroid must follow the geodesic integrated from the same Hamiltonian for t = 30. Over that time
 -- the geodesic only begins its infall, from (r, theta) = (15, pi) to (14.520, 2.694), while a
 -- Newtonian orbit with the same angular momentum would reach (14.768, 2.651). Figures of merit
--- (serendipity p2, 8 x 12 x 10 x 10 cells, 189 steps): at t = 30 the centroid of the density (mean
+-- (serendipity p2, 8 x 12 x 10 x 10 cells, 198 steps): at t = 30 the centroid of the density (mean
 -- r and theta weighted by M0 dr dtheta, integrated exactly over the DG polynomials) is at (14.445,
 -- 2.677), i.e. 0.075 inside the geodesic in r and 0.016 rad ahead of it in theta (further along the
 -- orbit), against 0.32 in r for the Newtonian orbit; 2% of the mass is lost through the walls.

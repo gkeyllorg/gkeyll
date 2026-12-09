@@ -4,12 +4,12 @@
 -- thermal speeds along v_x. Collision frequency 1, run for 5 collision times. Momenta are in units
 -- of mc, so both distributions are mildly relativistic and relax to Maxwell-Juttner distributions.
 -- The BGK target is the Maxwell-Juttner distribution with the density, momentum and energy of f
--- (Landau matching), so the integrated M0, momentum int p f and energy int gamma m c^2 f are
--- conserved: over the run M0 changes by less than 5e-14 of M0 (round-off), and momentum and energy
--- by less than the moment-correction tolerance, 1e-12, of M0 m c and the energy. A least-squares
--- fit of A + B exp(-r t) + C exp(-2 r t), the form int f^2 takes for exponential relaxation to a
--- fixed target, to the L2 time series of each species gives r = 1.006: the distribution relaxes at
--- the collision frequency, up to the RK3 time-step error.
+-- (Landau matching), so the integrated M0, momentum int p f and kinetic energy int (gamma - 1)
+-- m c^2 f are conserved: over the run M0 changes by less than 5e-14 of M0 (round-off), and momentum
+-- and kinetic energy by less than the moment-correction tolerance, 1e-12, of M0 m c and the kinetic
+-- energy. A least-squares fit of A + B exp(-r t) + C exp(-2 r t), the form int f^2 takes for
+-- exponential relaxation to a fixed target, to the L2 time series of each species gives r = 1.006:
+-- the distribution relaxes at the collision frequency, up to the RK3 time-step error.
 local Vlasov = G0.Vlasov
 
 -- Physical constants (using normalized code units).

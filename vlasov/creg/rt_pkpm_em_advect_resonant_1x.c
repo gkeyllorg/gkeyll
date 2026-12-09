@@ -12,7 +12,7 @@
 // -2.72011 and u_z = 4.46737.
 // Figures of merit (2 x 8 cells, Omega_c dt = 0.088): at t = 10, u_y = -2.70330 and u_z = 4.47078,
 // off by the second-order error of the split source (+1.7e-2 and +3.4e-3); the temperature stays 1
-// to round-off (below 1e-13). The Vlasov test with the same collisions is exact to 2.3e-6.
+// to round-off (below 1e-13). The Vlasov test with the same collisions is exact to 2.0e-6.
 
 #include <math.h>
 #include <stdio.h>

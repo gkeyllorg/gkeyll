@@ -79,15 +79,18 @@ struct gkyl_dg_vlasov_vel_flux_surf *gkyl_dg_vlasov_vel_flux_surf_cu_dev_inew(
  * @param pot_tot Input total potentials for computing forces from, e.g., scalar potentials.
  * @param rad Input radiation drag force F_rad(v).
  * @param fin Input distribution function.
- * @param cflrate Input cflrate. Accumulated to from maximum alpha_v at quadrature points.
+ * @param rate_surf Output rate of the lower face per velocity direction, [dir], on the cell that
+ *   owns the face.
+ * @param cflrate Rate, incremented in every cell, in each velocity direction, by the larger of the
+ *   rates of its two faces. The velocity edges are zero-flux boundaries with a rate of zero.
  * @param vel_flux_surf Output modal velocity-space fluxes.
  */
 void gkyl_dg_vlasov_vel_flux_surf_advance(
   struct gkyl_dg_vlasov_vel_flux_surf *up, const struct gkyl_range *conf_range,
   const struct gkyl_range *phase_range, const struct gkyl_array *poisson_tensor_conf,
   const struct gkyl_array *hamil, const struct gkyl_array *qmem, const struct gkyl_array *pot_tot,
-  const struct gkyl_array *rad, const struct gkyl_array *fin, struct gkyl_array *cflrate,
-  struct gkyl_array *vel_flux_surf
+  const struct gkyl_array *rad, const struct gkyl_array *fin, struct gkyl_array *rate_surf,
+  struct gkyl_array *cflrate, struct gkyl_array *vel_flux_surf
 );
 
 /**
@@ -97,8 +100,8 @@ void gkyl_dg_vlasov_vel_flux_surf_advance_cu(
   struct gkyl_dg_vlasov_vel_flux_surf *up, const struct gkyl_range *conf_range,
   const struct gkyl_range *phase_range, const struct gkyl_array *poisson_tensor_conf,
   const struct gkyl_array *hamil, const struct gkyl_array *qmem, const struct gkyl_array *pot_tot,
-  const struct gkyl_array *rad, const struct gkyl_array *fin, struct gkyl_array *cflrate,
-  struct gkyl_array *vel_flux_surf
+  const struct gkyl_array *rad, const struct gkyl_array *fin, struct gkyl_array *rate_surf,
+  struct gkyl_array *cflrate, struct gkyl_array *vel_flux_surf
 );
 
 /**

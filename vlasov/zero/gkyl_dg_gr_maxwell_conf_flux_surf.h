@@ -7,7 +7,7 @@
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_dg_gr_maxwell_surf_and_vol_nodes.h>
-#include <gkyl_wv_gr_maxwell.h>
+#include <gkyl_maxwell_frame.h>
 
 // Object type
 typedef struct gkyl_dg_gr_maxwell_conf_flux_surf gkyl_dg_gr_maxwell_conf_flux_surf;
@@ -26,7 +26,7 @@ struct gkyl_dg_gr_maxwell_conf_flux_surf_inp {
     *theta_pole_up; // (upper edge) Default zeros, but 1 if any directions use theta-pole BC's.
   double chi; // Electric-field divergence correction speed.
   double gamma; // Magnetic-field divergence correction speed.
-  enum gkyl_wv_gr_maxwell_rp rp_type; // Riemann solver of the faces off the theta poles.
+  enum gkyl_maxwell_frame_rp rp_type; // Riemann solver off the theta poles (default: Lax).
   // Lapse, shift and spatial metric at the surface nodes (host arrays, on conf_range_ext), from
   // which the frames of the faces are built.
   const struct gkyl_range *conf_range_ext; // Extended configuration-space range.
@@ -42,7 +42,7 @@ struct gkyl_dg_gr_maxwell_conf_flux_surf_inp {
  * 
  * Here, fields are evaluated just outside/inside the cell interface. Through a face off the theta
  * poles the flux at each node is that of the Riemann solver rp_type of the GR Maxwell wave equation
- * in the orthonormal frame of the face at the node (gkyl_gr_maxwell_frame_face_flux); through a
+ * in the orthonormal frame of the face at the node (gkyl_maxwell_frame_face_flux); through a
  * theta pole it is the Lax-Friedrichs flux of the coordinate fluxes.
  * This nodal array is then converted back to a modal expansion on the *lower* surface of each cell
  * for use in the hyper_dg updater for integrating the surface terms in the DG discretization.    
@@ -75,8 +75,11 @@ struct gkyl_dg_gr_maxwell_conf_flux_surf *gkyl_dg_gr_maxwell_conf_flux_surf_cu_d
  * @param det_h Spatial metric Jacobian (Jc = det_h = sqrt(det(h_ij))) at the nodal surface points.  
  * @param field_con Input contravariant (JD,JB) field components. 
  * @param field_no_J_con Input contravariant (D,B) field components (without determinant factor Jc) Used for edges.
- * @param cflrate Input cflrate. Accumulated to from maximum alpha_v at quadrature points.  
- * @param conf_flux_surf Output modal configuration-space fluxes. 
+ * @param rate_surf Output rate of the lower face per direction, [dir], on the cell that owns the
+ *   face (the upper ghost layer owns the upper boundary faces).
+ * @param cflrate Rate, incremented in every cell, in each direction, by the larger of the rates of
+ *   its two faces.
+ * @param conf_flux_surf Output modal configuration-space fluxes.
  */
 void gkyl_dg_gr_maxwell_conf_flux_surf_advance(
   struct gkyl_dg_gr_maxwell_conf_flux_surf *up, const struct gkyl_range *conf_range,
@@ -85,7 +88,7 @@ void gkyl_dg_gr_maxwell_conf_flux_surf_advance(
   const struct gkyl_surf_and_vol_node_arrays *h_ij,
   const struct gkyl_surf_and_vol_node_arrays *h_ij_inv,
   const struct gkyl_surf_and_vol_node_arrays *det_h, const struct gkyl_array *field_con,
-  const struct gkyl_array *field_no_J_con, struct gkyl_array *cflrate,
+  const struct gkyl_array *field_no_J_con, struct gkyl_array *rate_surf, struct gkyl_array *cflrate,
   struct gkyl_array *conf_flux_surf
 );
 
@@ -99,7 +102,7 @@ void gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu(
   const struct gkyl_surf_and_vol_node_arrays *h_ij,
   const struct gkyl_surf_and_vol_node_arrays *h_ij_inv,
   const struct gkyl_surf_and_vol_node_arrays *det_h, const struct gkyl_array *field_con,
-  const struct gkyl_array *field_no_J_con, struct gkyl_array *cflrate,
+  const struct gkyl_array *field_no_J_con, struct gkyl_array *rate_surf, struct gkyl_array *cflrate,
   struct gkyl_array *conf_flux_surf
 );
 

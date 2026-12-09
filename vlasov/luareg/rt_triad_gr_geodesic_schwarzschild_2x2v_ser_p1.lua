@@ -7,7 +7,7 @@
 -- the Kerr and Schwarzschild frequencies differ by 3.5 percent. Figures of merit (serendipity p1,
 -- 12 x 24 x 6 x 6 cells): at t = 25 M the number-weighted density centroid (int x M0 dr dphi / int
 -- M0 dr dphi, cells 0.333 in r and 0.262 in phi) is at (r, phi) = (7.9845, 4.2509) against the
--- exact (8, 4.2464) after Omega t = 1.105 rad, i.e. within 0.05 cells in r and 0.017 cells in phi;
+-- exact (8, 4.2464) after Omega t = 1.105 rad, i.e. within 0.05 cells in r and 0.018 cells in phi;
 -- mass changes by +9.0e-5 through the absorbing walls.
 local Vlasov = G0.Vlasov
 

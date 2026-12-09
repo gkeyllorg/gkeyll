@@ -73,14 +73,14 @@ vm_species_collisionless_rhs_enabled(
   if (vms->model_id == GKYL_MODEL_TRIAD || vms->hamil_id == GKYL_HAMIL_PHASE) {
     gkyl_dg_vlasov_conf_flux_surf_advance(
       cls->calc_conf_flux, &app->local, &vms->local, &vms->local_ext, vms->conf_poisson_tensor_surf,
-      vms->hamil, fin, vms->cflrate, cls->conf_flux_surf
+      vms->hamil, fin, cls->conf_rate_surf, vms->cflrate, cls->conf_flux_surf
     );
   }
 
   // Compute the surface expansion of the phase space flux in velocity space.
   gkyl_dg_vlasov_vel_flux_surf_advance(
     cls->calc_vel_flux, &app->local, &vms->local, vms->conf_poisson_tensor, vms->hamil, cls->qmem,
-    cls->pot_tot, vms->rad, vms->f_no_J, vms->cflrate, cls->vel_flux_surf
+    cls->pot_tot, vms->rad, vms->f_no_J, cls->vel_rate_surf, vms->cflrate, cls->vel_flux_surf
   );
 
   gkyl_hyper_dg_advance(cls->slvr, &vms->local, fin, vms->cflrate, rhs);
@@ -249,6 +249,8 @@ vm_species_collisionless_init(
     cls->num_surf_conf_basis = gkyl_dg_vlasov_conf_flux_surf_num_surf_basis(cls->calc_conf_flux);
     cls->conf_flux_surf =
       mkarr(app->use_gpu, cdim * cls->num_surf_conf_basis, vms->local_ext.volume);
+    cls->conf_rate_surf = mkarr(app->use_gpu, cdim, vms->local_ext.volume);
+    gkyl_array_clear(cls->conf_rate_surf, 0.0);
   }
 
   // Velocity-space surface fluxes (modal surface expansion per velocity
@@ -273,6 +275,8 @@ vm_species_collisionless_init(
   cls->calc_vel_flux = gkyl_dg_vlasov_vel_flux_surf_inew(&inp_vel_flux);
   cls->num_surf_vel_basis = gkyl_dg_vlasov_vel_flux_surf_num_surf_basis(cls->calc_vel_flux);
   cls->vel_flux_surf = mkarr(app->use_gpu, vdim * cls->num_surf_vel_basis, vms->local_ext.volume);
+  cls->vel_rate_surf = mkarr(app->use_gpu, vdim, vms->local_ext.volume);
+  gkyl_array_clear(cls->vel_rate_surf, 0.0);
 
   struct gkyl_dg_vlasov_inp inp_eqn = {
     .conf_basis = &app->basis,
@@ -374,6 +378,7 @@ vm_species_collisionless_release(
   if (vms->model_id == GKYL_MODEL_TRIAD || vms->hamil_id == GKYL_HAMIL_PHASE) {
     gkyl_dg_vlasov_conf_flux_surf_release(cls->calc_conf_flux);
     gkyl_array_release(cls->conf_flux_surf);
+    gkyl_array_release(cls->conf_rate_surf);
   }
   gkyl_dg_vlasov_vel_flux_surf_release(cls->calc_vel_flux);
   gkyl_array_release(cls->qmem);
@@ -394,6 +399,7 @@ vm_species_collisionless_release(
     gkyl_array_release(cls->background_accel);
   }
   gkyl_array_release(cls->vel_flux_surf);
+  gkyl_array_release(cls->vel_rate_surf);
   gkyl_hyper_dg_release(cls->slvr);
   gkyl_dg_eqn_release(cls->eqn);
 }

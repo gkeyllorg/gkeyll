@@ -4,11 +4,11 @@
 // the gas is relativistically hot; the reference is the exact Riemann solution of the
 // Maxwell-Juttner gas.
 // The BGK target is the Maxwell-Juttner distribution with the lab-frame density, momentum and
-// energy of f (Landau matching), so the operator conserves all three: the integrated energy int
-// gamma f (the sum of the first and the last integrated-moment columns) changes by 1.2e-7 over this
-// run. Quadratic velocity maps cluster the cells at the origin of velocity space. A cubic position
-// map clusters the configuration cells at the initial discontinuity (smallest cell Lx/256, about
-// half a mean free path), which the p = 1 bases need to keep the stationary-frame temperature
+// energy of f (Landau matching), so the operator conserves all three: the integrated kinetic energy
+// int (gamma - 1) f (the last integrated-moment column) changes by 2.5e-6 of its initial value over
+// this run. Quadratic velocity maps cluster the cells at the origin of velocity space. A cubic
+// position map clusters the configuration cells at the initial discontinuity (smallest cell Lx/256,
+// about half a mean free path), which the p = 1 bases need to keep the stationary-frame temperature
 // positive through the first stage. Exact solution at t = 0.3: shock at x = 0.787, contact at
 // 0.627, post-shock lab-frame density 0.225, velocity 0.424. Measured at t = 0.3 from frame 1: the
 // post-shock lab-frame density and velocity (M0 and M1x/M0 at x = 0.707, midway between the exact

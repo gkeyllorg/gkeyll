@@ -79,6 +79,8 @@ test_vlasov_1x2v_p2_(bool use_gpu)
   fin = mkarr1(use_gpu, basis.num_basis, phaseRange_ext.volume);
   rhs = mkarr1(use_gpu, basis.num_basis, phaseRange_ext.volume);
   cflrate = mkarr1(use_gpu, 1, phaseRange_ext.volume);
+  struct gkyl_array *vel_rate_surf = mkarr1(use_gpu, vdim, phaseRange_ext.volume);
+  gkyl_array_clear(vel_rate_surf, 0.0);
   qmem = mkarr1(use_gpu, 8 * confBasis.num_basis, confRange_ext.volume);
 
   int nem = confRange_ext.volume * confBasis.num_basis;
@@ -208,7 +210,7 @@ test_vlasov_1x2v_p2_(bool use_gpu)
 
     gkyl_dg_vlasov_vel_flux_surf_advance(
       calc_vel_flux, &confRange, &phaseRange, poisson_tensor_conf, hamil, qmem, pot_tot, rad,
-      f_no_J, cflrate, vel_flux_surf
+      f_no_J, vel_rate_surf, cflrate, vel_flux_surf
     );
     gkyl_hyper_dg_advance(slvr, &phaseRange, fin, cflrate, rhs);
 
@@ -221,7 +223,7 @@ test_vlasov_1x2v_p2_(bool use_gpu)
   } else {
     cfl_ptr_h[0] = cfl_ptr[0];
   }
-  TEST_CHECK(gkyl_compare_double(cfl_ptr_h[0], 2.0994949632236742e+02, 1e-12));
+  TEST_CHECK(gkyl_compare_double(cfl_ptr_h[0], 2.3654850622265346e+02, 1e-12));
 
   // get linear index of first non-ghost cell
   // 1-indexed for interfacing with G2 Lua layer
@@ -296,6 +298,7 @@ test_vlasov_1x2v_p2_(bool use_gpu)
   gkyl_array_release(rhs);
   gkyl_array_release(rhs_h);
   gkyl_array_release(cflrate);
+  gkyl_array_release(vel_rate_surf);
   gkyl_array_release(qmem);
 
   gkyl_hyper_dg_release(slvr);
@@ -364,6 +367,8 @@ test_vlasov_2x3v_p1_(bool use_gpu)
   fin = mkarr1(use_gpu, basis.num_basis, phaseRange_ext.volume);
   rhs = mkarr1(use_gpu, basis.num_basis, phaseRange_ext.volume);
   cflrate = mkarr1(use_gpu, 1, phaseRange_ext.volume);
+  struct gkyl_array *vel_rate_surf = mkarr1(use_gpu, vdim, phaseRange_ext.volume);
+  gkyl_array_clear(vel_rate_surf, 0.0);
   qmem = mkarr1(use_gpu, 8 * confBasis.num_basis, confRange_ext.volume);
 
   int nem = confRange_ext.volume * confBasis.num_basis;
@@ -487,7 +492,7 @@ test_vlasov_2x3v_p1_(bool use_gpu)
     gkyl_array_clear(cflrate, 0.0);
     gkyl_dg_vlasov_vel_flux_surf_advance(
       calc_vel_flux, &confRange, &phaseRange, poisson_tensor_conf, hamil, qmem, pot_tot, rad,
-      f_no_J, cflrate, vel_flux_surf
+      f_no_J, vel_rate_surf, cflrate, vel_flux_surf
     );
     gkyl_hyper_dg_advance(slvr, &phaseRange, fin, cflrate, rhs);
   }
@@ -605,6 +610,7 @@ test_vlasov_2x3v_p1_(bool use_gpu)
   gkyl_array_release(rhs);
   gkyl_array_release(rhs_h);
   gkyl_array_release(cflrate);
+  gkyl_array_release(vel_rate_surf);
   gkyl_array_release(qmem);
 
   gkyl_hyper_dg_release(slvr);

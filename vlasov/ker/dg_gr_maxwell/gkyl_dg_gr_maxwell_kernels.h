@@ -2,9 +2,9 @@
 #include <math.h> 
 #include <gkyl_util.h> 
 #include <gkyl_maxwell_kernels.h> 
-#include <gkyl_gr_maxwell_frame.h> 
+#include <gkyl_maxwell_frame.h> 
 #include <gkyl_gr_metric_point.h> 
-typedef struct { double chi, gamma, K_phi, K_psi; enum gkyl_wv_gr_maxwell_rp rp_type; } gkyl_dg_gr_maxwell_inp; 
+typedef struct { double chi, gamma, K_phi, K_psi; enum gkyl_maxwell_frame_rp rp_type; } gkyl_dg_gr_maxwell_inp; 
 EXTERN_C_BEG 
 
 GKYL_CU_DH void dg_gr_maxwell_divide_Jc_1x_ser_p1(const double *J, const double *Jfields, double* GKYL_RESTRICT fields_no_J); 

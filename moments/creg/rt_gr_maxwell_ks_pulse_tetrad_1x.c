@@ -128,7 +128,7 @@ main(int argc, char **argv)
   struct gkyl_wv_eqn *gr_maxwell = gkyl_wv_gr_maxwell_inew(&(struct gkyl_wv_gr_maxwell_inp){
     .e_fact = ctx.e_fact,
     .b_fact = ctx.b_fact,
-    .rp_type = WV_GR_MAXWELL_RP_UPWIND,
+    .rp_type = WV_GR_MAXWELL_RP_ROE,
   });
 
   struct gkyl_moment_species field = {

@@ -14,7 +14,7 @@
 -- 0 modes; the total field energy also contains the oblique modes.
 -- Figures of merit (tensor p1 (hybrid), 16 x 16 x 64 cells): the field energy grows at gamma =
 -- 0.045 over t = 34-64 and saturates at t = 81; at t = 85 the electron momentum is 1.052 of its
--- initial value and the electron kinetic energy (integral of (gamma - 1) f) 1.19 (instability
+-- initial value and the electron kinetic energy (integral of (gamma - 1) f) 1.18 (instability
 -- heating); number conserved to round-off (below 1e-13).
 
 local Vlasov = G0.Vlasov

@@ -15,10 +15,10 @@
 // x = 0.707, midway between the exact contact and shock) are 0.2247 and 0.4247, and the shock,
 // where M0 crosses the midpoint between that density and the upstream 0.125, sits at x = 0.789; the
 // L1 error of the M0 cell averages against the exact solution is 0.43%. Over the run M0 and the
-// integrated energy int gamma f (the sum of the first and the last integrated-moment columns)
-// change by less than 5e-13, and the correction converges at every step with no cell dropped. The
-// DG fluid test rt_dg_sr_euler_sodshock_synge_1v_1x (p = 1, 400 cells) gives rho = 0.2037 and v =
-// 0.4243 on the post-shock plateau (exact 0.2036 and 0.4243) and an L1 error of D of 0.30%.
+// integrated kinetic energy int (gamma - 1) f (the last integrated-moment column) change by less
+// than 5e-13, and the correction converges at every step with no cell dropped. The DG fluid test
+// rt_dg_sr_euler_sodshock_synge_1v_1x (p = 1, 400 cells) gives rho = 0.2037 and v = 0.4243 on the
+// post-shock plateau (exact 0.2036 and 0.4243) and an L1 error of D of 0.30%.
 
 #include <math.h>
 #include <stdio.h>

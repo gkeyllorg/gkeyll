@@ -6,7 +6,7 @@
 -- state and the inner boundary at r = 1.8 M, inside the horizon, absorbs the inflow. The accretion
 -- rate r^2 n U^r computed from the rest-frame LTE moments must equal the exact -16 M^2 at every
 -- radius, and the profile must stay stationary over the run. Figures of merit (serendipity p2, 16 x
--- 6 x 6 x 6 cells on cubic velocity maps, 332 steps): the accretion rate r^2 n U^r from the
+-- 6 x 6 x 6 cells on cubic velocity maps, 368 steps): the accretion rate r^2 n U^r from the
 -- rest-frame LTE moments is -16.007 at t = 0 (exact -16, constant in r to 3.4e-3) and -15.96 at t =
 -- 20 M (constant to 1.7e-2); over the run the density, temperature and drift profiles change by at
 -- most 1.1e-2, 7.4e-3 and 8.3e-4 inside r = 12 M; mass changes by -1.6e-2 through the horizon

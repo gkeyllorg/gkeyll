@@ -26,7 +26,7 @@ gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu_kernel(
   const struct gkyl_surf_and_vol_node_arrays *h_ij,
   const struct gkyl_surf_and_vol_node_arrays *h_ij_inv,
   const struct gkyl_surf_and_vol_node_arrays *det_h, const struct gkyl_array *field_con,
-  const struct gkyl_array *field_no_J_con, struct gkyl_array *cflrate,
+  const struct gkyl_array *field_no_J_con, struct gkyl_array *rate_surf,
   struct gkyl_array *conf_flux_surf
 )
 {
@@ -47,7 +47,7 @@ gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu_kernel(
 
     const double *field_no_J_con_c = (const double *)gkyl_array_cfetch(field_no_J_con, cidx);
     const double *field_con_c = (const double *)gkyl_array_cfetch(field_con, cidx);
-    double *cflrate_d = (double *)gkyl_array_fetch(cflrate, cidx);
+    double *rate_surf_d = (double *)gkyl_array_fetch(rate_surf, cidx);
     double *flux = (double *)gkyl_array_fetch(conf_flux_surf, cidx);
     // Frames of the lower faces of this cell.
     const struct gkyl_gr_face_frame *frame_c =
@@ -108,7 +108,7 @@ gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu_kernel(
         field_no_J_con_l = field_no_J_con_m;
       }
 
-      cflrate_d[0] += conf_flux_surf_face(
+      rate_surf_d[dir] = conf_flux_surf_face(
         up, dir, xcC, up->conf_grid.dx, theta_pole, jacob_pos_l, jacob_pos_c, lapse_d, shift_d,
         h_ij_d, h_ij_inv_d, det_h_d, frame_c + dir * up->num_surf_nodes, field_con_l, field_con_c,
         field_no_J_con_l, field_no_J_con_c, flux
@@ -124,7 +124,7 @@ gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu_kernel(
         const double *field_no_J_con_r = (const double *)gkyl_array_cfetch(field_no_J_con, cidx_r);
         const double *field_con_r = (const double *)gkyl_array_cfetch(field_con, cidx_r);
         double *flux_r = (double *)gkyl_array_fetch(conf_flux_surf, cidx_r);
-        double *cflrate_d_r = (double *)gkyl_array_fetch(cflrate, cidx_r);
+        double *rate_surf_r = (double *)gkyl_array_fetch(rate_surf, cidx_r);
         const struct gkyl_gr_face_frame *frame_r =
           (const struct gkyl_gr_face_frame *)gkyl_array_cfetch(face_frame, cidx_r);
 
@@ -162,12 +162,37 @@ gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu_kernel(
 
         gkyl_rect_grid_cell_center(&up->conf_grid, idx_r, xcR);
         const double *jacob_pos_r = (const double *)gkyl_array_cfetch(jacob_pos, cidx_r);
-        cflrate_d_r[0] += conf_flux_surf_face(
+        rate_surf_r[dir] = conf_flux_surf_face(
           up, dir, xcR, up->conf_grid.dx, theta_pole, jacob_pos_c, jacob_pos_r, lapse_d, shift_d,
           h_ij_d, h_ij_inv_d, det_h_d, frame_r + dir * up->num_surf_nodes, field_con_c, field_con_r,
           field_no_J_con_c, field_no_J_con_r, flux_r
         );
       }
+    }
+  }
+}
+
+// A cell takes, in each direction, the larger of the rates of its two faces (its own lower face
+// and that of its upper neighbor); the rates of the directions add. One thread per cell.
+__global__ static void
+gkyl_dg_gr_maxwell_conf_flux_surf_rate_cu_kernel(
+  int cdim, struct gkyl_range range, struct gkyl_range range_ext,
+  const struct gkyl_array *rate_surf, struct gkyl_array *cflrate
+)
+{
+  int idx[GKYL_MAX_DIM], idx_up[GKYL_MAX_DIM];
+  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < range.volume;
+       linc += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&range, linc, idx);
+    long loc = gkyl_range_idx(&range_ext, idx);
+    const double *rate_lo = (const double *)gkyl_array_cfetch(rate_surf, loc);
+    double *cflrate_d = (double *)gkyl_array_fetch(cflrate, loc);
+    for (int dir = 0; dir < cdim; ++dir) {
+      gkyl_copy_int_arr(range.ndim, idx, idx_up);
+      idx_up[dir] = idx_up[dir] + 1;
+      const double *rate_up =
+        (const double *)gkyl_array_cfetch(rate_surf, gkyl_range_idx(&range_ext, idx_up));
+      cflrate_d[0] += fmax(rate_lo[dir], rate_up[dir]);
     }
   }
 }
@@ -180,7 +205,7 @@ gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu(
   const struct gkyl_surf_and_vol_node_arrays *h_ij,
   const struct gkyl_surf_and_vol_node_arrays *h_ij_inv,
   const struct gkyl_surf_and_vol_node_arrays *det_h, const struct gkyl_array *field_con,
-  const struct gkyl_array *field_no_J_con, struct gkyl_array *cflrate,
+  const struct gkyl_array *field_no_J_con, struct gkyl_array *rate_surf, struct gkyl_array *cflrate,
   struct gkyl_array *conf_flux_surf
 )
 {
@@ -189,7 +214,10 @@ gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu(
   gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu_kernel<<<nblocks, nthreads>>>(
     up->on_dev, *conf_range, *conf_range_ext, up->jacob_pos->on_dev, up->face_frame->on_dev,
     lapse->on_dev, shift->on_dev, h_ij->on_dev, h_ij_inv->on_dev, det_h->on_dev, field_con->on_dev,
-    field_no_J_con->on_dev, cflrate->on_dev, conf_flux_surf->on_dev
+    field_no_J_con->on_dev, rate_surf->on_dev, conf_flux_surf->on_dev
+  );
+  gkyl_dg_gr_maxwell_conf_flux_surf_rate_cu_kernel<<<nblocks, nthreads>>>(
+    up->cdim, *conf_range, *conf_range_ext, rate_surf->on_dev, cflrate->on_dev
   );
 }
 
@@ -271,7 +299,8 @@ gkyl_dg_gr_maxwell_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_gr_maxwell_co
   up->gr_maxwell_data.gamma = inp->gamma;
   up->gr_maxwell_data.K_phi = 0.0;
   up->gr_maxwell_data.K_psi = 0.0;
-  up->gr_maxwell_data.rp_type = inp->rp_type;
+  up->gr_maxwell_data.rp_type =
+    inp->rp_type == GKYL_MAXWELL_FRAME_RP_DEFAULT ? GKYL_MAXWELL_FRAME_RP_LAX : inp->rp_type;
   up->use_gpu = true;
 
   // Set the theta direction pole bc flags

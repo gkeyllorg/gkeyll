@@ -10,8 +10,8 @@
 -- at r = 5 M and 15 M, beyond the pericentres and apocentres of the ring's eccentric edge orbits.
 -- Figures of merit (serendipity p1, 25 x 16 x 36 cells): at t = 50 M the density n = M0 / sqrt(h),
 -- sqrt(h) = r sqrt(1 + 2M/r), differs from its initial projection by 1.8e-2 in relative L1 (int |n
--- - n_0| dr / int n_0 dr) and by at most 2.8e-2 of the peak density (pointwise); mass and energy
--- change by -6.7e-3 and -6.1e-3 at the absorbing walls.
+-- - n_0| dr / int n_0 dr) and by at most 2.8e-2 of the peak density (pointwise); mass and kinetic
+-- energy change by -6.7e-3 and -2.3e-4 at the absorbing walls.
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

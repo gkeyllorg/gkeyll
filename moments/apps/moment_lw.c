@@ -256,7 +256,7 @@ static const struct gkyl_str_int_pair iso_euler_mixture_rp_type[] =
 
 // General relativistic Maxwell Riemann problem -> enum map.
 static const struct gkyl_str_int_pair gr_maxwell_rp_type[] =
-  {{"roe", WV_GR_MAXWELL_RP_UPWIND}, {"lax", WV_GR_MAXWELL_RP_LAX}, {0, 0}};
+  {{"roe", WV_GR_MAXWELL_RP_ROE}, {"lax", WV_GR_MAXWELL_RP_LAX}, {0, 0}};
 
 // General relativistic Euler Riemann problem (ultra-relativistic equation of state) -> enum map.
 static const struct gkyl_str_int_pair gr_ultra_rel_euler_rp_type[] = {

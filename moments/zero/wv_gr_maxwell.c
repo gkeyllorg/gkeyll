@@ -3,7 +3,7 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
-#include <gkyl_gr_maxwell_frame.h>
+#include <gkyl_maxwell_frame.h>
 #include <gkyl_wave_geom.h>
 #include <gkyl_wv_gr_maxwell.h>
 
@@ -43,7 +43,7 @@ gr_maxwell_set_face_geom(
   // sqrt(gamma^ij n_i n_j), so its Euclidean length gives the factor. The area of the face is
   // taken as 1 (grid without a map).
   double inv_len =
-    gkyl_gr_maxwell_frame_inv_normal_len(geom->tau1[dir], geom->tau2[dir], geom->norm[dir]);
+    gkyl_maxwell_frame_inv_normal_len(geom->tau1[dir], geom->tau2[dir], geom->norm[dir]);
   gr_maxwell->c_phi = gr_maxwell->e_fact / inv_len;
   gr_maxwell->c_psi = gr_maxwell->b_fact / inv_len;
 }
@@ -54,7 +54,7 @@ gr_maxwell_rot_to_local(
   const double *GKYL_RESTRICT qglobal, double *GKYL_RESTRICT qlocal
 )
 {
-  gkyl_gr_maxwell_frame_rot_to_local(tau1, tau2, norm, qglobal, qlocal);
+  gkyl_maxwell_frame_rot_to_local(tau1, tau2, norm, qglobal, qlocal);
 }
 
 static inline void
@@ -63,14 +63,14 @@ gr_maxwell_rot_to_global(
   const double *GKYL_RESTRICT qlocal, double *GKYL_RESTRICT qglobal
 )
 {
-  gkyl_gr_maxwell_frame_rot_to_global(tau1, tau2, norm, qlocal, qglobal);
+  gkyl_maxwell_frame_rot_to_global(tau1, tau2, norm, qlocal, qglobal);
 }
 
 static void
 gr_maxwell_flux(const struct gkyl_wv_eqn *eqn, const double *qlocal, double *flux)
 {
   const struct wv_gr_maxwell *gr_maxwell = container_of(eqn, struct wv_gr_maxwell, eqn);
-  gkyl_gr_maxwell_frame_flux(
+  gkyl_maxwell_frame_flux(
     gr_maxwell->lenr, gr_maxwell->shift, gr_maxwell->c_phi, gr_maxwell->c_psi, qlocal, flux
   );
 }
@@ -85,10 +85,10 @@ gr_maxwell_wave_lax(
 {
   double lenr = gr_maxwell->lenr, shift_n = gr_maxwell->shift[0];
   double fl[8], fr[8];
-  gkyl_gr_maxwell_frame_flux(lenr, gr_maxwell->shift, gr_maxwell->c_phi, gr_maxwell->c_psi, ql, fl);
-  gkyl_gr_maxwell_frame_flux(lenr, gr_maxwell->shift, gr_maxwell->c_phi, gr_maxwell->c_psi, qr, fr);
+  gkyl_maxwell_frame_flux(lenr, gr_maxwell->shift, gr_maxwell->c_phi, gr_maxwell->c_psi, ql, fl);
+  gkyl_maxwell_frame_flux(lenr, gr_maxwell->shift, gr_maxwell->c_phi, gr_maxwell->c_psi, qr, fr);
   double smax =
-    gkyl_gr_maxwell_frame_max_speed(lenr, gr_maxwell->shift, gr_maxwell->c_phi, gr_maxwell->c_psi);
+    gkyl_maxwell_frame_max_speed(lenr, gr_maxwell->shift, gr_maxwell->c_phi, gr_maxwell->c_psi);
   for (int i = 0; i < 8; ++i) {
     waves[i] = 0.5 * ((qr[i] - ql[i]) - (fr[i] - fl[i]) / smax);
     waves[8 + i] = 0.5 * ((qr[i] - ql[i]) + (fr[i] - fl[i]) / smax);
@@ -150,9 +150,7 @@ gr_maxwell_wave_upwind(
   w[4] = -0.5 * vp;
   s[5] = 1.0;
 
-  return gkyl_gr_maxwell_frame_max_speed(
-    lenr, gr_maxwell->shift, gr_maxwell->c_phi, gr_maxwell->c_psi
-  );
+  return gkyl_maxwell_frame_max_speed(lenr, gr_maxwell->shift, gr_maxwell->c_phi, gr_maxwell->c_psi);
 }
 
 // States of the Riemann problem of a face next to masked (excised) cells: a masked side is
@@ -207,12 +205,12 @@ gr_maxwell_qfluct(
   const double *ql_eff, *qr_eff;
   gr_maxwell_unmasked_states(ql, qr, phil, phir, &ql_eff, &qr_eff);
   double fl[8], fr[8], fhat[8];
-  gkyl_gr_maxwell_frame_flux(lenr, gr_maxwell->shift, c_phi, c_psi, ql_eff, fl);
-  gkyl_gr_maxwell_frame_flux(lenr, gr_maxwell->shift, c_phi, c_psi, qr_eff, fr);
+  gkyl_maxwell_frame_flux(lenr, gr_maxwell->shift, c_phi, c_psi, ql_eff, fl);
+  gkyl_maxwell_frame_flux(lenr, gr_maxwell->shift, c_phi, c_psi, qr_eff, fr);
   if (gr_maxwell_use_lax(gr_maxwell, type)) {
-    gkyl_gr_maxwell_frame_lax_flux(lenr, gr_maxwell->shift, c_phi, c_psi, ql_eff, qr_eff, fhat);
+    gkyl_maxwell_frame_lax_flux(lenr, gr_maxwell->shift, c_phi, c_psi, ql_eff, qr_eff, fhat);
   } else {
-    gkyl_gr_maxwell_frame_upwind_flux(lenr, gr_maxwell->shift, c_phi, c_psi, ql_eff, qr_eff, fhat);
+    gkyl_maxwell_frame_roe_flux(lenr, gr_maxwell->shift, c_phi, c_psi, 1.0, ql_eff, qr_eff, fhat);
   }
   // A masked cell takes no fluctuation.
   double keep_l = phil < 0.0 ? 0.0 : 1.0, keep_r = phir < 0.0 ? 0.0 : 1.0;
@@ -234,7 +232,7 @@ gr_maxwell_flux_jump(
   for (int i = 0; i < 8; ++i) {
     flux_jump[i] = fr[i] - fl[i];
   }
-  return gkyl_gr_maxwell_frame_max_speed(
+  return gkyl_maxwell_frame_max_speed(
     gr_maxwell->lenr, gr_maxwell->shift, gr_maxwell->c_phi, gr_maxwell->c_psi
   );
 }
@@ -249,7 +247,7 @@ static double
 gr_maxwell_max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
 {
   const struct wv_gr_maxwell *gr_maxwell = container_of(eqn, struct wv_gr_maxwell, eqn);
-  return gkyl_gr_maxwell_frame_max_speed(
+  return gkyl_maxwell_frame_max_speed(
     gr_maxwell->lenr, gr_maxwell->shift, gr_maxwell->c_phi, gr_maxwell->c_psi
   );
 }

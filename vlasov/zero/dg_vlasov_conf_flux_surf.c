@@ -316,14 +316,15 @@ gkyl_dg_vlasov_conf_flux_surf_advance(
   struct gkyl_dg_vlasov_conf_flux_surf *up, const struct gkyl_range *conf_range,
   const struct gkyl_range *phase_range, const struct gkyl_range *phase_range_ext,
   const struct gkyl_array *poisson_tensor_conf, const struct gkyl_array *hamil,
-  const struct gkyl_array *fin, struct gkyl_array *cflrate, struct gkyl_array *conf_flux_surf
+  const struct gkyl_array *fin, struct gkyl_array *rate_surf, struct gkyl_array *cflrate,
+  struct gkyl_array *conf_flux_surf
 )
 {
 #ifdef GKYL_HAVE_CUDA
   if (gkyl_array_is_cu_dev(conf_flux_surf)) {
     return gkyl_dg_vlasov_conf_flux_surf_advance_cu(
-      up, conf_range, phase_range, phase_range_ext, poisson_tensor_conf, hamil, fin, cflrate,
-      conf_flux_surf
+      up, conf_range, phase_range, phase_range_ext, poisson_tensor_conf, hamil, fin, rate_surf,
+      cflrate, conf_flux_surf
     );
   }
 #endif
@@ -355,7 +356,7 @@ gkyl_dg_vlasov_conf_flux_surf_advance(
     gkyl_rect_grid_cell_center(&up->phase_grid, idx, xcC);
 
     const double *f_c = gkyl_array_cfetch(fin, pidx);
-    double *cflrate_d = gkyl_array_fetch(cflrate, pidx);
+    double *rate_surf_d = gkyl_array_fetch(rate_surf, pidx);
     const double *hamil_d = gkyl_array_cfetch(hamil, hidx);
     const double *poisson_tensor_conf_d = gkyl_array_cfetch(poisson_tensor_conf, cidx);
     const double *vmap_d = gkyl_array_cfetch(up->vmap, vidx);
@@ -383,7 +384,7 @@ gkyl_dg_vlasov_conf_flux_surf_advance(
       // Which face to evalute the hamiltonian / pt on
       int hamil_pt_edge = -1;
 
-      cflrate_d[0] += up->conf_flux_surf(
+      rate_surf_d[dir] = up->conf_flux_surf(
         up, dir, xcC, up->phase_grid.dx, hamil_pt_edge, vmap_d, jacob_pos_l, jacob_pos_c,
         jacob_vel_surf_d, poisson_tensor_conf_d, hamil_d, f_l, f_c, flux
       );
@@ -397,7 +398,7 @@ gkyl_dg_vlasov_conf_flux_surf_advance(
 
         const double *f_r = gkyl_array_cfetch(fin, pidx_r);
         double *flux_r = gkyl_array_fetch(conf_flux_surf, pidx_r);
-        double *cflrate_d_r = gkyl_array_fetch(cflrate, pidx_r);
+        double *rate_surf_r = gkyl_array_fetch(rate_surf, pidx_r);
 
         /* As a concequence of not having ghost cells for PT/Hamil, they are shifted here
           and evaluated in the kernels at the upper boundary +1. This is allowed by continuity of hamil/pt */
@@ -409,11 +410,26 @@ gkyl_dg_vlasov_conf_flux_surf_advance(
         // convention of the extended-range map arrays).
         long cidx_r = gkyl_range_idx(conf_range, idx_r);
         const double *jacob_pos_r = gkyl_array_cfetch(up->jacob_pos, cidx_r);
-        cflrate_d_r[0] += up->conf_flux_surf(
+        rate_surf_r[dir] = up->conf_flux_surf(
           up, dir, xcR, up->phase_grid.dx, hamil_pt_edge, vmap_d, jacob_pos_c, jacob_pos_r,
           jacob_vel_surf_d, poisson_tensor_conf_d, hamil_d, f_c, f_r, flux_r
         );
       }
+    }
+  }
+
+  // A cell takes, in each direction, the larger of the rates of its two faces (its own lower
+  // face and that of its upper neighbor); the rates of the directions add.
+  gkyl_range_iter_init(&iter, phase_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(phase_range_ext, iter.idx);
+    const double *rate_lo = gkyl_array_cfetch(rate_surf, loc);
+    double *cflrate_d = gkyl_array_fetch(cflrate, loc);
+    for (int dir = 0; dir < cdim; ++dir) {
+      gkyl_copy_int_arr(pdim, iter.idx, idx_r);
+      idx_r[dir] = idx_r[dir] + 1;
+      const double *rate_up = gkyl_array_cfetch(rate_surf, gkyl_range_idx(phase_range_ext, idx_r));
+      cflrate_d[0] += fmax(rate_lo[dir], rate_up[dir]);
     }
   }
 }

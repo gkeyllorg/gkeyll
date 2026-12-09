@@ -253,6 +253,7 @@ struct vm_field {
   struct gkyl_array *em_no_J_host; // host copy for I/O
   int num_surf_conf_nodes; // number of surface nodes at configuration-space surfaces
   struct gkyl_array *conf_flux_surf; // Modal expansions of the face fluxes of the Maxwell solve.
+  struct gkyl_array *rate_surf; // time-step rate of each lower face, [dir]
   struct gkyl_dg_gr_maxwell_conf_flux_surf
     *calc_conf_flux; // Updater for computing modal expansion of surface fluxes (conf).
 

@@ -87,8 +87,8 @@ gk_neut_species_recycle_write_flux_enabled(
   // scratch here; it is cleared at the start of every RHS evaluation).
   gkyl_dg_vlasov_conf_flux_surf_advance(
     gkns->collisionless.calc_conf_flux, &app->local, &gkns->local, &gkns->local_ext,
-    gkns->conf_poisson_tensor_surf, gkns->hamil, recyc->f_diag, gkns->cflrate,
-    gkns->collisionless.conf_flux_surf
+    gkns->conf_poisson_tensor_surf, gkns->hamil, recyc->f_diag, gkns->collisionless.conf_rate_surf,
+    gkns->cflrate, gkns->collisionless.conf_flux_surf
   );
   gkyl_boundary_flux_advance(recyc->f0_flux_slvr, recyc->f_diag, recyc->f_diag);
   gkyl_array_copy_range_to_range(
@@ -277,8 +277,8 @@ gk_neut_species_recycle_init(
   // scratch here; it is cleared at the start of every RHS evaluation).
   gkyl_dg_vlasov_conf_flux_surf_advance(
     gkns->collisionless.calc_conf_flux, &app->local, &gkns->local, &gkns->local_ext,
-    gkns->conf_poisson_tensor_surf, gkns->hamil, gkns->f1, gkns->cflrate,
-    gkns->collisionless.conf_flux_surf
+    gkns->conf_poisson_tensor_surf, gkns->hamil, gkns->f1, gkns->collisionless.conf_rate_surf,
+    gkns->cflrate, gkns->collisionless.conf_flux_surf
   );
   gkyl_boundary_flux_advance(recyc->f0_flux_slvr, gkns->f1, gkns->f1);
   recyc->unit_phase_flux_neut =
