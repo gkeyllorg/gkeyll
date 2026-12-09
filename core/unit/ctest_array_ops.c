@@ -1545,6 +1545,72 @@ test_array_copy_range_to_range_diff_range_dim_ho()
   test_array_copy_range_to_range_diff_range_dim(false);
 }
 
+static void
+test_array_copy_range_edge_cases(bool use_gpu)
+{
+  // 5D periodic aliasing (out == inp, ncomp=112) and self-copy no-op.
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(
+    &grid, 5, (double[]){0, 0, -1, -1, -1}, (double[]){1, 1, 1, 1, 1}, (int[]){4, 4, 2, 2, 2}
+  );
+  int nghost[5] = {1, 1, 0, 0, 0};
+  struct gkyl_range ext, loc, lsk, lgh, usk, ugh;
+  gkyl_create_grid_ranges(&grid, nghost, &ext, &loc);
+  struct gkyl_array *ah = mkarr(false, 112, ext.volume), *ar = mkarr(false, 112, ext.volume),
+                    *a = mkarr(use_gpu, 112, ext.volume);
+  for (size_t i = 0; i < ext.volume * 112; ++i) {
+    ((double *)ah->data)[i] = 0.25 * (double)(i + 1);
+  }
+  gkyl_array_copy(ar, ah);
+  gkyl_array_copy(a, ah);
+  for (int d = 0; d < 2; ++d) {
+    gkyl_skin_ghost_ranges(&lsk, &lgh, d, GKYL_LOWER_EDGE, &ext, nghost);
+    gkyl_skin_ghost_ranges(&usk, &ugh, d, GKYL_UPPER_EDGE, &ext, nghost);
+    gkyl_array_copy_range_to_range(ar, ar, &ugh, &lsk);
+    gkyl_array_copy_range_to_range(ar, ar, &lgh, &usk);
+    gkyl_array_copy_range_to_range(a, a, &ugh, &lsk);
+    gkyl_array_copy_range_to_range(a, a, &lgh, &usk);
+  }
+  gkyl_array_copy_range(a, a, &loc);
+  gkyl_array_copy(ah, a);
+  TEST_CHECK(memcmp(ah->data, ar->data, ext.volume * 112 * sizeof(double)) == 0);
+  gkyl_array_release(ah);
+  gkyl_array_release(ar);
+  gkyl_array_release(a);
+
+  // Shifted 3D odd-ncomp sub-range copy, ghost preservation, and empty-range no-op.
+  struct gkyl_range s_ext, s_sub, d_ext, d_sub, emp;
+  gkyl_range_init(&s_ext, 3, (int[]){13, 27, 5}, (int[]){17, 33, 8});
+  gkyl_sub_range_init(&s_sub, &s_ext, (int[]){14, 28, 6}, (int[]){16, 32, 7});
+  gkyl_range_init(&d_ext, 3, (int[]){3, 4, 1}, (int[]){8, 10, 4});
+  gkyl_sub_range_init(&d_sub, &d_ext, (int[]){5, 5, 2}, (int[]){7, 9, 3});
+  gkyl_sub_range_init(&emp, &s_ext, (int[]){14, 28, 6}, (int[]){13, 32, 7});
+  struct gkyl_array *sh = mkarr(false, 3, s_ext.volume), *s = mkarr(use_gpu, 3, s_ext.volume),
+                    *dr = mkarr(false, 3, d_ext.volume), *dh = mkarr(false, 3, d_ext.volume),
+                    *d = mkarr(use_gpu, 3, d_ext.volume);
+  for (size_t i = 0; i < s_ext.volume * 3; ++i) {
+    ((double *)sh->data)[i] = 1.25 + 0.5 * (double)i;
+  }
+  gkyl_array_clear(dr, 888.75);
+  gkyl_array_clear(d, 888.75);
+  gkyl_array_copy(s, sh);
+  gkyl_array_copy_range_to_range(d, s, &emp, &emp);
+  gkyl_array_copy_range_to_range(dr, sh, &d_sub, &s_sub);
+  gkyl_array_copy_range_to_range(d, s, &d_sub, &s_sub);
+  gkyl_array_copy(dh, d);
+  TEST_CHECK(memcmp(dh->data, dr->data, d_ext.volume * 3 * sizeof(double)) == 0);
+  struct gkyl_array *rel[] = {sh, s, dr, dh, d};
+  for (int i = 0; i < 5; ++i) {
+    gkyl_array_release(rel[i]);
+  }
+}
+
+void
+test_array_copy_range_edge_cases_ho()
+{
+  test_array_copy_range_edge_cases(false);
+}
+
 void
 test_array_min_by_cell_ho()
 {
@@ -2732,6 +2798,12 @@ test_array_copy_range_to_range_diff_range_dim_dev()
 }
 
 void
+test_array_copy_range_edge_cases_dev()
+{
+  test_array_copy_range_edge_cases(true);
+}
+
+void
 test_array_min_by_cell_dev()
 {
   test_array_min_by_cell(true);
@@ -2796,6 +2868,7 @@ TEST_LIST = {
   {"array_copy_range_ho", test_array_copy_range_ho},
   {"array_copy_split_ho", test_array_copy_split_ho},
   {"array_copy_range_to_range_diff_range_dim_ho", test_array_copy_range_to_range_diff_range_dim_ho},
+  {"array_copy_range_edge_cases_ho", test_array_copy_range_edge_cases_ho},
   {"array_new_meta", test_array_new_meta},
   {"array_clear_basic", test_array_clear_basic},
   {"array_scale_basic", test_array_scale_basic},
@@ -2833,6 +2906,7 @@ TEST_LIST = {
   {"array_copy_range_dev", test_array_copy_range_dev},
   {"array_copy_range_to_range_diff_range_dim_dev", test_array_copy_range_to_range_diff_range_dim_dev
   },
+  {"array_copy_range_edge_cases_dev", test_array_copy_range_edge_cases_dev},
   {"array_comp_op_dev", test_array_comp_op_dev},
   {"array_randomize_dev", test_array_randomize_dev},
 #endif

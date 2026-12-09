@@ -21,8 +21,9 @@ gkyl_mom_calc_advance_cu_ker(
   double xc[GKYL_MAX_DIM];
   int pidx[GKYL_MAX_DIM], cidx[GKYL_MAX_CDIM];
 
-  for (unsigned long tid = threadIdx.x + blockIdx.x * blockDim.x; tid < phase_range.volume;
-       tid += blockDim.x * gridDim.x) {
+  for (unsigned long tid =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       tid < phase_range.volume; tid += (unsigned long)blockDim.x * (unsigned long)gridDim.x) {
     gkyl_sub_range_inv_idx(&phase_range, tid, pidx);
     gkyl_rect_grid_cell_center(&mcalc->grid, pidx, xc);
 
@@ -56,8 +57,8 @@ gkyl_mom_calc_advance_cu_ker(
 #include <gkyl_mom_calc_deterministic_priv.h>
 #endif
 
-void
-gkyl_mom_calc_advance_cu(
+static void
+mom_calc_advance_generic_cu(
   const gkyl_mom_calc *mcalc, const struct gkyl_range *phase_range,
   const struct gkyl_range *conf_range, const struct gkyl_array *GKYL_RESTRICT fin,
   struct gkyl_array *GKYL_RESTRICT mout
@@ -89,27 +90,53 @@ gkyl_mom_calc_advance_cu(
   for (long start = 0; start < conf_range->volume; start += batch_conf) {
     long count = conf_range->volume - start < batch_conf ? conf_range->volume - start : batch_conf;
     long segments = count * ncomp;
-    mom_calc_partial_cu_ker<<<count * num_tiles, MOM_CALC_TILE_SIZE>>>(
+    mom_calc_partial_cu_ker<<<count * num_tiles, MOM_CALC_TILE_SIZE, 0, gkyl_cu_active_stream()>>>(
       mcalc->on_dev, *phase_range, *conf_range, fin->on_dev, buffer->partial_dev, start, num_tiles,
       num_vel, ncomp
     );
-    mom_calc_finish_cu_ker<<<segments, MOM_CALC_TILE_SIZE>>>(
+    mom_calc_finish_cu_ker<<<segments, MOM_CALC_TILE_SIZE, 0, gkyl_cu_active_stream()>>>(
       *conf_range, mout->on_dev, buffer->partial_dev, start, num_tiles, ncomp
     );
   }
 #else
   int nblocks = phase_range->nblocks, nthreads = phase_range->nthreads;
   gkyl_array_clear_range(mout, 0.0, conf_range);
-  gkyl_mom_calc_advance_cu_ker<<<nblocks, nthreads>>>(
+  if (phase_range->volume == 0) {
+    return;
+  }
+  gkyl_mom_calc_advance_cu_ker<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     mcalc->on_dev, *phase_range, *conf_range, fin->on_dev, mout->on_dev
   );
 #endif
 }
 
+void
+gkyl_mom_calc_advance_cu(
+  const gkyl_mom_calc *mcalc, const struct gkyl_range *phase_range,
+  const struct gkyl_range *conf_range, const struct gkyl_array *GKYL_RESTRICT fin,
+  struct gkyl_array *GKYL_RESTRICT mout
+)
+{
+#ifndef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  if (mcalc->advance_cu) {
+    mcalc->advance_cu(mcalc, phase_range, conf_range, fin, mout);
+    return;
+  }
+#endif
+  mom_calc_advance_generic_cu(mcalc, phase_range, conf_range, fin, mout);
+}
+
+bool
+gkyl_mom_calc_is_fast_cu(const struct gkyl_mom_calc *calc)
+{
+  return calc != nullptr && calc->advance_cu != nullptr &&
+         calc->advance_cu != mom_calc_advance_generic_cu;
+}
+
 gkyl_mom_calc *
 gkyl_mom_calc_cu_dev_new(const struct gkyl_rect_grid *grid, const struct gkyl_mom_type *momt)
 {
-  gkyl_mom_calc *up = (gkyl_mom_calc *)gkyl_malloc(sizeof(gkyl_mom_calc));
+  gkyl_mom_calc *up = (gkyl_mom_calc *)gkyl_calloc(1, sizeof(gkyl_mom_calc));
   up->grid = *grid;
 
   struct gkyl_mom_type *mt = gkyl_mom_type_acquire(momt);
@@ -121,6 +148,7 @@ gkyl_mom_calc_cu_dev_new(const struct gkyl_rect_grid *grid, const struct gkyl_mo
   up->buffer = (gkyl_mom_calc_buffer *)gkyl_malloc(sizeof(gkyl_mom_calc_buffer));
   *up->buffer = {};
 #endif
+  up->advance_cu = 0; // host callback must not be copied to device
 
   gkyl_mom_calc *up_cu = (gkyl_mom_calc *)gkyl_cu_malloc(sizeof(gkyl_mom_calc));
   gkyl_cu_memcpy(up_cu, up, sizeof(gkyl_mom_calc), GKYL_CU_MEMCPY_H2D);
@@ -128,6 +156,12 @@ gkyl_mom_calc_cu_dev_new(const struct gkyl_rect_grid *grid, const struct gkyl_mo
   up->momt = mt; // host portion of struct should have host copy
   up->on_dev = up_cu; // host pointer
   up->use_gpu = true;
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  up->advance_cu = mom_calc_advance_generic_cu;
+#else
+  mom_calc_advance_cu_t fast = gkyl_mom_calc_select_fast_cu(mt);
+  up->advance_cu = fast ? fast : mom_calc_advance_generic_cu;
+#endif
 
   return up;
 }

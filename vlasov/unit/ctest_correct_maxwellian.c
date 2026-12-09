@@ -1,4 +1,5 @@
 #include <acutest.h>
+#include <string.h>
 
 #include <gkyl_array.h>
 #include <gkyl_array_ops.h>
@@ -254,8 +255,22 @@ test_1x1v(int poly_order, bool use_gpu)
     m2_n_corr_only, 1.0, moms, (vdim + 1) * confBasis.num_basis, &confLocal
   );
 
+  // A correction updater sharing the projection updater (built from the same inputs)
+  // gives the same distribution, bit for bit.
+  struct gkyl_array *distf_sh = mkarr(basis.num_basis, local_ext.volume);
+  struct gkyl_array *moms_sh = mkarr(moms->ncomp, moms->size);
+  gkyl_array_copy(distf_sh, distf);
+  gkyl_array_copy(moms_sh, moms);
+  inp.proj_lte = proj_lte;
+  gkyl_vlasov_lte_correct *corr_sh = gkyl_vlasov_lte_correct_inew(&inp);
+  gkyl_vlasov_lte_correct_all_moments(corr_sh, distf_sh, moms_sh, &local, &confLocal);
+  gkyl_vlasov_lte_correct_release(corr_sh);
+
   struct gkyl_vlasov_lte_correct_status stat_corr =
     gkyl_vlasov_lte_correct_all_moments(corr_lte, distf, moms, &local, &confLocal);
+  TEST_CHECK(0 == memcmp(distf->data, distf_sh->data, distf->esznc * distf->size));
+  gkyl_array_release(distf_sh);
+  gkyl_array_release(moms_sh);
 
   // Moments computed from all-moment-corrected LTE distribution function
   gkyl_vlasov_lte_moments_advance(lte_moms, &local, &confLocal, distf, moms);
@@ -337,8 +352,158 @@ test_correct_maxwellian_1x1v_p2_ho()
   test_1x1v(2, false);
 }
 
+#ifdef GKYL_HAVE_CUDA
+static void
+eval_moms_2x3v(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  double x = xn[0], y = xn[1];
+  fout[0] = 1.0 + 0.2 * cos(x) * sin(y);
+  fout[1] = 0.3 + 0.1 * x;
+  fout[2] = -0.2 + 0.05 * y;
+  fout[3] = 0.1;
+  fout[4] = 1.0 + 0.1 * sin(x + y);
+}
+
+static void
+check_lte_proj_2x3v_quad(enum gkyl_quad_type quad_type)
+{
+  double lo[5] = {0.0, 0.0, -4.0, -4.0, -4.0}, up[5] = {2.0, 3.0, 4.0, 4.0, 4.0};
+  int cells[5] = {2, 2, 4, 4, 4};
+  struct gkyl_rect_grid pgrid, cgrid, vgrid;
+  gkyl_rect_grid_init(&pgrid, 5, lo, up, cells);
+  gkyl_rect_grid_init(&cgrid, 2, lo, up, cells);
+  gkyl_rect_grid_init(&vgrid, 3, lo + 2, up + 2, cells + 2);
+  struct gkyl_basis pb, cb, vb;
+  gkyl_cart_modal_serendip(&pb, 5, 2);
+  gkyl_cart_modal_serendip(&cb, 2, 2);
+  gkyl_cart_modal_serendip(&vb, 3, 2);
+  struct gkyl_range pr, pr_ext, cr, cr_ext, vr, vr_ext;
+  gkyl_create_grid_ranges(&pgrid, (int[]){1, 1, 0, 0, 0}, &pr_ext, &pr);
+  gkyl_create_grid_ranges(&cgrid, (int[]){1, 1}, &cr_ext, &cr);
+  gkyl_create_grid_ranges(&vgrid, (int[]){0, 0, 0}, &vr_ext, &vr);
+
+  struct gkyl_array *moms_h = mkarr(5 * cb.num_basis, cr_ext.volume);
+  gkyl_proj_on_basis *pm = gkyl_proj_on_basis_new(&cgrid, &cb, 3, 5, eval_moms_2x3v, 0);
+  gkyl_proj_on_basis_advance(pm, 0.0, &cr, moms_h);
+  gkyl_proj_on_basis_release(pm);
+
+  struct gkyl_vlasov_velocity_map_inp vinp[GKYL_MAX_CDIM] = {0};
+  struct gkyl_vlasov_velocity_map *vm_h =
+    gkyl_vlasov_velocity_map_new(&vgrid, &vr, &vb, vinp, false, false);
+  struct gkyl_vlasov_velocity_map *vm_d =
+    gkyl_vlasov_velocity_map_new(&vgrid, &vr, &vb, vinp, false, true);
+  struct gkyl_array *ham_h = mkarr(vb.num_basis, vr.volume);
+  struct gkyl_array *ginv_h = mkarr(vb.num_basis, vr.volume);
+  gkyl_dg_vlasov_calc_hamil(&vgrid, &vb, &vr, GKYL_MODEL_DEFAULT, vm_h, ham_h, ginv_h, false);
+
+  struct gkyl_array *ham_d = gkyl_array_cu_dev_new(GKYL_DOUBLE, ham_h->ncomp, ham_h->size);
+  struct gkyl_array *moms_d = gkyl_array_cu_dev_new(GKYL_DOUBLE, moms_h->ncomp, moms_h->size);
+  gkyl_array_copy(ham_d, ham_h);
+  gkyl_array_copy(moms_d, moms_h);
+
+  struct gkyl_array *f_cpu = mkarr(pb.num_basis, pr_ext.volume);
+  struct gkyl_array *f_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, pb.num_basis, pr_ext.volume);
+  struct gkyl_array *f_gpu = mkarr(pb.num_basis, pr_ext.volume);
+
+  struct gkyl_vlasov_lte_proj_on_basis_inp pinp = {
+    .phase_grid = &pgrid,
+    .vel_grid = &vgrid,
+    .conf_basis = &cb,
+    .vel_basis = &vb,
+    .phase_basis = &pb,
+    .conf_range = &cr,
+    .conf_range_ext = &cr_ext,
+    .vel_range = &vr,
+    .phase_range = &pr,
+    .vel_map = vm_h,
+    .hamil = ham_h,
+    .hamil_range = &vr,
+    .model_id = GKYL_MODEL_DEFAULT,
+    .hamil_id = gkyl_hamil_id_from_model_id(GKYL_MODEL_DEFAULT),
+    .quad_type = quad_type,
+    .use_gpu = false,
+  };
+  gkyl_vlasov_lte_proj_on_basis *up_h = gkyl_vlasov_lte_proj_on_basis_inew(&pinp);
+  gkyl_vlasov_lte_proj_on_basis_advance(up_h, &pr, &cr, moms_h, f_cpu);
+  gkyl_vlasov_lte_proj_on_basis_release(up_h);
+
+  pinp.vel_map = vm_d;
+  pinp.hamil = ham_d;
+  pinp.use_gpu = true;
+  pinp.disable_fused_kernel = false;
+  gkyl_vlasov_lte_proj_on_basis *up_d = gkyl_vlasov_lte_proj_on_basis_inew(&pinp);
+  gkyl_vlasov_lte_proj_on_basis_advance(up_d, &pr, &cr, moms_d, f_dev);
+  gkyl_array_copy(f_gpu, f_dev);
+
+  double dmax = 0.0, bmax = 0.0;
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, &pr);
+  while (gkyl_range_iter_next(&it)) {
+    long loc = gkyl_range_idx(&pr, it.idx);
+    const double *a = gkyl_array_cfetch(f_gpu, loc), *b = gkyl_array_cfetch(f_cpu, loc);
+    for (int k = 0; k < pb.num_basis; ++k) {
+      dmax = fmax(dmax, fabs(a[k] - b[k]));
+      bmax = fmax(bmax, fabs(b[k]));
+    }
+  }
+  TEST_CHECK(bmax > 0.0 && dmax / bmax < 1e-12);
+
+  // Also verify GPU LTE moment correction with borrowed proj_lte matches CPU.
+  struct gkyl_vlasov_lte_correct_inp cinp = {
+    .phase_grid = &pgrid,
+    .vel_grid = &vgrid,
+    .conf_basis = &cb,
+    .vel_basis = &vb,
+    .phase_basis = &pb,
+    .conf_range = &cr,
+    .conf_range_ext = &cr_ext,
+    .vel_range = &vr,
+    .phase_range = &pr,
+    .vel_map = vm_d,
+    .hamil = ham_d,
+    .hamil_range = &vr,
+    .model_id = GKYL_MODEL_DEFAULT,
+    .hamil_id = gkyl_hamil_id_from_model_id(GKYL_MODEL_DEFAULT),
+    .quad_type = quad_type,
+    .proj_lte = up_d,
+    .use_gpu = true,
+    .max_iter = 20,
+    .eps = 1e-11,
+  };
+  if (quad_type == GKYL_GAUSS_QUAD) {
+    gkyl_vlasov_lte_correct *corr_d = gkyl_vlasov_lte_correct_inew(&cinp);
+    struct gkyl_vlasov_lte_correct_status st_d =
+      gkyl_vlasov_lte_correct_all_moments(corr_d, f_dev, moms_d, &pr, &cr);
+    TEST_CHECK(st_d.iter_converged == 0);
+    gkyl_vlasov_lte_correct_release(corr_d);
+  }
+
+  gkyl_vlasov_lte_proj_on_basis_release(up_d);
+  gkyl_array_release(f_gpu);
+  gkyl_array_release(f_dev);
+  gkyl_array_release(f_cpu);
+  gkyl_array_release(moms_d);
+  gkyl_array_release(ham_d);
+  gkyl_array_release(ginv_h);
+  gkyl_array_release(ham_h);
+  gkyl_array_release(moms_h);
+  gkyl_vlasov_velocity_map_release(vm_d);
+  gkyl_vlasov_velocity_map_release(vm_h);
+}
+
+void
+test_correct_maxwellian_lte_2x3v_dev(void)
+{
+  check_lte_proj_2x3v_quad(GKYL_GAUSS_QUAD);
+  check_lte_proj_2x3v_quad(GKYL_POSITIVITY_QUAD);
+}
+#endif
+
 TEST_LIST = {
   {"test_correct_maxwellian_1x1v_p1_ho", test_correct_maxwellian_1x1v_p1_ho},
   {"test_correct_maxwellian_1x1v_p2_ho", test_correct_maxwellian_1x1v_p2_ho},
+#ifdef GKYL_HAVE_CUDA
+  {"test_correct_maxwellian_lte_2x3v_dev", test_correct_maxwellian_lte_2x3v_dev},
+#endif
   {NULL, NULL}
 };

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <gkyl_eqn_type.h>
 #include <gkyl_mom_type.h>
 #include <gkyl_rect_grid.h>
 
@@ -7,6 +8,18 @@ typedef struct {
   double *partial_dev;
   size_t partial_bytes;
 } gkyl_mom_calc_bcorr_buffer;
+
+struct gkyl_array;
+struct gkyl_range;
+struct gkyl_mom_calc_bcorr;
+
+// GPU launch of the boundary corrections at velocity edge edge, added to out on the edge's slab
+// vel_rng of the phase-space range (conf_rng is the configuration-space range of out).
+typedef void (*mom_calc_bcorr_edge_advance_cu_t)(
+  const struct gkyl_mom_calc_bcorr *bcorr, enum gkyl_vel_edge edge,
+  const struct gkyl_range *conf_rng, const struct gkyl_range *vel_rng, const struct gkyl_array *fin,
+  struct gkyl_array *out
+);
 
 struct gkyl_mom_calc_bcorr {
   struct gkyl_rect_grid grid; // grid object
@@ -20,6 +33,11 @@ struct gkyl_mom_calc_bcorr {
 
   uint32_t flags;
   struct gkyl_mom_calc_bcorr *on_dev;
+#ifdef GKYL_HAVE_CUDA
+  // Edge launch of a GPU updater, chosen at creation: the generic kernel unless a solver installs
+  // a specialized one. Host-only: null in the device copy, not set in a host updater.
+  mom_calc_bcorr_edge_advance_cu_t edge_advance_cu;
+#endif
 };
 
 #ifdef GKYL_HAVE_CUDA

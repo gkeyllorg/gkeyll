@@ -45,6 +45,9 @@ struct gkyl_vlasov_lte_proj_on_basis_inp {
   bool use_gpu; // bool for gpu useage
 
   enum gkyl_quad_type quad_type;
+  // Optional (testing): on the GPU, use the generic projection also where a fused kernel
+  // exists (non-relativistic 2x3v p=2).
+  bool disable_fused_kernel;
 };
 
 /**

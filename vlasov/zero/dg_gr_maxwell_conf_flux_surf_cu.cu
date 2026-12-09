@@ -33,12 +33,14 @@ gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu_kernel(
   int cdim = up->cdim;
   int idx[GKYL_MAX_DIM], idx_l[GKYL_MAX_DIM], idx_r[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
-    gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
+    gkyl_sub_range_inv_idx(&conf_range, (long)linc1, idx);
     long cidx = gkyl_range_idx(&conf_range, idx);
 
     // Grab the cell center location for NC bracket calculation
@@ -162,9 +164,25 @@ gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu(
   struct gkyl_array *conf_flux_surf
 )
 {
-  int nblocks = conf_range->nblocks;
-  int nthreads = conf_range->nthreads;
-  gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu_kernel<<<nblocks, nthreads>>>(
+  if (!up || !conf_range || conf_range->volume <= 0 || !conf_range_ext ||
+      conf_range_ext->volume <= 0) {
+    return; // empty range: nothing to compute
+  }
+
+  if (gkyl_dg_gr_maxwell_conf_flux_surf_has_fast_cu(up->b_type, up->cdim, up->poly_order)) {
+    // Self-contained non-RDC path (no device function pointers).
+    return gkyl_dg_gr_maxwell_conf_flux_surf_advance_fast_cu(
+      up, conf_range, conf_range_ext, lapse, shift, h_ij, h_ij_inv, det_h, field_con,
+      field_no_J_con, cflrate, conf_flux_surf
+    );
+  }
+
+  int nthreads = (conf_range->nthreads > 0 && conf_range->nthreads <= 1024) ?
+                   conf_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(conf_range->volume, nthreads, 65535);
+  gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu_kernel<<<
+    nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, *conf_range_ext, up->jacob_pos->on_dev, lapse->on_dev, shift->on_dev,
     h_ij->on_dev, h_ij_inv->on_dev, det_h->on_dev, field_con->on_dev, field_no_J_con->on_dev,
     cflrate->on_dev, conf_flux_surf->on_dev
@@ -232,6 +250,8 @@ gkyl_dg_gr_maxwell_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_gr_maxwell_co
 
   up->conf_grid = *inp->conf_grid;
   up->cdim = cdim;
+  up->b_type = inp->conf_basis->b_type;
+  up->poly_order = poly_order;
   // Position map: acquired for lifetime safety; device pointer unpacked at
   // launch from the borrowed host-side array object.
   assert(inp->pos_map);
@@ -257,7 +277,7 @@ gkyl_dg_gr_maxwell_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_gr_maxwell_co
     (struct gkyl_dg_gr_maxwell_conf_flux_surf *)gkyl_cu_malloc(sizeof(*up_cu));
   gkyl_cu_memcpy(up_cu, up, sizeof(gkyl_dg_gr_maxwell_conf_flux_surf), GKYL_CU_MEMCPY_H2D);
 
-  gkyl_dg_gr_maxwell_conf_flux_surf_set_cu_dev_ptrs<<<1, 1>>>(
+  gkyl_dg_gr_maxwell_conf_flux_surf_set_cu_dev_ptrs<<<1, 1, 0, gkyl_cu_active_stream()>>>(
     up_cu, inp->conf_basis->b_type, cdim, poly_order, inp->field_id
   );
 

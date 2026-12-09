@@ -77,10 +77,6 @@ struct vm_field {
     gkyl_vlasov_app *app, struct vm_field *field, struct gkyl_array *out, double c1,
     const struct gkyl_array *arr1, double c2, const struct gkyl_array *arr2
   );
-  void (*copy_range_func)(
-    gkyl_vlasov_app *app, struct vm_field *field, struct gkyl_array *out,
-    const struct gkyl_array *inp
-  );
   void (*apply_ic_func)(
     gkyl_vlasov_app *app, struct vm_field *field, const struct gkyl_array *fin[], double t0
   );
@@ -125,7 +121,11 @@ struct vm_field {
       struct gkyl_array *sigma; // resistive layer for damping EM fields
       struct gkyl_array *sigmaEM; // resistivity*E/B for incrementing onto RHS
 
-      gkyl_hyper_dg *slvr; // Maxwell solver
+      gkyl_hyper_dg *slvr; // Maxwell solver (NULL when direct serendipity p2 CUDA path is active)
+      bool use_direct_maxwell_ser_p2; // Direct non-RDC CUDA solver for 1x/2x/3x serendipity p2 E_B
+      double light_speed; // Speed of light c = 1/sqrt(epsilon0*mu0)
+      double elc_error_speed_factor; // Electric divergence cleaning speed factor
+      double mgn_error_speed_factor; // Magnetic divergence cleaning speed factor
 
       bool limit_em; // boolean for whether or not we are limiting EM fields
       struct gkyl_dg_calc_em_vars *calc_em_vars; // Updater to limit EM fields
@@ -233,7 +233,7 @@ double vlasov_field_update(
 
 /**
  * Combine RK stages of the field state, out = c1*arr1 + c2*arr2 (no-op for
- * Vlasov-Poisson).
+ * Vlasov-Poisson). out may alias arr1 but not arr2.
  *
  * @param app Vlasov app object
  * @param out Output array
@@ -245,17 +245,6 @@ double vlasov_field_update(
 void vlasov_field_combine(
   gkyl_vlasov_app *app, struct gkyl_array *out, double c1, const struct gkyl_array *arr1, double c2,
   const struct gkyl_array *arr2
-);
-
-/**
- * Copy the field state, out = inp (no-op for Vlasov-Poisson).
- *
- * @param app Vlasov app object
- * @param out Output array
- * @param inp Input array
- */
-void vlasov_field_copy_range(
-  gkyl_vlasov_app *app, struct gkyl_array *out, const struct gkyl_array *inp
 );
 
 /**
@@ -537,18 +526,6 @@ void vm_field_combine(
 );
 
 /**
- * Copy the field state (out = inp).
- *
- * @param app Vlasov app object
- * @param field Pointer to field
- * @param out On output, a copy of inp
- * @param inp Field array to copy
- */
-void vm_field_copy_range(
-  gkyl_vlasov_app *app, struct vm_field *field, struct gkyl_array *out, const struct gkyl_array *inp
-);
-
-/**
  * Apply BCs to field
  *
  * @param app Vlasov app object
@@ -720,13 +697,6 @@ void vp_field_complete_update(
 void vp_field_combine(
   gkyl_vlasov_app *app, struct vm_field *field, struct gkyl_array *out, double c1,
   const struct gkyl_array *arr1, double c2, const struct gkyl_array *arr2
-);
-
-/**
- * Copy the field state. No-op for Vlasov-Poisson.
- */
-void vp_field_copy_range(
-  gkyl_vlasov_app *app, struct vm_field *field, struct gkyl_array *out, const struct gkyl_array *inp
 );
 
 /**

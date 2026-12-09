@@ -381,6 +381,13 @@ gkyl_multib_comm_conn_array_transfer(
   struct gkyl_array **arr_send, struct gkyl_array **arr_recv
 )
 {
+  // Drain any pending split halo sync before reusing comm's shared send/recv
+  // buffers and request handles.
+  int werr = gkyl_comm_array_sync_wait(comm);
+  if (werr) {
+    return werr;
+  }
+
   int err;
   if (strcmp(comm->id, "null_comm") == 0) {
     err = gkyl_multib_comm_conn_array_transfer_null(

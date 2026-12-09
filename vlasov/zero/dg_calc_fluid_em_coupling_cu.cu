@@ -26,8 +26,9 @@ gkyl_dg_calc_fluid_em_coupling_set_one_fluid_cu_kernel(
   const double *app_accels[GKYL_MAX_SPECIES];
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < conf_range.volume; linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -43,8 +44,10 @@ gkyl_dg_calc_fluid_em_coupling_set_one_fluid_cu_kernel(
     const double *app_current_d = (const double *)gkyl_array_cfetch(app_current, loc);
     double *em_d = (double *)gkyl_array_fetch(em, loc);
 
+    struct gkyl_nmat As_cell = gkyl_nmat_view_at(As, (size_t)linc1);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(xs, (size_t)linc1);
     up->fluid_em_coupling_set(
-      linc1, up->num_fluids, up->qbym, up->epsilon0, dt, As, xs, app_accels, ext_em_d,
+      0, up->num_fluids, up->qbym, up->epsilon0, dt, &As_cell, &xs_cell, app_accels, ext_em_d,
       app_current_d, fluids, em_d
     );
   }
@@ -60,8 +63,9 @@ gkyl_dg_calc_fluid_em_coupling_copy_one_fluid_cu_kernel(
   double *fluids[GKYL_MAX_SPECIES];
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < conf_range.volume; linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -74,7 +78,8 @@ gkyl_dg_calc_fluid_em_coupling_copy_one_fluid_cu_kernel(
     fluids[0] = (double *)gkyl_array_fetch(fluid, loc);
     double *em_d = (double *)gkyl_array_fetch(em, loc);
 
-    up->fluid_em_coupling_copy(linc1, up->num_fluids, up->qbym, up->epsilon0, xs, fluids, em_d);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(xs, (size_t)linc1);
+    up->fluid_em_coupling_copy(0, up->num_fluids, up->qbym, up->epsilon0, &xs_cell, fluids, em_d);
   }
 }
 
@@ -92,8 +97,9 @@ gkyl_dg_calc_fluid_em_coupling_set_two_fluids_cu_kernel(
   const double *app_accels[GKYL_MAX_SPECIES];
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < conf_range.volume; linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -111,8 +117,10 @@ gkyl_dg_calc_fluid_em_coupling_set_two_fluids_cu_kernel(
     const double *app_current_d = (const double *)gkyl_array_cfetch(app_current, loc);
     double *em_d = (double *)gkyl_array_fetch(em, loc);
 
+    struct gkyl_nmat As_cell = gkyl_nmat_view_at(As, (size_t)linc1);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(xs, (size_t)linc1);
     up->fluid_em_coupling_set(
-      linc1, up->num_fluids, up->qbym, up->epsilon0, dt, As, xs, app_accels, ext_em_d,
+      0, up->num_fluids, up->qbym, up->epsilon0, dt, &As_cell, &xs_cell, app_accels, ext_em_d,
       app_current_d, fluids, em_d
     );
   }
@@ -128,8 +136,9 @@ gkyl_dg_calc_fluid_em_coupling_copy_two_fluids_cu_kernel(
   double *fluids[GKYL_MAX_SPECIES];
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < conf_range.volume; linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -143,7 +152,8 @@ gkyl_dg_calc_fluid_em_coupling_copy_two_fluids_cu_kernel(
     fluids[1] = (double *)gkyl_array_fetch(fluid_2, loc);
     double *em_d = (double *)gkyl_array_fetch(em, loc);
 
-    up->fluid_em_coupling_copy(linc1, up->num_fluids, up->qbym, up->epsilon0, xs, fluids, em_d);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(xs, (size_t)linc1);
+    up->fluid_em_coupling_copy(0, up->num_fluids, up->qbym, up->epsilon0, &xs_cell, fluids, em_d);
   }
 }
 
@@ -160,34 +170,43 @@ gkyl_dg_calc_fluid_em_coupling_advance_cu(
 
   int num_fluids = up->num_fluids;
 
-  if (num_fluids == 1) {
-    gkyl_dg_calc_fluid_em_coupling_set_one_fluid_cu_kernel<<<
-      conf_range.nblocks, conf_range.nthreads>>>(
-      up->on_dev, up->As->on_dev, up->xs->on_dev, conf_range, dt, app_accel[0]->on_dev,
-      ext_em->on_dev, app_current->on_dev, fluid[0]->on_dev, em->on_dev
-    );
-  } else if (num_fluids == 2) {
-    gkyl_dg_calc_fluid_em_coupling_set_two_fluids_cu_kernel<<<
-      conf_range.nblocks, conf_range.nthreads>>>(
-      up->on_dev, up->As->on_dev, up->xs->on_dev, conf_range, dt, app_accel[0]->on_dev,
-      app_accel[1]->on_dev, ext_em->on_dev, app_current->on_dev, fluid[0]->on_dev, fluid[1]->on_dev,
-      em->on_dev
-    );
+  bool fast_set =
+    gkyl_dg_calc_fluid_em_coupling_set_fast_cu(up, dt, app_accel, ext_em, app_current, fluid, em);
+
+  if (!fast_set) {
+    if (num_fluids == 1) {
+      gkyl_dg_calc_fluid_em_coupling_set_one_fluid_cu_kernel<<<
+        conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
+        up->on_dev, up->As->on_dev, up->xs->on_dev, conf_range, dt, app_accel[0]->on_dev,
+        ext_em->on_dev, app_current->on_dev, fluid[0]->on_dev, em->on_dev
+      );
+    } else if (num_fluids == 2) {
+      gkyl_dg_calc_fluid_em_coupling_set_two_fluids_cu_kernel<<<
+        conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
+        up->on_dev, up->As->on_dev, up->xs->on_dev, conf_range, dt, app_accel[0]->on_dev,
+        app_accel[1]->on_dev, ext_em->on_dev, app_current->on_dev, fluid[0]->on_dev,
+        fluid[1]->on_dev, em->on_dev
+      );
+    }
   }
+  up->fast_cu_used = fast_set;
 
   bool status = gkyl_nmat_linsolve_lu_pa(up->mem, up->As, up->xs);
   assert(status);
 
-  if (num_fluids == 1) {
-    gkyl_dg_calc_fluid_em_coupling_copy_one_fluid_cu_kernel<<<
-      conf_range.nblocks, conf_range.nthreads>>>(
-      up->on_dev, up->xs->on_dev, conf_range, fluid[0]->on_dev, em->on_dev
-    );
-  } else if (num_fluids == 2) {
-    gkyl_dg_calc_fluid_em_coupling_copy_two_fluids_cu_kernel<<<
-      conf_range.nblocks, conf_range.nthreads>>>(
-      up->on_dev, up->xs->on_dev, conf_range, fluid[0]->on_dev, fluid[1]->on_dev, em->on_dev
-    );
+  bool fast_copy = gkyl_dg_calc_fluid_em_coupling_copy_fast_cu(up, fluid, em);
+  if (!fast_copy) {
+    if (num_fluids == 1) {
+      gkyl_dg_calc_fluid_em_coupling_copy_one_fluid_cu_kernel<<<
+        conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
+        up->on_dev, up->xs->on_dev, conf_range, fluid[0]->on_dev, em->on_dev
+      );
+    } else if (num_fluids == 2) {
+      gkyl_dg_calc_fluid_em_coupling_copy_two_fluids_cu_kernel<<<
+        conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
+        up->on_dev, up->xs->on_dev, conf_range, fluid[0]->on_dev, fluid[1]->on_dev, em->on_dev
+      );
+    }
   }
 }
 
@@ -199,8 +218,9 @@ gkyl_calc_fluid_em_coupling_energy_cu_kernel(
 {
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < conf_range.volume; linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -228,7 +248,8 @@ gkyl_dg_calc_fluid_em_coupling_energy_cu(
 {
   struct gkyl_range conf_range = up->mem_range;
 
-  gkyl_calc_fluid_em_coupling_energy_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  gkyl_calc_fluid_em_coupling_energy_cu_kernel<<<
+    conf_range.nblocks, conf_range.nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, conf_range, ke_old->on_dev, ke_new->on_dev, fluid->on_dev
   );
 }
@@ -260,6 +281,7 @@ gkyl_dg_calc_fluid_em_coupling_cu_dev_new(
   enum gkyl_basis_type b_type = cbasis->b_type;
   up->cdim = cdim;
   up->poly_order = poly_order;
+  up->b_type = b_type;
   up->mem_range = *mem_range;
 
   // Linear system size is nc*(3*num_fluids + 3)
@@ -278,12 +300,15 @@ gkyl_dg_calc_fluid_em_coupling_cu_dev_new(
 
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
+  up->fast_cu_used = false;
 
   struct gkyl_dg_calc_fluid_em_coupling *up_cu =
     (struct gkyl_dg_calc_fluid_em_coupling *)gkyl_cu_malloc(sizeof(gkyl_dg_calc_fluid_em_coupling));
   gkyl_cu_memcpy(up_cu, up, sizeof(gkyl_dg_calc_fluid_em_coupling), GKYL_CU_MEMCPY_H2D);
 
-  dg_calc_fluid_em_coupling_set_cu_dev_ptrs<<<1, 1>>>(up_cu, b_type, cdim, poly_order);
+  dg_calc_fluid_em_coupling_set_cu_dev_ptrs<<<1, 1, 0, gkyl_cu_active_stream()>>>(
+    up_cu, b_type, cdim, poly_order
+  );
 
   // set parent on_dev pointer
   up->on_dev = up_cu;

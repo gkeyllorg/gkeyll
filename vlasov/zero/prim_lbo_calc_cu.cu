@@ -71,8 +71,10 @@ gkyl_prim_lbo_copy_sol_cu_ker(
   }
 }
 
+// Self-primitive moments of any type on the GPU: the type's set kernel through its device function
+// pointer, the batched LU solve of gkyl_nmat_linsolve_lu_pa and a copy of the solutions.
 void
-gkyl_prim_lbo_calc_advance_cu(
+prim_lbo_calc_advance_generic_cu(
   struct gkyl_prim_lbo_calc *calc, const struct gkyl_range *conf_rng, const struct gkyl_array *moms,
   const struct gkyl_array *boundary_corrections, const struct gkyl_array *nu,
   struct gkyl_array *prim_moms_out
@@ -82,23 +84,28 @@ gkyl_prim_lbo_calc_advance_cu(
   int udim = calc->prim->udim;
   int N = nc * (udim + 1);
 
-  if (calc->is_first) {
-    calc->As = gkyl_nmat_cu_dev_new(conf_rng->volume, N, N);
-    calc->xs = gkyl_nmat_cu_dev_new(conf_rng->volume, N, 1);
-    calc->mem = gkyl_nmat_linsolve_lu_cu_dev_new(calc->As->num, calc->As->nr);
-    calc->is_first = false;
-  }
+  prim_lbo_calc_cu_resize_batched_systems(conf_rng->volume, N, &calc->As, &calc->xs, &calc->mem);
 
-  gkyl_prim_lbo_calc_set_cu_ker<<<conf_rng->nblocks, conf_rng->nthreads>>>(
+  gkyl_prim_lbo_calc_set_cu_ker<<<conf_rng->nblocks, conf_rng->nthreads, 0, gkyl_cu_active_stream()>>>(
     calc->on_dev, calc->As->on_dev, calc->xs->on_dev, *conf_rng, moms->on_dev,
     boundary_corrections->on_dev, nu->on_dev
   );
 
   bool status = gkyl_nmat_linsolve_lu_pa(calc->mem, calc->As, calc->xs);
 
-  gkyl_prim_lbo_copy_sol_cu_ker<<<conf_rng->nblocks, conf_rng->nthreads>>>(
+  gkyl_prim_lbo_copy_sol_cu_ker<<<conf_rng->nblocks, conf_rng->nthreads, 0, gkyl_cu_active_stream()>>>(
     calc->xs->on_dev, *conf_rng, nc, udim, prim_moms_out->on_dev
   );
+}
+
+void
+gkyl_prim_lbo_calc_advance_cu(
+  struct gkyl_prim_lbo_calc *calc, const struct gkyl_range *conf_rng, const struct gkyl_array *moms,
+  const struct gkyl_array *boundary_corrections, const struct gkyl_array *nu,
+  struct gkyl_array *prim_moms_out
+)
+{
+  calc->advance_cu(calc, conf_rng, moms, boundary_corrections, nu, prim_moms_out);
 }
 
 struct gkyl_prim_lbo_calc *
@@ -109,6 +116,8 @@ gkyl_prim_lbo_calc_cu_dev_new(const struct gkyl_rect_grid *grid, struct gkyl_pri
   up->prim = prim;
 
   up->is_first = true;
+  // Host-managed handles, allocated by the advances: kernels receive their ->on_dev pointers as
+  // arguments, never through the device copy made below, which must not be overwritten later.
   up->As = up->xs = 0;
   up->mem = 0;
 
@@ -118,11 +127,16 @@ gkyl_prim_lbo_calc_cu_dev_new(const struct gkyl_rect_grid *grid, struct gkyl_pri
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
 
+  up->advance_cu = 0; // host callbacks must not be copied to the device
+
   gkyl_prim_lbo_calc *up_cu = (gkyl_prim_lbo_calc *)gkyl_cu_malloc(sizeof(gkyl_prim_lbo_calc));
   gkyl_cu_memcpy(up_cu, up, sizeof(gkyl_prim_lbo_calc), GKYL_CU_MEMCPY_H2D);
 
   up->prim = pt; // host portion of struct should have host copy
   up->on_dev = up_cu; // host pointer
+  // The generic advance; a type with single-warp LU advances (gyrokinetic) replaces it after
+  // construction.
+  up->advance_cu = prim_lbo_calc_advance_generic_cu;
 
   return up;
 }

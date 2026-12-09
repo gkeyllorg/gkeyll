@@ -98,7 +98,11 @@ kinetic_accumulate_current(
   struct vm_species *s = sp->kinetic;
   double qbyeps = sp->charge / app->field->info.epsilon0;
 
-  vm_species_moment_calc(&s->m1i, s->local, app->local, fin);
+  // Reuse M1i computed by the fused collisionless RHS when provenance matches fin.
+  if (s->m1i_fused_fin != fin) {
+    vm_species_moment_calc(&s->m1i, s->local, app->local, fin);
+  }
+  s->m1i_fused_fin = 0;
   gkyl_array_accumulate_range(target, -qbyeps, s->m1i.marr, &app->local);
   kinetic_accumulate_ghost_current(app, s, qbyeps, target);
 }
@@ -374,6 +378,7 @@ vlasov_species_finish_implicit_update(
 )
 {
   if (sp->kinetic) {
+    sp->kinetic->m1i_fused_fin = 0;
     vm_species_apply_bc(app, sp->kinetic, fout, tcurr);
     gkyl_array_copy_range(sp->kinetic->f, fout, &sp->kinetic->local_ext);
   }
@@ -417,30 +422,14 @@ vlasov_species_combine(
   if (sp->kinetic) {
     struct vm_species *d = sp->kinetic;
     vm_species_combine(
-      d, kinetic_rk_buf(d, out), c1, kinetic_rk_buf(d, b1), c2, kinetic_rk_buf(d, b2), &d->local_ext
+      d, kinetic_rk_buf(d, out), c1, kinetic_rk_buf(d, b1), c2, kinetic_rk_buf(d, b2)
     );
   }
   if (sp->fluid) {
     struct vm_fluid_species *f = sp->fluid;
     vm_fluid_species_combine(
-      f, fluid_rk_buf(f, out), c1, fluid_rk_buf(f, b1), c2, fluid_rk_buf(f, b2), &app->local_ext
+      f, fluid_rk_buf(f, out), c1, fluid_rk_buf(f, b1), c2, fluid_rk_buf(f, b2)
     );
-  }
-}
-
-// Copy one RK buffer into another, out = inp, for each present aspect.
-void
-vlasov_species_copy_range(
-  gkyl_vlasov_app *app, struct vlasov_species *sp, enum vm_rk_buf out, enum vm_rk_buf inp
-)
-{
-  if (sp->kinetic) {
-    struct vm_species *d = sp->kinetic;
-    vm_species_copy_range(d, kinetic_rk_buf(d, out), kinetic_rk_buf(d, inp), &d->local_ext);
-  }
-  if (sp->fluid) {
-    struct vm_fluid_species *f = sp->fluid;
-    vm_fluid_species_copy_range(f, fluid_rk_buf(f, out), fluid_rk_buf(f, inp), &app->local_ext);
   }
 }
 
@@ -612,31 +601,42 @@ vlasov_species_write_lte_corr_status(gkyl_vlasov_app *app, struct vlasov_species
 struct gkyl_app_restart_status
 vlasov_species_from_file(gkyl_vlasov_app *app, struct vlasov_species *sp, const char *fname)
 {
+  if (sp->kinetic) {
+    enum gkyl_array_rio_status async_status =
+      vm_species_async_flush(sp->kinetic, "reading a restart file");
+    if (async_status != GKYL_ARRAY_RIO_SUCCESS) {
+      return (struct gkyl_app_restart_status){.io_status = async_status};
+    }
+  }
+
   struct gkyl_app_restart_status rstat = vlasov_header_from_file(app, fname);
 
   if (sp->kinetic) {
     struct vm_species *vms = sp->kinetic;
+    vms->m1i_fused_fin = 0;
     if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
-      rstat.io_status =
-        gkyl_comm_array_read(vms->comm, &vms->grid, &vms->local, vms->f_host, fname);
-      if (app->use_gpu) {
-        gkyl_array_copy(vms->f, vms->f_host);
-      }
+      // Stage the read (in a temporary host array, not the lazily allocated f_host) so
+      // that a failed or truncated read leaves the live f untouched. On device the ghost
+      // cells of f are cleared, as the copy of a freshly read host array did.
+      rstat.io_status = app_array_read_staged(vms->comm, &vms->grid, &vms->local, vms->f, fname);
       if (GKYL_ARRAY_RIO_SUCCESS == rstat.io_status) {
-        // Rescale distribution function by velocity-space Jacobian if present
-        // since output distribution function does not include velocity-space Jacobian.
-        // Need to do this before applying boundary conditions since we only know f on
-        // the local range for the rescaling.
-        gkyl_vlasov_velocity_map_rescale_jacobvel(
-          vms->vel_map, &app->basis, &vms->basis, &vms->local, vms->f, vms->f_no_J
-        );
-        gkyl_array_copy(vms->f, vms->f_no_J);
-        // Also rescale by the configuration-space Jacobian since the output
-        // distribution does not include it either (stored f is J_x*J_v*f).
-        gkyl_vlasov_position_map_rescale_jacobpos(
-          vms->pos_map, &vms->basis, &vms->local, vms->f, vms->f_no_J
-        );
-        gkyl_array_copy(vms->f, vms->f_no_J);
+        // Undo exactly what the frame write did (vm_species_divide_jacob): when f_no_J
+        // exists, the write divided by both Jacobians, the identity one included (an
+        // identity position Jacobian is 1 only to a few ulp), so rescale by both; when it
+        // does not (both maps the identity), the write stored f itself. Rescaling must
+        // happen before applying boundary conditions since we only know f on the local
+        // range for the rescaling.
+        if (vms->f_no_J) {
+          gkyl_vlasov_velocity_map_rescale_jacobvel(
+            vms->vel_map, &app->basis, &vms->basis, &vms->local, vms->f, vms->f_no_J
+          );
+          gkyl_array_copy(vms->f, vms->f_no_J);
+          // Stored f is J_x*J_v*f: also rescale by the configuration-space Jacobian.
+          gkyl_vlasov_position_map_rescale_jacobpos(
+            vms->pos_map, &vms->basis, &vms->local, vms->f, vms->f_no_J
+          );
+          gkyl_array_copy(vms->f, vms->f_no_J);
+        }
 
         // The time-stepping loop re-evaluates the source only when it evolves. Since the
         // quantity is not evolving, pass 0.0 to guard against static sources that were
@@ -655,10 +655,17 @@ vlasov_species_from_file(gkyl_vlasov_app *app, struct vlasov_species *sp, const 
   if (sp->fluid) {
     struct vm_fluid_species *vm_fs = sp->fluid;
     if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
-      rstat.io_status =
-        gkyl_comm_array_read(app->comm, &app->grid, &app->local, vm_fs->fluid_host, fname);
+      // A failed read leaves the live fluid state untouched: on device the host copy
+      // stages the read, on the host (where it is the fluid itself) a temporary does.
       if (app->use_gpu) {
-        gkyl_array_copy(vm_fs->fluid, vm_fs->fluid_host);
+        rstat.io_status =
+          gkyl_comm_array_read(app->comm, &app->grid, &app->local, vm_fs->fluid_host, fname);
+        if (GKYL_ARRAY_RIO_SUCCESS == rstat.io_status) {
+          gkyl_array_copy(vm_fs->fluid, vm_fs->fluid_host);
+        }
+      } else {
+        rstat.io_status =
+          app_array_read_staged(app->comm, &app->grid, &app->local, vm_fs->fluid, fname);
       }
       // Fluid sources never evolve. Since the quantity is not evolving, pass 0.0 to
       // guard against static sources that were specified as being time-dependent.
@@ -691,17 +698,52 @@ vlasov_species_restart_bc(gkyl_vlasov_app *app, struct vlasov_species *sp)
   );
 }
 
+// Whether restarting the kinetic aspect of a species needs its initial condition. The
+// read overwrites f on the local range and vlasov_species_from_file rebuilds the
+// sources and applied accelerations (vlasov_species_restart_bflux/_bc rebuild the
+// boundary fluxes and ghosts), so the projection is only needed for what is derived
+// from the t=0 distribution and never written to a frame: a static species (it reads
+// nothing), the fixed-function BC buffers (any configuration-space direction), and the
+// fixed temperature BGK collisions relax to.
+static bool
+vm_species_restart_needs_ic(const gkyl_vlasov_app *app, const struct vm_species *vms)
+{
+  if (vms->info.is_static || vms->bgk.fixed_temp_relax) {
+    return true;
+  }
+  for (int d = 0; d < app->cdim; ++d) {
+    if (vms->lower_bc[d].type == GKYL_SPECIES_FIXED_FUNC ||
+        vms->upper_bc[d].type == GKYL_SPECIES_FIXED_FUNC) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Restart a species from a frame. The kinetic aspect is seeded from the initial
-// conditions first, so that fixed-function BC buffers are filled before the
-// read overwrites the interior; the diagnostic dynvectors are then marked to
-// append and the app clock is set to the frame time. A static species is fully
-// rebuilt by its initial condition (it writes no frames after the first), so it
-// reads nothing and leaves the app clock alone.
+// conditions first when the restart needs them (vm_species_restart_needs_ic), so that
+// fixed-function BC buffers and the BGK fixed temperature are filled before the read
+// overwrites the interior; the diagnostic dynvectors are then marked to append and the
+// app clock is set to the frame time. A static species is fully rebuilt by its initial
+// condition (it writes no frames after the first), so it reads nothing and leaves the
+// app clock alone.
 struct gkyl_app_restart_status
 vlasov_species_read_from_frame(gkyl_vlasov_app *app, struct vlasov_species *sp, int frame)
 {
   if (sp->kinetic) {
-    vlasov_species_apply_ic(app, sp, 0.0);
+    if (vm_species_restart_needs_ic(app, sp->kinetic)) {
+      vlasov_species_apply_ic(app, sp, 0.0);
+    } else {
+      // Keep what the full initial condition did besides projecting the kinetic f,
+      // which the read overwrites: reset the clock, and seed a fluid aspect (cheap,
+      // configuration space; its ghost cells keep the projected values as before).
+      app->tcurr = 0.0;
+      if (sp->fluid) {
+        struct timespec wtm = gkyl_wall_clock();
+        vm_fluid_species_apply_ic(app, sp->fluid, 0.0);
+        app->stat.init_fluid_species_tm += gkyl_time_diff_now_sec(wtm);
+      }
+    }
     if (sp->kinetic->info.is_static) {
       return (struct gkyl_app_restart_status){
         .io_status = GKYL_ARRAY_RIO_SUCCESS,

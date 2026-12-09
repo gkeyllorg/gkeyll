@@ -80,3 +80,19 @@ choose_tensor_radiation_kern(enum gkyl_vlasov_radiation_id radiation_id, int vdi
   }
   return 0;
 }
+
+struct gkyl_vlasov_velocity_map;
+
+#ifdef GKYL_HAVE_CUDA
+// Self-contained -rdc=false fast path (dg_vlasov_calc_radiation_fast_cu.cu).
+EXTERN_C_BEG
+bool gkyl_dg_vlasov_calc_radiation_has_fast_cu(
+  enum gkyl_basis_type b_type, int vdim, int poly_order, enum gkyl_vlasov_radiation_id radiation_id
+);
+bool gkyl_dg_vlasov_calc_radiation_fast_cu(
+  const struct gkyl_rect_grid *vel_grid, const struct gkyl_basis *vel_basis,
+  const struct gkyl_range *vel_range, enum gkyl_vlasov_radiation_id radiation_id,
+  const struct gkyl_vlasov_velocity_map *vel_map, double t_cool, double p0, struct gkyl_array *rad
+);
+EXTERN_C_END
+#endif

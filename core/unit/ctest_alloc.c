@@ -2,6 +2,9 @@
 
 #include <acutest.h>
 #include <gkyl_alloc.h>
+#ifdef GKYL_HAVE_CUDA
+#include <cuda_runtime.h>
+#endif
 
 void
 test_aligned_alloc_ho()
@@ -236,6 +239,45 @@ test_malloc_array_dev()
   gkyl_free(arr_mem);
   gkyl_cu_free(arr);
 }
+
+void
+test_alloc_cu_capture_state_dev()
+{
+  TEST_CHECK(gkyl_cu_active_stream() == 0);
+  TEST_CHECK(!gkyl_cu_capture_active());
+  TEST_CHECK(!gkyl_cu_capture_aborted());
+
+  cudaStream_t st = 0;
+  TEST_ASSERT(cudaStreamCreateWithFlags(&st, cudaStreamNonBlocking) == cudaSuccess);
+  gkyl_cu_set_active_stream(st);
+  TEST_CHECK(gkyl_cu_active_stream() == st && gkyl_cu_capture_active());
+  gkyl_cu_capture_abort_mark();
+  TEST_CHECK(gkyl_cu_capture_aborted());
+  gkyl_cu_capture_abort_clear();
+  TEST_CHECK(!gkyl_cu_capture_aborted());
+
+  // Device allocation during active capture marks abort and returns NULL.
+  // Host-pinned allocations fall back dynamically (>64) and device frees defer until flush.
+  void *dev_ptr = NULL;
+  gkyl_cu_set_active_stream(0);
+  dev_ptr = gkyl_cu_malloc(64);
+  gkyl_cu_set_active_stream(st);
+  TEST_CHECK(gkyl_cu_malloc(64) == NULL && gkyl_cu_capture_aborted());
+  void *fb[70];
+  for (int i = 0; i < 70; ++i) {
+    fb[i] = gkyl_cu_malloc_host(16);
+    TEST_ASSERT(fb[i] != NULL);
+  }
+  gkyl_cu_free(dev_ptr);
+  gkyl_cu_capture_abort_clear();
+  gkyl_cu_set_active_stream(0);
+  gkyl_cu_capture_flush_deferred();
+  for (int i = 0; i < 70; ++i) {
+    gkyl_cu_free_host(fb[i]);
+  }
+  TEST_CHECK(!gkyl_cu_capture_active() && !gkyl_cu_capture_aborted());
+  TEST_ASSERT(cudaStreamDestroy(st) == cudaSuccess);
+}
 #endif
 
 TEST_LIST = {
@@ -248,6 +290,7 @@ TEST_LIST = {
   {"malloc_dev", test_malloc_dev},
   {"malloc_array_dev", test_malloc_array_dev},
   {"alloc_mem_buff_dev", test_alloc_mem_buff_dev},
+  {"alloc_cu_capture_state_dev", test_alloc_cu_capture_state_dev},
 #endif
   {NULL, NULL}
 };

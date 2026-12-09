@@ -483,10 +483,9 @@ vp_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
 
   // Set the type-specific dispatch methods (Vlasov-Poisson). The potentials are
   // re-solved each stage (update_func) rather than carried in the RK state, so
-  // the combine/copy/BC/current/limiter stage operations are no-ops.
+  // the combine/BC/current/limiter stage operations are no-ops.
   vpf->update_func = vp_field_update;
   vpf->combine_func = vp_field_combine;
-  vpf->copy_range_func = vp_field_copy_range;
   vpf->apply_ic_func = vp_field_apply_ic;
   vpf->apply_bc_func = vp_field_apply_bc;
   vpf->limiter_func = vp_field_limiter;
@@ -549,13 +548,6 @@ void
 vp_field_combine(
   gkyl_vlasov_app *app, struct vm_field *field, struct gkyl_array *out, double c1,
   const struct gkyl_array *arr1, double c2, const struct gkyl_array *arr2
-)
-{
-}
-
-void
-vp_field_copy_range(
-  gkyl_vlasov_app *app, struct vm_field *field, struct gkyl_array *out, const struct gkyl_array *inp
 )
 {
 }

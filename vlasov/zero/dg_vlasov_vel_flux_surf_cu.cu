@@ -28,7 +28,7 @@ flux_surf_kernel_launch_dims(
   dimBlock->x = GKYL_DEFAULT_NUM_THREADS / num_nodes;
   dimBlock->y = num_nodes_conf;
   dimBlock->z = num_nodes_vel;
-  dimGrid->x = gkyl_int_div_up(range.volume, dimBlock->x);
+  dimGrid->x = gkyl_cu_nblocks_capped(range.volume, (int)dimBlock->x, 65535);
   dimGrid->y = 1;
   dimGrid->z = 1;
 }
@@ -100,145 +100,152 @@ gkyl_dg_vlasov_vel_flux_surf_advance_cu_kernel(
   double *O = &alpha_factors_smem[threadIdx.x * up->alpha_nterms_max * (NO + NI)];
   double *I = O + up->alpha_nterms_max * NO;
 
-  // No grid-stride loop: the launch covers phase_range.volume exactly so the
-  // __syncthreads() barriers below are reached uniformly by every thread in
-  // the block (threads past the end of the range only skip the guarded work).
-  unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x;
-  bool valid = linc1 < phase_range.volume;
+  // CTA-uniform 64-bit block-stride loop so every thread in the block reaches
+  // every __syncthreads() barrier uniformly while covering arbitrary 64-bit
+  // phase_range.volume.
+  const unsigned long total_blks =
+    ((unsigned long)phase_range.volume - 1UL) / (unsigned long)blockDim.x + 1UL;
+  for (unsigned long blk = (unsigned long)blockIdx.x; blk < total_blks;
+       blk += (unsigned long)gridDim.x) {
+    unsigned long linc1 = (unsigned long)threadIdx.x + blk * (unsigned long)blockDim.x;
+    bool valid = linc1 < (unsigned long)phase_range.volume;
 
-  int idx[GKYL_MAX_DIM], idx_l[GKYL_MAX_DIM], idx_vel[GKYL_MAX_DIM], idx_hamil[GKYL_MAX_DIM];
-  double xcC[GKYL_MAX_DIM];
-  long vidx = 0;
-  const double *poisson_tensor_conf_d = 0, *hamil_d = 0, *qmem_d = 0, *pot_tot_d = 0, *rad_d = 0;
-  const double *jacob_pos_d = 0, *vmap_d = 0, *f_c = 0;
-  double *cflrate_d = 0, *flux = 0;
-  if (valid) {
-    // inverse index from linc1 to idx
-    // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
-    // since update_range is a subrange
-    gkyl_sub_range_inv_idx(&phase_range, linc1, idx);
-    long cidx = gkyl_range_idx(&conf_range, idx);
-    long pidx = gkyl_range_idx(&phase_range, idx);
+    int idx[GKYL_MAX_DIM], idx_l[GKYL_MAX_DIM], idx_vel[GKYL_MAX_DIM], idx_hamil[GKYL_MAX_DIM];
+    double xcC[GKYL_MAX_DIM];
+    long vidx = 0;
+    const double *poisson_tensor_conf_d = 0, *hamil_d = 0, *qmem_d = 0, *pot_tot_d = 0, *rad_d = 0;
+    const double *jacob_pos_d = 0, *vmap_d = 0, *f_c = 0;
+    double *cflrate_d = 0, *flux = 0;
+    if (valid) {
+      // inverse index from linc1 to idx
+      // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
+      // since update_range is a subrange
+      gkyl_sub_range_inv_idx(&phase_range, linc1, idx);
+      long cidx = gkyl_range_idx(&conf_range, idx);
+      long pidx = gkyl_range_idx(&phase_range, idx);
 
-    for (int i = 0; i < vdim; ++i) {
-      idx_vel[i] = idx[cdim + i];
-    }
-    vidx = gkyl_range_idx(&up->vel_range, idx_vel);
-
-    for (int i = 0; i < up->hamil_dim; ++i) {
-      idx_hamil[i] = idx[up->hamil_offset + i];
-    }
-    long hidx = gkyl_range_idx(&up->hamil_range, idx_hamil);
-
-    // Grab the cell center location for NC bracket calculation
-    gkyl_rect_grid_cell_center(&up->phase_grid, idx, xcC);
-
-    poisson_tensor_conf_d = (const double *)gkyl_array_cfetch(poisson_tensor_conf, cidx);
-    hamil_d = (const double *)gkyl_array_cfetch(hamil, hidx);
-    qmem_d = qmem ? (const double *)gkyl_array_cfetch(qmem, cidx) : 0;
-    pot_tot_d = pot_tot ? (const double *)gkyl_array_cfetch(pot_tot, cidx) : 0;
-    rad_d = rad ? (const double *)gkyl_array_cfetch(rad, vidx) : 0;
-    jacob_pos_d = jacob_pos ? (const double *)gkyl_array_cfetch(jacob_pos, cidx) : 0;
-    vmap_d = (const double *)gkyl_array_cfetch(vmap, vidx);
-    f_c = (const double *)gkyl_array_cfetch(fin, pidx);
-    cflrate_d = (double *)gkyl_array_fetch(cflrate, pidx);
-    flux = (double *)gkyl_array_fetch(vel_flux_surf, pidx);
-  }
-
-  // Each cell owns *lower* fluxes in each velocity-space direction.
-  // So we need the distribution function in our current cell, and the cell
-  // one index lower in each direction. If we are at the lower velocity-space
-  // edge, we call special kernels because we have *no* ghost cells in velocity
-  // space, so we cannot index the distribution function in the lower direction
-  // along that velocity-space edge.
-  for (int dir = 0; dir < vdim; ++dir) {
-    bool edge = valid && (idx[cdim + dir] == phase_range.lower[cdim + dir]);
-    const double *f_l = 0, *jacob_vel_l_d = 0, *jacob_vel_d = 0;
-    double node_alpha = 0.0;
-    int nt = 0;
-    if (valid && !edge) {
-      gkyl_copy_int_arr(pdim, idx, idx_l);
-      idx_l[cdim + dir] = idx_l[cdim + dir] - 1;
-      long pidx_l = gkyl_range_idx(&phase_range, idx_l);
-      f_l = (const double *)gkyl_array_cfetch(fin, pidx_l);
-      // Velocity-space Jacobian of the lower neighbor in this direction, for
-      // the minimum-Jacobian time-step estimate of the C^0 linear map.
-      int idx_vel_l[GKYL_MAX_DIM];
       for (int i = 0; i < vdim; ++i) {
-        idx_vel_l[i] = idx_l[cdim + i];
+        idx_vel[i] = idx[cdim + i];
       }
-      long vidx_l = gkyl_range_idx(&up->vel_range, idx_vel_l);
-      jacob_vel_l_d = (const double *)gkyl_array_cfetch(jacob_vel_surf, vidx_l);
-      jacob_vel_d = (const double *)gkyl_array_cfetch(jacob_vel_surf, vidx);
+      vidx = gkyl_range_idx(&up->vel_range, idx_vel);
 
-      // Shared work of the cell, one item per node thread: this thread's
-      // row of the outer/inner factors of every force producer (each
-      // producer's terms follow the previous one's) and its item of stage 1
-      // of the nodal f evaluation.
-      const double *dx = up->phase_grid.dx;
-      nt += up->hamil_alpha_shared[dir](
-        tid, nt, xcC, dx, vmap_d, jacob_pos_d, jacob_vel_d, poisson_tensor_conf_d, hamil_d, O, I
-      );
-      nt += up->E_alpha_shared[dir](tid, nt, dx, qmem_d, O, I);
-      nt += up->phi_alpha_shared[dir](tid, nt, dx, jacob_pos_d, pot_tot_d, O, I);
-      nt += up->B_alpha_shared[dir](tid, nt, dx, jacob_vel_d, hamil_d, qmem_d, O, I);
-      nt += up->rad_alpha_shared[dir](tid, nt, dx, rad_d, O, I);
-      up->lax_g[dir](tid, f_l, f_c, G_l, G_c);
-    }
-    __syncthreads();
-
-    if (valid && !edge) {
-      // Per-node work: the force at this thread's surface node is the dot
-      // product of the shared outer and inner factors over all terms; nodal
-      // Lax flux from the stage-1 arrays into the nodal buffer, keeping |alpha|
-      // for the CFL reduction below.
-      double alpha = 0.0;
-      for (int t = 0; t < nt; ++t) {
-        alpha += O[t * NO + i_node] * I[t * NI + j_node];
+      for (int i = 0; i < up->hamil_dim; ++i) {
+        idx_hamil[i] = idx[up->hamil_offset + i];
       }
-      node_alpha = up->lax_flux_nodal[dir](i_node, j_node, jacob_vel_d, alpha, G_l, G_c, F_cell);
-    }
-    alpha_smem[threadIdx.x + blockDim.x * tid] = node_alpha;
-    __syncthreads();
+      long hidx = gkyl_range_idx(&up->hamil_range, idx_hamil);
 
-    if (valid && !edge) {
-      // Stage 3: projection of the cell's nodal flux onto the surface modal
-      // basis, one inner surface mode per node thread.
-      up->lax_prj[dir](tid, F_cell, flux);
-      // First level of the alpha_max reduction, in the last node threads.
-      if (tid >= num_nodes - num_red) {
-        int r = tid - (num_nodes - num_red);
-        double alpha_part = 0.0;
-        for (int n = r; n < num_nodes; n += num_red) {
-          alpha_part = fmax(alpha_part, alpha_smem[threadIdx.x + blockDim.x * n]);
+      // Grab the cell center location for NC bracket calculation
+      gkyl_rect_grid_cell_center(&up->phase_grid, idx, xcC);
+
+      poisson_tensor_conf_d = (const double *)gkyl_array_cfetch(poisson_tensor_conf, cidx);
+      hamil_d = (const double *)gkyl_array_cfetch(hamil, hidx);
+      qmem_d = qmem ? (const double *)gkyl_array_cfetch(qmem, cidx) : 0;
+      pot_tot_d = pot_tot ? (const double *)gkyl_array_cfetch(pot_tot, cidx) : 0;
+      rad_d = rad ? (const double *)gkyl_array_cfetch(rad, vidx) : 0;
+      jacob_pos_d = jacob_pos ? (const double *)gkyl_array_cfetch(jacob_pos, cidx) : 0;
+      vmap_d = (const double *)gkyl_array_cfetch(vmap, vidx);
+      f_c = (const double *)gkyl_array_cfetch(fin, pidx);
+      cflrate_d = (double *)gkyl_array_fetch(cflrate, pidx);
+      flux = (double *)gkyl_array_fetch(vel_flux_surf, pidx);
+    }
+
+    // Each cell owns *lower* fluxes in each velocity-space direction.
+    // So we need the distribution function in our current cell, and the cell
+    // one index lower in each direction. If we are at the lower velocity-space
+    // edge, we call special kernels because we have *no* ghost cells in velocity
+    // space, so we cannot index the distribution function in the lower direction
+    // along that velocity-space edge.
+    for (int dir = 0; dir < vdim; ++dir) {
+      bool edge = valid && (idx[cdim + dir] == phase_range.lower[cdim + dir]);
+      const double *f_l = 0, *jacob_vel_l_d = 0, *jacob_vel_d = 0;
+      double node_alpha = 0.0;
+      int nt = 0;
+      if (valid && !edge) {
+        gkyl_copy_int_arr(pdim, idx, idx_l);
+        idx_l[cdim + dir] = idx_l[cdim + dir] - 1;
+        long pidx_l = gkyl_range_idx(&phase_range, idx_l);
+        f_l = (const double *)gkyl_array_cfetch(fin, pidx_l);
+        // Velocity-space Jacobian of the lower neighbor in this direction, for
+        // the minimum-Jacobian time-step estimate of the C^0 linear map.
+        int idx_vel_l[GKYL_MAX_DIM];
+        for (int i = 0; i < vdim; ++i) {
+          idx_vel_l[i] = idx_l[cdim + i];
         }
-        alpha_part_smem[threadIdx.x + blockDim.x * r] = alpha_part;
-      }
-    }
-    if (valid && edge && tid == num_nodes - 1) {
-      cflrate_d[0] += up->vel_flux_surf_edge(
-        up, dir, xcC, up->phase_grid.dx,
-        jacob_vel_surf ? (const double *)gkyl_array_cfetch(jacob_vel_surf, vidx) : 0,
-        poisson_tensor_conf_d, hamil_d, qmem_d, pot_tot_d, rad_d, f_c, flux
-      );
-    }
-    // alpha_smem, G_smem and F_smem are reused by the next direction.
-    __syncthreads();
+        long vidx_l = gkyl_range_idx(&up->vel_range, idx_vel_l);
+        jacob_vel_l_d = (const double *)gkyl_array_cfetch(jacob_vel_surf, vidx_l);
+        jacob_vel_d = (const double *)gkyl_array_cfetch(jacob_vel_surf, vidx);
 
-    if (valid && !edge && tid == num_nodes - 1) {
-      // Second level of the reduction and the cell's CFL estimate (the next
-      // direction's partials are only written after its two barriers).
-      double alpha_max = 0.0;
-      for (int r = 0; r < num_red; ++r) {
-        alpha_max = fmax(alpha_max, alpha_part_smem[threadIdx.x + blockDim.x * r]);
+        // Shared work of the cell, one item per node thread: this thread's
+        // row of the outer/inner factors of every force producer (each
+        // producer's terms follow the previous one's) and its item of stage 1
+        // of the nodal f evaluation.
+        const double *dx = up->phase_grid.dx;
+        nt += up->hamil_alpha_shared[dir](
+          tid, nt, xcC, dx, vmap_d, jacob_pos_d, jacob_vel_d, poisson_tensor_conf_d, hamil_d, O, I
+        );
+        nt += up->E_alpha_shared[dir](tid, nt, dx, qmem_d, O, I);
+        nt += up->phi_alpha_shared[dir](tid, nt, dx, jacob_pos_d, pot_tot_d, O, I);
+        nt += up->B_alpha_shared[dir](tid, nt, dx, jacob_vel_d, hamil_d, qmem_d, O, I);
+        nt += up->rad_alpha_shared[dir](tid, nt, dx, rad_d, O, I);
+        up->lax_g[dir](tid, f_l, f_c, G_l, G_c);
       }
-      double cfl = up->lax_cfl[dir](up->phase_grid.dx, jacob_vel_l_d, jacob_vel_d, alpha_max);
-      // Always compute the flux, but if we are below threshold, ignore the stable time step estimate.
-      if (fabs(f_l[0]) < up->skip_cell_thresh && fabs(f_c[0]) < up->skip_cell_thresh) {
-        cfl = 0.0;
+      __syncthreads();
+
+      if (valid && !edge) {
+        // Per-node work: the force at this thread's surface node is the dot
+        // product of the shared outer and inner factors over all terms; nodal
+        // Lax flux from the stage-1 arrays into the nodal buffer, keeping |alpha|
+        // for the CFL reduction below.
+        double alpha = 0.0;
+        for (int t = 0; t < nt; ++t) {
+          alpha += O[t * NO + i_node] * I[t * NI + j_node];
+        }
+        node_alpha = up->lax_flux_nodal[dir](i_node, j_node, jacob_vel_d, alpha, G_l, G_c, F_cell);
       }
-      cflrate_d[0] += cfl;
+      alpha_smem[threadIdx.x + blockDim.x * tid] = node_alpha;
+      __syncthreads();
+
+      if (valid && !edge) {
+        // Stage 3: projection of the cell's nodal flux onto the surface modal
+        // basis, one inner surface mode per node thread.
+        up->lax_prj[dir](tid, F_cell, flux);
+        // First level of the alpha_max reduction, in the last node threads.
+        if (tid >= num_nodes - num_red) {
+          int r = tid - (num_nodes - num_red);
+          double alpha_part = 0.0;
+          for (int n = r; n < num_nodes; n += num_red) {
+            alpha_part = fmax(alpha_part, alpha_smem[threadIdx.x + blockDim.x * n]);
+          }
+          alpha_part_smem[threadIdx.x + blockDim.x * r] = alpha_part;
+        }
+      }
+      if (valid && edge && tid == num_nodes - 1) {
+        cflrate_d[0] += up->vel_flux_surf_edge(
+          up, dir, xcC, up->phase_grid.dx,
+          jacob_vel_surf ? (const double *)gkyl_array_cfetch(jacob_vel_surf, vidx) : 0,
+          poisson_tensor_conf_d, hamil_d, qmem_d, pot_tot_d, rad_d, f_c, flux
+        );
+      }
+      // alpha_smem, G_smem and F_smem are reused by the next direction.
+      __syncthreads();
+
+      if (valid && !edge && tid == num_nodes - 1) {
+        // Second level of the reduction and the cell's CFL estimate (the next
+        // direction's partials are only written after its two barriers).
+        double alpha_max = 0.0;
+        for (int r = 0; r < num_red; ++r) {
+          alpha_max = fmax(alpha_max, alpha_part_smem[threadIdx.x + blockDim.x * r]);
+        }
+        double cfl = up->lax_cfl[dir](up->phase_grid.dx, jacob_vel_l_d, jacob_vel_d, alpha_max);
+        // Always compute the flux, but if we are below threshold, ignore the stable time step estimate.
+        if (fabs(f_l[0]) < up->skip_cell_thresh && fabs(f_c[0]) < up->skip_cell_thresh) {
+          cfl = 0.0;
+        }
+        cflrate_d[0] += cfl;
+      }
     }
+    // Ensure all threads finish reading shared memory before the next block-stride iteration.
+    __syncthreads();
   }
 }
 
@@ -251,6 +258,15 @@ gkyl_dg_vlasov_vel_flux_surf_advance_cu(
   struct gkyl_array *vel_flux_surf
 )
 {
+  if (phase_range->volume <= 0) {
+    return;
+  }
+  if (gkyl_dg_vlasov_vel_flux_surf_try_fast_cu(
+        up, conf_range, phase_range, poisson_tensor_conf, hamil, qmem, pot_tot, rad, fin, cflrate,
+        vel_flux_surf
+      )) {
+    return;
+  }
   // One thread per surface node of each cell.
   int num_nodes = up->num_nodes_conf * up->num_nodes_vel;
   assert(num_nodes <= GKYL_DEFAULT_NUM_THREADS);
@@ -262,7 +278,8 @@ gkyl_dg_vlasov_vel_flux_surf_advance_cu(
   // the block, alpha_nterms_max outer + inner factor rows.
   size_t alpha_smem =
     sizeof(double) * dimBlock.x * up->alpha_nterms_max * (up->num_nodes_conf + up->num_nodes_vel);
-  gkyl_dg_vlasov_vel_flux_surf_advance_cu_kernel<<<dimGrid, dimBlock, alpha_smem>>>(
+  gkyl_dg_vlasov_vel_flux_surf_advance_cu_kernel<<<
+    dimGrid, dimBlock, alpha_smem, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, *phase_range, up->vmap->on_dev, up->jacob_pos->on_dev,
     up->jacob_vel_surf->on_dev, poisson_tensor_conf->on_dev, hamil->on_dev, qmem ? qmem->on_dev : 0,
     pot_tot ? pot_tot->on_dev : 0, rad ? rad->on_dev : 0, fin->on_dev, cflrate->on_dev,
@@ -765,6 +782,15 @@ gkyl_dg_vlasov_vel_flux_surf_cu_dev_inew(const struct gkyl_dg_vlasov_vel_flux_su
     gkyl_basis_phase_kernel_type(inp->conf_basis, inp->phase_basis), cdim, vdim, poly_order
   );
 
+  up->b_type = gkyl_basis_phase_kernel_type(inp->conf_basis, inp->phase_basis);
+  up->poly_order = inp->conf_basis->poly_order;
+  up->model_id = inp->model_id;
+  up->hamil_id = inp->hamil_id;
+  up->has_E = inp->has_E;
+  up->has_phi = inp->has_phi;
+  up->has_B = inp->has_B;
+  up->has_rad = inp->has_rad;
+  up->use_lo = inp->use_lo;
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
 
@@ -772,7 +798,7 @@ gkyl_dg_vlasov_vel_flux_surf_cu_dev_inew(const struct gkyl_dg_vlasov_vel_flux_su
     (struct gkyl_dg_vlasov_vel_flux_surf *)gkyl_cu_malloc(sizeof(*up_cu));
   gkyl_cu_memcpy(up_cu, up, sizeof(gkyl_dg_vlasov_vel_flux_surf), GKYL_CU_MEMCPY_H2D);
 
-  gkyl_dg_vlasov_vel_flux_surf_set_cu_dev_ptrs<<<1, 1>>>(
+  gkyl_dg_vlasov_vel_flux_surf_set_cu_dev_ptrs<<<1, 1, 0, gkyl_cu_active_stream()>>>(
     up_cu, gkyl_basis_phase_kernel_type(inp->conf_basis, inp->phase_basis), cdim, vdim, poly_order,
     inp->model_id, inp->hamil_id, inp->has_E, inp->has_phi, inp->has_B, inp->has_rad, inp->use_lo
   );

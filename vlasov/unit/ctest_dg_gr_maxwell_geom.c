@@ -16,8 +16,17 @@
 #include <gkyl_dg_gr_maxwell_geom.h>
 #include <gkyl_dg_gr_maxwell_surf_and_vol_nodes.h>
 #include <gkyl_dg_gr_maxwell_kernels.h>
+#define GKYL_DG_GR_MAXWELL_CONF_FLUX_SURF_NO_KERN_TABLES
+#include <gkyl_dg_gr_maxwell_conf_flux_surf.h>
+#include <gkyl_dg_gr_maxwell_conf_flux_surf_priv.h>
+#include <gkyl_dg_gr_maxwell_current_deposition.h>
+#include <gkyl_dg_gr_maxwell_current_deposition_priv.h>
 #include <gkyl_dg_gr_maxwell_divide_Jc.h>
 #include <gkyl_dg_gr_maxwell_divide_Jc_priv.h>
+#include <gkyl_dg_gr_maxwell_geom_source.h>
+#include <gkyl_dg_gr_maxwell_geom_source_priv.h>
+#include <gkyl_dg_gr_maxwell_lorentz_conf.h>
+#include <gkyl_dg_gr_maxwell_lorentz_conf_priv.h>
 #include <gkyl_vlasov_position_map.h>
 
 // allocate array (filled with zeros)
@@ -1842,4 +1851,259 @@ test_ks_r_theta_2x_p1()
   test_ks_r_theta_2x_geom_p1();
 }
 
-TEST_LIST = {{"test_ks_r_theta_2x_p1", test_ks_r_theta_2x_p1}, {NULL, NULL}};
+#ifdef GKYL_HAVE_CUDA
+static void
+gr_fast_eval_lapse(double t, const double *xn, double *out, void *ctx)
+{
+  out[0] = 1.0 + 0.05 * xn[0];
+}
+static void
+gr_fast_eval_vec3(double t, const double *xn, double *out, void *ctx)
+{
+  out[0] = 0.04 * xn[0];
+  out[1] = 0.0;
+  out[2] = 0.0;
+}
+static void
+gr_fast_eval_h(double t, const double *xn, double *out, void *ctx)
+{
+  double s = *(const double *)ctx;
+  out[0] = 1.0 + s * 0.04 * xn[0];
+  out[1] = s * 0.01 * xn[0];
+  out[2] = 0.0;
+  out[3] = 1.0 + s * 0.03 * xn[0];
+  out[4] = 0.0;
+  out[5] = 1.0 + s * 0.02 * xn[0];
+}
+static void
+gr_fast_eval_vierb(double t, const double *xn, double *out, void *ctx)
+{
+  int vdim = *(const int *)ctx;
+  for (int i = 0; i < vdim; ++i) {
+    for (int j = 0; j < vdim; ++j) {
+      out[i * vdim + j] = (i == j ? 1.0 : 0.0) + 0.02 * xn[0];
+    }
+  }
+}
+
+static struct gkyl_surf_and_vol_node_arrays *
+gr_fast_nodes(
+  struct gkyl_rect_grid *g, struct gkyl_basis *b, int nv, int poly, evalf_t fn, void *ctx,
+  const struct gkyl_range *r, bool use_gpu, struct gkyl_surf_and_vol_node_arrays **backing
+)
+{
+  struct gkyl_dg_gr_maxwell_surf_and_vol_nodes *p =
+    gkyl_dg_gr_maxwell_surf_and_vol_nodes_new(g, b, nv, poly, fn, ctx);
+  *backing = gkyl_surf_and_vol_node_arrays_new(p, r->volume, use_gpu);
+  gkyl_dg_gr_maxwell_surf_and_vol_nodes_advance(p, 0.0, r, *backing);
+  gkyl_dg_gr_maxwell_surf_and_vol_nodes_release(p);
+  return use_gpu ? gkyl_surf_and_vol_node_copy_to_device(*backing, g->ndim) : *backing;
+}
+
+static double
+gr_fast_rel_l2(
+  const struct gkyl_array *dev, const struct gkyl_array *ref, const struct gkyl_range *r
+)
+{
+  struct gkyl_array *ho = gkyl_array_copy(mkarr(dev->ncomp, dev->size), dev);
+  double num = 0.0, den = 0.0;
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, r);
+  while (gkyl_range_iter_next(&it)) {
+    long loc = gkyl_range_idx(r, it.idx);
+    const double *a = gkyl_array_cfetch(ho, loc), *b = gkyl_array_cfetch(ref, loc);
+    for (size_t k = 0; k < dev->ncomp; ++k) {
+      double d = a[k] - b[k];
+      num += d * d;
+      den += b[k] * b[k];
+    }
+  }
+  gkyl_array_release(ho);
+  return den > 0.0 ? sqrt(num / den) : sqrt(num);
+}
+
+static void
+check_gr_maxwell_fast_dim(int cdim, int vdim, int poly)
+{
+  double lo[3] = {0.1, 0.15, 0.2}, up[3] = {0.5, 0.55, 0.6};
+  int cells[3] = {2, 2, 2}, gh[3] = {1, 1, 1};
+  struct gkyl_rect_grid g;
+  gkyl_rect_grid_init(&g, cdim, lo, up, cells);
+  struct gkyl_basis b;
+  gkyl_cart_modal_serendip(&b, cdim, poly);
+  struct gkyl_range r, re;
+  gkyl_create_grid_ranges(&g, gh, &re, &r);
+  struct gkyl_vlasov_position_map_inp pinp[GKYL_MAX_CDIM] = {0};
+  struct gkyl_vlasov_position_map *pm_h =
+    gkyl_vlasov_position_map_new(&g, &r, &re, &b, pinp, false);
+  struct gkyl_vlasov_position_map *pm_d = gkyl_vlasov_position_map_new(&g, &r, &re, &b, pinp, true);
+
+  double sp = 1.0, sm = -1.0;
+  int nvs[7] = {1, 3, 6, 6, 1, vdim * vdim, 3};
+  evalf_t fns[7] = {gr_fast_eval_lapse, gr_fast_eval_vec3,  gr_fast_eval_h,   gr_fast_eval_h,
+                    gr_fast_eval_lapse, gr_fast_eval_vierb, gr_fast_eval_vec3};
+  void *ctxs[7] = {0, 0, &sp, &sm, 0, &vdim, 0};
+  struct gkyl_surf_and_vol_node_arrays *bh[7], *bd[7], *nh[7], *nd[7];
+  for (int i = 0; i < 7; ++i) {
+    nh[i] = gr_fast_nodes(&g, &b, nvs[i], poly, fns[i], ctxs[i], &re, false, &bh[i]);
+    nd[i] = gr_fast_nodes(&g, &b, nvs[i], poly, fns[i], ctxs[i], &re, true, &bd[i]);
+  }
+
+  long nb = b.num_basis, vol = re.volume, nsurf = 1;
+  for (int d = 0; d < cdim - 1; ++d) {
+    nsurf *= poly + 1;
+  }
+  struct gkyl_array *fh = mkarr(8 * nb, vol), *qh = mkarr(6 * nb, vol), *rh = mkarr(8 * nb, vol);
+  struct gkyl_array *m0h = mkarr(nb, vol), *m1h = mkarr(vdim * nb, vol), *djh = mkarr(8 * nb, vol);
+  struct gkyl_array *flxh = mkarr(cdim * 8 * nsurf, vol), *cflh = mkarr(1, vol);
+  for (size_t i = 0; i < fh->size * fh->ncomp; ++i) {
+    ((double *)fh->data)[i] = 0.4 + 0.1 * sin(0.2 * (double)(i + 1));
+  }
+  for (size_t i = 0; i < m0h->size * m0h->ncomp; ++i) {
+    ((double *)m0h->data)[i] = 1.0 + 0.05 * cos(0.3 * (double)(i + 1));
+  }
+  for (size_t i = 0; i < m1h->size * m1h->ncomp; ++i) {
+    ((double *)m1h->data)[i] = 0.1 + 0.03 * sin(0.25 * (double)(i + 1));
+  }
+  struct gkyl_array *fd = gkyl_array_copy(gkyl_array_cu_dev_new(GKYL_DOUBLE, 8 * nb, vol), fh);
+  struct gkyl_array *qd = gkyl_array_cu_dev_new(GKYL_DOUBLE, 6 * nb, vol);
+  struct gkyl_array *rd = gkyl_array_cu_dev_new(GKYL_DOUBLE, 8 * nb, vol);
+  struct gkyl_array *m0d = gkyl_array_copy(gkyl_array_cu_dev_new(GKYL_DOUBLE, nb, vol), m0h);
+  struct gkyl_array *m1d = gkyl_array_copy(gkyl_array_cu_dev_new(GKYL_DOUBLE, vdim * nb, vol), m1h);
+  struct gkyl_array *djd = gkyl_array_cu_dev_new(GKYL_DOUBLE, 8 * nb, vol);
+  struct gkyl_array *flxd = gkyl_array_cu_dev_new(GKYL_DOUBLE, cdim * 8 * nsurf, vol);
+  struct gkyl_array *cfld = gkyl_array_cu_dev_new(GKYL_DOUBLE, 1, vol);
+  gkyl_array_clear(qd, 0.0);
+  gkyl_array_clear(rd, 0.0);
+  gkyl_array_clear(djd, 0.0);
+  gkyl_array_clear(flxd, 0.0);
+  gkyl_array_clear(cfld, 0.0);
+
+  // 1. lorentz_conf, current_deposition, geom_source
+  struct gkyl_dg_gr_maxwell_lorentz_conf_inp linp = {
+    .pos_map = pm_h,
+    .conf_grid = &g,
+    .conf_basis = &b,
+    .vdim = vdim,
+    .qbym = 1.3,
+    .chi = 2.0,
+    .gamma = 1.7,
+    .use_gpu = false,
+  };
+  struct gkyl_dg_gr_maxwell_lorentz_conf *luh = gkyl_dg_gr_maxwell_lorentz_conf_inew(&linp);
+  linp.pos_map = pm_d;
+  linp.use_gpu = true;
+  struct gkyl_dg_gr_maxwell_lorentz_conf *lud = gkyl_dg_gr_maxwell_lorentz_conf_inew(&linp);
+  gkyl_dg_gr_maxwell_lorentz_conf_advance(
+    luh, &r, nh[0], nh[1], nh[2], nh[3], nh[4], nh[5], nh[5], fh, qh
+  );
+  gkyl_dg_gr_maxwell_lorentz_conf_advance_cu(
+    lud, &r, nd[0], nd[1], nd[2], nd[3], nd[4], nd[5], nd[5], fd, qd
+  );
+  TEST_CHECK(gr_fast_rel_l2(qd, qh, &r) < 1e-12);
+  gkyl_dg_gr_maxwell_lorentz_conf_release(lud);
+  gkyl_dg_gr_maxwell_lorentz_conf_release(luh);
+
+  struct gkyl_dg_gr_maxwell_current_deposition_inp cinp = {
+    .conf_basis = &b,
+    .vdim = vdim,
+    .use_gpu = false,
+  };
+  struct gkyl_dg_gr_maxwell_current_deposition *cuh =
+    gkyl_dg_gr_maxwell_current_deposition_inew(&cinp);
+  cinp.use_gpu = true;
+  struct gkyl_dg_gr_maxwell_current_deposition *cud =
+    gkyl_dg_gr_maxwell_current_deposition_inew(&cinp);
+  gkyl_dg_gr_maxwell_current_deposition_advance(cuh, &r, 1.7, nh[0], nh[1], nh[5], m0h, m1h, rh);
+  gkyl_dg_gr_maxwell_current_deposition_advance_cu(cud, &r, 1.7, nd[0], nd[1], nd[5], m0d, m1d, rd);
+  TEST_CHECK(gr_fast_rel_l2(rd, rh, &r) < 1e-12);
+  gkyl_dg_gr_maxwell_current_deposition_release(cud);
+  gkyl_dg_gr_maxwell_current_deposition_release(cuh);
+
+  struct gkyl_dg_gr_maxwell_geom_source_inp ginp = {
+    .conf_grid = &g,
+    .conf_basis = &b,
+    .field_id = GKYL_FIELD_GR_D_B,
+    .chi = 2.0,
+    .gamma = 1.7,
+    .use_gpu = false,
+  };
+  struct gkyl_dg_gr_maxwell_geom_source *guh = gkyl_dg_gr_maxwell_geom_source_inew(&ginp);
+  ginp.use_gpu = true;
+  struct gkyl_dg_gr_maxwell_geom_source *gud = gkyl_dg_gr_maxwell_geom_source_inew(&ginp);
+  gkyl_dg_gr_maxwell_geom_source_advance(guh, &r, nh[6], fh, rh);
+  gkyl_dg_gr_maxwell_geom_source_advance_cu(gud, &r, nd[6], fd, rd);
+  TEST_CHECK(gr_fast_rel_l2(rd, rh, &r) < 1e-12);
+  gkyl_dg_gr_maxwell_geom_source_release(gud);
+  gkyl_dg_gr_maxwell_geom_source_release(guh);
+
+  // 2. divide_Jc, rescale_Jc, conf_flux_surf
+  gkyl_dg_gr_maxwell_divide_Jc(&b, &r, nh[4], fh, djh, false);
+  gkyl_dg_gr_maxwell_divide_Jc_cu(&b, &r, nd[4], fd, djd);
+  TEST_CHECK(gr_fast_rel_l2(djd, djh, &r) < 1e-12);
+  gkyl_dg_gr_maxwell_rescale_Jc(&b, &r, nh[4], fh, djh, false);
+  gkyl_dg_gr_maxwell_rescale_Jc_cu(&b, &r, nd[4], fd, djd);
+  TEST_CHECK(gr_fast_rel_l2(djd, djh, &r) < 1e-12);
+
+  int tp[GKYL_MAX_CDIM] = {0};
+  struct gkyl_dg_gr_maxwell_conf_flux_surf_inp finp = {
+    .conf_grid = &g,
+    .conf_basis = &b,
+    .pos_map = pm_h,
+    .field_id = GKYL_FIELD_GR_D_B,
+    .theta_pole_lo = tp,
+    .theta_pole_up = tp,
+    .chi = 2.0,
+    .gamma = 1.7,
+    .use_gpu = false,
+  };
+  struct gkyl_dg_gr_maxwell_conf_flux_surf *fuh = gkyl_dg_gr_maxwell_conf_flux_surf_inew(&finp);
+  finp.pos_map = pm_d;
+  finp.use_gpu = true;
+  struct gkyl_dg_gr_maxwell_conf_flux_surf *fud = gkyl_dg_gr_maxwell_conf_flux_surf_inew(&finp);
+  gkyl_dg_gr_maxwell_conf_flux_surf_advance(
+    fuh, &r, &re, nh[0], nh[1], nh[2], nh[3], nh[4], fh, fh, cflh, flxh
+  );
+  gkyl_dg_gr_maxwell_conf_flux_surf_advance_cu(
+    fud, &r, &re, nd[0], nd[1], nd[2], nd[3], nd[4], fd, fd, cfld, flxd
+  );
+  TEST_CHECK(gr_fast_rel_l2(flxd, flxh, &re) < 1e-12);
+  TEST_CHECK(gr_fast_rel_l2(cfld, cflh, &re) < 1e-12);
+  gkyl_dg_gr_maxwell_conf_flux_surf_release(fud);
+  gkyl_dg_gr_maxwell_conf_flux_surf_release(fuh);
+
+  for (int i = 0; i < 7; ++i) {
+    gkyl_surf_and_vol_node_arrays_release(nd[i]);
+    gkyl_surf_and_vol_node_arrays_release(bd[i]);
+    gkyl_surf_and_vol_node_arrays_release(bh[i]);
+  }
+  gkyl_vlasov_position_map_release(pm_d);
+  gkyl_vlasov_position_map_release(pm_h);
+  struct gkyl_array *all[] = {fh, qh, rh, m0h, m1h, djh, flxh, cflh,
+                              fd, qd, rd, m0d, m1d, djd, flxd, cfld};
+  for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); ++i) {
+    gkyl_array_release(all[i]);
+  }
+}
+
+static void
+test_dg_gr_maxwell_fast_dev(void)
+{
+  const enum gkyl_basis_type ser = GKYL_BASIS_MODAL_SERENDIPITY;
+  TEST_CHECK(gkyl_dg_gr_maxwell_has_fast_cu(ser, 1, 3, 2));
+  TEST_CHECK(gkyl_dg_gr_maxwell_has_fast_cu(ser, 2, 2, 2));
+  TEST_CHECK(gkyl_dg_gr_maxwell_has_fast_cu(ser, 3, 3, 1));
+  TEST_CHECK(!gkyl_dg_gr_maxwell_has_fast_cu(ser, 3, 3, 2));
+  check_gr_maxwell_fast_dim(1, 3, 2);
+  check_gr_maxwell_fast_dim(2, 2, 2);
+  check_gr_maxwell_fast_dim(3, 3, 1);
+}
+#endif
+
+TEST_LIST = {
+  {"test_ks_r_theta_2x_p1", test_ks_r_theta_2x_p1},
+#ifdef GKYL_HAVE_CUDA
+  {"dg_gr_maxwell_fast_dev", test_dg_gr_maxwell_fast_dev},
+#endif
+  {NULL, NULL}
+};

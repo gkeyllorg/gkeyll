@@ -20,7 +20,9 @@
 #include <gkyl_basis.h>
 #include <gkyl_const.h>
 #include <gkyl_dg_bin_ops.h>
+#define GKYL_DG_CALC_SR_VARS_NO_KERN_TABLES
 #include <gkyl_dg_calc_sr_vars.h>
+#include <gkyl_dg_calc_sr_vars_priv.h>
 #include <gkyl_dg_vlasov_calc_hamil.h>
 #include <gkyl_eqn_type.h>
 #include <gkyl_gauss_quad_data.h>
@@ -718,6 +720,125 @@ t_sr_1x3v_ten_p2_non_gpu(void)
 {
   test_sr_vars(3, 2, true, true, true);
 }
+
+static double
+sr_fast_rel_l2(const struct gkyl_array *a, const struct gkyl_array *b, const struct gkyl_range *r)
+{
+  double num = 0.0, den = 0.0;
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, r);
+  while (gkyl_range_iter_next(&it)) {
+    long loc = gkyl_range_idx(r, it.idx);
+    const double *pa = gkyl_array_cfetch(a, loc), *pb = gkyl_array_cfetch(b, loc);
+    for (size_t k = 0; k < a->ncomp; ++k) {
+      double d = pa[k] - pb[k];
+      num += d * d;
+      den += pb[k] * pb[k];
+    }
+  }
+  return den > 0.0 ? sqrt(num / den) : sqrt(num);
+}
+
+static void
+test_dg_calc_sr_vars_fast_dev(void)
+{
+  const enum gkyl_basis_type ser = GKYL_BASIS_MODAL_SERENDIPITY;
+  TEST_CHECK(gkyl_dg_calc_sr_vars_has_fast_cu(ser, 1, 1, 1));
+  TEST_CHECK(gkyl_dg_calc_sr_vars_has_fast_cu(ser, 2, 3, 2));
+  TEST_CHECK(gkyl_dg_calc_sr_vars_has_fast_cu(ser, 3, 3, 1));
+  TEST_CHECK(!gkyl_dg_calc_sr_vars_has_fast_cu(ser, 3, 3, 2));
+
+  const int cases[3][3] = {{1, 1, 2}, {2, 3, 2}, {3, 3, 1}};
+  for (int t = 0; t < 3; ++t) {
+    int cdim = cases[t][0], vdim = cases[t][1], poly = cases[t][2];
+    double lo[6] = {0}, hi[6] = {0};
+    int cells[6] = {2, 2, 2, 2, 2, 2}, gh[6] = {0}, cgh[3] = {1, 1, 1}, vgh[3] = {0};
+    for (int d = 0; d < cdim + vdim; ++d) {
+      lo[d] = d < cdim ? 0.1 : -1.0;
+      hi[d] = d < cdim ? 0.4 : 1.0;
+      gh[d] = d < cdim ? 1 : 0;
+    }
+    struct gkyl_rect_grid pgrid, cgrid, vgrid;
+    gkyl_rect_grid_init(&pgrid, cdim + vdim, lo, hi, cells);
+    gkyl_rect_grid_init(&cgrid, cdim, lo, hi, cells);
+    gkyl_rect_grid_init(&vgrid, vdim, lo + cdim, hi + cdim, cells + cdim);
+    struct gkyl_range pr, pr_e, cr, cr_e, vr, vr_e;
+    gkyl_create_grid_ranges(&pgrid, gh, &pr_e, &pr);
+    gkyl_create_grid_ranges(&cgrid, cgh, &cr_e, &cr);
+    gkyl_create_grid_ranges(&vgrid, vgh, &vr_e, &vr);
+    struct gkyl_basis cb, vb, pb;
+    gkyl_cart_modal_serendip(&cb, cdim, poly);
+    gkyl_cart_modal_serendip(&vb, vdim, poly);
+    gkyl_cart_modal_serendip(&pb, cdim + vdim, poly);
+
+    struct gkyl_vlasov_velocity_map_inp vinp[GKYL_MAX_CDIM] = {0};
+    struct gkyl_vlasov_velocity_map *vm_h =
+      gkyl_vlasov_velocity_map_new(&vgrid, &vr, &vb, vinp, false, false);
+    struct gkyl_vlasov_velocity_map *vm_d =
+      gkyl_vlasov_velocity_map_new(&vgrid, &vr, &vb, vinp, false, true);
+    struct gkyl_dg_calc_sr_vars *uph =
+      gkyl_dg_calc_sr_vars_new(&pgrid, &vgrid, &cb, &vb, &cr, &vr, vm_h, false);
+    struct gkyl_dg_calc_sr_vars *upd =
+      gkyl_dg_calc_sr_vars_new(&pgrid, &vgrid, &cb, &vb, &cr, &vr, vm_d, true);
+
+    long nb = cb.num_basis, vol = cr_e.volume;
+    struct gkyl_array *m0h = mkarr(false, nb, vol), *m1h = mkarr(false, vdim * nb, vol);
+    struct gkyl_array *nh = mkarr(false, nb, vol), *uh = mkarr(false, vdim * nb, vol);
+    struct gkyl_array *usqh = mkarr(false, vdim * nb, vol), *gvh = mkarr(false, nb, vol);
+    struct gkyl_array *gvsqh = mkarr(false, nb, vol), *ph = mkarr(false, nb, vol);
+    struct gkyl_array *gamh = mkarr(false, vb.num_basis, vr_e.volume);
+    struct gkyl_array *gamih = mkarr(false, vb.num_basis, vr_e.volume);
+    struct gkyl_array *fh = mkarr(false, pb.num_basis, pr_e.volume);
+    for (size_t i = 0; i < m0h->size * m0h->ncomp; ++i) {
+      ((double *)m0h->data)[i] = 1.0 + 0.05 * sin(0.2 * (double)(i + 1));
+    }
+    for (size_t i = 0; i < m1h->size * m1h->ncomp; ++i) {
+      ((double *)m1h->data)[i] = 0.1 + 0.02 * cos(0.3 * (double)(i + 1));
+      ((double *)uh->data)[i] = 0.1 + 0.02 * sin(0.25 * (double)(i + 1));
+    }
+    for (size_t i = 0; i < gamh->size * gamh->ncomp; ++i) {
+      ((double *)gamh->data)[i] = 1.0 + 0.04 * sin(0.1 * (double)(i + 1));
+      ((double *)gamih->data)[i] = 1.0 + 0.03 * cos(0.1 * (double)(i + 1));
+    }
+    for (size_t i = 0; i < fh->size * fh->ncomp; ++i) {
+      ((double *)fh->data)[i] = 0.2 + 0.03 * sin(0.15 * (double)(i + 1));
+    }
+    struct gkyl_array *m0d = gkyl_array_copy(mkarr(true, nb, vol), m0h);
+    struct gkyl_array *m1d = gkyl_array_copy(mkarr(true, vdim * nb, vol), m1h);
+    struct gkyl_array *nd = mkarr(true, nb, vol);
+    struct gkyl_array *ud = gkyl_array_copy(mkarr(true, vdim * nb, vol), uh);
+    struct gkyl_array *usqd = mkarr(true, vdim * nb, vol), *gvd = mkarr(true, nb, vol);
+    struct gkyl_array *gvsqd = mkarr(true, nb, vol), *pd = mkarr(true, nb, vol);
+    struct gkyl_array *gamd = gkyl_array_copy(mkarr(true, vb.num_basis, vr_e.volume), gamh);
+    struct gkyl_array *gamid = gkyl_array_copy(mkarr(true, vb.num_basis, vr_e.volume), gamih);
+    struct gkyl_array *fd = gkyl_array_copy(mkarr(true, pb.num_basis, pr_e.volume), fh);
+
+    gkyl_dg_calc_sr_vars_n(uph, m0h, m1h, nh);
+    gkyl_dg_calc_sr_vars_n(upd, m0d, m1d, nd);
+    gkyl_dg_calc_sr_vars_GammaV(uph, &cr, uh, usqh, gvh, gvsqh);
+    gkyl_dg_calc_sr_vars_GammaV(upd, &cr, ud, usqd, gvd, gvsqd);
+    gkyl_dg_calc_sr_vars_pressure(uph, &cr, &pr, gamh, gamih, uh, usqh, gvh, gvsqh, fh, ph);
+    gkyl_dg_calc_sr_vars_pressure(upd, &cr, &pr, gamd, gamid, ud, usqd, gvd, gvsqd, fd, pd);
+
+    struct gkyl_array *ng = gkyl_array_copy(mkarr(false, nb, vol), nd);
+    struct gkyl_array *gvg = gkyl_array_copy(mkarr(false, nb, vol), gvsqd);
+    struct gkyl_array *pg = gkyl_array_copy(mkarr(false, nb, vol), pd);
+    TEST_CHECK(sr_fast_rel_l2(ng, nh, &cr) < 1e-12);
+    TEST_CHECK(sr_fast_rel_l2(gvg, gvsqh, &cr) < 1e-12);
+    TEST_CHECK(sr_fast_rel_l2(pg, ph, &cr) < 1e-12);
+
+    gkyl_dg_calc_sr_vars_release(upd);
+    gkyl_dg_calc_sr_vars_release(uph);
+    gkyl_vlasov_velocity_map_release(vm_d);
+    gkyl_vlasov_velocity_map_release(vm_h);
+    struct gkyl_array *all[] = {m0h,   m1h,  nh,    uh,  usqh, gvh, gvsqh, ph,  gamh,
+                                gamih, fh,   m0d,   m1d, nd,   ud,  usqd,  gvd, gvsqd,
+                                pd,    gamd, gamid, fd,  ng,   gvg, pg};
+    for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); ++i) {
+      gkyl_array_release(all[i]);
+    }
+  }
+}
 #endif
 
 TEST_LIST = {
@@ -756,6 +877,7 @@ TEST_LIST = {
   {"sr_vars_1x3v_ser_p1_nonuniform_gpu", t_sr_1x3v_ser_p1_non_gpu},
   {"sr_vars_1x3v_ser_p2_nonuniform_gpu", t_sr_1x3v_ser_p2_non_gpu},
   {"sr_vars_1x3v_tensor_p2_nonuniform_gpu", t_sr_1x3v_ten_p2_non_gpu},
+  {"dg_calc_sr_vars_fast_dev", test_dg_calc_sr_vars_fast_dev},
 #endif
   {NULL, NULL}
 };

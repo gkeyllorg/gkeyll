@@ -32,8 +32,9 @@ gkyl_hyper_dg_advance_cu_kernel(
   // integer used for selecting between left-edge zero-flux BCs and right-edge zero-flux BCs
   int edge;
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < update_range.volume;
-       linc1 += blockDim.x * gridDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < update_range.volume; linc1 += (unsigned long)blockDim.x * (unsigned long)gridDim.x) {
     // inverse index from linc1 to idxc
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idxc={1,1,...}
     // since update_range is a subrange
@@ -59,9 +60,35 @@ gkyl_hyper_dg_advance_cu_kernel(
       gkyl_copy_int_arr(ndim, idxc, idxl);
       gkyl_copy_int_arr(ndim, idxc, idxr);
       // TODO: fix for arbitrary subrange
-      if ((up->zero_flux_flags[dir] && idxc[dir] == update_range.lower[dir]) ||
-          (up->zero_flux_flags[dir + ndim] && idxc[dir] == update_range.upper[dir])) {
-        edge = (idxc[dir] == update_range.lower[dir]) ? -1 : 1;
+      bool is_lo = up->zero_flux_flags[dir] && idxc[dir] == update_range.lower[dir];
+      bool is_up = up->zero_flux_flags[dir + ndim] && idxc[dir] == update_range.upper[dir];
+      if (is_lo && is_up) {
+        // Singleton dimension with both boundary flags set: evaluate canonical
+        // inclusion-exclusion B(-1, skin, skin) + B(+1, skin, skin) - S(skin, skin, skin)
+        // using only the in-bounds skin cell (no ghost read). Precondition: the equation
+        // implements zero-flux/boundary_surf_term (no-op stubs do not support zero_flux_flags).
+        double *rhs_d = (double *)gkyl_array_fetch(rhs, linc);
+        const double *fIn_c = (const double *)gkyl_array_cfetch(fIn, linc);
+        size_t ncomp = rhs->ncomp;
+        for (size_t k = 0; k < ncomp; ++k) {
+          rhs_d[k] = -rhs_d[k];
+        }
+        up->equation->surf_term(
+          up->equation, dir, xcc, xcc, xcc, up->grid.dx, up->grid.dx, up->grid.dx, idxc, idxc, idxc,
+          fIn_c, fIn_c, fIn_c, rhs_d
+        );
+        for (size_t k = 0; k < ncomp; ++k) {
+          rhs_d[k] = -rhs_d[k];
+        }
+        up->equation->boundary_surf_term(
+          up->equation, dir, xcc, xcc, up->grid.dx, up->grid.dx, idxc, idxc, -1, fIn_c, fIn_c, rhs_d
+        );
+        up->equation->boundary_surf_term(
+          up->equation, dir, xcc, xcc, up->grid.dx, up->grid.dx, idxc, idxc, 1, fIn_c, fIn_c, rhs_d
+        );
+        cfls = 0.0;
+      } else if (is_lo || is_up) {
+        edge = is_lo ? -1 : 1;
         // use idxl to store interior edge index (first index away from skin cell)
         idxl[dir] = idxl[dir] - edge;
 
@@ -102,10 +129,25 @@ gkyl_hyper_dg_advance_cu(
   struct gkyl_array *GKYL_RESTRICT rhs
 )
 {
-  int nblocks = update_range->nblocks;
-  int nthreads = update_range->nthreads;
+  if (!up || !update_range || update_range->volume <= 0) {
+    return;
+  }
+  if (up->advance_fast_cu && up->advance_fast_cu(up, update_range, fIn, cflrate, rhs)) {
+    return;
+  }
+  if (gkyl_hyper_dg_try_fast_cu(up, update_range, fIn, cflrate, rhs)) {
+    return;
+  }
 
-  gkyl_hyper_dg_advance_cu_kernel<<<nblocks, nthreads>>>(
+  int nthreads = (update_range->nthreads > 0 && update_range->nthreads <= 1024) ?
+                   update_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(update_range->volume, nthreads, 65535);
+  if (nblocks <= 0) {
+    return;
+  }
+
+  gkyl_hyper_dg_advance_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *update_range, fIn->on_dev, cflrate->on_dev, rhs->on_dev
   );
 }
@@ -113,7 +155,12 @@ gkyl_hyper_dg_advance_cu(
 void
 gkyl_hyper_dg_set_update_vol_cu(gkyl_hyper_dg *up, int update_vol_term)
 {
-  gkyl_hyper_dg_set_update_vol_cu_kernel<<<1, 1>>>(up, update_vol_term);
+  // Keep the host mirror in sync: the non-RDC fast path reads it on the host, while the stock
+  // device kernel reads the copy on the device object.
+  up->update_vol_term = update_vol_term;
+  gkyl_hyper_dg_set_update_vol_cu_kernel<<<1, 1, 0, gkyl_cu_active_stream()>>>(
+    up->on_dev, update_vol_term
+  );
 }
 
 gkyl_hyper_dg *
@@ -146,6 +193,7 @@ gkyl_hyper_dg_cu_dev_new(
 
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
+  up->advance_fast_cu = NULL;
 
   // copy host struct to device struct
   gkyl_hyper_dg *up_cu = (gkyl_hyper_dg *)gkyl_cu_malloc(sizeof(gkyl_hyper_dg));

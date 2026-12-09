@@ -1644,6 +1644,12 @@ test_mask_advance_greater_than_negative_values_dev()
 }
 
 void
+test_mask_eval_dev()
+{
+  test_mask_eval(true);
+}
+
+void
 test_mask_eval_none_type_dev()
 {
   test_mask_eval_none_type(true);
@@ -1768,6 +1774,7 @@ TEST_LIST = {
   {"mask_advance_greater_than_all_above_dev", test_mask_advance_greater_than_all_above_dev},
   {"mask_advance_greater_than_all_below_dev", test_mask_advance_greater_than_all_below_dev},
   {"mask_advance_greater_than_neg_vals_dev", test_mask_advance_greater_than_negative_values_dev},
+  {"mask_eval_dev", test_mask_eval_dev},
   {"mask_eval_none_type_dev", test_mask_eval_none_type_dev},
   {"mask_scale_by_cell_dev", test_mask_scale_by_cell_dev},
   {"mask_acquire_release_dev", test_mask_acquire_release_dev},

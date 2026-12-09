@@ -4,6 +4,7 @@
 include ../core/corelinkobjs.mak
 include ../moments/momentslinkobjs.mak
 include ../vlasov/vlasovlinkobjs.mak
+include ../core/cudlink.mak
 
 SRC_DIRS := $(KERNELS_DIR) zero apps
 UNIT_DIRS := unit
@@ -190,10 +191,23 @@ ifdef USING_NVCC
 	$(MKDIR_P) $(dir $@)
 	$(CC) -c $(CFLAGS) $(NVCC_FLAGS) $(NVCC_FLUX_FLAGS) $(INCS) $< -o $@
 
+# Self-contained non-RDC fast kernels (no cross-TU device calls): compiling with -rdc=false
+# avoids relocatable-device-code register inflation while linking cleanly into libg0vlasov.so.
+NVCC_NORDC_FLAGS = $(filter-out -dc -rdc=true,$(NVCC_FLAGS)) -rdc=false
+../$(BUILD_DIR)/vlasov/zero/bgk_collisions_fast_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/dg_vlasov_hyper_fast_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/dg_vlasov_vel_flux_surf_fast_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/dg_calc_em_vars_fast_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/dg_calc_fluid_em_coupling_fast_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/dg_calc_fluid_vars_fast_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/dg_calc_canonical_pb_fluid_vars_fast_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/dg_calc_sr_vars_fast_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/dg_gr_maxwell_fast_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/dg_vlasov_calc_radiation_fast_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/dg_vlasov_colless_3x3v_p1_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/dg_vlasov_colless_1x3v_p2_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/dg_vlasov_colless_2x3v_p2_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/dg_vlasov_colless_1x2v_p2_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/dg_vlasov_colless_2x2v_p2_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/dg_maxwell_ser_p2_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/ghost_surf_calc_fast_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/hyper_dg_fast_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/mom_calc_fast_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/mom_vlasov_ser_p2_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/mom_vlasov_lowd_ser_p2_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/mom_vlasov_hyb_p1_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/prim_bgk_cross_calc_fast_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/prim_lbo_vlasov_fast_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/vlasov_cross_prim_moms_bgk_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/vlasov_lte_correct_cu.cu.o ../$(BUILD_DIR)/vlasov/zero/vlasov_lte_proj_on_basis_2x3v_cu.cu.o : ../$(BUILD_DIR)/vlasov/zero/%.cu.o : zero/%.cu
+	$(MKDIR_P) $(dir $@)
+	$(CC) -c $(CFLAGS) $(NVCC_NORDC_FLAGS) $(INCS) $< -o $@
+
 ../$(BUILD_DIR)/vlasov/$(KERNELS_DIR)/vlasov/%.c.o : $(KERNELS_DIR)/vlasov/%.c
 	$(MKDIR_P) $(dir $@)
 	$(CC) $(CFLAGS) $(NVCC_FLAGS) $(INCS) -c $< -o $@
 endif
+
+# Device-link units of the library (core/cudlink.mak): the FEM Poisson solver on its own (closed:
+# its kernels call only its own kernel tables), everything else in the main unit.
+MOMENTS_FEM_POISSON_DLINK_OBJS ?= ../$(BUILD_DIR)/moments/zero/fem_poisson_cu.cu.o ../$(BUILD_DIR)/moments/$(KERNELS_DIR)/fem_poisson/*.o
+VL_DLINK_DIR = ../$(BUILD_DIR)/vlasov/dlink
+VL_DLINK_GROUPS = MOMENTS_FEM_POISSON_DLINK_OBJS
 
 # build lib
 $(LLIB): $(OBJS) ../$(BUILD_DIR)/moments/libg0moments.so
@@ -203,7 +217,8 @@ ifneq ($(strip $(KER_PRUNE)),)
 endif
 ifeq ($(UNAME),Linux)
 ifdef USING_NVCC
-	$(CC) -shared -o $@ ${CORE_LINK_OBJS} ${MOMENTS_LINK_OBJS} ${VLASOV_LINK_OBJS} ${VLASOV_CU_LINK_OBJS}  -Xlinker=-soname -Xlinker=libg0vlasov.so -L${LAPACK_LIB_DIR} -L${SUPERLU_LIB_DIR} -L${MPI_LIB_DIR} -L${NCCL_LIB_DIR} -L${CUDSS_LIB_DIR} -L${LUA_LIB_DIR} ${SUPERLU_LIBS} ${LAPACK_LIBS} ${CUDA_LIBS} ${MPI_RPATH} ${MPI_LIBS} ${NCCL_LIBS} ${CUDSS_RPATH} ${CUDSS_LIBS} ${LUA_RPATH} ${LUA_LIBS} -lm -lpthread -ldl -arch=sm_${CUDA_ARCH} -rdc=true --compiler-options="-fPIC"
+	$(call gkyl_cu_dlink,$(VL_DLINK_DIR),$(VL_DLINK_GROUPS),${CORE_LINK_OBJS} ${MOMENTS_LINK_OBJS} ${VLASOV_LINK_OBJS} ${VLASOV_CU_LINK_OBJS})
+	$(CC) -shared -o $@ ${CORE_LINK_OBJS} ${MOMENTS_LINK_OBJS} ${VLASOV_LINK_OBJS} ${VLASOV_CU_LINK_OBJS} $(call gkyl_cu_dlink_objs,$(VL_DLINK_DIR),$(VL_DLINK_GROUPS)) -Xlinker=-soname -Xlinker=libg0vlasov.so -L${LAPACK_LIB_DIR} -L${SUPERLU_LIB_DIR} -L${MPI_LIB_DIR} -L${NCCL_LIB_DIR} -L${CUDSS_LIB_DIR} -L${LUA_LIB_DIR} ${SUPERLU_LIBS} ${LAPACK_LIBS} ${CUDA_LIBS} ${MPI_RPATH} ${MPI_LIBS} ${NCCL_LIBS} ${CUDSS_RPATH} ${CUDSS_LIBS} ${LUA_RPATH} ${LUA_LIBS} -lm -lpthread -ldl -nodlink --compiler-options="-fPIC"
 else
 	$(CC) -shared -o $@ ${CORE_LINK_OBJS} ${MOMENTS_LINK_OBJS} ${VLASOV_LINK_OBJS} -Wl,-soname,libg0vlasov.so -L${LAPACK_LIB_DIR} -L${SUPERLU_LIB_DIR} -L${MPI_LIB_DIR} -L${NCCL_LIB_DIR} -L${CUDSS_LIB_DIR} -L${LUA_LIB_DIR} ${SUPERLU_LIBS} ${LAPACK_LIBS} ${CUDA_LIBS} ${MPI_RPATH} ${MPI_LIBS} ${NCCL_LIBS} ${CUDSS_RPATH} ${CUDSS_LIBS} ${LUA_RPATH} ${LUA_LIBS} -lm -lpthread -ldl
 endif

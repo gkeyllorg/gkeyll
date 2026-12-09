@@ -1,7 +1,10 @@
 // A test of calculation of moments of a distribution function.
 //
 #include <acutest.h>
+#include <float.h>
 #include <math.h>
+#include <stdint.h>
+#include <string.h>
 
 #include <gkyl_array_rio.h>
 #include <gkyl_array_ops.h>
@@ -10,7 +13,9 @@
 #include <gkyl_mom_calc.h>
 #include <gkyl_mom_vlasov.h>
 #include <gkyl_prim_lbo_calc.h>
+#include <gkyl_prim_lbo_calc_priv.h>
 #include <gkyl_prim_lbo_cross_calc.h>
+#include <gkyl_prim_lbo_cross_calc_priv.h>
 #include <gkyl_prim_lbo_type.h>
 #include <gkyl_proj_on_basis.h>
 #include <gkyl_range.h>
@@ -732,12 +737,177 @@ test_prim_vlasov_1x2v_p2_dev()
 }
 #endif
 
+#ifdef GKYL_HAVE_CUDA
+static double
+prim_fast_rel_l2(
+  const struct gkyl_range *rng, const struct gkyl_range *ext, const struct gkyl_array *h,
+  const struct gkyl_array *g, double sentinel, bool *ghosts_ok
+)
+{
+  double num = 0.0, den = 0.0;
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, ext);
+  while (gkyl_range_iter_next(&it)) {
+    long loc = gkyl_range_idx(ext, it.idx);
+    const double *ph = gkyl_array_cfetch(h, loc), *pg = gkyl_array_cfetch(g, loc);
+    bool inside = gkyl_range_contains_idx(rng, it.idx);
+    for (size_t k = 0; k < h->ncomp; ++k) {
+      if (!inside) {
+        if (ph[k] != sentinel || pg[k] != sentinel) {
+          *ghosts_ok = false;
+        }
+        continue;
+      }
+      double d = pg[k] - ph[k];
+      num += d * d;
+      den += ph[k] * ph[k];
+    }
+  }
+  return den > 0.0 ? sqrt(num / den) : sqrt(num);
+}
+
+static void
+check_prim_lbo_vlasov_case(int cdim, int vdim, int poly_order, bool expect_fast, bool check_regrow)
+{
+  const int pdim = cdim + vdim;
+  double lo[6] = {0.0, 0.0, 0.0, -3.0, -3.0, -3.0}, hi[6] = {1.0, 1.0, 1.0, 3.0, 3.0, 3.0};
+  int cells[6] = {check_regrow ? 12 : 3, check_regrow ? 12 : 3, 3, 2, 2, 2}, ghost[3] = {1, 1, 1};
+  for (int d = 0; d < vdim; ++d) {
+    lo[cdim + d] = -3.0;
+    hi[cdim + d] = 3.0;
+    cells[cdim + d] = 2;
+  }
+  struct gkyl_rect_grid cgrid, pgrid;
+  gkyl_rect_grid_init(&cgrid, cdim, lo, hi, cells);
+  gkyl_rect_grid_init(&pgrid, pdim, lo, hi, cells);
+  struct gkyl_range crng, crng_ext;
+  gkyl_create_grid_ranges(&cgrid, ghost, &crng_ext, &crng);
+
+  struct gkyl_basis cb, pb;
+  if (poly_order == 1) {
+    gkyl_cart_modal_tensor(&cb, cdim, 1);
+    gkyl_cart_modal_tensor(&pb, pdim, 1);
+  } else {
+    gkyl_cart_modal_serendip(&cb, cdim, poly_order);
+    gkyl_cart_modal_serendip(&pb, pdim, poly_order);
+  }
+  const int nc = cb.num_basis, n_moms = nc * (vdim + 2), n_prim = nc * (vdim + 1);
+  struct gkyl_array *m1h = mkarr(n_moms, crng_ext.volume), *m2h = mkarr(n_moms, crng_ext.volume);
+  struct gkyl_array *p1h = mkarr(n_prim, crng_ext.volume), *p2h = mkarr(n_prim, crng_ext.volume);
+  struct gkyl_array *bch = mkarr(n_prim, crng_ext.volume), *nuh = mkarr(nc, crng_ext.volume);
+  struct gkyl_array *grh = mkarr(nc, crng_ext.volume);
+  double sc = pow(2.0, 0.5 * cdim);
+  for (long c = 0; c < crng_ext.volume; ++c) {
+    double *m1 = gkyl_array_fetch(m1h, c), *m2 = gkyl_array_fetch(m2h, c);
+    double *p1 = gkyl_array_fetch(p1h, c), *p2 = gkyl_array_fetch(p2h, c);
+    double *bc = gkyl_array_fetch(bch, c), *nu = gkyl_array_fetch(nuh, c);
+    double *gr = gkyl_array_fetch(grh, c);
+    m1[0] = (1.5 + 0.03 * (c % 5)) * sc;
+    m2[0] = (1.2 + 0.04 * (c % 7)) * sc;
+    m1[(vdim + 1) * nc] = (3.5 + 0.07 * (c % 5)) * sc;
+    m2[(vdim + 1) * nc] = (2.8 + 0.05 * (c % 7)) * sc;
+    nu[0] = 0.8 * sc;
+    gr[0] = 0.4 * sc;
+    for (int d = 0; d < vdim; ++d) {
+      m1[(d + 1) * nc] = (0.15 * (d + 1) - 0.02 * (c % 3)) * sc;
+      m2[(d + 1) * nc] = (-0.1 * (d + 1) + 0.01 * (c % 4)) * sc;
+      p1[d * nc] = 0.1 * (d + 1) * sc;
+      p2[d * nc] = -0.05 * (d + 1) * sc;
+      bc[d * nc] = 0.01 * (d + 1) * sc;
+    }
+    p1[vdim * nc] = 1.0 * sc;
+    p2[vdim * nc] = 0.9 * sc;
+    bc[vdim * nc] = 0.02 * sc;
+    for (int k = 1; k < nc; ++k) {
+      m1[k] = 0.02 * k * ((c % 2) ? 1.0 : -1.0);
+      m2[k] = 0.015 * k * ((c % 3) ? -1.0 : 1.0);
+      nu[k] = 0.01 * k;
+      gr[k] = 0.005 * k;
+    }
+  }
+  struct gkyl_array *m1d = gkyl_array_copy(mkarr_cu(n_moms, crng_ext.volume), m1h);
+  struct gkyl_array *m2d = gkyl_array_copy(mkarr_cu(n_moms, crng_ext.volume), m2h);
+  struct gkyl_array *p1d = gkyl_array_copy(mkarr_cu(n_prim, crng_ext.volume), p1h);
+  struct gkyl_array *p2d = gkyl_array_copy(mkarr_cu(n_prim, crng_ext.volume), p2h);
+  struct gkyl_array *bcd = gkyl_array_copy(mkarr_cu(n_prim, crng_ext.volume), bch);
+  struct gkyl_array *nud = gkyl_array_copy(mkarr_cu(nc, crng_ext.volume), nuh);
+  struct gkyl_array *grd = gkyl_array_copy(mkarr_cu(nc, crng_ext.volume), grh);
+
+  gkyl_prim_lbo_calc *sd = gkyl_prim_lbo_vlasov_calc_new(&pgrid, &cb, &pb, &crng, true);
+  gkyl_prim_lbo_cross_calc *cd = gkyl_prim_lbo_vlasov_cross_calc_new(&pgrid, &cb, &pb, &crng, true);
+  TEST_CHECK((sd->advance_cu != prim_lbo_calc_advance_generic_cu) == expect_fast);
+  TEST_CHECK((cd->advance_cu != prim_lbo_cross_calc_advance_generic_cu) == expect_fast);
+
+  struct gkyl_range rngs[3];
+  int n_adv = 1;
+  rngs[0] = crng;
+  if (check_regrow) {
+    n_adv = 3;
+    gkyl_sub_range_init(&rngs[0], &crng, (int[]){2, 2}, (int[]){9, 9});
+    rngs[1] = crng;
+    gkyl_sub_range_init(&rngs[2], &crng, (int[]){3, 1}, (int[]){10, 8});
+  }
+  const double sentinel = -7.5;
+  struct gkyl_array *osh = mkarr(n_prim, crng_ext.volume), *och = mkarr(n_prim, crng_ext.volume);
+  struct gkyl_array *osd = mkarr_cu(n_prim, crng_ext.volume),
+                    *ocd = mkarr_cu(n_prim, crng_ext.volume);
+  struct gkyl_array *osg = mkarr(n_prim, crng_ext.volume), *ocg = mkarr(n_prim, crng_ext.volume);
+  if (expect_fast) {
+    for (int a = 0; a < n_adv; ++a) {
+      gkyl_prim_lbo_calc *sh = gkyl_prim_lbo_vlasov_calc_new(&pgrid, &cb, &pb, &rngs[a], false);
+      gkyl_prim_lbo_cross_calc *ch =
+        gkyl_prim_lbo_vlasov_cross_calc_new(&pgrid, &cb, &pb, &rngs[a], false);
+      gkyl_array_clear(osh, sentinel);
+      gkyl_array_clear(och, sentinel);
+      gkyl_array_clear(osd, sentinel);
+      gkyl_array_clear(ocd, sentinel);
+      gkyl_prim_lbo_calc_advance(sh, &rngs[a], m1h, bch, nuh, osh);
+      gkyl_prim_lbo_calc_advance(sd, &rngs[a], m1d, bcd, nud, osd);
+      gkyl_prim_lbo_cross_calc_advance(
+        ch, &rngs[a], grh, 1.0, m1h, p1h, 2.0, m2h, p2h, bch, nuh, och
+      );
+      gkyl_prim_lbo_cross_calc_advance(
+        cd, &rngs[a], grd, 1.0, m1d, p1d, 2.0, m2d, p2d, bcd, nud, ocd
+      );
+      gkyl_array_copy(osg, osd);
+      gkyl_array_copy(ocg, ocd);
+      bool g_ok = true;
+      TEST_CHECK(prim_fast_rel_l2(&rngs[a], &crng_ext, osh, osg, sentinel, &g_ok) < 1e-12);
+      TEST_CHECK(prim_fast_rel_l2(&rngs[a], &crng_ext, och, ocg, sentinel, &g_ok) < 1e-12);
+      TEST_CHECK(g_ok);
+      gkyl_prim_lbo_calc_release(sh);
+      gkyl_prim_lbo_cross_calc_release(ch);
+    }
+  }
+
+  gkyl_prim_lbo_calc_release(sd);
+  gkyl_prim_lbo_cross_calc_release(cd);
+  struct gkyl_array *all[] = {m1h, m2h, p1h, p2h, bch, nuh, grh, m1d, m2d, p1d,
+                              p2d, bcd, nud, grd, osh, och, osd, ocd, osg, ocg};
+  for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); ++i) {
+    gkyl_array_release(all[i]);
+  }
+}
+
+void
+test_prim_vlasov_fast_dev(void)
+{
+  check_prim_lbo_vlasov_case(1, 3, 1, true, false);
+  check_prim_lbo_vlasov_case(2, 3, 1, true, true);
+  check_prim_lbo_vlasov_case(3, 3, 1, true, false);
+  check_prim_lbo_vlasov_case(1, 2, 2, true, false);
+  check_prim_lbo_vlasov_case(1, 3, 2, true, false);
+  check_prim_lbo_vlasov_case(2, 2, 2, false, false);
+}
+#endif
+
 TEST_LIST = {
   {"test_prim_vlasov_1x1v_p2_ho", test_prim_vlasov_1x1v_p2_ho},
   {"test_prim_vlasov_1x2v_p2_ho", test_prim_vlasov_1x2v_p2_ho},
 #ifdef GKYL_HAVE_CUDA
   {"test_prim_vlasov_1x1v_p2_dev", test_prim_vlasov_1x1v_p2_dev},
   {"test_prim_vlasov_1x2v_p2_dev", test_prim_vlasov_1x2v_p2_dev},
+  {"test_prim_vlasov_fast_dev", test_prim_vlasov_fast_dev},
 #endif
   {NULL, NULL}
 };

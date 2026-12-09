@@ -1,4 +1,5 @@
 #include <acutest.h>
+#include <string.h>
 #include <gkyl_alloc.h>
 #include <gkyl_array.h>
 #include <gkyl_array_ops.h>
@@ -29,6 +30,40 @@ mkarr1(bool use_gpu, long nc, long size)
 //#define mkarr1(use_gpu, nc, size) (fprintf(stderr, "mkarr1: %d\n", __LINE__), mkarr1_(use_gpu, nc, size))
 
 int hyper_dg_kernel_test(const gkyl_hyper_dg *slvr);
+
+// On the identity velocity map the Vlasov app passes no f_no_J array and the volume terms
+// (including the magnetic-field ones) read the input f instead. Check that this gives the
+// same right-hand side, bit for bit, as rhs_ref computed with f_no_J = f.
+static void
+check_null_f_no_J(
+  struct gkyl_dg_vlasov_inp inp_eqn, const struct gkyl_rect_grid *grid,
+  const struct gkyl_basis *basis, int pdim, int *up_dirs, int *zero_flux_flags,
+  const struct gkyl_range *phase_range, const struct gkyl_array *fin,
+  const struct gkyl_array *rhs_ref, bool use_gpu
+)
+{
+  inp_eqn.f_no_J = 0;
+  struct gkyl_dg_eqn *eqn = gkyl_dg_vlasov_inew(&inp_eqn);
+  gkyl_hyper_dg *slvr =
+    gkyl_hyper_dg_new(grid, basis, eqn, pdim, up_dirs, zero_flux_flags, 1, use_gpu);
+  struct gkyl_array *rhs = mkarr1(use_gpu, rhs_ref->ncomp, rhs_ref->size);
+  struct gkyl_array *cfl = mkarr1(use_gpu, 1, rhs_ref->size);
+  gkyl_array_clear(rhs, 0.0);
+  gkyl_array_clear(cfl, 0.0);
+  gkyl_hyper_dg_advance(slvr, phase_range, fin, cfl, rhs);
+  struct gkyl_array *a = mkarr1(false, rhs_ref->ncomp, rhs_ref->size);
+  struct gkyl_array *b = mkarr1(false, rhs_ref->ncomp, rhs_ref->size);
+  gkyl_array_copy(a, rhs);
+  gkyl_array_copy(b, rhs_ref);
+  TEST_CHECK(memcmp(a->data, b->data, sizeof(double) * a->ncomp * a->size) == 0);
+  TEST_MSG("%s: rhs with f_no_J NULL differs from f_no_J = f", use_gpu ? "GPU" : "CPU");
+  gkyl_array_release(a);
+  gkyl_array_release(b);
+  gkyl_array_release(rhs);
+  gkyl_array_release(cfl);
+  gkyl_hyper_dg_release(slvr);
+  gkyl_dg_eqn_release(eqn);
+}
 
 void
 test_vlasov_1x2v_p2_(bool use_gpu)
@@ -214,6 +249,9 @@ test_vlasov_1x2v_p2_(bool use_gpu)
 
     gkyl_array_reduce(cfl_ptr, cflrate, GKYL_MAX);
   }
+  check_null_f_no_J(
+    inp_eqn, &phaseGrid, &basis, pdim, up_dirs, zero_flux_flags, &phaseRange, fin, rhs, use_gpu
+  );
 
   double cfl_ptr_h[1];
   if (use_gpu) {
@@ -490,6 +528,9 @@ test_vlasov_2x3v_p1_(bool use_gpu)
     );
     gkyl_hyper_dg_advance(slvr, &phaseRange, fin, cflrate, rhs);
   }
+  check_null_f_no_J(
+    inp_eqn, &phaseGrid, &basis, pdim, up_dirs, zero_flux_flags, &phaseRange, fin, rhs, use_gpu
+  );
 
   // get linear index of first non-ghost cell
   // 1-indexed for interfacing with G2 Lua layer

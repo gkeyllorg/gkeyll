@@ -1,6 +1,7 @@
 /* -*- c++ -*- */
 
 extern "C" {
+#include <gkyl_alloc.h>
 #include <gkyl_skin_surf_from_ghost.h>
 #include <gkyl_skin_surf_from_ghost_priv.h>
 }
@@ -86,7 +87,7 @@ skin_surf_from_ghost_advance_cu(const struct gkyl_skin_surf_from_ghost *up, stru
     int nblocks = up->skin_r->nblocks, nthreads = up->skin_r->nthreads; // CUDA grid configuration.
 
     // Launch the CUDA kernel to advance the ghost-to-skin update.
-    skin_surf_from_ghost_advance_cu_ker<<<nblocks, nthreads>>>(
+    skin_surf_from_ghost_advance_cu_ker<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
       up->dir, up->edge, *up->skin_r, *up->ghost_r, field->on_dev, up->kernels
     );
   }

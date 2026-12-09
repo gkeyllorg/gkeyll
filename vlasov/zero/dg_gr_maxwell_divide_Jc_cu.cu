@@ -39,12 +39,14 @@ gkyl_dg_gr_maxwell_divide_Jc_cu_kernel(
 
   int idx[GKYL_MAX_DIM], idx_vel[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
-    gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
+    gkyl_sub_range_inv_idx(&conf_range, (long)linc1, idx);
 
     long cidx = gkyl_range_idx(&conf_range, idx);
 
@@ -65,9 +67,24 @@ gkyl_dg_gr_maxwell_divide_Jc_cu(
   struct gkyl_array *field_no_J_con
 )
 {
-  int nblocks = conf_range->nblocks;
-  int nthreads = conf_range->nthreads;
-  gkyl_dg_gr_maxwell_divide_Jc_cu_kernel<<<nblocks, nthreads>>>(
+  if (!conf_range || conf_range->volume <= 0) {
+    return; // empty range: nothing to compute
+  }
+
+  if (gkyl_dg_gr_maxwell_divide_Jc_has_fast_cu(
+        conf_basis->b_type, conf_basis->ndim, conf_basis->poly_order
+      )) {
+    // Self-contained non-RDC path (no device function pointers).
+    return gkyl_dg_gr_maxwell_divide_Jc_fast_cu(
+      conf_basis, conf_range, det_h, field_with_J_con, field_no_J_con
+    );
+  }
+
+  int nthreads = (conf_range->nthreads > 0 && conf_range->nthreads <= 1024) ?
+                   conf_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(conf_range->volume, nthreads, 65535);
+  gkyl_dg_gr_maxwell_divide_Jc_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     *conf_basis, *conf_range, det_h ? det_h->on_dev : 0, field_with_J_con->on_dev,
     field_no_J_con->on_dev
   );
@@ -98,12 +115,14 @@ gkyl_dg_gr_maxwell_rescale_Jc_cu_kernel(
 
   int idx[GKYL_MAX_DIM], idx_vel[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
-    gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
+    gkyl_sub_range_inv_idx(&conf_range, (long)linc1, idx);
 
     long cidx = gkyl_range_idx(&conf_range, idx);
 
@@ -124,9 +143,24 @@ gkyl_dg_gr_maxwell_rescale_Jc_cu(
   struct gkyl_array *field_with_J_con
 )
 {
-  int nblocks = conf_range->nblocks;
-  int nthreads = conf_range->nthreads;
-  gkyl_dg_gr_maxwell_rescale_Jc_cu_kernel<<<nblocks, nthreads>>>(
+  if (!conf_range || conf_range->volume <= 0) {
+    return; // empty range: nothing to compute
+  }
+
+  if (gkyl_dg_gr_maxwell_divide_Jc_has_fast_cu(
+        conf_basis->b_type, conf_basis->ndim, conf_basis->poly_order
+      )) {
+    // Self-contained non-RDC path (no device function pointers).
+    return gkyl_dg_gr_maxwell_rescale_Jc_fast_cu(
+      conf_basis, conf_range, det_h, field_no_J_con, field_with_J_con
+    );
+  }
+
+  int nthreads = (conf_range->nthreads > 0 && conf_range->nthreads <= 1024) ?
+                   conf_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(conf_range->volume, nthreads, 65535);
+  gkyl_dg_gr_maxwell_rescale_Jc_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     *conf_basis, *conf_range, det_h ? det_h->on_dev : 0, field_no_J_con->on_dev,
     field_with_J_con->on_dev
   );

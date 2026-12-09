@@ -1,5 +1,6 @@
 #include <acutest.h>
 
+#include <gkyl_array_ops.h>
 #include <gkyl_proj_on_basis.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
@@ -378,11 +379,75 @@ test_proj_on_basis_3_3d_ho()
   gkyl_array_release(distf);
 }
 
+static void
+eval_three_ho(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  fout[0] = 1.0 + 0.5 * xn[0] - 0.3 * xn[1] * xn[2];
+  fout[1] = sin(xn[0] + 0.7 * xn[1]) + 0.2 * xn[2];
+  fout[2] = cos(xn[1] - 0.4 * xn[2]) + xn[0] * xn[0];
+}
+
+void
+test_proj_on_basis_batched_ho(void)
+{
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 3, (double[]){-1, 0, -2}, (double[]){1, 2, 1}, (int[]){6, 5, 5});
+  struct gkyl_basis b;
+  gkyl_cart_modal_serendip(&b, 3, 2);
+  struct gkyl_range loc, ext, sub;
+  gkyl_create_grid_ranges(&grid, (int[]){1, 1, 1}, &ext, &loc);
+  gkyl_sub_range_init(&sub, &ext, (int[]){1, 2, 1}, (int[]){6, 5, 5});
+
+  int nc = 3 * b.num_basis;
+  gkyl_proj_on_basis *p = gkyl_proj_on_basis_new(&grid, &b, 3, 3, eval_three_ho, 0);
+  int nq = gkyl_proj_on_basis_get_tot_quad(p);
+  struct gkyl_array *wide = gkyl_array_new(GKYL_DOUBLE, nc + 4, ext.volume),
+                    *narrow = gkyl_array_new(GKYL_DOUBLE, b.num_basis, ext.volume),
+                    *fq = gkyl_array_new(GKYL_DOUBLE, 3, nq);
+  gkyl_array_clear(wide, -9.0);
+  gkyl_proj_on_basis_advance(p, 0.0, &sub, wide);
+  gkyl_proj_on_basis_advance(p, 0.0, &sub, narrow);
+
+  double ref[nc], xc[3], xq[3];
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, &ext);
+  while (gkyl_range_iter_next(&it)) {
+    long idx = gkyl_range_idx(&ext, it.idx);
+    const double *w = gkyl_array_cfetch(wide, idx), *n = gkyl_array_cfetch(narrow, idx);
+    bool in = gkyl_range_contains_idx(&sub, it.idx);
+    for (int k = in ? nc : 0; k < nc + 4; ++k) {
+      TEST_CHECK(w[k] == -9.0);
+    }
+    if (!in) {
+      continue;
+    }
+    gkyl_rect_grid_cell_center(&grid, it.idx, xc);
+    for (int q = 0; q < nq; ++q) {
+      const double *eta = gkyl_proj_on_basis_fetch_ordinate(p, q);
+      for (int d = 0; d < 3; ++d) {
+        xq[d] = xc[d] + 0.5 * grid.dx[d] * eta[d];
+      }
+      eval_three_ho(0.0, xq, gkyl_array_fetch(fq, q), 0);
+    }
+    gkyl_proj_on_basis_quad(p, fq, ref);
+    for (int k = 0; k < nc; ++k) {
+      TEST_CHECK(
+        fabs(w[k] - ref[k]) <= 1e-13 * fmax(1.0, fabs(ref[k])) && (k >= b.num_basis || w[k] == n[k])
+      );
+    }
+  }
+  gkyl_array_release(fq);
+  gkyl_array_release(narrow);
+  gkyl_array_release(wide);
+  gkyl_proj_on_basis_release(p);
+}
+
 TEST_LIST = {
   {"test_proj_on_basis_1_ho", test_proj_on_basis_1_ho},
   {"test_proj_on_basis_2_ho", test_proj_on_basis_2_ho},
   {"test_proj_on_basis_2_2d_ho", test_proj_on_basis_2_2d_ho},
   {"test_proj_on_basis_2_3d_ho", test_proj_on_basis_2_3d_ho},
   {"test_proj_on_basis_3_3d_ho", test_proj_on_basis_3_3d_ho},
+  {"test_proj_on_basis_batched_ho", test_proj_on_basis_batched_ho},
   {NULL, NULL}
 };

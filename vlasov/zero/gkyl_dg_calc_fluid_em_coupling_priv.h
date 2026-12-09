@@ -41,6 +41,7 @@ typedef struct {
 struct gkyl_dg_calc_fluid_em_coupling {
   int cdim; // Configuration space dimensionality
   int poly_order; // polynomial order (determines whether we solve linear system or use basis_inv method)
+  enum gkyl_basis_type b_type; // Basis type for fast-path dispatch guard
   struct gkyl_range mem_range; // Configuration space range for linear solve
 
   struct gkyl_nmat *As, *xs; // matrices for LHS and RHS
@@ -57,8 +58,30 @@ struct gkyl_dg_calc_fluid_em_coupling {
 
   uint32_t flags;
   struct gkyl_dg_calc_fluid_em_coupling *on_dev; // pointer to itself or device data
+
+  // Set to true when the self-contained non-RDC fast path
+  // (dg_calc_fluid_em_coupling_fast_cu.cu) handled the last advance call.
+  bool fast_cu_used;
 };
 
+// Self-contained -rdc=false fast path (dg_calc_fluid_em_coupling_fast_cu.cu).
+// gkyl_dg_calc_fluid_em_coupling_has_fast_cu reports whether the given
+// (cdim, poly_order, num_fluids) configuration has a direct kernel; the
+// gkyl_dg_calc_fluid_em_coupling_{set,copy}_fast_cu entry points return true
+// when they handled the call (and false to request the generic device path).
+bool gkyl_dg_calc_fluid_em_coupling_has_fast_cu(int cdim, int poly_order, int num_fluids);
+bool gkyl_dg_calc_fluid_em_coupling_set_fast_cu(
+  struct gkyl_dg_calc_fluid_em_coupling *up, double dt,
+  const struct gkyl_array *app_accel[GKYL_MAX_SPECIES], const struct gkyl_array *ext_em,
+  const struct gkyl_array *app_current, struct gkyl_array *fluid[GKYL_MAX_SPECIES],
+  struct gkyl_array *em
+);
+bool gkyl_dg_calc_fluid_em_coupling_copy_fast_cu(
+  struct gkyl_dg_calc_fluid_em_coupling *up, struct gkyl_array *fluid[GKYL_MAX_SPECIES],
+  struct gkyl_array *em
+);
+
+#ifndef GKYL_DG_CALC_FLUID_EM_COUPLING_NO_KERN_TABLES
 // Set matrices for computing implicit source solve for fluid-em coupling (Serendipity kernels)
 GKYL_CU_D static const gkyl_dg_fluid_em_coupling_set_kern_list ser_fluid_em_coupling_set_kernels[] =
   {
@@ -160,3 +183,4 @@ choose_fluid_em_coupling_energy_kern(enum gkyl_basis_type b_type, int cdim, int 
       break;
   }
 }
+#endif // GKYL_DG_CALC_FLUID_EM_COUPLING_NO_KERN_TABLES

@@ -533,12 +533,12 @@ gkyl_vlasov_update(gkyl_vlasov_app *app, double dt)
   struct gkyl_update_status status = app->update_func(app, dt);
   app->tcurr += status.dt_actual;
 
-  app->stat.total_tm += gkyl_time_diff_now_sec(wst);
-
-  // Check for any CUDA errors during time step
+  // Synchronize device before closing outer step timer and checking CUDA errors.
   if (app->use_gpu) {
+    checkCuda(cudaDeviceSynchronize());
     checkCuda(cudaGetLastError());
   }
+  app->stat.total_tm += gkyl_time_diff_now_sec(wst);
   return status;
 }
 

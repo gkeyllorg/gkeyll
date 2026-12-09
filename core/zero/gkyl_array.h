@@ -75,6 +75,18 @@ struct gkyl_array *gkyl_array_new_from_buff(
 struct gkyl_array *gkyl_array_cu_dev_new(enum gkyl_elem_type type, size_t ncomp, size_t size);
 
 /**
+ * Compute the number of blocks of nthreads threads that a grid-stride kernel
+ * over nelem elements launches: ceil(nelem/nthreads), capped at
+ * UINT32_MAX/nthreads (and INT_MAX) so that unsigned 32-bit thread indices and
+ * strides cannot wrap.
+ *
+ * @param nelem Total number of elements to process.
+ * @param nthreads Number of threads per block.
+ * @return Number of blocks to launch.
+ */
+int gkyl_array_grid_stride_nblocks(size_t nelem, int nthreads);
+
+/**
  * Create new array with host-pinned data for use with NV-GPU. Delete using
  * gkyl_array_release method.
  *

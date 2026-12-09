@@ -1,6 +1,31 @@
 #include <assert.h>
 #include <gkyl_vlasov_priv.h>
 
+#ifdef GKYL_HAVE_CUDA
+#if defined(__has_include)
+#if __has_include(<gkyl_dg_vlasov_colless_1x3v_p2_priv.h>)
+#include <gkyl_dg_vlasov_colless_1x3v_p2_priv.h>
+#define VM_HAVE_COLLESS_1X3V_P2 1
+#endif
+#if __has_include(<gkyl_dg_vlasov_colless_2x3v_p2_priv.h>)
+#include <gkyl_dg_vlasov_colless_2x3v_p2_priv.h>
+#define VM_HAVE_COLLESS_2X3V_P2 1
+#endif
+#if __has_include(<gkyl_dg_vlasov_colless_1x2v_p2_priv.h>)
+#include <gkyl_dg_vlasov_colless_1x2v_p2_priv.h>
+#define VM_HAVE_COLLESS_1X2V_P2 1
+#endif
+#if __has_include(<gkyl_dg_vlasov_colless_2x2v_p2_priv.h>)
+#include <gkyl_dg_vlasov_colless_2x2v_p2_priv.h>
+#define VM_HAVE_COLLESS_2X2V_P2 1
+#endif
+#if __has_include(<gkyl_dg_vlasov_colless_3x3v_p1_priv.h>)
+#include <gkyl_dg_vlasov_colless_3x3v_p1_priv.h>
+#define VM_HAVE_COLLESS_3X3V_P1 1
+#endif
+#endif
+#endif
+
 // Assemble the forces acting on the species: q/m*(E, B) in qmem (applied
 // acceleration, external EM field, and the Maxwell or GR-Maxwell field) and the
 // total potentials (q/m*(phi + phi_ext) + phi_g, q/m*A_ext) in pot_tot for
@@ -64,10 +89,14 @@ vm_species_collisionless_rhs_enabled(
 
   vm_species_collisionless_calc_force(app, vms, cls, em);
 
-  // Divide out velocity-space Jacobian.
-  gkyl_vlasov_velocity_map_divide_jacobvel(
-    vms->vel_map, &app->basis, &vms->basis, &vms->local, fin, vms->f_no_J
-  );
+  // Divide out the velocity-space Jacobian; on the identity map fin already is f/J_v.
+  const struct gkyl_array *f_no_Jv = fin;
+  if (!vms->vel_map->is_identity) {
+    gkyl_vlasov_velocity_map_divide_jacobvel(
+      vms->vel_map, &app->basis, &vms->basis, &vms->local, fin, vms->f_no_J
+    );
+    f_no_Jv = vms->f_no_J;
+  }
 
   // Compute the surface expansion of the phase space flux in configuration space.
   if (vms->model_id == GKYL_MODEL_TRIAD || vms->hamil_id == GKYL_HAMIL_PHASE) {
@@ -80,7 +109,7 @@ vm_species_collisionless_rhs_enabled(
   // Compute the surface expansion of the phase space flux in velocity space.
   gkyl_dg_vlasov_vel_flux_surf_advance(
     cls->calc_vel_flux, &app->local, &vms->local, vms->conf_poisson_tensor, vms->hamil, cls->qmem,
-    cls->pot_tot, vms->rad, vms->f_no_J, vms->cflrate, cls->vel_flux_surf
+    cls->pot_tot, vms->rad, f_no_Jv, vms->cflrate, cls->vel_flux_surf
   );
 
   gkyl_hyper_dg_advance(cls->slvr, &vms->local, fin, vms->cflrate, rhs);
@@ -95,6 +124,264 @@ vm_species_collisionless_rhs_disabled(
 )
 {
   // Do nothing.
+}
+
+#if defined(VM_HAVE_COLLESS_1X3V_P2) || defined(VM_HAVE_COLLESS_2X3V_P2) || \
+  defined(VM_HAVE_COLLESS_1X2V_P2) || defined(VM_HAVE_COLLESS_2X2V_P2)
+// True when the active field coupling will consume vms->m1i.marr directly from
+// the fused collisionless kernel for this stage (non-static E_B Maxwell field
+// and non-static kinetic species with compatible M1i buffer).
+static bool
+vm_species_use_fused_m1i(const gkyl_vlasov_app *app, const struct vm_species *vms)
+{
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  (void)app;
+  (void)vms;
+  return false;
+#else
+  return app->field && !app->field->info.is_static && app->field->field_id == GKYL_FIELD_E_B &&
+         !vms->info.is_static && vms->m1i.marr &&
+         vms->m1i.marr->ncomp >= (size_t)(app->vdim * app->basis.num_basis);
+#endif
+}
+#endif
+
+#ifdef VM_HAVE_COLLESS_3X3V_P1
+static void
+vm_species_collisionless_rhs_3x3v_p1(
+  gkyl_vlasov_app *app, struct vm_species *vms, struct vm_collisionless *cls,
+  const struct gkyl_array *fin, const struct gkyl_array *em, struct gkyl_array *rhs
+)
+{
+  struct timespec wst = gkyl_wall_clock();
+
+  vm_species_collisionless_calc_force(app, vms, cls, em);
+
+  // Identity velocity map is required by the fast path; fin is f/J_v already,
+  // and the fused surface pass reads it directly.
+
+  struct gkyl_dg_vlasov_colless_3x3v_p1_inp inp = {
+    .phase_grid = &vms->grid,
+    .conf_range = &app->local,
+    .hamil_range = &vms->hamil_range,
+    .phase_range = &vms->local,
+    .rhs_range = &vms->fnew_range,
+    .vel_flux_range = &vms->local,
+    .hamil = vms->hamil,
+    .qmem = cls->qmem,
+    .skip_cell_thresh = vms->info.skip_cell_thresh > 0.0 ? vms->info.skip_cell_thresh : 0.0,
+    .has_E = cls->has_E,
+    .has_B = cls->has_B,
+    .overwrite_rhs = vms->skip_rhs_clear,
+    .overwrite_cflrate = vms->skip_cflrate_clear,
+  };
+  memcpy(inp.zero_flux_flags, cls->zero_flux_flags, sizeof inp.zero_flux_flags);
+
+  // Fused pass: cls->vel_flux_surf is NULL, so no gkyl_dg_vlasov_vel_flux_surf
+  // updater runs and no velocity-surface flux array is ever touched.
+  gkyl_dg_vlasov_colless_3x3v_p1_advance_cu(&inp, fin, cls->vel_flux_surf, vms->cflrate, rhs);
+
+  app->stat.species_rhs_tm += gkyl_time_diff_now_sec(wst);
+}
+#endif
+
+#ifdef VM_HAVE_COLLESS_1X3V_P2
+static void
+vm_species_collisionless_rhs_1x3v_p2(
+  gkyl_vlasov_app *app, struct vm_species *vms, struct vm_collisionless *cls,
+  const struct gkyl_array *fin, const struct gkyl_array *em, struct gkyl_array *rhs
+)
+{
+  struct timespec wst = gkyl_wall_clock();
+
+  vm_species_collisionless_calc_force(app, vms, cls, em);
+
+  struct gkyl_dg_vlasov_colless_1x3v_p2_inp inp = {
+    .phase_grid = &vms->grid,
+    .conf_range = &app->local,
+    .vel_range = &vms->local_vel,
+    .hamil_range = &vms->hamil_range,
+    .phase_range = &vms->local,
+    .rhs_range = &vms->fnew_range,
+    .vel_flux_range = cls->caps.vel_flux_mode == VM_COLLESS_VEL_FLUX_LOCAL ? &vms->local_packed :
+                                                                             &vms->local,
+    .hamil = vms->hamil,
+    .qmem = cls->qmem,
+    .jacob_pos = vms->pos_map->jacob_pos,
+    .jacob_vel = vms->vel_map->jacob_vel,
+    .jacob_vel_surf = vms->vel_map->jacob_vel_surf,
+    .skip_cell_thresh = vms->info.skip_cell_thresh > 0.0 ? vms->info.skip_cell_thresh : 0.0,
+    .has_E = cls->has_E,
+    .has_B = cls->has_B,
+    .overwrite_rhs = vms->skip_rhs_clear,
+    .overwrite_cflrate = vms->skip_cflrate_clear,
+  };
+  memcpy(inp.zero_flux_flags, cls->zero_flux_flags, sizeof inp.zero_flux_flags);
+
+#if defined(GKYL_DG_VLASOV_COLLESS_1X3V_P2_HAS_FUSED) && GKYL_DG_VLASOV_COLLESS_1X3V_P2_HAS_FUSED
+  struct gkyl_array *m1i_out = vm_species_use_fused_m1i(app, vms) ? vms->m1i.marr : 0;
+  gkyl_dg_vlasov_colless_1x3v_p2_fused_advance_cu(&inp, fin, vms->cflrate, rhs, m1i_out);
+  if (m1i_out) {
+    vms->m1i_fused_fin = fin;
+  }
+#else
+  gkyl_dg_vlasov_colless_1x3v_p2_vel_flux_surf_cu(&inp, fin, vms->cflrate, cls->vel_flux_surf);
+  gkyl_dg_vlasov_colless_1x3v_p2_hyper_dg_cu(&inp, fin, cls->vel_flux_surf, vms->cflrate, rhs);
+#endif
+
+  app->stat.species_rhs_tm += gkyl_time_diff_now_sec(wst);
+}
+#endif
+
+#ifdef VM_HAVE_COLLESS_2X3V_P2
+static void
+vm_species_collisionless_rhs_2x3v_p2(
+  gkyl_vlasov_app *app, struct vm_species *vms, struct vm_collisionless *cls,
+  const struct gkyl_array *fin, const struct gkyl_array *em, struct gkyl_array *rhs
+)
+{
+  struct timespec wst = gkyl_wall_clock();
+
+  vm_species_collisionless_calc_force(app, vms, cls, em);
+
+  struct gkyl_dg_vlasov_colless_2x3v_p2_inp inp = {
+    .phase_grid = &vms->grid,
+    .conf_range = &app->local,
+    .vel_range = &vms->local_vel,
+    .hamil_range = &vms->hamil_range,
+    .phase_range = &vms->local,
+    .rhs_range = &vms->fnew_range,
+    .vel_flux_range = cls->caps.vel_flux_mode == VM_COLLESS_VEL_FLUX_LOCAL ? &vms->local_packed :
+                                                                             &vms->local,
+    .hamil = vms->hamil,
+    .qmem = cls->qmem,
+    .jacob_pos = vms->pos_map->jacob_pos,
+    .jacob_vel = vms->vel_map->jacob_vel,
+    .jacob_vel_surf = vms->vel_map->jacob_vel_surf,
+    .skip_cell_thresh = vms->info.skip_cell_thresh > 0.0 ? vms->info.skip_cell_thresh : 0.0,
+    .has_E = cls->has_E,
+    .has_B = cls->has_B,
+    .overwrite_rhs = vms->skip_rhs_clear,
+    .overwrite_cflrate = vms->skip_cflrate_clear,
+  };
+  memcpy(inp.zero_flux_flags, cls->zero_flux_flags, sizeof inp.zero_flux_flags);
+
+#if defined(GKYL_DG_VLASOV_COLLESS_2X3V_P2_HAS_FUSED) && GKYL_DG_VLASOV_COLLESS_2X3V_P2_HAS_FUSED
+  struct gkyl_array *m1i_out = vm_species_use_fused_m1i(app, vms) ? vms->m1i.marr : 0;
+  gkyl_dg_vlasov_colless_2x3v_p2_fused_advance_cu(&inp, fin, vms->cflrate, rhs, m1i_out);
+  if (m1i_out) {
+    vms->m1i_fused_fin = fin;
+  }
+#else
+  gkyl_dg_vlasov_colless_2x3v_p2_vel_flux_surf_cu(&inp, fin, vms->cflrate, cls->vel_flux_surf);
+  gkyl_dg_vlasov_colless_2x3v_p2_hyper_dg_cu(&inp, fin, cls->vel_flux_surf, vms->cflrate, rhs);
+#endif
+
+  app->stat.species_rhs_tm += gkyl_time_diff_now_sec(wst);
+}
+#endif
+
+#ifdef VM_HAVE_COLLESS_1X2V_P2
+static void
+vm_species_collisionless_rhs_1x2v_p2(
+  gkyl_vlasov_app *app, struct vm_species *vms, struct vm_collisionless *cls,
+  const struct gkyl_array *fin, const struct gkyl_array *em, struct gkyl_array *rhs
+)
+{
+  struct timespec wst = gkyl_wall_clock();
+
+  vm_species_collisionless_calc_force(app, vms, cls, em);
+
+  struct gkyl_dg_vlasov_colless_1x2v_p2_inp inp = {
+    .phase_grid = &vms->grid,
+    .conf_range = &app->local,
+    .vel_range = &vms->local_vel,
+    .hamil_range = &vms->hamil_range,
+    .phase_range = &vms->local,
+    .rhs_range = &vms->fnew_range,
+    .hamil = vms->hamil,
+    .qmem = cls->qmem,
+    .jacob_pos = vms->pos_map->jacob_pos,
+    .jacob_vel = vms->vel_map->jacob_vel,
+    .jacob_vel_surf = vms->vel_map->jacob_vel_surf,
+    .skip_cell_thresh = vms->info.skip_cell_thresh > 0.0 ? vms->info.skip_cell_thresh : 0.0,
+    .has_E = cls->has_E,
+    .has_B = cls->has_B,
+    .overwrite_rhs = vms->skip_rhs_clear,
+    .overwrite_cflrate = vms->skip_cflrate_clear,
+  };
+  memcpy(inp.zero_flux_flags, cls->zero_flux_flags, sizeof inp.zero_flux_flags);
+
+  struct gkyl_array *m1i_out = vm_species_use_fused_m1i(app, vms) ? vms->m1i.marr : 0;
+  gkyl_dg_vlasov_colless_1x2v_p2_fused_advance_cu(&inp, fin, vms->cflrate, rhs, m1i_out);
+  if (m1i_out) {
+    vms->m1i_fused_fin = fin;
+  }
+
+  app->stat.species_rhs_tm += gkyl_time_diff_now_sec(wst);
+}
+#endif
+
+#ifdef VM_HAVE_COLLESS_2X2V_P2
+static void
+vm_species_collisionless_rhs_2x2v_p2(
+  gkyl_vlasov_app *app, struct vm_species *vms, struct vm_collisionless *cls,
+  const struct gkyl_array *fin, const struct gkyl_array *em, struct gkyl_array *rhs
+)
+{
+  struct timespec wst = gkyl_wall_clock();
+
+  vm_species_collisionless_calc_force(app, vms, cls, em);
+
+  struct gkyl_dg_vlasov_colless_2x2v_p2_inp inp = {
+    .phase_grid = &vms->grid,
+    .conf_range = &app->local,
+    .vel_range = &vms->local_vel,
+    .hamil_range = &vms->hamil_range,
+    .phase_range = &vms->local,
+    .rhs_range = &vms->fnew_range,
+    .hamil = vms->hamil,
+    .qmem = cls->qmem,
+    .jacob_pos = vms->pos_map->jacob_pos,
+    .jacob_vel = vms->vel_map->jacob_vel,
+    .jacob_vel_surf = vms->vel_map->jacob_vel_surf,
+    .skip_cell_thresh = vms->info.skip_cell_thresh > 0.0 ? vms->info.skip_cell_thresh : 0.0,
+    .has_E = cls->has_E,
+    .has_B = cls->has_B,
+    .overwrite_rhs = vms->skip_rhs_clear,
+    .overwrite_cflrate = vms->skip_cflrate_clear,
+  };
+  memcpy(inp.zero_flux_flags, cls->zero_flux_flags, sizeof inp.zero_flux_flags);
+
+  struct gkyl_array *m1i_out = vm_species_use_fused_m1i(app, vms) ? vms->m1i.marr : 0;
+  gkyl_dg_vlasov_colless_2x2v_p2_fused_advance_cu(&inp, fin, vms->cflrate, rhs, m1i_out);
+  if (m1i_out) {
+    vms->m1i_fused_fin = fin;
+  }
+
+  app->stat.species_rhs_tm += gkyl_time_diff_now_sec(wst);
+}
+#endif
+
+// Determine whether boundary fluxes will require the stock Vlasov equation object
+// (vm_species_bflux_init runs later in vm_species_new_{dynamic,static}).
+static bool
+vm_species_needs_bflux(const struct gkyl_vlasov_app *app, const struct vm_species *vms)
+{
+  if (vms->calc_bflux || vms->info.source.source_id == GKYL_BFLUX_SOURCE) {
+    return true;
+  }
+  int is_np[3] = {1, 1, 1};
+  for (int d = 0; d < app->num_periodic_dir; ++d) {
+    is_np[app->periodic_dirs[d]] = 0;
+  }
+  for (int d = 0; d < app->cdim; ++d) {
+    if (is_np[d] && (vms->lower_bc[d].type == GKYL_SPECIES_EMISSION ||
+                     vms->upper_bc[d].type == GKYL_SPECIES_EMISSION)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool
@@ -224,6 +511,211 @@ vm_species_collisionless_init(
     cls->use_preset_geom = true;
   }
 
+  // Default: no zero-flux BCs in any configuration-space direction. hyper_dg drops
+  // the flux on the faces at the edges of its (local) update range, so only a rank
+  // whose local range reaches the physical boundary sets the flag; the other ranks
+  // keep the flux across their inter-rank faces.
+  memset(cls->zero_flux_flags, 0, sizeof cls->zero_flux_flags);
+  for (int dir = 0; dir < cdim; ++dir) {
+    if (vms->lower_bc[dir].type == GKYL_SPECIES_ZERO_FLUX &&
+        app->local.lower[dir] == app->global.lower[dir]) {
+      cls->zero_flux_flags[dir] = 1;
+    }
+    if (vms->upper_bc[dir].type == GKYL_SPECIES_ZERO_FLUX &&
+        app->local.upper[dir] == app->global.upper[dir]) {
+      cls->zero_flux_flags[dir + pdim] = 1;
+    }
+  }
+  // Default: zero-flux BCs in velocity space.
+  for (int dir = cdim; dir < pdim; ++dir) {
+    cls->zero_flux_flags[dir] = cls->zero_flux_flags[dir + pdim] = 1;
+  }
+
+  bool needs_bflux = vm_species_needs_bflux(app, vms);
+
+  // If collisionless terms are disabled (or species is static) and no boundary-flux
+  // consumer needs cls->eqn, skip allocating the phase-space flux buffers and solvers.
+  if ((vms->info.no_collisionless_terms || vms->info.is_static) && !needs_bflux) {
+    cls->caps = (struct vm_colless_caps){
+      .vel_flux_mode = VM_COLLESS_VEL_FLUX_NONE,
+      .supports_local_rhs = true,
+      .overwrites_rhs = false,
+      .overwrites_cflrate = false,
+    };
+    cls->rhs_func = vm_species_collisionless_rhs_disabled;
+    return;
+  }
+
+#ifdef VM_HAVE_COLLESS_3X3V_P1
+  if (!vms->info.no_collisionless_terms && !vms->info.is_static && !needs_bflux && app->use_gpu &&
+      gkyl_dg_vlasov_colless_3x3v_p1_supported(
+        &app->basis, &vms->basis, vms->model_id, vms->hamil_id, vms->field_id, vms->pos_map,
+        vms->vel_map, cls->has_E, cls->has_B, cls->has_phi, vms->has_rad, cls->use_lo,
+        cls->zero_flux_flags, app->use_gpu
+      )) {
+#if defined(GKYL_DG_VLASOV_COLLESS_3X3V_P1_HAS_FUSED) && GKYL_DG_VLASOV_COLLESS_3X3V_P1_HAS_FUSED
+    // Fused velocity surfaces: no vel_flux_surf allocation, no vel-flux
+    // updater, no global velocity-surface flux traffic (VRAM elimination).
+    cls->calc_vel_flux = 0;
+    cls->vel_flux_surf = 0;
+    cls->caps.vel_flux_mode = VM_COLLESS_VEL_FLUX_NONE;
+    cls->caps.overwrites_cflrate = true;
+    cls->caps.overwrites_rhs = true;
+#if defined(GKYL_DG_VLASOV_COLLESS_3X3V_P1_SUPPORTS_LOCAL_RHS) && \
+  GKYL_DG_VLASOV_COLLESS_3X3V_P1_SUPPORTS_LOCAL_RHS
+    cls->caps.supports_local_rhs = true;
+#else
+    cls->caps.supports_local_rhs = false;
+#endif
+    cls->rhs_func = vm_species_collisionless_rhs_3x3v_p1;
+    return;
+#else
+    struct gkyl_dg_vlasov_vel_flux_surf_inp inp_vel_flux = {
+      .phase_grid = &vms->grid,
+      .conf_basis = &app->basis,
+      .phase_basis = &vms->basis,
+      .vel_map = vms->vel_map,
+      .pos_map = vms->pos_map,
+      .hamil_range = &vms->hamil_range,
+      .skip_cell_thresh = vms->info.skip_cell_thresh > 0.0 ? vms->info.skip_cell_thresh : 0.0,
+      .model_id = vms->model_id,
+      .hamil_id = vms->hamil_id,
+      .has_E = cls->has_E,
+      .has_phi = cls->has_phi,
+      .has_B = cls->has_B,
+      .has_rad = vms->has_rad,
+      .use_lo = cls->use_lo,
+      .use_gpu = app->use_gpu,
+    };
+    cls->calc_vel_flux = gkyl_dg_vlasov_vel_flux_surf_inew(&inp_vel_flux);
+    cls->num_surf_vel_basis = gkyl_dg_vlasov_vel_flux_surf_num_surf_basis(cls->calc_vel_flux);
+    cls->caps.vel_flux_mode = VM_COLLESS_VEL_FLUX_EXT;
+    cls->vel_flux_surf = mkarr(app->use_gpu, vdim * cls->num_surf_vel_basis, vms->local_ext.volume);
+    cls->caps.overwrites_cflrate = false;
+    cls->caps.supports_local_rhs = false;
+    cls->caps.overwrites_rhs = true;
+    cls->rhs_func = vm_species_collisionless_rhs_3x3v_p1;
+    return;
+#endif
+  }
+#endif
+
+#ifdef VM_HAVE_COLLESS_1X3V_P2
+  if (!vms->info.no_collisionless_terms && !vms->info.is_static && !needs_bflux && app->use_gpu &&
+      gkyl_dg_vlasov_colless_1x3v_p2_supported(
+        &app->basis, &vms->basis, vms->model_id, vms->hamil_id, vms->field_id, vms->pos_map,
+        vms->vel_map, cls->has_E, cls->has_B, cls->has_phi, vms->has_rad, cls->use_lo,
+        cls->zero_flux_flags, app->use_gpu
+      )) {
+#if defined(GKYL_DG_VLASOV_COLLESS_1X3V_P2_HAS_FUSED) && GKYL_DG_VLASOV_COLLESS_1X3V_P2_HAS_FUSED
+    cls->caps.vel_flux_mode = VM_COLLESS_VEL_FLUX_NONE;
+    cls->caps.overwrites_cflrate = true;
+    cls->vel_flux_surf = 0;
+#else
+#if defined(GKYL_DG_VLASOV_COLLESS_1X3V_P2_VEL_FLUX_LOCAL) && \
+  GKYL_DG_VLASOV_COLLESS_1X3V_P2_VEL_FLUX_LOCAL
+    cls->caps.vel_flux_mode = VM_COLLESS_VEL_FLUX_LOCAL;
+    long vel_flux_vol = vms->local.volume;
+#else
+    cls->caps.vel_flux_mode = VM_COLLESS_VEL_FLUX_EXT;
+    long vel_flux_vol = vms->local_ext.volume;
+#endif
+    cls->num_surf_vel_basis = vms->basis_surf.num_basis;
+    cls->vel_flux_surf = mkarr(app->use_gpu, vdim * cls->num_surf_vel_basis, vel_flux_vol);
+    cls->caps.overwrites_cflrate = false;
+#endif
+#if defined(GKYL_DG_VLASOV_COLLESS_1X3V_P2_SUPPORTS_LOCAL_RHS) && \
+  GKYL_DG_VLASOV_COLLESS_1X3V_P2_SUPPORTS_LOCAL_RHS
+    cls->caps.supports_local_rhs = true;
+#else
+    cls->caps.supports_local_rhs = false;
+#endif
+    cls->caps.overwrites_rhs = true;
+    cls->rhs_func = vm_species_collisionless_rhs_1x3v_p2;
+    return;
+  }
+#endif
+
+#ifdef VM_HAVE_COLLESS_2X3V_P2
+  if (!vms->info.no_collisionless_terms && !vms->info.is_static && !needs_bflux && app->use_gpu &&
+      gkyl_dg_vlasov_colless_2x3v_p2_supported(
+        &app->basis, &vms->basis, vms->model_id, vms->hamil_id, vms->field_id, vms->pos_map,
+        vms->vel_map, cls->has_E, cls->has_B, cls->has_phi, vms->has_rad, cls->use_lo,
+        cls->zero_flux_flags, app->use_gpu
+      )) {
+#if defined(GKYL_DG_VLASOV_COLLESS_2X3V_P2_HAS_FUSED) && GKYL_DG_VLASOV_COLLESS_2X3V_P2_HAS_FUSED
+    cls->caps.vel_flux_mode = VM_COLLESS_VEL_FLUX_NONE;
+    cls->caps.overwrites_cflrate = true;
+    cls->vel_flux_surf = 0;
+#else
+#if defined(GKYL_DG_VLASOV_COLLESS_2X3V_P2_VEL_FLUX_LOCAL) && \
+  GKYL_DG_VLASOV_COLLESS_2X3V_P2_VEL_FLUX_LOCAL
+    cls->caps.vel_flux_mode = VM_COLLESS_VEL_FLUX_LOCAL;
+    long vel_flux_vol = vms->local.volume;
+#else
+    cls->caps.vel_flux_mode = VM_COLLESS_VEL_FLUX_EXT;
+    long vel_flux_vol = vms->local_ext.volume;
+#endif
+    cls->num_surf_vel_basis = vms->basis_surf.num_basis;
+    cls->vel_flux_surf = mkarr(app->use_gpu, vdim * cls->num_surf_vel_basis, vel_flux_vol);
+    cls->caps.overwrites_cflrate = false;
+#endif
+#if defined(GKYL_DG_VLASOV_COLLESS_2X3V_P2_SUPPORTS_LOCAL_RHS) && \
+  GKYL_DG_VLASOV_COLLESS_2X3V_P2_SUPPORTS_LOCAL_RHS
+    cls->caps.supports_local_rhs = true;
+#else
+    cls->caps.supports_local_rhs = false;
+#endif
+    cls->caps.overwrites_rhs = true;
+    cls->rhs_func = vm_species_collisionless_rhs_2x3v_p2;
+    return;
+  }
+#endif
+
+#ifdef VM_HAVE_COLLESS_1X2V_P2
+  if (!vms->info.no_collisionless_terms && !vms->info.is_static && !needs_bflux && app->use_gpu &&
+      gkyl_dg_vlasov_colless_1x2v_p2_supported(
+        &app->basis, &vms->basis, vms->model_id, vms->hamil_id, vms->field_id, vms->pos_map,
+        vms->vel_map, cls->has_E, cls->has_B, cls->has_phi, vms->has_rad, cls->use_lo,
+        cls->zero_flux_flags, app->use_gpu
+      )) {
+    cls->caps.vel_flux_mode = VM_COLLESS_VEL_FLUX_NONE;
+    cls->caps.overwrites_cflrate = true;
+    cls->vel_flux_surf = 0;
+#if defined(GKYL_DG_VLASOV_COLLESS_1X2V_P2_SUPPORTS_LOCAL_RHS) && \
+  GKYL_DG_VLASOV_COLLESS_1X2V_P2_SUPPORTS_LOCAL_RHS
+    cls->caps.supports_local_rhs = true;
+#else
+    cls->caps.supports_local_rhs = false;
+#endif
+    cls->caps.overwrites_rhs = true;
+    cls->rhs_func = vm_species_collisionless_rhs_1x2v_p2;
+    return;
+  }
+#endif
+
+#ifdef VM_HAVE_COLLESS_2X2V_P2
+  if (!vms->info.no_collisionless_terms && !vms->info.is_static && !needs_bflux && app->use_gpu &&
+      gkyl_dg_vlasov_colless_2x2v_p2_supported(
+        &app->basis, &vms->basis, vms->model_id, vms->hamil_id, vms->field_id, vms->pos_map,
+        vms->vel_map, cls->has_E, cls->has_B, cls->has_phi, vms->has_rad, cls->use_lo,
+        cls->zero_flux_flags, app->use_gpu
+      )) {
+    cls->caps.vel_flux_mode = VM_COLLESS_VEL_FLUX_NONE;
+    cls->caps.overwrites_cflrate = true;
+    cls->vel_flux_surf = 0;
+#if defined(GKYL_DG_VLASOV_COLLESS_2X2V_P2_SUPPORTS_LOCAL_RHS) && \
+  GKYL_DG_VLASOV_COLLESS_2X2V_P2_SUPPORTS_LOCAL_RHS
+    cls->caps.supports_local_rhs = true;
+#else
+    cls->caps.supports_local_rhs = false;
+#endif
+    cls->caps.overwrites_rhs = true;
+    cls->rhs_func = vm_species_collisionless_rhs_2x2v_p2;
+    return;
+  }
+#endif
+
   // Configuration-space surface fluxes (modal surface expansion per
   // configuration direction) and the updater that fills them.
   if (vms->model_id == GKYL_MODEL_TRIAD || vms->hamil_id == GKYL_HAMIL_PHASE) {
@@ -291,7 +783,8 @@ vm_species_collisionless_init(
     .pot_tot = cls->pot_tot,
     .conf_flux_surf = cls->conf_flux_surf,
     .vel_flux_surf = cls->vel_flux_surf,
-    .f_no_J = vms->f_no_J,
+    // NULL on the identity velocity map: the volume terms then read fin itself.
+    .f_no_J = vms->vel_map->is_identity ? 0 : vms->f_no_J,
     .rad = vms->rad,
     .use_lo = cls->use_lo,
     .use_gpu = app->use_gpu,
@@ -305,34 +798,27 @@ vm_species_collisionless_init(
   }
   int num_up_dirs = pdim;
 
-  // Default: no zero-flux BCs in any configuration-space direction. hyper_dg drops
-  // the flux on the faces at the edges of its (local) update range, so only a rank
-  // whose local range reaches the physical boundary sets the flag; the other ranks
-  // keep the flux across their inter-rank faces.
-  int zero_flux_flags[2 * GKYL_MAX_DIM] = {false};
-  for (int dir = 0; dir < cdim; ++dir) {
-    if (vms->lower_bc[dir].type == GKYL_SPECIES_ZERO_FLUX &&
-        app->local.lower[dir] == app->global.lower[dir]) {
-      zero_flux_flags[dir] = true;
-    }
-    if (vms->upper_bc[dir].type == GKYL_SPECIES_ZERO_FLUX &&
-        app->local.upper[dir] == app->global.upper[dir]) {
-      zero_flux_flags[dir + pdim] = true;
-    }
-  }
-  // Default: zero-flux BCs in velocity space
-  for (int dir = cdim; dir < pdim; ++dir) {
-    zero_flux_flags[dir] = zero_flux_flags[dir + pdim] = 1;
-  }
-
   cls->slvr = gkyl_hyper_dg_new(
-    &vms->grid, &vms->basis, cls->eqn, num_up_dirs, up_dirs, zero_flux_flags, 1, app->use_gpu
+    &vms->grid, &vms->basis, cls->eqn, num_up_dirs, up_dirs, cls->zero_flux_flags, 1, app->use_gpu
   );
+
+  cls->caps = (struct vm_colless_caps){
+    .vel_flux_mode = VM_COLLESS_VEL_FLUX_EXT,
+    .supports_local_rhs = false,
+    .overwrites_rhs = false,
+    .overwrites_cflrate = false,
+  };
 
   cls->rhs_func = vm_species_collisionless_rhs_enabled;
   if (vms->info.no_collisionless_terms) {
     cls->rhs_func = vm_species_collisionless_rhs_disabled;
   }
+}
+
+struct vm_colless_caps
+vm_species_collisionless_caps(const struct vm_collisionless *cls)
+{
+  return cls->caps;
 }
 
 void
@@ -362,19 +848,19 @@ vm_species_collisionless_release(
   const struct vm_collisionless *cls
 )
 {
-  if (vms->model_id == GKYL_MODEL_TRIAD || vms->hamil_id == GKYL_HAMIL_PHASE) {
+  if (cls->calc_conf_flux) {
     gkyl_dg_vlasov_conf_flux_surf_release(cls->calc_conf_flux);
-    gkyl_array_release(cls->conf_flux_surf);
   }
-  gkyl_dg_vlasov_vel_flux_surf_release(cls->calc_vel_flux);
+  gkyl_array_release(cls->conf_flux_surf);
+  if (cls->calc_vel_flux) {
+    gkyl_dg_vlasov_vel_flux_surf_release(cls->calc_vel_flux);
+  }
   gkyl_array_release(cls->qmem);
   if (cls->has_gr_em_triad_coupling) {
     gkyl_dg_gr_maxwell_lorentz_conf_release(cls->calc_lorentz);
     gkyl_dg_gr_maxwell_current_deposition_release(cls->calc_current_dep);
   }
-  if (cls->em_no_J) {
-    gkyl_array_release(cls->em_no_J);
-  }
+  gkyl_array_release(cls->em_no_J);
   gkyl_array_release(cls->pot_tot);
   gkyl_array_release(cls->app_accel);
   if (cls->has_app_accel) {
@@ -382,6 +868,10 @@ vm_species_collisionless_release(
     gkyl_proj_on_basis_release(cls->app_accel_proj);
   }
   gkyl_array_release(cls->vel_flux_surf);
-  gkyl_hyper_dg_release(cls->slvr);
-  gkyl_dg_eqn_release(cls->eqn);
+  if (cls->slvr) {
+    gkyl_hyper_dg_release(cls->slvr);
+  }
+  if (cls->eqn) {
+    gkyl_dg_eqn_release(cls->eqn);
+  }
 }

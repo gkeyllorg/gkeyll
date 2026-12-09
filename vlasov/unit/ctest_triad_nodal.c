@@ -1741,6 +1741,36 @@ tn_updaters_case(enum tn_rep rep, int cdim, int vdim)
     );
     gkyl_hyper_dg_advance(slvr, &prange, fin_g, cfl[g], rhs[g]);
 
+    // On the identity velocity map the app passes no f_no_J array, and the volume terms read
+    // the input f instead. That must equal passing f itself as f_no_J, bit for bit.
+    struct gkyl_dg_vlasov_inp inp_eqn_nf = inp_eqn;
+    inp_eqn_nf.f_no_J = 0;
+    struct gkyl_dg_eqn *eqn_nf = gkyl_dg_vlasov_inew(&inp_eqn_nf);
+    struct gkyl_hyper_dg *slvr_nf =
+      gkyl_hyper_dg_new(&pgrid, &pbasis, eqn_nf, pdim, up_dirs, zero_flux_flags, 1, use_gpu);
+    struct gkyl_array *rhs_nf = tn_mkarr(use_gpu, pbasis.num_basis, prange_ext.volume);
+    struct gkyl_array *cfl_nf = tn_mkarr(use_gpu, 1, prange_ext.volume);
+    gkyl_array_clear(rhs_nf, 0.0);
+    gkyl_array_clear(cfl_nf, 0.0);
+    gkyl_hyper_dg_advance(slvr_nf, &prange, fin_g, cfl_nf, rhs_nf);
+    struct gkyl_array *rhs_ho = tn_mkarr(false, pbasis.num_basis, prange_ext.volume);
+    struct gkyl_array *rhs_nf_ho = tn_mkarr(false, pbasis.num_basis, prange_ext.volume);
+    gkyl_array_copy(rhs_ho, rhs[g]);
+    gkyl_array_copy(rhs_nf_ho, rhs_nf);
+    bool same =
+      memcmp(rhs_ho->data, rhs_nf_ho->data, sizeof(double) * rhs_ho->ncomp * rhs_ho->size) == 0;
+    TEST_CHECK(same);
+    TEST_MSG(
+      "%s %dx%dv %s rhs: f_no_J NULL differs from f_no_J = f", tn_rep_name[rep], cdim, vdim,
+      use_gpu ? "GPU" : "CPU"
+    );
+    gkyl_array_release(rhs_ho);
+    gkyl_array_release(rhs_nf_ho);
+    gkyl_array_release(rhs_nf);
+    gkyl_array_release(cfl_nf);
+    gkyl_hyper_dg_release(slvr_nf);
+    gkyl_dg_eqn_release(eqn_nf);
+
     gkyl_hyper_dg_release(slvr);
     gkyl_dg_eqn_release(eqn);
     gkyl_dg_vlasov_vel_flux_surf_release(calc_vel);

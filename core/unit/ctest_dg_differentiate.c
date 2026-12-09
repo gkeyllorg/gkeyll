@@ -518,6 +518,53 @@ test_dg_differentiate_3x_p1_dev()
 {
   test_dg_differentiate_3x(1, true);
 }
+
+void
+test_dg_differentiate_fast_dev()
+{
+  for (int nd = 2; nd <= 3; ++nd) {
+    int p = nd == 2 ? 2 : 1, dir = nd - 1, ord = nd == 2 ? 1 : 2;
+    struct gkyl_rect_grid grid;
+    gkyl_rect_grid_init(&grid, nd, (double[]){0, 0, 0}, (double[]){1, 1, 1}, (int[]){3, 4, 2});
+    struct gkyl_range loc, ext, sub, emp;
+    gkyl_create_grid_ranges(&grid, (int[]){1, 1, 1}, &ext, &loc);
+    gkyl_sub_range_init(&sub, &ext, (int[]){1, 1, 1}, (int[]){2, 2, 2});
+    emp = sub;
+    emp.volume = 0;
+    struct gkyl_basis b;
+    gkyl_cart_modal_serendip(&b, nd, p);
+
+    struct gkyl_array *ih = gkyl_array_new(GKYL_DOUBLE, b.num_basis, ext.volume),
+                      *id = gkyl_array_cu_dev_new(GKYL_DOUBLE, b.num_basis, ext.volume),
+                      *oh = gkyl_array_new(GKYL_DOUBLE, b.num_basis, ext.volume),
+                      *od = gkyl_array_cu_dev_new(GKYL_DOUBLE, b.num_basis, ext.volume),
+                      *oc = gkyl_array_new(GKYL_DOUBLE, b.num_basis, ext.volume);
+    for (size_t i = 0; i < ext.volume * b.num_basis; ++i) {
+      ((double *)ih->data)[i] = sin(0.2 * (double)(i + 1));
+    }
+    gkyl_array_copy(id, ih);
+    gkyl_dg_differentiate_op_local(&b, dir, ord, grid.dx[dir], 0, oh, 0, ih);
+    gkyl_dg_differentiate_op_local(&b, dir, ord, grid.dx[dir], 0, od, 0, id);
+    gkyl_array_copy(oc, od);
+    for (size_t i = 0; i < ext.volume * b.num_basis; ++i) {
+      TEST_CHECK(gkyl_compare(((double *)oh->data)[i], ((double *)oc->data)[i], 1e-12));
+    }
+    gkyl_array_clear(oh, 0.0);
+    gkyl_array_clear(od, 0.0);
+    gkyl_dg_differentiate_op_local_range(&b, dir, ord, grid.dx[dir], 0, oh, 0, ih, &sub);
+    gkyl_dg_differentiate_op_local_range(&b, dir, ord, grid.dx[dir], 0, od, 0, id, &sub);
+    gkyl_dg_differentiate_op_local_range(&b, dir, ord, grid.dx[dir], 0, od, 0, id, &emp);
+    gkyl_array_copy(oc, od);
+    for (size_t i = 0; i < ext.volume * b.num_basis; ++i) {
+      TEST_CHECK(gkyl_compare(((double *)oh->data)[i], ((double *)oc->data)[i], 1e-12));
+    }
+    gkyl_array_release(ih);
+    gkyl_array_release(id);
+    gkyl_array_release(oh);
+    gkyl_array_release(od);
+    gkyl_array_release(oc);
+  }
+}
 #endif
 
 TEST_LIST = {
@@ -528,6 +575,7 @@ TEST_LIST = {
   {"test_dg_differentiate_1x_p1_dev", test_dg_differentiate_1x_p1_dev},
   {"test_dg_differentiate_2x_p1_dev", test_dg_differentiate_2x_p1_dev},
   {"test_dg_differentiate_3x_p1_dev", test_dg_differentiate_3x_p1_dev},
+  {"test_dg_differentiate_fast_dev", test_dg_differentiate_fast_dev},
 #endif
   {NULL, NULL}
 };

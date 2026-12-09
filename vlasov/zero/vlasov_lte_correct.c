@@ -90,9 +90,15 @@ gkyl_vlasov_lte_correct_inew(const struct gkyl_vlasov_lte_correct_inp *inp)
   };
   up->moments_up = gkyl_vlasov_lte_moments_inew(&inp_mom);
 
-  // Create a projection updater for projecting the LTE distribution function
+  // Create a projection updater for projecting the LTE distribution function, unless the
+  // caller shares one built from the same inputs.
   // Projection routine also corrects the density before returning
   // the LTE distribution function.
+  up->owns_proj_lte = inp->proj_lte == 0;
+  if (!up->owns_proj_lte) {
+    up->proj_lte = inp->proj_lte;
+    return up;
+  }
   struct gkyl_vlasov_lte_proj_on_basis_inp inp_proj = {
     .phase_grid = inp->phase_grid,
     .vel_grid = inp->vel_grid,
@@ -202,22 +208,37 @@ gkyl_vlasov_lte_correct_all_moments(
   double max_error = DBL_MAX;
   while ((niter < max_iter) && (max_error > tol)) {
     gkyl_vlasov_lte_moments_advance(up->moments_up, phase_local, conf_local, f_lte, up->moms_iter);
-    gkyl_array_set(up->dd_moms, -1.0, up->moms_iter);
-    gkyl_array_accumulate(up->dd_moms, 1.0, moms_target);
+    if (up->use_gpu) {
+      gkyl_vlasov_lte_correct_iter_step_cu(
+        conf_local, num_comp, up->num_conf_basis, tol, niter == 0, moms_target, up->moms_iter,
+        up->d_moms, up->abs_diff_init, up->corr_mask, up->abs_diff_moms, up->error_cu
+      );
+      gkyl_cu_memcpy(up->error, up->error_cu, sizeof(double[num_comp]), GKYL_CU_MEMCPY_D2H);
+      max_error = 0.0;
+      for (int c = 0; c < num_comp; ++c) {
+        max_error = fmax(max_error, up->error[c]);
+      }
+      gkyl_vlasov_lte_proj_on_basis_advance(
+        up->proj_lte, phase_local, conf_local, up->moms_iter, f_lte
+      );
+    } else {
+      gkyl_array_set(up->dd_moms, -1.0, up->moms_iter);
+      gkyl_array_accumulate(up->dd_moms, 1.0, moms_target);
 
-    vlasov_lte_correct_errors(up, conf_local, moms_target, VLASOV_LTE_CORRECT_DROP_NONPOSITIVE);
-    if (niter == 0) {
-      // Error of the uncorrected projection, the fallback for cells that fail to converge.
-      gkyl_array_copy(up->abs_diff_init, up->abs_diff_moms);
-    }
-    max_error = 0.0;
-    for (int c = 0; c < num_comp; ++c) {
-      max_error = fmax(max_error, up->error[c]);
-    }
+      vlasov_lte_correct_errors(up, conf_local, moms_target, VLASOV_LTE_CORRECT_DROP_NONPOSITIVE);
+      if (niter == 0) {
+        // Error of the uncorrected projection, the fallback for cells that fail to converge.
+        gkyl_array_copy(up->abs_diff_init, up->abs_diff_moms);
+      }
+      max_error = 0.0;
+      for (int c = 0; c < num_comp; ++c) {
+        max_error = fmax(max_error, up->error[c]);
+      }
 
-    gkyl_array_scale_by_cell(up->dd_moms, up->corr_mask);
-    gkyl_array_accumulate(up->d_moms, 1.0, up->dd_moms);
-    vlasov_lte_correct_project(up, f_lte, moms_target, phase_local, conf_local);
+      gkyl_array_scale_by_cell(up->dd_moms, up->corr_mask);
+      gkyl_array_accumulate(up->d_moms, 1.0, up->dd_moms);
+      vlasov_lte_correct_project(up, f_lte, moms_target, phase_local, conf_local);
+    }
 
     niter += 1;
   }
@@ -272,7 +293,9 @@ gkyl_vlasov_lte_correct_release(gkyl_vlasov_lte_correct *up)
   gkyl_free(up->error);
 
   gkyl_vlasov_lte_moments_release(up->moments_up);
-  gkyl_vlasov_lte_proj_on_basis_release(up->proj_lte);
+  if (up->owns_proj_lte) {
+    gkyl_vlasov_lte_proj_on_basis_release(up->proj_lte);
+  }
 
   gkyl_free(up);
 }
@@ -285,6 +308,17 @@ gkyl_vlasov_lte_correct_cell_errors_cu(
   const struct gkyl_array *moms_target, const struct gkyl_array *moms_iter,
   const struct gkyl_array *abs_diff_init, struct gkyl_array *corr_mask,
   struct gkyl_array *abs_diff_moms
+)
+{
+  assert(false);
+}
+
+void
+gkyl_vlasov_lte_correct_iter_step_cu(
+  const struct gkyl_range *conf_range, int num_comp, int nc, double tol, bool save_init,
+  const struct gkyl_array *moms_target, struct gkyl_array *moms_iter, struct gkyl_array *d_moms,
+  struct gkyl_array *abs_diff_init, struct gkyl_array *corr_mask, struct gkyl_array *abs_diff_moms,
+  double *error_cu
 )
 {
   assert(false);

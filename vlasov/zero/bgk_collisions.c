@@ -1,9 +1,10 @@
+#include <assert.h>
+
 #include <gkyl_bgk_collisions.h>
 #include <gkyl_bgk_collisions_priv.h>
 #include <gkyl_alloc.h>
 #include <gkyl_array.h>
 #include <gkyl_range.h>
-#include <gkyl_dg_bin_ops_priv.h>
 #include <gkyl_array_ops_priv.h>
 
 gkyl_bgk_collisions *
@@ -27,7 +28,7 @@ gkyl_bgk_collisions_new(
   int poly_order = cbasis->poly_order;
   up->pb_type = pbasis->b_type;
   if (!up->use_gpu) {
-    up->mul_op = choose_mul_conf_phase_kern(up->pb_type, up->cdim, up->vdim, poly_order);
+    up->mul_op = gkyl_bgk_collisions_mul_op(up->pb_type, up->cdim, up->vdim, poly_order);
   }
 
   up->cellav_fac = 1. / sqrt(pow(2, up->cdim));
@@ -74,22 +75,15 @@ gkyl_bgk_collisions_correct_nu(
   }
 }
 
-void
-gkyl_bgk_collisions_advance(
+// Host update: compute nu*f_M - nu*f, and its contribution to the CFL rate. Also the fallback
+// for GPU configurations without a non-RDC device fast path (see gkyl_bgk_collisions_advance).
+static void
+bgk_advance_host(
   const gkyl_bgk_collisions *up, const struct gkyl_range *crange, const struct gkyl_range *prange,
   const struct gkyl_array *nu, const struct gkyl_array *nufM, const struct gkyl_array *fin,
   bool implicit_step, double dt, struct gkyl_array *out, struct gkyl_array *cflfreq
 )
 {
-  // Compute nu*f_M - nu*f, and its contribution to the CFL rate.
-#ifdef GKYL_HAVE_CUDA
-  if (up->use_gpu) {
-    return gkyl_bgk_collisions_advance_cu(
-      up, crange, prange, nu, nufM, fin, implicit_step, dt, out, cflfreq
-    );
-  }
-#endif
-
   struct gkyl_range_iter piter;
   gkyl_range_iter_init(&piter, prange);
 
@@ -101,17 +95,19 @@ gkyl_bgk_collisions_advance(
       long cloc = gkyl_range_idx(crange, piter.idx);
 
       const double *nu_d = gkyl_array_cfetch(nu, cloc);
+      const double *nufM_d = gkyl_array_cfetch(nufM, ploc);
+      const double *fin_d = gkyl_array_cfetch(fin, ploc);
       double *out_d = gkyl_array_fetch(out, ploc);
 
-      // Add nu*f_M.
-      array_acc1(
-        up->pnum_basis, out_d, 1. / (1.0 + nu_d[0] * cellav_fac_dt), gkyl_array_cfetch(nufM, ploc)
-      );
-
-      // Calculate and add -nu*f.
-      double incr[216]; // mul_op assigns, but need increment, so use a buffer.
-      up->mul_op(nu_d, gkyl_array_cfetch(fin, ploc), incr);
-      array_acc1(up->pnum_basis, out_d, -1.0 / (1.0 + nu_d[0] * cellav_fac_dt), incr);
+      // Compute nu*f BEFORE mutating out so out == fin and out == nufM are alias-safe.
+      double incr[216];
+      up->mul_op(nu_d, fin_d, incr);
+      double fac = 1.0 / (1.0 + nu_d[0] * cellav_fac_dt);
+      for (int k = 0; k < up->pnum_basis; ++k) {
+        double m_k = nufM_d[k];
+        out_d[k] += fac * m_k;
+        out_d[k] += (-fac) * incr[k];
+      }
 
       // No CFL contribution in the implicit case.
     }
@@ -122,21 +118,61 @@ gkyl_bgk_collisions_advance(
       long cloc = gkyl_range_idx(crange, piter.idx);
 
       const double *nu_d = gkyl_array_cfetch(nu, cloc);
+      const double *nufM_d = gkyl_array_cfetch(nufM, ploc);
+      const double *fin_d = gkyl_array_cfetch(fin, ploc);
       double *out_d = gkyl_array_fetch(out, ploc);
 
-      // Add nu*f_M.
-      array_acc1(up->pnum_basis, out_d, 1., gkyl_array_cfetch(nufM, ploc));
-
-      // Calculate and add -nu*f.
-      double incr[216]; // mul_op assigns, but need increment, so use a buffer.
-      up->mul_op(nu_d, gkyl_array_cfetch(fin, ploc), incr);
-      array_acc1(up->pnum_basis, out_d, -1., incr);
+      // Compute nu*f BEFORE mutating out so out == fin and out == nufM are alias-safe.
+      double incr[216];
+      up->mul_op(nu_d, fin_d, incr);
+      for (int k = 0; k < up->pnum_basis; ++k) {
+        double m_k = nufM_d[k];
+        out_d[k] += m_k;
+        out_d[k] -= incr[k];
+      }
 
       // Add contribution to CFL frequency.
       double *cflfreq_d = gkyl_array_fetch(cflfreq, ploc);
       cflfreq_d[0] += nu_d[0] * up->cellav_fac;
     }
   }
+}
+
+void
+gkyl_bgk_collisions_advance(
+  const gkyl_bgk_collisions *up, const struct gkyl_range *crange, const struct gkyl_range *prange,
+  const struct gkyl_array *nu, const struct gkyl_array *nufM, const struct gkyl_array *fin,
+  bool implicit_step, double dt, struct gkyl_array *out, struct gkyl_array *cflfreq
+)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (up->use_gpu) {
+    // Everything stays on the device: the non-aliased hybrid p=1 fast path kernels write the
+    // output in place using packed basis strides, so they require exact component counts and
+    // non-aliased outputs; aliased, padded, or unsupported configs use the generic -rdc=true
+    // kernel from bgk_collisions_cu.cu.
+    if (!crange || !prange || crange->volume <= 0 || prange->volume <= 0) {
+      return;
+    }
+    bool aliased = out->data == fin->data || out->data == nufM->data;
+    bool exact_stride =
+      nu->ncomp == (size_t)up->cnum_basis && fin->ncomp == (size_t)up->pnum_basis &&
+      nufM->ncomp == (size_t)up->pnum_basis && out->ncomp == (size_t)up->pnum_basis &&
+      (implicit_step || (cflfreq != 0 && cflfreq->ncomp == 1));
+    if (!aliased && exact_stride &&
+        gkyl_bgk_collisions_fast_supported(up->pb_type, up->cdim, up->vdim, up->poly_order)) {
+      return gkyl_bgk_collisions_advance_fast_cu(
+        up->pb_type, up->cdim, up->vdim, up->cellav_fac, crange, prange, nu, nufM, fin,
+        implicit_step, dt, out, cflfreq
+      );
+    }
+    return gkyl_bgk_collisions_advance_cu(
+      up, crange, prange, nu, nufM, fin, implicit_step, dt, out, cflfreq
+    );
+  }
+#endif
+
+  bgk_advance_host(up, crange, prange, nu, nufM, fin, implicit_step, dt, out, cflfreq);
 }
 
 void
