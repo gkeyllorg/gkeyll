@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Focused numerical-only acknowledgment policy, using disposable result databases.
+# Focused numerical and layout acknowledgment policy, using disposable result databases.
 set -euo pipefail
 gkeyll="${1:?Usage: $0 /path/to/gkeyll}"
 readonly script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,11 +29,17 @@ run_case() {
 run_case rt_test 0 numerical '' 1 0 0
 run_case rt_test 0 numerical 'moments/rt_test # expected' 0 1 0
 run_case rt_test 0 numerical 'rt_test # expected' 0 1 0
+run_case rt_test 0 layout '' 1 0 0
+run_case rt_test 0 layout 'moments/creg/rt_test' 0 1 0
+run_case rt_test 0 layout 'rt_test # changed grid' 0 1 0
+run_case rt_test 0 numerical 'rt_test' 0 1 0
 run_case rt_test 0 invalid 'rt_test' 1 0 0
 run_case rt_test 0 unknown 'rt_test' 1 0 0
 run_case rt_test 0 no_baseline 'rt_test' 1 0 0
-for status in -3 -4 -5 -6; do run_case rt_test "$status" numerical 'rt_test' 1 0 0; done
+for status in -3 -4 -5 -6; do
+  for kind in numerical layout; do run_case rt_test "$status" "$kind" 'rt_test' 1 0 0; done
+done
 run_case rt_new 0 no_baseline '' 0 0 1
 run_case rt_new 0 invalid 'rt_new' 1 0 0
 run_case rt_test 1 pass 'rt_test' 0 0 0
-echo 'Numerical-only acknowledgment tests passed'
+echo 'Numerical and layout acknowledgment tests passed'
