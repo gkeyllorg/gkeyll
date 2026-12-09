@@ -10,19 +10,7 @@
 #include <gkyl_util.h>
 #include <gkyl_dg_gyrokinetic_kernels.h>
 #include <gkyl_dg_gyrokinetic.h>
-
-// Types for various kernels.
-typedef double (*dg_gyrokinetic_surf_t)(
-  const double *w, const double *dxv, const double *vmap_prime_l, const double *vmap_prime_c,
-  const double *vmap_prime_r, const double *flux_surf_l, const double *flux_surf_r,
-  double *GKYL_RESTRICT out
-);
-
-typedef double (*dg_gyrokinetic_boundary_surf_t)(
-  const double *w, const double *dxv, const double *vmap_prime_edge, const double *vmap_prime_skin,
-  const double *flux_surf_edge, const double *flux_surf_skin, const int edge,
-  double *GKYL_RESTRICT out
-);
+#include <gkyl_dg_gyrokinetic_struct_priv.h>
 
 // The cv_index[cd].vdim[vd] is used to index the various list of
 // kernels below.
@@ -45,20 +33,6 @@ typedef struct {
 typedef struct {
   dg_gyrokinetic_boundary_surf_t kernels[3];
 } gkyl_dg_gyrokinetic_boundary_surf_kern_list;
-
-struct dg_gyrokinetic {
-  struct gkyl_dg_eqn eqn; // Base object.
-  int cdim; // Config-space dimensions.
-  int pdim; // Phase-space dimensions.
-  dg_gyrokinetic_surf_t surf[4]; // Surface terms.
-  dg_gyrokinetic_boundary_surf_t boundary_surf[4]; // Surface terms for velocity boundary.
-  struct gkyl_range conf_range; // Configuration space range.
-  struct gkyl_range phase_range; // Phase space range.
-  double charge, mass;
-  const struct gk_geometry *gk_geom; // Pointer to geometry struct
-  const struct gkyl_velocity_map *vel_map; // Velocity space mapping object.
-  struct gkyl_dg_gyrokinetic_auxfields auxfields; // Auxiliary fields.
-};
 
 //
 // Serendipity volume kernels general geometry
@@ -426,7 +400,9 @@ boundary_surf(
   return 0.;
 }
 
-GKYL_CU_D static double
+// Never inlined: the boundary-flux kernel of dg_gyrokinetic_cu.cu calls it directly, and so runs the
+// same out-of-line function as a call through eqn.boundary_diag_term.
+GKYL_CU_D __attribute__((noinline)) static double
 boundary_diag(
   const struct gkyl_dg_eqn *eqn, int dir, const double *xcEdge, const double *xcSkin,
   const double *dxEdge, const double *dxSkin, const int *idxEdge, const int *idxSkin,

@@ -97,8 +97,13 @@ gkyl_dg_rad_gyrokinetic_drag_cu_dev_new(
   int cdim = conf_basis->ndim, pdim = phase_basis->ndim, vdim = pdim - cdim;
   int poly_order = conf_basis->poly_order;
 
+  // The non-RDC fast path lives in gk_neut_rad_bgk_fast_cu.cu; a hyper_dg
+  // updater installs gkyl_dg_rad_gyrokinetic_drag_try_fast_cu via
+  // gkyl_hyper_dg_set_fast_cu().
   grad->cdim = cdim;
   grad->pdim = pdim;
+  grad->poly_order = poly_order;
+  grad->b_type = conf_basis->b_type;
   grad->phase_range = *phase_range;
   grad->conf_range = *conf_range;
 

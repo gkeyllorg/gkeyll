@@ -3,6 +3,7 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_array.h>
+#include <gkyl_array_ops.h>
 #include <gkyl_array_rio.h>
 #include <gkyl_array_rio_format_desc.h>
 #include <gkyl_array_rio_priv.h>
@@ -727,6 +728,88 @@ test_array_kernel_dev()
 
 #endif
 
+static void
+array_rio_slices_check(bool use_gpu)
+{
+  struct gkyl_rect_grid grid, grid2;
+  gkyl_rect_grid_init(&grid, 3, (double[]){0, 0, 0}, (double[]){1, 1, 1}, (int[]){6, 5, 7});
+  struct gkyl_range range, ext, sub;
+  gkyl_create_grid_ranges(&grid, (int[]){1, 2, 1}, &ext, &range);
+  gkyl_sub_range_init(&sub, &ext, (int[]){2, 2, 1}, (int[]){5, 4, 6});
+
+  const char *fname = use_gpu ? "ctest_array_slices_dev.gkyl" : "ctest_array_slices_ho.gkyl";
+  struct gkyl_array *arr = gkyl_array_new(GKYL_DOUBLE, 2, ext.volume);
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, &range);
+  while (gkyl_range_iter_next(&it)) {
+    double *d = gkyl_array_fetch(arr, gkyl_range_idx(&range, it.idx));
+    d[0] = 100.0 * it.idx[0] + 10.0 * it.idx[1] + it.idx[2];
+    d[1] = -d[0] - 0.5;
+  }
+  TEST_ASSERT(GKYL_ARRAY_RIO_SUCCESS == gkyl_grid_sub_array_write(&grid, &range, 0, arr, fname));
+  gkyl_array_release(arr);
+
+  struct gkyl_array *ho = gkyl_array_new(GKYL_DOUBLE, 3, ext.volume);
+  struct gkyl_array *dst = use_gpu ? gkyl_array_cu_dev_new(GKYL_DOUBLE, 3, ext.volume) :
+                                     gkyl_array_acquire(ho);
+  gkyl_array_clear(dst, -99.0);
+  TEST_CHECK(GKYL_ARRAY_RIO_SUCCESS == gkyl_grid_sub_array_read(&grid2, &sub, dst, fname));
+  gkyl_array_copy(ho, dst);
+  gkyl_range_iter_init(&it, &ext);
+  while (gkyl_range_iter_next(&it)) {
+    const double *d = gkyl_array_cfetch(ho, gkyl_range_idx(&ext, it.idx));
+    bool in = gkyl_range_contains_idx(&sub, it.idx);
+    double v0 = 100.0 * it.idx[0] + 10.0 * it.idx[1] + it.idx[2];
+    TEST_CHECK(d[0] == (in ? v0 : -99.0) && d[1] == (in ? -v0 - 0.5 : -99.0) && d[2] == -99.0);
+  }
+  TEST_CHECK(
+    GKYL_ARRAY_RIO_SUCCESS != gkyl_grid_sub_array_read(&grid2, &sub, dst, "ctest_no_such_file.gkyl")
+  );
+  gkyl_array_release(dst);
+  gkyl_array_release(ho);
+  remove(fname);
+}
+
+void
+test_array_grid_stride_nblocks_ho()
+{
+  TEST_CHECK(gkyl_array_grid_stride_nblocks(0, 256) == 0);
+  TEST_CHECK(gkyl_array_grid_stride_nblocks(1, 256) == 1);
+  TEST_CHECK(gkyl_array_grid_stride_nblocks(2152464384, 256) == 8408064);
+  TEST_CHECK(gkyl_array_grid_stride_nblocks(2152464385, 256) == 8408065);
+  int nb = gkyl_array_grid_stride_nblocks((size_t)1 << 40, 256);
+  TEST_CHECK(nb == UINT32_MAX / 256 && (uint64_t)nb * 256 <= UINT32_MAX);
+  TEST_CHECK(gkyl_array_grid_stride_nblocks((size_t)1 << 40, 1) == INT_MAX);
+}
+
+void
+test_array_rio_slices_ho()
+{
+  array_rio_slices_check(false);
+}
+
+#ifdef GKYL_HAVE_CUDA
+void
+test_array_numeric_zero_dev()
+{
+  struct gkyl_array *dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, 4, 32);
+  struct gkyl_array *ho = gkyl_array_new(GKYL_DOUBLE, 4, 32);
+  gkyl_array_clear(ho, 1.0);
+  gkyl_array_copy(ho, dev);
+  for (size_t i = 0; i < ho->size * ho->ncomp; ++i) {
+    TEST_CHECK(((const double *)ho->data)[i] == 0.0);
+  }
+  gkyl_array_release(ho);
+  gkyl_array_release(dev);
+}
+
+void
+test_array_rio_slices_dev()
+{
+  array_rio_slices_check(true);
+}
+#endif
+
 TEST_LIST = {
   {"array_0_ho", test_array_0_ho},
   {"array_base_ho", test_array_base_ho},
@@ -738,9 +821,13 @@ TEST_LIST = {
   {"grid_array_new_from_file_bad_cell_count", test_grid_array_new_from_file_bad_cell_count},
   {"grid_array_read_p1_ho", test_grid_array_read_p1_ho},
   {"array_from_buff_ho", test_array_from_buff_ho},
+  {"array_grid_stride_nblocks_ho", test_array_grid_stride_nblocks_ho},
+  {"array_rio_slices_ho", test_array_rio_slices_ho},
 #ifdef GKYL_HAVE_CUDA
   {"array_base_dev", test_array_base_dev},
   {"array_kernel_dev", test_array_kernel_dev},
+  {"array_numeric_zero_dev", test_array_numeric_zero_dev},
+  {"array_rio_slices_dev", test_array_rio_slices_dev},
 #endif
   {NULL, NULL}
 };

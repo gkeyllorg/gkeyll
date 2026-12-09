@@ -252,6 +252,12 @@ struct gkyl_gk_geometry_inp {
   // Compute deltats (used to get the twist-shift shift) from mapc2p.
   bool calc_deltats_mapc2p;
 
+  // Optional: mapc2p, bfield_func (and user position maps) may be called concurrently, so
+  // the mapc2p geometry evaluates its nodes on mapc2p_num_threads threads (<= 0: the online
+  // CPUs, at most 16). Default false (serial). Results do not depend on the thread count.
+  bool mapc2p_thread_safe;
+  int mapc2p_num_threads;
+
   struct gkyl_efit_inp efit_info; // Context with RZ data such as efit file for a tokamak or mirror.
   struct gkyl_tok_geo_grid_inp
     tok_grid_info; // Context for tokamak geometry with computational domain info.

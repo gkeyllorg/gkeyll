@@ -40,8 +40,10 @@ gkyl_dg_vlasov_calc_radiation_cu_kernel(
   // Cell center array
   double xc[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < vel_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)vel_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -67,12 +69,27 @@ gkyl_dg_vlasov_calc_radiation_cu(
   const struct gkyl_vlasov_velocity_map *vel_map, double t_cool, double p0, struct gkyl_array *rad
 )
 {
-  int nblocks = vel_range->nblocks;
-  int nthreads = vel_range->nthreads;
   // The velocity map is required: the kernels always evaluate the velocity
   // coordinate from the stored map (identity map for uniform grids).
   assert(vel_map);
-  gkyl_dg_vlasov_calc_radiation_cu_kernel<<<nblocks, nthreads>>>(
+  if (gkyl_dg_vlasov_calc_radiation_fast_cu(
+        vel_grid, vel_basis, vel_range, radiation_id, vel_map, t_cool, p0, rad
+      )) {
+    return;
+  }
+
+  // Empty ranges have no work: never launch.
+  if (!vel_range || vel_range->volume <= 0) {
+    return;
+  }
+  int nthreads = (vel_range->nthreads > 0 && vel_range->nthreads <= 1024) ?
+                   vel_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(vel_range->volume, nthreads, 65535);
+  if (nblocks <= 0) {
+    return;
+  }
+  gkyl_dg_vlasov_calc_radiation_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     *vel_grid, *vel_basis, *vel_range, radiation_id, vel_map->vmap->on_dev, t_cool, p0, rad->on_dev
   );
 }

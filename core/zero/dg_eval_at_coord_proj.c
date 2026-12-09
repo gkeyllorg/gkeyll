@@ -22,6 +22,8 @@ gkyl_dg_eval_at_coord_proj_new(
   struct gkyl_dg_eval_at_coord_proj *up = gkyl_calloc(1, sizeof(*up));
 
   up->use_gpu = use_gpu;
+  up->b_type = basis_do->b_type;
+  up->poly_order = basis_do->poly_order;
   up->ndim_do = ndim_do;
   up->ndim_tar = ndim_tar;
   up->num_basis_do = basis_do->num_basis;

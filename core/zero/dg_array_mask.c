@@ -323,6 +323,7 @@ gkyl_dg_array_mask_new(struct gkyl_dg_array_mask_inp mask_inp)
       mask->mask_rng = mask_inp.conf_rng;
       mask->mask_rng_ext = mask_inp.conf_rng_ext;
     }
+    mask->mask_rng_val = *mask->mask_rng;
     mask->mask_rng_ndim = mask->mask_rng->ndim;
 
     mask->scale_by_cell_func = scale_by_cell_active;

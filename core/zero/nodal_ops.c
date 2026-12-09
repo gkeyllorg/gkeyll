@@ -1,4 +1,5 @@
 #include <gkyl_nodal_ops.h>
+#include <gkyl_nodal_ops_priv.h>
 #include <gkyl_util.h>
 #include <assert.h>
 #include <math.h>
@@ -10,6 +11,7 @@ gkyl_nodal_ops_new(const struct gkyl_basis *cbasis, const struct gkyl_rect_grid 
   struct gkyl_nodal_ops *up = gkyl_malloc(sizeof(*up));
 
   up->poly_order = cbasis->poly_order;
+  up->basis_type = cbasis->b_type;
 
   struct gkyl_array *nodes = gkyl_array_new(GKYL_DOUBLE, grid->ndim, cbasis->num_basis);
   cbasis->node_list(gkyl_array_fetch(nodes, 0));
@@ -460,7 +462,10 @@ gkyl_nodal_ops_m2n_corners(
 {
 #ifdef GKYL_HAVE_CUDA
   if (gkyl_array_is_cu_dev(nodal_fld)) {
-    if (nodal_ops->poly_order == 2) {
+    if (nodal_ops->poly_order == 2 &&
+        !gkyl_nodal_ops_m2n_has_fast_cu(
+          nodal_ops->basis_type, grid->ndim, nodal_ops->poly_order, (int)nodal_ops->nodes->size
+        )) {
       assert(false);
     }
     return gkyl_nodal_ops_m2n_cu(

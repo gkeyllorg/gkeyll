@@ -38,6 +38,9 @@ struct gkyl_dg_calc_canonical_pb_fluid_vars {
   struct gkyl_rect_grid conf_grid; // Configuration-space grid for cell spacing and cell center
   struct gkyl_basis conf_basis; // Configuration-space basis
   int cdim; // Configuration-space dimensionality
+  enum gkyl_basis_type b_type; // Configuration-space basis type.
+  int poly_order; // Configuration-space polynomial order.
+  enum gkyl_eqn_type eqn_type; // Equation type (selects the source kernel).
   double alpha; // Adiabaticity parameter for adiabatic coupling of vorticity and density.
   double kappa; // Constant density gradient scale length (for turbulence drive).
   bool is_modified; // Boolean parameter for if we are doing the modified Hasegawa-Wakatani.
@@ -69,6 +72,7 @@ struct gkyl_dg_calc_canonical_pb_fluid_vars {
   struct gkyl_dg_calc_canonical_pb_fluid_vars *on_dev; // pointer to itself or device data
 };
 
+#ifndef GKYL_DG_CALC_CANONICAL_PB_FLUID_VARS_NO_KERN_TABLES
 // Canonical PB fluid alpha surface expansions in x (Serendipity kernels)
 GKYL_CU_D static const gkyl_dg_canonical_pb_fluid_alpha_surf_kern_list
   ser_canonical_pb_fluid_alpha_surfx_kernels[] = {
@@ -344,3 +348,38 @@ choose_canonical_pb_fluid_subtract_zonal_kern(enum gkyl_basis_type b_type, int c
       break;
   }
 }
+#endif // GKYL_DG_CALC_CANONICAL_PB_FLUID_VARS_NO_KERN_TABLES
+
+#ifdef GKYL_HAVE_CUDA
+/**
+ * True when the self-contained non-RDC fast path
+ * (dg_calc_canonical_pb_fluid_vars_fast_cu.cu) covers this configuration: 2x serendipity p=1,2
+ * (tensor p=1 shares the serendipity p1 kernels).
+ */
+bool gkyl_dg_calc_canonical_pb_fluid_vars_has_fast_cu(
+  enum gkyl_basis_type b_type, int cdim, int poly_order
+);
+
+/**
+ * Non-RDC fast paths for the canonical-PB surface alpha (including the upper edge), the zonal
+ * subtraction, and the source update. All are no-ops for an empty range.
+ */
+void gkyl_dg_calc_canonical_pb_fluid_vars_alpha_surf_fast_cu(
+  struct gkyl_dg_calc_canonical_pb_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_range *conf_ext_range, const struct gkyl_array *phi,
+  struct gkyl_array *alpha_surf, struct gkyl_array *sgn_alpha_surf,
+  struct gkyl_array *const_sgn_alpha
+);
+
+void gkyl_dg_calc_canonical_pb_fluid_vars_subtract_zonal_fast_cu(
+  struct gkyl_dg_calc_canonical_pb_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_range *x_range, const struct gkyl_array *phi_zonal,
+  const struct gkyl_array *n_zonal, struct gkyl_array *adiabatic_coupling_phi_n
+);
+
+void gkyl_dg_calc_canonical_pb_fluid_vars_source_fast_cu(
+  struct gkyl_dg_calc_canonical_pb_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *phi, const struct gkyl_array *n0,
+  const struct gkyl_array *adiabatic_coupling_phi_n, struct gkyl_array *rhs
+);
+#endif

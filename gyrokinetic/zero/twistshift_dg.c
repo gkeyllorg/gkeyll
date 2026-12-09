@@ -1627,8 +1627,10 @@ ts_calc_mats(struct gkyl_twistshift_dg *up)
             inter_pts_found_idxs[num_inter_pts_found] = ip_linc;
             num_inter_pts_found++;
           } else {
-            inter_pts_not_found_idxs[num_inter_pts_not_found] = ip_linc;
+            // Filled from the top (index 3 down to 0): writing before decrementing
+            // wrote one past the end of the array.
             num_inter_pts_not_found--;
+            inter_pts_not_found_idxs[num_inter_pts_not_found] = ip_linc;
           }
         }
       }
@@ -1729,7 +1731,7 @@ ts_calc_num_numcol_fidx_do(struct gkyl_twistshift_dg *up)
   // Calculate the linear indices into the donor distribution function gkyl_array
   // for each num-numcol plane (in the num-numcol-num_basis) space.
 
-  long *num_numcol_fidx_do_ho = (long *)gkyl_malloc(up->fmat->num * up->fmat->nc * sizeof(long));
+  long *num_numcol_fidx_do_ho = (long *)gkyl_malloc(up->fmat_num * up->fmat_nc * sizeof(long));
 
   // Location in the direction of the BC from which to take donor
   // distributions. We assume that the user filled the ghost cell with the skin
@@ -1797,14 +1799,14 @@ ts_calc_num_numcol_fidx_do(struct gkyl_twistshift_dg *up)
 
   long *num_numcol_fidx_do;
   if (!up->use_gpu) {
-    num_numcol_fidx_do = (long *)gkyl_malloc(up->fmat->num * up->fmat->nc * sizeof(long));
-    memcpy(num_numcol_fidx_do, num_numcol_fidx_do_ho, up->fmat->num * up->fmat->nc * sizeof(long));
+    num_numcol_fidx_do = (long *)gkyl_malloc(up->fmat_num * up->fmat_nc * sizeof(long));
+    memcpy(num_numcol_fidx_do, num_numcol_fidx_do_ho, up->fmat_num * up->fmat_nc * sizeof(long));
   }
 #ifdef GKYL_HAVE_CUDA
   if (up->use_gpu) {
-    num_numcol_fidx_do = (long *)gkyl_cu_malloc(up->fmat->num * up->fmat->nc * sizeof(long));
+    num_numcol_fidx_do = (long *)gkyl_cu_malloc(up->fmat_num * up->fmat_nc * sizeof(long));
     gkyl_cu_memcpy(
-      num_numcol_fidx_do, num_numcol_fidx_do_ho, up->fmat->num * up->fmat->nc * sizeof(long),
+      num_numcol_fidx_do, num_numcol_fidx_do_ho, up->fmat_num * up->fmat_nc * sizeof(long),
       GKYL_CU_MEMCPY_H2D
     );
   }
@@ -1818,7 +1820,7 @@ ts_calc_num_numcol_fidx_do(struct gkyl_twistshift_dg *up)
 long *
 ts_calc_num_numcol_fidx_tar(struct gkyl_twistshift_dg *up)
 {
-  long *num_numcol_fidx_tar_ho = (long *)gkyl_malloc(up->fmat->num * up->fmat->nc * sizeof(long));
+  long *num_numcol_fidx_tar_ho = (long *)gkyl_malloc(up->fmat_num * up->fmat_nc * sizeof(long));
 
   // Location in the direction of the BC in which to place the target
   // distributions. We assume that the local_bcdir_ext_r is a range extended in z (it
@@ -1865,14 +1867,14 @@ ts_calc_num_numcol_fidx_tar(struct gkyl_twistshift_dg *up)
 
   long *num_numcol_fidx_tar;
   if (!up->use_gpu) {
-    num_numcol_fidx_tar = (long *)gkyl_malloc(up->fmat->num * up->fmat->nc * sizeof(long));
-    memcpy(num_numcol_fidx_tar, num_numcol_fidx_tar_ho, up->fmat->num * up->fmat->nc * sizeof(long));
+    num_numcol_fidx_tar = (long *)gkyl_malloc(up->fmat_num * up->fmat_nc * sizeof(long));
+    memcpy(num_numcol_fidx_tar, num_numcol_fidx_tar_ho, up->fmat_num * up->fmat_nc * sizeof(long));
   }
 #ifdef GKYL_HAVE_CUDA
   if (up->use_gpu) {
-    num_numcol_fidx_tar = (long *)gkyl_cu_malloc(up->fmat->num * up->fmat->nc * sizeof(long));
+    num_numcol_fidx_tar = (long *)gkyl_cu_malloc(up->fmat_num * up->fmat_nc * sizeof(long));
     gkyl_cu_memcpy(
-      num_numcol_fidx_tar, num_numcol_fidx_tar_ho, up->fmat->num * up->fmat->nc * sizeof(long),
+      num_numcol_fidx_tar, num_numcol_fidx_tar_ho, up->fmat_num * up->fmat_nc * sizeof(long),
       GKYL_CU_MEMCPY_H2D
     );
   }
@@ -1881,6 +1883,200 @@ ts_calc_num_numcol_fidx_tar(struct gkyl_twistshift_dg *up)
   gkyl_free(num_numcol_fidx_tar_ho);
 
   return num_numcol_fidx_tar;
+}
+
+// Workspace shared by twist-shift updaters advanced one after another (on one stream):
+// the distribution and contribution matrices of each are views of two buffers sized for
+// the largest, and the subcell integral matrices are shared among updaters that compute
+// them from the same inputs (ts_calc_mats and ts_find_donors only read the twist-shift
+// grid and ranges, the DG shift, the basis and kernels, directions and edge; never the
+// grid in the other directions).
+struct ts_sci_key {
+  int cdim, bc_dir, shift_dir, shear_dir, edge, shift_poly_order;
+  int basis_ndim, basis_poly_order, basis_type, basis_num_basis;
+  int ts_r_lower[2], ts_r_upper[2], shear_r_lower, shear_r_upper, shift_r_lower, shift_r_upper;
+  int ts_cells[2], shear_cells, shift_cells;
+  double ts_lower[2], ts_upper[2], shear_lower, shear_upper, shift_lower, shift_upper;
+  long shift_nvals; // Number of doubles in the DG shift.
+};
+
+struct ts_sci_entry {
+  struct ts_sci_key key;
+  double *shift_vals; // DG shift the matrices were computed with.
+  struct gkyl_nmat *scimat; // Shared subcell integral matrices (a reference is held).
+};
+
+struct gkyl_twistshift_dg_ws {
+  bool use_gpu;
+  size_t reserved; // Elements needed by the largest fmat/mm_contr.
+  size_t capacity; // Elements in each buffer.
+  struct gkyl_nmat *fbuf, *mmbuf; // Buffers fmat and mm_contr are views of.
+  long gen; // Incremented when the buffers are reallocated.
+  int num_sci;
+  struct ts_sci_entry *sci;
+  struct gkyl_ref_count ref_count;
+};
+
+static void
+ts_ws_free(const struct gkyl_ref_count *ref)
+{
+  struct gkyl_twistshift_dg_ws *ws = container_of(ref, struct gkyl_twistshift_dg_ws, ref_count);
+  gkyl_nmat_release(ws->fbuf);
+  gkyl_nmat_release(ws->mmbuf);
+  for (int i = 0; i < ws->num_sci; ++i) {
+    gkyl_free(ws->sci[i].shift_vals);
+    gkyl_nmat_release(ws->sci[i].scimat);
+  }
+  gkyl_free(ws->sci);
+  gkyl_free(ws);
+}
+
+struct gkyl_twistshift_dg_ws *
+gkyl_twistshift_dg_ws_new(bool use_gpu)
+{
+  struct gkyl_twistshift_dg_ws *ws = gkyl_calloc(1, sizeof(struct gkyl_twistshift_dg_ws));
+  ws->use_gpu = use_gpu;
+  ws->ref_count = gkyl_ref_count_init(ts_ws_free);
+  return ws;
+}
+
+struct gkyl_twistshift_dg_ws *
+gkyl_twistshift_dg_ws_acquire(struct gkyl_twistshift_dg_ws *ws)
+{
+  gkyl_ref_count_inc(&ws->ref_count);
+  return ws;
+}
+
+void
+gkyl_twistshift_dg_ws_release(struct gkyl_twistshift_dg_ws *ws)
+{
+  if (ws) {
+    gkyl_ref_count_dec(&ws->ref_count);
+  }
+}
+
+size_t
+gkyl_twistshift_dg_ws_capacity(const struct gkyl_twistshift_dg_ws *ws)
+{
+  return ws->capacity;
+}
+
+int
+gkyl_twistshift_dg_ws_num_shared_mats(const struct gkyl_twistshift_dg_ws *ws)
+{
+  return ws->num_sci;
+}
+
+bool
+gkyl_twistshift_dg_shares_mats(
+  const struct gkyl_twistshift_dg *a, const struct gkyl_twistshift_dg *b
+)
+{
+  return a->scimat == b->scimat;
+}
+
+static void
+ts_ws_reserve(struct gkyl_twistshift_dg_ws *ws, size_t nelem)
+{
+  ws->reserved = GKYL_MAX2(ws->reserved, nelem);
+}
+
+// Point fmat and mm_contr of up at the workspace buffers, (re)allocating these if an
+// updater reserved more than they hold. Views of replaced buffers keep them alive until
+// their updater binds again.
+static void
+ts_ws_bind(struct gkyl_twistshift_dg_ws *ws, struct gkyl_twistshift_dg *up)
+{
+  if (!ws->fbuf || ws->capacity < ws->reserved) {
+    gkyl_nmat_release(ws->fbuf);
+    gkyl_nmat_release(ws->mmbuf);
+    size_t cap = GKYL_MAX2(ws->reserved, 1);
+    if (ws->use_gpu) {
+#ifdef GKYL_HAVE_CUDA
+      ws->fbuf = gkyl_nmat_cu_dev_new(1, 1, cap);
+      ws->mmbuf = gkyl_nmat_cu_dev_new(1, 1, cap);
+#else
+      assert(false);
+#endif
+    } else {
+      ws->fbuf = gkyl_nmat_new(1, 1, cap);
+      ws->mmbuf = gkyl_nmat_new(1, 1, cap);
+    }
+    ws->capacity = cap;
+    ws->gen += 1;
+  }
+  if (up->ws_gen != ws->gen) {
+    gkyl_nmat_release(up->fmat);
+    gkyl_nmat_release(up->mm_contr);
+    up->fmat = gkyl_nmat_new_view(up->fmat_num, up->fmat_nr, up->fmat_nc, ws->fbuf);
+    up->mm_contr = gkyl_nmat_new_view(up->fmat_num, up->fmat_nr, up->fmat_nc, ws->mmbuf);
+    up->ws_gen = ws->gen;
+  }
+}
+
+// Everything the subcell integral matrices (and the donors) depend on, but the DG shift.
+static struct ts_sci_key
+ts_sci_key_of(const struct gkyl_twistshift_dg *up)
+{
+  struct ts_sci_key key;
+  memset(&key, 0, sizeof(key)); // compared with memcmp: clear the padding
+  key.cdim = up->cdim;
+  key.bc_dir = up->bc_dir;
+  key.shift_dir = up->shift_dir;
+  key.shear_dir = up->shear_dir;
+  key.edge = up->edge;
+  key.shift_poly_order = up->shift_poly_order;
+  key.basis_ndim = up->basis.ndim;
+  key.basis_poly_order = up->basis.poly_order;
+  key.basis_type = up->basis.b_type;
+  key.basis_num_basis = up->basis.num_basis;
+  for (int d = 0; d < 2; ++d) {
+    key.ts_r_lower[d] = up->ts_r.lower[d];
+    key.ts_r_upper[d] = up->ts_r.upper[d];
+    key.ts_cells[d] = up->ts_grid.cells[d];
+    key.ts_lower[d] = up->ts_grid.lower[d];
+    key.ts_upper[d] = up->ts_grid.upper[d];
+  }
+  key.shear_r_lower = up->shear_r.lower[0];
+  key.shear_r_upper = up->shear_r.upper[0];
+  key.shift_r_lower = up->shift_r.lower[0];
+  key.shift_r_upper = up->shift_r.upper[0];
+  key.shear_cells = up->shear_grid.cells[0];
+  key.shear_lower = up->shear_grid.lower[0];
+  key.shear_upper = up->shear_grid.upper[0];
+  key.shift_cells = up->shift_grid.cells[0];
+  key.shift_lower = up->shift_grid.lower[0];
+  key.shift_upper = up->shift_grid.upper[0];
+  key.shift_nvals = up->shift_dg->size * up->shift_dg->ncomp;
+  return key;
+}
+
+// Subcell integral matrices computed by an updater with the same inputs (acquired), or
+// NULL.
+static struct gkyl_nmat *
+ts_ws_find_scimat(struct gkyl_twistshift_dg_ws *ws, const struct gkyl_twistshift_dg *up)
+{
+  struct ts_sci_key key = ts_sci_key_of(up);
+  for (int i = 0; i < ws->num_sci; ++i) {
+    const struct ts_sci_entry *e = &ws->sci[i];
+    if (0 == memcmp(&e->key, &key, sizeof(key)) &&
+        0 == memcmp(e->shift_vals, up->shift_dg->data, sizeof(double) * key.shift_nvals)) {
+      return gkyl_nmat_acquire(e->scimat);
+    }
+  }
+  return 0;
+}
+
+static void
+ts_ws_add_scimat(struct gkyl_twistshift_dg_ws *ws, const struct gkyl_twistshift_dg *up)
+{
+  ws->sci = gkyl_realloc(ws->sci, sizeof(struct ts_sci_entry) * (ws->num_sci + 1));
+  struct ts_sci_entry *e = &ws->sci[ws->num_sci];
+  e->key = ts_sci_key_of(up);
+  e->shift_vals = gkyl_malloc(sizeof(double) * GKYL_MAX2(e->key.shift_nvals, 1));
+  memcpy(e->shift_vals, up->shift_dg->data, sizeof(double) * e->key.shift_nvals);
+  e->scimat = gkyl_nmat_acquire(up->scimat);
+  ws->num_sci += 1;
 }
 
 void
@@ -1895,6 +2091,13 @@ gkyl_twistshift_dg_choose_kernels(
   switch (basis_type) {
     case GKYL_BASIS_MODAL_GKHYBRID:
     case GKYL_BASIS_MODAL_SERENDIPITY:
+      // 3x2v p=1 twist-shift kernels assume the 48-basis gkhybrid layout, not 32-basis serendipity.
+      if (vdim == 2 && poly_order == 1 && basis_type == GKYL_BASIS_MODAL_SERENDIPITY) {
+        *kers = (struct gkyl_twistshift_dg_kernels){0};
+        gkyl_exit(
+          "gkyl_twistshift_dg_choose_kernels: 3x2v p=1 twist-shift requires 48-basis gkhybrid, not 32-basis serendipity."
+        );
+      }
       if (shift_poly_order == 1) {
         kers->xlimdg = vdim == 0 ?
                          ser_twistshift_xlimdg_list_0v_yShp1[cdim - 2].kernels[poly_order] :
@@ -1934,6 +2137,7 @@ gkyl_twistshift_dg_inew(const struct gkyl_twistshift_dg_inp *inp)
   up->shift_dir = inp->shift_dir;
   up->shear_dir = inp->shear_dir;
   up->edge = inp->edge;
+  up->cdim = inp->cdim;
   up->basis = *inp->basis;
   up->grid = *inp->grid;
   up->use_gpu = inp->use_gpu;
@@ -2073,8 +2277,16 @@ gkyl_twistshift_dg_inew(const struct gkyl_twistshift_dg_inp *inp)
   //   B_q: fmat (distribution function matrices).
   //   A_q . B_q: mm_contr (contributions from mat-mat multiplication).
 
-  // Calculate the entries in the matrices used to apply the BC.
-  up->scimat = ts_calc_mats(up);
+  // Calculate the entries in the matrices used to apply the BC, or share those of an
+  // updater (in the workspace) that computed them from the same inputs.
+  up->ws = inp->workspace ? gkyl_twistshift_dg_ws_acquire(inp->workspace) : 0;
+  up->scimat = up->ws ? ts_ws_find_scimat(up->ws, up) : 0;
+  if (!up->scimat) {
+    up->scimat = ts_calc_mats(up);
+    if (up->ws) {
+      ts_ws_add_scimat(up->ws, up);
+    }
+  }
 
   // Number of colums in fmat.
   int fmat_num_col = 1;
@@ -2083,17 +2295,28 @@ gkyl_twistshift_dg_inew(const struct gkyl_twistshift_dg_inp *inp)
       fmat_num_col *= up->local_bcdir_ext_r.upper[d] - up->local_bcdir_ext_r.lower[d] + 1;
     }
   }
+  up->fmat_num = up->scimat->num;
+  up->fmat_nr = up->scimat->nr;
+  up->fmat_nc = fmat_num_col;
 
-  if (!up->use_gpu) {
-    up->fmat = gkyl_nmat_new(up->scimat->num, up->scimat->nr, fmat_num_col);
-    up->mm_contr = gkyl_nmat_new(up->scimat->num, up->scimat->nr, fmat_num_col);
+  // With a workspace, fmat and mm_contr are views of its buffers, bound on first use
+  // (ts_ws_bind) once every updater sharing it has reserved its size.
+  up->fmat = up->mm_contr = 0;
+  up->ws_gen = -1;
+  if (up->ws) {
+    ts_ws_reserve(up->ws, up->fmat_num * up->fmat_nr * up->fmat_nc);
+  } else if (!up->use_gpu) {
+    up->fmat = gkyl_nmat_new(up->fmat_num, up->fmat_nr, up->fmat_nc);
+    up->mm_contr = gkyl_nmat_new(up->fmat_num, up->fmat_nr, up->fmat_nc);
   }
 #ifdef GKYL_HAVE_CUDA
-  if (up->use_gpu) {
-    up->fmat = gkyl_nmat_cu_dev_new(up->scimat->num, up->scimat->nr, fmat_num_col);
-    up->mm_contr = gkyl_nmat_cu_dev_new(up->scimat->num, up->scimat->nr, fmat_num_col);
+  else {
+    up->fmat = gkyl_nmat_cu_dev_new(up->fmat_num, up->fmat_nr, up->fmat_nc);
+    up->mm_contr = gkyl_nmat_cu_dev_new(up->fmat_num, up->fmat_nr, up->fmat_nc);
   }
 #endif
+  up->mm_mem = inp->mm_mem ? gkyl_mat_mm_mem_acquire(inp->mm_mem) :
+                             gkyl_mat_mm_mem_new(up->use_gpu);
 
   // Index translation from num-numcol plane index to linear index into the
   // donor distribution function gkyl_array.
@@ -2166,6 +2389,10 @@ gkyl_twistshift_dg_advance(
   struct gkyl_twistshift_dg *up, struct gkyl_array *fdo, struct gkyl_array *ftar
 )
 {
+  if (up->ws) {
+    ts_ws_bind(up->ws, up);
+  }
+
 #ifdef GKYL_HAVE_CUDA
   if (up->use_gpu) {
     gkyl_twistshift_dg_advance_cu(up, fdo, ftar);
@@ -2193,7 +2420,9 @@ gkyl_twistshift_dg_advance(
   }
 
   // Perform the mat-mat multiplications.
-  gkyl_nmat_mm(1.0, 0.0, GKYL_NO_TRANS, up->scimat, GKYL_NO_TRANS, up->fmat, up->mm_contr);
+  gkyl_nmat_mm_pa(
+    up->mm_mem, 1.0, 0.0, GKYL_NO_TRANS, up->scimat, GKYL_NO_TRANS, up->fmat, up->mm_contr
+  );
 
   // Clear the ghost range.
   gkyl_array_clear_range(ftar, 0.0, &up->ghost_r);
@@ -2264,10 +2493,12 @@ gkyl_twistshift_dg_release(struct gkyl_twistshift_dg *up)
   }
 #endif
 
-  gkyl_nmat_release(up->fmat);
+  gkyl_nmat_release(up->fmat); // NULL if a workspace view was never bound
   gkyl_nmat_release(up->mm_contr);
+  gkyl_mat_mm_mem_release(up->mm_mem);
 
   gkyl_nmat_release(up->scimat);
+  gkyl_twistshift_dg_ws_release(up->ws);
 
   gkyl_free(up->kernels);
 

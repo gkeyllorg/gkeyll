@@ -52,8 +52,10 @@ gkyl_dg_interpolate_advance_1x_cu_ker(
 
   int ndim = range_do.ndim;
 
-  for (unsigned long tid = threadIdx.x + blockIdx.x * blockDim.x; tid < range_do.volume;
-       tid += blockDim.x * gridDim.x) {
+  for (unsigned long tid =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       tid < (unsigned long)range_do.volume;
+       tid += (unsigned long)blockDim.x * (unsigned long)gridDim.x) {
     gkyl_sub_range_inv_idx(&range_do, tid, idx_do);
 
     gkyl_rect_grid_cell_center(&grid_do, idx_do, xc_do);
@@ -139,18 +141,48 @@ gkyl_dg_interpolate_advance_1x_cu(
   const struct gkyl_array *GKYL_RESTRICT fdo, struct gkyl_array *GKYL_RESTRICT ftar
 )
 {
+  // Empty ranges are clean no-ops and must never launch a 0-dimension grid.
+  if (!range_do || !range_tar || range_do->volume <= 0 || range_tar->volume <= 0) {
+    return;
+  }
+
+#ifndef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  int dir = up->dir;
+  if (gkyl_dg_interpolate_advance_1x_fast_cu(
+        up->cdim, up->basis.ndim, dir, up->basis.b_type, up->basis.poly_order,
+        up->grid_do.lower[dir], up->grid_do.dx[dir], up->grid_tar.dx[dir], up->grid_do.cells[dir],
+        up->grid_tar.cells[dir], &up->grid_do, &up->grid_tar, range_do, range_tar, fdo, ftar
+      )) {
+    return;
+  }
+
+  // Fallback for any basis the fast path declines (the p1 direct path is also covered by the fast
+  // entry, but keep this branch so a future dispatch change cannot regress it).
+  if (dg_interp_is_direct_p1(up->cdim, up->basis, dir)) {
+    gkyl_dg_interpolate_advance_1x_p1_cu(
+      up->cdim, up->basis.ndim, dir, up->grid_do.lower[dir], up->grid_do.dx[dir],
+      up->grid_tar.dx[dir], up->grid_do.cells[dir], up->grid_tar.cells[dir], range_do, range_tar,
+      fdo, ftar
+    );
+    return;
+  }
+#endif
+
   gkyl_array_clear_range(ftar, 0.0, range_tar);
 
-  int nblocks = range_do->nblocks, nthreads = range_do->nthreads;
 #ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
-  nthreads = range_tar->nthreads;
-  nblocks = range_tar->nblocks;
-  gkyl_dg_interpolate_advance_1x_ordered_cu_ker<<<nblocks, nthreads>>>(
+  int nthreads = range_tar->nthreads;
+  int nblocks = range_tar->nblocks;
+  gkyl_dg_interpolate_advance_1x_ordered_cu_ker<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->kernels, up->dir, up->dxRat, up->offset_upper, up->grid_do, up->grid_tar, *range_do,
     *range_tar, fdo->on_dev, ftar->on_dev
   );
 #else
-  gkyl_dg_interpolate_advance_1x_cu_ker<<<nblocks, nthreads>>>(
+  int nthreads = (range_do->nthreads > 0 && range_do->nthreads <= 1024) ? range_do->nthreads :
+                                                                          GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(range_do->volume, nthreads, 65535);
+
+  gkyl_dg_interpolate_advance_1x_cu_ker<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->kernels, up->dir, up->dxRat, up->offset_upper, up->grid_do, up->grid_tar, *range_do,
     *range_tar, fdo->on_dev, ftar->on_dev
   );

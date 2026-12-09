@@ -28,6 +28,9 @@ struct gkyl_gyrokinetic_pol_density_kernels {
 // Primary struct in this updater.
 struct gkyl_gyrokinetic_pol_density {
   struct gkyl_rect_grid grid; // Phase-space grid.
+  enum gkyl_basis_type b_type;
+  int cdim;
+  int poly_order;
   bool use_gpu;
   struct gkyl_gyrokinetic_pol_density_kernels *kernels;
 };

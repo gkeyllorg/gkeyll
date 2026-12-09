@@ -158,9 +158,23 @@ gkyl_dg_calc_gk_rad_vars_nu_advance_cu(
   struct gkyl_array *vsqnu
 )
 {
-  int nblocks = phase_range->nblocks;
-  int nthreads = phase_range->nthreads;
-  gkyl_dg_calc_gk_rad_vars_nu_advance_cu_kernel<<<nblocks, nthreads>>>(
+  if (up == nullptr || conf_range == nullptr || phase_range == nullptr || conf_range->volume <= 0 ||
+      phase_range->volume <= 0) {
+    return;
+  }
+  if (gkyl_dg_calc_gk_rad_vars_nu_advance_fast_cu(
+        up, conf_range, phase_range, a, alpha, beta, gamma, v0, vnu_surf, vnu, vsqnu_surf, vsqnu
+      )) {
+    return;
+  }
+  int nthreads = (phase_range->nthreads > 0 && phase_range->nthreads <= 1024) ?
+                   phase_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(phase_range->volume, nthreads, 65535);
+  if (nblocks <= 0) {
+    return;
+  }
+  gkyl_dg_calc_gk_rad_vars_nu_advance_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, *phase_range, a, alpha, beta, gamma, v0, vnu_surf->on_dev, vnu->on_dev,
     vsqnu_surf->on_dev, vsqnu->on_dev
   );
@@ -233,12 +247,24 @@ gkyl_dg_calc_gk_rad_vars_nI_nu_advance_cu(
   struct gkyl_array *vtsq_min_normalized, struct gkyl_array *vtsq
 )
 {
-  if (phase_range->volume == 0) {
+  if (up == nullptr || conf_range == nullptr || phase_range == nullptr || conf_range->volume <= 0 ||
+      phase_range->volume <= 0) {
     return;
   }
-  int nblocks = phase_range->nblocks;
-  int nthreads = phase_range->nthreads;
-  gkyl_dg_calc_gk_rad_vars_nI_nu_advance_cu_kernel<<<nblocks, nthreads>>>(
+  if (gkyl_dg_calc_gk_rad_vars_nI_nu_advance_fast_cu(
+        up, conf_range, phase_range, vnu_surf, vnu, vsqnu_surf, vsqnu, n_elc_rad, n_elc, nI,
+        nvnu_surf, nvnu, nvsqnu_surf, nvsqnu, vtsq_min_normalized, vtsq
+      )) {
+    return;
+  }
+  int nthreads = (phase_range->nthreads > 0 && phase_range->nthreads <= 1024) ?
+                   phase_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(phase_range->volume, nthreads, 65535);
+  if (nblocks <= 0) {
+    return;
+  }
+  gkyl_dg_calc_gk_rad_vars_nI_nu_advance_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, *phase_range, vnu_surf->on_dev, vnu->on_dev, vsqnu_surf->on_dev,
     vsqnu->on_dev, n_elc_rad->on_dev, n_elc->on_dev, nI->on_dev, nvnu_surf->on_dev, nvnu->on_dev,
     nvsqnu_surf->on_dev, nvsqnu->on_dev, vtsq_min_normalized->on_dev, vtsq->on_dev
@@ -273,6 +299,8 @@ gkyl_dg_calc_gk_rad_vars_cu_dev_new(
   int poly_order = phase_basis->poly_order;
   up->cdim = cdim;
   up->pdim = pdim;
+  up->poly_order = poly_order;
+  up->b_type = phase_basis->b_type;
 
   up->charge = charge;
   up->mass = mass;

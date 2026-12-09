@@ -31,7 +31,6 @@ gkyl_gk_anomalous_diffusion_set_auxfields(
 #ifdef GKYL_HAVE_CUDA
   if (gkyl_array_is_cu_dev(auxin.nu) && gkyl_array_is_cu_dev(auxin.jacobgeo_inv)) {
     gkyl_gk_anomalous_diffusion_set_auxfields_cu(eqn->on_dev, auxin);
-    return;
   }
 #endif
 
@@ -53,12 +52,20 @@ gkyl_gk_anomalous_diffusion_new(
   }
 #endif
 
-  struct gk_anomalous_diffusion *diffusion = gkyl_malloc(sizeof(struct gk_anomalous_diffusion));
+  struct gk_anomalous_diffusion *diffusion = gkyl_calloc(1, sizeof(struct gk_anomalous_diffusion));
 
   int cdim = cbasis->ndim;
   int vdim = basis->ndim - cdim;
   int pdim = cdim + vdim;
   int poly_order = cbasis->poly_order;
+
+  diffusion->cbasis_type = cbasis->b_type;
+  diffusion->poly_order = poly_order;
+  diffusion->cdim = cdim;
+  diffusion->pdim = pdim;
+  diffusion->bc_x_lower = bc_x_lower;
+  diffusion->bc_x_upper = bc_x_upper;
+  diffusion->num_basis = basis->num_basis;
 
   const gkyl_gk_anomalous_diffusion_vol_kern_list *vol_kernels;
   const gkyl_gk_anomalous_diffusion_surf_kern_list *surfx_kernels;

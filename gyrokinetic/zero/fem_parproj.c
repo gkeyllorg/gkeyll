@@ -1,5 +1,6 @@
 #include <gkyl_fem_parproj.h>
 #include <gkyl_fem_parproj_priv.h>
+#include <limits.h>
 
 static void
 fem_parproj_bias_src_disabled(gkyl_fem_parproj *up, const struct gkyl_array *rhsin)
@@ -35,7 +36,7 @@ fem_parproj_bias_src_enabled(gkyl_fem_parproj *up, const struct gkyl_array *rhsi
       }
       idx1[up->pardir] = up->par_iter1d.idx[0];
 
-      int keri = up->par_iter1d.idx[0] == up->parnum_cells ? 1 : 0;
+      int keri = up->par_iter1d.idx[0] == up->par_range1d.upper[0] ? 1 : 0;
       up->kernels->l2g[keri](up->parnum_cells, paridx, up->globalidx);
 
       long perpProbOff = perpidx * up->numnodes_global;
@@ -86,7 +87,9 @@ gkyl_fem_parproj_new(
   up->poly_order = basis->poly_order;
   up->pardir = up->ndim - 1; // Assume parallel direction is always the last.
   up->isperiodic = bctype == GKYL_FEM_PARPROJ_PERIODIC;
-  up->isdirichlet = bctype == GKYL_FEM_PARPROJ_DIRICHLET_GHOST || GKYL_FEM_PARPROJ_DIRICHLET_SKIN;
+  up->isdirichlet =
+    (bctype == GKYL_FEM_PARPROJ_DIRICHLET_GHOST || bctype == GKYL_FEM_PARPROJ_DIRICHLET_SKIN);
+  up->bctype = bctype;
   up->use_gpu = use_gpu;
 
   up->has_weight_rhs = false;
@@ -153,6 +156,11 @@ gkyl_fem_parproj_new(
   fem_parproj_choose_kernels(
     basis, has_weight_lhs, up->has_weight_rhs, bctype, use_gpu, up->kernels
   );
+#ifdef GKYL_HAVE_CUDA
+  if (use_gpu) {
+    fem_parproj_choose_launchers_cu(up);
+  }
+#endif
 
   // Select kernels for building LHS matrix on host:
   fem_parproj_choose_kernels(basis, has_weight_lhs, up->has_weight_rhs, bctype, false, kernels_ho);
@@ -260,7 +268,7 @@ gkyl_fem_parproj_new(
   // On GPUs we always use b): the problems are solved as one batch, which is
   // faster than solving for many RHS columns.
   struct gkyl_range prob_range;
-  int nrhs;
+  long nrhs;
   if (up->ndim == 1) {
     nrhs = 1;
     gkyl_range_init(&prob_range, 1, &((int){1}), &((int){1}));
@@ -276,17 +284,23 @@ gkyl_fem_parproj_new(
     }
   }
 
+  // SuperLU / cuDSS / cuSOLVER backends use 32-bit int problem dimensions.
+  assert(up->numnodes_global > 0 && up->numnodes_global <= INT_MAX);
+  assert(prob_range.volume > 0 && prob_range.volume <= INT_MAX);
+  assert(nrhs > 0 && nrhs <= INT_MAX);
+
 #ifdef GKYL_HAVE_CUDA
-  if (up->use_gpu) {
-    up->prob_cu =
-      gkyl_culinsolver_prob_new(prob_range.volume, up->numnodes_global, up->numnodes_global, nrhs);
-  } else {
-    up->prob =
-      gkyl_superlu_prob_new(prob_range.volume, up->numnodes_global, up->numnodes_global, nrhs);
+  up->prob_cu = NULL;
+  memset(&up->thomas_1x, 0, sizeof(up->thomas_1x));
+  if (!up->use_gpu) {
+    up->prob = gkyl_superlu_prob_new(
+      (int)prob_range.volume, (int)up->numnodes_global, (int)up->numnodes_global, (int)nrhs
+    );
   }
 #else
-  up->prob =
-    gkyl_superlu_prob_new(prob_range.volume, up->numnodes_global, up->numnodes_global, nrhs);
+  up->prob = gkyl_superlu_prob_new(
+    (int)prob_range.volume, (int)up->numnodes_global, (int)up->numnodes_global, (int)nrhs
+  );
 #endif
 
   // Assign non-zero elements in A.
@@ -320,12 +334,22 @@ gkyl_fem_parproj_new(
         wgt_p = gkyl_array_cfetch(weight_left_ho, linidx);
       }
 
-      int keri = up->par_iter1d.idx[0] == up->parnum_cells ? 1 : 0;
+      int keri = up->par_iter1d.idx[0] == up->par_range1d.upper[0] ? 1 : 0;
       kernels_ho->l2g[keri](up->parnum_cells, paridx, up->globalidx);
 
       // Apply the wgt*phi*basis stencil.
-      keri = idx_to_inloup_ker(up->parnum_cells, up->par_iter1d.idx[0]);
+      keri = idx_to_inloup_ker(up->parnum_cells, (int)(paridx + 1));
       kernels_ho->lhsker[keri](wgt_p, up->globalidx, tri[perpidx]);
+      if (up->parnum_cells == 1 && up->isdirichlet) {
+        int n_face = fem_parproj_num_face_nodes(up->ndim, up->poly_order);
+        for (int r = up->num_basis - n_face; r < up->num_basis; ++r) {
+          for (int c = 0; c < up->num_basis; ++c) {
+            gkyl_mat_triples_insert(
+              tri[perpidx], up->globalidx[r], up->globalidx[c], (r == c) ? 1.0 : 0.0
+            );
+          }
+        }
+      }
     }
   }
 
@@ -345,7 +369,7 @@ gkyl_fem_parproj_new(
         }
         idx1[up->pardir] = up->par_iter1d.idx[0];
 
-        int keri = up->par_iter1d.idx[0] == up->parnum_cells ? 1 : 0;
+        int keri = up->par_iter1d.idx[0] == up->par_range1d.upper[0] ? 1 : 0;
         kernels_ho->l2g[keri](up->parnum_cells, paridx, up->globalidx);
 
         for (int i = 0; i < bias_lines->num_bias_line; i++) {
@@ -391,7 +415,17 @@ gkyl_fem_parproj_new(
   }
 #ifdef GKYL_HAVE_CUDA
   if (up->use_gpu) {
-    gkyl_culinsolver_amat_from_triples(up->prob_cu, tri);
+    bool try_thomas_1x =
+      (up->ndim == 1 && up->basis_type == GKYL_BASIS_MODAL_SERENDIPITY && up->poly_order == 1 &&
+       up->parnum_cells >= 3 && up->num_bias_line == 0 && prob_range.volume == 1);
+    if (!try_thomas_1x || !gkyl_fem_parproj_thomas_1x_try_init_cu(
+                            &up->thomas_1x, tri[0], up->numnodes_global, up->isperiodic
+                          )) {
+      up->prob_cu = gkyl_culinsolver_prob_new(
+        (int)prob_range.volume, (int)up->numnodes_global, (int)up->numnodes_global, (int)nrhs
+      );
+      gkyl_culinsolver_amat_from_triples(up->prob_cu, tri);
+    }
   }
 #endif
 
@@ -451,11 +485,39 @@ gkyl_fem_parproj_set_rhs(
 
       long perpProbOff = perpidx * up->numnodes_global;
 
-      int keri = up->par_iter1d.idx[0] == up->parnum_cells ? 1 : 0;
+      int keri = up->par_iter1d.idx[0] == up->par_range1d.upper[0] ? 1 : 0;
       up->kernels->l2g[keri](up->parnum_cells, paridx, up->globalidx);
 
-      keri = idx_to_inloup_ker(up->parnum_cells, up->par_iter1d.idx[0]);
-      up->kernels->srcker[keri](wgt_p, rhsin_p, phibc_p, perpProbOff, up->globalidx, brhs_p);
+      if (up->parnum_cells == 1 && up->isdirichlet) {
+        const double *phibc_lo =
+          up->bctype == GKYL_FEM_PARPROJ_DIRICHLET_GHOST ?
+            get_dirichlet_value_enabled_ghost_edge(up->pardir, -1, idx1, up->solve_range, phibc) :
+            phibc_p;
+        const double *phibc_up =
+          up->bctype == GKYL_FEM_PARPROJ_DIRICHLET_GHOST ?
+            get_dirichlet_value_enabled_ghost_edge(up->pardir, 1, idx1, up->solve_range, phibc) :
+            phibc_p;
+        int n_face = fem_parproj_num_face_nodes(up->ndim, up->poly_order);
+        up->kernels->srcker[1](wgt_p, rhsin_p, phibc_lo, perpProbOff, up->globalidx, brhs_p);
+        double lo_saved[8], mid_saved[12];
+        for (int r = 0; r < n_face; ++r) {
+          lo_saved[r] = brhs_p[perpProbOff + up->globalidx[r]];
+        }
+        int n_mid = up->num_basis - 2 * n_face;
+        for (int r = 0; r < n_mid; ++r) {
+          mid_saved[r] = brhs_p[perpProbOff + up->globalidx[n_face + r]];
+        }
+        up->kernels->srcker[2](wgt_p, rhsin_p, phibc_up, perpProbOff, up->globalidx, brhs_p);
+        for (int r = 0; r < n_face; ++r) {
+          brhs_p[perpProbOff + up->globalidx[r]] = lo_saved[r];
+        }
+        for (int r = 0; r < n_mid; ++r) {
+          brhs_p[perpProbOff + up->globalidx[n_face + r]] = mid_saved[r];
+        }
+      } else {
+        keri = idx_to_inloup_ker(up->parnum_cells, (int)(paridx + 1));
+        up->kernels->srcker[keri](wgt_p, rhsin_p, phibc_p, perpProbOff, up->globalidx, brhs_p);
+      }
     }
   }
 
@@ -497,7 +559,7 @@ gkyl_fem_parproj_solve(struct gkyl_fem_parproj *up, struct gkyl_array *phiout)
 
       long perpProbOff = perpidx * up->numnodes_global;
 
-      int keri = up->par_iter1d.idx[0] == up->parnum_cells ? 1 : 0;
+      int keri = up->par_iter1d.idx[0] == up->par_range1d.upper[0] ? 1 : 0;
       up->kernels->l2g[keri](up->parnum_cells, paridx, up->globalidx);
 
       up->kernels->solker(
@@ -523,7 +585,12 @@ gkyl_fem_parproj_release(struct gkyl_fem_parproj *up)
 #ifdef GKYL_HAVE_CUDA
   if (up->use_gpu) {
     gkyl_cu_free(up->kernels);
-    gkyl_culinsolver_prob_release(up->prob_cu);
+    if (up->thomas_1x.active) {
+      gkyl_fem_parproj_thomas_1x_release_cu(&up->thomas_1x);
+    }
+    if (up->prob_cu) {
+      gkyl_culinsolver_prob_release(up->prob_cu);
+    }
     if (up->num_bias_line > 0) {
       gkyl_cu_free(up->bias_lines);
     }

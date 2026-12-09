@@ -59,13 +59,20 @@ GKYL_CU_D static const eval_at_coord_kern_list ser_eval_at_coord_list[6][63] = {
    {gkyl_dg_eval_at_coord_proj_2x_ser_p1_eval_dirs_01,
     gkyl_dg_eval_at_coord_proj_2x_ser_p2_eval_dirs_01, NULL}},
   // ndim_do = 3.
-  {{gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_0, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_1, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_01, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_2, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_02, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_12, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_012, NULL, NULL}},
+  {{gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_0,
+    gkyl_dg_eval_at_coord_proj_3x_ser_p2_eval_dirs_0, NULL},
+   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_1,
+    gkyl_dg_eval_at_coord_proj_3x_ser_p2_eval_dirs_1, NULL},
+   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_01,
+    gkyl_dg_eval_at_coord_proj_3x_ser_p2_eval_dirs_01, NULL},
+   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_2,
+    gkyl_dg_eval_at_coord_proj_3x_ser_p2_eval_dirs_2, NULL},
+   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_02,
+    gkyl_dg_eval_at_coord_proj_3x_ser_p2_eval_dirs_02, NULL},
+   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_12,
+    gkyl_dg_eval_at_coord_proj_3x_ser_p2_eval_dirs_12, NULL},
+   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_012,
+    gkyl_dg_eval_at_coord_proj_3x_ser_p2_eval_dirs_012, NULL}},
   // ndim_do = 4.
   {{gkyl_dg_eval_at_coord_proj_4x_ser_p1_eval_dirs_0,
     gkyl_dg_eval_at_coord_proj_4x_ser_p2_eval_dirs_0, NULL},
@@ -206,13 +213,20 @@ GKYL_CU_D static const basis_tar_kern_list ser_basis_tar_list[6][63] = { // ndim
    {gkyl_dg_eval_at_coord_proj_2x_ser_p1_eval_dirs_01_target_basis,
     gkyl_dg_eval_at_coord_proj_2x_ser_p2_eval_dirs_01_target_basis, NULL}},
   // ndim_do = 3.
-  {{gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_0_target_basis, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_1_target_basis, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_01_target_basis, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_2_target_basis, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_02_target_basis, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_12_target_basis, NULL, NULL},
-   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_012_target_basis, NULL, NULL}},
+  {{gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_0_target_basis,
+    gkyl_dg_eval_at_coord_proj_3x_ser_p2_eval_dirs_0_target_basis, NULL},
+   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_1_target_basis,
+    gkyl_dg_eval_at_coord_proj_3x_ser_p2_eval_dirs_1_target_basis, NULL},
+   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_01_target_basis,
+    gkyl_dg_eval_at_coord_proj_3x_ser_p2_eval_dirs_01_target_basis, NULL},
+   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_2_target_basis,
+    gkyl_dg_eval_at_coord_proj_3x_ser_p2_eval_dirs_2_target_basis, NULL},
+   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_02_target_basis,
+    gkyl_dg_eval_at_coord_proj_3x_ser_p2_eval_dirs_02_target_basis, NULL},
+   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_12_target_basis,
+    gkyl_dg_eval_at_coord_proj_3x_ser_p2_eval_dirs_12_target_basis, NULL},
+   {gkyl_dg_eval_at_coord_proj_3x_ser_p1_eval_dirs_012_target_basis,
+    gkyl_dg_eval_at_coord_proj_3x_ser_p2_eval_dirs_012_target_basis, NULL}},
   // ndim_do = 4.
   {{gkyl_dg_eval_at_coord_proj_4x_ser_p1_eval_dirs_0_target_basis,
     gkyl_dg_eval_at_coord_proj_4x_ser_p2_eval_dirs_0_target_basis, NULL},
@@ -549,6 +563,8 @@ struct dg_ev_proj_kernels {
 
 // Primary struct for this updater.
 struct gkyl_dg_eval_at_coord_proj {
+  enum gkyl_basis_type b_type; // Donor basis family.
+  int poly_order; // Donor polynomial order.
   int ndim_do; // Number of dimensions in donor field.
   int ndim_tar; // Number of dimensions in target field.
   int num_basis_do; // Number of monomials in donor basis.
@@ -561,6 +577,7 @@ struct gkyl_dg_eval_at_coord_proj {
 };
 
 #ifdef GKYL_HAVE_CUDA
+EXTERN_C_BEG
 // Host-side wrapper for the GPU implementation of gkyl_dg_eval_at_coord_proj_advance.
 void gkyl_dg_eval_at_coord_proj_advance_cu(
   struct gkyl_dg_eval_at_coord_proj *up, const double *eval_coords,
@@ -572,6 +589,28 @@ void gkyl_dg_eval_at_coord_proj_advance_cu(
 struct dg_ev_proj_kernels *dg_eval_at_coord_choose_ker_cu(
   int cdim, int ndim, const struct gkyl_basis *basis, int num_eval_dirs, const int *eval_dirs
 );
+
+/**
+ * Positive activation probe for the non-RDC evaluation-projection fast path
+ * (dg_core_ops_fast_cu.cu): serendipity 1x/2x/3x p=1,2 and gkhyb 1x1v/1x2v/2x2v/3x2v p=1,
+ * for every non-empty direction mask.
+ */
+bool gkyl_dg_eval_at_coord_proj_has_fast_cu(
+  enum gkyl_basis_type b_type, int ndim, int poly_order, int num_basis, int num_eval_dirs,
+  const int *eval_dirs
+);
+
+/**
+ * Run one evaluation-projection advance through the fast path. Returns false for an unsupported
+ * basis/direction mask, in which case the caller must launch the stock kernel.
+ */
+bool gkyl_dg_eval_at_coord_proj_advance_fast_cu(
+  enum gkyl_basis_type b_type, int poly_order, int ndim_do, int num_basis_do, int num_basis_tar,
+  int ncomp, int num_eval_dirs, const int *eval_dirs, const bool *is_eval,
+  const double *eval_coords_log, const int *cell_idx, const struct gkyl_range *rng_do,
+  const struct gkyl_range *rng_tar, const struct gkyl_array *fdo, struct gkyl_array *ftar
+);
+EXTERN_C_END
 #endif
 
 GKYL_CU_DH static int

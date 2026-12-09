@@ -35,6 +35,8 @@ struct gkyl_dg_interpolate_kernels {
 // Primary struct in this updater.
 struct gkyl_dg_interpolate {
   int ndim; // Phase space dimensionality of the fields.
+  int cdim; // Configuration space dimensionality of the fields.
+  struct gkyl_basis basis; // DG basis of the fields.
   bool use_gpu; // Whether to use the GPU.
   int num_interp_dirs; // Number of directions to interpolate in.
   int interp_dirs[GKYL_MAX_DIM]; // Directions to interpolate in.
@@ -49,6 +51,26 @@ struct gkyl_dg_interpolate {
   int *offset_upper; // Upper index of the offset in each direction for each stencil.
   struct gkyl_dg_interpolate_kernels *kernels;
 };
+
+static inline bool
+dg_interp_is_direct_p1(int cdim, struct gkyl_basis basis, int dir)
+{
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  return false;
+#endif
+  if (basis.poly_order != 1 || dir < 0 || dir >= basis.ndim) {
+    return false;
+  }
+  int vdim = basis.ndim - cdim;
+  if (vdim == 0) {
+    return basis.b_type == GKYL_BASIS_MODAL_SERENDIPITY && basis.ndim >= 1 && basis.ndim <= 3;
+  }
+  if (basis.b_type == GKYL_BASIS_MODAL_GKHYBRID) {
+    return (cdim == 1 && (basis.ndim == 2 || basis.ndim == 3)) || (cdim == 2 && basis.ndim == 4) ||
+           (cdim == 3 && basis.ndim == 5);
+  }
+  return false;
+}
 
 // Serendipity  kernels.
 GKYL_CU_D static const dg_interp_kern_p_list dg_interp_kern_list_ser[] = {
@@ -250,6 +272,7 @@ GKYL_CU_D static const dg_interp_kern_p_list_vlasov dg_interp_kern_list_vlasov_t
 };
 
 #ifdef GKYL_HAVE_CUDA
+EXTERN_C_BEG
 // Declaration of cuda device functions.
 void dg_interp_choose_kernel_cu(
   struct gkyl_dg_interpolate_kernels *kernels, int cdim, struct gkyl_basis basis, int dir,
@@ -261,6 +284,34 @@ void gkyl_dg_interpolate_advance_1x_cu(
   const struct gkyl_range *phase_rng_tar, const struct gkyl_array *GKYL_RESTRICT fdo,
   struct gkyl_array *GKYL_RESTRICT ftar
 );
+
+void gkyl_dg_interpolate_advance_1x_p1_cu(
+  int cdim, int ndim, int dir, double lo_dir, double dx_do, double dx_tar, int n_do, int n_tar,
+  const struct gkyl_range *phase_rng_do, const struct gkyl_range *phase_rng_tar,
+  const struct gkyl_array *GKYL_RESTRICT fdo, struct gkyl_array *GKYL_RESTRICT ftar
+);
+
+/**
+ * Positive activation probe for the self-contained non-RDC interpolation fast path
+ * (dg_core_ops_fast_cu.cu). Supported: serendipity 1x/2x/3x p=1,2 and gkhyb
+ * 1x1v/1x2v/2x2v/3x2v p=1, in any interpolation direction.
+ */
+bool gkyl_dg_interpolate_has_fast_cu(
+  enum gkyl_basis_type b_type, int cdim, int ndim, int poly_order, int dir
+);
+
+/**
+ * Run one interpolation step through the fast path. Returns false for an unsupported basis/dir,
+ * in which case the caller must run the stock kernel.
+ */
+bool gkyl_dg_interpolate_advance_1x_fast_cu(
+  int cdim, int ndim, int dir, enum gkyl_basis_type b_type, int poly_order, double lo_dir,
+  double dx_do, double dx_tar, int n_do, int n_tar, const struct gkyl_rect_grid *grid_do,
+  const struct gkyl_rect_grid *grid_tar, const struct gkyl_range *phase_rng_do,
+  const struct gkyl_range *phase_rng_tar, const struct gkyl_array *GKYL_RESTRICT fdo,
+  struct gkyl_array *GKYL_RESTRICT ftar
+);
+EXTERN_C_END
 #endif
 
 GKYL_CU_D static dg_interp_t

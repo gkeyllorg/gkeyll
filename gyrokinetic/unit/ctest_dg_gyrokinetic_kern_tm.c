@@ -151,7 +151,7 @@ test_3x2v_p1(bool use_gpu)
   rhs = mkarr1(use_gpu, basis.num_basis, phaseRange_ext.volume);
   cflrate = mkarr1(use_gpu, 1, phaseRange_ext.volume);
 
-  struct timespec tm = gkyl_wall_clock();
+  struct timespec tm = gkyl_wall_clock_sync();
   // run hyper_dg_advance
   int nrep = 1;
   for (int n = 0; n < nrep; n++) {
@@ -159,7 +159,7 @@ test_3x2v_p1(bool use_gpu)
     gkyl_array_clear(cflrate, 0.0);
     gkyl_dg_updater_gyrokinetic_advance(up, &phaseRange, fin, cflrate, rhs);
   }
-  double gk_tm = gkyl_time_diff_now_sec(tm);
+  double gk_tm = gkyl_time_diff_now_sec_sync(tm);
 
   // printf("\ngyrokinetic update on (%d, %d, %d, %d, %d) took %g sec\n", cells[0], cells[1], cells[2], cells[3], cells[4], gk_tm);
 

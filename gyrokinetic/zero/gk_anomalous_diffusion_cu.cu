@@ -136,13 +136,21 @@ gkyl_gk_anomalous_diffusion_cu_dev_new(
 )
 {
   struct gk_anomalous_diffusion *diffusion =
-    (struct gk_anomalous_diffusion *)gkyl_malloc(sizeof(struct gk_anomalous_diffusion));
+    (struct gk_anomalous_diffusion *)gkyl_calloc(1, sizeof(struct gk_anomalous_diffusion));
 
   int cdim = cbasis->ndim;
   int vdim = basis->ndim - cdim;
   int poly_order = cbasis->poly_order;
 
   diffusion->conf_range = *conf_range;
+  diffusion->num_basis = basis->num_basis;
+  diffusion->cbasis_type = cbasis->b_type;
+  diffusion->poly_order = poly_order;
+  diffusion->cdim = cdim;
+  diffusion->pdim = cdim + vdim;
+  diffusion->bc_x_lower = bc_x_lower;
+  diffusion->bc_x_upper = bc_x_upper;
+  diffusion->eqn.num_equations = 1;
 
   diffusion->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(diffusion->eqn.flags);

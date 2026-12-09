@@ -61,6 +61,7 @@ struct gkyl_dg_calc_em_vars {
   struct gkyl_rect_grid conf_grid; // Configuration space grid for cell spacing and cell center
   int cdim; // Configuration space dimensionality
   int poly_order; // polynomial order (determines whether we solve linear system or use basis_inv method)
+  enum gkyl_basis_type b_type; // configuration basis type (selects the non-RDC fast path kernels)
   struct gkyl_range mem_range; // Configuration space range for linear solve
 
   const struct gkyl_wv_eqn *wv_eqn; // Wave equation for characteristic limiting of solution
@@ -79,9 +80,21 @@ struct gkyl_dg_calc_em_vars {
   em_div_b_t em_div_b[3]; // kernel for computing div(b) and max(|b_i|) penalization
   em_limiter_t em_limiter[3]; // kernel for limiting slopes of em variables
 
+  // True when the hot GPU paths (advance: calc_temp + set + copy, and div_b) are handled by the
+  // self-contained non-RDC translation unit dg_calc_em_vars_fast_cu.cu, which dispatches directly
+  // to __global__ kernels (no device function pointers, STACK:0 LOCAL:0). Unsupported bases
+  // (tensor E x B, p=3, ...) leave this false and use the generic device kernels above.
+  bool use_fast_cu;
+
   uint32_t flags;
   struct gkyl_dg_calc_em_vars *on_dev; // pointer to itself or device data
 };
+
+// The configuration-basis kernel tables and the host-side choose_* helpers below are not needed
+// by translation units that only use this updater's struct (e.g. its unit test): defining
+// GKYL_DG_CALC_EM_VARS_NO_KERN_TABLES skips them, which keeps a test TU free of device function
+// pointer tables.
+#ifndef GKYL_DG_CALC_EM_VARS_NO_KERN_TABLES
 
 // Compute BB tensor for computing bb and b (Serendipity basis)
 GKYL_CU_D static const gkyl_dg_em_calc_BB_kern_list ser_em_calc_BB_kernels[] = {
@@ -409,3 +422,31 @@ choose_em_limiter_kern(int dir, enum gkyl_basis_type b_type, int cdim, int poly_
       break;
   }
 }
+
+#endif // GKYL_DG_CALC_EM_VARS_NO_KERN_TABLES
+
+#ifdef GKYL_HAVE_CUDA
+/**
+ * Check if the self-contained non-RDC GPU fast path (dg_calc_em_vars_fast_cu.cu) covers this
+ * basis: the bvar advance (calc_temp + set + copy) and div_b for serendipity 1x/2x/3x p=1,
+ * serendipity 1x p=2 and tensor 2x p=2. The E x B advance and all other bases use the generic
+ * device kernels.
+ */
+bool gkyl_dg_calc_em_vars_fast_supported(
+  enum gkyl_basis_type b_type, int cdim, int poly_order, bool is_ExB
+);
+
+/**
+ * Non-RDC fast paths for the bvar advance and div_b. Both are no-ops for an empty range.
+ */
+void gkyl_dg_calc_em_vars_advance_fast_cu(
+  struct gkyl_dg_calc_em_vars *up, const struct gkyl_array *em, struct gkyl_array *cell_avg_magB2,
+  struct gkyl_array *out, struct gkyl_array *out_surf
+);
+
+void gkyl_dg_calc_em_vars_div_b_fast_cu(
+  struct gkyl_dg_calc_em_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *bvar_surf, const struct gkyl_array *bvar, struct gkyl_array *max_b,
+  struct gkyl_array *div_b
+);
+#endif

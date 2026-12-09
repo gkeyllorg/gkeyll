@@ -27,6 +27,7 @@ gkyl_dg_calc_fluid_em_coupling_new(
   enum gkyl_basis_type b_type = cbasis->b_type;
   up->cdim = cdim;
   up->poly_order = poly_order;
+  up->b_type = b_type;
   up->mem_range = *mem_range;
 
   up->fluid_em_coupling_set = choose_fluid_em_coupling_set_kern(b_type, cdim, poly_order);
@@ -87,8 +88,10 @@ gkyl_dg_calc_fluid_em_coupling_advance(
     const double *app_current_d = gkyl_array_cfetch(app_current, loc);
     double *em_d = gkyl_array_fetch(em, loc);
 
+    struct gkyl_nmat As_cell = gkyl_nmat_view_at(up->As, (size_t)count);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(up->xs, (size_t)count);
     up->fluid_em_coupling_set(
-      count, up->num_fluids, up->qbym, up->epsilon0, dt, up->As, up->xs, app_accels, ext_em_d,
+      0, up->num_fluids, up->qbym, up->epsilon0, dt, &As_cell, &xs_cell, app_accels, ext_em_d,
       app_current_d, fluids, em_d
     );
 
@@ -108,7 +111,8 @@ gkyl_dg_calc_fluid_em_coupling_advance(
     }
     double *em_d = gkyl_array_fetch(em, loc);
 
-    up->fluid_em_coupling_copy(count, up->num_fluids, up->qbym, up->epsilon0, up->xs, fluids, em_d);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(up->xs, (size_t)count);
+    up->fluid_em_coupling_copy(0, up->num_fluids, up->qbym, up->epsilon0, &xs_cell, fluids, em_d);
 
     count += 1;
   }

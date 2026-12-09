@@ -10,7 +10,9 @@
 #include <gkyl_fem_poisson_perp_priv.h>
 #include <string.h>
 #include <assert.h>
+#include <float.h>
 #include <math.h>
+#include <stdint.h>
 #include <gkyl_proj_on_basis.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
@@ -1922,6 +1924,95 @@ test_fem_poisson_perp_3x_p2_neumannx_dirichletx_periodicy_consteps_ho()
 }
 
 #ifdef GKYL_HAVE_CUDA
+static void
+evalEps_varz_2x(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  fout[0] = 1.2 + 0.6 * xn[0] + 0.4 * sin(xn[1] + 2.0 * xn[0]);
+}
+static void
+evalEps_varz_update_2x(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  fout[0] = 2.0 - 0.5 * xn[0] + 0.5 * cos(xn[1] - xn[0]);
+}
+
+static void
+vareps_z_2x_phi(bool use_gpu, struct gkyl_range *localRange, struct gkyl_array *phi_out[2])
+{
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 2, (double[]){0.0, -M_PI}, (double[]){1.0, M_PI}, (int[]){8, 8});
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, 2, 1);
+  struct gkyl_range localRange_ext;
+  gkyl_create_grid_ranges(&grid, (int[]){1, 1}, &localRange_ext, localRange);
+  struct gkyl_poisson_bc bcs = {0};
+  bcs.lo_type[0] = bcs.up_type[0] = GKYL_POISSON_DIRICHLET;
+
+  struct gkyl_array *rho = mkarr(use_gpu, basis.num_basis, localRange_ext.volume);
+  struct gkyl_array *phi = mkarr(use_gpu, basis.num_basis, localRange_ext.volume);
+  struct gkyl_array *eps = mkarr(use_gpu, basis.num_basis, localRange_ext.volume);
+  struct gkyl_array *ho = mkarr(false, basis.num_basis, localRange_ext.volume);
+  gkyl_proj_on_basis *pr =
+    gkyl_proj_on_basis_new(&grid, &basis, 2, 1, evalFunc_consteps_dirichletx_2x, NULL);
+  gkyl_proj_on_basis_advance(pr, 0.0, localRange, ho);
+  gkyl_array_copy(rho, ho);
+  gkyl_proj_on_basis *pe = gkyl_proj_on_basis_new(&grid, &basis, 2, 1, evalEps_varz_2x, NULL);
+  gkyl_proj_on_basis_advance(pe, 0.0, &localRange_ext, ho);
+  gkyl_array_copy(eps, ho);
+
+  struct gkyl_fem_poisson_perp *poisson =
+    gkyl_fem_poisson_perp_new(localRange, &grid, basis, &bcs, NULL, eps, NULL, use_gpu);
+  for (int v = 0; v < 2; v++) {
+    if (v == 1) {
+      gkyl_proj_on_basis *pu =
+        gkyl_proj_on_basis_new(&grid, &basis, 2, 1, evalEps_varz_update_2x, NULL);
+      gkyl_proj_on_basis_advance(pu, 0.0, &localRange_ext, ho);
+      gkyl_proj_on_basis_release(pu);
+      gkyl_array_copy(eps, ho);
+      gkyl_fem_poisson_perp_update_lhs(poisson, eps, NULL);
+    }
+    gkyl_fem_poisson_perp_set_rhs(poisson, rho);
+    gkyl_fem_poisson_perp_solve(poisson, phi);
+    phi_out[v] = mkarr(false, basis.num_basis, localRange_ext.volume);
+    gkyl_array_copy(phi_out[v], phi);
+  }
+  gkyl_fem_poisson_perp_release(poisson);
+  gkyl_proj_on_basis_release(pr);
+  gkyl_proj_on_basis_release(pe);
+  gkyl_array_release(rho);
+  gkyl_array_release(phi);
+  gkyl_array_release(eps);
+  gkyl_array_release(ho);
+}
+
+void
+test_fem_poisson_perp_2x_p1_dirichletx_varepsz_dev_vs_ho()
+{
+  struct gkyl_range rng;
+  struct gkyl_array *phi_ho[2], *phi_dev[2];
+  vareps_z_2x_phi(false, &rng, phi_ho);
+  vareps_z_2x_phi(true, &rng, phi_dev);
+  for (int v = 0; v < 2; v++) {
+    double max_diff = 0.0, max_b = 0.0;
+    struct gkyl_range_iter it;
+    gkyl_range_iter_init(&it, &rng);
+    while (gkyl_range_iter_next(&it)) {
+      long loc = gkyl_range_idx(&rng, it.idx);
+      const double *a = gkyl_array_cfetch(phi_dev[v], loc), *b = gkyl_array_cfetch(phi_ho[v], loc);
+      for (int m = 0; m < phi_ho[v]->ncomp; m++) {
+        uint64_t ba, bb;
+        memcpy(&ba, &a[m], sizeof(ba));
+        memcpy(&bb, &b[m], sizeof(bb));
+        TEST_CHECK(((ba >> 52) & 0x7ff) != 0x7ff && ((bb >> 52) & 0x7ff) != 0x7ff);
+        max_diff = fmax(max_diff, fabs(a[m] - b[m]));
+        max_b = fmax(max_b, fabs(b[m]));
+      }
+    }
+    TEST_CHECK(max_b > 0.0 && max_diff / max_b <= 1e-10);
+    gkyl_array_release(phi_ho[v]);
+    gkyl_array_release(phi_dev[v]);
+  }
+}
+
 void
 test_fem_poisson_perp_2x_p1_periodic_consteps_dev()
 {
@@ -2468,7 +2559,63 @@ test_fem_poisson_perp_repeat_gpu(void)
 }
 
 #endif
+
+void
+test_fem_poisson_perp_3x_p1_stack_dev()
+{
+  size_t stack_before = 0, stack_after = 0;
+  cudaDeviceGetLimit(&stack_before, cudaLimitStackSize);
+  test_fem_poisson_perp_3x_p1_dirichletx_periodicy_consteps_bias_dev();
+  cudaDeviceSynchronize();
+  cudaDeviceGetLimit(&stack_after, cudaLimitStackSize);
+  TEST_CHECK(stack_after == stack_before);
+  TEST_MSG("cudaLimitStackSize: %zu B before solve, %zu B after", stack_before, stack_after);
+}
+
 #endif
+
+void
+test_fem_poisson_perp_3x_p1_periodicx_periodicy_plane_means_ho()
+{
+  int cells[] = {4, 4, 3}, ghost[] = {1, 1, 1};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 3, (double[]){0.0, 0.0, 0.0}, (double[]){1.0, 1.0, 1.0}, cells);
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, 3, 1);
+
+  struct gkyl_poisson_bc bcs = {};
+  bcs.lo_type[0] = bcs.up_type[0] = bcs.lo_type[1] = bcs.up_type[1] = GKYL_POISSON_PERIODIC;
+  struct gkyl_array *eps = gkyl_array_new(GKYL_DOUBLE, 3 * basis.num_basis, local_ext.volume);
+  struct gkyl_array *rho = gkyl_array_new(GKYL_DOUBLE, basis.num_basis, local_ext.volume);
+  gkyl_array_clear(eps, 0.0);
+  gkyl_array_shiftc(eps, pow(sqrt(2.0), 3), 0);
+  gkyl_array_shiftc(eps, pow(sqrt(2.0), 3), 2 * basis.num_basis);
+  gkyl_array_clear(rho, 0.0);
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, &local);
+  while (gkyl_range_iter_next(&it)) {
+    ((double *)gkyl_array_fetch(rho, gkyl_range_idx(&local, it.idx)))[0] =
+      it.idx[2] + (((it.idx[0] + it.idx[1]) % 2) ? 0.5 : -0.5);
+  }
+  struct gkyl_fem_poisson_perp *fem =
+    gkyl_fem_poisson_perp_new(&local, &grid, basis, &bcs, NULL, eps, NULL, false);
+  gkyl_fem_poisson_perp_set_rhs(fem, rho);
+  for (int z = local.lower[2]; z <= local.upper[2]; ++z) {
+    double sum = 0.0;
+    for (int x = local.lower[0]; x <= local.upper[0]; ++x) {
+      for (int y = local.lower[1]; y <= local.upper[1]; ++y) {
+        sum +=
+          ((const double *)gkyl_array_cfetch(rho, gkyl_range_idx(&local_ext, (int[]){x, y, z})))[0];
+      }
+    }
+    TEST_CHECK(gkyl_compare(0.0, sum / (cells[0] * cells[1]), 1e-12));
+  }
+  gkyl_fem_poisson_perp_release(fem);
+  gkyl_array_release(rho);
+  gkyl_array_release(eps);
+}
 
 TEST_LIST = {
   {"test_fem_poisson_perp_2x_p1_periodicx_ho", test_fem_poisson_perp_2x_p1_periodic_consteps_ho},
@@ -2508,6 +2655,8 @@ TEST_LIST = {
    test_fem_poisson_perp_3x_p1_dirichletx_dirichlety_consteps_bias_ho},
   {"test_fem_poisson_perp_3x_p1_dirichletx_periodicy_bias_ho",
    test_fem_poisson_perp_3x_p1_dirichletx_periodicy_consteps_bias_ho},
+  {"test_fem_poisson_perp_3x_p1_periodicx_periodicy_plane_means_ho",
+   test_fem_poisson_perp_3x_p1_periodicx_periodicy_plane_means_ho},
 //  { "test_fem_poisson_perp_3x_p2_periodicx_periodicy_ho", test_fem_poisson_perp_3x_p2_periodicx_periodicy_consteps_ho },
 //  { "test_fem_poisson_perp_3x_p2_dirichletx_dirichlety_ho", test_fem_poisson_perp_3x_p2_dirichletx_dirichlety_consteps_ho },
 //  { "test_fem_poisson_perp_3x_p2_dirichletx_periodicy_ho", test_fem_poisson_perp_3x_p2_dirichletx_periodicy_consteps_ho },
@@ -2518,6 +2667,7 @@ TEST_LIST = {
 //  { "test_fem_poisson_perp_3x_p2_dirichletx_neumannx_dirichlety_ho", test_fem_poisson_perp_3x_p2_dirichletx_neumannx_dirichlety_consteps_ho },
 //  { "test_fem_poisson_perp_3x_p2_neumannx_dirichletx_periodicy_ho", test_fem_poisson_perp_3x_p2_neumannx_dirichletx_periodicy_consteps_ho },
 #ifdef GKYL_HAVE_CUDA
+  {"test_fem_poisson_perp_3x_p1_stack_dev", test_fem_poisson_perp_3x_p1_stack_dev},
   {"test_fem_poisson_perp_2x_p1_periodicx_dev", test_fem_poisson_perp_2x_p1_periodic_consteps_dev},
   {"test_fem_poisson_perp_2x_p1_dirichletx_dev", test_fem_poisson_perp_2x_p1_dirichletx_consteps_dev
   },
@@ -2527,6 +2677,8 @@ TEST_LIST = {
    test_fem_poisson_perp_2x_p1_dirichletx_neumannx_consteps_dev},
   {"test_fem_poisson_perp_2x_p1_neumannx_dirichletx_update_dev",
    test_fem_poisson_perp_2x_p1_neumannx_dirichletx_consteps_update_dev},
+  {"test_fem_poisson_perp_2x_p1_dirichletx_varepsz_dev_vs_ho",
+   test_fem_poisson_perp_2x_p1_dirichletx_varepsz_dev_vs_ho},
   {"test_fem_poisson_perp_2x_p1_dirichletx_bias_dev",
    test_fem_poisson_perp_2x_p1_dirichletx_consteps_bias_dev},
   {"test_fem_poisson_perp_2x_p1_neumannx_dirichletx_bias_dev",

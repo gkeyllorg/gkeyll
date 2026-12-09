@@ -1282,6 +1282,20 @@ test_bc_sheath_gk_3x2v_dev()
   test_bc_sheath_gyrokinetic_3x2v(&pars, GKYL_LOWER_EDGE, false, write_fields, true);
   test_bc_sheath_gyrokinetic_3x2v(&pars, GKYL_UPPER_EDGE, false, write_fields, true);
 }
+
+void
+test_bc_sheath_gk_3x2v_stack_dev()
+{
+  size_t stack_before = 0, stack_after = 0;
+  cudaDeviceGetLimit(&stack_before, cudaLimitStackSize);
+  test_bc_sheath_gk_3x2v_dev();
+  cudaDeviceSynchronize();
+  cudaDeviceGetLimit(&stack_after, cudaLimitStackSize);
+  TEST_CHECK(stack_after == stack_before);
+  TEST_MSG(
+    "cudaLimitStackSize: %zu B before bc_sheath_gk 3x2v, %zu B after", stack_before, stack_after
+  );
+}
 #endif
 
 TEST_LIST = {
@@ -1289,6 +1303,7 @@ TEST_LIST = {
   {"test_bc_sheath_gk_2x2v_ho", test_bc_sheath_gk_2x2v_ho},
   {"test_bc_sheath_gk_3x2v_ho", test_bc_sheath_gk_3x2v_ho},
 #ifdef GKYL_HAVE_CUDA
+  {"test_bc_sheath_gk_3x2v_stack_dev", test_bc_sheath_gk_3x2v_stack_dev},
   {"test_bc_sheath_gk_1x2v_dev", test_bc_sheath_gk_1x2v_dev},
   {"test_bc_sheath_gk_2x2v_dev", test_bc_sheath_gk_2x2v_dev},
   {"test_bc_sheath_gk_3x2v_dev", test_bc_sheath_gk_3x2v_dev},

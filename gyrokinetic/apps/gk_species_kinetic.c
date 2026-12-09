@@ -1,4 +1,28 @@
 #include <gkyl_gk_species_priv.h>
+#ifdef GKYL_HAVE_CUDA
+#include <gkyl_dg_updater_lbo_gyrokinetic_1x2v_priv.h>
+#endif
+
+// J*M0 of fin into gks->m0.marr, for the omega_H time step: integrate fin.
+static void
+gk_species_kinetic_omegaH_m0_calc(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_array *fin
+)
+{
+  gk_species_moment_calc(app, &gks->m0, gks->local, app->local, fin);
+}
+
+// J*M0 of fin into gks->m0.marr, for the omega_H time step, with LBO collisions: gyrokinetic_rhs
+// computes the LBO moments (J*M0, J*M1, J*M2) of the same fin over the same ranges before
+// gk_species_rhs, so copy their J*M0 (the same expressions as the M0 kernel, so the same bits)
+// instead of integrating fin again.
+static void
+gk_species_kinetic_omegaH_m0_from_lbo(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_array *fin
+)
+{
+  gkyl_array_set_offset_range(gks->m0.marr, 1.0, gks->lbo.moms.marr, 0, &app->local);
+}
 
 static double
 gk_species_kinetic_omegaH_dt(
@@ -18,7 +42,7 @@ gk_species_kinetic_omegaH_dt(
 
   if (!(gk_field_is_boltzmann(app->field->gkfield_id) || app->field->has_adiabatic_species)) {
     // Obtain the maximum density (using cell centers).
-    gk_species_moment_calc(app, &gks->m0, gks->local, app->local, fin);
+    gks->omegaH_m0_func(app, gks, fin);
     gkyl_array_reduce_range(gks->m0_max, gks->m0.marr, GKYL_MAX, &app->local);
 
     double m0_max[1];
@@ -41,25 +65,142 @@ gk_species_kinetic_omegaH_dt(
   }
 }
 
-static double
-gk_species_kinetic_rhs_dynamic(
+// Launch the RHS of a dynamic kinetic species. With defer_cfl set, paths that
+// reduce omega_cfl on the device stop after the device reduction and return true,
+// leaving the GPU->host readback and dt calculation to
+// gk_species_kinetic_rhs_collect_dt so callers can batch them across species.
+static bool
+gk_species_kinetic_rhs_dynamic_launch(
   gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  struct gkyl_array *rhs, struct gkyl_array **step_moms_out
+  struct gkyl_array *rhs, struct gkyl_array **step_moms_out, bool defer_cfl, double *dt_out
 )
 {
   // Gyroaverage the potential if needed.
   species->gyroaverage(app, species, app->field->phi_smooth, species->gyro_phi);
 
-  gkyl_array_clear(species->cflrate, 0.0);
+  bool lbo_in_rhs = (species->lbo.collision_id == GKYL_LBO_COLLISIONS) &&
+                    !species->info.collisions.not_in_dfdt;
+  bool empty_rhs = !species->collisionless.collisionless_id && !species->damping.type &&
+                   !lbo_in_rhs && (species->bgk.collision_id != GKYL_BGK_COLLISIONS) &&
+                   !species->anom_diff.anom_diff_id && !species->rad.radiation_id &&
+                   (species->react.num_react == 0) && (species->react_neut.num_react == 0) &&
+                   !species->bgk_src.source_bgk_id;
+  if (empty_rhs) {
+    if (species->info.write_omega_cfl) {
+      gkyl_array_clear(species->cflrate, 0.0);
+    }
+    gkyl_array_clear(rhs, 0.0);
+
+    // Compute and store boundary fluxes and their moments (if any).
+    gk_species_bflux_rhs(app, &species->bflux, fin, rhs);
+    gk_species_bflux_calc_moms(app, &species->bflux, rhs, step_moms_out);
+
+    app->stat.n_species_omega_cfl += 1;
+    struct timespec tm = gkyl_wall_clock();
+    double dt_empty = DBL_MAX;
+
+    // Apply omega_H constraint on dt.
+    species->dt_omegaH = gk_species_kinetic_omegaH_dt(app, species, fin);
+    dt_empty = fmin(dt_empty, species->dt_omegaH);
+
+    species->dt_cfl_global_ho = dt_empty;
+
+    app->stat.species_omega_cfl_tm += gkyl_time_diff_now_sec(tm);
+    *dt_out = dt_empty;
+    return false;
+  }
+
+#ifdef GKYL_HAVE_CUDA
+  if (app->use_gpu && species->collisionless.use_fused_1x2v && lbo_in_rhs && !species->is_fluid &&
+      !species->damping.type && (species->bgk.collision_id != GKYL_BGK_COLLISIONS) &&
+      !species->anom_diff.anom_diff_id && !species->rad.radiation_id &&
+      (species->react.num_react == 0) && (species->react_neut.num_react == 0) &&
+      !species->bgk_src.source_bgk_id && (species->fdot_mult.num_multipliers == 0) &&
+      (species->local.volume > 0) && (gkyl_range_shape(&species->local, 1) >= 2) &&
+      (gkyl_range_shape(&species->local, 2) >= 2)) {
+    struct timespec wst = gkyl_wall_clock();
+    int pdim = app->cdim + species->info.vdim;
+    double vpar_max =
+      GKYL_MAX2(fabs(species->vel_map->vbounds[0]), species->vel_map->vbounds[species->info.vdim]);
+    struct gkyl_gk_cless_lbo_fused_1x2v_inp minp = {
+      .cless =
+        {
+          .phase_grid = species->grid,
+          .conf_range = app->local,
+          .phase_range = species->local,
+          .conf_ext_range = app->local_ext,
+          .phase_ext_range = species->local_ext,
+          .charge = species->info.charge,
+          .mass = species->info.mass,
+          .scale_fac = species->collisionless.scale_fac,
+          .collless_type = species->collisionless.collisionless_id,
+          .zero_flux_lo = species->collisionless.is_zero_flux[0],
+          .zero_flux_up = species->collisionless.is_zero_flux[pdim],
+          .overwrite_rhs = true,
+          .overwrite_cflrate = true,
+          .gk_geom = app->gk_geom,
+          .dg_geom = app->dg_geom,
+          .gk_dg_geom = app->gk_dg_geom,
+          .vel_map = species->vel_map,
+        },
+      .nu_sum = species->lbo.nu_sum,
+      .nu_prim_moms_sum = species->lbo.nu_prim_moms,
+      .m2self = species->lbo.m2self,
+      .vpar_max = vpar_max,
+      .vpar_max_sq = vpar_max * vpar_max,
+      .is_vel_mapped = !species->vel_map->is_identity,
+      // Always write cflrate (interior and ghosts): gkyl_array_clear(cflrate) is skipped here.
+      .write_cflrate = true,
+    };
+    gkyl_gk_cless_lbo_fused_1x2v_advance_cu(
+      &minp, species->gyro_phi, fin, species->cflrate, rhs, species->omega_cfl
+    );
+    app->stat.species_collisionless_tm += gkyl_time_diff_now_sec(wst);
+
+    // Compute and store (in the ghost cell of rhs and in an array in bflux) the boundary fluxes.
+    gk_species_bflux_rhs(app, &species->bflux, fin, rhs);
+
+    // Compute moments of the boundary fluxes.
+    gk_species_bflux_calc_moms(app, &species->bflux, rhs, step_moms_out);
+
+    // The fused kernel already reduced omega_cfl on the device. Read it back
+    // now, or defer the readback so it can be batched across species.
+    app->stat.n_species_omega_cfl += 1;
+    if (defer_cfl) {
+      return true;
+    }
+    *dt_out = gk_species_kinetic_rhs_collect_dt(app, species, fin);
+    return false;
+  }
+#endif
+
+  if ((!species->collisionless.use_fused_3x2v && !species->collisionless.use_fused_1x2v &&
+       !species->collisionless.use_fused_2x2v) ||
+      species->damping.type || species->fdot_mult.num_multipliers > 0) {
+    gkyl_array_clear(species->cflrate, 0.0);
+  }
   gkyl_array_clear(rhs, 0.0);
 
   // Collisionless terms.
-  gk_species_collisionless_rhs(app, species, &species->collisionless, fin, rhs);
+  if (species->collisionless.use_fused_3x2v) {
+    gk_species_collisionless_rhs_fused_3x2v(
+      app, species, &species->collisionless, fin, rhs, true, true
+    );
+  } else if (species->collisionless.use_fused_1x2v) {
+    gk_species_collisionless_rhs_fused_1x2v(
+      app, species, &species->collisionless, fin, rhs, true, true
+    );
+  } else if (species->collisionless.use_fused_2x2v) {
+    gk_species_collisionless_rhs_fused_2x2v(
+      app, species, &species->collisionless, fin, rhs, true, true
+    );
+  } else {
+    gk_species_collisionless_rhs(app, species, &species->collisionless, fin, rhs);
+  }
 
   // Damping term.
   gk_species_damping_advance(
-    app, species, &species->damping, app->field->phi_smooth, fin, species->lte.f_lte, rhs,
-    species->cflrate
+    app, species, &species->damping, app->field->phi_smooth, fin, rhs, species->cflrate
   );
 
   // LBO Collisions.
@@ -94,11 +235,26 @@ gk_species_kinetic_rhs_dynamic(
     app, species, &species->fdot_mult, app->field->phi_smooth, fin, species->cflrate
   );
 
-  // Reduce the CFL frequency and compute stable dt needed by this species.
+  // Reduce the CFL frequency on the device; the readback may be batched across species.
   app->stat.n_species_omega_cfl += 1;
   struct timespec tm = gkyl_wall_clock();
   gkyl_array_reduce_range(species->omega_cfl, species->cflrate, GKYL_MAX, &species->local);
+  app->stat.species_omega_cfl_tm += gkyl_time_diff_now_sec(tm);
 
+  if (defer_cfl) {
+    return true;
+  }
+  *dt_out = gk_species_kinetic_rhs_collect_dt(app, species, fin);
+  return false;
+}
+
+// Read back a reduced omega_cfl and finish the stable dt calculation of a species.
+double
+gk_species_kinetic_rhs_collect_dt(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin
+)
+{
+  struct timespec tm = gkyl_wall_clock();
   double omega_cfl_ho[1];
   if (app->use_gpu) {
     gkyl_cu_memcpy(omega_cfl_ho, species->omega_cfl, sizeof(double), GKYL_CU_MEMCPY_D2H);
@@ -115,6 +271,30 @@ gk_species_kinetic_rhs_dynamic(
   species->dt_cfl_global_ho = dt_out;
 
   app->stat.species_omega_cfl_tm += gkyl_time_diff_now_sec(tm);
+  return dt_out;
+}
+
+bool
+gk_species_kinetic_rhs_launch(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+  struct gkyl_array *rhs, struct gkyl_array **step_moms_out, bool defer_cfl, double *dt_out
+)
+{
+  return gk_species_kinetic_rhs_dynamic_launch(
+    app, species, fin, rhs, step_moms_out, defer_cfl, dt_out
+  );
+}
+
+static double
+gk_species_kinetic_rhs_dynamic(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+  struct gkyl_array *rhs, struct gkyl_array **step_moms_out
+)
+{
+  double dt_out = DBL_MAX;
+  bool deferred =
+    gk_species_kinetic_rhs_dynamic_launch(app, species, fin, rhs, step_moms_out, false, &dt_out);
+  assert(!deferred);
   return dt_out;
 }
 
@@ -149,8 +329,8 @@ gk_species_kinetic_rhs_implicit_dynamic(
   return app->cfl / omega_cfl;
 }
 
-static void
-gk_species_kinetic_apply_bc_dynamic(
+static bool
+gk_species_kinetic_apply_bc_begin_dynamic(
   gkyl_gyrokinetic_app *app, struct gk_species *species, double tm, struct gkyl_array *f
 )
 {
@@ -259,9 +439,88 @@ gk_species_kinetic_apply_bc_dynamic(
     gkyl_bc_twistshift_advance(species->bc_ts_up, f, f);
   }
 
-  gkyl_comm_array_sync(species->comm, &species->local, &species->local_ext, f);
+  // Physical BCs above run in their existing order, before the halo sync. Start
+  // the halo exchange without blocking so it can overlap other species' BCs.
+  bool async = species->comm->array_sync_begin != 0;
+  if (async) {
+    async = gkyl_comm_array_sync_begin(species->comm, &species->local, &species->local_ext, f) == 0;
+    if (async) {
+      app->n_async_sync += 1;
+    }
+  }
+  if (!async) {
+    gkyl_comm_array_sync(species->comm, &species->local, &species->local_ext, f);
+  }
 
   app->stat.species_bc_tm += gkyl_time_diff_now_sec(wst);
+  return async;
+}
+
+void
+gk_species_kinetic_apply_bc_wait(gkyl_gyrokinetic_app *app, struct gk_species *species)
+{
+  struct timespec wst = gkyl_wall_clock();
+  gkyl_comm_array_sync_wait(species->comm);
+  app->stat.species_bc_tm += gkyl_time_diff_now_sec(wst);
+}
+
+bool
+gk_species_kinetic_apply_bc_begin(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, double tm, struct gkyl_array *f
+)
+{
+  return gk_species_kinetic_apply_bc_begin_dynamic(app, species, tm, f);
+}
+
+static void
+gk_species_kinetic_apply_bc_dynamic(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, double tm, struct gkyl_array *f
+)
+{
+  if (gk_species_kinetic_apply_bc_begin_dynamic(app, species, tm, f)) {
+    gk_species_kinetic_apply_bc_wait(app, species);
+  }
+}
+
+// Dispatch a species RHS launch, falling back to the exact existing RHS for
+// species that do not reduce omega_cfl on the device (fluid or static).
+bool
+gk_species_rhs_launch(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+  struct gkyl_array *rhs, struct gkyl_array **bflux_moms, bool defer_cfl, double *dt_out
+)
+{
+  if (!species->is_fluid && !species->info.is_static) {
+    return gk_species_kinetic_rhs_launch(app, species, fin, rhs, bflux_moms, defer_cfl, dt_out);
+  }
+  *dt_out = gk_species_rhs(app, species, fin, rhs, bflux_moms);
+  return false;
+}
+
+double
+gk_species_rhs_collect_dt(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin
+)
+{
+  return gk_species_kinetic_rhs_collect_dt(app, species, fin);
+}
+
+bool
+gk_species_apply_bc_begin(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, double tm, struct gkyl_array *f
+)
+{
+  if (!species->is_fluid && !species->info.is_static) {
+    return gk_species_kinetic_apply_bc_begin(app, species, tm, f);
+  }
+  gk_species_apply_bc(app, species, tm, f);
+  return false;
+}
+
+void
+gk_species_apply_bc_wait(gkyl_gyrokinetic_app *app, struct gk_species *species)
+{
+  gk_species_kinetic_apply_bc_wait(app, species);
 }
 
 static void
@@ -471,6 +730,8 @@ gk_species_kinetic_init_dynamic(
         .upsample_factor = app->core_parallel_bcs.ts_upsample_factor,
         .filter_half_width = app->core_parallel_bcs.ts_filter_half_width,
         .filter_cutoff_wavelength = app->core_parallel_bcs.ts_filter_cutoff_wavelength,
+        .mm_mem = gk_app_twistshift_mm_mem(app),
+        .workspace = gk_app_twistshift_ws(app),
       };
       // User shift functions are projected on the (possibly upsampled) twist-shift grid.
       if (app->core_parallel_bcs.lower_shift_func) {
@@ -547,6 +808,8 @@ gk_species_kinetic_init_dynamic(
         .upsample_factor = app->core_parallel_bcs.ts_upsample_factor,
         .filter_half_width = app->core_parallel_bcs.ts_filter_half_width,
         .filter_cutoff_wavelength = app->core_parallel_bcs.ts_filter_cutoff_wavelength,
+        .mm_mem = gk_app_twistshift_mm_mem(app),
+        .workspace = gk_app_twistshift_ws(app),
       };
       // User shift functions are projected on the (possibly upsampled) twist-shift grid.
       if (app->core_parallel_bcs.upper_shift_func) {
@@ -609,6 +872,8 @@ gk_species_kinetic_init_dynamic(
       .upsample_factor = app->core_parallel_bcs.ts_upsample_factor,
       .filter_half_width = app->core_parallel_bcs.ts_filter_half_width,
       .filter_cutoff_wavelength = app->core_parallel_bcs.ts_filter_cutoff_wavelength,
+      .mm_mem = gk_app_twistshift_mm_mem(app),
+      .workspace = gk_app_twistshift_ws(app),
     };
     // User shift functions are projected on the (possibly upsampled) twist-shift grid.
     if (app->core_parallel_bcs.lower_shift_func) {
@@ -633,6 +898,8 @@ gk_species_kinetic_init_dynamic(
       .upsample_factor = app->core_parallel_bcs.ts_upsample_factor,
       .filter_half_width = app->core_parallel_bcs.ts_filter_half_width,
       .filter_cutoff_wavelength = app->core_parallel_bcs.ts_filter_cutoff_wavelength,
+      .mm_mem = gk_app_twistshift_mm_mem(app),
+      .workspace = gk_app_twistshift_ws(app),
     };
     // User shift functions are projected on the (possibly upsampled) twist-shift grid.
     if (app->core_parallel_bcs.upper_shift_func) {
@@ -660,12 +927,16 @@ gk_species_kinetic_init_dynamic(
 
   // Set function pointers.
   gks->rhs_func = gk_species_kinetic_rhs_dynamic;
+  // J*M0 for the omega_H time step: the LBO's, if it computes one.
+  gks->omegaH_m0_func = gks->lbo.collision_id == GKYL_LBO_COLLISIONS ?
+                          gk_species_kinetic_omegaH_m0_from_lbo :
+                          gk_species_kinetic_omegaH_m0_calc;
   gks->rhs_implicit_func = gk_species_kinetic_rhs_implicit_dynamic;
   gks->bc_func = gk_species_kinetic_apply_bc_dynamic;
   gks->release_func = gk_species_kinetic_release_dynamic;
   gks->step_f_func = gk_species_step_f_dynamic;
-  gks->combine_func = gk_species_combine_dynamic;
   gks->copy_func = gk_species_copy_range_dynamic;
+  gks->rk3_stage_func = gk_species_rk3_stage_dynamic;
   gks->write_func = gk_species_write_dynamic;
   if (gks->info.write_omega_cfl) {
     gks->cflrate_ho = mkarr(false, gks->cflrate->ncomp, gks->cflrate->size);
@@ -951,9 +1222,15 @@ gk_species_kinetic_file_import_init(
       &app->local_ext, app->use_gpu
     );
 
+    // The m0 and delta_m0 outputs must be distinct arrays (they are GKYL_RESTRICT): on the GPU the
+    // updater accumulates the density before and after the shift into them, and the rescale that
+    // restores the density of a shifted conf-space cell is their ratio.
+    struct gkyl_array *ps_delta_m0 =
+      mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
     gkyl_positivity_shift_gyrokinetic_advance(
-      pos_shift_op, &app->local, &gks->local, gks->f, gks->m0.marr, gks->m0.marr
+      pos_shift_op, &app->local, &gks->local, gks->f, gks->m0.marr, ps_delta_m0
     );
+    gkyl_array_release(ps_delta_m0);
 
     gkyl_positivity_shift_gyrokinetic_release(pos_shift_op);
   }
@@ -1152,10 +1429,8 @@ gk_species_kinetic_init(
   // Allocate distribution function arrays.
   gks->f = mkarr(app->use_gpu, gks->basis.num_basis, gks->local_ext.volume);
 
-  gks->f_host = gks->f;
-  if (app->use_gpu) {
-    gks->f_host = mkarr(false, gks->basis.num_basis, gks->local_ext.volume);
-  }
+  // Host copy for I/O: allocated on first use on device (gk_species_ensure_f_host).
+  gks->f_host = app->use_gpu ? 0 : gks->f;
 
   // Allocate cflrate (scalar array).
   gks->cflrate = mkarr(app->use_gpu, 1, gks->local_ext.volume);

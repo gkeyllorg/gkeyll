@@ -50,9 +50,24 @@ gkyl_gyrokinetic_cross_prim_moms_bgk_advance_cu(
   const struct gkyl_array *prim_moms_other, struct gkyl_array *prim_moms_cross
 )
 {
-  int nblocks = conf_range->nblocks;
-  int nthreads = conf_range->nthreads;
-  gkyl_gyrokinetic_cross_prim_moms_bgk_advance_cu_kernel<<<nblocks, nthreads>>>(
+  if (up == nullptr || conf_range == nullptr || conf_range->volume <= 0) {
+    return;
+  }
+  if (gkyl_gyrokinetic_cross_prim_moms_bgk_advance_fast_cu(
+        up, conf_range, delta_sr, betap1, m_self, prim_moms_self, m_other, prim_moms_other,
+        prim_moms_cross
+      )) {
+    return;
+  }
+  int nthreads = (conf_range->nthreads > 0 && conf_range->nthreads <= 1024) ?
+                   conf_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(conf_range->volume, nthreads, 65535);
+  if (nblocks <= 0) {
+    return;
+  }
+  gkyl_gyrokinetic_cross_prim_moms_bgk_advance_cu_kernel<<<
+    nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, delta_sr, betap1, m_self, prim_moms_self->on_dev, m_other,
     prim_moms_other->on_dev, prim_moms_cross->on_dev
   );
@@ -74,12 +89,16 @@ gkyl_gyrokinetic_cross_prim_moms_bgk_cu_dev_new_with_vdim(
   struct gkyl_gyrokinetic_cross_prim_moms_bgk *up =
     (struct gkyl_gyrokinetic_cross_prim_moms_bgk *)gkyl_malloc(sizeof(*up));
   up->use_gpu = true;
+  up->b_type = conf_basis->b_type;
+  up->cdim = conf_basis->ndim;
+  up->vdim = vdim;
+  up->poly_order = conf_basis->poly_order;
 
   // copy struct to device
   struct gkyl_gyrokinetic_cross_prim_moms_bgk *up_cu =
     (struct gkyl_gyrokinetic_cross_prim_moms_bgk *)gkyl_cu_malloc(sizeof(*up_cu));
 
-  set_gyrokinetic_cross_prim_moms_bgk_cu_ptrs<<<1, 1>>>(
+  set_gyrokinetic_cross_prim_moms_bgk_cu_ptrs<<<1, 1, 0, gkyl_cu_active_stream()>>>(
     up_cu, conf_basis->ndim, vdim, conf_basis->poly_order
   );
 

@@ -8,6 +8,17 @@
 #include <gkyl_rect_grid.h>
 #include <gkyl_ref_count.h>
 
+struct gkyl_comm;
+
+// Start a non-blocking halo synchronization (see gkyl_comm_array_sync_begin).
+typedef int (*gkyl_comm_array_sync_begin_t)(
+  struct gkyl_comm *comm, const struct gkyl_range *local, const struct gkyl_range *local_ext,
+  struct gkyl_array *array
+);
+
+// Complete a non-blocking halo synchronization (see gkyl_comm_array_sync_wait).
+typedef int (*gkyl_comm_array_sync_wait_t)(struct gkyl_comm *comm);
+
 // Structure holding data and function pointers to communicate various
 // Gkeyll objects across multi-region or multi-block domains
 struct gkyl_comm {
@@ -15,6 +26,12 @@ struct gkyl_comm {
   bool has_decomp; // flag to indicate if comm has an associated decomp.
 
   struct gkyl_ref_count ref_count; // reference count.
+
+  // Split halo sync used by gkyl_comm_array_sync_begin/wait. Backends set these; a
+  // backend that has no asynchronous path leaves them NULL and the wrappers below
+  // fall back to a no-op (there is no halo to exchange).
+  gkyl_comm_array_sync_begin_t array_sync_begin;
+  gkyl_comm_array_sync_wait_t array_sync_wait;
 };
 
 /**
@@ -138,6 +155,59 @@ int gkyl_comm_array_sync(
   struct gkyl_comm *comm, const struct gkyl_range *local, const struct gkyl_range *local_ext,
   struct gkyl_array *array
 );
+
+/**
+ * Start a non-blocking synchronization of array across the domain. This posts
+ * the non-blocking receives and sends (packing the skin cells) and returns
+ * before the exchange completes, so interior work can be done while messages
+ * are in flight. The matching call to gkyl_comm_array_sync_wait completes the
+ * exchange and fills the ghost cells.
+ *
+ * Between begin and wait only the interior (local range) of array may change;
+ * array and both ranges must stay valid until wait returns. A wait without a
+ * preceding begin is a no-op. begin+wait produces ghost cells identical to
+ * gkyl_comm_array_sync.
+ *
+ * Note: for MPI communicators configured with sync_corners and ndim > 1,
+ * begin performs the complete blocking sync (including corners) itself and
+ * leaves no exchange pending, so wait is a no-op (preserving interior-mutation
+ * safety). NCCL communicators exchange face and corner neighbors in one pass
+ * from skin cells packed at begin and keep full overlap.
+ *
+ * @param comm Communicator.
+ * @param local Local range for array: sub-range of local_ext.
+ * @param local_ext Extended range, i.e. range over which array is defined.
+ * @param array Array to synchronize.
+ * @return Error code: 0 for success.
+ */
+static inline int
+gkyl_comm_array_sync_begin(
+  struct gkyl_comm *comm, const struct gkyl_range *local, const struct gkyl_range *local_ext,
+  struct gkyl_array *array
+)
+{
+  if (comm->array_sync_begin == 0) {
+    return 0; // backend has no halo exchange to overlap.
+  }
+  return comm->array_sync_begin(comm, local, local_ext, array);
+}
+
+/**
+ * Complete a non-blocking synchronization started by
+ * gkyl_comm_array_sync_begin: wait for the outstanding messages and copy the
+ * received skin cells into the ghost cells of the array.
+ *
+ * @param comm Communicator.
+ * @return Error code: 0 for success.
+ */
+static inline int
+gkyl_comm_array_sync_wait(struct gkyl_comm *comm)
+{
+  if (comm->array_sync_wait == 0) {
+    return 0;
+  }
+  return comm->array_sync_wait(comm);
+}
 
 /**
  * Synchronize array across domain in periodic directions.

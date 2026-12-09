@@ -79,6 +79,19 @@ comm_state_wait(struct gkyl_comm_state *state)
   checkCuda(cudaStreamSynchronize(*(state->custream)));
 }
 
+// Tracks nested gkyl_comm_group_call_start/end calls so split-sync operations
+// never issue premature completion events inside an active outer NCCL group.
+static int nccl_group_depth = 0;
+
+// Order nccl->custream (created non-blocking for halo overlap) after all prior
+// default-stream (stream 0) producer work before launching any NCCL operation.
+static inline void
+nccl_order_after_default(struct nccl_comm *nccl)
+{
+  checkCuda(cudaEventRecord(nccl->pack_ev, 0));
+  checkCuda(cudaStreamWaitEvent(nccl->custream, nccl->pack_ev, 0));
+}
+
 // Ensure completion of NCCL collectives that are expected to behave synchronously.
 static inline void
 wait_for_nccl_collective(struct nccl_comm *nccl, ncclResult_t status)
@@ -87,11 +100,56 @@ wait_for_nccl_collective(struct nccl_comm *nccl, ncclResult_t status)
   checkCuda(cudaStreamSynchronize(nccl->custream));
 }
 
+static int
+array_sync_wait(struct gkyl_comm *comm)
+{
+  struct nccl_comm *nccl = container_of(comm, struct nccl_comm, priv_comm.pub_comm);
+  struct gkyl_comm_sync_state *sync_state = &nccl->priv_comm.sync_state;
+  if (!sync_state->pending) {
+    return 0;
+  }
+  // Cannot complete a split sync while an outer ncclGroupStart() is still open:
+  // the NCCL operations are not launched until the matching ncclGroupEnd().
+  if (nccl_group_depth > 0) {
+    return 1;
+  }
+
+  // Phase 4: order the default-stream unpack after the NCCL sends/recvs without
+  // blocking the host on the exchange.
+  if (sync_state->nrecv > 0 || sync_state->nsend > 0) {
+    checkCuda(cudaEventRecord(nccl->done_ev, nccl->custream));
+    checkCuda(cudaStreamWaitEvent(0, nccl->done_ev, 0));
+  }
+
+  // Phase 5: copy received data into ghost-cells.
+  for (int r = 0; r < sync_state->nrecv; ++r) {
+    gkyl_array_copy_from_buffer(
+      sync_state->array, gkyl_mem_buff_data(nccl->recv[r].buff), &(nccl->recv[r].range)
+    );
+  }
+
+  sync_state->nrecv = 0;
+  sync_state->nsend = 0;
+  sync_state->pending = false;
+
+  return 0;
+}
+
 static void
 comm_free(const struct gkyl_ref_count *ref)
 {
   struct gkyl_comm *comm = container_of(ref, struct gkyl_comm, ref_count);
   struct nccl_comm *nccl = container_of(comm, struct nccl_comm, priv_comm.pub_comm);
+
+  // Finish any posted NCCL stream work without unpacking into sync_state->array
+  // (the caller may already have released that array on a teardown/error path).
+  if (nccl->priv_comm.sync_state.pending) {
+    checkCuda(cudaStreamSynchronize(nccl->custream));
+    nccl->priv_comm.sync_state.nrecv = 0;
+    nccl->priv_comm.sync_state.nsend = 0;
+    nccl->priv_comm.sync_state.array = 0;
+    nccl->priv_comm.sync_state.pending = false;
+  }
 
   int ndim = nccl->decomp->ndim;
   gkyl_rect_decomp_release(nccl->decomp);
@@ -114,7 +172,10 @@ comm_free(const struct gkyl_ref_count *ref)
 
   // Finalize NCCL comm.
   checkCuda(cudaStreamSynchronize(nccl->custream));
+  checkCuda(cudaStreamSynchronize(0));
   checkCuda(cudaDeviceSynchronize());
+  checkCuda(cudaEventDestroy(nccl->done_ev));
+  checkCuda(cudaEventDestroy(nccl->pack_ev));
   ncclCommDestroy(nccl->ncomm);
 
   if (nccl->is_mcomm_allocated) {
@@ -175,6 +236,13 @@ array_send(struct gkyl_array *array, int dest, int tag, struct gkyl_comm *comm)
 {
   size_t vol = array->ncomp * array->size;
   struct nccl_comm *nccl = container_of(comm, struct nccl_comm, priv_comm.pub_comm);
+  if (nccl->priv_comm.sync_state.pending) {
+    int ret = array_sync_wait(comm);
+    if (ret) {
+      return ret;
+    }
+  }
+  nccl_order_after_default(nccl);
   checkNCCL(
     ncclSend(array->data, vol, g2_nccl_datatype[array->type], dest, nccl->ncomm, nccl->custream)
   );
@@ -187,6 +255,13 @@ array_recv(struct gkyl_array *array, int src, int tag, struct gkyl_comm *comm)
 {
   size_t vol = array->ncomp * array->size;
   struct nccl_comm *nccl = container_of(comm, struct nccl_comm, priv_comm.pub_comm);
+  if (nccl->priv_comm.sync_state.pending) {
+    int ret = array_sync_wait(comm);
+    if (ret) {
+      return ret;
+    }
+  }
+  nccl_order_after_default(nccl);
   checkNCCL(
     ncclRecv(array->data, vol, g2_nccl_datatype[array->type], src, nccl->ncomm, nccl->custream)
   );
@@ -201,6 +276,13 @@ array_isend(
 {
   size_t vol = array->ncomp * array->size;
   struct nccl_comm *nccl = container_of(comm, struct nccl_comm, priv_comm.pub_comm);
+  if (nccl->priv_comm.sync_state.pending) {
+    int ret = array_sync_wait(comm);
+    if (ret) {
+      return ret;
+    }
+  }
+  nccl_order_after_default(nccl);
   checkNCCL(
     ncclSend(array->data, vol, g2_nccl_datatype[array->type], dest, nccl->ncomm, nccl->custream)
   );
@@ -216,6 +298,13 @@ array_irecv(
 {
   size_t vol = array->ncomp * array->size;
   struct nccl_comm *nccl = container_of(comm, struct nccl_comm, priv_comm.pub_comm);
+  if (nccl->priv_comm.sync_state.pending) {
+    int ret = array_sync_wait(comm);
+    if (ret) {
+      return ret;
+    }
+  }
+  nccl_order_after_default(nccl);
   checkNCCL(
     ncclRecv(array->data, vol, g2_nccl_datatype[array->type], src, nccl->ncomm, nccl->custream)
   );
@@ -231,6 +320,13 @@ allreduce(
 )
 {
   struct nccl_comm *nccl = container_of(comm, struct nccl_comm, priv_comm.pub_comm);
+  if (nccl->priv_comm.sync_state.pending) {
+    int ret = array_sync_wait(comm);
+    if (ret) {
+      return ret;
+    }
+  }
+  nccl_order_after_default(nccl);
   ncclResult_t status = ncclAllReduce(
     inp, out, nelem, g2_nccl_datatype[type], g2_nccl_op[op], nccl->ncomm, nccl->custream
   );
@@ -257,6 +353,12 @@ array_allgather(
   assert(array_global->esznc == array_local->esznc);
 
   struct nccl_comm *nccl = container_of(comm, struct nccl_comm, priv_comm.pub_comm);
+  if (nccl->priv_comm.sync_state.pending) {
+    int ret = array_sync_wait(comm);
+    if (ret) {
+      return ret;
+    }
+  }
 
   struct gkyl_range gather_range;
 
@@ -277,8 +379,9 @@ array_allgather(
     gkyl_mem_buff_resize(nccl->allgather_buff_global.buff, buff_global_vol);
   }
 
-  // copy data to local buffer
+  // copy data to local buffer on default stream, then order custream after it.
   gkyl_array_copy_to_buffer(gkyl_mem_buff_data(nccl->allgather_buff_local.buff), array_local, local);
+  nccl_order_after_default(nccl);
 
   // Gather data into the global buffer. Ranks may own different numbers of cells
   // (uneven decomposition) and ncclAllGather needs equal counts, so each rank
@@ -330,6 +433,13 @@ array_bcast(
   assert(asend->size == arecv->size);
 
   struct nccl_comm *nccl = container_of(comm, struct nccl_comm, priv_comm.pub_comm);
+  if (nccl->priv_comm.sync_state.pending) {
+    int ret = array_sync_wait(comm);
+    if (ret) {
+      return ret;
+    }
+  }
+  nccl_order_after_default(nccl);
 
   size_t nelem = asend->ncomp * asend->size;
 
@@ -354,22 +464,41 @@ array_bcast_host(
 static void
 group_call_start()
 {
+  nccl_group_depth += 1;
   checkNCCL(ncclGroupStart());
 }
 
 static void
 group_call_end()
 {
+  if (nccl_group_depth > 0) {
+    nccl_group_depth -= 1;
+  }
   checkNCCL(ncclGroupEnd());
 }
 
+// Post the receives and sends of a halo sync on the NCCL stream and return
+// without waiting, so interior work can overlap the exchange. array_sync_wait
+// completes the exchange and fills the ghost cells.
 static int
-array_sync(
+array_sync_begin_impl(
   struct gkyl_comm *comm, const struct gkyl_range *local, const struct gkyl_range *local_ext,
   struct gkyl_array *array
 )
 {
   struct nccl_comm *nccl = container_of(comm, struct nccl_comm, priv_comm.pub_comm);
+  struct gkyl_comm_sync_state *sync_state = &nccl->priv_comm.sync_state;
+
+  if (sync_state->pending) {
+    // Reject overlapping begin inside an active outer NCCL group (the prior
+    // group has not been launched yet so draining it here would read stale data).
+    if (nccl_group_depth > 0) {
+      return 1;
+    }
+    // A previous begin was not waited on; complete it before reusing the state
+    // and the per-neighbor send/recv buffers.
+    array_sync_wait(comm);
+  }
 
   int elo[GKYL_MAX_DIM], eup[GKYL_MAX_DIM];
   for (int i = 0; i < nccl->decomp->ndim; ++i) {
@@ -424,6 +553,12 @@ array_sync(
   }
 
   bool has_nccl_ops = (nridx > 0) || (nsidx > 0);
+  // The sends were packed by kernels on the default stream. Make the NCCL
+  // stream wait for that packing before it reads the send buffers, then post
+  // the exchange there without blocking the default stream.
+  checkCuda(cudaEventRecord(nccl->pack_ev, 0));
+  checkCuda(cudaStreamWaitEvent(nccl->custream, nccl->pack_ev, 0));
+
   if (has_nccl_ops) {
     // Phase 3: NCCL group with only ncclRecv/ncclSend calls inside.
     // No CUDA memory operations or kernel launches between group start/end.
@@ -446,19 +581,46 @@ array_sync(
     }
 
     checkNCCL(ncclGroupEnd());
-
-    // Phase 4: Complete sends and recvs.
-    checkCuda(cudaStreamSynchronize(nccl->custream));
   }
 
-  // Phase 5: Copy received data into ghost-cells.
-  for (int r = 0; r < nridx; ++r) {
-    gkyl_array_copy_from_buffer(
-      array, gkyl_mem_buff_data(nccl->recv[r].buff), &(nccl->recv[r].range)
-    );
-  }
+  sync_state->array = array;
+  sync_state->local = *local;
+  sync_state->local_ext = *local_ext;
+  sync_state->nrecv = nridx;
+  sync_state->nsend = nsidx;
+  sync_state->pending = true;
 
   return 0;
+}
+
+static int
+array_sync_begin(
+  struct gkyl_comm *comm, const struct gkyl_range *local, const struct gkyl_range *local_ext,
+  struct gkyl_array *array
+)
+{
+  // nccl->neigh already includes diagonal neighbors when sync_corners is set,
+  // so NCCL exchanges faces and corners in one pass from skin cells packed here
+  // and safely overlaps interior work with zero blocking fallback.
+  return array_sync_begin_impl(comm, local, local_ext, array);
+}
+
+// Blocking halo sync, kept as the composition of the split begin/wait calls.
+static int
+array_sync(
+  struct gkyl_comm *comm, const struct gkyl_range *local, const struct gkyl_range *local_ext,
+  struct gkyl_array *array
+)
+{
+  int ret = array_sync_begin(comm, local, local_ext, array);
+  if (ret) {
+    return ret;
+  }
+  ret = array_sync_wait(comm);
+  // The preceding unpack is stream-ordered on the default stream; blocking
+  // semantics require it to finish before this call returns.
+  checkCuda(cudaStreamSynchronize(0));
+  return ret;
 }
 
 static int
@@ -468,6 +630,20 @@ array_per_sync(
 )
 {
   struct nccl_comm *nccl = container_of(comm, struct nccl_comm, priv_comm.pub_comm);
+
+  // Cannot perform a blocking periodic unpack while an outer ncclGroupStart() is
+  // open: the NCCL sends/recvs are not launched until the matching ncclGroupEnd().
+  if (nccl_group_depth > 0) {
+    return 1;
+  }
+
+  if (nccl->priv_comm.sync_state.pending) {
+    // Finish a split sync before per_sync reuses the shared send/recv buffers.
+    int ret = array_sync_wait(comm);
+    if (ret) {
+      return ret;
+    }
+  }
 
   if (!nccl->touches_any_edge) {
     return 0; // nothing to sync
@@ -592,6 +768,11 @@ array_per_sync(
   bool has_nccl_ops = (nridx > nridx_nccl_start) || (nsidx > nsidx_nccl_start);
 
   if (has_nccl_ops) {
+    // The send buffers were packed on the default stream; order the NCCL
+    // stream after that packing before posting the exchange.
+    checkCuda(cudaEventRecord(nccl->pack_ev, 0));
+    checkCuda(cudaStreamWaitEvent(nccl->custream, nccl->pack_ev, 0));
+
     checkNCCL(ncclGroupStart());
 
     for (int r = nridx_nccl_start; r < nridx; ++r) {
@@ -612,8 +793,9 @@ array_per_sync(
 
     checkNCCL(ncclGroupEnd());
 
-    // Phase 3: Complete all sends and recvs.
-    checkCuda(cudaStreamSynchronize(nccl->custream));
+    // Phase 3: order the default-stream unpack after all sends and recvs.
+    checkCuda(cudaEventRecord(nccl->done_ev, nccl->custream));
+    checkCuda(cudaStreamWaitEvent(0, nccl->done_ev, 0));
   }
 
   // Phase 4: Copy received data into ghost-cells.
@@ -717,6 +899,11 @@ nccl_comm_new(const struct gkyl_nccl_comm_inp *inp, const struct extra_nccl_comm
 {
   struct nccl_comm *nccl = gkyl_malloc(sizeof *nccl);
   strcpy(nccl->priv_comm.pub_comm.id, "nccl_comm");
+  nccl->priv_comm.pub_comm.array_sync_begin = array_sync_begin;
+  nccl->priv_comm.pub_comm.array_sync_wait = array_sync_wait;
+  nccl->priv_comm.sync_state.array = 0;
+  nccl->priv_comm.sync_state.stage = 0;
+  nccl->priv_comm.sync_state.pending = false;
 
   nccl->is_mcomm_allocated = extra_inp->is_comm_allocated;
   nccl->mcomm = inp->mpi_comm;
@@ -740,10 +927,14 @@ nccl_comm_new(const struct gkyl_nccl_comm_inp *inp, const struct extra_nccl_comm
   MPI_Bcast((void *)&nId, sizeof(nId), MPI_BYTE, 0, nccl->mcomm);
 
   if (inp->custream == 0) {
-    checkCuda(cudaStreamCreate(&nccl->custream));
+    checkCuda(cudaStreamCreateWithFlags(&nccl->custream, cudaStreamNonBlocking));
   } else {
     nccl->custream = inp->custream;
   }
+  // Reusable events: pack_ev orders NCCL after default-stream packing and
+  // done_ev orders the default-stream unpack after NCCL completion.
+  checkCuda(cudaEventCreateWithFlags(&nccl->pack_ev, cudaEventDisableTiming));
+  checkCuda(cudaEventCreateWithFlags(&nccl->done_ev, cudaEventDisableTiming));
 
   // Initialize NCCL comm in blocking mode. Nonblocking only defers host-side
   // enqueue (forcing ncclCommGetAsyncError polling) and does NOT enable

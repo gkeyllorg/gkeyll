@@ -298,9 +298,9 @@ gkyl_fem_proj_inew(const struct gkyl_fem_proj_inp *inp)
     up->weight_right = gkyl_array_acquire(inp->weight_right);
   }
 
-  up->kernels = fem_proj_choose_kernels(
+  fem_proj_choose_kernels(
     ndim, up->basis.poly_order, up->weight_left != NULL, up->weight_right != NULL,
-    up->periodic_mask, &up->bcs
+    up->periodic_mask, &up->bcs, &up->kernels
   );
 
   fem_proj_init_num_nodes(up);
@@ -403,7 +403,9 @@ gkyl_fem_proj_release(gkyl_fem_proj *up)
 #ifdef GKYL_HAVE_CUDA
   if (up->use_gpu) {
     gkyl_culinsolver_prob_release(up->prob_cu);
-    gkyl_cu_free(up->kernels_cu);
+    if (up->kernels_cu) {
+      gkyl_cu_free(up->kernels_cu);
+    }
     gkyl_cu_free(up->bc_values_cu);
     if (up->bias_faces_cu) {
       gkyl_cu_free(up->bias_faces_cu);

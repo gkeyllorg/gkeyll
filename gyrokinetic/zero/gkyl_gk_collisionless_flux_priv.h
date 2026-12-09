@@ -43,6 +43,16 @@ typedef struct {
   gk_collisionless_flux_surfvpar_t kernels[3];
 } gkyl_gk_collisionless_flux_surfvpar_kern_list;
 
+struct gkyl_gk_collisionless_flux;
+
+// Host launcher of the device surface fluxes: the arguments of gkyl_gk_collisionless_flux_surf.
+typedef void (*gk_collisionless_flux_surf_cu_t)(
+  struct gkyl_gk_collisionless_flux *up, const struct gkyl_range *conf_range,
+  const struct gkyl_range *phase_range, const struct gkyl_range *conf_ext_range,
+  const struct gkyl_range *phase_ext_range, const struct gkyl_array *phi,
+  const struct gkyl_array *fin, struct gkyl_array *flux_surf, struct gkyl_array *cflrate
+);
+
 struct gkyl_gk_collisionless_flux {
   struct gkyl_rect_grid phase_grid; // Phase space grid for cell spacing and cell center
   int cdim; // Configuration space dimensionality
@@ -61,10 +71,29 @@ struct gkyl_gk_collisionless_flux {
   const struct gkyl_dg_geom *dg_geom; // Pointer to vol dg geometry struct.
   const struct gkyl_gk_dg_geom *gk_dg_geom; // Pointer to vol gk dg geometry struct.
   const struct gkyl_velocity_map *vel_map; // Velocity space mapping object.
+  // Device launcher chosen at creation (host pointer; NULL on the host).
+  gk_collisionless_flux_surf_cu_t surf_cu;
 
   uint32_t flags;
   struct gkyl_gk_collisionless_flux *on_dev; // pointer to itself or device data
 };
+
+// The cells whose lower vpar surface gets a flux: phase_range without its lowest vpar layer (the
+// zero-flux velocity boundary), as a subrange of phase_ext_range.
+static inline void
+gk_collisionless_flux_vpar_range(
+  struct gkyl_range *vpar_range, const struct gkyl_range *phase_range,
+  const struct gkyl_range *phase_ext_range, int cdim
+)
+{
+  int sublower[GKYL_MAX_DIM], subupper[GKYL_MAX_DIM];
+  for (int i = 0; i < phase_range->ndim; i++) {
+    sublower[i] = phase_range->lower[i];
+    subupper[i] = phase_range->upper[i];
+  }
+  sublower[cdim] += 1;
+  gkyl_sub_range_init(vpar_range, phase_ext_range, sublower, subupper);
+}
 
 //
 // Serendipity surface kernels.
@@ -477,12 +506,32 @@ struct gkyl_gk_collisionless_flux *gkyl_gk_collisionless_flux_cu_dev_new(
 );
 
 /**
- * Host-side wrappers for gyrokinetic vars operations on device
+ * Host-side wrapper of the generic device kernels (any dimensionality and BCs).
  */
 void gkyl_gk_collisionless_flux_surf_cu(
   struct gkyl_gk_collisionless_flux *up, const struct gkyl_range *conf_range,
   const struct gkyl_range *phase_range, const struct gkyl_range *conf_ext_range,
   const struct gkyl_range *phase_ext_range, const struct gkyl_array *phi,
   const struct gkyl_array *fin, struct gkyl_array *flux_surf, struct gkyl_array *cflrate
+);
+
+/**
+ * Select the device fluxes specialized for 3x2v p1 (serendipity configuration basis, hybrid phase
+ * basis) of the electrostatic models with and without a toroidal field component: the generic
+ * kernels with the generated kernels called directly and inlined (the surface evaluation
+ * sum-factorized), so the fluxes agree with the generic ones to rounding (relative L2 below 1e-12
+ * in the unit test), not bit for bit. Returns NULL (use the generic launcher) for any other
+ * dimensionality, basis or collisionless type, or when a configuration-space BC is SKIP (multiblock
+ * boundary kernels).
+ *
+ * @param conf_basis Configuration-space basis
+ * @param phase_basis Phase-space basis
+ * @param type Type of collisionless terms
+ * @param bctype_conf Lower (index d) and upper (GKYL_MAX_CDIM + d) BC types of each direction d
+ * @return Launcher of the specialized fluxes, or NULL
+ */
+gk_collisionless_flux_surf_cu_t gkyl_gk_collisionless_flux_3x2v_select_cu(
+  const struct gkyl_basis *conf_basis, const struct gkyl_basis *phase_basis,
+  enum gkyl_gk_collisionless_type type, const enum gkyl_gyrokinetic_bc_type *bctype_conf
 );
 #endif

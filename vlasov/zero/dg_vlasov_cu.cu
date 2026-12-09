@@ -442,7 +442,7 @@ gkyl_dg_vlasov_cu_dev_inew(const struct gkyl_dg_vlasov_inp *inp)
     vlasov->conf_flux_surf = conf_flux_surf_ho->on_dev;
   }
   struct gkyl_array *vel_flux_surf_ho = gkyl_array_acquire(inp->vel_flux_surf);
-  struct gkyl_array *f_no_J_ho = gkyl_array_acquire(inp->f_no_J);
+  struct gkyl_array *f_no_J_ho = inp->f_no_J ? gkyl_array_acquire(inp->f_no_J) : 0;
   // store pointers to on_dev for copying over to device.
   vlasov->poisson_tensor_conf = poisson_tensor_conf_ho->on_dev;
   vlasov->hamil = hamil_ho->on_dev;
@@ -450,7 +450,16 @@ gkyl_dg_vlasov_cu_dev_inew(const struct gkyl_dg_vlasov_inp *inp)
   vlasov->pot_tot = pot_tot_ho ? pot_tot_ho->on_dev : 0;
   vlasov->rad = rad_ho ? rad_ho->on_dev : 0;
   vlasov->vel_flux_surf = vel_flux_surf_ho->on_dev;
-  vlasov->f_no_J = f_no_J_ho->on_dev;
+  vlasov->f_no_J = f_no_J_ho ? f_no_J_ho->on_dev : 0;
+  vlasov->b_type = gkyl_basis_phase_kernel_type(inp->conf_basis, inp->phase_basis);
+  vlasov->poly_order = poly_order;
+  vlasov->model_id = inp->model_id;
+  vlasov->hamil_id = inp->hamil_id;
+  vlasov->has_E = inp->has_E;
+  vlasov->has_phi = inp->has_phi;
+  vlasov->has_B = inp->has_B;
+  vlasov->has_rad = inp->has_rad;
+  vlasov->use_lo = inp->use_lo;
   vlasov->eqn.num_equations = 1;
 
   vlasov->eqn.flags = 0;
@@ -461,7 +470,7 @@ gkyl_dg_vlasov_cu_dev_inew(const struct gkyl_dg_vlasov_inp *inp)
   struct dg_vlasov *vlasov_cu = (struct dg_vlasov *)gkyl_cu_malloc(sizeof(struct dg_vlasov));
   gkyl_cu_memcpy(vlasov_cu, vlasov, sizeof(struct dg_vlasov), GKYL_CU_MEMCPY_H2D);
 
-  dg_vlasov_set_cu_dev_ptrs<<<1, 1>>>(
+  dg_vlasov_set_cu_dev_ptrs<<<1, 1, 0, gkyl_cu_active_stream()>>>(
     vlasov_cu, gkyl_basis_phase_kernel_type(inp->conf_basis, inp->phase_basis), cdim, vdim,
     poly_order, inp->model_id, inp->hamil_id, inp->has_E, inp->has_phi, inp->has_B, inp->has_rad,
     inp->use_lo

@@ -4,6 +4,7 @@
 extern "C" {
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
+#include <gkyl_boundary_flux_priv.h>
 #include <gkyl_dg_gyrokinetic.h>
 #include <gkyl_dg_gyrokinetic_priv.h>
 }
@@ -33,7 +34,8 @@ gkyl_gyrokinetic_set_auxfields_cu(
 )
 {
   gkyl_gyrokinetic_set_auxfields_cu_kernel<<<1, 1>>>(
-    eqn, auxin.flux_surf->on_dev, auxin.phi->on_dev, auxin.apar->on_dev, auxin.apardot->on_dev
+    eqn, auxin.flux_surf ? auxin.flux_surf->on_dev : nullptr, auxin.phi->on_dev, auxin.apar->on_dev,
+    auxin.apardot->on_dev
   );
 }
 
@@ -118,13 +120,16 @@ gkyl_dg_gyrokinetic_cu_dev_new(
   const struct gk_geometry *gk_geom, const struct gkyl_velocity_map *vel_map
 )
 {
-  struct dg_gyrokinetic *gyrokinetic = (struct dg_gyrokinetic *)gkyl_malloc(sizeof(*gyrokinetic));
+  struct dg_gyrokinetic *gyrokinetic =
+    (struct dg_gyrokinetic *)gkyl_calloc(1, sizeof(*gyrokinetic));
 
   int cdim = cbasis->ndim, pdim = pbasis->ndim, vdim = pdim - cdim;
   int poly_order = cbasis->poly_order;
 
   gyrokinetic->cdim = cdim;
   gyrokinetic->pdim = pdim;
+  gyrokinetic->cbasis_type = cbasis->b_type;
+  gyrokinetic->poly_order = poly_order;
 
   gyrokinetic->charge = charge;
   gyrokinetic->mass = mass;
@@ -162,4 +167,48 @@ gkyl_dg_gyrokinetic_cu_dev_new(
   gyrokinetic->vel_map = vel_map_ho;
 
   return &gyrokinetic->eqn;
+}
+
+// Boundary-flux kernel (gkyl_boundary_flux) of a single gyrokinetic equation object: the generic kernel's
+// work with boundary_diag called directly. nvlink bounds the stack of an indirect call by every
+// address-taken function of the library with the same parameter widths (about 24.8 KB per thread through
+// the p2 gyrokinetic diffusion kernels), and the device reserves local memory for the largest stack it
+// launches; a direct call bounds it by what boundary_diag reaches.
+__global__ static void
+dg_gyrokinetic_boundary_flux_cu_ker(
+  const struct gkyl_boundary_flux *up, const struct gkyl_array *fIn, struct gkyl_array *fluxOut
+)
+{
+  struct boundary_flux_cell cell;
+
+  for (unsigned long tid =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       tid < up->ghost_r.volume; tid += (unsigned long)blockDim.x * (unsigned long)gridDim.x) {
+    boundary_flux_cell_set(up, tid, fIn, fluxOut, &cell);
+
+    boundary_diag(
+      up->eqns[0], up->dir, cell.xc_s, cell.xc_g, up->grid.dx, up->grid.dx, cell.idx_s, cell.idx_g,
+      up->edge == GKYL_LOWER_EDGE ? -1 : 1, cell.fs_c, cell.fg_c, cell.fluxOut_g
+    );
+  }
+}
+
+static void
+dg_gyrokinetic_boundary_flux_advance_cu(
+  const struct gkyl_boundary_flux *up, const struct gkyl_array *fIn, struct gkyl_array *fluxOut
+)
+{
+  int nblocks = up->ghost_r.nblocks, nthreads = up->ghost_r.nthreads;
+
+  dg_gyrokinetic_boundary_flux_cu_ker<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
+    up->on_dev, fIn->on_dev, fluxOut->on_dev
+  );
+}
+
+boundary_flux_advance_t
+gkyl_dg_gyrokinetic_select_boundary_flux_cu(int num_eqns, const struct gkyl_dg_eqn **eqns)
+{
+  return num_eqns == 1 && eqns[0]->ref_count.free == gkyl_gyrokinetic_free ?
+           dg_gyrokinetic_boundary_flux_advance_cu :
+           0;
 }

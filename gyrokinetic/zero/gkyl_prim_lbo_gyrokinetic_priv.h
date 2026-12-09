@@ -128,4 +128,51 @@ struct gkyl_prim_lbo_type *gkyl_prim_lbo_gyrokinetic_cu_dev_new_with_vdim(
   const struct gkyl_basis *cbasis, int vdim, int num_phase
 );
 
+struct gkyl_prim_lbo_calc;
+struct gkyl_prim_lbo_cross_calc;
+
+/**
+ * Give a GPU self-primitive-moment updater of a gyrokinetic type the single-warp LU advance of its
+ * basis (serendipity, N = 2 * num_config <= 32: 1x1v-2x2v p1/p2 and 3x2v p1); other bases keep the
+ * generic advance.
+ *
+ * @param calc Updater from gkyl_prim_lbo_calc_new with a gyrokinetic type and use_gpu
+ */
+void prim_lbo_gyrokinetic_calc_set_advance_cu(struct gkyl_prim_lbo_calc *calc);
+
+/**
+ * Same as prim_lbo_gyrokinetic_calc_set_advance_cu, for a cross-primitive-moment updater.
+ *
+ * @param calc Updater from gkyl_prim_lbo_cross_calc_new with a gyrokinetic type and use_gpu
+ */
+void prim_lbo_gyrokinetic_cross_calc_set_advance_cu(struct gkyl_prim_lbo_cross_calc *calc);
+
+EXTERN_C_BEG
+
+/**
+ * Positive activation probes for the zero-spill GPU gyrokinetic primitive-moment paths:
+ * - self_has_fast_cu: true for 1x1v, 1x2v, 2x2v and 3x2v serendipity/gkhyb p=1,2 (1x1v..3x2v p1
+ *   and 1x1v..2x2v p2 via single-warp LU; 3x2v p2 via 4-part non-RDC batched LU with 0 B stack
+ *   and 0 B spill).
+ * - cross_has_fast_cu: true for 1x1v, 1x2v, 2x2v p=1,2 and 3x2v p=1; false for 3x2v p=2 because
+ *   even a single energy-RHS entry of gyrokinetic_cross_prim_moments_3x2v_ser_p2.c requires >255
+ *   registers (168 B spill on sm_80, 200 B on sm_120) and stays on the stock generic fallback.
+ * - has_fast_cu: true iff both self and cross run on zero-spill direct paths.
+ */
+bool gkyl_prim_lbo_gyrokinetic_has_fast_cu(int cdim, int vdim, int poly_order);
+bool gkyl_prim_lbo_gyrokinetic_self_has_fast_cu(int cdim, int vdim, int poly_order);
+bool gkyl_prim_lbo_gyrokinetic_cross_has_fast_cu(int cdim, int vdim, int poly_order);
+
+/**
+ * Direct 3x2v p=2 self primitive moments (N = 40, too wide for the single-warp LU): 5-part
+ * canonical set kernels (0 B stack / 0 B spill), batched LU, solution copy. Installed by
+ * prim_lbo_gyrokinetic_calc_set_advance_cu.
+ */
+void gkyl_prim_lbo_gyrokinetic_self_3x2v_p2_advance_cu(
+  struct gkyl_prim_lbo_calc *calc, const struct gkyl_range *conf_rng, const struct gkyl_array *moms,
+  const struct gkyl_array *boundary_corrections, const struct gkyl_array *nu,
+  struct gkyl_array *prim_moms_out
+);
+
+EXTERN_C_END
 #endif

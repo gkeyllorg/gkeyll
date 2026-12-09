@@ -5,10 +5,15 @@
 #include <gkyl_array.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_evalf_def.h>
+#include <gkyl_mat.h>
 #include <assert.h>
 
 // Object type
 typedef struct gkyl_twistshift_dg gkyl_twistshift_dg;
+
+// Workspace shared by twist-shift updaters that are advanced one after another on
+// one stream (see gkyl_twistshift_dg_ws_new).
+typedef struct gkyl_twistshift_dg_ws gkyl_twistshift_dg_ws;
 
 struct gkyl_twistshift_dg_inp {
   int bc_dir; // Direction in which to apply this BC.
@@ -26,7 +31,62 @@ struct gkyl_twistshift_dg_inp {
   bool use_gpu; // Whether to apply the BC using the GPU.
   // Optional inputs:
   int shift_poly_order; // Basis order for the DG representation of the shift.
+  gkyl_mat_mm_mem *mm_mem; // Optional shared mat-mat multiply memory (created locally if NULL).
+  gkyl_twistshift_dg_ws *workspace; // Optional shared workspace (matrices owned if NULL).
 };
+
+/**
+ * Create a workspace for twist-shift updaters that are advanced one after another on
+ * one stream (never concurrently). Updaters created with it lay their transient
+ * distribution and contribution matrices over two buffers sized for the largest of
+ * them, and share the (immutable) subcell integral matrices when they compute them from
+ * identical inputs (twist-shift grid and ranges, DG shift, basis, directions and edge).
+ * Updaters and workspace are reference counted and may be released in any order.
+ *
+ * @param use_gpu Whether the updaters run on the GPU.
+ * @return New workspace.
+ */
+gkyl_twistshift_dg_ws *gkyl_twistshift_dg_ws_new(bool use_gpu);
+
+/**
+ * Acquire a reference to the workspace.
+ *
+ * @param ws Workspace.
+ * @return ws
+ */
+gkyl_twistshift_dg_ws *gkyl_twistshift_dg_ws_acquire(gkyl_twistshift_dg_ws *ws);
+
+/**
+ * Release a reference to the workspace (NULL is ignored).
+ *
+ * @param ws Workspace.
+ */
+void gkyl_twistshift_dg_ws_release(gkyl_twistshift_dg_ws *ws);
+
+/**
+ * Number of elements in each shared buffer (0 until an updater is first advanced).
+ *
+ * @param ws Workspace.
+ * @return Buffer capacity.
+ */
+size_t gkyl_twistshift_dg_ws_capacity(const gkyl_twistshift_dg_ws *ws);
+
+/**
+ * Number of distinct subcell integral matrix sets held for sharing.
+ *
+ * @param ws Workspace.
+ * @return Number of shared matrix sets.
+ */
+int gkyl_twistshift_dg_ws_num_shared_mats(const gkyl_twistshift_dg_ws *ws);
+
+/**
+ * Whether two updaters use the same subcell integral matrices (object).
+ *
+ * @param a Updater.
+ * @param b Updater.
+ * @return True if the matrices are shared.
+ */
+bool gkyl_twistshift_dg_shares_mats(const gkyl_twistshift_dg *a, const gkyl_twistshift_dg *b);
 
 /**
  * Create a new updater to apply twist-shift BCs.

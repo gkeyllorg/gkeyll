@@ -77,6 +77,7 @@ gkyl_gk_collisionless_flux_new(
       choose_gk_collisionless_flux_no_by_surf_vpar_kern(cdim, vdim, poly_order);
   }
 
+  up->surf_cu = 0;
   up->flags = 0;
   GKYL_CLEAR_CU_ALLOC(up->flags);
   up->on_dev = up; // self-reference on host
@@ -94,7 +95,7 @@ gkyl_gk_collisionless_flux_surf(
 {
 #ifdef GKYL_HAVE_CUDA
   if (gkyl_array_is_cu_dev(flux_surf)) {
-    return gkyl_gk_collisionless_flux_surf_cu(
+    return up->surf_cu(
       up, conf_range, phase_range, conf_ext_range, phase_ext_range, phi, fin, flux_surf, cflrate
     );
   }
@@ -198,7 +199,10 @@ gkyl_gk_collisionless_flux_surf(
           xc, up->phase_grid.dx, vmap_d, vmapSq_d, up->charge, up->mass, dgs, gkdgs, bmag_d,
           jacgeo_rat_surfL_d, jacgeo_rat_surfR_d, phi_d, fL, fR, flux_surf_ext_d
         );
-        cflrate_ext_d[0] = GKYL_MAX2(cflrate_ext_d[0], cflrate_edge);
+        // Only physical upper domain boundary lacks a right-neighbor cell to account for this face in CFL.
+        if (idx[dir] == up->phase_grid.cells[dir]) {
+          cflrate_ext_d[0] = GKYL_MAX2(cflrate_ext_d[0], cflrate_edge);
+        }
       }
     }
   }

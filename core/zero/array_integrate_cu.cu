@@ -77,7 +77,7 @@ gkyl_array_integrate_cu_dev_new(
   gkyl_cu_memcpy(up_cu, up, sizeof(struct gkyl_array_integrate), GKYL_CU_MEMCPY_H2D);
 
   // Set the kernel.
-  gkyl_array_integrate_set_ker_cu<<<1, 1>>>(up_cu, op, *basis);
+  gkyl_array_integrate_set_ker_cu<<<1, 1, 0, gkyl_cu_active_stream()>>>(up_cu, op, *basis);
 
   up->on_dev = up_cu;
 
@@ -100,10 +100,6 @@ array_integrate_blockRedAtomic_cub(
   // Allocate temporary storage in shared memory.
   __shared__ typename BlockReduceT::TempStorage temp;
 
-  int idx[GKYL_MAX_DIM];
-  gkyl_sub_range_inv_idx(&range, linc, idx);
-  long start = gkyl_range_idx(&range, idx);
-
   double outLocal[10]; // Set to max of 10 (e.g. heat flux tensor).
   for (unsigned int k = 0; k < up->num_comp; ++k) {
     outLocal[k] = 0.0;
@@ -111,6 +107,9 @@ array_integrate_blockRedAtomic_cub(
 
   // Integrate in this cell
   if (linc < range.volume) {
+    int idx[GKYL_MAX_DIM];
+    gkyl_sub_range_inv_idx(&range, linc, idx);
+    long start = gkyl_range_idx(&range, idx);
     const double *fptr = (const double *)gkyl_array_cfetch(inp, start);
 
     const double *wptr = 0;
@@ -139,6 +138,9 @@ array_integrate_blockRedAtomic_cub(
     if (threadIdx.x == 0) {
       atomicAdd(&out[k], bResult);
     }
+    if (k + 1 < up->num_comp) {
+      __syncthreads();
+    }
   }
 }
 
@@ -159,9 +161,13 @@ gkyl_array_integrate_advance_cu(
     weight_on_dev = weight->on_dev;
     weight_range_copy = *weight_range;
   }
-  array_integrate_blockRedAtomic_cub<nthreads><<<nblocks, nthreads>>>(
+  array_integrate_blockRedAtomic_cub<nthreads><<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, fin->on_dev, factor, weight_on_dev, *range, weight_range_copy, out
   );
   // device synchronize required because out may be host pinned memory
+  if (gkyl_cu_capture_active()) {
+    gkyl_cu_capture_abort_mark();
+    return;
+  }
   cudaDeviceSynchronize();
 }

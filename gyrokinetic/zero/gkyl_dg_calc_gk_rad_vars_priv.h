@@ -45,6 +45,8 @@ struct gkyl_dg_calc_gk_rad_vars {
   struct gkyl_rect_grid phase_grid; // Phase space grid for cell spacing and cell center
   int cdim; // Configuration space dimensionality
   int pdim; // Phase space dimensionality
+  int poly_order; // Polynomial order (used by the non-RDC fast path).
+  enum gkyl_basis_type b_type; // Phase basis type (used by the non-RDC fast path).
   rad_gyrokinetic_nu_t
     rad_nu_vpar; // kernel for computing surface and volume expansions of vpar radiation drag
   rad_gyrokinetic_nu_t
@@ -131,6 +133,27 @@ void gkyl_dg_calc_gk_rad_vars_nu_advance_cu(
  * radiation in gyrokinetics on the GPU.
  */
 void gkyl_dg_calc_gk_rad_vars_nI_nu_advance_cu(
+  const struct gkyl_dg_calc_gk_rad_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_range *phase_range, const struct gkyl_gk_rad_drag *vnu_surf,
+  const struct gkyl_gk_rad_drag *vnu, const struct gkyl_gk_rad_drag *vsqnu_surf,
+  const struct gkyl_gk_rad_drag *vsqnu, const struct gkyl_array *n_elc_rad,
+  const struct gkyl_array *n_elc, const struct gkyl_array *nI, struct gkyl_array *nvnu_surf,
+  struct gkyl_array *nvnu, struct gkyl_array *nvsqnu_surf, struct gkyl_array *nvsqnu,
+  struct gkyl_array *vtsq_min_normalized, struct gkyl_array *vtsq
+);
+
+// Self-contained non-RDC fast path (gk_neut_rad_bgk_fast_cu.cu). Each advance
+// returns true when the fast path handled the call and false otherwise.
+bool gkyl_dg_calc_gk_rad_vars_has_fast_cu(
+  enum gkyl_basis_type b_type, int cdim, int pdim, int poly_order
+);
+bool gkyl_dg_calc_gk_rad_vars_nu_advance_fast_cu(
+  const struct gkyl_dg_calc_gk_rad_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_range *phase_range, double a, double alpha, double beta, double gamma,
+  double v0, struct gkyl_array *vnu_surf, struct gkyl_array *vnu, struct gkyl_array *vsqnu_surf,
+  struct gkyl_array *vsqnu
+);
+bool gkyl_dg_calc_gk_rad_vars_nI_nu_advance_fast_cu(
   const struct gkyl_dg_calc_gk_rad_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_range *phase_range, const struct gkyl_gk_rad_drag *vnu_surf,
   const struct gkyl_gk_rad_drag *vnu, const struct gkyl_gk_rad_drag *vsqnu_surf,

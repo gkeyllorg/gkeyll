@@ -22,8 +22,10 @@ gkyl_dg_calc_em_vars_set_cu_kernel(
 {
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -38,9 +40,11 @@ gkyl_dg_calc_em_vars_set_cu_kernel(
     const double *em_d = (const double *)gkyl_array_cfetch(em, loc);
     int *cell_avg_magB2_d = (int *)gkyl_array_fetch(cell_avg_magB2, loc);
 
-    up->em_calc_temp(em_d, (double *)gkyl_array_fetch(temp_var, loc));
+    up->em_calc_temp(em_d, (double *)gkyl_array_fetch(temp_var, (long)linc1));
+    struct gkyl_nmat As_cell = gkyl_nmat_view_at(As, (size_t)count);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(xs, (size_t)count);
     cell_avg_magB2_d[0] =
-      up->em_set(count, As, xs, (const double *)gkyl_array_cfetch(temp_var, loc));
+      up->em_set(0, &As_cell, &xs_cell, (const double *)gkyl_array_cfetch(temp_var, (long)linc1));
   }
 }
 
@@ -53,8 +57,10 @@ gkyl_dg_calc_em_vars_copy_cu_kernel(
 {
   int idx[GKYL_MAX_DIM];
 
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -71,7 +77,8 @@ gkyl_dg_calc_em_vars_copy_cu_kernel(
     double *out_d = (double *)gkyl_array_fetch(out, loc);
     double *out_surf_d = (double *)gkyl_array_fetch(out_surf, loc);
 
-    up->em_copy(count, xs, em_d, cell_avg_magB2_d, out_d, out_surf_d);
+    struct gkyl_nmat xs_cell = gkyl_nmat_view_at(xs, (size_t)count);
+    up->em_copy(0, &xs_cell, em_d, cell_avg_magB2_d, out_d, out_surf_d);
   }
 }
 
@@ -81,10 +88,23 @@ gkyl_dg_calc_em_vars_advance_cu(
   struct gkyl_array *out, struct gkyl_array *out_surf
 )
 {
-  gkyl_array_clear(up->temp_var, 0.0);
   struct gkyl_range conf_range = up->mem_range;
+  if (conf_range.volume <= 0) {
+    return; // empty range: nothing to compute
+  }
 
-  gkyl_dg_calc_em_vars_set_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  if (up->use_fast_cu) {
+    // Self-contained non-RDC path (no device function pointers, STACK:0 LOCAL:0).
+    return gkyl_dg_calc_em_vars_advance_fast_cu(up, em, cell_avg_magB2, out, out_surf);
+  }
+
+  gkyl_array_clear(up->temp_var, 0.0);
+
+  int nthreads = (conf_range.nthreads > 0 && conf_range.nthreads <= 1024) ?
+                   conf_range.nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(conf_range.volume, nthreads, 65535);
+  gkyl_dg_calc_em_vars_set_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->As->on_dev, up->xs->on_dev, conf_range, em->on_dev, cell_avg_magB2->on_dev,
     up->temp_var->on_dev
   );
@@ -94,7 +114,7 @@ gkyl_dg_calc_em_vars_advance_cu(
     assert(status);
   }
 
-  gkyl_dg_calc_em_vars_copy_cu_kernel<<<conf_range.nblocks, conf_range.nthreads>>>(
+  gkyl_dg_calc_em_vars_copy_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, up->xs->on_dev, conf_range, em->on_dev, cell_avg_magB2->on_dev, out->on_dev,
     out_surf->on_dev
   );
@@ -108,8 +128,10 @@ gkyl_dg_calc_em_vars_div_b_cu_kernel(
 {
   int cdim = up->cdim;
   int idxl[GKYL_MAX_DIM], idxc[GKYL_MAX_DIM], idxr[GKYL_MAX_DIM];
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -153,9 +175,20 @@ gkyl_dg_calc_em_vars_div_b_cu(
   struct gkyl_array *div_b
 )
 {
-  int nblocks = conf_range->nblocks;
-  int nthreads = conf_range->nthreads;
-  gkyl_dg_calc_em_vars_div_b_cu_kernel<<<nblocks, nthreads>>>(
+  if (!conf_range || conf_range->volume <= 0) {
+    return; // empty range: nothing to compute
+  }
+
+  if (up->use_fast_cu && conf_range->ndim == up->cdim) {
+    // Self-contained non-RDC path (no device function pointers, STACK:0 LOCAL:0).
+    return gkyl_dg_calc_em_vars_div_b_fast_cu(up, conf_range, bvar_surf, bvar, max_b, div_b);
+  }
+
+  int nthreads = (conf_range->nthreads > 0 && conf_range->nthreads <= 1024) ?
+                   conf_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(conf_range->volume, nthreads, 65535);
+  gkyl_dg_calc_em_vars_div_b_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->on_dev, *conf_range, bvar_surf->on_dev, bvar->on_dev, max_b->on_dev, div_b->on_dev
   );
 }
@@ -167,8 +200,10 @@ gkyl_dg_calc_em_vars_limiter_cu_kernel(
 {
   int cdim = up->cdim;
   int idxl[GKYL_MAX_DIM], idxc[GKYL_MAX_DIM], idxr[GKYL_MAX_DIM];
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
+  for (unsigned long linc1 =
+         (unsigned long)threadIdx.x + (unsigned long)blockIdx.x * (unsigned long)blockDim.x;
+       linc1 < (unsigned long)conf_range.volume;
+       linc1 += (unsigned long)gridDim.x * (unsigned long)blockDim.x) {
     // inverse index from linc1 to idx
     // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
     // since update_range is a subrange
@@ -205,9 +240,16 @@ gkyl_dg_calc_em_vars_limiter_cu(
   struct gkyl_dg_calc_em_vars *up, const struct gkyl_range *conf_range, struct gkyl_array *em
 )
 {
-  int nblocks = conf_range->nblocks;
-  int nthreads = conf_range->nthreads;
-  gkyl_dg_calc_em_vars_limiter_cu_kernel<<<nblocks, nthreads>>>(up->on_dev, *conf_range, em->on_dev);
+  if (!conf_range || conf_range->volume <= 0) {
+    return; // empty range: nothing to compute
+  }
+  int nthreads = (conf_range->nthreads > 0 && conf_range->nthreads <= 1024) ?
+                   conf_range->nthreads :
+                   GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_cu_nblocks_capped(conf_range->volume, nthreads, 65535);
+  gkyl_dg_calc_em_vars_limiter_cu_kernel<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
+    up->on_dev, *conf_range, em->on_dev
+  );
 }
 
 // CUDA kernel to set device pointers to em vars kernel functions
@@ -251,7 +293,13 @@ gkyl_dg_calc_em_vars_cu_dev_new(
   enum gkyl_basis_type b_type = cbasis->b_type;
   up->cdim = cdim;
   up->poly_order = poly_order;
+  up->b_type = b_type;
   up->mem_range = *mem_range;
+
+  // Select the self-contained non-RDC fast path for the hot GPU kernels: the bvar advance
+  // (calc B_i B_j, set matrices, copy solution) and div(b) for the serendipity/tensor bases
+  // covered by dg_calc_em_vars_fast_cu.cu. Everything else keeps the generic device kernels.
+  up->use_fast_cu = gkyl_dg_calc_em_vars_fast_supported(b_type, cdim, poly_order, is_ExB);
 
   // acquire pointer to wave equation object
   struct gkyl_wv_eqn *eqn = gkyl_wv_eqn_acquire(wv_eqn);
@@ -295,7 +343,9 @@ gkyl_dg_calc_em_vars_cu_dev_new(
     (struct gkyl_dg_calc_em_vars *)gkyl_cu_malloc(sizeof(gkyl_dg_calc_em_vars));
   gkyl_cu_memcpy(up_cu, up, sizeof(gkyl_dg_calc_em_vars), GKYL_CU_MEMCPY_H2D);
 
-  dg_calc_em_vars_set_cu_dev_ptrs<<<1, 1>>>(up_cu, b_type, cdim, poly_order, is_ExB);
+  dg_calc_em_vars_set_cu_dev_ptrs<<<1, 1, 0, gkyl_cu_active_stream()>>>(
+    up_cu, b_type, cdim, poly_order, is_ExB
+  );
 
   // set parent on_dev pointer
   up->on_dev = up_cu;

@@ -1,4 +1,7 @@
 #include <assert.h>
+#include <gkyl_gk_collisionless_fused_1x2v_priv.h>
+#include <gkyl_gk_collisionless_fused_2x2v_priv.h>
+#include <gkyl_gk_collisionless_fused_3x2v_priv.h>
 #include <gkyl_gyrokinetic_priv.h>
 
 static void
@@ -58,6 +61,163 @@ gk_species_collisionless_rhs_enabled(
   gkcls->fdot_scaling(app, species, gkcls, rhs, species->cflrate, &species->local);
 
   app->stat.species_collisionless_tm += gkyl_time_diff_now_sec(wst);
+}
+
+void
+gk_species_collisionless_rhs_fused_3x2v(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
+  const struct gkyl_array *fin, struct gkyl_array *rhs, bool overwrite_rhs, bool overwrite_cflrate
+)
+{
+#ifdef GKYL_HAVE_CUDA
+  struct timespec wst = gkyl_wall_clock();
+  int pdim = app->cdim + species->info.vdim;
+  struct gkyl_gk_collisionless_fused_3x2v_inp inp = {
+    .phase_grid = species->grid,
+    .conf_range = app->local,
+    .phase_range = species->local,
+    .conf_ext_range = app->local_ext,
+    .phase_ext_range = species->local_ext,
+    .charge = species->info.charge,
+    .mass = species->info.mass,
+    .scale_fac = gkcls->scale_fac,
+    .collless_type = gkcls->collisionless_id,
+    .overwrite_rhs = overwrite_rhs,
+    .overwrite_cflrate = overwrite_cflrate,
+    .gk_geom = app->gk_geom,
+    .dg_geom = app->dg_geom,
+    .gk_dg_geom = app->gk_dg_geom,
+    .vel_map = species->vel_map,
+  };
+  for (int d = 0; d < 3; ++d) {
+    inp.zero_flux_lo[d] = gkcls->is_zero_flux[d];
+    inp.zero_flux_up[d] = gkcls->is_zero_flux[d + pdim];
+  }
+  gkyl_gk_collisionless_fused_3x2v_advance_cu(&inp, species->gyro_phi, fin, species->cflrate, rhs);
+  app->stat.species_collisionless_tm += gkyl_time_diff_now_sec(wst);
+#else
+  (void)app;
+  (void)species;
+  (void)gkcls;
+  (void)fin;
+  (void)rhs;
+  (void)overwrite_rhs;
+  (void)overwrite_cflrate;
+  assert(false);
+#endif
+}
+
+static void
+gk_species_collisionless_rhs_fused_3x2v_accum(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
+  const struct gkyl_array *fin, struct gkyl_array *rhs
+)
+{
+  gk_species_collisionless_rhs_fused_3x2v(app, species, gkcls, fin, rhs, false, false);
+}
+
+void
+gk_species_collisionless_rhs_fused_1x2v(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
+  const struct gkyl_array *fin, struct gkyl_array *rhs, bool overwrite_rhs, bool overwrite_cflrate
+)
+{
+#ifdef GKYL_HAVE_CUDA
+  struct timespec wst = gkyl_wall_clock();
+  int pdim = app->cdim + species->info.vdim;
+  struct gkyl_gk_collisionless_fused_1x2v_inp inp = {
+    .phase_grid = species->grid,
+    .conf_range = app->local,
+    .phase_range = species->local,
+    .conf_ext_range = app->local_ext,
+    .phase_ext_range = species->local_ext,
+    .charge = species->info.charge,
+    .mass = species->info.mass,
+    .scale_fac = gkcls->scale_fac,
+    .collless_type = gkcls->collisionless_id,
+    .zero_flux_lo = gkcls->is_zero_flux[0],
+    .zero_flux_up = gkcls->is_zero_flux[pdim],
+    .overwrite_rhs = overwrite_rhs,
+    .overwrite_cflrate = overwrite_cflrate,
+    .gk_geom = app->gk_geom,
+    .dg_geom = app->dg_geom,
+    .gk_dg_geom = app->gk_dg_geom,
+    .vel_map = species->vel_map,
+  };
+  gkyl_gk_collisionless_fused_1x2v_advance_cu(&inp, species->gyro_phi, fin, species->cflrate, rhs);
+  app->stat.species_collisionless_tm += gkyl_time_diff_now_sec(wst);
+#else
+  (void)app;
+  (void)species;
+  (void)gkcls;
+  (void)fin;
+  (void)rhs;
+  (void)overwrite_rhs;
+  (void)overwrite_cflrate;
+  assert(false);
+#endif
+}
+
+static void
+gk_species_collisionless_rhs_fused_1x2v_accum(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
+  const struct gkyl_array *fin, struct gkyl_array *rhs
+)
+{
+  gk_species_collisionless_rhs_fused_1x2v(app, species, gkcls, fin, rhs, false, false);
+}
+
+void
+gk_species_collisionless_rhs_fused_2x2v(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
+  const struct gkyl_array *fin, struct gkyl_array *rhs, bool overwrite_rhs, bool overwrite_cflrate
+)
+{
+#ifdef GKYL_HAVE_CUDA
+  struct timespec wst = gkyl_wall_clock();
+  struct gkyl_gk_collisionless_fused_2x2v_inp inp = {
+    .phase_grid = species->grid,
+    .conf_range = app->local,
+    .phase_range = species->local,
+    .conf_ext_range = app->local_ext,
+    .phase_ext_range = species->local_ext,
+    .charge = species->info.charge,
+    .mass = species->info.mass,
+    .scale_fac = gkcls->scale_fac,
+    .collless_type = gkcls->collisionless_id,
+    .overwrite_rhs = overwrite_rhs,
+    .overwrite_cflrate = overwrite_cflrate,
+    .cfl_buf = gkcls->fused_2x2v_cfl_buf,
+    .gk_geom = app->gk_geom,
+    .dg_geom = app->dg_geom,
+    .gk_dg_geom = app->gk_dg_geom,
+    .vel_map = species->vel_map,
+  };
+  for (int d = 0; d < 2; ++d) {
+    inp.zero_flux_lo[d] = gkcls->is_zero_flux[d];
+    inp.zero_flux_up[d] = gkcls->is_zero_flux[d + 4];
+  }
+  gkyl_gk_collisionless_fused_2x2v_advance_cu(&inp, species->gyro_phi, fin, species->cflrate, rhs);
+  app->stat.species_collisionless_tm += gkyl_time_diff_now_sec(wst);
+#else
+  (void)app;
+  (void)species;
+  (void)gkcls;
+  (void)fin;
+  (void)rhs;
+  (void)overwrite_rhs;
+  (void)overwrite_cflrate;
+  assert(false);
+#endif
+}
+
+static void
+gk_species_collisionless_rhs_fused_2x2v_accum(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
+  const struct gkyl_array *fin, struct gkyl_array *rhs
+)
+{
+  gk_species_collisionless_rhs_fused_2x2v(app, species, gkcls, fin, rhs, false, false);
 }
 
 static void
@@ -246,6 +406,13 @@ gk_species_collisionless_init(
 {
   gkcls->collisionless_id = gks->info.collisionless.type;
   gkcls->write_diagnostics = gks->info.collisionless.write_diagnostics;
+  gkcls->use_fused_3x2v = false;
+  gkcls->use_fused_1x2v = false;
+  gkcls->use_fused_2x2v = false;
+  gkcls->fused_2x2v_cfl_buf = NULL;
+  for (int i = 0; i < 2 * GKYL_MAX_DIM; ++i) {
+    gkcls->is_zero_flux[i] = false;
+  }
 
   gkcls->write_diags_func = gk_species_collisionless_write_diags_disabled;
   gkcls->flux_func = gk_species_collisionless_flux_disabled;
@@ -290,6 +457,52 @@ gk_species_collisionless_init(
 
     if (gkcls->collisionless_id == GKYL_GK_COLLISIONLESS_PASSIVE) {
       gk_species_collisionless_init_passive(app, gks, gkcls, is_zero_flux, bctype_conf, &surf_basis);
+    } else if (gkyl_gk_collisionless_fused_3x2v_supported(
+                 &app->basis, &gks->basis, &gks->local, gkcls->collisionless_id, bctype_conf,
+                 is_zero_flux, gkcls->write_diagnostics, app->use_gpu
+               )) {
+      gkcls->use_fused_3x2v = true;
+      for (int i = 0; i < 2 * GKYL_MAX_DIM; ++i) {
+        gkcls->is_zero_flux[i] = is_zero_flux[i];
+      }
+      gkcls->flux_surf = NULL;
+      gkcls->apar = NULL;
+      gkcls->apardot = NULL;
+      gkcls->surf_flux_op = NULL;
+      gkcls->slvr = NULL;
+      gkcls->flux_func = gk_species_collisionless_flux_disabled;
+      gkcls->rhs_func = gk_species_collisionless_rhs_fused_3x2v_accum;
+    } else if (gkyl_gk_collisionless_fused_1x2v_supported(
+                 &app->basis, &gks->basis, &gks->local, gkcls->collisionless_id, bctype_conf,
+                 is_zero_flux, gkcls->write_diagnostics, app->use_gpu
+               )) {
+      gkcls->use_fused_1x2v = true;
+      for (int i = 0; i < 2 * GKYL_MAX_DIM; ++i) {
+        gkcls->is_zero_flux[i] = is_zero_flux[i];
+      }
+      gkcls->flux_surf = NULL;
+      gkcls->apar = NULL;
+      gkcls->apardot = NULL;
+      gkcls->surf_flux_op = NULL;
+      gkcls->slvr = NULL;
+      gkcls->flux_func = gk_species_collisionless_flux_disabled;
+      gkcls->rhs_func = gk_species_collisionless_rhs_fused_1x2v_accum;
+    } else if (gkyl_gk_collisionless_fused_2x2v_supported(
+                 &app->basis, &gks->basis, &gks->local, gkcls->collisionless_id, bctype_conf,
+                 is_zero_flux, gkcls->write_diagnostics, app->use_gpu
+               )) {
+      gkcls->use_fused_2x2v = true;
+      for (int i = 0; i < 2 * GKYL_MAX_DIM; ++i) {
+        gkcls->is_zero_flux[i] = is_zero_flux[i];
+      }
+      gkcls->flux_surf = NULL;
+      gkcls->fused_2x2v_cfl_buf = mkarr(app->use_gpu, 1, gks->local_ext.volume);
+      gkcls->apar = NULL;
+      gkcls->apardot = NULL;
+      gkcls->surf_flux_op = NULL;
+      gkcls->slvr = NULL;
+      gkcls->flux_func = gk_species_collisionless_flux_disabled;
+      gkcls->rhs_func = gk_species_collisionless_rhs_fused_2x2v_accum;
     } else {
       // Allocate arrays to store surface phase space flux.
       gkcls->flux_surf = mkarr(
@@ -375,14 +588,19 @@ gk_species_collisionless_release(
 )
 {
   if (gkcls->collisionless_id) {
-    gkyl_array_release(gkcls->flux_surf);
+    if (gkcls->flux_surf) {
+      gkyl_array_release(gkcls->flux_surf);
+    }
+    if (gkcls->fused_2x2v_cfl_buf) {
+      gkyl_array_release(gkcls->fused_2x2v_cfl_buf);
+    }
 
     if (gkcls->collisionless_id == GKYL_GK_COLLISIONLESS_PASSIVE) {
       gkyl_array_release(gkcls->passive_speeds);
       gkyl_array_release(gkcls->passive_speeds_ho);
       gkyl_gk_collisionless_passive_flux_release(gkcls->passive_surf_flux_op);
       gkyl_dg_updater_gyrokinetic_passive_release(gkcls->passive_slvr);
-    } else {
+    } else if (!gkcls->use_fused_3x2v && !gkcls->use_fused_1x2v && !gkcls->use_fused_2x2v) {
       gkyl_array_release(gkcls->apar);
       gkyl_array_release(gkcls->apardot);
       gkyl_gk_collisionless_flux_release(gkcls->surf_flux_op);

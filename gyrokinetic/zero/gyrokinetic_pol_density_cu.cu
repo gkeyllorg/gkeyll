@@ -1,6 +1,7 @@
 /* -*- c++ -*- */
 
 extern "C" {
+#include <gkyl_alloc.h>
 #include <gkyl_gyrokinetic_pol_density.h>
 #include <gkyl_gyrokinetic_pol_density_priv.h>
 }
@@ -55,6 +56,35 @@ gkyl_gyrokinetic_pol_density_advance_cu_ker(
   }
 }
 
+template <int CDIM>
+__global__ static void
+gkyl_gyrokinetic_pol_density_advance_ser_p1_cu_ker(
+  const struct gkyl_rect_grid grid, const struct gkyl_range conf_range,
+  const struct gkyl_array *GKYL_RESTRICT pol_weight, const struct gkyl_array *GKYL_RESTRICT phi,
+  struct gkyl_array *GKYL_RESTRICT npol
+)
+{
+  int cidx[GKYL_MAX_CDIM];
+
+  for (unsigned long tid = threadIdx.x + blockIdx.x * blockDim.x; tid < conf_range.volume;
+       tid += blockDim.x * gridDim.x) {
+    gkyl_sub_range_inv_idx(&conf_range, tid, cidx);
+
+    long linidx = gkyl_range_idx(&conf_range, cidx);
+    const double *pol_weight_d = (const double *)gkyl_array_cfetch(pol_weight, linidx);
+    const double *phi_d = (const double *)gkyl_array_cfetch(phi, linidx);
+    double *npol_d = (double *)gkyl_array_fetch(npol, linidx);
+
+    if (CDIM == 1) {
+      gkyl_gyrokinetic_pol_density_1x_ser_p1(grid.dx, pol_weight_d, phi_d, npol_d);
+    } else if (CDIM == 2) {
+      gkyl_gyrokinetic_pol_density_2x_ser_p1(grid.dx, pol_weight_d, phi_d, npol_d);
+    } else {
+      gkyl_gyrokinetic_pol_density_3x_ser_p1(grid.dx, pol_weight_d, phi_d, npol_d);
+    }
+  }
+}
+
 void
 gkyl_gyrokinetic_pol_density_advance_cu(
   gkyl_gyrokinetic_pol_density *up, const struct gkyl_range *conf_rng,
@@ -64,7 +94,29 @@ gkyl_gyrokinetic_pol_density_advance_cu(
 {
   int nblocks = conf_rng->nblocks, nthreads = conf_rng->nthreads;
 
-  gkyl_gyrokinetic_pol_density_advance_cu_ker<<<nblocks, nthreads>>>(
+  if (up->b_type == GKYL_BASIS_MODAL_SERENDIPITY && up->poly_order == 1) {
+    if (up->cdim == 1) {
+      gkyl_gyrokinetic_pol_density_advance_ser_p1_cu_ker<1>
+        <<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
+          up->grid, *conf_rng, pol_weight->on_dev, phi->on_dev, npol->on_dev
+        );
+      return;
+    } else if (up->cdim == 2) {
+      gkyl_gyrokinetic_pol_density_advance_ser_p1_cu_ker<2>
+        <<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
+          up->grid, *conf_rng, pol_weight->on_dev, phi->on_dev, npol->on_dev
+        );
+      return;
+    } else if (up->cdim == 3) {
+      gkyl_gyrokinetic_pol_density_advance_ser_p1_cu_ker<3>
+        <<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
+          up->grid, *conf_rng, pol_weight->on_dev, phi->on_dev, npol->on_dev
+        );
+      return;
+    }
+  }
+
+  gkyl_gyrokinetic_pol_density_advance_cu_ker<<<nblocks, nthreads, 0, gkyl_cu_active_stream()>>>(
     up->kernels, up->grid, *conf_rng, pol_weight->on_dev, phi->on_dev, npol->on_dev
   );
 }

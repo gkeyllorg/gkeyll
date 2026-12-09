@@ -241,8 +241,110 @@ test_prim_vars_combined()
   gkyl_array_release(m);
 }
 
+#ifdef GKYL_HAVE_CUDA
+static void
+check_neut_prim_parity_dev(int dim, int poly_order, bool is_integrated)
+{
+  double lo[2] = {0.0, 0.0}, up[2] = {2.0, 1.5};
+  int cells[2] = {4, 3}, ghost[2] = {1, 1};
+  struct gkyl_rect_grid grid;
+  struct gkyl_range local, local_ext;
+  gkyl_rect_grid_init(&grid, dim, lo, up, cells);
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, dim, poly_order);
+  int nb = basis.num_basis;
+  double fac = pow(sqrt(2.0), dim);
+
+  struct gkyl_array *m_ho = gkyl_array_new(GKYL_DOUBLE, 5 * nb, local_ext.volume);
+  struct gkyl_array *m_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, 5 * nb, local_ext.volume);
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, &local_ext);
+  while (gkyl_range_iter_next(&it)) {
+    long loc = gkyl_range_idx(&local_ext, it.idx);
+    double *mp = gkyl_array_fetch(m_ho, loc);
+    double rho = 2.0 + 0.1 * sin(0.5 * (loc + 1));
+    double ux = 0.6, uy = -0.4, uz = 0.3, p = 3.5;
+    double vals[5] = {
+      rho, rho * ux, rho * uy, rho * uz,
+      p / (5.0 / 3.0 - 1.0) + 0.5 * rho * (ux * ux + uy * uy + uz * uz)
+    };
+    for (int c = 0; c < 5; ++c) {
+      for (int k = 0; k < nb; ++k) {
+        mp[c * nb + k] = (k == 0 ? vals[c] * fac : 0.02 * sin(0.3 * (loc + 1) + c + k));
+      }
+    }
+  }
+  gkyl_array_copy(m_dev, m_ho);
+
+  const enum gkyl_gk_neut_fluid_prim_vars_type types[] = {
+    GKYL_GK_NEUT_FLUID_PRIM_VARS_UDRIFT, GKYL_GK_NEUT_FLUID_PRIM_VARS_PRESSURE,
+    GKYL_GK_NEUT_FLUID_PRIM_VARS_TEMP, GKYL_GK_NEUT_FLUID_PRIM_VARS_FLOW_ENERGY,
+    GKYL_GK_NEUT_FLUID_PRIM_VARS_LTE
+  };
+  typedef void (*adv_fn_t)(
+    struct gkyl_gk_neut_fluid_prim_vars *, const struct gkyl_array *, struct gkyl_array *, int
+  );
+  const adv_fn_t adv_fns[] = {
+    gkyl_gk_neut_fluid_prim_vars_udrift_advance, gkyl_gk_neut_fluid_prim_vars_pressure_advance,
+    gkyl_gk_neut_fluid_prim_vars_temp_advance, gkyl_gk_neut_fluid_prim_vars_flow_energy_advance,
+    gkyl_gk_neut_fluid_prim_vars_lte_advance
+  };
+  const int ncomps[] = {3, 1, 1, 1, 5};
+  for (size_t ti = 0; ti < 5; ++ti) {
+    // Upstream 1x ser p=2 temp and udrift_temp kernels leave A_temp zeroed.
+    if (poly_order > 1 && (ti == 2 || ti == 4)) {
+      continue;
+    }
+    int nc = ncomps[ti] * (is_integrated ? 1 : nb);
+    struct gkyl_array *out_ho = gkyl_array_new(GKYL_DOUBLE, nc, local_ext.volume);
+    struct gkyl_array *out_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, nc, local_ext.volume);
+    struct gkyl_array *out_cmp = gkyl_array_new(GKYL_DOUBLE, nc, local_ext.volume);
+    gkyl_array_clear(out_ho, 0.0);
+    gkyl_array_clear(out_dev, 0.0);
+    struct gkyl_gk_neut_fluid_prim_vars *up_ho = gkyl_gk_neut_fluid_prim_vars_new(
+      5.0 / 3.0, 2.0, &basis, &grid, &local, types[ti], is_integrated, false
+    );
+    struct gkyl_gk_neut_fluid_prim_vars *up_dev = gkyl_gk_neut_fluid_prim_vars_new(
+      5.0 / 3.0, 2.0, &basis, &grid, &local, types[ti], is_integrated, true
+    );
+    adv_fns[ti](up_ho, m_ho, out_ho, 0);
+    adv_fns[ti](up_dev, m_dev, out_dev, 0);
+    gkyl_array_copy(out_cmp, out_dev);
+    gkyl_range_iter_init(&it, &local);
+    while (gkyl_range_iter_next(&it)) {
+      long loc = gkyl_range_idx(&local, it.idx);
+      const double *hv = gkyl_array_cfetch(out_ho, loc), *dv = gkyl_array_cfetch(out_cmp, loc);
+      for (int k = 0; k < nc; ++k) {
+        TEST_CHECK(fabs(hv[k] - dv[k]) <= 1e-11 * fmax(1.0, fabs(hv[k])));
+      }
+    }
+    gkyl_gk_neut_fluid_prim_vars_release(up_ho);
+    gkyl_gk_neut_fluid_prim_vars_release(up_dev);
+    gkyl_array_release(out_ho);
+    gkyl_array_release(out_dev);
+    gkyl_array_release(out_cmp);
+  }
+  gkyl_array_release(m_ho);
+  gkyl_array_release(m_dev);
+}
+
+void
+test_prim_vars_dev(void)
+{
+  check_neut_prim_parity_dev(1, 1, false);
+  check_neut_prim_parity_dev(1, 1, true);
+  check_neut_prim_parity_dev(1, 2, false);
+  check_neut_prim_parity_dev(2, 1, false);
+  check_neut_prim_parity_dev(2, 1, true);
+}
+#endif
+
 TEST_LIST = {
   {"prim_vars_udrift_pressure_temp", test_prim_vars_udrift_pressure_temp},
   {"prim_vars_combined", test_prim_vars_combined},
+#ifdef GKYL_HAVE_CUDA
+  {"prim_vars_dev", test_prim_vars_dev},
+#endif
   {NULL, NULL}
 };

@@ -939,6 +939,7 @@ struct gkyl_fem_poisson_perp {
   int poly_order;
   int pardir; // Parallel (z) direction.
   struct gkyl_basis basis;
+  struct gkyl_poisson_bc bcs;
   int num_cells[GKYL_MAX_CDIM];
   double dx[GKYL_MAX_CDIM];
 #ifdef GKYL_HAVE_CUDA
@@ -979,6 +980,15 @@ struct gkyl_fem_poisson_perp {
   struct gkyl_array *brhs_cu;
   struct gkyl_array
     *csr_val_idx; // Indices into the csr_val array in cudss_ops.cu, to reset the LHS matrix.
+  int lo_state_cu[PERP_DIM_MAX];
+  int up_state_cu[PERP_DIM_MAX];
+  void (*set_rhs_cu)(struct gkyl_fem_poisson_perp *up, struct gkyl_array *rhsin, double *rhs_cu);
+  void (*bias_src_cu)(struct gkyl_fem_poisson_perp *up, struct gkyl_array *rhsin, double *rhs_cu);
+  void (*get_sol_cu)(struct gkyl_fem_poisson_perp *up, struct gkyl_array *phiout, double *x_cu);
+  void (*update_lhs_cu)(
+    struct gkyl_fem_poisson_perp *up, struct gkyl_array *epsilon, struct gkyl_array *kSq_on_dev,
+    double *csr_val_cu
+  );
 #endif
 
   long *globalidx;
@@ -996,9 +1006,21 @@ struct gkyl_fem_poisson_perp {
   bias_src_func_t bias_line_src; // Function to enforce biasing in RHS source.
 };
 
-void fem_poisson_perp_choose_kernels_cu(
-  const struct gkyl_basis *basis, const struct gkyl_poisson_bc *bcs, const bool *isdirperiodic,
-  struct gkyl_fem_poisson_perp_kernels *kers
+void fem_poisson_perp_choose_kernels_cu(struct gkyl_fem_poisson_perp *up);
+
+/**
+ * Host map from each cell's local (k,l) stencil entry to its position in the batched CSR
+ * values of all perpendicular problems (paridx*nnz + position in plane paridx's
+ * triples, -1 for an entry with no nonzero), used to update the LHS on the GPU. Needs
+ * the triples (up->tri) and kernels on the host.
+ *
+ * @param up FEM poisson updater.
+ * @param share_planes Search plane 0 only and shift its positions for the other planes
+ *   when no bias line is set and all planes have plane 0's nonzero pattern (checked).
+ * @return New host array (GKYL_LONG, num_basis^2 components, epsilon's size).
+ */
+struct gkyl_array *fem_poisson_perp_csr_val_idx_ho_new(
+  struct gkyl_fem_poisson_perp *up, bool share_planes
 );
 
 static long

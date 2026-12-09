@@ -3812,9 +3812,108 @@ test_twistshift_dg_many_donors_ho(void)
   twistshift_dg_discontinuous_shift(true);
 }
 
+static void
+ws_shift_func(double t, const double *xn, double *fout, void *ctx)
+{
+  fout[0] = 0.35 + 0.15 * xn[0];
+}
+
+static void
+twistshift_dg_ws_check(bool use_gpu)
+{
+  double lo[3] = {0.0, 0.0, -1.0}, up[3] = {1.0, 2.0, 1.0};
+  int cells[3] = {3, 4, 2}, nghost[3] = {1, 1, 1};
+  struct gkyl_rect_grid grid;
+  struct gkyl_range ext, local, upd, ghost, skin;
+  gkyl_rect_grid_init(&grid, 3, lo, up, cells);
+  gkyl_create_grid_ranges(&grid, nghost, &ext, &local);
+  gkyl_skin_ghost_ranges(&skin, &ghost, 2, GKYL_LOWER_EDGE, &ext, nghost);
+  int u_lo[3] = {local.lower[0], local.lower[1], local.lower[2] - 1};
+  int u_up[3] = {local.upper[0], local.upper[1], local.upper[2] + 1};
+  gkyl_sub_range_init(&upd, &ext, u_lo, u_up);
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, 3, 1);
+
+  gkyl_twistshift_dg_ws *ws = gkyl_twistshift_dg_ws_new(use_gpu);
+  struct gkyl_twistshift_dg_inp inp = {
+    .bc_dir = 2,
+    .shift_dir = 1,
+    .shear_dir = 0,
+    .edge = GKYL_LOWER_EDGE,
+    .cdim = 3,
+    .bcdir_ext_update_r = &upd,
+    .num_ghost = nghost,
+    .basis = &basis,
+    .grid = &grid,
+    .shift_func = ws_shift_func,
+    .use_gpu = use_gpu,
+  };
+  gkyl_twistshift_dg *ref = gkyl_twistshift_dg_inew(&inp);
+  inp.workspace = ws;
+  gkyl_twistshift_dg *ts1 = gkyl_twistshift_dg_inew(&inp);
+  gkyl_twistshift_dg *ts2 = gkyl_twistshift_dg_inew(&inp);
+  TEST_CHECK(gkyl_twistshift_dg_shares_mats(ts1, ts2));
+  TEST_CHECK(gkyl_twistshift_dg_ws_num_shared_mats(ws) == 1);
+
+  struct gkyl_array *in_ho = mkarr(false, basis.num_basis, ext.volume);
+  for (long i = 0; i < ext.volume; ++i) {
+    double *d = gkyl_array_fetch(in_ho, i);
+    for (int k = 0; k < basis.num_basis; ++k) {
+      d[k] = sin(0.23 * (i + 1) + 0.17 * k);
+    }
+  }
+  struct gkyl_array *in = use_gpu ? mkarr(true, basis.num_basis, ext.volume) :
+                                    gkyl_array_acquire(in_ho);
+  struct gkyl_array *o_ref = mkarr(use_gpu, basis.num_basis, ext.volume);
+  struct gkyl_array *o_ws = mkarr(use_gpu, basis.num_basis, ext.volume);
+  struct gkyl_array *h_ref = mkarr(false, basis.num_basis, ext.volume);
+  struct gkyl_array *h_ws = mkarr(false, basis.num_basis, ext.volume);
+  if (use_gpu) {
+    gkyl_array_copy(in, in_ho);
+  }
+  gkyl_twistshift_dg_advance(ref, in, o_ref);
+  gkyl_twistshift_dg_advance(ts1, in, o_ws);
+  TEST_CHECK(gkyl_twistshift_dg_ws_capacity(ws) > 0);
+  gkyl_array_copy(h_ref, o_ref);
+  gkyl_array_copy(h_ws, o_ws);
+
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, &ghost);
+  while (gkyl_range_iter_next(&it)) {
+    long loc = gkyl_range_idx(&ghost, it.idx);
+    const double *a = gkyl_array_cfetch(h_ref, loc), *b = gkyl_array_cfetch(h_ws, loc);
+    for (int k = 0; k < basis.num_basis; ++k) {
+      TEST_CHECK(fabs(a[k] - b[k]) <= 1e-13 * fmax(1.0, fabs(a[k])));
+    }
+  }
+  struct gkyl_array *arrs[] = {h_ref, h_ws, o_ref, o_ws, in, in_ho};
+  for (size_t i = 0; i < 6; ++i) {
+    gkyl_array_release(arrs[i]);
+  }
+  gkyl_twistshift_dg_release(ts1);
+  gkyl_twistshift_dg_release(ts2);
+  gkyl_twistshift_dg_release(ref);
+  gkyl_twistshift_dg_ws_release(ws);
+}
+
+void
+test_twistshift_dg_ws_ho(void)
+{
+  twistshift_dg_ws_check(false);
+}
+
+#ifdef GKYL_HAVE_CUDA
+void
+test_twistshift_dg_ws_dev(void)
+{
+  twistshift_dg_ws_check(true);
+}
+#endif
+
 TEST_LIST = {
   {"test_twistshift_dg_discontinuous_shift_ho", test_twistshift_dg_discontinuous_shift_ho},
   {"test_twistshift_dg_many_donors_ho", test_twistshift_dg_many_donors_ho},
+  {"test_twistshift_dg_ws_ho", test_twistshift_dg_ws_ho},
   {"test_twistshift_dg_3x_fig6_ho", test_twistshift_dg_3x_fig6_ho},
   {"test_twistshift_dg_3x_fig11_ho", test_twistshift_dg_3x_fig11_ho},
   {"test_twistshift_dg_3x_fig14_ho", test_twistshift_dg_3x_fig14_ho},
@@ -3822,6 +3921,7 @@ TEST_LIST = {
   {"test_twistshift_dg_3x2v_fig6_ho", test_twistshift_dg_3x2v_fig6_ho},
   {"test_twistshift_dg_3x2v_fig11_ho", test_twistshift_dg_3x2v_fig11_ho},
 #ifdef GKYL_HAVE_CUDA
+  {"test_twistshift_dg_ws_dev", test_twistshift_dg_ws_dev},
   {"test_twistshift_dg_3x_fig6_dev", test_twistshift_dg_3x_fig6_dev},
   {"test_twistshift_dg_3x_fig11_dev", test_twistshift_dg_3x_fig11_dev},
   {"test_twistshift_dg_3x_fig14_dev", test_twistshift_dg_3x_fig14_dev},

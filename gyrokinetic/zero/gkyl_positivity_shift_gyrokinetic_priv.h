@@ -73,6 +73,9 @@ struct gkyl_positivity_shift_gyrokinetic_kernels {
 // Primary struct in this updater.
 struct gkyl_positivity_shift_gyrokinetic {
   int num_cbasis; // Number of conf-space basis monomials.
+  struct gkyl_basis cbasis; // Configuration-space basis.
+  struct gkyl_basis pbasis; // Phase-space basis.
+  enum gkyl_positivity_shift_type shift_type; // Shift algorithm variant.
   struct gkyl_rect_grid grid; // Phase-space grid.
   double mass; // Species mass.
   double *ffloor; // Minimum f to shift distribution to when it's <0.
@@ -87,6 +90,28 @@ struct gkyl_positivity_shift_gyrokinetic {
   double *max_buffer_dev; // Per-configuration-cell maxima for the deterministic GPU path.
 #endif
 };
+
+static inline bool
+pos_shift_gk_is_direct_p1(
+  struct gkyl_basis cbasis, struct gkyl_basis pbasis, enum gkyl_positivity_shift_type shift_type
+)
+{
+#ifdef GKYL_DETERMINISTIC_REDUCTIONS_GPU
+  return false;
+#endif
+  if (shift_type != GKYL_POSITIVITY_SHIFT_TYPE_SHIFT_ONLY) {
+    return false;
+  }
+  if (cbasis.b_type != GKYL_BASIS_MODAL_SERENDIPITY || cbasis.poly_order != 1 ||
+      pbasis.poly_order != 1) {
+    return false;
+  }
+  if (pbasis.b_type != GKYL_BASIS_MODAL_GKHYBRID && pbasis.b_type != GKYL_BASIS_MODAL_SERENDIPITY) {
+    return false;
+  }
+  return (cbasis.ndim == 1 && (pbasis.ndim == 2 || pbasis.ndim == 3)) ||
+         (cbasis.ndim == 2 && pbasis.ndim == 4) || (cbasis.ndim == 3 && pbasis.ndim == 5);
+}
 
 #ifdef GKYL_HAVE_CUDA
 // Declaration of cuda device functions.
@@ -108,6 +133,18 @@ void gkyl_positivity_shift_gyrokinetic_quasineutrality_scale_cu(
   const struct gkyl_array *GKYL_RESTRICT delta_m0s_tot,
   const struct gkyl_array *GKYL_RESTRICT delta_m0r, const struct gkyl_array *GKYL_RESTRICT m0s,
   struct gkyl_array *GKYL_RESTRICT fs
+);
+
+// Self-contained non-RDC fast path for 2x2v and 3x2v gkhyb p1 shift-only
+// (positivity_shift_gyrokinetic_fast_cu.cu). Reports whether the updater
+// configuration has a fast path and runs the three stock passes (shift,
+// rescale, m0 fix) with direct canonical kernels.
+bool gkyl_positivity_shift_gyrokinetic_has_fast_cu(const struct gkyl_positivity_shift_gyrokinetic *up
+);
+bool gkyl_positivity_shift_gyrokinetic_advance_fast_cu(
+  gkyl_positivity_shift_gyrokinetic *up, const struct gkyl_range *conf_rng,
+  const struct gkyl_range *phase_rng, struct gkyl_array *GKYL_RESTRICT distf,
+  struct gkyl_array *GKYL_RESTRICT m0, struct gkyl_array *GKYL_RESTRICT delta_m0
 );
 #endif
 

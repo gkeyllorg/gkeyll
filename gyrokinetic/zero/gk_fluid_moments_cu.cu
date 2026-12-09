@@ -1,4 +1,5 @@
 extern "C" {
+#include <gkyl_alloc.h>
 #include <gkyl_gk_fluid_moments_priv.h>
 }
 
@@ -26,7 +27,8 @@ gkyl_gk_fluid_moments_final_integrate_cu(
   const struct gkyl_gk_fluid_moments *up, const struct gkyl_range *range, struct gkyl_array *out
 )
 {
-  gk_fluid_moments_final_integrate_kernel<<<range->nblocks, range->nthreads>>>(
+  gk_fluid_moments_final_integrate_kernel<<<
+    range->nblocks, range->nthreads, 0, gkyl_cu_active_stream()>>>(
     up->basis.num_basis, up->num_mom_out, up->volnorm_fac, *range, up->result->on_dev, out->on_dev
   );
 }

@@ -14,6 +14,10 @@
 #include <math.h>
 #include <stdio.h>
 
+#ifdef GKYL_HAVE_CUDA
+#include <cuda_runtime.h>
+#endif
+
 // Allocate cu_dev array
 static struct gkyl_array *
 mkarr(long nc, long size, bool use_gpu)
@@ -698,7 +702,7 @@ test_cross_prim_moms_bgk_1x2v_p1_ho()
 // Check conservation independently of the cross-temperature formula. The rates
 // satisfy m_s*n_s*nu_sr = m_r*n_r*nu_rs, as required for pairwise exchange.
 static void
-run_pair_conservation(int cdim, int vdim)
+run_pair_conservation(int cdim, int vdim, bool use_gpu)
 {
   struct gkyl_basis basis;
   gkyl_cart_modal_serendip(&basis, cdim, 1);
@@ -711,25 +715,39 @@ run_pair_conservation(int cdim, int vdim)
   double fac = pow(sqrt(2.0), cdim);
   int vdim_phys = vdim == 1 ? 1 : 3;
 
+  struct gkyl_array *moms_ho[2], *cross_ho[2];
   struct gkyl_array *moms[2], *cross[2];
   for (int i = 0; i < 2; ++i) {
-    moms[i] = mkarr(3 * nb, 1, false);
-    cross[i] = mkarr(3 * nb, 1, false);
+    moms_ho[i] = mkarr(3 * nb, 1, false);
+    cross_ho[i] = mkarr(3 * nb, 1, false);
+    if (use_gpu) {
+      moms[i] = mkarr(3 * nb, 1, true);
+      cross[i] = mkarr(3 * nb, 1, true);
+      TEST_CHECK(gkyl_array_is_cu_dev(moms[i]));
+      TEST_CHECK(gkyl_array_is_cu_dev(cross[i]));
+    } else {
+      moms[i] = moms_ho[i];
+      cross[i] = cross_ho[i];
+    }
   }
 
   gkyl_gyrokinetic_cross_prim_moms_bgk *calc =
-    gkyl_gyrokinetic_cross_prim_moms_bgk_new_with_vdim(&basis, vdim, false);
+    gkyl_gyrokinetic_cross_prim_moms_bgk_new_with_vdim(&basis, vdim, use_gpu);
 
   for (int mass_ratio = 1; mass_ratio <= 4; mass_ratio += 3) {
     double mass[] = {1.0, mass_ratio};
     double den[] = {2.0, 3.0}, upar[] = {-0.5, 1.0}, vtsq[] = {10.0, 10.0 / mass_ratio};
 
     for (int i = 0; i < 2; ++i) {
-      gkyl_array_clear(moms[i], 0.0);
-      double *data = gkyl_array_fetch(moms[i], 0);
+      gkyl_array_clear(moms_ho[i], 0.0);
+      double *data = gkyl_array_fetch(moms_ho[i], 0);
       data[0] = fac * den[i];
       data[nb] = fac * upar[i];
       data[2 * nb] = fac * vtsq[i];
+      if (use_gpu) {
+        gkyl_array_copy(moms[i], moms_ho[i]);
+        gkyl_array_clear(cross[i], 0.0);
+      }
     }
 
     for (int delta = 1; delta <= 2; ++delta) {
@@ -740,8 +758,15 @@ run_pair_conservation(int cdim, int vdim)
         gkyl_gyrokinetic_cross_prim_moms_bgk_advance(
           calc, &range, delta, 1.0, mass[i], moms[i], mass[other], moms[other], cross[i]
         );
+#ifdef GKYL_HAVE_CUDA
+        if (use_gpu) {
+          TEST_CHECK(cudaGetLastError() == cudaSuccess);
+          TEST_CHECK(cudaDeviceSynchronize() == cudaSuccess);
+          gkyl_array_copy(cross_ho[i], cross[i]);
+        }
+#endif
 
-        const double *out = gkyl_array_cfetch(cross[i], 0);
+        const double *out = gkyl_array_cfetch(cross_ho[i], 0);
         double n_cross = out[0] / fac;
         double u_cross = out[nb] / fac, vt_cross = out[2 * nb] / fac;
         double nu = 1.0 / (mass[i] * den[i]);
@@ -761,30 +786,49 @@ run_pair_conservation(int cdim, int vdim)
       TEST_CHECK(fabs(momentum_rate) < 1e-13);
       TEST_CHECK(fabs(energy_rate) < 1e-13);
       TEST_MSG(
-        "%dx%dv mass ratio=%d delta=%d: momentum=%g energy=%g", cdim, vdim, mass_ratio, delta,
-        momentum_rate, energy_rate
+        "%dx%dv (use_gpu=%d) mass ratio=%d delta=%d: momentum=%g energy=%g", cdim, vdim,
+        (int)use_gpu, mass_ratio, delta, momentum_rate, energy_rate
       );
     }
   }
 
   gkyl_gyrokinetic_cross_prim_moms_bgk_release(calc);
   for (int i = 0; i < 2; ++i) {
-    gkyl_array_release(moms[i]);
-    gkyl_array_release(cross[i]);
+    if (use_gpu) {
+      gkyl_array_release(moms[i]);
+      gkyl_array_release(cross[i]);
+    }
+    gkyl_array_release(moms_ho[i]);
+    gkyl_array_release(cross_ho[i]);
   }
 }
 
 static void
 test_pair_conservation(void)
 {
-  run_pair_conservation(1, 1);
+  run_pair_conservation(1, 1, false);
   for (int cdim = 1; cdim <= 3; ++cdim) {
-    run_pair_conservation(cdim, 2);
+    run_pair_conservation(cdim, 2, false);
   }
 }
 
+#ifdef GKYL_HAVE_CUDA
+static void
+test_cross_prim_moms_bgk_pair_conservation_dev(void)
+{
+  run_pair_conservation(1, 1, true);
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    run_pair_conservation(cdim, 2, true);
+  }
+}
+#endif
+
 TEST_LIST = {
   {"pair_conservation", test_pair_conservation},
+#ifdef GKYL_HAVE_CUDA
+  {"test_cross_prim_moms_bgk_pair_conservation_dev", test_cross_prim_moms_bgk_pair_conservation_dev
+  },
+#endif
   {"test_cross_prim_moms_bgk_1x1v_p1_ho", test_cross_prim_moms_bgk_1x1v_p1_ho},
   {"test_cross_prim_moms_bgk_1x2v_p1_ho", test_cross_prim_moms_bgk_1x2v_p1_ho},
   {"equal_1x1v_p1", test_equal_1x1v_p1},

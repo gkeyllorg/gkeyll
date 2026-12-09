@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include <acutest.h>
+#include <string.h>
 #include <gkyl_array.h>
 #include <gkyl_array_rio.h>
 #include <gkyl_array_ops.h>
@@ -800,8 +801,87 @@ test_mapc2p_partitions(void)
   gkyl_position_map_release(pmap);
 }
 
+static bool
+arrays_bitwise_equal(const struct gkyl_array *a, const struct gkyl_array *b)
+{
+  return a->ncomp == b->ncomp && a->size == b->size &&
+         0 == memcmp(a->data, b->data, a->esznc * a->size);
+}
+
+// Threaded node evaluation (mapc2p_thread_safe) gives the serial geometry bit for bit,
+// whatever the number of threads (including more threads than alpha nodes), and with a
+// constant-dB position map (built by the code) it stays serial.
+static void
+test_mapc2p_threads(void)
+{
+  struct gkyl_rect_grid grid;
+  double pi = M_PI;
+  gkyl_rect_grid_init(
+    &grid, 3, (double[]){0.1, -0.4, -pi + 1e-14}, (double[]){0.2, 0.4, pi - 1e-14}, (int[]){4, 5, 8}
+  );
+  struct gkyl_range global, global_ext;
+  gkyl_create_grid_ranges(&grid, (int[]){1, 1, 1}, &global_ext, &global);
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, 3, 1);
+  struct quadratic_map_ctx maps[] = {{0.02, 0.8, 0.2}, {0.05, 0.8, 0.2}, {0.0, 0.7, 0.03}};
+  struct gkyl_position_map_inp map_inp = {
+    .id = GKYL_PMAP_USER_INPUT,
+    .maps = {quadratic_map, quadratic_map, quadratic_map},
+    .map_derivs = {quadratic_map_deriv, quadratic_map_deriv, quadratic_map_deriv},
+    .ctxs = {&maps[0], &maps[1], &maps[2]},
+  };
+  struct gkyl_position_map *pmap =
+    gkyl_position_map_new(map_inp, grid, global, global_ext, global, global_ext, basis);
+  struct gkyl_gk_geometry_inp inp = {
+    .geometry_id = GKYL_GEOMETRY_MAPC2P,
+    .mapc2p = curved_cartesian_map,
+    .bfield_func = curved_field,
+    .calc_deltats_mapc2p = true,
+    .position_map = pmap,
+  };
+  inp.grid = inp.geo_grid = grid;
+  inp.basis = inp.geo_basis = basis;
+  inp.global = inp.local = inp.geo_global = inp.geo_local = global;
+  inp.global_ext = inp.local_ext = inp.geo_global_ext = inp.geo_local_ext = global_ext;
+  struct gk_geometry *serial = gkyl_gk_geometry_mapc2p_new(&inp);
+
+  int num_threads[] = {2, 3, 64, 0};
+  for (int n = 0; n < 4; ++n) {
+    inp.mapc2p_thread_safe = true;
+    inp.mapc2p_num_threads = num_threads[n];
+    struct gk_geometry *thr = gkyl_gk_geometry_mapc2p_new(&inp);
+    const struct gkyl_array *s_arr[] = {
+      serial->geo_corn.mc2p_nodal,   serial->geo_corn.mc2nu_pos_nodal, serial->geo_corn.bmag,
+      serial->geo_int.mc2p_nodal_fd, serial->geo_int.b_i_nodal_fd,     serial->geo_int.bmag_nodal,
+      serial->geo_int.g_ij,          serial->geo_int.jacobgeo,         serial->geo_int.bcart
+    };
+    const struct gkyl_array *t_arr[] = {thr->geo_corn.mc2p_nodal,  thr->geo_corn.mc2nu_pos_nodal,
+                                        thr->geo_corn.bmag,        thr->geo_int.mc2p_nodal_fd,
+                                        thr->geo_int.b_i_nodal_fd, thr->geo_int.bmag_nodal,
+                                        thr->geo_int.g_ij,         thr->geo_int.jacobgeo,
+                                        thr->geo_int.bcart};
+    bool same = true;
+    for (int i = 0; i < 9; ++i) {
+      same = same && arrays_bitwise_equal(s_arr[i], t_arr[i]);
+    }
+    for (int d = 0; d < 3; ++d) {
+      same =
+        same &&
+        arrays_bitwise_equal(serial->geo_surf[d].mc2p_nodal_fd, thr->geo_surf[d].mc2p_nodal_fd) &&
+        arrays_bitwise_equal(serial->geo_surf[d].b_i_nodal_fd, thr->geo_surf[d].b_i_nodal_fd) &&
+        arrays_bitwise_equal(serial->geo_surf[d].jacobgeo, thr->geo_surf[d].jacobgeo) &&
+        arrays_bitwise_equal(serial->geo_surf[d].deltats_nodal, thr->geo_surf[d].deltats_nodal);
+    }
+    TEST_CHECK(same);
+    gkyl_gk_geometry_release(thr);
+  }
+  gkyl_gk_geometry_release(serial);
+  gkyl_position_map_release(pmap);
+}
+
 TEST_LIST = {
   {"mapc2p_partitions", test_mapc2p_partitions},
+  {"mapc2p_threads", test_mapc2p_threads},
   {"test_mapc2p_3x_p1_ho", test_mapc2p_3x_p1_ho},
   {"test_mapc2p_3x_p1_pmap_ho", test_mapc2p_3x_p1_pmap_ho},
   {NULL, NULL}

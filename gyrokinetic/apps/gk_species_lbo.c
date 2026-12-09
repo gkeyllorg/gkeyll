@@ -1,7 +1,10 @@
 #include <assert.h>
-#include <gkyl_gyrokinetic_priv.h>
 #include <gkyl_const.h>
+#include <gkyl_gyrokinetic_priv.h>
 #include <gkyl_prim_lbo_gyrokinetic.h>
+#ifdef GKYL_HAVE_CUDA
+#include <gkyl_gk_lbo_prep_1x2v_priv.h>
+#endif
 
 static void
 gklbo_moms_disabled(
@@ -20,6 +23,25 @@ gklbo_moms_kinetic(
 {
   struct timespec wst = gkyl_wall_clock();
 
+#ifdef GKYL_HAVE_CUDA
+  if (app->use_gpu && app->cdim == 1 && species->info.vdim == 2 &&
+      app->basis.b_type == GKYL_BASIS_MODAL_SERENDIPITY && app->basis.poly_order == 1 &&
+      species->basis.b_type == GKYL_BASIS_MODAL_GKHYBRID && species->basis.num_basis == 12) {
+    bool compute_nu_prim = !lbo->not_in_dfdt || lbo->write_diagnostics;
+    gkyl_gk_lbo_self_moms_1x2v_p1_cu(
+      species->info.mass, species->grid.dx[1], species->grid.dx[2], species->vel_map->vbounds,
+      lbo->norm_nu_self, lbo->vtsq_min, lbo->norm_nu_fac_self, compute_nu_prim, &app->local,
+      &species->local, &species->vel_map->local_vel, species->vel_map->vmap,
+      species->vel_map->vmap_prime, app->gk_geom->geo_corn.bmag, app->gk_geom->geo_int.jacobgeo,
+      fin, lbo->moms.marr, lbo->m2self, lbo->boundary_corrections, species->lte.moms.marr,
+      lbo->self_nu, lbo->nu_sum, lbo->nu_moms, lbo->nu_boundary_corrections, lbo->prim_moms,
+      lbo->nu_prim_moms
+    );
+    app->stat.species_coll_mom_tm += gkyl_time_diff_now_sec(wst);
+    return;
+  }
+#endif
+
   // Compute J*M0, J*M1, J*M2 moments and separate our M0 and M2.
   gk_species_moment_calc(app, &lbo->moms, species->local, app->local, fin);
   gkyl_array_set_offset_range(
@@ -36,11 +58,14 @@ gklbo_moms_kinetic(
 
   // Multiply moments and boundary corrections by self nu.
   for (int d = 0; d < 3; d++) {
-    gkyl_dg_mul_op(&app->basis, d, lbo->nu_moms, d, lbo->moms.marr, 0, lbo->self_nu);
+    gkyl_dg_mul_op_range(
+      &app->basis, d, lbo->nu_moms, d, lbo->moms.marr, 0, lbo->self_nu, &app->local
+    );
   }
   for (int d = 0; d < 2; d++) {
-    gkyl_dg_mul_op(
-      &app->basis, d, lbo->nu_boundary_corrections, d, lbo->boundary_corrections, 0, lbo->self_nu
+    gkyl_dg_mul_op_range(
+      &app->basis, d, lbo->nu_boundary_corrections, d, lbo->boundary_corrections, 0, lbo->self_nu,
+      &app->local
     );
   }
 
@@ -51,8 +76,12 @@ gklbo_moms_kinetic(
   );
 
   // Scale upar and vtSq by self nu.
-  for (int d = 0; d < 2; d++) {
-    gkyl_dg_mul_op(&app->basis, d, lbo->nu_prim_moms, d, lbo->prim_moms, 0, lbo->self_nu);
+  if (!lbo->not_in_dfdt || lbo->write_diagnostics) {
+    for (int d = 0; d < 2; d++) {
+      gkyl_dg_mul_op_range(
+        &app->basis, d, lbo->nu_prim_moms, d, lbo->prim_moms, 0, lbo->self_nu, &app->local
+      );
+    }
   }
 
   app->stat.species_coll_mom_tm += gkyl_time_diff_now_sec(wst);
@@ -98,14 +127,12 @@ gklbo_self_nu_calc_constNu(
   // Empty method.
 }
 
+// nu_ss(x,t) from the Maxwellian moments of the species in species->lte.moms.
 static void
-gklbo_self_nu_calc_normNu(
-  gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_lbo_collisions *lbo,
-  const struct gkyl_array *fin
+gklbo_self_nu_from_lte_moms(
+  gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_lbo_collisions *lbo
 )
 {
-  // Calculate nu_ss(x,t).
-  gk_species_moment_calc(app, &species->lte.moms, species->local, app->local, fin);
   gkyl_dg_div_op_range(
     species->lte.moms.mem_geo, &app->basis, 0, species->lte.moms.marr, 0, species->lte.moms.marr, 0,
     app->gk_geom->geo_int.jacobgeo, &app->local
@@ -117,6 +144,31 @@ gklbo_self_nu_calc_normNu(
   );
 
   gkyl_array_set(lbo->nu_sum, 1.0, lbo->self_nu);
+}
+
+static void
+gklbo_self_nu_calc_normNu(
+  gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_lbo_collisions *lbo,
+  const struct gkyl_array *fin
+)
+{
+  // Calculate nu_ss(x,t).
+  gk_species_moment_calc(app, &species->lte.moms, species->local, app->local, fin);
+  gklbo_self_nu_from_lte_moms(app, species, lbo);
+}
+
+static void
+gklbo_self_nu_calc_normNu_kinetic(
+  gkyl_gyrokinetic_app *app, const struct gk_species *species, struct gk_lbo_collisions *lbo,
+  const struct gkyl_array *fin
+)
+{
+  // Calculate nu_ss(x,t). gklbo_moms_kinetic computed J*M0, J*M1, J*M2 of fin in lbo->moms just
+  // before this call: reuse its J*M0 and J*M1 (bitwise those of the separate moment kernels).
+  gk_species_moment_maxwellian_calc_with_jm0m1(
+    &species->lte.moms, species->local, app->local, fin, lbo->moms.marr
+  );
+  gklbo_self_nu_from_lte_moms(app, species, lbo);
 }
 
 static void
@@ -185,6 +237,27 @@ gklbo_cross_moms_enabled(
   // Compute primitive moments for cross-species collisions.
   struct timespec wst = gkyl_wall_clock();
 
+#ifdef GKYL_HAVE_CUDA
+  if (app->use_gpu && app->cdim == 1 && gks->info.vdim == 2 && !gks->is_fluid &&
+      app->basis.b_type == GKYL_BASIS_MODAL_SERENDIPITY && app->basis.poly_order == 1 &&
+      gks->basis.b_type == GKYL_BASIS_MODAL_GKHYBRID && gks->basis.num_basis == 12 &&
+      lbo->moms.marr->ncomp == 6) {
+    for (int i = 0; i < lbo->num_cross_collisions; ++i) {
+      gkyl_gk_lbo_cross_moms_1x2v_p1_cu(
+        lbo->norm_nu_cross, lbo->vtsq_min, lbo->collide_with[i]->lbo.vtsq_min,
+        lbo->norm_nu_fac_cross[i], lbo->alpha_E_fac[i], gks->info.mass, lbo->other_m[i],
+        &app->local, app->gk_geom->geo_int.jacobgeo, gks->lte.moms.marr,
+        lbo->collide_with[i]->lte.moms.marr, lbo->moms.marr, lbo->prim_moms,
+        lbo->collide_with[i]->lbo.moms.marr, lbo->other_prim_moms[i], lbo->boundary_corrections,
+        lbo->cross_nu[i], lbo->nu_sum, lbo->nu_moms, lbo->alpha_E, lbo->nu_boundary_corrections,
+        lbo->nu_prim_moms
+      );
+    }
+    app->stat.species_coll_mom_tm += gkyl_time_diff_now_sec(wst);
+    return;
+  }
+#endif
+
   for (int i = 0; i < lbo->num_cross_collisions; ++i) {
     // Compute the cross-species collision frequency.
     lbo->cross_nu_func(app, gks, lbo, i);
@@ -194,12 +267,14 @@ gklbo_cross_moms_enabled(
 
     // Multiply moments and boundary corrections by cross nu.
     for (int d = 0; d < 3; d++) {
-      gkyl_dg_mul_op(&app->basis, d, lbo->nu_moms, d, lbo->moms.marr, 0, lbo->cross_nu[i]);
+      gkyl_dg_mul_op_range(
+        &app->basis, d, lbo->nu_moms, d, lbo->moms.marr, 0, lbo->cross_nu[i], &app->local
+      );
     }
     for (int d = 0; d < 2; d++) {
-      gkyl_dg_mul_op(
+      gkyl_dg_mul_op_range(
         &app->basis, d, lbo->nu_boundary_corrections, d, lbo->boundary_corrections, 0,
-        lbo->cross_nu[i]
+        lbo->cross_nu[i], &app->local
       );
     }
 
@@ -214,7 +289,9 @@ gklbo_cross_moms_enabled(
 
     // Scale upar_{sr} and vtSq_{sr} by nu_{sr}.
     for (int d = 0; d < 2; d++) {
-      gkyl_dg_mul_op(&app->basis, d, cross_prim_moms, d, cross_prim_moms, 0, lbo->cross_nu[i]);
+      gkyl_dg_mul_op_range(
+        &app->basis, d, cross_prim_moms, d, cross_prim_moms, 0, lbo->cross_nu[i], &app->local
+      );
     }
 
     gkyl_array_accumulate(lbo->nu_prim_moms, 1.0, cross_prim_moms);
@@ -320,6 +397,7 @@ gk_species_lbo_init(
 {
   lbo->collision_id = gks->info.collisions.collision_id;
   lbo->write_diagnostics = gks->info.collisions.write_diagnostics;
+  lbo->not_in_dfdt = gks->info.collisions.not_in_dfdt;
 
   // Empty methods.
   lbo->moms_func = gklbo_moms_disabled;
@@ -390,8 +468,10 @@ gk_species_lbo_init(
                                           gks->info.collisions.temp_ref, bmag_ref, eps0, hbar
                                         );
 
-      // Set pointers to functions chosen at runtime.
-      lbo->self_nu_func = gklbo_self_nu_calc_normNu;
+      // Set pointers to functions chosen at runtime. A kinetic species takes J*M0 and J*M1 from the
+      // LBO moments (gklbo_moms_kinetic); a fluid species integrates its own.
+      lbo->self_nu_func = gks->is_fluid ? gklbo_self_nu_calc_normNu :
+                                          gklbo_self_nu_calc_normNu_kinetic;
     }
 
     // Create moment calculator to get M0, M1, M2 for primitive moments.
@@ -595,14 +675,15 @@ gk_species_lbo_cross_init(
       }
 
       // Cross-primitive moment calculator.
-      struct gkyl_prim_lbo_type *prim = gkyl_prim_lbo_gyrokinetic_new_with_vdim(
-        &app->basis, gks->info.vdim, gks->is_fluid ? 0 : gks->basis.num_basis, app->use_gpu
+      lbo->cross_calc = gkyl_prim_lbo_gyrokinetic_cross_calc_new_with_vdim(
+        &gks->grid, &app->basis, gks->info.vdim, gks->is_fluid ? 0 : gks->basis.num_basis,
+        app->use_gpu
       );
-      lbo->cross_calc = gkyl_prim_lbo_cross_calc_new(&gks->grid, prim, app->use_gpu);
-      gkyl_prim_lbo_type_release(prim);
 
       // Methods chosen at runtime.
-      lbo->cross_moms_func = gklbo_cross_moms_enabled;
+      if (!lbo->not_in_dfdt || lbo->write_diagnostics) {
+        lbo->cross_moms_func = gklbo_cross_moms_enabled;
+      }
     }
   }
 }

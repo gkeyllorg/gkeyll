@@ -7,14 +7,25 @@
 #include <gkyl_array_ops.h>
 #include <assert.h>
 #include <math.h>
+#include <stdint.h>
+
+#define GKYL_BC_BASIC_GK_MAX_REFLECT_COMP 128
+
+// Small by-value sign table for direct GPU reflection BCs.
+struct gkyl_bc_basic_gk_reflect_signs {
+  int8_t s[GKYL_BC_BASIC_GK_MAX_REFLECT_COMP];
+};
 
 // Primary struct in this updater.
 struct gkyl_bc_basic_gyrokinetic {
-  int dir, cdim;
+  int dir, cdim, pdim, ncomp, poly_order;
+  enum gkyl_basis_type b_type;
   enum gkyl_edge_loc edge;
   enum gkyl_gyrokinetic_bc_type bctype;
   const struct gkyl_range *skin_r, *ghost_r;
   struct gkyl_array_copy_func *array_copy_func;
+  struct gkyl_bc_basic_gk_reflect_signs reflect_signs;
+  bool use_direct_cu;
   bool use_gpu;
 };
 
@@ -34,6 +45,14 @@ struct gkyl_bc_basic_gyrokinetic {
 struct gkyl_array_copy_func *gkyl_bc_basic_gyrokinetic_create_arr_copy_func_cu(
   int dir, enum gkyl_edge_loc edge, int cdim, enum gkyl_gyrokinetic_bc_type bctype,
   const struct gkyl_basis *basis, int num_comp
+);
+
+void gkyl_bc_basic_gyrokinetic_buffer_fixed_func_cu(
+  const struct gkyl_bc_basic_gyrokinetic *up, struct gkyl_array *buff_arr, struct gkyl_array *f_arr
+);
+
+void gkyl_bc_basic_gyrokinetic_advance_cu(
+  const struct gkyl_bc_basic_gyrokinetic *up, struct gkyl_array *buff_arr, struct gkyl_array *f_arr
 );
 
 #endif
@@ -83,16 +102,13 @@ species_reflect_bc(size_t nc, double *out, const double *inp, void *ctx)
   mc->basis->flip_odd_sign(cdim, out, out);
 }
 
-GKYL_CU_D static void
-conf_boundary_value_bc(size_t nc, double *out, const double *inp, void *ctx)
+GKYL_CU_DH static inline void
+conf_boundary_value_bc_eval(
+  int cdim, int dir, enum gkyl_edge_loc edge, double *out, const double *inp
+)
 {
   // Fill the ghost cell with the skin cell evaluated at the boundary,
   // so it has no variation in the direction of the BC.
-  struct dg_bc_ctx *mc = (struct dg_bc_ctx *)ctx;
-  int dir = mc->dir;
-  int cdim = mc->cdim;
-  enum gkyl_edge_loc edge = mc->edge;
-
   if (cdim == 1) {
     if (edge == GKYL_LOWER_EDGE) {
       out[0] = inp[0] - 1.7320508075688772 * inp[1];
@@ -176,15 +192,19 @@ conf_boundary_value_bc(size_t nc, double *out, const double *inp, void *ctx)
 }
 
 GKYL_CU_D static void
-phase_boundary_value_bc(size_t nc, double *out, const double *inp, void *ctx)
+conf_boundary_value_bc(size_t nc, double *out, const double *inp, void *ctx)
+{
+  struct dg_bc_ctx *mc = (struct dg_bc_ctx *)ctx;
+  conf_boundary_value_bc_eval(mc->cdim, mc->dir, mc->edge, out, inp);
+}
+
+GKYL_CU_DH static inline void
+phase_boundary_value_bc_eval(
+  int pdim, int dir, enum gkyl_edge_loc edge, double *out, const double *inp
+)
 {
   // Fill the ghost cell with the skin cell evaluated at the boundary,
   // so it has no variation in the direction of the BC.
-  struct dg_bc_ctx *mc = (struct dg_bc_ctx *)ctx;
-  int dir = mc->dir;
-  int pdim = mc->basis->ndim;
-  enum gkyl_edge_loc edge = mc->edge;
-
   if (pdim == 2) { // 1x1v
     if (dir == 0) {
       if (edge == GKYL_LOWER_EDGE) {
@@ -1020,4 +1040,11 @@ phase_boundary_value_bc(size_t nc, double *out, const double *inp, void *ctx)
       }
     }
   }
+}
+
+GKYL_CU_D static void
+phase_boundary_value_bc(size_t nc, double *out, const double *inp, void *ctx)
+{
+  struct dg_bc_ctx *mc = (struct dg_bc_ctx *)ctx;
+  phase_boundary_value_bc_eval(mc->basis->ndim, mc->dir, mc->edge, out, inp);
 }

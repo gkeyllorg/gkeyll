@@ -6,6 +6,8 @@
 #include <gkyl_rect_grid.h>
 #include <gkyl_evalf_def.h>
 #include <gkyl_eqn_type.h>
+#include <gkyl_mat.h>
+#include <gkyl_twistshift_dg.h>
 #include <assert.h>
 
 // Object type.
@@ -31,6 +33,8 @@ struct gkyl_bc_twistshift_inp {
   int filter_half_width; // Filter stencil half-width M in cells of grid (0 = default 1).
   double filter_cutoff_wavelength; // Filter cutoff wavelength (0 = default 2*dx along shear_dir).
   int upsample_factor; // Supersampling factor along shear_dir (0 = default 4).
+  gkyl_mat_mm_mem *mm_mem; // Optional shared mat-mat multiply memory (created locally if NULL).
+  gkyl_twistshift_dg_ws *workspace; // Optional shared workspace (see gkyl_twistshift_dg_ws_new).
 };
 
 /**

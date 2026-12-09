@@ -62,13 +62,15 @@ gkyl_dg_gyrokinetic_new(
   }
 #endif
 
-  struct dg_gyrokinetic *gyrokinetic = gkyl_malloc(sizeof(struct dg_gyrokinetic));
+  struct dg_gyrokinetic *gyrokinetic = gkyl_calloc(1, sizeof(struct dg_gyrokinetic));
 
   int cdim = cbasis->ndim, pdim = pbasis->ndim, vdim = pdim - cdim;
   int poly_order = cbasis->poly_order;
 
   gyrokinetic->cdim = cdim;
   gyrokinetic->pdim = pdim;
+  gyrokinetic->cbasis_type = cbasis->b_type;
+  gyrokinetic->poly_order = poly_order;
 
   gyrokinetic->charge = charge;
   gyrokinetic->mass = mass;

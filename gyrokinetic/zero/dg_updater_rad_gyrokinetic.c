@@ -5,9 +5,12 @@
 #include <gkyl_alloc.h>
 #include <gkyl_dg_eqn.h>
 #include <gkyl_dg_rad_gyrokinetic_drag.h>
+#define GKYL_DG_RAD_GYROKINETIC_DRAG_NO_KERN_TABLES
+#include <gkyl_dg_rad_gyrokinetic_drag_priv.h>
 #include <gkyl_dg_updater_rad_gyrokinetic.h>
 #include <gkyl_dg_updater_collisions_priv.h>
 #include <gkyl_hyper_dg.h>
+#include <gkyl_hyper_dg_priv.h>
 #include <gkyl_util.h>
 
 struct gkyl_dg_updater_collisions *
@@ -42,6 +45,12 @@ gkyl_dg_updater_rad_gyrokinetic_new(
   up->drag = gkyl_hyper_dg_new(
     grid, phase_basis, up->coll_drag, num_up_dirs, up_dirs, zero_flux_flags, 1, use_gpu
   );
+
+#ifdef GKYL_HAVE_CUDA
+  if (up->use_gpu && gkyl_dg_rad_gyrokinetic_drag_has_fast_cu(up->coll_drag)) {
+    gkyl_hyper_dg_set_fast_cu(up->drag, gkyl_dg_rad_gyrokinetic_drag_try_fast_cu);
+  }
+#endif
 
   up->drag_tm = 0.0;
 

@@ -30,6 +30,7 @@ gkyl_dg_cx_new(struct gkyl_dg_cx_inp *inp, bool use_gpu)
   fit_param(up->type_ion, &up->a, &up->b);
 
   up->react_rate = choose_kern(*up->cbasis);
+  up->use_direct_cu = false;
 
   up->flags = 0;
   GKYL_CLEAR_CU_ALLOC(up->flags);

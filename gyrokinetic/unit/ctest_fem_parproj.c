@@ -2,6 +2,9 @@
 // direction.
 //
 #include <acutest.h>
+#include <float.h>
+#include <math.h>
+#include <stdint.h>
 #include <gkyl_fem_parproj.h>
 #include <gkyl_fem_parproj_priv.h>
 #include <string.h>
@@ -2180,6 +2183,76 @@ test_fem_parproj_3x_p2_bcperiodic_ho()
 
 #ifdef GKYL_HAVE_CUDA
 // ......... GPU tests ............ //
+
+static void
+evalWeight2x_nonsep(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  fout[0] = 1.5 + 0.3 * xn[0] + 0.3 * sin(M_PI * xn[1] + xn[0]);
+}
+
+static struct gkyl_array *
+weighted_nonsep_2x_phi(bool use_gpu, struct gkyl_range *localRange)
+{
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 2, (double[]){-2.0, -0.5}, (double[]){2.0, 0.5}, (int[]){5, 6});
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, 2, 1);
+  struct gkyl_range localRange_ext;
+  gkyl_create_grid_ranges(&grid, (int[]){1, 1}, &localRange_ext, localRange);
+
+  struct gkyl_array *rho = mkarr(use_gpu, basis.num_basis, localRange_ext.volume);
+  struct gkyl_array *phi = mkarr(use_gpu, basis.num_basis, localRange_ext.volume);
+  struct gkyl_array *wgt = mkarr(use_gpu, basis.num_basis, localRange_ext.volume);
+  struct gkyl_array *ho = mkarr(false, basis.num_basis, localRange_ext.volume);
+  struct gkyl_array *phi_ho = mkarr(false, basis.num_basis, localRange_ext.volume);
+  gkyl_proj_on_basis *pr = gkyl_proj_on_basis_new(&grid, &basis, 2, 1, evalFunc2x, NULL);
+  gkyl_proj_on_basis_advance(pr, 0.0, localRange, ho);
+  gkyl_array_copy(rho, ho);
+  gkyl_eval_on_nodes *pw = gkyl_eval_on_nodes_new(&grid, &basis, 1, evalWeight2x_nonsep, NULL);
+  gkyl_eval_on_nodes_advance(pw, 0.0, localRange, ho);
+  gkyl_array_copy(wgt, ho);
+
+  struct gkyl_fem_parproj *parproj =
+    gkyl_fem_parproj_new(localRange, &grid, &basis, GKYL_FEM_PARPROJ_NONE, 0, wgt, wgt, use_gpu);
+  gkyl_fem_parproj_set_rhs(parproj, rho, rho);
+  gkyl_fem_parproj_solve(parproj, phi);
+  gkyl_array_copy(phi_ho, phi);
+  gkyl_fem_parproj_release(parproj);
+  gkyl_proj_on_basis_release(pr);
+  gkyl_eval_on_nodes_release(pw);
+  gkyl_array_release(rho);
+  gkyl_array_release(phi);
+  gkyl_array_release(wgt);
+  gkyl_array_release(ho);
+  return phi_ho;
+}
+
+void
+test_fem_parproj_2x_p1_weighted_nonsep_dev_vs_ho()
+{
+  struct gkyl_range rng;
+  struct gkyl_array *phi_ho = weighted_nonsep_2x_phi(false, &rng);
+  struct gkyl_array *phi_dev = weighted_nonsep_2x_phi(true, &rng);
+  double max_diff = 0.0, max_b = 0.0;
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, &rng);
+  while (gkyl_range_iter_next(&it)) {
+    long loc = gkyl_range_idx(&rng, it.idx);
+    const double *a = gkyl_array_cfetch(phi_dev, loc), *b = gkyl_array_cfetch(phi_ho, loc);
+    for (int m = 0; m < phi_ho->ncomp; m++) {
+      uint64_t ba, bb;
+      memcpy(&ba, &a[m], sizeof(ba));
+      memcpy(&bb, &b[m], sizeof(bb));
+      TEST_CHECK(((ba >> 52) & 0x7ff) != 0x7ff && ((bb >> 52) & 0x7ff) != 0x7ff);
+      max_diff = fmax(max_diff, fabs(a[m] - b[m]));
+      max_b = fmax(max_b, fabs(b[m]));
+    }
+  }
+  TEST_CHECK(max_b > 0.0 && max_diff / max_b <= 1e-10);
+  gkyl_array_release(phi_ho);
+  gkyl_array_release(phi_dev);
+}
+
 void
 test_fem_parproj_1x_p1_bcnone_dev()
 {
@@ -2313,6 +2386,19 @@ test_fem_parproj_3x_p2_bcperiodic_dev()
 {
   test_3x(2, GKYL_FEM_PARPROJ_PERIODIC, true);
 }
+void
+test_fem_parproj_3x_p1_stack_dev()
+{
+  size_t stack_before = 0, stack_after = 0;
+  cudaDeviceGetLimit(&stack_before, cudaLimitStackSize);
+  test_3x(1, GKYL_FEM_PARPROJ_NONE, true);
+  test_3x(1, GKYL_FEM_PARPROJ_PERIODIC, true);
+  test_3x_bias(1, GKYL_FEM_PARPROJ_DIRICHLET_GHOST, true);
+  cudaDeviceSynchronize();
+  cudaDeviceGetLimit(&stack_after, cudaLimitStackSize);
+  TEST_CHECK(stack_after == stack_before);
+  TEST_MSG("cudaLimitStackSize: %zu B before solves, %zu B after", stack_before, stack_after);
+}
 
 #if defined(GKYL_HAVE_CUDSS) && defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
 static void
@@ -2442,6 +2528,7 @@ TEST_LIST = {
   // { "test_fem_parproj_3x_p2_bcdirichlet_ho", test_fem_parproj_3x_p2_bcdirichlet_ho },
   {"test_fem_parproj_3x_p2_bcperiodic_ho", test_fem_parproj_3x_p2_bcperiodic_ho},
 #ifdef GKYL_HAVE_CUDA
+  {"test_fem_parproj_3x_p1_stack_dev", test_fem_parproj_3x_p1_stack_dev},
   {"test_fem_parproj_1x_p1_bcnone_dev", test_fem_parproj_1x_p1_bcnone_dev},
   {"test_fem_parproj_1x_p1_bcdirichlet_dev", test_fem_parproj_1x_p1_bcdirichlet_dev},
   {"test_fem_parproj_1x_p1_bcperiodic_dev", test_fem_parproj_1x_p1_bcperiodic_dev},
@@ -2455,6 +2542,8 @@ TEST_LIST = {
   // { "test_fem_parproj_2x_p2_bcdirichlet_dev", test_fem_parproj_2x_p2_bcdirichlet_dev },
   {"test_fem_parproj_2x_p2_bcperiodic_dev", test_fem_parproj_2x_p2_bcperiodic_dev},
   {"test_fem_parproj_2x_p1_weighted_dev", test_fem_parproj_2x_p1_weighted_dev},
+  {"test_fem_parproj_2x_p1_weighted_nonsep_dev_vs_ho",
+   test_fem_parproj_2x_p1_weighted_nonsep_dev_vs_ho},
   {"test_fem_parproj_2x_p1_selfadjoint_dev", test_fem_parproj_2x_p1_selfadjoint_dev},
   {"test_fem_parproj_2x_p1_bcdirichlet_bias_dev", test_fem_parproj_2x_p1_bcdirichlet_bias_dev},
   {"test_fem_parproj_2x_p1_bcnone_bias_dev", test_fem_parproj_2x_p1_bcnone_bias_dev},

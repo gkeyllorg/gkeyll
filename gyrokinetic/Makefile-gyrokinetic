@@ -5,6 +5,7 @@ include ../core/corelinkobjs.mak
 include ../moments/momentslinkobjs.mak
 include ../vlasov/vlasovlinkobjs.mak
 include ../gyrokinetic/gyrokineticlinkobjs.mak
+include ../core/cudlink.mak
 
 SRC_DIRS := $(KERNELS_DIR) zero apps data/adas
 UNIT_DIRS := unit
@@ -79,10 +80,63 @@ all: $(LLIB) $(SLLIB) ## Build all targets
 	cp ./data/adas/radiation_fit_parameters.txt ${INSTALL_PREFIX}/${PROJ_NAME}/share/adas
 .DEFAULT_GOAL := all
 
+# The moment kernels (ker/mom_gyrokinetic) are compiled for the host without value-changing
+# floating-point optimizations: no FMA contraction (-ffp-contract=off) and none of -ffast-math's
+# reassociation or reciprocals. Then J*M0 and J*M1 of mom_gyrokinetic_three_moments_* round as the
+# standalone mom_gyrokinetic_M0_* and mom_gyrokinetic_M1_* kernels do (the same expressions in source
+# order), so the LBO and the Maxwellian moments can share them bit for bit. With either kind of
+# optimization they differ in the last bit, depending on how each kernel body is scheduled. The
+# device code keeps nvcc's flags; for FP64 they change only FMA contraction, nvcc's default.
+#
+# Those flags live in this Makefile, so its objects (host and CUDA builds) depend on it: an
+# existing build tree recompiles them, instead of keeping objects built with the previous flags.
+$(filter ../$(BUILD_DIR)/gyrokinetic/$(KERNELS_DIR)/mom_gyrokinetic/%,$(OBJS)): Makefile-gyrokinetic
+
+ifndef USING_NVCC
+# Placed before %.c.o so it wins under GNU Make 3.81 (first matching pattern rule) as well as GNU
+# Make >= 3.82 (shortest stem).
+../$(BUILD_DIR)/gyrokinetic/$(KERNELS_DIR)/mom_gyrokinetic/%.c.o: $(KERNELS_DIR)/mom_gyrokinetic/%.c
+	$(MKDIR_P) $(dir $@)
+	$(CC) -c $(CFLAGS) $(ARCH_FLAGS) -fno-fast-math -ffp-contract=off $(INCS) $< -o $@
+endif
+
 # c -> o files
 ../$(BUILD_DIR)/gyrokinetic/%.c.o: %.c
 	$(MKDIR_P) $(dir $@)
 	$(CC) -c $(CFLAGS) $(ARCH_FLAGS) $(INCS) $< -o $@
+
+# Self-contained non-RDC fast kernels (no cross-TU device calls): compiling with -rdc=false
+# avoids relocatable-device-code stack/register inflation while linking cleanly into libg0gyrokinetic.so.
+ifdef USING_NVCC
+NVCC_NORDC_FLAGS = $(filter-out -dc -rdc=true,$(NVCC_FLAGS)) -rdc=false
+../$(BUILD_DIR)/gyrokinetic/zero/boundary_flux_fast_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/dg_cx_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/dg_updater_lbo_gyrokinetic_1x2v_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/dg_updater_lbo_gyrokinetic_2x2v_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/dg_updater_lbo_gyrokinetic_3x2v_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/fem_parproj_1x_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/fem_parproj_2x_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/fem_proj_fast_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/gk_boltzmann_scaling_1x_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/gk_collisionless_fused_1x2v_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/gk_collisionless_fused_2x2v_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/gk_collisionless_fused_3x2v_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/gk_lbo_prep_1x2v_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/gk_anomalous_diffusion_fast_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/gk_maxwellian_proj_on_basis_1x2v_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/gk_max_proj_2x2v_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/gk_maxwellian_proj_on_basis_3x2v_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/gk_neut_rad_bgk_fast_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/gk_p2_deflate_fast_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/mom_calc_bcorr_gyrokinetic_1x2v_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/mom_calc_bcorr_gyrokinetic_2x2v_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/mom_calc_gyrokinetic_1x2v_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/mom_calc_gyrokinetic_2x2v_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/positivity_shift_gyrokinetic_1x2v_cu.cu.o \
+../$(BUILD_DIR)/gyrokinetic/zero/positivity_shift_gyrokinetic_fast_cu.cu.o : ../$(BUILD_DIR)/gyrokinetic/zero/%.cu.o : zero/%.cu
+	$(MKDIR_P) $(dir $@)
+	$(CC) -c $(CFLAGS) $(NVCC_NORDC_FLAGS) $(INCS) $< -o $@
+endif
 
 # Build commands for CUDA source                                                                                                                                                     
 ../$(BUILD_DIR)/gyrokinetic/%.cu.o: %.cu
@@ -147,9 +201,12 @@ ifdef USING_NVCC
 
 # Moment family: register-capped with MOM_MAX_REGS (see the top-level Makefile). The
 # mom_bcorr_% rule has a shorter stem than the lbo_gyrokinetic/%.c.o rule below.
+# For the host compiler, the moment kernels drop -ffast-math (forwarded by
+# --forward-unknown-to-host-compiler after any -Xcompiler option, so it cannot be overridden) and
+# add -ffp-contract=off, as in the host-build rule above. Device code is unchanged.
 ../$(BUILD_DIR)/gyrokinetic/$(KERNELS_DIR)/mom_gyrokinetic/%.c.o : $(KERNELS_DIR)/mom_gyrokinetic/%.c
 	$(MKDIR_P) $(dir $@)
-	$(CC) $(CFLAGS) $(NVCC_FLAGS) $(NVCC_MOM_FLAGS) $(INCS) -c $< -o $@
+	$(CC) $(filter-out -ffast-math,$(CFLAGS)) $(NVCC_FLAGS) $(NVCC_MOM_FLAGS) -Xcompiler -ffp-contract=off $(INCS) -c $< -o $@
 
 ../$(BUILD_DIR)/gyrokinetic/$(KERNELS_DIR)/mom_weighted_gyrokinetic/%.c.o : $(KERNELS_DIR)/mom_weighted_gyrokinetic/%.c
 	$(MKDIR_P) $(dir $@)
@@ -229,13 +286,20 @@ ifdef USING_NVCC
 	$(CC) $(CFLAGS) $(NVCC_FLAGS) $(INCS) -c $< -o $@
 endif
 
+# Device-link units of the library (core/cudlink.mak): the two FEM Poisson solvers on their own
+# (closed: their kernels call only their own kernel tables), everything else in the main unit.
+MOMENTS_FEM_POISSON_DLINK_OBJS ?= ../$(BUILD_DIR)/moments/zero/fem_poisson_cu.cu.o ../$(BUILD_DIR)/moments/$(KERNELS_DIR)/fem_poisson/*.o
+GK_DLINK_DIR = ../$(BUILD_DIR)/gyrokinetic/dlink
+GK_DLINK_GROUPS = MOMENTS_FEM_POISSON_DLINK_OBJS GYROKINETIC_FEM_POISSON_PERP_DLINK_OBJS
+
 # build lib
 $(LLIB): $(OBJS) ../$(BUILD_DIR)/vlasov/libg0vlasov.so
 	$(MKDIR_P) $(dir $@)
 
 ifeq ($(UNAME),Linux)
 ifdef USING_NVCC
-	$(CC) -shared -o $@ ${CORE_LINK_OBJS} ${MOMENTS_LINK_OBJS} ${VLASOV_LINK_OBJS} ${GYROKINETIC_LINK_OBJS} ${GYROKINETIC_LINK_CU_OBJS}  -Xlinker=-soname -Xlinker=libg0gyrokinetic.so -L${LAPACK_LIB_DIR} -L${SUPERLU_LIB_DIR} -L${MPI_LIB_DIR} -L${NCCL_LIB_DIR} -L${CUDSS_LIB_DIR} -L${LUA_LIB_DIR} ${SUPERLU_LIBS} ${LAPACK_LIBS} ${CUDA_LIBS} ${MPI_RPATH} ${MPI_LIBS} ${NCCL_LIBS} ${CUDSS_RPATH} ${CUDSS_LIBS} ${LUA_RPATH} ${LUA_LIBS} -lm -lpthread -ldl -arch=sm_${CUDA_ARCH} -rdc=true --compiler-options="-fPIC"
+	$(call gkyl_cu_dlink,$(GK_DLINK_DIR),$(GK_DLINK_GROUPS),${CORE_LINK_OBJS} ${MOMENTS_LINK_OBJS} ${VLASOV_LINK_OBJS} ${GYROKINETIC_LINK_OBJS} ${GYROKINETIC_LINK_CU_OBJS})
+	$(CC) -shared -o $@ ${CORE_LINK_OBJS} ${MOMENTS_LINK_OBJS} ${VLASOV_LINK_OBJS} ${GYROKINETIC_LINK_OBJS} ${GYROKINETIC_LINK_CU_OBJS} $(call gkyl_cu_dlink_objs,$(GK_DLINK_DIR),$(GK_DLINK_GROUPS)) -Xlinker=-soname -Xlinker=libg0gyrokinetic.so -L${LAPACK_LIB_DIR} -L${SUPERLU_LIB_DIR} -L${MPI_LIB_DIR} -L${NCCL_LIB_DIR} -L${CUDSS_LIB_DIR} -L${LUA_LIB_DIR} ${SUPERLU_LIBS} ${LAPACK_LIBS} ${CUDA_LIBS} ${MPI_RPATH} ${MPI_LIBS} ${NCCL_LIBS} ${CUDSS_RPATH} ${CUDSS_LIBS} ${LUA_RPATH} ${LUA_LIBS} -lm -lpthread -ldl -nodlink --compiler-options="-fPIC"
 else
 ## Darwin
 	$(CC) -shared -o $@ ${CORE_LINK_OBJS} ${MOMENTS_LINK_OBJS} ${VLASOV_LINK_OBJS} ${GYROKINETIC_LINK_OBJS} -Wl,-soname,libg0gyrokinetic.so -L${LAPACK_LIB_DIR} -L${SUPERLU_LIB_DIR} -L${MPI_LIB_DIR} -L${NCCL_LIB_DIR} -L${CUDSS_LIB_DIR} -L${LUA_LIB_DIR} ${SUPERLU_LIBS} ${LAPACK_LIBS} ${CUDA_LIBS} ${MPI_RPATH} ${MPI_LIBS} ${NCCL_LIBS} ${CUDSS_RPATH} ${CUDSS_LIBS} ${LUA_RPATH} ${LUA_LIBS} -lm -lpthread -ldl

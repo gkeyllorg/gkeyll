@@ -15,6 +15,15 @@ gkyl_dg_updater_gyrokinetic_acquire_eqn(const gkyl_dg_updater_gyrokinetic *gyrok
   return gkyl_dg_eqn_acquire(gyrokinetic->eqn_gyrokinetic);
 }
 
+static void
+dg_updater_gyrokinetic_advance_hyper_dg(
+  const struct gkyl_dg_updater_gyrokinetic *up, const struct gkyl_range *update_rng,
+  const struct gkyl_array *fin, struct gkyl_array *cflrate, struct gkyl_array *rhs
+)
+{
+  gkyl_hyper_dg_advance(up->up_gyrokinetic, update_rng, fin, cflrate, rhs);
+}
+
 struct gkyl_dg_updater_gyrokinetic *
 gkyl_dg_updater_gyrokinetic_new(
   const struct gkyl_rect_grid *grid, const struct gkyl_basis *cbasis,
@@ -57,6 +66,21 @@ gkyl_dg_updater_gyrokinetic_new(
     grid, pbasis, up->eqn_gyrokinetic, num_up_dirs, up_dirs, zero_flux_flags, 1, up->use_gpu
   );
 
+  up->grid = *grid;
+  for (int i = 0; i < 2 * GKYL_MAX_DIM; ++i) {
+    up->zero_flux_flags[i] = zero_flux_flags[i];
+  }
+  up->advance = dg_updater_gyrokinetic_advance_hyper_dg;
+#ifdef GKYL_HAVE_CUDA
+  if (up->use_gpu) {
+    dg_updater_gyrokinetic_advance_t advance_3x2v =
+      gkyl_dg_updater_gyrokinetic_3x2v_select_cu(cbasis, pbasis, collless_type);
+    if (advance_3x2v) {
+      up->advance = advance_3x2v;
+    }
+  }
+#endif
+
   up->gyrokinetic_tm = 0.0;
 
   return up;
@@ -70,7 +94,7 @@ gkyl_dg_updater_gyrokinetic_advance(
 )
 {
   struct timespec wst = gkyl_wall_clock();
-  gkyl_hyper_dg_advance(gyrokinetic->up_gyrokinetic, update_rng, fIn, cflrate, rhs);
+  gyrokinetic->advance(gyrokinetic, update_rng, fIn, cflrate, rhs);
   gyrokinetic->gyrokinetic_tm += gkyl_time_diff_now_sec(wst);
 }
 

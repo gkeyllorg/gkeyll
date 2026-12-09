@@ -213,12 +213,14 @@ gks_react_rhs_enabled(
         gkyl_array_set_offset(
           react->react_lte_moms[i], 1.0, react->vt_sq_iz1[i], 2 * app->basis.num_basis
         );
-        gk_species_lte_from_moms(app, gks_elc, &gks_elc->lte, react->react_lte_moms[i]);
+        // Keep gk_species_react_uses_f_lte in step with this projection.
+        const struct gkyl_array *f_max1 =
+          gk_species_lte_from_moms(app, gks_elc, &gks_elc->lte, react->react_lte_moms[i]);
 
         // Accumulate J*n_donor*fmax1(n_elc, upar_elc, vtiz1^2) onto f_react
         gkyl_dg_mul_conf_phase_op_accumulate_range(
-          &app->basis, &gks->basis, react->f_react, 1.0, react->Jm0_donor[i], gks_elc->lte.f_lte,
-          &app->local, &gks->local
+          &app->basis, &gks->basis, react->f_react, 1.0, react->Jm0_donor[i], f_max1, &app->local,
+          &gks->local
         );
 
         // secondary electron
@@ -229,12 +231,14 @@ gks_react_rhs_enabled(
         gkyl_array_set_offset(
           react->react_lte_moms[i], 1.0, react->vt_sq_iz2[i], 2 * app->basis.num_basis
         );
-        gk_species_lte_from_moms(app, gks_elc, &gks_elc->lte, react->react_lte_moms[i]);
+        // Keep gk_species_react_uses_f_lte in step with this projection.
+        const struct gkyl_array *f_max2 =
+          gk_species_lte_from_moms(app, gks_elc, &gks_elc->lte, react->react_lte_moms[i]);
 
         // Accumulate J*n_donor*fmax2(n_elc, upar_donor, vtiz2^2) onto f_react
         gkyl_dg_mul_conf_phase_op_accumulate_range(
-          &app->basis, &gks->basis, react->f_react, 1.0, react->Jm0_donor[i], gks_elc->lte.f_lte,
-          &app->local, &gks->local
+          &app->basis, &gks->basis, react->f_react, 1.0, react->Jm0_donor[i], f_max2, &app->local,
+          &gks->local
         );
 
         // Accumulate -n_donor*(J*f_elc) (*note* Jacobian factor already included in fin)
@@ -273,12 +277,14 @@ gks_react_rhs_enabled(
             react->react_lte_moms[i], 1.0, react->vt_sq_donor[i], 2 * app->basis.num_basis
           );
         }
-        gk_species_lte_from_moms(app, gks_ion, &gks_ion->lte, react->react_lte_moms[i]);
+        // Keep gk_species_react_uses_f_lte in step with this projection.
+        const struct gkyl_array *f_max =
+          gk_species_lte_from_moms(app, gks_ion, &gks_ion->lte, react->react_lte_moms[i]);
 
         // Accumulate J*n_elc*fmax(n_donor, upar_donor, vt_donor^2) onto f_react
         gkyl_dg_mul_conf_phase_op_accumulate_range(
-          &app->basis, &gks->basis, react->f_react, 1.0, react->Jm0_elc[i], gks_ion->lte.f_lte,
-          &app->local, &gks->local
+          &app->basis, &gks->basis, react->f_react, 1.0, react->Jm0_elc[i], f_max, &app->local,
+          &gks->local
         );
       } else {
         // donor update is -n_elc*coeff_react*f_donor
@@ -305,12 +311,14 @@ gks_react_rhs_enabled(
         );
       } else {
         // receiver update is n_elc*coeff_react*fmax(n_ion, upar_ion, vt_ion^2)
-        gk_species_lte_from_moms(app, gks, &gks->lte, gks_ion->lte.moms.marr);
+        // Keep gk_species_react_uses_f_lte in step with this projection.
+        const struct gkyl_array *f_max =
+          gk_species_lte_from_moms(app, gks, &gks->lte, gks_ion->lte.moms.marr);
 
         // Accumulate J*n_elc*fmax(n_ion, upar_ion, vt_ion^2) onto f_react
         gkyl_dg_mul_conf_phase_op_accumulate_range(
-          &app->basis, &gks->basis, react->f_react, 1.0, react->Jm0_elc[i], gks->lte.f_lte,
-          &app->local, &gks->local
+          &app->basis, &gks->basis, react->f_react, 1.0, react->Jm0_elc[i], f_max, &app->local,
+          &gks->local
         );
       }
     } else if (react->react_id[i] == GKYL_REACT_CX) {
@@ -328,12 +336,14 @@ gks_react_rhs_enabled(
       gkyl_array_set_offset(
         react->react_lte_moms[i], 1.0, react->vt_sq_partner[i], 2 * app->basis.num_basis
       );
-      gk_species_lte_from_moms(app, gks, &gks->lte, react->react_lte_moms[i]);
+      // Keep gk_species_react_uses_f_lte in step with this projection.
+      const struct gkyl_array *f_max =
+        gk_species_lte_from_moms(app, gks, &gks->lte, react->react_lte_moms[i]);
 
       // Accumulate J*n_ion*fmax(n_partner, upar_partner, vt_partner^2) onto f_react
       gkyl_dg_mul_conf_phase_op_accumulate_range(
-        &app->basis, &gks->basis, react->f_react, 1.0, react->Jm0_ion[i], gks->lte.f_lte,
-        &app->local, &gks->local
+        &app->basis, &gks->basis, react->f_react, 1.0, react->Jm0_ion[i], f_max, &app->local,
+        &gks->local
       );
 
       // Accumulate -n_partner*(J*f_ion) (*note* Jacobian factor already included in fin)
@@ -471,6 +481,35 @@ gks_react_write_enabled(
     gkyl_msgpack_data_release(mt);
     app->stat.species_diag_io_tm += gkyl_time_diff_now_sec(wtm);
   }
+}
+
+bool
+gk_species_react_uses_f_lte(
+  const struct gkyl_gyrokinetic_app *app, const struct gk_species *gks,
+  const struct gk_react *react, const struct gk_species *target
+)
+{
+  // Mirrors the gk_species_lte_from_moms calls of gks_react_rhs_enabled, each of which is marked
+  // with a comment naming this function. Update both together.
+  bool uses = false;
+  for (int i = 0; i < react->num_react; ++i) {
+    const struct gk_species *projected = 0;
+    if (react->react_id[i] == GKYL_REACT_IZ) {
+      if (react->type_self[i] == GKYL_SELF_ELC) {
+        projected = &app->species[react->elc_idx[i]];
+      } else if (react->type_self[i] == GKYL_SELF_ION) {
+        projected = &app->species[react->ion_idx[i]];
+      }
+    } else if (react->react_id[i] == GKYL_REACT_RECOMB) {
+      if (react->type_self[i] != GKYL_SELF_ELC && react->type_self[i] != GKYL_SELF_ION) {
+        projected = gks;
+      }
+    } else if (react->react_id[i] == GKYL_REACT_CX) {
+      projected = gks;
+    }
+    uses = uses || projected == target;
+  }
+  return uses;
 }
 
 void

@@ -403,10 +403,140 @@ test_positivity_shift_1x2v_dev()
   test_1x2v(1, true);
 }
 
+#ifdef GKYL_HAVE_CUDA
+static void
+check_positivity_shift_parity_dev(int cdim)
+{
+  int vdim = 2, pdim = cdim + vdim, pcells[5], pghost[5] = {0}, vcells[2] = {4, 2};
+  double plo[5], pup[5], vlo[2] = {-2.0, 0.0}, vup[2] = {2.0, 2.0};
+  for (int d = 0; d < cdim; ++d) {
+    plo[d] = 0.0;
+    pup[d] = 1.0;
+    pcells[d] = 2;
+    pghost[d] = 1;
+  }
+  for (int d = 0; d < vdim; ++d) {
+    plo[cdim + d] = vlo[d];
+    pup[cdim + d] = vup[d];
+    pcells[cdim + d] = vcells[d];
+  }
+  struct gkyl_rect_grid cgrid, pgrid, vgrid;
+  struct gkyl_range crng, crng_ext, prng, prng_ext, vrng, vrng_ext;
+  gkyl_rect_grid_init(&cgrid, cdim, plo, pup, pcells);
+  gkyl_rect_grid_init(&pgrid, pdim, plo, pup, pcells);
+  gkyl_rect_grid_init(&vgrid, vdim, vlo, vup, vcells);
+  gkyl_create_grid_ranges(&cgrid, pghost, &crng_ext, &crng);
+  gkyl_create_grid_ranges(&pgrid, pghost, &prng_ext, &prng);
+  gkyl_create_grid_ranges(&vgrid, (int[]){0, 0}, &vrng_ext, &vrng);
+
+  struct gkyl_basis cbasis, pbasis;
+  gkyl_cart_modal_serendip(&cbasis, cdim, 1);
+  gkyl_cart_modal_gkhybrid(&pbasis, cdim, vdim);
+  struct gkyl_position_map *pmap = gkyl_position_map_null_new();
+  struct test_ctx bctx = {.B0 = 1.0};
+  struct gkyl_gk_geometry_inp g_inp = {.geometry_id = GKYL_GEOMETRY_MAPC2P, .mapc2p = mapc2p};
+  g_inp.bfield_func = eval_bfield_1x;
+  g_inp.bfield_ctx = &bctx;
+  g_inp.position_map = pmap;
+  g_inp.grid = g_inp.geo_grid = cgrid;
+  g_inp.basis = g_inp.geo_basis = cbasis;
+  g_inp.local = g_inp.global = g_inp.geo_local = g_inp.geo_global = crng;
+  g_inp.local_ext = g_inp.global_ext = g_inp.geo_local_ext = g_inp.geo_global_ext = crng_ext;
+  if (cdim < 3) {
+    g_inp.geo_grid = gkyl_gk_geometry_augment_grid(cgrid, g_inp);
+    gkyl_cart_modal_serendip(&g_inp.geo_basis, 3, 1);
+    gkyl_create_grid_ranges(
+      &g_inp.geo_grid, (int[]){1, 1, 1}, &g_inp.geo_local_ext, &g_inp.geo_local
+    );
+    g_inp.geo_global = g_inp.geo_local;
+    g_inp.geo_global_ext = g_inp.geo_local_ext;
+  }
+  struct gk_geometry *g3 = gkyl_gk_geometry_mapc2p_new(&g_inp);
+  struct gk_geometry *g_ho = cdim < 3 ? gkyl_gk_geometry_deflate(g3, &g_inp) :
+                                        gkyl_gk_geometry_acquire(g3);
+  gkyl_gk_geometry_release(g3);
+  struct gk_geometry *g_dev = gkyl_gk_geometry_new(g_ho, &g_inp, true);
+
+  struct gkyl_mapc2p_inp c2p = {};
+  struct gkyl_velocity_map *v_ho =
+    gkyl_velocity_map_new(c2p, pgrid, vgrid, prng, prng_ext, vrng, vrng_ext, false);
+  struct gkyl_velocity_map *v_dev =
+    gkyl_velocity_map_new(c2p, pgrid, vgrid, prng, prng_ext, vrng, vrng_ext, true);
+
+  struct gkyl_array *f_ho = mkarr(false, pbasis.num_basis, prng_ext.volume);
+  struct gkyl_array *f_dev = mkarr(true, pbasis.num_basis, prng_ext.volume);
+  struct gkyl_array *f_cmp = mkarr(false, pbasis.num_basis, prng_ext.volume);
+  struct gkyl_array *m0_ho = mkarr(false, cbasis.num_basis, crng_ext.volume);
+  struct gkyl_array *m0_dev = mkarr(true, cbasis.num_basis, crng_ext.volume);
+  struct gkyl_array *dm0_ho = mkarr(false, cbasis.num_basis, crng_ext.volume);
+  struct gkyl_array *dm0_dev = mkarr(true, cbasis.num_basis, crng_ext.volume);
+  struct gkyl_array *m0_cmp = mkarr(false, cbasis.num_basis, crng_ext.volume);
+  struct gkyl_array *dm0_cmp = mkarr(false, cbasis.num_basis, crng_ext.volume);
+  for (long i = 0; i < prng_ext.volume; ++i) {
+    double *fp = gkyl_array_fetch(f_ho, i);
+    fp[0] = (i % 3 == 0) ? -0.15 : 0.8;
+    for (int k = 1; k < pbasis.num_basis; ++k) {
+      fp[k] = 0.25 * sin(0.3 * (i + 1) + 0.2 * k);
+    }
+  }
+  gkyl_array_copy(f_dev, f_ho);
+
+  struct gkyl_positivity_shift_gyrokinetic *up_ho =
+    gkyl_positivity_shift_gyrokinetic_new(cbasis, pbasis, pgrid, 1.0, g_ho, v_ho, &crng_ext, false);
+  struct gkyl_positivity_shift_gyrokinetic *up_dev = gkyl_positivity_shift_gyrokinetic_new(
+    cbasis, pbasis, pgrid, 1.0, g_dev, v_dev, &crng_ext, true
+  );
+  gkyl_positivity_shift_gyrokinetic_advance(up_ho, &crng, &prng, f_ho, m0_ho, dm0_ho);
+  gkyl_positivity_shift_gyrokinetic_advance(up_dev, &crng, &prng, f_dev, m0_dev, dm0_dev);
+  gkyl_array_copy(f_cmp, f_dev);
+  gkyl_array_copy(m0_cmp, m0_dev);
+  gkyl_array_copy(dm0_cmp, dm0_dev);
+
+  struct gkyl_range_iter it;
+  gkyl_range_iter_init(&it, &prng);
+  while (gkyl_range_iter_next(&it)) {
+    long loc = gkyl_range_idx(&prng, it.idx);
+    const double *hv = gkyl_array_cfetch(f_ho, loc), *dv = gkyl_array_cfetch(f_cmp, loc);
+    for (int k = 0; k < pbasis.num_basis; ++k) {
+      TEST_CHECK(fabs(hv[k] - dv[k]) <= 1e-11 * fmax(1.0, fabs(hv[k])));
+    }
+  }
+  gkyl_range_iter_init(&it, &crng);
+  while (gkyl_range_iter_next(&it)) {
+    long loc = gkyl_range_idx(&crng, it.idx);
+    const double *mh = gkyl_array_cfetch(m0_ho, loc), *md = gkyl_array_cfetch(m0_cmp, loc);
+    const double *dh = gkyl_array_cfetch(dm0_ho, loc), *dd = gkyl_array_cfetch(dm0_cmp, loc);
+    for (int k = 0; k < cbasis.num_basis; ++k) {
+      TEST_CHECK(fabs(mh[k] - md[k]) <= 1e-11 * fmax(1.0, fabs(mh[k])));
+      TEST_CHECK(fabs(dh[k] - dd[k]) <= 1e-11 * fmax(1.0, fabs(dh[k])));
+    }
+  }
+  gkyl_positivity_shift_gyrokinetic_release(up_ho);
+  gkyl_positivity_shift_gyrokinetic_release(up_dev);
+  struct gkyl_array *arrs[] = {f_ho, f_dev, f_cmp, m0_ho, m0_dev, dm0_ho, dm0_dev, m0_cmp, dm0_cmp};
+  for (size_t i = 0; i < 9; ++i) {
+    gkyl_array_release(arrs[i]);
+  }
+  gkyl_velocity_map_release(v_ho);
+  gkyl_velocity_map_release(v_dev);
+  gkyl_gk_geometry_release(g_ho);
+  gkyl_gk_geometry_release(g_dev);
+  gkyl_position_map_release(pmap);
+}
+
+void
+test_positivity_shift_2x2v_3x2v_dev(void)
+{
+  check_positivity_shift_parity_dev(2);
+  check_positivity_shift_parity_dev(3);
+}
+#endif
+
 TEST_LIST = {
   {"test_positivity_shift_1x2v_ho", test_positivity_shift_1x2v_ho},
 #ifdef GKYL_HAVE_CUDA
   {"test_positivity_shift_1x2v_dev", test_positivity_shift_1x2v_dev},
+  {"test_positivity_shift_2x2v_3x2v_dev", test_positivity_shift_2x2v_3x2v_dev},
 #endif
   {NULL, NULL}
 };

@@ -90,12 +90,15 @@ gkyl_twistshift_dg_advance_cu(
   int num_blocks_set =
     (up->fmat->num * up->fmat->nr * up->fmat->nc + GKYL_DEFAULT_NUM_THREADS - 1) /
     GKYL_DEFAULT_NUM_THREADS;
-  gkyl_twistshift_dg_set_distf_mats_cu_ker<<<num_blocks_set, GKYL_DEFAULT_NUM_THREADS>>>(
+  gkyl_twistshift_dg_set_distf_mats_cu_ker<<<
+    num_blocks_set, GKYL_DEFAULT_NUM_THREADS, 0, gkyl_cu_active_stream()>>>(
     fdo->on_dev, up->num_numcol_fidx_do, up->fmat->on_dev
   );
 
   // Perform the mat-mat multiplications.
-  gkyl_nmat_mm(1.0, 0.0, GKYL_NO_TRANS, up->scimat, GKYL_NO_TRANS, up->fmat, up->mm_contr);
+  gkyl_nmat_mm_pa(
+    up->mm_mem, 1.0, 0.0, GKYL_NO_TRANS, up->scimat, GKYL_NO_TRANS, up->fmat, up->mm_contr
+  );
 
   // Clear the ghost range.
   gkyl_array_clear_range(ftar, 0.0, &up->ghost_r);
@@ -104,7 +107,8 @@ gkyl_twistshift_dg_advance_cu(
   int num_cells_skin = (up->shear_r.upper[0] - up->shear_r.lower[0] + 1) * up->fmat->nc;
   int num_blocks_add =
     (ftar->ncomp * num_cells_skin + GKYL_DEFAULT_NUM_THREADS - 1) / GKYL_DEFAULT_NUM_THREADS;
-  gkyl_twistshift_dg_add_contr_cu_ker<<<num_blocks_add, GKYL_DEFAULT_NUM_THREADS>>>(
+  gkyl_twistshift_dg_add_contr_cu_ker<<<
+    num_blocks_add, GKYL_DEFAULT_NUM_THREADS, 0, gkyl_cu_active_stream()>>>(
     ftar->on_dev, up->num_numcol_fidx_tar, num_cells_skin, up->mm_contr->on_dev, up->num_do_cum,
     up->permutted_ghost_r, up->grid
   );

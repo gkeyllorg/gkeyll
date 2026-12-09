@@ -941,6 +941,57 @@ test_correct_maxwellian_2x2v_p1_dev()
 {
   test_2x2v(1, true);
 }
+
+// Verify GPU u_par error normalization matches host: normalize by |u_par| when |u_par| >= v_t,
+// and by v_t otherwise (testing negative u_par = -2*v_t and |u_par| = 0.5*v_t).
+void
+test_correct_maxwellian_upar_error_normalization_dev()
+{
+  const int nc = 2, num_comp = 3; // 1x p1 configuration basis; moments n, u_par, v_t^2.
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 1, (double[]){0.0}, (double[]){1.0}, (int[]){2});
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, (int[]){1}, &local_ext, &local);
+
+  struct gkyl_array *target_ho = gkyl_array_new(GKYL_DOUBLE, num_comp * nc, local_ext.volume);
+  struct gkyl_array *iter_ho = gkyl_array_new(GKYL_DOUBLE, num_comp * nc, local_ext.volume);
+  gkyl_array_clear(target_ho, 0.0);
+  gkyl_array_clear(iter_ho, 0.0);
+  const double upar_target[] = {-2.0, 0.5}, upar_iter[] = {-2.5, 0.375};
+  const double expected[] = {0.5 / 2.0, 0.125 / 1.0}; // |du|/|u_par| and |du|/v_t.
+  for (int i = 0; i < 2; ++i) {
+    long linidx = gkyl_range_idx(&local, (int[]){i + 1});
+    double *tar = gkyl_array_fetch(target_ho, linidx), *itr = gkyl_array_fetch(iter_ho, linidx);
+    tar[0 * nc] = itr[0 * nc] = 1.0;
+    tar[1 * nc] = upar_target[i];
+    itr[1 * nc] = upar_iter[i];
+    tar[2 * nc] = itr[2 * nc] = 1.0;
+  }
+
+  struct gkyl_array *target = gkyl_array_cu_dev_new(GKYL_DOUBLE, num_comp * nc, local_ext.volume);
+  struct gkyl_array *iter = gkyl_array_cu_dev_new(GKYL_DOUBLE, num_comp * nc, local_ext.volume);
+  struct gkyl_array *abs_diff = gkyl_array_cu_dev_new(GKYL_DOUBLE, num_comp, local_ext.volume);
+  gkyl_array_copy(target, target_ho);
+  gkyl_array_copy(iter, iter_ho);
+  gkyl_gk_maxwellian_correct_all_moments_abs_diff_cu(&local, num_comp, nc, target, iter, abs_diff);
+  struct gkyl_array *abs_diff_ho = gkyl_array_new(GKYL_DOUBLE, num_comp, local_ext.volume);
+  gkyl_array_copy(abs_diff_ho, abs_diff);
+
+  for (int i = 0; i < 2; ++i) {
+    const double *err = gkyl_array_cfetch(abs_diff_ho, gkyl_range_idx(&local, (int[]){i + 1}));
+    TEST_CHECK(err[1] == expected[i]);
+    TEST_MSG("cell %d: u_par error %.17g, expected %.17g", i + 1, err[1], expected[i]);
+    TEST_CHECK(err[0] == 0.0 && err[2] == 0.0);
+    TEST_MSG("cell %d: n error %.17g, v_t^2 error %.17g, expected 0", i + 1, err[0], err[2]);
+  }
+
+  gkyl_array_release(target_ho);
+  gkyl_array_release(iter_ho);
+  gkyl_array_release(target);
+  gkyl_array_release(iter);
+  gkyl_array_release(abs_diff);
+  gkyl_array_release(abs_diff_ho);
+}
 #endif
 
 TEST_LIST = {
@@ -951,6 +1002,8 @@ TEST_LIST = {
   {"test_correct_maxwellian_1x1v_p1_dev", test_correct_maxwellian_1x1v_p1_dev},
   {"test_correct_maxwellian_1x2v_p1_dev", test_correct_maxwellian_1x2v_p1_dev},
   {"test_correct_maxwellian_2x2v_p1_dev", test_correct_maxwellian_2x2v_p1_dev},
+  {"test_correct_maxwellian_upar_error_normalization_dev",
+   test_correct_maxwellian_upar_error_normalization_dev},
 #endif
   {NULL, NULL}
 };

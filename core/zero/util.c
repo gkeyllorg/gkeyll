@@ -108,6 +108,20 @@ gkyl_compare_double(double a, double b, double eps)
   return diff / fmin(absa + absb, DBL_MAX) < eps;
 }
 
+#ifdef GKYL_HAVE_CUDA
+static int
+gkyl_sync_timers_enabled(void)
+{
+  static int cached = -1;
+  int v = __atomic_load_n(&cached, __ATOMIC_RELAXED);
+  if (v < 0) {
+    const char *env = getenv("GKYL_SYNC_TIMERS");
+    v = (env && env[0] != '\0' && strcmp(env, "0") != 0) ? 1 : 0;
+    __atomic_store_n(&cached, v, __ATOMIC_RELAXED);
+  }
+  return v;
+}
+#endif
 double
 gkyl_round_to_e16_9(double value)
 {
@@ -121,9 +135,23 @@ gkyl_wall_clock(void)
 {
   struct timespec tm = {0};
 #ifdef GKYL_HAVE_CUDA
-  cudaDeviceSynchronize();
+  // A device-wide synchronization is illegal while a CUDA Graph capture is active on this thread.
+  if (gkyl_sync_timers_enabled() && !gkyl_cu_capture_active()) {
+    cudaDeviceSynchronize();
+  }
 #endif
   // we were using CLOCK_REALTIME here
+  clock_gettime(CLOCK_MONOTONIC, &tm);
+  return tm;
+}
+
+struct timespec
+gkyl_wall_clock_sync(void)
+{
+  struct timespec tm = {0};
+#ifdef GKYL_HAVE_CUDA
+  cudaDeviceSynchronize();
+#endif
   clock_gettime(CLOCK_MONOTONIC, &tm);
   return tm;
 }
@@ -146,6 +174,12 @@ double
 gkyl_time_diff_now_sec(struct timespec tm)
 {
   return gkyl_time_sec(gkyl_time_diff(tm, gkyl_wall_clock()));
+}
+
+double
+gkyl_time_diff_now_sec_sync(struct timespec tm)
+{
+  return gkyl_time_sec(gkyl_time_diff(tm, gkyl_wall_clock_sync()));
 }
 
 double
