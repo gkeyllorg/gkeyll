@@ -25,6 +25,32 @@ pos_shift_gk_outflow(
   return (dir == 0 ? 1.0 : 2.0) * fmax(fabs(speed) - 0.5, 0.0);
 }
 
+// Accumulate one donor's discrete energy response and outgoing rate.
+GKYL_CU_DH static inline void
+pos_shift_gk_drag_response(
+  const struct gkyl_positivity_shift_gyrokinetic_kernels *kers, const struct gkyl_rect_grid *grid,
+  double mass, const double *bmag, const struct gkyl_range *vel_rng, const struct gkyl_array *vmap,
+  int *vidx, int dir, double flow, const double *fc, double *energy_loss, double *max_outflow
+)
+{
+  const double *map = (const double *)gkyl_array_cfetch(vmap, gkyl_range_idx(vel_rng, vidx));
+  int step = 0;
+  double rate = pos_shift_gk_outflow(
+    map, dir, flow, vidx[dir], vel_rng->lower[dir], vel_rng->upper[dir], &step
+  );
+  if (rate > 0.0 && fc[0] != 0.0) {
+    double donor[4] = {0.0}, receiver[4] = {0.0};
+    kers->int_four_moments(grid->dx, map, mass, 0.0, bmag, NULL, fc, donor);
+    vidx[dir] += step;
+    const double *neighbor_map =
+      (const double *)gkyl_array_cfetch(vmap, gkyl_range_idx(vel_rng, vidx));
+    vidx[dir] -= step;
+    kers->int_four_moments(grid->dx, neighbor_map, mass, 0.0, bmag, NULL, fc, receiver);
+    *energy_loss += rate * (donor[2 + dir] - receiver[2 + dir]);
+    *max_outflow = fmax(*max_outflow, rate);
+  }
+}
+
 // Measure the energy change of moving each donor polynomial to its downstream
 // destination. The GK moments then account for mapped velocity widths, the
 // subcell velocity dependence of f, and the configuration-space dependence
@@ -47,22 +73,10 @@ pos_shift_gk_drag_dir(
       next[k] = 0.0;
     }
 
-    const double *fc = (const double *)gkyl_array_cfetch(distf, plin);
-    const double *map = (const double *)gkyl_array_cfetch(vmap, gkyl_range_idx(vel_rng, vidx));
-    int step = 0;
-    double rate = pos_shift_gk_outflow(
-      map, dir, flow, vidx[dir], vel_rng->lower[dir], vel_rng->upper[dir], &step
+    pos_shift_gk_drag_response(
+      kers, grid, mass, bmag, vel_rng, vmap, vidx, dir, flow,
+      (const double *)gkyl_array_cfetch(distf, plin), &energy_loss, &max_outflow
     );
-    if (rate > 0.0 && fc[0] != 0.0) {
-      double donor[4] = {0.0}, receiver[4] = {0.0};
-      kers->int_four_moments(grid->dx, map, mass, 0.0, bmag, NULL, fc, donor);
-      vidx[dir] += step;
-      const double *neighbor_map =
-        (const double *)gkyl_array_cfetch(vmap, gkyl_range_idx(vel_rng, vidx));
-      kers->int_four_moments(grid->dx, neighbor_map, mass, 0.0, bmag, NULL, fc, receiver);
-      energy_loss += rate * (donor[2 + dir] - receiver[2 + dir]);
-      max_outflow = fmax(max_outflow, rate);
-    }
   }
   if (!(energy_loss > 0.0 && max_outflow > 0.0)) {
     return;
@@ -113,29 +127,15 @@ pos_shift_gk_drag_cell(
   const struct gkyl_positivity_shift_gyrokinetic_kernels *kers, const struct gkyl_rect_grid *grid,
   double mass, const int *cidx, const struct gkyl_range *conf_rng,
   const struct gkyl_range *phase_rng, const struct gkyl_range *vel_rng,
-  const struct gkyl_array *bmag, const struct gkyl_array *vmap, struct gkyl_array *deltaf,
-  struct gkyl_array *distf, struct gkyl_array *buffer
+  const struct gkyl_array *bmag, const struct gkyl_array *vmap, const double *shifted,
+  const double *injected, struct gkyl_array *deltaf, struct gkyl_array *distf,
+  struct gkyl_array *buffer
 )
 {
   int pidx[GKYL_MAX_DIM];
   int cdim = conf_rng->ndim;
   gkyl_copy_int_arr(cdim, cidx, pidx);
   const double *bmag_c = (const double *)gkyl_array_cfetch(bmag, gkyl_range_idx(conf_rng, cidx));
-  double shifted[4] = {0.0}, injected[4] = {0.0};
-  for (long i = 0; i < vel_rng->volume; ++i) {
-    gkyl_sub_range_inv_idx(vel_rng, i, &pidx[cdim]);
-    long plin = gkyl_range_idx(phase_rng, pidx);
-    const double *map =
-      (const double *)gkyl_array_cfetch(vmap, gkyl_range_idx(vel_rng, &pidx[cdim]));
-    kers->int_four_moments(
-      grid->dx, map, mass, 0.0, bmag_c, NULL, (const double *)gkyl_array_cfetch(deltaf, plin),
-      injected
-    );
-    kers->int_four_moments(
-      grid->dx, map, mass, 0.0, bmag_c, NULL, (const double *)gkyl_array_cfetch(distf, plin),
-      shifted
-    );
-  }
   if (!(shifted[0] > 0.0)) {
     return;
   }
