@@ -29,41 +29,49 @@ typedef struct {
 // Configuration-space Jacobian division kernels (Serendipity basis).
 GKYL_CU_D static const gkyl_dg_divide_Jc_kern_list ser_divide_Jc_kernels[] = {
   // 1x kernels
-  {NULL, dg_gr_maxwell_divide_Jc_1x_ser_p1, dg_gr_maxwell_divide_Jc_1x_ser_p2, NULL}, // 0
+  {NULL, dg_gr_maxwell_divide_Jc_1x_ser_p1, dg_gr_maxwell_divide_Jc_1x_ser_p2,
+   dg_gr_maxwell_divide_Jc_1x_ser_p3}, // 0
   // 2x kernels
-  {NULL, dg_gr_maxwell_divide_Jc_2x_ser_p1, dg_gr_maxwell_divide_Jc_2x_ser_p2, NULL}, // 1
+  {NULL, dg_gr_maxwell_divide_Jc_2x_ser_p1, dg_gr_maxwell_divide_Jc_2x_ser_p2,
+   dg_gr_maxwell_divide_Jc_2x_ser_p3}, // 1
   // 3x kernels
   {NULL, dg_gr_maxwell_divide_Jc_3x_ser_p1, dg_gr_maxwell_divide_Jc_3x_ser_p2, NULL} // 2
 };
 
-// Configuration-space Jacobian division kernels (Tensor basis).
+// Configuration-space Jacobian division kernels (Tensor basis; p = 1 and 1x are the Serendipity ones).
 GKYL_CU_D static const gkyl_dg_divide_Jc_kern_list tensor_divide_Jc_kernels[] = {
   // 1x kernels
-  {NULL, dg_gr_maxwell_divide_Jc_1x_tensor_p1, dg_gr_maxwell_divide_Jc_1x_tensor_p2, NULL}, // 0
+  {NULL, dg_gr_maxwell_divide_Jc_1x_ser_p1, dg_gr_maxwell_divide_Jc_1x_ser_p2,
+   dg_gr_maxwell_divide_Jc_1x_ser_p3}, // 0
   // 2x kernels
-  {NULL, dg_gr_maxwell_divide_Jc_2x_tensor_p1, dg_gr_maxwell_divide_Jc_2x_tensor_p2, NULL}, // 1
+  {NULL, dg_gr_maxwell_divide_Jc_2x_ser_p1, dg_gr_maxwell_divide_Jc_2x_tensor_p2,
+   dg_gr_maxwell_divide_Jc_2x_tensor_p3}, // 1
   // 3x kernels
-  {NULL, dg_gr_maxwell_divide_Jc_3x_tensor_p1, dg_gr_maxwell_divide_Jc_3x_tensor_p2, NULL} // 2
+  {NULL, dg_gr_maxwell_divide_Jc_3x_ser_p1, dg_gr_maxwell_divide_Jc_3x_tensor_p2, NULL} // 2
 };
 
 // Configuration-space Jacobian rescale kernels (Serendipity basis).
 GKYL_CU_D static const gkyl_dg_rescale_Jc_kern_list ser_rescale_Jc_kernels[] = {
   // 1x kernels
-  {NULL, dg_gr_maxwell_rescale_Jc_1x_ser_p1, dg_gr_maxwell_rescale_Jc_1x_ser_p2, NULL}, // 0
+  {NULL, dg_gr_maxwell_rescale_Jc_1x_ser_p1, dg_gr_maxwell_rescale_Jc_1x_ser_p2,
+   dg_gr_maxwell_rescale_Jc_1x_ser_p3}, // 0
   // 2x kernels
-  {NULL, dg_gr_maxwell_rescale_Jc_2x_ser_p1, dg_gr_maxwell_rescale_Jc_2x_ser_p2, NULL}, // 1
+  {NULL, dg_gr_maxwell_rescale_Jc_2x_ser_p1, dg_gr_maxwell_rescale_Jc_2x_ser_p2,
+   dg_gr_maxwell_rescale_Jc_2x_ser_p3}, // 1
   // 3x kernels
   {NULL, dg_gr_maxwell_rescale_Jc_3x_ser_p1, dg_gr_maxwell_rescale_Jc_3x_ser_p2, NULL} // 2
 };
 
-// Configuration-space Jacobian rescale kernels (Tensor basis).
+// Configuration-space Jacobian rescale kernels (Tensor basis; p = 1 and 1x are the Serendipity ones).
 GKYL_CU_D static const gkyl_dg_rescale_Jc_kern_list tensor_rescale_Jc_kernels[] = {
   // 1x kernels
-  {NULL, dg_gr_maxwell_rescale_Jc_1x_tensor_p1, dg_gr_maxwell_rescale_Jc_1x_tensor_p2, NULL}, // 0
+  {NULL, dg_gr_maxwell_rescale_Jc_1x_ser_p1, dg_gr_maxwell_rescale_Jc_1x_ser_p2,
+   dg_gr_maxwell_rescale_Jc_1x_ser_p3}, // 0
   // 2x kernels
-  {NULL, dg_gr_maxwell_rescale_Jc_2x_tensor_p1, dg_gr_maxwell_rescale_Jc_2x_tensor_p2, NULL}, // 1
+  {NULL, dg_gr_maxwell_rescale_Jc_2x_ser_p1, dg_gr_maxwell_rescale_Jc_2x_tensor_p2,
+   dg_gr_maxwell_rescale_Jc_2x_tensor_p3}, // 1
   // 3x kernels
-  {NULL, dg_gr_maxwell_rescale_Jc_3x_tensor_p1, dg_gr_maxwell_rescale_Jc_3x_tensor_p2, NULL} // 2
+  {NULL, dg_gr_maxwell_rescale_Jc_3x_ser_p1, dg_gr_maxwell_rescale_Jc_3x_tensor_p2, NULL} // 2
 };
 
 GKYL_CU_D static divide_Jc_t

@@ -5,9 +5,9 @@
 #include <math.h>
 
 // Euler and isothermal Euler function pointers for primitive/auxiliary variables,
-// including computing the flow velocity, u, from rhou and rho with weak division, and
-// p, the pressure, from the energy in Euler (and just vth^2*rho in isothermal Euler),
-// and also write method, release method, and method for calculating integrated quantities.
+// including computing the flow velocity, u, from rhou and rho, and p, the pressure, from the
+// energy in Euler (and just vth^2*rho in isothermal Euler), both at the interior Gauss-Legendre
+// nodes, and also write method, release method, and method for calculating integrated quantities.
 static void
 vm_fluid_species_euler_prim_vars(
   gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
@@ -18,15 +18,8 @@ vm_fluid_species_euler_prim_vars(
   // The primitive variables of the physical state (the ghost cells hold a state at every BC).
   const struct gkyl_array *fluid_phys = f->physical_func(app, f, fluid);
 
-  // Compute flow velocity in both the volume and on surfaces
-  gkyl_dg_calc_fluid_vars_advance(
-    f->calc_fluid_vars_ext, fluid_phys, f->cell_avg_prim, f->u, f->u_surf
-  );
-
-  // Compute scalar pressure in the volume and at needed surfaces
-  gkyl_dg_calc_fluid_vars_pressure(
-    f->calc_fluid_vars, &app->local_ext, fluid_phys, f->u, f->p, f->p_surf
-  );
+  // Compute flow velocity and scalar pressure
+  gkyl_dg_calc_fluid_vars_advance(f->calc_fluid_vars, &app->local_ext, fluid_phys, f->u, f->p);
 
   app->stat.fluid_species_vars_tm += gkyl_time_diff_now_sec(tm);
 }
@@ -166,11 +159,7 @@ vm_fluid_species_euler_release(const gkyl_vlasov_app *app, struct vm_fluid_speci
   gkyl_array_release(f->p);
   gkyl_array_release(f->prim_vars);
   gkyl_array_release(f->prim_vars_host);
-  gkyl_array_release(f->cell_avg_prim);
-  gkyl_array_release(f->u_surf);
-  gkyl_array_release(f->p_surf);
   gkyl_dg_calc_fluid_vars_release(f->calc_fluid_vars);
-  gkyl_dg_calc_fluid_vars_release(f->calc_fluid_vars_ext);
   gkyl_dg_eqn_release(f->wall_eqn);
   gkyl_array_release(f->wall_flux_int);
   if (app->use_gpu) {
@@ -290,6 +279,10 @@ vm_fluid_species_euler_init(
   struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm_fluid_species *f
 )
 {
+  if (app->poly_order != 1) {
+    gkyl_exit("vm_fluid_species: Euler and isothermal Euler fluid species need polyOrder = 1.");
+  }
+
   // allocate array to store fluid velocity (ux, uy, uz) and pressure
   // For isothermal Euler, p : (vth^2*rho)
   // For Euler, p : (gamma - 1)*(E - 1/2 rho u^2)
@@ -300,33 +293,19 @@ vm_fluid_species_euler_init(
   f->prim_vars_host = app->use_gpu ? mkarr(false, 4 * app->basis.num_basis, app->local_ext.volume) :
                                      gkyl_array_acquire(f->prim_vars);
 
-  // boolean array for if we are only using the cell average for primitive variables
-  f->cell_avg_prim = mk_int_arr(app->use_gpu, 1, app->local_ext.volume);
-
-  int Nbasis_surf = app->basis.num_basis /
-                    (app->basis.poly_order + 1); // *only valid for tensor bases for cdim > 1*
-  // Surface primitive variables (2*cdim*3 components). Ordered as:
-  // [ux_xl, ux_xr, uy_xl, uy_xr, uz_xl, uz_xr,
-  //  ux_yl, ux_yr, uy_yl, uy_yr, uz_yl, uz_yr,
-  //  ux_zl, ux_zr, uy_zl, uy_zr, uz_zl, uz_zr]
-  f->u_surf = mkarr(app->use_gpu, 2 * app->cdim * 3 * Nbasis_surf, app->local_ext.volume);
-  // Surface pressure (2*cdim components). Ordered as:
-  // [p_xl, p_xr, p_yl, p_yr, p_zl, p_zr]
-  f->p_surf = mkarr(app->use_gpu, 2 * app->cdim * Nbasis_surf, app->local_ext.volume);
-
   // Check if limiter_fac is specified for adjusting how much diffusion is applied through slope limiter
   // If not specified, set to 0.0 and updater sets default behavior (1/sqrt(3); see gkyl_dg_calc_fluid_vars.h)
   double limiter_fac = f->info.limiter_fac == 0 ? 0.0 : f->info.limiter_fac;
 
   // updater for computing fluid variables: flow velocity and pressure
   // also stores kernels for computing source terms, integrated variables
-  // Two instances, one over extended range and one over local range for ease of handling boundary conditions
-  f->calc_fluid_vars_ext = gkyl_dg_calc_fluid_vars_new(
-    f->equation, app->geom, &app->basis, &app->local_ext, limiter_fac, app->use_gpu
-  );
-  f->calc_fluid_vars = gkyl_dg_calc_fluid_vars_new(
-    f->equation, app->geom, &app->basis, &app->local, limiter_fac, app->use_gpu
-  );
+  f->calc_fluid_vars = gkyl_dg_calc_fluid_vars_inew(&(struct gkyl_dg_calc_fluid_vars_inp){
+    .wv_eqn = f->equation,
+    .geom = app->geom,
+    .cbasis = &app->basis,
+    .limiter_fac = limiter_fac,
+    .use_gpu = app->use_gpu,
+  });
 
   // The faces of the absorbing walls of the edges this rank holds take the wall flux.
   struct gkyl_dg_euler_auxfields aux_inp = {.u = f->u, .p = f->p};
@@ -364,15 +343,12 @@ vm_fluid_species_euler_init(
   f->integ_diag = gkyl_dynvec_new(GKYL_DOUBLE, 6);
   f->is_first_integ_write_call = true;
 
-  // Vertex positivity limiter: the kernels exist for polynomial order 1.
+  // Vertex positivity limiter.
   f->positivity_eps = f->info.positivity_eps > 0.0 ? f->info.positivity_eps : 1.0e-2;
-  f->positivity_func = app->poly_order == 1 ? vm_fluid_species_euler_positivity :
-                                              vm_fluid_species_no_positivity;
+  f->positivity_func = vm_fluid_species_euler_positivity;
 
-  // The positivity limiter is the default at polynomial order 1, with the characteristic limiter
-  // before it on request; at higher orders there is no positivity limiter and the characteristic
-  // limiter is always applied.
-  bool use_char_limiter = f->info.limit_fluid || app->poly_order > 1;
+  // The positivity limiter is the default, with the characteristic limiter before it on request.
+  bool use_char_limiter = f->info.limit_fluid;
   f->slope_limiter_func = vm_fluid_species_euler_slope_limiter;
   f->limiter_func = !use_char_limiter      ? vm_fluid_species_euler_positivity_limiter :
                     f->weight_by_pos_jacob ? vm_fluid_species_euler_limiter_mapped :
@@ -896,7 +872,7 @@ vm_fluid_species_gr_euler_init(
     .cbasis = &app->basis,
     .node_geom = app->vm_geom->gr_node_geom,
     .face_frame = app->vm_geom->gr_face_frame,
-    .center_frame = app->vm_geom->gr_center_frame,
+    .center_frame = f->info.limit_fluid ? app->vm_geom->gr_center_frame : 0,
     .limiter_fac = f->info.limiter_fac,
     .use_gpu = app->use_gpu,
   });

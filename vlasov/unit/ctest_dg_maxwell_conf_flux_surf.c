@@ -1360,7 +1360,29 @@ test_flux_device_3x(void)
 }
 #endif
 
+// At polynomial order 1 the Serendipity and tensor bases coincide: the kernel selection of the
+// face-flux updater gives the same interface, theta-pole and Jacobian kernels for both, in 1x to
+// 3x.
+static void
+test_p1_tensor_kernels(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    struct gkyl_dg_maxwell_conf_flux_surf ser = {0}, ten = {0};
+    ser.cdim = ten.cdim = cdim;
+    ser.has_pole = ten.has_pole = true;
+    maxwell_conf_flux_surf_set_kernels(&ser, GKYL_BASIS_MODAL_SERENDIPITY, 1);
+    maxwell_conf_flux_surf_set_kernels(&ten, GKYL_BASIS_MODAL_TENSOR, 1);
+    for (int d = 0; d < cdim; ++d) {
+      TEST_CHECK(ser.flux_surf[d] && ser.flux_surf[d] == ten.flux_surf[d]);
+      TEST_CHECK(ser.pole_alpha_quad[d] && ser.pole_alpha_quad[d] == ten.pole_alpha_quad[d]);
+      TEST_CHECK(ser.pole_flux[d] && ser.pole_flux[d] == ten.pole_flux[d]);
+    }
+    TEST_CHECK(ser.divide_Jc && ser.divide_Jc == ten.divide_Jc);
+  }
+}
+
 TEST_LIST = {
+  {"p1_tensor_kernels", test_p1_tensor_kernels},
   {"flux_1x", test_flux_1x},
   {"flux_2x", test_flux_2x},
   {"flux_3x", test_flux_3x},

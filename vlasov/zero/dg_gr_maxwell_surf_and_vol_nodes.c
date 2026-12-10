@@ -17,9 +17,6 @@ struct gkyl_dg_gr_maxwell_surf_and_vol_nodes {
   int num_nodes_vol; // number of basis functions
   int num_nodes_surf; // number of basis functions
 
-  // Labatto nodes
-  struct gkyl_array *nodes; // local nodal coordinates
-
   // volume and surface specific nodes
   struct gkyl_array *vol_nodes; // local nodal (volume) coordinates
   struct gkyl_array *surf_nodes_x; // local nodal (surface - x) coordinates (at -1 edge in x)
@@ -115,14 +112,10 @@ gkyl_dg_gr_maxwell_surf_and_vol_nodes_inew(
   up->num_nodes_surf = num_nodes_surf;
 
   // initialize nodes in local coordinates
-  up->nodes = gkyl_array_new(GKYL_DOUBLE, ndim, up->num_nodes_vol);
   up->vol_nodes = gkyl_array_new(GKYL_DOUBLE, ndim, up->num_nodes_vol);
   up->surf_nodes_x = gkyl_array_new(GKYL_DOUBLE, ndim, num_nodes_surf);
   up->surf_nodes_y = gkyl_array_new(GKYL_DOUBLE, ndim, num_nodes_surf);
   up->surf_nodes_z = gkyl_array_new(GKYL_DOUBLE, ndim, num_nodes_surf);
-
-  // Gauss-Labatto Nodes (at corners)
-  inp->basis->node_list(gkyl_array_fetch(up->nodes, 0));
 
   // Gauss-Legandre Nodes for surface and volumes
   vol_node_list(up->vol_nodes, ndim, polyorder);
@@ -257,14 +250,6 @@ copy_double_arr(int n, const double *GKYL_RESTRICT inp, double *GKYL_RESTRICT ou
   for (int i = 0; i < n; ++i) {
     out[i] = inp[i];
   }
-}
-
-double *
-gkyl_dg_gr_maxwell_surf_and_vol_nodes_fetch_node(
-  const struct gkyl_dg_gr_maxwell_surf_and_vol_nodes *up, long node
-)
-{
-  return gkyl_array_fetch(up->nodes, node);
 }
 
 static void
@@ -407,7 +392,6 @@ gkyl_dg_gr_maxwell_surf_and_vol_nodes_advance(
 void
 gkyl_dg_gr_maxwell_surf_and_vol_nodes_release(struct gkyl_dg_gr_maxwell_surf_and_vol_nodes *up)
 {
-  gkyl_array_release(up->nodes);
   gkyl_array_release(up->vol_nodes);
   gkyl_array_release(up->surf_nodes_x);
   gkyl_array_release(up->surf_nodes_y);

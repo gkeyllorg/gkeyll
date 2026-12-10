@@ -11,9 +11,6 @@
 #include <gkyl_wv_iso_euler.h>
 #include <gkyl_util.h>
 
-// "Choose Kernel" based on cdim and polyorder
-#define CK(lst, cdim, poly_order) lst[cdim - 1].kernels[poly_order]
-
 void
 gkyl_dg_euler_free(const struct gkyl_ref_count *ref)
 {
@@ -47,29 +44,11 @@ gkyl_dg_euler_inew(const struct gkyl_dg_euler_inp *inp)
   int cdim = cbasis->ndim;
   int poly_order = cbasis->poly_order;
 
-  const gkyl_dg_euler_vol_kern_list *vol_kernels;
-  const gkyl_dg_euler_surf_kern_list *surf_kernels[3];
-
+  assert(poly_order == 1);
+  assert(
+    cbasis->b_type == GKYL_BASIS_MODAL_SERENDIPITY || cbasis->b_type == GKYL_BASIS_MODAL_TENSOR
+  );
   bool is_iso = wv_eqn->type == GKYL_EQN_ISO_EULER;
-  switch (cbasis->b_type) {
-    case GKYL_BASIS_MODAL_SERENDIPITY:
-      vol_kernels = is_iso ? ser_iso_vol_kernels : ser_vol_kernels;
-      surf_kernels[0] = is_iso ? ser_iso_surf_x_kernels : ser_surf_x_kernels;
-      surf_kernels[1] = is_iso ? ser_iso_surf_y_kernels : ser_surf_y_kernels;
-      surf_kernels[2] = is_iso ? ser_iso_surf_z_kernels : ser_surf_z_kernels;
-      break;
-
-    case GKYL_BASIS_MODAL_TENSOR:
-      vol_kernels = is_iso ? ten_iso_vol_kernels : ten_vol_kernels;
-      surf_kernels[0] = is_iso ? ten_iso_surf_x_kernels : ten_surf_x_kernels;
-      surf_kernels[1] = is_iso ? ten_iso_surf_y_kernels : ten_surf_y_kernels;
-      surf_kernels[2] = is_iso ? ten_iso_surf_z_kernels : ten_surf_z_kernels;
-      break;
-
-    default:
-      assert(false);
-      break;
-  }
 
   euler->eqn_type = wv_eqn->type;
   euler->eqn.num_equations = wv_eqn->num_equations;
@@ -96,10 +75,10 @@ gkyl_dg_euler_inew(const struct gkyl_dg_euler_inp *inp)
   // No boundary surface term: the faces with a flux boundary condition store its flux.
   euler->eqn.boundary_surf_term = 0;
 
-  euler->vol = CK(vol_kernels, cdim, poly_order);
-  assert(euler->vol);
+  euler->vol = is_iso ? dg_iso_euler_vol_kernels[cdim - 1] : dg_euler_vol_kernels[cdim - 1];
   for (int d = 0; d < cdim; ++d) {
-    euler->surf[d] = CK(surf_kernels[d], cdim, poly_order);
+    euler->surf[d] = is_iso ? dg_iso_euler_surf_kernels[d][cdim - 1] :
+                              dg_euler_surf_kernels[d][cdim - 1];
     assert(euler->surf[d]);
   }
 

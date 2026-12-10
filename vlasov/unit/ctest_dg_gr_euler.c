@@ -8,7 +8,8 @@
 // characteristic limiter is that of the special relativistic updater with the identity metric,
 // and on the Kerr spacetime that of the special relativistic kernel applied to the components of
 // the states in the frame of the cell center, with the momentum rebuilt with the reciprocal
-// triple.
+// triple. The updater limits the state divided by sqrt(gamma) at the nodes: on the Kerr spacetime
+// it keeps a state linear in the coordinates after that division, and the cell averages.
 #include <acutest.h>
 
 #include <float.h>
@@ -1063,6 +1064,166 @@ test_curved_limiter_ultra_rel_3x(void)
   test_curved_limiter(3, true);
 }
 
+// Kerr spacetime: the limiter of the updater acts on q, the state W divided by sqrt(gamma) at the
+// interior nodes. (1) A q linear in the coordinates about an admissible state of the center of the
+// grid: the limiter leaves W unchanged to round-off, while the limiter of W itself clips it.
+// (2) Random cells: the cell averages of W are unchanged bitwise, and W/sqrt(gamma) at the nodes
+// differs from the limited q by a constant per cell and component.
+static void
+test_curved_limiter_q(int cdim, bool is_ultra_rel)
+{
+  struct gr_eqn_test et = gr_eqn_test_new(cdim, is_ultra_rel, 0, true);
+  int nb = et.basis.num_basis, ne = et.num_eq, ncomp = ne * nb;
+  gr_fluid_vars_nodal_t to_nodal = gr_fluid_vars_to_nodal_kernels[cdim - 1];
+  gr_fluid_vars_nodal_t to_modal = gr_fluid_vars_to_modal_kernels[cdim - 1];
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, et.local_ext.volume);
+  struct gkyl_array *fluid0 = gkyl_array_new(GKYL_DOUBLE, ncomp, et.local_ext.volume);
+  struct gkyl_array *q = gkyl_array_new(GKYL_DOUBLE, ncomp, et.local_ext.volume);
+
+  // (1) q at the center of the grid, of slopes 0.03 q[0] (d + 1) per unit length along d.
+  double xm[3] = {0.0, 0.0, 0.0}, vel[3] = {0.1, 0.05, -0.05}, q0[5], inv[3][3];
+  for (int d = 0; d < cdim; ++d) {
+    xm[d] = 0.5 * (et.grid.lower[d] + et.grid.upper[d]);
+  }
+  struct gkyl_gr_metric_point mp0;
+  gkyl_gr_spacetime_metric_point(et.spacetime, 0.0, xm[0], xm[1], xm[2], &mp0);
+  if (is_ultra_rel) {
+    gkyl_wv_gr_ultra_rel_euler_cons_vars(et.wv, &mp0, 1.0, vel, q0);
+  } else {
+    gkyl_wv_gr_euler_cons_vars(et.wv, &mp0, 1.0, 0.5, vel, q0);
+  }
+  double sqrt_det0 = sqrt(gkyl_gr_metric_point_inv(&mp0, inv));
+  for (int m = 0; m < ne; ++m) {
+    q0[m] = q0[m] / sqrt_det0;
+  }
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &et.local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&et.local_ext, iter.idx);
+    const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(et.node_geom, loc);
+    double *f = gkyl_array_fetch(fluid, loc), xc[3], wn[5][8];
+    gkyl_rect_grid_cell_center(&et.grid, iter.idx, xc);
+    for (int n = 0; n < nb; ++n) {
+      double sqrt_det = sqrt(gkyl_gr_metric_point_inv(&geom[n].metric, inv));
+      for (int m = 0; m < ne; ++m) {
+        double qn = q0[m];
+        for (int d = 0; d < cdim; ++d) {
+          double z = ((n >> (cdim - 1 - d)) & 1) ? 1.0 / sqrt(3.0) : -1.0 / sqrt(3.0);
+          double x = xc[d] + 0.5 * et.grid.dx[d] * z;
+          qn += (m % 2 ? -0.03 : 0.03) * q0[0] * (d + 1) * (x - xm[d]);
+        }
+        wn[m][n] = sqrt_det * qn;
+      }
+    }
+    for (int m = 0; m < ne; ++m) {
+      to_modal(wn[m], &f[m * nb]);
+    }
+  }
+  gkyl_array_copy(fluid0, fluid);
+  gkyl_array_copy(q, fluid);
+  gkyl_dg_calc_gr_fluid_vars_limiter(et.calc, &et.local, fluid);
+  gkyl_range_iter_init(&iter, &et.local);
+  while (gkyl_range_iter_next(&iter)) {
+    gr_fluid_vars_limiter_cell(et.calc, &et.local, iter.idx, q);
+  }
+  double change_linear = array_diff(&et.local, fluid, fluid0);
+  double change_w = array_diff(&et.local, q, fluid0);
+  TEST_CHECK(change_linear < 1.0e-14);
+  TEST_MSG("linear q: W changes by %g", change_linear);
+  TEST_CHECK(change_w > 1.0e-5);
+  TEST_MSG("linear q: the limiter of W changes it by %g", change_w);
+
+  // (2) Random cells, of slopes of a relative 0.05.
+  uint64_t st = 13;
+  random_fill(&et, 0.05, &st, fluid);
+  gkyl_array_copy(fluid0, fluid);
+  gkyl_range_iter_init(&iter, &et.local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&et.local_ext, iter.idx);
+    const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(et.node_geom, loc);
+    const double *f = gkyl_array_cfetch(fluid, loc);
+    double *qc = gkyl_array_fetch(q, loc), nodal[8];
+    for (int m = 0; m < ne; ++m) {
+      to_nodal(&f[m * nb], nodal);
+      for (int n = 0; n < nb; ++n) {
+        nodal[n] = nodal[n] / sqrt(gkyl_gr_metric_point_inv(&geom[n].metric, inv));
+      }
+      to_modal(nodal, &qc[m * nb]);
+    }
+  }
+  gkyl_dg_calc_gr_fluid_vars_limiter(et.calc, &et.local, fluid);
+  gkyl_range_iter_init(&iter, &et.local);
+  while (gkyl_range_iter_next(&iter)) {
+    gr_fluid_vars_limiter_cell(et.calc, &et.local, iter.idx, q);
+  }
+  bool avg_kept = true;
+  double spread = 0.0, scale = 0.0;
+  gkyl_range_iter_init(&iter, &et.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&et.local, iter.idx);
+    const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(et.node_geom, loc);
+    const double *f = gkyl_array_cfetch(fluid, loc), *f0 = gkyl_array_cfetch(fluid0, loc);
+    const double *qc = gkyl_array_cfetch(q, loc);
+    for (int m = 0; m < ne; ++m) {
+      avg_kept = avg_kept && f[m * nb] == f0[m * nb];
+      double wn[8], qn[8], lo = INFINITY, hi = -INFINITY;
+      to_nodal(&f[m * nb], wn);
+      to_nodal(&qc[m * nb], qn);
+      for (int n = 0; n < nb; ++n) {
+        double offset = wn[n] / sqrt(gkyl_gr_metric_point_inv(&geom[n].metric, inv)) - qn[n];
+        lo = fmin(lo, offset);
+        hi = fmax(hi, offset);
+        scale = fmax(scale, fabs(qn[n]));
+      }
+      spread = fmax(spread, hi - lo);
+    }
+  }
+  double change = array_diff(&et.local, fluid, fluid0);
+  TEST_CHECK(avg_kept);
+  TEST_CHECK(spread < 1.0e-14 * scale);
+  TEST_MSG(
+    "random cells: W/sqrt(gamma) - q_lim varies by %g over the nodes (scale %g)", spread, scale
+  );
+  TEST_CHECK(change > 1.0e-3);
+  TEST_MSG("random cells: the limiter changes W by %g", change);
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(fluid0);
+  gkyl_array_release(q);
+  gr_eqn_test_release(&et);
+}
+
+void
+test_curved_limiter_q_euler_1x(void)
+{
+  test_curved_limiter_q(1, false);
+}
+void
+test_curved_limiter_q_euler_2x(void)
+{
+  test_curved_limiter_q(2, false);
+}
+void
+test_curved_limiter_q_euler_3x(void)
+{
+  test_curved_limiter_q(3, false);
+}
+void
+test_curved_limiter_q_ultra_rel_1x(void)
+{
+  test_curved_limiter_q(1, true);
+}
+void
+test_curved_limiter_q_ultra_rel_2x(void)
+{
+  test_curved_limiter_q(2, true);
+}
+void
+test_curved_limiter_q_ultra_rel_3x(void)
+{
+  test_curved_limiter_q(3, true);
+}
+
 TEST_LIST = {
   {"flat_vol_euler_1x", test_flat_vol_euler_1x},
   {"flat_vol_euler_2x", test_flat_vol_euler_2x},
@@ -1102,5 +1263,11 @@ TEST_LIST = {
   {"curved_limiter_ultra_rel_1x", test_curved_limiter_ultra_rel_1x},
   {"curved_limiter_ultra_rel_2x", test_curved_limiter_ultra_rel_2x},
   {"curved_limiter_ultra_rel_3x", test_curved_limiter_ultra_rel_3x},
+  {"curved_limiter_q_euler_1x", test_curved_limiter_q_euler_1x},
+  {"curved_limiter_q_euler_2x", test_curved_limiter_q_euler_2x},
+  {"curved_limiter_q_euler_3x", test_curved_limiter_q_euler_3x},
+  {"curved_limiter_q_ultra_rel_1x", test_curved_limiter_q_ultra_rel_1x},
+  {"curved_limiter_q_ultra_rel_2x", test_curved_limiter_q_ultra_rel_2x},
+  {"curved_limiter_q_ultra_rel_3x", test_curved_limiter_q_ultra_rel_3x},
   {NULL, NULL}
 };

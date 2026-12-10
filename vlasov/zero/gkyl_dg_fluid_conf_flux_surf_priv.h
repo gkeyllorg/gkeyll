@@ -110,188 +110,88 @@ struct gkyl_dg_fluid_conf_flux_surf {
   struct gkyl_dg_fluid_conf_flux_surf *on_dev; // pointer to itself or device data
 };
 
-// Euler: interface flux kernel list: x-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list ser_euler_flux_surf_x_kernels[] = {
-  {NULL, euler_flux_surfx_1x_ser_p1, euler_flux_surfx_1x_ser_p2, euler_flux_surfx_1x_ser_p3}, // 0
+// Euler: interface flux kernel list: x-direction (p=1: Serendipity and tensor coincide)
+GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list euler_flux_surf_x_kernels[] = {
+  {NULL, euler_flux_surfx_1x_ser_p1, NULL, NULL}, // 0
   {NULL, euler_flux_surfx_2x_ser_p1, NULL, NULL}, // 1
   {NULL, euler_flux_surfx_3x_ser_p1, NULL, NULL} // 2
 };
 
-// Euler: interface flux kernel list: y-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list ser_euler_flux_surf_y_kernels[] = {
+// Euler: interface flux kernel list: y-direction (p=1: Serendipity and tensor coincide)
+GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list euler_flux_surf_y_kernels[] = {
   {NULL, NULL, NULL, NULL}, // 0
   {NULL, euler_flux_surfy_2x_ser_p1, NULL, NULL}, // 1
   {NULL, euler_flux_surfy_3x_ser_p1, NULL, NULL} // 2
 };
 
-// Euler: interface flux kernel list: z-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list ser_euler_flux_surf_z_kernels[] = {
+// Euler: interface flux kernel list: z-direction (p=1: Serendipity and tensor coincide)
+GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list euler_flux_surf_z_kernels[] = {
   {NULL, NULL, NULL, NULL}, // 0
   {NULL, NULL, NULL, NULL}, // 1
   {NULL, euler_flux_surfz_3x_ser_p1, NULL, NULL} // 2
 };
 
-// Euler: wall flux kernel list: x-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_wall_kern_list ser_euler_wall_flux_x_kernels[] = {
-  {NULL, euler_wall_fluxx_1x_ser_p1, euler_wall_fluxx_1x_ser_p2, euler_wall_fluxx_1x_ser_p3}, // 0
+// Euler: wall flux kernel list: x-direction (p=1: Serendipity and tensor coincide)
+GKYL_CU_D static const gkyl_dg_fluid_flux_surf_wall_kern_list euler_wall_flux_x_kernels[] = {
+  {NULL, euler_wall_fluxx_1x_ser_p1, NULL, NULL}, // 0
   {NULL, euler_wall_fluxx_2x_ser_p1, NULL, NULL}, // 1
   {NULL, euler_wall_fluxx_3x_ser_p1, NULL, NULL} // 2
 };
 
-// Euler: wall flux kernel list: y-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_wall_kern_list ser_euler_wall_flux_y_kernels[] = {
+// Euler: wall flux kernel list: y-direction (p=1: Serendipity and tensor coincide)
+GKYL_CU_D static const gkyl_dg_fluid_flux_surf_wall_kern_list euler_wall_flux_y_kernels[] = {
   {NULL, NULL, NULL, NULL}, // 0
   {NULL, euler_wall_fluxy_2x_ser_p1, NULL, NULL}, // 1
   {NULL, euler_wall_fluxy_3x_ser_p1, NULL, NULL} // 2
 };
 
-// Euler: wall flux kernel list: z-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_wall_kern_list ser_euler_wall_flux_z_kernels[] = {
+// Euler: wall flux kernel list: z-direction (p=1: Serendipity and tensor coincide)
+GKYL_CU_D static const gkyl_dg_fluid_flux_surf_wall_kern_list euler_wall_flux_z_kernels[] = {
   {NULL, NULL, NULL, NULL}, // 0
   {NULL, NULL, NULL, NULL}, // 1
   {NULL, euler_wall_fluxz_3x_ser_p1, NULL, NULL} // 2
 };
 
-// Euler: interface flux kernel list: x-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list
-  tensor_euler_flux_surf_x_kernels[] = {
-    {NULL, euler_flux_surfx_1x_ser_p1, euler_flux_surfx_1x_ser_p2, euler_flux_surfx_1x_ser_p3}, // 0
-    {NULL, euler_flux_surfx_2x_ser_p1, euler_flux_surfx_2x_tensor_p2, NULL}, // 1
-    {NULL, euler_flux_surfx_3x_ser_p1, NULL, NULL} // 2
+// Isothermal Euler: interface flux kernel list: x-direction (p=1: Serendipity and tensor coincide)
+GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list iso_euler_flux_surf_x_kernels[] = {
+  {NULL, iso_euler_flux_surfx_1x_ser_p1, NULL, NULL}, // 0
+  {NULL, iso_euler_flux_surfx_2x_ser_p1, NULL, NULL}, // 1
+  {NULL, iso_euler_flux_surfx_3x_ser_p1, NULL, NULL} // 2
 };
 
-// Euler: interface flux kernel list: y-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list
-  tensor_euler_flux_surf_y_kernels[] = {
-    {NULL, NULL, NULL, NULL}, // 0
-    {NULL, euler_flux_surfy_2x_ser_p1, euler_flux_surfy_2x_tensor_p2, NULL}, // 1
-    {NULL, euler_flux_surfy_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Euler: interface flux kernel list: z-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list
-  tensor_euler_flux_surf_z_kernels[] = {
-    {NULL, NULL, NULL, NULL}, // 0
-    {NULL, NULL, NULL, NULL}, // 1
-    {NULL, euler_flux_surfz_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Euler: wall flux kernel list: x-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_wall_kern_list tensor_euler_wall_flux_x_kernels[] = {
-  {NULL, euler_wall_fluxx_1x_ser_p1, euler_wall_fluxx_1x_ser_p2, euler_wall_fluxx_1x_ser_p3}, // 0
-  {NULL, euler_wall_fluxx_2x_ser_p1, euler_wall_fluxx_2x_tensor_p2, NULL}, // 1
-  {NULL, euler_wall_fluxx_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Euler: wall flux kernel list: y-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_wall_kern_list tensor_euler_wall_flux_y_kernels[] = {
+// Isothermal Euler: interface flux kernel list: y-direction (p=1: Serendipity and tensor coincide)
+GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list iso_euler_flux_surf_y_kernels[] = {
   {NULL, NULL, NULL, NULL}, // 0
-  {NULL, euler_wall_fluxy_2x_ser_p1, euler_wall_fluxy_2x_tensor_p2, NULL}, // 1
-  {NULL, euler_wall_fluxy_3x_ser_p1, NULL, NULL} // 2
+  {NULL, iso_euler_flux_surfy_2x_ser_p1, NULL, NULL}, // 1
+  {NULL, iso_euler_flux_surfy_3x_ser_p1, NULL, NULL} // 2
 };
 
-// Euler: wall flux kernel list: z-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_wall_kern_list tensor_euler_wall_flux_z_kernels[] = {
+// Isothermal Euler: interface flux kernel list: z-direction (p=1: Serendipity and tensor coincide)
+GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list iso_euler_flux_surf_z_kernels[] = {
   {NULL, NULL, NULL, NULL}, // 0
   {NULL, NULL, NULL, NULL}, // 1
-  {NULL, euler_wall_fluxz_3x_ser_p1, NULL, NULL} // 2
+  {NULL, iso_euler_flux_surfz_3x_ser_p1, NULL, NULL} // 2
 };
 
-// Isothermal Euler: interface flux kernel list: x-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list
-  ser_iso_euler_flux_surf_x_kernels[] = {
-    {NULL, iso_euler_flux_surfx_1x_ser_p1, iso_euler_flux_surfx_1x_ser_p2,
-     iso_euler_flux_surfx_1x_ser_p3}, // 0
-    {NULL, iso_euler_flux_surfx_2x_ser_p1, NULL, NULL}, // 1
-    {NULL, iso_euler_flux_surfx_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Isothermal Euler: interface flux kernel list: y-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list
-  ser_iso_euler_flux_surf_y_kernels[] = {
-    {NULL, NULL, NULL, NULL}, // 0
-    {NULL, iso_euler_flux_surfy_2x_ser_p1, NULL, NULL}, // 1
-    {NULL, iso_euler_flux_surfy_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Isothermal Euler: interface flux kernel list: z-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list
-  ser_iso_euler_flux_surf_z_kernels[] = {
-    {NULL, NULL, NULL, NULL}, // 0
-    {NULL, NULL, NULL, NULL}, // 1
-    {NULL, iso_euler_flux_surfz_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Isothermal Euler: wall flux kernel list: x-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_wall_kern_list ser_iso_euler_wall_flux_x_kernels[] = {
-  {NULL, iso_euler_wall_fluxx_1x_ser_p1, iso_euler_wall_fluxx_1x_ser_p2,
-   iso_euler_wall_fluxx_1x_ser_p3}, // 0
+// Isothermal Euler: wall flux kernel list: x-direction (p=1: Serendipity and tensor coincide)
+GKYL_CU_D static const gkyl_dg_fluid_flux_surf_wall_kern_list iso_euler_wall_flux_x_kernels[] = {
+  {NULL, iso_euler_wall_fluxx_1x_ser_p1, NULL, NULL}, // 0
   {NULL, iso_euler_wall_fluxx_2x_ser_p1, NULL, NULL}, // 1
   {NULL, iso_euler_wall_fluxx_3x_ser_p1, NULL, NULL} // 2
 };
 
-// Isothermal Euler: wall flux kernel list: y-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_wall_kern_list ser_iso_euler_wall_flux_y_kernels[] = {
+// Isothermal Euler: wall flux kernel list: y-direction (p=1: Serendipity and tensor coincide)
+GKYL_CU_D static const gkyl_dg_fluid_flux_surf_wall_kern_list iso_euler_wall_flux_y_kernels[] = {
   {NULL, NULL, NULL, NULL}, // 0
   {NULL, iso_euler_wall_fluxy_2x_ser_p1, NULL, NULL}, // 1
   {NULL, iso_euler_wall_fluxy_3x_ser_p1, NULL, NULL} // 2
 };
 
-// Isothermal Euler: wall flux kernel list: z-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_wall_kern_list ser_iso_euler_wall_flux_z_kernels[] = {
+// Isothermal Euler: wall flux kernel list: z-direction (p=1: Serendipity and tensor coincide)
+GKYL_CU_D static const gkyl_dg_fluid_flux_surf_wall_kern_list iso_euler_wall_flux_z_kernels[] = {
   {NULL, NULL, NULL, NULL}, // 0
   {NULL, NULL, NULL, NULL}, // 1
   {NULL, iso_euler_wall_fluxz_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Isothermal Euler: interface flux kernel list: x-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list
-  tensor_iso_euler_flux_surf_x_kernels[] = {
-    {NULL, iso_euler_flux_surfx_1x_ser_p1, iso_euler_flux_surfx_1x_ser_p2,
-     iso_euler_flux_surfx_1x_ser_p3}, // 0
-    {NULL, iso_euler_flux_surfx_2x_ser_p1, iso_euler_flux_surfx_2x_tensor_p2, NULL}, // 1
-    {NULL, iso_euler_flux_surfx_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Isothermal Euler: interface flux kernel list: y-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list
-  tensor_iso_euler_flux_surf_y_kernels[] = {
-    {NULL, NULL, NULL, NULL}, // 0
-    {NULL, iso_euler_flux_surfy_2x_ser_p1, iso_euler_flux_surfy_2x_tensor_p2, NULL}, // 1
-    {NULL, iso_euler_flux_surfy_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Isothermal Euler: interface flux kernel list: z-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_riemann_kern_list
-  tensor_iso_euler_flux_surf_z_kernels[] = {
-    {NULL, NULL, NULL, NULL}, // 0
-    {NULL, NULL, NULL, NULL}, // 1
-    {NULL, iso_euler_flux_surfz_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Isothermal Euler: wall flux kernel list: x-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_wall_kern_list
-  tensor_iso_euler_wall_flux_x_kernels[] = {
-    {NULL, iso_euler_wall_fluxx_1x_ser_p1, iso_euler_wall_fluxx_1x_ser_p2,
-     iso_euler_wall_fluxx_1x_ser_p3}, // 0
-    {NULL, iso_euler_wall_fluxx_2x_ser_p1, iso_euler_wall_fluxx_2x_tensor_p2, NULL}, // 1
-    {NULL, iso_euler_wall_fluxx_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Isothermal Euler: wall flux kernel list: y-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_wall_kern_list
-  tensor_iso_euler_wall_flux_y_kernels[] = {
-    {NULL, NULL, NULL, NULL}, // 0
-    {NULL, iso_euler_wall_fluxy_2x_ser_p1, iso_euler_wall_fluxy_2x_tensor_p2, NULL}, // 1
-    {NULL, iso_euler_wall_fluxy_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Isothermal Euler: wall flux kernel list: z-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_fluid_flux_surf_wall_kern_list
-  tensor_iso_euler_wall_flux_z_kernels[] = {
-    {NULL, NULL, NULL, NULL}, // 0
-    {NULL, NULL, NULL, NULL}, // 1
-    {NULL, iso_euler_wall_fluxz_3x_ser_p1, NULL, NULL} // 2
 };
 
 // SR Euler: interface flux kernel list: x-direction (p=1: Serendipity and tensor coincide)
@@ -596,20 +496,14 @@ fluid_conf_flux_surf_set_kernels(
   if (eqn_type == GKYL_EQN_EULER || eqn_type == GKYL_EQN_ISO_EULER) {
     bool is_iso = eqn_type == GKYL_EQN_ISO_EULER;
     const gkyl_dg_fluid_flux_surf_riemann_kern_list *flux_kernels[3] = {
-      is_iso ? (is_ser ? ser_iso_euler_flux_surf_x_kernels : tensor_iso_euler_flux_surf_x_kernels) :
-               (is_ser ? ser_euler_flux_surf_x_kernels : tensor_euler_flux_surf_x_kernels),
-      is_iso ? (is_ser ? ser_iso_euler_flux_surf_y_kernels : tensor_iso_euler_flux_surf_y_kernels) :
-               (is_ser ? ser_euler_flux_surf_y_kernels : tensor_euler_flux_surf_y_kernels),
-      is_iso ? (is_ser ? ser_iso_euler_flux_surf_z_kernels : tensor_iso_euler_flux_surf_z_kernels) :
-               (is_ser ? ser_euler_flux_surf_z_kernels : tensor_euler_flux_surf_z_kernels)
+      is_iso ? iso_euler_flux_surf_x_kernels : euler_flux_surf_x_kernels,
+      is_iso ? iso_euler_flux_surf_y_kernels : euler_flux_surf_y_kernels,
+      is_iso ? iso_euler_flux_surf_z_kernels : euler_flux_surf_z_kernels
     };
     const gkyl_dg_fluid_flux_surf_wall_kern_list *wall_kernels[3] = {
-      is_iso ? (is_ser ? ser_iso_euler_wall_flux_x_kernels : tensor_iso_euler_wall_flux_x_kernels) :
-               (is_ser ? ser_euler_wall_flux_x_kernels : tensor_euler_wall_flux_x_kernels),
-      is_iso ? (is_ser ? ser_iso_euler_wall_flux_y_kernels : tensor_iso_euler_wall_flux_y_kernels) :
-               (is_ser ? ser_euler_wall_flux_y_kernels : tensor_euler_wall_flux_y_kernels),
-      is_iso ? (is_ser ? ser_iso_euler_wall_flux_z_kernels : tensor_iso_euler_wall_flux_z_kernels) :
-               (is_ser ? ser_euler_wall_flux_z_kernels : tensor_euler_wall_flux_z_kernels)
+      is_iso ? iso_euler_wall_flux_x_kernels : euler_wall_flux_x_kernels,
+      is_iso ? iso_euler_wall_flux_y_kernels : euler_wall_flux_y_kernels,
+      is_iso ? iso_euler_wall_flux_z_kernels : euler_wall_flux_z_kernels
     };
     for (int d = 0; d < cdim; ++d) {
       up->flux_riemann[d] = flux_kernels[d][cdim - 1].kernels[poly_order];

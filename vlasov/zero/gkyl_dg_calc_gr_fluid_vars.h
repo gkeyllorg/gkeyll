@@ -113,16 +113,17 @@ void gkyl_dg_calc_gr_fluid_vars_positivity(
  * eigenvectors of the flux Jacobian of the special relativistic system at the primitive variables
  * of the cell average, for any equation of state: the two acoustic waves by their amplitudes and
  * the middle wave by the changes of the rest-frame density (with a rest-mass density only) and of
- * the two tangential velocities at fixed pressure and normal velocity. The state sqrt(gamma) q is
- * limited as it is (the eigenvectors of the flux at sqrt(gamma) q are those at q), and its momentum
- * is rebuilt with the reciprocal triple of the frame. Each amplitude is limited by minmod, and the
- * cell loses the eigenvectors times the removed amplitudes; the mixed coefficients lose the same
- * fraction of their amplitudes. The cell averages are untouched, and a cell in which no amplitude
- * is limited keeps its coefficients exactly.
+ * the two tangential velocities at fixed pressure and normal velocity. The limiter acts on q, the
+ * state sqrt(gamma) q divided by sqrt(gamma) at the interior nodes, and its momentum is rebuilt
+ * with the reciprocal triple of the frame. Each amplitude is limited by minmod, and the cell loses
+ * the eigenvectors times the removed amplitudes; the mixed coefficients lose the same fraction of
+ * their amplitudes. The state gains sqrt(gamma) (q_lim - q - beta) at the nodes, where the constant
+ * beta of each component keeps its cell average: the cell averages of the state are untouched, and
+ * a cell in which no amplitude is limited keeps its coefficients exactly.
  *
  * @param up Updater (created with center_frame).
  * @param conf_range Configuration-space range: every cell of it and its neighbors hold cell
- *   averages admissible in the frame of the cell.
+ *   averages of q admissible in the frame of the cell.
  * @param fluid In/out state.
  */
 void gkyl_dg_calc_gr_fluid_vars_limiter(

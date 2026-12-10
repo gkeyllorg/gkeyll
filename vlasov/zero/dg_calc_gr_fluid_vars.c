@@ -27,6 +27,20 @@ gkyl_dg_calc_gr_fluid_vars_inew(const struct gkyl_dg_calc_gr_fluid_vars_inp *inp
   up->node_geom = gkyl_array_acquire(inp->node_geom);
   up->face_frame = gkyl_array_acquire(inp->face_frame);
   up->center_frame = inp->center_frame ? gkyl_array_acquire(inp->center_frame) : NULL;
+  up->sqrt_det = 0;
+  up->q = 0;
+  if (inp->center_frame) {
+    long size = inp->node_geom->size;
+    up->sqrt_det = gkyl_array_new(GKYL_DOUBLE, up->num_nodes, size);
+    up->q = gkyl_array_new(GKYL_DOUBLE, up->num_equations * up->num_nodes, size);
+    for (long i = 0; i < size; ++i) {
+      const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(inp->node_geom, i);
+      double *sqrt_det = gkyl_array_fetch(up->sqrt_det, i), inv[3][3];
+      for (int n = 0; n < up->num_nodes; ++n) {
+        sqrt_det[n] = sqrt(gkyl_gr_metric_point_inv(&geom[n].metric, inv));
+      }
+    }
+  }
   up->limiter_fac = inp->limiter_fac == 0.0 ? 1.0 / sqrt(3.0) : inp->limiter_fac;
   for (int d = 0; d < cdim; ++d) {
     up->limiter[d] = gr_fluid_vars_limiter_kernels[is_ultra_rel ? 1 : 0][cdim - 1][d];
@@ -120,10 +134,31 @@ gkyl_dg_calc_gr_fluid_vars_limiter(
 )
 {
   assert(up->center_frame);
+  int nn = up->num_nodes, ne = up->num_equations, ext_lo[GKYL_MAX_DIM];
+  for (int d = 0; d < GKYL_MAX_DIM; ++d) {
+    ext_lo[d] = 1;
+  }
+  // The state divided by sqrt(gamma), in the cells of the limiter and their neighbors.
+  struct gkyl_range ext_range;
+  gkyl_range_extend(&ext_range, conf_range, ext_lo, ext_lo);
   struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &ext_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(conf_range, iter.idx);
+    const double *sqrt_det = gkyl_array_cfetch(up->sqrt_det, loc);
+    const double *fluid_d = gkyl_array_cfetch(fluid, loc);
+    double *q_d = gkyl_array_fetch(up->q, loc), nodal[DG_CALC_GR_FLUID_VARS_MAX_NODES];
+    for (int m = 0; m < ne; ++m) {
+      up->to_nodal(&fluid_d[m * nn], nodal);
+      for (int n = 0; n < nn; ++n) {
+        nodal[n] = nodal[n] / sqrt_det[n];
+      }
+      up->to_modal(nodal, &q_d[m * nn]);
+    }
+  }
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
-    gr_fluid_vars_limiter_cell(up, conf_range, iter.idx, fluid);
+    gr_fluid_vars_limiter_q_cell(up, conf_range, iter.idx, fluid);
   }
 }
 
@@ -152,6 +187,8 @@ gkyl_dg_calc_gr_fluid_vars_release(struct gkyl_dg_calc_gr_fluid_vars *up)
   gkyl_array_release(up->face_frame);
   if (up->center_frame) {
     gkyl_array_release(up->center_frame);
+    gkyl_array_release(up->sqrt_det);
+    gkyl_array_release(up->q);
   }
   if (GKYL_IS_CU_ALLOC(up->flags)) {
     gkyl_cu_free(up->on_dev);

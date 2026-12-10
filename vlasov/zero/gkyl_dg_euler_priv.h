@@ -24,14 +24,6 @@ typedef double (*euler_surf_t)(
   const double *flux_r, double *GKYL_RESTRICT out
 );
 
-// for use in kernel tables
-typedef struct {
-  euler_vol_t kernels[4];
-} gkyl_dg_euler_vol_kern_list;
-typedef struct {
-  euler_surf_t kernels[4];
-} gkyl_dg_euler_surf_kern_list;
-
 struct dg_euler {
   struct gkyl_dg_eqn eqn; // Base object
   euler_vol_t vol; // pointer to the volume kernel
@@ -56,116 +48,24 @@ struct dg_euler {
   int num_surf; // modes of the surface expansion of a flux component
 };
 
-// Euler: volume kernel list (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_euler_vol_kern_list ser_vol_kernels[] = {
-  {NULL, euler_vol_1x_ser_p1, euler_vol_1x_ser_p2, euler_vol_1x_ser_p3}, // 0
-  {NULL, euler_vol_2x_ser_p1, NULL, NULL}, // 1
-  {NULL, euler_vol_3x_ser_p1, NULL, NULL} // 2
+// Kernel tables: polynomial order 1 only (the serendipity and tensor bases coincide). Volume
+// kernels by cdim; surface kernels by direction, then by cdim.
+GKYL_CU_D static const euler_vol_t dg_euler_vol_kernels[3] = {
+  euler_vol_1x_ser_p1, euler_vol_2x_ser_p1, euler_vol_3x_ser_p1
+};
+GKYL_CU_D static const euler_surf_t dg_euler_surf_kernels[3][3] = {
+  {euler_surfx_1x_ser_p1, euler_surfx_2x_ser_p1, euler_surfx_3x_ser_p1},
+  {NULL, euler_surfy_2x_ser_p1, euler_surfy_3x_ser_p1},
+  {NULL, NULL, euler_surfz_3x_ser_p1}
 };
 
-// Euler: surf kernel list: x-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_euler_surf_kern_list ser_surf_x_kernels[] = {
-  {NULL, euler_surfx_1x_ser_p1, euler_surfx_1x_ser_p2, euler_surfx_1x_ser_p3}, // 0
-  {NULL, euler_surfx_2x_ser_p1, NULL, NULL}, // 1
-  {NULL, euler_surfx_3x_ser_p1, NULL, NULL} // 2
+GKYL_CU_D static const euler_vol_t dg_iso_euler_vol_kernels[3] = {
+  iso_euler_vol_1x_ser_p1, iso_euler_vol_2x_ser_p1, iso_euler_vol_3x_ser_p1
 };
-
-// Euler: surf kernel list: y-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_euler_surf_kern_list ser_surf_y_kernels[] = {
-  {NULL, NULL, NULL, NULL}, // 0
-  {NULL, euler_surfy_2x_ser_p1, NULL, NULL}, // 1
-  {NULL, euler_surfy_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Euler: surf kernel list: z-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_euler_surf_kern_list ser_surf_z_kernels[] = {
-  {NULL, NULL, NULL, NULL}, // 0
-  {NULL, NULL, NULL, NULL}, // 1
-  {NULL, euler_surfz_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Euler: volume kernel list (Tensor basis)
-GKYL_CU_D static const gkyl_dg_euler_vol_kern_list ten_vol_kernels[] = {
-  {NULL, euler_vol_1x_ser_p1, euler_vol_1x_ser_p2, euler_vol_1x_ser_p3}, // 0
-  {NULL, euler_vol_2x_ser_p1, euler_vol_2x_tensor_p2, NULL}, // 1
-  {NULL, euler_vol_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Euler: surf kernel list: x-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_euler_surf_kern_list ten_surf_x_kernels[] = {
-  {NULL, euler_surfx_1x_ser_p1, euler_surfx_1x_ser_p2, euler_surfx_1x_ser_p3}, // 0
-  {NULL, euler_surfx_2x_ser_p1, euler_surfx_2x_tensor_p2, NULL}, // 1
-  {NULL, euler_surfx_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Euler: surf kernel list: y-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_euler_surf_kern_list ten_surf_y_kernels[] = {
-  {NULL, NULL, NULL, NULL}, // 0
-  {NULL, euler_surfy_2x_ser_p1, euler_surfy_2x_tensor_p2, NULL}, // 1
-  {NULL, euler_surfy_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Euler: surf kernel list: z-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_euler_surf_kern_list ten_surf_z_kernels[] = {
-  {NULL, NULL, NULL, NULL}, // 0
-  {NULL, NULL, NULL, NULL}, // 1
-  {NULL, euler_surfz_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Isothermal Euler: volume kernel list (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_euler_vol_kern_list ser_iso_vol_kernels[] = {
-  {NULL, iso_euler_vol_1x_ser_p1, iso_euler_vol_1x_ser_p2, iso_euler_vol_1x_ser_p3}, // 0
-  {NULL, iso_euler_vol_2x_ser_p1, NULL, NULL}, // 1
-  {NULL, iso_euler_vol_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Isothermal Euler: surf kernel list: x-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_euler_surf_kern_list ser_iso_surf_x_kernels[] = {
-  {NULL, iso_euler_surfx_1x_ser_p1, iso_euler_surfx_1x_ser_p2, iso_euler_surfx_1x_ser_p3}, // 0
-  {NULL, iso_euler_surfx_2x_ser_p1, NULL, NULL}, // 1
-  {NULL, iso_euler_surfx_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Isothermal Euler: surf kernel list: y-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_euler_surf_kern_list ser_iso_surf_y_kernels[] = {
-  {NULL, NULL, NULL, NULL}, // 0
-  {NULL, iso_euler_surfy_2x_ser_p1, NULL, NULL}, // 1
-  {NULL, iso_euler_surfy_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Isothermal Euler: surf kernel list: z-direction (Serendipity basis)
-GKYL_CU_D static const gkyl_dg_euler_surf_kern_list ser_iso_surf_z_kernels[] = {
-  {NULL, NULL, NULL, NULL}, // 0
-  {NULL, NULL, NULL, NULL}, // 1
-  {NULL, iso_euler_surfz_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Isothermal Euler: volume kernel list (Tensor basis)
-GKYL_CU_D static const gkyl_dg_euler_vol_kern_list ten_iso_vol_kernels[] = {
-  {NULL, iso_euler_vol_1x_ser_p1, iso_euler_vol_1x_ser_p2, iso_euler_vol_1x_ser_p3}, // 0
-  {NULL, iso_euler_vol_2x_ser_p1, iso_euler_vol_2x_tensor_p2, NULL}, // 1
-  {NULL, iso_euler_vol_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Isothermal Euler: surf kernel list: x-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_euler_surf_kern_list ten_iso_surf_x_kernels[] = {
-  {NULL, iso_euler_surfx_1x_ser_p1, iso_euler_surfx_1x_ser_p2, iso_euler_surfx_1x_ser_p3}, // 0
-  {NULL, iso_euler_surfx_2x_ser_p1, iso_euler_surfx_2x_tensor_p2, NULL}, // 1
-  {NULL, iso_euler_surfx_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Isothermal Euler: surf kernel list: y-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_euler_surf_kern_list ten_iso_surf_y_kernels[] = {
-  {NULL, NULL, NULL, NULL}, // 0
-  {NULL, iso_euler_surfy_2x_ser_p1, iso_euler_surfy_2x_tensor_p2, NULL}, // 1
-  {NULL, iso_euler_surfy_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Isothermal Euler: surf kernel list: z-direction (Tensor basis)
-GKYL_CU_D static const gkyl_dg_euler_surf_kern_list ten_iso_surf_z_kernels[] = {
-  {NULL, NULL, NULL, NULL}, // 0
-  {NULL, NULL, NULL, NULL}, // 1
-  {NULL, iso_euler_surfz_3x_ser_p1, NULL, NULL} // 2
+GKYL_CU_D static const euler_surf_t dg_iso_euler_surf_kernels[3][3] = {
+  {iso_euler_surfx_1x_ser_p1, iso_euler_surfx_2x_ser_p1, iso_euler_surfx_3x_ser_p1},
+  {NULL, iso_euler_surfy_2x_ser_p1, iso_euler_surfy_3x_ser_p1},
+  {NULL, NULL, iso_euler_surfz_3x_ser_p1}
 };
 
 /**

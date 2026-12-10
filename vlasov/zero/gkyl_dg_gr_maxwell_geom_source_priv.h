@@ -32,19 +32,23 @@ struct gkyl_dg_gr_maxwell_geom_source {
 // Geometric source kernels (Serendipity basis).
 GKYL_CU_D static const gkyl_dg_gr_maxwell_geom_source_kern_list ser_geom_source_kernels[] = {
   // 1x kernels
-  {NULL, gr_maxwell_geom_source_1x_ser_p1, gr_maxwell_geom_source_1x_ser_p2, NULL}, // 0
+  {NULL, gr_maxwell_geom_source_1x_ser_p1, gr_maxwell_geom_source_1x_ser_p2,
+   gr_maxwell_geom_source_1x_ser_p3}, // 0
   // 2x kernels
-  {NULL, gr_maxwell_geom_source_2x_ser_p1, gr_maxwell_geom_source_2x_ser_p2, NULL}, // 1
+  {NULL, gr_maxwell_geom_source_2x_ser_p1, gr_maxwell_geom_source_2x_ser_p2,
+   gr_maxwell_geom_source_2x_ser_p3}, // 1
   // 3x kernels
   {NULL, gr_maxwell_geom_source_3x_ser_p1, gr_maxwell_geom_source_3x_ser_p2, NULL} // 2
 };
 
-// Geometric source kernels (Tensor basis).
+// Geometric source kernels (Tensor basis; p = 1 and 1x are the Serendipity ones).
 GKYL_CU_D static const gkyl_dg_gr_maxwell_geom_source_kern_list ten_geom_source_kernels[] = {
   // 1x kernels
-  {NULL, gr_maxwell_geom_source_1x_tensor_p1, gr_maxwell_geom_source_1x_tensor_p2, NULL}, // 0
+  {NULL, gr_maxwell_geom_source_1x_ser_p1, gr_maxwell_geom_source_1x_ser_p2,
+   gr_maxwell_geom_source_1x_ser_p3}, // 0
   // 2x kernels
-  {NULL, gr_maxwell_geom_source_2x_tensor_p1, gr_maxwell_geom_source_2x_tensor_p2, NULL}, // 1
+  {NULL, gr_maxwell_geom_source_2x_ser_p1, gr_maxwell_geom_source_2x_tensor_p2,
+   gr_maxwell_geom_source_2x_tensor_p3}, // 1
   // 3x kernels
-  {NULL, gr_maxwell_geom_source_3x_tensor_p1, gr_maxwell_geom_source_3x_tensor_p2, NULL} // 2
+  {NULL, gr_maxwell_geom_source_3x_ser_p1, gr_maxwell_geom_source_3x_tensor_p2, NULL} // 2
 };

@@ -18,6 +18,12 @@
 #include <gkyl_dg_gr_maxwell_kernels.h>
 #include <gkyl_dg_gr_maxwell_divide_Jc.h>
 #include <gkyl_dg_gr_maxwell_divide_Jc_priv.h>
+#include <gkyl_dg_gr_maxwell_current_deposition.h>
+#include <gkyl_dg_gr_maxwell_current_deposition_priv.h>
+#include <gkyl_dg_gr_maxwell_geom_source.h>
+#include <gkyl_dg_gr_maxwell_geom_source_priv.h>
+#include <gkyl_dg_gr_maxwell_lorentz_conf.h>
+#include <gkyl_dg_gr_maxwell_lorentz_conf_priv.h>
 #include <gkyl_vlasov_position_map.h>
 
 // allocate array (filled with zeros)
@@ -1827,4 +1833,95 @@ test_ks_r_theta_2x_p1()
   test_ks_r_theta_2x_geom_p1();
 }
 
-TEST_LIST = {{"test_ks_r_theta_2x_p1", test_ks_r_theta_2x_p1}, {NULL, NULL}};
+// At polynomial order 1 the Serendipity and tensor bases coincide: the GR Maxwell objects take the
+// same kernels for both: the Jacobian division and rescaling, the geometric source (1x to 3x),
+// and the Lorentz force and the current of the coupling to kinetic species (every vdim from cdim
+// to 3).
+static void
+test_p1_tensor_kernels(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    TEST_CHECK(
+      choose_ser_divide_Jc_kern(cdim, 1) &&
+      choose_ser_divide_Jc_kern(cdim, 1) == choose_tensor_divide_Jc_kern(cdim, 1)
+    );
+    TEST_CHECK(
+      choose_ser_rescale_Jc_kern(cdim, 1) &&
+      choose_ser_rescale_Jc_kern(cdim, 1) == choose_tensor_rescale_Jc_kern(cdim, 1)
+    );
+
+    struct gkyl_basis basis[2];
+    gkyl_cart_modal_serendip(&basis[0], cdim, 1);
+    gkyl_cart_modal_tensor(&basis[1], cdim, 1);
+    double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
+    int cells[3] = {2, 2, 2}, nghost[3] = {1, 1, 1};
+    struct gkyl_rect_grid grid;
+    gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
+    struct gkyl_range local, local_ext;
+    gkyl_create_grid_ranges(&grid, nghost, &local_ext, &local);
+
+    struct gkyl_dg_gr_maxwell_geom_source *geom_source[2];
+    for (int b = 0; b < 2; ++b) {
+      geom_source[b] =
+        gkyl_dg_gr_maxwell_geom_source_inew(&(struct gkyl_dg_gr_maxwell_geom_source_inp){
+          .conf_grid = &grid,
+          .conf_basis = &basis[b],
+          .field_id = GKYL_FIELD_GR_D_B,
+          .chi = 1.0,
+          .gamma = 1.0,
+          .use_gpu = false,
+        });
+    }
+    TEST_CHECK(
+      geom_source[0]->geom_source && geom_source[0]->geom_source == geom_source[1]->geom_source
+    );
+    for (int b = 0; b < 2; ++b) {
+      gkyl_dg_gr_maxwell_geom_source_release(geom_source[b]);
+    }
+
+    for (int vdim = cdim; vdim <= 3; ++vdim) {
+      struct gkyl_dg_gr_maxwell_lorentz_conf *lorentz[2];
+      struct gkyl_dg_gr_maxwell_current_deposition *current_dep[2];
+      struct gkyl_vlasov_position_map *pos_map[2];
+      for (int b = 0; b < 2; ++b) {
+        struct gkyl_vlasov_position_map_inp inp_pmap[GKYL_MAX_CDIM] = {0};
+        pos_map[b] =
+          gkyl_vlasov_position_map_new(&grid, &local, &local_ext, &basis[b], inp_pmap, false);
+        lorentz[b] =
+          gkyl_dg_gr_maxwell_lorentz_conf_inew(&(struct gkyl_dg_gr_maxwell_lorentz_conf_inp){
+            .pos_map = pos_map[b],
+            .conf_grid = &grid,
+            .conf_basis = &basis[b],
+            .vdim = vdim,
+            .qbym = -1.0,
+            .chi = 1.0,
+            .gamma = 1.0,
+            .use_gpu = false,
+          });
+        current_dep[b] = gkyl_dg_gr_maxwell_current_deposition_inew(
+          &(struct gkyl_dg_gr_maxwell_current_deposition_inp){
+            .conf_basis = &basis[b],
+            .vdim = vdim,
+            .use_gpu = false,
+          }
+        );
+      }
+      TEST_CHECK(lorentz[0]->lorentz_conf && lorentz[0]->lorentz_conf == lorentz[1]->lorentz_conf);
+      TEST_CHECK(
+        current_dep[0]->current_deposition &&
+        current_dep[0]->current_deposition == current_dep[1]->current_deposition
+      );
+      for (int b = 0; b < 2; ++b) {
+        gkyl_dg_gr_maxwell_lorentz_conf_release(lorentz[b]);
+        gkyl_dg_gr_maxwell_current_deposition_release(current_dep[b]);
+        gkyl_vlasov_position_map_release(pos_map[b]);
+      }
+    }
+  }
+}
+
+TEST_LIST = {
+  {"test_ks_r_theta_2x_p1", test_ks_r_theta_2x_p1},
+  {"p1_tensor_kernels", test_p1_tensor_kernels},
+  {NULL, NULL}
+};

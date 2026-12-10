@@ -106,17 +106,6 @@ void gkyl_dg_gr_maxwell_surf_and_vol_nodes_advance(
 );
 
 /**
- * Get the coordinates of a given node.
- *
- * @param up Project on basis updater.
- * @param node Index indicate the desired node.
- * @return Node coordinates.
- */
-double *gkyl_dg_gr_maxwell_surf_and_vol_nodes_fetch_node(
-  const gkyl_dg_gr_maxwell_surf_and_vol_nodes *up, long node
-);
-
-/**
  * Delete updater.
  *
  * @param up Updater to delete.

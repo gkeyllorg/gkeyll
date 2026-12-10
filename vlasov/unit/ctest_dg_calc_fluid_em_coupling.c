@@ -2352,7 +2352,32 @@ test_device_fric_all(void)
 
 #endif
 
+// At polynomial order 1 the Serendipity and tensor bases coincide: the implicit fluid-EM source
+// solve takes the same kernels for both, in 1x to 3x.
+static void
+test_p1_tensor_kernels(void)
+{
+  enum gkyl_basis_type ser = GKYL_BASIS_MODAL_SERENDIPITY, ten = GKYL_BASIS_MODAL_TENSOR;
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    TEST_CHECK(
+      choose_fluid_em_coupling_kern(ser, cdim, 1) &&
+      choose_fluid_em_coupling_kern(ser, cdim, 1) == choose_fluid_em_coupling_kern(ten, cdim, 1)
+    );
+    TEST_CHECK(
+      choose_fluid_em_coupling_sr_kern(ser, cdim, 1) &&
+      choose_fluid_em_coupling_sr_kern(ser, cdim, 1) ==
+        choose_fluid_em_coupling_sr_kern(ten, cdim, 1)
+    );
+    TEST_CHECK(
+      choose_fluid_em_coupling_fric_kern(ser, cdim, 1) &&
+      choose_fluid_em_coupling_fric_kern(ser, cdim, 1) ==
+        choose_fluid_em_coupling_fric_kern(ten, cdim, 1)
+    );
+  }
+}
+
 TEST_LIST = {
+  {"p1_tensor_kernels", test_p1_tensor_kernels},
   {"static_E_push_1x", test_static_E_push_1x},
   {"static_E_push_2x", test_static_E_push_2x},
   {"plasma_oscillation", test_plasma_oscillation},

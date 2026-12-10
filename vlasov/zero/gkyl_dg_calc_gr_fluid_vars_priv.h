@@ -77,6 +77,9 @@ struct gkyl_dg_calc_gr_fluid_vars {
   const struct gkyl_array *node_geom; // Geometry of the interior nodes (acquired).
   const struct gkyl_array *face_frame; // Frames of the nodes of the lower faces (acquired).
   const struct gkyl_array *center_frame; // Frames of the cell centers (acquired, or NULL).
+  // sqrt(gamma) at the interior nodes, and the state divided by it (with center_frame).
+  struct gkyl_array *sqrt_det;
+  struct gkyl_array *q;
   double limiter_fac; // Factor of the neighbor differences in the characteristic limiter.
   gr_fluid_vars_nodal_t to_nodal; // Expansion to node values.
   gr_fluid_vars_nodal_t to_modal; // Node values to expansion.
@@ -225,4 +228,50 @@ gr_fluid_vars_integrated_cell(
                           mp->shift[1] * qnodal[2 * nn + n] - mp->shift[2] * qnodal[3 * nn + n]);
   }
   integ[ne] = energy_inf;
+}
+
+/**
+ * Characteristic limiter of one cell of the state divided by sqrt(gamma) at the nodes (q): limits q
+ * in place (gr_fluid_vars_limiter_cell) and adds to the state the change sqrt(gamma) (q_lim - q -
+ * beta) at the nodes, where the constant beta of each component keeps its cell average. Only the
+ * coefficients above the cell average of the state change.
+ *
+ * @param up Updater.
+ * @param range Range of the arrays.
+ * @param idx Index of the cell.
+ * @param fluid In/out state.
+ */
+GKYL_CU_DH static inline void
+gr_fluid_vars_limiter_q_cell(
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_range *range, const int *idx,
+  struct gkyl_array *fluid
+)
+{
+  int nn = up->num_nodes, ne = up->num_equations;
+  double q_unlim[DG_CALC_GR_FLUID_VARS_MAX_EQNS * DG_CALC_GR_FLUID_VARS_MAX_NODES];
+  double dq[DG_CALC_GR_FLUID_VARS_MAX_NODES], dq_nodal[DG_CALC_GR_FLUID_VARS_MAX_NODES];
+  double dfluid[DG_CALC_GR_FLUID_VARS_MAX_NODES], sqrt_det_modal[DG_CALC_GR_FLUID_VARS_MAX_NODES];
+  long loc = gkyl_range_idx(range, idx);
+  const double *sqrt_det = (const double *)gkyl_array_cfetch(up->sqrt_det, loc);
+  const double *q_c = (const double *)gkyl_array_cfetch(up->q, loc);
+  double *fluid_c = (double *)gkyl_array_fetch(fluid, loc);
+  for (int k = 0; k < ne * nn; ++k) {
+    q_unlim[k] = q_c[k];
+  }
+  gr_fluid_vars_limiter_cell(up, range, idx, up->q);
+  up->to_modal(sqrt_det, sqrt_det_modal);
+  for (int m = 0; m < ne; ++m) {
+    for (int k = 0; k < nn; ++k) {
+      dq[k] = q_c[m * nn + k] - q_unlim[m * nn + k];
+    }
+    up->to_nodal(dq, dq_nodal);
+    for (int n = 0; n < nn; ++n) {
+      dq_nodal[n] = sqrt_det[n] * dq_nodal[n];
+    }
+    up->to_modal(dq_nodal, dfluid);
+    double beta = dfluid[0] / sqrt_det_modal[0];
+    for (int k = 1; k < nn; ++k) {
+      fluid_c[m * nn + k] += dfluid[k] - beta * sqrt_det_modal[k];
+    }
+  }
 }

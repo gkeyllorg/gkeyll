@@ -20,9 +20,14 @@ gkyl_dg_gr_maxwell_lorentz_conf_inew(const struct gkyl_dg_gr_maxwell_lorentz_con
 
   int cdim = inp->conf_basis->ndim;
   int vdim = inp->vdim;
-  int poly_order = inp->conf_basis->poly_order;
   int kernel_index = lorentz_cv_index[cdim].vdim[vdim];
 
+  // The kernels exist at polynomial order 1, where the Serendipity and tensor bases coincide.
+  assert(inp->conf_basis->poly_order == 1);
+  assert(
+    inp->conf_basis->b_type == GKYL_BASIS_MODAL_SERENDIPITY ||
+    inp->conf_basis->b_type == GKYL_BASIS_MODAL_TENSOR
+  );
   assert(kernel_index != -1);
 
   up->conf_grid = *inp->conf_grid;
@@ -39,19 +44,7 @@ gkyl_dg_gr_maxwell_lorentz_conf_inew(const struct gkyl_dg_gr_maxwell_lorentz_con
   up->qbym = inp->qbym;
   up->use_gpu = inp->use_gpu;
 
-  switch (inp->conf_basis->b_type) {
-    case GKYL_BASIS_MODAL_SERENDIPITY:
-      up->lorentz_conf = ser_lorentz_conf_kernels[kernel_index].kernels[poly_order];
-      break;
-
-    case GKYL_BASIS_MODAL_TENSOR:
-      up->lorentz_conf = tensor_lorentz_conf_kernels[kernel_index].kernels[poly_order];
-      break;
-
-    default:
-      assert(false);
-      break;
-  }
+  up->lorentz_conf = lorentz_conf_kernels[kernel_index];
 
   assert(up->lorentz_conf);
 

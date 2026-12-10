@@ -4,7 +4,7 @@
 // four sides, run to t = 0.5.
 //
 // Figures of merit (serendipity p1, 128 x 128 cells, 523 steps): the integrated mass and total
-// energy are conserved to round-off (below 1e-13) throughout the run. The pressure spans [0.9935,
+// energy are conserved to round-off (below 2e-13) throughout the run. The pressure spans [0.9935,
 // 1.0477]. The density cell averages keep the mirror symmetries in x, in y and about the diagonal
 // to round-off (below 5e-14). On the same cells, with one value per cell instead of four, the
 // finite-volume counterpart (HLLC flux) gives the pressure range [0.9935, 1.0476] and departs from

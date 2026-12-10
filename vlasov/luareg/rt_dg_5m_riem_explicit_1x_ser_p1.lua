@@ -15,7 +15,7 @@
 --
 -- Figures of merit at t = 10 (2048 cells, serendipity p1, 6207 steps), from the cell averages of
 -- the whole domain: the ion density lies between 0.122 and 1.03, the electron pressure between
--- 3.96e-6 and 5.28e-5, and B_y between -0.00705 and 0.00417; the run amplifies round-off, which
+-- 3.96e-6 and 5.28e-5, and B_y between -0.00706 and 0.00417; the run amplifies round-off, which
 -- moves both B_y extremes in their third digit. The converged values, from the finite-volume
 -- counterpart at 32768 cells (-x 32768), which 16384 cells and this input at 8192 cells reproduce
 -- to 0.1%, are 0.122 and 1.03, 3.96e-6 and 5.36e-5, and -0.00708 and 0.00417.

@@ -8,9 +8,9 @@
 // radial characteristic amplitudes (r D^theta +- r sin(theta) B^phi)/2 of the outgoing (+) and
 // the incoming (-) shell, over A0 r sin(theta), are 1 in their shells at t = 0. At t = 1.5 the
 // leading edges of the shells, where these amplitudes reach half their maxima, are at r = 4.66 and
-// r = 2.35 (moved by 1.5 to within a cell); the smallest values of the amplitudes at the nodes of
-// a 4 x 4 Gauss-Legendre rule per cell are -0.032 (outgoing) and -0.065 (incoming), and the
-// energy changes by -12.4%.
+// r = 2.34 (moved by 1.5 to within a cell); the smallest values of the amplitudes at the nodes of a
+// 4 x 4 Gauss-Legendre rule per cell are -0.031 (outgoing) and -0.061 (incoming), and the energy
+// changes by -12.3%.
 
 #include <math.h>
 #include <stdio.h>

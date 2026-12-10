@@ -269,6 +269,12 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     gkyl_exit("vm_field: the Maxwell field does not take the mapping mapc2p of the configuration "
               "space; use a position map.");
   }
+  // The Maxwell kernels, Newtonian and GR, exist for polyOrder = 1 to 3 in 1x and 2x, and
+  // polyOrder = 1 and 2 in 3x.
+  if (app->poly_order > 3 || (app->poly_order == 3 && app->cdim == 3)) {
+    gkyl_exit("vm_field: the Maxwell field needs polyOrder = 1 to 3 in 1x and 2x, and polyOrder = 1 "
+              "or 2 in 3x.");
+  }
   // Records of the geometry at the nodes: from the GR geometry, or the Minkowski spacetime in the
   // Cartesian chart.
   bool is_gr = f->field_id == GKYL_FIELD_GR_D_B;
@@ -315,7 +321,7 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     .det_h = is_gr ? app->vm_geom->det_h : 0,
     .use_gpu = app->use_gpu,
   };
-  bool has_open = false;
+  bool has_open = false, has_pole = false;
   for (int d = 0; d < app->cdim; ++d) {
     const enum gkyl_field_bc_type *bc = d == 0 ? f->info.bcx : (d == 1 ? f->info.bcy : f->info.bcz);
     bool is_periodic = false;
@@ -341,11 +347,18 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
       }
       if (!is_periodic && bc[e] == GKYL_FIELD_THETA_POLE && is_gr) {
         flux_bc = GKYL_DG_MAXWELL_FLUX_BC_THETA_POLE;
+        has_pole = true;
       }
       bool owns_edge = e == 0 ? app->local.lower[d] == app->global.lower[d] :
                                 app->local.upper[d] == app->global.upper[d];
       inp_flux.bc[d + e * app->cdim] = owns_edge ? flux_bc : GKYL_DG_MAXWELL_FLUX_BC_NONE;
     }
+  }
+  // With the Serendipity basis at polyOrder = 3 the theta-pole faces are unstable: a time-dependent
+  // field grows without bound in the cells at the pole. The tensor basis is stable there.
+  if (has_pole && app->basis.b_type == GKYL_BASIS_MODAL_SERENDIPITY && app->poly_order == 3) {
+    gkyl_exit("vm_field: theta-pole boundaries of the GR-Maxwell field need the tensor basis at "
+              "polyOrder = 3.");
   }
   if (has_open) {
     if (is_gr || !app->pos_map->is_identity) {
@@ -410,6 +423,10 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
       "species."
     );
   }
+  if (f->limit_em && app->poly_order != 1) {
+    gkyl_exit("vm_field: the limiter of the electromagnetic fields (limit_em) needs polyOrder = 1."
+    );
+  }
 
   // Create updaters for limiting EM fields, in the orthonormal frames of the cell centers: those
   // of the spatial metric of a GR field, the triples of the faces otherwise.
@@ -433,11 +450,51 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     }
     gkyl_array_release(center_frame_ho);
   }
-  f->calc_em_vars = gkyl_dg_calc_em_vars_new(
-    &app->grid, &app->basis, &app->local_ext, c, center_frame, limiter_fac, 0, app->use_gpu
-  );
+  // Volume element of the evolved field at the nodes, divided out by the limiter: |sqrt(det(h_ij))|
+  // of a GR field, times the position-map Jacobian.
+  struct gkyl_array *vol_nodal = 0;
+  if (f->limit_em && (is_gr || !app->pos_map->is_identity)) {
+    int num_nodes = 1 << app->cdim;
+    struct gkyl_array *vol_nodal_ho = gkyl_array_new(GKYL_DOUBLE, num_nodes, app->local_ext.volume);
+    gkyl_array_clear(vol_nodal_ho, 1.0);
+    if (is_gr) {
+      const struct gkyl_array *det_h = app->vm_geom->det_h_init->nodal_arr_vol_host;
+      assert(det_h->ncomp == num_nodes && det_h->size == vol_nodal_ho->size);
+      const double *det_h_d = det_h->data;
+      double *vol_d = vol_nodal_ho->data;
+      for (long i = 0; i < num_nodes * (long)vol_nodal_ho->size; ++i) {
+        vol_d[i] = fabs(det_h_d[i]);
+      }
+    }
+    if (!app->pos_map->is_identity) {
+      gkyl_vlasov_position_map_rescale_jacobpos_conf(
+        app->pos_map, &app->local_ext, vol_nodal_ho, vol_nodal_ho
+      );
+    }
+    if (app->use_gpu) {
+      vol_nodal = gkyl_array_cu_dev_new(GKYL_DOUBLE, num_nodes, app->local_ext.volume);
+      gkyl_array_copy(vol_nodal, vol_nodal_ho);
+    } else {
+      vol_nodal = gkyl_array_acquire(vol_nodal_ho);
+    }
+    gkyl_array_release(vol_nodal_ho);
+  }
+  f->calc_em_vars = gkyl_dg_calc_em_vars_inew(&(struct gkyl_dg_calc_em_vars_inp){
+    .conf_grid = &app->grid,
+    .cbasis = &app->basis,
+    .mem_range = &app->local_ext,
+    .c = c,
+    .center_frame = center_frame,
+    .vol_nodal = vol_nodal,
+    .limiter_fac = limiter_fac,
+    .is_ExB = false,
+    .use_gpu = app->use_gpu,
+  });
   if (center_frame) {
     gkyl_array_release(center_frame);
+  }
+  if (vol_nodal) {
+    gkyl_array_release(vol_nodal);
   }
 
   // determine which directions are not periodic

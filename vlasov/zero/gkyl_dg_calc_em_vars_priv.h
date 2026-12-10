@@ -5,14 +5,17 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_conf_nodal_kernels.h>
 #include <gkyl_maxwell_kernels.h>
 #include <gkyl_range.h>
 #include <gkyl_util.h>
 #include <assert.h>
 
-// Largest number of coefficients of a cell with a limiter kernel (8 components, 9 basis functions
-// in 2x tensor p = 2).
-#define DG_CALC_EM_VARS_LIMITER_MAX_NCOMP 72
+// Largest number of coefficients of a cell with a limiter kernel (8 components, 8 basis functions in
+// 3x p = 1).
+#define DG_CALC_EM_VARS_LIMITER_MAX_NCOMP 64
+// Largest number of interior Gauss-Legendre nodes of a cell with a limiter kernel (3x p = 1).
+#define DG_CALC_EM_VARS_LIMITER_MAX_NODES 8
 
 typedef void (*em_calc_temp_t)(const double *em, double *GKYL_RESTRICT out);
 
@@ -33,6 +36,8 @@ typedef void (*em_limiter_t)(
   double limiter_fac, double c, const struct gkyl_gr_face_frame *frame, double *ql, double *qc,
   double *qr
 );
+
+typedef void (*em_nodal_t)(const double *in, double *GKYL_RESTRICT out);
 
 // for use in kernel tables
 typedef struct {
@@ -56,9 +61,6 @@ typedef struct {
 typedef struct {
   em_div_b_t kernels[4];
 } gkyl_dg_em_div_b_kern_list;
-typedef struct {
-  em_limiter_t kernels[4];
-} gkyl_dg_em_limiter_kern_list;
 
 struct gkyl_dg_calc_em_vars {
   struct gkyl_rect_grid conf_grid; // Configuration space grid for cell spacing and cell center
@@ -81,6 +83,12 @@ struct gkyl_dg_calc_em_vars {
   em_copy_t em_copy; // kernel for copying solution to output, also computes needed surface expansions
   em_div_b_t em_div_b[3]; // kernel for computing div(b) and max(|b_i|) penalization
   em_limiter_t em_limiter[3]; // kernel for limiting slopes of em variables
+  // Volume element at the interior Gauss-Legendre nodes (acquired, or NULL): with it the limiter
+  // limits the field divided by it.
+  const struct gkyl_array *vol_nodal;
+  struct gkyl_array *q; // Field divided by the volume element (with vol_nodal).
+  em_nodal_t to_nodal; // Expansion of a component to its node values (with vol_nodal).
+  em_nodal_t to_modal; // Node values of a component to its expansion (with vol_nodal).
 
   uint32_t flags;
   struct gkyl_dg_calc_em_vars *on_dev; // pointer to itself or device data
@@ -211,46 +219,12 @@ GKYL_CU_D static const gkyl_dg_em_div_b_kern_list ten_em_div_b_z_kernels[] = {
   {NULL, em_div_b_z_3x_ser_p1, em_div_b_z_3x_tensor_p2, NULL} // 2
 };
 
-// Characteristic limiter in x (Serendipity kernels)
-GKYL_CU_D static const gkyl_dg_em_limiter_kern_list ser_em_limiter_x_kernels[] = {
-  {NULL, em_vars_limiterx_1x_ser_p1, em_vars_limiterx_1x_ser_p2, em_vars_limiterx_1x_ser_p3}, // 0
-  {NULL, em_vars_limiterx_2x_ser_p1, NULL, NULL}, // 1
-  {NULL, em_vars_limiterx_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Characteristic limiter in y (Serendipity kernels)
-GKYL_CU_D static const gkyl_dg_em_limiter_kern_list ser_em_limiter_y_kernels[] = {
-  {NULL, NULL, NULL, NULL}, // 0
-  {NULL, em_vars_limitery_2x_ser_p1, NULL, NULL}, // 1
-  {NULL, em_vars_limitery_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Characteristic limiter in z (Serendipity kernels)
-GKYL_CU_D static const gkyl_dg_em_limiter_kern_list ser_em_limiter_z_kernels[] = {
-  {NULL, NULL, NULL, NULL}, // 0
-  {NULL, NULL, NULL, NULL}, // 1
-  {NULL, em_vars_limiterz_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Characteristic limiter in x (Tensor kernels)
-GKYL_CU_D static const gkyl_dg_em_limiter_kern_list ten_em_limiter_x_kernels[] = {
-  {NULL, em_vars_limiterx_1x_ser_p1, em_vars_limiterx_1x_ser_p2, em_vars_limiterx_1x_ser_p3}, // 0
-  {NULL, em_vars_limiterx_2x_ser_p1, em_vars_limiterx_2x_tensor_p2, NULL}, // 1
-  {NULL, em_vars_limiterx_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Characteristic limiter in y (Tensor kernels)
-GKYL_CU_D static const gkyl_dg_em_limiter_kern_list ten_em_limiter_y_kernels[] = {
-  {NULL, NULL, NULL, NULL}, // 0
-  {NULL, em_vars_limitery_2x_ser_p1, em_vars_limitery_2x_tensor_p2, NULL}, // 1
-  {NULL, em_vars_limitery_3x_ser_p1, NULL, NULL} // 2
-};
-
-// Characteristic limiter in z (Tensor kernels)
-GKYL_CU_D static const gkyl_dg_em_limiter_kern_list ten_em_limiter_z_kernels[] = {
-  {NULL, NULL, NULL, NULL}, // 0
-  {NULL, NULL, NULL, NULL}, // 1
-  {NULL, em_vars_limiterz_3x_ser_p1, NULL, NULL} // 2
+// Characteristic limiter, by direction, then by cdim: polynomial order 1 only (the serendipity and
+// tensor bases coincide).
+GKYL_CU_D static const em_limiter_t em_limiter_kernels[3][3] = {
+  {em_vars_limiterx_1x_ser_p1, em_vars_limiterx_2x_ser_p1, em_vars_limiterx_3x_ser_p1},
+  {NULL, em_vars_limitery_2x_ser_p1, em_vars_limitery_3x_ser_p1},
+  {NULL, NULL, em_vars_limiterz_3x_ser_p1}
 };
 
 GKYL_CU_D static em_calc_temp_t
@@ -381,36 +355,22 @@ choose_em_div_b_kern(int dir, enum gkyl_basis_type b_type, int cdim, int poly_or
   }
 }
 
+// Expansion to node values and back of one component, by cdim (p = 1: the serendipity and tensor
+// bases coincide).
+GKYL_CU_D static const em_nodal_t em_to_nodal_kernels[3] = {
+  dg_conf_nodal_conf_to_nodal_1x_ser_p1, dg_conf_nodal_conf_to_nodal_2x_ser_p1,
+  dg_conf_nodal_conf_to_nodal_3x_ser_p1
+};
+GKYL_CU_D static const em_nodal_t em_to_modal_kernels[3] = {
+  dg_conf_nodal_conf_to_modal_1x_ser_p1, dg_conf_nodal_conf_to_modal_2x_ser_p1,
+  dg_conf_nodal_conf_to_modal_3x_ser_p1
+};
+
+// Limiter kernel of direction dir (NULL above polynomial order 1).
 GKYL_CU_D static em_limiter_t
-choose_em_limiter_kern(int dir, enum gkyl_basis_type b_type, int cdim, int poly_order)
+choose_em_limiter_kern(int dir, int cdim, int poly_order)
 {
-  switch (b_type) {
-    case GKYL_BASIS_MODAL_SERENDIPITY:
-      if (dir == 0) {
-        return ser_em_limiter_x_kernels[cdim - 1].kernels[poly_order];
-      } else if (dir == 1) {
-        return ser_em_limiter_y_kernels[cdim - 1].kernels[poly_order];
-      } else if (dir == 2) {
-        return ser_em_limiter_z_kernels[cdim - 1].kernels[poly_order];
-      } else {
-        return NULL;
-      }
-      break;
-    case GKYL_BASIS_MODAL_TENSOR:
-      if (dir == 0) {
-        return ten_em_limiter_x_kernels[cdim - 1].kernels[poly_order];
-      } else if (dir == 1) {
-        return ten_em_limiter_y_kernels[cdim - 1].kernels[poly_order];
-      } else if (dir == 2) {
-        return ten_em_limiter_z_kernels[cdim - 1].kernels[poly_order];
-      } else {
-        return NULL;
-      }
-      break;
-    default:
-      assert(false);
-      break;
-  }
+  return poly_order == 1 ? em_limiter_kernels[dir][cdim - 1] : NULL;
 }
 
 /**
@@ -456,6 +416,76 @@ em_vars_limiter_cell(
       for (int k = 0; k < ncomp; ++k) {
         em_c[k] += em_dir[k] - em_unlim[k];
       }
+    }
+  }
+}
+
+/**
+ * Field of one cell divided by the volume element at the nodes, component by component.
+ *
+ * @param up Updater.
+ * @param vol Volume element at the nodes of the cell.
+ * @param em Field of the cell.
+ * @param q On output, em/vol.
+ */
+GKYL_CU_DH static inline void
+em_vars_divide_vol_cell(
+  const struct gkyl_dg_calc_em_vars *up, const double *vol, const double *em, double *q
+)
+{
+  int num_basis = 1 << up->cdim, num_comp = up->q->ncomp / num_basis;
+  double em_nodal[DG_CALC_EM_VARS_LIMITER_MAX_NODES];
+  for (int m = 0; m < num_comp; ++m) {
+    up->to_nodal(&em[m * num_basis], em_nodal);
+    for (int n = 0; n < num_basis; ++n) {
+      em_nodal[n] = em_nodal[n] / vol[n];
+    }
+    up->to_modal(em_nodal, &q[m * num_basis]);
+  }
+}
+
+/**
+ * Characteristic limiter of one cell of the field divided by the volume element (q): limits q in
+ * place and adds to the field the change vol (q_lim - q - beta) at the nodes, where the constant
+ * beta of each component keeps its cell average. Only the coefficients above the cell average of
+ * the field change.
+ *
+ * @param up Updater.
+ * @param range Range of the arrays.
+ * @param idx Index of the cell.
+ * @param em In/out electromagnetic field.
+ */
+GKYL_CU_DH static inline void
+em_vars_limiter_vol_cell(
+  const struct gkyl_dg_calc_em_vars *up, const struct gkyl_range *range, const int *idx,
+  struct gkyl_array *em
+)
+{
+  int num_basis = 1 << up->cdim, ncomp = up->q->ncomp, num_comp = ncomp / num_basis;
+  double q_unlim[DG_CALC_EM_VARS_LIMITER_MAX_NCOMP];
+  double dq[DG_CALC_EM_VARS_LIMITER_MAX_NODES], dq_nodal[DG_CALC_EM_VARS_LIMITER_MAX_NODES];
+  double dem[DG_CALC_EM_VARS_LIMITER_MAX_NODES], vol_modal[DG_CALC_EM_VARS_LIMITER_MAX_NODES];
+  long loc = gkyl_range_idx(range, idx);
+  const double *vol = (const double *)gkyl_array_cfetch(up->vol_nodal, loc);
+  const double *q_c = (const double *)gkyl_array_cfetch(up->q, loc);
+  double *em_c = (double *)gkyl_array_fetch(em, loc);
+  for (int k = 0; k < ncomp; ++k) {
+    q_unlim[k] = q_c[k];
+  }
+  em_vars_limiter_cell(up, range, idx, up->q);
+  up->to_modal(vol, vol_modal);
+  for (int m = 0; m < num_comp; ++m) {
+    for (int k = 0; k < num_basis; ++k) {
+      dq[k] = q_c[m * num_basis + k] - q_unlim[m * num_basis + k];
+    }
+    up->to_nodal(dq, dq_nodal);
+    for (int n = 0; n < num_basis; ++n) {
+      dq_nodal[n] = vol[n] * dq_nodal[n];
+    }
+    up->to_modal(dq_nodal, dem);
+    double beta = dem[0] / vol_modal[0];
+    for (int k = 1; k < num_basis; ++k) {
+      em_c[m * num_basis + k] += dem[k] - beta * vol_modal[k];
     }
   }
 }

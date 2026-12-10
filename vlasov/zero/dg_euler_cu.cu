@@ -13,44 +13,19 @@ extern "C" {
 
 #include <cassert>
 
-#define CK(lst, cdim, poly_order) lst[cdim - 1].kernels[poly_order]
-
-__global__ void static dg_euler_set_cu_dev_ptrs(
-  struct dg_euler *euler, enum gkyl_basis_type b_type, int cdim, int poly_order
-)
+__global__ void static dg_euler_set_cu_dev_ptrs(struct dg_euler *euler, int cdim)
 {
-  const gkyl_dg_euler_vol_kern_list *vol_kernels;
-  const gkyl_dg_euler_surf_kern_list *surf_kernels[3];
-
   bool is_iso = euler->eqn_type == GKYL_EQN_ISO_EULER;
-  switch (b_type) {
-    case GKYL_BASIS_MODAL_SERENDIPITY:
-      vol_kernels = is_iso ? ser_iso_vol_kernels : ser_vol_kernels;
-      surf_kernels[0] = is_iso ? ser_iso_surf_x_kernels : ser_surf_x_kernels;
-      surf_kernels[1] = is_iso ? ser_iso_surf_y_kernels : ser_surf_y_kernels;
-      surf_kernels[2] = is_iso ? ser_iso_surf_z_kernels : ser_surf_z_kernels;
-      break;
-
-    case GKYL_BASIS_MODAL_TENSOR:
-      vol_kernels = is_iso ? ten_iso_vol_kernels : ten_vol_kernels;
-      surf_kernels[0] = is_iso ? ten_iso_surf_x_kernels : ten_surf_x_kernels;
-      surf_kernels[1] = is_iso ? ten_iso_surf_y_kernels : ten_surf_y_kernels;
-      surf_kernels[2] = is_iso ? ten_iso_surf_z_kernels : ten_surf_z_kernels;
-      break;
-
-    default:
-      assert(false);
-      break;
-  }
 
   euler->eqn.vol_term = vol;
   euler->eqn.surf_term = surf;
   // No boundary surface term: the faces with a flux boundary condition store its flux.
   euler->eqn.boundary_surf_term = 0;
 
-  euler->vol = CK(vol_kernels, cdim, poly_order);
+  euler->vol = is_iso ? dg_iso_euler_vol_kernels[cdim - 1] : dg_euler_vol_kernels[cdim - 1];
   for (int d = 0; d < cdim; ++d) {
-    euler->surf[d] = CK(surf_kernels[d], cdim, poly_order);
+    euler->surf[d] = is_iso ? dg_iso_euler_surf_kernels[d][cdim - 1] :
+                              dg_euler_surf_kernels[d][cdim - 1];
   }
 }
 
@@ -61,6 +36,11 @@ gkyl_dg_euler_cu_dev_inew(const struct gkyl_dg_euler_inp *inp)
 
   const struct gkyl_wv_eqn *wv_eqn = inp->wv_eqn;
   int cdim = inp->cbasis->ndim, poly_order = inp->cbasis->poly_order;
+  assert(poly_order == 1);
+  assert(
+    inp->cbasis->b_type == GKYL_BASIS_MODAL_SERENDIPITY ||
+    inp->cbasis->b_type == GKYL_BASIS_MODAL_TENSOR
+  );
 
   euler->eqn_type = wv_eqn->type;
   euler->eqn.num_equations = wv_eqn->num_equations;
@@ -97,7 +77,7 @@ gkyl_dg_euler_cu_dev_inew(const struct gkyl_dg_euler_inp *inp)
   // copy the host struct to device struct
   struct dg_euler *euler_cu = (struct dg_euler *)gkyl_cu_malloc(sizeof(struct dg_euler));
   gkyl_cu_memcpy(euler_cu, euler, sizeof(struct dg_euler), GKYL_CU_MEMCPY_H2D);
-  dg_euler_set_cu_dev_ptrs<<<1, 1>>>(euler_cu, inp->cbasis->b_type, cdim, poly_order);
+  dg_euler_set_cu_dev_ptrs<<<1, 1>>>(euler_cu, cdim);
 
   // set parent on_dev pointer
   euler->eqn.on_dev = &euler_cu->eqn;

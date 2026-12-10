@@ -359,6 +359,11 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
     );
   }
   vmg->has_gr_em_triad_coupling = vmg->has_gr_fields && num_kinetic > 0;
+  // The Lorentz force and the current of the coupling are evaluated at the interior
+  // Gauss-Legendre nodes of polynomial order 1.
+  if (vmg->has_gr_em_triad_coupling && app->poly_order != 1) {
+    gkyl_exit("vm_geom: GR-Maxwell fields coupled to kinetic species need polyOrder = 1.");
+  }
   // The vierbeins and the Hamiltonian of kinetic species come from the preset geometry only.
   if (vmg->info.spacetime && num_kinetic > 0) {
     gkyl_exit(

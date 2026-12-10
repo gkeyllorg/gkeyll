@@ -22,9 +22,14 @@ gkyl_dg_gr_maxwell_current_deposition_inew(
 
   int cdim = inp->conf_basis->ndim;
   int vdim = inp->vdim;
-  int poly_order = inp->conf_basis->poly_order;
   int kernel_index = current_dep_cv_index[cdim].vdim[vdim];
 
+  // The kernels exist at polynomial order 1, where the Serendipity and tensor bases coincide.
+  assert(inp->conf_basis->poly_order == 1);
+  assert(
+    inp->conf_basis->b_type == GKYL_BASIS_MODAL_SERENDIPITY ||
+    inp->conf_basis->b_type == GKYL_BASIS_MODAL_TENSOR
+  );
   assert(kernel_index != -1);
 
   up->cdim = cdim;
@@ -32,19 +37,7 @@ gkyl_dg_gr_maxwell_current_deposition_inew(
   up->num_basis = inp->conf_basis->num_basis;
   up->use_gpu = inp->use_gpu;
 
-  switch (inp->conf_basis->b_type) {
-    case GKYL_BASIS_MODAL_SERENDIPITY:
-      up->current_deposition = ser_current_deposition_kernels[kernel_index].kernels[poly_order];
-      break;
-
-    case GKYL_BASIS_MODAL_TENSOR:
-      up->current_deposition = tensor_current_deposition_kernels[kernel_index].kernels[poly_order];
-      break;
-
-    default:
-      assert(false);
-      break;
-  }
+  up->current_deposition = current_deposition_kernels[kernel_index];
 
   assert(up->current_deposition);
 

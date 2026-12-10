@@ -233,7 +233,52 @@ test_iso_euler_3x_p1()
   test_iso_euler(3);
 }
 
+// At polynomial order 1 the Serendipity and tensor bases coincide: the Euler and isothermal Euler
+// equation objects take the same kernels for both, in 1x to 3x.
+void
+test_p1_tensor_kernels()
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
+    int cells[3] = {2, 2, 2};
+    struct gkyl_rect_grid grid;
+    struct gkyl_range crange;
+    struct gkyl_wave_geom *geom = mk_geom(&grid, &crange, cdim, lower, upper, cells);
+    struct gkyl_basis basis[2];
+    gkyl_cart_modal_serendip(&basis[0], cdim, 1);
+    gkyl_cart_modal_tensor(&basis[1], cdim, 1);
+    struct gkyl_wv_eqn *wv[2] = {
+      gkyl_wv_euler_inew(&(struct gkyl_wv_euler_inp){
+        .gas_gamma = 5.0 / 3.0,
+        .rp_type = WV_EULER_RP_ROE,
+        .use_gpu = false,
+      }),
+      gkyl_wv_iso_euler_new(0.7, false)
+    };
+    for (int e = 0; e < 2; ++e) {
+      struct euler_eqn_test et[2];
+      for (int b = 0; b < 2; ++b) {
+        et[b] = mk_eqn(&basis[b], &grid, &crange, wv[e], geom);
+      }
+      struct dg_euler *ser = container_of(et[0].eqn, struct dg_euler, eqn);
+      struct dg_euler *ten = container_of(et[1].eqn, struct dg_euler, eqn);
+      TEST_CHECK(ser->eqn.vol_term && ser->eqn.vol_term == ten->eqn.vol_term);
+      TEST_CHECK(ser->eqn.surf_term && ser->eqn.surf_term == ten->eqn.surf_term);
+      TEST_CHECK(ser->vol && ser->vol == ten->vol);
+      for (int d = 0; d < cdim; ++d) {
+        TEST_CHECK(ser->surf[d] && ser->surf[d] == ten->surf[d]);
+      }
+      for (int b = 0; b < 2; ++b) {
+        release_eqn(&et[b]);
+      }
+      gkyl_wv_eqn_release(wv[e]);
+    }
+    gkyl_wave_geom_release(geom);
+  }
+}
+
 TEST_LIST = {
+  {"p1_tensor_kernels", test_p1_tensor_kernels},
   {"euler_1x_p1", test_euler_1x_p1},
   {"euler_2x_p1", test_euler_2x_p1},
   {"euler_3x_p1", test_euler_3x_p1},

@@ -2,10 +2,10 @@
 // density 1 and pressure 1 (gamma = 1.4) carries the pressure perturbation 0.01 sin(x) on a
 // periodic domain of length 2 pi. The perturbation splits into two sound waves and, after one
 // acoustic period 2 pi / c_s with c_s = sqrt(1.4), the state must return to its initial one up to
-// the 1e-4 nonlinear correction. Figures of merit (serendipity p2, 128 cells, 715 steps): after one
-// period the pressure differs from its initial profile by at most 5.2e-5 and the density by 3.7e-5,
-// both at the 1e-4 level of the second-order correction to the linear wave, the residual velocity
-// is below 1.2e-4, and mass and energy are conserved to round-off (below 1e-13).
+// the 1e-4 nonlinear correction. Figures of merit (serendipity p1, 128 cells, 429 steps): after one
+// period the pressure differs from its initial profile by at most 3.8e-6 and the density by 2.7e-6,
+// the residual velocity is below 1.2e-4, and mass and energy are conserved to round-off (below
+// 5e-14).
 
 #include <math.h>
 #include <stdio.h>
@@ -66,7 +66,7 @@ create_ctx(void)
 
   int Nx = 128; // Cell count (x-direction).
   double Lx = 2.0 * M_PI; // Domain size (x-direction).
-  int poly_order = 2; // Polynomial order.
+  int poly_order = 1; // Polynomial order.
   double cfl_frac = 0.9; // CFL coefficient.
 
   double t_end = 1.0 * t_period; // Final simulation time.

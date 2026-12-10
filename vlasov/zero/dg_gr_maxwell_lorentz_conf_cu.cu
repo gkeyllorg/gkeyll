@@ -92,26 +92,12 @@ gkyl_dg_gr_maxwell_lorentz_conf_advance_cu(
 
 __global__ static void
 gkyl_dg_gr_maxwell_lorentz_conf_set_cu_dev_ptrs(
-  struct gkyl_dg_gr_maxwell_lorentz_conf *up, enum gkyl_basis_type b_type, int cdim, int vdim,
-  int poly_order
+  struct gkyl_dg_gr_maxwell_lorentz_conf *up, int cdim, int vdim
 )
 {
   int kernel_index = lorentz_cv_index[cdim].vdim[vdim];
   assert(kernel_index != -1);
-
-  switch (b_type) {
-    case GKYL_BASIS_MODAL_SERENDIPITY:
-      up->lorentz_conf = ser_lorentz_conf_kernels[kernel_index].kernels[poly_order];
-      break;
-
-    case GKYL_BASIS_MODAL_TENSOR:
-      up->lorentz_conf = tensor_lorentz_conf_kernels[kernel_index].kernels[poly_order];
-      break;
-
-    default:
-      assert(false);
-      break;
-  }
+  up->lorentz_conf = lorentz_conf_kernels[kernel_index];
 }
 
 gkyl_dg_gr_maxwell_lorentz_conf *
@@ -122,9 +108,14 @@ gkyl_dg_gr_maxwell_lorentz_conf_cu_dev_inew(const struct gkyl_dg_gr_maxwell_lore
 
   int cdim = inp->conf_basis->ndim;
   int vdim = inp->vdim;
-  int poly_order = inp->conf_basis->poly_order;
   int kernel_index = lorentz_cv_index[cdim].vdim[vdim];
 
+  // The kernels exist at polynomial order 1, where the Serendipity and tensor bases coincide.
+  assert(inp->conf_basis->poly_order == 1);
+  assert(
+    inp->conf_basis->b_type == GKYL_BASIS_MODAL_SERENDIPITY ||
+    inp->conf_basis->b_type == GKYL_BASIS_MODAL_TENSOR
+  );
   assert(kernel_index != -1);
 
   up->conf_grid = *inp->conf_grid;
@@ -148,9 +139,7 @@ gkyl_dg_gr_maxwell_lorentz_conf_cu_dev_inew(const struct gkyl_dg_gr_maxwell_lore
     (struct gkyl_dg_gr_maxwell_lorentz_conf *)gkyl_cu_malloc(sizeof(*up_cu));
   gkyl_cu_memcpy(up_cu, up, sizeof(gkyl_dg_gr_maxwell_lorentz_conf), GKYL_CU_MEMCPY_H2D);
 
-  gkyl_dg_gr_maxwell_lorentz_conf_set_cu_dev_ptrs<<<1, 1>>>(
-    up_cu, inp->conf_basis->b_type, cdim, vdim, poly_order
-  );
+  gkyl_dg_gr_maxwell_lorentz_conf_set_cu_dev_ptrs<<<1, 1>>>(up_cu, cdim, vdim);
 
   up->on_dev = up_cu;
 

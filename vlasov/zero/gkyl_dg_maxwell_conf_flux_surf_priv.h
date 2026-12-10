@@ -195,7 +195,7 @@ GKYL_CU_D static const gkyl_dg_maxwell_flux_surf_kern_list tensor_maxwell_flux_s
   {NULL, maxwell_flux_surfx_3x_ser_p1, maxwell_flux_surfx_3x_tensor_p2, NULL}
 };
 
-// Interface flux kernel list: y-direction (Tensor basis)
+// Interface flux kernel list: y-direction (Tensor basis; p = 1 and 1x are the Serendipity ones)
 GKYL_CU_D static const gkyl_dg_maxwell_flux_surf_kern_list tensor_maxwell_flux_surf_y_kernels[] = {
   {NULL, NULL, NULL, NULL},
   {NULL, maxwell_flux_surfy_2x_ser_p1, maxwell_flux_surfy_2x_tensor_p2,
@@ -203,7 +203,7 @@ GKYL_CU_D static const gkyl_dg_maxwell_flux_surf_kern_list tensor_maxwell_flux_s
   {NULL, maxwell_flux_surfy_3x_ser_p1, maxwell_flux_surfy_3x_tensor_p2, NULL}
 };
 
-// Interface flux kernel list: z-direction (Tensor basis)
+// Interface flux kernel list: z-direction (Tensor basis; p = 1 and 1x are the Serendipity ones)
 GKYL_CU_D static const gkyl_dg_maxwell_flux_surf_kern_list tensor_maxwell_flux_surf_z_kernels[] = {
   {NULL, NULL, NULL, NULL},
   {NULL, NULL, NULL, NULL},
@@ -213,8 +213,10 @@ GKYL_CU_D static const gkyl_dg_maxwell_flux_surf_kern_list tensor_maxwell_flux_s
 // Theta-pole coordinate fluxes and speeds: x-direction (Serendipity basis)
 GKYL_CU_D static const gkyl_dg_maxwell_pole_alpha_quad_kern_list
   ser_maxwell_pole_alpha_quad_x_kernels[] = {
-    {NULL, dg_gr_maxwell_alpha_quad_x_1x_ser_p1, dg_gr_maxwell_alpha_quad_x_1x_ser_p2, NULL},
-    {NULL, dg_gr_maxwell_alpha_quad_x_2x_ser_p1, dg_gr_maxwell_alpha_quad_x_2x_ser_p2, NULL},
+    {NULL, dg_gr_maxwell_alpha_quad_x_1x_ser_p1, dg_gr_maxwell_alpha_quad_x_1x_ser_p2,
+     dg_gr_maxwell_alpha_quad_x_1x_ser_p3},
+    {NULL, dg_gr_maxwell_alpha_quad_x_2x_ser_p1, dg_gr_maxwell_alpha_quad_x_2x_ser_p2,
+     dg_gr_maxwell_alpha_quad_x_2x_ser_p3},
     {NULL, dg_gr_maxwell_alpha_quad_x_3x_ser_p1, dg_gr_maxwell_alpha_quad_x_3x_ser_p2, NULL}
 };
 
@@ -222,7 +224,8 @@ GKYL_CU_D static const gkyl_dg_maxwell_pole_alpha_quad_kern_list
 GKYL_CU_D static const gkyl_dg_maxwell_pole_alpha_quad_kern_list
   ser_maxwell_pole_alpha_quad_y_kernels[] = {
     {NULL, NULL, NULL, NULL},
-    {NULL, dg_gr_maxwell_alpha_quad_y_2x_ser_p1, dg_gr_maxwell_alpha_quad_y_2x_ser_p2, NULL},
+    {NULL, dg_gr_maxwell_alpha_quad_y_2x_ser_p1, dg_gr_maxwell_alpha_quad_y_2x_ser_p2,
+     dg_gr_maxwell_alpha_quad_y_2x_ser_p3},
     {NULL, dg_gr_maxwell_alpha_quad_y_3x_ser_p1, dg_gr_maxwell_alpha_quad_y_3x_ser_p2, NULL}
 };
 
@@ -236,15 +239,18 @@ GKYL_CU_D static const gkyl_dg_maxwell_pole_alpha_quad_kern_list
 
 // Theta-pole Lax flux: x-direction (Serendipity basis)
 GKYL_CU_D static const gkyl_dg_maxwell_pole_flux_kern_list ser_maxwell_pole_flux_x_kernels[] = {
-  {NULL, gr_maxwell_pole_flux_x_1x_ser_p1, gr_maxwell_pole_flux_x_1x_ser_p2, NULL},
-  {NULL, gr_maxwell_pole_flux_x_2x_ser_p1, gr_maxwell_pole_flux_x_2x_ser_p2, NULL},
+  {NULL, gr_maxwell_pole_flux_x_1x_ser_p1, gr_maxwell_pole_flux_x_1x_ser_p2,
+   gr_maxwell_pole_flux_x_1x_ser_p3},
+  {NULL, gr_maxwell_pole_flux_x_2x_ser_p1, gr_maxwell_pole_flux_x_2x_ser_p2,
+   gr_maxwell_pole_flux_x_2x_ser_p3},
   {NULL, gr_maxwell_pole_flux_x_3x_ser_p1, gr_maxwell_pole_flux_x_3x_ser_p2, NULL}
 };
 
 // Theta-pole Lax flux: y-direction (Serendipity basis)
 GKYL_CU_D static const gkyl_dg_maxwell_pole_flux_kern_list ser_maxwell_pole_flux_y_kernels[] = {
   {NULL, NULL, NULL, NULL},
-  {NULL, gr_maxwell_pole_flux_y_2x_ser_p1, gr_maxwell_pole_flux_y_2x_ser_p2, NULL},
+  {NULL, gr_maxwell_pole_flux_y_2x_ser_p1, gr_maxwell_pole_flux_y_2x_ser_p2,
+   gr_maxwell_pole_flux_y_2x_ser_p3},
   {NULL, gr_maxwell_pole_flux_y_3x_ser_p1, gr_maxwell_pole_flux_y_3x_ser_p2, NULL}
 };
 
@@ -255,49 +261,55 @@ GKYL_CU_D static const gkyl_dg_maxwell_pole_flux_kern_list ser_maxwell_pole_flux
   {NULL, gr_maxwell_pole_flux_z_3x_ser_p1, gr_maxwell_pole_flux_z_3x_ser_p2, NULL}
 };
 
-// Theta-pole coordinate fluxes and speeds: x-direction (Tensor basis)
+// Theta-pole coordinate fluxes and speeds: x-direction (Tensor basis; p = 1 and 1x are the Serendipity ones)
 GKYL_CU_D static const gkyl_dg_maxwell_pole_alpha_quad_kern_list
   tensor_maxwell_pole_alpha_quad_x_kernels[] = {
-    {NULL, dg_gr_maxwell_alpha_quad_x_1x_tensor_p1, dg_gr_maxwell_alpha_quad_x_1x_tensor_p2, NULL},
-    {NULL, dg_gr_maxwell_alpha_quad_x_2x_tensor_p1, dg_gr_maxwell_alpha_quad_x_2x_tensor_p2, NULL},
-    {NULL, dg_gr_maxwell_alpha_quad_x_3x_tensor_p1, dg_gr_maxwell_alpha_quad_x_3x_tensor_p2, NULL}
+    {NULL, dg_gr_maxwell_alpha_quad_x_1x_ser_p1, dg_gr_maxwell_alpha_quad_x_1x_ser_p2,
+     dg_gr_maxwell_alpha_quad_x_1x_ser_p3},
+    {NULL, dg_gr_maxwell_alpha_quad_x_2x_ser_p1, dg_gr_maxwell_alpha_quad_x_2x_tensor_p2,
+     dg_gr_maxwell_alpha_quad_x_2x_tensor_p3},
+    {NULL, dg_gr_maxwell_alpha_quad_x_3x_ser_p1, dg_gr_maxwell_alpha_quad_x_3x_tensor_p2, NULL}
 };
 
-// Theta-pole coordinate fluxes and speeds: y-direction (Tensor basis)
+// Theta-pole coordinate fluxes and speeds: y-direction (Tensor basis; p = 1 and 1x are the Serendipity ones)
 GKYL_CU_D static const gkyl_dg_maxwell_pole_alpha_quad_kern_list
   tensor_maxwell_pole_alpha_quad_y_kernels[] = {
     {NULL, NULL, NULL, NULL},
-    {NULL, dg_gr_maxwell_alpha_quad_y_2x_tensor_p1, dg_gr_maxwell_alpha_quad_y_2x_tensor_p2, NULL},
-    {NULL, dg_gr_maxwell_alpha_quad_y_3x_tensor_p1, dg_gr_maxwell_alpha_quad_y_3x_tensor_p2, NULL}
+    {NULL, dg_gr_maxwell_alpha_quad_y_2x_ser_p1, dg_gr_maxwell_alpha_quad_y_2x_tensor_p2,
+     dg_gr_maxwell_alpha_quad_y_2x_tensor_p3},
+    {NULL, dg_gr_maxwell_alpha_quad_y_3x_ser_p1, dg_gr_maxwell_alpha_quad_y_3x_tensor_p2, NULL}
 };
 
-// Theta-pole coordinate fluxes and speeds: z-direction (Tensor basis)
+// Theta-pole coordinate fluxes and speeds: z-direction (Tensor basis; p = 1 and 1x are the Serendipity ones)
 GKYL_CU_D static const gkyl_dg_maxwell_pole_alpha_quad_kern_list
   tensor_maxwell_pole_alpha_quad_z_kernels[] = {
     {NULL, NULL, NULL, NULL},
     {NULL, NULL, NULL, NULL},
-    {NULL, dg_gr_maxwell_alpha_quad_z_3x_tensor_p1, dg_gr_maxwell_alpha_quad_z_3x_tensor_p2, NULL}
+    {NULL, dg_gr_maxwell_alpha_quad_z_3x_ser_p1, dg_gr_maxwell_alpha_quad_z_3x_tensor_p2, NULL}
 };
 
-// Theta-pole Lax flux: x-direction (Tensor basis)
+// Theta-pole Lax flux: x-direction (Tensor basis; p = 1 and 1x are the Serendipity ones)
 GKYL_CU_D static const gkyl_dg_maxwell_pole_flux_kern_list tensor_maxwell_pole_flux_x_kernels[] = {
-  {NULL, gr_maxwell_pole_flux_x_1x_tensor_p1, gr_maxwell_pole_flux_x_1x_tensor_p2, NULL},
-  {NULL, gr_maxwell_pole_flux_x_2x_tensor_p1, gr_maxwell_pole_flux_x_2x_tensor_p2, NULL},
-  {NULL, gr_maxwell_pole_flux_x_3x_tensor_p1, gr_maxwell_pole_flux_x_3x_tensor_p2, NULL}
+  {NULL, gr_maxwell_pole_flux_x_1x_ser_p1, gr_maxwell_pole_flux_x_1x_ser_p2,
+   gr_maxwell_pole_flux_x_1x_ser_p3},
+  {NULL, gr_maxwell_pole_flux_x_2x_ser_p1, gr_maxwell_pole_flux_x_2x_tensor_p2,
+   gr_maxwell_pole_flux_x_2x_tensor_p3},
+  {NULL, gr_maxwell_pole_flux_x_3x_ser_p1, gr_maxwell_pole_flux_x_3x_tensor_p2, NULL}
 };
 
-// Theta-pole Lax flux: y-direction (Tensor basis)
+// Theta-pole Lax flux: y-direction (Tensor basis; p = 1 and 1x are the Serendipity ones)
 GKYL_CU_D static const gkyl_dg_maxwell_pole_flux_kern_list tensor_maxwell_pole_flux_y_kernels[] = {
   {NULL, NULL, NULL, NULL},
-  {NULL, gr_maxwell_pole_flux_y_2x_tensor_p1, gr_maxwell_pole_flux_y_2x_tensor_p2, NULL},
-  {NULL, gr_maxwell_pole_flux_y_3x_tensor_p1, gr_maxwell_pole_flux_y_3x_tensor_p2, NULL}
+  {NULL, gr_maxwell_pole_flux_y_2x_ser_p1, gr_maxwell_pole_flux_y_2x_tensor_p2,
+   gr_maxwell_pole_flux_y_2x_tensor_p3},
+  {NULL, gr_maxwell_pole_flux_y_3x_ser_p1, gr_maxwell_pole_flux_y_3x_tensor_p2, NULL}
 };
 
-// Theta-pole Lax flux: z-direction (Tensor basis)
+// Theta-pole Lax flux: z-direction (Tensor basis; p = 1 and 1x are the Serendipity ones)
 GKYL_CU_D static const gkyl_dg_maxwell_pole_flux_kern_list tensor_maxwell_pole_flux_z_kernels[] = {
   {NULL, NULL, NULL, NULL},
   {NULL, NULL, NULL, NULL},
-  {NULL, gr_maxwell_pole_flux_z_3x_tensor_p1, gr_maxwell_pole_flux_z_3x_tensor_p2, NULL}
+  {NULL, gr_maxwell_pole_flux_z_3x_ser_p1, gr_maxwell_pole_flux_z_3x_tensor_p2, NULL}
 };
 
 // Set the interface flux kernels, and those of the theta-pole faces, by the basis; host function called by the host constructor,

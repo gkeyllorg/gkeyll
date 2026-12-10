@@ -20,7 +20,7 @@
 -- (rt_vp_sheath_1x1v.c: 0.781).
 -- rt_pkpm_hybrid_poisson_sheath_1x.c has PKPM ions, with three velocity degrees of freedom, the
 -- same self-collisions and the exchange of momentum and energy with the electron fluid; it gives
--- 2.097, 0.500, 1.757 and 0.919 Ti0.
+-- 2.097, 0.500, 1.757 and 0.918 Ti0.
 
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler

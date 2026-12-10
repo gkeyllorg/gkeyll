@@ -1364,17 +1364,8 @@ struct vm_fluid_species {
       struct gkyl_array *p;
       struct gkyl_array *prim_vars;
       struct gkyl_array *prim_vars_host;
-      struct gkyl_array *
-        cell_avg_prim; // Integer array for whether e.g., rho *only* uses cell averages for weak division
-      // Determined when constructing the matrix if rho < 0.0 at control points
-
-      struct gkyl_array *u_surf;
-      struct gkyl_array *p_surf;
       struct gkyl_dg_calc_fluid_vars
         *calc_fluid_vars; // Updater to compute fluid variables (flow velocity and pressure)
-      struct gkyl_dg_calc_fluid_vars
-        *calc_fluid_vars_ext; // Updater to compute fluid variables (flow velocity and pressure)
-      // over extended range (used when BCs are not absorbing to minimize apply BCs calls)
     };
     // SR Euler
     struct {

@@ -155,7 +155,7 @@ test_euler_faces(int cdim)
     GKYL_DOUBLE, gkyl_dg_fluid_conf_flux_surf_num_comp(&ft.basis, 5), ft.local_ext.volume
   );
   const gkyl_dg_fluid_flux_surf_riemann_kern_list *kernels[3] = {
-    ser_euler_flux_surf_x_kernels, ser_euler_flux_surf_y_kernels, ser_euler_flux_surf_z_kernels
+    euler_flux_surf_x_kernels, euler_flux_surf_y_kernels, euler_flux_surf_z_kernels
   };
 
   // Random states: the flux stored on the lower face of each cell, and on the ghost cell beyond
@@ -326,7 +326,7 @@ test_euler_walls_2x()
 
   // The wall faces hold the wall flux of their boundary cell (the ghost cells in x, random
   // states here, are not read): the lower wall on the boundary cell, the upper on the ghost cell.
-  const gkyl_dg_fluid_flux_surf_wall_kern_list *wall_kernels = ser_euler_wall_flux_x_kernels;
+  const gkyl_dg_fluid_flux_surf_wall_kern_list *wall_kernels = euler_wall_flux_x_kernels;
   struct gkyl_range_iter iter;
   for (int e = 0; e < 2; ++e) {
     gkyl_range_iter_init(&iter, e == 0 ? &skin_lo[0] : &skin_up[0]);
@@ -580,7 +580,31 @@ test_can_pb_two_fluid_2x()
   test_can_pb_2x(2);
 }
 
+// At polynomial order 1 the Serendipity and tensor bases coincide: the kernel selection of the
+// face-flux updater gives the same interface and wall kernels for both (Euler and isothermal
+// Euler, 1x to 3x).
+static void
+test_p1_tensor_kernels(void)
+{
+  enum gkyl_eqn_type eqn_types[2] = {GKYL_EQN_EULER, GKYL_EQN_ISO_EULER};
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    for (int e = 0; e < 2; ++e) {
+      struct gkyl_dg_fluid_conf_flux_surf ser = {0}, ten = {0};
+      ser.cdim = ten.cdim = cdim;
+      fluid_conf_flux_surf_set_kernels(&ser, eqn_types[e], GKYL_BASIS_MODAL_SERENDIPITY, 1);
+      fluid_conf_flux_surf_set_kernels(&ten, eqn_types[e], GKYL_BASIS_MODAL_TENSOR, 1);
+      TEST_CHECK(ser.face_flux && ser.face_flux == ten.face_flux);
+      TEST_CHECK(ser.wall_face_flux && ser.wall_face_flux == ten.wall_face_flux);
+      for (int d = 0; d < cdim; ++d) {
+        TEST_CHECK(ser.flux_riemann[d] && ser.flux_riemann[d] == ten.flux_riemann[d]);
+        TEST_CHECK(ser.flux_wall[d] && ser.flux_wall[d] == ten.flux_wall[d]);
+      }
+    }
+  }
+}
+
 TEST_LIST = {
+  {"p1_tensor_kernels", test_p1_tensor_kernels},
   {"num_comp", test_num_comp},
   {"euler_faces_1x", test_euler_faces_1x},
   {"euler_faces_2x", test_euler_faces_2x},

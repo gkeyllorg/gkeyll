@@ -3,8 +3,8 @@
 // a_x = a0 cos(omega t) with a0 = 0.5 and omega = 2; there is no field, so the fluid RHS applies the
 // force and the acceleration is evaluated at every stage time. The state must stay uniform with
 // velocity (a0/omega) sin(omega t) and energy p0/(gamma - 1) + rho u^2/2, which is -0.25 and
-// 2.53125 at t = 3 pi/4. Figures of merit (serendipity p2, 16 cells, 46 steps): the momentum
-// differs from the exact one by at most 1.1e-8 and the energy by 1.4e-5; the density stays 1 to
+// 2.53125 at t = 3 pi/4. Figures of merit (serendipity p1, 16 cells, 28 steps): the momentum
+// differs from the exact one by at most 7.9e-8 and the energy by 6.2e-5; the density stays 1 to
 // round-off.
 
 #include <math.h>
@@ -64,7 +64,7 @@ create_ctx(void)
 
   int Nx = 16; // Cell count (x-direction).
   double Lx = 2.0 * M_PI; // Domain size (x-direction).
-  int poly_order = 2; // Polynomial order.
+  int poly_order = 1; // Polynomial order.
   double cfl_frac = 0.9; // CFL coefficient.
 
   double t_end = 0.75 * M_PI; // Final simulation time.

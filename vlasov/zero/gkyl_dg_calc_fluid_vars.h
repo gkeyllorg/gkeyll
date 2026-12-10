@@ -10,81 +10,63 @@
 // Object type
 typedef struct gkyl_dg_calc_fluid_vars gkyl_dg_calc_fluid_vars;
 
+// Input packaged as a struct
+struct gkyl_dg_calc_fluid_vars_inp {
+  // Wave equation object: gkyl_wv_euler or gkyl_wv_iso_euler, which selects the system; the
+  // characteristic slope limiter takes its eigensystem.
+  const struct gkyl_wv_eqn *wv_eqn;
+  // Wave geometry object for computing waves in local coordinate system.
+  const struct gkyl_wave_geom *geom;
+  const struct gkyl_basis *cbasis; // Configuration-space basis functions (polynomial order 1).
+  // Optional parameter for changing diffusion in sloper limiter by changing relationship between
+  // slopes and cell average differences. By default (0), this factor is 1/sqrt(3) because
+  // cell_avg(f) = f0/sqrt(2^cdim) and a cell slope estimate from two adjacent cells is (for the x
+  // variation): integral(psi_1 [cell_avg(f_{i+1}) - cell_avg(f_{i})]*x) =
+  // sqrt(2^cdim)/sqrt(3)*[cell_avg(f_{i+1}) - cell_avg(f_{i})] where psi_1 is the x cell slope
+  // basis in our orthonormal expansion psi_1 = sqrt(3)/sqrt(2^cdim)*x. This factor can be made
+  // smaller (larger) to increase (decrease) the diffusion from the slope limiter.
+  double limiter_fac;
+  bool use_gpu; // bool to determine if on GPU
+};
+
 /**
- * Create new updater to compute fluid variables needed in 
- * update of DG fluid equations (e.g., isothermal Euler, Euler, 10 moment). Methods compute:
- * p : Isothermal Euler -> p = vt^2 rho; Euler -> p = (gas_gamma - 1)*(E - 1/2 rho u^2)
- * p_surf : [p_xl, p_xr, p_yl, p_yr, p_zl, p_zr]
- * u : [ux, uy, uz]
- * u_surf : [ux_xl, ux_xr, uy_xl, uy_xr, uz_xl, uz_xr, 
- *           ux_yl, ux_yr, uy_yl, uy_yr, uz_yl, uz_yr, 
- *           ux_zl, ux_zr, uy_zl, uy_zr, uz_zl, uz_zr] 
- * 
- * Updater also stores the kernels to compute fluid source terms and fluid integrated moments.
- * 
- * @param wv_eqn      Wave equation (stores function pointers for computing waves and limiting solution)
- * @param geom        Wave geometry object for computing waves in local coordinate system
- * @param cbasis      Configuration space basis functions
- * @param mem_range   Configuration space range that sets the size of the bin_op memory
- *                    for computing primitive moments. Note range is stored so 
- *                    updater loops over consistent range for primitive moments
- * @param limiter_fac Optional parameter for changing diffusion in sloper limiter 
- *                    by changing relationship between slopes and cell average differences.
- *                    By default, this factor is 1/sqrt(3) because cell_avg(f) = f0/sqrt(2^cdim)
- *                    and a cell slope estimate from two adjacent cells is (for the x variation): 
- *                    integral(psi_1 [cell_avg(f_{i+1}) - cell_avg(f_{i})]*x) = sqrt(2^cdim)/sqrt(3)*[cell_avg(f_{i+1}) - cell_avg(f_{i})]
- *                    where psi_1 is the x cell slope basis in our orthonormal expansion psi_1 = sqrt(3)/sqrt(2^cdim)*x
- *                    This factor can be made smaller (larger) to increase (decrease) the diffusion from the slope limiter
- * @param use_gpu     bool to determine if on GPU
+ * Create new updater to compute fluid variables needed in update of DG fluid equations
+ * (isothermal Euler, Euler) at polynomial order 1: the flow velocity and the pressure, at the
+ * 2^cdim interior Gauss-Legendre nodes of each cell. The updater also stores the kernels to
+ * compute fluid source terms, integrated moments, the slope limiter and the vertex positivity
+ * limiter.
+ *
+ * @param inp Input parameters defined in gkyl_dg_calc_fluid_vars_inp struct.
  * @return New updater pointer.
  */
-struct gkyl_dg_calc_fluid_vars *gkyl_dg_calc_fluid_vars_new(
-  const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_geom *geom,
-  const struct gkyl_basis *cbasis, const struct gkyl_range *mem_range, double limiter_fac,
-  bool use_gpu
+struct gkyl_dg_calc_fluid_vars *gkyl_dg_calc_fluid_vars_inew(
+  const struct gkyl_dg_calc_fluid_vars_inp *inp
 );
 
 /**
  * Create new updater to compute fluid variables on
- * NV-GPU. See new() method for documentation.
+ * NV-GPU. See inew() method for documentation.
  */
-struct gkyl_dg_calc_fluid_vars *gkyl_dg_calc_fluid_vars_cu_dev_new(
-  const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_geom *geom,
-  const struct gkyl_basis *cbasis, const struct gkyl_range *mem_range, double limiter_fac
+struct gkyl_dg_calc_fluid_vars *gkyl_dg_calc_fluid_vars_cu_dev_inew(
+  const struct gkyl_dg_calc_fluid_vars_inp *inp
 );
 
 /**
- * Compute flow velocity from mass density and momentum density.
+ * Compute the flow velocity u = (rho u)/rho and the pressure p (Isothermal Euler -> p = vt^2 rho;
+ * Euler -> p = (gas_gamma - 1)*(E - 1/2 rho u^2)) at the 2^cdim interior Gauss-Legendre nodes of
+ * each cell from the node values of the fluid variables, and project them onto the basis with
+ * the Gauss-Legendre quadrature of those nodes.
  *
- * @param up            Updater for computing fluid variables 
- * @param fluid         Input array of fluid variables [rho, rho ux, rho uy, rho uz, ...]
- * @param cell_avg_prim Array for storing boolean value of whether rho is negative at corners 
- *                      Note: Only used for diagnostic purposes (not for adjusting solution)
- * @param u             Output array of volume expansion of flow velocity [ux, uy, uz]
- * @param u_surf        Output array of surface expansion of flow velocity
- *                      [ux_xl, ux_xr, uy_xl, uy_xr, uz_xl, uz_xr, 
- *                       ux_yl, ux_yr, uy_yl, uy_yr, uz_yl, uz_yr, 
- *                       ux_zl, ux_zr, uy_zl, uy_zr, uz_zl, uz_zr] 
+ * @param up         Updater for computing fluid variables
+ * @param conf_range Configuration space range
+ * @param fluid      Input array of fluid variables [rho, rho ux, rho uy, rho uz, ...], with rho > 0
+ *                   at the interior Gauss-Legendre nodes
+ * @param u          Output array of volume expansion of flow velocity [ux, uy, uz]
+ * @param p          Output array of volume expansion of pressure
  */
 void gkyl_dg_calc_fluid_vars_advance(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_array *fluid,
-  struct gkyl_array *cell_avg_prim, struct gkyl_array *u, struct gkyl_array *u_surf
-);
-
-/**
- * Compute pressure from fluid variables in the volume and at needed surfaces
- *
- * @param up Updater for computing fluid variables 
- * @param conf_range Configuration space range
- * @param fluid      Input array of fluid variables [rho, rho ux, rho uy, rho uz, ...]
- * @param u          Input array of volume expansion of flow velocity [ux, uy, uz]
- * @param p          Output array of volume expansion of pressure 
- * @param p_surf     Output array of surface expansion of pressure [p_xl, p_xr, p_yl, p_yr, p_zl, p_zr] 
- */
-void gkyl_dg_calc_fluid_vars_pressure(
   struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
-  const struct gkyl_array *fluid, const struct gkyl_array *u, struct gkyl_array *p,
-  struct gkyl_array *p_surf
+  const struct gkyl_array *fluid, struct gkyl_array *u, struct gkyl_array *p
 );
 
 /**
@@ -203,14 +185,8 @@ void gkyl_dg_calc_fluid_vars_release(struct gkyl_dg_calc_fluid_vars *up);
  */
 
 void gkyl_dg_calc_fluid_vars_advance_cu(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_array *fluid,
-  struct gkyl_array *cell_avg_prim, struct gkyl_array *u, struct gkyl_array *u_surf
-);
-
-void gkyl_dg_calc_fluid_vars_pressure_cu(
   struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
-  const struct gkyl_array *fluid, const struct gkyl_array *u, struct gkyl_array *p,
-  struct gkyl_array *p_surf
+  const struct gkyl_array *fluid, struct gkyl_array *u, struct gkyl_array *p
 );
 
 void gkyl_dg_calc_fluid_vars_ke_cu(

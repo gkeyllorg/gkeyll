@@ -176,6 +176,36 @@ gkyl_dg_calc_em_vars_limiter_cu_kernel(
   }
 }
 
+__global__ void
+gkyl_dg_calc_em_vars_divide_vol_cu_kernel(
+  struct gkyl_dg_calc_em_vars *up, struct gkyl_range mem_range, const struct gkyl_array *em
+)
+{
+  int idxc[GKYL_MAX_DIM];
+  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < mem_range.volume;
+       linc1 += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&mem_range, linc1, idxc);
+    long loc = gkyl_range_idx(&mem_range, idxc);
+    em_vars_divide_vol_cell(
+      up, (const double *)gkyl_array_cfetch(up->vol_nodal, loc),
+      (const double *)gkyl_array_cfetch(em, loc), (double *)gkyl_array_fetch(up->q, loc)
+    );
+  }
+}
+
+__global__ void
+gkyl_dg_calc_em_vars_limiter_vol_cu_kernel(
+  struct gkyl_dg_calc_em_vars *up, struct gkyl_range conf_range, struct gkyl_array *em
+)
+{
+  int idxc[GKYL_MAX_DIM];
+  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
+       linc1 += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&conf_range, linc1, idxc);
+    em_vars_limiter_vol_cell(up, &conf_range, idxc, em);
+  }
+}
+
 // Host-side wrapper for slope limiter of em variables
 void
 gkyl_dg_calc_em_vars_limiter_cu(
@@ -184,6 +214,17 @@ gkyl_dg_calc_em_vars_limiter_cu(
 {
   int nblocks = conf_range->nblocks;
   int nthreads = conf_range->nthreads;
+  if (up->vol_nodal) {
+    // The field divided by the volume element, in the cells of the limiter and their neighbors.
+    assert(em->ncomp == up->q->ncomp);
+    gkyl_dg_calc_em_vars_divide_vol_cu_kernel<<<up->mem_range.nblocks, up->mem_range.nthreads>>>(
+      up->on_dev, up->mem_range, em->on_dev
+    );
+    gkyl_dg_calc_em_vars_limiter_vol_cu_kernel<<<nblocks, nthreads>>>(
+      up->on_dev, *conf_range, em->on_dev
+    );
+    return;
+  }
   gkyl_dg_calc_em_vars_limiter_cu_kernel<<<nblocks, nthreads>>>(up->on_dev, *conf_range, em->on_dev);
 }
 
@@ -192,9 +233,13 @@ gkyl_dg_calc_em_vars_limiter_cu(
 __global__ static void
 dg_calc_em_vars_set_cu_dev_ptrs(
   struct gkyl_dg_calc_em_vars *up, enum gkyl_basis_type b_type, int cdim, int poly_order,
-  bool is_ExB
+  bool is_ExB, bool has_vol
 )
 {
+  if (has_vol) {
+    up->to_nodal = em_to_nodal_kernels[cdim - 1];
+    up->to_modal = em_to_modal_kernels[cdim - 1];
+  }
   if (is_ExB) {
     up->em_calc_temp = choose_em_calc_num_ExB_kern(b_type, cdim, poly_order);
     up->em_set = choose_em_set_ExB_kern(b_type, cdim, poly_order);
@@ -206,22 +251,23 @@ dg_calc_em_vars_set_cu_dev_ptrs(
     // Fetch the kernels in each direction
     for (int d = 0; d < cdim; ++d) {
       up->em_div_b[d] = choose_em_div_b_kern(d, b_type, cdim, poly_order);
-      up->em_limiter[d] = choose_em_limiter_kern(d, b_type, cdim, poly_order);
+      up->em_limiter[d] = choose_em_limiter_kern(d, cdim, poly_order);
     }
   }
 }
 
 gkyl_dg_calc_em_vars *
-gkyl_dg_calc_em_vars_cu_dev_new(
-  const struct gkyl_rect_grid *conf_grid, const struct gkyl_basis *cbasis,
-  const struct gkyl_range *mem_range, double c, const struct gkyl_array *center_frame,
-  double limiter_fac, bool is_ExB
-)
+gkyl_dg_calc_em_vars_cu_dev_inew(const struct gkyl_dg_calc_em_vars_inp *inp)
 {
+  const struct gkyl_basis *cbasis = inp->cbasis;
+  const struct gkyl_range *mem_range = inp->mem_range;
+  const struct gkyl_array *center_frame = inp->center_frame;
+  double limiter_fac = inp->limiter_fac;
+  bool is_ExB = inp->is_ExB;
   struct gkyl_dg_calc_em_vars *up =
     (struct gkyl_dg_calc_em_vars *)gkyl_malloc(sizeof(gkyl_dg_calc_em_vars));
 
-  up->conf_grid = *conf_grid;
+  up->conf_grid = *inp->conf_grid;
   int nc = cbasis->num_basis;
   int cdim = cbasis->ndim;
   int poly_order = cbasis->poly_order;
@@ -230,10 +276,18 @@ gkyl_dg_calc_em_vars_cu_dev_new(
   up->poly_order = poly_order;
   up->mem_range = *mem_range;
 
-  up->c = c;
-  // The device copy of the updater holds the device frames; the host updater holds the array.
+  up->c = inp->c;
+  // The device copy of the updater holds the device arrays; the host updater holds the arrays.
   struct gkyl_array *center_frame_ho = center_frame ? gkyl_array_acquire(center_frame) : 0;
   up->center_frame = center_frame_ho ? center_frame_ho->on_dev : 0;
+  struct gkyl_array *vol_nodal_ho = 0, *q_ho = 0;
+  if (inp->vol_nodal) {
+    assert(poly_order == 1 && !is_ExB && inp->vol_nodal->ncomp == 1 << cdim);
+    vol_nodal_ho = gkyl_array_acquire(inp->vol_nodal);
+    q_ho = gkyl_array_cu_dev_new(GKYL_DOUBLE, 8 * nc, mem_range->volume);
+  }
+  up->vol_nodal = vol_nodal_ho ? vol_nodal_ho->on_dev : 0;
+  up->q = q_ho ? q_ho->on_dev : 0;
 
   if (is_ExB) {
     up->Ncomp = 3;
@@ -269,12 +323,16 @@ gkyl_dg_calc_em_vars_cu_dev_new(
     (struct gkyl_dg_calc_em_vars *)gkyl_cu_malloc(sizeof(gkyl_dg_calc_em_vars));
   gkyl_cu_memcpy(up_cu, up, sizeof(gkyl_dg_calc_em_vars), GKYL_CU_MEMCPY_H2D);
 
-  dg_calc_em_vars_set_cu_dev_ptrs<<<1, 1>>>(up_cu, b_type, cdim, poly_order, is_ExB);
+  dg_calc_em_vars_set_cu_dev_ptrs<<<1, 1>>>(
+    up_cu, b_type, cdim, poly_order, is_ExB, vol_nodal_ho != 0
+  );
 
   // set parent on_dev pointer
   up->on_dev = up_cu;
 
   up->center_frame = center_frame_ho;
+  up->vol_nodal = vol_nodal_ho;
+  up->q = q_ho;
 
   return up;
 }

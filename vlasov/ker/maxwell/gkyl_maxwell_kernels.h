@@ -159,19 +159,12 @@ GKYL_CU_DH void em_div_b_z_3x_tensor_p2(const double *dxv, const double *bvar_su
 // Slope limiter of the EM variables (maxwell/ms-em-vars-limiter.mac).
 GKYL_CU_DH void em_vars_limiterx_1x_ser_p1(double limiter_fac, double c, const struct gkyl_gr_face_frame *frame, double *em_l, double *em_c, double *em_r);
 
-GKYL_CU_DH void em_vars_limiterx_1x_ser_p2(double limiter_fac, double c, const struct gkyl_gr_face_frame *frame, double *em_l, double *em_c, double *em_r);
-
-GKYL_CU_DH void em_vars_limiterx_1x_ser_p3(double limiter_fac, double c, const struct gkyl_gr_face_frame *frame, double *em_l, double *em_c, double *em_r);
-
 GKYL_CU_DH void em_vars_limiterx_2x_ser_p1(double limiter_fac, double c, const struct gkyl_gr_face_frame *frame, double *em_l, double *em_c, double *em_r);
 GKYL_CU_DH void em_vars_limitery_2x_ser_p1(double limiter_fac, double c, const struct gkyl_gr_face_frame *frame, double *em_l, double *em_c, double *em_r);
 
 GKYL_CU_DH void em_vars_limiterx_3x_ser_p1(double limiter_fac, double c, const struct gkyl_gr_face_frame *frame, double *em_l, double *em_c, double *em_r);
 GKYL_CU_DH void em_vars_limitery_3x_ser_p1(double limiter_fac, double c, const struct gkyl_gr_face_frame *frame, double *em_l, double *em_c, double *em_r);
 GKYL_CU_DH void em_vars_limiterz_3x_ser_p1(double limiter_fac, double c, const struct gkyl_gr_face_frame *frame, double *em_l, double *em_c, double *em_r);
-
-GKYL_CU_DH void em_vars_limiterx_2x_tensor_p2(double limiter_fac, double c, const struct gkyl_gr_face_frame *frame, double *em_l, double *em_c, double *em_r);
-GKYL_CU_DH void em_vars_limitery_2x_tensor_p2(double limiter_fac, double c, const struct gkyl_gr_face_frame *frame, double *em_l, double *em_c, double *em_r);
 
 // Nodal magnetic unit vector (maxwell/ms-em-bvar-nodal.mac).
 GKYL_CU_DH int em_bvar_nodal_1x_ser_p1(const double *em, double* GKYL_RESTRICT b);

@@ -107,7 +107,13 @@ test_bvar(int cdim)
   // Unit vector of gkyl_dg_calc_em_vars for a closeness check where it does not fall back to the
   // cell average of |B|^2.
   struct gkyl_dg_calc_em_vars *em_vars =
-    gkyl_dg_calc_em_vars_new(&grid, &basis, &local_ext, 1.0, NULL, 0.0, 0, false);
+    gkyl_dg_calc_em_vars_inew(&(struct gkyl_dg_calc_em_vars_inp){
+      .conf_grid = &grid,
+      .cbasis = &basis,
+      .mem_range = &local_ext,
+      .c = 1.0,
+      .is_ExB = false,
+    });
   int nsurf = nb / (poly_order + 1);
   struct gkyl_array *bvar_em_vars = mkarr(9 * nb, local_ext.volume);
   struct gkyl_array *bvar_surf_em_vars = mkarr(2 * cdim * 4 * nsurf, local_ext.volume);

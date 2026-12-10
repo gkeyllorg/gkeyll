@@ -471,8 +471,9 @@ struct gkyl_vlasov_fluid_species {
   // Hyper-diffusion coefficient
   double nuHyp;
 
-  // Equation object: Euler (gkyl_wv_euler), isothermal Euler (gkyl_wv_iso_euler; p = vt^2 rho,
-  // state [rho, rho ux, rho uy, rho uz], not on the GPU), special relativistic Euler
+  // Equation object: Euler (gkyl_wv_euler; polynomial order 1), isothermal Euler
+  // (gkyl_wv_iso_euler; p = vt^2 rho, state [rho, rho ux, rho uy, rho uz], polynomial order 1, not
+  // on the GPU), special relativistic Euler
   // (gkyl_wv_sr_euler; state [D, S_x, S_y, S_z, tau], polynomial order 1; a charged one couples to
   // the Maxwell field through the implicit source step, together with the Euler fluids of the
   // run, or through explicit sources with use_explicit_sources, with any of its equations of
@@ -501,14 +502,13 @@ struct gkyl_vlasov_fluid_species {
   // neighbor of a boundary cell is the linear extrapolation of the averages of the two cells next
   // to the edge, with the momentum normal to a reflecting wall (every momentum component at a
   // no-slip wall) mirrored instead, so a linear profile keeps its slope there; at the other edges
-  // it is the ghost cell of the boundary condition. At polynomial order 2 and above there is no
-  // positivity limiter and the characteristic limiter is always applied. The vertex positivity
-  // limiter of an SR Euler fluid acts on D and on q = tau - |S|^2/(D + sqrt(D^2 + |S|^2)), which
-  // keeps the state admissible everywhere in the cell, and that of an ultra-relativistic gas on
-  // q = E - |S|. The positivity limiter of a GR Euler fluid acts on the same quantities at the
-  // interior and surface Gauss-Legendre nodes, each in the orthonormal frame of its node, and its
-  // characteristic limiter works in the orthonormal frame of the cell center.
-  bool limit_fluid; // Apply the characteristic slope limiter at polynomial order 1 (default false).
+  // it is the ghost cell of the boundary condition. The vertex positivity limiter of an SR Euler
+  // fluid acts on D and on q = tau - |S|^2/(D + sqrt(D^2 + |S|^2)), which keeps the state
+  // admissible everywhere in the cell, and that of an ultra-relativistic gas on q = E - |S|. The
+  // positivity limiter of a GR Euler fluid acts on the same quantities at the interior and surface
+  // Gauss-Legendre nodes, each in the orthonormal frame of its node, and its characteristic limiter
+  // works in the orthonormal frame of the cell center.
+  bool limit_fluid; // Apply the characteristic slope limiter (default false).
   // A static fluid keeps its initial condition: it is never advanced and nothing adds to it, while
   // the other species and the field read its state (a collision partner that gives and takes
   // momentum and energy without changing, the charge density and the current of a charged fluid).
@@ -734,7 +734,7 @@ struct gkyl_vlasov_field {
   void (*init)(double t, const double *xn, double *fout, void *ctx);
 
   double limiter_fac; // Optional input parameter for adjusting diffusion in slope limiter.
-  bool limit_em; // Optional input parameter for applying limiters to EM fields.
+  bool limit_em; // Apply the characteristic slope limiter to the EM fields (polynomial order 1).
 
   // Are we using ghost currents to correct dE/dt = -J in 1x? The average current of every
   // species, kinetic or fluid, is removed from Ampere's law.

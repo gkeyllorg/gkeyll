@@ -4,9 +4,9 @@
 // mc^2, filamentation mode k = 0.5 along x seeded by a magnetic field perturbation, ions as a
 // neutralizing background), so the general-relativistic current coupling and field evolution must
 // reduce to special relativity.
-// Figures of merit (serendipity p2, 24 x 20 x 20 cells, 579 steps): the magnetic energy (B_z^2)
-// grows at twice 0.5233 over t = 5-20, a mode growth rate of 0.5233 against the kinetic theory
-// value 0.525; it first peaks at t = 26.2 and reaches its maximum at t = 32.2.
+// Figures of merit (serendipity p1 (hybrid), 24 x 20 x 20 cells, 442 steps): the magnetic energy
+// (B_z^2) grows at twice 0.5233 over t = 5-20, a mode growth rate of 0.5233 against the kinetic
+// theory value 0.525; it first peaks at t = 26.2 and reaches its maximum at t = 31.7.
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -100,7 +100,7 @@ create_ctx(void)
   double Lx = 2.0 * pi / kx; // Domain size (configuration space: x-direction).
   double vx_max = 6.0; // Domain boundary (velocity space: vx-direction).
   double vy_max = 6.0; // Domain boundary (velocity space: vy-direction).
-  int poly_order = 2; // Polynomial order.
+  int poly_order = 1; // Polynomial order.
   double cfl_frac = 1.0; // CFL coefficient.
 
   double t_end = 35.0; // Final simulation time.

@@ -146,7 +146,12 @@ test_linear(int cdim)
     .use_gpu = false,
   });
   struct gkyl_dg_calc_fluid_vars *calc =
-    gkyl_dg_calc_fluid_vars_new(eqn, geom, &basis, &local_ext, 0.0, false);
+    gkyl_dg_calc_fluid_vars_inew(&(struct gkyl_dg_calc_fluid_vars_inp){
+      .wv_eqn = eqn,
+      .geom = geom,
+      .cbasis = &basis,
+      .use_gpu = false,
+    });
 
   // State q_c(x) = a_c + sum_d b_{c,d} x_d: cell average c0 q_c(x_center), slope along d
   // c0 b_{c,d} dx_d / (2 sqrt(3)) (orthonormal basis on [-1, 1]^cdim).

@@ -1,12 +1,12 @@
 -- Wald's stationary magnetosphere of a Schwarzschild black hole with the general-relativistic
 -- Maxwell solver (2x). Kerr-Schild (r, theta) geometry with M = 1; the uniform-at-infinity magnetic
 -- field B_0 = 1 threading the hole is an exact stationary vacuum solution
--- (Komissarov 2004, Eq. 101 with a = 0), held at the radial boundaries by fixed-function conditions
--- with pole conditions at theta = 0 and pi. Advanced for five time units, the field must remain
--- stationary. Upwind flux of the Riemann problem in the locally flat frame of each face (the Lax
--- flux through the faces on the theta poles); variant of rt_dg_gr_maxwell_wald_2x with the other
--- Riemann solver. Over five time units the field changes by 3e-3 in the relative L2 norm, with the
--- energy conserved to 3e-5.
+-- (Wald 1974, B_0 along +z; Komissarov 2004 [MNRAS 350, 427], Eqs. 101-102, gives B_0 along -z),
+-- held at the radial boundaries by fixed-function conditions with pole conditions at theta = 0 and
+-- pi. Advanced for five time units, the field must remain stationary. Upwind flux of the Riemann
+-- problem in the locally flat frame of each face (the Lax flux through the faces on the theta
+-- poles); variant of rt_dg_gr_maxwell_wald_2x with the other Riemann solver. Over five time units
+-- the field changes by 3e-3 in the relative L2 norm, with the energy conserved to 3e-5.
 local Vlasov = G0.Vlasov
 
 pi = math.pi -- Pi.
@@ -82,12 +82,13 @@ vlasovApp = Vlasov.App.new {
       local M = mass_bh
 
       -- Wald's stationary magnetosphere of a Schwarzschild black hole in Kerr-Schild coordinates
-      -- (Komissarov 2004, Eqs. 101-102): contravariant D^i and B^i. The vacuum constitutive
-      -- relations give a non-zero D^phi even though the field is purely magnetic at infinity.
+      -- (Wald 1974, B_0 along +z; Komissarov 2004 [MNRAS 350, 427], Eqs. 101-102, gives B_0
+      -- along -z): contravariant D^i and B^i. The vacuum constitutive relations give a non-zero
+      -- D^phi even though the field is purely magnetic at infinity.
       local fac = math.sqrt(1.0 + 2.0 * M / r)
-      local Dphi = -2.0 * M * B_0 / (r * r * fac)
-      local Br = -B_0 * math.cos(theta) / fac
-      local Btheta = B_0 * math.sin(theta) / (r * fac)
+      local Dphi = 2.0 * M * B_0 / (r * r * fac)
+      local Br = B_0 * math.cos(theta) / fac
+      local Btheta = -B_0 * math.sin(theta) / (r * fac)
 
       return 0.0, 0.0, Dphi, Br, Btheta, 0.0, 0.0, 0.0
     end,

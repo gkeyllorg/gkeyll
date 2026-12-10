@@ -10,22 +10,21 @@
 #include <gkyl_util.h>
 
 gkyl_dg_calc_em_vars *
-gkyl_dg_calc_em_vars_new(
-  const struct gkyl_rect_grid *conf_grid, const struct gkyl_basis *cbasis,
-  const struct gkyl_range *mem_range, double c, const struct gkyl_array *center_frame,
-  double limiter_fac, bool is_ExB, bool use_gpu
-)
+gkyl_dg_calc_em_vars_inew(const struct gkyl_dg_calc_em_vars_inp *inp)
 {
 #ifdef GKYL_HAVE_CUDA
-  if (use_gpu) {
-    return gkyl_dg_calc_em_vars_cu_dev_new(
-      conf_grid, cbasis, mem_range, c, center_frame, limiter_fac, is_ExB
-    );
+  if (inp->use_gpu) {
+    return gkyl_dg_calc_em_vars_cu_dev_inew(inp);
   }
 #endif
+  const struct gkyl_basis *cbasis = inp->cbasis;
+  const struct gkyl_range *mem_range = inp->mem_range;
+  const struct gkyl_array *center_frame = inp->center_frame;
+  double limiter_fac = inp->limiter_fac;
+  bool is_ExB = inp->is_ExB;
   gkyl_dg_calc_em_vars *up = gkyl_malloc(sizeof(gkyl_dg_calc_em_vars));
 
-  up->conf_grid = *conf_grid;
+  up->conf_grid = *inp->conf_grid;
   int nc = cbasis->num_basis;
   int cdim = cbasis->ndim;
   int poly_order = cbasis->poly_order;
@@ -34,8 +33,17 @@ gkyl_dg_calc_em_vars_new(
   up->poly_order = poly_order;
   up->mem_range = *mem_range;
 
-  up->c = c;
+  up->c = inp->c;
   up->center_frame = center_frame ? gkyl_array_acquire(center_frame) : NULL;
+  up->vol_nodal = 0;
+  up->q = 0;
+  if (inp->vol_nodal) {
+    assert(poly_order == 1 && !is_ExB && inp->vol_nodal->ncomp == 1 << cdim);
+    up->vol_nodal = gkyl_array_acquire(inp->vol_nodal);
+    up->q = gkyl_array_new(GKYL_DOUBLE, 8 * nc, mem_range->volume);
+    up->to_nodal = em_to_nodal_kernels[cdim - 1];
+    up->to_modal = em_to_modal_kernels[cdim - 1];
+  }
 
   if (is_ExB) {
     up->Ncomp = 3;
@@ -50,7 +58,7 @@ gkyl_dg_calc_em_vars_new(
     // Fetch the kernels in each direction
     for (int d = 0; d < cdim; ++d) {
       up->em_div_b[d] = choose_em_div_b_kern(d, b_type, cdim, poly_order);
-      up->em_limiter[d] = choose_em_limiter_kern(d, b_type, cdim, poly_order);
+      up->em_limiter[d] = choose_em_limiter_kern(d, cdim, poly_order);
     }
     assert(!up->em_limiter[0] || 8 * nc <= DG_CALC_EM_VARS_LIMITER_MAX_NCOMP);
   }
@@ -216,7 +224,25 @@ gkyl_dg_calc_em_vars_limiter(
     return gkyl_dg_calc_em_vars_limiter_cu(up, conf_range, em);
   }
 #endif
+  assert(up->em_limiter[0]);
   struct gkyl_range_iter iter;
+  if (up->vol_nodal) {
+    // The field divided by the volume element, in the cells of the limiter and their neighbors.
+    assert(em->ncomp == up->q->ncomp);
+    gkyl_range_iter_init(&iter, &up->mem_range);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&up->mem_range, iter.idx);
+      em_vars_divide_vol_cell(
+        up, gkyl_array_cfetch(up->vol_nodal, loc), gkyl_array_cfetch(em, loc),
+        gkyl_array_fetch(up->q, loc)
+      );
+    }
+    gkyl_range_iter_init(&iter, conf_range);
+    while (gkyl_range_iter_next(&iter)) {
+      em_vars_limiter_vol_cell(up, conf_range, iter.idx, em);
+    }
+    return;
+  }
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
     em_vars_limiter_cell(up, conf_range, iter.idx, em);
@@ -228,6 +254,10 @@ gkyl_dg_calc_em_vars_release(gkyl_dg_calc_em_vars *up)
 {
   if (up->center_frame) {
     gkyl_array_release(up->center_frame);
+  }
+  if (up->vol_nodal) {
+    gkyl_array_release(up->vol_nodal);
+    gkyl_array_release(up->q);
   }
 
   gkyl_nmat_release(up->As);

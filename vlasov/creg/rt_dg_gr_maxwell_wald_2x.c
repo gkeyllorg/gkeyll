@@ -1,13 +1,13 @@
 // Wald's stationary magnetosphere of a Schwarzschild black hole with the general-relativistic
 // Maxwell solver (2x). Kerr-Schild (r, theta) geometry with M = 1; the uniform-at-infinity magnetic
 // field B_0 = 1 threading the hole is an exact stationary vacuum solution
-// (Komissarov 2004, Eq. 101 with a = 0), held at the radial boundaries by fixed-function conditions
-// with pole conditions at theta = 0 and pi. Advanced for five time units, the field must remain
-// stationary. Lax flux with the largest coordinate speed at each node of the face; variant of
-// rt_dg_gr_maxwell_wald_tetrad_2x with the other Riemann solver. Over five time units the field
-// changes by 1.3e-4 in the relative L2 norm, and the field-energy time series stays constant to
-// within 2e-11 (in these curvilinear coordinates it is not the conserved energy, but the field is
-// stationary).
+// (Wald 1974, B_0 along +z; Komissarov 2004 [MNRAS 350, 427], Eqs. 101-102, gives B_0 along -z),
+// held at the radial boundaries by fixed-function conditions with pole conditions at theta = 0 and
+// pi. Advanced for five time units, the field must remain stationary. Lax flux with the largest
+// coordinate speed at each node of the face; variant of rt_dg_gr_maxwell_wald_tetrad_2x with the
+// other Riemann solver. Over five time units the field changes by 1.3e-4 in the relative L2 norm,
+// and the field-energy time series stays constant to within 2e-11 (in these curvilinear coordinates
+// it is not the conserved energy, but the field is stationary).
 
 #include <math.h>
 #include <stdio.h>
@@ -116,12 +116,13 @@ evalFieldInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fo
   double B_0 = app->B_0;
 
   // Wald's stationary magnetosphere of a Schwarzschild black hole in Kerr-Schild coordinates
-  // (Komissarov 2004, Eqs. 101-102): contravariant D^i and B^i. The vacuum constitutive
-  // relations give a non-zero D^phi even though the field is purely magnetic at infinity.
+  // (Wald 1974, B_0 along +z; Komissarov 2004 [MNRAS 350, 427], Eqs. 101-102, gives B_0 along -z):
+  // contravariant D^i and B^i. The vacuum constitutive relations give a non-zero D^phi even though
+  // the field is purely magnetic at infinity.
   double fac = sqrt(1.0 + 2.0 * M / r);
-  double Dphi = -2.0 * M * B_0 / (r * r * fac);
-  double Br = -B_0 * cos(theta) / fac;
-  double Btheta = B_0 * sin(theta) / (r * fac);
+  double Dphi = 2.0 * M * B_0 / (r * r * fac);
+  double Br = B_0 * cos(theta) / fac;
+  double Btheta = -B_0 * sin(theta) / (r * fac);
 
   // Set fields (D^i, B^i) and correction potentials.
   fout[0] = 0.0;

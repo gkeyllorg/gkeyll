@@ -10,7 +10,6 @@
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_util.h>
-#include <gkyl_vlasov_kernel_sets.h>
 
 typedef void (*dg_gr_maxwell_lorentz_conf_t)(
   const gkyl_dg_gr_maxwell_inp *meq, const double *dx, const double *jacob_pos,
@@ -31,10 +30,6 @@ static const struct {
   {-1, -1, -1, 5} // 3x kernel indices.
 };
 
-typedef struct {
-  dg_gr_maxwell_lorentz_conf_t kernels[4];
-} gkyl_dg_gr_maxwell_lorentz_conf_kern_list;
-
 struct gkyl_dg_gr_maxwell_lorentz_conf {
   struct gkyl_rect_grid conf_grid; // Configuration-space grid.
   gkyl_dg_gr_maxwell_inp gr_maxwell_data; // Parameters needed by GR-Maxwell kernels.
@@ -51,26 +46,12 @@ struct gkyl_dg_gr_maxwell_lorentz_conf {
   struct gkyl_dg_gr_maxwell_lorentz_conf *on_dev; // Pointer to itself or device data.
 };
 
-GKYL_CU_D static const gkyl_dg_gr_maxwell_lorentz_conf_kern_list ser_lorentz_conf_kernels[] = {
-  {NULL, dg_gr_maxwell_lorentz_conf_1x1v_ser_p1, dg_gr_maxwell_lorentz_conf_1x1v_ser_p2, NULL}, // 0
-  {NULL, dg_gr_maxwell_lorentz_conf_1x2v_ser_p1, dg_gr_maxwell_lorentz_conf_1x2v_ser_p2, NULL}, // 1
-  {NULL, dg_gr_maxwell_lorentz_conf_1x3v_ser_p1, dg_gr_maxwell_lorentz_conf_1x3v_ser_p2, NULL}, // 2
-  {NULL, dg_gr_maxwell_lorentz_conf_2x2v_ser_p1, dg_gr_maxwell_lorentz_conf_2x2v_ser_p2, NULL}, // 3
-  {NULL, dg_gr_maxwell_lorentz_conf_2x3v_ser_p1, dg_gr_maxwell_lorentz_conf_2x3v_ser_p2, NULL}, // 4
-  {NULL, dg_gr_maxwell_lorentz_conf_3x3v_ser_p1, dg_gr_maxwell_lorentz_conf_3x3v_ser_p2, NULL} // 5
-};
-
-GKYL_CU_D static const gkyl_dg_gr_maxwell_lorentz_conf_kern_list tensor_lorentz_conf_kernels[] = {
-  {NULL, dg_gr_maxwell_lorentz_conf_1x1v_tensor_p1, dg_gr_maxwell_lorentz_conf_1x1v_tensor_p2, NULL
-  }, // 0
-  {NULL, dg_gr_maxwell_lorentz_conf_1x2v_tensor_p1, dg_gr_maxwell_lorentz_conf_1x2v_tensor_p2, NULL
-  }, // 1
-  {NULL, dg_gr_maxwell_lorentz_conf_1x3v_tensor_p1, dg_gr_maxwell_lorentz_conf_1x3v_tensor_p2, NULL
-  }, // 2
-  {NULL, dg_gr_maxwell_lorentz_conf_2x2v_tensor_p1, dg_gr_maxwell_lorentz_conf_2x2v_tensor_p2, NULL
-  }, // 3
-  {NULL, dg_gr_maxwell_lorentz_conf_2x3v_tensor_p1,
-   GKYL_TEN_2X3V_P2(dg_gr_maxwell_lorentz_conf_2x3v_tensor_p2), NULL}, // 4
-  {NULL, dg_gr_maxwell_lorentz_conf_3x3v_tensor_p1, dg_gr_maxwell_lorentz_conf_3x3v_tensor_p2, NULL
-  } // 5
+// Kernels at polynomial order 1, where the Serendipity and tensor bases coincide.
+GKYL_CU_D static const dg_gr_maxwell_lorentz_conf_t lorentz_conf_kernels[] = {
+  dg_gr_maxwell_lorentz_conf_1x1v_ser_p1, // 0
+  dg_gr_maxwell_lorentz_conf_1x2v_ser_p1, // 1
+  dg_gr_maxwell_lorentz_conf_1x3v_ser_p1, // 2
+  dg_gr_maxwell_lorentz_conf_2x2v_ser_p1, // 3
+  dg_gr_maxwell_lorentz_conf_2x3v_ser_p1, // 4
+  dg_gr_maxwell_lorentz_conf_3x3v_ser_p1 // 5
 };

@@ -388,8 +388,26 @@ test_dg_max_dev()
 
 #endif
 
+// At polynomial order 1 the Serendipity and tensor bases coincide: the kernel selection of the
+// equation object gives the same kernels for both, in 1x to 3x.
+static void
+test_dg_maxwell_p1_tensor_kernels(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    struct dg_maxwell ser = {0}, ten = {0};
+    dg_maxwell_set_kernels(&ser, GKYL_BASIS_MODAL_SERENDIPITY, cdim, 1);
+    dg_maxwell_set_kernels(&ten, GKYL_BASIS_MODAL_TENSOR, cdim, 1);
+    TEST_CHECK(ser.eqn.vol_term && ser.eqn.vol_term == ten.eqn.vol_term);
+    TEST_CHECK(ser.eqn.surf_term && ser.eqn.surf_term == ten.eqn.surf_term);
+    for (int d = 0; d < cdim; ++d) {
+      TEST_CHECK(ser.surf_from_flux[d] && ser.surf_from_flux[d] == ten.surf_from_flux[d]);
+    }
+  }
+}
+
 TEST_LIST = {
   {"dg_max_ho", test_dg_max_ho},
+  {"dg_maxwell_p1_tensor_kernels", test_dg_maxwell_p1_tensor_kernels},
   {"dg_maxwell_energy_1x", test_dg_maxwell_energy_1x},
   {"dg_maxwell_energy_2x", test_dg_maxwell_energy_2x},
   {"dg_maxwell_energy_3x", test_dg_maxwell_energy_3x},

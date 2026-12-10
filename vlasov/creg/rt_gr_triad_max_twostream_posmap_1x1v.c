@@ -6,9 +6,9 @@
 // Kinetic linear theory for the 1D Maxwell-Juttner beams at k = 0.5: a purely growing mode with
 // gamma = 0.0416 omega_pe, omega_pe = sqrt(n0 e^2 / (epsilon0 m)) = 1 with n0 the rest-frame
 // density.
-// Figures of merit (serendipity p2, 64 x 64 cells): the field energy grows at gamma = 0.0419 over t
-// = 110-220 and saturates at t = 254 with energy 0.862 at t = 265; electron number conserved to
-// round-off (below 2e-12).
+// Figures of merit (serendipity p1 (hybrid), 64 x 64 cells): the field energy grows at gamma =
+// 0.0419 over t = 110-220 and saturates at t = 254 with energy 0.836 at t = 265; electron number
+// conserved to round-off (below 1e-12).
 
 #include <math.h>
 #include <stdio.h>
@@ -98,7 +98,7 @@ create_ctx(void)
   int Nvx = 64; // Cell count (velocity space: vx-direction).
   double Lx = 2.0 * pi / kx; // Domain size (configuration space: x-direction).
   double vx_max = 8.0; // Domain boundary (velocity space: vx-direction).
-  int poly_order = 2; // Polynomial order.
+  int poly_order = 1; // Polynomial order.
   double cfl_frac = 1.0; // CFL coefficient.
 
   double t_end = 265.0; // Final simulation time.
