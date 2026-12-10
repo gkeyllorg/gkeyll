@@ -385,8 +385,8 @@ gk_species_source_adapt_enabled(
 
     // Update the density and temperature moments of the source
     // At zero rate, use the same floor amplitude as the initial Gaussian projection.
-    const double density_scale = particle_src_new > 0.0 ? gks->info.source.projection[k].f_floor :
-                                                          particle_src_new;
+    const double density_scale = particle_src_new > 0.0 ? particle_src_new :
+                                                          gks->info.source.projection[k].f_floor;
     gkyl_array_clear(src->proj_source[k].prim_moms, 0.0);
     gkyl_array_set_offset(
       src->proj_source[k].prim_moms, density_scale, src->proj_source[k].gaussian_profile,
