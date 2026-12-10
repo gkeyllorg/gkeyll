@@ -9,7 +9,8 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_2x2v_ser_p1(struct gkyl_mat *A, s
   // moms_self:            self moments of the distribution function. 
   // prim_mom_self:        self primitive moments: mean flow velocity and thermal speed squared. 
   // m_other:              mass of other species. 
-  // moms_other:           moments of the other distribution function. 
+  // moms_other:           other species' moments times its cross-species collision frequency (only used to
+  //                       choose the cell-average branch, so both species of a pair take the same branch).
   // prim_mom_other:       cross primitive moments: mean flow velocity and thermal speed squared. 
   // boundary_corrections: corrections to momentum and energy conservation due to finite velocity space. 
   // nu:                   Cross-species collision frequency. 
@@ -27,10 +28,14 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_2x2v_ser_p1(struct gkyl_mat *A, s
   double cEr[4] = {0.0}; 
   double u_selfr[4] = {0.0}; 
   double u_otherr[4] = {0.0}; 
+  double alphaEr[4] = {0.0}; 
+  double vtsq_selfr[4] = {0.0}; 
+  double vtsq_otherr[4] = {0.0}; 
  
   if (nu[0] > 0.0 && moms_self[8] > 0.0) { 
   
-  // If a corner value is below zero, use cell average m0.
+  // If a corner value is below zero, use the cell averages of all inputs of the moment equations,
+  // so that the solution is constant in the cell.
   bool notCellAvg = true;
   if (notCellAvg && (0.5*(3.0*moms_self[3]-1.7320508075688772*(moms_self[2]+moms_self[1])+moms_self[0]) < 0)) notCellAvg = false; 
   if (notCellAvg && (-(0.5*(3.0*moms_self[3]+1.7320508075688772*moms_self[2]-1.7320508075688772*moms_self[1]-1.0*moms_self[0])) < 0)) notCellAvg = false; 
@@ -91,6 +96,18 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_2x2v_ser_p1(struct gkyl_mat *A, s
     u_otherr[1] = u_other[1]; 
     u_otherr[2] = u_other[2]; 
     u_otherr[3] = u_other[3]; 
+    alphaEr[0] = alphaE[0]; 
+    alphaEr[1] = alphaE[1]; 
+    alphaEr[2] = alphaE[2]; 
+    alphaEr[3] = alphaE[3]; 
+    vtsq_selfr[0] = vtsq_self[0]; 
+    vtsq_selfr[1] = vtsq_self[1]; 
+    vtsq_selfr[2] = vtsq_self[2]; 
+    vtsq_selfr[3] = vtsq_self[3]; 
+    vtsq_otherr[0] = vtsq_other[0]; 
+    vtsq_otherr[1] = vtsq_other[1]; 
+    vtsq_otherr[2] = vtsq_other[2]; 
+    vtsq_otherr[3] = vtsq_other[3]; 
   } else { 
     m0r[0] = moms_self[0]; 
     m0r[1] = 0.0; 
@@ -120,6 +137,18 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_2x2v_ser_p1(struct gkyl_mat *A, s
     u_otherr[1] = 0.0; 
     u_otherr[2] = 0.0; 
     u_otherr[3] = 0.0; 
+    alphaEr[0] = alphaE[0]; 
+    alphaEr[1] = 0.0; 
+    alphaEr[2] = 0.0; 
+    alphaEr[3] = 0.0; 
+    vtsq_selfr[0] = vtsq_self[0]; 
+    vtsq_selfr[1] = 0.0; 
+    vtsq_selfr[2] = 0.0; 
+    vtsq_selfr[3] = 0.0; 
+    vtsq_otherr[0] = vtsq_other[0]; 
+    vtsq_otherr[1] = 0.0; 
+    vtsq_otherr[2] = 0.0; 
+    vtsq_otherr[3] = 0.0; 
   } 
  
   } else { 
@@ -152,6 +181,18 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_2x2v_ser_p1(struct gkyl_mat *A, s
     u_otherr[1] = 0.0; 
     u_otherr[2] = 0.0; 
     u_otherr[3] = 0.0; 
+    alphaEr[0] = alphaE[0]; 
+    alphaEr[1] = alphaE[1]; 
+    alphaEr[2] = alphaE[2]; 
+    alphaEr[3] = alphaE[3]; 
+    vtsq_selfr[0] = vtsq_self[0]; 
+    vtsq_selfr[1] = vtsq_self[1]; 
+    vtsq_selfr[2] = vtsq_self[2]; 
+    vtsq_selfr[3] = vtsq_self[3]; 
+    vtsq_otherr[0] = vtsq_other[0]; 
+    vtsq_otherr[1] = vtsq_other[1]; 
+    vtsq_otherr[2] = vtsq_other[2]; 
+    vtsq_otherr[3] = vtsq_other[3]; 
   
   }
   
@@ -211,10 +252,10 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_2x2v_ser_p1(struct gkyl_mat *A, s
   gkyl_mat_set(A,7,2,-(0.45*m0r[2]*u_selfr[3])-0.45*m0r[2]*u_otherr[3]-0.45*u_selfr[2]*m0r[3]-0.45*u_otherr[2]*m0r[3]-0.25*m0r[0]*u_selfr[1]-0.25*m0r[0]*u_otherr[1]+m1r[1]-0.25*u_selfr[0]*m0r[1]-0.25*u_otherr[0]*m0r[1]); 
   gkyl_mat_set(A,7,3,-(0.81*m0r[3]*u_selfr[3])-0.81*m0r[3]*u_otherr[3]-0.45*m0r[2]*u_selfr[2]-0.45*m0r[2]*u_otherr[2]-0.45*m0r[1]*u_selfr[1]-0.45*m0r[1]*u_otherr[1]-0.25*m0r[0]*u_selfr[0]-0.25*m0r[0]*u_otherr[0]+m1r[0]); 
  
-  momRHS[0] += -(0.5*((alphaE[3]*u_selfr[3]-1.0*alphaE[3]*u_otherr[3]+alphaE[2]*u_selfr[2]-1.0*alphaE[2]*u_otherr[2]+alphaE[1]*u_selfr[1]-1.0*alphaE[1]*u_otherr[1]+alphaE[0]*u_selfr[0]-1.0*alphaE[0]*u_otherr[0])*m_sumDms-4.0*m1r[0])); 
-  momRHS[1] += -(0.5*((alphaE[2]*u_selfr[3]-1.0*alphaE[2]*u_otherr[3]+(u_selfr[2]-1.0*u_otherr[2])*alphaE[3]+alphaE[0]*u_selfr[1]-1.0*alphaE[0]*u_otherr[1]+(u_selfr[0]-1.0*u_otherr[0])*alphaE[1])*m_sumDms-4.0*m1r[1])); 
-  momRHS[2] += -(0.5*((alphaE[1]*u_selfr[3]-1.0*alphaE[1]*u_otherr[3]+(u_selfr[1]-1.0*u_otherr[1])*alphaE[3]+alphaE[0]*u_selfr[2]-1.0*alphaE[0]*u_otherr[2]+(u_selfr[0]-1.0*u_otherr[0])*alphaE[2])*m_sumDms-4.0*m1r[2])); 
-  momRHS[3] += -(0.5*((alphaE[0]*u_selfr[3]-1.0*alphaE[0]*u_otherr[3]+(u_selfr[0]-1.0*u_otherr[0])*alphaE[3]+alphaE[1]*u_selfr[2]-1.0*alphaE[1]*u_otherr[2]+(u_selfr[1]-1.0*u_otherr[1])*alphaE[2])*m_sumDms-4.0*m1r[3])); 
+  momRHS[0] += -(0.5*((alphaEr[3]*u_selfr[3]-1.0*alphaEr[3]*u_otherr[3]+alphaEr[2]*u_selfr[2]-1.0*alphaEr[2]*u_otherr[2]+alphaEr[1]*u_selfr[1]-1.0*alphaEr[1]*u_otherr[1]+alphaEr[0]*u_selfr[0]-1.0*alphaEr[0]*u_otherr[0])*m_sumDms-4.0*m1r[0])); 
+  momRHS[1] += -(0.5*((alphaEr[2]*u_selfr[3]-1.0*alphaEr[2]*u_otherr[3]+(u_selfr[2]-1.0*u_otherr[2])*alphaEr[3]+alphaEr[0]*u_selfr[1]-1.0*alphaEr[0]*u_otherr[1]+(u_selfr[0]-1.0*u_otherr[0])*alphaEr[1])*m_sumDms-4.0*m1r[1])); 
+  momRHS[2] += -(0.5*((alphaEr[1]*u_selfr[3]-1.0*alphaEr[1]*u_otherr[3]+(u_selfr[1]-1.0*u_otherr[1])*alphaEr[3]+alphaEr[0]*u_selfr[2]-1.0*alphaEr[0]*u_otherr[2]+(u_selfr[0]-1.0*u_otherr[0])*alphaEr[2])*m_sumDms-4.0*m1r[2])); 
+  momRHS[3] += -(0.5*((alphaEr[0]*u_selfr[3]-1.0*alphaEr[0]*u_otherr[3]+(u_selfr[0]-1.0*u_otherr[0])*alphaEr[3]+alphaEr[1]*u_selfr[2]-1.0*alphaEr[1]*u_otherr[2]+(u_selfr[1]-1.0*u_otherr[1])*alphaEr[2])*m_sumDms-4.0*m1r[3])); 
  
   double ucMSelf[4] = {0.0}; 
   double ucMOther[4] = {0.0}; 
@@ -282,10 +323,10 @@ GKYL_CU_DH void gyrokinetic_cross_prim_moments_2x2v_ser_p1(struct gkyl_mat *A, s
  
   double m_diff = m_other-m_self;
   double enRHS[4] = {0.0}; 
-  enRHS[0] = (1.5*alphaE[3]*vtsq_other[3]*m_other)/m_self+(1.5*alphaE[2]*vtsq_other[2]*m_other)/m_self+(1.5*alphaE[1]*vtsq_other[1]*m_other)/m_self+(1.5*alphaE[0]*vtsq_other[0]*m_other)/m_self+(0.25*alphaE[3]*uSumSq[3]*m_diff)/m_self+(0.25*alphaE[2]*uSumSq[2]*m_diff)/m_self+(0.25*alphaE[1]*uSumSq[1]*m_diff)/m_self+(0.25*alphaE[0]*uSumSq[0]*m_diff)/m_self-1.5*alphaE[3]*vtsq_self[3]-1.5*alphaE[2]*vtsq_self[2]-1.5*alphaE[1]*vtsq_self[1]-1.5*alphaE[0]*vtsq_self[0]-1.0*uM1Self[0]-1.0*uM1Other[0]+2.0*m2r[0]; 
-  enRHS[1] = (1.5*alphaE[2]*vtsq_other[3]*m_other)/m_self+(1.5*vtsq_other[2]*alphaE[3]*m_other)/m_self+(1.5*alphaE[0]*vtsq_other[1]*m_other)/m_self+(1.5*vtsq_other[0]*alphaE[1]*m_other)/m_self+(0.25*alphaE[2]*uSumSq[3]*m_diff)/m_self+(0.25*uSumSq[2]*alphaE[3]*m_diff)/m_self+(0.25*alphaE[0]*uSumSq[1]*m_diff)/m_self+(0.25*uSumSq[0]*alphaE[1]*m_diff)/m_self-1.5*alphaE[2]*vtsq_self[3]-1.5*vtsq_self[2]*alphaE[3]-1.5*alphaE[0]*vtsq_self[1]-1.0*uM1Self[1]-1.0*uM1Other[1]+2.0*m2r[1]-1.5*vtsq_self[0]*alphaE[1]; 
-  enRHS[2] = (1.5*alphaE[1]*vtsq_other[3]*m_other)/m_self+(1.5*vtsq_other[1]*alphaE[3]*m_other)/m_self+(1.5*alphaE[0]*vtsq_other[2]*m_other)/m_self+(1.5*vtsq_other[0]*alphaE[2]*m_other)/m_self+(0.25*alphaE[1]*uSumSq[3]*m_diff)/m_self+(0.25*uSumSq[1]*alphaE[3]*m_diff)/m_self+(0.25*alphaE[0]*uSumSq[2]*m_diff)/m_self+(0.25*uSumSq[0]*alphaE[2]*m_diff)/m_self-1.5*alphaE[1]*vtsq_self[3]-1.5*vtsq_self[1]*alphaE[3]-1.5*alphaE[0]*vtsq_self[2]-1.0*uM1Self[2]-1.0*uM1Other[2]+2.0*m2r[2]-1.5*vtsq_self[0]*alphaE[2]; 
-  enRHS[3] = (1.5*alphaE[0]*vtsq_other[3]*m_other)/m_self+(1.5*vtsq_other[0]*alphaE[3]*m_other)/m_self+(1.5*alphaE[1]*vtsq_other[2]*m_other)/m_self+(1.5*vtsq_other[1]*alphaE[2]*m_other)/m_self+(0.25*alphaE[0]*uSumSq[3]*m_diff)/m_self+(0.25*uSumSq[0]*alphaE[3]*m_diff)/m_self+(0.25*alphaE[1]*uSumSq[2]*m_diff)/m_self+(0.25*uSumSq[1]*alphaE[2]*m_diff)/m_self-1.5*alphaE[0]*vtsq_self[3]-1.0*uM1Self[3]-1.0*uM1Other[3]+2.0*m2r[3]-1.5*vtsq_self[0]*alphaE[3]-1.5*alphaE[1]*vtsq_self[2]-1.5*vtsq_self[1]*alphaE[2]; 
+  enRHS[0] = (1.5*alphaEr[3]*vtsq_otherr[3]*m_other)/m_self+(1.5*alphaEr[2]*vtsq_otherr[2]*m_other)/m_self+(1.5*alphaEr[1]*vtsq_otherr[1]*m_other)/m_self+(1.5*alphaEr[0]*vtsq_otherr[0]*m_other)/m_self+(0.25*alphaEr[3]*uSumSq[3]*m_diff)/m_self+(0.25*alphaEr[2]*uSumSq[2]*m_diff)/m_self+(0.25*alphaEr[1]*uSumSq[1]*m_diff)/m_self+(0.25*alphaEr[0]*uSumSq[0]*m_diff)/m_self-1.5*alphaEr[3]*vtsq_selfr[3]-1.5*alphaEr[2]*vtsq_selfr[2]-1.5*alphaEr[1]*vtsq_selfr[1]-1.5*alphaEr[0]*vtsq_selfr[0]-1.0*uM1Self[0]-1.0*uM1Other[0]+2.0*m2r[0]; 
+  enRHS[1] = (1.5*alphaEr[2]*vtsq_otherr[3]*m_other)/m_self+(1.5*vtsq_otherr[2]*alphaEr[3]*m_other)/m_self+(1.5*alphaEr[0]*vtsq_otherr[1]*m_other)/m_self+(1.5*vtsq_otherr[0]*alphaEr[1]*m_other)/m_self+(0.25*alphaEr[2]*uSumSq[3]*m_diff)/m_self+(0.25*uSumSq[2]*alphaEr[3]*m_diff)/m_self+(0.25*alphaEr[0]*uSumSq[1]*m_diff)/m_self+(0.25*uSumSq[0]*alphaEr[1]*m_diff)/m_self-1.5*alphaEr[2]*vtsq_selfr[3]-1.5*vtsq_selfr[2]*alphaEr[3]-1.5*alphaEr[0]*vtsq_selfr[1]-1.0*uM1Self[1]-1.0*uM1Other[1]+2.0*m2r[1]-1.5*vtsq_selfr[0]*alphaEr[1]; 
+  enRHS[2] = (1.5*alphaEr[1]*vtsq_otherr[3]*m_other)/m_self+(1.5*vtsq_otherr[1]*alphaEr[3]*m_other)/m_self+(1.5*alphaEr[0]*vtsq_otherr[2]*m_other)/m_self+(1.5*vtsq_otherr[0]*alphaEr[2]*m_other)/m_self+(0.25*alphaEr[1]*uSumSq[3]*m_diff)/m_self+(0.25*uSumSq[1]*alphaEr[3]*m_diff)/m_self+(0.25*alphaEr[0]*uSumSq[2]*m_diff)/m_self+(0.25*uSumSq[0]*alphaEr[2]*m_diff)/m_self-1.5*alphaEr[1]*vtsq_selfr[3]-1.5*vtsq_selfr[1]*alphaEr[3]-1.5*alphaEr[0]*vtsq_selfr[2]-1.0*uM1Self[2]-1.0*uM1Other[2]+2.0*m2r[2]-1.5*vtsq_selfr[0]*alphaEr[2]; 
+  enRHS[3] = (1.5*alphaEr[0]*vtsq_otherr[3]*m_other)/m_self+(1.5*vtsq_otherr[0]*alphaEr[3]*m_other)/m_self+(1.5*alphaEr[1]*vtsq_otherr[2]*m_other)/m_self+(1.5*vtsq_otherr[1]*alphaEr[2]*m_other)/m_self+(0.25*alphaEr[0]*uSumSq[3]*m_diff)/m_self+(0.25*uSumSq[0]*alphaEr[3]*m_diff)/m_self+(0.25*alphaEr[1]*uSumSq[2]*m_diff)/m_self+(0.25*uSumSq[1]*alphaEr[2]*m_diff)/m_self-1.5*alphaEr[0]*vtsq_selfr[3]-1.0*uM1Self[3]-1.0*uM1Other[3]+2.0*m2r[3]-1.5*vtsq_selfr[0]*alphaEr[3]-1.5*alphaEr[1]*vtsq_selfr[2]-1.5*vtsq_selfr[1]*alphaEr[2]; 
  
   gkyl_mat_set(rhs,0,0,momRHS[0]); 
   gkyl_mat_set(rhs,1,0,momRHS[1]); 
