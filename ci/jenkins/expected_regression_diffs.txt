@@ -19,22 +19,20 @@
 # Example:
 # gyrokinetic/rt_gk_ion_sound_1x2v_p1   # updated collision-operator normalization
 
-# Balance only counts open boundaries (twist-shift faces dropped); y perturbation added.
-gyrokinetic/creg/rt_gk_cbc_3x2v_p1
-gyrokinetic/creg/rt_gk_cbc_adiabatic_3x2v_p1
-gyrokinetic/creg/rt_gk_cbc_adiabatic_num_3x2v_p1
-gyrokinetic/creg/rt_gk_tcv_core_3x2v_p1
+# The BGK buffer region is now corrected
+gyrokinetic/rt_gk_cbc_adiabatic_3x2v_p1
+gyrokinetic/rt_gk_cbc_adiabatic_num_3x2v_p1
 
-# Balance only counts open boundaries (twist-shift faces dropped).
-gyrokinetic/creg/rt_gk_cbc_passive_3x2v_p1
-gyrokinetic/creg/rt_gk_passive_3x2v_p1
+ # Add a elc density perturbation along y in the IC to initiate a small ExB flux.
+gyrokinetic/rt_gk_tcv_iwl_adapt_source_num_3x2v_p1
+gyrokinetic/rt_gk_tcv_core_3x2v_p1
+gyrokinetic/rt_gk_tcv_sol_3x2v_p1
 
-# Parallel bflux files gain the core components (has_LCFS); y perturbation added.
-gyrokinetic/creg/rt_gk_d3d_iwl_3x2v_p1
-gyrokinetic/creg/rt_gk_tcv_iwl_adapt_source_3x2v_p1
-gyrokinetic/creg/rt_gk_tcv_iwl_adapt_source_num_3x2v_p1
-
-# Parallel bflux files gain the core components (has_LCFS).
-gyrokinetic/creg/rt_gk_d3d_iwl_2x2v_p1
-gyrokinetic/creg/rt_gk_ltx_iwl_2x2v_p1
-gyrokinetic/creg/rt_gk_tcv_iwl_adapt_source_2x2v_p1
+# Flux is applied on TSBC now, this change the result of all TSBC using reg tests.
+# These tests also write the new bflux_ts diagnostics (net flux through the TS boundaries).
+gyrokinetic/rt_gk_d3d_iwl_3x2v_p1
+gyrokinetic/rt_gk_tcv_iwl_adapt_source_3x2v_p1
+gyrokinetic/rt_gk_ltx_iwl_num_miller_3x2v_p1
+gyrokinetic/rt_gk_cbc_3x2v_p1
+gyrokinetic/rt_gk_cbc_passive_3x2v_p1
+gyrokinetic/rt_gk_passive_3x2v_p1
