@@ -29,7 +29,6 @@
 #include <gkyl_dg_calc_fluid_em_coupling.h>
 #include <gkyl_dg_calc_sr_vars.h>
 #include <gkyl_dg_canonical_pb_fluid.h>
-#include <gkyl_dg_gr_maxwell_conf_flux_surf.h>
 #include <gkyl_dg_gr_maxwell_current_deposition.h>
 #include <gkyl_dg_gr_maxwell_divide_Jc.h>
 #include <gkyl_dg_gr_maxwell_geom.h>

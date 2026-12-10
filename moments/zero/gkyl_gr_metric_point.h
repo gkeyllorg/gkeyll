@@ -29,6 +29,17 @@ struct gkyl_gr_face_frame {
   double shift[3];
 };
 
+// Metric at a node of a solver that reads the spatial metric, its inverse and its determinant but
+// not their derivatives: the lapse, the shift, gamma_ij and gamma^ij (each in the order xx, xy,
+// xz, yy, yz, zz) and sqrt(det gamma_ij).
+struct gkyl_gr_node_metric {
+  double lapse; // alpha.
+  double shift[3]; // beta^i.
+  double metric[6]; // gamma_ij.
+  double metric_inv[6]; // gamma^ij.
+  double sqrt_det; // sqrt(det gamma_ij).
+};
+
 // Geometry at a node of a solver that works at points: the metric with its gradient, and an
 // orthonormal frame at the node (that of gkyl_gr_metric_point_face_frame for the triple of the
 // coordinate directions), whose legs give the inverse metric, gamma^ij = sum_a e_a^i e_a^j.

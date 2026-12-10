@@ -9,8 +9,8 @@
 #include <gkyl_array_integrate.h>
 #include <gkyl_bc_basic.h>
 #include <gkyl_dg_calc_em_vars.h>
-#include <gkyl_dg_gr_maxwell_conf_flux_surf.h>
 #include <gkyl_dg_maxwell_conf_flux_surf.h>
+#include <gkyl_dg_metric_records.h>
 #include <gkyl_dg_gr_maxwell_geom_source.h>
 #include <gkyl_dynvec.h>
 #include <gkyl_eqn_type.h>
@@ -152,8 +152,6 @@ struct vm_field {
       struct gkyl_array *bc_buffer; // buffer for applying non-periodic BCs
       struct gkyl_array *bc_buffer_lo_fixed[3],
         *bc_buffer_up_fixed[3]; // fixed buffers for time independent BCs
-      // fixed buffers for GR fields without Jc
-      struct gkyl_array *bc_buffer_lo_fixed_no_J[3], *bc_buffer_up_fixed_no_J[3];
       // Open BCs: the held field (the initial condition, read in the ghost cells; that of a
       // GKYL_FIELD_OPEN_RELAX edge relaxes to the field of the boundary cells; NULL without an
       // open edge).
@@ -167,12 +165,8 @@ struct vm_field {
       double sigma_max; // largest sigma over the local range (0 without a layer)
 
       gkyl_hyper_dg *slvr; // Maxwell solver
-      // Face fluxes of the standard Maxwell solve (NULL for GR Maxwell).
+      // Face fluxes of the Maxwell solve.
       struct gkyl_dg_maxwell_conf_flux_surf *calc_flux_surf;
-      // Face fluxes of the solve from em (its ghost cells set) into conf_flux_surf.
-      void (*flux_surf_func)(
-        gkyl_vlasov_app *app, struct vm_field *field, const struct gkyl_array *em
-      );
 
       double psi_damp_rate; // decay rate of the correction potential psi (0: no damping)
       struct gkyl_array *psi_damp; // psi, for its damping (NULL without damping)
@@ -251,11 +245,11 @@ struct vm_field {
     // and with PKPM species: em stores J*E, J*B; em_no_J holds the physical E, B for force/I/O.
   struct gkyl_array *em_no_J; // EM field without its Jacobian weight (GR: det_h; mapped E_B: J)
   struct gkyl_array *em_no_J_host; // host copy for I/O
-  int num_surf_conf_nodes; // number of surface nodes at configuration-space surfaces
+  // Records of the geometry at the nodes: the frames of the faces and the metric of the volume
+  // nodes.
+  struct gkyl_dg_metric_records *records;
   struct gkyl_array *conf_flux_surf; // Modal expansions of the face fluxes of the Maxwell solve.
   struct gkyl_array *rate_surf; // time-step rate of each lower face, [dir]
-  struct gkyl_dg_gr_maxwell_conf_flux_surf
-    *calc_conf_flux; // Updater for computing modal expansion of surface fluxes (conf).
 
   bool has_ext_em; // flag to indicate there are external electromagnetic fields (E, B)
   bool ext_em_evolve; // flag to indicate external electromagnetic fields are time dependent

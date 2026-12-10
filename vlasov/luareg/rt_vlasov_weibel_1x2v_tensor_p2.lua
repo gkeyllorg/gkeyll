@@ -4,7 +4,7 @@
 -- Linear theory gives the growth rate gamma = 0.0985 of the field amplitude, so W_B = int |B|^2
 -- dx / (2 mu_0) (the field-energy diagnostic) grows as exp(2 gamma t); a least-squares fit of ln
 -- W_B over t = 20-50 gives gamma = 0.098. W_B saturates at a first maximum of 0.0540 at t = 58.9
--- and reaches its overall maximum, 0.0709, at t = 71.3.
+-- and reaches its overall maximum, 0.0711, at t = 71.3.
 local Vlasov = G0.Vlasov
 
 -- Mathematical constants (dimensionless).

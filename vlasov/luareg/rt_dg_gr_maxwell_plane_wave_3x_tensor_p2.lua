@@ -6,7 +6,7 @@
 -- largest coordinate speed at each node of the face; variant of
 -- rt_dg_gr_maxwell_plane_wave_tetrad_3x with the other Riemann solver. After five periods on the
 -- coarse 16-cube grid the field returns to its initial state to 4e-3 in the relative L2 norm, with
--- the energy conserved to 6.5e-3.
+-- the energy conserved to 6.0e-3.
 local Vlasov = G0.Vlasov
 
 pi = math.pi -- Pi.

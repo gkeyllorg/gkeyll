@@ -1056,7 +1056,6 @@ test_ks_r_theta_2x_geom_p1()
   // (TEST IV) Configuration space flux and maximum eigenvalue calculation
   // Compute the x-surface
   int theta_pole_lo[3] = {0, 1, 0};
-  struct gkyl_array *conf_flux_surf = mkarr(cdim * 8 * num_surf_nodes, confLocal_ext.volume);
   struct gkyl_array *cflrate = mkarr(1, confLocal_ext.volume);
   int idx[GKYL_MAX_DIM], idx_l[GKYL_MAX_DIM], idx_r[GKYL_MAX_DIM];
   gkyl_range_iter_init(&iter, &confLocal);
@@ -1065,14 +1064,11 @@ test_ks_r_theta_2x_geom_p1()
     long cidx = gkyl_range_idx(&confLocal, idx);
 
     // Grab the cell center location for NC bracket calculation
-    double xcC[GKYL_MAX_DIM], xcR[GKYL_MAX_DIM];
-    gkyl_rect_grid_cell_center(&confGrid, idx, xcC);
 
     const double *field_no_J_con_c = gkyl_array_cfetch(field_no_J_fixed, cidx);
     const double *field_no_J_con_copy_c = gkyl_array_cfetch(field_no_J_fixed_copy, cidx);
     const double *field_con_c = gkyl_array_cfetch(field_with_J_con, cidx);
     double *cflrate_d = gkyl_array_fetch(cflrate, cidx);
-    double *flux = gkyl_array_fetch(conf_flux_surf, cidx);
 
     // Each cell owns *lower* fluxes in each configuration-space direction.
     // So we need the distribution function in our current cell, and the cell
@@ -1141,25 +1137,15 @@ test_ks_r_theta_2x_geom_p1()
       // Compute the fluxes in the first two directions
       if (dir == 0) {
         dg_gr_maxwell_alpha_quad_x_2x_ser_p1(
-          meq, xcC, confGrid.dx, theta_pole, jacob_pos_l, jacob_pos_c, lapse_d, shift_d, h_ij_d,
-          h_ij_inv_d, det_h_d, field_con_l, field_con_c, field_no_J_con_l, field_no_J_con_c,
-          flux_l_x, flux_r_x, alpha_quad_x
-        );
-
-        double cflrate = lax_flux_x_2x_ser_p1(
-          confGrid.dx, theta_pole, jacob_pos_l, jacob_pos_c, det_h_d, flux_l_x, flux_r_x,
-          alpha_quad_x, field_con_l, field_con_c, field_no_J_con_l, field_no_J_con_c, flux
+          meq, theta_pole, jacob_pos_l, jacob_pos_c, lapse_d, shift_d, h_ij_d, h_ij_inv_d, det_h_d,
+          field_con_l, field_con_c, field_no_J_con_l, field_no_J_con_c, flux_l_x, flux_r_x,
+          alpha_quad_x
         );
       } else if (dir == 1) {
         dg_gr_maxwell_alpha_quad_y_2x_ser_p1(
-          meq, xcC, confGrid.dx, theta_pole, jacob_pos_l, jacob_pos_c, lapse_d, shift_d, h_ij_d,
-          h_ij_inv_d, det_h_d, field_con_l, field_con_c, field_no_J_con_l, field_no_J_con_c,
-          flux_l_y, flux_r_y, alpha_quad_y
-        );
-
-        double cflrate = lax_flux_y_2x_ser_p1(
-          confGrid.dx, theta_pole, jacob_pos_l, jacob_pos_c, det_h_d, flux_l_y, flux_r_y,
-          alpha_quad_y, field_con_l, field_con_c, field_no_J_con_l, field_no_J_con_c, flux
+          meq, theta_pole, jacob_pos_l, jacob_pos_c, lapse_d, shift_d, h_ij_d, h_ij_inv_d, det_h_d,
+          field_con_l, field_con_c, field_no_J_con_l, field_no_J_con_c, flux_l_y, flux_r_y,
+          alpha_quad_y
         );
       }
 
@@ -1828,7 +1814,6 @@ test_ks_r_theta_2x_geom_p1()
   // Release field arrays
   gkyl_array_release(field_with_J_con);
   gkyl_array_release(field_no_J_con);
-  gkyl_array_release(conf_flux_surf);
   gkyl_array_release(cflrate);
 
   // Release fields

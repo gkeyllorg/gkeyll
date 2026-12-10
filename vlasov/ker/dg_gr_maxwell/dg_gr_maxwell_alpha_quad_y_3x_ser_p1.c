@@ -1,6 +1,5 @@
 #include <gkyl_dg_gr_maxwell_kernels.h> 
-GKYL_CU_DH void dg_gr_maxwell_alpha_quad_y_3x_ser_p1(const gkyl_dg_gr_maxwell_inp *meq, const double *w, const double *dxv, 
-      const int theta_pole, const double *jacob_pos_l, const double *jacob_pos_r,
+GKYL_CU_DH void dg_gr_maxwell_alpha_quad_y_3x_ser_p1(const gkyl_dg_gr_maxwell_inp *meq, const int theta_pole, const double *jacob_pos_l, const double *jacob_pos_r,
       const double *lapse_nodal, const double *shift_nodal, const double *h_ij_nodal, 
       const double *h_ij_inv_nodal, const double *J_c, const double *field_con_l, const double *field_con_r, 
       const double *field_no_J_con_l, const double *field_no_J_con_r, 

@@ -371,3 +371,69 @@ gkyl_maxwell_frame_face_flux(
   }
   return c * smax;
 }
+
+/**
+ * Fluxes of a state along the three coordinate directions at a point, with the speed of light c:
+ * F^d(q) = c S^-1 G^d(S q) (see above), with G^d the flux along direction d at the metric of the
+ * point, in the components of the coordinates,
+ *
+ *   D^j: eps_djk H_k + e_fact gamma^dj phi       B^j: -eps_djk E_k + b_fact gamma^dj psi
+ *   phi: e_fact D^d                              psi: b_fact B^d
+ *
+ * (eps_djk the Levi-Civita symbol), with the covariant fields of the state (D, B times
+ * sqrt(gamma))
+ *
+ *   E_i = alpha gamma_ij D^j / sqrt(gamma) + eps_ijk beta^j B^k,
+ *   H_i = alpha gamma_ij B^j / sqrt(gamma) - eps_ijk beta^j D^k.
+ *
+ * Through a face of direction d with equal states on its two sides, the flux of
+ * gkyl_maxwell_frame_face_flux is F^d.
+ *
+ * @param c Speed of light.
+ * @param e_fact Speed of the electric correction potential (in units of the speed of light).
+ * @param b_fact Speed of the magnetic correction potential (in units of the speed of light).
+ * @param metric Metric at the point.
+ * @param q State.
+ * @param flux On output, flux[d] the flux along direction d.
+ */
+GKYL_CU_DH static inline void
+gkyl_maxwell_node_flux(
+  double c, double e_fact, double b_fact, const struct gkyl_gr_node_metric *metric,
+  const double *GKYL_RESTRICT q, double flux[3][8]
+)
+{
+  const double *g = metric->metric, *gi = metric->metric_inv, *beta = metric->shift;
+  // Rows of gamma_ij and gamma^ij from their components xx, xy, xz, yy, yz, zz.
+  const double gm[3][3] = {{g[0], g[1], g[2]}, {g[1], g[3], g[4]}, {g[2], g[4], g[5]}};
+  const double gmi[3][3] = {{gi[0], gi[1], gi[2]}, {gi[1], gi[3], gi[4]}, {gi[2], gi[4], gi[5]}};
+  double alpha_r = metric->lapse / metric->sqrt_det;
+  // The scaled state S q.
+  const double d[3] = {q[0], q[1], q[2]};
+  const double b[3] = {c * q[3], c * q[4], c * q[5]};
+  double phi = c * q[6], psi = q[7];
+
+  double e_cov[3], h_cov[3];
+  for (int i = 0; i < 3; ++i) {
+    int i1 = (i + 1) % 3, i2 = (i + 2) % 3;
+    e_cov[i] = alpha_r * (gm[i][0] * d[0] + gm[i][1] * d[1] + gm[i][2] * d[2]) +
+               (beta[i1] * b[i2] - beta[i2] * b[i1]);
+    h_cov[i] = alpha_r * (gm[i][0] * b[0] + gm[i][1] * b[1] + gm[i][2] * b[2]) -
+               (beta[i1] * d[i2] - beta[i2] * d[i1]);
+  }
+  for (int k = 0; k < 3; ++k) {
+    int k1 = (k + 1) % 3, k2 = (k + 2) % 3;
+    double curl_h[3], curl_e[3];
+    curl_h[k] = 0.0;
+    curl_h[k1] = h_cov[k2];
+    curl_h[k2] = -h_cov[k1];
+    curl_e[k] = 0.0;
+    curl_e[k1] = -e_cov[k2];
+    curl_e[k2] = e_cov[k1];
+    for (int j = 0; j < 3; ++j) {
+      flux[k][j] = c * (curl_h[j] + e_fact * gmi[k][j] * phi);
+      flux[k][3 + j] = curl_e[j] + b_fact * gmi[k][j] * psi;
+    }
+    flux[k][6] = e_fact * d[k];
+    flux[k][7] = c * (b_fact * b[k]);
+  }
+}

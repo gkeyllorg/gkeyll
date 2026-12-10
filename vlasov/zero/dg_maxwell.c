@@ -5,7 +5,6 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
-#include <gkyl_dg_gr_maxwell_surf_and_vol_nodes.h>
 #include <gkyl_dg_maxwell.h>
 #include <gkyl_dg_maxwell_priv.h>
 #include <gkyl_util.h>
@@ -24,13 +23,7 @@ gkyl_maxwell_free(const struct gkyl_ref_count *ref)
   struct dg_maxwell *maxwell = container_of(base, struct dg_maxwell, eqn);
 
   gkyl_array_release(maxwell->conf_flux_surf);
-  if (maxwell->is_gr) {
-    gkyl_surf_and_vol_node_arrays_release(maxwell->lapse);
-    gkyl_surf_and_vol_node_arrays_release(maxwell->shift);
-    gkyl_surf_and_vol_node_arrays_release(maxwell->h_ij);
-    gkyl_surf_and_vol_node_arrays_release(maxwell->h_ij_inv);
-    gkyl_surf_and_vol_node_arrays_release(maxwell->det_h);
-  }
+  gkyl_dg_metric_records_release(maxwell->records);
 
   gkyl_free(maxwell);
 }
@@ -58,26 +51,22 @@ gkyl_dg_maxwell_inew(const struct gkyl_dg_maxwell_inp *inp)
   maxwell->jacob_pos = inp->jacob_pos;
   maxwell->conf_flux_surf = gkyl_array_acquire(inp->conf_flux_surf);
 
-  maxwell->is_gr = inp->field_id == GKYL_FIELD_GR_D_B;
-  if (maxwell->is_gr) {
-    maxwell->lapse = gkyl_surf_and_vol_node_arrays_acquire(inp->lapse);
-    maxwell->shift = gkyl_surf_and_vol_node_arrays_acquire(inp->shift);
-    maxwell->h_ij = gkyl_surf_and_vol_node_arrays_acquire(inp->h_ij);
-    maxwell->h_ij_inv = gkyl_surf_and_vol_node_arrays_acquire(inp->h_ij_inv);
-    maxwell->det_h = gkyl_surf_and_vol_node_arrays_acquire(inp->det_h);
-  }
+  maxwell->records = gkyl_dg_metric_records_acquire(inp->records);
+  maxwell->metric_vol = inp->records->vol;
+  maxwell->metric_stride = inp->records->stride;
 
   maxwell->eqn.num_equations = 8;
-  if (maxwell->is_gr) {
+  // GR Maxwell is written in units of the speed of light.
+  if (inp->field_id == GKYL_FIELD_GR_D_B) {
     assert(fabs(inp->lightSpeed - 1.0) < 1e-12);
   }
-  maxwell->maxwell_data.c = inp->lightSpeed;
-  maxwell->maxwell_data.chi = inp->elcErrorSpeedFactor;
-  maxwell->maxwell_data.gamma = inp->mgnErrorSpeedFactor;
-  maxwell->gr_maxwell_data.chi = inp->elcErrorSpeedFactor;
-  maxwell->gr_maxwell_data.gamma = inp->mgnErrorSpeedFactor;
-  maxwell->gr_maxwell_data.K_phi = 0.0;
-  maxwell->gr_maxwell_data.K_psi = 0.0;
+  // The volume terms read the speed of light and the correction speeds.
+  gkyl_maxwell_inp maxwell_data = {
+    .c = inp->lightSpeed,
+    .chi = inp->elcErrorSpeedFactor,
+    .gamma = inp->mgnErrorSpeedFactor,
+  };
+  maxwell->maxwell_data = maxwell_data;
 
   dg_maxwell_set_kernels(maxwell, inp->cbasis->b_type, cdim, poly_order);
 

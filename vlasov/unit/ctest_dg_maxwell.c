@@ -7,12 +7,11 @@
 #include <gkyl_dg_maxwell.h>
 #include <gkyl_dg_maxwell_conf_flux_surf.h>
 #include <gkyl_dg_maxwell_priv.h>
+#include <gkyl_dg_metric_records.h>
 #include <gkyl_hyper_dg.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_vlasov_position_map.h>
-#include <gkyl_wave_geom.h>
-#include <gkyl_wv_maxwell.h>
 
 void
 test_dg_max_ho()
@@ -32,6 +31,9 @@ test_dg_max_ho()
     gkyl_vlasov_position_map_new(&grid, &crange, &crange_ext, &basis, inp_pmap, false);
   struct gkyl_array *conf_flux_surf =
     gkyl_array_new(GKYL_DOUBLE, gkyl_dg_maxwell_conf_flux_surf_num_comp(&basis), crange_ext.volume);
+  struct gkyl_dg_metric_records *records = gkyl_dg_metric_records_new(
+    &(struct gkyl_dg_metric_records_inp){.grid = &grid, .conf_basis = &basis, .range = &crange_ext}
+  );
 
   // Input structure for building the dg eqn object
   struct gkyl_dg_maxwell_inp inp_dg_maxwell = {
@@ -39,6 +41,7 @@ test_dg_max_ho()
     .crange = &crange,
     .jacob_pos = pos_map->jacob_pos,
     .conf_flux_surf = conf_flux_surf,
+    .records = records,
     .lightSpeed = 1.0,
     .field_id = GKYL_FIELD_E_B,
     .elcErrorSpeedFactor = 0.5,
@@ -64,6 +67,7 @@ test_dg_max_ho()
   TEST_CHECK(m_on_dev->maxwell_data.gamma == 0.25);
 
   gkyl_dg_eqn_release(eqn);
+  gkyl_dg_metric_records_release(records);
   gkyl_array_release(conf_flux_surf);
   gkyl_vlasov_position_map_release(pos_map);
 }
@@ -77,7 +81,7 @@ test_dg_max_ho()
 // of any state is minus one half of the boundary integral of the speeds times the energy
 // densities of the components, minus tau/2 times the integral over the interior faces of the
 // speeds times the energy densities of the jumps. The ghost cells hold large values that must not
-// enter.
+// enter. The CFL rate of every cell is (2p+1) c max(1, chi, gamma) sum_d 1/dx_d.
 
 // Speeds times the energy densities of the components of q on a face of direction dir.
 static double
@@ -116,17 +120,22 @@ test_dg_maxwell_energy(int cdim, int poly_order, bool use_tensor, double tau)
     gkyl_vlasov_position_map_new(&grid, &crange, &crange_ext, &basis, inp_pmap, false);
 
   double light_speed = 1.5, chi = 0.75, gamma = 1.25;
-  struct gkyl_wv_eqn *maxwell = gkyl_wv_maxwell_new(light_speed, chi, gamma, false);
-  struct gkyl_wave_geom *geom = gkyl_wave_geom_new(&grid, &crange_ext, 0, 0, false);
+  struct gkyl_dg_metric_records *records = gkyl_dg_metric_records_new(
+    &(struct gkyl_dg_metric_records_inp){.grid = &grid, .conf_basis = &basis, .range = &crange_ext}
+  );
   struct gkyl_array *conf_flux_surf =
     gkyl_array_new(GKYL_DOUBLE, gkyl_dg_maxwell_conf_flux_surf_num_comp(&basis), crange_ext.volume);
   struct gkyl_dg_maxwell_conf_flux_surf_inp inp_flux = {
+    .conf_grid = &grid,
     .conf_basis = &basis,
     .conf_range = &crange,
-    .wv_eqn = maxwell,
-    .geom = geom,
+    .records = records,
     .jacob_pos = pos_map->jacob_pos,
+    .rp_type = GKYL_MAXWELL_FRAME_RP_ROE,
     .tau = tau,
+    .c = light_speed,
+    .chi = chi,
+    .gamma = gamma,
     .use_gpu = false,
   };
   for (int d = 0; d < 2 * cdim; ++d) {
@@ -139,6 +148,7 @@ test_dg_maxwell_energy(int cdim, int poly_order, bool use_tensor, double tau)
     .crange = &crange,
     .jacob_pos = pos_map->jacob_pos,
     .conf_flux_surf = conf_flux_surf,
+    .records = records,
     .lightSpeed = light_speed,
     .field_id = GKYL_FIELD_E_B,
     .elcErrorSpeedFactor = chi,
@@ -155,6 +165,7 @@ test_dg_maxwell_energy(int cdim, int poly_order, bool use_tensor, double tau)
   struct gkyl_array *em = gkyl_array_new(GKYL_DOUBLE, 8 * num_basis, crange_ext.volume);
   struct gkyl_array *rhs = gkyl_array_new(GKYL_DOUBLE, 8 * num_basis, crange_ext.volume);
   struct gkyl_array *cflrate = gkyl_array_new(GKYL_DOUBLE, 1, crange_ext.volume);
+  struct gkyl_array *rate_surf = gkyl_array_new(GKYL_DOUBLE, cdim, crange_ext.volume);
 
   // Large values everywhere (the ghost cells keep them), a different value in every coefficient
   // of every interior cell.
@@ -171,8 +182,14 @@ test_dg_maxwell_energy(int cdim, int poly_order, bool use_tensor, double tau)
 
   gkyl_array_clear(rhs, 0.0);
   gkyl_array_clear(cflrate, 0.0);
-  gkyl_dg_maxwell_conf_flux_surf_advance(calc_flux, &crange, em, conf_flux_surf);
+  gkyl_dg_maxwell_conf_flux_surf_advance(calc_flux, &crange, em, rate_surf, cflrate, conf_flux_surf);
   gkyl_hyper_dg_advance(slvr, &crange, em, cflrate, rhs);
+
+  double cfl_ref = 0.0;
+  for (int d = 0; d < cdim; ++d) {
+    cfl_ref += (2 * poly_order + 1) * light_speed * fmax(1.0, fmax(chi, gamma)) / grid.dx[d];
+  }
+  double max_cfl_err = 0.0;
 
   // Energy weights of the eight components.
   double weight[8] = {1.0, 1.0, 1.0, light_speed_sq, light_speed_sq, light_speed_sq, light_speed_sq,
@@ -184,6 +201,8 @@ test_dg_maxwell_energy(int cdim, int poly_order, bool use_tensor, double tau)
     long linc = gkyl_range_idx(&crange, iter.idx);
     const double *em_d = gkyl_array_cfetch(em, linc);
     const double *rhs_d = gkyl_array_cfetch(rhs, linc);
+    const double *cfl_d = gkyl_array_cfetch(cflrate, linc);
+    max_cfl_err = fmax(max_cfl_err, fabs(cfl_d[0] - cfl_ref) / cfl_ref);
     for (int c = 0; c < 8; ++c) {
       for (int k = 0; k < num_basis; ++k) {
         energy_rate += cell_fac * weight[c] * em_d[c * num_basis + k] * rhs_d[c * num_basis + k];
@@ -247,6 +266,8 @@ test_dg_maxwell_energy(int cdim, int poly_order, bool use_tensor, double tau)
     }
   }
 
+  TEST_CHECK(max_cfl_err < 1.0e-15);
+  TEST_MSG("%dx p%d: largest relative error of the CFL rate %.3e", cdim, poly_order, max_cfl_err);
   TEST_CHECK(face_rate < 0.0);
   TEST_CHECK(gkyl_compare(energy_rate, face_rate, 1e-12));
   TEST_MSG(
@@ -257,12 +278,12 @@ test_dg_maxwell_energy(int cdim, int poly_order, bool use_tensor, double tau)
   gkyl_array_release(em);
   gkyl_array_release(rhs);
   gkyl_array_release(cflrate);
+  gkyl_array_release(rate_surf);
   gkyl_hyper_dg_release(slvr);
   gkyl_dg_eqn_release(eqn);
   gkyl_dg_maxwell_conf_flux_surf_release(calc_flux);
   gkyl_array_release(conf_flux_surf);
-  gkyl_wave_geom_release(geom);
-  gkyl_wv_eqn_release(maxwell);
+  gkyl_dg_metric_records_release(records);
   gkyl_vlasov_position_map_release(pos_map);
 }
 
@@ -323,6 +344,13 @@ test_dg_max_dev()
   struct gkyl_array *conf_flux_surf = gkyl_array_cu_dev_new(
     GKYL_DOUBLE, gkyl_dg_maxwell_conf_flux_surf_num_comp(&basis), crange_ext.volume
   );
+  struct gkyl_dg_metric_records_inp records_inp = {
+    .grid = &grid,
+    .conf_basis = &basis,
+    .range = &crange_ext,
+    .use_gpu = true,
+  };
+  struct gkyl_dg_metric_records *records = gkyl_dg_metric_records_new(&records_inp);
 
   // Input structure for building the dg eqn object
   struct gkyl_dg_maxwell_inp inp_dg_maxwell = {
@@ -330,6 +358,7 @@ test_dg_max_dev()
     .crange = &crange,
     .jacob_pos = pos_map->jacob_pos,
     .conf_flux_surf = conf_flux_surf,
+    .records = records,
     .lightSpeed = 1.0,
     .field_id = GKYL_FIELD_E_B,
     .elcErrorSpeedFactor = 0.5,
@@ -352,6 +381,7 @@ test_dg_max_dev()
   /* TEST_CHECK( nfail == 0 ); */
 
   gkyl_dg_eqn_release(eqn);
+  gkyl_dg_metric_records_release(records);
   gkyl_array_release(conf_flux_surf);
   gkyl_vlasov_position_map_release(pos_map);
 }

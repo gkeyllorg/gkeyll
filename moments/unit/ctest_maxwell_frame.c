@@ -524,7 +524,116 @@ test_characteristics(void)
   }
 }
 
+// Metric of a node from a metric point: gamma_ij, gamma^ij (in the order xx, xy, xz, yy, yz, zz)
+// and sqrt(det gamma_ij).
+static struct gkyl_gr_node_metric
+node_metric(const struct gkyl_gr_metric_point *mp)
+{
+  const int comp[6][2] = {{0, 0}, {0, 1}, {0, 2}, {1, 1}, {1, 2}, {2, 2}};
+  double inv[3][3];
+  struct gkyl_gr_node_metric nm;
+  nm.lapse = mp->lapse;
+  nm.sqrt_det = sqrt(gkyl_gr_metric_point_inv(mp, inv));
+  for (int i = 0; i < 3; ++i) {
+    nm.shift[i] = mp->shift[i];
+  }
+  for (int k = 0; k < 6; ++k) {
+    nm.metric[k] = mp->metric[comp[k][0]][comp[k][1]];
+    nm.metric_inv[k] = inv[comp[k][0]][comp[k][1]];
+  }
+  return nm;
+}
+
+// Fluxes of gkyl_maxwell_node_flux with the speed of light c: along each direction, c S^-1 F(S q)
+// with F the flux in coordinates (coord_flux), the face flux of the frame of a face of that
+// direction for equal states on its two sides, and in flat space in Cartesian coordinates the
+// flux of gkyl_maxwell_flux (x direction).
+static void
+check_node_flux(
+  const struct gkyl_gr_spacetime *spacetime, double c, double e_fact, double b_fact, bool is_flat
+)
+{
+  struct gkyl_wave_geom *wave_geom = flat_wave_geom();
+  int idx[3] = {1, 2, 3};
+  const struct gkyl_wave_cell_geom *cell_geom = gkyl_wave_geom_get(wave_geom, idx);
+  const double s[8] = {1.0, 1.0, 1.0, c, c, c, c, 1.0};
+
+  srand(17);
+  for (int p = 0; p < NUM_SAMPLE_POINTS; ++p) {
+    const double *xc = sample_points[p];
+    struct gkyl_gr_metric_point mp;
+    gkyl_gr_spacetime_metric_point(spacetime, 0.0, xc[0], xc[1], xc[2], &mp);
+    struct gkyl_gr_node_metric nm = node_metric(&mp);
+    for (int trial = 0; trial < 3; ++trial) {
+      double q[8], q_s[8];
+      rand_state(c, q);
+      double norm_s = 0.0;
+      for (int i = 0; i < 8; ++i) {
+        q_s[i] = s[i] * q[i];
+        norm_s += fabs(q_s[i]);
+      }
+      double flux[3][8];
+      gkyl_maxwell_node_flux(c, e_fact, b_fact, &nm, q, flux);
+
+      for (int dir = 0; dir < 3; ++dir) {
+        double ref_s[8], face[8];
+        coord_flux(&mp, dir, e_fact, b_fact, q_s, ref_s);
+        struct gkyl_gr_face_frame frame;
+        face_frame(&mp, cell_geom, dir, &frame);
+        gkyl_maxwell_frame_face_flux(
+          GKYL_MAXWELL_FRAME_RP_LAX, 0.0, c, e_fact, b_fact, &frame, q, q, face
+        );
+        for (int i = 0; i < 8; ++i) {
+          // Every term of row i is of the size of c/s_i times the scaled state.
+          double scale = c / s[i] * norm_s;
+          double ref = c / s[i] * ref_s[i];
+          TEST_CHECK(fabs(flux[dir][i] - ref) <= 1.0e-13 * scale);
+          TEST_MSG(
+            "c %g point %d dir %d comp %d: node flux %.16e, coordinate flux %.16e", c, p, dir, i,
+            flux[dir][i], ref
+          );
+          TEST_CHECK(fabs(flux[dir][i] - face[i]) <= 1.0e-13 * scale);
+          TEST_MSG(
+            "c %g point %d dir %d comp %d: node flux %.16e, face flux %.16e", c, p, dir, i,
+            flux[dir][i], face[i]
+          );
+        }
+      }
+      if (is_flat) {
+        double flat[8];
+        gkyl_maxwell_flux(c, e_fact, b_fact, q, flat);
+        for (int i = 0; i < 8; ++i) {
+          TEST_CHECK(fabs(flux[0][i] - flat[i]) <= 1.0e-15 * c / s[i] * norm_s);
+        }
+      }
+    }
+  }
+  gkyl_wave_geom_release(wave_geom);
+}
+
+void
+test_node_flux(void)
+{
+  struct gkyl_gr_spacetime *spacetimes[3] = {
+    gkyl_gr_minkowski_new(false), gkyl_gr_blackhole_new(false, 0.3, 0.0, 0.0, 0.0, 0.0),
+    gkyl_gr_blackhole_new(false, 0.3, 0.9, 0.1, -0.2, 0.05)
+  };
+  const double cs[3] = {1.0, 2.0, GKYL_SPEED_OF_LIGHT};
+  for (int st = 0; st < 3; ++st) {
+    for (int k = 0; k < 3; ++k) {
+      check_node_flux(spacetimes[st], cs[k], 1.0, 1.0, st == 0);
+      check_node_flux(spacetimes[st], cs[k], 0.7, 1.3, st == 0);
+    }
+    gkyl_gr_spacetime_release(spacetimes[st]);
+  }
+}
+
 TEST_LIST = {
-  {"minkowski", test_minkowski}, {"schwarzschild", test_schwarzschild},     {"kerr", test_kerr},
-  {"flat", test_flat},           {"characteristics", test_characteristics}, {NULL, NULL}
+  {"minkowski", test_minkowski},
+  {"schwarzschild", test_schwarzschild},
+  {"kerr", test_kerr},
+  {"flat", test_flat},
+  {"characteristics", test_characteristics},
+  {"node_flux", test_node_flux},
+  {NULL, NULL}
 };

@@ -10,11 +10,12 @@ extern "C" {
 }
 
 #include <cassert>
+#include <math.h>
 
 __global__ static void
 gkyl_dg_maxwell_conf_flux_surf_advance_cu_kernel(
   const struct gkyl_dg_maxwell_conf_flux_surf *up, const struct gkyl_range conf_range,
-  const struct gkyl_array *em, struct gkyl_array *conf_flux_surf
+  const struct gkyl_array *em, struct gkyl_array *rate_surf, struct gkyl_array *conf_flux_surf
 )
 {
   int cdim = up->cdim;
@@ -31,6 +32,7 @@ gkyl_dg_maxwell_conf_flux_surf_advance_cu_kernel(
     long loc = gkyl_range_idx(&conf_range, idx);
     const double *em_c = (const double *)gkyl_array_cfetch(em, loc);
     const double *jacob_c = (const double *)gkyl_array_cfetch(up->jacob_pos, loc);
+    double *rate_c = (double *)gkyl_array_fetch(rate_surf, loc);
     double *flux_c = (double *)gkyl_array_fetch(conf_flux_surf, loc);
 
     for (int dir = 0; dir < cdim; ++dir) {
@@ -42,14 +44,14 @@ gkyl_dg_maxwell_conf_flux_surf_advance_cu_kernel(
       }
       idx_l[dir] = idx_l[dir] - 1;
       if (up->bc_flux[dir] && idx[dir] == conf_range.lower[dir]) {
-        maxwell_conf_flux_surf_boundary_face(
+        rate_c[dir] = maxwell_conf_flux_surf_boundary_face(
           up, dir, dir, -1, idx, idx_l, em_c, &flux_c[dir * num_comp_dir]
         );
       } else {
         long loc_l = gkyl_range_idx(&conf_range, idx_l);
-        up->flux_surf[dir](
-          up->wv_eqn, gkyl_wave_geom_get(up->geom, idx), up->tau,
-          (const double *)gkyl_array_cfetch(up->jacob_pos, loc_l), jacob_c,
+        rate_c[dir] = up->flux_surf[dir](
+          &up->params, up->dx, (const double *)gkyl_array_cfetch(up->jacob_pos, loc_l), jacob_c,
+          maxwell_conf_flux_surf_frames(up, dir, loc), up->stride,
           (const double *)gkyl_array_cfetch(em, loc_l), em_c, &flux_c[dir * num_comp_dir]
         );
       }
@@ -62,15 +64,16 @@ gkyl_dg_maxwell_conf_flux_surf_advance_cu_kernel(
         }
         idx_r[dir] = idx_r[dir] + 1;
         long loc_r = gkyl_range_idx(&conf_range, idx_r);
+        double *rate_r = (double *)gkyl_array_fetch(rate_surf, loc_r);
         double *flux_r = (double *)gkyl_array_fetch(conf_flux_surf, loc_r);
         if (up->bc_flux[dir + cdim]) {
-          maxwell_conf_flux_surf_boundary_face(
+          rate_r[dir] = maxwell_conf_flux_surf_boundary_face(
             up, dir, dir + cdim, 1, idx, idx_r, em_c, &flux_r[dir * num_comp_dir]
           );
         } else {
-          up->flux_surf[dir](
-            up->wv_eqn, gkyl_wave_geom_get(up->geom, idx_r), up->tau, jacob_c,
-            (const double *)gkyl_array_cfetch(up->jacob_pos, loc_r), em_c,
+          rate_r[dir] = up->flux_surf[dir](
+            &up->params, up->dx, jacob_c, (const double *)gkyl_array_cfetch(up->jacob_pos, loc_r),
+            maxwell_conf_flux_surf_frames(up, dir, loc_r), up->stride, em_c,
             (const double *)gkyl_array_cfetch(em, loc_r), &flux_r[dir * num_comp_dir]
           );
         }
@@ -79,16 +82,47 @@ gkyl_dg_maxwell_conf_flux_surf_advance_cu_kernel(
   }
 }
 
-// Host-side wrapper for computing the numerical fluxes on device
+// A cell takes, in each direction, the larger of the rates of its two faces (its own lower face
+// and that of its upper neighbor); the rates of the directions add. One thread per cell.
+__global__ static void
+gkyl_dg_maxwell_conf_flux_surf_rate_cu_kernel(
+  int cdim, const struct gkyl_range conf_range, const struct gkyl_array *rate_surf,
+  struct gkyl_array *cflrate
+)
+{
+  int idx[GKYL_MAX_DIM], idx_r[GKYL_MAX_DIM];
+  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
+       linc1 += gridDim.x * blockDim.x) {
+    gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
+    long loc = gkyl_range_idx(&conf_range, idx);
+    const double *rate_lo = (const double *)gkyl_array_cfetch(rate_surf, loc);
+    double *cflrate_c = (double *)gkyl_array_fetch(cflrate, loc);
+    for (int dir = 0; dir < cdim; ++dir) {
+      for (int d = 0; d < cdim; ++d) {
+        idx_r[d] = idx[d];
+      }
+      idx_r[dir] = idx_r[dir] + 1;
+      const double *rate_up =
+        (const double *)gkyl_array_cfetch(rate_surf, gkyl_range_idx(&conf_range, idx_r));
+      cflrate_c[0] += fmax(rate_lo[dir], rate_up[dir]);
+    }
+  }
+}
+
+// Host-side wrapper for computing the numerical fluxes and the CFL rates on device
 void
 gkyl_dg_maxwell_conf_flux_surf_advance_cu(
   struct gkyl_dg_maxwell_conf_flux_surf *up, const struct gkyl_range *conf_range,
-  const struct gkyl_array *em, struct gkyl_array *conf_flux_surf
+  const struct gkyl_array *em, struct gkyl_array *rate_surf, struct gkyl_array *cflrate,
+  struct gkyl_array *conf_flux_surf
 )
 {
   int nblocks = conf_range->nblocks, nthreads = conf_range->nthreads;
   gkyl_dg_maxwell_conf_flux_surf_advance_cu_kernel<<<nblocks, nthreads>>>(
-    up->on_dev, *conf_range, em->on_dev, conf_flux_surf->on_dev
+    up->on_dev, *conf_range, em->on_dev, rate_surf->on_dev, conf_flux_surf->on_dev
+  );
+  gkyl_dg_maxwell_conf_flux_surf_rate_cu_kernel<<<nblocks, nthreads>>>(
+    up->cdim, *conf_range, rate_surf->on_dev, cflrate->on_dev
   );
 }
 
@@ -150,14 +184,22 @@ gkyl_dg_maxwell_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_maxwell_conf_flu
   up->use_gpu = true;
 
   // Acquired objects and arrays (device pointers in the device struct).
-  struct gkyl_wv_eqn *wv_eqn_ho = gkyl_wv_eqn_acquire(inp->wv_eqn);
-  struct gkyl_wave_geom *geom_ho = gkyl_wave_geom_acquire(inp->geom);
+  struct gkyl_array *face_ho = gkyl_array_acquire(inp->records->face);
   struct gkyl_array *jacob_pos_ho = gkyl_array_acquire(inp->jacob_pos);
   struct gkyl_array *held_ho = inp->held ? gkyl_array_acquire(inp->held) : 0;
-  up->wv_eqn = wv_eqn_ho->on_dev;
-  up->geom = geom_ho->on_dev;
+  up->face = face_ho->on_dev;
   up->jacob_pos = jacob_pos_ho->on_dev;
   up->held = held_ho ? held_ho->on_dev : 0;
+  // The geometry of the theta-pole faces (acquired by the setup).
+  const struct gkyl_array *pole_surf_ho[GKYL_MAX_CDIM][5];
+  const struct gkyl_array *pole_det_h_vol_ho = up->pole_det_h_vol;
+  for (int d = 0; d < GKYL_MAX_CDIM; ++d) {
+    for (int g = 0; g < 5; ++g) {
+      pole_surf_ho[d][g] = up->pole_surf[d][g];
+      up->pole_surf[d][g] = pole_surf_ho[d][g] ? pole_surf_ho[d][g]->on_dev : 0;
+    }
+  }
+  up->pole_det_h_vol = pole_det_h_vol_ho ? pole_det_h_vol_ho->on_dev : 0;
 
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
@@ -174,10 +216,15 @@ gkyl_dg_maxwell_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_maxwell_conf_flu
   up->on_dev = up_cu;
 
   // updater should store host pointers
-  up->wv_eqn = wv_eqn_ho;
-  up->geom = geom_ho;
+  up->face = face_ho;
   up->jacob_pos = jacob_pos_ho;
   up->held = held_ho;
+  for (int d = 0; d < GKYL_MAX_CDIM; ++d) {
+    for (int g = 0; g < 5; ++g) {
+      up->pole_surf[d][g] = pole_surf_ho[d][g];
+    }
+  }
+  up->pole_det_h_vol = pole_det_h_vol_ho;
 
   return up;
 }

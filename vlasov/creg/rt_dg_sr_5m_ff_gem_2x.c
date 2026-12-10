@@ -20,7 +20,7 @@
 // value by the end and changes by at most 2.0e-6 during the run, and the totals of D are kept to
 // round-off (below 2e-13). The final state keeps the symmetry of the problem under the
 // half-turn about the z axis ((x, y) -> (-x, -y), which reverses the x and y components of E, B and
-// the momenta): E and its image differ by less than 2e-4 of the L2 norm of E. The Lua input gives
+// the momenta): E and its image differ by less than 5e-4 of the L2 norm of E. The Lua input gives
 // the same figures.
 
 #include <math.h>

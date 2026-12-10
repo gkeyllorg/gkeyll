@@ -1,90 +1,91 @@
 #pragma once 
 #include <math.h> 
 #include <gkyl_mat.h> 
+#include <gkyl_maxwell_frame.h> 
 #include <gkyl_wave_geom.h> 
 #include <gkyl_wv_eqn.h> 
 #include <gkyl_wv_maxwell_priv.h> 
 #include <gkyl_util.h> 
 EXTERN_C_BEG 
-typedef struct { double c, chi, gamma; } gkyl_maxwell_inp; 
+typedef struct { enum gkyl_maxwell_frame_rp rp_type; double tau, c, chi, gamma; } gkyl_maxwell_inp; 
 
 // Volume terms (maxwell/ms-maxwell-vol.mac).
-GKYL_CU_DH double maxwell_vol_1x_ser_p1(const gkyl_maxwell_inp *meq, const double *w, const double *dx, const double *jacob_pos, const double *q, double* GKYL_RESTRICT out);
+GKYL_CU_DH void maxwell_vol_1x_ser_p1(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos, const struct gkyl_gr_node_metric *metric, int metric_stride, const double *q, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH double maxwell_vol_1x_ser_p2(const gkyl_maxwell_inp *meq, const double *w, const double *dx, const double *jacob_pos, const double *q, double* GKYL_RESTRICT out);
+GKYL_CU_DH void maxwell_vol_1x_ser_p2(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos, const struct gkyl_gr_node_metric *metric, int metric_stride, const double *q, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH double maxwell_vol_1x_ser_p3(const gkyl_maxwell_inp *meq, const double *w, const double *dx, const double *jacob_pos, const double *q, double* GKYL_RESTRICT out);
+GKYL_CU_DH void maxwell_vol_1x_ser_p3(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos, const struct gkyl_gr_node_metric *metric, int metric_stride, const double *q, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH double maxwell_vol_2x_ser_p1(const gkyl_maxwell_inp *meq, const double *w, const double *dx, const double *jacob_pos, const double *q, double* GKYL_RESTRICT out);
+GKYL_CU_DH void maxwell_vol_2x_ser_p1(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos, const struct gkyl_gr_node_metric *metric, int metric_stride, const double *q, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH double maxwell_vol_2x_ser_p2(const gkyl_maxwell_inp *meq, const double *w, const double *dx, const double *jacob_pos, const double *q, double* GKYL_RESTRICT out);
+GKYL_CU_DH void maxwell_vol_2x_ser_p2(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos, const struct gkyl_gr_node_metric *metric, int metric_stride, const double *q, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH double maxwell_vol_2x_ser_p3(const gkyl_maxwell_inp *meq, const double *w, const double *dx, const double *jacob_pos, const double *q, double* GKYL_RESTRICT out);
+GKYL_CU_DH void maxwell_vol_2x_ser_p3(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos, const struct gkyl_gr_node_metric *metric, int metric_stride, const double *q, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH double maxwell_vol_3x_ser_p1(const gkyl_maxwell_inp *meq, const double *w, const double *dx, const double *jacob_pos, const double *q, double* GKYL_RESTRICT out);
+GKYL_CU_DH void maxwell_vol_3x_ser_p1(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos, const struct gkyl_gr_node_metric *metric, int metric_stride, const double *q, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH double maxwell_vol_3x_ser_p2(const gkyl_maxwell_inp *meq, const double *w, const double *dx, const double *jacob_pos, const double *q, double* GKYL_RESTRICT out);
+GKYL_CU_DH void maxwell_vol_3x_ser_p2(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos, const struct gkyl_gr_node_metric *metric, int metric_stride, const double *q, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH double maxwell_vol_2x_tensor_p2(const gkyl_maxwell_inp *meq, const double *w, const double *dx, const double *jacob_pos, const double *q, double* GKYL_RESTRICT out);
+GKYL_CU_DH void maxwell_vol_2x_tensor_p2(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos, const struct gkyl_gr_node_metric *metric, int metric_stride, const double *q, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH double maxwell_vol_2x_tensor_p3(const gkyl_maxwell_inp *meq, const double *w, const double *dx, const double *jacob_pos, const double *q, double* GKYL_RESTRICT out);
+GKYL_CU_DH void maxwell_vol_2x_tensor_p3(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos, const struct gkyl_gr_node_metric *metric, int metric_stride, const double *q, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH double maxwell_vol_3x_tensor_p2(const gkyl_maxwell_inp *meq, const double *w, const double *dx, const double *jacob_pos, const double *q, double* GKYL_RESTRICT out);
+GKYL_CU_DH void maxwell_vol_3x_tensor_p2(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos, const struct gkyl_gr_node_metric *metric, int metric_stride, const double *q, double* GKYL_RESTRICT out);
 
 // Interface fluxes and surface terms (maxwell/ms-maxwell-surf.mac).
-GKYL_CU_DH void maxwell_flux_surfx_1x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfx_1x_ser_p1(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfx_1x_ser_p1(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH void maxwell_flux_surfx_1x_ser_p2(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfx_1x_ser_p2(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfx_1x_ser_p2(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH void maxwell_flux_surfx_1x_ser_p3(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfx_1x_ser_p3(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfx_1x_ser_p3(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH void maxwell_flux_surfx_2x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfx_2x_ser_p1(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfx_2x_ser_p1(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
-GKYL_CU_DH void maxwell_flux_surfy_2x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfy_2x_ser_p1(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfy_2x_ser_p1(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH void maxwell_flux_surfx_2x_ser_p2(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfx_2x_ser_p2(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfx_2x_ser_p2(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
-GKYL_CU_DH void maxwell_flux_surfy_2x_ser_p2(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfy_2x_ser_p2(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfy_2x_ser_p2(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH void maxwell_flux_surfx_2x_ser_p3(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfx_2x_ser_p3(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfx_2x_ser_p3(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
-GKYL_CU_DH void maxwell_flux_surfy_2x_ser_p3(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfy_2x_ser_p3(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfy_2x_ser_p3(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH void maxwell_flux_surfx_3x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfx_3x_ser_p1(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfx_3x_ser_p1(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
-GKYL_CU_DH void maxwell_flux_surfy_3x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfy_3x_ser_p1(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfy_3x_ser_p1(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
-GKYL_CU_DH void maxwell_flux_surfz_3x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfz_3x_ser_p1(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfz_3x_ser_p1(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH void maxwell_flux_surfx_3x_ser_p2(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfx_3x_ser_p2(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfx_3x_ser_p2(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
-GKYL_CU_DH void maxwell_flux_surfy_3x_ser_p2(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfy_3x_ser_p2(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfy_3x_ser_p2(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
-GKYL_CU_DH void maxwell_flux_surfz_3x_ser_p2(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfz_3x_ser_p2(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfz_3x_ser_p2(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH void maxwell_flux_surfx_2x_tensor_p2(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfx_2x_tensor_p2(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfx_2x_tensor_p2(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
-GKYL_CU_DH void maxwell_flux_surfy_2x_tensor_p2(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfy_2x_tensor_p2(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfy_2x_tensor_p2(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH void maxwell_flux_surfx_2x_tensor_p3(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfx_2x_tensor_p3(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfx_2x_tensor_p3(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
-GKYL_CU_DH void maxwell_flux_surfy_2x_tensor_p3(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfy_2x_tensor_p3(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfy_2x_tensor_p3(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH void maxwell_flux_surfx_3x_tensor_p2(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfx_3x_tensor_p2(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfx_3x_tensor_p2(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
-GKYL_CU_DH void maxwell_flux_surfy_3x_tensor_p2(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfy_3x_tensor_p2(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfy_3x_tensor_p2(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
-GKYL_CU_DH void maxwell_flux_surfz_3x_tensor_p2(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double maxwell_flux_surfz_3x_tensor_p2(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfz_3x_tensor_p2(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
 
 // Magnetic unit vector and tensor, E x B velocity (maxwell/ms-em-vars.mac).

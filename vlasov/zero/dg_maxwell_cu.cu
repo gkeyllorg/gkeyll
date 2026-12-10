@@ -7,7 +7,6 @@ extern "C" {
 #include <gkyl_alloc_flags_priv.h>
 #include <gkyl_dg_maxwell.h>
 #include <gkyl_dg_maxwell_priv.h>
-#include <gkyl_dg_gr_maxwell_surf_and_vol_nodes.h>
 }
 
 #include <cassert>
@@ -27,17 +26,17 @@ gkyl_dg_maxwell_cu_dev_inew(const struct gkyl_dg_maxwell_inp *inp)
 
   // set basic parameters
   maxwell->eqn.num_equations = 8;
-  maxwell->is_gr = inp->field_id == GKYL_FIELD_GR_D_B;
-  if (maxwell->is_gr) {
+  // GR Maxwell is written in units of the speed of light.
+  if (inp->field_id == GKYL_FIELD_GR_D_B) {
     assert(fabs(inp->lightSpeed - 1.0) < 1e-12);
   }
-  maxwell->maxwell_data.c = inp->lightSpeed;
-  maxwell->maxwell_data.chi = inp->elcErrorSpeedFactor;
-  maxwell->maxwell_data.gamma = inp->mgnErrorSpeedFactor;
-  maxwell->gr_maxwell_data.chi = inp->elcErrorSpeedFactor;
-  maxwell->gr_maxwell_data.gamma = inp->mgnErrorSpeedFactor;
-  maxwell->gr_maxwell_data.K_phi = 0.0;
-  maxwell->gr_maxwell_data.K_psi = 0.0;
+  // The volume terms read the speed of light and the correction speeds.
+  gkyl_maxwell_inp maxwell_data = {
+    .c = inp->lightSpeed,
+    .chi = inp->elcErrorSpeedFactor,
+    .gamma = inp->mgnErrorSpeedFactor,
+  };
+  maxwell->maxwell_data = maxwell_data;
 
   maxwell->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(maxwell->eqn.flags);
@@ -54,28 +53,10 @@ gkyl_dg_maxwell_cu_dev_inew(const struct gkyl_dg_maxwell_inp *inp)
   struct gkyl_array *conf_flux_surf = gkyl_array_acquire(inp->conf_flux_surf);
   maxwell->conf_flux_surf = conf_flux_surf->on_dev;
 
-  maxwell->lapse = 0;
-  maxwell->shift = 0;
-  maxwell->h_ij = 0;
-  maxwell->h_ij_inv = 0;
-  maxwell->det_h = 0;
-  struct gkyl_surf_and_vol_node_arrays *lapse = 0;
-  struct gkyl_surf_and_vol_node_arrays *shift = 0;
-  struct gkyl_surf_and_vol_node_arrays *h_ij = 0;
-  struct gkyl_surf_and_vol_node_arrays *h_ij_inv = 0;
-  struct gkyl_surf_and_vol_node_arrays *det_h = 0;
-  if (maxwell->is_gr) {
-    lapse = gkyl_surf_and_vol_node_arrays_acquire(inp->lapse);
-    shift = gkyl_surf_and_vol_node_arrays_acquire(inp->shift);
-    h_ij = gkyl_surf_and_vol_node_arrays_acquire(inp->h_ij);
-    h_ij_inv = gkyl_surf_and_vol_node_arrays_acquire(inp->h_ij_inv);
-    det_h = gkyl_surf_and_vol_node_arrays_acquire(inp->det_h);
-    maxwell->lapse = lapse->on_dev;
-    maxwell->shift = shift->on_dev;
-    maxwell->h_ij = h_ij->on_dev;
-    maxwell->h_ij_inv = h_ij_inv->on_dev;
-    maxwell->det_h = det_h->on_dev;
-  }
+  // Records of the geometry (device arrays): the metric at the volume nodes.
+  maxwell->records = gkyl_dg_metric_records_acquire(inp->records);
+  maxwell->metric_vol = inp->records->vol->on_dev;
+  maxwell->metric_stride = inp->records->stride;
 
   // copy the host struct to device struct
   struct dg_maxwell *maxwell_cu = (struct dg_maxwell *)gkyl_cu_malloc(sizeof(struct dg_maxwell));
@@ -89,11 +70,7 @@ gkyl_dg_maxwell_cu_dev_inew(const struct gkyl_dg_maxwell_inp *inp)
 
   // Host-side equation object should store host pointers.
   maxwell->conf_flux_surf = conf_flux_surf;
-  maxwell->lapse = lapse;
-  maxwell->shift = shift;
-  maxwell->h_ij = h_ij;
-  maxwell->h_ij_inv = h_ij_inv;
-  maxwell->det_h = det_h;
+  maxwell->metric_vol = inp->records->vol;
 
   return &maxwell->eqn;
 }

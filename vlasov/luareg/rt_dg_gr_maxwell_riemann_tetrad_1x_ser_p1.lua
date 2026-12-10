@@ -7,7 +7,7 @@
 -- (serendipity p1, 200 cells) at t = 1: E_z crosses -B0/2 at x = -1.0010 and +1.0010 (exact fronts
 -- at -1 and +1) and averages -0.5000 on |x| < 0.5; the L1 error of E_z against the exact solution,
 -- (1/3) int |E_z - E_z,exact| dx over the domain, is 0.0061; at the fronts B_y overshoots B0 by
--- 7.1% and E_z overshoots -B0 by 4.9%.
+-- 7.2% and E_z overshoots -B0 by 5.0%.
 local Vlasov = G0.Vlasov
 
 epsilon0 = 1.0 -- Permittivity of free space.
