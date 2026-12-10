@@ -85,7 +85,7 @@ struct gkyl_tok_geo {
   double cocos_psi_factor; // sigma_RphiZ*sigma_Bp/(2*pi)^eBp.
   int theta_orientation; // Reference contour traversal relative to B_p (+1 or -1).
   double sibry; // psi of separatrix as given by EFIT
-  double psisep; // psi of separatrix as calculated from the DG psi(R,Z)
+  double psisep; // Separatrix flux of the selected psi(R,Z) reconstruction.
   double zmaxis; // z of magnetic axis
   // rleft : If you are in a circular kind of region (like a single null SOL or the core) and
   // theta is greater than theta of the upper turning point (so we have already traced the

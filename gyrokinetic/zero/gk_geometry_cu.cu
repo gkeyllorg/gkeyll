@@ -228,7 +228,8 @@ gkyl_geometry_set_surf_cu(struct gk_geometry *gk_geom, struct gk_geom_surf *geo_
     geo_surf->jacobtot_inv_nodal->on_dev, geo_surf->g_ij_nodal->on_dev,
     geo_surf->dxdz_nodal->on_dev, geo_surf->dzdx_nodal->on_dev, geo_surf->normals_nodal->on_dev,
     geo_surf->dualmag_nodal->on_dev, geo_surf->bcart_nodal->on_dev, geo_surf->B3_nodal->on_dev,
-    geo_surf->lenr_nodal->on_dev, geo_surf->bimpactangle->on_dev, geo_surf->deltats_nodal->on_dev
+    geo_surf->lenr_nodal->on_dev, geo_surf->bimpactangle_nodal->on_dev,
+    geo_surf->deltats_nodal->on_dev
   );
 }
 

@@ -19,6 +19,17 @@ struct gkyl_efit_inp {
   int flux_poly_order; // poly order to use for DG rep of F(psi)
   bool reflect; // whether to reflect across R axis to preserve symmetry
   bool use_gpu; // whether to use the GPU
+  bool is_verbose; // Report X-points to stderr and to <equilibrium>-xpt_diag.csv.
+
+  // Optional lower-half vessel outline (Z <= 0) used to restrict the X-point search.
+  // psi has real saddle points outside the machine (coil-induced); the search picks
+  // the critical point closest in flux to sibry, which without a spatial constraint
+  // can select one of those instead of the plasma X-point.  When xpt_bound_n > 0,
+  // the search includes the polygon interior, edges and vertices. Leave unset (0/NULL) to search
+  // the whole domain, which is the previous behaviour.
+  int xpt_bound_n; // number of polygon vertices (0 disables the filter)
+  const double *xpt_bound_R; // vertex R coordinates
+  const double *xpt_bound_Z; // vertex Z coordinates (all <= 0)
 };
 
 struct gkyl_efit {
@@ -63,8 +74,21 @@ struct gkyl_efit {
   double *Rxpt_cubic; // R coordinates of X points of cubic rep
   double *Zxpt_cubic; // Z coordinates of X-points of cubic rep
 
+  bool xpt_diag_quadratic_found;
+  bool xpt_diag_fallback_to_cubic;
+  double xpt_diag_quad_R;
+  double xpt_diag_quad_Z;
+  double xpt_diag_quad_psi;
+  double xpt_diag_quad_dist_cell;
+
   bool reflect;
   bool use_gpu;
+  bool is_verbose; // Print X-point and equilibrium diagnostics (gkyl_efit_inp.is_verbose).
+
+  // Copy of the optional X-point search bounds (see struct gkyl_efit_inp).
+  int xpt_bound_n;
+  double *xpt_bound_R;
+  double *xpt_bound_Z;
 };
 
 /**
@@ -80,5 +104,14 @@ struct gkyl_efit {
  */
 
 gkyl_efit *gkyl_efit_new(const struct gkyl_efit_inp *inp);
+
+/**
+ * Fetch magnetic-axis and separatrix psi from an EFIT object.
+ *
+ * @param up EFIT object
+ * @param simag On output, magnetic-axis psi
+ * @param psisep On output, separatrix psi for the DG representation
+ */
+void gkyl_efit_get_psi_bounds(const gkyl_efit *up, double *simag, double *psisep);
 
 void gkyl_efit_release(gkyl_efit *up);
