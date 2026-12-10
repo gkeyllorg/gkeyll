@@ -813,8 +813,15 @@ test_gr_lax_equals_coord(void)
             double cfl_coord = gr_pole_tbl[dir][bidx][cdim - 1].kernels[poly_order](
               dxv, jacob_pos_l, jacob_pos_r, flux_l, flux_r, alpha_quad, field_l, field_r, out_coord
             );
+            struct gkyl_maxwell_frame_face faces[GR_MAX_NODES];
+            for (int n = 0; n < num_nodes; ++n) {
+              gkyl_maxwell_frame_face_init(
+                meq.chi, meq.gamma, frames[n].norm, frames[n].tau1, frames[n].tau2, frames[n].lenr,
+                frames[n].shift, &faces[n]
+              );
+            }
             double cfl_frame = gr_face_tbl[dir][bidx][cdim - 1].kernels[poly_order](
-              &meq, dxv, jacob_pos_l, jacob_pos_r, frames, 1, field_l, field_r, out_frame
+              &meq, dxv, jacob_pos_l, jacob_pos_r, faces, 1, field_l, field_r, out_frame
             );
             TEST_CHECK(fabs(cfl_frame - cfl_coord) < 1.0e-13 * cfl_coord);
             TEST_MSG(
@@ -834,6 +841,21 @@ test_gr_lax_equals_coord(void)
       }
     }
   }
+}
+
+// Face flux of gkyl_maxwell_frame_face_flux through a face of the frame given, prepared with the
+// correction speeds e_fact and b_fact.
+static double
+frame_face_flux(
+  enum gkyl_maxwell_frame_rp rp_type, double tau, double c, double e_fact, double b_fact,
+  const struct gkyl_gr_face_frame *frame, const double *ql, const double *qr, double *flux
+)
+{
+  struct gkyl_maxwell_frame_face face;
+  gkyl_maxwell_frame_face_init(
+    e_fact, b_fact, frame->norm, frame->tau1, frame->tau2, frame->lenr, frame->shift, &face
+  );
+  return gkyl_maxwell_frame_face_flux(rp_type, tau, c, &face, ql, qr, flux);
 }
 
 // Upwind flux at a node of a face in a conformally flat metric gamma_ij = s^2 delta_ij with lapse
@@ -879,10 +901,10 @@ test_gr_upwind_conformal(void)
           dq[c] = qr[c] - ql[c];
         }
         double flux_lax[8], flux_up[8];
-        double smax_lax = gkyl_maxwell_frame_face_flux(
+        double smax_lax = frame_face_flux(
           GKYL_MAXWELL_FRAME_RP_LAX, 1.0, 1.0, chi, gam, &frames[n], ql, qr, flux_lax
         );
-        double smax_up = gkyl_maxwell_frame_face_flux(
+        double smax_up = frame_face_flux(
           GKYL_MAXWELL_FRAME_RP_ROE, 1.0, 1.0, chi, gam, &frames[n], ql, qr, flux_up
         );
         double a = geo.lapse[n] / s[n];
@@ -913,12 +935,8 @@ test_gr_upwind_conformal(void)
         }
 
         // Equal states.
-        gkyl_maxwell_frame_face_flux(
-          GKYL_MAXWELL_FRAME_RP_LAX, 1.0, 1.0, chi, gam, &frames[n], ql, ql, flux_lax
-        );
-        gkyl_maxwell_frame_face_flux(
-          GKYL_MAXWELL_FRAME_RP_ROE, 1.0, 1.0, chi, gam, &frames[n], ql, ql, flux_up
-        );
+        frame_face_flux(GKYL_MAXWELL_FRAME_RP_LAX, 1.0, 1.0, chi, gam, &frames[n], ql, ql, flux_lax);
+        frame_face_flux(GKYL_MAXWELL_FRAME_RP_ROE, 1.0, 1.0, chi, gam, &frames[n], ql, ql, flux_up);
         for (int c = 0; c < 8; ++c) {
           TEST_CHECK(fabs(flux_up[c] - flux_lax[c]) < 1.0e-14 * fmax(1.0, fabs(flux_lax[c])));
         }

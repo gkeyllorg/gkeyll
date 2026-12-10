@@ -200,7 +200,7 @@ test_maxwell_extra_waves_lax()
     .c = c,
     .e_fact = 1.0,
     .b_fact = 1.0,
-    .rp_type = WV_MAXWELL_RP_LAX,
+    .rp_type = GKYL_MAXWELL_FRAME_RP_LAX,
     .use_gpu = false,
   });
 

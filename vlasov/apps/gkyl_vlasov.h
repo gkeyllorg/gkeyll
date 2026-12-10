@@ -8,6 +8,7 @@
 #include <gkyl_wv_eqn.h>
 #include <gkyl_fem_poisson_bctype.h>
 #include <gkyl_gr_spacetime.h>
+#include <gkyl_maxwell_frame.h>
 #include <gkyl_vlasov_comms.h>
 #include <gkyl_mom_type.h>
 #include <gkyl_vlasov_triad_geom.h>
@@ -717,14 +718,15 @@ struct gkyl_vlasov_field {
   // no damping). The damping is an explicit source of the transport step, and the step is bounded
   // with it.
   double mgnErrorDampFactor;
-  // Upwind penalty of the interface fluxes of the Maxwell solver (E_B): the flux is the average of
-  // the fluxes of the two cells minus upwind_tau times half the jump of the characteristic waves,
-  // weighted by the magnitudes of their speeds (0, the default: central fluxes; 1: upwind fluxes).
+  // Riemann solver of the interface fluxes of the Maxwell solver, in the orthonormal frame of each
+  // face (off the theta poles of a GR field): the Roe flux, the average of the fluxes of the two
+  // cells minus upwind_tau times half the jump of the characteristic waves weighted by the
+  // magnitudes of their speeds, or the Lax flux with the largest speed of the face.
+  // GKYL_MAXWELL_FRAME_RP_DEFAULT (0) is the Roe flux for E_B and the Lax flux for GR_D_B.
+  enum gkyl_maxwell_frame_rp rp_type;
+  // Upwind penalty of the Roe flux (0, the default: central fluxes; 1: upwind fluxes, the flux of
+  // the exact solution of the Riemann problem).
   double upwind_tau;
-  // Interface flux of the GR Maxwell solver (GR_D_B) through the faces off the theta poles, in the
-  // orthonormal frame of each face: the Lax flux (false, the default) or the upwind flux, the flux
-  // of the exact solution of the Riemann problem (true).
-  bool gr_upwind;
   double K_phi, K_psi; // Geometric source coefficients for electric/magnetic cleaning fields.
 
   void *ctx; // Context for initial condition init function for Vlasov-Maxwell.

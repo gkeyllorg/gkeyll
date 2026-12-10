@@ -214,8 +214,8 @@ dg_calc_em_vars_set_cu_dev_ptrs(
 gkyl_dg_calc_em_vars *
 gkyl_dg_calc_em_vars_cu_dev_new(
   const struct gkyl_rect_grid *conf_grid, const struct gkyl_basis *cbasis,
-  const struct gkyl_range *mem_range, const struct gkyl_wv_eqn *wv_eqn,
-  const struct gkyl_wave_geom *wg, double limiter_fac, bool is_ExB
+  const struct gkyl_range *mem_range, double c, const struct gkyl_array *center_frame,
+  double limiter_fac, bool is_ExB
 )
 {
   struct gkyl_dg_calc_em_vars *up =
@@ -230,13 +230,10 @@ gkyl_dg_calc_em_vars_cu_dev_new(
   up->poly_order = poly_order;
   up->mem_range = *mem_range;
 
-  // acquire pointer to wave equation object
-  struct gkyl_wv_eqn *eqn = gkyl_wv_eqn_acquire(wv_eqn);
-  up->wv_eqn = eqn->on_dev; // this is so the memcpy below has eqn on_dev
-
-  // acquire pointer to wave equation object
-  struct gkyl_wave_geom *geom = gkyl_wave_geom_acquire(wg);
-  up->geom = geom->on_dev; // this is so the memcpy below has geom on_dev
+  up->c = c;
+  // The device copy of the updater holds the device frames; the host updater holds the array.
+  struct gkyl_array *center_frame_ho = center_frame ? gkyl_array_acquire(center_frame) : 0;
+  up->center_frame = center_frame_ho ? center_frame_ho->on_dev : 0;
 
   if (is_ExB) {
     up->Ncomp = 3;
@@ -277,8 +274,7 @@ gkyl_dg_calc_em_vars_cu_dev_new(
   // set parent on_dev pointer
   up->on_dev = up_cu;
 
-  up->wv_eqn = eqn; // updater should store host pointer
-  up->geom = geom;
+  up->center_frame = center_frame_ho;
 
   return up;
 }

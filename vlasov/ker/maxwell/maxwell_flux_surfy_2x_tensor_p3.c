@@ -1,15 +1,15 @@
 #include <gkyl_maxwell_kernels.h> 
 GKYL_CU_DH double maxwell_flux_surfy_2x_tensor_p3(const gkyl_maxwell_inp *meq, const double *dx,
-    const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame,
-    int frame_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux) 
+    const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_maxwell_frame_face *face,
+    int face_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux) 
 { 
   // meq:           Riemann solver (rp_type), fraction tau of the Roe dissipation, speed of
   //                light c and correction speeds chi, gamma (in units of c).
   // dx[NDIM]:      Cell spacing.
   // jacob_pos_l/r: Position-map Jacobian of the cells left/right of the interface.
-  // frame:         Frames of the interface: node i (of 4 surface Gauss-Legendre nodes) takes
-  //                frame[i*frame_stride].
-  // frame_stride:  1 for a frame per node, 0 for one frame of all nodes.
+  // face:          Prepared faces of the interface: node i (of 4 surface Gauss-Legendre nodes)
+  //                takes face[i*face_stride].
+  // face_stride:   1 for a face per node, 0 for one face of all nodes.
   // em_l/r:        [Ex, Ey, Ez, Bx, By, Bz, phi, psi] times the Jacobian, in the cells left/right
   //                of the interface.
   // flux:          Output surface expansion of the numerical flux, along the coordinate
@@ -109,8 +109,8 @@ GKYL_CU_DH double maxwell_flux_surfy_2x_tensor_p3(const gkyl_maxwell_inp *meq, c
   double smax = 0.0; 
   for (int i = 0; i < 4; ++i) { 
     double fhat[8]; 
-    double s = gkyl_maxwell_frame_face_flux(meq->rp_type, meq->tau, meq->c, meq->chi, meq->gamma, 
-      &frame[i*frame_stride], &q_l[8*i], &q_r[8*i], fhat); 
+    double s = gkyl_maxwell_frame_face_flux(meq->rp_type, meq->tau, meq->c, &face[i*face_stride], 
+      &q_l[8*i], &q_r[8*i], fhat); 
     smax = fmax(smax, s); 
     for (int k = 0; k < 8; ++k) { 
       flux_n[k*4 + i] = fhat[k]; 

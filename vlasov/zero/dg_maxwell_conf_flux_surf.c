@@ -33,6 +33,26 @@ maxwell_conf_flux_surf_num_surf_basis(const struct gkyl_basis *conf_basis)
   return surf_basis.num_basis;
 }
 
+struct gkyl_array *
+maxwell_conf_flux_surf_faces_new(const struct gkyl_dg_maxwell_conf_flux_surf_inp *inp)
+{
+  const struct gkyl_array *frames = inp->records->face;
+  int num_rec = inp->conf_basis->ndim * inp->records->num_face_rec;
+  size_t esz = num_rec * sizeof(struct gkyl_maxwell_frame_face);
+  if (inp->use_gpu) {
+    struct gkyl_array *faces = gkyl_array_cu_dev_new(GKYL_USER, esz, frames->size);
+    maxwell_conf_flux_surf_prepare_faces_cu(inp->chi, inp->gamma, num_rec, frames, faces);
+    return faces;
+  }
+  struct gkyl_array *faces = gkyl_array_new(GKYL_USER, esz, frames->size);
+  for (long loc = 0; loc < frames->size; ++loc) {
+    for (int r = 0; r < num_rec; ++r) {
+      maxwell_conf_flux_surf_prepare_face(inp->chi, inp->gamma, frames, faces, loc, r);
+    }
+  }
+  return faces;
+}
+
 int
 gkyl_dg_maxwell_conf_flux_surf_num_comp(const struct gkyl_basis *conf_basis)
 {
@@ -170,7 +190,7 @@ gkyl_dg_maxwell_conf_flux_surf_inew(const struct gkyl_dg_maxwell_conf_flux_surf_
   up->use_gpu = false;
   maxwell_conf_flux_surf_set_kernels(up, inp->conf_basis->b_type, inp->conf_basis->poly_order);
 
-  up->face = gkyl_array_acquire(inp->records->face);
+  up->face = maxwell_conf_flux_surf_faces_new(inp);
   up->jacob_pos = gkyl_array_acquire(inp->jacob_pos);
   up->held = inp->held ? gkyl_array_acquire(inp->held) : 0;
 
@@ -222,7 +242,7 @@ gkyl_dg_maxwell_conf_flux_surf_advance(
         long loc_l = gkyl_range_idx(conf_range, idx_l);
         rate_c[dir] = up->flux_surf[dir](
           &up->params, up->dx, gkyl_array_cfetch(up->jacob_pos, loc_l), jacob_c,
-          maxwell_conf_flux_surf_frames(up, dir, loc), up->stride, gkyl_array_cfetch(em, loc_l),
+          maxwell_conf_flux_surf_faces(up, dir, loc), up->stride, gkyl_array_cfetch(em, loc_l),
           em_c, &flux_c[dir * num_comp_dir]
         );
       }
@@ -242,7 +262,7 @@ gkyl_dg_maxwell_conf_flux_surf_advance(
         } else {
           rate_r[dir] = up->flux_surf[dir](
             &up->params, up->dx, jacob_c, gkyl_array_cfetch(up->jacob_pos, loc_r),
-            maxwell_conf_flux_surf_frames(up, dir, loc_r), up->stride, em_c,
+            maxwell_conf_flux_surf_faces(up, dir, loc_r), up->stride, em_c,
             gkyl_array_cfetch(em, loc_r), &flux_r[dir * num_comp_dir]
           );
         }
@@ -316,6 +336,15 @@ gkyl_dg_maxwell_conf_flux_surf_release(struct gkyl_dg_maxwell_conf_flux_surf *up
 }
 
 #ifndef GKYL_HAVE_CUDA
+
+void
+maxwell_conf_flux_surf_prepare_faces_cu(
+  double e_fact, double b_fact, int num_rec, const struct gkyl_array *frames,
+  struct gkyl_array *faces
+)
+{
+  assert(false);
+}
 
 struct gkyl_dg_maxwell_conf_flux_surf *
 gkyl_dg_maxwell_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_maxwell_conf_flux_surf_inp *inp)

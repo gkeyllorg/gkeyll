@@ -51,7 +51,7 @@ gkyl_dg_maxwell_conf_flux_surf_advance_cu_kernel(
         long loc_l = gkyl_range_idx(&conf_range, idx_l);
         rate_c[dir] = up->flux_surf[dir](
           &up->params, up->dx, (const double *)gkyl_array_cfetch(up->jacob_pos, loc_l), jacob_c,
-          maxwell_conf_flux_surf_frames(up, dir, loc), up->stride,
+          maxwell_conf_flux_surf_faces(up, dir, loc), up->stride,
           (const double *)gkyl_array_cfetch(em, loc_l), em_c, &flux_c[dir * num_comp_dir]
         );
       }
@@ -73,7 +73,7 @@ gkyl_dg_maxwell_conf_flux_surf_advance_cu_kernel(
         } else {
           rate_r[dir] = up->flux_surf[dir](
             &up->params, up->dx, jacob_c, (const double *)gkyl_array_cfetch(up->jacob_pos, loc_r),
-            maxwell_conf_flux_surf_frames(up, dir, loc_r), up->stride, em_c,
+            maxwell_conf_flux_surf_faces(up, dir, loc_r), up->stride, em_c,
             (const double *)gkyl_array_cfetch(em, loc_r), &flux_r[dir * num_comp_dir]
           );
         }
@@ -163,6 +163,35 @@ gkyl_dg_maxwell_conf_flux_surf_relax_held_cu(
   }
 }
 
+// Prepare the faces of the Maxwell solve: one thread per record.
+__global__ static void
+maxwell_conf_flux_surf_prepare_faces_cu_kernel(
+  double e_fact, double b_fact, int num_rec, const struct gkyl_array *frames,
+  struct gkyl_array *faces
+)
+{
+  unsigned long num = frames->size * num_rec;
+  for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < num;
+       linc += gridDim.x * blockDim.x) {
+    maxwell_conf_flux_surf_prepare_face(
+      e_fact, b_fact, frames, faces, (long)(linc / num_rec), (int)(linc % num_rec)
+    );
+  }
+}
+
+void
+maxwell_conf_flux_surf_prepare_faces_cu(
+  double e_fact, double b_fact, int num_rec, const struct gkyl_array *frames,
+  struct gkyl_array *faces
+)
+{
+  int nthreads = GKYL_DEFAULT_NUM_THREADS;
+  int nblocks = gkyl_int_div_up(frames->size * num_rec, nthreads);
+  maxwell_conf_flux_surf_prepare_faces_cu_kernel<<<nblocks, nthreads>>>(
+    e_fact, b_fact, num_rec, frames->on_dev, faces->on_dev
+  );
+}
+
 // CUDA kernel to set the device pointers of the flux kernels.
 // Doing function pointer stuff in here avoids troublesome cudaMemcpyFromSymbol
 __global__ static void
@@ -184,7 +213,7 @@ gkyl_dg_maxwell_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_maxwell_conf_flu
   up->use_gpu = true;
 
   // Acquired objects and arrays (device pointers in the device struct).
-  struct gkyl_array *face_ho = gkyl_array_acquire(inp->records->face);
+  struct gkyl_array *face_ho = maxwell_conf_flux_surf_faces_new(inp);
   struct gkyl_array *jacob_pos_ho = gkyl_array_acquire(inp->jacob_pos);
   struct gkyl_array *held_ho = inp->held ? gkyl_array_acquire(inp->held) : 0;
   up->face = face_ho->on_dev;

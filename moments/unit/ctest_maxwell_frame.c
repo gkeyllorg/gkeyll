@@ -25,6 +25,21 @@ levi_civita(int i, int j, int k)
   return 0.5 * (i - j) * (j - k) * (k - i);
 }
 
+// Face flux of gkyl_maxwell_frame_face_flux through a face of the frame given, prepared with the
+// correction speeds e_fact and b_fact.
+static double
+frame_face_flux(
+  enum gkyl_maxwell_frame_rp rp_type, double tau, double c, double e_fact, double b_fact,
+  const struct gkyl_gr_face_frame *frame, const double *ql, const double *qr, double *flux
+)
+{
+  struct gkyl_maxwell_frame_face face;
+  gkyl_maxwell_frame_face_init(
+    e_fact, b_fact, frame->norm, frame->tau1, frame->tau2, frame->lenr, frame->shift, &face
+  );
+  return gkyl_maxwell_frame_face_flux(rp_type, tau, c, &face, ql, qr, flux);
+}
+
 static double
 rand_unit(void)
 {
@@ -352,6 +367,13 @@ rand_state(double c, double *q)
   }
 }
 
+// Scale of component i of a state of rand_state: 1 for E and psi, 1/c for B and phi.
+static double
+comp_scale(double c, int i)
+{
+  return (i >= 3 && i < 7) ? 1.0 / c : 1.0;
+}
+
 // Face flux of flat space with the speed of light c, in the frames of the three faces of a
 // Cartesian cell, against the Cartesian flux (gkyl_maxwell_flux) with the Roe fluctuations of the
 // finite-volume Maxwell equation object (Roe flux) or the largest speed c max(1, e_fact, b_fact)
@@ -403,9 +425,7 @@ check_flat(double c, double e_fact, double b_fact)
             ref_loc[i] = 0.5 * (fl[i] + fr[i]) - 0.5 * diss;
           }
           gkyl_maxwell_frame_rot_to_global(frame.tau1, frame.tau2, frame.norm, ref_loc, ref);
-          double smax = gkyl_maxwell_frame_face_flux(
-            rp_type, taus[it], c, e_fact, b_fact, &frame, ql, qr, flux
-          );
+          double smax = frame_face_flux(rp_type, taus[it], c, e_fact, b_fact, &frame, ql, qr, flux);
           TEST_CHECK(fabs(smax - smax_ref) <= 1.0e-15 * smax_ref);
           for (int i = 0; i < 8; ++i) {
             // Every term of row i is of the size of smax times the state in row i.
@@ -481,16 +501,16 @@ check_characteristics(double c, const double metric[3][3])
       }
 
       double f_ql[8], f_qr_r[8], f_qr_l[8];
-      gkyl_maxwell_frame_face_flux(roe, 1.0, c, e_fact, b_fact, &frame, ql, ql, f_ql);
-      gkyl_maxwell_frame_face_flux(roe, 1.0, c, e_fact, b_fact, &frame, qr_r, qr_r, f_qr_r);
-      gkyl_maxwell_frame_face_flux(roe, 1.0, c, e_fact, b_fact, &frame, qr_l, qr_l, f_qr_l);
+      frame_face_flux(roe, 1.0, c, e_fact, b_fact, &frame, ql, ql, f_ql);
+      frame_face_flux(roe, 1.0, c, e_fact, b_fact, &frame, qr_r, qr_r, f_qr_r);
+      frame_face_flux(roe, 1.0, c, e_fact, b_fact, &frame, qr_l, qr_l, f_qr_l);
 
       double flux_r[8], flux_l[8], flux0[8], flux1[8], flux_t[8];
-      gkyl_maxwell_frame_face_flux(roe, 1.0, c, e_fact, b_fact, &frame, ql, qr_r, flux_r);
-      gkyl_maxwell_frame_face_flux(roe, 1.0, c, e_fact, b_fact, &frame, ql, qr_l, flux_l);
-      gkyl_maxwell_frame_face_flux(roe, 0.0, c, e_fact, b_fact, &frame, ql, qr_r, flux0);
-      gkyl_maxwell_frame_face_flux(roe, 1.0, c, e_fact, b_fact, &frame, ql, qr_r, flux1);
-      gkyl_maxwell_frame_face_flux(roe, 0.37, c, e_fact, b_fact, &frame, ql, qr_r, flux_t);
+      frame_face_flux(roe, 1.0, c, e_fact, b_fact, &frame, ql, qr_r, flux_r);
+      frame_face_flux(roe, 1.0, c, e_fact, b_fact, &frame, ql, qr_l, flux_l);
+      frame_face_flux(roe, 0.0, c, e_fact, b_fact, &frame, ql, qr_r, flux0);
+      frame_face_flux(roe, 1.0, c, e_fact, b_fact, &frame, ql, qr_r, flux1);
+      frame_face_flux(roe, 0.37, c, e_fact, b_fact, &frame, ql, qr_r, flux_t);
       for (int i = 0; i < 8; ++i) {
         double scale = fabs(f_ql[i]) + fabs(f_qr_r[i]) + fabs(f_qr_l[i]);
         TEST_CHECK(fabs(flux_r[i] - f_ql[i]) <= 1.0e-13 * scale);
@@ -521,6 +541,90 @@ test_characteristics(void)
     check_characteristics(cs[k], cylindrical);
     check_characteristics(cs[k], spherical);
     check_characteristics(cs[k], skewed);
+  }
+}
+
+// Characteristic decomposition with the speed of light c, in a frame with lenr, normal shift b_n
+// and correction speeds c_phi, c_psi (no transverse shift): the amplitudes give back the jump;
+// the six waves sum to the jump, and with their speeds to the jump of the flux; the Lax waves sum
+// to the jump and, with the speeds -+smax, to the jump of the flux; with c = 1 the Roe flux is
+// the mean flux minus half the sum of |s| times the waves, for every tau.
+static void
+check_decomposition(double c)
+{
+  srand(3);
+  for (int trial = 0; trial < 20; ++trial) {
+    double lenr = 0.5 + rand_unit() * rand_unit(), b_n = 0.4 * rand_unit();
+    double shift[3] = {b_n, 0.0, 0.0};
+    double c_phi = fabs(rand_unit()), c_psi = fabs(rand_unit());
+    double ql[8], qr[8], dq[8];
+    rand_state(c, ql);
+    rand_state(c, qr);
+    for (int i = 0; i < 8; ++i) {
+      dq[i] = qr[i] - ql[i];
+    }
+    double amp[8], back[8];
+    gkyl_maxwell_frame_char_amp(c, dq, amp);
+    gkyl_maxwell_frame_char_recomp(c, amp, back);
+    for (int i = 0; i < 8; ++i) {
+      TEST_CHECK(fabs(back[i] - dq[i]) <= 1.0e-14 * comp_scale(c, i));
+      TEST_MSG("c %g trial %d comp %d: %.16e %.16e", c, trial, i, back[i], dq[i]);
+    }
+
+    double waves[6 * 8], fl[8], fr[8];
+    gkyl_maxwell_frame_waves(c, dq, waves);
+    gkyl_maxwell_frame_flux_c(c, lenr, shift, c_phi, c_psi, ql, fl);
+    gkyl_maxwell_frame_flux_c(c, lenr, shift, c_phi, c_psi, qr, fr);
+    const double s[6] = {-c * c_psi, c * c_psi,         -c * c_phi,
+                         c * c_phi,  c * (-lenr - b_n), c * (lenr - b_n)};
+    for (int i = 0; i < 8; ++i) {
+      double sum = 0.0, sum_s = 0.0;
+      for (int k = 0; k < 6; ++k) {
+        sum += waves[8 * k + i];
+        sum_s += s[k] * waves[8 * k + i];
+      }
+      double df = fr[i] - fl[i];
+      TEST_CHECK(fabs(sum - dq[i]) <= 1.0e-14 * comp_scale(c, i));
+      TEST_CHECK(fabs(sum_s - df) <= 1.0e-14 * c * (fabs(fl[i]) + fabs(fr[i]) + 1.0 / c));
+      TEST_MSG("c %g trial %d comp %d: sum s W %.16e, dF %.16e", c, trial, i, sum_s, df);
+    }
+
+    double smax = c * gkyl_maxwell_frame_max_speed(lenr, shift, c_phi, c_psi), lax[16];
+    gkyl_maxwell_frame_lax_waves(ql, qr, fl, fr, smax, lax);
+    for (int i = 0; i < 8; ++i) {
+      double df = fr[i] - fl[i];
+      TEST_CHECK(fabs(lax[i] + lax[8 + i] - dq[i]) <= 1.0e-14 * comp_scale(c, i));
+      TEST_CHECK(
+        fabs(smax * (lax[8 + i] - lax[i]) - df) <= 1.0e-14 * (fabs(fl[i]) + fabs(fr[i]) + smax)
+      );
+    }
+
+    if (c == 1.0) {
+      const double taus[3] = {0.0, 0.37, 1.0};
+      for (int it = 0; it < 3; ++it) {
+        double roe[8];
+        gkyl_maxwell_frame_roe_flux(lenr, shift, c_phi, c_psi, taus[it], ql, qr, roe);
+        for (int i = 0; i < 8; ++i) {
+          double ref = 0.5 * (fl[i] + fr[i]);
+          for (int k = 0; k < 6; ++k) {
+            ref -= 0.5 * taus[it] * fabs(s[k]) * waves[8 * k + i];
+          }
+          TEST_CHECK(fabs(roe[i] - ref) <= 1.0e-14 * (fabs(fl[i]) + fabs(fr[i]) + 1.0));
+          TEST_MSG(
+            "tau %g trial %d comp %d: Roe %.16e, from waves %.16e", taus[it], trial, i, roe[i], ref
+          );
+        }
+      }
+    }
+  }
+}
+
+void
+test_decomposition(void)
+{
+  const double cs[3] = {1.0, 2.0, GKYL_SPEED_OF_LIGHT};
+  for (int k = 0; k < 3; ++k) {
+    check_decomposition(cs[k]);
   }
 }
 
@@ -580,9 +684,7 @@ check_node_flux(
         coord_flux(&mp, dir, e_fact, b_fact, q_s, ref_s);
         struct gkyl_gr_face_frame frame;
         face_frame(&mp, cell_geom, dir, &frame);
-        gkyl_maxwell_frame_face_flux(
-          GKYL_MAXWELL_FRAME_RP_LAX, 0.0, c, e_fact, b_fact, &frame, q, q, face
-        );
+        frame_face_flux(GKYL_MAXWELL_FRAME_RP_LAX, 0.0, c, e_fact, b_fact, &frame, q, q, face);
         for (int i = 0; i < 8; ++i) {
           // Every term of row i is of the size of c/s_i times the scaled state.
           double scale = c / s[i] * norm_s;
@@ -634,6 +736,7 @@ TEST_LIST = {
   {"kerr", test_kerr},
   {"flat", test_flat},
   {"characteristics", test_characteristics},
+  {"decomposition", test_decomposition},
   {"node_flux", test_node_flux},
   {NULL, NULL}
 };

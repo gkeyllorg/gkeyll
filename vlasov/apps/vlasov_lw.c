@@ -80,6 +80,14 @@ static const struct gkyl_str_int_pair field_type[] = {
   {0, 0}
 };
 
+// Riemann solver of the Maxwell field -> enum map.
+static const struct gkyl_str_int_pair maxwell_rp_type[] = {
+  {"Default", GKYL_MAXWELL_FRAME_RP_DEFAULT},
+  {"Roe", GKYL_MAXWELL_FRAME_RP_ROE},
+  {"Lax", GKYL_MAXWELL_FRAME_RP_LAX},
+  {0, 0}
+};
+
 // Triad preset geometry type -> enum map.
 static const struct gkyl_str_int_pair triad_geom_type[] = {
   {"None", GKYL_TRIAD_NONE},
@@ -148,6 +156,12 @@ void
 gkyl_register_vlasov_field_types(lua_State *L)
 {
   register_types(L, field_type, "FieldModel");
+}
+
+void
+gkyl_register_vlasov_maxwell_rp_types(lua_State *L)
+{
+  register_types(L, maxwell_rp_type, "MaxwellRP");
 }
 
 void
@@ -2889,7 +2903,7 @@ vlasov_field_lw_new(lua_State *L)
   vm_field.mgnErrorSpeedFactor = glua_tbl_get_number(L, "mgnErrorSpeedFactor", 0.0);
   vm_field.mgnErrorDampFactor = glua_tbl_get_number(L, "mgnErrorDampFactor", 0.0);
   vm_field.upwind_tau = glua_tbl_get_number(L, "upwindTau", 0.0);
-  vm_field.gr_upwind = glua_tbl_get_bool(L, "grUpwind", false);
+  vm_field.rp_type = glua_tbl_get_integer(L, "rpType", GKYL_MAXWELL_FRAME_RP_DEFAULT);
   vm_field.bc_open_relax_time = glua_tbl_get_number(L, "bcOpenRelaxTime", 0.0);
   vm_field.K_phi = glua_tbl_get_number(L, "K_phi", 0.0);
   vm_field.K_psi = glua_tbl_get_number(L, "K_psi", 0.0);
@@ -5809,6 +5823,7 @@ gkyl_vlasov_lw_openlibs(lua_State *L)
   gkyl_register_vlasov_projection_types(L);
   gkyl_register_vlasov_model_types(L);
   gkyl_register_vlasov_field_types(L);
+  gkyl_register_vlasov_maxwell_rp_types(L);
   gkyl_register_vlasov_triad_geom_types(L);
   gkyl_register_vlasov_collision_types(L);
   gkyl_register_vlasov_source_types(L);

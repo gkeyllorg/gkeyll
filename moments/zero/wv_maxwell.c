@@ -74,7 +74,7 @@ gkyl_wv_maxwell_new(double c, double e_fact, double b_fact, bool use_gpu)
     .c = c,
     .e_fact = e_fact,
     .b_fact = b_fact,
-    .rp_type = WV_MAXWELL_RP_ROE,
+    .rp_type = GKYL_MAXWELL_FRAME_RP_ROE,
     .use_gpu = use_gpu,
   });
 }
@@ -92,11 +92,13 @@ gkyl_wv_maxwell_inew(const struct gkyl_wv_maxwell_inp *inp)
   maxwell->e_fact = inp->e_fact;
   maxwell->b_fact = inp->b_fact;
 
-  if (inp->rp_type == WV_MAXWELL_RP_ROE) {
+  enum gkyl_maxwell_frame_rp rp_type =
+    inp->rp_type == GKYL_MAXWELL_FRAME_RP_DEFAULT ? GKYL_MAXWELL_FRAME_RP_ROE : inp->rp_type;
+  if (rp_type == GKYL_MAXWELL_FRAME_RP_ROE) {
     maxwell->eqn.num_waves = 6;
     maxwell->eqn.waves_func = wave;
     maxwell->eqn.qfluct_func = qfluct;
-  } else if (inp->rp_type == WV_MAXWELL_RP_LAX) {
+  } else if (rp_type == GKYL_MAXWELL_FRAME_RP_LAX) {
     maxwell->eqn.num_waves = 2;
     maxwell->eqn.waves_func = wave_lax_l;
     maxwell->eqn.qfluct_func = qfluct_lax_l;
@@ -150,23 +152,19 @@ gkyl_wv_maxwell_inew(const struct gkyl_wv_maxwell_inp *inp)
 }
 
 // Ghost state of an absorbing boundary whose outward normal is s x (s = -1 lower, +1 upper edge),
-// in local coordinates: each pair keeps the characteristic of the skin cell that travels along s x.
+// in local coordinates: the characteristic amplitudes of the skin cell (gkyl_maxwell_frame_char_amp)
+// that travel along s x, and none of the others.
 static void
 maxwell_absorb(double c, double s, const double *skin, double *GKYL_RESTRICT ghost)
 {
-  double w_ey = skin[1] + s * c * skin[5]; // E_y + s c B_z
-  double w_ez = skin[2] - s * c * skin[4]; // E_z - s c B_y
-  double w_ex = skin[0] + s * c * skin[6]; // E_x + s c phi
-  double w_bx = skin[7] + s * c * skin[3]; // psi + s c B_x
-
-  ghost[0] = 0.5 * w_ex;
-  ghost[1] = 0.5 * w_ey;
-  ghost[2] = 0.5 * w_ez;
-  ghost[3] = 0.5 * s * w_bx / c;
-  ghost[4] = -0.5 * s * w_ez / c;
-  ghost[5] = 0.5 * s * w_ey / c;
-  ghost[6] = 0.5 * s * w_ex / c;
-  ghost[7] = 0.5 * w_bx;
+  // Direction of travel of each amplitude along x.
+  const double dir[8] = {-1.0, 1.0, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0};
+  double amp[8];
+  gkyl_maxwell_frame_char_amp(c, skin, amp);
+  for (int k = 0; k < 8; ++k) {
+    amp[k] = dir[k] * s > 0.0 ? amp[k] : 0.0;
+  }
+  gkyl_maxwell_frame_char_recomp(c, amp, ghost);
 }
 
 void

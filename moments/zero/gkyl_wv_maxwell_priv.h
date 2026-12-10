@@ -36,6 +36,7 @@
 
 #include <math.h>
 #include <gkyl_array.h>
+#include <gkyl_maxwell_frame.h>
 #include <gkyl_wv_embed_geo.h>
 #include <gkyl_wv_eqn.h>
 #include <gkyl_eqn_type.h>
@@ -71,7 +72,8 @@ void gkyl_wv_maxwell_free(const struct gkyl_ref_count *ref);
 GKYL_CU_DH static inline double
 gkyl_maxwell_max_abs_speed(double c, double e_fact, double b_fact, const double *q)
 {
-  return fmax(fmax(fabs((c * e_fact)), fabs(c)), fabs((b_fact * c)));
+  const double shift[3] = {0.0, 0.0, 0.0};
+  return c * gkyl_maxwell_frame_max_speed(1.0, shift, e_fact, b_fact);
 }
 
 /**
@@ -86,14 +88,8 @@ gkyl_maxwell_max_abs_speed(double c, double e_fact, double b_fact, const double 
 GKYL_CU_DH static inline void
 gkyl_maxwell_flux(double c, double e_fact, double b_fact, const double *q, double *flux)
 {
-  flux[0] = (e_fact * ((c * c) * q[6]));
-  flux[1] = ((c * c) * q[5]);
-  flux[2] = (-1.0 * ((c * c) * q[4]));
-  flux[3] = (b_fact * q[7]);
-  flux[4] = (-1.0 * q[2]);
-  flux[5] = q[1];
-  flux[6] = (e_fact * q[0]);
-  flux[7] = (b_fact * ((c * c) * q[3]));
+  const double shift[3] = {0.0, 0.0, 0.0};
+  gkyl_maxwell_frame_flux_c(c, 1.0, shift, e_fact, b_fact, q, flux);
 }
 
 /**
@@ -230,19 +226,8 @@ rot_to_local(
   const double *GKYL_RESTRICT qglobal, double *GKYL_RESTRICT qlocal
 )
 {
-  // Rotate electric field vector to local coordinates.
-  qlocal[0] = (qglobal[0] * norm[0]) + (qglobal[1] * norm[1]) + (qglobal[2] * norm[2]);
-  qlocal[1] = (qglobal[0] * tau1[0]) + (qglobal[1] * tau1[1]) + (qglobal[2] * tau1[2]);
-  qlocal[2] = (qglobal[0] * tau2[0]) + (qglobal[1] * tau2[1]) + (qglobal[2] * tau2[2]);
-
-  // Rotate magnetic field vector to local coordinates.
-  qlocal[3] = (qglobal[3] * norm[0]) + (qglobal[4] * norm[1]) + (qglobal[5] * norm[2]);
-  qlocal[4] = (qglobal[3] * tau1[0]) + (qglobal[4] * tau1[1]) + (qglobal[5] * tau1[2]);
-  qlocal[5] = (qglobal[3] * tau2[0]) + (qglobal[4] * tau2[1]) + (qglobal[5] * tau2[2]);
-
-  // Correction potentials are scalars (so remain unchanged).
-  qlocal[6] = qglobal[6];
-  qlocal[7] = qglobal[7];
+  // The frame is orthonormal: it is its own reciprocal triple.
+  gkyl_maxwell_frame_rot_to_local_recip(norm, tau1, tau2, qglobal, qlocal);
 }
 
 /**
@@ -261,19 +246,7 @@ rot_to_global(
   const double *GKYL_RESTRICT qlocal, double *GKYL_RESTRICT qglobal
 )
 {
-  // Rotate electric field vector to global coordinates.
-  qglobal[0] = (qlocal[0] * norm[0]) + (qlocal[1] * tau1[0]) + (qlocal[2] * tau2[0]);
-  qglobal[1] = (qlocal[0] * norm[1]) + (qlocal[1] * tau1[1]) + (qlocal[2] * tau2[1]);
-  qglobal[2] = (qlocal[0] * norm[2]) + (qlocal[1] * tau1[2]) + (qlocal[2] * tau2[2]);
-
-  // Rotate magnetic field vector to global coordinates.
-  qglobal[3] = (qlocal[3] * norm[0]) + (qlocal[4] * tau1[0]) + (qlocal[5] * tau2[0]);
-  qglobal[4] = (qlocal[3] * norm[1]) + (qlocal[4] * tau1[1]) + (qlocal[5] * tau2[1]);
-  qglobal[5] = (qlocal[3] * norm[2]) + (qlocal[4] * tau1[2]) + (qlocal[5] * tau2[2]);
-
-  // Correction potentials are scalars (so remain unchanged).
-  qglobal[6] = qlocal[6];
-  qglobal[7] = qlocal[7];
+  gkyl_maxwell_frame_rot_to_global(tau1, tau2, norm, qlocal, qglobal);
 }
 
 /**
@@ -303,30 +276,9 @@ wave_lax(
   double amax = fmax(sl, sr);
 
   double fl[8], fr[8];
-
-  fl[0] = (e_fact * ((c * c) * ql[6]));
-  fl[1] = ((c * c) * ql[5]);
-  fl[2] = (-1.0 * ((c * c) * ql[4]));
-  fl[3] = (b_fact * ql[7]);
-  fl[4] = (-1.0 * ql[2]);
-  fl[5] = ql[1];
-  fl[6] = (e_fact * ql[0]);
-  fl[7] = (b_fact * ((c * c) * ql[3]));
-
-  fr[0] = (e_fact * ((c * c) * qr[6]));
-  fr[1] = ((c * c) * qr[5]);
-  fr[2] = (-1.0 * ((c * c) * qr[4]));
-  fr[3] = (b_fact * qr[7]);
-  fr[4] = (-1.0 * qr[2]);
-  fr[5] = qr[1];
-  fr[6] = (e_fact * qr[0]);
-  fr[7] = (b_fact * ((c * c) * qr[3]));
-
-  double *w0 = &waves[0], *w1 = &waves[8];
-  for (int i = 0; i < 8; i++) {
-    w0[i] = 0.5 * ((qr[i] - ql[i]) - (fr[i] - fl[i]) / amax);
-    w1[i] = 0.5 * ((qr[i] - ql[i]) + (fr[i] - fl[i]) / amax);
-  }
+  gkyl_maxwell_flux(c, e_fact, b_fact, ql, fl);
+  gkyl_maxwell_flux(c, e_fact, b_fact, qr, fr);
+  gkyl_maxwell_frame_lax_waves(ql, qr, fl, fr, amax, waves);
 
   s[0] = -amax;
   s[1] = amax;
@@ -482,52 +434,12 @@ wave_roe(
   double e_fact = maxwell->e_fact; // Factor of speed of light for electric field correction.
   double b_fact = maxwell->b_fact; // Factor of speed of light for magnetic field correction.
 
-  double a1 = 0.5 * (delta[3] - ((1.0 / c) * delta[7]));
-  double a2 = 0.5 * (delta[3] + ((1.0 / c) * delta[7]));
-  double a3 = 0.5 * (delta[0] - (c * delta[6]));
-  double a4 = 0.5 * (delta[0] + (c * delta[6]));
-  double a5 = 0.5 * (delta[1] - (c * delta[5]));
-  double a6 = 0.5 * (delta[1] + (c * delta[5]));
-  double a7 = 0.5 * (delta[2] - (c * delta[4]));
-  double a8 = 0.5 * (delta[2] + (c * delta[4]));
-
-  double *w0 = &waves[0 * 8], *w1 = &waves[1 * 8], *w2 = &waves[2 * 8], *w3 = &waves[3 * 8],
-         *w4 = &waves[4 * 8], *w5 = &waves[5 * 8];
-  for (int i = 0; i < 8; i++) {
-    w0[i] = 0.0;
-    w1[i] = 0.0;
-    w2[i] = 0.0;
-    w3[i] = 0.0;
-    w4[i] = 0.0;
-    w5[i] = 0.0;
-  }
-
-  w0[3] = a1;
-  w0[7] = -c * a1;
+  gkyl_maxwell_frame_waves(c, delta, waves);
   s[0] = -c * b_fact;
-
-  w1[3] = a2;
-  w1[7] = c * a2;
   s[1] = c * b_fact;
-
-  w2[0] = a3;
-  w2[6] = -(1.0 / c) * a3;
   s[2] = -c * e_fact;
-
-  w3[0] = a4;
-  w3[6] = (1.0 / c) * a4;
   s[3] = c * e_fact;
-
-  w4[1] = a5;
-  w4[2] = a8;
-  w4[4] = (1.0 / c) * a8;
-  w4[5] = -(1.0 / c) * a5;
   s[4] = -c;
-
-  w5[1] = a6;
-  w5[2] = a7;
-  w5[4] = -(1.0 / c) * a7;
-  w5[5] = (1.0 / c) * a6;
   s[5] = c;
 
   return c;
@@ -650,24 +562,8 @@ flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, dou
   double b_fact = maxwell->b_fact; // Factor of speed of light for magnetic field correction.
 
   double fl[8], fr[8];
-
-  fl[0] = (e_fact * ((c * c) * ql[6]));
-  fl[1] = ((c * c) * ql[5]);
-  fl[2] = (-1.0 * ((c * c) * ql[4]));
-  fl[3] = (b_fact * ql[7]);
-  fl[4] = (-1.0 * ql[2]);
-  fl[5] = ql[1];
-  fl[6] = (e_fact * ql[0]);
-  fl[7] = (b_fact * ((c * c) * ql[3]));
-
-  fr[0] = (e_fact * ((c * c) * qr[6]));
-  fr[1] = ((c * c) * qr[5]);
-  fr[2] = (-1.0 * ((c * c) * qr[4]));
-  fr[3] = (b_fact * qr[7]);
-  fr[4] = (-1.0 * qr[2]);
-  fr[5] = qr[1];
-  fr[6] = (e_fact * qr[0]);
-  fr[7] = (b_fact * ((c * c) * qr[3]));
+  gkyl_maxwell_flux(c, e_fact, b_fact, ql, fl);
+  gkyl_maxwell_flux(c, e_fact, b_fact, qr, fr);
 
   for (int i = 0; i < 8; i++) {
     flux_jump[i] = fr[i] - fl[i];

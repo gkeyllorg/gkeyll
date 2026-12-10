@@ -263,9 +263,6 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
 
   struct gkyl_dg_eqn *eqn;
 
-  // Wave equation of Maxwell's equations: the Riemann solves of the face fluxes and the limiter.
-  struct gkyl_wv_eqn *maxwell = gkyl_wv_maxwell_new(c, ef, mf, app->use_gpu);
-
   // The Maxwell solve reads the geometry of a chart and a spacetime at its nodes; a mapping of
   // the configuration space (gkyl_vm.mapc2p) is not one of them.
   if (app->has_mapc2p) {
@@ -288,23 +285,26 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
   });
 
   // Face fluxes of the solve, stored on the lower face of each cell, and the CFL rates of the
-  // faces. The Riemann problem of each interface: for the standard Maxwell field the Roe flux with
-  // upwind_tau of the upwind penalty, for the GR field the Lax or the upwind flux (gr_upwind).
+  // faces. The Riemann problem of each interface: the Roe flux with upwind_tau of the upwind
+  // penalty or the Lax flux (rp_type; by default Roe for the standard Maxwell field and Lax for the
+  // GR field).
   // Absorbing and open edges are upwind fluxes with an exterior state, and the theta poles of the
   // GR field fluxes with the reflected field, on the ranks that own the edge (their ghost cells
   // are filled by the BC updaters below for the operations that read them).
   f->rate_surf = mkarr(app->use_gpu, app->cdim, app->local_ext.volume);
   gkyl_array_clear(f->rate_surf, 0.0);
-  enum gkyl_maxwell_frame_rp gr_rp_type = f->info.gr_upwind ? GKYL_MAXWELL_FRAME_RP_ROE :
-                                                              GKYL_MAXWELL_FRAME_RP_LAX;
+  enum gkyl_maxwell_frame_rp rp_type = f->info.rp_type;
+  if (rp_type == GKYL_MAXWELL_FRAME_RP_DEFAULT) {
+    rp_type = is_gr ? GKYL_MAXWELL_FRAME_RP_LAX : GKYL_MAXWELL_FRAME_RP_ROE;
+  }
   struct gkyl_dg_maxwell_conf_flux_surf_inp inp_flux = {
     .conf_grid = &app->grid,
     .conf_basis = &app->basis,
     .conf_range = &app->local,
     .records = f->records,
     .jacob_pos = app->pos_map->jacob_pos,
-    .rp_type = is_gr ? gr_rp_type : GKYL_MAXWELL_FRAME_RP_DEFAULT,
-    .tau = is_gr ? 1.0 : f->info.upwind_tau,
+    .rp_type = rp_type,
+    .tau = f->info.upwind_tau,
     .c = c,
     .chi = ef,
     .gamma = mf,
@@ -411,11 +411,34 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     );
   }
 
-  // Create updaters for limiting EM fields
+  // Create updaters for limiting EM fields, in the orthonormal frames of the cell centers: those
+  // of the spatial metric of a GR field, the triples of the faces otherwise.
+  struct gkyl_array *center_frame = 0;
+  if (f->limit_em) {
+    struct gkyl_array *center_frame_ho = 0;
+    if (is_gr) {
+      center_frame_ho = gkyl_array_acquire(app->vm_geom->gr_field_center_frame);
+    } else {
+      center_frame_ho = gkyl_array_new(
+        GKYL_USER, app->cdim * sizeof(struct gkyl_gr_face_frame), app->local_ext.volume
+      );
+      gkyl_dg_calc_em_vars_flat_center_frame(app->geom, &app->local_ext, app->cdim, center_frame_ho);
+    }
+    if (app->use_gpu) {
+      center_frame =
+        gkyl_array_cu_dev_new(GKYL_USER, center_frame_ho->esznc, center_frame_ho->size);
+      gkyl_array_copy(center_frame, center_frame_ho);
+    } else {
+      center_frame = gkyl_array_acquire(center_frame_ho);
+    }
+    gkyl_array_release(center_frame_ho);
+  }
   f->calc_em_vars = gkyl_dg_calc_em_vars_new(
-    &app->grid, &app->basis, &app->local_ext, maxwell, app->geom, limiter_fac, 0, app->use_gpu
+    &app->grid, &app->basis, &app->local_ext, c, center_frame, limiter_fac, 0, app->use_gpu
   );
-  gkyl_wv_eqn_release(maxwell);
+  if (center_frame) {
+    gkyl_array_release(center_frame);
+  }
 
   // determine which directions are not periodic
   int num_periodic_dir = app->num_periodic_dir, is_np[3] = {1, 1, 1};

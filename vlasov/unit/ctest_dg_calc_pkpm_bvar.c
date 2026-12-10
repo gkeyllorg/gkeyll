@@ -16,9 +16,7 @@
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_util.h>
-#include <gkyl_wave_geom.h>
 #include <gkyl_wv_eqn.h>
-#include <gkyl_wv_maxwell.h>
 #include <gkyl_wv_ten_moment.h>
 
 static struct gkyl_array *
@@ -108,10 +106,8 @@ test_bvar(int cdim)
 
   // Unit vector of gkyl_dg_calc_em_vars for a closeness check where it does not fall back to the
   // cell average of |B|^2.
-  struct gkyl_wv_eqn *maxwell = gkyl_wv_maxwell_new(1.0, 0.0, 0.0, false);
-  struct gkyl_wave_geom *geom = gkyl_wave_geom_new(&grid, &local_ext, 0, 0, false);
   struct gkyl_dg_calc_em_vars *em_vars =
-    gkyl_dg_calc_em_vars_new(&grid, &basis, &local_ext, maxwell, geom, 0.0, 0, false);
+    gkyl_dg_calc_em_vars_new(&grid, &basis, &local_ext, 1.0, NULL, 0.0, 0, false);
   int nsurf = nb / (poly_order + 1);
   struct gkyl_array *bvar_em_vars = mkarr(9 * nb, local_ext.volume);
   struct gkyl_array *bvar_surf_em_vars = mkarr(2 * cdim * 4 * nsurf, local_ext.volume);
@@ -178,8 +174,6 @@ test_bvar(int cdim)
   gkyl_array_release(bvar_surf_em_vars);
   gkyl_array_release(bvar_em_vars);
   gkyl_dg_calc_em_vars_release(em_vars);
-  gkyl_wave_geom_release(geom);
-  gkyl_wv_eqn_release(maxwell);
   gkyl_dg_calc_pkpm_bvar_release(up);
   gkyl_vlasov_position_map_release(pm);
   gkyl_array_release(bvar);

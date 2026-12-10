@@ -32,13 +32,8 @@
 // ** Proof of flux conservation (jump continuity, Ez and By components): ../proofs/finite_volume/proof_maxwell_1d_Ez_By_roe_flux_conservation.rkt **
 // ** Proof of flux conservation (jump continuity, Bx and psi components): ../proofs/finite_volume/proof_maxwell_1d_Bx_psi_roe_flux_conservation.rkt **
 
+#include <gkyl_maxwell_frame.h>
 #include <gkyl_wv_eqn.h>
-
-// Type of Riemann-solver to use:
-enum gkyl_wv_maxwell_rp {
-  WV_MAXWELL_RP_ROE = 0, // Default (Roe fluxes).
-  WV_MAXWELL_RP_LAX
-};
 
 // Input context, packaged as a struct.
 struct gkyl_wv_maxwell_inp {
@@ -47,7 +42,7 @@ struct gkyl_wv_maxwell_inp {
   double b_fact; // Factor of speed of light for magnetic field correction.
 
   struct gkyl_wv_embed_geo *embed_geo; // embedded geometry
-  enum gkyl_wv_maxwell_rp rp_type; // Type of Riemann-solver to use.
+  enum gkyl_maxwell_frame_rp rp_type; // Riemann solver (GKYL_MAXWELL_FRAME_RP_DEFAULT: Roe).
   bool use_gpu; // Whether the wave equation object is on the host (false) or the device (true).
 };
 

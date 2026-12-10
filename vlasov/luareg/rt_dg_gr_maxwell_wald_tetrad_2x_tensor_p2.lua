@@ -69,7 +69,8 @@ vlasovApp = Vlasov.App.new {
   -- Field (GR Maxwell, D and B).
   field = Vlasov.Field.new {
     fieldID = G0.FieldModel.GR,
-    grUpwind = true,
+    rpType = G0.MaxwellRP.Roe,
+    upwindTau = 1.0,
     epsilon0 = epsilon0, mu0 = mu0,
     elcErrorSpeedFactor = 1.0, -- chi = c*elcErrorSpeedFactor = 1.
     mgnErrorSpeedFactor = 1.0, -- gamma = c*mgnErrorSpeedFactor = 1.

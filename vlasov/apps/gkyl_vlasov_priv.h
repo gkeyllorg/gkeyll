@@ -79,6 +79,9 @@ struct vm_geom {
     *det_h; // Square root of the spatial determinant from Jc = sqrt(det(h_ij))
   struct gkyl_surf_and_vol_node_arrays *vierb_cov; // Covariant vierbein components
   struct gkyl_surf_and_vol_node_arrays *vierb_con; // Contravariant vierbein components
+  // Orthonormal frames of the cell centers of the GR field, one per direction (struct
+  // gkyl_gr_face_frame, host array), for the limiter of the field (limit_em), or NULL.
+  struct gkyl_array *gr_field_center_frame;
 
   // Geometry of the GR Euler fluid species, from the spacetime (gkyl_dg_gr_fluid_geom): the
   // metric, its gradient and an orthonormal frame at the interior Gauss-Legendre nodes of each

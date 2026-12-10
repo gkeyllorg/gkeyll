@@ -256,7 +256,7 @@ static const struct gkyl_str_int_pair iso_euler_mixture_rp_type[] =
 
 // General relativistic Maxwell Riemann problem -> enum map.
 static const struct gkyl_str_int_pair gr_maxwell_rp_type[] =
-  {{"roe", WV_GR_MAXWELL_RP_ROE}, {"lax", WV_GR_MAXWELL_RP_LAX}, {0, 0}};
+  {{"roe", GKYL_MAXWELL_FRAME_RP_ROE}, {"lax", GKYL_MAXWELL_FRAME_RP_LAX}, {0, 0}};
 
 // General relativistic Euler Riemann problem (ultra-relativistic equation of state) -> enum map.
 static const struct gkyl_str_int_pair gr_ultra_rel_euler_rp_type[] = {
@@ -983,8 +983,8 @@ eqn_gr_maxwell_lw_new(lua_State *L)
   double b_fact = glua_tbl_get_number(L, "mgnErrorSpeedFactor", 0.0);
 
   const char *rp_str = glua_tbl_get_string(L, "rpType", "lax");
-  enum gkyl_wv_gr_maxwell_rp rp_type =
-    gkyl_search_str_int_pair_by_str(gr_maxwell_rp_type, rp_str, WV_GR_MAXWELL_RP_LAX);
+  enum gkyl_maxwell_frame_rp rp_type =
+    gkyl_search_str_int_pair_by_str(gr_maxwell_rp_type, rp_str, GKYL_MAXWELL_FRAME_RP_LAX);
 
   struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
 

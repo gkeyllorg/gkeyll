@@ -1,18 +1,16 @@
 #pragma once
 
+#include <gkyl_maxwell_frame.h>
 #include <gkyl_wv_eqn.h>
-
-// Type of Riemann solver to use.
-enum gkyl_wv_gr_maxwell_rp {
-  WV_GR_MAXWELL_RP_LAX = 0, // Lax flux with the largest coordinate speed of the face (default).
-  WV_GR_MAXWELL_RP_ROE // Roe flux (the flux of the exact solution of the Riemann problem).
-};
 
 // Input of the equation object.
 struct gkyl_wv_gr_maxwell_inp {
   double e_fact; // Speed of the electric correction potential (in units of the speed of light).
   double b_fact; // Speed of the magnetic correction potential (in units of the speed of light).
-  enum gkyl_wv_gr_maxwell_rp rp_type; // Riemann solver.
+  // Riemann solver: the Lax flux with the largest coordinate speed of the face
+  // (GKYL_MAXWELL_FRAME_RP_DEFAULT) or the Roe flux, the flux of the exact solution of the Riemann
+  // problem.
+  enum gkyl_maxwell_frame_rp rp_type;
   bool use_gpu; // Whether the object lives on the device.
 };
 

@@ -26,7 +26,7 @@ moment_field_init(
     .c = c,
     .e_fact = mom_fld->elc_error_speed_fact,
     .b_fact = mom_fld->mag_error_speed_fact,
-    .rp_type = WV_MAXWELL_RP_ROE,
+    .rp_type = GKYL_MAXWELL_FRAME_RP_ROE,
     .embed_geo = mom_fld->embed_geo,
     .use_gpu = false,
   });

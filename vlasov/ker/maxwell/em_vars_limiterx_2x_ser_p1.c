@@ -1,17 +1,19 @@
 #include <float.h> 
 #include <gkyl_maxwell_kernels.h> 
-GKYL_CU_DH void em_vars_limiterx_2x_ser_p1(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, 
-  const struct gkyl_wave_cell_geom *geom, 
+GKYL_CU_DH void em_vars_limiterx_2x_ser_p1(double limiter_fac, double c, 
+  const struct gkyl_gr_face_frame *frame, 
   double *em_l, double *em_c, double *em_r)
 { 
   // limiter_fac:            Factor for relationship between cell slopes and cell average differences (by default: 1/sqrt(3)).
-  // wv_eqn:                 Wave equation for computing waves for limiting characteristics.
-  // geom:                   Geometry on the left (*only works with Cartesian components*).
-  // em_l/c/r: [Ex, Ey, Ez, Bx, By, Bz, phi, psi], em input state vector in left/center/right cells.
+  // c:                      Speed of light.
+  // frame:                  Orthonormal frames at the cell center, one per direction.
+  // em_l/c/r: [Ex, Ey, Ez, Bx, By, Bz, phi, psi] (times sqrt(gamma), D and B contravariant, in a curved spacetime), em input state vector in left/center/right cells.
 
-  const double *norm = geom->norm[0]; 
-  const double *tau1 = geom->tau1[0]; 
-  const double *tau2 = geom->tau2[0]; 
+  const double *norm = frame[0].norm; 
+  const double *tau1 = frame[0].tau1; 
+  const double *tau2 = frame[0].tau2; 
+  double conorm[3], cotau1[3], cotau2[3]; 
+  gkyl_gr_metric_point_recip_triple(norm, tau1, tau2, conorm, cotau1, cotau2); 
 
   double *ex_l = &em_l[0]; 
   double *ey_l = &em_l[4]; 
@@ -70,9 +72,9 @@ GKYL_CU_DH void em_vars_limiterx_2x_ser_p1(double limiter_fac, const struct gkyl
   double q_l_local[8] = {0.0}; 
   double q_c_local[8] = {0.0}; 
   double q_r_local[8] = {0.0}; 
-  rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_l, q_l_local); 
-  rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_c, q_c_local); 
-  rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_r, q_r_local); 
+  gkyl_maxwell_frame_rot_to_local_recip(conorm, cotau1, cotau2, q_avg_l, q_l_local); 
+  gkyl_maxwell_frame_rot_to_local_recip(conorm, cotau1, cotau2, q_avg_c, q_c_local); 
+  gkyl_maxwell_frame_rot_to_local_recip(conorm, cotau1, cotau2, q_avg_r, q_r_local); 
 
   double delta_l[8] = {0.0}; 
   double delta_c[8] = {0.0}; 
@@ -102,26 +104,18 @@ GKYL_CU_DH void em_vars_limiterx_2x_ser_p1(double limiter_fac, const struct gkyl
   delta_r[6] = limiter_fac*(q_r_local[6] - q_c_local[6]); 
   delta_r[7] = limiter_fac*(q_r_local[7] - q_c_local[7]); 
   double delta_c_local[8] = {0.0}; 
-  rot_to_local(wv_eqn, tau1, tau2, norm, delta_c, delta_c_local); 
+  gkyl_maxwell_frame_rot_to_local_recip(conorm, cotau1, cotau2, delta_c, delta_c_local); 
 
-  // Eigenvectors of the flux Jacobian of Maxwell's equations (with the cleaning potentials) in
-  // the local frame: those of the Roe waves of wv_maxwell.
-  const double c = container_of(wv_eqn, struct wv_maxwell, eqn)->c; 
-  const double rc = 1.0/c; 
+  // Eigenvectors of the flux of Maxwell's equations (with the cleaning potentials) in the
+  // frame: those of gkyl_maxwell_frame_char_amp.
 
   // Amplitudes of the three slopes. 
-  const double amp_l[8] = {0.5*(delta_l[3] - rc*delta_l[7]), 0.5*(delta_l[3] + rc*delta_l[7]), 
-    0.5*(delta_l[0] - c*delta_l[6]), 0.5*(delta_l[0] + c*delta_l[6]), 
-    0.5*(delta_l[1] - c*delta_l[5]), 0.5*(delta_l[1] + c*delta_l[5]), 
-    0.5*(delta_l[2] - c*delta_l[4]), 0.5*(delta_l[2] + c*delta_l[4])}; 
-  const double amp_c[8] = {0.5*(delta_c_local[3] - rc*delta_c_local[7]), 0.5*(delta_c_local[3] + rc*delta_c_local[7]), 
-    0.5*(delta_c_local[0] - c*delta_c_local[6]), 0.5*(delta_c_local[0] + c*delta_c_local[6]), 
-    0.5*(delta_c_local[1] - c*delta_c_local[5]), 0.5*(delta_c_local[1] + c*delta_c_local[5]), 
-    0.5*(delta_c_local[2] - c*delta_c_local[4]), 0.5*(delta_c_local[2] + c*delta_c_local[4])}; 
-  const double amp_r[8] = {0.5*(delta_r[3] - rc*delta_r[7]), 0.5*(delta_r[3] + rc*delta_r[7]), 
-    0.5*(delta_r[0] - c*delta_r[6]), 0.5*(delta_r[0] + c*delta_r[6]), 
-    0.5*(delta_r[1] - c*delta_r[5]), 0.5*(delta_r[1] + c*delta_r[5]), 
-    0.5*(delta_r[2] - c*delta_r[4]), 0.5*(delta_r[2] + c*delta_r[4])}; 
+  double amp_l[8]; 
+  gkyl_maxwell_frame_char_amp(c, delta_l, amp_l); 
+  double amp_c[8]; 
+  gkyl_maxwell_frame_char_amp(c, delta_c_local, amp_c); 
+  double amp_r[8]; 
+  gkyl_maxwell_frame_char_amp(c, delta_r, amp_r); 
 
   // minmod of the three slopes of each amplitude (min + max form: no branch on the data) 
   // and the part of the amplitude of the cell it removes. 
@@ -133,7 +127,8 @@ GKYL_CU_DH void em_vars_limiterx_2x_ser_p1(double limiter_fac, const struct gkyl
   } 
 
   // The cell loses the eigenvectors times the removed amplitudes. 
-  const double dslope[8] = {da[2] + da[3], da[4] + da[5], da[6] + da[7], da[0] + da[1], (da[7] - da[6])*rc, (da[5] - da[4])*rc, (da[3] - da[2])*rc, (da[1] - da[0])*c}; 
+  double dslope[8]; 
+  gkyl_maxwell_frame_char_recomp(c, da, dslope); 
   ex_c[1] -= dslope[0]*norm[0] + dslope[1]*tau1[0] + dslope[2]*tau2[0]; 
   ey_c[1] -= dslope[0]*norm[1] + dslope[1]*tau1[1] + dslope[2]*tau2[1]; 
   ez_c[1] -= dslope[0]*norm[2] + dslope[1]*tau1[2] + dslope[2]*tau2[2]; 
@@ -146,11 +141,9 @@ GKYL_CU_DH void em_vars_limiterx_2x_ser_p1(double limiter_fac, const struct gkyl
   // Amplitudes of the higher coefficients on the same eigenvectors. 
   double hi3[8] = {ex_c[3], ey_c[3], ez_c[3], bx_c[3], by_c[3], bz_c[3], phi_c[3], psi_c[3]}; 
   double hi3_local[8] = {0.0}; 
-  rot_to_local(wv_eqn, tau1, tau2, norm, hi3, hi3_local); 
-  const double beta3[8] = {0.5*(hi3_local[3] - rc*hi3_local[7]), 0.5*(hi3_local[3] + rc*hi3_local[7]), 
-    0.5*(hi3_local[0] - c*hi3_local[6]), 0.5*(hi3_local[0] + c*hi3_local[6]), 
-    0.5*(hi3_local[1] - c*hi3_local[5]), 0.5*(hi3_local[1] + c*hi3_local[5]), 
-    0.5*(hi3_local[2] - c*hi3_local[4]), 0.5*(hi3_local[2] + c*hi3_local[4])}; 
+  gkyl_maxwell_frame_rot_to_local_recip(conorm, cotau1, cotau2, hi3, hi3_local); 
+  double beta3[8]; 
+  gkyl_maxwell_frame_char_amp(c, hi3_local, beta3); 
 
   // The mixed and transverse higher amplitudes of each wave lose the fraction 
   // |da| / (|amp_c| + sum |beta|) of them. 
@@ -159,7 +152,8 @@ GKYL_CU_DH void em_vars_limiterx_2x_ser_p1(double limiter_fac, const struct gkyl
     frac[i] = fabs(da[i])/fmax(fabs(amp_c[i]) + fabs(beta3[i]), DBL_MIN); 
   double dbeta3[8]; 
   for (int i = 0; i < 8; ++i) dbeta3[i] = frac[i]*beta3[i]; 
-  const double dhi3[8] = {dbeta3[2] + dbeta3[3], dbeta3[4] + dbeta3[5], dbeta3[6] + dbeta3[7], dbeta3[0] + dbeta3[1], (dbeta3[7] - dbeta3[6])*rc, (dbeta3[5] - dbeta3[4])*rc, (dbeta3[3] - dbeta3[2])*rc, (dbeta3[1] - dbeta3[0])*c}; 
+  double dhi3[8]; 
+  gkyl_maxwell_frame_char_recomp(c, dbeta3, dhi3); 
   ex_c[3] -= dhi3[0]*norm[0] + dhi3[1]*tau1[0] + dhi3[2]*tau2[0]; 
   ey_c[3] -= dhi3[0]*norm[1] + dhi3[1]*tau1[1] + dhi3[2]*tau2[1]; 
   ez_c[3] -= dhi3[0]*norm[2] + dhi3[1]*tau1[2] + dhi3[2]*tau2[2]; 

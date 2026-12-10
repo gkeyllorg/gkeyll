@@ -201,6 +201,37 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
   }
   gkyl_dg_gr_maxwell_surf_and_vol_nodes_release(det_h_proj);
 
+  // Orthonormal frames of the cell centers, one per direction, for the limiter of the field: the
+  // frames of the spatial metric at the physical position of the center, built on the triples of
+  // the faces in flat space (as the records of the faces are).
+  vmg->gr_field_center_frame = 0;
+  if (vm_app_inp->field.limit_em) {
+    vmg->gr_field_center_frame = gkyl_array_new(
+      GKYL_USER, app->cdim * sizeof(struct gkyl_gr_face_frame), app->local_ext.volume
+    );
+    const int comp[6][2] = {{0, 0}, {0, 1}, {0, 2}, {1, 1}, {1, 2}, {2, 2}};
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &app->local);
+    while (gkyl_range_iter_next(&iter)) {
+      double xc[GKYL_MAX_CDIM] = {0.0}, xp[GKYL_MAX_CDIM] = {0.0}, h_ij[6];
+      gkyl_rect_grid_cell_center(&app->grid, iter.idx, xc);
+      vm_pos_c2p(xc, xp, app->pos_map);
+      struct gkyl_gr_metric_point mp = {0};
+      lapse_func(0.0, xp, &mp.lapse, ctx);
+      shift_func(0.0, xp, mp.shift, ctx);
+      h_ij_func(0.0, xp, h_ij, ctx);
+      for (int c = 0; c < 6; ++c) {
+        mp.metric[comp[c][0]][comp[c][1]] = mp.metric[comp[c][1]][comp[c][0]] = h_ij[c];
+      }
+      const struct gkyl_wave_cell_geom *flat = gkyl_wave_geom_get(app->geom, iter.idx);
+      struct gkyl_gr_face_frame *frame =
+        gkyl_array_fetch(vmg->gr_field_center_frame, gkyl_range_idx(&app->local_ext, iter.idx));
+      for (int d = 0; d < app->cdim; ++d) {
+        gkyl_gr_metric_point_face_frame(&mp, flat->norm[d], flat->tau1[d], flat->tau2[d], &frame[d]);
+      }
+    }
+  }
+
   // Vierbeins used to transform GR-Maxwell fields into local Lorentz-force fields.
   if (vmg->has_gr_em_triad_coupling) {
     // vdim needed for vierbein size
@@ -376,6 +407,9 @@ vm_geom_release(const gkyl_vlasov_app *app, const struct vm_geom *vmg)
     if (vmg->has_gr_em_triad_coupling) {
       gkyl_surf_and_vol_node_arrays_release(vmg->vierb_cov);
       gkyl_surf_and_vol_node_arrays_release(vmg->vierb_con);
+    }
+    if (vmg->gr_field_center_frame) {
+      gkyl_array_release(vmg->gr_field_center_frame);
     }
     gkyl_surf_and_vol_node_arrays_release(vmg->lapse_init);
     gkyl_surf_and_vol_node_arrays_release(vmg->shift_init);

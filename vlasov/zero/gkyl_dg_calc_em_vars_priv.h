@@ -8,7 +8,6 @@
 #include <gkyl_maxwell_kernels.h>
 #include <gkyl_range.h>
 #include <gkyl_util.h>
-#include <gkyl_wv_eqn.h>
 #include <assert.h>
 
 // Largest number of coefficients of a cell with a limiter kernel (8 components, 9 basis functions
@@ -31,8 +30,8 @@ typedef void (*em_div_b_t)(
 );
 
 typedef void (*em_limiter_t)(
-  double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom,
-  double *ql, double *qc, double *qr
+  double limiter_fac, double c, const struct gkyl_gr_face_frame *frame, double *ql, double *qc,
+  double *qr
 );
 
 // for use in kernel tables
@@ -67,8 +66,8 @@ struct gkyl_dg_calc_em_vars {
   int poly_order; // polynomial order (determines whether we solve linear system or use basis_inv method)
   struct gkyl_range mem_range; // Configuration space range for linear solve
 
-  const struct gkyl_wv_eqn *wv_eqn; // Wave equation for characteristic limiting of solution
-  const struct gkyl_wave_geom *geom; // Wave geometry for rotating solution
+  double c; // Speed of light.
+  const struct gkyl_array *center_frame; // Frames of the cell centers (acquired, or NULL).
   double
     limiter_fac; // Factor for relationship between cell slopes and cell average differences (by default: 1/sqrt(3))
 
@@ -434,8 +433,10 @@ em_vars_limiter_cell(
   int ncomp = em->ncomp, idx_nb[GKYL_MAX_DIM];
   double em_unlim[DG_CALC_EM_VARS_LIMITER_MAX_NCOMP];
   double em_dir[DG_CALC_EM_VARS_LIMITER_MAX_NCOMP];
-  const struct gkyl_wave_cell_geom *geom = gkyl_wave_geom_get(up->geom, idx);
-  double *em_c = (double *)gkyl_array_fetch(em, gkyl_range_idx(range, idx));
+  long loc = gkyl_range_idx(range, idx);
+  const struct gkyl_gr_face_frame *frame =
+    (const struct gkyl_gr_face_frame *)gkyl_array_cfetch(up->center_frame, loc);
+  double *em_c = (double *)gkyl_array_fetch(em, loc);
   for (int k = 0; k < ncomp; ++k) {
     em_unlim[k] = em_c[k];
   }
@@ -446,12 +447,12 @@ em_vars_limiter_cell(
     idx_nb[dir] = idx[dir] + 1;
     double *em_r = (double *)gkyl_array_fetch(em, gkyl_range_idx(range, idx_nb));
     if (dir == 0) {
-      up->em_limiter[dir](up->limiter_fac, up->wv_eqn, geom, em_l, em_c, em_r);
+      up->em_limiter[dir](up->limiter_fac, up->c, frame, em_l, em_c, em_r);
     } else {
       for (int k = 0; k < ncomp; ++k) {
         em_dir[k] = em_unlim[k];
       }
-      up->em_limiter[dir](up->limiter_fac, up->wv_eqn, geom, em_l, em_dir, em_r);
+      up->em_limiter[dir](up->limiter_fac, up->c, frame, em_l, em_dir, em_r);
       for (int k = 0; k < ncomp; ++k) {
         em_c[k] += em_dir[k] - em_unlim[k];
       }

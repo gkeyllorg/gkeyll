@@ -123,6 +123,21 @@ random_geom(
   }
 }
 
+// Face flux of gkyl_maxwell_frame_face_flux through a face of the frame given, prepared with the
+// correction speeds e_fact and b_fact.
+static double
+frame_face_flux(
+  enum gkyl_maxwell_frame_rp rp_type, double tau, double c, double e_fact, double b_fact,
+  const struct gkyl_gr_face_frame *frame, const double *ql, const double *qr, double *flux
+)
+{
+  struct gkyl_maxwell_frame_face face;
+  gkyl_maxwell_frame_face_init(
+    e_fact, b_fact, frame->norm, frame->tau1, frame->tau2, frame->lenr, frame->shift, &face
+  );
+  return gkyl_maxwell_frame_face_flux(rp_type, tau, c, &face, ql, qr, flux);
+}
+
 // Records of a random geometry. The fluxes through the frames of the records agree to round-off
 // with the fluxes through the frames of the cyclic triple (e_d, e_(d+1), e_(d+2)) of each face,
 // for the Lax and Roe solvers, c = 2 and random states; the volume records hold the values of the
@@ -228,12 +243,10 @@ test_frames_and_metric(void)
                   qr[m] = rand_range(-1.0, 1.0);
                 }
                 double tau = trial == 0 ? 1.0 : (trial == 1 ? 0.0 : 0.5);
-                double s_rec = gkyl_maxwell_frame_face_flux(
-                  rps[r], tau, c, e_fact, b_fact, fr, ql, qr, flux_rec
-                );
-                double s_cyc = gkyl_maxwell_frame_face_flux(
-                  rps[r], tau, c, e_fact, b_fact, &cyc, ql, qr, flux_cyc
-                );
+                double s_rec =
+                  frame_face_flux(rps[r], tau, c, e_fact, b_fact, fr, ql, qr, flux_rec);
+                double s_cyc =
+                  frame_face_flux(rps[r], tau, c, e_fact, b_fact, &cyc, ql, qr, flux_cyc);
                 TEST_CHECK(fabs(s_rec - s_cyc) < 1.0e-14 * s_cyc);
                 for (int m = 0; m < 8; ++m) {
                   TEST_CHECK(

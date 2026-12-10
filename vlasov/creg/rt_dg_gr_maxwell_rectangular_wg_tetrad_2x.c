@@ -157,7 +157,8 @@ main(int argc, char **argv)
     .epsilon0 = ctx.epsilon0,
     .mu0 = ctx.mu0,
     .field_id = GKYL_FIELD_GR_D_B,
-    .gr_upwind = true,
+    .rp_type = GKYL_MAXWELL_FRAME_RP_ROE,
+    .upwind_tau = 1.0,
 
     .elcErrorSpeedFactor = 1.0, // chi = c*elcErrorSpeedFactor = 1.
     .mgnErrorSpeedFactor = 1.0, // gamma = c*mgnErrorSpeedFactor = 1.

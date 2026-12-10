@@ -12,14 +12,14 @@
 gkyl_dg_calc_em_vars *
 gkyl_dg_calc_em_vars_new(
   const struct gkyl_rect_grid *conf_grid, const struct gkyl_basis *cbasis,
-  const struct gkyl_range *mem_range, const struct gkyl_wv_eqn *wv_eqn,
-  const struct gkyl_wave_geom *geom, double limiter_fac, bool is_ExB, bool use_gpu
+  const struct gkyl_range *mem_range, double c, const struct gkyl_array *center_frame,
+  double limiter_fac, bool is_ExB, bool use_gpu
 )
 {
 #ifdef GKYL_HAVE_CUDA
   if (use_gpu) {
     return gkyl_dg_calc_em_vars_cu_dev_new(
-      conf_grid, cbasis, mem_range, wv_eqn, geom, limiter_fac, is_ExB
+      conf_grid, cbasis, mem_range, c, center_frame, limiter_fac, is_ExB
     );
   }
 #endif
@@ -34,8 +34,8 @@ gkyl_dg_calc_em_vars_new(
   up->poly_order = poly_order;
   up->mem_range = *mem_range;
 
-  up->wv_eqn = gkyl_wv_eqn_acquire(wv_eqn);
-  up->geom = gkyl_wave_geom_acquire(geom);
+  up->c = c;
+  up->center_frame = center_frame ? gkyl_array_acquire(center_frame) : NULL;
 
   if (is_ExB) {
     up->Ncomp = 3;
@@ -180,10 +180,37 @@ gkyl_dg_calc_em_vars_div_b(
 }
 
 void
+gkyl_dg_calc_em_vars_flat_center_frame(
+  const struct gkyl_wave_geom *geom, const struct gkyl_range *range, int cdim,
+  struct gkyl_array *center_frame
+)
+{
+  assert(center_frame->esznc == cdim * sizeof(struct gkyl_gr_face_frame));
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    const struct gkyl_wave_cell_geom *flat = gkyl_wave_geom_get(geom, iter.idx);
+    struct gkyl_gr_face_frame *frame =
+      gkyl_array_fetch(center_frame, gkyl_range_idx(range, iter.idx));
+    for (int d = 0; d < cdim; ++d) {
+      for (int i = 0; i < 3; ++i) {
+        frame[d].norm[i] = flat->norm[d][i];
+        frame[d].tau1[i] = flat->tau1[d][i];
+        frame[d].tau2[i] = flat->tau2[d][i];
+        frame[d].shift[i] = 0.0;
+      }
+      frame[d].lapse = 1.0;
+      frame[d].lenr = 1.0;
+    }
+  }
+}
+
+void
 gkyl_dg_calc_em_vars_limiter(
   struct gkyl_dg_calc_em_vars *up, const struct gkyl_range *conf_range, struct gkyl_array *em
 )
 {
+  assert(up->center_frame);
 #ifdef GKYL_HAVE_CUDA
   if (gkyl_array_is_cu_dev(em)) {
     return gkyl_dg_calc_em_vars_limiter_cu(up, conf_range, em);
@@ -199,8 +226,9 @@ gkyl_dg_calc_em_vars_limiter(
 void
 gkyl_dg_calc_em_vars_release(gkyl_dg_calc_em_vars *up)
 {
-  gkyl_wv_eqn_release(up->wv_eqn);
-  gkyl_wave_geom_release(up->geom);
+  if (up->center_frame) {
+    gkyl_array_release(up->center_frame);
+  }
 
   gkyl_nmat_release(up->As);
   gkyl_nmat_release(up->xs);

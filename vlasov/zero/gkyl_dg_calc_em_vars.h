@@ -4,8 +4,8 @@
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_basis.h>
+#include <gkyl_gr_metric_point.h>
 #include <gkyl_wave_geom.h>
-#include <gkyl_wv_eqn.h>
 
 // Object type
 typedef struct gkyl_dg_calc_em_vars gkyl_dg_calc_em_vars;
@@ -25,8 +25,12 @@ typedef struct gkyl_dg_calc_em_vars gkyl_dg_calc_em_vars;
  * @param mem_range Configuration space range to compute variables over
  * Note: This range sets the size of the bin_op memory and thus sets the
  * range over which the updater loops for the batched linear solves
- * @param wv_eqn      Wave equation (stores function pointers for computing waves and limiting solution)
- * @param geom        Wave geometry object for computing waves in local coordinate system
+ * @param c           Speed of light.
+ * @param center_frame Orthonormal frames of the cell centers, one per direction (cdim struct
+ *                    gkyl_gr_face_frame per cell of mem_range), in which the limiter decomposes
+ *                    the field: in flat space the triples of the faces
+ *                    (gkyl_dg_calc_em_vars_flat_center_frame), in a curved spacetime the frames of
+ *                    the spatial metric. NULL without the limiter.
  * @param limiter_fac Optional parameter for changing diffusion in sloper limiter 
  *                    by changing relationship between slopes and cell average differences.
  *                    By default, this factor is 1/sqrt(3) because cell_avg(f) = f0/sqrt(2^cdim)
@@ -40,8 +44,8 @@ typedef struct gkyl_dg_calc_em_vars gkyl_dg_calc_em_vars;
  */
 struct gkyl_dg_calc_em_vars *gkyl_dg_calc_em_vars_new(
   const struct gkyl_rect_grid *conf_grid, const struct gkyl_basis *cbasis,
-  const struct gkyl_range *mem_range, const struct gkyl_wv_eqn *wv_eqn,
-  const struct gkyl_wave_geom *geom, double limiter_fac, bool is_ExB, bool use_gpu
+  const struct gkyl_range *mem_range, double c, const struct gkyl_array *center_frame,
+  double limiter_fac, bool is_ExB, bool use_gpu
 );
 
 /**
@@ -50,8 +54,22 @@ struct gkyl_dg_calc_em_vars *gkyl_dg_calc_em_vars_new(
  */
 struct gkyl_dg_calc_em_vars *gkyl_dg_calc_em_vars_cu_dev_new(
   const struct gkyl_rect_grid *conf_grid, const struct gkyl_basis *cbasis,
-  const struct gkyl_range *conf_range, const struct gkyl_wv_eqn *wv_eqn,
-  const struct gkyl_wave_geom *geom, double limiter_fac, bool is_ExB
+  const struct gkyl_range *conf_range, double c, const struct gkyl_array *center_frame,
+  double limiter_fac, bool is_ExB
+);
+
+/**
+ * Orthonormal frames of the cell centers in flat space, for the limiter: in each cell of the
+ * range, the triples of its faces (gkyl_wave_cell_geom), with lapse and lenr 1 and zero shift.
+ *
+ * @param geom Wave geometry over the range.
+ * @param range Range of the cells.
+ * @param cdim Number of directions.
+ * @param center_frame On output, cdim frames (struct gkyl_gr_face_frame) per cell (host array).
+ */
+void gkyl_dg_calc_em_vars_flat_center_frame(
+  const struct gkyl_wave_geom *geom, const struct gkyl_range *range, int cdim,
+  struct gkyl_array *center_frame
 );
 
 /**
@@ -94,9 +112,10 @@ void gkyl_dg_calc_em_vars_div_b(
 );
 
 /**
- * Limit slopes for EM variables
+ * Limit slopes for EM variables: the characteristic limiter of each direction, in the frame of the
+ * cell center for the direction (center_frame).
  *
- * @param up         Updater for computing em variables 
+ * @param up         Updater for computing em variables (created with center_frame)
  * @param conf_range Configuration space range
  * @param em         Input (and Output after limiting) array of em variables [Ex, Ey, Ez, Bx, By, Bz, phi, psi]
  */
