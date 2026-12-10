@@ -188,7 +188,7 @@ test_malformed(void)
     {.bid = 1, .dir = -1, .edge = GKYL_LOWER_POSITIVE},
     {.bid = 1, .dir = 1, .edge = GKYL_LOWER_POSITIVE}, // wrong valid direction
     {.bid = 1, .dir = 0, .edge = GKYL_PHYSICAL + 1}, // invalid enum
-    {.bid = 1, .dir = 0, .edge = GKYL_LOWER_NEGATIVE} // nonreciprocal
+    {.bid = 1, .dir = 0, .edge = GKYL_LOWER_NEGATIVE}, // nonreciprocal
   };
   for (size_t i = 0; i < sizeof(malformed) / sizeof(malformed[0]); ++i) {
     struct gkyl_gk_block_geom *bgeom = make_pair(false, false);
