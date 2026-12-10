@@ -2212,12 +2212,12 @@ and the maximum number of cuts in a block is %d\n\n",
 
     if (has_anomalous_diff) {
       any_anomalous_diff = true;
-      // Divide diffD by dz before the transfer
+      // Multiply diffD by dz before the transfer. Include the ghost cells so
+      // that those at physical boundaries are unchanged by the division below.
       for (int b = 0; b < mbapp->num_local_blocks; ++b) {
         struct gkyl_gyrokinetic_app *sbapp = mbapp->singleb_apps[b];
-        int d = 0;
         gkyl_array_scale_range(
-          sbapp->species[i].anom_diff.diffD, sbapp->grid.dx[sbapp->cdim - 1], &sbapp->global
+          sbapp->species[i].anom_diff.diffD, sbapp->grid.dx[sbapp->cdim - 1], &sbapp->local_ext
         );
       }
 
@@ -2232,13 +2232,12 @@ and the maximum number of cuts in a block is %d\n\n",
         mbapp->mbcc_sync_conf->recv, gkad_nu, gkad_nu
       );
 
-      // Multiply by diffD dz after the transfer to achieve rescaling
+      // Divide by dz after the transfer to achieve rescaling.
       for (int b = 0; b < mbapp->num_local_blocks; ++b) {
         struct gkyl_gyrokinetic_app *sbapp = mbapp->singleb_apps[b];
-        int d = 0;
         gkyl_array_scale_range(
           sbapp->species[i].anom_diff.diffD, 1.0 / sbapp->grid.dx[sbapp->cdim - 1],
-          &sbapp->global_ext
+          &sbapp->local_ext
         );
       }
     }
