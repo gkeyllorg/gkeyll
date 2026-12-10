@@ -331,11 +331,13 @@ end
 -- Wraps a shell command string with a per-test timeout.
 -- 'innerCmd' must already contain any needed 2>&1 redirection.
 -- Writes a small helper script to runDir to avoid quoting problems.
--- Appends '; echo __EXIT__:$?' so the caller can parse the exit code.
+-- Emits __EXIT__:N after cleanup so the caller can parse the exit code.
+-- CI supplies GKYL_PROCESS_GUARD to supervise descendants on every exit.
 -- Returns exit code 124 (the POSIX convention used by GNU timeout) when the
 -- test exceeds timeoutSecs seconds.
 local function wrapWithTimeout(innerCmd, timeoutSecs, runDir)
-   if not timeoutSecs or timeoutSecs <= 0 then
+   local guard = os.getenv("GKYL_PROCESS_GUARD")
+   if (not guard or guard == "") and (not timeoutSecs or timeoutSecs <= 0) then
       return innerCmd .. "; echo __EXIT__:$?"
    end
 
@@ -347,10 +349,26 @@ local function wrapWithTimeout(innerCmd, timeoutSecs, runDir)
    sf:close()
    os.execute(string.format("chmod +x '%s'", scriptPath))
 
+   if guard and guard ~= "" then
+      return string.format('python3 %s --expected-parent "$$" --exit-marker --timeout %g -- /bin/sh %s',
+         shellQuote(guard), timeoutSecs or 0, shellQuote(scriptPath))
+   end
+
    if TIMEOUT_CMD then
-      -- timeout / gtimeout available: straightforward.
-      return string.format("%s %d '%s'; echo __EXIT__:$?",
-         TIMEOUT_CMD, timeoutSecs, scriptPath)
+      -- timeout returns 137 if its kill-after timer fires. Record delivery of
+      -- the deadline's TERM separately so an unrelated SIGKILL stays a crash.
+      local marker = runDir .. "/_rr_timed_out"
+      local wrapper = runDir .. "/_rr_timeout.sh"
+      local wf = assert(io.open(wrapper, "w"))
+      -- The script shell may die before a TERM-ignoring grandchild. Keep this
+      -- wrapper alive so timeout's kill-after timer reaches the entire group.
+      local onTimeout = ": > " .. shellQuote(marker) .. '; wait "$pid"; while :; do sleep 1; done'
+      wf:write("#!/bin/sh\ntrap " .. shellQuote(onTimeout) .. " TERM\n")
+      wf:write("sh " .. shellQuote(scriptPath) .. ' &\npid=$!\nwait "$pid"\nexit $?\n')
+      wf:close()
+      return string.format('rm -f %s; %s -k 2 %d sh %s; status=$?; '
+         .. 'if [ "$status" -eq 137 ] && [ -f %s ]; then status=124; fi; echo __EXIT__:$status',
+         shellQuote(marker), TIMEOUT_CMD, timeoutSecs, shellQuote(wrapper), shellQuote(marker))
    else
       -- Perl-based fork+alarm fallback (always available on macOS and Linux).
       -- Key: child calls setpgrp so that gkeyll (a grandchild launched by sh)
@@ -375,11 +393,12 @@ local $SIG{ALRM} = sub {
     kill 'TERM', -$pid;
     sleep 2;
     kill 'KILL', -$pid;
+    waitpid($pid, 0);
     exit 124;
 };
 alarm($secs);
 waitpid($pid, 0);
-exit($? >> 8);
+exit(($? & 127) ? 128 + ($? & 127) : ($? >> 8));
 ]], timeoutSecs, scriptPath:gsub("'", "\\'")))
       pf:close()
       return string.format("perl '%s'; echo __EXIT__:$?", perlPath)
@@ -1223,6 +1242,7 @@ end
 -- and rewritten each call; per-item scripts go in their own runDir.
 executeBatch = function(items, jobCount, onComplete, logStarts)
    if #items == 0 then return {} end
+   local guard = os.getenv("GKYL_PROCESS_GUARD")
 
    local totalSlots = 0
    for _, item in ipairs(items) do totalSlots = totalSlots + (item.parallelRanks or 1) end
@@ -1248,7 +1268,7 @@ executeBatch = function(items, jobCount, onComplete, logStarts)
       local sf = io.open(item.runDir .. "/_rr_batch_item.sh", "w")
       sf:write("#!/bin/sh\n")
       sf:write("echo __START__:$(" .. timestamp .. ")\n")
-      -- item.cmd already ends with '; echo __EXIT__:$?' from wrapWithTimeout.
+      -- item.cmd emits its exit marker after wrapWithTimeout finishes cleanup.
       sf:write(item.cmd .. "\n")
       sf:write("echo __END__:$(" .. timestamp .. ")\n")
       sf:close()
@@ -1303,6 +1323,17 @@ executeBatch = function(items, jobCount, onComplete, logStarts)
          :gsub("\n?__START__:[%d.]+\n?", "\n")
          :gsub("\n?__END__:[%d.]+\n?",   "\n")
       local exitCode = tonumber(stripped:match("__EXIT__:(%d+)%s*$"))
+      if guard and guard ~= "" then
+         local supervisorStatus = stripped:match("__SUPERVISOR_STATUS__:(%a+)\n__EXIT__:%d+%s*$")
+         if supervisorStatus ~= "ok" then
+            io.stderr:write("Regression process supervisor failed (infrastructure or cleanup): " .. item.runDir .. "\n")
+            -- Exit before any result callback/acknowledgment. Unwinding through
+            -- pclose can wait for other workers; exiting lets the coordinator's
+            -- supervisor detect parent loss and stop them immediately.
+            os.exit(1)
+         end
+         stripped = stripped:gsub("__SUPERVISOR_STATUS__:ok\n", "")
+      end
       local runlog   = stripped:gsub("\n?__EXIT__:%d+%s*$", "")
       if exitCode == nil then
          -- The wrapper did not confirm completion.  Do not compare or save
@@ -1327,8 +1358,15 @@ executeBatch = function(items, jobCount, onComplete, logStarts)
 
    -- Stream small coordinator events; simulation output stays in per-test files
    -- so concurrent workers cannot interleave their logs.
-   local pipe = assert(io.popen("sh " .. shellQuote(coordPath), "r"))
+   local coordinator = "sh " .. shellQuote(coordPath)
+   if guard and guard ~= "" then
+      -- exec makes Lua the supervisor's direct parent. If Lua exits or is
+      -- killed, parent-loss detection stops the coordinator and its workers.
+      coordinator = "exec python3 " .. shellQuote(guard) .. ' --expected-parent "$PPID" --exit-marker -- ' .. coordinator
+   end
+   local pipe = assert(io.popen(coordinator, "r"))
    local results, completed, finished = {}, 0, false
+   local supervisorExit
    for event in pipe:lines() do
       local kind, index, worker = event:match("^(%u+) (%d+)%s*(%d*)$")
       local idx = tonumber(index)
@@ -1348,10 +1386,13 @@ executeBatch = function(items, jobCount, onComplete, logStarts)
          if onComplete then onComplete(items[idx], result, completed, #items) end
       elseif event == "FINISHED" then
          finished = true
+      elseif event:match("^__EXIT__:%d+$") then
+         supervisorExit = tonumber(event:match("%d+"))
       end
    end
    pipe:close()
-   assert(finished and completed == #items, "Regression worker coordinator failed")
+   assert(finished and completed == #items and
+      (not guard or guard == "" or supervisorExit == 0), "Regression worker coordinator failed (execution or cleanup)")
    return results
 end
 
@@ -1435,10 +1476,10 @@ local function shortPath(p)
    return p
 end
 
--- Type-5 files contain only a base header and MessagePack metadata, not an
+-- Type-4/5 files contain only a base header and MessagePack metadata, not an
 -- array. Read the native-endian uint64 header as written by array_rio.c and
 -- check its length before decoding, so truncated metadata cannot pass.
-local function readMultiblockMeta(path)
+local function readMetadataFile(path, fileType)
    local file = io.open(path, "rb")
    if not file then return nil end
    local data = file:read("*a")
@@ -1448,11 +1489,35 @@ local function readMultiblockMeta(path)
    local ffi = require "ffi"
    local header = ffi.new("uint64_t[3]")
    ffi.copy(header, data:sub(6, 29), 24)
-   if header[0] ~= 1 or header[1] ~= 5 or header[2] ~= #data - 29 then
+   if header[0] ~= 1 or header[1] ~= fileType or header[2] ~= #data - 29 then
       return nil
    end
    local ok, meta = pcall(require("Lib.MessagePack").unpack, data:sub(30))
    if not ok or type(meta) ~= "table" then return nil end
+   return meta
+end
+
+local function readTopologyMeta(path)
+   local meta = readMetadataFile(path, 4)
+   local function integer(value)
+      return type(value) == "number" and value == value and math.abs(value) < math.huge
+         and value == math.floor(value)
+   end
+   if not meta or not integer(meta.ndim) or meta.ndim < 1 or meta.ndim > 3
+      or not integer(meta.num_blocks) or meta.num_blocks < 1
+      or type(meta.connections) ~= "table"
+      or #meta.connections ~= 6 * meta.ndim * meta.num_blocks then return nil end
+   for i = 1, #meta.connections, 3 do
+      local bid, dir, edge = meta.connections[i], meta.connections[i+1], meta.connections[i+2]
+      if not integer(bid) or not integer(dir) or not integer(edge) or edge < 1 or edge > 5 then return nil end
+      if edge ~= 5 and (bid < 0 or bid >= meta.num_blocks or dir < 0 or dir >= meta.ndim) then return nil end
+   end
+   return meta
+end
+
+local function readMultiblockMeta(path)
+   local meta = readMetadataFile(path, 5)
+   if not meta then return nil end
    if type(meta.time) ~= "number" or meta.time ~= meta.time
       or math.abs(meta.time) == math.huge
       or type(meta.frame) ~= "number" or meta.frame < 0
@@ -1635,6 +1700,27 @@ local function scaledGyrokineticIntegratedRetry(f1, f2, absTol, relTol)
       f1, f2, relTol, kind, scaleFile, dtFile, mass, absTol)
 end
 
+-- Validate output which has no baseline counterpart. Existing files are
+-- validated while comparing, so their payloads need not be read twice.
+local function validateOutput(path)
+   local ok, valid, detail = pcall(function()
+      local kind = G0.Zero.gkylFileType(path)
+      if kind == "dynvector" then
+         return G0.Zero.dynvecValid(path), "unreadable or nonfinite dynvector"
+      elseif kind == "field" or kind == "multi-range-field" then
+         local grid, array = G0.Zero.arrayNewFromFile(path)
+         return grid ~= nil and G0.Zero.arrayFinite(array), "unreadable or nonfinite array"
+      elseif kind == "block-topology" then
+         return readTopologyMeta(path) ~= nil, "invalid topology"
+      elseif kind == "multi-block-meta" then
+         return readMultiblockMeta(path) ~= nil, "invalid multiblock metadata"
+      end
+      return false, "unsupported file type: " .. tostring(kind)
+   end)
+   if not ok then return false, tostring(valid) end
+   return valid, not valid and detail or nil
+end
+
 local function compareFiles(f1, f2, absTol, relTol)
    absTol = absTol or 1e-12
    relTol = relTol or 1e-12
@@ -1651,7 +1737,7 @@ local function compareFiles(f1, f2, absTol, relTol)
    -- assertion failures (abort/SIGABRT) cannot be caught by pcall —
    -- tests that trigger those must be added to the ignore list.
    -- pcall returns (true, result, detail) on success or (false, errmsg) on throw.
-   local ok, result, detail = pcall(function()
+   local ok, result, detail, kind = pcall(function()
       local f1type = G0.Zero.gkylFileType(f1)
       local f2type = G0.Zero.gkylFileType(f2)
 
@@ -1664,9 +1750,12 @@ local function compareFiles(f1, f2, absTol, relTol)
       if f1type == "dynvector" then
          local diff = G0.Zero.dynvecDiff(f1, f2, absTol, relTol)
          if not diff.is_compatible then
-            verboseLog("    ... dynvector files not compatible (size/type mismatch or read failure)\n")
-            return false, "dynvec not compatible"
+            if diff.failure_kind == "layout" and diff.is_finite == true then
+               return false, "dynvector layout: " .. diff.layout_detail, "layout"
+            end
+            return false, "unreadable, unsupported, or nonfinite dynvector", "invalid"
          end
+         if diff.is_finite ~= true then return false, "nonfinite or unclassified dynvector data" end
          -- Both thresholds must be exceeded by the same data component.
          local absD, relD = diffMagnitudes(diff)
          local balanceName = f1:match("[_%-]balance_([a-z]+)%.gkyl$")
@@ -1674,7 +1763,7 @@ local function compareFiles(f1, f2, absTol, relTol)
             (balanceName == "particle" or balanceName == "energy") then
             local passed, reason = G0.Zero.scaledGyrokineticBalanceDiff(f1, f2, absTol, relTol)
             if passed == nil then return false, reason end
-            if not passed then return false, reason end
+            if not passed then return false, reason, "numerical" end
             return true
          end
          if not diff.within_combined_tol then
@@ -1682,20 +1771,20 @@ local function compareFiles(f1, f2, absTol, relTol)
                local scaled, ratio = G0.Zero.scaledVlasovIntegratedDiff(f1, f2, relTol, absTol)
                if scaled then return true end
                if scaled == false then
-                  return false, string.format("Vlasov integrated M1 scale-aware max_ratio=%.3g", ratio)
+                  return false, string.format("Vlasov integrated M1 scale-aware max_ratio=%.3g", ratio), "numerical"
                end
                verboseLog("    ... Vlasov integrated retry unavailable: invalid baseline scale or layout\n")
             end
             local scaled, ratio = scaledGyrokineticIntegratedRetry(f1, f2, absTol, relTol)
             if scaled then return true end
             if scaled == false then
-               return false, string.format("GK integrated momentum scale-aware max_ratio=%.3g", ratio)
+               return false, string.format("GK integrated momentum scale-aware max_ratio=%.3g", ratio), "numerical"
             end
             verboseLog(string.format(
                "    ... dynvec max abs diff %g (tol %g), max rel diff %g (tol %g)\n",
                absD, absTol, relD, relTol))
             return false, string.format("dynvec max_abs=%.3g max_rel=%.3g",
-               absD, relD)
+               absD, relD), "numerical"
          end
          if diff.tm_max_abs_diff > 1e-10 then
             verboseLog(string.format(
@@ -1705,7 +1794,12 @@ local function compareFiles(f1, f2, absTol, relTol)
       end
 
       if f1type == "block-topology" then
-         local equal = G0.Zero.blockTopoCmp(f1, f2)
+         local first, second = readTopologyMeta(f1), readTopologyMeta(f2)
+         if not first or not second then return false, "topology read failed" end
+         local equal = first.ndim == second.ndim and first.num_blocks == second.num_blocks
+         for i, value in ipairs(first.connections) do
+            if value ~= second.connections[i] then equal = false end
+         end
          if not equal then
             verboseLog("    ... block topology mismatch\n")
             return false, "topology mismatch"
@@ -1733,11 +1827,14 @@ local function compareFiles(f1, f2, absTol, relTol)
          return true
       end
 
+      if f1type ~= "field" and f1type ~= "multi-range-field" then
+         return false, "unsupported file type: " .. tostring(f1type)
+      end
+
       -- arrayNewFromFile returns (nil, nil) on failure rather than throwing.
       local g1, a1 = G0.Zero.arrayNewFromFile(f1)
       local g2, a2 = G0.Zero.arrayNewFromFile(f2)
-      -- Diagnose the candidate first: a broken baseline must never hide broken
-      -- candidate output. A baseline-only failure can be acknowledged narrowly.
+      -- A read failure in either file is never an acknowledgeable layout change.
       if not g2 then return false, "candidate array read failed" end
       if not g1 then return false, "baseline array read failed (candidate readable)" end
       if not G0.Zero.arrayFinite(a1) or not G0.Zero.arrayFinite(a2) then
@@ -1745,7 +1842,8 @@ local function compareFiles(f1, f2, absTol, relTol)
       end
 
       if not G0.Zero.rectGridCmp(g1, g2) then
-         return false, "grid mismatch"
+         return false, "grid layout: " .. G0.Zero.arrayLayout(g1, a1)
+            .. " -> " .. G0.Zero.arrayLayout(g2, a2), "layout"
       end
 
       local nghost = { 0, 0, 0, 0, 0, 0, 0 }
@@ -1754,14 +1852,17 @@ local function compareFiles(f1, f2, absTol, relTol)
 
       local diff = G0.Zero.arrayDiff(a1, a2, r1, absTol, relTol)
 
-      if not diff.is_compatible then return false, "incompatible arrays" end
+      if not diff.is_compatible then
+         return false, "array layout: " .. G0.Zero.arrayLayout(g1, a1)
+            .. " -> " .. G0.Zero.arrayLayout(g2, a2), "layout"
+      end
       -- Both thresholds must be exceeded by the same data component.
       local absD, relD = diffMagnitudes(diff)
       if not diff.within_combined_tol then
          local vlasovScaled, vlasovRatio = scaledVlasovRetry(f1, g1, a1, a2, absTol, relTol)
          if vlasovScaled then return true end
          if vlasovScaled == false then
-            return false, string.format("Vlasov scale-aware max_ratio=%.3g", vlasovRatio)
+            return false, string.format("Vlasov scale-aware max_ratio=%.3g", vlasovRatio), "numerical"
          end
          if vlasovRatio then verboseLog("    ... Vlasov scale-aware retry unavailable: " .. vlasovRatio .. "\n") end
          local scaled, ratio = scaledGyrokineticRetry(f1, g1, a1, a2, relTol)
@@ -1771,18 +1872,18 @@ local function compareFiles(f1, f2, absTol, relTol)
             local message = string.format("GK cellwise modal max_ratio=%.3g cell=(%s) component=%d",
                modalRatio, table.concat(cell, ","), component)
             verboseLog("    ... " .. message .. (modal and " (passed)\n" or " (failed)\n"))
-            return modal, not modal and message or nil
+            return modal, not modal and message or nil, "numerical"
          end
          if modalRatio then verboseLog("    ... modal retry unavailable: " .. modalRatio .. "\n") end
          if scaled == false then
-            return false, string.format("scale-aware max_ratio=%.3g", ratio)
+            return false, string.format("scale-aware max_ratio=%.3g", ratio), "numerical"
          end
          if ratio then verboseLog("    ... scale-aware retry unavailable: " .. ratio .. "\n") end
          verboseLog(string.format(
             "    ... max abs diff %g (tol %g), max rel diff %g (tol %g)\n",
             absD, absTol, relD, relTol))
          return false, string.format("max_abs=%.3g max_rel=%.3g",
-            absD, relD)
+            absD, relD), "numerical"
       end
 
       return true
@@ -1797,7 +1898,7 @@ local function compareFiles(f1, f2, absTol, relTol)
          basename(f1), tostring(result)))
       return false, "crash: " .. tostring(result)
    end
-   return result, detail
+   return result, detail, kind or "invalid"
 end
 
 -- ---- Post-run actions: create and check -------------------------------------
@@ -1840,6 +1941,7 @@ local function check_action(test, runDir, testType, absTol, relTol)
    local testPrefix = (testType == "lua") and stripext(basename(test.file)) or nil
 
    local passed, count = true, 0
+   local failureKind = "numerical"
    local failedFiles = {}
    -- Walk the accepted directory (ground truth) and verify each file is present
    -- in the run directory and matches within tolerance. Walking accepted (not run)
@@ -1857,10 +1959,16 @@ local function check_action(test, runDir, testType, absTol, relTol)
             if not lfs.attributes(runFile) then
                verboseLog(string.format("  MISSING run file: %s\n", fn))
                table.insert(failedFiles, fn .. "  [MISSING]")
+               failureKind = "invalid"
                passed = false
             else
-               local ok, detail = compareFiles(accFile, runFile, absTol, relTol)
+               local ok, detail, kind = compareFiles(accFile, runFile, absTol, relTol)
                if not ok then
+                  if kind ~= "numerical" and kind ~= "layout" then
+                     failureKind = "invalid"
+                  elseif kind == "layout" and failureKind ~= "invalid" then
+                     failureKind = "layout"
+                  end
                   local entry = fn .. "  [DIFF]"
                   if detail and detail ~= "" then entry = entry .. "  " .. detail end
                   table.insert(failedFiles, entry)
@@ -1871,29 +1979,32 @@ local function check_action(test, runDir, testType, absTol, relTol)
       end
    end
 
-   -- Files the run produced that the baseline lacks mean the baseline is stale:
-   -- either it was created from a run that died after an early frame, or the
-   -- code now writes diagnostics it did not write at create time. Either way
-   -- the comparison is incomplete, so report them and fail.
-   if lfs.attributes(aDir) then
-      for fn in lfs.dir(runDir) do
-         local isGkyl  = (string.sub(fn, -5) == ".gkyl")
-         local inScope = isGkyl and (
-            testPrefix == nil or string.find(fn, "^" .. testPrefix) ~= nil)
-         if inScope and not lfs.attributes(aDir .. "/" .. fn) then
-            verboseLog(string.format("  EXTRA run file not in baseline: %s\n", fn))
-            table.insert(failedFiles, fn .. "  [EXTRA]")
-            passed = false
+   -- Validate additional output, including all files of a candidate-only test.
+   local newFiles = {}
+   for fn in lfs.dir(runDir) do
+      local inScope = string.sub(fn, -5) == ".gkyl" and (
+         testPrefix == nil or string.find(fn, "^" .. testPrefix) ~= nil)
+      if inScope and not lfs.attributes(aDir .. "/" .. fn) then
+         table.insert(newFiles, fn)
+         local valid, detail = validateOutput(runDir .. "/" .. fn)
+         if not valid then
+            passed, failureKind = false, "invalid"
+            table.insert(failedFiles, fn .. "  [INVALID]  " .. tostring(detail))
          end
       end
    end
 
-   -- count == 0 means either no accepted files exist (create not yet run) or the
-   -- accepted directory itself is absent. Either way the check cannot pass.
-   if count == 0 then passed = false end
+   -- Absence of a baseline must not override invalid candidate output.
+   if count == 0 and passed then passed = false; failureKind = "no_baseline" end
 
    -- Build the comparison log (stored in the DB so queryrdb can surface it later).
    local checkLog = ""
+   if #newFiles > 0 then
+      table.sort(newFiles)
+      checkLog = "--- New output files (no baseline; not compared) ---\n"
+         .. table.concat(newFiles, "\n") .. "\n"
+      log(checkLog)
+   end
    if passed then
       layerCounts[test.layer].passed = layerCounts[test.layer].passed + 1
       log(string.format("... passed %s.\n", test.name))
@@ -1906,9 +2017,9 @@ local function check_action(test, runDir, testType, absTol, relTol)
          for _, ff in ipairs(failedFiles) do
             log(string.format("    %s\n", ff))
          end
-         log("  Legend: [DIFF] comparison failed  [MISSING] file not produced by run  [EXTRA] run file absent from baseline\n")
+         log("  Legend: [DIFF] comparison failed  [MISSING] file not produced by run  [INVALID] invalid new output\n")
          -- Build checkLog for DB storage so queryrdb --test N surfaces magnitudes.
-         checkLog = "--- Comparison failures ---\n"
+         checkLog = checkLog .. "--- Comparison failures ---\n"
             .. table.concat(failedFiles, "\n")
          -- Write a machine-parseable failures file to the run directory.
          local ffPath = runDir .. "/_rr_failures.txt"
@@ -1923,6 +2034,7 @@ local function check_action(test, runDir, testType, absTol, relTol)
          end
       end
    end
+   checkLog = checkLog .. "\nGKEYLL_COMPARISON_V1=" .. (passed and "pass" or failureKind) .. "\n"
    return passed and 1 or 0, checkLog
 end
 
