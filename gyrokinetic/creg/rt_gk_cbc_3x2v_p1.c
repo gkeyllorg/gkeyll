@@ -431,6 +431,8 @@ eval_canon_maxwellian_e(
   double envelope =
     exp(-pow(xb / (app->Lx / 4.0), 2)) * exp(-pow((theta - M_PI) / (M_PI / 4.0), 2));
   dens = dens * (1.0 + alpha_pert * envelope * cos(m_mode * 2.0 * M_PI * y / app->Ly));
+  // Small perturbation along y at all x and z, to break symmetry and test conservation.
+  dens *= 1.0 + 1e-3 * sin(2.0 * M_PI * y / app->Ly);
 
   double energy = 0.5 * m * pow(vpar, 2) + mu * Bmag(r, theta, ctx);
 
