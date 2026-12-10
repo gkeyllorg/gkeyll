@@ -98,9 +98,10 @@ particle_flux_parallel_cell(
   gkyl_rect_grid_cell_center(&up->grid, pidx, xc);
 
   bool lower = up->edge == GKYL_LOWER_EDGE;
+  // Zero phi, apar and apardot: only the parallel streaming flux is needed.
   up->kernel(
-    xc, up->grid.dx, vmap, vmap_sq, up->charge, up->mass, dg, gk, bmag, zero, zero, zero,
-    lower ? zero : skin, lower ? skin : zero, nodal
+    xc, up->grid.dx, vmap, vmap_sq, up->charge, up->mass, dg, gk, bmag, zero, zero, zero, zero,
+    zero, lower ? zero : skin, lower ? skin : zero, nodal
   );
 
   int offset = (up->cdim - 1) * up->nq * up->nv;
