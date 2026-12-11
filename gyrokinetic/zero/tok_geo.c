@@ -53,18 +53,9 @@ tok_eval_psi_rz(const struct gkyl_tok_geo *geo, double R, double Z)
 double
 tok_plate_psi_func(double s, void *ctx)
 {
-  // uses a pointer to the plate function to get R(s), Z(s)
-  // Then calculates psi(R, Z)
-  // will be used by ridders later
-
-  struct plate_ctx *gc = ctx;
+  const struct plate_ctx *gc = ctx;
   double RZ[2];
-  if (gc->lower == true) {
-    gc->geo->plate_func_lower(s, RZ);
-  } else {
-    gc->geo->plate_func_upper(s, RZ);
-  }
-
+  tok_plate_coords(gc, s, RZ);
   return tok_eval_psi_rz(gc->geo, RZ[0], RZ[1]) - gc->psi_curr;
 }
 
@@ -2945,15 +2936,15 @@ tok_init_leg_ray(
     zlo = upper ? geo->zmaxis : geo->rzgrid.lower[1];
     zhi = upper ? geo->rzgrid.upper[1] : geo->zmaxis;
   } else if (geo->plate_spec) {
-    struct arc_length_ctx plate = {0};
-    struct plate_ctx pctx = {.geo = geo};
-    set_lower_plate(geo, &plate, &pctx, ray->psi_far);
-    if (!gkyl_is_dfinite(plate.rplate) || !gkyl_is_dfinite(plate.zmin) ||
-        fabs(tok_eval_psi_rz(geo, plate.rplate, plate.zmin) - ray->psi_far) >
+    struct plate_ctx pctx = {.geo = geo, .psi_curr = ray->psi_far};
+    double rz[2];
+    if (!tok_try_plate_point(&pctx, true, true, rz) || !gkyl_is_dfinite(rz[0]) ||
+        !gkyl_is_dfinite(rz[1]) ||
+        fabs(tok_eval_psi_rz(geo, rz[0], rz[1]) - ray->psi_far) >
           1e-9 * fmax(1., fabs(ray->psi_far))) {
       return false;
     }
-    zlo = plate.zmin;
+    zlo = rz[1];
   }
   if (!(zlo < zhi)) {
     return false;
@@ -3285,18 +3276,21 @@ tok_flank_radius(const struct gkyl_tok_geo *geo, double psi, double z, double re
 bool
 tok_try_set_sol_strikes(
   const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo,
-  struct arc_length_ctx *ctx, bool need_upper
+  struct arc_length_ctx *ctx
 )
 {
   ctx->zmin = inp->zmin;
   ctx->zmax = inp->zmax;
   struct plate_ctx pctx = {.geo = geo, .psi_curr = ctx->psi};
+  // The height-based integral uses both prescribed plates, including on a half domain.
+  // With fixed heights the half-domain trace only needs the lower strike radius.
+  bool need_upper = !inp->half_domain || geo->plate_spec;
   for (int side = 0; side < (need_upper ? 2 : 1); ++side) {
     double *r = side ? &ctx->rplate_upper : &ctx->rplate;
     double *z = side ? &ctx->zmax : &ctx->zmin;
     if (geo->plate_spec) {
       double rz[2];
-      if (!tok_try_plate_point(&pctx, side == 0, rz)) {
+      if (!tok_try_plate_point(&pctx, side == 0, inp->half_domain, rz)) {
         return false;
       }
       *r = rz[0];
@@ -3429,7 +3423,7 @@ tok_sol_sep_arc(
 {
   bool outer = tok_dn_sol_outboard(inp->ftype);
   struct arc_length_ctx sep = {.psi = geo->psisep, .rclose = outer ? inp->rright : inp->rleft};
-  if (!tok_try_set_sol_strikes(inp, geo, &sep, !inp->half_domain)) {
+  if (!tok_try_set_sol_strikes(inp, geo, &sep)) {
     return -1;
   }
 

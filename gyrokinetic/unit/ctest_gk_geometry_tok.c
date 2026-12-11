@@ -3271,6 +3271,129 @@ tok_interior_plate(double s, double *rz)
   rz[1] = 0;
 }
 
+// A tilted plate makes the strike height depend on the flux surface.
+static void
+tok_sloped_outer_plate(double s, double *rz)
+{
+  tok_outer_plate(s, rz);
+  rz[1] += 0.05 * s;
+}
+
+static void
+tok_sloped_upper_plate(double s, double *rz)
+{
+  tok_sloped_outer_plate(s, rz);
+  rz[1] = -rz[1];
+}
+
+// Compare half-domain sizing and construction with an explicit pair and each single plate.
+static void
+test_tok_half_sol_plates_ho(void)
+{
+  struct gkyl_gk_geometry_inp inp = {
+    .geometry_id = GKYL_GEOMETRY_TOKAMAK,
+    .efit_info =
+      {
+        .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+        .reflect = true,
+        .rz_poly_order = 2,
+        .flux_poly_order = 1,
+      },
+    .tok_grid_info =
+      {
+        .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO,
+        .half_domain = true,
+        .plate_spec = true,
+        .rmin = 0.1,
+        .rmax = 2.,
+        .rleft = 0.2,
+        .rright = 1.5,
+        .rclose = 1.5,
+        .zmin = -1.4,
+        .zmax = 1.4,
+      },
+  };
+  struct gkyl_tok_geo_grid_inp *block = &inp.tok_grid_info;
+  gkyl_cart_modal_serendip(&inp.basis, 3, 1);
+  inp.geo_basis = inp.basis;
+  inp.position_map = gkyl_position_map_null_new();
+
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    block->use_cubics = cubic;
+    inp.efit_info.eqdsk_cocos_index = cubic ? 1 : 3;
+    for (int ray = 0; ray <= 1; ++ray) {
+      block->straight_xpt_ray = ray;
+      struct gk_geometry *reference = NULL;
+      double ref_arc, ref_lo, ref_hi;
+      for (int omit = 0; omit < 3; ++omit) {
+        TEST_CASE_(
+          "cubic=%d straight ray=%d omit lower=%d upper=%d", cubic, ray, omit == 1, omit == 2
+        );
+        block->plate_func_lower = omit == 1 ? NULL : tok_sloped_outer_plate;
+        block->plate_func_upper = omit == 2 ? NULL : tok_sloped_upper_plate;
+        struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, block);
+        double lower[] = {tok->psisep, -0.01, 0},
+               upper[] = {tok->psisep + tok->theta_orientation * 0.001, 0.01, 0};
+        if (ray) {
+          double arc = gkyl_tok_geo_separatrix_arc(block, tok);
+          TEST_ASSERT(arc > 0);
+          if (!omit) {
+            ref_arc = arc;
+          } else {
+            TEST_CHECK(fabs(arc - ref_arc) < 1e-12);
+          }
+        }
+        gkyl_tok_geo_set_extent(block, tok, &lower[2], &upper[2]);
+        gkyl_tok_geo_release(tok);
+
+        // Build the entire block, including the far ray and the height-based integrals.
+        gkyl_rect_grid_init(&inp.grid, 3, lower, upper, (int[]){1, 1, 8});
+        gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+        inp.global = inp.geo_local = inp.geo_global = inp.local;
+        inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
+        inp.geo_grid = inp.grid;
+        struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
+        if (!omit) {
+          reference = geo;
+          ref_lo = lower[2];
+          ref_hi = upper[2];
+        } else {
+          TEST_CHECK(fabs(lower[2] - ref_lo) < 1e-12 && fabs(upper[2] - ref_hi) < 1e-12);
+          double error = 0;
+          compare_nodes(
+            geo->geo_corn.mc2p_nodal, reference->geo_corn.mc2p_nodal, &geo->nrange_corn,
+            &reference->nrange_corn, 0, 0, &error, "half SOL plate corners"
+          );
+          compare_interior_geometry(geo, reference, 0, 0, &error);
+          TEST_CHECK(error < 1e-11);
+          gkyl_gk_geometry_release(geo);
+        }
+      }
+      gkyl_gk_geometry_release(reference);
+    }
+  }
+  gkyl_position_map_release(inp.position_map);
+
+  // On the original asymmetric equilibrium, solve for the flux on each plate curve
+  // separately. The reflected strike generally has a different plate parameter.
+  inp.efit_info.reflect = false;
+  block->plate_func_lower = NULL;
+  block->plate_func_upper = tok_sloped_upper_plate;
+  struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, block);
+  struct arc_length_ctx row = {.psi = tok->psisep, .rclose = block->rright};
+  TEST_ASSERT(tok->zmaxis != 0);
+  TEST_ASSERT(tok_try_set_sol_strikes(block, tok, &row));
+  double lower_rz[] = {row.rplate, row.zmin}, upper_rz[] = {row.rplate_upper, row.zmax};
+  double plate[2], flux[4];
+  tok_sloped_upper_plate((lower_rz[0] - 0.5) / 0.4, plate);
+  TEST_CHECK(fabs(lower_rz[1] - (2 * tok->zmaxis - plate[1])) < 1e-12);
+  tok_test_flux_gradient(tok, lower_rz, flux);
+  TEST_CHECK(fabs(flux[0] - row.psi) < 1e-10);
+  tok_test_flux_gradient(tok, upper_rz, flux);
+  TEST_CHECK(fabs(flux[0] - row.psi) < 1e-10);
+  gkyl_tok_geo_release(tok);
+}
+
 // Check queries before grid setup, including a failed trace between two successful queries.
 static void
 test_tok_separatrix_arc_ho(void)
@@ -3314,6 +3437,12 @@ test_tok_separatrix_arc_ho(void)
   bad = inp;
   bad.plate_spec = true;
   bad.plate_func_lower = tok_interior_plate;
+  TEST_CHECK(gkyl_tok_geo_separatrix_arc(&bad, tok) < 0);
+  bad.plate_func_lower = tok_outer_plate;
+  bad.plate_func_upper = tok_interior_plate;
+  TEST_CHECK(gkyl_tok_geo_separatrix_arc(&bad, tok) < 0);
+  bad.half_domain = false;
+  bad.plate_func_upper = NULL;
   TEST_CHECK(gkyl_tok_geo_separatrix_arc(&bad, tok) < 0);
   bad = inp;
   bad.ftype = GKYL_GEOMETRY_TOKAMAK_IWL;
@@ -3764,6 +3893,7 @@ TEST_LIST = {
   {"test_tok_sheared_jacobian_ho", test_tok_sheared_jacobian_ho},
   {"test_tok_separatrix_arc_ho", test_tok_separatrix_arc_ho},
   {"test_tok_one_xpt_sizing_ho", test_tok_one_xpt_sizing_ho},
+  {"test_tok_half_sol_plates_ho", test_tok_half_sol_plates_ho},
   {"test_tok_sol_strike_window_ho", test_tok_sol_strike_window_ho},
   {"test_tok_core_pf_window_ho", test_tok_core_pf_window_ho},
   {"test_tok_block_relative_theta_ho", test_tok_block_relative_theta_ho},

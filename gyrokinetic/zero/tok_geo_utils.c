@@ -197,7 +197,7 @@ tok_try_plate_param(struct plate_ctx *pctx)
   if (root.status || !gkyl_is_dfinite(root.res) || root.res < 0 || root.res > 1) {
     fprintf(
       stderr, "Cannot locate %s plate at psi %.16g (endpoint residuals %.16g, %.16g).\n",
-      pctx->lower ? "lower" : "upper", pctx->psi_curr, flo, fhi
+      pctx->lower != pctx->reflect ? "lower" : "upper", pctx->psi_curr, flo, fhi
     );
     return -1;
   }
@@ -221,18 +221,25 @@ tok_plate_param(struct plate_ctx *pctx)
 }
 
 bool
-tok_try_plate_point(struct plate_ctx *pctx, bool lower, double rz[2])
+tok_try_plate_point(const struct plate_ctx *pctx, bool lower, bool reflect_missing, double rz[2])
 {
-  plate_func plate = lower ? pctx->geo->plate_func_lower : pctx->geo->plate_func_upper;
-  if (!plate) {
+  const struct gkyl_tok_geo *geo = pctx->geo;
+  plate_func plate = lower ? geo->plate_func_lower : geo->plate_func_upper;
+  plate_func opposite = lower ? geo->plate_func_upper : geo->plate_func_lower;
+  if (!plate && !(reflect_missing && opposite)) {
     return false;
   }
-  pctx->lower = lower;
-  double param = tok_try_plate_param(pctx);
+  struct plate_ctx strike = {
+    .geo = geo,
+    .psi_curr = pctx->psi_curr,
+    .lower = plate ? lower : !lower,
+    .reflect = !plate,
+  };
+  double param = tok_try_plate_param(&strike);
   if (param < 0) {
     return false;
   }
-  plate(param, rz);
+  tok_plate_coords(&strike, param, rz);
   return true;
 }
 
@@ -253,7 +260,8 @@ tok_try_set_pf_plates(
   // The lower callback supplies the outboard strike below the axis and the inboard strike above it.
   double first[2], last[2];
   pctx->psi_curr = psi;
-  if (!tok_try_plate_point(pctx, false, last) || !tok_try_plate_point(pctx, true, first)) {
+  if (!tok_try_plate_point(pctx, false, false, last) ||
+      !tok_try_plate_point(pctx, true, false, first)) {
     return false;
   }
   ctx->rplate = first[0];
@@ -287,25 +295,9 @@ tok_set_sol_strikes(
   struct arc_length_ctx *ctx
 )
 {
-  // The height-based integral uses the upper callback for its upper limit even on a half domain.
-  if (!tok_try_set_sol_strikes(inp, geo, ctx, !inp->half_domain || geo->plate_spec)) {
+  if (!tok_try_set_sol_strikes(inp, geo, ctx)) {
     gkyl_exit("Cannot locate the double-null SOL strike. Check the plate and radial bounds.");
   }
-}
-
-// Sets zmin if plate is specified
-void
-set_lower_plate(
-  struct gkyl_tok_geo *geo, struct arc_length_ctx *arc_ctx, struct plate_ctx *pctx, double psi_curr
-)
-{
-  double rzplate[2];
-  pctx->psi_curr = psi_curr;
-  pctx->lower = true;
-  double smin = tok_plate_param(pctx);
-  geo->plate_func_lower(smin, rzplate);
-  arc_ctx->rplate = rzplate[0];
-  arc_ctx->zmin = rzplate[1];
 }
 
 // Sets zmax if plate is specified

@@ -174,7 +174,8 @@ struct gkyl_tok_geo_grid_inp {
   double zmin_left, zmin_right; // for lower single null and PF cases diff b/t in and outboard side
   double zmax_left, zmax_right; // for upper single null and PF cases diff b/t in and outboard side
 
-  // Specifications for divertor plate
+  // For a half-domain double-null SOL, supply either or both plate curves when plate_spec is true.
+  // A missing curve is the reflection of its partner about Z=zmaxis.
   bool plate_spec; // whether a shape function is provided for divertor plates
   plate_func plate_func_lower; // lower plate specification. Gives R,Z in terms of s \in [0,1]
   plate_func plate_func_upper; // upper plate specification. Gives R,Z in terms of s \in [0,1]

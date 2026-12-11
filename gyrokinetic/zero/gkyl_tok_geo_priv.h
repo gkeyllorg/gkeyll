@@ -100,8 +100,26 @@ struct arc_length_ctx {
 struct plate_ctx {
   const struct gkyl_tok_geo *geo;
   double psi_curr;
-  bool lower;
+  bool lower; // Select the supplied lower or upper callback.
+  bool reflect; // Mirror its curve about the magnetic-axis height before evaluating flux.
 };
+
+/**
+ * Evaluate the prescribed plate curve in the half-plane of the requested strike.
+ *
+ * @param ctx Selected plate and equilibrium.
+ * @param s Plate parameter in [0,1].
+ * @param rz Output (R,Z) on the direct or reflected plate [m].
+ */
+static inline void
+tok_plate_coords(const struct plate_ctx *ctx, double s, double rz[2])
+{
+  plate_func plate = ctx->lower ? ctx->geo->plate_func_lower : ctx->geo->plate_func_upper;
+  plate(s, rz);
+  if (ctx->reflect) {
+    rz[1] = 2.0 * ctx->geo->zmaxis - rz[1];
+  }
+}
 
 // some helper functions
 static double
@@ -1397,11 +1415,14 @@ double tok_plate_psi_func(double s, void *ctx);
  * Locate a prescribed strike without terminating on a missing intersection.
  *
  * @param pctx Equilibrium and target flux.
- * @param lower Select the first plate callback.
+ * @param lower Request the lower plate.
+ * @param reflect_missing Allow the opposite callback to supply the reflected curve if this plate is absent.
  * @param rz Output strike position (R,Z) [m].
  * @return True if the plate intersects the requested flux.
  */
-bool tok_try_plate_point(struct plate_ctx *pctx, bool lower, double rz[2]);
+bool tok_try_plate_point(
+  const struct plate_ctx *pctx, bool lower, bool reflect_missing, double rz[2]
+);
 
 /**
  * Find both private-flux strike heights and the radii on prescribed plates.
@@ -1433,30 +1454,17 @@ void tok_set_pf_plates(
 );
 
 /**
- * Set the lower plate intersection for a flux row.
- *
- * @param geo Equilibrium and prescribed lower plate.
- * @param arc_ctx Receives the plate radius and height [m].
- * @param pctx Context for the plate flux solve.
- * @param psi_curr Physical flux of the row.
- */
-void set_lower_plate(
-  struct gkyl_tok_geo *geo, struct arc_length_ctx *arc_ctx, struct plate_ctx *pctx, double psi_curr
-);
-
-/**
  * Locate fixed-height or prescribed strikes on the requested double-null SOL leg.
  *
  * @param inp Block supplying the fixed strike heights.
  * @param geo Equilibrium, radial bounds and plate callbacks.
  * @param ctx Row flux and reference radius, updated with the strike radii and heights [m].
- * @param need_upper True to locate the upper strike as well as the lower one.
  * @return True if each prescribed plate intersects the flux row, or each fixed-height strike
  *   lies inside the radial window.
  */
 bool tok_try_set_sol_strikes(
   const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo,
-  struct arc_length_ctx *ctx, bool need_upper
+  struct arc_length_ctx *ctx
 );
 
 /*
