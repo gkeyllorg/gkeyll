@@ -1004,6 +1004,46 @@ test_tok_arc_root_ho(void)
   TEST_CHECK(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_FAILURE);
 }
 
+// Reproduce the interior arc inversion from the narrow NSTX-U upper inboard SOL block.
+static void
+test_tok_nstxu_inboard_arc_root_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+    .eqdsk_cocos_index = 1,
+  };
+  struct gkyl_tok_geo_grid_inp inp = {.ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP};
+  struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&eq, &inp);
+  geo->rmin = .1;
+  geo->rmax = 2.;
+
+  // Record the full row and request the measured distance from this node to the upper plate.
+  double memo[geo->rzgrid.cells[1]];
+  struct arc_length_ctx row = {
+    .geo = geo,
+    .ftype = inp.ftype,
+    .rclose = .2,
+    .zmin = -1.4,
+    .zmax = 1.4,
+    .arc_memo = memo,
+    .psi = 0.03521892302367543,
+    .arcL = 0.414472088048823,
+  };
+  row.arcL_tot =
+    integrate_psi_contour_memo(geo, row.psi, row.zmin, row.zmax, row.rclose, true, true, memo);
+  struct gkyl_qr_res root = tok_arc_root(&row, row.arcL_tot - row.arcL, -row.arcL);
+
+  // Check the actual arc at the returned height against the requested distance.
+  double arc =
+    integrate_psi_contour_memo(geo, row.psi, root.res, row.zmax, row.rclose, true, false, memo);
+  TEST_CHECK(fabs(arc - row.arcL) <= geo->quad_param.eps * row.arcL_tot);
+  TEST_MSG("Z %.16g m, arc residual %.12g m", root.res, arc - row.arcL);
+  gkyl_tok_geo_release(geo);
+}
+
 // The branch R=2 of psi=(R-2)Z has dphi/dZ = F/(2Z) above its saddle.
 static void
 tok_test_saddle_flux(double time, const double *rz, double *flux, void *ctx)
@@ -1569,6 +1609,7 @@ test_tok_midplane_clustered_trace_ho(void)
 TEST_LIST = {
   {"test_tok_saddle_phase_ho", test_tok_saddle_phase_ho},
   {"test_tok_arc_root_ho", test_tok_arc_root_ho},
+  {"test_tok_nstxu_inboard_arc_root_ho", test_tok_nstxu_inboard_arc_root_ho},
   {"test_tok_contour_angle_ho", test_tok_contour_angle_ho},
   {"test_tok_cell_face_arc_ho", test_tok_cell_face_arc_ho},
   {"test_tok_inflected_arc_ho", test_tok_inflected_arc_ho},

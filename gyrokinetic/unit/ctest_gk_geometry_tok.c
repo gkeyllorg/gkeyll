@@ -2624,6 +2624,11 @@ tok_check_dn_shared_separatrices(bool half)
         pair[0].tok_grid_info.straight_xpt_ray = cocos == 1;
         pair[1].tok_grid_info.straight_xpt_ray = cocos == 3;
         tok_check_shared_separatrix(pair, half ? .001 : .002, 8);
+        // At this narrower flux width, the upper inboard DG arc stalls in Ridders.
+        if (pair[1].tok_grid_info.ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP && !cubic &&
+            cocos == 1) {
+          tok_check_shared_separatrix(pair, .001, 8);
+        }
       }
     }
   }

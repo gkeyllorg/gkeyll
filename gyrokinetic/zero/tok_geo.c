@@ -206,11 +206,30 @@ tok_arc_root(struct arc_length_ctx *ctx, double flo, double fhi)
   );
   bool in_range = gkyl_is_dfinite(root.res) && root.res >= ctx->zmin && root.res <= ctx->zmax;
   if (in_range && root.status == 1) {
-    // The arc quadrature can reach its accuracy limit before the height iterates converge.
-    double residual = arc_length_func(root.res, ctx);
-    if (gkyl_is_dfinite(residual) &&
-        fabs(residual) <= ctx->geo->quad_param.eps * fabs(ctx->arcL_tot) + tol) {
-      return root;
+    // Check the last Ridders height, then bisect the remaining bracket if its arc is inaccurate.
+    double arc_tol = ctx->geo->quad_param.eps * fabs(ctx->arcL_tot) + tol;
+    double lo = ctx->zmin, hi = ctx->zmax, z = root.res;
+    for (int i = 0; i <= ctx->geo->root_param.max_iter; ++i) {
+      double residual = arc_length_func(z, ctx);
+      ++root.nevals;
+      if (!gkyl_is_dfinite(residual)) {
+        break;
+      }
+      if (fabs(residual) <= arc_tol) {
+        root.res = z;
+        root.error = residual == 0 ? 0 : fmax(z - lo, hi - z);
+        root.status = 0;
+        return root;
+      }
+      if ((residual > 0) == (flo > 0)) {
+        lo = z;
+      } else {
+        hi = z;
+      }
+      z = 0.5 * (lo + hi);
+      if (z == lo || z == hi) {
+        break;
+      }
     }
   }
   if (!in_range || root.status) {

@@ -1417,12 +1417,12 @@ bool tok_phase_in_bracket(
 );
 
 /**
- * Invert the poloidal arc, accepting endpoint residuals at the resolution of the row length.
+ * Invert the poloidal arc, accepting endpoint roundoff and bisecting if Ridders stalls.
  *
  * @param ctx Prepared flux row and selected height bracket.
  * @param flo Arc residual at the lower height [m].
  * @param fhi Arc residual at the upper height [m].
- * @return Root inside the height bracket. Stops on failure before any equilibrium lookup.
+ * @return Height inside the bracket. Stops if the bracket is invalid or inversion fails.
  */
 struct gkyl_qr_res tok_arc_root(struct arc_length_ctx *ctx, double flo, double fhi);
 
