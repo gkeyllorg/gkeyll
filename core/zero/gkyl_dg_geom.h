@@ -49,14 +49,25 @@ struct gkyl_dg_geom_inp {
   const struct gkyl_rect_grid *grid; // grid over which geometry needs to be defined
   struct gkyl_range *range; // range of grid: this needs to be extended grid
   bool skip_geometry_creation; // true if only allocation is needed (geom must be computed eleswhere)
-  int nquad; // number of quadrature points in each direction
+  int nquad; // number of quadrature points in each direction (at most 7)
   evalf_t mapc2p; // mapping function: set mapc2p = 0 to use identity map
   void *ctx; // context for use in mapc2p
   bool use_gpu; // does this live on the GPU?
 };
 
 /**
- * Create a new DG geometry object from mapc2p. 
+ * Create a new DG geometry object from mapc2p.
+ *
+ * Unless skip_geometry_creation is set, the geometry is computed in every cell of the range at
+ * the Gauss-Legendre nodes: the volume nodes of the cell and the surface nodes of its lower
+ * faces. The map is represented in each cell by the C^1 tensor-product cubic Hermite interpolant
+ * of vertex data: the first ndim components of mapc2p at the vertices and its first and mixed
+ * derivatives, from fourth-order central differences with step 0.1 dx. mapc2p is evaluated up to
+ * 0.2 dx beyond the vertices of the range. In 1D and 2D, J e^i is the cross product of the
+ * cubic's tangents; in 3D, it is the conservative curl form of Kopriva (2006), interpolated on
+ * nquad + 1 Gauss-Lobatto nodes. The face normal is J e^d / |J e^d|, its area element |J e^d|;
+ * tau1 is the tangent e_1 in 1D, e_(1-d) in 2D and e_((d+1)%3) in 3D, projected on the face and
+ * normalized, and tau2 = norm x tau1.
  *
  * @param inp Inputs for use in constructing geometry
  */

@@ -6,6 +6,7 @@
 #include <gkyl_rect_decomp.h>
 #include <gkyl_ref_count.h>
 #include <gkyl_util.h>
+#include <assert.h>
 #include <float.h>
 
 void
@@ -170,10 +171,25 @@ gkyl_dg_calc_cubic_2d(
     0.002857142857142857 * f[0];
 }
 
-static inline double
-calc_bilinear_grad_xy(double val[4], double dx[2])
+// Cross derivative at a corner node: second-order one-sided difference in x of second-order
+// one-sided differences in y. The stencils point into the domain: sgn[d] = 1 uses nodes i, i+1,
+// i+2 in direction d, and sgn[d] = -1 uses nodes i, i-1, i-2.
+static double
+calc_corner_grad_xy(
+  const struct gkyl_range *nc_range, const struct gkyl_array *nodal_vals, long nidx,
+  const int sgn[2], const double dx[2]
+)
 {
-  return ((val[3] - val[2]) / dx[1] - (val[1] - val[0]) / dx[1]) / dx[0];
+  const double c[3] = {-3.0, 4.0, -1.0};
+  double fxy = 0.0;
+  for (int a = 0; a < 3; ++a) {
+    for (int b = 0; b < 3; ++b) {
+      long off = gkyl_range_offset(nc_range, (int[]){sgn[0] * a, sgn[1] * b});
+      const double *val = gkyl_array_cfetch(nodal_vals, nidx + off);
+      fxy += c[a] * c[b] * val[0];
+    }
+  }
+  return sgn[0] * sgn[1] * fxy / (4.0 * dx[0] * dx[1]);
 }
 
 gkyl_dg_basis_op_mem *
@@ -253,7 +269,7 @@ gkyl_dg_calc_cubic_1d_from_nodal_vals(
       grad_I[0] = (val_R[0] - val_L[0]) / (2 * dx);
     }
 
-    if (iter.idx[0] == ilo) {
+    if ((iter.idx[0] == ilo) && (cells > 1)) {
       // left boundary: use second-order one sided differencing
       const double *val_I = gkyl_array_cfetch(nodal_vals, nidx + offset[I]);
       const double *val_R = gkyl_array_cfetch(nodal_vals, nidx + offset[R]);
@@ -263,7 +279,7 @@ gkyl_dg_calc_cubic_1d_from_nodal_vals(
       grad_I[0] = -(val_RR[0] - 4 * val_R[0] + 3 * val_I[0]) / (2 * dx);
     }
 
-    if (iter.idx[0] == iup) {
+    if ((iter.idx[0] == iup) && (cells > 1)) {
       // right boundary: use second-order one sided differencing
       const double *val_I = gkyl_array_cfetch(nodal_vals, nidx + offset[I]);
       const double *val_L = gkyl_array_cfetch(nodal_vals, nidx + offset[L]);
@@ -271,6 +287,15 @@ gkyl_dg_calc_cubic_1d_from_nodal_vals(
 
       double *grad_I = gkyl_array_fetch(gradx, nidx + offset[I]);
       grad_I[0] = (3 * val_I[0] - 4 * val_L[0] + val_LL[0]) / (2 * dx);
+    }
+
+    if (cells == 1) {
+      // a single cell: both nodes take the first-order difference of the two nodal values
+      const double *val_lo = gkyl_array_cfetch(nodal_vals, gkyl_range_idx(&nc_range, &ilo));
+      const double *val_up = gkyl_array_cfetch(nodal_vals, gkyl_range_idx(&nc_range, &iup));
+
+      double *grad_I = gkyl_array_fetch(gradx, nidx + offset[I]);
+      grad_I[0] = (val_up[0] - val_lo[0]) / dx;
     }
   }
 
@@ -322,6 +347,9 @@ gkyl_dg_calc_cubic_2d_from_nodal_vals(
     RBB, // (i-1,j-2), (i+1,j-2)
     XE
   };
+
+  // the one-sided differences at the edges use three nodes in each direction
+  assert(cells[0] >= 2 && cells[1] >= 2);
 
   struct gkyl_range range;
   gkyl_range_init_from_shape(&range, 2, cells);
@@ -512,7 +540,6 @@ gkyl_dg_calc_cubic_2d_from_nodal_vals(
       const double *val_RR = gkyl_array_cfetch(nodal_vals, nidx + offset[RR]);
       const double *val_T = gkyl_array_cfetch(nodal_vals, nidx + offset[T]);
       const double *val_TT = gkyl_array_cfetch(nodal_vals, nidx + offset[TT]);
-      const double *val_RT = gkyl_array_cfetch(nodal_vals, nidx + offset[RT]);
 
       double *gradx_I = gkyl_array_fetch(gradx, nidx + offset[I]);
       gradx_I[0] = -(val_RR[0] - 4 * val_R[0] + 3 * val_I[0]) / (2 * dx[0]);
@@ -521,8 +548,7 @@ gkyl_dg_calc_cubic_2d_from_nodal_vals(
       grady_I[0] = -(val_TT[0] - 4 * val_T[0] + 3 * val_I[0]) / (2 * dx[1]);
 
       double *gradxy_I = gkyl_array_fetch(gradxy, nidx + offset[I]);
-      double vxy[4] = {val_I[0], val_T[0], val_R[0], val_RT[0]};
-      gradxy_I[0] = calc_bilinear_grad_xy(vxy, dx);
+      gradxy_I[0] = calc_corner_grad_xy(&nc_range, nodal_vals, nidx, (int[]){1, 1}, dx);
     }
 
     if ((iter.idx[0] == ilo) && (iter.idx[1] == jup)) {
@@ -532,7 +558,6 @@ gkyl_dg_calc_cubic_2d_from_nodal_vals(
       const double *val_RR = gkyl_array_cfetch(nodal_vals, nidx + offset[RR]);
       const double *val_B = gkyl_array_cfetch(nodal_vals, nidx + offset[B]);
       const double *val_BB = gkyl_array_cfetch(nodal_vals, nidx + offset[BB]);
-      const double *val_RB = gkyl_array_cfetch(nodal_vals, nidx + offset[RB]);
 
       double *gradx_I = gkyl_array_fetch(gradx, nidx + offset[I]);
       gradx_I[0] = -(val_RR[0] - 4 * val_R[0] + 3 * val_I[0]) / (2 * dx[0]);
@@ -541,8 +566,7 @@ gkyl_dg_calc_cubic_2d_from_nodal_vals(
       grady_I[0] = (3 * val_I[0] - 4 * val_B[0] + val_BB[0]) / (2 * dx[1]);
 
       double *gradxy_I = gkyl_array_fetch(gradxy, nidx + offset[I]);
-      double vxy[4] = {val_B[0], val_I[0], val_RB[0], val_R[0]};
-      gradxy_I[0] = calc_bilinear_grad_xy(vxy, dx);
+      gradxy_I[0] = calc_corner_grad_xy(&nc_range, nodal_vals, nidx, (int[]){1, -1}, dx);
     }
 
     if ((iter.idx[0] == iup) && (iter.idx[1] == jlo)) {
@@ -552,7 +576,6 @@ gkyl_dg_calc_cubic_2d_from_nodal_vals(
       const double *val_LL = gkyl_array_cfetch(nodal_vals, nidx + offset[LL]);
       const double *val_T = gkyl_array_cfetch(nodal_vals, nidx + offset[T]);
       const double *val_TT = gkyl_array_cfetch(nodal_vals, nidx + offset[TT]);
-      const double *val_LT = gkyl_array_cfetch(nodal_vals, nidx + offset[LT]);
 
       double *gradx_I = gkyl_array_fetch(gradx, nidx + offset[I]);
       gradx_I[0] = (3 * val_I[0] - 4 * val_L[0] + val_LL[0]) / (2 * dx[0]);
@@ -561,8 +584,7 @@ gkyl_dg_calc_cubic_2d_from_nodal_vals(
       grady_I[0] = -(val_TT[0] - 4 * val_T[0] + 3 * val_I[0]) / (2 * dx[1]);
 
       double *gradxy_I = gkyl_array_fetch(gradxy, nidx + offset[I]);
-      double vxy[4] = {val_L[0], val_LT[0], val_I[0], val_T[0]};
-      gradxy_I[0] = calc_bilinear_grad_xy(vxy, dx);
+      gradxy_I[0] = calc_corner_grad_xy(&nc_range, nodal_vals, nidx, (int[]){-1, 1}, dx);
     }
 
     if ((iter.idx[0] == iup) && (iter.idx[1] == jup)) {
@@ -572,7 +594,6 @@ gkyl_dg_calc_cubic_2d_from_nodal_vals(
       const double *val_LL = gkyl_array_cfetch(nodal_vals, nidx + offset[LL]);
       const double *val_B = gkyl_array_cfetch(nodal_vals, nidx + offset[B]);
       const double *val_BB = gkyl_array_cfetch(nodal_vals, nidx + offset[BB]);
-      const double *val_LB = gkyl_array_cfetch(nodal_vals, nidx + offset[LB]);
 
       double *gradx_I = gkyl_array_fetch(gradx, nidx + offset[I]);
       gradx_I[0] = (3 * val_I[0] - 4 * val_L[0] + val_LL[0]) / (2 * dx[0]);
@@ -581,8 +602,7 @@ gkyl_dg_calc_cubic_2d_from_nodal_vals(
       grady_I[0] = (3 * val_I[0] - 4 * val_B[0] + val_BB[0]) / (2 * dx[1]);
 
       double *gradxy_I = gkyl_array_fetch(gradxy, nidx + offset[I]);
-      double vxy[4] = {val_LB[0], val_L[0], val_B[0], val_I[0]};
-      gradxy_I[0] = calc_bilinear_grad_xy(vxy, dx);
+      gradxy_I[0] = calc_corner_grad_xy(&nc_range, nodal_vals, nidx, (int[]){-1, -1}, dx);
     }
   }
 
@@ -630,6 +650,13 @@ gkyl_dg_calc_cubic_2d_from_nodal_vals(
     double *coeff = gkyl_array_fetch(cubic, cidx);
     gkyl_dg_calc_cubic_2d(val, gradx, grady, gradxy, coeff);
   }
+}
+
+static double
+eval_laplacian_expand_1d_tensor_p3(int dir, const double *z, const double *f)
+{
+  const double z0 = z[0];
+  return 28.06243040080456 * f[3] * z0 + 4.743416490252569 * f[2];
 }
 
 static double
@@ -766,6 +793,10 @@ eval_cubic_wgrad2(double t, const double *xn, double *fout, void *ctx)
   const double *fdg = gkyl_array_cfetch(ectx->cubic, lidx);
 
   fout[0] = ectx->basis.eval_expand(eta, fdg);
+  if (ectx->ndim == 1) {
+    fout[1] =
+      eval_laplacian_expand_1d_tensor_p3(0, eta, fdg) * 2 / ectx->grid.dx[0] * 2 / ectx->grid.dx[0];
+  }
   if (ectx->ndim > 1) {
     fout[1] =
       eval_laplacian_expand_2d_tensor_p3(0, eta, fdg) * 2 / ectx->grid.dx[0] * 2 / ectx->grid.dx[0];
@@ -818,8 +849,9 @@ gkyl_dg_basis_ops_evalf_new(const struct gkyl_rect_grid *grid, const struct gkyl
   evf->eval_cubic = eval_cubic;
   evf->eval_cubic_wgrad = eval_cubic_wgrad;
   evf->eval_cubic_wgrad2 = eval_cubic_wgrad2;
-  evf->eval_cubic_laplacian = eval_laplacian_expand_2d_tensor_p3;
-  evf->eval_cubic_mixedpartial = eval_mixedpartial_expand_2d_tensor_p3;
+  evf->eval_cubic_laplacian = ndim == 1 ? eval_laplacian_expand_1d_tensor_p3 :
+                                          eval_laplacian_expand_2d_tensor_p3;
+  evf->eval_cubic_mixedpartial = ndim == 1 ? 0 : eval_mixedpartial_expand_2d_tensor_p3;
   evf->ref_count = (struct gkyl_ref_count){evalf_free, 1};
 
   return evf;

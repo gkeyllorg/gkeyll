@@ -247,6 +247,150 @@ test_basis_ops_cubic_evalf_2d_ho(void)
   gkyl_dg_basis_ops_evalf_release(evf);
 }
 
+// The cubic of the nodal values of x^2 y^2 is exact in every cell, the corner cells included.
+static void
+check_cubic_evalf_2d_all_cells(const int cells[2])
+{
+  double lower[] = {0.5, -1.0}, upper[] = {3.0, 2.0};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 2, lower, upper, cells);
+
+  struct gkyl_array *nodal = gkyl_array_new(GKYL_DOUBLE, 1, (cells[0] + 1) * (cells[1] + 1));
+  struct gkyl_range nc_range;
+  gkyl_range_init_from_shape(&nc_range, 2, (int[]){cells[0] + 1, cells[1] + 1});
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &nc_range);
+  while (gkyl_range_iter_next(&iter)) {
+    double x = lower[0] + iter.idx[0] * grid.dx[0], y = lower[1] + iter.idx[1] * grid.dx[1];
+    double *pn = gkyl_array_fetch(nodal, gkyl_range_idx(&nc_range, iter.idx));
+    pn[0] = sq(x) * sq(y);
+  }
+  struct gkyl_basis_ops_evalf *evf = gkyl_dg_basis_ops_evalf_new(&grid, nodal);
+
+  // largest errors relative to the largest value of each quantity on the domain
+  double scale[6] = {
+    sq(upper[0]) * sq(upper[1]),
+    2 * upper[0] * sq(upper[1]),
+    2 * sq(upper[0]) * upper[1],
+    2 * sq(upper[1]),
+    2 * sq(upper[0]),
+    4 * upper[0] * upper[1]
+  };
+  double err[6] = {0.0};
+  const double eta[3] = {-0.9, 0.2, 0.9};
+  for (int i = 0; i < cells[0]; ++i) {
+    for (int j = 0; j < cells[1]; ++j) {
+      for (int a = 0; a < 3; ++a) {
+        for (int b = 0; b < 3; ++b) {
+          double xn[2] = {
+            lower[0] + (i + 0.5 + 0.5 * eta[a]) * grid.dx[0],
+            lower[1] + (j + 0.5 + 0.5 * eta[b]) * grid.dx[1]
+          };
+          double x = xn[0], y = xn[1];
+          double exact[6] = {sq(x) * sq(y), 2 * x * sq(y), 2 * sq(x) * y,
+                             2 * sq(y),     2 * sq(x),     4 * x * y};
+          double fg[3], fh[4];
+          evf->eval_cubic_wgrad(0.0, xn, fg, evf->ctx);
+          evf->eval_cubic_wgrad2(0.0, xn, fh, evf->ctx);
+          double got[6] = {fg[0], fg[1], fg[2], fh[1], fh[2], fh[3]};
+          for (int k = 0; k < 6; ++k) {
+            err[k] = fmax(err[k], fabs(got[k] - exact[k]) / scale[k]);
+          }
+        }
+      }
+    }
+  }
+  for (int k = 0; k < 6; ++k) {
+    TEST_CHECK(err[k] < 1.0e-12);
+    TEST_MSG("cells %d x %d, quantity %d: relative error %.3e", cells[0], cells[1], k, err[k]);
+  }
+
+  gkyl_array_release(nodal);
+  gkyl_dg_basis_ops_evalf_release(evf);
+}
+
+void
+test_basis_ops_cubic_evalf_2d_all_cells_ho(void)
+{
+  check_cubic_evalf_2d_all_cells((int[]){8, 6});
+  check_cubic_evalf_2d_all_cells((int[]){2, 3});
+}
+
+// The cubic of the nodal values of x^2 is exact in every cell; wgrad2 and the laplacian give its
+// second derivative.
+void
+test_basis_ops_cubic_evalf_1d_ho(void)
+{
+  int cell_list[2] = {7, 2};
+  for (int c = 0; c < 2; ++c) {
+    int cells = cell_list[c];
+    double lower[] = {-0.5}, upper[] = {2.0};
+    struct gkyl_rect_grid grid;
+    gkyl_rect_grid_init(&grid, 1, lower, upper, &cells);
+
+    struct gkyl_array *nodal = gkyl_array_new(GKYL_DOUBLE, 1, cells + 1);
+    for (int i = 0; i <= cells; ++i) {
+      double *pn = gkyl_array_fetch(nodal, i);
+      pn[0] = sq(lower[0] + i * grid.dx[0]);
+    }
+    struct gkyl_basis_ops_evalf *evf = gkyl_dg_basis_ops_evalf_new(&grid, nodal);
+    TEST_CHECK(evf->eval_cubic_mixedpartial == 0);
+
+    double err[4] = {0.0};
+    const double eta[3] = {-0.9, 0.2, 0.9};
+    for (int i = 0; i < cells; ++i) {
+      for (int a = 0; a < 3; ++a) {
+        double xn[1] = {lower[0] + (i + 0.5 + 0.5 * eta[a]) * grid.dx[0]};
+        double fg[2], fh[2];
+        evf->eval_cubic_wgrad(0.0, xn, fg, evf->ctx);
+        evf->eval_cubic_wgrad2(0.0, xn, fh, evf->ctx);
+        err[0] = fmax(err[0], fabs(fg[0] - sq(xn[0])) / sq(upper[0]));
+        err[1] = fmax(err[1], fabs(fg[1] - 2 * xn[0]) / (2 * upper[0]));
+        err[2] = fmax(err[2], fabs(fh[1] - 2.0) / 2.0);
+      }
+    }
+    // the laplacian of the cubic of eta^2 on the reference cell [-1, 1]
+    double coeff[4];
+    gkyl_dg_calc_cubic_1d((double[2]){1.0, 1.0}, (double[2]){-2.0, 2.0}, coeff);
+    err[3] = fabs(evf->eval_cubic_laplacian(0, (double[1]){0.3}, coeff) - 2.0) / 2.0;
+    for (int k = 0; k < 4; ++k) {
+      TEST_CHECK(err[k] < 1.0e-12);
+      TEST_MSG("cells %d, quantity %d: relative error %.3e", cells, k, err[k]);
+    }
+
+    gkyl_array_release(nodal);
+    gkyl_dg_basis_ops_evalf_release(evf);
+  }
+
+  // A single cell: the cubic of the nodal values of 3 x - 1 is exact.
+  int cells = 1;
+  double lower[] = {-0.5}, upper[] = {2.0};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 1, lower, upper, &cells);
+  struct gkyl_array *nodal = gkyl_array_new(GKYL_DOUBLE, 1, 2);
+  for (int i = 0; i < 2; ++i) {
+    double *pn = gkyl_array_fetch(nodal, i);
+    pn[0] = 3 * (lower[0] + i * grid.dx[0]) - 1;
+  }
+  struct gkyl_basis_ops_evalf *evf = gkyl_dg_basis_ops_evalf_new(&grid, nodal);
+  double err[3] = {0.0};
+  for (int a = 0; a < 5; ++a) {
+    double xn[1] = {lower[0] + 0.25 * a * grid.dx[0]};
+    double fg[2], fh[2];
+    evf->eval_cubic_wgrad(0.0, xn, fg, evf->ctx);
+    evf->eval_cubic_wgrad2(0.0, xn, fh, evf->ctx);
+    err[0] = fmax(err[0], fabs(fg[0] - (3 * xn[0] - 1)) / 5.0);
+    err[1] = fmax(err[1], fabs(fg[1] - 3.0) / 3.0);
+    err[2] = fmax(err[2], fabs(fh[1]) / 3.0);
+  }
+  for (int k = 0; k < 3; ++k) {
+    TEST_CHECK(err[k] < 1.0e-12);
+    TEST_MSG("single cell, quantity %d: relative error %.3e", k, err[k]);
+  }
+  gkyl_array_release(nodal);
+  gkyl_dg_basis_ops_evalf_release(evf);
+}
+
 void
 test_basis_ops_eval_array_at_coord_1d_ho()
 {
@@ -268,6 +412,8 @@ TEST_LIST = {
   {"basis_ops_cubic_1d_ho", test_basis_ops_cubic_1d_ho},
   {"basis_ops_cubic_2d_ho", test_basis_ops_cubic_2d_ho},
   {"basis_ops_cubic_evalf_2d_ho", test_basis_ops_cubic_evalf_2d_ho},
+  {"basis_ops_cubic_evalf_2d_all_cells_ho", test_basis_ops_cubic_evalf_2d_all_cells_ho},
+  {"basis_ops_cubic_evalf_1d_ho", test_basis_ops_cubic_evalf_1d_ho},
 #ifdef GKYL_HAVE_CUDA
   {"test_basis_ops_eval_array_at_coord_1d_dev", test_basis_ops_eval_array_at_coord_1d_dev},
 #endif

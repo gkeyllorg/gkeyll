@@ -767,6 +767,7 @@ gyrokinetic_app_new_geom(struct gkyl_gk *gk, bool is_multib)
     .grid = &app->grid,
     .range = &app->local_ext,
     .nquad = 2,
+    .skip_geometry_creation = true,
   };
 
   const struct gkyl_gk_dg_geom_inp gk_dg_geom_inp = {

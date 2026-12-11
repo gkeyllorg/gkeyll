@@ -60,9 +60,11 @@ struct gkyl_basis_ops_evalf {
   evalf_t eval_cubic_wgrad2; // function pointer to evaluate the cubic & its 2nd derivatives
   // On return, fout[0], fout[1], fout[2], and fout[3] are the value, second derivative
   // in direction 0, second derivative in direction 1, and mixed partial derivative
-  // of the cubic evaluated at grid coordinates xn.
+  // of the cubic evaluated at grid coordinates xn. In 1D, fout[0] and fout[1] are the
+  // value and the second derivative.
   eval_laplacian_expand eval_cubic_laplacian; // function pointer to evaluate the laplacian
-  eval_mixedpartial_expand eval_cubic_mixedpartial; // function pointer to evaluate the mixed partial
+  // function pointer to evaluate the mixed partial (NULL in 1D)
+  eval_mixedpartial_expand eval_cubic_mixedpartial;
   struct gkyl_ref_count ref_count;
 };
 
@@ -142,7 +144,8 @@ void gkyl_dg_basis_op_mem_release(gkyl_dg_basis_op_mem *mem);
  * constructed from a call to gkyl_dg_alloc_cubic_1d.
  *
  * @param mem Memory space to use
- * @param cells Number of cells in grid
+ * @param cells Number of cells in grid. With a single cell the gradient at both nodes is the
+ *   difference of the two nodal values divided by dx.
  * @param dx Cell spacing
  * @param nodal_vals Array holding nodal values
  * @param cubic On output, DG expansions of cubic
@@ -159,7 +162,7 @@ void gkyl_dg_calc_cubic_1d_from_nodal_vals(
  * constructed from a call to gkyl_dg_alloc_cubic_2d.
  *
  * @param mem Memory space to use
- * @param cells Number of cells along each direction
+ * @param cells Number of cells along each direction (at least 2)
  * @param dx Cell spacing in each direction
  * @param nodal_vals Array holding nodal values
  * @param cubic On output, DG expansions of cubic
