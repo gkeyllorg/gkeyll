@@ -1317,9 +1317,13 @@ test_tok_world_slice(void)
   }
 }
 
-// The compressed radial boundary and its two corner nodes must lie on the cubic separatrix.
+/**
+ * Check radial compression on the outboard SOL and its separatrix endpoints.
+ *
+ * @param split True for the middle block between the X-points, false for the full plate-to-plate block.
+ */
 static void
-test_tok_compressed_xpts_ho(void)
+tok_check_compressed_xpts(bool split)
 {
   struct gkyl_gk_geometry_inp inp = {
     .geometry_id = GKYL_GEOMETRY_TOKAMAK,
@@ -1332,7 +1336,7 @@ test_tok_compressed_xpts_ho(void)
       },
     .tok_grid_info =
       {
-        .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID,
+        .ftype = split ? GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID : GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT,
         .use_cubics = true,
         .use_hyperbolic_numbers = true,
         .quad_param = {.max_levels = 3, .eps = 1e-7},
@@ -1374,12 +1378,47 @@ test_tok_compressed_xpts_ho(void)
     int theta = end == 0 ? corners->lower[2] : corners->upper[2];
     int idx[] = {corners->lower[0], corners->lower[1], theta};
     const double *rz = gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(corners, idx));
-    TEST_CHECK(fabs(rz[0] - tok->efit->Rxpt_cubic[n]) < 1e-12);
-    TEST_CHECK(fabs(rz[1] - tok->efit->Zxpt_cubic[n]) < 1e-12);
+    if (split) {
+      TEST_CHECK(fabs(rz[0] - tok->efit->Rxpt_cubic[n]) < 1e-12);
+      TEST_CHECK(fabs(rz[1] - tok->efit->Zxpt_cubic[n]) < 1e-12);
+    } else {
+      TEST_CHECK(fabs(rz[1] - (n ? inp.tok_grid_info.zmax : inp.tok_grid_info.zmin)) < 1e-12);
+    }
   }
   gkyl_gk_geometry_release(geo);
   gkyl_position_map_release(inp.position_map);
+
+  if (!split) {
+    // Radial-only compression above is valid. Poloidal compression needs a supported topology.
+    fflush(NULL);
+    pid_t child = fork();
+    TEST_ASSERT(child >= 0);
+    if (child == 0) {
+      map.compression_factor = 0.4;
+      inp.position_map = gkyl_position_map_new(
+        map, inp.grid, inp.local, inp.local_ext, inp.global, inp.global_ext, inp.basis
+      );
+      gkyl_gk_geometry_release(gkyl_gk_geometry_tok_new(&inp));
+      gkyl_position_map_release(inp.position_map);
+      _exit(EXIT_SUCCESS);
+    }
+    int status;
+    TEST_ASSERT(waitpid(child, &status, 0) == child);
+    TEST_CHECK(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_FAILURE);
+  }
   gkyl_tok_geo_release(tok);
+}
+
+static void
+test_tok_compressed_xpts_ho(void)
+{
+  tok_check_compressed_xpts(true);
+}
+
+static void
+test_tok_unsupported_xpt_compression_ho(void)
+{
+  tok_check_compressed_xpts(false);
 }
 
 // Prescribe separate outer and inner divertor targets on the lower horizontal cut.
@@ -1418,6 +1457,50 @@ tok_test_flux_gradient(const struct gkyl_tok_geo *tok, const double *rz, double 
   for (int d = 0; d < 2; ++d) {
     flux[1 + d] = 2 * tok->rzbasis.eval_grad_expand(d, eta, coeff) / tok->rzgrid.dx[d];
   }
+}
+
+/**
+ * Check compression against the physical endpoints of a half-domain separatrix segment.
+ *
+ * @param inp Fully sized block input, copied so its original position map can be tested separately.
+ * @param rx Major radius of the lower X-point [m].
+ * @param zx Height of the lower X-point [m].
+ * @param compress_plate Whether to compress the divertor plate as well as the X-point.
+ */
+static void
+tok_check_half_block_compression(
+  struct gkyl_gk_geometry_inp inp, double rx, double zx, bool compress_plate
+)
+{
+  struct gkyl_position_map_inp map = {
+    .id = GKYL_PMAP_XPT_COMPRESSION,
+    .compression_factor = 0.4,
+    .compress_divertor = compress_plate,
+  };
+  inp.position_map = gkyl_position_map_new(
+    map, inp.grid, inp.local, inp.local_ext, inp.global, inp.global_ext, inp.basis
+  );
+  struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
+
+  // Identify the X-point from its R-Z coordinates, independent of theta ordering.
+  const struct gkyl_range *corners = &geo->nrange_corn;
+  int nxpt = 0;
+  for (int end = 0; end < 2; ++end) {
+    int idx[] = {corners->lower[0], corners->lower[1], end ? corners->upper[2] : corners->lower[2]};
+    const double *rz = gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(corners, idx));
+    bool at_xpt = hypot(rz[0] - rx, rz[1] - zx) < 1e-12;
+    nxpt += at_xpt;
+    double theta = end ? inp.grid.upper[2] : inp.grid.lower[2], slope;
+    inp.position_map->map_derivs[2](0, &theta, &slope, inp.position_map->ctxs[2]);
+    double expected = at_xpt || compress_plate ? map.compression_factor :
+                                                 2.0 - map.compression_factor;
+    TEST_CHECK(fabs(slope - expected) < 1e-12);
+    TEST_MSG("theta=%g, R=%g, Z=%g, slope=%g, expected=%g", theta, rz[0], rz[1], slope, expected);
+  }
+  TEST_CHECK(nxpt == 1);
+
+  gkyl_gk_geometry_release(geo);
+  gkyl_position_map_release(inp.position_map);
 }
 
 // Check the physical ends, flux and field direction of a stored half-domain separatrix row.
@@ -1500,6 +1583,11 @@ test_tok_half_domain_sep_trace_ho(void)
         hi_ref = upper[2];
       } else {
         TEST_CHECK(fabs(lower[2] + hi_ref) < 1e-10 && fabs(upper[2] + lo_ref) < 1e-10);
+      }
+
+      tok_check_half_block_compression(inp, rx, zx, false);
+      if (cases[c].type == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO) {
+        tok_check_half_block_compression(inp, rx, zx, true);
       }
 
       inp.position_map = gkyl_position_map_null_new();
@@ -3694,6 +3782,7 @@ TEST_LIST = {
   {"test_tok_half_domain_sep_trace_ho", test_tok_half_domain_sep_trace_ho},
   {"test_tok_radial_map_slope_ho", test_tok_radial_map_slope_ho},
   {"test_tok_compressed_xpts_ho", test_tok_compressed_xpts_ho},
+  {"test_tok_unsupported_xpt_compression_ho", test_tok_unsupported_xpt_compression_ho},
   {"gk_geo_tok_world_slice", test_tok_world_slice},
   {"gk_geo_tok_partitions_numeric", test_tok_partitions_numeric},
   {"gk_geo_tok_partitions_analytic", test_tok_partitions_analytic},

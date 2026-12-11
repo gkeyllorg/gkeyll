@@ -184,51 +184,63 @@ gkyl_gk_geometry_tok_new(struct gkyl_gk_geometry_inp *geometry_inp)
     // Compression acts on the complete block, including when the simulation grids only part of it.
     double lo = block->arc_frac_valid ? block->block_theta_lo : geometry_inp->geo_grid.lower[2];
     double up = block->arc_frac_valid ? block->block_theta_up : geometry_inp->geo_grid.upper[2];
-    double zcenter, zcut, len;
+    const double width = up - lo;
+    // Reference theta runs from first to last when poloidal flux increases outward.
+    // Reversing the field exchanges the computational ends of the same physical block.
+    bool forward = efit->sibry > efit->simag;
+    double first = forward ? lo : up, last = forward ? up : lo;
+    double zcut = 0.5 * width, zcenter = lo + zcut; // Compress both ends by default.
     switch (block->ftype) {
       case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID:
       case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID:
-        len = block->half_domain ? 2.0 * (up - lo) : up - lo;
-        zcut = len / 2.0;
-        // On a half block the midplane is one endpoint. A full block compresses both X-points.
-        bool midplane_at_upper = (block->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID) ==
-                                 (efit->sibry > efit->simag);
-        zcenter = block->half_domain ? (midplane_at_upper ? up : lo) : lo + zcut;
+        if (block->half_domain) {
+          zcut = width;
+          zcenter = block->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID ? last : first;
+        }
         if (!block->arc_frac_valid) {
-          zcenter = 0.0;
+          zcenter = 0.0; // Midplane in the original global theta coordinates.
         }
         break;
       case GKYL_GEOMETRY_TOKAMAK_CORE_R:
       case GKYL_GEOMETRY_TOKAMAK_CORE:
       case GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID:
-        len = block->half_domain ? 2.0 * (up - lo) : up - lo;
-        zcenter = lo + len / 2.0;
-        zcut = len / 2.0;
-        break;
       case GKYL_GEOMETRY_TOKAMAK_CORE_L:
-        len = block->half_domain ? 2.0 * (up - lo) : up - lo;
-        zcenter = up - len / 2.0;
-        zcut = len / 2.0;
+        if (block->half_domain) {
+          zcut = width;
+          zcenter = block->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_L ? first : last;
+        }
         break;
       case GKYL_GEOMETRY_TOKAMAK_PF_LO_R:
       case GKYL_GEOMETRY_TOKAMAK_PF_UP_L:
       case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO:
       case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP:
       case GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO:
-        len = up - lo;
-        zcenter = geometry_inp->position_map->xpt_ctx->compress_divertor ? lo + len / 2.0 : lo;
-        zcut = geometry_inp->position_map->xpt_ctx->compress_divertor ? len / 2.0 : len;
+        if (!geometry_inp->position_map->xpt_ctx->compress_divertor) {
+          zcut = width;
+          zcenter = first; // Plate at the first end, X-point at the last.
+        }
         break;
       case GKYL_GEOMETRY_TOKAMAK_PF_LO_L:
       case GKYL_GEOMETRY_TOKAMAK_PF_UP_R:
       case GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP:
       case GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO:
       case GKYL_GEOMETRY_TOKAMAK_LSN_SOL_UP:
-        len = up - lo;
-        zcenter = geometry_inp->position_map->xpt_ctx->compress_divertor ? up - len / 2.0 : up;
-        zcut = geometry_inp->position_map->xpt_ctx->compress_divertor ? len / 2.0 : len;
+        if (!geometry_inp->position_map->xpt_ctx->compress_divertor) {
+          zcut = width;
+          zcenter = last; // Plate at the last end, X-point at the first.
+        }
         break;
       default:
+        // Radial-only separatrix compression does not need a poloidal X-point location.
+        if (geometry_inp->position_map->xpt_ctx->compression_factor != 0.0) {
+          char msg[128];
+          snprintf(
+            msg, sizeof msg,
+            "Poloidal X-point compression is unsupported for tokamak block type %d.", block->ftype
+          );
+          gkyl_efit_release(efit);
+          gkyl_exit(msg);
+        }
         break;
     }
 
