@@ -3634,6 +3634,70 @@ test_tok_sol_strike_window_ho(void)
   }
 }
 
+// Fixed plates outside the active EFIT grid must fail sizing without indexing an invalid cell.
+static void
+test_tok_fixed_plate_bounds_ho(void)
+{
+  const enum gkyl_tok_geo_type blocks[] = {
+    GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO, GKYL_GEOMETRY_TOKAMAK_PF_LO_L,
+    GKYL_GEOMETRY_TOKAMAK_PF_UP_L, GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    for (int b = 0; b < 4; ++b) {
+      bool lsn = b == 3;
+      struct gkyl_efit_inp eq = {.reflect = !lsn, .rz_poly_order = 2, .flux_poly_order = 1};
+      strcpy(
+        eq.filepath,
+        lsn ? "gyrokinetic/data/eqdsk/asdex.geqdsk" : "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk"
+      );
+      struct gkyl_tok_geo_grid_inp block = {
+        .ftype = blocks[b],
+        .straight_xpt_ray = true,
+        .use_cubics = cubic,
+        .rmin = lsn ? .75 : .1,
+        .rmax = lsn ? 2.65 : 2.,
+        .rleft = lsn ? .8 : .2,
+        .rright = lsn ? 2.5 : 1.5,
+        .zmin = -1.4,
+        .zmax = lsn ? 1. : 1.4,
+        .zmin_left = lsn ? -1.2 : -1.4,
+        .zmin_right = lsn ? -1.0 : -1.4,
+        .zmax_left = 1.4,
+        .zmax_right = 1.4,
+      };
+      struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+      const struct gkyl_rect_grid *grid = cubic ? &tok->rzgrid_cubic : &tok->rzgrid;
+      double arc = gkyl_tok_geo_separatrix_arc(&block, tok);
+      TEST_CHECK(arc > 0);
+
+      // Check each required strike separately, including the far-below-grid crash reproducer.
+      double invalid[] = {
+        grid->lower[1] - grid->dx[1], grid->upper[1] + grid->dx[1], -139.7,
+        strtod("nan", NULL),          strtod("-inf", NULL),         strtod("inf", NULL)
+      };
+      for (int side = 0; side < 2; ++side) {
+        struct gkyl_tok_geo_grid_inp bad = block;
+        double *plate = b == 0 ? (side ? &bad.zmax : &bad.zmin) :
+                        b == 2 ? (side ? &bad.zmax_right : &bad.zmax_left) :
+                                 (side ? &bad.zmin_right : &bad.zmin_left);
+        for (int i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {
+          TEST_CASE_("cubic=%d block=%d side=%d invalid=%d", cubic, b, side, i);
+          *plate = invalid[i];
+          TEST_CHECK(gkyl_tok_geo_separatrix_arc(&bad, tok) == -1);
+        }
+
+        // The wrapper that constructs its own equilibrium must return the same failure status.
+        *plate = -139.7;
+        TEST_CHECK(gkyl_gk_geometry_tok_separatrix_arc(eq, &bad) == -1);
+      }
+
+      // Rejected queries do not change a later valid query on the same equilibrium.
+      TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) == arc);
+      gkyl_tok_geo_release(tok);
+    }
+  }
+}
+
 // A split core needs both midplane crossings, and each private-flux pair needs both strikes.
 static void
 test_tok_core_pf_window_ho(void)
@@ -3926,6 +3990,7 @@ TEST_LIST = {
   {"test_tok_one_xpt_sizing_ho", test_tok_one_xpt_sizing_ho},
   {"test_tok_half_sol_plates_ho", test_tok_half_sol_plates_ho},
   {"test_tok_sol_strike_window_ho", test_tok_sol_strike_window_ho},
+  {"test_tok_fixed_plate_bounds_ho", test_tok_fixed_plate_bounds_ho},
   {"test_tok_core_pf_window_ho", test_tok_core_pf_window_ho},
   {"test_tok_block_relative_theta_ho", test_tok_block_relative_theta_ho},
   {"test_tok_lsn_sol_arc_ho", test_tok_lsn_sol_arc_ho},

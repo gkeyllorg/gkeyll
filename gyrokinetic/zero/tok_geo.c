@@ -1449,6 +1449,12 @@ tok_nearest_contour_crossing(
   enum { local_capacity = 16 };
   double local[4 * local_capacity], *buffer = local;
   const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
+  // Reject out-of-grid plate coordinates before the root scan indexes an equilibrium cell.
+  int dir = sweep_r ? 0 : 1;
+  if (!gkyl_is_dfinite(coord) || coord < grid->lower[dir] || coord > grid->upper[dir]) {
+    return false;
+  }
+
   int max_roots = (geo->use_cubics ? 3 : geo->rzbasis.poly_order) * grid->cells[sweep_r ? 1 : 0];
   int capacity = local_capacity, nr;
   for (;;) {
