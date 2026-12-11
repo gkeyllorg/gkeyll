@@ -550,6 +550,80 @@ test_tok_separatrix_flux_ho(void)
   }
 }
 
+// Unequal strike heights distinguish the two leg lengths in the inboard SOL.
+static void
+test_tok_inboard_sol_extent_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+    .reflect = true,
+  };
+  const enum gkyl_tok_geo_type blocks[] = {
+    GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP, GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID,
+    GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO
+  };
+
+  for (int cocos = 1; cocos <= 3; cocos += 2) {
+    eq.eqdsk_cocos_index = cocos;
+    for (int cubic = 0; cubic <= 1; ++cubic) {
+      struct gkyl_tok_geo_grid_inp inp = {
+        .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN,
+        .use_cubics = cubic,
+        .rmin = 0.1,
+        .rmax = 2.0,
+        .rleft = 0.2,
+        .zmin = -1.35,
+        .zmax = 1.4,
+      };
+      struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&eq, &inp);
+      double lo, hi;
+      gkyl_tok_geo_set_extent(&inp, geo, &lo, &hi);
+
+      // Measure the separatrix from each plate to the X-point on its own side.
+      TEST_ASSERT((cubic ? geo->efit->num_xpts_cubic : geo->efit->num_xpts) == 2);
+      const double *zxpt = cubic ? geo->efit->Zxpt_cubic : geo->efit->Zxpt;
+      double total =
+        gkyl_tok_geo_integrate_psi_contour(geo, geo->psisep, inp.zmin, inp.zmax, inp.rleft);
+      double upper =
+        gkyl_tok_geo_integrate_psi_contour(geo, geo->psisep, zxpt[1], inp.zmax, inp.rleft);
+      double lower =
+        gkyl_tok_geo_integrate_psi_contour(geo, geo->psisep, inp.zmin, zxpt[0], inp.rleft);
+      TEST_ASSERT(total > 0.0 && fabs(upper - lower) > 1e-3 * total);
+      const double cuts[] = {0.0, upper / total, 1.0 - lower / total, 1.0};
+
+      // The reference traversal starts at the upper plate in both flux orientations.
+      for (int i = 0; i < 3; ++i) {
+        inp.ftype = blocks[i];
+        gkyl_tok_geo_set_extent(&inp, geo, &lo, &hi);
+        TEST_CHECK(
+          inp.arc_frac_valid && fabs(inp.arc_frac_lo - cuts[i]) < 1e-12 &&
+          fabs(inp.arc_frac_hi - cuts[i + 1]) < 1e-12
+        );
+        TEST_MSG(
+          "COCOS=%d cubic=%d block=%d interval=[%.12g, %.12g], expected [%.12g, %.12g]", cocos,
+          cubic, i, inp.arc_frac_lo, inp.arc_frac_hi, cuts[i], cuts[i + 1]
+        );
+        double theta_start = geo->theta_orientation > 0 ? lo : -hi;
+        double theta_end = geo->theta_orientation > 0 ? hi : -lo;
+        TEST_CHECK(fabs(theta_start - (2.0 * cuts[i] - 1.0) * M_PI) < 1e-12);
+        TEST_CHECK(fabs(theta_end - (2.0 * cuts[i + 1] - 1.0) * M_PI) < 1e-12);
+      }
+
+      // The half-domain middle block runs from the midplane to the same lower cut.
+      inp.half_domain = true;
+      inp.ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID;
+      gkyl_tok_geo_set_extent(&inp, geo, &lo, &hi);
+      TEST_CHECK(
+        inp.arc_frac_valid && fabs(inp.arc_frac_lo - 0.5) < 1e-12 &&
+        fabs(inp.arc_frac_hi - cuts[2]) < 1e-12
+      );
+      gkyl_tok_geo_release(geo);
+    }
+  }
+}
+
 // Full SOL traces use their supplied endpoints. Split SOL blocks require X-points.
 static void
 test_tok_extent_missing_xpts_ho(void)
@@ -1509,6 +1583,7 @@ TEST_LIST = {
   {"test_tok_flux_cell_bounds_ho", test_tok_flux_cell_bounds_ho},
   {"test_tok_separatrix_flux_ho", test_tok_separatrix_flux_ho},
   {"test_tok_extent_missing_xpts_ho", test_tok_extent_missing_xpts_ho},
+  {"test_tok_inboard_sol_extent_ho", test_tok_inboard_sol_extent_ho},
   {"tok_qprofile_branches", test_tok_qprofile_branches},
   {"tok_cubic_quadratic_limit", test_tok_cubic_quadratic_limit},
   {"tok_curl_quadratic", test_tok_curl_quadratic},

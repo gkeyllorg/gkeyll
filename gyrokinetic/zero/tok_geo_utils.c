@@ -407,27 +407,27 @@ tok_geo_set_extent(
     }
     double zxpt_up = geo->use_cubics ? geo->efit->Zxpt_cubic[1] : geo->efit->Zxpt[1];
     double zxpt_lo = geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0];
-    // Set the arc Length
+    // Measure each inboard leg from its plate to the X-point on the same side.
     double arcL_tot = integrate_psi_contour_memo(
       geo, geo->psisep, arc_ctx.zmin, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
     );
     double arcL_lo = integrate_psi_contour_memo(
       geo, geo->psisep, arc_ctx.zmin, zxpt_lo, arc_ctx.rclose, false, false, arc_memo
     );
-    double arcL_mid = integrate_psi_contour_memo(
-      geo, geo->psisep, zxpt_lo, zxpt_up, arc_ctx.rclose, false, false, arc_memo
-    );
     double arcL_up = integrate_psi_contour_memo(
       geo, geo->psisep, zxpt_up, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
     );
+    // Inboard theta runs from the upper plate at -pi to the lower plate at +pi.
+    const double theta_xpt_up = -M_PI + del + arcL_up / arcL_tot * 2.0 * M_PI;
+    const double theta_xpt_lo = M_PI - del - arcL_lo / arcL_tot * 2.0 * M_PI;
     if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP) {
       *theta_lo = -M_PI + del;
-      *theta_up = -M_PI + del + arcL_lo / arcL_tot * 2.0 * M_PI;
+      *theta_up = theta_xpt_up;
     } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID) {
-      *theta_lo = inp->half_domain ? 0.0 : -M_PI + del + arcL_lo / arcL_tot * 2.0 * M_PI;
-      *theta_up = M_PI - del - arcL_up / arcL_tot * 2.0 * M_PI;
+      *theta_lo = inp->half_domain ? 0.0 : theta_xpt_up;
+      *theta_up = theta_xpt_lo;
     } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO) {
-      *theta_lo = M_PI - del - arcL_up / arcL_tot * 2.0 * M_PI;
+      *theta_lo = theta_xpt_lo;
       *theta_up = M_PI - del;
     }
   } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE ||
