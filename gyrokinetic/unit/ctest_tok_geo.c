@@ -825,10 +825,12 @@ test_tok_cubic_cell_crossings_ho(void)
 // Parameters for the analytic flux contour used to test poloidal arc length.
 struct tok_arc_test_ctx {
   int sign; // Sign of dpsi/dZ (+1 or -1), which sets the field-line traversal direction.
+  double scale; // Positive multiplier of the analytic flux.
+  double offset; // Flux assigned to the contour.
   bool multicell; // True for four joined parabolic arcs, false for a single-cell cubic.
 };
 
-// Each zero-flux contour meets the straight chord at both ends and at its midpoint.
+// Each test contour meets its straight chord at both ends and at its midpoint.
 static void
 tok_test_inflected_flux(double time, const double *rz, double *flux, void *ctx)
 {
@@ -841,7 +843,7 @@ tok_test_inflected_flux(double time, const double *rz, double *flux, void *ctx)
     double t = u - cell;
     height = (cell % 2 ? -0.125 : 0.125) * t * (1 - t);
   }
-  flux[0] = inp->sign * (rz[1] - height);
+  flux[0] = inp->offset + inp->scale * inp->sign * (rz[1] - height);
 }
 
 static void
@@ -851,6 +853,7 @@ test_tok_inflected_arc_ho(void)
   struct gkyl_basis_ops_evalf eval = {.eval_cubic = tok_test_inflected_flux, .ctx = &ctx};
   struct gkyl_efit efit = {.evf = &eval};
   struct gkyl_tok_geo geo = {.use_cubics = true, .efit = &efit};
+  gkyl_cart_modal_tensor(&geo.rzbasis_cubic, 2, 3);
 
   // Integrate sqrt(1+(dZ/dR)^2) independently for the single cubic.
   double cubic_arc = 0;
@@ -870,24 +873,43 @@ test_tok_inflected_arc_ho(void)
     gkyl_rect_grid_init(
       &geo.rzgrid_cubic, 2, (double[]){1, -1}, (double[]){3, 1}, (int[]){multi ? 8 : 1, 1}
     );
+    gkyl_range_init(&geo.rzlocal_cubic, 2, (int[]){1, 1}, geo.rzgrid_cubic.cells);
+    geo.psi_cell_bounds_cubic = gkyl_array_new(GKYL_DOUBLE, 2, geo.rzlocal_cubic.volume);
     for (ctx.sign = -1; ctx.sign <= 1; ctx.sign += 2) {
       // Order the endpoints along B_R = -psi_Z/R.
       row.r[0] = 2 + ctx.sign * 0.5;
       row.r[1] = 2 - ctx.sign * 0.5;
-      tok_measure_trace(&geo, 0, &row);
-      double expected = multi ? parabola_arc : cubic_arc;
-      TEST_CHECK(fabs(row.s[1] - expected) < 1e-10);
-      TEST_MSG(
-        "multicell %d, sign %d: measured %.15g, expected %.15g", multi, ctx.sign, row.s[1], expected
-      );
 
-      for (size_t k = 1; k < row.count; ++k) {
-        double flux, rz[] = {row.points[k].r, row.points[k].z};
-        tok_test_inflected_flux(0, rz, &flux, &ctx);
-        TEST_CHECK(fabs(flux) < 1e-12);
-        TEST_CHECK((row.points[k - 1].r - row.points[k].r) * ctx.sign > 0);
+      // These flux normalizations and additive offsets describe the same physical curve.
+      const double scales[] = {1., 1e-12, 1e-14, 1e8};
+      for (int norm = 0; norm < 4; ++norm) {
+        ctx.scale = scales[norm];
+        ctx.offset = norm == 3 ? 1024 * ctx.scale : 0;
+        TEST_CASE_(
+          "multicell %d, sign %d, scale %g, offset %g", multi, ctx.sign, ctx.scale, ctx.offset
+        );
+        // On this grid |Z-height(R)| is less than two for either analytic curve.
+        for (long i = 0; i < geo.rzlocal_cubic.volume; ++i) {
+          double *bounds = gkyl_array_fetch(geo.psi_cell_bounds_cubic, i);
+          bounds[0] = ctx.offset - 2 * ctx.scale;
+          bounds[1] = ctx.offset + 2 * ctx.scale;
+        }
+        tok_measure_trace(&geo, ctx.offset, &row);
+        double expected = multi ? parabola_arc : cubic_arc;
+        TEST_CHECK(fabs(row.s[1] - expected) < 1e-10);
+        TEST_MSG("measured %.15g m, expected %.15g m", row.s[1], expected);
+
+        // Measure the height error in metres so shrinking the flux cannot hide a misplaced point.
+        struct tok_arc_test_ctx unscaled = {.sign = 1, .scale = 1, .multicell = multi};
+        for (size_t k = 1; k < row.count; ++k) {
+          double dz, rz[] = {row.points[k].r, row.points[k].z};
+          tok_test_inflected_flux(0, rz, &dz, &unscaled);
+          TEST_CHECK(fabs(dz) < 2e-12);
+          TEST_CHECK((row.points[k - 1].r - row.points[k].r) * ctx.sign > 0);
+        }
       }
     }
+    gkyl_array_release(geo.psi_cell_bounds_cubic);
   }
   gkyl_free(row.points);
 }
@@ -895,7 +917,7 @@ test_tok_inflected_arc_ho(void)
 // Parameters of the test contour that changes curvature at an equilibrium-cell face.
 struct tok_face_test_ctx {
   int dir; // Direction normal to the face, 0 for R and 1 for Z.
-  int sign; // Sign multiplying the poloidal flux.
+  double scale; // Signed multiplier of the poloidal flux.
 };
 
 // The zero-flux curve joins a straight line to a parabola with the same tangent at x=0.
@@ -904,7 +926,7 @@ tok_test_face_flux(double time, const double *rz, double *flux, void *ctx)
 {
   const struct tok_face_test_ctx *inp = ctx;
   double local[] = {rz[0] - 2, rz[1]}, x = local[inp->dir], bend = fmax(0., x);
-  flux[0] = inp->sign * (local[1 - inp->dir] - (0.125 + 0.25 * x + 0.5 * bend * bend));
+  flux[0] = inp->scale * (local[1 - inp->dir] - (0.125 + 0.25 * x + 0.5 * bend * bend));
 }
 
 static void
@@ -937,11 +959,13 @@ test_tok_cell_face_arc_ho(void)
     gkyl_eval_on_nodes *project =
       gkyl_eval_on_nodes_new(&geo.rzgrid, &geo.rzbasis, 1, tok_test_face_flux, &ctx);
 
-    for (ctx.sign = -1; ctx.sign <= 1; ctx.sign += 2) {
+    const double scales[] = {-1., 1., -1e-14, 1e-14};
+    for (int norm = 0; norm < 4; ++norm) {
+      ctx.scale = scales[norm];
       gkyl_eval_on_nodes_advance(project, 0, &geo.rzlocal, coeff);
 
       // Order the endpoints along the COCOS 3 poloidal field (-psi_Z, psi_R).
-      int first = (ctx.dir == 0) == (ctx.sign > 0) ? 1 : 0;
+      int first = (ctx.dir == 0) == (ctx.scale > 0) ? 1 : 0;
       double *normal = ctx.dir == 0 ? row.r : row.z, *along = ctx.dir == 0 ? row.z : row.r;
       double face = ctx.dir == 0 ? 2 : 0, offset = ctx.dir == 0 ? 0 : 2;
       normal[first] = face - 0.8;
@@ -951,7 +975,7 @@ test_tok_cell_face_arc_ho(void)
 
       for (int cubic = 0; cubic <= 1; ++cubic) {
         geo.use_cubics = cubic;
-        TEST_CASE_("face %d sign %d cubic %d", ctx.dir, ctx.sign, cubic);
+        TEST_CASE_("face %d flux scale %g cubic %d", ctx.dir, ctx.scale, cubic);
 
         // Compare each representation's measured arc with the analytic integral.
         tok_measure_trace(&geo, 0, &row);
@@ -1185,18 +1209,22 @@ test_tok_contour_angle_ho(void)
     gkyl_eval_on_nodes *project =
       gkyl_eval_on_nodes_new(&geo.rzgrid, basis, 1, tok_test_face_flux, &ctx);
 
-    for (ctx.sign = -1; ctx.sign <= 1; ctx.sign += 2) {
+    const double scales[] = {-1., 1., -1e-14, 1e-14};
+    for (int norm = 0; norm < 4; ++norm) {
+      ctx.scale = scales[norm];
       gkyl_eval_on_nodes_advance(project, 0, &geo.rzlocal, coeff);
       // Traverse along (-psi_Z,psi_R) and cross the face at R=2.
       double a[] = {1.25, 0.125 - 0.25 * 0.75}, b[] = {2.6, 0.125 + 0.25 * 0.6 + 0.5 * 0.6 * 0.6};
-      const double *first = ctx.sign > 0 ? b : a, *last = ctx.sign > 0 ? a : b;
+      const double *first = ctx.scale > 0 ? b : a, *last = ctx.scale > 0 ? a : b;
       for (int fpol = -2; fpol <= 2; fpol += 2) {
         double angle, expected = fpol * log(b[0] / a[0]);
-        TEST_CASE_("cubic %d, flux sign %d, F %d", cubic, ctx.sign, fpol);
-        TEST_ASSERT(tok_phi_integral(&geo, 0, fpol, first, last, &angle));
+        TEST_CASE_("cubic %d, flux scale %g, F/scale %d", cubic, ctx.scale, fpol);
+        // Scale F with |grad psi| to preserve the analytic field-line angle.
+        double scaled_fpol = fpol * fabs(ctx.scale);
+        TEST_ASSERT(tok_phi_integral(&geo, 0, scaled_fpol, first, last, &angle));
         TEST_CHECK(fabs(angle - expected) < 2e-8);
         TEST_MSG("angle %.15g, expected %.15g", angle, expected);
-        TEST_ASSERT(tok_phi_integral(&geo, 0, fpol, first, first, &angle));
+        TEST_ASSERT(tok_phi_integral(&geo, 0, scaled_fpol, first, first, &angle));
         TEST_CHECK(angle == 0);
       }
     }

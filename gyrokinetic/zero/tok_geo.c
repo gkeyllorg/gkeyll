@@ -2327,6 +2327,38 @@ tok_build_core_block_trace(
 }
 
 /**
+ * Estimate flux evaluation roundoff from the target level and the active cell's modal variation.
+ *
+ * @param geo Equilibrium supplying the active cell's modal flux bounds, when available.
+ * @param psi Requested poloidal flux.
+ * @param r Major radius [m].
+ * @param z Height [m].
+ * @return Absolute residual tolerance in the units of the equilibrium.
+ */
+static double
+tok_contour_flux_tol(const struct gkyl_tok_geo *geo, double psi, double r, double z)
+{
+  double tol = 4 * DBL_EPSILON * fabs(psi);
+  const struct gkyl_array *bounds = geo->use_cubics ? geo->psi_cell_bounds_cubic :
+                                                      geo->psi_cell_bounds;
+  if (bounds) {
+    const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
+    const struct gkyl_range *range = geo->use_cubics ? &geo->rzlocal_cubic : &geo->rzlocal;
+    int idx[] = {
+      GKYL_MAX2(range->lower[0], get_idx(0, r, grid, range)),
+      GKYL_MAX2(range->lower[1], get_idx(1, z, grid, range))
+    };
+    const double *cell = gkyl_array_cfetch(bounds, gkyl_range_idx(range, idx));
+    const struct gkyl_basis *basis = geo->use_cubics ? &geo->rzbasis_cubic : &geo->rzbasis;
+    // The enclosure bounds the sum of the varying modes. Their evaluation error can
+    // accumulate across the terms even when the requested flux is zero.
+    double spread = 0.5 * cell[1] - 0.5 * cell[0];
+    tol = fmax(tol, basis->num_basis * DBL_EPSILON * spread);
+  }
+  return tol;
+}
+
+/**
  * Intersect the local chord normal with the requested flux surface.
  *
  * @param geo Equilibrium supplying the active flux.
@@ -2347,7 +2379,7 @@ tok_chord_normal_solve(
 {
   const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
   double residual = tok_eval_psi_rz(geo, r0, z0) - psi;
-  double tol = 4 * DBL_EPSILON * fmax(1., fabs(psi));
+  double tol = tok_contour_flux_tol(geo, psi, r0, z0);
   if (!gkyl_is_dfinite(residual)) {
     return false;
   }
@@ -2378,6 +2410,10 @@ tok_chord_normal_solve(
       }
       if ((value < 0) != (prev[side] < 0)) {
         double a = sign * prev_step, b = sign * step, fa = prev[side], fb = value;
+        // Use the flux change across the original bracket to convert coordinate roundoff
+        // to flux units if the two sides become spatially indistinguishable.
+        double chord = hypot(dr, dz);
+        double slope = fabs(fb - fa) / (fabs(b - a) * chord);
         // Illinois regula falsi keeps the root bracketed at equilibrium-cell edges.
         int last = 0;
         for (int i = 0; i < 64; ++i) {
@@ -2395,8 +2431,8 @@ tok_chord_normal_solve(
             return true;
           }
           double spatial_tol = 4 * DBL_EPSILON * fmax(1., fmax(fabs(*r), fabs(*z)));
-          if (t == a || t == b || fabs(b - a) * hypot(dr, dz) <= spatial_tol) {
-            return fabs(f) <= 1e-9 * fmax(1., fabs(psi));
+          if (t == a || t == b || fabs(b - a) * chord <= spatial_tol) {
+            return fabs(f) <= tol + slope * spatial_tol;
           }
           if ((f < 0) == (fa < 0)) {
             a = t;
@@ -2553,9 +2589,12 @@ tok_phi_project(
   }
   double field[2];
   tok_poloidal_tangent(geo, *r, *z, field);
-  double flux_scale = fmax(1., fabs(psi)) + fabs(*r * field[1]) + fabs(*z * field[0]);
-  return gkyl_is_dfinite(flux_scale) &&
-         fabs(tok_eval_psi_rz(geo, *r, *z) - psi) <= 4 * DBL_EPSILON * flux_scale;
+  // Cancellation in the modal sum can cost more than a few ulps near a saddle.
+  const struct gkyl_basis *basis = geo->use_cubics ? &geo->rzbasis_cubic : &geo->rzbasis;
+  double tol =
+    fmax(tok_contour_flux_tol(geo, psi, *r, *z), DBL_EPSILON * basis->num_basis * fabs(psi));
+  tol += 4 * DBL_EPSILON * (fabs(*r * field[1]) + fabs(*z * field[0]));
+  return gkyl_is_dfinite(tol) && fabs(tok_eval_psi_rz(geo, *r, *z) - psi) <= tol;
 }
 
 // Two-point Gauss estimate for one chord projected onto a flux surface.
@@ -2593,7 +2632,9 @@ tok_phi_piece_eval(
   double grad_mid = hypot(tangent[0], tangent[1]);
   piece->resolution = 4 * DBL_EPSILON * fmax(1., fmax(fabs(piece->mid[0]), fabs(piece->mid[1])));
   if (grad_mid > 0) {
-    piece->resolution = fmax(piece->resolution, 4 * DBL_EPSILON * fmax(1., fabs(psi)) / grad_mid);
+    piece->resolution = fmax(
+      piece->resolution, tok_contour_flux_tol(geo, psi, piece->mid[0], piece->mid[1]) / grad_mid
+    );
   }
   double halves = hypot(piece->mid[0] - a[0], piece->mid[1] - a[1]) +
                   hypot(b[0] - piece->mid[0], b[1] - piece->mid[1]);
