@@ -1770,7 +1770,7 @@ tok_check_midplane_phase(
   TEST_MSG("midplane phase %.12g, field-line label %.12g", phase, alpha);
 }
 
-// Reproduce a short quadrature interval on the outboard flank of a regular STEP core row.
+// Reproduce a short quadrature interval on the outboard branch of a regular STEP core row.
 static void
 test_tok_step_midplane_phase_ho(void)
 {
@@ -2018,7 +2018,7 @@ test_tok_sol_ray_placement_ho(void)
   );
 }
 
-// On each flank, compare both ends of the middle block with the adjacent divertor legs.
+// On each branch, compare both ends of the middle block with the adjacent divertor legs.
 static void
 test_tok_full_dn_sol_rays_ho(void)
 {
@@ -2315,7 +2315,7 @@ test_tok_lsn_upper_trace_ho(void)
         TEST_CHECK(max_error < 5e-5);
         TEST_MSG("maximum distance from production corners %g m", max_error);
 
-        // A horizontal cut through separated flanks must fail the upper-turn check.
+        // A horizontal cut through separated branches must fail the upper-turn check.
         TEST_CHECK(
           !tok_build_lsn_upper_trace(tok, psi, (zup + tok->zmaxis) / 2, n, ends[0], ends[1], r, z)
         );
@@ -2645,7 +2645,7 @@ test_tok_lsn_shared_separatrix_ho(void)
   }
 }
 
-// Compare the shared core/SOL and private-flux/SOL segments on each flank.
+// Compare the shared core/SOL and private-flux/SOL segments on each branch.
 static void
 tok_check_dn_shared_separatrices(bool half)
 {
@@ -2943,7 +2943,7 @@ test_tok_core_ray_placement_ho(void)
       TEST_ASSERT(tok_init_core_ray(tok, true, far, zl, zu, &rays[1]));
     }
 
-    // Build the other flank independently with the same mapped radial grid.
+    // Build the other branch independently with the same mapped radial grid.
     struct gkyl_gk_geometry_inp peer = inp;
     peer.tok_grid_info.ftype = right ? GKYL_GEOMETRY_TOKAMAK_CORE_L : GKYL_GEOMETRY_TOKAMAK_CORE_R;
     peer.tok_grid_info.rclose = right ? peer.tok_grid_info.rleft : peer.tok_grid_info.rright;
@@ -2953,7 +2953,7 @@ test_tok_core_ray_placement_ho(void)
     peer.geo_grid = peer.grid;
     struct gk_geometry *neighbor = gkyl_gk_geometry_tok_new(&peer);
 
-    // Both flanks share one poloidal scale. The lower X-point stays at the periodic wrap.
+    // Both branches share one poloidal scale. The lower X-point stays at the periodic wrap.
     double width = upper[2] - lower[2], span_theta = width + (phi[2] - plo[2]);
     bool starts_at_wrap = right == (tok->theta_orientation > 0);
     TEST_CHECK(fabs(span_theta - (half ? M_PI : 2 * M_PI)) < 5e-14);
@@ -3693,6 +3693,26 @@ test_tok_sol_callback_window_ho(void)
           TEST_CHECK(!tok_try_set_sol_strikes(&block, &bounded, &row));
           bounded.rmax = block.rmax;
 
+          // Full DN blocks and all three split segments must enforce the same divertor-leg convention.
+          const enum gkyl_tok_geo_type types[2][4] = {
+            {GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN, GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO,
+             GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID, GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP},
+            {GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT, GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO,
+             GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID, GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP}
+          };
+          for (int b = 0; b < 4; ++b) {
+            struct gkyl_tok_geo_grid_inp variant = block;
+            variant.ftype = types[outer][b];
+            TEST_CHECK(tok_try_set_sol_strikes(&variant, &bounded, &row));
+            struct gkyl_tok_geo wrong = bounded;
+            if (omit != 1) {
+              wrong.plate_func_lower = outer ? tok_inner_plate : tok_outer_plate;
+            } else {
+              wrong.plate_func_upper = outer ? tok_inner_upper_plate : tok_outer_upper_plate;
+            }
+            TEST_CHECK(!tok_try_set_sol_strikes(&variant, &wrong, &row));
+          }
+
           // Exclude the inner strike while keeping the X-point and both midplane crossings.
           if (!outer) {
             struct gkyl_tok_geo_grid_inp clipped = block;
@@ -3737,6 +3757,131 @@ test_tok_sol_callback_window_ho(void)
   }
 }
 
+// Horizontal ASDEX targets bracket the two separatrix strikes below the lower X-point.
+static void
+tok_asdex_outer_plate(double s, double *rz)
+{
+  rz[0] = 1.4 + 0.6 * s;
+  rz[1] = -1.0;
+}
+
+static void
+tok_asdex_inner_plate(double s, double *rz)
+{
+  rz[0] = 0.8 + 0.6 * s;
+  rz[1] = -1.0;
+}
+
+// Check the common plate selection for both PF pairs and the full/split LSN SOL contour.
+static void
+tok_check_pair_callback_window(bool lsn)
+{
+  const enum gkyl_tok_geo_type pf_types[] = {
+    GKYL_GEOMETRY_TOKAMAK_PF_LO_L, GKYL_GEOMETRY_TOKAMAK_PF_LO_R, GKYL_GEOMETRY_TOKAMAK_PF_UP_L,
+    GKYL_GEOMETRY_TOKAMAK_PF_UP_R
+  };
+  const enum gkyl_tok_geo_type sol_types[] = {
+    GKYL_GEOMETRY_TOKAMAK_LSN_SOL_LO, GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID,
+    GKYL_GEOMETRY_TOKAMAK_LSN_SOL_UP, GKYL_GEOMETRY_TOKAMAK_LSN_SOL
+  };
+  struct gkyl_efit_inp eq = {.reflect = !lsn, .rz_poly_order = 2, .flux_poly_order = 1};
+  strcpy(
+    eq.filepath,
+    lsn ? "gyrokinetic/data/eqdsk/asdex.geqdsk" : "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk"
+  );
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    for (int b = 0; b < 4; ++b) {
+      bool upper = !lsn && b >= 2, full = lsn && b == 3;
+      struct gkyl_tok_geo_grid_inp block = {
+        .ftype = lsn ? sol_types[b] : pf_types[b],
+        .straight_xpt_ray = true,
+        .use_cubics = cubic,
+        .rleft = lsn ? 0.8 : 0.2,
+        .rright = lsn ? 2.5 : 1.5,
+        .rmin = lsn ? 0.75 : 0.1,
+        .rmax = lsn ? 2.65 : 2.0,
+        .zmax = lsn ? 1.0 : 1.4,
+        .zmin_left = lsn ? -1.0 : -1.4,
+        .zmin_right = lsn ? -1.0 : -1.4,
+        .zmax_left = 1.4,
+        .zmax_right = 1.4,
+        .plate_func_lower = lsn ? tok_asdex_outer_plate :
+                                  (upper ? tok_inner_upper_plate : tok_outer_plate),
+        .plate_func_upper = lsn ? tok_asdex_inner_plate :
+                                  (upper ? tok_outer_upper_plate : tok_inner_plate),
+      };
+      TEST_CASE_("lsn=%d cubic=%d block=%d", lsn, cubic, b);
+      struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+      double fixed = full ? 0 : gkyl_tok_geo_separatrix_arc(&block, tok);
+      TEST_ASSERT(full || fixed > 0);
+      block.plate_spec = true;
+      double arc = full ? 0 : gkyl_tok_geo_separatrix_arc(&block, tok);
+      TEST_CHECK(full || fabs(arc - fixed) < 1e-8);
+
+      // Read actual strikes to clip each boundary independently of the equilibrium's scale.
+      struct gkyl_tok_geo bounded = *tok;
+      bounded.rmin = block.rmin;
+      bounded.rmax = block.rmax;
+      bounded.plate_spec = true;
+      bounded.plate_func_lower = block.plate_func_lower;
+      bounded.plate_func_upper = block.plate_func_upper;
+      struct plate_ctx pctx = {.geo = &bounded};
+      struct arc_length_ctx row = {0};
+      TEST_ASSERT(tok_try_set_pf_plates(&block, &row, &pctx, tok->psisep, upper));
+      double inner = fmin(row.rplate, row.rplate_upper), outer = fmax(row.rplate, row.rplate_upper);
+
+      // Reject clipped strikes, either duplicated plate, and reversed callback ordering.
+      for (int bad = 0; bad < 5; ++bad) {
+        TEST_CASE_("lsn=%d cubic=%d block=%d invalid=%d", lsn, cubic, b, bad);
+        struct gkyl_tok_geo_grid_inp invalid = block;
+        if (bad == 0) {
+          invalid.rmin = inner + 1e-5;
+        }
+        if (bad == 1) {
+          invalid.rmax = outer - 1e-5;
+        }
+        if (bad == 2 || bad == 4) {
+          invalid.plate_func_lower = block.plate_func_upper;
+        }
+        if (bad == 3 || bad == 4) {
+          invalid.plate_func_upper = block.plate_func_lower;
+        }
+        bounded.rmin = invalid.rmin;
+        bounded.rmax = invalid.rmax;
+        bounded.plate_func_lower = invalid.plate_func_lower;
+        bounded.plate_func_upper = invalid.plate_func_upper;
+        TEST_CHECK(!tok_try_set_pf_plates(&invalid, &row, &pctx, tok->psisep, upper));
+
+        // Full LSN extents are fixed labels; it validates the plates while preparing each row.
+        if (!full) {
+          TEST_CHECK(gkyl_tok_geo_separatrix_arc(&invalid, tok) == -1);
+          TEST_CHECK(gkyl_gk_geometry_tok_separatrix_arc(eq, &invalid) == -1);
+          for (int ray = 0; ray <= 1; ++ray) {
+            invalid.straight_xpt_ray = ray;
+            tok_check_extent_rejected(&invalid, &bounded);
+          }
+        }
+      }
+
+      // A rejected query must not alter the equilibrium or a subsequent valid query.
+      TEST_CHECK(full || gkyl_tok_geo_separatrix_arc(&block, tok) == arc);
+      gkyl_tok_geo_release(tok);
+    }
+  }
+}
+
+static void
+test_tok_pf_callback_window_ho(void)
+{
+  tok_check_pair_callback_window(false);
+}
+
+static void
+test_tok_lsn_callback_window_ho(void)
+{
+  tok_check_pair_callback_window(true);
+}
+
 // The lower inner target used by the multiblock STEP regression.
 static void
 tok_step_inner_plate(double s, double *rz)
@@ -3745,7 +3890,7 @@ tok_step_inner_plate(double s, double *rz)
   rz[1] = -(6.331 + (6.777 - 6.331) * s);
 }
 
-// Nearby roots across a DG cell face belong to the same flank, not opposite SOL legs.
+// Nearby roots across a DG cell face belong to the same divertor leg.
 static void
 test_tok_sol_callback_dg_jump_ho(void)
 {
@@ -3790,7 +3935,7 @@ test_tok_sol_callback_dg_jump_ho(void)
   TEST_CHECK(fabs(row.rplate_upper - row.rplate) < 1e-10);
   TEST_CHECK(fabs(row.zmax + row.zmin) < 1e-10);
 
-  // The window constrains the actual strike, not the neighboring root used as a flank reference.
+  // The window constrains the actual strike, not the neighboring root used to identify the expected divertor leg.
   TEST_ASSERT(nearest > row.rplate);
   tok->rmax = 0.5 * (nearest + row.rplate);
   TEST_CHECK(tok_try_set_sol_strikes(&block, tok, &row));
@@ -3907,7 +4052,7 @@ test_tok_core_pf_window_ho(void)
           block.rmin = 0.24;
           TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) == (pair == 1 ? -1 : arc[side]));
 
-          // Clip one of the required crossings while leaving its opposite flank available.
+          // Clip one of the required crossings while leaving its opposite branch available.
           block.rmin = pair == 0 ? 0.45 : 0.28;
           TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) == -1);
           if (!half && side == 0) {
@@ -4154,6 +4299,8 @@ TEST_LIST = {
   {"test_tok_half_sol_plates_ho", test_tok_half_sol_plates_ho},
   {"test_tok_sol_strike_window_ho", test_tok_sol_strike_window_ho},
   {"test_tok_sol_callback_window_ho", test_tok_sol_callback_window_ho},
+  {"test_tok_pf_callback_window_ho", test_tok_pf_callback_window_ho},
+  {"test_tok_lsn_callback_window_ho", test_tok_lsn_callback_window_ho},
   {"test_tok_sol_callback_dg_jump_ho", test_tok_sol_callback_dg_jump_ho},
   {"test_tok_fixed_plate_bounds_ho", test_tok_fixed_plate_bounds_ho},
   {"test_tok_core_pf_window_ho", test_tok_core_pf_window_ho},

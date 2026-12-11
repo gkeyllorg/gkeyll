@@ -1532,7 +1532,7 @@ test_tok_closed_core_trace_ho(void)
         }
       }
 
-      // A sparse reference loop still follows both flanks through the turns on this grid.
+      // A sparse reference loop still follows both branches through the turns on this grid.
       TEST_CHECK(tok_ext_build_closed_core_trace(geo, psi, zlo, zup, 9, rseam, zseam, r, z));
 
       // A cropped vertical interval has two distinct branches at its end and cannot close.

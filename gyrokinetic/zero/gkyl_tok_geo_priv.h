@@ -1483,6 +1483,20 @@ bool tok_try_plate_point(
 );
 
 /**
+ * Check that a callback strike is inside the radial window and on its expected divertor leg.
+ *
+ * @param geo Equilibrium and allowed radial bounds.
+ * @param psi Flux at the strike.
+ * @param rz Actual callback strike position (R,Z) [m].
+ * @param ref Reference radius selecting the expected divertor leg [m].
+ * @param opposite_ref Reference radius selecting the opposite divertor leg [m].
+ * @return True if the strike is admissible, allowing nearby DG roots on the same leg.
+ */
+bool tok_plate_on_expected_leg(
+  const struct gkyl_tok_geo *geo, double psi, const double rz[2], double ref, double opposite_ref
+);
+
+/**
  * Find both private-flux or lower-single-null SOL strike heights and prescribed radii.
  *
  * @param inp Block input with the fixed plate heights.
@@ -1490,7 +1504,7 @@ bool tok_try_plate_point(
  * @param pctx Plate solver with the active equilibrium.
  * @param psi Flux of the requested surface.
  * @param upper True for the upper private-flux pair; false for lower private flux or LSN SOL.
- * @return True if both strikes are available.
+ * @return True if both strikes are available and callbacks obey the radial bounds and expected divertor-leg ordering.
  */
 bool tok_try_set_pf_plates(
   const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *ctx, struct plate_ctx *pctx,
@@ -1517,8 +1531,7 @@ void tok_set_pf_plates(
  * @param inp Block supplying the fixed strike heights.
  * @param geo Equilibrium, radial bounds and plate callbacks.
  * @param ctx Row flux and reference radius, updated with the strike radii and heights [m].
- * @return True if each prescribed plate intersects the flux row, or each fixed-height strike
- *   lies inside the radial window.
+ * @return True if each strike lies inside the radial window on the expected divertor leg.
  */
 bool tok_try_set_sol_strikes(
   const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo,
@@ -1535,7 +1548,7 @@ void tok_find_endpoints(
 );
 
 /**
- * Identify a block's position along a split double-null SOL flank from the lower plate.
+ * Identify a block's position along a split double-null SOL branch from the lower plate.
  *
  * @param inp Block topology and half-domain selection.
  * @return 0 for the lower leg, 1 for the middle, 2 for the upper leg, or -1 outside this chain.
@@ -1582,7 +1595,7 @@ tok_pf_segment(enum gkyl_tok_geo_type type)
 /**
  * Measure a private-flux leg's theta interval on the plate-to-plate separatrix.
  *
- * @param inp Private-flux topology, plate heights and flank reference radii.
+ * @param inp Private-flux topology, plate heights and branch reference radii.
  * @param geo Equilibrium supplying the X-point, flux and plate callbacks.
  * @param row Reusable trace storage. Its theta bounds cover the full chain for regular rows.
  * @param extent Output lower and upper theta labels of the requested leg [rad].
@@ -1596,7 +1609,7 @@ double tok_pf_extent(
 /**
  * Measure a split double-null SOL block's theta interval on its separatrix chain.
  *
- * @param inp Block topology, plate heights and flank reference radii.
+ * @param inp Block topology, plate heights and branch reference radii.
  * @param geo Equilibrium with its plate callbacks and COCOS 3 traversal direction.
  * @param row Reusable trace storage. Its theta bounds cover the path sampled on regular rows.
  * @param extent Output lower and upper theta labels of this block [rad].
@@ -1610,10 +1623,10 @@ double tok_split_sol_extent(
 /**
  * Set a split-core ray block's theta bounds from the measured separatrix arcs.
  *
- * @param inp Core flank, domain selection and midplane reference radii.
+ * @param inp Core branch, domain selection and midplane reference radii.
  * @param geo Equilibrium with the active flux representation and COCOS 3 orientation.
  * @param row Reusable trace storage. Receives theta_lo and theta_up in radians.
- * @return First flank's arc fraction in chain order (inboard on a half core, outboard on a full core).
+ * @return First branch's arc fraction in chain order (inboard on a half core, outboard on a full core).
  */
 double tok_split_core_extent(
   const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo,

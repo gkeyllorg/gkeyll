@@ -1625,10 +1625,10 @@ tok_build_contour_candidate(
  * @param rin Inboard root at the proposed turn [m].
  * @param rout Outboard root at the proposed turn [m].
  * @param zturn Bracketed turning height [m].
- * @return True if the flanks meet at this height.
+ * @return True if the branches meet at this height.
  */
 static bool
-tok_flanks_meet_at_turn(
+tok_branches_meet_at_turn(
   const struct gkyl_tok_geo *geo, double psi, double rin, double rout, double zturn
 )
 {
@@ -1639,19 +1639,19 @@ tok_flanks_meet_at_turn(
 
 /**
  * Follow the inboard and outboard midplane crossings to their common vertical turning point.
- * Store the flanks in opposite order on either side of the turn.
+ * Store the branches in opposite order on either side of the turn.
  *
  * @param geo Equilibrium with the block's inboard and outboard radial references.
  * @param psi Poloidal flux of the surface.
  * @param zturn Physical height of the requested turn [m].
  * @param nside Number of stations from the lower to the upper turn on one side.
  * @param turn Index of the requested turn, zero for lower and nside-1 for upper.
- * @param radius Output radii on the two flanks [m], capacity 2*nside-1.
- * @param height Output heights on the two flanks [m], capacity 2*nside-1.
+ * @param radius Output radii on the two branches [m], capacity 2*nside-1.
+ * @param height Output heights on the two branches [m], capacity 2*nside-1.
  * @return True if both branches reach the same turning point.
  */
 static bool
-tok_trace_flanks_to_turn(
+tok_trace_branches_to_turn(
   const struct gkyl_tok_geo *geo, double psi, double zturn, int nside, int turn, double *radius,
   double *height
 )
@@ -1685,7 +1685,7 @@ tok_trace_flanks_to_turn(
     if (k == count) {
       // A cropped branch pair also has two roots at its last Z. At a true turn
       // the height between the roots agrees with the bracketed extremum.
-      if (!tok_flanks_meet_at_turn(geo, psi, rin, rout, zturn)) {
+      if (!tok_branches_meet_at_turn(geo, psi, rin, rout, zturn)) {
         return false;
       }
       rin = rout;
@@ -1782,11 +1782,11 @@ tok_trace_chord_lengths(int n, const double *r, const double *z, double *arc)
  * @param psi Flux of the regular surface.
  * @param zlo Lower turning height [m].
  * @param zup Upper turning height [m].
- * @param n Number of stations per flank.
+ * @param n Number of stations per branch.
  * @param br Output reference radii [m], length 2*n-1.
  * @param bz Output reference heights [m], length 2*n-1.
  * @param bs Output cumulative chord lengths [m], length 2*n-1.
- * @return True when both flanks close and each chord has positive length.
+ * @return True when both branches close and each chord has positive length.
  */
 static bool
 tok_closed_core_base(
@@ -1796,19 +1796,19 @@ tok_closed_core_base(
 {
   const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
   if (!(grid->lower[1] <= zlo && zlo < geo->zmaxis && geo->zmaxis < zup && zup <= grid->upper[1]) ||
-      !tok_trace_flanks_to_turn(geo, psi, zlo, n, 0, br, bz) ||
-      !tok_trace_flanks_to_turn(geo, psi, zup, n, n - 1, br, bz)) {
+      !tok_trace_branches_to_turn(geo, psi, zlo, n, 0, br, bz) ||
+      !tok_trace_branches_to_turn(geo, psi, zup, n, n - 1, br, bz)) {
     return false;
   }
   return tok_trace_chord_lengths(2 * n - 1, br, bz, bs);
 }
 
 /**
- * Locate a core block endpoint on its reference flank using the crossings at the endpoint height.
+ * Locate a core block endpoint on its reference branch using the crossings at the endpoint height.
  *
  * @param geo Tokamak equilibrium.
  * @param psi Requested surface flux.
- * @param n Number of reference stations per flank.
+ * @param n Number of reference stations per branch.
  * @param br Reference loop radii [m].
  * @param bz Reference loop heights [m].
  * @param bs Cumulative chord lengths [m].
@@ -1936,9 +1936,9 @@ tok_build_lsn_upper_trace(
   }
   int nb = 2 * n - 1, mid = (n - 1) / 2, first = mid, last = nb - 1 - mid;
   double *br = gkyl_malloc(3 * (size_t)nb * sizeof *br), *bz = br + nb, *bs = bz + nb;
-  bool ok = tok_trace_flanks_to_turn(geo, psi, zup, n, n - 1, br, bz);
+  bool ok = tok_trace_branches_to_turn(geo, psi, zup, n, n - 1, br, bz);
 
-  // Extend each midplane crossing down its own flank. Seeding at the midplane
+  // Extend each midplane crossing down its own branch. Seeding at the midplane
   // also distinguishes the two paths when both ends coincide at the saddle.
   for (int side = 0; ok && side < 2; ++side) {
     const double *end = side ? inner : outer;
@@ -1953,7 +1953,7 @@ tok_build_lsn_upper_trace(
                                    geo, psi, false, br[start], geo->zmaxis, end[0], end[1], mid + 1,
                                    br + offset, bz + offset, false, true, &score
                                  );
-    // Close regular flanks on the root reached from the preceding station.
+    // Close regular branches on the root reached from the preceding station.
     // At the separatrix the supplied saddle can be a double root in R.
     if (ok && psi != geo->psisep) {
       double crossing;
@@ -2180,7 +2180,7 @@ tok_build_core_block_trace(
   bool right = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R;
   bool full = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE;
   if (psi == geo->psisep) {
-    // The lower saddle closes the separatrix. Both flanks meet at the regular upper turn.
+    // The lower saddle closes the separatrix. Both branches meet at the regular upper turn.
     return full && !inp->half_domain &&
            tok_build_lsn_upper_trace(geo, psi, zup, n, lower->xpt, lower->xpt, r, z);
   }
@@ -2464,7 +2464,7 @@ tok_phi_project(
     return true;
   }
 
-  // Even adjacent floating-point coordinates can straddle the requested flux on a steep flank.
+  // Even adjacent floating-point coordinates can straddle the requested flux on a steep branch.
   const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
   if (!(*r >= grid->lower[0] && *r <= grid->upper[0] && *z >= grid->lower[1] && *z <= grid->upper[1]
       )) {
@@ -2725,7 +2725,7 @@ tok_is_lsn_sol(enum gkyl_tok_geo_type type)
 }
 
 /**
- * Extend the refined trace from its last point to the next known point on this flank.
+ * Extend the refined trace from its last point to the next known point on this branch.
  *
  * @param ctx Equilibrium and flux of the current row.
  * @param ref Radius selecting the inboard or outboard branch [m].
@@ -2788,7 +2788,7 @@ tok_lsn_exact_row(const struct arc_length_ctx *ctx, struct tok_flux_trace *row)
   }
 
   // The closed core uses the segment between the SOL row's two visits to the lower saddle.
-  // Both traverse the outboard flank first, cross the upper turn, and return on the inboard flank.
+  // Both traverse the outboard branch first, cross the upper turn, and return on the inboard branch.
   row->n = sep && !core ? 6 : 4;
   int top = row->n / 2 - 1, last = row->n - 1;
   row->z[0] = ctx->zmin_right;
@@ -2809,7 +2809,7 @@ tok_lsn_exact_row(const struct arc_length_ctx *ctx, struct tok_flux_trace *row)
   }
 
   // A cropped upper bracket can still have two distant roots. Check that they meet at a turn.
-  if (!tok_flanks_meet_at_turn(geo, ctx->psi, row->r[top + 1], row->r[top], ctx->zmax)) {
+  if (!tok_branches_meet_at_turn(geo, ctx->psi, row->r[top + 1], row->r[top], ctx->zmax)) {
     return false;
   }
 
@@ -2835,7 +2835,7 @@ enum tok_ray_region { TOK_RAY_CORE, TOK_RAY_SOL, TOK_RAY_PF_LO, TOK_RAY_PF_UP };
 
 // Prepared once per geometry pass; the row storage is reused for each radial stencil point.
 struct tok_ray_map {
-  // Every block on a full DN SOL flank uses the same lower and upper rays.
+  // Every block on a full DN SOL branch uses the same lower and upper rays.
   struct tok_core_ray first, upper;
   struct tok_flux_trace row;
   enum tok_ray_region region;
@@ -2843,7 +2843,7 @@ struct tok_ray_map {
   double
     plate_arc_fraction; // Arc fraction from the first plate to the first X-point on the separatrix.
   double block_theta[2]; // Bounds of this block for sampling its separatrix segment [rad].
-  double core_arc_fraction; // First flank's share of the split-core separatrix chain.
+  double core_arc_fraction; // First branch's share of the split-core separatrix chain.
   double upper_theta, phase_period; // Upper turn and signed toroidal winding of a closed core row.
 };
 
@@ -2873,6 +2873,20 @@ tok_leg_ray_distance(
     ray->far[1] = z;
   }
   return distance;
+}
+
+/**
+ * Select the outboard branch for a full or split double-null SOL block.
+ *
+ * @param type Tokamak block type.
+ * @return True for the full outboard SOL or any of its three segments.
+ */
+static bool
+tok_dn_sol_outboard(enum gkyl_tok_geo_type type)
+{
+  return type == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT || type == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO ||
+         type == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID ||
+         type == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP;
 }
 
 /**
@@ -2907,8 +2921,9 @@ tok_init_leg_ray(
   } else if (geo->plate_spec) {
     struct plate_ctx pctx = {.geo = geo, .psi_curr = ray->psi_far};
     double rz[2];
-    if (!tok_try_plate_point(&pctx, true, true, rz) || !gkyl_is_dfinite(rz[0]) ||
-        !gkyl_is_dfinite(rz[1]) ||
+    double opposite = tok_dn_sol_outboard(inp->ftype) ? inp->rleft : inp->rright;
+    if (!tok_try_plate_point(&pctx, true, true, rz) ||
+        !tok_plate_on_expected_leg(geo, ray->psi_far, rz, ref, opposite) ||
         fabs(tok_eval_psi_rz(geo, rz[0], rz[1]) - ray->psi_far) >
           1e-9 * fmax(1., fabs(ray->psi_far))) {
       return false;
@@ -2944,20 +2959,6 @@ tok_init_leg_ray(
   }
   return fabs(tok_eval_psi_rz(geo, ray->far[0], ray->far[1]) - ray->psi_far) <=
          1e-9 * fmax(1., fabs(ray->psi_far));
-}
-
-/**
- * Select the outboard branch for a split double-null SOL block.
- *
- * @param type Tokamak block type.
- * @return True for the three outboard SOL segments.
- */
-static bool
-tok_dn_sol_outboard(enum gkyl_tok_geo_type type)
-{
-  return type == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO ||
-         type == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID ||
-         type == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP;
 }
 
 /**
@@ -3222,7 +3223,7 @@ tok_trace_plate_leg(
 }
 
 /**
- * Select a flank at a plate height or the magnetic midplane before applying the radial bounds.
+ * Select a branch at a plate height or the magnetic midplane before applying the radial bounds.
  *
  * @param geo Equilibrium with the allowed radial search window.
  * @param psi Flux of the requested row.
@@ -3232,14 +3233,34 @@ tok_trace_plate_leg(
  * @return True if the requested crossing is available inside the radial window.
  */
 static bool
-tok_flank_radius(const struct gkyl_tok_geo *geo, double psi, double z, double ref, double *r)
+tok_branch_radius(const struct gkyl_tok_geo *geo, double psi, double z, double ref, double *r)
 {
-  // Filtering first can leave only the crossing on the opposite flank.
+  // Filtering first can leave only the crossing on the opposite branch.
   struct gkyl_tok_geo equilibrium = *geo;
   equilibrium.rmin = -DBL_MAX;
   equilibrium.rmax = DBL_MAX;
   return tok_nearest_contour_crossing(&equilibrium, psi, false, z, ref, r) && geo->rmin < *r &&
          *r < geo->rmax;
+}
+
+bool
+tok_plate_on_expected_leg(
+  const struct gkyl_tok_geo *geo, double psi, const double rz[2], double ref, double opposite_ref
+)
+{
+  if (!(geo->rmin < rz[0] && rz[0] < geo->rmax)) {
+    return false;
+  }
+
+  // DG cell jumps can give nearby roots on the same divertor leg. Compare with the opposite leg
+  // instead of requiring identical roots, and keep that comparison independent of the window.
+  struct gkyl_tok_geo equilibrium = *geo;
+  equilibrium.rmin = -DBL_MAX;
+  equilibrium.rmax = DBL_MAX;
+  double requested, opposite;
+  return tok_nearest_contour_crossing(&equilibrium, psi, false, rz[1], ref, &requested) &&
+         tok_nearest_contour_crossing(&equilibrium, psi, false, rz[1], opposite_ref, &opposite) &&
+         fabs(rz[0] - requested) <= fabs(rz[0] - opposite);
 }
 
 bool
@@ -3263,27 +3284,13 @@ tok_try_set_sol_strikes(
         return false;
       }
 
-      // A callback cannot bypass the radial window or move the strike onto the opposite flank.
-      if (!(geo->rmin < rz[0] && rz[0] < geo->rmax)) {
-        return false;
-      }
-
-      // DG cell jumps can give nearby roots on the same flank. Compare with the other flank
-      // instead of requiring identical roots, and keep that comparison independent of the window.
-      struct gkyl_tok_geo equilibrium = *geo;
-      equilibrium.rmin = -DBL_MAX;
-      equilibrium.rmax = DBL_MAX;
-      double requested, opposite, ref = tok_dn_sol_outboard(inp->ftype) ? inp->rleft : inp->rright;
-      if (!tok_nearest_contour_crossing(
-            &equilibrium, ctx->psi, false, rz[1], ctx->rclose, &requested
-          ) ||
-          !tok_nearest_contour_crossing(&equilibrium, ctx->psi, false, rz[1], ref, &opposite) ||
-          fabs(rz[0] - requested) > fabs(rz[0] - opposite)) {
+      double opposite = tok_dn_sol_outboard(inp->ftype) ? inp->rleft : inp->rright;
+      if (!tok_plate_on_expected_leg(geo, ctx->psi, rz, ctx->rclose, opposite)) {
         return false;
       }
       *r = rz[0];
       *z = rz[1];
-    } else if (!tok_flank_radius(geo, ctx->psi, *z, ctx->rclose, r)) {
+    } else if (!tok_branch_radius(geo, ctx->psi, *z, ctx->rclose, r)) {
       return false;
     }
   }
@@ -3307,7 +3314,7 @@ tok_sol_chain(
 )
 {
   double psi = ctx->psi, rm;
-  if (!tok_flank_radius(geo, psi, geo->zmaxis, ctx->rclose, &rm)) {
+  if (!tok_branch_radius(geo, psi, geo->zmaxis, ctx->rclose, &rm)) {
     return -1;
   }
   // Trace from each plate and from the midplane toward the crossing on that side.
@@ -3370,7 +3377,7 @@ tok_set_open_chain_theta(
 }
 
 /**
- * Select the separatrix endpoints for a split core or double-null SOL flank.
+ * Select the separatrix endpoints for a split core or double-null SOL branch.
  *
  * @param geo Equilibrium supplying the active X-points.
  * @param half_domain True to trace only to the lower X-point.
@@ -3482,7 +3489,7 @@ tok_pf_chain(
     double right_z = upper ? ctx->zmax_right : ctx->zmin_right;
     double plate[] = {last ? ctx->rplate_upper : ctx->rplate, outer ? right_z : left_z};
     if (!geo->plate_spec &&
-        !tok_flank_radius(geo, psi, plate[1], outer ? inp->rright : inp->rleft, &plate[0])) {
+        !tok_branch_radius(geo, psi, plate[1], outer ? inp->rright : inp->rleft, &plate[0])) {
       return -1;
     }
     if (!tok_trace_plate_leg(geo, psi, plate, crossing, half, last, row)) {
@@ -3588,7 +3595,7 @@ tok_phase_in_bracket(
 }
 
 /**
- * Locate the phase reference at the magnetic-axis height on the selected flank.
+ * Locate the phase reference at the magnetic-axis height on the selected branch.
  *
  * @param ctx Current row with phase measured from its first station.
  * @param row Ordered spatial trace.
@@ -3714,11 +3721,11 @@ tok_prepare_row_phase(struct arc_length_ctx *ctx, const struct tok_flux_trace *r
 }
 
 /**
- * Trace a full double-null flank from both endpoints through its common midplane crossing.
+ * Trace a full double-null branch from both endpoints through its common midplane crossing.
  *
  * @param inp Block topology and inboard/outboard radius references.
  * @param geo Active equilibrium.
- * @param psi Flux of the flank.
+ * @param psi Flux of the branch.
  * @param ends Lower and upper endpoint coordinates (R, Z) in metres, in physical height order.
  * @param row Output reference points in increasing COCOS 3 theta order.
  * @return True if both halves could be traced.
@@ -3729,11 +3736,11 @@ tok_trace_midplane_row(
   const double ends[2][2], struct tok_flux_trace *row
 )
 {
-  // Trace each half from the same midplane crossing to stay on this block's flank.
+  // Trace each half from the same midplane crossing to stay on this block's branch.
   bool right = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R ||
                inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID;
   double rm;
-  if (!tok_flank_radius(geo, psi, geo->zmaxis, right ? inp->rright : inp->rleft, &rm)) {
+  if (!tok_branch_radius(geo, psi, geo->zmaxis, right ? inp->rright : inp->rleft, &rm)) {
     return false;
   }
   row->n = TOK_SEP_TRACE_N;
@@ -3944,7 +3951,7 @@ tok_prepare_segment_trace(
   bool find_radius = midplane || (!geo->plate_spec && tok_pf_segment(inp->ftype) >= 0);
   if (nx < 1 ||
       (find_radius &&
-       !tok_flank_radius(geo, ctx->psi, zfixed, outer ? inp->rright : inp->rleft, &rfixed))) {
+       !tok_branch_radius(geo, ctx->psi, zfixed, outer ? inp->rright : inp->rleft, &rfixed))) {
     gkyl_exit("Cannot locate the endpoints of the contour segment.");
   }
   if (regular) {
@@ -4028,11 +4035,11 @@ tok_prepare_core_phase(struct arc_length_ctx *ctx, const struct tok_flux_trace *
 /**
  * Measure one side of the split-core separatrix between its physical endpoints.
  *
- * @param inp Core flank, domain selection and radial references.
+ * @param inp Core branch, domain selection and radial references.
  * @param geo Active equilibrium and separatrix flux.
  * @param ends Lower and upper X-point coordinates [m]. Only the lower one is used on a half core.
  * @param row Reusable trace storage.
- * @return Poloidal length of the flank [m], or -1 on failure.
+ * @return Poloidal length of the branch [m], or -1 on failure.
  */
 static double
 tok_core_sep_length(
@@ -4042,7 +4049,7 @@ tok_core_sep_length(
 {
   if (inp->half_domain) {
     double rm, ref = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R ? inp->rright : inp->rleft;
-    if (!tok_flank_radius(geo, geo->psisep, geo->zmaxis, ref, &rm)) {
+    if (!tok_branch_radius(geo, geo->psisep, geo->zmaxis, ref, &rm)) {
       return -1;
     }
     row->n = TOK_SEP_TRACE_N;
@@ -4059,13 +4066,13 @@ tok_core_sep_length(
 }
 
 /**
- * Measure both core flanks to determine the requested block's length and theta interval.
+ * Measure both core branches to determine the requested block's length and theta interval.
  *
  * @param inp Split-core block and its radial search window.
  * @param geo Equilibrium supplying the separatrix.
  * @param row Reusable trace storage. Receives the block's theta bounds on success.
- * @param fraction Optional output arc fraction of the first flank in chain order.
- * @return Poloidal length of the requested flank [m], or -1 if the pair cannot be sized.
+ * @param fraction Optional output arc fraction of the first branch in chain order.
+ * @return Poloidal length of the requested branch [m], or -1 if the pair cannot be sized.
  */
 static double
 tok_split_core_sep_arc(
@@ -4077,11 +4084,11 @@ tok_split_core_sep_arc(
   if (!tok_split_sep_ends(geo, inp->half_domain, ends)) {
     return -1;
   }
-  struct gkyl_tok_geo_grid_inp flank = *inp;
-  flank.ftype = GKYL_GEOMETRY_TOKAMAK_CORE_R;
-  double right = tok_core_sep_length(&flank, geo, ends, row);
-  flank.ftype = GKYL_GEOMETRY_TOKAMAK_CORE_L;
-  double left = tok_core_sep_length(&flank, geo, ends, row);
+  struct gkyl_tok_geo_grid_inp branch = *inp;
+  branch.ftype = GKYL_GEOMETRY_TOKAMAK_CORE_R;
+  double right = tok_core_sep_length(&branch, geo, ends, row);
+  branch.ftype = GKYL_GEOMETRY_TOKAMAK_CORE_L;
+  double left = tok_core_sep_length(&branch, geo, ends, row);
   double total = right + left;
   if (!(right > 0 && left > 0 && gkyl_is_dfinite(total))) {
     return -1;
@@ -4114,7 +4121,7 @@ tok_split_core_extent(
 {
   double fraction;
   if (tok_split_core_sep_arc(inp, geo, row, &fraction) < 0) {
-    gkyl_exit("Cannot measure both flanks of the split-core separatrix.");
+    gkyl_exit("Cannot measure both branches of the split-core separatrix.");
   }
   return fraction;
 }
@@ -4125,7 +4132,7 @@ tok_split_core_extent(
  * @param inp Split-core topology and domain selection.
  * @param ctx Regular flux row with its ray map and physical turning heights.
  * @param row Receives the reference stations and their refined poloidal arc lengths.
- * @return Index of the crossing between the two flanks.
+ * @return Index of the crossing between the two branches.
  */
 static int
 tok_measure_core_chain(
@@ -4202,7 +4209,7 @@ tok_prepare_split_core(const struct gkyl_tok_geo_grid_inp *inp, struct arc_lengt
   struct tok_ray_map *map = ctx->ray_map;
   struct tok_flux_trace *row = &map->row;
   // The half chain runs from the inboard to the outboard midplane through the lower cut.
-  // The full loop starts at the lower ray and traverses the outboard flank first.
+  // The full loop starts at the lower ray and traverses the outboard branch first.
   bool first_right = !inp->half_domain;
   int crossing = tok_measure_core_chain(inp, ctx, row);
   double total = row->s[row->n - 1], share = map->core_arc_fraction * total;
@@ -4418,7 +4425,7 @@ tok_closed_core_phi(double alpha, double r, double z, double theta, struct arc_l
 {
   const struct gkyl_tok_geo *geo = ctx->geo;
   bool past_top = geo->theta_orientation * (theta - ctx->ray_map->upper_theta) > 0;
-  // At the saddle the gradient vanishes. The two ends approach it on different flanks.
+  // At the saddle the gradient vanishes. The two ends approach it on different branches.
   if (ctx->psi == geo->psisep && z <= geo->zmaxis) {
     ctx->right = !past_top;
   } else {
@@ -4428,7 +4435,7 @@ tok_closed_core_phi(double alpha, double r, double z, double theta, struct arc_l
   }
   ctx->rclose = ctx->right ? ctx->rright : ctx->rleft;
   double phi = phi_func(alpha, z, ctx);
-  // phi_func wraps at the lower turn. Continue its phase to the actual seam on this flank.
+  // phi_func wraps at the lower turn. Continue its phase to the actual seam on this branch.
   if (z <= geo->zmaxis && ctx->right == past_top) {
     phi += past_top ? ctx->ray_map->phase_period : -ctx->ray_map->phase_period;
   }
@@ -4512,8 +4519,8 @@ tok_node_phi(double alpha, double r, double z, double theta, struct arc_length_c
     return phi_func(alpha, z, ctx);
   }
 
-  // This node lies beyond a turn. Integrate to the turn on the reference flank,
-  // then back to the node on the other flank. Both pieces advance in the same direction.
+  // This node lies beyond a turn. Integrate to the turn on the reference branch,
+  // then back to the node on the other branch. Both pieces advance in the same direction.
   // An upper PF leg wraps under its contour, a lower PF leg wraps over it.
   bool upper_turn = ctx->ray_map->region == TOK_RAY_CORE ? z >= ctx->zmaxis :
                                                            ctx->ray_map->region == TOK_RAY_PF_LO;
@@ -5569,7 +5576,7 @@ tok_lsn_sep_arc(
     }
   }
 
-  // Start the turning-point search at a known crossing and require the traced flanks to meet.
+  // Start the turning-point search at a known crossing and require the traced branches to meet.
   double rin, rout;
   if (!gkyl_is_dfinite(ctx.zmax) || !(ctx.zmax > geo->zmaxis) ||
       !tok_nearest_contour_crossing(geo, ctx.psi, false, geo->zmaxis, ctx.rright, &rout) ||
