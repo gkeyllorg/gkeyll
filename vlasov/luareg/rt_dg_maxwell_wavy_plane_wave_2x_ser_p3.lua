@@ -3,8 +3,8 @@
 -- y = v - a sin(2 pi u) sin(4 pi v), a = 0.05, periodic in both directions. The plane wave of
 -- rt_dg_maxwell_plane_wave_2x (two wavelengths per box length along the diagonal, in the Cartesian
 -- components) is advanced for five periods, after which it must coincide with its initial state.
--- After five periods the field returns to its initial state to 4e-5 in the relative L2 norm (each
--- cell weighted by the Jacobian of the map at its center), with the energy conserved to 2e-6.
+-- After five periods the field returns to its initial state to 1.4e-5 in the relative L2 norm (each
+-- cell weighted by the Jacobian of the map at its center), with the energy conserved to 1.3e-6.
 local Vlasov = G0.Vlasov
 
 pi = math.pi -- Pi.

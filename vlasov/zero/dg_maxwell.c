@@ -55,7 +55,6 @@ gkyl_dg_maxwell_inew(const struct gkyl_dg_maxwell_inp *inp)
   maxwell->metric_vol = inp->records->vol;
   maxwell->metric_stride = inp->records->stride;
   maxwell->vol_map = inp->records->vol_map;
-  maxwell->map_stride = inp->records->map_stride;
 
   maxwell->eqn.num_equations = 8;
   // GR Maxwell is written in units of the speed of light.
@@ -70,7 +69,7 @@ gkyl_dg_maxwell_inew(const struct gkyl_dg_maxwell_inp *inp)
   };
   maxwell->maxwell_data = maxwell_data;
 
-  dg_maxwell_set_kernels(maxwell, inp->cbasis->b_type, cdim, poly_order);
+  dg_maxwell_set_kernels(maxwell, inp->cbasis->b_type, cdim, poly_order, inp->records->is_mapped);
 
   maxwell->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(maxwell->eqn.flags);

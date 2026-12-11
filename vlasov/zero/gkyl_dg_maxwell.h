@@ -23,14 +23,16 @@ struct gkyl_dg_maxwell_inp {
   // Modal expansions of the numerical fluxes on the lower faces of the cells
   // (gkyl_dg_maxwell_conf_flux_surf, or the GR Maxwell flux updater).
   const struct gkyl_array *conf_flux_surf;
-  // Records of the geometry at the nodes (the metric and the terms of the map of the grid at the
-  // volume nodes), on the range of the arrays crange indexes.
+  // Records of the geometry at the nodes (the metric at the volume nodes, and on a grid mapped by
+  // mapc2p the terms of the map), on the range of the arrays crange indexes.
   const struct gkyl_dg_metric_records *records;
   bool use_gpu; // bool to determine if on GPU.
 };
 
 /**
- * Create a new Maxwell equation object.
+ * Create a new Maxwell equation object. On a grid mapped by mapc2p (records of a gkyl_dg_geom) the
+ * volume terms of the state, the fields times the Jacobian of the map, read the fields without the
+ * Jacobian (gkyl_dg_maxwell_divide_map_jac): the input of the volume terms is those fields.
  *
  * @param inp Input parameters defined in gkyl_dg_maxwell_inp struct.
  * @return Pointer to maxwell equation object

@@ -53,6 +53,9 @@ struct gkyl_dg_geom_inp {
   struct gkyl_range *range; // range of grid: this needs to be extended grid
   bool skip_geometry_creation; // true if only allocation is needed (geom must be computed eleswhere)
   int nquad; // number of quadrature points in each direction (at most 7)
+  // number of Gauss-Lobatto nodes in each direction of the curl form of J e^i in 3D (at most 8),
+  // or 0 for nquad + 1
+  int ncurl;
   evalf_t mapc2p; // mapping function: set mapc2p = 0 to use identity map
   void *ctx; // context for use in mapc2p
   bool use_gpu; // does this live on the GPU?
@@ -69,9 +72,9 @@ struct gkyl_dg_geom_inp {
  * 0.2 dx beyond the vertices of the range. The position x of a node is the cubic at the node,
  * and its tangents the derivatives of the cubic. In 1D and 2D, J e^i is the cross product of the
  * cubic's tangents; in 3D, it is the conservative curl form of Kopriva (2006), interpolated on
- * nquad + 1 Gauss-Lobatto nodes. The face normal is J e^d / |J e^d|, its area element |J e^d|;
- * tau1 is the tangent e_1 in 1D, e_(1-d) in 2D and e_((d+1)%3) in 3D, projected on the face and
- * normalized, and tau2 = norm x tau1.
+ * ncurl Gauss-Lobatto nodes in each direction (nquad + 1 if ncurl is 0). The face normal is
+ * J e^d / |J e^d|, its area element |J e^d|; tau1 is the tangent e_1 in 1D, e_(1-d) in 2D and
+ * e_((d+1)%3) in 3D, projected on the face and normalized, and tau2 = norm x tau1.
  *
  * @param inp Inputs for use in constructing geometry
  */

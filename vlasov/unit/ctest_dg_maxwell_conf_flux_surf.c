@@ -19,8 +19,9 @@
 //     fraction towards the mirror image of the boundary cells, nothing else changed, and fully
 //     relaxed a zero-gradient flux of the tangential fields;
 //   * the updater on the device passes the same checks;
-//   * on a grid without a map the wall fluxes are the interface fluxes with the mirror images of
-//     the boundary cells in the ghost cells (gkyl_bc_basic).
+//   * on the identity map (the records of a gkyl_dg_geom without mapc2p) the wall fluxes are the
+//     interface fluxes with the mirror images of the boundary cells in the ghost cells
+//     (gkyl_bc_basic).
 // With GR fields (the records of a metric at the nodes, c = 1):
 //   * the Lax flux in the frame of each face is the Lax flux of the coordinate fluxes and speeds
 //     at the nodes, with the same rate, for random states, metrics and Jacobians (Serendipity and
@@ -39,6 +40,7 @@
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
 #include <gkyl_bc_basic.h>
+#include <gkyl_dg_geom.h>
 #include <gkyl_dg_gr_maxwell_divide_Jc.h>
 #include <gkyl_dg_maxwell_conf_flux_surf.h>
 #include <gkyl_dg_maxwell_conf_flux_surf_priv.h>
@@ -823,9 +825,8 @@ test_gr_lax_equals_coord(void)
                 frames[n].lenr, frames[n].shift, &faces[n]
               );
             }
-            const struct gkyl_dg_map_face map = {.rjac = {1.0, 1.0}, .area = 1.0};
             double cfl_frame = gr_face_tbl[dir][bidx][cdim - 1].kernels[poly_order](
-              &meq, dxv, jacob_pos_l, jacob_pos_r, faces, 1, &map, 0, field_l, field_r, out_frame
+              &meq, dxv, jacob_pos_l, jacob_pos_r, faces, 1, field_l, field_r, out_frame
             );
             TEST_CHECK(fabs(cfl_frame - cfl_coord) < 1.0e-13 * cfl_coord);
             TEST_MSG(
@@ -1343,11 +1344,11 @@ test_gr_theta_pole_all(void)
   test_gr_theta_pole(1, 2, false);
 }
 
-// On a grid without a map the wall fluxes (GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL and _SYM_WALL) of the
-// faces of the edges are the interface fluxes with ghost cells that hold the mirror image of the
-// boundary cells (gkyl_bc_basic, GKYL_BC_MAXWELL_PEC and GKYL_BC_MAXWELL_SYM), with the same
-// rates, to round-off: the Roe flux at tau = 0, 0.4 and 1 and the Lax flux. The position-map
-// Jacobian differs in every interior cell; a ghost cell takes that of its boundary cell.
+// On the identity map (the records of a gkyl_dg_geom without mapc2p, p + 2 nodes per direction)
+// the wall fluxes (GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL and _SYM_WALL) of the faces of the edges are
+// the interface fluxes with ghost cells that hold the mirror image of the boundary cells
+// (gkyl_bc_basic, GKYL_BC_MAXWELL_PEC and GKYL_BC_MAXWELL_SYM), with the same rates, to
+// round-off: the Roe flux at tau = 0, 0.4 and 1 and the Lax flux.
 static void
 test_wall_vs_ghost(int cdim, int poly_order, bool use_tensor, bool is_pec)
 {
@@ -1379,9 +1380,10 @@ test_wall_vs_ghost(int cdim, int poly_order, bool use_tensor, bool is_pec)
     cflrate[w] = gkyl_array_new(GKYL_DOUBLE, 1, local_ext.volume);
   }
 
-  // Large values in the ghost cells of the fields: the wall fluxes do not read them. Each cell
-  // takes the Jacobian of the interior cell nearest to it.
+  // Large values in the ghost cells of the fields: the wall fluxes do not read them. The
+  // position-map Jacobian is 1.
   fill_array(em_wall, 1.0);
+  gkyl_array_clear(jacob, 1.0);
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &local_ext);
   while (gkyl_range_iter_next(&iter)) {
@@ -1390,19 +1392,6 @@ test_wall_vs_ghost(int cdim, int poly_order, bool use_tensor, bool is_pec)
       double *em_d = gkyl_array_fetch(em_wall, loc);
       for (int k = 0; k < em_wall->ncomp; ++k) {
         em_d[k] = 1.0e3;
-      }
-    }
-    int idx_in[GKYL_MAX_CDIM];
-    for (int d = 0; d < cdim; ++d) {
-      idx_in[d] = iter.idx[d] < local.lower[d] ?
-                    local.lower[d] :
-                    (iter.idx[d] > local.upper[d] ? local.upper[d] : iter.idx[d]);
-    }
-    long loc_in = gkyl_range_idx(&local, idx_in);
-    double *jacob_d = gkyl_array_fetch(jacob, loc);
-    for (int d = 0; d < cdim; ++d) {
-      for (int k = 0; k < np; ++k) {
-        jacob_d[d * np + k] = 1.0 + 0.4 * sin(0.9 * loc_in + 1.7 * d);
       }
     }
   }
@@ -1423,11 +1412,18 @@ test_wall_vs_ghost(int cdim, int poly_order, bool use_tensor, bool is_pec)
     }
   }
 
+  struct gkyl_dg_geom *dg_geom = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
+    .grid = &grid,
+    .range = &local_ext,
+    .nquad = poly_order + 2,
+    .ncurl = poly_order + 2,
+  });
   struct gkyl_dg_metric_records *records =
     gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
       .grid = &grid,
       .conf_basis = &basis,
       .range = &local_ext,
+      .dg_geom = dg_geom,
     });
 
   enum gkyl_maxwell_frame_rp rps[4] = {
@@ -1496,6 +1492,7 @@ test_wall_vs_ghost(int cdim, int poly_order, bool use_tensor, bool is_pec)
   }
 
   gkyl_dg_metric_records_release(records);
+  gkyl_dg_geom_release(dg_geom);
   for (int w = 0; w < 2; ++w) {
     gkyl_array_release(flux[w]);
     gkyl_array_release(rate_surf[w]);

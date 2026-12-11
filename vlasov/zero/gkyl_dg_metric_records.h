@@ -15,15 +15,17 @@
 typedef struct gkyl_dg_metric_records gkyl_dg_metric_records;
 
 // Records of the geometry at the Gauss-Legendre nodes of the cells of a DG grid: at each of the
-// (p+1)^(cdim-1) surface nodes of the lower face of a cell in each direction, the frame of the
-// face (struct gkyl_gr_face_frame) and the terms of the map (struct gkyl_dg_map_face), and at
-// each of the (p+1)^cdim volume nodes of a cell, the metric (struct gkyl_gr_node_metric) and the
-// terms of the map (struct gkyl_dg_map_vol). In a uniform geometry all cells and nodes share the
+// n^(cdim-1) surface nodes of the lower face of a cell in each direction, the frame of the face
+// (struct gkyl_gr_face_frame) and the terms of the map (struct gkyl_dg_map_face), and at each of
+// the n^cdim volume nodes of a cell, the metric (struct gkyl_gr_node_metric) and the terms of the
+// map (struct gkyl_dg_map_vol), with n = p + 1 nodes per direction on a grid without a map and
+// n = p + 2 on a grid mapped by mapc2p. In a uniform geometry all cells and nodes share the
 // records of the first element of the arrays: a reader takes element stride*loc of an array for
 // the cell loc, and record stride*n of a block for the node n. The terms of the map have a stride
 // of their own, map_stride, which is 0 on a grid without a map.
 struct gkyl_dg_metric_records {
   int cdim; // Configuration-space dimensions.
+  bool is_mapped; // Whether the grid is mapped by mapc2p (the records of a gkyl_dg_geom).
   int stride; // 1: a record per node of every cell; 0: one record per block for all cells.
   int num_face_rec; // Records per direction in an element of face: num_surf_nodes, or 1.
   int num_vol_rec; // Records in an element of vol: num_vol_nodes, or 1.
@@ -61,7 +63,7 @@ struct gkyl_dg_metric_records_inp {
   const struct gkyl_surf_and_vol_node_arrays *h_ij_inv;
   const struct gkyl_surf_and_vol_node_arrays *det_h;
   // Geometry of the grid mapped by mapc2p (gkyl_dg_geom_new on the host, with nquad =
-  // poly_order + 1, over a range that holds range), or 0 for the grid without a map. With a
+  // poly_order + 2, over a range that holds range), or 0 for the grid without a map. With a
   // geometry the node arrays above are 0.
   const struct gkyl_dg_geom *dg_geom;
   // Spacetime whose metric is read at the positions of the nodes of the geometry (with dg_geom

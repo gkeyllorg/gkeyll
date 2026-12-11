@@ -291,7 +291,8 @@ dg_geom_populate(struct gkyl_dg_geom *dgg, const struct gkyl_dg_geom_inp *inp)
 {
   const struct gkyl_rect_grid *grid = inp->grid;
   const double *dx = grid->dx;
-  int ndim = dgg->range.ndim, nder = 1 << ndim, nl = inp->nquad + 1;
+  int ndim = dgg->range.ndim, nder = 1 << ndim;
+  int nl = inp->ncurl > 0 ? inp->ncurl : inp->nquad + 1;
   assert(nl <= 8); // the Gauss-Lobatto tables hold at most 8 nodes
   const double *lob = gkyl_gauss_lobatto_ordinates[nl];
 
@@ -493,7 +494,8 @@ gkyl_dg_geom_proj_jac(
   long nvn = dgg->vol_quad_range.volume;
   double *phi = dg_geom_basis_at_vol_nodes(dgg, basis);
   double *jc = gkyl_malloc(sizeof(double[nvn]));
-  double *fn = gkyl_malloc(sizeof(double[nvn * num_ret_vals]));
+  // Zeroed: the values that func does not set are zero (as in gkyl_proj_on_basis).
+  double *fn = gkyl_calloc(nvn * num_ret_vals, sizeof(double));
 
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, range);

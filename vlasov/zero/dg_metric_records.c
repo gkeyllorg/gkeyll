@@ -331,11 +331,14 @@ gkyl_dg_metric_records_new(const struct gkyl_dg_metric_records_inp *inp)
 
   int cdim = inp->conf_basis->ndim;
   int poly_order = inp->conf_basis->poly_order;
-  rec->cdim = cdim;
-  rec->num_surf_nodes = (int)pow(poly_order + 1, cdim - 1);
-  rec->num_vol_nodes = (int)pow(poly_order + 1, cdim);
-
   bool is_mapped = inp->dg_geom != 0;
+  rec->cdim = cdim;
+  rec->is_mapped = is_mapped;
+  // Gauss-Legendre nodes per direction: p + 2 on a mapped grid, p + 1 without a map.
+  int num_nodes_dir = is_mapped ? poly_order + 2 : poly_order + 1;
+  rec->num_surf_nodes = (int)pow(num_nodes_dir, cdim - 1);
+  rec->num_vol_nodes = (int)pow(num_nodes_dir, cdim);
+
   bool has_nodes = inp->lapse != 0;
   assert(
     has_nodes ? inp->shift && inp->h_ij && inp->h_ij_inv && inp->det_h :

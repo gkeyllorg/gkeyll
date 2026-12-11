@@ -21,8 +21,9 @@ enum gkyl_dg_maxwell_flux_bc {
   // relaxes to the mirror image of the boundary cells.
   GKYL_DG_MAXWELL_FLUX_BC_OPEN_RELAX,
   GKYL_DG_MAXWELL_FLUX_BC_THETA_POLE, // A theta pole of GR fields: the reflection of the field outside.
-  GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL, // A perfect electrical conductor (zero tangential E, normal B).
-  GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL // A symmetry plane (zero normal E, tangential B).
+  // A perfect electrical conductor (zero tangential E, normal B) of a mapped grid.
+  GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL,
+  GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL // A symmetry plane (zero normal E, tangential B) of a mapped grid.
 };
 
 // Input packaged as a struct
@@ -69,18 +70,22 @@ struct gkyl_dg_maxwell_conf_flux_surf_inp {
  * The flux of an interface is computed at the surface Gauss-Legendre nodes, in the frame of the
  * face at each node (the records), by the Riemann solver rp_type of gkyl_maxwell_frame_face_flux:
  * the Roe flux Fhat = (F_l + F_r)/2 - tau (A^+ dq - A^- dq)/2 (the central flux for tau = 0 and
- * the upwind, exact Riemann, flux for tau = 1) or the Lax flux. The traces of the two cells are
- * divided by the position-map Jacobian of their cell along the direction of the face and by the
- * projection of the Jacobian of the map of the grid of their cell (the records). Each face has a
- * CFL rate, the largest over its nodes of (2p+1) s max(r_l, r_r)/dx, with s the largest wave speed
- * through the node and r_l, r_r the reciprocals that divide the traces; a cell takes, in each
- * direction, the larger of the rates of its two faces, and the rates of the directions add. A face
+ * the upwind, exact Riemann, flux for tau = 1) or the Lax flux. Each face has a CFL rate,
+ * (2p+1) smax max(1/J_l, 1/J_r)/dx, with smax the largest wave speed through the face and J the
+ * position-map Jacobian of the cells along the direction of the face; a cell takes, in each
+ * direction, the larger of the rates of its two faces, and the rates of the directions add. On a
+ * grid mapped by mapc2p (records of a gkyl_dg_geom, with p + 2 nodes per direction) the states are
+ * the fields without the Jacobian of the map (gkyl_dg_maxwell_divide_map_jac), the frames of the
+ * faces carry the area of the face, and the CFL rate of a face is the largest over its nodes of
+ * (2p+1) s max(r_l, r_r)/dx, with s the wave speed through the node and r_l, r_r the reciprocals
+ * of the traces at the node of the projections of the Jacobian of the map of the two cells. A face
  * with a flux boundary condition takes a flux between the boundary cell and an exterior state:
- * - walls (perfect electrical conductor or symmetry plane): at each node, the reflection of the
- *   trace of the boundary cell in the frame of the face (gkyl_maxwell_frame_face_wall_flux), with
- *   the Riemann solver rp_type and tau of the interfaces. On a grid without a map this is the flux
- *   of the interface with a ghost cell that holds the mirror image of the boundary cell of the
- *   ghost-cell walls (gkyl_bc_basic), to round-off.
+ * - walls of a mapped grid (perfect electrical conductor or symmetry plane): at each node, the
+ *   reflection of the trace of the boundary cell in the frame of the face
+ *   (gkyl_maxwell_frame_face_wall_flux), with the Riemann solver rp_type and tau of the
+ *   interfaces. On the identity map this is the flux of the interface with a ghost cell that
+ *   holds the mirror image of the boundary cell of the ghost-cell walls (gkyl_bc_basic), to
+ *   round-off.
  * The other flux boundary conditions take the upwind flux, whatever rp_type and tau:
  * - absorbing: a zero exterior, so only the waves that leave the domain cross the face;
  * - open: the tangential E and B of the held field (the incoming waves of the held field), and
@@ -128,9 +133,9 @@ int gkyl_dg_maxwell_conf_flux_surf_num_comp(const struct gkyl_basis *conf_basis)
  * @param up Surface flux updater.
  * @param conf_range Configuration-space range to update: a sub-range of the extended range the
  *   arrays are defined on, with one layer of ghost cells beyond it in every direction.
- * @param em Input fields (times the position-map Jacobian, the Jacobian of the map of the grid, and
- *   for GR fields the square root of the determinant of the spatial metric), with their ghost cells
- *   set.
+ * @param em Input fields (times the position-map Jacobian, and for GR fields the square root of the
+ *   determinant of the spatial metric; on a mapped grid the fields without the Jacobian of the
+ *   map), with their ghost cells set.
  * @param rate_surf Output CFL rates of the faces: for each direction, on the lower face of the
  *   cell (cdim components; the rates of the upper faces of the last cells of a direction are in the
  *   ghost cells beyond them).

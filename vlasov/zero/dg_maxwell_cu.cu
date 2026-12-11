@@ -13,10 +13,10 @@ extern "C" {
 
 // CUDA kernel to set the device pointers of the volume and surface kernels.
 __global__ void static dg_maxwell_set_cu_dev_ptrs(
-  struct dg_maxwell *maxwell, enum gkyl_basis_type b_type, int cdim, int poly_order
+  struct dg_maxwell *maxwell, enum gkyl_basis_type b_type, int cdim, int poly_order, bool is_mapped
 )
 {
-  dg_maxwell_set_kernels(maxwell, b_type, cdim, poly_order);
+  dg_maxwell_set_kernels(maxwell, b_type, cdim, poly_order, is_mapped);
 }
 
 struct gkyl_dg_eqn *
@@ -59,13 +59,13 @@ gkyl_dg_maxwell_cu_dev_inew(const struct gkyl_dg_maxwell_inp *inp)
   maxwell->metric_vol = inp->records->vol->on_dev;
   maxwell->metric_stride = inp->records->stride;
   maxwell->vol_map = inp->records->vol_map->on_dev;
-  maxwell->map_stride = inp->records->map_stride;
 
   // copy the host struct to device struct
   struct dg_maxwell *maxwell_cu = (struct dg_maxwell *)gkyl_cu_malloc(sizeof(struct dg_maxwell));
   gkyl_cu_memcpy(maxwell_cu, maxwell, sizeof(struct dg_maxwell), GKYL_CU_MEMCPY_H2D);
   dg_maxwell_set_cu_dev_ptrs<<<1, 1>>>(
-    maxwell_cu, inp->cbasis->b_type, inp->cbasis->ndim, inp->cbasis->poly_order
+    maxwell_cu, inp->cbasis->b_type, inp->cbasis->ndim, inp->cbasis->poly_order,
+    inp->records->is_mapped
   );
 
   // set parent on_dev pointer

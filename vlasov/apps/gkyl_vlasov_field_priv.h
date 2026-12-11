@@ -10,6 +10,7 @@
 #include <gkyl_bc_basic.h>
 #include <gkyl_dg_calc_em_vars.h>
 #include <gkyl_dg_maxwell_conf_flux_surf.h>
+#include <gkyl_dg_maxwell_divide_map_jac.h>
 #include <gkyl_dg_metric_records.h>
 #include <gkyl_dg_gr_maxwell_geom_source.h>
 #include <gkyl_dynvec.h>

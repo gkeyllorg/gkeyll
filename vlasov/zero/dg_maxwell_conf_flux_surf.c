@@ -100,6 +100,7 @@ maxwell_conf_flux_surf_setup(
   up->num_face_rec = inp->records->num_face_rec;
   up->map_stride = inp->records->map_stride;
   up->num_face_map_rec = inp->records->num_face_map_rec;
+  up->is_mapped = inp->records->is_mapped;
 
   bool has_open = false;
   up->has_pole = false;
@@ -121,6 +122,7 @@ maxwell_conf_flux_surf_setup(
     up->has_pole = up->has_pole || up->pole[e];
     bool is_pec = bc == GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL;
     up->wall[e] = is_pec || bc == GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL;
+    assert(!up->wall[e] || up->is_mapped);
     for (int c = 0; c < 8; ++c) {
       up->ext_mirror[e][c] = 0.0;
       up->ext_held[e][c] = 0.0;
@@ -256,10 +258,8 @@ gkyl_dg_maxwell_conf_flux_surf_advance(
         );
       } else {
         long loc_l = gkyl_range_idx(conf_range, idx_l);
-        rate_c[dir] = up->flux_surf[dir](
-          &up->params, up->dx, gkyl_array_cfetch(up->jacob_pos, loc_l), jacob_c,
-          maxwell_conf_flux_surf_faces(up, dir, loc), up->stride,
-          maxwell_conf_flux_surf_face_map(up, dir, loc), up->map_stride,
+        rate_c[dir] = maxwell_conf_flux_surf_interface(
+          up, &up->params, dir, loc, gkyl_array_cfetch(up->jacob_pos, loc_l), jacob_c,
           gkyl_array_cfetch(em, loc_l), em_c, &flux_c[dir * num_comp_dir]
         );
       }
@@ -277,10 +277,8 @@ gkyl_dg_maxwell_conf_flux_surf_advance(
             up, dir, dir + cdim, 1, iter.idx, idx_r, em_c, &flux_r[dir * num_comp_dir]
           );
         } else {
-          rate_r[dir] = up->flux_surf[dir](
-            &up->params, up->dx, jacob_c, gkyl_array_cfetch(up->jacob_pos, loc_r),
-            maxwell_conf_flux_surf_faces(up, dir, loc_r), up->stride,
-            maxwell_conf_flux_surf_face_map(up, dir, loc_r), up->map_stride, em_c,
+          rate_r[dir] = maxwell_conf_flux_surf_interface(
+            up, &up->params, dir, loc_r, jacob_c, gkyl_array_cfetch(up->jacob_pos, loc_r), em_c,
             gkyl_array_cfetch(em, loc_r), &flux_r[dir * num_comp_dir]
           );
         }

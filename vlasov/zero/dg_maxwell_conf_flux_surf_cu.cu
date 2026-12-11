@@ -49,11 +49,9 @@ gkyl_dg_maxwell_conf_flux_surf_advance_cu_kernel(
         );
       } else {
         long loc_l = gkyl_range_idx(&conf_range, idx_l);
-        rate_c[dir] = up->flux_surf[dir](
-          &up->params, up->dx, (const double *)gkyl_array_cfetch(up->jacob_pos, loc_l), jacob_c,
-          maxwell_conf_flux_surf_faces(up, dir, loc), up->stride,
-          maxwell_conf_flux_surf_face_map(up, dir, loc), up->map_stride,
-          (const double *)gkyl_array_cfetch(em, loc_l), em_c, &flux_c[dir * num_comp_dir]
+        rate_c[dir] = maxwell_conf_flux_surf_interface(
+          up, &up->params, dir, loc, (const double *)gkyl_array_cfetch(up->jacob_pos, loc_l),
+          jacob_c, (const double *)gkyl_array_cfetch(em, loc_l), em_c, &flux_c[dir * num_comp_dir]
         );
       }
 
@@ -72,10 +70,9 @@ gkyl_dg_maxwell_conf_flux_surf_advance_cu_kernel(
             up, dir, dir + cdim, 1, idx, idx_r, em_c, &flux_r[dir * num_comp_dir]
           );
         } else {
-          rate_r[dir] = up->flux_surf[dir](
-            &up->params, up->dx, jacob_c, (const double *)gkyl_array_cfetch(up->jacob_pos, loc_r),
-            maxwell_conf_flux_surf_faces(up, dir, loc_r), up->stride,
-            maxwell_conf_flux_surf_face_map(up, dir, loc_r), up->map_stride, em_c,
+          rate_r[dir] = maxwell_conf_flux_surf_interface(
+            up, &up->params, dir, loc_r, jacob_c,
+            (const double *)gkyl_array_cfetch(up->jacob_pos, loc_r), em_c,
             (const double *)gkyl_array_cfetch(em, loc_r), &flux_r[dir * num_comp_dir]
           );
         }

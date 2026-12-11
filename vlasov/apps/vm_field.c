@@ -50,11 +50,17 @@ vm_field_maxwell_rhs(
 )
 {
   // Face fluxes from em (its ghost cells set) and their CFL rate, then the volume and surface
-  // terms.
+  // terms. On the grid mapped by mapc2p both read the fields without the Jacobian of the map.
+  const struct gkyl_array *em_flux = em;
+  if (field->is_mapped) {
+    gkyl_dg_maxwell_divide_map_jac(&app->basis, &app->local_ext, field->records, em, field->em_no_J);
+    em_flux = field->em_no_J;
+  }
   gkyl_dg_maxwell_conf_flux_surf_advance(
-    field->calc_flux_surf, &app->local, em, field->rate_surf, field->cflrate, field->conf_flux_surf
+    field->calc_flux_surf, &app->local, em_flux, field->rate_surf, field->cflrate,
+    field->conf_flux_surf
   );
-  gkyl_hyper_dg_advance(field->slvr, &app->local, em, field->cflrate, rhs);
+  gkyl_hyper_dg_advance(field->slvr, &app->local, em_flux, field->cflrate, rhs);
 }
 
 // Is the BC an open one (an upwind flux with the incoming waves of a held field)?
@@ -336,14 +342,16 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
 
   struct gkyl_dg_eqn *eqn;
 
-  // The geometry of the grid mapped by mapc2p at the Gauss-Legendre nodes of the solve.
+  // The geometry of the grid mapped by mapc2p at the p + 2 Gauss-Legendre nodes per direction of
+  // the solve, with the curl form of J e^i in 3D on p + 2 Gauss-Lobatto nodes per direction.
   f->dg_geom = 0;
   if (f->is_mapped) {
     vm_field_check_mapped(vm, app, f);
     f->dg_geom = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
       .grid = &app->grid,
       .range = &app->local_ext,
-      .nquad = app->poly_order + 1,
+      .nquad = app->poly_order + 2,
+      .ncurl = app->poly_order + 2,
       .mapc2p = app->mapc2p,
       .ctx = app->c2p_ctx,
     });
@@ -1338,14 +1346,14 @@ vm_field_write(gkyl_vlasov_app *app, double tm, int frame, const struct gkyl_arr
     field_to_write = app->field->em_no_J_host;
   } else if (app->field->is_mapped) {
     // Write the fields in the Cartesian components of the physical space: the evolved fields
-    // divided by the projection of the Jacobian of the map at the nodes.
+    // without the Jacobian of the map.
+    gkyl_dg_maxwell_divide_map_jac(
+      &app->basis, &app->local, app->field->records, app->field->em, app->field->em_no_J
+    );
     if (app->use_gpu) {
       gkyl_array_copy(app->field->em_host, app->field->em);
+      gkyl_array_copy(app->field->em_no_J_host, app->field->em_no_J);
     }
-    gkyl_dg_geom_divide_jac(
-      app->field->dg_geom, &app->basis, &app->local, 8, app->field->em_host,
-      app->field->em_no_J_host
-    );
     field_to_write = app->field->em_no_J_host;
   } else if (app->use_gpu) {
     // Copy data from device to host before writing it out.
@@ -1354,8 +1362,8 @@ vm_field_write(gkyl_vlasov_app *app, double tm, int frame, const struct gkyl_arr
   gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, field_to_write, fileNm);
 
   if (app->field->is_mapped) {
-    // The evolved fields of the frame, read by a restart: with the Serendipity basis above
-    // p = 1 the division by the projection of the Jacobian of the map has no inverse.
+    // The evolved fields of the frame, read by a restart (the fields of the frame are their
+    // quotient by the Jacobian of the map, gkyl_dg_maxwell_divide_map_jac).
     cstr fileNm_restart = cstr_from_fmt("%s-field_restart_%d.gkyl", app->name, frame);
     gkyl_comm_array_write(
       app->comm, &app->grid, &app->local, mt, app->field->em_host, fileNm_restart.str
@@ -1411,17 +1419,12 @@ vm_field_calc_energy(
 
   if (field->is_mapped) {
     // On the grid mapped by mapc2p the integrals of E_i^2 and B_i^2 over the physical volume are
-    // those of the evolved fields (times the Jacobian of the map) times the fields divided by the
-    // projection of the Jacobian at the nodes, over the computational volume.
-    if (app->use_gpu) {
-      gkyl_array_copy(field->em_host, field->em);
-    }
-    gkyl_dg_geom_divide_jac(
-      field->dg_geom, &app->basis, &app->local, 8, field->em_host, field->em_no_J_host
+    // those of the evolved fields (times the Jacobian of the map) times the fields without the
+    // Jacobian, over the computational volume: the quadratic form that the central flux
+    // conserves.
+    gkyl_dg_maxwell_divide_map_jac(
+      &app->basis, &app->local, field->records, field->em, field->em_no_J
     );
-    if (app->use_gpu) {
-      gkyl_array_copy(field->em_no_J, field->em_no_J_host);
-    }
     for (int i = 0; i < 6; ++i) {
       gkyl_dg_calc_prod_op_range(
         app->basis, i, field->em_energy, i, field->em_no_J, i, field->em, app->local

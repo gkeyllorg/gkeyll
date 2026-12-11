@@ -5,9 +5,9 @@
 -- at frequency 1.19319; the fields are the Cartesian components (E_x, E_y, E_z, B_x, B_y, B_z). It
 -- is advanced for two periods, after which the field must coincide with its initial state.
 -- Discontinuous Galerkin counterpart of rt_maxwell_annular_wg (finite volume, same mode).
--- After two periods the field returns to its initial state to 7e-5 in the relative L2 norm (each
--- cell weighted by its area), with the energy conserved to 7e-6. The initial energy is that of the
--- mode, (pi/2) int_2^5 R^2 r dr, to 3e-10.
+-- After two periods the field returns to its initial state to 5.2e-5 in the relative L2 norm (each
+-- cell weighted by its area), with the energy conserved to 6.6e-6. The initial energy is that of
+-- the mode, (pi/2) int_2^5 R^2 r dr, to 6.6e-11.
 local Vlasov = G0.Vlasov
 
 pi = math.pi -- Pi.

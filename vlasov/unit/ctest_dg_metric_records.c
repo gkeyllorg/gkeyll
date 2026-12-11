@@ -36,6 +36,7 @@ make_grid(int cdim, struct gkyl_rect_grid *grid, struct gkyl_range *local_ext)
 static void
 check_unmapped_terms(const struct gkyl_dg_metric_records *rec)
 {
+  TEST_CHECK(!rec->is_mapped);
   TEST_CHECK(rec->map_stride == 0);
   TEST_CHECK(rec->num_face_map_rec == 1 && rec->num_vol_map_rec == 1);
   TEST_CHECK(rec->face_map->size == 1 && rec->vol_map->size == 1);
@@ -329,7 +330,8 @@ make_grid_on(
   gkyl_create_grid_ranges(grid, nghost, local_ext, local);
 }
 
-// Geometry of a grid mapped by map (0: the identity) with poly_order + 1 nodes per direction.
+// Geometry of a grid mapped by map (0: the identity) with poly_order + 2 nodes per direction, and
+// as many Gauss-Lobatto nodes per direction of the curl form in 3D.
 static struct gkyl_dg_geom *
 make_geom(
   const struct gkyl_rect_grid *grid, struct gkyl_range *local_ext, int poly_order, evalf_t map,
@@ -339,7 +341,8 @@ make_geom(
   return gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
     .grid = grid,
     .range = local_ext,
-    .nquad = poly_order + 1,
+    .nquad = poly_order + 2,
+    .ncurl = poly_order + 2,
     .mapc2p = map,
     .ctx = ctx,
   });
@@ -375,7 +378,7 @@ test_mapped_identity(void)
       make_grid(cdim, &grid, &local_ext);
       struct gkyl_basis basis;
       gkyl_cart_modal_serendip(&basis, cdim, poly_order);
-      int nsn = (int)pow(poly_order + 1, cdim - 1), nvn = (int)pow(poly_order + 1, cdim);
+      int nsn = (int)pow(poly_order + 2, cdim - 1), nvn = (int)pow(poly_order + 2, cdim);
       struct gkyl_dg_metric_records *rec_u =
         gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
           .grid = &grid,
@@ -390,7 +393,7 @@ test_mapped_identity(void)
           .range = &local_ext,
           .dg_geom = dgg,
         });
-      TEST_CHECK(rec->stride == 1 && rec->map_stride == 1);
+      TEST_CHECK(rec->is_mapped && rec->stride == 1 && rec->map_stride == 1);
       TEST_CHECK(rec->num_face_rec == nsn && rec->num_face_map_rec == nsn);
       TEST_CHECK(rec->num_vol_rec == nvn && rec->num_vol_map_rec == nvn);
       TEST_CHECK(rec->face->size == local_ext.volume);
@@ -463,7 +466,8 @@ spacetime_node_values(
 }
 
 // Records of the identity map in the spacetime of a Kerr black hole against the records of the
-// node arrays of the same spacetime at the nodes of the grid: equal to round-off.
+// node arrays of the same spacetime at the nodes of the grid (those of a basis of one order more,
+// which have the p + 2 nodes per direction of the mapped records): equal to round-off.
 static void
 test_mapped_spacetime(void)
 {
@@ -476,7 +480,9 @@ test_mapped_spacetime(void)
       make_grid(cdim, &grid, &local_ext);
       struct gkyl_basis basis;
       gkyl_cart_modal_serendip(&basis, cdim, poly_order);
-      int nsn = (int)pow(poly_order + 1, cdim - 1), nvn = (int)pow(poly_order + 1, cdim);
+      struct gkyl_basis basis_n;
+      gkyl_cart_modal_serendip(&basis_n, cdim, poly_order + 1);
+      int nsn = (int)pow(poly_order + 2, cdim - 1), nvn = (int)pow(poly_order + 2, cdim);
       struct gkyl_dg_geom *dgg = make_geom(&grid, &local_ext, poly_order, 0, 0);
 
       // Node arrays of the spacetime at the nodes of the grid: block d < cdim for the surface
@@ -522,7 +528,7 @@ test_mapped_spacetime(void)
       struct gkyl_dg_metric_records *rec_n =
         gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
           .grid = &grid,
-          .conf_basis = &basis,
+          .conf_basis = &basis_n,
           .range = &local_ext,
           .lapse = &nodes[0],
           .shift = &nodes[1],
@@ -595,7 +601,7 @@ affine_map(double t, const double *xc, double *xp, void *ctx)
 }
 
 // Records of an affine map in the spacetime of a Kerr black hole against the finite-volume wave
-// geometry of the same map and spacetime, at the centre node of each face (polyOrder 2; 1 in 1x):
+// geometry of the same map and spacetime, at the centre node of each face (polyOrder 1):
 // normals, lenr, shifts through the faces, and the face fluxes of random states with the Lax and
 // Roe solvers, equal to round-off.
 static void
@@ -604,7 +610,7 @@ test_mapped_affine_fv(void)
   srand(7);
   struct gkyl_gr_spacetime *st = make_blackhole();
   for (int cdim = 1; cdim <= 3; ++cdim) {
-    int poly_order = cdim == 1 ? 1 : 2;
+    int poly_order = 1;
     struct gkyl_rect_grid grid;
     struct gkyl_range local, local_ext;
     make_grid_on(
@@ -613,7 +619,7 @@ test_mapped_affine_fv(void)
     );
     struct gkyl_basis basis;
     gkyl_cart_modal_serendip(&basis, cdim, poly_order);
-    int nsn = (int)pow(poly_order + 1, cdim - 1), s_mid = nsn / 2;
+    int nsn = (int)pow(poly_order + 2, cdim - 1), s_mid = nsn / 2;
     struct gkyl_dg_geom *dgg = make_geom(&grid, &local_ext, poly_order, affine_map, &cdim);
     struct gkyl_dg_metric_records *rec =
       gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){

@@ -92,7 +92,7 @@ wavy3_map(double t, const double *xc, double *xp, void *ctx)
 
 static struct gkyl_dg_geom *
 mk_geom(
-  int ndim, const double *lower, const double *upper, const int *cells, int nquad,
+  int ndim, const double *lower, const double *upper, const int *cells, int nquad, int ncurl,
   void (*map)(double, const double *, double *, void *), void *ctx, struct gkyl_rect_grid *grid,
   struct gkyl_range *local, struct gkyl_range *local_ext
 )
@@ -104,6 +104,7 @@ mk_geom(
     .grid = grid,
     .range = local_ext,
     .nquad = nquad,
+    .ncurl = ncurl,
     .mapc2p = map,
     .ctx = ctx,
   };
@@ -233,18 +234,18 @@ legendre(int m, double t, double *p, double *dp)
   *dp = d1;
 }
 
-// Discrete metric identity (free stream) in the weak form of degree p = nquad - 1: for every
-// tensor Legendre test function phi and every physical component n,
+// Discrete metric identity (free stream) in the weak form of degree p: for every tensor Legendre
+// test function phi of degree p in each direction and every physical component n,
 //   sum_d [ int_faces phi J e^d_n - int_cell d_d phi J e^d_n ] = 0
 // with Gauss-Legendre quadrature on the stored nodes. Returns the largest residual over the local
 // cells relative to the sum over the faces of |phi J e^d_n|.
 static double
 free_stream_residual(
   const struct gkyl_dg_geom *dgg, const struct gkyl_rect_grid *grid, const struct gkyl_range *local,
-  int nquad
+  int p
 )
 {
-  int ndim = grid->ndim, p = nquad - 1, nphi = 1;
+  int ndim = grid->ndim, nphi = 1;
   for (int d = 0; d < ndim; ++d) {
     nphi *= p + 1;
   }
@@ -314,7 +315,7 @@ check_identity(int ndim, int nquad)
   struct gkyl_rect_grid grid;
   struct gkyl_range local, local_ext;
   struct gkyl_dg_geom *dgg =
-    mk_geom(ndim, lower, upper, cells, nquad, 0, 0, &grid, &local, &local_ext);
+    mk_geom(ndim, lower, upper, cells, nquad, 0, 0, 0, &grid, &local, &local_ext);
 
   double err = 0.0;
   struct gkyl_range_iter iter;
@@ -374,7 +375,7 @@ check_affine(int ndim, int nquad)
   struct gkyl_rect_grid grid;
   struct gkyl_range local, local_ext;
   struct gkyl_dg_geom *dgg =
-    mk_geom(ndim, lower, upper, cells, nquad, affine_map, &ndim, &grid, &local, &local_ext);
+    mk_geom(ndim, lower, upper, cells, nquad, 0, affine_map, &ndim, &grid, &local, &local_ext);
 
   double tang[3][3] = {{0.0}};
   for (int k = 0; k < 3; ++k) {
@@ -447,7 +448,7 @@ test_dg_geom_ordinates(void)
     struct gkyl_rect_grid grid;
     struct gkyl_range local, local_ext;
     struct gkyl_dg_geom *dgg =
-      mk_geom(ndim, lower, upper, cells, nquad, 0, 0, &grid, &local, &local_ext);
+      mk_geom(ndim, lower, upper, cells, nquad, 0, 0, 0, &grid, &local, &local_ext);
     const double node[3] = {-sqrt(0.6), 0.0, sqrt(0.6)};
     double err = 0.0;
     struct gkyl_range_iter qiter;
@@ -481,10 +482,22 @@ check_free_stream(
     struct gkyl_rect_grid grid;
     struct gkyl_range local, local_ext;
     struct gkyl_dg_geom *dgg =
-      mk_geom(ndim, lower, upper, cells, nquad, map, 0, &grid, &local, &local_ext);
-    double res = free_stream_residual(dgg, &grid, &local, nquad);
+      mk_geom(ndim, lower, upper, cells, nquad, 0, map, 0, &grid, &local, &local_ext);
+    double res = free_stream_residual(dgg, &grid, &local, nquad - 1);
     TEST_CHECK(res < 1.0e-12);
     TEST_MSG("%s, nquad %d: free-stream residual %.3e", name, nquad, res);
+    gkyl_dg_geom_release(dgg);
+  }
+  // The geometry of the Maxwell solve of a mapped grid: p + 2 nodes per direction, and as many
+  // Gauss-Lobatto nodes per direction of the curl form, against test functions of degree p.
+  for (int p = 1; p <= 2; ++p) {
+    struct gkyl_rect_grid grid;
+    struct gkyl_range local, local_ext;
+    struct gkyl_dg_geom *dgg =
+      mk_geom(ndim, lower, upper, cells, p + 2, p + 2, map, 0, &grid, &local, &local_ext);
+    double res = free_stream_residual(dgg, &grid, &local, p);
+    TEST_CHECK(res < 1.0e-12);
+    TEST_MSG("%s, nquad = ncurl = %d: free-stream residual %.3e", name, p + 2, res);
     gkyl_dg_geom_release(dgg);
   }
 }
@@ -522,7 +535,7 @@ check_convergence(
     struct gkyl_rect_grid grid;
     struct gkyl_range local, local_ext;
     struct gkyl_dg_geom *dgg =
-      mk_geom(ndim, lower, upper, cells, nquad, map, 0, &grid, &local, &local_ext);
+      mk_geom(ndim, lower, upper, cells, nquad, 0, map, 0, &grid, &local, &local_ext);
     geom_errors(dgg, &grid, &local, map, tangf, err[r]);
     gkyl_dg_geom_release(dgg);
   }
@@ -566,8 +579,9 @@ unit_field(double t, const double *xp, double *fout, void *ctx)
 
 // The projections with the Jacobian of the geometry, on a basis of nquad - 1 = p: a uniform field
 // projected with the Jacobian and divided by it is uniform to round-off; with the tensor basis,
-// rescaling undoes the division of random fields to round-off; the projection of 1 sums to the
-// area of the mapped domain (polar map, exact area pi/2).
+// rescaling undoes the division of random fields to round-off; a component that the function does
+// not set projects to zero; the projection of 1 sums to the area of the mapped domain (polar map,
+// exact area pi/2).
 static void
 check_proj_jac(
   int ndim, const double *lower, const double *upper, const int *cells, int poly_order, bool tensor,
@@ -577,7 +591,7 @@ check_proj_jac(
   struct gkyl_rect_grid grid;
   struct gkyl_range local, local_ext;
   struct gkyl_dg_geom *dgg =
-    mk_geom(ndim, lower, upper, cells, poly_order + 1, map, 0, &grid, &local, &local_ext);
+    mk_geom(ndim, lower, upper, cells, poly_order + 1, 0, map, 0, &grid, &local, &local_ext);
   struct gkyl_basis basis;
   if (tensor) {
     gkyl_cart_modal_tensor(&basis, ndim, poly_order);
@@ -631,6 +645,19 @@ check_proj_jac(
     TEST_MSG("%s, p %d: rescaled division, largest error %.3e", name, poly_order, err_inv);
     gkyl_array_release(jq2);
   }
+
+  // A function that sets the first of two components only: the second projects to zero.
+  gkyl_dg_geom_proj_jac(dgg, &basis, &local, 0.0, unit_field, 0, 2, jq);
+  double unset = 0.0;
+  gkyl_range_iter_init(&iter, &local);
+  while (gkyl_range_iter_next(&iter)) {
+    const double *jq_c = gkyl_array_cfetch(jq, gkyl_range_idx(&local, iter.idx));
+    for (int k = 0; k < nb; ++k) {
+      unset = fmax(unset, fabs(jq_c[nb + k]));
+    }
+  }
+  TEST_CHECK(unset == 0.0);
+  TEST_MSG("%s, p %d: component not set, largest coefficient %.3e", name, poly_order, unset);
 
   if (area > 0.0) {
     struct gkyl_array *jac = gkyl_array_new(GKYL_DOUBLE, nb, local_ext.volume);
