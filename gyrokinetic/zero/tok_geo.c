@@ -263,14 +263,42 @@ tok_verify_contour_orientation(struct gkyl_tok_geo_grid_inp *inp, struct arc_len
   }
 }
 
+/**
+ * Evaluate the signed toroidal field function F and optionally its flux derivative.
+ * Outside the EFIT profile grid, extend F at the boundary flux as a constant.
+ *
+ * @param geo Equilibrium supplying the flux profiles and boundary flux.
+ * @param psi Requested poloidal flux.
+ * @param fpolprime Output dF/dpsi, or NULL to evaluate only F.
+ * @return Signed F = R B_phi [T m].
+ */
+static double
+tok_fpol_at_psi(const struct gkyl_tok_geo *geo, double psi, double *fpolprime)
+{
+  bool outside = psi < geo->fgrid.lower[0] || psi > geo->fgrid.upper[0];
+  double psi_fpol = outside ? geo->sibry : psi;
+  int idx = fmin(
+    geo->frange.lower[0] + (int)floor((psi_fpol - geo->fgrid.lower[0]) / geo->fgrid.dx[0]),
+    geo->frange.upper[0]
+  );
+  long loc = gkyl_range_idx(&geo->frange, &idx);
+  double center;
+  gkyl_rect_grid_cell_center(&geo->fgrid, &idx, &center);
+  double eta = (psi_fpol - center) / (geo->fgrid.dx[0] * 0.5);
+  if (fpolprime) {
+    *fpolprime = outside ? 0.0 :
+                           geo->fbasis.eval_expand(&eta, gkyl_array_cfetch(geo->fpolprimedg, loc));
+  }
+  return geo->fbasis.eval_expand(&eta, gkyl_array_cfetch(geo->fpoldg, loc));
+}
+
 // Function to calculate phi given alpha
 double
 phi_func(double alpha_curr, double Z, void *ctx)
 {
   struct arc_length_ctx *actx = ctx;
   double *arc_memo = actx->arc_memo;
-  double psi = actx->psi, rclose = actx->rclose, zmin = actx->zmin, arcL = actx->arcL,
-         zmax = actx->zmax;
+  double psi = actx->psi, rclose = actx->rclose, zmin = actx->zmin, zmax = actx->zmax;
 
   // alpha labels a field line. Reference locations may differ between blocks;
   // the oriented integral must nevertheless give B dot grad(alpha) = 0.
@@ -431,31 +459,7 @@ phi_func(double alpha_curr, double Z, void *ctx)
       }
     }
   }
-  // Now multiply by fpol
-  double R[4] = {0};
-  double dRdZ[4] = {0};
-  double dR[4] = {0};
-  double dZ[4] = {0};
-  int nr = gkyl_tok_geo_R_psiZ(actx->geo, psi, Z, 4, R, dRdZ, dR, dZ);
-  double r_curr = nr == 1 ? R[0] : choose_closest(rclose, R, R, nr);
-  double psi_fpol = psi;
-  if ((psi_fpol < actx->geo->fgrid.lower[0]) ||
-      (psi_fpol > actx->geo->fgrid.upper[0])) { // F = F(psi_sep) in the SOL.
-    psi_fpol = actx->geo->sibry;
-  }
-  int idx = fmin(
-    actx->geo->frange.lower[0] +
-      (int)floor((psi_fpol - actx->geo->fgrid.lower[0]) / actx->geo->fgrid.dx[0]),
-    actx->geo->frange.upper[0]
-  );
-  long loc = gkyl_range_idx(&actx->geo->frange, &idx);
-  const double *coeffs = gkyl_array_cfetch(actx->geo->fpoldg, loc);
-  double fxc;
-  gkyl_rect_grid_cell_center(&actx->geo->fgrid, &idx, &fxc);
-  double fx = (psi_fpol - fxc) / (actx->geo->fgrid.dx[0] * 0.5);
-  double fpol = actx->geo->fbasis.eval_expand(&fx, coeffs);
-  ival = ival * fpol;
-
+  ival *= tok_fpol_at_psi(actx->geo, psi, NULL);
   return alpha_curr + actx->geo->theta_orientation * ival + phi_ref;
 }
 
@@ -539,19 +543,7 @@ qprofile_func(void *ctx)
     default:
       return NAN;
   }
-  double psi_fpol = actx->psi;
-  if (psi_fpol < geo->fgrid.lower[0] || psi_fpol > geo->fgrid.upper[0]) {
-    psi_fpol = geo->sibry;
-  }
-  int idx = fmin(
-    geo->frange.lower[0] + (int)floor((psi_fpol - geo->fgrid.lower[0]) / geo->fgrid.dx[0]),
-    geo->frange.upper[0]
-  );
-  const double *coeffs = gkyl_array_cfetch(geo->fpoldg, gkyl_range_idx(&geo->frange, &idx));
-  double center;
-  gkyl_rect_grid_cell_center(&geo->fgrid, &idx, &center);
-  double eta = 2 * (psi_fpol - center) / geo->fgrid.dx[0];
-  double fpol = geo->fbasis.eval_expand(&eta, coeffs);
+  double fpol = tok_fpol_at_psi(geo, actx->psi, NULL);
   return geo->theta_orientation * fpol * integral / (2 * M_PI);
 }
 
@@ -640,33 +632,6 @@ gkyl_tok_geo_calc_Cy(
   return (Romp - Raxis) / qref;
 }
 
-/**
- * Evaluate the toroidal field function F on the flux profile grid.
- *
- * @param geo Equilibrium supplying the F profile and boundary flux.
- * @param psi Requested poloidal flux. Values outside the profile grid use the boundary flux.
- * @return Signed F = R B_phi [T m].
- */
-static double
-tok_fpol_at_psi(const struct gkyl_tok_geo *geo, double psi)
-{
-  double psi_fpol = psi;
-  if ((psi_fpol < geo->fgrid.lower[0]) ||
-      (psi_fpol > geo->fgrid.upper[0])) { // F = F(psi_sep) in the SOL.
-    psi_fpol = geo->sibry;
-  }
-  int idx = fmin(
-    geo->frange.lower[0] + (int)floor((psi_fpol - geo->fgrid.lower[0]) / geo->fgrid.dx[0]),
-    geo->frange.upper[0]
-  );
-  long loc = gkyl_range_idx(&geo->frange, &idx);
-  const double *coeffs = gkyl_array_cfetch(geo->fpoldg, loc);
-  double fxc;
-  gkyl_rect_grid_cell_center(&geo->fgrid, &idx, &fxc);
-  double fx = (psi_fpol - fxc) / (geo->fgrid.dx[0] * 0.5);
-  return geo->fbasis.eval_expand(&fx, coeffs);
-}
-
 // Toroidal advance per unit mapped theta on a legacy arc-length contour.
 static double
 dphidtheta_func(double Z, void *ctx)
@@ -674,7 +639,7 @@ dphidtheta_func(double Z, void *ctx)
   struct arc_length_ctx *actx = ctx;
   struct contour_ctx cctx = {.geo = actx->geo, .psi = actx->psi, .last_R = actx->rclose};
   double integrand = dphidtheta_integrand(Z, &cctx);
-  return integrand * tok_fpol_at_psi(actx->geo, actx->psi) * actx->arcL_tot / 2 / M_PI;
+  return integrand * tok_fpol_at_psi(actx->geo, actx->psi, NULL) * actx->arcL_tot / 2 / M_PI;
 }
 
 // Supply derivatives of the field-aligned contour map, including the position-map chain rule.
@@ -696,27 +661,7 @@ static double
 bmag_func(double r_curr, double Z, void *ctx)
 {
   struct arc_length_ctx *actx = ctx;
-  double *arc_memo = actx->arc_memo;
-  double psi = actx->psi, rclose = actx->rclose, zmin = actx->zmin, arcL = actx->arcL,
-         zmax = actx->zmax;
-  // Calculate fpol
-  double psi_fpol = psi;
-  if ((psi_fpol < actx->geo->fgrid.lower[0]) ||
-      (psi_fpol > actx->geo->fgrid.upper[0])) { // F = F(psi_sep) in the SOL.
-    psi_fpol = actx->geo->sibry;
-  }
-  int idx = fmin(
-    actx->geo->frange.lower[0] +
-      (int)floor((psi_fpol - actx->geo->fgrid.lower[0]) / actx->geo->fgrid.dx[0]),
-    actx->geo->frange.upper[0]
-  );
-  long loc = gkyl_range_idx(&actx->geo->frange, &idx);
-  const double *coeffs = gkyl_array_cfetch(actx->geo->fpoldg, loc);
-  double fxc;
-  gkyl_rect_grid_cell_center(&actx->geo->fgrid, &idx, &fxc);
-  double fx = (psi_fpol - fxc) / (actx->geo->fgrid.dx[0] * 0.5);
-  double fpol = actx->geo->fbasis.eval_expand(&fx, coeffs);
-  double Bphi = fpol / r_curr;
+  double Bphi = tok_fpol_at_psi(actx->geo, actx->psi, NULL) / r_curr;
   double Br = 0.0, Bz = 0.0, bmag = 0.0;
 
   if (actx->geo->use_cubics) {
@@ -770,32 +715,9 @@ static void
 curlbhat_func(double psi, double r_curr, double Z, double phi, double *curlbhat, void *ctx)
 {
   struct arc_length_ctx *actx = ctx;
-  double *arc_memo = actx->arc_memo;
-  // Calculate fpol and fpolprime
-  // First get the location on the flux grid
-  double psi_fpol = psi;
-  if ((psi_fpol < actx->geo->fgrid.lower[0]) ||
-      (psi_fpol > actx->geo->fgrid.upper[0])) { // F = F(psi_sep) in the SOL.
-    psi_fpol = actx->geo->sibry;
-  }
-  int idx = fmin(
-    actx->geo->frange.lower[0] +
-      (int)floor((psi_fpol - actx->geo->fgrid.lower[0]) / actx->geo->fgrid.dx[0]),
-    actx->geo->frange.upper[0]
-  );
-  long loc = gkyl_range_idx(&actx->geo->frange, &idx);
-  const double *coeffs = gkyl_array_cfetch(actx->geo->fpoldg, loc);
-  double fxc;
-  gkyl_rect_grid_cell_center(&actx->geo->fgrid, &idx, &fxc);
-  double fx = (psi_fpol - fxc) / (actx->geo->fgrid.dx[0] * 0.5);
-  // Second calculate fpol and bphi
-  double fpol = actx->geo->fbasis.eval_expand(&fx, coeffs);
+  double fpolprime;
+  double fpol = tok_fpol_at_psi(actx->geo, psi, &fpolprime);
   double Bphi = fpol / r_curr;
-  // Third calculate fpolprime
-  coeffs = gkyl_array_cfetch(actx->geo->fpolprimedg, loc);
-  double fpolprime = psi < actx->geo->fgrid.lower[0] || psi > actx->geo->fgrid.upper[0] ?
-                       0.0 :
-                       actx->geo->fbasis.eval_expand(&fx, coeffs);
 
   // Now calculate psi's various derivatives
   double Br = 0.0, Bz = 0.0, bmag = 0.0;
@@ -3748,7 +3670,7 @@ tok_prepare_row_phase(struct arc_length_ctx *ctx, const struct tok_flux_trace *r
     ctx->phase = gkyl_realloc(ctx->phase, n * sizeof *ctx->phase);
     ctx->phase_capacity = n;
   }
-  ctx->phase_fpol = tok_fpol_at_psi(ctx->geo, ctx->psi);
+  ctx->phase_fpol = tok_fpol_at_psi(ctx->geo, ctx->psi, NULL);
   size_t j = 0;
   for (size_t i = 0; i < n; ++i) {
     struct tok_phase_station *s = &ctx->phase[i];
@@ -4603,7 +4525,8 @@ tok_node_phi(double alpha, double r, double z, double theta, struct arc_length_c
     ctx->geo, ctx->psi, fmin(turn, z), fmax(turn, z), other, false, false, NULL
   );
   double sign = (outer == upper_turn) ? 1.0 : -1.0;
-  return phase + sign * ctx->geo->theta_orientation * tok_fpol_at_psi(ctx->geo, ctx->psi) * leg;
+  return phase +
+         sign * ctx->geo->theta_orientation * tok_fpol_at_psi(ctx->geo, ctx->psi, NULL) * leg;
 }
 
 /**
@@ -4631,7 +4554,7 @@ tok_trace_derivatives(
   }
   deriv[0] = tr * scale;
   deriv[1] = tz * scale;
-  deriv[2] = scale * tok_fpol_at_psi(geo, ctx->psi) / r;
+  deriv[2] = scale * tok_fpol_at_psi(geo, ctx->psi, NULL) / r;
 }
 
 /**
