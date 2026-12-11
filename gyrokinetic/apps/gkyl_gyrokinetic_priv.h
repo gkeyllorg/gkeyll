@@ -11,7 +11,6 @@
 #include <stc/cstr.h>
 
 #include <gkyl_alloc.h>
-#include <gkyl_ambi_bolt_potential.h>
 #include <gkyl_app_priv.h>
 #include <gkyl_array.h>
 #include <gkyl_array_average.h>
@@ -46,7 +45,8 @@
 #include <gkyl_dg_updater_gyrokinetic.h>
 #include <gkyl_dg_updater_gyrokinetic_passive.h>
 #include <gkyl_dg_updater_lbo_gyrokinetic.h>
-#include <gkyl_dg_updater_moment_gyrokinetic.h>
+#include <gkyl_mom_gyrokinetic.h>
+#include <gkyl_mom_weighted_gyrokinetic.h>
 #include <gkyl_dg_updater_rad_gyrokinetic.h>
 #include <gkyl_dg_vlasov.h>
 #include <gkyl_dg_vlasov_calc_hamil.h>
@@ -79,6 +79,7 @@
 #include <gkyl_translate_dim.h>
 #include <gkyl_velocity_map.h>
 #include <gkyl_gyrokinetic.h>
+#include <gkyl_time_integ_gyrokinetic.h>
 #include <gkyl_gyrokinetic_cross_prim_moms_bgk.h>
 #include <gkyl_hyper_dg.h>
 #include <gkyl_mat.h>
@@ -86,6 +87,7 @@
 #include <gkyl_mom_calc.h>
 #include <gkyl_mom_calc_bcorr.h>
 #include <gkyl_mom_gyrokinetic.h>
+#include <gkyl_mom_weighted_gyrokinetic.h>
 #include <gkyl_null_pool.h>
 #include <gkyl_position_map.h>
 #include <gkyl_prim_cross_m0deltas.h>
@@ -133,8 +135,7 @@ struct gk_species_moment {
   struct gkyl_array *marr; // array to moment data
   struct gkyl_array *marr_host; // host copy (same as marr if not on GPUs)
 
-  bool is_maxwellian_moms; // =True for Maxwellian moments (n, u, T/m).
-  bool is_bimaxwellian_moms; // =True for BiMaxwellian moments (n, u, Tpar/m, Tperp/m).
+  enum gkyl_distribution_moments type; // Moment computed.
 
   // MF 2025/07/18: These two objects shouldn't be here. They are needed by
   // fluid neutral moments, and we should get them directly from app->basis or
@@ -164,7 +165,8 @@ struct gk_species_moment {
           struct gkyl_vlasov_lte_moments *vlasov_lte_moms; // Updater for computing LTE moments
         };
         struct {
-          struct gkyl_dg_updater_moment *mcalc;
+          struct gkyl_mom_gyrokinetic *mcalc;
+          struct gkyl_mom_weighted_gyrokinetic *mcalc_weighted;
         };
         struct {
           struct gkyl_mom_type *mom_type; // Vlasov (triad) moment type for neutrals.
@@ -186,11 +188,35 @@ struct gk_species_moment {
     const struct gkyl_range phase_rng, const struct gkyl_range conf_rng,
     const struct gkyl_array *fin
   );
+  void (*weighted_calc_func)(
+    const struct gkyl_gyrokinetic_app *app, const struct gk_species_moment *sm,
+    const struct gkyl_range phase_rng, const struct gkyl_range conf_rng,
+    const struct gkyl_array *fin, const struct gkyl_range *wgt_rng, const struct gkyl_array *wgt
+  );
   void (*release_func)(const struct gkyl_gyrokinetic_app *app, const struct gk_species_moment *sm);
   void (*diag_jacobgeo_div_func)(
     const struct gkyl_gyrokinetic_app *app, struct gk_species_moment *sm,
     struct gkyl_array *Jmom_in, struct gkyl_array *mom_out
   );
+};
+
+// Volume-integrated moments.
+struct gk_integ_moms {
+  int num; // Number of integrated moments.
+  struct gk_species_moment *ops; // Moment calculators.
+  int offset[GKYL_F_MOMENT_COUNT]; // Index of the first component of each moment in red_*.
+  int num_mom_all; // Number of components of all the moments.
+  double *red_local, *red_global; // Reduction buffers (on device if using GPUs).
+  gkyl_dynvec *diag; // Integrated moments over time (one per moment).
+  bool is_first_write; // Whether diag is being written for the first time.
+};
+
+// Arrays stepped in time along with the distribution function of a species.
+struct gk_stepped_moms {
+  int num; // Number of arrays.
+  struct gkyl_array **f, **f1, **fnew; // Time integrated moment rates, f=0 at start of each step.
+  struct gkyl_array **rate; // Final step-average rates, retained if step fails.
+  const struct gkyl_range **range; // Range each array is stepped on.
 };
 
 // Forward declare species struct.
@@ -581,40 +607,44 @@ enum gkyl_species_bflux_type {
 };
 
 #define BFLUX_MAX_MOM_NAMES 12
+// Also the core parts of the parallel boundaries (has_LCFS).
+#define BFLUX_MAX_BOUNDARIES (2 * GKYL_MAX_CDIM + 2)
 
 struct gk_boundary_fluxes {
   bool allocated_solver, allocated_moms, allocated_diags;
   // Objects used to compute boundary fluxes.
   int num_boundaries; // Number of boundaries to compute bfluxes at.
-  int boundaries_dir[2 * GKYL_MAX_CDIM]; // Direction of bflux boundaries.
-  enum gkyl_edge_loc boundaries_edge[2 * GKYL_MAX_CDIM]; // Edge of bflux boundaries.
-  struct gkyl_range *boundaries_conf_skin[2 * GKYL_MAX_CDIM]; // Conf-space ghost range of boundaries.
+  int num_calc_boundaries; // Also counts the core parts, after the boundaries.
+  int boundaries_core_idx[2 * GKYL_MAX_CDIM]; // Index of the core part, or -1.
+  int boundaries_dir[BFLUX_MAX_BOUNDARIES]; // Direction of bflux boundaries.
+  enum gkyl_edge_loc boundaries_edge[BFLUX_MAX_BOUNDARIES]; // Edge of bflux boundaries.
   struct gkyl_range
-    *boundaries_conf_ghost[2 * GKYL_MAX_CDIM]; // Conf-space ghost range of boundaries.
+    *boundaries_conf_skin[BFLUX_MAX_BOUNDARIES]; // Conf-space ghost range of boundaries.
   struct gkyl_range
-    *boundaries_phase_skin[2 * GKYL_MAX_CDIM]; // Phase-space skin range of boundaries.
+    *boundaries_conf_ghost[BFLUX_MAX_BOUNDARIES]; // Conf-space ghost range of boundaries.
   struct gkyl_range
-    *boundaries_phase_ghost[2 * GKYL_MAX_CDIM]; // Phase-space ghost range of boundaries.
+    *boundaries_phase_skin[BFLUX_MAX_BOUNDARIES]; // Phase-space skin range of boundaries.
+  struct gkyl_range
+    *boundaries_phase_ghost[BFLUX_MAX_BOUNDARIES]; // Phase-space ghost range of boundaries.
   struct gkyl_range *boundaries_phase_ghost_nosub; // Not a sub range of local_ext.
   struct gkyl_range *boundaries_conf_skin_fullx[2 * GKYL_MAX_CDIM]; // Whole x range (for IWL).
   int num_eqns; // Number of equations with boundary fluxes.
   const struct gkyl_dg_eqn **eqns; // Array of equation objects with boundary fluxes.
-  gkyl_boundary_flux *flux_slvr[2 * GKYL_MAX_CDIM]; // boundary flux solver
+  gkyl_boundary_flux *flux_slvr[BFLUX_MAX_BOUNDARIES]; // boundary flux solver
   struct gkyl_array **flux; // Array storing boundary fluxes.
   // Objects used for calculating moments.
   int num_calc_moms; // Number of moments of boundary fluxes to compute.
-  enum gkyl_distribution_moments calc_mom_names[BFLUX_MAX_MOM_NAMES]; // Names of moments calculated.
   bool *is_hamiltonian_mom; // True if need Hamiltonian moments.
   bool a_hamiltonian_mom; // There is one Hamiltonian moment.
-  struct gkyl_bc_basic_gyrokinetic *gfss_bc_op[2 * GKYL_MAX_CDIM]; // Applies BCs to bmag and phi.
+  struct gkyl_bc_basic_gyrokinetic *gfss_bc_op[BFLUX_MAX_BOUNDARIES]; // Applies BCs to bmag and phi.
   struct gkyl_array *bc_buffer; // Buffer used by gfss_bc_op;
-  struct gkyl_array **f, **f1,
-    **fnew; // Boundary flux through each boundary (one for each RK stage).
+  struct gk_stepped_moms step_moms; // Owned boundary-flux moments.
+  int step_moms_idx; // Index of the first boundary-flux moment in the species view.
   struct gk_species_moment *moms_op; // Moments calculator.
   // Objects used for calculating diagnostics.
   int *diag_mom_idx; // Index of each diag mom in the array of calc moms.
-  int *diag_int_mom_idx; // Index of each diag int mom in the array of calc moms.
-  int *add_mom_idx; // Index of each additional mom in the array of calc moms.
+  int num_calc_integ_moms; // Number of integrated moments to compute.
+  int *calc_integ_mom_idx; // Index of each calc integ mom in the array of calc moms.
   struct gkyl_translate_dim **transdim; // Updater that projects to lower dim.
   struct gkyl_rect_decomp *decomp_surf[GKYL_MAX_CDIM]; // Surface decomposition object.
   struct gkyl_comm *comm_surf[GKYL_MAX_CDIM]; // Surface communicator object.
@@ -622,10 +652,10 @@ struct gk_boundary_fluxes {
     surf_local_ext[GKYL_MAX_CDIM]; // local, local-ext surface ranges.
   struct gkyl_rect_grid grid_surf[GKYL_MAX_CDIM]; // Surface grid.
   struct gkyl_array **mom_surf, **mom_surf_ho; // Moments on the surface.
+  struct gkyl_array **mom_sol_core; // Moments with SOL and core components (has_LCFS).
   struct gkyl_array_integrate **integ_op; // Operator that integrates over volume.
-  double *int_moms_local, *int_moms_global; // Integrated moments in this time step.
+  double *integ_moms_local, *integ_moms_global; // Integrated moments in this time step.
   gkyl_dynvec *intmom; // Integrated moments of the boundary fluxes.
-  double **intmom_cumm_buff; // Cummulative (in time) integrated moments of the boundary fluxes.
   bool is_first_intmom_write_call[2 * GKYL_MAX_CDIM]; // Flag 1st writing of blux_intmom.
   // Function pointers to various methods.
   void (*bflux_rhs_func)(
@@ -644,35 +674,6 @@ struct gk_boundary_fluxes {
     struct gk_boundary_fluxes *bflux, int dir, enum gkyl_edge_loc edge,
     enum gkyl_distribution_moments mom_type, struct gkyl_array **bflux_moms, struct gkyl_array *out,
     const struct gkyl_range *out_rng
-  );
-  void (*bflux_clear_func)(
-    gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **fin, double val
-  );
-  void (*bflux_scale_func)(
-    gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **fin, double val
-  );
-  void (*bflux_step_f_func)(
-    gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **fout,
-    double dt, struct gkyl_array **fin
-  );
-  void (*bflux_set_func)(
-    gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **fout,
-    double fac, struct gkyl_array **fin
-  );
-  void (*bflux_accumulate_func)(
-    gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **fout,
-    double fac, struct gkyl_array **fin
-  );
-  void (*bflux_combine_func)(
-    gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **fout,
-    double fac1, struct gkyl_array **fin1, double fac2, struct gkyl_array **fin2
-  );
-  void (*bflux_copy_func)(
-    gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **fout,
-    struct gkyl_array **fin
-  );
-  void (*bflux_calc_voltime_int_mom_func)(
-    gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux, double tm
   );
   void (*bflux_calc_integrated_mom_func)(
     gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux, double tm
@@ -715,7 +716,7 @@ struct gk_recycle_wall {
   struct gkyl_array *bc_buffer; // Fixed buffers for recycle BCs.
   struct gkyl_array *phase_flux_gk[GKYL_MAX_SPECIES]; // Array to put phase-flux into.
   struct gkyl_array *m0_flux_gk[GKYL_MAX_SPECIES]; // M0 moment of ion flux.
-  struct gkyl_dg_updater_moment *m0op_gk[GKYL_MAX_SPECIES]; // M0 moment solver for ion flux.
+  struct gkyl_mom_gyrokinetic *m0op_gk[GKYL_MAX_SPECIES]; // M0 moment solver for ion flux.
 
   struct gkyl_array *unit_phase_flux_neut; // Unit-density neutral flux.
   struct gkyl_array *unit_m0_flux_neut; // MO moment of unit-density flux.
@@ -1040,11 +1041,7 @@ struct gk_source {
 
   int num_diag_mom; // Number of diagnostics moments.
   struct gk_species_moment *moms; // Diagnostic moments.
-  int num_diag_int_mom; // Number of volume-integrated diagnostic moments.
-  struct gk_species_moment integ_moms; // Integrated moments.
-  double *red_integ_diag, *red_integ_diag_global; // For reduction of integrated moments.
-  gkyl_dynvec integ_diag; // Integrated moments reduced across grid.
-  bool is_first_integ_write_call; // Flag for integrated moments dynvec written first time.
+  struct gk_integ_moms integ_moms; // Integrated moments (requested + needed by the balance).
   gkyl_dynvec temp_diag, part_diag; // Src temperature and particle count diags.
   bool is_first_integ_write_call_adapt; // Flag for integrated moments dynvec written first time.
   struct gk_adapt_source adapt[GKYL_MAX_SOURCES]; // Adaptation source.
@@ -1153,27 +1150,24 @@ struct gk_source_bgk {
   struct gkyl_bgk_collisions *bgk_op; // BGK operator.
   bool implicit_step; // Whether or not to take an implcit BGK step.
   double dt_implicit; // Timestep used by the implicit collisions.
-  struct gk_species_moment integ_mom_op; // Integrated moments.
-  double *int_mom_global; // Integrated moments reduced across grid.
+  struct gk_integ_moms integ_moms;
+  struct gk_stepped_moms step_moms; // Owned BGK-source moments.
+  int step_moms_idx; // Index of the first integrated moment in the species view.
   struct gk_species_moment correct_mom_op; // Correction moments.
   gkyl_dynvec vtsq_amp_diag; // Stores vtsq_amplitude for diagnostics.
-  double *red_integ_diag, *red_integ_diag_global; // Reduced integrated moments.
-  gkyl_dynvec integ_diag; // Integrated moments of the source.
-  bool is_first_diag_dynvec_write_call; // Whether dynvec is being written for the first time.
+  bool is_first_diag_dynvec_write_call; // Whether vtsq_amp_diag is being written for the first time.
   // Methods chosen at runtime.
   void (*rhs_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_source_bgk *src,
-    const struct gkyl_array *fin, struct gkyl_array *rhs
+    const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array **step_moms_out
   );
   void (*write_diags_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source_bgk *src, double tm,
     int frame
   );
   void (*update_integrated_diags_rhs_func)(
-    gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source_bgk *src, double tm
-  );
-  void (*update_integrated_diags_func)(
-    gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source_bgk *src, double tm
+    gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source_bgk *src,
+    struct gkyl_array **step_moms_out
   );
   void (*calc_integrated_diags_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source_bgk *src, double tm
@@ -1226,10 +1220,67 @@ struct gk_positivity {
   );
 };
 
+// Terms of the balance of a species, each from the integrated moments of a module.
+enum gk_species_balance_term {
+  GK_SPECIES_BALANCE_TERM_F = 0, // Integrated moments of f (and of df/dt).
+  GK_SPECIES_BALANCE_TERM_SRC, // Integrated moments of the source.
+  GK_SPECIES_BALANCE_TERM_SRC_BGK, // Integrated moments of the BGK source.
+  GK_SPECIES_BALANCE_TERM_BFLUX, // Integrated moments of the boundary fluxes.
+  GK_SPECIES_BALANCE_TERM_COUNT // Number of terms (for internal use).
+};
+
+// Components of a species balance diagnostic.
+enum gk_species_balance_comp {
+  GK_SPECIES_BALANCE_COMP_ERR = 0, // mom_err = src + src_bgk - bflux_tot - mom_dot.
+  GK_SPECIES_BALANCE_COMP_ERR_NORM, // mom_err*dt/mom.
+  GK_SPECIES_BALANCE_COMP_MOM_DOT, // Time rate of change of the balanced quantity.
+  GK_SPECIES_BALANCE_COMP_SRC, // Source contribution.
+  GK_SPECIES_BALANCE_COMP_SRC_BGK, // BGK source contribution.
+  GK_SPECIES_BALANCE_COMP_BFLUX, // Total flux through the boundaries.
+  GK_SPECIES_BALANCE_COMP_COUNT // Number of components (for internal use).
+};
+
+// Components of an app balance diagnostic: those of the species balances,
+// then the field terms of the energy balance.
+enum gk_app_balance_comp {
+  GK_APP_BALANCE_COMP_FIELD_DOT = GK_SPECIES_BALANCE_COMP_COUNT, // dE_field/dt.
+  GK_APP_BALANCE_COMP_BG_DOT, // d/dt int rho_bg phi.
+  GK_APP_BALANCE_COMP_COUNT // Number of components (for internal use).
+};
+
+// Species level balance diagnostics.
+struct gk_species_balance {
+  int num_diags; // Number of balance diagnostics.
+  enum gkyl_gyrokinetic_balance_diag diag_types[GKYL_GK_BALANCE_COUNT]; // Balance diagnostics.
+  // Moment with every balanced quantity, added to the integrated diagnostics missing one.
+  enum gkyl_distribution_moments mom_type;
+  bool has_term[GK_SPECIES_BALANCE_TERM_COUNT]; // Whether the species has each term.
+  enum gkyl_distribution_moments integ_mom[GK_SPECIES_BALANCE_TERM_COUNT][GKYL_GK_BALANCE_COUNT];
+  int integ_comp[GK_SPECIES_BALANCE_TERM_COUNT][GKYL_GK_BALANCE_COUNT];
+  double
+    mom[GKYL_GK_BALANCE_COUNT]; // Last value of each balanced quantity (for the sum over species).
+  int num_comp; // Number of components in each balance diagnostic.
+  gkyl_dynvec diag[GKYL_GK_BALANCE_COUNT]; // Balance diagnostic of each quantity.
+  bool is_first_write
+    [GKYL_GK_BALANCE_COUNT]; // Whether each diagnostic is being written for the first time.
+};
+
+// App level balance diagnostics.
+struct gk_app_balance {
+  int num_diags; // Number of balance diagnostics.
+  enum gkyl_gyrokinetic_balance_diag diag_types[GKYL_GK_BALANCE_COUNT]; // Balance diagnostics.
+  int num_comp[GKYL_GK_BALANCE_COUNT]; // Number of components in each balance diagnostic.
+  gkyl_dynvec diag[GKYL_GK_BALANCE_COUNT]; // Balance diagnostic of each quantity.
+  bool is_first_write
+    [GKYL_GK_BALANCE_COUNT]; // Whether each diagnostic is being written for the first time.
+};
+
 // Projected material-wall potential associated with a species sheath BC.
 struct gk_species_wall_potential {
   struct gkyl_array *phi;
   struct gkyl_array *phi_host;
+  double last_time; // Time at which the prescribed profile was projected.
+  bool has_time; // Whether last_time holds a valid evaluation time.
   gkyl_eval_on_nodes *projector;
   void (*advance_func)(
     gkyl_gyrokinetic_app *app, const struct gk_species_wall_potential *wall, double tm
@@ -1287,15 +1338,17 @@ struct gk_species {
     *temp_sheath; // Third maxwellian moment times mass, at the sheath used for surrogate BCs.
 
   struct gk_species_moment m0; // Computes charge density.
-  struct gk_species_moment integ_moms; // Integrated moments.
   struct gk_species_moment *moms; // Diagnostic moments
-  double *red_integ_diag, *red_integ_diag_global; // Reduced integrated moments.
-  gkyl_dynvec integ_diag; // Integrated moments reduced across grid
-  bool is_first_integ_write_call; // Whether dynvec is being written for the first time.
+  struct gk_integ_moms integ_moms; // Integrated moments (requested + needed by the balance).
 
-  struct gkyl_array *fdot_mom_old, *fdot_mom_new; // Moments of f_old and f_new.
-  gkyl_dynvec fdot_integ_diag; // Integrated moments of Delta f=f_new - f_old..
-  bool is_first_fdot_integ_write_call; // Whether dynvec is being written for the first time.
+  bool time_rate_diags; // Whether to compute df/dt diagnostics (requested or needed by the balance).
+  struct gk_integ_moms fdot_integ_moms; // Integrated moments of df/dt.
+  struct gkyl_array **fdot_mom_old, **fdot_mom_new; // Integrated moments of f_old/dt and f_new/dt.
+
+  // Non-owning view of arrays stepped along with f in other modules.
+  struct gk_stepped_moms step_moms;
+
+  struct gk_species_balance gksbal; // Balance computations.
 
   struct gkyl_array_integrate *integ_wfsq_op; // Operator to integrate w*f^2.
   double *L2norm_local, *L2norm_global; // L2norm in local MPI process and across the communicator.
@@ -1407,8 +1460,9 @@ struct gk_species {
   void (*write_integrated_mom_func)(gkyl_gyrokinetic_app *app, struct gk_species *gks);
   void (*calc_L2norm_func)(gkyl_gyrokinetic_app *app, struct gk_species *gks, double tm);
   void (*write_L2norm_func)(gkyl_gyrokinetic_app *app, struct gk_species *gks);
-  void (*calc_int_mom_dt_func)(
-    gkyl_gyrokinetic_app *app, struct gk_species *gks, double dt, struct gkyl_array *fdot_int_mom
+  void (*calc_integ_mom_dt_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_array *fin, double dt,
+    struct gkyl_array **fdot_integ_mom
   );
 
   // Quantities used for FLR model:
@@ -1460,11 +1514,11 @@ struct gk_neut_species {
   struct gkyl_array *cflrate; // CFL rate in each cell.
 
   struct gk_species_moment *moms; // Compute diagnostic moments.
-  struct gk_species_moment integ_moms; // Computes integrated moments.
-
-  double *red_integ_diag, *red_integ_diag_global; // for reduction of integrated moments
-  gkyl_dynvec integ_diag; // integrated moments reduced across grid
-  bool is_first_integ_write_call; // flag for integrated moments dynvec written first time
+  struct gk_integ_moms integ_moms; // Integrated moments.
+  struct gk_species_balance gksbal; // Neutral contributions to species and app balances.
+  bool time_rate_diags; // Compute df/dt diagnostics when requested or needed by balances.
+  struct gk_integ_moms fdot_integ_moms; // Integrated moments of df/dt.
+  struct gkyl_array **fdot_mom_old, **fdot_mom_new; // Cell moments divided by dt at each endpoint.
 
   // Local skin/ghost ranges.
   struct gkyl_range local_lower_skin[GKYL_MAX_DIM];
@@ -1499,6 +1553,7 @@ struct gk_neut_species {
 
   // Boundary fluxes used for other solvers and diagnostics.
   struct gk_boundary_fluxes bflux;
+  struct gk_stepped_moms step_moms; // Non-owning view of boundary-flux moments.
 
   union {
     // Kinetic neutrals ............................................ //
@@ -1578,6 +1633,10 @@ struct gk_neut_species {
   void (*calc_integrated_mom_func)(
     gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double tm
   );
+  void (*calc_integ_mom_dt_func)(
+    gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin,
+    double dt, struct gkyl_array **mom_dt
+  );
   void (*write_integrated_mom_func)(gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns);
   void (*report_n_iter_corr_func)(
     gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, int sidx
@@ -1616,6 +1675,10 @@ struct gk_field_adiabatic {
 
   struct gkyl_array_integrate *calc_energy; // Computes int K (phi-<phi>)^2.
   double *energy_red; // Memory for the energy reduction.
+
+  // Background-charge energy int rho_bg phi, for the energy balance of the app.
+  struct gkyl_array *rho_bg_phi; // rho_bg*phi.
+  struct gkyl_array_integrate *calc_bg_energy; // Computes int rho_bg phi.
 };
 
 struct gk_field {
@@ -1647,10 +1710,7 @@ struct gk_field {
 
   // organization of the different equation objects and the required data and solvers
   union {
-    struct {
-      struct gkyl_ambi_bolt_potential *ambi_pot;
-      struct gkyl_array *sheath_vals[2 * GKYL_MAX_CDIM];
-    };
+    struct gk_field_boltzmann *boltzmann; // Boltzmann field solver resources.
     // EM GK model
     struct {
       struct gkyl_array *apar_fem; // array for A_parallel
@@ -1696,14 +1756,19 @@ struct gk_field {
   gkyl_dynvec integ_energy; // integrated energy components
   bool is_first_energy_write_call; // flag for energy dynvec written first time
 
-  double *em_energy_red_old,
-    *em_energy_red_new; // memory for use in GPU reduction of old EM energy.
+  // Energies/dt at the beginning (old) and end (new) of a time step, for the
+  // energy rate diagnostic and the energy balance of the app.
+  bool energy_balance; // Whether the app computes the energy balance.
+  bool time_rate_diags; // Whether to compute d(energy)/dt (requested or needed by the balance).
+  double *em_energy_red_old, *em_energy_red_new; // memory for use in GPU reduction of EM energy.
+  double *bg_energy_red, *bg_energy_red_old,
+    *bg_energy_red_new; // memory for use in GPU reduction of the background-charge energy.
   gkyl_dynvec integ_energy_dot; // d/dt of integrated energy components.
   bool is_first_energy_dot_write_call; // flag for d(energy)/dt dynvec written first time
 
-  // Pointer to function that computes the time rate of change of the energy.
+  // Pointer to function that stores the energies/dt at the beginning or end of a time step.
   void (*calc_energy_dt_func)(
-    gkyl_gyrokinetic_app *app, const struct gk_field *field, double dt, double *energy_reduced
+    gkyl_gyrokinetic_app *app, const struct gk_field *field, double dt, bool is_old
   );
 
   // Objects used in IWL simulations and TS BCs.
@@ -1733,18 +1798,24 @@ struct gk_field {
     struct gkyl_array *arr_fem
   );
   // Pointer to function to calculate the potential.
-  void (*rhs_phi_func)(struct gkyl_gyrokinetic_app *app, struct gk_field *field);
+  void (*rhs_phi_func)(
+    struct gkyl_gyrokinetic_app *app, struct gk_field *field, double tcurr,
+    const struct gkyl_array *fin[]
+  );
   // Pointer to function that calculates the field energy.
   void (*calc_energy_func)(gkyl_gyrokinetic_app *app, const struct gk_field *field, double tm);
   // Pointer to function that accumulates the charge density.
   void (*accumulate_rhoc_func)(
-    gkyl_gyrokinetic_app *app, struct gk_field *field, struct gk_species *gks,
-    struct gkyl_array **bflux
+    gkyl_gyrokinetic_app *app, struct gk_field *field, struct gk_species *gks
   );
   // Pointer to function that adds a background charge density (e.g. of an adiabatic species).
   void (*accumulate_rhoc_bg_func)(gkyl_gyrokinetic_app *app, struct gk_field *field);
   // Pointer to function that adds the adiabatic species energy, factor*(1/2) int K (phi-<phi>)^2.
   void (*energy_adiab_func)(
+    gkyl_gyrokinetic_app *app, const struct gk_field *field, double factor, double *out
+  );
+  // Pointer to function that computes the background-charge energy, factor*int rho_bg phi.
+  void (*energy_bg_func)(
     gkyl_gyrokinetic_app *app, const struct gk_field *field, double factor, double *out
   );
   // Pointer to function that frees memory.
@@ -1760,6 +1831,7 @@ struct gk_eirene {
 
 // Gyrokinetic object: used as opaque pointer in user code.
 struct gkyl_gyrokinetic_app {
+  struct gkyl_gyrokinetic_fdot_args fdot_args; // Solver-owned state pointer arrays.
   char name[128]; // Name of app.
   struct gkyl_job_pool *job_pool; // Job pool.
 
@@ -1815,6 +1887,9 @@ struct gkyl_gyrokinetic_app {
   struct gkyl_comm
     *comm_plane[GKYL_MAX_CDIM]; // Plane/slab communicator object for conf-space arrays.
 
+  struct gkyl_rect_decomp *decomp_line[GKYL_MAX_CDIM]; // Global in dir, local in other directions.
+  struct gkyl_comm *comm_line[GKYL_MAX_CDIM]; // Communicators for ranks along each direction.
+
   // pointer to basis on device
   // (points to host structs if not on GPU)
   struct gkyl_basis *basis_on_dev;
@@ -1835,10 +1910,7 @@ struct gkyl_gyrokinetic_app {
 
   struct gk_field *field; // pointer to field object
   // Pointer to function that computes the fields.
-  void (*calc_field_func)(
-    gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_array *fin[],
-    struct gkyl_array **bflux[]
-  );
+  void (*calc_field_func)(gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_array *fin[]);
 
   struct gk_eirene *eirene; // EIRENE coupling object.
 
@@ -1867,6 +1939,8 @@ struct gkyl_gyrokinetic_app {
 
   gkyl_dynvec dts; // Record time step over time.
   bool is_first_dt_write_call; // Flag for integrated moments dynvec written first time.
+
+  struct gk_app_balance gkbal; // App level balance diagnostics.
 
   bool is_multib; // Is this a block in a multiblock sim?
 };
@@ -2037,19 +2111,20 @@ void gkyl_gyrokinetic_app_apply_ic_cross_neut_species(
  * @param app gyrokinetic app object.
  * @param gks Species object.
  * @param sm Species moment object.
- * @param nm Name string indicating moment type
+ * @param mom_type Moment selector.
+ * @param weight_type NONE, CONF or VEL; fluid moments support NONE or CONF.
  * @param is_integrated Whether to compute the volume integrated moment.
  */
 void gk_species_moment_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_moment *sm,
-  enum gkyl_distribution_moments mom_type, bool is_integrated
+  enum gkyl_distribution_moments mom_type, enum gkyl_mom_weight_type weight_type, bool is_integrated
 );
 
 /**
- * Calculate a moment from a kinetic distribution or conservative fluid state.
- * 
+ * Calculate an unweighted moment from a kinetic distribution or conservative fluid state.
+ *
  * @param app Gyrokinetic application providing the current field.
- * @param sm Species moment object.
+ * @param sm Species moment object initialized with weight type NONE.
  * @param species_rng Phase-space range for kinetic species, configuration-space range for fluids.
  * @param conf_rng Configuration-space range.
  * @param fin Input distribution function or conservative fluid moment array.
@@ -2058,6 +2133,24 @@ void gk_species_moment_calc(
   const struct gkyl_gyrokinetic_app *app, const struct gk_species_moment *sm,
   const struct gkyl_range species_rng, const struct gkyl_range conf_rng,
   const struct gkyl_array *fin
+);
+
+/**
+ * Calculate a weighted moment from a kinetic distribution or conservative fluid state.
+ *
+ * @param app Gyrokinetic application providing the current field.
+ * @param sm Species moment object initialized with CONF or VEL weights (CONF only for fluids).
+ * @param species_rng Phase-space range for kinetic species, configuration-space range for fluids.
+ * @param conf_rng Configuration-space range.
+ * @param fin Input distribution function or conservative fluid moment array.
+ * @param weight_range Weight storage range; must not be NULL.
+ * @param weight Current weight array; must not be NULL.
+ */
+void gk_species_moment_calc_weighted(
+  const struct gkyl_gyrokinetic_app *app, const struct gk_species_moment *sm,
+  const struct gkyl_range species_rng, const struct gkyl_range conf_rng,
+  const struct gkyl_array *fin, const struct gkyl_range *weight_range,
+  const struct gkyl_array *weight
 );
 
 /**
@@ -2084,6 +2177,532 @@ void gk_species_moment_diag_jacobgeo_div(
 void gk_species_moment_release(
   const struct gkyl_gyrokinetic_app *app, const struct gk_species_moment *sm
 );
+
+/**
+ * Save neutral integrated moments divided by dt at an RK3 endpoint.
+ *
+ * @param app App object.
+ * @param gkns Neutral species.
+ * @param fin Input neutral state (kinetic distribution or fluid moments).
+ * @param dt Step size.
+ * @param fdot_integ_mom Output cell moments divided by dt, before spatial reduction.
+ */
+void gk_neut_species_calc_integ_mom_dt(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, const struct gkyl_array *fin, double dt,
+  struct gkyl_array **fdot_integ_mom
+);
+
+/** gk_integ_moms API */
+
+/**
+ * Allocate zeroed cell-moment buffers for one time-step endpoint.
+ *
+ * @param app App object.
+ * @param im Moment container defining the buffer shapes.
+ * @return Owned array pointers; release with gk_integ_moms_release_dt.
+ */
+struct gkyl_array **gk_integ_moms_alloc_dt(
+  const gkyl_gyrokinetic_app *app, const struct gk_integ_moms *im
+);
+
+/**
+ * Clear both saved endpoints when no accepted step is available.
+ *
+ * @param im Rate moment container.
+ * @param mom_old Old endpoint buffers.
+ * @param mom_new New endpoint buffers.
+ */
+void gk_integ_moms_clear_dt(
+  const struct gk_integ_moms *im, struct gkyl_array **mom_old, struct gkyl_array **mom_new
+);
+
+/**
+ * Release endpoint buffers and their pointer array.
+ *
+ * @param im Rate moment container.
+ * @param arrs Owned endpoint buffers.
+ */
+void gk_integ_moms_release_dt(const struct gk_integ_moms *im, struct gkyl_array **arrs);
+
+/**
+ * Save computed cell moments divided by the accepted step size.
+ *
+ * @param im Container with freshly computed moment arrays.
+ * @param dt Positive step size.
+ * @param arrs Output endpoint buffers.
+ */
+void gk_integ_moms_save_dt(const struct gk_integ_moms *im, double dt, struct gkyl_array **arrs);
+
+/**
+ * Subtract saved endpoints into the moment workspace, then reduce and append rates.
+ *
+ * @param app App object.
+ * @param im Rate moment container.
+ * @param mom_old Old moments divided by dt; preserved.
+ * @param mom_new New moments divided by dt; preserved.
+ * @param tm Diagnostic time.
+ */
+void gk_integ_moms_calc_rate(
+  gkyl_gyrokinetic_app *app, struct gk_integ_moms *im, struct gkyl_array **mom_old,
+  struct gkyl_array **mom_new, double tm
+);
+
+/**
+ * Compute neutral cell-integrated moments.
+ *
+ * @param app App object.
+ * @param gkns Neutral species.
+ * @param im Moment container.
+ * @param fin Distribution or fluid state.
+ */
+void gk_integ_moms_neut_calc(
+  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, const struct gk_integ_moms *im,
+  const struct gkyl_array *fin
+);
+
+/**
+ * Compute, reduce and append neutral integrated moments.
+ *
+ * @param app App object.
+ * @param gkns Neutral species.
+ * @param im Moment container.
+ * @param fin Distribution or fluid state.
+ * @param tm Diagnostic time.
+ */
+void gk_integ_moms_neut_calc_append(
+  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_integ_moms *im,
+  const struct gkyl_array *fin, double tm
+);
+
+/**
+ * Write neutral moments using moment names and native component metadata.
+ *
+ * @param app App object.
+ * @param gkns Neutral species.
+ * @param im Moment container; dynvecs are cleared after writing.
+ * @param tag Prefix before integrated_, e.g. fdot_ or source_.
+ * @param description Description including any per-time units.
+ */
+void gk_integ_moms_neut_write(
+  gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns, struct gk_integ_moms *im,
+  const char *tag, const char *description
+);
+
+/**
+ * Initialize ordinary and optional time-rate neutral moments.
+ *
+ * @param app App object.
+ * @param gkns Dynamic neutral species.
+ */
+void gk_neut_species_init_integrated_mom(gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns);
+
+/**
+ * Release ordinary and optional time-rate neutral moments.
+ *
+ * @param app App object.
+ * @param gkns Dynamic neutral species.
+ */
+void gk_neut_species_release_integrated_mom(
+  const gkyl_gyrokinetic_app *app, const struct gk_neut_species *gkns
+);
+
+/**
+ * Initialize a set of volume-integrated moments. Nothing is allocated if num=0.
+ *
+ * @param app Gyrokinetic app object.
+ * @param gks Species object.
+ * @param im Integrated moments object.
+ * @param num Number of integrated moments.
+ * @param types Type of each moment.
+ */
+void gk_integ_moms_init(
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_integ_moms *im, int num,
+  const enum gkyl_distribution_moments *types
+);
+
+/**
+ * Initialize a set of volume-integrated moments of a neutral species. Nothing
+ * is allocated if num=0. The moments are computed with the moment calculators
+ * im->ops, and reduced with gk_integ_moms_reduce_append.
+ *
+ * @param app Gyrokinetic app object.
+ * @param gkns Neutral species object.
+ * @param im Integrated moments object.
+ * @param num Number of integrated moments.
+ * @param types Type of each moment.
+ */
+void gk_integ_moms_neut_init(
+  struct gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_integ_moms *im, int num,
+  const enum gkyl_distribution_moments *types
+);
+
+/**
+ * Index of a moment type in a set of integrated moments, -1 if absent.
+ *
+ * @param im Integrated moments object.
+ * @param type Moment type.
+ * @return Index of the moment in im, or -1.
+ */
+int gk_integ_moms_find(const struct gk_integ_moms *im, enum gkyl_distribution_moments type);
+
+/**
+ * Compute the integrated moments of fin (not yet reduced) into the arrays of
+ * the moment calculators, im->ops[m].marr.
+ *
+ * @param app Gyrokinetic app object.
+ * @param gks Species object.
+ * @param im Integrated moments object.
+ * @param fin Distribution function (or phase-space source term).
+ */
+void gk_integ_moms_charged_calc(
+  gkyl_gyrokinetic_app *app, const struct gk_species *gks, const struct gk_integ_moms *im,
+  const struct gkyl_array *fin
+);
+
+/**
+ * Sum arrays of integrated moments (one per moment, laid out like
+ * im->ops[m].marr) over the whole domain, and append them to the diagnostic.
+ *
+ * @param app Gyrokinetic app object.
+ * @param im Integrated moments object.
+ * @param arrs Integrated moment arrays, one per moment.
+ * @param tm Time of the diagnostic.
+ */
+void gk_integ_moms_reduce_append(
+  gkyl_gyrokinetic_app *app, struct gk_integ_moms *im, struct gkyl_array *const *arrs, double tm
+);
+
+/**
+ * Compute the integrated moments of fin, sum them over the whole domain, and
+ * append them to the diagnostic.
+ *
+ * @param app Gyrokinetic app object.
+ * @param gks Species object.
+ * @param im Integrated moments object.
+ * @param fin Distribution function (or phase-space source term).
+ * @param tm Time of the diagnostic.
+ */
+void gk_integ_moms_charged_calc_append(
+  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_integ_moms *im,
+  const struct gkyl_array *fin, double tm
+);
+
+/**
+ * Write the integrated moment diagnostics to
+ * <name>-<species>_<tag>integrated_<moment>.gkyl, and clear them.
+ *
+ * @param app Gyrokinetic app object.
+ * @param gks Species object.
+ * @param im Integrated moments object.
+ * @param tag Diagnostic tag in the file name (e.g. "" or "source_").
+ * @param description Description of the diagnostic for the metadata.
+ */
+void gk_integ_moms_charged_write(
+  gkyl_gyrokinetic_app *app, const struct gk_species *gks, struct gk_integ_moms *im,
+  const char *tag, const char *description
+);
+
+/**
+ * Release a set of integrated moments.
+ *
+ * @param app Gyrokinetic app object.
+ * @param im Integrated moments object.
+ */
+void gk_integ_moms_release(const struct gkyl_gyrokinetic_app *app, const struct gk_integ_moms *im);
+
+/** gk_stepped_moms API */
+
+/**
+ * Add a moment slot with zero-initialized integral, stage and accepted-rate arrays.
+ *
+ * @param sm Stepped moments object.
+ * @param use_gpu Whether to allocate the array on the GPU.
+ * @param ncomp Number of components of the array.
+ * @param size Number of cells of the array.
+ * @param range Range the array is stepped on.
+ * @return Index of the new array in sm->f, sm->f1, sm->fnew and sm->rate.
+ */
+int gk_stepped_moms_add(
+  struct gk_stepped_moms *sm, bool use_gpu, long ncomp, long size, const struct gkyl_range *range
+);
+
+/**
+ * Append references to an owner's stepped arrays to a non-owning view.
+ *
+ * @param view Non-owning stepped-moment view.
+ * @param owner Stepped moments that own their arrays and ranges.
+ * @return Index of the first appended array in the view.
+ */
+int gk_stepped_moms_append_refs(struct gk_stepped_moms *view, const struct gk_stepped_moms *owner);
+
+/**
+ * Clear every stepped array on its own range.
+ *
+ * @param sm Stepped moments object.
+ * @param fout Output arrays.
+ * @param value Value assigned to every component.
+ */
+void gk_stepped_moms_clear(const struct gk_stepped_moms *sm, struct gkyl_array **fout, double value);
+
+/**
+ * Forward Euler step of every stepped array: fout = fin + dt*fout.
+ *
+ * @param sm Stepped moments object.
+ * @param fout Output (holds the rates on input).
+ * @param dt Time step.
+ * @param fin Input.
+ */
+void gk_stepped_moms_step_f(
+  const struct gk_stepped_moms *sm, struct gkyl_array **fout, double dt, struct gkyl_array **fin
+);
+
+/**
+ * Set every stepped array: fout = fac*fin.
+ *
+ * @param sm Stepped moments object.
+ * @param fout Output.
+ * @param fac Factor multiplying fin.
+ * @param fin Input.
+ */
+void gk_stepped_moms_set(
+  const struct gk_stepped_moms *sm, struct gkyl_array **fout, double fac, struct gkyl_array **fin
+);
+
+/**
+ * Accumulate into every stepped array: fout += fac*fin.
+ *
+ * @param sm Stepped moments object.
+ * @param fout Output.
+ * @param fac Factor multiplying fin.
+ * @param fin Input.
+ */
+void gk_stepped_moms_accumulate(
+  const struct gk_stepped_moms *sm, struct gkyl_array **fout, double fac, struct gkyl_array **fin
+);
+
+/**
+ * Combine every stepped array: fout = fac1*fin1 + fac2*fin2.
+ *
+ * @param sm Stepped moments object.
+ * @param fout Output.
+ * @param fac1 Factor multiplying fin1.
+ * @param fin1 First input.
+ * @param fac2 Factor multiplying fin2.
+ * @param fin2 Second input.
+ */
+void gk_stepped_moms_combine(
+  const struct gk_stepped_moms *sm, struct gkyl_array **fout, double fac1, struct gkyl_array **fin1,
+  double fac2, struct gkyl_array **fin2
+);
+
+/**
+ * Copy every stepped array: fout = fin.
+ *
+ * @param sm Stepped moments object.
+ * @param fout Output.
+ * @param fin Input.
+ */
+void gk_stepped_moms_copy(
+  const struct gk_stepped_moms *sm, struct gkyl_array **fout, struct gkyl_array **fin
+);
+
+/**
+ * Release the stepped arrays.
+ *
+ * @param sm Stepped moments object.
+ */
+void gk_stepped_moms_release(const struct gk_stepped_moms *sm);
+
+/**
+ * Release only the pointer lists of a non-owning stepped-moment view.
+ *
+ * @param view Non-owning stepped-moment view.
+ */
+void gk_stepped_moms_release_view(const struct gk_stepped_moms *view);
+
+/**
+ * Write the shared charged/neutral species balance format and clear its buffers.
+ *
+ * @param app App object.
+ * @param name Species name.
+ * @param num_meta Number of species metadata entries.
+ * @param meta Species metadata.
+ * @param gksbal Balance diagnostics.
+ */
+void gk_species_balance_write_diag(
+  gkyl_gyrokinetic_app *app, const char *name, int num_meta,
+  const struct gkyl_msgpack_map_elem *meta, struct gk_species_balance *gksbal
+);
+
+/**
+ * Collect neutral balances and enable required boundary moments before bflux initialization.
+ *
+ * @param app App object.
+ * @param gkns Neutral species.
+ * @param bal Balance diagnostics.
+ * @param bflux_type Boundary-flux operation type to update.
+ * @param add_moms Additional boundary moments to request.
+ */
+void gk_neut_species_balance_pre_init(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_species_balance *bal,
+  enum gkyl_species_bflux_type *bflux_type, struct gkyl_phase_diagnostics_inp *add_moms
+);
+
+/**
+ * Compute balances from current integrated diagnostics and saved rates.
+ *
+ * @param app App object.
+ * @param gkns Neutral species.
+ * @param tm Diagnostic time.
+ * @param dt Last step size, or zero at initialization.
+ */
+void gk_neut_species_balance_calc(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, double tm, double dt
+);
+
+/**
+ * Write the neutral species balances and clear their diagnostic buffers.
+ *
+ * @param app App object.
+ * @param gkns Neutral species.
+ * @param gksbal Balance diagnostics.
+ */
+void gk_neut_species_balance_write(
+  gkyl_gyrokinetic_app *app, struct gk_neut_species *gkns, struct gk_species_balance *gksbal
+);
+
+/** gk_species_balance API */
+
+/**
+ * Collect the balance diagnostics requested by the species and by the app, and
+ * turn on the integrated boundary-flux diagnostics they are computed from.
+ * Must be called before the boundary fluxes are initialized.
+ *
+ * @param app Gyrokinetic app object.
+ * @param gks Species object.
+ * @param gksbal Balance diagnostic object.
+ * @param bflux_type Boundary flux type, activated by this function if needed.
+ * @param add_bflux_moms_inp Additional bflux moments (integrated diagnostic moments appended).
+ */
+void gk_species_balance_pre_init(
+  struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_balance *gksbal,
+  enum gkyl_species_bflux_type *bflux_type, struct gkyl_phase_diagnostics_inp *add_bflux_moms_inp
+);
+
+/**
+ * Append to the integrated moments of a module the moment the balance needs if
+ * they miss a balanced quantity, and record which moment (and component) has
+ * each quantity. Must be called before the module creates its integrated
+ * moments, after gk_species_balance_pre_init.
+ *
+ * @param gksbal Balance diagnostic object.
+ * @param term Term of the balance the integrated moments are of.
+ * @param num_moms Number of integrated moments (incremented if a moment is appended).
+ * @param moms Integrated moments of the module (GKYL_F_MOMENT_COUNT at most).
+ */
+void gk_species_balance_add_integ_moms(
+  struct gk_species_balance *gksbal, enum gk_species_balance_term term, int *num_moms,
+  enum gkyl_distribution_moments *moms
+);
+
+/**
+ * Append to the moments whose df/dt is computed those of f the balance needs,
+ * if missing. Must be called after gk_species_balance_add_integ_moms for the
+ * moments of f.
+ *
+ * @param gksbal Balance diagnostic object.
+ * @param num_moms Number of df/dt moments (incremented for each moment appended).
+ * @param moms df/dt moments (GKYL_F_MOMENT_COUNT at most).
+ */
+void gk_species_balance_add_fdot_moms(
+  const struct gk_species_balance *gksbal, int *num_moms, enum gkyl_distribution_moments *moms
+);
+
+/**
+ * Allocate the balance diagnostics.
+ *
+ * @param app Gyrokinetic app object.
+ * @param gksbal Balance diagnostic object.
+ */
+void gk_species_balance_init(struct gkyl_gyrokinetic_app *app, struct gk_species_balance *gksbal);
+
+/**
+ * Compute each balance over the last time step and append it to its
+ * diagnostic: [mom_err, mom_err_norm, mom_dot, src_mom, bflux_tot_mom]. Uses
+ * the integrated diagnostics of the species at time tm, which must be
+ * computed first.
+ *
+ * @param app Gyrokinetic app object.
+ * @param gks Species object.
+ * @param gksbal Balance diagnostic object.
+ * @param tm Current time.
+ * @param dt Last time step (<= 0 if no step has been taken, then rates are 0).
+ */
+void gk_species_balance_calc(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_balance *gksbal, double tm,
+  double dt
+);
+
+/**
+ * Write the balances of the species to <name>-<species>_balance_<balance>.gkyl.
+ *
+ * @param app Gyrokinetic app object.
+ * @param gks Species object.
+ * @param gksbal Balance diagnostic object.
+ */
+void gk_species_balance_write(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_balance *gksbal
+);
+
+/**
+ * Release the balance diagnostics.
+ *
+ * @param app Gyrokinetic app object.
+ * @param gksbal Balance diagnostic object.
+ */
+void gk_species_balance_release(
+  const struct gkyl_gyrokinetic_app *app, const struct gk_species_balance *gksbal
+);
+
+/**
+ * Initialize the balance diagnostics of the app (summed over species).
+ *
+ * @param app Gyrokinetic app object.
+ * @param gkbal App balance diagnostic object.
+ * @param diags Diagnostics requested for the app.
+ */
+void gk_app_balance_init(
+  struct gkyl_gyrokinetic_app *app, struct gk_app_balance *gkbal,
+  const struct gkyl_phase_diagnostics_inp *diags
+);
+
+/**
+ * Sum the balances of the species, and add the field terms to the energy
+ * balance. Must be called after the species balances are computed.
+ *
+ * @param app Gyrokinetic app object.
+ * @param gkbal App balance diagnostic object.
+ * @param tm Current time.
+ * @param dt Last time step (<= 0 if no step has been taken).
+ */
+void gk_app_balance_calc(
+  struct gkyl_gyrokinetic_app *app, struct gk_app_balance *gkbal, double tm, double dt
+);
+
+/**
+ * Write the balances of the app to <name>-balance_<balance>.gkyl.
+ *
+ * @param app Gyrokinetic app object.
+ * @param gkbal App balance diagnostic object.
+ */
+void gk_app_balance_write(struct gkyl_gyrokinetic_app *app, struct gk_app_balance *gkbal);
+
+/**
+ * Release the balance diagnostics of the app.
+ *
+ * @param gkbal App balance diagnostic object.
+ */
+void gk_app_balance_release(const struct gk_app_balance *gkbal);
 
 /** gk_positivity API */
 
@@ -2769,18 +3388,6 @@ void gk_species_bflux_init(
 );
 
 /**
- * In case time-integrated volume-integrated boundary flux diagnostics are
- * requested, read the final volume-time integrated diagnostics from the previous simulation.
- *
- * @param app Gyrokinetic app object.
- * @param spec_in Species object. 
- * @param bflux Species boundary flux object.
- */
-void gk_species_bflux_read_voltime_integrated_mom(
-  gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux
-);
-
-/**
  * Compute boundary flux, either for another solver or for diagnostics.
  * Note: stores the boundary flux in the ghost cells of rhs.
  * The ghost cells are overwritten by apply_bc.
@@ -2854,103 +3461,6 @@ void gk_species_bflux_calc_moms(
 );
 
 /**
- * Clear the boundary fluxes at each boundary.
- *
- * @param app Gyrokinetic app object.
- * @param bflux Species boundary flux object.
- * @param bflux_in Array of boundary fluxes to clear.
- * @param val Value to set array to.
- */
-void gk_species_bflux_clear(
-  gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **bflux_in,
-  double val
-);
-
-/**
- * Scale the boundary fluxes at each boundary.
- *
- * @param app Gyrokinetic app object.
- * @param bflux Species boundary flux object.
- * @param bflux_in Array of boundary fluxes to clear.
- * @param val Value to scale the fluxes by.
- */
-void gk_species_bflux_scale(
-  gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **bflux_in,
-  double val
-);
-
-/**
- * Step the diagnotic boundary fluxes forward once.
- *
- * @param app Gyrokinetic app object.
- * @param bflux Species boundary flux object.
- * @param bflux_out Array of output boundary fluxes.
- * @param dt Time step.
- * @param bflux_in Array of input boundary fluxes.
- */
-void gk_species_bflux_step_f(
-  gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **bflux_out,
-  double dt, struct gkyl_array **bflux_in
-);
-
-/**
- * Set a stage of the boundary fluxes equal to another.
- *
- * @param app Gyrokinetic app object.
- * @param bflux Species boundary flux object.
- * @param bflux_out Array of output boundary fluxes.
- * @param fac Multiplicative factor.
- * @param bflux_in Array of input boundary fluxes.
- */
-void gk_species_bflux_set(
-  gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **bflux_out,
-  double fac, struct gkyl_array **bflux_in
-);
-
-/**
- * Accumulate a stage of the boundary fluxes onto another.
- *
- * @param app Gyrokinetic app object.
- * @param bflux Species boundary flux object.
- * @param bflux_out Array of output boundary fluxes.
- * @param fac Multiplicative factor.
- * @param bflux_in Array of input boundary fluxes.
- */
-void gk_species_bflux_accumulate(
-  gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **bflux_out,
-  double fac, struct gkyl_array **bflux_in
-);
-
-/**
- * Combine the diagnotic boundary fluxes for multi-stage RK stepper.
- *
- * @param app Gyrokinetic app object.
- * @param bflux Species boundary flux object.
- * @param bflux_out Array of output boundary fluxes.
- * @param fac1 Factor to multiply bflux_in1 by.
- * @param bflux_in1 Array of input boundary fluxes.
- * @param fac2 Factor to multiply bflux_in2 by.
- * @param bflux_in2 Array of input boundary fluxes.
- */
-void gk_species_bflux_combine(
-  gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **fout,
-  double fac1, struct gkyl_array **fin1, double fac2, struct gkyl_array **fin2
-);
-
-/**
- * Copy diagnotic boundary fluxes.
- *
- * @param app Gyrokinetic app object.
- * @param bflux Species boundary flux object.
- * @param bflux_out Array of output boundary fluxes.
- * @param bflux_in Array of input boundary fluxes.
- */
-void gk_species_bflux_copy(
-  gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **bflux_fout,
-  struct gkyl_array **bflux_in
-);
-
-/**
  * Calculate the integrated moments of the diagnostic boundary fluxes.
  *
  * @param app Gyrokinetic app object
@@ -2958,18 +3468,6 @@ void gk_species_bflux_copy(
  * @param tm Current simulation time.
  */
 void gk_species_bflux_calc_integrated_mom(
-  gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux, double tm
-);
-
-/**
- * Calculate the time integrated, integrated moments
- * of the diagnostic boundary fluxes.
- *
- * @param app Gyrokinetic app object
- * @param species Species object.
- * @param tm Current simulation time.
- */
-void gk_species_bflux_calc_voltime_integrated_mom(
   gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux, double tm
 );
 
@@ -3021,18 +3519,6 @@ void gk_species_bflux_release(
 void gk_neut_species_bflux_init(
   struct gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux,
   enum gkyl_species_bflux_type bflux_type, struct gkyl_phase_diagnostics_inp add_moms_inp
-);
-
-/**
- * In case time-integrated volume-integrated boundary flux diagnostics are
- * requested, read the final volume-time integrated diagnostics from the previous simulation.
- *
- * @param app Gyrokinetic app object.
- * @param spec_in Species object. 
- * @param bflux Species boundary flux object.
- */
-void gk_neut_species_bflux_read_voltime_integrated_mom(
-  gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux
 );
 
 /**
@@ -3109,103 +3595,6 @@ void gk_neut_species_bflux_calc_moms(
 );
 
 /**
- * Clear the boundary fluxes at each boundary.
- *
- * @param app Gyrokinetic app object.
- * @param bflux Species boundary flux object.
- * @param bflux_in Array of boundary fluxes to clear.
- * @param val Value to set array to.
- */
-void gk_neut_species_bflux_clear(
-  gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **bflux_in,
-  double val
-);
-
-/**
- * Scale the boundary fluxes at each boundary.
- *
- * @param app Gyrokinetic app object.
- * @param bflux Species boundary flux object.
- * @param bflux_in Array of boundary fluxes to clear.
- * @param val Value to scale the fluxes by.
- */
-void gk_neut_species_bflux_scale(
-  gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **bflux_in,
-  double val
-);
-
-/**
- * Step the diagnotic boundary fluxes forward once.
- *
- * @param app Gyrokinetic app object.
- * @param bflux Species boundary flux object.
- * @param bflux_out Array of output boundary fluxes.
- * @param dt Time step.
- * @param bflux_in Array of input boundary fluxes.
- */
-void gk_neut_species_bflux_step_f(
-  gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **bflux_out,
-  double dt, struct gkyl_array **bflux_in
-);
-
-/**
- * Set a stage of the boundary fluxes equal to another.
- *
- * @param app Gyrokinetic app object.
- * @param bflux Neutral species boundary flux object.
- * @param bflux_out Array of output boundary fluxes.
- * @param fac Multiplicative factor.
- * @param bflux_in Array of input boundary fluxes.
- */
-void gk_neut_species_bflux_set(
-  gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **bflux_out,
-  double fac, struct gkyl_array **bflux_in
-);
-
-/**
- * Accumulate a stage of the boundary fluxes onto another.
- *
- * @param app Gyrokinetic app object.
- * @param bflux Neutral species boundary flux object.
- * @param bflux_out Array of output boundary fluxes.
- * @param fac Multiplicative factor.
- * @param bflux_in Array of input boundary fluxes.
- */
-void gk_neut_species_bflux_accumulate(
-  gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **bflux_out,
-  double fac, struct gkyl_array **bflux_in
-);
-
-/**
- * Combine the diagnotic boundary fluxes for multi-stage RK stepper.
- *
- * @param app Gyrokinetic app object.
- * @param bflux Species boundary flux object.
- * @param bflux_out Array of output boundary fluxes.
- * @param fac1 Factor to multiply bflux_in1 by.
- * @param bflux_in1 Array of input boundary fluxes.
- * @param fac2 Factor to multiply bflux_in2 by.
- * @param bflux_in2 Array of input boundary fluxes.
- */
-void gk_neut_species_bflux_combine(
-  gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **fout,
-  double fac1, struct gkyl_array **fin1, double fac2, struct gkyl_array **fin2
-);
-
-/**
- * Copy diagnotic boundary fluxes.
- *
- * @param app Gyrokinetic app object.
- * @param bflux Species boundary flux object.
- * @param bflux_out Array of output boundary fluxes.
- * @param bflux_in Array of input boundary fluxes.
- */
-void gk_neut_species_bflux_copy(
-  gkyl_gyrokinetic_app *app, struct gk_boundary_fluxes *bflux, struct gkyl_array **bflux_fout,
-  struct gkyl_array **bflux_in
-);
-
-/**
  * Calculate the integrated moments of the diagnostic boundary fluxes.
  *
  * @param app Gyrokinetic app object
@@ -3213,18 +3602,6 @@ void gk_neut_species_bflux_copy(
  * @param tm Current simulation time.
  */
 void gk_neut_species_bflux_calc_integrated_mom(
-  gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux, double tm
-);
-
-/**
- * Calculate the time integrated, integrated moments
- * of the diagnostic boundary fluxes.
- *
- * @param app Gyrokinetic app object
- * @param species Species object.
- * @param tm Current simulation time.
- */
-void gk_neut_species_bflux_calc_voltime_integrated_mom(
   gkyl_gyrokinetic_app *app, void *species, struct gk_boundary_fluxes *bflux, double tm
 );
 
@@ -3639,10 +4016,12 @@ void gk_species_source_bgk_init(
  * @param src Pointer to source.
  * @param fin Input distribution function.
  * @param rhs source_bgk contribution to df/dt.
+ * @param step_moms_out Stepped moments of the species, where the integrated moments
+ *   of the source term are put (if computed).
  */
 void gk_species_source_bgk_rhs(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_source_bgk *src,
-  const struct gkyl_array *fin, struct gkyl_array *rhs
+  const struct gkyl_array *fin, struct gkyl_array *rhs, struct gkyl_array **step_moms_out
 );
 
 /**
@@ -3897,16 +4276,17 @@ void gk_species_calc_L2norm(gkyl_gyrokinetic_app *app, struct gk_species *gks, d
 void gk_species_write_L2norm(gkyl_gyrokinetic_app *app, struct gk_species *gks);
 
 /**
- * Calculate the integrated moments divided by dt, for particle/energy balance
- * diagnostics.
+ * Calculate the integrated moments divided by dt, for the df/dt diagnostics.
  *
  * @param app gyrokinetic app object.
  * @param gks Species object.
+ * @param fin Distribution or fluid state.
  * @param dt Time step.
- * @param fdot_int_mom Integrated moment divided by dt (not yet reduced over comm).
+ * @param fdot_integ_mom Integrated moments divided by dt (not yet reduced over comm).
  */
-void gk_species_calc_int_mom_dt(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, double dt, struct gkyl_array *fdot_int_mom
+void gk_species_calc_integ_mom_dt(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_array *fin, double dt,
+  struct gkyl_array **fdot_integ_mom
 );
 
 /**
@@ -3937,7 +4317,7 @@ void gk_species_phi_wall_init(
  * @param tm Time at which to evaluate the profiles.
  */
 void gk_species_phi_wall_advance(
-  gkyl_gyrokinetic_app *app, const struct gk_species_wall_potential *wall, double tm
+  gkyl_gyrokinetic_app *app, struct gk_species_wall_potential *wall, double tm
 );
 
 /**
@@ -4879,6 +5259,18 @@ void gk_neut_species_release(const gkyl_gyrokinetic_app *app, const struct gk_ne
 /** gk_field API */
 
 /**
+ * Check whether a field ID selects a Boltzmann electron closure.
+ *
+ * @param id Field solver ID.
+ * @return True for either Boltzmann closure.
+ */
+static inline bool
+gk_field_is_boltzmann(enum gkyl_gkfield_id id)
+{
+  return id == GKYL_GK_FIELD_BOLTZMANN_ZERO_CURRENT || id == GKYL_GK_FIELD_BOLTZMANN_AMBIPOLAR;
+}
+
+/**
  * Create new field object.
  *
  * @param gk Input gk data.
@@ -4893,11 +5285,9 @@ struct gk_field *gk_field_new(struct gkyl_gk *gk, struct gkyl_gyrokinetic_app *a
  * @param app gyrokinetic app object.
  * @param field Pointer to field.
  * @param fin[] Input distribution function (num_species size).
- * @param bflux Boundary fluxes of charged species.
  */
 void gk_field_accumulate_rho_c(
-  gkyl_gyrokinetic_app *app, struct gk_field *field, const struct gkyl_array *fin[],
-  struct gkyl_array **bflux[]
+  gkyl_gyrokinetic_app *app, struct gk_field *field, const struct gkyl_array *fin[]
 );
 
 /**
@@ -4915,9 +5305,20 @@ void gk_field_adiabatic_init(struct gkyl_gyrokinetic_app *app, struct gk_field *
  *
  * @param app gyrokinetic app object.
  * @param field Pointer to field.
- * @param em Output field.
+ * @param tcurr Time at which to evaluate prescribed fields or wall biases.
+ * @param fin Current distributions for instantaneous field closures.
  */
-void gk_field_rhs(gkyl_gyrokinetic_app *app, struct gk_field *field);
+void gk_field_rhs(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, double tcurr, const struct gkyl_array *fin[]
+);
+
+/**
+ * Initialize the Boltzmann boundary closure after species construction.
+ *
+ * @param app Gyrokinetic app.
+ * @param field Boltzmann field.
+ */
+void gk_field_boltzmann_init(gkyl_gyrokinetic_app *app, struct gk_field *field);
 
 /**
  * Read the field from a file.
@@ -4946,15 +5347,34 @@ void gk_field_project_init(struct gkyl_gyrokinetic_app *app);
 void gk_field_calc_energy(gkyl_gyrokinetic_app *app, double tm, const struct gk_field *field);
 
 /**
- * Compute field energy divided by dt for energy balance diagnostics.
+ * Store the field and background-charge energies divided by dt at the beginning
+ * (is_old=true) or end of a time step, for the energy rate and balance diagnostics.
  *
  * @param app gyrokinetic app object.
  * @param field Pointer to field.
  * @param dt Time step.
- * @param energy_reduced Integrated field energy (single element double array).
+ * @param is_old Whether this is the beginning of the time step.
  */
 void gk_field_calc_energy_dt(
-  gkyl_gyrokinetic_app *app, const struct gk_field *field, double dt, double *energy_reduced
+  gkyl_gyrokinetic_app *app, const struct gk_field *field, double dt, bool is_old
+);
+
+/**
+ * Field terms of the energy balance: the field energy and the background-charge
+ * energy int rho_bg phi, and their rates of change over the last time step.
+ * Uses the field energy diagnostics at time tm, which must be computed first.
+ *
+ * @param app gyrokinetic app object.
+ * @param field Pointer to field.
+ * @param tm Time of the field energy diagnostics.
+ * @param energy Field energy.
+ * @param energy_dot Rate of change of the field energy.
+ * @param bg_energy Background-charge energy.
+ * @param bg_energy_dot Rate of change of the background-charge energy.
+ */
+void gk_field_calc_energy_balance(
+  gkyl_gyrokinetic_app *app, const struct gk_field *field, double tm, double *energy,
+  double *energy_dot, double *bg_energy, double *bg_energy_dot
 );
 
 /**
@@ -4982,9 +5402,12 @@ struct gk_eirene *gk_eirene_init(gkyl_gyrokinetic_app *app, struct gkyl_gk *gk);
  * @param app Gyrokinetic app object.
  * @param fin Array of distribution functions (one for each species) .
  * @param fout Output array of distribution functions (one for each species).
+ * @param step_moms_out Stepped moments of each species (where the BGK sources put
+ *   the integrated moments of the source term).
  */
 void gk_eirene_rhs(
-  gkyl_gyrokinetic_app *app, const struct gkyl_array *fin[], struct gkyl_array *rhs[]
+  gkyl_gyrokinetic_app *app, const struct gkyl_array *fin[], struct gkyl_array *rhs[],
+  struct gkyl_array **step_moms_out[]
 );
 
 /**
@@ -5022,72 +5445,116 @@ void gk_eirene_release(gkyl_gyrokinetic_app *app, struct gk_eirene *eirene);
 /** Time stepping API */
 
 /**
- * Compute the gyrokinetic fields.
+ * Perform operations before the first RK stage of the step.
+ * Call before timestep selection, and do not repeat this operation on retries.
+ * Source adaptation uses the app-owned accepted moment rates. This neither
+ * changes the input moments nor prepares the field or BCs.
+ *
+ * @param app Gyrokinetic app.
+ * @param tcurr Initial step time.
+ * @param args Input pointers bound to the accepted state and stepped moments.
+ */
+void gyrokinetic_pre_process_step(
+  gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_gyrokinetic_fdot_args *args
+);
+
+/**
+ * Save old distribution-moment and field-energy quantities divided by dt.
+ * Call after timestep selection while the initial field is still prepared.
+ * Retries overwrite these diagnostic buffers using the new dt; no time-series
+ * records are appended. This is also used for each local block in multiblock.
+ *
+ * @param app Gyrokinetic app.
+ * @param dt Actual trial timestep.
+ * @param args Input state pointers matching the prepared initial field.
+ */
+void gyrokinetic_save_old_step_diagnostics(
+  gkyl_gyrokinetic_app *app, double dt, const struct gkyl_gyrokinetic_fdot_args *args
+);
+
+/**
+ * Operations at the end of a step.
+ * Save accepted average moment rates without changing the integral state.
+ * Compute new distribution-moment quantities, scale species, and save new field
+ * energies, in that order. Positivity corrections and field/BC calculation must
+ * already be complete. This neither calculates fields/BCs nor appends time-series
+ * records. Multiblock keeps its own finalization without single-block scaling.
+ *
+ * @param app Gyrokinetic app.
+ * @param t_end Accepted-state time at which field and BC data were prepared.
+ * @param dt Accepted timestep.
+ * @param args Output pointers bound to accepted distributions and moment integrals.
+ */
+void gyrokinetic_post_process_step(
+  gkyl_gyrokinetic_app *app, double t_end, double dt, struct gkyl_gyrokinetic_fdot_args *args
+);
+
+/**
+ * Compute the app-owned gyrokinetic field via elliptic/field equations.
  *
  * @param app Gyrokinetic app.
  * @param tcurr Current simulation time.
  * @param fin Array of distribution functions (one for each species) .
- * @param bflux Boundary fluxes of charged species.
  */
-void gyrokinetic_calc_field(
-  gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_array *fin[],
-  struct gkyl_array **bflux[]
-);
+void gyrokinetic_calc_field(gkyl_gyrokinetic_app *app, double tcurr, const struct gkyl_array *fin[]);
 
 /**
- * Compute the gyrokinetic fields and apply boundary conditions.
+ * Compute the app-owned gyrokinetic field via elliptic/field equations,
+ * and apply boundary conditions to the supplied state (only ghost
+ * cells of are modified). Input stepped moments are
+ * read without rescaling or accumulation.
  *
  * @param app Gyrokinetic app.
- * @param tcurr Current simulation time.
- * @param distf Array of distribution functions (for each charged species).
- * @param bflux Boundary fluxes of charged species.
- * @param distf_neut Array of distribution functions (for each neutral species).
+ * @param tcurr Time at which boundary data will be used.
+ * @param distf Charged states, with writable ghost storage.
+ * @param distf_neut Neutral states, with writable ghost storage; NULL if there are none.
  */
 void gyrokinetic_calc_field_and_apply_bc(
-  gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_array *distf[], struct gkyl_array **bflux[],
+  gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_array *distf[],
   struct gkyl_array *distf_neut[]
 );
 
 /**
- * Compute the RHS of the gyrokinetic equation (df/dt) and the minimum time
- * step it requires for stability based on the CFL constraint.
+ * Compute the combined gyrokinetic RHS and its rank-local CFL timestep.
+ * The caller must prepare the app-owned field and input boundary data for the
+ * supplied state at tcurr, using gyrokinetic_calc_field_and_apply_bc (or its
+ * multiblock counterpart).
+ *
+ * @param app Gyrokinetic app.
+ * @param tcurr Current simulation time.
+ * @param fdot_args Borrowed input states and output rate/stepped-moment arrays.
+ * @return Rank-local CFL timestep estimate.
+ */
+double gyrokinetic_dfdt(
+  gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_gyrokinetic_fdot_args *fdot_args
+);
+
+/**
+ * Compute the combined RHS and choose the native CFL-limited timestep.
+ * Requires the same field and boundary preparation as gyrokinetic_dfdt.
  *
  * @param app Gyrokinetic app.
  * @param tcurr Current simulation time.
  * @param dt Suggested time step.
- * @param fin Input array of charged-species distribution functions.
- * @param fout Output array of charged-species change in distribution functions.
- * @param bflux_out Output array of charged-species boundary fluxes.
- * @param fin_neut Input array of neutral-species distribution functions.
- * @param fout_neut Output array of neutral-species change in distribution functions.
- * @param bflux_out_neut Output array of neutral-species boundary fluxes.
- * @param st Time stepping status object.
+ * @param fdot_args Borrowed input states and output rate/stepped-moment arrays.
+ * @param st Output actual and suggested timesteps.
  */
 void gyrokinetic_rhs(
-  gkyl_gyrokinetic_app *app, double tcurr, double dt, const struct gkyl_array *fin[],
-  struct gkyl_array *fout[], struct gkyl_array **bflux_out[], const struct gkyl_array *fin_neut[],
-  struct gkyl_array *fout_neut[], struct gkyl_array **bflux_out_neut[],
+  gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *fdot_args,
   struct gkyl_update_status *st
 );
 
 /**
- * Compute the RHS of the gyrokinetic equation (df/dt) due to implicit terms.
+ * Compute the timestep-dependent implicit collision update.
  *
  * @param app Gyrokinetic app.
  * @param tcurr Current simulation time.
- * @param dt Suggested time step.
- * @param fin Input array of charged-species distribution functions.
- * @param fout Output array of change in charged-species distribution functions.
- * @param bflux_out Output array of charged-species boundary fluxes.
- * @param fin_neut Input array of neutral-species distribution functions.
- * @param fout_neut Output array of change in neutral-species distribution functions.
- * @param bflux_out_neut Output array of neutral-species boundary fluxes.
- * @param st Time stepping status object.
+ * @param dt Time step used by the implicit update.
+ * @param fdot_args Borrowed input states and output updated states/stepped moments.
+ * @param st Time stepping status object (unchanged).
  */
 void gyrokinetic_rhs_implicit(
-  gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_array *fin[],
-  struct gkyl_array *fout[], struct gkyl_array **bflux_out[], struct gkyl_array *fin_neut[],
-  struct gkyl_array *fout_neut[], struct gkyl_array **bflux_out_neut[],
+  gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *fdot_args,
   struct gkyl_update_status *st
 );
 

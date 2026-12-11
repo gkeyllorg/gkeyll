@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 struct tok_field_ctx {
   double psi_sign, tor_sign, shear;
@@ -508,7 +509,108 @@ test_tok_qprofile_branches(void)
   gkyl_tok_geo_release(geo);
 }
 
+// Evaluate each reconstruction at both reflected nulls and compare with the contour target.
+static void
+test_tok_separatrix_flux_ho(void)
+{
+  const char *files[] = {
+    "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk", "gyrokinetic/data/eqdsk/step.geqdsk"
+  };
+  for (int f = 0; f < 2; ++f) {
+    struct gkyl_efit_inp einp = {.rz_poly_order = 2, .flux_poly_order = 1, .reflect = true};
+    snprintf(einp.filepath, sizeof einp.filepath, "%s", files[f]);
+    for (int cubic = 0; cubic <= 1; ++cubic) {
+      struct gkyl_tok_geo_grid_inp inp = {.use_cubics = cubic};
+      struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&einp, &inp);
+      const struct gkyl_efit *efit = geo->efit;
+      TEST_ASSERT((cubic ? efit->num_xpts_cubic : efit->num_xpts) == 2);
+      const struct gkyl_rect_grid *grid = cubic ? &geo->rzgrid_cubic : &geo->rzgrid;
+      const struct gkyl_range *range = cubic ? &geo->rzlocal_cubic : &geo->rzlocal;
+      const struct gkyl_basis *basis = cubic ? &geo->rzbasis_cubic : &geo->rzbasis;
+      const struct gkyl_array *flux = cubic ? geo->psiRZ_cubic : geo->psiRZ;
+      for (int n = 0; n < 2; ++n) {
+        double rz[] = {
+          cubic ? efit->Rxpt_cubic[n] : efit->Rxpt[n], cubic ? efit->Zxpt_cubic[n] : efit->Zxpt[n]
+        };
+        int idx[2];
+        gkyl_rect_grid_find_cell(grid, rz, (bool[]){false, false}, (int[]){-1, -1}, idx);
+        double center[2], eta[2];
+        gkyl_rect_grid_cell_center(grid, idx, center);
+        for (int d = 0; d < 2; ++d) {
+          eta[d] = 2 * (rz[d] - center[d]) / grid->dx[d];
+        }
+        double psi = basis->eval_expand(eta, gkyl_array_cfetch(flux, gkyl_range_idx(range, idx)));
+        TEST_CHECK(fabs(psi - geo->psisep) < 1e-12);
+        TEST_MSG("%s cubic=%d null=%d flux residual=%.12g", files[f], cubic, n, psi - geo->psisep);
+      }
+      gkyl_tok_geo_release(geo);
+    }
+  }
+}
+
+// Full SOL traces use their supplied endpoints. Split SOL blocks require X-points.
+static void
+test_tok_extent_missing_xpts_ho(void)
+{
+  const double R[] = {1.5, 1.55, 1.55, 1.5}, Z[] = {-0.1, -0.1, -0.05, -0.05};
+  struct gkyl_efit_inp einp = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+    .reflect = true,
+    .xpt_bound_n = 4,
+    .xpt_bound_R = R,
+    .xpt_bound_Z = Z,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    struct gkyl_tok_geo_grid_inp inp = {
+      .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT,
+      .use_cubics = cubic,
+      .rmin = 0.1,
+      .rmax = 2.0,
+      .rright = 1.5,
+      .zmin = -1.4,
+      .zmax = 1.4,
+    };
+    struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&einp, &inp);
+    TEST_ASSERT(geo->efit->num_xpts == 0 && geo->efit->num_xpts_cubic == 0);
+    double lo, hi;
+    gkyl_tok_geo_set_extent(&inp, geo, &lo, &hi);
+    TEST_CHECK(fabs(lo + M_PI) < 1e-12 && fabs(hi - M_PI) < 1e-12);
+
+    inp.ftype = GKYL_GEOMETRY_TOKAMAK_IWL;
+    lo = hi = 0.0;
+    gkyl_tok_geo_set_extent(&inp, geo, &lo, &hi);
+    TEST_CHECK(fabs(lo + M_PI) < 1e-12 && fabs(hi - M_PI) < 1e-12);
+
+    inp.ftype = GKYL_GEOMETRY_TOKAMAK_LSN_SOL;
+    lo = hi = 0.0;
+    gkyl_tok_geo_set_extent(&inp, geo, &lo, &hi);
+    TEST_CHECK(fabs(lo + M_PI) < 1e-12 && fabs(hi - M_PI) < 1e-12);
+
+    const enum gkyl_tok_geo_type split[] = {
+      GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID, GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID
+    };
+    for (size_t i = 0; i < sizeof(split) / sizeof(split[0]); ++i) {
+      inp.ftype = split[i];
+      fflush(NULL);
+      pid_t child = fork();
+      TEST_ASSERT(child >= 0);
+      if (child == 0) {
+        gkyl_tok_geo_set_extent(&inp, geo, &lo, &hi);
+        _exit(EXIT_SUCCESS);
+      }
+      int status;
+      TEST_ASSERT(waitpid(child, &status, 0) == child);
+      TEST_CHECK(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_FAILURE);
+    }
+    gkyl_tok_geo_release(geo);
+  }
+}
+
 TEST_LIST = {
+  {"test_tok_separatrix_flux_ho", test_tok_separatrix_flux_ho},
+  {"test_tok_extent_missing_xpts_ho", test_tok_extent_missing_xpts_ho},
   {"tok_qprofile_branches", test_tok_qprofile_branches},
   {"tok_cubic_quadratic_limit", test_tok_cubic_quadratic_limit},
   {"tok_curl_quadratic", test_tok_curl_quadratic},

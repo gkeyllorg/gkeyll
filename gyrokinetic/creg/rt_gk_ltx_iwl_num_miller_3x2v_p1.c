@@ -134,6 +134,16 @@ density_init(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fou
   struct gk_app_ctx *app = ctx;
   fout[0] = app->n0;
 }
+
+// Electron density initial condition, with a small perturbation along y to break symmetry and
+// test conservation.
+void
+density_init_elc(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
+{
+  struct gk_app_ctx *app = ctx;
+  density_init(t, xn, fout, ctx);
+  fout[0] *= 1.0 + 1e-3 * sin(2.0 * M_PI * xn[1] / app->Ly);
+}
 void
 upar_ion(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
@@ -243,7 +253,7 @@ create_ctx(void)
 
   // Grid parameters
   int Nx = 12;
-  int Ny = 2;
+  int Ny = 4;
   int Nz = 4;
   int Nvpar = 4;
   int Nmu = 2;
@@ -254,10 +264,10 @@ create_ctx(void)
   double vpar_max_ion = 4. * vti;
   double mu_max_ion = mi * pow(1.5 * 4 * vti, 2) / (2 * B0);
 
-  double t_end = 6.0e-8;
+  double t_end = 1.0e-7;
   int num_frames = 1;
   double write_phase_freq =
-    0.2; // Frequency of writing phase-space diagnostics (as a fraction of num_frames).
+    1.0; // Frequency of writing phase-space diagnostics (as a fraction of num_frames).
   int int_diag_calc_num = num_frames * 100;
   double dt_failure_tol = 1.0e-4; // Minimum allowable fraction of initial time-step.
   int num_failures_max = 20; // Maximum allowable number of consecutive small time-steps.
@@ -360,7 +370,7 @@ main(int argc, char **argv)
       {
         .proj_id = GKYL_PROJ_MAXWELLIAN_PRIM,
         .ctx_density = &ctx,
-        .density = density_init,
+        .density = density_init_elc,
         .ctx_upar = &ctx,
         .upar = upar_elc,
         .ctx_temp = &ctx,
@@ -410,6 +420,9 @@ main(int argc, char **argv)
     .diag_moments =
       {GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_M2, GKYL_F_MOMENT_M2PAR,
        GKYL_F_MOMENT_M2PERP},
+
+    .num_balance_diags = 2,
+    .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
   };
 
   // ions
@@ -478,6 +491,9 @@ main(int argc, char **argv)
     .diag_moments =
       {GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_M2, GKYL_F_MOMENT_M2PAR,
        GKYL_F_MOMENT_M2PERP},
+
+    .num_balance_diags = 2,
+    .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
   };
 
   // field
@@ -544,6 +560,9 @@ main(int argc, char **argv)
 
     .num_periodic_dir = 1,
     .periodic_dirs = {1},
+
+    .diagnostics =
+      {.num_balance_diags = 2, .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY}},
 
     .num_species = 2,
     .species = {elc, ion},

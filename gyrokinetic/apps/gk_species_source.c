@@ -151,43 +151,9 @@ gk_species_source_calc_integrated_mom_enabled(
 {
   struct timespec wst = gkyl_wall_clock();
 
-  double tm_prev = gkyl_dynvec_getlast_tm(gks->src.integ_diag);
+  struct gk_source *src = &gks->src;
 
-  int num_mom = gks->src.integ_moms.num_mom;
-  double avals_global[num_mom];
-
-  gk_species_moment_calc(app, &gks->src.integ_moms, gks->local, app->local, gks->src.source);
-  app->stat.n_mom += 1;
-
-  // Reduce to compute sum over whole domain, append to diagnostics
-  gkyl_array_reduce_range(gks->src.red_integ_diag, gks->src.integ_moms.marr, GKYL_SUM, &app->local);
-  gkyl_comm_allreduce(
-    app->comm, GKYL_DOUBLE, GKYL_SUM, num_mom, gks->src.red_integ_diag,
-    gks->src.red_integ_diag_global
-  );
-  if (app->use_gpu) {
-    gkyl_cu_memcpy(
-      avals_global, gks->src.red_integ_diag_global, sizeof(double[num_mom]), GKYL_CU_MEMCPY_D2H
-    );
-  } else {
-    memcpy(avals_global, gks->src.red_integ_diag_global, sizeof(double[num_mom]));
-  }
-
-  if (gks->info.source.diagnostics.time_integrated) {
-    // This assumes time-independent sources. For time dependent ones
-    // step the source contributions in RK3 like we do for boundary fluxes.
-    double avals_global_prev[num_mom];
-    for (int k = 0; k < num_mom; k++) {
-      avals_global_prev[k] = 0.0;
-    }
-    gkyl_dynvec_getlast(gks->src.integ_diag, avals_global_prev);
-
-    double tau = tm - tm_prev;
-    for (int k = 0; k < num_mom; k++) {
-      avals_global[k] = avals_global_prev[k] + tau * avals_global[k];
-    }
-  }
-  gkyl_dynvec_append(gks->src.integ_diag, tm, avals_global);
+  gk_integ_moms_charged_calc_append(app, gks, &src->integ_moms, src->source, tm);
 
   if (gks->src.num_adapt_sources > 0) {
     // Adaptive sources diagnostic.
@@ -216,40 +182,12 @@ gk_species_source_write_integrated_mom_enabled(gkyl_gyrokinetic_app *app, struct
 {
   struct timespec wst = gkyl_wall_clock();
 
+  gk_integ_moms_charged_write(
+    app, gks, &gks->src.integ_moms, "source_", "Volume integrated moments of the source."
+  );
+
   int rank;
   gkyl_comm_get_rank(app->comm, &rank);
-  if (rank == 0) {
-    // Write out integrated diagnostic moments.
-    const char *fmt = "%s-%s_source_%s.gkyl";
-
-    int sz = gkyl_calc_strlen(fmt, app->name, gks->info.name, "integrated_moms");
-    char fileNm[sz + 1]; // Ensures no buffer overflow.
-    snprintf(fileNm, sizeof fileNm, fmt, app->name, gks->info.name, "integrated_moms");
-
-    if (gks->src.is_first_integ_write_call) {
-      struct gkyl_msgpack_map_elem io_meta_phi[] = {
-        {
-          .key = "Description",
-          .elem_type = GKYL_MP_STRING,
-          .cval = "Volume integrated moments of the source.",
-        },
-      };
-      int io_meta_len[] = {gks->io_meta_basic_len, app->gk_geom->io_meta_basic_len, 1};
-      const struct gkyl_msgpack_map_elem *io_meta[] = {
-        gks->io_meta_basic, app->gk_geom->io_meta_basic, io_meta_phi
-      };
-      struct gkyl_msgpack_data *mt =
-        gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
-
-      gkyl_dynvec_write_wmeta(gks->src.integ_diag, fileNm, mt);
-      gks->src.is_first_integ_write_call = false;
-      gkyl_msgpack_data_release(mt);
-    } else {
-      gkyl_dynvec_awrite(gks->src.integ_diag, fileNm);
-    }
-  }
-  gkyl_dynvec_clear(gks->src.integ_diag);
-  app->stat.n_diag_io += 1;
 
   if (gks->src.num_adapt_sources > 0) {
     if (rank == 0) {
@@ -327,6 +265,11 @@ gk_species_source_calc(
   if (src->source_id && src->source_id != GKYL_SOURCE_FROMFILE) {
     gkyl_array_clear(src->source, 0.0);
     for (int k = 0; k < gks->info.source.num_sources; k++) {
+      // Skip zero-rate adaptive source, to avoid div by 0 when correcting moments.
+      if (k < src->num_adapt_sources && src->adapt[k].particle_src_curr == 0.0 &&
+          gks->info.source.projection[k].f_floor == 0.0) {
+        continue;
+      }
       gk_species_projection_calc(app, gks, &src->proj_source[k], f_buffer, tm);
       gkyl_array_accumulate(src->source, 1., f_buffer);
     }
@@ -424,23 +367,29 @@ gk_species_source_adapt_enabled(
     double energy_src_new = adapt_src->adapt_energy ? energy_input + energy_compensation :
                                                       energy_input;
 
-    // Avoid negative particle source.
-    // This is important to avoid division by zero in the temperature calculation.
+    // Keep the particle source at or above the prescribed input.
     particle_src_new = fmax(particle_input, particle_src_new);
 
     // Compute the target temperature of the source following the rule:
     // T = 2/3 * Q/G (T: src temperature, Q: src energy rate, G: total particle rate)
     const double vdim_phys = gks->info.vdim == 1 ? 1.0 : 3.0;
-    double temperature_new = (2. / vdim_phys) * energy_src_new / particle_src_new;
+    // With no injected particles, retain the previous source temperature.
+    double temperature_new = adapt_src->temperature_curr;
+    if (particle_src_new > 0.0) {
+      temperature_new = (2. / vdim_phys) * energy_src_new / particle_src_new;
+    }
 
     // Impose the temperature to be within the limits.
     temperature_new = fmin(temperature_new, gks->info.source.projection[k].temp_max);
     temperature_new = fmax(temperature_new, gks->info.source.projection[k].temp_min);
 
     // Update the density and temperature moments of the source
+    // At zero rate, use the same floor amplitude as the initial Gaussian projection.
+    const double density_scale = particle_src_new > 0.0 ? particle_src_new :
+                                                          gks->info.source.projection[k].f_floor;
     gkyl_array_clear(src->proj_source[k].prim_moms, 0.0);
     gkyl_array_set_offset(
-      src->proj_source[k].prim_moms, particle_src_new, src->proj_source[k].gaussian_profile,
+      src->proj_source[k].prim_moms, density_scale, src->proj_source[k].gaussian_profile,
       0 * app->basis.num_basis
     );
     // The parallel velocity is left to be 0
@@ -458,17 +407,6 @@ gk_species_source_adapt_enabled(
 
   // Reproject the source
   gk_species_source_calc(app, gks, &gks->src, f_buffer, tm);
-}
-
-static void
-gk_species_source_adapt_after_first_step(
-  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source *src,
-  struct gkyl_array *f_buffer, struct gkyl_array **bflux_moms[], double tm
-)
-{
-  // Re-point to the function that adapts the source, so it doesn't happen the
-  // first time we call gk_species_source_adapt.
-  src->adapt_func = gk_species_source_adapt_enabled;
 }
 
 void
@@ -527,50 +465,37 @@ gk_species_source_init(
     src->moms = gkyl_malloc(sizeof(struct gk_species_moment[src->num_diag_mom]));
     for (int m = 0; m < src->num_diag_mom; ++m) {
       gk_species_moment_init(
-        app, gks, &src->moms[m], gks->info.source.diagnostics.diag_moments[m], false
+        app, gks, &src->moms[m], gks->info.source.diagnostics.diag_moments[m],
+        GKYL_F_MOMENT_WEIGHT_NONE, false
       );
     }
 
-    // Allocate data and updaters for integrated moments.
-    src->num_diag_int_mom = gks->info.source.diagnostics.num_integrated_diag_moments;
-    assert(src->num_diag_int_mom < 2); // 1 int moment allowed now.
-    if (src->evolve || src->num_diag_int_mom > 0) {
-      gk_species_moment_init(
-        app, gks, &src->integ_moms,
-        src->num_diag_int_mom == 0 ? GKYL_F_MOMENT_M0M1M2PARM2PERP :
-                                     gks->info.source.diagnostics.integrated_diag_moments[0],
-        true
-      );
-      int num_mom = src->integ_moms.num_mom;
-      if (app->use_gpu) {
-        src->red_integ_diag = gkyl_cu_malloc(sizeof(double[num_mom]));
-        src->red_integ_diag_global = gkyl_cu_malloc(sizeof(double[num_mom]));
-      } else {
-        src->red_integ_diag = gkyl_malloc(sizeof(double[num_mom]));
-        src->red_integ_diag_global = gkyl_malloc(sizeof(double[num_mom]));
-      }
-      // Allocate dynamic-vector to store all-reduced integrated moments.
-      src->integ_diag = gkyl_dynvec_new(GKYL_DOUBLE, num_mom);
-      src->is_first_integ_write_call = true;
+    // Integrated moments requested (M0M1M2PARM2PERP by default if the source
+    // evolves), and those the balance diagnostics need.
+    int num_integ_moms = gks->info.source.diagnostics.num_integrated_diag_moments;
+    enum gkyl_distribution_moments integ_mom_types[GKYL_F_MOMENT_COUNT];
+    for (int m = 0; m < num_integ_moms; m++) {
+      integ_mom_types[m] = gks->info.source.diagnostics.integrated_diag_moments[m];
+    }
+    if (src->evolve && num_integ_moms == 0) {
+      integ_mom_types[num_integ_moms++] = GKYL_F_MOMENT_M0M1M2PARM2PERP;
+    }
+    gk_species_balance_add_integ_moms(
+      &gks->gksbal, GK_SPECIES_BALANCE_TERM_SRC, &num_integ_moms, integ_mom_types
+    );
+    gk_integ_moms_init(app, gks, &src->integ_moms, num_integ_moms, integ_mom_types);
+    if (num_integ_moms > 0) {
+      src->calc_integrated_mom_func = gk_species_source_calc_integrated_mom_enabled;
+      src->write_integrated_mom_func = gk_species_source_write_integrated_mom_enabled;
     }
 
     // Set function pointers chosen at runtime.
     if (src->evolve) {
       src->write_func = gk_species_source_write_enabled;
       src->write_mom_func = gk_species_source_write_mom_enabled;
-      src->calc_integrated_mom_func = gk_species_source_calc_integrated_mom_enabled;
-      src->write_integrated_mom_func = gk_species_source_write_integrated_mom_enabled;
     } else {
       src->write_func = gk_species_source_write_init_only;
       src->write_mom_func = gk_species_source_write_mom_init_only;
-      if (src->num_diag_int_mom > 0) {
-        // User requested integrated diagnostics.
-        src->calc_integrated_mom_func = gk_species_source_calc_integrated_mom_enabled;
-        src->write_integrated_mom_func = gk_species_source_write_integrated_mom_enabled;
-      } else {
-        src->calc_integrated_mom_func = gk_species_source_calc_integrated_mom_disabled;
-        src->write_integrated_mom_func = gk_species_source_write_integrated_mom_disabled;
-      }
     }
 
     // Set up the adaptive source.
@@ -580,9 +505,9 @@ gk_species_source_init(
     ); // Adaptive source should be a subset of the sources.
     if (src->num_adapt_sources > 0) {
       assert(gks->info.vdim > 1); // MF 2025/10/24: hasn't been tested in 1v.
-      src->adapt_func = gk_species_source_adapt_after_first_step;
+      src->adapt_func = gk_species_source_adapt_enabled;
 
-      if (src->num_diag_int_mom > 0) {
+      if (src->integ_moms.num > 0) {
         // Allocate dynvecs to store the temperature and particle count diagnostics of the adaptive sources.
         src->temp_diag = gkyl_dynvec_new(GKYL_DOUBLE, src->num_adapt_sources);
         src->part_diag = gkyl_dynvec_new(GKYL_DOUBLE, src->num_adapt_sources);
@@ -619,7 +544,8 @@ gk_species_source_init(
             gks->info.source.projection[k].temp_min;
 
         gk_species_moment_init(
-          app, adapt_src->adapt_species, &adapt_src->integ_threemoms, GKYL_F_MOMENT_M0M1M2, true
+          app, adapt_src->adapt_species, &adapt_src->integ_threemoms, GKYL_F_MOMENT_M0M1M2,
+          GKYL_F_MOMENT_WEIGHT_NONE, true
         );
 
         // Initialize the infrastructure to compute integrated moments of the boundary fluxes.
@@ -630,26 +556,20 @@ gk_species_source_init(
         );
 
         int num_mom = adapt_src->integ_threemoms.num_mom;
-        if (app->use_gpu) {
-          adapt_src->red_integ_mom = gkyl_cu_malloc(sizeof(double[num_mom]));
-          adapt_src->red_integ_mom_global = gkyl_cu_malloc(sizeof(double[num_mom]));
-          adapt_src->integ_m0 = gkyl_cu_malloc(sizeof(double));
-          adapt_src->integ_m2 = gkyl_cu_malloc(sizeof(double));
-        } else {
-          adapt_src->red_integ_mom = gkyl_malloc(sizeof(double[num_mom]));
-          adapt_src->red_integ_mom_global = gkyl_malloc(sizeof(double[num_mom]));
-          adapt_src->integ_m0 = gkyl_malloc(sizeof(double));
-          adapt_src->integ_m2 = gkyl_malloc(sizeof(double));
-        }
+        adapt_src->red_integ_mom = gkyl_calloc_hodev(app->use_gpu, num_mom, sizeof(double));
+        adapt_src->red_integ_mom_global = gkyl_calloc_hodev(app->use_gpu, num_mom, sizeof(double));
+        adapt_src->integ_m0 = gkyl_calloc_hodev(app->use_gpu, 1, sizeof(double));
+        adapt_src->integ_m2 = gkyl_calloc_hodev(app->use_gpu, 1, sizeof(double));
 
-        adapt_src->num_boundaries = gks->info.source.adapt[k].num_boundaries;
         bool is_dir_periodic[GKYL_MAX_CDIM] = {0};
         for (int j = 0; j < app->num_periodic_dir; ++j) {
           is_dir_periodic[app->periodic_dirs[j]] = true;
         }
-        for (int j = 0; j < adapt_src->num_boundaries; ++j) {
-          int dir = gks->info.source.adapt[k].dir[j];
-          int edge = gks->info.source.adapt[k].edge[j];
+        // Only consider the boundaries that are physical domain edges.
+        adapt_src->num_boundaries = 0;
+        for (int i = 0; i < gks->info.source.adapt[k].num_boundaries; ++i) {
+          int dir = gks->info.source.adapt[k].dir[i];
+          int edge = gks->info.source.adapt[k].edge[i];
 
           // Source adaptation on periodic, zero flux, or reflect boundary is not allowed.
           assert(is_dir_periodic[dir] == 0);
@@ -661,6 +581,14 @@ gk_species_source_init(
             assert(gks->upper_bc[dir].type != GKYL_BC_GK_SPECIES_REFLECT);
           }
 
+          bool is_domain_edge = edge == GKYL_LOWER_EDGE ?
+                                  app->local.lower[dir] == app->global.lower[dir] :
+                                  app->local.upper[dir] == app->global.upper[dir];
+          if (!is_domain_edge) {
+            continue;
+          }
+
+          int j = adapt_src->num_boundaries++;
           // Default scenario: we set the ranges to the full range of the ghost cells.
           adapt_src->boundaries_phase_ghost[j] =
             edge == GKYL_LOWER_EDGE ? gks->local_lower_ghost[dir] : gks->local_upper_ghost[dir];
@@ -741,19 +669,9 @@ gk_species_source_release(const struct gkyl_gyrokinetic_app *app, const struct g
     }
     gkyl_free(src->moms);
 
-    if (src->evolve || src->num_diag_int_mom > 0) {
-      gk_species_moment_release(app, &src->integ_moms);
-      if (app->use_gpu) {
-        gkyl_cu_free(src->red_integ_diag);
-        gkyl_cu_free(src->red_integ_diag_global);
-      } else {
-        gkyl_free(src->red_integ_diag);
-        gkyl_free(src->red_integ_diag_global);
-      }
-      gkyl_dynvec_release(src->integ_diag);
-    }
+    gk_integ_moms_release(app, &src->integ_moms);
     if (src->num_adapt_sources > 0) {
-      if (src->num_diag_int_mom > 0) {
+      if (src->integ_moms.num > 0) {
         gkyl_dynvec_release(src->part_diag);
         gkyl_dynvec_release(src->temp_diag);
       }
@@ -763,17 +681,10 @@ gk_species_source_release(const struct gkyl_gyrokinetic_app *app, const struct g
         gkyl_array_integrate_release(adapt_src->integrate_op);
         gkyl_array_release(adapt_src->bflux_m0);
         gkyl_array_release(adapt_src->bflux_m2);
-        if (app->use_gpu) {
-          gkyl_cu_free(adapt_src->red_integ_mom);
-          gkyl_cu_free(adapt_src->red_integ_mom_global);
-          gkyl_cu_free(adapt_src->integ_m0);
-          gkyl_cu_free(adapt_src->integ_m2);
-        } else {
-          gkyl_free(adapt_src->red_integ_mom);
-          gkyl_free(adapt_src->red_integ_mom_global);
-          gkyl_free(adapt_src->integ_m0);
-          gkyl_free(adapt_src->integ_m2);
-        }
+        gkyl_free_hodev(app->use_gpu, adapt_src->red_integ_mom);
+        gkyl_free_hodev(app->use_gpu, adapt_src->red_integ_mom_global);
+        gkyl_free_hodev(app->use_gpu, adapt_src->integ_m0);
+        gkyl_free_hodev(app->use_gpu, adapt_src->integ_m2);
       }
     }
   }

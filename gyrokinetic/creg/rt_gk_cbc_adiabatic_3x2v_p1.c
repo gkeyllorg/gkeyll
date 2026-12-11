@@ -325,6 +325,8 @@ eval_density_ion(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT
     pert += cos(2.0 * M_PI * (m * y / app->Ly + fmod(0.6180339887 * m * m, 1.0)));
   }
   fout[0] = n_eq * (1.0 + app->delta_n * env * pert);
+  // Small perturbation along y at all x and z, to break symmetry and test conservation.
+  fout[0] *= 1.0 + 1e-3 * sin(2.0 * M_PI * y / app->Ly);
 }
 
 static void
@@ -363,21 +365,6 @@ eval_temp_elc(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fo
 {
   struct gk_app_ctx *app = ctx;
   fout[0] = init_profile(xn[0], app->Te0, app->LTi, app); // LTe = LTi.
-}
-
-// Equilibrium Maxwellian (density, flow and temperature of the IC) for the Krook buffers.
-static void
-eval_feq_ion(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct gk_app_ctx *app = ctx;
-  double x = xn[0], z = xn[2], vpar = xn[3], mu = xn[4];
-  double n = init_profile(x, app->n0, app->Ln, app);
-  double T = init_profile(x, app->Ti0, app->LTi, app);
-  double u;
-  eval_upar_ion(t, xn, &u, ctx);
-  double B = Bmag(r_x(x, app->r0), z, ctx);
-  fout[0] =
-    n / pow(2.0 * M_PI * T / app->mi, 1.5) * exp(-(0.5 * app->mi * pow(vpar - u, 2) + mu * B) / T);
 }
 
 // Krook rate: nu_krook in num_cell_buff cells at each x wall, tanh transition (Grandgirard et al. 2016 Eq. 49).
@@ -521,8 +508,8 @@ create_ctx(void)
   double inv_asp_ratio = r0 / R_axis;
 
   // Grid parameters
-  int Nx = 4; // dx = 2 rho_s.
-  int Ny = 2; // dy = 7.5 rho_s: ky*rho_s up to 0.42; Ny = 32 resolves the linear peak (~0.45).
+  int Nx = 8; // dx = 2 rho_s.
+  int Ny = 4; // dy = 7.5 rho_s: ky*rho_s up to 0.42; Ny = 32 resolves the linear peak (~0.45).
   int Nz = 4;
   int Nvpar = 2;
   int Nmu = 2;
@@ -705,8 +692,7 @@ main(int argc, char **argv)
         .source_bgk_id = GKYL_SOURCE_BGK_STATIC,
         .rate_profile = eval_krook_rate,
         .rate_profile_ctx = &ctx,
-        .feq_shape = eval_feq_ion,
-        .feq_shape_ctx = &ctx,
+        .projection = ion_bc,
       },
 
     .num_diag_moments = 4,
@@ -717,6 +703,8 @@ main(int argc, char **argv)
     .boundary_flux_diagnostics =
       {.num_integrated_diag_moments = 1, .integrated_diag_moments = {GKYL_F_MOMENT_HAMILTONIAN}},
     .time_rate_diagnostics = true,
+    .num_balance_diags = 2,
+    .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
   };
 
   if (ctx.magnetic_shear) {
@@ -811,6 +799,9 @@ main(int argc, char **argv)
     .field = field,
 
     .parallelism = parallelism,
+
+    .diagnostics =
+      {.num_balance_diags = 2, .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY}},
   };
 
   // Set app output name from the executable name (argv[0]).

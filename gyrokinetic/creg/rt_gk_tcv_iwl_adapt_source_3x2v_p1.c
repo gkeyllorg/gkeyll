@@ -212,6 +212,16 @@ density_init(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fou
   fout[0] = n0 * (c1 * (1. + tanh(c2 * (-10 * (x + x0)))) + c3);
 }
 
+// Electron density initial condition, with a small perturbation along y to break symmetry and
+// test conservation.
+void
+density_init_elc(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
+{
+  struct gk_app_ctx *app = ctx;
+  density_init(t, xn, fout, ctx);
+  fout[0] *= 1.0 + 1e-3 * sin(2.0 * M_PI * xn[1] / app->Ly);
+}
+
 // Electron temperature initial conditions
 void
 temp_elc(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
@@ -669,7 +679,7 @@ main(int argc, char **argv)
         .ctx_density = &ctx,
         .ctx_upar = &ctx,
         .ctx_temp = &ctx,
-        .density = density_init,
+        .density = density_init_elc,
         .upar = zero_func,
         .temp = temp_elc,
       },
@@ -730,6 +740,8 @@ main(int argc, char **argv)
       },
 
     .time_rate_diagnostics = true,
+    .num_balance_diags = 2,
+    .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
   };
 
   // ions
@@ -818,6 +830,8 @@ main(int argc, char **argv)
       },
 
     .time_rate_diagnostics = true,
+    .num_balance_diags = 2,
+    .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
   };
 
   struct gkyl_poisson_bias_line target_corner_bcs[] = {
@@ -884,6 +898,9 @@ main(int argc, char **argv)
 
     .num_periodic_dir = 1,
     .periodic_dirs = {1},
+
+    .diagnostics =
+      {.num_balance_diags = 2, .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY}},
 
     .num_species = ctx.num_species,
     .species = {elc, ion},

@@ -169,6 +169,7 @@ singleb_app_new_geom(
   app_inp.basis_type = mbinp->basis_type;
   app_inp.cfl_frac = mbinp->cfl_frac;
   app_inp.cfl_frac_omegaH = mbinp->cfl_frac_omegaH;
+  app_inp.diagnostics = mbinp->diagnostics;
 
   struct gkyl_comm *comm = mbapp->block_comms[bid];
 
@@ -224,6 +225,7 @@ singleb_app_new_solver(
   app_inp.basis_type = mbinp->basis_type;
   app_inp.cfl_frac = mbinp->cfl_frac;
   app_inp.cfl_frac_omegaH = mbinp->cfl_frac_omegaH;
+  app_inp.diagnostics = mbinp->diagnostics;
   app_inp.eirene = mbinp->eirene;
 
   for (int i = 0; i < num_species; ++i) {
@@ -262,6 +264,10 @@ singleb_app_new_solver(
       species_inp.integrated_diag_moments[n] = sp->integrated_diag_moments[n];
     }
     species_inp.time_rate_diagnostics = sp->time_rate_diagnostics;
+    species_inp.num_balance_diags = sp->num_balance_diags;
+    for (int n = 0; n < species_inp.num_balance_diags; ++n) {
+      species_inp.balance_diags[n] = sp->balance_diags[n];
+    }
     species_inp.boundary_flux_diagnostics = sp->boundary_flux_diagnostics;
 
     // Choose proper block-specific species input.
@@ -352,6 +358,12 @@ singleb_app_new_solver(
 
     // Neutral species physics modules
     neut_species_inp.react_neut = nsp->react_neut;
+
+    neut_species_inp.time_rate_diagnostics = nsp->time_rate_diagnostics;
+    neut_species_inp.num_balance_diags = nsp->num_balance_diags;
+    for (int d = 0; d < nsp->num_balance_diags; d++) {
+      neut_species_inp.balance_diags[d] = nsp->balance_diags[d];
+    }
 
     // Neutral species diagnostics
     neut_species_inp.num_diag_moments = nsp->num_diag_moments;
@@ -524,6 +536,7 @@ and the maximum number of cuts in a block is %d\n\n",
   }
 
   struct gkyl_gyrokinetic_multib_app *mbapp = gkyl_malloc(sizeof(*mbapp));
+  mbapp->fdot_args = (struct gkyl_gyrokinetic_multib_fdot_args){0};
 
   strcpy(mbapp->name, mbinp->name);
   mbapp->comm = gkyl_comm_acquire(mbinp->comm);
@@ -621,6 +634,40 @@ and the maximum number of cuts in a block is %d\n\n",
   return mbapp;
 }
 
+// Allocate only the top-level pointer arrays; all state data are borrowed.
+static void
+gyrokinetic_multib_fdot_args_init(struct gkyl_gyrokinetic_multib_app *app)
+{
+  struct gkyl_gyrokinetic_multib_fdot_args *args = &app->fdot_args;
+  args->num_species = app->num_species;
+  args->num_neut_species = app->num_neut_species;
+  args->nblocks_local = app->num_local_blocks;
+  size_t num_charged = (size_t)app->num_local_blocks * app->num_species;
+  args->fin = num_charged ? gkyl_calloc(num_charged, sizeof(*args->fin)) : NULL;
+  args->fout = num_charged ? gkyl_calloc(num_charged, sizeof(*args->fout)) : NULL;
+  args->smom_in = num_charged ? gkyl_calloc(num_charged, sizeof(*args->smom_in)) : NULL;
+  args->smom_out = num_charged ? gkyl_calloc(num_charged, sizeof(*args->smom_out)) : NULL;
+  size_t num_neut = (size_t)app->num_local_blocks * app->num_neut_species;
+  args->fin_neut = num_neut ? gkyl_calloc(num_neut, sizeof(*args->fin_neut)) : NULL;
+  args->fout_neut = num_neut ? gkyl_calloc(num_neut, sizeof(*args->fout_neut)) : NULL;
+  args->smom_in_neut = num_neut ? gkyl_calloc(num_neut, sizeof(*args->smom_in_neut)) : NULL;
+  args->smom_out_neut = num_neut ? gkyl_calloc(num_neut, sizeof(*args->smom_out_neut)) : NULL;
+}
+
+// Release pointer storage without releasing any borrowed state arrays.
+static void
+gyrokinetic_multib_fdot_args_release(struct gkyl_gyrokinetic_multib_fdot_args *args)
+{
+  gkyl_free(args->fin);
+  gkyl_free(args->fout);
+  gkyl_free(args->smom_in);
+  gkyl_free(args->smom_out);
+  gkyl_free(args->fin_neut);
+  gkyl_free(args->fout_neut);
+  gkyl_free(args->smom_in_neut);
+  gkyl_free(args->smom_out_neut);
+}
+
 gkyl_gyrokinetic_multib_app *
 gkyl_gyrokinetic_multib_app_new(const struct gkyl_gyrokinetic_multib *mbinp)
 {
@@ -640,6 +687,7 @@ and the maximum number of cuts in a block is %d\n\n",
   }
 
   struct gkyl_gyrokinetic_multib_app *mbapp = gkyl_malloc(sizeof(*mbapp));
+  mbapp->fdot_args = (struct gkyl_gyrokinetic_multib_fdot_args){0};
 
   strcpy(mbapp->name, mbinp->name);
   mbapp->comm = gkyl_comm_acquire(mbinp->comm);
@@ -1076,6 +1124,8 @@ and the maximum number of cuts in a block is %d\n\n",
   mbapp->dts = gkyl_dynvec_new(GKYL_DOUBLE, 1); // Dynvector to store time steps.
   mbapp->is_first_dt_write_call = true;
 
+  gyrokinetic_multib_fdot_args_init(mbapp);
+
   gkyl_free(rank_list);
   gkyl_free(branks);
 
@@ -1084,15 +1134,14 @@ and the maximum number of cuts in a block is %d\n\n",
 
 void
 gyrokinetic_multib_calc_field(
-  struct gkyl_gyrokinetic_multib_app *app, double tcurr, const struct gkyl_array *fin[],
-  struct gkyl_array **bflux[]
+  struct gkyl_gyrokinetic_multib_app *app, double tcurr, const struct gkyl_array *fin[]
 )
 {
   struct timespec wtm = gkyl_wall_clock();
   // Compute fields.
   if (app->update_field) {
     // Solve the field equation.
-    gk_multib_field_rhs(app, app->field, fin, bflux);
+    gk_multib_field_rhs(app, app->field, fin);
   }
   app->stat.field_tm += gkyl_time_diff_now_sec(wtm);
 }
@@ -1155,7 +1204,7 @@ gyrokinetic_multib_apply_bc(
 void
 gyrokinetic_multib_calc_field_and_apply_bc(
   struct gkyl_gyrokinetic_multib_app *app, double tcurr, struct gkyl_array *distf[],
-  struct gkyl_array **bflux[], struct gkyl_array *distf_neut[]
+  struct gkyl_array *distf_neut[]
 )
 {
   // Compute fields and apply BCs.
@@ -1163,7 +1212,7 @@ gyrokinetic_multib_calc_field_and_apply_bc(
   // Compute the field.
   // MF 2024/09/27/: Need the cast here for consistency. Fixing
   // this may require removing 'const' from a lot of places.
-  gyrokinetic_multib_calc_field(app, tcurr, (const struct gkyl_array **)distf, bflux);
+  gyrokinetic_multib_calc_field(app, tcurr, (const struct gkyl_array **)distf);
 
   // Apply boundary conditions.
   struct timespec wst = gkyl_wall_clock();
@@ -1184,7 +1233,6 @@ gkyl_gyrokinetic_multib_app_apply_ic(gkyl_gyrokinetic_multib_app *app, double t0
 
   // Compute the fields and apply BCs.
   struct gkyl_array *distf[app->num_species * app->num_local_blocks];
-  struct gkyl_array **bflux[app->num_species * app->num_local_blocks];
   struct gkyl_array *distf_neut[app->num_neut_species * app->num_local_blocks];
   for (int b = 0; b < app->num_local_blocks; ++b) {
     struct gkyl_gyrokinetic_app *sbapp = app->singleb_apps[b];
@@ -1192,13 +1240,12 @@ gkyl_gyrokinetic_multib_app_apply_ic(gkyl_gyrokinetic_multib_app *app, double t0
     int li_neut = b * app->num_neut_species;
     for (int i = 0; i < app->num_species; ++i) {
       distf[li_charged + i] = sbapp->species[i].f;
-      bflux[li_charged + i] = sbapp->species[i].bflux.f1;
     }
     for (int i = 0; i < app->num_neut_species; ++i) {
       distf_neut[li_neut + i] = sbapp->neut_species[i].f;
     }
   }
-  gyrokinetic_multib_calc_field_and_apply_bc(app, t0, distf, bflux, distf_neut);
+  gyrokinetic_multib_calc_field_and_apply_bc(app, t0, distf, distf_neut);
 }
 
 void
@@ -1269,7 +1316,6 @@ gkyl_gyrokinetic_multib_app_read_from_frame(gkyl_gyrokinetic_multib_app *app, in
   if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
     // Compute the fields and apply BCs.
     struct gkyl_array *distf[app->num_species * app->num_local_blocks];
-    struct gkyl_array **bflux[app->num_species * app->num_local_blocks];
     struct gkyl_array *distf_neut[app->num_neut_species * app->num_local_blocks];
     for (int b = 0; b < app->num_local_blocks; ++b) {
       struct gkyl_gyrokinetic_app *sbapp = app->singleb_apps[b];
@@ -1277,13 +1323,12 @@ gkyl_gyrokinetic_multib_app_read_from_frame(gkyl_gyrokinetic_multib_app *app, in
       int li_neut = b * app->num_neut_species;
       for (int i = 0; i < app->num_species; ++i) {
         distf[li_charged + i] = sbapp->species[i].f;
-        bflux[li_charged + i] = sbapp->species[i].bflux.f;
       }
       for (int i = 0; i < app->num_neut_species; ++i) {
         distf_neut[li_neut + i] = sbapp->neut_species[i].f;
       }
     }
-    //    if (app->update_field && app->field->gkfield_id == GKYL_GK_FIELD_BOLTZMANN) {
+    //    if (app->update_field && gk_field_is_boltzmann(app->field->gkfield_id)) {
     //      for (int i=0; i<app->num_species; ++i) {
     //        struct gk_species *s = &app->species[i];
     //
@@ -1297,12 +1342,18 @@ gkyl_gyrokinetic_multib_app_read_from_frame(gkyl_gyrokinetic_multib_app *app, in
     //        gk_species_bflux_rhs(app, s, &s->bflux, distf[i], distf[i]);
     //      }
     //    }
-    gyrokinetic_multib_calc_field_and_apply_bc(app, rstat.stime, distf, bflux, distf_neut);
+    gyrokinetic_multib_calc_field_and_apply_bc(app, rstat.stime, distf, distf_neut);
   }
 
-  struct gkyl_gyrokinetic_app *sbapp = app->singleb_apps[0];
-  sbapp->field->is_first_energy_write_call = false; // Append to existing diagnostic.
-  //
+  for (int b = 0; b < app->num_local_blocks; ++b) {
+    // Append to existing diagnostics.
+    struct gkyl_gyrokinetic_app *sbapp = app->singleb_apps[b];
+    sbapp->field->is_first_energy_write_call = false;
+    sbapp->field->is_first_energy_dot_write_call = false;
+    for (int d = 0; d < sbapp->gkbal.num_diags; ++d) {
+      sbapp->gkbal.is_first_write[d] = false;
+    }
+  }
   app->is_first_dt_write_call = false;
 
   return rstat;
@@ -1527,12 +1578,86 @@ gkyl_gyrokinetic_multib_app_write_neut_species_integrated_mom(
 }
 
 void
+gkyl_gyrokinetic_multib_app_calc_neut_species_boundary_flux_integrated_mom(
+  gkyl_gyrokinetic_multib_app *app, int sidx, double tm
+)
+{
+  for (int b = 0; b < app->num_local_blocks; ++b) {
+    gkyl_gyrokinetic_app_calc_neut_species_boundary_flux_integrated_mom(
+      app->singleb_apps[b], sidx, tm
+    );
+  }
+}
+
+void
+gkyl_gyrokinetic_multib_app_calc_species_balance(
+  gkyl_gyrokinetic_multib_app *app, int sidx, double tm, double dt
+)
+{
+  for (int b = 0; b < app->num_local_blocks; ++b) {
+    gkyl_gyrokinetic_app_calc_species_balance(app->singleb_apps[b], sidx, tm, dt);
+  }
+}
+
+void
+gkyl_gyrokinetic_multib_app_write_species_balance(gkyl_gyrokinetic_multib_app *app, int sidx)
+{
+  for (int b = 0; b < app->num_local_blocks; ++b) {
+    gkyl_gyrokinetic_app_write_species_balance(app->singleb_apps[b], sidx);
+  }
+}
+
+void
+gkyl_gyrokinetic_multib_app_calc_neut_species_balance(
+  gkyl_gyrokinetic_multib_app *app, int sidx, double tm, double dt
+)
+{
+  for (int b = 0; b < app->num_local_blocks; b++) {
+    gkyl_gyrokinetic_app_calc_neut_species_balance(app->singleb_apps[b], sidx, tm, dt);
+  }
+}
+
+void
+gkyl_gyrokinetic_multib_app_write_neut_species_balance(gkyl_gyrokinetic_multib_app *app, int sidx)
+{
+  for (int b = 0; b < app->num_local_blocks; b++) {
+    gkyl_gyrokinetic_app_write_neut_species_balance(app->singleb_apps[b], sidx);
+  }
+}
+
+void
+gkyl_gyrokinetic_multib_app_calc_balance(gkyl_gyrokinetic_multib_app *app, double tm, double dt)
+{
+  for (int b = 0; b < app->num_local_blocks; ++b) {
+    gkyl_gyrokinetic_app_calc_balance(app->singleb_apps[b], tm, dt);
+  }
+}
+
+void
+gkyl_gyrokinetic_multib_app_write_balance(gkyl_gyrokinetic_multib_app *app)
+{
+  for (int b = 0; b < app->num_local_blocks; ++b) {
+    gkyl_gyrokinetic_app_write_balance(app->singleb_apps[b]);
+  }
+}
+
+void
 gkyl_gyrokinetic_multib_app_write_species_boundary_flux_integrated_mom(
   gkyl_gyrokinetic_multib_app *app, int sidx
 )
 {
   for (int b = 0; b < app->num_local_blocks; ++b) {
     gkyl_gyrokinetic_app_write_species_boundary_flux_integrated_mom(app->singleb_apps[b], sidx);
+  }
+}
+
+void
+gkyl_gyrokinetic_multib_app_write_neut_species_boundary_flux_integrated_mom(
+  gkyl_gyrokinetic_multib_app *app, int sidx
+)
+{
+  for (int b = 0; b < app->num_local_blocks; ++b) {
+    gkyl_gyrokinetic_app_write_neut_species_boundary_flux_integrated_mom(app->singleb_apps[b], sidx);
   }
 }
 
@@ -1799,7 +1924,9 @@ gkyl_gyrokinetic_multib_app_write_mom(gkyl_gyrokinetic_multib_app *app, double t
 }
 
 void
-gkyl_gyrokinetic_multib_app_calc_integrated_mom(gkyl_gyrokinetic_multib_app *app, double tm)
+gkyl_gyrokinetic_multib_app_calc_integrated_mom(
+  gkyl_gyrokinetic_multib_app *app, double tm, double dt
+)
 {
   for (int i = 0; i < app->num_species; ++i) {
     gkyl_gyrokinetic_multib_app_calc_species_integrated_mom(app, i, tm);
@@ -1807,12 +1934,16 @@ gkyl_gyrokinetic_multib_app_calc_integrated_mom(gkyl_gyrokinetic_multib_app *app
     gkyl_gyrokinetic_multib_app_calc_species_source_bgk_integrated_diagnostics(app, i, tm);
     gkyl_gyrokinetic_multib_app_calc_species_rad_integrated_mom(app, i, tm);
     gkyl_gyrokinetic_multib_app_calc_species_boundary_flux_integrated_mom(app, i, tm);
+    gkyl_gyrokinetic_multib_app_calc_species_balance(app, i, tm, dt);
   }
-
   for (int i = 0; i < app->num_neut_species; ++i) {
     gkyl_gyrokinetic_multib_app_calc_neut_species_integrated_mom(app, i, tm);
     gkyl_gyrokinetic_multib_app_calc_neut_species_source_integrated_mom(app, i, tm);
+    gkyl_gyrokinetic_multib_app_calc_neut_species_boundary_flux_integrated_mom(app, i, tm);
+    gkyl_gyrokinetic_multib_app_calc_neut_species_balance(app, i, tm, dt);
   }
+
+  gkyl_gyrokinetic_multib_app_calc_balance(app, tm, dt);
 
   gkyl_gyrokinetic_multib_app_calc_eirene_integrated_diagnostics(app, tm);
 }
@@ -1827,12 +1958,16 @@ gkyl_gyrokinetic_multib_app_write_integrated_mom(gkyl_gyrokinetic_multib_app *ap
     gkyl_gyrokinetic_multib_app_write_species_lte_max_corr_status(app, i);
     gkyl_gyrokinetic_multib_app_write_species_rad_integrated_mom(app, i);
     gkyl_gyrokinetic_multib_app_write_species_boundary_flux_integrated_mom(app, i);
+    gkyl_gyrokinetic_multib_app_write_species_balance(app, i);
   }
+  gkyl_gyrokinetic_multib_app_write_balance(app);
 
   for (int i = 0; i < app->num_neut_species; ++i) {
     gkyl_gyrokinetic_multib_app_write_neut_species_integrated_mom(app, i);
     gkyl_gyrokinetic_multib_app_write_neut_species_source_integrated_mom(app, i);
     gkyl_gyrokinetic_multib_app_write_neut_species_lte_max_corr_status(app, i);
+    gkyl_gyrokinetic_multib_app_write_neut_species_boundary_flux_integrated_mom(app, i);
+    gkyl_gyrokinetic_multib_app_write_neut_species_balance(app, i);
   }
 
   gkyl_gyrokinetic_multib_app_write_eirene_integrated_diagnostics(app);
@@ -2348,6 +2483,8 @@ gkyl_gyrokinetic_multib_app_release_geom(gkyl_gyrokinetic_multib_app *mbapp)
 void
 gkyl_gyrokinetic_multib_app_release(gkyl_gyrokinetic_multib_app *mbapp)
 {
+  gyrokinetic_multib_fdot_args_release(&mbapp->fdot_args);
+
   for (int i = 0; i < mbapp->num_neut_species; ++i) {
     for (int bI = 0; bI < mbapp->num_local_blocks; ++bI) {
       gkyl_multib_comm_conn_release(mbapp->mbcc_sync_neut[i].send[bI]);
@@ -2408,6 +2545,8 @@ gkyl_gyrokinetic_multib_app_release(gkyl_gyrokinetic_multib_app *mbapp)
   gkyl_comm_release(mbapp->comm);
 
   gkyl_dynvec_release(mbapp->dts);
+
+  gkyl_msgpack_map_elem_release(mbapp->io_meta_basic_len, mbapp->io_meta_basic);
 
   gkyl_free(mbapp);
 }

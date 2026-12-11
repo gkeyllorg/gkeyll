@@ -1012,7 +1012,7 @@ gkyl_gk_geometry_write_efit(
     {.key = "bcentr", .elem_type = GKYL_MP_DOUBLE, .dval = efit->bcentr},
     {.key = "current", .elem_type = GKYL_MP_DOUBLE, .dval = efit->current},
     {.key = "rmaxis", .elem_type = GKYL_MP_DOUBLE, .dval = efit->rmaxis},
-    {.key = "rcentr", .elem_type = GKYL_MP_DOUBLE, .dval = efit->zmaxis},
+    {.key = "rcentr", .elem_type = GKYL_MP_DOUBLE, .dval = efit->rcentr},
     {.key = "rleft", .elem_type = GKYL_MP_DOUBLE, .dval = efit->rleft},
     {.key = "rdim", .elem_type = GKYL_MP_DOUBLE, .dval = efit->rdim},
     {.key = "zmaxis", .elem_type = GKYL_MP_DOUBLE, .dval = efit->zmaxis},
@@ -1069,6 +1069,7 @@ gkyl_gk_geometry_write_efit(
   gkyl_grid_sub_array_write(&efit->rzgrid, &efit->rzlocal, mt, efit->psizr, file_name);
 
   gkyl_msgpack_data_release(mt);
+  gkyl_efit_release(efit);
 }
 
 void

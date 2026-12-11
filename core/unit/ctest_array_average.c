@@ -32,7 +32,7 @@ solution_array_integrate(
   struct gkyl_range local, struct gkyl_array *win, struct gkyl_array *fin, bool use_gpu
 )
 {
-  double *avgf_ref = use_gpu ? gkyl_cu_malloc(sizeof(double)) : gkyl_malloc(sizeof(double));
+  double *avgf_ref = gkyl_calloc_hodev(use_gpu, 1, sizeof(double));
 
   if (win) {
     gkyl_dg_mul_op_range(&basis, 0, fin, 0, win, 0, fin, &local_ext);
@@ -53,11 +53,7 @@ solution_array_integrate(
   }
 
   double out = avgf_ref_ho[0];
-  if (use_gpu) {
-    gkyl_cu_free(avgf_ref);
-  } else {
-    gkyl_free(avgf_ref);
-  }
+  gkyl_free_hodev(use_gpu, avgf_ref);
   gkyl_free(avgf_ref_ho);
   return out;
 }
@@ -147,6 +143,19 @@ test_1x(int poly_order, bool use_gpu)
 
   struct gkyl_array *avgf_c = mkarr(red_basis.num_basis, red_local.volume, use_gpu);
   gkyl_array_average_advance(avg_full, fx_c, avgf_c);
+
+#if defined(GKYL_HAVE_CUDA) && defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
+  if (use_gpu) {
+    struct gkyl_array *first = mkarr(avgf_c->ncomp, avgf_c->size, false);
+    struct gkyl_array *second = mkarr(avgf_c->ncomp, avgf_c->size, false);
+    gkyl_array_copy(first, avgf_c);
+    gkyl_array_average_advance(avg_full, fx_c, avgf_c);
+    gkyl_array_copy(second, avgf_c);
+    TEST_CHECK(memcmp(first->data, second->data, first->size * first->esznc) == 0);
+    gkyl_array_release(first);
+    gkyl_array_release(second);
+  }
+#endif
 
   gkyl_array_average_release(avg_full);
 
@@ -1395,6 +1404,21 @@ test_3x2v(
   struct gkyl_array_average *up_full = gkyl_array_average_inew(&inp);
   struct gkyl_array *favg = mkarr(basis.num_basis, local_ext.volume, use_gpu);
   gkyl_array_average_advance(up_full, f, favg);
+#if defined(GKYL_HAVE_CUDA) && defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
+  if (use_gpu) {
+    // Exercise output ownership and broadcast with phase-space averages.
+    struct gkyl_array *first = mkarr(favg->ncomp, favg->size, false);
+    struct gkyl_array *second = mkarr(favg->ncomp, favg->size, false);
+    gkyl_array_copy(first, favg);
+    for (int rep = 0; rep < 4; rep++) {
+      gkyl_array_average_advance(up_full, f, favg);
+      gkyl_array_copy(second, favg);
+      TEST_CHECK(memcmp(first->data, second->data, first->size * first->esznc) == 0);
+    }
+    gkyl_array_release(first);
+    gkyl_array_release(second);
+  }
+#endif
   gkyl_array_average_release(up_full);
   struct gkyl_array *favg_ho = mkarr(basis.num_basis, local_ext.volume, false);
   gkyl_array_copy(favg_ho, favg);

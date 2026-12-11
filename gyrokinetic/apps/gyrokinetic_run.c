@@ -1,3 +1,4 @@
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +26,13 @@ struct message_trigs {
   struct timespec tm_loop_start; // Wall clock time at start of timing window.
   double t_loop_start; // Simulation time at start of timing window.
 };
+
+// True when an explicitly limited run completed its last step.
+static bool
+reached_requested_step_limit(long step, int num_steps)
+{
+  return num_steps < INT_MAX && step == num_steps;
+}
 
 //
 // ............. Single block simulations ............... //
@@ -123,7 +131,7 @@ calc_integrated_diagnostics_singleb(
 {
   if (!is_restart_IC && (gkyl_tm_trigger_check_and_bump(iot, t_curr) || force_calc)) {
     gkyl_gyrokinetic_app_calc_field_energy(app, t_curr);
-    gkyl_gyrokinetic_app_calc_integrated_mom(app, t_curr);
+    gkyl_gyrokinetic_app_calc_integrated_mom(app, t_curr, dt);
     if (!(dt < 0.0)) {
       gkyl_gyrokinetic_app_save_dt(app, t_curr, dt);
     }
@@ -277,10 +285,15 @@ gyrokinetic_run_singleb_simulation(struct gkyl_gyrokinetic_run_inp *inp)
 
     write_message_post_update(app, step, t_curr, status.dt_actual, &m_trig);
 
+    // A run stopped by an explicit step budget may be well short of the next
+    // time-based output trigger. Force its final post-update state to the next
+    // frame so a one-step run contains IC frame 0 and evolved frame 1.
+    bool force_final_output = t_curr > t_end ||
+                              reached_requested_step_limit(step, time_stepping.num_steps);
     calc_integrated_diagnostics_singleb(
-      &trig_calc_intdiag, app, t_curr, false, t_curr > t_end, status.dt_actual
+      &trig_calc_intdiag, app, t_curr, false, force_final_output, status.dt_actual
     );
-    write_data_singleb(&trig_write_conf, &trig_write_phase, app, t_curr, false, t_curr > t_end);
+    write_data_singleb(&trig_write_conf, &trig_write_phase, app, t_curr, false, force_final_output);
 
     if (dt_init < 0.0) {
       dt_init = status.dt_actual;
@@ -297,10 +310,12 @@ gyrokinetic_run_singleb_simulation(struct gkyl_gyrokinetic_run_inp *inp)
         gkyl_gyrokinetic_app_cout(
           app, stdout, "%d consecutive times. Aborting simulation ....\n", num_failures_max
         );
-        calc_integrated_diagnostics_singleb(
-          &trig_calc_intdiag, app, t_curr, false, true, status.dt_actual
-        );
-        write_data_singleb(&trig_write_conf, &trig_write_phase, app, t_curr, false, true);
+        if (!force_final_output) {
+          calc_integrated_diagnostics_singleb(
+            &trig_calc_intdiag, app, t_curr, false, true, status.dt_actual
+          );
+          write_data_singleb(&trig_write_conf, &trig_write_phase, app, t_curr, false, true);
+        }
         break;
       }
     } else {
@@ -445,7 +460,7 @@ calc_integrated_diagnostics_multib(
 {
   if (!is_restart_IC && (gkyl_tm_trigger_check_and_bump(iot, t_curr) || force_calc)) {
     gkyl_gyrokinetic_multib_app_calc_field_energy(app, t_curr);
-    gkyl_gyrokinetic_multib_app_calc_integrated_mom(app, t_curr);
+    gkyl_gyrokinetic_multib_app_calc_integrated_mom(app, t_curr, dt);
     if (!(dt < 0.0)) {
       gkyl_gyrokinetic_multib_app_save_dt(app, t_curr, dt);
     }
@@ -597,10 +612,15 @@ gyrokinetic_run_multib_simulation(struct gkyl_gyrokinetic_run_inp *inp)
 
     write_message_post_update(app, step, t_curr, status.dt_actual, &m_trig);
 
+    // A run stopped by an explicit step budget may be well short of the next
+    // time-based output trigger. Force its final post-update state to the next
+    // frame so a one-step run contains IC frame 0 and evolved frame 1.
+    bool force_final_output = t_curr > t_end ||
+                              reached_requested_step_limit(step, time_stepping.num_steps);
     calc_integrated_diagnostics_multib(
-      &trig_calc_intdiag, app, t_curr, false, t_curr > t_end, status.dt_actual
+      &trig_calc_intdiag, app, t_curr, false, force_final_output, status.dt_actual
     );
-    write_data_multib(&trig_write_conf, &trig_write_phase, app, t_curr, false, t_curr > t_end);
+    write_data_multib(&trig_write_conf, &trig_write_phase, app, t_curr, false, force_final_output);
 
     if (dt_init < 0.0) {
       dt_init = status.dt_actual;
@@ -617,10 +637,12 @@ gyrokinetic_run_multib_simulation(struct gkyl_gyrokinetic_run_inp *inp)
         gkyl_gyrokinetic_multib_app_cout(
           app, stdout, "%d consecutive times. Aborting simulation ....\n", num_failures_max
         );
-        calc_integrated_diagnostics_multib(
-          &trig_calc_intdiag, app, t_curr, false, true, status.dt_actual
-        );
-        write_data_multib(&trig_write_conf, &trig_write_phase, app, t_curr, false, true);
+        if (!force_final_output) {
+          calc_integrated_diagnostics_multib(
+            &trig_calc_intdiag, app, t_curr, false, true, status.dt_actual
+          );
+          write_data_multib(&trig_write_conf, &trig_write_phase, app, t_curr, false, true);
+        }
         break;
       }
     } else {

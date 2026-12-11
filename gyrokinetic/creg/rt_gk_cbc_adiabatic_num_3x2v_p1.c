@@ -227,6 +227,8 @@ eval_density_ion(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT
     pert += cos(2.0 * M_PI * (m * ylength / app->L_ylength + fmod(0.6180339887 * m * m, 1.0)));
   }
   fout[0] = n_eq * (1.0 + app->delta_n * env * pert);
+  // Small perturbation along y at all x and z, to break symmetry and test conservation.
+  fout[0] *= 1.0 + 1e-3 * sin(2.0 * M_PI * ylength / app->L_ylength);
 }
 
 /**
@@ -307,33 +309,6 @@ eval_temp_elc(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fo
   double rMr0 = rMr0_at_comp_coord(app, xn);
   fout[0] = init_profile(rMr0, app->Te0, app->LTi, app->prof_width,
                          app->const_grad); // LTe = LTi.
-}
-
-// Equilibrium Maxwellian (density, flow and temperature of the IC) for the
-// Krook buffers.
-/**
- * Evaluate the ion Krook Maxwellian using converted configuration coordinates.
- *
- * @param t Time [s].
- * @param xn Numerical (psi,alpha,theta) coordinates; velocity coordinates
- * follow for phase-space callbacks.
- * @param fout Output profile value.
- * @param ctx CBC simulation context.
- */
-void
-eval_feq_ion(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct gk_app_ctx *app = ctx;
-  double rMr0 = rMr0_at_comp_coord(app, xn);
-  double vpar = xn[3], mu = xn[4];
-  double n = init_profile(rMr0, app->n0, app->Ln, app->prof_width, app->const_grad);
-  double T = init_profile(rMr0, app->Ti0, app->LTi, app->prof_width, app->const_grad);
-  double u;
-  eval_upar_ion(t, xn, &u, ctx);
-  double B;
-  gkyl_gk_geometry_geo_int_bmag_at_comp_coord(app->geo, xn, &B);
-  fout[0] =
-    n / pow(2.0 * M_PI * T / app->mi, 1.5) * exp(-(0.5 * app->mi * pow(vpar - u, 2) + mu * B) / T);
 }
 
 // Krook rate: nu_krook in num_cell_krook_buff cells at each rMr0 wall, tanh
@@ -787,8 +762,7 @@ main(int argc, char **argv)
         .source_bgk_id = GKYL_SOURCE_BGK_STATIC,
         .rate_profile = eval_krook_rate,
         .rate_profile_ctx = &ctx,
-        .feq_shape = eval_feq_ion,
-        .feq_shape_ctx = &ctx,
+        .projection = ion_bc,
       },
 
     .num_diag_moments = 4,
@@ -889,6 +863,9 @@ main(int argc, char **argv)
     .species = {ion, elc},
 
     .field = field,
+
+    .diagnostics =
+      {.num_balance_diags = 2, .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY}},
 
     .parallelism = parallelism,
 
