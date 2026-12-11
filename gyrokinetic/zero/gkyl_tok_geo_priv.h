@@ -1626,7 +1626,8 @@ void tok_measure_trace(const struct gkyl_tok_geo *geo, double psi, struct tok_fl
 
 /**
  * Follow a single contour branch between two known points on the requested surface.
- * At each interior sample, choose the crossing closest to the previous point.
+ * Follow the nearest crossing at intermediate steps when the equilibrium grid is finer
+ * than the requested station spacing.
  *
  * @param geo Tokamak equilibrium and active flux representation.
  * @param psi Requested poloidal flux.
@@ -1639,12 +1640,14 @@ void tok_measure_trace(const struct gkyl_tok_geo *geo, double psi, struct tok_fl
  * @param r Output major radii [m], in traversal order, valid on success.
  * @param z Output heights [m], in traversal order, valid on success.
  * @param cluster_fixed_endpoint Use quadratic R spacing near a midplane turning point.
+ * @param refine Allow intermediate crossings to resolve long reference chords.
  * @param score Output dimensionless step-size score on success. Smaller is smoother.
  * @return True if the candidate resolves the branch and passes the continuity checks.
  */
 bool tok_build_contour_candidate(
   const struct gkyl_tok_geo *geo, double psi, bool param_is_r, double rfixed, double zfixed,
-  double rx, double zx, int n, double *r, double *z, bool cluster_fixed_endpoint, double *score
+  double rx, double zx, int n, double *r, double *z, bool cluster_fixed_endpoint, bool refine,
+  double *score
 );
 
 /**

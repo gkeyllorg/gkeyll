@@ -1579,10 +1579,88 @@ tok_nearest_contour_crossing(
   return nr > 0;
 }
 
+// Use the nulls of the same reconstruction that supplies the contour roots.
+static int
+tok_geo_xpts(const struct gkyl_tok_geo *geo, const double **r, const double **z)
+{
+  *r = geo->use_cubics ? geo->efit->Rxpt_cubic : geo->efit->Rxpt;
+  *z = geo->use_cubics ? geo->efit->Zxpt_cubic : geo->efit->Zxpt;
+  return geo->use_cubics ? geo->efit->num_xpts_cubic : geo->efit->num_xpts;
+}
+
+/**
+ * Identify an X-point of the active separatrix reconstruction.
+ *
+ * @param geo Active equilibrium.
+ * @param psi Flux of the requested row.
+ * @param r Major radius of the point [m].
+ * @param z Height of the point [m].
+ * @return True at an X-point of the active flux reconstruction.
+ */
+static bool
+tok_at_xpt(const struct gkyl_tok_geo *geo, double psi, double r, double z)
+{
+  if (!geo->efit || psi != geo->psisep) {
+    return false;
+  }
+  const double *rx, *zx;
+  int n = tok_geo_xpts(geo, &rx, &zx);
+  for (int i = 0; i < n; ++i) {
+    if (r == rx[i] && z == zx[i]) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Verify a long contour chord by following crossings in the original sweep direction.
+ *
+ * @param geo Equilibrium supplying the active flux reconstruction.
+ * @param psi Poloidal flux of the contour.
+ * @param sweep_r True to hold R fixed and solve for Z, false to hold Z fixed and solve for R.
+ * @param a First sweep coordinate [m].
+ * @param va Contour crossing at a [m].
+ * @param b Last sweep coordinate [m].
+ * @param vb Contour crossing at b [m].
+ * @param limit Maximum distance between consecutive roots [m].
+ * @param depth Number of bisections of the original interval.
+ * @return True if intermediate roots connect the endpoints in steps within the limit.
+ */
+static bool
+tok_resolve_contour_chord(
+  const struct gkyl_tok_geo *geo, double psi, bool sweep_r, double a, double va, double b,
+  double vb, double limit, int depth
+)
+{
+  const double length = hypot(b - a, vb - va);
+  if (length <= limit) {
+    // At the saddle the two branches meet, and the line solve can miss the double root.
+    // Elsewhere verify that approaching the endpoint actually selects its crossing.
+    double end;
+    if (tok_at_xpt(geo, psi, sweep_r ? b : vb, sweep_r ? vb : b) ||
+        (tok_nearest_contour_crossing(geo, psi, sweep_r, b, va, &end) &&
+         fabs(end - vb) <= 1e-8 * fmax(1., fabs(vb)))) {
+      return true;
+    }
+  }
+  double mid = a + 0.5 * (b - a), value;
+  if (depth >= DBL_MANT_DIG || mid == a || mid == b ||
+      !tok_nearest_contour_crossing(geo, psi, sweep_r, mid, va, &value) ||
+      !gkyl_is_dfinite(value)) {
+    return false;
+  }
+  double residual = tok_eval_psi_rz(geo, sweep_r ? mid : value, sweep_r ? value : mid) - psi;
+  return gkyl_is_dfinite(residual) && fabs(residual) <= 1e-9 * fmax(1., fabs(psi)) &&
+         tok_resolve_contour_chord(geo, psi, sweep_r, a, va, mid, value, limit, depth + 1) &&
+         tok_resolve_contour_chord(geo, psi, sweep_r, mid, value, b, vb, limit, depth + 1);
+}
+
 bool
 tok_build_contour_candidate(
   const struct gkyl_tok_geo *geo, double psi, bool param_is_r, double rfixed, double zfixed,
-  double rx, double zx, int n, double *r, double *z, bool cluster_fixed_endpoint, double *score
+  double rx, double zx, int n, double *r, double *z, bool cluster_fixed_endpoint, bool refine,
+  double *score
 )
 {
   const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
@@ -1635,8 +1713,22 @@ tok_build_contour_candidate(
   // A branch jump can reach the right flux at every sample but leave a long chord.
   double mean = total / (n - 1);
   double cell_diag = hypot(grid->dx[0], grid->dx[1]);
-  if (max_step > 2.0 * cell_diag || (max_step > 16.0 * mean && max_step > 0.5 * cell_diag)) {
+  if (max_step > 16.0 * mean && max_step > 0.5 * cell_diag) {
     return false;
+  }
+  if (max_step > 2.0 * cell_diag) {
+    if (!refine) {
+      return false;
+    }
+    const double *coord = param_is_r ? r : z, *value = param_is_r ? z : r;
+    for (int i = 1; i < n; ++i) {
+      if (hypot(r[i] - r[i - 1], z[i] - z[i - 1]) > 2.0 * cell_diag &&
+          !tok_resolve_contour_chord(
+            geo, psi, param_is_r, coord[i - 1], value[i - 1], coord[i], value[i], 2.0 * cell_diag, 0
+          )) {
+        return false;
+      }
+    }
   }
   *score = (max_step + 4.0 * ds) / mean;
   return gkyl_is_dfinite(*score);
@@ -1686,6 +1778,7 @@ tok_trace_flanks_to_turn(
   const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
   double cell_diag = hypot(grid->dx[0], grid->dx[1]);
   int count = abs(turn - mid);
+  double prev_z = geo->zmaxis;
   for (int k = 0; k <= count; ++k) {
     int i = mid + (turn > mid ? k : -k);
     // Cluster samples near the turn, where R varies as the square root of the distance in Z.
@@ -1699,7 +1792,11 @@ tok_trace_flanks_to_turn(
     if (k == 0 && !(rin < geo->efit->rmaxis && geo->efit->rmaxis < rout)) {
       return false;
     }
-    if (k > 0 && fmax(fabs(rin - inner), fabs(rout - outer)) > 2 * cell_diag) {
+    if (k > 0 &&
+        ((fabs(rin - inner) > 2 * cell_diag &&
+          !tok_resolve_contour_chord(geo, psi, false, prev_z, inner, z, rin, 2 * cell_diag, 0)) ||
+         (fabs(rout - outer) > 2 * cell_diag &&
+          !tok_resolve_contour_chord(geo, psi, false, prev_z, outer, z, rout, 2 * cell_diag, 0)))) {
       return false;
     }
     if (k == count) {
@@ -1715,6 +1812,7 @@ tok_trace_flanks_to_turn(
     radius[i] = outer = rout;
     radius[last - i] = inner = rin;
     height[i] = height[last - i] = z;
+    prev_z = z;
   }
   return true;
 }
@@ -1970,7 +2068,7 @@ tok_build_lsn_upper_trace(
     double score;
     ok = end[1] < geo->zmaxis && tok_build_contour_candidate(
                                    geo, psi, false, br[start], geo->zmaxis, end[0], end[1], mid + 1,
-                                   br + offset, bz + offset, false, &score
+                                   br + offset, bz + offset, false, true, &score
                                  );
     // Close regular flanks on the root reached from the preceding station.
     // At the separatrix the supplied saddle can be a double root in R.
@@ -2036,15 +2134,6 @@ gkyl_tok_geo_R_psiZ(
   } else {
     return R_psiZ(geo, psi, Z, nmaxroots, R, dRdZ, dR, dZ);
   }
-}
-
-// Use the nulls of the same reconstruction that supplies the contour roots.
-static int
-tok_geo_xpts(const struct gkyl_tok_geo *geo, const double **r, const double **z)
-{
-  *r = geo->use_cubics ? geo->efit->Rxpt_cubic : geo->efit->Rxpt;
-  *z = geo->use_cubics ? geo->efit->Zxpt_cubic : geo->efit->Zxpt;
-  return geo->use_cubics ? geo->efit->num_xpts_cubic : geo->efit->num_xpts;
 }
 
 bool
@@ -3099,24 +3188,30 @@ tok_trace_segment(
 )
 {
   double rz[TOK_SEP_TRACE_N], zz[TOK_SEP_TRACE_N], score_r, score_z;
-  bool ok_r =
-    tok_build_contour_candidate(geo, psi, true, rfixed, zfixed, rx, zx, n, r, z, false, &score_r);
-  bool ok_z = tok_build_contour_candidate(
-    geo, psi, false, rfixed, zfixed, rx, zx, n, rz, zz, false, &score_z
-  );
-  if (!ok_r && !ok_z && midplane) {
-    ok_r =
-      tok_build_contour_candidate(geo, psi, true, rfixed, zfixed, rx, zx, n, r, z, true, &score_r);
+  // Prefer a resolved reference trace, including the clustered sweep at a midplane extremum.
+  // If all three fail, check whether finer steps connect the same reference stations.
+  for (int refine = 0; refine <= 1; ++refine) {
+    bool ok_r = tok_build_contour_candidate(
+      geo, psi, true, rfixed, zfixed, rx, zx, n, r, z, false, refine, &score_r
+    );
+    bool ok_z = tok_build_contour_candidate(
+      geo, psi, false, rfixed, zfixed, rx, zx, n, rz, zz, false, refine, &score_z
+    );
+    if (!ok_r && !ok_z && midplane) {
+      ok_r = tok_build_contour_candidate(
+        geo, psi, true, rfixed, zfixed, rx, zx, n, r, z, true, refine, &score_r
+      );
+    }
+    if (ok_r || ok_z) {
+      *sweep_r = ok_r && (!ok_z || score_r <= score_z);
+      if (!*sweep_r) {
+        memcpy(r, rz, n * sizeof(double));
+        memcpy(z, zz, n * sizeof(double));
+      }
+      return true;
+    }
   }
-  if (!ok_r && !ok_z) {
-    return false;
-  }
-  *sweep_r = ok_r && (!ok_z || score_r <= score_z);
-  if (!*sweep_r) {
-    memcpy(r, rz, n * sizeof(double));
-    memcpy(z, zz, n * sizeof(double));
-  }
-  return true;
+  return false;
 }
 
 /**
@@ -3521,29 +3616,6 @@ tok_prepare_open_chain(
   }
 }
 
-/**
- * Identify the singular endpoint of an interval on the active separatrix.
- *
- * @param ctx Current row and equilibrium.
- * @param rz Station coordinates [m].
- * @return True at an X-point of the active flux reconstruction.
- */
-static bool
-tok_phase_at_xpt(const struct arc_length_ctx *ctx, const double rz[2])
-{
-  if (ctx->psi != ctx->geo->psisep) {
-    return false;
-  }
-  const double *rx, *zx;
-  int n = tok_geo_xpts(ctx->geo, &rx, &zx);
-  for (int i = 0; i < n; ++i) {
-    if (rz[0] == rx[i] && rz[1] == zx[i]) {
-      return true;
-    }
-  }
-  return false;
-}
-
 bool
 tok_phase_in_bracket(
   const struct arc_length_ctx *ctx, const struct tok_flux_trace *row,
@@ -3561,7 +3633,7 @@ tok_phase_in_bracket(
   for (int i = 0; i < 2; ++i) {
     // Integrating out of a saddle would introduce a second, node-dependent logarithmic cutoff.
     double delta;
-    if (!tok_phase_at_xpt(ctx, ends[i]->rz) &&
+    if (!tok_at_xpt(ctx->geo, ctx->psi, ends[i]->rz[0], ends[i]->rz[1]) &&
         tok_phi_integral(ctx->geo, ctx->psi, ctx->phase_fpol, ends[i]->rz, rz, &delta)) {
       *phi = ends[i]->phi + ((i == 0) == row->fixed_first ? delta : -delta);
       return true;

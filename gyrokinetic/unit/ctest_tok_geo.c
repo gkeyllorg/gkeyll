@@ -1247,7 +1247,7 @@ test_tok_ordered_contour_candidate_ho(void)
         double start_z = sweep_r ? height : -sign * height;
         double end_z = sweep_r ? height : sign * height;
         TEST_ASSERT(tok_build_contour_candidate(
-          geo, psi, sweep_r, start_r, start_z, end_r, end_z, n, radius, z, false, &score
+          geo, psi, sweep_r, start_r, start_z, end_r, end_z, n, radius, z, false, true, &score
         ));
         TEST_CHECK(radius[0] == start_r && z[0] == start_z);
         TEST_CHECK(radius[n - 1] == end_r && z[n - 1] == end_z);
@@ -1267,18 +1267,18 @@ test_tok_ordered_contour_candidate_ho(void)
 
       // The final point is on the opposite branch. Reaching it would require a jump.
       TEST_CHECK(!tok_build_contour_candidate(
-        geo, psi, true, outer, height, inner, -height, n, radius, z, false, &score
+        geo, psi, true, outer, height, inner, -height, n, radius, z, false, true, &score
       ));
       TEST_CHECK(!tok_build_contour_candidate(
-        geo, psi, false, outer, -height, inner, height, n, radius, z, false, &score
+        geo, psi, false, outer, -height, inner, height, n, radius, z, false, true, &score
       ));
 
       // A small off-surface displacement can pass the step-size check at either end.
       TEST_CHECK(!tok_build_contour_candidate(
-        geo, psi, true, outer, height + 1e-3, inner, height, n, radius, z, false, &score
+        geo, psi, true, outer, height + 1e-3, inner, height, n, radius, z, false, true, &score
       ));
       TEST_CHECK(!tok_build_contour_candidate(
-        geo, psi, true, outer, height, inner, height + 1e-3, n, radius, z, false, &score
+        geo, psi, true, outer, height, inner, height + 1e-3, n, radius, z, false, true, &score
       ));
       gkyl_tok_geo_release(geo);
     }
@@ -1352,6 +1352,9 @@ test_tok_closed_core_trace_ho(void)
           TEST_CHECK(hypot(r[k] - forward_r[n - 1 - k], z[k] - forward_z[n - 1 - k]) < 1e-10);
         }
       }
+
+      // A sparse reference loop still follows both flanks through the turns on this grid.
+      TEST_CHECK(tok_ext_build_closed_core_trace(geo, psi, zlo, zup, 9, rseam, zseam, r, z));
 
       // A cropped vertical interval has two distinct branches at its end and cannot close.
       TEST_CHECK(!tok_ext_build_closed_core_trace(geo, psi, zlo, 0.25, n, rseam, zseam, r, z));
@@ -1633,14 +1636,72 @@ test_tok_ordered_contour_many_roots_ho(void)
     double r0 = dir ? 1.25 : 1 + top, r1 = dir ? 1.75 : 1 + top;
     double z0 = dir ? top : 0.25, z1 = dir ? top : 0.75;
     double radius[n], z[n], score;
-    TEST_ASSERT(
-      tok_build_contour_candidate(&geo, 0, dir == 1, r0, z0, r1, z1, n, radius, z, false, &score)
-    );
+    TEST_ASSERT(tok_build_contour_candidate(
+      &geo, 0, dir == 1, r0, z0, r1, z1, n, radius, z, false, true, &score
+    ));
     for (int k = 0; k < n; ++k) {
       TEST_CHECK(fabs(dir ? z[k] - top : radius[k] - (1 + top)) < 1e-14);
     }
+
+    // With only three stations each chord needs subdivision. The adjacent root is inside
+    // the two-cell distance bound, but the straight contour cannot reach it.
+    TEST_CHECK(tok_build_contour_candidate(
+      &geo, 0, dir == 1, r0, z0, r1, z1, 3, radius, z, false, true, &score
+    ));
+    double gap = 1.0 / cells;
+    TEST_CHECK(!tok_build_contour_candidate(
+      &geo, 0, dir == 1, r0, z0, dir ? r1 : r1 - gap, dir ? z1 - gap : z1, 3, radius, z, false,
+      true, &score
+    ));
   }
   gkyl_array_release(flux);
+}
+
+// The zero-flux contours are two parallel lines, Z = R - 2 +/- 0.25.
+static void
+tok_test_parallel_flux(double time, const double *rz, double *flux, void *ctx)
+{
+  double offset = rz[1] - (rz[0] - 2);
+  flux[0] = offset * offset - 0.25 * 0.25;
+}
+
+// Keep the same output stations while refining the equilibrium under a known contour.
+static void
+test_tok_contour_grid_refinement_ho(void)
+{
+  enum { n = 9 };
+  for (int cells = 16; cells <= 128; cells *= 2) {
+    struct gkyl_tok_geo geo = {.rmin = 1, .rmax = 3, .calc_roots = calc_RdR_p2_tensor};
+    gkyl_rect_grid_init(&geo.rzgrid, 2, (double[]){1, -1}, (double[]){3, 1}, (int[]){cells, cells});
+    gkyl_range_init(&geo.rzlocal, 2, (int[]){1, 1}, (int[]){cells, cells});
+    gkyl_cart_modal_tensor(&geo.rzbasis, 2, 2);
+    struct gkyl_array *flux =
+      gkyl_array_new(GKYL_DOUBLE, geo.rzbasis.num_basis, geo.rzlocal.volume);
+    geo.psiRZ = flux;
+    gkyl_eval_on_nodes *project =
+      gkyl_eval_on_nodes_new(&geo.rzgrid, &geo.rzbasis, 1, tok_test_parallel_flux, NULL);
+    gkyl_eval_on_nodes_advance(project, 0, &geo.rzlocal, flux);
+
+    for (int sweep_r = 0; sweep_r <= 1; ++sweep_r) {
+      TEST_CASE_("cells=%d sweep_r=%d", cells, sweep_r);
+      double r[n], z[n], score;
+      // Both sweeps follow the upper line, with the same physical spacing on every grid.
+      TEST_ASSERT(tok_build_contour_candidate(
+        &geo, 0, sweep_r, 1.51, -0.24, 2.51, 0.76, n, r, z, false, true, &score
+      ));
+      for (int i = 0; i < n; ++i) {
+        double f = i / (double)(n - 1);
+        TEST_CHECK(fabs(r[i] - (1.51 + f)) < 1e-12 && fabs(z[i] - (-0.24 + f)) < 1e-12);
+      }
+
+      // The alternative endpoint also has zero flux, but lies on the disconnected lower line.
+      TEST_CHECK(!tok_build_contour_candidate(
+        &geo, 0, sweep_r, 1.51, -0.24, 2.51, 0.26, n, r, z, false, true, &score
+      ));
+    }
+    gkyl_eval_on_nodes_release(project);
+    gkyl_array_release(flux);
+  }
 }
 
 // Resolve a lower-half parabola whose first uniform R step jumps beyond the cell-size limit.
@@ -1671,8 +1732,16 @@ test_tok_midplane_clustered_trace_ho(void)
 
   // On the lower branch, quadratic spacing in R gives uniform spacing in Z.
   double r[n], z[n], score;
-  TEST_CHECK(!tok_build_contour_candidate(&geo, 0, true, 2, 0, 1.75, -0.5, n, r, z, false, &score));
-  TEST_ASSERT(tok_build_contour_candidate(&geo, 0, true, 2, 0, 1.75, -0.5, n, r, z, true, &score));
+  TEST_CHECK(
+    !tok_build_contour_candidate(&geo, 0, true, 2, 0, 1.75, -0.5, n, r, z, false, false, &score)
+  );
+  // The long first chord of the uniform sweep is also connected when subdivided.
+  TEST_CHECK(
+    tok_build_contour_candidate(&geo, 0, true, 2, 0, 1.75, -0.5, n, r, z, false, true, &score)
+  );
+  TEST_ASSERT(
+    tok_build_contour_candidate(&geo, 0, true, 2, 0, 1.75, -0.5, n, r, z, true, false, &score)
+  );
   for (int i = 0; i < n; ++i) {
     TEST_CHECK(fabs(z[i] + 0.5 * i / (n - 1)) < 1e-12);
   }
@@ -1694,6 +1763,7 @@ TEST_LIST = {
   {"test_tok_midplane_clustered_trace_ho", test_tok_midplane_clustered_trace_ho},
   {"test_tok_ordered_contour_many_roots_ho", test_tok_ordered_contour_many_roots_ho},
   {"test_tok_ordered_contour_candidate_ho", test_tok_ordered_contour_candidate_ho},
+  {"test_tok_contour_grid_refinement_ho", test_tok_contour_grid_refinement_ho},
   {"test_tok_cubic_cell_crossings_ho", test_tok_cubic_cell_crossings_ho},
   {"test_tok_flux_cell_bounds_ho", test_tok_flux_cell_bounds_ho},
   {"test_tok_separatrix_flux_ho", test_tok_separatrix_flux_ho},
