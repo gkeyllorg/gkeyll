@@ -467,9 +467,6 @@ tok_geo_set_extent(
     double arcL_lo = tok_integrate_psi_contour_memo(
       &arc_ctx, arc_ctx.zmin, zxpt_lo, arc_ctx.rclose, false, false, arc_memo
     );
-    double arcL_mid = tok_integrate_psi_contour_memo(
-      &arc_ctx, zxpt_lo, zxpt_up, arc_ctx.rclose, false, false, arc_memo
-    );
     double arcL_up = tok_integrate_psi_contour_memo(
       &arc_ctx, zxpt_up, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
     );
