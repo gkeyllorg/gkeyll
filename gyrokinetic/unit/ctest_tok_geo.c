@@ -1083,6 +1083,48 @@ test_tok_arc_root_ho(void)
   TEST_CHECK(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_FAILURE);
 }
 
+// Check whole-slab reuse and clipped-slab quadrature on the NSTX-U cubic inboard contour.
+static void
+test_tok_arc_slab_cache_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+    .eqdsk_cocos_index = 1,
+  };
+  struct gkyl_tok_geo_grid_inp inp = {.use_cubics = true};
+  struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&eq, &inp);
+  geo->rmin = .1;
+  geo->rmax = 2.;
+  struct arc_length_ctx row = {.geo = geo, .psi = 0.03521892302367543, .rclose = .2};
+  const struct gkyl_rect_grid *grid = &geo->rzgrid_cubic;
+  double memo[grid->cells[1]];
+  tok_integrate_psi_contour_memo(&row, -1.4, 1.4, row.rclose, true, true, memo);
+
+  // Between two interior grid faces, every slab should come directly from the cache.
+  int mid = grid->cells[1] / 2;
+  double dz = grid->dx[1], lo = grid->lower[1] + (mid - 6) * dz;
+  double hi = grid->lower[1] + (mid + 6) * dz;
+  double ref = tok_integrate_psi_contour_memo(&row, lo, hi, row.rclose, false, false, NULL);
+  long calls = geo->stat.nquad_cont_calls;
+  TEST_CHECK(ref > 0);
+  TEST_CHECK(tok_integrate_psi_contour_memo(&row, lo, hi, row.rclose, true, false, memo) == ref);
+  TEST_CHECK(geo->stat.nquad_cont_calls == calls);
+
+  // Cropping the two end slabs must integrate their actual lengths.
+  lo += 0.25 * dz;
+  hi -= 0.5 * dz;
+  double clipped = tok_integrate_psi_contour_memo(&row, lo, hi, row.rclose, true, false, memo);
+  TEST_CHECK(geo->stat.nquad_cont_calls > calls);
+  TEST_CHECK(clipped < ref);
+  TEST_CHECK(
+    clipped == tok_integrate_psi_contour_memo(&row, lo, hi, row.rclose, false, false, NULL)
+  );
+  gkyl_tok_geo_release(geo);
+}
+
 // Reproduce the interior arc inversion from the narrow NSTX-U upper inboard SOL block.
 static void
 test_tok_nstxu_inboard_arc_root_ho(void)
@@ -1780,6 +1822,7 @@ TEST_LIST = {
   {"test_tok_saddle_phase_ho", test_tok_saddle_phase_ho},
   {"test_tok_dg_face_arc_ho", test_tok_dg_face_arc_ho},
   {"test_tok_arc_root_ho", test_tok_arc_root_ho},
+  {"test_tok_arc_slab_cache_ho", test_tok_arc_slab_cache_ho},
   {"test_tok_nstxu_inboard_arc_root_ho", test_tok_nstxu_inboard_arc_root_ho},
   {"test_tok_contour_angle_ho", test_tok_contour_angle_ho},
   {"test_tok_cell_face_arc_ho", test_tok_cell_face_arc_ho},

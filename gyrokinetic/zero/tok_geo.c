@@ -1505,7 +1505,8 @@ tok_integrate_psi_contour_memo(
     if (a >= b) {
       continue;
     }
-    if (use_memo && !fill_memo && b - a == grid->dx[1]) {
+    // Compare the clipped endpoints directly: subtracting the slab faces can round away from dz.
+    if (use_memo && !fill_memo && a == lo && b == hi) {
       total += memo[i - izlo];
       continue;
     }
