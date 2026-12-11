@@ -23,8 +23,8 @@ struct gkyl_dg_maxwell_inp {
   // Modal expansions of the numerical fluxes on the lower faces of the cells
   // (gkyl_dg_maxwell_conf_flux_surf, or the GR Maxwell flux updater).
   const struct gkyl_array *conf_flux_surf;
-  // Records of the geometry at the nodes (the metric at the volume nodes), on the range of the
-  // arrays crange indexes.
+  // Records of the geometry at the nodes (the metric and the terms of the map of the grid at the
+  // volume nodes), on the range of the arrays crange indexes.
   const struct gkyl_dg_metric_records *records;
   bool use_gpu; // bool to determine if on GPU.
 };

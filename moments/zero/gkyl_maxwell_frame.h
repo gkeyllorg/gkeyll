@@ -137,12 +137,13 @@ struct gkyl_maxwell_frame_face {
 
 /**
  * Prepare a face for the Maxwell solve from its frame. The correction potentials move through the
- * face at their speeds times sqrt(gamma^ij n_i n_j), without the lapse that lenr holds, with n_i
- * the covector of the face of unit Euclidean length: the reciprocal of the unit normal is
- * n_i/sqrt(gamma^ij n_i n_j), so the speeds are divided by its Euclidean length.
+ * face at their speeds times the area of the face and sqrt(gamma^ij n_i n_j), without the lapse
+ * that lenr holds, with n_i the covector of the face of unit Euclidean length: the reciprocal of
+ * the unit normal is n_i/sqrt(gamma^ij n_i n_j), so the speeds are divided by its Euclidean length.
  *
  * @param e_fact Speed of the electric correction potential (in units of the speed of light).
  * @param b_fact Speed of the magnetic correction potential (in units of the speed of light).
+ * @param area Area of the face (that lenr and shift carry; 1 for a face of a grid without a map).
  * @param norm Unit normal of the frame.
  * @param tau1 First tangent of the frame.
  * @param tau2 Second tangent of the frame.
@@ -152,8 +153,8 @@ struct gkyl_maxwell_frame_face {
  */
 GKYL_CU_DH static inline void
 gkyl_maxwell_frame_face_init(
-  double e_fact, double b_fact, const double *norm, const double *tau1, const double *tau2,
-  double lenr, const double *shift, struct gkyl_maxwell_frame_face *face
+  double e_fact, double b_fact, double area, const double *norm, const double *tau1,
+  const double *tau2, double lenr, const double *shift, struct gkyl_maxwell_frame_face *face
 )
 {
   for (int i = 0; i < 3; ++i) {
@@ -166,8 +167,8 @@ gkyl_maxwell_frame_face_init(
   const double *cn = face->conorm;
   double inv_len = sqrt(cn[0] * cn[0] + cn[1] * cn[1] + cn[2] * cn[2]);
   face->lenr = lenr;
-  face->c_phi = e_fact / inv_len;
-  face->c_psi = b_fact / inv_len;
+  face->c_phi = e_fact * area / inv_len;
+  face->c_psi = b_fact * area / inv_len;
 }
 
 /**
@@ -535,6 +536,54 @@ gkyl_maxwell_frame_face_flux(
   gkyl_maxwell_frame_rot_to_local_recip(face->conorm, face->cotau1, face->cotau2, qr_s, qr_local);
   double smax = gkyl_maxwell_frame_numerical_flux(
     rp_type, tau, face->lenr, face->shift, face->c_phi, face->c_psi, ql_local, qr_local, flux_local
+  );
+  gkyl_maxwell_frame_rot_to_global(face->tau1, face->tau2, face->norm, flux_local, flux_s);
+  for (int i = 0; i < 8; ++i) {
+    flux[i] = c_s_inv[i] * flux_s[i];
+  }
+  return c * smax;
+}
+
+/**
+ * Flux through a face of a wall, between a state on one side of the face and its reflection on
+ * the other, as gkyl_maxwell_frame_face_flux computes it: in the frame of the face the reflection
+ * has the components of the state times sign ([D^(n), D^(1), D^(2), B^(n), B^(1), B^(2), phi,
+ * psi]). A perfect electrical conductor has the signs (1, -1, -1, -1, 1, 1, -1, 1) and a symmetry
+ * plane (-1, 1, 1, 1, -1, -1, -1, 1).
+ *
+ * @param rp_type Riemann solver (GKYL_MAXWELL_FRAME_RP_ROE or GKYL_MAXWELL_FRAME_RP_LAX).
+ * @param tau Fraction of the dissipation in the Roe flux (unused by the Lax flux).
+ * @param c Speed of light.
+ * @param face Prepared face (gkyl_maxwell_frame_face_init).
+ * @param sign Signs of the components of the reflection in the frame.
+ * @param edge_sign -1: the state is right of the face (the reflection left of it); +1: the state
+ *   is left of the face.
+ * @param q State.
+ * @param flux On output, the flux.
+ * @return Largest absolute coordinate wave speed through the face.
+ */
+GKYL_CU_DH static inline double
+gkyl_maxwell_frame_face_wall_flux(
+  enum gkyl_maxwell_frame_rp rp_type, double tau, double c,
+  const struct gkyl_maxwell_frame_face *face, const double *sign, int edge_sign,
+  const double *GKYL_RESTRICT q, double *GKYL_RESTRICT flux
+)
+{
+  const double s[8] = {1.0, 1.0, 1.0, c, c, c, c, 1.0};
+  const double c_s_inv[8] = {c, c, c, 1.0, 1.0, 1.0, 1.0, c};
+  double q_s[8];
+  for (int i = 0; i < 8; ++i) {
+    q_s[i] = s[i] * q[i];
+  }
+  double q_local[8], q_refl[8], flux_local[8], flux_s[8];
+  gkyl_maxwell_frame_rot_to_local_recip(face->conorm, face->cotau1, face->cotau2, q_s, q_local);
+  for (int i = 0; i < 8; ++i) {
+    q_refl[i] = sign[i] * q_local[i];
+  }
+  const double *ql = edge_sign < 0 ? q_refl : q_local;
+  const double *qr = edge_sign < 0 ? q_local : q_refl;
+  double smax = gkyl_maxwell_frame_numerical_flux(
+    rp_type, tau, face->lenr, face->shift, face->c_phi, face->c_psi, ql, qr, flux_local
   );
   gkyl_maxwell_frame_rot_to_global(face->tau1, face->tau2, face->norm, flux_local, flux_s);
   for (int i = 0; i < 8; ++i) {

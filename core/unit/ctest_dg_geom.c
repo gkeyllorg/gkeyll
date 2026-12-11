@@ -1,6 +1,7 @@
 #include <acutest.h>
 
 #include <gkyl_array.h>
+#include <gkyl_basis.h>
 #include <gkyl_dg_geom.h>
 #include <gkyl_math.h>
 #include <gkyl_range.h>
@@ -549,11 +550,144 @@ test_dg_geom_convergence(void)
   );
 }
 
+// A uniform field (2 components).
+static void
+uniform_field(double t, const double *xp, double *fout, void *ctx)
+{
+  fout[0] = 0.7;
+  fout[1] = -1.3;
+}
+
+static void
+unit_field(double t, const double *xp, double *fout, void *ctx)
+{
+  fout[0] = 1.0;
+}
+
+// The projections with the Jacobian of the geometry, on a basis of nquad - 1 = p: a uniform field
+// projected with the Jacobian and divided by it is uniform to round-off; with the tensor basis,
+// rescaling undoes the division of random fields to round-off; the projection of 1 sums to the
+// area of the mapped domain (polar map, exact area pi/2).
+static void
+check_proj_jac(
+  int ndim, const double *lower, const double *upper, const int *cells, int poly_order, bool tensor,
+  void (*map)(double, const double *, double *, void *), double area, const char *name
+)
+{
+  struct gkyl_rect_grid grid;
+  struct gkyl_range local, local_ext;
+  struct gkyl_dg_geom *dgg =
+    mk_geom(ndim, lower, upper, cells, poly_order + 1, map, 0, &grid, &local, &local_ext);
+  struct gkyl_basis basis;
+  if (tensor) {
+    gkyl_cart_modal_tensor(&basis, ndim, poly_order);
+  } else {
+    gkyl_cart_modal_serendip(&basis, ndim, poly_order);
+  }
+  int nb = basis.num_basis;
+  double c0 = pow(2.0, 0.5 * ndim); // coefficient of the first basis function for the value 1
+
+  struct gkyl_array *jq = gkyl_array_new(GKYL_DOUBLE, 2 * nb, local_ext.volume);
+  struct gkyl_array *q = gkyl_array_new(GKYL_DOUBLE, 2 * nb, local_ext.volume);
+  gkyl_dg_geom_proj_jac(dgg, &basis, &local, 0.0, uniform_field, 0, 2, jq);
+  gkyl_dg_geom_divide_jac(dgg, &basis, &local, 2, jq, q);
+  double err = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local);
+  while (gkyl_range_iter_next(&iter)) {
+    const double *q_c = gkyl_array_cfetch(q, gkyl_range_idx(&local, iter.idx));
+    const double val[2] = {0.7, -1.3};
+    for (int c = 0; c < 2; ++c) {
+      for (int k = 0; k < nb; ++k) {
+        err = fmax(err, fabs(q_c[c * nb + k] - (k == 0 ? val[c] * c0 : 0.0)));
+      }
+    }
+  }
+  TEST_CHECK(err < 1.0e-13);
+  TEST_MSG("%s, p %d: uniform field, largest error %.3e", name, poly_order, err);
+
+  if (tensor) {
+    srand(5);
+    gkyl_range_iter_init(&iter, &local);
+    while (gkyl_range_iter_next(&iter)) {
+      double *jq_c = gkyl_array_fetch(jq, gkyl_range_idx(&local, iter.idx));
+      for (int k = 0; k < 2 * nb; ++k) {
+        jq_c[k] = 2.0 * rand() / (double)RAND_MAX - 1.0;
+      }
+    }
+    struct gkyl_array *jq2 = gkyl_array_new(GKYL_DOUBLE, 2 * nb, local_ext.volume);
+    gkyl_dg_geom_divide_jac(dgg, &basis, &local, 2, jq, q);
+    gkyl_dg_geom_rescale_jac(dgg, &basis, &local, 2, q, jq2);
+    double err_inv = 0.0;
+    gkyl_range_iter_init(&iter, &local);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&local, iter.idx);
+      const double *a = gkyl_array_cfetch(jq, loc), *b = gkyl_array_cfetch(jq2, loc);
+      for (int k = 0; k < 2 * nb; ++k) {
+        err_inv = fmax(err_inv, fabs(a[k] - b[k]));
+      }
+    }
+    TEST_CHECK(err_inv < 1.0e-13);
+    TEST_MSG("%s, p %d: rescaled division, largest error %.3e", name, poly_order, err_inv);
+    gkyl_array_release(jq2);
+  }
+
+  if (area > 0.0) {
+    struct gkyl_array *jac = gkyl_array_new(GKYL_DOUBLE, nb, local_ext.volume);
+    gkyl_dg_geom_proj_jac(dgg, &basis, &local, 0.0, unit_field, 0, 1, jac);
+    double sum = 0.0, half_vol = 1.0;
+    for (int d = 0; d < ndim; ++d) {
+      half_vol *= 0.5 * grid.dx[d];
+    }
+    gkyl_range_iter_init(&iter, &local);
+    while (gkyl_range_iter_next(&iter)) {
+      const double *jac_c = gkyl_array_cfetch(jac, gkyl_range_idx(&local, iter.idx));
+      sum += half_vol * jac_c[0] * c0;
+    }
+    double rel = fabs(sum - area) / area;
+    TEST_CHECK(rel < 1.0e-5);
+    TEST_MSG(
+      "%s, p %d: area %.15e, exact %.15e, relative error %.3e", name, poly_order, sum, area, rel
+    );
+    gkyl_array_release(jac);
+  }
+
+  gkyl_array_release(q);
+  gkyl_array_release(jq);
+  gkyl_dg_geom_release(dgg);
+}
+
+void
+test_dg_geom_proj_jac(void)
+{
+  for (int p = 1; p <= 3; ++p) {
+    for (int tensor = 0; tensor < 2; ++tensor) {
+      check_proj_jac(
+        2, (double[]){0.5, 0.0}, (double[]){1.5, 0.5 * M_PI}, (int[]){12, 10}, p, tensor, polar_map,
+        0.5 * M_PI, "polar"
+      );
+      check_proj_jac(
+        2, (double[]){0.0, 0.0}, (double[]){1.0, 1.0}, (int[]){7, 6}, p, tensor, wavy2_map, 0.0,
+        "wavy 2D"
+      );
+    }
+  }
+  for (int p = 1; p <= 2; ++p) {
+    for (int tensor = 0; tensor < 2; ++tensor) {
+      check_proj_jac(
+        3, (double[]){0.0, 0.0, 0.0}, (double[]){1.0, 1.0, 1.0}, (int[]){4, 3, 4}, p, tensor,
+        wavy3_map, 1.0, "wavy 3D"
+      );
+    }
+  }
+}
+
 TEST_LIST = {
   {"dg_geom_identity", test_dg_geom_identity},
   {"dg_geom_affine", test_dg_geom_affine},
   {"dg_geom_ordinates", test_dg_geom_ordinates},
   {"dg_geom_free_stream", test_dg_geom_free_stream},
   {"dg_geom_convergence", test_dg_geom_convergence},
+  {"dg_geom_proj_jac", test_dg_geom_proj_jac},
   {NULL, NULL},
 };

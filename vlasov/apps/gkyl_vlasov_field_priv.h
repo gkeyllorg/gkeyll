@@ -248,6 +248,12 @@ struct vm_field {
   // Records of the geometry at the nodes: the frames of the faces and the metric of the volume
   // nodes.
   struct gkyl_dg_metric_records *records;
+  // The standard field on the grid mapped by gkyl_vm.mapc2p: the geometry of the grid at the
+  // nodes (host object, 0 without the map). em holds the fields in the Cartesian components of
+  // the physical space times the Jacobian of the map, em_no_J the fields divided by the
+  // projection of the Jacobian at the nodes.
+  bool is_mapped;
+  struct gkyl_dg_geom *dg_geom;
   struct gkyl_array *conf_flux_surf; // Modal expansions of the face fluxes of the Maxwell solve.
   struct gkyl_array *rate_surf; // time-step rate of each lower face, [dir]
 

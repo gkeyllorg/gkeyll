@@ -54,6 +54,8 @@ gkyl_dg_maxwell_inew(const struct gkyl_dg_maxwell_inp *inp)
   maxwell->records = gkyl_dg_metric_records_acquire(inp->records);
   maxwell->metric_vol = inp->records->vol;
   maxwell->metric_stride = inp->records->stride;
+  maxwell->vol_map = inp->records->vol_map;
+  maxwell->map_stride = inp->records->map_stride;
 
   maxwell->eqn.num_equations = 8;
   // GR Maxwell is written in units of the speed of light.

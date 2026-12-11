@@ -437,6 +437,150 @@ gkyl_dg_geom_new_from_host(
   return up_host;
 }
 
+// Basis functions at the volume nodes of the geometry: phi[n*num_basis + k] (host array, freed
+// by the caller).
+static double *
+dg_geom_basis_at_vol_nodes(const struct gkyl_dg_geom *dgg, const struct gkyl_basis *basis)
+{
+  int ndim = basis->ndim, nb = basis->num_basis;
+  long nvn = dgg->vol_quad_range.volume;
+  assert(dgg->range.ndim == ndim);
+  double *phi = gkyl_malloc(sizeof(double[nvn * nb]));
+  for (long n = 0; n < nvn; ++n) {
+    basis->eval(&dgg->vol_ords[ndim * n], &phi[n * nb]);
+  }
+  return phi;
+}
+
+// Expansion of a function on the basis from its values at the volume nodes (f[n*stride]), by the
+// Gauss-Legendre quadrature of the nodes, with the weights of the nodes times wfac[n].
+static void
+dg_geom_proj_nodal(
+  const struct gkyl_dg_geom *dgg, int nb, const double *phi, const double *wfac, const double *f,
+  int stride, double *out
+)
+{
+  long nvn = dgg->vol_quad_range.volume;
+  for (int k = 0; k < nb; ++k) {
+    out[k] = 0.0;
+  }
+  for (long n = 0; n < nvn; ++n) {
+    double wf = dgg->vol_weights[n] * wfac[n] * f[n * stride];
+    for (int k = 0; k < nb; ++k) {
+      out[k] += wf * phi[n * nb + k];
+    }
+  }
+}
+
+// Value at volume node n of an expansion on the basis.
+static double
+dg_geom_eval_nodal(int nb, const double *phi, long n, const double *f)
+{
+  double sum = 0.0;
+  for (int k = 0; k < nb; ++k) {
+    sum += f[k] * phi[n * nb + k];
+  }
+  return sum;
+}
+
+void
+gkyl_dg_geom_proj_jac(
+  const struct gkyl_dg_geom *dgg, const struct gkyl_basis *basis, const struct gkyl_range *range,
+  double tm, evalf_t func, void *ctx, int num_ret_vals, struct gkyl_array *out
+)
+{
+  int nb = basis->num_basis;
+  long nvn = dgg->vol_quad_range.volume;
+  double *phi = dg_geom_basis_at_vol_nodes(dgg, basis);
+  double *jc = gkyl_malloc(sizeof(double[nvn]));
+  double *fn = gkyl_malloc(sizeof(double[nvn * num_ret_vals]));
+
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
+    for (long n = 0; n < nvn; ++n) {
+      jc[n] = vg[n].Jc;
+      func(tm, vg[n].x.x, &fn[n * num_ret_vals], ctx);
+    }
+    double *out_c = gkyl_array_fetch(out, gkyl_range_idx(range, iter.idx));
+    for (int c = 0; c < num_ret_vals; ++c) {
+      dg_geom_proj_nodal(dgg, nb, phi, jc, &fn[c], num_ret_vals, &out_c[c * nb]);
+    }
+  }
+  gkyl_free(fn);
+  gkyl_free(jc);
+  gkyl_free(phi);
+}
+
+// Multiply (power = 1) or divide (power = -1) fields by the projection of the Jacobian at the
+// volume nodes.
+static void
+dg_geom_scale_jac(
+  const struct gkyl_dg_geom *dgg, const struct gkyl_basis *basis, const struct gkyl_range *range,
+  int num_comp, int power, const struct gkyl_array *in, struct gkyl_array *out
+)
+{
+  int nb = basis->num_basis;
+  long nvn = dgg->vol_quad_range.volume;
+  double *phi = dg_geom_basis_at_vol_nodes(dgg, basis);
+  double *jc = gkyl_malloc(sizeof(double[nvn]));
+  double *ones = gkyl_malloc(sizeof(double[nvn]));
+  double *fac = gkyl_malloc(sizeof(double[nvn]));
+  double *fn = gkyl_malloc(sizeof(double[nvn]));
+  double *jac = gkyl_malloc(sizeof(double[nb]));
+  for (long n = 0; n < nvn; ++n) {
+    ones[n] = 1.0;
+  }
+
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
+    for (long n = 0; n < nvn; ++n) {
+      jc[n] = vg[n].Jc;
+    }
+    dg_geom_proj_nodal(dgg, nb, phi, jc, ones, 1, jac);
+    for (long n = 0; n < nvn; ++n) {
+      double pj = dg_geom_eval_nodal(nb, phi, n, jac);
+      fac[n] = power > 0 ? pj : 1.0 / pj;
+    }
+    long loc = gkyl_range_idx(range, iter.idx);
+    const double *in_c = gkyl_array_cfetch(in, loc);
+    double *out_c = gkyl_array_fetch(out, loc);
+    for (int c = 0; c < num_comp; ++c) {
+      for (long n = 0; n < nvn; ++n) {
+        fn[n] = dg_geom_eval_nodal(nb, phi, n, &in_c[c * nb]);
+      }
+      dg_geom_proj_nodal(dgg, nb, phi, fac, fn, 1, &out_c[c * nb]);
+    }
+  }
+  gkyl_free(jac);
+  gkyl_free(fn);
+  gkyl_free(fac);
+  gkyl_free(ones);
+  gkyl_free(jc);
+  gkyl_free(phi);
+}
+
+void
+gkyl_dg_geom_divide_jac(
+  const struct gkyl_dg_geom *dgg, const struct gkyl_basis *basis, const struct gkyl_range *range,
+  int num_comp, const struct gkyl_array *in, struct gkyl_array *out
+)
+{
+  dg_geom_scale_jac(dgg, basis, range, num_comp, -1, in, out);
+}
+
+void
+gkyl_dg_geom_rescale_jac(
+  const struct gkyl_dg_geom *dgg, const struct gkyl_basis *basis, const struct gkyl_range *range,
+  int num_comp, const struct gkyl_array *in, struct gkyl_array *out
+)
+{
+  dg_geom_scale_jac(dgg, basis, range, num_comp, 1, in, out);
+}
+
 struct gkyl_dg_geom *
 gkyl_dg_geom_acquire(const struct gkyl_dg_geom *dgg)
 {

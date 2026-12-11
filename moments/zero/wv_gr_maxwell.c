@@ -34,7 +34,7 @@ gr_maxwell_set_face_geom(
     container_of((struct gkyl_wv_eqn *)eqn, struct wv_gr_maxwell, eqn);
   // The area of the face is taken as 1 (grid without a map).
   gkyl_maxwell_frame_face_init(
-    gr_maxwell->e_fact, gr_maxwell->b_fact, geom->norm[dir], geom->tau1[dir], geom->tau2[dir],
+    gr_maxwell->e_fact, gr_maxwell->b_fact, 1.0, geom->norm[dir], geom->tau1[dir], geom->tau2[dir],
     geom->lenr[dir], geom->shift[dir], &gr_maxwell->face
   );
 }
@@ -263,7 +263,7 @@ gkyl_wv_gr_maxwell_inew(const struct gkyl_wv_gr_maxwell_inp *inp)
   const double norm[3] = {1.0, 0.0, 0.0}, tau1[3] = {0.0, 1.0, 0.0}, tau2[3] = {0.0, 0.0, 1.0};
   const double shift[3] = {0.0, 0.0, 0.0};
   gkyl_maxwell_frame_face_init(
-    inp->e_fact, inp->b_fact, norm, tau1, tau2, 1.0, shift, &gr_maxwell->face
+    inp->e_fact, inp->b_fact, 1.0, norm, tau1, tau2, 1.0, shift, &gr_maxwell->face
   );
 
   gr_maxwell->eqn.type = GKYL_EQN_GR_MAXWELL;

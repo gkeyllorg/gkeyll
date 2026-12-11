@@ -3147,6 +3147,7 @@ struct vlasov_app_lw {
   bool has_mapc2p_pos_func[GKYL_MAX_CDIM]; // Is there a (per-direction) configuration-space mapping?
   struct lua_func_ctx
     mapc2p_pos_func_ctx[GKYL_MAX_CDIM]; // Lua registry reference to configuration-space mapping.
+  struct lua_func_ctx mapc2p_ctx; // Function context for mapc2p.
 
   double t_start, t_end; // Start and end times of simulation.
   int num_frames; // Number of data frames to write.
@@ -4195,6 +4196,20 @@ vm_app_new(lua_State *L)
       }
       lua_pop(L, 1);
     }
+  }
+
+  // mapc2p function.
+  vm.c2p_ctx = 0;
+  vm.mapc2p = 0;
+  if (glua_tbl_get_func(L, "mapc2p")) {
+    app_lw->mapc2p_ctx = (struct lua_func_ctx){
+      .func_ref = luaL_ref(L, LUA_REGISTRYINDEX),
+      .ndim = cdim,
+      .nret = cdim,
+      .L = L,
+    };
+    vm.mapc2p = gkyl_lw_eval_cb;
+    vm.c2p_ctx = &app_lw->mapc2p_ctx;
   }
 
   vm.cfl_frac = glua_tbl_get_number(L, "cflFrac", 0.95);

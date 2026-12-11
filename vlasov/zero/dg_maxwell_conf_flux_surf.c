@@ -36,18 +36,22 @@ maxwell_conf_flux_surf_num_surf_basis(const struct gkyl_basis *conf_basis)
 struct gkyl_array *
 maxwell_conf_flux_surf_faces_new(const struct gkyl_dg_maxwell_conf_flux_surf_inp *inp)
 {
-  const struct gkyl_array *frames = inp->records->face;
-  int num_rec = inp->conf_basis->ndim * inp->records->num_face_rec;
+  const struct gkyl_dg_metric_records *rec = inp->records;
+  const struct gkyl_array *frames = rec->face;
+  int num_rec = inp->conf_basis->ndim * rec->num_face_rec;
   size_t esz = num_rec * sizeof(struct gkyl_maxwell_frame_face);
   if (inp->use_gpu) {
     struct gkyl_array *faces = gkyl_array_cu_dev_new(GKYL_USER, esz, frames->size);
-    maxwell_conf_flux_surf_prepare_faces_cu(inp->chi, inp->gamma, num_rec, frames, faces);
+    maxwell_conf_flux_surf_prepare_faces_cu(inp->chi, inp->gamma, rec, faces);
     return faces;
   }
   struct gkyl_array *faces = gkyl_array_new(GKYL_USER, esz, frames->size);
   for (long loc = 0; loc < frames->size; ++loc) {
     for (int r = 0; r < num_rec; ++r) {
-      maxwell_conf_flux_surf_prepare_face(inp->chi, inp->gamma, frames, faces, loc, r);
+      maxwell_conf_flux_surf_prepare_face(
+        inp->chi, inp->gamma, frames, rec->face_map, rec->num_face_rec, rec->map_stride,
+        rec->num_face_map_rec, faces, loc, r
+      );
     }
   }
   return faces;
@@ -94,12 +98,20 @@ maxwell_conf_flux_surf_setup(
   assert(inp->records->cdim == cdim);
   up->stride = inp->records->stride;
   up->num_face_rec = inp->records->num_face_rec;
+  up->map_stride = inp->records->map_stride;
+  up->num_face_map_rec = inp->records->num_face_map_rec;
 
   bool has_open = false;
   up->has_pole = false;
   up->num_relax = 0;
+  // Signs of the components of the reflection of a wall in the frame of the face, [D^(n), D^(1),
+  // D^(2), B^(n), B^(1), B^(2), phi, psi]: those of the mirror image of the ghost-cell walls
+  // (gkyl_bc_basic).
+  const double pec_sign[8] = {1.0, -1.0, -1.0, -1.0, 1.0, 1.0, -1.0, 1.0};
+  const double sym_sign[8] = {-1.0, 1.0, 1.0, 1.0, -1.0, -1.0, -1.0, 1.0};
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     up->pole[e] = false;
+    up->wall[e] = false;
   }
   for (int e = 0; e < 2 * cdim; ++e) {
     int dir = e % cdim;
@@ -107,9 +119,12 @@ maxwell_conf_flux_surf_setup(
     up->bc_flux[e] = bc != GKYL_DG_MAXWELL_FLUX_BC_NONE;
     up->pole[e] = bc == GKYL_DG_MAXWELL_FLUX_BC_THETA_POLE;
     up->has_pole = up->has_pole || up->pole[e];
+    bool is_pec = bc == GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL;
+    up->wall[e] = is_pec || bc == GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL;
     for (int c = 0; c < 8; ++c) {
       up->ext_mirror[e][c] = 0.0;
       up->ext_held[e][c] = 0.0;
+      up->wall_sign[e][c] = is_pec ? pec_sign[c] : sym_sign[c];
     }
     if (bc == GKYL_DG_MAXWELL_FLUX_BC_OPEN_RELAX) {
       int r = up->num_relax;
@@ -191,6 +206,7 @@ gkyl_dg_maxwell_conf_flux_surf_inew(const struct gkyl_dg_maxwell_conf_flux_surf_
   maxwell_conf_flux_surf_set_kernels(up, inp->conf_basis->b_type, inp->conf_basis->poly_order);
 
   up->face = maxwell_conf_flux_surf_faces_new(inp);
+  up->face_map = gkyl_array_acquire(inp->records->face_map);
   up->jacob_pos = gkyl_array_acquire(inp->jacob_pos);
   up->held = inp->held ? gkyl_array_acquire(inp->held) : 0;
 
@@ -242,8 +258,9 @@ gkyl_dg_maxwell_conf_flux_surf_advance(
         long loc_l = gkyl_range_idx(conf_range, idx_l);
         rate_c[dir] = up->flux_surf[dir](
           &up->params, up->dx, gkyl_array_cfetch(up->jacob_pos, loc_l), jacob_c,
-          maxwell_conf_flux_surf_faces(up, dir, loc), up->stride, gkyl_array_cfetch(em, loc_l),
-          em_c, &flux_c[dir * num_comp_dir]
+          maxwell_conf_flux_surf_faces(up, dir, loc), up->stride,
+          maxwell_conf_flux_surf_face_map(up, dir, loc), up->map_stride,
+          gkyl_array_cfetch(em, loc_l), em_c, &flux_c[dir * num_comp_dir]
         );
       }
 
@@ -262,7 +279,8 @@ gkyl_dg_maxwell_conf_flux_surf_advance(
         } else {
           rate_r[dir] = up->flux_surf[dir](
             &up->params, up->dx, jacob_c, gkyl_array_cfetch(up->jacob_pos, loc_r),
-            maxwell_conf_flux_surf_faces(up, dir, loc_r), up->stride, em_c,
+            maxwell_conf_flux_surf_faces(up, dir, loc_r), up->stride,
+            maxwell_conf_flux_surf_face_map(up, dir, loc_r), up->map_stride, em_c,
             gkyl_array_cfetch(em, loc_r), &flux_r[dir * num_comp_dir]
           );
         }
@@ -317,6 +335,7 @@ void
 gkyl_dg_maxwell_conf_flux_surf_release(struct gkyl_dg_maxwell_conf_flux_surf *up)
 {
   gkyl_array_release(up->face);
+  gkyl_array_release(up->face_map);
   gkyl_array_release(up->jacob_pos);
   if (up->held) {
     gkyl_array_release(up->held);
@@ -339,7 +358,7 @@ gkyl_dg_maxwell_conf_flux_surf_release(struct gkyl_dg_maxwell_conf_flux_surf *up
 
 void
 maxwell_conf_flux_surf_prepare_faces_cu(
-  double e_fact, double b_fact, int num_rec, const struct gkyl_array *frames,
+  double e_fact, double b_fact, const struct gkyl_dg_metric_records *records,
   struct gkyl_array *faces
 )
 {

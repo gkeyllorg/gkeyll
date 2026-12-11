@@ -26,10 +26,14 @@ static const struct gkyl_gr_node_metric dg_metric_records_flat = {
   .sqrt_det = 1.0,
 };
 
-// Terms of the map at a volume node of a grid without a map.
+// Terms of the map at a volume node and at a surface node of a grid without a map.
 static const struct gkyl_dg_map_vol dg_metric_records_unmapped_vol = {
   .jac_dual = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}},
   .rjac = 1.0,
+};
+static const struct gkyl_dg_map_face dg_metric_records_unmapped_face = {
+  .rjac = {1.0, 1.0},
+  .area = 1.0,
 };
 
 // Host array of the values at the surface nodes of the faces of direction dir.
@@ -199,6 +203,7 @@ dg_metric_records_mapped(
         fmap[d * nsn + s].rjac[1] = rjac;
         fmap[d * nsn + s].rjac[0] = has_lower ? 1.0 / dg_metric_records_dot(nb, jac_l, phi_up) :
                                                 rjac;
+        fmap[d * nsn + s].area = sg[s].area_elem;
       }
     }
 
@@ -236,7 +241,8 @@ dg_metric_records_to_dev(struct gkyl_array *arr_ho, bool use_gpu)
 }
 
 // Records of the grid without a map: uniform, or from the node arrays of the input, in every cell
-// of range.
+// of range; the terms of the map are those of one element (unit reciprocals of the Jacobian and
+// areas, and J e^a_i the identity).
 static void
 dg_metric_records_unmapped(
   const struct gkyl_dg_metric_records_inp *inp, const struct gkyl_range *range, bool is_uniform,
@@ -245,18 +251,12 @@ dg_metric_records_unmapped(
 )
 {
   int cdim = inp->conf_basis->ndim;
-  // Unit reciprocals of the Jacobian, and J e^a_i the identity.
-  int num_face_rec = is_uniform ? 1 : nsn, num_vol_rec = is_uniform ? 1 : nvn;
-  for (long e = 0; e < face_map_ho->size; ++e) {
-    struct gkyl_dg_map_face *fmap = gkyl_array_fetch(face_map_ho, e);
-    for (int r = 0; r < cdim * num_face_rec; ++r) {
-      fmap[r] = (struct gkyl_dg_map_face){.rjac = {1.0, 1.0}};
-    }
-    struct gkyl_dg_map_vol *vmap = gkyl_array_fetch(vol_map_ho, e);
-    for (int r = 0; r < num_vol_rec; ++r) {
-      vmap[r] = dg_metric_records_unmapped_vol;
-    }
+  struct gkyl_dg_map_face *fmap = gkyl_array_fetch(face_map_ho, 0);
+  for (int d = 0; d < cdim; ++d) {
+    fmap[d] = dg_metric_records_unmapped_face;
   }
+  struct gkyl_dg_map_vol *vmap = gkyl_array_fetch(vol_map_ho, 0);
+  *vmap = dg_metric_records_unmapped_vol;
 
   // Triples of the faces in the Cartesian chart, as the finite-volume solvers build them.
   struct gkyl_range wg_range = *range;
@@ -348,16 +348,21 @@ gkyl_dg_metric_records_new(const struct gkyl_dg_metric_records_inp *inp)
   rec->num_face_rec = is_uniform ? 1 : rec->num_surf_nodes;
   rec->num_vol_rec = is_uniform ? 1 : rec->num_vol_nodes;
   long num_elem = is_uniform ? 1 : inp->range->volume;
+  rec->map_stride = is_mapped ? 1 : 0;
+  rec->num_face_map_rec = is_mapped ? rec->num_surf_nodes : 1;
+  rec->num_vol_map_rec = is_mapped ? rec->num_vol_nodes : 1;
+  long num_map_elem = is_mapped ? inp->range->volume : 1;
 
   struct gkyl_array *face_ho = gkyl_array_new(
     GKYL_USER, cdim * rec->num_face_rec * sizeof(struct gkyl_gr_face_frame), num_elem
   );
   struct gkyl_array *vol_ho =
     gkyl_array_new(GKYL_USER, rec->num_vol_rec * sizeof(struct gkyl_gr_node_metric), num_elem);
-  struct gkyl_array *face_map_ho =
-    gkyl_array_new(GKYL_USER, cdim * rec->num_face_rec * sizeof(struct gkyl_dg_map_face), num_elem);
+  struct gkyl_array *face_map_ho = gkyl_array_new(
+    GKYL_USER, cdim * rec->num_face_map_rec * sizeof(struct gkyl_dg_map_face), num_map_elem
+  );
   struct gkyl_array *vol_map_ho =
-    gkyl_array_new(GKYL_USER, rec->num_vol_rec * sizeof(struct gkyl_dg_map_vol), num_elem);
+    gkyl_array_new(GKYL_USER, rec->num_vol_map_rec * sizeof(struct gkyl_dg_map_vol), num_map_elem);
 
   if (is_mapped) {
     dg_metric_records_mapped(

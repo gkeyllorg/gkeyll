@@ -53,10 +53,13 @@ gkyl_dg_maxwell_cu_dev_inew(const struct gkyl_dg_maxwell_inp *inp)
   struct gkyl_array *conf_flux_surf = gkyl_array_acquire(inp->conf_flux_surf);
   maxwell->conf_flux_surf = conf_flux_surf->on_dev;
 
-  // Records of the geometry (device arrays): the metric at the volume nodes.
+  // Records of the geometry (device arrays): the metric and the terms of the map at the volume
+  // nodes.
   maxwell->records = gkyl_dg_metric_records_acquire(inp->records);
   maxwell->metric_vol = inp->records->vol->on_dev;
   maxwell->metric_stride = inp->records->stride;
+  maxwell->vol_map = inp->records->vol_map->on_dev;
+  maxwell->map_stride = inp->records->map_stride;
 
   // copy the host struct to device struct
   struct dg_maxwell *maxwell_cu = (struct dg_maxwell *)gkyl_cu_malloc(sizeof(struct dg_maxwell));
@@ -71,6 +74,7 @@ gkyl_dg_maxwell_cu_dev_inew(const struct gkyl_dg_maxwell_inp *inp)
   // Host-side equation object should store host pointers.
   maxwell->conf_flux_surf = conf_flux_surf;
   maxwell->metric_vol = inp->records->vol;
+  maxwell->vol_map = inp->records->vol_map;
 
   return &maxwell->eqn;
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <gkyl_array.h>
+#include <gkyl_basis.h>
 #include <gkyl_evalf_def.h>
 #include <gkyl_math.h>
 #include <gkyl_range.h>
@@ -230,6 +231,62 @@ gkyl_dg_geom_vol_quad_ords(const struct gkyl_dg_geom *dgg, const int *vidx)
   int ndim = dgg->vol_quad_range.ndim;
   return &dgg->vol_ords[ndim * gkyl_dg_geom_vol_quad_idx(dgg, vidx)];
 }
+
+/**
+ * Project a function of the position times the Jacobian on a basis in the cells of a range, by the
+ * Gauss-Legendre quadrature of the volume nodes of the geometry: component c of out is
+ * sum_n w_n Jc_n f_c(x_n) phi_k(eta_n), with x_n the position of node n (struct gkyl_dg_vol_geom).
+ * With f = 1 this is the projection of the Jacobian, Pi(J). Host function and host arrays.
+ *
+ * @param dgg DG geometry object (host).
+ * @param basis Basis functions (host).
+ * @param range Range of the cells: a sub-range of the range of out and of the geometry.
+ * @param tm Time at which f is evaluated.
+ * @param func Function f of the time and the position.
+ * @param ctx Context of func.
+ * @param num_ret_vals Number of components of f.
+ * @param out Output projection (num_ret_vals times the number of basis functions per cell).
+ */
+void gkyl_dg_geom_proj_jac(
+  const struct gkyl_dg_geom *dgg, const struct gkyl_basis *basis, const struct gkyl_range *range,
+  double tm, evalf_t func, void *ctx, int num_ret_vals, struct gkyl_array *out
+);
+
+/**
+ * Divide fields densitized by the Jacobian by the projection of the Jacobian Pi(J)
+ * (gkyl_dg_geom_proj_jac with f = 1), node by node: out is the projection, by the Gauss-Legendre
+ * quadrature of the volume nodes of the geometry, of the values of in at the nodes times
+ * 1/Pi(J) at the nodes. Host function and host arrays.
+ *
+ * @param dgg DG geometry object (host).
+ * @param basis Basis functions (host).
+ * @param range Range of the cells: a sub-range of the range of in, out and the geometry.
+ * @param num_comp Number of fields (each of the number of basis functions).
+ * @param in Input fields times the Jacobian.
+ * @param out Output fields.
+ */
+void gkyl_dg_geom_divide_jac(
+  const struct gkyl_dg_geom *dgg, const struct gkyl_basis *basis, const struct gkyl_range *range,
+  int num_comp, const struct gkyl_array *in, struct gkyl_array *out
+);
+
+/**
+ * Multiply fields by the projection of the Jacobian Pi(J), node by node: out is the projection,
+ * by the Gauss-Legendre quadrature of the volume nodes of the geometry, of the values of in at
+ * the nodes times Pi(J) at the nodes. With a tensor basis and as many nodes per direction as basis
+ * functions it inverts gkyl_dg_geom_divide_jac to round-off. Host function and host arrays.
+ *
+ * @param dgg DG geometry object (host).
+ * @param basis Basis functions (host).
+ * @param range Range of the cells: a sub-range of the range of in, out and the geometry.
+ * @param num_comp Number of fields (each of the number of basis functions).
+ * @param in Input fields.
+ * @param out Output fields times the Jacobian.
+ */
+void gkyl_dg_geom_rescale_jac(
+  const struct gkyl_dg_geom *dgg, const struct gkyl_basis *basis, const struct gkyl_range *range,
+  int num_comp, const struct gkyl_array *in, struct gkyl_array *out
+);
 
 /**
  * Release geometry object.

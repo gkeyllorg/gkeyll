@@ -65,6 +65,78 @@ vm_field_bc_is_open(enum gkyl_field_bc_type bc)
 }
 
 // initialize field object
+// The Maxwell field on the grid mapped by mapc2p: the standard field (E_B) without species, with
+// perfect electrical conductor or symmetry walls or absorbing edges on the edges that are not
+// periodic. A periodic direction needs a map that repeats up to a translation over the period:
+// the geometry of the ghost cells is that of the map beyond the domain.
+static void
+vm_field_check_mapped(
+  const struct gkyl_vm *vm, const struct gkyl_vlasov_app *app, const struct vm_field *f
+)
+{
+  if (f->field_id != GKYL_FIELD_E_B) {
+    gkyl_exit("vm_field: the mapping mapc2p takes the standard Maxwell field (E_B).");
+  }
+  if (vm->num_species > 0) {
+    gkyl_exit("vm_field: the mapping mapc2p takes the Maxwell field without species.");
+  }
+  if (!app->pos_map->is_identity) {
+    gkyl_exit("vm_field: the mapping mapc2p does not take a position map.");
+  }
+  if (f->info.limit_em || f->info.ext_em || f->info.app_current || f->info.sigma ||
+      f->info.use_ghost_current) {
+    gkyl_exit("vm_field: the mapping mapc2p does not take the limiter of the fields (limit_em), "
+              "external fields, applied currents, a resistive layer or ghost currents.");
+  }
+  int cdim = app->cdim;
+  for (int d = 0; d < cdim; ++d) {
+    const enum gkyl_field_bc_type *bc = d == 0 ? f->info.bcx : (d == 1 ? f->info.bcy : f->info.bcz);
+    bool is_periodic = false;
+    for (int i = 0; i < app->num_periodic_dir; ++i) {
+      is_periodic = is_periodic || app->periodic_dirs[i] == d;
+    }
+    for (int e = 0; e < 2; ++e) {
+      bool is_wall = bc[e] == GKYL_FIELD_PEC_WALL || bc[e] == GKYL_FIELD_SYM_WALL;
+      if (!is_periodic && !is_wall && bc[e] != GKYL_FIELD_ABSORB) {
+        gkyl_exit("vm_field: with the mapping mapc2p the edges that are not periodic take "
+                  "GKYL_FIELD_PEC_WALL, GKYL_FIELD_SYM_WALL or GKYL_FIELD_ABSORB.");
+      }
+    }
+    if (!is_periodic) {
+      continue;
+    }
+    // The translation of the map over the period, at the cell centers of the local range.
+    double len = app->grid.upper[d] - app->grid.lower[d];
+    double delta0[3] = {0.0}, x0[3] = {0.0}, scale = 0.0, err = 0.0;
+    bool is_first = true;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &app->local);
+    while (gkyl_range_iter_next(&iter)) {
+      double xc[3] = {0.0}, xc_per[3] = {0.0}, xp[3] = {0.0}, xp_per[3] = {0.0};
+      gkyl_rect_grid_cell_center(&app->grid, iter.idx, xc);
+      for (int k = 0; k < cdim; ++k) {
+        xc_per[k] = xc[k] + (k == d ? len : 0.0);
+      }
+      app->mapc2p(0.0, xc, xp, app->c2p_ctx);
+      app->mapc2p(0.0, xc_per, xp_per, app->c2p_ctx);
+      for (int k = 0; k < cdim; ++k) {
+        double delta = xp_per[k] - xp[k];
+        if (is_first) {
+          delta0[k] = delta;
+          x0[k] = xp[k];
+        }
+        scale = fmax(scale, fmax(fabs(delta0[k]), fabs(xp[k] - x0[k])));
+        err = fmax(err, fabs(delta - delta0[k]));
+      }
+      is_first = false;
+    }
+    if (err > 1.0e-10 * scale) {
+      gkyl_exit("vm_field: with the mapping mapc2p a periodic direction needs a map that repeats "
+                "up to a translation over the period.");
+    }
+  }
+}
+
 struct vm_field *
 vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
 {
@@ -94,13 +166,14 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
   // path uses the same em_no_J array (un-weighted by det_h instead).
   f->weight_by_pos_jacob = (f->field_id == GKYL_FIELD_E_B) &&
                            (!app->pos_map->is_identity || f->has_bvar);
+  f->is_mapped = app->has_mapc2p;
   if (f->field_id == GKYL_FIELD_GR_D_B) {
     // Geometry of GR-Maxwell, owned by the app.
     f->geom = app->vm_geom;
     f->em_no_J = mkarr(app->use_gpu, 8 * app->basis.num_basis, app->local_ext.volume);
     f->em_no_J_host = app->use_gpu ? mkarr(false, f->em_no_J->ncomp, f->em_no_J->size) :
                                      gkyl_array_acquire(f->em_no_J);
-  } else if (f->weight_by_pos_jacob) {
+  } else if (f->weight_by_pos_jacob || f->is_mapped) {
     f->em_no_J = mkarr(app->use_gpu, 8 * app->basis.num_basis, app->local_ext.volume);
     f->em_no_J_host = app->use_gpu ? mkarr(false, f->em_no_J->ncomp, f->em_no_J->size) :
                                      gkyl_array_acquire(f->em_no_J);
@@ -263,11 +336,17 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
 
   struct gkyl_dg_eqn *eqn;
 
-  // The Maxwell solve reads the geometry of a chart and a spacetime at its nodes; a mapping of
-  // the configuration space (gkyl_vm.mapc2p) is not one of them.
-  if (app->has_mapc2p) {
-    gkyl_exit("vm_field: the Maxwell field does not take the mapping mapc2p of the configuration "
-              "space; use a position map.");
+  // The geometry of the grid mapped by mapc2p at the Gauss-Legendre nodes of the solve.
+  f->dg_geom = 0;
+  if (f->is_mapped) {
+    vm_field_check_mapped(vm, app, f);
+    f->dg_geom = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
+      .grid = &app->grid,
+      .range = &app->local_ext,
+      .nquad = app->poly_order + 1,
+      .mapc2p = app->mapc2p,
+      .ctx = app->c2p_ctx,
+    });
   }
   // The Maxwell kernels, Newtonian and GR, exist for polyOrder = 1 to 3 in 1x and 2x, and
   // polyOrder = 1 and 2 in 3x.
@@ -275,8 +354,8 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     gkyl_exit("vm_field: the Maxwell field needs polyOrder = 1 to 3 in 1x and 2x, and polyOrder = 1 "
               "or 2 in 3x.");
   }
-  // Records of the geometry at the nodes: from the GR geometry, or the Minkowski spacetime in the
-  // Cartesian chart.
+  // Records of the geometry at the nodes: from the GR geometry, the geometry of the mapped grid, or
+  // the Minkowski spacetime in the Cartesian chart.
   bool is_gr = f->field_id == GKYL_FIELD_GR_D_B;
   f->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
     .grid = &app->grid,
@@ -287,6 +366,7 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     .h_ij = is_gr ? app->vm_geom->h_ij_init : 0,
     .h_ij_inv = is_gr ? app->vm_geom->h_ij_inv_init : 0,
     .det_h = is_gr ? app->vm_geom->det_h_init : 0,
+    .dg_geom = f->dg_geom,
     .use_gpu = app->use_gpu,
   });
 
@@ -344,6 +424,14 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
         }
         flux_bc = GKYL_DG_MAXWELL_FLUX_BC_OPEN_RELAX;
         has_open = true;
+      }
+      // On the mapped grid the walls are flux boundary conditions, the reflection in the frame of
+      // each node of the face (the ghost cells reflect across faces along the Cartesian axes).
+      if (!is_periodic && f->is_mapped && bc[e] == GKYL_FIELD_PEC_WALL) {
+        flux_bc = GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL;
+      }
+      if (!is_periodic && f->is_mapped && bc[e] == GKYL_FIELD_SYM_WALL) {
+        flux_bc = GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL;
       }
       if (!is_periodic && bc[e] == GKYL_FIELD_THETA_POLE && is_gr) {
         // The reflection across the pole flips the theta components, the second ones.
@@ -674,26 +762,36 @@ vm_field_apply_ic(
   }
 
   int poly_order = app->poly_order;
-  // Project the (physical-space) EM field IC on the physical coordinates of the
-  // (possibly mapped) conf mesh via the position-map c2p (identity => no effect).
-  gkyl_proj_on_basis *proj = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
-    .grid = &app->grid,
-    .basis = &app->basis,
-    .qtype = GKYL_GAUSS_QUAD,
-    .num_quad = poly_order + 1,
-    .num_ret_vals = 8,
-    .eval = field->info.init,
-    .ctx = field->info.ctx,
-    .c2p_func = vm_pos_c2p,
-    .c2p_func_ctx = app->pos_map,
-  });
+  if (field->is_mapped) {
+    // On the grid mapped by mapc2p: the fields of the init function at the positions of the
+    // nodes, in the Cartesian components of the physical space, projected with the Jacobian of
+    // the map (extended range, as below).
+    gkyl_dg_geom_proj_jac(
+      field->dg_geom, &app->basis, &app->local_ext, t0, field->info.init, field->info.ctx, 8,
+      field->em_host
+    );
+  } else {
+    // Project the (physical-space) EM field IC on the physical coordinates of the
+    // (possibly mapped) conf mesh via the position-map c2p (identity => no effect).
+    gkyl_proj_on_basis *proj = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
+      .grid = &app->grid,
+      .basis = &app->basis,
+      .qtype = GKYL_GAUSS_QUAD,
+      .num_quad = poly_order + 1,
+      .num_ret_vals = 8,
+      .eval = field->info.init,
+      .ctx = field->info.ctx,
+      .c2p_func = vm_pos_c2p,
+      .c2p_func_ctx = app->pos_map,
+    });
 
-  // run updater; need to project onto extended range for ease of handling
-  // subsequent operations over extended range such as magnetic field unit vector computation
-  // This is needed to fill the corner cells as the corner cells may not be filled by
-  // boundary conditions and we cannot divide by 0 anywhere or the weak divisions will fail
-  gkyl_proj_on_basis_advance(proj, t0, &app->local_ext, field->em_host);
-  gkyl_proj_on_basis_release(proj);
+    // run updater; need to project onto extended range for ease of handling
+    // subsequent operations over extended range such as magnetic field unit vector computation
+    // This is needed to fill the corner cells as the corner cells may not be filled by
+    // boundary conditions and we cannot divide by 0 anywhere or the weak divisions will fail
+    gkyl_proj_on_basis_advance(proj, t0, &app->local_ext, field->em_host);
+    gkyl_proj_on_basis_release(proj);
+  }
 
   if (field->field_id == GKYL_FIELD_GR_D_B) {
     // The input function is specified in primitive variables. Preserve that in em_no_J
@@ -1238,11 +1336,32 @@ vm_field_write(gkyl_vlasov_app *app, double tm, int frame, const struct gkyl_arr
       app->field->em_no_J_host
     );
     field_to_write = app->field->em_no_J_host;
+  } else if (app->field->is_mapped) {
+    // Write the fields in the Cartesian components of the physical space: the evolved fields
+    // divided by the projection of the Jacobian of the map at the nodes.
+    if (app->use_gpu) {
+      gkyl_array_copy(app->field->em_host, app->field->em);
+    }
+    gkyl_dg_geom_divide_jac(
+      app->field->dg_geom, &app->basis, &app->local, 8, app->field->em_host,
+      app->field->em_no_J_host
+    );
+    field_to_write = app->field->em_no_J_host;
   } else if (app->use_gpu) {
     // Copy data from device to host before writing it out.
     gkyl_array_copy(app->field->em_host, app->field->em);
   }
   gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, field_to_write, fileNm);
+
+  if (app->field->is_mapped) {
+    // The evolved fields of the frame, read by a restart: with the Serendipity basis above
+    // p = 1 the division by the projection of the Jacobian of the map has no inverse.
+    cstr fileNm_restart = cstr_from_fmt("%s-field_restart_%d.gkyl", app->name, frame);
+    gkyl_comm_array_write(
+      app->comm, &app->grid, &app->local, mt, app->field->em_host, fileNm_restart.str
+    );
+    cstr_drop(&fileNm_restart);
+  }
 
   if (app->field->has_ext_em) {
     // Only write out external fields at t=0 or if they are time-dependent.
@@ -1290,8 +1409,28 @@ vm_field_calc_energy(
 {
   struct timespec wst = gkyl_wall_clock();
 
-  for (int i = 0; i < 6; ++i) {
-    gkyl_dg_calc_l2_range(&app->basis, i, field->em_energy, i, field->em, app->local);
+  if (field->is_mapped) {
+    // On the grid mapped by mapc2p the integrals of E_i^2 and B_i^2 over the physical volume are
+    // those of the evolved fields (times the Jacobian of the map) times the fields divided by the
+    // projection of the Jacobian at the nodes, over the computational volume.
+    if (app->use_gpu) {
+      gkyl_array_copy(field->em_host, field->em);
+    }
+    gkyl_dg_geom_divide_jac(
+      field->dg_geom, &app->basis, &app->local, 8, field->em_host, field->em_no_J_host
+    );
+    if (app->use_gpu) {
+      gkyl_array_copy(field->em_no_J, field->em_no_J_host);
+    }
+    for (int i = 0; i < 6; ++i) {
+      gkyl_dg_calc_prod_op_range(
+        app->basis, i, field->em_energy, i, field->em_no_J, i, field->em, app->local
+      );
+    }
+  } else {
+    for (int i = 0; i < 6; ++i) {
+      gkyl_dg_calc_l2_range(&app->basis, i, field->em_energy, i, field->em, app->local);
+    }
   }
   gkyl_array_scale_range(field->em_energy, app->grid.cellVolume, &app->local);
   // The field stores J*E, J*B, so the L2 carries J^2 while the (computational)
@@ -1393,6 +1532,14 @@ vm_field_from_file(gkyl_vlasov_app *app, struct vm_field *field, const char *fna
         gkyl_vlasov_position_map_rescale_jacobpos_conf(
           app->pos_map, &app->local, field->em_no_J, field->em
         );
+      } else if (field->is_mapped) {
+        // The evolved fields of the frame, from the restart file written with it.
+        cstr fileNm_restart = cstr_from_fmt("%s-field_restart_%d.gkyl", app->name, rstat.frame);
+        rstat.io_status = gkyl_comm_array_read(
+          app->comm, &app->grid, &app->local, field->em_host, fileNm_restart.str
+        );
+        cstr_drop(&fileNm_restart);
+        gkyl_array_copy(field->em, field->em_host);
       }
 
       vm_field_apply_bc(app, field, field->em);
@@ -1423,9 +1570,12 @@ vm_field_release(const gkyl_vlasov_app *app, struct vm_field *f)
   gkyl_array_release(f->em);
   gkyl_array_release(f->em1);
   gkyl_array_release(f->emnew);
-  if (f->weight_by_pos_jacob) {
+  if (f->weight_by_pos_jacob || f->is_mapped) {
     gkyl_array_release(f->em_no_J);
     gkyl_array_release(f->em_no_J_host);
+  }
+  if (f->dg_geom) {
+    gkyl_dg_geom_release(f->dg_geom);
   }
   if (f->field_id == GKYL_FIELD_GR_D_B) {
     gkyl_array_release(f->em_no_J);

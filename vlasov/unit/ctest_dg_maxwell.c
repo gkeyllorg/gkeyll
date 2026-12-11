@@ -4,6 +4,7 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_geom.h>
 #include <gkyl_dg_maxwell.h>
 #include <gkyl_dg_maxwell_conf_flux_surf.h>
 #include <gkyl_dg_maxwell_priv.h>
@@ -321,6 +322,185 @@ test_dg_maxwell_energy_3x()
   test_dg_maxwell_energy_all(3, 2, true);
 }
 
+// Non-orthogonal sinusoidal maps of [0, 1]^cdim that repeat up to a translation over the unit
+// period of each coordinate.
+static void
+wavy1_map(double t, const double *xc, double *xp, void *ctx)
+{
+  xp[0] = xc[0] + 0.05 * sin(2 * M_PI * xc[0]);
+}
+
+static void
+wavy2_map(double t, const double *xc, double *xp, void *ctx)
+{
+  double u = xc[0], v = xc[1], a = 0.05;
+  xp[0] = u + a * sin(2 * M_PI * u) * sin(2 * M_PI * v);
+  xp[1] = v - a * sin(2 * M_PI * u) * sin(4 * M_PI * v);
+}
+
+static void
+wavy3_map(double t, const double *xc, double *xp, void *ctx)
+{
+  double u = xc[0], v = xc[1], w = xc[2], a = 0.03;
+  double su = sin(2 * M_PI * u), sv = sin(2 * M_PI * v), sw = sin(2 * M_PI * w);
+  xp[0] = u + a * su * sv * sw;
+  xp[1] = v + a * su * sin(4 * M_PI * v) * sw;
+  xp[2] = w + a * su * sv * sin(4 * M_PI * w);
+}
+
+// The uniform field of the eight components in ctx.
+static void
+uniform_field(double t, const double *xn, double *fout, void *ctx)
+{
+  const double *q = ctx;
+  for (int i = 0; i < 8; ++i) {
+    fout[i] = q[i];
+  }
+}
+
+// A uniform field on a grid mapped by a periodic map, every direction periodic: with the geometry
+// of the map at the nodes (gkyl_dg_geom and the records) and the evolved field the projection of
+// the field times the Jacobian of the map (gkyl_dg_geom_proj_jac, the ghost cells included), the
+// face fluxes and the volume term cancel in every cell to round-off, with the Roe and Lax fluxes.
+static void
+test_dg_maxwell_mapped_uniform(
+  int cdim, int poly_order, bool use_tensor, enum gkyl_maxwell_frame_rp rp_type
+)
+{
+  struct gkyl_basis basis;
+  if (use_tensor) {
+    gkyl_cart_modal_tensor(&basis, cdim, poly_order);
+  } else {
+    gkyl_cart_modal_serendip(&basis, cdim, poly_order);
+  }
+  int num_basis = basis.num_basis;
+
+  double lower[] = {0.0, 0.0, 0.0}, upper[] = {1.0, 1.0, 1.0};
+  int cells[] = {6, 5, 4}, ghost[] = {1, 1, 1};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
+  struct gkyl_range crange, crange_ext;
+  gkyl_create_grid_ranges(&grid, ghost, &crange_ext, &crange);
+  struct gkyl_vlasov_position_map_inp inp_pmap[GKYL_MAX_CDIM] = {0};
+  struct gkyl_vlasov_position_map *pos_map =
+    gkyl_vlasov_position_map_new(&grid, &crange, &crange_ext, &basis, inp_pmap, false);
+
+  struct gkyl_dg_geom *dg_geom = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
+    .grid = &grid,
+    .range = &crange_ext,
+    .nquad = poly_order + 1,
+    .mapc2p = cdim == 1 ? wavy1_map : (cdim == 2 ? wavy2_map : wavy3_map),
+  });
+  struct gkyl_dg_metric_records *records =
+    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+      .grid = &grid,
+      .conf_basis = &basis,
+      .range = &crange_ext,
+      .dg_geom = dg_geom,
+    });
+
+  double light_speed = 1.5, chi = 0.75, gamma = 1.25;
+  struct gkyl_array *conf_flux_surf =
+    gkyl_array_new(GKYL_DOUBLE, gkyl_dg_maxwell_conf_flux_surf_num_comp(&basis), crange_ext.volume);
+  struct gkyl_dg_maxwell_conf_flux_surf_inp inp_flux = {
+    .conf_grid = &grid,
+    .conf_basis = &basis,
+    .conf_range = &crange,
+    .records = records,
+    .jacob_pos = pos_map->jacob_pos,
+    .rp_type = rp_type,
+    .tau = 1.0,
+    .c = light_speed,
+    .chi = chi,
+    .gamma = gamma,
+    .use_gpu = false,
+  };
+  struct gkyl_dg_maxwell_conf_flux_surf *calc_flux = gkyl_dg_maxwell_conf_flux_surf_inew(&inp_flux);
+  struct gkyl_dg_eqn *eqn = gkyl_dg_maxwell_inew(&(struct gkyl_dg_maxwell_inp){
+    .cbasis = &basis,
+    .crange = &crange,
+    .jacob_pos = pos_map->jacob_pos,
+    .conf_flux_surf = conf_flux_surf,
+    .records = records,
+    .lightSpeed = light_speed,
+    .field_id = GKYL_FIELD_E_B,
+    .elcErrorSpeedFactor = chi,
+    .mgnErrorSpeedFactor = gamma,
+    .use_gpu = false,
+  });
+  int up_dirs[GKYL_MAX_DIM] = {0, 1, 2}, zero_flux_flags[2 * GKYL_MAX_DIM] = {0};
+  struct gkyl_hyper_dg *slvr =
+    gkyl_hyper_dg_new(&grid, &basis, eqn, cdim, up_dirs, zero_flux_flags, 1, false);
+
+  struct gkyl_array *em = gkyl_array_new(GKYL_DOUBLE, 8 * num_basis, crange_ext.volume);
+  struct gkyl_array *rhs = gkyl_array_new(GKYL_DOUBLE, 8 * num_basis, crange_ext.volume);
+  struct gkyl_array *cflrate = gkyl_array_new(GKYL_DOUBLE, 1, crange_ext.volume);
+  struct gkyl_array *rate_surf = gkyl_array_new(GKYL_DOUBLE, cdim, crange_ext.volume);
+
+  double q0[8] = {0.7, -0.4, 0.25, 0.3, 0.55, -0.6, 0.2, -0.35};
+  gkyl_dg_geom_proj_jac(dg_geom, &basis, &crange_ext, 0.0, uniform_field, q0, 8, em);
+
+  gkyl_array_clear(rhs, 0.0);
+  gkyl_array_clear(cflrate, 0.0);
+  gkyl_dg_maxwell_conf_flux_surf_advance(calc_flux, &crange, em, rate_surf, cflrate, conf_flux_surf);
+  gkyl_hyper_dg_advance(slvr, &crange, em, cflrate, rhs);
+
+  // Each term of the right side is of the size of the largest speed times the largest flux of the
+  // field (c^2 B in the flux of E) over the cell length.
+  double q_max = 0.0, dx_min = grid.dx[0];
+  for (int i = 0; i < 8; ++i) {
+    q_max = fmax(q_max, fabs(q0[i]));
+  }
+  for (int d = 1; d < cdim; ++d) {
+    dx_min = fmin(dx_min, grid.dx[d]);
+  }
+  double scale =
+    light_speed * fmax(1.0, fmax(chi, gamma)) * light_speed * light_speed * q_max / dx_min;
+  double max_rhs = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &crange);
+  while (gkyl_range_iter_next(&iter)) {
+    const double *rhs_d = gkyl_array_cfetch(rhs, gkyl_range_idx(&crange, iter.idx));
+    for (int k = 0; k < 8 * num_basis; ++k) {
+      max_rhs = fmax(max_rhs, fabs(rhs_d[k]));
+    }
+  }
+  TEST_CHECK(max_rhs < 1.0e-12 * scale);
+  TEST_MSG(
+    "%dx p%d %s rp %d: largest |rhs| %.3e, scale %.3e", cdim, poly_order,
+    use_tensor ? "tensor" : "ser", rp_type, max_rhs, scale
+  );
+
+  gkyl_array_release(em);
+  gkyl_array_release(rhs);
+  gkyl_array_release(cflrate);
+  gkyl_array_release(rate_surf);
+  gkyl_hyper_dg_release(slvr);
+  gkyl_dg_eqn_release(eqn);
+  gkyl_dg_maxwell_conf_flux_surf_release(calc_flux);
+  gkyl_array_release(conf_flux_surf);
+  gkyl_dg_metric_records_release(records);
+  gkyl_dg_geom_release(dg_geom);
+  gkyl_vlasov_position_map_release(pos_map);
+}
+
+static void
+test_dg_maxwell_mapped_uniform_all(void)
+{
+  enum gkyl_maxwell_frame_rp rps[2] = {GKYL_MAXWELL_FRAME_RP_ROE, GKYL_MAXWELL_FRAME_RP_LAX};
+  for (int r = 0; r < 2; ++r) {
+    for (int p = 1; p <= 3; ++p) {
+      test_dg_maxwell_mapped_uniform(1, p, false, rps[r]);
+      test_dg_maxwell_mapped_uniform(2, p, false, rps[r]);
+    }
+    test_dg_maxwell_mapped_uniform(2, 2, true, rps[r]);
+    test_dg_maxwell_mapped_uniform(2, 3, true, rps[r]);
+    test_dg_maxwell_mapped_uniform(3, 1, false, rps[r]);
+    test_dg_maxwell_mapped_uniform(3, 2, false, rps[r]);
+    test_dg_maxwell_mapped_uniform(3, 2, true, rps[r]);
+  }
+}
+
 #ifdef GKYL_HAVE_CUDA
 
 int cu_maxwell_test(const struct gkyl_dg_eqn *eqn);
@@ -411,6 +591,7 @@ TEST_LIST = {
   {"dg_maxwell_energy_1x", test_dg_maxwell_energy_1x},
   {"dg_maxwell_energy_2x", test_dg_maxwell_energy_2x},
   {"dg_maxwell_energy_3x", test_dg_maxwell_energy_3x},
+  {"dg_maxwell_mapped_uniform", test_dg_maxwell_mapped_uniform_all},
 #ifdef GKYL_HAVE_CUDA
   {"dg_max_dev", test_dg_max_dev},
 #endif

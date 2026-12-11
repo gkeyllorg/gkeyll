@@ -52,6 +52,7 @@ gkyl_dg_maxwell_conf_flux_surf_advance_cu_kernel(
         rate_c[dir] = up->flux_surf[dir](
           &up->params, up->dx, (const double *)gkyl_array_cfetch(up->jacob_pos, loc_l), jacob_c,
           maxwell_conf_flux_surf_faces(up, dir, loc), up->stride,
+          maxwell_conf_flux_surf_face_map(up, dir, loc), up->map_stride,
           (const double *)gkyl_array_cfetch(em, loc_l), em_c, &flux_c[dir * num_comp_dir]
         );
       }
@@ -73,7 +74,8 @@ gkyl_dg_maxwell_conf_flux_surf_advance_cu_kernel(
         } else {
           rate_r[dir] = up->flux_surf[dir](
             &up->params, up->dx, jacob_c, (const double *)gkyl_array_cfetch(up->jacob_pos, loc_r),
-            maxwell_conf_flux_surf_faces(up, dir, loc_r), up->stride, em_c,
+            maxwell_conf_flux_surf_faces(up, dir, loc_r), up->stride,
+            maxwell_conf_flux_surf_face_map(up, dir, loc_r), up->map_stride, em_c,
             (const double *)gkyl_array_cfetch(em, loc_r), &flux_r[dir * num_comp_dir]
           );
         }
@@ -167,6 +169,7 @@ gkyl_dg_maxwell_conf_flux_surf_relax_held_cu(
 __global__ static void
 maxwell_conf_flux_surf_prepare_faces_cu_kernel(
   double e_fact, double b_fact, int num_rec, const struct gkyl_array *frames,
+  const struct gkyl_array *face_map, int num_face_rec, int map_stride, int num_face_map_rec,
   struct gkyl_array *faces
 )
 {
@@ -174,21 +177,25 @@ maxwell_conf_flux_surf_prepare_faces_cu_kernel(
   for (unsigned long linc = threadIdx.x + blockIdx.x * blockDim.x; linc < num;
        linc += gridDim.x * blockDim.x) {
     maxwell_conf_flux_surf_prepare_face(
-      e_fact, b_fact, frames, faces, (long)(linc / num_rec), (int)(linc % num_rec)
+      e_fact, b_fact, frames, face_map, num_face_rec, map_stride, num_face_map_rec, faces,
+      (long)(linc / num_rec), (int)(linc % num_rec)
     );
   }
 }
 
 void
 maxwell_conf_flux_surf_prepare_faces_cu(
-  double e_fact, double b_fact, int num_rec, const struct gkyl_array *frames,
+  double e_fact, double b_fact, const struct gkyl_dg_metric_records *records,
   struct gkyl_array *faces
 )
 {
+  const struct gkyl_array *frames = records->face;
+  int num_rec = records->cdim * records->num_face_rec;
   int nthreads = GKYL_DEFAULT_NUM_THREADS;
   int nblocks = gkyl_int_div_up(frames->size * num_rec, nthreads);
   maxwell_conf_flux_surf_prepare_faces_cu_kernel<<<nblocks, nthreads>>>(
-    e_fact, b_fact, num_rec, frames->on_dev, faces->on_dev
+    e_fact, b_fact, num_rec, frames->on_dev, records->face_map->on_dev, records->num_face_rec,
+    records->map_stride, records->num_face_map_rec, faces->on_dev
   );
 }
 
@@ -214,9 +221,11 @@ gkyl_dg_maxwell_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_maxwell_conf_flu
 
   // Acquired objects and arrays (device pointers in the device struct).
   struct gkyl_array *face_ho = maxwell_conf_flux_surf_faces_new(inp);
+  struct gkyl_array *face_map_ho = gkyl_array_acquire(inp->records->face_map);
   struct gkyl_array *jacob_pos_ho = gkyl_array_acquire(inp->jacob_pos);
   struct gkyl_array *held_ho = inp->held ? gkyl_array_acquire(inp->held) : 0;
   up->face = face_ho->on_dev;
+  up->face_map = face_map_ho->on_dev;
   up->jacob_pos = jacob_pos_ho->on_dev;
   up->held = held_ho ? held_ho->on_dev : 0;
   // The geometry of the theta-pole faces (acquired by the setup).
@@ -246,6 +255,7 @@ gkyl_dg_maxwell_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_maxwell_conf_flu
 
   // updater should store host pointers
   up->face = face_ho;
+  up->face_map = face_map_ho;
   up->jacob_pos = jacob_pos_ho;
   up->held = held_ho;
   for (int d = 0; d < GKYL_MAX_CDIM; ++d) {

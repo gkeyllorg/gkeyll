@@ -21,7 +21,15 @@
 typedef double (*maxwell_flux_surf_t)(
   const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l,
   const double *jacob_pos_r, const struct gkyl_maxwell_frame_face *face, int face_stride,
-  const double *em_l, const double *em_r, double *GKYL_RESTRICT flux
+  const struct gkyl_dg_map_face *map, int map_stride, const double *em_l, const double *em_r,
+  double *GKYL_RESTRICT flux
+);
+
+// Flux of a boundary face of a wall; returns its CFL rate.
+typedef double (*maxwell_wall_flux_surf_t)(
+  const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos,
+  const struct gkyl_maxwell_frame_face *face, int face_stride, const struct gkyl_dg_map_face *map,
+  int map_stride, int edge_sign, const double *sign, const double *em, double *GKYL_RESTRICT flux
 );
 
 // Coordinate fluxes of the two sides of a face and the largest speed at its surface nodes (GR
@@ -46,6 +54,9 @@ typedef struct {
   maxwell_flux_surf_t kernels[4];
 } gkyl_dg_maxwell_flux_surf_kern_list;
 typedef struct {
+  maxwell_wall_flux_surf_t kernels[4];
+} gkyl_dg_maxwell_wall_flux_surf_kern_list;
+typedef struct {
   maxwell_pole_alpha_quad_t kernels[4];
 } gkyl_dg_maxwell_pole_alpha_quad_kern_list;
 typedef struct {
@@ -65,8 +76,14 @@ struct gkyl_dg_maxwell_conf_flux_surf {
   // d*num_face_rec + stride*i of the element.
   int stride;
   int num_face_rec;
+  // Terms of the map of the grid at the nodes of the lower faces (struct gkyl_dg_map_face of the
+  // records): a cell takes element map_stride*loc of face_map, and the node i of its lower face in
+  // direction d the record d*num_face_map_rec + map_stride*i of the element.
+  int map_stride;
+  int num_face_map_rec;
 
   maxwell_flux_surf_t flux_surf[3]; // Interface flux kernels by direction.
+  maxwell_wall_flux_surf_t wall_flux_surf[3]; // Wall flux kernels by direction.
 
   // Theta-pole faces: the edges that have them, the parameters and kernels of their fluxes (by
   // direction), and the kernel of the fields without the square root of the determinant of the
@@ -81,6 +98,7 @@ struct gkyl_dg_maxwell_conf_flux_surf {
   // Acquired objects and arrays (host pointers on the host struct, device pointers on the device
   // copy; held is 0 without open edges).
   struct gkyl_array *face; // Prepared faces (struct gkyl_maxwell_frame_face) of the records.
+  const struct gkyl_array *face_map; // Terms of the map at the nodes of the faces (the records).
   const struct gkyl_array *jacob_pos; // Position-map Jacobian.
   struct gkyl_array *held; // Held field of the open edges.
   // Geometry of the theta-pole faces (0 without them): at the nodes of the lower faces of each
@@ -91,6 +109,9 @@ struct gkyl_dg_maxwell_conf_flux_surf {
   const struct gkyl_array *pole_det_h_vol;
 
   bool bc_flux[2 * GKYL_MAX_CDIM]; // Edges whose faces take a flux boundary condition.
+  // Edges of walls, and the signs of the components of the reflection in the frame of the faces.
+  bool wall[2 * GKYL_MAX_CDIM];
+  double wall_sign[2 * GKYL_MAX_CDIM][8];
   // Edges whose held field relaxes (GKYL_DG_MAXWELL_FLUX_BC_OPEN_RELAX): their number, and for each
   // its direction, its side (-1 lower, +1 upper) and its boundary cells (the layer of conf_range
   // next to it; the ghost cells are one index beyond along relax_dir).
@@ -136,33 +157,40 @@ struct gkyl_array *maxwell_conf_flux_surf_faces_new(
 );
 
 /**
- * Prepare the faces of the Maxwell solve on the device from the frames of the records (a device
- * array): element loc of faces holds the num_rec faces of the frames of element loc of frames.
+ * Prepare the faces of the Maxwell solve on the device from the frames of the records (device
+ * arrays): element loc of faces holds the faces of the frames of element loc of the frames, with
+ * the areas of the faces of the terms of the map.
  *
  * @param e_fact Speed of the electric correction potential (in units of the speed of light).
  * @param b_fact Speed of the magnetic correction potential (in units of the speed of light).
- * @param num_rec Records in an element.
- * @param frames Frames of the records (struct gkyl_gr_face_frame).
+ * @param records Records of the geometry (host struct of device arrays).
  * @param faces On output, the prepared faces (struct gkyl_maxwell_frame_face).
  */
 void maxwell_conf_flux_surf_prepare_faces_cu(
-  double e_fact, double b_fact, int num_rec, const struct gkyl_array *frames,
+  double e_fact, double b_fact, const struct gkyl_dg_metric_records *records,
   struct gkyl_array *faces
 );
 
-// Prepare the face of the Maxwell solve of record r of element loc from its frame.
+// Prepare the face of the Maxwell solve of record r of element loc from its frame and the area of
+// the face in the terms of the map (num_face_rec frames and num_face_map_rec terms of the map per
+// direction, the terms of the map with the stride map_stride).
 GKYL_CU_DH static inline void
 maxwell_conf_flux_surf_prepare_face(
-  double e_fact, double b_fact, const struct gkyl_array *frames, struct gkyl_array *faces, long loc,
-  int r
+  double e_fact, double b_fact, const struct gkyl_array *frames, const struct gkyl_array *face_map,
+  int num_face_rec, int map_stride, int num_face_map_rec, struct gkyl_array *faces, long loc, int r
 )
 {
   const struct gkyl_gr_face_frame *frame =
     &((const struct gkyl_gr_face_frame *)gkyl_array_cfetch(frames, loc))[r];
+  int d = r / num_face_rec, i = r % num_face_rec;
+  const struct gkyl_dg_map_face *map =
+    &((const struct gkyl_dg_map_face *)gkyl_array_cfetch(face_map, map_stride * loc)
+    )[d * num_face_map_rec + map_stride * i];
   struct gkyl_maxwell_frame_face *face =
     &((struct gkyl_maxwell_frame_face *)gkyl_array_fetch(faces, loc))[r];
   gkyl_maxwell_frame_face_init(
-    e_fact, b_fact, frame->norm, frame->tau1, frame->tau2, frame->lenr, frame->shift, face
+    e_fact, b_fact, map->area, frame->norm, frame->tau1, frame->tau2, frame->lenr, frame->shift,
+    face
   );
 }
 
@@ -208,6 +236,60 @@ GKYL_CU_D static const gkyl_dg_maxwell_flux_surf_kern_list tensor_maxwell_flux_s
   {NULL, NULL, NULL, NULL},
   {NULL, NULL, NULL, NULL},
   {NULL, maxwell_flux_surfz_3x_ser_p1, maxwell_flux_surfz_3x_tensor_p2, NULL}
+};
+
+// Wall flux kernel list: x-direction (Serendipity basis)
+GKYL_CU_D static const gkyl_dg_maxwell_wall_flux_surf_kern_list
+  ser_maxwell_wall_flux_surf_x_kernels[] = {
+    {NULL, maxwell_wall_flux_surfx_1x_ser_p1, maxwell_wall_flux_surfx_1x_ser_p2,
+     maxwell_wall_flux_surfx_1x_ser_p3},
+    {NULL, maxwell_wall_flux_surfx_2x_ser_p1, maxwell_wall_flux_surfx_2x_ser_p2,
+     maxwell_wall_flux_surfx_2x_ser_p3},
+    {NULL, maxwell_wall_flux_surfx_3x_ser_p1, maxwell_wall_flux_surfx_3x_ser_p2, NULL}
+};
+
+// Wall flux kernel list: y-direction (Serendipity basis)
+GKYL_CU_D static const gkyl_dg_maxwell_wall_flux_surf_kern_list
+  ser_maxwell_wall_flux_surf_y_kernels[] = {
+    {NULL, NULL, NULL, NULL},
+    {NULL, maxwell_wall_flux_surfy_2x_ser_p1, maxwell_wall_flux_surfy_2x_ser_p2,
+     maxwell_wall_flux_surfy_2x_ser_p3},
+    {NULL, maxwell_wall_flux_surfy_3x_ser_p1, maxwell_wall_flux_surfy_3x_ser_p2, NULL}
+};
+
+// Wall flux kernel list: z-direction (Serendipity basis)
+GKYL_CU_D static const gkyl_dg_maxwell_wall_flux_surf_kern_list
+  ser_maxwell_wall_flux_surf_z_kernels[] = {
+    {NULL, NULL, NULL, NULL},
+    {NULL, NULL, NULL, NULL},
+    {NULL, maxwell_wall_flux_surfz_3x_ser_p1, maxwell_wall_flux_surfz_3x_ser_p2, NULL}
+};
+
+// Wall flux kernel list: x-direction (Tensor basis; p = 1 and 1x are the Serendipity ones)
+GKYL_CU_D static const gkyl_dg_maxwell_wall_flux_surf_kern_list
+  tensor_maxwell_wall_flux_surf_x_kernels[] = {
+    {NULL, maxwell_wall_flux_surfx_1x_ser_p1, maxwell_wall_flux_surfx_1x_ser_p2,
+     maxwell_wall_flux_surfx_1x_ser_p3},
+    {NULL, maxwell_wall_flux_surfx_2x_ser_p1, maxwell_wall_flux_surfx_2x_tensor_p2,
+     maxwell_wall_flux_surfx_2x_tensor_p3},
+    {NULL, maxwell_wall_flux_surfx_3x_ser_p1, maxwell_wall_flux_surfx_3x_tensor_p2, NULL}
+};
+
+// Wall flux kernel list: y-direction (Tensor basis; p = 1 and 1x are the Serendipity ones)
+GKYL_CU_D static const gkyl_dg_maxwell_wall_flux_surf_kern_list
+  tensor_maxwell_wall_flux_surf_y_kernels[] = {
+    {NULL, NULL, NULL, NULL},
+    {NULL, maxwell_wall_flux_surfy_2x_ser_p1, maxwell_wall_flux_surfy_2x_tensor_p2,
+     maxwell_wall_flux_surfy_2x_tensor_p3},
+    {NULL, maxwell_wall_flux_surfy_3x_ser_p1, maxwell_wall_flux_surfy_3x_tensor_p2, NULL}
+};
+
+// Wall flux kernel list: z-direction (Tensor basis; p = 1 and 1x are the Serendipity ones)
+GKYL_CU_D static const gkyl_dg_maxwell_wall_flux_surf_kern_list
+  tensor_maxwell_wall_flux_surf_z_kernels[] = {
+    {NULL, NULL, NULL, NULL},
+    {NULL, NULL, NULL, NULL},
+    {NULL, maxwell_wall_flux_surfz_3x_ser_p1, maxwell_wall_flux_surfz_3x_tensor_p2, NULL}
 };
 
 // Theta-pole coordinate fluxes and speeds: x-direction (Serendipity basis)
@@ -312,8 +394,8 @@ GKYL_CU_D static const gkyl_dg_maxwell_pole_flux_kern_list tensor_maxwell_pole_f
   {NULL, gr_maxwell_pole_flux_z_3x_ser_p1, gr_maxwell_pole_flux_z_3x_tensor_p2, NULL}
 };
 
-// Set the interface flux kernels, and those of the theta-pole faces, by the basis; host function called by the host constructor,
-// device function called on the device copy.
+// Set the interface and wall flux kernels, and those of the theta-pole faces, by the basis; host
+// function called by the host constructor, device function called on the device copy.
 GKYL_CU_D static void
 maxwell_conf_flux_surf_set_kernels(
   struct gkyl_dg_maxwell_conf_flux_surf *up, enum gkyl_basis_type b_type, int poly_order
@@ -327,12 +409,19 @@ maxwell_conf_flux_surf_set_kernels(
     is_ser ? ser_maxwell_flux_surf_y_kernels : tensor_maxwell_flux_surf_y_kernels,
     is_ser ? ser_maxwell_flux_surf_z_kernels : tensor_maxwell_flux_surf_z_kernels
   };
+  const gkyl_dg_maxwell_wall_flux_surf_kern_list *wall_kernels[3] = {
+    is_ser ? ser_maxwell_wall_flux_surf_x_kernels : tensor_maxwell_wall_flux_surf_x_kernels,
+    is_ser ? ser_maxwell_wall_flux_surf_y_kernels : tensor_maxwell_wall_flux_surf_y_kernels,
+    is_ser ? ser_maxwell_wall_flux_surf_z_kernels : tensor_maxwell_wall_flux_surf_z_kernels
+  };
   for (int d = 0; d < 3; ++d) {
     up->flux_surf[d] = 0;
+    up->wall_flux_surf[d] = 0;
   }
   for (int d = 0; d < cdim; ++d) {
     up->flux_surf[d] = flux_kernels[d][cdim - 1].kernels[poly_order];
-    assert(up->flux_surf[d]);
+    up->wall_flux_surf[d] = wall_kernels[d][cdim - 1].kernels[poly_order];
+    assert(up->flux_surf[d] && up->wall_flux_surf[d]);
   }
 
   const gkyl_dg_maxwell_pole_alpha_quad_kern_list *alpha_quad_kernels[3] = {
@@ -369,6 +458,15 @@ maxwell_conf_flux_surf_faces(const struct gkyl_dg_maxwell_conf_flux_surf *up, in
   const struct gkyl_maxwell_frame_face *face =
     (const struct gkyl_maxwell_frame_face *)gkyl_array_cfetch(up->face, up->stride * loc);
   return &face[dir * up->num_face_rec];
+}
+
+// Terms of the map at the nodes of the lower face of direction dir of the cell at loc.
+GKYL_CU_DH static inline const struct gkyl_dg_map_face *
+maxwell_conf_flux_surf_face_map(const struct gkyl_dg_maxwell_conf_flux_surf *up, int dir, long loc)
+{
+  const struct gkyl_dg_map_face *map =
+    (const struct gkyl_dg_map_face *)gkyl_array_cfetch(up->face_map, up->map_stride * loc);
+  return &map[dir * up->num_face_map_rec];
 }
 
 // Exterior state of a boundary face of direction dir on the edge e (the index of bc_flux): the
@@ -457,10 +555,11 @@ maxwell_conf_flux_surf_pole_face(
 }
 
 // Flux of the boundary face of direction dir on the edge e, between the boundary cell idx_skin and
-// the state beyond the face, with idx_ghost the ghost cell beyond it: the theta-pole flux, or the
-// upwind flux with the exterior state. edge_sign = -1 on a lower edge (the exterior is on the left;
-// the face is the lower face of idx_skin), +1 on an upper edge (the face is the lower face of
-// idx_ghost). Returns the CFL rate of the face.
+// the state beyond the face, with idx_ghost the ghost cell beyond it: the theta-pole flux, the
+// flux of a wall (with the Riemann solver of the interfaces), or the upwind flux with the exterior
+// state. edge_sign = -1 on a lower edge (the exterior is on the left; the face is the lower face of
+// idx_skin), +1 on an upper edge (the face is the lower face of idx_ghost). Returns the CFL rate of
+// the face.
 GKYL_CU_DH static inline double
 maxwell_conf_flux_surf_boundary_face(
   const struct gkyl_dg_maxwell_conf_flux_surf *up, int dir, int e, int edge_sign,
@@ -470,9 +569,17 @@ maxwell_conf_flux_surf_boundary_face(
   long loc_skin = gkyl_range_idx(&up->conf_range, idx_skin);
   long loc_ghost = gkyl_range_idx(&up->conf_range, idx_ghost);
   const double *jacob_skin = (const double *)gkyl_array_cfetch(up->jacob_pos, loc_skin);
+  long loc_face = edge_sign < 0 ? loc_skin : loc_ghost;
   if (up->pole[e]) {
     return maxwell_conf_flux_surf_pole_face(
-      up, dir, edge_sign, loc_skin, edge_sign < 0 ? loc_skin : loc_ghost, jacob_skin, em_skin, flux
+      up, dir, edge_sign, loc_skin, loc_face, jacob_skin, em_skin, flux
+    );
+  }
+  if (up->wall[e]) {
+    return up->wall_flux_surf[dir](
+      &up->params, up->dx, jacob_skin, maxwell_conf_flux_surf_faces(up, dir, loc_face), up->stride,
+      maxwell_conf_flux_surf_face_map(up, dir, loc_face), up->map_stride, edge_sign,
+      up->wall_sign[e], em_skin, flux
     );
   }
   // The held field of the ghost cell (the boundary cell, with weight zero, when no field is held).
@@ -481,14 +588,16 @@ maxwell_conf_flux_surf_boundary_face(
 
   double em_ext[8 * MAXWELL_FLUX_MAX_CONF_BASIS];
   maxwell_conf_flux_surf_exterior(up, dir, e, em_skin, held_ghost, em_ext);
+  const struct gkyl_maxwell_frame_face *face = maxwell_conf_flux_surf_faces(up, dir, loc_face);
+  const struct gkyl_dg_map_face *map = maxwell_conf_flux_surf_face_map(up, dir, loc_face);
   if (edge_sign < 0) {
     return up->flux_surf[dir](
-      &up->params_bc, up->dx, jacob_skin, jacob_skin,
-      maxwell_conf_flux_surf_faces(up, dir, loc_skin), up->stride, em_ext, em_skin, flux
+      &up->params_bc, up->dx, jacob_skin, jacob_skin, face, up->stride, map, up->map_stride, em_ext,
+      em_skin, flux
     );
   }
   return up->flux_surf[dir](
-    &up->params_bc, up->dx, jacob_skin, jacob_skin,
-    maxwell_conf_flux_surf_faces(up, dir, loc_ghost), up->stride, em_skin, em_ext, flux
+    &up->params_bc, up->dx, jacob_skin, jacob_skin, face, up->stride, map, up->map_stride, em_skin,
+    em_ext, flux
   );
 }

@@ -36,21 +36,18 @@ make_grid(int cdim, struct gkyl_rect_grid *grid, struct gkyl_range *local_ext)
 static void
 check_unmapped_terms(const struct gkyl_dg_metric_records *rec)
 {
-  TEST_CHECK(rec->face_map->size == rec->face->size);
-  TEST_CHECK(rec->vol_map->size == rec->vol->size);
-  for (long e = 0; e < rec->face_map->size; ++e) {
-    const struct gkyl_dg_map_face *fmap = gkyl_array_cfetch(rec->face_map, e);
-    for (int r = 0; r < rec->cdim * rec->num_face_rec; ++r) {
-      TEST_CHECK(fmap[r].rjac[0] == 1.0 && fmap[r].rjac[1] == 1.0);
-    }
-    const struct gkyl_dg_map_vol *vmap = gkyl_array_cfetch(rec->vol_map, e);
-    for (int r = 0; r < rec->num_vol_rec; ++r) {
-      TEST_CHECK(vmap[r].rjac == 1.0);
-      for (int a = 0; a < 3; ++a) {
-        for (int i = 0; i < 3; ++i) {
-          TEST_CHECK(vmap[r].jac_dual[a][i] == (a == i ? 1.0 : 0.0));
-        }
-      }
+  TEST_CHECK(rec->map_stride == 0);
+  TEST_CHECK(rec->num_face_map_rec == 1 && rec->num_vol_map_rec == 1);
+  TEST_CHECK(rec->face_map->size == 1 && rec->vol_map->size == 1);
+  const struct gkyl_dg_map_face *fmap = gkyl_array_cfetch(rec->face_map, 0);
+  for (int d = 0; d < rec->cdim; ++d) {
+    TEST_CHECK(fmap[d].rjac[0] == 1.0 && fmap[d].rjac[1] == 1.0 && fmap[d].area == 1.0);
+  }
+  const struct gkyl_dg_map_vol *vmap = gkyl_array_cfetch(rec->vol_map, 0);
+  TEST_CHECK(vmap->rjac == 1.0);
+  for (int a = 0; a < 3; ++a) {
+    for (int i = 0; i < 3; ++i) {
+      TEST_CHECK(vmap->jac_dual[a][i] == (a == i ? 1.0 : 0.0));
     }
   }
 }
@@ -161,7 +158,7 @@ frame_face_flux(
 {
   struct gkyl_maxwell_frame_face face;
   gkyl_maxwell_frame_face_init(
-    e_fact, b_fact, frame->norm, frame->tau1, frame->tau2, frame->lenr, frame->shift, &face
+    e_fact, b_fact, 1.0, frame->norm, frame->tau1, frame->tau2, frame->lenr, frame->shift, &face
   );
   return gkyl_maxwell_frame_face_flux(rp_type, tau, c, &face, ql, qr, flux);
 }
@@ -393,9 +390,9 @@ test_mapped_identity(void)
           .range = &local_ext,
           .dg_geom = dgg,
         });
-      TEST_CHECK(rec->stride == 1);
-      TEST_CHECK(rec->num_face_rec == nsn);
-      TEST_CHECK(rec->num_vol_rec == nvn);
+      TEST_CHECK(rec->stride == 1 && rec->map_stride == 1);
+      TEST_CHECK(rec->num_face_rec == nsn && rec->num_face_map_rec == nsn);
+      TEST_CHECK(rec->num_vol_rec == nvn && rec->num_vol_map_rec == nvn);
       TEST_CHECK(rec->face->size == local_ext.volume);
       TEST_CHECK(rec->face_map->size == local_ext.volume);
       TEST_CHECK(rec->vol_map->size == local_ext.volume);
@@ -417,6 +414,7 @@ test_mapped_identity(void)
             err = fmax(err, fabs(fr->lenr - 1.0));
             err = fmax(err, fabs(fmap[dir * nsn + s].rjac[0] - 1.0));
             err = fmax(err, fabs(fmap[dir * nsn + s].rjac[1] - 1.0));
+            err = fmax(err, fabs(fmap[dir * nsn + s].area - 1.0));
           }
         }
         const struct gkyl_gr_node_metric *metric = gkyl_array_cfetch(rec->vol, loc);
@@ -790,9 +788,9 @@ state_at(int nb, const double *q, const double *phi, double *qn)
 
 // Free stream of Maxwell's equations on a mapped grid in flat space: the weak divergence of the
 // flux of the projection of J Q, Q a constant state, from the records (the node flux contracted
-// with J e^a_i at the volume nodes, the face flux of the frames with the correction speeds times
-// lenr/lapse at the surface nodes, the states divided by the projected Jacobian), vanishes to
-// round-off in every local cell, for the Lax and Roe solvers.
+// with J e^a_i at the volume nodes, the face flux of the frames prepared with the area of the
+// face at the surface nodes, the states divided by the projected Jacobian), vanishes to round-off
+// in every local cell, for the Lax and Roe solvers.
 static void
 check_free_stream(
   int cdim, const double *lower, const double *upper, const int *cells, evalf_t map,
@@ -891,10 +889,9 @@ check_free_stream(
                 const struct gkyl_gr_face_frame *fr = &frame[d * nsn + s];
                 struct gkyl_maxwell_frame_face face;
                 gkyl_maxwell_frame_face_init(
-                  e_fact, b_fact, fr->norm, fr->tau1, fr->tau2, fr->lenr, fr->shift, &face
+                  e_fact, b_fact, fmap[d * nsn + s].area, fr->norm, fr->tau1, fr->tau2, fr->lenr,
+                  fr->shift, &face
                 );
-                face.c_phi = e_fact * fr->lenr / fr->lapse;
-                face.c_psi = b_fact * fr->lenr / fr->lapse;
                 double ql[8], qr[8], fhat[8];
                 state_at(nb, q_l, &phi_surf[((d * 2 + 1) * nsn + s) * nb], ql);
                 state_at(nb, q_u, &phi_surf[((d * 2 + 0) * nsn + s) * nb], qr);

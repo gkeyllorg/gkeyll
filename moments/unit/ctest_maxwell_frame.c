@@ -35,7 +35,7 @@ frame_face_flux(
 {
   struct gkyl_maxwell_frame_face face;
   gkyl_maxwell_frame_face_init(
-    e_fact, b_fact, frame->norm, frame->tau1, frame->tau2, frame->lenr, frame->shift, &face
+    e_fact, b_fact, 1.0, frame->norm, frame->tau1, frame->tau2, frame->lenr, frame->shift, &face
   );
   return gkyl_maxwell_frame_face_flux(rp_type, tau, c, &face, ql, qr, flux);
 }
@@ -456,6 +456,142 @@ test_flat(void)
   }
 }
 
+static double
+dot3(const double *a, const double *b)
+{
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+// Random right-handed orthonormal triple: a unit normal n and tangents t1, t2 = n x t1.
+static void
+rand_triple(double *n, double *t1, double *t2)
+{
+  double a[3] = {rand_unit(), rand_unit(), rand_unit()};
+  double b[3] = {rand_unit(), rand_unit(), rand_unit()};
+  double len_a = sqrt(dot3(a, a));
+  for (int i = 0; i < 3; ++i) {
+    n[i] = a[i] / len_a;
+  }
+  double bn = dot3(b, n);
+  for (int i = 0; i < 3; ++i) {
+    t1[i] = b[i] - bn * n[i];
+  }
+  double len_t1 = sqrt(dot3(t1, t1));
+  for (int i = 0; i < 3; ++i) {
+    t1[i] /= len_t1;
+  }
+  t2[0] = n[1] * t1[2] - n[2] * t1[1];
+  t2[1] = n[2] * t1[0] - n[0] * t1[2];
+  t2[2] = n[0] * t1[1] - n[1] * t1[0];
+}
+
+// Wall fluxes (gkyl_maxwell_frame_face_wall_flux) through faces of flat space with random unit
+// normals, with the speed of light c:
+//   * the face flux between the state and its reflection in the frame of the face, built in
+//     Cartesian components, on the side edge_sign gives;
+//   * with lenr and shift times an area, and the area given to gkyl_maxwell_frame_face_init, the
+//     flux and the speed are those of the unit area times the area;
+//   * with the upwind Roe flux (tau = 1) a perfect electrical conductor has no tangential E at the
+//     face, so the flux of B is along the normal, and a symmetry plane has no tangential B, so the
+//     flux of E is along the normal.
+static void
+check_wall_flux(double c, double e_fact, double b_fact)
+{
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
+  struct gkyl_gr_metric_point mp;
+  gkyl_gr_spacetime_metric_point(spacetime, 0.0, 0.3, -0.2, 0.5, &mp);
+  const double pec[8] = {1.0, -1.0, -1.0, -1.0, 1.0, 1.0, -1.0, 1.0};
+  const double sym[8] = {-1.0, 1.0, 1.0, 1.0, -1.0, -1.0, -1.0, 1.0};
+  const double smax_ref = c * fmax(1.0, fmax(e_fact, b_fact));
+  enum gkyl_maxwell_frame_rp rps[4] = {
+    GKYL_MAXWELL_FRAME_RP_ROE, GKYL_MAXWELL_FRAME_RP_ROE, GKYL_MAXWELL_FRAME_RP_ROE,
+    GKYL_MAXWELL_FRAME_RP_LAX
+  };
+  const double taus[4] = {0.0, 0.4, 1.0, 0.0};
+  srand(11);
+  for (int trial = 0; trial < 6; ++trial) {
+    double n[3], t1[3], t2[3];
+    rand_triple(n, t1, t2);
+    struct gkyl_gr_face_frame frame;
+    gkyl_gr_metric_point_face_frame(&mp, n, t1, t2, &frame);
+    double area = 0.5 + 0.25 * trial, shift_a[3];
+    for (int i = 0; i < 3; ++i) {
+      shift_a[i] = area * frame.shift[i];
+    }
+    struct gkyl_maxwell_frame_face face, face_a;
+    gkyl_maxwell_frame_face_init(
+      e_fact, b_fact, 1.0, frame.norm, frame.tau1, frame.tau2, frame.lenr, frame.shift, &face
+    );
+    gkyl_maxwell_frame_face_init(
+      e_fact, b_fact, area, frame.norm, frame.tau1, frame.tau2, area * frame.lenr, shift_a, &face_a
+    );
+    double q[8];
+    rand_state(c, q);
+    for (int is_pec = 0; is_pec < 2; ++is_pec) {
+      const double *sign = is_pec ? pec : sym;
+      // The reflection in Cartesian components.
+      double q_refl[8];
+      for (int f = 0; f < 2; ++f) {
+        const double *v = &q[3 * f];
+        double vn = dot3(v, frame.norm), v1 = dot3(v, frame.tau1), v2 = dot3(v, frame.tau2);
+        for (int i = 0; i < 3; ++i) {
+          q_refl[3 * f + i] = sign[3 * f] * vn * frame.norm[i] +
+                              sign[3 * f + 1] * v1 * frame.tau1[i] +
+                              sign[3 * f + 2] * v2 * frame.tau2[i];
+        }
+      }
+      q_refl[6] = sign[6] * q[6];
+      q_refl[7] = sign[7] * q[7];
+      for (int r = 0; r < 4; ++r) {
+        for (int es = -1; es <= 1; es += 2) {
+          double flux[8], flux_a[8], ref[8];
+          double smax =
+            gkyl_maxwell_frame_face_wall_flux(rps[r], taus[r], c, &face, sign, es, q, flux);
+          double smax_a =
+            gkyl_maxwell_frame_face_wall_flux(rps[r], taus[r], c, &face_a, sign, es, q, flux_a);
+          const double *ql = es < 0 ? q_refl : q, *qr = es < 0 ? q : q_refl;
+          double smax_face = gkyl_maxwell_frame_face_flux(rps[r], taus[r], c, &face, ql, qr, ref);
+          TEST_CHECK(fabs(smax - smax_face) <= 1.0e-14 * smax_ref);
+          TEST_CHECK(fabs(smax_a - area * smax) <= 1.0e-14 * area * smax_ref);
+          for (int i = 0; i < 8; ++i) {
+            // Every term of row i is of the size of smax times a component of the size of row i.
+            double scale = smax_ref * comp_scale(c, i);
+            TEST_CHECK(fabs(flux[i] - ref[i]) <= 1.0e-14 * scale);
+            TEST_MSG(
+              "c %g %s rp %d tau %g edge %d comp %d: wall flux %.16e, face flux %.16e", c,
+              is_pec ? "PEC" : "SYM", rps[r], taus[r], es, i, flux[i], ref[i]
+            );
+            TEST_CHECK(fabs(flux_a[i] - area * flux[i]) <= 1.0e-14 * area * scale);
+          }
+          if (rps[r] == GKYL_MAXWELL_FRAME_RP_ROE && taus[r] == 1.0) {
+            // The tangential part of the flux of B (PEC) or of E (symmetry plane).
+            const double *f_t = is_pec ? &flux[3] : &flux[0];
+            double scale = smax_ref * comp_scale(c, is_pec ? 3 : 0);
+            TEST_CHECK(fabs(dot3(f_t, frame.tau1)) <= 1.0e-14 * scale);
+            TEST_CHECK(fabs(dot3(f_t, frame.tau2)) <= 1.0e-14 * scale);
+            TEST_MSG(
+              "c %g %s edge %d: tangential flux %.3e %.3e", c, is_pec ? "PEC" : "SYM", es,
+              dot3(f_t, frame.tau1), dot3(f_t, frame.tau2)
+            );
+          }
+        }
+      }
+    }
+  }
+  gkyl_gr_spacetime_release(spacetime);
+}
+
+void
+test_wall_flux(void)
+{
+  const double cs[3] = {1.0, 2.0, GKYL_SPEED_OF_LIGHT};
+  for (int k = 0; k < 3; ++k) {
+    check_wall_flux(cs[k], 1.0, 1.0);
+    check_wall_flux(cs[k], 0.7, 1.3);
+    check_wall_flux(cs[k], 0.0, 0.0);
+  }
+}
+
 // Roe flux in the frames of the faces of a curvilinear chart of flat space (lapse 1, zero shift,
 // spatial metric gamma_ij), with the speed of light c. A jump made of the characteristics that
 // move to the right through the face (speeds c lenr, c c_phi, c c_psi) leaves the flux of the left
@@ -735,6 +871,7 @@ TEST_LIST = {
   {"schwarzschild", test_schwarzschild},
   {"kerr", test_kerr},
   {"flat", test_flat},
+  {"wall_flux", test_wall_flux},
   {"characteristics", test_characteristics},
   {"decomposition", test_decomposition},
   {"node_flux", test_node_flux},

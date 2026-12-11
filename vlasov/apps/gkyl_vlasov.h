@@ -815,6 +815,9 @@ struct gkyl_vm {
   // pointer to mapc2p function: xc are the computational space
   // coordinates and on output xp are the corresponding physical space
   // coordinates.
+  // The standard field (GKYL_FIELD_E_B) without species is solved on the mapped grid: its init
+  // function takes the physical coordinates, and its init function and output give the fields in
+  // the Cartesian components of the physical space.
   void (*mapc2p)(double t, const double *xc, double *xp, void *ctx);
 
   // Per-direction non-uniform configuration-space mapping (C^0 piecewise

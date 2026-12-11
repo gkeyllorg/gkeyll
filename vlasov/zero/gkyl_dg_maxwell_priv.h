@@ -36,12 +36,15 @@ struct dg_maxwell {
     *conf_flux_surf; // Modal expansion of fluxes at configuration space surfaces.
   maxwell_surf_from_flux_t surf_from_flux[3]; // Surface terms from the stored face fluxes.
 
-  // Records of the geometry (acquired; host pointer) and their metric at the volume nodes (host
-  // pointer on the host struct, device pointer on the device copy): a cell takes element
-  // metric_stride*cidx, and its volume node i the record metric_stride*i of the element.
+  // Records of the geometry (acquired; host pointer), their metric and the terms of the map of the
+  // grid at the volume nodes (host pointers on the host struct, device pointers on the device
+  // copy): a cell takes element metric_stride*cidx of metric_vol, and its volume node i the record
+  // metric_stride*i of the element; the same with map_stride for vol_map.
   const struct gkyl_dg_metric_records *records;
   const struct gkyl_array *metric_vol;
   int metric_stride;
+  const struct gkyl_array *vol_map;
+  int map_stride;
 };
 
 // Volume terms from the metric at the nodes (the CFL rate comes from the face fluxes), one per
@@ -58,10 +61,13 @@ struct dg_maxwell {
     struct dg_maxwell *maxwell = container_of(eqn, struct dg_maxwell, eqn);                    \
     long cidx = gkyl_range_idx(&maxwell->crange, idx);                                         \
     long midx = maxwell->metric_stride * cidx;                                                 \
+    long map_idx = maxwell->map_stride * cidx;                                                 \
     maxwell_vol_##suffix(                                                                      \
       &maxwell->maxwell_data, dx, (const double *)gkyl_array_cfetch(maxwell->jacob_pos, cidx), \
       (const struct gkyl_gr_node_metric *)gkyl_array_cfetch(maxwell->metric_vol, midx),        \
-      maxwell->metric_stride, qIn, qRhsOut                                                     \
+      maxwell->metric_stride,                                                                  \
+      (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(maxwell->vol_map, map_idx),            \
+      maxwell->map_stride, qIn, qRhsOut                                                        \
     );                                                                                         \
     return 0.0;                                                                                \
   }
