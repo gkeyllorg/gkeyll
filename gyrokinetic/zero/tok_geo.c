@@ -3790,6 +3790,23 @@ tok_contour_theta(const struct tok_theta_map *map, double theta)
 }
 
 /**
+ * Identify the lower-turn seam of a split core in reference theta coordinates.
+ *
+ * @param type Block topology.
+ * @param orientation Sign of the outward flux change.
+ * @param theta Position-mapped reference theta [rad].
+ * @return True at the lower-turn seam, including endpoint roundoff.
+ */
+static bool
+tok_at_core_seam(enum gkyl_tok_geo_type type, int orientation, double theta)
+{
+  double reference = orientation * theta;
+  double tolerance = 64 * DBL_EPSILON * M_PI;
+  return (type == GKYL_GEOMETRY_TOKAMAK_CORE_R && fabs(reference + M_PI) <= tolerance) ||
+         (type == GKYL_GEOMETRY_TOKAMAK_CORE_L && fabs(reference - M_PI) <= tolerance);
+}
+
+/**
  * Trace a block segment between its physical endpoints and reuse the separatrix on later visits.
  *
  * @param inp Block topology, branch reference radii and computational grid.
@@ -4807,14 +4824,10 @@ gkyl_tok_geo_calc(
           }
         }
 
-        // Ensure that node at the lower Xpt (lower end of right core/upper end of left core) is at the same location
-        if (!on_trace && psi_curr != geo->psisep) {
-          if (at_ref_upper && inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_L) {
-            z_curr = arc_ctx.zmin;
-          }
-          if (at_ref_lower && inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R) {
-            z_curr = arc_ctx.zmin;
-          }
+        // Pin only the physical seam, including when the grid is cropped or the flux is reversed.
+        if (!on_trace && psi_curr != geo->psisep &&
+            tok_at_core_seam(inp->ftype, geo->theta_orientation, theta_curr)) {
+          z_curr = arc_ctx.zmin;
         }
 
         double dr_curr = 0, dz_curr = 0;
@@ -5359,16 +5372,10 @@ gkyl_tok_geo_calc_surface(
             inp, geo, &arc_ctx, on_trace, theta_curr, arcL_curr, &rclose, &r_curr, &trace_dcoord
           );
 
-          // Ensure that node at the lower Xpt (lower end of right core/upper end of left core) is at the same location
-          if (!on_trace && psi_curr != geo->psisep) {
-            if (it == nrange->upper[TH_IDX] && inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_L &&
-                up->local.upper[TH_IDX] == up->global.upper[TH_IDX]) {
-              z_curr = arc_ctx.zmin;
-            }
-            if (it == nrange->lower[TH_IDX] && inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R &&
-                up->local.lower[TH_IDX] == up->global.lower[TH_IDX]) {
-              z_curr = arc_ctx.zmin;
-            }
+          // Face Gauss nodes and cropped endpoints can share the seam's index without its location.
+          if (!on_trace && psi_curr != geo->psisep &&
+              tok_at_core_seam(inp->ftype, geo->theta_orientation, theta_curr)) {
+            z_curr = arc_ctx.zmin;
           }
 
           double dr_curr = 0, dz_curr = 0;

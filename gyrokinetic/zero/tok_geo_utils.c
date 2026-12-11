@@ -737,23 +737,17 @@ tok_find_endpoints(
     );
     arc_ctx->arcL_tot = arc_ctx->arcL_left + arc_ctx->arcL_right;
 
-    // Adjust the starting point (theta=0) so that the core blocks
-    // are up-down symmetric
-    if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R) {
-      double theta_extent = inp->half_domain ?
-                              2.0 * (inp->cgrid.upper[TH_IDX] - inp->cgrid.lower[TH_IDX]) :
-                              inp->cgrid.upper[TH_IDX] - inp->cgrid.lower[TH_IDX];
+    // Use the complete block's reference span so relabeling and cropping preserve the seam.
+    double theta_span = inp->arc_frac_valid ? 2.0 * M_PI * (inp->arc_frac_hi - inp->arc_frac_lo) :
+                                              inp->cgrid.upper[TH_IDX] - inp->cgrid.lower[TH_IDX];
+    if (inp->half_domain) {
+      theta_span *= 2.0;
+    }
+    if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R || inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_L) {
+      double theta_extent = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R ? theta_span :
+                                                                         2.0 * M_PI - theta_span;
       double arcL_extent = theta_extent / (2.0 * M_PI) * arc_ctx->arcL_tot;
-      double extra_arcL = arcL_extent - arc_ctx->arcL_right;
-      arc_ctx->arcL_start = extra_arcL / 2.0;
-    } else if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_L) {
-      double theta_extent =
-        inp->half_domain ?
-          2.0 * M_PI - 2.0 * (inp->cgrid.upper[TH_IDX] - inp->cgrid.lower[TH_IDX]) :
-          2.0 * M_PI - (inp->cgrid.upper[TH_IDX] - inp->cgrid.lower[TH_IDX]);
-      double arcL_extent = theta_extent / (2.0 * M_PI) * arc_ctx->arcL_tot;
-      double extra_arcL = arcL_extent - arc_ctx->arcL_right;
-      arc_ctx->arcL_start = extra_arcL / 2.0;
+      arc_ctx->arcL_start = (arcL_extent - arc_ctx->arcL_right) / 2.0;
     }
 
     arc_ctx->right = true;
