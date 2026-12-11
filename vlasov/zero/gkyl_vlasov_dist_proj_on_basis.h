@@ -31,6 +31,11 @@ struct gkyl_vlasov_dist_proj_on_basis_inp {
   const struct gkyl_array *h_ij_inv; // (Can-bp quantity) inverse of the metric tensor (contravariant components)
   const struct gkyl_array *det_h; // (Can-bp quantity) determinant of the metric tensor
   const struct gkyl_array *hamil; // (Can-bp quantity) Hamiltonian
+  const struct gkyl_range *hamil_range; // Range for indexing Hamiltonian (either velocity-space range or full phase-space range).
+  enum gkyl_hamil_id hamil_id; // Enum for the Hamiltonian representation (sparse/dense velocity-space or phase-space expansion).
+  bool use_extended_hamil_def; // (Can-pb) quantity, bool to determine if we wish to use an extended can-pb Hamil.
+  const struct gkyl_array *background_flows; // (Can-pb quantity) background flows from the geometry (i.e. constant rotation).
+  const struct gkyl_array *effective_potential; // (Can-pb quantity) background effective potential from the geometry (i.e. constant rotation effective potential).
   enum gkyl_model_id model_id; // Enum identifier for model type (e.g., SR, see gkyl_eqn_type.h)
   double mass; // Mass factor
   bool use_gpu; // bool for gpu useage

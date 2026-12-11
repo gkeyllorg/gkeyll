@@ -63,15 +63,19 @@ vm_species_projection_init(
     if (app->use_gpu) {
       proj->proj_host = mkarr(false, vms->basis.num_basis, vms->local_ext.volume);
     }
-  } else if (proj->proj_id == GKYL_PROJ_VLASOV_LTE) {
+  } else if (proj->proj_id == GKYL_PROJ_VLASOV_DIST) {
     int vdim = app->vdim;
+    proj->dist_id = inp.dist_id;
+    proj->param = inp.param;
+    proj->dist_proj = gkyl_vlasov_dist_new(app->cdim, vms->basis.ndim, app->basis.poly_order,
+      app->basis.num_basis, vms->basis.num_basis,vms->model_id, proj->dist_id);
+
     proj->dens = mkarr(false, app->basis.num_basis, app->local_ext.volume);
     proj->V_drift = mkarr(false, vdim * app->basis.num_basis, app->local_ext.volume);
     proj->T_over_m = mkarr(false, app->basis.num_basis, app->local_ext.volume);
-    proj->vlasov_lte_moms_host =
-      mkarr(false, (vdim + 2) * app->basis.num_basis, app->local_ext.volume);
+    proj->vlasov_dist_moms_host = mkarr(false, (vdim + 2) * app->basis.num_basis, app->local_ext.volume);
 
-    // Sample the LTE moments at physical configuration coordinates on
+    // Sample the moments at physical configuration coordinates on
     // non-uniform conf meshes (the conf c2p uses the position map).
     proj->proj_dens = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
       .grid = &app->grid,
@@ -107,10 +111,9 @@ vm_species_projection_init(
       .c2p_func_ctx = vms->pos_map,
     });
 
-    proj->vlasov_lte_moms =
-      mkarr(app->use_gpu, (vdim + 2) * app->basis.num_basis, app->local_ext.volume);
+    proj->vlasov_dist_moms = mkarr(app->use_gpu, (vdim + 2) * app->basis.num_basis, app->local_ext.volume);
 
-    struct gkyl_vlasov_lte_proj_on_basis_inp inp_proj = {
+    struct gkyl_vlasov_dist_proj_on_basis_inp inp_proj = {
       .phase_grid = &vms->grid,
       .vel_grid = &vms->grid_vel,
       .conf_basis = &app->basis,
@@ -132,10 +135,13 @@ vm_species_projection_init(
       .use_extended_hamil_def = vms->info.use_extended_hamil_def,
       .background_flows = vms->background_flows,
       .effective_potential = vms->effective_potential,
+      .dist_proj = proj->dist_proj,
+      .param = proj->param,
+      .mass = vms->mass,
       .use_gpu = app->use_gpu,
       .quad_type = inp.quad_type,
     };
-    proj->proj_lte = gkyl_vlasov_lte_proj_on_basis_inew(&inp_proj);
+    proj->proj_dist = gkyl_vlasov_dist_proj_on_basis_inew(&inp_proj);
 
     proj->correct_all_moms = false;
     if (inp.correct_all_moms) {
@@ -145,7 +151,7 @@ vm_species_projection_init(
       double iter_eps = inp.iter_eps > 0 ? inp.iter_eps : 1e-12;
       bool use_last_converged = inp.use_last_converged;
 
-      struct gkyl_vlasov_lte_correct_inp inp_corr = {
+      struct gkyl_vlasov_dist_correct_inp inp_corr = {
         .phase_grid = &vms->grid,
         .vel_grid = &vms->grid_vel,
         .conf_basis = &app->basis,
@@ -167,13 +173,16 @@ vm_species_projection_init(
         .use_extended_hamil_def = vms->info.use_extended_hamil_def,
         .background_flows = vms->background_flows,
         .effective_potential = vms->effective_potential,
+        .dist_proj = proj->dist_proj,
+        .param = proj->param,
+        .mass = vms->mass,
         .use_gpu = app->use_gpu,
         .quad_type = inp.quad_type,
         .max_iter = max_iter,
         .eps = iter_eps,
         .use_last_converged = use_last_converged,
       };
-      proj->corr_lte = gkyl_vlasov_lte_correct_inew(&inp_corr);
+      proj->corr_dist = gkyl_vlasov_dist_correct_inew(&inp_corr);
     }
   }
 }
@@ -193,51 +202,47 @@ vm_species_projection_calc(
     }
 
     // The function is evaluated at physical velocities, so weight by the
-    // velocity-space Jacobian to obtain the J_v*f the DG update evolves (the LTE
-    // projection below produces J_v*f itself). The species' I/O scratch array
-    // holds the unweighted f (the rescale kernels do not alias their input and
-    // output).
+    // velocity-space Jacobian to obtain the J_v*f the DG update evolves. 
+    // The species' I/O scratch array holds the unweighted f (the rescale 
+    // kernels do not alias their input and output).
     if (!vms->vel_map->is_identity) {
       gkyl_array_copy(vms->f_no_J, f);
       gkyl_vlasov_velocity_map_rescale_jacobvel(
         vms->vel_map, &app->basis, &vms->basis, &vms->local, vms->f_no_J, f
       );
     }
-  } else if (proj->proj_id == GKYL_PROJ_VLASOV_LTE) {
+  } else if (proj->proj_id == GKYL_PROJ_VLASOV_DIST) {
     int vdim = app->vdim;
     gkyl_proj_on_basis_advance(proj->proj_dens, tm, &app->local_ext, proj->dens);
     gkyl_proj_on_basis_advance(proj->proj_V_drift, tm, &app->local_ext, proj->V_drift);
     gkyl_proj_on_basis_advance(proj->proj_temp, tm, &app->local_ext, proj->T_over_m);
     gkyl_array_scale(proj->T_over_m, 1.0 / vms->mass);
 
-    // Projection routines expect the LTE moments as a single array.
-    gkyl_array_set_offset(proj->vlasov_lte_moms_host, 1.0, proj->dens, 0 * app->basis.num_basis);
-    gkyl_array_set_offset(proj->vlasov_lte_moms_host, 1.0, proj->V_drift, 1 * app->basis.num_basis);
-    gkyl_array_set_offset(
-      proj->vlasov_lte_moms_host, 1.0, proj->T_over_m, (vdim + 1) * app->basis.num_basis
-    );
+    // Projection routines expect the moments as a single array.
+    gkyl_array_set_offset(proj->vlasov_dist_moms_host, 1.0, proj->dens, 0 * app->basis.num_basis);
+    gkyl_array_set_offset(proj->vlasov_dist_moms_host, 1.0, proj->V_drift, 1 * app->basis.num_basis);
+    gkyl_array_set_offset(proj->vlasov_dist_moms_host, 1.0, proj->T_over_m, (vdim + 1) * app->basis.num_basis);
 
     // Copy the contents into the array we will use (potentially on GPUs).
-    gkyl_array_copy(proj->vlasov_lte_moms, proj->vlasov_lte_moms_host);
+    gkyl_array_copy(proj->vlasov_dist_moms, proj->vlasov_dist_moms_host);
 
-    // Project the LTE distribution function.
+    // Project the distribution function.
     // Projection routine also corrects the density of the projected distribution function.
-    gkyl_vlasov_lte_proj_on_basis_advance(
-      proj->proj_lte, &vms->local, &app->local, proj->vlasov_lte_moms, f
-    );
+    gkyl_vlasov_dist_proj_on_basis_moments_advance(proj->proj_dist, &app->local, proj->vlasov_dist_moms);
+    gkyl_vlasov_dist_proj_on_basis_advance(proj->proj_dist, &vms->local, &app->local, f);
 
-    // Correct all the moments of the projected LTE distribution function.
+    // Correct all the moments of the projected distribution function.
     if (proj->correct_all_moms) {
-      struct gkyl_vlasov_lte_correct_status status_corr = gkyl_vlasov_lte_correct_all_moments(
-        proj->corr_lte, f, proj->vlasov_lte_moms, &vms->local, &app->local
+      struct gkyl_vlasov_dist_correct_status status_corr = gkyl_vlasov_dist_correct_all_moments(
+        proj->corr_dist, f, proj->vlasov_dist_moms, &vms->local, &app->local
       );
     }
   }
 
   // Weight by the configuration-space (position-map) Jacobian so the stored
   // distribution carries J_x*J_v*f. This must come AFTER the projection is
-  // complete: after gkyl_proj_on_basis for GKYL_PROJ_FUNC, and after the LTE
-  // projection *and* its moment correction for GKYL_PROJ_VLASOV_LTE (the
+  // complete: after gkyl_proj_on_basis for GKYL_PROJ_FUNC, and after the
+  // projection *and* its moment correction for GKYL_PROJ_VLASOV_DIST (the
   // correction matches moments of the J_v-weighted f to the target moments, so
   // the J_x weight must not be present during the correction). For the identity
   // map J_x=1 and this is a no-op.
@@ -252,20 +257,21 @@ vm_species_projection_release(const struct gkyl_vlasov_app *app, const struct vm
     if (app->use_gpu) {
       gkyl_array_release(proj->proj_host);
     }
-  } else if (proj->proj_id == GKYL_PROJ_VLASOV_LTE) {
+  } else if (proj->proj_id == GKYL_PROJ_VLASOV_DIST) {
     gkyl_array_release(proj->dens);
     gkyl_array_release(proj->V_drift);
     gkyl_array_release(proj->T_over_m);
-    gkyl_array_release(proj->vlasov_lte_moms_host);
-    gkyl_array_release(proj->vlasov_lte_moms);
+    gkyl_array_release(proj->vlasov_dist_moms_host);
+    gkyl_array_release(proj->vlasov_dist_moms);
 
     gkyl_proj_on_basis_release(proj->proj_dens);
     gkyl_proj_on_basis_release(proj->proj_V_drift);
     gkyl_proj_on_basis_release(proj->proj_temp);
 
-    gkyl_vlasov_lte_proj_on_basis_release(proj->proj_lte);
+    gkyl_vlasov_dist_proj_on_basis_release(proj->proj_dist);
+    gkyl_dist_proj_type_release(proj->dist_proj);
     if (proj->correct_all_moms) {
-      gkyl_vlasov_lte_correct_release(proj->corr_lte);
+      gkyl_vlasov_dist_correct_release(proj->corr_dist);
     }
   }
 }

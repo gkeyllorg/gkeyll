@@ -10,6 +10,7 @@
 #include <gkyl_vlasov_comms.h>
 #include <gkyl_mom_type.h>
 #include <gkyl_vlasov_triad_geom.h>
+#include <gkyl_dist_type.h>
 
 #include <stdbool.h>
 
@@ -17,6 +18,8 @@
 struct gkyl_vlasov_projection {
   enum gkyl_projection_id proj_id; // type of projection (see gkyl_eqn_type.h)
   enum gkyl_quad_type quad_type; // quadrature scheme to use: defaults to Gaussian
+  enum gkyl_distribution_projection dist_id; // distribution selected for generalized projection.
+  const double *param; // distribution specific parameter.
 
   union {
     struct {

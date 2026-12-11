@@ -78,6 +78,10 @@
 #include <gkyl_wv_canonical_pb_fluid.h>
 #include <gkyl_wv_eqn.h>
 #include <gkyl_wv_maxwell.h>
+#include <gkyl_dist_type.h>
+#include <gkyl_vlasov_dist_proj_on_basis.h>
+#include <gkyl_vlasov_dist.h>
+#include <gkyl_vlasov_dist_correct.h>
 
 struct vm_geom; // geometry data, defined in gkyl_vlasov_priv.h, owned by the app.
 
@@ -136,6 +140,9 @@ void vm_proj_c2p_phase(const double *xcomp, double *xphys, void *ctx);
 struct vm_proj {
   enum gkyl_projection_id proj_id; // type of projection
   enum gkyl_model_id model_id;
+  enum gkyl_distribution_projection dist_id; // selected distribution.
+  const double *param; // distribution specific parameters.
+
   struct vm_proj_c2p_ctx
     c2p_ctx; // coordinate-map context for projections (captured by proj_on_basis)
   // organization of the different projection objects and the required data and solvers
@@ -155,6 +162,9 @@ struct vm_proj {
       struct gkyl_array *vlasov_lte_moms_host; // host-side LTE moms (n, V_drift, T/m)
       struct gkyl_array *vlasov_lte_moms; // LTE moms (n, V_drift, T/m) for passing to updaters
 
+      struct gkyl_array *vlasov_dist_moms_host; // host-side generalized distribution moments.
+      struct gkyl_array *vlasov_dist_moms; // moments supplied to the generalized projector.
+
       struct gkyl_proj_on_basis *proj_dens; // projection operator for density
       struct gkyl_proj_on_basis *proj_V_drift; // projection operator for V_drift
       struct gkyl_proj_on_basis *proj_temp; // projection operator for temperature
@@ -162,6 +172,10 @@ struct vm_proj {
       // LTE distribution function projection object
       // also corrects the density of projected distribution function
       struct gkyl_vlasov_lte_proj_on_basis *proj_lte;
+
+      struct gkyl_dist_proj_type *dist_proj; // distribution projection object.
+      struct gkyl_vlasov_dist_proj_on_basis *proj_dist; // generalized projection updater.
+      struct gkyl_vlasov_dist_correct *corr_dist; // Corrects distribution moments to match target moments.
 
       // Correction updater for ensuring LTE distribution has desired LTE (n, V_drift, T/m) moments
       bool correct_all_moms; // boolean if we are correcting all the moments

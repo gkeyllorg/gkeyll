@@ -5,7 +5,7 @@
 #include <gkyl_array_rio.h>
 #include <gkyl_const.h>
 #include <gkyl_dist_type.h>
-#include <gkyl_dist_type_priv.h>
+#include <gkyl_vlasov_dist.h>
 #include <gkyl_proj_on_basis.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
@@ -216,23 +216,9 @@ test_distribution_projection(int poly_order, struct dist_test_case *tc, double t
   struct gkyl_array *moms = mkarr(tc->num_mom*ncb, g.conf_local_ext.volume);
   project_target_moments(&g, tc, poly_order, moms);
 
-  struct gkyl_dist_proj_type *dist_proj = NULL;
-  switch (tc->dist_id) {
-    case GKYL_DIST_TYPE_LTE:
-      dist_proj = gkyl_vlasov_lte_new(1, 1+vdim, poly_order,
-        ncb, g.phase_basis.num_basis, GKYL_MODEL_DEFAULT);
-      break;
-    case GKYL_DIST_TYPE_MULTI_TEMP_MAX:
-      dist_proj = gkyl_vlasov_multi_temp_max_new(1, 1+vdim, poly_order,
-        ncb, g.phase_basis.num_basis, GKYL_MODEL_DEFAULT);
-      break;
-    case GKYL_DIST_TYPE_KAPPA:
-      dist_proj = gkyl_vlasov_kappa_new(1, 1+vdim, poly_order,
-        ncb, g.phase_basis.num_basis, GKYL_MODEL_DEFAULT);
-      break;
-    default:
-      break;
-  }
+  struct gkyl_dist_proj_type *dist_proj = gkyl_vlasov_dist_new(
+    1, 1+vdim, poly_order, ncb, g.phase_basis.num_basis,
+    GKYL_MODEL_DEFAULT, tc->dist_id);
 
   TEST_CHECK(dist_proj != NULL);
   TEST_CHECK(dist_proj->dist_id == tc->dist_id);

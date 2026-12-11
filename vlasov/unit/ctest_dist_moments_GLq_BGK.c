@@ -5,6 +5,7 @@
 #include <gkyl_array.h>
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_vlasov_calc_hamil.h>
 #include <gkyl_bgk_collisions.h>
 #include <gkyl_const.h>
 #include <gkyl_dg_bin_ops.h>
@@ -14,6 +15,7 @@
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_vlasov_dist_moments.h>
+#include <gkyl_vlasov_velocity_map.h>
 
 struct experiment {
   int cdim, vdim, scenario;
@@ -159,11 +161,21 @@ eval_equilibrium(double time, const double *xn, double *out, void *vctx)
     zconf[dim] = 2.0*(xn[dim]-center[dim])/ctx->conf_grid->dx[dim];
 
   const double *mc = gkyl_array_cfetch(ctx->moms, gkyl_range_idx(ctx->conf_ext, cidx));
+  int ncb = ctx->conf_basis->num_basis;
+  double coefficients[ncb];
   double modal[4];
-  for (int comp = 0; comp < 4; ++comp)
-    modal[comp] = ctx->conf_basis->eval_expand(zconf, &mc[comp*ctx->conf_basis->num_basis]);
 
-  out[0] = maxwellian(modal[0], &modal[1], modal[3], &xn[2]);
+  for (int comp = 0; comp < 4; ++comp) {
+    for (int k = 0; k < ncb; ++k)
+      coefficients[k] = mc[comp*ncb+k];
+
+    modal[comp] = ctx->conf_basis->eval_expand(zconf, coefficients);
+  }
+
+  double drift[2] = {modal[1], modal[2]};
+  double velocity[2] = {xn[2], xn[3]};
+
+  out[0] = maxwellian(modal[0], drift, modal[3], velocity);
 }
 
 // Enumerate tensor GL nodes and map reference coordinates to physical ones.
@@ -186,10 +198,17 @@ quadrature_point(int qnode, int ndim, int num_nodes, const double *nodes,
 static struct moment_errors
 run_case(struct experiment *ctx, int nx, int nv, int poly_order)
 {
-  int num_nodes = poly_order+1, num_conf_nodes = num_nodes*num_nodes;
-  int num_velocity_nodes = num_nodes*num_nodes;
+  int vel_poly_order = poly_order == 1 ? 2 : poly_order;
+
+  int num_nodes = poly_order+1;
+  int num_conf_nodes = num_nodes*num_nodes;
   const double *nodes = gkyl_gauss_ordinates[num_nodes];
   const double *weights = gkyl_gauss_weights[num_nodes];
+
+  int num_vel_nodes = vel_poly_order+1;
+  int num_velocity_nodes = num_vel_nodes*num_vel_nodes;
+  const double *vel_nodes = gkyl_gauss_ordinates[num_vel_nodes];
+  const double *vel_weights = gkyl_gauss_weights[num_vel_nodes];
 
   int cdim = ctx->cdim; 
   int vdim = ctx->vdim;
@@ -198,11 +217,14 @@ run_case(struct experiment *ctx, int nx, int nv, int poly_order)
   double lower[] = {0.0, 0.0, ctx->vmin, ctx->vmin};
   double upper[] = {2.0*GKYL_PI, 2.0*GKYL_PI, ctx->vmax, ctx->vmax};
   int cells[] = {nx, nx, nv, nv}, ghosts[] = {0, 0, 0, 0};
+  double vel_lower[2] = {ctx->vmin, ctx->vmin};
+  double vel_upper[2] = {ctx->vmax, ctx->vmax};
+  int vel_cells[2] = {nv, nv};
 
   struct gkyl_rect_grid phase_grid, conf_grid, vel_grid;
   gkyl_rect_grid_init(&phase_grid, pdim, lower, upper, cells);
   gkyl_rect_grid_init(&conf_grid, cdim, lower, upper, cells);
-  gkyl_rect_grid_init(&vel_grid, vdim, &lower[cdim], &upper[cdim], &cells[cdim]);
+  gkyl_rect_grid_init(&vel_grid, vdim, vel_lower, vel_upper, vel_cells);
 
   struct gkyl_range phase_ext, phase_local, conf_ext, conf_local;
   struct gkyl_range vel_ext, vel_local;
@@ -211,9 +233,24 @@ run_case(struct experiment *ctx, int nx, int nv, int poly_order)
   gkyl_create_grid_ranges(&vel_grid, ghosts, &vel_ext, &vel_local);
 
   struct gkyl_basis phase_basis, conf_basis, vel_basis;
-  gkyl_cart_modal_tensor(&phase_basis, pdim, poly_order);
   gkyl_cart_modal_tensor(&conf_basis, cdim, poly_order);
-  gkyl_cart_modal_tensor(&vel_basis, vdim, poly_order);
+  gkyl_cart_modal_tensor(&vel_basis, vdim, vel_poly_order);
+
+  // At p=1, use linear configuration and quadratic velocity bases.
+  if (poly_order == 1)
+    gkyl_cart_modal_hybrid(&phase_basis, cdim, vdim);
+  else
+    gkyl_cart_modal_tensor(&phase_basis, pdim, poly_order);
+
+  // Initialize the identity velocity map and velocity-space Hamiltonian.
+  struct gkyl_vlasov_velocity_map_inp inp_vmap[GKYL_MAX_CDIM] = {0};
+  struct gkyl_vlasov_velocity_map *vel_map = gkyl_vlasov_velocity_map_new(
+    &vel_grid, &vel_local, &vel_basis, inp_vmap, false, false);
+
+  struct gkyl_array *hamil = gkyl_array_new(GKYL_DOUBLE, vel_basis.num_basis, vel_ext.volume);
+  struct gkyl_array *hamil_inv = gkyl_array_new(GKYL_DOUBLE, vel_basis.num_basis, vel_ext.volume);
+  gkyl_dg_vlasov_calc_hamil(&vel_grid, &vel_basis, &vel_local, GKYL_MODEL_DEFAULT,
+    vel_map, hamil, hamil_inv, false);
   
   int ncb = conf_basis.num_basis, npb = phase_basis.num_basis;
 
@@ -246,6 +283,10 @@ run_case(struct experiment *ctx, int nx, int nv, int poly_order)
     .phase_range = &phase_local,
     .dist_id = GKYL_DIST_TYPE_LTE, 
     .model_id = GKYL_MODEL_DEFAULT,
+    .vel_map = vel_map,
+    .hamil = hamil,
+    .hamil_range = &vel_local,
+    .hamil_id = gkyl_hamil_id_from_model_id(GKYL_MODEL_DEFAULT),
     .mass = 1.0, 
     .use_gpu = false
   };
@@ -306,9 +347,11 @@ run_case(struct experiment *ctx, int nx, int nv, int poly_order)
         gkyl_rect_grid_cell_center(&vel_grid, viter.idx, vcenter);
         
         for (int qnode = 0; qnode < num_velocity_nodes; ++qnode) {
-          double zphase[4] = {zconf[0], zconf[1], 0.0, 0.0}, velocity[2];
-          double weight = jacobian*quadrature_point(qnode, vdim, num_nodes,
-            nodes, weights, vcenter, vel_grid.dx, &zphase[cdim], velocity);
+          double zvel[2], velocity[2];
+          double weight = jacobian*quadrature_point(qnode, vdim, num_vel_nodes,
+            vel_nodes, vel_weights, vcenter, vel_grid.dx, zvel, velocity);
+
+          double zphase[4] = {zconf[0], zconf[1], zvel[0], zvel[1]};
           double weighted_f = weight*phase_basis.eval_expand(zphase, fc);
         
           raw[0] += weighted_f;
@@ -322,8 +365,12 @@ run_case(struct experiment *ctx, int nx, int nv, int poly_order)
       nodal[2] = raw[2]/raw[0];
       nodal[3] = 0.5*(raw[3]/raw[0]-nodal[1]*nodal[1]-nodal[2]*nodal[2]);
 
+      double coefficients[ncb];
       for (int comp = 0; comp < 4; ++comp) {
-        double modal = conf_basis.eval_expand(zconf, &mc[comp*ncb]);
+        for (int k = 0; k < ncb; ++k)
+          coefficients[k] = mc[comp*ncb+k];
+
+        double modal = conf_basis.eval_expand(zconf, coefficients);
 
         result.modal[comp] = fmax(result.modal[comp], fabs(modal-ref[comp]));
         result.nodal[comp] = fmax(result.nodal[comp], fabs(nodal[comp]-ref[comp]));
@@ -331,6 +378,8 @@ run_case(struct experiment *ctx, int nx, int nv, int poly_order)
       }
 
       // Evaluate the BGK collision operator in modal and nodal integrating its velocity moments.
+      double nodal_drift[2] = {nodal[1], nodal[2]};
+      double reference_drift[2] = {ref[1], ref[2]};
       double modal_conservation[4] = {0.0}, nodal_conservation[4] = {0.0};
       gkyl_range_iter_init(&viter, &vel_local);
 
@@ -344,10 +393,12 @@ run_case(struct experiment *ctx, int nx, int nv, int poly_order)
         gkyl_rect_grid_cell_center(&vel_grid, viter.idx, vcenter);
 
         for (int qnode = 0; qnode < num_velocity_nodes; ++qnode) {
-          double zphase[4] = {zconf[0], zconf[1], 0.0, 0.0};
-          double xn[4] = {xpos[0], xpos[1], 0.0, 0.0};
-          double weight = jacobian*quadrature_point(qnode, vdim, num_nodes,
-            nodes, weights, vcenter, vel_grid.dx, &zphase[cdim], &xn[cdim]);
+          double zvel[2], velocity[2];
+          double weight = jacobian*quadrature_point(qnode, vdim, num_vel_nodes,
+            vel_nodes, vel_weights, vcenter, vel_grid.dx, zvel, velocity);
+
+          double zphase[4] = {zconf[0], zconf[1], zvel[0], zvel[1]};
+          double xn[4] = {xpos[0], xpos[1], velocity[0], velocity[1]};
 
           double fnode = phase_basis.eval_expand(zphase, fc);
 
@@ -355,12 +406,14 @@ run_case(struct experiment *ctx, int nx, int nv, int poly_order)
           double modal = phase_basis.eval_expand(zphase, rc);
 
           // Calculate the nodal collision term from the nodal primitives.
-          double nodal_rhs = frequency*(maxwellian(nodal[0], &nodal[1], nodal[3], &xn[cdim])-fnode);
+          double nodal_rhs = frequency*(
+            maxwellian(nodal[0], nodal_drift, nodal[3], velocity)-fnode);
 
           double original, nu_ref;
           eval_maxwellian(0.0, xn, &original, ctx);
           eval_collision_frequency(0.0, xn, &nu_ref, ctx);
-          double reference = nu_ref*(maxwellian(ref[0], &ref[1], ref[3], &xn[cdim])-original);
+          double reference = nu_ref*(
+            maxwellian(ref[0], reference_drift, ref[3], velocity)-original);
 
           result.modal[4] = fmax(result.modal[4], fabs(modal-reference));
           result.nodal[4] = fmax(result.nodal[4], fabs(nodal_rhs-reference));
@@ -383,6 +436,9 @@ run_case(struct experiment *ctx, int nx, int nv, int poly_order)
 
   gkyl_bgk_collisions_release(bgk);
   gkyl_vlasov_dist_moments_release(up);
+  gkyl_vlasov_velocity_map_release(vel_map);
+  gkyl_array_release(hamil);
+  gkyl_array_release(hamil_inv);
   gkyl_proj_on_basis_release(proj);
   gkyl_proj_on_basis_release(proj_nu);
   gkyl_proj_on_basis_release(proj_eq);
@@ -427,11 +483,11 @@ test_maxwellian_GLq_BGK(void)
   for (int poly_order = 1; poly_order <= num_orders; ++poly_order)
     for (int scenario = 0; scenario < num_scenarios; ++scenario)
       for (int level = 0; level < num_levels; ++level) {
-        const struct moment_errors *result = &results[poly_order-1][scenario][level];
+        const struct moment_errors result = results[poly_order-1][scenario][level];
         for (int comp = 0; comp < 5; ++comp)
           printf("%1d | %-12s | %-15s | %3d | %3d | %-20s | %18.8e | %18.8e | %18.8e\n",
             poly_order, "LTE BGK 2x2v", scenarios[scenario], 2 << level, 8 << level, labels[comp],
-            result->modal[comp], result->nodal[comp], result->gap[comp]);
+            result.modal[comp], result.nodal[comp], result.gap[comp]);
         printf("\n");
       }
 
@@ -441,11 +497,11 @@ test_maxwellian_GLq_BGK(void)
   for (int poly_order = 1; poly_order <= num_orders; ++poly_order)
     for (int scenario = 0; scenario < num_scenarios; ++scenario)
       for (int level = 0; level < num_levels; ++level) {
-        const struct moment_errors *result = &results[poly_order-1][scenario][level];
+        const struct moment_errors result = results[poly_order-1][scenario][level];
         for (int comp = 0; comp < 4; ++comp)
           printf("%1d | %-12s | %-15s | %3d | %3d | %-20s | %18.8e | %18.8e\n",
             poly_order, "LTE BGK 2x2v", scenarios[scenario], 2 << level, 8 << level, invariants[comp],
-            result->modal_conservation[comp], result->nodal_conservation[comp]);
+            result.modal_conservation[comp], result.nodal_conservation[comp]);
         printf("\n");
       }
   for (int summary = 0; summary < 2; ++summary) {
@@ -468,11 +524,12 @@ test_maxwellian_GLq_BGK(void)
             best_scenario = scenario;
             best_level = level;
           }
-      const struct moment_errors *result = &results[poly_order-1][best_scenario][best_level];
+      const struct moment_errors result =
+        results[poly_order-1][best_scenario][best_level];
       printf("%1d | %-12s | %-20s | %-15s | %3d | %3d | %18.8e | %18.8e | %18.8e\n",
         poly_order, "LTE BGK 2x2v", "BGK RHS", scenarios[best_scenario],
         2 << best_level, 8 << best_level,
-        result->gap[4], result->modal[4], result->nodal[4]);
+        result.gap[4], result.modal[4], result.nodal[4]);
     }
   }
 
@@ -497,10 +554,10 @@ test_maxwellian_GLq_BGK(void)
       int largest_gap = -1;
       for (int scenario = 0; scenario < num_scenarios; ++scenario)
         for (int level = first_level; level < num_levels; ++level) {
-          const struct moment_errors *result = &results[poly_order-1][scenario][level];
+          const struct moment_errors result = results[poly_order-1][scenario][level];
           for (int comp = 0; comp < 4; ++comp) {
-            double modal_error = result->modal_conservation[comp];
-            double nodal_error = result->nodal_conservation[comp];
+            double modal_error = result.modal_conservation[comp];
+            double nodal_error = result.nodal_conservation[comp];
             if (modal_error == 0.0 || nodal_error == 0.0)
               continue;
 

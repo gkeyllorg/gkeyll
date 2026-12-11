@@ -4,11 +4,13 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_vlasov_calc_hamil.h>
 #include <gkyl_proj_on_basis.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_vlasov_dist_moments.h>
+#include <gkyl_vlasov_velocity_map.h>
 #include <gkyl_gauss_quad_data.h>
 
 struct experiment {
@@ -111,9 +113,14 @@ reference_moments(const struct experiment *ctx, const double *xpos, double ref[5
 static struct moment_errors
 run_case(struct experiment *ctx, int nx, int nv, int poly_order)
 {
+  int vel_poly_order = poly_order == 1 ? 2 : poly_order;
+
   int num_nodes = poly_order + 1;
   const double *nodes = gkyl_gauss_ordinates[num_nodes];
-  const double *weights = gkyl_gauss_weights[num_nodes];
+
+  int num_vel_nodes = vel_poly_order + 1;
+  const double *vel_nodes = gkyl_gauss_ordinates[num_vel_nodes];
+  const double *vel_weights = gkyl_gauss_weights[num_vel_nodes];
 
   int cdim = ctx->cdim;
   int vdim = ctx->vdim, num_mom = 1+2*vdim;
@@ -146,9 +153,23 @@ run_case(struct experiment *ctx, int nx, int nv, int poly_order)
   gkyl_create_grid_ranges(&vel_grid, ghosts, &vel_ext, &vel_local);
 
   struct gkyl_basis phase_basis, conf_basis, vel_basis;
-  gkyl_cart_modal_tensor(&phase_basis, pdim, poly_order);
   gkyl_cart_modal_tensor(&conf_basis, cdim, poly_order);
-  gkyl_cart_modal_tensor(&vel_basis, vdim, poly_order);
+  gkyl_cart_modal_tensor(&vel_basis, vdim, vel_poly_order);
+
+  if (poly_order == 1)
+    gkyl_cart_modal_hybrid(&phase_basis, cdim, vdim);
+  else
+    gkyl_cart_modal_tensor(&phase_basis, pdim, poly_order);
+
+  // Initialize the identity velocity map and velocity-space Hamiltonian.
+  struct gkyl_vlasov_velocity_map_inp inp_vmap[GKYL_MAX_CDIM] = {0};
+  struct gkyl_vlasov_velocity_map *vel_map = gkyl_vlasov_velocity_map_new(
+    &vel_grid, &vel_local, &vel_basis, inp_vmap, false, false);
+
+  struct gkyl_array *hamil = gkyl_array_new(GKYL_DOUBLE, vel_basis.num_basis, vel_ext.volume);
+  struct gkyl_array *hamil_inv = gkyl_array_new(GKYL_DOUBLE, vel_basis.num_basis, vel_ext.volume);
+  gkyl_dg_vlasov_calc_hamil(&vel_grid, &vel_basis, &vel_local, GKYL_MODEL_DEFAULT,
+    vel_map, hamil, hamil_inv, false);
 
   int ncb = conf_basis.num_basis;
 
@@ -176,6 +197,10 @@ run_case(struct experiment *ctx, int nx, int nv, int poly_order)
     .dist_id = vdim == 1
       ? GKYL_DIST_TYPE_LTE : GKYL_DIST_TYPE_MULTI_TEMP_MAX,
     .model_id = GKYL_MODEL_DEFAULT,
+    .vel_map = vel_map,
+    .hamil = hamil,
+    .hamil_range = &vel_local,
+    .hamil_id = gkyl_hamil_id_from_model_id(GKYL_MODEL_DEFAULT),
     .mass = 1.0,
     .use_gpu = false,
   };
@@ -248,7 +273,7 @@ run_case(struct experiment *ctx, int nx, int nv, int poly_order)
         // Tensor-product rule: num_nodes points in 1v, num_nodes^2 in 2v.
         int num_velocity_nodes = 1;
         for (int dim = 0; dim < vdim; ++dim)
-          num_velocity_nodes *= num_nodes;
+          num_velocity_nodes *= num_vel_nodes;
 
         for (int qnode = 0; qnode < num_velocity_nodes; ++qnode) {
           int vel_remaining = qnode;
@@ -261,16 +286,16 @@ run_case(struct experiment *ctx, int nx, int nv, int poly_order)
             zphase[dim] = zconf[dim];
 
           for (int dim = 0; dim < vdim; ++dim) {
-            int node_index = vel_remaining % num_nodes;
-            vel_remaining /= num_nodes;
+            int node_index = vel_remaining % num_vel_nodes;
+            vel_remaining /= num_vel_nodes;
 
-            double eta = nodes[node_index];
+            double eta = vel_nodes[node_index];
 
             // Store the reference coordinate and map it to physical velocity.
             zphase[cdim+dim] = eta;
             velocity[dim] = vcenter[dim] + 0.5*vel_grid.dx[dim]*eta;
 
-            quadrature_weight *= weights[node_index];
+            quadrature_weight *= vel_weights[node_index];
           }
 
           // Evaluate f_h from its modal coefficients and apply the velocity
@@ -314,6 +339,9 @@ run_case(struct experiment *ctx, int nx, int nv, int poly_order)
   }
 
   gkyl_vlasov_dist_moments_release(up);
+  gkyl_vlasov_velocity_map_release(vel_map);
+  gkyl_array_release(hamil);
+  gkyl_array_release(hamil_inv);
   gkyl_proj_on_basis_release(proj);
   gkyl_array_release(distf);
   gkyl_array_release(moms);

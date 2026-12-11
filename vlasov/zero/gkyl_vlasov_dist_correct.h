@@ -29,6 +29,13 @@ struct gkyl_vlasov_dist_correct_inp {
   double mass;
   const struct gkyl_array *hamil;
   const struct gkyl_range *hamil_range;
+  const struct gkyl_array *gamma_inv; // SR quantitiy: 1/gamma = 1/sqrt(1 + p^2)
+  const struct gkyl_array *h_ij; // (Can-pb quantitiy) metric tensor (covariant components)
+  const struct gkyl_array *h_ij_inv; // (Can-pb quantitiy) inverse metric tensor (contravariant components)
+  const struct gkyl_array *det_h; // (Can-pb quantitiy) determinant of the metric tensor
+  bool use_extended_hamil_def; // bool to determine if we are using the extended canonical-pb hamiltonian
+  const struct gkyl_array *background_flows; // Can-pb quantity: Background flows for extended hamiltonians
+  const struct gkyl_array *effective_potential; // Can-pb quantity: specified effective potential
   enum gkyl_hamil_id hamil_id;
   enum gkyl_quad_type quad_type; // type of quadrature to use: defaults to Gaussian
   bool use_last_converged; // Boolean for if we are using the results of the iterative scheme
