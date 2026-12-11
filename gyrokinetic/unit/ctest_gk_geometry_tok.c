@@ -2441,7 +2441,7 @@ test_tok_lsn_sol_arc_ho(void)
 // Build the two sides of a radial separatrix independently and compare their common physical row.
 static void
 tok_check_shared_separatrix(
-  const struct gkyl_gk_geometry_inp inputs[2], double flux_width, int ntheta
+  const struct gkyl_gk_geometry_inp inputs[2], double flux_width, int nradial, int ntheta
 )
 {
   struct gk_geometry *blocks[2];
@@ -2456,7 +2456,7 @@ tok_check_shared_separatrix(
     gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &lo[2], &hi[2]);
     width[side] = hi[2] - lo[2];
     gkyl_tok_geo_release(tok);
-    gkyl_rect_grid_init(&inp.grid, 3, lo, hi, (int[]){1, 1, ntheta});
+    gkyl_rect_grid_init(&inp.grid, 3, lo, hi, (int[]){nradial, 1, ntheta});
     gkyl_cart_modal_serendip(&inp.basis, 3, 1);
     gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
     inp.global = inp.geo_local = inp.geo_global = inp.local;
@@ -2551,7 +2551,7 @@ test_tok_lsn_shared_separatrix_ho(void)
       // Each block can bracket the same upper turn at a different height.
       pair[0].tok_grid_info.zmax = 1.0;
       pair[1].tok_grid_info.zmax = 1.04;
-      tok_check_shared_separatrix(pair, .015, 24);
+      tok_check_shared_separatrix(pair, .015, 1, 24);
     }
   }
 }
@@ -2623,11 +2623,10 @@ tok_check_dn_shared_separatrices(bool half)
         // Swap which neighbor uses straight rays when reversing the flux.
         pair[0].tok_grid_info.straight_xpt_ray = cocos == 1;
         pair[1].tok_grid_info.straight_xpt_ray = cocos == 3;
-        tok_check_shared_separatrix(pair, half ? .001 : .002, 8);
-        // At this narrower flux width, the upper inboard DG arc stalls in Ridders.
-        if (pair[1].tok_grid_info.ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP && !cubic &&
-            cocos == 1) {
-          tok_check_shared_separatrix(pair, .001, 8);
+        tok_check_shared_separatrix(pair, half ? .001 : .002, 1, 8);
+        // Refining this narrow upper inboard DG block samples the radial-face arc regression.
+        if (pair[1].tok_grid_info.ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP && !cubic) {
+          tok_check_shared_separatrix(pair, .001, 4, 8);
         }
       }
     }
@@ -3161,6 +3160,10 @@ test_tok_block_relative_theta_ho(void)
             TEST_CHECK(fabs(a[k] - b[k]) < 1e-8);
             // Halving the theta width doubles each component of the physical tangent.
             TEST_CHECK(fabs(db[k] / 2 - da[k]) < 1e-8 * fmax(1., fabs(da[k])));
+            TEST_MSG(
+              "direction %d, node %ld, component %d: %.15g and %.15g; heights %.17g %.17g", dir,
+              loc, k, da[k], db[k] / 2, a[1], b[1]
+            );
           }
         }
       }

@@ -45,6 +45,13 @@ struct tok_theta_map {
   double slope; // Positive derivative of contour theta with respect to block theta.
 };
 
+// One measured interval between equilibrium-cell faces on the current flux surface.
+struct tok_dg_arc_piece {
+  double lo, hi; // Integration limits [m]. An empty interval marks an unused slot.
+  double rclose; // Radius used to select the contour branch [m].
+  double length; // Poloidal arc over these limits [m].
+};
+
 // Function context to pass to root finder
 struct arc_length_ctx {
   const struct gkyl_tok_geo *geo;
@@ -57,6 +64,10 @@ struct arc_length_ctx {
   size_t phase_count, phase_capacity; // Valid angle stations and allocated station count.
   double phase_fpol; // Signed R B_phi of this row.
   bool trace_sweep_r; // Coordinate held fixed when projecting the current ordered node.
+  struct tok_dg_arc_piece *dg_pieces; // Pass-owned lengths between successive faces on either branch.
+  double *face_z; // Pass-owned sorted heights of the DG radial-face crossings on this surface [m].
+  size_t num_face_z, face_capacity; // Valid crossing count and allocated buffer length.
+  double face_psi; // Flux used to fill face_z, shared by both branches of this surface.
   double *arc_memo;
   double *arc_memo_left;
   double *arc_memo_right;
@@ -1276,69 +1287,22 @@ dphidtheta_integrand(double Z, void *ctx)
   }
 }
 
-// Integrates along a specified contour, optionally using a "memory"
-// of previously computed values, or storing computed values in
-// memory. The function basically breaks up the integral into a loop
-// over z-cells. This needs to be done as the DG representation is,
-// well, discontinuous, and adaptive quadrature struggles with such
-// functions.
-static double
-integrate_psi_contour_memo(
-  const struct gkyl_tok_geo *geo, double psi, double zmin, double zmax, double rclose,
-  bool use_memo, bool fill_memo, double *memo
-)
-{
-  struct contour_ctx ctx = {.geo = geo, .psi = psi, .ncall = 0, .last_R = rclose};
-
-  int nlevels = geo->quad_param.max_level;
-  double eps = geo->quad_param.eps;
-
-  struct gkyl_rect_grid rzgrid;
-  struct gkyl_range rzlocal;
-  if (geo->use_cubics) {
-    rzgrid = geo->rzgrid_cubic;
-    rzlocal = geo->rzlocal_cubic;
-  } else {
-    rzgrid = geo->rzgrid;
-    rzlocal = geo->rzlocal;
-  }
-
-  double dz = rzgrid.dx[1];
-  double zlo = rzgrid.lower[1];
-  int izlo = rzlocal.lower[1], izup = rzlocal.upper[1];
-
-  int ilo = get_idx(1, zmin, &rzgrid, &rzlocal);
-  int iup = get_idx(1, zmax, &rzgrid, &rzlocal);
-
-  double res = 0.0;
-  for (int i = ilo; i <= iup; ++i) {
-    double z1 = gkyl_median(zmin, zlo + (i - izlo) * dz, zlo + (i - izlo + 1) * dz);
-    double z2 = gkyl_median(zmax, zlo + (i - izlo) * dz, zlo + (i - izlo + 1) * dz);
-
-    if (z1 < z2) {
-      if (use_memo) {
-        if (fill_memo) {
-          struct gkyl_qr_res res_local = gkyl_dbl_exp(contour_func, &ctx, z1, z2, nlevels, eps);
-          memo[i - izlo] = res_local.res;
-          res += res_local.res;
-        } else {
-          if (z2 - z1 == dz) {
-            res += memo[i - izlo];
-          } else {
-            struct gkyl_qr_res res_local = gkyl_dbl_exp(contour_func, &ctx, z1, z2, nlevels, eps);
-            res += res_local.res;
-          }
-        }
-      } else {
-        struct gkyl_qr_res res_local = gkyl_dbl_exp(contour_func, &ctx, z1, z2, nlevels, eps);
-        res += res_local.res;
-      }
-    }
-  }
-
-  ((struct gkyl_tok_geo *)geo)->stat.nquad_cont_calls += ctx.ncall;
-  return res;
-}
+/**
+ * Integrate the poloidal arc on one branch, using the same face cuts for full and partial slabs.
+ *
+ * @param row Flux surface and pass-owned workspace for its radial-face crossings.
+ * @param zmin Lower integration height [m].
+ * @param zmax Upper integration height [m].
+ * @param rclose Radius selecting the contour branch [m].
+ * @param use_memo Use the caller's Z-slab arc cache.
+ * @param fill_memo Populate the cache for this branch and flux.
+ * @param memo Caller-owned slab lengths, or NULL when use_memo is false.
+ * @return Poloidal arc length [m].
+ */
+double tok_integrate_psi_contour_memo(
+  struct arc_length_ctx *row, double zmin, double zmax, double rclose, bool use_memo,
+  bool fill_memo, double *memo
+);
 
 static double
 integrate_phi_along_psi_contour_memo(

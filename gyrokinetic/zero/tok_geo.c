@@ -17,6 +17,7 @@
 #include <float.h>
 #include <limits.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 /**
@@ -72,20 +73,18 @@ static inline double
 arc_length_func(double Z, void *ctx)
 {
   struct arc_length_ctx *actx = ctx;
-  double *arc_memo;
-  double psi = actx->psi, rclose = actx->rclose, zmin = actx->zmin, arcL = actx->arcL;
+  double rclose = actx->rclose, zmin = actx->zmin, arcL = actx->arcL;
   double zmax = actx->zmax;
   double ival = 0.0;
 
   if (actx->ftype == GKYL_GEOMETRY_TOKAMAK_CORE) {
     if (actx->right == true) {
       double *arc_memo = actx->arc_memo_right;
-      ival =
-        integrate_psi_contour_memo(actx->geo, psi, zmin, Z, rclose, true, false, arc_memo) - arcL;
+      ival = tok_integrate_psi_contour_memo(actx, zmin, Z, rclose, true, false, arc_memo) - arcL;
     } else {
       double *arc_memo = actx->arc_memo_left;
-      ival = integrate_psi_contour_memo(actx->geo, psi, Z, zmax, rclose, true, false, arc_memo) -
-             arcL + actx->arcL_right;
+      ival = tok_integrate_psi_contour_memo(actx, Z, zmax, rclose, true, false, arc_memo) - arcL +
+             actx->arcL_right;
     }
   }
 
@@ -93,16 +92,15 @@ arc_length_func(double Z, void *ctx)
            actx->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R) {
     if (actx->pre == true) {
       ival = actx->arcL_start -
-             integrate_psi_contour_memo(actx->geo, psi, zmin, Z, rclose, false, false, arc_memo) -
-             arcL;
+             tok_integrate_psi_contour_memo(actx, zmin, Z, rclose, false, false, NULL) - arcL;
     } else if (actx->right == true) {
       double *arc_memo = actx->arc_memo_right;
-      ival = integrate_psi_contour_memo(actx->geo, psi, zmin, Z, rclose, true, false, arc_memo) -
-             arcL + actx->arcL_start;
+      ival = tok_integrate_psi_contour_memo(actx, zmin, Z, rclose, true, false, arc_memo) - arcL +
+             actx->arcL_start;
     } else {
       double *arc_memo = actx->arc_memo_left;
-      ival = integrate_psi_contour_memo(actx->geo, psi, Z, zmax, rclose, true, false, arc_memo) -
-             arcL + actx->arcL_right + actx->arcL_start;
+      ival = tok_integrate_psi_contour_memo(actx, Z, zmax, rclose, true, false, arc_memo) - arcL +
+             actx->arcL_right + actx->arcL_start;
     }
   }
 
@@ -110,12 +108,11 @@ arc_length_func(double Z, void *ctx)
            actx->ftype == GKYL_GEOMETRY_TOKAMAK_PF_LO_R) {
     if (actx->right == true) {
       double *arc_memo = actx->arc_memo_right;
-      ival =
-        integrate_psi_contour_memo(actx->geo, psi, zmin, Z, rclose, true, false, arc_memo) - arcL;
+      ival = tok_integrate_psi_contour_memo(actx, zmin, Z, rclose, true, false, arc_memo) - arcL;
     } else {
       double *arc_memo = actx->arc_memo_left;
-      ival = integrate_psi_contour_memo(actx->geo, psi, Z, zmax, rclose, true, false, arc_memo) -
-             arcL + actx->arcL_right;
+      ival = tok_integrate_psi_contour_memo(actx, Z, zmax, rclose, true, false, arc_memo) - arcL +
+             actx->arcL_right;
     }
   }
 
@@ -123,12 +120,11 @@ arc_length_func(double Z, void *ctx)
            actx->ftype == GKYL_GEOMETRY_TOKAMAK_PF_UP_R) {
     if (actx->right == false) {
       double *arc_memo = actx->arc_memo_left;
-      ival =
-        integrate_psi_contour_memo(actx->geo, psi, Z, zmax, rclose, true, false, arc_memo) - arcL;
+      ival = tok_integrate_psi_contour_memo(actx, Z, zmax, rclose, true, false, arc_memo) - arcL;
     } else {
       double *arc_memo = actx->arc_memo_right;
-      ival = integrate_psi_contour_memo(actx->geo, psi, zmin, Z, rclose, true, false, arc_memo) -
-             arcL + actx->arcL_left;
+      ival = tok_integrate_psi_contour_memo(actx, zmin, Z, rclose, true, false, arc_memo) - arcL +
+             actx->arcL_left;
     }
   }
 
@@ -137,16 +133,14 @@ arc_length_func(double Z, void *ctx)
            (actx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID) ||
            (actx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP)) {
     double *arc_memo = actx->arc_memo;
-    ival =
-      integrate_psi_contour_memo(actx->geo, psi, zmin, Z, rclose, true, false, arc_memo) - arcL;
+    ival = tok_integrate_psi_contour_memo(actx, zmin, Z, rclose, true, false, arc_memo) - arcL;
   } else if ((actx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN) ||
              (actx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN) ||
              (actx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO) ||
              (actx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID) ||
              (actx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP)) {
     double *arc_memo = actx->arc_memo;
-    ival =
-      integrate_psi_contour_memo(actx->geo, psi, Z, zmax, rclose, true, false, arc_memo) - arcL;
+    ival = tok_integrate_psi_contour_memo(actx, Z, zmax, rclose, true, false, arc_memo) - arcL;
   }
 
   else if (actx->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL ||
@@ -155,34 +149,31 @@ arc_length_func(double Z, void *ctx)
            actx->ftype == GKYL_GEOMETRY_TOKAMAK_LSN_SOL_UP) {
     if (actx->right == true) {
       double *arc_memo = actx->arc_memo_right;
-      ival =
-        integrate_psi_contour_memo(actx->geo, psi, zmin, Z, rclose, false, false, arc_memo) - arcL;
+      ival = tok_integrate_psi_contour_memo(actx, zmin, Z, rclose, false, false, arc_memo) - arcL;
     } else {
       double *arc_memo = actx->arc_memo_left;
-      ival = integrate_psi_contour_memo(actx->geo, psi, Z, zmax, rclose, false, false, arc_memo) -
-             arcL + actx->arcL_right;
+      ival = tok_integrate_psi_contour_memo(actx, Z, zmax, rclose, false, false, arc_memo) - arcL +
+             actx->arcL_right;
     }
   }
 
   else if (actx->ftype == GKYL_GEOMETRY_TOKAMAK_IWL) {
     if (actx->q3) {
       double *arc_memo = actx->arc_memo;
-      ival =
-        integrate_psi_contour_memo(actx->geo, psi, Z, zmax, rclose, false, false, arc_memo) - arcL;
+      ival = tok_integrate_psi_contour_memo(actx, Z, zmax, rclose, false, false, arc_memo) - arcL;
     } else if (actx->q4) {
       double *arc_memo = actx->arc_memo;
-      ival = integrate_psi_contour_memo(actx->geo, psi, zmin, Z, rclose, false, false, arc_memo) -
-             arcL + actx->arcL_q3;
+      ival = tok_integrate_psi_contour_memo(actx, zmin, Z, rclose, false, false, arc_memo) - arcL +
+             actx->arcL_q3;
     } else if (actx->q1) {
       double *arc_memo = actx->arc_memo;
-      ival = integrate_psi_contour_memo(
-               actx->geo, psi, actx->geo->zmaxis, Z, rclose, false, false, arc_memo
-             ) -
-             arcL + actx->arcL_q3 + actx->arcL_q4;
+      ival =
+        tok_integrate_psi_contour_memo(actx, actx->geo->zmaxis, Z, rclose, false, false, arc_memo) -
+        arcL + actx->arcL_q3 + actx->arcL_q4;
     } else {
       double *arc_memo = actx->arc_memo;
-      ival = integrate_psi_contour_memo(actx->geo, psi, Z, zmax, rclose, false, false, arc_memo) -
-             arcL + actx->arcL_q3 + actx->arcL_q4 + actx->arcL_q1;
+      ival = tok_integrate_psi_contour_memo(actx, Z, zmax, rclose, false, false, arc_memo) - arcL +
+             actx->arcL_q3 + actx->arcL_q4 + actx->arcL_q1;
     }
   }
 
@@ -612,6 +603,8 @@ gkyl_tok_geo_calc_qprofile(
       }
     }
   }
+  gkyl_free(actx.dg_pieces);
+  gkyl_free(actx.face_z);
   gkyl_free(memo);
 }
 
@@ -1254,30 +1247,29 @@ tok_geo_Z_psiR_cubic(const struct gkyl_tok_geo *geo, double psi, double R, int n
 }
 
 /**
- * Find vertical intersections of a flux surface at fixed major radius.
+ * Find the DG contour heights at a fixed radial coordinate in one equilibrium-grid column.
  *
- * @param geo Tokamak geometry supplying the active flux representation.
- * @param psi Poloidal flux defining the surface.
- * @param R Major radius of the search line [m].
+ * @param geo Tokamak geometry with linear or quadratic DG flux.
+ * @param psi Target poloidal flux.
+ * @param ridx Radial cell index of the column.
+ * @param x Reference radial coordinate within that column.
  * @param nmax Maximum number of intersections to write.
- * @param Z Output vertical coordinates [m], in ascending order, with capacity nmax.
- * @return Number of intersections written, or zero if none were found.
+ * @param Z Output intersection heights [m] in ascending order.
+ * @return Number of heights written.
  */
 static int
-tok_geo_Z_psiR(const struct gkyl_tok_geo *geo, double psi, double R, int nmax, double *Z)
+tok_dg_column_roots(
+  const struct gkyl_tok_geo *geo, double psi, int ridx, double x, int nmax, double *Z
+)
 {
-  if (geo->use_cubics) {
-    return tok_geo_Z_psiR_cubic(geo, psi, R, nmax, Z);
-  }
   int nr = 0;
-  int ridx = GKYL_MAX2(geo->rzlocal.lower[0], get_idx(0, R, &geo->rzgrid, &geo->rzlocal));
   for (int iz = geo->rzlocal.lower[1]; iz <= geo->rzlocal.upper[1] && nr < nmax; ++iz) {
     int idx[2] = {ridx, iz};
     long loc = gkyl_range_idx(&geo->rzlocal, idx);
     const double *p = gkyl_array_cfetch(geo->psiRZ, loc);
 
     // Skip cells whose flux bounds exclude this level.
-    if (geo->psi_cell_bounds && R >= geo->rzgrid.lower[0] && R <= geo->rzgrid.upper[0]) {
+    if (geo->psi_cell_bounds && fabs(x) <= 1.0) {
       const double *pbound = gkyl_array_cfetch(geo->psi_cell_bounds, loc);
       if (psi < pbound[0] || psi > pbound[1]) {
         continue;
@@ -1286,7 +1278,6 @@ tok_geo_Z_psiR(const struct gkyl_tok_geo *geo, double psi, double R, int nmax, d
 
     double xc[2];
     gkyl_rect_grid_cell_center(&geo->rzgrid, idx, xc);
-    double x = (R - xc[0]) / (0.5 * geo->rzgrid.dx[0]);
     double roots[2] = {0.0, 0.0};
     int ncell = 0;
 
@@ -1343,6 +1334,205 @@ tok_geo_Z_psiR(const struct gkyl_tok_geo *geo, double psi, double R, int nmax, d
     }
   }
   return nr;
+}
+
+/**
+ * Find vertical intersections of a flux surface at fixed major radius.
+ *
+ * @param geo Tokamak geometry supplying the active flux representation.
+ * @param psi Poloidal flux defining the surface.
+ * @param R Major radius of the search line [m].
+ * @param nmax Maximum number of intersections to write.
+ * @param Z Output vertical coordinates [m], in ascending order, with capacity nmax.
+ * @return Number of intersections written, or zero if none were found.
+ */
+static int
+tok_geo_Z_psiR(const struct gkyl_tok_geo *geo, double psi, double R, int nmax, double *Z)
+{
+  if (geo->use_cubics) {
+    return tok_geo_Z_psiR_cubic(geo, psi, R, nmax, Z);
+  }
+  int idx[] = {
+    GKYL_MAX2(geo->rzlocal.lower[0], get_idx(0, R, &geo->rzgrid, &geo->rzlocal)),
+    geo->rzlocal.lower[1]
+  };
+  double xc[2];
+  gkyl_rect_grid_cell_center(&geo->rzgrid, idx, xc);
+  return tok_dg_column_roots(geo, psi, idx[0], (R - xc[0]) / (0.5 * geo->rzgrid.dx[0]), nmax, Z);
+}
+
+/**
+ * Compare two finite crossing heights in ascending order.
+ *
+ * @param a First height [m].
+ * @param b Second height [m].
+ * @return Sign of the difference.
+ */
+static int
+tok_compare_height(const void *a, const void *b)
+{
+  double za = *(const double *)a, zb = *(const double *)b;
+  return (za > zb) - (za < zb);
+}
+
+/**
+ * Cache the heights where this flux surface meets interior radial faces on either branch.
+ *
+ * @param row Flux surface and reusable buffer owned by the geometry pass.
+ */
+static void
+tok_prepare_face_heights(struct arc_length_ctx *row)
+{
+  const struct gkyl_tok_geo *geo = row->geo;
+  if (row->dg_pieces && row->face_psi == row->psi) {
+    return;
+  }
+  size_t old_capacity = row->face_capacity;
+  row->face_psi = row->psi;
+  row->num_face_z = 0;
+  int max_roots = geo->rzbasis.poly_order * geo->rzgrid.cells[1];
+  for (int ir = geo->rzlocal.lower[0] + 1; ir <= geo->rzlocal.upper[0]; ++ir) {
+    size_t needed = row->num_face_z + max_roots;
+    if (needed > row->face_capacity) {
+      row->face_capacity = GKYL_MAX2(needed, 2 * row->face_capacity);
+      row->face_z = gkyl_realloc(row->face_z, row->face_capacity * sizeof(double));
+    }
+    // Use the left face of the right-hand cell exactly, independent of coordinate roundoff.
+    row->num_face_z +=
+      tok_dg_column_roots(geo, row->psi, ir, -1, max_roots, row->face_z + row->num_face_z);
+  }
+  if (row->num_face_z > 1) {
+    qsort(row->face_z, row->num_face_z, sizeof(double), tok_compare_height);
+  }
+  // A crossing adds at most one integration interval to the original Z slabs.
+  size_t nz = geo->rzgrid.cells[1];
+  if (!row->dg_pieces || old_capacity != row->face_capacity) {
+    row->dg_pieces =
+      gkyl_realloc(row->dg_pieces, 2 * (nz + row->face_capacity) * sizeof *row->dg_pieces);
+  }
+  memset(row->dg_pieces, 0, 2 * (nz + row->num_face_z) * sizeof *row->dg_pieces);
+}
+
+/**
+ * Measure a contour interval within one DG cell, retaining endpoint-singular quadrature at turns.
+ *
+ * @param ctx Contour branch, flux, and integrand evaluation counter.
+ * @param lo Lower height [m].
+ * @param hi Upper height [m].
+ * @param level Number of subdivisions remaining for the Gauss rules.
+ * @return Poloidal arc length [m].
+ */
+static double
+tok_dg_piece_arc(struct contour_ctx *ctx, double lo, double hi, int level)
+{
+  // Interior Gauss nodes avoid sampling a neighboring cell's slope at a shared face.
+  double mid = lo + 0.5 * (hi - lo), half = 0.5 * (hi - lo), coarse = 0, fine = 0;
+  for (int i = 0; i < 4; ++i) {
+    coarse += gkyl_gauss_weights[4][i] * contour_func(mid + half * gkyl_gauss_ordinates[4][i], ctx);
+  }
+  for (int i = 0; i < 8; ++i) {
+    fine += gkyl_gauss_weights[8][i] * contour_func(mid + half * gkyl_gauss_ordinates[8][i], ctx);
+  }
+  if (fine > 0 && fabs(fine - coarse) <= ctx->geo->quad_param.eps * fine) {
+    return half * fine;
+  }
+  if (fine > 0 && level > 0 && lo < mid && mid < hi) {
+    return tok_dg_piece_arc(ctx, lo, mid, level - 1) + tok_dg_piece_arc(ctx, mid, hi, level - 1);
+  }
+  // dR/dZ can diverge at a turning point. Tanh-sinh resolves the endpoint in that case.
+  return gkyl_dbl_exp(
+           contour_func, ctx, lo, hi, ctx->geo->quad_param.max_level, ctx->geo->quad_param.eps
+  )
+    .res;
+}
+
+/**
+ * Reuse a measured interval when the branch and both endpoints agree.
+ *
+ * @param ctx Flux surface and branch supplied to the arc integrand.
+ * @param saved Entry for this branch and interval in the current row's partition.
+ * @param lo Lower height [m].
+ * @param hi Upper height [m].
+ * @return Poloidal arc length [m].
+ */
+static double
+tok_cached_piece_arc(struct contour_ctx *ctx, struct tok_dg_arc_piece *saved, double lo, double hi)
+{
+  if (saved->lo == lo && saved->hi == hi && saved->rclose == ctx->last_R) {
+    return saved->length;
+  }
+  double length = tok_dg_piece_arc(ctx, lo, hi, ctx->geo->quad_param.max_level);
+  // Prefer the full interval (possibly clipped by a plate or turn) over a trial subinterval.
+  if (saved->lo == saved->hi || saved->rclose != ctx->last_R ||
+      (lo <= saved->lo && hi >= saved->hi)) {
+    *saved = (struct tok_dg_arc_piece){.lo = lo, .hi = hi, .rclose = ctx->last_R, .length = length};
+  }
+  return length;
+}
+
+double
+tok_integrate_psi_contour_memo(
+  struct arc_length_ctx *row, double zmin, double zmax, double rclose, bool use_memo,
+  bool fill_memo, double *memo
+)
+{
+  const struct gkyl_tok_geo *geo = row->geo;
+  struct contour_ctx ctx = {.geo = geo, .psi = row->psi, .last_R = rclose};
+  const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
+  const struct gkyl_range *local = geo->use_cubics ? &geo->rzlocal_cubic : &geo->rzlocal;
+  if (!geo->use_cubics) {
+    tok_prepare_face_heights(row);
+  }
+  size_t ncuts = geo->use_cubics ? 0 : row->num_face_z;
+  // Start at the first crossing above zmin, including for short partial integrals during inversion.
+  size_t cut = 0, end = ncuts;
+  while (cut < end) {
+    size_t mid = cut + (end - cut) / 2;
+    if (row->face_z[mid] <= zmin) {
+      cut = mid + 1;
+    } else {
+      end = mid;
+    }
+  }
+
+  int izlo = local->lower[1], ilo = GKYL_MAX2(izlo, get_idx(1, zmin, grid, local));
+  int iup = get_idx(1, zmax, grid, local);
+  double total = 0;
+  for (int i = ilo; i <= iup; ++i) {
+    double lo = grid->lower[1] + (i - izlo) * grid->dx[1];
+    double hi = grid->lower[1] + (i - izlo + 1) * grid->dx[1];
+    double a = fmax(zmin, lo), b = fmin(zmax, hi);
+    if (a >= b) {
+      continue;
+    }
+    if (use_memo && !fill_memo && b - a == grid->dx[1]) {
+      total += memo[i - izlo];
+      continue;
+    }
+
+    // Each passed Z face or radial-face crossing advances one slot in the joint partition.
+    size_t base = (rclose == row->rleft ? 0 : grid->cells[1] + ncuts) + i - izlo;
+    double length = 0;
+    while (cut < ncuts && row->face_z[cut] < b) {
+      double z = row->face_z[cut];
+      // Coincident crossings, slab boundaries and cuts from a cached slab add no interval.
+      if (z > a) {
+        length += tok_cached_piece_arc(&ctx, &row->dg_pieces[base + cut], a, z);
+        a = z;
+      }
+      ++cut;
+    }
+    length +=
+      geo->use_cubics ?
+        gkyl_dbl_exp(contour_func, &ctx, a, b, geo->quad_param.max_level, geo->quad_param.eps).res :
+        tok_cached_piece_arc(&ctx, &row->dg_pieces[base + cut], a, b);
+    if (use_memo && fill_memo) {
+      memo[i - izlo] = length;
+    }
+    total += length;
+  }
+  ((struct gkyl_tok_geo *)geo)->stat.nquad_cont_calls += ctx.ncall;
+  return total;
 }
 
 /**
@@ -1828,7 +2018,11 @@ gkyl_tok_geo_integrate_psi_contour(
   const struct gkyl_tok_geo *geo, double psi, double zmin, double zmax, double rclose
 )
 {
-  return integrate_psi_contour_memo(geo, psi, zmin, zmax, rclose, false, false, 0);
+  struct arc_length_ctx row = {.geo = geo, .psi = psi};
+  double length = tok_integrate_psi_contour_memo(&row, zmin, zmax, rclose, false, false, NULL);
+  gkyl_free(row.dg_pieces);
+  gkyl_free(row.face_z);
+  return length;
 }
 
 int
@@ -3725,7 +3919,7 @@ tok_prepare_segment_trace(
 }
 
 /**
- * Release both row buffers owned by a geometry pass.
+ * Release the contour tracing and integration buffers owned by a geometry pass.
  *
  * @param ctx Geometry pass with optional ray and separatrix traces.
  */
@@ -3738,6 +3932,8 @@ tok_release_node_traces(struct arc_length_ctx *ctx)
   if (ctx->node_trace) {
     gkyl_free(ctx->node_trace->points);
   }
+  gkyl_free(ctx->dg_pieces);
+  gkyl_free(ctx->face_z);
   gkyl_free(ctx->phase);
   gkyl_free(ctx->ray_map);
   gkyl_free(ctx->node_trace);
@@ -4319,6 +4515,18 @@ tok_node_height(
   tok_set_ridders(inp, ctx, ctx->psi, arc, rclose, &flo, &fhi);
   struct gkyl_qr_res res = tok_arc_root(ctx, flo, fhi);
   geo->stat.nroot_cont_calls += res.nevals;
+  if (!geo->use_cubics && res.res > ctx->zmin && res.res < ctx->zmax) {
+    // Equivalent theta labels can put the same node a few ulps to either side of a Z face.
+    // Evaluate that node at the face so its one-sided DG tangent is reproducible.
+    double origin = geo->rzgrid.lower[1], dz = geo->rzgrid.dx[1];
+    double index = round((res.res - origin) / dz);
+    double face = origin + index * dz;
+    double tol = 8 * DBL_EPSILON * fmax(fabs(origin), fmax(fabs(res.res), dz));
+    if (index > 0 && index < geo->rzgrid.cells[1] && face >= ctx->zmin && face <= ctx->zmax &&
+        fabs(res.res - face) <= tol) {
+      return face;
+    }
+  }
   return res.res;
 }
 

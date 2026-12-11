@@ -439,6 +439,7 @@ tok_geo_set_extent(
 
   struct arc_length_ctx arc_ctx = {
     .geo = geo,
+    .psi = geo->psisep,
     .arc_memo = arc_memo,
     .arc_memo_right = arc_memo_right,
     .arc_memo_left = arc_memo_left,
@@ -463,17 +464,17 @@ tok_geo_set_extent(
     double zxpt_up = geo->use_cubics ? geo->efit->Zxpt_cubic[1] : geo->efit->Zxpt[1];
     double zxpt_lo = geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0];
     // Set the arc length
-    double arcL_tot = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
+    double arcL_tot = tok_integrate_psi_contour_memo(
+      &arc_ctx, arc_ctx.zmin, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
     );
-    double arcL_lo = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin, zxpt_lo, arc_ctx.rclose, false, false, arc_memo
+    double arcL_lo = tok_integrate_psi_contour_memo(
+      &arc_ctx, arc_ctx.zmin, zxpt_lo, arc_ctx.rclose, false, false, arc_memo
     );
-    double arcL_mid = integrate_psi_contour_memo(
-      geo, geo->psisep, zxpt_lo, zxpt_up, arc_ctx.rclose, false, false, arc_memo
+    double arcL_mid = tok_integrate_psi_contour_memo(
+      &arc_ctx, zxpt_lo, zxpt_up, arc_ctx.rclose, false, false, arc_memo
     );
-    double arcL_up = integrate_psi_contour_memo(
-      geo, geo->psisep, zxpt_up, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
+    double arcL_up = tok_integrate_psi_contour_memo(
+      &arc_ctx, zxpt_up, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
     );
     if (inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO) {
       *theta_lo = -M_PI + del;
@@ -503,14 +504,14 @@ tok_geo_set_extent(
     double zxpt_up = geo->use_cubics ? geo->efit->Zxpt_cubic[1] : geo->efit->Zxpt[1];
     double zxpt_lo = geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0];
     // Measure each inboard leg from its plate to the X-point on the same side.
-    double arcL_tot = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
+    double arcL_tot = tok_integrate_psi_contour_memo(
+      &arc_ctx, arc_ctx.zmin, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
     );
-    double arcL_lo = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin, zxpt_lo, arc_ctx.rclose, false, false, arc_memo
+    double arcL_lo = tok_integrate_psi_contour_memo(
+      &arc_ctx, arc_ctx.zmin, zxpt_lo, arc_ctx.rclose, false, false, arc_memo
     );
-    double arcL_up = integrate_psi_contour_memo(
-      geo, geo->psisep, zxpt_up, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
+    double arcL_up = tok_integrate_psi_contour_memo(
+      &arc_ctx, zxpt_up, arc_ctx.zmax, arc_ctx.rclose, false, false, arc_memo
     );
     // Inboard theta runs from the upper plate at -pi to the lower plate at +pi.
     const double theta_xpt_up = -M_PI + del + arcL_up / arcL_tot * 2.0 * M_PI;
@@ -538,12 +539,12 @@ tok_geo_set_extent(
     arc_ctx.zmin = zxpt_lo;
     tok_core_turning_points(geo, geo->psisep, &arc_ctx.zmin, &arc_ctx.zmax);
     arc_ctx.right = true;
-    double arcL_r = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin, arc_ctx.zmax, arc_ctx.rright, false, false, arc_memo_right
+    double arcL_r = tok_integrate_psi_contour_memo(
+      &arc_ctx, arc_ctx.zmin, arc_ctx.zmax, arc_ctx.rright, false, false, arc_memo_right
     );
     arc_ctx.right = false;
-    double arcL_l = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin, arc_ctx.zmax, arc_ctx.rleft, false, false, arc_memo_left
+    double arcL_l = tok_integrate_psi_contour_memo(
+      &arc_ctx, arc_ctx.zmin, arc_ctx.zmax, arc_ctx.rleft, false, false, arc_memo_left
     );
     double arcL_tot = arcL_l + arcL_r;
 
@@ -591,7 +592,6 @@ tok_geo_set_extent(
     }
 
     // Cut all three blocks at the two separatrix visits to the lower saddle.
-    arc_ctx.psi = geo->psisep;
     struct tok_flux_trace row = {0};
     double arcL_lo, arcL_up, arcL_tot;
     if (tok_lsn_exact_row(&arc_ctx, &row)) {
@@ -603,18 +603,18 @@ tok_geo_set_extent(
       double zxpt = geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0];
 
       arc_ctx.right = true;
-      double arcL_mid_r = integrate_psi_contour_memo(
-        geo, geo->psisep, zxpt, arc_ctx.zmax, arc_ctx.rright, false, false, arc_memo_right
+      double arcL_mid_r = tok_integrate_psi_contour_memo(
+        &arc_ctx, zxpt, arc_ctx.zmax, arc_ctx.rright, false, false, arc_memo_right
       );
-      arcL_lo = integrate_psi_contour_memo(
-        geo, geo->psisep, arc_ctx.zmin_right, zxpt, arc_ctx.rright, false, false, arc_memo_right
+      arcL_lo = tok_integrate_psi_contour_memo(
+        &arc_ctx, arc_ctx.zmin_right, zxpt, arc_ctx.rright, false, false, arc_memo_right
       );
       arc_ctx.right = false;
-      double arcL_mid_l = integrate_psi_contour_memo(
-        geo, geo->psisep, zxpt, arc_ctx.zmax, arc_ctx.rleft, false, false, arc_memo_right
+      double arcL_mid_l = tok_integrate_psi_contour_memo(
+        &arc_ctx, zxpt, arc_ctx.zmax, arc_ctx.rleft, false, false, arc_memo_right
       );
-      arcL_up = integrate_psi_contour_memo(
-        geo, geo->psisep, arc_ctx.zmin_left, zxpt, arc_ctx.rleft, false, false, arc_memo_left
+      arcL_up = tok_integrate_psi_contour_memo(
+        &arc_ctx, arc_ctx.zmin_left, zxpt, arc_ctx.rleft, false, false, arc_memo_left
       );
       arcL_tot = arcL_lo + arcL_mid_l + arcL_mid_r + arcL_up;
     }
@@ -648,16 +648,15 @@ tok_geo_set_extent(
     // Set arc length
     arc_ctx.rclose = inp->rright;
     arc_ctx.right = true;
-    double arcL_r = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin_right, arc_ctx.zmax, arc_ctx.rright, false, false,
-      arc_memo_right
+    double arcL_r = tok_integrate_psi_contour_memo(
+      &arc_ctx, arc_ctx.zmin_right, arc_ctx.zmax, arc_ctx.rright, false, false, arc_memo_right
     );
 
     // Immediately set rclose
     arc_ctx.rclose = inp->rleft;
     arc_ctx.right = false;
-    double arcL_l = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin_left, arc_ctx.zmax, arc_ctx.rleft, false, false, arc_memo_left
+    double arcL_l = tok_integrate_psi_contour_memo(
+      &arc_ctx, arc_ctx.zmin_left, arc_ctx.zmax, arc_ctx.rleft, false, false, arc_memo_left
     );
     double arcL_tot = arcL_l + arcL_r;
 
@@ -686,16 +685,15 @@ tok_geo_set_extent(
     // Immediately set rclose
     arc_ctx.rclose = inp->rleft;
     arc_ctx.right = false;
-    double arcL_l = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin, arc_ctx.zmax_left, arc_ctx.rleft, false, false, arc_memo_left
+    double arcL_l = tok_integrate_psi_contour_memo(
+      &arc_ctx, arc_ctx.zmin, arc_ctx.zmax_left, arc_ctx.rleft, false, false, arc_memo_left
     );
 
     // Immediately set rclose
     arc_ctx.rclose = inp->rright;
     arc_ctx.right = true;
-    double arcL_r = integrate_psi_contour_memo(
-      geo, geo->psisep, arc_ctx.zmin, arc_ctx.zmax_right, arc_ctx.rright, false, false,
-      arc_memo_right
+    double arcL_r = tok_integrate_psi_contour_memo(
+      &arc_ctx, arc_ctx.zmin, arc_ctx.zmax_right, arc_ctx.rright, false, false, arc_memo_right
     );
     double arcL_tot = arcL_r + arcL_l;
 
@@ -718,6 +716,8 @@ tok_geo_set_extent(
     *theta_up = -lower_ref;
   }
 
+  gkyl_free(arc_ctx.dg_pieces);
+  gkyl_free(arc_ctx.face_z);
   gkyl_free(arc_memo);
   gkyl_free(arc_memo_left);
   gkyl_free(arc_memo_right);
@@ -749,12 +749,12 @@ tok_find_endpoints(
     arc_ctx->zmax = inp->zmax ? inp->zmax : zxpt_up; // Upper bracket for a single-null core.
     arc_ctx->zmin = zxpt_lo;
     tok_core_turning_points(geo, psi_curr, &arc_ctx->zmin, &arc_ctx->zmax);
-    arc_ctx->arcL_right = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin, arc_ctx->zmax, arc_ctx->rright, true, true, arc_memo_right
+    arc_ctx->arcL_right = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin, arc_ctx->zmax, arc_ctx->rright, true, true, arc_memo_right
     );
     arc_ctx->right = false;
-    arc_ctx->arcL_left = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin, arc_ctx->zmax, arc_ctx->rleft, true, true, arc_memo_left
+    arc_ctx->arcL_left = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin, arc_ctx->zmax, arc_ctx->rleft, true, true, arc_memo_left
     );
     arc_ctx->arcL_tot = arc_ctx->arcL_left + arc_ctx->arcL_right;
 
@@ -806,14 +806,14 @@ tok_find_endpoints(
     arc_ctx->rclose = inp->rright;
     arc_ctx->right = true;
     // Set arc length
-    arc_ctx->arcL_right = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin_right, arc_ctx->zmax, arc_ctx->rright, true, true, arc_memo_right
+    arc_ctx->arcL_right = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin_right, arc_ctx->zmax, arc_ctx->rright, true, true, arc_memo_right
     );
     // Immediately set rclose
     arc_ctx->right = false;
     arc_ctx->rclose = inp->rleft;
-    double arcL_l = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin_left, arc_ctx->zmax, arc_ctx->rleft, true, true, arc_memo_left
+    double arcL_l = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin_left, arc_ctx->zmax, arc_ctx->rleft, true, true, arc_memo_left
     );
     arc_ctx->arcL_tot = arcL_l + arc_ctx->arcL_right;
 
@@ -843,15 +843,15 @@ tok_find_endpoints(
     // Immediately set rclose
     arc_ctx->rclose = inp->rleft;
     arc_ctx->right = false;
-    arc_ctx->arcL_left = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin, arc_ctx->zmax_left, arc_ctx->rleft, true, true, arc_memo_left
+    arc_ctx->arcL_left = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin, arc_ctx->zmax_left, arc_ctx->rleft, true, true, arc_memo_left
     );
 
     // Immediately set rclose
     arc_ctx->rclose = inp->rright;
     arc_ctx->right = true;
-    double arcL_r = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin, arc_ctx->zmax_right, arc_ctx->rright, true, true, arc_memo_right
+    double arcL_r = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin, arc_ctx->zmax_right, arc_ctx->rright, true, true, arc_memo_right
     );
     arc_ctx->arcL_tot = arcL_r + arc_ctx->arcL_left;
 
@@ -879,8 +879,8 @@ tok_find_endpoints(
       arc_ctx->zmax = inp->zmax;
     }
     // Set the arc length
-    arc_ctx->arcL_tot = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin, arc_ctx->zmax, arc_ctx->rclose, true, true, arc_memo
+    arc_ctx->arcL_tot = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin, arc_ctx->zmax, arc_ctx->rclose, true, true, arc_memo
     );
   }
 
@@ -899,8 +899,8 @@ tok_find_endpoints(
       arc_ctx->zmax = inp->zmax;
     }
     // Set the arc Length
-    arc_ctx->arcL_tot = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin, arc_ctx->zmax, arc_ctx->rclose, true, true, arc_memo
+    arc_ctx->arcL_tot = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin, arc_ctx->zmax, arc_ctx->rclose, true, true, arc_memo
     );
   }
 
@@ -936,12 +936,12 @@ tok_find_endpoints(
     }
 
     // Done finding turning point
-    arc_ctx->arcL_right = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin_right, arc_ctx->zmax, arc_ctx->rright, true, true, arc_memo_right
+    arc_ctx->arcL_right = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin_right, arc_ctx->zmax, arc_ctx->rright, true, true, arc_memo_right
     );
     arc_ctx->right = false;
-    double arcL_l = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin_left, arc_ctx->zmax, arc_ctx->rleft, true, true, arc_memo_left
+    double arcL_l = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin_left, arc_ctx->zmax, arc_ctx->rleft, true, true, arc_memo_left
     );
     arc_ctx->arcL_tot = arcL_l + arc_ctx->arcL_right;
 
@@ -1013,20 +1013,20 @@ tok_find_endpoints(
     geo->rmin = rmin_old;
 
     arc_ctx->right = true;
-    arc_ctx->arcL_q1 = integrate_psi_contour_memo(
-      geo, psi_curr, geo->zmaxis, arc_ctx->zmax, arc_ctx->rright, false, false, arc_memo
+    arc_ctx->arcL_q1 = tok_integrate_psi_contour_memo(
+      arc_ctx, geo->zmaxis, arc_ctx->zmax, arc_ctx->rright, false, false, arc_memo
     );
     arc_ctx->right = false;
-    arc_ctx->arcL_q2 = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin_iwl_plate, arc_ctx->zmax, arc_ctx->rleft, false, false, arc_memo
+    arc_ctx->arcL_q2 = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin_iwl_plate, arc_ctx->zmax, arc_ctx->rleft, false, false, arc_memo
     );
     arc_ctx->right = false;
-    arc_ctx->arcL_q3 = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin, arc_ctx->zmax_iwl_plate, arc_ctx->rleft, false, false, arc_memo
+    arc_ctx->arcL_q3 = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin, arc_ctx->zmax_iwl_plate, arc_ctx->rleft, false, false, arc_memo
     );
     arc_ctx->right = true;
-    arc_ctx->arcL_q4 = integrate_psi_contour_memo(
-      geo, psi_curr, arc_ctx->zmin, geo->zmaxis, arc_ctx->rright, false, false, arc_memo
+    arc_ctx->arcL_q4 = tok_integrate_psi_contour_memo(
+      arc_ctx, arc_ctx->zmin, geo->zmaxis, arc_ctx->rright, false, false, arc_memo
     );
 
     arc_ctx->arcL_tot = arc_ctx->arcL_q1 + arc_ctx->arcL_q2 + arc_ctx->arcL_q3 + arc_ctx->arcL_q4;

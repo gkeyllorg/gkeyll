@@ -977,6 +977,61 @@ test_tok_cell_face_arc_ho(void)
   gkyl_free(row.points);
 }
 
+// The zero contour crosses R=2 once for linear flux and twice for quadratic flux.
+static void
+tok_test_kinked_flux(double time, const double *rz, double *flux, void *ctx)
+{
+  int order = *(const int *)ctx;
+  double x = rz[0] - 2, z = rz[1];
+  flux[0] = x + fmax(x, 0.) - (order == 1 ? z : z * z) + 0.25;
+}
+
+static void
+test_tok_dg_face_arc_ho(void)
+{
+  for (int order = 1; order <= 2; ++order) {
+    TEST_CASE_("DG order %d", order);
+    struct gkyl_tok_geo geo = {
+      .rmin = .5,
+      .rmax = 3.5,
+      .quad_param = {.eps = 1e-10, .max_level = 10},
+      .calc_roots = order == 1 ? calc_RdR_p1 : calc_RdR_p2_tensor_nrc,
+    };
+    gkyl_rect_grid_init(&geo.rzgrid, 2, (double[]){.5, -1}, (double[]){3.5, 1}, (int[]){2, 1});
+    gkyl_range_init(&geo.rzlocal, 2, (int[]){1, 1}, (int[]){2, 1});
+    gkyl_cart_modal_tensor(&geo.rzbasis, 2, order);
+    struct gkyl_array *coeff =
+      gkyl_array_new(GKYL_DOUBLE, geo.rzbasis.num_basis, geo.rzlocal.volume);
+    geo.psiRZ = coeff;
+    gkyl_eval_on_nodes *project =
+      gkyl_eval_on_nodes_new(&geo.rzgrid, &geo.rzbasis, 1, tok_test_kinked_flux, &order);
+    gkyl_eval_on_nodes_advance(project, 0, &geo.rzlocal, coeff);
+
+    // Integrate the analytic speed on each side of the face. Both p2 crossings lie in one Z slab.
+    double expected = 1.25 * hypot(1., 1.) + 0.75 * hypot(1., 0.5);
+    if (order == 2) {
+      // Here |dR/dZ| is 2|Z| inside the central interval and |Z| outside it.
+      expected = 1.5 * (sqrt(2.) + asinh(1.)) - (0.5 * hypot(1., 0.5) + asinh(0.5));
+    }
+    struct arc_length_ctx row = {.geo = &geo, .psi = 0.};
+    double memo;
+    double arc = tok_integrate_psi_contour_memo(&row, -1, 1, 2, true, true, &memo);
+    TEST_ASSERT(row.num_face_z == (size_t)order);
+    TEST_CHECK(fabs(arc - expected) < 1e-9);
+    TEST_MSG("arc %.16g m, expected %.16g m", arc, expected);
+
+    // A cut used as an endpoint belongs to neither interval's interior.
+    double split = row.face_z[0];
+    double left = tok_integrate_psi_contour_memo(&row, -1, split, 2, true, false, &memo);
+    double right = tok_integrate_psi_contour_memo(&row, split, 1, 2, true, false, &memo);
+    TEST_CHECK(fabs(left + right - arc) < 1e-14);
+    gkyl_free(row.dg_pieces);
+    gkyl_free(row.face_z);
+    gkyl_eval_on_nodes_release(project);
+    gkyl_array_release(coeff);
+  }
+}
+
 // Reproduce the CBC Miller endpoint and then request an arc outside the same bracket.
 static void
 test_tok_arc_root_ho(void)
@@ -1033,14 +1088,32 @@ test_tok_nstxu_inboard_arc_root_ho(void)
     .arcL = 0.414472088048823,
   };
   row.arcL_tot =
-    integrate_psi_contour_memo(geo, row.psi, row.zmin, row.zmax, row.rclose, true, true, memo);
+    tok_integrate_psi_contour_memo(&row, row.zmin, row.zmax, row.rclose, true, true, memo);
   struct gkyl_qr_res root = tok_arc_root(&row, row.arcL_tot - row.arcL, -row.arcL);
 
   // Check the actual arc at the returned height against the requested distance.
   double arc =
-    integrate_psi_contour_memo(geo, row.psi, root.res, row.zmax, row.rclose, true, false, memo);
+    tok_integrate_psi_contour_memo(&row, root.res, row.zmax, row.rclose, true, false, memo);
   TEST_CHECK(fabs(arc - row.arcL) <= geo->quad_param.eps * row.arcL_tot);
   TEST_MSG("Z %.16g m, arc residual %.12g m", root.res, arc - row.arcL);
+  // With four radial cells the newly sampled row used to jump across the requested arc.
+  row.psi = 0.03513741667272932;
+  row.arcL = 0.1343958384349659;
+  row.arcL_tot =
+    tok_integrate_psi_contour_memo(&row, row.zmin, row.zmax, row.rclose, true, true, memo);
+  double z = 1.2778128318341366;
+  double first = tok_integrate_psi_contour_memo(&row, z, row.zmax, row.rclose, true, false, memo);
+  double next = tok_integrate_psi_contour_memo(
+    &row, nextafter(z, row.zmax), row.zmax, row.rclose, true, false, memo
+  );
+  TEST_CHECK(fabs(first - next) < 2e-15);
+  root = tok_arc_root(&row, row.arcL_tot - row.arcL, -row.arcL);
+
+  // Independent reference from a converged polyline on the same inboard contour.
+  TEST_CHECK(fabs(root.res - 1.277818640092087) < 5e-11);
+  TEST_MSG("four-cell row: Z %.16g, arc jump %.12g m", root.res, first - next);
+  gkyl_free(row.dg_pieces);
+  gkyl_free(row.face_z);
   gkyl_tok_geo_release(geo);
 }
 
@@ -1608,6 +1681,7 @@ test_tok_midplane_clustered_trace_ho(void)
 
 TEST_LIST = {
   {"test_tok_saddle_phase_ho", test_tok_saddle_phase_ho},
+  {"test_tok_dg_face_arc_ho", test_tok_dg_face_arc_ho},
   {"test_tok_arc_root_ho", test_tok_arc_root_ho},
   {"test_tok_nstxu_inboard_arc_root_ho", test_tok_nstxu_inboard_arc_root_ho},
   {"test_tok_contour_angle_ho", test_tok_contour_angle_ho},
