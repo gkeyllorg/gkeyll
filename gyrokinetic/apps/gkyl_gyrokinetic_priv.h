@@ -620,32 +620,37 @@ enum gkyl_species_bflux_type {
 };
 
 #define BFLUX_MAX_MOM_NAMES 12
+// Also the core parts of the parallel boundaries (has_LCFS).
+#define BFLUX_MAX_BOUNDARIES (2 * GKYL_MAX_CDIM + 2)
 
 struct gk_boundary_fluxes {
   bool allocated_solver, allocated_moms, allocated_diags;
   // Objects used to compute boundary fluxes.
   int num_boundaries; // Number of boundaries to compute bfluxes at.
-  int boundaries_dir[2 * GKYL_MAX_CDIM]; // Direction of bflux boundaries.
-  enum gkyl_edge_loc boundaries_edge[2 * GKYL_MAX_CDIM]; // Edge of bflux boundaries.
-  struct gkyl_range *boundaries_conf_skin[2 * GKYL_MAX_CDIM]; // Conf-space ghost range of boundaries.
+  int num_calc_boundaries; // Also counts the core parts, after the boundaries.
+  int boundaries_core_idx[2 * GKYL_MAX_CDIM]; // Index of the core part, or -1.
+  int boundaries_dir[BFLUX_MAX_BOUNDARIES]; // Direction of bflux boundaries.
+  enum gkyl_edge_loc boundaries_edge[BFLUX_MAX_BOUNDARIES]; // Edge of bflux boundaries.
   struct gkyl_range
-    *boundaries_conf_ghost[2 * GKYL_MAX_CDIM]; // Conf-space ghost range of boundaries.
+    *boundaries_conf_skin[BFLUX_MAX_BOUNDARIES]; // Conf-space ghost range of boundaries.
   struct gkyl_range
-    *boundaries_phase_skin[2 * GKYL_MAX_CDIM]; // Phase-space skin range of boundaries.
+    *boundaries_conf_ghost[BFLUX_MAX_BOUNDARIES]; // Conf-space ghost range of boundaries.
   struct gkyl_range
-    *boundaries_phase_ghost[2 * GKYL_MAX_CDIM]; // Phase-space ghost range of boundaries.
+    *boundaries_phase_skin[BFLUX_MAX_BOUNDARIES]; // Phase-space skin range of boundaries.
+  struct gkyl_range
+    *boundaries_phase_ghost[BFLUX_MAX_BOUNDARIES]; // Phase-space ghost range of boundaries.
   struct gkyl_range *boundaries_phase_ghost_nosub; // Not a sub range of local_ext.
   struct gkyl_range *boundaries_conf_skin_fullx[2 * GKYL_MAX_CDIM]; // Whole x range (for IWL).
   int num_eqns; // Number of equations with boundary fluxes.
   const struct gkyl_dg_eqn **eqns; // Array of equation objects with boundary fluxes.
-  gkyl_boundary_flux *flux_slvr[2 * GKYL_MAX_CDIM]; // boundary flux solver
+  gkyl_boundary_flux *flux_slvr[BFLUX_MAX_BOUNDARIES]; // boundary flux solver
   struct gkyl_array **flux; // Array storing boundary fluxes.
   // Objects used for calculating moments.
   int num_calc_moms; // Number of moments of boundary fluxes to compute.
   bool *is_hamiltonian_mom; // True if need Hamiltonian moments.
   bool a_hamiltonian_mom; // There is one Hamiltonian moment.
   struct gkyl_array *phi; // Potential used by the Hamiltonian moments.
-  struct gkyl_bc_basic_gyrokinetic *gfss_bc_op[2 * GKYL_MAX_CDIM]; // Applies BCs to bmag and phi.
+  struct gkyl_bc_basic_gyrokinetic *gfss_bc_op[BFLUX_MAX_BOUNDARIES]; // Applies BCs to bmag and phi.
   struct gkyl_array *bc_buffer; // Buffer used by gfss_bc_op;
   struct gk_stepped_moms step_moms; // Owned boundary-flux moments.
   int step_moms_idx; // Index of the first boundary-flux moment in the species view.
@@ -661,6 +666,7 @@ struct gk_boundary_fluxes {
     surf_local_ext[GKYL_MAX_CDIM]; // local, local-ext surface ranges.
   struct gkyl_rect_grid grid_surf[GKYL_MAX_CDIM]; // Surface grid.
   struct gkyl_array **mom_surf, **mom_surf_ho; // Moments on the surface.
+  struct gkyl_array **mom_sol_core; // Moments with SOL and core components (has_LCFS).
   struct gkyl_array_integrate **integ_op; // Operator that integrates over volume.
   double *integ_moms_local, *integ_moms_global; // Integrated moments in this time step.
   gkyl_dynvec *intmom; // Integrated moments of the boundary fluxes.

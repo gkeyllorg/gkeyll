@@ -325,6 +325,8 @@ eval_density_ion(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT
     pert += cos(2.0 * M_PI * (m * y / app->Ly + fmod(0.6180339887 * m * m, 1.0)));
   }
   fout[0] = n_eq * (1.0 + app->delta_n * env * pert);
+  // Small perturbation along y at all x and z, to break symmetry and test conservation.
+  fout[0] *= 1.0 + 1e-3 * sin(2.0 * M_PI * y / app->Ly);
 }
 
 static void

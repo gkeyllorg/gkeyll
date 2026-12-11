@@ -139,6 +139,16 @@ density_init(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fou
   fout[0] = n0 * (c1 * (1. + tanh(c2 * (-10 * (x + x0)))) + c3);
 }
 
+// Electron density initial condition, with a small perturbation along y to break symmetry and
+// test conservation.
+static void
+density_init_elc(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
+{
+  struct gk_app_ctx *app = ctx;
+  density_init(t, xn, fout, ctx);
+  fout[0] *= 1.0 + 1e-3 * sin(2.0 * M_PI * app->Cy * xn[1] / app->Ly);
+}
+
 static void
 density_init_elc(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
