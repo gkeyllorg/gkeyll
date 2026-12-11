@@ -1,6 +1,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <time.h>
 
@@ -3256,6 +3257,81 @@ test_tok_separatrix_arc_ho(void)
   gkyl_tok_geo_release(tok);
 }
 
+// A radial search window may exclude a strike, but cannot move a SOL block to the other leg.
+static void
+test_tok_sol_strike_window_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    struct gkyl_tok_geo_grid_inp block = {
+      .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO,
+      .straight_xpt_ray = true,
+      .use_cubics = cubic,
+      .rleft = 0.2,
+      .rright = 1.5,
+      .rmin = 0.1,
+      .rmax = 2.0,
+      .zmin = -1.4,
+      .zmax = 1.4,
+    };
+    struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+    for (int half = 0; half <= 1; ++half) {
+      TEST_CASE_("cubic=%d half_domain=%d", cubic, half);
+      block.half_domain = half;
+      block.rmin = 0.1;
+      double inner = gkyl_tok_geo_separatrix_arc(&block, tok);
+      block.ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO;
+      double outer = gkyl_tok_geo_separatrix_arc(&block, tok);
+      TEST_CHECK(inner > 0 && outer > 0 && inner != outer);
+
+      // At Z=-1.4 m the inboard strike is near R=0.23 m and the outboard one near R=0.68 m.
+      // Both midplane crossings and the X-point remain available when the inner strike is clipped.
+      block.rmin = 0.28;
+      TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) == outer);
+      block.ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO;
+      TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) == -1);
+
+      // Production extent assignment must also reject the clipped leg with either mapping.
+      for (int ray = 0; ray <= 1; ++ray) {
+        fflush(NULL);
+        pid_t child = fork();
+        TEST_ASSERT(child >= 0);
+        if (child == 0) {
+          double lo, hi;
+          block.straight_xpt_ray = ray;
+          gkyl_tok_geo_set_extent(&block, tok, &lo, &hi);
+          _exit(EXIT_SUCCESS);
+        }
+        int status;
+        TEST_ASSERT(waitpid(child, &status, 0) == child);
+        TEST_CHECK(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_FAILURE);
+      }
+
+      // Restore the inner strike while still excluding the innermost part of the EFIT grid.
+      block.rmin = 0.2;
+      TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) == inner);
+    }
+
+    // Only the full chain needs the upper strike. At these unequal heights the lower strike
+    // remains inside the window while the upper one is clipped.
+    block.zmin = -1.32;
+    block.rmin = 0.24;
+    TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) > 0);
+    block.half_domain = false;
+    block.ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP;
+    TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) == -1);
+    block.rmin = 0.1;
+    TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) > 0);
+
+    gkyl_tok_geo_release(tok);
+  }
+}
+
 // Exercise the R-Z metric with two almost parallel, but linearly independent, tangents.
 static void
 test_tok_sheared_jacobian_ho(void)
@@ -3479,6 +3555,7 @@ TEST_LIST = {
   {"test_tok_radial_face_metric_ho", test_tok_radial_face_metric_ho},
   {"test_tok_sheared_jacobian_ho", test_tok_sheared_jacobian_ho},
   {"test_tok_separatrix_arc_ho", test_tok_separatrix_arc_ho},
+  {"test_tok_sol_strike_window_ho", test_tok_sol_strike_window_ho},
   {"test_tok_block_relative_theta_ho", test_tok_block_relative_theta_ho},
   {"test_tok_lsn_sol_arc_ho", test_tok_lsn_sol_arc_ho},
   {"test_tok_lsn_shared_separatrix_ho", test_tok_lsn_shared_separatrix_ho},

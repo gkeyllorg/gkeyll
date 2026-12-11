@@ -274,19 +274,23 @@ tok_set_pf_plates(
   }
 }
 
-// Sets zmax if plate is specified
-void
-set_upper_plate(
-  struct gkyl_tok_geo *geo, struct arc_length_ctx *arc_ctx, struct plate_ctx *pctx, double psi_curr
+/**
+ * Set the strike coordinates needed for integration along a double-null SOL flux row.
+ *
+ * @param inp Block supplying the fixed plate heights and domain selection.
+ * @param geo Active equilibrium and plate specification.
+ * @param ctx Row flux and branch reference, updated with the strike coordinates.
+ */
+static void
+tok_set_sol_strikes(
+  const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo,
+  struct arc_length_ctx *ctx
 )
 {
-  double rzplate[2];
-  pctx->psi_curr = psi_curr;
-  pctx->lower = false;
-  double smax = tok_plate_param(pctx);
-  geo->plate_func_upper(smax, rzplate);
-  arc_ctx->rplate_upper = rzplate[0];
-  arc_ctx->zmax = rzplate[1];
+  // The height-based integral uses the upper callback for its upper limit even on a half domain.
+  if (!tok_try_set_sol_strikes(inp, geo, ctx, !inp->half_domain || geo->plate_spec)) {
+    gkyl_exit("Cannot locate the double-null SOL strike. Check the plate and radial bounds.");
+  }
 }
 
 // Sets zmin if plate is specified
@@ -453,14 +457,7 @@ tok_geo_set_extent(
       inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP) {
     // Immediately set rclose
     arc_ctx.rclose = inp->rright;
-    // Set zmin and zmax either fixed or with plate
-    if (geo->plate_spec) {
-      set_upper_plate(geo, &arc_ctx, &pctx, geo->psisep);
-      set_lower_plate(geo, &arc_ctx, &pctx, geo->psisep);
-    } else {
-      arc_ctx.zmin = inp->zmin;
-      arc_ctx.zmax = inp->zmax;
-    }
+    tok_set_sol_strikes(inp, geo, &arc_ctx);
     double zxpt_up = geo->use_cubics ? geo->efit->Zxpt_cubic[1] : geo->efit->Zxpt[1];
     double zxpt_lo = geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0];
     // Set the arc length
@@ -493,14 +490,7 @@ tok_geo_set_extent(
            inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP) {
     // Immediately set rclose
     arc_ctx.rclose = inp->rleft;
-    // Set zmin and zmax either fixed or with plate
-    if (geo->plate_spec) {
-      set_upper_plate(geo, &arc_ctx, &pctx, geo->psisep);
-      set_lower_plate(geo, &arc_ctx, &pctx, geo->psisep);
-    } else {
-      arc_ctx.zmin = inp->zmin;
-      arc_ctx.zmax = inp->zmax;
-    }
+    tok_set_sol_strikes(inp, geo, &arc_ctx);
     double zxpt_up = geo->use_cubics ? geo->efit->Zxpt_cubic[1] : geo->efit->Zxpt[1];
     double zxpt_lo = geo->use_cubics ? geo->efit->Zxpt_cubic[0] : geo->efit->Zxpt[0];
     // Measure each inboard leg from its plate to the X-point on the same side.
@@ -870,14 +860,7 @@ tok_find_endpoints(
            inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP) {
     // Immediately set rclose
     arc_ctx->rclose = inp->rright;
-    // Set zmin and zmax either fixed or with plate
-    if (geo->plate_spec) {
-      set_upper_plate(geo, arc_ctx, pctx, arc_ctx->psi);
-      set_lower_plate(geo, arc_ctx, pctx, arc_ctx->psi);
-    } else {
-      arc_ctx->zmin = inp->zmin;
-      arc_ctx->zmax = inp->zmax;
-    }
+    tok_set_sol_strikes(inp, geo, arc_ctx);
     // Set the arc length
     arc_ctx->arcL_tot = tok_integrate_psi_contour_memo(
       arc_ctx, arc_ctx->zmin, arc_ctx->zmax, arc_ctx->rclose, true, true, arc_memo
@@ -890,14 +873,7 @@ tok_find_endpoints(
            inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP) {
     // Immediately set rclose
     arc_ctx->rclose = inp->rleft;
-    // Set zmin and zmax either fixed or with plate
-    if (geo->plate_spec) {
-      set_upper_plate(geo, arc_ctx, pctx, arc_ctx->psi);
-      set_lower_plate(geo, arc_ctx, pctx, arc_ctx->psi);
-    } else {
-      arc_ctx->zmin = inp->zmin;
-      arc_ctx->zmax = inp->zmax;
-    }
+    tok_set_sol_strikes(inp, geo, arc_ctx);
     // Set the arc Length
     arc_ctx->arcL_tot = tok_integrate_psi_contour_memo(
       arc_ctx, arc_ctx->zmin, arc_ctx->zmax, arc_ctx->rclose, true, true, arc_memo

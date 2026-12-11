@@ -3203,6 +3203,53 @@ tok_trace_plate_leg(
 }
 
 /**
+ * Identify a double-null SOL crossing on the equilibrium grid before applying the radial bounds.
+ *
+ * @param geo Equilibrium with the allowed radial search window.
+ * @param psi Flux of the requested row.
+ * @param z Height of the strike or midplane [m].
+ * @param ref Reference radius selecting the block's branch [m].
+ * @param r Output radius of the selected endpoint [m].
+ * @return True if the requested crossing is available inside the radial window.
+ */
+static bool
+tok_sol_endpoint_radius(const struct gkyl_tok_geo *geo, double psi, double z, double ref, double *r)
+{
+  // Filtering first can leave only the opposite leg at the strike height.
+  struct gkyl_tok_geo equilibrium = *geo;
+  equilibrium.rmin = -DBL_MAX;
+  equilibrium.rmax = DBL_MAX;
+  return tok_nearest_contour_crossing(&equilibrium, psi, false, z, ref, r) && geo->rmin < *r &&
+         *r < geo->rmax;
+}
+
+bool
+tok_try_set_sol_strikes(
+  const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo,
+  struct arc_length_ctx *ctx, bool need_upper
+)
+{
+  ctx->zmin = inp->zmin;
+  ctx->zmax = inp->zmax;
+  struct plate_ctx pctx = {.geo = geo, .psi_curr = ctx->psi};
+  for (int side = 0; side < (need_upper ? 2 : 1); ++side) {
+    double *r = side ? &ctx->rplate_upper : &ctx->rplate;
+    double *z = side ? &ctx->zmax : &ctx->zmin;
+    if (geo->plate_spec) {
+      double rz[2];
+      if (!tok_try_plate_point(&pctx, side == 0, rz)) {
+        return false;
+      }
+      *r = rz[0];
+      *z = rz[1];
+    } else if (!tok_sol_endpoint_radius(geo, ctx->psi, *z, ctx->rclose, r)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Measure an ordered SOL chain from the lower plate to the midplane or upper plate.
  *
  * @param inp Block supplying the plate heights and half-domain selection.
@@ -3219,7 +3266,7 @@ tok_sol_chain(
 )
 {
   double psi = ctx->psi, rm;
-  if (!tok_nearest_contour_crossing(geo, psi, false, geo->zmaxis, ctx->rclose, &rm)) {
+  if (!tok_sol_endpoint_radius(geo, psi, geo->zmaxis, ctx->rclose, &rm)) {
     return -1;
   }
   // Trace from each plate and from the midplane toward the crossing on that side.
@@ -3229,10 +3276,6 @@ tok_sol_chain(
   for (int side = 0; side < sides; ++side) {
     double plate[] = {side ? ctx->rplate_upper : ctx->rplate, side ? ctx->zmax : ctx->zmin};
     const double *end = ends[side];
-    if (!geo->plate_spec &&
-        !tok_nearest_contour_crossing(geo, psi, false, plate[1], ctx->rclose, &plate[0])) {
-      return -1;
-    }
     if (!tok_trace_plate_leg(geo, psi, plate, end, intervals, side == 1, row)) {
       return -1;
     }
@@ -3326,27 +3369,9 @@ tok_sol_sep_arc(
 )
 {
   bool outer = tok_dn_sol_outboard(inp->ftype);
-  struct arc_length_ctx sep = {
-    .psi = geo->psisep,
-    .rclose = outer ? inp->rright : inp->rleft,
-    .zmin = inp->zmin,
-    .zmax = inp->zmax,
-  };
-  if (geo->plate_spec) {
-    struct plate_ctx pctx = {.geo = geo, .psi_curr = sep.psi};
-    double plate[2];
-    if (!tok_try_plate_point(&pctx, true, plate)) {
-      return -1;
-    }
-    sep.rplate = plate[0];
-    sep.zmin = plate[1];
-    if (!inp->half_domain) {
-      if (!tok_try_plate_point(&pctx, false, plate)) {
-        return -1;
-      }
-      sep.rplate_upper = plate[0];
-      sep.zmax = plate[1];
-    }
+  struct arc_length_ctx sep = {.psi = geo->psisep, .rclose = outer ? inp->rright : inp->rleft};
+  if (!tok_try_set_sol_strikes(inp, geo, &sep, !inp->half_domain)) {
+    return -1;
   }
 
   // Trace only the represented half on a plate-to-midplane chain.
@@ -3883,10 +3908,12 @@ tok_prepare_segment_trace(
   }
 
   double end[2];
-  if (nx < 1 || ((midplane || !geo->plate_spec) &&
-                 !tok_nearest_contour_crossing(
-                   geo, ctx->psi, false, zfixed, outer ? inp->rright : inp->rleft, &rfixed
-                 ))) {
+  // The SOL strike was already selected for this flux row.
+  bool find_radius = midplane || (!geo->plate_spec && tok_pf_segment(inp->ftype) >= 0);
+  if (nx < 1 ||
+      (find_radius && !tok_nearest_contour_crossing(
+                        geo, ctx->psi, false, zfixed, outer ? inp->rright : inp->rleft, &rfixed
+                      ))) {
     gkyl_exit("Cannot locate the endpoints of the contour segment.");
   }
   if (regular) {

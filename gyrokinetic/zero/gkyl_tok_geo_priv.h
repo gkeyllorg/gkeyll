@@ -1445,15 +1445,18 @@ void set_lower_plate(
 );
 
 /**
- * Set the upper plate intersection for a flux row.
+ * Locate fixed-height or prescribed strikes on the requested double-null SOL leg.
  *
- * @param geo Equilibrium and prescribed upper plate.
- * @param arc_ctx Receives the plate radius and height [m].
- * @param pctx Context for the plate flux solve.
- * @param psi_curr Physical flux of the row.
+ * @param inp Block supplying the fixed strike heights.
+ * @param geo Equilibrium, radial bounds and plate callbacks.
+ * @param ctx Row flux and reference radius, updated with the strike radii and heights [m].
+ * @param need_upper True to locate the upper strike as well as the lower one.
+ * @return True if each prescribed plate intersects the flux row, or each fixed-height strike
+ *   lies inside the radial window.
  */
-void set_upper_plate(
-  struct gkyl_tok_geo *geo, struct arc_length_ctx *arc_ctx, struct plate_ctx *pctx, double psi_curr
+bool tok_try_set_sol_strikes(
+  const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo,
+  struct arc_length_ctx *ctx, bool need_upper
 );
 
 /*
