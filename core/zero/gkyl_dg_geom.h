@@ -73,8 +73,11 @@ struct gkyl_dg_geom_inp {
  * and its tangents the derivatives of the cubic. In 1D and 2D, J e^i is the cross product of the
  * cubic's tangents; in 3D, it is the conservative curl form of Kopriva (2006), interpolated on
  * ncurl Gauss-Lobatto nodes in each direction (nquad + 1 if ncurl is 0). The face normal is
- * J e^d / |J e^d|, its area element |J e^d|; tau1 is the tangent e_1 in 1D, e_(1-d) in 2D and
- * e_((d+1)%3) in 3D, projected on the face and normalized, and tau2 = norm x tau1.
+ * J e^d / |J e^d| and its area element |J e^d|. The frame (norm, tau1, tau2) of a face is made as
+ * gkyl_wave_geom makes it: tau1 is the tangent e_1 in 1D; e_1 and e_0 on the faces normal to
+ * directions 0 and 1 in 2D; e_1, e_2 and e_0 on the faces normal to directions 0, 1 and 2 in 3D,
+ * projected on the face and normalized, and tau2 = norm x tau1 (in 2D, ez and -ez on the faces
+ * normal to directions 0 and 1).
  *
  * @param inp Inputs for use in constructing geometry
  */
@@ -297,10 +300,3 @@ void gkyl_dg_geom_rescale_jac(
  * @param dgg Dg geometry object to release.
  */
 void gkyl_dg_geom_release(const struct gkyl_dg_geom *dgg);
-
-/**
- * Release DG geometry object from mapc2p. 
- *
- * @param inp Inputs for use in constructing geometry
- */
-void dg_geom_free(const struct gkyl_ref_count *ref);

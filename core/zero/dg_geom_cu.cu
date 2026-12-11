@@ -5,6 +5,7 @@ extern "C" {
 #include <gkyl_alloc_flags_priv.h>
 #include <gkyl_array.h>
 #include <gkyl_dg_geom.h>
+#include <gkyl_dg_geom_priv.h>
 #include <gkyl_gauss_quad_data.h>
 #include <gkyl_math.h>
 #include <gkyl_util.h>
@@ -54,7 +55,7 @@ gkyl_dg_geom_cu_dev_new_from_host(const struct gkyl_dg_geom_inp *inp, struct gky
 
   dgg->flags = 0;
   GKYL_SET_CU_ALLOC(dgg->flags);
-  dgg->ref_count = gkyl_ref_count_init(dg_geom_free);
+  dgg->ref_count = gkyl_ref_count_init(gkyl_dg_geom_free);
 
   // Initialize the device geometry object
   struct gkyl_dg_geom *dgg_cu = (struct gkyl_dg_geom *)gkyl_cu_malloc(sizeof(struct gkyl_dg_geom));

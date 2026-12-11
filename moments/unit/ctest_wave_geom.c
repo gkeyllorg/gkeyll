@@ -1,5 +1,6 @@
 #include <acutest.h>
 
+#include <gkyl_dg_geom.h>
 #include <gkyl_gr_blackhole.h>
 #include <gkyl_gr_minkowski.h>
 #include <gkyl_range.h>
@@ -617,6 +618,71 @@ test_wv_geom_spacetime_kerr()
   gkyl_gr_spacetime_release(spacetime);
 }
 
+// Non-orthogonal affine map: its faces are parallelograms, on which the wave geometry is exact.
+static void
+affine_mapc2p(double t, const double *xc, double *xp, void *ctx)
+{
+  const double aff[3][3] = {{1.2, 0.3, -0.2}, {-0.4, 0.9, 0.25}, {0.1, -0.3, 1.1}};
+  int ndim = *(const int *)ctx;
+  for (int c = 0; c < ndim; ++c) {
+    xp[c] = 0.5 + c;
+    for (int k = 0; k < ndim; ++k) {
+      xp[c] += aff[c][k] * xc[k];
+    }
+  }
+}
+
+// The DG geometry (gkyl_dg_geom) against the wave geometry on an affine map, where both are
+// exact: at each node of the DG geometry, the Jacobian is kappa, and on a face the area element
+// and the frame (norm, tau1, tau2) are lenr and the frame of the face in the wave geometry.
+void
+test_wv_geom_dg_geom_frames()
+{
+  for (int ndim = 1; ndim <= 3; ++ndim) {
+    double lower[] = {0.6, -1.0, 0.3}, upper[] = {2.6, 1.0, 1.3};
+    int cells[] = {8, 6, 4};
+    struct gkyl_rect_grid grid;
+    gkyl_rect_grid_init(&grid, ndim, lower, upper, cells);
+    int nghost[GKYL_MAX_DIM] = {0};
+    struct gkyl_range range, ext_range;
+    gkyl_create_grid_ranges(&grid, nghost, &ext_range, &range);
+    struct gkyl_wave_geom *wg = gkyl_wave_geom_new(&grid, &range, affine_mapc2p, &ndim, false);
+    struct gkyl_dg_geom *dgg = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
+      .grid = &grid,
+      .range = &range,
+      .nquad = 3,
+      .mapc2p = affine_mapc2p,
+      .ctx = &ndim,
+    });
+
+    double err = 0.0;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &range);
+    while (gkyl_range_iter_next(&iter)) {
+      const struct gkyl_wave_cell_geom *cg = gkyl_wave_geom_get(wg, iter.idx);
+      const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
+      for (long q = 0; q < dgg->vol_quad_range.volume; ++q) {
+        err = fmax(err, fabs(vg[q].Jc - cg->kappa));
+      }
+      for (int d = 0; d < ndim; ++d) {
+        const struct gkyl_dg_surf_geom *sg = gkyl_dg_geom_get_surf(dgg, d, iter.idx);
+        for (long q = 0; q < dgg->surf_quad_range.volume; ++q) {
+          err = fmax(err, fabs(sg[q].area_elem - cg->lenr[d]));
+          for (int i = 0; i < 3; ++i) {
+            err = fmax(err, fabs(sg[q].norm.x[i] - cg->norm[d][i]));
+            err = fmax(err, fabs(sg[q].tau1.x[i] - cg->tau1[d][i]));
+            err = fmax(err, fabs(sg[q].tau2.x[i] - cg->tau2[d][i]));
+          }
+        }
+      }
+    }
+    TEST_CHECK(err < 1.0e-12);
+    TEST_MSG("%dD affine map: largest difference %.3e", ndim, err);
+    gkyl_dg_geom_release(dgg);
+    gkyl_wave_geom_release(wg);
+  }
+}
+
 TEST_LIST = {
   {"wv_geom_1d_1_ho", test_wv_geom_1d_1_ho},
   {"wv_geom_1d_2_ho", test_wv_geom_1d_2_ho},
@@ -627,6 +693,7 @@ TEST_LIST = {
   {"wv_geom_3d_2_ho", test_wv_geom_3d_2_ho},
   {"wv_geom_spacetime_flat", test_wv_geom_spacetime_flat},
   {"wv_geom_spacetime_kerr", test_wv_geom_spacetime_kerr},
+  {"wv_geom_dg_geom_frames", test_wv_geom_dg_geom_frames},
 #ifdef GKYL_HAVE_CUDA
   {"wv_geom_3d_dev", test_wv_geom_3d_dev},
 #endif

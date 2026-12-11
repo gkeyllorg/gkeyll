@@ -126,11 +126,29 @@ comp_coords(const struct gkyl_rect_grid *grid, const int *idx, const double *eta
 static void
 surf_eta(const struct gkyl_dg_geom *dgg, int ndim, int d, long q, double *eta)
 {
-  for (int k = 0, count = 0; k < ndim; ++k) {
-    eta[k] = k == d ? -1.0 : dgg->surf_ords[(ndim - 1) * q + count];
-    count += k == d ? 0 : 1;
+  const double *surf_ords = &dgg->surf_ords[(ndim - 1) * q];
+  for (int k = 0; k < d; ++k) {
+    eta[k] = surf_ords[k];
+  }
+  eta[d] = -1.0;
+  for (int k = d + 1; k < ndim; ++k) {
+    eta[k] = surf_ords[k - 1];
   }
 }
+
+// Frames (norm, tau1, tau2) of gkyl_wave_geom on a Cartesian grid: wave_frame[ndim - 1][d] on the
+// faces normal to direction d.
+static const double wave_frame[3][3][3][3] = {
+  {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}},
+  {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {{0, 1, 0}, {1, 0, 0}, {0, 0, -1}}},
+  {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}},
+   {{0, 1, 0}, {0, 0, 1}, {1, 0, 0}},
+   {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}}},
+};
+
+// Direction k of the edge e_k of a face from which gkyl_wave_geom makes tau1:
+// wave_tau1_dir[ndim - 1][d] on the faces normal to direction d.
+static const int wave_tau1_dir[3][3] = {{1}, {1, 0}, {1, 2, 0}};
 
 static double
 vec_err(struct gkyl_vec3 a, const double *b)
@@ -334,11 +352,7 @@ check_identity(int ndim, int nquad)
       }
     }
     for (int d = 0; d < ndim; ++d) {
-      // tau1 lies along e_1 in 1D, e_(1-d) in 2D and e_((d+1)%3) in 3D
-      int t = ndim == 2 ? 1 - d : (d + 1) % 3;
-      double ed[3] = {d == 0, d == 1, d == 2}, et[3] = {t == 0, t == 1, t == 2};
-      struct gkyl_vec3 tau2 =
-        gkyl_vec3_cross(gkyl_vec3_new(ed[0], ed[1], ed[2]), gkyl_vec3_new(et[0], et[1], et[2]));
+      const double(*frame)[3] = wave_frame[ndim - 1][d];
       const struct gkyl_dg_surf_geom *sg = gkyl_dg_geom_get_surf(dgg, d, iter.idx);
       for (long q = 0; q < dgg->surf_quad_range.volume; ++q) {
         double eta[3], xc[3] = {0.0, 0.0, 0.0};
@@ -346,9 +360,9 @@ check_identity(int ndim, int nquad)
         comp_coords(&grid, iter.idx, eta, xc);
         err = fmax(err, vec_err(sg[q].x, xc));
         err = fmax(err, fabs(sg[q].area_elem - 1.0));
-        err = fmax(err, vec_err(sg[q].norm, ed));
-        err = fmax(err, vec_err(sg[q].tau1, et));
-        err = fmax(err, vec_err(sg[q].tau2, tau2.x));
+        err = fmax(err, vec_err(sg[q].norm, frame[0]));
+        err = fmax(err, vec_err(sg[q].tau1, frame[1]));
+        err = fmax(err, vec_err(sg[q].tau2, frame[2]));
       }
     }
   }
@@ -406,6 +420,14 @@ check_affine(int ndim, int nquad)
     for (int d = 0; d < ndim; ++d) {
       double len = sqrt(Ja[d][0] * Ja[d][0] + Ja[d][1] * Ja[d][1] + Ja[d][2] * Ja[d][2]);
       double norm[3] = {Ja[d][0] / len, Ja[d][1] / len, Ja[d][2] / len};
+      // The faces are parallelograms that contain the edge e_k from which gkyl_wave_geom makes
+      // tau1: tau1 = e_k / |e_k|.
+      const double *et = tang[wave_tau1_dir[ndim - 1][d]];
+      double et_len = sqrt(et[0] * et[0] + et[1] * et[1] + et[2] * et[2]);
+      double tau1[3] = {et[0] / et_len, et[1] / et_len, et[2] / et_len};
+      struct gkyl_vec3 tau2 = gkyl_vec3_cross(
+        gkyl_vec3_new(norm[0], norm[1], norm[2]), gkyl_vec3_new(tau1[0], tau1[1], tau1[2])
+      );
       const struct gkyl_dg_surf_geom *sg = gkyl_dg_geom_get_surf(dgg, d, iter.idx);
       for (long q = 0; q < dgg->surf_quad_range.volume; ++q) {
         double eta[3], xc[3], xp[3] = {0.0, 0.0, 0.0};
@@ -415,10 +437,8 @@ check_affine(int ndim, int nquad)
         err = fmax(err, vec_err(sg[q].x, xp));
         err = fmax(err, fabs(sg[q].area_elem - len));
         err = fmax(err, vec_err(sg[q].norm, norm));
-        // (norm, tau1, tau2) is a right-handed orthonormal frame
-        err = fmax(err, fabs(gkyl_vec3_dot(sg[q].tau1, sg[q].norm)));
-        err = fmax(err, fabs(gkyl_vec3_len(sg[q].tau1) - 1.0));
-        err = fmax(err, fabs(gkyl_vec3_triple(sg[q].norm, sg[q].tau1, sg[q].tau2) - 1.0));
+        err = fmax(err, vec_err(sg[q].tau1, tau1));
+        err = fmax(err, vec_err(sg[q].tau2, tau2.x));
       }
     }
   }
@@ -530,14 +550,16 @@ check_convergence(
 )
 {
   double err[2][5];
+  int ncell = 4;
   for (int r = 0; r < 2; ++r) {
-    int cells[3] = {4 << r, 4 << r, 4 << r};
+    int cells[3] = {ncell, ncell, ncell};
     struct gkyl_rect_grid grid;
     struct gkyl_range local, local_ext;
     struct gkyl_dg_geom *dgg =
       mk_geom(ndim, lower, upper, cells, nquad, 0, map, 0, &grid, &local, &local_ext);
     geom_errors(dgg, &grid, &local, map, tangf, err[r]);
     gkyl_dg_geom_release(dgg);
+    ncell *= 2;
   }
   const char *qname[5] = {"tangents", "J", "duals", "normals", "positions"};
   for (int k = 0; k < 5; ++k) {

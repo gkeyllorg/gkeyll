@@ -5,6 +5,7 @@
 #include <gkyl_alloc_flags_priv.h>
 #include <gkyl_array.h>
 #include <gkyl_dg_geom.h>
+#include <gkyl_dg_geom_priv.h>
 #include <gkyl_gauss_quad_data.h>
 #include <gkyl_math.h>
 #include <gkyl_util.h>
@@ -16,7 +17,7 @@ dg_geom_is_cu_dev(const struct gkyl_dg_geom *dgg)
 }
 
 void
-dg_geom_free(const struct gkyl_ref_count *ref)
+gkyl_dg_geom_free(const struct gkyl_ref_count *ref)
 {
   struct gkyl_dg_geom *dgg = container_of(ref, struct gkyl_dg_geom, ref_count);
 
@@ -58,75 +59,103 @@ dg_geom_eval_map(evalf_t mapc2p, void *ctx, int ndim, const double *xc, double *
   }
 }
 
-// Vertex data of the map at the vertex xv: for each physical component c < ndim and each alpha in
-// {0,1}^ndim (bit d set: one derivative in computational direction d), the derivative
-// d^alpha X_c, stored at vd[c * 2^ndim + alpha]. The derivatives are fourth-order central
-// differences of the map with step 0.1 dx, nested for the mixed derivatives, so the map is
-// evaluated on the 5^ndim points xv + (k - 2) 0.1 dx, k = 0, ..., 4 in each direction.
+// Range of the multi-indices of ndim directions with num_per_dir values (0, ..., num_per_dir - 1)
+// in each direction.
+static void
+dg_geom_tensor_range_init(struct gkyl_range *range, int ndim, int num_per_dir)
+{
+  int shape[GKYL_MAX_CDIM];
+  for (int d = 0; d < ndim; ++d) {
+    shape[d] = num_per_dir;
+  }
+  gkyl_range_init_from_shape(range, ndim, shape);
+}
+
+// Vertex data of the map at the vertex xv. corner_range is the range of the multi-indices with
+// values 0 and 1 in each of the ndim directions; num_der is its volume. For each physical
+// component c < ndim and each multi-index alpha of corner_range, with linear index a, the
+// derivative of X_c of order alpha[d] in computational direction d is stored at
+// vd[c * num_der + a]. The derivatives are fourth-order central differences of the map with step
+// 0.1 dx, nested for the mixed derivatives, so the map is evaluated on the 5^ndim points
+// xv + (k - 2) 0.1 dx, k = 0, ..., 4 in each direction.
 static void
 dg_geom_vertex_data(
-  int ndim, const double *dx, evalf_t mapc2p, void *ctx, const double *xv, double *vd
+  int ndim, const double *dx, evalf_t mapc2p, void *ctx, const struct gkyl_range *corner_range,
+  const double *xv, double *vd
 )
 {
   const double w_val[5] = {0.0, 0.0, 1.0, 0.0, 0.0};
-  const double w_der[5] = {1.0, -8.0, 0.0, 8.0, -1.0}; // times 1 / (12 h)
-  int nder = 1 << ndim, npts = 1;
-  double h[GKYL_MAX_CDIM];
+  const double w_der[5] = {1.0, -8.0, 0.0, 8.0, -1.0}; // times 1 / (12 step)
+  // fd_weights[d][m][k]: weight of stencil point k in direction d for the derivative of order m
+  double step[GKYL_MAX_CDIM], fd_weights[GKYL_MAX_CDIM][2][5];
   for (int d = 0; d < ndim; ++d) {
-    h[d] = 0.1 * dx[d];
-    npts *= 5;
+    step[d] = 0.1 * dx[d];
+    for (int k = 0; k < 5; ++k) {
+      fd_weights[d][0][k] = w_val[k];
+      fd_weights[d][1][k] = w_der[k] / (12.0 * step[d]);
+    }
   }
-  for (int i = 0; i < ndim * nder; ++i) {
+  long num_der = corner_range->volume;
+  for (long i = 0; i < ndim * num_der; ++i) {
     vd[i] = 0.0;
   }
 
-  for (int p = 0; p < npts; ++p) {
-    int k[GKYL_MAX_CDIM], r = p;
-    for (int d = ndim - 1; d >= 0; --d) {
-      k[d] = r % 5;
-      r /= 5;
-    }
+  struct gkyl_range stencil_range;
+  dg_geom_tensor_range_init(&stencil_range, ndim, 5);
+  struct gkyl_range_iter stencil_iter, der_iter;
+  gkyl_range_iter_init(&stencil_iter, &stencil_range);
+  while (gkyl_range_iter_next(&stencil_iter)) {
     double xc[GKYL_MAX_CDIM], xp[3];
     for (int d = 0; d < ndim; ++d) {
-      xc[d] = xv[d] + (k[d] - 2) * h[d];
+      xc[d] = xv[d] + (stencil_iter.idx[d] - 2) * step[d];
     }
     dg_geom_eval_map(mapc2p, ctx, ndim, xc, xp);
 
-    for (int a = 0; a < nder; ++a) {
-      double w = 1.0;
+    gkyl_range_iter_init(&der_iter, corner_range);
+    while (gkyl_range_iter_next(&der_iter)) {
+      double weight = 1.0;
       for (int d = 0; d < ndim; ++d) {
-        w *= ((a >> d) & 1) ? w_der[k[d]] / (12.0 * h[d]) : w_val[k[d]];
+        weight *= fd_weights[d][der_iter.idx[d]][stencil_iter.idx[d]];
       }
+      long a = gkyl_range_idx(corner_range, der_iter.idx);
       for (int c = 0; c < ndim; ++c) {
-        vd[c * nder + a] += w * xp[c];
+        vd[c * num_der + a] += weight * xp[c];
       }
     }
   }
 }
 
 // Vertex data of the cell idx in units of the reference cell [-1, 1]^ndim: each derivative in
-// direction d is scaled by dx[d] / 2. Stored at cvd[(v * ndim + c) * 2^ndim + alpha], with bit d of
-// v set for the upper vertex in direction d.
+// direction d is scaled by dx[d] / 2. The vertices of the cell are the multi-indices of
+// corner_range (0 for the lower and 1 for the upper vertex in each direction): the data of the
+// vertex with linear index v is stored at cvd[(v * ndim + c) * num_der + a], as in
+// dg_geom_vertex_data.
 static void
 dg_geom_cell_data(
-  int ndim, const double *dx, const struct gkyl_range *vrange, const struct gkyl_array *vdata,
-  const int *idx, double *cvd
+  int ndim, const double *dx, const struct gkyl_range *corner_range,
+  const struct gkyl_range *vrange, const struct gkyl_array *vdata, const int *idx, double *cvd
 )
 {
-  int nder = 1 << ndim;
-  for (int v = 0; v < nder; ++v) {
+  long num_der = corner_range->volume;
+  struct gkyl_range_iter vert_iter, der_iter;
+  gkyl_range_iter_init(&vert_iter, corner_range);
+  while (gkyl_range_iter_next(&vert_iter)) {
     int vidx[GKYL_MAX_CDIM];
     for (int d = 0; d < ndim; ++d) {
-      vidx[d] = idx[d] + ((v >> d) & 1);
+      vidx[d] = idx[d] + vert_iter.idx[d];
     }
     const double *vd = gkyl_array_cfetch(vdata, gkyl_range_idx(vrange, vidx));
-    for (int c = 0; c < ndim; ++c) {
-      for (int a = 0; a < nder; ++a) {
-        double scale = 1.0;
-        for (int d = 0; d < ndim; ++d) {
-          scale *= ((a >> d) & 1) ? 0.5 * dx[d] : 1.0;
-        }
-        cvd[(v * ndim + c) * nder + a] = scale * vd[c * nder + a];
+    long v = gkyl_range_idx(corner_range, vert_iter.idx);
+
+    gkyl_range_iter_init(&der_iter, corner_range);
+    while (gkyl_range_iter_next(&der_iter)) {
+      double scale = 1.0;
+      for (int d = 0; d < ndim; ++d) {
+        scale *= der_iter.idx[d] == 1 ? 0.5 * dx[d] : 1.0;
+      }
+      long a = gkyl_range_idx(corner_range, der_iter.idx);
+      for (int c = 0; c < ndim; ++c) {
+        cvd[(v * ndim + c) * num_der + a] = scale * vd[c * num_der + a];
       }
     }
   }
@@ -147,14 +176,17 @@ dg_geom_hermite_1d(double t, double h[2][2], double dh[2][2])
   dh[1][1] = -0.25 * (1.0 + t) * (1.0 - 3.0 * t);
 }
 
-// Tensor-product cubic Hermite interpolant of the cell data cvd at the reference coordinates eta:
-// x[c] = X_c and dxde[k][c] = d X_c / d eta_k.
+// Tensor-product cubic Hermite interpolant of the cell data cvd (dg_geom_cell_data) at the
+// reference coordinates eta: x[c] = X_c and dxde[k][c] = d X_c / d eta_k.
 static void
-dg_geom_cubic_eval(int ndim, const double *cvd, const double *eta, double x[3], double dxde[3][3])
+dg_geom_cubic_eval(
+  int ndim, const struct gkyl_range *corner_range, const double *cvd, const double *eta,
+  double x[3], double dxde[3][3]
+)
 {
-  double h[GKYL_MAX_CDIM][2][2], dh[GKYL_MAX_CDIM][2][2];
+  double herm[GKYL_MAX_CDIM][2][2], dherm[GKYL_MAX_CDIM][2][2];
   for (int d = 0; d < ndim; ++d) {
-    dg_geom_hermite_1d(eta[d], h[d], dh[d]);
+    dg_geom_hermite_1d(eta[d], herm[d], dherm[d]);
   }
   for (int c = 0; c < 3; ++c) {
     x[c] = 0.0;
@@ -163,25 +195,32 @@ dg_geom_cubic_eval(int ndim, const double *cvd, const double *eta, double x[3], 
     }
   }
 
-  int nder = 1 << ndim;
-  for (int v = 0; v < nder; ++v) {
-    for (int a = 0; a < nder; ++a) {
-      double f = 1.0, g[GKYL_MAX_CDIM];
+  long num_der = corner_range->volume;
+  struct gkyl_range_iter vert_iter, der_iter;
+  gkyl_range_iter_init(&vert_iter, corner_range);
+  while (gkyl_range_iter_next(&vert_iter)) {
+    long v = gkyl_range_idx(corner_range, vert_iter.idx);
+
+    gkyl_range_iter_init(&der_iter, corner_range);
+    while (gkyl_range_iter_next(&der_iter)) {
+      long a = gkyl_range_idx(corner_range, der_iter.idx);
+      // Hermite function of the vertex and the derivative orders, and its derivatives
+      double fac = 1.0, dfac[GKYL_MAX_CDIM];
       for (int k = 0; k < ndim; ++k) {
-        g[k] = 1.0;
+        dfac[k] = 1.0;
       }
       for (int d = 0; d < ndim; ++d) {
-        int s = (v >> d) & 1, b = (a >> d) & 1;
-        f *= h[d][s][b];
+        int side = vert_iter.idx[d], order = der_iter.idx[d];
+        fac *= herm[d][side][order];
         for (int k = 0; k < ndim; ++k) {
-          g[k] *= k == d ? dh[d][s][b] : h[d][s][b];
+          dfac[k] *= k == d ? dherm[d][side][order] : herm[d][side][order];
         }
       }
       for (int c = 0; c < ndim; ++c) {
-        double val = cvd[(v * ndim + c) * nder + a];
-        x[c] += f * val;
+        double val = cvd[(v * ndim + c) * num_der + a];
+        x[c] += fac * val;
         for (int k = 0; k < ndim; ++k) {
-          dxde[k][c] += g[k] * val;
+          dxde[k][c] += dfac[k] * val;
         }
       }
     }
@@ -192,12 +231,12 @@ dg_geom_cubic_eval(int ndim, const double *cvd, const double *eta, double x[3], 
 // coordinates xi): from the cubic for k < ndim, the unit vector of direction k otherwise.
 static void
 dg_geom_tangents(
-  int ndim, const double *dx, const double *cvd, const double *eta, struct gkyl_vec3 *x,
-  struct gkyl_vec3 tang[3]
+  int ndim, const double *dx, const struct gkyl_range *corner_range, const double *cvd,
+  const double *eta, struct gkyl_vec3 *x, struct gkyl_vec3 tang[3]
 )
 {
   double dxde[3][3];
-  dg_geom_cubic_eval(ndim, cvd, eta, x->x, dxde);
+  dg_geom_cubic_eval(ndim, corner_range, cvd, eta, x->x, dxde);
   for (int k = 0; k < 3; ++k) {
     for (int c = 0; c < 3; ++c) {
       tang[k].x[c] = k < ndim ? 2.0 / dx[k] * dxde[k][c] : (c == k ? 1.0 : 0.0);
@@ -223,49 +262,61 @@ dg_geom_lagrange(int n, const double *nodes, double t, double *l, double *dl)
   }
 }
 
-// 3D only. G at the nl^3 Gauss-Lobatto nodes of the cell: G[(L * 3 + n) * 3 + j] = X_l d X_m /
-// d xi_j with (n, m, l) cyclic.
+// 3D only. Curl potential at the Gauss-Lobatto nodes of the cell, the multi-indices of curl_range
+// (ordinates curl_ords): at the node of linear index L, curl_pot[(L * 3 + n) * 3 + j] =
+// X_l d X_m / d xi_j with (n, m, l) cyclic.
 static void
-dg_geom_curl_potential(int nl, const double *lob, const double *dx, const double *cvd, double *G)
+dg_geom_curl_potential(
+  const struct gkyl_range *corner_range, const struct gkyl_range *curl_range,
+  const double *curl_ords, const double *dx, const double *cvd, double *curl_pot
+)
 {
-  for (int L = 0; L < nl * nl * nl; ++L) {
-    double eta[3] = {lob[L / (nl * nl)], lob[(L / nl) % nl], lob[L % nl]};
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, curl_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long L = gkyl_range_idx(curl_range, iter.idx);
+    double eta[3] = {curl_ords[iter.idx[0]], curl_ords[iter.idx[1]], curl_ords[iter.idx[2]]};
     double x[3], dxde[3][3];
-    dg_geom_cubic_eval(3, cvd, eta, x, dxde);
+    dg_geom_cubic_eval(3, corner_range, cvd, eta, x, dxde);
     for (int n = 0; n < 3; ++n) {
       int m = (n + 1) % 3, l = (n + 2) % 3;
       for (int j = 0; j < 3; ++j) {
-        G[(L * 3 + n) * 3 + j] = x[l] * 2.0 / dx[j] * dxde[j][m];
+        curl_pot[(L * 3 + n) * 3 + j] = x[l] * 2.0 / dx[j] * dxde[j][m];
       }
     }
   }
 }
 
 // 3D only. J e^i at eta by the conservative curl form: (J e^i)_n = -(d_j I(G_nk) - d_k I(G_nj)),
-// (i, j, k) cyclic, with I the interpolant on the Gauss-Lobatto nodes and d_j = d / d xi_j.
+// (i, j, k) cyclic, with G the curl potential (dg_geom_curl_potential), I the interpolant on the
+// Gauss-Lobatto nodes and d_j = d / d xi_j.
 static struct gkyl_vec3
 dg_geom_curl_metric(
-  int nl, const double *lob, const double *dx, const double *G, const double *eta, int i
+  const struct gkyl_range *curl_range, const double *curl_ords, const double *dx,
+  const double *curl_pot, const double *eta, int i
 )
 {
-  double l[3][8], dl[3][8]; // at most 8 Gauss-Lobatto nodes
+  int ncurl = gkyl_range_shape(curl_range, 0);
+  double lag[3][8], dlag[3][8]; // at most 8 Gauss-Lobatto nodes
   for (int d = 0; d < 3; ++d) {
-    dg_geom_lagrange(nl, lob, eta[d], l[d], dl[d]);
+    dg_geom_lagrange(ncurl, curl_ords, eta[d], lag[d], dlag[d]);
   }
   int j = (i + 1) % 3, k = (i + 2) % 3;
 
   struct gkyl_vec3 Ja = gkyl_vec3_zeros();
-  for (int L = 0; L < nl * nl * nl; ++L) {
-    int a[3] = {L / (nl * nl), (L / nl) % nl, L % nl};
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, curl_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long L = gkyl_range_idx(curl_range, iter.idx);
     // d/d eta_j and d/d eta_k of the Lagrange product of node L
     double dj = 1.0, dk = 1.0;
     for (int d = 0; d < 3; ++d) {
-      dj *= d == j ? dl[d][a[d]] : l[d][a[d]];
-      dk *= d == k ? dl[d][a[d]] : l[d][a[d]];
+      dj *= d == j ? dlag[d][iter.idx[d]] : lag[d][iter.idx[d]];
+      dk *= d == k ? dlag[d][iter.idx[d]] : lag[d][iter.idx[d]];
     }
     for (int n = 0; n < 3; ++n) {
-      Ja.x[n] -=
-        2.0 / dx[j] * dj * G[(L * 3 + n) * 3 + k] - 2.0 / dx[k] * dk * G[(L * 3 + n) * 3 + j];
+      Ja.x[n] -= 2.0 / dx[j] * dj * curl_pot[(L * 3 + n) * 3 + k] -
+                 2.0 / dx[k] * dk * curl_pot[(L * 3 + n) * 3 + j];
     }
   }
   return Ja;
@@ -274,14 +325,52 @@ dg_geom_curl_metric(
 // J e^i at eta: the cross product of the cubic's tangents in 1D and 2D, the curl form in 3D.
 static struct gkyl_vec3
 dg_geom_metric(
-  int ndim, int nl, const double *lob, const double *dx, const double *G,
-  const struct gkyl_vec3 tang[3], const double *eta, int i
+  int ndim, const struct gkyl_range *curl_range, const double *curl_ords, const double *dx,
+  const double *curl_pot, const struct gkyl_vec3 tang[3], const double *eta, int i
 )
 {
   if (ndim == 3) {
-    return dg_geom_curl_metric(nl, lob, dx, G, eta, i);
+    return dg_geom_curl_metric(curl_range, curl_ords, dx, curl_pot, eta, i);
   }
   return gkyl_vec3_cross(tang[(i + 1) % 3], tang[(i + 2) % 3]);
+}
+
+// Reference coordinates eta of surface node q of the lower face normal to direction d: -1 in
+// direction d and the surface ordinates of the node in the other directions, in order.
+static void
+dg_geom_surf_eta(const struct gkyl_dg_geom *dgg, int d, long q, double *eta)
+{
+  int ndim = dgg->range.ndim;
+  const double *surf_ords = &dgg->surf_ords[(ndim - 1) * q];
+  for (int k = 0; k < d; ++k) {
+    eta[k] = surf_ords[k];
+  }
+  eta[d] = -1.0;
+  for (int k = d + 1; k < ndim; ++k) {
+    eta[k] = surf_ords[k - 1];
+  }
+}
+
+// Direction k of the tangent e_k from which tau1 is made on the lower face normal to direction d,
+// dg_geom_tau1_dir[ndim - 1][d]: the edge direction from which gkyl_wave_geom makes tau1 on that
+// face. In 1D e_1; in 2D e_1 and e_0 on the faces normal to directions 0 and 1; in 3D e_1, e_2
+// and e_0 on the faces normal to directions 0, 1 and 2.
+static const int dg_geom_tau1_dir[3][3] = {{1}, {1, 0}, {1, 2, 0}};
+
+// Frame of a surface node, as gkyl_wave_geom makes the frame of a face: from J e^d at the node
+// (jac_dual) and the tangent e_k of dg_geom_tau1_dir (tang), the normal J e^d / |J e^d|, tau1 the
+// tangent projected on the face and normalized, tau2 = norm x tau1, and the area element |J e^d|.
+static void
+dg_geom_face_frame(struct gkyl_vec3 jac_dual, struct gkyl_vec3 tang, struct gkyl_dg_surf_geom *sg)
+{
+  double area = gkyl_vec3_len(jac_dual);
+  struct gkyl_vec3 norm = gkyl_vec3_scale(1.0 / area, jac_dual);
+  double tang_n = gkyl_vec3_dot(tang, norm);
+  struct gkyl_vec3 tau1 = gkyl_vec3_norm(gkyl_vec3_sub(tang, gkyl_vec3_scale(tang_n, norm)));
+  sg->area_elem = area;
+  sg->norm = norm;
+  sg->tau1 = tau1;
+  sg->tau2 = gkyl_vec3_cross(norm, tau1);
 }
 
 // Geometry at the volume and surface quadrature nodes of every cell of the range, from the C^1
@@ -291,10 +380,14 @@ dg_geom_populate(struct gkyl_dg_geom *dgg, const struct gkyl_dg_geom_inp *inp)
 {
   const struct gkyl_rect_grid *grid = inp->grid;
   const double *dx = grid->dx;
-  int ndim = dgg->range.ndim, nder = 1 << ndim;
-  int nl = inp->ncurl > 0 ? inp->ncurl : inp->nquad + 1;
-  assert(nl <= 8); // the Gauss-Lobatto tables hold at most 8 nodes
-  const double *lob = gkyl_gauss_lobatto_ordinates[nl];
+  int ndim = dgg->range.ndim;
+  int ncurl = inp->ncurl > 0 ? inp->ncurl : inp->nquad + 1;
+  assert(ncurl <= 8); // the Gauss-Lobatto tables hold at most 8 nodes
+  const double *curl_ords = gkyl_gauss_lobatto_ordinates[ncurl];
+
+  struct gkyl_range corner_range, curl_range;
+  dg_geom_tensor_range_init(&corner_range, ndim, 2);
+  dg_geom_tensor_range_init(&curl_range, 3, ncurl);
 
   // vertex data on the vertices of the range
   int vlo[GKYL_MAX_CDIM], vup[GKYL_MAX_CDIM];
@@ -304,7 +397,7 @@ dg_geom_populate(struct gkyl_dg_geom *dgg, const struct gkyl_dg_geom_inp *inp)
   }
   struct gkyl_range vrange;
   gkyl_range_init(&vrange, ndim, vlo, vup);
-  struct gkyl_array *vdata = gkyl_array_new(GKYL_DOUBLE, ndim * nder, vrange.volume);
+  struct gkyl_array *vdata = gkyl_array_new(GKYL_DOUBLE, ndim * corner_range.volume, vrange.volume);
 
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &vrange);
@@ -312,19 +405,19 @@ dg_geom_populate(struct gkyl_dg_geom *dgg, const struct gkyl_dg_geom_inp *inp)
     double xv[GKYL_MAX_CDIM];
     gkyl_rect_grid_ll_node(grid, iter.idx, xv);
     dg_geom_vertex_data(
-      ndim, dx, inp->mapc2p, inp->ctx, xv,
+      ndim, dx, inp->mapc2p, inp->ctx, &corner_range, xv,
       gkyl_array_fetch(vdata, gkyl_range_idx(&vrange, iter.idx))
     );
   }
 
-  double cvd[8 * 3 * 8];
-  double *G = gkyl_malloc(sizeof(double[9]) * nl * nl * nl);
+  double cvd[8 * 3 * 8]; // 2^3 vertices, 3 components, 2^3 derivative orders
+  double *curl_pot = gkyl_malloc(sizeof(double[9]) * curl_range.volume);
 
   gkyl_range_iter_init(&iter, &dgg->range);
   while (gkyl_range_iter_next(&iter)) {
-    dg_geom_cell_data(ndim, dx, &vrange, vdata, iter.idx, cvd);
+    dg_geom_cell_data(ndim, dx, &corner_range, &vrange, vdata, iter.idx, cvd);
     if (ndim == 3) {
-      dg_geom_curl_potential(nl, lob, dx, cvd, G);
+      dg_geom_curl_potential(&corner_range, &curl_range, curl_ords, dx, cvd, curl_pot);
     }
     long loc = gkyl_range_idx(&dgg->range, iter.idx);
 
@@ -333,45 +426,33 @@ dg_geom_populate(struct gkyl_dg_geom *dgg, const struct gkyl_dg_geom_inp *inp)
       const double *eta = &dgg->vol_ords[ndim * q];
 
       struct gkyl_vec3 tang[3];
-      dg_geom_tangents(ndim, dx, cvd, eta, &vg[q].x, tang);
+      dg_geom_tangents(ndim, dx, &corner_range, cvd, eta, &vg[q].x, tang);
       double Jc = gkyl_vec3_triple(tang[0], tang[1], tang[2]);
       for (int i = 0; i < 3; ++i) {
+        struct gkyl_vec3 jac_dual =
+          dg_geom_metric(ndim, &curl_range, curl_ords, dx, curl_pot, tang, eta, i);
         vg[q].tang[i] = tang[i];
-        vg[q].dual[i] =
-          gkyl_vec3_scale(1.0 / Jc, dg_geom_metric(ndim, nl, lob, dx, G, tang, eta, i));
+        vg[q].dual[i] = gkyl_vec3_scale(1.0 / Jc, jac_dual);
       }
       vg[q].Jc = Jc;
     }
 
     for (int d = 0; d < ndim; ++d) {
-      // tangent along which tau1 lies, as in the wave geometry
-      int t = ndim == 2 ? 1 - d : (d + 1) % 3;
       struct gkyl_dg_surf_geom *sg = gkyl_array_fetch(dgg->surf_geom[d], loc);
       for (long q = 0; q < dgg->surf_quad_range.volume; ++q) {
-        // the lower face, with the surface ordinates in the other directions in order
         double eta[GKYL_MAX_CDIM];
-        for (int k = 0, count = 0; k < ndim; ++k) {
-          eta[k] = k == d ? -1.0 : dgg->surf_ords[(ndim - 1) * q + count];
-          count += k == d ? 0 : 1;
-        }
+        dg_geom_surf_eta(dgg, d, q, eta);
 
         struct gkyl_vec3 tang[3];
-        dg_geom_tangents(ndim, dx, cvd, eta, &sg[q].x, tang);
-        struct gkyl_vec3 Ja = dg_geom_metric(ndim, nl, lob, dx, G, tang, eta, d);
-        double area = gkyl_vec3_len(Ja);
-        struct gkyl_vec3 norm = gkyl_vec3_scale(1.0 / area, Ja);
-        struct gkyl_vec3 tau1 =
-          gkyl_vec3_norm(gkyl_vec3_sub(tang[t], gkyl_vec3_scale(gkyl_vec3_dot(tang[t], norm), norm))
-          );
-        sg[q].area_elem = area;
-        sg[q].norm = norm;
-        sg[q].tau1 = tau1;
-        sg[q].tau2 = gkyl_vec3_cross(norm, tau1);
+        dg_geom_tangents(ndim, dx, &corner_range, cvd, eta, &sg[q].x, tang);
+        struct gkyl_vec3 jac_dual =
+          dg_geom_metric(ndim, &curl_range, curl_ords, dx, curl_pot, tang, eta, d);
+        dg_geom_face_frame(jac_dual, tang[dg_geom_tau1_dir[ndim - 1][d]], &sg[q]);
       }
     }
   }
 
-  gkyl_free(G);
+  gkyl_free(curl_pot);
   gkyl_array_release(vdata);
 }
 
@@ -419,7 +500,7 @@ gkyl_dg_geom_new(const struct gkyl_dg_geom_inp *inp)
 
   dgg->flags = 0;
   GKYL_CLEAR_CU_ALLOC(dgg->flags);
-  dgg->ref_count = gkyl_ref_count_init(dg_geom_free);
+  dgg->ref_count = gkyl_ref_count_init(gkyl_dg_geom_free);
   dgg->on_dev = dgg; // CPU eqn obj points to itself
 
   return dgg;
