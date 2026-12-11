@@ -188,15 +188,16 @@ dg_geom_cubic_eval(int ndim, const double *cvd, const double *eta, double x[3], 
   }
 }
 
-// Tangent vectors e_k = d x / d xi_k (computational coordinates xi) at eta: from the cubic for
-// k < ndim, the unit vector of direction k otherwise.
+// Position x of the cubic at eta and its tangent vectors e_k = d x / d xi_k (computational
+// coordinates xi): from the cubic for k < ndim, the unit vector of direction k otherwise.
 static void
 dg_geom_tangents(
-  int ndim, const double *dx, const double *cvd, const double *eta, struct gkyl_vec3 tang[3]
+  int ndim, const double *dx, const double *cvd, const double *eta, struct gkyl_vec3 *x,
+  struct gkyl_vec3 tang[3]
 )
 {
-  double x[3], dxde[3][3];
-  dg_geom_cubic_eval(ndim, cvd, eta, x, dxde);
+  double dxde[3][3];
+  dg_geom_cubic_eval(ndim, cvd, eta, x->x, dxde);
   for (int k = 0; k < 3; ++k) {
     for (int c = 0; c < 3; ++c) {
       tang[k].x[c] = k < ndim ? 2.0 / dx[k] * dxde[k][c] : (c == k ? 1.0 : 0.0);
@@ -331,7 +332,7 @@ dg_geom_populate(struct gkyl_dg_geom *dgg, const struct gkyl_dg_geom_inp *inp)
       const double *eta = &dgg->vol_ords[ndim * q];
 
       struct gkyl_vec3 tang[3];
-      dg_geom_tangents(ndim, dx, cvd, eta, tang);
+      dg_geom_tangents(ndim, dx, cvd, eta, &vg[q].x, tang);
       double Jc = gkyl_vec3_triple(tang[0], tang[1], tang[2]);
       for (int i = 0; i < 3; ++i) {
         vg[q].tang[i] = tang[i];
@@ -354,7 +355,7 @@ dg_geom_populate(struct gkyl_dg_geom *dgg, const struct gkyl_dg_geom_inp *inp)
         }
 
         struct gkyl_vec3 tang[3];
-        dg_geom_tangents(ndim, dx, cvd, eta, tang);
+        dg_geom_tangents(ndim, dx, cvd, eta, &sg[q].x, tang);
         struct gkyl_vec3 Ja = dg_geom_metric(ndim, nl, lob, dx, G, tang, eta, d);
         double area = gkyl_vec3_len(Ja);
         struct gkyl_vec3 norm = gkyl_vec3_scale(1.0 / area, Ja);

@@ -13,8 +13,24 @@ dg_metric_records_free(const struct gkyl_ref_count *ref)
   struct gkyl_dg_metric_records *rec = container_of(ref, struct gkyl_dg_metric_records, ref_count);
   gkyl_array_release(rec->face);
   gkyl_array_release(rec->vol);
+  gkyl_array_release(rec->face_map);
+  gkyl_array_release(rec->vol_map);
   gkyl_free(rec);
 }
+
+// Metric of the Minkowski spacetime in the Cartesian chart.
+static const struct gkyl_gr_node_metric dg_metric_records_flat = {
+  .lapse = 1.0,
+  .metric = {1.0, 0.0, 0.0, 1.0, 0.0, 1.0},
+  .metric_inv = {1.0, 0.0, 0.0, 1.0, 0.0, 1.0},
+  .sqrt_det = 1.0,
+};
+
+// Terms of the map at a volume node of a grid without a map.
+static const struct gkyl_dg_map_vol dg_metric_records_unmapped_vol = {
+  .jac_dual = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}},
+  .rjac = 1.0,
+};
 
 // Host array of the values at the surface nodes of the faces of direction dir.
 static const struct gkyl_array *
@@ -44,6 +60,167 @@ dg_metric_records_metric_point(
   }
 }
 
+// Frame of a surface node of a mapped grid: that of the metric of the spacetime at the position of
+// the node and the triple of the geometry (the triple itself, with lapse and lenr 1 and no shift,
+// without a spacetime), with lenr and shift times the area element.
+static void
+dg_metric_records_mapped_face(
+  const struct gkyl_gr_spacetime *spacetime, const struct gkyl_dg_surf_geom *sg,
+  struct gkyl_gr_face_frame *frame
+)
+{
+  if (spacetime) {
+    struct gkyl_gr_metric_point mp;
+    gkyl_gr_spacetime_metric_point(spacetime, 0.0, sg->x.x[0], sg->x.x[1], sg->x.x[2], &mp);
+    gkyl_gr_metric_point_face_frame(&mp, sg->norm.x, sg->tau1.x, sg->tau2.x, frame);
+  } else {
+    *frame = (struct gkyl_gr_face_frame){.lapse = 1.0, .lenr = 1.0};
+    for (int i = 0; i < 3; ++i) {
+      frame->norm[i] = sg->norm.x[i];
+      frame->tau1[i] = sg->tau1.x[i];
+      frame->tau2[i] = sg->tau2.x[i];
+    }
+  }
+  frame->lenr *= sg->area_elem;
+  for (int i = 0; i < 3; ++i) {
+    frame->shift[i] *= sg->area_elem;
+  }
+}
+
+// Metric of a volume node of a mapped grid: that of the spacetime at the position of the node, or
+// that of the Minkowski spacetime in the Cartesian chart without a spacetime.
+static void
+dg_metric_records_mapped_metric(
+  const struct gkyl_gr_spacetime *spacetime, const struct gkyl_dg_vol_geom *vg,
+  struct gkyl_gr_node_metric *metric
+)
+{
+  if (!spacetime) {
+    *metric = dg_metric_records_flat;
+    return;
+  }
+  const int comp[6][2] = {{0, 0}, {0, 1}, {0, 2}, {1, 1}, {1, 2}, {2, 2}};
+  struct gkyl_gr_metric_point mp;
+  gkyl_gr_spacetime_metric_point(spacetime, 0.0, vg->x.x[0], vg->x.x[1], vg->x.x[2], &mp);
+  double inv[3][3];
+  double det = gkyl_gr_metric_point_inv(&mp, inv);
+  metric->lapse = mp.lapse;
+  for (int i = 0; i < 3; ++i) {
+    metric->shift[i] = mp.shift[i];
+  }
+  for (int c = 0; c < 6; ++c) {
+    metric->metric[c] = mp.metric[comp[c][0]][comp[c][1]];
+    metric->metric_inv[c] = inv[comp[c][0]][comp[c][1]];
+  }
+  metric->sqrt_det = sqrt(det);
+}
+
+static double
+dg_metric_records_dot(int n, const double *a, const double *b)
+{
+  double sum = 0.0;
+  for (int k = 0; k < n; ++k) {
+    sum += a[k] * b[k];
+  }
+  return sum;
+}
+
+// Records of a mapped grid from its geometry and the spacetime, in every cell of range.
+static void
+dg_metric_records_mapped(
+  const struct gkyl_dg_metric_records_inp *inp, const struct gkyl_range *range, int nsn, int nvn,
+  struct gkyl_array *face, struct gkyl_array *vol, struct gkyl_array *face_map,
+  struct gkyl_array *vol_map
+)
+{
+  const struct gkyl_dg_geom *dgg = inp->dg_geom;
+  const struct gkyl_basis *basis = inp->conf_basis;
+  int cdim = basis->ndim, nb = basis->num_basis;
+  assert(dgg->range.ndim == cdim);
+  assert(dgg->vol_quad_range.volume == nvn && dgg->surf_quad_range.volume == nsn);
+  for (int d = 0; d < cdim; ++d) {
+    assert(dgg->range.lower[d] <= range->lower[d] && dgg->range.upper[d] >= range->upper[d]);
+  }
+
+  // Basis functions at the volume nodes, and at the surface nodes of the lower (side 0) and upper
+  // (side 1) faces of each direction.
+  double *phi_vol = gkyl_malloc(sizeof(double[nvn * nb]));
+  for (int n = 0; n < nvn; ++n) {
+    basis->eval(&dgg->vol_ords[cdim * n], &phi_vol[n * nb]);
+  }
+  double *phi_surf = gkyl_malloc(sizeof(double[cdim * 2 * nsn * nb]));
+  for (int d = 0; d < cdim; ++d) {
+    for (int side = 0; side < 2; ++side) {
+      for (int s = 0; s < nsn; ++s) {
+        double eta[GKYL_MAX_CDIM];
+        for (int k = 0, count = 0; k < cdim; ++k) {
+          eta[k] = k == d ? 2.0 * side - 1.0 : dgg->surf_ords[(cdim - 1) * s + count];
+          count += k == d ? 0 : 1;
+        }
+        basis->eval(eta, &phi_surf[((d * 2 + side) * nsn + s) * nb]);
+      }
+    }
+  }
+
+  // Projection of the Jacobian on the basis in every cell.
+  struct gkyl_array *jac = gkyl_array_new(GKYL_DOUBLE, nb, range->volume);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
+    double *jac_c = gkyl_array_fetch(jac, gkyl_range_idx(range, iter.idx));
+    for (int k = 0; k < nb; ++k) {
+      jac_c[k] = 0.0;
+      for (int n = 0; n < nvn; ++n) {
+        jac_c[k] += dgg->vol_weights[n] * vg[n].Jc * phi_vol[n * nb + k];
+      }
+    }
+  }
+
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(range, iter.idx);
+    const double *jac_c = gkyl_array_cfetch(jac, loc);
+
+    struct gkyl_gr_face_frame *frame = gkyl_array_fetch(face, loc);
+    struct gkyl_dg_map_face *fmap = gkyl_array_fetch(face_map, loc);
+    for (int d = 0; d < cdim; ++d) {
+      const struct gkyl_dg_surf_geom *sg = gkyl_dg_geom_get_surf(dgg, d, iter.idx);
+      int idx_l[GKYL_MAX_CDIM];
+      gkyl_copy_int_arr(cdim, iter.idx, idx_l);
+      idx_l[d] -= 1;
+      bool has_lower = gkyl_range_contains_idx(range, idx_l);
+      const double *jac_l = has_lower ? gkyl_array_cfetch(jac, gkyl_range_idx(range, idx_l)) : 0;
+      for (int s = 0; s < nsn; ++s) {
+        dg_metric_records_mapped_face(inp->spacetime, &sg[s], &frame[d * nsn + s]);
+        const double *phi_lo = &phi_surf[((d * 2 + 0) * nsn + s) * nb];
+        const double *phi_up = &phi_surf[((d * 2 + 1) * nsn + s) * nb];
+        double rjac = 1.0 / dg_metric_records_dot(nb, jac_c, phi_lo);
+        fmap[d * nsn + s].rjac[1] = rjac;
+        fmap[d * nsn + s].rjac[0] = has_lower ? 1.0 / dg_metric_records_dot(nb, jac_l, phi_up) :
+                                                rjac;
+      }
+    }
+
+    const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
+    struct gkyl_gr_node_metric *metric = gkyl_array_fetch(vol, loc);
+    struct gkyl_dg_map_vol *vmap = gkyl_array_fetch(vol_map, loc);
+    for (int n = 0; n < nvn; ++n) {
+      dg_metric_records_mapped_metric(inp->spacetime, &vg[n], &metric[n]);
+      for (int a = 0; a < 3; ++a) {
+        for (int i = 0; i < 3; ++i) {
+          vmap[n].jac_dual[a][i] = vg[n].Jc * vg[n].dual[a].x[i];
+        }
+      }
+      vmap[n].rjac = 1.0 / dg_metric_records_dot(nb, jac_c, &phi_vol[n * nb]);
+    }
+  }
+
+  gkyl_array_release(jac);
+  gkyl_free(phi_surf);
+  gkyl_free(phi_vol);
+}
+
 // The records array: the host array, or on the GPU a device copy of it (the host array is then
 // released).
 static struct gkyl_array *
@@ -58,36 +235,32 @@ dg_metric_records_to_dev(struct gkyl_array *arr_ho, bool use_gpu)
   return arr;
 }
 
-struct gkyl_dg_metric_records *
-gkyl_dg_metric_records_new(const struct gkyl_dg_metric_records_inp *inp)
+// Records of the grid without a map: uniform, or from the node arrays of the input, in every cell
+// of range.
+static void
+dg_metric_records_unmapped(
+  const struct gkyl_dg_metric_records_inp *inp, const struct gkyl_range *range, bool is_uniform,
+  int nsn, int nvn, struct gkyl_array *face_ho, struct gkyl_array *vol_ho,
+  struct gkyl_array *face_map_ho, struct gkyl_array *vol_map_ho
+)
 {
-  struct gkyl_dg_metric_records *rec = gkyl_malloc(sizeof(*rec));
-
   int cdim = inp->conf_basis->ndim;
-  int poly_order = inp->conf_basis->poly_order;
-  rec->cdim = cdim;
-  rec->num_surf_nodes = (int)pow(poly_order + 1, cdim - 1);
-  rec->num_vol_nodes = (int)pow(poly_order + 1, cdim);
-
-  bool is_uniform = inp->lapse == 0;
-  assert(
-    is_uniform ? !inp->shift && !inp->h_ij && !inp->h_ij_inv && !inp->det_h :
-                 inp->shift && inp->h_ij && inp->h_ij_inv && inp->det_h
-  );
-  rec->stride = is_uniform ? 0 : 1;
-  rec->num_face_rec = is_uniform ? 1 : rec->num_surf_nodes;
-  rec->num_vol_rec = is_uniform ? 1 : rec->num_vol_nodes;
-  long num_elem = is_uniform ? 1 : inp->range->volume;
-
-  struct gkyl_array *face_ho = gkyl_array_new(
-    GKYL_USER, cdim * rec->num_face_rec * sizeof(struct gkyl_gr_face_frame), num_elem
-  );
-  struct gkyl_array *vol_ho =
-    gkyl_array_new(GKYL_USER, rec->num_vol_rec * sizeof(struct gkyl_gr_node_metric), num_elem);
+  // Unit reciprocals of the Jacobian, and J e^a_i the identity.
+  int num_face_rec = is_uniform ? 1 : nsn, num_vol_rec = is_uniform ? 1 : nvn;
+  for (long e = 0; e < face_map_ho->size; ++e) {
+    struct gkyl_dg_map_face *fmap = gkyl_array_fetch(face_map_ho, e);
+    for (int r = 0; r < cdim * num_face_rec; ++r) {
+      fmap[r] = (struct gkyl_dg_map_face){.rjac = {1.0, 1.0}};
+    }
+    struct gkyl_dg_map_vol *vmap = gkyl_array_fetch(vol_map_ho, e);
+    for (int r = 0; r < num_vol_rec; ++r) {
+      vmap[r] = dg_metric_records_unmapped_vol;
+    }
+  }
 
   // Triples of the faces in the Cartesian chart, as the finite-volume solvers build them.
-  struct gkyl_range range = *inp->range;
-  struct gkyl_wave_geom *wg = gkyl_wave_geom_new(inp->grid, &range, 0, 0, false);
+  struct gkyl_range wg_range = *range;
+  struct gkyl_wave_geom *wg = gkyl_wave_geom_new(inp->grid, &wg_range, 0, 0, false);
 
   if (is_uniform) {
     // Minkowski spacetime in the Cartesian chart: the triple of each direction, with lenr 1 and
@@ -97,7 +270,7 @@ gkyl_dg_metric_records_new(const struct gkyl_dg_metric_records_inp *inp)
     for (int i = 0; i < 3; ++i) {
       mp.metric[i][i] = 1.0;
     }
-    const struct gkyl_wave_cell_geom *flat = gkyl_wave_geom_get(wg, range.lower);
+    const struct gkyl_wave_cell_geom *flat = gkyl_wave_geom_get(wg, range->lower);
     struct gkyl_gr_face_frame *frame = gkyl_array_fetch(face_ho, 0);
     for (int dir = 0; dir < cdim; ++dir) {
       gkyl_gr_metric_point_face_frame(
@@ -105,18 +278,12 @@ gkyl_dg_metric_records_new(const struct gkyl_dg_metric_records_inp *inp)
       );
     }
     struct gkyl_gr_node_metric *metric = gkyl_array_fetch(vol_ho, 0);
-    *metric = (struct gkyl_gr_node_metric){
-      .lapse = 1.0,
-      .metric = {1.0, 0.0, 0.0, 1.0, 0.0, 1.0},
-      .metric_inv = {1.0, 0.0, 0.0, 1.0, 0.0, 1.0},
-      .sqrt_det = 1.0,
-    };
+    *metric = dg_metric_records_flat;
   } else {
-    int nsn = rec->num_surf_nodes, nvn = rec->num_vol_nodes;
     struct gkyl_range_iter iter;
-    gkyl_range_iter_init(&iter, &range);
+    gkyl_range_iter_init(&iter, range);
     while (gkyl_range_iter_next(&iter)) {
-      long loc = gkyl_range_idx(&range, iter.idx);
+      long loc = gkyl_range_idx(range, iter.idx);
       const struct gkyl_wave_cell_geom *flat = gkyl_wave_geom_get(wg, iter.idx);
 
       struct gkyl_gr_face_frame *frame = gkyl_array_fetch(face_ho, loc);
@@ -155,9 +322,59 @@ gkyl_dg_metric_records_new(const struct gkyl_dg_metric_records_inp *inp)
     }
   }
   gkyl_wave_geom_release(wg);
+}
+
+struct gkyl_dg_metric_records *
+gkyl_dg_metric_records_new(const struct gkyl_dg_metric_records_inp *inp)
+{
+  struct gkyl_dg_metric_records *rec = gkyl_malloc(sizeof(*rec));
+
+  int cdim = inp->conf_basis->ndim;
+  int poly_order = inp->conf_basis->poly_order;
+  rec->cdim = cdim;
+  rec->num_surf_nodes = (int)pow(poly_order + 1, cdim - 1);
+  rec->num_vol_nodes = (int)pow(poly_order + 1, cdim);
+
+  bool is_mapped = inp->dg_geom != 0;
+  bool has_nodes = inp->lapse != 0;
+  assert(
+    has_nodes ? inp->shift && inp->h_ij && inp->h_ij_inv && inp->det_h :
+                !inp->shift && !inp->h_ij && !inp->h_ij_inv && !inp->det_h
+  );
+  assert(!(is_mapped && has_nodes));
+  assert(is_mapped || !inp->spacetime);
+  bool is_uniform = !is_mapped && !has_nodes;
+  rec->stride = is_uniform ? 0 : 1;
+  rec->num_face_rec = is_uniform ? 1 : rec->num_surf_nodes;
+  rec->num_vol_rec = is_uniform ? 1 : rec->num_vol_nodes;
+  long num_elem = is_uniform ? 1 : inp->range->volume;
+
+  struct gkyl_array *face_ho = gkyl_array_new(
+    GKYL_USER, cdim * rec->num_face_rec * sizeof(struct gkyl_gr_face_frame), num_elem
+  );
+  struct gkyl_array *vol_ho =
+    gkyl_array_new(GKYL_USER, rec->num_vol_rec * sizeof(struct gkyl_gr_node_metric), num_elem);
+  struct gkyl_array *face_map_ho =
+    gkyl_array_new(GKYL_USER, cdim * rec->num_face_rec * sizeof(struct gkyl_dg_map_face), num_elem);
+  struct gkyl_array *vol_map_ho =
+    gkyl_array_new(GKYL_USER, rec->num_vol_rec * sizeof(struct gkyl_dg_map_vol), num_elem);
+
+  if (is_mapped) {
+    dg_metric_records_mapped(
+      inp, inp->range, rec->num_surf_nodes, rec->num_vol_nodes, face_ho, vol_ho, face_map_ho,
+      vol_map_ho
+    );
+  } else {
+    dg_metric_records_unmapped(
+      inp, inp->range, is_uniform, rec->num_surf_nodes, rec->num_vol_nodes, face_ho, vol_ho,
+      face_map_ho, vol_map_ho
+    );
+  }
 
   rec->face = dg_metric_records_to_dev(face_ho, inp->use_gpu);
   rec->vol = dg_metric_records_to_dev(vol_ho, inp->use_gpu);
+  rec->face_map = dg_metric_records_to_dev(face_map_ho, inp->use_gpu);
+  rec->vol_map = dg_metric_records_to_dev(vol_map_ho, inp->use_gpu);
   rec->ref_count = gkyl_ref_count_init(dg_metric_records_free);
   return rec;
 }

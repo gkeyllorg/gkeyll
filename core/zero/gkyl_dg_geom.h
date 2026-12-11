@@ -9,6 +9,7 @@
 
 // Geometry information for lower surfaces (left, bottom, front) for a cell
 struct gkyl_dg_surf_geom {
+  struct gkyl_vec3 x; // position of the node: the cubic map at the node (components beyond ndim 0)
   double area_elem; // area element: Jc*norm(e^d), where e^d is dual normal
   struct gkyl_vec3 norm; // norm is the normal to face perp to direction 'd'
   // tau1 X tau2 = norm are tangents to face perp to direction 'd'
@@ -17,6 +18,7 @@ struct gkyl_dg_surf_geom {
 
 // Geometry information for a single cell
 struct gkyl_dg_vol_geom {
+  struct gkyl_vec3 x; // position of the node: the cubic map at the node (components beyond ndim 0)
   struct gkyl_vec3 tang[3]; // tangent vectors, e_i
   struct gkyl_vec3 dual[3]; // dual vectors, e^i
   double Jc; // Jacobian = e_1*(e_2 X e_3)  = 1/e^1*(e^2 X e^3)
@@ -63,7 +65,8 @@ struct gkyl_dg_geom_inp {
  * faces. The map is represented in each cell by the C^1 tensor-product cubic Hermite interpolant
  * of vertex data: the first ndim components of mapc2p at the vertices and its first and mixed
  * derivatives, from fourth-order central differences with step 0.1 dx. mapc2p is evaluated up to
- * 0.2 dx beyond the vertices of the range. In 1D and 2D, J e^i is the cross product of the
+ * 0.2 dx beyond the vertices of the range. The position x of a node is the cubic at the node,
+ * and its tangents the derivatives of the cubic. In 1D and 2D, J e^i is the cross product of the
  * cubic's tangents; in 3D, it is the conservative curl form of Kopriva (2006), interpolated on
  * nquad + 1 Gauss-Lobatto nodes. The face normal is J e^d / |J e^d|, its area element |J e^d|;
  * tau1 is the tangent e_1 in 1D, e_(1-d) in 2D and e_((d+1)%3) in 3D, projected on the face and

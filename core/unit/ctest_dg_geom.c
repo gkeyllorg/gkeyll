@@ -153,16 +153,18 @@ exact_geom(int ndim, double tang[3][3], double *J, double Ja[3][3])
   }
 }
 
-// Largest errors over the local cells against exact tangents: tangents, J (relative), duals and
-// normals, all relative to the largest tangent.
+// Largest errors over the local cells against the exact map and tangents: tangents, J
+// (relative), duals, normals (all relative to the largest tangent) and positions of the volume
+// and surface nodes.
 static void
 geom_errors(
   const struct gkyl_dg_geom *dgg, const struct gkyl_rect_grid *grid, const struct gkyl_range *local,
-  void (*tangf)(const double *, double[3][3]), double err[4]
+  void (*map)(double, const double *, double *, void *),
+  void (*tangf)(const double *, double[3][3]), double err[5]
 )
 {
   int ndim = grid->ndim;
-  for (int k = 0; k < 4; ++k) {
+  for (int k = 0; k < 5; ++k) {
     err[k] = 0.0;
   }
   struct gkyl_range_iter iter;
@@ -170,8 +172,10 @@ geom_errors(
   while (gkyl_range_iter_next(&iter)) {
     const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
     for (long q = 0; q < dgg->vol_quad_range.volume; ++q) {
-      double xc[3], tang[3][3], J, Ja[3][3];
+      double xc[3], xp[3] = {0.0, 0.0, 0.0}, tang[3][3], J, Ja[3][3];
       comp_coords(grid, iter.idx, &dgg->vol_ords[ndim * q], xc);
+      map(0.0, xc, xp, 0);
+      err[4] = fmax(err[4], vec_err(vg[q].x, xp));
       tangf(xc, tang);
       exact_geom(ndim, tang, &J, Ja);
       double tmax = 0.0;
@@ -190,9 +194,11 @@ geom_errors(
     for (int d = 0; d < ndim; ++d) {
       const struct gkyl_dg_surf_geom *sg = gkyl_dg_geom_get_surf(dgg, d, iter.idx);
       for (long q = 0; q < dgg->surf_quad_range.volume; ++q) {
-        double eta[3], xc[3], tang[3][3], J, Ja[3][3];
+        double eta[3], xc[3], xp[3] = {0.0, 0.0, 0.0}, tang[3][3], J, Ja[3][3];
         surf_eta(dgg, ndim, d, q, eta);
         comp_coords(grid, iter.idx, eta, xc);
+        map(0.0, xc, xp, 0);
+        err[4] = fmax(err[4], vec_err(sg[q].x, xp));
         tangf(xc, tang);
         exact_geom(ndim, tang, &J, Ja);
         double len = sqrt(Ja[d][0] * Ja[d][0] + Ja[d][1] * Ja[d][1] + Ja[d][2] * Ja[d][2]);
@@ -315,6 +321,9 @@ check_identity(int ndim, int nquad)
   while (gkyl_range_iter_next(&iter)) {
     const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
     for (long q = 0; q < dgg->vol_quad_range.volume; ++q) {
+      double xc[3] = {0.0, 0.0, 0.0};
+      comp_coords(&grid, iter.idx, &dgg->vol_ords[ndim * q], xc);
+      err = fmax(err, vec_err(vg[q].x, xc));
       err = fmax(err, fabs(vg[q].Jc - 1.0));
       for (int k = 0; k < 3; ++k) {
         double ek[3] = {k == 0, k == 1, k == 2};
@@ -330,6 +339,10 @@ check_identity(int ndim, int nquad)
         gkyl_vec3_cross(gkyl_vec3_new(ed[0], ed[1], ed[2]), gkyl_vec3_new(et[0], et[1], et[2]));
       const struct gkyl_dg_surf_geom *sg = gkyl_dg_geom_get_surf(dgg, d, iter.idx);
       for (long q = 0; q < dgg->surf_quad_range.volume; ++q) {
+        double eta[3], xc[3] = {0.0, 0.0, 0.0};
+        surf_eta(dgg, ndim, d, q, eta);
+        comp_coords(&grid, iter.idx, eta, xc);
+        err = fmax(err, vec_err(sg[q].x, xc));
         err = fmax(err, fabs(sg[q].area_elem - 1.0));
         err = fmax(err, vec_err(sg[q].norm, ed));
         err = fmax(err, vec_err(sg[q].tau1, et));
@@ -377,6 +390,10 @@ check_affine(int ndim, int nquad)
   while (gkyl_range_iter_next(&iter)) {
     const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
     for (long q = 0; q < dgg->vol_quad_range.volume; ++q) {
+      double xc[3], xp[3] = {0.0, 0.0, 0.0};
+      comp_coords(&grid, iter.idx, &dgg->vol_ords[ndim * q], xc);
+      affine_map(0.0, xc, xp, &ndim);
+      err = fmax(err, vec_err(vg[q].x, xp));
       err = fmax(err, fabs(vg[q].Jc - J));
       for (int k = 0; k < 3; ++k) {
         double dual[3] = {Ja[k][0] / J, Ja[k][1] / J, Ja[k][2] / J};
@@ -389,6 +406,11 @@ check_affine(int ndim, int nquad)
       double norm[3] = {Ja[d][0] / len, Ja[d][1] / len, Ja[d][2] / len};
       const struct gkyl_dg_surf_geom *sg = gkyl_dg_geom_get_surf(dgg, d, iter.idx);
       for (long q = 0; q < dgg->surf_quad_range.volume; ++q) {
+        double eta[3], xc[3], xp[3] = {0.0, 0.0, 0.0};
+        surf_eta(dgg, ndim, d, q, eta);
+        comp_coords(&grid, iter.idx, eta, xc);
+        affine_map(0.0, xc, xp, &ndim);
+        err = fmax(err, vec_err(sg[q].x, xp));
         err = fmax(err, fabs(sg[q].area_elem - len));
         err = fmax(err, vec_err(sg[q].norm, norm));
         // (norm, tau1, tau2) is a right-handed orthonormal frame
@@ -490,21 +512,21 @@ static void
 check_convergence(
   int ndim, const double *lower, const double *upper, int nquad,
   void (*map)(double, const double *, double *, void *),
-  void (*tangf)(const double *, double[3][3]), const double order_min[4], const char *name
+  void (*tangf)(const double *, double[3][3]), const double order_min[5], const char *name
 )
 {
-  double err[2][4];
+  double err[2][5];
   for (int r = 0; r < 2; ++r) {
     int cells[3] = {4 << r, 4 << r, 4 << r};
     struct gkyl_rect_grid grid;
     struct gkyl_range local, local_ext;
     struct gkyl_dg_geom *dgg =
       mk_geom(ndim, lower, upper, cells, nquad, map, 0, &grid, &local, &local_ext);
-    geom_errors(dgg, &grid, &local, tangf, err[r]);
+    geom_errors(dgg, &grid, &local, map, tangf, err[r]);
     gkyl_dg_geom_release(dgg);
   }
-  const char *qname[4] = {"tangents", "J", "duals", "normals"};
-  for (int k = 0; k < 4; ++k) {
+  const char *qname[5] = {"tangents", "J", "duals", "normals", "positions"};
+  for (int k = 0; k < 5; ++k) {
     double order = log2(err[0][k] / err[1][k]);
     TEST_CHECK(order > order_min[k]);
     TEST_MSG(
@@ -519,11 +541,11 @@ test_dg_geom_convergence(void)
 {
   check_convergence(
     2, (double[]){0.5, 0.0}, (double[]){1.5, 0.5 * M_PI}, 3, polar_map, polar_tang,
-    (double[]){2.8, 3.8, 2.8, 2.8}, "polar"
+    (double[]){2.8, 3.8, 2.8, 2.8, 3.8}, "polar"
   );
   check_convergence(
     3, (double[]){1.0, 0.6, 0.0}, (double[]){2.0, 1.4, 1.2}, 3, sphere_map, sphere_tang,
-    (double[]){2.8, 3.8, 2.8, 2.8}, "spherical shell"
+    (double[]){2.8, 3.8, 2.8, 2.8, 3.8}, "spherical shell"
   );
 }
 
