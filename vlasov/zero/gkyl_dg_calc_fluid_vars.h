@@ -70,20 +70,6 @@ void gkyl_dg_calc_fluid_vars_advance(
 );
 
 /**
- * Compute kinetic energy from fluid variables in the volume 
- *
- * @param up Updater for computing fluid variables 
- * @param conf_range Configuration space range
- * @param fluid      Input array of fluid variables [rho, rho ux, rho uy, rho uz, ...]
- * @param u          Input array of volume expansion of flow velocity [ux, uy, uz]
- * @param ke         Output array of volume expansion of kinetic energy
- */
-void gkyl_dg_calc_fluid_vars_ke(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
-  const struct gkyl_array *fluid, const struct gkyl_array *u, struct gkyl_array *ke
-);
-
-/**
  * Limit slopes for fluid variables
  *
  * @param up         Updater for computing fluid variables 
@@ -98,7 +84,6 @@ void gkyl_dg_calc_fluid_vars_limiter(
  * Compute integrated fluid variables (rho, rhoux, rhouy, rhouz, rhou^2, ...).
  * For isothermal Euler, integrated internal energy is just weighted integrated density (vt^2 rho)
  * For Euler, computes integrated internal energy p (without the 1/(gas_gamma - 1) factor) 
- * For 10 moment, computes integrated internal energy from sum over directions (Pxx + Pyy + Pzz)
  * Note: post-processing requires the addition of the needed factors (such as 1/2 in rhou^2)
  *
  * @param up Updater for computing fluid variables 
@@ -187,11 +172,6 @@ void gkyl_dg_calc_fluid_vars_release(struct gkyl_dg_calc_fluid_vars *up);
 void gkyl_dg_calc_fluid_vars_advance_cu(
   struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *fluid, struct gkyl_array *u, struct gkyl_array *p
-);
-
-void gkyl_dg_calc_fluid_vars_ke_cu(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
-  const struct gkyl_array *fluid, const struct gkyl_array *u, struct gkyl_array *ke
 );
 
 void gkyl_dg_calc_fluid_vars_limiter_cu(

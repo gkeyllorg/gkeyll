@@ -86,8 +86,9 @@ struct vm_geom {
   // Geometry of the GR Euler fluid species, from the spacetime (gkyl_dg_gr_fluid_geom): the
   // metric, its gradient and an orthonormal frame at the interior Gauss-Legendre nodes of each
   // cell, the frames of the surface Gauss-Legendre nodes of its lower faces, and the frames of
-  // its center, one per direction.
+  // its center, one per direction (NULL unless a GR fluid species uses the slope limiter).
   bool has_gr_fluids; // Whether a fluid species solves the GR Euler equations.
+  bool has_gr_fluid_limiter; // Whether a GR Euler fluid species uses the slope limiter.
   struct gkyl_array *gr_node_geom;
   struct gkyl_array *gr_face_frame;
   struct gkyl_array *gr_center_frame;
@@ -241,6 +242,7 @@ struct gkyl_vlasov_app {
   void (*mapc2p)(double t, const double *xc, double *xp, void *ctx);
 
   struct gkyl_wave_geom *geom; // geometry for the species and field solvers (p=1 only)
+  struct gkyl_wave_geom *geom_ho; // host copy of geom, read by the setup on the host
 
   struct gkyl_vlasov_position_map *
     pos_map; // Configuration-space mapping object (owns all position map arrays); shared by all species.

@@ -22,7 +22,11 @@
 // Expansion to node values at the interior Gauss-Legendre nodes, or back.
 typedef void (*fluid_nodal_t)(const double *fin, double *GKYL_RESTRICT fout);
 
-typedef void (*fluid_ke_t)(const double *fluid, const double *u, double *GKYL_RESTRICT ke);
+// Pressure at the nn interior Gauss-Legendre nodes of a cell from the node values qn of the state
+// and un of the flow velocity (component by component).
+typedef void (*fluid_pressure_t)(
+  int nn, double param, const double *qn, const double *un, double *GKYL_RESTRICT pn
+);
 
 typedef void (*fluid_limiter_t)(
   double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom,
@@ -59,7 +63,7 @@ struct gkyl_dg_calc_fluid_vars {
 
   fluid_nodal_t to_nodal; // Expansion to node values.
   fluid_nodal_t to_modal; // Node values to expansion.
-  fluid_ke_t fluid_ke; // kernel for computing kinetic energy (Volume expansion)
+  fluid_pressure_t pressure; // Pressure at the nodes.
   fluid_limiter_t fluid_limiter[3]; // kernel for limiting slopes of fluid variables
   fluid_int_t fluid_int; // kernel for computing integrated fluid variables
   fluid_source_t fluid_source; // kernel for computing fluid source update
@@ -71,8 +75,8 @@ struct gkyl_dg_calc_fluid_vars {
 };
 
 // Kernel tables: polynomial order 1 only (the serendipity and tensor bases coincide), by cdim;
-// the slope limiter kernels by direction, then by cdim. The node transforms, kinetic energy and
-// integrated-variable kernels do not read the energy and serve both Euler and isothermal Euler.
+// the slope limiter kernels by direction, then by cdim. The node transforms and integrated-variable
+// kernels do not read the energy and serve both Euler and isothermal Euler.
 GKYL_CU_D static const fluid_nodal_t fluid_to_nodal_kernels[3] = {
   dg_conf_nodal_conf_to_nodal_1x_ser_p1, dg_conf_nodal_conf_to_nodal_2x_ser_p1,
   dg_conf_nodal_conf_to_nodal_3x_ser_p1
@@ -80,9 +84,6 @@ GKYL_CU_D static const fluid_nodal_t fluid_to_nodal_kernels[3] = {
 GKYL_CU_D static const fluid_nodal_t fluid_to_modal_kernels[3] = {
   dg_conf_nodal_conf_to_modal_1x_ser_p1, dg_conf_nodal_conf_to_modal_2x_ser_p1,
   dg_conf_nodal_conf_to_modal_3x_ser_p1
-};
-GKYL_CU_D static const fluid_ke_t fluid_ke_kernels[3] = {
-  fluid_vars_ke_1x_ser_p1, fluid_vars_ke_2x_ser_p1, fluid_vars_ke_3x_ser_p1
 };
 GKYL_CU_D static const fluid_int_t fluid_int_kernels[3] = {
   fluid_vars_integrated_1x_ser_p1, fluid_vars_integrated_2x_ser_p1, fluid_vars_integrated_3x_ser_p1
@@ -125,6 +126,30 @@ GKYL_CU_D static const fluid_positivity_t fluid_iso_positivity_kernels[3] = {
   fluid_vars_iso_positivity_3x_ser_p1
 };
 
+// Euler: p = (gas_gamma - 1) (E - (rho u) . u/2), with param = gas_gamma.
+GKYL_CU_DH static void
+fluid_vars_pressure_euler(
+  int nn, double param, const double *qn, const double *un, double *GKYL_RESTRICT pn
+)
+{
+  for (int n = 0; n < nn; ++n) {
+    double rhou_u =
+      qn[nn + n] * un[n] + qn[2 * nn + n] * un[nn + n] + qn[3 * nn + n] * un[2 * nn + n];
+    pn[n] = (param - 1.0) * (qn[4 * nn + n] - 0.5 * rhou_u);
+  }
+}
+
+// Isothermal Euler: p = vt^2 rho, with param = vt.
+GKYL_CU_DH static void
+fluid_vars_pressure_iso(
+  int nn, double param, const double *qn, const double *un, double *GKYL_RESTRICT pn
+)
+{
+  for (int n = 0; n < nn; ++n) {
+    pn[n] = param * param * qn[n];
+  }
+}
+
 // Set the kernels of the updater for its equation type in cdim configuration-space dimensions.
 GKYL_CU_D static void
 fluid_vars_set_kernels(struct gkyl_dg_calc_fluid_vars *up, int cdim)
@@ -132,7 +157,7 @@ fluid_vars_set_kernels(struct gkyl_dg_calc_fluid_vars *up, int cdim)
   bool is_iso = up->eqn_type == GKYL_EQN_ISO_EULER;
   up->to_nodal = fluid_to_nodal_kernels[cdim - 1];
   up->to_modal = fluid_to_modal_kernels[cdim - 1];
-  up->fluid_ke = fluid_ke_kernels[cdim - 1];
+  up->pressure = is_iso ? fluid_vars_pressure_iso : fluid_vars_pressure_euler;
   up->fluid_int = fluid_int_kernels[cdim - 1];
   up->fluid_source = is_iso ? fluid_iso_source_kernels[cdim - 1] : fluid_source_kernels[cdim - 1];
   up->fluid_em_source = is_iso ? fluid_iso_em_source_kernels[cdim - 1] :
@@ -219,17 +244,7 @@ fluid_vars_prim_cell(
       un[d * nn + n] = qn[(d + 1) * nn + n] * rho_inv;
     }
   }
-  if (up->eqn_type == GKYL_EQN_EULER) {
-    for (int n = 0; n < nn; ++n) {
-      double rhou_u =
-        qn[nn + n] * un[n] + qn[2 * nn + n] * un[nn + n] + qn[3 * nn + n] * un[2 * nn + n];
-      pn[n] = (up->param - 1.0) * (qn[4 * nn + n] - 0.5 * rhou_u);
-    }
-  } else {
-    for (int n = 0; n < nn; ++n) {
-      pn[n] = up->param * up->param * qn[n];
-    }
-  }
+  up->pressure(nn, up->param, qn, un, pn);
   for (int d = 0; d < 3; ++d) {
     up->to_modal(&un[d * nn], &u[d * nn]);
   }

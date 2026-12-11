@@ -1202,7 +1202,7 @@ test_p1_tensor_kernels(void)
       struct gkyl_dg_calc_fluid_vars *ser = ft.up;
       TEST_CHECK(ser->to_nodal && ser->to_nodal == ten->to_nodal);
       TEST_CHECK(ser->to_modal && ser->to_modal == ten->to_modal);
-      TEST_CHECK(ser->fluid_ke && ser->fluid_ke == ten->fluid_ke);
+      TEST_CHECK(ser->pressure && ser->pressure == ten->pressure);
       TEST_CHECK(ser->fluid_int && ser->fluid_int == ten->fluid_int);
       TEST_CHECK(ser->fluid_source && ser->fluid_source == ten->fluid_source);
       TEST_CHECK(ser->fluid_em_source && ser->fluid_em_source == ten->fluid_em_source);

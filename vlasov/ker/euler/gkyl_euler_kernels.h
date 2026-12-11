@@ -66,13 +66,6 @@ GKYL_CU_DH void euler_wall_fluxx_3x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, con
 GKYL_CU_DH void euler_wall_fluxy_3x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
 GKYL_CU_DH void euler_wall_fluxz_3x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
 
-// Kinetic energy, also of isothermal Euler (dg_fluid/ms-fluid-vars-ke.mac).
-GKYL_CU_DH void fluid_vars_ke_1x_ser_p1(const double *fluid, const double *u, double* GKYL_RESTRICT ke);
-
-GKYL_CU_DH void fluid_vars_ke_2x_ser_p1(const double *fluid, const double *u, double* GKYL_RESTRICT ke);
-
-GKYL_CU_DH void fluid_vars_ke_3x_ser_p1(const double *fluid, const double *u, double* GKYL_RESTRICT ke);
-
 // Integrated variables, also of isothermal Euler (dg_fluid/ms-fluid-vars-int.mac).
 GKYL_CU_DH void fluid_vars_integrated_1x_ser_p1(const double *fluid, const double* u_i, const double* p_ij, double* GKYL_RESTRICT int_fluid_vars);
 

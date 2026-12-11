@@ -1,5 +1,6 @@
 #pragma once
 
+#include <gkyl_dg_limiter_ghost.h>
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
 #include <gkyl_range.h>
@@ -119,16 +120,21 @@ void gkyl_dg_calc_gr_fluid_vars_positivity(
  * the eigenvectors times the removed amplitudes; the mixed coefficients lose the same fraction of
  * their amplitudes. The state gains sqrt(gamma) (q_lim - q - beta) at the nodes, where the constant
  * beta of each component keeps its cell average: the cell averages of the state are untouched, and
- * a cell in which no amplitude is limited keeps its coefficients exactly.
+ * a cell in which no amplitude is limited keeps its coefficients exactly. The ghost rules set the
+ * cell averages of q (not of the state) in the ghost cells of their edges, from q of the boundary
+ * cells.
  *
  * @param up Updater (created with center_frame).
- * @param conf_range Configuration-space range: every cell of it and its neighbors hold cell
- *   averages of q admissible in the frame of the cell.
+ * @param conf_range Configuration-space range: every cell of it holds a cell average of q
+ *   admissible in the frame of the cell; the limiter reads its neighbors only through differences
+ *   of cell averages.
+ * @param num_ghost Number of ghost rules.
+ * @param ghost Ghost rules of the edges of conf_range whose ghost cells do not hold neighbors.
  * @param fluid In/out state.
  */
 void gkyl_dg_calc_gr_fluid_vars_limiter(
-  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_range *conf_range,
-  struct gkyl_array *fluid
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_range *conf_range, int num_ghost,
+  struct gkyl_dg_limiter_ghost *const *ghost, struct gkyl_array *fluid
 );
 
 /**

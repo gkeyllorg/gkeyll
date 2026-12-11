@@ -314,11 +314,11 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     .c = c,
     .chi = ef,
     .gamma = mf,
-    .lapse = is_gr ? app->vm_geom->lapse : 0,
-    .shift = is_gr ? app->vm_geom->shift : 0,
-    .h_ij = is_gr ? app->vm_geom->h_ij : 0,
-    .h_ij_inv = is_gr ? app->vm_geom->h_ij_inv : 0,
-    .det_h = is_gr ? app->vm_geom->det_h : 0,
+    .lapse = is_gr ? app->vm_geom->lapse_init : 0,
+    .shift = is_gr ? app->vm_geom->shift_init : 0,
+    .h_ij = is_gr ? app->vm_geom->h_ij_init : 0,
+    .h_ij_inv = is_gr ? app->vm_geom->h_ij_inv_init : 0,
+    .det_h = is_gr ? app->vm_geom->det_h_init : 0,
     .use_gpu = app->use_gpu,
   };
   bool has_open = false, has_pole = false;
@@ -346,6 +346,10 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
         has_open = true;
       }
       if (!is_periodic && bc[e] == GKYL_FIELD_THETA_POLE && is_gr) {
+        // The reflection across the pole flips the theta components, the second ones.
+        if (d != 1) {
+          gkyl_exit("vm_field: theta-pole boundaries are on the second (theta) coordinate.");
+        }
         flux_bc = GKYL_DG_MAXWELL_FLUX_BC_THETA_POLE;
         has_pole = true;
       }
@@ -439,7 +443,9 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
       center_frame_ho = gkyl_array_new(
         GKYL_USER, app->cdim * sizeof(struct gkyl_gr_face_frame), app->local_ext.volume
       );
-      gkyl_dg_calc_em_vars_flat_center_frame(app->geom, &app->local_ext, app->cdim, center_frame_ho);
+      gkyl_dg_calc_em_vars_flat_center_frame(
+        app->geom_ho, &app->local_ext, app->cdim, center_frame_ho
+      );
     }
     if (app->use_gpu) {
       center_frame =
@@ -479,18 +485,17 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     }
     gkyl_array_release(vol_nodal_ho);
   }
-  f->calc_em_vars = gkyl_dg_calc_em_vars_inew(&(struct gkyl_dg_calc_em_vars_inp){
-    .conf_grid = &app->grid,
-    .cbasis = &app->basis,
-    .mem_range = &app->local_ext,
-    .c = c,
-    .center_frame = center_frame,
-    .vol_nodal = vol_nodal,
-    .limiter_fac = limiter_fac,
-    .is_ExB = false,
-    .use_gpu = app->use_gpu,
-  });
-  if (center_frame) {
+  f->calc_em_vars = 0;
+  if (f->limit_em) {
+    f->calc_em_vars = gkyl_dg_calc_em_vars_inew(&(struct gkyl_dg_calc_em_vars_inp){
+      .cbasis = &app->basis,
+      .mem_range = &app->local_ext,
+      .c = c,
+      .center_frame = center_frame,
+      .vol_nodal = vol_nodal,
+      .limiter_fac = limiter_fac,
+      .use_gpu = app->use_gpu,
+    });
     gkyl_array_release(center_frame);
   }
   if (vol_nodal) {
@@ -1469,7 +1474,9 @@ vm_field_release(const gkyl_vlasov_app *app, struct vm_field *f)
 
   gkyl_hyper_dg_release(f->slvr);
 
-  gkyl_dg_calc_em_vars_release(f->calc_em_vars);
+  if (f->limit_em) {
+    gkyl_dg_calc_em_vars_release(f->calc_em_vars);
+  }
 
   if (app->use_gpu) {
     gkyl_cu_free(f->omega_cfl);

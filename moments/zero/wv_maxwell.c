@@ -94,6 +94,7 @@ gkyl_wv_maxwell_inew(const struct gkyl_wv_maxwell_inp *inp)
 
   enum gkyl_maxwell_frame_rp rp_type =
     inp->rp_type == GKYL_MAXWELL_FRAME_RP_DEFAULT ? GKYL_MAXWELL_FRAME_RP_ROE : inp->rp_type;
+  assert(rp_type == GKYL_MAXWELL_FRAME_RP_ROE || rp_type == GKYL_MAXWELL_FRAME_RP_LAX);
   if (rp_type == GKYL_MAXWELL_FRAME_RP_ROE) {
     maxwell->eqn.num_waves = 6;
     maxwell->eqn.waves_func = wave;

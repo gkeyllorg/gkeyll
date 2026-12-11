@@ -9,7 +9,8 @@
 // and on the Kerr spacetime that of the special relativistic kernel applied to the components of
 // the states in the frame of the cell center, with the momentum rebuilt with the reciprocal
 // triple. The updater limits the state divided by sqrt(gamma) at the nodes: on the Kerr spacetime
-// it keeps a state linear in the coordinates after that division, and the cell averages.
+// it keeps a state linear in the coordinates after that division, also when the ghost rules of the
+// edges set the ghost cell averages of that quotient, and the cell averages.
 #include <acutest.h>
 
 #include <float.h>
@@ -30,6 +31,7 @@
 #include <gkyl_dg_gr_euler.h>
 #include <gkyl_dg_gr_euler_priv.h>
 #include <gkyl_dg_gr_fluid_geom.h>
+#include <gkyl_dg_limiter_ghost.h>
 #include <gkyl_dg_sr_euler.h>
 #include <gkyl_dg_sr_ultra_rel_euler.h>
 #include <gkyl_gr_blackhole.h>
@@ -698,7 +700,7 @@ test_flat_limiter(int cdim, bool is_ultra_rel)
   gkyl_array_copy(f_gr, f_in);
   gkyl_array_copy(f_sr, f_in);
 
-  gkyl_dg_calc_gr_fluid_vars_limiter(et.calc, &et.local, f_gr);
+  gkyl_dg_calc_gr_fluid_vars_limiter(et.calc, &et.local, 0, 0, f_gr);
   if (is_ultra_rel) {
     gkyl_dg_calc_sr_ultra_rel_fluid_vars_limiter(et.calc_flat_ultra_rel, &et.local, f_sr);
   } else {
@@ -1067,6 +1069,9 @@ test_curved_limiter_ultra_rel_3x(void)
 // Kerr spacetime: the limiter of the updater acts on q, the state W divided by sqrt(gamma) at the
 // interior nodes. (1) A q linear in the coordinates about an admissible state of the center of the
 // grid: the limiter leaves W unchanged to round-off, while the limiter of W itself clips it.
+// (1b) The same q in the local cells, the ghost cells holding copies of their boundary cells, and
+// the ghost rules of the 2 cdim edges: the ghost rules set the ghost cell averages of q and W is
+// unchanged to round-off, while ghost rules that set those of W before the limiter clip it.
 // (2) Random cells: the cell averages of W are unchanged bitwise, and W/sqrt(gamma) at the nodes
 // differs from the limited q by a constant per cell and component.
 static void
@@ -1121,7 +1126,7 @@ test_curved_limiter_q(int cdim, bool is_ultra_rel)
   }
   gkyl_array_copy(fluid0, fluid);
   gkyl_array_copy(q, fluid);
-  gkyl_dg_calc_gr_fluid_vars_limiter(et.calc, &et.local, fluid);
+  gkyl_dg_calc_gr_fluid_vars_limiter(et.calc, &et.local, 0, 0, fluid);
   gkyl_range_iter_init(&iter, &et.local);
   while (gkyl_range_iter_next(&iter)) {
     gr_fluid_vars_limiter_cell(et.calc, &et.local, iter.idx, q);
@@ -1132,6 +1137,58 @@ test_curved_limiter_q(int cdim, bool is_ultra_rel)
   TEST_MSG("linear q: W changes by %g", change_linear);
   TEST_CHECK(change_w > 1.0e-5);
   TEST_MSG("linear q: the limiter of W changes it by %g", change_w);
+
+  // (1b) Ghost cells: copies of their boundary cells, and the ghost rules of every edge.
+  int ghost_w[3] = {1, 1, 1}, num_ghost = 0;
+  struct gkyl_range skin_r[6], ghost_r[6];
+  struct gkyl_dg_limiter_ghost *lim_ghost[6];
+  for (int d = 0; d < cdim; ++d) {
+    for (int e = 0; e < 2; ++e) {
+      enum gkyl_edge_loc edge = e == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE;
+      gkyl_skin_ghost_ranges(
+        &skin_r[num_ghost], &ghost_r[num_ghost], d, edge, &et.local_ext, ghost_w
+      );
+      lim_ghost[num_ghost] = gkyl_dg_limiter_ghost_inew(&(struct gkyl_dg_limiter_ghost_inp){
+        .dir = d,
+        .edge = edge,
+        .num_comp = ne,
+        .num_basis = nb,
+        .range = &et.local,
+        .range_ext = &et.local_ext,
+        .ghost_r = &ghost_r[num_ghost],
+      });
+      int idx_b[GKYL_MAX_DIM];
+      gkyl_range_iter_init(&iter, &ghost_r[num_ghost]);
+      while (gkyl_range_iter_next(&iter)) {
+        for (int k = 0; k < cdim; ++k) {
+          idx_b[k] = iter.idx[k];
+        }
+        idx_b[d] = e == 0 ? et.local.lower[d] : et.local.upper[d];
+        const double *fb = gkyl_array_cfetch(fluid0, gkyl_range_idx(&et.local_ext, idx_b));
+        double *fg = gkyl_array_fetch(fluid0, gkyl_range_idx(&et.local_ext, iter.idx));
+        for (int k = 0; k < ncomp; ++k) {
+          fg[k] = fb[k];
+        }
+      }
+      num_ghost += 1;
+    }
+  }
+  gkyl_array_copy(fluid, fluid0);
+  gkyl_dg_calc_gr_fluid_vars_limiter(et.calc, &et.local, num_ghost, lim_ghost, fluid);
+  double change_ghost_q = array_diff(&et.local, fluid, fluid0);
+  gkyl_array_copy(q, fluid0);
+  for (int i = 0; i < num_ghost; ++i) {
+    gkyl_dg_limiter_ghost_advance(lim_ghost[i], q);
+  }
+  gkyl_dg_calc_gr_fluid_vars_limiter(et.calc, &et.local, 0, 0, q);
+  double change_ghost_w = array_diff(&et.local, q, fluid0);
+  TEST_CHECK(change_ghost_q < 1.0e-14);
+  TEST_MSG("linear q, ghost rules on q: W changes by %g", change_ghost_q);
+  TEST_CHECK(change_ghost_w > 1.0e-5);
+  TEST_MSG("linear q, ghost rules on W: W changes by %g", change_ghost_w);
+  for (int i = 0; i < num_ghost; ++i) {
+    gkyl_dg_limiter_ghost_release(lim_ghost[i]);
+  }
 
   // (2) Random cells, of slopes of a relative 0.05.
   uint64_t st = 13;
@@ -1151,7 +1208,7 @@ test_curved_limiter_q(int cdim, bool is_ultra_rel)
       to_modal(nodal, &qc[m * nb]);
     }
   }
-  gkyl_dg_calc_gr_fluid_vars_limiter(et.calc, &et.local, fluid);
+  gkyl_dg_calc_gr_fluid_vars_limiter(et.calc, &et.local, 0, 0, fluid);
   gkyl_range_iter_init(&iter, &et.local);
   while (gkyl_range_iter_next(&iter)) {
     gr_fluid_vars_limiter_cell(et.calc, &et.local, iter.idx, q);

@@ -22,13 +22,11 @@ gkyl_dg_calc_fluid_vars_inew(const struct gkyl_dg_calc_fluid_vars_inp *inp)
   gkyl_dg_calc_fluid_vars *up = gkyl_malloc(sizeof(gkyl_dg_calc_fluid_vars));
 
   up->eqn_type = inp->wv_eqn->type;
+  assert(up->eqn_type == GKYL_EQN_EULER || up->eqn_type == GKYL_EQN_ISO_EULER);
   up->wv_eqn = gkyl_wv_eqn_acquire(inp->wv_eqn);
   up->geom = gkyl_wave_geom_acquire(inp->geom);
-  if (up->eqn_type == GKYL_EQN_EULER) {
-    up->param = gkyl_wv_euler_gas_gamma(up->wv_eqn);
-  } else if (up->eqn_type == GKYL_EQN_ISO_EULER) {
-    up->param = gkyl_wv_iso_euler_vt(up->wv_eqn);
-  }
+  up->param = up->eqn_type == GKYL_EQN_EULER ? gkyl_wv_euler_gas_gamma(up->wv_eqn) :
+                                               gkyl_wv_iso_euler_vt(up->wv_eqn);
 
   const struct gkyl_basis *cbasis = inp->cbasis;
   int nc = cbasis->num_basis;
@@ -82,32 +80,6 @@ gkyl_dg_calc_fluid_vars_advance(
     fluid_vars_prim_cell(
       up, gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(u, loc), gkyl_array_fetch(p, loc)
     );
-  }
-}
-
-void
-gkyl_dg_calc_fluid_vars_ke(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
-  const struct gkyl_array *fluid, const struct gkyl_array *u, struct gkyl_array *ke
-)
-{
-#ifdef GKYL_HAVE_CUDA
-  if (gkyl_array_is_cu_dev(ke)) {
-    return gkyl_dg_calc_fluid_vars_ke_cu(up, conf_range, fluid, u, ke);
-  }
-#endif
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, conf_range);
-
-  while (gkyl_range_iter_next(&iter)) {
-    long loc = gkyl_range_idx(conf_range, iter.idx);
-
-    const double *fluid_d = gkyl_array_cfetch(fluid, loc);
-    const double *u_d = gkyl_array_cfetch(u, loc);
-
-    double *ke_d = gkyl_array_fetch(ke, loc);
-
-    up->fluid_ke(fluid_d, u_d, ke_d);
   }
 }
 

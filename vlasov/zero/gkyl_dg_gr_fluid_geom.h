@@ -83,7 +83,8 @@ size_t gkyl_dg_gr_fluid_geom_center_size(const struct gkyl_basis *cbasis);
  * @param face_frame Output host array (GKYL_USER) of the frames of the nodes of the lower faces
  *   of each cell, direction by direction: elements of gkyl_dg_gr_fluid_geom_face_size bytes.
  * @param center_frame Output host array (GKYL_USER) of the frames of the center of each cell,
- *   direction by direction: elements of gkyl_dg_gr_fluid_geom_center_size bytes.
+ *   direction by direction: elements of gkyl_dg_gr_fluid_geom_center_size bytes (NULL: the frames
+ *   of the centers are not computed).
  */
 void gkyl_dg_gr_fluid_geom_advance(
   const struct gkyl_dg_gr_fluid_geom *up, double tm, const struct gkyl_range *range,

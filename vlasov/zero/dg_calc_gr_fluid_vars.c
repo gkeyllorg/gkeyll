@@ -129,8 +129,8 @@ gkyl_dg_calc_gr_fluid_vars_positivity(
 
 void
 gkyl_dg_calc_gr_fluid_vars_limiter(
-  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_range *conf_range,
-  struct gkyl_array *fluid
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_range *conf_range, int num_ghost,
+  struct gkyl_dg_limiter_ghost *const *ghost, struct gkyl_array *fluid
 )
 {
   assert(up->center_frame);
@@ -155,6 +155,9 @@ gkyl_dg_calc_gr_fluid_vars_limiter(
       }
       up->to_modal(nodal, &q_d[m * nn]);
     }
+  }
+  for (int i = 0; i < num_ghost; ++i) {
+    gkyl_dg_limiter_ghost_advance(ghost[i], up->q);
   }
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {

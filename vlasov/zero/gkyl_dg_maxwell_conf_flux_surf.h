@@ -50,7 +50,8 @@ struct gkyl_dg_maxwell_conf_flux_surf_inp {
   struct gkyl_array *held;
   // Geometry of GR fields at the nodes of the faces and cells, read on the
   // GKYL_DG_MAXWELL_FLUX_BC_THETA_POLE edges (NULL without them): the lapse, the shift, the spatial
-  // metric, its inverse and the square root of its determinant.
+  // metric, its inverse and the square root of its determinant, as gkyl_surf_and_vol_node_arrays_new
+  // returns them (host structs whose arrays live on the device when use_gpu is true).
   const struct gkyl_surf_and_vol_node_arrays *lapse, *shift, *h_ij, *h_ij_inv, *det_h;
   bool use_gpu; // bool to determine if on GPU.
 };

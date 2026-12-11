@@ -502,6 +502,10 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   // create geometry object
   app->geom =
     gkyl_wave_geom_new(&app->grid, &app->local_ext, app->mapc2p, app->c2p_ctx, app->use_gpu);
+  app->geom_ho =
+    app->use_gpu ?
+      gkyl_wave_geom_new(&app->grid, &app->local_ext, app->mapc2p, app->c2p_ctx, false) :
+      gkyl_wave_geom_acquire(app->geom);
 
   // Create the configuration-space position map (C^0 piecewise linear,
   // diagonal). Always created; directions without a user map are the identity.
@@ -1668,6 +1672,7 @@ gkyl_vlasov_app_release(gkyl_vlasov_app *app)
   gkyl_rect_decomp_release(app->decomp);
 
   gkyl_wave_geom_release(app->geom);
+  gkyl_wave_geom_release(app->geom_ho);
   gkyl_vlasov_position_map_release(app->pos_map);
 
   if (app->use_gpu) {

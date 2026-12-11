@@ -223,7 +223,7 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
       for (int c = 0; c < 6; ++c) {
         mp.metric[comp[c][0]][comp[c][1]] = mp.metric[comp[c][1]][comp[c][0]] = h_ij[c];
       }
-      const struct gkyl_wave_cell_geom *flat = gkyl_wave_geom_get(app->geom, iter.idx);
+      const struct gkyl_wave_cell_geom *flat = gkyl_wave_geom_get(app->geom_ho, iter.idx);
       struct gkyl_gr_face_frame *frame =
         gkyl_array_fetch(vmg->gr_field_center_frame, gkyl_range_idx(&app->local_ext, iter.idx));
       for (int d = 0; d < app->cdim; ++d) {
@@ -300,7 +300,7 @@ vm_gr_fluid_geom_new(struct gkyl_vlasov_app *app, struct vm_geom *vmg)
       .grid = &app->grid,
       .cbasis = &app->basis,
       .spacetime = vmg->info.spacetime,
-      .geom = app->geom,
+      .geom = app->geom_ho,
       .c2p_func = vm_pos_c2p,
       .c2p_func_ctx = app->pos_map,
     });
@@ -308,9 +308,13 @@ vm_gr_fluid_geom_new(struct gkyl_vlasov_app *app, struct vm_geom *vmg)
     gkyl_array_new(GKYL_USER, gkyl_dg_gr_fluid_geom_node_size(&app->basis), app->local_ext.volume);
   vmg->gr_face_frame =
     gkyl_array_new(GKYL_USER, gkyl_dg_gr_fluid_geom_face_size(&app->basis), app->local_ext.volume);
-  vmg->gr_center_frame = gkyl_array_new(
-    GKYL_USER, gkyl_dg_gr_fluid_geom_center_size(&app->basis), app->local_ext.volume
-  );
+  // The frames of the cell centers are read only by the characteristic limiter.
+  vmg->gr_center_frame =
+    vmg->has_gr_fluid_limiter ?
+      gkyl_array_new(
+        GKYL_USER, gkyl_dg_gr_fluid_geom_center_size(&app->basis), app->local_ext.volume
+      ) :
+      0;
   gkyl_dg_gr_fluid_geom_advance(
     sampler, 0.0, &app->local_ext, vmg->gr_node_geom, vmg->gr_face_frame, vmg->gr_center_frame
   );
@@ -378,11 +382,14 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
 
   // GR Euler fluid species take their geometry from the spacetime.
   vmg->has_gr_fluids = false;
+  vmg->has_gr_fluid_limiter = false;
   for (int i = 0; i < vm_app_inp->num_species; ++i) {
     if (vm_app_inp->species[i].type == GKYL_SPECIES_FLUID) {
       enum gkyl_eqn_type eqn_type = vm_app_inp->species[i].fluid.equation->type;
-      vmg->has_gr_fluids = vmg->has_gr_fluids || eqn_type == GKYL_EQN_GR_EULER ||
-                           eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER;
+      bool is_gr_fluid = eqn_type == GKYL_EQN_GR_EULER || eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER;
+      vmg->has_gr_fluids = vmg->has_gr_fluids || is_gr_fluid;
+      vmg->has_gr_fluid_limiter = vmg->has_gr_fluid_limiter ||
+                                  (is_gr_fluid && vm_app_inp->species[i].fluid.limit_fluid);
     }
   }
   if (vmg->has_gr_fluids && !vmg->info.spacetime) {
@@ -399,7 +406,9 @@ vm_geom_release(const gkyl_vlasov_app *app, const struct vm_geom *vmg)
   if (vmg->has_gr_fluids) {
     gkyl_array_release(vmg->gr_node_geom);
     gkyl_array_release(vmg->gr_face_frame);
-    gkyl_array_release(vmg->gr_center_frame);
+    if (vmg->gr_center_frame) {
+      gkyl_array_release(vmg->gr_center_frame);
+    }
   }
   // Release all variables associated with vm geom for dg-gr-maxwells
   if (vmg->has_gr_fields) {

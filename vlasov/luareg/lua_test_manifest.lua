@@ -19,6 +19,8 @@ return {
          "rt_dg_gr_euler_ks_atmosphere_1x_ser_p1",
          "rt_dg_gr_euler_ks_atmosphere_tetrad_1x_ser_p1",
          "rt_dg_gr_euler_ks_inflow_1x_ser_p1",
+         "rt_dg_gr_euler_ks_inflow_limited_1x_ser_p1",
+         "rt_dg_gr_euler_ks_inflow_limited_tetrad_1x_ser_p1",
          "rt_dg_gr_euler_ks_inflow_tetrad_1x_ser_p1",
          "rt_dg_gr_euler_sound_wave_1x_ser_p1",
          "rt_dg_gr_euler_sound_wave_tetrad_1x_ser_p1",

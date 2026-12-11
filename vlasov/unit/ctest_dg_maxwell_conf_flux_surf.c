@@ -866,7 +866,7 @@ frame_face_flux(
 // the upwind dissipation, and the upwind flux is the Lax flux plus (smax - |A|)/2 times the jump,
 // smax the largest speed. With equal states the two fluxes agree.
 static void
-test_gr_upwind_conformal(void)
+test_gr_roe_conformal(void)
 {
   srand(23);
   double chi = 1.3, gam = 0.7;
@@ -1387,7 +1387,7 @@ TEST_LIST = {
   {"flux_2x", test_flux_2x},
   {"flux_3x", test_flux_3x},
   {"gr_lax_equals_coord", test_gr_lax_equals_coord},
-  {"gr_upwind_conformal", test_gr_upwind_conformal},
+  {"gr_roe_conformal", test_gr_roe_conformal},
   {"gr_cfl_face_max", test_gr_cfl_face_max},
   {"gr_theta_pole", test_gr_theta_pole_all},
 #ifdef GKYL_HAVE_CUDA

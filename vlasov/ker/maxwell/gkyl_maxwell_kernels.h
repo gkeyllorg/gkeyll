@@ -1,6 +1,5 @@
 #pragma once 
 #include <math.h> 
-#include <gkyl_mat.h> 
 #include <gkyl_maxwell_frame.h> 
 #include <gkyl_util.h> 
 EXTERN_C_BEG 
@@ -84,77 +83,6 @@ GKYL_CU_DH double maxwell_flux_surfy_3x_tensor_p2(const gkyl_maxwell_inp *meq, c
 GKYL_CU_DH double maxwell_surfy_3x_tensor_p2(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
 GKYL_CU_DH double maxwell_flux_surfz_3x_tensor_p2(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_maxwell_frame_face *face, int face_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double maxwell_surfz_3x_tensor_p2(const double *w, const double *dx, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
-
-// Magnetic unit vector and tensor, E x B velocity (maxwell/ms-em-vars.mac).
-GKYL_CU_DH void em_calc_BB_1x_ser_p1(const double *em, double* GKYL_RESTRICT out);
-GKYL_CU_DH int em_set_bvar_1x_ser_p1(int count, struct gkyl_nmat *A, struct gkyl_nmat *rhs, const double *BB);
-GKYL_CU_DH void em_copy_bvar_1x_ser_p1(int count, struct gkyl_nmat *x, const double *em, int* cell_avg_magB2, double* GKYL_RESTRICT bvar, double* GKYL_RESTRICT bvar_surf);
-GKYL_CU_DH void em_calc_num_ExB_1x_ser_p1(const double *em, double* GKYL_RESTRICT out);
-GKYL_CU_DH int em_set_ExB_1x_ser_p1(int count, struct gkyl_nmat *A, struct gkyl_nmat *rhs, const double *num_ExB);
-GKYL_CU_DH void em_copy_ExB_1x_ser_p1(int count, struct gkyl_nmat *x, const double *em, int* cell_avg_magB2, double* GKYL_RESTRICT ExB, double* GKYL_RESTRICT ExB_surf);
-
-GKYL_CU_DH void em_calc_BB_1x_ser_p2(const double *em, double* GKYL_RESTRICT out);
-GKYL_CU_DH int em_set_bvar_1x_ser_p2(int count, struct gkyl_nmat *A, struct gkyl_nmat *rhs, const double *BB);
-GKYL_CU_DH void em_copy_bvar_1x_ser_p2(int count, struct gkyl_nmat *x, const double *em, int* cell_avg_magB2, double* GKYL_RESTRICT bvar, double* GKYL_RESTRICT bvar_surf);
-GKYL_CU_DH void em_calc_num_ExB_1x_ser_p2(const double *em, double* GKYL_RESTRICT out);
-GKYL_CU_DH int em_set_ExB_1x_ser_p2(int count, struct gkyl_nmat *A, struct gkyl_nmat *rhs, const double *num_ExB);
-GKYL_CU_DH void em_copy_ExB_1x_ser_p2(int count, struct gkyl_nmat *x, const double *em, int* cell_avg_magB2, double* GKYL_RESTRICT ExB, double* GKYL_RESTRICT ExB_surf);
-
-GKYL_CU_DH void em_calc_BB_1x_ser_p3(const double *em, double* GKYL_RESTRICT out);
-GKYL_CU_DH int em_set_bvar_1x_ser_p3(int count, struct gkyl_nmat *A, struct gkyl_nmat *rhs, const double *BB);
-GKYL_CU_DH void em_copy_bvar_1x_ser_p3(int count, struct gkyl_nmat *x, const double *em, int* cell_avg_magB2, double* GKYL_RESTRICT bvar, double* GKYL_RESTRICT bvar_surf);
-GKYL_CU_DH void em_calc_num_ExB_1x_ser_p3(const double *em, double* GKYL_RESTRICT out);
-GKYL_CU_DH int em_set_ExB_1x_ser_p3(int count, struct gkyl_nmat *A, struct gkyl_nmat *rhs, const double *num_ExB);
-GKYL_CU_DH void em_copy_ExB_1x_ser_p3(int count, struct gkyl_nmat *x, const double *em, int* cell_avg_magB2, double* GKYL_RESTRICT ExB, double* GKYL_RESTRICT ExB_surf);
-
-GKYL_CU_DH void em_calc_BB_2x_ser_p1(const double *em, double* GKYL_RESTRICT out);
-GKYL_CU_DH int em_set_bvar_2x_ser_p1(int count, struct gkyl_nmat *A, struct gkyl_nmat *rhs, const double *BB);
-GKYL_CU_DH void em_copy_bvar_2x_ser_p1(int count, struct gkyl_nmat *x, const double *em, int* cell_avg_magB2, double* GKYL_RESTRICT bvar, double* GKYL_RESTRICT bvar_surf);
-GKYL_CU_DH void em_calc_num_ExB_2x_ser_p1(const double *em, double* GKYL_RESTRICT out);
-GKYL_CU_DH int em_set_ExB_2x_ser_p1(int count, struct gkyl_nmat *A, struct gkyl_nmat *rhs, const double *num_ExB);
-GKYL_CU_DH void em_copy_ExB_2x_ser_p1(int count, struct gkyl_nmat *x, const double *em, int* cell_avg_magB2, double* GKYL_RESTRICT ExB, double* GKYL_RESTRICT ExB_surf);
-
-GKYL_CU_DH void em_calc_BB_3x_ser_p1(const double *em, double* GKYL_RESTRICT out);
-GKYL_CU_DH int em_set_bvar_3x_ser_p1(int count, struct gkyl_nmat *A, struct gkyl_nmat *rhs, const double *BB);
-GKYL_CU_DH void em_copy_bvar_3x_ser_p1(int count, struct gkyl_nmat *x, const double *em, int* cell_avg_magB2, double* GKYL_RESTRICT bvar, double* GKYL_RESTRICT bvar_surf);
-GKYL_CU_DH void em_calc_num_ExB_3x_ser_p1(const double *em, double* GKYL_RESTRICT out);
-GKYL_CU_DH int em_set_ExB_3x_ser_p1(int count, struct gkyl_nmat *A, struct gkyl_nmat *rhs, const double *num_ExB);
-GKYL_CU_DH void em_copy_ExB_3x_ser_p1(int count, struct gkyl_nmat *x, const double *em, int* cell_avg_magB2, double* GKYL_RESTRICT ExB, double* GKYL_RESTRICT ExB_surf);
-
-GKYL_CU_DH void em_calc_BB_2x_tensor_p2(const double *em, double* GKYL_RESTRICT out);
-GKYL_CU_DH int em_set_bvar_2x_tensor_p2(int count, struct gkyl_nmat *A, struct gkyl_nmat *rhs, const double *BB);
-GKYL_CU_DH void em_copy_bvar_2x_tensor_p2(int count, struct gkyl_nmat *x, const double *em, int* cell_avg_magB2, double* GKYL_RESTRICT bvar, double* GKYL_RESTRICT bvar_surf);
-GKYL_CU_DH void em_calc_num_ExB_2x_tensor_p2(const double *em, double* GKYL_RESTRICT out);
-GKYL_CU_DH int em_set_ExB_2x_tensor_p2(int count, struct gkyl_nmat *A, struct gkyl_nmat *rhs, const double *num_ExB);
-GKYL_CU_DH void em_copy_ExB_2x_tensor_p2(int count, struct gkyl_nmat *x, const double *em, int* cell_avg_magB2, double* GKYL_RESTRICT ExB, double* GKYL_RESTRICT ExB_surf);
-
-GKYL_CU_DH void em_calc_BB_3x_tensor_p2(const double *em, double* GKYL_RESTRICT out);
-GKYL_CU_DH int em_set_bvar_3x_tensor_p2(int count, struct gkyl_nmat *A, struct gkyl_nmat *rhs, const double *BB);
-GKYL_CU_DH void em_copy_bvar_3x_tensor_p2(int count, struct gkyl_nmat *x, const double *em, int* cell_avg_magB2, double* GKYL_RESTRICT bvar, double* GKYL_RESTRICT bvar_surf);
-GKYL_CU_DH void em_calc_num_ExB_3x_tensor_p2(const double *em, double* GKYL_RESTRICT out);
-GKYL_CU_DH int em_set_ExB_3x_tensor_p2(int count, struct gkyl_nmat *A, struct gkyl_nmat *rhs, const double *num_ExB);
-GKYL_CU_DH void em_copy_ExB_3x_tensor_p2(int count, struct gkyl_nmat *x, const double *em, int* cell_avg_magB2, double* GKYL_RESTRICT ExB, double* GKYL_RESTRICT ExB_surf);
-
-// div(b) and max(|b_i|) (maxwell/ms-em-div-b.mac).
-GKYL_CU_DH void em_div_b_x_1x_ser_p1(const double *dxv, const double *bvar_surf_l, const double *bvar_surf_c, const double *bvar_surf_r, const double *bvar_c, double* GKYL_RESTRICT max_b, double* GKYL_RESTRICT div_b);
-
-GKYL_CU_DH void em_div_b_x_1x_ser_p2(const double *dxv, const double *bvar_surf_l, const double *bvar_surf_c, const double *bvar_surf_r, const double *bvar_c, double* GKYL_RESTRICT max_b, double* GKYL_RESTRICT div_b);
-
-GKYL_CU_DH void em_div_b_x_1x_ser_p3(const double *dxv, const double *bvar_surf_l, const double *bvar_surf_c, const double *bvar_surf_r, const double *bvar_c, double* GKYL_RESTRICT max_b, double* GKYL_RESTRICT div_b);
-
-GKYL_CU_DH void em_div_b_x_2x_ser_p1(const double *dxv, const double *bvar_surf_l, const double *bvar_surf_c, const double *bvar_surf_r, const double *bvar_c, double* GKYL_RESTRICT max_b, double* GKYL_RESTRICT div_b);
-GKYL_CU_DH void em_div_b_y_2x_ser_p1(const double *dxv, const double *bvar_surf_l, const double *bvar_surf_c, const double *bvar_surf_r, const double *bvar_c, double* GKYL_RESTRICT max_b, double* GKYL_RESTRICT div_b);
-
-GKYL_CU_DH void em_div_b_x_3x_ser_p1(const double *dxv, const double *bvar_surf_l, const double *bvar_surf_c, const double *bvar_surf_r, const double *bvar_c, double* GKYL_RESTRICT max_b, double* GKYL_RESTRICT div_b);
-GKYL_CU_DH void em_div_b_y_3x_ser_p1(const double *dxv, const double *bvar_surf_l, const double *bvar_surf_c, const double *bvar_surf_r, const double *bvar_c, double* GKYL_RESTRICT max_b, double* GKYL_RESTRICT div_b);
-GKYL_CU_DH void em_div_b_z_3x_ser_p1(const double *dxv, const double *bvar_surf_l, const double *bvar_surf_c, const double *bvar_surf_r, const double *bvar_c, double* GKYL_RESTRICT max_b, double* GKYL_RESTRICT div_b);
-
-GKYL_CU_DH void em_div_b_x_2x_tensor_p2(const double *dxv, const double *bvar_surf_l, const double *bvar_surf_c, const double *bvar_surf_r, const double *bvar_c, double* GKYL_RESTRICT max_b, double* GKYL_RESTRICT div_b);
-GKYL_CU_DH void em_div_b_y_2x_tensor_p2(const double *dxv, const double *bvar_surf_l, const double *bvar_surf_c, const double *bvar_surf_r, const double *bvar_c, double* GKYL_RESTRICT max_b, double* GKYL_RESTRICT div_b);
-
-GKYL_CU_DH void em_div_b_x_3x_tensor_p2(const double *dxv, const double *bvar_surf_l, const double *bvar_surf_c, const double *bvar_surf_r, const double *bvar_c, double* GKYL_RESTRICT max_b, double* GKYL_RESTRICT div_b);
-GKYL_CU_DH void em_div_b_y_3x_tensor_p2(const double *dxv, const double *bvar_surf_l, const double *bvar_surf_c, const double *bvar_surf_r, const double *bvar_c, double* GKYL_RESTRICT max_b, double* GKYL_RESTRICT div_b);
-GKYL_CU_DH void em_div_b_z_3x_tensor_p2(const double *dxv, const double *bvar_surf_l, const double *bvar_surf_c, const double *bvar_surf_r, const double *bvar_c, double* GKYL_RESTRICT max_b, double* GKYL_RESTRICT div_b);
 
 // Slope limiter of the EM variables (maxwell/ms-em-vars-limiter.mac).
 GKYL_CU_DH void em_vars_limiterx_1x_ser_p1(double limiter_fac, double c, const struct gkyl_gr_face_frame *frame, double *em_l, double *em_c, double *em_r);

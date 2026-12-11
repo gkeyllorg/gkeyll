@@ -57,47 +57,6 @@ gkyl_dg_calc_fluid_vars_advance_cu(
 }
 
 __global__ void
-gkyl_calc_fluid_vars_ke_cu_kernel(
-  struct gkyl_dg_calc_fluid_vars *up, struct gkyl_range conf_range, const struct gkyl_array *fluid,
-  const struct gkyl_array *u, struct gkyl_array *ke
-)
-{
-  int idx[GKYL_MAX_DIM];
-
-  for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
-       linc1 += gridDim.x * blockDim.x) {
-    // inverse index from linc1 to idx
-    // must use gkyl_sub_range_inv_idx so that linc1=0 maps to idx={1,1,...}
-    // since update_range is a subrange
-    gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
-
-    // convert back to a linear index on the super-range (with ghost cells)
-    // linc will have jumps in it to jump over ghost cells
-    long loc = gkyl_range_idx(&conf_range, idx);
-
-    const double *fluid_d = (const double *)gkyl_array_cfetch(fluid, loc);
-    const double *u_d = (const double *)gkyl_array_cfetch(u, loc);
-
-    double *ke_d = (double *)gkyl_array_fetch(ke, loc);
-    up->fluid_ke(fluid_d, u_d, ke_d);
-  }
-}
-
-// Host-side wrapper for kinetic energy calculation
-void
-gkyl_dg_calc_fluid_vars_ke_cu(
-  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
-  const struct gkyl_array *fluid, const struct gkyl_array *u, struct gkyl_array *ke
-)
-{
-  int nblocks = conf_range->nblocks;
-  int nthreads = conf_range->nthreads;
-  gkyl_calc_fluid_vars_ke_cu_kernel<<<nblocks, nthreads>>>(
-    up->on_dev, *conf_range, fluid->on_dev, u->on_dev, ke->on_dev
-  );
-}
-
-__global__ void
 gkyl_dg_calc_fluid_vars_limiter_cu_kernel(
   struct gkyl_dg_calc_fluid_vars *up, struct gkyl_range conf_range, struct gkyl_array *fluid
 )
@@ -310,11 +269,9 @@ gkyl_dg_calc_fluid_vars_cu_dev_inew(const struct gkyl_dg_calc_fluid_vars_inp *in
     (struct gkyl_dg_calc_fluid_vars *)gkyl_malloc(sizeof(gkyl_dg_calc_fluid_vars));
 
   up->eqn_type = inp->wv_eqn->type;
-  if (up->eqn_type == GKYL_EQN_EULER) {
-    up->param = gkyl_wv_euler_gas_gamma(inp->wv_eqn);
-  } else if (up->eqn_type == GKYL_EQN_ISO_EULER) {
-    up->param = gkyl_wv_iso_euler_vt(inp->wv_eqn);
-  }
+  assert(up->eqn_type == GKYL_EQN_EULER || up->eqn_type == GKYL_EQN_ISO_EULER);
+  up->param = up->eqn_type == GKYL_EQN_EULER ? gkyl_wv_euler_gas_gamma(inp->wv_eqn) :
+                                               gkyl_wv_iso_euler_vt(inp->wv_eqn);
 
   // acquire pointer to wave equation object
   struct gkyl_wv_eqn *eqn = gkyl_wv_eqn_acquire(inp->wv_eqn);

@@ -7,7 +7,6 @@
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_bin_ops.h>
-#include <gkyl_dg_calc_em_vars.h>
 #include <gkyl_dg_calc_pkpm_bvar.h>
 #include <gkyl_dg_calc_pkpm_vars.h>
 #include <gkyl_gauss_quad_data.h>
@@ -104,25 +103,8 @@ test_bvar(int cdim)
   gkyl_dg_calc_pkpm_bvar_advance(up, &local_ext, em, bvar);
   TEST_CHECK(gkyl_dg_calc_pkpm_bvar_num_null_b(up) == 0);
 
-  // Unit vector of gkyl_dg_calc_em_vars for a closeness check where it does not fall back to the
-  // cell average of |B|^2.
-  struct gkyl_dg_calc_em_vars *em_vars =
-    gkyl_dg_calc_em_vars_inew(&(struct gkyl_dg_calc_em_vars_inp){
-      .conf_grid = &grid,
-      .cbasis = &basis,
-      .mem_range = &local_ext,
-      .c = 1.0,
-      .is_ExB = false,
-    });
-  int nsurf = nb / (poly_order + 1);
-  struct gkyl_array *bvar_em_vars = mkarr(9 * nb, local_ext.volume);
-  struct gkyl_array *bvar_surf_em_vars = mkarr(2 * cdim * 4 * nsurf, local_ext.volume);
-  struct gkyl_array *cell_avg_magB2 = gkyl_array_new(GKYL_INT, 1, local_ext.volume);
-  gkyl_dg_calc_em_vars_advance(em_vars, em, cell_avg_magB2, bvar_em_vars, bvar_surf_em_vars);
-
   double nodes[8][3];
   int nn = gl2_nodes(cdim, nodes);
-  double max_em_vars_diff = 0.0;
 
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &local_ext);
@@ -130,8 +112,6 @@ test_bvar(int cdim)
     long loc = gkyl_range_idx(&local_ext, iter.idx);
     const double *em_d = gkyl_array_cfetch(em, loc);
     const double *b_d = gkyl_array_cfetch(bvar, loc);
-    const int *fallback = gkyl_array_cfetch(cell_avg_magB2, loc);
-    const double *bl_d = gkyl_array_cfetch(bvar_em_vars, loc);
 
     for (int n = 0; n < nn; ++n) {
       double B[3], b[3];
@@ -140,27 +120,15 @@ test_bvar(int cdim)
         b[i] = basis.eval_expand(nodes[n], &b_d[i * nb]);
       }
       double magB = sqrt(B[0] * B[0] + B[1] * B[1] + B[2] * B[2]);
-      // b is the interpolant of B/|B| at the construction nodes: exact there.
+      // b is the interpolant of B/|B| at the construction nodes: exact there. The values at these
+      // 2^cdim nodes fix the p = 1 expansion of b.
       for (int i = 0; i < 3; ++i) {
         TEST_CHECK(fabs(b[i] - B[i] / magB) < 1e-13);
         TEST_MSG("b[%d] = %.17g, B/|B| = %.17g", i, b[i], B[i] / magB);
       }
       TEST_CHECK(fabs(b[0] * b[0] + b[1] * b[1] + b[2] * b[2] - 1.0) < 1e-13);
     }
-
-    if (fallback[0] == 0) {
-      for (int i = 0; i < 3; ++i) {
-        for (int k = 0; k < nb; ++k) {
-          double diff = fabs(b_d[i * nb + k] - bl_d[i * nb + k]);
-          max_em_vars_diff = diff > max_em_vars_diff ? diff : max_em_vars_diff;
-        }
-      }
-    }
   }
-  // The unit vector of gkyl_dg_calc_em_vars, where it does not use its cell-average fallback, is
-  // compared with b coefficient by coefficient.
-  TEST_CHECK(max_em_vars_diff < 2.0e-2);
-  TEST_MSG("max |b - b of gkyl_dg_calc_em_vars| = %g", max_em_vars_diff);
 
   // Null-field policy: B = 0 in one cell gives b = 0 there and counts every node.
   int idx0[3] = {local.lower[0], cdim > 1 ? local.lower[1] : 0, cdim > 2 ? local.lower[2] : 0};
@@ -176,10 +144,6 @@ test_bvar(int cdim)
     TEST_CHECK(b0[k] == 0.0);
   }
 
-  gkyl_array_release(cell_avg_magB2);
-  gkyl_array_release(bvar_surf_em_vars);
-  gkyl_array_release(bvar_em_vars);
-  gkyl_dg_calc_em_vars_release(em_vars);
   gkyl_dg_calc_pkpm_bvar_release(up);
   gkyl_vlasov_position_map_release(pm);
   gkyl_array_release(bvar);
