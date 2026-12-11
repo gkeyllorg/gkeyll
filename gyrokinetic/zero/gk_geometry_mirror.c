@@ -206,26 +206,13 @@ struct gk_geometry *
 gkyl_gk_geometry_mirror_new(struct gkyl_gk_geometry_inp *geometry_inp)
 {
   struct gk_geometry *gk_geom_3d;
-  struct gk_geometry *gk_geom;
 
   // First construct the uniform 3d geometry
   gk_geom_3d = gk_geometry_mirror_init(geometry_inp, true);
   if (geometry_inp->position_map->id == GKYL_PMAP_CONSTANT_DB_POLYNOMIAL ||
       geometry_inp->position_map->id == GKYL_PMAP_CONSTANT_DB_NUMERIC) {
-    // The array mc2nu is computed using the uniform geometry, so we need to deflate it
-    // Must deflate the 3D uniform geometry in order for the allgather to work
-    if (geometry_inp->grid.ndim < 3) {
-      gk_geom = gkyl_gk_geometry_deflate(gk_geom_3d, geometry_inp);
-    } else {
-      gk_geom = gkyl_gk_geometry_acquire(gk_geom_3d);
-    }
-
-    gkyl_position_map_set_bmag(
-      geometry_inp->position_map, geometry_inp->comm, gk_geom->geo_int.bmag
-    );
-
-    gkyl_gk_geometry_release(gk_geom_3d); // release temporary 3d geometry
-    gkyl_gk_geometry_release(gk_geom); // release 3d geometry
+    gk_geometry_set_position_map_bmag(geometry_inp, gk_geom_3d);
+    gkyl_gk_geometry_release(gk_geom_3d);
 
     // Construct the non-uniform grid
     gk_geom_3d = gk_geometry_mirror_init(geometry_inp, true);

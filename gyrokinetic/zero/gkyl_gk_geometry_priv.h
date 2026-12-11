@@ -52,6 +52,14 @@ gk_geometry_node_coord_world(
   return gk_geometry_node_coord(grid, local, global, nrange, dir, node, num_nodes, quadrature);
 }
 
+/**
+ * Gather the uniform geometry's reference field for constant-dB mapping.
+ *
+ * @param inp Geometry input containing the simulation grid, map, and communicator.
+ * @param geo_3d First-pass three-dimensional geometry.
+ */
+void gk_geometry_set_position_map_bmag(struct gkyl_gk_geometry_inp *inp, struct gk_geometry *geo_3d);
+
 // Set optimize_map=false to sample tangents without changing the established position map.
 struct gk_geometry *gk_geometry_tok_init(struct gkyl_gk_geometry_inp *inp, bool optimize_map);
 struct gk_geometry *gk_geometry_mapc2p_init(struct gkyl_gk_geometry_inp *inp, bool optimize_map);

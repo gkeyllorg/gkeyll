@@ -555,6 +555,73 @@ position_map_numeric_optimization_function(double theta, void *ctx)
 }
 
 /**
+ * Invert the cumulative field variation between two consecutive field extrema.
+ *
+ * @param ctx Field and target cumulative variation along the reference line.
+ * @param lo Physical coordinate of the left extremum.
+ * @param hi Physical coordinate of the right extremum.
+ * @param bscale Largest absolute field strength at the extrema.
+ * @return Physical coordinate that attains the target, or exit on an invalid map.
+ */
+static double
+position_map_invert_dB(struct opt_Theta_ctx *ctx, double lo, double hi, double bscale)
+{
+  double flo = position_map_numeric_optimization_function(lo, ctx);
+  double fhi = position_map_numeric_optimization_function(hi, ctx);
+  double field_tol = 1e-10 * bscale;
+
+  if (gkyl_is_dfinite(flo) && gkyl_is_dfinite(fhi) && lo < hi) {
+    if (flo < 0.0 && fhi > 0.0) {
+      struct gkyl_qr_res res =
+        gkyl_ridders(position_map_numeric_optimization_function, ctx, lo, hi, flo, fhi, 100, 1e-12);
+      if (res.status == 0 && gkyl_is_dfinite(res.res) && res.res >= lo && res.res <= hi) {
+        double f = position_map_numeric_optimization_function(res.res, ctx);
+        if (gkyl_is_dfinite(f) && fabs(f) <= field_tol) {
+          return res.res;
+        }
+      }
+
+      // A slow Ridders solve can still have a reachable target. Keep its original
+      // bracket and bisect to adjacent coordinates for accurate map derivatives.
+      double mid = lo + 0.5 * (hi - lo);
+      while (mid > lo && mid < hi) {
+        double f = position_map_numeric_optimization_function(mid, ctx);
+        if (!gkyl_is_dfinite(f)) {
+          gkyl_exit("Nonfinite field in the numerical constant-dB position map.");
+        }
+        if (f == 0.0) {
+          return mid;
+        }
+        if (f < 0.0) {
+          lo = mid;
+          flo = f;
+        } else {
+          hi = mid;
+          fhi = f;
+        }
+        mid = lo + 0.5 * (hi - lo);
+      }
+      if (fmin(fabs(flo), fabs(fhi)) <= field_tol) {
+        return fabs(flo) <= fabs(fhi) ? lo : hi;
+      }
+    } else if (fmin(fabs(flo), fabs(fhi)) <= 16.0 * DBL_EPSILON * bscale) {
+      // The target can coincide with an extremum to roundoff.
+      return fabs(flo) <= fabs(fhi) ? lo : hi;
+    }
+  }
+
+  char msg[256];
+  snprintf(
+    msg, sizeof msg,
+    "Numerical constant-dB position map cannot reach cumulative dB %.17g "
+    "in theta [%.17g, %.17g] (field residuals %.17g, %.17g).",
+    ctx->dB_target, lo, hi, flo, fhi
+  );
+  gkyl_exit(msg);
+  return 0.0;
+}
+
+/**
  * Maps the uniform computational coordinate to a non-uniform coordinate
  * according to the numeric constant B mapping.
  * 
@@ -598,102 +665,28 @@ position_map_constB_z_numeric(double t, const double *xn, double *fout, void *ct
     return;
   }
 
-  // Determine which region theta is in
-  // Regions start at 0 and count up to num_extrema-1
-  // Initial guess is not accurate because the theta_extrema are not Theta_extrema
-  // We use itteration to further refine this, but it's a good initial guess
+  // Locate the target in cumulative |dB|, which increases through both
+  // rising and falling portions of the field line.
+  const double *bmag_extrema = gpm->constB_ctx->bmag_extrema;
+  double dB_target = dB_cell * it, dB_global_lower = 0.0;
   int region = 0;
-  for (int i = 1; i <= num_extrema - 2; i++) {
-    if (theta >= theta_extrema[i]) {
-      region = i;
-    } else {
+  for (; region < num_extrema - 2; ++region) {
+    double next = dB_global_lower + fabs(bmag_extrema[region + 1] - bmag_extrema[region]);
+    if (dB_target <= next) {
       break;
     }
+    dB_global_lower = next;
   }
-
-  double dB_target, dB_global_lower, B_lower_region;
-  double interval_lower, interval_upper, interval_lower_eval, interval_upper_eval;
-  struct opt_Theta_ctx ridders_ctx = {.gpm = gpm, .bmag_ctx = gpm->bmag_ctx};
-  dB_target = dB_cell * it;
-
-  double Theta;
-  bool outside_region = true; // Asuume that we identified the region incorrectly
-  while (outside_region) {
-    dB_global_lower = 0.0;
-    for (int i = 0; i < region; i++) {
-      dB_global_lower +=
-        fabs(gpm->constB_ctx->bmag_extrema[i + 1] - gpm->constB_ctx->bmag_extrema[i]);
-    }
-    B_lower_region = gpm->constB_ctx->bmag_extrema[region];
-
-    ridders_ctx.dB_target = dB_target;
-    ridders_ctx.dB_global_lower = dB_global_lower;
-    ridders_ctx.B_lower_region = B_lower_region;
-
-    interval_lower = theta_extrema[region];
-    interval_upper = theta_extrema[region + 1];
-    interval_lower_eval = position_map_numeric_optimization_function(interval_lower, &ridders_ctx);
-    interval_upper_eval = position_map_numeric_optimization_function(interval_upper, &ridders_ctx);
-
-    if (interval_lower_eval * interval_upper_eval < 0) {
-      // If the interval changes sign, then there is a zero in between. We can find the root and are in the correct region
-      outside_region = false;
-    } else if (fabs(interval_lower_eval) < 16.0 * DBL_EPSILON * bscale ||
-               fabs(interval_upper_eval) < 16.0 * DBL_EPSILON * bscale) {
-      // If either evaluation is very close to zero, we're at or very near the solution
-      // Just use the corresponding endpoint
-      Theta = fabs(interval_lower_eval) < fabs(interval_upper_eval) ? interval_lower :
-                                                                      interval_upper;
-      goto map_value;
-    } else {
-      // It means we are in the wrong region
-      if (interval_lower_eval > 0.0 && interval_upper_eval > 0.0) {
-        // If the bounds on the interval are both positive, we should move down a region to make it pass through zero
-        region--;
-        if (region < 0) {
-          // If we can't move down any regions and leave the simulation domain, we are likely on the lower limit of the domain and should just return the input theta
-          fout[0] = theta_lo;
-          return;
-        }
-      } else if (interval_lower_eval < 0.0 && interval_upper_eval < 0.0) {
-        // If the bounds on the interval are both negative, we should move up a region to make it pass through zero
-        region++;
-        if (region > num_extrema - 2) {
-          // If we can't move up any regions and leave the simulation domain, we are likely on the upper limit of the domain and should just return the input theta
-          fout[0] = theta_hi;
-          return;
-        }
-      } else if (fabs(interval_lower_eval) < 1e-14) {
-        // Lower evaluation is very close to zero
-        Theta = interval_lower;
-        goto map_value;
-      } else if (fabs(interval_upper_eval) < 1e-14) {
-        // Upper evaluation is very close to zero
-        Theta = interval_upper;
-        goto map_value;
-      } else {
-        fprintf(
-          stderr,
-          "Warning: Unexpected interval evaluation state in position_map_constB_z_numeric. Using "
-          "theta directly.\n"
-        );
-        fout[0] = theta;
-        return;
-      }
-    }
-  }
-
-  struct gkyl_qr_res res = gkyl_ridders(
-    position_map_numeric_optimization_function, &ridders_ctx, interval_lower, interval_upper,
-    interval_lower_eval, interval_upper_eval, 100, 1e-12
-  );
-  if (res.status || !gkyl_is_dfinite(res.res) || res.res < interval_lower ||
-      res.res > interval_upper) {
-    fout[0] = theta;
-    return;
-  }
-  Theta = res.res;
-map_value:
+  double B_lower_region = bmag_extrema[region];
+  double interval_lower = theta_extrema[region], interval_upper = theta_extrema[region + 1];
+  struct opt_Theta_ctx ridders_ctx = {
+    .gpm = gpm,
+    .bmag_ctx = gpm->bmag_ctx,
+    .dB_target = dB_target,
+    .dB_global_lower = dB_global_lower,
+    .B_lower_region = B_lower_region,
+  };
+  double Theta = position_map_invert_dB(&ridders_ctx, interval_lower, interval_upper, bscale);
   fout[0] = Theta * gpm->constB_ctx->map_strength + theta * (1 - gpm->constB_ctx->map_strength);
 
   bool enable_limits_min_B = gpm->constB_ctx->enable_maximum_slope_limits_at_min_B;
