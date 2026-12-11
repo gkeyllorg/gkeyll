@@ -1,5 +1,5 @@
 -- Simple sound wave of finite amplitude for the special relativistic Euler equations of an
--- ultra-relativistic gas, p = (gas_gamma - 1) e with gas_gamma = 4/3, with the Roe Riemann solver:
+-- ultra-relativistic gas, p = (gas_gamma - 1) e with gas_gamma = 4/3, with the HLLC Riemann solver:
 -- e = e0 (1 + 0.1 sin(2 pi x)) with v_x = tanh((c_s/gas_gamma) ln(e/e0)), for which atanh(v_x) -
 -- (c_s/gas_gamma) ln(e), the Riemann invariant of the left-going characteristics, is uniform, so
 -- the wave moves to the right only; one wavelength in a periodic domain of 64 cells, to t = 1/c_s,
@@ -7,8 +7,8 @@
 -- energy density. The finite-volume twin of vlasov/creg/rt_dg_sr_ultra_rel_euler_sound_wave_1x.c.
 -- Exact: e and v_x are constant along x = x0 + lambda_+(x0) t with lambda_+ = (v_x + c_s)/(1 + v_x
 -- c_s), until the wave breaks at t = -1/min(d lambda_+/d x0) = 5.45. The cell values of E of the
--- final frame differ from the exact cell averages by 1.90e-3 in L1, relative to the L1 norm of the
--- wave (E minus its mean). The totals of E and S_x are kept to round-off (below 1e-14).
+-- final frame differ from the exact cell averages by 1.85e-3 in L1, relative to the L1 norm of the
+-- wave (E minus its mean). The totals of E and S_x are kept to round-off (below 5e-14).
 
 local Moments = G0.Moments
 local SrUltraRelEuler = G0.Moments.Eq.SrUltraRelEuler
@@ -33,7 +33,7 @@ dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
 -- Fluid equations.
-sr_ultra_rel_euler = SrUltraRelEuler.new { gasGamma = gas_gamma, rpType = G0.SrUltraRelEulerRP.Roe }
+sr_ultra_rel_euler = SrUltraRelEuler.new { gasGamma = gas_gamma, rpType = G0.SrUltraRelEulerRP.HLLC }
 
 momentApp = Moments.App.new {
 

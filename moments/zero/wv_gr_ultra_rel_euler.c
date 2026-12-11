@@ -61,9 +61,18 @@ gr_ultra_rel_euler_wave(
   sr_ultra_rel_euler_riemann_sides(
     gr_ultra_rel_euler->sr.gas_gamma, ql_eff, qr_eff, &pl, &pr, fl, fr, lam
   );
+  bool masked = phil < 0.0 || phir < 0.0;
+  if (masked) {
+    // Both sides take the one evaluation of the live state, so the jumps are exactly zero.
+    pr = pl;
+    for (int i = 0; i < 4; ++i) {
+      fr[i] = fl[i];
+    }
+    lam[2] = lam[0];
+    lam[3] = lam[1];
+  }
   double lam_max = fmax(fmax(fabs(lam[0]), fabs(lam[1])), fmax(fabs(lam[2]), fabs(lam[3])));
 
-  bool masked = phil < 0.0 || phir < 0.0;
   if (type == GKYL_WV_LOW_ORDER_FLUX ||
       gr_ultra_rel_euler->rp_type == WV_GR_ULTRA_REL_EULER_RP_LAX) {
     gr_ultra_rel_euler_lax_waves(
@@ -74,8 +83,8 @@ gr_ultra_rel_euler_wave(
       s[k] = s[1];
     }
   } else if (gr_ultra_rel_euler->rp_type == WV_GR_ULTRA_REL_EULER_RP_HLL || masked) {
-    // Next to a masked cell the two states are equal, and HLL waves are then exactly zero. The two
-    // outer waves of HLL, put in the first and last places.
+    // Next to a masked cell the two states are equal, and HLL waves are then exactly zero (HLLC's
+    // are round-off). The two outer waves of HLL, put in the first and last places.
     double w2[8], s2[2];
     sr_ultra_rel_euler_hll_waves(ql_eff, qr_eff, fl, fr, lam, w2, s2);
     for (int i = 0; i < 4; ++i) {
@@ -87,6 +96,8 @@ gr_ultra_rel_euler_wave(
     for (int k = 1; k < num_waves - 1; ++k) {
       s[k] = 0.5 * (s2[0] + s2[1]);
     }
+  } else if (gr_ultra_rel_euler->rp_type == WV_GR_ULTRA_REL_EULER_RP_HLLC) {
+    sr_ultra_rel_euler_hllc_waves(ql_eff, qr_eff, &pl, &pr, fl, fr, lam, waves, s);
   } else {
     sr_ultra_rel_euler_roe_waves(
       gr_ultra_rel_euler->sr.gas_gamma, ql_eff, qr_eff, &pl, &pr, waves, s
@@ -224,7 +235,7 @@ gkyl_wv_gr_ultra_rel_euler_inew(const struct gkyl_wv_gr_ultra_rel_euler_inp *inp
     gkyl_malloc(sizeof(struct wv_gr_ultra_rel_euler));
 
   gr_ultra_rel_euler->sr.gas_gamma = inp->gas_gamma;
-  gr_ultra_rel_euler->sr.rp_type = WV_SR_ULTRA_REL_EULER_RP_ROE;
+  gr_ultra_rel_euler->sr.rp_type = WV_SR_ULTRA_REL_EULER_RP_HLLC;
   gr_ultra_rel_euler->rp_type = inp->rp_type;
 
   // Flat frame until a face is set.
@@ -239,7 +250,10 @@ gkyl_wv_gr_ultra_rel_euler_inew(const struct gkyl_wv_gr_ultra_rel_euler_inp *inp
   struct gkyl_wv_eqn *eqn = &gr_ultra_rel_euler->sr.eqn;
   eqn->type = GKYL_EQN_GR_ULTRA_REL_EULER;
   eqn->num_equations = 4;
-  eqn->num_waves = inp->rp_type == WV_GR_ULTRA_REL_EULER_RP_ROE ? 3 : 2;
+  // HLLC and Roe have a middle (shear) wave.
+  bool has_shear_wave = inp->rp_type == WV_GR_ULTRA_REL_EULER_RP_HLLC ||
+                        inp->rp_type == WV_GR_ULTRA_REL_EULER_RP_ROE;
+  eqn->num_waves = has_shear_wave ? 3 : 2;
   eqn->num_diag = 4;
 
   eqn->waves_func = gr_ultra_rel_euler_wave;
@@ -262,7 +276,7 @@ gkyl_wv_gr_ultra_rel_euler_inew(const struct gkyl_wv_gr_ultra_rel_euler_inp *inp
 
   eqn->set_face_geom_func = gr_ultra_rel_euler_set_face_geom;
   eqn->flux_func = gr_ultra_rel_euler_flux;
-  // The waves of the Lax flux are limited jointly; those of HLL and Roe one by one.
+  // The waves of the Lax flux are limited jointly; those of HLLC, HLL and Roe one by one.
   eqn->lax_limiter_func =
     inp->rp_type == WV_GR_ULTRA_REL_EULER_RP_LAX ? gr_ultra_rel_euler_lax_limiter : 0;
 

@@ -57,9 +57,18 @@ gr_euler_wave(
   struct sr_euler_prim pl, pr;
   double fl[5], fr[5], lam[4];
   sr_euler_riemann_sides(&gr_euler->sr.eos, ql_eff, qr_eff, &pl, &pr, fl, fr, lam);
+  bool masked = phil < 0.0 || phir < 0.0;
+  if (masked) {
+    // Both sides take the one evaluation of the live state, so the jumps are exactly zero.
+    pr = pl;
+    for (int i = 0; i < 5; ++i) {
+      fr[i] = fl[i];
+    }
+    lam[2] = lam[0];
+    lam[3] = lam[1];
+  }
   double lam_max = fmax(fmax(fabs(lam[0]), fabs(lam[1])), fmax(fabs(lam[2]), fabs(lam[3])));
 
-  bool masked = phil < 0.0 || phir < 0.0;
   if (type == GKYL_WV_LOW_ORDER_FLUX || gr_euler->rp_type == WV_GR_EULER_RP_LAX) {
     gr_euler_lax_waves(ql_eff, qr_eff, fl, fr, lam, gr_euler->lenr, gr_euler->shift_n, waves, s);
     // A third wave carries nothing.

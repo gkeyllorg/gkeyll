@@ -139,7 +139,7 @@ static void
 test_ctor(int cdim)
 {
   int cells[3] = {4, 3, 2};
-  struct ur_eqn_test et = ur_eqn_test_new(cdim, cells, WV_SR_ULTRA_REL_EULER_RP_ROE);
+  struct ur_eqn_test et = ur_eqn_test_new(cdim, cells, WV_SR_ULTRA_REL_EULER_RP_HLLC);
   struct dg_sr_ultra_rel_euler *sr_ultra_rel_euler =
     container_of(et.eqn, struct dg_sr_ultra_rel_euler, eqn);
   TEST_CHECK(et.eqn->num_equations == 4);
@@ -277,7 +277,7 @@ static void
 test_vol(int cdim)
 {
   int cells[3] = {3, 3, 3};
-  struct ur_eqn_test et = ur_eqn_test_new(cdim, cells, WV_SR_ULTRA_REL_EULER_RP_ROE);
+  struct ur_eqn_test et = ur_eqn_test_new(cdim, cells, WV_SR_ULTRA_REL_EULER_RP_HLLC);
   int nb = et.basis.num_basis;
   uint64_t st = 9;
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 4 * nb, et.local_ext.volume);
@@ -484,7 +484,7 @@ test_ctor_3x()
 static void
 test_surf_1x()
 {
-  test_surf(1, WV_SR_ULTRA_REL_EULER_RP_ROE);
+  test_surf(1, WV_SR_ULTRA_REL_EULER_RP_HLLC);
   test_surf(1, WV_SR_ULTRA_REL_EULER_RP_LAX);
 }
 
@@ -498,7 +498,7 @@ test_surf_2x()
 static void
 test_surf_3x()
 {
-  test_surf(3, WV_SR_ULTRA_REL_EULER_RP_ROE);
+  test_surf(3, WV_SR_ULTRA_REL_EULER_RP_HLLC);
 }
 
 static void
@@ -522,7 +522,7 @@ test_vol_3x()
 static void
 test_updater_1x()
 {
-  test_updater(1, WV_SR_ULTRA_REL_EULER_RP_ROE);
+  test_updater(1, WV_SR_ULTRA_REL_EULER_RP_HLLC);
   test_updater(1, WV_SR_ULTRA_REL_EULER_RP_HLL);
 }
 
@@ -536,7 +536,7 @@ test_updater_2x()
 static void
 test_updater_3x()
 {
-  test_updater(3, WV_SR_ULTRA_REL_EULER_RP_ROE);
+  test_updater(3, WV_SR_ULTRA_REL_EULER_RP_HLLC);
 }
 
 TEST_LIST = {

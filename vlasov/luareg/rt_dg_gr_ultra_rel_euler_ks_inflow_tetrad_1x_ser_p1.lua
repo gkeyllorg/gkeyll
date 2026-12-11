@@ -1,6 +1,6 @@
 -- Stationary supersonic inflow through the horizon for the general relativistic Euler equations of
 -- an ultra-relativistic gas, p = (gas_gamma - 1) e, gas_gamma = 4/3, with the DG solver (1x,
--- polynomial order 1, vertex positivity limiter, geometric source inside each stage) and the Roe
+-- polynomial order 1, vertex positivity limiter, geometric source inside each stage) and the HLLC
 -- flux in the locally flat frame of each face, on the slab through the x axis of a Schwarzschild
 -- hole of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of the axis, independent of
 -- y and z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H), gamma_xx = 1 + 2H,
@@ -15,7 +15,7 @@
 -- moments/creg/rt_gr_ultra_rel_ks_inflow_tetrad.c.
 -- Figures of merit (64 cells, polynomial order 1, to t = 20): the cell averages of E differ from
 -- the exact ones by 5.23e-6 in L1, relative to the L1 norm of the exact E; by the same measure S_x
--- 1.93e-6. The finite-volume twin on the same 64 cells gives 4.21e-4 for E.
+-- 1.93e-6. The finite-volume twin on the same 64 cells gives 4.16e-4 for E.
 
 local Vlasov = G0.Vlasov
 local GRUltraRelEuler = G0.Vlasov.Eq.GRUltraRelEuler
@@ -101,7 +101,7 @@ local function evalInit(t, xn)
 end
 
 -- Fluid equations.
-gr_ultra_rel_euler = GRUltraRelEuler.new { gasGamma = gas_gamma, rpType = "roe" }
+gr_ultra_rel_euler = GRUltraRelEuler.new { gasGamma = gas_gamma, rpType = "hllc" }
 
 -- Geometry: Schwarzschild in Cartesian Kerr-Schild coordinates.
 geom = Vlasov.Geom.new { spacetime = "blackHole", blackHoleParameters = { mass = mass_bh, spin = 0.0 } }

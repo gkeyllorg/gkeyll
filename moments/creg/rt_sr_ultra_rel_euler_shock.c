@@ -1,5 +1,5 @@
 // Riemann problem with tangential velocities for the special relativistic Euler equations of an
-// ultra-relativistic gas, p = (gas_gamma - 1) e with gas_gamma = 4/3, with the Roe Riemann solver:
+// ultra-relativistic gas, p = (gas_gamma - 1) e with gas_gamma = 4/3, with the HLLC Riemann solver:
 // (e, v_x, v_y) = (1, 0.5, 1/3) for x < 0 and (20, 0.5, 0.5) for x > 0 on [-1, 1] with 400 cells, t
 // = 1 (Riemann problem 1 of Mach & Pietka 2010, the parameters of
 // moments/creg/rt_gr_ultra_rel_shock.c). e is the rest-frame energy density. The finite-volume twin
@@ -8,8 +8,8 @@
 // at the contact): a shock at -0.3909, the contact at v_x* = 0.03213 with e* = 3.5774 and v_y =
 // 0.2823 (left of it) and 0.7357 (right), and a rarefaction from 0.4575 to 0.8. The mean states of
 // the final frame on -0.33 < x < -0.05 and 0.10 < x < 0.40, the plateaus left and right of the
-// contact, have e = 3.5796 and 3.5790. Its cell values differ from the exact cell averages by 0.55%
-// (E), 0.83% (S_x) and 0.53% (S_y) in L1, relative to the L1 norm of each.
+// contact, have e = 3.5803 and 3.5784. Its cell values differ from the exact cell averages by 0.61%
+// (E), 0.90% (S_x) and 0.60% (S_y) in L1, relative to the L1 norm of each.
 // Reference: P. Mach & M. Pietka (2010), "Exact solution of the hydrodynamical Riemann problem with
 // nonzero tangential velocities and the ultrarelativistic equation of state", Phys. Rev. E 81,
 // 046313.
@@ -158,7 +158,7 @@ main(int argc, char **argv)
   struct gkyl_wv_eqn *sr_ultra_rel_euler =
     gkyl_wv_sr_ultra_rel_euler_inew(&(struct gkyl_wv_sr_ultra_rel_euler_inp){
       .gas_gamma = ctx.gas_gamma,
-      .rp_type = WV_SR_ULTRA_REL_EULER_RP_ROE,
+      .rp_type = WV_SR_ULTRA_REL_EULER_RP_HLLC,
       .use_gpu = app_args.use_gpu,
     });
   ctx.equation = sr_ultra_rel_euler;

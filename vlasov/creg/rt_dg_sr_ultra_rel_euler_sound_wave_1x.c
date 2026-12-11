@@ -1,6 +1,6 @@
 // Simple sound wave of finite amplitude for the special relativistic Euler equations of an
 // ultra-relativistic gas, p = (gas_gamma - 1) e with gas_gamma = 4/3, with the DG solver (1x,
-// polynomial order 1, vertex positivity limiter only) and the Roe flux: e = e0 (1 + 0.1 sin(2 pi
+// polynomial order 1, vertex positivity limiter only) and the HLLC flux: e = e0 (1 + 0.1 sin(2 pi
 // x)) with v_x = tanh((c_s/gas_gamma) ln(e/e0)), for which atanh(v_x) - (c_s/gas_gamma) ln(e), the
 // Riemann invariant of the left-going characteristics, is uniform, so the wave moves to the right
 // only; one wavelength in a periodic domain of 64 cells, to t = 1/c_s, one sound-crossing time of
@@ -9,7 +9,7 @@
 // Exact: e and v_x are constant along x = x0 + lambda_+(x0) t with lambda_+ = (v_x + c_s)/(1 + v_x
 // c_s), until the wave breaks at t = -1/min(d lambda_+/d x0) = 5.45. The cell averages of E of the
 // final frame differ from the exact ones by 1.37e-4 in L1, relative to the L1 norm of the wave (E
-// minus its mean), and the expansions of E by 5.84e-4, against 1.90e-3 for the cell averages of the
+// minus its mean), and the expansions of E by 5.84e-4, against 1.85e-3 for the cell averages of the
 // finite-volume twin on the same 64 cells. The totals of E and S_x are kept to round-off (below
 // 5e-14).
 
@@ -151,7 +151,7 @@ main(int argc, char **argv)
   struct gkyl_wv_eqn *sr_ultra_rel_euler =
     gkyl_wv_sr_ultra_rel_euler_inew(&(struct gkyl_wv_sr_ultra_rel_euler_inp){
       .gas_gamma = ctx.gas_gamma,
-      .rp_type = WV_SR_ULTRA_REL_EULER_RP_ROE,
+      .rp_type = WV_SR_ULTRA_REL_EULER_RP_HLLC,
       .use_gpu = app_args.use_gpu,
     });
   ctx.equation = sr_ultra_rel_euler;

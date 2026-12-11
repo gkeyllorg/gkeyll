@@ -17,6 +17,12 @@ wv_sr_ultra_rel_euler_set_cu_dev_ptrs(
 )
 {
   switch (rp_type) {
+    case WV_SR_ULTRA_REL_EULER_RP_HLLC:
+      sr_ultra_rel_euler->eqn.num_waves = 3;
+      sr_ultra_rel_euler->eqn.waves_func = sr_ultra_rel_euler_wave_hllc_l;
+      sr_ultra_rel_euler->eqn.qfluct_func = sr_ultra_rel_euler_qfluct_hllc_l;
+      break;
+
     case WV_SR_ULTRA_REL_EULER_RP_ROE:
       sr_ultra_rel_euler->eqn.num_waves = 3;
       sr_ultra_rel_euler->eqn.waves_func = sr_ultra_rel_euler_wave_roe_l;
@@ -62,7 +68,10 @@ gkyl_wv_sr_ultra_rel_euler_cu_dev_inew(const struct gkyl_wv_sr_ultra_rel_euler_i
   sr_ultra_rel_euler->eqn.type = GKYL_EQN_SR_ULTRA_REL_EULER;
   sr_ultra_rel_euler->eqn.num_equations = 4;
   sr_ultra_rel_euler->eqn.num_diag = 4;
-  sr_ultra_rel_euler->eqn.num_waves = inp->rp_type == WV_SR_ULTRA_REL_EULER_RP_ROE ? 3 : 2;
+  // HLLC and Roe have a middle (shear) wave.
+  bool has_shear_wave = inp->rp_type == WV_SR_ULTRA_REL_EULER_RP_HLLC ||
+                        inp->rp_type == WV_SR_ULTRA_REL_EULER_RP_ROE;
+  sr_ultra_rel_euler->eqn.num_waves = has_shear_wave ? 3 : 2;
   sr_ultra_rel_euler->eqn.embed_geo = 0;
 
   sr_ultra_rel_euler->gas_gamma = inp->gas_gamma;

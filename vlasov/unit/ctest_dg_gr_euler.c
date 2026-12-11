@@ -80,7 +80,7 @@ struct gr_eqn_test {
   struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *calc_flat_ultra_rel;
 };
 
-// Solver rp of the system: 0 the default of the frame (HLLC, Roe), 1 HLL, 2 Lax.
+// Solver rp of the system: 0 HLLC (the default), 1 HLL, 2 Lax.
 static struct gr_eqn_test
 gr_eqn_test_new(int cdim, bool is_ultra_rel, int rp, bool is_curved)
 {
@@ -119,10 +119,10 @@ gr_eqn_test_new(int cdim, bool is_ultra_rel, int rp, bool is_curved)
 
   if (is_ultra_rel) {
     enum gkyl_wv_gr_ultra_rel_euler_rp gr_rps[3] = {
-      WV_GR_ULTRA_REL_EULER_RP_ROE, WV_GR_ULTRA_REL_EULER_RP_HLL, WV_GR_ULTRA_REL_EULER_RP_LAX
+      WV_GR_ULTRA_REL_EULER_RP_HLLC, WV_GR_ULTRA_REL_EULER_RP_HLL, WV_GR_ULTRA_REL_EULER_RP_LAX
     };
     enum gkyl_wv_sr_ultra_rel_euler_rp sr_rps[3] = {
-      WV_SR_ULTRA_REL_EULER_RP_ROE, WV_SR_ULTRA_REL_EULER_RP_HLL, WV_SR_ULTRA_REL_EULER_RP_LAX
+      WV_SR_ULTRA_REL_EULER_RP_HLLC, WV_SR_ULTRA_REL_EULER_RP_HLL, WV_SR_ULTRA_REL_EULER_RP_LAX
     };
     et.wv = gkyl_wv_gr_ultra_rel_euler_inew(&(struct gkyl_wv_gr_ultra_rel_euler_inp){
       .gas_gamma = gas_gamma_ultra_rel,
@@ -632,7 +632,7 @@ test_horizon_flux(bool is_ultra_rel)
     et.spacetime = gkyl_gr_blackhole_new(false, 1.0, 0.0, 0.0, 0.0, 0.0);
     if (is_ultra_rel) {
       enum gkyl_wv_gr_ultra_rel_euler_rp gr_rps[3] = {
-        WV_GR_ULTRA_REL_EULER_RP_ROE, WV_GR_ULTRA_REL_EULER_RP_HLL, WV_GR_ULTRA_REL_EULER_RP_LAX
+        WV_GR_ULTRA_REL_EULER_RP_HLLC, WV_GR_ULTRA_REL_EULER_RP_HLL, WV_GR_ULTRA_REL_EULER_RP_LAX
       };
       et.wv = gkyl_wv_gr_ultra_rel_euler_inew(&(struct gkyl_wv_gr_ultra_rel_euler_inp){
         .gas_gamma = gas_gamma_ultra_rel,

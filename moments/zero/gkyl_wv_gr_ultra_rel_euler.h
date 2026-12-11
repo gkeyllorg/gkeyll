@@ -16,8 +16,9 @@
 
 // Riemann solver.
 enum gkyl_wv_gr_ultra_rel_euler_rp {
-  WV_GR_ULTRA_REL_EULER_RP_ROE = 0, // Roe in the locally flat frame of the face (default).
+  WV_GR_ULTRA_REL_EULER_RP_HLLC = 0, // HLLC in the locally flat frame of the face (default).
   WV_GR_ULTRA_REL_EULER_RP_HLL, // HLL in the locally flat frame of the face.
+  WV_GR_ULTRA_REL_EULER_RP_ROE, // Roe in the locally flat frame of the face.
   WV_GR_ULTRA_REL_EULER_RP_LAX // Local Lax-Friedrichs with the largest speed in the curved coordinates.
 };
 

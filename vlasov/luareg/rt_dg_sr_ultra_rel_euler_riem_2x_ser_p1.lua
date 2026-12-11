@@ -1,17 +1,17 @@
 -- Two-dimensional Riemann problem for the special relativistic Euler equations of an
 -- ultra-relativistic gas, p = (gas_gamma - 1) e with gas_gamma = 4/3, with the DG solver (2x,
--- polynomial order 1, vertex positivity limiter only) and the HLL flux, on [-1, 1]^2 with 128 x 128
--- cells to t = 0.8: the pressures and velocities of the problem of Del Zanna & Bucciantini (2002)
--- (rt_dg_sr_euler_riem_2x) with e = 3 p. Quadrants (e, v_x, v_y): (8.288961e-3, 0, 0) for x, y > 0;
--- (3, 0.99, 0) for x < 0 < y; (3, 0, 0) for x, y < 0; (3, 0, 0.99) for y < 0 < x. e is the
+-- polynomial order 1, vertex positivity limiter only) and the HLLC flux, on [-1, 1]^2 with 128 x
+-- 128 cells to t = 0.8: the pressures and velocities of the problem of Del Zanna & Bucciantini
+-- (2002) (rt_dg_sr_euler_riem_2x) with e = 3 p. Quadrants (e, v_x, v_y): (8.288961e-3, 0, 0) for x,
+-- y > 0; (3, 0.99, 0) for x < 0 < y; (3, 0, 0) for x, y < 0; (3, 0, 0.99) for y < 0 < x. e is the
 -- rest-frame energy density.
--- In the final frame (cell averages) e ranges from 7.92e-3 (below the smallest initial value,
--- 8.29e-3) to 604 and the largest Lorentz factor is 8.18; on the diagonal at x = y = -0.2 the
--- Lorentz factor is 4.81 (e = 0.627), against 2.94 with the characteristic slope limiter
+-- In the final frame (cell averages) e ranges from 8.24e-3 (below the smallest initial value,
+-- 8.29e-3) to 550 and the largest Lorentz factor is 8.16; on the diagonal at x = y = -0.2 the
+-- Lorentz factor is 6.38 (e = 0.209), against 3.61 with the characteristic slope limiter
 -- (rt_dg_sr_ultra_rel_euler_riem_limited_2x) and 4.36 with the Lax flux
 -- (rt_dg_sr_ultra_rel_euler_riem_lax_2x). The mean difference of the cell averages of E from the
--- limited run is 0.88% of the mean E, and from the Lax run 0.23%. The solution is symmetric about
--- the diagonal; the cell averages of the final frame depart from that by less than 1e-11 in L1 of
+-- limited run is 0.60% of the mean E, and from the Lax run 0.89%. The solution is symmetric about
+-- the diagonal; the cell averages of the final frame depart from that by less than 5e-11 in L1 of
 -- E, relative to the L1 norm of E.
 -- Reference: L. Del Zanna & N. Bucciantini (2002), Astron. Astrophys. 390, 1177.
 
@@ -58,7 +58,7 @@ dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
 -- Fluid equations.
-sr_ultra_rel_euler = SrUltraRelEuler.new { gasGamma = gas_gamma, rpType = G0.SrUltraRelEulerRP.HLL }
+sr_ultra_rel_euler = SrUltraRelEuler.new { gasGamma = gas_gamma, rpType = G0.SrUltraRelEulerRP.HLLC }
 
 vlasovApp = Vlasov.App.new {
 

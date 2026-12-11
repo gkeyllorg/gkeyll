@@ -1,6 +1,6 @@
 -- Simple sound wave of finite amplitude for the general relativistic Euler equations of an
 -- ultra-relativistic gas, p = (gas_gamma - 1) e, gas_gamma = 4/3, with the DG solver (1x,
--- polynomial order 1, vertex positivity limiter, geometric source inside each stage) and the Roe
+-- polynomial order 1, vertex positivity limiter, geometric source inside each stage) and the HLLC
 -- flux in the locally flat frame of each face, on the Minkowski spacetime: e = e0 (1 + 0.1 sin(2
 -- pi x)) with v_x = tanh((c_s/gas_gamma) ln(e/e0)), for which atanh(v_x) - (c_s/gas_gamma) ln(e),
 -- the Riemann invariant of the left-going characteristics, is uniform, so the wave moves to the
@@ -12,7 +12,7 @@
 -- moments/creg/rt_gr_ultra_rel_sound_wave_tetrad.c.
 -- Figures of merit (64 cells, polynomial order 1, to t = 1/c_s): the cell averages of E differ
 -- from the exact ones by 1.37e-4 in L1, relative to the L1 norm of the wave (E minus its mean); by
--- the same measure S_x 7.90e-5. The finite-volume twin on the same 64 cells gives 1.90e-3 for E.
+-- the same measure S_x 7.90e-5. The finite-volume twin on the same 64 cells gives 1.85e-3 for E.
 
 local Vlasov = G0.Vlasov
 local GRUltraRelEuler = G0.Vlasov.Eq.GRUltraRelEuler
@@ -57,7 +57,7 @@ local function evalInit(t, xn)
 end
 
 -- Fluid equations.
-gr_ultra_rel_euler = GRUltraRelEuler.new { gasGamma = gas_gamma, rpType = "roe" }
+gr_ultra_rel_euler = GRUltraRelEuler.new { gasGamma = gas_gamma, rpType = "hllc" }
 
 -- Geometry: Minkowski.
 geom = Vlasov.Geom.new { spacetime = "minkowski" }

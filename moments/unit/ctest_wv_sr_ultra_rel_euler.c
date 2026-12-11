@@ -1,6 +1,6 @@
 // Unit tests of the ultra-relativistic special relativistic Euler equation object
-// (wv_sr_ultra_rel_euler): primitive recovery, fluxes, characteristic speeds, the Roe, HLL and
-// Lax Riemann solvers, and the numerical flux of the DG surface terms.
+// (wv_sr_ultra_rel_euler): primitive recovery, fluxes, characteristic speeds, the HLLC, Roe, HLL
+// and Lax Riemann solvers, and the numerical flux of the DG surface terms.
 #include <acutest.h>
 
 #include <gkyl_util.h>
@@ -12,9 +12,11 @@ static const double gas_gammas[] = {1.01, 4.0 / 3.0, 5.0 / 3.0, 2.0};
 static const int num_gas_gamma = sizeof(gas_gammas) / sizeof(gas_gammas[0]);
 
 static const enum gkyl_wv_sr_ultra_rel_euler_rp rp_types[] = {
-  WV_SR_ULTRA_REL_EULER_RP_ROE, WV_SR_ULTRA_REL_EULER_RP_HLL, WV_SR_ULTRA_REL_EULER_RP_LAX
+  WV_SR_ULTRA_REL_EULER_RP_HLLC, WV_SR_ULTRA_REL_EULER_RP_ROE, WV_SR_ULTRA_REL_EULER_RP_HLL,
+  WV_SR_ULTRA_REL_EULER_RP_LAX
 };
-static const char *rp_names[] = {"Roe", "HLL", "Lax"};
+static const char *rp_names[] = {"HLLC", "Roe", "HLL", "Lax"};
+static const int num_rp = sizeof(rp_types) / sizeof(rp_types[0]);
 
 // Orthonormal frames [norm, tau1, tau2] with tau1 x tau2 = norm: x, y and an oblique normal.
 static const double frames[3][3][3] = {
@@ -69,10 +71,12 @@ new_eqn(double gas_gamma, enum gkyl_wv_sr_ultra_rel_euler_rp rp_type)
 void
 test_object(void)
 {
-  for (int r = 0; r < 3; ++r) {
+  for (int r = 0; r < num_rp; ++r) {
     struct gkyl_wv_eqn *eqn = new_eqn(5.0 / 3.0, rp_types[r]);
     TEST_CHECK(eqn->num_equations == 4);
-    TEST_CHECK(eqn->num_waves == (rp_types[r] == WV_SR_ULTRA_REL_EULER_RP_ROE ? 3 : 2));
+    bool has_shear_wave = rp_types[r] == WV_SR_ULTRA_REL_EULER_RP_HLLC ||
+                          rp_types[r] == WV_SR_ULTRA_REL_EULER_RP_ROE;
+    TEST_CHECK(eqn->num_waves == (has_shear_wave ? 3 : 2));
     TEST_CHECK(gkyl_wv_sr_ultra_rel_euler_gas_gamma(eqn) == 5.0 / 3.0);
     TEST_CHECK(gkyl_wv_sr_ultra_rel_euler_rp_type(eqn) == rp_types[r]);
     TEST_CHECK(!gkyl_wv_eqn_is_cu_dev(eqn));
@@ -349,7 +353,7 @@ test_riemann_identities(void)
   // waves also carry 1/sqrt(gas_gamma - 1).
   for (int g = 0; g < num_gas_gamma; ++g) {
     double gas_gamma = gas_gammas[g];
-    for (int r = 0; r < 3; ++r) {
+    for (int r = 0; r < num_rp; ++r) {
       struct gkyl_wv_eqn *eqn = new_eqn(gas_gamma, rp_types[r]);
       int nw = eqn->num_waves, num_unordered = 0, num_unbounded = 0;
       uint64_t st = 11;
@@ -497,12 +501,12 @@ void
 test_low_order_lax(void)
 {
   // The low-order waves of every solver are the Lax waves (compared with those of the Lax object
-  // in units of the conditioning of the fluxes), with a zero third wave for Roe.
+  // in units of the conditioning of the fluxes), with a zero third wave for HLLC and Roe.
   uint64_t st = 19;
   for (int g = 0; g < num_gas_gamma; ++g) {
     double gas_gamma = gas_gammas[g];
     struct gkyl_wv_eqn *lax = new_eqn(gas_gamma, WV_SR_ULTRA_REL_EULER_RP_LAX);
-    for (int r = 0; r < 3; ++r) {
+    for (int r = 0; r < num_rp; ++r) {
       struct gkyl_wv_eqn *eqn = new_eqn(gas_gamma, rp_types[r]);
       int num_bad = 0, num_bits = 0;
       double worst = 0.0;
@@ -606,14 +610,16 @@ test_numerical_flux(void)
   // relative to the larger E of the pair: it is F(q_l) + amdq and F(q_r) - apdq of the high-order
   // waves of the object, to the conditioning of the fluxes of the pair (times
   // 1/sqrt(gas_gamma - 1) for the Roe waves, as in riemann_identities), with the largest speed of
-  // those waves. It is consistent, F(q, q) = F(q), and for Roe and HLL it is F(q_l) when every
-  // wave moves to the right (pairs that flow along the normal faster than sound).
+  // those waves. It is consistent, F(q, q) = F(q) (for HLLC in units of the conditioning
+  // 1 + lambda_max/min(lambda - lambda*) of its star states), and for HLLC, Roe and HLL it is F(q_l)
+  // when every wave moves to the right (pairs that flow along the normal faster than sound).
   for (int g = 0; g < num_gas_gamma; ++g) {
     double gas_gamma = gas_gammas[g];
-    for (int r = 0; r < 3; ++r) {
+    for (int r = 0; r < num_rp; ++r) {
       struct gkyl_wv_eqn *eqn = new_eqn(gas_gamma, rp_types[r]);
       bool is_roe = rp_types[r] == WV_SR_ULTRA_REL_EULER_RP_ROE;
       bool is_lax = rp_types[r] == WV_SR_ULTRA_REL_EULER_RP_LAX;
+      bool is_hllc = rp_types[r] == WV_SR_ULTRA_REL_EULER_RP_HLLC;
       double amp = is_roe ? 1.0 / sqrt(gas_gamma - 1.0) : 1.0;
       uint64_t st = 23;
       double worst_left_cond = 0.0, worst_right_cond = 0.0, worst_speed = 0.0, worst_same = 0.0;
@@ -643,9 +649,14 @@ test_numerical_flux(void)
           }
           worst_speed = fmax(worst_speed, fabs(smax - smax_ref));
 
+          double amp_same = 1.0;
+          if (is_hllc) {
+            solve_rp(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, ql, waves, s, amdq, apdq);
+            amp_same += fmax(fabs(s[0]), fabs(s[2])) / fmin(s[1] - s[0], s[2] - s[1]);
+          }
           sr_ultra_rel_euler_numerical_flux(eqn, ql, ql, flux);
           for (int i = 0; i < 4; ++i) {
-            worst_same = fmax(worst_same, fabs(flux[i] - fl[i]) / ql[0]);
+            worst_same = fmax(worst_same, fabs(flux[i] - fl[i]) / (ql[0] * amp_same));
           }
         }
 
@@ -685,6 +696,126 @@ test_numerical_flux(void)
   }
 }
 
+void
+test_hllc_contact(void)
+{
+  // An isolated shear wave (equal e and v_x, any tangential velocities) is resolved exactly: zero
+  // outer waves, middle speed v_x. A trivial problem has no fluctuations; its waves are the
+  // round-off of the star states, which carry 1/(lambda - lambda*) (below about 1e-10 of the state
+  // with the conditioning factor of sr_ultra_rel_euler_hllc_waves).
+  uint64_t st = 29;
+  for (int g = 0; g < num_gas_gamma; ++g) {
+    struct gkyl_wv_eqn *eqn = new_eqn(gas_gammas[g], WV_SR_ULTRA_REL_EULER_RP_HLLC);
+    double vl[3] = {0.3, 0.6, -0.2}, vr[3] = {0.3, -0.5, 0.7}, ql[4], qr[4];
+    gkyl_wv_sr_ultra_rel_euler_cons_vars(eqn, 2.0, vl, ql);
+    gkyl_wv_sr_ultra_rel_euler_cons_vars(eqn, 2.0, vr, qr);
+    double waves[12], s[3], amdq[4], apdq[4];
+    solve_rp(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, waves, s, amdq, apdq);
+    double scale = fmax(ql[0], qr[0]), worst_outer = 0.0;
+    for (int i = 0; i < 4; ++i) {
+      worst_outer = fmax(worst_outer, fmax(fabs(waves[i]), fabs(waves[8 + i])) / scale);
+    }
+    TEST_CHECK(fabs(s[1] - 0.3) <= 1e-14 && worst_outer <= 1e-14);
+    TEST_MSG(
+      "gas_gamma %g: middle speed - v_x %.1e, largest outer wave %.1e of E", gas_gammas[g],
+      s[1] - 0.3, worst_outer
+    );
+
+    double worst_wave = 0.0, worst_fluct = 0.0;
+    for (int n = 0; n < 1000; ++n) {
+      double e, v[3], q[4];
+      random_prim(&st, n % 4 == 0, &e, v);
+      gkyl_wv_sr_ultra_rel_euler_cons_vars(eqn, e, v, q);
+      solve_rp(eqn, GKYL_WV_HIGH_ORDER_FLUX, q, q, waves, s, amdq, apdq);
+      for (int i = 0; i < 4; ++i) {
+        for (int k = 0; k < 3; ++k) {
+          worst_wave = fmax(worst_wave, fabs(waves[4 * k + i]) / q[0]);
+        }
+        worst_fluct = fmax(worst_fluct, (fabs(amdq[i]) + fabs(apdq[i])) / q[0]);
+      }
+    }
+    TEST_CHECK(worst_wave <= 1e-8 && worst_fluct <= 1e-12);
+    TEST_MSG(
+      "gas_gamma %g: trivial problem, largest wave %.1e, fluctuation %.1e (relative to E)",
+      gas_gammas[g], worst_wave, worst_fluct
+    );
+    gkyl_wv_eqn_release(eqn);
+  }
+}
+
+void
+test_degenerate_bracket(void)
+{
+  // A uniform flow at W = 7e4 (lambda-+ within 1e-10 of 1) and two such beams head on: the
+  // fluctuations are finite and the uniform problem has none.
+  for (int r = 0; r < num_rp; ++r) {
+    struct gkyl_wv_eqn *eqn = new_eqn(4.0 / 3.0, rp_types[r]);
+    double v = 1.0 - 1.0e-10;
+    double vp[3] = {v, 0.0, 0.0}, vm[3] = {-v, 0.0, 0.0}, q[4], qm[4];
+    gkyl_wv_sr_ultra_rel_euler_cons_vars(eqn, 1.0, vp, q);
+    gkyl_wv_sr_ultra_rel_euler_cons_vars(eqn, 1.0, vm, qm);
+    double waves[12], s[3], amdq[4], apdq[4];
+    solve_rp(eqn, GKYL_WV_HIGH_ORDER_FLUX, q, q, waves, s, amdq, apdq);
+    double worst_fluct = 0.0, worst_wave = 0.0;
+    int num_inf = 0;
+    for (int i = 0; i < 4; ++i) {
+      num_inf += !(isfinite(amdq[i]) && isfinite(apdq[i]));
+      worst_fluct = fmax(worst_fluct, (fabs(amdq[i]) + fabs(apdq[i])) / q[0]);
+      for (int k = 0; k < eqn->num_waves; ++k) {
+        worst_wave = fmax(worst_wave, fabs(waves[4 * k + i]) / q[0]);
+      }
+    }
+    solve_rp(eqn, GKYL_WV_HIGH_ORDER_FLUX, q, qm, waves, s, amdq, apdq);
+    for (int i = 0; i < 4; ++i) {
+      num_inf += !(isfinite(amdq[i]) && isfinite(apdq[i]));
+    }
+    TEST_CHECK(num_inf == 0 && worst_fluct <= 1e-15 && worst_wave <= 1e-7);
+    TEST_MSG(
+      "%s: %d non-finite fluctuations; uniform flow, (|amdq| + |apdq|)/E %.1e, |wave|/E %.1e",
+      rp_names[r], num_inf, worst_fluct, worst_wave
+    );
+    gkyl_wv_eqn_release(eqn);
+  }
+}
+
+void
+test_first_order_positivity(void)
+{
+  // First-order update of random admissible triples, U_i - nu/alpha (A+dQ_{i-1/2} + A-dQ_{i+1/2}),
+  // at nu = 2/3 (the sub-updates of p = 1 DG at lambda alpha = 1/3): admissible every time for the
+  // solvers whose intermediate states are admissible (HLLC, HLL, Lax; the Roe states are not made
+  // admissible).
+  for (int g = 0; g < num_gas_gamma; ++g) {
+    for (int r = 0; r < num_rp; ++r) {
+      if (rp_types[r] == WV_SR_ULTRA_REL_EULER_RP_ROE) {
+        continue;
+      }
+      struct gkyl_wv_eqn *eqn = new_eqn(gas_gammas[g], rp_types[r]);
+      uint64_t st = 5;
+      int num_bad = 0;
+      for (int n = 0; n < 3000; ++n) {
+        double q[3][4], amax = 0.0;
+        for (int c = 0; c < 3; ++c) {
+          double e, v[3];
+          random_prim(&st, (n + c) % 4 == 0, &e, v);
+          gkyl_wv_sr_ultra_rel_euler_cons_vars(eqn, e, v, q[c]);
+          amax = fmax(amax, gkyl_wv_eqn_max_speed(eqn, q[c]));
+        }
+        double waves[12], s[3], amdq_l[4], apdq_l[4], amdq_r[4], apdq_r[4], qn[4];
+        solve_rp(eqn, GKYL_WV_HIGH_ORDER_FLUX, q[0], q[1], waves, s, amdq_l, apdq_l);
+        solve_rp(eqn, GKYL_WV_HIGH_ORDER_FLUX, q[1], q[2], waves, s, amdq_r, apdq_r);
+        for (int i = 0; i < 4; ++i) {
+          qn[i] = q[1][i] - (2.0 / 3.0) / amax * (apdq_l[i] + amdq_r[i]);
+        }
+        num_bad += !gkyl_wv_eqn_check_inv(eqn, qn);
+      }
+      TEST_CHECK(num_bad == 0);
+      TEST_MSG("gas_gamma %g, %s: %d inadmissible updates", gas_gammas[g], rp_names[r], num_bad);
+      gkyl_wv_eqn_release(eqn);
+    }
+  }
+}
+
 TEST_LIST = {
   {"object", test_object},
   {"prim_round_trip", test_prim_round_trip},
@@ -696,5 +827,8 @@ TEST_LIST = {
   {"low_order_lax", test_low_order_lax},
   {"theta_to_admissible", test_theta_to_admissible},
   {"numerical_flux", test_numerical_flux},
+  {"hllc_contact", test_hllc_contact},
+  {"degenerate_bracket", test_degenerate_bracket},
+  {"first_order_positivity", test_first_order_positivity},
   {NULL, NULL}
 };

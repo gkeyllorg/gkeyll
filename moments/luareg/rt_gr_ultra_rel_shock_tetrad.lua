@@ -3,7 +3,7 @@
 -- P. Mach and M. Piętka (2010), "Exact solution of the hydrodynamical Riemann problem with nonzero tangential velocities and the ultrarelativistic equation of state",
 -- Physical Review E, Volume 81 (4): 046313.
 -- https://arxiv.org/abs/0905.0349
--- Uses the Roe flux in the locally flat frame of each face.
+-- Uses the HLLC flux in the locally flat frame of each face.
 
 local Moments = G0.Moments
 local GRUltraRelEuler = G0.Moments.Eq.GRUltraRelEuler
@@ -55,7 +55,7 @@ momentApp = Moments.App.new {
   fluid = Moments.Species.new {
     equation = GRUltraRelEuler.new {
       gasGamma = gas_gamma,
-      rpType = "roe"
+      rpType = "hllc"
     },
 
     -- Initial conditions function.

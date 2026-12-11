@@ -6,7 +6,7 @@
 -- Physical Review Letters, Volume 60 (18): 1781-1784.
 -- https://journals.aps.org/prl/abstract/10.1103/PhysRevLett.60.1781
 -- The wind fills the domain at the start.
--- Uses the Roe flux in the locally flat frame of each face.
+-- Uses the HLLC flux in the locally flat frame of each face.
 
 local Moments = G0.Moments
 local GRUltraRelEuler = G0.Moments.Eq.GRUltraRelEuler
@@ -71,7 +71,7 @@ momentApp = Moments.App.new {
         posY = pos_y,
         posZ = pos_z
       },
-      rpType = "roe"
+      rpType = "hllc"
     },
 
     -- Initial conditions function.

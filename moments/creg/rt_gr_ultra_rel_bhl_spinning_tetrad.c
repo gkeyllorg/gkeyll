@@ -6,7 +6,7 @@
 // Physical Review Letters, Volume 60 (18): 1781-1784.
 // https://journals.aps.org/prl/abstract/10.1103/PhysRevLett.60.1781
 // The wind fills the domain at the start.
-// Uses the Roe flux in the locally flat frame of each face.
+// Uses the HLLC flux in the locally flat frame of each face.
 
 #include <math.h>
 #include <stdio.h>
@@ -180,7 +180,7 @@ main(int argc, char **argv)
   struct gkyl_wv_eqn *gr_ultra_rel_euler =
     gkyl_wv_gr_ultra_rel_euler_inew(&(struct gkyl_wv_gr_ultra_rel_euler_inp){
       .gas_gamma = ctx.gas_gamma,
-      .rp_type = WV_GR_ULTRA_REL_EULER_RP_ROE,
+      .rp_type = WV_GR_ULTRA_REL_EULER_RP_HLLC,
     });
   ctx.equation = gr_ultra_rel_euler;
 

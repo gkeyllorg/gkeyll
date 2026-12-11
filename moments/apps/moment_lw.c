@@ -100,8 +100,9 @@ static const struct gkyl_str_int_pair sr_euler_eos_type[] = {
 
 // Ultra-relativistic SR Euler Riemann problem -> enum map.
 static const struct gkyl_str_int_pair sr_ultra_rel_euler_rp_type[] = {
-  {"Roe", WV_SR_ULTRA_REL_EULER_RP_ROE},
+  {"HLLC", WV_SR_ULTRA_REL_EULER_RP_HLLC},
   {"HLL", WV_SR_ULTRA_REL_EULER_RP_HLL},
+  {"Roe", WV_SR_ULTRA_REL_EULER_RP_ROE},
   {"Lax", WV_SR_ULTRA_REL_EULER_RP_LAX},
   {0, 0}
 };
@@ -260,6 +261,7 @@ static const struct gkyl_str_int_pair gr_maxwell_rp_type[] =
 
 // General relativistic Euler Riemann problem (ultra-relativistic equation of state) -> enum map.
 static const struct gkyl_str_int_pair gr_ultra_rel_euler_rp_type[] = {
+  {"hllc", WV_GR_ULTRA_REL_EULER_RP_HLLC},
   {"hll", WV_GR_ULTRA_REL_EULER_RP_HLL},
   {"roe", WV_GR_ULTRA_REL_EULER_RP_ROE},
   {"lax", WV_GR_ULTRA_REL_EULER_RP_LAX},
@@ -299,6 +301,22 @@ static const struct gkyl_str_int_pair gr_mhd_rp_type[] =
 // General relativistic magnetohydrodynamics Riemann problem in the tetrad basis -> enum map.
 static const struct gkyl_str_int_pair gr_mhd_tetrad_rp_type[] =
   {{"hll", WV_GR_MHD_TETRAD_RP_HLL}, {"lax", WV_GR_MHD_TETRAD_RP_LAX}, {0, 0}};
+
+// Value of the Riemann solver named by the "rpType" field of the table on top of the stack
+// (default_name when absent); an unknown name is an error.
+static int
+moment_rp_type_by_name(
+  lua_State *L, const struct gkyl_str_int_pair *pairs, const char *default_name,
+  const char *eqn_name
+)
+{
+  const char *rp_str = glua_tbl_get_string(L, "rpType", default_name);
+  int rp_type = gkyl_search_str_int_pair_by_str(pairs, rp_str, -1);
+  if (rp_type < 0) {
+    luaL_error(L, "%s: unknown rpType \"%s\".", eqn_name, rp_str);
+  }
+  return rp_type;
+}
 
 // Metatable name for equation object input struct.
 #define MOMENT_WAVE_EQN_METATABLE_NM "GkeyllZero.App.Moments.Eq"
@@ -363,10 +381,17 @@ wv_eqn_get_spacetime(lua_State *L)
 static int
 eqn_euler_lw_new(lua_State *L)
 {
-  struct wv_eqn_lw *euler_lw = gkyl_malloc(sizeof(*euler_lw));
-
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 1.4);
   enum gkyl_wv_euler_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_EULER_RP_ROE);
+  if (rp_type != WV_EULER_RP_ROE && rp_type != WV_EULER_RP_HLLC && rp_type != WV_EULER_RP_LAX &&
+      rp_type != WV_EULER_RP_HLL) {
+    return luaL_error(
+      L, "Euler: \"rpType\" must be G0.EulerRP.Roe, G0.EulerRP.HLLC, G0.EulerRP.Lax or "
+         "G0.EulerRP.HLL!"
+    );
+  }
+
+  struct wv_eqn_lw *euler_lw = gkyl_malloc(sizeof(*euler_lw));
 
   euler_lw->magic = MOMENT_EQN_DEFAULT;
   euler_lw->eqn = gkyl_wv_euler_inew(&(struct gkyl_wv_euler_inp){
@@ -448,12 +473,23 @@ static struct luaL_Reg eqn_iso_euler_ctor[] = {{"new", eqn_iso_euler_lw_new}, {0
 static int
 eqn_sr_euler_lw_new(lua_State *L)
 {
-  struct wv_eqn_lw *sr_euler_lw = gkyl_malloc(sizeof(*sr_euler_lw));
-
   enum gkyl_wv_sr_euler_eos eos = glua_tbl_get_integer(L, "eos", WV_SR_EULER_EOS_IDEAL);
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 5.0 / 3.0);
   int vdim = glua_tbl_get_integer(L, "vdim", 3);
   enum gkyl_wv_sr_euler_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_SR_EULER_RP_HLLC);
+  if (eos != WV_SR_EULER_EOS_IDEAL && eos != WV_SR_EULER_EOS_RC && eos != WV_SR_EULER_EOS_SYNGE) {
+    return luaL_error(
+      L, "SrEuler: \"eos\" must be G0.SrEulerEOS.Ideal, G0.SrEulerEOS.RC or G0.SrEulerEOS.Synge!"
+    );
+  }
+  if (rp_type != WV_SR_EULER_RP_HLLC && rp_type != WV_SR_EULER_RP_HLL &&
+      rp_type != WV_SR_EULER_RP_LAX) {
+    return luaL_error(
+      L, "SrEuler: \"rpType\" must be G0.SrEulerRP.HLLC, G0.SrEulerRP.HLL or G0.SrEulerRP.Lax!"
+    );
+  }
+
+  struct wv_eqn_lw *sr_euler_lw = gkyl_malloc(sizeof(*sr_euler_lw));
 
   sr_euler_lw->magic = MOMENT_EQN_DEFAULT;
   sr_euler_lw->eqn = gkyl_wv_sr_euler_inew(&(struct gkyl_wv_sr_euler_inp){
@@ -534,17 +570,25 @@ static struct luaL_Reg eqn_sr_euler_ctor[] = {
 /* Special Relativistic Euler Equations (Ultra-Relativistic Equation of State) */
 /* ******************************************************************************* */
 
-// SrUltraRelEuler.new { gasGamma = 4/3, rpType = G0.SrUltraRelEulerRP.Roe }
-// where rpType is one of G0.SrUltraRelEulerRP.Roe, G0.SrUltraRelEulerRP.HLL or
-// G0.SrUltraRelEulerRP.Lax. The state is [E, S_x, S_y, S_z].
+// SrUltraRelEuler.new { gasGamma = 4/3, rpType = G0.SrUltraRelEulerRP.HLLC }
+// where rpType is one of G0.SrUltraRelEulerRP.HLLC, G0.SrUltraRelEulerRP.HLL,
+// G0.SrUltraRelEulerRP.Roe or G0.SrUltraRelEulerRP.Lax (default HLLC). The state is
+// [E, S_x, S_y, S_z].
 static int
 eqn_sr_ultra_rel_euler_lw_new(lua_State *L)
 {
-  struct wv_eqn_lw *sr_ultra_rel_euler_lw = gkyl_malloc(sizeof(*sr_ultra_rel_euler_lw));
-
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 4.0 / 3.0);
   enum gkyl_wv_sr_ultra_rel_euler_rp rp_type =
-    glua_tbl_get_integer(L, "rpType", WV_SR_ULTRA_REL_EULER_RP_ROE);
+    glua_tbl_get_integer(L, "rpType", WV_SR_ULTRA_REL_EULER_RP_HLLC);
+  if (rp_type != WV_SR_ULTRA_REL_EULER_RP_HLLC && rp_type != WV_SR_ULTRA_REL_EULER_RP_HLL &&
+      rp_type != WV_SR_ULTRA_REL_EULER_RP_ROE && rp_type != WV_SR_ULTRA_REL_EULER_RP_LAX) {
+    return luaL_error(
+      L, "SrUltraRelEuler: \"rpType\" must be G0.SrUltraRelEulerRP.HLLC, "
+         "G0.SrUltraRelEulerRP.HLL, G0.SrUltraRelEulerRP.Roe or G0.SrUltraRelEulerRP.Lax!"
+    );
+  }
+
+  struct wv_eqn_lw *sr_ultra_rel_euler_lw = gkyl_malloc(sizeof(*sr_ultra_rel_euler_lw));
 
   sr_ultra_rel_euler_lw->magic = MOMENT_EQN_DEFAULT;
   sr_ultra_rel_euler_lw->eqn =
@@ -977,14 +1021,13 @@ static const luaL_Reg eqn_iso_euler_mixture_ctor[] = {{"new", eqn_iso_euler_mixt
 static int
 eqn_gr_maxwell_lw_new(lua_State *L)
 {
-  struct wv_eqn_lw *gr_maxwell_lw = gkyl_malloc(sizeof(*gr_maxwell_lw));
-
   double e_fact = glua_tbl_get_number(L, "elcErrorSpeedFactor", 0.0);
   double b_fact = glua_tbl_get_number(L, "mgnErrorSpeedFactor", 0.0);
 
-  const char *rp_str = glua_tbl_get_string(L, "rpType", "lax");
   enum gkyl_maxwell_frame_rp rp_type =
-    gkyl_search_str_int_pair_by_str(gr_maxwell_rp_type, rp_str, GKYL_MAXWELL_FRAME_RP_LAX);
+    moment_rp_type_by_name(L, gr_maxwell_rp_type, "lax", "GRMaxwell");
+
+  struct wv_eqn_lw *gr_maxwell_lw = gkyl_malloc(sizeof(*gr_maxwell_lw));
 
   struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
 
@@ -1047,20 +1090,18 @@ static struct luaL_Reg eqn_gr_maxwell_ctor[] = {{"new", eqn_gr_maxwell_lw_new}, 
 /* General Relativistic Euler Equations (Ultra-Relativistic Equation of State) */
 /* *************************************************************************** */
 
-// GRUltraRelEuler.new { gasGamma = 4.0 / 3.0, rpType = "roe" }
-// where rpType is one of "roe", "hll" (in the locally flat frame of the face) or "lax" (in the
-// curved coordinates). The state is sqrt(gamma) (E, S_i).
+// GRUltraRelEuler.new { gasGamma = 4.0 / 3.0, rpType = "hllc" }
+// where rpType is one of "hllc", "hll", "roe" (in the locally flat frame of the face) or "lax" (in
+// the curved coordinates). The state is sqrt(gamma) (E, S_i).
 static int
 eqn_gr_ultra_rel_euler_lw_new(lua_State *L)
 {
-  struct wv_eqn_lw *gr_ultra_rel_euler_lw = gkyl_malloc(sizeof(*gr_ultra_rel_euler_lw));
-
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 4.0 / 3.0);
 
-  const char *rp_str = glua_tbl_get_string(L, "rpType", "roe");
-  enum gkyl_wv_gr_ultra_rel_euler_rp rp_type = gkyl_search_str_int_pair_by_str(
-    gr_ultra_rel_euler_rp_type, rp_str, WV_GR_ULTRA_REL_EULER_RP_ROE
-  );
+  enum gkyl_wv_gr_ultra_rel_euler_rp rp_type =
+    moment_rp_type_by_name(L, gr_ultra_rel_euler_rp_type, "hllc", "GRUltraRelEuler");
+
+  struct wv_eqn_lw *gr_ultra_rel_euler_lw = gkyl_malloc(sizeof(*gr_ultra_rel_euler_lw));
 
   struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
 
@@ -1132,13 +1173,11 @@ static struct luaL_Reg eqn_gr_ultra_rel_euler_ctor[] = {
 static int
 eqn_gr_euler_lw_new(lua_State *L)
 {
-  struct wv_eqn_lw *gr_euler_lw = gkyl_malloc(sizeof(*gr_euler_lw));
-
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 5.0 / 3.0);
 
-  const char *rp_str = glua_tbl_get_string(L, "rpType", "hllc");
-  enum gkyl_wv_gr_euler_rp rp_type =
-    gkyl_search_str_int_pair_by_str(gr_euler_rp_type, rp_str, WV_GR_EULER_RP_HLLC);
+  enum gkyl_wv_gr_euler_rp rp_type = moment_rp_type_by_name(L, gr_euler_rp_type, "hllc", "GREuler");
+
+  struct wv_eqn_lw *gr_euler_lw = gkyl_malloc(sizeof(*gr_euler_lw));
 
   struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
 

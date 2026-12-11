@@ -1,6 +1,6 @@
 -- Simple sound wave of finite amplitude for the general relativistic Euler equations of an
 -- ultra-relativistic gas, p = (gas_gamma - 1) e, gas_gamma = 4/3, with the finite-volume solver
--- (1x, geometric source in two half steps around the hyperbolic update) and the Roe flux in the
+-- (1x, geometric source in two half steps around the hyperbolic update) and the HLLC flux in the
 -- locally flat frame of each face, on the Minkowski spacetime: e = e0 (1 + 0.1 sin(2 pi x)) with
 -- v_x = tanh((c_s/gas_gamma) ln(e/e0)), for which atanh(v_x) - (c_s/gas_gamma) ln(e), the Riemann
 -- invariant of the left-going characteristics, is uniform, so the wave moves to the right only;
@@ -11,8 +11,8 @@
 -- rt_gr_ultra_rel_sound_wave with the other Riemann solver; Finite-volume twin of
 -- vlasov/creg/rt_dg_gr_ultra_rel_euler_sound_wave_tetrad_1x.c.
 -- Figures of merit (64 cells, to t = 1/c_s): the cell averages of E differ from the exact ones by
--- 1.90e-3 in L1, relative to the L1 norm of the wave (E minus its mean); by the same measure S_x
--- 1.09e-3.
+-- 1.85e-3 in L1, relative to the L1 norm of the wave (E minus its mean); by the same measure S_x
+-- 1.05e-3.
 
 local Moments = G0.Moments
 local GRUltraRelEuler = G0.Moments.Eq.GRUltraRelEuler
@@ -54,7 +54,7 @@ end
 
 -- Fluid equations.
 -- The spacetime is Minkowski (no black-hole parameters).
-gr_ultra_rel_euler = GRUltraRelEuler.new { gasGamma = gas_gamma, rpType = "roe" }
+gr_ultra_rel_euler = GRUltraRelEuler.new { gasGamma = gas_gamma, rpType = "hllc" }
 
 momentApp = Moments.App.new {
 

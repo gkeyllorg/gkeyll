@@ -14,12 +14,14 @@
 #include <gkyl_wv_gr_ultra_rel_euler_priv.h>
 #include <gkyl_wv_sr_ultra_rel_euler.h>
 
-#define NUM_RP 3
+#define NUM_RP 4
 static const enum gkyl_wv_gr_ultra_rel_euler_rp gr_rps[NUM_RP] = {
-  WV_GR_ULTRA_REL_EULER_RP_ROE, WV_GR_ULTRA_REL_EULER_RP_HLL, WV_GR_ULTRA_REL_EULER_RP_LAX
+  WV_GR_ULTRA_REL_EULER_RP_HLLC, WV_GR_ULTRA_REL_EULER_RP_ROE, WV_GR_ULTRA_REL_EULER_RP_HLL,
+  WV_GR_ULTRA_REL_EULER_RP_LAX
 };
 static const enum gkyl_wv_sr_ultra_rel_euler_rp sr_rps[NUM_RP] = {
-  WV_SR_ULTRA_REL_EULER_RP_ROE, WV_SR_ULTRA_REL_EULER_RP_HLL, WV_SR_ULTRA_REL_EULER_RP_LAX
+  WV_SR_ULTRA_REL_EULER_RP_HLLC, WV_SR_ULTRA_REL_EULER_RP_ROE, WV_SR_ULTRA_REL_EULER_RP_HLL,
+  WV_SR_ULTRA_REL_EULER_RP_LAX
 };
 
 #define NUM_GAS_GAMMA 2
@@ -543,10 +545,13 @@ minmod_limiter(double r, int type)
 void
 test_lax_limiter(void)
 {
+  struct gkyl_wv_eqn *hllc = new_gr(4.0 / 3.0, WV_GR_ULTRA_REL_EULER_RP_HLLC);
   struct gkyl_wv_eqn *roe = new_gr(4.0 / 3.0, WV_GR_ULTRA_REL_EULER_RP_ROE);
   struct gkyl_wv_eqn *hll = new_gr(4.0 / 3.0, WV_GR_ULTRA_REL_EULER_RP_HLL);
   struct gkyl_wv_eqn *lax = new_gr(4.0 / 3.0, WV_GR_ULTRA_REL_EULER_RP_LAX);
-  TEST_CHECK(roe->lax_limiter_func == 0 && hll->lax_limiter_func == 0);
+  TEST_CHECK(
+    hllc->lax_limiter_func == 0 && roe->lax_limiter_func == 0 && hll->lax_limiter_func == 0
+  );
   TEST_CHECK(lax->lax_limiter_func != 0);
 
   // Jumps across the face and across its neighbours. First set: E at an extremum on the lower
@@ -572,6 +577,7 @@ test_lax_limiter(void)
     }
   }
 
+  gkyl_wv_eqn_release(hllc);
   gkyl_wv_eqn_release(roe);
   gkyl_wv_eqn_release(hll);
   gkyl_wv_eqn_release(lax);

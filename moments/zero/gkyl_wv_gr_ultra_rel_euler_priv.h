@@ -82,9 +82,9 @@ gr_ultra_rel_euler_lax_waves(
  * Numerical flux through a face of the Riemann solver of the object between two states in the
  * orthonormal frame of the face (x along the normal), in the coordinates of the spacetime:
  * lenr f(q_l) - shift q_l + sum_k min(lenr s_k - shift, 0) W_k, with the waves W_k and speeds s_k
- * of the solver in the frame (Roe or HLL), or of the Lax flux in the curved coordinates. The
- * primitive variables of each state are recovered once. With lenr = 1 and shift = 0 the Roe and
- * HLL fluxes are those of sr_ultra_rel_euler_numerical_flux.
+ * of the solver in the frame (HLLC, HLL or Roe), or of the Lax flux in the curved coordinates. The
+ * primitive variables of each state are recovered once. With lenr = 1 and shift = 0 the HLLC, HLL
+ * and Roe fluxes are those of sr_ultra_rel_euler_numerical_flux.
  *
  * @param eqn Equation object.
  * @param ql Left state in the frame of the face.
@@ -108,6 +108,10 @@ gr_ultra_rel_euler_numerical_flux(
   sr_ultra_rel_euler_riemann_sides(gas_gamma, ql, qr, &pl, &pr, fl, fr, lam);
   int nwaves = 2;
   switch (gr_ultra_rel_euler->rp_type) {
+    case WV_GR_ULTRA_REL_EULER_RP_HLLC:
+      sr_ultra_rel_euler_hllc_waves(ql, qr, &pl, &pr, fl, fr, lam, waves, s);
+      nwaves = 3;
+      break;
     case WV_GR_ULTRA_REL_EULER_RP_ROE:
       sr_ultra_rel_euler_roe_waves(gas_gamma, ql, qr, &pl, &pr, waves, s);
       nwaves = 3;

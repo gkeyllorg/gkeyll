@@ -3,17 +3,17 @@
 // polynomial order 1, vertex positivity limiter only) and the Lax flux: (e, v_x, v_y) = (1, 0.5,
 // 1/3) for x < 0 and (20, 0.5, 0.5) for x > 0 on [-1, 1] with 400 cells, t = 1 (Riemann problem 1
 // of Mach & Pietka 2010, the parameters of moments/creg/rt_gr_ultra_rel_shock.c). e is the
-// rest-frame energy density. The problem of rt_dg_sr_ultra_rel_euler_shock_1x, which uses the Roe
+// rest-frame energy density. The problem of rt_dg_sr_ultra_rel_euler_shock_1x, which uses the HLLC
 // flux.
 // Exact (the jump conditions of the shock and the simple wave of the system, matched in e and v_x
 // at the contact): a shock at -0.3909, the contact at v_x* = 0.03213 with e* = 3.5774 and v_y =
 // 0.2823 (left of it) and 0.7357 (right), and a rarefaction from 0.4575 to 0.8. The cell averages
 // of the final frame differ from the exact ones by 2.10% (E), 2.15% (S_x) and 2.25% (S_y) in L1,
-// relative to the L1 norm of each, against 1.19%, 1.41% and 1.40% with the Roe flux. The plateaus
+// relative to the L1 norm of each, against 1.99%, 1.95% and 2.44% with the HLLC flux. The plateaus
 // on the two sides of the contact are not flat: the cell averages of E scatter about the exact ones
-// by 20% rms of the exact E on -0.33 < x < -0.05 and by 3.8% on 0.10 < x < 0.40 (5.2% and 2.0% with
-// the Roe flux). The mean difference of the cell averages of E from the run with the Roe flux is
-// 1.43% of the mean E.
+// by 20% rms of the exact E on -0.33 < x < -0.05 and by 3.8% on 0.10 < x < 0.40 (5.6% and 3.3% with
+// the HLLC flux). The mean difference of the cell averages of E from the run with the HLLC flux is
+// 1.94% of the mean E.
 // Reference: P. Mach & M. Pietka (2010), "Exact solution of the hydrodynamical Riemann problem with
 // nonzero tangential velocities and the ultrarelativistic equation of state", Phys. Rev. E 81,
 // 046313.

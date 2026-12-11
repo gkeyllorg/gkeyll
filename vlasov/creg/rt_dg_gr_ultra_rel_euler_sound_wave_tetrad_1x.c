@@ -1,6 +1,6 @@
 // Simple sound wave of finite amplitude for the general relativistic Euler equations of an
 // ultra-relativistic gas, p = (gas_gamma - 1) e, gas_gamma = 4/3, with the DG solver (1x,
-// polynomial order 1, vertex positivity limiter, geometric source inside each stage) and the Roe
+// polynomial order 1, vertex positivity limiter, geometric source inside each stage) and the HLLC
 // flux in the locally flat frame of each face, on the Minkowski spacetime: e = e0 (1 + 0.1 sin(2
 // pi x)) with v_x = tanh((c_s/gas_gamma) ln(e/e0)), for which atanh(v_x) - (c_s/gas_gamma) ln(e),
 // the Riemann invariant of the left-going characteristics, is uniform, so the wave moves to the
@@ -12,7 +12,7 @@
 // moments/creg/rt_gr_ultra_rel_sound_wave_tetrad.c.
 // Figures of merit (64 cells, polynomial order 1, to t = 1/c_s): the cell averages of E differ
 // from the exact ones by 1.37e-4 in L1, relative to the L1 norm of the wave (E minus its mean); by
-// the same measure S_x 7.90e-5. The finite-volume twin on the same 64 cells gives 1.90e-3 for E.
+// the same measure S_x 7.90e-5. The finite-volume twin on the same 64 cells gives 1.85e-3 for E.
 
 #include <math.h>
 #include <stdio.h>
@@ -160,7 +160,7 @@ main(int argc, char **argv)
   struct gkyl_wv_eqn *gr_ultra_rel_euler =
     gkyl_wv_gr_ultra_rel_euler_inew(&(struct gkyl_wv_gr_ultra_rel_euler_inp){
       .gas_gamma = ctx.gas_gamma,
-      .rp_type = WV_GR_ULTRA_REL_EULER_RP_ROE,
+      .rp_type = WV_GR_ULTRA_REL_EULER_RP_HLLC,
     });
 
   struct gkyl_vlasov_fluid_species fluid = {

@@ -1,6 +1,6 @@
 // Static atmosphere outside the horizon for the general relativistic Euler equations of an
 // ultra-relativistic gas, p = (gas_gamma - 1) e, gas_gamma = 4/3, with the DG solver (1x,
-// polynomial order 1, vertex positivity limiter, geometric source inside each stage) and the Roe
+// polynomial order 1, vertex positivity limiter, geometric source inside each stage) and the HLLC
 // flux in the locally flat frame of each face, on the slab through the x axis of a Schwarzschild
 // hole of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of the axis, independent of
 // y and z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H), gamma_xx = 1 + 2H,
@@ -12,7 +12,7 @@
 // moments/creg/rt_gr_ultra_rel_ks_atmosphere_tetrad.c.
 // Figures of merit (64 cells, polynomial order 1, to t = 20): the cell averages of E differ from
 // the exact ones by 8.68e-3 in L1, relative to the L1 norm of the exact E; by the same measure S_x
-// 8.22e-3. The finite-volume twin on the same 64 cells gives 2.21e-2 for E.
+// 8.23e-3. The finite-volume twin on the same 64 cells gives 2.32e-2 for E.
 
 #include <math.h>
 #include <stdio.h>
@@ -209,7 +209,7 @@ main(int argc, char **argv)
   struct gkyl_wv_eqn *gr_ultra_rel_euler =
     gkyl_wv_gr_ultra_rel_euler_inew(&(struct gkyl_wv_gr_ultra_rel_euler_inp){
       .gas_gamma = ctx.gas_gamma,
-      .rp_type = WV_GR_ULTRA_REL_EULER_RP_ROE,
+      .rp_type = WV_GR_ULTRA_REL_EULER_RP_HLLC,
     });
 
   struct gkyl_vlasov_fluid_species fluid = {

@@ -1,20 +1,20 @@
 -- Two-dimensional Riemann problem for the special relativistic Euler equations of an
 -- ultra-relativistic gas, p = (gas_gamma - 1) e with gas_gamma = 4/3, with the DG solver (2x,
 -- polynomial order 1, characteristic slope limiter (limit_fluid) and vertex positivity limiter) and
--- the HLL flux, on [-1, 1]^2 with 128 x 128 cells to t = 0.8: rt_dg_sr_ultra_rel_euler_riem_2x with
--- the slope limiter. The pressures and velocities are those of the problem of Del Zanna &
--- Bucciantini (2002) (rt_dg_sr_euler_riem_2x) with e = 3 p. Quadrants (e, v_x, v_y):
--- (8.288961e-3, 0, 0) for x, y > 0; (3, 0.99, 0) for x < 0 < y; (3, 0, 0) for x, y < 0; (3, 0,
--- 0.99) for y < 0 < x. e is the rest-frame energy density.
--- In the final frame (cell averages) e ranges from 8.29e-3, the smallest initial value, to 530
--- (7.92e-3 to 604 without the limiter) and the largest Lorentz factor is 7.71 (8.18 without); on
--- the diagonal at x = y = -0.2 the Lorentz factor is 2.94 (e = 1.99), against 4.81 without the
--- limiter and 4.36 with the Lax flux (rt_dg_sr_ultra_rel_euler_riem_lax_2x). The mean difference
--- of the cell averages of E from the unlimited run is 0.88% of the mean E, and from the Lax run
--- 0.88%. The initial condition is symmetric about the diagonal; the cell averages of the final
--- frame depart from that symmetry by 9.6e-5 in L1 of E, relative to the L1 norm of E (below 1e-11
--- without the limiter); the departure grows from round-off, and 79% of it lies within 0.1 of the
--- initial slip lines.
+-- the HLLC flux, on [-1, 1]^2 with 128 x 128 cells to t = 0.8: rt_dg_sr_ultra_rel_euler_riem_2x
+-- with the slope limiter. The pressures and velocities are those of the problem of Del Zanna &
+-- Bucciantini (2002) (rt_dg_sr_euler_riem_2x) with e = 3 p. Quadrants (e, v_x, v_y): (8.288961e-3,
+-- 0, 0) for x, y > 0; (3, 0.99, 0) for x < 0 < y; (3, 0, 0) for x, y < 0; (3, 0, 0.99) for y < 0 <
+-- x. e is the rest-frame energy density.
+-- In the final frame (cell averages) e ranges from 8.29e-3, the smallest initial value, to 574
+-- (8.24e-3 to 550 without the limiter) and the largest Lorentz factor is 7.71 (8.16 without); on
+-- the diagonal at x = y = -0.2 the Lorentz factor is 3.61 (e = 1.30), against 6.38 without the
+-- limiter and 4.36 with the Lax flux (rt_dg_sr_ultra_rel_euler_riem_lax_2x). The mean difference of
+-- the cell averages of E from the unlimited run is 0.60% of the mean E, and from the Lax run 1.18%.
+-- The initial condition is symmetric about the diagonal; the cell averages of the final frame
+-- depart from that symmetry by 5.4e-6 in L1 of E, relative to the L1 norm of E (below 5e-11 without
+-- the limiter); the departure grows from round-off, and all of it lies in x, y > 0, 74% within 0.1
+-- of the diagonal.
 -- Reference: L. Del Zanna & N. Bucciantini (2002), Astron. Astrophys. 390, 1177.
 
 local Vlasov = G0.Vlasov
@@ -60,7 +60,7 @@ dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
 -- Fluid equations.
-sr_ultra_rel_euler = SrUltraRelEuler.new { gasGamma = gas_gamma, rpType = G0.SrUltraRelEulerRP.HLL }
+sr_ultra_rel_euler = SrUltraRelEuler.new { gasGamma = gas_gamma, rpType = G0.SrUltraRelEulerRP.HLLC }
 
 vlasovApp = Vlasov.App.new {
 

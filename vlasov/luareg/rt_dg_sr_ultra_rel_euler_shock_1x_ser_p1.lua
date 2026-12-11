@@ -1,17 +1,18 @@
 -- Riemann problem with tangential velocities for the special relativistic Euler equations of an
 -- ultra-relativistic gas, p = (gas_gamma - 1) e with gas_gamma = 4/3, with the DG solver (1x,
--- polynomial order 1, vertex positivity limiter only) and the Roe flux: (e, v_x, v_y) = (1, 0.5,
+-- polynomial order 1, vertex positivity limiter only) and the HLLC flux: (e, v_x, v_y) = (1, 0.5,
 -- 1/3) for x < 0 and (20, 0.5, 0.5) for x > 0 on [-1, 1] with 400 cells, t = 1 (Riemann problem 1
 -- of Mach & Pietka 2010, the parameters of moments/creg/rt_gr_ultra_rel_shock.c). e is the
 -- rest-frame energy density. The DG twin of moments/creg/rt_sr_ultra_rel_euler_shock.c.
 -- Exact (the jump conditions of the shock and the simple wave of the system, matched in e and v_x
 -- at the contact): a shock at -0.3909, the contact at v_x* = 0.03213 with e* = 3.5774 and v_y =
 -- 0.2823 (left of it) and 0.7357 (right), and a rarefaction from 0.4575 to 0.8. The cell averages
--- of the final frame differ from the exact ones by 1.19% (E), 1.41% (S_x) and 1.40% (S_y) in L1,
--- relative to the L1 norm of each, against 0.55%, 0.83% and 0.53% for the finite-volume twin on the
+-- of the final frame differ from the exact ones by 1.99% (E), 1.95% (S_x) and 2.44% (S_y) in L1,
+-- relative to the L1 norm of each, against 0.61%, 0.90% and 0.60% for the finite-volume twin on the
 -- same 400 cells. The plateaus on the two sides of the contact are not flat: the cell averages of E
--- scatter about the exact ones by 5.2% rms of the exact E on -0.33 < x < -0.05 and by 2.0% on 0.10
--- < x < 0.40 (0.06% on both in the finite-volume twin).
+-- scatter about the exact ones by 5.6% rms of the exact E on -0.33 < x < -0.05 and by 3.3% on 0.10
+-- < x < 0.40 (0.069% and 0.10% in the finite-volume twin), and their means lie 3.0% and 2.9% below
+-- the exact E.
 -- Reference: P. Mach & M. Pietka (2010), "Exact solution of the hydrodynamical Riemann problem with
 -- nonzero tangential velocities and the ultrarelativistic equation of state", Phys. Rev. E 81,
 -- 046313.
@@ -47,7 +48,7 @@ dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
 -- Fluid equations.
-sr_ultra_rel_euler = SrUltraRelEuler.new { gasGamma = gas_gamma, rpType = G0.SrUltraRelEulerRP.Roe }
+sr_ultra_rel_euler = SrUltraRelEuler.new { gasGamma = gas_gamma, rpType = G0.SrUltraRelEulerRP.HLLC }
 
 vlasovApp = Vlasov.App.new {
 

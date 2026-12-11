@@ -365,10 +365,17 @@ vm_lw_check_bc_sides(lua_State *L, const char *key)
 static int
 eqn_euler_lw_new(lua_State *L)
 {
-  struct wv_eqn_lw *euler_lw = gkyl_malloc(sizeof(*euler_lw));
-
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 1.4);
   enum gkyl_wv_euler_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_EULER_RP_HLLC);
+  if (rp_type != WV_EULER_RP_ROE && rp_type != WV_EULER_RP_HLLC && rp_type != WV_EULER_RP_LAX &&
+      rp_type != WV_EULER_RP_HLL) {
+    return luaL_error(
+      L, "Euler: \"rpType\" must be G0.EulerRP.Roe, G0.EulerRP.HLLC, G0.EulerRP.Lax or "
+         "G0.EulerRP.HLL!"
+    );
+  }
+
+  struct wv_eqn_lw *euler_lw = gkyl_malloc(sizeof(*euler_lw));
 
   // The fluid-species limiter dereferences the equation on the device, so the
   // equation needs its device copy whenever the run is on the GPU.
@@ -446,12 +453,23 @@ static struct luaL_Reg eqn_iso_euler_ctor[] = {{"new", eqn_iso_euler_lw_new}, {0
 static int
 eqn_sr_euler_lw_new(lua_State *L)
 {
-  struct wv_eqn_lw *sr_euler_lw = gkyl_malloc(sizeof(*sr_euler_lw));
-
   enum gkyl_wv_sr_euler_eos eos = glua_tbl_get_integer(L, "eos", WV_SR_EULER_EOS_IDEAL);
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 5.0 / 3.0);
   int vdim = glua_tbl_get_integer(L, "vdim", 3);
   enum gkyl_wv_sr_euler_rp rp_type = glua_tbl_get_integer(L, "rpType", WV_SR_EULER_RP_HLLC);
+  if (eos != WV_SR_EULER_EOS_IDEAL && eos != WV_SR_EULER_EOS_RC && eos != WV_SR_EULER_EOS_SYNGE) {
+    return luaL_error(
+      L, "SrEuler: \"eos\" must be G0.SrEulerEOS.Ideal, G0.SrEulerEOS.RC or G0.SrEulerEOS.Synge!"
+    );
+  }
+  if (rp_type != WV_SR_EULER_RP_HLLC && rp_type != WV_SR_EULER_RP_HLL &&
+      rp_type != WV_SR_EULER_RP_LAX) {
+    return luaL_error(
+      L, "SrEuler: \"rpType\" must be G0.SrEulerRP.HLLC, G0.SrEulerRP.HLL or G0.SrEulerRP.Lax!"
+    );
+  }
+
+  struct wv_eqn_lw *sr_euler_lw = gkyl_malloc(sizeof(*sr_euler_lw));
 
   sr_euler_lw->magic = VLASOV_EQN_DEFAULT;
   sr_euler_lw->eqn = gkyl_wv_sr_euler_inew(&(struct gkyl_wv_sr_euler_inp){
@@ -528,18 +546,25 @@ static struct luaL_Reg eqn_sr_euler_ctor[] = {
 /* Special Relativistic Euler Equations (Ultra-Relativistic Equation of State) */
 /* ******************************************************************************* */
 
-// SrUltraRelEuler.new { gasGamma = 4/3, rpType = G0.SrUltraRelEulerRP.Roe }
-// where rpType is one of G0.SrUltraRelEulerRP.Roe, G0.SrUltraRelEulerRP.HLL or
-// G0.SrUltraRelEulerRP.Lax (default Roe): the Riemann solver of the numerical flux of the DG SR
-// Euler fluid of an ultra-relativistic gas, state [E, S_x, S_y, S_z].
+// SrUltraRelEuler.new { gasGamma = 4/3, rpType = G0.SrUltraRelEulerRP.HLLC }
+// where rpType is one of G0.SrUltraRelEulerRP.HLLC, G0.SrUltraRelEulerRP.HLL,
+// G0.SrUltraRelEulerRP.Roe or G0.SrUltraRelEulerRP.Lax (default HLLC): the Riemann solver of the
+// numerical flux of the DG SR Euler fluid of an ultra-relativistic gas, state [E, S_x, S_y, S_z].
 static int
 eqn_sr_ultra_rel_euler_lw_new(lua_State *L)
 {
-  struct wv_eqn_lw *sr_ultra_rel_euler_lw = gkyl_malloc(sizeof(*sr_ultra_rel_euler_lw));
-
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 4.0 / 3.0);
   enum gkyl_wv_sr_ultra_rel_euler_rp rp_type =
-    glua_tbl_get_integer(L, "rpType", WV_SR_ULTRA_REL_EULER_RP_ROE);
+    glua_tbl_get_integer(L, "rpType", WV_SR_ULTRA_REL_EULER_RP_HLLC);
+  if (rp_type != WV_SR_ULTRA_REL_EULER_RP_HLLC && rp_type != WV_SR_ULTRA_REL_EULER_RP_HLL &&
+      rp_type != WV_SR_ULTRA_REL_EULER_RP_ROE && rp_type != WV_SR_ULTRA_REL_EULER_RP_LAX) {
+    return luaL_error(
+      L, "SrUltraRelEuler: \"rpType\" must be G0.SrUltraRelEulerRP.HLLC, "
+         "G0.SrUltraRelEulerRP.HLL, G0.SrUltraRelEulerRP.Roe or G0.SrUltraRelEulerRP.Lax!"
+    );
+  }
+
+  struct wv_eqn_lw *sr_ultra_rel_euler_lw = gkyl_malloc(sizeof(*sr_ultra_rel_euler_lw));
 
   sr_ultra_rel_euler_lw->magic = VLASOV_EQN_DEFAULT;
   sr_ultra_rel_euler_lw->eqn =
@@ -621,8 +646,9 @@ static struct luaL_Reg eqn_sr_ultra_rel_euler_ctor[] = {
 static const struct gkyl_str_int_pair vm_gr_euler_rp_type[] =
   {{"hllc", WV_GR_EULER_RP_HLLC}, {"hll", WV_GR_EULER_RP_HLL}, {"lax", WV_GR_EULER_RP_LAX}, {0, 0}};
 static const struct gkyl_str_int_pair vm_gr_ultra_rel_euler_rp_type[] = {
-  {"roe", WV_GR_ULTRA_REL_EULER_RP_ROE},
+  {"hllc", WV_GR_ULTRA_REL_EULER_RP_HLLC},
   {"hll", WV_GR_ULTRA_REL_EULER_RP_HLL},
+  {"roe", WV_GR_ULTRA_REL_EULER_RP_ROE},
   {"lax", WV_GR_ULTRA_REL_EULER_RP_LAX},
   {0, 0}
 };
@@ -676,9 +702,9 @@ eqn_gr_euler_lw_new(lua_State *L)
 // Equation constructor.
 static struct luaL_Reg eqn_gr_euler_ctor[] = {{"new", eqn_gr_euler_lw_new}, {0, 0}};
 
-// GRUltraRelEuler.new { gasGamma = 4/3, rpType = "roe" }
-// where rpType is one of "roe", "hll" (in the locally flat frame of each face node) or "lax" (in
-// the curved coordinates): the DG GR Euler fluid of an ultra-relativistic gas, state
+// GRUltraRelEuler.new { gasGamma = 4/3, rpType = "hllc" }
+// where rpType is one of "hllc", "hll", "roe" (in the locally flat frame of each face node) or
+// "lax" (in the curved coordinates): the DG GR Euler fluid of an ultra-relativistic gas, state
 // sqrt(gamma) [E, S_x, S_y, S_z], on the spacetime of the app geometry (Geom.new).
 static int
 eqn_gr_ultra_rel_euler_lw_new(lua_State *L)
@@ -687,7 +713,7 @@ eqn_gr_ultra_rel_euler_lw_new(lua_State *L)
 
   double gas_gamma = glua_tbl_get_number(L, "gasGamma", 4.0 / 3.0);
   enum gkyl_wv_gr_ultra_rel_euler_rp rp_type =
-    vm_gr_rp_type(L, vm_gr_ultra_rel_euler_rp_type, "roe", "GRUltraRelEuler");
+    vm_gr_rp_type(L, vm_gr_ultra_rel_euler_rp_type, "hllc", "GRUltraRelEuler");
 
   gr_ultra_rel_euler_lw->magic = VLASOV_EQN_DEFAULT;
   gr_ultra_rel_euler_lw->eqn = gkyl_wv_gr_ultra_rel_euler_inew(
@@ -2904,6 +2930,13 @@ vlasov_field_lw_new(lua_State *L)
   vm_field.mgnErrorDampFactor = glua_tbl_get_number(L, "mgnErrorDampFactor", 0.0);
   vm_field.upwind_tau = glua_tbl_get_number(L, "upwindTau", 0.0);
   vm_field.rp_type = glua_tbl_get_integer(L, "rpType", GKYL_MAXWELL_FRAME_RP_DEFAULT);
+  if (vm_field.rp_type != GKYL_MAXWELL_FRAME_RP_DEFAULT &&
+      vm_field.rp_type != GKYL_MAXWELL_FRAME_RP_ROE &&
+      vm_field.rp_type != GKYL_MAXWELL_FRAME_RP_LAX) {
+    return luaL_error(
+      L, "Field: \"rpType\" must be G0.MaxwellRP.Default, G0.MaxwellRP.Roe or G0.MaxwellRP.Lax!"
+    );
+  }
   vm_field.bc_open_relax_time = glua_tbl_get_number(L, "bcOpenRelaxTime", 0.0);
   vm_field.K_phi = glua_tbl_get_number(L, "K_phi", 0.0);
   vm_field.K_psi = glua_tbl_get_number(L, "K_psi", 0.0);

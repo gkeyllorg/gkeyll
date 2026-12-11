@@ -5,13 +5,13 @@
 // Riemann invariant of the left-going characteristics, is uniform, so the wave moves to the right
 // only; one wavelength in a periodic domain of 64 cells, to t = 1/c_s, one sound-crossing time of
 // the domain (c_s = sqrt(gas_gamma - 1) = 0.57735). e is the rest-frame energy density. The problem
-// of rt_dg_sr_ultra_rel_euler_sound_wave_1x, which uses the Roe flux.
+// of rt_dg_sr_ultra_rel_euler_sound_wave_1x, which uses the HLLC flux.
 // Exact: e and v_x are constant along x = x0 + lambda_+(x0) t with lambda_+ = (v_x + c_s)/(1 + v_x
 // c_s), until the wave breaks at t = -1/min(d lambda_+/d x0) = 5.45. The cell averages of E of the
 // final frame differ from the exact ones by 1.36e-4 in L1, relative to the L1 norm of the wave (E
-// minus its mean), and the expansions of E by 5.70e-4 (1.37e-4 and 5.84e-4 with the Roe flux); the
-// mean difference of the cell averages of E from the run with the Roe flux is 5.6e-7 of the mean E.
-// The totals of E and S_x are kept to round-off (below 5e-14).
+// minus its mean), and the expansions of E by 5.70e-4 (1.37e-4 and 5.84e-4 with the HLLC flux); the
+// mean difference of the cell averages of E from the run with the HLLC flux is 5.6e-7 of the mean
+// E. The totals of E and S_x are kept to round-off (below 5e-14).
 
 #include <math.h>
 #include <stdio.h>

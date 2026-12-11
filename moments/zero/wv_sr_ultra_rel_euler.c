@@ -43,6 +43,12 @@ gkyl_wv_sr_ultra_rel_euler_inew(const struct gkyl_wv_sr_ultra_rel_euler_inp *inp
   sr_ultra_rel_euler->rp_type = inp->rp_type;
 
   switch (inp->rp_type) {
+    case WV_SR_ULTRA_REL_EULER_RP_HLLC:
+      sr_ultra_rel_euler->eqn.num_waves = 3;
+      sr_ultra_rel_euler->eqn.waves_func = sr_ultra_rel_euler_wave_hllc_l;
+      sr_ultra_rel_euler->eqn.qfluct_func = sr_ultra_rel_euler_qfluct_hllc_l;
+      break;
+
     case WV_SR_ULTRA_REL_EULER_RP_ROE:
       sr_ultra_rel_euler->eqn.num_waves = 3;
       sr_ultra_rel_euler->eqn.waves_func = sr_ultra_rel_euler_wave_roe_l;

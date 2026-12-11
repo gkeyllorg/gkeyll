@@ -348,6 +348,128 @@ sr_ultra_rel_euler_wave_hll(
 }
 
 /**
+ * Star state of Mignone & Bodo (2005) eq. (16) on one side, from the common lambda* and p*. The
+ * gas has no rest-mass density, so the state is their [E, m] without D, E the total energy.
+ *
+ * @param q State of the side.
+ * @param prim Primitive variables of q.
+ * @param lam Outer wave speed of the side.
+ * @param inv 1/(lam - lambda*).
+ * @param ls lambda*.
+ * @param ps p*.
+ * @param qs On output, the star state.
+ */
+GKYL_CU_DH static inline void
+sr_ultra_rel_euler_hllc_star(
+  const double *q, const struct sr_ultra_rel_euler_prim *prim, double lam, double inv, double ls,
+  double ps, double *qs
+)
+{
+  double vx = prim->v[0], p = prim->p, lv = lam - vx;
+  qs[0] = (q[0] * lv + ps * ls - p * vx) * inv;
+  qs[1] = (q[1] * lv + ps - p) * inv;
+  qs[2] = q[2] * lv * inv;
+  qs[3] = q[3] * lv * inv;
+}
+
+/**
+ * HLLC waves (Mignone & Bodo 2005, with the sign of their eq. (17) corrected): three waves at
+ * lambda_L, lambda* and lambda_R, the middle one the shear wave, across which v_x and p are
+ * continuous and the tangential velocity jumps. lambda* and p* come from the energy and the normal
+ * momentum of the HLL state and flux only, as in sr_euler_hllc_waves. lambda* is the stable root
+ * of their eq. (18), clamped into the HLL bracket with a margin of at least a few ulps of the
+ * speeds; p* is that of the HLL relation p* = F_mx - lambda* F_E for both sides, so the three-wave
+ * decomposition is conservative for any lambda*. The star states are scaled toward the HLL state
+ * by one theta in [0, 1], which keeps the decomposition conservative: the largest theta that keeps
+ * both admissible, capped by a conditioning factor that goes to 0 as the distance of lambda* to an
+ * outer speed falls to 1e-6 of the largest speed. theta = 1 is HLLC and theta = 0 is HLL.
+ *
+ * @param ql Left state.
+ * @param qr Right state.
+ * @param pl Primitive variables of ql.
+ * @param pr Primitive variables of qr.
+ * @param fl Flux of ql.
+ * @param fr Flux of qr.
+ * @param lam Characteristic speeds of the two states (see sr_ultra_rel_euler_riemann_sides).
+ * @param waves On output, 3 waves.
+ * @param s On output, 3 speeds.
+ * @return Largest absolute wave speed.
+ */
+GKYL_CU_DH static inline double
+sr_ultra_rel_euler_hllc_waves(
+  const double *ql, const double *qr, const struct sr_ultra_rel_euler_prim *pl,
+  const struct sr_ultra_rel_euler_prim *pr, const double *fl, const double *fr, const double *lam,
+  double *waves, double *s
+)
+{
+  double qh[4], fh[4];
+  double sl, sr, ls;
+  sr_ultra_rel_euler_hll_state(ql, qr, fl, fr, lam, &sl, &sr, qh);
+  double dl = sr - sl;
+  // HLL flux from the jump condition across lambda_L.
+  for (int i = 0; i < 4; ++i) {
+    fh[i] = fl[i] + sl * (qh[i] - ql[i]);
+  }
+
+  // lambda*: minus root of F_E lambda^2 - (E + F_mx) lambda + m_x = 0 (HLL averages).
+  double a = fh[0], b = -(qh[0] + fh[1]), c = qh[1];
+  ls = 2.0 * c / fmax(-b + sqrt(fmax(b * b - 4.0 * a * c, 0.0)), DBL_MIN);
+  double lmax = fmax(fabs(sl), fabs(sr));
+  double m = 1.0e-12 * dl + 8.0 * DBL_EPSILON * lmax;
+  ls = fmin(fmax(ls, sl + m), sr - m);
+  double ps = fh[1] - ls * fh[0];
+
+  // Conditioning: the star states carry 1/(lambda - lambda*), so their round-off is about
+  // eps |lambda|/(lambda - lambda*). th_cond goes from 1 to 0 as the smaller distance of
+  // lambda* to an outer speed falls from 2e-6 to 1e-6 of the largest speed, keeping that
+  // round-off below about 1e-10 of the state.
+  double r = fmin(ls - sl, sr - ls);
+  double th_cond = fmin(fmax(r / (1.0e-6 * lmax + DBL_MIN) - 1.0, 0.0), 1.0);
+  int use_star = th_cond > 0.0;
+  double qsl[4], qsr[4];
+  sr_ultra_rel_euler_hllc_star(ql, pl, sl, 1.0 / (use_star ? sl - ls : 1.0), ls, ps, qsl);
+  sr_ultra_rel_euler_hllc_star(qr, pr, sr, 1.0 / (use_star ? sr - ls : 1.0), ls, ps, qsr);
+  int ok = sr_ultra_rel_euler_q(qh) > 0.0 && use_star;
+  double th = fmin(
+    sr_ultra_rel_euler_theta_to_admissible(qh, qsl), sr_ultra_rel_euler_theta_to_admissible(qh, qsr)
+  );
+  th = ok ? fmin(fmin(fmax(th, 0.0), 1.0), th_cond) : 0.0;
+  for (int i = 0; i < 4; ++i) {
+    qsl[i] = qh[i] + th * (qsl[i] - qh[i]);
+    qsr[i] = qh[i] + th * (qsr[i] - qh[i]);
+    waves[i] = qsl[i] - ql[i];
+    waves[4 + i] = qsr[i] - qsl[i];
+    waves[8 + i] = qr[i] - qsr[i];
+  }
+  s[0] = sl;
+  s[1] = ls;
+  s[2] = sr;
+  return fmax(fabs(sl), fabs(sr));
+}
+
+/**
+ * HLLC waves of two states (recovers their primitive variables).
+ *
+ * @param eqn Equation object.
+ * @param ql Left state.
+ * @param qr Right state.
+ * @param waves On output, 3 waves.
+ * @param s On output, 3 speeds.
+ * @return Largest absolute wave speed.
+ */
+GKYL_CU_DH static double
+sr_ultra_rel_euler_wave_hllc(
+  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *waves, double *s
+)
+{
+  const struct wv_sr_ultra_rel_euler *wv = container_of(eqn, struct wv_sr_ultra_rel_euler, eqn);
+  struct sr_ultra_rel_euler_prim pl, pr;
+  double fl[4], fr[4], lam[4];
+  sr_ultra_rel_euler_riemann_sides(wv->gas_gamma, ql, qr, &pl, &pr, fl, fr, lam);
+  return sr_ultra_rel_euler_hllc_waves(ql, qr, &pl, &pr, fl, fr, lam, waves, s);
+}
+
+/**
  * Primitive variables of the Roe mean state. With the parameter vector w = k (1, v),
  * k = sqrt(E + p), the state and the flux are quadratic in w (p = (w_0^2 - |w|^2)
  * (gas_gamma - 1)/gas_gamma), so the Jacobian of the flux at the state of the mean of w_l and w_r
@@ -529,6 +651,10 @@ sr_ultra_rel_euler_numerical_flux(
   double smax = 0.0;
   int nwaves = 2;
   switch (wv->rp_type) {
+    case WV_SR_ULTRA_REL_EULER_RP_HLLC:
+      smax = sr_ultra_rel_euler_hllc_waves(ql, qr, &pl, &pr, fl, fr, lam, waves, s);
+      nwaves = 3;
+      break;
     case WV_SR_ULTRA_REL_EULER_RP_ROE:
       smax = sr_ultra_rel_euler_roe_waves(wv->gas_gamma, ql, qr, &pl, &pr, waves, s);
       nwaves = 3;
@@ -584,6 +710,33 @@ sr_ultra_rel_euler_qfluct_hll_l(
 )
 {
   sr_ultra_rel_euler_qfluct_waves(2, waves, s, amdq, apdq);
+}
+
+GKYL_CU_DH static double
+sr_ultra_rel_euler_wave_hllc_l(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
+  const double *qr, double phil, double phir, double *waves, double *s
+)
+{
+  if (type == GKYL_WV_HIGH_ORDER_FLUX) {
+    return sr_ultra_rel_euler_wave_hllc(eqn, ql, qr, waves, s);
+  }
+  // Lax in the first two waves, a zero third wave.
+  double amax = sr_ultra_rel_euler_wave_lax(eqn, ql, qr, waves, s);
+  for (int i = 0; i < 4; ++i) {
+    waves[8 + i] = 0.0;
+  }
+  s[2] = 0.0;
+  return amax;
+}
+
+GKYL_CU_DH static void
+sr_ultra_rel_euler_qfluct_hllc_l(
+  const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
+  double phil, double phir, const double *waves, const double *s, double *amdq, double *apdq
+)
+{
+  sr_ultra_rel_euler_qfluct_waves(3, waves, s, amdq, apdq);
 }
 
 GKYL_CU_DH static double
