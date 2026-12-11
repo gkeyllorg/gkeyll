@@ -3411,6 +3411,8 @@ test_tok_half_sol_plates_ho(void)
   block->plate_func_lower = NULL;
   block->plate_func_upper = tok_sloped_upper_plate;
   struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, block);
+  tok->rmin = block->rmin;
+  tok->rmax = block->rmax;
   struct arc_length_ctx row = {.psi = tok->psisep, .rclose = block->rright};
   TEST_ASSERT(tok->zmaxis != 0);
   TEST_ASSERT(tok_try_set_sol_strikes(block, tok, &row));
@@ -3632,6 +3634,167 @@ test_tok_sol_strike_window_ho(void)
 
     gkyl_tok_geo_release(tok);
   }
+}
+
+// Callback plates obey the radial window and cannot move a SOL block onto the opposite leg.
+static void
+test_tok_sol_callback_window_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    for (int outer = 0; outer <= 1; ++outer) {
+      struct gkyl_tok_geo_grid_inp block = {
+        .ftype = outer ? GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO : GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO,
+        .straight_xpt_ray = true,
+        .use_cubics = cubic,
+        .rleft = 0.2,
+        .rright = 1.5,
+        .rmin = 0.1,
+        .rmax = 2.0,
+        .zmin = -1.4,
+        .zmax = 1.4,
+      };
+      struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+      for (int half = 0; half <= 1; ++half) {
+        block.half_domain = half;
+        block.plate_spec = false;
+        double fixed = gkyl_tok_geo_separatrix_arc(&block, tok);
+        TEST_ASSERT(fixed > 0);
+        block.plate_spec = true;
+
+        // On half domains, also supply just the lower or upper callback and reflect the other.
+        for (int omit = 0; omit < (half ? 3 : 1); ++omit) {
+          TEST_CASE_("cubic=%d outer=%d half=%d omit=%d", cubic, outer, half, omit);
+          block.plate_func_lower = omit == 1 ? NULL : (outer ? tok_outer_plate : tok_inner_plate);
+          block.plate_func_upper =
+            omit == 2 ? NULL : (outer ? tok_outer_upper_plate : tok_inner_upper_plate);
+          double arc = gkyl_tok_geo_separatrix_arc(&block, tok);
+          TEST_CHECK(fabs(arc - fixed) < 1e-8);
+
+          // Check both radial bounds at strike selection, before any later trace can reject them.
+          struct gkyl_tok_geo bounded = *tok;
+          bounded.rmin = block.rmin;
+          bounded.rmax = block.rmax;
+          bounded.plate_spec = true;
+          bounded.plate_func_lower = block.plate_func_lower;
+          bounded.plate_func_upper = block.plate_func_upper;
+          struct arc_length_ctx row = {.psi = tok->psisep, .rclose = outer ? 1.5 : 0.2};
+          TEST_ASSERT(tok_try_set_sol_strikes(&block, &bounded, &row));
+          double strike = row.rplate;
+          bounded.rmin = strike;
+          TEST_CHECK(!tok_try_set_sol_strikes(&block, &bounded, &row));
+          bounded.rmin = block.rmin;
+          bounded.rmax = strike;
+          TEST_CHECK(!tok_try_set_sol_strikes(&block, &bounded, &row));
+          bounded.rmax = block.rmax;
+
+          // Exclude the inner strike while keeping the X-point and both midplane crossings.
+          if (!outer) {
+            struct gkyl_tok_geo_grid_inp clipped = block;
+            clipped.rmin = 0.28;
+            TEST_CHECK(gkyl_tok_geo_separatrix_arc(&clipped, tok) == -1);
+            TEST_CHECK(gkyl_gk_geometry_tok_separatrix_arc(eq, &clipped) == -1);
+            for (int ray = 0; ray <= 1; ++ray) {
+              clipped.straight_xpt_ray = ray;
+              tok_check_extent_rejected(&clipped, &bounded);
+            }
+          }
+
+          // Swap each supplied plate independently. A valid intersection on the other leg
+          // must fail sizing and extent assignment, even if reflection supplies its partner.
+          for (int side = 0; side < 2; ++side) {
+            if ((side == 0 && omit == 1) || (side == 1 && omit == 2)) {
+              continue;
+            }
+            struct gkyl_tok_geo_grid_inp wrong = block;
+            if (side == 0) {
+              wrong.plate_func_lower = outer ? tok_inner_plate : tok_outer_plate;
+            } else {
+              wrong.plate_func_upper = outer ? tok_inner_upper_plate : tok_outer_upper_plate;
+            }
+            TEST_CHECK(gkyl_tok_geo_separatrix_arc(&wrong, tok) == -1);
+            TEST_CHECK(gkyl_gk_geometry_tok_separatrix_arc(eq, &wrong) == -1);
+            struct gkyl_tok_geo wrong_geo = bounded;
+            wrong_geo.plate_func_lower = wrong.plate_func_lower;
+            wrong_geo.plate_func_upper = wrong.plate_func_upper;
+            for (int ray = 0; ray <= 1; ++ray) {
+              wrong.straight_xpt_ray = ray;
+              tok_check_extent_rejected(&wrong, &wrong_geo);
+            }
+          }
+
+          // Invalid queries must not modify the valid callback configuration.
+          TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) == arc);
+        }
+      }
+      gkyl_tok_geo_release(tok);
+    }
+  }
+}
+
+// The lower inner target used by the multiblock STEP regression.
+static void
+tok_step_inner_plate(double s, double *rz)
+{
+  rz[0] = 1.651 + (1.8 - 1.651) * s;
+  rz[1] = -(6.331 + (6.777 - 6.331) * s);
+}
+
+// Nearby roots across a DG cell face belong to the same flank, not opposite SOL legs.
+static void
+test_tok_sol_callback_dg_jump_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/step.geqdsk",
+    .reflect = true,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  struct gkyl_tok_geo_grid_inp block = {
+    .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO,
+    .half_domain = true,
+    .plate_spec = true,
+    .plate_func_lower = tok_step_inner_plate,
+    .rleft = 2.0,
+    .rright = 5.2,
+    .rmin = 0.0,
+    .rmax = 6.2,
+  };
+  struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+  tok->rmin = block.rmin;
+  tok->rmax = block.rmax;
+
+  // This regular flux row has two inner roots separated by about 2.3 mm at the strike height.
+  struct arc_length_ctx row = {.psi = 1.4593065418975686, .rclose = block.rleft};
+  TEST_ASSERT(tok_try_set_sol_strikes(&block, tok, &row));
+  double radius[16], slope[16], dr[16], dz[16];
+  int nr = gkyl_tok_geo_R_psiZ(tok, row.psi, row.zmin, 16, radius, slope, dr, dz);
+  TEST_ASSERT(nr > 1);
+  double nearest = radius[0];
+  for (int root = 1; root < nr; ++root) {
+    if (fabs(radius[root] - block.rleft) < fabs(nearest - block.rleft)) {
+      nearest = radius[root];
+    }
+  }
+  TEST_CHECK(fabs(nearest - row.rplate) > 1e-3);
+
+  // Retain the actual plate intersection, including when its upper partner is reflected.
+  double flux[4];
+  tok_test_flux_gradient(tok, (double[]){row.rplate, row.zmin}, flux);
+  TEST_CHECK(fabs(flux[0] - row.psi) < 1e-10);
+  TEST_CHECK(fabs(row.rplate_upper - row.rplate) < 1e-10);
+  TEST_CHECK(fabs(row.zmax + row.zmin) < 1e-10);
+
+  // The window constrains the actual strike, not the neighboring root used as a flank reference.
+  TEST_ASSERT(nearest > row.rplate);
+  tok->rmax = 0.5 * (nearest + row.rplate);
+  TEST_CHECK(tok_try_set_sol_strikes(&block, tok, &row));
+  gkyl_tok_geo_release(tok);
 }
 
 // Fixed plates outside the active EFIT grid must fail sizing without indexing an invalid cell.
@@ -3990,6 +4153,8 @@ TEST_LIST = {
   {"test_tok_one_xpt_sizing_ho", test_tok_one_xpt_sizing_ho},
   {"test_tok_half_sol_plates_ho", test_tok_half_sol_plates_ho},
   {"test_tok_sol_strike_window_ho", test_tok_sol_strike_window_ho},
+  {"test_tok_sol_callback_window_ho", test_tok_sol_callback_window_ho},
+  {"test_tok_sol_callback_dg_jump_ho", test_tok_sol_callback_dg_jump_ho},
   {"test_tok_fixed_plate_bounds_ho", test_tok_fixed_plate_bounds_ho},
   {"test_tok_core_pf_window_ho", test_tok_core_pf_window_ho},
   {"test_tok_block_relative_theta_ho", test_tok_block_relative_theta_ho},

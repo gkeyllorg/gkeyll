@@ -3278,6 +3278,25 @@ tok_try_set_sol_strikes(
       if (!tok_try_plate_point(&pctx, side == 0, inp->half_domain, rz)) {
         return false;
       }
+
+      // A callback cannot bypass the radial window or move the strike onto the opposite flank.
+      if (!(geo->rmin < rz[0] && rz[0] < geo->rmax)) {
+        return false;
+      }
+
+      // DG cell jumps can give nearby roots on the same flank. Compare with the other flank
+      // instead of requiring identical roots, and keep that comparison independent of the window.
+      struct gkyl_tok_geo equilibrium = *geo;
+      equilibrium.rmin = -DBL_MAX;
+      equilibrium.rmax = DBL_MAX;
+      double requested, opposite, ref = tok_dn_sol_outboard(inp->ftype) ? inp->rleft : inp->rright;
+      if (!tok_nearest_contour_crossing(
+            &equilibrium, ctx->psi, false, rz[1], ctx->rclose, &requested
+          ) ||
+          !tok_nearest_contour_crossing(&equilibrium, ctx->psi, false, rz[1], ref, &opposite) ||
+          fabs(rz[0] - requested) > fabs(rz[0] - opposite)) {
+        return false;
+      }
       *r = rz[0];
       *z = rz[1];
     } else if (!tok_flank_radius(geo, ctx->psi, *z, ctx->rclose, r)) {
