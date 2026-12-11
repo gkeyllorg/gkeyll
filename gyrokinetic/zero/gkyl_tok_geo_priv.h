@@ -1,3 +1,4 @@
+#include <assert.h>
 #include <float.h>
 #include <gkyl_tok_geo.h>
 #include <gkyl_dg_basis_ops.h>
@@ -200,6 +201,12 @@ calc_RdR_p1(const double *psi, double psi0, double Z, double xc[2], double dx[2]
     sol.nsol = 1;
     sol.R[0] = rnorm * dx[0] * 0.5 + xc[0];
     sol.dRdZ[0] = drdznorm * dx[0] / dx[1];
+
+    // Supply the oriented contour tangent, with the same scaling as the quadratic solver.
+    double dpsidx = 1.5 * psi[3] * y + 0.8660254037844386 * psi[1];
+    double dpsidy = 1.5 * psi[3] * rnorm + 0.8660254037844386 * psi[2];
+    sol.dR[0] = -dpsidy * dx[0];
+    sol.dZ[0] = dpsidx * dx[1];
   }
   return sol;
 }
@@ -1112,6 +1119,57 @@ R_psiZ_cubic(
   }
 
   return sidx;
+}
+
+/**
+ * Evaluate first and optional second derivatives of the linear or quadratic DG flux.
+ *
+ * @param poly_order Tensor basis order, either 1 (four modes) or 2 (nine modes).
+ * @param psih Modal coefficients of one equilibrium cell.
+ * @param eta Reference-cell coordinates (R, Z).
+ * @param dx Physical equilibrium-cell widths (dR, dZ) [m].
+ * @param grad Output physical derivatives (dpsi/dR, dpsi/dZ).
+ * @param hess Output physical derivatives (d2psi/dR2, d2psi/dZ2, d2psi/dRdZ), or NULL.
+ */
+static inline void
+tok_eval_dg_flux_derivs(
+  int poly_order, const double *psih, const double eta[2], const double dx[2], double grad[2],
+  double hess[3]
+)
+{
+  double x = eta[0], y = eta[1], dpsidx, dpsidy;
+  assert(poly_order == 1 || poly_order == 2);
+  if (poly_order == 1) {
+    // A bilinear cell has no pure second derivatives, but retains its mixed derivative.
+    dpsidx = 1.5 * psih[3] * y + 0.8660254037844386 * psih[1];
+    dpsidy = 1.5 * psih[3] * x + 0.8660254037844386 * psih[2];
+    if (hess) {
+      hess[0] = hess[1] = 0;
+      hess[2] = 1.5 * psih[3] * (2.0 / dx[0]) * (2.0 / dx[1]);
+    }
+  } else {
+    dpsidx = 5.625 * psih[8] * (2.0 * x * SQ(y) - 0.6666666666666666 * x) +
+             2.904737509655563 * psih[7] * (SQ(y) - 0.3333333333333333) +
+             5.809475019311126 * psih[6] * x * y + 1.5 * psih[3] * y +
+             3.354101966249684 * psih[4] * x + 0.8660254037844386 * psih[1];
+    dpsidy = 5.625 * psih[8] * (2.0 * SQ(x) * y - 0.6666666666666666 * y) +
+             5.809475019311126 * psih[7] * x * y + 3.354101966249684 * psih[5] * y +
+             2.904737509655563 * psih[6] * (SQ(x) - 0.3333333333333333) + 1.5 * psih[3] * x +
+             0.8660254037844386 * psih[2];
+    if (hess) {
+      double d2psidx2 = 11.25 * psih[8] * y * y + 5.809475019311125 * psih[6] * y - 3.75 * psih[8] +
+                        3.354101966249685 * psih[4];
+      double d2psidy2 = 11.25 * psih[8] * x * x + 5.809475019311125 * psih[7] * x - 3.75 * psih[8] +
+                        3.354101966249685 * psih[5];
+      double d2psidxdy = 22.5 * psih[8] * x * y + 5.809475019311125 * psih[7] * y +
+                         5.809475019311125 * psih[6] * x + 1.5 * psih[3];
+      hess[0] = d2psidx2 * (2.0 / dx[0]) * (2.0 / dx[0]);
+      hess[1] = d2psidy2 * (2.0 / dx[1]) * (2.0 / dx[1]);
+      hess[2] = d2psidxdy * (2.0 / dx[0]) * (2.0 / dx[1]);
+    }
+  }
+  grad[0] = dpsidx * 2.0 / dx[0];
+  grad[1] = dpsidy * 2.0 / dx[1];
 }
 
 static double

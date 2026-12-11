@@ -11,6 +11,8 @@
 #include <unistd.h>
 #include <sys/wait.h>
 
+enum { TOK_FIELD_N = 65 }; // Number of EQDSK nodes in each direction for the field tests.
+
 struct tok_field_ctx {
   double psi_sign, tor_sign, shear;
 };
@@ -24,7 +26,7 @@ struct tok_field_ctx {
 static void
 tok_write_equilibrium(FILE *stream, const struct tok_field_ctx *ctx)
 {
-  const int count = 65;
+  const int count = TOK_FIELD_N;
   double boundary = ctx->psi_sign * 0.125;
   double header[] = {2, 2, 2, 1, 0, 2, 0, 0,        boundary, ctx->tor_sign * 1.5,
                      0, 0, 0, 2, 0, 0, 0, boundary, 0,        0};
@@ -77,22 +79,48 @@ tok_write_equilibrium(FILE *stream, const struct tok_field_ctx *ctx)
  *
  * @param ctx Signed equilibrium parameters.
  * @param position Cartesian position [m].
+ * @param cell Lower R,Z corner of a bilinear cell, or NULL for the analytic flux.
  * @param bhat Output Cartesian unit field.
+ * @param flux_out Output unsigned flux, or NULL.
+ * @return Magnetic-field magnitude.
  */
-static void
-tok_reference_bhat(const struct tok_field_ctx *ctx, const double position[3], double bhat[3])
+static double
+tok_reference_bhat(
+  const struct tok_field_ctx *ctx, const double position[3], const double cell[2], double bhat[3],
+  double *flux_out
+)
 {
   double Rmajor = hypot(position[0], position[1]), Zvert = position[2];
   double offset = Rmajor - 2;
   double flux = 0.5 * (offset * offset + Zvert * Zvert) + 0.05 * offset * offset * offset;
+  double dpsiR = offset + 0.15 * offset * offset, dpsiZ = Zvert;
+  if (cell) {
+    // Independently interpolate the four EQDSK corner values, without using modal derivatives.
+    double h = 2.0 / (TOK_FIELD_N - 1), corner[2][2];
+    for (int ir = 0; ir < 2; ++ir) {
+      for (int iz = 0; iz < 2; ++iz) {
+        double dr = cell[0] + ir * h - 2, z = cell[1] + iz * h;
+        corner[ir][iz] = 0.5 * (dr * dr + z * z) + 0.05 * dr * dr * dr;
+      }
+    }
+    double r = (Rmajor - cell[0]) / h, z = (Zvert - cell[1]) / h;
+    flux = (1 - r) * ((1 - z) * corner[0][0] + z * corner[0][1]) +
+           r * ((1 - z) * corner[1][0] + z * corner[1][1]);
+    dpsiR = ((1 - z) * (corner[1][0] - corner[0][0]) + z * (corner[1][1] - corner[0][1])) / h;
+    dpsiZ = ((1 - r) * (corner[0][1] - corner[0][0]) + r * (corner[1][1] - corner[1][0])) / h;
+  }
+  if (flux_out) {
+    *flux_out = flux;
+  }
   double psi = ctx->psi_sign * fmin(flux, 0.125);
   double fpol = ctx->tor_sign * (3 + ctx->shear * psi);
-  double Br = -ctx->psi_sign * Zvert / Rmajor;
-  double Bz = ctx->psi_sign * (offset + 0.15 * offset * offset) / Rmajor;
+  double Br = -ctx->psi_sign * dpsiZ / Rmajor;
+  double Bz = ctx->psi_sign * dpsiR / Rmajor;
   double Bphi = fpol / Rmajor, bmag = sqrt(Br * Br + Bphi * Bphi + Bz * Bz);
   bhat[0] = (Br * position[0] - Bphi * position[1]) / (Rmajor * bmag);
   bhat[1] = (Br * position[1] + Bphi * position[0]) / (Rmajor * bmag);
   bhat[2] = Bz / bmag;
+  return bmag;
 }
 
 /**
@@ -100,20 +128,22 @@ tok_reference_bhat(const struct tok_field_ctx *ctx, const double position[3], do
  *
  * @param ctx Signed equilibrium parameters.
  * @param range Nodal range for interior or face geometry.
- * @param position Stored cylindrical positions in (R,Z,phi) order.
+ * @param position Stored cylindrical positions and radial stencil points in (R,Z,phi) order.
  * @param bhat Stored Cartesian unit field.
  * @param curl Stored Cartesian curl of the unit field.
- * @param errors Output running maximum errors in bhat, core curl, and SOL curl.
+ * @param bmag Stored magnetic-field magnitude.
+ * @param linear True to compare with the bilinear reconstruction in each EQDSK cell.
+ * @param errors Output maximum errors in bhat, core curl, SOL curl, and field magnitude.
  */
 static void
 tok_check_field(
   const struct tok_field_ctx *ctx, const struct gkyl_range *range,
   const struct gkyl_array *position, const struct gkyl_array *bhat, const struct gkyl_array *curl,
-  double errors[3]
+  const struct gkyl_array *bmag, bool linear, double errors[4]
 )
 {
   struct gkyl_range_iter iter;
-  int samples[2] = {0};
+  int samples[2] = {0}, field_samples = 0;
   gkyl_range_iter_init(&iter, range);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(range, iter.idx);
@@ -127,23 +157,42 @@ tok_check_field(
     }
     TEST_ASSERT(rzphi[0] > 0);
     double xyz[] = {rzphi[0] * cos(rzphi[2]), rzphi[0] * sin(rzphi[2]), rzphi[1]};
-    double expected_b[3], grad_b[3][3];
-    tok_reference_bhat(ctx, xyz, expected_b);
-    double offset = rzphi[0] - 2;
-    double flux = 0.5 * (offset * offset + rzphi[1] * rzphi[1]) + 0.05 * offset * offset * offset;
+    double cell[2], h = 2.0 / (TOK_FIELD_N - 1);
+    cell[0] = 1 + floor((rzphi[0] - 1) / h) * h;
+    cell[1] = -1 + floor((rzphi[1] + 1) / h) * h;
+    // Metric-derived bhat uses a radial finite-difference stencil. Its pointwise comparison
+    // excludes stencils crossing a P1 gradient jump; field magnitude and curl remain checked.
+    bool same_cell = true;
+    if (linear) {
+      for (int off = 3; off < 15; off += 3) {
+        // Unused points of the radial stencil are zero (this equilibrium has R >= 1 m).
+        if (rzphi[off] == 0) {
+          continue;
+        }
+        same_cell = same_cell && rzphi[off] >= cell[0] && rzphi[off] < cell[0] + h &&
+                    rzphi[off + 1] >= cell[1] && rzphi[off + 1] < cell[1] + h;
+      }
+    }
+    double expected_b[3], grad_b[3][3], flux;
+    double expected_mag = tok_reference_bhat(ctx, xyz, linear ? cell : NULL, expected_b, &flux);
+    const double *actual_mag = gkyl_array_cfetch(bmag, loc);
+    TEST_ASSERT(gkyl_is_dfinite(actual_mag[0]));
+    errors[3] = fmax(errors[3], fabs(actual_mag[0] - expected_mag));
     // The piecewise F profile has a derivative jump at the LCFS; omit that trace.
     if (fabs(flux - 0.125) < 1e-5) {
       continue;
     }
     samples[flux < 0.125 ? 0 : 1] += 1;
+    field_samples += same_cell;
     const double step = 1e-5;
     for (int dir = 0; dir < 3; ++dir) {
       double plus[] = {xyz[0], xyz[1], xyz[2]}, minus[] = {xyz[0], xyz[1], xyz[2]};
       double bplus[3], bminus[3];
       plus[dir] += step;
       minus[dir] -= step;
-      tok_reference_bhat(ctx, plus, bplus);
-      tok_reference_bhat(ctx, minus, bminus);
+      // Hold the reference cell fixed to differentiate its one-sided polynomial at a DG face.
+      tok_reference_bhat(ctx, plus, linear ? cell : NULL, bplus, NULL);
+      tok_reference_bhat(ctx, minus, linear ? cell : NULL, bminus, NULL);
       for (int comp = 0; comp < 3; ++comp) {
         grad_b[dir][comp] = (bplus[comp] - bminus[comp]) / (2 * step);
       }
@@ -152,12 +201,14 @@ tok_check_field(
       grad_b[1][2] - grad_b[2][1], grad_b[2][0] - grad_b[0][2], grad_b[0][1] - grad_b[1][0]
     };
     for (int comp = 0; comp < 3; ++comp) {
-      errors[0] = fmax(errors[0], fabs(actual_b[comp] - expected_b[comp]));
+      if (same_cell) {
+        errors[0] = fmax(errors[0], fabs(actual_b[comp] - expected_b[comp]));
+      }
       int region = flux < 0.125 ? 1 : 2;
       errors[region] = fmax(errors[region], fabs(actual_curl[comp] - expected_curl[comp]));
     }
   }
-  TEST_CHECK(samples[0] > 0 && samples[1] > 0);
+  TEST_CHECK(samples[0] > 0 && samples[1] > 0 && field_samples > 0);
 }
 
 // Independent polar-angle quadrature for the synthetic cubic flux (not a traced contour).
@@ -280,10 +331,11 @@ tok_check_map(struct gk_geometry *geometry, struct gkyl_gk_geometry_inp *inp)
 /**
  * Check both field signs and flux orientations at interior and face nodes, in core and SOL.
  *
- * @param cubic Whether to use the cubic rather than quadratic EQDSK reconstruction.
+ * @param cubic Whether to use the cubic EQDSK reconstruction.
+ * @param rz_order Order of the noncubic equilibrium representation.
  */
 static void
-tok_check_curl(bool cubic)
+tok_check_curl(bool cubic, int rz_order)
 {
   for (int psi_sign = 1; psi_sign >= -1; psi_sign -= 2) {
     for (int tor_sign = -1; tor_sign <= 1; tor_sign += 2) {
@@ -299,7 +351,7 @@ tok_check_curl(bool cubic)
 
         struct gkyl_gk_geometry_inp inp = {
           .geometry_id = GKYL_GEOMETRY_TOKAMAK,
-          .efit_info = {.rz_poly_order = 2, .flux_poly_order = 1},
+          .efit_info = {.rz_poly_order = rz_order, .flux_poly_order = 1},
           .tok_grid_info =
             {
               .ftype = GKYL_GEOMETRY_TOKAMAK_IWL,
@@ -327,28 +379,32 @@ tok_check_curl(bool cubic)
         inp.geo_grid = inp.grid;
         inp.geo_basis = inp.basis;
         struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
-        tok_check_q(&ctx, geo);
-        double errors[3] = {0};
+        if (rz_order == 2) {
+          tok_check_q(&ctx, geo);
+        }
+        double errors[4] = {0};
         tok_check_field(
-          &ctx, &geo->nrange_int, geo->geo_int.mc2p_nodal, geo->geo_int.bcart_nodal,
-          geo->geo_int.curlbhat_nodal, errors
+          &ctx, &geo->nrange_int, geo->geo_int.mc2p_nodal_fd, geo->geo_int.bcart_nodal,
+          geo->geo_int.curlbhat_nodal, geo->geo_int.bmag_nodal, rz_order == 1, errors
         );
         for (int dir = 0; dir < 3; ++dir) {
           tok_check_field(
             &ctx, &geo->nrange_surf[dir], geo->geo_surf[dir].mc2p_nodal_fd,
-            geo->geo_surf[dir].bcart_nodal, geo->geo_surf[dir].curlbhat_nodal, errors
+            geo->geo_surf[dir].bcart_nodal, geo->geo_surf[dir].curlbhat_nodal,
+            geo->geo_surf[dir].bmag_nodal, rz_order == 1, errors
           );
         }
-        for (int quantity = 0; quantity < 3; ++quantity) {
-          // Both reconstructions have second-derivative error from sampled flux;
-          // doubling the R-Z resolution halves the observed curl error.
-          TEST_CHECK(errors[quantity] < (quantity == 0 ? 5e-5 : 4e-3));
+        for (int quantity = 0; quantity < 4; ++quantity) {
+          // Linear flux is checked against its cell polynomial; higher orders approximate the
+          // analytic flux and retain interpolation error in its second derivatives.
+          double tol = rz_order == 1 ? 1e-6 : (quantity == 0 || quantity == 3 ? 5e-5 : 4e-3);
+          TEST_CHECK(errors[quantity] < tol);
           TEST_MSG(
             "cubic=%d psi_sign=%d tor_sign=%d varying_F=%d quantity=%d error=%.9g", cubic, psi_sign,
             tor_sign, varying, quantity, errors[quantity]
           );
         }
-        if (!varying) {
+        if (!varying && rz_order == 2) {
           tok_check_map(geo, &inp);
         }
         gkyl_gk_geometry_release(geo);
@@ -359,6 +415,59 @@ tok_check_curl(bool cubic)
   }
 }
 
+// Exercise the field and curl paths with four coefficients per equilibrium cell.
+static void
+test_tok_curl_linear_ho(void)
+{
+  tok_check_curl(false, 1);
+}
+
+// A bilinear polynomial keeps its mixed derivative and ignores neighboring cells' modes.
+static void
+test_tok_linear_flux_derivs_ho(void)
+{
+  const double dx[] = {0.4, 0.7}, center[] = {2.0, -0.3};
+  struct gkyl_array *flux = gkyl_array_new(GKYL_DOUBLE, 4, 3);
+  const double samples[][2] = {{0, 0}, {-0.7, 0.4}, {1, -1}};
+
+  for (int poison = 0; poison < 2; ++poison) {
+    gkyl_array_clear(flux, poison ? -1e6 : 1e6);
+    double *coeff = gkyl_array_fetch(flux, 0);
+    // psi(R,Z) = 1 + 2R - 3Z + 4RZ, expanded in the orthonormal tensor basis.
+    coeff[0] = 2 * (1 + 2 * center[0] - 3 * center[1] + 4 * center[0] * center[1]);
+    coeff[1] = dx[0] / sqrt(3) * (2 + 4 * center[1]);
+    coeff[2] = dx[1] / sqrt(3) * (-3 + 4 * center[0]);
+    coeff[3] = 4 * dx[0] * dx[1] / 6;
+
+    for (int sample = 0; sample < 3; ++sample) {
+      double grad[2], hess[3], first_only[2];
+      const double *eta = samples[sample];
+      tok_eval_dg_flux_derivs(1, coeff, eta, dx, grad, hess);
+      tok_eval_dg_flux_derivs(1, coeff, eta, dx, first_only, NULL);
+      double radius = center[0] + 0.5 * dx[0] * eta[0];
+      double height = center[1] + 0.5 * dx[1] * eta[1];
+      TEST_CHECK(fabs(grad[0] - (2 + 4 * height)) < 1e-13);
+      TEST_CHECK(fabs(grad[1] - (-3 + 4 * radius)) < 1e-13);
+      TEST_CHECK(hess[0] == 0 && hess[1] == 0);
+      TEST_CHECK(fabs(hess[2] - 4) < 1e-13);
+      TEST_CHECK(first_only[0] == grad[0] && first_only[1] == grad[1]);
+
+      // The root finder must return a nonzero tangent along the same bilinear contour.
+      if (sample < 2) {
+        double psi = 1 + 2 * radius - 3 * height + 4 * radius * height;
+        double xc[] = {center[0], center[1]}, widths[] = {dx[0], dx[1]};
+        struct RdRdZ_sol root = calc_RdR_p1(coeff, psi, height, xc, widths);
+        TEST_ASSERT(root.nsol == 1);
+        TEST_CHECK(fabs(root.R[0] - radius) < 1e-13);
+        TEST_CHECK(root.dZ[0] > 0);
+        TEST_CHECK(fabs(root.dRdZ[0] + grad[1] / grad[0]) < 1e-12);
+        TEST_CHECK(fabs(root.dR[0] / root.dZ[0] - root.dRdZ[0]) < 1e-12);
+      }
+    }
+  }
+  gkyl_array_release(flux);
+}
+
 /**
  * Check the quadratic EQDSK field and curl reconstruction.
  *
@@ -366,7 +475,7 @@ tok_check_curl(bool cubic)
 static void
 test_tok_curl_quadratic(void)
 {
-  tok_check_curl(false);
+  tok_check_curl(false, 2);
 }
 
 /**
@@ -376,7 +485,7 @@ test_tok_curl_quadratic(void)
 static void
 test_tok_curl_cubic(void)
 {
-  tok_check_curl(true);
+  tok_check_curl(true, 2);
 }
 
 /**
@@ -1842,6 +1951,8 @@ TEST_LIST = {
   {"test_tok_inboard_sol_extent_ho", test_tok_inboard_sol_extent_ho},
   {"tok_qprofile_branches", test_tok_qprofile_branches},
   {"tok_cubic_quadratic_limit", test_tok_cubic_quadratic_limit},
+  {"test_tok_curl_linear_ho", test_tok_curl_linear_ho},
+  {"test_tok_linear_flux_derivs_ho", test_tok_linear_flux_derivs_ho},
   {"tok_curl_quadratic", test_tok_curl_quadratic},
   {"tok_curl_cubic", test_tok_curl_cubic},
   {NULL, NULL}

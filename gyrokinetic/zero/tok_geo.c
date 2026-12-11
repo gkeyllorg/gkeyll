@@ -684,16 +684,11 @@ bmag_func(double r_curr, double Z, void *ctx)
     double x = (r_curr - xc[0]) / (actx->geo->rzgrid.dx[0] * 0.5);
     double y = (Z - xc[1]) / (actx->geo->rzgrid.dx[1] * 0.5);
 
-    double dpsidx = 5.625 * psih[8] * (2.0 * x * SQ(y) - 0.6666666666666666 * x) +
-                    2.904737509655563 * psih[7] * (SQ(y) - 0.3333333333333333) +
-                    5.809475019311126 * psih[6] * x * y + 1.5 * psih[3] * y +
-                    3.354101966249684 * psih[4] * x + 0.8660254037844386 * psih[1];
-    double dpsidy = 5.625 * psih[8] * (2.0 * SQ(x) * y - 0.6666666666666666 * y) +
-                    5.809475019311126 * psih[7] * x * y + 3.354101966249684 * psih[5] * y +
-                    2.904737509655563 * psih[6] * (SQ(x) - 0.3333333333333333) + 1.5 * psih[3] * x +
-                    0.8660254037844386 * psih[2];
-    double dpsidR = dpsidx * 2.0 / actx->geo->rzgrid.dx[0];
-    double dpsidZ = dpsidy * 2.0 / actx->geo->rzgrid.dx[1];
+    double grad[2];
+    tok_eval_dg_flux_derivs(
+      actx->geo->rzbasis.poly_order, psih, (double[]){x, y}, actx->geo->rzgrid.dx, grad, NULL
+    );
+    double dpsidR = grad[0], dpsidZ = grad[1];
     Br = actx->geo->cocos_psi_factor * dpsidZ / r_curr;
     Bz = -actx->geo->cocos_psi_factor * dpsidR / r_curr;
   }
@@ -748,25 +743,15 @@ curlbhat_func(double psi, double r_curr, double Z, double phi, double *curlbhat,
     double x = (r_curr - xc[0]) / (actx->geo->rzgrid.dx[0] * 0.5);
     double y = (Z - xc[1]) / (actx->geo->rzgrid.dx[1] * 0.5);
 
-    double dpsidx = 5.625 * psih[8] * (2.0 * x * SQ(y) - 0.6666666666666666 * x) +
-                    2.904737509655563 * psih[7] * (SQ(y) - 0.3333333333333333) +
-                    5.809475019311126 * psih[6] * x * y + 1.5 * psih[3] * y +
-                    3.354101966249684 * psih[4] * x + 0.8660254037844386 * psih[1];
-    double dpsidy = 5.625 * psih[8] * (2.0 * SQ(x) * y - 0.6666666666666666 * y) +
-                    5.809475019311126 * psih[7] * x * y + 3.354101966249684 * psih[5] * y +
-                    2.904737509655563 * psih[6] * (SQ(x) - 0.3333333333333333) + 1.5 * psih[3] * x +
-                    0.8660254037844386 * psih[2];
-    dpsidR = dpsidx * 2.0 / actx->geo->rzgrid.dx[0];
-    dpsidZ = dpsidy * 2.0 / actx->geo->rzgrid.dx[1];
-    double d2psidx2 = 11.25 * psih[8] * y * y + 5.809475019311125 * psih[6] * y - 3.75 * psih[8] +
-                      3.354101966249685 * psih[4];
-    double d2psidy2 = 11.25 * psih[8] * x * x + 5.809475019311125 * psih[7] * x - 3.75 * psih[8] +
-                      3.354101966249685 * psih[5];
-    double d2psidxdy = 22.5 * psih[8] * x * y + 5.809475019311125 * psih[7] * y +
-                       5.809475019311125 * psih[6] * x + 1.5 * psih[3];
-    d2psidR2 = d2psidx2 * (2.0 / actx->geo->rzgrid.dx[0]) * (2.0 / actx->geo->rzgrid.dx[0]);
-    d2psidZ2 = d2psidy2 * (2.0 / actx->geo->rzgrid.dx[1]) * (2.0 / actx->geo->rzgrid.dx[1]);
-    d2psidRdZ = d2psidxdy * (2.0 / actx->geo->rzgrid.dx[0]) * (2.0 / actx->geo->rzgrid.dx[1]);
+    double grad[2], hess[3];
+    tok_eval_dg_flux_derivs(
+      actx->geo->rzbasis.poly_order, psih, (double[]){x, y}, actx->geo->rzgrid.dx, grad, hess
+    );
+    dpsidR = grad[0];
+    dpsidZ = grad[1];
+    d2psidR2 = hess[0];
+    d2psidZ2 = hess[1];
+    d2psidRdZ = hess[2];
   }
 
   Br = actx->geo->cocos_psi_factor * dpsidZ / r_curr;
