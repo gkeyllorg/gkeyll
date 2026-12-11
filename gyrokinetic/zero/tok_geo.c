@@ -1401,20 +1401,20 @@ tok_build_contour_candidate(
 }
 
 /**
- * Follow the two midplane crossings to one vertical turning point of a regular core surface.
- * Store the outboard and inboard branches in opposite order around the closed loop.
+ * Follow the inboard and outboard midplane crossings to their common vertical turning point.
+ * Store the flanks in opposite order on either side of the turn.
  *
  * @param geo Equilibrium with the block's inboard and outboard radial references.
- * @param psi Poloidal flux of the closed surface.
- * @param zturn Height of the turning point from the core endpoint solver [m].
+ * @param psi Poloidal flux of the surface.
+ * @param zturn Physical height of the requested turn [m].
  * @param nside Number of stations from the lower to the upper turn on one side.
  * @param turn Index of the requested turn, zero for lower and nside-1 for upper.
- * @param radius Output radii of the closed loop [m], capacity 2*nside-1.
- * @param height Output heights of the closed loop [m], capacity 2*nside-1.
+ * @param radius Output radii on the two flanks [m], capacity 2*nside-1.
+ * @param height Output heights on the two flanks [m], capacity 2*nside-1.
  * @return True if both branches reach the same turning point.
  */
 static bool
-tok_core_trace_to_turn(
+tok_trace_flanks_to_turn(
   const struct gkyl_tok_geo *geo, double psi, double zturn, int nside, int turn, double *radius,
   double *height
 )
@@ -1461,21 +1461,21 @@ tok_core_trace_to_turn(
 }
 
 /**
- * Sample the closed reference path by periodic chord length and project onto the flux surface.
+ * Interpolate a reference path by chord length and project onto the flux surface.
  *
  * @param geo Tokamak equilibrium supplying contour crossings.
  * @param psi Poloidal flux of the surface.
- * @param br Reference radii [m] including the duplicated endpoint.
- * @param bz Reference heights [m] including the duplicated endpoint.
+ * @param br Reference radii [m].
+ * @param bz Reference heights [m].
  * @param bs Cumulative reference chord lengths [m].
- * @param nb Number of reference nodes including the duplicated endpoint.
- * @param target Signed chord distance from the lower turn [m].
+ * @param nb Number of reference nodes.
+ * @param target Chord distance from the first node [m]. Closed paths may wrap by one revolution.
  * @param r Output major radius [m].
  * @param z Output height [m].
  * @return True if the interpolated point can be projected onto the local contour.
  */
 static bool
-tok_ext_sample_closed_base(
+tok_sample_trace_at_arc(
   const struct gkyl_tok_geo *geo, double psi, const double *br, const double *bz, const double *bs,
   int nb, double target, double *r, double *z
 )
@@ -1514,6 +1514,28 @@ tok_ext_sample_closed_base(
 }
 
 /**
+ * Accumulate the chord lengths of a sampled contour in traversal order.
+ *
+ * @param n Number of stations in the contour.
+ * @param r Major radii of the stations [m].
+ * @param z Heights of the stations [m].
+ * @param arc Output cumulative distances [m], starting at zero.
+ * @return True if each station adds a finite, positive distance.
+ */
+static bool
+tok_trace_chord_lengths(int n, const double *r, const double *z, double *arc)
+{
+  arc[0] = 0;
+  for (int i = 1; i < n; ++i) {
+    arc[i] = arc[i - 1] + hypot(r[i] - r[i - 1], z[i] - z[i - 1]);
+    if (!gkyl_is_dfinite(arc[i]) || !(arc[i] > arc[i - 1])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Build the closed core reference loop in geometric order, starting at the lower turn.
  *
  * @param geo Equilibrium with core branch references.
@@ -1534,18 +1556,11 @@ tok_closed_core_base(
 {
   const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
   if (!(grid->lower[1] <= zlo && zlo < geo->zmaxis && geo->zmaxis < zup && zup <= grid->upper[1]) ||
-      !tok_core_trace_to_turn(geo, psi, zlo, n, 0, br, bz) ||
-      !tok_core_trace_to_turn(geo, psi, zup, n, n - 1, br, bz)) {
+      !tok_trace_flanks_to_turn(geo, psi, zlo, n, 0, br, bz) ||
+      !tok_trace_flanks_to_turn(geo, psi, zup, n, n - 1, br, bz)) {
     return false;
   }
-  bs[0] = 0;
-  for (int i = 1; i < 2 * n - 1; ++i) {
-    bs[i] = bs[i - 1] + hypot(br[i] - br[i - 1], bz[i] - bz[i - 1]);
-    if (!gkyl_is_dfinite(bs[i]) || !(bs[i] > bs[i - 1])) {
-      return false;
-    }
-  }
-  return true;
+  return tok_trace_chord_lengths(2 * n - 1, br, bz, bs);
 }
 
 /**
@@ -1647,7 +1662,7 @@ tok_core_trace_between_cuts(
     for (int i = 1; ok && i < n - 1; ++i) {
       double target = start + arc * i / (double)(n - 1);
       int k = geo->theta_orientation > 0 ? i : n - 1 - i;
-      ok = tok_ext_sample_closed_base(geo, psi, br, bz, bs, nb, target, &r[k], &z[k]);
+      ok = tok_sample_trace_at_arc(geo, psi, br, bz, bs, nb, target, &r[k], &z[k]);
     }
     int a = geo->theta_orientation > 0 ? 0 : n - 1, b = n - 1 - a;
     r[a] = first[0];
@@ -1666,6 +1681,77 @@ tok_ext_build_closed_core_trace(
 )
 {
   return tok_core_trace_between_cuts(geo, psi, zlo, zup, n, (double[]){rseam, zseam}, NULL, r, z);
+}
+
+bool
+tok_build_lsn_upper_trace(
+  const struct gkyl_tok_geo *geo, double psi, double zup, int n, const double outer[2],
+  const double inner[2], double *r, double *z
+)
+{
+  const struct gkyl_rect_grid *grid = geo->use_cubics ? &geo->rzgrid_cubic : &geo->rzgrid;
+  if (n < 5 || n > INT_MAX / 2 || !gkyl_is_dfinite(psi) ||
+      !(zup > geo->zmaxis && zup <= grid->upper[1])) {
+    return false;
+  }
+  int nb = 2 * n - 1, mid = (n - 1) / 2, first = mid, last = nb - 1 - mid;
+  double *br = gkyl_malloc(3 * (size_t)nb * sizeof *br), *bz = br + nb, *bs = bz + nb;
+  bool ok = tok_trace_flanks_to_turn(geo, psi, zup, n, n - 1, br, bz);
+
+  // Extend each midplane crossing down its own flank. Seeding at the midplane
+  // also distinguishes the two paths when both ends coincide at the saddle.
+  for (int side = 0; ok && side < 2; ++side) {
+    const double *end = side ? inner : outer;
+    int start = side ? last : first;
+    if (end[1] == geo->zmaxis) {
+      ok = fabs(br[start] - end[0]) <= 64 * DBL_EPSILON * fmax(1., fabs(end[0]));
+      continue;
+    }
+    int offset = side ? last : 0;
+    double score;
+    ok = end[1] < geo->zmaxis && tok_build_contour_candidate(
+                                   geo, psi, false, br[start], geo->zmaxis, end[0], end[1], mid + 1,
+                                   br + offset, bz + offset, false, &score
+                                 );
+    // Close regular flanks on the root reached from the preceding station.
+    // At the separatrix the supplied saddle can be a double root in R.
+    if (ok && psi != geo->psisep) {
+      double crossing;
+      ok = tok_nearest_contour_crossing(geo, psi, false, end[1], br[offset + mid - 1], &crossing) &&
+           fabs(crossing - end[0]) <= 1e-8 * fmax(1., fabs(crossing));
+    }
+    if (side) {
+      last = nb - 1;
+    } else if (ok) {
+      // The complete path starts at the outboard end and rises to the upper turn.
+      first = 0;
+      for (int i = 0; i < mid - i; ++i) {
+        double rr = br[i], zz = bz[i];
+        br[i] = br[mid - i];
+        bz[i] = bz[mid - i];
+        br[mid - i] = rr;
+        bz[mid - i] = zz;
+      }
+    }
+  }
+  int count = last - first + 1;
+  ok = ok && tok_trace_chord_lengths(count, br + first, bz + first, bs);
+  if (ok) {
+    // Sample equal arc fractions in the internal COCOS 3 field direction.
+    for (int i = 1; ok && i < n - 1; ++i) {
+      int idx = geo->theta_orientation > 0 ? i : n - 1 - i;
+      ok = tok_sample_trace_at_arc(
+        geo, psi, br + first, bz + first, bs, count, bs[count - 1] * i / (n - 1), &r[idx], &z[idx]
+      );
+    }
+    int a = geo->theta_orientation > 0 ? 0 : n - 1, b = n - 1 - a;
+    r[a] = outer[0];
+    z[a] = outer[1];
+    r[b] = inner[0];
+    z[b] = inner[1];
+  }
+  gkyl_free(br);
+  return ok;
 }
 
 double
@@ -1756,7 +1842,7 @@ tok_init_core_ray(
     double targets[] = {a, b}, dist[2];
     for (int j = 0; j < 2; ++j) {
       double rt, zt;
-      if (!tok_ext_sample_closed_base(geo, psi_far, br, bz, bs, last + 1, targets[j], &rt, &zt)) {
+      if (!tok_sample_trace_at_arc(geo, psi_far, br, bz, bs, last + 1, targets[j], &rt, &zt)) {
         return false;
       }
       dist[j] = hypot(rt - rnull, zt - znull);

@@ -1987,6 +1987,115 @@ test_tok_full_dn_sol_rays_ho(void)
   }
 }
 
+// Compare the ordered upper-turn route with a full ASDEX plate-to-plate simulation grid.
+static void
+test_tok_lsn_upper_trace_ho(void)
+{
+  enum { n = 513, ntheta = 16 };
+  const double bound_r[] = {1.5, 1.55, 1.55, 1.5}, bound_z[] = {-0.1, -0.1, -0.05, -0.05};
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    for (int cocos = 1; cocos <= 3; cocos += 2) {
+      // Both radial edges lie in the SOL. Also exclude the saddle from the EFIT search.
+      struct gkyl_gk_geometry_inp inp = {
+        .geometry_id = GKYL_GEOMETRY_TOKAMAK,
+        .efit_info =
+          {
+            .filepath = "gyrokinetic/data/eqdsk/asdex.geqdsk",
+            .rz_poly_order = 2,
+            .flux_poly_order = 1,
+            .eqdsk_cocos_index = cocos,
+            .xpt_bound_n = 4,
+            .xpt_bound_R = bound_r,
+            .xpt_bound_Z = bound_z,
+          },
+        .tok_grid_info =
+          {
+            .ftype = GKYL_GEOMETRY_TOKAMAK_LSN_SOL,
+            .use_cubics = cubic,
+            .rmin = 0.75,
+            .rmax = 2.65,
+            .rleft = 0.8,
+            .rright = 2.5,
+            .rclose = 2.5,
+            .zmin_left = -1.2,
+            .zmin_right = -1.0,
+            .zmax = 1.0,
+          },
+      };
+      TEST_CASE_("cubic %d, COCOS %d", cubic, cocos);
+      struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&inp.efit_info, &inp.tok_grid_info);
+      TEST_ASSERT((cubic ? tok->efit->num_xpts_cubic : tok->efit->num_xpts) == 0);
+      double lo[] = {0.16 * tok->theta_orientation, -0.01, 0},
+             hi[] = {0.175 * tok->theta_orientation, 0.01, 0};
+      gkyl_tok_geo_set_extent(&inp.tok_grid_info, tok, &lo[2], &hi[2]);
+      gkyl_rect_grid_init(&inp.grid, 3, lo, hi, (int[]){2, 1, ntheta});
+      gkyl_cart_modal_serendip(&inp.basis, 3, 1);
+      gkyl_create_grid_ranges(&inp.grid, (int[]){1, 1, 1}, &inp.local_ext, &inp.local);
+      inp.global = inp.geo_local = inp.geo_global = inp.local;
+      inp.global_ext = inp.geo_local_ext = inp.geo_global_ext = inp.local_ext;
+      inp.geo_grid = inp.grid;
+      inp.geo_basis = inp.basis;
+      inp.position_map = gkyl_position_map_null_new();
+      struct gk_geometry *geo = gkyl_gk_geometry_tok_new(&inp);
+
+      const struct gkyl_range *corn = &geo->nrange_corn;
+      for (int ip = corn->lower[0]; ip <= corn->upper[0]; ++ip) {
+        double psi = lo[0] + (ip - corn->lower[0]) * inp.grid.dx[0], r[n], z[n], ends[2][2];
+        double zup = inp.tok_grid_info.zmax, zlo = inp.tok_grid_info.zmin_left;
+        tok_core_turning_points(tok, psi, &zlo, &zup);
+        for (int side = 0; side < 2; ++side) {
+          double roots[16], slopes[16], gr[16], gz[16];
+          ends[side][1] = side ? inp.tok_grid_info.zmin_left : inp.tok_grid_info.zmin_right;
+          int nr = gkyl_tok_geo_R_psiZ(tok, psi, ends[side][1], 16, roots, slopes, gr, gz);
+          TEST_ASSERT(nr > 0);
+          ends[side][0] = choose_closest(side ? tok->rleft : tok->rright, roots, roots, nr);
+        }
+        TEST_ASSERT(tok_build_lsn_upper_trace(tok, psi, zup, n, ends[0], ends[1], r, z));
+        double max_error = 0, max_z = -DBL_MAX;
+        const double *previous = NULL;
+        for (int i = 0; i < n; ++i) {
+          double flux[4];
+          tok_test_flux_gradient(tok, (double[]){r[i], z[i]}, flux);
+          TEST_CHECK(fabs(flux[0] - psi) < 1e-9);
+          max_z = fmax(z[i], max_z);
+          if (i > 0) {
+            double dr = r[i] - r[i - 1], dz = z[i] - z[i - 1];
+            tok_test_flux_gradient(tok, (double[]){r[i] - dr / 2, z[i] - dz / 2}, flux);
+            TEST_CHECK(-dr * flux[2] + dz * flux[1] > 0);
+          }
+          // The production mapper inverts the arc integral independently at these nodes.
+          if (i % ((n - 1) / ntheta) == 0) {
+            int idx[] = {ip, corn->lower[1], corn->lower[2] + i / ((n - 1) / ntheta)};
+            const double *rz =
+              gkyl_array_cfetch(geo->geo_corn.mc2p_nodal, gkyl_range_idx(corn, idx));
+            max_error = fmax(max_error, hypot(rz[0] - r[i], rz[1] - z[i]));
+            if (previous) {
+              double dr = rz[0] - previous[0], dz = rz[1] - previous[1];
+              tok_test_flux_gradient(tok, (double[]){rz[0] - dr / 2, rz[1] - dz / 2}, flux);
+              TEST_CHECK(
+                -dr * flux[2] + dz * flux[1] > 0.95 * hypot(dr, dz) * hypot(flux[1], flux[2])
+              );
+            }
+            previous = rz;
+          }
+        }
+        TEST_CHECK(fabs(max_z - zup) < 1e-4);
+        TEST_CHECK(max_error < 5e-5);
+        TEST_MSG("maximum distance from production corners %g m", max_error);
+
+        // A horizontal cut through separated flanks must fail the upper-turn check.
+        TEST_CHECK(
+          !tok_build_lsn_upper_trace(tok, psi, (zup + tok->zmaxis) / 2, n, ends[0], ends[1], r, z)
+        );
+      }
+      tok_check_q_phase(geo);
+      gkyl_gk_geometry_release(geo);
+      gkyl_position_map_release(inp.position_map);
+      gkyl_tok_geo_release(tok);
+    }
+  }
+}
+
 // The two lower PF plates share a ray on both full-domain and half-domain grids.
 static void
 test_tok_pf_ray_placement_ho(void)
@@ -2189,6 +2298,7 @@ test_tok_core_ray_placement_ho(void)
 TEST_LIST = {
   {"test_tok_upper_pf_ray_placement_ho", test_tok_upper_pf_ray_placement_ho},
   {"test_tok_pf_ray_placement_ho", test_tok_pf_ray_placement_ho},
+  {"test_tok_lsn_upper_trace_ho", test_tok_lsn_upper_trace_ho},
   {"test_tok_full_dn_sol_rays_ho", test_tok_full_dn_sol_rays_ho},
   {"test_tok_sol_ray_placement_ho", test_tok_sol_ray_placement_ho},
   {"test_tok_core_ray_placement_ho", test_tok_core_ray_placement_ho},

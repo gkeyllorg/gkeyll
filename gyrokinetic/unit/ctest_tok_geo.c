@@ -1046,6 +1046,72 @@ test_tok_core_ray_cuts_ho(void)
   }
 }
 
+// At the separatrix the two cuts coincide at the saddle. At the far midplane they bracket the axis.
+static void
+test_tok_lsn_middle_trace_ho(void)
+{
+  enum { n = 256 };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    for (int cocos = 1; cocos <= 3; cocos += 2) {
+      struct gkyl_efit_inp eq = {
+        .filepath = "gyrokinetic/data/eqdsk/asdex.geqdsk",
+        .rz_poly_order = 2,
+        .flux_poly_order = 1,
+        .eqdsk_cocos_index = cocos,
+      };
+      struct gkyl_tok_geo_grid_inp inp = {
+        .ftype = GKYL_GEOMETRY_TOKAMAK_LSN_SOL_MID,
+        .use_cubics = cubic,
+        .rleft = 0.8,
+        .rright = 2.5,
+        .rmin = 0.75,
+        .rmax = 2.65,
+        .zmin_left = -1.2,
+        .zmin_right = -1.0,
+        .zmax = 1.0,
+      };
+      struct gkyl_tok_geo *geo = gkyl_tok_geo_new(&eq, &inp);
+      double lo, hi;
+      gkyl_tok_geo_set_extent(&inp, geo, &lo, &hi);
+      TEST_ASSERT((cubic ? geo->efit->num_xpts_cubic : geo->efit->num_xpts) == 1);
+      double rx = (cubic ? geo->efit->Rxpt_cubic : geo->efit->Rxpt)[0];
+      double zx = (cubic ? geo->efit->Zxpt_cubic : geo->efit->Zxpt)[0];
+
+      for (int far = 0; far <= 1; ++far) {
+        TEST_CASE_("far %d, cubic %d, COCOS %d", far, cubic, cocos);
+        double psi = geo->psisep + far * geo->theta_orientation * 0.015;
+        double outer[] = {rx, zx}, inner[] = {rx, zx}, zlo = zx, zup = inp.zmax;
+        tok_core_turning_points(geo, psi, &zlo, &zup);
+        if (far) {
+          double roots[16], slopes[16], gr[16], gz[16];
+          int nr = gkyl_tok_geo_R_psiZ(geo, psi, geo->zmaxis, 16, roots, slopes, gr, gz);
+          TEST_ASSERT(nr >= 2);
+          outer[0] = choose_closest(inp.rright, roots, roots, nr);
+          inner[0] = choose_closest(inp.rleft, roots, roots, nr);
+          inner[1] = outer[1] = geo->zmaxis;
+        }
+        double r[n], z[n], winding = 0;
+        TEST_ASSERT(tok_build_lsn_upper_trace(geo, psi, zup, n, outer, inner, r, z));
+        int a = geo->theta_orientation > 0 ? 0 : n - 1, b = n - 1 - a;
+        TEST_CHECK(r[a] == outer[0] && z[a] == outer[1]);
+        TEST_CHECK(r[b] == inner[0] && z[b] == inner[1]);
+
+        // Coincident ends enclose one poloidal revolution. The midplane cuts enclose half.
+        for (int i = 1; i < n; ++i) {
+          double x = r[i - 1] - geo->efit->rmaxis, y = z[i - 1] - geo->zmaxis;
+          double xx = r[i] - geo->efit->rmaxis, yy = z[i] - geo->zmaxis;
+          winding += atan2(x * yy - y * xx, x * xx + y * yy);
+        }
+        TEST_CHECK(fabs(winding - geo->theta_orientation * (far ? M_PI : 2 * M_PI)) < 1e-11);
+        if (far) {
+          TEST_CHECK(!tok_build_lsn_upper_trace(geo, psi, zup, n, inner, outer, r, z));
+        }
+      }
+      gkyl_tok_geo_release(geo);
+    }
+  }
+}
+
 // Distinguish a repeated crossing connected to the X-point from one preceded by a deep flux reversal.
 static void
 test_tok_core_ray_fold_ho(void)
@@ -1156,6 +1222,7 @@ test_tok_midplane_clustered_trace_ho(void)
 }
 
 TEST_LIST = {
+  {"test_tok_lsn_middle_trace_ho", test_tok_lsn_middle_trace_ho},
   {"test_tok_core_ray_fold_ho", test_tok_core_ray_fold_ho},
   {"test_tok_core_ray_cuts_ho", test_tok_core_ray_cuts_ho},
   {"test_tok_closed_core_trace_ho", test_tok_closed_core_trace_ho},

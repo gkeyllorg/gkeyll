@@ -1458,6 +1458,25 @@ bool tok_ext_build_closed_core_trace(
   double zseam, double *r, double *z
 );
 
+/**
+ * Trace a lower-single-null contour from its outboard end over the upper turn
+ * to its inboard end, reversing the traversal for outward-decreasing flux.
+ *
+ * @param geo Equilibrium with the block's radial bounds and branch references.
+ * @param psi Poloidal flux of the requested row.
+ * @param zup Upper turning height of this row from the endpoint solver [m].
+ * @param n Number of output nodes, including the endpoints, at least five.
+ * @param outer Outboard endpoint (R,Z) on the row at or below the magnetic-axis height [m].
+ * @param inner Inboard endpoint (R,Z) on the row at or below the magnetic-axis height [m].
+ * @param r Output major radii [m], of length n and valid on success.
+ * @param z Output heights [m], of length n and valid on success.
+ * @return True if both ends connect through the upper turn and every sample lies on the row.
+ */
+bool tok_build_lsn_upper_trace(
+  const struct gkyl_tok_geo *geo, double psi, double zup, int n, const double outer[2],
+  const double inner[2], double *r, double *z
+);
+
 struct tok_core_ray {
   double xpt[2], far[2]; // Endpoints (R,Z) [m], at the active X-point and on the far core surface.
   double psi_far; // Physical poloidal flux at the far radial boundary.
