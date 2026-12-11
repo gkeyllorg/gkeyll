@@ -819,7 +819,7 @@ curlbhat_func(double psi, double r_curr, double Z, double phi, double *curlbhat,
  * wrongly kept only costs the solve that would have happened anyway, whereas a
  * cell wrongly dropped would lose a root.
  *
- * @param basis Tensor basis used to expand the poloidal flux in each R-Z cell.
+ * @param basis Tensor Legendre basis used to expand the poloidal flux in each R-Z cell.
  * @param psi Array of modal flux coefficients indexed by local.
  * @param local Range of equilibrium cells to bound.
  * @param cell_out Output array of lower and upper flux bounds per cell. Release with gkyl_array_release.
@@ -834,33 +834,15 @@ tok_psi_enclosure(
 )
 {
   int nb = basis->num_basis;
-  double *bsup = gkyl_malloc(nb * sizeof(double));
-  double *bval = gkyl_malloc(nb * sizeof(double));
-  for (int k = 0; k < nb; ++k) {
-    bsup[k] = 0.0;
+  // Each Legendre factor has |P_n(x)| <= 1 on [-1,1] and P_n(1) = 1.
+  // Thus every tensor mode attains its maximum magnitude at the same corner.
+  const double corner[2] = {1.0, 1.0};
+  double bsup[nb];
+  basis->eval(corner, bsup);
+  const double b0 = bsup[0]; // Constant mode used for the cell mean.
+  for (int k = 1; k < nb; ++k) {
+    bsup[k] = fabs(bsup[k]);
   }
-
-  // Sup norm of each basis function over the reference cell. Each is a
-  // polynomial of degree poly_order per direction, so a sweep scaled to that
-  // degree resolves its extrema; the widening applied below absorbs whatever
-  // the sweep misses.
-  const int nsamp = 64 * (int)basis->poly_order + 1;
-  for (int i = 0; i < nsamp; ++i) {
-    for (int j = 0; j < nsamp; ++j) {
-      double z[2] = {-1.0 + 2.0 * i / (nsamp - 1.0), -1.0 + 2.0 * j / (nsamp - 1.0)};
-      basis->eval(z, bval);
-      for (int k = 0; k < nb; ++k) {
-        bsup[k] = fmax(bsup[k], fabs(bval[k]));
-      }
-    }
-  }
-
-  // The mean term is separated out only if b_0 really is constant; otherwise
-  // fall back to an enclosure centred on zero, which is still valid.
-  double zc[2] = {0.0, 0.0};
-  basis->eval(zc, bval);
-  double b0 = bval[0];
-  bool b0_const = fabs(bsup[0] - fabs(b0)) <= 1.0e-12 * fmax(1.0, bsup[0]);
 
   struct gkyl_array *bounds = gkyl_array_new(GKYL_DOUBLE, 2, psi->size);
 
@@ -870,9 +852,9 @@ tok_psi_enclosure(
     long loc = gkyl_range_idx(local, iter.idx);
     const double *c = gkyl_array_cfetch(psi, loc);
 
-    double mean = b0_const ? c[0] * b0 : 0.0;
+    double mean = c[0] * b0;
     double spread = 0.0;
-    for (int k = b0_const ? 1 : 0; k < nb; ++k) {
+    for (int k = 1; k < nb; ++k) {
       spread += fabs(c[k]) * bsup[k];
     }
 
@@ -922,9 +904,6 @@ tok_psi_enclosure(
   *block_out = blocks;
   *bsz_out = bsz;
   *nblk_out = nblk;
-
-  gkyl_free(bval);
-  gkyl_free(bsup);
 }
 
 /**

@@ -1079,7 +1079,6 @@ tok_set_ridders(
   }
 
   else if ((arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT) ||
-           (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT) ||
            (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO) ||
            (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID) ||
            (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_UP)) {
@@ -1088,7 +1087,6 @@ tok_set_ridders(
     *ridders_max = arc_ctx->arcL_tot - arcL_curr;
     *rclose = arc_ctx->rclose;
   } else if ((arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN) ||
-             (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN) ||
              (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO) ||
              (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID) ||
              (arc_ctx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP)) {
