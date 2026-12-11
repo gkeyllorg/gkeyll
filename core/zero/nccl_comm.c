@@ -363,17 +363,20 @@ group_call_end()
   checkNCCL(ncclGroupEnd());
 }
 
+// Exchange skin-cell data with the neighbors of this rank to fill ghost cells. If
+// use_corners is true the ranges exchanged span the ghost cells of the other directions too
+// (otherwise they only span the cells the neighbor owns).
 static int
-array_sync(
+nccl_sync(
   struct gkyl_comm *comm, const struct gkyl_range *local, const struct gkyl_range *local_ext,
-  struct gkyl_array *array
+  struct gkyl_array *array, bool use_corners
 )
 {
   struct nccl_comm *nccl = container_of(comm, struct nccl_comm, priv_comm.pub_comm);
 
-  int elo[GKYL_MAX_DIM], eup[GKYL_MAX_DIM];
+  int nghost[GKYL_MAX_DIM] = {0};
   for (int i = 0; i < nccl->decomp->ndim; ++i) {
-    elo[i] = eup[i] = local_ext->upper[i] - local->upper[i];
+    nghost[i] = local_ext->upper[i] - local->upper[i];
   }
 
   // Phase 1: Prepare recv ranges and buffers before the NCCL group.
@@ -382,8 +385,16 @@ array_sync(
   for (int n = 0; n < nccl->neigh->num_neigh; ++n) {
     int nid = nccl->neigh->neigh[n];
 
-    int isrecv =
+    if (use_corners) {
+      struct gkyl_range skin;
+      gkyl_skin_ghost_with_corners_ranges(
+        &skin, &nccl->recv[nridx].range, nccl->neigh->dir[n], nccl->neigh->edge[n], local_ext,
+        nghost
+      );
+    } else {
       gkyl_sub_range_intersect(&nccl->recv[nridx].range, local_ext, &nccl->decomp->ranges[nid]);
+    }
+    bool isrecv = nccl->recv[nridx].range.volume > 0;
     size_t recv_vol = array->esznc * nccl->recv[nridx].range.volume;
 
     if (isrecv) {
@@ -403,10 +414,18 @@ array_sync(
   for (int n = 0; n < nccl->neigh->num_neigh; ++n) {
     int nid = nccl->neigh->neigh[n];
 
-    struct gkyl_range neigh_ext;
-    gkyl_range_extend(&neigh_ext, &nccl->decomp->ranges[nid], elo, eup);
-
-    int issend = gkyl_sub_range_intersect(&nccl->send[nsidx].range, local, &neigh_ext);
+    if (use_corners) {
+      struct gkyl_range ghost;
+      gkyl_skin_ghost_with_corners_ranges(
+        &nccl->send[nsidx].range, &ghost, nccl->neigh->dir[n], nccl->neigh->edge[n], local_ext,
+        nghost
+      );
+    } else {
+      struct gkyl_range neigh_ext;
+      gkyl_range_extend(&neigh_ext, &nccl->decomp->ranges[nid], nghost, nghost);
+      gkyl_sub_range_intersect(&nccl->send[nsidx].range, local, &neigh_ext);
+    }
+    bool issend = nccl->send[nsidx].range.volume > 0;
     size_t send_vol = array->esznc * nccl->send[nsidx].range.volume;
 
     if (issend) {
@@ -462,9 +481,38 @@ array_sync(
 }
 
 static int
-array_per_sync(
+array_sync(
   struct gkyl_comm *comm, const struct gkyl_range *local, const struct gkyl_range *local_ext,
-  int nper_dirs, const int *per_dirs, struct gkyl_array *array
+  struct gkyl_array *array
+)
+{
+  return nccl_sync(comm, local, local_ext, array, false);
+}
+
+// Sync that also fills corner ghost cells. As in the MPI communicator, the sync is repeated
+// with ranges that span the ghost cells of the other directions, so data reaches a corner
+// through the face neighbors (one more pass for each additional dimension).
+static int
+array_sync_with_corners(
+  struct gkyl_comm *comm, const struct gkyl_range *local, const struct gkyl_range *local_ext,
+  struct gkyl_array *array
+)
+{
+  struct nccl_comm *nccl = container_of(comm, struct nccl_comm, priv_comm.pub_comm);
+  nccl_sync(comm, local, local_ext, array, false);
+  for (int i = 1; i < nccl->decomp->ndim; ++i) {
+    nccl_sync(comm, local, local_ext, array, true);
+  }
+  return 0;
+}
+
+// Fill the ghost cells at periodic boundaries with the skin-cell data from the opposite
+// side of the domain. If use_corners is true the ranges copied span the ghost cells of the
+// other directions too.
+static int
+nccl_per_sync(
+  struct gkyl_comm *comm, const struct gkyl_range *local, const struct gkyl_range *local_ext,
+  int nper_dirs, const int *per_dirs, struct gkyl_array *array, bool use_corners
 )
 {
   struct nccl_comm *nccl = container_of(comm, struct nccl_comm, priv_comm.pub_comm);
@@ -473,15 +521,16 @@ array_per_sync(
     return 0; // nothing to sync
   }
 
-  int elo[GKYL_MAX_DIM], eup[GKYL_MAX_DIM];
+  int nghost[GKYL_MAX_DIM] = {0};
   for (int i = 0; i < nccl->decomp->ndim; ++i) {
-    elo[i] = eup[i] = local_ext->upper[i] - local->upper[i];
+    nghost[i] = local_ext->upper[i] - local->upper[i];
   }
 
   int nridx = 0;
   int nsidx = 0;
 
   int shift_sign[] = {-1, 1};
+  enum gkyl_edge_loc edge_type[] = {GKYL_LOWER_EDGE, GKYL_UPPER_EDGE};
 
   // Handle self-periodic cases first (local copies, no NCCL communication).
   for (int i = 0; i < nper_dirs; ++i) {
@@ -494,15 +543,25 @@ array_per_sync(
           int delta[GKYL_MAX_DIM] = {0};
           delta[dir] = shift_sign[e] * gkyl_range_shape(&nccl->decomp->parent_range, dir);
 
-          struct gkyl_range neigh_shift, neigh_shift_ext;
-          gkyl_range_shift(&neigh_shift, &nccl->decomp->ranges[nid], delta);
+          if (use_corners) {
+            // Ghost cells on this edge get the skin cells of the opposite edge.
+            struct gkyl_range skin, ghost;
+            gkyl_skin_ghost_with_corners_ranges(
+              &skin, &nccl->recv[nridx].range, dir, edge_type[e], local_ext, nghost
+            );
+            gkyl_skin_ghost_with_corners_ranges(
+              &nccl->send[nsidx].range, &ghost, dir, edge_type[1 - e], local_ext, nghost
+            );
+          } else {
+            struct gkyl_range neigh_shift, neigh_shift_ext;
+            gkyl_range_shift(&neigh_shift, &nccl->decomp->ranges[nid], delta);
+            gkyl_sub_range_intersect(&nccl->recv[nridx].range, local_ext, &neigh_shift);
 
-          int isrecv = gkyl_sub_range_intersect(&nccl->recv[nridx].range, local_ext, &neigh_shift);
-
-          delta[dir] *= -1;
-          gkyl_range_shift(&neigh_shift, &nccl->decomp->ranges[nid], delta);
-          gkyl_range_extend(&neigh_shift_ext, &neigh_shift, elo, eup);
-          int issend = gkyl_sub_range_intersect(&nccl->send[nsidx].range, local, &neigh_shift_ext);
+            delta[dir] *= -1;
+            gkyl_range_shift(&neigh_shift, &nccl->decomp->ranges[nid], delta);
+            gkyl_range_extend(&neigh_shift_ext, &neigh_shift, nghost, nghost);
+            gkyl_sub_range_intersect(&nccl->send[nsidx].range, local, &neigh_shift_ext);
+          }
 
           size_t recv_vol = array->esznc * nccl->recv[nridx].range.volume;
           if (gkyl_mem_buff_size(nccl->recv[nridx].buff) < recv_vol) {
@@ -544,8 +603,15 @@ array_per_sync(
             struct gkyl_range neigh_shift;
             gkyl_range_shift(&neigh_shift, &nccl->decomp->ranges[nid], delta);
 
-            int isrecv =
+            if (use_corners) {
+              struct gkyl_range skin;
+              gkyl_skin_ghost_with_corners_ranges(
+                &skin, &nccl->recv[nridx].range, dir, edge_type[e], local_ext, nghost
+              );
+            } else {
               gkyl_sub_range_intersect(&nccl->recv[nridx].range, local_ext, &neigh_shift);
+            }
+            bool isrecv = nccl->recv[nridx].range.volume > 0;
             size_t recv_vol = array->esznc * nccl->recv[nridx].range.volume;
 
             if (isrecv) {
@@ -557,12 +623,17 @@ array_per_sync(
               nridx += 1;
             }
 
-            struct gkyl_range neigh_shift_ext;
-            gkyl_range_shift(&neigh_shift, &nccl->decomp->ranges[nid], delta);
-            gkyl_range_extend(&neigh_shift_ext, &neigh_shift, elo, eup);
-
-            int issend =
+            if (use_corners) {
+              struct gkyl_range ghost;
+              gkyl_skin_ghost_with_corners_ranges(
+                &nccl->send[nsidx].range, &ghost, dir, edge_type[e], local_ext, nghost
+              );
+            } else {
+              struct gkyl_range neigh_shift_ext;
+              gkyl_range_extend(&neigh_shift_ext, &neigh_shift, nghost, nghost);
               gkyl_sub_range_intersect(&nccl->send[nsidx].range, local, &neigh_shift_ext);
+            }
+            bool issend = nccl->send[nsidx].range.volume > 0;
             size_t send_vol = array->esznc * nccl->send[nsidx].range.volume;
 
             if (issend) {
@@ -628,6 +699,30 @@ array_per_sync(
   return 0;
 }
 
+static int
+array_per_sync(
+  struct gkyl_comm *comm, const struct gkyl_range *local, const struct gkyl_range *local_ext,
+  int nper_dirs, const int *per_dirs, struct gkyl_array *array
+)
+{
+  return nccl_per_sync(comm, local, local_ext, nper_dirs, per_dirs, array, false);
+}
+
+// Periodic sync that also fills corner ghost cells, see array_sync_with_corners.
+static int
+array_per_sync_with_corners(
+  struct gkyl_comm *comm, const struct gkyl_range *local, const struct gkyl_range *local_ext,
+  int nper_dirs, const int *per_dirs, struct gkyl_array *array
+)
+{
+  struct nccl_comm *nccl = container_of(comm, struct nccl_comm, priv_comm.pub_comm);
+  nccl_per_sync(comm, local, local_ext, nper_dirs, per_dirs, array, false);
+  for (int i = 1; i < nccl->decomp->ndim; ++i) {
+    nccl_per_sync(comm, local, local_ext, nper_dirs, per_dirs, array, true);
+  }
+  return 0;
+}
+
 static struct gkyl_comm *
 extend_comm(const struct gkyl_comm *comm, const struct gkyl_range *erange)
 {
@@ -638,7 +733,6 @@ extend_comm(const struct gkyl_comm *comm, const struct gkyl_range *erange)
   struct gkyl_comm *ext_comm = gkyl_nccl_comm_new(&(struct gkyl_nccl_comm_inp){
     .mpi_comm = nccl->mcomm,
     .decomp = ext_decomp,
-    .sync_corners = nccl->sync_corners,
     .device_set = 1,
     .custream = nccl->custream,
   });
@@ -656,6 +750,7 @@ split_comm(const struct gkyl_comm *comm, int color, struct gkyl_rect_decomp *new
 
   struct gkyl_comm *newcomm = gkyl_nccl_comm_new(&(struct gkyl_nccl_comm_inp){
     .mpi_comm = new_mcomm,
+    .sync_corners = nccl->sync_corners,
     .decomp = new_decomp,
     .device_set = 1,
     .custream = nccl->custream,
@@ -766,7 +861,9 @@ nccl_comm_new(const struct gkyl_nccl_comm_inp *inp, const struct extra_nccl_comm
     nccl->decomp = gkyl_rect_decomp_acquire(inp->decomp);
   }
 
-  nccl->neigh = gkyl_rect_decomp_calc_neigh(nccl->decomp, inp->sync_corners, nccl->rank);
+  // Corner neighbors (interior or periodic) are not computed: corner ghost cells are filled
+  // by repeating the syncs with the face neighbors instead, as in the MPI communicator.
+  nccl->neigh = gkyl_rect_decomp_calc_neigh(nccl->decomp, false, nccl->rank);
   for (int d = 0; d < nccl->decomp->ndim; ++d) {
     nccl->per_neigh[d] = gkyl_rect_decomp_calc_periodic_neigh(nccl->decomp, d, false, nccl->rank);
   }
@@ -800,8 +897,9 @@ nccl_comm_new(const struct gkyl_nccl_comm_inp *inp, const struct extra_nccl_comm
 
   nccl->local_range_offset = gkyl_rect_decomp_calc_offset(nccl->decomp, nccl->rank);
 
-  nccl->priv_comm.gkyl_array_sync = array_sync;
-  nccl->priv_comm.gkyl_array_per_sync = array_per_sync;
+  nccl->priv_comm.gkyl_array_sync = inp->sync_corners ? array_sync_with_corners : array_sync;
+  nccl->priv_comm.gkyl_array_per_sync = inp->sync_corners ? array_per_sync_with_corners :
+                                                            array_per_sync;
   nccl->priv_comm.gkyl_array_write = array_write;
   nccl->priv_comm.gkyl_array_read = array_read;
 
