@@ -1172,34 +1172,36 @@ tok_eval_dg_flux_derivs(
   grad[1] = dpsidy * 2.0 / dx[1];
 }
 
+/**
+ * Evaluate the physical gradient magnitude of the linear DG flux.
+ *
+ * @param psih Modal coefficients of one equilibrium cell.
+ * @param eta Reference-cell coordinates (R, Z).
+ * @param dx Physical equilibrium-cell widths (dR, dZ) [m].
+ * @return Magnitude of the poloidal flux gradient.
+ */
 static double
 calc_grad_psi_p1(const double *psih, const double eta[2], const double dx[2])
 {
-  double x = eta[0];
-  double y = eta[1];
-  double dpsidx = 1.5 * psih[3] * y + 0.8660254037844386 * psih[1];
-  double dpsidy = 1.5 * psih[3] * x + 0.8660254037844386 * psih[2];
-  dpsidx = dpsidx * 2.0 / dx[0];
-  dpsidy = dpsidy * 2.0 / dx[1];
-  return sqrt(dpsidx * dpsidx + dpsidy * dpsidy);
+  double grad[2];
+  tok_eval_dg_flux_derivs(1, psih, eta, dx, grad, NULL);
+  return sqrt(grad[0] * grad[0] + grad[1] * grad[1]);
 }
 
+/**
+ * Evaluate the physical gradient magnitude of the quadratic DG flux.
+ *
+ * @param psih Modal coefficients of one equilibrium cell.
+ * @param eta Reference-cell coordinates (R, Z).
+ * @param dx Physical equilibrium-cell widths (dR, dZ) [m].
+ * @return Magnitude of the poloidal flux gradient.
+ */
 static double
 calc_grad_psi_p2_tensor(const double *psih, const double eta[2], const double dx[2])
 {
-  double x = eta[0];
-  double y = eta[1];
-  double dpsidx = 5.625 * psih[8] * (2.0 * x * SQ(y) - 0.6666666666666666 * x) +
-                  2.904737509655563 * psih[7] * (SQ(y) - 0.3333333333333333) +
-                  5.809475019311126 * psih[6] * x * y + 1.5 * psih[3] * y +
-                  3.354101966249684 * psih[4] * x + 0.8660254037844386 * psih[1];
-  double dpsidy = 5.625 * psih[8] * (2.0 * SQ(x) * y - 0.6666666666666666 * y) +
-                  5.809475019311126 * psih[7] * x * y + 3.354101966249684 * psih[5] * y +
-                  2.904737509655563 * psih[6] * (SQ(x) - 0.3333333333333333) + 1.5 * psih[3] * x +
-                  0.8660254037844386 * psih[2];
-  dpsidx = dpsidx * 2.0 / dx[0];
-  dpsidy = dpsidy * 2.0 / dx[1];
-  return sqrt(dpsidx * dpsidx + dpsidy * dpsidy);
+  double grad[2];
+  tok_eval_dg_flux_derivs(2, psih, eta, dx, grad, NULL);
+  return sqrt(grad[0] * grad[0] + grad[1] * grad[1]);
 }
 
 static double
