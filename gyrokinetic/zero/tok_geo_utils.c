@@ -338,9 +338,8 @@ set_lower_iwl_plate(
   geo->rmin = rzplate[0];
 }
 
-// Validate the chosen flux representation before a block uses its X-point coordinates.
-static void
-tok_require_xpts(const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo)
+bool
+tok_check_xpts(const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo, bool fatal)
 {
   int required;
   switch (inp->ftype) {
@@ -368,10 +367,10 @@ tok_require_xpts(const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_
       required = 1;
       break;
     default:
-      return;
+      return true;
   }
   int found = geo->use_cubics ? geo->efit->num_xpts_cubic : geo->efit->num_xpts;
-  if (found < required) {
+  if (fatal && found < required) {
     char message[256];
     snprintf(
       message, sizeof message,
@@ -380,6 +379,7 @@ tok_require_xpts(const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_
     );
     gkyl_exit(message);
   }
+  return found >= required;
 }
 
 void
@@ -405,7 +405,7 @@ tok_geo_set_extent(
     *theta_up = M_PI - del;
     return;
   }
-  tok_require_xpts(inp, geo);
+  tok_check_xpts(inp, geo, true);
   if ((inp->straight_xpt_ray || inp->straight_core_xpt_ray) &&
       (inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R || inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_L)) {
     struct tok_flux_trace row = {0};
@@ -723,7 +723,7 @@ tok_find_endpoints(
   enum { PH_IDX, AL_IDX, TH_IDX }; // arrangement of computational coordinates
   enum { X_IDX, Y_IDX, Z_IDX }; // arrangement of cartesian coordinates
 
-  tok_require_xpts(inp, geo);
+  tok_check_xpts(inp, geo, true);
 
   // Set psicurr no matter what
   arc_ctx->psi = psi_curr;

@@ -1555,6 +1555,18 @@ double tok_split_core_extent(
 );
 
 /**
+ * Check the block's required X-point count in the active flux reconstruction.
+ *
+ * @param inp Block topology and upper turning-point bracket.
+ * @param geo Equilibrium supplying the DG or cubic X-points.
+ * @param fatal Terminate with the construction diagnostic if too few X-points were found.
+ * @return True if the block's X-point count requirement is met.
+ */
+bool tok_check_xpts(
+  const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo, bool fatal
+);
+
+/**
  * Find the reference block's computational bounds for use in tracing or in a public extent query.
  *
  * @param inp Block configuration.

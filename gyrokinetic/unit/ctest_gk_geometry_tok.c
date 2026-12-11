@@ -3257,6 +3257,69 @@ test_tok_separatrix_arc_ho(void)
   gkyl_tok_geo_release(tok);
 }
 
+// Extent assignment terminates on invalid geometry. Run it in a child to check its exit status.
+static void
+tok_check_extent_rejected(struct gkyl_tok_geo_grid_inp *block, struct gkyl_tok_geo *tok)
+{
+  fflush(NULL);
+  pid_t child = fork();
+  TEST_ASSERT(child >= 0);
+  if (child == 0) {
+    double lo, hi;
+    gkyl_tok_geo_set_extent(block, tok, &lo, &hi);
+    _exit(EXIT_SUCCESS);
+  }
+  int status;
+  TEST_ASSERT(waitpid(child, &status, 0) == child);
+  TEST_CHECK(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_FAILURE);
+}
+
+// Check that block sizing and extent assignment agree on a one-X-point equilibrium.
+static void
+test_tok_one_xpt_sizing_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/asdex.geqdsk",
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    struct gkyl_tok_geo_grid_inp block = {
+      .ftype = GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_LO,
+      .half_domain = true,
+      .straight_xpt_ray = true,
+      .use_cubics = cubic,
+      .rleft = 0.8,
+      .rright = 2.5,
+      .rmin = 0.75,
+      .rmax = 2.65,
+      .zmin = -1.0,
+      .zmax = 1.0,
+    };
+    TEST_CASE_("cubic=%d", cubic);
+    struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+    TEST_ASSERT((cubic ? tok->efit->num_xpts_cubic : tok->efit->num_xpts) == 1);
+
+    // The lower leg can be traced, but construction requires both nulls for a split DN SOL.
+    double arc = gkyl_tok_geo_separatrix_arc(&block, tok);
+    TEST_CHECK(arc == -1);
+    TEST_MSG("one-null DN SOL arc %.9g", arc);
+    TEST_CHECK(gkyl_gk_geometry_tok_separatrix_arc(eq, &block) == -1);
+
+    tok_check_extent_rejected(&block, tok);
+
+    // A half core can use the same lower null when its upper turning bracket is supplied.
+    block.ftype = GKYL_GEOMETRY_TOKAMAK_CORE_R;
+    double lo, hi;
+    TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) > 0);
+    gkyl_tok_geo_set_extent(&block, tok, &lo, &hi);
+    TEST_CHECK(hi > lo);
+    block.zmax = 0;
+    TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) == -1);
+    gkyl_tok_geo_release(tok);
+  }
+}
+
 // A radial search window may exclude a strike, but cannot move a SOL block to the other leg.
 static void
 test_tok_sol_strike_window_ho(void)
@@ -3298,18 +3361,9 @@ test_tok_sol_strike_window_ho(void)
 
       // Production extent assignment must also reject the clipped leg with either mapping.
       for (int ray = 0; ray <= 1; ++ray) {
-        fflush(NULL);
-        pid_t child = fork();
-        TEST_ASSERT(child >= 0);
-        if (child == 0) {
-          double lo, hi;
-          block.straight_xpt_ray = ray;
-          gkyl_tok_geo_set_extent(&block, tok, &lo, &hi);
-          _exit(EXIT_SUCCESS);
-        }
-        int status;
-        TEST_ASSERT(waitpid(child, &status, 0) == child);
-        TEST_CHECK(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_FAILURE);
+        struct gkyl_tok_geo_grid_inp clipped = block;
+        clipped.straight_xpt_ray = ray;
+        tok_check_extent_rejected(&clipped, tok);
       }
 
       // Restore the inner strike while still excluding the innermost part of the EFIT grid.
@@ -3328,6 +3382,72 @@ test_tok_sol_strike_window_ho(void)
     block.rmin = 0.1;
     TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) > 0);
 
+    gkyl_tok_geo_release(tok);
+  }
+}
+
+// A split core needs both midplane crossings, and each private-flux pair needs both strikes.
+static void
+test_tok_core_pf_window_ho(void)
+{
+  struct gkyl_efit_inp eq = {
+    .filepath = "gyrokinetic/data/eqdsk/nstxu_DN.geqdsk",
+    .reflect = true,
+    .rz_poly_order = 2,
+    .flux_poly_order = 1,
+  };
+  const enum gkyl_tok_geo_type pairs[][2] = {
+    {GKYL_GEOMETRY_TOKAMAK_CORE_L, GKYL_GEOMETRY_TOKAMAK_CORE_R},
+    {GKYL_GEOMETRY_TOKAMAK_PF_LO_L, GKYL_GEOMETRY_TOKAMAK_PF_LO_R},
+    {GKYL_GEOMETRY_TOKAMAK_PF_UP_L, GKYL_GEOMETRY_TOKAMAK_PF_UP_R}
+  };
+  for (int cubic = 0; cubic <= 1; ++cubic) {
+    struct gkyl_tok_geo_grid_inp block = {
+      .ftype = GKYL_GEOMETRY_TOKAMAK_CORE_L,
+      .straight_xpt_ray = true,
+      .use_cubics = cubic,
+      .rleft = 0.2,
+      .rright = 1.5,
+      .rmin = 0.1,
+      .rmax = 2.0,
+      .zmin_left = -1.4,
+      .zmin_right = -1.4,
+      .zmax_left = 1.32,
+      .zmax_right = 1.32,
+    };
+    struct gkyl_tok_geo *tok = gkyl_tok_geo_new(&eq, &block);
+    for (int half = 0; half <= 1; ++half) {
+      block.half_domain = half;
+      for (int pair = 0; pair < 3; ++pair) {
+        double arc[2];
+        for (int side = 0; side < 2; ++side) {
+          block.ftype = pairs[pair][side];
+          TEST_CASE_("cubic=%d half_domain=%d pair=%d side=%d", cubic, half, pair, side);
+          block.rmin = 0.1;
+          block.rmax = 2.0;
+          arc[side] = gkyl_tok_geo_separatrix_arc(&block, tok);
+          TEST_CHECK(arc[side] > 0);
+
+          // R=0.24 m clips just the lower inboard strike. The upper plates are closer to the axis in Z.
+          block.rmin = 0.24;
+          TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) == (pair == 1 ? -1 : arc[side]));
+
+          // Clip one of the required crossings while leaving its opposite flank available.
+          block.rmin = pair == 0 ? 0.45 : 0.28;
+          TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) == -1);
+          if (!half && side == 0) {
+            TEST_CHECK(gkyl_gk_geometry_tok_separatrix_arc(eq, &block) == -1);
+            tok_check_extent_rejected(&block, tok);
+          }
+
+          // Clip the outboard crossing instead. Neither side can be sized from the inboard one alone.
+          block.rmin = 0.1;
+          block.rmax = pair == 0 ? 1.4 : 0.6;
+          TEST_CHECK(gkyl_tok_geo_separatrix_arc(&block, tok) == -1);
+        }
+        TEST_CHECK(arc[0] != arc[1]);
+      }
+    }
     gkyl_tok_geo_release(tok);
   }
 }
@@ -3555,7 +3675,9 @@ TEST_LIST = {
   {"test_tok_radial_face_metric_ho", test_tok_radial_face_metric_ho},
   {"test_tok_sheared_jacobian_ho", test_tok_sheared_jacobian_ho},
   {"test_tok_separatrix_arc_ho", test_tok_separatrix_arc_ho},
+  {"test_tok_one_xpt_sizing_ho", test_tok_one_xpt_sizing_ho},
   {"test_tok_sol_strike_window_ho", test_tok_sol_strike_window_ho},
+  {"test_tok_core_pf_window_ho", test_tok_core_pf_window_ho},
   {"test_tok_block_relative_theta_ho", test_tok_block_relative_theta_ho},
   {"test_tok_lsn_sol_arc_ho", test_tok_lsn_sol_arc_ho},
   {"test_tok_lsn_shared_separatrix_ho", test_tok_lsn_shared_separatrix_ho},

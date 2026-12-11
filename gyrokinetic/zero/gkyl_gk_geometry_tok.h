@@ -27,7 +27,8 @@ void gkyl_gk_geometry_tok_set_grid_extents(
  *
  * @param efit_info Equilibrium input for this measurement.
  * @param grid_info Block topology, search bounds and plates.
- * @return Length [m], or -1 for an unsupported block, disabled option or untraceable separatrix.
+ * @return Length [m], or -1 for an unsupported block, disabled option, missing required X-points
+ *   or untraceable separatrix.
  */
 double gkyl_gk_geometry_tok_separatrix_arc(
   struct gkyl_efit_inp efit_info, const struct gkyl_tok_geo_grid_inp *grid_info

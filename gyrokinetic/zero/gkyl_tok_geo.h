@@ -363,10 +363,13 @@ void gkyl_tok_geo_set_extent(
  * Measure a complete block's poloidal separatrix arc, independent of its theta labels or grid crop.
  * Supports split DN SOL, private-flux and split-core blocks, and the single-null closed core and
  * three split LSN SOL blocks. Enable straight_xpt_ray, or straight_core_xpt_ray for a split core.
+ * Sizing either split-core flank requires both midplane crossings. Sizing either private-flux leg
+ * requires both strikes for that X-point.
  *
  * @param inp Block topology, search bounds and plates.
  * @param geo Existing tokamak equilibrium supplying the active flux reconstruction.
- * @return Length [m], or -1 for an unsupported block, disabled option or untraceable separatrix.
+ * @return Length [m], or -1 for an unsupported block, disabled option, missing required X-points
+ *   or untraceable separatrix.
  */
 double gkyl_tok_geo_separatrix_arc(
   const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo

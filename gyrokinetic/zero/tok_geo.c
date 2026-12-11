@@ -3298,7 +3298,7 @@ tok_trace_plate_leg(
 }
 
 /**
- * Identify a double-null SOL crossing on the equilibrium grid before applying the radial bounds.
+ * Select a flank at a plate height or the magnetic midplane before applying the radial bounds.
  *
  * @param geo Equilibrium with the allowed radial search window.
  * @param psi Flux of the requested row.
@@ -3308,9 +3308,9 @@ tok_trace_plate_leg(
  * @return True if the requested crossing is available inside the radial window.
  */
 static bool
-tok_sol_endpoint_radius(const struct gkyl_tok_geo *geo, double psi, double z, double ref, double *r)
+tok_flank_radius(const struct gkyl_tok_geo *geo, double psi, double z, double ref, double *r)
 {
-  // Filtering first can leave only the opposite leg at the strike height.
+  // Filtering first can leave only the crossing on the opposite flank.
   struct gkyl_tok_geo equilibrium = *geo;
   equilibrium.rmin = -DBL_MAX;
   equilibrium.rmax = DBL_MAX;
@@ -3337,7 +3337,7 @@ tok_try_set_sol_strikes(
       }
       *r = rz[0];
       *z = rz[1];
-    } else if (!tok_sol_endpoint_radius(geo, ctx->psi, *z, ctx->rclose, r)) {
+    } else if (!tok_flank_radius(geo, ctx->psi, *z, ctx->rclose, r)) {
       return false;
     }
   }
@@ -3361,7 +3361,7 @@ tok_sol_chain(
 )
 {
   double psi = ctx->psi, rm;
-  if (!tok_sol_endpoint_radius(geo, psi, geo->zmaxis, ctx->rclose, &rm)) {
+  if (!tok_flank_radius(geo, psi, geo->zmaxis, ctx->rclose, &rm)) {
     return -1;
   }
   // Trace from each plate and from the midplane toward the crossing on that side.
@@ -3427,7 +3427,7 @@ tok_set_open_chain_theta(
  * Select the separatrix endpoints for a split core or double-null SOL flank.
  *
  * @param geo Equilibrium supplying the active X-points.
- * @param half_domain True if only the lower X-point is required.
+ * @param half_domain True to trace only to the lower X-point.
  * @param ends Lower and upper (R,Z) coordinates [m]. Only the first is used on a half grid.
  * @return True if the required X-points lie on the expected sides of the magnetic axis.
  */
@@ -3535,9 +3535,8 @@ tok_pf_chain(
     double left_z = upper ? ctx->zmax_left : ctx->zmin_left;
     double right_z = upper ? ctx->zmax_right : ctx->zmin_right;
     double plate[] = {last ? ctx->rplate_upper : ctx->rplate, outer ? right_z : left_z};
-    if (!geo->plate_spec && !tok_nearest_contour_crossing(
-                              geo, psi, false, plate[1], outer ? inp->rright : inp->rleft, &plate[0]
-                            )) {
+    if (!geo->plate_spec &&
+        !tok_flank_radius(geo, psi, plate[1], outer ? inp->rright : inp->rleft, &plate[0])) {
       return -1;
     }
     if (!tok_trace_plate_leg(geo, psi, plate, crossing, half, last, row)) {
@@ -3788,9 +3787,7 @@ tok_trace_midplane_row(
   bool right = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R ||
                inp->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_OUT_MID;
   double rm;
-  if (!tok_nearest_contour_crossing(
-        geo, psi, false, geo->zmaxis, right ? geo->rright : geo->rleft, &rm
-      )) {
+  if (!tok_flank_radius(geo, psi, geo->zmaxis, right ? inp->rright : inp->rleft, &rm)) {
     return false;
   }
   row->n = TOK_SEP_TRACE_N;
@@ -3983,9 +3980,8 @@ tok_prepare_segment_trace(
   // The SOL strike was already selected for this flux row.
   bool find_radius = midplane || (!geo->plate_spec && tok_pf_segment(inp->ftype) >= 0);
   if (nx < 1 ||
-      (find_radius && !tok_nearest_contour_crossing(
-                        geo, ctx->psi, false, zfixed, outer ? inp->rright : inp->rleft, &rfixed
-                      ))) {
+      (find_radius &&
+       !tok_flank_radius(geo, ctx->psi, zfixed, outer ? inp->rright : inp->rleft, &rfixed))) {
     gkyl_exit("Cannot locate the endpoints of the contour segment.");
   }
   if (regular) {
@@ -4083,7 +4079,7 @@ tok_core_sep_length(
 {
   if (inp->half_domain) {
     double rm, ref = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R ? inp->rright : inp->rleft;
-    if (!tok_nearest_contour_crossing(geo, geo->psisep, false, geo->zmaxis, ref, &rm)) {
+    if (!tok_flank_radius(geo, geo->psisep, geo->zmaxis, ref, &rm)) {
       return -1;
     }
     row->n = TOK_SEP_TRACE_N;
@@ -4099,15 +4095,24 @@ tok_core_sep_length(
   return tok_try_measure_trace(geo, geo->psisep, row) ? row->s[row->n - 1] : -1;
 }
 
-double
-tok_split_core_extent(
+/**
+ * Measure both core flanks to determine the requested block's length and theta interval.
+ *
+ * @param inp Split-core block and its radial search window.
+ * @param geo Equilibrium supplying the separatrix.
+ * @param row Reusable trace storage. Receives the block's theta bounds on success.
+ * @param fraction Optional output arc fraction of the first flank in chain order.
+ * @return Poloidal length of the requested flank [m], or -1 if the pair cannot be sized.
+ */
+static double
+tok_split_core_sep_arc(
   const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo,
-  struct tok_flux_trace *row
+  struct tok_flux_trace *row, double *fraction
 )
 {
   double ends[2][2];
   if (!tok_split_sep_ends(geo, inp->half_domain, ends)) {
-    gkyl_exit("Missing X-point for the split-core separatrix.");
+    return -1;
   }
   struct gkyl_tok_geo_grid_inp flank = *inp;
   flank.ftype = GKYL_GEOMETRY_TOKAMAK_CORE_R;
@@ -4116,7 +4121,7 @@ tok_split_core_extent(
   double left = tok_core_sep_length(&flank, geo, ends, row);
   double total = right + left;
   if (!(right > 0 && left > 0 && gkyl_is_dfinite(total))) {
-    gkyl_exit("Degenerate split-core separatrix.");
+    return -1;
   }
 
   // Anchor the lower X-point at the wrap. A full core shares the upper cut;
@@ -4126,13 +4131,29 @@ tok_split_core_extent(
   double right_end = -edge + span * (right / total);
   double left_start = inp->half_domain ? edge - span * (left / total) : right_end;
   if (!(right_end > -edge && left_start < edge)) {
-    gkyl_exit("Degenerate split-core theta interval.");
+    return -1;
   }
   bool outboard = inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE_R;
   double lo = outboard ? -edge : left_start, up = outboard ? right_end : edge;
   row->theta_lo = geo->theta_orientation > 0 ? lo : -up;
   row->theta_up = geo->theta_orientation > 0 ? up : -lo;
-  return (inp->half_domain ? left : right) / total;
+  if (fraction) {
+    *fraction = (inp->half_domain ? left : right) / total;
+  }
+  return outboard ? right : left;
+}
+
+double
+tok_split_core_extent(
+  const struct gkyl_tok_geo_grid_inp *inp, const struct gkyl_tok_geo *geo,
+  struct tok_flux_trace *row
+)
+{
+  double fraction;
+  if (tok_split_core_sep_arc(inp, geo, row, &fraction) < 0) {
+    gkyl_exit("Cannot measure both flanks of the split-core separatrix.");
+  }
+  return fraction;
 }
 
 /**
@@ -5630,6 +5651,10 @@ gkyl_tok_geo_separatrix_arc(const struct gkyl_tok_geo_grid_inp *inp, struct gkyl
     return -1;
   }
 
+  if (!tok_check_xpts(inp, geo, false)) {
+    return -1;
+  }
+
   // Reuse the equilibrium arrays while keeping block-specific search bounds and plates local.
   struct gkyl_tok_geo block = *geo;
   block.rmin = inp->rmin;
@@ -5649,10 +5674,7 @@ gkyl_tok_geo_separatrix_arc(const struct gkyl_tok_geo_grid_inp *inp, struct gkyl
   } else if (tok_pf_segment(inp->ftype) >= 0) {
     arc = tok_pf_extent(inp, &block, &row, extent);
   } else if (split_core) {
-    double ends[2][2];
-    if (tok_split_sep_ends(&block, inp->half_domain, ends)) {
-      arc = tok_core_sep_length(inp, &block, ends, &row);
-    }
+    arc = tok_split_core_sep_arc(inp, &block, &row, NULL);
   } else if ((!inp->half_domain && inp->ftype == GKYL_GEOMETRY_TOKAMAK_CORE) ||
              (tok_is_lsn_sol(inp->ftype) && inp->ftype != GKYL_GEOMETRY_TOKAMAK_LSN_SOL)) {
     arc = tok_lsn_sep_arc(inp, &block, &row);
