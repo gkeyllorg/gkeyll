@@ -1425,13 +1425,13 @@ bool tok_try_plate_point(
 );
 
 /**
- * Find both private-flux strike heights and the radii on prescribed plates.
+ * Find both private-flux or lower-single-null SOL strike heights and prescribed radii.
  *
  * @param inp Block input with the fixed plate heights.
  * @param ctx Receives the left and right strike heights and prescribed strike radii [m].
  * @param pctx Plate solver with the active equilibrium.
  * @param psi Flux of the requested surface.
- * @param upper True for the upper private-flux pair.
+ * @param upper True for the upper private-flux pair; false for lower private flux or LSN SOL.
  * @return True if both strikes are available.
  */
 bool tok_try_set_pf_plates(
@@ -1440,13 +1440,13 @@ bool tok_try_set_pf_plates(
 );
 
 /**
- * Find both private-flux strike heights and the radii on prescribed plates.
+ * Find both private-flux or lower-single-null SOL strike heights and prescribed radii.
  *
  * @param inp Block input with the fixed plate heights.
  * @param ctx Receives the left and right strike heights and prescribed strike radii [m].
  * @param pctx Plate solver with the active equilibrium.
  * @param psi Flux of the requested surface.
- * @param upper True for the upper private-flux pair.
+ * @param upper True for the upper private-flux pair; false for lower private flux or LSN SOL.
  */
 void tok_set_pf_plates(
   const struct gkyl_tok_geo_grid_inp *inp, struct arc_length_ctx *ctx, struct plate_ctx *pctx,

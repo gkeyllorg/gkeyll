@@ -278,7 +278,7 @@ tok_set_pf_plates(
 )
 {
   if (!tok_try_set_pf_plates(inp, ctx, pctx, psi, upper)) {
-    gkyl_exit("Invalid private-flux plate intersection.");
+    gkyl_exit("Invalid tokamak plate intersection.");
   }
 }
 
@@ -551,24 +551,7 @@ tok_geo_set_extent(
     double zlo = fmax(inp->zmin_left, inp->zmin_right);
     find_upper_turning_point(geo, geo->psisep, zlo, &arc_ctx.zmax, 0);
 
-    // Set zmin left and zmin right wither with plate or fixed
-    // This one can't be used with the general func for setting upper and lower plates because it uses zmin left and zmin right
-    if (geo->plate_spec) {
-      double rzplate[2];
-      pctx.psi_curr = geo->psisep;
-      pctx.lower = false;
-      double smax = tok_plate_param(&pctx);
-      geo->plate_func_upper(smax, rzplate);
-      arc_ctx.zmin_left = rzplate[1];
-
-      pctx.lower = true;
-      double smin = tok_plate_param(&pctx);
-      geo->plate_func_lower(smin, rzplate);
-      arc_ctx.zmin_right = rzplate[1];
-    } else {
-      arc_ctx.zmin_left = inp->zmin_left;
-      arc_ctx.zmin_right = inp->zmin_right;
-    }
+    tok_set_pf_plates(inp, &arc_ctx, &pctx, geo->psisep, false);
 
     // Cut all three blocks at the two separatrix visits to the lower saddle.
     struct tok_flux_trace row = {0};
@@ -875,24 +858,7 @@ tok_find_endpoints(
     double zlo = fmax(inp->zmin_left, inp->zmin_right);
     find_upper_turning_point(geo, psi_curr, zlo, &arc_ctx->zmax, 0);
 
-    // Set zmin left and zmin right wither with plate or fixed
-    // This one can't be used with the general func for setting upper and lower plates because it uses zmin left and zmin right
-    if (geo->plate_spec) {
-      double rzplate[2];
-      pctx->psi_curr = psi_curr;
-      pctx->lower = false;
-      double smax = tok_plate_param(pctx);
-      geo->plate_func_upper(smax, rzplate);
-      arc_ctx->zmin_left = rzplate[1];
-
-      pctx->lower = true;
-      double smin = tok_plate_param(pctx);
-      geo->plate_func_lower(smin, rzplate);
-      arc_ctx->zmin_right = rzplate[1];
-    } else {
-      arc_ctx->zmin_left = inp->zmin_left;
-      arc_ctx->zmin_right = inp->zmin_right;
-    }
+    tok_set_pf_plates(inp, arc_ctx, pctx, psi_curr, false);
 
     // Done finding turning point
     arc_ctx->arcL_right = tok_integrate_psi_contour_memo(

@@ -126,7 +126,6 @@ arc_length_func(double Z, void *ctx)
     double *arc_memo = actx->arc_memo;
     ival = tok_integrate_psi_contour_memo(actx, zmin, Z, rclose, true, false, arc_memo) - arcL;
   } else if ((actx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN) ||
-             (actx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN) ||
              (actx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_LO) ||
              (actx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_MID) ||
              (actx->ftype == GKYL_GEOMETRY_TOKAMAK_DN_SOL_IN_UP)) {
