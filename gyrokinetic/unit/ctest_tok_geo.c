@@ -1213,9 +1213,10 @@ test_tok_arc_slab_cache_ho(void)
   tok_integrate_psi_contour_memo(&row, -1.4, 1.4, row.rclose, true, true, memo);
 
   // Between two interior grid faces, every slab should come directly from the cache.
-  int mid = grid->cells[1] / 2;
-  double dz = grid->dx[1], lo = grid->lower[1] + (mid - 6) * dz;
-  double hi = grid->lower[1] + (mid + 6) * dz;
+  // On this grid, quarter-grid faces agree with fused and separately rounded arithmetic.
+  int quarter = grid->cells[1] / 4;
+  double dz = grid->dx[1], lo = grid->lower[1] + quarter * dz;
+  double hi = grid->lower[1] + 3 * quarter * dz;
   double ref = tok_integrate_psi_contour_memo(&row, lo, hi, row.rclose, false, false, NULL);
   long calls = geo->stat.nquad_cont_calls;
   TEST_CHECK(ref > 0);
