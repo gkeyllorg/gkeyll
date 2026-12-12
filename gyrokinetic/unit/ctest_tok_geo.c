@@ -1761,8 +1761,9 @@ test_tok_core_ray_fold_ho(void)
   gkyl_rect_grid_init(&geo.rzgrid, 2, (double[]){1, 0}, (double[]){2, 1}, (int[]){cells, 1});
   gkyl_range_init(&geo.rzlocal, 2, (int[]){1, 1}, (int[]){cells, 1});
   gkyl_cart_modal_tensor(&geo.rzbasis, 2, 1);
-  geo.psiRZ = gkyl_array_new(GKYL_DOUBLE, 4, geo.rzlocal.volume);
-  gkyl_array_clear(geo.psiRZ, 0);
+  struct gkyl_array *flux = gkyl_array_new(GKYL_DOUBLE, 4, geo.rzlocal.volume);
+  geo.psiRZ = flux;
+  gkyl_array_clear(flux, 0);
 
   for (int sign = 1; sign >= -1; sign -= 2) {
     struct tok_core_ray ray = {.xpt = {1, 0.5}, .far = {2, 0.5}, .psi_far = sign};
@@ -1771,7 +1772,7 @@ test_tok_core_ray_fold_ho(void)
       double q[] = {0, deep ? -0.1 : -0.01, 0.75, 0.25, 1};
       for (int k = 0; k < cells; ++k) {
         int idx[] = {k + 1, 1};
-        double *coeff = gkyl_array_fetch(geo.psiRZ, gkyl_range_idx(&geo.rzlocal, idx));
+        double *coeff = gkyl_array_fetch(flux, gkyl_range_idx(&geo.rzlocal, idx));
         coeff[0] = sign * (q[k] + q[k + 1]);
         coeff[1] = sign * (q[k + 1] - q[k]) / sqrt(3.);
       }
@@ -1785,7 +1786,7 @@ test_tok_core_ray_fold_ho(void)
       }
     }
   }
-  gkyl_array_release(geo.psiRZ);
+  gkyl_array_release(flux);
 }
 
 // Keep the selected branch when a line intersects more contours than fit in the local root buffer.
