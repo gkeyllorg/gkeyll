@@ -2,6 +2,7 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_fluid_conf_flux_surf.h>
 #include <gkyl_eqn_type.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
@@ -36,10 +37,10 @@ struct gkyl_dg_updater_fluid_inp {
   // gkyl_dg_fluid_conf_flux_surf_num_comp components on the extended range): the updater fills
   // it in every advance, before the surface terms read it.
   struct gkyl_array *conf_flux_surf;
-  // Edges whose face carries the absorbing-wall flux of an Euler or isothermal Euler fluid instead
-  // of the interface flux: [d] the lower edge of direction d, [d + cdim] the upper one. Set only on
-  // the ranks whose range holds that edge of the global domain.
-  bool wall_flux[2 * GKYL_MAX_CDIM];
+  // Flux boundary condition of each edge (gkyl_dg_fluid_conf_flux_surf): [d] the lower edge of
+  // direction d, [d + cdim] the upper one. Set only on the ranks whose range holds that edge of the
+  // global domain.
+  enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM];
   bool use_gpu; // bool to determine if on GPU.
 };
 

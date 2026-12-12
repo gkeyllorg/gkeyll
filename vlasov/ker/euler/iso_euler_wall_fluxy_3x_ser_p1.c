@@ -39,7 +39,7 @@ GKYL_CU_DH void iso_euler_wall_fluxy_3x_ser_p1(double vt, const struct gkyl_wave
     q[3] = ser_3x_p1_surfx2_eval_quad_node_0_r(rhouz_skin); 
   } 
   gkyl_iso_euler_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q, q_local); 
-  iso_euler_wall_flux(vt, sgn, q_local, fhat_local); 
+  gkyl_iso_euler_frame_split_flux(vt, sgn, q_local, fhat_local); 
   gkyl_iso_euler_frame_rot_to_global(geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local, fhat); 
   flux_rho_quad[0] = fhat[0]; 
   flux_rhoux_quad[0] = fhat[1]; 
@@ -58,7 +58,7 @@ GKYL_CU_DH void iso_euler_wall_fluxy_3x_ser_p1(double vt, const struct gkyl_wave
     q[3] = ser_3x_p1_surfx2_eval_quad_node_1_r(rhouz_skin); 
   } 
   gkyl_iso_euler_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q, q_local); 
-  iso_euler_wall_flux(vt, sgn, q_local, fhat_local); 
+  gkyl_iso_euler_frame_split_flux(vt, sgn, q_local, fhat_local); 
   gkyl_iso_euler_frame_rot_to_global(geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local, fhat); 
   flux_rho_quad[1] = fhat[0]; 
   flux_rhoux_quad[1] = fhat[1]; 
@@ -77,7 +77,7 @@ GKYL_CU_DH void iso_euler_wall_fluxy_3x_ser_p1(double vt, const struct gkyl_wave
     q[3] = ser_3x_p1_surfx2_eval_quad_node_2_r(rhouz_skin); 
   } 
   gkyl_iso_euler_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q, q_local); 
-  iso_euler_wall_flux(vt, sgn, q_local, fhat_local); 
+  gkyl_iso_euler_frame_split_flux(vt, sgn, q_local, fhat_local); 
   gkyl_iso_euler_frame_rot_to_global(geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local, fhat); 
   flux_rho_quad[2] = fhat[0]; 
   flux_rhoux_quad[2] = fhat[1]; 
@@ -96,7 +96,7 @@ GKYL_CU_DH void iso_euler_wall_fluxy_3x_ser_p1(double vt, const struct gkyl_wave
     q[3] = ser_3x_p1_surfx2_eval_quad_node_3_r(rhouz_skin); 
   } 
   gkyl_iso_euler_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q, q_local); 
-  iso_euler_wall_flux(vt, sgn, q_local, fhat_local); 
+  gkyl_iso_euler_frame_split_flux(vt, sgn, q_local, fhat_local); 
   gkyl_iso_euler_frame_rot_to_global(geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local, fhat); 
   flux_rho_quad[3] = fhat[0]; 
   flux_rhoux_quad[3] = fhat[1]; 

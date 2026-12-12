@@ -321,7 +321,7 @@ vm_fluid_species_euler_init(
     .use_gpu = app->use_gpu,
   };
   for (int e = 0; e < 2 * app->cdim; ++e) {
-    up_inp.wall_flux[e] = f->wall_flux_edge[e];
+    up_inp.bc[e] = f->wall_flux_edge[e] ? GKYL_DG_FLUID_FLUX_BC_ABSORB : GKYL_DG_FLUID_FLUX_BC_NONE;
   }
   f->advect_slvr = gkyl_dg_updater_fluid_inew(&up_inp);
   f->wall_eqn = gkyl_dg_updater_fluid_acquire_eqn(f->advect_slvr);

@@ -212,6 +212,109 @@ test_wv_euler(void)
   }
 }
 
-TEST_LIST = {{"consistency", test_consistency}, {"conservation", test_conservation},
-             {"upwind", test_upwind},           {"rotation", test_rotation},
-             {"wv_euler", test_wv_euler},       {NULL, NULL}};
+// The two halves of the kinetic flux splitting add up to the flux, at every flow speed and
+// adiabatic index.
+static void
+test_split_flux_sum(void)
+{
+  double gammas[3] = {5.0 / 3.0, 1.4, 3.0};
+  for (int g = 0; g < 3; ++g) {
+    for (int p = 0; p < NUM_PAIRS; ++p) {
+      for (int side = 0; side < 2; ++side) {
+        double q[5], f[5], fp[5], fm[5];
+        cons_from_prim(gammas[g], prim_pairs[p][side], q);
+        gkyl_euler_frame_flux(gammas[g], q, f);
+        gkyl_euler_frame_split_flux(gammas[g], 1.0, q, fp);
+        gkyl_euler_frame_split_flux(gammas[g], -1.0, q, fm);
+        double scale = max_abs(5, f);
+        for (int m = 0; m < 5; ++m) {
+          TEST_CHECK(fabs(fp[m] + fm[m] - f[m]) <= 1e-14 * scale);
+          TEST_MSG(
+            "gamma %g, pair %d, side %d, component %d: %.17g against %.17g", gammas[g], p, side, m,
+            fp[m] + fm[m], f[m]
+          );
+        }
+      }
+    }
+  }
+}
+
+// A gas at rest with a tangential drift: mass flux rho vt/sqrt(2 pi), normal momentum flux p/2,
+// energy flux (2 T + m ut^2/2) per particle (gas_gamma = 5/3).
+static void
+test_split_flux_rest(void)
+{
+  double gas_gamma = 5.0 / 3.0, rho = 1.3, p = 0.7, ut1 = 0.4, ut2 = -0.2;
+  double v[5] = {rho, 0.0, ut1, ut2, p}, q[5], f[5];
+  cons_from_prim(gas_gamma, v, q);
+  double vt = sqrt(p / rho), mass_flux = rho * vt / sqrt(2.0 * M_PI);
+  double energy_per_mass = 2.0 * vt * vt + 0.5 * (ut1 * ut1 + ut2 * ut2);
+  for (int sgn = -1; sgn <= 1; sgn += 2) {
+    gkyl_euler_frame_split_flux(gas_gamma, sgn, q, f);
+    TEST_CHECK(gkyl_compare(f[0], sgn * mass_flux, 1e-14));
+    TEST_CHECK(gkyl_compare(f[1], 0.5 * p, 1e-14));
+    TEST_CHECK(gkyl_compare(f[2], ut1 * sgn * mass_flux, 1e-14));
+    TEST_CHECK(gkyl_compare(f[3], ut2 * sgn * mass_flux, 1e-14));
+    TEST_CHECK(gkyl_compare(f[4], sgn * mass_flux * energy_per_mass, 1e-14));
+  }
+}
+
+// A flow along the normal at ten thermal speeds: the half along the normal is F(q) and the half
+// against it vanishes, for gas_gamma = 5/3, 1.4 and 3; the reversed flow gives the mirror image.
+static void
+test_split_flux_supersonic(void)
+{
+  double gammas[3] = {5.0 / 3.0, 1.4, 3.0};
+  for (int g = 0; g < 3; ++g) {
+    double gas_gamma = gammas[g], rho = 0.8, p = 0.5;
+    double vt = sqrt(p / rho), un = 10.0 * sqrt(2.0) * vt;
+    double v[5] = {rho, un, 0.3, 0.1, p}, q[5], f[5], fe[5];
+    cons_from_prim(gas_gamma, v, q);
+    gkyl_euler_frame_split_flux(gas_gamma, 1.0, q, f);
+    gkyl_euler_frame_flux(gas_gamma, q, fe);
+    for (int m = 0; m < 5; ++m) {
+      TEST_CHECK(gkyl_compare(f[m], fe[m], 1e-12));
+    }
+    double vm[5] = {rho, -un, 0.3, 0.1, p}, qm[5], fm[5];
+    cons_from_prim(gas_gamma, vm, qm);
+    gkyl_euler_frame_split_flux(gas_gamma, -1.0, qm, fm);
+    TEST_CHECK(gkyl_compare(fm[0], -f[0], 1e-12));
+    TEST_CHECK(gkyl_compare(fm[1], f[1], 1e-12));
+    TEST_CHECK(gkyl_compare(fm[2], -f[2], 1e-12));
+    TEST_CHECK(gkyl_compare(fm[4], -f[4], 1e-12));
+    gkyl_euler_frame_split_flux(gas_gamma, 1.0, qm, f);
+    for (int m = 0; m < 5; ++m) {
+      TEST_CHECK(fabs(f[m]) < 1e-40);
+    }
+  }
+}
+
+// The mass flux of the particles that move along the normal is non-negative and grows with the
+// flow along the normal, and so does their energy flux.
+static void
+test_split_flux_monotone(void)
+{
+  double gas_gamma = 5.0 / 3.0, prev = -1.0;
+  for (int i = -60; i <= 60; ++i) {
+    double v[5] = {1.0, 0.1 * i, 0.0, 0.0, 1.0}, q[5], f[5];
+    cons_from_prim(gas_gamma, v, q);
+    gkyl_euler_frame_split_flux(gas_gamma, 1.0, q, f);
+    TEST_CHECK(f[0] >= 0.0);
+    TEST_CHECK(f[0] >= prev);
+    TEST_CHECK(f[4] >= 0.0);
+    prev = f[0];
+  }
+}
+
+TEST_LIST = {
+  {"consistency", test_consistency},
+  {"conservation", test_conservation},
+  {"upwind", test_upwind},
+  {"rotation", test_rotation},
+  {"wv_euler", test_wv_euler},
+  {"split_flux_sum", test_split_flux_sum},
+  {"split_flux_rest", test_split_flux_rest},
+  {"split_flux_supersonic", test_split_flux_supersonic},
+  {"split_flux_monotone", test_split_flux_monotone},
+  {NULL, NULL}
+};

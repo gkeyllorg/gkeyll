@@ -36,7 +36,7 @@ GKYL_CU_DH void euler_wall_fluxx_1x_ser_p1(double gas_gamma, const struct gkyl_w
     q[4] = 1.224744871391589*energy_skin[1]+0.7071067811865475*energy_skin[0]; 
   } 
   gkyl_euler_frame_rot_to_local(geom->tau1[0], geom->tau2[0], geom->norm[0], q, q_local); 
-  euler_wall_flux(gas_gamma, sgn, q_local, fhat_local); 
+  gkyl_euler_frame_split_flux(gas_gamma, sgn, q_local, fhat_local); 
   gkyl_euler_frame_rot_to_global(geom->tau1[0], geom->tau2[0], geom->norm[0], fhat_local, fhat); 
   flux_wall[0] = fhat[0]; 
   flux_wall[1] = fhat[1]; 

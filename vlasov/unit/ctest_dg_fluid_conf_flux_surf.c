@@ -302,7 +302,7 @@ test_euler_walls_2x()
     .aux_inp = &aux,
     .conf_flux_surf = flux,
   };
-  up_inp.wall_flux[0] = up_inp.wall_flux[cdim] = true;
+  up_inp.bc[0] = up_inp.bc[cdim] = GKYL_DG_FLUID_FLUX_BC_ABSORB;
   struct gkyl_dg_updater_fluid *up = gkyl_dg_updater_fluid_inew(&up_inp);
   struct gkyl_dg_eqn *eqn = gkyl_dg_updater_fluid_acquire_eqn(up);
 

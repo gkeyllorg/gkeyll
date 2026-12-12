@@ -154,7 +154,7 @@ struct gkyl_dg_fluid_conf_flux_surf {
   const struct gkyl_array *sgn_alpha_surf; // Its sign at the surface quadrature points.
   const struct gkyl_array *const_sgn_alpha; // Whether that sign is constant on a face.
 
-  bool wall_flux[2 * GKYL_MAX_CDIM]; // Edges that carry the absorbing-wall flux.
+  bool bc_flux[2 * GKYL_MAX_CDIM]; // Edges whose faces take a flux boundary condition.
 
   bool use_gpu; // Whether the updater runs on the GPU.
   uint32_t flags;

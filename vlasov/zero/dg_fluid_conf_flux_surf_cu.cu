@@ -36,7 +36,7 @@ gkyl_dg_fluid_conf_flux_surf_advance_cu_kernel(
       // Each cell owns the flux of its lower face in each direction: the interface flux with the
       // cell one index lower (a ghost cell on the lower edge), or the flux of a flux boundary
       // condition, which is a function of this cell alone.
-      if (up->wall_flux[dir] && idx[dir] == conf_range.lower[dir]) {
+      if (up->bc_flux[dir] && idx[dir] == conf_range.lower[dir]) {
         up->wall_face_flux(up, dir, -1, idx, fluid_c, &flux_c[dir * num_comp_dir]);
       } else {
         for (int d = 0; d < cdim; ++d) {
@@ -57,7 +57,7 @@ gkyl_dg_fluid_conf_flux_surf_advance_cu_kernel(
         idx_r[dir] = idx_r[dir] + 1;
         long loc_r = gkyl_range_idx(&conf_range, idx_r);
         double *flux_r = (double *)gkyl_array_fetch(conf_flux_surf, loc_r);
-        if (up->wall_flux[dir + cdim]) {
+        if (up->bc_flux[dir + cdim]) {
           up->wall_face_flux(up, dir, 1, idx_r, fluid_c, &flux_r[dir * num_comp_dir]);
         } else {
           const double *fluid_r = (const double *)gkyl_array_cfetch(fluid, loc_r);
@@ -153,8 +153,8 @@ gkyl_dg_fluid_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_fluid_conf_flux_su
 
   // Only the equations with a wall flux take the flux boundary condition.
   for (int e = 0; e < 2 * up->cdim; ++e) {
-    up->wall_flux[e] = inp->wall_flux[e];
-    assert(is_euler || !up->wall_flux[e]);
+    up->bc_flux[e] = inp->bc[e] == GKYL_DG_FLUID_FLUX_BC_ABSORB;
+    assert(is_euler || !up->bc_flux[e]);
   }
 
   up->flags = 0;

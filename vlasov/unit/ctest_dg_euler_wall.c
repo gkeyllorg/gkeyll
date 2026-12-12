@@ -1,9 +1,6 @@
-// Tests of the absorbing wall and of the position map of the DG Euler equation object:
-//   wall_flux_*      : the flux of the particles of the local Maxwellian that move toward the wall
-//                      (euler_wall_flux, iso_euler_wall_flux): the effusion flux of a gas at rest,
-//                      F(q) for a supersonic flow toward the wall at any gas_gamma, no flux for one
-//                      away from it, the mirror symmetry of the two walls, and a non-negative
-//                      outgoing mass flux.
+// Tests of the absorbing wall and of the position map of the DG Euler equation object. The flux
+// of an absorbing wall is that of the particles of the local Maxwellian that move toward the wall
+// (gkyl_euler_frame_split_flux, tested in moments/unit/ctest_euler_frame.c).
 //   wall_surf_1x     : with the fluxes of the faces stored by the face-flux updater (the wall flux
 //                      on the wall faces), the surface term of a boundary cell of a uniform state
 //                      takes the wall flux out through the wall face and F(q) in through the
@@ -22,6 +19,7 @@
 #include <gkyl_dg_euler.h>
 #include <gkyl_dg_euler_priv.h>
 #include <gkyl_dg_fluid_conf_flux_surf.h>
+#include <gkyl_euler_frame.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
@@ -29,7 +27,6 @@
 #include <gkyl_vlasov_position_map.h>
 #include <gkyl_wave_geom.h>
 #include <gkyl_wv_euler.h>
-#include <gkyl_wv_iso_euler.h>
 
 // Euler flux along x of q = [rho, rho ux, rho uy, rho uz, E].
 static void
@@ -53,82 +50,6 @@ euler_state(double gas_gamma, double rho, double un, double ut1, double ut2, dou
   q[2] = rho * ut1;
   q[3] = rho * ut2;
   q[4] = 0.5 * rho * (un * un + ut1 * ut1 + ut2 * ut2) + p / (gas_gamma - 1.0);
-}
-
-static void
-test_wall_flux_rest()
-{
-  // A gas at rest with a tangential drift: mass flux rho vt/sqrt(2 pi), normal momentum flux p/2,
-  // energy flux (2 T + m ut^2/2) per particle (gas_gamma = 5/3).
-  double gamma = 5.0 / 3.0, rho = 1.3, p = 0.7, ut1 = 0.4, ut2 = -0.2;
-  double q[5], f[5];
-  euler_state(gamma, rho, 0.0, ut1, ut2, p, q);
-  double vt = sqrt(p / rho), gam_flux = rho * vt / sqrt(2.0 * M_PI);
-  for (int s = -1; s <= 1; s += 2) {
-    euler_wall_flux(gamma, s, q, f);
-    TEST_CHECK(gkyl_compare(f[0], s * gam_flux, 1e-14));
-    TEST_CHECK(gkyl_compare(f[1], 0.5 * p, 1e-14));
-    TEST_CHECK(gkyl_compare(f[2], ut1 * s * gam_flux, 1e-14));
-    TEST_CHECK(gkyl_compare(f[3], ut2 * s * gam_flux, 1e-14));
-    double e_per_mass = 2.0 * vt * vt + 0.5 * (ut1 * ut1 + ut2 * ut2);
-    TEST_CHECK(gkyl_compare(f[4], s * gam_flux * e_per_mass, 1e-14));
-  }
-
-  // Isothermal: the same mass and momentum fluxes at the thermal speed.
-  double vti = 0.6, fi[4];
-  double qi[4] = {rho, 0.0, rho * ut1, rho * ut2};
-  iso_euler_wall_flux(vti, 1.0, qi, fi);
-  TEST_CHECK(gkyl_compare(fi[0], rho * vti / sqrt(2.0 * M_PI), 1e-14));
-  TEST_CHECK(gkyl_compare(fi[1], 0.5 * rho * vti * vti, 1e-14));
-  TEST_CHECK(gkyl_compare(fi[2], ut1 * fi[0], 1e-14));
-}
-
-static void
-test_wall_flux_supersonic()
-{
-  // Supersonic toward the wall (10 thermal speeds): F(q), for gas_gamma = 5/3, 1.4 and 3; away from
-  // the wall: no flux.
-  double gammas[3] = {5.0 / 3.0, 1.4, 3.0};
-  for (int g = 0; g < 3; ++g) {
-    double gamma = gammas[g], rho = 0.8, p = 0.5;
-    double vt = sqrt(p / rho), un = 10.0 * sqrt(2.0) * vt;
-    double q[5], f[5], fe[5];
-    euler_state(gamma, rho, un, 0.3, 0.1, p, q);
-    euler_wall_flux(gamma, 1.0, q, f);
-    euler_flux_x(gamma, q, fe);
-    for (int k = 0; k < 5; ++k) {
-      TEST_CHECK(gkyl_compare(f[k], fe[k], 1e-12));
-    }
-    // the lower wall with the flow reversed: the mirror image
-    double qm[5], fm[5];
-    euler_state(gamma, rho, -un, 0.3, 0.1, p, qm);
-    euler_wall_flux(gamma, -1.0, qm, fm);
-    TEST_CHECK(gkyl_compare(fm[0], -f[0], 1e-12));
-    TEST_CHECK(gkyl_compare(fm[1], f[1], 1e-12));
-    TEST_CHECK(gkyl_compare(fm[2], -f[2], 1e-12));
-    TEST_CHECK(gkyl_compare(fm[4], -f[4], 1e-12));
-    // away from the wall
-    euler_wall_flux(gamma, 1.0, qm, f);
-    for (int k = 0; k < 5; ++k) {
-      TEST_CHECK(fabs(f[k]) < 1e-40);
-    }
-  }
-}
-
-static void
-test_wall_flux_monotone()
-{
-  // The outgoing mass flux is non-negative and grows with the flow toward the wall.
-  double gamma = 5.0 / 3.0, rho = 1.0, p = 1.0, prev = -1.0;
-  for (int i = -60; i <= 60; ++i) {
-    double q[5], f[5];
-    euler_state(gamma, rho, 0.1 * i, 0.0, 0.0, p, q);
-    euler_wall_flux(gamma, 1.0, q, f);
-    TEST_CHECK(f[0] >= 0.0);
-    TEST_CHECK(f[0] >= prev);
-    TEST_CHECK(f[4] >= 0.0);
-    prev = f[0];
-  }
 }
 
 // Grid, ranges and geometry of a p = 1 test, an equation object on a position map (identity where
@@ -179,7 +100,7 @@ wall_test_new(int cdim, const int *cells, evalf_t pmap[GKYL_MAX_CDIM])
     .geom = wt.geom,
     .use_gpu = false,
   };
-  flux_inp.wall_flux[0] = flux_inp.wall_flux[cdim] = true;
+  flux_inp.bc[0] = flux_inp.bc[cdim] = GKYL_DG_FLUID_FLUX_BC_ABSORB;
   wt.flux_slvr = gkyl_dg_fluid_conf_flux_surf_inew(&flux_inp);
   wt.eqn = gkyl_dg_euler_inew(&(struct gkyl_dg_euler_inp){
     .cbasis = &wt.basis,
@@ -253,7 +174,7 @@ test_wall_surf_1x()
   for (int i = 1; i <= 9; ++i) {
     const double *flux =
       gkyl_array_cfetch(wt.conf_flux_surf, gkyl_range_idx(&wt.local, (int[]){i}));
-    euler_wall_flux(gamma, i == 1 ? -1.0 : 1.0, q, fw);
+    gkyl_euler_frame_split_flux(gamma, i == 1 ? -1.0 : 1.0, q, fw);
     for (int k = 0; k < 5; ++k) {
       TEST_CHECK(gkyl_compare(flux[k], i == 1 || i == 9 ? fw[k] : fe[k], 1e-13));
     }
@@ -266,7 +187,7 @@ test_wall_surf_1x()
       wt.eqn, 0, xc, xc, xc, wt.grid.dx, wt.grid.dx, wt.grid.dx, idxl, idxc, idxr, coeffs, coeffs,
       coeffs, out
     );
-    euler_wall_flux(gamma, edge, q, fw);
+    gkyl_euler_frame_split_flux(gamma, edge, q, fw);
     // rate of the cell averages: (flux in - flux out)/dx through the lower and upper faces
     for (int k = 0; k < 5; ++k) {
       double fl = edge == -1 ? fw[k] : fe[k], fr = edge == -1 ? fe[k] : fw[k];
@@ -316,7 +237,7 @@ test_wall_integral_2x()
   for (int edge = -1; edge <= 1; edge += 2) {
     const struct gkyl_range *skin = edge == -1 ? &skin_lo : &skin_up;
     gkyl_dg_euler_wall_flux(wt.eqn, &wt.grid, 0, edge, skin, flux_int);
-    euler_wall_flux(gamma, edge, q, fw);
+    gkyl_euler_frame_split_flux(gamma, edge, q, fw);
     length = 0.0;
     gkyl_range_iter_init(&iter, skin);
     while (gkyl_range_iter_next(&iter)) {
@@ -435,9 +356,6 @@ test_mapped_terms_1x()
 }
 
 TEST_LIST = {
-  {"wall_flux_rest", test_wall_flux_rest},
-  {"wall_flux_supersonic", test_wall_flux_supersonic},
-  {"wall_flux_monotone", test_wall_flux_monotone},
   {"wall_surf_1x", test_wall_surf_1x},
   {"wall_integral_2x", test_wall_integral_2x},
   {"mapped_terms_1x", test_mapped_terms_1x},

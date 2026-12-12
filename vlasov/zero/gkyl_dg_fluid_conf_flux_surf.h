@@ -10,6 +10,14 @@
 // Object type
 typedef struct gkyl_dg_fluid_conf_flux_surf gkyl_dg_fluid_conf_flux_surf;
 
+// Flux boundary conditions of a face on an edge of the domain.
+enum gkyl_dg_fluid_flux_bc {
+  GKYL_DG_FLUID_FLUX_BC_NONE = 0, // Interface flux with the ghost cell (ghost-cell BCs).
+  // Absorbing wall (Euler and isothermal Euler): the flux of the particles of the local Maxwellian
+  // of the boundary cell that move toward the wall.
+  GKYL_DG_FLUID_FLUX_BC_ABSORB
+};
+
 // Input packaged as a struct
 struct gkyl_dg_fluid_conf_flux_surf_inp {
   const struct gkyl_basis *conf_basis; // Configuration-space basis functions.
@@ -30,10 +38,9 @@ struct gkyl_dg_fluid_conf_flux_surf_inp {
   const struct gkyl_array *alpha_surf;
   const struct gkyl_array *sgn_alpha_surf;
   const struct gkyl_array *const_sgn_alpha;
-  // Edges whose face carries the absorbing-wall flux of an Euler or isothermal Euler fluid instead
-  // of the interface flux: [d] the lower edge of direction d, [d + cdim] the upper one. Set only on
-  // the ranks whose range holds that edge of the global domain.
-  bool wall_flux[2 * GKYL_MAX_CDIM];
+  // Flux boundary condition of each edge: [d] the lower edge of direction d, [d + cdim] the upper
+  // one. Set only on the ranks whose range holds that edge of the global domain.
+  enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM];
   bool use_gpu; // bool to determine if on GPU.
 };
 

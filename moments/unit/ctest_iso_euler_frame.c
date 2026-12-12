@@ -195,7 +195,74 @@ test_wv_iso_euler(void)
   }
 }
 
+// The two halves of the kinetic flux splitting add up to the flux, at every flow speed.
+static void
+test_split_flux_sum(void)
+{
+  double vt = 0.9;
+  for (int p = 0; p < NUM_PAIRS; ++p) {
+    for (int side = 0; side < 2; ++side) {
+      double q[4], f[4], fp[4], fm[4];
+      cons_from_prim(prim_pairs[p][side], q);
+      gkyl_iso_euler_frame_flux(vt, q, f);
+      gkyl_iso_euler_frame_split_flux(vt, 1.0, q, fp);
+      gkyl_iso_euler_frame_split_flux(vt, -1.0, q, fm);
+      double scale = max_abs(4, f);
+      for (int m = 0; m < 4; ++m) {
+        TEST_CHECK(fabs(fp[m] + fm[m] - f[m]) <= 1e-14 * scale);
+        TEST_MSG(
+          "pair %d, side %d, component %d: %.17g against %.17g", p, side, m, fp[m] + fm[m], f[m]
+        );
+      }
+    }
+  }
+}
+
+// A gas at rest with a tangential drift: mass flux rho vt/sqrt(2 pi), normal momentum flux
+// rho vt^2/2.
+static void
+test_split_flux_rest(void)
+{
+  double vt = 0.6, rho = 1.3, ut1 = 0.4, ut2 = -0.2;
+  double v[4] = {rho, 0.0, ut1, ut2}, q[4], f[4];
+  cons_from_prim(v, q);
+  double mass_flux = rho * vt / sqrt(2.0 * M_PI);
+  for (int sgn = -1; sgn <= 1; sgn += 2) {
+    gkyl_iso_euler_frame_split_flux(vt, sgn, q, f);
+    TEST_CHECK(gkyl_compare(f[0], sgn * mass_flux, 1e-14));
+    TEST_CHECK(gkyl_compare(f[1], 0.5 * rho * vt * vt, 1e-14));
+    TEST_CHECK(gkyl_compare(f[2], ut1 * sgn * mass_flux, 1e-14));
+    TEST_CHECK(gkyl_compare(f[3], ut2 * sgn * mass_flux, 1e-14));
+  }
+}
+
+// A flow along the normal at ten thermal speeds: the half along the normal is F(q) and the half
+// against it vanishes.
+static void
+test_split_flux_supersonic(void)
+{
+  double vt = 0.6, un = 10.0 * sqrt(2.0) * vt;
+  double v[4] = {0.8, un, 0.3, 0.1}, q[4], f[4], fe[4];
+  cons_from_prim(v, q);
+  gkyl_iso_euler_frame_split_flux(vt, 1.0, q, f);
+  gkyl_iso_euler_frame_flux(vt, q, fe);
+  for (int m = 0; m < 4; ++m) {
+    TEST_CHECK(gkyl_compare(f[m], fe[m], 1e-12));
+  }
+  gkyl_iso_euler_frame_split_flux(vt, -1.0, q, f);
+  for (int m = 0; m < 4; ++m) {
+    TEST_CHECK(fabs(f[m]) < 1e-40);
+  }
+}
+
 TEST_LIST = {
-  {"consistency", test_consistency}, {"conservation", test_conservation}, {"upwind", test_upwind},
-  {"rotation", test_rotation},       {"wv_iso_euler", test_wv_iso_euler}, {NULL, NULL}
+  {"consistency", test_consistency},
+  {"conservation", test_conservation},
+  {"upwind", test_upwind},
+  {"rotation", test_rotation},
+  {"wv_iso_euler", test_wv_iso_euler},
+  {"split_flux_sum", test_split_flux_sum},
+  {"split_flux_rest", test_split_flux_rest},
+  {"split_flux_supersonic", test_split_flux_supersonic},
+  {NULL, NULL}
 };

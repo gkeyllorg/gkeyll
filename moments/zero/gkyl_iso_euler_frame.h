@@ -320,3 +320,32 @@ gkyl_iso_euler_frame_numerical_flux(
   }
   return lenr * smax;
 }
+
+/**
+ * Flux along the normal of the particles of the local Maxwellian whose normal velocity has the
+ * sign sgn (kinetic flux splitting). The Maxwellian has the density and flow of q and the thermal
+ * speed vt. The two halves add up to the flux F(q), and for a flow along sgn times the normal
+ * much faster than vt the half is F(q). The flux through an absorbing wall is the half that moves
+ * toward the wall: no particle comes back.
+ *
+ * @param vt Thermal speed.
+ * @param sgn +1 for the particles that move along the normal, -1 for those that move against it.
+ * @param q State in the frame.
+ * @param flux On output, the flux in the frame.
+ */
+GKYL_CU_DH static inline void
+gkyl_iso_euler_frame_split_flux(double vt, double sgn, const double *q, double *flux)
+{
+  const double rho = q[0];
+  const double un = sgn * q[1] / rho; // along sgn n
+  const double s = 0.7071067811865476 * un / vt; // un / (sqrt(2) vt)
+  const double hf = 0.5 * erfc(-s); // fraction of the particles that move along sgn n
+  const double ex = 0.3989422804014327 * vt * exp(-s * s); // vt exp(-s^2) / sqrt(2 pi)
+  // half-range moments of the normal velocity per unit mass density
+  const double m1 = un * hf + ex;
+  const double m2 = (un * un + vt * vt) * hf + un * ex;
+  flux[0] = sgn * rho * m1;
+  flux[1] = rho * m2;
+  flux[2] = q[2] / rho * flux[0];
+  flux[3] = q[3] / rho * flux[0];
+}

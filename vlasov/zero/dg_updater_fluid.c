@@ -42,7 +42,7 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
   };
   int cdim = inp->cbasis->ndim;
   for (int e = 0; e < 2 * cdim; ++e) {
-    flux_inp.wall_flux[e] = inp->wall_flux[e];
+    flux_inp.bc[e] = inp->bc[e];
   }
   if (up->eqn_id == GKYL_EQN_ADVECTION) {
     up->eqn_fluid = gkyl_dg_advection_new(inp->cbasis, inp->conf_range, up->use_gpu);
