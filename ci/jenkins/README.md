@@ -109,6 +109,47 @@ If CI says the candidate is behind its baseline, merge or rebase the baseline
 into the candidate and rerun. For an intentional historical comparison, add
 `--allow-behind-candidate`, or select `ALLOW_BEHIND_CANDIDATE` in Jenkins.
 
+## Dependency and OpenADAS caches
+
+CI stores compiled dependencies under `$GKEYLL_CI_ROOT/dependency-cache/<platform>/`
+and ADAS source and table files under `$GKEYLL_CI_ROOT/adas-cache/`. Cache entries
+are published only after validation. Reuse checks installed file contents against
+the cache manifest, and Slurm test jobs load the matching build's runtime paths.
+Each build gets private dependency paths;
+the baseline cache also records the dependency key. Candidate changes to a build
+script cause a private build until that revision becomes the reviewed baseline.
+Candidate and baseline check the dependency key independently. On a miss, each
+builds under its own `gkylsoft`; a completed baseline build can publish a
+relocated snapshot for later runs.
+These integrity checks detect changed files; they do not provide isolation from
+code deliberately run under the same OS account as the shared cache.
+
+The compiled dependency key covers `install-deps/mkdeps.sh`, the tracked
+`install-deps/build-*.sh` scripts, `configure`, `Makefile`, the selected machine `mkdeps`
+and configure scripts, and the selected Slurm module and profile scripts. The
+Slurm driver and profile are hashed from the trusted CI snapshot; historical
+candidate or baseline checkouts need not contain them. The
+ADAS key covers `install-deps/mkdeps.sh`, `install-deps/download-adas.sh`,
+`gyrokinetic/data/adas/download_adas.py`, and
+`gyrokinetic/data/adas/process_adas.py`. Toolchain settings and
+`GKEYLL_CI_DEPENDENCY_EPOCH` also enter the compiled dependency key. Increment
+that optional epoch when an external toolchain or unpinned upstream dependency
+changes without a tracked script change. An empty epoch is valid.
+If a candidate adds a dependency, its changed build inputs cause a local build.
+The baseline can publish the new installation after the change is reviewed.
+Installed libraries under its private `gkylsoft` are carried into the cache;
+an unfamiliar include or library path in `config.mak` prevents publication until
+the snapshot helper supports that path. The local build can still complete.
+
+On an ADAS cache hit, CI makes no OpenADAS request. A maintainer may set
+`GKEYLL_CI_ADAS_REFRESH=true` to fetch fresh data; if OpenADAS returns HTTP 5xx
+or is unreachable, CI uses the complete matching cached set and reports the
+outage. Without a matching set, CI fails at the dependency stage. Cache status
+and any outage appear in the Check and archived `ci-*-adas-cache.txt` and
+`ci-*-dependency-cache.txt` files.
+OpenADAS requests have a 30-second socket timeout; a complete download attempt
+has a 10-minute deadline so a stalled server cannot hold the cache lock forever.
+
 ## Regression differences
 
 An acknowledgment list names tests whose output is expected to change. Each

@@ -40,6 +40,7 @@ cache_tree_valid() {
   if [[ -n "${SLURM_CI_CONFIG_HASH:-}" ]]; then
     [[ "$(awk -F= '$1 == "config_hash" {print $2}' "$manifest")" == "$SLURM_CI_CONFIG_HASH" ]] || return 1
   fi
+  [[ -n "$(awk -F= '$1 == "dependency_key" {print $2}' "$manifest")" ]] || return 1
   head="$(git -C "$entry/gkeyll" rev-parse HEAD 2>/dev/null || true)"
   [[ "$head" == "$sha" ]] || return 1
   for layer in moments vlasov gyrokinetic pkpm; do

@@ -7,15 +7,53 @@ if [[ "${1:-}" != --guarded ]]; then
 fi
 shift
 export GKYL_PROCESS_GUARD="$CI_TRUSTED_DIR/ci/jenkins/process_guard.py"
-: "${CI_BUILD_SOURCE:?}" "${CI_BUILD_PREFIX:?}" "${CI_BUILD_ACTION:?}" "${CI_WORKSPACE:?}"
+: "${CI_BUILD_SOURCE:?}" "${CI_BUILD_PREFIX:?}" "${CI_BUILD_ACTION:?}" "${CI_WORKSPACE:?}" \
+  "${CI_BUILD_LABEL:?}" "${SLURM_CI_ENV_SCRIPT:?}"
 cd "$CI_BUILD_SOURCE"
 export PREFIX="$CI_BUILD_PREFIX"
 . "$SLURM_CI_ENV_SCRIPT"
+if [[ "$CI_BUILD_ACTION" == deps && -n "${GKEYLL_CI_ROOT:-}" ]]; then
+    : "${CI_CACHE_PLATFORM:?}" "${SLURM_CI_MKDEPS_SCRIPT:?}" "${SLURM_CI_CONFIGURE_SCRIPT:?}"
+    export GKEYLL_CI_SOURCE="$CI_BUILD_SOURCE"
+    export GKEYLL_CI_ADAS_TOOL="$CI_TRUSTED_DIR/ci/jenkins/adas_cache.py"
+    export GKEYLL_CI_ADAS_CACHE_ROOT="$GKEYLL_CI_ROOT/adas-cache"
+    export GKEYLL_CI_ADAS_REPORT="$CI_WORKSPACE/ci-$CI_BUILD_LABEL-adas-cache.txt"
+fi
+if [[ -f "${CI_BUILD_SOURCE%/gkeyll}/dependencies/env.sh" ]]; then
+    . "${CI_BUILD_SOURCE%/gkeyll}/dependencies/env.sh"
+fi
+if [[ -n "${GKEYLL_CI_ROOT:-}" && ( "$CI_BUILD_ACTION" == deps || "$CI_BUILD_ACTION" == configure ) ]]; then
+    : "${CI_CACHE_PLATFORM:?}" "${SLURM_CI_MKDEPS_SCRIPT:?}" "${SLURM_CI_CONFIGURE_SCRIPT:?}"
+    cache_args=(--source "$CI_BUILD_SOURCE" --root "$GKEYLL_CI_ROOT/dependency-cache"
+        --platform "$CI_CACHE_PLATFORM" --mkdeps "$SLURM_CI_MKDEPS_SCRIPT"
+        --configure "$SLURM_CI_CONFIGURE_SCRIPT" --environment-script "$SLURM_CI_ENV_SCRIPT"
+        --profile-script "ci/jenkins/slurm-clusters/slurm_ci_profile_${GKEYLL_CI_CLUSTER:?}.sh"
+        --driver-script ci/jenkins/slurm-build.sh
+        --trusted-root "$CI_TRUSTED_DIR"
+        --prefix "$CI_BUILD_PREFIX" --report "$CI_WORKSPACE/ci-$CI_BUILD_LABEL-dependency-cache.txt")
+fi
 metric=''
 case "$CI_BUILD_ACTION" in
-    deps) bash "$SLURM_CI_MKDEPS_SCRIPT" ;;
+    deps)
+        if [[ -z "${GKEYLL_CI_ROOT:-}" ]]; then
+            bash "$SLURM_CI_MKDEPS_SCRIPT"
+        else
+        if python3 "$CI_TRUSTED_DIR/ci/jenkins/dependency_cache.py" use "${cache_args[@]}"; then
+            :
+        else
+            status=$?
+            if [[ "$status" == 3 ]]; then bash "$SLURM_CI_MKDEPS_SCRIPT"; else exit "$status"; fi
+        fi
+        fi
+        ;;
     configure)
-        bash "$SLURM_CI_CONFIGURE_SCRIPT"
+        if [[ ! -f ci-dependency-env.txt ]]; then bash "$SLURM_CI_CONFIGURE_SCRIPT"; fi
+        if [[ "$CI_BUILD_LABEL" == baseline && -n "${GKEYLL_CI_ROOT:-}" ]] &&
+           grep -qx 'status=miss' "$CI_WORKSPACE/ci-baseline-dependency-cache.txt"; then
+            if ! python3 "$CI_TRUSTED_DIR/ci/jenkins/dependency_cache.py" publish "${cache_args[@]}"; then
+                echo 'WARNING: dependency cache publication failed; baseline build remains local' >&2
+            fi
+        fi
         if grep -Eq '^[[:space:]]*CC[[:space:]]*=[[:space:]]*(nvcc|nvc)([[:space:]]|$)' config.mak; then
             # Apply strict FP to both candidate and baseline GPU builds.
             printf '\nUSE_STRICT_FP=1\nUSE_DETERMINISTIC_REDUCTIONS_GPU=1\n' >> config.mak

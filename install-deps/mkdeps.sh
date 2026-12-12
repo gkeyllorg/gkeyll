@@ -263,7 +263,7 @@ build_adas() {
     if [ "$BUILD_ADAS" = "yes" ]
     then
 	echo "Downloading ADAS data for neutral reactions"
-	./download-adas.sh
+	./download-adas.sh || die "ADAS data download failed; see the OpenADAS error above."
     fi
 }
 

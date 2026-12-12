@@ -210,6 +210,21 @@ class CacheManager:
             return False
         if self.config_hash and values.get("config_hash") != self.config_hash:
             return False
+        try:
+            from dependency_cache import fingerprint
+            scripts = tuple(value for value in (
+                os.environ.get('CI_CACHE_MKDEPS_SCRIPT', ''),
+                os.environ.get('CI_CACHE_CONFIGURE_SCRIPT', ''),
+                os.environ.get('CI_CACHE_ENV_SCRIPT', '')) if value)
+            trusted_scripts = tuple(value for value in (
+                os.environ.get('CI_CACHE_PROFILE_SCRIPT', ''),
+                os.environ.get('CI_CACHE_DRIVER_SCRIPT', '')) if value)
+            trusted_root = Path(os.environ['CI_TRUSTED_DIR']) if trusted_scripts else None
+            if len(scripts) < 2 or values.get('dependency_key') != fingerprint(
+                    path / 'gkeyll', scripts, self.platform, trusted_scripts, trusted_root):
+                return False
+        except (OSError, ImportError, KeyError, ValueError):
+            return False
         if not (path / "gkeyll" / ".git").is_dir() or not os.access(path / "gkylsoft" / "gkeyll" / "bin" / "gkeyll", os.X_OK):
             return False
         for layer in ("moments", "vlasov", "gyrokinetic", "pkpm"):

@@ -43,6 +43,9 @@ def prepareTrustedCacheTools(String root) {
             git -C "$CI_CONTROL_DIR" show FETCH_HEAD:ci/jenkins/process_guard.py > "$CI_CONTROL_DIR/process_guard.py"
             git -C "$CI_CONTROL_DIR" show FETCH_HEAD:ci/jenkins/github_report.py > "$CI_CONTROL_DIR/github_report.py"
             git -C "$CI_CONTROL_DIR" show FETCH_HEAD:ci/jenkins/acknowledgments.py > "$CI_CONTROL_DIR/acknowledgments.py"
+            git -C "$CI_CONTROL_DIR" show FETCH_HEAD:ci/jenkins/dependency_cache.py > "$CI_CONTROL_DIR/dependency_cache.py"
+            git -C "$CI_CONTROL_DIR" show FETCH_HEAD:ci/jenkins/prebuilt_config.py > "$CI_CONTROL_DIR/prebuilt_config.py"
+            git -C "$CI_CONTROL_DIR" show FETCH_HEAD:ci/jenkins/adas_cache.py > "$CI_CONTROL_DIR/adas_cache.py"
             chmod +x "$CI_CONTROL_DIR/baseline_cache.sh"
             rm -rf "$CI_CONTROL_DIR/.git"
         '''
@@ -53,6 +56,8 @@ def prepareTrustedCacheTools(String root) {
     env.CI_BASELINE_CACHE_TOOL = "${control}/baseline_cache.sh"
     env.GKYL_PROCESS_GUARD = "${control}/process_guard.py"
     env.CI_OBSERVATION_REPORTER = "${control}/github_report.py"
+    env.CI_DEP_CACHE_TOOL = "${control}/dependency_cache.py"
+    env.CI_ADAS_TOOL = "${control}/adas_cache.py"
 }
 
 def guardedSh(Object arguments) {
@@ -283,26 +288,53 @@ def saveObservations(String root, String role = '', boolean reuse = false) {
 def buildTree(String label, String prefix, String mkdeps, String configure, String jobs, String metricDirectory = '') {
     def observationRoot = prefix.replaceFirst(/\/gkylsoft$/, '')
     def mpiHome = env.PERSONAL_MPI_HOME?.trim() ?: "${prefix}/openmpi"
-    withEnv(["PREFIX=${prefix}", "MPI_HOME=${mpiHome}"]) {
-        guardedSh """#!/bin/bash
+    withEnv(["PREFIX=${prefix}", "MPI_HOME=${mpiHome}",
+             "GKEYLL_CI_SOURCE=${pwd()}", "GKEYLL_CI_ADAS_TOOL=${env.CI_ADAS_TOOL}",
+             "GKEYLL_CI_ADAS_CACHE_ROOT=${env.GKEYLL_CI_ROOT}/adas-cache",
+             "GKEYLL_CI_ADAS_REPORT=${env.WORKSPACE}/ci-${label}-adas-cache.txt"]) {
+        def cacheCommand = "python3 '${env.CI_DEP_CACHE_TOOL}' use --source . --root '${env.GKEYLL_CI_ROOT}/dependency-cache' --platform '${env.CI_CACHE_PLATFORM}' --mkdeps '${mkdeps}' --configure '${configure}' --prefix '${prefix}' --report '${env.WORKSPACE}/ci-${label}-dependency-cache.txt'"
+        def cacheStatus = sh(returnStatus: true, script: cacheCommand)
+        if (!(cacheStatus in [0, 3])) error("Dependency cache setup failed (exit ${cacheStatus}).")
+        def reused = cacheStatus == 0
+        if (!reused) guardedSh """#!/bin/bash
             set -euo pipefail
             bash "${mkdeps}"
             bash "${configure}"
         """
+        def buildEnv = reused ? readFile('ci-dependency-env.txt').readLines().findAll { it.contains('=') } : []
+        withEnv(buildEnv) {
         timeCommand("${metricDirectory}${label}-unit-build-seconds.txt", observationCommand(observationRoot, 'unit-build', jobs, "make -j${jobs} unit"))
         timeCommand("${metricDirectory}${label}-unit-test-seconds.txt", "GKYL_UNIT_RESULTS='${env.WORKSPACE}/${label}-unit-results.txt' " + observationCommand(observationRoot, 'unit-test', '1', "make unit-run"))
         timeCommand("${metricDirectory}${label}-regression-build-seconds.txt", observationCommand(observationRoot, 'regression-build', jobs, "make -j${jobs} regression"))
         timeCommand("${metricDirectory}${label}-install-seconds.txt", observationCommand(observationRoot, 'install', jobs, "make -j${jobs} install"))
+        }
     }
+}
+
+def runtimeEnvironment(String root) {
+    def path = "${root}/gkeyll/ci-dependency-env.txt"
+    return fileExists(path) ? readFile(path).readLines().findAll { it.contains('=') } : []
+}
+
+def mpiLauncher(String root, String configured = '') {
+    if (configured?.trim()) return configured.trim()
+    def setting = runtimeEnvironment(root).find { it.startsWith('MPIEXEC=') }
+    def cached = setting ? setting.substring('MPIEXEC='.length()).trim() : ''
+    return cached ?: "${root}/gkylsoft/openmpi/bin/mpiexec"
 }
 
 def createBaseline(String baseline, String baselineDir, String mkdeps, String configure, String jobs, String regressionJobs, String mpiExec) {
     dir("${baselineDir}/gkeyll") {
         checkoutRef(baseline, 'baseline')
         buildTree('baseline', "${baselineDir}/gkylsoft", mkdeps, configure, jobs, "${env.WORKSPACE}/")
+        if (readFile("${env.WORKSPACE}/ci-baseline-dependency-cache.txt").startsWith('status=miss')) {
+            def published = sh(returnStatus: true, script: "python3 '${env.CI_DEP_CACHE_TOOL}' publish --source . --root '${env.GKEYLL_CI_ROOT}/dependency-cache' --platform '${env.CI_CACHE_PLATFORM}' --mkdeps '${mkdeps}' --configure '${configure}' --prefix '${baselineDir}/gkylsoft' --report '${env.WORKSPACE}/ci-baseline-dependency-cache.txt'")
+            if (published != 0) echo("WARNING: dependency cache publication failed (exit ${published}); baseline build remains local.")
+        }
+        withEnv(runtimeEnvironment(baselineDir)) {
         guardedSh "\"${baselineDir}/gkylsoft/gkeyll/bin/gkeyll\" runregression configure --source-dir \"${baselineDir}/gkeyll\" --prefix \"${baselineDir}/gkylsoft\""
         timeCommand("${env.WORKSPACE}/baseline-c-regression-create-seconds.txt", observationCommand(baselineDir, 'serial-regression', regressionJobs, "\"${baselineDir}/gkylsoft/gkeyll/bin/gkeyll\" runregression run --c-only create --timeout 900 --jobs ${regressionJobs}"))
-        def baselineMpiExec = mpiExec ?: "${baselineDir}/gkylsoft/openmpi/bin/mpiexec"
+        def baselineMpiExec = mpiLauncher(baselineDir, mpiExec)
         guardedSh """#!/bin/bash
             set -euo pipefail
             test -x "${baselineMpiExec}"
@@ -316,6 +348,7 @@ def createBaseline(String baseline, String baselineDir, String mkdeps, String co
             elapsed=\$(( \$(date +%s) - started ))
             printf '%s\\n' "\$elapsed" > "${env.WORKSPACE}/baseline-parallel-c-regression-create-seconds.txt"
         """
+        }
     }
 }
 
@@ -324,8 +357,9 @@ def runCandidateRegressions(String candidateDir, String baselineDir, String regr
     def baselineGkeyll = "${baselineDir}/gkylsoft/gkeyll/bin/gkeyll"
     def results = "${candidateDir}/gkylsoft/gkeyll-results"
     def baseline = "${baselineDir}/gkylsoft/gkeyll-results"
-    guardedSh "\"${gkeyll}\" runregression configure --source-dir \"${candidateDir}/gkeyll\" --prefix \"${candidateDir}/gkylsoft\""
-    guardedSh """set -euo pipefail
+    withEnv(runtimeEnvironment(candidateDir)) {
+        guardedSh "\"${gkeyll}\" runregression configure --source-dir \"${candidateDir}/gkeyll\" --prefix \"${candidateDir}/gkylsoft\""
+        guardedSh """set -euo pipefail
         for layer in moments vlasov gyrokinetic pkpm; do
             if [ -d \"${baseline}/\$layer/creg-accepted\" ]; then
                 rm -rf \"${results}/\$layer/creg-accepted\"
@@ -337,23 +371,28 @@ def runCandidateRegressions(String candidateDir, String baselineDir, String regr
         elapsed=\$(( \$(date +%s) - started ))
         printf '%s\\n' "\$elapsed" > "${env.WORKSPACE}/candidate-c-regression-check-seconds.txt"
         echo "Candidate C-regression check runtime: \$elapsed seconds"
-        cd \"${baselineDir}/gkeyll\"
-        \"${baselineGkeyll}\" -S \"${checker}\" \\
-          \"${results}\" \"${env.WORKSPACE}/ci-ok2fail-effective.txt\" \"${env.WORKSPACE}/ci-regression-summary.txt\" \\
-          \"${baseline}\"
     """
+    }
+    withEnv(runtimeEnvironment(baselineDir)) {
+        guardedSh """cd \"${baselineDir}/gkeyll\"
+            \"${baselineGkeyll}\" -S \"${checker}\" \\
+              \"${results}\" \"${env.WORKSPACE}/ci-ok2fail-effective.txt\" \"${env.WORKSPACE}/ci-regression-summary.txt\" \\
+              \"${baseline}\"
+        """
+    }
 }
 
 def runParallelRegressions(String candidateDir, String baselineDir, String mpiExec, String checker) {
     def mpiHome = env.PERSONAL_MPI_HOME?.trim()
     mpiExec = mpiExec ?: (mpiHome ? "${mpiHome}/bin/mpiexec" : '')
-    def candidateMpiExec = mpiExec ?: "${candidateDir}/gkylsoft/openmpi/bin/mpiexec"
-    def baselineMpiExec = mpiExec ?: "${baselineDir}/gkylsoft/openmpi/bin/mpiexec"
+    def candidateMpiExec = mpiLauncher(candidateDir, mpiExec)
+    def baselineMpiExec = mpiLauncher(baselineDir, mpiExec)
     def gkeyll = "${candidateDir}/gkylsoft/gkeyll/bin/gkeyll"
     def baselineGkeyll = "${baselineDir}/gkylsoft/gkeyll/bin/gkeyll"
     def results = "${candidateDir}/gkylsoft/gkeyll-results/parallel-c-4"
     def baselineResults = "${baselineDir}/gkylsoft/gkeyll-results/parallel-c-4"
-    guardedSh """#!/bin/bash
+    withEnv(runtimeEnvironment(candidateDir)) {
+        guardedSh """#!/bin/bash
         set -euo pipefail
         test -x "${candidateMpiExec}"
         test -x "${baselineMpiExec}"
@@ -374,11 +413,15 @@ def runParallelRegressions(String candidateDir, String baselineDir, String mpiEx
         ${observationCommand(candidateDir, 'parallel-regression', '1', "\"${gkeyll}\" runregression run --c-only --parallel --execute-only check", candidateMpiExec)}
         elapsed=\$(( \$(date +%s) - started ))
         printf '%s\\n' "\$elapsed" > "${env.WORKSPACE}/candidate-parallel-c-regression-check-seconds.txt"
-        cd "${baselineDir}/gkeyll"
-        "${baselineGkeyll}" -S "${checker}" \\
-          "${results}" "${env.WORKSPACE}/ci-ok2fail-effective.txt" "${env.WORKSPACE}/ci-parallel-regression-summary.txt" \\
-          "${baselineResults}"
     """
+    }
+    withEnv(runtimeEnvironment(baselineDir)) {
+        guardedSh """cd "${baselineDir}/gkeyll"
+            "${baselineGkeyll}" -S "${checker}" \\
+              "${results}" "${env.WORKSPACE}/ci-ok2fail-effective.txt" "${env.WORKSPACE}/ci-parallel-regression-summary.txt" \\
+              "${baselineResults}"
+        """
+    }
 }
 
 def writeCiTimingSummary() {
@@ -448,6 +491,8 @@ def allowBehindCandidate = params.ALLOW_BEHIND_CANDIDATE || env.CI_ALLOW_BEHIND_
 def label = requireValue('PERSONAL_NODE_LABEL', env.PERSONAL_NODE_LABEL)
 def mkdeps = validateBranchName('PERSONAL_MKDEPS_SCRIPT', requireValue('PERSONAL_MKDEPS_SCRIPT', env.PERSONAL_MKDEPS_SCRIPT))
 def configure = validateBranchName('PERSONAL_CONFIGURE_SCRIPT', requireValue('PERSONAL_CONFIGURE_SCRIPT', env.PERSONAL_CONFIGURE_SCRIPT))
+env.CI_CACHE_MKDEPS_SCRIPT = mkdeps
+env.CI_CACHE_CONFIGURE_SCRIPT = configure
 def statusCredentialsId = env.PERSONAL_GITHUB_CREDENTIAL_ID?.trim() ?: ''
 echo(statusCredentialsId ? 'Reporting: GitHub Checks enabled' : 'Reporting: local artifacts only')
 def jobs = (env.PERSONAL_BUILD_JOBS ?: '3').trim()
@@ -549,6 +594,7 @@ def runCi = {
 format_version=1
 platform=${cachePlatform}
 baseline_commit=${baselineCommit}
+dependency_key=\$(awk -F= '\$1 == "key" {print \$2; exit}' ci-baseline-dependency-cache.txt)
 created_utc=\$(date -u +%Y-%m-%dT%H:%M:%SZ)
 serial_c_results=present
 parallel_c_4_results=present
@@ -623,7 +669,7 @@ EOF
                 }
             }
             try {
-                archiveArtifacts allowEmptyArchive: true, artifacts: 'ci-*-observations.json,ci-observation-logs/**/*,ci-report-details.md,ci-ok2fail*,ci-selection.txt,ci-baseline-preflight.txt,ci-baseline-cache.txt,ci-trusted-ci-commit.txt,ci-trusted-checker-commit.txt,ci-candidate-commit.txt,ci-baseline-commit.txt,*-seconds.txt,*-unit-results.txt,candidate-*.log,baseline-*.log,ci-failure-detail.txt,ci-report.md,ci-check-run.json,ci-timing-summary.txt,ci-regression-summary.txt,ci-parallel-regression-summary.txt,ci-failure-summary.txt,build/**/*.log,gkylsoft/gkeyll-results/**/regressiondb,gkylsoft/gkeyll-results/**/_rr_failures.txt'
+                archiveArtifacts allowEmptyArchive: true, artifacts: 'ci-*-observations.json,ci-observation-logs/**/*,ci-report-details.md,ci-ok2fail*,ci-selection.txt,ci-baseline-preflight.txt,ci-baseline-cache.txt,ci-*-adas-cache.txt,ci-*-dependency-cache.txt,ci-trusted-ci-commit.txt,ci-trusted-checker-commit.txt,ci-candidate-commit.txt,ci-baseline-commit.txt,*-seconds.txt,*-unit-results.txt,candidate-*.log,baseline-*.log,ci-failure-detail.txt,ci-report.md,ci-check-run.json,ci-timing-summary.txt,ci-regression-summary.txt,ci-parallel-regression-summary.txt,ci-failure-summary.txt,build/**/*.log,gkylsoft/gkeyll-results/**/regressiondb,gkylsoft/gkeyll-results/**/_rr_failures.txt'
             } catch (err) {
                 recordFinalizationFailure('Archive CI artifacts', err)
                 writeCiFailureSummary(status, env.CI_FAILURE_STAGE, failureMessage)
