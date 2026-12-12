@@ -45,6 +45,20 @@ gkyl_euler_frame_flux(double gas_gamma, const double *q, double *flux)
 }
 
 /**
+ * Largest absolute characteristic speed along the normal of the frame, |u_n| + c, with c the
+ * sound speed sqrt(gas_gamma p / rho).
+ *
+ * @param gas_gamma Adiabatic index.
+ * @param q State in the frame.
+ * @return Largest absolute speed.
+ */
+GKYL_CU_DH static inline double
+gkyl_euler_frame_max_abs_speed(double gas_gamma, const double *q)
+{
+  return fabs(q[1] / q[0]) + sqrt(gas_gamma * gkyl_euler_frame_pressure(gas_gamma, q) / q[0]);
+}
+
+/**
  * Components of a state in the frame of a face: the momentum is contracted with the vectors of
  * the frame.
  *

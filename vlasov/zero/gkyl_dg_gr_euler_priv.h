@@ -15,7 +15,7 @@
 // Private header for use in the DG equation object of the GR Euler equations.
 
 // Types for various kernels
-typedef double (*gr_euler_vol_t)(
+typedef void (*gr_euler_vol_t)(
   const double *w, const double *dxv, const double *jacob_pos, const struct gkyl_gr_node_geom *geom,
   const double *prim, const double *fluid, double *GKYL_RESTRICT out
 );
@@ -87,6 +87,7 @@ void dg_gr_euler_setup(struct dg_gr_euler *gr_euler, const struct gkyl_dg_gr_eul
 
 // Volume term. The kernel takes the position-map Jacobian of the cell (its physical size in
 // direction d is J_d dx_d), and the geometry and the primitive variables at its interior nodes.
+// The CFL rate is that of the faces (gkyl_dg_fluid_conf_flux_surf).
 GKYL_CU_DH static double
 dg_gr_euler_vol(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
@@ -95,11 +96,12 @@ dg_gr_euler_vol(
 {
   struct dg_gr_euler *gr_euler = container_of(eqn, struct dg_gr_euler, eqn);
   long cidx = gkyl_range_idx(&gr_euler->conf_range, idx);
-  return gr_euler->vol(
+  gr_euler->vol(
     xc, dx, (const double *)gkyl_array_cfetch(gr_euler->jacob_pos, cidx),
     (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(gr_euler->node_geom, cidx),
     (const double *)gkyl_array_cfetch(gr_euler->prim, cidx), qIn, qRhsOut
   );
+  return 0.0;
 }
 
 // Surface term: the increments of the cell from the stored numerical fluxes of its two faces in

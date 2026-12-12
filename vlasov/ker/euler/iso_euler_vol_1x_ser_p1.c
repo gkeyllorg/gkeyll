@@ -1,12 +1,11 @@
 #include <gkyl_iso_euler_kernels.h> 
-GKYL_CU_DH double iso_euler_vol_1x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, double vt, 
+GKYL_CU_DH void iso_euler_vol_1x_ser_p1(const double *w, const double *dxv, const double *jacob_pos,
     const double *u, const double *p, const double *fluid, double* GKYL_RESTRICT out) 
 { 
   // w[NDIM]:   Cell-center coordinates.
   // dxv[NDIM]: Cell spacing (computational).
   // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal
   //            entries): the physical size of the cell in direction d is J_d dxv[d].
-  // vt:        Thermal velocity.
   // u:         Input flow velocity [ux, uy, uz].
   // p:         Input pressure (vt^2 rho).
   // fluid:     [rho, rho ux, rho uy, rho uz], Fluid input state vector.
@@ -28,9 +27,6 @@ GKYL_CU_DH double iso_euler_vol_1x_ser_p1(const double *w, const double *dxv, co
   double *outrhouy = &out[4]; 
   double *outrhouz = &out[6]; 
 
-  double cflFreq_mid = 0.0; 
-  cflFreq_mid += 0.5*3.0*dx10*(fabs(0.7071067811865475*ux[0]) + vt); 
-
   outrho[1] += 1.7320508075688772*rhoux[0]*dx10; 
 
   outrhoux[1] += 1.224744871391589*rhoux[1]*ux[1]*dx10+1.224744871391589*rhoux[0]*ux[0]*dx10+1.7320508075688772*p[0]*dx10; 
@@ -39,5 +35,4 @@ GKYL_CU_DH double iso_euler_vol_1x_ser_p1(const double *w, const double *dxv, co
 
   outrhouz[1] += 1.224744871391589*rhouz[1]*ux[1]*dx10+1.224744871391589*rhouz[0]*ux[0]*dx10; 
 
-  return cflFreq_mid; 
 } 

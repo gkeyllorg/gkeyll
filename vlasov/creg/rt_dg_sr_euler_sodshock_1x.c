@@ -5,7 +5,7 @@
 // of moments/creg/rt_sr_euler_sodshock.c.
 // Exact: a rarefaction (-0.716 to 0.167), the contact at v* = 0.7140 and a shock at 0.8284, with p*
 // = 1.448 and rho = 2.639 (left of the contact) and 5.071 (right). The final frame (400 cells)
-// gives rho = 2.639 and 5.072, p = 1.448 and v = 0.7140 on the plateaus; the L1 error of D is 0.42%
+// gives rho = 2.639 and 5.071, p = 1.448 and v = 0.7140 on the plateaus; the L1 error of D is 0.42%
 // and the largest density overshoots the initial 10 by 0.5%. On the same 400 cells, with one value
 // per cell instead of two, the finite-volume twin (HLLC flux) has an L1 error of D of 0.49%.
 // The exact solution is that of the SR Riemann problem for a general equation of state (J. A. Pons,

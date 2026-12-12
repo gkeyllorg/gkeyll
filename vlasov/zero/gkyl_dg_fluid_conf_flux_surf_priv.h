@@ -20,54 +20,61 @@
 #include <gkyl_wv_euler.h>
 #include <gkyl_wv_iso_euler.h>
 
-// Kernels of the flux of one interface, by the family of the equation.
+// Kernels of the flux of one interface, by the family of the equation; each returns the CFL rate
+// of its face.
 // Riemann solvers of gkyl_euler_frame.h (Euler).
-typedef void (*fluid_flux_surf_euler_t)(
-  const gkyl_euler_inp *par, const struct gkyl_wave_cell_geom *geom, const double *fluid_l,
-  const double *fluid_r, double *GKYL_RESTRICT flux
+typedef double (*fluid_flux_surf_euler_t)(
+  const gkyl_euler_inp *par, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r,
+  const struct gkyl_wave_cell_geom *geom, const double *fluid_l, const double *fluid_r,
+  double *GKYL_RESTRICT flux
 );
 // Riemann solvers of gkyl_iso_euler_frame.h (isothermal Euler).
-typedef void (*fluid_flux_surf_iso_euler_t)(
-  const gkyl_iso_euler_inp *par, const struct gkyl_wave_cell_geom *geom, const double *fluid_l,
+typedef double (*fluid_flux_surf_iso_euler_t)(
+  const gkyl_iso_euler_inp *par, const double *dx, const double *jacob_pos_l,
+  const double *jacob_pos_r, const struct gkyl_wave_cell_geom *geom, const double *fluid_l,
   const double *fluid_r, double *GKYL_RESTRICT flux
 );
 // Riemann solvers of gkyl_wv_sr_euler_priv.h (SR Euler).
-typedef void (*fluid_flux_surf_sr_euler_t)(
-  const gkyl_sr_euler_inp *par, const struct gkyl_wave_cell_geom *geom, const double *fluid_l,
+typedef double (*fluid_flux_surf_sr_euler_t)(
+  const gkyl_sr_euler_inp *par, const double *dx, const double *jacob_pos_l,
+  const double *jacob_pos_r, const struct gkyl_wave_cell_geom *geom, const double *fluid_l,
   const double *fluid_r, double *GKYL_RESTRICT flux
 );
 // Riemann solvers of gkyl_wv_sr_ultra_rel_euler_priv.h (ultra-relativistic SR Euler).
-typedef void (*fluid_flux_surf_sr_ultra_rel_euler_t)(
-  const gkyl_sr_ultra_rel_euler_inp *par, const struct gkyl_wave_cell_geom *geom,
-  const double *fluid_l, const double *fluid_r, double *GKYL_RESTRICT flux
+typedef double (*fluid_flux_surf_sr_ultra_rel_euler_t)(
+  const gkyl_sr_ultra_rel_euler_inp *par, const double *dx, const double *jacob_pos_l,
+  const double *jacob_pos_r, const struct gkyl_wave_cell_geom *geom, const double *fluid_l,
+  const double *fluid_r, double *GKYL_RESTRICT flux
 );
 // Riemann solvers of gkyl_wv_gr_euler_priv.h in the frame of the face at each surface node (GR
 // Euler).
-typedef void (*fluid_flux_surf_gr_euler_t)(
-  const gkyl_gr_euler_inp *par, const struct gkyl_gr_face_frame *frame, const double *fluid_l,
+typedef double (*fluid_flux_surf_gr_euler_t)(
+  const gkyl_gr_euler_inp *par, const double *dx, const double *jacob_pos_l,
+  const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, const double *fluid_l,
   const double *fluid_r, double *GKYL_RESTRICT flux
 );
 // Riemann solvers of gkyl_wv_gr_ultra_rel_euler_priv.h in the frame of the face at each surface
 // node (ultra-relativistic GR Euler).
-typedef void (*fluid_flux_surf_gr_ultra_rel_euler_t)(
-  const gkyl_gr_ultra_rel_euler_inp *par, const struct gkyl_gr_face_frame *frame,
-  const double *fluid_l, const double *fluid_r, double *GKYL_RESTRICT flux
+typedef double (*fluid_flux_surf_gr_ultra_rel_euler_t)(
+  const gkyl_gr_ultra_rel_euler_inp *par, const double *dx, const double *jacob_pos_l,
+  const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, const double *fluid_l,
+  const double *fluid_r, double *GKYL_RESTRICT flux
 );
 // Absorbing wall (Euler, with param the adiabatic index; isothermal Euler, with param the thermal
 // speed).
-typedef void (*fluid_flux_surf_wall_t)(
-  double param, const struct gkyl_wave_cell_geom *geom, const int edge, const double *fluid_skin,
-  double *GKYL_RESTRICT flux_wall
+typedef double (*fluid_flux_surf_wall_t)(
+  double param, const double *dx, const double *jacob_pos, const struct gkyl_wave_cell_geom *geom,
+  const int edge, const double *fluid_skin, double *GKYL_RESTRICT flux_wall
 );
 // Upwind flux of the continuous advection velocity (advection).
-typedef void (*fluid_flux_surf_advection_t)(
-  const double *u_l, const double *u_r, const double *f_l, const double *f_r,
+typedef double (*fluid_flux_surf_advection_t)(
+  const double *dx, const double *u_l, const double *u_r, const double *f_l, const double *f_r,
   double *GKYL_RESTRICT flux
 );
 // Upwind flux of the continuous characteristics (canonical Poisson-bracket fluid).
-typedef void (*fluid_flux_surf_can_pb_t)(
-  const double *alpha_surf, const double *sgn_alpha_surf, const int *const_sgn_alpha,
-  const double *fl, const double *fc, double *GKYL_RESTRICT flux
+typedef double (*fluid_flux_surf_can_pb_t)(
+  const double *dx, const double *alpha_surf, const double *sgn_alpha_surf,
+  const int *const_sgn_alpha, const double *fl, const double *fc, double *GKYL_RESTRICT flux
 );
 
 // for use in kernel tables
@@ -99,24 +106,26 @@ typedef struct {
   fluid_flux_surf_can_pb_t kernels[4];
 } gkyl_dg_fluid_flux_surf_can_pb_kern_list;
 
-// Flux of the interface between the cells idx_l and idx_r in direction dir (the lower face of the
-// cell idx_r), by the equation.
-typedef void (*fluid_face_flux_t)(
-  const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, const int *idx_l, const int *idx_r,
+// Flux of the interface between the cells at the linear indices loc_l and loc_r in direction dir
+// (the lower face of the cell idx_r, whose index the wave geometry takes), by the equation;
+// returns its CFL rate.
+typedef double (*fluid_face_flux_t)(
+  const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, const int *idx_r, long loc_l, long loc_r,
   const double *fluid_l, const double *fluid_r, double *GKYL_RESTRICT flux
 );
-// Flux of a face with a flux boundary condition (edge = -1: the lower face of the boundary cell,
-// +1: its upper face); idx_face is the cell whose lower face it is.
-typedef void (*fluid_wall_face_flux_t)(
+// Flux of a face with a flux boundary condition (edge = -1: the lower face of the boundary cell
+// at the linear index loc_skin, +1: its upper face); idx_face is the cell whose lower face it is.
+// Returns its CFL rate.
+typedef double (*fluid_wall_face_flux_t)(
   const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, int edge, const int *idx_face,
-  const double *fluid_skin, double *GKYL_RESTRICT flux
+  long loc_skin, const double *fluid_skin, double *GKYL_RESTRICT flux
 );
 
 struct gkyl_dg_fluid_conf_flux_surf {
   int cdim; // Configuration-space dimensions.
   int num_equations; // Number of equations of the fluid.
   int num_surf_basis; // Number of surface basis functions.
-  struct gkyl_range conf_range; // Configuration-space range for indexing the arrays.
+  double dx[GKYL_MAX_CDIM]; // Cell spacing.
 
   fluid_face_flux_t face_flux; // Flux of an interface.
   fluid_wall_face_flux_t wall_face_flux; // Flux of a face with a flux boundary condition.
@@ -147,6 +156,7 @@ struct gkyl_dg_fluid_conf_flux_surf {
   // host struct, device pointers on the device copy).
   const struct gkyl_wv_eqn *wv_eqn; // Wave equation object.
   const struct gkyl_wave_geom *geom; // Wave geometry.
+  const struct gkyl_array *jacob_pos; // Position-map Jacobian (the Euler systems).
   const struct gkyl_array *face_frame; // Frames of the nodes of the lower faces (GR Euler).
   int num_face_nodes; // Surface Gauss-Legendre nodes of a face (GR Euler).
   const struct gkyl_array *u_i; // Advection velocity.
@@ -461,125 +471,144 @@ GKYL_CU_D static const gkyl_dg_fluid_flux_surf_gr_ultra_rel_euler_kern_list
     {NULL, gr_ultra_rel_euler_flux_surfz_3x_ser_p1, NULL, NULL} // 2
 };
 
+// Position-map Jacobian of the cell at the linear index loc.
+GKYL_CU_D static inline const double *
+fluid_conf_flux_surf_jacob(const struct gkyl_dg_fluid_conf_flux_surf *up, long loc)
+{
+  return (const double *)gkyl_array_cfetch(up->jacob_pos, loc);
+}
+
 // Riemann flux of an interface (Euler): the wave geometry of a cell is that of its lower faces.
-GKYL_CU_D static void
+GKYL_CU_D static double
 fluid_face_flux_euler(
-  const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, const int *idx_l, const int *idx_r,
+  const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, const int *idx_r, long loc_l, long loc_r,
   const double *fluid_l, const double *fluid_r, double *GKYL_RESTRICT flux
 )
 {
-  up->flux_euler[dir](&up->euler_par, gkyl_wave_geom_get(up->geom, idx_r), fluid_l, fluid_r, flux);
+  return up->flux_euler[dir](
+    &up->euler_par, up->dx, fluid_conf_flux_surf_jacob(up, loc_l),
+    fluid_conf_flux_surf_jacob(up, loc_r), gkyl_wave_geom_get(up->geom, idx_r), fluid_l, fluid_r,
+    flux
+  );
 }
 
 // Riemann flux of an interface (isothermal Euler): the wave geometry of a cell is that of its
 // lower faces.
-GKYL_CU_D static void
+GKYL_CU_D static double
 fluid_face_flux_iso_euler(
-  const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, const int *idx_l, const int *idx_r,
+  const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, const int *idx_r, long loc_l, long loc_r,
   const double *fluid_l, const double *fluid_r, double *GKYL_RESTRICT flux
 )
 {
-  up->flux_iso_euler[dir](
-    &up->iso_euler_par, gkyl_wave_geom_get(up->geom, idx_r), fluid_l, fluid_r, flux
+  return up->flux_iso_euler[dir](
+    &up->iso_euler_par, up->dx, fluid_conf_flux_surf_jacob(up, loc_l),
+    fluid_conf_flux_surf_jacob(up, loc_r), gkyl_wave_geom_get(up->geom, idx_r), fluid_l, fluid_r,
+    flux
   );
 }
 
 // Riemann flux of an interface (SR Euler): the wave geometry of a cell is that of its lower faces.
-GKYL_CU_D static void
+GKYL_CU_D static double
 fluid_face_flux_sr_euler(
-  const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, const int *idx_l, const int *idx_r,
+  const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, const int *idx_r, long loc_l, long loc_r,
   const double *fluid_l, const double *fluid_r, double *GKYL_RESTRICT flux
 )
 {
-  up->flux_sr_euler[dir](
-    &up->sr_euler_par, gkyl_wave_geom_get(up->geom, idx_r), fluid_l, fluid_r, flux
+  return up->flux_sr_euler[dir](
+    &up->sr_euler_par, up->dx, fluid_conf_flux_surf_jacob(up, loc_l),
+    fluid_conf_flux_surf_jacob(up, loc_r), gkyl_wave_geom_get(up->geom, idx_r), fluid_l, fluid_r,
+    flux
   );
 }
 
 // Riemann flux of an interface (ultra-relativistic SR Euler): the wave geometry of a cell is that
 // of its lower faces.
-GKYL_CU_D static void
+GKYL_CU_D static double
 fluid_face_flux_sr_ultra_rel_euler(
-  const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, const int *idx_l, const int *idx_r,
+  const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, const int *idx_r, long loc_l, long loc_r,
   const double *fluid_l, const double *fluid_r, double *GKYL_RESTRICT flux
 )
 {
-  up->flux_sr_ultra_rel_euler[dir](
-    &up->sr_ultra_rel_euler_par, gkyl_wave_geom_get(up->geom, idx_r), fluid_l, fluid_r, flux
+  return up->flux_sr_ultra_rel_euler[dir](
+    &up->sr_ultra_rel_euler_par, up->dx, fluid_conf_flux_surf_jacob(up, loc_l),
+    fluid_conf_flux_surf_jacob(up, loc_r), gkyl_wave_geom_get(up->geom, idx_r), fluid_l, fluid_r,
+    flux
   );
 }
 
-// Frames of the surface nodes of the face of a cell and its lower neighbor in direction dir: the
-// frames of a cell are those of its lower faces, direction by direction.
+// Frames of the surface nodes of the face of the cell at the linear index loc_r and its lower
+// neighbor in direction dir: the frames of a cell are those of its lower faces, direction by
+// direction.
 GKYL_CU_D static inline const struct gkyl_gr_face_frame *
-fluid_face_frames(const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, const int *idx_r)
+fluid_face_frames(const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, long loc_r)
 {
-  long loc_r = gkyl_range_idx(&up->conf_range, idx_r);
   const struct gkyl_gr_face_frame *frame =
     (const struct gkyl_gr_face_frame *)gkyl_array_cfetch(up->face_frame, loc_r);
   return &frame[dir * up->num_face_nodes];
 }
 
 // Riemann flux of an interface in the frames of its surface nodes (GR Euler).
-GKYL_CU_D static void
+GKYL_CU_D static double
 fluid_face_flux_gr_euler(
-  const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, const int *idx_l, const int *idx_r,
+  const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, const int *idx_r, long loc_l, long loc_r,
   const double *fluid_l, const double *fluid_r, double *GKYL_RESTRICT flux
 )
 {
-  up->flux_gr_euler[dir](
-    &up->gr_euler_par, fluid_face_frames(up, dir, idx_r), fluid_l, fluid_r, flux
+  return up->flux_gr_euler[dir](
+    &up->gr_euler_par, up->dx, fluid_conf_flux_surf_jacob(up, loc_l),
+    fluid_conf_flux_surf_jacob(up, loc_r), fluid_face_frames(up, dir, loc_r), fluid_l, fluid_r, flux
   );
 }
 
 // Riemann flux of an interface in the frames of its surface nodes (ultra-relativistic GR Euler).
-GKYL_CU_D static void
+GKYL_CU_D static double
 fluid_face_flux_gr_ultra_rel_euler(
-  const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, const int *idx_l, const int *idx_r,
+  const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, const int *idx_r, long loc_l, long loc_r,
   const double *fluid_l, const double *fluid_r, double *GKYL_RESTRICT flux
 )
 {
-  up->flux_gr_ultra_rel_euler[dir](
-    &up->gr_ultra_rel_euler_par, fluid_face_frames(up, dir, idx_r), fluid_l, fluid_r, flux
+  return up->flux_gr_ultra_rel_euler[dir](
+    &up->gr_ultra_rel_euler_par, up->dx, fluid_conf_flux_surf_jacob(up, loc_l),
+    fluid_conf_flux_surf_jacob(up, loc_r), fluid_face_frames(up, dir, loc_r), fluid_l, fluid_r, flux
   );
 }
 
 // Absorbing-wall flux of a face (Euler, isothermal Euler): a function of the boundary cell alone.
-GKYL_CU_D static void
+GKYL_CU_D static double
 fluid_wall_face_flux_absorb(
   const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, int edge, const int *idx_face,
-  const double *fluid_skin, double *GKYL_RESTRICT flux
+  long loc_skin, const double *fluid_skin, double *GKYL_RESTRICT flux
 )
 {
-  up->flux_wall[dir](up->wall_param, gkyl_wave_geom_get(up->geom, idx_face), edge, fluid_skin, flux);
+  return up->flux_wall[dir](
+    up->wall_param, up->dx, fluid_conf_flux_surf_jacob(up, loc_skin),
+    gkyl_wave_geom_get(up->geom, idx_face), edge, fluid_skin, flux
+  );
 }
 
 // Upwind flux of an interface with the advection velocity of its two cells (advection).
-GKYL_CU_D static void
+GKYL_CU_D static double
 fluid_face_flux_advection(
-  const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, const int *idx_l, const int *idx_r,
+  const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, const int *idx_r, long loc_l, long loc_r,
   const double *fluid_l, const double *fluid_r, double *GKYL_RESTRICT flux
 )
 {
-  long loc_l = gkyl_range_idx(&up->conf_range, idx_l);
-  long loc_r = gkyl_range_idx(&up->conf_range, idx_r);
-  up->flux_advection[dir](
-    (const double *)gkyl_array_cfetch(up->u_i, loc_l),
+  return up->flux_advection[dir](
+    up->dx, (const double *)gkyl_array_cfetch(up->u_i, loc_l),
     (const double *)gkyl_array_cfetch(up->u_i, loc_r), fluid_l, fluid_r, flux
   );
 }
 
 // Upwind flux of an interface with the characteristics stored on the lower faces of the cell
 // that owns it (canonical Poisson-bracket fluid).
-GKYL_CU_D static void
+GKYL_CU_D static double
 fluid_face_flux_can_pb(
-  const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, const int *idx_l, const int *idx_r,
+  const struct gkyl_dg_fluid_conf_flux_surf *up, int dir, const int *idx_r, long loc_l, long loc_r,
   const double *fluid_l, const double *fluid_r, double *GKYL_RESTRICT flux
 )
 {
-  long loc_r = gkyl_range_idx(&up->conf_range, idx_r);
-  up->flux_can_pb[dir](
-    (const double *)gkyl_array_cfetch(up->alpha_surf, loc_r),
+  return up->flux_can_pb[dir](
+    up->dx, (const double *)gkyl_array_cfetch(up->alpha_surf, loc_r),
     (const double *)gkyl_array_cfetch(up->sgn_alpha_surf, loc_r),
     (const int *)gkyl_array_cfetch(up->const_sgn_alpha, loc_r), fluid_l, fluid_r, flux
   );

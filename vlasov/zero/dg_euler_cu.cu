@@ -7,8 +7,6 @@ extern "C" {
 #include <gkyl_dg_euler_priv.h>
 #include <gkyl_util.h>
 #include <gkyl_wv_eqn.h>
-#include <gkyl_wv_euler.h>
-#include <gkyl_wv_iso_euler.h>
 }
 
 #include <cassert>
@@ -44,15 +42,6 @@ gkyl_dg_euler_cu_dev_inew(const struct gkyl_dg_euler_inp *inp)
 
   euler->eqn_type = wv_eqn->type;
   euler->eqn.num_equations = wv_eqn->num_equations;
-  euler->gas_gamma = 0.0;
-  euler->vt = 0.0;
-  if (euler->eqn_type == GKYL_EQN_ISO_EULER) {
-    euler->vt = gkyl_wv_iso_euler_vt(wv_eqn);
-    euler->vol_param = euler->vt;
-  } else {
-    euler->gas_gamma = gkyl_wv_euler_gas_gamma(wv_eqn);
-    euler->vol_param = euler->gas_gamma;
-  }
   euler->cdim = cdim;
   euler->num_surf = cdim == 1 ? 1 : inp->cbasis->num_basis / (poly_order + 1);
 

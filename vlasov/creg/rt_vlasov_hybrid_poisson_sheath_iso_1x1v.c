@@ -11,9 +11,9 @@
 // electron fluid exchange no momentum or energy. The position map clusters the cells at the wall.
 // Run to t = 1000/omega_pe.
 // Figures of merit at t = 1000 (16 x 24 cells, tensor p1 with the hybrid phase basis):
-// midplane-to-wall potential drop e*dphi/Te = 2.267, ion wall flux / (n_mid c_s) = 0.489, ion speed
+// midplane-to-wall potential drop e*dphi/Te = 2.267, ion wall flux / (n_mid c_s) = 0.490, ion speed
 // at the wall / c_s = 1.765, with c_s = sqrt((Te + Ti)/mi) (adiabatic electrons,
-// rt_vlasov_hybrid_poisson_sheath_1x1v.c: 2.140, 0.491, 1.722; kinetic electrons and no LBO,
+// rt_vlasov_hybrid_poisson_sheath_1x1v.c: 2.140, 0.491, 1.723; kinetic electrons and no LBO,
 // rt_vp_sheath_1x1v.c: 1.925, 0.509, 1.629).
 
 #include <math.h>

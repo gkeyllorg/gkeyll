@@ -1,6 +1,7 @@
 // Tests of the DG equation object of the GR Euler equations (the gas with a rest-mass density and
 // the ultra-relativistic gas) and of its interface fluxes: with the identity metric the volume
-// term and the interface fluxes are those of the special relativistic objects; on a Kerr
+// term, the interface fluxes and the CFL rates of the faces are those of the special relativistic
+// objects; on a Kerr
 // spacetime in Kerr-Schild coordinates the volume term is the quadrature of the flux in the
 // coordinates and of the source of the finite-volume solver, the interface flux of two equal
 // states is their flux in the coordinates, a face that every wave crosses toward lower x takes
@@ -319,8 +320,7 @@ array_diff(const struct gkyl_range *range, const struct gkyl_array *a, const str
   return diff / scale;
 }
 
-// Identity metric: the volume term and its CFL frequency are those of the special relativistic
-// equation object.
+// Identity metric: the volume term is that of the special relativistic equation object.
 static void
 test_flat_vol(int cdim, bool is_ultra_rel)
 {
@@ -338,7 +338,7 @@ test_flat_vol(int cdim, bool is_ultra_rel)
     gkyl_dg_calc_sr_fluid_vars_advance(et.calc_flat, &et.local, fluid, et.prim_flat);
   }
 
-  double worst = 0.0, worst_cfl = 0.0;
+  double worst = 0.0;
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &et.local);
   while (gkyl_range_iter_next(&iter)) {
@@ -346,8 +346,8 @@ test_flat_vol(int cdim, bool is_ultra_rel)
     const double *f = gkyl_array_cfetch(fluid, loc);
     double xc[3], rhs[40] = {0.0}, rhs_flat[40] = {0.0};
     gkyl_rect_grid_cell_center(&et.grid, iter.idx, xc);
-    double cfl = et.eqn->vol_term(et.eqn, xc, et.grid.dx, iter.idx, f, rhs);
-    double cfl_flat = et.eqn_flat->vol_term(et.eqn_flat, xc, et.grid.dx, iter.idx, f, rhs_flat);
+    et.eqn->vol_term(et.eqn, xc, et.grid.dx, iter.idx, f, rhs);
+    et.eqn_flat->vol_term(et.eqn_flat, xc, et.grid.dx, iter.idx, f, rhs_flat);
     double scale = 0.0;
     for (int i = 0; i < ne * nb; ++i) {
       scale = fmax(scale, fabs(rhs_flat[i]));
@@ -355,19 +355,16 @@ test_flat_vol(int cdim, bool is_ultra_rel)
     for (int i = 0; i < ne * nb; ++i) {
       worst = fmax(worst, fabs(rhs[i] - rhs_flat[i]) / scale);
     }
-    worst_cfl = fmax(worst_cfl, fabs(cfl - cfl_flat) / cfl_flat);
   }
   TEST_CHECK(worst < 1.0e-13);
   TEST_MSG("volume term: %g", worst);
-  TEST_CHECK(worst_cfl < 1.0e-13);
-  TEST_MSG("CFL frequency: %g", worst_cfl);
 
   gkyl_array_release(fluid);
   gr_eqn_test_release(&et);
 }
 
-// Identity metric: the fluxes of every face are those of the special relativistic system, for
-// each solver, through the face-flux updater.
+// Identity metric: the fluxes of every face and the CFL rates of the cells are those of the
+// special relativistic system, for each solver, through the face-flux updater.
 static void
 test_flat_flux(int cdim, bool is_ultra_rel)
 {
@@ -380,28 +377,54 @@ test_flat_flux(int cdim, bool is_ultra_rel)
 
     struct gkyl_dg_fluid_conf_flux_surf *flux_gr =
       gkyl_dg_fluid_conf_flux_surf_inew(&(struct gkyl_dg_fluid_conf_flux_surf_inp){
+        .conf_grid = &et.grid,
         .conf_basis = &et.basis,
-        .conf_range = &et.local_ext,
         .wv_eqn = et.wv,
+        .jacob_pos = et.pos_map->jacob_pos,
         .records = et.records,
       });
     struct gkyl_dg_fluid_conf_flux_surf *flux_flat =
       gkyl_dg_fluid_conf_flux_surf_inew(&(struct gkyl_dg_fluid_conf_flux_surf_inp){
+        .conf_grid = &et.grid,
         .conf_basis = &et.basis,
-        .conf_range = &et.local_ext,
         .wv_eqn = et.wv_flat,
         .geom = et.geom,
+        .jacob_pos = et.pos_map->jacob_pos,
       });
+    struct gkyl_array *rate_surf = gkyl_array_new(GKYL_DOUBLE, cdim, et.local_ext.volume);
+    struct gkyl_array *cflrate = gkyl_array_new(GKYL_DOUBLE, 1, et.local_ext.volume);
+    struct gkyl_array *cflrate_flat = gkyl_array_new(GKYL_DOUBLE, 1, et.local_ext.volume);
     gkyl_array_clear(et.conf_flux_surf, 0.0);
     gkyl_array_clear(et.conf_flux_surf_flat, 0.0);
-    gkyl_dg_fluid_conf_flux_surf_advance(flux_gr, &et.local, fluid, et.conf_flux_surf);
-    gkyl_dg_fluid_conf_flux_surf_advance(flux_flat, &et.local, fluid, et.conf_flux_surf_flat);
+    gkyl_array_clear(cflrate, 0.0);
+    gkyl_array_clear(cflrate_flat, 0.0);
+    gkyl_dg_fluid_conf_flux_surf_advance(
+      flux_gr, &et.local, fluid, rate_surf, cflrate, et.conf_flux_surf
+    );
+    gkyl_dg_fluid_conf_flux_surf_advance(
+      flux_flat, &et.local, fluid, rate_surf, cflrate_flat, et.conf_flux_surf_flat
+    );
     double worst = array_diff(&et.local_ext, et.conf_flux_surf, et.conf_flux_surf_flat);
     TEST_CHECK(worst < 1.0e-14);
     TEST_MSG("solver %d: %g", rp, worst);
+    double worst_rate = 0.0;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &et.local);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&et.local_ext, iter.idx);
+      const double *rate = gkyl_array_cfetch(cflrate, loc);
+      const double *rate_flat = gkyl_array_cfetch(cflrate_flat, loc);
+      TEST_CHECK(rate_flat[0] > 0.0);
+      worst_rate = fmax(worst_rate, fabs(rate[0] - rate_flat[0]) / rate_flat[0]);
+    }
+    TEST_CHECK(worst_rate < 1.0e-14);
+    TEST_MSG("CFL rate, solver %d: %g", rp, worst_rate);
 
     gkyl_dg_fluid_conf_flux_surf_release(flux_gr);
     gkyl_dg_fluid_conf_flux_surf_release(flux_flat);
+    gkyl_array_release(rate_surf);
+    gkyl_array_release(cflrate);
+    gkyl_array_release(cflrate_flat);
     gkyl_array_release(fluid);
     gr_eqn_test_release(&et);
   }
@@ -531,9 +554,10 @@ test_curved_flux(int cdim, bool is_ultra_rel)
     struct dg_gr_euler *gr_euler = container_of(et.eqn, struct dg_gr_euler, eqn);
     struct gkyl_dg_fluid_conf_flux_surf *flux_gr =
       gkyl_dg_fluid_conf_flux_surf_inew(&(struct gkyl_dg_fluid_conf_flux_surf_inp){
+        .conf_grid = &et.grid,
         .conf_basis = &et.basis,
-        .conf_range = &et.local_ext,
         .wv_eqn = et.wv,
+        .jacob_pos = et.pos_map->jacob_pos,
         .records = et.records,
       });
     uint64_t st = 17;
@@ -542,6 +566,7 @@ test_curved_flux(int cdim, bool is_ultra_rel)
       for (int dir = 0; dir < cdim; ++dir) {
         int idxl[3] = {2, 2, 1}, idxc[3] = {2, 2, 1};
         idxl[dir] -= 1;
+        long locl = gkyl_range_idx(&et.local_ext, idxl), locc = gkyl_range_idx(&et.local_ext, idxc);
 
         // The same uniform state in the two cells.
         double fu[40] = {0.0}, flux[40], q[5], zc[3] = {0.0, 0.0, 0.0};
@@ -551,7 +576,7 @@ test_curved_flux(int cdim, bool is_ultra_rel)
         for (int m = 0; m < ne; ++m) {
           fu[m * nb] = q[m] * sqrt((double)nb);
         }
-        flux_gr->face_flux(flux_gr, dir, idxl, idxc, fu, fu, flux);
+        flux_gr->face_flux(flux_gr, dir, idxc, locl, locc, fu, fu, flux);
         for (int n = 0; n < nsurf; ++n) {
           // Surface node n of the lower face of the cell (the last direction fastest) and the
           // surface expansion of the flux there.
@@ -590,7 +615,7 @@ test_curved_flux(int cdim, bool is_ultra_rel)
         random_cell(&et, idxc, 0.05, &st, fc);
         gkyl_rect_grid_cell_center(&et.grid, idxl, xl);
         gkyl_rect_grid_cell_center(&et.grid, idxc, xcc);
-        flux_gr->face_flux(flux_gr, dir, idxl, idxc, fl, fc, flux);
+        flux_gr->face_flux(flux_gr, dir, idxc, locl, locc, fl, fc, flux);
         gr_euler->surf[dir](xl, et.grid.dx, jacob_pos, zero, flux, out_l);
         gr_euler->surf[dir](xcc, et.grid.dx, jacob_pos, flux, zero, out_c);
         for (int m = 0; m < ne; ++m) {
@@ -648,6 +673,7 @@ test_horizon_flux(bool is_ultra_rel)
       par_euler.eos = container_of(et.wv, struct wv_gr_euler, sr.eqn)->sr.eos;
     }
     const double ex[3] = {1.0, 0.0, 0.0}, ey[3] = {0.0, 1.0, 0.0}, ez[3] = {0.0, 0.0, 1.0};
+    const double dx[1] = {1.0}, jacob_pos[2] = {1.0, 1.0};
     uint64_t st = 19;
     double worst = 0.0, lax_diff = 0.0;
     for (int trial = 0; trial < 50; ++trial) {
@@ -663,9 +689,13 @@ test_horizon_flux(bool is_ultra_rel)
         fr[2 * m] = qr[m] * sqrt(2.0);
       }
       if (is_ultra_rel) {
-        gr_ultra_rel_euler_flux_surf_x_kernels[0].kernels[1](&par_ultra_rel, &frame, fl, fr, flux);
+        gr_ultra_rel_euler_flux_surf_x_kernels[0].kernels[1](
+          &par_ultra_rel, dx, jacob_pos, jacob_pos, &frame, fl, fr, flux
+        );
       } else {
-        gr_euler_flux_surf_x_kernels[0].kernels[1](&par_euler, &frame, fl, fr, flux);
+        gr_euler_flux_surf_x_kernels[0].kernels[1](
+          &par_euler, dx, jacob_pos, jacob_pos, &frame, fl, fr, flux
+        );
       }
       coord_flux(&et, &mp, 0, qr, ref);
       for (int m = 0; m < et.num_eq; ++m) {

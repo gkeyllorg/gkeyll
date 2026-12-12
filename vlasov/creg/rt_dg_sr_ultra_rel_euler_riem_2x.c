@@ -6,11 +6,11 @@
 // y > 0; (3, 0.99, 0) for x < 0 < y; (3, 0, 0) for x, y < 0; (3, 0, 0.99) for y < 0 < x. e is the
 // rest-frame energy density.
 // In the final frame (cell averages) e ranges from 8.24e-3 (below the smallest initial value,
-// 8.29e-3) to 550 and the largest Lorentz factor is 8.16; on the diagonal at x = y = -0.2 the
-// Lorentz factor is 6.38 (e = 0.209), against 3.61 with the characteristic slope limiter
+// 8.29e-3) to 549 and the largest Lorentz factor is 8.16; on the diagonal at x = y = -0.2 the
+// Lorentz factor is 6.33 (e = 0.218), against 3.61 with the characteristic slope limiter
 // (rt_dg_sr_ultra_rel_euler_riem_limited_2x) and 4.36 with the Lax flux
 // (rt_dg_sr_ultra_rel_euler_riem_lax_2x). The mean difference of the cell averages of E from the
-// limited run is 0.60% of the mean E, and from the Lax run 0.89%. The solution is symmetric about
+// limited run is 0.58% of the mean E, and from the Lax run 0.88%. The solution is symmetric about
 // the diagonal; the cell averages of the final frame depart from that by less than 5e-11 in L1 of
 // E, relative to the L1 norm of E.
 // Reference: L. Del Zanna & N. Bucciantini (2002), Astron. Astrophys. 390, 1177.

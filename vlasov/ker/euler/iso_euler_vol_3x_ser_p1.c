@@ -1,12 +1,11 @@
 #include <gkyl_iso_euler_kernels.h> 
-GKYL_CU_DH double iso_euler_vol_3x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, double vt, 
+GKYL_CU_DH void iso_euler_vol_3x_ser_p1(const double *w, const double *dxv, const double *jacob_pos,
     const double *u, const double *p, const double *fluid, double* GKYL_RESTRICT out) 
 { 
   // w[NDIM]:   Cell-center coordinates.
   // dxv[NDIM]: Cell spacing (computational).
   // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal
   //            entries): the physical size of the cell in direction d is J_d dxv[d].
-  // vt:        Thermal velocity.
   // u:         Input flow velocity [ux, uy, uz].
   // p:         Input pressure (vt^2 rho).
   // fluid:     [rho, rho ux, rho uy, rho uz], Fluid input state vector.
@@ -29,11 +28,6 @@ GKYL_CU_DH double iso_euler_vol_3x_ser_p1(const double *w, const double *dxv, co
   double *outrhoux = &out[8]; 
   double *outrhouy = &out[16]; 
   double *outrhouz = &out[24]; 
-
-  double cflFreq_mid = 0.0; 
-  cflFreq_mid += 0.5*3.0*dx10*(fabs(0.3535533905932737*ux[0]) + vt); 
-  cflFreq_mid += 0.5*3.0*dx11*(fabs(0.3535533905932737*uy[0]) + vt); 
-  cflFreq_mid += 0.5*3.0*dx12*(fabs(0.3535533905932737*uz[0]) + vt); 
 
   outrho[1] += 1.7320508075688772*rhoux[0]*dx10; 
   outrho[2] += 1.7320508075688772*rhouy[0]*dx11; 
@@ -67,5 +61,4 @@ GKYL_CU_DH double iso_euler_vol_3x_ser_p1(const double *w, const double *dxv, co
   outrhouz[6] += 0.6123724356957944*rhouz[5]*uz[7]*dx12+0.6123724356957944*uz[5]*rhouz[7]*dx12+0.6123724356957944*rhouz[3]*uz[6]*dx12+0.6123724356957944*uz[3]*rhouz[6]*dx12+0.6123724356957944*rhouz[1]*uz[4]*dx12+0.6123724356957944*uz[1]*rhouz[4]*dx12+0.6123724356957944*rhouz[0]*uz[2]*dx12+0.6123724356957944*uz[0]*rhouz[2]*dx12+1.7320508075688772*p[2]*dx12+0.6123724356957944*rhouz[4]*uy[7]*dx11+0.6123724356957944*uy[4]*rhouz[7]*dx11+0.6123724356957944*rhouz[2]*uy[6]*dx11+0.6123724356957944*uy[2]*rhouz[6]*dx11+0.6123724356957944*rhouz[1]*uy[5]*dx11+0.6123724356957944*uy[1]*rhouz[5]*dx11+0.6123724356957944*rhouz[0]*uy[3]*dx11+0.6123724356957944*uy[0]*rhouz[3]*dx11; 
   outrhouz[7] += 0.6123724356957944*rhouz[3]*uz[7]*dx12+0.6123724356957944*uz[3]*rhouz[7]*dx12+0.6123724356957944*rhouz[5]*uz[6]*dx12+0.6123724356957944*uz[5]*rhouz[6]*dx12+0.6123724356957944*rhouz[0]*uz[4]*dx12+0.6123724356957944*uz[0]*rhouz[4]*dx12+1.7320508075688772*p[4]*dx12+0.6123724356957944*rhouz[1]*uz[2]*dx12+0.6123724356957944*uz[1]*rhouz[2]*dx12+0.6123724356957944*rhouz[2]*uy[7]*dx11+0.6123724356957944*uy[2]*rhouz[7]*dx11+0.6123724356957944*rhouz[4]*uy[6]*dx11+0.6123724356957944*uy[4]*rhouz[6]*dx11+0.6123724356957944*rhouz[0]*uy[5]*dx11+0.6123724356957944*uy[0]*rhouz[5]*dx11+0.6123724356957944*rhouz[1]*uy[3]*dx11+0.6123724356957944*uy[1]*rhouz[3]*dx11+0.6123724356957944*rhouz[1]*ux[7]*dx10+0.6123724356957944*ux[1]*rhouz[7]*dx10+0.6123724356957944*rhouz[0]*ux[6]*dx10+0.6123724356957944*ux[0]*rhouz[6]*dx10+0.6123724356957944*rhouz[4]*ux[5]*dx10+0.6123724356957944*ux[4]*rhouz[5]*dx10+0.6123724356957944*rhouz[2]*ux[3]*dx10+0.6123724356957944*ux[2]*rhouz[3]*dx10; 
 
-  return cflFreq_mid; 
 } 

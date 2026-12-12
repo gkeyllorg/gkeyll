@@ -7,7 +7,7 @@
 // Exact (the jump conditions of the shock and the simple wave of the system, matched in e and v_x
 // at the contact): a shock at -0.3909, the contact at v_x* = 0.03213 with e* = 3.5774 and v_y =
 // 0.2823 (left of it) and 0.7357 (right), and a rarefaction from 0.4575 to 0.8. The cell averages
-// of the final frame differ from the exact ones by 1.99% (E), 1.95% (S_x) and 2.44% (S_y) in L1,
+// of the final frame differ from the exact ones by 1.99% (E), 1.94% (S_x) and 2.44% (S_y) in L1,
 // relative to the L1 norm of each, against 0.61%, 0.90% and 0.60% for the finite-volume twin on the
 // same 400 cells. The plateaus on the two sides of the contact are not flat: the cell averages of E
 // scatter about the exact ones by 5.6% rms of the exact E on -0.33 < x < -0.05 and by 3.3% on 0.10

@@ -14,9 +14,9 @@
 // functions
 
 // Types for various kernels
-typedef double (*euler_vol_t)(
-  const double *w, const double *dxv, const double *jacob_pos, double param, const double *u,
-  const double *p, const double *fluid, double *GKYL_RESTRICT out
+typedef void (*euler_vol_t)(
+  const double *w, const double *dxv, const double *jacob_pos, const double *u, const double *p,
+  const double *fluid, double *GKYL_RESTRICT out
 );
 
 typedef double (*euler_surf_t)(
@@ -29,9 +29,6 @@ struct dg_euler {
   euler_vol_t vol; // pointer to the volume kernel
   euler_surf_t surf[3]; // pointers to surface kernels
   enum gkyl_eqn_type eqn_type; // Equation type
-  double gas_gamma; // adiabatic index (Euler)
-  double vt; // thermal velocity (isothermal Euler)
-  double vol_param; // parameter of the volume kernel: gas_gamma (Euler) or vt (isothermal Euler)
   int cdim; // configuration-space dimensions
   struct gkyl_range conf_range; // configuration space range
   const struct gkyl_array *u; // flow velocity [ux, uy, uz]
@@ -76,7 +73,7 @@ GKYL_CU_D static const euler_surf_t dg_iso_euler_surf_kernels[3][3] = {
 void gkyl_dg_euler_free(const struct gkyl_ref_count *ref);
 
 // Volume term. The kernels take the position-map Jacobian of the cell: its physical size in
-// direction d is J_d dx_d.
+// direction d is J_d dx_d. The CFL rate is that of the faces (gkyl_dg_fluid_conf_flux_surf).
 GKYL_CU_DH static double
 vol(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
@@ -85,11 +82,12 @@ vol(
 {
   struct dg_euler *euler = container_of(eqn, struct dg_euler, eqn);
   long cidx = gkyl_range_idx(&euler->conf_range, idx);
-  return euler->vol(
-    xc, dx, (const double *)gkyl_array_cfetch(euler->jacob_pos, cidx), euler->vol_param,
+  euler->vol(
+    xc, dx, (const double *)gkyl_array_cfetch(euler->jacob_pos, cidx),
     (const double *)gkyl_array_cfetch(euler->u, cidx),
     (const double *)gkyl_array_cfetch(euler->p, cidx), qIn, qRhsOut
   );
+  return 0.0;
 }
 
 // Surface term: the increments of the cell from the stored numerical fluxes of its two faces in

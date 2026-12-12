@@ -1,17 +1,15 @@
 #include <gkyl_sr_ultra_rel_euler_kernels.h> 
-GKYL_CU_DH double sr_ultra_rel_euler_vol_1x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, double gas_gamma, const double *prim, 
+GKYL_CU_DH void sr_ultra_rel_euler_vol_1x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, const double *prim, 
   const double *fluid, double* GKYL_RESTRICT out) 
 { 
   // w[NDIM]:   Cell-center coordinates.
   // dxv[NDIM]: Cell spacing (computational).
   // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal
   //            entries): the physical size of the cell in direction d is J_d dxv[d].
-  // gas_gamma: Adiabatic index.
   // prim:      Primitive variables at the 2 interior Gauss-Legendre nodes (node order of
   //            gkyl_dg_conf_nodal), in blocks [v_x, v_y, v_z, p, 1/W^2].
   // fluid:     [E, S_x, S_y, S_z], Fluid input state vector.
   // out:       Incremented output.
-  // Returns the CFL frequency, sum_d (2p+1) max |lambda_d| / dx_d over the nodes.
 
   const double dx10 = 2.0/(dxv[0]*jacob_pos[0]); 
 
@@ -24,7 +22,6 @@ GKYL_CU_DH double sr_ultra_rel_euler_vol_1x_ser_p1(const double *w, const double
   const double *p = &prim[6], *w2inv = &prim[8]; 
 
   double fluxx[8]; 
-  double amax[1] = {0.0}; 
   for (int q = 0; q < 2; ++q) { 
     // Direction x along the normal: vector components in the order (x, y, z). 
     const double qx[4] = {qn[q], qn[2 + q], qn[4 + q], qn[6 + q]}; 
@@ -40,7 +37,6 @@ GKYL_CU_DH double sr_ultra_rel_euler_vol_1x_ser_p1(const double *w, const double
     fluxx[2 + q] = fx[1]; 
     fluxx[4 + q] = fx[2]; 
     fluxx[6 + q] = fx[3]; 
-    amax[0] = fmax(amax[0], sr_ultra_rel_euler_max_abs_speed_prim(gas_gamma, &primx)); 
   } 
 
   double *outE = &out[0]; 
@@ -55,5 +51,4 @@ GKYL_CU_DH double sr_ultra_rel_euler_vol_1x_ser_p1(const double *w, const double
   double *outSz = &out[6]; 
   outSz[1] += 1.224744871391589*fluxx[7]*dx10+1.224744871391589*fluxx[6]*dx10; 
 
-  return 1.5*(dx10*amax[0]); 
 } 

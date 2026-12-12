@@ -6,7 +6,7 @@
 // Propagation Method for Three-Dimensional Hyperbolic Conservation Laws", Journal of Computational
 // Physics 165 (1): 126-166, as set up in entry JE23 of A. Hakim's simulation journal.
 //
-// Figures of merit (serendipity p1, 37 x 37 x 25 cells, 492 steps): the density spans [0.358,
+// Figures of merit (serendipity p1, 37 x 37 x 25 cells, 576 steps): the density spans [0.358,
 // 1.574] and the largest pressure is 1.901. The cell averages are symmetric under the exchange of x
 // and y to round-off (below 2e-14). The copy boundaries at x = 0 and y = 0 pass through the centre
 // of the sphere and do not conserve mass: it grows by 6.1%. On the same cells, with one value per

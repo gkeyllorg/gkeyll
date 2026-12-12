@@ -3,8 +3,8 @@
 // after Section 4 of M. Sementilli, R. Zangeneh and J. Chen, Fluids 9 (2024) 52, on a periodic unit
 // box; a deterministic multi-mode velocity perturbation of amplitude 0.01 seeds the shear layers
 // and the run follows the instability into its nonlinear roll-up. Figures of merit (serendipity p1,
-// 64 x 64 cells): the y-directed kinetic energy density grows from 5.4e-4 to 0.084 at the end;
-// kinetic energy 0.1886 -> 0.1665 is converted into internal energy 6.2500 -> 6.2720 while mass,
+// 64 x 64 cells): the y-directed kinetic energy density grows from 5.4e-4 to 0.095 at the end;
+// kinetic energy 0.1886 -> 0.1673 is converted into internal energy 6.2500 -> 6.2713 while mass,
 // x-momentum and total energy are conserved to round-off (below 2e-12).
 
 #include <math.h>

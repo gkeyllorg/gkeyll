@@ -11,13 +11,13 @@
 // 0.043 omega_pe at the reference density and the source temperatures; one backward-Euler step in
 // each SSP-RK3 stage). The position map clusters the cells at the wall. The static guide field
 // along x sets b of the ions. Run to t = 1000/omega_pe.
-// Figures of merit at t = 1000 (16 x 16 cells): midplane-to-wall potential drop e*dphi/Te = 2.097,
+// Figures of merit at t = 1000 (16 x 16 cells): midplane-to-wall potential drop e*dphi/Te = 2.098,
 // ion wall flux / (n_mid c_s) = 0.500, ion speed at the wall / c_s = 1.757, with c_s =
 // sqrt((Te + Ti)/mi) (rt_pkpm_sheath_1x.c with PKPM electrons and the Maxwell field: 1.935, 0.508,
 // 1.679). The ion temperature at x = 0 is 0.918 Ti0 (rt_pkpm_sheath_1x.c: 0.918).
 // The Vlasov test with kinetic ions, rt_vlasov_hybrid_poisson_sheath_1x1v.c, has one velocity
 // dimension and the self-collisions of the ions only (a kinetic species cannot collide with a fluid
-// species), so its figures are not the values to reproduce here: it gives 2.140, 0.491, 1.722 and
+// species), so its figures are not the values to reproduce here: it gives 2.140, 0.491, 1.723 and
 // 0.771 Ti0.
 
 #include <math.h>

@@ -6,7 +6,6 @@
 #include <gkyl_dg_sr_ultra_rel_euler.h>
 #include <gkyl_dg_sr_ultra_rel_euler_priv.h>
 #include <gkyl_util.h>
-#include <gkyl_wv_sr_ultra_rel_euler.h>
 
 void
 gkyl_dg_sr_ultra_rel_euler_free(const struct gkyl_ref_count *ref)
@@ -39,7 +38,6 @@ dg_sr_ultra_rel_euler_setup(
   int cdim = inp->cbasis->ndim;
 
   sr_ultra_rel_euler->eqn.num_equations = inp->wv_eqn->num_equations;
-  sr_ultra_rel_euler->gas_gamma = gkyl_wv_sr_ultra_rel_euler_gas_gamma(inp->wv_eqn);
   sr_ultra_rel_euler->conf_range = *inp->conf_range;
   sr_ultra_rel_euler->prim = gkyl_array_acquire(inp->prim);
   sr_ultra_rel_euler->conf_flux_surf = gkyl_array_acquire(inp->conf_flux_surf);

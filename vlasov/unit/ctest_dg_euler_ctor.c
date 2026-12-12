@@ -100,7 +100,6 @@ test_euler_1x_p1()
   struct dg_euler *euler = container_of(eqn, struct dg_euler, eqn);
   TEST_CHECK(euler->conf_range.volume == 16);
   TEST_CHECK(euler->conf_range.ndim == 1);
-  TEST_CHECK(gkyl_compare(euler->gas_gamma, gas_gamma, 1e-15));
   TEST_CHECK(euler->surf[0] != 0);
 
   // the arrays of the input and the kernels of the volume and surface terms
@@ -139,7 +138,6 @@ test_euler_2x_p1()
   struct dg_euler *euler = container_of(eqn, struct dg_euler, eqn);
   TEST_CHECK(euler->conf_range.volume == 32);
   TEST_CHECK(euler->conf_range.ndim == 2);
-  TEST_CHECK(gkyl_compare(euler->gas_gamma, gas_gamma, 1e-15));
   TEST_CHECK(euler->surf[0] != 0);
   TEST_CHECK(euler->surf[1] != 0);
 
@@ -204,7 +202,6 @@ test_iso_euler(int cdim)
 
   struct dg_euler *euler = container_of(eqn, struct dg_euler, eqn);
   TEST_CHECK(euler->eqn_type == GKYL_EQN_ISO_EULER);
-  TEST_CHECK(gkyl_compare(euler->vt, vt, 1e-15));
   for (int d = 0; d < cdim; ++d) {
     TEST_CHECK(euler->surf[d] != 0);
   }

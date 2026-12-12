@@ -1,5 +1,5 @@
 #include <gkyl_sr_euler_kernels.h> 
-GKYL_CU_DH double sr_euler_vol_3x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, const double *prim, 
+GKYL_CU_DH void sr_euler_vol_3x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, const double *prim, 
   const double *fluid, double* GKYL_RESTRICT out) 
 { 
   // w[NDIM]:   Cell-center coordinates.
@@ -10,7 +10,6 @@ GKYL_CU_DH double sr_euler_vol_3x_ser_p1(const double *w, const double *dxv, con
   //            gkyl_dg_conf_nodal), in blocks [v_x, v_y, v_z, p, cs^2].
   // fluid:     [D, S_x, S_y, S_z, tau], Fluid input state vector.
   // out:       Incremented output.
-  // Returns the CFL frequency, sum_d (2p+1) max |lambda_d| / dx_d over the nodes.
 
   const double dx10 = 2.0/(dxv[0]*jacob_pos[0]); 
   const double dx11 = 2.0/(dxv[1]*jacob_pos[2]); 
@@ -23,35 +22,30 @@ GKYL_CU_DH double sr_euler_vol_3x_ser_p1(const double *w, const double *dxv, con
   dg_conf_nodal_conf_to_nodal_3x_ser_p1(&fluid[24], &qn[24]); 
   dg_conf_nodal_conf_to_nodal_3x_ser_p1(&fluid[32], &qn[32]); 
   const double *vel[3] = {&prim[0], &prim[8], &prim[16]}; 
-  const double *p = &prim[24], *cs2 = &prim[32]; 
+  const double *p = &prim[24]; 
 
   double fluxx[40]; 
   double fluxy[40]; 
   double fluxz[40]; 
-  double amax[3] = {0.0}; 
   for (int q = 0; q < 8; ++q) { 
-    const double v2 = vel[0][q]*vel[0][q] + vel[1][q]*vel[1][q] + vel[2][q]*vel[2][q]; 
     const double vx = vel[0][q]; 
     fluxx[q] = qn[q]*vx; 
     fluxx[8 + q] = qn[8 + q]*vx + p[q]; 
     fluxx[16 + q] = qn[16 + q]*vx; 
     fluxx[24 + q] = qn[24 + q]*vx; 
     fluxx[32 + q] = (qn[32 + q] + p[q])*vx; 
-    amax[0] = fmax(amax[0], sr_euler_max_speed_dir(vx, v2, cs2[q])); 
     const double vy = vel[1][q]; 
     fluxy[q] = qn[q]*vy; 
     fluxy[8 + q] = qn[8 + q]*vy; 
     fluxy[16 + q] = qn[16 + q]*vy + p[q]; 
     fluxy[24 + q] = qn[24 + q]*vy; 
     fluxy[32 + q] = (qn[32 + q] + p[q])*vy; 
-    amax[1] = fmax(amax[1], sr_euler_max_speed_dir(vy, v2, cs2[q])); 
     const double vz = vel[2][q]; 
     fluxz[q] = qn[q]*vz; 
     fluxz[8 + q] = qn[8 + q]*vz; 
     fluxz[16 + q] = qn[16 + q]*vz; 
     fluxz[24 + q] = qn[24 + q]*vz + p[q]; 
     fluxz[32 + q] = (qn[32 + q] + p[q])*vz; 
-    amax[2] = fmax(amax[2], sr_euler_max_speed_dir(vz, v2, cs2[q])); 
   } 
 
   double *outD = &out[0]; 
@@ -99,5 +93,4 @@ GKYL_CU_DH double sr_euler_vol_3x_ser_p1(const double *w, const double *dxv, con
   outtau[6] += 0.6123724356957944*fluxz[39]*dx12+0.6123724356957944*fluxz[38]*dx12-0.6123724356957944*fluxz[37]*dx12-0.6123724356957944*fluxz[36]*dx12+0.6123724356957944*fluxz[35]*dx12+0.6123724356957944*fluxz[34]*dx12-0.6123724356957944*fluxz[33]*dx12-0.6123724356957944*fluxz[32]*dx12+0.6123724356957944*fluxy[39]*dx11-0.6123724356957944*fluxy[38]*dx11+0.6123724356957944*fluxy[37]*dx11-0.6123724356957944*fluxy[36]*dx11+0.6123724356957944*fluxy[35]*dx11-0.6123724356957944*fluxy[34]*dx11+0.6123724356957944*fluxy[33]*dx11-0.6123724356957944*fluxy[32]*dx11; 
   outtau[7] += 0.6123724356957944*fluxz[39]*dx12+0.6123724356957944*fluxz[38]*dx12-0.6123724356957944*fluxz[37]*dx12-0.6123724356957944*fluxz[36]*dx12-0.6123724356957944*fluxz[35]*dx12-0.6123724356957944*fluxz[34]*dx12+0.6123724356957944*fluxz[33]*dx12+0.6123724356957944*fluxz[32]*dx12+0.6123724356957944*fluxy[39]*dx11-0.6123724356957944*fluxy[38]*dx11+0.6123724356957944*fluxy[37]*dx11-0.6123724356957944*fluxy[36]*dx11-0.6123724356957944*fluxy[35]*dx11+0.6123724356957944*fluxy[34]*dx11-0.6123724356957944*fluxy[33]*dx11+0.6123724356957944*fluxy[32]*dx11+0.6123724356957944*fluxx[39]*dx10-0.6123724356957944*fluxx[38]*dx10-0.6123724356957944*fluxx[37]*dx10+0.6123724356957944*fluxx[36]*dx10+0.6123724356957944*fluxx[35]*dx10-0.6123724356957944*fluxx[34]*dx10-0.6123724356957944*fluxx[33]*dx10+0.6123724356957944*fluxx[32]*dx10; 
 
-  return 1.5*(dx10*amax[0] + dx11*amax[1] + dx12*amax[2]); 
 } 

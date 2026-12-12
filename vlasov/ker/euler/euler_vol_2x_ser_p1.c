@@ -1,14 +1,13 @@
 #include <gkyl_euler_kernels.h> 
-GKYL_CU_DH double euler_vol_2x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, double gas_gamma, 
+GKYL_CU_DH void euler_vol_2x_ser_p1(const double *w, const double *dxv, const double *jacob_pos,
     const double *u, const double *p, const double *fluid, double* GKYL_RESTRICT out) 
 { 
   // w[NDIM]:   Cell-center coordinates.
   // dxv[NDIM]: Cell spacing (computational).
   // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal
   //            entries): the physical size of the cell in direction d is J_d dxv[d].
-  // gas_gamma: Adiabatic index.
   // u:         Input flow velocity [ux, uy, uz].
-  // p:         Input pressure .
+  // p:         Input pressure.
   // fluid:     [rho, rho ux, rho uy, rho uz, E], Fluid input state vector.
   // out:       Incremented output.
 
@@ -31,10 +30,6 @@ GKYL_CU_DH double euler_vol_2x_ser_p1(const double *w, const double *dxv, const 
   double *outrhouz = &out[12]; 
   double *outenergy = &out[16]; 
 
-  double cflFreq_mid = 0.0; 
-  cflFreq_mid += 0.5*3.0*dx10*(fabs(0.5*ux[0]) + sqrt(gas_gamma*0.5*p[0]/(0.5*rho[0]))); 
-  cflFreq_mid += 0.5*3.0*dx11*(fabs(0.5*uy[0]) + sqrt(gas_gamma*0.5*p[0]/(0.5*rho[0]))); 
-
   outrho[1] += 1.7320508075688772*rhoux[0]*dx10; 
   outrho[2] += 1.7320508075688772*rhouy[0]*dx11; 
   outrho[3] += 1.7320508075688772*rhouy[1]*dx11+1.7320508075688772*rhoux[2]*dx10; 
@@ -55,5 +50,4 @@ GKYL_CU_DH double euler_vol_2x_ser_p1(const double *w, const double *dxv, const 
   outenergy[2] += 0.8660254037844386*p[3]*uy[3]*dx11+0.8660254037844386*energy[3]*uy[3]*dx11+0.8660254037844386*p[2]*uy[2]*dx11+0.8660254037844386*energy[2]*uy[2]*dx11+0.8660254037844386*p[1]*uy[1]*dx11+0.8660254037844386*energy[1]*uy[1]*dx11+0.8660254037844386*p[0]*uy[0]*dx11+0.8660254037844386*energy[0]*uy[0]*dx11; 
   outenergy[3] += 0.8660254037844386*p[2]*uy[3]*dx11+0.8660254037844386*energy[2]*uy[3]*dx11+0.8660254037844386*uy[2]*p[3]*dx11+0.8660254037844386*uy[2]*energy[3]*dx11+0.8660254037844386*p[0]*uy[1]*dx11+0.8660254037844386*energy[0]*uy[1]*dx11+0.8660254037844386*uy[0]*p[1]*dx11+0.8660254037844386*uy[0]*energy[1]*dx11+0.8660254037844386*p[1]*ux[3]*dx10+0.8660254037844386*energy[1]*ux[3]*dx10+0.8660254037844386*ux[1]*p[3]*dx10+0.8660254037844386*ux[1]*energy[3]*dx10+0.8660254037844386*p[0]*ux[2]*dx10+0.8660254037844386*energy[0]*ux[2]*dx10+0.8660254037844386*ux[0]*p[2]*dx10+0.8660254037844386*ux[0]*energy[2]*dx10; 
 
-  return cflFreq_mid; 
 } 

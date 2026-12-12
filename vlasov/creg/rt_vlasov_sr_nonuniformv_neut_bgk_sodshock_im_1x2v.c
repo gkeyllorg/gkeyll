@@ -18,7 +18,7 @@
 // integrated kinetic energy int (gamma - 1) f (the last integrated-moment column) change by up to
 // 1.3e-9 and 2.1e-9 of their initial values, and the correction converges at every step with no
 // cell dropped. The DG fluid test rt_dg_sr_euler_sodshock_synge_2v_1x (p = 1, 400 cells) gives
-// rho = 0.2517 and v = 0.4489 on the post-shock plateau (exact 0.2517 and 0.4489) and an L1 error
+// rho = 0.2518 and v = 0.4489 on the post-shock plateau (exact 0.2517 and 0.4489) and an L1 error
 // of D of 0.20%.
 
 #include <math.h>

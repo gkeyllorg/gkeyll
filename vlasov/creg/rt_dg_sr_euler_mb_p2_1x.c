@@ -6,7 +6,7 @@
 // with p* = 3.548 and rho = 0.5370 (left of the contact) and 3.543 (right). The final frame (400
 // cells) gives rho = 0.5370 and 3.543, p = 3.548 and v = -0.1951 on the plateaus; the L1 error of D
 // is 0.54% (0.69% in the finite-volume twin, HLLC flux, on the same cells with one value per cell
-// instead of two), and the density dips to 0.401 at the contact.
+// instead of two), and the density dips to 0.400 at the contact.
 // The exact solution is that of the SR Riemann problem for a general equation of state (J. A. Pons,
 // J. M. Marti & E. Muller (2000), J. Fluid Mech. 422, 125).
 // A. Mignone & G. Bodo (2005), "An HLLC Riemann solver for relativistic flows - I. Hydrodynamics",

@@ -4,8 +4,8 @@
 -- ratio is 10^12. Rho is the rest-frame density.
 -- Exact: the contact at v* = 0.9870 and a shock at 0.9964, with p* = 59.16, rho = 0.04605 left of
 -- the contact and 17.03 in the shell behind the shock, 0.0038 wide at t = 0.4 (1.5 cells). The run
--- keeps every cell admissible; the final frame (400 cells) gives rho = 0.04258, p = 57.18 and v =
--- 0.9874 on the left plateau (10 cells), the largest shell density is 10.03, and the density falls
+-- keeps every cell admissible; the final frame (400 cells) gives rho = 0.04260, p = 57.19 and v =
+-- 0.9874 on the left plateau (10 cells), the largest shell density is 10.04, and the density falls
 -- to 0.0095 behind the contact. The L1 error of D is 47%.
 -- The exact solution is that of the SR Riemann problem for a general equation of state (J. A. Pons,
 -- J. M. Marti & E. Muller (2000), J. Fluid Mech. 422, 125).

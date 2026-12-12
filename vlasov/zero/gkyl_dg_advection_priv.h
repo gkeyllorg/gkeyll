@@ -32,6 +32,7 @@ struct dg_advection {
 //
 // Serendipity volume kernels
 // Need to be separated like this for GPU build
+// The CFL rate is that of the faces (gkyl_dg_fluid_conf_flux_surf).
 //
 
 GKYL_CU_DH static double
@@ -42,9 +43,10 @@ kernel_advection_vol_1x_ser_p1(
 {
   struct dg_advection *advection = container_of(eqn, struct dg_advection, eqn);
   long cidx = gkyl_range_idx(&advection->conf_range, idx);
-  return advection_vol_1x_ser_p1(
+  advection_vol_1x_ser_p1(
     xc, dx, (const double *)gkyl_array_cfetch(advection->auxfields.u_i, cidx), qIn, qRhsOut
   );
+  return 0.0;
 }
 
 GKYL_CU_DH static double
@@ -55,9 +57,10 @@ kernel_advection_vol_1x_ser_p2(
 {
   struct dg_advection *advection = container_of(eqn, struct dg_advection, eqn);
   long cidx = gkyl_range_idx(&advection->conf_range, idx);
-  return advection_vol_1x_ser_p2(
+  advection_vol_1x_ser_p2(
     xc, dx, (const double *)gkyl_array_cfetch(advection->auxfields.u_i, cidx), qIn, qRhsOut
   );
+  return 0.0;
 }
 
 GKYL_CU_DH static double
@@ -68,9 +71,10 @@ kernel_advection_vol_2x_ser_p1(
 {
   struct dg_advection *advection = container_of(eqn, struct dg_advection, eqn);
   long cidx = gkyl_range_idx(&advection->conf_range, idx);
-  return advection_vol_2x_ser_p1(
+  advection_vol_2x_ser_p1(
     xc, dx, (const double *)gkyl_array_cfetch(advection->auxfields.u_i, cidx), qIn, qRhsOut
   );
+  return 0.0;
 }
 
 GKYL_CU_DH static double
@@ -81,9 +85,10 @@ kernel_advection_vol_2x_ser_p2(
 {
   struct dg_advection *advection = container_of(eqn, struct dg_advection, eqn);
   long cidx = gkyl_range_idx(&advection->conf_range, idx);
-  return advection_vol_2x_ser_p2(
+  advection_vol_2x_ser_p2(
     xc, dx, (const double *)gkyl_array_cfetch(advection->auxfields.u_i, cidx), qIn, qRhsOut
   );
+  return 0.0;
 }
 
 GKYL_CU_DH static double
@@ -94,9 +99,10 @@ kernel_advection_vol_3x_ser_p1(
 {
   struct dg_advection *advection = container_of(eqn, struct dg_advection, eqn);
   long cidx = gkyl_range_idx(&advection->conf_range, idx);
-  return advection_vol_3x_ser_p1(
+  advection_vol_3x_ser_p1(
     xc, dx, (const double *)gkyl_array_cfetch(advection->auxfields.u_i, cidx), qIn, qRhsOut
   );
+  return 0.0;
 }
 
 GKYL_CU_DH static double
@@ -107,9 +113,10 @@ kernel_advection_vol_3x_ser_p2(
 {
   struct dg_advection *advection = container_of(eqn, struct dg_advection, eqn);
   long cidx = gkyl_range_idx(&advection->conf_range, idx);
-  return advection_vol_3x_ser_p2(
+  advection_vol_3x_ser_p2(
     xc, dx, (const double *)gkyl_array_cfetch(advection->auxfields.u_i, cidx), qIn, qRhsOut
   );
+  return 0.0;
 }
 
 GKYL_CU_DH static double
@@ -120,9 +127,10 @@ kernel_advection_vol_2x_tensor_p2(
 {
   struct dg_advection *advection = container_of(eqn, struct dg_advection, eqn);
   long cidx = gkyl_range_idx(&advection->conf_range, idx);
-  return advection_vol_2x_tensor_p2(
+  advection_vol_2x_tensor_p2(
     xc, dx, (const double *)gkyl_array_cfetch(advection->auxfields.u_i, cidx), qIn, qRhsOut
   );
+  return 0.0;
 }
 
 GKYL_CU_DH static double
@@ -133,9 +141,10 @@ kernel_advection_vol_3x_tensor_p2(
 {
   struct dg_advection *advection = container_of(eqn, struct dg_advection, eqn);
   long cidx = gkyl_range_idx(&advection->conf_range, idx);
-  return advection_vol_3x_tensor_p2(
+  advection_vol_3x_tensor_p2(
     xc, dx, (const double *)gkyl_array_cfetch(advection->auxfields.u_i, cidx), qIn, qRhsOut
   );
+  return 0.0;
 }
 
 GKYL_CU_DH static double
@@ -146,9 +155,10 @@ kernel_advection_vol_1x_ser_p3(
 {
   struct dg_advection *advection = container_of(eqn, struct dg_advection, eqn);
   long cidx = gkyl_range_idx(&advection->conf_range, idx);
-  return advection_vol_1x_ser_p3(
+  advection_vol_1x_ser_p3(
     xc, dx, (const double *)gkyl_array_cfetch(advection->auxfields.u_i, cidx), qIn, qRhsOut
   );
+  return 0.0;
 }
 
 GKYL_CU_DH static double
@@ -159,9 +169,10 @@ kernel_advection_vol_2x_ser_p3(
 {
   struct dg_advection *advection = container_of(eqn, struct dg_advection, eqn);
   long cidx = gkyl_range_idx(&advection->conf_range, idx);
-  return advection_vol_2x_ser_p3(
+  advection_vol_2x_ser_p3(
     xc, dx, (const double *)gkyl_array_cfetch(advection->auxfields.u_i, cidx), qIn, qRhsOut
   );
+  return 0.0;
 }
 
 GKYL_CU_DH static double
@@ -172,9 +183,10 @@ kernel_advection_vol_2x_tensor_p3(
 {
   struct dg_advection *advection = container_of(eqn, struct dg_advection, eqn);
   long cidx = gkyl_range_idx(&advection->conf_range, idx);
-  return advection_vol_2x_tensor_p3(
+  advection_vol_2x_tensor_p3(
     xc, dx, (const double *)gkyl_array_cfetch(advection->auxfields.u_i, cidx), qIn, qRhsOut
   );
+  return 0.0;
 }
 
 // Volume kernel list

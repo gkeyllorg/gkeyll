@@ -48,10 +48,11 @@ struct gkyl_dg_updater_fluid_inp {
  * Create new updater to update fluid equations using hyper dg.
  * Supports advection, isothermal Euler, Euler, SR Euler, ultra-relativistic SR Euler, GR Euler,
  * ultra-relativistic GR Euler and canonical Poisson-bracket fluids.
- * Every advance first computes the numerical flux of each face once
+ * Every advance first computes the numerical flux and the CFL rate of each face once
  * (gkyl_dg_fluid_conf_flux_surf: the interface flux of the equation, or the flux of a flux
  * boundary condition such as the absorbing wall), then the volume terms and the surface terms,
- * which read the stored fluxes of the two faces of each cell.
+ * which read the stored fluxes of the two faces of each cell. The CFL rate of a cell is that of
+ * its faces.
  *
  * @param inp Input parameters defined in gkyl_dg_updater_fluid_inp struct.
  * @return New fluid updater object

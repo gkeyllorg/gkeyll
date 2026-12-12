@@ -4,7 +4,7 @@
 // rest-frame density 1 + 0.5 tanh(y/a), shear velocity v_x = 0.25 tanh(y/a) with a = 0.05, and a
 // seed v_y = 0.01 sin(2 pi x) exp(-100 y^2).
 // The m = 1 Fourier amplitude of v_y in x at y = 0 (cell averages) is 9.7e-3, 4.4e-3, 1.07e-2,
-// 2.17e-2, 4.95e-2 and 0.102 in the frames at t = 0, 1, ..., 5: the seed is not an eigenmode and
+// 2.17e-2, 4.94e-2 and 0.102 in the frames at t = 0, 1, ..., 5: the seed is not an eigenmode and
 // first decays; from t = 2 to 5 the mode grows at the rate 0.752, against 0.750 in the
 // finite-volume twin moments/creg/rt_sr_euler_KH_2d.c (128 x 64 cells) and below the incompressible
 // vortex-sheet rate k |dv| sqrt(rho_1 rho_2)/(rho_1 + rho_2) = 1.36 of the same contrast. At t = 5

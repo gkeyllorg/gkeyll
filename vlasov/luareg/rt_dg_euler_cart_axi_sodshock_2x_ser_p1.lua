@@ -3,7 +3,7 @@
 -- inside r < 0.75 and (1, 0, 1) outside, gamma = 1.4, on [-1.25, 1.25]^2 with copy boundaries,
 -- t_end = 0.1; the axisymmetric generalization of Section 2.6.2 of A. Hakim (2006), "High
 -- Resolution Wave Propagation Schemes for Two-Fluid Plasma Simulations", PhD thesis, University of
--- Washington. Figures of merit (serendipity p1, 128 x 128 cells, 55 steps): the densities along the
+-- Washington. Figures of merit (serendipity p1, 128 x 128 cells, 58 steps): the densities along the
 -- x axis and along the diagonal, as functions of radius, differ by 1.0e-2 on average; the shock
 -- (rho = 1.2) is at r = 0.9021 on the axis and 0.8993 on the diagonal. The cell averages keep the
 -- mirror symmetries in x, in y and about the diagonal to round-off; mass and energy change by less

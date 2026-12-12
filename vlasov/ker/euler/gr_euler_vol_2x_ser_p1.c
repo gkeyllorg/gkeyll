@@ -1,5 +1,5 @@
 #include <gkyl_gr_euler_kernels.h> 
-GKYL_CU_DH double gr_euler_vol_2x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, 
+GKYL_CU_DH void gr_euler_vol_2x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, 
   const struct gkyl_gr_node_geom *geom, const double *prim, const double *fluid, double* GKYL_RESTRICT out) 
 { 
   // w[NDIM]:   Cell-center coordinates.
@@ -12,7 +12,6 @@ GKYL_CU_DH double gr_euler_vol_2x_ser_p1(const double *w, const double *dxv, con
   //            [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2].
   // fluid:     sqrt(gamma) [D, S_x, S_y, S_z, tau], Fluid input state vector.
   // out:       Incremented output.
-  // Returns the CFL frequency, sum_d (2p+1) max |lenr_d lambda_d - shift_d| / dx_d over the nodes.
 
   const double dx10 = 2.0/(dxv[0]*jacob_pos[0]); 
   const double dx11 = 2.0/(dxv[1]*jacob_pos[2]); 
@@ -27,7 +26,6 @@ GKYL_CU_DH double gr_euler_vol_2x_ser_p1(const double *w, const double *dxv, con
   double fluxx[20]; 
   double fluxy[20]; 
   double src[20]; 
-  double amax[2] = {0.0}; 
   for (int q = 0; q < 4; ++q) { 
     const struct gkyl_gr_metric_point *mp = &geom[q].metric; 
     const struct gkyl_gr_face_frame *fr = &geom[q].frame; 
@@ -50,7 +48,6 @@ GKYL_CU_DH double gr_euler_vol_2x_ser_p1(const double *w, const double *dxv, con
     fluxx[8 + q] = f[2]; 
     fluxx[12 + q] = f[3]; 
     fluxx[16 + q] = f[4]; 
-    amax[0] = fmax(amax[0], fmax(fabs(lm), fabs(lp))); 
     // Direction y: gamma^yy = sum_a e_a^y e_a^y. 
     gr_euler_node_flux(mp->lapse, mp->shift, fr->norm[1]*fr->norm[1] + fr->tau1[1]*fr->tau1[1] + fr->tau2[1]*fr->tau2[1], 1, qv, pv, f, &lm, &lp); 
     fluxy[q] = f[0]; 
@@ -58,7 +55,6 @@ GKYL_CU_DH double gr_euler_vol_2x_ser_p1(const double *w, const double *dxv, con
     fluxy[8 + q] = f[2]; 
     fluxy[12 + q] = f[3]; 
     fluxy[16 + q] = f[4]; 
-    amax[1] = fmax(amax[1], fmax(fabs(lm), fabs(lp))); 
   } 
 
   double *outD = &out[0]; 
@@ -90,5 +86,4 @@ GKYL_CU_DH double gr_euler_vol_2x_ser_p1(const double *w, const double *dxv, con
   outtau[2] += 0.8660254037844386*fluxy[19]*dx11+0.8660254037844386*fluxy[18]*dx11+0.8660254037844386*fluxy[17]*dx11+0.8660254037844386*fluxy[16]*dx11+0.5*src[19]-0.5*src[18]+0.5*src[17]-0.5*src[16]; 
   outtau[3] += 0.8660254037844386*fluxy[19]*dx11+0.8660254037844386*fluxy[18]*dx11-0.8660254037844386*fluxy[17]*dx11-0.8660254037844386*fluxy[16]*dx11+0.8660254037844386*fluxx[19]*dx10-0.8660254037844386*fluxx[18]*dx10+0.8660254037844386*fluxx[17]*dx10-0.8660254037844386*fluxx[16]*dx10+0.5*src[19]-0.5*src[18]-0.5*src[17]+0.5*src[16]; 
 
-  return 1.5*(dx10*amax[0] + dx11*amax[1]); 
 } 

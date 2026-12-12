@@ -1,12 +1,17 @@
 #include <gkyl_sr_euler_kernels.h> 
-GKYL_CU_DH void sr_euler_flux_surfx_1x_ser_p1(const gkyl_sr_euler_inp *par, const struct gkyl_wave_cell_geom *geom, 
+GKYL_CU_DH double sr_euler_flux_surfx_1x_ser_p1(const gkyl_sr_euler_inp *par, const double *dx, const double *jacob_pos_l, 
+  const double *jacob_pos_r, const struct gkyl_wave_cell_geom *geom, 
   const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) 
 { 
   // par:        Riemann solver and equation of state of the flux at the interface.
+  // dx[NDIM]:   Cell spacing (computational).
+  // jacob_pos_l/r: Position-map Jacobian per configuration direction of the cells left/right
+  //             of the interface (cdim blocks of 2 equal entries).
   // geom:       Geometry of the interface (the lower face of the right cell).
   // fluid_l/r:  [D, S_x, S_y, S_z, tau], Fluid state in the cells left/right of the interface.
   // flux:       Output surface expansion of the numerical flux, along the coordinate
   //             direction ([F_D, F_Sx, F_Sy, F_Sz, F_tau], 1 modes each).
+  // Returns the CFL rate of the interface.
 
   const double *D_l = &fluid_l[0]; 
   const double *Sx_l = &fluid_l[2]; 
@@ -41,7 +46,8 @@ GKYL_CU_DH void sr_euler_flux_surfx_1x_ser_p1(const gkyl_sr_euler_inp *par, cons
   sr_euler_frame_rot_to_local(geom->tau1[0], geom->tau2[0], geom->norm[0], q_l[0], q_l_local[0]); 
   sr_euler_frame_rot_to_local(geom->tau1[0], geom->tau2[0], geom->norm[0], q_r[0], q_r_local[0]); 
 
-  sr_euler_numerical_flux(par->rp_type, &par->eos, q_l_local[0], q_r_local[0], fhat_local[0]); 
+  double amax = 0.0; 
+  amax = fmax(amax, sr_euler_numerical_flux(par->rp_type, &par->eos, q_l_local[0], q_r_local[0], fhat_local[0])); 
 
   for (int i = 0; i < 5; ++i) { 
     fhat_local[0][i] *= lenr; 
@@ -53,4 +59,6 @@ GKYL_CU_DH void sr_euler_flux_surfx_1x_ser_p1(const gkyl_sr_euler_inp *par, cons
   flux[3] = fhat[0][3]; 
   flux[4] = fhat[0][4]; 
 
+  const double jacob_pos_min = fmin(jacob_pos_l[0], jacob_pos_r[0]); 
+  return 3.0*lenr*amax/(dx[0]*jacob_pos_min); 
 } 

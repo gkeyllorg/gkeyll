@@ -10,8 +10,8 @@
 -- Figures of merit at t = 1000 (16 cells): midplane-to-wall potential drop e*dphi/Te = 2.129, ion
 -- wall flux / (n_mid c_s) = 0.493, ion speed at the wall / c_s = 1.749, with
 -- c_s = sqrt((Te + Ti)/mi) (rt_vp_sheath_1x1v.c: 1.925, 0.509, 1.629). The total charge N_i - N_e
--- rises to 1.14 at t = 6.2 and ends at 0.553; at t = 1000 the electron and ion wall fluxes differ
--- by 0.3%.
+-- rises to 1.14 at t = 5.9 and ends at 0.553; at t = 1000 the electron and ion wall fluxes differ
+-- by 0.2%.
 
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler

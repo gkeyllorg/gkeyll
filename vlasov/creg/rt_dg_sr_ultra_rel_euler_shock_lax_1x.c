@@ -8,12 +8,12 @@
 // Exact (the jump conditions of the shock and the simple wave of the system, matched in e and v_x
 // at the contact): a shock at -0.3909, the contact at v_x* = 0.03213 with e* = 3.5774 and v_y =
 // 0.2823 (left of it) and 0.7357 (right), and a rarefaction from 0.4575 to 0.8. The cell averages
-// of the final frame differ from the exact ones by 2.10% (E), 2.15% (S_x) and 2.25% (S_y) in L1,
-// relative to the L1 norm of each, against 1.99%, 1.95% and 2.44% with the HLLC flux. The plateaus
+// of the final frame differ from the exact ones by 2.22% (E), 2.18% (S_x) and 2.52% (S_y) in L1,
+// relative to the L1 norm of each, against 1.99%, 1.94% and 2.44% with the HLLC flux. The plateaus
 // on the two sides of the contact are not flat: the cell averages of E scatter about the exact ones
-// by 20% rms of the exact E on -0.33 < x < -0.05 and by 3.8% on 0.10 < x < 0.40 (5.6% and 3.3% with
+// by 20% rms of the exact E on -0.33 < x < -0.05 and by 4.4% on 0.10 < x < 0.40 (5.6% and 3.3% with
 // the HLLC flux). The mean difference of the cell averages of E from the run with the HLLC flux is
-// 1.94% of the mean E.
+// 2.05% of the mean E.
 // Reference: P. Mach & M. Pietka (2010), "Exact solution of the hydrodynamical Riemann problem with
 // nonzero tangential velocities and the ultrarelativistic equation of state", Phys. Rev. E 81,
 // 046313.

@@ -9,7 +9,7 @@
 -- the primitive-variable expansions), against 12.9 with the HLLC flux of rt_dg_sr_euler_riem_2x.
 -- The three fluxes give Lorentz factors there within 5% of each other, where the finite-volume
 -- twins (256 x 256 cells) give 14.9 (HLLC), 3.51 (HLL) and 2.99 (Lax). The largest Lorentz factor
--- of the cell averages is 18.2; rho ranges from 5.41e-3 to 1.399. The solution is symmetric about
+-- of the cell averages is 18.3; rho ranges from 5.40e-3 to 1.399. The solution is symmetric about
 -- the diagonal; the cell averages of the final frame depart from that by less than 5e-13 in L1 of
 -- rho.
 -- References: L. Del Zanna & N. Bucciantini (2002), Astron. Astrophys. 390, 1177; A. Mignone & G.

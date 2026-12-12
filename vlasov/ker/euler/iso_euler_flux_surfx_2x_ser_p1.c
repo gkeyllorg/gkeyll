@@ -1,14 +1,19 @@
 #include <gkyl_iso_euler_kernels.h> 
 #include <gkyl_basis_ser_2x_p1_surfx1_eval_quad.h> 
 #include <gkyl_basis_ser_2x_p1_upwind_quad_to_modal.h> 
-GKYL_CU_DH void iso_euler_flux_surfx_2x_ser_p1(const gkyl_iso_euler_inp *par, const struct gkyl_wave_cell_geom *geom,
+GKYL_CU_DH double iso_euler_flux_surfx_2x_ser_p1(const gkyl_iso_euler_inp *par, const double *dx,
+    const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_wave_cell_geom *geom,
     const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) 
 { 
   // par:        Riemann solver and thermal speed.
+  // dx[NDIM]:   Cell spacing (computational).
+  // jacob_pos_l/r: Position-map Jacobian per configuration direction of the cells left/right
+  //             of the interface (cdim blocks of 2 equal entries).
   // geom:       Geometry of the interface (the lower face of the right cell).
   // fluid_l/r:  [rho, rho ux, rho uy, rho uz], Fluid state in the cells left/right of the interface.
   // flux:       Output surface expansion of the numerical flux, along the coordinate
   //             direction ([F_rho, F_rhoux, F_rhouy, F_rhouz], 2 modes each).
+  // Returns the CFL rate of the interface.
 
   const double *rho_l = &fluid_l[0]; 
   const double *rhoux_l = &fluid_l[4]; 
@@ -65,8 +70,9 @@ GKYL_CU_DH void iso_euler_flux_surfx_2x_ser_p1(const gkyl_iso_euler_inp *par, co
     delta[1][i] = q_r_local[1][i] - q_l_local[1][i]; 
   } 
 
+  double amax = 0.0; 
   for (int n = 0; n < 2; ++n) { 
-    gkyl_iso_euler_frame_waves(par->rp_type, par->vt, delta[n], q_l_local[n], q_r_local[n], waves[n], speeds[n]); 
+    amax = fmax(amax, gkyl_iso_euler_frame_waves(par->rp_type, par->vt, delta[n], q_l_local[n], q_r_local[n], waves[n], speeds[n])); 
   } 
 
   const int num_waves = gkyl_iso_euler_frame_num_waves(par->rp_type); 
@@ -102,4 +108,6 @@ GKYL_CU_DH void iso_euler_flux_surfx_2x_ser_p1(const gkyl_iso_euler_inp *par, co
   ser_2x_p1_upwind_quad_to_modal(flux_rhouy_quad, &flux[4]); 
   ser_2x_p1_upwind_quad_to_modal(flux_rhouz_quad, &flux[6]); 
 
+  const double jacob_pos_min = fmin(jacob_pos_l[0], jacob_pos_r[0]); 
+  return 3.0*lenr*amax/(dx[0]*jacob_pos_min); 
 } 

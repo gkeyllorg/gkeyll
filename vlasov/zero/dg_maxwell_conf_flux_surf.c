@@ -288,15 +288,19 @@ gkyl_dg_maxwell_conf_flux_surf_advance(
 
   // A cell takes, in each direction, the larger of the rates of its two faces (its own lower
   // face and that of its upper neighbor); the rates of the directions add.
+  long offset_up[GKYL_MAX_DIM]; // Offset of the upper neighbor in each direction.
+  for (int dir = 0; dir < cdim; ++dir) {
+    int unit[GKYL_MAX_DIM] = {0};
+    unit[dir] = 1;
+    offset_up[dir] = gkyl_range_offset(conf_range, unit);
+  }
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(conf_range, iter.idx);
     const double *rate_lo = gkyl_array_cfetch(rate_surf, loc);
     double *cflrate_c = gkyl_array_fetch(cflrate, loc);
     for (int dir = 0; dir < cdim; ++dir) {
-      gkyl_copy_int_arr(cdim, iter.idx, idx_r);
-      idx_r[dir] = idx_r[dir] + 1;
-      const double *rate_up = gkyl_array_cfetch(rate_surf, gkyl_range_idx(conf_range, idx_r));
+      const double *rate_up = gkyl_array_cfetch(rate_surf, loc + offset_up[dir]);
       cflrate_c[0] += fmax(rate_lo[dir], rate_up[dir]);
     }
   }

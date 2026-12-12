@@ -23,7 +23,7 @@
 -- ion wall flux / (n_mid c_s) = 0.500, ion speed at the wall / c_s = 1.757, with c_s = sqrt((Te +
 -- Ti)/mi); the ion temperature at x = 0 is 0.918 Ti0.
 -- rt_pkpm_hybrid_poisson_sheath_1x, on the uniform velocity grid with the same cell counts, gives
--- 2.097, 0.500, 1.757 and 0.918.
+-- 2.098, 0.500, 1.757 and 0.918.
 
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler

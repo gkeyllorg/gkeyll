@@ -15,12 +15,12 @@
 -- Run to t = 1000/omega_pe.
 -- Figures of merit at t = 1000 (16 x 24 cells, tensor p1 with the hybrid phase basis):
 -- midplane-to-wall potential drop e*dphi/Te = 2.140, ion wall flux / (n_mid c_s) = 0.491, ion speed
--- at the wall / c_s = 1.722, with c_s = sqrt((Te + Ti)/mi) (rt_vp_sheath_1x1v.c, with kinetic
+-- at the wall / c_s = 1.723, with c_s = sqrt((Te + Ti)/mi) (rt_vp_sheath_1x1v.c, with kinetic
 -- electrons and without the LBO: 1.925, 0.509, 1.629). The ion temperature at x = 0 is 0.771 Ti0
 -- (rt_vp_sheath_1x1v.c: 0.781).
 -- rt_pkpm_hybrid_poisson_sheath_1x.c has PKPM ions, with three velocity degrees of freedom, the
 -- same self-collisions and the exchange of momentum and energy with the electron fluid; it gives
--- 2.097, 0.500, 1.757 and 0.918 Ti0.
+-- 2.098, 0.500, 1.757 and 0.918 Ti0.
 
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler

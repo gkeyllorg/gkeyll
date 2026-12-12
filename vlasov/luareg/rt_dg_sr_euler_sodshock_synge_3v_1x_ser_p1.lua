@@ -12,7 +12,7 @@
 -- The final frame (400 cells) gives rho = 0.4280 and 0.2812, p = 0.3125 and 0.3124, v = 0.4375 and
 -- 0.4376 on the plateaus; the L1 error of D is 0.16% (0.25% in the finite-volume twin, HLLC flux,
 -- on the same cells with one value per cell instead of two), and the density undershoots the right
--- state by 17% just ahead of the shock.
+-- state by 16% just ahead of the shock.
 -- The exact solution is that of the SR Riemann problem for a general equation of state (J. A. Pons,
 -- J. M. Marti & E. Muller (2000), J. Fluid Mech. 422, 125).
 

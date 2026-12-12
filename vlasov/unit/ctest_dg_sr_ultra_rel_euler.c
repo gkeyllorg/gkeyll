@@ -1,6 +1,7 @@
 // Tests of the DG equation object of the SR Euler equations of an ultra-relativistic gas:
-// constructor, surface term against direct numerical fluxes, volume term against the integral of
-// the interpolants, and free stream and conservation through the fluid updater.
+// constructor, surface term against direct numerical fluxes and the CFL rates of the faces against
+// the largest speeds of those fluxes, volume term against the integral of the interpolants, and
+// free stream and conservation through the fluid updater.
 #include <acutest.h>
 
 #include <float.h>
@@ -146,7 +147,6 @@ test_ctor(int cdim)
   TEST_CHECK(et.eqn->vol_term != 0);
   TEST_CHECK(et.eqn->surf_term != 0);
   TEST_CHECK(et.eqn->boundary_surf_term == 0);
-  TEST_CHECK(sr_ultra_rel_euler->gas_gamma == gas_gamma);
   TEST_CHECK(sr_ultra_rel_euler->vol == dg_sr_ultra_rel_euler_vol_kernels.kernels[cdim - 1]);
   for (int d = 0; d < cdim; ++d) {
     TEST_CHECK(
@@ -167,8 +167,9 @@ eval_state(const struct gkyl_basis *basis, const double *z, const double *f, dou
   }
 }
 
-// Numerical flux along direction dir of the face with geometry g between the states ql and qr.
-static void
+// Numerical flux along direction dir of the face with geometry g between the states ql and qr,
+// and the largest speed of the solver.
+static double
 face_flux(
   const gkyl_sr_ultra_rel_euler_inp *par, const struct gkyl_wave_cell_geom *g, int dir,
   const double *ql, const double *qr, double *flux
@@ -177,16 +178,21 @@ face_flux(
   double ql_loc[4], qr_loc[4], flux_loc[4];
   sr_ultra_rel_euler_frame_rot_to_local(g->tau1[dir], g->tau2[dir], g->norm[dir], ql, ql_loc);
   sr_ultra_rel_euler_frame_rot_to_local(g->tau1[dir], g->tau2[dir], g->norm[dir], qr, qr_loc);
-  sr_ultra_rel_euler_numerical_flux(par->rp_type, par->gas_gamma, ql_loc, qr_loc, flux_loc);
+  double amax =
+    sr_ultra_rel_euler_numerical_flux(par->rp_type, par->gas_gamma, ql_loc, qr_loc, flux_loc);
   for (int m = 0; m < 4; ++m) {
     flux_loc[m] *= g->lenr[dir];
   }
   sr_ultra_rel_euler_frame_rot_to_global(g->tau1[dir], g->tau2[dir], g->norm[dir], flux_loc, flux);
+  return amax;
 }
 
 // The surface term of every direction against the numerical fluxes at the surface
 // Gauss-Legendre nodes, integrated with the basis functions: with the orthonormal basis on
 // [-1, 1]^cdim, out_k = 2/dx_d sum_n [psi_k(-1, z_n) F(lower face) - psi_k(+1, z_n) F(upper face)].
+// The CFL rate of a face is 3 max(1/J) lenr max_n s_n / dx_d, with s_n the largest speed of the
+// solver at node n and J the position-map Jacobians of the two cells (different in each direction
+// here).
 static void
 test_surf(int cdim, enum gkyl_wv_sr_ultra_rel_euler_rp rp_type)
 {
@@ -196,7 +202,10 @@ test_surf(int cdim, enum gkyl_wv_sr_ultra_rel_euler_rp rp_type)
   int nb = et.basis.num_basis;
   int nsurf = 1 << (cdim - 1);
   uint64_t st = 5;
-  double worst = 0.0;
+  double worst = 0.0, worst_rate = 0.0;
+  const double jac_l[6] = {1.25, 1.25, 0.5, 0.5, 2.0, 2.0};
+  const double jac_c[6] = {1.5, 1.5, 0.75, 0.75, 1.0, 1.0};
+  const double jac_r[6] = {0.75, 0.75, 1.25, 1.25, 1.5, 1.5};
   for (int trial = 0; trial < 50; ++trial) {
     for (int dir = 0; dir < cdim; ++dir) {
       double fl[32], fc[32], fr[32], out[32] = {0.0}, ref[32] = {0.0};
@@ -220,13 +229,18 @@ test_surf(int cdim, enum gkyl_wv_sr_ultra_rel_euler_rp rp_type)
       };
       double *flux_lo = gkyl_array_fetch(et.conf_flux_surf, gkyl_range_idx(&et.local_ext, idxc));
       double *flux_up = gkyl_array_fetch(et.conf_flux_surf, gkyl_range_idx(&et.local_ext, idxr));
-      flux_kernels[dir][cdim - 1].kernels[1](&par, g_lo, fl, fc, &flux_lo[dir * 4 * nsurf]);
-      flux_kernels[dir][cdim - 1].kernels[1](&par, g_up, fc, fr, &flux_up[dir * 4 * nsurf]);
+      double rate_lo = flux_kernels[dir][cdim - 1].kernels[1](
+        &par, et.grid.dx, jac_l, jac_c, g_lo, fl, fc, &flux_lo[dir * 4 * nsurf]
+      );
+      double rate_up = flux_kernels[dir][cdim - 1].kernels[1](
+        &par, et.grid.dx, jac_c, jac_r, g_up, fc, fr, &flux_up[dir * 4 * nsurf]
+      );
       et.eqn->surf_term(
         et.eqn, dir, xl, xc, xr, et.grid.dx, et.grid.dx, et.grid.dx, idxl, idxc, idxr, fl, fc, fr,
         out
       );
 
+      double amax_lo = 0.0, amax_up = 0.0;
       for (int n = 0; n < nsurf; ++n) {
         // Transverse coordinates of surface node n.
         double zm[3], zp[3];
@@ -246,8 +260,8 @@ test_surf(int cdim, enum gkyl_wv_sr_ultra_rel_euler_rp rp_type)
         eval_state(&et.basis, zm, fc, q_cl);
         eval_state(&et.basis, zp, fc, q_cr);
         eval_state(&et.basis, zm, fr, q_rl);
-        face_flux(&par, g_lo, dir, q_lr, q_cl, flux_lo);
-        face_flux(&par, g_up, dir, q_cr, q_rl, flux_up);
+        amax_lo = fmax(amax_lo, face_flux(&par, g_lo, dir, q_lr, q_cl, flux_lo));
+        amax_up = fmax(amax_up, face_flux(&par, g_up, dir, q_cr, q_rl, flux_up));
         for (int k = 0; k < nb; ++k) {
           double ek[8] = {0.0};
           ek[k] = 1.0;
@@ -264,16 +278,24 @@ test_surf(int cdim, enum gkyl_wv_sr_ultra_rel_euler_rp rp_type)
       for (int i = 0; i < 4 * nb; ++i) {
         worst = fmax(worst, fabs(out[i] - ref[i]) / scale);
       }
+      double rjac_c = 1.0 / jac_c[2 * dir];
+      double rate_lo_ref =
+        3.0 * fmax(1.0 / jac_l[2 * dir], rjac_c) * g_lo->lenr[dir] * amax_lo / et.grid.dx[dir];
+      double rate_up_ref =
+        3.0 * fmax(rjac_c, 1.0 / jac_r[2 * dir]) * g_up->lenr[dir] * amax_up / et.grid.dx[dir];
+      worst_rate = fmax(worst_rate, fabs(rate_lo - rate_lo_ref) / rate_lo_ref);
+      worst_rate = fmax(worst_rate, fabs(rate_up - rate_up_ref) / rate_up_ref);
     }
   }
   TEST_CHECK(worst < 1.0e-13);
   TEST_MSG("%dx: largest difference from the direct fluxes %.3e", cdim, worst);
+  TEST_CHECK(worst_rate < 1.0e-14);
+  TEST_MSG("%dx: largest relative difference of the face CFL rates %.3e", cdim, worst_rate);
   ur_eqn_test_release(&et);
 }
 
 // The volume term against the integral of the flux of the p = 1 interpolants of the node values
-// (3-point Gauss-Legendre per direction, exact for these degree 2 products), and its CFL rate,
-// 3 sum_d max_n |lambda_d(n)|/dx_d over the interior nodes.
+// (3-point Gauss-Legendre per direction, exact for these degree 2 products).
 static void
 test_vol(int cdim)
 {
@@ -287,7 +309,7 @@ test_vol(int cdim)
 
   const double g3[3] = {-sqrt(0.6), 0.0, sqrt(0.6)}, w3[3] = {5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0};
   int npt = cdim == 1 ? 3 : (cdim == 2 ? 9 : 27);
-  double worst = 0.0, worst_cfl = 0.0;
+  double worst = 0.0;
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &et.local);
   while (gkyl_range_iter_next(&iter)) {
@@ -296,11 +318,9 @@ test_vol(int cdim)
     const double *prim = gkyl_array_cfetch(et.prim, loc);
     double xc[3], out[32] = {0.0}, ref[32] = {0.0};
     gkyl_rect_grid_cell_center(&et.grid, iter.idx, xc);
-    double cfl = et.eqn->vol_term(et.eqn, xc, et.grid.dx, iter.idx, f, out);
+    et.eqn->vol_term(et.eqn, xc, et.grid.dx, iter.idx, f, out);
 
-    // The node primitives are the recovered primitives of the node states, and the CFL rate is
-    // that of their largest speeds.
-    double rate[3] = {0.0};
+    // The node primitives are the recovered primitives of the node states.
     for (int n = 0; n < nb; ++n) {
       double z[3];
       for (int d = 0; d < cdim; ++d) {
@@ -312,20 +332,7 @@ test_vol(int cdim)
       sr_ultra_rel_euler_prim_vars(gas_gamma, q, &pr);
       TEST_CHECK(fabs(pr.v[0] - prim[n]) < 1.0e-14 && fabs(pr.v[1] - prim[nb + n]) < 1.0e-14);
       TEST_CHECK(gkyl_compare(pr.p, prim[3 * nb + n], 1.0e-13));
-      for (int d = 0; d < cdim; ++d) {
-        // |lambda| along d: rotate the velocity so that d is the normal.
-        struct sr_ultra_rel_euler_prim prd = pr;
-        prd.v[0] = pr.v[d];
-        prd.v[1] = pr.v[(d + 1) % 3];
-        prd.v[2] = pr.v[(d + 2) % 3];
-        rate[d] = fmax(rate[d], sr_ultra_rel_euler_max_abs_speed_prim(gas_gamma, &prd));
-      }
     }
-    double cfl_ref = 0.0;
-    for (int d = 0; d < cdim; ++d) {
-      cfl_ref += 3.0 * rate[d] / et.grid.dx[d];
-    }
-    worst_cfl = fmax(worst_cfl, fabs(cfl - cfl_ref) / cfl_ref);
 
     // The p = 1 interpolants of the node values of the state and of [v, p].
     for (int ip = 0; ip < npt; ++ip) {
@@ -373,8 +380,6 @@ test_vol(int cdim)
   }
   TEST_CHECK(worst < 1.0e-13);
   TEST_MSG("%dx: largest difference from the integral of the interpolants %.3e", cdim, worst);
-  TEST_CHECK(worst_cfl < 1.0e-14);
-  TEST_MSG("%dx: largest relative difference of the CFL rate %.3e", cdim, worst_cfl);
   gkyl_array_release(fluid);
   ur_eqn_test_release(&et);
 }

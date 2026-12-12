@@ -11,8 +11,8 @@
 
 // Types for various kernels
 typedef double (*canonical_pb_fluid_surf_t)(
-  const double *w, const double *dxv, const double *alpha_surf_l, const double *alpha_surf_r,
-  const double *flux_l, const double *flux_r, double *GKYL_RESTRICT out
+  const double *w, const double *dxv, const double *flux_l, const double *flux_r,
+  double *GKYL_RESTRICT out
 );
 
 // for use in kernel tables
@@ -35,6 +35,7 @@ struct dg_canonical_pb_fluid {
 //
 // Serendipity volume kernels
 // Need to be separated like this for GPU build
+// The CFL rate is that of the faces (gkyl_dg_fluid_conf_flux_surf).
 //
 
 GKYL_CU_DH static double
@@ -46,9 +47,10 @@ kernel_canonical_pb_fluid_vol_2x_ser_p1(
   struct dg_canonical_pb_fluid *can_pb_fluid = container_of(eqn, struct dg_canonical_pb_fluid, eqn);
   long cidx = gkyl_range_idx(&can_pb_fluid->conf_range, idx);
 
-  return canonical_pb_vol_2x_ser_p1(
+  canonical_pb_vol_2x_ser_p1(
     xc, dx, (const double *)gkyl_array_cfetch(can_pb_fluid->auxfields.phi, cidx), qIn, qRhsOut
   );
+  return 0.0;
 }
 
 GKYL_CU_DH static double
@@ -60,9 +62,10 @@ kernel_canonical_pb_fluid_vol_2x_ser_p2(
   struct dg_canonical_pb_fluid *can_pb_fluid = container_of(eqn, struct dg_canonical_pb_fluid, eqn);
   long cidx = gkyl_range_idx(&can_pb_fluid->conf_range, idx);
 
-  return canonical_pb_vol_2x_ser_p2(
+  canonical_pb_vol_2x_ser_p2(
     xc, dx, (const double *)gkyl_array_cfetch(can_pb_fluid->auxfields.phi, cidx), qIn, qRhsOut
   );
+  return 0.0;
 }
 
 // Volume kernel list (Serendipity basis)
@@ -100,9 +103,10 @@ kernel_canonical_pb_two_fluid_vol_2x_ser_p1(
   struct dg_canonical_pb_fluid *can_pb_fluid = container_of(eqn, struct dg_canonical_pb_fluid, eqn);
   long cidx = gkyl_range_idx(&can_pb_fluid->conf_range, idx);
 
-  return canonical_pb_two_fluid_vol_2x_ser_p1(
+  canonical_pb_two_fluid_vol_2x_ser_p1(
     xc, dx, (const double *)gkyl_array_cfetch(can_pb_fluid->auxfields.phi, cidx), qIn, qRhsOut
   );
+  return 0.0;
 }
 
 GKYL_CU_DH static double
@@ -114,9 +118,10 @@ kernel_canonical_pb_two_fluid_vol_2x_ser_p2(
   struct dg_canonical_pb_fluid *can_pb_fluid = container_of(eqn, struct dg_canonical_pb_fluid, eqn);
   long cidx = gkyl_range_idx(&can_pb_fluid->conf_range, idx);
 
-  return canonical_pb_two_fluid_vol_2x_ser_p2(
+  canonical_pb_two_fluid_vol_2x_ser_p2(
     xc, dx, (const double *)gkyl_array_cfetch(can_pb_fluid->auxfields.phi, cidx), qIn, qRhsOut
   );
+  return 0.0;
 }
 
 // Volume kernel list (Serendipity basis)
@@ -230,9 +235,9 @@ GKYL_CU_D static const gkyl_dg_canonical_pb_fluid_surf_kern_list tensor_two_flui
 void gkyl_canonical_pb_fluid_free(const struct gkyl_ref_count *ref);
 
 // Surface term: the increments of the cell from the stored upwind fluxes of its two faces in the
-// direction, with the surface characteristics of the two faces for the CFL frequency. Each cell
-// owns the lower-face characteristics and flux, so those of its upper face are the ones of the
-// cell one index higher (a ghost cell on the upper edge).
+// direction. Each cell owns the lower-face flux, so that of its upper face is the one of the cell
+// one index higher (a ghost cell on the upper edge). The CFL rate is that of the faces
+// (gkyl_dg_fluid_conf_flux_surf).
 GKYL_CU_D static double
 surf(
   const struct gkyl_dg_eqn *eqn, int dir, const double *xcL, const double *xcC, const double *xcR,
@@ -250,11 +255,7 @@ surf(
       (const double *)gkyl_array_cfetch(can_pb_fluid->auxfields.conf_flux_surf, cidxC);
     const double *flux_r =
       (const double *)gkyl_array_cfetch(can_pb_fluid->auxfields.conf_flux_surf, cidxR);
-    return can_pb_fluid->surf[dir](
-      xcC, dxC, (const double *)gkyl_array_cfetch(can_pb_fluid->auxfields.alpha_surf, cidxC),
-      (const double *)gkyl_array_cfetch(can_pb_fluid->auxfields.alpha_surf, cidxR),
-      &flux_l[flux_off], &flux_r[flux_off], qRhsOut
-    );
+    return can_pb_fluid->surf[dir](xcC, dxC, &flux_l[flux_off], &flux_r[flux_off], qRhsOut);
   }
   return 0.;
 }

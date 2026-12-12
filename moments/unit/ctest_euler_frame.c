@@ -306,6 +306,34 @@ test_split_flux_monotone(void)
   }
 }
 
+// The largest characteristic speed along the normal is |u_n| + c, and it is the speed of the Lax
+// flux of two states (the larger of theirs).
+static void
+test_max_abs_speed(void)
+{
+  double gas_gamma = 1.4;
+  for (int k = 0; k < NUM_PAIRS; ++k) {
+    double ql[5], qr[5];
+    cons_from_prim(gas_gamma, prim_pairs[k][0], ql);
+    cons_from_prim(gas_gamma, prim_pairs[k][1], qr);
+    const double *v = prim_pairs[k][0];
+    double expect = fabs(v[1]) + sqrt(gas_gamma * v[4] / v[0]);
+    TEST_CHECK(gkyl_compare(gkyl_euler_frame_max_abs_speed(gas_gamma, ql), expect, 1e-14));
+
+    double delta[5], waves[15], s[3];
+    for (int i = 0; i < 5; ++i) {
+      delta[i] = qr[i] - ql[i];
+    }
+    double smax = gkyl_euler_frame_waves(WV_EULER_RP_LAX, gas_gamma, delta, ql, qr, waves, s);
+    TEST_CHECK(
+      smax ==
+      fmax(
+        gkyl_euler_frame_max_abs_speed(gas_gamma, ql), gkyl_euler_frame_max_abs_speed(gas_gamma, qr)
+      )
+    );
+  }
+}
+
 TEST_LIST = {
   {"consistency", test_consistency},
   {"conservation", test_conservation},
@@ -316,5 +344,6 @@ TEST_LIST = {
   {"split_flux_rest", test_split_flux_rest},
   {"split_flux_supersonic", test_split_flux_supersonic},
   {"split_flux_monotone", test_split_flux_monotone},
+  {"max_abs_speed", test_max_abs_speed},
   {NULL, NULL}
 };

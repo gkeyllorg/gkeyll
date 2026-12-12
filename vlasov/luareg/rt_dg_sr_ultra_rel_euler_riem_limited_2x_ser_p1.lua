@@ -6,14 +6,14 @@
 -- Bucciantini (2002) (rt_dg_sr_euler_riem_2x) with e = 3 p. Quadrants (e, v_x, v_y): (8.288961e-3,
 -- 0, 0) for x, y > 0; (3, 0.99, 0) for x < 0 < y; (3, 0, 0) for x, y < 0; (3, 0, 0.99) for y < 0 <
 -- x. e is the rest-frame energy density.
--- In the final frame (cell averages) e ranges from 8.29e-3, the smallest initial value, to 574
--- (8.24e-3 to 550 without the limiter) and the largest Lorentz factor is 7.71 (8.16 without); on
--- the diagonal at x = y = -0.2 the Lorentz factor is 3.61 (e = 1.30), against 6.38 without the
+-- In the final frame (cell averages) e ranges from 8.29e-3, the smallest initial value, to 575
+-- (8.24e-3 to 549 without the limiter) and the largest Lorentz factor is 7.71 (8.16 without); on
+-- the diagonal at x = y = -0.2 the Lorentz factor is 3.61 (e = 1.31), against 6.33 without the
 -- limiter and 4.36 with the Lax flux (rt_dg_sr_ultra_rel_euler_riem_lax_2x). The mean difference of
--- the cell averages of E from the unlimited run is 0.60% of the mean E, and from the Lax run 1.18%.
+-- the cell averages of E from the unlimited run is 0.58% of the mean E, and from the Lax run 1.18%.
 -- The initial condition is symmetric about the diagonal; the cell averages of the final frame
--- depart from that symmetry by 5.4e-6 in L1 of E, relative to the L1 norm of E (below 5e-11 without
--- the limiter); the departure grows from round-off, and all of it lies in x, y > 0, 74% within 0.1
+-- depart from that symmetry by 8.0e-6 in L1 of E, relative to the L1 norm of E (below 5e-11 without
+-- the limiter); the departure grows from round-off, and all of it lies in x, y > 0, 70% within 0.1
 -- of the diagonal.
 -- Reference: L. Del Zanna & N. Bucciantini (2002), Astron. Astrophys. 390, 1177.
 

@@ -25,7 +25,8 @@
 //                the limiter does not depend on the order of the directions.
 //   lax_flux   : the surface kernels with the Lax solver of the wave equation object leave the
 //                cell averages of a uniform state alone, and across a jump the rates of the cell
-//                averages on the two sides of an interface are those of the Lax-Friedrichs flux.
+//                averages on the two sides of an interface are those of the Lax-Friedrichs flux
+//                and the CFL rate of the interface is 3 max(|u| + c_s) / dx.
 #include <acutest.h>
 
 #include <float.h>
@@ -383,9 +384,9 @@ test_lax_flux_1x()
     .rp_type = gkyl_wv_euler_rp_type(ft.wv_eqn),
     .gas_gamma = gkyl_wv_euler_gas_gamma(ft.wv_eqn),
   };
-  euler_flux_surfx_1x_ser_p1(&par, cgeom, fluid_l, fluid_l, fhat_ll);
-  euler_flux_surfx_1x_ser_p1(&par, cgeom, fluid_l, fluid_r, fhat_lr);
-  euler_flux_surfx_1x_ser_p1(&par, cgeom, fluid_r, fluid_r, fhat_rr);
+  euler_flux_surfx_1x_ser_p1(&par, dx, jac, jac, cgeom, fluid_l, fluid_l, fhat_ll);
+  double rate_lr = euler_flux_surfx_1x_ser_p1(&par, dx, jac, jac, cgeom, fluid_l, fluid_r, fhat_lr);
+  euler_flux_surfx_1x_ser_p1(&par, dx, jac, jac, cgeom, fluid_r, fluid_r, fhat_rr);
 
   // A uniform state: no rate of the cell averages.
   double out[10] = {0.0};
@@ -420,6 +421,8 @@ test_lax_flux_1x()
     TEST_CHECK(gkyl_compare(out_l[m * nb] / c0, -(fhat - flux_l[m]) / dx[0], 1e-12));
     TEST_CHECK(gkyl_compare(out_r[m * nb] / c0, (fhat - flux_r[m]) / dx[0], 1e-12));
   }
+  // CFL rate of the interface: 3 max(|u| + c_s) / dx.
+  TEST_CHECK(gkyl_compare(rate_lr, 3.0 * amax / dx[0], 1e-13));
 
   gkyl_dg_eqn_release(eqn);
   gkyl_array_release(u);

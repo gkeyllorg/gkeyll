@@ -82,11 +82,8 @@ dg_sr_euler_vol_cell_data(
   *prim = (const double *)gkyl_array_cfetch(sr_euler->prim, cidx);
 }
 
-// Volume terms, one per cdim, each calling its kernel directly. The kernels take six pointers
-// and return a double, the shape of the volume term itself: a call through a pointer of the
-// kernel type would let the device linker match the volume term as its own callee, see a
-// recursion, and leave the stack of gkyl_hyper_dg undetermined (the driver then runs it with the
-// current stack limit, 1 KB by default, which it overflows).
+// Volume terms, one per cdim, each calling its kernel directly. The CFL rate is that of the faces
+// (gkyl_dg_fluid_conf_flux_surf).
 GKYL_CU_DH static double
 dg_sr_euler_vol_1x(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
@@ -95,7 +92,8 @@ dg_sr_euler_vol_1x(
 {
   const double *jacob_pos, *prim;
   dg_sr_euler_vol_cell_data(eqn, idx, &jacob_pos, &prim);
-  return sr_euler_vol_1x_ser_p1(xc, dx, jacob_pos, prim, qIn, qRhsOut);
+  sr_euler_vol_1x_ser_p1(xc, dx, jacob_pos, prim, qIn, qRhsOut);
+  return 0.0;
 }
 
 GKYL_CU_DH static double
@@ -106,7 +104,8 @@ dg_sr_euler_vol_2x(
 {
   const double *jacob_pos, *prim;
   dg_sr_euler_vol_cell_data(eqn, idx, &jacob_pos, &prim);
-  return sr_euler_vol_2x_ser_p1(xc, dx, jacob_pos, prim, qIn, qRhsOut);
+  sr_euler_vol_2x_ser_p1(xc, dx, jacob_pos, prim, qIn, qRhsOut);
+  return 0.0;
 }
 
 GKYL_CU_DH static double
@@ -117,7 +116,8 @@ dg_sr_euler_vol_3x(
 {
   const double *jacob_pos, *prim;
   dg_sr_euler_vol_cell_data(eqn, idx, &jacob_pos, &prim);
-  return sr_euler_vol_3x_ser_p1(xc, dx, jacob_pos, prim, qIn, qRhsOut);
+  sr_euler_vol_3x_ser_p1(xc, dx, jacob_pos, prim, qIn, qRhsOut);
+  return 0.0;
 }
 
 // Volume terms by cdim.

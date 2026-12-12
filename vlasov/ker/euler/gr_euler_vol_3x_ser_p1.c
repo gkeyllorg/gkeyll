@@ -1,5 +1,5 @@
 #include <gkyl_gr_euler_kernels.h> 
-GKYL_CU_DH double gr_euler_vol_3x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, 
+GKYL_CU_DH void gr_euler_vol_3x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, 
   const struct gkyl_gr_node_geom *geom, const double *prim, const double *fluid, double* GKYL_RESTRICT out) 
 { 
   // w[NDIM]:   Cell-center coordinates.
@@ -12,7 +12,6 @@ GKYL_CU_DH double gr_euler_vol_3x_ser_p1(const double *w, const double *dxv, con
   //            [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2].
   // fluid:     sqrt(gamma) [D, S_x, S_y, S_z, tau], Fluid input state vector.
   // out:       Incremented output.
-  // Returns the CFL frequency, sum_d (2p+1) max |lenr_d lambda_d - shift_d| / dx_d over the nodes.
 
   const double dx10 = 2.0/(dxv[0]*jacob_pos[0]); 
   const double dx11 = 2.0/(dxv[1]*jacob_pos[2]); 
@@ -29,7 +28,6 @@ GKYL_CU_DH double gr_euler_vol_3x_ser_p1(const double *w, const double *dxv, con
   double fluxy[40]; 
   double fluxz[40]; 
   double src[40]; 
-  double amax[3] = {0.0}; 
   for (int q = 0; q < 8; ++q) { 
     const struct gkyl_gr_metric_point *mp = &geom[q].metric; 
     const struct gkyl_gr_face_frame *fr = &geom[q].frame; 
@@ -52,7 +50,6 @@ GKYL_CU_DH double gr_euler_vol_3x_ser_p1(const double *w, const double *dxv, con
     fluxx[16 + q] = f[2]; 
     fluxx[24 + q] = f[3]; 
     fluxx[32 + q] = f[4]; 
-    amax[0] = fmax(amax[0], fmax(fabs(lm), fabs(lp))); 
     // Direction y: gamma^yy = sum_a e_a^y e_a^y. 
     gr_euler_node_flux(mp->lapse, mp->shift, fr->norm[1]*fr->norm[1] + fr->tau1[1]*fr->tau1[1] + fr->tau2[1]*fr->tau2[1], 1, qv, pv, f, &lm, &lp); 
     fluxy[q] = f[0]; 
@@ -60,7 +57,6 @@ GKYL_CU_DH double gr_euler_vol_3x_ser_p1(const double *w, const double *dxv, con
     fluxy[16 + q] = f[2]; 
     fluxy[24 + q] = f[3]; 
     fluxy[32 + q] = f[4]; 
-    amax[1] = fmax(amax[1], fmax(fabs(lm), fabs(lp))); 
     // Direction z: gamma^zz = sum_a e_a^z e_a^z. 
     gr_euler_node_flux(mp->lapse, mp->shift, fr->norm[2]*fr->norm[2] + fr->tau1[2]*fr->tau1[2] + fr->tau2[2]*fr->tau2[2], 2, qv, pv, f, &lm, &lp); 
     fluxz[q] = f[0]; 
@@ -68,7 +64,6 @@ GKYL_CU_DH double gr_euler_vol_3x_ser_p1(const double *w, const double *dxv, con
     fluxz[16 + q] = f[2]; 
     fluxz[24 + q] = f[3]; 
     fluxz[32 + q] = f[4]; 
-    amax[2] = fmax(amax[2], fmax(fabs(lm), fabs(lp))); 
   } 
 
   double *outD = &out[0]; 
@@ -120,5 +115,4 @@ GKYL_CU_DH double gr_euler_vol_3x_ser_p1(const double *w, const double *dxv, con
   outtau[6] += 0.6123724356957944*fluxz[39]*dx12+0.6123724356957944*fluxz[38]*dx12-0.6123724356957944*fluxz[37]*dx12-0.6123724356957944*fluxz[36]*dx12+0.6123724356957944*fluxz[35]*dx12+0.6123724356957944*fluxz[34]*dx12-0.6123724356957944*fluxz[33]*dx12-0.6123724356957944*fluxz[32]*dx12+0.6123724356957944*fluxy[39]*dx11-0.6123724356957944*fluxy[38]*dx11+0.6123724356957944*fluxy[37]*dx11-0.6123724356957944*fluxy[36]*dx11+0.6123724356957944*fluxy[35]*dx11-0.6123724356957944*fluxy[34]*dx11+0.6123724356957944*fluxy[33]*dx11-0.6123724356957944*fluxy[32]*dx11+0.3535533905932737*src[39]-0.3535533905932737*src[38]-0.3535533905932737*src[37]+0.3535533905932737*src[36]+0.3535533905932737*src[35]-0.3535533905932737*src[34]-0.3535533905932737*src[33]+0.3535533905932737*src[32]; 
   outtau[7] += 0.6123724356957944*fluxz[39]*dx12+0.6123724356957944*fluxz[38]*dx12-0.6123724356957944*fluxz[37]*dx12-0.6123724356957944*fluxz[36]*dx12-0.6123724356957944*fluxz[35]*dx12-0.6123724356957944*fluxz[34]*dx12+0.6123724356957944*fluxz[33]*dx12+0.6123724356957944*fluxz[32]*dx12+0.6123724356957944*fluxy[39]*dx11-0.6123724356957944*fluxy[38]*dx11+0.6123724356957944*fluxy[37]*dx11-0.6123724356957944*fluxy[36]*dx11-0.6123724356957944*fluxy[35]*dx11+0.6123724356957944*fluxy[34]*dx11-0.6123724356957944*fluxy[33]*dx11+0.6123724356957944*fluxy[32]*dx11+0.6123724356957944*fluxx[39]*dx10-0.6123724356957944*fluxx[38]*dx10-0.6123724356957944*fluxx[37]*dx10+0.6123724356957944*fluxx[36]*dx10+0.6123724356957944*fluxx[35]*dx10-0.6123724356957944*fluxx[34]*dx10-0.6123724356957944*fluxx[33]*dx10+0.6123724356957944*fluxx[32]*dx10+0.3535533905932737*src[39]-0.3535533905932737*src[38]-0.3535533905932737*src[37]+0.3535533905932737*src[36]-0.3535533905932737*src[35]+0.3535533905932737*src[34]+0.3535533905932737*src[33]-0.3535533905932737*src[32]; 
 
-  return 1.5*(dx10*amax[0] + dx11*amax[1] + dx12*amax[2]); 
 } 

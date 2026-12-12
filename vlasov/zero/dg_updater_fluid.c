@@ -14,6 +14,7 @@
 #include <gkyl_dg_sr_ultra_rel_euler.h>
 #include <gkyl_dg_updater_fluid.h>
 #include <gkyl_dg_updater_fluid_priv.h>
+#include <gkyl_vlasov_position_map.h>
 #include <gkyl_hyper_dg.h>
 #include <gkyl_util.h>
 
@@ -31,16 +32,21 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
   up->use_gpu = inp->use_gpu;
   assert(inp->conf_flux_surf);
   up->conf_flux_surf = gkyl_array_acquire(inp->conf_flux_surf);
+  int cdim = inp->cbasis->ndim;
+  up->rate_surf = up->use_gpu ?
+                    gkyl_array_cu_dev_new(GKYL_DOUBLE, cdim, inp->conf_flux_surf->size) :
+                    gkyl_array_new(GKYL_DOUBLE, cdim, inp->conf_flux_surf->size);
+  gkyl_array_clear(up->rate_surf, 0.0);
 
   // The equation object, whose surface term reads the fluxes stored on the faces, and the input
   // of the updater that computes them.
   struct gkyl_dg_fluid_conf_flux_surf_inp flux_inp = {
+    .conf_grid = inp->grid,
     .conf_basis = inp->cbasis,
-    .conf_range = inp->conf_range,
     .wv_eqn = inp->wv_eqn,
+    .jacob_pos = inp->pos_map ? inp->pos_map->jacob_pos : 0,
     .use_gpu = up->use_gpu,
   };
-  int cdim = inp->cbasis->ndim;
   for (int e = 0; e < 2 * cdim; ++e) {
     flux_inp.bc[e] = inp->bc[e];
   }
@@ -140,9 +146,11 @@ gkyl_dg_updater_fluid_advance(
 )
 {
   struct timespec wst = gkyl_wall_clock();
-  // The numerical flux of every face, once; then the volume terms and the surface terms, which
-  // read the stored fluxes.
-  gkyl_dg_fluid_conf_flux_surf_advance(fluid->flux_slvr, update_rng, fIn, fluid->conf_flux_surf);
+  // The numerical flux and the CFL rate of every face, once; then the volume terms and the
+  // surface terms, which read the stored fluxes.
+  gkyl_dg_fluid_conf_flux_surf_advance(
+    fluid->flux_slvr, update_rng, fIn, fluid->rate_surf, cflrate, fluid->conf_flux_surf
+  );
   gkyl_hyper_dg_advance(fluid->up_fluid, update_rng, fIn, cflrate, rhs);
   fluid->fluid_tm += gkyl_time_diff_now_sec(wst);
 }
@@ -159,6 +167,7 @@ gkyl_dg_updater_fluid_release(gkyl_dg_updater_fluid *fluid)
   gkyl_dg_eqn_release(fluid->eqn_fluid);
   gkyl_dg_fluid_conf_flux_surf_release(fluid->flux_slvr);
   gkyl_array_release(fluid->conf_flux_surf);
+  gkyl_array_release(fluid->rate_surf);
   gkyl_hyper_dg_release(fluid->up_fluid);
   gkyl_free(fluid);
 }

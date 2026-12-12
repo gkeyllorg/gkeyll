@@ -1,17 +1,15 @@
 #include <gkyl_sr_ultra_rel_euler_kernels.h> 
-GKYL_CU_DH double sr_ultra_rel_euler_vol_3x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, double gas_gamma, const double *prim, 
+GKYL_CU_DH void sr_ultra_rel_euler_vol_3x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, const double *prim, 
   const double *fluid, double* GKYL_RESTRICT out) 
 { 
   // w[NDIM]:   Cell-center coordinates.
   // dxv[NDIM]: Cell spacing (computational).
   // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal
   //            entries): the physical size of the cell in direction d is J_d dxv[d].
-  // gas_gamma: Adiabatic index.
   // prim:      Primitive variables at the 8 interior Gauss-Legendre nodes (node order of
   //            gkyl_dg_conf_nodal), in blocks [v_x, v_y, v_z, p, 1/W^2].
   // fluid:     [E, S_x, S_y, S_z], Fluid input state vector.
   // out:       Incremented output.
-  // Returns the CFL frequency, sum_d (2p+1) max |lambda_d| / dx_d over the nodes.
 
   const double dx10 = 2.0/(dxv[0]*jacob_pos[0]); 
   const double dx11 = 2.0/(dxv[1]*jacob_pos[2]); 
@@ -28,7 +26,6 @@ GKYL_CU_DH double sr_ultra_rel_euler_vol_3x_ser_p1(const double *w, const double
   double fluxx[32]; 
   double fluxy[32]; 
   double fluxz[32]; 
-  double amax[3] = {0.0}; 
   for (int q = 0; q < 8; ++q) { 
     // Direction x along the normal: vector components in the order (x, y, z). 
     const double qx[4] = {qn[q], qn[8 + q], qn[16 + q], qn[24 + q]}; 
@@ -44,7 +41,6 @@ GKYL_CU_DH double sr_ultra_rel_euler_vol_3x_ser_p1(const double *w, const double
     fluxx[8 + q] = fx[1]; 
     fluxx[16 + q] = fx[2]; 
     fluxx[24 + q] = fx[3]; 
-    amax[0] = fmax(amax[0], sr_ultra_rel_euler_max_abs_speed_prim(gas_gamma, &primx)); 
     // Direction y along the normal: vector components in the order (y, z, x). 
     const double qy[4] = {qn[q], qn[16 + q], qn[24 + q], qn[8 + q]}; 
     struct sr_ultra_rel_euler_prim primy; 
@@ -59,7 +55,6 @@ GKYL_CU_DH double sr_ultra_rel_euler_vol_3x_ser_p1(const double *w, const double
     fluxy[16 + q] = fy[1]; 
     fluxy[24 + q] = fy[2]; 
     fluxy[8 + q] = fy[3]; 
-    amax[1] = fmax(amax[1], sr_ultra_rel_euler_max_abs_speed_prim(gas_gamma, &primy)); 
     // Direction z along the normal: vector components in the order (z, x, y). 
     const double qz[4] = {qn[q], qn[24 + q], qn[8 + q], qn[16 + q]}; 
     struct sr_ultra_rel_euler_prim primz; 
@@ -74,7 +69,6 @@ GKYL_CU_DH double sr_ultra_rel_euler_vol_3x_ser_p1(const double *w, const double
     fluxz[24 + q] = fz[1]; 
     fluxz[8 + q] = fz[2]; 
     fluxz[16 + q] = fz[3]; 
-    amax[2] = fmax(amax[2], sr_ultra_rel_euler_max_abs_speed_prim(gas_gamma, &primz)); 
   } 
 
   double *outE = &out[0]; 
@@ -113,5 +107,4 @@ GKYL_CU_DH double sr_ultra_rel_euler_vol_3x_ser_p1(const double *w, const double
   outSz[6] += 0.6123724356957944*fluxz[31]*dx12+0.6123724356957944*fluxz[30]*dx12-0.6123724356957944*fluxz[29]*dx12-0.6123724356957944*fluxz[28]*dx12+0.6123724356957944*fluxz[27]*dx12+0.6123724356957944*fluxz[26]*dx12-0.6123724356957944*fluxz[25]*dx12-0.6123724356957944*fluxz[24]*dx12+0.6123724356957944*fluxy[31]*dx11-0.6123724356957944*fluxy[30]*dx11+0.6123724356957944*fluxy[29]*dx11-0.6123724356957944*fluxy[28]*dx11+0.6123724356957944*fluxy[27]*dx11-0.6123724356957944*fluxy[26]*dx11+0.6123724356957944*fluxy[25]*dx11-0.6123724356957944*fluxy[24]*dx11; 
   outSz[7] += 0.6123724356957944*fluxz[31]*dx12+0.6123724356957944*fluxz[30]*dx12-0.6123724356957944*fluxz[29]*dx12-0.6123724356957944*fluxz[28]*dx12-0.6123724356957944*fluxz[27]*dx12-0.6123724356957944*fluxz[26]*dx12+0.6123724356957944*fluxz[25]*dx12+0.6123724356957944*fluxz[24]*dx12+0.6123724356957944*fluxy[31]*dx11-0.6123724356957944*fluxy[30]*dx11+0.6123724356957944*fluxy[29]*dx11-0.6123724356957944*fluxy[28]*dx11-0.6123724356957944*fluxy[27]*dx11+0.6123724356957944*fluxy[26]*dx11-0.6123724356957944*fluxy[25]*dx11+0.6123724356957944*fluxy[24]*dx11+0.6123724356957944*fluxx[31]*dx10-0.6123724356957944*fluxx[30]*dx10-0.6123724356957944*fluxx[29]*dx10+0.6123724356957944*fluxx[28]*dx10+0.6123724356957944*fluxx[27]*dx10-0.6123724356957944*fluxx[26]*dx10-0.6123724356957944*fluxx[25]*dx10+0.6123724356957944*fluxx[24]*dx10; 
 
-  return 1.5*(dx10*amax[0] + dx11*amax[1] + dx12*amax[2]); 
 } 

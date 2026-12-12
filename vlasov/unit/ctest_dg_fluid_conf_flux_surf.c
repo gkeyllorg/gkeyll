@@ -3,15 +3,23 @@
 //   num_comp        : the size of the flux array for the bases of the fluid kernels.
 //   euler_faces_*   : every face is visited once and stored on the lower face of its upper cell
 //                     (the upper face of the last cell of a direction on the ghost cell): the
-//                     stored flux is that of the interface kernel of the two cells of the face,
-//                     and for a uniform state the physical flux, in 1x, 2x and 3x.
+//                     stored flux and CFL rate are those of the interface kernel of the two cells
+//                     of the face, and for a uniform state the flux is the physical flux, in 1x,
+//                     2x and 3x. The CFL rate of a cell is the sum over the directions of the
+//                     larger of the rates of its two faces: for a uniform state and a position-map
+//                     Jacobian J that varies from cell to cell and between directions, a face rate
+//                     is 3 max(1/J) (|u_n| + c) / dx.
 //   euler_walls_2x  : on the edges with an absorbing wall the stored flux is the wall flux of the
-//                     boundary cell, whatever the ghost cells hold, and through the fluid updater
-//                     the total mass changes by the integrals of the stored wall fluxes.
+//                     boundary cell, whatever the ghost cells hold, the CFL rate of a boundary
+//                     cell counts the rate of the wall kernel, and through the fluid updater the
+//                     total mass changes by the integrals of the stored wall fluxes.
 //   advection_*     : the stored flux is the upwind flux of the advection velocity, f of the left
-//                     cell where u > 0 and of the right cell where u < 0, at the surface nodes.
+//                     cell where u > 0 and of the right cell where u < 0, at the surface nodes;
+//                     the CFL rate of a cell is the sum over the directions of (2p+1) |u| / dx.
 //   can_pb_2x       : the stored flux of a canonical Poisson-bracket fluid is alpha_surf times the
-//                     upwind state, for one and for two fluids.
+//                     upwind state, for one and for two fluids; with characteristics that vary
+//                     from cell to cell, the CFL rate of a cell is the sum over the directions of
+//                     3 |alpha| / dx of the faster of its two faces (alpha the face average).
 #include <acutest.h>
 
 #include <math.h>
@@ -109,6 +117,35 @@ euler_random_fill(
   }
 }
 
+// Position-map Jacobian of a cell in a direction: different between the directions and from cell
+// to cell, ghost cells too.
+static double
+flux_jacob_value(int cdim, const int *idx, int dir)
+{
+  int h = 7 * dir + 1;
+  for (int d = 0; d < cdim; ++d) {
+    h += (2 * d + 3) * idx[d] * idx[d] + (d + 1) * idx[d];
+  }
+  return 1.0 + 0.25 * (h % 5);
+}
+
+// Position-map Jacobian of every cell (cdim blocks of poly_order + 1 equal entries).
+static void
+flux_jacob_fill(const struct flux_test *ft, struct gkyl_array *jacob)
+{
+  int num_nodes = ft->basis.poly_order + 1;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &ft->local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    double *jac = gkyl_array_fetch(jacob, gkyl_range_idx(&ft->local_ext, iter.idx));
+    for (int dir = 0; dir < ft->cdim; ++dir) {
+      for (int n = 0; n < num_nodes; ++n) {
+        jac[dir * num_nodes + n] = flux_jacob_value(ft->cdim, iter.idx, dir);
+      }
+    }
+  }
+}
+
 static void
 test_num_comp()
 {
@@ -143,28 +180,35 @@ test_euler_faces(int cdim)
     .gas_gamma = gas_gamma,
     .rp_type = WV_EULER_RP_HLLC,
   });
+  struct gkyl_array *jacob = gkyl_array_new(GKYL_DOUBLE, cdim * 2, ft.local_ext.volume);
+  flux_jacob_fill(&ft, jacob);
   struct gkyl_dg_fluid_conf_flux_surf *up =
     gkyl_dg_fluid_conf_flux_surf_inew(&(struct gkyl_dg_fluid_conf_flux_surf_inp){
+      .conf_grid = &ft.grid,
       .conf_basis = &ft.basis,
-      .conf_range = &ft.local,
       .wv_eqn = wv,
       .geom = geom,
+      .jacob_pos = jacob,
     });
   struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, 5 * nb, ft.local_ext.volume);
   struct gkyl_array *flux = gkyl_array_new(
     GKYL_DOUBLE, gkyl_dg_fluid_conf_flux_surf_num_comp(&ft.basis, 5), ft.local_ext.volume
   );
+  struct gkyl_array *rate_surf = gkyl_array_new(GKYL_DOUBLE, cdim, ft.local_ext.volume);
+  struct gkyl_array *cflrate = gkyl_array_new(GKYL_DOUBLE, 1, ft.local_ext.volume);
   const gkyl_dg_fluid_flux_surf_euler_kern_list *kernels[3] = {
     euler_flux_surf_x_kernels, euler_flux_surf_y_kernels, euler_flux_surf_z_kernels
   };
   const gkyl_euler_inp par = {.rp_type = WV_EULER_RP_HLLC, .gas_gamma = gas_gamma};
 
-  // Random states: the flux stored on the lower face of each cell, and on the ghost cell beyond
-  // the last cell of each direction, is that of the two cells of the face.
+  // Random states: the flux and the rate stored on the lower face of each cell, and on the ghost
+  // cell beyond the last cell of each direction, are those of the two cells of the face.
   unsigned seed = 11u + cdim;
   euler_random_fill(&ft, gas_gamma, &seed, fluid);
   gkyl_array_clear(flux, -77.0);
-  gkyl_dg_fluid_conf_flux_surf_advance(up, &ft.local, fluid, flux);
+  gkyl_array_clear(rate_surf, -77.0);
+  gkyl_array_clear(cflrate, 0.0);
+  gkyl_dg_fluid_conf_flux_surf_advance(up, &ft.local, fluid, rate_surf, cflrate, flux);
   long num_faces = 0;
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &ft.local);
@@ -178,24 +222,30 @@ test_euler_faces(int cdim)
       idx_r[dir] += 1;
       long loc_l = gkyl_range_idx(&ft.local, idx_l), loc_r = gkyl_range_idx(&ft.local, idx_r);
       double ref[20];
-      kernels[dir][cdim - 1].kernels[1](
-        &par, gkyl_wave_geom_get(geom, iter.idx), gkyl_array_cfetch(fluid, loc_l),
+      double ref_rate = kernels[dir][cdim - 1].kernels[1](
+        &par, ft.grid.dx, gkyl_array_cfetch(jacob, loc_l), gkyl_array_cfetch(jacob, loc),
+        gkyl_wave_geom_get(geom, iter.idx), gkyl_array_cfetch(fluid, loc_l),
         gkyl_array_cfetch(fluid, loc), ref
       );
       const double *fc = gkyl_array_cfetch(flux, loc);
+      const double *rc = gkyl_array_cfetch(rate_surf, loc);
       for (int k = 0; k < ncd; ++k) {
         TEST_CHECK(fc[dir * ncd + k] == ref[k]);
       }
+      TEST_CHECK(rc[dir] == ref_rate);
       num_faces += 1;
       if (iter.idx[dir] == ft.local.upper[dir]) {
-        kernels[dir][cdim - 1].kernels[1](
-          &par, gkyl_wave_geom_get(geom, idx_r), gkyl_array_cfetch(fluid, loc),
+        ref_rate = kernels[dir][cdim - 1].kernels[1](
+          &par, ft.grid.dx, gkyl_array_cfetch(jacob, loc), gkyl_array_cfetch(jacob, loc_r),
+          gkyl_wave_geom_get(geom, idx_r), gkyl_array_cfetch(fluid, loc),
           gkyl_array_cfetch(fluid, loc_r), ref
         );
         const double *fr = gkyl_array_cfetch(flux, loc_r);
+        const double *rr = gkyl_array_cfetch(rate_surf, loc_r);
         for (int k = 0; k < ncd; ++k) {
           TEST_CHECK(fr[dir * ncd + k] == ref[k]);
         }
+        TEST_CHECK(rr[dir] == ref_rate);
         num_faces += 1;
       }
     }
@@ -218,11 +268,34 @@ test_euler_faces(int cdim)
   for (int m = 0; m < 5; ++m) {
     gkyl_array_shiftc(fluid, q[m] * c0, m * nb);
   }
-  gkyl_dg_fluid_conf_flux_surf_advance(up, &ft.local, fluid, flux);
+  gkyl_array_clear(cflrate, 0.0);
+  gkyl_dg_fluid_conf_flux_surf_advance(up, &ft.local, fluid, rate_surf, cflrate, flux);
   double pr = (gas_gamma - 1.0) * (q[4] - 0.5 * (q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) / q[0]);
+  double cs = sqrt(gas_gamma * pr / q[0]);
+  // Last cells of a direction whose larger rate is on the lower or on the upper face.
+  int last_lower = 0, last_upper = 0;
   gkyl_range_iter_init(&iter, &ft.local);
   while (gkyl_range_iter_next(&iter)) {
     const double *fc = gkyl_array_cfetch(flux, gkyl_range_idx(&ft.local, iter.idx));
+    double expected = 0.0;
+    for (int dir = 0; dir < cdim; ++dir) {
+      int idx_l[3], idx_r[3];
+      gkyl_copy_int_arr(cdim, iter.idx, idx_l);
+      gkyl_copy_int_arr(cdim, iter.idx, idx_r);
+      idx_l[dir] -= 1;
+      idx_r[dir] += 1;
+      double rjac_c = 1.0 / flux_jacob_value(cdim, iter.idx, dir);
+      double rjac_lo = fmax(1.0 / flux_jacob_value(cdim, idx_l, dir), rjac_c);
+      double rjac_up = fmax(rjac_c, 1.0 / flux_jacob_value(cdim, idx_r, dir));
+      expected += 3.0 * fmax(rjac_lo, rjac_up) * (fabs(q[1 + dir] / q[0]) + cs) / ft.grid.dx[dir];
+      if (iter.idx[dir] == ft.local.upper[dir]) {
+        last_lower += rjac_lo > rjac_up;
+        last_upper += rjac_up > rjac_lo;
+      }
+    }
+    const double *rate = gkyl_array_cfetch(cflrate, gkyl_range_idx(&ft.local, iter.idx));
+    TEST_CHECK(fabs(rate[0] - expected) < 1.0e-13 * expected);
+    TEST_MSG("cell rate %.17g, expected %.17g", rate[0], expected);
     for (int dir = 0; dir < cdim; ++dir) {
       double un = q[1 + dir] / q[0];
       double fphys[5] = {q[1 + dir], q[1] * un, q[2] * un, q[3] * un, (q[4] + pr) * un};
@@ -238,8 +311,15 @@ test_euler_faces(int cdim)
     }
   }
 
+  // One last cell in 1x.
+  TEST_CHECK(cdim == 1 ? last_lower + last_upper == 1 : last_lower > 0 && last_upper > 0);
+  TEST_MSG("last cells with the larger rate below: %d, above: %d", last_lower, last_upper);
+
   gkyl_array_release(fluid);
   gkyl_array_release(flux);
+  gkyl_array_release(rate_surf);
+  gkyl_array_release(cflrate);
+  gkyl_array_release(jacob);
   gkyl_dg_fluid_conf_flux_surf_release(up);
   gkyl_wv_eqn_release(wv);
   gkyl_wave_geom_release(geom);
@@ -333,16 +413,65 @@ test_euler_walls_2x()
     gkyl_range_iter_init(&iter, e == 0 ? &skin_lo[0] : &skin_up[0]);
     while (gkyl_range_iter_next(&iter)) {
       int idx_face[2] = {iter.idx[0] + e, iter.idx[1]};
+      long loc = gkyl_range_idx(&ft.local, iter.idx);
       double ref[10];
       wall_kernels[cdim - 1].kernels[1](
-        gkyl_wv_euler_gas_gamma(wv), gkyl_wave_geom_get(geom, idx_face), e == 0 ? -1 : 1,
-        gkyl_array_cfetch(fluid, gkyl_range_idx(&ft.local, iter.idx)), ref
+        gkyl_wv_euler_gas_gamma(wv), ft.grid.dx, gkyl_array_cfetch(pos_map->jacob_pos, loc),
+        gkyl_wave_geom_get(geom, idx_face), e == 0 ? -1 : 1, gkyl_array_cfetch(fluid, loc), ref
       );
       const double *fw = gkyl_array_cfetch(flux, gkyl_range_idx(&ft.local, idx_face));
       for (int k = 0; k < ncd; ++k) {
         TEST_CHECK(fw[k] == ref[k]);
       }
     }
+  }
+
+  // The CFL rate of each cell: the sum over the directions of the larger of the rates of its two
+  // faces, that of the wall kernel on a wall face and of the interface kernel elsewhere.
+  const gkyl_euler_inp par = {.rp_type = WV_EULER_RP_HLLC, .gas_gamma = gas_gamma};
+  const gkyl_dg_fluid_flux_surf_euler_kern_list *kernels[2] = {
+    euler_flux_surf_x_kernels, euler_flux_surf_y_kernels
+  };
+  gkyl_range_iter_init(&iter, &ft.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&ft.local, iter.idx);
+    const double *jac_c = gkyl_array_cfetch(pos_map->jacob_pos, loc);
+    const double *fc = gkyl_array_cfetch(fluid, loc);
+    double expected = 0.0, buffer[10];
+    for (int dir = 0; dir < cdim; ++dir) {
+      int idx_l[2] = {iter.idx[0], iter.idx[1]}, idx_r[2] = {iter.idx[0], iter.idx[1]};
+      idx_l[dir] -= 1;
+      idx_r[dir] += 1;
+      long loc_l = gkyl_range_idx(&ft.local, idx_l), loc_r = gkyl_range_idx(&ft.local, idx_r);
+      double rate_lo, rate_up;
+      if (dir == 0 && iter.idx[0] == ft.local.lower[0]) {
+        rate_lo = wall_kernels[cdim - 1].kernels[1](
+          gas_gamma, ft.grid.dx, jac_c, gkyl_wave_geom_get(geom, iter.idx), -1, fc, buffer
+        );
+      } else {
+        rate_lo = kernels[dir][cdim - 1].kernels[1](
+          &par, ft.grid.dx, gkyl_array_cfetch(pos_map->jacob_pos, loc_l), jac_c,
+          gkyl_wave_geom_get(geom, iter.idx), gkyl_array_cfetch(fluid, loc_l), fc, buffer
+        );
+      }
+      if (dir == 0 && iter.idx[0] == ft.local.upper[0]) {
+        rate_up = wall_kernels[cdim - 1].kernels[1](
+          gas_gamma, ft.grid.dx, jac_c, gkyl_wave_geom_get(geom, idx_r), 1, fc, buffer
+        );
+      } else {
+        rate_up = kernels[dir][cdim - 1].kernels[1](
+          &par, ft.grid.dx, jac_c, gkyl_array_cfetch(pos_map->jacob_pos, loc_r),
+          gkyl_wave_geom_get(geom, idx_r), fc, gkyl_array_cfetch(fluid, loc_r), buffer
+        );
+      }
+      TEST_CHECK(rate_lo > 0.0 && rate_up > 0.0);
+      expected += fmax(rate_lo, rate_up);
+    }
+    const double *rate = gkyl_array_cfetch(cflrate, loc);
+    TEST_CHECK(rate[0] == expected);
+    TEST_MSG(
+      "cell (%d, %d): rate %.17g, expected %.17g", iter.idx[0], iter.idx[1], rate[0], expected
+    );
   }
 
   // Total rate of each conserved quantity: the cell averages of the right-hand side times the cell
@@ -402,10 +531,12 @@ test_advection(int cdim, int poly_order)
   struct gkyl_array *u_i = gkyl_array_new(GKYL_DOUBLE, cdim * nb, ft.local_ext.volume);
   struct gkyl_array *f = gkyl_array_new(GKYL_DOUBLE, nb, ft.local_ext.volume);
   struct gkyl_array *flux = gkyl_array_new(GKYL_DOUBLE, cdim * nsurf, ft.local_ext.volume);
+  struct gkyl_array *rate_surf = gkyl_array_new(GKYL_DOUBLE, cdim, ft.local_ext.volume);
+  struct gkyl_array *cflrate = gkyl_array_new(GKYL_DOUBLE, 1, ft.local_ext.volume);
   struct gkyl_dg_fluid_conf_flux_surf *up =
     gkyl_dg_fluid_conf_flux_surf_inew(&(struct gkyl_dg_fluid_conf_flux_surf_inp){
+      .conf_grid = &ft.grid,
       .conf_basis = &ft.basis,
-      .conf_range = &ft.local,
       .wv_eqn = wv,
       .u_i = u_i,
     });
@@ -428,11 +559,15 @@ test_advection(int cdim, int poly_order)
       ud[d * nb] = uvel[d] * c0;
     }
   }
-  gkyl_dg_fluid_conf_flux_surf_advance(up, &ft.local, f, flux);
+  gkyl_array_clear(cflrate, 0.0);
+  gkyl_dg_fluid_conf_flux_surf_advance(up, &ft.local, f, rate_surf, cflrate, flux);
 
   // At points of every face of the grid: u times f of the upwind cell (the flux of a uniform
   // velocity is a polynomial of the surface basis: the nodal-to-modal transform is exact).
-  double worst = 0.0;
+  double worst = 0.0, worst_rate = 0.0, expected_rate = 0.0;
+  for (int dir = 0; dir < cdim; ++dir) {
+    expected_rate += (2 * poly_order + 1) * fabs(uvel[dir]) / ft.grid.dx[dir];
+  }
   gkyl_range_iter_init(&iter, &ft.local);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&ft.local, iter.idx);
@@ -444,6 +579,10 @@ test_advection(int cdim, int poly_order)
                              gkyl_array_cfetch(f, gkyl_range_idx(&ft.local, idx_l)) :
                              gkyl_array_cfetch(f, loc);
       const double *fc = gkyl_array_cfetch(flux, loc);
+      if (dir == 0) {
+        const double *rate = gkyl_array_cfetch(cflrate, loc);
+        worst_rate = fmax(worst_rate, fabs(rate[0] - expected_rate));
+      }
       for (int n = 0; n < 4; ++n) {
         double z[3] = {0.3 - 0.4 * n, -0.7 + 0.5 * n, 0.2 * n - 0.1};
         z[dir] = uvel[dir] > 0.0 ? 1.0 : -1.0; // the face seen from the upwind cell
@@ -454,11 +593,15 @@ test_advection(int cdim, int poly_order)
   }
   TEST_CHECK(worst < 1e-13);
   TEST_MSG("cdim=%d p=%d: upwind flux error %g", cdim, poly_order, worst);
+  TEST_CHECK(worst_rate < 1e-14 * expected_rate);
+  TEST_MSG("cdim=%d p=%d: CFL rate error %g of %g", cdim, poly_order, worst_rate, expected_rate);
 
   gkyl_dg_fluid_conf_flux_surf_release(up);
   gkyl_array_release(u_i);
   gkyl_array_release(f);
   gkyl_array_release(flux);
+  gkyl_array_release(rate_surf);
+  gkyl_array_release(cflrate);
   gkyl_wv_eqn_release(wv);
 }
 
@@ -503,10 +646,12 @@ test_can_pb_2x(int num_fluids)
   struct gkyl_array *flux = gkyl_array_new(
     GKYL_DOUBLE, gkyl_dg_fluid_conf_flux_surf_num_comp(&ft.basis, num_fluids), ft.local_ext.volume
   );
+  struct gkyl_array *rate_surf = gkyl_array_new(GKYL_DOUBLE, cdim, ft.local_ext.volume);
+  struct gkyl_array *cflrate = gkyl_array_new(GKYL_DOUBLE, 1, ft.local_ext.volume);
   struct gkyl_dg_fluid_conf_flux_surf *up =
     gkyl_dg_fluid_conf_flux_surf_inew(&(struct gkyl_dg_fluid_conf_flux_surf_inp){
+      .conf_grid = &ft.grid,
       .conf_basis = &ft.basis,
-      .conf_range = &ft.local,
       .wv_eqn = wv,
       .alpha_surf = alpha_surf,
       .sgn_alpha_surf = sgn_alpha_surf,
@@ -533,13 +678,28 @@ test_can_pb_2x(int num_fluids)
       cd[d] = 1;
     }
   }
-  gkyl_dg_fluid_conf_flux_surf_advance(up, &ft.local, f, flux);
+  gkyl_array_clear(cflrate, 0.0);
+  gkyl_dg_fluid_conf_flux_surf_advance(up, &ft.local, f, rate_surf, cflrate, flux);
 
-  double worst = 0.0;
+  double worst = 0.0, worst_rate = 0.0;
+  // Cells whose larger rate in a direction is on the lower or on the upper face.
+  int faster_lower = 0, faster_upper = 0;
   gkyl_range_iter_init(&iter, &ft.local);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&ft.local, iter.idx);
     const double *ad = gkyl_array_cfetch(alpha_surf, loc), *fc = gkyl_array_cfetch(flux, loc);
+    double expected_rate = 0.0;
+    for (int dir = 0; dir < cdim; ++dir) {
+      int idx_r[2] = {iter.idx[0], iter.idx[1]};
+      idx_r[dir] += 1;
+      const double *ad_r = gkyl_array_cfetch(alpha_surf, gkyl_range_idx(&ft.local, idx_r));
+      double a_lo = fabs(ad[dir * nsurf]) / sqrt(2.0), a_up = fabs(ad_r[dir * nsurf]) / sqrt(2.0);
+      expected_rate += 3.0 * fmax(a_lo, a_up) / ft.grid.dx[dir];
+      faster_lower += a_lo > a_up;
+      faster_upper += a_up > a_lo;
+    }
+    const double *rate = gkyl_array_cfetch(cflrate, loc);
+    worst_rate = fmax(worst_rate, fabs(rate[0] - expected_rate) / expected_rate);
     for (int dir = 0; dir < cdim; ++dir) {
       int idx_l[2] = {iter.idx[0], iter.idx[1]};
       idx_l[dir] -= 1;
@@ -559,8 +719,13 @@ test_can_pb_2x(int num_fluids)
   }
   TEST_CHECK(worst < 1e-13);
   TEST_MSG("%d fluids: upwind flux error %g", num_fluids, worst);
+  TEST_CHECK(worst_rate < 1e-14);
+  TEST_MSG("%d fluids: relative CFL rate error %g", num_fluids, worst_rate);
+  TEST_CHECK(faster_lower > 0 && faster_upper > 0);
 
   gkyl_dg_fluid_conf_flux_surf_release(up);
+  gkyl_array_release(rate_surf);
+  gkyl_array_release(cflrate);
   gkyl_array_release(alpha_surf);
   gkyl_array_release(sgn_alpha_surf);
   gkyl_array_release(const_sgn_alpha);

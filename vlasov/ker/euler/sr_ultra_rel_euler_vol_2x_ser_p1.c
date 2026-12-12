@@ -1,17 +1,15 @@
 #include <gkyl_sr_ultra_rel_euler_kernels.h> 
-GKYL_CU_DH double sr_ultra_rel_euler_vol_2x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, double gas_gamma, const double *prim, 
+GKYL_CU_DH void sr_ultra_rel_euler_vol_2x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, const double *prim, 
   const double *fluid, double* GKYL_RESTRICT out) 
 { 
   // w[NDIM]:   Cell-center coordinates.
   // dxv[NDIM]: Cell spacing (computational).
   // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal
   //            entries): the physical size of the cell in direction d is J_d dxv[d].
-  // gas_gamma: Adiabatic index.
   // prim:      Primitive variables at the 4 interior Gauss-Legendre nodes (node order of
   //            gkyl_dg_conf_nodal), in blocks [v_x, v_y, v_z, p, 1/W^2].
   // fluid:     [E, S_x, S_y, S_z], Fluid input state vector.
   // out:       Incremented output.
-  // Returns the CFL frequency, sum_d (2p+1) max |lambda_d| / dx_d over the nodes.
 
   const double dx10 = 2.0/(dxv[0]*jacob_pos[0]); 
   const double dx11 = 2.0/(dxv[1]*jacob_pos[2]); 
@@ -26,7 +24,6 @@ GKYL_CU_DH double sr_ultra_rel_euler_vol_2x_ser_p1(const double *w, const double
 
   double fluxx[16]; 
   double fluxy[16]; 
-  double amax[2] = {0.0}; 
   for (int q = 0; q < 4; ++q) { 
     // Direction x along the normal: vector components in the order (x, y, z). 
     const double qx[4] = {qn[q], qn[4 + q], qn[8 + q], qn[12 + q]}; 
@@ -42,7 +39,6 @@ GKYL_CU_DH double sr_ultra_rel_euler_vol_2x_ser_p1(const double *w, const double
     fluxx[4 + q] = fx[1]; 
     fluxx[8 + q] = fx[2]; 
     fluxx[12 + q] = fx[3]; 
-    amax[0] = fmax(amax[0], sr_ultra_rel_euler_max_abs_speed_prim(gas_gamma, &primx)); 
     // Direction y along the normal: vector components in the order (y, z, x). 
     const double qy[4] = {qn[q], qn[8 + q], qn[12 + q], qn[4 + q]}; 
     struct sr_ultra_rel_euler_prim primy; 
@@ -57,7 +53,6 @@ GKYL_CU_DH double sr_ultra_rel_euler_vol_2x_ser_p1(const double *w, const double
     fluxy[8 + q] = fy[1]; 
     fluxy[12 + q] = fy[2]; 
     fluxy[4 + q] = fy[3]; 
-    amax[1] = fmax(amax[1], sr_ultra_rel_euler_max_abs_speed_prim(gas_gamma, &primy)); 
   } 
 
   double *outE = &out[0]; 
@@ -80,5 +75,4 @@ GKYL_CU_DH double sr_ultra_rel_euler_vol_2x_ser_p1(const double *w, const double
   outSz[2] += 0.8660254037844386*fluxy[15]*dx11+0.8660254037844386*fluxy[14]*dx11+0.8660254037844386*fluxy[13]*dx11+0.8660254037844386*fluxy[12]*dx11; 
   outSz[3] += 0.8660254037844386*fluxy[15]*dx11+0.8660254037844386*fluxy[14]*dx11-0.8660254037844386*fluxy[13]*dx11-0.8660254037844386*fluxy[12]*dx11+0.8660254037844386*fluxx[15]*dx10-0.8660254037844386*fluxx[14]*dx10+0.8660254037844386*fluxx[13]*dx10-0.8660254037844386*fluxx[12]*dx10; 
 
-  return 1.5*(dx10*amax[0] + dx11*amax[1]); 
 } 

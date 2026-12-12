@@ -13,8 +13,8 @@
 // ultra-relativistic gas.
 
 // Types for various kernels
-typedef double (*sr_ultra_rel_euler_vol_t)(
-  const double *w, const double *dxv, const double *jacob_pos, double gas_gamma, const double *prim,
+typedef void (*sr_ultra_rel_euler_vol_t)(
+  const double *w, const double *dxv, const double *jacob_pos, const double *prim,
   const double *fluid, double *GKYL_RESTRICT out
 );
 
@@ -35,7 +35,6 @@ struct dg_sr_ultra_rel_euler {
   struct gkyl_dg_eqn eqn; // Base object.
   sr_ultra_rel_euler_vol_t vol; // Volume kernel.
   sr_ultra_rel_euler_surf_t surf[3]; // Surface kernels.
-  double gas_gamma; // Adiabatic index.
   struct gkyl_range conf_range; // Configuration-space range.
   const struct gkyl_array *prim; // Node primitive variables [v_x, v_y, v_z, p, 1/W^2].
   // Numerical fluxes on the lower faces of each cell (gkyl_dg_fluid_conf_flux_surf): for each
@@ -70,8 +69,7 @@ void gkyl_dg_sr_ultra_rel_euler_free(const struct gkyl_ref_count *ref);
 
 /**
  * Fill the members of the equation object that are the same on the host and on the device: the
- * adiabatic index, the sizes, the range, and the arrays and the position map, which are acquired
- * (their host handles).
+ * sizes, the range, and the arrays and the position map, which are acquired (their host handles).
  *
  * @param sr_ultra_rel_euler Equation object to fill.
  * @param inp Input parameters.
@@ -81,7 +79,8 @@ void dg_sr_ultra_rel_euler_setup(
 );
 
 // Volume term. The kernel takes the position-map Jacobian of the cell (its physical size in
-// direction d is J_d dx_d) and the primitive variables at its interior nodes.
+// direction d is J_d dx_d) and the primitive variables at its interior nodes. The CFL rate is that
+// of the faces (gkyl_dg_fluid_conf_flux_surf).
 GKYL_CU_DH static double
 dg_sr_ultra_rel_euler_vol(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
@@ -91,11 +90,11 @@ dg_sr_ultra_rel_euler_vol(
   struct dg_sr_ultra_rel_euler *sr_ultra_rel_euler =
     container_of(eqn, struct dg_sr_ultra_rel_euler, eqn);
   long cidx = gkyl_range_idx(&sr_ultra_rel_euler->conf_range, idx);
-  return sr_ultra_rel_euler->vol(
+  sr_ultra_rel_euler->vol(
     xc, dx, (const double *)gkyl_array_cfetch(sr_ultra_rel_euler->jacob_pos, cidx),
-    sr_ultra_rel_euler->gas_gamma,
     (const double *)gkyl_array_cfetch(sr_ultra_rel_euler->prim, cidx), qIn, qRhsOut
   );
+  return 0.0;
 }
 
 // Surface term: the increments of the cell from the stored numerical fluxes of its two faces in

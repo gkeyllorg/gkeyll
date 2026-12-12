@@ -1,15 +1,20 @@
 #include <gkyl_gr_ultra_rel_euler_kernels.h> 
 #include <gkyl_basis_ser_2x_p1_surfx2_eval_quad.h> 
 #include <gkyl_basis_ser_2x_p1_upwind_quad_to_modal.h> 
-GKYL_CU_DH void gr_ultra_rel_euler_flux_surfy_2x_ser_p1(const gkyl_gr_ultra_rel_euler_inp *par, const struct gkyl_gr_face_frame *frame, 
+GKYL_CU_DH double gr_ultra_rel_euler_flux_surfy_2x_ser_p1(const gkyl_gr_ultra_rel_euler_inp *par, const double *dx, const double *jacob_pos_l, 
+  const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, 
   const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) 
 { 
   // par:        Riemann solver and adiabatic index of the flux at the interface.
+  // dx[NDIM]:   Cell spacing (computational).
+  // jacob_pos_l/r: Position-map Jacobian per configuration direction of the cells left/right
+  //             of the interface (cdim blocks of 2 equal entries).
   // frame:      Orthonormal frame, lenr and shift of the interface at each of its 2 surface
   //             Gauss-Legendre nodes (the lower face of the right cell).
   // fluid_l/r:  sqrt(gamma) [E, S_x, S_y, S_z], Fluid state in the cells left/right of the interface.
   // flux:       Output surface expansion of the numerical flux, along the coordinate
   //             direction ([F_E, F_Sx, F_Sy, F_Sz], 2 modes each).
+  // Returns the CFL rate of the interface.
 
   const double *E_l = &fluid_l[0]; 
   const double *Sx_l = &fluid_l[4]; 
@@ -54,8 +59,9 @@ GKYL_CU_DH void gr_ultra_rel_euler_flux_surfy_2x_ser_p1(const gkyl_gr_ultra_rel_
   gr_ultra_rel_euler_frame_rot_to_local(frame[1].tau1, frame[1].tau2, frame[1].norm, q_l[1], q_l_local[1]); 
   gr_ultra_rel_euler_frame_rot_to_local(frame[1].tau1, frame[1].tau2, frame[1].norm, q_r[1], q_r_local[1]); 
 
-  gr_ultra_rel_euler_numerical_flux(par->rp_type, par->gas_gamma, q_l_local[0], q_r_local[0], frame[0].lenr, frame[0].shift[0], fhat_local[0]); 
-  gr_ultra_rel_euler_numerical_flux(par->rp_type, par->gas_gamma, q_l_local[1], q_r_local[1], frame[1].lenr, frame[1].shift[0], fhat_local[1]); 
+  double amax = 0.0; 
+  amax = fmax(amax, gr_ultra_rel_euler_numerical_flux(par->rp_type, par->gas_gamma, q_l_local[0], q_r_local[0], frame[0].lenr, frame[0].shift[0], fhat_local[0])); 
+  amax = fmax(amax, gr_ultra_rel_euler_numerical_flux(par->rp_type, par->gas_gamma, q_l_local[1], q_r_local[1], frame[1].lenr, frame[1].shift[0], fhat_local[1])); 
 
   gr_ultra_rel_euler_frame_rot_to_global(frame[0].tau1, frame[0].tau2, frame[0].norm, fhat_local[0], fhat[0]); 
   flux_E_quad[0] = fhat[0][0]; 
@@ -74,4 +80,6 @@ GKYL_CU_DH void gr_ultra_rel_euler_flux_surfy_2x_ser_p1(const gkyl_gr_ultra_rel_
   ser_2x_p1_upwind_quad_to_modal(flux_Sy_quad, &flux[4]); 
   ser_2x_p1_upwind_quad_to_modal(flux_Sz_quad, &flux[6]); 
 
+  const double jacob_pos_min = fmin(jacob_pos_l[2], jacob_pos_r[2]); 
+  return 3.0*amax/(dx[1]*jacob_pos_min); 
 } 

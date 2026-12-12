@@ -89,7 +89,13 @@ gkyl_dg_maxwell_conf_flux_surf_rate_cu_kernel(
   struct gkyl_array *cflrate
 )
 {
-  int idx[GKYL_MAX_DIM], idx_r[GKYL_MAX_DIM];
+  long offset_up[GKYL_MAX_DIM]; // Offset of the upper neighbor in each direction.
+  for (int dir = 0; dir < cdim; ++dir) {
+    int unit[GKYL_MAX_DIM] = {0};
+    unit[dir] = 1;
+    offset_up[dir] = gkyl_range_offset(&conf_range, unit);
+  }
+  int idx[GKYL_MAX_DIM];
   for (unsigned long linc1 = threadIdx.x + blockIdx.x * blockDim.x; linc1 < conf_range.volume;
        linc1 += gridDim.x * blockDim.x) {
     gkyl_sub_range_inv_idx(&conf_range, linc1, idx);
@@ -97,12 +103,7 @@ gkyl_dg_maxwell_conf_flux_surf_rate_cu_kernel(
     const double *rate_lo = (const double *)gkyl_array_cfetch(rate_surf, loc);
     double *cflrate_c = (double *)gkyl_array_fetch(cflrate, loc);
     for (int dir = 0; dir < cdim; ++dir) {
-      for (int d = 0; d < cdim; ++d) {
-        idx_r[d] = idx[d];
-      }
-      idx_r[dir] = idx_r[dir] + 1;
-      const double *rate_up =
-        (const double *)gkyl_array_cfetch(rate_surf, gkyl_range_idx(&conf_range, idx_r));
+      const double *rate_up = (const double *)gkyl_array_cfetch(rate_surf, loc + offset_up[dir]);
       cflrate_c[0] += fmax(rate_lo[dir], rate_up[dir]);
     }
   }

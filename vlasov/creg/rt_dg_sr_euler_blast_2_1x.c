@@ -6,7 +6,7 @@
 // Exact: a rarefaction (-0.816 to 0.668), the contact at v* = 0.9604 and a shock at 0.9868, with p*
 // = 18.60 and rho = 0.09155 (left of the contact) and 10.42 in the shell between the contact and
 // the shock, which is 0.0106 wide at t = 0.4 (4 cells). The final frame (400 cells) gives rho =
-// 0.09122, p = 18.50 and v = 0.9606 on the left plateau. The shell is not resolved: its largest
+// 0.09123, p = 18.51 and v = 0.9606 on the left plateau. The shell is not resolved: its largest
 // density is 9.60, and the density falls to 0.018 just behind the contact. The L1 error of D is
 // 17%; on the same 400 cells, with one value per cell instead of two, the finite-volume twin (HLLC
 // flux) has 16%.

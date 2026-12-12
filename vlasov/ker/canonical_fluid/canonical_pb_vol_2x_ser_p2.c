@@ -1,5 +1,5 @@
 #include <gkyl_canonical_fluid_kernels.h> 
-double canonical_pb_vol_2x_ser_p2(const double *w, const double *dxv, const double *phi, const double *f, double* GKYL_RESTRICT out) 
+GKYL_CU_DH void canonical_pb_vol_2x_ser_p2(const double *w, const double *dxv, const double *phi, const double *f, double* GKYL_RESTRICT out) 
 { 
   // w[NDIM]: cell-center.
   // dxv[NDIM]: cell length.
@@ -14,5 +14,4 @@ double canonical_pb_vol_2x_ser_p2(const double *w, const double *dxv, const doub
   out[5] += (-(3.0*f[2]*phi[7])-6.708203932499369*phi[6]*f[7]-7.500000000000001*f[1]*phi[6]-3.0*phi[3]*f[5]-7.5*f[3]*phi[4]-3.3541019662496847*f[0]*phi[3]-3.3541019662496847*phi[1]*f[2])*dxdvInv; 
   out[6] += (6.708203932499369*f[5]*phi[7]+6.708203932499369*f[4]*phi[7]+7.5*f[0]*phi[7]+6.708203932499369*phi[5]*f[7]+1.5*phi[3]*f[6]+7.500000000000001*f[1]*phi[5]-3.0*f[1]*phi[4]-1.5*phi[1]*f[4]+3.3541019662496843*f[2]*phi[3]+3.3541019662496843*phi[2]*f[3])*dxdvInv; 
   out[7] += (-(1.5*phi[3]*f[7])-6.708203932499369*f[5]*phi[6]-6.708203932499369*f[4]*phi[6]-7.5*f[0]*phi[6]-6.708203932499369*phi[4]*f[6]+3.0*f[2]*phi[5]+1.5*phi[2]*f[5]-7.500000000000001*f[2]*phi[4]-3.3541019662496843*f[1]*phi[3]-3.3541019662496843*phi[1]*f[3])*dxdvInv; 
-  return 0.; 
 } 

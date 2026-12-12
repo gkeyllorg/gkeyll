@@ -1,13 +1,17 @@
 #include <gkyl_canonical_fluid_kernels.h>
 #include <gkyl_basis_ser_2x_p2_upwind_quad_to_modal.h> 
-GKYL_CU_DH void canonical_pb_two_fluid_flux_surfy_2x_ser_p2(const double *alpha_surf, const double *sgn_alpha_surf, 
+GKYL_CU_DH double canonical_pb_two_fluid_flux_surfy_2x_ser_p2(const double *dx, const double *alpha_surf, const double *sgn_alpha_surf, 
   const int *const_sgn_alpha, const double *fl, const double *fc, double* GKYL_RESTRICT flux) 
 { 
+  // dx[NDIM]: cell length.
   // alpha_surf: Surface expansion of phase space flux on the interface (the lower faces of the cell c).
   // sgn_alpha_surf: sign(alpha_surf) at quadrature points.
   // const_sgn_alpha: Boolean array true if sign(alpha_surf) is only one sign, either +1 or -1.
   // fl,fc: input state vector in the cell left of the interface and in the cell that owns it.
   // flux: output surface expansion of the upwind flux (3 modes per fluid).
+  // Returns the CFL rate of the interface.
+
+  double rdy2 = 2.0/dx[1];
 
   const double *alphaL = &alpha_surf[3];
   const double *sgn_alpha_surfL = &sgn_alpha_surf[3];
@@ -91,4 +95,5 @@ GKYL_CU_DH void canonical_pb_two_fluid_flux_surfy_2x_ser_p2(const double *alpha_
   Ghat2L[1] = 0.6324555320336759*alphaL[1]*f2UpL[2]+0.7071067811865475*(alphaL[0]*f2UpL[1]+f2UpL[0]*alphaL[1]); 
   Ghat2L[2] = 0.7071067811865475*alphaL[0]*f2UpL[2]+0.6324555320336759*alphaL[1]*f2UpL[1]; 
 
+  return 1.7677669529663687*rdy2*fabs(alphaL[0]); 
 } 
