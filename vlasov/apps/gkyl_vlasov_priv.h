@@ -526,6 +526,19 @@ int vm_find_species_idx(const gkyl_vlasov_app *app, const char *nm);
  */
 void vm_pos_c2p(const double *xcomp, double *xphys, void *ctx);
 
+/**
+ * Whether the mapping mapc2p repeats up to a translation over the period of a direction: the
+ * difference of the map at the centers of the cells of the local range and at the same points one
+ * period further along the direction is the same vector, to 1e-10 of the extent of the mapped
+ * cell centers. The geometry of the ghost cells of a periodic direction is that of the map
+ * beyond the domain, which is then that of the periodic image.
+ *
+ * @param app Vlasov app (with a mapping mapc2p)
+ * @param dir Direction
+ * @return Whether the map repeats up to a translation over the period of dir
+ */
+bool vlasov_mapc2p_is_periodic(const struct gkyl_vlasov_app *app, int dir);
+
 /** vm_fluid_em_coupling API */
 
 /**

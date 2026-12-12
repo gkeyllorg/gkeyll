@@ -798,6 +798,38 @@ vm_pos_c2p(const double *xcomp, double *xphys, void *ctx)
   gkyl_vlasov_position_map_eval_mc2p(ctx, xcomp, xphys);
 }
 
+bool
+vlasov_mapc2p_is_periodic(const struct gkyl_vlasov_app *app, int dir)
+{
+  int cdim = app->cdim;
+  // The translation of the map over the period, at the cell centers of the local range.
+  double len = app->grid.upper[dir] - app->grid.lower[dir];
+  double delta0[3] = {0.0}, x0[3] = {0.0}, scale = 0.0, err = 0.0;
+  bool is_first = true;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &app->local);
+  while (gkyl_range_iter_next(&iter)) {
+    double xc[3] = {0.0}, xc_per[3] = {0.0}, xp[3] = {0.0}, xp_per[3] = {0.0};
+    gkyl_rect_grid_cell_center(&app->grid, iter.idx, xc);
+    for (int k = 0; k < cdim; ++k) {
+      xc_per[k] = xc[k] + (k == dir ? len : 0.0);
+    }
+    app->mapc2p(0.0, xc, xp, app->c2p_ctx);
+    app->mapc2p(0.0, xc_per, xp_per, app->c2p_ctx);
+    for (int k = 0; k < cdim; ++k) {
+      double delta = xp_per[k] - xp[k];
+      if (is_first) {
+        delta0[k] = delta;
+        x0[k] = xp[k];
+      }
+      scale = fmax(scale, fmax(fabs(delta0[k]), fabs(xp[k] - x0[k])));
+      err = fmax(err, fabs(delta - delta0[k]));
+    }
+    is_first = false;
+  }
+  return !(err > 1.0e-10 * scale);
+}
+
 void
 vm_apply_bc(
   gkyl_vlasov_app *app, double tcurr, struct gkyl_array *distf[], struct gkyl_array *fluid[],

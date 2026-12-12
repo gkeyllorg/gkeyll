@@ -8,21 +8,36 @@
 // including computing the flow velocity, u, from rhou and rho, and p, the pressure, from the
 // energy in Euler (and just vth^2*rho in isothermal Euler), both at the interior Gauss-Legendre
 // nodes, and also write method, release method, and method for calculating integrated quantities.
+// Flow velocity and scalar pressure of a physical state, in the cells whose volume terms, sources
+// and diagnostics read them.
+static void
+vm_fluid_species_euler_calc_prim_vars(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid_phys
+)
+{
+  struct timespec tm = gkyl_wall_clock();
+
+  gkyl_dg_calc_fluid_vars_advance(f->calc_fluid_vars, &app->local, fluid_phys, f->u, f->p);
+
+  app->stat.fluid_species_vars_tm += gkyl_time_diff_now_sec(tm);
+}
+
 static void
 vm_fluid_species_euler_prim_vars(
   gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
 )
 {
-  struct timespec tm = gkyl_wall_clock();
-
   // The primitive variables of the physical state.
-  const struct gkyl_array *fluid_phys = f->physical_func(app, f, fluid);
+  vm_fluid_species_euler_calc_prim_vars(app, f, f->physical_func(app, f, fluid));
+}
 
-  // Flow velocity and scalar pressure of the cells whose volume terms, sources and diagnostics read
-  // them.
-  gkyl_dg_calc_fluid_vars_advance(f->calc_fluid_vars, &app->local, fluid_phys, f->u, f->p);
-
-  app->stat.fluid_species_vars_tm += gkyl_time_diff_now_sec(tm);
+// On the mapping mapc2p the kernels of the stages compute the flow velocity and the pressure at
+// their nodes: nothing is computed here (the diagnostics and the output compute their own).
+static void
+vm_fluid_species_euler_prim_vars_mapped(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
+)
+{
 }
 
 // Euler: the cell average of the total energy E.
@@ -34,12 +49,14 @@ vm_fluid_species_euler_integrated_energy(
   gkyl_dg_calc_average_range(&app->basis, 6, f->integ_mom, 4, fluid_phys, app->local);
 }
 
-// Isothermal Euler: the cell average of (1/2) rho u.u + v_t^2 rho ln rho, the free energy from
-// the density at the (p+1)^cdim Gauss-Legendre nodes of the cell (on the host: isothermal Euler
-// runs on the CPU only).
+// Isothermal Euler: the cell average of (1/2) rho u.u + v_t^2 w ln rho, the free energy from the
+// density rho (leading block of fluid_log) and its weight w (leading block of fluid_weight: the
+// density, or on the mapping mapc2p J times the density) at the (p+1)^cdim Gauss-Legendre nodes of
+// the cell (on the host: isothermal Euler runs on the CPU only).
 static void
-vm_fluid_species_iso_euler_integrated_energy(
-  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid_phys
+vm_fluid_species_iso_euler_free_energy(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid_weight,
+  const struct gkyl_array *fluid_log
 )
 {
   int cdim = app->cdim, num_basis = app->basis.num_basis, nq = app->poly_order + 1;
@@ -59,25 +76,48 @@ vm_fluid_species_iso_euler_integrated_energy(
   gkyl_range_iter_init(&iter, &app->local);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&app->local, iter.idx);
-    const double *rho = gkyl_array_cfetch(fluid_phys, loc);
+    const double *weight = gkyl_array_cfetch(fluid_weight, loc);
+    const double *rho = gkyl_array_cfetch(fluid_log, loc);
     double *int_mom = gkyl_array_fetch(f->integ_mom, loc);
     double free_energy = 0.0;
     for (int q = 0; q < num_nodes; ++q) {
-      double rho_q = 0.0;
+      double weight_q = 0.0, rho_q = 0.0;
       for (int k = 0; k < num_basis; ++k) {
+        weight_q += weight[k] * basis_at_node[q * num_basis + k];
         rho_q += rho[k] * basis_at_node[q * num_basis + k];
       }
-      free_energy += weights[q] * rho_q * log(rho_q);
+      free_energy += weights[q] * weight_q * log(rho_q);
     }
     int_mom[6] = 0.5 * int_mom[4] + vt * vt * free_energy / weight_sum;
   }
+}
+
+static void
+vm_fluid_species_iso_euler_integrated_energy(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid_phys
+)
+{
+  vm_fluid_species_iso_euler_free_energy(app, f, fluid_phys, fluid_phys);
+}
+
+// The same on the mapping mapc2p, from the state (J times the density, the weight of the node)
+// and the physical state of the output.
+static void
+vm_fluid_species_iso_euler_integrated_energy_mapped(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
+)
+{
+  vm_fluid_species_iso_euler_free_energy(app, f, fluid, f->physical_out_func(app, f, fluid));
 }
 
 // Euler and isothermal Euler integrated quantities of the physical state over the physical cells
 // (J times the computational volume on a position map): [rho, rho u_x, rho u_y, rho u_z,
 // (1/2) rho u.u, e], with u.u the weak product of the flow and its momentum, and e the energy
 // minus (1/2) rho u.u: the internal energy E - (1/2) rho u.u of Euler, the isothermal free energy
-// v_t^2 rho ln rho of isothermal Euler. The columns add up to the energy of the species.
+// v_t^2 rho ln rho of isothermal Euler. The columns add up to the energy of the species. On the
+// mapping mapc2p the state is J times the physical state: the flow velocity is that of the
+// physical state and the pressure J times it, so the cell integrals of the state are those over
+// the physical cells.
 static void
 vm_fluid_species_euler_calc_integrated(
   struct gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm
@@ -85,8 +125,8 @@ vm_fluid_species_euler_calc_integrated(
 {
   double avals_fluid[7], avals_fluid_global[7];
   gkyl_array_clear(f->integ_mom, 0.0);
-  vm_fluid_species_prim_vars(app, f, f->fluid);
   const struct gkyl_array *fluid_phys = f->physical_func(app, f, f->fluid);
+  vm_fluid_species_euler_calc_prim_vars(app, f, fluid_phys);
   // Components 0-5: rho, rho u_x, rho u_y, rho u_z, rho u.u, p; component 6: the energy.
   gkyl_dg_calc_fluid_integrated_vars(
     f->calc_fluid_vars, &app->local, fluid_phys, f->u, f->p, f->integ_mom
@@ -127,16 +167,29 @@ vm_fluid_species_euler_write(gkyl_vlasov_app *app, struct vm_fluid_species *f, d
   char fileNm[sz + 1]; // ensures no buffer overflow
   snprintf(fileNm, sizeof fileNm, fmt, app->name, f->name, frame);
 
-  // The physical state (without the position-map Jacobian), copied to the host.
-  const struct gkyl_array *fluid_out = f->physical_func(app, f, f->fluid);
+  // The physical state (without the Jacobian of the position map or of the mapping mapc2p),
+  // copied to the host.
+  const struct gkyl_array *fluid_phys = f->physical_out_func(app, f, f->fluid);
+  const struct gkyl_array *fluid_out = fluid_phys;
   if (app->use_gpu) {
     gkyl_array_copy(f->fluid_host, fluid_out);
     fluid_out = f->fluid_host;
   }
   gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, fluid_out, fileNm);
 
-  // Also write out the primitive variables (u, p)
-  vm_fluid_species_prim_vars(app, f, f->fluid);
+  if (f->is_mapped) {
+    // The evolved state of the frame, read by a restart (the state of the frame is its quotient by
+    // the Jacobian of the map, node by node).
+    cstr fileNm_restart = cstr_from_fmt("%s-%s_restart_%d.gkyl", app->name, f->name, frame);
+    if (app->use_gpu) {
+      gkyl_array_copy(f->fluid_host, f->fluid);
+    }
+    gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, f->fluid_host, fileNm_restart.str);
+    cstr_drop(&fileNm_restart);
+  }
+
+  // Also write out the primitive variables (u, p) of the physical state
+  vm_fluid_species_euler_calc_prim_vars(app, f, fluid_phys);
   const char *fmt_prim = "%s-%s_prim_vars_%d.gkyl";
   int sz_prim = gkyl_calc_strlen(fmt_prim, app->name, f->name, frame);
   char fileNm_prim[sz_prim + 1]; // ensures no buffer overflow
@@ -307,8 +360,9 @@ vm_fluid_species_euler_init(
     .use_gpu = app->use_gpu,
   });
 
-  // The faces of the absorbing walls of the edges this rank holds take the wall flux.
-  struct gkyl_dg_euler_auxfields aux_inp = {.u = f->u, .p = f->p};
+  // The faces of the edges this rank holds with a flux boundary condition take its flux. On the
+  // mapping mapc2p the solver reads the records of the map.
+  struct gkyl_dg_euler_auxfields aux_inp = {.u = f->u, .p = f->p, .records = f->map_records};
   struct gkyl_dg_updater_fluid_inp up_inp = {
     .grid = &app->grid,
     .cbasis = &app->basis,
@@ -321,7 +375,7 @@ vm_fluid_species_euler_init(
     .use_gpu = app->use_gpu,
   };
   for (int e = 0; e < 2 * app->cdim; ++e) {
-    up_inp.bc[e] = f->wall_flux_edge[e] ? GKYL_DG_FLUID_FLUX_BC_ABSORB : GKYL_DG_FLUID_FLUX_BC_NONE;
+    up_inp.bc[e] = f->flux_bc[e];
   }
   f->advect_slvr = gkyl_dg_updater_fluid_inew(&up_inp);
   f->wall_eqn = gkyl_dg_updater_fluid_acquire_eqn(f->advect_slvr);
@@ -336,9 +390,10 @@ vm_fluid_species_euler_init(
   if (app->use_gpu) {
     f->red_integ_diag = gkyl_cu_malloc(sizeof(double[7]));
   }
-  f->integrated_energy_func = f->eqn_type == GKYL_EQN_ISO_EULER ?
-                                vm_fluid_species_iso_euler_integrated_energy :
-                                vm_fluid_species_euler_integrated_energy;
+  f->integrated_energy_func = f->eqn_type != GKYL_EQN_ISO_EULER ?
+                                vm_fluid_species_euler_integrated_energy :
+                              f->is_mapped ? vm_fluid_species_iso_euler_integrated_energy_mapped :
+                                             vm_fluid_species_iso_euler_integrated_energy;
   // allocate dynamic-vector to store all-reduced integrated moments
   f->integ_diag = gkyl_dynvec_new(GKYL_DOUBLE, 6);
   f->is_first_integ_write_call = true;
@@ -353,7 +408,8 @@ vm_fluid_species_euler_init(
   f->limiter_func = !use_char_limiter      ? vm_fluid_species_euler_positivity_limiter :
                     f->weight_by_pos_jacob ? vm_fluid_species_euler_limiter_mapped :
                                              vm_fluid_species_euler_limiter;
-  f->prim_vars_func = vm_fluid_species_euler_prim_vars;
+  f->prim_vars_func = f->is_mapped ? vm_fluid_species_euler_prim_vars_mapped :
+                                     vm_fluid_species_euler_prim_vars;
   f->calc_integrated_mom_func = vm_fluid_species_euler_calc_integrated;
   f->write_func = vm_fluid_species_euler_write;
   f->release_func = vm_fluid_species_euler_release;
@@ -1411,8 +1467,16 @@ vm_fluid_species_project_state(
   gkyl_vlasov_app *app, struct vm_fluid_species *fluid_species, evalf_t func, void *ctx, double t0
 )
 {
-  // Sampled at the physical coordinates of the position map.
-  if (fluid_species->info.eval_on_nodes) {
+  if (fluid_species->is_mapped) {
+    // On the mapping mapc2p: the function at the positions of the nodes of the geometry, in the
+    // Cartesian components of the physical space, projected with the Jacobian of the map
+    // (extended range: the ghost cells have the geometry of the map beyond the domain).
+    gkyl_dg_geom_proj_jac(
+      fluid_species->dg_geom, &app->basis, &app->local_ext, t0, func, ctx,
+      fluid_species->num_equations, fluid_species->fluid_host
+    );
+  } else if (fluid_species->info.eval_on_nodes) {
+    // Sampled at the physical coordinates of the position map.
     struct gkyl_eval_on_nodes *ev = gkyl_eval_on_nodes_inew(&(struct gkyl_eval_on_nodes_inp){
       .grid = &app->grid,
       .basis = &app->basis,
@@ -1787,8 +1851,18 @@ vm_fluid_species_from_file_enabled(
   struct gkyl_app_restart_status rstat = vlasov_header_from_file(app, fname);
 
   if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
-    rstat.io_status =
-      gkyl_comm_array_read(app->comm, &app->grid, &app->local, fluid_species->fluid_host, fname);
+    if (fluid_species->is_mapped) {
+      // The evolved state of the frame, from the restart file written with it.
+      cstr fileNm_restart =
+        cstr_from_fmt("%s-%s_restart_%d.gkyl", app->name, fluid_species->name, rstat.frame);
+      rstat.io_status = gkyl_comm_array_read(
+        app->comm, &app->grid, &app->local, fluid_species->fluid_host, fileNm_restart.str
+      );
+      cstr_drop(&fileNm_restart);
+    } else {
+      rstat.io_status =
+        gkyl_comm_array_read(app->comm, &app->grid, &app->local, fluid_species->fluid_host, fname);
+    }
     if (app->use_gpu) {
       gkyl_array_copy(fluid_species->fluid, fluid_species->fluid_host);
     }
@@ -2039,6 +2113,79 @@ vm_fluid_species_weight_mapped(
   gkyl_vlasov_position_map_rescale_jacobpos_conf(app->pos_map, range, arr, arr);
 }
 
+// The physical state of a state on the mapping mapc2p, for the output: the state times the
+// reciprocal of the projection of the Jacobian of the map at the nodes of the geometry, over the
+// local range (on the host).
+static const struct gkyl_array *
+vm_fluid_species_physical_mapc2p(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
+)
+{
+  const struct gkyl_array *fluid_ho = fluid;
+  if (app->use_gpu) {
+    gkyl_array_copy(f->fluid_host, fluid);
+    fluid_ho = f->fluid_host;
+  }
+  gkyl_dg_geom_divide_jac(
+    f->dg_geom, &app->basis, &app->local, f->num_equations, fluid_ho, f->fluid_no_J_host
+  );
+  if (app->use_gpu) {
+    gkyl_array_copy(f->fluid_no_J, f->fluid_no_J_host);
+  }
+  return f->fluid_no_J;
+}
+
+// A fluid species on the mapping mapc2p: an Euler or isothermal Euler fluid in a run without a
+// field, with the vertex positivity limiter alone, without a position map, diffusion, sources,
+// collisions, forces or a held background, and not static. A direction is periodic (the map
+// repeats up to a translation over the period: the geometry of the ghost cells is that of the map
+// beyond the domain) or has copy, reflecting or absorbing edges.
+static void
+vm_fluid_species_check_mapped(const struct gkyl_vlasov_app *app, const struct vm_fluid_species *f)
+{
+  if (f->eqn_type != GKYL_EQN_EULER && f->eqn_type != GKYL_EQN_ISO_EULER) {
+    gkyl_exit("vm_fluid_species: the mapping mapc2p takes Euler and isothermal Euler fluid species "
+              "(for the other fluid species use a position map).");
+  }
+  if (app->has_field) {
+    gkyl_exit("vm_fluid_species: the mapping mapc2p takes fluid species in a run without a field.");
+  }
+  if (!app->pos_map->is_identity) {
+    gkyl_exit("vm_fluid_species: the mapping mapc2p does not take a position map.");
+  }
+  if (f->info.limit_fluid) {
+    gkyl_exit("vm_fluid_species: the mapping mapc2p does not take the characteristic slope limiter "
+              "(limit_fluid).");
+  }
+  if (f->info.diffusion.D || f->info.diffusion.Dij || f->info.source.source_id ||
+      f->info.source_bgk.source_bgk_id != GKYL_NO_SOURCE_BGK ||
+      f->info.collisions.num_cross_collisions > 0 || f->info.app_accel || f->info.background ||
+      f->info.is_static || f->info.eval_on_nodes) {
+    gkyl_exit("vm_fluid_species: the mapping mapc2p does not take diffusion, sources, collisions, "
+              "an applied acceleration, a held background, a static species or eval_on_nodes.");
+  }
+  for (int d = 0; d < app->cdim; ++d) {
+    const enum gkyl_species_bc_type *bc = d == 0 ? f->info.bcx :
+                                                   (d == 1 ? f->info.bcy : f->info.bcz);
+    bool is_periodic = false;
+    for (int i = 0; i < app->num_periodic_dir; ++i) {
+      is_periodic = is_periodic || app->periodic_dirs[i] == d;
+    }
+    for (int e = 0; e < 2; ++e) {
+      bool is_allowed = bc[e] == GKYL_SPECIES_COPY || bc[e] == GKYL_SPECIES_REFLECT ||
+                        bc[e] == GKYL_SPECIES_ABSORB;
+      if (!is_periodic && !is_allowed) {
+        gkyl_exit("vm_fluid_species: with the mapping mapc2p the edges that are not periodic take "
+                  "GKYL_SPECIES_COPY, GKYL_SPECIES_REFLECT or GKYL_SPECIES_ABSORB.");
+      }
+    }
+    if (is_periodic && !vlasov_mapc2p_is_periodic(app, d)) {
+      gkyl_exit("vm_fluid_species: with the mapping mapc2p a periodic direction needs a map that "
+                "repeats up to a translation over the period.");
+    }
+  }
+}
+
 void
 vm_fluid_species_calc_wall_loss(gkyl_vlasov_app *app, struct vm_fluid_species *f)
 {
@@ -2082,11 +2229,10 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   if (f->eqn_type == GKYL_EQN_ISO_EULER && app->use_gpu) {
     gkyl_exit("vm_fluid_species: isothermal Euler fluid species are not supported on the GPU.");
   }
-  // The face fluxes would read the faces of the mapping while the volume terms and the lift are
-  // those of the uniform grid.
-  if (app->has_mapc2p) {
-    gkyl_exit("vm_fluid_species: fluid species do not take the mapping mapc2p of the configuration "
-              "space; use a position map.");
+  // The mapping mapc2p (Euler and isothermal Euler fluids).
+  f->is_mapped = app->has_mapc2p;
+  if (f->is_mapped) {
+    vm_fluid_species_check_mapped(app, f);
   }
   f->num_equations = f->info.equation->num_equations;
   f->equation = gkyl_wv_eqn_acquire(f->info.equation);
@@ -2117,6 +2263,39 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
       mkarr(app->use_gpu, f->num_equations * app->basis.num_basis, app->local_ext.volume);
     f->physical_func = vm_fluid_species_physical_mapped;
     f->weight_func = vm_fluid_species_weight_mapped;
+  }
+  f->physical_out_func = f->physical_func;
+
+  // Mapping mapc2p: the geometry of the map at the p + 1 Gauss-Legendre nodes per direction of the
+  // solve, with the curl form of J e^i in 3D on p + 2 Gauss-Lobatto nodes per direction, and its
+  // records. The solver takes the state (J times the physical state) as it is; the output divides
+  // it by the projection of J.
+  f->dg_geom = 0;
+  f->map_records = 0;
+  f->fluid_no_J_host = 0;
+  if (f->is_mapped) {
+    f->dg_geom = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
+      .grid = &app->grid,
+      .range = &app->local_ext,
+      .nquad = app->poly_order + 1,
+      .ncurl = app->poly_order + 2,
+      .mapc2p = app->mapc2p,
+      .ctx = app->c2p_ctx,
+    });
+    f->map_records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+      .grid = &app->grid,
+      .conf_basis = &app->basis,
+      .range = &app->local_ext,
+      .dg_geom = f->dg_geom,
+      .use_gpu = app->use_gpu,
+    });
+    f->fluid_no_J =
+      mkarr(app->use_gpu, f->num_equations * app->basis.num_basis, app->local_ext.volume);
+    f->fluid_no_J_host =
+      app->use_gpu ? mkarr(false, f->num_equations * app->basis.num_basis, app->local_ext.volume) :
+                     gkyl_array_acquire(f->fluid_no_J);
+    gkyl_array_clear(f->fluid_no_J, 0.0);
+    f->physical_out_func = vm_fluid_species_physical_mapc2p;
   }
 
   // determine which directions are not periodic
@@ -2156,6 +2335,28 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     f->has_wall_flux = f->has_wall_flux || absorb_lo || absorb_up;
     f->wall_flux_edge[d] = absorb_lo && app->local.lower[d] == app->global.lower[d];
     f->wall_flux_edge[d + cdim] = absorb_up && app->local.upper[d] == app->global.upper[d];
+  }
+  // Flux boundary conditions of the edges this rank holds: the absorbing walls, and on the mapping
+  // mapc2p the copy and reflecting edges too (the Riemann flux between the trace of the boundary
+  // cell and its exterior state; their ghost cells are not read).
+  for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+    f->flux_bc[e] = GKYL_DG_FLUID_FLUX_BC_NONE;
+  }
+  for (int d = 0; d < cdim; ++d) {
+    for (int e = 0; e < 2; ++e) {
+      enum gkyl_species_bc_type bc = e == 0 ? f->lower_bc[d] : f->upper_bc[d];
+      bool holds_edge = e == 0 ? app->local.lower[d] == app->global.lower[d] :
+                                 app->local.upper[d] == app->global.upper[d];
+      enum gkyl_dg_fluid_flux_bc flux_bc = GKYL_DG_FLUID_FLUX_BC_NONE;
+      if (f->wall_flux_edge[d + e * cdim]) {
+        flux_bc = GKYL_DG_FLUID_FLUX_BC_ABSORB;
+      } else if (f->is_mapped && is_np[d] && holds_edge && bc == GKYL_SPECIES_COPY) {
+        flux_bc = GKYL_DG_FLUID_FLUX_BC_COPY;
+      } else if (f->is_mapped && is_np[d] && holds_edge && bc == GKYL_SPECIES_REFLECT) {
+        flux_bc = GKYL_DG_FLUID_FLUX_BC_REFLECT;
+      }
+      f->flux_bc[d + e * cdim] = flux_bc;
+    }
   }
 
   // Numerical fluxes on the faces: the solver of every fluid equation computes the flux of each
@@ -2410,14 +2611,15 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   }
 
   // Ghost cells: an absorbing wall is a boundary flux that reads no ghost cell, which holds a copy
-  // of the boundary cell.
+  // of the boundary cell, as do the ghost cells of the reflecting edges of the mapping mapc2p.
+  enum gkyl_bc_basic_type bc_reflect = f->is_mapped ? GKYL_BC_COPY : GKYL_BC_EULER_REFLECT;
   for (int d = 0; d < app->cdim; ++d) {
     // Lower BC updater. Copy BCs by default.
     enum gkyl_bc_basic_type bctype = GKYL_BC_COPY;
     if (f->lower_bc[d] == GKYL_SPECIES_COPY || f->lower_bc[d] == GKYL_SPECIES_ABSORB) {
       bctype = GKYL_BC_COPY;
     } else if (f->lower_bc[d] == GKYL_SPECIES_REFLECT) {
-      bctype = GKYL_BC_EULER_REFLECT;
+      bctype = bc_reflect;
     } else if (f->lower_bc[d] == GKYL_SPECIES_NO_SLIP) {
       bctype = GKYL_BC_EULER_NO_SLIP;
     } else if (f->lower_bc[d] == GKYL_SPECIES_FIXED_FUNC) {
@@ -2434,7 +2636,7 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     if (f->upper_bc[d] == GKYL_SPECIES_COPY || f->upper_bc[d] == GKYL_SPECIES_ABSORB) {
       bctype = GKYL_BC_COPY;
     } else if (f->upper_bc[d] == GKYL_SPECIES_REFLECT) {
-      bctype = GKYL_BC_EULER_REFLECT;
+      bctype = bc_reflect;
     } else if (f->upper_bc[d] == GKYL_SPECIES_NO_SLIP) {
       bctype = GKYL_BC_EULER_NO_SLIP;
     } else if (f->upper_bc[d] == GKYL_SPECIES_FIXED_FUNC) {
@@ -2718,6 +2920,11 @@ vm_fluid_species_release(const gkyl_vlasov_app *app, struct vm_fluid_species *f)
   }
   if (f->fluid_no_J) {
     gkyl_array_release(f->fluid_no_J);
+  }
+  if (f->is_mapped) {
+    gkyl_array_release(f->fluid_no_J_host);
+    gkyl_dg_metric_records_release(f->map_records);
+    gkyl_dg_geom_release(f->dg_geom);
   }
   vm_fluid_species_temp_source_release(app, &f->tsrc);
   gkyl_array_release(f->app_accel);

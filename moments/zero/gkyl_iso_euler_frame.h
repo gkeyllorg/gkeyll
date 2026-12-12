@@ -322,6 +322,33 @@ gkyl_iso_euler_frame_numerical_flux(
 }
 
 /**
+ * Numerical flux through a face on an edge of a domain, between a state and its exterior state:
+ * the state with its normal momentum times ext_sign (+1: a copy of the state; -1: its reflection
+ * in a wall).
+ *
+ * @param rp_type Riemann solver.
+ * @param vt Thermal speed.
+ * @param lenr Scale of the flux and of the wave speeds.
+ * @param edge_sign -1: the state is right of the face (the exterior state left of it); +1: the
+ *   state is left of the face.
+ * @param ext_sign Sign of the normal momentum of the exterior state.
+ * @param q State in the frame.
+ * @param flux On output, the flux in the frame.
+ * @return Largest absolute speed times lenr.
+ */
+GKYL_CU_DH static inline double
+gkyl_iso_euler_frame_edge_numerical_flux(
+  enum gkyl_wv_iso_euler_rp rp_type, double vt, double lenr, int edge_sign, double ext_sign,
+  const double *q, double *flux
+)
+{
+  const double q_ext[4] = {q[0], ext_sign * q[1], q[2], q[3]};
+  const double *ql = edge_sign < 0 ? q_ext : q;
+  const double *qr = edge_sign < 0 ? q : q_ext;
+  return gkyl_iso_euler_frame_numerical_flux(rp_type, vt, lenr, ql, qr, flux);
+}
+
+/**
  * Flux along the normal of the particles of the local Maxwellian whose normal velocity has the
  * sign sgn (kinetic flux splitting). The Maxwellian has the density and flow of q and the thermal
  * speed vt. The two halves add up to the flux F(q), and for a flow along sgn times the normal

@@ -106,6 +106,12 @@ dg_maxwell_setup(struct dg_maxwell *maxwell, const struct gkyl_dg_maxwell_inp *i
   maxwell->map_stride = inp->records->map_stride;
   maxwell->num_face_map_rec = inp->records->num_face_map_rec;
   maxwell->is_mapped = inp->records->is_mapped;
+  // The kernels of a mapped grid read poly_order + 2 nodes per direction.
+  int num_vol_nodes_mapped = 1;
+  for (int d = 0; d < cdim; ++d) {
+    num_vol_nodes_mapped *= inp->cbasis->poly_order + 2;
+  }
+  assert(!maxwell->is_mapped || inp->records->num_vol_nodes == num_vol_nodes_mapped);
 
   bool has_open = false;
   maxwell->has_pole = false;

@@ -973,6 +973,83 @@ test_mapped_free_stream(void)
   );
 }
 
+// The records take the nodes of the geometry. With p + 1 Gauss-Legendre nodes per direction at
+// p = 1 (2 per direction, with 3 Gauss-Lobatto nodes per direction of the curl form in 3D) they
+// hold 2^(cdim-1) surface and 2^cdim volume nodes per cell, and the projection of the Jacobian of
+// the map takes the Jacobian of the geometry at each volume node: the reciprocal rjac of a volume
+// node is that of the Jacobian there, and J e^a_i is the Jacobian times the dual vector, on the
+// wavy maps.
+static void
+test_mapped_geom_nodes(void)
+{
+  for (int cdim = 2; cdim <= 3; ++cdim) {
+    struct gkyl_rect_grid grid;
+    struct gkyl_range local, local_ext;
+    make_grid_on(
+      cdim, (double[]){0.0, 0.0, 0.0}, (double[]){1.0, 1.0, 1.0}, (int[]){5, 4, 3}, &grid, &local,
+      &local_ext
+    );
+    struct gkyl_basis basis;
+    gkyl_cart_modal_serendip(&basis, cdim, 1);
+    struct gkyl_dg_geom *dgg = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
+      .grid = &grid,
+      .range = &local_ext,
+      .nquad = 2,
+      .ncurl = 3,
+      .mapc2p = cdim == 2 ? wavy2_map : wavy3_map,
+    });
+    struct gkyl_dg_metric_records *rec =
+      gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+        .grid = &grid,
+        .conf_basis = &basis,
+        .range = &local_ext,
+        .dg_geom = dgg,
+      });
+    int nsn = cdim == 2 ? 2 : 4, nvn = cdim == 2 ? 4 : 8;
+    TEST_CHECK(rec->is_mapped && rec->stride == 1 && rec->map_stride == 1);
+    TEST_CHECK(rec->num_surf_nodes == nsn && rec->num_vol_nodes == nvn);
+    TEST_CHECK(rec->num_face_rec == nsn && rec->num_face_map_rec == nsn);
+    TEST_CHECK(rec->num_vol_rec == nvn && rec->num_vol_map_rec == nvn);
+
+    double err_rjac = 0.0, err_dual = 0.0, err_area = 0.0;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &local);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&local_ext, iter.idx);
+      const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
+      const struct gkyl_dg_map_vol *vmap = gkyl_array_cfetch(rec->vol_map, loc);
+      for (int n = 0; n < nvn; ++n) {
+        err_rjac = fmax(err_rjac, fabs(vmap[n].rjac * vg[n].Jc - 1.0));
+        for (int a = 0; a < 3; ++a) {
+          for (int i = 0; i < 3; ++i) {
+            err_dual = fmax(err_dual, fabs(vmap[n].jac_dual[a][i] - vg[n].Jc * vg[n].dual[a].x[i]));
+          }
+        }
+      }
+      for (int d = 0; d < cdim; ++d) {
+        const struct gkyl_dg_surf_geom *sg = gkyl_dg_geom_get_surf(dgg, d, iter.idx);
+        const struct gkyl_gr_face_frame *frame =
+          gkyl_dg_metric_records_face_frames(rec->face, rec->stride, rec->num_face_rec, d, loc);
+        const struct gkyl_dg_map_face *fmap = gkyl_dg_metric_records_face_map(
+          rec->face_map, rec->map_stride, rec->num_face_map_rec, d, loc
+        );
+        for (int s = 0; s < nsn; ++s) {
+          err_area = fmax(err_area, fabs(fmap[s].area - sg[s].area_elem));
+          err_area = fmax(err_area, fabs(frame[s].lenr - sg[s].area_elem));
+        }
+      }
+    }
+    TEST_CHECK(err_rjac < 1.0e-13);
+    TEST_MSG("%dx: largest |rjac Jc - 1| %.3e", cdim, err_rjac);
+    TEST_CHECK(err_dual == 0.0);
+    TEST_CHECK(err_area < 1.0e-14);
+    TEST_MSG("%dx: largest difference of the area element %.3e", cdim, err_area);
+
+    gkyl_dg_metric_records_release(rec);
+    gkyl_dg_geom_release(dgg);
+  }
+}
+
 // Largest departure of a frame from orthonormality in a metric, and of its normal, lenr and shift
 // from gamma^{dir,i} / sqrt(gamma^{dir,dir}), alpha sqrt(gamma^{dir,dir}) and beta^dir: the frame of
 // gkyl_gr_metric_point_face_frame for the direction dir.
@@ -1302,5 +1379,6 @@ TEST_LIST = {
   {"mapped_spacetime", test_mapped_spacetime},
   {"mapped_affine_fv", test_mapped_affine_fv},
   {"mapped_free_stream", test_mapped_free_stream},
+  {"mapped_geom_nodes", test_mapped_geom_nodes},
   {NULL, NULL}
 };

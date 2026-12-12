@@ -1,6 +1,9 @@
 #pragma once 
 #include <math.h> 
+#include <gkyl_dg_conf_nodal_kernels.h> 
+#include <gkyl_dg_map.h> 
 #include <gkyl_iso_euler_frame.h> 
+#include <gkyl_gr_metric_point.h> 
 #include <gkyl_wave_geom.h> 
 #include <gkyl_util.h> 
 EXTERN_C_BEG 
@@ -38,6 +41,31 @@ GKYL_CU_DH double iso_euler_wall_fluxy_2x_ser_p1(double vt, const double *dx, co
 GKYL_CU_DH double iso_euler_wall_fluxx_3x_ser_p1(double vt, const double *dx, const double *jacob_pos, const struct gkyl_wave_cell_geom *geom, const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
 GKYL_CU_DH double iso_euler_wall_fluxy_3x_ser_p1(double vt, const double *dx, const double *jacob_pos, const struct gkyl_wave_cell_geom *geom, const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
 GKYL_CU_DH double iso_euler_wall_fluxz_3x_ser_p1(double vt, const double *dx, const double *jacob_pos, const struct gkyl_wave_cell_geom *geom, const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
+
+// Grid mapped by mapc2p: volume term and face fluxes (dg_fluid/ms-fluid-euler-mapped.mac).
+GKYL_CU_DH void iso_euler_mapped_vol_1x_ser_p1(double vt, const double *dxv, const struct gkyl_gr_node_metric *metric, const struct gkyl_dg_map_vol *map, const double *fluid, double* GKYL_RESTRICT out);
+GKYL_CU_DH double iso_euler_mapped_flux_surfx_1x_ser_p1(const gkyl_iso_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double iso_euler_mapped_edge_flux_surfx_1x_ser_p1(const gkyl_iso_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, int edge_sign, double ext_sign, const double *fluid_skin, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double iso_euler_mapped_wall_fluxx_1x_ser_p1(double vt, const double *dx, const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, int edge_sign, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
+
+GKYL_CU_DH void iso_euler_mapped_vol_2x_ser_p1(double vt, const double *dxv, const struct gkyl_gr_node_metric *metric, const struct gkyl_dg_map_vol *map, const double *fluid, double* GKYL_RESTRICT out);
+GKYL_CU_DH double iso_euler_mapped_flux_surfx_2x_ser_p1(const gkyl_iso_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double iso_euler_mapped_edge_flux_surfx_2x_ser_p1(const gkyl_iso_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, int edge_sign, double ext_sign, const double *fluid_skin, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double iso_euler_mapped_wall_fluxx_2x_ser_p1(double vt, const double *dx, const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, int edge_sign, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
+GKYL_CU_DH double iso_euler_mapped_flux_surfy_2x_ser_p1(const gkyl_iso_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double iso_euler_mapped_edge_flux_surfy_2x_ser_p1(const gkyl_iso_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, int edge_sign, double ext_sign, const double *fluid_skin, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double iso_euler_mapped_wall_fluxy_2x_ser_p1(double vt, const double *dx, const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, int edge_sign, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
+
+GKYL_CU_DH void iso_euler_mapped_vol_3x_ser_p1(double vt, const double *dxv, const struct gkyl_gr_node_metric *metric, const struct gkyl_dg_map_vol *map, const double *fluid, double* GKYL_RESTRICT out);
+GKYL_CU_DH double iso_euler_mapped_flux_surfx_3x_ser_p1(const gkyl_iso_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double iso_euler_mapped_edge_flux_surfx_3x_ser_p1(const gkyl_iso_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, int edge_sign, double ext_sign, const double *fluid_skin, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double iso_euler_mapped_wall_fluxx_3x_ser_p1(double vt, const double *dx, const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, int edge_sign, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
+GKYL_CU_DH double iso_euler_mapped_flux_surfy_3x_ser_p1(const gkyl_iso_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double iso_euler_mapped_edge_flux_surfy_3x_ser_p1(const gkyl_iso_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, int edge_sign, double ext_sign, const double *fluid_skin, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double iso_euler_mapped_wall_fluxy_3x_ser_p1(double vt, const double *dx, const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, int edge_sign, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
+GKYL_CU_DH double iso_euler_mapped_flux_surfz_3x_ser_p1(const gkyl_iso_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double iso_euler_mapped_edge_flux_surfz_3x_ser_p1(const gkyl_iso_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, int edge_sign, double ext_sign, const double *fluid_skin, double* GKYL_RESTRICT flux);
+GKYL_CU_DH double iso_euler_mapped_wall_fluxz_3x_ser_p1(double vt, const double *dx, const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, int edge_sign, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
 
 // Explicit sources (dg_fluid/ms-fluid-iso-euler.mac).
 GKYL_CU_DH void fluid_vars_iso_source_1x_ser_p1(const double* app_accel, const double* fluid, double* GKYL_RESTRICT out);

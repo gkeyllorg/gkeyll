@@ -11,21 +11,9 @@ extern "C" {
 
 #include <cassert>
 
-__global__ void static dg_euler_set_cu_dev_ptrs(struct dg_euler *euler, int cdim)
+__global__ void static dg_euler_set_cu_dev_ptrs(struct dg_euler *euler)
 {
-  bool is_iso = euler->eqn_type == GKYL_EQN_ISO_EULER;
-
-  euler->eqn.vol_term = vol;
-  euler->eqn.surf_term = surf;
-  // No boundary surface term: the faces with a flux boundary condition store its flux.
-  euler->eqn.boundary_surf_term = 0;
-
-  euler->vol = is_iso ? dg_iso_euler_vol_kernels[cdim - 1] : dg_euler_vol_kernels[cdim - 1];
-  for (int d = 0; d < cdim; ++d) {
-    euler->surf[d] = is_iso ? dg_iso_euler_surf_kernels[d][cdim - 1] :
-                              dg_euler_surf_kernels[d][cdim - 1];
-  }
-  dg_euler_set_face_flux(euler);
+  dg_euler_set_kernels(euler);
 }
 
 struct gkyl_dg_eqn *
@@ -46,13 +34,18 @@ gkyl_dg_euler_cu_dev_inew(const struct gkyl_dg_euler_inp *inp)
   euler->cdim = cdim;
   euler->num_surf = cdim == 1 ? 1 : inp->cbasis->num_basis / (poly_order + 1);
 
-  // Arrays (acquired; device pointers in the device struct).
-  assert(inp->u && inp->p && inp->conf_flux_surf && inp->pos_map);
-  struct gkyl_array *u_ho = gkyl_array_acquire(inp->u);
-  struct gkyl_array *p_ho = gkyl_array_acquire(inp->p);
+  // Arrays (acquired; device pointers in the device struct). The flow velocity and the pressure
+  // are read by the volume term of a grid without the map mapc2p.
+  assert(inp->conf_flux_surf && inp->pos_map);
+  struct gkyl_array *u_ho = 0, *p_ho = 0;
+  if (!inp->records) {
+    assert(inp->u && inp->p);
+    u_ho = gkyl_array_acquire(inp->u);
+    p_ho = gkyl_array_acquire(inp->p);
+  }
   struct gkyl_array *conf_flux_surf_ho = gkyl_array_acquire(inp->conf_flux_surf);
-  euler->u = u_ho->on_dev;
-  euler->p = p_ho->on_dev;
+  euler->u = u_ho ? u_ho->on_dev : 0;
+  euler->p = p_ho ? p_ho->on_dev : 0;
   euler->conf_flux_surf = conf_flux_surf_ho->on_dev;
   euler->pos_map = 0; // Host pointer set after the device memcpy below.
   euler->jacob_pos = inp->pos_map->jacob_pos->on_dev;
@@ -60,11 +53,19 @@ gkyl_dg_euler_cu_dev_inew(const struct gkyl_dg_euler_inp *inp)
 
   euler->conf_range = *inp->conf_range;
 
-  // The parameters of the face fluxes and the wave geometry (acquired; its device pointer in the
-  // device struct).
+  // The parameters of the face fluxes and the geometry (acquired; device pointers in the device
+  // struct): the wave geometry, or the arrays of the records of a grid mapped by mapc2p.
   dg_euler_face_flux_setup(euler, inp);
   const struct gkyl_wave_geom *geom_ho = euler->geom;
-  euler->geom = geom_ho->on_dev;
+  const struct gkyl_dg_metric_records *records_ho = euler->records;
+  euler->geom = geom_ho ? geom_ho->on_dev : 0;
+  euler->records = 0;
+  if (records_ho) {
+    euler->face_frame = records_ho->face->on_dev;
+    euler->face_map = records_ho->face_map->on_dev;
+    euler->metric_vol = records_ho->vol->on_dev;
+    euler->vol_map = records_ho->vol_map->on_dev;
+  }
 
   euler->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(euler->eqn.flags);
@@ -73,7 +74,7 @@ gkyl_dg_euler_cu_dev_inew(const struct gkyl_dg_euler_inp *inp)
   // copy the host struct to device struct
   struct dg_euler *euler_cu = (struct dg_euler *)gkyl_cu_malloc(sizeof(struct dg_euler));
   gkyl_cu_memcpy(euler_cu, euler, sizeof(struct dg_euler), GKYL_CU_MEMCPY_H2D);
-  dg_euler_set_cu_dev_ptrs<<<1, 1>>>(euler_cu, cdim);
+  dg_euler_set_cu_dev_ptrs<<<1, 1>>>(euler_cu);
 
   // set parent on_dev pointer
   euler->eqn.on_dev = &euler_cu->eqn;
@@ -85,6 +86,13 @@ gkyl_dg_euler_cu_dev_inew(const struct gkyl_dg_euler_inp *inp)
   euler->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
   euler->jacob_pos = inp->pos_map->jacob_pos;
   euler->geom = geom_ho;
+  euler->records = records_ho;
+  if (records_ho) {
+    euler->face_frame = records_ho->face;
+    euler->face_map = records_ho->face_map;
+    euler->metric_vol = records_ho->vol;
+    euler->vol_map = records_ho->vol_map;
+  }
 
   return &euler->eqn;
 }

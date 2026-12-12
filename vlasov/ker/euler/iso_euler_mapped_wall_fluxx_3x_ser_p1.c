@@ -1,0 +1,76 @@
+#include <gkyl_iso_euler_kernels.h> 
+#include <gkyl_basis_ser_3x_p1_upwind_quad_to_modal.h> 
+GKYL_CU_DH double iso_euler_mapped_wall_fluxx_3x_ser_p1(double vt, const double *dx,
+    const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, int edge_sign,
+    const double *fluid_skin, double* GKYL_RESTRICT flux_wall) 
+{ 
+  // vt:         Thermal speed.
+  // dx[NDIM]:   Cell spacing (computational).
+  // frame:      Frames of the face: node i (of 4 surface Gauss-Legendre nodes) takes frame[i]
+  //             (norm, tau1, tau2 with the index up, and lenr, the area element of the face).
+  // map:        Terms of the map of the grid at the nodes of the face: node i takes map[i]
+  //             (rjac[0] of the cell left of the face, rjac[1] of the cell right of it).
+  // edge_sign:  -1: the face is on the lower edge (the boundary cell is right of it); +1: on
+  //             the upper edge (the boundary cell is left of it).
+  // fluid_skin: J [rho, S_x, S_y, S_z], Fluid state of the boundary cell (momentum
+  //             with the index down in the basis of the chart).
+  // flux_wall:  Output surface expansion of the flux, along the direction of the grid
+  //             (4 components, 4 modes each).
+  // Returns the CFL rate of the face.
+
+  const double es = edge_sign; 
+  // The boundary cell takes rjac[1] of the terms of the map on the lower edge, rjac[0] on the
+  // upper edge.
+  const int side = (1 - edge_sign)/2; 
+
+  const double *rho_skin = &fluid_skin[0]; 
+  const double *rhoux_skin = &fluid_skin[8]; 
+  const double *rhouy_skin = &fluid_skin[16]; 
+  const double *rhouz_skin = &fluid_skin[24]; 
+
+  double q[4][4]; 
+  q[0][0] = (0.3535533905932737*rho_skin[6]-0.3535533905932737*rho_skin[3]-0.3535533905932737*rho_skin[2]+0.3535533905932737*rho_skin[0])+es*(0.6123724356957944*rho_skin[7]-0.6123724356957944*rho_skin[5]-0.6123724356957944*rho_skin[4]+0.6123724356957944*rho_skin[1]); 
+  q[1][0] = (-(0.3535533905932737*rho_skin[6])+0.3535533905932737*rho_skin[3]-0.3535533905932737*rho_skin[2]+0.3535533905932737*rho_skin[0])+es*(-(0.6123724356957944*rho_skin[7])+0.6123724356957944*rho_skin[5]-0.6123724356957944*rho_skin[4]+0.6123724356957944*rho_skin[1]); 
+  q[2][0] = (-(0.3535533905932737*rho_skin[6])-0.3535533905932737*rho_skin[3]+0.3535533905932737*rho_skin[2]+0.3535533905932737*rho_skin[0])+es*(-(0.6123724356957944*rho_skin[7])-0.6123724356957944*rho_skin[5]+0.6123724356957944*rho_skin[4]+0.6123724356957944*rho_skin[1]); 
+  q[3][0] = (0.3535533905932737*rho_skin[6]+0.3535533905932737*rho_skin[3]+0.3535533905932737*rho_skin[2]+0.3535533905932737*rho_skin[0])+es*(0.6123724356957944*rho_skin[7]+0.6123724356957944*rho_skin[5]+0.6123724356957944*rho_skin[4]+0.6123724356957944*rho_skin[1]); 
+  q[0][1] = (0.3535533905932737*rhoux_skin[6]-0.3535533905932737*rhoux_skin[3]-0.3535533905932737*rhoux_skin[2]+0.3535533905932737*rhoux_skin[0])+es*(0.6123724356957944*rhoux_skin[7]-0.6123724356957944*rhoux_skin[5]-0.6123724356957944*rhoux_skin[4]+0.6123724356957944*rhoux_skin[1]); 
+  q[1][1] = (-(0.3535533905932737*rhoux_skin[6])+0.3535533905932737*rhoux_skin[3]-0.3535533905932737*rhoux_skin[2]+0.3535533905932737*rhoux_skin[0])+es*(-(0.6123724356957944*rhoux_skin[7])+0.6123724356957944*rhoux_skin[5]-0.6123724356957944*rhoux_skin[4]+0.6123724356957944*rhoux_skin[1]); 
+  q[2][1] = (-(0.3535533905932737*rhoux_skin[6])-0.3535533905932737*rhoux_skin[3]+0.3535533905932737*rhoux_skin[2]+0.3535533905932737*rhoux_skin[0])+es*(-(0.6123724356957944*rhoux_skin[7])-0.6123724356957944*rhoux_skin[5]+0.6123724356957944*rhoux_skin[4]+0.6123724356957944*rhoux_skin[1]); 
+  q[3][1] = (0.3535533905932737*rhoux_skin[6]+0.3535533905932737*rhoux_skin[3]+0.3535533905932737*rhoux_skin[2]+0.3535533905932737*rhoux_skin[0])+es*(0.6123724356957944*rhoux_skin[7]+0.6123724356957944*rhoux_skin[5]+0.6123724356957944*rhoux_skin[4]+0.6123724356957944*rhoux_skin[1]); 
+  q[0][2] = (0.3535533905932737*rhouy_skin[6]-0.3535533905932737*rhouy_skin[3]-0.3535533905932737*rhouy_skin[2]+0.3535533905932737*rhouy_skin[0])+es*(0.6123724356957944*rhouy_skin[7]-0.6123724356957944*rhouy_skin[5]-0.6123724356957944*rhouy_skin[4]+0.6123724356957944*rhouy_skin[1]); 
+  q[1][2] = (-(0.3535533905932737*rhouy_skin[6])+0.3535533905932737*rhouy_skin[3]-0.3535533905932737*rhouy_skin[2]+0.3535533905932737*rhouy_skin[0])+es*(-(0.6123724356957944*rhouy_skin[7])+0.6123724356957944*rhouy_skin[5]-0.6123724356957944*rhouy_skin[4]+0.6123724356957944*rhouy_skin[1]); 
+  q[2][2] = (-(0.3535533905932737*rhouy_skin[6])-0.3535533905932737*rhouy_skin[3]+0.3535533905932737*rhouy_skin[2]+0.3535533905932737*rhouy_skin[0])+es*(-(0.6123724356957944*rhouy_skin[7])-0.6123724356957944*rhouy_skin[5]+0.6123724356957944*rhouy_skin[4]+0.6123724356957944*rhouy_skin[1]); 
+  q[3][2] = (0.3535533905932737*rhouy_skin[6]+0.3535533905932737*rhouy_skin[3]+0.3535533905932737*rhouy_skin[2]+0.3535533905932737*rhouy_skin[0])+es*(0.6123724356957944*rhouy_skin[7]+0.6123724356957944*rhouy_skin[5]+0.6123724356957944*rhouy_skin[4]+0.6123724356957944*rhouy_skin[1]); 
+  q[0][3] = (0.3535533905932737*rhouz_skin[6]-0.3535533905932737*rhouz_skin[3]-0.3535533905932737*rhouz_skin[2]+0.3535533905932737*rhouz_skin[0])+es*(0.6123724356957944*rhouz_skin[7]-0.6123724356957944*rhouz_skin[5]-0.6123724356957944*rhouz_skin[4]+0.6123724356957944*rhouz_skin[1]); 
+  q[1][3] = (-(0.3535533905932737*rhouz_skin[6])+0.3535533905932737*rhouz_skin[3]-0.3535533905932737*rhouz_skin[2]+0.3535533905932737*rhouz_skin[0])+es*(-(0.6123724356957944*rhouz_skin[7])+0.6123724356957944*rhouz_skin[5]-0.6123724356957944*rhouz_skin[4]+0.6123724356957944*rhouz_skin[1]); 
+  q[2][3] = (-(0.3535533905932737*rhouz_skin[6])-0.3535533905932737*rhouz_skin[3]+0.3535533905932737*rhouz_skin[2]+0.3535533905932737*rhouz_skin[0])+es*(-(0.6123724356957944*rhouz_skin[7])-0.6123724356957944*rhouz_skin[5]+0.6123724356957944*rhouz_skin[4]+0.6123724356957944*rhouz_skin[1]); 
+  q[3][3] = (0.3535533905932737*rhouz_skin[6]+0.3535533905932737*rhouz_skin[3]+0.3535533905932737*rhouz_skin[2]+0.3535533905932737*rhouz_skin[0])+es*(0.6123724356957944*rhouz_skin[7]+0.6123724356957944*rhouz_skin[5]+0.6123724356957944*rhouz_skin[4]+0.6123724356957944*rhouz_skin[1]); 
+
+  double flux_n[4][4]; 
+  double rate = 0.0; 
+  for (int i = 0; i < 4; ++i) { 
+    const double rjac = map[i].rjac[side]; 
+    double q_local[4], fhat_local[4], fhat[4], conorm[3], cotau1[3], cotau2[3]; 
+    for (int k = 0; k < 4; ++k) { 
+      q[i][k] *= rjac; 
+    } 
+    gkyl_iso_euler_frame_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q[i], q_local); 
+    gkyl_iso_euler_frame_split_flux(vt, es, q_local, fhat_local); 
+    for (int k = 0; k < 4; ++k) { 
+      fhat_local[k] *= frame[i].lenr; 
+    } 
+    rate = fmax(rate, rjac*frame[i].lenr*gkyl_iso_euler_frame_max_abs_speed(vt, q_local)); 
+    gkyl_gr_metric_point_recip_triple(frame[i].norm, frame[i].tau1, frame[i].tau2, conorm, cotau1, cotau2); 
+    gkyl_iso_euler_frame_rot_to_global(cotau1, cotau2, conorm, fhat_local, fhat); 
+    for (int k = 0; k < 4; ++k) { 
+      flux_n[k][i] = fhat[k]; 
+    } 
+  } 
+
+  ser_3x_p1_upwind_quad_to_modal(flux_n[0], &flux_wall[0]); 
+  ser_3x_p1_upwind_quad_to_modal(flux_n[1], &flux_wall[4]); 
+  ser_3x_p1_upwind_quad_to_modal(flux_n[2], &flux_wall[8]); 
+  ser_3x_p1_upwind_quad_to_modal(flux_n[3], &flux_wall[12]); 
+
+  return 3.0*rate/dx[0]; 
+} 

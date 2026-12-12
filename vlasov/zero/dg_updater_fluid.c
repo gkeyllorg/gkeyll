@@ -60,6 +60,7 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
       .pos_map = inp->pos_map,
       .u = euler_in->u,
       .p = euler_in->p,
+      .records = euler_in->records,
       .conf_flux_surf = up->conf_flux_surf,
       .use_gpu = up->use_gpu,
     };

@@ -245,7 +245,7 @@ evalEulerInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fo
   double mom_x = rho * u; // Fluid momentum density (x-direction).
   double mom_y = 0.0; // Fluid momentum density (y-direction).
   double mom_z = 0.0; // Fluid momentum density (z-direction).
-  double Etot = p / (gas_gamma - 1.0); // Fluid total energy density.
+  double Etot = p / (gas_gamma - 1.0) + 0.5 * rho * u * u; // Fluid total energy density.
 
   // Set fluid mass density.
   fout[0] = rho;

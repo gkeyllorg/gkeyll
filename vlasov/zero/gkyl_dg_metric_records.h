@@ -19,13 +19,13 @@ typedef struct gkyl_dg_metric_records gkyl_dg_metric_records;
 // (struct gkyl_gr_face_frame) and the terms of the map (struct gkyl_dg_map_face), and at each of
 // the n^cdim volume nodes of a cell, the metric (struct gkyl_gr_node_metric) and the terms of the
 // map (struct gkyl_dg_map_vol), with n = p + 1 nodes per direction on a grid without a map and
-// n = p + 2 on a grid mapped by mapc2p. In a uniform geometry all cells and nodes share the
-// records of the first element of the arrays: a reader takes element stride*loc of an array for
-// the cell loc, and record stride*n of a block for the node n. The terms of the map have a stride
-// of their own, map_stride, which is 0 on a grid without a map. On a grid without a map the records
-// may also hold, at the volume nodes, the metric with its gradient and the frame of the coordinate
-// directions (struct gkyl_gr_node_geom), and at the center of each cell the frame of each direction
-// (struct gkyl_gr_face_frame), with the stride of face and vol.
+// the nodes of the geometry on a grid mapped by mapc2p. In a uniform geometry all cells and nodes
+// share the records of the first element of the arrays: a reader takes element stride*loc of an
+// array for the cell loc, and record stride*n of a block for the node n. The terms of the map
+// have a stride of their own, map_stride, which is 0 on a grid without a map. On a grid without a
+// map the records may also hold, at the volume nodes, the metric with its gradient and the frame
+// of the coordinate directions (struct gkyl_gr_node_geom), and at the center of each cell the
+// frame of each direction (struct gkyl_gr_face_frame), with the stride of face and vol.
 struct gkyl_dg_metric_records {
   int cdim; // Configuration-space dimensions.
   bool is_mapped; // Whether the grid is mapped by mapc2p (the records of a gkyl_dg_geom).
@@ -71,9 +71,9 @@ struct gkyl_dg_metric_records_inp {
   const struct gkyl_surf_and_vol_node_arrays *h_ij;
   const struct gkyl_surf_and_vol_node_arrays *h_ij_inv;
   const struct gkyl_surf_and_vol_node_arrays *det_h;
-  // Geometry of the grid mapped by mapc2p (gkyl_dg_geom_new on the host, with nquad =
-  // poly_order + 2, over a range that holds range), or 0 for the grid without a map. With a
-  // geometry the node arrays above are 0.
+  // Geometry of the grid mapped by mapc2p (gkyl_dg_geom_new on the host, over a range that holds
+  // range), or 0 for the grid without a map: the records have its nquad nodes per direction. With
+  // a geometry the node arrays above are 0.
   const struct gkyl_dg_geom *dg_geom;
   // Metric at a physical position: GKYL_GR_SPACETIME_EVAL_METRIC_POINT_NUM values, the members of
   // a struct gkyl_gr_metric_point (gkyl_gr_spacetime_eval_metric_point for a spacetime), and its

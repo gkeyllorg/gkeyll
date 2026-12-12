@@ -14,11 +14,15 @@ gkyl_dg_euler_free(const struct gkyl_ref_count *ref)
 {
   struct gkyl_dg_eqn *base = container_of(ref, struct gkyl_dg_eqn, ref_count);
   struct dg_euler *euler = container_of(base, struct dg_euler, eqn);
-  gkyl_array_release(euler->u);
-  gkyl_array_release(euler->p);
   gkyl_array_release(euler->conf_flux_surf);
   gkyl_vlasov_position_map_release(euler->pos_map);
-  gkyl_wave_geom_release(euler->geom);
+  if (euler->is_mapped) {
+    gkyl_dg_metric_records_release(euler->records);
+  } else {
+    gkyl_array_release(euler->u);
+    gkyl_array_release(euler->p);
+    gkyl_wave_geom_release(euler->geom);
+  }
 
   if (gkyl_dg_eqn_is_cu_dev(base)) {
     // free inner on_dev object
@@ -39,23 +43,55 @@ dg_euler_face_flux_setup(struct dg_euler *euler, const struct gkyl_dg_euler_inp 
       .rp_type = gkyl_wv_iso_euler_rp_type(wv_eqn),
       .vt = gkyl_wv_iso_euler_vt(wv_eqn),
     };
-    euler->wall_param = euler->iso_euler_par.vt;
+    euler->param = euler->iso_euler_par.vt;
   } else {
     euler->euler_par = (gkyl_euler_inp){
       .rp_type = gkyl_wv_euler_rp_type(wv_eqn),
       .gas_gamma = gkyl_wv_euler_gas_gamma(wv_eqn),
     };
-    euler->wall_param = euler->euler_par.gas_gamma;
+    euler->param = euler->euler_par.gas_gamma;
   }
+  // The grid mapped by mapc2p: its records have one element per cell, with the nodes of the
+  // kernels (poly_order + 1 per direction), and the position map is the identity.
+  euler->is_mapped = inp->records != 0;
+  euler->records = 0;
+  euler->geom = 0;
+  euler->face_frame = euler->face_map = euler->metric_vol = euler->vol_map = 0;
+  euler->num_face_rec = euler->num_face_map_rec = 0;
+  if (euler->is_mapped) {
+    const struct gkyl_dg_metric_records *records = inp->records;
+    int num_vol_nodes = 1;
+    for (int d = 0; d < euler->cdim; ++d) {
+      num_vol_nodes *= inp->cbasis->poly_order + 1;
+    }
+    assert(records->is_mapped && records->cdim == euler->cdim);
+    assert(records->num_vol_nodes == num_vol_nodes);
+    assert(inp->pos_map->is_identity);
+    euler->records = gkyl_dg_metric_records_acquire(records);
+    euler->face_frame = records->face;
+    euler->face_map = records->face_map;
+    euler->metric_vol = records->vol;
+    euler->vol_map = records->vol_map;
+    euler->num_face_rec = records->num_face_rec;
+    euler->num_face_map_rec = records->num_face_map_rec;
+  } else {
+    assert(inp->geom);
+    euler->geom = gkyl_wave_geom_acquire(inp->geom);
+  }
+  // Copy and reflecting edges are flux boundary conditions on a mapped grid only (on a grid
+  // without the map they are ghost-cell boundary conditions).
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     euler->bc[e] = GKYL_DG_FLUID_FLUX_BC_NONE;
+    euler->ext_sign[e] = 1.0;
   }
   for (int e = 0; e < 2 * euler->cdim; ++e) {
-    euler->bc[e] = inp->bc[e];
+    enum gkyl_dg_fluid_flux_bc bc = inp->bc[e];
+    bool is_ext = bc == GKYL_DG_FLUID_FLUX_BC_COPY || bc == GKYL_DG_FLUID_FLUX_BC_REFLECT;
+    assert(euler->is_mapped || !is_ext);
+    euler->bc[e] = bc;
+    euler->ext_sign[e] = bc == GKYL_DG_FLUID_FLUX_BC_REFLECT ? -1.0 : 1.0;
   }
   euler->eqn.num_face_flux = euler->eqn.num_equations * euler->num_surf;
-  assert(inp->geom);
-  euler->geom = gkyl_wave_geom_acquire(inp->geom);
 }
 
 struct gkyl_dg_eqn *
@@ -90,26 +126,22 @@ gkyl_dg_euler_inew(const struct gkyl_dg_euler_inp *inp)
   euler->jacob_pos = inp->pos_map->jacob_pos; // Borrowed; kept alive by the acquired pos_map.
   euler->jacob_stride = poly_order + 1;
 
-  euler->eqn.vol_term = vol;
-  euler->eqn.surf_term = surf;
-  // No boundary surface term: the faces with a flux boundary condition store its flux.
-  euler->eqn.boundary_surf_term = 0;
-
-  euler->vol = is_iso ? dg_iso_euler_vol_kernels[cdim - 1] : dg_euler_vol_kernels[cdim - 1];
-  for (int d = 0; d < cdim; ++d) {
-    euler->surf[d] = is_iso ? dg_iso_euler_surf_kernels[d][cdim - 1] :
-                              dg_euler_surf_kernels[d][cdim - 1];
-    assert(euler->surf[d]);
+  // The flow velocity and the pressure, read by the volume term of a grid without the map mapc2p.
+  assert(inp->conf_flux_surf);
+  euler->u = euler->p = 0;
+  if (!inp->records) {
+    assert(inp->u && inp->p);
+    euler->u = gkyl_array_acquire(inp->u);
+    euler->p = gkyl_array_acquire(inp->p);
   }
-
-  assert(inp->u && inp->p && inp->conf_flux_surf);
-  euler->u = gkyl_array_acquire(inp->u);
-  euler->p = gkyl_array_acquire(inp->p);
   euler->conf_flux_surf = gkyl_array_acquire(inp->conf_flux_surf);
   euler->conf_range = *inp->conf_range;
 
   dg_euler_face_flux_setup(euler, inp);
-  dg_euler_set_face_flux(euler);
+  dg_euler_set_kernels(euler);
+  for (int d = 0; d < cdim; ++d) {
+    assert(euler->surf[d]);
+  }
 
   euler->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(euler->eqn.flags);

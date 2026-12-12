@@ -1493,6 +1493,24 @@ struct vm_fluid_species {
   // Multiply a physical state or rate by J in place over a range (no-op on the identity map).
   void (*weight_func)(gkyl_vlasov_app *app, struct gkyl_array *arr, const struct gkyl_range *range);
 
+  // Mapping mapc2p (an Euler or isothermal Euler fluid): the state is J times the physical state,
+  // with J the Jacobian of the map, and the solver reads it with the geometry of the map at the
+  // p + 1 Gauss-Legendre nodes per direction (dg_geom, on the host) through its records. The
+  // physical state of the output is the state times the reciprocal of the projection of J at
+  // those nodes (fluid_no_J, with its host array fluid_no_J_host).
+  bool is_mapped; // the grid is mapped by mapc2p
+  struct gkyl_dg_geom *dg_geom; // geometry of the map (0 without the map)
+  struct gkyl_dg_metric_records *map_records; // its records (0 without the map)
+  struct gkyl_array *fluid_no_J_host; // host array of fluid_no_J (0 without the map)
+  // The physical state of a state for the output and its primitive variables: physical_func, or
+  // on the mapping mapc2p the division into fluid_no_J (over the local range).
+  const struct gkyl_array *(*physical_out_func)(
+    gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
+  );
+  // Flux boundary condition of each edge this rank holds ([d] lower, [d + cdim] upper edge of
+  // d): the absorbing walls, and on the mapping mapc2p the copy and reflecting edges.
+  enum gkyl_dg_fluid_flux_bc flux_bc[2 * GKYL_MAX_CDIM];
+
   struct vm_fluid_temp_source tsrc; // temperature source (Euler)
 
   struct gkyl_array *integ_mom; // Integrated moments

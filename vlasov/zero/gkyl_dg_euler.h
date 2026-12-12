@@ -4,6 +4,7 @@
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_eqn.h>
+#include <gkyl_dg_metric_records.h>
 #include <gkyl_eqn_type.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
@@ -16,14 +17,23 @@ enum gkyl_dg_fluid_flux_bc {
   GKYL_DG_FLUID_FLUX_BC_NONE = 0, // Interface flux with the ghost cell (ghost-cell BCs).
   // Absorbing wall (Euler and isothermal Euler): the flux of the particles of the local Maxwellian
   // of the boundary cell that move toward the wall.
-  GKYL_DG_FLUID_FLUX_BC_ABSORB
+  GKYL_DG_FLUID_FLUX_BC_ABSORB,
+  // Copy (Euler and isothermal Euler on a grid mapped by mapc2p): the flux of the Riemann solver
+  // between the trace of the boundary cell and a copy of it.
+  GKYL_DG_FLUID_FLUX_BC_COPY,
+  // Reflecting wall (Euler and isothermal Euler on a grid mapped by mapc2p): the flux of the
+  // Riemann solver between the trace of the boundary cell and its reflection, the trace with the
+  // momentum along the normal of the face reversed.
+  GKYL_DG_FLUID_FLUX_BC_REFLECT
 };
 
 // Auxiliary arrays of the Euler equations as passed through the fluid updater (aux_inp of
-// gkyl_dg_updater_fluid_inp).
+// gkyl_dg_updater_fluid_inp): the flow velocity and the pressure, or on a grid mapped by mapc2p
+// the records of its geometry (see gkyl_dg_euler_inp).
 struct gkyl_dg_euler_auxfields {
   const struct gkyl_array *u;
   const struct gkyl_array *p;
+  const struct gkyl_dg_metric_records *records;
 };
 
 // Input packaged as a struct
@@ -34,14 +44,20 @@ struct gkyl_dg_euler_inp {
   // Wave equation object (Euler or isothermal Euler): the system, its adiabatic index or thermal
   // speed, and the Riemann solver of its interfaces.
   const struct gkyl_wv_eqn *wv_eqn;
-  // Wave geometry of the faces, on the range of the arrays (REQUIRED).
+  // Wave geometry of the faces, on the range of the arrays (REQUIRED without records).
   const struct gkyl_wave_geom *geom;
   // Configuration-space position map (REQUIRED). On a non-identity map the state is the physical
   // one and each cell has its physical size J_d dx_d (the C^0 linear map has a constant J_d per
   // cell), so the update is the rate of the physical state.
   const struct gkyl_vlasov_position_map *pos_map;
-  const struct gkyl_array *u; // Flow velocity [ux, uy, uz] (REQUIRED).
-  const struct gkyl_array *p; // Pressure (REQUIRED).
+  const struct gkyl_array *u; // Flow velocity [ux, uy, uz] (REQUIRED without records).
+  const struct gkyl_array *p; // Pressure (REQUIRED without records).
+  // Records of the geometry of a grid mapped by mapc2p, of a gkyl_dg_geom with poly_order + 1
+  // nodes per direction on the range of the arrays, or 0 on a grid without that map. With records
+  // the state is J times the physical state, J the Jacobian of the map, with the momentum in the
+  // basis of the chart of the records; the position map is the identity, and geom, u and p are
+  // not read.
+  const struct gkyl_dg_metric_records *records;
   // Numerical fluxes on the lower faces of each cell, filled by gkyl_dg_conf_flux_surf before the
   // surface terms are evaluated (REQUIRED).
   const struct gkyl_array *conf_flux_surf;
@@ -64,6 +80,15 @@ struct gkyl_dg_euler_inp {
  * and s the largest speed through the face over its surface Gauss-Legendre points: that of the
  * Riemann solver, or the largest characteristic speed of the boundary state along the normal
  * (absorbing wall).
+ *
+ * On a grid mapped by mapc2p (records) the volume term and the fluxes are evaluated at the nodes
+ * of the records. At a volume node the state is that of the expansion times the reciprocal of the
+ * projection of J at the node; at a node of a face each cell divides its trace by its own trace of
+ * the projection of J, the two states are taken to the frame of the node, and the flux of the
+ * Riemann solver returns to the basis of the chart. The flux of a copy or reflecting edge is that
+ * of the Riemann solver between the trace of the boundary cell and its exterior state. The CFL
+ * rate of a face is the largest over its nodes of (2p+1) s A max(1/J_l, 1/J_r)/dx, with A the area
+ * element of the face and J_l, J_r the traces of the projections of J of its two cells.
  *
  * @param inp Input parameters defined in gkyl_dg_euler_inp struct.
  * @return Pointer to euler equation object
