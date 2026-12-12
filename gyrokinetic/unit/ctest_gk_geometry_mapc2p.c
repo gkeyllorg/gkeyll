@@ -800,7 +800,77 @@ test_mapc2p_partitions(void)
   gkyl_position_map_release(pmap);
 }
 
+/**
+ * Evaluate an axial field whose corner interpolant changes slope at the first cell face.
+ *
+ * @param t Unused time.
+ * @param xn Computational coordinates (r, alpha, z).
+ * @param out Cartesian magnetic field components.
+ * @param ctx Unused context.
+ */
+static void
+kinked_bfield(double t, const double *xn, double *out, void *ctx)
+{
+  double z = xn[2];
+  out[0] = out[1] = 0.0;
+  // Curvature inside the first cell distinguishes the interior and corner fields.
+  out[2] = 1.0 + 10.0 * fmin(z, 0.125) + fmax(0.0, z - 0.125) + z * fmax(0.0, 0.125 - z);
+}
+
+static void
+test_mapc2p_numeric_map_at_slope_change_ho(void)
+{
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 3, (double[]){1, -0.1, 0}, (double[]){2, 0.1, 1}, (int[]){1, 1, 8});
+  struct gkyl_range local, ext;
+  gkyl_create_grid_ranges(&grid, (int[]){1, 1, 1}, &ext, &local);
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, 3, 1);
+  struct gkyl_position_map *pmap = gkyl_position_map_new(
+    (struct gkyl_position_map_inp){.id = GKYL_PMAP_CONSTANT_DB_NUMERIC, .map_strength = 1.0}, grid,
+    local, ext, local, ext, basis
+  );
+
+  // Build both the uniform reference field and the resulting nonuniform geometry.
+  struct gkyl_gk_geometry_inp inp = {
+    .geometry_id = GKYL_GEOMETRY_MAPC2P,
+    .mapc2p = mapc2p,
+    .bfield_func = kinked_bfield,
+    .position_map = pmap,
+    .grid = grid,
+    .local = local,
+    .local_ext = ext,
+    .global = local,
+    .global_ext = ext,
+    .basis = basis,
+    .geo_grid = grid,
+    .geo_local = local,
+    .geo_local_ext = ext,
+    .geo_global = local,
+    .geo_global_ext = ext,
+    .geo_basis = basis,
+  };
+  struct gk_geometry *geo = gkyl_gk_geometry_mapc2p_new(&inp);
+
+  // Just past the kink some reachable targets exhaust the Ridders iteration budget.
+  // Check the physical coordinate against the analytic inverse on both sides.
+  double previous = -1.0;
+  for (int i = 0; i <= 1024; ++i) {
+    double x = i / 1024.0, mapped;
+    double target = 2.125 * x;
+    double expected = target <= 1.25 ? target / 10.0 : 0.125 + (target - 1.25);
+    pmap->maps[2](0, &x, &mapped, pmap->ctxs[2]);
+    TEST_CHECK(fabs(mapped - expected) < 2e-11);
+    TEST_MSG("x %.12g, mapped %.12g, expected %.12g", x, mapped, expected);
+    TEST_CHECK(mapped > previous);
+    previous = mapped;
+  }
+  gkyl_gk_geometry_release(geo);
+  gkyl_position_map_release(pmap);
+}
+
 TEST_LIST = {
+  {"mapc2p_numeric_map_at_slope_change_ho", test_mapc2p_numeric_map_at_slope_change_ho},
   {"mapc2p_partitions", test_mapc2p_partitions},
   {"test_mapc2p_3x_p1_ho", test_mapc2p_3x_p1_ho},
   {"test_mapc2p_3x_p1_pmap_ho", test_mapc2p_3x_p1_pmap_ho},

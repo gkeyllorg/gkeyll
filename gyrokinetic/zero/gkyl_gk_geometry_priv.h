@@ -52,6 +52,14 @@ gk_geometry_node_coord_world(
   return gk_geometry_node_coord(grid, local, global, nrange, dir, node, num_nodes, quadrature);
 }
 
+/**
+ * Gather the uniform geometry's reference field for constant-dB mapping.
+ *
+ * @param inp Geometry input containing the simulation grid, map, and communicator.
+ * @param geo_3d First-pass three-dimensional geometry.
+ */
+void gk_geometry_set_position_map_bmag(struct gkyl_gk_geometry_inp *inp, struct gk_geometry *geo_3d);
+
 // Set optimize_map=false to sample tangents without changing the established position map.
 struct gk_geometry *gk_geometry_tok_init(struct gkyl_gk_geometry_inp *inp, bool optimize_map);
 struct gk_geometry *gk_geometry_mapc2p_init(struct gkyl_gk_geometry_inp *inp, bool optimize_map);
@@ -136,6 +144,8 @@ gk_geometry_surf_alloc_nodal(struct gk_geometry *gk_geom, int dir)
     gkyl_array_new(GKYL_DOUBLE, 1, gk_geom->nrange_surf[dir].volume);
   gk_geom->geo_surf[dir].jacobgeo_nodal =
     gkyl_array_new(GKYL_DOUBLE, 1, gk_geom->nrange_surf[dir].volume);
+  gk_geom->geo_surf[dir].jacobgeo_signed_nodal =
+    gkyl_array_new(GKYL_DOUBLE, 1, gk_geom->nrange_surf[dir].volume);
   gk_geom->geo_surf[dir].b_i_nodal =
     gkyl_array_new(GKYL_DOUBLE, 3, gk_geom->nrange_surf[dir].volume);
   gk_geom->geo_surf[dir].b_i_nodal_fd =
@@ -206,6 +216,7 @@ gk_geometry_surf_release_nodal(struct gk_geometry *gk_geom, int dir)
   gkyl_array_release(gk_geom->geo_surf[dir].ddtheta_nodal);
   gkyl_array_release(gk_geom->geo_surf[dir].ddpsi_nodal);
   gkyl_array_release(gk_geom->geo_surf[dir].jacobgeo_nodal);
+  gkyl_array_release(gk_geom->geo_surf[dir].jacobgeo_signed_nodal);
   gkyl_array_release(gk_geom->geo_surf[dir].b_i_nodal);
   gkyl_array_release(gk_geom->geo_surf[dir].b_i_nodal_fd);
   gkyl_array_release(gk_geom->geo_surf[dir].cmag_nodal);
