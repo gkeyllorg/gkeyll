@@ -183,9 +183,8 @@ gr_ultra_rel_euler_to_frame(
   const struct wv_gr_ultra_rel_euler *gr_ultra_rel_euler, const double *q, double *qlocal
 )
 {
-  sr_ultra_rel_euler_rot_to_local(
-    &gr_ultra_rel_euler->sr.eqn, gr_ultra_rel_euler->tau1, gr_ultra_rel_euler->tau2,
-    gr_ultra_rel_euler->norm, q, qlocal
+  gr_ultra_rel_euler_frame_rot_to_local(
+    gr_ultra_rel_euler->tau1, gr_ultra_rel_euler->tau2, gr_ultra_rel_euler->norm, q, qlocal
   );
 }
 
@@ -263,7 +262,7 @@ gkyl_wv_gr_ultra_rel_euler_inew(const struct gkyl_wv_gr_ultra_rel_euler_inp *inp
 
   eqn->check_inv_func = gr_ultra_rel_euler_check_inv;
   eqn->max_speed_func = gr_ultra_rel_euler_max_speed;
-  eqn->rotate_to_local_func = sr_ultra_rel_euler_rot_to_local;
+  eqn->rotate_to_local_func = gr_ultra_rel_euler_rot_to_local;
   eqn->rotate_to_global_func = gr_ultra_rel_euler_rot_to_global;
 
   eqn->wall_bc_func = sr_ultra_rel_euler_wall;

@@ -1,10 +1,10 @@
 #include <gkyl_sr_euler_kernels.h> 
 #include <gkyl_basis_ser_2x_p1_surfx1_eval_quad.h> 
 #include <gkyl_basis_ser_2x_p1_upwind_quad_to_modal.h> 
-GKYL_CU_DH void sr_euler_flux_surfx_2x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, 
+GKYL_CU_DH void sr_euler_flux_surfx_2x_ser_p1(const gkyl_sr_euler_inp *par, const struct gkyl_wave_cell_geom *geom, 
   const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) 
 { 
-  // wv_eqn:     SR Euler wave equation: the Riemann solver for the flux at the interface.
+  // par:        Riemann solver and equation of state of the flux at the interface.
   // geom:       Geometry of the interface (the lower face of the right cell).
   // fluid_l/r:  [D, S_x, S_y, S_z, tau], Fluid state in the cells left/right of the interface.
   // flux:       Output surface expansion of the numerical flux, along the coordinate
@@ -45,8 +45,8 @@ GKYL_CU_DH void sr_euler_flux_surfx_2x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, 
   q_r[0][2] = ser_2x_p1_surfx1_eval_quad_node_0_l(Sy_r); 
   q_r[0][3] = ser_2x_p1_surfx1_eval_quad_node_0_l(Sz_r); 
   q_r[0][4] = ser_2x_p1_surfx1_eval_quad_node_0_l(tau_r); 
-  sr_euler_rot_to_local(wv_eqn, geom->tau1[0], geom->tau2[0], geom->norm[0], q_l[0], q_l_local[0]); 
-  sr_euler_rot_to_local(wv_eqn, geom->tau1[0], geom->tau2[0], geom->norm[0], q_r[0], q_r_local[0]); 
+  sr_euler_frame_rot_to_local(geom->tau1[0], geom->tau2[0], geom->norm[0], q_l[0], q_l_local[0]); 
+  sr_euler_frame_rot_to_local(geom->tau1[0], geom->tau2[0], geom->norm[0], q_r[0], q_r_local[0]); 
 
   q_l[1][0] = ser_2x_p1_surfx1_eval_quad_node_1_r(D_l); 
   q_l[1][1] = ser_2x_p1_surfx1_eval_quad_node_1_r(Sx_l); 
@@ -58,16 +58,16 @@ GKYL_CU_DH void sr_euler_flux_surfx_2x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, 
   q_r[1][2] = ser_2x_p1_surfx1_eval_quad_node_1_l(Sy_r); 
   q_r[1][3] = ser_2x_p1_surfx1_eval_quad_node_1_l(Sz_r); 
   q_r[1][4] = ser_2x_p1_surfx1_eval_quad_node_1_l(tau_r); 
-  sr_euler_rot_to_local(wv_eqn, geom->tau1[0], geom->tau2[0], geom->norm[0], q_l[1], q_l_local[1]); 
-  sr_euler_rot_to_local(wv_eqn, geom->tau1[0], geom->tau2[0], geom->norm[0], q_r[1], q_r_local[1]); 
+  sr_euler_frame_rot_to_local(geom->tau1[0], geom->tau2[0], geom->norm[0], q_l[1], q_l_local[1]); 
+  sr_euler_frame_rot_to_local(geom->tau1[0], geom->tau2[0], geom->norm[0], q_r[1], q_r_local[1]); 
 
-  sr_euler_numerical_flux(wv_eqn, q_l_local[0], q_r_local[0], fhat_local[0]); 
-  sr_euler_numerical_flux(wv_eqn, q_l_local[1], q_r_local[1], fhat_local[1]); 
+  sr_euler_numerical_flux(par->rp_type, &par->eos, q_l_local[0], q_r_local[0], fhat_local[0]); 
+  sr_euler_numerical_flux(par->rp_type, &par->eos, q_l_local[1], q_r_local[1], fhat_local[1]); 
 
   for (int i = 0; i < 5; ++i) { 
     fhat_local[0][i] *= lenr; 
   } 
-  sr_euler_rot_to_global(wv_eqn, geom->tau1[0], geom->tau2[0], geom->norm[0], fhat_local[0], fhat[0]); 
+  sr_euler_frame_rot_to_global(geom->tau1[0], geom->tau2[0], geom->norm[0], fhat_local[0], fhat[0]); 
   flux_D_quad[0] = fhat[0][0]; 
   flux_Sx_quad[0] = fhat[0][1]; 
   flux_Sy_quad[0] = fhat[0][2]; 
@@ -77,7 +77,7 @@ GKYL_CU_DH void sr_euler_flux_surfx_2x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, 
   for (int i = 0; i < 5; ++i) { 
     fhat_local[1][i] *= lenr; 
   } 
-  sr_euler_rot_to_global(wv_eqn, geom->tau1[0], geom->tau2[0], geom->norm[0], fhat_local[1], fhat[1]); 
+  sr_euler_frame_rot_to_global(geom->tau1[0], geom->tau2[0], geom->norm[0], fhat_local[1], fhat[1]); 
   flux_D_quad[1] = fhat[1][0]; 
   flux_Sx_quad[1] = fhat[1][1]; 
   flux_Sy_quad[1] = fhat[1][2]; 

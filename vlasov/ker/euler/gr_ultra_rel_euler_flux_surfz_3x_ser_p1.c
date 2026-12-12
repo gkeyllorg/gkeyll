@@ -1,10 +1,10 @@
 #include <gkyl_gr_ultra_rel_euler_kernels.h> 
 #include <gkyl_basis_ser_3x_p1_surfx3_eval_quad.h> 
 #include <gkyl_basis_ser_3x_p1_upwind_quad_to_modal.h> 
-GKYL_CU_DH void gr_ultra_rel_euler_flux_surfz_3x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_gr_face_frame *frame, 
+GKYL_CU_DH void gr_ultra_rel_euler_flux_surfz_3x_ser_p1(const gkyl_gr_ultra_rel_euler_inp *par, const struct gkyl_gr_face_frame *frame, 
   const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) 
 { 
-  // wv_eqn:     Ultra-relativistic GR Euler wave equation: the Riemann solver for the flux at the interface.
+  // par:        Riemann solver and adiabatic index of the flux at the interface.
   // frame:      Orthonormal frame, lenr and shift of the interface at each of its 4 surface
   //             Gauss-Legendre nodes (the lower face of the right cell).
   // fluid_l/r:  sqrt(gamma) [E, S_x, S_y, S_z], Fluid state in the cells left/right of the interface.
@@ -40,8 +40,8 @@ GKYL_CU_DH void gr_ultra_rel_euler_flux_surfz_3x_ser_p1(const struct gkyl_wv_eqn
   q_r[0][1] = ser_3x_p1_surfx3_eval_quad_node_0_l(Sx_r); 
   q_r[0][2] = ser_3x_p1_surfx3_eval_quad_node_0_l(Sy_r); 
   q_r[0][3] = ser_3x_p1_surfx3_eval_quad_node_0_l(Sz_r); 
-  sr_ultra_rel_euler_rot_to_local(wv_eqn, frame[0].tau1, frame[0].tau2, frame[0].norm, q_l[0], q_l_local[0]); 
-  sr_ultra_rel_euler_rot_to_local(wv_eqn, frame[0].tau1, frame[0].tau2, frame[0].norm, q_r[0], q_r_local[0]); 
+  gr_ultra_rel_euler_frame_rot_to_local(frame[0].tau1, frame[0].tau2, frame[0].norm, q_l[0], q_l_local[0]); 
+  gr_ultra_rel_euler_frame_rot_to_local(frame[0].tau1, frame[0].tau2, frame[0].norm, q_r[0], q_r_local[0]); 
 
   q_l[1][0] = ser_3x_p1_surfx3_eval_quad_node_1_r(E_l); 
   q_l[1][1] = ser_3x_p1_surfx3_eval_quad_node_1_r(Sx_l); 
@@ -51,8 +51,8 @@ GKYL_CU_DH void gr_ultra_rel_euler_flux_surfz_3x_ser_p1(const struct gkyl_wv_eqn
   q_r[1][1] = ser_3x_p1_surfx3_eval_quad_node_1_l(Sx_r); 
   q_r[1][2] = ser_3x_p1_surfx3_eval_quad_node_1_l(Sy_r); 
   q_r[1][3] = ser_3x_p1_surfx3_eval_quad_node_1_l(Sz_r); 
-  sr_ultra_rel_euler_rot_to_local(wv_eqn, frame[1].tau1, frame[1].tau2, frame[1].norm, q_l[1], q_l_local[1]); 
-  sr_ultra_rel_euler_rot_to_local(wv_eqn, frame[1].tau1, frame[1].tau2, frame[1].norm, q_r[1], q_r_local[1]); 
+  gr_ultra_rel_euler_frame_rot_to_local(frame[1].tau1, frame[1].tau2, frame[1].norm, q_l[1], q_l_local[1]); 
+  gr_ultra_rel_euler_frame_rot_to_local(frame[1].tau1, frame[1].tau2, frame[1].norm, q_r[1], q_r_local[1]); 
 
   q_l[2][0] = ser_3x_p1_surfx3_eval_quad_node_2_r(E_l); 
   q_l[2][1] = ser_3x_p1_surfx3_eval_quad_node_2_r(Sx_l); 
@@ -62,8 +62,8 @@ GKYL_CU_DH void gr_ultra_rel_euler_flux_surfz_3x_ser_p1(const struct gkyl_wv_eqn
   q_r[2][1] = ser_3x_p1_surfx3_eval_quad_node_2_l(Sx_r); 
   q_r[2][2] = ser_3x_p1_surfx3_eval_quad_node_2_l(Sy_r); 
   q_r[2][3] = ser_3x_p1_surfx3_eval_quad_node_2_l(Sz_r); 
-  sr_ultra_rel_euler_rot_to_local(wv_eqn, frame[2].tau1, frame[2].tau2, frame[2].norm, q_l[2], q_l_local[2]); 
-  sr_ultra_rel_euler_rot_to_local(wv_eqn, frame[2].tau1, frame[2].tau2, frame[2].norm, q_r[2], q_r_local[2]); 
+  gr_ultra_rel_euler_frame_rot_to_local(frame[2].tau1, frame[2].tau2, frame[2].norm, q_l[2], q_l_local[2]); 
+  gr_ultra_rel_euler_frame_rot_to_local(frame[2].tau1, frame[2].tau2, frame[2].norm, q_r[2], q_r_local[2]); 
 
   q_l[3][0] = ser_3x_p1_surfx3_eval_quad_node_3_r(E_l); 
   q_l[3][1] = ser_3x_p1_surfx3_eval_quad_node_3_r(Sx_l); 
@@ -73,33 +73,33 @@ GKYL_CU_DH void gr_ultra_rel_euler_flux_surfz_3x_ser_p1(const struct gkyl_wv_eqn
   q_r[3][1] = ser_3x_p1_surfx3_eval_quad_node_3_l(Sx_r); 
   q_r[3][2] = ser_3x_p1_surfx3_eval_quad_node_3_l(Sy_r); 
   q_r[3][3] = ser_3x_p1_surfx3_eval_quad_node_3_l(Sz_r); 
-  sr_ultra_rel_euler_rot_to_local(wv_eqn, frame[3].tau1, frame[3].tau2, frame[3].norm, q_l[3], q_l_local[3]); 
-  sr_ultra_rel_euler_rot_to_local(wv_eqn, frame[3].tau1, frame[3].tau2, frame[3].norm, q_r[3], q_r_local[3]); 
+  gr_ultra_rel_euler_frame_rot_to_local(frame[3].tau1, frame[3].tau2, frame[3].norm, q_l[3], q_l_local[3]); 
+  gr_ultra_rel_euler_frame_rot_to_local(frame[3].tau1, frame[3].tau2, frame[3].norm, q_r[3], q_r_local[3]); 
 
-  gr_ultra_rel_euler_numerical_flux(wv_eqn, q_l_local[0], q_r_local[0], frame[0].lenr, frame[0].shift[0], fhat_local[0]); 
-  gr_ultra_rel_euler_numerical_flux(wv_eqn, q_l_local[1], q_r_local[1], frame[1].lenr, frame[1].shift[0], fhat_local[1]); 
-  gr_ultra_rel_euler_numerical_flux(wv_eqn, q_l_local[2], q_r_local[2], frame[2].lenr, frame[2].shift[0], fhat_local[2]); 
-  gr_ultra_rel_euler_numerical_flux(wv_eqn, q_l_local[3], q_r_local[3], frame[3].lenr, frame[3].shift[0], fhat_local[3]); 
+  gr_ultra_rel_euler_numerical_flux(par->rp_type, par->gas_gamma, q_l_local[0], q_r_local[0], frame[0].lenr, frame[0].shift[0], fhat_local[0]); 
+  gr_ultra_rel_euler_numerical_flux(par->rp_type, par->gas_gamma, q_l_local[1], q_r_local[1], frame[1].lenr, frame[1].shift[0], fhat_local[1]); 
+  gr_ultra_rel_euler_numerical_flux(par->rp_type, par->gas_gamma, q_l_local[2], q_r_local[2], frame[2].lenr, frame[2].shift[0], fhat_local[2]); 
+  gr_ultra_rel_euler_numerical_flux(par->rp_type, par->gas_gamma, q_l_local[3], q_r_local[3], frame[3].lenr, frame[3].shift[0], fhat_local[3]); 
 
-  gr_ultra_rel_euler_rot_to_global(wv_eqn, frame[0].tau1, frame[0].tau2, frame[0].norm, fhat_local[0], fhat[0]); 
+  gr_ultra_rel_euler_frame_rot_to_global(frame[0].tau1, frame[0].tau2, frame[0].norm, fhat_local[0], fhat[0]); 
   flux_E_quad[0] = fhat[0][0]; 
   flux_Sx_quad[0] = fhat[0][1]; 
   flux_Sy_quad[0] = fhat[0][2]; 
   flux_Sz_quad[0] = fhat[0][3]; 
 
-  gr_ultra_rel_euler_rot_to_global(wv_eqn, frame[1].tau1, frame[1].tau2, frame[1].norm, fhat_local[1], fhat[1]); 
+  gr_ultra_rel_euler_frame_rot_to_global(frame[1].tau1, frame[1].tau2, frame[1].norm, fhat_local[1], fhat[1]); 
   flux_E_quad[1] = fhat[1][0]; 
   flux_Sx_quad[1] = fhat[1][1]; 
   flux_Sy_quad[1] = fhat[1][2]; 
   flux_Sz_quad[1] = fhat[1][3]; 
 
-  gr_ultra_rel_euler_rot_to_global(wv_eqn, frame[2].tau1, frame[2].tau2, frame[2].norm, fhat_local[2], fhat[2]); 
+  gr_ultra_rel_euler_frame_rot_to_global(frame[2].tau1, frame[2].tau2, frame[2].norm, fhat_local[2], fhat[2]); 
   flux_E_quad[2] = fhat[2][0]; 
   flux_Sx_quad[2] = fhat[2][1]; 
   flux_Sy_quad[2] = fhat[2][2]; 
   flux_Sz_quad[2] = fhat[2][3]; 
 
-  gr_ultra_rel_euler_rot_to_global(wv_eqn, frame[3].tau1, frame[3].tau2, frame[3].norm, fhat_local[3], fhat[3]); 
+  gr_ultra_rel_euler_frame_rot_to_global(frame[3].tau1, frame[3].tau2, frame[3].norm, fhat_local[3], fhat[3]); 
   flux_E_quad[3] = fhat[3][0]; 
   flux_Sx_quad[3] = fhat[3][1]; 
   flux_Sy_quad[3] = fhat[3][2]; 

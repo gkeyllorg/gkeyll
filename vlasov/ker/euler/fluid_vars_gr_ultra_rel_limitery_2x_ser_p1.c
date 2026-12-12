@@ -1,11 +1,11 @@
 #include <float.h> 
 #include <gkyl_gr_ultra_rel_euler_kernels.h> 
-GKYL_CU_DH void fluid_vars_gr_ultra_rel_limitery_2x_ser_p1(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, 
+GKYL_CU_DH void fluid_vars_gr_ultra_rel_limitery_2x_ser_p1(double limiter_fac, double gas_gamma, 
   const struct gkyl_gr_face_frame *frame, 
   double *fluid_l, double *fluid_c, double *fluid_r)
 { 
   // limiter_fac:            Factor for relationship between cell slopes and cell average differences (by default: 1/sqrt(3)).
-  // wv_eqn:                 Wave equation for computing waves for limiting characteristics.
+  // gas_gamma:              Adiabatic index.
   // frame:                  Orthonormal frames at the cell center, one per direction.
   // fluid_l/c/r: sqrt(gamma) [E, S_x, S_y, S_z], Fluid input state vector in left/center/right cells (momentum index down).
 
@@ -48,9 +48,9 @@ GKYL_CU_DH void fluid_vars_gr_ultra_rel_limitery_2x_ser_p1(double limiter_fac, c
   double q_l_local[4] = {0.0}; 
   double q_c_local[4] = {0.0}; 
   double q_r_local[4] = {0.0}; 
-  sr_ultra_rel_euler_rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_l, q_l_local); 
-  sr_ultra_rel_euler_rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_c, q_c_local); 
-  sr_ultra_rel_euler_rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_r, q_r_local); 
+  gr_ultra_rel_euler_frame_rot_to_local(tau1, tau2, norm, q_avg_l, q_l_local); 
+  gr_ultra_rel_euler_frame_rot_to_local(tau1, tau2, norm, q_avg_c, q_c_local); 
+  gr_ultra_rel_euler_frame_rot_to_local(tau1, tau2, norm, q_avg_r, q_r_local); 
 
   double delta_l[4] = {0.0}; 
   double delta_c[4] = {0.0}; 
@@ -68,12 +68,11 @@ GKYL_CU_DH void fluid_vars_gr_ultra_rel_limitery_2x_ser_p1(double limiter_fac, c
   delta_r[2] = limiter_fac*(q_r_local[2] - q_c_local[2]); 
   delta_r[3] = limiter_fac*(q_r_local[3] - q_c_local[3]); 
   double delta_c_local[4] = {0.0}; 
-  sr_ultra_rel_euler_rot_to_local(wv_eqn, tau1, tau2, norm, delta_c, delta_c_local); 
+  gr_ultra_rel_euler_frame_rot_to_local(tau1, tau2, norm, delta_c, delta_c_local); 
 
   // Flux Jacobian of the ultra-relativistic SR Euler equations at the primitive variables of
   // the cell average (the Roe waves of two equal states): the acoustic waves (lambda-+), by
   // their amplitudes, and the shear wave (v_x), by the amplitudes dv_y, dv_z at fixed e, v_x.
-  const double gas_gamma = container_of(wv_eqn, struct wv_sr_ultra_rel_euler, eqn)->gas_gamma; 
   struct sr_ultra_rel_euler_prim pc; 
   sr_ultra_rel_euler_prim_vars(gas_gamma, q_c_local, &pc); 
   double smid, shalf; 
@@ -154,7 +153,7 @@ GKYL_CU_DH void fluid_vars_gr_ultra_rel_limitery_2x_ser_p1(double limiter_fac, c
   // Amplitudes of the higher coefficients on the same eigenvectors. 
   double hi3[4] = {E_c[3], Sx_c[3], Sy_c[3], Sz_c[3]}; 
   double hi3_local[4] = {0.0}; 
-  sr_ultra_rel_euler_rot_to_local(wv_eqn, tau1, tau2, norm, hi3, hi3_local); 
+  gr_ultra_rel_euler_frame_rot_to_local(tau1, tau2, norm, hi3, hi3_local); 
   double beta3[4]; 
   { 
     const double dn = (hi3_local[0] - vx*hi3_local[1])*dinv; 

@@ -17,21 +17,34 @@
 #define DG_CALC_GR_FLUID_VARS_NUM_PRIM 6
 
 typedef void (*gr_fluid_vars_nodal_t)(const double *in, double *GKYL_RESTRICT out);
+// Characteristic slope limiter of the gas with a rest-mass density and of the ultra-relativistic
+// gas.
+typedef void (*gr_fluid_vars_limiter_euler_t)(
+  double limiter_fac, const struct sr_euler_eos *eos, const struct gkyl_gr_face_frame *frame,
+  double *fluid_l, double *fluid_c, double *fluid_r
+);
+typedef void (*gr_fluid_vars_limiter_ultra_rel_t)(
+  double limiter_fac, double gas_gamma, const struct gkyl_gr_face_frame *frame, double *fluid_l,
+  double *fluid_c, double *fluid_r
+);
+typedef int (*gr_fluid_vars_positivity_t)(
+  double eps, const struct gkyl_gr_node_geom *geom,
+  const struct gkyl_gr_face_frame *const *frame_lo,
+  const struct gkyl_gr_face_frame *const *frame_up, double *GKYL_RESTRICT fluid
+);
+// Functions of the system: the primitive variables of a node, for the update and for output, and
+// the slope limiter of a direction.
 typedef void (*gr_fluid_vars_node_prim_t)(
-  const struct gkyl_wv_eqn *eqn, const double *norm, const double *tau1, const double *tau2,
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_gr_face_frame *frame,
   const double *q, double *prim
 );
 typedef void (*gr_fluid_vars_node_prim_out_t)(
-  const struct gkyl_wv_eqn *eqn, const struct gkyl_gr_node_geom *node, const double *q, double *v
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_gr_node_geom *node,
+  const double *q, double *v
 );
-typedef void (*gr_fluid_vars_limiter_t)(
-  double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_gr_face_frame *frame,
+typedef void (*gr_fluid_vars_limit_t)(
+  const struct gkyl_dg_calc_gr_fluid_vars *up, int dir, const struct gkyl_gr_face_frame *frame,
   double *fluid_l, double *fluid_c, double *fluid_r
-);
-typedef int (*gr_fluid_vars_positivity_t)(
-  double eps, const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_gr_node_geom *geom,
-  const struct gkyl_gr_face_frame *const *frame_lo,
-  const struct gkyl_gr_face_frame *const *frame_up, double *GKYL_RESTRICT fluid
 );
 
 // Kernels by cdim (polynomial order 1).
@@ -52,20 +65,25 @@ GKYL_CU_D static const gr_fluid_vars_positivity_t gr_fluid_vars_positivity_kerne
    fluid_vars_gr_ultra_rel_positivity_3x_ser_p1}
 };
 
-// Characteristic slope limiter by system, cdim and direction.
-GKYL_CU_D static const gr_fluid_vars_limiter_t gr_fluid_vars_limiter_kernels[2][3][3] = {
-  {{fluid_vars_gr_limiterx_1x_ser_p1, NULL, NULL},
-   {fluid_vars_gr_limiterx_2x_ser_p1, fluid_vars_gr_limitery_2x_ser_p1, NULL},
-   {fluid_vars_gr_limiterx_3x_ser_p1, fluid_vars_gr_limitery_3x_ser_p1,
-    fluid_vars_gr_limiterz_3x_ser_p1}},
-  {{fluid_vars_gr_ultra_rel_limiterx_1x_ser_p1, NULL, NULL},
-   {fluid_vars_gr_ultra_rel_limiterx_2x_ser_p1, fluid_vars_gr_ultra_rel_limitery_2x_ser_p1, NULL},
-   {fluid_vars_gr_ultra_rel_limiterx_3x_ser_p1, fluid_vars_gr_ultra_rel_limitery_3x_ser_p1,
-    fluid_vars_gr_ultra_rel_limiterz_3x_ser_p1}}
+// Characteristic slope limiter by cdim and direction: the gas with a rest-mass density and the
+// ultra-relativistic gas.
+GKYL_CU_D static const gr_fluid_vars_limiter_euler_t gr_fluid_vars_limiter_euler_kernels[3][3] = {
+  {fluid_vars_gr_limiterx_1x_ser_p1, NULL, NULL},
+  {fluid_vars_gr_limiterx_2x_ser_p1, fluid_vars_gr_limitery_2x_ser_p1, NULL},
+  {fluid_vars_gr_limiterx_3x_ser_p1, fluid_vars_gr_limitery_3x_ser_p1,
+   fluid_vars_gr_limiterz_3x_ser_p1}
+};
+GKYL_CU_D static const gr_fluid_vars_limiter_ultra_rel_t
+  gr_fluid_vars_limiter_ultra_rel_kernels[3][3] = {
+    {fluid_vars_gr_ultra_rel_limiterx_1x_ser_p1, NULL, NULL},
+    {fluid_vars_gr_ultra_rel_limiterx_2x_ser_p1, fluid_vars_gr_ultra_rel_limitery_2x_ser_p1, NULL},
+    {fluid_vars_gr_ultra_rel_limiterx_3x_ser_p1, fluid_vars_gr_ultra_rel_limitery_3x_ser_p1,
+     fluid_vars_gr_ultra_rel_limiterz_3x_ser_p1}
 };
 
 struct gkyl_dg_calc_gr_fluid_vars {
-  const struct gkyl_wv_eqn *wv_eqn; // Wave equation object (acquired).
+  struct sr_euler_eos eos; // Equation of state (gas with a rest-mass density).
+  double gas_gamma; // Adiabatic index (ultra-relativistic gas).
   int cdim; // Configuration-space dimensions.
   int num_equations; // Equations of the system.
   int num_nodes; // Interior Gauss-Legendre nodes of a cell (2^cdim).
@@ -86,11 +104,73 @@ struct gkyl_dg_calc_gr_fluid_vars {
   gr_fluid_vars_node_prim_t node_prim; // Primitive variables of a node.
   gr_fluid_vars_node_prim_out_t node_prim_out; // Primitive variables of a node for output.
   gr_fluid_vars_positivity_t positivity; // Positivity limiter.
-  gr_fluid_vars_limiter_t limiter[3]; // Characteristic slope limiter of each direction.
+  gr_fluid_vars_limit_t limit; // Characteristic slope limiter of a direction.
+  gr_fluid_vars_limiter_euler_t limiter_euler[3]; // Its kernels (gas with a rest-mass density).
+  gr_fluid_vars_limiter_ultra_rel_t limiter_ultra_rel[3]; // Its kernels (ultra-relativistic gas).
 
   uint32_t flags;
   struct gkyl_dg_calc_gr_fluid_vars *on_dev; // pointer to itself or device data
 };
+
+// Primitive variables of a node (gas with a rest-mass density).
+GKYL_CU_DH static inline void
+gr_fluid_vars_node_prim_euler(
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_gr_face_frame *frame,
+  const double *q, double *prim
+)
+{
+  gr_euler_node_prim(&up->eos, frame->norm, frame->tau1, frame->tau2, q, prim);
+}
+
+// Primitive variables of a node (ultra-relativistic gas).
+GKYL_CU_DH static inline void
+gr_fluid_vars_node_prim_ultra_rel(
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_gr_face_frame *frame,
+  const double *q, double *prim
+)
+{
+  gr_ultra_rel_euler_node_prim(up->gas_gamma, frame->norm, frame->tau1, frame->tau2, q, prim);
+}
+
+// Primitive variables of a node for output (gas with a rest-mass density).
+GKYL_CU_DH static inline void
+gr_fluid_vars_node_prim_out_euler(
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_gr_node_geom *node,
+  const double *q, double *v
+)
+{
+  gr_euler_node_prim_out(&up->eos, node, q, v);
+}
+
+// Primitive variables of a node for output (ultra-relativistic gas).
+GKYL_CU_DH static inline void
+gr_fluid_vars_node_prim_out_ultra_rel(
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_gr_node_geom *node,
+  const double *q, double *v
+)
+{
+  gr_ultra_rel_euler_node_prim_out(up->gas_gamma, node, q, v);
+}
+
+// Characteristic slope limiter of direction dir (gas with a rest-mass density).
+GKYL_CU_DH static inline void
+gr_fluid_vars_limit_euler(
+  const struct gkyl_dg_calc_gr_fluid_vars *up, int dir, const struct gkyl_gr_face_frame *frame,
+  double *fluid_l, double *fluid_c, double *fluid_r
+)
+{
+  up->limiter_euler[dir](up->limiter_fac, &up->eos, frame, fluid_l, fluid_c, fluid_r);
+}
+
+// Characteristic slope limiter of direction dir (ultra-relativistic gas).
+GKYL_CU_DH static inline void
+gr_fluid_vars_limit_ultra_rel(
+  const struct gkyl_dg_calc_gr_fluid_vars *up, int dir, const struct gkyl_gr_face_frame *frame,
+  double *fluid_l, double *fluid_c, double *fluid_r
+)
+{
+  up->limiter_ultra_rel[dir](up->limiter_fac, up->gas_gamma, frame, fluid_l, fluid_c, fluid_r);
+}
 
 /**
  * Characteristic limiter of one cell, in the orthonormal frame of the cell center. The first
@@ -127,12 +207,12 @@ gr_fluid_vars_limiter_cell(
     idx_nb[dir] = idx[dir] + 1;
     double *fluid_r = (double *)gkyl_array_fetch(fluid, gkyl_range_idx(range, idx_nb));
     if (dir == 0) {
-      up->limiter[dir](up->limiter_fac, up->wv_eqn, frame, fluid_l, fluid_c, fluid_r);
+      up->limit(up, dir, frame, fluid_l, fluid_c, fluid_r);
     } else {
       for (int k = 0; k < ncomp; ++k) {
         fluid_dir[k] = fluid_unlim[k];
       }
-      up->limiter[dir](up->limiter_fac, up->wv_eqn, frame, fluid_l, fluid_dir, fluid_r);
+      up->limit(up, dir, frame, fluid_l, fluid_dir, fluid_r);
       for (int k = 0; k < ncomp; ++k) {
         fluid_c[k] += fluid_dir[k] - fluid_unlim[k];
       }
@@ -168,8 +248,7 @@ gr_fluid_vars_advance_cell(
     for (int m = 0; m < ne; ++m) {
       q[m] = qnodal[m * nn + n];
     }
-    const struct gkyl_gr_face_frame *frame = &geom[n].frame;
-    up->node_prim(up->wv_eqn, frame->norm, frame->tau1, frame->tau2, q, pn);
+    up->node_prim(up, &geom[n].frame, q, pn);
     for (int m = 0; m < DG_CALC_GR_FLUID_VARS_NUM_PRIM; ++m) {
       prim[m * nn + n] = pn[m];
     }
@@ -192,7 +271,7 @@ gr_fluid_vars_prim_out_cell(
     for (int m = 0; m < ne; ++m) {
       q[m] = qnodal[m * nn + n];
     }
-    up->node_prim_out(up->wv_eqn, &geom[n], q, v);
+    up->node_prim_out(up, &geom[n], q, v);
     for (int m = 0; m < ne; ++m) {
       vnodal[m * nn + n] = v[m];
     }

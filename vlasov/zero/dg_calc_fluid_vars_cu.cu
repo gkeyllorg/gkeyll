@@ -274,10 +274,6 @@ gkyl_dg_calc_fluid_vars_cu_dev_inew(const struct gkyl_dg_calc_fluid_vars_inp *in
                                                gkyl_wv_iso_euler_vt(inp->wv_eqn);
 
   // acquire pointer to wave equation object
-  struct gkyl_wv_eqn *eqn = gkyl_wv_eqn_acquire(inp->wv_eqn);
-  up->wv_eqn = eqn->on_dev; // this is so the memcpy below has eqn on_dev
-
-  // acquire pointer to wave equation object
   struct gkyl_wave_geom *geom = gkyl_wave_geom_acquire(inp->geom);
   up->geom = geom->on_dev; // this is so the memcpy below has geom on_dev
 
@@ -289,7 +285,10 @@ gkyl_dg_calc_fluid_vars_cu_dev_inew(const struct gkyl_dg_calc_fluid_vars_inp *in
     cbasis->b_type == GKYL_BASIS_MODAL_SERENDIPITY || cbasis->b_type == GKYL_BASIS_MODAL_TENSOR
   );
   up->cdim = cdim;
-  up->num_nodes = 1 << cdim;
+  up->num_nodes = 1;
+  for (int d = 0; d < cdim; ++d) {
+    up->num_nodes *= cbasis->poly_order + 1;
+  }
   up->num_equations = inp->wv_eqn->num_equations;
   assert(up->num_nodes == nc);
   assert(5 * nc <= DG_CALC_FLUID_VARS_LIMITER_MAX_NCOMP);
@@ -318,7 +317,6 @@ gkyl_dg_calc_fluid_vars_cu_dev_inew(const struct gkyl_dg_calc_fluid_vars_inp *in
   // set parent on_dev pointer
   up->on_dev = up_cu;
 
-  up->wv_eqn = eqn; // updater should store host pointer
   up->geom = geom;
 
   return up;

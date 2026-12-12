@@ -1,11 +1,11 @@
 #include <float.h> 
 #include <gkyl_sr_euler_kernels.h> 
-GKYL_CU_DH void fluid_vars_sr_limitery_2x_ser_p1(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, 
+GKYL_CU_DH void fluid_vars_sr_limitery_2x_ser_p1(double limiter_fac, const struct sr_euler_eos *eos, 
   const struct gkyl_wave_cell_geom *geom, 
   double *fluid_l, double *fluid_c, double *fluid_r)
 { 
   // limiter_fac:            Factor for relationship between cell slopes and cell average differences (by default: 1/sqrt(3)).
-  // wv_eqn:                 Wave equation for computing waves for limiting characteristics.
+  // eos:                    Equation of state.
   // geom:                   Geometry on the left (*only works with Cartesian components*).
   // fluid_l/c/r: [D, S_x, S_y, S_z, tau], Fluid input state vector in left/center/right cells.
 
@@ -52,9 +52,9 @@ GKYL_CU_DH void fluid_vars_sr_limitery_2x_ser_p1(double limiter_fac, const struc
   double q_l_local[5] = {0.0}; 
   double q_c_local[5] = {0.0}; 
   double q_r_local[5] = {0.0}; 
-  sr_euler_rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_l, q_l_local); 
-  sr_euler_rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_c, q_c_local); 
-  sr_euler_rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_r, q_r_local); 
+  sr_euler_frame_rot_to_local(tau1, tau2, norm, q_avg_l, q_l_local); 
+  sr_euler_frame_rot_to_local(tau1, tau2, norm, q_avg_c, q_c_local); 
+  sr_euler_frame_rot_to_local(tau1, tau2, norm, q_avg_r, q_r_local); 
 
   double delta_l[5] = {0.0}; 
   double delta_c[5] = {0.0}; 
@@ -75,12 +75,11 @@ GKYL_CU_DH void fluid_vars_sr_limitery_2x_ser_p1(double limiter_fac, const struc
   delta_r[3] = limiter_fac*(q_r_local[3] - q_c_local[3]); 
   delta_r[4] = limiter_fac*(q_r_local[4] - q_c_local[4]); 
   double delta_c_local[5] = {0.0}; 
-  sr_euler_rot_to_local(wv_eqn, tau1, tau2, norm, delta_c, delta_c_local); 
+  sr_euler_frame_rot_to_local(tau1, tau2, norm, delta_c, delta_c_local); 
 
   // Flux Jacobian of the SR Euler equations at the primitive variables of the cell average, any
   // equation of state: the acoustic waves (lambda-+), by their amplitudes, and the middle wave
   // (v_x: entropy and shear), by the amplitudes drho, dv_y, dv_z at fixed p, v_x.
-  const struct sr_euler_eos *eos = &container_of(wv_eqn, struct wv_sr_euler, eqn)->eos; 
   struct sr_euler_prim pc; 
   sr_euler_prim_vars(eos, q_c_local, &pc); 
   double hm1, dh; 
@@ -203,7 +202,7 @@ GKYL_CU_DH void fluid_vars_sr_limitery_2x_ser_p1(double limiter_fac, const struc
   // Amplitudes of the higher coefficients on the same eigenvectors. 
   double hi3[5] = {D_c[3], Sx_c[3], Sy_c[3], Sz_c[3], tau_c[3]}; 
   double hi3_local[5] = {0.0}; 
-  sr_euler_rot_to_local(wv_eqn, tau1, tau2, norm, hi3, hi3_local); 
+  sr_euler_frame_rot_to_local(tau1, tau2, norm, hi3, hi3_local); 
   double beta3[5]; 
   { 
     const double dpr = pE*hi3_local[4] - pS*(vx*hi3_local[1] + vy*hi3_local[2] + vz*hi3_local[3]) + pD*hi3_local[0]; 

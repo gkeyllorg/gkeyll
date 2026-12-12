@@ -1,11 +1,11 @@
 #include <float.h> 
 #include <gkyl_gr_euler_kernels.h> 
-GKYL_CU_DH void fluid_vars_gr_limitery_3x_ser_p1(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, 
+GKYL_CU_DH void fluid_vars_gr_limitery_3x_ser_p1(double limiter_fac, const struct sr_euler_eos *eos, 
   const struct gkyl_gr_face_frame *frame, 
   double *fluid_l, double *fluid_c, double *fluid_r)
 { 
   // limiter_fac:            Factor for relationship between cell slopes and cell average differences (by default: 1/sqrt(3)).
-  // wv_eqn:                 Wave equation for computing waves for limiting characteristics.
+  // eos:                    Equation of state.
   // frame:                  Orthonormal frames at the cell center, one per direction.
   // fluid_l/c/r: sqrt(gamma) [D, S_x, S_y, S_z, tau], Fluid input state vector in left/center/right cells (momentum index down).
 
@@ -54,9 +54,9 @@ GKYL_CU_DH void fluid_vars_gr_limitery_3x_ser_p1(double limiter_fac, const struc
   double q_l_local[5] = {0.0}; 
   double q_c_local[5] = {0.0}; 
   double q_r_local[5] = {0.0}; 
-  sr_euler_rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_l, q_l_local); 
-  sr_euler_rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_c, q_c_local); 
-  sr_euler_rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_r, q_r_local); 
+  gr_euler_frame_rot_to_local(tau1, tau2, norm, q_avg_l, q_l_local); 
+  gr_euler_frame_rot_to_local(tau1, tau2, norm, q_avg_c, q_c_local); 
+  gr_euler_frame_rot_to_local(tau1, tau2, norm, q_avg_r, q_r_local); 
 
   double delta_l[5] = {0.0}; 
   double delta_c[5] = {0.0}; 
@@ -77,12 +77,11 @@ GKYL_CU_DH void fluid_vars_gr_limitery_3x_ser_p1(double limiter_fac, const struc
   delta_r[3] = limiter_fac*(q_r_local[3] - q_c_local[3]); 
   delta_r[4] = limiter_fac*(q_r_local[4] - q_c_local[4]); 
   double delta_c_local[5] = {0.0}; 
-  sr_euler_rot_to_local(wv_eqn, tau1, tau2, norm, delta_c, delta_c_local); 
+  gr_euler_frame_rot_to_local(tau1, tau2, norm, delta_c, delta_c_local); 
 
   // Flux Jacobian of the SR Euler equations at the primitive variables of the cell average, any
   // equation of state: the acoustic waves (lambda-+), by their amplitudes, and the middle wave
   // (v_x: entropy and shear), by the amplitudes drho, dv_y, dv_z at fixed p, v_x.
-  const struct sr_euler_eos *eos = &container_of(wv_eqn, struct wv_sr_euler, eqn)->eos; 
   struct sr_euler_prim pc; 
   sr_euler_prim_vars(eos, q_c_local, &pc); 
   double hm1, dh; 
@@ -205,7 +204,7 @@ GKYL_CU_DH void fluid_vars_gr_limitery_3x_ser_p1(double limiter_fac, const struc
   // Amplitudes of the higher coefficients on the same eigenvectors. 
   double hi4[5] = {D_c[4], Sx_c[4], Sy_c[4], Sz_c[4], tau_c[4]}; 
   double hi4_local[5] = {0.0}; 
-  sr_euler_rot_to_local(wv_eqn, tau1, tau2, norm, hi4, hi4_local); 
+  gr_euler_frame_rot_to_local(tau1, tau2, norm, hi4, hi4_local); 
   double beta4[5]; 
   { 
     const double dpr = pE*hi4_local[4] - pS*(vx*hi4_local[1] + vy*hi4_local[2] + vz*hi4_local[3]) + pD*hi4_local[0]; 
@@ -224,7 +223,7 @@ GKYL_CU_DH void fluid_vars_gr_limitery_3x_ser_p1(double limiter_fac, const struc
   } 
   double hi5[5] = {D_c[5], Sx_c[5], Sy_c[5], Sz_c[5], tau_c[5]}; 
   double hi5_local[5] = {0.0}; 
-  sr_euler_rot_to_local(wv_eqn, tau1, tau2, norm, hi5, hi5_local); 
+  gr_euler_frame_rot_to_local(tau1, tau2, norm, hi5, hi5_local); 
   double beta5[5]; 
   { 
     const double dpr = pE*hi5_local[4] - pS*(vx*hi5_local[1] + vy*hi5_local[2] + vz*hi5_local[3]) + pD*hi5_local[0]; 
@@ -243,7 +242,7 @@ GKYL_CU_DH void fluid_vars_gr_limitery_3x_ser_p1(double limiter_fac, const struc
   } 
   double hi6[5] = {D_c[6], Sx_c[6], Sy_c[6], Sz_c[6], tau_c[6]}; 
   double hi6_local[5] = {0.0}; 
-  sr_euler_rot_to_local(wv_eqn, tau1, tau2, norm, hi6, hi6_local); 
+  gr_euler_frame_rot_to_local(tau1, tau2, norm, hi6, hi6_local); 
   double beta6[5]; 
   { 
     const double dpr = pE*hi6_local[4] - pS*(vx*hi6_local[1] + vy*hi6_local[2] + vz*hi6_local[3]) + pD*hi6_local[0]; 
@@ -262,7 +261,7 @@ GKYL_CU_DH void fluid_vars_gr_limitery_3x_ser_p1(double limiter_fac, const struc
   } 
   double hi7[5] = {D_c[7], Sx_c[7], Sy_c[7], Sz_c[7], tau_c[7]}; 
   double hi7_local[5] = {0.0}; 
-  sr_euler_rot_to_local(wv_eqn, tau1, tau2, norm, hi7, hi7_local); 
+  gr_euler_frame_rot_to_local(tau1, tau2, norm, hi7, hi7_local); 
   double beta7[5]; 
   { 
     const double dpr = pE*hi7_local[4] - pS*(vx*hi7_local[1] + vy*hi7_local[2] + vz*hi7_local[3]) + pD*hi7_local[0]; 

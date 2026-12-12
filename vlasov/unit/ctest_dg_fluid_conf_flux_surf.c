@@ -154,9 +154,10 @@ test_euler_faces(int cdim)
   struct gkyl_array *flux = gkyl_array_new(
     GKYL_DOUBLE, gkyl_dg_fluid_conf_flux_surf_num_comp(&ft.basis, 5), ft.local_ext.volume
   );
-  const gkyl_dg_fluid_flux_surf_riemann_kern_list *kernels[3] = {
+  const gkyl_dg_fluid_flux_surf_euler_kern_list *kernels[3] = {
     euler_flux_surf_x_kernels, euler_flux_surf_y_kernels, euler_flux_surf_z_kernels
   };
+  const gkyl_euler_inp par = {.rp_type = WV_EULER_RP_HLLC, .gas_gamma = gas_gamma};
 
   // Random states: the flux stored on the lower face of each cell, and on the ghost cell beyond
   // the last cell of each direction, is that of the two cells of the face.
@@ -178,7 +179,7 @@ test_euler_faces(int cdim)
       long loc_l = gkyl_range_idx(&ft.local, idx_l), loc_r = gkyl_range_idx(&ft.local, idx_r);
       double ref[20];
       kernels[dir][cdim - 1].kernels[1](
-        wv, gkyl_wave_geom_get(geom, iter.idx), gkyl_array_cfetch(fluid, loc_l),
+        &par, gkyl_wave_geom_get(geom, iter.idx), gkyl_array_cfetch(fluid, loc_l),
         gkyl_array_cfetch(fluid, loc), ref
       );
       const double *fc = gkyl_array_cfetch(flux, loc);
@@ -188,7 +189,7 @@ test_euler_faces(int cdim)
       num_faces += 1;
       if (iter.idx[dir] == ft.local.upper[dir]) {
         kernels[dir][cdim - 1].kernels[1](
-          wv, gkyl_wave_geom_get(geom, idx_r), gkyl_array_cfetch(fluid, loc),
+          &par, gkyl_wave_geom_get(geom, idx_r), gkyl_array_cfetch(fluid, loc),
           gkyl_array_cfetch(fluid, loc_r), ref
         );
         const double *fr = gkyl_array_cfetch(flux, loc_r);
@@ -334,7 +335,7 @@ test_euler_walls_2x()
       int idx_face[2] = {iter.idx[0] + e, iter.idx[1]};
       double ref[10];
       wall_kernels[cdim - 1].kernels[1](
-        wv, gkyl_wave_geom_get(geom, idx_face), e == 0 ? -1 : 1,
+        gkyl_wv_euler_gas_gamma(wv), gkyl_wave_geom_get(geom, idx_face), e == 0 ? -1 : 1,
         gkyl_array_cfetch(fluid, gkyl_range_idx(&ft.local, iter.idx)), ref
       );
       const double *fw = gkyl_array_cfetch(flux, gkyl_range_idx(&ft.local, idx_face));
@@ -596,7 +597,11 @@ test_p1_tensor_kernels(void)
       TEST_CHECK(ser.face_flux && ser.face_flux == ten.face_flux);
       TEST_CHECK(ser.wall_face_flux && ser.wall_face_flux == ten.wall_face_flux);
       for (int d = 0; d < cdim; ++d) {
-        TEST_CHECK(ser.flux_riemann[d] && ser.flux_riemann[d] == ten.flux_riemann[d]);
+        if (eqn_types[e] == GKYL_EQN_EULER) {
+          TEST_CHECK(ser.flux_euler[d] && ser.flux_euler[d] == ten.flux_euler[d]);
+        } else {
+          TEST_CHECK(ser.flux_iso_euler[d] && ser.flux_iso_euler[d] == ten.flux_iso_euler[d]);
+        }
         TEST_CHECK(ser.flux_wall[d] && ser.flux_wall[d] == ten.flux_wall[d]);
       }
     }

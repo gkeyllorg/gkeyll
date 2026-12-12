@@ -12,7 +12,6 @@ gkyl_dg_gr_euler_free(const struct gkyl_ref_count *ref)
 {
   struct gkyl_dg_eqn *base = container_of(ref, struct gkyl_dg_eqn, ref_count);
   struct dg_gr_euler *gr_euler = container_of(base, struct dg_gr_euler, eqn);
-  gkyl_wv_eqn_release(gr_euler->wv_eqn);
   gkyl_array_release(gr_euler->node_geom);
   gkyl_array_release(gr_euler->prim);
   gkyl_array_release(gr_euler->conf_flux_surf);
@@ -37,7 +36,6 @@ dg_gr_euler_setup(struct dg_gr_euler *gr_euler, const struct gkyl_dg_gr_euler_in
   int cdim = inp->cbasis->ndim;
 
   gr_euler->eqn.num_equations = inp->wv_eqn->num_equations;
-  gr_euler->wv_eqn = gkyl_wv_eqn_acquire(inp->wv_eqn);
   gr_euler->conf_range = *inp->conf_range;
   gr_euler->node_geom = gkyl_array_acquire(inp->node_geom);
   gr_euler->prim = gkyl_array_acquire(inp->prim);
@@ -53,7 +51,7 @@ dg_gr_euler_setup(struct dg_gr_euler *gr_euler, const struct gkyl_dg_gr_euler_in
 struct gkyl_dg_eqn *
 gkyl_dg_gr_euler_inew(const struct gkyl_dg_gr_euler_inp *inp)
 {
-  // The kernels call the wave equation object, which is host only.
+  // The equation object has no device implementation.
   assert(!inp->use_gpu);
   struct dg_gr_euler *gr_euler = gkyl_malloc(sizeof(struct dg_gr_euler));
   dg_gr_euler_setup(gr_euler, inp);

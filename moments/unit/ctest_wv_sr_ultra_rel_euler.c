@@ -639,7 +639,7 @@ test_numerical_flux(void)
           flux_of(gas_gamma, ql, fl);
           flux_of(gas_gamma, qr, fr);
           double smax_ref = solve_rp(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, waves, s, amdq, apdq);
-          double smax = sr_ultra_rel_euler_numerical_flux(eqn, ql, qr, flux);
+          double smax = sr_ultra_rel_euler_numerical_flux(rp_types[r], gas_gamma, ql, qr, flux);
           double scale = fmax(ql[0], qr[0]);
           for (int i = 0; i < 4; ++i) {
             worst_left_cond =
@@ -654,7 +654,7 @@ test_numerical_flux(void)
             solve_rp(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, ql, waves, s, amdq, apdq);
             amp_same += fmax(fabs(s[0]), fabs(s[2])) / fmin(s[1] - s[0], s[2] - s[1]);
           }
-          sr_ultra_rel_euler_numerical_flux(eqn, ql, ql, flux);
+          sr_ultra_rel_euler_numerical_flux(rp_types[r], gas_gamma, ql, ql, flux);
           for (int i = 0; i < 4; ++i) {
             worst_same = fmax(worst_same, fabs(flux[i] - fl[i]) / (ql[0] * amp_same));
           }
@@ -670,7 +670,7 @@ test_numerical_flux(void)
         solve_rp(eqn, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, waves, s, amdq, apdq);
         if (s[0] > 0.0 && !is_lax) {
           flux_of(gas_gamma, ql, fl);
-          sr_ultra_rel_euler_numerical_flux(eqn, ql, qr, flux);
+          sr_ultra_rel_euler_numerical_flux(rp_types[r], gas_gamma, ql, qr, flux);
           for (int i = 0; i < 4; ++i) {
             worst_upwind = fmax(worst_upwind, fabs(flux[i] - fl[i]) / ql[0]);
           }

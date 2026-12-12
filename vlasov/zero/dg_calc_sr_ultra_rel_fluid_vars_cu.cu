@@ -138,9 +138,11 @@ gkyl_dg_calc_sr_ultra_rel_fluid_vars_cu_dev_inew(
   struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *up =
     (struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *)gkyl_malloc(sizeof(*up));
   int cdim = inp->cbasis->ndim;
-  up->wv_eqn = gkyl_wv_eqn_acquire(inp->wv_eqn);
   up->gas_gamma = gkyl_wv_sr_ultra_rel_euler_gas_gamma(inp->wv_eqn);
-  up->num_nodes = 1 << cdim;
+  up->num_nodes = 1;
+  for (int d = 0; d < cdim; ++d) {
+    up->num_nodes *= inp->cbasis->poly_order + 1;
+  }
   up->to_nodal = 0;
   up->to_modal = 0;
   up->positivity = 0;
@@ -153,9 +155,8 @@ gkyl_dg_calc_sr_ultra_rel_fluid_vars_cu_dev_inew(
   up->flags = 0;
   GKYL_SET_CU_ALLOC(up->flags);
 
-  // The device copy holds the device pointers of the equation object and of the geometry.
+  // The device copy holds the device pointer of the geometry.
   struct gkyl_dg_calc_sr_ultra_rel_fluid_vars up_dev = *up;
-  up_dev.wv_eqn = inp->wv_eqn->on_dev;
   up_dev.geom = inp->geom ? inp->geom->on_dev : 0;
   struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *up_cu =
     (struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *)gkyl_cu_malloc(sizeof(*up_cu));

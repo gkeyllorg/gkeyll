@@ -850,11 +850,12 @@ sr_euler_qfluct_waves(int nwaves, const double *waves, const double *s, double *
 }
 
 /**
- * Numerical flux F(q_l) + amdq of the Riemann solver of the object between two states in the frame
- * of an interface (x along the normal), recovering the primitive variables of each state once: the
- * flux of the DG surface terms.
+ * Numerical flux F(q_l) + amdq of a Riemann solver between two states in the frame of an interface
+ * (x along the normal), recovering the primitive variables of each state once: the flux of the DG
+ * surface terms.
  *
- * @param eqn Equation object.
+ * @param rp_type Riemann solver.
+ * @param eos Equation of state.
  * @param ql Left state.
  * @param qr Right state.
  * @param flux On output, the numerical flux.
@@ -862,16 +863,16 @@ sr_euler_qfluct_waves(int nwaves, const double *waves, const double *s, double *
  */
 GKYL_CU_DH static inline double
 sr_euler_numerical_flux(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux
+  enum gkyl_wv_sr_euler_rp rp_type, const struct sr_euler_eos *eos, const double *ql,
+  const double *qr, double *flux
 )
 {
-  const struct wv_sr_euler *wv = container_of(eqn, struct wv_sr_euler, eqn);
   struct sr_euler_prim pl, pr;
   double fl[5], fr[5], lam[4], waves[15], s[3], amdq[5], apdq[5];
-  sr_euler_riemann_sides(&wv->eos, ql, qr, &pl, &pr, fl, fr, lam);
+  sr_euler_riemann_sides(eos, ql, qr, &pl, &pr, fl, fr, lam);
   double smax = 0.0;
   int nwaves = 2;
-  switch (wv->rp_type) {
+  switch (rp_type) {
     case WV_SR_EULER_RP_HLLC:
       smax = sr_euler_hllc_waves(ql, qr, &pl, &pr, fl, fr, lam, waves, s);
       nwaves = 3;
@@ -988,9 +989,9 @@ sr_euler_max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
 
 // D and tau are scalars; S rotates.
 GKYL_CU_DH static inline void
-sr_euler_rot_to_local(
-  const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
-  const double *GKYL_RESTRICT qglobal, double *GKYL_RESTRICT qlocal
+sr_euler_frame_rot_to_local(
+  const double *tau1, const double *tau2, const double *norm, const double *GKYL_RESTRICT qglobal,
+  double *GKYL_RESTRICT qlocal
 )
 {
   qlocal[0] = qglobal[0];
@@ -1001,9 +1002,9 @@ sr_euler_rot_to_local(
 }
 
 GKYL_CU_DH static inline void
-sr_euler_rot_to_global(
-  const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
-  const double *GKYL_RESTRICT qlocal, double *GKYL_RESTRICT qglobal
+sr_euler_frame_rot_to_global(
+  const double *tau1, const double *tau2, const double *norm, const double *GKYL_RESTRICT qlocal,
+  double *GKYL_RESTRICT qglobal
 )
 {
   qglobal[0] = qlocal[0];
@@ -1011,6 +1012,25 @@ sr_euler_rot_to_global(
   qglobal[2] = qlocal[1] * norm[1] + qlocal[2] * tau1[1] + qlocal[3] * tau2[1];
   qglobal[3] = qlocal[1] * norm[2] + qlocal[2] * tau1[2] + qlocal[3] * tau2[2];
   qglobal[4] = qlocal[4];
+}
+
+// Rotations of the wave equation object.
+GKYL_CU_DH static inline void
+sr_euler_rot_to_local(
+  const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
+  const double *GKYL_RESTRICT qglobal, double *GKYL_RESTRICT qlocal
+)
+{
+  sr_euler_frame_rot_to_local(tau1, tau2, norm, qglobal, qlocal);
+}
+
+GKYL_CU_DH static inline void
+sr_euler_rot_to_global(
+  const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
+  const double *GKYL_RESTRICT qlocal, double *GKYL_RESTRICT qglobal
+)
+{
+  sr_euler_frame_rot_to_global(tau1, tau2, norm, qlocal, qglobal);
 }
 
 // Reflecting wall (in the local frame): the normal momentum changes sign.

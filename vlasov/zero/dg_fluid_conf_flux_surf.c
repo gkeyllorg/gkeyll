@@ -63,15 +63,18 @@ gkyl_dg_fluid_conf_flux_surf_inew(const struct gkyl_dg_fluid_conf_flux_surf_inp 
   up->wv_eqn = gkyl_wv_eqn_acquire(inp->wv_eqn);
   up->geom = 0;
   up->face_frame = 0;
-  up->num_face_nodes = 1 << (up->cdim - 1);
+  fluid_conf_flux_surf_set_params(up, inp->wv_eqn, inp->conf_basis, false);
   up->u_i = 0;
   up->alpha_surf = 0;
   up->sgn_alpha_surf = 0;
   up->const_sgn_alpha = 0;
-  if (up->face_flux == fluid_face_flux_riemann) {
+  if (up->face_flux == fluid_face_flux_euler || up->face_flux == fluid_face_flux_iso_euler ||
+      up->face_flux == fluid_face_flux_sr_euler ||
+      up->face_flux == fluid_face_flux_sr_ultra_rel_euler) {
     assert(inp->geom);
     up->geom = gkyl_wave_geom_acquire(inp->geom);
-  } else if (up->face_flux == fluid_face_flux_gr) {
+  } else if (up->face_flux == fluid_face_flux_gr_euler ||
+             up->face_flux == fluid_face_flux_gr_ultra_rel_euler) {
     assert(inp->face_frame);
     up->face_frame = gkyl_array_acquire(inp->face_frame);
   } else if (up->face_flux == fluid_face_flux_advection) {

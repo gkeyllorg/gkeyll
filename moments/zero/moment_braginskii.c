@@ -90,7 +90,7 @@ mag_var_setup(
 
       // Pressure information is different for each equation type
       if (bes->param[n].type_eqn == GKYL_EQN_EULER) {
-        p[n] = gkyl_euler_pressure(
+        p[n] = gkyl_euler_frame_pressure(
           bes->param[n].p_fac,
           fluid_d[j][n]
         ); // Euler needs to divide out gas_gamma factor to obtain pressure
@@ -429,7 +429,7 @@ unmag_var_setup(
 
       // Pressure information is different for each equation type
       if (bes->param[n].type_eqn == GKYL_EQN_EULER) {
-        p[n] = gkyl_euler_pressure(
+        p[n] = gkyl_euler_frame_pressure(
           bes->param[n].p_fac,
           fluid_d[j][n]
         ); // Euler needs to divide out gas_gamma factor to obtain pressure

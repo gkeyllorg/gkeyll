@@ -28,9 +28,11 @@ typedef void (*fluid_pressure_t)(
   int nn, double param, const double *qn, const double *un, double *GKYL_RESTRICT pn
 );
 
+// Characteristic limiter of a cell in one direction (param: the adiabatic index of Euler or the
+// thermal speed of isothermal Euler).
 typedef void (*fluid_limiter_t)(
-  double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom,
-  double *fluid_l, double *fluid_c, double *fluid_r
+  double limiter_fac, double param, const struct gkyl_wave_cell_geom *geom, double *fluid_l,
+  double *fluid_c, double *fluid_r
 );
 
 typedef void (*fluid_int_t)(
@@ -49,7 +51,6 @@ typedef int (*fluid_positivity_t)(double eps, double *GKYL_RESTRICT fluid);
 
 struct gkyl_dg_calc_fluid_vars {
   enum gkyl_eqn_type eqn_type; // Equation type
-  const struct gkyl_wv_eqn *wv_eqn; // Wave equation for characteristic limiting of solution
   const struct gkyl_wave_geom *geom; // Wave geometry for rotating solution
   double
     param; // parameter for computing primitive moments/limiting solution (vt for isothermal Euler, gas_gammas for Euler)
@@ -202,12 +203,12 @@ fluid_vars_limiter_cell(
     idx_nb[dir] = idx[dir] + 1;
     double *fluid_r = (double *)gkyl_array_fetch(fluid, gkyl_range_idx(range, idx_nb));
     if (dir == 0) {
-      up->fluid_limiter[dir](up->limiter_fac, up->wv_eqn, geom, fluid_l, fluid_c, fluid_r);
+      up->fluid_limiter[dir](up->limiter_fac, up->param, geom, fluid_l, fluid_c, fluid_r);
     } else {
       for (int k = 0; k < ncomp; ++k) {
         fluid_dir[k] = fluid_unlim[k];
       }
-      up->fluid_limiter[dir](up->limiter_fac, up->wv_eqn, geom, fluid_l, fluid_dir, fluid_r);
+      up->fluid_limiter[dir](up->limiter_fac, up->param, geom, fluid_l, fluid_dir, fluid_r);
       for (int k = 0; k < ncomp; ++k) {
         fluid_c[k] += fluid_dir[k] - fluid_unlim[k];
       }

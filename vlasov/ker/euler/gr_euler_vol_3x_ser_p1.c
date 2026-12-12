@@ -1,12 +1,11 @@
 #include <gkyl_gr_euler_kernels.h> 
-GKYL_CU_DH double gr_euler_vol_3x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, const struct gkyl_wv_eqn *wv_eqn, 
+GKYL_CU_DH double gr_euler_vol_3x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, 
   const struct gkyl_gr_node_geom *geom, const double *prim, const double *fluid, double* GKYL_RESTRICT out) 
 { 
   // w[NDIM]:   Cell-center coordinates.
   // dxv[NDIM]: Cell spacing (computational).
   // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal
   //            entries): the physical size of the cell in direction d is J_d dxv[d].
-  // wv_eqn:    Wave equation object of the system.
   // geom:      Metric, its gradient and an orthonormal frame at the 8 interior Gauss-Legendre
   //            nodes (node order of gkyl_dg_conf_nodal).
   // prim:      Primitive variables at the same nodes, in blocks

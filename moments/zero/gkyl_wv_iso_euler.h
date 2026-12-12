@@ -58,3 +58,11 @@ struct gkyl_wv_eqn *gkyl_wv_iso_euler_inew(const struct gkyl_wv_iso_euler_inp *i
  * @return Thermal velocity.
  */
 double gkyl_wv_iso_euler_vt(const struct gkyl_wv_eqn *wv);
+
+/**
+ * Get the type of Riemann-solver.
+ *
+ * @param wv Isothermal Euler equations object.
+ * @return Type of Riemann-solver.
+ */
+enum gkyl_wv_iso_euler_rp gkyl_wv_iso_euler_rp_type(const struct gkyl_wv_eqn *wv);

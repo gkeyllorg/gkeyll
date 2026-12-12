@@ -1,18 +1,16 @@
 #include <gkyl_iso_euler_kernels.h> 
-#include <gkyl_wv_iso_euler_priv.h> 
 #include <gkyl_basis_ser_2x_p1_surfx2_eval_quad.h> 
 #include <gkyl_basis_ser_2x_p1_upwind_quad_to_modal.h> 
-GKYL_CU_DH void iso_euler_wall_fluxy_2x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom,
+GKYL_CU_DH void iso_euler_wall_fluxy_2x_ser_p1(double vt, const struct gkyl_wave_cell_geom *geom,
     const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall) 
 { 
-  // wv_eqn:     Wave equation (its adiabatic index or thermal speed).
+  // vt:         Thermal speed.
   // geom:       Geometry of the wall face.
   // edge:       -1 if the wall is the lower face of the boundary cell, +1 if its upper face.
   // fluid_skin: [rho, rho ux, rho uy, rho uz], Fluid state of the boundary cell.
   // flux_wall:  Output surface expansion of the flux through the wall, along the coordinate
   //             direction ([F_rho, F_rhoux, F_rhouy, F_rhouz], 2 modes each).
 
-  const double vt = container_of(wv_eqn, struct wv_iso_euler, eqn)->vt; 
   const double sgn = edge; 
 
   const double *rho_skin = &fluid_skin[0]; 
@@ -40,9 +38,9 @@ GKYL_CU_DH void iso_euler_wall_fluxy_2x_ser_p1(const struct gkyl_wv_eqn *wv_eqn,
     q[2] = ser_2x_p1_surfx2_eval_quad_node_0_r(rhouy_skin); 
     q[3] = ser_2x_p1_surfx2_eval_quad_node_0_r(rhouz_skin); 
   } 
-  iso_euler_rot_to_local(wv_eqn, geom->tau1[1], geom->tau2[1], geom->norm[1], q, q_local); 
+  gkyl_iso_euler_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q, q_local); 
   iso_euler_wall_flux(vt, sgn, q_local, fhat_local); 
-  iso_euler_rot_to_global(wv_eqn, geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local, fhat); 
+  gkyl_iso_euler_frame_rot_to_global(geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local, fhat); 
   flux_rho_quad[0] = fhat[0]; 
   flux_rhoux_quad[0] = fhat[1]; 
   flux_rhouy_quad[0] = fhat[2]; 
@@ -59,9 +57,9 @@ GKYL_CU_DH void iso_euler_wall_fluxy_2x_ser_p1(const struct gkyl_wv_eqn *wv_eqn,
     q[2] = ser_2x_p1_surfx2_eval_quad_node_1_r(rhouy_skin); 
     q[3] = ser_2x_p1_surfx2_eval_quad_node_1_r(rhouz_skin); 
   } 
-  iso_euler_rot_to_local(wv_eqn, geom->tau1[1], geom->tau2[1], geom->norm[1], q, q_local); 
+  gkyl_iso_euler_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q, q_local); 
   iso_euler_wall_flux(vt, sgn, q_local, fhat_local); 
-  iso_euler_rot_to_global(wv_eqn, geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local, fhat); 
+  gkyl_iso_euler_frame_rot_to_global(geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local, fhat); 
   flux_rho_quad[1] = fhat[0]; 
   flux_rhoux_quad[1] = fhat[1]; 
   flux_rhouy_quad[1] = fhat[2]; 

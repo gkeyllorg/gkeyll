@@ -548,8 +548,6 @@ test_curved_flux(int cdim, bool is_ultra_rel)
       for (int dir = 0; dir < cdim; ++dir) {
         int idxl[3] = {2, 2, 1}, idxc[3] = {2, 2, 1};
         idxl[dir] -= 1;
-        const struct gkyl_gr_face_frame *frame =
-          gkyl_array_cfetch(et.face_frame, gkyl_range_idx(&et.local_ext, idxc));
 
         // The same uniform state in the two cells.
         double fu[40] = {0.0}, flux[40], q[5], zc[3] = {0.0, 0.0, 0.0};
@@ -559,7 +557,7 @@ test_curved_flux(int cdim, bool is_ultra_rel)
         for (int m = 0; m < ne; ++m) {
           fu[m * nb] = q[m] * sqrt((double)nb);
         }
-        flux_gr->flux_gr[dir](et.wv, &frame[dir * nsurf], fu, fu, flux);
+        flux_gr->face_flux(flux_gr, dir, idxl, idxc, fu, fu, flux);
         for (int n = 0; n < nsurf; ++n) {
           // Surface node n of the lower face of the cell (the last direction fastest) and the
           // surface expansion of the flux there.
@@ -598,7 +596,7 @@ test_curved_flux(int cdim, bool is_ultra_rel)
         random_cell(&et, idxc, 0.05, &st, fc);
         gkyl_rect_grid_cell_center(&et.grid, idxl, xl);
         gkyl_rect_grid_cell_center(&et.grid, idxc, xcc);
-        flux_gr->flux_gr[dir](et.wv, &frame[dir * nsurf], fl, fc, flux);
+        flux_gr->face_flux(flux_gr, dir, idxl, idxc, fl, fc, flux);
         gr_euler->surf[dir](xl, et.grid.dx, jacob_pos, zero, flux, out_l);
         gr_euler->surf[dir](xcc, et.grid.dx, jacob_pos, flux, zero, out_c);
         for (int m = 0; m < ne; ++m) {
@@ -630,6 +628,9 @@ test_horizon_flux(bool is_ultra_rel)
       .num_eq = is_ultra_rel ? 4 : 5,
     };
     et.spacetime = gkyl_gr_blackhole_new(false, 1.0, 0.0, 0.0, 0.0, 0.0);
+    // Riemann solver and adiabatic index or equation of state of the flux kernels.
+    gkyl_gr_ultra_rel_euler_inp par_ultra_rel = {.rp_type = WV_GR_ULTRA_REL_EULER_RP_LAX};
+    gkyl_gr_euler_inp par_euler = {.rp_type = WV_GR_EULER_RP_LAX};
     if (is_ultra_rel) {
       enum gkyl_wv_gr_ultra_rel_euler_rp gr_rps[3] = {
         WV_GR_ULTRA_REL_EULER_RP_HLLC, WV_GR_ULTRA_REL_EULER_RP_HLL, WV_GR_ULTRA_REL_EULER_RP_LAX
@@ -638,6 +639,8 @@ test_horizon_flux(bool is_ultra_rel)
         .gas_gamma = gas_gamma_ultra_rel,
         .rp_type = gr_rps[rp],
       });
+      par_ultra_rel.rp_type = gr_rps[rp];
+      par_ultra_rel.gas_gamma = gas_gamma_ultra_rel;
     } else {
       enum gkyl_wv_gr_euler_rp gr_rps[3] = {
         WV_GR_EULER_RP_HLLC, WV_GR_EULER_RP_HLL, WV_GR_EULER_RP_LAX
@@ -647,9 +650,9 @@ test_horizon_flux(bool is_ultra_rel)
         .gas_gamma = gas_gamma_euler,
         .rp_type = gr_rps[rp],
       });
+      par_euler.rp_type = gr_rps[rp];
+      par_euler.eos = container_of(et.wv, struct wv_gr_euler, sr.eqn)->sr.eos;
     }
-    const gkyl_dg_fluid_flux_surf_gr_kern_list *kernels =
-      is_ultra_rel ? gr_ultra_rel_euler_flux_surf_x_kernels : gr_euler_flux_surf_x_kernels;
     const double ex[3] = {1.0, 0.0, 0.0}, ey[3] = {0.0, 1.0, 0.0}, ez[3] = {0.0, 0.0, 1.0};
     uint64_t st = 19;
     double worst = 0.0, lax_diff = 0.0;
@@ -665,7 +668,11 @@ test_horizon_flux(bool is_ultra_rel)
         fl[2 * m] = ql[m] * sqrt(2.0);
         fr[2 * m] = qr[m] * sqrt(2.0);
       }
-      kernels[0].kernels[1](et.wv, &frame, fl, fr, flux);
+      if (is_ultra_rel) {
+        gr_ultra_rel_euler_flux_surf_x_kernels[0].kernels[1](&par_ultra_rel, &frame, fl, fr, flux);
+      } else {
+        gr_euler_flux_surf_x_kernels[0].kernels[1](&par_euler, &frame, fl, fr, flux);
+      }
       coord_flux(&et, &mp, 0, qr, ref);
       for (int m = 0; m < et.num_eq; ++m) {
         double diff = fabs(flux[m] - ref[m]) / (1.0 + fabs(qr[m]));
@@ -757,6 +764,25 @@ cell_from_frame(
   }
 }
 
+// Characteristic limiter kernel of the GR updater of et along direction dir, with the factor
+// limiter_fac of the neighbor differences.
+static void
+gr_limiter_kernel(
+  const struct gr_eqn_test *et, int dir, double limiter_fac, const struct gkyl_gr_face_frame *frame,
+  double *fluid_l, double *fluid_c, double *fluid_r
+)
+{
+  if (et->is_ultra_rel) {
+    gr_fluid_vars_limiter_ultra_rel_kernels[et->cdim - 1][dir](
+      limiter_fac, et->calc->gas_gamma, frame, fluid_l, fluid_c, fluid_r
+    );
+  } else {
+    gr_fluid_vars_limiter_euler_kernels[et->cdim - 1][dir](
+      limiter_fac, &et->calc->eos, frame, fluid_l, fluid_c, fluid_r
+    );
+  }
+}
+
 // Kerr spacetime, in every cell and direction: (1) the limited cell is the special relativistic
 // kernel applied to the components of the three states in the frame of the cell center (the
 // identity triple in that kernel), rebuilt with the reciprocal triple; (2) with neighbors of the
@@ -791,8 +817,6 @@ test_curved_limiter(int cdim, bool is_ultra_rel)
     const struct gkyl_gr_face_frame *frame = gkyl_array_cfetch(et.center_frame, loc);
     const double *fc = gkyl_array_cfetch(fluid, loc);
     for (int d = 0; d < cdim; ++d) {
-      gr_fluid_vars_limiter_t gr_lim =
-        gr_fluid_vars_limiter_kernels[is_ultra_rel ? 1 : 0][cdim - 1][d];
       gkyl_copy_int_arr(cdim, iter.idx, idx_nb);
       idx_nb[d] = iter.idx[d] - 1;
       const double *fl = gkyl_array_cfetch(fluid, gkyl_range_idx(&et.local, idx_nb));
@@ -809,13 +833,13 @@ test_curved_limiter(int cdim, bool is_ultra_rel)
       cell_to_frame(&frame[d], ne, nb, fl, lf);
       cell_to_frame(&frame[d], ne, nb, fc, cf);
       cell_to_frame(&frame[d], ne, nb, fr, rf);
-      gr_lim(limiter_fac, et.wv, frame, l, c, r);
+      gr_limiter_kernel(&et, d, limiter_fac, frame, l, c, r);
       if (is_ultra_rel) {
         sr_ultra_rel_fluid_vars_limiter_kernels[cdim - 1][d](
-          limiter_fac, et.wv_flat, &id, lf, cf, rf
+          limiter_fac, et.calc_flat_ultra_rel->gas_gamma, &id, lf, cf, rf
         );
       } else {
-        sr_fluid_vars_limiter_kernels[cdim - 1][d](limiter_fac, et.wv_flat, &id, lf, cf, rf);
+        sr_fluid_vars_limiter_kernels[cdim - 1][d](limiter_fac, &et.calc_flat->eos, &id, lf, cf, rf);
       }
       cell_from_frame(&frame[d], ne, nb, cf, back);
       double scale = 0.0, diff = 0.0;
@@ -832,7 +856,7 @@ test_curved_limiter(int cdim, bool is_ultra_rel)
       for (int k = 0; k < ncomp; ++k) {
         c[k] = fc[k];
       }
-      gr_lim(limiter_fac, et.wv, frame, (double *)fc, c, (double *)fc);
+      gr_limiter_kernel(&et, d, limiter_fac, frame, (double *)fc, c, (double *)fc);
       for (int m = 0; m < ne; ++m) {
         worst_removed = fmax(worst_removed, fabs(c[m * nb + 1 + d]) / scale);
       }
@@ -853,7 +877,7 @@ test_curved_limiter(int cdim, bool is_ultra_rel)
       for (int k = 0; k < ncomp; ++k) {
         kept[k] = c[k];
       }
-      gr_lim(limiter_fac, et.wv, frame, l, c, r);
+      gr_limiter_kernel(&et, d, limiter_fac, frame, l, c, r);
       bool is_kept = true;
       for (int k = 0; k < ncomp; ++k) {
         is_kept = is_kept && c[k] == kept[k];

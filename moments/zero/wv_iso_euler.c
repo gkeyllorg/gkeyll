@@ -24,23 +24,10 @@
 #include <gkyl_wv_iso_euler.h>
 #include <gkyl_wv_iso_euler_priv.h>
 
-static inline double
-gkyl_iso_euler_max_abs_speed(double vt, const double *q)
-{
-  return fmax(fabs(((q[1] / q[0]) - vt)), fabs(((q[1] / q[0]) + vt)));
-}
-
-void
-gkyl_iso_euler_flux(double vt, const double *q, double *flux)
-{
-  flux[0] = q[1];
-  flux[1] = (((q[1] * q[1]) / q[0]) + (q[0] * vt * vt));
-  flux[2] = (q[2] * (q[1] / q[0]));
-  flux[3] = (q[3] * (q[1] / q[0]));
-}
-
 static inline void
-cons_to_riem(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout)
+iso_euler_cons_to_riem(
+  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
+)
 {
   // TODO: This should use a proper L matrix.
   for (int i = 0; i < 4; i++) {
@@ -49,7 +36,9 @@ cons_to_riem(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *
 }
 
 static inline void
-riem_to_cons(const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout)
+iso_euler_riem_to_cons(
+  const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout
+)
 {
   // TODO: This should use a proper L matrix.
   for (int i = 0; i < 4; i++) {
@@ -88,256 +77,108 @@ iso_euler_no_slip(
 }
 
 static inline void
-rot_to_local(
+iso_euler_rot_to_local(
   const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
   const double *GKYL_RESTRICT qglobal, double *GKYL_RESTRICT qlocal
 )
 {
-  // Density is a scalar (so remains unchanged).
-  qlocal[0] = qglobal[0];
-
-  // Rotate momentum vector to local coordinates.
-  qlocal[1] = (qglobal[1] * norm[0]) + (qglobal[2] * norm[1]) + (qglobal[3] * norm[2]);
-  qlocal[2] = (qglobal[1] * tau1[0]) + (qglobal[2] * tau1[1]) + (qglobal[3] * tau1[2]);
-  qlocal[3] = (qglobal[1] * tau2[0]) + (qglobal[2] * tau2[1]) + (qglobal[3] * tau2[2]);
+  gkyl_iso_euler_frame_rot_to_local(tau1, tau2, norm, qglobal, qlocal);
 }
 
 static inline void
-rot_to_global(
+iso_euler_rot_to_global(
   const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
   const double *GKYL_RESTRICT qlocal, double *GKYL_RESTRICT qglobal
 )
 {
-  // Density is a scalar (so remains unchanged).
-  qglobal[0] = qlocal[0];
-
-  // Rotate momentum vector to global coordinates.
-  qglobal[1] = (qlocal[1] * norm[0]) + (qlocal[2] * tau1[0]) + (qlocal[3] * tau2[0]);
-  qglobal[2] = (qlocal[1] * norm[1]) + (qlocal[2] * tau1[1]) + (qlocal[3] * tau2[1]);
-  qglobal[3] = (qlocal[1] * norm[2]) + (qlocal[2] * tau1[2]) + (qlocal[3] * tau2[2]);
+  gkyl_iso_euler_frame_rot_to_global(tau1, tau2, norm, qlocal, qglobal);
 }
 
 static double
-wave_lax(
-  const struct gkyl_wv_eqn *eqn, const double *delta, const double *ql, const double *qr,
-  double *waves, double *s
-)
-{
-  const struct wv_iso_euler *iso_euler = container_of(eqn, struct wv_iso_euler, eqn);
-  double vt = iso_euler->vt; // Thermal velocity.
-
-  double sl = gkyl_iso_euler_max_abs_speed(vt, ql);
-  double sr = gkyl_iso_euler_max_abs_speed(vt, qr);
-  double amax = fmax(sl, sr);
-
-  double *fl = gkyl_malloc(sizeof(double) * 4);
-  double *fr = gkyl_malloc(sizeof(double) * 4);
-  gkyl_iso_euler_flux(vt, ql, fl);
-  gkyl_iso_euler_flux(vt, qr, fr);
-
-  double *w0 = &waves[0], *w1 = &waves[4];
-  for (int i = 0; i < 4; i++) {
-    w0[i] = 0.5 * ((qr[i] - ql[i]) - (fr[i] - fl[i]) / amax);
-    w1[i] = 0.5 * ((qr[i] - ql[i]) + (fr[i] - fl[i]) / amax);
-  }
-
-  s[0] = -amax;
-  s[1] = amax;
-
-  gkyl_free(fl);
-  gkyl_free(fr);
-
-  return s[1];
-}
-
-static void
-qfluct_lax(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, const double *waves,
-  const double *s, double *amdq, double *apdq
-)
-{
-  const double *w0 = &waves[0], *w1 = &waves[4];
-  double s0m = fmin(0.0, s[0]), s1m = fmin(0.0, s[1]);
-  double s0p = fmax(0.0, s[0]), s1p = fmax(0.0, s[1]);
-
-  for (int i = 0; i < 4; i++) {
-    amdq[i] = (s0m * w0[i]) + (s1m * w1[i]);
-    apdq[i] = (s0p * w0[i]) + (s1p * w1[i]);
-  }
-}
-
-static double
-wave_lax_l(
+iso_euler_wave_lax_l(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
   const double *qr, const double phil, const double phir, double *waves, double *s
 )
 {
-  return wave_lax(eqn, delta, ql, qr, waves, s);
+  const struct wv_iso_euler *iso_euler = container_of(eqn, struct wv_iso_euler, eqn);
+  return gkyl_iso_euler_frame_lax_waves(iso_euler->vt, ql, qr, waves, s);
 }
 
 static void
-qfluct_lax_l(
+iso_euler_qfluct_lax_l(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
   const double phil, const double phir, const double *waves, const double *s, double *amdq,
   double *apdq
 )
 {
-  return qfluct_lax(eqn, ql, qr, waves, s, amdq, apdq);
+  gkyl_iso_euler_frame_qfluct(2, waves, s, amdq, apdq);
 }
 
 static double
-wave_roe(
-  const struct gkyl_wv_eqn *eqn, const double *delta, const double *ql, const double *qr,
-  double *waves, double *s
-)
-{
-  const struct wv_iso_euler *iso_euler = container_of(eqn, struct wv_iso_euler, eqn);
-  double vt = iso_euler->vt; // Thermal velocity.
-
-  double a0 = (delta[0] *
-               (vt + ((ql[1] * (1.0 / sqrt(ql[0]))) + (qr[1] * (1.0 / sqrt(qr[0])))) *
-                       (1.0 / (sqrt(ql[0]) + sqrt(qr[0])))) /
-               vt / 2.0) -
-              (delta[1] / vt / 2.0);
-  double a1 =
-    delta[2] - (delta[0] * ((ql[2] * (1.0 / sqrt(ql[0]))) + (qr[2] * (1.0 / sqrt(qr[0])))) *
-                (1.0 / (sqrt(ql[0]) + sqrt(qr[0]))));
-  double a2 =
-    delta[3] - (delta[0] * ((ql[3] * (1.0 / sqrt(ql[0]))) + (qr[3] * (1.0 / sqrt(qr[0])))) *
-                (1.0 / (sqrt(ql[0]) + sqrt(qr[0]))));
-  double a3 = (delta[0] *
-               (vt - ((ql[1] * (1.0 / sqrt(ql[0]))) + (qr[1] * (1.0 / sqrt(qr[0])))) *
-                       (1.0 / (sqrt(ql[0]) + sqrt(qr[0])))) /
-               vt / 2.0) +
-              (delta[1] / vt / 2.0);
-
-  double *w0 = &waves[0 * 4], *w1 = &waves[1 * 4], *w2 = &waves[2 * 4];
-  for (int i = 0; i < 4; i++) {
-    w0[i] = 0.0;
-    w1[i] = 0.0;
-    w2[i] = 0.0;
-  }
-
-  w0[0] = a0;
-  w0[1] = a0 * (((ql[1] * (1.0 / sqrt(ql[0]))) + (qr[1] * (1.0 / sqrt(qr[0])))) *
-                  (1.0 / (sqrt(ql[0]) + sqrt(qr[0]))) -
-                vt);
-  w0[2] = a0 * ((ql[2] * (1.0 / sqrt(ql[0]))) + (qr[2] * (1.0 / sqrt(qr[0])))) *
-          (1.0 / (sqrt(ql[0]) + sqrt(qr[0])));
-  w0[3] = a0 * ((ql[3] * (1.0 / sqrt(ql[0]))) + (qr[3] * (1.0 / sqrt(qr[0])))) *
-          (1.0 / (sqrt(ql[0]) + sqrt(qr[0])));
-  s[0] = ((ql[1] * (1.0 / sqrt(ql[0]))) + (qr[1] * (1.0 / sqrt(qr[0])))) *
-           (1.0 / (sqrt(ql[0]) + sqrt(qr[0]))) -
-         vt;
-
-  w1[0] = 0.0;
-  w1[1] = 0.0;
-  w1[2] = a1;
-  w1[3] = a2;
-  s[1] = ((ql[1] * (1.0 / sqrt(ql[0]))) + (qr[1] * (1.0 / sqrt(qr[0])))) *
-         (1.0 / (sqrt(ql[0]) + sqrt(qr[0])));
-
-  w2[0] = a3;
-  w2[1] = a3 * (((ql[1] * (1.0 / sqrt(ql[0]))) + (qr[1] * (1.0 / sqrt(qr[0])))) *
-                  (1.0 / (sqrt(ql[0]) + sqrt(qr[0]))) +
-                vt);
-  w2[2] = a3 * ((ql[2] * (1.0 / sqrt(ql[0]))) + (qr[2] * (1.0 / sqrt(qr[0])))) *
-          (1.0 / (sqrt(ql[0]) + sqrt(qr[0])));
-  w2[3] = a3 * ((ql[3] * (1.0 / sqrt(ql[0]))) + (qr[3] * (1.0 / sqrt(qr[0])))) *
-          (1.0 / (sqrt(ql[0]) + sqrt(qr[0])));
-  s[2] = ((ql[1] * (1.0 / sqrt(ql[0]))) + (qr[1] * (1.0 / sqrt(qr[0])))) *
-           (1.0 / (sqrt(ql[0]) + sqrt(qr[0]))) +
-         vt;
-
-  return fabs(
-           ((ql[1] * (1.0 / sqrt(ql[0]))) + (qr[1] * (1.0 / sqrt(qr[0])))) *
-           (1.0 / (sqrt(ql[0]) + sqrt(qr[0])))
-         ) +
-         vt;
-}
-
-static void
-qfluct_roe(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, const double *waves,
-  const double *s, double *amdq, double *apdq
-)
-{
-  const double *w0 = &waves[0 * 4], *w1 = &waves[1 * 4], *w2 = &waves[2 * 4];
-  double s0m = fmin(0.0, s[0]), s1m = fmin(0.0, s[1]), s2m = fmin(0.0, s[2]);
-  double s0p = fmax(0.0, s[0]), s1p = fmax(0.0, s[1]), s2p = fmax(0.0, s[2]);
-
-  for (int i = 0; i < 4; i++) {
-    amdq[i] = (s0m * w0[i]) + (s1m * w1[i]) + (s2m * w2[i]);
-    apdq[i] = (s0p * w0[i]) + (s1p * w1[i]) + (s2p * w2[i]);
-  }
-}
-
-static double
-wave_roe_l(
+iso_euler_wave_roe_l(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
   const double *qr, const double phil, const double phir, double *waves, double *s
 )
 {
+  const struct wv_iso_euler *iso_euler = container_of(eqn, struct wv_iso_euler, eqn);
   if (type == GKYL_WV_HIGH_ORDER_FLUX) {
-    return wave_roe(eqn, delta, ql, qr, waves, s);
+    return gkyl_iso_euler_frame_roe_waves(iso_euler->vt, delta, ql, qr, waves, s);
   } else {
-    return wave_lax(eqn, delta, ql, qr, waves, s);
+    return gkyl_iso_euler_frame_lax_waves(iso_euler->vt, ql, qr, waves, s);
   }
 
   return 0.0; // Unreachable code.
 }
 
 static void
-qfluct_roe_l(
+iso_euler_qfluct_roe_l(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
   const double phil, const double phir, const double *waves, const double *s, double *amdq,
   double *apdq
 )
 {
   if (type == GKYL_WV_HIGH_ORDER_FLUX) {
-    return qfluct_roe(eqn, ql, qr, waves, s, amdq, apdq);
+    gkyl_iso_euler_frame_qfluct(3, waves, s, amdq, apdq);
   } else {
-    return qfluct_lax(eqn, ql, qr, waves, s, amdq, apdq);
+    gkyl_iso_euler_frame_qfluct(2, waves, s, amdq, apdq);
   }
 }
 
 static double
-flux_jump(const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump)
+iso_euler_flux_jump(
+  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump
+)
 {
   const struct wv_iso_euler *iso_euler = container_of(eqn, struct wv_iso_euler, eqn);
   double vt = iso_euler->vt; // Thermal velocity.
 
-  double *fr = gkyl_malloc(sizeof(double) * 4);
-  double *fl = gkyl_malloc(sizeof(double) * 4);
-  gkyl_iso_euler_flux(vt, ql, fl);
-  gkyl_iso_euler_flux(vt, qr, fr);
+  double fr[4], fl[4];
+  gkyl_iso_euler_frame_flux(vt, ql, fl);
+  gkyl_iso_euler_frame_flux(vt, qr, fr);
 
   for (int i = 0; i < 4; i++) {
     flux_jump[i] = fr[i] - fl[i];
   }
 
-  double amaxl = gkyl_iso_euler_max_abs_speed(vt, ql);
-  double amaxr = gkyl_iso_euler_max_abs_speed(vt, qr);
-
-  gkyl_free(fr);
-  gkyl_free(fl);
+  double amaxl = gkyl_iso_euler_frame_max_abs_speed(vt, ql);
+  double amaxr = gkyl_iso_euler_frame_max_abs_speed(vt, qr);
 
   return fmax(amaxl, amaxr);
 }
 
 static bool
-check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
+iso_euler_check_inv(const struct gkyl_wv_eqn *eqn, const double *q)
 {
   return q[0] > 0.0; // Density must be positive.
 }
 
 static double
-max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
+iso_euler_max_speed(const struct gkyl_wv_eqn *eqn, const double *q)
 {
   const struct wv_iso_euler *iso_euler = container_of(eqn, struct wv_iso_euler, eqn);
   double vt = iso_euler->vt; // Thermal velocity.
 
-  return gkyl_iso_euler_max_abs_speed(vt, q);
+  return gkyl_iso_euler_frame_max_abs_speed(vt, q);
 }
 
 static inline void
@@ -398,30 +239,31 @@ gkyl_wv_iso_euler_inew(const struct gkyl_wv_iso_euler_inp *inp)
   iso_euler->eqn.num_diag = 6; // density, momentum, kinetic energy, free energy
 
   iso_euler->vt = inp->vt;
+  iso_euler->rp_type = inp->rp_type;
 
   if (inp->rp_type == WV_ISO_EULER_RP_LAX) {
     iso_euler->eqn.num_waves = 2;
-    iso_euler->eqn.waves_func = wave_lax_l;
-    iso_euler->eqn.qfluct_func = qfluct_lax_l;
+    iso_euler->eqn.waves_func = iso_euler_wave_lax_l;
+    iso_euler->eqn.qfluct_func = iso_euler_qfluct_lax_l;
   } else if (inp->rp_type == WV_ISO_EULER_RP_ROE) {
     iso_euler->eqn.num_waves = 3;
-    iso_euler->eqn.waves_func = wave_roe_l;
-    iso_euler->eqn.qfluct_func = qfluct_roe_l;
+    iso_euler->eqn.waves_func = iso_euler_wave_roe_l;
+    iso_euler->eqn.qfluct_func = iso_euler_qfluct_roe_l;
   } else {
     assert(false); // unknown Riemann solver
   }
 
-  iso_euler->eqn.flux_jump = flux_jump;
-  iso_euler->eqn.check_inv_func = check_inv;
-  iso_euler->eqn.max_speed_func = max_speed;
-  iso_euler->eqn.rotate_to_local_func = rot_to_local;
-  iso_euler->eqn.rotate_to_global_func = rot_to_global;
+  iso_euler->eqn.flux_jump = iso_euler_flux_jump;
+  iso_euler->eqn.check_inv_func = iso_euler_check_inv;
+  iso_euler->eqn.max_speed_func = iso_euler_max_speed;
+  iso_euler->eqn.rotate_to_local_func = iso_euler_rot_to_local;
+  iso_euler->eqn.rotate_to_global_func = iso_euler_rot_to_global;
 
   iso_euler->eqn.wall_bc_func = iso_euler_wall;
   iso_euler->eqn.no_slip_bc_func = iso_euler_no_slip;
 
-  iso_euler->eqn.cons_to_riem = cons_to_riem;
-  iso_euler->eqn.riem_to_cons = riem_to_cons;
+  iso_euler->eqn.cons_to_riem = iso_euler_cons_to_riem;
+  iso_euler->eqn.riem_to_cons = iso_euler_riem_to_cons;
 
   iso_euler->eqn.cons_to_diag = iso_euler_cons_to_diag;
 
@@ -447,4 +289,11 @@ gkyl_wv_iso_euler_vt(const struct gkyl_wv_eqn *eqn)
   double vt = iso_euler->vt;
 
   return vt;
+}
+
+enum gkyl_wv_iso_euler_rp
+gkyl_wv_iso_euler_rp_type(const struct gkyl_wv_eqn *eqn)
+{
+  const struct wv_iso_euler *iso_euler = container_of(eqn, struct wv_iso_euler, eqn);
+  return iso_euler->rp_type;
 }

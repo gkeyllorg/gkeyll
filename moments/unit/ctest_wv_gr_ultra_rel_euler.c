@@ -614,8 +614,8 @@ test_numerical_flux(void)
       gkyl_wv_gr_ultra_rel_euler_cons_vars(gr, &flat_mp, e, vel, ql);
       rand_prim(&flat_mp, 0.8, &e, vel);
       gkyl_wv_gr_ultra_rel_euler_cons_vars(gr, &flat_mp, e, vel, qr);
-      double sg = gr_ultra_rel_euler_numerical_flux(gr, ql, qr, 1.0, 0.0, fg);
-      double ss = sr_ultra_rel_euler_numerical_flux(sr, ql, qr, fs);
+      double sg = gr_ultra_rel_euler_numerical_flux(gr_rps[r], gas_gamma, ql, qr, 1.0, 0.0, fg);
+      double ss = sr_ultra_rel_euler_numerical_flux(sr_rps[r], gas_gamma, ql, qr, fs);
       worst = fmax(worst, fabs(sg - ss));
       for (int i = 0; i < 4; ++i) {
         worst = fmax(worst, fabs(fg[i] - fs[i]) / (1.0 + fabs(fs[i])));
@@ -667,14 +667,14 @@ test_numerical_flux(void)
           }
           gkyl_wv_eqn_qfluct(gr, GKYL_WV_HIGH_ORDER_FLUX, qll, qrl, 1.0, 1.0, waves, s, amdq, apdq);
           gr->flux_func(gr, qll, fl);
-          gr_ultra_rel_euler_numerical_flux(gr, qll, qrl, lenr, shift, flux);
+          gr_ultra_rel_euler_numerical_flux(gr_rps[r], gas_gamma, qll, qrl, lenr, shift, flux);
           for (int i = 0; i < 4; ++i) {
             double scale = 1.0 + fabs(qll[i]) + fabs(qrl[i]);
             worst_fluct = fmax(worst_fluct, fabs(flux[i] - (fl[i] + amdq[i])) / scale);
           }
 
           // Equal states: the flux of the state through the face.
-          gr_ultra_rel_euler_numerical_flux(gr, qll, qll, lenr, shift, flux);
+          gr_ultra_rel_euler_numerical_flux(gr_rps[r], gas_gamma, qll, qll, lenr, shift, flux);
           for (int i = 0; i < 4; ++i) {
             worst_same = fmax(worst_same, fabs(flux[i] - fl[i]) / (1.0 + fabs(qll[i])));
           }
@@ -682,7 +682,7 @@ test_numerical_flux(void)
           // Node functions.
           double prim[6], pv[4], fnode[4], fback[4], lm, lp;
           gr_ultra_rel_euler_node_prim(
-            gr, node.frame.norm, node.frame.tau1, node.frame.tau2, ql, prim
+            gas_gamma, node.frame.norm, node.frame.tau1, node.frame.tau2, ql, prim
           );
           gkyl_wv_gr_ultra_rel_euler_prim_vars(gr, &mp, ql, pv);
           for (int i = 0; i < 3; ++i) {

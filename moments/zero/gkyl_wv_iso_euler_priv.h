@@ -24,31 +24,15 @@
 #include <gkyl_array.h>
 #include <gkyl_wv_eqn.h>
 #include <gkyl_eqn_type.h>
+#include <gkyl_iso_euler_frame.h>
 #include <gkyl_range.h>
 #include <gkyl_util.h>
 
 struct wv_iso_euler {
   struct gkyl_wv_eqn eqn; // Base equation object.
   double vt; // Thermal velocity.
+  enum gkyl_wv_iso_euler_rp rp_type; // Type of Riemann-solver.
 };
-
-/**
-* Compute maximum absolute wave speed.
-*
-* @param vt Thermal velocity.
-* @param q Conserved variable vector.
-* @return Maximum absolute wave speed for a given q.
-*/
-GKYL_CU_D static inline double gkyl_iso_euler_max_abs_speed(double vt, const double *q);
-
-/**
-* Compute flux vector. Assumes rotation to local coordinate system.
-*
-* @param vt Thermal velocity.
-* @param q Conserved variable vector.
-* @param flux Flux vector in direction 'dir' (output).
-*/
-GKYL_CU_D void gkyl_iso_euler_flux(double vt, const double *q, double *flux);
 
 /**
 * Compute Riemann variables given the conserved variables.
@@ -58,7 +42,7 @@ GKYL_CU_D void gkyl_iso_euler_flux(double vt, const double *q, double *flux);
 * @param qin Conserved variable vector (input).
 * @param wout Riemann variable vector (output).
 */
-GKYL_CU_D static inline void cons_to_riem(
+GKYL_CU_D static inline void iso_euler_cons_to_riem(
   const struct gkyl_wv_eqn *eqn, const double *qstate, const double *qin, double *wout
 );
 
@@ -70,7 +54,7 @@ GKYL_CU_D static inline void cons_to_riem(
 * @param win Riemann variable vector (input).
 * @param qout Conserved variable vector (output).
 */
-GKYL_CU_D static inline void riem_to_cons(
+GKYL_CU_D static inline void iso_euler_riem_to_cons(
   const struct gkyl_wv_eqn *eqn, const double *qstate, const double *win, double *qout
 );
 
@@ -114,7 +98,7 @@ GKYL_CU_D static void iso_euler_no_slip(
 * @param qglobal State vector in global coordinate frame (input).
 * @param qlocal State vector in local coordinate frame (output).
 */
-GKYL_CU_D static inline void rot_to_local(
+GKYL_CU_D static inline void iso_euler_rot_to_local(
   const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
   const double *GKYL_RESTRICT qglobal, double *GKYL_RESTRICT qlocal
 );
@@ -129,41 +113,9 @@ GKYL_CU_D static inline void rot_to_local(
 * @param qlocal State vector in local coordinate frame (input).
 * @param qglobal State vector in global coordinate frame (output).
 */
-GKYL_CU_D static inline void rot_to_global(
+GKYL_CU_D static inline void iso_euler_rot_to_global(
   const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
   const double *GKYL_RESTRICT qlocal, double *GKYL_RESTRICT qglobal
-);
-
-/**
-* Compute waves and speeds using Lax fluxes.
-*
-* @param eqn Base equation object.
-* @param delta Jump across interface to split.
-* @param ql Conserved variables on the left of the interface.
-* @param qr Conserved variables on the right of the interface.
-* @param waves Waves (output).
-* @param s Wave speeds (output).
-* @return Maximum wave speed.
-*/
-GKYL_CU_D static double wave_lax(
-  const struct gkyl_wv_eqn *eqn, const double *delta, const double *ql, const double *qr,
-  double *waves, double *s
-);
-
-/**
-* Compute fluctuations using Lax fluxes.
-*
-* @param eqn Base equation object.
-* @param ql Conserved variable vector on the left of the interface.
-* @param qr Conserved variable vector on the right of the interface.
-* @param waves Waves (input).
-* @param s Wave speeds (input).
-* @param amdq Left-moving fluctuations (output).
-* @param apdq Right-moving fluctuations (output).
-*/
-GKYL_CU_D static void qfluct_lax(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, const double *waves,
-  const double *s, double *amdq, double *apdq
 );
 
 /**
@@ -178,7 +130,7 @@ GKYL_CU_D static void qfluct_lax(
 * @param s Wave speeds (output).
 * @return Maximum wave speed.
 */
-GKYL_CU_D static double wave_lax_l(
+GKYL_CU_D static double iso_euler_wave_lax_l(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
   const double *qr, const double phil, const double phir, double *waves, double *s
 );
@@ -195,42 +147,10 @@ GKYL_CU_D static double wave_lax_l(
 * @param amdq Left-moving fluctuations (output).
 * @param apdq Right-moving fluctuations (output).
 */
-GKYL_CU_D static void qfluct_lax_l(
+GKYL_CU_D static void iso_euler_qfluct_lax_l(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
   const double phil, const double phir, const double *waves, const double *s, double *amdq,
   double *apdq
-);
-
-/**
-* Compute waves and speeds using Roe fluxes.
-*
-* @param eqn Base equation object.
-* @param delta Jump across interface to split.
-* @param ql Conserved variables on the left of the interface.
-* @param qr Conserved variables on the right of the interface.
-* @param waves Waves (output).
-* @param s Wave speeds (output).
-* @return Maximum wave speed.
-*/
-GKYL_CU_D static double wave_roe(
-  const struct gkyl_wv_eqn *eqn, const double *delta, const double *ql, const double *qr,
-  double *waves, double *s
-);
-
-/**
-* Compute fluctuations using Roe fluxes.
-*
-* @param eqn Base equation object.
-* @param ql Conserved variable vector on the left of the interface.
-* @param qr Conserved variable vector on the right of the interface.
-* @param waves Waves (input).
-* @param s Wave speeds (input).
-* @param amdq Left-moving fluctuations (output).
-* @param apdq Right-moving fluctuations (output).
-*/
-GKYL_CU_D static void qfluct_roe(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, const double *waves,
-  const double *s, double *amdq, double *apdq
 );
 
 /**
@@ -245,7 +165,7 @@ GKYL_CU_D static void qfluct_roe(
 * @param s Wave speeds (output).
 * @return Maximum wave speed.
 */
-GKYL_CU_D static double wave_roe_l(
+GKYL_CU_D static double iso_euler_wave_roe_l(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *delta, const double *ql,
   const double *qr, const double phil, const double phir, double *waves, double *s
 );
@@ -262,7 +182,7 @@ GKYL_CU_D static double wave_roe_l(
 * @param amdq Left-moving fluctuations (output).
 * @param apdq Right-moving fluctuations (output).
 */
-GKYL_CU_D static void qfluct_roe_l(
+GKYL_CU_D static void iso_euler_qfluct_roe_l(
   const struct gkyl_wv_eqn *eqn, enum gkyl_wv_flux_type type, const double *ql, const double *qr,
   const double phil, const double phir, const double *waves, const double *s, double *amdq,
   double *apdq
@@ -277,7 +197,7 @@ GKYL_CU_D static void qfluct_roe_l(
 * @param flux_jump Jump in flux vector (output).
 * @return Maximum wave speeds for states ql and qr.
 */
-GKYL_CU_D static double flux_jump(
+GKYL_CU_D static double iso_euler_flux_jump(
   const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double *flux_jump
 );
 
@@ -288,7 +208,7 @@ GKYL_CU_D static double flux_jump(
 * @param q Conserved variable vector.
 * @return Whether the invariant domain is satisfied.
 */
-GKYL_CU_D static bool check_inv(const struct gkyl_wv_eqn *eqn, const double *q);
+GKYL_CU_D static bool iso_euler_check_inv(const struct gkyl_wv_eqn *eqn, const double *q);
 
 /**
 * Compute maximum wave speed from a conserved variable vector.
@@ -297,7 +217,7 @@ GKYL_CU_D static bool check_inv(const struct gkyl_wv_eqn *eqn, const double *q);
 * @param q Conserved variable vector.
 * @return Maximum absolute wave speed.
 */
-GKYL_CU_D static double max_speed(const struct gkyl_wv_eqn *eqn, const double *q);
+GKYL_CU_D static double iso_euler_max_speed(const struct gkyl_wv_eqn *eqn, const double *q);
 
 /**
 * Convert conserved variables to diagnostic variables.

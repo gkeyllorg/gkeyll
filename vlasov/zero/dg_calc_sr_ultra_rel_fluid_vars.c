@@ -20,9 +20,11 @@ gkyl_dg_calc_sr_ultra_rel_fluid_vars_inew(const struct gkyl_dg_calc_sr_ultra_rel
 
   struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *up = gkyl_malloc(sizeof(*up));
   int cdim = inp->cbasis->ndim;
-  up->wv_eqn = gkyl_wv_eqn_acquire(inp->wv_eqn);
   up->gas_gamma = gkyl_wv_sr_ultra_rel_euler_gas_gamma(inp->wv_eqn);
-  up->num_nodes = 1 << cdim;
+  up->num_nodes = 1;
+  for (int d = 0; d < cdim; ++d) {
+    up->num_nodes *= inp->cbasis->poly_order + 1;
+  }
   up->to_nodal = sr_ultra_rel_fluid_vars_to_nodal_kernels[cdim - 1];
   up->to_modal = sr_ultra_rel_fluid_vars_to_modal_kernels[cdim - 1];
   up->positivity = sr_ultra_rel_fluid_vars_positivity_kernels[cdim - 1];
@@ -121,7 +123,6 @@ gkyl_dg_calc_sr_ultra_rel_fluid_vars_limiter(
 void
 gkyl_dg_calc_sr_ultra_rel_fluid_vars_release(struct gkyl_dg_calc_sr_ultra_rel_fluid_vars *up)
 {
-  gkyl_wv_eqn_release(up->wv_eqn);
   if (up->geom) {
     gkyl_wave_geom_release(up->geom);
   }

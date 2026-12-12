@@ -1,0 +1,557 @@
+#pragma once
+
+#include <math.h>
+
+#include <gkyl_util.h>
+#include <gkyl_wv_euler.h>
+
+// Euler's equations at one face, in the frame of the face (unit normal, first tangent, second
+// tangent). The state is [rho, rho u, E] with the momentum in the frame,
+// [rho, rho u_n, rho u_1, rho u_2, E], and the flux through the face is the flux along the
+// normal. The Riemann solvers (rp_type) split the jump of two states into waves that move with
+// their speeds; the fluctuations are the waves times the negative (amdq) or positive (apdq)
+// parts of their speeds, and the numerical flux is F(q_l) + amdq.
+
+/**
+ * Pressure of a state.
+ *
+ * @param gas_gamma Adiabatic index.
+ * @param q State.
+ * @return Pressure.
+ */
+GKYL_CU_DH static inline double
+gkyl_euler_frame_pressure(double gas_gamma, const double *q)
+{
+  return (gas_gamma - 1) * (q[4] - 0.5 * (q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) / q[0]);
+}
+
+/**
+ * Flux of a state along the normal of the frame.
+ *
+ * @param gas_gamma Adiabatic index.
+ * @param q State in the frame.
+ * @param flux On output, the flux.
+ */
+GKYL_CU_DH static inline void
+gkyl_euler_frame_flux(double gas_gamma, const double *q, double *flux)
+{
+  double pr = gkyl_euler_frame_pressure(gas_gamma, q), u = q[1] / q[0];
+
+  flux[0] = q[1]; // rho*u
+  flux[1] = q[1] * u + pr; // rho*u*u + pr
+  flux[2] = q[2] * u; // rho*v*u
+  flux[3] = q[3] * u; // rho*w*u
+  flux[4] = (q[4] + pr) * u; // (E+p)*u
+}
+
+/**
+ * Components of a state in the frame of a face: the momentum is contracted with the vectors of
+ * the frame.
+ *
+ * @param tau1 First tangent of the frame.
+ * @param tau2 Second tangent of the frame.
+ * @param norm Unit normal of the frame.
+ * @param qglobal State.
+ * @param qlocal On output, the state in the frame.
+ */
+GKYL_CU_DH static inline void
+gkyl_euler_frame_rot_to_local(
+  const double *tau1, const double *tau2, const double *norm, const double *GKYL_RESTRICT qglobal,
+  double *GKYL_RESTRICT qlocal
+)
+{
+  qlocal[0] = qglobal[0];
+  qlocal[1] = qglobal[1] * norm[0] + qglobal[2] * norm[1] + qglobal[3] * norm[2];
+  qlocal[2] = qglobal[1] * tau1[0] + qglobal[2] * tau1[1] + qglobal[3] * tau1[2];
+  qlocal[3] = qglobal[1] * tau2[0] + qglobal[2] * tau2[1] + qglobal[3] * tau2[2];
+  qlocal[4] = qglobal[4];
+}
+
+/**
+ * State (or flux) from its components in an orthonormal frame of a face.
+ *
+ * @param tau1 First tangent of the frame.
+ * @param tau2 Second tangent of the frame.
+ * @param norm Unit normal of the frame.
+ * @param qlocal State in the frame.
+ * @param qglobal On output, the state.
+ */
+GKYL_CU_DH static inline void
+gkyl_euler_frame_rot_to_global(
+  const double *tau1, const double *tau2, const double *norm, const double *GKYL_RESTRICT qlocal,
+  double *GKYL_RESTRICT qglobal
+)
+{
+  qglobal[0] = qlocal[0];
+  qglobal[1] = qlocal[1] * norm[0] + qlocal[2] * tau1[0] + qlocal[3] * tau2[0];
+  qglobal[2] = qlocal[1] * norm[1] + qlocal[2] * tau1[1] + qlocal[3] * tau2[1];
+  qglobal[3] = qlocal[1] * norm[2] + qlocal[2] * tau1[2] + qlocal[3] * tau2[2];
+  qglobal[4] = qlocal[4];
+}
+
+/**
+ * Waves and speeds of the Lax flux: two waves that move with -+ the largest speed |u_n| + c of
+ * the two states.
+ *
+ * @param gas_gamma Adiabatic index.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param waves On output, the two waves (5 components each).
+ * @param s On output, their speeds.
+ * @return Largest absolute speed.
+ */
+GKYL_CU_DH static inline double
+gkyl_euler_frame_lax_waves(
+  double gas_gamma, const double *ql, const double *qr, double *waves, double *s
+)
+{
+  double rhol = ql[0], rhor = qr[0];
+  double ul = ql[1] / ql[0], ur = qr[1] / qr[0];
+  double pl = gkyl_euler_frame_pressure(gas_gamma, ql);
+  double pr = gkyl_euler_frame_pressure(gas_gamma, qr);
+  double sl = fabs(ul) + sqrt(gas_gamma * pl / rhol), sr = fabs(ur) + sqrt(gas_gamma * pr / rhor);
+  double amax = fmax(sl, sr);
+
+  double fl[5], fr[5];
+  gkyl_euler_frame_flux(gas_gamma, ql, fl);
+  gkyl_euler_frame_flux(gas_gamma, qr, fr);
+
+  double *w0 = &waves[0], *w1 = &waves[5];
+  for (int i = 0; i < 5; ++i) {
+    w0[i] = 0.5 * ((qr[i] - ql[i]) - (fr[i] - fl[i]) / amax);
+    w1[i] = 0.5 * ((qr[i] - ql[i]) + (fr[i] - fl[i]) / amax);
+  }
+
+  s[0] = -amax;
+  s[1] = amax;
+
+  return s[1];
+}
+
+/**
+ * Roe averages of two states (Roe 1981): {u_n, u_1, u_2, enthalpy}.
+ *
+ * @param gas_gamma Adiabatic index.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param avg On output, the averages.
+ */
+GKYL_CU_DH static inline void
+gkyl_euler_frame_roe_avg(double gas_gamma, const double *ql, const double *qr, double *avg)
+{
+  double rhol = ql[0], rhor = qr[0];
+  double pl = gkyl_euler_frame_pressure(gas_gamma, ql);
+  double pr = gkyl_euler_frame_pressure(gas_gamma, qr);
+
+  double srrhol = sqrt(rhol), srrhor = sqrt(rhor);
+  double ravgl1 = 1 / srrhol, ravgr1 = 1 / srrhor;
+  double ravg2 = 1 / (srrhol + srrhor);
+  double u = (ql[1] * ravgl1 + qr[1] * ravgr1) * ravg2;
+  double v = (ql[2] * ravgl1 + qr[2] * ravgr1) * ravg2;
+  double w = (ql[3] * ravgl1 + qr[3] * ravgr1) * ravg2;
+  double enth = ((ql[4] + pl) * ravgl1 + (qr[4] + pr) * ravgr1) * ravg2;
+
+  avg[0] = u;
+  avg[1] = v;
+  avg[2] = w;
+  avg[3] = enth;
+}
+
+/**
+ * Projection of a jump onto the right eigenvectors of the flux Jacobian at the averages
+ * avg = {u_n, u_1, u_2, enthalpy} (http://ammar-hakim.org/sj/euler-eigensystem.html): three
+ * waves with speeds u_n - c, u_n (the three waves of that speed lumped into one) and u_n + c.
+ *
+ * @param gas_gamma Adiabatic index.
+ * @param delta Jump.
+ * @param avg Averages at which the eigenvectors are evaluated.
+ * @param waves On output, the three waves (5 components each).
+ * @param s On output, their speeds.
+ * @return Largest absolute speed, |u_n| + c.
+ */
+GKYL_CU_DH static inline double
+gkyl_euler_frame_roe_proj(
+  double gas_gamma, const double *delta, const double *avg, double *waves, double *s
+)
+{
+  double g1 = gas_gamma - 1;
+
+  double u = avg[0], v = avg[1], w = avg[2], enth = avg[3];
+
+  double q2 = u * u + v * v + w * w;
+  double aa2 = g1 * (enth - 0.5 * q2);
+  double a = sqrt(aa2);
+  double g1a2 = g1 / aa2, euv = enth - q2;
+
+  // Projections of the jump.
+  double a4 = g1a2 * (euv * delta[0] + u * delta[1] + v * delta[2] + w * delta[3] - delta[4]);
+  double a2 = delta[2] - v * delta[0];
+  double a3 = delta[3] - w * delta[0];
+  double a5 = 0.5 * (delta[1] + (a - u) * delta[0] - a * a4) / a;
+  double a1 = delta[0] - a4 - a5;
+
+  double *wv;
+  // Wave 1: speed u - c.
+  wv = &waves[0];
+  wv[0] = a1;
+  wv[1] = a1 * (u - a);
+  wv[2] = a1 * v;
+  wv[3] = a1 * w;
+  wv[4] = a1 * (enth - u * a);
+  s[0] = u - a;
+
+  // Wave 2: speed u; the three waves of this speed are lumped into one.
+  wv = &waves[5];
+  wv[0] = a4;
+  wv[1] = a4 * u;
+  wv[2] = a4 * v + a2;
+  wv[3] = a4 * w + a3;
+  wv[4] = a4 * 0.5 * q2 + a2 * v + a3 * w;
+  s[1] = u;
+
+  // Wave 3: speed u + c.
+  wv = &waves[10];
+  wv[0] = a5;
+  wv[1] = a5 * (u + a);
+  wv[2] = a5 * v;
+  wv[3] = a5 * w;
+  wv[4] = a5 * (enth + u * a);
+  s[2] = u + a;
+
+  return fabs(u) + a;
+}
+
+/**
+ * Waves and speeds of the Roe flux: the jump projected onto the eigenvectors at the Roe
+ * averages of the two states.
+ *
+ * @param gas_gamma Adiabatic index.
+ * @param delta Jump qr - ql.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param waves On output, the three waves (5 components each).
+ * @param s On output, their speeds.
+ * @return Largest absolute speed.
+ */
+GKYL_CU_DH static inline double
+gkyl_euler_frame_roe_waves(
+  double gas_gamma, const double *delta, const double *ql, const double *qr, double *waves,
+  double *s
+)
+{
+  double avg[4];
+  gkyl_euler_frame_roe_avg(gas_gamma, ql, qr, avg);
+  return gkyl_euler_frame_roe_proj(gas_gamma, delta, avg, waves, s);
+}
+
+/**
+ * Densities, normal velocities and pressures of two states, and the slowest and fastest wave
+ * speeds of the HLL and HLLC fluxes: the Einfeldt estimates, the more extreme of the
+ * characteristic speed of each side and that of the Roe average (Einfeldt 1988; Einfeldt, Munz,
+ * Roe and Sjogreen 1991; Batten, Clarke, Lambert and Causon 1997 for HLLC). They are exact for an
+ * isolated shock, and sl < sr always, so the HLL and HLLC middle states are defined for any pair
+ * of admissible states.
+ *
+ * @param gas_gamma Adiabatic index.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param state On output, [rho_l, u_l, p_l, rho_r, u_r, p_r, sl, sr].
+ */
+GKYL_CU_DH static inline void
+gkyl_euler_frame_hll_speeds(double gas_gamma, const double *ql, const double *qr, double state[8])
+{
+  double g = gas_gamma;
+
+  // r->rho, u->u_x, p->pressure, c->sound speed; l->left, r->right, m->middle
+  double rl = ql[0];
+  double ul = ql[1] / rl;
+  double pl = gkyl_euler_frame_pressure(g, ql);
+
+  double rr = qr[0];
+  double ur = qr[1] / rr;
+  double pr = gkyl_euler_frame_pressure(g, qr);
+
+  double cl = sqrt(g * pl / rl);
+  double cr = sqrt(g * pr / rr);
+  double srl = sqrt(rl), srr = sqrt(rr), ravg = 1 / (srl + srr);
+  double ua = (srl * ul + srr * ur) * ravg;
+  double va = (ql[2] / srl + qr[2] / srr) * ravg, wa = (ql[3] / srl + qr[3] / srr) * ravg;
+  double ha = ((ql[4] + pl) / srl + (qr[4] + pr) / srr) * ravg;
+  double ca = sqrt((g - 1) * (ha - 0.5 * (ua * ua + va * va + wa * wa)));
+  double sl = fmin(ul - cl, ua - ca);
+  double sr = fmax(ur + cr, ua + ca);
+
+  state[0] = rl;
+  state[1] = ul;
+  state[2] = pl;
+  state[3] = rr;
+  state[4] = ur;
+  state[5] = pr;
+  state[6] = sl;
+  state[7] = sr;
+}
+
+/**
+ * Speeds and middle state of the HLL flux, with the slowest and fastest speeds of
+ * gkyl_euler_frame_hll_speeds.
+ *
+ * @param gas_gamma Adiabatic index.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param speeds On output, the speeds sl and sr.
+ * @param qm On output, the middle state.
+ */
+GKYL_CU_DH static inline void
+gkyl_euler_frame_hll_states(
+  double gas_gamma, const double *ql, const double *qr, double *speeds, double *qm
+)
+{
+  double state[8];
+  gkyl_euler_frame_hll_speeds(gas_gamma, ql, qr, state);
+  double ul = state[1], pl = state[2];
+  double ur = state[4], pr = state[5];
+  double sl = state[6], sr = state[7];
+
+  double fl[5];
+  fl[0] = ql[0] * ul;
+  fl[1] = ql[1] * ul + pl;
+  fl[2] = ql[2] * ul;
+  fl[3] = ql[3] * ul;
+  fl[4] = ql[4] * ul + pl * ul;
+
+  double fr[5];
+  fr[0] = qr[0] * ur;
+  fr[1] = qr[1] * ur + pr;
+  fr[2] = qr[2] * ur;
+  fr[3] = qr[3] * ur;
+  fr[4] = qr[4] * ur + pr * ur;
+
+  qm[0] = (sr * qr[0] - sl * ql[0] + fl[0] - fr[0]) / (sr - sl);
+  qm[1] = (sr * qr[1] - sl * ql[1] + fl[1] - fr[1]) / (sr - sl);
+  qm[2] = (sr * qr[2] - sl * ql[2] + fl[2] - fr[2]) / (sr - sl);
+  qm[3] = (sr * qr[3] - sl * ql[3] + fl[3] - fr[3]) / (sr - sl);
+  qm[4] = (sr * qr[4] - sl * ql[4] + fl[4] - fr[4]) / (sr - sl);
+
+  speeds[0] = sl;
+  speeds[1] = sr;
+}
+
+/**
+ * Waves and speeds of the HLL flux: two waves, from the left state to the HLL middle state and
+ * from it to the right state, with the speeds of gkyl_euler_frame_hll_speeds.
+ *
+ * @param gas_gamma Adiabatic index.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param waves On output, the two waves (5 components each).
+ * @param s On output, their speeds.
+ * @return Largest absolute speed.
+ */
+GKYL_CU_DH static inline double
+gkyl_euler_frame_hll_waves(
+  double gas_gamma, const double *ql, const double *qr, double *waves, double *s
+)
+{
+  double qm[5];
+  gkyl_euler_frame_hll_states(gas_gamma, ql, qr, s, qm);
+
+  double *wv = waves;
+  for (int i = 0; i < 5; ++i) {
+    wv[i] = qm[i] - ql[i];
+  }
+  wv += 5;
+  for (int i = 0; i < 5; ++i) {
+    wv[i] = qr[i] - qm[i];
+  }
+
+  return fmax(fabs(s[0]), fabs(s[1]));
+}
+
+/**
+ * Speeds and middle states of the HLLC flux (Toro 10.37 and 10.39), with the slowest and
+ * fastest speeds of gkyl_euler_frame_hll_speeds.
+ *
+ * @param gas_gamma Adiabatic index.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param speeds On output, the speeds sl, sm (contact) and sr.
+ * @param qml On output, the middle state left of the contact.
+ * @param qmr On output, the middle state right of the contact.
+ */
+GKYL_CU_DH static inline void
+gkyl_euler_frame_hllc_states(
+  double gas_gamma, const double *ql, const double *qr, double *speeds, double *qml, double *qmr
+)
+{
+  double state[8];
+  gkyl_euler_frame_hll_speeds(gas_gamma, ql, qr, state);
+  double rl = state[0], ul = state[1], pl = state[2];
+  double rr = state[3], ur = state[4], pr = state[5];
+  double sl = state[6], sr = state[7];
+
+  // Speed of the contact, Toro (10.37).
+  double sm =
+    (pr - pl + rl * ul * (sl - ul) - rr * ur * (sr - ur)) / (rl * (sl - ul) - rr * (sr - ur));
+
+  // Middle states, Toro (10.39).
+  qml[0] = rl * (sl - ul) / (sl - sm);
+  qml[1] = qml[0] * sm;
+  qml[2] = qml[0] * ql[2] / ql[0];
+  qml[3] = qml[0] * ql[3] / ql[0];
+  qml[4] = qml[0] * (ql[4] / rl + (sm - ul) * (sm + pl / rl / (sl - ul)));
+
+  qmr[0] = rr * (sr - ur) / (sr - sm);
+  qmr[1] = qmr[0] * sm;
+  qmr[2] = qmr[0] * qr[2] / qr[0];
+  qmr[3] = qmr[0] * qr[3] / qr[0];
+  qmr[4] = qmr[0] * (qr[4] / rr + (sm - ur) * (sm + pr / rr / (sr - ur)));
+
+  speeds[0] = sl;
+  speeds[1] = sm;
+  speeds[2] = sr;
+}
+
+/**
+ * Waves and speeds of the HLLC flux: three waves, between the left state, the two middle states
+ * of gkyl_euler_frame_hllc_states and the right state.
+ *
+ * @param gas_gamma Adiabatic index.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param waves On output, the three waves (5 components each).
+ * @param s On output, their speeds.
+ * @return Largest absolute speed.
+ */
+GKYL_CU_DH static inline double
+gkyl_euler_frame_hllc_waves(
+  double gas_gamma, const double *ql, const double *qr, double *waves, double *s
+)
+{
+  double qml[5], qmr[5];
+  gkyl_euler_frame_hllc_states(gas_gamma, ql, qr, s, qml, qmr);
+
+  double *wv = waves;
+  for (int i = 0; i < 5; ++i) {
+    wv[i] = qml[i] - ql[i];
+  }
+  wv += 5;
+  for (int i = 0; i < 5; ++i) {
+    wv[i] = qmr[i] - qml[i];
+  }
+  wv += 5;
+  for (int i = 0; i < 5; ++i) {
+    wv[i] = qr[i] - qmr[i];
+  }
+
+  return fmax(fabs(s[0]), fabs(s[2]));
+}
+
+/**
+ * Number of waves of a Riemann solver.
+ *
+ * @param rp_type Riemann solver.
+ * @return Number of waves.
+ */
+GKYL_CU_DH static inline int
+gkyl_euler_frame_num_waves(enum gkyl_wv_euler_rp rp_type)
+{
+  return (rp_type == WV_EULER_RP_LAX || rp_type == WV_EULER_RP_HLL) ? 2 : 3;
+}
+
+/**
+ * Waves and speeds of a Riemann solver.
+ *
+ * @param rp_type Riemann solver.
+ * @param gas_gamma Adiabatic index.
+ * @param delta Jump qr - ql.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param waves On output, the waves (gkyl_euler_frame_num_waves of them, 5 components each).
+ * @param s On output, their speeds.
+ * @return Largest absolute speed.
+ */
+GKYL_CU_DH static inline double
+gkyl_euler_frame_waves(
+  enum gkyl_wv_euler_rp rp_type, double gas_gamma, const double *delta, const double *ql,
+  const double *qr, double *waves, double *s
+)
+{
+  switch (rp_type) {
+    case WV_EULER_RP_HLLC:
+      return gkyl_euler_frame_hllc_waves(gas_gamma, ql, qr, waves, s);
+    case WV_EULER_RP_LAX:
+      return gkyl_euler_frame_lax_waves(gas_gamma, ql, qr, waves, s);
+    case WV_EULER_RP_HLL:
+      return gkyl_euler_frame_hll_waves(gas_gamma, ql, qr, waves, s);
+    default:
+      return gkyl_euler_frame_roe_waves(gas_gamma, delta, ql, qr, waves, s);
+  }
+}
+
+/**
+ * Fluctuations of two or three waves.
+ *
+ * @param num_waves Number of waves (2 or 3).
+ * @param waves Waves (5 components each).
+ * @param s Their speeds.
+ * @param amdq On output, the left-going fluctuation.
+ * @param apdq On output, the right-going fluctuation.
+ */
+GKYL_CU_DH static inline void
+gkyl_euler_frame_qfluct(
+  int num_waves, const double *waves, const double *s, double *amdq, double *apdq
+)
+{
+  const double *w0 = &waves[0], *w1 = &waves[5];
+  double s0m = fmin(0.0, s[0]), s1m = fmin(0.0, s[1]);
+  double s0p = fmax(0.0, s[0]), s1p = fmax(0.0, s[1]);
+  if (num_waves == 2) {
+    for (int i = 0; i < 5; ++i) {
+      amdq[i] = s0m * w0[i] + s1m * w1[i];
+      apdq[i] = s0p * w0[i] + s1p * w1[i];
+    }
+  } else {
+    const double *w2 = &waves[10];
+    double s2m = fmin(0.0, s[2]), s2p = fmax(0.0, s[2]);
+    for (int i = 0; i < 5; ++i) {
+      amdq[i] = s0m * w0[i] + s1m * w1[i] + s2m * w2[i];
+      apdq[i] = s0p * w0[i] + s1p * w1[i] + s2p * w2[i];
+    }
+  }
+}
+
+/**
+ * Numerical flux through a face of two states in its frame, lenr F(q_l) + amdq, with the wave
+ * speeds scaled by lenr (the ratio of the face length to the cell spacing, or the area of the
+ * face of a mapped grid).
+ *
+ * @param rp_type Riemann solver.
+ * @param gas_gamma Adiabatic index.
+ * @param lenr Scale of the flux and of the wave speeds.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param flux On output, the flux in the frame.
+ * @return Largest absolute speed times lenr.
+ */
+GKYL_CU_DH static inline double
+gkyl_euler_frame_numerical_flux(
+  enum gkyl_wv_euler_rp rp_type, double gas_gamma, double lenr, const double *ql, const double *qr,
+  double *flux
+)
+{
+  double delta[5], waves[15], s[3], amdq[5], apdq[5];
+  for (int i = 0; i < 5; ++i) {
+    delta[i] = qr[i] - ql[i];
+  }
+  int num_waves = gkyl_euler_frame_num_waves(rp_type);
+  double smax = gkyl_euler_frame_waves(rp_type, gas_gamma, delta, ql, qr, waves, s);
+  for (int i = 0; i < num_waves; ++i) {
+    s[i] *= lenr;
+  }
+  gkyl_euler_frame_qfluct(num_waves, waves, s, amdq, apdq);
+  gkyl_euler_frame_flux(gas_gamma, ql, flux);
+  for (int i = 0; i < 5; ++i) {
+    flux[i] = lenr * flux[i] + amdq[i];
+  }
+  return lenr * smax;
+}

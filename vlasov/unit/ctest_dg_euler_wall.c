@@ -386,12 +386,12 @@ test_mapped_terms_1x()
       gkyl_array_fetch(wts[i]->conf_flux_surf, gkyl_range_idx(&wts[i]->local, idxc));
     double *flux_up =
       gkyl_array_fetch(wts[i]->conf_flux_surf, gkyl_range_idx(&wts[i]->local, idxr));
-    euler_flux_surfx_1x_ser_p1(
-      wts[i]->wv_eqn, gkyl_wave_geom_get(wts[i]->geom, idxc), fl, fc, flux_lo
-    );
-    euler_flux_surfx_1x_ser_p1(
-      wts[i]->wv_eqn, gkyl_wave_geom_get(wts[i]->geom, idxr), fc, fr, flux_up
-    );
+    const gkyl_euler_inp par = {
+      .rp_type = gkyl_wv_euler_rp_type(wts[i]->wv_eqn),
+      .gas_gamma = gkyl_wv_euler_gas_gamma(wts[i]->wv_eqn),
+    };
+    euler_flux_surfx_1x_ser_p1(&par, gkyl_wave_geom_get(wts[i]->geom, idxc), fl, fc, flux_lo);
+    euler_flux_surfx_1x_ser_p1(&par, gkyl_wave_geom_get(wts[i]->geom, idxr), fc, fr, flux_up);
   }
   wm.eqn->surf_term(
     wm.eqn, 0, xc, xc, xc, wm.grid.dx, wm.grid.dx, wm.grid.dx, idxl, idxc, idxr, fl, fc, fr, out_m
@@ -411,11 +411,13 @@ test_mapped_terms_1x()
       gkyl_array_fetch(wts[i]->conf_flux_surf, gkyl_range_idx(&wts[i]->local, idxs));
     double *flux_up =
       gkyl_array_fetch(wts[i]->conf_flux_surf, gkyl_range_idx(&wts[i]->local, idxg));
-    euler_flux_surfx_1x_ser_p1(
-      wts[i]->wv_eqn, gkyl_wave_geom_get(wts[i]->geom, idxs), fl, fc, flux_lo
-    );
+    const gkyl_euler_inp par = {
+      .rp_type = gkyl_wv_euler_rp_type(wts[i]->wv_eqn),
+      .gas_gamma = gkyl_wv_euler_gas_gamma(wts[i]->wv_eqn),
+    };
+    euler_flux_surfx_1x_ser_p1(&par, gkyl_wave_geom_get(wts[i]->geom, idxs), fl, fc, flux_lo);
     euler_wall_fluxx_1x_ser_p1(
-      wts[i]->wv_eqn, gkyl_wave_geom_get(wts[i]->geom, idxg), 1, fc, flux_up
+      par.gas_gamma, gkyl_wave_geom_get(wts[i]->geom, idxg), 1, fc, flux_up
     );
   }
   wm.eqn->surf_term(

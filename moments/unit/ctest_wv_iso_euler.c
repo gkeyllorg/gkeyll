@@ -40,7 +40,7 @@ test_iso_euler_basic_ho()
   double flux[4], flux_local[4];
   for (int d = 1; d < 2; ++d) {
     iso_euler->rotate_to_local_func(iso_euler, tau1[d], tau2[d], norm[d], q, q_local);
-    gkyl_iso_euler_flux(vt, q_local, flux_local);
+    gkyl_iso_euler_frame_flux(vt, q_local, flux_local);
     iso_euler->rotate_to_global_func(iso_euler, tau1[d], tau2[d], norm[d], flux_local, flux);
 
     for (int m = 0; m < 4; ++m) {
@@ -58,7 +58,7 @@ test_iso_euler_basic_ho()
   }
 
   iso_euler->rotate_to_local_func(iso_euler, tau1[0], tau2[0], norm[0], q, q_local);
-  gkyl_iso_euler_flux(vt, q_local, flux_local);
+  gkyl_iso_euler_frame_flux(vt, q_local, flux_local);
   iso_euler->rotate_to_global_func(iso_euler, tau1[0], tau2[0], norm[0], flux_local, flux);
 
   TEST_CHECK(flux[0] == rho * u);
@@ -67,7 +67,7 @@ test_iso_euler_basic_ho()
   TEST_CHECK(flux[3] == rho * u * w);
 
   iso_euler->rotate_to_local_func(iso_euler, tau1[1], tau2[1], norm[1], q, q_local);
-  gkyl_iso_euler_flux(vt, q_local, flux_local);
+  gkyl_iso_euler_frame_flux(vt, q_local, flux_local);
   iso_euler->rotate_to_global_func(iso_euler, tau1[1], tau2[1], norm[1], flux_local, flux);
 
   TEST_CHECK(flux[0] == rho * v);
@@ -76,7 +76,7 @@ test_iso_euler_basic_ho()
   TEST_CHECK(flux[3] == rho * v * w);
 
   iso_euler->rotate_to_local_func(iso_euler, tau1[2], tau2[2], norm[2], q, q_local);
-  gkyl_iso_euler_flux(vt, q_local, flux_local);
+  gkyl_iso_euler_frame_flux(vt, q_local, flux_local);
   iso_euler->rotate_to_global_func(iso_euler, tau1[2], tau2[2], norm[2], flux_local, flux);
 
   TEST_CHECK(flux[0] == rho * w);
@@ -136,8 +136,8 @@ test_iso_euler_waves_ho()
 
     // check if sum of left/right going fluctuations sum to jump in flux
     double fl_local[4], fr_local[4];
-    gkyl_iso_euler_flux(vt, ql_local, fl_local);
-    gkyl_iso_euler_flux(vt, qr_local, fr_local);
+    gkyl_iso_euler_frame_flux(vt, ql_local, fl_local);
+    gkyl_iso_euler_frame_flux(vt, qr_local, fr_local);
 
     double fl[4], fr[4];
     gkyl_wv_eqn_rotate_to_global(iso_euler, tau1[d], tau2[d], norm[d], fl_local, fl);
@@ -200,8 +200,8 @@ test_iso_euler_waves_2_ho()
 
     // check if sum of left/right going fluctuations sum to jump in flux
     double fl_local[4], fr_local[4];
-    gkyl_iso_euler_flux(vt, ql_local, fl_local);
-    gkyl_iso_euler_flux(vt, qr_local, fr_local);
+    gkyl_iso_euler_frame_flux(vt, ql_local, fl_local);
+    gkyl_iso_euler_frame_flux(vt, qr_local, fr_local);
 
     double fl[4], fr[4];
     gkyl_wv_eqn_rotate_to_global(iso_euler, tau1[d], tau2[d], norm[d], fl_local, fl);

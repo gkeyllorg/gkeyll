@@ -47,12 +47,12 @@ ker_cu_wv_euler_test(const struct gkyl_wv_eqn *eqn, int *nfail)
 
   double tau2[3][3] = {{0.0, 0.0, 1.0}, {0.0, 0.0, -1.0}, {0.0, 1.0, 0.0}};
 
-  GKYL_CU_CHECK(pr == gkyl_euler_pressure(gas_gamma, q), nfail);
+  GKYL_CU_CHECK(pr == gkyl_euler_frame_pressure(gas_gamma, q), nfail);
 
   double q_local[5], flux_local[5], flux[5];
   for (int d = 0; d < 3; ++d) {
     eqn->rotate_to_local_func(eqn, tau1[d], tau2[d], norm[d], q, q_local);
-    gkyl_euler_flux(gas_gamma, q_local, flux_local);
+    gkyl_euler_frame_flux(gas_gamma, q_local, flux_local);
     eqn->rotate_to_global_func(eqn, tau1[d], tau2[d], norm[d], flux_local, flux);
 
     for (int m = 0; m < 5; ++m) {

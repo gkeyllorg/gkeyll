@@ -1,8 +1,8 @@
 #include <gkyl_sr_ultra_rel_euler_kernels.h> 
-GKYL_CU_DH void sr_ultra_rel_euler_flux_surfx_1x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, 
+GKYL_CU_DH void sr_ultra_rel_euler_flux_surfx_1x_ser_p1(const gkyl_sr_ultra_rel_euler_inp *par, const struct gkyl_wave_cell_geom *geom, 
   const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) 
 { 
-  // wv_eqn:     Ultra-relativistic SR Euler wave equation: the Riemann solver for the flux at the interface.
+  // par:        Riemann solver and adiabatic index of the flux at the interface.
   // geom:       Geometry of the interface (the lower face of the right cell).
   // fluid_l/r:  [E, S_x, S_y, S_z], Fluid state in the cells left/right of the interface.
   // flux:       Output surface expansion of the numerical flux, along the coordinate
@@ -34,15 +34,15 @@ GKYL_CU_DH void sr_ultra_rel_euler_flux_surfx_1x_ser_p1(const struct gkyl_wv_eqn
   q_r[0][1] = 0.7071067811865475*Sx_r[0]-1.224744871391589*Sx_r[1]; 
   q_r[0][2] = 0.7071067811865475*Sy_r[0]-1.224744871391589*Sy_r[1]; 
   q_r[0][3] = 0.7071067811865475*Sz_r[0]-1.224744871391589*Sz_r[1]; 
-  sr_ultra_rel_euler_rot_to_local(wv_eqn, geom->tau1[0], geom->tau2[0], geom->norm[0], q_l[0], q_l_local[0]); 
-  sr_ultra_rel_euler_rot_to_local(wv_eqn, geom->tau1[0], geom->tau2[0], geom->norm[0], q_r[0], q_r_local[0]); 
+  sr_ultra_rel_euler_frame_rot_to_local(geom->tau1[0], geom->tau2[0], geom->norm[0], q_l[0], q_l_local[0]); 
+  sr_ultra_rel_euler_frame_rot_to_local(geom->tau1[0], geom->tau2[0], geom->norm[0], q_r[0], q_r_local[0]); 
 
-  sr_ultra_rel_euler_numerical_flux(wv_eqn, q_l_local[0], q_r_local[0], fhat_local[0]); 
+  sr_ultra_rel_euler_numerical_flux(par->rp_type, par->gas_gamma, q_l_local[0], q_r_local[0], fhat_local[0]); 
 
   for (int i = 0; i < 4; ++i) { 
     fhat_local[0][i] *= lenr; 
   } 
-  sr_ultra_rel_euler_rot_to_global(wv_eqn, geom->tau1[0], geom->tau2[0], geom->norm[0], fhat_local[0], fhat[0]); 
+  sr_ultra_rel_euler_frame_rot_to_global(geom->tau1[0], geom->tau2[0], geom->norm[0], fhat_local[0], fhat[0]); 
   flux[0] = fhat[0][0]; 
   flux[1] = fhat[0][1]; 
   flux[2] = fhat[0][2]; 

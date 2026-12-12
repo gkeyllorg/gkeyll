@@ -1,10 +1,10 @@
 #pragma once 
 #include <math.h> 
+#include <gkyl_euler_frame.h> 
 #include <gkyl_wave_geom.h> 
-#include <gkyl_wv_eqn.h> 
-#include <gkyl_wv_euler_priv.h> 
 #include <gkyl_util.h> 
 EXTERN_C_BEG 
+typedef struct { enum gkyl_wv_euler_rp rp_type; double gas_gamma; } gkyl_euler_inp; 
 
 // Flux through an absorbing wall of the state q = [rho, rho un, rho ut1, rho ut2, E] in the frame 
 // of the face: that of the particles of the Maxwellian with the density, flow and temperature 
@@ -41,30 +41,30 @@ GKYL_CU_DH double euler_vol_2x_ser_p1(const double *w, const double *dxv, const 
 GKYL_CU_DH double euler_vol_3x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, double gas_gamma, const double *u, const double *p, const double *fluid, double* GKYL_RESTRICT out);
 
 // Surface terms: interface flux and surface increments (dg_fluid/ms-fluid-euler-surf.mac).
-GKYL_CU_DH void euler_flux_surfx_1x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH void euler_flux_surfx_1x_ser_p1(const gkyl_euler_inp *par, const struct gkyl_wave_cell_geom *geom, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double euler_surfx_1x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH void euler_flux_surfx_2x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH void euler_flux_surfx_2x_ser_p1(const gkyl_euler_inp *par, const struct gkyl_wave_cell_geom *geom, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double euler_surfx_2x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
-GKYL_CU_DH void euler_flux_surfy_2x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH void euler_flux_surfy_2x_ser_p1(const gkyl_euler_inp *par, const struct gkyl_wave_cell_geom *geom, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double euler_surfy_2x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
 
-GKYL_CU_DH void euler_flux_surfx_3x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH void euler_flux_surfx_3x_ser_p1(const gkyl_euler_inp *par, const struct gkyl_wave_cell_geom *geom, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double euler_surfx_3x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
-GKYL_CU_DH void euler_flux_surfy_3x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH void euler_flux_surfy_3x_ser_p1(const gkyl_euler_inp *par, const struct gkyl_wave_cell_geom *geom, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double euler_surfy_3x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
-GKYL_CU_DH void euler_flux_surfz_3x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux);
+GKYL_CU_DH void euler_flux_surfz_3x_ser_p1(const gkyl_euler_inp *par, const struct gkyl_wave_cell_geom *geom, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux);
 GKYL_CU_DH double euler_surfz_3x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out);
 
 // Absorbing wall: flux of a wall face (dg_fluid/ms-fluid-euler-wall-flux.mac).
-GKYL_CU_DH void euler_wall_fluxx_1x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
+GKYL_CU_DH void euler_wall_fluxx_1x_ser_p1(double gas_gamma, const struct gkyl_wave_cell_geom *geom, const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
 
-GKYL_CU_DH void euler_wall_fluxx_2x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
-GKYL_CU_DH void euler_wall_fluxy_2x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
+GKYL_CU_DH void euler_wall_fluxx_2x_ser_p1(double gas_gamma, const struct gkyl_wave_cell_geom *geom, const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
+GKYL_CU_DH void euler_wall_fluxy_2x_ser_p1(double gas_gamma, const struct gkyl_wave_cell_geom *geom, const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
 
-GKYL_CU_DH void euler_wall_fluxx_3x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
-GKYL_CU_DH void euler_wall_fluxy_3x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
-GKYL_CU_DH void euler_wall_fluxz_3x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
+GKYL_CU_DH void euler_wall_fluxx_3x_ser_p1(double gas_gamma, const struct gkyl_wave_cell_geom *geom, const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
+GKYL_CU_DH void euler_wall_fluxy_3x_ser_p1(double gas_gamma, const struct gkyl_wave_cell_geom *geom, const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
+GKYL_CU_DH void euler_wall_fluxz_3x_ser_p1(double gas_gamma, const struct gkyl_wave_cell_geom *geom, const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall);
 
 // Integrated variables, also of isothermal Euler (dg_fluid/ms-fluid-vars-int.mac).
 GKYL_CU_DH void fluid_vars_integrated_1x_ser_p1(const double *fluid, const double* u_i, const double* p_ij, double* GKYL_RESTRICT int_fluid_vars);
@@ -84,14 +84,14 @@ GKYL_CU_DH void fluid_vars_source_3x_ser_p1(const double* app_accel, const doubl
 GKYL_CU_DH double fluid_vars_em_source_3x_ser_p1(const double* qmem, const double* omega_p_sq, const double* fluid, double* GKYL_RESTRICT out);
 
 // Slope limiter (dg_fluid/ms-fluid-vars-limiter.mac).
-GKYL_CU_DH void fluid_vars_limiterx_1x_ser_p1(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double *fluid_l, double *fluid_c, double *fluid_r);
+GKYL_CU_DH void fluid_vars_limiterx_1x_ser_p1(double limiter_fac, double gas_gamma, const struct gkyl_wave_cell_geom *geom, double *fluid_l, double *fluid_c, double *fluid_r);
 
-GKYL_CU_DH void fluid_vars_limiterx_2x_ser_p1(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double *fluid_l, double *fluid_c, double *fluid_r);
-GKYL_CU_DH void fluid_vars_limitery_2x_ser_p1(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double *fluid_l, double *fluid_c, double *fluid_r);
+GKYL_CU_DH void fluid_vars_limiterx_2x_ser_p1(double limiter_fac, double gas_gamma, const struct gkyl_wave_cell_geom *geom, double *fluid_l, double *fluid_c, double *fluid_r);
+GKYL_CU_DH void fluid_vars_limitery_2x_ser_p1(double limiter_fac, double gas_gamma, const struct gkyl_wave_cell_geom *geom, double *fluid_l, double *fluid_c, double *fluid_r);
 
-GKYL_CU_DH void fluid_vars_limiterx_3x_ser_p1(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double *fluid_l, double *fluid_c, double *fluid_r);
-GKYL_CU_DH void fluid_vars_limitery_3x_ser_p1(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double *fluid_l, double *fluid_c, double *fluid_r);
-GKYL_CU_DH void fluid_vars_limiterz_3x_ser_p1(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double *fluid_l, double *fluid_c, double *fluid_r);
+GKYL_CU_DH void fluid_vars_limiterx_3x_ser_p1(double limiter_fac, double gas_gamma, const struct gkyl_wave_cell_geom *geom, double *fluid_l, double *fluid_c, double *fluid_r);
+GKYL_CU_DH void fluid_vars_limitery_3x_ser_p1(double limiter_fac, double gas_gamma, const struct gkyl_wave_cell_geom *geom, double *fluid_l, double *fluid_c, double *fluid_r);
+GKYL_CU_DH void fluid_vars_limiterz_3x_ser_p1(double limiter_fac, double gas_gamma, const struct gkyl_wave_cell_geom *geom, double *fluid_l, double *fluid_c, double *fluid_r);
 
 // Vertex positivity limiter (dg_fluid/ms-fluid-vars-positivity.mac).
 GKYL_CU_DH int fluid_vars_positivity_1x_ser_p1(double eps, double* GKYL_RESTRICT fluid);

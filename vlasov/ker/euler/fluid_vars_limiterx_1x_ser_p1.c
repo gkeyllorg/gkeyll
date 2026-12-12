@@ -1,11 +1,11 @@
 #include <float.h> 
 #include <gkyl_euler_kernels.h> 
-GKYL_CU_DH void fluid_vars_limiterx_1x_ser_p1(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, 
+GKYL_CU_DH void fluid_vars_limiterx_1x_ser_p1(double limiter_fac, double gas_gamma, 
   const struct gkyl_wave_cell_geom *geom, 
   double *fluid_l, double *fluid_c, double *fluid_r)
 { 
   // limiter_fac:            Factor for relationship between cell slopes and cell average differences (by default: 1/sqrt(3)).
-  // wv_eqn:                 Wave equation for computing waves for limiting characteristics.
+  // gas_gamma:              Adiabatic index.
   // geom:                   Geometry on the left (*only works with Cartesian components*).
   // fluid_l/c/r: [rho, rho ux, rho uy, rho uz, energy], Fluid input state vector in left/center/right cells.
 
@@ -52,9 +52,9 @@ GKYL_CU_DH void fluid_vars_limiterx_1x_ser_p1(double limiter_fac, const struct g
   double q_l_local[5] = {0.0}; 
   double q_c_local[5] = {0.0}; 
   double q_r_local[5] = {0.0}; 
-  rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_l, q_l_local); 
-  rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_c, q_c_local); 
-  rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_r, q_r_local); 
+  gkyl_euler_frame_rot_to_local(tau1, tau2, norm, q_avg_l, q_l_local); 
+  gkyl_euler_frame_rot_to_local(tau1, tau2, norm, q_avg_c, q_c_local); 
+  gkyl_euler_frame_rot_to_local(tau1, tau2, norm, q_avg_r, q_r_local); 
 
   double delta_l[5] = {0.0}; 
   double delta_c[5] = {0.0}; 
@@ -75,12 +75,12 @@ GKYL_CU_DH void fluid_vars_limiterx_1x_ser_p1(double limiter_fac, const struct g
   delta_r[3] = limiter_fac*(q_r_local[3] - q_c_local[3]); 
   delta_r[4] = limiter_fac*(q_r_local[4] - q_c_local[4]); 
   double delta_c_local[5] = {0.0}; 
-  rot_to_local(wv_eqn, tau1, tau2, norm, delta_c, delta_c_local); 
+  gkyl_euler_frame_rot_to_local(tau1, tau2, norm, delta_c, delta_c_local); 
 
   // Flux Jacobian of the Euler equations at the cell average (the Roe average of two equal
   // states): the sound waves (u -+ a) and the middle wave (u), by the amplitudes of its
   // entropy wave and its two shear waves.
-  const double g1 = container_of(wv_eqn, struct wv_euler, eqn)->gas_gamma - 1.0; 
+  const double g1 = gas_gamma - 1.0; 
   const double rrho = 1.0/q_c_local[0]; 
   const double u = q_c_local[1]*rrho; 
   const double v = q_c_local[2]*rrho; 

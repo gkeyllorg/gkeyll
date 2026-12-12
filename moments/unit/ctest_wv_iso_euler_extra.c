@@ -23,7 +23,7 @@ test_iso_euler_struct()
 
   TEST_CHECK(eqn->type == GKYL_EQN_ISO_EULER);
   TEST_CHECK(eqn->num_equations == 4);
-  TEST_CHECK(eqn->num_diag == 4);
+  TEST_CHECK(eqn->num_diag == 6);
   // Default RP type is Roe => 3 waves.
   TEST_CHECK(eqn->num_waves == 3);
   TEST_CHECK(gkyl_compare(gkyl_wv_iso_euler_vt(eqn), vt, 1e-15));
@@ -91,20 +91,24 @@ test_iso_euler_check_inv()
   gkyl_wv_eqn_release(eqn);
 }
 
-// Diagnostics are just the conserved variables (no extra KE component).
+// Diagnostics: the conserved variables, the flow kinetic energy and the isothermal free energy
+// vt^2 rho ln rho.
 void
 test_iso_euler_cons_to_diag()
 {
-  struct gkyl_wv_eqn *eqn = gkyl_wv_iso_euler_new(1.0, false);
+  double vt = 1.5;
+  struct gkyl_wv_eqn *eqn = gkyl_wv_iso_euler_new(vt, false);
 
   double q[4];
   calcq(2.0, 1.0, -2.0, 3.0, q);
-  double diag[4];
+  double diag[6];
   eqn->cons_to_diag(eqn, q, diag);
 
   for (int i = 0; i < 4; ++i) {
     TEST_CHECK(diag[i] == q[i]);
   }
+  TEST_CHECK(gkyl_compare(diag[4], 0.5 * 2.0 * (1.0 + 4.0 + 9.0), 1e-14));
+  TEST_CHECK(gkyl_compare(diag[5], vt * vt * 2.0 * log(2.0), 1e-14));
 
   gkyl_wv_eqn_release(eqn);
 }

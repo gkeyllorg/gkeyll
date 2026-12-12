@@ -124,7 +124,7 @@ gkyl_dg_fluid_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_fluid_conf_flux_su
   up->wv_eqn = wv_eqn_ho->on_dev;
   up->geom = 0;
   up->face_frame = 0;
-  up->num_face_nodes = 1 << (up->cdim - 1);
+  fluid_conf_flux_surf_set_params(up, inp->wv_eqn, inp->conf_basis, true);
   up->u_i = 0;
   up->alpha_surf = 0;
   up->sgn_alpha_surf = 0;

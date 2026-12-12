@@ -1,11 +1,11 @@
 #include <float.h> 
 #include <gkyl_euler_kernels.h> 
-GKYL_CU_DH void fluid_vars_limitery_3x_ser_p1(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, 
+GKYL_CU_DH void fluid_vars_limitery_3x_ser_p1(double limiter_fac, double gas_gamma, 
   const struct gkyl_wave_cell_geom *geom, 
   double *fluid_l, double *fluid_c, double *fluid_r)
 { 
   // limiter_fac:            Factor for relationship between cell slopes and cell average differences (by default: 1/sqrt(3)).
-  // wv_eqn:                 Wave equation for computing waves for limiting characteristics.
+  // gas_gamma:              Adiabatic index.
   // geom:                   Geometry on the left (*only works with Cartesian components*).
   // fluid_l/c/r: [rho, rho ux, rho uy, rho uz, energy], Fluid input state vector in left/center/right cells.
 
@@ -52,9 +52,9 @@ GKYL_CU_DH void fluid_vars_limitery_3x_ser_p1(double limiter_fac, const struct g
   double q_l_local[5] = {0.0}; 
   double q_c_local[5] = {0.0}; 
   double q_r_local[5] = {0.0}; 
-  rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_l, q_l_local); 
-  rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_c, q_c_local); 
-  rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_r, q_r_local); 
+  gkyl_euler_frame_rot_to_local(tau1, tau2, norm, q_avg_l, q_l_local); 
+  gkyl_euler_frame_rot_to_local(tau1, tau2, norm, q_avg_c, q_c_local); 
+  gkyl_euler_frame_rot_to_local(tau1, tau2, norm, q_avg_r, q_r_local); 
 
   double delta_l[5] = {0.0}; 
   double delta_c[5] = {0.0}; 
@@ -75,12 +75,12 @@ GKYL_CU_DH void fluid_vars_limitery_3x_ser_p1(double limiter_fac, const struct g
   delta_r[3] = limiter_fac*(q_r_local[3] - q_c_local[3]); 
   delta_r[4] = limiter_fac*(q_r_local[4] - q_c_local[4]); 
   double delta_c_local[5] = {0.0}; 
-  rot_to_local(wv_eqn, tau1, tau2, norm, delta_c, delta_c_local); 
+  gkyl_euler_frame_rot_to_local(tau1, tau2, norm, delta_c, delta_c_local); 
 
   // Flux Jacobian of the Euler equations at the cell average (the Roe average of two equal
   // states): the sound waves (u -+ a) and the middle wave (u), by the amplitudes of its
   // entropy wave and its two shear waves.
-  const double g1 = container_of(wv_eqn, struct wv_euler, eqn)->gas_gamma - 1.0; 
+  const double g1 = gas_gamma - 1.0; 
   const double rrho = 1.0/q_c_local[0]; 
   const double u = q_c_local[1]*rrho; 
   const double v = q_c_local[2]*rrho; 
@@ -144,7 +144,7 @@ GKYL_CU_DH void fluid_vars_limitery_3x_ser_p1(double limiter_fac, const struct g
   // Amplitudes of the higher coefficients on the same eigenvectors. 
   double hi4[5] = {rho_c[4], rhoux_c[4], rhouy_c[4], rhouz_c[4], energy_c[4]}; 
   double hi4_local[5] = {0.0}; 
-  rot_to_local(wv_eqn, tau1, tau2, norm, hi4, hi4_local); 
+  gkyl_euler_frame_rot_to_local(tau1, tau2, norm, hi4, hi4_local); 
   double beta4[5]; 
   { 
     const double a4 = g1a2*(euv*hi4_local[0] + u*hi4_local[1] + v*hi4_local[2] + w*hi4_local[3] - hi4_local[4]); 
@@ -156,7 +156,7 @@ GKYL_CU_DH void fluid_vars_limitery_3x_ser_p1(double limiter_fac, const struct g
   } 
   double hi5[5] = {rho_c[5], rhoux_c[5], rhouy_c[5], rhouz_c[5], energy_c[5]}; 
   double hi5_local[5] = {0.0}; 
-  rot_to_local(wv_eqn, tau1, tau2, norm, hi5, hi5_local); 
+  gkyl_euler_frame_rot_to_local(tau1, tau2, norm, hi5, hi5_local); 
   double beta5[5]; 
   { 
     const double a4 = g1a2*(euv*hi5_local[0] + u*hi5_local[1] + v*hi5_local[2] + w*hi5_local[3] - hi5_local[4]); 
@@ -168,7 +168,7 @@ GKYL_CU_DH void fluid_vars_limitery_3x_ser_p1(double limiter_fac, const struct g
   } 
   double hi6[5] = {rho_c[6], rhoux_c[6], rhouy_c[6], rhouz_c[6], energy_c[6]}; 
   double hi6_local[5] = {0.0}; 
-  rot_to_local(wv_eqn, tau1, tau2, norm, hi6, hi6_local); 
+  gkyl_euler_frame_rot_to_local(tau1, tau2, norm, hi6, hi6_local); 
   double beta6[5]; 
   { 
     const double a4 = g1a2*(euv*hi6_local[0] + u*hi6_local[1] + v*hi6_local[2] + w*hi6_local[3] - hi6_local[4]); 
@@ -180,7 +180,7 @@ GKYL_CU_DH void fluid_vars_limitery_3x_ser_p1(double limiter_fac, const struct g
   } 
   double hi7[5] = {rho_c[7], rhoux_c[7], rhouy_c[7], rhouz_c[7], energy_c[7]}; 
   double hi7_local[5] = {0.0}; 
-  rot_to_local(wv_eqn, tau1, tau2, norm, hi7, hi7_local); 
+  gkyl_euler_frame_rot_to_local(tau1, tau2, norm, hi7, hi7_local); 
   double beta7[5]; 
   { 
     const double a4 = g1a2*(euv*hi7_local[0] + u*hi7_local[1] + v*hi7_local[2] + w*hi7_local[3] - hi7_local[4]); 

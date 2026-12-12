@@ -1,17 +1,16 @@
 #include <gkyl_euler_kernels.h> 
 #include <gkyl_basis_ser_3x_p1_surfx2_eval_quad.h> 
 #include <gkyl_basis_ser_3x_p1_upwind_quad_to_modal.h> 
-GKYL_CU_DH void euler_wall_fluxy_3x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom,
+GKYL_CU_DH void euler_wall_fluxy_3x_ser_p1(double gas_gamma, const struct gkyl_wave_cell_geom *geom,
     const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall) 
 { 
-  // wv_eqn:     Wave equation (its adiabatic index or thermal speed).
+  // gas_gamma:  Adiabatic index.
   // geom:       Geometry of the wall face.
   // edge:       -1 if the wall is the lower face of the boundary cell, +1 if its upper face.
   // fluid_skin: [rho, rho ux, rho uy, rho uz, energy], Fluid state of the boundary cell.
   // flux_wall:  Output surface expansion of the flux through the wall, along the coordinate
   //             direction ([F_rho, F_rhoux, F_rhouy, F_rhouz, F_energy], 4 modes each).
 
-  const double gas_gamma = container_of(wv_eqn, struct wv_euler, eqn)->gas_gamma; 
   const double sgn = edge; 
 
   const double *rho_skin = &fluid_skin[0]; 
@@ -43,9 +42,9 @@ GKYL_CU_DH void euler_wall_fluxy_3x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, con
     q[3] = ser_3x_p1_surfx2_eval_quad_node_0_r(rhouz_skin); 
     q[4] = ser_3x_p1_surfx2_eval_quad_node_0_r(energy_skin); 
   } 
-  rot_to_local(wv_eqn, geom->tau1[1], geom->tau2[1], geom->norm[1], q, q_local); 
+  gkyl_euler_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q, q_local); 
   euler_wall_flux(gas_gamma, sgn, q_local, fhat_local); 
-  rot_to_global(wv_eqn, geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local, fhat); 
+  gkyl_euler_frame_rot_to_global(geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local, fhat); 
   flux_rho_quad[0] = fhat[0]; 
   flux_rhoux_quad[0] = fhat[1]; 
   flux_rhouy_quad[0] = fhat[2]; 
@@ -65,9 +64,9 @@ GKYL_CU_DH void euler_wall_fluxy_3x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, con
     q[3] = ser_3x_p1_surfx2_eval_quad_node_1_r(rhouz_skin); 
     q[4] = ser_3x_p1_surfx2_eval_quad_node_1_r(energy_skin); 
   } 
-  rot_to_local(wv_eqn, geom->tau1[1], geom->tau2[1], geom->norm[1], q, q_local); 
+  gkyl_euler_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q, q_local); 
   euler_wall_flux(gas_gamma, sgn, q_local, fhat_local); 
-  rot_to_global(wv_eqn, geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local, fhat); 
+  gkyl_euler_frame_rot_to_global(geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local, fhat); 
   flux_rho_quad[1] = fhat[0]; 
   flux_rhoux_quad[1] = fhat[1]; 
   flux_rhouy_quad[1] = fhat[2]; 
@@ -87,9 +86,9 @@ GKYL_CU_DH void euler_wall_fluxy_3x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, con
     q[3] = ser_3x_p1_surfx2_eval_quad_node_2_r(rhouz_skin); 
     q[4] = ser_3x_p1_surfx2_eval_quad_node_2_r(energy_skin); 
   } 
-  rot_to_local(wv_eqn, geom->tau1[1], geom->tau2[1], geom->norm[1], q, q_local); 
+  gkyl_euler_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q, q_local); 
   euler_wall_flux(gas_gamma, sgn, q_local, fhat_local); 
-  rot_to_global(wv_eqn, geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local, fhat); 
+  gkyl_euler_frame_rot_to_global(geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local, fhat); 
   flux_rho_quad[2] = fhat[0]; 
   flux_rhoux_quad[2] = fhat[1]; 
   flux_rhouy_quad[2] = fhat[2]; 
@@ -109,9 +108,9 @@ GKYL_CU_DH void euler_wall_fluxy_3x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, con
     q[3] = ser_3x_p1_surfx2_eval_quad_node_3_r(rhouz_skin); 
     q[4] = ser_3x_p1_surfx2_eval_quad_node_3_r(energy_skin); 
   } 
-  rot_to_local(wv_eqn, geom->tau1[1], geom->tau2[1], geom->norm[1], q, q_local); 
+  gkyl_euler_frame_rot_to_local(geom->tau1[1], geom->tau2[1], geom->norm[1], q, q_local); 
   euler_wall_flux(gas_gamma, sgn, q_local, fhat_local); 
-  rot_to_global(wv_eqn, geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local, fhat); 
+  gkyl_euler_frame_rot_to_global(geom->tau1[1], geom->tau2[1], geom->norm[1], fhat_local, fhat); 
   flux_rho_quad[3] = fhat[0]; 
   flux_rhoux_quad[3] = fhat[1]; 
   flux_rhouy_quad[3] = fhat[2]; 

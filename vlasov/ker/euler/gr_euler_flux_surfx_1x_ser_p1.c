@@ -1,8 +1,8 @@
 #include <gkyl_gr_euler_kernels.h> 
-GKYL_CU_DH void gr_euler_flux_surfx_1x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_gr_face_frame *frame, 
+GKYL_CU_DH void gr_euler_flux_surfx_1x_ser_p1(const gkyl_gr_euler_inp *par, const struct gkyl_gr_face_frame *frame, 
   const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) 
 { 
-  // wv_eqn:     GR Euler wave equation: the Riemann solver for the flux at the interface.
+  // par:        Riemann solver and equation of state of the flux at the interface.
   // frame:      Orthonormal frame, lenr and shift of the interface at each of its 1 surface
   //             Gauss-Legendre nodes (the lower face of the right cell).
   // fluid_l/r:  sqrt(gamma) [D, S_x, S_y, S_z, tau], Fluid state in the cells left/right of the interface.
@@ -38,12 +38,12 @@ GKYL_CU_DH void gr_euler_flux_surfx_1x_ser_p1(const struct gkyl_wv_eqn *wv_eqn, 
   q_r[0][2] = 0.7071067811865475*Sy_r[0]-1.224744871391589*Sy_r[1]; 
   q_r[0][3] = 0.7071067811865475*Sz_r[0]-1.224744871391589*Sz_r[1]; 
   q_r[0][4] = 0.7071067811865475*tau_r[0]-1.224744871391589*tau_r[1]; 
-  sr_euler_rot_to_local(wv_eqn, frame[0].tau1, frame[0].tau2, frame[0].norm, q_l[0], q_l_local[0]); 
-  sr_euler_rot_to_local(wv_eqn, frame[0].tau1, frame[0].tau2, frame[0].norm, q_r[0], q_r_local[0]); 
+  gr_euler_frame_rot_to_local(frame[0].tau1, frame[0].tau2, frame[0].norm, q_l[0], q_l_local[0]); 
+  gr_euler_frame_rot_to_local(frame[0].tau1, frame[0].tau2, frame[0].norm, q_r[0], q_r_local[0]); 
 
-  gr_euler_numerical_flux(wv_eqn, q_l_local[0], q_r_local[0], frame[0].lenr, frame[0].shift[0], fhat_local[0]); 
+  gr_euler_numerical_flux(par->rp_type, &par->eos, q_l_local[0], q_r_local[0], frame[0].lenr, frame[0].shift[0], fhat_local[0]); 
 
-  gr_euler_rot_to_global(wv_eqn, frame[0].tau1, frame[0].tau2, frame[0].norm, fhat_local[0], fhat[0]); 
+  gr_euler_frame_rot_to_global(frame[0].tau1, frame[0].tau2, frame[0].norm, fhat_local[0], fhat[0]); 
   flux[0] = fhat[0][0]; 
   flux[1] = fhat[0][1]; 
   flux[2] = fhat[0][2]; 

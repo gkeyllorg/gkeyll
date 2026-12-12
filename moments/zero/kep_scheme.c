@@ -68,7 +68,7 @@ euler_flux(int dir, double gas_gamma, const double q[5], double flux[5])
 {
   const int *d = dir_shuffle[dir];
 
-  double pr = gkyl_euler_pressure(gas_gamma, q), u = q[RHOU] / q[0];
+  double pr = gkyl_euler_frame_pressure(gas_gamma, q), u = q[RHOU] / q[0];
   flux[0] = q[RHOU]; // rho*u
   flux[RHOU] = q[RHOU] * u + pr; // rho*u*u + pr
   flux[RHOV] = q[RHOV] * u; // rho*v*u

@@ -23,10 +23,9 @@ gkyl_dg_calc_fluid_vars_inew(const struct gkyl_dg_calc_fluid_vars_inp *inp)
 
   up->eqn_type = inp->wv_eqn->type;
   assert(up->eqn_type == GKYL_EQN_EULER || up->eqn_type == GKYL_EQN_ISO_EULER);
-  up->wv_eqn = gkyl_wv_eqn_acquire(inp->wv_eqn);
   up->geom = gkyl_wave_geom_acquire(inp->geom);
-  up->param = up->eqn_type == GKYL_EQN_EULER ? gkyl_wv_euler_gas_gamma(up->wv_eqn) :
-                                               gkyl_wv_iso_euler_vt(up->wv_eqn);
+  up->param = up->eqn_type == GKYL_EQN_EULER ? gkyl_wv_euler_gas_gamma(inp->wv_eqn) :
+                                               gkyl_wv_iso_euler_vt(inp->wv_eqn);
 
   const struct gkyl_basis *cbasis = inp->cbasis;
   int nc = cbasis->num_basis;
@@ -36,7 +35,10 @@ gkyl_dg_calc_fluid_vars_inew(const struct gkyl_dg_calc_fluid_vars_inp *inp)
     cbasis->b_type == GKYL_BASIS_MODAL_SERENDIPITY || cbasis->b_type == GKYL_BASIS_MODAL_TENSOR
   );
   up->cdim = cdim;
-  up->num_nodes = 1 << cdim;
+  up->num_nodes = 1;
+  for (int d = 0; d < cdim; ++d) {
+    up->num_nodes *= cbasis->poly_order + 1;
+  }
   up->num_equations = inp->wv_eqn->num_equations;
   assert(up->num_nodes == nc);
 
@@ -207,7 +209,6 @@ gkyl_dg_calc_fluid_vars_positivity(
 void
 gkyl_dg_calc_fluid_vars_release(gkyl_dg_calc_fluid_vars *up)
 {
-  gkyl_wv_eqn_release(up->wv_eqn);
   gkyl_wave_geom_release(up->geom);
 
   if (GKYL_IS_CU_ALLOC(up->flags)) {

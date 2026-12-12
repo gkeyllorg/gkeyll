@@ -157,9 +157,7 @@ gr_euler_flux_jump(
 static void
 gr_euler_to_frame(const struct wv_gr_euler *gr_euler, const double *q, double *qlocal)
 {
-  sr_euler_rot_to_local(
-    &gr_euler->sr.eqn, gr_euler->tau1, gr_euler->tau2, gr_euler->norm, q, qlocal
-  );
+  gr_euler_frame_rot_to_local(gr_euler->tau1, gr_euler->tau2, gr_euler->norm, q, qlocal);
 }
 
 // Invariant domain: D > 0 and tau above the cold limit, with the momentum measured in the
@@ -243,7 +241,7 @@ gkyl_wv_gr_euler_inew(const struct gkyl_wv_gr_euler_inp *inp)
 
   eqn->check_inv_func = gr_euler_check_inv;
   eqn->max_speed_func = gr_euler_max_speed;
-  eqn->rotate_to_local_func = sr_euler_rot_to_local;
+  eqn->rotate_to_local_func = gr_euler_rot_to_local;
   eqn->rotate_to_global_func = gr_euler_rot_to_global;
 
   eqn->wall_bc_func = sr_euler_wall;

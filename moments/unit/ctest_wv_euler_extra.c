@@ -38,7 +38,7 @@ test_euler_extra_pressure()
   double q[5];
   calcq(gas_gamma, rho, u, v, w, pr, q);
 
-  TEST_CHECK(gkyl_compare(gkyl_euler_pressure(gas_gamma, q), pr, 1e-13));
+  TEST_CHECK(gkyl_compare(gkyl_euler_frame_pressure(gas_gamma, q), pr, 1e-13));
 }
 
 // Primitive-variable extraction is the exact inverse of calcq.
@@ -87,7 +87,7 @@ test_euler_extra_flux()
   calcq(gas_gamma, rho, u, v, w, pr, q);
 
   double flux[5];
-  gkyl_euler_flux(gas_gamma, q, flux);
+  gkyl_euler_frame_flux(gas_gamma, q, flux);
 
   double E = q[4];
   TEST_CHECK(gkyl_compare(flux[0], rho * u, 1e-13));
@@ -124,7 +124,7 @@ test_euler_extra_flux_rotation()
   for (int d = 0; d < 3; ++d) {
     double qloc[5], floc[5], fglob[5];
     eqn->rotate_to_local_func(eqn, tau1[d], tau2[d], norm[d], q, qloc);
-    gkyl_euler_flux(gas_gamma, qloc, floc);
+    gkyl_euler_frame_flux(gas_gamma, qloc, floc);
     eqn->rotate_to_global_func(eqn, tau1[d], tau2[d], norm[d], floc, fglob);
     for (int m = 0; m < 5; ++m) {
       TEST_CHECK(gkyl_compare(fglob[m], fexp[d][m], 1e-13));
@@ -161,9 +161,9 @@ test_euler_extra_rotate_roundtrip()
   TEST_CHECK(gkyl_compare(qloc[0], q[0], 1e-13));
   TEST_CHECK(gkyl_compare(qloc[4], q[4], 1e-13));
   // Pressure (a scalar) is preserved under rotation.
-  TEST_CHECK(
-    gkyl_compare(gkyl_euler_pressure(gas_gamma, qloc), gkyl_euler_pressure(gas_gamma, q), 1e-12)
-  );
+  TEST_CHECK(gkyl_compare(
+    gkyl_euler_frame_pressure(gas_gamma, qloc), gkyl_euler_frame_pressure(gas_gamma, q), 1e-12
+  ));
 
   gkyl_wv_eqn_release(eqn);
 }
@@ -183,8 +183,8 @@ test_euler_extra_flux_jump()
   gkyl_wv_eqn_flux_jump(eqn, ql, qr, fjump);
 
   double fl[5], fr[5];
-  gkyl_euler_flux(gas_gamma, ql, fl);
-  gkyl_euler_flux(gas_gamma, qr, fr);
+  gkyl_euler_frame_flux(gas_gamma, ql, fl);
+  gkyl_euler_frame_flux(gas_gamma, qr, fr);
   for (int m = 0; m < 5; ++m) {
     TEST_CHECK(gkyl_compare(fjump[m], fr[m] - fl[m], 1e-12));
   }
@@ -205,7 +205,7 @@ test_euler_extra_check_inv()
 
   // Energy too small for the kinetic part -> negative pressure -> invalid.
   double qbad[5] = {1.0, 5.0, 0.0, 0.0, 0.1};
-  TEST_CHECK(gkyl_euler_pressure(gas_gamma, qbad) < 0.0);
+  TEST_CHECK(gkyl_euler_frame_pressure(gas_gamma, qbad) < 0.0);
   TEST_CHECK(gkyl_wv_eqn_check_inv(eqn, qbad) == false);
 
   gkyl_wv_eqn_release(eqn);

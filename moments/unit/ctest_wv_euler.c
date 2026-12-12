@@ -42,12 +42,12 @@ test_euler_basic_ho()
 
   double tau2[3][3] = {{0.0, 0.0, 1.0}, {0.0, 0.0, -1.0}, {0.0, 1.0, 0.0}};
 
-  TEST_CHECK(pr == gkyl_euler_pressure(gas_gamma, q));
+  TEST_CHECK(pr == gkyl_euler_frame_pressure(gas_gamma, q));
 
   double q_local[5], flux_local[5], flux[5];
   for (int d = 0; d < 3; ++d) {
     euler->rotate_to_local_func(euler, tau1[d], tau2[d], norm[d], q, q_local);
-    gkyl_euler_flux(gas_gamma, q_local, flux_local);
+    gkyl_euler_frame_flux(gas_gamma, q_local, flux_local);
     euler->rotate_to_global_func(euler, tau1[d], tau2[d], norm[d], flux_local, flux);
 
     for (int m = 0; m < 5; ++m) {
@@ -129,8 +129,8 @@ test_euler_waves(enum gkyl_wv_flux_type ftype)
 
     // check if sum of left/right going fluctuations sum to jump in flux
     double fl_local[5], fr_local[5];
-    gkyl_euler_flux(gas_gamma, ql_local, fl_local);
-    gkyl_euler_flux(gas_gamma, qr_local, fr_local);
+    gkyl_euler_frame_flux(gas_gamma, ql_local, fl_local);
+    gkyl_euler_frame_flux(gas_gamma, qr_local, fr_local);
 
     double fl[5], fr[5];
     gkyl_wv_eqn_rotate_to_global(euler, tau1[d], tau2[d], norm[d], fl_local, fl);
@@ -208,8 +208,8 @@ test_euler_waves_2(enum gkyl_wv_flux_type ftype, enum gkyl_wv_euler_rp rp_type)
 
     // check if sum of left/right going fluctuations sum to jump in flux
     double fl_local[5], fr_local[5];
-    gkyl_euler_flux(gas_gamma, ql_local, fl_local);
-    gkyl_euler_flux(gas_gamma, qr_local, fr_local);
+    gkyl_euler_frame_flux(gas_gamma, ql_local, fl_local);
+    gkyl_euler_frame_flux(gas_gamma, qr_local, fr_local);
 
     double fl[5], fr[5];
     gkyl_wv_eqn_rotate_to_global(euler, tau1[d], tau2[d], norm[d], fl_local, fl);
@@ -294,7 +294,7 @@ test_euler_hll_speeds(enum gkyl_wv_euler_rp rp_type)
       q[2] = v[0] * v[2];
       q[3] = v[0] * v[3];
       q[4] = v[4] / (gas_gamma - 1) + 0.5 * v[0] * (v[1] * v[1] + v[2] * v[2] + v[3] * v[3]);
-      gkyl_euler_flux(gas_gamma, q, flux[side]);
+      gkyl_euler_frame_flux(gas_gamma, q, flux[side]);
     }
     for (int i = 0; i < 5; ++i) {
       delta[i] = qr[i] - ql[i];
@@ -344,7 +344,7 @@ test_euler_hll_speeds(enum gkyl_wv_euler_rp rp_type)
     for (int i = 0; i < 5; ++i) {
       delta[i] = qr[i] - ql[i];
     }
-    gkyl_euler_flux(gas_gamma, ql, fl);
+    gkyl_euler_frame_flux(gas_gamma, ql, fl);
     gkyl_wv_eqn_waves(euler, GKYL_WV_HIGH_ORDER_FLUX, delta, ql, qr, 1.0, 1.0, waves, speeds);
     gkyl_wv_eqn_qfluct(euler, GKYL_WV_HIGH_ORDER_FLUX, ql, qr, 1.0, 1.0, waves, speeds, amdq, apdq);
     // the contact moves to the right (u = 0.3): the interface flux is that of the left state

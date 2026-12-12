@@ -15,8 +15,8 @@
 typedef void (*sr_ultra_rel_fluid_vars_nodal_t)(const double *in, double *GKYL_RESTRICT out);
 typedef int (*sr_ultra_rel_fluid_vars_positivity_t)(double eps, double *GKYL_RESTRICT fluid);
 typedef void (*sr_ultra_rel_fluid_vars_limiter_t)(
-  double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom,
-  double *fluid_l, double *fluid_c, double *fluid_r
+  double limiter_fac, double gas_gamma, const struct gkyl_wave_cell_geom *geom, double *fluid_l,
+  double *fluid_c, double *fluid_r
 );
 
 // Kernels by cdim (polynomial order 1).
@@ -41,8 +41,7 @@ GKYL_CU_D static const sr_ultra_rel_fluid_vars_limiter_t
 };
 
 struct gkyl_dg_calc_sr_ultra_rel_fluid_vars {
-  const struct gkyl_wv_eqn *wv_eqn; // Ultra-relativistic SR Euler wave equation object (acquired).
-  double gas_gamma; // Its adiabatic index.
+  double gas_gamma; // Adiabatic index.
   int num_nodes; // Interior Gauss-Legendre nodes of a cell (2^cdim).
   sr_ultra_rel_fluid_vars_nodal_t to_nodal; // Expansion to node values.
   sr_ultra_rel_fluid_vars_nodal_t to_modal; // Node values to expansion.
@@ -88,12 +87,12 @@ sr_ultra_rel_fluid_vars_limiter_cell(
     idx_nb[dir] = idx[dir] + 1;
     double *fluid_r = (double *)gkyl_array_fetch(fluid, gkyl_range_idx(range, idx_nb));
     if (dir == 0) {
-      up->limiter[dir](up->limiter_fac, up->wv_eqn, geom, fluid_l, fluid_c, fluid_r);
+      up->limiter[dir](up->limiter_fac, up->gas_gamma, geom, fluid_l, fluid_c, fluid_r);
     } else {
       for (int k = 0; k < ncomp; ++k) {
         fluid_dir[k] = fluid_unlim[k];
       }
-      up->limiter[dir](up->limiter_fac, up->wv_eqn, geom, fluid_l, fluid_dir, fluid_r);
+      up->limiter[dir](up->limiter_fac, up->gas_gamma, geom, fluid_l, fluid_dir, fluid_r);
       for (int k = 0; k < ncomp; ++k) {
         fluid_c[k] += fluid_dir[k] - fluid_unlim[k];
       }

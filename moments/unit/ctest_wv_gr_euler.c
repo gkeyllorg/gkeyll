@@ -360,6 +360,8 @@ test_numerical_flux(void)
       .gas_gamma = 5.0 / 3.0,
       .rp_type = sr_rps[r],
     });
+    const struct sr_euler_eos *gr_eos = &container_of(gr, struct wv_gr_euler, sr.eqn)->sr.eos;
+    const struct sr_euler_eos *sr_eos = &container_of(sr, struct wv_sr_euler, eqn)->eos;
     double worst = 0.0;
     for (int n = 0; n < 200; ++n) {
       double ql[5], qr[5], fg[5], fs[5];
@@ -368,8 +370,8 @@ test_numerical_flux(void)
       gkyl_wv_gr_euler_cons_vars(gr, &flat_mp, rho, pr, vel, ql);
       rand_prim(&flat_mp, &rho, &pr, vel);
       gkyl_wv_gr_euler_cons_vars(gr, &flat_mp, rho, pr, vel, qr);
-      double sg = gr_euler_numerical_flux(gr, ql, qr, 1.0, 0.0, fg);
-      double ss = sr_euler_numerical_flux(sr, ql, qr, fs);
+      double sg = gr_euler_numerical_flux(gr_rps[r], gr_eos, ql, qr, 1.0, 0.0, fg);
+      double ss = sr_euler_numerical_flux(sr_rps[r], sr_eos, ql, qr, fs);
       worst = fmax(worst, fabs(sg - ss));
       for (int i = 0; i < 5; ++i) {
         worst = fmax(worst, fabs(fg[i] - fs[i]) / (1.0 + fabs(fs[i])));
@@ -387,6 +389,7 @@ test_numerical_flux(void)
   const double ex[3] = {1.0, 0.0, 0.0}, ey[3] = {0.0, 1.0, 0.0}, ez[3] = {0.0, 0.0, 1.0};
   for (int r = 0; r < NUM_RP; ++r) {
     struct gkyl_wv_eqn *gr = new_gr(gr_rps[r]);
+    const struct sr_euler_eos *gr_eos = &container_of(gr, struct wv_gr_euler, sr.eqn)->sr.eos;
     double worst_fluct = 0.0, worst_same = 0.0, worst_prim = 0.0, worst_node = 0.0;
     double worst_speed = 0.0, worst_src = 0.0;
     for (int pt = 0; pt < 4; ++pt) {
@@ -422,21 +425,21 @@ test_numerical_flux(void)
           }
           gkyl_wv_eqn_qfluct(gr, GKYL_WV_HIGH_ORDER_FLUX, qll, qrl, 1.0, 1.0, waves, s, amdq, apdq);
           gr->flux_func(gr, qll, fl);
-          gr_euler_numerical_flux(gr, qll, qrl, lenr, shift, flux);
+          gr_euler_numerical_flux(gr_rps[r], gr_eos, qll, qrl, lenr, shift, flux);
           for (int i = 0; i < 5; ++i) {
             double scale = 1.0 + fabs(qll[i]) + fabs(qrl[i]);
             worst_fluct = fmax(worst_fluct, fabs(flux[i] - (fl[i] + amdq[i])) / scale);
           }
 
           // Equal states: the flux of the state through the face.
-          gr_euler_numerical_flux(gr, qll, qll, lenr, shift, flux);
+          gr_euler_numerical_flux(gr_rps[r], gr_eos, qll, qll, lenr, shift, flux);
           for (int i = 0; i < 5; ++i) {
             worst_same = fmax(worst_same, fabs(flux[i] - fl[i]) / (1.0 + fabs(qll[i])));
           }
 
           // Node functions.
           double prim[6], pv[5], fnode[5], fback[5], lm, lp;
-          gr_euler_node_prim(gr, node.frame.norm, node.frame.tau1, node.frame.tau2, ql, prim);
+          gr_euler_node_prim(gr_eos, node.frame.norm, node.frame.tau1, node.frame.tau2, ql, prim);
           gkyl_wv_gr_euler_prim_vars(gr, &mp, ql, pv);
           for (int i = 0; i < 3; ++i) {
             worst_prim = fmax(worst_prim, fabs(prim[i] - pv[1 + i]));

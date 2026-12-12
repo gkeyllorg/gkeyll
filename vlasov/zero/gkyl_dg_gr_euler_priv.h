@@ -16,9 +16,8 @@
 
 // Types for various kernels
 typedef double (*gr_euler_vol_t)(
-  const double *w, const double *dxv, const double *jacob_pos, const struct gkyl_wv_eqn *wv_eqn,
-  const struct gkyl_gr_node_geom *geom, const double *prim, const double *fluid,
-  double *GKYL_RESTRICT out
+  const double *w, const double *dxv, const double *jacob_pos, const struct gkyl_gr_node_geom *geom,
+  const double *prim, const double *fluid, double *GKYL_RESTRICT out
 );
 
 typedef double (*gr_euler_surf_t)(
@@ -38,7 +37,6 @@ struct dg_gr_euler {
   struct gkyl_dg_eqn eqn; // Base object.
   gr_euler_vol_t vol; // Volume kernel.
   gr_euler_surf_t surf[3]; // Surface kernels.
-  const struct gkyl_wv_eqn *wv_eqn; // Wave equation object (acquired).
   struct gkyl_range conf_range; // Configuration-space range.
   const struct gkyl_array *node_geom; // Geometry of the interior nodes.
   // Node primitive variables [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2].
@@ -80,8 +78,7 @@ void gkyl_dg_gr_euler_free(const struct gkyl_ref_count *ref);
 
 /**
  * Fill the members of the equation object that are the same on the host and on the device: the
- * sizes, the range, and the wave equation object, the arrays and the position map, which are
- * acquired (their host handles).
+ * sizes, the range, and the arrays and the position map, which are acquired (their host handles).
  *
  * @param gr_euler Equation object to fill.
  * @param inp Input parameters.
@@ -99,7 +96,7 @@ dg_gr_euler_vol(
   struct dg_gr_euler *gr_euler = container_of(eqn, struct dg_gr_euler, eqn);
   long cidx = gkyl_range_idx(&gr_euler->conf_range, idx);
   return gr_euler->vol(
-    xc, dx, (const double *)gkyl_array_cfetch(gr_euler->jacob_pos, cidx), gr_euler->wv_eqn,
+    xc, dx, (const double *)gkyl_array_cfetch(gr_euler->jacob_pos, cidx),
     (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(gr_euler->node_geom, cidx),
     (const double *)gkyl_array_cfetch(gr_euler->prim, cidx), qIn, qRhsOut
   );

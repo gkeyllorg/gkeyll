@@ -17,40 +17,40 @@ wv_euler_set_cu_dev_ptrs(enum gkyl_wv_euler_rp rp_type, struct wv_euler *euler)
   switch (rp_type) {
     case WV_EULER_RP_ROE:
       euler->eqn.num_waves = 3;
-      euler->eqn.waves_func = wave_roe_l;
-      euler->eqn.qfluct_func = qfluct_roe_l;
+      euler->eqn.waves_func = euler_wave_roe_l;
+      euler->eqn.qfluct_func = euler_qfluct_roe_l;
       break;
 
     case WV_EULER_RP_HLLC:
       euler->eqn.num_waves = 3;
-      euler->eqn.waves_func = wave_hllc_l;
-      euler->eqn.qfluct_func = qfluct_hllc_l;
+      euler->eqn.waves_func = euler_wave_hllc_l;
+      euler->eqn.qfluct_func = euler_qfluct_hllc_l;
       break;
 
     case WV_EULER_RP_LAX:
       euler->eqn.num_waves = 2;
-      euler->eqn.waves_func = wave_lax_l;
-      euler->eqn.qfluct_func = qfluct_lax_l;
+      euler->eqn.waves_func = euler_wave_lax_l;
+      euler->eqn.qfluct_func = euler_qfluct_lax_l;
       break;
 
     case WV_EULER_RP_HLL:
       euler->eqn.num_waves = 2;
-      euler->eqn.waves_func = wave_hll_l;
-      euler->eqn.qfluct_func = qfluct_hll_l;
+      euler->eqn.waves_func = euler_wave_hll_l;
+      euler->eqn.qfluct_func = euler_qfluct_hll_l;
       break;
   }
 
-  euler->eqn.flux_jump = flux_jump;
-  euler->eqn.check_inv_func = check_inv;
-  euler->eqn.max_speed_func = max_speed;
-  euler->eqn.rotate_to_local_func = rot_to_local;
-  euler->eqn.rotate_to_global_func = rot_to_global;
+  euler->eqn.flux_jump = euler_flux_jump;
+  euler->eqn.check_inv_func = euler_check_inv;
+  euler->eqn.max_speed_func = euler_max_speed;
+  euler->eqn.rotate_to_local_func = euler_rot_to_local;
+  euler->eqn.rotate_to_global_func = euler_rot_to_global;
 
   euler->eqn.wall_bc_func = euler_wall;
   euler->eqn.no_slip_bc_func = euler_no_slip;
 
-  euler->eqn.cons_to_riem = cons_to_riem;
-  euler->eqn.riem_to_cons = riem_to_cons;
+  euler->eqn.cons_to_riem = euler_cons_to_riem;
+  euler->eqn.riem_to_cons = euler_riem_to_cons;
 
   euler->eqn.cons_to_diag = euler_cons_to_diag;
 

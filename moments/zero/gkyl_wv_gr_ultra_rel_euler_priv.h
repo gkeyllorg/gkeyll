@@ -29,9 +29,18 @@ struct wv_gr_ultra_rel_euler {
 // The momentum has its index down: its frame components are its contractions with the triple
 // (the special relativistic function), and it is rebuilt with the reciprocal triple.
 GKYL_CU_DH static inline void
-gr_ultra_rel_euler_rot_to_global(
-  const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
-  const double *GKYL_RESTRICT qlocal, double *GKYL_RESTRICT qglobal
+gr_ultra_rel_euler_frame_rot_to_local(
+  const double *tau1, const double *tau2, const double *norm, const double *GKYL_RESTRICT qglobal,
+  double *GKYL_RESTRICT qlocal
+)
+{
+  sr_ultra_rel_euler_frame_rot_to_local(tau1, tau2, norm, qglobal, qlocal);
+}
+
+GKYL_CU_DH static inline void
+gr_ultra_rel_euler_frame_rot_to_global(
+  const double *tau1, const double *tau2, const double *norm, const double *GKYL_RESTRICT qlocal,
+  double *GKYL_RESTRICT qglobal
 )
 {
   double conorm[3], cotau1[3], cotau2[3];
@@ -40,6 +49,25 @@ gr_ultra_rel_euler_rot_to_global(
   for (int i = 0; i < 3; ++i) {
     qglobal[1 + i] = qlocal[1] * conorm[i] + qlocal[2] * cotau1[i] + qlocal[3] * cotau2[i];
   }
+}
+
+// Rotations of the wave equation object.
+GKYL_CU_DH static inline void
+gr_ultra_rel_euler_rot_to_local(
+  const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
+  const double *GKYL_RESTRICT qglobal, double *GKYL_RESTRICT qlocal
+)
+{
+  gr_ultra_rel_euler_frame_rot_to_local(tau1, tau2, norm, qglobal, qlocal);
+}
+
+GKYL_CU_DH static inline void
+gr_ultra_rel_euler_rot_to_global(
+  const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
+  const double *GKYL_RESTRICT qlocal, double *GKYL_RESTRICT qglobal
+)
+{
+  gr_ultra_rel_euler_frame_rot_to_global(tau1, tau2, norm, qlocal, qglobal);
 }
 
 /**
@@ -79,14 +107,15 @@ gr_ultra_rel_euler_lax_waves(
 }
 
 /**
- * Numerical flux through a face of the Riemann solver of the object between two states in the
+ * Numerical flux through a face of a Riemann solver between two states in the
  * orthonormal frame of the face (x along the normal), in the coordinates of the spacetime:
  * lenr f(q_l) - shift q_l + sum_k min(lenr s_k - shift, 0) W_k, with the waves W_k and speeds s_k
  * of the solver in the frame (HLLC, HLL or Roe), or of the Lax flux in the curved coordinates. The
  * primitive variables of each state are recovered once. With lenr = 1 and shift = 0 the HLLC, HLL
  * and Roe fluxes are those of sr_ultra_rel_euler_numerical_flux.
  *
- * @param eqn Equation object.
+ * @param rp_type Riemann solver.
+ * @param gas_gamma Adiabatic index.
  * @param ql Left state in the frame of the face.
  * @param qr Right state in the frame of the face.
  * @param lenr lenr of the face, lapse times the length of the covector of the face.
@@ -96,18 +125,15 @@ gr_ultra_rel_euler_lax_waves(
  */
 GKYL_CU_DH static inline double
 gr_ultra_rel_euler_numerical_flux(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double lenr, double shift_n,
-  double *flux
+  enum gkyl_wv_gr_ultra_rel_euler_rp rp_type, double gas_gamma, const double *ql, const double *qr,
+  double lenr, double shift_n, double *flux
 )
 {
-  const struct wv_gr_ultra_rel_euler *gr_ultra_rel_euler =
-    container_of(eqn, struct wv_gr_ultra_rel_euler, sr.eqn);
-  double gas_gamma = gr_ultra_rel_euler->sr.gas_gamma;
   struct sr_ultra_rel_euler_prim pl, pr;
   double fl[4], fr[4], lam[4], waves[12], s[3], amdq[4];
   sr_ultra_rel_euler_riemann_sides(gas_gamma, ql, qr, &pl, &pr, fl, fr, lam);
   int nwaves = 2;
-  switch (gr_ultra_rel_euler->rp_type) {
+  switch (rp_type) {
     case WV_GR_ULTRA_REL_EULER_RP_HLLC:
       sr_ultra_rel_euler_hllc_waves(ql, qr, &pl, &pr, fl, fr, lam, waves, s);
       nwaves = 3;
@@ -147,7 +173,7 @@ gr_ultra_rel_euler_numerical_flux(
  * index up in the coordinate basis, the pressure (times sqrt(gamma), as the state), the sound
  * speed squared and 1/W^2.
  *
- * @param eqn Equation object.
+ * @param gas_gamma Adiabatic index.
  * @param norm First leg of the frame (contravariant components).
  * @param tau1 Second leg of the frame.
  * @param tau2 Third leg of the frame.
@@ -156,16 +182,13 @@ gr_ultra_rel_euler_numerical_flux(
  */
 GKYL_CU_DH static inline void
 gr_ultra_rel_euler_node_prim(
-  const struct gkyl_wv_eqn *eqn, const double *norm, const double *tau1, const double *tau2,
-  const double *q, double *prim
+  double gas_gamma, const double *norm, const double *tau1, const double *tau2, const double *q,
+  double *prim
 )
 {
-  const struct wv_gr_ultra_rel_euler *gr_ultra_rel_euler =
-    container_of(eqn, struct wv_gr_ultra_rel_euler, sr.eqn);
-  double gas_gamma = gr_ultra_rel_euler->sr.gas_gamma;
   double qlocal[4];
   struct sr_ultra_rel_euler_prim pv;
-  sr_ultra_rel_euler_rot_to_local(eqn, tau1, tau2, norm, q, qlocal);
+  gr_ultra_rel_euler_frame_rot_to_local(tau1, tau2, norm, q, qlocal);
   sr_ultra_rel_euler_prim_vars(gas_gamma, qlocal, &pv);
   for (int i = 0; i < 3; ++i) {
     prim[i] = pv.v[0] * norm[i] + pv.v[1] * tau1[i] + pv.v[2] * tau2[i];
@@ -225,23 +248,21 @@ gr_ultra_rel_euler_node_flux(
  * Rest-frame energy density and velocity seen by the Eulerian observer of a state at a node, for
  * output: the recovery in the frame of the node, without the factor sqrt(gamma) of the state.
  *
- * @param eqn Equation object.
+ * @param gas_gamma Adiabatic index.
  * @param node Geometry of the node.
  * @param q State sqrt(gamma) [E, S_i], admissible in the metric of the node.
  * @param v On output, [e, v^x, v^y, v^z] (velocity with its index up, coordinate basis).
  */
 GKYL_CU_DH static inline void
 gr_ultra_rel_euler_node_prim_out(
-  const struct gkyl_wv_eqn *eqn, const struct gkyl_gr_node_geom *node, const double *q, double *v
+  double gas_gamma, const struct gkyl_gr_node_geom *node, const double *q, double *v
 )
 {
-  const struct wv_gr_ultra_rel_euler *gr_ultra_rel_euler =
-    container_of(eqn, struct wv_gr_ultra_rel_euler, sr.eqn);
   const struct gkyl_gr_face_frame *frame = &node->frame;
   double qlocal[4], inv[3][3];
   struct sr_ultra_rel_euler_prim pv;
-  sr_ultra_rel_euler_rot_to_local(eqn, frame->tau1, frame->tau2, frame->norm, q, qlocal);
-  sr_ultra_rel_euler_prim_vars(gr_ultra_rel_euler->sr.gas_gamma, qlocal, &pv);
+  gr_ultra_rel_euler_frame_rot_to_local(frame->tau1, frame->tau2, frame->norm, q, qlocal);
+  sr_ultra_rel_euler_prim_vars(gas_gamma, qlocal, &pv);
   v[0] = pv.e / sqrt(gkyl_gr_metric_point_inv(&node->metric, inv));
   for (int i = 0; i < 3; ++i) {
     v[1 + i] = pv.v[0] * frame->norm[i] + pv.v[1] * frame->tau1[i] + pv.v[2] * frame->tau2[i];

@@ -1,10 +1,9 @@
 #include <gkyl_gr_euler_kernels.h> 
-GKYL_CU_DH int fluid_vars_gr_positivity_3x_ser_p1(double eps, const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_gr_node_geom *geom, 
+GKYL_CU_DH int fluid_vars_gr_positivity_3x_ser_p1(double eps, const struct gkyl_gr_node_geom *geom, 
   const struct gkyl_gr_face_frame *const *frame_lo, const struct gkyl_gr_face_frame *const *frame_up, 
   double* GKYL_RESTRICT fluid) 
 { 
   // eps:      Relative floor: D and q at a point are kept above eps times their cell values. 
-  // wv_eqn:   Wave equation object of the system. 
   // geom:     Geometry of the 8 interior Gauss-Legendre nodes (node order of gkyl_dg_conf_nodal). 
   // frame_lo: [d] Frames of the 4 surface Gauss-Legendre nodes of the lower face of direction d. 
   // frame_up: [d] Frames of the 4 surface Gauss-Legendre nodes of the upper face of direction d. 
@@ -194,7 +193,7 @@ GKYL_CU_DH int fluid_vars_gr_positivity_3x_ser_p1(double eps, const struct gkyl_
   double avg_local[32][5], q_avg[32]; 
   int is_adm = 1; 
   for (int k = 0; k < 32; ++k) { 
-    sr_euler_rot_to_local(wv_eqn, fr[k]->tau1, fr[k]->tau2, fr[k]->norm, avg, avg_local[k]); 
+    gr_euler_frame_rot_to_local(fr[k]->tau1, fr[k]->tau2, fr[k]->norm, avg, avg_local[k]); 
     q_avg[k] = sr_euler_q(avg_local[k]); 
     is_adm = is_adm && q_avg[k] > 0.0; 
   } 
@@ -226,7 +225,7 @@ GKYL_CU_DH int fluid_vars_gr_positivity_3x_ser_p1(double eps, const struct gkyl_
     const double *avg_k = avg_local[k]; 
     const double q_min = eps*q_avg[k]; 
     double pt_local[5]; 
-    sr_euler_rot_to_local(wv_eqn, fr[k]->tau1, fr[k]->tau2, fr[k]->norm, pt[k], pt_local); 
+    gr_euler_frame_rot_to_local(fr[k]->tau1, fr[k]->tau2, fr[k]->norm, pt[k], pt_local); 
     const double q_k = sr_euler_q(pt_local); 
     if (q_k < q_min) { 
       const double t0 = (q_avg[k] - q_min)/(q_avg[k] - q_k); 

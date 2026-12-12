@@ -21,7 +21,10 @@ gkyl_dg_calc_sr_fluid_vars_inew(const struct gkyl_dg_calc_sr_fluid_vars_inp *inp
   int cdim = inp->cbasis->ndim;
   up->wv_eqn = gkyl_wv_eqn_acquire(inp->wv_eqn);
   up->eos = container_of(inp->wv_eqn, struct wv_sr_euler, eqn)->eos;
-  up->num_nodes = 1 << cdim;
+  up->num_nodes = 1;
+  for (int d = 0; d < cdim; ++d) {
+    up->num_nodes *= inp->cbasis->poly_order + 1;
+  }
   up->to_nodal = sr_fluid_vars_to_nodal_kernels[cdim - 1];
   up->to_modal = sr_fluid_vars_to_modal_kernels[cdim - 1];
   up->positivity = sr_fluid_vars_positivity_kernels[cdim - 1];

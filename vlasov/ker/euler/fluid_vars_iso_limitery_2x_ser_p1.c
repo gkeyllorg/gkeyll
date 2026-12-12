@@ -1,12 +1,11 @@
 #include <float.h> 
 #include <gkyl_iso_euler_kernels.h> 
-#include <gkyl_wv_iso_euler_priv.h> 
-GKYL_CU_DH void fluid_vars_iso_limitery_2x_ser_p1(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, 
+GKYL_CU_DH void fluid_vars_iso_limitery_2x_ser_p1(double limiter_fac, double vt, 
   const struct gkyl_wave_cell_geom *geom, 
   double *fluid_l, double *fluid_c, double *fluid_r)
 { 
   // limiter_fac:            Factor for relationship between cell slopes and cell average differences (by default: 1/sqrt(3)).
-  // wv_eqn:                 Wave equation for computing waves for limiting characteristics.
+  // vt:                     Thermal speed.
   // geom:                   Geometry on the left (*only works with Cartesian components*).
   // fluid_l/c/r: [rho, rho ux, rho uy, rho uz], Fluid input state vector in left/center/right cells.
 
@@ -47,9 +46,9 @@ GKYL_CU_DH void fluid_vars_iso_limitery_2x_ser_p1(double limiter_fac, const stru
   double q_l_local[4] = {0.0}; 
   double q_c_local[4] = {0.0}; 
   double q_r_local[4] = {0.0}; 
-  iso_euler_rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_l, q_l_local); 
-  iso_euler_rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_c, q_c_local); 
-  iso_euler_rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_r, q_r_local); 
+  gkyl_iso_euler_frame_rot_to_local(tau1, tau2, norm, q_avg_l, q_l_local); 
+  gkyl_iso_euler_frame_rot_to_local(tau1, tau2, norm, q_avg_c, q_c_local); 
+  gkyl_iso_euler_frame_rot_to_local(tau1, tau2, norm, q_avg_r, q_r_local); 
 
   double delta_l[4] = {0.0}; 
   double delta_c[4] = {0.0}; 
@@ -67,11 +66,10 @@ GKYL_CU_DH void fluid_vars_iso_limitery_2x_ser_p1(double limiter_fac, const stru
   delta_r[2] = limiter_fac*(q_r_local[2] - q_c_local[2]); 
   delta_r[3] = limiter_fac*(q_r_local[3] - q_c_local[3]); 
   double delta_c_local[4] = {0.0}; 
-  iso_euler_rot_to_local(wv_eqn, tau1, tau2, norm, delta_c, delta_c_local); 
+  gkyl_iso_euler_frame_rot_to_local(tau1, tau2, norm, delta_c, delta_c_local); 
 
   // Flux Jacobian of the isothermal equations at the cell average: the sound waves (u -+ vt),
   // by their amplitudes, and the shear wave (u), by its components.
-  const double vt = container_of(wv_eqn, struct wv_iso_euler, eqn)->vt; 
   const double rrho = 1.0/q_c_local[0]; 
   const double rvt = 1.0/vt; 
   const double u = q_c_local[1]*rrho; 
@@ -107,7 +105,7 @@ GKYL_CU_DH void fluid_vars_iso_limitery_2x_ser_p1(double limiter_fac, const stru
   // Amplitudes of the higher coefficients on the same eigenvectors. 
   double hi3[4] = {rho_c[3], rhoux_c[3], rhouy_c[3], rhouz_c[3]}; 
   double hi3_local[4] = {0.0}; 
-  iso_euler_rot_to_local(wv_eqn, tau1, tau2, norm, hi3, hi3_local); 
+  gkyl_iso_euler_frame_rot_to_local(tau1, tau2, norm, hi3, hi3_local); 
   const double beta3[4] = {0.5*(hi3_local[0]*(vt + u) - hi3_local[1])*rvt, 0.5*(hi3_local[0]*(vt - u) + hi3_local[1])*rvt, 
     hi3_local[2] - hi3_local[0]*v, hi3_local[3] - hi3_local[0]*w}; 
 

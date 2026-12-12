@@ -27,9 +27,18 @@ struct wv_gr_euler {
 // The momentum has its index down: its frame components are its contractions with the triple
 // (the special relativistic function), and it is rebuilt with the reciprocal triple.
 GKYL_CU_DH static inline void
-gr_euler_rot_to_global(
-  const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
-  const double *GKYL_RESTRICT qlocal, double *GKYL_RESTRICT qglobal
+gr_euler_frame_rot_to_local(
+  const double *tau1, const double *tau2, const double *norm, const double *GKYL_RESTRICT qglobal,
+  double *GKYL_RESTRICT qlocal
+)
+{
+  sr_euler_frame_rot_to_local(tau1, tau2, norm, qglobal, qlocal);
+}
+
+GKYL_CU_DH static inline void
+gr_euler_frame_rot_to_global(
+  const double *tau1, const double *tau2, const double *norm, const double *GKYL_RESTRICT qlocal,
+  double *GKYL_RESTRICT qglobal
 )
 {
   double conorm[3], cotau1[3], cotau2[3];
@@ -39,6 +48,25 @@ gr_euler_rot_to_global(
     qglobal[1 + i] = qlocal[1] * conorm[i] + qlocal[2] * cotau1[i] + qlocal[3] * cotau2[i];
   }
   qglobal[4] = qlocal[4];
+}
+
+// Rotations of the wave equation object.
+GKYL_CU_DH static inline void
+gr_euler_rot_to_local(
+  const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
+  const double *GKYL_RESTRICT qglobal, double *GKYL_RESTRICT qlocal
+)
+{
+  gr_euler_frame_rot_to_local(tau1, tau2, norm, qglobal, qlocal);
+}
+
+GKYL_CU_DH static inline void
+gr_euler_rot_to_global(
+  const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, const double *norm,
+  const double *GKYL_RESTRICT qlocal, double *GKYL_RESTRICT qglobal
+)
+{
+  gr_euler_frame_rot_to_global(tau1, tau2, norm, qlocal, qglobal);
 }
 
 /**
@@ -77,14 +105,15 @@ gr_euler_lax_waves(
 }
 
 /**
- * Numerical flux through a face of the Riemann solver of the object between two states in the
+ * Numerical flux through a face of a Riemann solver between two states in the
  * orthonormal frame of the face (x along the normal), in the coordinates of the spacetime:
  * lenr f(q_l) - shift q_l + sum_k min(lenr s_k - shift, 0) W_k, with the waves W_k and speeds s_k
  * of the solver in the frame (HLLC or HLL), or of the Lax flux in the curved coordinates. The
  * primitive variables of each state are recovered once. With lenr = 1 and shift = 0 the HLLC and
  * HLL fluxes are those of sr_euler_numerical_flux.
  *
- * @param eqn Equation object.
+ * @param rp_type Riemann solver.
+ * @param eos Equation of state.
  * @param ql Left state in the frame of the face.
  * @param qr Right state in the frame of the face.
  * @param lenr lenr of the face, lapse times the length of the covector of the face.
@@ -94,16 +123,15 @@ gr_euler_lax_waves(
  */
 GKYL_CU_DH static inline double
 gr_euler_numerical_flux(
-  const struct gkyl_wv_eqn *eqn, const double *ql, const double *qr, double lenr, double shift_n,
-  double *flux
+  enum gkyl_wv_gr_euler_rp rp_type, const struct sr_euler_eos *eos, const double *ql,
+  const double *qr, double lenr, double shift_n, double *flux
 )
 {
-  const struct wv_gr_euler *gr_euler = container_of(eqn, struct wv_gr_euler, sr.eqn);
   struct sr_euler_prim pl, pr;
   double fl[5], fr[5], lam[4], waves[15], s[3], amdq[5];
-  sr_euler_riemann_sides(&gr_euler->sr.eos, ql, qr, &pl, &pr, fl, fr, lam);
+  sr_euler_riemann_sides(eos, ql, qr, &pl, &pr, fl, fr, lam);
   int nwaves = 2;
-  switch (gr_euler->rp_type) {
+  switch (rp_type) {
     case WV_GR_EULER_RP_HLLC:
       sr_euler_hllc_waves(ql, qr, &pl, &pr, fl, fr, lam, waves, s);
       nwaves = 3;
@@ -139,7 +167,7 @@ gr_euler_numerical_flux(
  * index up in the coordinate basis, the pressure (times sqrt(gamma), as the state), the sound
  * speed squared and 1/W^2.
  *
- * @param eqn Equation object.
+ * @param eos Equation of state.
  * @param norm First leg of the frame (contravariant components).
  * @param tau1 Second leg of the frame.
  * @param tau2 Third leg of the frame.
@@ -148,15 +176,14 @@ gr_euler_numerical_flux(
  */
 GKYL_CU_DH static inline void
 gr_euler_node_prim(
-  const struct gkyl_wv_eqn *eqn, const double *norm, const double *tau1, const double *tau2,
+  const struct sr_euler_eos *eos, const double *norm, const double *tau1, const double *tau2,
   const double *q, double *prim
 )
 {
-  const struct wv_gr_euler *gr_euler = container_of(eqn, struct wv_gr_euler, sr.eqn);
   double qlocal[5];
   struct sr_euler_prim pv;
-  sr_euler_rot_to_local(eqn, tau1, tau2, norm, q, qlocal);
-  sr_euler_prim_vars(&gr_euler->sr.eos, qlocal, &pv);
+  gr_euler_frame_rot_to_local(tau1, tau2, norm, q, qlocal);
+  sr_euler_prim_vars(eos, qlocal, &pv);
   double winv = 1.0 / pv.w;
   double vn = pv.u[0] * winv, vt1 = pv.u[1] * winv, vt2 = pv.u[2] * winv;
   for (int i = 0; i < 3; ++i) {
@@ -220,22 +247,21 @@ gr_euler_node_flux(
  * for output: the recovery in the frame of the node, without the factor sqrt(gamma) of the
  * state.
  *
- * @param eqn Equation object.
+ * @param eos Equation of state.
  * @param node Geometry of the node.
  * @param q State sqrt(gamma) [D, S_i, tau], admissible in the metric of the node.
  * @param v On output, [rho, v^x, v^y, v^z, p] (velocity with its index up, coordinate basis).
  */
 GKYL_CU_DH static inline void
 gr_euler_node_prim_out(
-  const struct gkyl_wv_eqn *eqn, const struct gkyl_gr_node_geom *node, const double *q, double *v
+  const struct sr_euler_eos *eos, const struct gkyl_gr_node_geom *node, const double *q, double *v
 )
 {
-  const struct wv_gr_euler *gr_euler = container_of(eqn, struct wv_gr_euler, sr.eqn);
   const struct gkyl_gr_face_frame *frame = &node->frame;
   double qlocal[5], inv[3][3];
   struct sr_euler_prim pv;
-  sr_euler_rot_to_local(eqn, frame->tau1, frame->tau2, frame->norm, q, qlocal);
-  sr_euler_prim_vars(&gr_euler->sr.eos, qlocal, &pv);
+  gr_euler_frame_rot_to_local(frame->tau1, frame->tau2, frame->norm, q, qlocal);
+  sr_euler_prim_vars(eos, qlocal, &pv);
   double sqrt_det_inv = 1.0 / sqrt(gkyl_gr_metric_point_inv(&node->metric, inv));
   double winv = 1.0 / pv.w;
   double vn = pv.u[0] * winv, vt1 = pv.u[1] * winv, vt2 = pv.u[2] * winv;

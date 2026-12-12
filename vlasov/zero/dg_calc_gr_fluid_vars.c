@@ -12,16 +12,21 @@ gkyl_dg_calc_gr_fluid_vars_inew(const struct gkyl_dg_calc_gr_fluid_vars_inp *inp
   assert(inp->wv_eqn->type == GKYL_EQN_GR_EULER || inp->wv_eqn->type == GKYL_EQN_GR_ULTRA_REL_EULER);
   assert(inp->cbasis->poly_order == 1);
   assert(inp->node_geom && inp->face_frame);
-  // The node kernels call the wave equation object, which is host only.
+  // The updater has no device implementation.
   assert(!inp->use_gpu);
   struct gkyl_dg_calc_gr_fluid_vars *up = gkyl_malloc(sizeof(*up));
   int cdim = inp->cbasis->ndim;
   bool is_ultra_rel = inp->wv_eqn->type == GKYL_EQN_GR_ULTRA_REL_EULER;
-  up->wv_eqn = gkyl_wv_eqn_acquire(inp->wv_eqn);
   up->cdim = cdim;
   up->num_equations = inp->wv_eqn->num_equations;
-  up->num_nodes = 1 << cdim;
-  up->num_face_nodes = 1 << (cdim - 1);
+  up->num_nodes = 1;
+  for (int d = 0; d < cdim; ++d) {
+    up->num_nodes *= inp->cbasis->poly_order + 1;
+  }
+  up->num_face_nodes = 1;
+  for (int d = 0; d < cdim - 1; ++d) {
+    up->num_face_nodes *= inp->cbasis->poly_order + 1;
+  }
   up->energy_comp = is_ultra_rel ? 0 : 4;
   up->rest_fac = is_ultra_rel ? 0.0 : 1.0;
   up->node_geom = gkyl_array_acquire(inp->node_geom);
@@ -42,13 +47,31 @@ gkyl_dg_calc_gr_fluid_vars_inew(const struct gkyl_dg_calc_gr_fluid_vars_inp *inp
     }
   }
   up->limiter_fac = inp->limiter_fac == 0.0 ? 1.0 / sqrt(3.0) : inp->limiter_fac;
-  for (int d = 0; d < cdim; ++d) {
-    up->limiter[d] = gr_fluid_vars_limiter_kernels[is_ultra_rel ? 1 : 0][cdim - 1][d];
-  }
   up->to_nodal = gr_fluid_vars_to_nodal_kernels[cdim - 1];
   up->to_modal = gr_fluid_vars_to_modal_kernels[cdim - 1];
-  up->node_prim = is_ultra_rel ? gr_ultra_rel_euler_node_prim : gr_euler_node_prim;
-  up->node_prim_out = is_ultra_rel ? gr_ultra_rel_euler_node_prim_out : gr_euler_node_prim_out;
+  up->eos = (struct sr_euler_eos){0};
+  up->gas_gamma = 0.0;
+  for (int d = 0; d < 3; ++d) {
+    up->limiter_euler[d] = 0;
+    up->limiter_ultra_rel[d] = 0;
+  }
+  if (is_ultra_rel) {
+    up->gas_gamma = container_of(inp->wv_eqn, struct wv_gr_ultra_rel_euler, sr.eqn)->sr.gas_gamma;
+    for (int d = 0; d < cdim; ++d) {
+      up->limiter_ultra_rel[d] = gr_fluid_vars_limiter_ultra_rel_kernels[cdim - 1][d];
+    }
+    up->node_prim = gr_fluid_vars_node_prim_ultra_rel;
+    up->node_prim_out = gr_fluid_vars_node_prim_out_ultra_rel;
+    up->limit = gr_fluid_vars_limit_ultra_rel;
+  } else {
+    up->eos = container_of(inp->wv_eqn, struct wv_gr_euler, sr.eqn)->sr.eos;
+    for (int d = 0; d < cdim; ++d) {
+      up->limiter_euler[d] = gr_fluid_vars_limiter_euler_kernels[cdim - 1][d];
+    }
+    up->node_prim = gr_fluid_vars_node_prim_euler;
+    up->node_prim_out = gr_fluid_vars_node_prim_out_euler;
+    up->limit = gr_fluid_vars_limit_euler;
+  }
   up->positivity = gr_fluid_vars_positivity_kernels[is_ultra_rel ? 1 : 0][cdim - 1];
   up->flags = 0;
   GKYL_CLEAR_CU_ALLOC(up->flags);
@@ -121,8 +144,7 @@ gkyl_dg_calc_gr_fluid_vars_positivity(
       frame_up[d] = &frame_n[d * num_face_nodes];
     }
     up->positivity(
-      eps, up->wv_eqn, gkyl_array_cfetch(up->node_geom, loc), frame_lo, frame_up,
-      gkyl_array_fetch(fluid, loc)
+      eps, gkyl_array_cfetch(up->node_geom, loc), frame_lo, frame_up, gkyl_array_fetch(fluid, loc)
     );
   }
 }
@@ -185,7 +207,6 @@ gkyl_dg_calc_gr_fluid_vars_integrated(
 void
 gkyl_dg_calc_gr_fluid_vars_release(struct gkyl_dg_calc_gr_fluid_vars *up)
 {
-  gkyl_wv_eqn_release(up->wv_eqn);
   gkyl_array_release(up->node_geom);
   gkyl_array_release(up->face_frame);
   if (up->center_frame) {

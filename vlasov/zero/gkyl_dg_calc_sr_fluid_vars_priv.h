@@ -15,7 +15,7 @@
 typedef void (*sr_fluid_vars_nodal_t)(const double *in, double *GKYL_RESTRICT out);
 typedef int (*sr_fluid_vars_positivity_t)(double eps, double *GKYL_RESTRICT fluid);
 typedef void (*sr_fluid_vars_limiter_t)(
-  double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom,
+  double limiter_fac, const struct sr_euler_eos *eos, const struct gkyl_wave_cell_geom *geom,
   double *fluid_l, double *fluid_c, double *fluid_r
 );
 
@@ -88,12 +88,12 @@ sr_fluid_vars_limiter_cell(
     idx_nb[dir] = idx[dir] + 1;
     double *fluid_r = (double *)gkyl_array_fetch(fluid, gkyl_range_idx(range, idx_nb));
     if (dir == 0) {
-      up->limiter[dir](up->limiter_fac, up->wv_eqn, geom, fluid_l, fluid_c, fluid_r);
+      up->limiter[dir](up->limiter_fac, &up->eos, geom, fluid_l, fluid_c, fluid_r);
     } else {
       for (int k = 0; k < ncomp; ++k) {
         fluid_dir[k] = fluid_unlim[k];
       }
-      up->limiter[dir](up->limiter_fac, up->wv_eqn, geom, fluid_l, fluid_dir, fluid_r);
+      up->limiter[dir](up->limiter_fac, &up->eos, geom, fluid_l, fluid_dir, fluid_r);
       for (int k = 0; k < ncomp; ++k) {
         fluid_c[k] += fluid_dir[k] - fluid_unlim[k];
       }

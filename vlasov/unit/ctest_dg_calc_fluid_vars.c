@@ -379,9 +379,13 @@ test_lax_flux_1x()
 
   // Fluxes of the interfaces l | l, l | r and r | r.
   double fhat_ll[5], fhat_lr[5], fhat_rr[5];
-  euler_flux_surfx_1x_ser_p1(ft.wv_eqn, cgeom, fluid_l, fluid_l, fhat_ll);
-  euler_flux_surfx_1x_ser_p1(ft.wv_eqn, cgeom, fluid_l, fluid_r, fhat_lr);
-  euler_flux_surfx_1x_ser_p1(ft.wv_eqn, cgeom, fluid_r, fluid_r, fhat_rr);
+  const gkyl_euler_inp par = {
+    .rp_type = gkyl_wv_euler_rp_type(ft.wv_eqn),
+    .gas_gamma = gkyl_wv_euler_gas_gamma(ft.wv_eqn),
+  };
+  euler_flux_surfx_1x_ser_p1(&par, cgeom, fluid_l, fluid_l, fhat_ll);
+  euler_flux_surfx_1x_ser_p1(&par, cgeom, fluid_l, fluid_r, fhat_lr);
+  euler_flux_surfx_1x_ser_p1(&par, cgeom, fluid_r, fluid_r, fhat_rr);
 
   // A uniform state: no rate of the cell averages.
   double out[10] = {0.0};

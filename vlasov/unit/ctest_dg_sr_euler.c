@@ -156,21 +156,22 @@ eval_state(const struct gkyl_basis *basis, const double *z, const double *f, dou
   }
 }
 
-// Numerical flux along direction dir of the face with geometry g between the states ql and qr.
+// Numerical flux (Riemann solver and equation of state par) along direction dir of the face with
+// geometry g between the states ql and qr.
 static void
 face_flux(
-  const struct gkyl_wv_eqn *wv, const struct gkyl_wave_cell_geom *g, int dir, const double *ql,
+  const gkyl_sr_euler_inp *par, const struct gkyl_wave_cell_geom *g, int dir, const double *ql,
   const double *qr, double *flux
 )
 {
   double ql_loc[5], qr_loc[5], flux_loc[5];
-  sr_euler_rot_to_local(wv, g->tau1[dir], g->tau2[dir], g->norm[dir], ql, ql_loc);
-  sr_euler_rot_to_local(wv, g->tau1[dir], g->tau2[dir], g->norm[dir], qr, qr_loc);
-  sr_euler_numerical_flux(wv, ql_loc, qr_loc, flux_loc);
+  sr_euler_frame_rot_to_local(g->tau1[dir], g->tau2[dir], g->norm[dir], ql, ql_loc);
+  sr_euler_frame_rot_to_local(g->tau1[dir], g->tau2[dir], g->norm[dir], qr, qr_loc);
+  sr_euler_numerical_flux(par->rp_type, &par->eos, ql_loc, qr_loc, flux_loc);
   for (int m = 0; m < 5; ++m) {
     flux_loc[m] *= g->lenr[dir];
   }
-  sr_euler_rot_to_global(wv, g->tau1[dir], g->tau2[dir], g->norm[dir], flux_loc, flux);
+  sr_euler_frame_rot_to_global(g->tau1[dir], g->tau2[dir], g->norm[dir], flux_loc, flux);
 }
 
 // The surface term of every direction against the numerical fluxes at the surface
@@ -181,6 +182,10 @@ test_surf(int cdim, enum gkyl_wv_sr_euler_rp rp_type)
 {
   int cells[3] = {4, 4, 4};
   struct sr_eqn_test et = sr_eqn_test_new(cdim, cells, rp_type);
+  gkyl_sr_euler_inp par = {
+    .rp_type = rp_type,
+    .eos = container_of(et.wv, struct wv_sr_euler, eqn)->eos,
+  };
   int nb = et.basis.num_basis;
   int nsurf = 1 << (cdim - 1);
   uint64_t st = 5;
@@ -202,13 +207,13 @@ test_surf(int cdim, enum gkyl_wv_sr_euler_rp rp_type)
       // upper neighbor as the face-flux updater does, then the surface term that reads them.
       const struct gkyl_wave_cell_geom *g_lo = gkyl_wave_geom_get(et.geom, idxc);
       const struct gkyl_wave_cell_geom *g_up = gkyl_wave_geom_get(et.geom, idxr);
-      const gkyl_dg_fluid_flux_surf_riemann_kern_list *flux_kernels[3] = {
+      const gkyl_dg_fluid_flux_surf_sr_euler_kern_list *flux_kernels[3] = {
         sr_euler_flux_surf_x_kernels, sr_euler_flux_surf_y_kernels, sr_euler_flux_surf_z_kernels
       };
       double *flux_lo = gkyl_array_fetch(et.conf_flux_surf, gkyl_range_idx(&et.local_ext, idxc));
       double *flux_up = gkyl_array_fetch(et.conf_flux_surf, gkyl_range_idx(&et.local_ext, idxr));
-      flux_kernels[dir][cdim - 1].kernels[1](et.wv, g_lo, fl, fc, &flux_lo[dir * 5 * nsurf]);
-      flux_kernels[dir][cdim - 1].kernels[1](et.wv, g_up, fc, fr, &flux_up[dir * 5 * nsurf]);
+      flux_kernels[dir][cdim - 1].kernels[1](&par, g_lo, fl, fc, &flux_lo[dir * 5 * nsurf]);
+      flux_kernels[dir][cdim - 1].kernels[1](&par, g_up, fc, fr, &flux_up[dir * 5 * nsurf]);
       et.eqn->surf_term(
         et.eqn, dir, xl, xc, xr, et.grid.dx, et.grid.dx, et.grid.dx, idxl, idxc, idxr, fl, fc, fr,
         out
@@ -233,8 +238,8 @@ test_surf(int cdim, enum gkyl_wv_sr_euler_rp rp_type)
         eval_state(&et.basis, zm, fc, q_cl);
         eval_state(&et.basis, zp, fc, q_cr);
         eval_state(&et.basis, zm, fr, q_rl);
-        face_flux(et.wv, g_lo, dir, q_lr, q_cl, flux_lo);
-        face_flux(et.wv, g_up, dir, q_cr, q_rl, flux_up);
+        face_flux(&par, g_lo, dir, q_lr, q_cl, flux_lo);
+        face_flux(&par, g_up, dir, q_cr, q_rl, flux_up);
         for (int k = 0; k < nb; ++k) {
           double ek[8] = {0.0};
           ek[k] = 1.0;

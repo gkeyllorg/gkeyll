@@ -1,0 +1,322 @@
+#pragma once
+
+// ** Partially formally-verified solvers for the isothermal Euler equations **
+// ** Lax-Friedrichs Solver: **
+// ** Proof of hyperbolicity preservation (rho and mom_x components): ../proofs/finite_volume/proof_isothermal_euler_mom_x_lax_hyperbolicity.rkt **
+// ** Proof of hyperbolicity preservation (mom_y and mom_z components): ../proofs/finite_volume/proof_isothermal_euler_mom_yz_lax_hyperbolicity.rkt **
+// ** Proof of strict hyperbolicity preservation (rho and mom_x components): ../proofs/finite_volume/proof_isothermal_euler_mom_x_lax_strict_hyperbolicity.rkt **
+// ** Proof of strict hyperbolicity preservation (mom_y and mom_z components): ../proofs/finite_volume/proof_isothermal_euler_mom_yz_lax_strict_hyperbolicity.rkt **
+// ** Proof of CFL stability (rho and mom_x components): ../proofs/finite_volume/proof_isothermal_euler_mom_x_lax_cfl_stability.rkt **
+// ** Proof of CFL stability (mom_y and mom_z components): ../proofs/finite_volume/proof_isothermal_euler_mom_yz_lax_cfl_stability.rkt **
+// ** Proof of local Lipschitz continuity of discrete flux function (rho and mom_x components): NOT PROVEN **
+// ** Proof of local Lipschitz continuity of discrete flux function (mom_y and mom_z components): ../proofs/finite_volume/proof_isothermal_euler_mom_yz_lax_local_lipschitz.rkt **
+// ** Roe Solver: **
+// ** Proof of hyperbolicity preservation (rho and mom_x components): NOT PROVEN **
+// ** Proof of hyperbolicity preservation (mom_y and mom_z components): ../proofs/finite_volume/proof_isothermal_euler_mom_yz_roe_hyperbolicity.rkt **
+// ** Proof of strict hyperbolicity preservation (rho and mom_x components): NOT PROVEN **
+// ** Proof of strict hyperbolicity preservation (mom_y and mom_z components): NOT PROVEN **
+// ** Proof of flux conservation (jump continuity, rho and mom_x components): NOT PROVEN **
+// ** Proof of flux conservation (jump continuity, mom_y and mom_z components): ../proofs/finite_volume/proof_isothermal_euler_mom_yz_roe_flux_conservation.rkt **
+
+#include <math.h>
+
+#include <gkyl_util.h>
+#include <gkyl_wv_iso_euler.h>
+
+// The isothermal Euler equations at one face, in the frame of the face (unit normal, first
+// tangent, second tangent). The state is [rho, rho u] with the momentum in the frame,
+// [rho, rho u_n, rho u_1, rho u_2], the pressure is vt^2 rho, and the flux through the face is
+// the flux along the normal. The Riemann solvers (rp_type) split the jump of two states into
+// waves that move with their speeds; the fluctuations are the waves times the negative (amdq) or
+// positive (apdq) parts of their speeds, and the numerical flux is F(q_l) + amdq.
+
+/**
+ * Flux of a state along the normal of the frame.
+ *
+ * @param vt Thermal speed.
+ * @param q State in the frame.
+ * @param flux On output, the flux.
+ */
+GKYL_CU_DH static inline void
+gkyl_iso_euler_frame_flux(double vt, const double *q, double *flux)
+{
+  flux[0] = q[1];
+  flux[1] = (((q[1] * q[1]) / q[0]) + (q[0] * vt * vt));
+  flux[2] = (q[2] * (q[1] / q[0]));
+  flux[3] = (q[3] * (q[1] / q[0]));
+}
+
+/**
+ * Largest absolute characteristic speed along the normal of the frame, max |u_n -+ vt|.
+ *
+ * @param vt Thermal speed.
+ * @param q State in the frame.
+ * @return Largest absolute speed.
+ */
+GKYL_CU_DH static inline double
+gkyl_iso_euler_frame_max_abs_speed(double vt, const double *q)
+{
+  return fmax(fabs(((q[1] / q[0]) - vt)), fabs(((q[1] / q[0]) + vt)));
+}
+
+/**
+ * Components of a state in the frame of a face: the momentum is contracted with the vectors of
+ * the frame.
+ *
+ * @param tau1 First tangent of the frame.
+ * @param tau2 Second tangent of the frame.
+ * @param norm Unit normal of the frame.
+ * @param qglobal State.
+ * @param qlocal On output, the state in the frame.
+ */
+GKYL_CU_DH static inline void
+gkyl_iso_euler_frame_rot_to_local(
+  const double *tau1, const double *tau2, const double *norm, const double *GKYL_RESTRICT qglobal,
+  double *GKYL_RESTRICT qlocal
+)
+{
+  qlocal[0] = qglobal[0];
+  qlocal[1] = (qglobal[1] * norm[0]) + (qglobal[2] * norm[1]) + (qglobal[3] * norm[2]);
+  qlocal[2] = (qglobal[1] * tau1[0]) + (qglobal[2] * tau1[1]) + (qglobal[3] * tau1[2]);
+  qlocal[3] = (qglobal[1] * tau2[0]) + (qglobal[2] * tau2[1]) + (qglobal[3] * tau2[2]);
+}
+
+/**
+ * State (or flux) from its components in an orthonormal frame of a face.
+ *
+ * @param tau1 First tangent of the frame.
+ * @param tau2 Second tangent of the frame.
+ * @param norm Unit normal of the frame.
+ * @param qlocal State in the frame.
+ * @param qglobal On output, the state.
+ */
+GKYL_CU_DH static inline void
+gkyl_iso_euler_frame_rot_to_global(
+  const double *tau1, const double *tau2, const double *norm, const double *GKYL_RESTRICT qlocal,
+  double *GKYL_RESTRICT qglobal
+)
+{
+  qglobal[0] = qlocal[0];
+  qglobal[1] = (qlocal[1] * norm[0]) + (qlocal[2] * tau1[0]) + (qlocal[3] * tau2[0]);
+  qglobal[2] = (qlocal[1] * norm[1]) + (qlocal[2] * tau1[1]) + (qlocal[3] * tau2[1]);
+  qglobal[3] = (qlocal[1] * norm[2]) + (qlocal[2] * tau1[2]) + (qlocal[3] * tau2[2]);
+}
+
+/**
+ * Waves and speeds of the Lax flux: two waves that move with -+ the largest characteristic speed
+ * of the two states.
+ *
+ * @param vt Thermal speed.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param waves On output, the two waves (4 components each).
+ * @param s On output, their speeds.
+ * @return Largest absolute speed.
+ */
+GKYL_CU_DH static inline double
+gkyl_iso_euler_frame_lax_waves(
+  double vt, const double *ql, const double *qr, double *waves, double *s
+)
+{
+  double sl = gkyl_iso_euler_frame_max_abs_speed(vt, ql);
+  double sr = gkyl_iso_euler_frame_max_abs_speed(vt, qr);
+  double amax = fmax(sl, sr);
+
+  double fl[4], fr[4];
+  gkyl_iso_euler_frame_flux(vt, ql, fl);
+  gkyl_iso_euler_frame_flux(vt, qr, fr);
+
+  double *w0 = &waves[0], *w1 = &waves[4];
+  for (int i = 0; i < 4; i++) {
+    w0[i] = 0.5 * ((qr[i] - ql[i]) - (fr[i] - fl[i]) / amax);
+    w1[i] = 0.5 * ((qr[i] - ql[i]) + (fr[i] - fl[i]) / amax);
+  }
+
+  s[0] = -amax;
+  s[1] = amax;
+
+  return s[1];
+}
+
+/**
+ * Waves and speeds of the Roe flux: the jump projected onto the eigenvectors of the flux Jacobian
+ * at the Roe average of the two states, with speeds u_n - vt, u_n (the shear waves, lumped into
+ * one) and u_n + vt.
+ *
+ * @param vt Thermal speed.
+ * @param delta Jump qr - ql.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param waves On output, the three waves (4 components each).
+ * @param s On output, their speeds.
+ * @return Largest absolute speed.
+ */
+GKYL_CU_DH static inline double
+gkyl_iso_euler_frame_roe_waves(
+  double vt, const double *delta, const double *ql, const double *qr, double *waves, double *s
+)
+{
+  double a0 = (delta[0] *
+               (vt + ((ql[1] * (1.0 / sqrt(ql[0]))) + (qr[1] * (1.0 / sqrt(qr[0])))) *
+                       (1.0 / (sqrt(ql[0]) + sqrt(qr[0])))) /
+               vt / 2.0) -
+              (delta[1] / vt / 2.0);
+  double a1 =
+    delta[2] - (delta[0] * ((ql[2] * (1.0 / sqrt(ql[0]))) + (qr[2] * (1.0 / sqrt(qr[0])))) *
+                (1.0 / (sqrt(ql[0]) + sqrt(qr[0]))));
+  double a2 =
+    delta[3] - (delta[0] * ((ql[3] * (1.0 / sqrt(ql[0]))) + (qr[3] * (1.0 / sqrt(qr[0])))) *
+                (1.0 / (sqrt(ql[0]) + sqrt(qr[0]))));
+  double a3 = (delta[0] *
+               (vt - ((ql[1] * (1.0 / sqrt(ql[0]))) + (qr[1] * (1.0 / sqrt(qr[0])))) *
+                       (1.0 / (sqrt(ql[0]) + sqrt(qr[0])))) /
+               vt / 2.0) +
+              (delta[1] / vt / 2.0);
+
+  double *w0 = &waves[0 * 4], *w1 = &waves[1 * 4], *w2 = &waves[2 * 4];
+  for (int i = 0; i < 4; i++) {
+    w0[i] = 0.0;
+    w1[i] = 0.0;
+    w2[i] = 0.0;
+  }
+
+  w0[0] = a0;
+  w0[1] = a0 * (((ql[1] * (1.0 / sqrt(ql[0]))) + (qr[1] * (1.0 / sqrt(qr[0])))) *
+                  (1.0 / (sqrt(ql[0]) + sqrt(qr[0]))) -
+                vt);
+  w0[2] = a0 * ((ql[2] * (1.0 / sqrt(ql[0]))) + (qr[2] * (1.0 / sqrt(qr[0])))) *
+          (1.0 / (sqrt(ql[0]) + sqrt(qr[0])));
+  w0[3] = a0 * ((ql[3] * (1.0 / sqrt(ql[0]))) + (qr[3] * (1.0 / sqrt(qr[0])))) *
+          (1.0 / (sqrt(ql[0]) + sqrt(qr[0])));
+  s[0] = ((ql[1] * (1.0 / sqrt(ql[0]))) + (qr[1] * (1.0 / sqrt(qr[0])))) *
+           (1.0 / (sqrt(ql[0]) + sqrt(qr[0]))) -
+         vt;
+
+  w1[0] = 0.0;
+  w1[1] = 0.0;
+  w1[2] = a1;
+  w1[3] = a2;
+  s[1] = ((ql[1] * (1.0 / sqrt(ql[0]))) + (qr[1] * (1.0 / sqrt(qr[0])))) *
+         (1.0 / (sqrt(ql[0]) + sqrt(qr[0])));
+
+  w2[0] = a3;
+  w2[1] = a3 * (((ql[1] * (1.0 / sqrt(ql[0]))) + (qr[1] * (1.0 / sqrt(qr[0])))) *
+                  (1.0 / (sqrt(ql[0]) + sqrt(qr[0]))) +
+                vt);
+  w2[2] = a3 * ((ql[2] * (1.0 / sqrt(ql[0]))) + (qr[2] * (1.0 / sqrt(qr[0])))) *
+          (1.0 / (sqrt(ql[0]) + sqrt(qr[0])));
+  w2[3] = a3 * ((ql[3] * (1.0 / sqrt(ql[0]))) + (qr[3] * (1.0 / sqrt(qr[0])))) *
+          (1.0 / (sqrt(ql[0]) + sqrt(qr[0])));
+  s[2] = ((ql[1] * (1.0 / sqrt(ql[0]))) + (qr[1] * (1.0 / sqrt(qr[0])))) *
+           (1.0 / (sqrt(ql[0]) + sqrt(qr[0]))) +
+         vt;
+
+  return fabs(
+           ((ql[1] * (1.0 / sqrt(ql[0]))) + (qr[1] * (1.0 / sqrt(qr[0])))) *
+           (1.0 / (sqrt(ql[0]) + sqrt(qr[0])))
+         ) +
+         vt;
+}
+
+/**
+ * Number of waves of a Riemann solver.
+ *
+ * @param rp_type Riemann solver.
+ * @return Number of waves.
+ */
+GKYL_CU_DH static inline int
+gkyl_iso_euler_frame_num_waves(enum gkyl_wv_iso_euler_rp rp_type)
+{
+  return rp_type == WV_ISO_EULER_RP_LAX ? 2 : 3;
+}
+
+/**
+ * Waves and speeds of a Riemann solver.
+ *
+ * @param rp_type Riemann solver.
+ * @param vt Thermal speed.
+ * @param delta Jump qr - ql.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param waves On output, the waves (gkyl_iso_euler_frame_num_waves of them, 4 components each).
+ * @param s On output, their speeds.
+ * @return Largest absolute speed.
+ */
+GKYL_CU_DH static inline double
+gkyl_iso_euler_frame_waves(
+  enum gkyl_wv_iso_euler_rp rp_type, double vt, const double *delta, const double *ql,
+  const double *qr, double *waves, double *s
+)
+{
+  return rp_type == WV_ISO_EULER_RP_LAX ?
+           gkyl_iso_euler_frame_lax_waves(vt, ql, qr, waves, s) :
+           gkyl_iso_euler_frame_roe_waves(vt, delta, ql, qr, waves, s);
+}
+
+/**
+ * Fluctuations of two or three waves.
+ *
+ * @param num_waves Number of waves (2 or 3).
+ * @param waves Waves (4 components each).
+ * @param s Their speeds.
+ * @param amdq On output, the left-going fluctuation.
+ * @param apdq On output, the right-going fluctuation.
+ */
+GKYL_CU_DH static inline void
+gkyl_iso_euler_frame_qfluct(
+  int num_waves, const double *waves, const double *s, double *amdq, double *apdq
+)
+{
+  const double *w0 = &waves[0 * 4], *w1 = &waves[1 * 4];
+  double s0m = fmin(0.0, s[0]), s1m = fmin(0.0, s[1]);
+  double s0p = fmax(0.0, s[0]), s1p = fmax(0.0, s[1]);
+  if (num_waves == 2) {
+    for (int i = 0; i < 4; i++) {
+      amdq[i] = (s0m * w0[i]) + (s1m * w1[i]);
+      apdq[i] = (s0p * w0[i]) + (s1p * w1[i]);
+    }
+  } else {
+    const double *w2 = &waves[2 * 4];
+    double s2m = fmin(0.0, s[2]), s2p = fmax(0.0, s[2]);
+    for (int i = 0; i < 4; i++) {
+      amdq[i] = (s0m * w0[i]) + (s1m * w1[i]) + (s2m * w2[i]);
+      apdq[i] = (s0p * w0[i]) + (s1p * w1[i]) + (s2p * w2[i]);
+    }
+  }
+}
+
+/**
+ * Numerical flux through a face of two states in its frame, lenr F(q_l) + amdq, with the wave
+ * speeds scaled by lenr (the ratio of the face length to the cell spacing, or the area of the
+ * face of a mapped grid).
+ *
+ * @param rp_type Riemann solver.
+ * @param vt Thermal speed.
+ * @param lenr Scale of the flux and of the wave speeds.
+ * @param ql Left state in the frame.
+ * @param qr Right state in the frame.
+ * @param flux On output, the flux in the frame.
+ * @return Largest absolute speed times lenr.
+ */
+GKYL_CU_DH static inline double
+gkyl_iso_euler_frame_numerical_flux(
+  enum gkyl_wv_iso_euler_rp rp_type, double vt, double lenr, const double *ql, const double *qr,
+  double *flux
+)
+{
+  double delta[4], waves[12], s[3], amdq[4], apdq[4];
+  for (int i = 0; i < 4; ++i) {
+    delta[i] = qr[i] - ql[i];
+  }
+  int num_waves = gkyl_iso_euler_frame_num_waves(rp_type);
+  double smax = gkyl_iso_euler_frame_waves(rp_type, vt, delta, ql, qr, waves, s);
+  for (int i = 0; i < num_waves; ++i) {
+    s[i] *= lenr;
+  }
+  gkyl_iso_euler_frame_qfluct(num_waves, waves, s, amdq, apdq);
+  gkyl_iso_euler_frame_flux(vt, ql, flux);
+  for (int i = 0; i < 4; ++i) {
+    flux[i] = lenr * flux[i] + amdq[i];
+  }
+  return lenr * smax;
+}
