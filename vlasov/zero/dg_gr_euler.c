@@ -13,6 +13,7 @@ gkyl_dg_gr_euler_free(const struct gkyl_ref_count *ref)
   struct gkyl_dg_eqn *base = container_of(ref, struct gkyl_dg_eqn, ref_count);
   struct dg_gr_euler *gr_euler = container_of(base, struct dg_gr_euler, eqn);
   gkyl_array_release(gr_euler->node_geom);
+  gkyl_array_release(gr_euler->face_frame);
   gkyl_array_release(gr_euler->prim);
   gkyl_array_release(gr_euler->conf_flux_surf);
   gkyl_vlasov_position_map_release(gr_euler->pos_map);
@@ -45,6 +46,30 @@ dg_gr_euler_setup(struct dg_gr_euler *gr_euler, const struct gkyl_dg_gr_euler_in
   // Borrowed; kept alive by the acquired pos_map.
   gr_euler->jacob_pos = inp->pos_map->jacob_pos;
   gr_euler->eqn.boundary_surf_term = 0;
+  // The interface fluxes: the Riemann solver of the wave equation object in the frames of the
+  // nodes of the faces. The kernels take a frame per node: a record per node of every cell.
+  gr_euler->eqn.num_face_flux = gr_euler->eqn.num_equations * gr_euler->num_surf;
+  assert(inp->records->stride == 1);
+  gr_euler->face_frame = gkyl_array_acquire(inp->records->face);
+  gr_euler->face_stride = inp->records->stride;
+  gr_euler->num_face_rec = inp->records->num_face_rec;
+  gr_euler->par = (gkyl_gr_euler_inp){.rp_type = WV_GR_EULER_RP_LAX};
+  gr_euler->ultra_rel_par =
+    (gkyl_gr_ultra_rel_euler_inp){.rp_type = WV_GR_ULTRA_REL_EULER_RP_LAX, .gas_gamma = 0.0};
+  if (inp->wv_eqn->type == GKYL_EQN_GR_EULER) {
+    const struct wv_gr_euler *wv_gr_euler = container_of(inp->wv_eqn, struct wv_gr_euler, sr.eqn);
+    gr_euler->par = (gkyl_gr_euler_inp){
+      .rp_type = gkyl_wv_gr_euler_rp_type(inp->wv_eqn),
+      .eos = wv_gr_euler->sr.eos,
+    };
+  } else {
+    const struct wv_gr_ultra_rel_euler *wv_gr_ultra_rel_euler =
+      container_of(inp->wv_eqn, struct wv_gr_ultra_rel_euler, sr.eqn);
+    gr_euler->ultra_rel_par = (gkyl_gr_ultra_rel_euler_inp){
+      .rp_type = gkyl_wv_gr_ultra_rel_euler_rp_type(inp->wv_eqn),
+      .gas_gamma = wv_gr_ultra_rel_euler->sr.gas_gamma,
+    };
+  }
   gr_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_dg_gr_euler_free);
 }
 
@@ -62,6 +87,22 @@ gkyl_dg_gr_euler_inew(const struct gkyl_dg_gr_euler_inp *inp)
   for (int d = 0; d < cdim; ++d) {
     gr_euler->surf[d] = dg_gr_euler_surf_kernels[sys][d].kernels[cdim - 1];
     assert(gr_euler->surf[d]);
+  }
+  for (int d = 0; d < 3; ++d) {
+    gr_euler->flux_surf[d] = 0;
+    gr_euler->ultra_rel_flux_surf[d] = 0;
+  }
+  for (int d = 0; d < cdim; ++d) {
+    if (sys == 1) {
+      gr_euler->ultra_rel_flux_surf[d] =
+        dg_gr_ultra_rel_euler_flux_surf_kernels[d].kernels[cdim - 1];
+    } else {
+      gr_euler->flux_surf[d] = dg_gr_euler_flux_surf_kernels[d].kernels[cdim - 1];
+    }
+  }
+  gr_euler->eqn.face_flux_term = sys == 1 ? dg_gr_ultra_rel_euler_face_flux : dg_gr_euler_face_flux;
+  for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+    gr_euler->eqn.boundary_face_flux_term[e] = 0;
   }
 
   gr_euler->eqn.vol_term = dg_gr_euler_vol;

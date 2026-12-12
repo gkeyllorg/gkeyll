@@ -8,7 +8,16 @@
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_vlasov_position_map.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_eqn.h>
+
+// Flux boundary conditions of a face on an edge of the domain.
+enum gkyl_dg_fluid_flux_bc {
+  GKYL_DG_FLUID_FLUX_BC_NONE = 0, // Interface flux with the ghost cell (ghost-cell BCs).
+  // Absorbing wall (Euler and isothermal Euler): the flux of the particles of the local Maxwellian
+  // of the boundary cell that move toward the wall.
+  GKYL_DG_FLUID_FLUX_BC_ABSORB
+};
 
 // Auxiliary arrays of the Euler equations as passed through the fluid updater (aux_inp of
 // gkyl_dg_updater_fluid_inp).
@@ -22,28 +31,39 @@ struct gkyl_dg_euler_inp {
   const struct gkyl_basis *cbasis; // Configuration-space basis functions.
   const struct gkyl_range
     *conf_range; // Configuration-space range for indexing u, p and the position-map Jacobian.
-  // Wave equation object (Euler or isothermal Euler): the system and its adiabatic index or
-  // thermal speed.
+  // Wave equation object (Euler or isothermal Euler): the system, its adiabatic index or thermal
+  // speed, and the Riemann solver of its interfaces.
   const struct gkyl_wv_eqn *wv_eqn;
+  // Wave geometry of the faces, on the range of the arrays (REQUIRED).
+  const struct gkyl_wave_geom *geom;
   // Configuration-space position map (REQUIRED). On a non-identity map the state is the physical
   // one and each cell has its physical size J_d dx_d (the C^0 linear map has a constant J_d per
   // cell), so the update is the rate of the physical state.
   const struct gkyl_vlasov_position_map *pos_map;
   const struct gkyl_array *u; // Flow velocity [ux, uy, uz] (REQUIRED).
   const struct gkyl_array *p; // Pressure (REQUIRED).
-  // Numerical fluxes on the lower faces of each cell, filled by gkyl_dg_fluid_conf_flux_surf
-  // before the surface terms are evaluated (REQUIRED).
+  // Numerical fluxes on the lower faces of each cell, filled by gkyl_dg_conf_flux_surf before the
+  // surface terms are evaluated (REQUIRED).
   const struct gkyl_array *conf_flux_surf;
+  // Flux boundary condition of each edge: [d] the lower edge of direction d, [d + cdim] the upper
+  // one. Set only on the ranks whose range holds that edge of the global domain.
+  enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM];
   bool use_gpu; // bool to determine if on GPU.
 };
 
 /**
  * Create a new Euler equation object: Euler, [rho, rho ux, rho uy, rho uz, energy], or isothermal
  * Euler, [rho, rho ux, rho uy, rho uz], by the type of the wave equation object. Its surface
- * term reads the numerical fluxes stored on the faces (gkyl_dg_fluid_conf_flux_surf: the Riemann
- * flux of every interface, and on the faces of an absorbing wall the flux of the particles of the
- * local Maxwellian of the boundary cell that move toward the wall), so it has no boundary surface
- * term.
+ * term reads the numerical fluxes stored on the faces, which gkyl_dg_conf_flux_surf fills with
+ * the face-flux terms of the object, so it has no boundary surface term.
+ *
+ * The flux of an interface is that of the Riemann solver of the wave equation object at the
+ * surface Gauss-Legendre points, and the flux of a face of an absorbing wall is that of the
+ * particles of the local Maxwellian of the boundary cell that move toward the wall. The CFL rate
+ * of a face is (2p+1) s max(1/J_l, 1/J_r)/dx, with J the position-map Jacobian of its two cells
+ * and s the largest speed through the face over its surface Gauss-Legendre points: that of the
+ * Riemann solver, or the largest characteristic speed of the boundary state along the normal
+ * (absorbing wall).
  *
  * @param inp Input parameters defined in gkyl_dg_euler_inp struct.
  * @return Pointer to euler equation object

@@ -9,7 +9,9 @@
 #include <gkyl_array_integrate.h>
 #include <gkyl_bc_basic.h>
 #include <gkyl_dg_calc_em_vars.h>
-#include <gkyl_dg_maxwell_conf_flux_surf.h>
+#include <gkyl_dg_conf_flux_surf.h>
+#include <gkyl_dg_eqn.h>
+#include <gkyl_dg_maxwell.h>
 #include <gkyl_dg_maxwell_divide_map_jac.h>
 #include <gkyl_dg_metric_records.h>
 #include <gkyl_dg_gr_maxwell_geom_source.h>
@@ -166,8 +168,10 @@ struct vm_field {
       double sigma_max; // largest sigma over the local range (0 without a layer)
 
       gkyl_hyper_dg *slvr; // Maxwell solver
-      // Face fluxes of the Maxwell solve.
-      struct gkyl_dg_maxwell_conf_flux_surf *calc_flux_surf;
+      // Face fluxes of the Maxwell solve, and the Maxwell equation object whose face-flux terms
+      // they are (it holds the held field of the open edges).
+      struct gkyl_dg_conf_flux_surf *calc_flux_surf;
+      struct gkyl_dg_eqn *eqn_maxwell;
 
       double psi_damp_rate; // decay rate of the correction potential psi (0: no damping)
       struct gkyl_array *psi_damp; // psi, for its damping (NULL without damping)

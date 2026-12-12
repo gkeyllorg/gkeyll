@@ -5,7 +5,7 @@ extern "C" {
 #include <gkyl_alloc_flags_priv.h>
 #include <gkyl_dg_advection.h>
 #include <gkyl_dg_advection_priv.h>
-#include <gkyl_dg_fluid_conf_flux_surf.h>
+#include <gkyl_dg_conf_flux_surf.h>
 }
 
 #include <cassert>
@@ -79,6 +79,7 @@ __global__ void static dg_advection_set_cu_dev_ptrs(
   if (cdim > 2) {
     advection->surf[2] = CK(surf_z_kernels, cdim, poly_order);
   }
+  dg_advection_set_face_flux(advection, b_type, cdim, poly_order);
 }
 
 struct gkyl_dg_eqn *
@@ -89,7 +90,8 @@ gkyl_dg_advection_cu_dev_new(const struct gkyl_basis *cbasis, const struct gkyl_
   // set basic parameters
   advection->eqn.num_equations = 1;
   advection->conf_range = *conf_range;
-  advection->num_surf = gkyl_dg_fluid_conf_flux_surf_num_comp(cbasis, 1) / cbasis->ndim;
+  advection->num_surf = gkyl_dg_conf_flux_surf_num_surf_basis(cbasis);
+  advection->eqn.num_face_flux = advection->num_surf;
 
   advection->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(advection->eqn.flags);

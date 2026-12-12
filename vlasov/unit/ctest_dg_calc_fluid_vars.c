@@ -358,6 +358,7 @@ test_lax_flux_1x()
     .cbasis = &ft.basis,
     .conf_range = &ft.local,
     .wv_eqn = ft.wv_eqn,
+    .geom = ft.geom,
     .pos_map = pos_map,
     .u = u,
     .p = p,

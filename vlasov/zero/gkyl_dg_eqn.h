@@ -43,6 +43,26 @@ typedef double (*gen_termf_t)(
   double *GKYL_RESTRICT qRhsOut
 );
 
+// Function pointer type for the numerical flux of a configuration-space interface: the lower face
+// in direction dir of the cell with index idx_r, between the cells at the linear indices loc_l and
+// loc_r of the range the arrays of the equation are defined on, with the states q_l and q_r. Fills
+// the flux stored on the face (num_face_flux components) and returns the CFL rate of the face.
+typedef double (*face_flux_termf_t)(
+  const struct gkyl_dg_eqn *eqn, int dir, const double *dx, const int *idx_r, long loc_l,
+  long loc_r, const double *q_l, const double *q_r, double *GKYL_RESTRICT flux
+);
+
+// Function pointer type for the numerical flux of a configuration-space face on an edge of the
+// domain with a flux boundary condition: the face in direction dir between the boundary cell at
+// the linear index loc_skin, with the state q_skin, and the ghost cell at loc_ghost. edge = -1 on
+// a lower edge (the lower face of the boundary cell), +1 on an upper edge (the lower face of the
+// ghost cell); idx_face is the index of the cell whose lower face it is. Fills the flux stored on
+// the face (num_face_flux components) and returns the CFL rate of the face.
+typedef double (*boundary_face_flux_termf_t)(
+  const struct gkyl_dg_eqn *eqn, int dir, int edge, const double *dx, const int *idx_face,
+  long loc_skin, long loc_ghost, const double *q_skin, double *GKYL_RESTRICT flux
+);
+
 struct gkyl_dg_eqn {
   int num_equations; // Number of equations in system.
   vol_termf_t vol_term; // Volume term kernel.
@@ -52,6 +72,13 @@ struct gkyl_dg_eqn {
   gen_termf_t gen_surf_term; // Generic stencil kernel with input variable size unspecified.
   gen_termf_t gen_boundary_surf_term; // Generic stencil kernel with input variable size unspecified
     // for boundary surface updates.
+  // Numerical fluxes of the configuration-space faces (gkyl_dg_conf_flux_surf), set by the
+  // equations whose surface term reads the fluxes stored on the faces.
+  int num_face_flux; // Components of the flux stored on a face, per direction.
+  face_flux_termf_t face_flux_term; // Numerical flux of an interface.
+  // Numerical flux of the faces of each edge of the domain: [d] the lower edge of direction d,
+  // [d + cdim] the upper one. 0: the interface flux with the ghost cell.
+  boundary_face_flux_termf_t boundary_face_flux_term[2 * GKYL_MAX_CDIM];
   uint32_t flags;
   struct gkyl_ref_count ref_count; // Reference count.
   struct gkyl_dg_eqn *on_dev; // Pointer to itself or device data.

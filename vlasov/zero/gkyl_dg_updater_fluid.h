@@ -2,7 +2,7 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
-#include <gkyl_dg_fluid_conf_flux_surf.h>
+#include <gkyl_dg_euler.h>
 #include <gkyl_eqn_type.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
@@ -24,7 +24,7 @@ struct gkyl_dg_updater_fluid_inp {
   const struct gkyl_basis *cbasis; // Configuration-space basis functions.
   const struct gkyl_range *conf_range; // Configuration-space range.
   const struct gkyl_wv_eqn *wv_eqn; // Wave equation object: selects the fluid equation.
-  // Wave geometry of the faces (the Euler equations in flat space).
+  // Wave geometry of the faces, on the range of the arrays (the Euler equations in flat space).
   const struct gkyl_wave_geom *geom;
   // Position map (REQUIRED for Euler, isothermal Euler, SR Euler, ultra-relativistic SR Euler and
   // the GR Euler equations).
@@ -33,13 +33,13 @@ struct gkyl_dg_updater_fluid_inp {
   // gkyl_dg_sr_euler_auxfields, gkyl_dg_sr_ultra_rel_euler_auxfields, gkyl_dg_gr_euler_auxfields or
   // gkyl_dg_canonical_pb_fluid_auxfields, by the equation (the updater sets their conf_flux_surf).
   void *aux_inp;
-  // Numerical fluxes on the lower faces of each cell (REQUIRED;
-  // gkyl_dg_fluid_conf_flux_surf_num_comp components on the extended range): the updater fills
-  // it in every advance, before the surface terms read it.
+  // Numerical fluxes on the lower faces of each cell (REQUIRED; gkyl_dg_conf_flux_surf_num_comp
+  // components on the extended range): the updater fills it in every advance, before the surface
+  // terms read it.
   struct gkyl_array *conf_flux_surf;
-  // Flux boundary condition of each edge (gkyl_dg_fluid_conf_flux_surf): [d] the lower edge of
-  // direction d, [d + cdim] the upper one. Set only on the ranks whose range holds that edge of the
-  // global domain.
+  // Flux boundary condition of each edge (the Euler and isothermal Euler equations; none for the
+  // others): [d] the lower edge of direction d, [d + cdim] the upper one. Set only on the ranks
+  // whose range holds that edge of the global domain.
   enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM];
   bool use_gpu; // bool to determine if on GPU.
 };
@@ -49,10 +49,10 @@ struct gkyl_dg_updater_fluid_inp {
  * Supports advection, isothermal Euler, Euler, SR Euler, ultra-relativistic SR Euler, GR Euler,
  * ultra-relativistic GR Euler and canonical Poisson-bracket fluids.
  * Every advance first computes the numerical flux and the CFL rate of each face once
- * (gkyl_dg_fluid_conf_flux_surf: the interface flux of the equation, or the flux of a flux
- * boundary condition such as the absorbing wall), then the volume terms and the surface terms,
- * which read the stored fluxes of the two faces of each cell. The CFL rate of a cell is that of
- * its faces.
+ * (gkyl_dg_conf_flux_surf with the face-flux terms of the equation object: the interface flux of
+ * the equation, or the flux of a flux boundary condition such as the absorbing wall), then the
+ * volume terms and the surface terms, which read the stored fluxes of the two faces of each cell.
+ * The CFL rate of a cell is that of its faces.
  *
  * @param inp Input parameters defined in gkyl_dg_updater_fluid_inp struct.
  * @return New fluid updater object

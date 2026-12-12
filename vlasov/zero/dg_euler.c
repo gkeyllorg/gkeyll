@@ -18,6 +18,7 @@ gkyl_dg_euler_free(const struct gkyl_ref_count *ref)
   gkyl_array_release(euler->p);
   gkyl_array_release(euler->conf_flux_surf);
   gkyl_vlasov_position_map_release(euler->pos_map);
+  gkyl_wave_geom_release(euler->geom);
 
   if (gkyl_dg_eqn_is_cu_dev(base)) {
     // free inner on_dev object
@@ -25,6 +26,36 @@ gkyl_dg_euler_free(const struct gkyl_ref_count *ref)
     gkyl_cu_free(euler_cu);
   }
   gkyl_free(euler);
+}
+
+void
+dg_euler_face_flux_setup(struct dg_euler *euler, const struct gkyl_dg_euler_inp *inp)
+{
+  const struct gkyl_wv_eqn *wv_eqn = inp->wv_eqn;
+  euler->euler_par = (gkyl_euler_inp){.rp_type = WV_EULER_RP_ROE, .gas_gamma = 0.0};
+  euler->iso_euler_par = (gkyl_iso_euler_inp){.rp_type = WV_ISO_EULER_RP_LAX, .vt = 0.0};
+  if (wv_eqn->type == GKYL_EQN_ISO_EULER) {
+    euler->iso_euler_par = (gkyl_iso_euler_inp){
+      .rp_type = gkyl_wv_iso_euler_rp_type(wv_eqn),
+      .vt = gkyl_wv_iso_euler_vt(wv_eqn),
+    };
+    euler->wall_param = euler->iso_euler_par.vt;
+  } else {
+    euler->euler_par = (gkyl_euler_inp){
+      .rp_type = gkyl_wv_euler_rp_type(wv_eqn),
+      .gas_gamma = gkyl_wv_euler_gas_gamma(wv_eqn),
+    };
+    euler->wall_param = euler->euler_par.gas_gamma;
+  }
+  for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+    euler->bc[e] = GKYL_DG_FLUID_FLUX_BC_NONE;
+  }
+  for (int e = 0; e < 2 * euler->cdim; ++e) {
+    euler->bc[e] = inp->bc[e];
+  }
+  euler->eqn.num_face_flux = euler->eqn.num_equations * euler->num_surf;
+  assert(inp->geom);
+  euler->geom = gkyl_wave_geom_acquire(inp->geom);
 }
 
 struct gkyl_dg_eqn *
@@ -76,6 +107,9 @@ gkyl_dg_euler_inew(const struct gkyl_dg_euler_inp *inp)
   euler->p = gkyl_array_acquire(inp->p);
   euler->conf_flux_surf = gkyl_array_acquire(inp->conf_flux_surf);
   euler->conf_range = *inp->conf_range;
+
+  dg_euler_face_flux_setup(euler, inp);
+  dg_euler_set_face_flux(euler);
 
   euler->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(euler->eqn.flags);

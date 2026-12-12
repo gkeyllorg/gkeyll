@@ -10,13 +10,16 @@
 // Struct containing the pointers to auxiliary fields.
 struct gkyl_dg_advection_auxfields {
   const struct gkyl_array *u_i; // Advection velocity.
-  // Upwind fluxes on the lower faces of each cell, filled by gkyl_dg_fluid_conf_flux_surf before
-  // the surface terms are evaluated.
+  // Upwind fluxes on the lower faces of each cell, filled by gkyl_dg_conf_flux_surf before the
+  // surface terms are evaluated.
   const struct gkyl_array *conf_flux_surf;
 };
 
 /**
- * Create a new advection equation object.
+ * Create a new advection equation object. Its surface term reads the numerical fluxes stored on
+ * the faces, which gkyl_dg_conf_flux_surf fills with the face-flux term of the object: the upwind
+ * flux of the continuous advection velocity, with the CFL rate (2p+1) max|u|/dx of the face (the
+ * maximum over its surface Gauss-Legendre points).
  *
  * @param cbasis Configuration space basis functions
  * @param conf_range Configuration space range for use in indexing advection velocity

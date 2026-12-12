@@ -56,7 +56,7 @@ vm_field_maxwell_rhs(
     gkyl_dg_maxwell_divide_map_jac(&app->basis, &app->local_ext, field->records, em, field->em_no_J);
     em_flux = field->em_no_J;
   }
-  gkyl_dg_maxwell_conf_flux_surf_advance(
+  gkyl_dg_conf_flux_surf_advance(
     field->calc_flux_surf, &app->local, em_flux, field->rate_surf, field->cflrate,
     field->conf_flux_surf
   );
@@ -398,17 +398,19 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
   if (rp_type == GKYL_MAXWELL_FRAME_RP_DEFAULT) {
     rp_type = is_gr ? GKYL_MAXWELL_FRAME_RP_LAX : GKYL_MAXWELL_FRAME_RP_ROE;
   }
-  struct gkyl_dg_maxwell_conf_flux_surf_inp inp_flux = {
-    .conf_grid = &app->grid,
-    .conf_basis = &app->basis,
-    .conf_range = &app->local,
+  // Input structure for building the dg eqn object, whose face-flux terms give those fluxes.
+  struct gkyl_dg_maxwell_inp inp_dg_maxwell = {
+    .cbasis = &app->basis,
+    .crange = &app->local,
+    .jacob_pos =
+      app->pos_map->jacob_pos, // position-map Jacobian for the mapped curl (identity => no effect)
     .records = f->records,
-    .jacob_pos = app->pos_map->jacob_pos,
+    .lightSpeed = c,
+    .field_id = f->field_id,
+    .elcErrorSpeedFactor = ef,
+    .mgnErrorSpeedFactor = mf,
     .rp_type = rp_type,
     .tau = f->info.upwind_tau,
-    .c = c,
-    .chi = ef,
-    .gamma = mf,
     .lapse = is_gr ? app->vm_geom->lapse_init : 0,
     .shift = is_gr ? app->vm_geom->shift_init : 0,
     .h_ij = is_gr ? app->vm_geom->h_ij_init : 0,
@@ -458,7 +460,7 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
       }
       bool owns_edge = e == 0 ? app->local.lower[d] == app->global.lower[d] :
                                 app->local.upper[d] == app->global.upper[d];
-      inp_flux.bc[d + e * app->cdim] = owns_edge ? flux_bc : GKYL_DG_MAXWELL_FLUX_BC_NONE;
+      inp_dg_maxwell.bc[d + e * app->cdim] = owns_edge ? flux_bc : GKYL_DG_MAXWELL_FLUX_BC_NONE;
     }
   }
   // With the Serendipity basis at polyOrder = 3 the theta-pole faces are unstable: a time-dependent
@@ -474,29 +476,15 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     // The held field of the open edges: the initial condition, read in the ghost cells (and
     // relaxed there on the GKYL_FIELD_OPEN_RELAX edges, see vm_field_relax_open_bc).
     f->em_open_held = mkarr(app->use_gpu, 8 * app->basis.num_basis, app->local_ext.volume);
-    inp_flux.held = f->em_open_held;
+    inp_dg_maxwell.held = f->em_open_held;
   }
-  f->conf_flux_surf = mkarr(
-    app->use_gpu, gkyl_dg_maxwell_conf_flux_surf_num_comp(&app->basis), app->local_ext.volume
-  );
+  f->conf_flux_surf =
+    mkarr(app->use_gpu, gkyl_dg_conf_flux_surf_num_comp(&app->basis, 8), app->local_ext.volume);
   gkyl_array_clear(f->conf_flux_surf, 0.0);
-  f->calc_flux_surf = gkyl_dg_maxwell_conf_flux_surf_inew(&inp_flux);
-
-  // Input structure for building the dg eqn object
-  struct gkyl_dg_maxwell_inp inp_dg_maxwell = {
-    .cbasis = &app->basis,
-    .crange = &app->local,
-    .jacob_pos =
-      app->pos_map->jacob_pos, // position-map Jacobian for the mapped curl (identity => no effect)
-    .conf_flux_surf = f->conf_flux_surf,
-    .records = f->records,
-    .lightSpeed = c,
-    .field_id = f->field_id,
-    .elcErrorSpeedFactor = ef,
-    .mgnErrorSpeedFactor = mf,
-    .use_gpu = app->use_gpu,
-  };
+  inp_dg_maxwell.conf_flux_surf = f->conf_flux_surf;
   eqn = gkyl_dg_maxwell_inew(&inp_dg_maxwell);
+  f->eqn_maxwell = gkyl_dg_eqn_acquire(eqn);
+  f->calc_flux_surf = gkyl_dg_conf_flux_surf_new(&app->grid, eqn, app->use_gpu);
 
   int up_dirs[GKYL_MAX_DIM] = {0, 1, 2}, zero_flux_flags[2 * GKYL_MAX_DIM] = {false};
   for (int d = 0; d < app->cdim; ++d) {
@@ -1196,12 +1184,12 @@ void
 vm_field_relax_open_bc(gkyl_vlasov_app *app, struct vm_field *field, double dt)
 {
   // Only the Maxwell field (E, B) has open boundaries (field_id and info are read before the
-  // members of the Maxwell field); the updater relaxes the held field of its
+  // members of the Maxwell field); the equation object relaxes the held field of its
   // GKYL_FIELD_OPEN_RELAX edges, if any.
   if (field->field_id == GKYL_FIELD_E_B && field->info.bc_open_relax_time > 0.0) {
     // The exact relaxation over the step of d(held)/dt = (mirror image - held)/t_relax.
     double frac = -expm1(-dt / field->info.bc_open_relax_time);
-    gkyl_dg_maxwell_conf_flux_surf_relax_held(field->calc_flux_surf, frac, field->em);
+    gkyl_dg_maxwell_relax_held(field->eqn_maxwell, frac, field->em);
   }
 }
 
@@ -1573,7 +1561,8 @@ vm_field_release(const gkyl_vlasov_app *app, struct vm_field *f)
   gkyl_array_release(f->conf_flux_surf);
   gkyl_array_release(f->rate_surf);
   if (f->calc_flux_surf) {
-    gkyl_dg_maxwell_conf_flux_surf_release(f->calc_flux_surf);
+    gkyl_dg_conf_flux_surf_release(f->calc_flux_surf);
+    gkyl_dg_eqn_release(f->eqn_maxwell);
   }
   gkyl_dg_metric_records_release(f->records);
 

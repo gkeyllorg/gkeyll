@@ -12,8 +12,7 @@
 // updater (aux_inp of gkyl_dg_updater_fluid_inp).
 struct gkyl_dg_gr_euler_auxfields {
   const struct gkyl_array *prim; // Node primitive variables (see gkyl_dg_gr_euler_inp).
-  // Records of the geometry (see gkyl_dg_gr_euler_inp): the geometry of the interior nodes and
-  // the frames of the nodes of the lower faces.
+  // Records of the geometry (see gkyl_dg_gr_euler_inp).
   const struct gkyl_dg_metric_records *records;
 };
 
@@ -30,14 +29,16 @@ struct gkyl_dg_gr_euler_inp {
   const struct gkyl_vlasov_position_map *pos_map;
   // Records of the geometry from the metric of the spacetime (gkyl_dg_metric_records with
   // metric_func on the grid without a map; required): the metric, its gradient and an orthonormal
-  // frame at the 2^cdim interior Gauss-Legendre nodes of each cell (node_geom).
+  // frame at the 2^cdim interior Gauss-Legendre nodes of each cell (node_geom), and the frames of
+  // the faces at the surface Gauss-Legendre nodes of the lower faces of each cell, a record per
+  // node of every cell (face).
   const struct gkyl_dg_metric_records *records;
   // Primitive variables at the same nodes, in the node order of gkyl_dg_conf_nodal and in blocks
   // [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2], as computed by gkyl_dg_calc_gr_fluid_vars_advance
   // (required).
   const struct gkyl_array *prim;
-  // Numerical fluxes on the lower faces of each cell, filled by gkyl_dg_fluid_conf_flux_surf
-  // before the surface terms are evaluated (required).
+  // Numerical fluxes on the lower faces of each cell, filled by gkyl_dg_conf_flux_surf before the
+  // surface terms are evaluated (required).
   const struct gkyl_array *conf_flux_surf;
   bool use_gpu; // Must be false: the object is host only.
 };
@@ -50,9 +51,12 @@ struct gkyl_dg_gr_euler_inp {
  * coordinate basis. The volume term is the Gauss-Legendre quadrature at the interior nodes of the
  * flux in the coordinates of the spacetime, lapse f - shift q, and of the geometric source of a
  * metric that does not depend on time, with the primitive variables recovered there; the surface
- * term reads the numerical fluxes stored on the faces (gkyl_dg_fluid_conf_flux_surf: the Riemann
- * solver of the wave equation object at each surface node, in the frame of the face). There is
- * no boundary surface term.
+ * term reads the numerical fluxes stored on the faces, which gkyl_dg_conf_flux_surf fills with
+ * the face-flux term of the object: the Riemann solver of the wave equation object at each
+ * surface node, in the orthonormal frame of the face and in the coordinates of the spacetime,
+ * with the CFL rate (2p+1) s max(1/J_l, 1/J_r)/dx of the face (J the position-map Jacobian of its
+ * two cells, s the largest coordinate speed of the solver over the nodes). There is no boundary
+ * surface term.
  *
  * @param inp Input parameters defined in gkyl_dg_gr_euler_inp struct.
  * @return Pointer to the equation object.

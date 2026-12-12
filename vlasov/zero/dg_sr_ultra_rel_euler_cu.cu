@@ -21,6 +21,7 @@ dg_sr_ultra_rel_euler_set_cu_dev_ptrs(struct dg_sr_ultra_rel_euler *sr_ultra_rel
   }
   sr_ultra_rel_euler->eqn.vol_term = dg_sr_ultra_rel_euler_vol;
   sr_ultra_rel_euler->eqn.surf_term = dg_sr_ultra_rel_euler_surf;
+  dg_sr_ultra_rel_euler_set_face_flux(sr_ultra_rel_euler, cdim);
 }
 
 struct gkyl_dg_eqn *
@@ -35,6 +36,7 @@ gkyl_dg_sr_ultra_rel_euler_cu_dev_inew(const struct gkyl_dg_sr_ultra_rel_euler_i
   }
   sr_ultra_rel_euler->eqn.vol_term = 0;
   sr_ultra_rel_euler->eqn.surf_term = 0;
+  sr_ultra_rel_euler->eqn.face_flux_term = 0;
 
   sr_ultra_rel_euler->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(sr_ultra_rel_euler->eqn.flags);
@@ -46,6 +48,7 @@ gkyl_dg_sr_ultra_rel_euler_cu_dev_inew(const struct gkyl_dg_sr_ultra_rel_euler_i
   sr_ultra_rel_euler_dev.conf_flux_surf = sr_ultra_rel_euler->conf_flux_surf->on_dev;
   sr_ultra_rel_euler_dev.jacob_pos = sr_ultra_rel_euler->jacob_pos->on_dev;
   sr_ultra_rel_euler_dev.pos_map = 0;
+  sr_ultra_rel_euler_dev.geom = sr_ultra_rel_euler->geom->on_dev;
   struct dg_sr_ultra_rel_euler *sr_ultra_rel_euler_cu =
     (struct dg_sr_ultra_rel_euler *)gkyl_cu_malloc(sizeof(struct dg_sr_ultra_rel_euler));
   gkyl_cu_memcpy(

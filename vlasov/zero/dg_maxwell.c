@@ -5,6 +5,7 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
+#include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_maxwell.h>
 #include <gkyl_dg_maxwell_priv.h>
 #include <gkyl_util.h>
@@ -24,8 +25,178 @@ gkyl_maxwell_free(const struct gkyl_ref_count *ref)
 
   gkyl_array_release(maxwell->conf_flux_surf);
   gkyl_dg_metric_records_release(maxwell->records);
+  gkyl_array_release(maxwell->face);
+  if (maxwell->held) {
+    gkyl_array_release(maxwell->held);
+  }
+  if (maxwell->has_pole) {
+    for (int d = 0; d < maxwell->cdim; ++d) {
+      for (int g = 0; g < 5; ++g) {
+        gkyl_array_release(maxwell->pole_surf[d][g]);
+      }
+    }
+    gkyl_array_release(maxwell->pole_det_h_vol);
+  }
 
   gkyl_free(maxwell);
+}
+
+struct gkyl_array *
+dg_maxwell_faces_new(const struct gkyl_dg_maxwell_inp *inp)
+{
+  const struct gkyl_dg_metric_records *rec = inp->records;
+  const struct gkyl_array *frames = rec->face;
+  int num_rec = inp->cbasis->ndim * rec->num_face_rec;
+  size_t esz = num_rec * sizeof(struct gkyl_maxwell_frame_face);
+  if (inp->use_gpu) {
+    struct gkyl_array *faces = gkyl_array_cu_dev_new(GKYL_USER, esz, frames->size);
+    dg_maxwell_prepare_faces_cu(inp->elcErrorSpeedFactor, inp->mgnErrorSpeedFactor, rec, faces);
+    return faces;
+  }
+  struct gkyl_array *faces = gkyl_array_new(GKYL_USER, esz, frames->size);
+  for (long loc = 0; loc < frames->size; ++loc) {
+    for (int r = 0; r < num_rec; ++r) {
+      dg_maxwell_prepare_face(
+        inp->elcErrorSpeedFactor, inp->mgnErrorSpeedFactor, frames, rec->face_map,
+        rec->num_face_rec, rec->map_stride, rec->num_face_map_rec, faces, loc, r
+      );
+    }
+  }
+  return faces;
+}
+
+void
+dg_maxwell_setup(struct dg_maxwell *maxwell, const struct gkyl_dg_maxwell_inp *inp)
+{
+  int cdim = inp->cbasis->ndim;
+  maxwell->cdim = cdim;
+  maxwell->num_basis = inp->cbasis->num_basis;
+  assert(maxwell->num_basis <= MAXWELL_FLUX_MAX_CONF_BASIS);
+  maxwell->eqn.num_equations = 8;
+  maxwell->eqn.num_face_flux = 8 * gkyl_dg_conf_flux_surf_num_surf_basis(inp->cbasis);
+  assert(inp->crange);
+  maxwell->crange = *inp->crange;
+
+  // GR Maxwell is written in units of the speed of light.
+  if (inp->field_id == GKYL_FIELD_GR_D_B) {
+    assert(fabs(inp->lightSpeed - 1.0) < 1e-12);
+  }
+  // The volume terms read the speed of light and the correction speeds; the interface fluxes also
+  // the Riemann solver (by default the Roe flux) and tau. The flux boundary conditions take the
+  // Roe flux with tau = 1.
+  enum gkyl_maxwell_frame_rp rp_type =
+    inp->rp_type == GKYL_MAXWELL_FRAME_RP_DEFAULT ? GKYL_MAXWELL_FRAME_RP_ROE : inp->rp_type;
+  gkyl_maxwell_inp maxwell_data = {
+    .rp_type = rp_type,
+    .tau = inp->tau,
+    .c = inp->lightSpeed,
+    .chi = inp->elcErrorSpeedFactor,
+    .gamma = inp->mgnErrorSpeedFactor,
+  };
+  maxwell->maxwell_data = maxwell_data;
+  maxwell->params_bc = maxwell->maxwell_data;
+  maxwell->params_bc.rp_type = GKYL_MAXWELL_FRAME_RP_ROE;
+  maxwell->params_bc.tau = 1.0;
+
+  // Records of the geometry (acquired) and their layout.
+  assert(inp->records->cdim == cdim);
+  maxwell->records = gkyl_dg_metric_records_acquire(inp->records);
+  maxwell->metric_stride = inp->records->stride;
+  maxwell->num_face_rec = inp->records->num_face_rec;
+  maxwell->map_stride = inp->records->map_stride;
+  maxwell->num_face_map_rec = inp->records->num_face_map_rec;
+  maxwell->is_mapped = inp->records->is_mapped;
+
+  bool has_open = false;
+  maxwell->has_pole = false;
+  maxwell->num_relax = 0;
+  // Signs of the components of the reflection of a wall in the frame of the face, [D^(n), D^(1),
+  // D^(2), B^(n), B^(1), B^(2), phi, psi]: those of the mirror image of the ghost-cell walls
+  // (gkyl_bc_basic).
+  const double pec_sign[8] = {1.0, -1.0, -1.0, -1.0, 1.0, 1.0, -1.0, 1.0};
+  const double sym_sign[8] = {-1.0, 1.0, 1.0, 1.0, -1.0, -1.0, -1.0, 1.0};
+  for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+    maxwell->bc[e] = GKYL_DG_MAXWELL_FLUX_BC_NONE;
+  }
+  for (int e = 0; e < 2 * cdim; ++e) {
+    int dir = e % cdim;
+    enum gkyl_dg_maxwell_flux_bc bc = inp->bc[e];
+    maxwell->bc[e] = bc;
+    maxwell->has_pole = maxwell->has_pole || bc == GKYL_DG_MAXWELL_FLUX_BC_THETA_POLE;
+    bool is_pec = bc == GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL;
+    bool is_wall = is_pec || bc == GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL;
+    assert(!is_wall || maxwell->is_mapped);
+    for (int c = 0; c < 8; ++c) {
+      maxwell->ext_mirror[e][c] = 0.0;
+      maxwell->ext_held[e][c] = 0.0;
+      maxwell->wall_sign[e][c] = is_pec ? pec_sign[c] : sym_sign[c];
+    }
+    if (bc == GKYL_DG_MAXWELL_FLUX_BC_OPEN_RELAX) {
+      int r = maxwell->num_relax;
+      maxwell->relax_dir[r] = dir;
+      maxwell->relax_sign[r] = e < cdim ? -1 : 1;
+      if (e < cdim) {
+        gkyl_range_shorten_from_above(&maxwell->relax_skin[r], &maxwell->crange, dir, 1);
+      } else {
+        gkyl_range_shorten_from_below(&maxwell->relax_skin[r], &maxwell->crange, dir, 1);
+      }
+      maxwell->num_relax += 1;
+    }
+    if (bc == GKYL_DG_MAXWELL_FLUX_BC_OPEN || bc == GKYL_DG_MAXWELL_FLUX_BC_OPEN_RELAX) {
+      has_open = true;
+      // Normal E, phi and normal B of the boundary cell; tangential E and B held; no psi.
+      maxwell->ext_mirror[e][dir] = 1.0;
+      maxwell->ext_mirror[e][6] = 1.0;
+      maxwell->ext_mirror[e][3 + dir] = 1.0;
+      for (int t = 1; t < 3; ++t) {
+        maxwell->ext_held[e][(dir + t) % 3] = 1.0;
+        maxwell->ext_held[e][3 + (dir + t) % 3] = 1.0;
+      }
+    }
+  }
+  assert(!has_open || inp->held);
+  maxwell->held = inp->held ? gkyl_array_acquire(inp->held) : 0;
+
+  // Parameters and geometry of the theta-pole faces.
+  gkyl_dg_gr_maxwell_inp pole_params = {
+    .chi = inp->elcErrorSpeedFactor,
+    .gamma = inp->mgnErrorSpeedFactor,
+    .K_phi = 0.0,
+    .K_psi = 0.0,
+  };
+  maxwell->pole_params = pole_params;
+  const struct gkyl_surf_and_vol_node_arrays *pole_geom[5] = {
+    inp->lapse, inp->shift, inp->h_ij, inp->h_ij_inv, inp->det_h
+  };
+  for (int d = 0; d < GKYL_MAX_CDIM; ++d) {
+    for (int g = 0; g < 5; ++g) {
+      maxwell->pole_surf[d][g] = 0;
+    }
+  }
+  maxwell->pole_det_h_vol = 0;
+  if (maxwell->has_pole) {
+    for (int g = 0; g < 5; ++g) {
+      assert(pole_geom[g]);
+      const struct gkyl_array *surf[3] = {
+        pole_geom[g]->nodal_arr_surf_x, pole_geom[g]->nodal_arr_surf_y,
+        pole_geom[g]->nodal_arr_surf_z
+      };
+      for (int d = 0; d < cdim; ++d) {
+        maxwell->pole_surf[d][g] = gkyl_array_acquire(surf[d]);
+      }
+    }
+    maxwell->pole_det_h_vol = gkyl_array_acquire(inp->det_h->nodal_arr_vol);
+  }
+
+  double ones[MAXWELL_FLUX_MAX_CONF_BASIS];
+  for (int k = 0; k < maxwell->num_basis; ++k) {
+    ones[k] = 1.0;
+  }
+  for (int d = 0; d < cdim; ++d) {
+    inp->cbasis->flip_odd_sign(d, ones, maxwell->mirror_sign[d]);
+  }
+
+  maxwell->eqn.ref_count = gkyl_ref_count_init(gkyl_maxwell_free);
 }
 
 struct gkyl_dg_eqn *
@@ -41,42 +212,54 @@ gkyl_dg_maxwell_inew(const struct gkyl_dg_maxwell_inp *inp)
   int cdim = inp->cbasis->ndim;
   int poly_order = inp->cbasis->poly_order;
 
-  // Configuration-space range for indexing the face fluxes and the position-map Jacobian. The
-  // Jacobian (borrowed) is the per-conf-cell J of the C^0 linear position map. It is required:
-  // callers without a nonuniform position map pass an identity position map's Jacobian (J = 1 at
-  // every quadrature point), which keeps the kernels bit-identical to the uniform-grid case.
-  assert(inp->crange);
-  maxwell->crange = *inp->crange;
+  dg_maxwell_setup(maxwell, inp);
+
+  // The position-map Jacobian (borrowed) is the per-conf-cell J of the C^0 linear position map.
+  // It is required: callers without a nonuniform position map pass an identity position map's
+  // Jacobian (J = 1 at every quadrature point), which keeps the kernels bit-identical to the
+  // uniform-grid case.
   assert(inp->jacob_pos);
   maxwell->jacob_pos = inp->jacob_pos;
   maxwell->conf_flux_surf = gkyl_array_acquire(inp->conf_flux_surf);
 
-  maxwell->records = gkyl_dg_metric_records_acquire(inp->records);
   maxwell->metric_vol = inp->records->vol;
-  maxwell->metric_stride = inp->records->stride;
   maxwell->vol_map = inp->records->vol_map;
+  maxwell->face_map = inp->records->face_map;
+  maxwell->face = dg_maxwell_faces_new(inp);
 
-  maxwell->eqn.num_equations = 8;
-  // GR Maxwell is written in units of the speed of light.
-  if (inp->field_id == GKYL_FIELD_GR_D_B) {
-    assert(fabs(inp->lightSpeed - 1.0) < 1e-12);
-  }
-  // The volume terms read the speed of light and the correction speeds.
-  gkyl_maxwell_inp maxwell_data = {
-    .c = inp->lightSpeed,
-    .chi = inp->elcErrorSpeedFactor,
-    .gamma = inp->mgnErrorSpeedFactor,
-  };
-  maxwell->maxwell_data = maxwell_data;
-
-  dg_maxwell_set_kernels(maxwell, inp->cbasis->b_type, cdim, poly_order, inp->records->is_mapped);
+  dg_maxwell_set_kernels(maxwell, inp->cbasis->b_type, cdim, poly_order, maxwell->is_mapped);
 
   maxwell->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(maxwell->eqn.flags);
-  maxwell->eqn.ref_count = gkyl_ref_count_init(gkyl_maxwell_free);
   maxwell->eqn.on_dev = &maxwell->eqn; // CPU eqn obj points to itself
 
   return &maxwell->eqn;
+}
+
+void
+gkyl_dg_maxwell_relax_held(const struct gkyl_dg_eqn *eqn, double frac, const struct gkyl_array *em)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_dg_eqn_is_cu_dev(eqn)) {
+    return gkyl_dg_maxwell_relax_held_cu(eqn, frac, em);
+  }
+#endif
+  const struct dg_maxwell *maxwell = container_of(eqn, struct dg_maxwell, eqn);
+  for (int r = 0; r < maxwell->num_relax; ++r) {
+    int dir = maxwell->relax_dir[r];
+    const struct gkyl_range *skin_range = &maxwell->relax_skin[r];
+    int idx_ghost[GKYL_MAX_DIM];
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, skin_range);
+    while (gkyl_range_iter_next(&iter)) {
+      gkyl_copy_int_arr(maxwell->cdim, iter.idx, idx_ghost);
+      idx_ghost[dir] += maxwell->relax_sign[r];
+      dg_maxwell_relax_cell(
+        maxwell, dir, frac, gkyl_array_cfetch(em, gkyl_range_idx(skin_range, iter.idx)),
+        gkyl_array_fetch(maxwell->held, gkyl_range_idx(skin_range, idx_ghost))
+      );
+    }
+  }
 }
 
 #ifndef GKYL_HAVE_CUDA
@@ -86,6 +269,23 @@ gkyl_dg_maxwell_cu_dev_inew(const struct gkyl_dg_maxwell_inp *inp)
 {
   assert(false);
   return 0;
+}
+
+void
+dg_maxwell_prepare_faces_cu(
+  double e_fact, double b_fact, const struct gkyl_dg_metric_records *records,
+  struct gkyl_array *faces
+)
+{
+  assert(false);
+}
+
+void
+gkyl_dg_maxwell_relax_held_cu(
+  const struct gkyl_dg_eqn *eqn, double frac, const struct gkyl_array *em
+)
+{
+  assert(false);
 }
 
 #endif

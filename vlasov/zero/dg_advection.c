@@ -6,7 +6,7 @@
 #include <gkyl_alloc_flags_priv.h>
 #include <gkyl_dg_advection.h>
 #include <gkyl_dg_advection_priv.h>
-#include <gkyl_dg_fluid_conf_flux_surf.h>
+#include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_util.h>
 
 // "Choose Kernel" based on cdim and polyorder
@@ -94,15 +94,18 @@ gkyl_dg_advection_new(
     advection->surf[2] = CK(surf_z_kernels, cdim, poly_order);
   }
 
+  dg_advection_set_face_flux(advection, cbasis->b_type, cdim, poly_order);
+
   // ensure non-NULL pointers
   for (int i = 0; i < cdim; ++i) {
-    assert(advection->surf[i]);
+    assert(advection->surf[i] && advection->flux_surf[i]);
   }
 
   advection->auxfields.u_i = 0;
   advection->auxfields.conf_flux_surf = 0;
   advection->conf_range = *conf_range;
-  advection->num_surf = gkyl_dg_fluid_conf_flux_surf_num_comp(cbasis, 1) / cdim;
+  advection->num_surf = gkyl_dg_conf_flux_surf_num_surf_basis(cbasis);
+  advection->eqn.num_face_flux = advection->num_surf;
 
   advection->eqn.flags = 0;
   GKYL_CLEAR_CU_ALLOC(advection->eqn.flags);

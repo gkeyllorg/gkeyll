@@ -8,7 +8,7 @@ extern "C" {
 #include <gkyl_array.h>
 #include <gkyl_dg_canonical_pb_fluid.h>
 #include <gkyl_dg_canonical_pb_fluid_priv.h>
-#include <gkyl_dg_fluid_conf_flux_surf.h>
+#include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_util.h>
 #include "gkyl_dg_eqn.h"
 }
@@ -100,6 +100,7 @@ dg_canonical_pb_fluid_set_cu_dev_ptrs(
 
   can_pb_fluid->surf[0] = CK(surf_x_kernels, cdim, poly_order);
   can_pb_fluid->surf[1] = CK(surf_y_kernels, cdim, poly_order);
+  dg_canonical_pb_fluid_set_face_flux(can_pb_fluid, b_type, cdim, poly_order, num_equations);
 }
 
 struct gkyl_dg_eqn *
@@ -120,8 +121,8 @@ gkyl_dg_canonical_pb_fluid_cu_dev_new(
   int num_equations = wv_eqn->num_equations;
   can_pb_fluid->eqn.num_equations = num_equations;
   can_pb_fluid->conf_range = *conf_range;
-  can_pb_fluid->num_surf =
-    gkyl_dg_fluid_conf_flux_surf_num_comp(cbasis, num_equations) / (cdim * num_equations);
+  can_pb_fluid->num_surf = gkyl_dg_conf_flux_surf_num_surf_basis(cbasis);
+  can_pb_fluid->eqn.num_face_flux = num_equations * can_pb_fluid->num_surf;
 
   can_pb_fluid->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(can_pb_fluid->eqn.flags);

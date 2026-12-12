@@ -35,7 +35,7 @@
 #include <gkyl_dg_gr_maxwell_lorentz_conf.h>
 #include <gkyl_dg_gr_maxwell_surf_and_vol_nodes.h>
 #include <gkyl_dg_euler.h>
-#include <gkyl_dg_fluid_conf_flux_surf.h>
+#include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_gr_euler.h>
 #include <gkyl_dg_sr_euler.h>
 #include <gkyl_dg_sr_ultra_rel_euler.h>

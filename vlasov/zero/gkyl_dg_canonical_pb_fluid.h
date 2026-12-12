@@ -15,8 +15,8 @@ struct gkyl_dg_canonical_pb_fluid_auxfields {
   const struct gkyl_array *alpha_surf;
   const struct gkyl_array *sgn_alpha_surf;
   const struct gkyl_array *const_sgn_alpha;
-  // Upwind fluxes on the lower faces of each cell, filled by gkyl_dg_fluid_conf_flux_surf before
-  // the surface terms are evaluated.
+  // Upwind fluxes on the lower faces of each cell, filled by gkyl_dg_conf_flux_surf before the
+  // surface terms are evaluated.
   const struct gkyl_array *conf_flux_surf;
 };
 
@@ -24,6 +24,10 @@ struct gkyl_dg_canonical_pb_fluid_auxfields {
  * Create a new canonical-pb equation object for fluid systems object
  * Utilized for systems such as incompressible Euler, Hasegawa-Mima,
  * or Hasegawa-Wakatani that can be described by a canonical Poisson Bracket.
+ * Its surface term reads the numerical fluxes stored on the faces, which gkyl_dg_conf_flux_surf
+ * fills with the face-flux term of the object: the upwind flux of the continuous characteristics
+ * alpha_surf, stored on the lower faces of each cell, with the CFL rate of the face from the face
+ * average of |alpha_surf|.
  *
  * @param cbasis Configuration space basis functions
  * @param conf_range Configuration space range for indexing potential and surface alpha.

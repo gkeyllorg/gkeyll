@@ -7,6 +7,7 @@
 #include <gkyl_sr_ultra_rel_euler_kernels.h>
 #include <gkyl_util.h>
 #include <gkyl_vlasov_position_map.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_eqn.h>
 
 // Private header for use in the DG equation object of the SR Euler equations of an
@@ -23,6 +24,14 @@ typedef double (*sr_ultra_rel_euler_surf_t)(
   const double *flux_r, double *GKYL_RESTRICT out
 );
 
+// Riemann flux of one interface at its surface Gauss-Legendre nodes; returns the CFL rate of the
+// face.
+typedef double (*sr_ultra_rel_euler_flux_surf_t)(
+  const gkyl_sr_ultra_rel_euler_inp *par, const double *dx, const double *jacob_pos_l,
+  const double *jacob_pos_r, const struct gkyl_wave_cell_geom *geom, const double *fluid_l,
+  const double *fluid_r, double *GKYL_RESTRICT flux
+);
+
 // For use in kernel tables: polynomial order 1 only (the serendipity and tensor bases coincide).
 typedef struct {
   sr_ultra_rel_euler_vol_t kernels[3];
@@ -30,14 +39,23 @@ typedef struct {
 typedef struct {
   sr_ultra_rel_euler_surf_t kernels[3];
 } gkyl_dg_sr_ultra_rel_euler_surf_kern_list;
+typedef struct {
+  sr_ultra_rel_euler_flux_surf_t kernels[3];
+} gkyl_dg_sr_ultra_rel_euler_flux_surf_kern_list;
 
 struct dg_sr_ultra_rel_euler {
   struct gkyl_dg_eqn eqn; // Base object.
   sr_ultra_rel_euler_vol_t vol; // Volume kernel.
   sr_ultra_rel_euler_surf_t surf[3]; // Surface kernels.
+  sr_ultra_rel_euler_flux_surf_t flux_surf[3]; // Interface flux kernels.
+  // Riemann solver and adiabatic index of the interface fluxes.
+  gkyl_sr_ultra_rel_euler_inp par;
+  // Wave geometry of the faces (acquired; host pointer on the host struct, device pointer on the
+  // device copy).
+  const struct gkyl_wave_geom *geom;
   struct gkyl_range conf_range; // Configuration-space range.
   const struct gkyl_array *prim; // Node primitive variables [v_x, v_y, v_z, p, 1/W^2].
-  // Numerical fluxes on the lower faces of each cell (gkyl_dg_fluid_conf_flux_surf): for each
+  // Numerical fluxes on the lower faces of each cell (gkyl_dg_conf_flux_surf): for each
   // direction, the surface expansion of the flux of each equation.
   const struct gkyl_array *conf_flux_surf;
   int num_surf; // Modes of the surface expansion of a flux component.
@@ -60,6 +78,15 @@ GKYL_CU_D static const gkyl_dg_sr_ultra_rel_euler_surf_kern_list
     {NULL, NULL, sr_ultra_rel_euler_surfz_3x_ser_p1}
 };
 
+// Interface flux kernels by direction, then by cdim.
+GKYL_CU_D static const gkyl_dg_sr_ultra_rel_euler_flux_surf_kern_list
+  dg_sr_ultra_rel_euler_flux_surf_kernels[3] = {
+    {sr_ultra_rel_euler_flux_surfx_1x_ser_p1, sr_ultra_rel_euler_flux_surfx_2x_ser_p1,
+     sr_ultra_rel_euler_flux_surfx_3x_ser_p1},
+    {NULL, sr_ultra_rel_euler_flux_surfy_2x_ser_p1, sr_ultra_rel_euler_flux_surfy_3x_ser_p1},
+    {NULL, NULL, sr_ultra_rel_euler_flux_surfz_3x_ser_p1}
+};
+
 /**
  * Free the equation object.
  *
@@ -80,7 +107,7 @@ void dg_sr_ultra_rel_euler_setup(
 
 // Volume term. The kernel takes the position-map Jacobian of the cell (its physical size in
 // direction d is J_d dx_d) and the primitive variables at its interior nodes. The CFL rate is that
-// of the faces (gkyl_dg_fluid_conf_flux_surf).
+// of the faces (gkyl_dg_conf_flux_surf).
 GKYL_CU_DH static double
 dg_sr_ultra_rel_euler_vol(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
@@ -122,4 +149,38 @@ dg_sr_ultra_rel_euler_surf(
   return sr_ultra_rel_euler->surf[dir](
     xcC, dxC, jacob_pos, &flux_l[flux_off], &flux_r[flux_off], qRhsOut
   );
+}
+
+// Riemann flux of an interface: the wave geometry of a cell is that of its lower faces.
+GKYL_CU_D static double
+dg_sr_ultra_rel_euler_face_flux(
+  const struct gkyl_dg_eqn *eqn, int dir, const double *dx, const int *idx_r, long loc_l,
+  long loc_r, const double *q_l, const double *q_r, double *GKYL_RESTRICT flux
+)
+{
+  const struct dg_sr_ultra_rel_euler *sr_ultra_rel_euler =
+    container_of(eqn, struct dg_sr_ultra_rel_euler, eqn);
+  return sr_ultra_rel_euler->flux_surf[dir](
+    &sr_ultra_rel_euler->par, dx,
+    (const double *)gkyl_array_cfetch(sr_ultra_rel_euler->jacob_pos, loc_l),
+    (const double *)gkyl_array_cfetch(sr_ultra_rel_euler->jacob_pos, loc_r),
+    gkyl_wave_geom_get(sr_ultra_rel_euler->geom, idx_r), q_l, q_r, flux
+  );
+}
+
+// Set the face-flux terms and their kernels; host function called by the host constructor, device
+// function called on the device copy.
+GKYL_CU_D static void
+dg_sr_ultra_rel_euler_set_face_flux(struct dg_sr_ultra_rel_euler *sr_ultra_rel_euler, int cdim)
+{
+  for (int d = 0; d < 3; ++d) {
+    sr_ultra_rel_euler->flux_surf[d] = 0;
+  }
+  for (int d = 0; d < cdim; ++d) {
+    sr_ultra_rel_euler->flux_surf[d] = dg_sr_ultra_rel_euler_flux_surf_kernels[d].kernels[cdim - 1];
+  }
+  sr_ultra_rel_euler->eqn.face_flux_term = dg_sr_ultra_rel_euler_face_flux;
+  for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+    sr_ultra_rel_euler->eqn.boundary_face_flux_term[e] = 0;
+  }
 }

@@ -25,6 +25,19 @@ typedef double (*gr_euler_surf_t)(
   const double *flux_r, double *GKYL_RESTRICT out
 );
 
+// Riemann fluxes of one interface in the frame of the face at each surface node; each returns the
+// CFL rate of the face.
+typedef double (*gr_euler_flux_surf_t)(
+  const gkyl_gr_euler_inp *par, const double *dx, const double *jacob_pos_l,
+  const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, const double *fluid_l,
+  const double *fluid_r, double *GKYL_RESTRICT flux
+);
+typedef double (*gr_ultra_rel_euler_flux_surf_t)(
+  const gkyl_gr_ultra_rel_euler_inp *par, const double *dx, const double *jacob_pos_l,
+  const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, const double *fluid_l,
+  const double *fluid_r, double *GKYL_RESTRICT flux
+);
+
 // For use in kernel tables: polynomial order 1 only (the serendipity and tensor bases coincide).
 typedef struct {
   gr_euler_vol_t kernels[3];
@@ -32,16 +45,34 @@ typedef struct {
 typedef struct {
   gr_euler_surf_t kernels[3];
 } gkyl_dg_gr_euler_surf_kern_list;
+typedef struct {
+  gr_euler_flux_surf_t kernels[3];
+} gkyl_dg_gr_euler_flux_surf_kern_list;
+typedef struct {
+  gr_ultra_rel_euler_flux_surf_t kernels[3];
+} gkyl_dg_gr_ultra_rel_euler_flux_surf_kern_list;
 
 struct dg_gr_euler {
   struct gkyl_dg_eqn eqn; // Base object.
   gr_euler_vol_t vol; // Volume kernel.
   gr_euler_surf_t surf[3]; // Surface kernels.
+  // Interface flux kernels (those of the system are set), with the Riemann solver and the equation
+  // of state (the gas with a rest-mass density) or the adiabatic index (the ultra-relativistic
+  // gas).
+  gr_euler_flux_surf_t flux_surf[3];
+  gr_ultra_rel_euler_flux_surf_t ultra_rel_flux_surf[3];
+  gkyl_gr_euler_inp par;
+  gkyl_gr_ultra_rel_euler_inp ultra_rel_par;
+  // Frames of the nodes of the lower faces of each cell (face of the records), with the stride of
+  // the records and the records per direction in an element.
+  const struct gkyl_array *face_frame;
+  int face_stride;
+  int num_face_rec;
   struct gkyl_range conf_range; // Configuration-space range.
   const struct gkyl_array *node_geom; // Geometry of the interior nodes.
   // Node primitive variables [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2].
   const struct gkyl_array *prim;
-  // Numerical fluxes on the lower faces of each cell (gkyl_dg_fluid_conf_flux_surf): for each
+  // Numerical fluxes on the lower faces of each cell (gkyl_dg_conf_flux_surf): for each
   // direction, the surface expansion of the flux of each equation.
   const struct gkyl_array *conf_flux_surf;
   int num_surf; // Modes of the surface expansion of a flux component.
@@ -69,6 +100,20 @@ GKYL_CU_D static const gkyl_dg_gr_euler_surf_kern_list dg_gr_euler_surf_kernels[
    {NULL, NULL, sr_ultra_rel_euler_surfz_3x_ser_p1}}
 };
 
+// Interface flux kernels by direction, then by cdim.
+GKYL_CU_D static const gkyl_dg_gr_euler_flux_surf_kern_list dg_gr_euler_flux_surf_kernels[3] = {
+  {gr_euler_flux_surfx_1x_ser_p1, gr_euler_flux_surfx_2x_ser_p1, gr_euler_flux_surfx_3x_ser_p1},
+  {NULL, gr_euler_flux_surfy_2x_ser_p1, gr_euler_flux_surfy_3x_ser_p1},
+  {NULL, NULL, gr_euler_flux_surfz_3x_ser_p1}
+};
+GKYL_CU_D static const gkyl_dg_gr_ultra_rel_euler_flux_surf_kern_list
+  dg_gr_ultra_rel_euler_flux_surf_kernels[3] = {
+    {gr_ultra_rel_euler_flux_surfx_1x_ser_p1, gr_ultra_rel_euler_flux_surfx_2x_ser_p1,
+     gr_ultra_rel_euler_flux_surfx_3x_ser_p1},
+    {NULL, gr_ultra_rel_euler_flux_surfy_2x_ser_p1, gr_ultra_rel_euler_flux_surfy_3x_ser_p1},
+    {NULL, NULL, gr_ultra_rel_euler_flux_surfz_3x_ser_p1}
+};
+
 /**
  * Free the equation object.
  *
@@ -87,7 +132,7 @@ void dg_gr_euler_setup(struct dg_gr_euler *gr_euler, const struct gkyl_dg_gr_eul
 
 // Volume term. The kernel takes the position-map Jacobian of the cell (its physical size in
 // direction d is J_d dx_d), and the geometry and the primitive variables at its interior nodes.
-// The CFL rate is that of the faces (gkyl_dg_fluid_conf_flux_surf).
+// The CFL rate is that of the faces (gkyl_dg_conf_flux_surf).
 GKYL_CU_DH static double
 dg_gr_euler_vol(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
@@ -124,4 +169,45 @@ dg_gr_euler_surf(
   const double *flux_l = (const double *)gkyl_array_cfetch(gr_euler->conf_flux_surf, cidxC);
   const double *flux_r = (const double *)gkyl_array_cfetch(gr_euler->conf_flux_surf, cidxR);
   return gr_euler->surf[dir](xcC, dxC, jacob_pos, &flux_l[flux_off], &flux_r[flux_off], qRhsOut);
+}
+
+// Frames of the surface nodes of the face of the cell at the linear index loc_r and its lower
+// neighbor in direction dir: the frames of a cell are those of its lower faces.
+GKYL_CU_D static inline const struct gkyl_gr_face_frame *
+dg_gr_euler_face_frames(const struct dg_gr_euler *gr_euler, int dir, long loc_r)
+{
+  return gkyl_dg_metric_records_face_frames(
+    gr_euler->face_frame, gr_euler->face_stride, gr_euler->num_face_rec, dir, loc_r
+  );
+}
+
+// Riemann flux of an interface in the frames of its surface nodes (the gas with a rest-mass
+// density).
+GKYL_CU_D static double
+dg_gr_euler_face_flux(
+  const struct gkyl_dg_eqn *eqn, int dir, const double *dx, const int *idx_r, long loc_l,
+  long loc_r, const double *q_l, const double *q_r, double *GKYL_RESTRICT flux
+)
+{
+  const struct dg_gr_euler *gr_euler = container_of(eqn, struct dg_gr_euler, eqn);
+  return gr_euler->flux_surf[dir](
+    &gr_euler->par, dx, (const double *)gkyl_array_cfetch(gr_euler->jacob_pos, loc_l),
+    (const double *)gkyl_array_cfetch(gr_euler->jacob_pos, loc_r),
+    dg_gr_euler_face_frames(gr_euler, dir, loc_r), q_l, q_r, flux
+  );
+}
+
+// Riemann flux of an interface in the frames of its surface nodes (the ultra-relativistic gas).
+GKYL_CU_D static double
+dg_gr_ultra_rel_euler_face_flux(
+  const struct gkyl_dg_eqn *eqn, int dir, const double *dx, const int *idx_r, long loc_l,
+  long loc_r, const double *q_l, const double *q_r, double *GKYL_RESTRICT flux
+)
+{
+  const struct dg_gr_euler *gr_euler = container_of(eqn, struct dg_gr_euler, eqn);
+  return gr_euler->ultra_rel_flux_surf[dir](
+    &gr_euler->ultra_rel_par, dx, (const double *)gkyl_array_cfetch(gr_euler->jacob_pos, loc_l),
+    (const double *)gkyl_array_cfetch(gr_euler->jacob_pos, loc_r),
+    dg_gr_euler_face_frames(gr_euler, dir, loc_r), q_l, q_r, flux
+  );
 }

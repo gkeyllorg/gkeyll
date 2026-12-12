@@ -12,8 +12,7 @@
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_calc_sr_ultra_rel_fluid_vars.h>
-#include <gkyl_dg_fluid_conf_flux_surf.h>
-#include <gkyl_dg_fluid_conf_flux_surf_priv.h>
+#include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_sr_ultra_rel_euler.h>
 #include <gkyl_dg_sr_ultra_rel_euler_priv.h>
 #include <gkyl_dg_updater_fluid.h>
@@ -69,13 +68,13 @@ ur_eqn_test_new(int cdim, const int *cells, enum gkyl_wv_sr_ultra_rel_euler_rp r
     .rp_type = rp_type,
   });
   et.prim = gkyl_array_new(GKYL_DOUBLE, 5 * et.basis.num_basis, et.local_ext.volume);
-  et.conf_flux_surf = gkyl_array_new(
-    GKYL_DOUBLE, gkyl_dg_fluid_conf_flux_surf_num_comp(&et.basis, 4), et.local_ext.volume
-  );
+  et.conf_flux_surf =
+    gkyl_array_new(GKYL_DOUBLE, gkyl_dg_conf_flux_surf_num_comp(&et.basis, 4), et.local_ext.volume);
   et.eqn = gkyl_dg_sr_ultra_rel_euler_inew(&(struct gkyl_dg_sr_ultra_rel_euler_inp){
     .cbasis = &et.basis,
     .conf_range = &et.local_ext,
     .wv_eqn = et.wv,
+    .geom = et.geom,
     .pos_map = et.pos_map,
     .prim = et.prim,
     .conf_flux_surf = et.conf_flux_surf,
@@ -223,16 +222,12 @@ test_surf(int cdim, enum gkyl_wv_sr_ultra_rel_euler_rp rp_type)
       // upper neighbor as the face-flux updater does, then the surface term that reads them.
       const struct gkyl_wave_cell_geom *g_lo = gkyl_wave_geom_get(et.geom, idxc);
       const struct gkyl_wave_cell_geom *g_up = gkyl_wave_geom_get(et.geom, idxr);
-      const gkyl_dg_fluid_flux_surf_sr_ultra_rel_euler_kern_list *flux_kernels[3] = {
-        sr_ultra_rel_euler_flux_surf_x_kernels, sr_ultra_rel_euler_flux_surf_y_kernels,
-        sr_ultra_rel_euler_flux_surf_z_kernels
-      };
       double *flux_lo = gkyl_array_fetch(et.conf_flux_surf, gkyl_range_idx(&et.local_ext, idxc));
       double *flux_up = gkyl_array_fetch(et.conf_flux_surf, gkyl_range_idx(&et.local_ext, idxr));
-      double rate_lo = flux_kernels[dir][cdim - 1].kernels[1](
+      double rate_lo = dg_sr_ultra_rel_euler_flux_surf_kernels[dir].kernels[cdim - 1](
         &par, et.grid.dx, jac_l, jac_c, g_lo, fl, fc, &flux_lo[dir * 4 * nsurf]
       );
-      double rate_up = flux_kernels[dir][cdim - 1].kernels[1](
+      double rate_up = dg_sr_ultra_rel_euler_flux_surf_kernels[dir].kernels[cdim - 1](
         &par, et.grid.dx, jac_c, jac_r, g_up, fc, fr, &flux_up[dir * 4 * nsurf]
       );
       et.eqn->surf_term(

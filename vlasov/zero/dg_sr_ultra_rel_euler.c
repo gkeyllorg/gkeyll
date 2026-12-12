@@ -16,6 +16,7 @@ gkyl_dg_sr_ultra_rel_euler_free(const struct gkyl_ref_count *ref)
   gkyl_array_release(sr_ultra_rel_euler->prim);
   gkyl_array_release(sr_ultra_rel_euler->conf_flux_surf);
   gkyl_vlasov_position_map_release(sr_ultra_rel_euler->pos_map);
+  gkyl_wave_geom_release(sr_ultra_rel_euler->geom);
   if (gkyl_dg_eqn_is_cu_dev(base)) {
     // free inner on_dev object
     gkyl_cu_free(container_of(base->on_dev, struct dg_sr_ultra_rel_euler, eqn));
@@ -34,7 +35,7 @@ dg_sr_ultra_rel_euler_setup(
     inp->cbasis->b_type == GKYL_BASIS_MODAL_SERENDIPITY ||
     inp->cbasis->b_type == GKYL_BASIS_MODAL_TENSOR
   );
-  assert(inp->pos_map && inp->prim && inp->conf_flux_surf);
+  assert(inp->pos_map && inp->prim && inp->conf_flux_surf && inp->geom);
   int cdim = inp->cbasis->ndim;
 
   sr_ultra_rel_euler->eqn.num_equations = inp->wv_eqn->num_equations;
@@ -46,6 +47,15 @@ dg_sr_ultra_rel_euler_setup(
   // Borrowed; kept alive by the acquired pos_map.
   sr_ultra_rel_euler->jacob_pos = inp->pos_map->jacob_pos;
   sr_ultra_rel_euler->eqn.boundary_surf_term = 0;
+  // The interface fluxes: the Riemann solver of the wave equation object in the wave geometry of
+  // the faces.
+  sr_ultra_rel_euler->eqn.num_face_flux =
+    sr_ultra_rel_euler->eqn.num_equations * sr_ultra_rel_euler->num_surf;
+  sr_ultra_rel_euler->par = (gkyl_sr_ultra_rel_euler_inp){
+    .rp_type = gkyl_wv_sr_ultra_rel_euler_rp_type(inp->wv_eqn),
+    .gas_gamma = gkyl_wv_sr_ultra_rel_euler_gas_gamma(inp->wv_eqn),
+  };
+  sr_ultra_rel_euler->geom = gkyl_wave_geom_acquire(inp->geom);
   sr_ultra_rel_euler->eqn.ref_count = gkyl_ref_count_init(gkyl_dg_sr_ultra_rel_euler_free);
 }
 
@@ -68,6 +78,7 @@ gkyl_dg_sr_ultra_rel_euler_inew(const struct gkyl_dg_sr_ultra_rel_euler_inp *inp
     sr_ultra_rel_euler->surf[d] = dg_sr_ultra_rel_euler_surf_kernels[d].kernels[cdim - 1];
     assert(sr_ultra_rel_euler->surf[d]);
   }
+  dg_sr_ultra_rel_euler_set_face_flux(sr_ultra_rel_euler, cdim);
 
   sr_ultra_rel_euler->eqn.vol_term = dg_sr_ultra_rel_euler_vol;
   sr_ultra_rel_euler->eqn.surf_term = dg_sr_ultra_rel_euler_surf;

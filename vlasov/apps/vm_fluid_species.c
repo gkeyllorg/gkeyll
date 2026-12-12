@@ -2161,7 +2161,7 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   // Numerical fluxes on the faces: the solver of every fluid equation computes the flux of each
   // face once per stage and its surface terms read them.
   f->conf_flux_surf = mkarr(
-    app->use_gpu, gkyl_dg_fluid_conf_flux_surf_num_comp(&app->basis, f->num_equations),
+    app->use_gpu, gkyl_dg_conf_flux_surf_num_comp(&app->basis, f->num_equations),
     app->local_ext.volume
   );
   gkyl_array_clear(f->conf_flux_surf, 0.0);

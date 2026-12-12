@@ -6,8 +6,8 @@
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_dg_euler.h>
+#include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_euler_priv.h>
-#include <gkyl_dg_fluid_conf_flux_surf.h>
 #include <gkyl_vlasov_position_map.h>
 #include <gkyl_wv_euler.h>
 #include <gkyl_wv_iso_euler.h>
@@ -45,12 +45,13 @@ mk_eqn(
   et.u = gkyl_array_new(GKYL_DOUBLE, 3 * cbasis->num_basis, crange->volume);
   et.p = gkyl_array_new(GKYL_DOUBLE, cbasis->num_basis, crange->volume);
   et.conf_flux_surf = gkyl_array_new(
-    GKYL_DOUBLE, gkyl_dg_fluid_conf_flux_surf_num_comp(cbasis, wv->num_equations), crange->volume
+    GKYL_DOUBLE, gkyl_dg_conf_flux_surf_num_comp(cbasis, wv->num_equations), crange->volume
   );
   et.eqn = gkyl_dg_euler_inew(&(struct gkyl_dg_euler_inp){
     .cbasis = cbasis,
     .conf_range = crange,
     .wv_eqn = wv,
+    .geom = geom,
     .pos_map = et.pos_map,
     .u = et.u,
     .p = et.p,

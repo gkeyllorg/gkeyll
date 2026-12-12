@@ -18,8 +18,8 @@
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_euler.h>
+#include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_euler_priv.h>
-#include <gkyl_dg_fluid_conf_flux_surf.h>
 #include <gkyl_euler_frame.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
@@ -66,7 +66,7 @@ struct wall_test {
   struct gkyl_array *u, *p;
   struct gkyl_array *conf_flux_surf; // numerical fluxes on the lower faces of each cell
   struct gkyl_array *rate_surf, *cflrate; // CFL rates of the lower faces and of the cells
-  struct gkyl_dg_fluid_conf_flux_surf *flux_slvr;
+  struct gkyl_dg_conf_flux_surf *flux_slvr;
   struct gkyl_dg_eqn *eqn;
 };
 
@@ -92,31 +92,24 @@ wall_test_new(int cdim, const int *cells, evalf_t pmap[GKYL_MAX_CDIM])
     gkyl_vlasov_position_map_new(&wt.grid, &wt.local, &wt.local_ext, &wt.basis, inp_pmap, false);
   wt.u = gkyl_array_new(GKYL_DOUBLE, 3 * wt.basis.num_basis, wt.local_ext.volume);
   wt.p = gkyl_array_new(GKYL_DOUBLE, wt.basis.num_basis, wt.local_ext.volume);
-  wt.conf_flux_surf = gkyl_array_new(
-    GKYL_DOUBLE, gkyl_dg_fluid_conf_flux_surf_num_comp(&wt.basis, 5), wt.local_ext.volume
-  );
+  wt.conf_flux_surf =
+    gkyl_array_new(GKYL_DOUBLE, gkyl_dg_conf_flux_surf_num_comp(&wt.basis, 5), wt.local_ext.volume);
   wt.rate_surf = gkyl_array_new(GKYL_DOUBLE, cdim, wt.local_ext.volume);
   wt.cflrate = gkyl_array_new(GKYL_DOUBLE, 1, wt.local_ext.volume);
-  struct gkyl_dg_fluid_conf_flux_surf_inp flux_inp = {
-    .conf_grid = &wt.grid,
-    .conf_basis = &wt.basis,
-    .wv_eqn = wt.wv_eqn,
-    .geom = wt.geom,
-    .jacob_pos = wt.pos_map->jacob_pos,
-    .use_gpu = false,
-  };
-  flux_inp.bc[0] = flux_inp.bc[cdim] = GKYL_DG_FLUID_FLUX_BC_ABSORB;
-  wt.flux_slvr = gkyl_dg_fluid_conf_flux_surf_inew(&flux_inp);
-  wt.eqn = gkyl_dg_euler_inew(&(struct gkyl_dg_euler_inp){
+  struct gkyl_dg_euler_inp eqn_inp = {
     .cbasis = &wt.basis,
     .conf_range = &wt.local,
     .wv_eqn = wt.wv_eqn,
+    .geom = wt.geom,
     .pos_map = wt.pos_map,
     .u = wt.u,
     .p = wt.p,
     .conf_flux_surf = wt.conf_flux_surf,
     .use_gpu = false,
-  });
+  };
+  eqn_inp.bc[0] = eqn_inp.bc[cdim] = GKYL_DG_FLUID_FLUX_BC_ABSORB;
+  wt.eqn = gkyl_dg_euler_inew(&eqn_inp);
+  wt.flux_slvr = gkyl_dg_conf_flux_surf_new(&wt.grid, wt.eqn, false);
   return wt;
 }
 
@@ -124,7 +117,7 @@ static void
 wall_test_release(struct wall_test *wt)
 {
   gkyl_dg_eqn_release(wt->eqn);
-  gkyl_dg_fluid_conf_flux_surf_release(wt->flux_slvr);
+  gkyl_dg_conf_flux_surf_release(wt->flux_slvr);
   gkyl_array_release(wt->conf_flux_surf);
   gkyl_array_release(wt->rate_surf);
   gkyl_array_release(wt->cflrate);
@@ -178,7 +171,7 @@ test_wall_surf_1x()
 
   // the flux of every face once: the wall flux on the two wall faces, F(q) on the others
   gkyl_array_clear(wt.cflrate, 0.0);
-  gkyl_dg_fluid_conf_flux_surf_advance(
+  gkyl_dg_conf_flux_surf_advance(
     wt.flux_slvr, &wt.local, fluid, wt.rate_surf, wt.cflrate, wt.conf_flux_surf
   );
   double rate_ref = 3.0 * (fabs(q[1] / q[0]) + sqrt(gamma * 0.9 / q[0])) / dx;
@@ -244,7 +237,7 @@ test_wall_integral_2x()
   fill_cells(fluid, &wt.local_ext, 5 * nb, coeffs);
   struct gkyl_range_iter iter;
   // the fluxes of the faces of this state, with the wall flux on the walls in x
-  gkyl_dg_fluid_conf_flux_surf_advance(
+  gkyl_dg_conf_flux_surf_advance(
     wt.flux_slvr, &wt.local, fluid, wt.rate_surf, wt.cflrate, wt.conf_flux_surf
   );
 

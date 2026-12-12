@@ -25,6 +25,7 @@ __global__ void static dg_euler_set_cu_dev_ptrs(struct dg_euler *euler, int cdim
     euler->surf[d] = is_iso ? dg_iso_euler_surf_kernels[d][cdim - 1] :
                               dg_euler_surf_kernels[d][cdim - 1];
   }
+  dg_euler_set_face_flux(euler);
 }
 
 struct gkyl_dg_eqn *
@@ -59,6 +60,12 @@ gkyl_dg_euler_cu_dev_inew(const struct gkyl_dg_euler_inp *inp)
 
   euler->conf_range = *inp->conf_range;
 
+  // The parameters of the face fluxes and the wave geometry (acquired; its device pointer in the
+  // device struct).
+  dg_euler_face_flux_setup(euler, inp);
+  const struct gkyl_wave_geom *geom_ho = euler->geom;
+  euler->geom = geom_ho->on_dev;
+
   euler->eqn.flags = 0;
   GKYL_SET_CU_ALLOC(euler->eqn.flags);
   euler->eqn.ref_count = gkyl_ref_count_init(gkyl_dg_euler_free);
@@ -77,6 +84,7 @@ gkyl_dg_euler_cu_dev_inew(const struct gkyl_dg_euler_inp *inp)
   euler->conf_flux_surf = conf_flux_surf_ho;
   euler->pos_map = gkyl_vlasov_position_map_acquire(inp->pos_map);
   euler->jacob_pos = inp->pos_map->jacob_pos;
+  euler->geom = geom_ho;
 
   return &euler->eqn;
 }

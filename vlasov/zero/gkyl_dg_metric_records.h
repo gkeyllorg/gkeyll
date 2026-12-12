@@ -124,6 +124,50 @@ struct gkyl_dg_metric_records *gkyl_dg_metric_records_new(
 );
 
 /**
+ * Frames of the surface nodes of the lower face of a cell in a direction: node i of the face has
+ * element stride*i of the returned block.
+ *
+ * @param face Frames of the lower faces (face of the records; a device array on the GPU).
+ * @param stride Stride of the records (stride of the records).
+ * @param num_face_rec Records per direction in an element of face (num_face_rec of the records).
+ * @param dir Direction of the face.
+ * @param loc Linear index of the cell in the range of the records.
+ * @return Frames of the nodes of the face.
+ */
+GKYL_CU_DH static inline const struct gkyl_gr_face_frame *
+gkyl_dg_metric_records_face_frames(
+  const struct gkyl_array *face, int stride, int num_face_rec, int dir, long loc
+)
+{
+  const struct gkyl_gr_face_frame *frame =
+    (const struct gkyl_gr_face_frame *)gkyl_array_cfetch(face, stride * loc);
+  return &frame[dir * num_face_rec];
+}
+
+/**
+ * Terms of the map at the surface nodes of the lower face of a cell in a direction: node i of the
+ * face has element map_stride*i of the returned block.
+ *
+ * @param face_map Terms of the map at the nodes of the lower faces (face_map of the records; a
+ *   device array on the GPU).
+ * @param map_stride Stride of the terms of the map (map_stride of the records).
+ * @param num_face_map_rec Records per direction in an element of face_map (num_face_map_rec of
+ *   the records).
+ * @param dir Direction of the face.
+ * @param loc Linear index of the cell in the range of the records.
+ * @return Terms of the map at the nodes of the face.
+ */
+GKYL_CU_DH static inline const struct gkyl_dg_map_face *
+gkyl_dg_metric_records_face_map(
+  const struct gkyl_array *face_map, int map_stride, int num_face_map_rec, int dir, long loc
+)
+{
+  const struct gkyl_dg_map_face *map =
+    (const struct gkyl_dg_map_face *)gkyl_array_cfetch(face_map, map_stride * loc);
+  return &map[dir * num_face_map_rec];
+}
+
+/**
  * Acquire a pointer to the records.
  *
  * @param rec Records.

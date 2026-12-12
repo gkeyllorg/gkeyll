@@ -20,6 +20,8 @@ struct gkyl_dg_sr_euler_inp {
   const struct gkyl_range
     *conf_range; // Configuration-space range for indexing prim and the position-map Jacobian.
   const struct gkyl_wv_eqn *wv_eqn; // SR Euler wave equation object.
+  // Wave geometry of the faces, on the range of the arrays (required).
+  const struct gkyl_wave_geom *geom;
   // Configuration-space position map (required). On a non-identity map the state is the physical
   // one and each cell has its physical size J_d dx_d (constant J_d per cell), so the update is the
   // rate of the physical state.
@@ -28,8 +30,8 @@ struct gkyl_dg_sr_euler_inp {
   // of gkyl_dg_conf_nodal and in blocks [v_x, v_y, v_z, p, cs^2], as computed by
   // gkyl_dg_calc_sr_fluid_vars_advance (required).
   const struct gkyl_array *prim;
-  // Numerical fluxes on the lower faces of each cell, filled by gkyl_dg_fluid_conf_flux_surf
-  // before the surface terms are evaluated (required).
+  // Numerical fluxes on the lower faces of each cell, filled by gkyl_dg_conf_flux_surf before the
+  // surface terms are evaluated (required).
   const struct gkyl_array *conf_flux_surf;
   bool use_gpu; // bool to determine if on GPU.
 };
@@ -38,9 +40,11 @@ struct gkyl_dg_sr_euler_inp {
  * Create a new special relativistic Euler equation object, [D, S_x, S_y, S_z, tau]
  * (gkyl_wv_sr_euler.h), at polynomial order 1. The volume term is the Gauss-Legendre quadrature of
  * the flux at the interior nodes, with the primitive variables recovered there; the surface term
- * reads the numerical fluxes stored on the faces (gkyl_dg_fluid_conf_flux_surf: the Riemann solver
- * of the wave equation object at each surface node). There is no boundary surface term (absorbing
- * walls are not supported).
+ * reads the numerical fluxes stored on the faces, which gkyl_dg_conf_flux_surf fills with the
+ * face-flux term of the object: the Riemann solver of the wave equation object at each surface
+ * node, with the CFL rate (2p+1) s max(1/J_l, 1/J_r)/dx of the face (J the position-map Jacobian
+ * of its two cells, s the largest speed of the solver over the nodes). There is no boundary
+ * surface term (absorbing walls are not supported).
  *
  * @param inp Input parameters defined in gkyl_dg_sr_euler_inp struct.
  * @return Pointer to SR Euler equation object.

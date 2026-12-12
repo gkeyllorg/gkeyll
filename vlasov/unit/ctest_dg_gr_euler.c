@@ -27,8 +27,7 @@
 #include <gkyl_dg_calc_sr_fluid_vars_priv.h>
 #include <gkyl_dg_calc_sr_ultra_rel_fluid_vars.h>
 #include <gkyl_dg_calc_sr_ultra_rel_fluid_vars_priv.h>
-#include <gkyl_dg_fluid_conf_flux_surf.h>
-#include <gkyl_dg_fluid_conf_flux_surf_priv.h>
+#include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_gr_euler.h>
 #include <gkyl_dg_gr_euler_priv.h>
 #include <gkyl_dg_metric_records.h>
@@ -152,7 +151,7 @@ gr_eqn_test_new(int cdim, bool is_ultra_rel, int rp, bool is_curved)
 
   int nb = et.basis.num_basis;
   long vol = et.local_ext.volume;
-  int num_flux = gkyl_dg_fluid_conf_flux_surf_num_comp(&et.basis, et.num_eq);
+  int num_flux = gkyl_dg_conf_flux_surf_num_comp(&et.basis, et.num_eq);
   et.prim = gkyl_array_new(GKYL_DOUBLE, 6 * nb, vol);
   et.prim_flat = gkyl_array_new(GKYL_DOUBLE, 5 * nb, vol);
   et.conf_flux_surf = gkyl_array_new(GKYL_DOUBLE, num_flux, vol);
@@ -176,6 +175,7 @@ gr_eqn_test_new(int cdim, bool is_ultra_rel, int rp, bool is_curved)
       .cbasis = &et.basis,
       .conf_range = &et.local_ext,
       .wv_eqn = et.wv_flat,
+      .geom = et.geom,
       .pos_map = et.pos_map,
       .prim = et.prim_flat,
       .conf_flux_surf = et.conf_flux_surf_flat,
@@ -191,6 +191,7 @@ gr_eqn_test_new(int cdim, bool is_ultra_rel, int rp, bool is_curved)
       .cbasis = &et.basis,
       .conf_range = &et.local_ext,
       .wv_eqn = et.wv_flat,
+      .geom = et.geom,
       .pos_map = et.pos_map,
       .prim = et.prim_flat,
       .conf_flux_surf = et.conf_flux_surf_flat,
@@ -375,22 +376,9 @@ test_flat_flux(int cdim, bool is_ultra_rel)
     uint64_t st = 11;
     random_fill(&et, 0.05, &st, fluid);
 
-    struct gkyl_dg_fluid_conf_flux_surf *flux_gr =
-      gkyl_dg_fluid_conf_flux_surf_inew(&(struct gkyl_dg_fluid_conf_flux_surf_inp){
-        .conf_grid = &et.grid,
-        .conf_basis = &et.basis,
-        .wv_eqn = et.wv,
-        .jacob_pos = et.pos_map->jacob_pos,
-        .records = et.records,
-      });
-    struct gkyl_dg_fluid_conf_flux_surf *flux_flat =
-      gkyl_dg_fluid_conf_flux_surf_inew(&(struct gkyl_dg_fluid_conf_flux_surf_inp){
-        .conf_grid = &et.grid,
-        .conf_basis = &et.basis,
-        .wv_eqn = et.wv_flat,
-        .geom = et.geom,
-        .jacob_pos = et.pos_map->jacob_pos,
-      });
+    struct gkyl_dg_conf_flux_surf *flux_gr = gkyl_dg_conf_flux_surf_new(&et.grid, et.eqn, false);
+    struct gkyl_dg_conf_flux_surf *flux_flat =
+      gkyl_dg_conf_flux_surf_new(&et.grid, et.eqn_flat, false);
     struct gkyl_array *rate_surf = gkyl_array_new(GKYL_DOUBLE, cdim, et.local_ext.volume);
     struct gkyl_array *cflrate = gkyl_array_new(GKYL_DOUBLE, 1, et.local_ext.volume);
     struct gkyl_array *cflrate_flat = gkyl_array_new(GKYL_DOUBLE, 1, et.local_ext.volume);
@@ -398,10 +386,8 @@ test_flat_flux(int cdim, bool is_ultra_rel)
     gkyl_array_clear(et.conf_flux_surf_flat, 0.0);
     gkyl_array_clear(cflrate, 0.0);
     gkyl_array_clear(cflrate_flat, 0.0);
-    gkyl_dg_fluid_conf_flux_surf_advance(
-      flux_gr, &et.local, fluid, rate_surf, cflrate, et.conf_flux_surf
-    );
-    gkyl_dg_fluid_conf_flux_surf_advance(
+    gkyl_dg_conf_flux_surf_advance(flux_gr, &et.local, fluid, rate_surf, cflrate, et.conf_flux_surf);
+    gkyl_dg_conf_flux_surf_advance(
       flux_flat, &et.local, fluid, rate_surf, cflrate_flat, et.conf_flux_surf_flat
     );
     double worst = array_diff(&et.local_ext, et.conf_flux_surf, et.conf_flux_surf_flat);
@@ -420,8 +406,8 @@ test_flat_flux(int cdim, bool is_ultra_rel)
     TEST_CHECK(worst_rate < 1.0e-14);
     TEST_MSG("CFL rate, solver %d: %g", rp, worst_rate);
 
-    gkyl_dg_fluid_conf_flux_surf_release(flux_gr);
-    gkyl_dg_fluid_conf_flux_surf_release(flux_flat);
+    gkyl_dg_conf_flux_surf_release(flux_gr);
+    gkyl_dg_conf_flux_surf_release(flux_flat);
     gkyl_array_release(rate_surf);
     gkyl_array_release(cflrate);
     gkyl_array_release(cflrate_flat);
@@ -552,14 +538,6 @@ test_curved_flux(int cdim, bool is_ultra_rel)
     struct gr_eqn_test et = gr_eqn_test_new(cdim, is_ultra_rel, rp, true);
     int nb = et.basis.num_basis, ne = et.num_eq, nsurf = 1 << (cdim - 1);
     struct dg_gr_euler *gr_euler = container_of(et.eqn, struct dg_gr_euler, eqn);
-    struct gkyl_dg_fluid_conf_flux_surf *flux_gr =
-      gkyl_dg_fluid_conf_flux_surf_inew(&(struct gkyl_dg_fluid_conf_flux_surf_inp){
-        .conf_grid = &et.grid,
-        .conf_basis = &et.basis,
-        .wv_eqn = et.wv,
-        .jacob_pos = et.pos_map->jacob_pos,
-        .records = et.records,
-      });
     uint64_t st = 17;
     double worst_same = 0.0, worst_cons = 0.0;
     for (int trial = 0; trial < 20; ++trial) {
@@ -576,7 +554,7 @@ test_curved_flux(int cdim, bool is_ultra_rel)
         for (int m = 0; m < ne; ++m) {
           fu[m * nb] = q[m] * sqrt((double)nb);
         }
-        flux_gr->face_flux(flux_gr, dir, idxc, locl, locc, fu, fu, flux);
+        et.eqn->face_flux_term(et.eqn, dir, et.grid.dx, idxc, locl, locc, fu, fu, flux);
         for (int n = 0; n < nsurf; ++n) {
           // Surface node n of the lower face of the cell (the last direction fastest) and the
           // surface expansion of the flux there.
@@ -615,7 +593,7 @@ test_curved_flux(int cdim, bool is_ultra_rel)
         random_cell(&et, idxc, 0.05, &st, fc);
         gkyl_rect_grid_cell_center(&et.grid, idxl, xl);
         gkyl_rect_grid_cell_center(&et.grid, idxc, xcc);
-        flux_gr->face_flux(flux_gr, dir, idxc, locl, locc, fl, fc, flux);
+        et.eqn->face_flux_term(et.eqn, dir, et.grid.dx, idxc, locl, locc, fl, fc, flux);
         gr_euler->surf[dir](xl, et.grid.dx, jacob_pos, zero, flux, out_l);
         gr_euler->surf[dir](xcc, et.grid.dx, jacob_pos, flux, zero, out_c);
         for (int m = 0; m < ne; ++m) {
@@ -629,7 +607,6 @@ test_curved_flux(int cdim, bool is_ultra_rel)
     TEST_CHECK(worst_cons < 1.0e-14);
     TEST_MSG("increments of the two cells, solver %d: %g", rp, worst_cons);
 
-    gkyl_dg_fluid_conf_flux_surf_release(flux_gr);
     gr_eqn_test_release(&et);
   }
 }
@@ -689,11 +666,11 @@ test_horizon_flux(bool is_ultra_rel)
         fr[2 * m] = qr[m] * sqrt(2.0);
       }
       if (is_ultra_rel) {
-        gr_ultra_rel_euler_flux_surf_x_kernels[0].kernels[1](
+        dg_gr_ultra_rel_euler_flux_surf_kernels[0].kernels[0](
           &par_ultra_rel, dx, jacob_pos, jacob_pos, &frame, fl, fr, flux
         );
       } else {
-        gr_euler_flux_surf_x_kernels[0].kernels[1](
+        dg_gr_euler_flux_surf_kernels[0].kernels[0](
           &par_euler, dx, jacob_pos, jacob_pos, &frame, fl, fr, flux
         );
       }

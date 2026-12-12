@@ -8,7 +8,10 @@
 #include <gkyl_ref_count.h>
 #include <gkyl_util.h>
 #include <gkyl_vlasov_position_map.h>
+#include <gkyl_wave_geom.h>
 #include <gkyl_wv_eqn.h>
+#include <gkyl_wv_euler.h>
+#include <gkyl_wv_iso_euler.h>
 
 // private header for use in euler DG equation object creation
 // functions
@@ -24,16 +27,49 @@ typedef double (*euler_surf_t)(
   const double *flux_r, double *GKYL_RESTRICT out
 );
 
+// Kernels of the flux of one face; each returns the CFL rate of its face.
+// Riemann solvers of gkyl_euler_frame.h (Euler).
+typedef double (*euler_flux_surf_t)(
+  const gkyl_euler_inp *par, const double *dx, const double *jacob_pos_l, const double *jacob_pos_r,
+  const struct gkyl_wave_cell_geom *geom, const double *fluid_l, const double *fluid_r,
+  double *GKYL_RESTRICT flux
+);
+// Riemann solvers of gkyl_iso_euler_frame.h (isothermal Euler).
+typedef double (*iso_euler_flux_surf_t)(
+  const gkyl_iso_euler_inp *par, const double *dx, const double *jacob_pos_l,
+  const double *jacob_pos_r, const struct gkyl_wave_cell_geom *geom, const double *fluid_l,
+  const double *fluid_r, double *GKYL_RESTRICT flux
+);
+// Absorbing wall (Euler, with param the adiabatic index; isothermal Euler, with param the thermal
+// speed).
+typedef double (*euler_wall_flux_t)(
+  double param, const double *dx, const double *jacob_pos, const struct gkyl_wave_cell_geom *geom,
+  const int edge, const double *fluid_skin, double *GKYL_RESTRICT flux_wall
+);
+
 struct dg_euler {
   struct gkyl_dg_eqn eqn; // Base object
   euler_vol_t vol; // pointer to the volume kernel
   euler_surf_t surf[3]; // pointers to surface kernels
+  // Interface flux kernels by direction (those of the system are set) and wall flux kernels.
+  euler_flux_surf_t flux_surf[3];
+  iso_euler_flux_surf_t iso_flux_surf[3];
+  euler_wall_flux_t wall_flux[3];
+  // Riemann solver and adiabatic index (Euler) or thermal speed (isothermal Euler), and the
+  // parameter of the wall flux (the adiabatic index or the thermal speed).
+  gkyl_euler_inp euler_par;
+  gkyl_iso_euler_inp iso_euler_par;
+  double wall_param;
+  enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM]; // Flux boundary condition of each edge.
+  // Wave geometry of the faces (acquired; host pointer on the host struct, device pointer on the
+  // device copy).
+  const struct gkyl_wave_geom *geom;
   enum gkyl_eqn_type eqn_type; // Equation type
   int cdim; // configuration-space dimensions
   struct gkyl_range conf_range; // configuration space range
   const struct gkyl_array *u; // flow velocity [ux, uy, uz]
   const struct gkyl_array *p; // pressure
-  // Numerical fluxes on the lower faces of each cell (gkyl_dg_fluid_conf_flux_surf): for each
+  // Numerical fluxes on the lower faces of each cell (gkyl_dg_conf_flux_surf): for each
   // direction, the surface expansion of the flux of each equation.
   const struct gkyl_array *conf_flux_surf;
   // Position map (acquired; host pointer, 0 on the device copy) and its Jacobian per direction at
@@ -56,6 +92,18 @@ GKYL_CU_D static const euler_surf_t dg_euler_surf_kernels[3][3] = {
   {NULL, NULL, euler_surfz_3x_ser_p1}
 };
 
+// Interface and wall flux kernels by direction, then by cdim.
+GKYL_CU_D static const euler_flux_surf_t dg_euler_flux_surf_kernels[3][3] = {
+  {euler_flux_surfx_1x_ser_p1, euler_flux_surfx_2x_ser_p1, euler_flux_surfx_3x_ser_p1},
+  {NULL, euler_flux_surfy_2x_ser_p1, euler_flux_surfy_3x_ser_p1},
+  {NULL, NULL, euler_flux_surfz_3x_ser_p1}
+};
+GKYL_CU_D static const euler_wall_flux_t dg_euler_wall_flux_kernels[3][3] = {
+  {euler_wall_fluxx_1x_ser_p1, euler_wall_fluxx_2x_ser_p1, euler_wall_fluxx_3x_ser_p1},
+  {NULL, euler_wall_fluxy_2x_ser_p1, euler_wall_fluxy_3x_ser_p1},
+  {NULL, NULL, euler_wall_fluxz_3x_ser_p1}
+};
+
 GKYL_CU_D static const euler_vol_t dg_iso_euler_vol_kernels[3] = {
   iso_euler_vol_1x_ser_p1, iso_euler_vol_2x_ser_p1, iso_euler_vol_3x_ser_p1
 };
@@ -65,6 +113,17 @@ GKYL_CU_D static const euler_surf_t dg_iso_euler_surf_kernels[3][3] = {
   {NULL, NULL, iso_euler_surfz_3x_ser_p1}
 };
 
+GKYL_CU_D static const iso_euler_flux_surf_t dg_iso_euler_flux_surf_kernels[3][3] = {
+  {iso_euler_flux_surfx_1x_ser_p1, iso_euler_flux_surfx_2x_ser_p1, iso_euler_flux_surfx_3x_ser_p1},
+  {NULL, iso_euler_flux_surfy_2x_ser_p1, iso_euler_flux_surfy_3x_ser_p1},
+  {NULL, NULL, iso_euler_flux_surfz_3x_ser_p1}
+};
+GKYL_CU_D static const euler_wall_flux_t dg_iso_euler_wall_flux_kernels[3][3] = {
+  {iso_euler_wall_fluxx_1x_ser_p1, iso_euler_wall_fluxx_2x_ser_p1, iso_euler_wall_fluxx_3x_ser_p1},
+  {NULL, iso_euler_wall_fluxy_2x_ser_p1, iso_euler_wall_fluxy_3x_ser_p1},
+  {NULL, NULL, iso_euler_wall_fluxz_3x_ser_p1}
+};
+
 /**
  * Free euler equation object
  *
@@ -72,8 +131,18 @@ GKYL_CU_D static const euler_surf_t dg_iso_euler_surf_kernels[3][3] = {
  */
 void gkyl_dg_euler_free(const struct gkyl_ref_count *ref);
 
+/**
+ * Set the members of the face fluxes that do not depend on where the object lives: the Riemann
+ * solver and the parameters of the wave equation object, the flux boundary conditions, the number
+ * of components of the flux of a face and the wave geometry, which is acquired (its host handle).
+ *
+ * @param euler Equation object (host struct).
+ * @param inp Input parameters.
+ */
+void dg_euler_face_flux_setup(struct dg_euler *euler, const struct gkyl_dg_euler_inp *inp);
+
 // Volume term. The kernels take the position-map Jacobian of the cell: its physical size in
-// direction d is J_d dx_d. The CFL rate is that of the faces (gkyl_dg_fluid_conf_flux_surf).
+// direction d is J_d dx_d. The CFL rate is that of the faces (gkyl_dg_conf_flux_surf).
 GKYL_CU_DH static double
 vol(
   const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
@@ -112,6 +181,88 @@ surf(
   const double *flux_l = (const double *)gkyl_array_cfetch(euler->conf_flux_surf, cidxC);
   const double *flux_r = (const double *)gkyl_array_cfetch(euler->conf_flux_surf, cidxR);
   return euler->surf[dir](xcC, dxC, jacob_pos, &flux_l[flux_off], &flux_r[flux_off], qRhsOut);
+}
+
+// Position-map Jacobian of the cell at the linear index loc.
+GKYL_CU_D static inline const double *
+dg_euler_jacob(const struct dg_euler *euler, long loc)
+{
+  return (const double *)gkyl_array_cfetch(euler->jacob_pos, loc);
+}
+
+// Riemann flux of an interface (Euler): the wave geometry of a cell is that of its lower faces.
+GKYL_CU_D static double
+dg_euler_face_flux(
+  const struct gkyl_dg_eqn *eqn, int dir, const double *dx, const int *idx_r, long loc_l,
+  long loc_r, const double *q_l, const double *q_r, double *GKYL_RESTRICT flux
+)
+{
+  const struct dg_euler *euler = container_of(eqn, struct dg_euler, eqn);
+  return euler->flux_surf[dir](
+    &euler->euler_par, dx, dg_euler_jacob(euler, loc_l), dg_euler_jacob(euler, loc_r),
+    gkyl_wave_geom_get(euler->geom, idx_r), q_l, q_r, flux
+  );
+}
+
+// Riemann flux of an interface (isothermal Euler): the wave geometry of a cell is that of its
+// lower faces.
+GKYL_CU_D static double
+dg_iso_euler_face_flux(
+  const struct gkyl_dg_eqn *eqn, int dir, const double *dx, const int *idx_r, long loc_l,
+  long loc_r, const double *q_l, const double *q_r, double *GKYL_RESTRICT flux
+)
+{
+  const struct dg_euler *euler = container_of(eqn, struct dg_euler, eqn);
+  return euler->iso_flux_surf[dir](
+    &euler->iso_euler_par, dx, dg_euler_jacob(euler, loc_l), dg_euler_jacob(euler, loc_r),
+    gkyl_wave_geom_get(euler->geom, idx_r), q_l, q_r, flux
+  );
+}
+
+// Absorbing-wall flux of a face (Euler, isothermal Euler): a function of the boundary cell alone.
+GKYL_CU_D static double
+dg_euler_absorb_face_flux(
+  const struct gkyl_dg_eqn *eqn, int dir, int edge, const double *dx, const int *idx_face,
+  long loc_skin, long loc_ghost, const double *q_skin, double *GKYL_RESTRICT flux
+)
+{
+  const struct dg_euler *euler = container_of(eqn, struct dg_euler, eqn);
+  return euler->wall_flux[dir](
+    euler->wall_param, dx, dg_euler_jacob(euler, loc_skin),
+    gkyl_wave_geom_get(euler->geom, idx_face), edge, q_skin, flux
+  );
+}
+
+// Set the face-flux terms and their kernels by the system and the flux boundary conditions; host
+// function called by the host constructor, device function called on the device copy.
+GKYL_CU_D static void
+dg_euler_set_face_flux(struct dg_euler *euler)
+{
+  int cdim = euler->cdim;
+  bool is_iso = euler->eqn_type == GKYL_EQN_ISO_EULER;
+  for (int d = 0; d < 3; ++d) {
+    euler->flux_surf[d] = 0;
+    euler->iso_flux_surf[d] = 0;
+    euler->wall_flux[d] = 0;
+  }
+  for (int d = 0; d < cdim; ++d) {
+    if (is_iso) {
+      euler->iso_flux_surf[d] = dg_iso_euler_flux_surf_kernels[d][cdim - 1];
+      euler->wall_flux[d] = dg_iso_euler_wall_flux_kernels[d][cdim - 1];
+    } else {
+      euler->flux_surf[d] = dg_euler_flux_surf_kernels[d][cdim - 1];
+      euler->wall_flux[d] = dg_euler_wall_flux_kernels[d][cdim - 1];
+    }
+  }
+  euler->eqn.face_flux_term = is_iso ? dg_iso_euler_face_flux : dg_euler_face_flux;
+  for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+    euler->eqn.boundary_face_flux_term[e] = 0;
+  }
+  for (int e = 0; e < 2 * cdim; ++e) {
+    if (euler->bc[e] == GKYL_DG_FLUID_FLUX_BC_ABSORB) {
+      euler->eqn.boundary_face_flux_term[e] = dg_euler_absorb_face_flux;
+    }
+  }
 }
 
 // The stored flux of the wall face of one boundary cell integrated over that face (physical
