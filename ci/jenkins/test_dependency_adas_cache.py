@@ -150,6 +150,15 @@ if __name__ == '__main__':
         copied.write_text('corrupt')
         rejected = subprocess.run(common[:2] + ['use'] + common[2:], capture_output=True, text=True)
         self.assertEqual(rejected.returncode, 3, rejected.stderr)
+        shutil.rmtree(entry)
+        entry.symlink_to(self.root / 'missing-dependency-cache-entry')
+        configured = subprocess.run(['bash', 'machines/configure.sh'], cwd=self.source, env=env,
+                                    capture_output=True, text=True)
+        self.assertEqual(configured.returncode, 0, configured.stderr)
+        rebuilt = subprocess.run(common[:2] + ['publish'] + common[2:] +
+                                 ['--prefix', str(local_prefix)], capture_output=True, text=True)
+        self.assertEqual(rebuilt.returncode, 0, rebuilt.stderr)
+        self.assertTrue((entry / 'manifest.json').is_file())
 
     def adas(self, offline=False, refresh=False):
         env = dict(os.environ)
@@ -175,6 +184,15 @@ if __name__ == '__main__':
         self.assertNotEqual(failed.returncode, 0)
         self.assertIn('OpenADAS unavailable', failed.stderr)
         self.assertIn('status=unavailable', (self.root / 'report.txt').read_text())
+
+    def test_dangling_adas_cache_entry_is_replaced(self):
+        entry = self.root / 'cache' / adas_cache.digest(self.source)
+        entry.parent.mkdir()
+        entry.symlink_to(self.root / 'missing-adas-cache-entry')
+        result = self.adas()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((entry / 'manifest.json').is_file())
+        self.assertFalse(entry.is_symlink())
 
     def test_outage_is_named_in_github_check_and_report(self):
         old = Path.cwd()

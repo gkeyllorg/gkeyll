@@ -107,7 +107,9 @@ def main():
         if args.command == 'publish' and not valid(entry, key):
             if not args.prefix:
                 p.error('publish requires --prefix')
-            if entry.exists():
+            if entry.is_symlink() or entry.is_file():
+                entry.unlink()
+            elif entry.exists():
                 shutil.rmtree(entry)
             entry.mkdir()
             (entry / 'gkylsoft').mkdir()

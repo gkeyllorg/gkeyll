@@ -116,7 +116,9 @@ def main():
                     checksums = {name: hashlib.sha256((stage / name).read_bytes()).hexdigest()
                                  for name in names}
                     (stage / 'manifest.json').write_text(json.dumps({'version': 1, 'key': key, 'files': checksums}))
-                    if entry.exists():
+                    if entry.is_symlink() or entry.is_file():
+                        entry.unlink()
+                    elif entry.exists():
                         shutil.rmtree(entry)
                     shutil.copytree(stage, entry)
         target = args.prefix / 'gkeyll/share/adas'
