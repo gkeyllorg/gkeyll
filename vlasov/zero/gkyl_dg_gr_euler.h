@@ -3,6 +3,7 @@
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_eqn.h>
+#include <gkyl_dg_metric_records.h>
 #include <gkyl_range.h>
 #include <gkyl_vlasov_position_map.h>
 #include <gkyl_wv_eqn.h>
@@ -11,8 +12,9 @@
 // updater (aux_inp of gkyl_dg_updater_fluid_inp).
 struct gkyl_dg_gr_euler_auxfields {
   const struct gkyl_array *prim; // Node primitive variables (see gkyl_dg_gr_euler_inp).
-  const struct gkyl_array *node_geom; // Geometry of the interior nodes.
-  const struct gkyl_array *face_frame; // Frames of the nodes of the lower faces.
+  // Records of the geometry (see gkyl_dg_gr_euler_inp): the geometry of the interior nodes and
+  // the frames of the nodes of the lower faces.
+  const struct gkyl_dg_metric_records *records;
 };
 
 // Input packaged as a struct
@@ -26,9 +28,10 @@ struct gkyl_dg_gr_euler_inp {
   // Configuration-space position map (required). Each cell has its physical size J_d dx_d
   // (constant J_d per cell), and the geometry is that of the physical positions of its nodes.
   const struct gkyl_vlasov_position_map *pos_map;
-  // Metric, its gradient and an orthonormal frame at the 2^cdim interior Gauss-Legendre nodes of
-  // each cell (gkyl_dg_gr_fluid_geom; required).
-  const struct gkyl_array *node_geom;
+  // Records of the geometry from the metric of the spacetime (gkyl_dg_metric_records with
+  // metric_func on the grid without a map; required): the metric, its gradient and an orthonormal
+  // frame at the 2^cdim interior Gauss-Legendre nodes of each cell (node_geom).
+  const struct gkyl_dg_metric_records *records;
   // Primitive variables at the same nodes, in the node order of gkyl_dg_conf_nodal and in blocks
   // [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2], as computed by gkyl_dg_calc_gr_fluid_vars_advance
   // (required).

@@ -1393,6 +1393,9 @@ struct vm_fluid_species {
       // [rho, v^x, v^y, v^z, p] or [e, v^x, v^y, v^z] written with each frame.
       struct gkyl_array *gr_prim;
       struct gkyl_array *gr_prim_out;
+      // Records of the geometry from the metric of the spacetime, with the frames of the cell
+      // centers for the slope limiter (limit_fluid).
+      struct gkyl_dg_metric_records *gr_records;
       // Recovery, positivity limiter and integrated quantities.
       struct gkyl_dg_calc_gr_fluid_vars *calc_gr_fluid_vars;
     };

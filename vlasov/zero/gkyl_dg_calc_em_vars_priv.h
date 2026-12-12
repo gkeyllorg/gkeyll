@@ -30,6 +30,7 @@ struct gkyl_dg_calc_em_vars {
 
   double c; // Speed of light.
   const struct gkyl_array *center_frame; // Frames of the cell centers (acquired).
+  int center_stride; // Stride of center_frame: 0 when all cells share its first element.
   double
     limiter_fac; // Factor for relationship between cell slopes and cell average differences (by default: 1/sqrt(3))
 
@@ -86,7 +87,7 @@ em_vars_limiter_cell(
   double em_dir[DG_CALC_EM_VARS_LIMITER_MAX_NCOMP];
   long loc = gkyl_range_idx(range, idx);
   const struct gkyl_gr_face_frame *frame =
-    (const struct gkyl_gr_face_frame *)gkyl_array_cfetch(up->center_frame, loc);
+    (const struct gkyl_gr_face_frame *)gkyl_array_cfetch(up->center_frame, up->center_stride * loc);
   double *em_c = (double *)gkyl_array_fetch(em, loc);
   for (int k = 0; k < ncomp; ++k) {
     em_unlim[k] = em_c[k];

@@ -11,7 +11,8 @@ gkyl_dg_calc_gr_fluid_vars_inew(const struct gkyl_dg_calc_gr_fluid_vars_inp *inp
 {
   assert(inp->wv_eqn->type == GKYL_EQN_GR_EULER || inp->wv_eqn->type == GKYL_EQN_GR_ULTRA_REL_EULER);
   assert(inp->cbasis->poly_order == 1);
-  assert(inp->node_geom && inp->face_frame);
+  // The records of the metric of a spacetime: a record per node of every cell.
+  assert(inp->records->node_geom);
   // The updater has no device implementation.
   assert(!inp->use_gpu);
   struct gkyl_dg_calc_gr_fluid_vars *up = gkyl_malloc(sizeof(*up));
@@ -29,23 +30,14 @@ gkyl_dg_calc_gr_fluid_vars_inew(const struct gkyl_dg_calc_gr_fluid_vars_inp *inp
   }
   up->energy_comp = is_ultra_rel ? 0 : 4;
   up->rest_fac = is_ultra_rel ? 0.0 : 1.0;
-  up->node_geom = gkyl_array_acquire(inp->node_geom);
-  up->face_frame = gkyl_array_acquire(inp->face_frame);
-  up->center_frame = inp->center_frame ? gkyl_array_acquire(inp->center_frame) : NULL;
-  up->sqrt_det = 0;
-  up->q = 0;
-  if (inp->center_frame) {
-    long size = inp->node_geom->size;
-    up->sqrt_det = gkyl_array_new(GKYL_DOUBLE, up->num_nodes, size);
-    up->q = gkyl_array_new(GKYL_DOUBLE, up->num_equations * up->num_nodes, size);
-    for (long i = 0; i < size; ++i) {
-      const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(inp->node_geom, i);
-      double *sqrt_det = gkyl_array_fetch(up->sqrt_det, i), inv[3][3];
-      for (int n = 0; n < up->num_nodes; ++n) {
-        sqrt_det[n] = sqrt(gkyl_gr_metric_point_inv(&geom[n].metric, inv));
-      }
-    }
-  }
+  const struct gkyl_dg_metric_records *rec = inp->records;
+  up->node_geom = gkyl_array_acquire(rec->node_geom);
+  up->vol = gkyl_array_acquire(rec->vol);
+  up->face_frame = gkyl_array_acquire(rec->face);
+  up->center_frame = rec->center ? gkyl_array_acquire(rec->center) : NULL;
+  up->q = rec->center ?
+            gkyl_array_new(GKYL_DOUBLE, up->num_equations * up->num_nodes, rec->vol->size) :
+            0;
   up->limiter_fac = inp->limiter_fac == 0.0 ? 1.0 / sqrt(3.0) : inp->limiter_fac;
   up->to_nodal = gr_fluid_vars_to_nodal_kernels[cdim - 1];
   up->to_modal = gr_fluid_vars_to_modal_kernels[cdim - 1];
@@ -167,13 +159,13 @@ gkyl_dg_calc_gr_fluid_vars_limiter(
   gkyl_range_iter_init(&iter, &ext_range);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(conf_range, iter.idx);
-    const double *sqrt_det = gkyl_array_cfetch(up->sqrt_det, loc);
+    const struct gkyl_gr_node_metric *metric = gkyl_array_cfetch(up->vol, loc);
     const double *fluid_d = gkyl_array_cfetch(fluid, loc);
     double *q_d = gkyl_array_fetch(up->q, loc), nodal[DG_CALC_GR_FLUID_VARS_MAX_NODES];
     for (int m = 0; m < ne; ++m) {
       up->to_nodal(&fluid_d[m * nn], nodal);
       for (int n = 0; n < nn; ++n) {
-        nodal[n] = nodal[n] / sqrt_det[n];
+        nodal[n] = nodal[n] / metric[n].sqrt_det;
       }
       up->to_modal(nodal, &q_d[m * nn]);
     }
@@ -208,10 +200,10 @@ void
 gkyl_dg_calc_gr_fluid_vars_release(struct gkyl_dg_calc_gr_fluid_vars *up)
 {
   gkyl_array_release(up->node_geom);
+  gkyl_array_release(up->vol);
   gkyl_array_release(up->face_frame);
   if (up->center_frame) {
     gkyl_array_release(up->center_frame);
-    gkyl_array_release(up->sqrt_det);
     gkyl_array_release(up->q);
   }
   if (GKYL_IS_CU_ALLOC(up->flags)) {

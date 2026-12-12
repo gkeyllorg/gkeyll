@@ -75,8 +75,8 @@ gkyl_dg_fluid_conf_flux_surf_inew(const struct gkyl_dg_fluid_conf_flux_surf_inp 
     up->geom = gkyl_wave_geom_acquire(inp->geom);
   } else if (up->face_flux == fluid_face_flux_gr_euler ||
              up->face_flux == fluid_face_flux_gr_ultra_rel_euler) {
-    assert(inp->face_frame);
-    up->face_frame = gkyl_array_acquire(inp->face_frame);
+    assert(inp->records->stride == 1);
+    up->face_frame = gkyl_array_acquire(inp->records->face);
   } else if (up->face_flux == fluid_face_flux_advection) {
     assert(inp->u_i);
     up->u_i = gkyl_array_acquire(inp->u_i);

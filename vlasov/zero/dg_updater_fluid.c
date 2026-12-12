@@ -94,12 +94,12 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
       .conf_range = inp->conf_range,
       .wv_eqn = inp->wv_eqn,
       .pos_map = inp->pos_map,
-      .node_geom = gr_euler_in->node_geom,
+      .records = gr_euler_in->records,
       .prim = gr_euler_in->prim,
       .conf_flux_surf = up->conf_flux_surf,
       .use_gpu = up->use_gpu,
     });
-    flux_inp.face_frame = gr_euler_in->face_frame;
+    flux_inp.records = gr_euler_in->records;
   } else {
     up->eqn_fluid =
       gkyl_dg_canonical_pb_fluid_new(inp->cbasis, inp->conf_range, inp->wv_eqn, up->use_gpu);

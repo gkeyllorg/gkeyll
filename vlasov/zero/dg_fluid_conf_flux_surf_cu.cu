@@ -134,8 +134,8 @@ gkyl_dg_fluid_conf_flux_surf_cu_dev_inew(const struct gkyl_dg_fluid_conf_flux_su
     geom_ho = gkyl_wave_geom_acquire(inp->geom);
     up->geom = geom_ho->on_dev;
   } else if (is_gr) {
-    assert(inp->face_frame);
-    face_frame_ho = gkyl_array_acquire(inp->face_frame);
+    assert(inp->records->stride == 1);
+    face_frame_ho = gkyl_array_acquire(inp->records->face);
     up->face_frame = face_frame_ho->on_dev;
   } else if (is_advection) {
     assert(inp->u_i);

@@ -363,8 +363,10 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
               "or 2 in 3x.");
   }
   // Records of the geometry at the nodes: from the GR geometry, the geometry of the mapped grid, or
-  // the Minkowski spacetime in the Cartesian chart.
+  // the Minkowski spacetime in the Cartesian chart; with the frames of the cell centers for the
+  // limiter of the field (limit_em), from the metric of the GR geometry at the centers.
   bool is_gr = f->field_id == GKYL_FIELD_GR_D_B;
+  f->limit_em = f->info.limit_em == 0 ? false : true;
   f->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
     .grid = &app->grid,
     .conf_basis = &app->basis,
@@ -375,6 +377,11 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     .h_ij_inv = is_gr ? app->vm_geom->h_ij_inv_init : 0,
     .det_h = is_gr ? app->vm_geom->det_h_init : 0,
     .dg_geom = f->dg_geom,
+    .metric_func = is_gr ? app->vm_geom->metric_func : 0,
+    .metric_ctx = is_gr ? app->vm_geom->metric_ctx : 0,
+    .c2p_func = vm_pos_c2p,
+    .c2p_func_ctx = app->pos_map,
+    .with_center = f->limit_em,
     .use_gpu = app->use_gpu,
   });
 
@@ -514,7 +521,6 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
   // Check if limiter_fac is specified for adjusting how much diffusion is applied through slope limiter
   // If not specified, set to 0.0 and updater sets default behavior (1/sqrt(3); see gkyl_dg_calc_em_vars.h)
   double limiter_fac = f->info.limiter_fac == 0 ? 0.0 : f->info.limiter_fac;
-  f->limit_em = f->info.limit_em == 0 ? false : true;
   if (f->limit_em && f->has_bvar) {
     // The slope limiter does not keep the discrete divergence of B that the Maxwell solver
     // preserves, and b = B/|B| of a PKPM species follows the limited field.
@@ -528,30 +534,6 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     );
   }
 
-  // Create updaters for limiting EM fields, in the orthonormal frames of the cell centers: those
-  // of the spatial metric of a GR field, the triples of the faces otherwise.
-  struct gkyl_array *center_frame = 0;
-  if (f->limit_em) {
-    struct gkyl_array *center_frame_ho = 0;
-    if (is_gr) {
-      center_frame_ho = gkyl_array_acquire(app->vm_geom->gr_field_center_frame);
-    } else {
-      center_frame_ho = gkyl_array_new(
-        GKYL_USER, app->cdim * sizeof(struct gkyl_gr_face_frame), app->local_ext.volume
-      );
-      gkyl_dg_calc_em_vars_flat_center_frame(
-        app->geom_ho, &app->local_ext, app->cdim, center_frame_ho
-      );
-    }
-    if (app->use_gpu) {
-      center_frame =
-        gkyl_array_cu_dev_new(GKYL_USER, center_frame_ho->esznc, center_frame_ho->size);
-      gkyl_array_copy(center_frame, center_frame_ho);
-    } else {
-      center_frame = gkyl_array_acquire(center_frame_ho);
-    }
-    gkyl_array_release(center_frame_ho);
-  }
   // Volume element of the evolved field at the nodes, divided out by the limiter: |sqrt(det(h_ij))|
   // of a GR field, times the position-map Jacobian.
   struct gkyl_array *vol_nodal = 0;
@@ -587,12 +569,11 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
       .cbasis = &app->basis,
       .mem_range = &app->local_ext,
       .c = c,
-      .center_frame = center_frame,
+      .records = f->records,
       .vol_nodal = vol_nodal,
       .limiter_fac = limiter_fac,
       .use_gpu = app->use_gpu,
     });
-    gkyl_array_release(center_frame);
   }
   if (vol_nodal) {
     gkyl_array_release(vol_nodal);

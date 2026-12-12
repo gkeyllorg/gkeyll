@@ -10,9 +10,9 @@
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
-#include <gkyl_wave_geom.h>
 #include <gkyl_util.h>
 #include <stdint.h>
+#include <string.h>
 
 // allocate array (filled with zeros)
 static struct gkyl_array *
@@ -22,16 +22,19 @@ mkarr(long nc, long size)
   return a;
 }
 
-// Frames of the cell centers in flat space over the range (gkyl_dg_calc_em_vars_flat_center_frame).
-static struct gkyl_array *
-flat_center_frame_new(const struct gkyl_rect_grid *grid, struct gkyl_range *range)
+// Records of the Minkowski spacetime in the Cartesian chart over the range, with the frames of the
+// cell centers (the triples of the faces).
+static struct gkyl_dg_metric_records *
+flat_records_new(
+  const struct gkyl_rect_grid *grid, const struct gkyl_basis *basis, const struct gkyl_range *range
+)
 {
-  struct gkyl_wave_geom *geom = gkyl_wave_geom_new(grid, range, NULL, NULL, false);
-  struct gkyl_array *frames =
-    gkyl_array_new(GKYL_USER, grid->ndim * sizeof(struct gkyl_gr_face_frame), range->volume);
-  gkyl_dg_calc_em_vars_flat_center_frame(geom, range, grid->ndim, frames);
-  gkyl_wave_geom_release(geom);
-  return frames;
+  return gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+    .grid = grid,
+    .conf_basis = basis,
+    .range = range,
+    .with_center = true,
+  });
 }
 
 // Slope limiter of the field (c = 1). A slope along the sweep direction of the field component
@@ -55,13 +58,13 @@ test_dg_em_vars_limiter(int cdim, bool is_magnetic)
   struct gkyl_range local, local_ext;
   gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
 
-  struct gkyl_array *frames = flat_center_frame_new(&grid, &local_ext);
+  struct gkyl_dg_metric_records *frames = flat_records_new(&grid, &basis, &local_ext);
   struct gkyl_dg_calc_em_vars *calc_em_vars =
     gkyl_dg_calc_em_vars_inew(&(struct gkyl_dg_calc_em_vars_inp){
       .cbasis = &basis,
       .mem_range = &local_ext,
       .c = 1.0,
-      .center_frame = frames,
+      .records = frames,
     });
 
   double uniform[8] = {0.3, 0.2, 0.1, 0.5, 0.4, 0.6, 0.05, 0.07};
@@ -133,7 +136,7 @@ test_dg_em_vars_limiter(int cdim, bool is_magnetic)
   }
 
   gkyl_dg_calc_em_vars_release(calc_em_vars);
-  gkyl_array_release(frames);
+  gkyl_dg_metric_records_release(frames);
 }
 
 void
@@ -224,13 +227,13 @@ test_dg_em_vars_limiter_diagonal(int cdim)
   mirror_xy_perm(&basis, perm);
   struct gkyl_range local, local_ext;
   gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
-  struct gkyl_array *frames = flat_center_frame_new(&grid, &local_ext);
+  struct gkyl_dg_metric_records *frames = flat_records_new(&grid, &basis, &local_ext);
   struct gkyl_dg_calc_em_vars *calc_em_vars =
     gkyl_dg_calc_em_vars_inew(&(struct gkyl_dg_calc_em_vars_inp){
       .cbasis = &basis,
       .mem_range = &local_ext,
       .c = 1.0,
-      .center_frame = frames,
+      .records = frames,
     });
 
   struct gkyl_array *em = mkarr(8 * nb, local_ext.volume);
@@ -283,7 +286,7 @@ test_dg_em_vars_limiter_diagonal(int cdim)
   gkyl_array_release(image);
   gkyl_array_release(image_out);
   gkyl_dg_calc_em_vars_release(calc_em_vars);
-  gkyl_array_release(frames);
+  gkyl_dg_metric_records_release(frames);
 }
 
 void
@@ -296,6 +299,20 @@ void
 test_dg_em_vars_limiter_diagonal_3x()
 {
   test_dg_em_vars_limiter_diagonal(3);
+}
+
+// Constant spatial metric diag(a^2, b^2, e^2), lapse 1 and no shift, in the values of struct
+// gkyl_gr_metric_point (ctx: the scales a, b, e).
+static void
+diagonal_metric(double t, const double *xn, double *fout, void *ctx)
+{
+  const double *scale = ctx;
+  struct gkyl_gr_metric_point mp = {0};
+  mp.lapse = 1.0;
+  for (int i = 0; i < 3; ++i) {
+    mp.metric[i][i] = scale[i] * scale[i];
+  }
+  memcpy(fout, &mp, sizeof(mp));
 }
 
 // Limiter in the frames of the constant spatial metric diag(a^2, b^2, e^2) (lapse 1, no shift):
@@ -316,40 +333,30 @@ test_dg_em_vars_limiter_gr_diagonal(int cdim)
   struct gkyl_range local, local_ext;
   gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
 
-  const double scale[3] = {1.7, 0.6, 1.3};
-  struct gkyl_gr_metric_point mp = {0};
-  mp.lapse = 1.0;
-  for (int i = 0; i < 3; ++i) {
-    mp.metric[i][i] = scale[i] * scale[i];
-  }
-  struct gkyl_wave_geom *geom = gkyl_wave_geom_new(&grid, &local_ext, NULL, NULL, false);
-  struct gkyl_array *flat = flat_center_frame_new(&grid, &local_ext);
-  struct gkyl_array *curved =
-    gkyl_array_new(GKYL_USER, cdim * sizeof(struct gkyl_gr_face_frame), local_ext.volume);
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, &local_ext);
-  while (gkyl_range_iter_next(&iter)) {
-    const struct gkyl_wave_cell_geom *wg = gkyl_wave_geom_get(geom, iter.idx);
-    struct gkyl_gr_face_frame *frame =
-      gkyl_array_fetch(curved, gkyl_range_idx(&local_ext, iter.idx));
-    for (int d = 0; d < cdim; ++d) {
-      gkyl_gr_metric_point_face_frame(&mp, wg->norm[d], wg->tau1[d], wg->tau2[d], &frame[d]);
-    }
-  }
-  gkyl_wave_geom_release(geom);
+  double scale[3] = {1.7, 0.6, 1.3};
+  struct gkyl_dg_metric_records *flat = flat_records_new(&grid, &basis, &local_ext);
+  struct gkyl_dg_metric_records *curved =
+    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+      .grid = &grid,
+      .conf_basis = &basis,
+      .range = &local_ext,
+      .metric_func = diagonal_metric,
+      .metric_ctx = scale,
+      .with_center = true,
+    });
   struct gkyl_dg_calc_em_vars *calc_flat =
     gkyl_dg_calc_em_vars_inew(&(struct gkyl_dg_calc_em_vars_inp){
       .cbasis = &basis,
       .mem_range = &local_ext,
       .c = 1.0,
-      .center_frame = flat,
+      .records = flat,
     });
   struct gkyl_dg_calc_em_vars *calc_curved =
     gkyl_dg_calc_em_vars_inew(&(struct gkyl_dg_calc_em_vars_inp){
       .cbasis = &basis,
       .mem_range = &local_ext,
       .c = 1.0,
-      .center_frame = curved,
+      .records = curved,
     });
 
   struct gkyl_array *em = mkarr(8 * nb, local_ext.volume);
@@ -380,6 +387,7 @@ test_dg_em_vars_limiter_gr_diagonal(int cdim)
   gkyl_dg_calc_em_vars_limiter(calc_flat, &local, em_flat);
 
   double max_diff = 0.0, max_change = 0.0, max_flat_diff = 0.0, max_val = 0.0;
+  struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &local);
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&local, iter.idx);
@@ -414,8 +422,8 @@ test_dg_em_vars_limiter_gr_diagonal(int cdim)
   gkyl_array_release(em_flat);
   gkyl_dg_calc_em_vars_release(calc_flat);
   gkyl_dg_calc_em_vars_release(calc_curved);
-  gkyl_array_release(flat);
-  gkyl_array_release(curved);
+  gkyl_dg_metric_records_release(flat);
+  gkyl_dg_metric_records_release(curved);
 }
 
 void
@@ -495,14 +503,14 @@ test_dg_em_vars_limiter_vol(int cdim)
   struct gkyl_range local, local_ext;
   gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
 
-  struct gkyl_array *frames = flat_center_frame_new(&grid, &local_ext);
+  struct gkyl_dg_metric_records *frames = flat_records_new(&grid, &basis, &local_ext);
   struct gkyl_array *vol = mkarr(nb, local_ext.volume);
   struct gkyl_dg_calc_em_vars *calc_vol =
     gkyl_dg_calc_em_vars_inew(&(struct gkyl_dg_calc_em_vars_inp){
       .cbasis = &basis,
       .mem_range = &local_ext,
       .c = 1.0,
-      .center_frame = frames,
+      .records = frames,
       .vol_nodal = vol,
     });
   struct gkyl_dg_calc_em_vars *calc_flat =
@@ -510,7 +518,7 @@ test_dg_em_vars_limiter_vol(int cdim)
       .cbasis = &basis,
       .mem_range = &local_ext,
       .c = 1.0,
-      .center_frame = frames,
+      .records = frames,
     });
 
   struct gkyl_array *em = mkarr(8 * nb, local_ext.volume);
@@ -630,7 +638,7 @@ test_dg_em_vars_limiter_vol(int cdim)
   gkyl_dg_calc_em_vars_release(calc_vol);
   gkyl_dg_calc_em_vars_release(calc_flat);
   gkyl_array_release(vol);
-  gkyl_array_release(frames);
+  gkyl_dg_metric_records_release(frames);
 }
 
 void

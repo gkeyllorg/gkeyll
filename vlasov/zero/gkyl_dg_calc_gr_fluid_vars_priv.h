@@ -92,12 +92,14 @@ struct gkyl_dg_calc_gr_fluid_vars {
   // rest_fac times its component 0 (tau + D, or E).
   int energy_comp;
   double rest_fac;
-  const struct gkyl_array *node_geom; // Geometry of the interior nodes (acquired).
-  const struct gkyl_array *face_frame; // Frames of the nodes of the lower faces (acquired).
-  const struct gkyl_array *center_frame; // Frames of the cell centers (acquired, or NULL).
-  // sqrt(gamma) at the interior nodes, and the state divided by it (with center_frame).
-  struct gkyl_array *sqrt_det;
-  struct gkyl_array *q;
+  // Geometry of the records, a record per node of every cell (acquired): the geometry of the
+  // interior nodes, their metric, the frames of the nodes of the lower faces, and the frames of
+  // the cell centers (or NULL).
+  const struct gkyl_array *node_geom;
+  const struct gkyl_array *vol;
+  const struct gkyl_array *face_frame;
+  const struct gkyl_array *center_frame;
+  struct gkyl_array *q; // State divided by sqrt(gamma) at the interior nodes (with center_frame).
   double limiter_fac; // Factor of the neighbor differences in the characteristic limiter.
   gr_fluid_vars_nodal_t to_nodal; // Expansion to node values.
   gr_fluid_vars_nodal_t to_modal; // Node values to expansion.
@@ -330,8 +332,13 @@ gr_fluid_vars_limiter_q_cell(
   double q_unlim[DG_CALC_GR_FLUID_VARS_MAX_EQNS * DG_CALC_GR_FLUID_VARS_MAX_NODES];
   double dq[DG_CALC_GR_FLUID_VARS_MAX_NODES], dq_nodal[DG_CALC_GR_FLUID_VARS_MAX_NODES];
   double dfluid[DG_CALC_GR_FLUID_VARS_MAX_NODES], sqrt_det_modal[DG_CALC_GR_FLUID_VARS_MAX_NODES];
+  double sqrt_det[DG_CALC_GR_FLUID_VARS_MAX_NODES];
   long loc = gkyl_range_idx(range, idx);
-  const double *sqrt_det = (const double *)gkyl_array_cfetch(up->sqrt_det, loc);
+  const struct gkyl_gr_node_metric *metric =
+    (const struct gkyl_gr_node_metric *)gkyl_array_cfetch(up->vol, loc);
+  for (int n = 0; n < nn; ++n) {
+    sqrt_det[n] = metric[n].sqrt_det;
+  }
   const double *q_c = (const double *)gkyl_array_cfetch(up->q, loc);
   double *fluid_c = (double *)gkyl_array_fetch(fluid, loc);
   for (int k = 0; k < ne * nn; ++k) {

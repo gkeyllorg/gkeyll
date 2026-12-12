@@ -26,6 +26,8 @@
 #include <gkyl_dynvec.h>
 #include <gkyl_elem_type.h>
 #include <gkyl_eqn_type.h>
+#include <gkyl_evalf_def.h>
+#include <gkyl_gr_spacetime_eval.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
@@ -56,6 +58,13 @@ struct vlasov_output_meta {
   int num_cdim, num_vdim;
 };
 
+// Metric of the preset geometry of GR fields: its lapse, shift and spatial metric functions and
+// their context.
+struct vm_geom_preset_metric {
+  evalf_t lapse_func, shift_func, h_ij_func;
+  struct gkyl_dg_gr_maxwell_geom_ctx ctx;
+};
+
 // geometry data
 struct vm_geom {
   struct gkyl_vlasov_geom info; // data for vlasov geometry
@@ -79,19 +88,16 @@ struct vm_geom {
     *det_h; // Square root of the spatial determinant from Jc = sqrt(det(h_ij))
   struct gkyl_surf_and_vol_node_arrays *vierb_cov; // Covariant vierbein components
   struct gkyl_surf_and_vol_node_arrays *vierb_con; // Contravariant vierbein components
-  // Orthonormal frames of the cell centers of the GR field, one per direction (struct
-  // gkyl_gr_face_frame, host array), for the limiter of the field (limit_em), or NULL.
-  struct gkyl_array *gr_field_center_frame;
 
-  // Geometry of the GR Euler fluid species, from the spacetime (gkyl_dg_gr_fluid_geom): the
-  // metric, its gradient and an orthonormal frame at the interior Gauss-Legendre nodes of each
-  // cell, the frames of the surface Gauss-Legendre nodes of its lower faces, and the frames of
-  // its center, one per direction (NULL unless a GR fluid species uses the slope limiter).
-  bool has_gr_fluids; // Whether a fluid species solves the GR Euler equations.
-  bool has_gr_fluid_limiter; // Whether a GR Euler fluid species uses the slope limiter.
-  struct gkyl_array *gr_node_geom;
-  struct gkyl_array *gr_face_frame;
-  struct gkyl_array *gr_center_frame;
+  // Metric of the GR geometry at a physical position, in the values of struct
+  // gkyl_gr_metric_point, and its context (the metric_func of gkyl_dg_metric_records): that of
+  // the spacetime when there is one (geom.spacetime), otherwise for GR fields the lapse, shift
+  // and spatial metric of the preset geometry with no gradient (the records read it only at the
+  // cell centers, next to the node arrays above); 0 without either.
+  evalf_t metric_func;
+  void *metric_ctx;
+  struct gkyl_gr_spacetime_eval_ctx spacetime_ctx; // Context of the metric of the spacetime.
+  struct vm_geom_preset_metric preset_metric; // Context of the metric of the preset geometry.
 
   // Geometry copy for initialization (for GPU only)
   struct gkyl_surf_and_vol_node_arrays *lapse_init; // lapse scalar (ADM \alpha)

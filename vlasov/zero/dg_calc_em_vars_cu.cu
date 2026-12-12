@@ -104,15 +104,16 @@ gkyl_dg_calc_em_vars_cu_dev_inew(const struct gkyl_dg_calc_em_vars_inp *inp)
 
   int nc = cbasis->num_basis;
   int cdim = cbasis->ndim;
-  assert(cbasis->poly_order == 1 && inp->center_frame);
+  assert(cbasis->poly_order == 1 && inp->records->center);
   assert(8 * nc <= DG_CALC_EM_VARS_LIMITER_MAX_NCOMP);
   up->cdim = cdim;
   up->mem_range = *mem_range;
 
   up->c = inp->c;
   // The device copy of the updater holds the device arrays; the host updater holds the arrays.
-  struct gkyl_array *center_frame_ho = gkyl_array_acquire(inp->center_frame);
+  struct gkyl_array *center_frame_ho = gkyl_array_acquire(inp->records->center);
   up->center_frame = center_frame_ho->on_dev;
+  up->center_stride = inp->records->stride;
   struct gkyl_array *vol_nodal_ho = 0, *q_ho = 0;
   if (inp->vol_nodal) {
     assert(inp->vol_nodal->ncomp == 1 << cdim);

@@ -5,8 +5,8 @@
 #include <gkyl_dg_geom.h>
 #include <gkyl_dg_map.h>
 #include <gkyl_dg_gr_maxwell_surf_and_vol_nodes.h>
+#include <gkyl_evalf_def.h>
 #include <gkyl_gr_metric_point.h>
-#include <gkyl_gr_spacetime.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_ref_count.h>
@@ -22,7 +22,10 @@ typedef struct gkyl_dg_metric_records gkyl_dg_metric_records;
 // n = p + 2 on a grid mapped by mapc2p. In a uniform geometry all cells and nodes share the
 // records of the first element of the arrays: a reader takes element stride*loc of an array for
 // the cell loc, and record stride*n of a block for the node n. The terms of the map have a stride
-// of their own, map_stride, which is 0 on a grid without a map.
+// of their own, map_stride, which is 0 on a grid without a map. On a grid without a map the records
+// may also hold, at the volume nodes, the metric with its gradient and the frame of the coordinate
+// directions (struct gkyl_gr_node_geom), and at the center of each cell the frame of each direction
+// (struct gkyl_gr_face_frame), with the stride of face and vol.
 struct gkyl_dg_metric_records {
   int cdim; // Configuration-space dimensions.
   bool is_mapped; // Whether the grid is mapped by mapc2p (the records of a gkyl_dg_geom).
@@ -45,6 +48,13 @@ struct gkyl_dg_metric_records {
   // holds J e^a_i the identity, and reciprocals and areas of 1.
   struct gkyl_array *face_map;
   struct gkyl_array *vol_map;
+  // Metric, its gradient and the frame of the coordinate directions at the volume nodes of a cell:
+  // num_vol_rec struct gkyl_gr_node_geom (a device array on the GPU), with the metric function of
+  // the input on a grid without a map and without node arrays; 0 otherwise.
+  struct gkyl_array *node_geom;
+  // Frames of the center of a cell: cdim struct gkyl_gr_face_frame, direction by direction (a
+  // device array on the GPU), with with_center; 0 otherwise.
+  struct gkyl_array *center;
   struct gkyl_ref_count ref_count;
 };
 
@@ -55,8 +65,7 @@ struct gkyl_dg_metric_records_inp {
   const struct gkyl_range *range; // Range of the cells (that of the arrays the records serve).
   // Lapse, shift, spatial metric gamma_ij, inverse metric gamma^ij and sqrt(det gamma_ij) at the
   // surface and volume nodes of the cells of range (gkyl_dg_gr_maxwell_surf_and_vol_nodes; their
-  // host arrays are read). All 0: the Minkowski spacetime in the Cartesian chart, with uniform
-  // records.
+  // host arrays are read), on a grid without a map, or all 0.
   const struct gkyl_surf_and_vol_node_arrays *lapse;
   const struct gkyl_surf_and_vol_node_arrays *shift;
   const struct gkyl_surf_and_vol_node_arrays *h_ij;
@@ -66,9 +75,21 @@ struct gkyl_dg_metric_records_inp {
   // poly_order + 2, over a range that holds range), or 0 for the grid without a map. With a
   // geometry the node arrays above are 0.
   const struct gkyl_dg_geom *dg_geom;
-  // Spacetime whose metric is read at the positions of the nodes of the geometry (with dg_geom
-  // only), or 0 for the Minkowski spacetime in the Cartesian chart.
-  const struct gkyl_gr_spacetime *spacetime;
+  // Metric at a physical position: GKYL_GR_SPACETIME_EVAL_METRIC_POINT_NUM values, the members of
+  // a struct gkyl_gr_metric_point (gkyl_gr_spacetime_eval_metric_point for a spacetime), and its
+  // context. It is read at the positions of the nodes of the geometry on a mapped grid; at the
+  // nodes of the cells, at the physical positions c2p_func gives, on a grid without a map and
+  // without node arrays; and at the cell centers for with_center. 0 for the Minkowski spacetime in
+  // the Cartesian chart.
+  evalf_t metric_func;
+  void *metric_ctx;
+  // Map from the coordinates of the grid to physical coordinates on a grid without a map (0: the
+  // identity), and its context.
+  dg_gr_maxwell_nodes_c2p_t c2p_func;
+  void *c2p_func_ctx;
+  // Whether the records hold the frames of the cell centers (on a grid without a map; with the
+  // node arrays, metric_func is required).
+  bool with_center;
   bool use_gpu; // Whether the records are read on the GPU.
 };
 
@@ -77,9 +98,16 @@ struct gkyl_dg_metric_records_inp {
  * frame of a face node is that of gkyl_gr_metric_point_face_frame for the metric at the node and
  * the triple (normal, first and second tangents) of the face in the Cartesian wave geometry of the
  * grid (gkyl_wave_geom without a mapping), so that the faces have the frames that the
- * finite-volume solvers build for the same spacetime.
+ * finite-volume solvers build for the same spacetime. The metric of the nodes is that of the node
+ * arrays, or that of metric_func at the physical positions of the nodes; with metric_func the
+ * records also hold, at the volume nodes, the metric with the gradient of the slab with cdim
+ * coordinates (gkyl_gr_metric_point_slab) and the frame of gkyl_gr_metric_point_face_frame for the
+ * triple of the coordinate directions. The frame of the center of a cell in a direction is that of
+ * gkyl_gr_metric_point_face_frame for the metric of metric_func at the physical position of the
+ * center (the identity metric without metric_func) and the triple of the lower face of the cell in
+ * the direction.
  *
- * With a map (dg_geom), the metric is that of the spacetime at the position x of each node in the
+ * With a map (dg_geom), the metric is that of metric_func at the position x of each node in the
  * geometry, and the frame of a face node is that of gkyl_gr_metric_point_face_frame for this
  * metric and the triple of the face in the geometry, with lenr and shift times the area element
  * of the face, as gkyl_wave_geom builds the frames of a mapped grid in a spacetime. The terms of

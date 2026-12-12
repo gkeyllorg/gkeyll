@@ -32,12 +32,12 @@ dg_gr_euler_setup(struct dg_gr_euler *gr_euler, const struct gkyl_dg_gr_euler_in
     inp->cbasis->b_type == GKYL_BASIS_MODAL_SERENDIPITY ||
     inp->cbasis->b_type == GKYL_BASIS_MODAL_TENSOR
   );
-  assert(inp->pos_map && inp->node_geom && inp->prim && inp->conf_flux_surf);
+  assert(inp->pos_map && inp->records->node_geom && inp->prim && inp->conf_flux_surf);
   int cdim = inp->cbasis->ndim;
 
   gr_euler->eqn.num_equations = inp->wv_eqn->num_equations;
   gr_euler->conf_range = *inp->conf_range;
-  gr_euler->node_geom = gkyl_array_acquire(inp->node_geom);
+  gr_euler->node_geom = gkyl_array_acquire(inp->records->node_geom);
   gr_euler->prim = gkyl_array_acquire(inp->prim);
   gr_euler->conf_flux_surf = gkyl_array_acquire(inp->conf_flux_surf);
   gr_euler->num_surf = cdim == 1 ? 1 : inp->cbasis->num_basis / 2;

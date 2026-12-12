@@ -3,8 +3,7 @@
 #include <gkyl_array.h>
 #include <gkyl_range.h>
 #include <gkyl_basis.h>
-#include <gkyl_gr_metric_point.h>
-#include <gkyl_wave_geom.h>
+#include <gkyl_dg_metric_records.h>
 
 // Object type
 typedef struct gkyl_dg_calc_em_vars gkyl_dg_calc_em_vars;
@@ -15,11 +14,10 @@ struct gkyl_dg_calc_em_vars_inp {
   // Range of the field arrays: the limited cells and their neighbors.
   const struct gkyl_range *mem_range;
   double c; // Speed of light.
-  // Orthonormal frames of the cell centers, one per direction (cdim struct gkyl_gr_face_frame per
-  // cell of mem_range), in which the limiter decomposes the field: in flat space the triples of the
-  // faces (gkyl_dg_calc_em_vars_flat_center_frame), in a curved spacetime the frames of the spatial
-  // metric.
-  const struct gkyl_array *center_frame;
+  // Records of the geometry over mem_range with the frames of the cell centers (with_center), in
+  // which the limiter decomposes the field: in flat space the triples of the faces, in a curved
+  // spacetime the frames of the spatial metric.
+  const struct gkyl_dg_metric_records *records;
   // Volume element of the evolved field at the interior Gauss-Legendre nodes (2^cdim values per
   // cell of mem_range, positive, x slowest), or NULL. With it the limiter limits the field divided
   // by the volume element (see gkyl_dg_calc_em_vars_limiter).
@@ -54,22 +52,8 @@ struct gkyl_dg_calc_em_vars *gkyl_dg_calc_em_vars_cu_dev_inew(
 );
 
 /**
- * Orthonormal frames of the cell centers in flat space, for the limiter: in each cell of the
- * range, the triples of its faces (gkyl_wave_cell_geom), with lapse and lenr 1 and zero shift.
- *
- * @param geom Wave geometry over the range.
- * @param range Range of the cells.
- * @param cdim Number of directions.
- * @param center_frame On output, cdim frames (struct gkyl_gr_face_frame) per cell (host array).
- */
-void gkyl_dg_calc_em_vars_flat_center_frame(
-  const struct gkyl_wave_geom *geom, const struct gkyl_range *range, int cdim,
-  struct gkyl_array *center_frame
-);
-
-/**
  * Limit slopes for EM variables: the characteristic limiter of each direction, in the frame of the
- * cell center for the direction (center_frame).
+ * cell center for the direction (the records).
  *
  * With vol_nodal the limiter limits q = W/vol, the field W divided by the volume element at the
  * nodes, and adds to W the change vol (q_lim - q - beta) at the nodes, where the constant beta of

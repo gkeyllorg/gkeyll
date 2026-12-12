@@ -30,13 +30,14 @@
 #include <gkyl_dg_fluid_conf_flux_surf_priv.h>
 #include <gkyl_dg_gr_euler.h>
 #include <gkyl_dg_gr_euler_priv.h>
-#include <gkyl_dg_gr_fluid_geom.h>
+#include <gkyl_dg_metric_records.h>
 #include <gkyl_dg_limiter_ghost.h>
 #include <gkyl_dg_sr_euler.h>
 #include <gkyl_dg_sr_ultra_rel_euler.h>
 #include <gkyl_gr_blackhole.h>
 #include <gkyl_gr_euler_source_priv.h>
 #include <gkyl_gr_minkowski.h>
+#include <gkyl_gr_spacetime_eval.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
 #include <gkyl_rect_grid.h>
@@ -70,7 +71,9 @@ struct gr_eqn_test {
   struct gkyl_wave_geom *geom;
   struct gkyl_vlasov_position_map *pos_map;
   struct gkyl_gr_spacetime *spacetime;
-  struct gkyl_array *node_geom, *face_frame, *center_frame;
+  // Records of the spacetime with the frames of the cell centers, and their arrays.
+  struct gkyl_dg_metric_records *records;
+  const struct gkyl_array *node_geom, *face_frame, *center_frame;
   struct gkyl_wv_eqn *wv, *wv_flat;
   struct gkyl_array *prim, *prim_flat;
   struct gkyl_array *conf_flux_surf, *conf_flux_surf_flat;
@@ -99,23 +102,18 @@ gr_eqn_test_new(int cdim, bool is_ultra_rel, int rp, bool is_curved)
   et.spacetime = is_curved ? gkyl_gr_blackhole_new(false, 1.0, 0.5, 0.0, 0.0, 0.0) :
                              gkyl_gr_minkowski_new(false);
 
-  struct gkyl_dg_gr_fluid_geom *sampler =
-    gkyl_dg_gr_fluid_geom_inew(&(struct gkyl_dg_gr_fluid_geom_inp){
-      .grid = &et.grid,
-      .cbasis = &et.basis,
-      .spacetime = et.spacetime,
-      .geom = et.geom,
-    });
-  et.node_geom =
-    gkyl_array_new(GKYL_USER, gkyl_dg_gr_fluid_geom_node_size(&et.basis), et.local_ext.volume);
-  et.face_frame =
-    gkyl_array_new(GKYL_USER, gkyl_dg_gr_fluid_geom_face_size(&et.basis), et.local_ext.volume);
-  et.center_frame =
-    gkyl_array_new(GKYL_USER, gkyl_dg_gr_fluid_geom_center_size(&et.basis), et.local_ext.volume);
-  gkyl_dg_gr_fluid_geom_advance(
-    sampler, 0.0, &et.local_ext, et.node_geom, et.face_frame, et.center_frame
-  );
-  gkyl_dg_gr_fluid_geom_release(sampler);
+  struct gkyl_gr_spacetime_eval_ctx eval_ctx = {.spacetime = et.spacetime, .ndim = cdim};
+  et.records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+    .grid = &et.grid,
+    .conf_basis = &et.basis,
+    .range = &et.local_ext,
+    .metric_func = gkyl_gr_spacetime_eval_metric_point,
+    .metric_ctx = &eval_ctx,
+    .with_center = true,
+  });
+  et.node_geom = et.records->node_geom;
+  et.face_frame = et.records->face;
+  et.center_frame = et.records->center;
 
   if (is_ultra_rel) {
     enum gkyl_wv_gr_ultra_rel_euler_rp gr_rps[3] = {
@@ -163,16 +161,14 @@ gr_eqn_test_new(int cdim, bool is_ultra_rel, int rp, bool is_curved)
     .conf_range = &et.local_ext,
     .wv_eqn = et.wv,
     .pos_map = et.pos_map,
-    .node_geom = et.node_geom,
+    .records = et.records,
     .prim = et.prim,
     .conf_flux_surf = et.conf_flux_surf,
   });
   et.calc = gkyl_dg_calc_gr_fluid_vars_inew(&(struct gkyl_dg_calc_gr_fluid_vars_inp){
     .wv_eqn = et.wv,
     .cbasis = &et.basis,
-    .node_geom = et.node_geom,
-    .face_frame = et.face_frame,
-    .center_frame = et.center_frame,
+    .records = et.records,
   });
   if (is_ultra_rel) {
     et.eqn_flat = gkyl_dg_sr_ultra_rel_euler_inew(&(struct gkyl_dg_sr_ultra_rel_euler_inp){
@@ -222,9 +218,7 @@ gr_eqn_test_release(struct gr_eqn_test *et)
   gkyl_array_release(et->prim_flat);
   gkyl_array_release(et->conf_flux_surf);
   gkyl_array_release(et->conf_flux_surf_flat);
-  gkyl_array_release(et->node_geom);
-  gkyl_array_release(et->face_frame);
-  gkyl_array_release(et->center_frame);
+  gkyl_dg_metric_records_release(et->records);
   gkyl_wv_eqn_release(et->wv);
   gkyl_wv_eqn_release(et->wv_flat);
   gkyl_gr_spacetime_release(et->spacetime);
@@ -389,7 +383,7 @@ test_flat_flux(int cdim, bool is_ultra_rel)
         .conf_basis = &et.basis,
         .conf_range = &et.local_ext,
         .wv_eqn = et.wv,
-        .face_frame = et.face_frame,
+        .records = et.records,
       });
     struct gkyl_dg_fluid_conf_flux_surf *flux_flat =
       gkyl_dg_fluid_conf_flux_surf_inew(&(struct gkyl_dg_fluid_conf_flux_surf_inp){
@@ -540,7 +534,7 @@ test_curved_flux(int cdim, bool is_ultra_rel)
         .conf_basis = &et.basis,
         .conf_range = &et.local_ext,
         .wv_eqn = et.wv,
-        .face_frame = et.face_frame,
+        .records = et.records,
       });
     uint64_t st = 17;
     double worst_same = 0.0, worst_cons = 0.0;

@@ -21,13 +21,14 @@ gkyl_dg_calc_em_vars_inew(const struct gkyl_dg_calc_em_vars_inp *inp)
 
   int nc = cbasis->num_basis;
   int cdim = cbasis->ndim;
-  assert(cbasis->poly_order == 1 && inp->center_frame);
+  assert(cbasis->poly_order == 1 && inp->records->center);
   assert(8 * nc <= DG_CALC_EM_VARS_LIMITER_MAX_NCOMP);
   up->cdim = cdim;
   up->mem_range = *mem_range;
 
   up->c = inp->c;
-  up->center_frame = gkyl_array_acquire(inp->center_frame);
+  up->center_frame = gkyl_array_acquire(inp->records->center);
+  up->center_stride = inp->records->stride;
   for (int d = 0; d < cdim; ++d) {
     up->em_limiter[d] = em_limiter_kernels[d][cdim - 1];
   }
@@ -58,32 +59,6 @@ gkyl_dg_calc_em_vars_inew(const struct gkyl_dg_calc_em_vars_inp *inp)
   up->on_dev = up; // self-reference on host
 
   return up;
-}
-
-void
-gkyl_dg_calc_em_vars_flat_center_frame(
-  const struct gkyl_wave_geom *geom, const struct gkyl_range *range, int cdim,
-  struct gkyl_array *center_frame
-)
-{
-  assert(center_frame->esznc == cdim * sizeof(struct gkyl_gr_face_frame));
-  struct gkyl_range_iter iter;
-  gkyl_range_iter_init(&iter, range);
-  while (gkyl_range_iter_next(&iter)) {
-    const struct gkyl_wave_cell_geom *flat = gkyl_wave_geom_get(geom, iter.idx);
-    struct gkyl_gr_face_frame *frame =
-      gkyl_array_fetch(center_frame, gkyl_range_idx(range, iter.idx));
-    for (int d = 0; d < cdim; ++d) {
-      for (int i = 0; i < 3; ++i) {
-        frame[d].norm[i] = flat->norm[d][i];
-        frame[d].tau1[i] = flat->tau1[d][i];
-        frame[d].tau2[i] = flat->tau2[d][i];
-        frame[d].shift[i] = 0.0;
-      }
-      frame[d].lapse = 1.0;
-      frame[d].lenr = 1.0;
-    }
-  }
 }
 
 void

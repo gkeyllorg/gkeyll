@@ -1,34 +1,45 @@
+#include <string.h>
+
 #include <gkyl_app.h>
 #include <gkyl_vlasov_priv.h>
-#include <gkyl_dg_gr_fluid_geom.h>
 #include <gkyl_dg_gr_maxwell_geom.h>
 #include <gkyl_dg_gr_maxwell_surf_and_vol_nodes.h>
 #include <gkyl_gr_spacetime_eval.h>
 #include <gkyl_vlasov_triad_geom.h>
 
+// Metric of the preset geometry of GR fields at a physical position, in the values of struct
+// gkyl_gr_metric_point: the lapse, shift and spatial metric of the preset functions, and a zero
+// gradient (the presets give none).
+static void
+vm_geom_preset_metric_point(double t, const double *xn, double *fout, void *ctx)
+{
+  struct vm_geom_preset_metric *preset = ctx;
+  const int comp[6][2] = {{0, 0}, {0, 1}, {0, 2}, {1, 1}, {1, 2}, {2, 2}};
+  struct gkyl_gr_metric_point mp = {0};
+  double h_ij[6];
+  preset->lapse_func(t, xn, &mp.lapse, &preset->ctx);
+  preset->shift_func(t, xn, mp.shift, &preset->ctx);
+  preset->h_ij_func(t, xn, h_ij, &preset->ctx);
+  for (int c = 0; c < 6; ++c) {
+    mp.metric[comp[c][0]][comp[c][1]] = mp.metric[comp[c][1]][comp[c][0]] = h_ij[c];
+  }
+  memcpy(fout, &mp, sizeof(mp));
+}
+
 // Create the dg-gr-maxwell geometry
 static void
 vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_geom *vmg)
 {
-  // populate the geometry context struct with mass and spin
-  struct gkyl_dg_gr_maxwell_geom_ctx preset_ctx = {.mass_bh = vmg->mass_bh, .spin_bh = vmg->spin_bh};
   // Geometry functions and their context: those of the spacetime object when one is given, the
   // preset ones otherwise.
-  struct gkyl_gr_spacetime_eval_ctx spacetime_ctx = {
-    .spacetime = vmg->info.spacetime,
-    .ndim = app->cdim,
-  };
   bool use_spacetime = vmg->info.spacetime != 0;
-  void *ctx = use_spacetime ? (void *)&spacetime_ctx : (void *)&preset_ctx;
-  evalf_t lapse_func = use_spacetime ? gkyl_gr_spacetime_eval_lapse :
-                                       gkyl_dg_gr_maxwell_preset_lapse(vmg->triad_preset_geom_type);
-  evalf_t shift_func = use_spacetime ? gkyl_gr_spacetime_eval_shift :
-                                       gkyl_dg_gr_maxwell_preset_shift(vmg->triad_preset_geom_type);
+  void *ctx = use_spacetime ? (void *)&vmg->spacetime_ctx : (void *)&vmg->preset_metric.ctx;
+  evalf_t lapse_func = use_spacetime ? gkyl_gr_spacetime_eval_lapse : vmg->preset_metric.lapse_func;
+  evalf_t shift_func = use_spacetime ? gkyl_gr_spacetime_eval_shift : vmg->preset_metric.shift_func;
   evalf_t geom_factor_con_func =
     use_spacetime ? gkyl_gr_spacetime_eval_div_metric_inv :
                     gkyl_dg_gr_maxwell_preset_geom_factor_con(vmg->triad_preset_geom_type);
-  evalf_t h_ij_func = use_spacetime ? gkyl_gr_spacetime_eval_metric :
-                                      gkyl_dg_gr_maxwell_preset_h_ij(vmg->triad_preset_geom_type);
+  evalf_t h_ij_func = use_spacetime ? gkyl_gr_spacetime_eval_metric : vmg->preset_metric.h_ij_func;
   evalf_t h_ij_inv_func = use_spacetime ?
                             gkyl_gr_spacetime_eval_metric_inv :
                             gkyl_dg_gr_maxwell_preset_h_ij_inv(vmg->triad_preset_geom_type);
@@ -201,37 +212,6 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
   }
   gkyl_dg_gr_maxwell_surf_and_vol_nodes_release(det_h_proj);
 
-  // Orthonormal frames of the cell centers, one per direction, for the limiter of the field: the
-  // frames of the spatial metric at the physical position of the center, built on the triples of
-  // the faces in flat space (as the records of the faces are).
-  vmg->gr_field_center_frame = 0;
-  if (vm_app_inp->field.limit_em) {
-    vmg->gr_field_center_frame = gkyl_array_new(
-      GKYL_USER, app->cdim * sizeof(struct gkyl_gr_face_frame), app->local_ext.volume
-    );
-    const int comp[6][2] = {{0, 0}, {0, 1}, {0, 2}, {1, 1}, {1, 2}, {2, 2}};
-    struct gkyl_range_iter iter;
-    gkyl_range_iter_init(&iter, &app->local);
-    while (gkyl_range_iter_next(&iter)) {
-      double xc[GKYL_MAX_CDIM] = {0.0}, xp[GKYL_MAX_CDIM] = {0.0}, h_ij[6];
-      gkyl_rect_grid_cell_center(&app->grid, iter.idx, xc);
-      vm_pos_c2p(xc, xp, app->pos_map);
-      struct gkyl_gr_metric_point mp = {0};
-      lapse_func(0.0, xp, &mp.lapse, ctx);
-      shift_func(0.0, xp, mp.shift, ctx);
-      h_ij_func(0.0, xp, h_ij, ctx);
-      for (int c = 0; c < 6; ++c) {
-        mp.metric[comp[c][0]][comp[c][1]] = mp.metric[comp[c][1]][comp[c][0]] = h_ij[c];
-      }
-      const struct gkyl_wave_cell_geom *flat = gkyl_wave_geom_get(app->geom_ho, iter.idx);
-      struct gkyl_gr_face_frame *frame =
-        gkyl_array_fetch(vmg->gr_field_center_frame, gkyl_range_idx(&app->local_ext, iter.idx));
-      for (int d = 0; d < app->cdim; ++d) {
-        gkyl_gr_metric_point_face_frame(&mp, flat->norm[d], flat->tau1[d], flat->tau2[d], &frame[d]);
-      }
-    }
-  }
-
   // Vierbeins used to transform GR-Maxwell fields into local Lorentz-force fields.
   if (vmg->has_gr_em_triad_coupling) {
     // vdim needed for vierbein size
@@ -290,37 +270,6 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
   }
 }
 
-// Create the geometry of the GR Euler fluid species from the spacetime: sampled once, at the
-// physical positions of the nodes, on the host.
-static void
-vm_gr_fluid_geom_new(struct gkyl_vlasov_app *app, struct vm_geom *vmg)
-{
-  struct gkyl_dg_gr_fluid_geom *sampler =
-    gkyl_dg_gr_fluid_geom_inew(&(struct gkyl_dg_gr_fluid_geom_inp){
-      .grid = &app->grid,
-      .cbasis = &app->basis,
-      .spacetime = vmg->info.spacetime,
-      .geom = app->geom_ho,
-      .c2p_func = vm_pos_c2p,
-      .c2p_func_ctx = app->pos_map,
-    });
-  vmg->gr_node_geom =
-    gkyl_array_new(GKYL_USER, gkyl_dg_gr_fluid_geom_node_size(&app->basis), app->local_ext.volume);
-  vmg->gr_face_frame =
-    gkyl_array_new(GKYL_USER, gkyl_dg_gr_fluid_geom_face_size(&app->basis), app->local_ext.volume);
-  // The frames of the cell centers are read only by the characteristic limiter.
-  vmg->gr_center_frame =
-    vmg->has_gr_fluid_limiter ?
-      gkyl_array_new(
-        GKYL_USER, gkyl_dg_gr_fluid_geom_center_size(&app->basis), app->local_ext.volume
-      ) :
-      0;
-  gkyl_dg_gr_fluid_geom_advance(
-    sampler, 0.0, &app->local_ext, vmg->gr_node_geom, vmg->gr_face_frame, vmg->gr_center_frame
-  );
-  gkyl_dg_gr_fluid_geom_release(sampler);
-}
-
 // Initialize geom object.
 void
 vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_geom *vmg)
@@ -375,41 +324,34 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
     );
   }
 
+  // Metric of the GR geometry at a physical position: that of the spacetime when one is given, the
+  // preset geometry of GR fields otherwise.
+  vmg->spacetime_ctx =
+    (struct gkyl_gr_spacetime_eval_ctx){.spacetime = vmg->info.spacetime, .ndim = app->cdim};
+  vmg->preset_metric =
+    (struct vm_geom_preset_metric){.ctx = {.mass_bh = vmg->mass_bh, .spin_bh = vmg->spin_bh}};
+  vmg->metric_func = 0;
+  vmg->metric_ctx = 0;
+  if (vmg->info.spacetime) {
+    vmg->metric_func = gkyl_gr_spacetime_eval_metric_point;
+    vmg->metric_ctx = &vmg->spacetime_ctx;
+  } else if (vmg->has_gr_fields) {
+    vmg->preset_metric.lapse_func = gkyl_dg_gr_maxwell_preset_lapse(vmg->triad_preset_geom_type);
+    vmg->preset_metric.shift_func = gkyl_dg_gr_maxwell_preset_shift(vmg->triad_preset_geom_type);
+    vmg->preset_metric.h_ij_func = gkyl_dg_gr_maxwell_preset_h_ij(vmg->triad_preset_geom_type);
+    vmg->metric_func = vm_geom_preset_metric_point;
+    vmg->metric_ctx = &vmg->preset_metric;
+  }
+
   // If the fields are included, and are GR, then build the gr maxwell geometry
   if (vmg->has_gr_fields) {
     vm_dg_maxwell_geom_new(vm_app_inp, app, vmg);
-  }
-
-  // GR Euler fluid species take their geometry from the spacetime.
-  vmg->has_gr_fluids = false;
-  vmg->has_gr_fluid_limiter = false;
-  for (int i = 0; i < vm_app_inp->num_species; ++i) {
-    if (vm_app_inp->species[i].type == GKYL_SPECIES_FLUID) {
-      enum gkyl_eqn_type eqn_type = vm_app_inp->species[i].fluid.equation->type;
-      bool is_gr_fluid = eqn_type == GKYL_EQN_GR_EULER || eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER;
-      vmg->has_gr_fluids = vmg->has_gr_fluids || is_gr_fluid;
-      vmg->has_gr_fluid_limiter = vmg->has_gr_fluid_limiter ||
-                                  (is_gr_fluid && vm_app_inp->species[i].fluid.limit_fluid);
-    }
-  }
-  if (vmg->has_gr_fluids && !vmg->info.spacetime) {
-    gkyl_exit("vm_geom: GR Euler fluid species need a spacetime (geom.spacetime).");
-  }
-  if (vmg->has_gr_fluids) {
-    vm_gr_fluid_geom_new(app, vmg);
   }
 }
 
 void
 vm_geom_release(const gkyl_vlasov_app *app, const struct vm_geom *vmg)
 {
-  if (vmg->has_gr_fluids) {
-    gkyl_array_release(vmg->gr_node_geom);
-    gkyl_array_release(vmg->gr_face_frame);
-    if (vmg->gr_center_frame) {
-      gkyl_array_release(vmg->gr_center_frame);
-    }
-  }
   // Release all variables associated with vm geom for dg-gr-maxwells
   if (vmg->has_gr_fields) {
     gkyl_surf_and_vol_node_arrays_release(vmg->lapse);
@@ -421,9 +363,6 @@ vm_geom_release(const gkyl_vlasov_app *app, const struct vm_geom *vmg)
     if (vmg->has_gr_em_triad_coupling) {
       gkyl_surf_and_vol_node_arrays_release(vmg->vierb_cov);
       gkyl_surf_and_vol_node_arrays_release(vmg->vierb_con);
-    }
-    if (vmg->gr_field_center_frame) {
-      gkyl_array_release(vmg->gr_field_center_frame);
     }
     gkyl_surf_and_vol_node_arrays_release(vmg->lapse_init);
     gkyl_surf_and_vol_node_arrays_release(vmg->shift_init);

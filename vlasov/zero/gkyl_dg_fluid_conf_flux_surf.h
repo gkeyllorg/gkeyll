@@ -2,6 +2,7 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_metric_records.h>
 #include <gkyl_range.h>
 #include <gkyl_util.h>
 #include <gkyl_wave_geom.h>
@@ -29,9 +30,10 @@ struct gkyl_dg_fluid_conf_flux_surf_inp {
   const struct gkyl_wv_eqn *wv_eqn;
   // Wave geometry of the faces (the Euler systems in flat space).
   const struct gkyl_wave_geom *geom;
-  // Frames of the surface Gauss-Legendre nodes of the lower faces of each cell (the GR Euler
-  // systems; gkyl_dg_gr_fluid_geom).
-  const struct gkyl_array *face_frame;
+  // Records of the geometry whose face frames, at the surface Gauss-Legendre nodes of the lower
+  // faces of each cell, a record per node of every cell, the Riemann solvers of the GR Euler
+  // systems take (gkyl_dg_metric_records with metric_func on the grid without a map).
+  const struct gkyl_dg_metric_records *records;
   const struct gkyl_array *u_i; // Advection velocity (advection).
   // Surface expansion of the characteristics on the lower faces of each cell, its sign at the
   // surface quadrature points and whether that sign is constant (canonical Poisson-bracket fluid).

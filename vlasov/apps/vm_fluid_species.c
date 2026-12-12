@@ -804,6 +804,7 @@ vm_fluid_species_gr_euler_release(const gkyl_vlasov_app *app, struct vm_fluid_sp
   gkyl_array_release(f->gr_prim);
   gkyl_array_release(f->gr_prim_out);
   gkyl_dg_calc_gr_fluid_vars_release(f->calc_gr_fluid_vars);
+  gkyl_dg_metric_records_release(f->gr_records);
 }
 
 // Positivity limiter of the state at the interior and surface Gauss-Legendre nodes of every cell,
@@ -846,7 +847,7 @@ vm_fluid_species_gr_euler_init(
   if (app->use_gpu) {
     gkyl_exit("vm_fluid_species: GR Euler fluid species are not available on the GPU.");
   }
-  if (!app->vm_geom->has_gr_fluids) {
+  if (!app->vm_geom->info.spacetime) {
     gkyl_exit(
       "vm_fluid_species: GR Euler fluid species need the spacetime of the app (geom.spacetime)."
     );
@@ -869,24 +870,32 @@ vm_fluid_species_gr_euler_init(
     );
   }
 
+  // Geometry from the metric of the spacetime at the physical positions of the nodes, and of the
+  // cell centers for the slope limiter.
+  f->gr_records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+    .grid = &app->grid,
+    .conf_basis = &app->basis,
+    .range = &app->local_ext,
+    .metric_func = app->vm_geom->metric_func,
+    .metric_ctx = app->vm_geom->metric_ctx,
+    .c2p_func = vm_pos_c2p,
+    .c2p_func_ctx = app->pos_map,
+    .with_center = f->info.limit_fluid,
+    .use_gpu = app->use_gpu,
+  });
+
   int nb = app->basis.num_basis;
   f->gr_prim = mkarr(false, 6 * nb, app->local_ext.volume);
   f->gr_prim_out = mkarr(false, f->num_equations * nb, app->local_ext.volume);
   f->calc_gr_fluid_vars = gkyl_dg_calc_gr_fluid_vars_inew(&(struct gkyl_dg_calc_gr_fluid_vars_inp){
     .wv_eqn = f->equation,
     .cbasis = &app->basis,
-    .node_geom = app->vm_geom->gr_node_geom,
-    .face_frame = app->vm_geom->gr_face_frame,
-    .center_frame = f->info.limit_fluid ? app->vm_geom->gr_center_frame : 0,
+    .records = f->gr_records,
     .limiter_fac = f->info.limiter_fac,
     .use_gpu = app->use_gpu,
   });
 
-  struct gkyl_dg_gr_euler_auxfields aux_inp = {
-    .prim = f->gr_prim,
-    .node_geom = app->vm_geom->gr_node_geom,
-    .face_frame = app->vm_geom->gr_face_frame,
-  };
+  struct gkyl_dg_gr_euler_auxfields aux_inp = {.prim = f->gr_prim, .records = f->gr_records};
   f->advect_slvr = gkyl_dg_updater_fluid_inew(&(struct gkyl_dg_updater_fluid_inp){
     .grid = &app->grid,
     .cbasis = &app->basis,
