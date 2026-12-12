@@ -318,6 +318,27 @@ vm_fluid_species_euler_limiter_mapped(
   vm_fluid_species_apply_bc(app, f, fluid);
 }
 
+// The same on the mapping mapc2p, where the state is J times the physical state with J the
+// Jacobian of the map: the characteristic limiter acts on the physical state and adds its change
+// times J to the state, keeping the cell averages of the state; the positivity limiter acts on the
+// state.
+static void
+vm_fluid_species_euler_limiter_mapc2p(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, struct gkyl_array *fluid
+)
+{
+  struct timespec tm = gkyl_wall_clock();
+
+  gkyl_dg_calc_fluid_vars_limiter_mapped(
+    f->calc_fluid_vars, &app->local, f->num_lim_ghost, f->lim_ghost, fluid
+  );
+  f->positivity_func(app, f, fluid);
+
+  app->stat.fluid_species_vars_tm += gkyl_time_diff_now_sec(tm);
+
+  vm_fluid_species_apply_bc(app, f, fluid);
+}
+
 // The advection and canonical-PB fluids have no slope limiter.
 static void
 vm_fluid_species_no_limiter(
@@ -357,6 +378,7 @@ vm_fluid_species_euler_init(
     .geom = app->geom,
     .cbasis = &app->basis,
     .limiter_fac = limiter_fac,
+    .records = f->map_records,
     .use_gpu = app->use_gpu,
   });
 
@@ -406,6 +428,7 @@ vm_fluid_species_euler_init(
   bool use_char_limiter = f->info.limit_fluid;
   f->slope_limiter_func = vm_fluid_species_euler_slope_limiter;
   f->limiter_func = !use_char_limiter      ? vm_fluid_species_euler_positivity_limiter :
+                    f->is_mapped           ? vm_fluid_species_euler_limiter_mapc2p :
                     f->weight_by_pos_jacob ? vm_fluid_species_euler_limiter_mapped :
                                              vm_fluid_species_euler_limiter;
   f->prim_vars_func = f->is_mapped ? vm_fluid_species_euler_prim_vars_mapped :
@@ -2026,9 +2049,10 @@ vm_fluid_species_init_static(struct gkyl_vlasov_app *app, struct vm_fluid_specie
 // extrapolated linearly from the two cells next to the edge, so the limiter of the boundary cell
 // compares its slope with the one-sided difference of averages instead of zero (copy, absorbing)
 // or a mirrored difference (walls); at a reflecting wall the normal momentum, at a no-slip wall
-// every momentum component, is mirrored (odd). Periodic edges, the edges between ranks and
-// fixed-function, inflow and open edges (whose ghost cells hold the exterior state) keep their
-// ghost cells.
+// every momentum component, is mirrored (odd). On the mapping mapc2p the momentum is mirrored
+// along the normal of each face of a reflecting wall (the wave geometry of the map). Periodic
+// edges, the edges between ranks and fixed-function, inflow and open edges (whose ghost cells hold
+// the exterior state) keep their ghost cells.
 static void
 vm_fluid_species_limiter_ghost_init(
   struct gkyl_vlasov_app *app, struct vm_fluid_species *f, const int *is_np
@@ -2043,13 +2067,14 @@ vm_fluid_species_limiter_ghost_init(
                                    app->local.upper[d] == app->global.upper[d];
       enum gkyl_species_bc_type bc = is_lower ? f->lower_bc[d] : f->upper_bc[d];
       bool is_odd[5] = {false}; // components of an Euler-family state (at most 5)
-      bool fill = true;
+      bool fill = true, is_mapped_wall = false;
       switch (bc) {
         case GKYL_SPECIES_COPY:
         case GKYL_SPECIES_ABSORB:
           break;
         case GKYL_SPECIES_REFLECT:
-          is_odd[1 + d] = true;
+          is_mapped_wall = f->is_mapped;
+          is_odd[1 + d] = !f->is_mapped;
           break;
         case GKYL_SPECIES_NO_SLIP:
           is_odd[1] = is_odd[2] = is_odd[3] = true;
@@ -2065,6 +2090,8 @@ vm_fluid_species_limiter_ghost_init(
           .num_comp = f->num_equations,
           .num_basis = app->basis.num_basis,
           .is_odd = is_odd,
+          .wall_geom = is_mapped_wall ? app->geom : 0,
+          .wall_vec_comp = 1,
           .range = &app->local,
           .range_ext = &app->local_ext,
           .ghost_r = is_lower ? &app->lower_ghost[d] : &app->upper_ghost[d],
@@ -2136,8 +2163,8 @@ vm_fluid_species_physical_mapc2p(
 }
 
 // A fluid species on the mapping mapc2p: an Euler or isothermal Euler fluid in a run without a
-// field, with the vertex positivity limiter alone, without a position map, diffusion, sources,
-// collisions, forces or a held background, and not static. A direction is periodic (the map
+// field, without a position map, diffusion, sources, collisions, forces or a held background, and
+// not static. A direction is periodic (the map
 // repeats up to a translation over the period: the geometry of the ghost cells is that of the map
 // beyond the domain) or has copy, reflecting or absorbing edges.
 static void
@@ -2152,10 +2179,6 @@ vm_fluid_species_check_mapped(const struct gkyl_vlasov_app *app, const struct vm
   }
   if (!app->pos_map->is_identity) {
     gkyl_exit("vm_fluid_species: the mapping mapc2p does not take a position map.");
-  }
-  if (f->info.limit_fluid) {
-    gkyl_exit("vm_fluid_species: the mapping mapc2p does not take the characteristic slope limiter "
-              "(limit_fluid).");
   }
   if (f->info.diffusion.D || f->info.diffusion.Dij || f->info.source.source_id ||
       f->info.source_bgk.source_bgk_id != GKYL_NO_SOURCE_BGK ||

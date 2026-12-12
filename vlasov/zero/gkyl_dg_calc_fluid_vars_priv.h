@@ -6,6 +6,8 @@
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_conf_nodal_kernels.h>
+#include <gkyl_dg_map.h>
+#include <gkyl_dg_metric_records.h>
 #include <gkyl_eqn_type.h>
 #include <gkyl_euler_kernels.h>
 #include <gkyl_iso_euler_kernels.h>
@@ -70,6 +72,15 @@ struct gkyl_dg_calc_fluid_vars {
   fluid_source_t fluid_source; // kernel for computing fluid source update
   fluid_em_source_t fluid_em_source; // kernel for the source update with the Lorentz force
   fluid_positivity_t fluid_positivity; // kernel for the vertex positivity limiter
+
+  // Grid mapped by mapc2p: the records of the geometry (acquired; host pointer, 0 on the device
+  // copy and on a grid without the map), the terms of the map at the volume nodes (borrowed from
+  // the records; a device pointer on the device copy) and the physical state of the slope limiter
+  // (the state times the reciprocal of the projection of the Jacobian at the nodes; on the range
+  // of the records).
+  const struct gkyl_dg_metric_records *records;
+  const struct gkyl_array *vol_map;
+  struct gkyl_array *phys;
 
   uint32_t flags;
   struct gkyl_dg_calc_fluid_vars *on_dev; // pointer to itself or device data
@@ -212,6 +223,86 @@ fluid_vars_limiter_cell(
       for (int k = 0; k < ncomp; ++k) {
         fluid_c[k] += fluid_dir[k] - fluid_unlim[k];
       }
+    }
+  }
+}
+
+/**
+ * Physical state of one cell of a grid mapped by mapc2p: the expansion that takes the node values
+ * of the state times the reciprocal of the projection of the Jacobian of the map at the nodes.
+ *
+ * @param up Updater.
+ * @param loc Linear index of the cell in the range of the records.
+ * @param fluid State of the cell.
+ * @param phys On output, the physical state of the cell.
+ */
+GKYL_CU_DH static inline void
+fluid_vars_physical_cell(
+  const struct gkyl_dg_calc_fluid_vars *up, long loc, const double *fluid,
+  double *GKYL_RESTRICT phys
+)
+{
+  int nn = up->num_nodes;
+  const struct gkyl_dg_map_vol *vmap =
+    (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, loc);
+  double nodal[DG_CALC_FLUID_VARS_MAX_NODES];
+  for (int m = 0; m < up->num_equations; ++m) {
+    up->to_nodal(&fluid[m * nn], nodal);
+    for (int n = 0; n < nn; ++n) {
+      nodal[n] = vmap[n].rjac * nodal[n];
+    }
+    up->to_modal(nodal, &phys[m * nn]);
+  }
+}
+
+/**
+ * Characteristic limiter of one cell of a grid mapped by mapc2p: limits the physical state of the
+ * cell in place (fluid_vars_limiter_cell on the physical states of the updater) and adds to the
+ * state the change J (Q_lim - Q - beta) at the nodes, with J the Jacobian of the map at the nodes
+ * and the constant beta of each component keeping its cell average. Only the coefficients above
+ * the cell average of the state change.
+ *
+ * @param up Updater.
+ * @param range Range of the arrays.
+ * @param idx Index of the cell.
+ * @param fluid In/out state.
+ */
+GKYL_CU_DH static inline void
+fluid_vars_limiter_mapped_cell(
+  const struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *range, const int *idx,
+  struct gkyl_array *fluid
+)
+{
+  int nn = up->num_nodes, ne = up->num_equations;
+  double phys_unlim[DG_CALC_FLUID_VARS_LIMITER_MAX_NCOMP];
+  double dphys[DG_CALC_FLUID_VARS_MAX_NODES], dphys_nodal[DG_CALC_FLUID_VARS_MAX_NODES];
+  double dfluid[DG_CALC_FLUID_VARS_MAX_NODES], jac[DG_CALC_FLUID_VARS_MAX_NODES];
+  double jac_modal[DG_CALC_FLUID_VARS_MAX_NODES];
+  long loc = gkyl_range_idx(range, idx);
+  const struct gkyl_dg_map_vol *vmap =
+    (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(up->vol_map, loc);
+  for (int n = 0; n < nn; ++n) {
+    jac[n] = 1.0 / vmap[n].rjac;
+  }
+  const double *phys_c = (const double *)gkyl_array_cfetch(up->phys, loc);
+  double *fluid_c = (double *)gkyl_array_fetch(fluid, loc);
+  for (int k = 0; k < ne * nn; ++k) {
+    phys_unlim[k] = phys_c[k];
+  }
+  fluid_vars_limiter_cell(up, range, idx, up->phys);
+  up->to_modal(jac, jac_modal);
+  for (int m = 0; m < ne; ++m) {
+    for (int k = 0; k < nn; ++k) {
+      dphys[k] = phys_c[m * nn + k] - phys_unlim[m * nn + k];
+    }
+    up->to_nodal(dphys, dphys_nodal);
+    for (int n = 0; n < nn; ++n) {
+      dphys_nodal[n] = jac[n] * dphys_nodal[n];
+    }
+    up->to_modal(dphys_nodal, dfluid);
+    double beta = dfluid[0] / jac_modal[0];
+    for (int k = 1; k < nn; ++k) {
+      fluid_c[m * nn + k] += dfluid[k] - beta * jac_modal[k];
     }
   }
 }

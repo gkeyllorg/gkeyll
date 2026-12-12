@@ -826,8 +826,10 @@ struct gkyl_vm {
   // is periodic (a map that repeats up to a translation over the period) or has copy, reflecting or
   // absorbing edges, each a boundary flux: at a copy edge that of the state of the boundary cell
   // at the edge, at a reflecting wall that of the Riemann solver between that state and the same
-  // state with the momentum along the normal of the face reversed. Such a species takes the vertex
-  // positivity limiter alone, and no position map, diffusion, sources, collisions or forces.
+  // state with the momentum along the normal of the face reversed. With limit_fluid the
+  // characteristic slope limiter acts on the state without the Jacobian of the map and keeps the
+  // cell averages of the evolved state. Such a species takes no position map, diffusion, sources,
+  // collisions or forces.
   void (*mapc2p)(double t, const double *xc, double *xp, void *ctx);
 
   // Per-direction non-uniform configuration-space mapping (C^0 piecewise

@@ -45,6 +45,17 @@ gkyl_dg_calc_fluid_vars_inew(const struct gkyl_dg_calc_fluid_vars_inp *inp)
   fluid_vars_set_kernels(up, cdim);
   assert(5 * nc <= DG_CALC_FLUID_VARS_LIMITER_MAX_NCOMP);
 
+  // Grid mapped by mapc2p: the records have the nodes of the updater, in every cell.
+  up->records = 0;
+  up->vol_map = 0;
+  up->phys = 0;
+  if (inp->records) {
+    assert(inp->records->is_mapped && inp->records->num_vol_nodes == up->num_nodes);
+    up->records = gkyl_dg_metric_records_acquire(inp->records);
+    up->vol_map = inp->records->vol_map;
+    up->phys = gkyl_array_new(GKYL_DOUBLE, up->num_equations * nc, up->vol_map->size);
+  }
+
   // Limiter factor for relationship between slopes and cell average differences
   // By default, this factor is 1/sqrt(3) because cell_avg(f) = f0/sqrt(2^cdim)
   // and a cell slope estimate from two adjacent cells is (for the x variation):
@@ -99,6 +110,42 @@ gkyl_dg_calc_fluid_vars_limiter(
   gkyl_range_iter_init(&iter, conf_range);
   while (gkyl_range_iter_next(&iter)) {
     fluid_vars_limiter_cell(up, conf_range, iter.idx, fluid);
+  }
+}
+
+void
+gkyl_dg_calc_fluid_vars_limiter_mapped(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, int num_ghost,
+  struct gkyl_dg_limiter_ghost *const *ghost, struct gkyl_array *fluid
+)
+{
+  assert(up->records);
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(fluid)) {
+    return gkyl_dg_calc_fluid_vars_limiter_mapped_cu(up, conf_range, num_ghost, ghost, fluid);
+  }
+#endif
+  // The physical state, in the cells of the limiter and their neighbors.
+  int ext[GKYL_MAX_DIM];
+  for (int d = 0; d < GKYL_MAX_DIM; ++d) {
+    ext[d] = 1;
+  }
+  struct gkyl_range ext_range;
+  gkyl_range_extend(&ext_range, conf_range, ext, ext);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &ext_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(conf_range, iter.idx);
+    fluid_vars_physical_cell(
+      up, loc, gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(up->phys, loc)
+    );
+  }
+  for (int i = 0; i < num_ghost; ++i) {
+    gkyl_dg_limiter_ghost_advance(ghost[i], up->phys);
+  }
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    fluid_vars_limiter_mapped_cell(up, conf_range, iter.idx, fluid);
   }
 }
 
@@ -210,6 +257,10 @@ void
 gkyl_dg_calc_fluid_vars_release(gkyl_dg_calc_fluid_vars *up)
 {
   gkyl_wave_geom_release(up->geom);
+  if (up->records) {
+    gkyl_array_release(up->phys);
+    gkyl_dg_metric_records_release(up->records);
+  }
 
   if (GKYL_IS_CU_ALLOC(up->flags)) {
     gkyl_cu_free(up->on_dev);

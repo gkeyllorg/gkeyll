@@ -2,6 +2,7 @@
 
 #include <gkyl_array.h>
 #include <gkyl_range.h>
+#include <gkyl_wave_geom.h>
 
 // Object type
 typedef struct gkyl_dg_limiter_ghost gkyl_dg_limiter_ghost;
@@ -15,6 +16,12 @@ struct gkyl_dg_limiter_ghost_inp {
   // Components odd across the edge (num_comp flags; NULL if none): their ghost average is minus
   // the boundary-cell average.
   const bool *is_odd;
+  // Wall whose normal is not a coordinate direction (a grid mapped by mapc2p): the wave geometry
+  // of the grid, on the extended range, and the first of the three components of a vector whose
+  // part along the normal of each face of the edge is odd across it (its is_odd flags are false);
+  // 0 without such a wall.
+  const struct gkyl_wave_geom *wall_geom;
+  int wall_vec_comp;
   const struct gkyl_range *range; // Local range (at least two cells along dir).
   const struct gkyl_range *range_ext; // Extended range indexing the state.
   const struct gkyl_range *ghost_r; // Ghost range of the edge (one cell wide along dir).
@@ -26,9 +33,13 @@ struct gkyl_dg_limiter_ghost_inp {
  * limiter that reads the cell averages of the neighbors. The ghost average of every component is
  * the linear extrapolation 2 qbar_b - qbar_i of the boundary cell b and the cell i next to it, so
  * the limiter compares the slope of the boundary cell with the one-sided difference
- * qbar_i - qbar_b on both sides; that of an odd component is -qbar_b, the mirror image. The other
- * coefficients of the ghost cells are left as they are. The ghost averages may be unphysical (a
- * negative density): the limiter must read them only through differences of averages.
+ * qbar_i - qbar_b on both sides; that of an odd component is -qbar_b, the mirror image. With
+ * wall_geom, the vector of wall_vec_comp takes the extrapolation in its part tangent to the face
+ * between the ghost cell and the boundary cell and the mirror image in its part along the normal
+ * n of the face: v_e - (v_e . n) n - (v_b . n) n, with v_e the extrapolated and v_b the
+ * boundary-cell average. The other coefficients of the ghost cells are left as they are. The
+ * ghost averages may be unphysical (a negative density): the limiter must read them only through
+ * differences of averages.
  *
  * @param inp Input parameters.
  * @return New updater pointer.
@@ -50,13 +61,6 @@ struct gkyl_dg_limiter_ghost *gkyl_dg_limiter_ghost_cu_dev_inew(
  * @param state State whose ghost cells of the edge are overwritten (coefficient 0 only).
  */
 void gkyl_dg_limiter_ghost_advance(const struct gkyl_dg_limiter_ghost *up, struct gkyl_array *state);
-
-/**
- * Host-side wrapper of the advance method on NV-GPU.
- */
-void gkyl_dg_limiter_ghost_advance_cu(
-  const struct gkyl_dg_limiter_ghost *up, struct gkyl_array *state
-);
 
 /**
  * Delete updater.

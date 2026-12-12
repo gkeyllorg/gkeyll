@@ -23,6 +23,17 @@
 //   diagonal   : random cells and their images under the exchange of x and y (2x and 3x; Euler and
 //                isothermal Euler) give limited states that are images of each other to round-off:
 //                the limiter does not depend on the order of the directions.
+//   limiter_mapped : the slope limiter of a grid mapped by mapc2p (Euler and isothermal Euler, 1x
+//                to 3x), where the state is J times the physical state, with J the Jacobian of
+//                the map. On wavy maps the state of a uniform physical state does not change, and
+//                for a state with a different value in every coefficient the limiter acts and
+//                leaves every cell average of the state as it is. On the affine map
+//                x = b + R diag(s) xi, with a different stretch s_d in every direction and a
+//                rotation R, the limited state is J times the limited state of the grid without
+//                the map, with the momentum rotated; with reflecting walls on the edges of
+//                direction 0, the ghost averages mirror the momentum along the normal of the wall
+//                faces of the mapped grid, and component 0 of the momentum without the map. On
+//                the device (limiter_mapped_dev) the wavy-map checks hold too.
 //   lax_flux   : the surface kernels with the Lax solver of the wave equation object leave the
 //                cell averages of a uniform state alone, and across a jump the rates of the cell
 //                averages on the two sides of an interface are those of the Lax-Friedrichs flux
@@ -39,6 +50,9 @@
 #include <gkyl_dg_calc_fluid_vars.h>
 #include <gkyl_dg_calc_fluid_vars_priv.h>
 #include <gkyl_dg_euler.h>
+#include <gkyl_dg_geom.h>
+#include <gkyl_dg_limiter_ghost.h>
+#include <gkyl_dg_metric_records.h>
 #include <gkyl_dg_euler_priv.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
@@ -1224,6 +1238,450 @@ test_p1_tensor_kernels(void)
   }
 }
 
+static void
+wavy1_map(double t, const double *xc, double *xp, void *ctx)
+{
+  xp[0] = xc[0] + 0.05 * sin(2 * M_PI * xc[0]);
+}
+
+static void
+wavy2_map(double t, const double *xc, double *xp, void *ctx)
+{
+  double u = xc[0], v = xc[1], a = 0.05;
+  xp[0] = u + a * sin(2 * M_PI * u) * sin(2 * M_PI * v);
+  xp[1] = v - a * sin(2 * M_PI * u) * sin(4 * M_PI * v);
+}
+
+static void
+wavy3_map(double t, const double *xc, double *xp, void *ctx)
+{
+  double u = xc[0], v = xc[1], w = xc[2], a = 0.03;
+  double su = sin(2 * M_PI * u), sv = sin(2 * M_PI * v), sw = sin(2 * M_PI * w);
+  xp[0] = u + a * su * sv * sw;
+  xp[1] = v + a * su * sin(4 * M_PI * v) * sw;
+  xp[2] = w + a * su * sv * sin(4 * M_PI * w);
+}
+
+// The affine map x = shift + rot diag(stretch) xi of the first cdim coordinates: no rotation in
+// 1x, about z in 2x, about three axes in 3x.
+struct affine_map_ctx {
+  int cdim;
+  double rot[3][3], stretch[3], shift[3];
+};
+
+static void
+affine_map(double t, const double *xc, double *xp, void *ctx)
+{
+  const struct affine_map_ctx *am = ctx;
+  for (int i = 0; i < am->cdim; ++i) {
+    xp[i] = am->shift[i];
+    for (int j = 0; j < am->cdim; ++j) {
+      xp[i] += am->rot[i][j] * am->stretch[j] * xc[j];
+    }
+  }
+}
+
+static void
+affine_map_ctx_init(struct affine_map_ctx *am, int cdim)
+{
+  am->cdim = cdim;
+  double stretch[3] = {0.7, 1.6, 1.25}, shift[3] = {0.3, -0.2, 0.15};
+  double cz = cos(0.35), sz = sin(0.35), cy = cos(-0.5), sy = sin(-0.5), cx = cos(0.2),
+         sx = sin(0.2);
+  double rot_z[3][3] = {{cz, -sz, 0.0}, {sz, cz, 0.0}, {0.0, 0.0, 1.0}};
+  double rot_y[3][3] = {{cy, 0.0, sy}, {0.0, 1.0, 0.0}, {-sy, 0.0, cy}};
+  double rot_x[3][3] = {{1.0, 0.0, 0.0}, {0.0, cx, -sx}, {0.0, sx, cx}};
+  for (int i = 0; i < 3; ++i) {
+    am->stretch[i] = stretch[i];
+    am->shift[i] = shift[i];
+    for (int j = 0; j < 3; ++j) {
+      am->rot[i][j] = cdim == 2 ? rot_z[i][j] : (i == j ? 1.0 : 0.0);
+      if (cdim == 3) {
+        am->rot[i][j] = 0.0;
+        for (int k = 0; k < 3; ++k) {
+          for (int l = 0; l < 3; ++l) {
+            am->rot[i][j] += rot_z[i][k] * rot_y[k][l] * rot_x[l][j];
+          }
+        }
+      }
+    }
+  }
+}
+
+// The slope limiter of a p = 1 grid, without the map mapc2p or mapped (the geometry of the map
+// with 2 nodes per direction and its records), with the wave geometry of the grid and, with
+// walls, the updaters of the ghost averages of reflecting walls on the two edges of direction 0.
+struct mapped_limiter {
+  int cdim, num_eq, num_basis, num_ghost;
+  bool is_mapped;
+  struct gkyl_basis basis;
+  struct gkyl_rect_grid grid;
+  struct gkyl_range local, local_ext, skin[2], ghost[2];
+  struct gkyl_wave_geom *geom;
+  struct gkyl_dg_geom *dg_geom;
+  struct gkyl_dg_metric_records *records;
+  struct gkyl_dg_calc_fluid_vars *up;
+  struct gkyl_dg_limiter_ghost *lim_ghost[2];
+};
+
+static void
+mapped_limiter_init(
+  struct mapped_limiter *ml, int cdim, const double *lower, const double *upper, evalf_t map,
+  void *map_ctx, const struct gkyl_wv_eqn *wv_eqn, bool has_walls, bool use_gpu
+)
+{
+  ml->cdim = cdim;
+  ml->is_mapped = map != 0;
+  ml->num_eq = wv_eqn->num_equations;
+  gkyl_cart_modal_serendip(&ml->basis, cdim, 1);
+  ml->num_basis = ml->basis.num_basis;
+  int cells[] = {6, 5, 4}, nghost[] = {1, 1, 1};
+  gkyl_rect_grid_init(&ml->grid, cdim, lower, upper, cells);
+  gkyl_create_grid_ranges(&ml->grid, nghost, &ml->local_ext, &ml->local);
+  ml->geom = gkyl_wave_geom_new(&ml->grid, &ml->local_ext, map, map_ctx, use_gpu);
+  ml->dg_geom = 0;
+  ml->records = 0;
+  if (ml->is_mapped) {
+    ml->dg_geom = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
+      .grid = &ml->grid,
+      .range = &ml->local_ext,
+      .nquad = 2,
+      .ncurl = 3,
+      .mapc2p = map,
+      .ctx = map_ctx,
+    });
+    ml->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+      .grid = &ml->grid,
+      .conf_basis = &ml->basis,
+      .range = &ml->local_ext,
+      .dg_geom = ml->dg_geom,
+      .use_gpu = use_gpu,
+    });
+  }
+  ml->up = gkyl_dg_calc_fluid_vars_inew(&(struct gkyl_dg_calc_fluid_vars_inp){
+    .wv_eqn = wv_eqn,
+    .geom = ml->geom,
+    .cbasis = &ml->basis,
+    .records = ml->records,
+    .use_gpu = use_gpu,
+  });
+  ml->num_ghost = 0;
+  if (has_walls) {
+    // Without the map the momentum along direction 0 is odd; on the mapped grid the momentum
+    // along the normal of each wall face.
+    bool is_odd[5] = {false, !ml->is_mapped, false, false, false};
+    for (int e = 0; e < 2; ++e) {
+      enum gkyl_edge_loc edge = e == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE;
+      gkyl_skin_ghost_ranges(&ml->skin[e], &ml->ghost[e], 0, edge, &ml->local_ext, nghost);
+      ml->lim_ghost[ml->num_ghost++] =
+        gkyl_dg_limiter_ghost_inew(&(struct gkyl_dg_limiter_ghost_inp){
+          .dir = 0,
+          .edge = edge,
+          .num_comp = ml->num_eq,
+          .num_basis = ml->num_basis,
+          .is_odd = is_odd,
+          .wall_geom = ml->is_mapped ? ml->geom : 0,
+          .wall_vec_comp = 1,
+          .range = &ml->local,
+          .range_ext = &ml->local_ext,
+          .ghost_r = &ml->ghost[e],
+          .use_gpu = use_gpu,
+        });
+    }
+  }
+}
+
+// Limit the state (its ghost cells set), on the device through a device copy.
+static void
+mapped_limiter_apply(struct mapped_limiter *ml, struct gkyl_array *fluid, bool use_gpu)
+{
+  if (use_gpu) {
+    struct gkyl_array *fluid_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, fluid->ncomp, fluid->size);
+    gkyl_array_copy(fluid_dev, fluid);
+    mapped_limiter_apply(ml, fluid_dev, false);
+    gkyl_array_copy(fluid, fluid_dev);
+    gkyl_array_release(fluid_dev);
+    return;
+  }
+  if (ml->is_mapped) {
+    gkyl_dg_calc_fluid_vars_limiter_mapped(ml->up, &ml->local, ml->num_ghost, ml->lim_ghost, fluid);
+  } else {
+    for (int i = 0; i < ml->num_ghost; ++i) {
+      gkyl_dg_limiter_ghost_advance(ml->lim_ghost[i], fluid);
+    }
+    gkyl_dg_calc_fluid_vars_limiter(ml->up, &ml->local, fluid);
+  }
+}
+
+static void
+mapped_limiter_release(struct mapped_limiter *ml)
+{
+  for (int i = 0; i < ml->num_ghost; ++i) {
+    gkyl_dg_limiter_ghost_release(ml->lim_ghost[i]);
+  }
+  gkyl_dg_calc_fluid_vars_release(ml->up);
+  if (ml->is_mapped) {
+    gkyl_dg_metric_records_release(ml->records);
+    gkyl_dg_geom_release(ml->dg_geom);
+  }
+  gkyl_wave_geom_release(ml->geom);
+}
+
+// A physical state with a different value in every coefficient of every cell of the local range
+// (density and pressure near 1, slopes of the size slope of the cell values), and the periodic
+// image in the ghost cells, direction by direction.
+static void
+mapped_limiter_random_state(
+  const struct mapped_limiter *ml, double gas_gamma, double slope, struct gkyl_array *fluid
+)
+{
+  int cdim = ml->cdim, nb = ml->num_basis, num_eq = ml->num_eq;
+  double c0 = pow(sqrt(2.0), cdim);
+  uint64_t seed = 20261213ULL + cdim;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &ml->local);
+  while (gkyl_range_iter_next(&iter)) {
+    double *f = gkyl_array_fetch(fluid, gkyl_range_idx(&ml->local, iter.idx));
+    double rho = 1.0 + 0.4 * rnd(&seed), pr = 0.8 + 0.4 * rnd(&seed), mean[5], kin = 0.0;
+    mean[0] = rho;
+    for (int i = 0; i < 3; ++i) {
+      double vel = 0.8 * (rnd(&seed) - 0.5);
+      mean[1 + i] = rho * vel;
+      kin += 0.5 * rho * vel * vel;
+    }
+    mean[4] = pr / (gas_gamma - 1.0) + kin;
+    for (int c = 0; c < num_eq; ++c) {
+      f[c * nb] = c0 * mean[c];
+      for (int k = 1; k < nb; ++k) {
+        f[c * nb + k] = slope * c0 * (rnd(&seed) - 0.5);
+      }
+    }
+  }
+  for (int d = 0; d < cdim; ++d) {
+    int lo = ml->local.lower[d], up = ml->local.upper[d];
+    gkyl_range_iter_init(&iter, &ml->local_ext);
+    while (gkyl_range_iter_next(&iter)) {
+      if (iter.idx[d] >= lo && iter.idx[d] <= up) {
+        continue;
+      }
+      int src_idx[GKYL_MAX_DIM];
+      gkyl_copy_int_arr(cdim, iter.idx, src_idx);
+      src_idx[d] = iter.idx[d] < lo ? up : lo;
+      double *out = gkyl_array_fetch(fluid, gkyl_range_idx(&ml->local_ext, iter.idx));
+      const double *in = gkyl_array_cfetch(fluid, gkyl_range_idx(&ml->local_ext, src_idx));
+      for (int k = 0; k < num_eq * nb; ++k) {
+        out[k] = in[k];
+      }
+    }
+  }
+}
+
+struct uniform_state_ctx {
+  int num_eq;
+  double q[5];
+};
+
+static void
+uniform_state(double t, const double *xn, double *fout, void *ctx)
+{
+  const struct uniform_state_ctx *us = ctx;
+  for (int i = 0; i < us->num_eq; ++i) {
+    fout[i] = us->q[i];
+  }
+}
+
+static struct gkyl_wv_eqn *
+mapped_limiter_wv_eqn(bool is_iso)
+{
+  return is_iso ? gkyl_wv_iso_euler_new(0.8, false) : gkyl_wv_euler_new(1.4, false);
+}
+
+// Wavy maps: a uniform physical state is not changed, and a rough state keeps its cell averages
+// while the limiter changes it. With walls, the edges of direction 0 take the ghost averages of
+// reflecting walls.
+static void
+test_limiter_mapped_wavy(int cdim, bool is_iso, bool has_walls, bool use_gpu)
+{
+  struct mapped_limiter ml;
+  double lower[] = {0.0, 0.0, 0.0}, upper[] = {1.0, 1.0, 1.0};
+  evalf_t map = cdim == 1 ? wavy1_map : (cdim == 2 ? wavy2_map : wavy3_map);
+  struct gkyl_wv_eqn *wv_eqn = mapped_limiter_wv_eqn(is_iso);
+  mapped_limiter_init(&ml, cdim, lower, upper, map, 0, wv_eqn, has_walls, use_gpu);
+  int nb = ml.num_basis, ncomp = ml.num_eq * nb;
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, ml.local_ext.volume);
+  struct gkyl_array *fluid0 = gkyl_array_new(GKYL_DOUBLE, ncomp, ml.local_ext.volume);
+
+  // Uniform physical state: the projection of the state times the Jacobian (ghost cells too).
+  struct uniform_state_ctx us = {.num_eq = ml.num_eq, .q = {1.3, 0.5, -0.4, 0.3, 3.1}};
+  gkyl_dg_geom_proj_jac(
+    ml.dg_geom, &ml.basis, &ml.local_ext, 0.0, uniform_state, &us, ml.num_eq, fluid
+  );
+  gkyl_array_copy(fluid0, fluid);
+  mapped_limiter_apply(&ml, fluid, use_gpu);
+  double max_change = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &ml.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&ml.local, iter.idx);
+    const double *f = gkyl_array_cfetch(fluid, loc), *f0 = gkyl_array_cfetch(fluid0, loc);
+    for (int k = 0; k < ncomp; ++k) {
+      max_change = fmax(max_change, fabs(f[k] - f0[k]));
+    }
+  }
+  // With walls the limiter may act on the boundary cells of a uniform flow (the ghost averages
+  // mirror its momentum): the uniform state is checked without them.
+  TEST_CHECK(has_walls || max_change < 1.0e-13);
+  TEST_MSG(
+    "%dx %s: largest change of a uniform state %.3e", cdim, is_iso ? "iso" : "euler", max_change
+  );
+
+  // Rough state times the Jacobian at the nodes of every cell: the physical state of a cell is the
+  // random state, whose ghost cells hold the periodic image.
+  mapped_limiter_random_state(&ml, 1.4, 0.3, fluid0);
+  gkyl_dg_geom_rescale_jac(ml.dg_geom, &ml.basis, &ml.local_ext, ml.num_eq, fluid0, fluid);
+  gkyl_array_copy(fluid0, fluid);
+  mapped_limiter_apply(&ml, fluid, use_gpu);
+  bool is_avg_same = true;
+  max_change = 0.0;
+  gkyl_range_iter_init(&iter, &ml.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&ml.local, iter.idx);
+    const double *f = gkyl_array_cfetch(fluid, loc), *f0 = gkyl_array_cfetch(fluid0, loc);
+    for (int c = 0; c < ml.num_eq; ++c) {
+      is_avg_same = is_avg_same && f[c * nb] == f0[c * nb];
+      for (int k = 1; k < nb; ++k) {
+        max_change = fmax(max_change, fabs(f[c * nb + k] - f0[c * nb + k]));
+      }
+    }
+  }
+  TEST_CHECK(is_avg_same);
+  TEST_CHECK(max_change > 1.0e-2);
+  TEST_MSG(
+    "%dx %s: largest change of a rough state %.3e", cdim, is_iso ? "iso" : "euler", max_change
+  );
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(fluid0);
+  mapped_limiter_release(&ml);
+  gkyl_wv_eqn_release(wv_eqn);
+}
+
+// The affine map against the limiter without the map on the stretched grid.
+static void
+test_limiter_mapped_affine(int cdim, bool is_iso, bool has_walls)
+{
+  struct affine_map_ctx am;
+  affine_map_ctx_init(&am, cdim);
+  double lower[] = {0.0, 0.0, 0.0}, upper[] = {1.0, 1.0, 1.0}, lower_ref[3], upper_ref[3];
+  double jac = 1.0;
+  for (int d = 0; d < 3; ++d) {
+    lower_ref[d] = am.stretch[d] * lower[d];
+    upper_ref[d] = am.stretch[d] * upper[d];
+  }
+  for (int d = 0; d < cdim; ++d) {
+    jac *= am.stretch[d];
+  }
+  struct gkyl_wv_eqn *wv_eqn = mapped_limiter_wv_eqn(is_iso);
+  struct mapped_limiter ref, map;
+  mapped_limiter_init(&ref, cdim, lower_ref, upper_ref, 0, 0, wv_eqn, has_walls, false);
+  mapped_limiter_init(&map, cdim, lower, upper, affine_map, &am, wv_eqn, has_walls, false);
+  int nb = ref.num_basis, ncomp = ref.num_eq * nb;
+  long ncells = ref.local_ext.volume;
+  struct gkyl_array *fluid_ref = gkyl_array_new(GKYL_DOUBLE, ncomp, ncells);
+  struct gkyl_array *fluid_map = gkyl_array_new(GKYL_DOUBLE, ncomp, ncells);
+  struct gkyl_array *fluid_ref0 = gkyl_array_new(GKYL_DOUBLE, ncomp, ncells);
+
+  // The state of the mapped grid: J times the state, with the momentum rotated (ghost cells too).
+  mapped_limiter_random_state(&ref, 1.4, 0.3, fluid_ref);
+  gkyl_array_copy(fluid_ref0, fluid_ref);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &ref.local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&ref.local_ext, iter.idx);
+    const double *f_ref = gkyl_array_cfetch(fluid_ref, loc);
+    double *f_map = gkyl_array_fetch(fluid_map, loc);
+    for (int k = 0; k < nb; ++k) {
+      f_map[k] = jac * f_ref[k];
+      for (int i = 0; i < 3; ++i) {
+        f_map[(1 + i) * nb + k] = 0.0;
+        for (int j = 0; j < 3; ++j) {
+          f_map[(1 + i) * nb + k] += jac * am.rot[i][j] * f_ref[(1 + j) * nb + k];
+        }
+      }
+      if (!is_iso) {
+        f_map[4 * nb + k] = jac * f_ref[4 * nb + k];
+      }
+    }
+  }
+
+  mapped_limiter_apply(&ref, fluid_ref, false);
+  mapped_limiter_apply(&map, fluid_map, false);
+
+  double max_err = 0.0, max_change = 0.0, scale = 0.0;
+  gkyl_range_iter_init(&iter, &ref.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&ref.local, iter.idx);
+    const double *f_ref = gkyl_array_cfetch(fluid_ref, loc);
+    const double *f_ref0 = gkyl_array_cfetch(fluid_ref0, loc);
+    const double *f_map = gkyl_array_cfetch(fluid_map, loc);
+    for (int k = 0; k < nb; ++k) {
+      max_err = fmax(max_err, fabs(f_map[k] - jac * f_ref[k]));
+      for (int i = 0; i < 3; ++i) {
+        double expected = 0.0;
+        for (int j = 0; j < 3; ++j) {
+          expected += jac * am.rot[i][j] * f_ref[(1 + j) * nb + k];
+        }
+        max_err = fmax(max_err, fabs(f_map[(1 + i) * nb + k] - expected));
+      }
+      if (!is_iso) {
+        max_err = fmax(max_err, fabs(f_map[4 * nb + k] - jac * f_ref[4 * nb + k]));
+      }
+    }
+    for (int k = 0; k < ncomp; ++k) {
+      max_change = fmax(max_change, fabs(f_ref[k] - f_ref0[k]));
+      scale = fmax(scale, fabs(jac * f_ref[k]));
+    }
+  }
+  TEST_CHECK(max_change > 1.0e-2);
+  TEST_CHECK(max_err < 1.0e-12 * scale);
+  TEST_MSG(
+    "%dx %s walls %d: largest difference %.3e of %.3e (the limiter changes %.3e)", cdim,
+    is_iso ? "iso" : "euler", has_walls, max_err, scale, max_change
+  );
+
+  gkyl_array_release(fluid_ref);
+  gkyl_array_release(fluid_map);
+  gkyl_array_release(fluid_ref0);
+  mapped_limiter_release(&ref);
+  mapped_limiter_release(&map);
+  gkyl_wv_eqn_release(wv_eqn);
+}
+
+static void
+test_limiter_mapped(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    for (int iso = 0; iso < 2; ++iso) {
+      test_limiter_mapped_wavy(cdim, iso == 1, false, false);
+      test_limiter_mapped_wavy(cdim, iso == 1, true, false);
+      test_limiter_mapped_affine(cdim, iso == 1, false);
+      test_limiter_mapped_affine(cdim, iso == 1, true);
+    }
+  }
+}
+
+#ifdef GKYL_HAVE_CUDA
+// The limiter of the mapped grid on the device (Euler; isothermal Euler runs on the host only).
+static void
+test_limiter_mapped_dev(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    test_limiter_mapped_wavy(cdim, false, false, true);
+    test_limiter_mapped_wavy(cdim, false, true, true);
+  }
+}
+#endif
+
 TEST_LIST = {
   {"p1_tensor_kernels", test_p1_tensor_kernels},
   {"prim_1x", test_prim_1x},
@@ -1249,5 +1707,9 @@ TEST_LIST = {
   {"iso_limiter_3x", test_iso_limiter_3x},
   {"limiter_diagonal_2x", test_limiter_diagonal_2x},
   {"limiter_diagonal_3x", test_limiter_diagonal_3x},
+  {"limiter_mapped", test_limiter_mapped},
+#ifdef GKYL_HAVE_CUDA
+  {"limiter_mapped_dev", test_limiter_mapped_dev},
+#endif
   {NULL, NULL}
 };

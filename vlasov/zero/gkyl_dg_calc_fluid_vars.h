@@ -2,6 +2,8 @@
 
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_limiter_ghost.h>
+#include <gkyl_dg_metric_records.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_grid.h>
 #include <gkyl_wave_geom.h>
@@ -26,6 +28,10 @@ struct gkyl_dg_calc_fluid_vars_inp {
   // basis in our orthonormal expansion psi_1 = sqrt(3)/sqrt(2^cdim)*x. This factor can be made
   // smaller (larger) to increase (decrease) the diffusion from the slope limiter.
   double limiter_fac;
+  // Records of the geometry of a grid mapped by mapc2p, of a gkyl_dg_geom with 2 nodes per
+  // direction, or 0 on a grid without that map: the slope limiter of the mapped grid
+  // (gkyl_dg_calc_fluid_vars_limiter_mapped) reads the Jacobian of the map at the nodes.
+  const struct gkyl_dg_metric_records *records;
   bool use_gpu; // bool to determine if on GPU
 };
 
@@ -78,6 +84,28 @@ void gkyl_dg_calc_fluid_vars_advance(
  */
 void gkyl_dg_calc_fluid_vars_limiter(
   struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, struct gkyl_array *fluid
+);
+
+/**
+ * Limit slopes for fluid variables on a grid mapped by mapc2p (an updater with records), where the
+ * state is J times the physical state, with J the Jacobian of the map. The limiter acts on the
+ * physical state, the expansion of the state times the reciprocal of the projection of J at the
+ * nodes, in the cells of the range and their neighbors, with the wave geometry of the updater for
+ * the frames of the cells. It adds to the state the change J (Q_lim - Q - beta) at the nodes, where
+ * the constant beta of each component keeps the cell average of the state: the limiter conserves,
+ * and a uniform physical state has no slope to limit.
+ *
+ * @param up         Updater for computing fluid variables
+ * @param conf_range Configuration space range (a sub-range of the range of the records, which
+ *                   holds its neighbors)
+ * @param num_ghost  Number of updaters of the ghost averages
+ * @param ghost      Updaters of the ghost averages of the physical state at the edges of the
+ *                   domain, applied before the limiter
+ * @param fluid      Input (and Output after limiting) array of fluid variables J [rho, rho ux, rho uy, rho uz, ...]
+ */
+void gkyl_dg_calc_fluid_vars_limiter_mapped(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, int num_ghost,
+  struct gkyl_dg_limiter_ghost *const *ghost, struct gkyl_array *fluid
 );
 
 /**
@@ -176,6 +204,11 @@ void gkyl_dg_calc_fluid_vars_advance_cu(
 
 void gkyl_dg_calc_fluid_vars_limiter_cu(
   struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, struct gkyl_array *fluid
+);
+
+void gkyl_dg_calc_fluid_vars_limiter_mapped_cu(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, int num_ghost,
+  struct gkyl_dg_limiter_ghost *const *ghost, struct gkyl_array *fluid
 );
 
 void gkyl_dg_calc_fluid_integrated_vars_cu(
