@@ -124,6 +124,8 @@ def prepareTrustedCacheTools(String root) {
             mkdir -p "$CI_CONTROL_DIR"
             cp "$CI_TRUSTED_DIR/ci/jenkins/cache_manager.py" "$CI_CONTROL_DIR/"
             cp "$CI_TRUSTED_DIR/ci/jenkins/baseline_cache.sh" "$CI_CONTROL_DIR/"
+            cp "$CI_TRUSTED_DIR/ci/jenkins/dependency_cache.py" "$CI_CONTROL_DIR/"
+            cp "$CI_TRUSTED_DIR/ci/jenkins/prebuilt_config.py" "$CI_CONTROL_DIR/"
             printf '. "%s/%s"\n' "$CI_TRUSTED_DIR" "$SLURM_CI_ENV_SCRIPT" > "$CI_CONTROL_DIR/module_load.sh"
             chmod +x "$CI_CONTROL_DIR/baseline_cache.sh"
         '''
@@ -131,6 +133,11 @@ def prepareTrustedCacheTools(String root) {
     env.CI_CACHE_MANAGER = "${control}/cache_manager.py"
     env.CI_BASELINE_CACHE_TOOL = "${control}/baseline_cache.sh"
     env.CI_OBSERVATION_REPORTER = "${env.CI_TRUSTED_DIR}/ci/jenkins/github_report.py"
+    env.CI_CACHE_MKDEPS_SCRIPT = env.SLURM_CI_MKDEPS_SCRIPT
+    env.CI_CACHE_CONFIGURE_SCRIPT = env.SLURM_CI_CONFIGURE_SCRIPT
+    env.CI_CACHE_ENV_SCRIPT = env.SLURM_CI_ENV_SCRIPT
+    env.CI_CACHE_PROFILE_SCRIPT = "ci/jenkins/slurm-clusters/slurm_ci_profile_${env.GKEYLL_CI_CLUSTER}.sh"
+    env.CI_CACHE_DRIVER_SCRIPT = 'ci/jenkins/slurm-build.sh'
 }
 
 def cacheManager(String command, String sha = '') {
@@ -647,6 +654,7 @@ def runSlurmPipeline = {
 platform=${env.CI_CACHE_PLATFORM}
 baseline_commit=${baselineCommit}
 config_hash=${env.SLURM_CI_CONFIG_HASH}
+dependency_key=${readFile('ci-baseline-dependency-cache.txt').readLines().find { it.startsWith('key=') }?.substring(4) ?: ''}
 serial_c_results=present
 parallel_c_4_results=present
 """
@@ -712,7 +720,7 @@ parallel_c_4_results=present
                 sh 'cp "$CI_SLURM_CONFIG" ci-slurm-profile.json'
                 if (candidateDir) sh "'${env.CI_BASELINE_CACHE_TOOL}' stage-candidate-artifacts '${gkeyllCiRoot}' '${env.CI_CACHE_PLATFORM}' '${candidateCommit}' '${env.WORKSPACE}'"
                 archiveArtifacts allowEmptyArchive: true,
-                    artifacts: 'ci-*-observations.json,ci-observation-logs/**/*,ci-ok2fail*,ci-slurm-profile.json,ci-selection.txt,ci-baseline-preflight.txt,ci-baseline-cache.txt,ci-trusted-checker-commit.txt,ci-candidate-commit.txt,ci-baseline-commit.txt,*-unit-results.txt,*-c-compile-seconds.txt,ci-timing-summary.txt,ci-serial-regression-summary.txt,ci-parallel-regression-summary.txt,ci-failure-summary.txt,slurm-*.out,slurm-*-job-id.txt,slurm-*-job-id.txt.owner,slurm-*-job-status.txt,build/**/*.log,gkylsoft/gkeyll-results/**/regressiondb,gkylsoft/gkeyll-results/**/_rr_failures.txt'
+                    artifacts: 'ci-*-observations.json,ci-observation-logs/**/*,ci-ok2fail*,ci-slurm-profile.json,ci-selection.txt,ci-baseline-preflight.txt,ci-baseline-cache.txt,ci-*-adas-cache.txt,ci-*-dependency-cache.txt,ci-trusted-checker-commit.txt,ci-candidate-commit.txt,ci-baseline-commit.txt,*-unit-results.txt,*-c-compile-seconds.txt,ci-timing-summary.txt,ci-serial-regression-summary.txt,ci-parallel-regression-summary.txt,ci-failure-summary.txt,slurm-*.out,slurm-*-job-id.txt,slurm-*-job-id.txt.owner,slurm-*-job-status.txt,build/**/*.log,gkylsoft/gkeyll-results/**/regressiondb,gkylsoft/gkeyll-results/**/_rr_failures.txt'
             } catch (err) {
                 recordFinalizationFailure('Archive artifacts', 'Slurm CI artifact archival failed.', err)
             }
