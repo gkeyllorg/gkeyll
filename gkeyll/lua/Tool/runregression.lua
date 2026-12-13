@@ -1761,7 +1761,20 @@ local function compareFiles(f1, f2, absTol, relTol)
          local balanceName = f1:match("[_%-]balance_([a-z]+)%.gkyl$")
          if f1:find("/gyrokinetic/", 1, true) and
             (balanceName == "particle" or balanceName == "energy") then
-            local passed, reason = G0.Zero.scaledGyrokineticBalanceDiff(f1, f2, absTol, relTol)
+            local scaleFile, dtFile
+            if balanceName == "particle" then
+               local prefix = f1:match("^(.*)_balance_particle%.gkyl$")
+               local app = prefix and prefix:match("^(.*)%-[^/]+$")
+               if app then
+                  scaleFile = prefix .. "_integrated_M0M1M2parM2perp.gkyl"
+                  dtFile = app .. "-dt.gkyl"
+                  if not lfs.attributes(scaleFile) or not lfs.attributes(dtFile) then
+                     scaleFile, dtFile = nil, nil
+                  end
+               end
+            end
+            local passed, reason = G0.Zero.scaledGyrokineticBalanceDiff(
+               f1, f2, absTol, relTol, scaleFile, dtFile)
             if passed == nil then return false, reason end
             if not passed then return false, reason, "numerical" end
             return true
@@ -1778,7 +1791,7 @@ local function compareFiles(f1, f2, absTol, relTol)
             local scaled, ratio = scaledGyrokineticIntegratedRetry(f1, f2, absTol, relTol)
             if scaled then return true end
             if scaled == false then
-               return false, string.format("GK integrated momentum scale-aware max_ratio=%.3g", ratio), "numerical"
+               return false, string.format("GK integrated scale-aware max_ratio=%.3g", ratio), "numerical"
             end
             verboseLog(string.format(
                "    ... dynvec max abs diff %g (tol %g), max rel diff %g (tol %g)\n",

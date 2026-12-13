@@ -176,6 +176,8 @@ test_scale_aware_comparison(void)
   write_balance("gk-rate-small.gkyl", 4, (double[]){-1e10, 1e19, -1e20, -1e20});
   write_balance("gk-rate-large.gkyl", 4, (double[]){-1e10, 1e21, -1e20, -1e20});
   write_balance("gk-rate-energy.gkyl", 4, (double[]){-1e10, 1e19, -2e20, -1e20});
+  write_balance("gk-rate-roundoff.gkyl", 4, (double[]){-1e10 + 1e7, 0, -1e20 + 1e17, -1e20});
+  write_balance("gk-rate-density-large.gkyl", 4, (double[]){-1e10 + 1e9, 0, -1e20, -1e20});
   write_balance("gk-rate-bad.gkyl", 4, (double[]){-1e10, nan_value, -1e20, -1e20});
   write_balance("gk-dt.gkyl", 1, (double[]){0.01});
   write_balance("gk-dt-zero.gkyl", 1, (double[]){0});
@@ -203,6 +205,11 @@ test_scale_aware_comparison(void)
   write_balance("balance-norm-drift.gkyl", 6, (double[]){1e9, 1e-8, -1e21, 0, 0, 1e21});
   write_balance("balance-rate-drift.gkyl", 6, (double[]){1e9, 1e-16, -1.001e21, 0, 0, 1e21});
   write_balance("balance-nonfinite.gkyl", 6, (double[]){1e9, nan_value, -1e21, 0, 0, 1e21});
+  write_balance("balance-nearzero.gkyl", 6, (double[]){1e5, 1e-17, -1e5, 0, 0, 0});
+  write_balance("balance-nearzero-roundoff.gkyl", 6, (double[]){2e5, 2e-17, -2e5, 0, 0, 0});
+  write_balance("balance-nearzero-large.gkyl", 6, (double[]){1e9, 1e-17, -1e9, 0, 0, 0});
+  write_balance("balance-nearzero-source.gkyl", 6, (double[]){2e5, 2e-17, -2e5, 1e5, 0, 0});
+  write_balance("balance-nearzero-bflux.gkyl", 6, (double[]){2e5, 2e-17, -2e5, 0, 0, 1e5});
   write_balance("balance-energy.gkyl", 8, (double[]){1e9, 0.1, -1e21, 0, 0, 1e21, 0, 0});
   write_balance(
     "balance-energy-close.gkyl", 8, (double[]){2e9, 0.100000001, -1e21, 0, 0, 1e21, 0, 0}
@@ -253,6 +260,11 @@ test_scale_aware_comparison(void)
     "assert(gk('gk-rate-small.gkyl','gk-dt.gkyl'))\n"
     "assert(not gk('gk-rate-large.gkyl','gk-dt.gkyl'))\n"
     "assert(not gk('gk-rate-energy.gkyl','gk-dt.gkyl'))\n"
+    "assert(gk('gk-rate-roundoff.gkyl','gk-dt.gkyl'))\n"
+    "assert(gk('gk-rate-roundoff.gkyl','gk-dt-zero.gkyl')==nil)\n"
+    "assert(gk('gk-rate-roundoff.gkyl','gk-dt-wrong-time.gkyl')==nil)\n"
+    "local pass,ratio=gk('gk-rate-density-large.gkyl','gk-dt.gkyl')\n"
+    "assert(pass==false and ratio>32*2.220446049250313e-16)\n"
     "assert(not gk('gk-rate-bad.gkyl','gk-dt.gkyl'))\n"
     "assert(gk('gk-rate-small.gkyl','gk-dt-zero.gkyl')==nil)\n"
     "assert(gk('gk-rate-small.gkyl','gk-dt-wrong-time.gkyl')==nil)\n"
@@ -296,6 +308,12 @@ test_scale_aware_comparison(void)
     "assert(yd.is_compatible and math.abs(yd.min_abs_diff)>1e-7 and yd.max_rel_diff==1 and yd.within_combined_tol)\n"
     "assert(not z.dynvecDiff('mixed-base-dyn.gkyl','mixed-far-dyn.gkyl',1e-7,1e-7).within_combined_tol)\n"
     "assert(z.scaledGyrokineticBalanceDiff('balance-base.gkyl','balance-roundoff.gkyl',1e-7,1e-7))\n"
+    "assert(z.scaledGyrokineticBalanceDiff('balance-nearzero.gkyl','balance-nearzero-roundoff.gkyl',1e-7,1e-7,'gk-scale.gkyl','gk-dt.gkyl'))\n"
+    "assert(not z.scaledGyrokineticBalanceDiff('balance-nearzero.gkyl','balance-nearzero-large.gkyl',1e-7,1e-7,'gk-scale.gkyl','gk-dt.gkyl'))\n"
+    "assert(not z.scaledGyrokineticBalanceDiff('balance-nearzero.gkyl','balance-nearzero-source.gkyl',1e-7,1e-7,'gk-scale.gkyl','gk-dt.gkyl'))\n"
+    "assert(not z.scaledGyrokineticBalanceDiff('balance-nearzero.gkyl','balance-nearzero-bflux.gkyl',1e-7,1e-7,'gk-scale.gkyl','gk-dt.gkyl'))\n"
+    "assert(z.scaledGyrokineticBalanceDiff('balance-nearzero.gkyl','balance-nearzero-roundoff.gkyl',1e-7,1e-7,'missing.gkyl','gk-dt.gkyl')==nil)\n"
+    "assert(z.scaledGyrokineticBalanceDiff('balance-nearzero.gkyl','balance-nearzero-roundoff.gkyl',1e-7,1e-7,'gk-scale.gkyl','gk-dt-wrong-time.gkyl')==nil)\n"
     "assert(not z.scaledGyrokineticBalanceDiff('balance-base.gkyl','balance-raw-drift.gkyl',1e-7,1e-7))\n"
     "assert(z.dynvecDiff('balance-base.gkyl','balance-norm-drift.gkyl',1e-7,1e-7).within_combined_tol)\n"
     "assert(not z.scaledGyrokineticBalanceDiff('balance-base.gkyl','balance-norm-drift.gkyl',1e-7,1e-7))\n"
@@ -356,11 +374,22 @@ test_scale_aware_comparison(void)
   remove("mixed-base-dyn.gkyl");
   remove("mixed-close-dyn.gkyl");
   remove("mixed-far-dyn.gkyl");
-  const char *balance_files[] = {"balance-base.gkyl",       "balance-roundoff.gkyl",
-                                 "balance-raw-drift.gkyl",  "balance-norm-drift.gkyl",
-                                 "balance-rate-drift.gkyl", "balance-nonfinite.gkyl",
-                                 "balance-energy.gkyl",     "balance-energy-close.gkyl",
-                                 "balance-energy-far.gkyl"};
+  const char *balance_files[] = {
+    "balance-base.gkyl",
+    "balance-roundoff.gkyl",
+    "balance-raw-drift.gkyl",
+    "balance-norm-drift.gkyl",
+    "balance-rate-drift.gkyl",
+    "balance-nonfinite.gkyl",
+    "balance-energy.gkyl",
+    "balance-energy-close.gkyl",
+    "balance-energy-far.gkyl",
+    "balance-nearzero.gkyl",
+    "balance-nearzero-roundoff.gkyl",
+    "balance-nearzero-large.gkyl",
+    "balance-nearzero-source.gkyl",
+    "balance-nearzero-bflux.gkyl"
+  };
   for (size_t i = 0; i < sizeof(balance_files) / sizeof(balance_files[0]); ++i) {
     remove(balance_files[i]);
   }
@@ -376,11 +405,15 @@ test_scale_aware_comparison(void)
   for (size_t i = 0; i < sizeof(vlasov_files) / sizeof(vlasov_files[0]); ++i) {
     remove(vlasov_files[i]);
   }
-  const char *gk_files[] = {"gk-scale.gkyl",         "gk-correction.gkyl", "gk-pos-small.gkyl",
-                            "gk-rate-small.gkyl",    "gk-rate-large.gkyl", "gk-rate-energy.gkyl",
-                            "gk-rate-bad.gkyl",      "gk-dt.gkyl",         "gk-dt-zero.gkyl",
-                            "gk-dt-wrong-time.gkyl", "gk-ham.gkyl",        "gk-ham-small.gkyl",
-                            "gk-ham-large.gkyl",     "gk-m1.gkyl",         "gk-m1-small.gkyl"};
+  const char *gk_files[] = {"gk-scale.gkyl",         "gk-correction.gkyl",
+                            "gk-pos-small.gkyl",     "gk-rate-small.gkyl",
+                            "gk-rate-large.gkyl",    "gk-rate-energy.gkyl",
+                            "gk-rate-roundoff.gkyl", "gk-rate-density-large.gkyl",
+                            "gk-rate-bad.gkyl",      "gk-dt.gkyl",
+                            "gk-dt-zero.gkyl",       "gk-dt-wrong-time.gkyl",
+                            "gk-ham.gkyl",           "gk-ham-small.gkyl",
+                            "gk-ham-large.gkyl",     "gk-m1.gkyl",
+                            "gk-m1-small.gkyl"};
   for (size_t i = 0; i < sizeof(gk_files) / sizeof(gk_files[0]); ++i) {
     remove(gk_files[i]);
   }
