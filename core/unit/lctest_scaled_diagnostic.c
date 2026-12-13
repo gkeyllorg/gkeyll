@@ -787,10 +787,94 @@ test_modal_dispatch_ho(void)
   rmdir(dir);
 }
 
+static void
+test_spatial_rms_dispatch_ho(void)
+{
+  char dir[] = "/tmp/gkeyll-spatial-rms-XXXXXX";
+  TEST_ASSERT(mkdtemp(dir) != NULL);
+  char root[4096], base_path[4096], cand_path[4096], old[4096];
+  TEST_ASSERT(getcwd(old, sizeof old) != NULL);
+  snprintf(root, sizeof root, "%s/gyrokinetic", dir);
+  TEST_ASSERT(mkdir(root, 0700) == 0);
+  snprintf(base_path, sizeof base_path, "%s/base-ion_lbo_nu_prim_moms_1.gkyl", root);
+  snprintf(cand_path, sizeof cand_path, "%s/cand-ion_lbo_nu_prim_moms_1.gkyl", root);
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, 1, 1);
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 1, (double[]){0}, (double[]){1}, (int[]){2});
+  struct gkyl_array *base = mkarr(2 * basis.num_basis, 2);
+  struct gkyl_array *cand = mkarr(2 * basis.num_basis, 2);
+  gkyl_array_clear(base, 0);
+  ((double *)gkyl_array_fetch(base, 1))[0] = 1000;
+  gkyl_array_copy(cand, base);
+  double *changed = gkyl_array_fetch(cand, 0);
+  changed[0] = 5e-5;
+  const char *description = "Drift velocity and thermal speed squared, times collision frequency, "
+                            "summed over colliding species.";
+  write_modal_field(base_path, &grid, &basis, base, description, "modal");
+  write_modal_field(cand_path, &grid, &basis, cand, description, "modal");
+  lua_State *L = luaL_newstate();
+  luaL_openlibs(L);
+  gkyl_zero_lw_openlibs(L);
+  lua_pushstring(L, old);
+  lua_setglobal(L, "repositoryRoot");
+  lua_pushstring(L, base_path);
+  lua_setglobal(L, "basePath");
+  lua_pushstring(L, cand_path);
+  lua_setglobal(L, "candPath");
+  check_lua(
+    L,
+    "package.path=repositoryRoot..'/gkeyll/lua/?.lua;'..package.path\n"
+    "local f=assert(io.open(repositoryRoot..'/gkeyll/lua/Tool/runregression.lua'))\n"
+    "local src=f:read('*a'); f:close()\n"
+    "local section=assert(src:match('(local function diffMagnitudes.-)%-%- %-%-%-%- Post%-run'))\n"
+    "local prelude=[[local function noop() end\n"
+    "local log,verboseLog=noop,noop\n"
+    "local function shortPath(p) return p end\n"
+    "local basename=shortPath\n"
+    "local lfs={attributes=function(p) local f=io.open(p); if f then f:close(); return true end end}\n]]\n"
+    "compare=assert(loadstring(prelude..section..'\\nreturn compareFiles'))()\n"
+    "function check(expected) local ok,why=compare(basePath,candPath,1e-7,1e-7); assert(ok==expected,why) end\n"
+    "function rms() local g,b=G0.Zero.arrayNewFromFile(basePath); local _,c=G0.Zero.arrayNewFromFile(candPath)\n"
+    " local r=G0.Zero.createGridRanges(g,{0,0,0}); return G0.Zero.spatialRmsDiff(b,c,r,1e-7,1e-7) end\n"
+    "assert(rms()) check(true)\n"
+  );
+  changed[1] = 5e-5; // Its baseline coefficient is zero everywhere.
+  write_modal_field(cand_path, &grid, &basis, cand, description, "modal");
+  check_lua(L, "assert(not rms()) check(false)");
+  changed[1] = 0;
+  changed[0] = 1e-3;
+  write_modal_field(cand_path, &grid, &basis, cand, description, "modal");
+  check_lua(L, "assert(not rms()) check(false)");
+  changed[0] = 5e-5;
+  write_modal_field(cand_path, &grid, &basis, cand, "Unrelated diagnostic.", "modal");
+  check_lua(L, "assert(rms()) check(false)");
+  write_modal_field(cand_path, &grid, &basis, cand, description, "nodal");
+  check_lua(L, "check(false)");
+  uint64_t nan_bits = UINT64_C(0x7ff8000000000000);
+  memcpy(changed, &nan_bits, sizeof nan_bits);
+  write_modal_field(cand_path, &grid, &basis, cand, description, "modal");
+  check_lua(L, "assert(rms()==nil) check(false)");
+  changed[0] = 5e-5;
+  struct gkyl_array *wrong = mkarr(3 * basis.num_basis, 2);
+  gkyl_array_clear(wrong, 0);
+  write_modal_field(cand_path, &grid, &basis, wrong, description, "modal");
+  check_lua(L, "assert(rms()==nil) check(false)");
+  gkyl_array_release(wrong);
+  remove(base_path);
+  remove(cand_path);
+  gkyl_array_release(base);
+  gkyl_array_release(cand);
+  lua_close(L);
+  rmdir(root);
+  rmdir(dir);
+}
+
 TEST_LIST = {
   {"scale_aware_comparison", test_scale_aware_comparison},
   {"modal_field_comparison_ho", test_modal_field_comparison_ho},
   {"modal_dispatch_ho", test_modal_dispatch_ho},
+  {"spatial_rms_dispatch_ho", test_spatial_rms_dispatch_ho},
   {NULL, NULL}
 };
 

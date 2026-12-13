@@ -479,6 +479,105 @@ array_diff_lw(lua_State *L)
   return 1;
 }
 
+// Compare each stored coefficient against its baseline spatial RMS. This is
+// independent of the diagnostic's meaning, so callers select eligible files.
+// Returns (passed, worst_ratio, cell_indices, coefficient), or (nil, reason).
+static int
+spatial_rms_diff_lw(lua_State *L)
+{
+  struct gkyl_array *baseline =
+    (*(struct array_lw **)luaL_checkudata(L, 1, ARRAY_METATABLE_NM))->arr;
+  struct gkyl_array *candidate =
+    (*(struct array_lw **)luaL_checkudata(L, 2, ARRAY_METATABLE_NM))->arr;
+  struct gkyl_range *range =
+    &(*(struct range_lw **)luaL_checkudata(L, 3, RANGE_METATABLE_NM))->range;
+  double abs_tol = luaL_checknumber(L, 4), rel_tol = luaL_checknumber(L, 5);
+  luaL_argcheck(L, finite_double(abs_tol) && abs_tol >= 0, 4, "invalid absolute tolerance");
+  luaL_argcheck(L, finite_double(rel_tol) && rel_tol >= 0, 5, "invalid relative tolerance");
+  if (baseline->type != GKYL_DOUBLE || candidate->type != GKYL_DOUBLE || range->volume <= 0 ||
+      baseline->size != range->volume || candidate->size != baseline->size ||
+      baseline->ncomp == 0 || candidate->ncomp != baseline->ncomp) {
+    lua_pushnil(L);
+    lua_pushliteral(L, "incompatible array layout");
+    return 2;
+  }
+
+  size_t ncomp = baseline->ncomp;
+  double *scale = gkyl_malloc(ncomp * sizeof *scale);
+  double *sum_sq = gkyl_malloc(ncomp * sizeof *sum_sq);
+  for (size_t j = 0; j < ncomp; ++j) {
+    scale[j] = 0;
+    sum_sq[j] = 1;
+  }
+  bool finite = true;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter) && finite) {
+    long loc = gkyl_range_idx(range, iter.idx);
+    const double *base = gkyl_array_cfetch(baseline, loc);
+    const double *cand = gkyl_array_cfetch(candidate, loc);
+    for (size_t j = 0; j < ncomp; ++j) {
+      if (!finite_double(base[j]) || !finite_double(cand[j])) {
+        finite = false;
+        break;
+      }
+      double magnitude = fabs(base[j]);
+      if (magnitude > scale[j]) {
+        double ratio = scale[j] / magnitude;
+        sum_sq[j] = 1 + sum_sq[j] * ratio * ratio;
+        scale[j] = magnitude;
+      } else if (magnitude > 0) {
+        double ratio = magnitude / scale[j];
+        sum_sq[j] += ratio * ratio;
+      }
+    }
+  }
+  if (!finite) {
+    gkyl_free(scale);
+    gkyl_free(sum_sq);
+    lua_pushnil(L);
+    lua_pushliteral(L, "nonfinite array data");
+    return 2;
+  }
+
+  for (size_t j = 0; j < ncomp; ++j) {
+    scale[j] *= sqrt(sum_sq[j] / range->volume);
+  }
+  gkyl_free(sum_sq);
+
+  bool passed = true;
+  double worst = 0;
+  int worst_idx[GKYL_MAX_DIM] = {0}, worst_coefficient = 0;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(range, iter.idx);
+    const double *base = gkyl_array_cfetch(baseline, loc);
+    const double *cand = gkyl_array_cfetch(candidate, loc);
+    for (size_t j = 0; j < ncomp; ++j) {
+      long double limit = (long double)abs_tol + (long double)rel_tol * scale[j];
+      long double error = fabsl((long double)cand[j] - (long double)base[j]);
+      bool within = error <= limit;
+      passed = passed && within;
+      double ratio = limit > 0 ? (double)(error / limit) : error == 0 ? 0 : infinite_double();
+      if (worst_coefficient == 0 || ratio > worst) {
+        worst = ratio;
+        memcpy(worst_idx, iter.idx, range->ndim * sizeof(int));
+        worst_coefficient = j + 1;
+      }
+    }
+  }
+  gkyl_free(scale);
+  lua_pushboolean(L, passed);
+  lua_pushnumber(L, worst);
+  lua_newtable(L);
+  for (int d = 0; d < range->ndim; ++d) {
+    lua_pushinteger(L, worst_idx[d]);
+    lua_rawseti(L, -2, d + 1);
+  }
+  lua_pushinteger(L, worst_coefficient);
+  return 4;
+}
+
 // Compare each scalar modal block independently, using its baseline L2 norm.
 // For these orthonormal bases, ||candidate-baseline||_2 / ||baseline||_2
 // is the relative cellwise field norm; include the mean along with higher modes.
@@ -1577,6 +1676,7 @@ static struct luaL_Reg zero_array_funcs[] = {
   {"rectGridCmp", rect_grid_cmp_lw},
   {"createGridRanges", create_grid_ranges_lw},
   {"arrayDiff", array_diff_lw},
+  {"spatialRmsDiff", spatial_rms_diff_lw},
   {"modalFieldDiff", modal_field_diff_lw},
   {"momentDescriptions", moment_descriptions_lw},
   {"dynvecDiff", dynvec_diff_lw},
