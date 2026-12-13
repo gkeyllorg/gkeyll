@@ -1,6 +1,30 @@
 // Collections of operations common in time steppers.
 #include <gkyl_gyrokinetic_priv.h>
 
+static void
+gyrokinetic_fdot_args_init(struct gkyl_gyrokinetic_app *app)
+{
+  // Allocate the top-level pointer arrays; all data is owned by other modules.
+  struct gkyl_gyrokinetic_fdot_args *args = &app->fdot_args;
+
+  args->num_species = app->num_species;
+  size_t ns = app->num_species;
+  args->fin = ns ? gkyl_calloc(ns, sizeof(*args->fin)) : NULL;
+  args->fout = ns ? gkyl_calloc(ns, sizeof(*args->fout)) : NULL;
+  args->smom_in = ns ? gkyl_calloc(ns, sizeof(*args->smom_in)) : NULL;
+  args->smom_out = ns ? gkyl_calloc(ns, sizeof(*args->smom_out)) : NULL;
+}
+
+static void
+gyrokinetic_fdot_args_release(struct gkyl_gyrokinetic_fdot_args *args)
+{
+  // Release pointer storage without releasing any borrowed state arrays.
+  gkyl_free(args->fin);
+  gkyl_free(args->fout);
+  gkyl_free(args->smom_in);
+  gkyl_free(args->smom_out);
+}
+
 void
 gyrokinetic_tinteg_ops_check_indices(
   const gkyl_gyrokinetic_app *app, int idx_in, int idx_out, int num_buffers, const int idx_buffers[]
@@ -145,16 +169,28 @@ gyrokinetic_tinteg_ops_get_stepper(enum gkyl_time_stepping_type method)
   return method >= 0 && method < GKYL_TIME_STEPPING_TYPE_COUNT ? &steppers[method] : NULL;
 }
 
-void
-gyrokinetic_tinteg_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinetic_time_integ *inp)
+static void
+gk_tinteg_check_sanity(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinetic_time_integ *inp)
 {
   // Sanity checks.
+#ifndef GKYL_HAVE_SUNDIALS
+  if (inp->sundials.type != GKYL_GK_SUNDIALS_NONE) {
+    gkyl_exit("SUNDIALS was requested but Gkeyll was built without it.");
+  }
+#endif
   if (inp->splitting_method != GKYL_OP_SPLITTING_LIE_TROTTER) {
     gkyl_exit("Time stepping supports only Lie-Trotter splitting; Strang is reserved.");
   }
   if (inp->num_methods < 0 || inp->num_methods > GKYL_TIME_STEPPING_TYPE_COUNT) {
     gkyl_exit("Invalid number of time-stepping methods.");
   }
+}
+
+void
+gyrokinetic_tinteg_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinetic_time_integ *inp)
+{
+  app->sundials = NULL;
+  gk_tinteg_check_sanity(app, inp);
 
   uint64_t active_methods = 0;
   for (int i = 0; i < app->num_species; ++i) {
@@ -217,6 +253,24 @@ gyrokinetic_tinteg_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokin
       gyrokinetic_tinteg_ops_get_stepper(GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
   }
 
+#ifdef GKYL_HAVE_SUNDIALS
+  if (inp->sundials.type != GKYL_GK_SUNDIALS_NONE) {
+    if (implicit_method >= 0 || app->num_step_methods != 1) {
+      gkyl_exit("SUNDIALS currently requires a single SSP RK2 or RK3 operator group.");
+    }
+
+    // SUNDIALS owns its stage buffers and advances the complete step.
+    static const struct gk_time_stepper sundials_stepper = {
+      .eval_type = GK_RHS_EVAL_RATE,
+      .can_reduce_dt = true,
+      .num_buffers = 0,
+      .update = gyrokinetic_update_sundials,
+    };
+    app->num_step_methods = 1;
+    app->step_methods[0] = &sundials_stepper;
+  }
+#endif
+
   if (app->num_step_methods == 2) {
     if (app->step_methods[0]->eval_type != GK_RHS_EVAL_RATE ||
         app->step_methods[1]->eval_type != GK_RHS_EVAL_RATE_EFFECTIVE ||
@@ -231,9 +285,29 @@ gyrokinetic_tinteg_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokin
   }
 
   gyrokinetic_tinteg_ops_alloc(app);
+  gyrokinetic_fdot_args_init(app);
+
+#ifdef GKYL_HAVE_SUNDIALS
+  if (inp->sundials.type != GKYL_GK_SUNDIALS_NONE) {
+    gyrokinetic_sundials_init(
+      app, &inp->sundials, explicit_method < 0 ? GKYL_TIME_STEPPING_TYPE_RKSSP_3_3 : explicit_method
+    );
+  }
+#endif
+
   for (int m = 0; m < app->num_step_methods; ++m) {
     gyrokinetic_tinteg_ops_check_indices(app, 0, 1, app->step_methods[m]->num_buffers, (int[]){2});
   }
+}
+
+void
+gyrokinetic_tinteg_ops_release(gkyl_gyrokinetic_app *app)
+{
+#ifdef GKYL_HAVE_SUNDIALS
+  gyrokinetic_sundials_release(app);
+  gkyl_free(app->sundials);
+#endif
+  gyrokinetic_fdot_args_release(&app->fdot_args);
 }
 
 void

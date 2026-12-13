@@ -1325,30 +1325,6 @@ gyrokinetic_post_positivity_quasineut_release(gkyl_gyrokinetic_app *app)
   app->post_pos_quasineut_func = gyrokinetic_post_positivity_quasineut_disabled;
 }
 
-static void
-gyrokinetic_fdot_args_init(struct gkyl_gyrokinetic_app *app)
-{
-  // Allocate the top-level pointer arrays; all data is owned by other modules.
-  struct gkyl_gyrokinetic_fdot_args *args = &app->fdot_args;
-
-  args->num_species = app->num_species;
-  size_t ns = app->num_species;
-  args->fin = ns ? gkyl_calloc(ns, sizeof(*args->fin)) : NULL;
-  args->fout = ns ? gkyl_calloc(ns, sizeof(*args->fout)) : NULL;
-  args->smom_in = ns ? gkyl_calloc(ns, sizeof(*args->smom_in)) : NULL;
-  args->smom_out = ns ? gkyl_calloc(ns, sizeof(*args->smom_out)) : NULL;
-}
-
-static void
-gyrokinetic_fdot_args_release(struct gkyl_gyrokinetic_fdot_args *args)
-{
-  // Release pointer storage without releasing any borrowed state arrays.
-  gkyl_free(args->fin);
-  gkyl_free(args->fout);
-  gkyl_free(args->smom_in);
-  gkyl_free(args->smom_out);
-}
-
 void
 gkyl_gyrokinetic_app_new_solver(struct gkyl_gk *gk, gkyl_gyrokinetic_app *app)
 {
@@ -1478,8 +1454,6 @@ gkyl_gyrokinetic_app_new_solver(struct gkyl_gk *gk, gkyl_gyrokinetic_app *app)
 
   app->dts = gkyl_dynvec_new(GKYL_DOUBLE, 1); // Dynvector to store time steps.
   app->is_first_dt_write_call = true;
-
-  gyrokinetic_fdot_args_init(app);
 }
 
 gkyl_gyrokinetic_app *
@@ -4931,6 +4905,9 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
   for (int d = 0; d < app->gkbal.num_diags; ++d) {
     app->gkbal.is_first_write[d] = false;
   }
+  if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+    app->tcurr = rstat.stime;
+  }
   return rstat;
 }
 
@@ -4980,7 +4957,7 @@ gkyl_gyrokinetic_app_release_geom(gkyl_gyrokinetic_app *app)
 void
 gkyl_gyrokinetic_app_release(gkyl_gyrokinetic_app *app)
 {
-  gyrokinetic_fdot_args_release(&app->fdot_args);
+  gyrokinetic_tinteg_ops_release(app);
 
   gkyl_array_release(app->jacobtot_inv_weak);
   gkyl_array_release(app->delta_ts_x_lo);

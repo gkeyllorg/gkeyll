@@ -10,6 +10,7 @@
 #include <gkyl_array_ops.h>
 #include <gkyl_array_reduce.h>
 #include <gkyl_sundials_gk_priv.h>
+#include <nvector/nvector_manyvector.h>
 
 static struct sundials_gk_nvector *
 sundials_gk_nvector_content(N_Vector v)
@@ -20,6 +21,7 @@ sundials_gk_nvector_content(N_Vector v)
 struct gkyl_array *
 gkyl_sundials_gk_nvector_array(const struct sundials_gk_nvector *vector)
 {
+  assert(!vector->is_manyvector);
   return vector->array;
 }
 
@@ -367,7 +369,7 @@ gkyl_sundials_gk_nvector_new(
   v->ops->nvl1norm = sundials_gk_nvector_l1_norm;
   // Ordinary ManyVector may use local callbacks even without a parent MPI
   // reduction (notably min/max/L1). Leave them unset so it calls these global
-  // leaf reductions consistently for every norm.
+  // array vector reductions consistently for every norm.
   return c;
 }
 
@@ -375,8 +377,35 @@ void
 gkyl_sundials_gk_nvector_release(struct sundials_gk_nvector *vector)
 {
   if (vector) {
-    N_VDestroy(vector->nvector);
+    bool is_manyvector = vector->is_manyvector;
+    N_VDestroy(vector->nvector); // The array vector destroy callback frees its wrapper.
+    if (is_manyvector) {
+      gkyl_free(vector);
+    }
   }
+}
+
+struct sundials_gk_nvector *
+gkyl_sundials_gk_nvector_many_new(
+  struct gkyl_sundials_gk *sgk, int num_nvectors, struct sundials_gk_nvector *const nvectors[]
+)
+{
+  assert(num_nvectors > 0);
+
+  N_Vector *parts = gkyl_malloc(num_nvectors * sizeof *parts);
+  for (int i = 0; i < num_nvectors; ++i) {
+    parts[i] = nvectors[i]->nvector;
+  }
+
+  N_Vector nvector = N_VNew_ManyVector(num_nvectors, parts, sgk->ctx);
+  gkyl_free(parts); // ManyVector copies the pointer table, but borrows the array vectors.
+  if (!nvector) {
+    return NULL;
+  }
+
+  struct sundials_gk_nvector *vector = gkyl_malloc(sizeof *vector);
+  *vector = (struct sundials_gk_nvector){.nvector = nvector, .is_manyvector = true};
+  return vector;
 }
 
 #endif

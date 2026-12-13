@@ -81,6 +81,8 @@
 #include <gkyl_velocity_map.h>
 #include <gkyl_gyrokinetic.h>
 #include <gkyl_time_integ_gyrokinetic.h>
+
+#include <gkyl_sundials_gk_nvector.h>
 #include <gkyl_gyrokinetic_cross_prim_moms_bgk.h>
 #include <gkyl_hyper_dg.h>
 #include <gkyl_mat.h>
@@ -1657,6 +1659,24 @@ struct gk_eirene {
   struct gk_source_bgk bgk_src[GKYL_MAX_SPECIES];
 };
 
+struct gk_sundials_tstepper {
+  enum gkyl_gyrokinetic_sundials_type type; // NONE selects native time stepping.
+#ifdef GKYL_HAVE_SUNDIALS
+  gkyl_gyrokinetic_app *app; // App used by the typed RHS implementation.
+  struct gkyl_sundials_gk *sungk; // Context, released after vectors and ERKStep.
+  struct gkyl_gyrokinetic_sundials info; // User sundials inputs.
+  enum gkyl_time_stepping_type method; // Single explicit operator group.
+  void *erk; // ERKStep memory, initialized after ICs on the first update.
+  int num_nvectors; // Dynamic distributions and their stepped moments.
+  struct sundials_gk_nvector **nvectors[2]; // Wrapped distributions and stepped moments.
+  struct sundials_gk_nvector *state[2]; // Borrow fstates 0 (accepted) and 1 (output).
+  struct gkyl_gyrokinetic_fdot_args fdot_args; // Own pointer tables; borrow callback states/rates.
+  double dt, dt_bound; // Trial duration and most recent global CFL bound.
+  bool cfl_retry; // A callback rejected this trial on stability grounds.
+  long num_cfl_retries; // Whole trials restarted without repeating preprocessing.
+#endif
+};
+
 // Gyrokinetic object: used as opaque pointer in user code.
 struct gkyl_gyrokinetic_app {
   struct gkyl_gyrokinetic_fdot_args fdot_args; // Solver-owned state pointer arrays.
@@ -1759,6 +1779,8 @@ struct gkyl_gyrokinetic_app {
   struct gkyl_array *ps_delta_m0_ions; // Number density of the total ion positivity shift.
   struct gkyl_array *ps_delta_m0_elcs; // Number density of the total elc positivity shift.
   void (*post_pos_quasineut_func)(gkyl_gyrokinetic_app *app, struct gkyl_array *fout[]);
+
+  struct gk_sundials_tstepper *sundials; // Backend selection and SUNDIALS state.
 
   int num_step_methods; // Number of active methods.
   const struct gk_time_stepper
@@ -4653,7 +4675,8 @@ void gyrokinetic_tinteg_ops_release_species(const struct gk_species *species);
 
 /**
  * Validate the schedule (of time integration methods) and select substep and
- * whole-step function pointers, then allocate fstates and moment windows.
+ * whole-step function pointers, then allocate fstates, moment windows, and
+ * fdot_args pointer tables.
  *
  * @param app App with species, moment owners, EIRENE, and operator method masks initialized.
  * @param inp Requested splitting method and ordered method list.
@@ -4661,6 +4684,13 @@ void gyrokinetic_tinteg_ops_release_species(const struct gk_species *species);
 void gyrokinetic_tinteg_ops_init(
   gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinetic_time_integ *inp
 );
+
+/**
+ * Release time-integrator resources before species arrays and communicators.
+ *
+ * @param app Gyrokinetic app.
+ */
+void gyrokinetic_tinteg_ops_release(gkyl_gyrokinetic_app *app);
 
 /**
  * Operations called once before the first substep or stage, not on step failure retries.
@@ -4903,7 +4933,7 @@ struct gkyl_update_status gyrokinetic_update_ssp_rk3(gkyl_gyrokinetic_app *app, 
 
 /**
  * Apply implicit effective rates, carrying moment integrals through the substep.
- * Leaves the input and unlisted fstates unchanged. The caller prepares the constrained
+ * Array vectors the input and unlisted fstates unchanged. The caller prepares the constrained
  * final state and owns diagnostics and accepted-rate publication.
  *
  * @param app Gyrokinetic app with initial field and BCs prepared.
@@ -4999,3 +5029,33 @@ void gyrokinetic_positivity_advance(
  * @param app Gyrokinetic app object.
  */
 void gyrokinetic_post_positivity_quasineut_release(gkyl_gyrokinetic_app *app);
+
+#ifdef GKYL_HAVE_SUNDIALS
+/**
+ * Create the SUNDIALS vector layout; the integrator is initialized on first use.
+ *
+ * @param app App whose fstates and stepped moments have been allocated.
+ * @param inp SUNDIALS controls.
+ * @param method Single explicit RHS group advanced by ERKStep.
+ */
+void gyrokinetic_sundials_init(
+  gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinetic_sundials *inp,
+  enum gkyl_time_stepping_type method
+);
+
+/**
+ * Advance one prescribed/CFL-limited SSP step through SUNDIALS.
+ *
+ * @param app App with initialized SUNDIALS vector layout.
+ * @param dt0 Maximum requested duration.
+ * @return Accepted duration and next bound, or failure with zero duration.
+ */
+struct gkyl_update_status gyrokinetic_update_sundials(gkyl_gyrokinetic_app *app, double dt0);
+
+/**
+ * Release SUNDIALS before the species arrays and communicators.
+ *
+ * @param app App; an unused SUNDIALS state is accepted.
+ */
+void gyrokinetic_sundials_release(gkyl_gyrokinetic_app *app);
+#endif

@@ -109,15 +109,19 @@ check_vectors(struct gkyl_comm *comm, struct gkyl_sundials_gk *sgk, bool gpu)
   check(N_VWL2Norm(x, w), sqrt(wsq));
   check(N_VWrmsNorm(x, w), sqrt(wsq / n));
 
-  // A second leaf occupies ghost-indexed boundary cells outside the volume range.
+  // A second array vector occupies ghost-indexed boundary cells outside the volume range.
   struct gkyl_range boundary;
   gkyl_sub_range_init(&boundary, &parent, (int[]){0, 1}, (int[]){0, 2});
   struct sundials_gk_nvector *b_gk = gkyl_sundials_gk_nvector_new(sgk, arr, &boundary, comm);
   TEST_ASSERT(b_gk != NULL);
   N_Vector b = b_gk->nvector;
   N_VConst(-4., b);
-  N_Vector parts[] = {x, b};
-  N_Vector mv = N_VNew_ManyVector(2, parts, sgk->ctx), mw = N_VClone(mv);
+  struct sundials_gk_nvector *parts[] = {x_gk, b_gk};
+  struct sundials_gk_nvector *mv_gk = gkyl_sundials_gk_nvector_many_new(sgk, 2, parts);
+  TEST_ASSERT(mv_gk != NULL);
+  TEST_CHECK(mv_gk->is_manyvector);
+  TEST_CHECK(!x_gk->is_manyvector && !b_gk->is_manyvector);
+  N_Vector mv = mv_gk->nvector, mw = N_VClone(mv);
   N_VConst(1., mw);
   check(N_VGetLength(mv), n + 6);
   check(N_VDotProd(mv, mv), sq + 96);
@@ -136,7 +140,7 @@ check_vectors(struct gkyl_comm *comm, struct gkyl_sundials_gk *sgk, bool gpu)
   check(dots[1], sq + 96);
   N_VDestroy(mc);
   N_VDestroy(mw);
-  N_VDestroy(mv);
+  gkyl_sundials_gk_nvector_release(mv_gk);
   gkyl_sundials_gk_nvector_release(b_gk);
 
   N_VScale(2., x, y);

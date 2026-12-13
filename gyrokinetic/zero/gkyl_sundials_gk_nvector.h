@@ -17,7 +17,7 @@ struct sundials_gk_nvector;
  * @param sgk Shared resources; must outlive the vector and its clones.
  * @param array Double array, on host or device.
  * @param range Active range with indexing inherited from array's parent range.
- * @param comm Communicator containing this leaf's distributed entries.
+ * @param comm Communicator containing this vector's distributed entries.
  * @return Owned vector, or NULL if its SUNDIALS shell cannot be allocated.
  */
 struct sundials_gk_nvector *gkyl_sundials_gk_nvector_new(
@@ -26,17 +26,32 @@ struct sundials_gk_nvector *gkyl_sundials_gk_nvector_new(
 );
 
 /**
- * Obtain the array wrapped by a leaf vector.
+ * Obtain the array wrapped by a non-composite vector.
  *
- * @param vector Leaf created by this adapter, including clones.
+ * @param vector Array vector created by this adapter, including clones.
  * @return Borrowed array; NULL for an empty clone.
  */
 struct gkyl_array *gkyl_sundials_gk_nvector_array(const struct sundials_gk_nvector *vector);
 
 /**
- * Release a leaf vector; its application's array remains valid.
+ * Release an array or composite vector. Application arrays and borrowed vectors
+ * remain valid.
  *
  * @param vector Vector to release; NULL is accepted.
  */
 void gkyl_sundials_gk_nvector_release(struct sundials_gk_nvector *vector);
+
+/**
+ * Combine array wrappers into an opaque composite vector. Array vectors are borrowed
+ * and must outlive the composite; each vector performs its own global reductions.
+ *
+ * @param sgk Shared context; must outlive the composite.
+ * @param num_nvectors Positive number of vectors.
+ * @param nvectors Array wrappers; the pointer table is copied.
+ * @return Owned composite, or NULL if its SUNDIALS shell cannot be allocated.
+ */
+struct sundials_gk_nvector *gkyl_sundials_gk_nvector_many_new(
+  struct gkyl_sundials_gk *sgk, int num_nvectors, struct sundials_gk_nvector *const nvectors[]
+);
+
 #endif

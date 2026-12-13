@@ -626,7 +626,11 @@ struct gkyl_gyrokinetic_metadata_inp {
 };
 
 // Optional SUNDIALS engine. Active engines are added with their implementations.
-enum gkyl_gyrokinetic_sundials_type { GKYL_GK_SUNDIALS_NONE = 0 };
+enum gkyl_gyrokinetic_sundials_type {
+  GKYL_GK_SUNDIALS_NONE = 0,
+  GKYL_GK_SUNDIALS_STANDARD, // Prescribed/CFL-limited SSP RK2 or RK3 through ERKStep.
+  GKYL_GK_SUNDIALS_COUNT
+};
 
 struct gkyl_gyrokinetic_sundials {
   enum gkyl_gyrokinetic_sundials_type type; // NONE selects native Gkeyll stepping.

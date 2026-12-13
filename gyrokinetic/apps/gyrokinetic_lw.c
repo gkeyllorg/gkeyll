@@ -62,6 +62,10 @@ static const struct gkyl_str_int_pair gk_time_stepping_type[] = {
   {NULL, 0}
 };
 
+// SUNDIALS backend selection; method groups still use TimeStepping.
+static const struct gkyl_str_int_pair gk_sundials_type[] =
+  {{"None", GKYL_GK_SUNDIALS_NONE}, {"Standard", GKYL_GK_SUNDIALS_STANDARD}, {NULL, 0}};
+
 // Native splitting schemes; reserved entries are rejected during app initialization.
 static const struct gkyl_str_int_pair gk_op_splitting_method[] = {
   {"LieTrotter", GKYL_OP_SPLITTING_LIE_TROTTER},
@@ -1530,6 +1534,20 @@ gk_time_stepping_from_lua(lua_State *L)
       lua_pop(L, 1);
     }
   }
+  lua_pop(L, 1);
+  lua_getfield(L, -1, "sundials");
+  if (!lua_isnil(L, -1)) {
+    if (!lua_istable(L, -1)) {
+      luaL_error(L, "timeIntegration.sundials must be a table");
+    }
+    lua_getfield(L, -1, "type");
+    if (!lua_isnil(L, -1)) {
+      inp.sundials.type = gk_time_enum(L, -1, GKYL_GK_SUNDIALS_COUNT, "SUNDIALS type");
+    }
+    lua_pop(L, 1);
+    inp.sundials.print_arkode_stats = glua_tbl_get_bool(L, "printArkodeStats", false);
+    inp.sundials.write_dom_eig = glua_tbl_get_bool(L, "writeDomEig", false);
+  }
   lua_pop(L, 2);
   return inp;
 }
@@ -2694,6 +2712,7 @@ gkyl_gyrokinetic_lw_openlibs(lua_State *L)
   gkyl_register_gyrokinetic_geometry_types(L);
   gkyl_register_gyrokinetic_position_map_types(L);
   register_types(L, gk_time_stepping_type, "TimeStepping");
+  register_types(L, gk_sundials_type, "Sundials");
   register_types(L, gk_op_splitting_method, "OpSplitting");
   gkyl_register_gyrokinetic_collisionless_types(L);
   register_types(L, gk_species_scaling_type, "GKSpeciesScaling");

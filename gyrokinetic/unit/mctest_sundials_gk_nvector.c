@@ -25,7 +25,7 @@ check(double actual, double expected)
   TEST_MSG("actual %.17g, expected %.17g", actual, expected);
 }
 
-// Uneven volume partitions and boundary leaves must reduce exactly once.
+// Uneven volume partitions and boundary array vectors must reduce exactly once.
 static void
 test_sundials_gk_nvector_mpi(bool use_gpu)
 {
@@ -40,7 +40,7 @@ test_sundials_gk_nvector_mpi(bool use_gpu)
   struct gkyl_range parent, range, boundary;
   gkyl_range_init(&parent, 2, (int[]){0, 0}, (int[]){rank + 4, 3});
   gkyl_sub_range_init(&range, &parent, (int[]){1, 1}, (int[]){rank + 2, 2});
-  // Each rank contributes a nonempty boundary leaf.
+  // Each rank contributes a nonempty boundary array vector.
   gkyl_sub_range_init(&boundary, &parent, (int[]){0, 1}, (int[]){0, 2});
   struct gkyl_array *arr = mkarr(use_gpu, 3, parent.volume);
   struct gkyl_array *arr_ho = mkarr(false, arr->ncomp, arr->size);
@@ -90,9 +90,10 @@ test_sundials_gk_nvector_mpi(bool use_gpu)
   check(N_VGetLocalLength(face), 6.);
 
   // The composite must count volume and boundary entries once across all ranks.
-  N_Vector parts[] = {volume, face};
-  N_Vector combined = N_VNew_ManyVector(2, parts, sgk->ctx);
-  TEST_ASSERT(combined != NULL);
+  struct sundials_gk_nvector *parts[] = {volume_gk, face_gk};
+  struct sundials_gk_nvector *combined_gk = gkyl_sundials_gk_nvector_many_new(sgk, 2, parts);
+  TEST_ASSERT(combined_gk != NULL);
+  N_Vector combined = combined_gk->nvector;
   N_Vector ones = N_VClone(combined), copy = N_VClone(combined);
   TEST_ASSERT(ones && copy);
   N_VConst(1., ones);
@@ -113,7 +114,7 @@ test_sundials_gk_nvector_mpi(bool use_gpu)
 
   N_VDestroy(copy);
   N_VDestroy(ones);
-  N_VDestroy(combined);
+  gkyl_sundials_gk_nvector_release(combined_gk);
 
   N_VScale(2., volume, weights);
   gkyl_sundials_gk_nvector_release(volume_gk);

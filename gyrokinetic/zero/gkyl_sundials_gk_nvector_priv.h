@@ -21,7 +21,8 @@
 #endif
 
 struct sundials_gk_nvector {
-  N_Vector nvector; // SUNDIALS shell whose content points back to this wrapper.
+  N_Vector nvector; // SUNDIALS shell; array vector content points back to this wrapper.
+  bool is_manyvector; // Composite borrows vectors; remaining members apply only to array vectors.
   struct gkyl_array *array; // Acquired application array or owned clone.
   struct gkyl_range range; // Active cells, retaining parent-array indexing.
   struct gkyl_comm *comm; // Acquired communicator for global reductions.
@@ -32,8 +33,8 @@ struct sundials_gk_nvector {
   struct gkyl_array *reduction, *reduction_ho; // Shared per-component reduction buffers.
 };
 
-// Use N_V operations directly with nvector. Compose leaves with ordinary
-// ManyVector, not MPIManyVector: each leaf already performs global reductions.
+// Use N_V operations directly with nvector. Compose array vectors with ordinary
+// ManyVector, not MPIManyVector: each array vector already performs global reductions.
 // Layouts/backends must match; outputs may alias inputs. Constraint masks,
 // masked norms, and direct contiguous data access are unsupported.
 #endif

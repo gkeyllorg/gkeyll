@@ -31,8 +31,8 @@ test_sundials_ho(void)
   N_VConst(3., extra);
 
   // Compose native serial vectors and check the linked ManyVector implementation.
-  N_Vector leaves[] = {state, extra};
-  N_Vector combined = N_VNew_ManyVector(2, leaves, ctx);
+  N_Vector nvectors[] = {state, extra};
+  N_Vector combined = N_VNew_ManyVector(2, nvectors, ctx);
   TEST_ASSERT(combined != NULL);
   N_Vector output = N_VClone(combined);
   TEST_ASSERT(output != NULL);
