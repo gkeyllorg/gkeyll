@@ -72,7 +72,7 @@ gk_eirene_gyrokinetic_str_ends_in_b1011(char *name)
 
 void
 gk_eirene_rhs(
-  gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods,
+  gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinetic_fdot_args *args, uint64_t tstypes,
   struct gkyl_array *cflrate[]
 )
 {
@@ -80,7 +80,7 @@ gk_eirene_rhs(
   for (int i = 0; i < eirene->info.num_coupling_species; ++i) {
     struct gk_species *gks = eirene->coupling_species[i];
     int sidx = gk_find_species_idx(app, gks->info.name);
-    gk_rhs_operator_advance(app, &eirene->bgk_src[i].rhs_op, args, methods, 0.0, cflrate[sidx]);
+    gk_rhs_operator_advance(app, &eirene->bgk_src[i].rhs_op, args, tstypes, 0.0, cflrate[sidx]);
   }
 }
 

@@ -111,7 +111,7 @@ gk_neut_species_cfl_dt(
 double
 gk_neut_species_rhs_cfl_dynamic(
   gkyl_gyrokinetic_app *app, struct gk_species *gkns, const struct gkyl_array *fin,
-  uint64_t methods, struct gkyl_array *cflrate
+  uint64_t tstypes, struct gkyl_array *cflrate
 )
 {
   return cflrate ? gk_neut_species_cfl_dt(app, gkns, cflrate) : DBL_MAX;

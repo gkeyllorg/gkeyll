@@ -408,7 +408,7 @@ singleb_app_new_solver(
   gkyl_gyrokinetic_app_new_solver(&app_inp, app);
   // The multiblock driver currently advances only the explicit group.
   for (int i = 0; i < app->num_species; ++i) {
-    if (app->species[i].rhs_types &
+    if (app->species[i].rhs_tstypes &
         ~GKYL_TIME_STEPPING_TYPE_BIT(GKYL_TIME_STEPPING_TYPE_EXPLICIT)) {
       gkyl_exit("Multiblock time stepping supports only the explicit operator group.");
     }

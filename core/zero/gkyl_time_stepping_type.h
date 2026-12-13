@@ -31,9 +31,9 @@ enum gkyl_op_splitting_method {
 };
 
 static inline enum gkyl_time_stepping_type
-gkyl_time_stepping_type_resolve(enum gkyl_time_stepping_type type)
+gkyl_time_stepping_type_resolve(enum gkyl_time_stepping_type tstype)
 {
-  return type == GKYL_TIME_STEPPING_TYPE_DEFAULT ? GKYL_TIME_STEPPING_TYPE_EXPLICIT : type;
+  return tstype == GKYL_TIME_STEPPING_TYPE_DEFAULT ? GKYL_TIME_STEPPING_TYPE_EXPLICIT : tstype;
 }
 
 static const char *gkyl_time_stepping_type_strs[] = {"DEFAULT", "EXPLICIT", "IMPLICIT", "STS"};
@@ -59,4 +59,4 @@ GKYL_TIME_STEPPING_STATIC_ASSERT(
 #undef GKYL_TIME_STEPPING_STATIC_ASSERT
 
 // Convert an operator type to its dispatch-mask bit.
-#define GKYL_TIME_STEPPING_TYPE_BIT(type) (UINT64_C(1) << (type))
+#define GKYL_TIME_STEPPING_TYPE_BIT(tstype) (UINT64_C(1) << (tstype))

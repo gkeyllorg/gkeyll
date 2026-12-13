@@ -23,7 +23,7 @@ gk_species_fluid_file_import_init(
 static void
 gk_species_fluid_rhs_dynamic(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_gyrokinetic_fdot_args *args,
-  uint64_t methods, double dt, struct gkyl_array *cflrate
+  uint64_t tstypes, double dt, struct gkyl_array *cflrate
 )
 {
   int idx = gks - app->species;

@@ -69,9 +69,9 @@ gk_neut_species_kinetic_release_dynamic(
   gkyl_array_release(gkns->bc_buffer_up_fixed);
 
   gkyl_array_release(gkns->cflrate);
-  for (int m = 0; m < GKYL_TIME_STEPPING_TYPE_COUNT; ++m) {
-    if (gkns->cflrate_stype[m]) {
-      gkyl_array_release(gkns->cflrate_stype[m]);
+  for (int tstype = 0; tstype < GKYL_TIME_STEPPING_TYPE_COUNT; ++tstype) {
+    if (gkns->cflrate_tstype[tstype]) {
+      gkyl_array_release(gkns->cflrate_tstype[tstype]);
     }
   }
 

@@ -11,52 +11,56 @@ gk_rhs_disabled(
 void
 gk_rhs_operator_init(
   struct gk_rhs_operator *op, void *ctx, int species_idx, const char *species_name,
-  const char *module_name, bool enabled, enum gkyl_time_stepping_type method, unsigned supported,
+  const char *module_name, bool enabled, enum gkyl_time_stepping_type tstype_inp,
+  unsigned supported_tstypes,
   void (*advance)(gkyl_gyrokinetic_app *, struct gk_rhs_operator *, const struct gkyl_gyrokinetic_fdot_args *, double, struct gkyl_array *)
 )
 {
-  *op =
-    (struct gk_rhs_operator){.ctx = ctx, .species_idx = species_idx, .supported_types = supported};
+  *op = (struct gk_rhs_operator){
+    .ctx = ctx,
+    .species_idx = species_idx,
+    .supported_tstypes = supported_tstypes,
+  };
   // Start with no contributions; disabled physics ignores its unused type setting.
-  for (int m = 0; m < GKYL_TIME_STEPPING_TYPE_COUNT; ++m) {
-    op->advance[m] = gk_rhs_disabled;
+  for (int tstype = 0; tstype < GKYL_TIME_STEPPING_TYPE_COUNT; ++tstype) {
+    op->advance[tstype] = gk_rhs_disabled;
   }
   if (!enabled) {
     return;
   }
 
-  enum gkyl_time_stepping_type type = gkyl_time_stepping_type_resolve(method);
-  if (type <= GKYL_TIME_STEPPING_TYPE_DEFAULT || type >= GKYL_TIME_STEPPING_TYPE_COUNT ||
-      !(supported & GKYL_TIME_STEPPING_TYPE_BIT(type))) {
-    const char *name = method >= 0 && method < GKYL_TIME_STEPPING_TYPE_COUNT ?
-                         gkyl_time_stepping_type_strs[method] :
+  enum gkyl_time_stepping_type tstype = gkyl_time_stepping_type_resolve(tstype_inp);
+  if (tstype <= GKYL_TIME_STEPPING_TYPE_DEFAULT || tstype >= GKYL_TIME_STEPPING_TYPE_COUNT ||
+      !(supported_tstypes & GKYL_TIME_STEPPING_TYPE_BIT(tstype))) {
+    const char *name = tstype_inp >= 0 && tstype_inp < GKYL_TIME_STEPPING_TYPE_COUNT ?
+                         gkyl_time_stepping_type_strs[tstype_inp] :
                          "invalid";
     char message[256];
     snprintf(
       message, sizeof message, "Species '%s': %s does not support time-stepping type %s (%d).",
-      species_name, module_name, name, method
+      species_name, module_name, name, tstype_inp
     );
     gkyl_exit(message);
   }
   // A NULL callback keeps the module available for moments without contributing to df/dt.
   if (advance) {
-    op->types = GKYL_TIME_STEPPING_TYPE_BIT(type);
-    op->advance[type] = advance;
+    op->tstypes = GKYL_TIME_STEPPING_TYPE_BIT(tstype);
+    op->advance[tstype] = advance;
   }
 }
 
 void
 gk_rhs_operator_advance(
   gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
-  const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods, double dt,
+  const struct gkyl_gyrokinetic_fdot_args *args, uint64_t tstypes, double dt,
   struct gkyl_array *cflrate
 )
 {
   // Honor species exclusions even for sources dispatched outside the species RHS.
-  uint64_t selected_types = methods & op->types & app->species[op->species_idx].rhs_types;
-  for (int type = 0; type < GKYL_TIME_STEPPING_TYPE_COUNT; ++type) {
-    if (selected_types & GKYL_TIME_STEPPING_TYPE_BIT(type)) {
-      op->advance[type](app, op, args, dt, cflrate);
+  uint64_t selected_tstypes = tstypes & op->tstypes & app->species[op->species_idx].rhs_tstypes;
+  for (int tstype = 0; tstype < GKYL_TIME_STEPPING_TYPE_COUNT; ++tstype) {
+    if (selected_tstypes & GKYL_TIME_STEPPING_TYPE_BIT(tstype)) {
+      op->advance[tstype](app, op, args, dt, cflrate);
     }
   }
 }
@@ -67,11 +71,11 @@ gk_rhs_register_species(struct gk_species *gks, int num_ops, struct gk_rhs_opera
 {
   assert(num_ops <= sizeof gks->rhs_ops / sizeof gks->rhs_ops[0]);
   gks->num_rhs_ops = 0;
-  gks->rhs_types = 0;
+  gks->rhs_tstypes = 0;
   for (int k = 0; k < num_ops; ++k) {
-    if (ops[k]->types) {
+    if (ops[k]->tstypes) {
       gks->rhs_ops[gks->num_rhs_ops++] = ops[k];
-      gks->rhs_types |= ops[k]->types;
+      gks->rhs_tstypes |= ops[k]->tstypes;
     }
   }
 }
@@ -90,7 +94,7 @@ gk_rhs_init(gkyl_gyrokinetic_app *app)
     gk_rhs_register_species(gks, sizeof ops / sizeof ops[0], ops);
     for (int k = 0; k < app->eirene->info.num_coupling_species; ++k) {
       if (app->eirene->coupling_species[k] == gks) {
-        gks->rhs_types |= app->eirene->bgk_src[k].rhs_op.types;
+        gks->rhs_tstypes |= app->eirene->bgk_src[k].rhs_op.tstypes;
       }
     }
   }
@@ -104,17 +108,17 @@ gk_rhs_init(gkyl_gyrokinetic_app *app)
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *gks = &app->species[i];
     // Ordinary sources run after the registered operators.
-    gks->rhs_types |= gks->src.rhs_op.types;
+    gks->rhs_tstypes |= gks->src.rhs_op.tstypes;
     if (gks->info.is_static) {
-      gks->rhs_types = 0;
+      gks->rhs_tstypes = 0;
     }
     // Charged fluids have no CFL operator; dynamic neutrals retain their CFL storage.
     bool has_cfl = !gks->info.is_static && (!gks->is_fluid || gks->info.charge == 0.0);
-    for (int m = 0; m < GKYL_TIME_STEPPING_TYPE_COUNT; ++m) {
-      gks->cflrate_stype[m] = NULL;
-      if (has_cfl && (gks->rhs_types & GKYL_TIME_STEPPING_TYPE_BIT(m)) &&
-          m != GKYL_TIME_STEPPING_TYPE_IMPLICIT) {
-        gks->cflrate_stype[m] = mkarr(app->use_gpu, 1, gks->local_ext.volume);
+    for (int tstype = 0; tstype < GKYL_TIME_STEPPING_TYPE_COUNT; ++tstype) {
+      gks->cflrate_tstype[tstype] = NULL;
+      if (has_cfl && (gks->rhs_tstypes & GKYL_TIME_STEPPING_TYPE_BIT(tstype)) &&
+          tstype != GKYL_TIME_STEPPING_TYPE_IMPLICIT) {
+        gks->cflrate_tstype[tstype] = mkarr(app->use_gpu, 1, gks->local_ext.volume);
       }
     }
   }

@@ -444,7 +444,7 @@ gk_species_source_bgk_rhs(
 void
 gk_species_source_bgk_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source_bgk *src,
-  enum gkyl_time_stepping_type time_stepping_type
+  enum gkyl_time_stepping_type tstype
 )
 {
   src->step_moms = (struct gk_stepped_moms){};
@@ -676,8 +676,8 @@ gk_species_source_bgk_init(
 
   gk_rhs_operator_init(
     &src->rhs_op, src, gks - app->species, gks->info.name, "gk_species_source_bgk",
-    src->source_bgk_id, time_stepping_type,
-    GKYL_TIME_STEPPING_TYPE_BIT(GKYL_TIME_STEPPING_TYPE_EXPLICIT), gk_species_source_bgk_rhs
+    src->source_bgk_id, tstype, GKYL_TIME_STEPPING_TYPE_BIT(GKYL_TIME_STEPPING_TYPE_EXPLICIT),
+    gk_species_source_bgk_rhs
   );
 }
 

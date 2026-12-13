@@ -1453,7 +1453,7 @@ gkyl_gyrokinetic_app_new_solver(struct gkyl_gk *gk, gkyl_gyrokinetic_app *app)
     gk_neut_species_source_init(app, gks, &gks->src);
   }
 
-  // Initialize EIRENE before allocating active method destinations.
+  // Initialize EIRENE before allocating active operator-type destinations.
   app->eirene = gk_eirene_init(app, gk);
 
   if (!app->is_multib) {
@@ -3005,7 +3005,7 @@ gkyl_gyrokinetic_app_write(gkyl_gyrokinetic_app *app, double tm, int frame)
 // Currently collisions require this pass; other modules prepare moments at their point of use.
 static void
 gyrokinetic_dfdt_pre_species_rhs(
-  gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods
+  gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinetic_fdot_args *args, uint64_t tstypes
 )
 {
   bool lbo_moms[GKYL_MAX_SPECIES] = {false}, bgk_moms[GKYL_MAX_SPECIES] = {false};
@@ -3016,9 +3016,9 @@ gyrokinetic_dfdt_pre_species_rhs(
   for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
     int i = app->species_idx_char[i_char];
     struct gk_species *gks = &app->species[i];
-    uint64_t selected_methods = methods & gks->rhs_types;
-    lbo_rhs[i] = selected_methods & gks->lbo.rhs_op.types;
-    bgk_rhs[i] = selected_methods & gks->bgk.rhs_op.types;
+    uint64_t selected_tstypes = tstypes & gks->rhs_tstypes;
+    lbo_rhs[i] = selected_tstypes & gks->lbo.rhs_op.tstypes;
+    bgk_rhs[i] = selected_tstypes & gks->bgk.rhs_op.tstypes;
     if (lbo_rhs[i]) {
       lbo_moms[i] = true;
       for (int k = 0; k < gks->lbo.num_cross_collisions; ++k) {
@@ -3047,7 +3047,7 @@ gyrokinetic_dfdt_pre_species_rhs(
   for (int i_neut = 0; i_neut < app->num_species_neut; ++i_neut) {
     int i = app->species_idx_neut[i_neut];
     struct gk_species *gkns = &app->species[i];
-    bgk_rhs_neut[i] = methods & gkns->rhs_types & gkns->bgk.rhs_op.types;
+    bgk_rhs_neut[i] = tstypes & gkns->rhs_tstypes & gkns->bgk.rhs_op.tstypes;
     if (bgk_rhs_neut[i]) {
       bgk_moms_neut[i] = true;
       for (int k = 0; k < gkns->bgk.num_cross_collisions; ++k) {
@@ -3092,7 +3092,7 @@ gyrokinetic_dfdt_pre_species_rhs(
  * @param tcurr Evaluation time (currently unused here).
  * @param dt Substep duration for implicit effective rates; zero for ordinary derivatives.
  * @param args Borrowed trial states and output distribution/moment rates.
- * @param methods Bitmask selecting the time-stepping groups to evaluate.
+ * @param tstypes Bitmask selecting the time-stepping groups to evaluate.
  * @param cflrate Per-species CFL outputs; individual entries may be NULL.
  * @param implicit_rate Whether to evaluate implicit effective rates.
  * @return Minimum rank-local stable timestep, or DBL_MAX if unconstrained.
@@ -3100,27 +3100,27 @@ gyrokinetic_dfdt_pre_species_rhs(
 static double
 gyrokinetic_dfdt_selected(
   gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *args,
-  uint64_t methods, struct gkyl_array *cflrate[], bool implicit_rate
+  uint64_t tstypes, struct gkyl_array *cflrate[], bool implicit_rate
 )
 {
-  gyrokinetic_dfdt_pre_species_rhs(app, args, methods);
+  gyrokinetic_dfdt_pre_species_rhs(app, args, tstypes);
   // Other operators prepare their own moments immediately before consuming them.
   for (int i = 0; i < app->num_species; ++i) {
     if (cflrate[i]) {
       gkyl_array_clear(cflrate[i], 0.0);
     }
-    gk_species_rhs(app, &app->species[i], args, methods, dt, cflrate[i]);
+    gk_species_rhs(app, &app->species[i], args, tstypes, dt, cflrate[i]);
   }
   // Implicit BGK supplies effective rates without CFL or multiplier processing.
   if (implicit_rate) {
     return DBL_MAX;
   }
-  gk_eirene_rhs(app, args, methods, cflrate);
+  gk_eirene_rhs(app, args, tstypes, cflrate);
 
   // Include all sources in the CFL sum; retain ordering for timestep-dependent multipliers.
   double dtmin = DBL_MAX;
   for (int i = 0; i < app->num_species; ++i) {
-    double dtmin_s = gk_species_rhs_cfl(app, &app->species[i], args->fin[i], methods, cflrate[i]);
+    double dtmin_s = gk_species_rhs_cfl(app, &app->species[i], args->fin[i], tstypes, cflrate[i]);
     dtmin = fmin(dtmin, dtmin_s);
   }
 
@@ -3128,14 +3128,14 @@ gyrokinetic_dfdt_selected(
   for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
     int i = app->species_idx_char[i_char];
     struct gk_species *gks = &app->species[i];
-    gk_rhs_operator_advance(app, &gks->src.rhs_op, args, methods, 0.0, cflrate[i]);
+    gk_rhs_operator_advance(app, &gks->src.rhs_op, args, tstypes, 0.0, cflrate[i]);
     gk_species_fdot_multiplier_advance_times_rate(
       app, gks, &gks->fdot_mult, app->field->phi_smooth, args->fin[i], args->fout[i]
     );
   }
   for (int i_neut = 0; i_neut < app->num_species_neut; ++i_neut) {
     int i = app->species_idx_neut[i_neut];
-    gk_rhs_operator_advance(app, &app->species[i].src.rhs_op, args, methods, 0.0, cflrate[i]);
+    gk_rhs_operator_advance(app, &app->species[i].src.rhs_op, args, tstypes, 0.0, cflrate[i]);
   }
   return dtmin;
 }
@@ -3143,38 +3143,38 @@ gyrokinetic_dfdt_selected(
 double
 gyrokinetic_dfdt(
   gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *args,
-  enum gkyl_time_stepping_type method
+  enum gkyl_time_stepping_type tstype
 )
 {
-  bool implicit_rate = method == GKYL_TIME_STEPPING_TYPE_IMPLICIT;
+  bool implicit_rate = tstype == GKYL_TIME_STEPPING_TYPE_IMPLICIT;
   struct gkyl_array *cflrate[GKYL_MAX_SPECIES];
   for (int i = 0; i < app->num_species; ++i) {
     cflrate[i] = app->species[i].cflrate;
   }
   return gyrokinetic_dfdt_selected(
-    app, tcurr, implicit_rate ? dt : 0.0, args, GKYL_TIME_STEPPING_TYPE_BIT(method), cflrate,
+    app, tcurr, implicit_rate ? dt : 0.0, args, GKYL_TIME_STEPPING_TYPE_BIT(tstype), cflrate,
     implicit_rate
   );
 }
 
 double
-gyrokinetic_dfdt_method(
+gyrokinetic_dfdt_tstype(
   gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_gyrokinetic_fdot_args *args,
-  enum gkyl_time_stepping_type method
+  enum gkyl_time_stepping_type tstype
 )
 {
   struct gkyl_array *cflrate[GKYL_MAX_SPECIES];
   for (int i_char = 0; i_char < app->num_species_char; ++i_char) {
     int i = app->species_idx_char[i_char];
     app->species[i].fdot_mult.check_split_func();
-    cflrate[i] = app->species[i].cflrate_stype[method];
+    cflrate[i] = app->species[i].cflrate_tstype[tstype];
   }
   for (int i_neut = 0; i_neut < app->num_species_neut; ++i_neut) {
     int i = app->species_idx_neut[i_neut];
-    cflrate[i] = app->species[i].cflrate_stype[method];
+    cflrate[i] = app->species[i].cflrate_tstype[tstype];
   }
   return gyrokinetic_dfdt_selected(
-    app, tcurr, 0.0, args, GKYL_TIME_STEPPING_TYPE_BIT(method), cflrate, false
+    app, tcurr, 0.0, args, GKYL_TIME_STEPPING_TYPE_BIT(tstype), cflrate, false
   );
 }
 

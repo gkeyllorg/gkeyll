@@ -53,7 +53,7 @@ static const struct gkyl_str_int_pair position_map_type[] = {
   {0, 0}
 };
 
-// Operator time-stepping method -> enum map.
+// Operator time-stepping type -> enum map.
 static const struct gkyl_str_int_pair gk_time_stepping_type[] = {
   {"Default", GKYL_TIME_STEPPING_TYPE_DEFAULT},
   {"Explicit", GKYL_TIME_STEPPING_TYPE_EXPLICIT},

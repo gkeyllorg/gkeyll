@@ -228,8 +228,8 @@ struct gk_stepped_moms {
 struct gk_rhs_operator {
   void *ctx; // Pointer to app/module for this operator.
   int species_idx; // Index in the species array.
-  uint64_t types; // Selected operator type.
-  uint64_t supported_types; // Valid type selections for this operator.
+  uint64_t tstypes; // Selected operator type.
+  uint64_t supported_tstypes; // Valid type selections for this operator.
   void (*advance[GKYL_TIME_STEPPING_TYPE_COUNT])(
     gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
     const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
@@ -243,7 +243,7 @@ enum gk_rhs_eval_type {
 };
 
 struct gk_time_stepper {
-  enum gkyl_time_stepping_type type; // Operator group advanced by this method.
+  enum gkyl_time_stepping_type tstype; // Operator group advanced by this method.
   enum gk_rhs_eval_type eval_type; // Rate convention required by this method.
   bool can_reduce_dt; // Whether the substep may shorten the requested duration.
   int num_buffers; // Number of work fstates in addition to input and output.
@@ -1264,11 +1264,11 @@ struct gk_species {
   struct gkyl_array **fstates; // Owned references to state/work arrays.
   struct gkyl_array *f; // Non-owning alias of fstates[0].
   struct gkyl_array *cflrate; // Combined CFL rate in each cell.
-  struct gkyl_array *cflrate_stype[GKYL_TIME_STEPPING_TYPE_COUNT]; // Active explicit groups.
+  struct gkyl_array *cflrate_tstype[GKYL_TIME_STEPPING_TYPE_COUNT]; // Active explicit groups.
   struct gk_rhs_operator
     *rhs_ops[GKYL_GK_NUM_RHS_OPS]; // Enabled species operators, in accumulation order.
   int num_rhs_ops; // Number of entries in rhs_ops.
-  uint64_t rhs_types; // Operator types contributing to this species.
+  uint64_t rhs_tstypes; // Operator types contributing to this species.
   struct gkyl_array *cflrate_ho; // CFL rate in each cell on host-side.
 
   struct gkyl_array *bc_buffer; // Buffer for BCs (used by bc_basic)
@@ -1442,11 +1442,11 @@ struct gk_species {
   // RHS callbacks accumulate unscaled rates; CFL finalization is separate.
   double (*rhs_cfl_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-    uint64_t methods, struct gkyl_array *cflrate
+    uint64_t tstypes, struct gkyl_array *cflrate
   );
   void (*rhs_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *species,
-    const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods, double dt,
+    const struct gkyl_gyrokinetic_fdot_args *args, uint64_t tstypes, double dt,
     struct gkyl_array *cflrate
   );
   void (*bc_func)(
@@ -1762,9 +1762,9 @@ struct gkyl_gyrokinetic_app {
   struct gkyl_array *ps_delta_m0_elcs; // Number density of the total elc positivity shift.
   void (*post_pos_quasineut_func)(gkyl_gyrokinetic_app *app, struct gkyl_array *fout[]);
 
-  int num_step_methods; // Number of active methods.
+  int num_step_tsmethods; // Number of active methods.
   const struct gk_time_stepper
-    *step_methods[GKYL_TIME_STEPPING_MAX_NUM_METHODS]; // Ordered active methods.
+    *step_tsmethods[GKYL_TIME_STEPPING_MAX_NUM_METHODS]; // Ordered active methods.
 
   // pointer to function that takes a single-step of simulation
   struct gkyl_update_status (*update_func)(gkyl_gyrokinetic_app *app, double dt0);
@@ -2310,7 +2310,7 @@ void gk_stepped_moms_release_window(const struct gk_stepped_moms *win);
 /** gk_rhs_operator API */
 
 /**
- * Allocate method CFL buffers after all operators, including EIRENE, are initialized.
+ * Allocate CFL buffers by time-stepping type after all operators, including EIRENE, are initialized.
  *
  * @param app Gyrokinetic app.
  */
@@ -2325,13 +2325,14 @@ void gk_rhs_init(gkyl_gyrokinetic_app *app);
  * @param species_name Species name for errors.
  * @param module_name Module name for errors.
  * @param enabled Whether the physics module is enabled.
- * @param method Requested operator type.
- * @param supported Supported operator-evaluation mask.
+ * @param tstype_inp Requested operator type.
+ * @param supported_tstypes Supported time-stepping type mask.
  * @param advance Evaluation callback; NULL for moment-only modules.
  */
 void gk_rhs_operator_init(
   struct gk_rhs_operator *op, void *ctx, int species_idx, const char *species_name,
-  const char *module_name, bool enabled, enum gkyl_time_stepping_type method, unsigned supported,
+  const char *module_name, bool enabled, enum gkyl_time_stepping_type tstype_inp,
+  unsigned supported_tstypes,
   void (*advance)(gkyl_gyrokinetic_app *, struct gk_rhs_operator *, const struct gkyl_gyrokinetic_fdot_args *, double, struct gkyl_array *)
 );
 
@@ -2341,13 +2342,13 @@ void gk_rhs_operator_init(
  * @param app Gyrokinetic app.
  * @param op Physics operator.
  * @param args Trial inputs and derivative outputs.
- * @param methods Requested operator-type mask.
+ * @param tstypes Requested operator-type mask.
  * @param dt Implicit timestep; zero for ordinary derivatives.
  * @param cflrate Output CFL array; NULL when no selected operator produces rates.
  */
 void gk_rhs_operator_advance(
   gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
-  const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods, double dt,
+  const struct gkyl_gyrokinetic_fdot_args *args, uint64_t tstypes, double dt,
   struct gkyl_array *cflrate
 );
 
@@ -3579,11 +3580,11 @@ void gk_species_anomalous_diff_release(
  * @param app Gyrokinetic app object.
  * @param gks Species object.
  * @param src Species source_bgk object.
- * @param time_stepping_type Operator group for this source.
+ * @param tstype Operator group for this source.
  */
 void gk_species_source_bgk_init(
   struct gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_source_bgk *src,
-  enum gkyl_time_stepping_type time_stepping_type
+  enum gkyl_time_stepping_type tstype
 );
 
 /**
@@ -3679,13 +3680,13 @@ void gk_species_apply_ic_cross(gkyl_gyrokinetic_app *app, struct gk_species *spe
  * @param app Gyrokinetic app.
  * @param species Species object.
  * @param fin Input state used for the RHS.
- * @param methods Selected operator-type mask.
+ * @param tstypes Selected operator-type mask.
  * @param cflrate Accumulated cellwise CFL rates, or NULL for an empty group.
  * @return Rank-local stable timestep; DBL_MAX for no constraint.
  */
 double gk_species_rhs_cfl(
   gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
-  uint64_t methods, struct gkyl_array *cflrate
+  uint64_t tstypes, struct gkyl_array *cflrate
 );
 
 /**
@@ -3695,13 +3696,13 @@ double gk_species_rhs_cfl(
  * @param app Gyrokinetic app.
  * @param species Species object.
  * @param args Borrowed trial inputs and derivative outputs.
- * @param methods Selected operator-type mask.
+ * @param tstypes Selected operator-type mask.
  * @param dt Implicit step size; zero for ordinary derivatives.
  * @param cflrate Selected CFL output, or NULL for an empty group.
  */
 void gk_species_rhs(
   gkyl_gyrokinetic_app *app, struct gk_species *species,
-  const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods, double dt,
+  const struct gkyl_gyrokinetic_fdot_args *args, uint64_t tstypes, double dt,
   struct gkyl_array *cflrate
 );
 
@@ -4551,11 +4552,11 @@ struct gk_eirene *gk_eirene_init(gkyl_gyrokinetic_app *app, struct gkyl_gk *gk);
  *
  * @param app Gyrokinetic app.
  * @param args Borrowed trial inputs and derivative outputs.
- * @param methods Selected operator-type mask.
+ * @param tstypes Selected operator-type mask.
  * @param cflrate Per-species output cellwise CFL rates to accumulate.
  */
 void gk_eirene_rhs(
-  gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinetic_fdot_args *args, uint64_t methods,
+  gkyl_gyrokinetic_app *app, const struct gkyl_gyrokinetic_fdot_args *args, uint64_t tstypes,
   struct gkyl_array *cflrate[]
 );
 
@@ -4640,11 +4641,11 @@ void gyrokinetic_tinteg_ops_normalize_old_step_diagnostics(gkyl_gyrokinetic_app 
 /**
  * Look up method capabilities without searching or allocating.
  *
- * @param method Method to look up.
+ * @param tsmethod Method to look up.
  * @return Descriptor, or NULL for an invalid enum. Reserved methods have NULL callbacks.
  */
 const struct gk_time_stepper *gyrokinetic_tinteg_ops_get_stepper(
-  enum gkyl_time_stepping_method method
+  enum gkyl_time_stepping_method tsmethod
 );
 
 /**
@@ -4658,7 +4659,7 @@ void gyrokinetic_tinteg_ops_release_species(const struct gk_species *species);
  * Validate the schedule (of time integration methods) and select substep and
  * whole-step function pointers, then allocate fstates and moment windows.
  *
- * @param app App with species, moment owners, EIRENE, and operator method masks initialized.
+ * @param app App with species, moment owners, EIRENE, and operator type masks initialized.
  * @param inp Requested splitting method and ordered method list.
  */
 void gyrokinetic_tinteg_ops_init(
@@ -4777,7 +4778,7 @@ void gyrokinetic_calc_field_and_apply_bc(
 );
 
 /**
- * Evaluate the selected method and return its rank-local timestep bound.
+ * Evaluate the selected operator type and return its rank-local timestep bound.
  * Implicit BGK returns dt-dependent effective rates, not an ordinary derivative.
  * This function does not advance the supplied states.
  * The caller must prepare the app-owned field and input boundary data for the
@@ -4788,27 +4789,27 @@ void gyrokinetic_calc_field_and_apply_bc(
  * @param tcurr Current simulation time.
  * @param dt Substep duration, used only for implicit BGK.
  * @param fdot_args Borrowed input states and output rate/stepped-moment arrays.
- * @param method Operator type to select.
+ * @param tstype Operator type to select.
  * @return Rank-local CFL timestep estimate, or DBL_MAX for implicit BGK.
  */
 double gyrokinetic_dfdt(
   gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *fdot_args,
-  enum gkyl_time_stepping_type method
+  enum gkyl_time_stepping_type tstype
 );
 
 /**
- * Evaluate gyrokinetic_dfdt for one group of operators using the same time stepping method.
+ * Evaluate gyrokinetic_dfdt for one group of operators using the same time stepping type.
  * Refresh dt_cfl_global_ho and, when collisionless terms are selected, dt_omegaH.
  *
  * @param app Gyrokinetic app.
  * @param tcurr Evaluation time.
  * @param args Trial inputs and derivative outputs.
- * @param method Explicit operator type to select.
+ * @param tstype Explicit operator type to select.
  * @return Rank-local timestep bound.
  */
-double gyrokinetic_dfdt_method(
+double gyrokinetic_dfdt_tstype(
   gkyl_gyrokinetic_app *app, double tcurr, struct gkyl_gyrokinetic_fdot_args *args,
-  enum gkyl_time_stepping_type method
+  enum gkyl_time_stepping_type tstype
 );
 
 /**
@@ -4866,12 +4867,12 @@ void gyrokinetic_tinteg_ops_step_f(
  * @param tcurr Input-state time.
  * @param dt Requested positive timestep.
  * @param fdot_args Input distributions/moment integrals and output trial states.
- * @param method Explicit operator type selecting the operators to evaluate.
+ * @param tstype Explicit operator type selecting the operators to evaluate.
  * @param st Output actual and suggested timesteps; success is unchanged.
  */
 void gyrokinetic_tinteg_ops_forward_euler(
   gkyl_gyrokinetic_app *app, double tcurr, double dt, struct gkyl_gyrokinetic_fdot_args *fdot_args,
-  enum gkyl_time_stepping_type method, struct gkyl_update_status *st
+  enum gkyl_time_stepping_type tstype, struct gkyl_update_status *st
 );
 
 /**
