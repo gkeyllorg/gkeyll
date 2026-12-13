@@ -97,4 +97,11 @@ GKYL_CU_DH int fluid_vars_iso_positivity_2x_ser_p1(double eps, double* GKYL_REST
 
 GKYL_CU_DH int fluid_vars_iso_positivity_3x_ser_p1(double eps, double* GKYL_RESTRICT fluid);
 
+// Positivity limiter at the nodes of a chart (dg_fluid/ms-fluid-iso-euler.mac).
+GKYL_CU_DH int fluid_vars_iso_chart_positivity_1x_ser_p1(double eps, const struct gkyl_gr_node_metric *metric, const struct gkyl_gr_face_frame *const *frame_lo, const struct gkyl_gr_face_frame *const *frame_up, double* GKYL_RESTRICT fluid);
+
+GKYL_CU_DH int fluid_vars_iso_chart_positivity_2x_ser_p1(double eps, const struct gkyl_gr_node_metric *metric, const struct gkyl_gr_face_frame *const *frame_lo, const struct gkyl_gr_face_frame *const *frame_up, double* GKYL_RESTRICT fluid);
+
+GKYL_CU_DH int fluid_vars_iso_chart_positivity_3x_ser_p1(double eps, const struct gkyl_gr_node_metric *metric, const struct gkyl_gr_face_frame *const *frame_lo, const struct gkyl_gr_face_frame *const *frame_up, double* GKYL_RESTRICT fluid);
+
 EXTERN_C_END 

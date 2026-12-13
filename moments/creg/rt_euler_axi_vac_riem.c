@@ -3,6 +3,21 @@
 // A. Hakim (2006), "High Resolution Wave Propagation Schemes for Two-Fluid Plasma Simulations",
 // PhD Thesis, University of Washington.
 // https://www.aa.washington.edu/sites/aa/files/research/cpdlab/docs/PhDthesis_hakim.pdf
+//
+// The finite-volume counterpart of vlasov/creg/rt_dg_euler_axi_vac_riem_2x.c, with the HLLC flux.
+// The computational coordinates (r, theta) on [0.25, 1.25] x [0, 2 pi] are mapped to x = r
+// cos(theta), y = r sin(theta), with copy boundaries in r and periodic in theta. (rho, u, p) = (3,
+// 0, 3) inside r < 0.75 and (1e-6, 0, 1e-10) outside, gamma = 1.4, t_end = 0.1. Exact properties of
+// the axisymmetric solution, with c0 = sqrt(gamma p / rho) of the inner gas: the gas inside the
+// head of the rarefaction, r = 0.75 - c0 t = 0.632, is undisturbed; the gas that started inside r =
+// 0.75 keeps its p / rho^gamma as long as no shock forms in it, and moves no faster than 2 c0 /
+// (gamma - 1) = 5.92. Figures of merit (64 cells in r and 384 in theta, 42 steps): the density of
+// the cells at one radius differs over the angle by less than 5e-14 and lies in [3.4e-5, 3.0000],
+// and the pressure is at least 3.5e-5; inside the head of the rarefaction the density differs from
+// 3 by at most 0.067; in the rings with density above 1e-2 (r < 1.078) p / rho^gamma is within a
+// factor 3.2 of its initial value; the mean density of a ring is 0.3 at r = 0.8802; the ring at the
+// outer edge has the density 3.4e-5 and the radial speed 5.56; mass and energy fall by 1.0e-3 and
+// 1.4e-3 of their initial values.
 
 #include <math.h>
 #include <stdio.h>
@@ -199,7 +214,11 @@ main(int argc, char **argv)
   int NTHETA = APP_ARGS_CHOOSE(app_args.xcells[1], ctx.Ntheta);
 
   // Fluid equations.
-  struct gkyl_wv_eqn *euler = gkyl_wv_euler_new(ctx.gas_gamma, app_args.use_gpu);
+  struct gkyl_wv_eqn *euler = gkyl_wv_euler_inew(&(struct gkyl_wv_euler_inp){
+    .gas_gamma = ctx.gas_gamma,
+    .rp_type = WV_EULER_RP_HLLC,
+    .use_gpu = app_args.use_gpu,
+  });
 
   struct gkyl_moment_species fluid = {
     .name = "euler",

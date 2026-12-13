@@ -1499,7 +1499,13 @@ struct vm_fluid_species {
   // p + 1 Gauss-Legendre nodes per direction (dg_geom, on the host) through its records. The
   // physical state of the output is the state times the reciprocal of the projection of J at
   // those nodes (fluid_no_J, with its host array fluid_no_J_host).
-  bool is_mapped; // the grid is mapped by mapc2p
+  // In a chart of flat space other than the Cartesian one (geom.chart; with or without mapc2p,
+  // whose map then gives the coordinates of the chart) the solve is the same with the metric of
+  // the chart in the records: the state is J sqrt(gamma) [rho, S_i, E], with the momentum
+  // covariant in the basis of the chart and sqrt(gamma) its volume element.
+  bool is_mapped; // the grid is mapped by mapc2p or has a chart of flat space
+  bool is_chart; // the coordinates are those of a chart of flat space other than the Cartesian
+  struct gkyl_flat_chart_ctx chart_ctx; // context of the metric of the chart
   struct gkyl_dg_geom *dg_geom; // geometry of the map (0 without the map)
   struct gkyl_dg_metric_records *map_records; // its records (0 without the map)
   struct gkyl_array *fluid_no_J_host; // host array of fluid_no_J (0 without the map)
@@ -1508,8 +1514,14 @@ struct vm_fluid_species {
   const struct gkyl_array *(*physical_out_func)(
     gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
   );
+  // Flow velocity and pressure of a state for the output and the diagnostics of an Euler or
+  // isothermal Euler fluid (in a chart of flat space: the contravariant velocity).
+  void (*out_prim_vars_func)(
+    gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid_phys
+  );
   // Flux boundary condition of each edge this rank holds ([d] lower, [d + cdim] upper edge of
-  // d): the absorbing walls, and on the mapping mapc2p the copy and reflecting edges.
+  // d): the absorbing walls, and on the mapping mapc2p the copy and reflecting edges and the
+  // axis of a chart.
   enum gkyl_dg_fluid_flux_bc flux_bc[2 * GKYL_MAX_CDIM];
   // Wedge directions of the mapping mapc2p (the map repeats up to a rotation over their extent):
   // their ghost cells take the periodic image, and on the ranks that hold the edge the momentum

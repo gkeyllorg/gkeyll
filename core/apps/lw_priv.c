@@ -32,13 +32,21 @@ static const struct gkyl_str_int_pair distribution_moms[] = {
 
 // Species boundary conditions -> enum map.
 static const struct gkyl_str_int_pair species_bcs[] = {
-  {"bcCopy", GKYL_SPECIES_COPY},          {"bcWall", GKYL_SPECIES_REFLECT},
-  {"bcReflect", GKYL_SPECIES_REFLECT},    {"bcAbsorb", GKYL_SPECIES_ABSORB},
-  {"bcNoSlip", GKYL_SPECIES_NO_SLIP},     {"bcWedge", GKYL_SPECIES_WEDGE},
-  {"bcFunc", GKYL_SPECIES_FUNC},          {"bcFixedFunc", GKYL_SPECIES_FIXED_FUNC},
-  {"bcZeroFlux", GKYL_SPECIES_ZERO_FLUX}, {"bcRecycle", GKYL_SPECIES_RECYCLE},
-  {"bcEmission", GKYL_SPECIES_EMISSION},  {"bcInflow", GKYL_SPECIES_INFLOW},
-  {"bcOpen", GKYL_SPECIES_OPEN},          {0, 0}
+  {"bcCopy", GKYL_SPECIES_COPY},
+  {"bcWall", GKYL_SPECIES_REFLECT},
+  {"bcReflect", GKYL_SPECIES_REFLECT},
+  {"bcAbsorb", GKYL_SPECIES_ABSORB},
+  {"bcNoSlip", GKYL_SPECIES_NO_SLIP},
+  {"bcWedge", GKYL_SPECIES_WEDGE},
+  {"bcFunc", GKYL_SPECIES_FUNC},
+  {"bcFixedFunc", GKYL_SPECIES_FIXED_FUNC},
+  {"bcZeroFlux", GKYL_SPECIES_ZERO_FLUX},
+  {"bcRecycle", GKYL_SPECIES_RECYCLE},
+  {"bcEmission", GKYL_SPECIES_EMISSION},
+  {"bcInflow", GKYL_SPECIES_INFLOW},
+  {"bcOpen", GKYL_SPECIES_OPEN},
+  {"bcAxis", GKYL_SPECIES_AXIS},
+  {0, 0}
 };
 
 // Field boundary conditions -> enum map.

@@ -56,7 +56,10 @@ enum gkyl_species_bc_type {
   // boundary cell
   GKYL_SPECIES_INFLOW,
   // Open BCs: inflow BCs where the boundary cell flows in, copy BCs where it flows out
-  GKYL_SPECIES_OPEN
+  GKYL_SPECIES_OPEN,
+  // Axis of a chart of flat space (r = 0, or a pole of the spherical chart), where the faces have
+  // no area: no flux
+  GKYL_SPECIES_AXIS
 };
 
 // Boundary conditions on fields

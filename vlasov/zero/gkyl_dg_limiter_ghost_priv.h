@@ -86,9 +86,12 @@ dg_limiter_ghost_cell(
   }
 }
 
-// The same at a wall of a mapped grid: the part of the vector along the normal of the face
-// between the ghost cell and its boundary cell takes the mirror image of the boundary cell. The
-// face is the lower face of the boundary cell on a lower edge, of the ghost cell on an upper edge.
+// The same at a wall of a mapped grid, with the frames of two faces along the direction of the
+// edge: the face between the ghost cell and its boundary cell (the wall) and the next face inward
+// (a face is the lower face of the cell above it). The parts of the vector along the tangents take
+// the extrapolation of the components of the boundary cell in the frame of the wall and of the
+// cell next to it in the frame of the next face, and the vector is mirrored about the normal of
+// the wall.
 GKYL_CU_DH static inline void
 dg_limiter_ghost_wall_cell(
   const struct gkyl_dg_limiter_ghost *up, const int *gidx, struct gkyl_array *state
@@ -99,17 +102,39 @@ dg_limiter_ghost_wall_cell(
   for (int d = 0; d < up->ghost_r.ndim; ++d) {
     idx[d] = gidx[d];
   }
+  int dir = up->dir, nb = up->num_basis, vc = up->wall_vec_comp;
   double *ghost = (double *)gkyl_array_fetch(state, gkyl_range_idx(&up->range_ext, idx));
-  idx[up->dir] = gidx[up->dir] + up->step;
+  idx[dir] = gidx[dir] + up->step;
   const double *bnd = (const double *)gkyl_array_cfetch(state, gkyl_range_idx(&up->range_ext, idx));
-  idx[up->dir] = gidx[up->dir] + (up->step + 1) / 2;
-  const double *norm = gkyl_wave_geom_get(up->wall_geom, idx)->norm[up->dir];
-  int nb = up->num_basis, vc = up->wall_vec_comp;
+  idx[dir] = gidx[dir] + 2 * up->step;
+  const double *inr = (const double *)gkyl_array_cfetch(state, gkyl_range_idx(&up->range_ext, idx));
+  idx[dir] = gidx[dir] + (up->step + 1) / 2;
+  const struct gkyl_wave_cell_geom *wall = gkyl_wave_geom_get(up->wall_geom, idx);
+  idx[dir] += up->step;
+  const struct gkyl_wave_cell_geom *next = gkyl_wave_geom_get(up->wall_geom, idx);
+  const double *norm = wall->norm[dir];
+  const double *tau_wall[2] = {wall->tau1[dir], wall->tau2[dir]};
+  const double *tau_next[2] = {next->tau1[dir], next->tau2[dir]};
+
+  double vec[3];
+  for (int i = 0; i < 3; ++i) {
+    vec[i] = bnd[(vc + i) * nb];
+  }
+  for (int k = 0; k < 2; ++k) {
+    double tan_bnd = 0.0, tan_inr = 0.0;
+    for (int i = 0; i < 3; ++i) {
+      tan_bnd += bnd[(vc + i) * nb] * tau_wall[k][i];
+      tan_inr += inr[(vc + i) * nb] * tau_next[k][i];
+    }
+    for (int i = 0; i < 3; ++i) {
+      vec[i] += (tan_bnd - tan_inr) * tau_wall[k][i];
+    }
+  }
   double dot = 0.0;
   for (int i = 0; i < 3; ++i) {
-    dot += (ghost[(vc + i) * nb] + bnd[(vc + i) * nb]) * norm[i];
+    dot += vec[i] * norm[i];
   }
   for (int i = 0; i < 3; ++i) {
-    ghost[(vc + i) * nb] -= dot * norm[i];
+    ghost[(vc + i) * nb] = vec[i] - 2.0 * dot * norm[i];
   }
 }

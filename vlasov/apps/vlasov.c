@@ -560,6 +560,22 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
 
   // No field when it is skipped or its type is the null field (vlasov_field_new).
   app->has_field = !(vm->skip_field || vm->field.field_id == GKYL_FIELD_NULL);
+  // A chart of flat space other than the Cartesian one takes Euler and isothermal Euler fluid
+  // species (vm_fluid_species_check_mapped) in a run without a field or a spacetime. Deferred,
+  // not fundamental: the field solvers of the mapping mapc2p and the kinetic species have no
+  // metric of a chart.
+  if (vm->geom.chart != GKYL_FLAT_CHART_CART) {
+    if (app->has_field || vm->geom.spacetime) {
+      gkyl_exit("gkyl_vlasov_app_new: a chart of flat space (geom.chart) is not available with a "
+                "field or a spacetime.");
+    }
+    for (int i = 0; i < ntot; ++i) {
+      if (vm->species[i].type != GKYL_SPECIES_FLUID) {
+        gkyl_exit("gkyl_vlasov_app_new: a chart of flat space (geom.chart) takes fluid species "
+                  "only.");
+      }
+    }
+  }
   // A field object is always created: the null field when no field is present.
   app->use_explicit_sources = vm->use_explicit_sources;
   app->field = vlasov_field_new(vm, app);

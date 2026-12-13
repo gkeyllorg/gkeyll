@@ -49,10 +49,18 @@ gkyl_dg_calc_fluid_vars_inew(const struct gkyl_dg_calc_fluid_vars_inp *inp)
   up->records = 0;
   up->vol_map = 0;
   up->phys = 0;
+  up->face_frame = up->metric_vol = 0;
+  up->num_face_rec = 0;
+  for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+    up->axis[e] = inp->axis[e];
+  }
   if (inp->records) {
     assert(inp->records->is_mapped && inp->records->num_vol_nodes == up->num_nodes);
     up->records = gkyl_dg_metric_records_acquire(inp->records);
     up->vol_map = inp->records->vol_map;
+    up->face_frame = inp->records->face;
+    up->metric_vol = inp->records->vol;
+    up->num_face_rec = inp->records->num_face_rec;
     up->phys = gkyl_array_new(GKYL_DOUBLE, up->num_equations * nc, up->vol_map->size);
   }
 
@@ -250,6 +258,105 @@ gkyl_dg_calc_fluid_vars_positivity(
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(conf_range, iter.idx);
     up->fluid_positivity(eps, gkyl_array_fetch(fluid, loc));
+  }
+}
+
+void
+gkyl_dg_calc_fluid_vars_positivity_chart(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
+  struct gkyl_array *fluid
+)
+{
+  assert(up->records);
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(fluid)) {
+    return gkyl_dg_calc_fluid_vars_positivity_chart_cu(up, conf_range, eps, fluid);
+  }
+#endif
+
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    fluid_vars_chart_positivity_cell(up, conf_range, iter.idx, eps, fluid);
+  }
+}
+
+void
+gkyl_dg_calc_fluid_vars_advance_chart(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, struct gkyl_array *u, struct gkyl_array *p
+)
+{
+  assert(up->records);
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(u)) {
+    return gkyl_dg_calc_fluid_vars_advance_chart_cu(up, conf_range, fluid, u, p);
+  }
+#endif
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(conf_range, iter.idx);
+    fluid_vars_prim_chart_cell(
+      up, loc, gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(u, loc), gkyl_array_fetch(p, loc)
+    );
+  }
+}
+
+void
+gkyl_dg_calc_fluid_vars_physical(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, struct gkyl_array *phys
+)
+{
+  assert(up->records);
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(phys)) {
+    return gkyl_dg_calc_fluid_vars_physical_cu(up, conf_range, fluid, phys);
+  }
+#endif
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(conf_range, iter.idx);
+    fluid_vars_physical_cell(up, loc, gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(phys, loc));
+  }
+}
+
+void
+gkyl_dg_calc_fluid_vars_limiter_chart(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, int num_ghost,
+  struct gkyl_dg_limiter_ghost *const *ghost, struct gkyl_array *fluid
+)
+{
+  assert(up->records);
+#ifdef GKYL_HAVE_CUDA
+  if (gkyl_array_is_cu_dev(fluid)) {
+    return gkyl_dg_calc_fluid_vars_limiter_chart_cu(up, conf_range, num_ghost, ghost, fluid);
+  }
+#endif
+  // The physical state with the momentum in its orthonormal components, in the cells of the
+  // limiter and their neighbors.
+  int ext[GKYL_MAX_DIM];
+  for (int d = 0; d < GKYL_MAX_DIM; ++d) {
+    ext[d] = 1;
+  }
+  struct gkyl_range ext_range;
+  gkyl_range_extend(&ext_range, conf_range, ext, ext);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &ext_range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(conf_range, iter.idx);
+    fluid_vars_physical_chart_cell(
+      up, loc, gkyl_array_cfetch(fluid, loc), gkyl_array_fetch(up->phys, loc)
+    );
+  }
+  for (int i = 0; i < num_ghost; ++i) {
+    gkyl_dg_limiter_ghost_advance(ghost[i], up->phys);
+  }
+  gkyl_range_iter_init(&iter, conf_range);
+  while (gkyl_range_iter_next(&iter)) {
+    fluid_vars_limiter_chart_cell(up, conf_range, iter.idx, fluid);
   }
 }
 

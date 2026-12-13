@@ -1995,10 +1995,29 @@ vlasov_geom_lw_spacetime(lua_State *L)
   return gkyl_gr_blackhole_new(false, mass, spin, pos[0], pos[1], pos[2]);
 }
 
+// Chart of flat space of the geometry table on top of the stack: chart = "cartesian" (the
+// default), "cylindrical" or "spherical".
+static enum gkyl_flat_chart
+vlasov_geom_lw_chart(lua_State *L)
+{
+  const char *name = glua_tbl_get_string(L, "chart", "cartesian");
+  if (strcmp(name, "cartesian") == 0) {
+    return GKYL_FLAT_CHART_CART;
+  }
+  if (strcmp(name, "cylindrical") == 0) {
+    return GKYL_FLAT_CHART_CYL;
+  }
+  if (strcmp(name, "spherical") != 0) {
+    luaL_error(L, "Geom: unknown chart \"%s\" (cartesian, cylindrical or spherical).", name);
+  }
+  return GKYL_FLAT_CHART_SPH;
+}
+
 // Geom.new { massBH = 1, spinBH = 0, usePresetGeom = false, triadPresetGeomType = 0,
-// spacetime = "blackHole", blackHoleParameters = { mass = 1, spin = 0 } }
+// spacetime = "blackHole", blackHoleParameters = { mass = 1, spin = 0 }, chart = "cylindrical" }
 // where spacetime (absent for none) gives geom.spacetime: the geometry of the GR fields and of
-// the GR Euler fluid species.
+// the GR Euler fluid species, and chart (absent for Cartesian) gives geom.chart: the chart of
+// flat space of the Euler and isothermal Euler fluid species.
 static int
 vlasov_geom_lw_new(lua_State *L)
 {
@@ -2014,6 +2033,7 @@ vlasov_geom_lw_new(lua_State *L)
 
   struct gkyl_gr_spacetime *spacetime = vlasov_geom_lw_spacetime(L);
   vm_geom.spacetime = spacetime;
+  vm_geom.chart = vlasov_geom_lw_chart(L);
 
   struct vlasov_geom_lw *geom_lw = lua_newuserdata(L, sizeof(*geom_lw));
   geom_lw->magic = VLASOV_GEOM_DEFAULT;

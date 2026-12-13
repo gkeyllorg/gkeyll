@@ -1,0 +1,85 @@
+-- Expansion of a gas away from the two walls of a corner for the Euler equations with the HLLC
+-- flux, the finite-volume counterpart of vlasov/creg/rt_dg_euler_vac_2x.c. Density 1 and pressure
+-- 0.4 with gamma = 1.4 moving at the velocity u = v = 2 on [0, 1]^2, with reflecting walls on the
+-- lower edges and copy on the upper ones, to t = 0.15: normal to each wall these are the states of
+-- vlasov/creg/rt_dg_euler_vac_1x.c (the 123 problem of E. F. Toro; see there). Beyond the reach of
+-- the corner, x > (u + c_s) t = 0.41 (derived), the exact solution along y is the right half of
+-- that Riemann problem with the wall at its centre, where the density is 0.02185 and the pressure
+-- 1.89e-3. The corner is the near-vacuum point.
+--
+-- Figures of merit (128 x 128 cells, 60 steps): in the columns of cells with x > 0.5, L1 errors
+-- against the cell averages of the exact solution of 0.34% (density, of the mean density), 0.49%
+-- (velocity normal to the wall, of the largest |v| + c_s) and 0.65% (pressure, of the mean
+-- pressure); the cells on the wall there have the density 0.0220 and the pressure 5.3e-3; the
+-- corner cell has the density 3.1e-4 and the pressure 2.9e-5, the lowest of the grid; the density
+-- lies in [3.1e-4, 1.000] and departs from the symmetry about the diagonal by up to 7.0e-4. This
+-- Lua input reproduces the C run bit for bit.
+local Moments = G0.Moments
+local Euler = G0.Moments.Eq.Euler
+
+-- Physical constants (using normalized code units).
+gas_gamma = 1.4 -- Adiabatic index.
+rho0 = 1.0 -- Fluid mass density.
+u0 = 2.0 -- Fluid velocity (x-direction).
+v0 = 2.0 -- Fluid velocity (y-direction).
+p0 = 0.4 -- Fluid pressure.
+
+-- Simulation parameters.
+Nx = 128 -- Cell count (x-direction).
+Ny = 128 -- Cell count (y-direction).
+Lx = 1.0 -- Domain size (x-direction).
+Ly = 1.0 -- Domain size (y-direction).
+cfl_frac = 0.9 -- CFL coefficient.
+
+t_end = 0.15 -- Final simulation time.
+num_frames = 1 -- Number of output frames.
+field_energy_calcs = GKYL_MAX_INT -- Number of times to calculate field energy.
+integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated moments.
+dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
+num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
+
+momentApp = Moments.App.new {
+
+  tEnd = t_end,
+  nFrame = num_frames,
+  fieldEnergyCalcs = field_energy_calcs,
+  integratedMomentCalcs = integrated_mom_calcs,
+  dtFailureTol = dt_failure_tol,
+  numFailuresMax = num_failures_max,
+  lower = { 0.0, 0.0 },
+  upper = { Lx, Ly },
+  cells = { Nx, Ny },
+  cflFrac = cfl_frac,
+
+  -- Decomposition for configuration space.
+  decompCuts = { 1, 1 }, -- Cuts in each coodinate direction.
+
+  -- Boundary conditions for configuration space.
+  periodicDirs = { }, -- Periodic directions.
+
+  -- Fluid.
+  fluid = Moments.Species.new {
+    equation = Euler.new { gasGamma = gas_gamma, rpType = G0.EulerRP.HLLC },
+
+    -- Initial conditions function.
+    init = function (t, xn)
+      local x, y = xn[1], xn[2]
+
+      -- Uniform gas moving away from the two walls.
+      local rho = rho0
+      local u = u0
+      local v = v0
+      local p = p0
+
+      -- Set fluid mass density, momentum density and total energy density.
+      return rho, rho * u, rho * v, 0.0, p / (gas_gamma - 1.0) + 0.5 * rho * (u * u + v * v)
+    end,
+
+    evolve = true, -- Evolve species?
+    bcx = { G0.SpeciesBc.bcWall, G0.SpeciesBc.bcCopy },
+    bcy = { G0.SpeciesBc.bcWall, G0.SpeciesBc.bcCopy },
+  },
+}
+
+-- Run application.
+momentApp:run()

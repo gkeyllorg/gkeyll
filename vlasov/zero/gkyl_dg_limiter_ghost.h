@@ -34,10 +34,13 @@ struct gkyl_dg_limiter_ghost_inp {
  * the linear extrapolation 2 qbar_b - qbar_i of the boundary cell b and the cell i next to it, so
  * the limiter compares the slope of the boundary cell with the one-sided difference
  * qbar_i - qbar_b on both sides; that of an odd component is -qbar_b, the mirror image. With
- * wall_geom, the vector of wall_vec_comp takes the extrapolation in its part tangent to the face
- * between the ghost cell and the boundary cell and the mirror image in its part along the normal
- * n of the face: v_e - (v_e . n) n - (v_b . n) n, with v_e the extrapolated and v_b the
- * boundary-cell average. The other coefficients of the ghost cells are left as they are. The
+ * wall_geom, the vector of wall_vec_comp is extrapolated in the frames of the faces along dir:
+ * with n and t_k the normal and the tangents of the face between the ghost cell and the boundary
+ * cell and t'_k the tangents of the next face inward, the ghost average is the mirror image
+ * v - 2 (v . n) n of v = v_b + sum_k (v_b . t_k - v_i . t'_k) t_k, with v_b and v_i the averages
+ * of the boundary cell and of the cell next to it. A flow that turns with the grid along dir
+ * (radial on a polar grid) then has the ghost average of its continuation across a wall along a
+ * ray. The other coefficients of the ghost cells are left as they are. The
  * ghost averages may be unphysical (a negative density): the limiter must read them only through
  * differences of averages.
  *

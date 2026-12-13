@@ -32,6 +32,10 @@ struct gkyl_dg_calc_fluid_vars_inp {
   // direction, or 0 on a grid without that map: the slope limiter of the mapped grid
   // (gkyl_dg_calc_fluid_vars_limiter_mapped) reads the Jacobian of the map at the nodes.
   const struct gkyl_dg_metric_records *records;
+  // Edges of the range of the limiters that lie on an axis of the chart of the records, [dir]
+  // for the lower and [dir + cdim] for the upper edge of a direction: their faces have no area,
+  // and the positivity limiter of a chart leaves out their nodes.
+  bool axis[2 * GKYL_MAX_CDIM];
   bool use_gpu; // bool to determine if on GPU
 };
 
@@ -188,6 +192,85 @@ void gkyl_dg_calc_fluid_vars_positivity(
 );
 
 /**
+ * Positivity limiter of the fluid state in a chart whose metric varies (records made with
+ * map_with_sqrt_det; the momentum has the index down in the basis of the chart): the internal
+ * energy at a point is E - gamma^ij S_i S_j/(2 rho) with the inverse metric of that point, so the
+ * two steps of the vertex limiter act at the points where the solver reads the state, each with
+ * its own metric: the volume Gauss-Legendre nodes and the surface Gauss-Legendre nodes of the
+ * faces of the cell. The nodes of a face on an axis of the chart (the edges of conf_range named
+ * in the input of the updater), where no state is formed, are left out. The cell averages are untouched; a cell whose average is inadmissible in the metric of
+ * one of its points is left as is. The range must have, in the range of the records, an upper
+ * neighbour of every cell in every direction.
+ *
+ * @param up         Updater for computing fluid variables (made with records)
+ * @param conf_range Configuration space range
+ * @param eps        Relative floor of the density and of the internal energy at a point
+ * @param fluid      In/out fluid state J sqrt(gamma) [rho, S_x, S_y, S_z, energy]
+ */
+void gkyl_dg_calc_fluid_vars_positivity_chart(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
+  struct gkyl_array *fluid
+);
+
+/**
+ * Flow velocity and pressure in a chart (records made with map_with_sqrt_det), where the momentum
+ * S_i of the state is covariant in the basis of the chart: u^i = gamma^ij S_j / rho and the
+ * pressure (Euler: (gas_gamma - 1) (E - S_i u^i / 2); isothermal Euler: vt^2 rho) at the interior
+ * Gauss-Legendre nodes of each cell, with the inverse metric of the nodes. Of the evolved state
+ * J sqrt(gamma) Q the velocity is that of Q and the pressure J sqrt(gamma) times it.
+ *
+ * @param up         Updater for computing fluid variables (made with records)
+ * @param conf_range Configuration space range
+ * @param fluid      Input array of fluid variables [rho, S_1, S_2, S_3, ...]
+ * @param u          Output array of the flow velocity [u^1, u^2, u^3]
+ * @param p          Output array of the pressure
+ */
+void gkyl_dg_calc_fluid_vars_advance_chart(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, struct gkyl_array *u, struct gkyl_array *p
+);
+
+/**
+ * Physical state of a state on a grid mapped by mapc2p: the expansion that takes the node values
+ * of the state times the reciprocal of the projection of J at the interior Gauss-Legendre nodes,
+ * with J the Jacobian of the map (times sqrt(gamma) in a chart), as the solver reads the state.
+ *
+ * @param up         Updater for computing fluid variables (made with records)
+ * @param conf_range Configuration space range (a sub-range of the range of the records)
+ * @param fluid      Input array of fluid variables J [rho, rho ux, rho uy, rho uz, ...]
+ * @param phys       Output array of the physical state
+ */
+void gkyl_dg_calc_fluid_vars_physical(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, struct gkyl_array *phys
+);
+
+/**
+ * Characteristic slope limiter of the fluid state in an orthogonal chart (records made with
+ * map_with_sqrt_det), where the momentum is covariant in the basis of the chart. As
+ * gkyl_dg_calc_fluid_vars_limiter_mapped, on the physical state with the momentum in its
+ * orthonormal components S_i / h_i at the nodes, h_i = sqrt(gamma_ii) (the covariant components
+ * of a smooth vector field vanish with h_i at an axis of the chart; the orthonormal ones do not),
+ * in the frames of the centers of the cells in those components. It adds to the state the change
+ * J h (P_lim - P - beta) at the nodes, where the constant beta of each component keeps the cell
+ * average of the state.
+ *
+ * @param up         Updater for computing fluid variables (made with records)
+ * @param conf_range Configuration space range (a sub-range of the range of the records, which
+ *                   holds its neighbors)
+ * @param num_ghost  Number of updaters of the ghost averages
+ * @param ghost      Updaters of the ghost averages of the physical state (momentum in its
+ *                   orthonormal components) at the edges of the domain, applied before the
+ *                   limiter
+ * @param fluid      Input (and Output after limiting) array of fluid variables J sqrt(gamma)
+ *                   [rho, S_1, S_2, S_3, ...]
+ */
+void gkyl_dg_calc_fluid_vars_limiter_chart(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, int num_ghost,
+  struct gkyl_dg_limiter_ghost *const *ghost, struct gkyl_array *fluid
+);
+
+/**
  * Delete pointer to updater to compute fluid variables.
  *
  * @param up Updater to delete.
@@ -227,6 +310,26 @@ void gkyl_dg_calc_fluid_vars_em_source_cu(
   struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
   const struct gkyl_array *qmem, const struct gkyl_array *omega_p_sq,
   const struct gkyl_array *fluid, struct gkyl_array *cflrate, struct gkyl_array *rhs
+);
+
+void gkyl_dg_calc_fluid_vars_positivity_chart_cu(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, double eps,
+  struct gkyl_array *fluid
+);
+
+void gkyl_dg_calc_fluid_vars_advance_chart_cu(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, struct gkyl_array *u, struct gkyl_array *p
+);
+
+void gkyl_dg_calc_fluid_vars_physical_cu(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range,
+  const struct gkyl_array *fluid, struct gkyl_array *phys
+);
+
+void gkyl_dg_calc_fluid_vars_limiter_chart_cu(
+  struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *conf_range, int num_ghost,
+  struct gkyl_dg_limiter_ghost *const *ghost, struct gkyl_array *fluid
 );
 
 void gkyl_dg_calc_fluid_vars_positivity_cu(

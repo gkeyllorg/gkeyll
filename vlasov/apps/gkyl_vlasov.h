@@ -7,6 +7,7 @@
 #include <gkyl_util.h>
 #include <gkyl_wv_eqn.h>
 #include <gkyl_fem_poisson_bctype.h>
+#include <gkyl_flat_chart.h>
 #include <gkyl_gr_spacetime.h>
 #include <gkyl_maxwell_frame.h>
 #include <gkyl_vlasov_comms.h>
@@ -308,6 +309,15 @@ struct gkyl_vlasov_geom {
   // The coordinates of the grid are the first cdim coordinates of the spacetime, the remaining
   // ones being zero. Not with kinetic species.
   const struct gkyl_gr_spacetime *spacetime;
+  // Chart of flat space whose coordinates the grid has, or with mapc2p the coordinates the map
+  // gives (default: Cartesian): cylindrical (r, z, phi) or spherical (r, theta, phi). The
+  // coordinates beyond cdim are those of a symmetry of the solution (theta = pi/2 in the spherical
+  // chart). Euler and isothermal Euler fluid species then evolve J sqrt(gamma) [rho, S_i, E], with
+  // the momentum S_i covariant in the basis of the chart, sqrt(gamma) the volume element of the
+  // chart and J the Jacobian of mapc2p (1 without it); the initial condition gives [rho, S_i, E]
+  // at the coordinates of the chart and the output is [rho, S_i, E], with the velocity u^i of the
+  // primitive variables contravariant. Not with kinetic species, a field or a spacetime.
+  enum gkyl_flat_chart chart;
 };
 
 // Which evolved quantities a species owns: a kinetic distribution function, a

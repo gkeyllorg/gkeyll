@@ -22,6 +22,21 @@ vm_fluid_species_euler_calc_prim_vars(
   app->stat.fluid_species_vars_tm += gkyl_time_diff_now_sec(tm);
 }
 
+// The same in a chart of flat space, where the momentum S_i of the state is covariant: the
+// contravariant flow velocity u^i = gamma^ij S_j / rho and the pressure, with the inverse metric
+// of the nodes.
+static void
+vm_fluid_species_euler_calc_prim_vars_chart(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid_phys
+)
+{
+  struct timespec tm = gkyl_wall_clock();
+
+  gkyl_dg_calc_fluid_vars_advance_chart(f->calc_fluid_vars, &app->local, fluid_phys, f->u, f->p);
+
+  app->stat.fluid_species_vars_tm += gkyl_time_diff_now_sec(tm);
+}
+
 static void
 vm_fluid_species_euler_prim_vars(
   gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
@@ -117,7 +132,9 @@ vm_fluid_species_iso_euler_integrated_energy_mapped(
 // v_t^2 rho ln rho of isothermal Euler. The columns add up to the energy of the species. On the
 // mapping mapc2p the state is J times the physical state: the flow velocity is that of the
 // physical state and the pressure J times it, so the cell integrals of the state are those over
-// the physical cells.
+// the physical cells. In a chart of flat space J carries the volume element sqrt(gamma) of the
+// chart and the momentum columns are the integrals of the covariant components S_i (for the angle
+// of the chart, the angular momentum about its axis).
 static void
 vm_fluid_species_euler_calc_integrated(
   struct gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm
@@ -126,7 +143,7 @@ vm_fluid_species_euler_calc_integrated(
   double avals_fluid[7], avals_fluid_global[7];
   gkyl_array_clear(f->integ_mom, 0.0);
   const struct gkyl_array *fluid_phys = f->physical_func(app, f, f->fluid);
-  vm_fluid_species_euler_calc_prim_vars(app, f, fluid_phys);
+  f->out_prim_vars_func(app, f, fluid_phys);
   // Components 0-5: rho, rho u_x, rho u_y, rho u_z, rho u.u, p; component 6: the energy.
   gkyl_dg_calc_fluid_integrated_vars(
     f->calc_fluid_vars, &app->local, fluid_phys, f->u, f->p, f->integ_mom
@@ -189,7 +206,7 @@ vm_fluid_species_euler_write(gkyl_vlasov_app *app, struct vm_fluid_species *f, d
   }
 
   // Also write out the primitive variables (u, p) of the physical state
-  vm_fluid_species_euler_calc_prim_vars(app, f, fluid_phys);
+  f->out_prim_vars_func(app, f, fluid_phys);
   const char *fmt_prim = "%s-%s_prim_vars_%d.gkyl";
   int sz_prim = gkyl_calc_strlen(fmt_prim, app->name, f->name, frame);
   char fileNm_prim[sz_prim + 1]; // ensures no buffer overflow
@@ -230,6 +247,18 @@ vm_fluid_species_euler_positivity(
 )
 {
   gkyl_dg_calc_fluid_vars_positivity(f->calc_fluid_vars, &app->local, f->positivity_eps, fluid);
+}
+
+// Positivity limiter of the Euler state in a chart of flat space: at the volume nodes and the
+// nodes of the faces of every cell, each with its own metric (the faces of an axis left out).
+static void
+vm_fluid_species_euler_positivity_chart(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, struct gkyl_array *fluid
+)
+{
+  gkyl_dg_calc_fluid_vars_positivity_chart(
+    f->calc_fluid_vars, &app->local, f->positivity_eps, fluid
+  );
 }
 
 // Ghost cell averages the characteristic limiter reads at the copy, absorbing, reflecting and
@@ -339,6 +368,26 @@ vm_fluid_species_euler_limiter_mapc2p(
   vm_fluid_species_apply_bc(app, f, fluid);
 }
 
+// The same in a chart of flat space, where the momentum of the state is covariant: the
+// characteristic limiter acts on the physical state with the momentum in its orthonormal
+// components at the nodes.
+static void
+vm_fluid_species_euler_limiter_chart(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, struct gkyl_array *fluid
+)
+{
+  struct timespec tm = gkyl_wall_clock();
+
+  gkyl_dg_calc_fluid_vars_limiter_chart(
+    f->calc_fluid_vars, &app->local, f->num_lim_ghost, f->lim_ghost, fluid
+  );
+  f->positivity_func(app, f, fluid);
+
+  app->stat.fluid_species_vars_tm += gkyl_time_diff_now_sec(tm);
+
+  vm_fluid_species_apply_bc(app, f, fluid);
+}
+
 // The advection and canonical-PB fluids have no slope limiter.
 static void
 vm_fluid_species_no_limiter(
@@ -373,14 +422,18 @@ vm_fluid_species_euler_init(
 
   // updater for computing fluid variables: flow velocity and pressure
   // also stores kernels for computing source terms, integrated variables
-  f->calc_fluid_vars = gkyl_dg_calc_fluid_vars_inew(&(struct gkyl_dg_calc_fluid_vars_inp){
+  struct gkyl_dg_calc_fluid_vars_inp vars_inp = {
     .wv_eqn = f->equation,
     .geom = app->geom,
     .cbasis = &app->basis,
     .limiter_fac = limiter_fac,
     .records = f->map_records,
     .use_gpu = app->use_gpu,
-  });
+  };
+  for (int e = 0; e < 2 * app->cdim; ++e) {
+    vars_inp.axis[e] = f->flux_bc[e] == GKYL_DG_FLUID_FLUX_BC_AXIS;
+  }
+  f->calc_fluid_vars = gkyl_dg_calc_fluid_vars_inew(&vars_inp);
 
   // The faces of the edges this rank holds with a flux boundary condition take its flux. On the
   // mapping mapc2p the solver reads the records of the map.
@@ -420,14 +473,19 @@ vm_fluid_species_euler_init(
   f->integ_diag = gkyl_dynvec_new(GKYL_DOUBLE, 6);
   f->is_first_integ_write_call = true;
 
-  // Vertex positivity limiter.
+  // Vertex positivity limiter; in a chart of flat space, where the kinetic energy needs the
+  // metric, the positivity limiter at the nodes of the solve.
   f->positivity_eps = f->info.positivity_eps > 0.0 ? f->info.positivity_eps : 1.0e-2;
-  f->positivity_func = vm_fluid_species_euler_positivity;
+  f->positivity_func = f->is_chart ? vm_fluid_species_euler_positivity_chart :
+                                     vm_fluid_species_euler_positivity;
+  f->out_prim_vars_func = f->is_chart ? vm_fluid_species_euler_calc_prim_vars_chart :
+                                        vm_fluid_species_euler_calc_prim_vars;
 
   // The positivity limiter is the default, with the characteristic limiter before it on request.
   bool use_char_limiter = f->info.limit_fluid;
   f->slope_limiter_func = vm_fluid_species_euler_slope_limiter;
   f->limiter_func = !use_char_limiter      ? vm_fluid_species_euler_positivity_limiter :
+                    f->is_chart            ? vm_fluid_species_euler_limiter_chart :
                     f->is_mapped           ? vm_fluid_species_euler_limiter_mapc2p :
                     f->weight_by_pos_jacob ? vm_fluid_species_euler_limiter_mapped :
                                              vm_fluid_species_euler_limiter;
@@ -1485,12 +1543,59 @@ vm_fluid_species_can_pb_fluid_init(
   f->release_func = vm_fluid_species_can_pb_fluid_release;
 }
 
+// Volume element sqrt(gamma) of a chart of flat space at the coordinates xn (those of the context).
+static double
+vm_fluid_species_chart_sqrt_det(const struct gkyl_flat_chart_ctx *chart_ctx, const double *xn)
+{
+  struct gkyl_gr_metric_point mp;
+  gkyl_flat_chart_eval_metric_point(0.0, xn, (double *)&mp, (void *)chart_ctx);
+  const double(*g)[3] = mp.metric;
+  double det = g[0][0] * (g[1][1] * g[2][2] - g[1][2] * g[2][1]) -
+               g[0][1] * (g[1][0] * g[2][2] - g[1][2] * g[2][0]) +
+               g[0][2] * (g[1][0] * g[2][1] - g[1][1] * g[2][0]);
+  return sqrt(det);
+}
+
+// A function of the coordinates of a chart of flat space times the volume element sqrt(gamma) of
+// the chart there.
+struct vm_fluid_species_chart_func_ctx {
+  evalf_t func; // The function.
+  void *ctx; // Its context.
+  int num_ret_vals; // Number of values it returns.
+  struct gkyl_flat_chart_ctx chart_ctx; // Chart.
+};
+
+static void
+vm_fluid_species_chart_func(double t, const double *xn, double *fout, void *ctx)
+{
+  const struct vm_fluid_species_chart_func_ctx *c = ctx;
+  c->func(t, xn, fout, c->ctx);
+  double sqrt_det = vm_fluid_species_chart_sqrt_det(&c->chart_ctx, xn);
+  for (int m = 0; m < c->num_ret_vals; ++m) {
+    fout[m] *= sqrt_det;
+  }
+}
+
 void
 vm_fluid_species_project_state(
   gkyl_vlasov_app *app, struct vm_fluid_species *fluid_species, evalf_t func, void *ctx, double t0
 )
 {
-  if (fluid_species->is_mapped) {
+  if (fluid_species->is_chart) {
+    // In a chart of flat space: the function at the coordinates of the nodes of the geometry,
+    // in the basis of the chart, projected with the Jacobian of the map times the volume element
+    // of the chart.
+    struct vm_fluid_species_chart_func_ctx chart_func_ctx = {
+      .func = func,
+      .ctx = ctx,
+      .num_ret_vals = fluid_species->num_equations,
+      .chart_ctx = fluid_species->chart_ctx,
+    };
+    gkyl_dg_geom_proj_jac(
+      fluid_species->dg_geom, &app->basis, &app->local_ext, t0, vm_fluid_species_chart_func,
+      &chart_func_ctx, fluid_species->num_equations, fluid_species->fluid_host
+    );
+  } else if (fluid_species->is_mapped) {
     // On the mapping mapc2p: the function at the positions of the nodes of the geometry, in the
     // Cartesian components of the physical space, projected with the Jacobian of the map
     // (extended range: the ghost cells have the geometry of the map beyond the domain).
@@ -1809,6 +1914,7 @@ vm_fluid_species_apply_bc_enabled(
         case GKYL_SPECIES_ABSORB:
         case GKYL_SPECIES_REFLECT:
         case GKYL_SPECIES_NO_SLIP:
+        case GKYL_SPECIES_AXIS:
           gkyl_bc_basic_advance(fluid_species->bc_lo[d], fluid_species->bc_buffer, f);
           break;
         case GKYL_SPECIES_FIXED_FUNC:
@@ -1840,6 +1946,7 @@ vm_fluid_species_apply_bc_enabled(
         case GKYL_SPECIES_ABSORB:
         case GKYL_SPECIES_REFLECT:
         case GKYL_SPECIES_NO_SLIP:
+        case GKYL_SPECIES_AXIS:
           gkyl_bc_basic_advance(fluid_species->bc_up[d], fluid_species->bc_buffer, f);
           break;
         case GKYL_SPECIES_FIXED_FUNC:
@@ -2060,9 +2167,11 @@ vm_fluid_species_init_static(struct gkyl_vlasov_app *app, struct vm_fluid_specie
 // compares its slope with the one-sided difference of averages instead of zero (copy, absorbing)
 // or a mirrored difference (walls); at a reflecting wall the normal momentum, at a no-slip wall
 // every momentum component, is mirrored (odd). On the mapping mapc2p the momentum is mirrored
-// along the normal of each face of a reflecting wall (the wave geometry of the map). Periodic
-// edges, the edges between ranks and fixed-function, inflow and open edges (whose ghost cells hold
-// the exterior state) keep their ghost cells.
+// along the normal of each face of a reflecting wall (the wave geometry of the map). In a chart of
+// flat space a reflecting wall and an axis mirror the covariant momentum component of their
+// direction (the edge is a coordinate surface of the chart: vm_fluid_species_check_mapped).
+// Periodic edges, the edges between ranks and fixed-function, inflow and open edges (whose ghost
+// cells hold the exterior state) keep their ghost cells.
 static void
 vm_fluid_species_limiter_ghost_init(
   struct gkyl_vlasov_app *app, struct vm_fluid_species *f, const int *is_np
@@ -2083,8 +2192,11 @@ vm_fluid_species_limiter_ghost_init(
         case GKYL_SPECIES_ABSORB:
           break;
         case GKYL_SPECIES_REFLECT:
-          is_mapped_wall = f->is_mapped;
-          is_odd[1 + d] = !f->is_mapped;
+          is_mapped_wall = f->is_mapped && !f->is_chart;
+          is_odd[1 + d] = !is_mapped_wall;
+          break;
+        case GKYL_SPECIES_AXIS:
+          is_odd[1 + d] = true;
           break;
         case GKYL_SPECIES_NO_SLIP:
           is_odd[1] = is_odd[2] = is_odd[3] = true;
@@ -2172,18 +2284,140 @@ vm_fluid_species_physical_mapc2p(
   return f->fluid_no_J;
 }
 
+// The physical state of a state in a chart of flat space, for the output: the state times the
+// reciprocal of the projection of J sqrt(gamma) at the nodes of the solve, over the local range.
+static const struct gkyl_array *
+vm_fluid_species_physical_chart(
+  gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
+)
+{
+  gkyl_dg_calc_fluid_vars_physical(f->calc_fluid_vars, &app->local, fluid, f->fluid_no_J);
+  return f->fluid_no_J;
+}
+
+// Whether the metric of the chart repeats over the extent of direction dir, at the cell centers
+// of the local range (with mapc2p, at the coordinates of the chart the map gives).
+static bool
+vm_fluid_species_chart_is_periodic(
+  const struct gkyl_vlasov_app *app, const struct gkyl_flat_chart_ctx *chart_ctx, int dir
+)
+{
+  int cdim = app->cdim;
+  double len = app->grid.upper[dir] - app->grid.lower[dir], scale = 0.0, err = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &app->local);
+  while (gkyl_range_iter_next(&iter)) {
+    double xc[3] = {0.0}, xc_per[3] = {0.0}, xp[3] = {0.0}, xp_per[3] = {0.0};
+    gkyl_rect_grid_cell_center(&app->grid, iter.idx, xc);
+    for (int k = 0; k < cdim; ++k) {
+      xc_per[k] = xc[k] + (k == dir ? len : 0.0);
+      xp[k] = xc[k];
+      xp_per[k] = xc_per[k];
+    }
+    if (app->has_mapc2p) {
+      app->mapc2p(0.0, xc, xp, app->c2p_ctx);
+      app->mapc2p(0.0, xc_per, xp_per, app->c2p_ctx);
+    }
+    struct gkyl_gr_metric_point mp, mp_per;
+    gkyl_flat_chart_eval_metric_point(0.0, xp, (double *)&mp, (void *)chart_ctx);
+    gkyl_flat_chart_eval_metric_point(0.0, xp_per, (double *)&mp_per, (void *)chart_ctx);
+    for (int i = 0; i < 3; ++i) {
+      for (int j = 0; j < 3; ++j) {
+        scale = fmax(scale, fabs(mp.metric[i][j]));
+        err = fmax(err, fabs(mp_per.metric[i][j] - mp.metric[i][j]));
+      }
+    }
+  }
+  return !(err > 1.0e-10 * scale);
+}
+
+// Three properties of the faces of an edge of the global domain this rank holds, at their surface
+// nodes. Whether they are coordinate surfaces of the chart: the dual vector of the direction of
+// the edge, in the basis of the chart, has no part along the other coordinates. Whether they lie
+// on an axis of the chart: its volume element vanishes there (to round-off: sin(pi) is not zero)
+// against that of the boundary cell. Whether the solver forms a state there: the projection of
+// J sqrt(gamma) of the boundary cell on the basis is positive at the nodes (that of r^2 on a cell
+// from r_min is not for r_min below 0.41 cells). Whether they lie on a point of the chart: the
+// metric along another coordinate of the grid vanishes there (r = 0 of the spherical chart with
+// theta in the grid).
+static void
+vm_fluid_species_chart_edge(
+  const struct gkyl_vlasov_app *app, const struct vm_fluid_species *f, int dir, int edge,
+  bool *is_coord, bool *is_axis, bool *has_state, bool *is_point
+)
+{
+  const struct gkyl_dg_geom *dgg = f->dg_geom;
+  const struct gkyl_range *skin = edge == 0 ? &app->lower_skin[dir] : &app->upper_skin[dir];
+  int cdim = app->cdim, nb = app->basis.num_basis, num_surf_nodes = 1, num_vol_nodes = 1;
+  for (int d = 0; d < cdim; ++d) {
+    num_surf_nodes *= d > 0 ? app->poly_order + 1 : 1;
+    num_vol_nodes *= app->poly_order + 1;
+  }
+  *is_coord = *is_axis = *has_state = true;
+  *is_point = false;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, skin);
+  while (gkyl_range_iter_next(&iter)) {
+    int idx[GKYL_MAX_DIM];
+    gkyl_copy_int_arr(cdim, iter.idx, idx);
+    idx[dir] += edge; // the upper face of a cell is the lower face of the next
+    const struct gkyl_dg_surf_geom *sg = gkyl_dg_geom_get_surf(dgg, dir, idx);
+    const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
+    double sqrt_det_cell = vm_fluid_species_chart_sqrt_det(&f->chart_ctx, vg[0].x.x);
+    double jac_c[nb], phi[nb];
+    for (int k = 0; k < nb; ++k) {
+      jac_c[k] = 0.0;
+    }
+    for (int n = 0; n < num_vol_nodes; ++n) {
+      double jac_n = vg[n].Jc * vm_fluid_species_chart_sqrt_det(&f->chart_ctx, vg[n].x.x);
+      app->basis.eval(&dgg->vol_ords[cdim * n], phi);
+      for (int k = 0; k < nb; ++k) {
+        jac_c[k] += dgg->vol_weights[n] * jac_n * phi[k];
+      }
+    }
+    for (int s = 0; s < num_surf_nodes; ++s) {
+      for (int i = 0; i < 3; ++i) {
+        *is_coord = *is_coord && (i == dir || fabs(sg[s].norm.x[i]) < 1.0e-12);
+      }
+      double sqrt_det = vm_fluid_species_chart_sqrt_det(&f->chart_ctx, sg[s].x.x);
+      *is_axis = *is_axis && !(sqrt_det > 1.0e-12 * sqrt_det_cell);
+      struct gkyl_gr_metric_point mp, mp_cell;
+      gkyl_flat_chart_eval_metric_point(0.0, sg[s].x.x, (double *)&mp, (void *)&f->chart_ctx);
+      gkyl_flat_chart_eval_metric_point(0.0, vg[0].x.x, (double *)&mp_cell, (void *)&f->chart_ctx);
+      for (int k = 0; k < cdim; ++k) {
+        *is_point = *is_point || (k != dir && !(mp.metric[k][k] > 1.0e-12 * mp_cell.metric[k][k]));
+      }
+      double eta[GKYL_MAX_CDIM], jac_s = 0.0;
+      for (int k = 0, count = 0; k < cdim; ++k) {
+        eta[k] = k == dir ? 2.0 * edge - 1.0 : dgg->surf_ords[(cdim - 1) * s + count];
+        count += k == dir ? 0 : 1;
+      }
+      app->basis.eval(eta, phi);
+      for (int k = 0; k < nb; ++k) {
+        jac_s += jac_c[k] * phi[k];
+      }
+      *has_state = *has_state && jac_s > 0.0;
+    }
+  }
+}
+
 // A fluid species on the mapping mapc2p: an Euler or isothermal Euler fluid in a run without a
 // field, without a position map, diffusion, sources, collisions, forces or a held background, and
 // not static. A direction is periodic (the map
 // repeats up to a translation over the period: the geometry of the ghost cells is that of the map
 // beyond the domain), has wedge edges (both edges; the map repeats up to a rotation over the
-// extent of the direction) or has copy, reflecting or absorbing edges.
+// extent of the direction) or has copy, reflecting, absorbing or fixed-function edges (the ghost
+// cells of a fixed-function edge hold the initial condition at the positions of the map beyond
+// the domain). The same holds in a chart of flat space (with or without mapc2p), with its own
+// edges: an axis where the faces have no area, no wedge edges (the angle of the chart is a
+// periodic direction) and no absorbing walls, and a periodic direction over whose extent the
+// metric of the chart repeats.
 static void
 vm_fluid_species_check_mapped(const struct gkyl_vlasov_app *app, const struct vm_fluid_species *f)
 {
   if (f->eqn_type != GKYL_EQN_EULER && f->eqn_type != GKYL_EQN_ISO_EULER) {
-    gkyl_exit("vm_fluid_species: the mapping mapc2p takes Euler and isothermal Euler fluid species "
-              "(for the other fluid species use a position map).");
+    gkyl_exit("vm_fluid_species: the mapping mapc2p and the charts of flat space take Euler and "
+              "isothermal Euler fluid species (for the other fluid species use a position map).");
   }
   if (app->has_field) {
     gkyl_exit("vm_fluid_species: the mapping mapc2p takes fluid species in a run without a field.");
@@ -2208,11 +2442,17 @@ vm_fluid_species_check_mapped(const struct gkyl_vlasov_app *app, const struct vm
     bool is_wedge = bc[0] == GKYL_SPECIES_WEDGE || bc[1] == GKYL_SPECIES_WEDGE;
     for (int e = 0; e < 2; ++e) {
       bool is_allowed = bc[e] == GKYL_SPECIES_COPY || bc[e] == GKYL_SPECIES_REFLECT ||
-                        bc[e] == GKYL_SPECIES_ABSORB || bc[e] == GKYL_SPECIES_WEDGE;
+                        bc[e] == GKYL_SPECIES_FIXED_FUNC;
+      // Deferred, not fundamental: the flux of an absorbing wall has no test in a chart.
+      is_allowed = is_allowed ||
+                   (f->is_chart ? bc[e] == GKYL_SPECIES_AXIS :
+                                  bc[e] == GKYL_SPECIES_ABSORB || bc[e] == GKYL_SPECIES_WEDGE);
       if (!is_periodic && !is_allowed) {
         gkyl_exit("vm_fluid_species: with the mapping mapc2p the edges that are not periodic take "
-                  "GKYL_SPECIES_COPY, GKYL_SPECIES_REFLECT, GKYL_SPECIES_ABSORB or "
-                  "GKYL_SPECIES_WEDGE.");
+                  "GKYL_SPECIES_COPY, GKYL_SPECIES_REFLECT, GKYL_SPECIES_ABSORB, "
+                  "GKYL_SPECIES_WEDGE or GKYL_SPECIES_FIXED_FUNC; in a chart of flat space, "
+                  "GKYL_SPECIES_COPY, GKYL_SPECIES_REFLECT, GKYL_SPECIES_FIXED_FUNC or "
+                  "GKYL_SPECIES_AXIS.");
       }
     }
     double rot[3][3];
@@ -2221,9 +2461,14 @@ vm_fluid_species_check_mapped(const struct gkyl_vlasov_app *app, const struct vm
       gkyl_exit("vm_fluid_species: GKYL_SPECIES_WEDGE is the boundary condition of both edges of a "
                 "direction over whose extent the mapping mapc2p repeats up to a rotation.");
     }
-    if (is_periodic && !vlasov_mapc2p_is_periodic(app, d)) {
+    if (is_periodic && app->has_mapc2p && !vlasov_mapc2p_is_periodic(app, d)) {
       gkyl_exit("vm_fluid_species: with the mapping mapc2p a periodic direction needs a map that "
                 "repeats up to a translation over the period.");
+    }
+    if (is_periodic && f->is_chart && !vm_fluid_species_chart_is_periodic(app, &f->chart_ctx, d)) {
+      gkyl_exit("vm_fluid_species: in a chart of flat space a periodic direction needs a metric "
+                "that repeats over the period (z or phi of the cylindrical chart, phi of the "
+                "spherical chart).");
     }
   }
 }
@@ -2271,8 +2516,10 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   if (f->eqn_type == GKYL_EQN_ISO_EULER && app->use_gpu) {
     gkyl_exit("vm_fluid_species: isothermal Euler fluid species are not supported on the GPU.");
   }
-  // The mapping mapc2p (Euler and isothermal Euler fluids).
-  f->is_mapped = app->has_mapc2p;
+  // The mapping mapc2p and the charts of flat space (Euler and isothermal Euler fluids).
+  f->is_chart = app->vm_geom->info.chart != GKYL_FLAT_CHART_CART;
+  f->chart_ctx = (struct gkyl_flat_chart_ctx){.chart = app->vm_geom->info.chart, .ndim = cdim};
+  f->is_mapped = app->has_mapc2p || f->is_chart;
   if (f->is_mapped) {
     vm_fluid_species_check_mapped(app, f);
   }
@@ -2304,7 +2551,9 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   bool is_sr_euler = f->eqn_type == GKYL_EQN_SR_EULER;
   bool is_sr_ultra_rel_euler = f->eqn_type == GKYL_EQN_SR_ULTRA_REL_EULER;
   bool is_gr_euler = f->eqn_type == GKYL_EQN_GR_EULER || f->eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER;
-  f->fixed_bc_holds_ghost = false;
+  // On the mapping mapc2p a fixed-function boundary holds the initial condition of its ghost
+  // cells: the projection of the initial condition with the geometry of the map beyond the domain.
+  f->fixed_bc_holds_ghost = f->is_mapped;
 
   // Position map: an Euler, isothermal Euler, SR Euler or ultra-relativistic SR Euler fluid evolves
   // J times its state (the map is separable and J constant in a cell), with the physical state in
@@ -2335,6 +2584,9 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   // 2 Gauss-Legendre nodes per direction of p = 1 the geometry of a map moved rigidly is then the
   // moved geometry, as the ghost cells of a wedge edge need), and its records. The solver takes
   // the state (J times the physical state) as it is; the output divides it by the projection of J.
+  // In a chart of flat space the map gives the coordinates of the chart (the identity without
+  // mapc2p) and the records hold the metric of the chart at the nodes, with its volume element in
+  // the terms of the map.
   f->dg_geom = 0;
   f->map_records = 0;
   f->fluid_no_J_host = 0;
@@ -2352,6 +2604,9 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
       .conf_basis = &app->basis,
       .range = &app->local_ext,
       .dg_geom = f->dg_geom,
+      .metric_func = f->is_chart ? gkyl_flat_chart_eval_metric_point : 0,
+      .metric_ctx = &f->chart_ctx,
+      .map_with_sqrt_det = f->is_chart,
       .use_gpu = app->use_gpu,
     });
     f->fluid_no_J =
@@ -2360,7 +2615,8 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
       app->use_gpu ? mkarr(false, f->num_equations * app->basis.num_basis, app->local_ext.volume) :
                      gkyl_array_acquire(f->fluid_no_J);
     gkyl_array_clear(f->fluid_no_J, 0.0);
-    f->physical_out_func = vm_fluid_species_physical_mapc2p;
+    f->physical_out_func = f->is_chart ? vm_fluid_species_physical_chart :
+                                         vm_fluid_species_physical_mapc2p;
   }
 
   // determine which directions are not periodic
@@ -2403,7 +2659,11 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   }
   // Flux boundary conditions of the edges this rank holds: the absorbing walls, and on the mapping
   // mapc2p the copy and reflecting edges too (the Riemann flux between the trace of the boundary
-  // cell and its exterior state; their ghost cells are not read).
+  // cell and its exterior state; their ghost cells are not read) and the axis of a chart (no flux).
+  // With limit_fluid in a chart, the ghost averages of the limiter mirror the covariant momentum
+  // component of the direction of a reflecting edge or an axis: the edge must be a coordinate
+  // surface of the chart. Deferred, not fundamental: other walls need the frames of their faces
+  // in the metric of the chart in gkyl_dg_limiter_ghost.
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     f->flux_bc[e] = GKYL_DG_FLUID_FLUX_BC_NONE;
   }
@@ -2419,8 +2679,40 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
         flux_bc = GKYL_DG_FLUID_FLUX_BC_COPY;
       } else if (f->is_mapped && is_np[d] && holds_edge && bc == GKYL_SPECIES_REFLECT) {
         flux_bc = GKYL_DG_FLUID_FLUX_BC_REFLECT;
+      } else if (f->is_chart && is_np[d] && holds_edge && bc == GKYL_SPECIES_AXIS) {
+        flux_bc = GKYL_DG_FLUID_FLUX_BC_AXIS;
       }
       f->flux_bc[d + e * cdim] = flux_bc;
+      if (bc == GKYL_SPECIES_AXIS && !f->is_chart) {
+        gkyl_exit("vm_fluid_species: GKYL_SPECIES_AXIS needs a chart of flat space (geom.chart).");
+      }
+      if (f->is_chart && is_np[d] && holds_edge) {
+        bool is_coord, is_axis, has_state, is_point;
+        vm_fluid_species_chart_edge(app, f, d, e, &is_coord, &is_axis, &has_state, &is_point);
+        // Deferred, not fundamental: with theta in the grid the solve of the cells that meet at
+        // r = 0 of the spherical chart is unstable (it ends in NaN without limit_fluid at the
+        // usual CFL fraction and amplifies round-off with it); the cause is open.
+        if (is_point) {
+          gkyl_exit("vm_fluid_species: the spherical chart with theta in the grid does not take "
+                    "an edge on r = 0 (the solve of the cells that meet there is unstable).");
+        }
+        if (is_axis != (bc == GKYL_SPECIES_AXIS)) {
+          gkyl_exit("vm_fluid_species: GKYL_SPECIES_AXIS is the boundary condition of the edges "
+                    "on an axis of the chart (r = 0; the poles of the spherical chart), and of "
+                    "no other edge.");
+        }
+        if (!is_axis && !has_state) {
+          gkyl_exit("vm_fluid_species: the projection of the volume element of the chart is not "
+                    "positive on an edge that is not on an axis (in the spherical chart, an edge "
+                    "closer to r = 0 than 0.41 cells): put the edge on the axis or further from "
+                    "it.");
+        }
+        bool is_mirror = bc == GKYL_SPECIES_REFLECT || bc == GKYL_SPECIES_AXIS;
+        if (f->info.limit_fluid && is_mirror && !is_coord) {
+          gkyl_exit("vm_fluid_species: limit_fluid in a chart of flat space needs reflecting "
+                    "edges and axes that are coordinate surfaces of the chart.");
+        }
+      }
     }
   }
 

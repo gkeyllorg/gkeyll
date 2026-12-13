@@ -10,15 +10,15 @@
 -- with rho = p = 1e-5; the lower wall reflects and the other edges copy. The limiter acts on the
 -- state without the Jacobian and keeps the cell averages of the evolved state. By t = 10 the
 -- flow is steady: a shock from the leading edge of the bump, an expansion over it and a shock
--- from its trailing edge. Figures of merit (serendipity p1, 150 x 75 cells, 7382 steps): the
+-- from its trailing edge. Figures of merit (serendipity p1, 150 x 75 cells, 7395 steps): the
 -- cell values of the density lie in [0.621, 1.513]; the pressure of the cells along the lower
 -- wall peaks at 1.803 at x = -0.947 (the oblique-shock relation for the deflection 11.54 degrees
 -- of the leading edge gives 1.845); between t = 9 and t = 10 the mass in the channel changes by
 -- less than 1e-6 of its value. On the same cells, with one value per cell instead of four, the
 -- finite-volume counterpart (HLLC flux) has its peak wall pressure 1.758 at x = -0.920; the two
--- densities differ by 1.5e-3 on average. This run differs from the C run by at most 1.4e-6 in
--- the cell values of the density; the largest difference of a coefficient, 4.2e-4, is in a cell
--- at the foot of the leading shock.
+-- densities differ by 1.5e-3 on average. This run takes 7403 steps and gives the same figures; it
+-- differs from the C run by at most 2.6e-6 in the cell values of the density, and the largest
+-- difference of a coefficient, 2.5e-3, is in a cell at the foot of the leading shock.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 

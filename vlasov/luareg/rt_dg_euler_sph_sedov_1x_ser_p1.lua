@@ -1,0 +1,107 @@
+-- Sedov point blast at the origin of the spherical chart of flat space with the DG Euler solver
+-- (1x), the HLLC flux and the characteristic slope limiter: the spherical uniform-density test of
+-- Section 4.1 of J. R. Kamm and F. X. Timmes (2007), "On efficient generation of numerically robust
+-- Sedov solutions", Los Alamos report LA-UR-07-2849, set up as rt_dg_euler_cyl_sedov_1x. The chart
+-- (geom.chart) has the coordinates (r, theta, phi), here at theta = pi/2; the state is [rho, S_r,
+-- S_theta, S_phi, E] with the momentum covariant, evolved with the volume element r^2. A gas at
+-- rest with density 1 and gamma = 1.4 fills r < 1.1; the first cell, the ball r < dr, holds the
+-- blast energy E = 0.851072 (theirs) as internal energy, so its energy density is E / (4 pi dr^3 /
+-- 3); the edge r = 0 is the origin (an axis edge) and the outer edge copies; t_end = 1. The ambient
+-- pressure is 1e-12, as in rt_dg_euler_sedov_2x. The exact solution is the spherical similarity
+-- solution: a shock with the density jump (gamma + 1) / (gamma - 1) = 6 at R = (E t^2 / (alpha
+-- rho0))^(1/5) = 1.0000, with alpha = 0.8511 (their Eq. 12 and Table 4).
+--
+-- Figures of merit (serendipity p1, 100 cells, 152300 steps), a cell average being the integral of
+-- the written expansion over the cell with the volume element r^2, over the volume of the cell: the
+-- shock, where the density cell averages fall through 3.5, is at r = 1.0022; the largest density
+-- cell average is 4.407 and the smallest 7.5e-6, in the cell at the origin; the density cell
+-- averages differ from those of the similarity solution by 9.7% of the mean density (L1, weighted
+-- with the cell volumes); 4 pi times the integrated energy at t = 0 is 0.851072, the deposit; mass
+-- and energy change by less than 2e-11 of their initial values. This Lua input reproduces the C run
+-- bit for bit.
+local Vlasov = G0.Vlasov
+local Euler = G0.Vlasov.Eq.Euler
+
+-- Mathematical constants (dimensionless).
+pi = math.pi -- Pi.
+
+-- Physical constants (using normalized code units).
+gas_gamma = 1.4 -- Adiabatic index.
+rho0 = 1.0 -- Ambient fluid mass density.
+p0 = 1.0e-12 -- Ambient fluid pressure.
+E_blast = 0.851072 -- Blast energy.
+
+-- Simulation parameters.
+Nr = 100 -- Cell count (radial direction).
+Lr = 1.1 -- Domain size (radial direction).
+poly_order = 1 -- Polynomial order.
+basis_type = "serendipity" -- Basis function set.
+time_stepper = "rk3" -- Time integrator.
+cfl_frac = 0.9 -- CFL coefficient.
+
+t_end = 1.0 -- Final simulation time.
+num_frames = 1 -- Number of output frames.
+field_energy_calcs = GKYL_MAX_INT -- Number of times to calculate field energy.
+integrated_mom_calcs = GKYL_MAX_INT -- Number of times to calculate integrated moments.
+integrated_L2_f_calcs = GKYL_MAX_INT -- Number of times to calculate L2 norm of distribution function.
+dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
+num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
+
+vlasovApp = Vlasov.App.new {
+
+  tEnd = t_end,
+  nFrame = num_frames,
+  fieldEnergyCalcs = field_energy_calcs,
+  integratedL2fCalcs = integrated_L2_f_calcs,
+  integratedMomentCalcs = integrated_mom_calcs,
+  dtFailureTol = dt_failure_tol,
+  numFailuresMax = num_failures_max,
+  lower = { 0.0 },
+  upper = { Lr },
+  cells = { Nr },
+  cflFrac = cfl_frac,
+
+  basis = basis_type,
+  polyOrder = poly_order,
+  timeStepper = time_stepper,
+
+  -- Decomposition for configuration space.
+  decompCuts = { 1 }, -- Cuts in each coodinate direction.
+
+  -- Boundary conditions for configuration space.
+  periodicDirs = { }, -- Periodic directions.
+
+  -- Chart of flat space: spherical, with the grid in r.
+  geom = Vlasov.Geom.new { chart = "spherical" },
+
+  -- Fluid.
+  fluid = Vlasov.FluidSpecies.new {
+    equation = Euler.new { gasGamma = gas_gamma },
+
+    -- Initial conditions function.
+    init = function (t, xn)
+      local r = xn[1]
+
+      -- Cell size (radial direction).
+      local dr = Lr / Nr
+
+      -- Ambient gas at rest; the ball r < dr holds the blast energy as uniform internal energy.
+      local rho = rho0
+      local p = p0
+      if r < dr then
+        p = (gas_gamma - 1.0) * E_blast / (4.0 / 3.0 * pi * dr * dr * dr)
+      end
+
+      -- Set fluid mass density, covariant momentum density and total energy density.
+      return rho, 0.0, 0.0, 0.0, p / (gas_gamma - 1.0)
+    end,
+
+    limitFluid = true, -- Characteristic slope limiter.
+
+    bcx = { G0.SpeciesBc.bcAxis, G0.SpeciesBc.bcCopy },
+  },
+
+  skipField = true,
+}
+
+vlasovApp:run()

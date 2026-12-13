@@ -1,3 +1,21 @@
+-- Mach 8 flow over a 15 degree ramp on a mapped grid for the Euler equations, with the HLLC flux:
+-- the finite-volume counterpart of vlasov/creg/rt_dg_euler_superwedge_2x.c. The channel [-0.1, 1] x
+-- [0, 0.55] has a ramp of angle theta = 15 degrees on its lower wall from x = 0, and the map y =
+-- eta + (1 - eta / 0.55) x tan(theta) for x > 0 keeps the lines of constant x straight. A Mach 8
+-- flow, (rho, u, p) = (1, 8 sqrt(gamma), 1) with gamma = 1.4, fills x < -0.05 and enters a gas at
+-- rest with rho = p = 1e-5; both walls reflect and the edges in x copy. An oblique shock attaches
+-- to the foot of the ramp with a uniform state behind it. Exact values, derived from the
+-- oblique-shock relations tan(theta) = 2 cot(beta) (Mn^2 - 1) / (M^2 (gamma + cos(2 beta)) + 2), p2
+-- / p1 = 1 + 2 gamma (Mn^2 - 1) / (gamma + 1) and rho2 / rho1 = (gamma + 1) Mn^2 / ((gamma - 1)
+-- Mn^2 + 2) with Mn = M sin(beta) and M = 8: the shock angle beta = 20.860 degrees, p2 = 9.3013 and
+-- rho2 = 3.7126. Figures of merit (200 x 100 cells, 2402 steps), read in 0.3 < x < 0.9: the line
+-- through the heights at which the pressure of the cells of a column crosses (1 + p2) / 2 has the
+-- angle 20.834 degrees; between the ramp and the shock, leaving out the three cells next to each,
+-- the pressure of the cells averages 9.3073 and lies in [9.2963, 9.3233], and the density averages
+-- 3.7180 and lies in [3.7141, 3.7253]; the density of the cells on the ramp averages 3.575. This
+-- run gives the same figures; it differs from the C run by 9.3e-8 on average in the density of the
+-- cells, and by at most 3.2e-5, in a cell of the shock at the outflow edge.
+
 local Moments = G0.Moments
 local Euler = G0.Moments.Eq.Euler
 
@@ -71,7 +89,7 @@ momentApp = Moments.App.new {
   
   -- Fluid.
   fluid = Moments.Species.new {
-    equation = Euler.new { gasGamma = gas_gamma },
+    equation = Euler.new { gasGamma = gas_gamma, rpType = G0.EulerRP.HLLC },
     
     -- Initial conditions function.
     init = function (t, zc)

@@ -7,6 +7,11 @@
 //            slopes of its boundary cells in the characteristic limiter; with the ghost averages of
 //            the updater on every edge the limiter leaves the whole state unchanged, as it leaves
 //            the interior cells.
+//   wall   : on a polar grid (2x, mapped), with a vector that is radial with a magnitude set by
+//            the radial index, plus a part along z linear in the cell index: the ghost average of
+//            a wall along a ray is the vector of the grid turned by one more cell (the mirror
+//            image of the boundary cell), that of a wall along an arc minus the boundary-cell
+//            vector, and the part along z and the other components are extrapolated.
 #include <acutest.h>
 
 #include <math.h>
@@ -267,9 +272,112 @@ test_linear_2x()
   test_linear(2);
 }
 
+// Polar map of the wall test: (r, theta) to (x, y).
+static void
+wall_mapc2p(double t, const double *xc, double *xp, void *ctx)
+{
+  xp[0] = xc[0] * cos(xc[1]);
+  xp[1] = xc[0] * sin(xc[1]);
+}
+
+// Cell average of component c of the wall test in the cell idx whose center is at the angle th.
+static double
+wall_avg(int c, const int *idx, double th)
+{
+  double mag = 1.0 + 0.5 * idx[0];
+  if (c == 1) {
+    return mag * cos(th);
+  }
+  if (c == 2) {
+    return mag * sin(th);
+  }
+  return 1.0 + c + 0.5 * idx[0] - 0.25 * idx[1];
+}
+
+static void
+test_wall()
+{
+  int cdim = 2, ncomp = 5;
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, cdim, 1);
+  int nb = basis.num_basis;
+  double lower[2] = {1.0, 0.0}, upper[2] = {2.0, 0.5 * M_PI};
+  int cells[2] = {3, 4}, nghost[2] = {1, 1};
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, cdim, lower, upper, cells);
+  struct gkyl_range local, local_ext;
+  gkyl_create_grid_ranges(&grid, nghost, &local_ext, &local);
+  struct gkyl_wave_geom *geom = gkyl_wave_geom_new(&grid, &local_ext, wall_mapc2p, 0, false);
+
+  struct gkyl_array *state = gkyl_array_new(GKYL_DOUBLE, ncomp * nb, local_ext.volume);
+  gkyl_array_clear(state, 0.0);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local);
+  while (gkyl_range_iter_next(&iter)) {
+    double xc[2];
+    gkyl_rect_grid_cell_center(&grid, iter.idx, xc);
+    double *s_d = gkyl_array_fetch(state, gkyl_range_idx(&local_ext, iter.idx));
+    for (int c = 0; c < ncomp; ++c) {
+      s_d[c * nb] = wall_avg(c, iter.idx, xc[1]);
+    }
+  }
+
+  for (int dir = 0; dir < cdim; ++dir) {
+    for (int e = 0; e < 2; ++e) {
+      enum gkyl_edge_loc edge = e == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE;
+      int step = e == 0 ? 1 : -1;
+      struct gkyl_range skin_r, ghost_r;
+      gkyl_skin_ghost_ranges(&skin_r, &ghost_r, dir, edge, &local_ext, nghost);
+      struct gkyl_dg_limiter_ghost *up =
+        gkyl_dg_limiter_ghost_inew(&(struct gkyl_dg_limiter_ghost_inp){
+          .dir = dir,
+          .edge = edge,
+          .num_comp = ncomp,
+          .num_basis = nb,
+          .wall_geom = geom,
+          .wall_vec_comp = 1,
+          .range = &local,
+          .range_ext = &local_ext,
+          .ghost_r = &ghost_r,
+          .use_gpu = false,
+        });
+      gkyl_dg_limiter_ghost_advance(up, state);
+      gkyl_dg_limiter_ghost_release(up);
+
+      double max_err = 0.0;
+      gkyl_range_iter_init(&iter, &ghost_r);
+      while (gkyl_range_iter_next(&iter)) {
+        int idx_b[2] = {iter.idx[0], iter.idx[1]}, idx_i[2] = {iter.idx[0], iter.idx[1]};
+        idx_b[dir] += step;
+        idx_i[dir] += 2 * step;
+        double xc[2], xc_b[2], xc_i[2];
+        gkyl_rect_grid_cell_center(&grid, iter.idx, xc);
+        gkyl_rect_grid_cell_center(&grid, idx_b, xc_b);
+        gkyl_rect_grid_cell_center(&grid, idx_i, xc_i);
+        const double *g_d = gkyl_array_cfetch(state, gkyl_range_idx(&local_ext, iter.idx));
+        for (int c = 0; c < ncomp; ++c) {
+          double expected = 2.0 * wall_avg(c, idx_b, xc_b[1]) - wall_avg(c, idx_i, xc_i[1]);
+          if (c == 1 || c == 2) {
+            // Along a ray: the vector of the boundary cell turned to the angle of the ghost cell.
+            // Along an arc: minus the vector of the boundary cell.
+            expected = dir == 1 ? wall_avg(c, idx_b, xc[1]) : -wall_avg(c, idx_b, xc_b[1]);
+          }
+          max_err = fmax(max_err, fabs(g_d[c * nb] - expected));
+        }
+      }
+      TEST_CHECK(max_err < 1.0e-14);
+      TEST_MSG("dir %d edge %d: largest error of a ghost average %g", dir, e, max_err);
+    }
+  }
+
+  gkyl_array_release(state);
+  gkyl_wave_geom_release(geom);
+}
+
 TEST_LIST = {
   {"values", test_values},
   {"linear_1x", test_linear_1x},
   {"linear_2x", test_linear_2x},
+  {"wall", test_wall},
   {NULL, NULL}
 };
