@@ -236,15 +236,8 @@ struct gk_rhs_operator {
   );
 };
 
-// Rate conventions produced by time stepping methods.
-enum gk_rhs_eval_type {
-  GK_RHS_EVAL_RATE = 1 << 0, // Rate R=df/dt.
-  GK_RHS_EVAL_RATE_EFFECTIVE = 1 << 1 // Rate R=(f_new-f_in)/dt for implicit step f_new=f_in+dt*R.
-};
-
 struct gk_time_stepper {
   enum gkyl_time_stepping_type tstype; // Operator group advanced by this method.
-  enum gk_rhs_eval_type eval_type; // Rate convention required by this method.
   bool can_reduce_dt; // Whether the substep may shorten the requested duration.
   int num_buffers; // Number of work fstates in addition to input and output.
   struct gkyl_update_status (*step)(

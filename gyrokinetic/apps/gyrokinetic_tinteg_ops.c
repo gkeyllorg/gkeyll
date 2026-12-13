@@ -121,7 +121,6 @@ gyrokinetic_tinteg_ops_get_stepper(enum gkyl_time_stepping_method tsmethod)
     [GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_3_3] =
       {
         .tstype = GKYL_TIME_STEPPING_TYPE_EXPLICIT,
-        .eval_type = GK_RHS_EVAL_RATE,
         .can_reduce_dt = true,
         .num_buffers = 1,
         .step = gyrokinetic_step_ssp_rk3,
@@ -130,7 +129,6 @@ gyrokinetic_tinteg_ops_get_stepper(enum gkyl_time_stepping_method tsmethod)
     [GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_2_2] =
       {
         .tstype = GKYL_TIME_STEPPING_TYPE_EXPLICIT,
-        .eval_type = GK_RHS_EVAL_RATE,
         .can_reduce_dt = true,
         .num_buffers = 1,
         .step = gyrokinetic_step_ssp_rk2,
@@ -139,7 +137,6 @@ gyrokinetic_tinteg_ops_get_stepper(enum gkyl_time_stepping_method tsmethod)
     [GKYL_TIME_STEPPING_METHOD_IMPLICIT_BACKWARD_EULER] =
       {
         .tstype = GKYL_TIME_STEPPING_TYPE_IMPLICIT,
-        .eval_type = GK_RHS_EVAL_RATE_EFFECTIVE,
         .step = gyrokinetic_step_implicit,
         .update = gyrokinetic_update_implicit,
       },
@@ -211,8 +208,8 @@ gyrokinetic_tinteg_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokin
   }
 
   if (app->num_step_tsmethods == 2) {
-    if (app->step_tsmethods[0]->eval_type != GK_RHS_EVAL_RATE ||
-        app->step_tsmethods[1]->eval_type != GK_RHS_EVAL_RATE_EFFECTIVE ||
+    if (app->step_tsmethods[0]->tstype != GKYL_TIME_STEPPING_TYPE_EXPLICIT ||
+        app->step_tsmethods[1]->tstype != GKYL_TIME_STEPPING_TYPE_IMPLICIT ||
         app->step_tsmethods[1]->can_reduce_dt) {
       gkyl_exit(
         "Lie-Trotter requires an explicit method followed by a fixed-duration implicit method."
