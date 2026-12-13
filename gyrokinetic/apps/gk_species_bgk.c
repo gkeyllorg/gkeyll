@@ -357,7 +357,8 @@ gk_species_bgk_init(
   gk_rhs_operator_init(
     &bgk->rhs_op, bgk, gks - app->species, gks->info.name, "gk_species_bgk",
     bgk->collision_id == GKYL_BGK_COLLISIONS, gks->info.collisions.time_stepping_type,
-    GK_RHS_EVAL_RATE | GK_RHS_EVAL_RATE_EFFECTIVE,
+    (GKYL_TIME_STEPPING_TYPE_BIT(GKYL_TIME_STEPPING_TYPE_EXPLICIT) |
+     GKYL_TIME_STEPPING_TYPE_BIT(GKYL_TIME_STEPPING_TYPE_IMPLICIT)),
     gks->is_fluid || gks->info.collisions.not_in_dfdt ? NULL : gk_species_bgk_rhs
   );
 }
@@ -386,9 +387,9 @@ gk_species_bgk_cross_init(
           gkyl_exit("Cross collisions require matching collision models and velocity dimensions.");
         }
         bgk->collide_with_idx[i] = bgk->collide_with[i] - app->species;
-        if (bgk->collide_with[i]->info.collisions.time_stepping_type !=
-            gks->info.collisions.time_stepping_type) {
-          gkyl_exit("BGK cross collisions require matching time-stepping methods.");
+        if (gkyl_time_stepping_type_resolve(bgk->collide_with[i]->info.collisions.time_stepping_type
+            ) != gkyl_time_stepping_type_resolve(gks->info.collisions.time_stepping_type)) {
+          gkyl_exit("BGK cross collisions require matching time-stepping types.");
         }
         my_idx_in_other[i] = -1;
         for (int j = 0; j < bgk->collide_with[i]->bgk.num_cross_collisions; ++j) {

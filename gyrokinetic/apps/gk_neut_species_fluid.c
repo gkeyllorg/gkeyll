@@ -6,8 +6,8 @@ gk_neut_species_fluid_release_dynamic(const gkyl_gyrokinetic_app *app, const str
   // Release memory allocated for dynamic neutrals.
   gkyl_array_release(gkns->cflrate);
   for (int m = 0; m < GKYL_TIME_STEPPING_TYPE_COUNT; ++m) {
-    if (gkns->cflrate_method[m]) {
-      gkyl_array_release(gkns->cflrate_method[m]);
+    if (gkns->cflrate_stype[m]) {
+      gkyl_array_release(gkns->cflrate_stype[m]);
     }
   }
 

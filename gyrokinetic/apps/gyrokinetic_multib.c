@@ -406,11 +406,11 @@ singleb_app_new_solver(
   memcpy(&app_inp.field, &field_inp, sizeof(struct gkyl_gyrokinetic_field));
 
   gkyl_gyrokinetic_app_new_solver(&app_inp, app);
-  // The multiblock driver currently advances only the RKSSP group.
+  // The multiblock driver currently advances only the explicit group.
   for (int i = 0; i < app->num_species; ++i) {
-    if (app->species[i].rhs_methods &
-        ~GKYL_TIME_STEPPING_TYPE_BIT(GKYL_TIME_STEPPING_TYPE_RKSSP_3_3)) {
-      gkyl_exit("Multiblock time stepping supports only RKSSP_3_3 operator groups.");
+    if (app->species[i].rhs_types &
+        ~GKYL_TIME_STEPPING_TYPE_BIT(GKYL_TIME_STEPPING_TYPE_EXPLICIT)) {
+      gkyl_exit("Multiblock time stepping supports only the explicit operator group.");
     }
   }
 }

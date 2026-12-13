@@ -167,8 +167,8 @@ gk_neut_species_collisionless_init(
 
   gk_rhs_operator_init(
     &gkcls->rhs_op, gkcls, gkns - app->species, gkns->info.name, "gk_neut_species_collisionless",
-    gkns->info.collisionless.type, gkns->info.collisionless.time_stepping_type, GK_RHS_EVAL_RATE,
-    gk_neut_species_collisionless_rhs
+    gkns->info.collisionless.type, gkns->info.collisionless.time_stepping_type,
+    GKYL_TIME_STEPPING_TYPE_BIT(GKYL_TIME_STEPPING_TYPE_EXPLICIT), gk_neut_species_collisionless_rhs
   );
 }
 

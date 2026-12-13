@@ -55,10 +55,18 @@ static const struct gkyl_str_int_pair position_map_type[] = {
 
 // Operator time-stepping method -> enum map.
 static const struct gkyl_str_int_pair gk_time_stepping_type[] = {
-  {"RKSSP_3_3", GKYL_TIME_STEPPING_TYPE_RKSSP_3_3},
-  {"RKSSP_2_2", GKYL_TIME_STEPPING_TYPE_RKSSP_2_2},
+  {"Default", GKYL_TIME_STEPPING_TYPE_DEFAULT},
+  {"Explicit", GKYL_TIME_STEPPING_TYPE_EXPLICIT},
   {"Implicit", GKYL_TIME_STEPPING_TYPE_IMPLICIT},
-  {"None", GKYL_TIME_STEPPING_NONE},
+  {"STS", GKYL_TIME_STEPPING_TYPE_STS},
+  {NULL, 0}
+};
+
+static const struct gkyl_str_int_pair gk_time_stepping_method[] = {
+  {"Default", GKYL_TIME_STEPPING_METHOD_DEFAULT},
+  {"ExplicitRKSSP_2_2", GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_2_2},
+  {"ExplicitRKSSP_3_3", GKYL_TIME_STEPPING_METHOD_EXPLICIT_RK_SSP_3_3},
+  {"ImplicitBackwardEuler", GKYL_TIME_STEPPING_METHOD_IMPLICIT_BACKWARD_EULER},
   {NULL, 0}
 };
 
@@ -562,7 +570,7 @@ gyrokinetic_species_lw_new(lua_State *L)
   with_lua_tbl_tbl(L, "collisionless")
   {
     gk_species.collisionless.time_stepping_type =
-      glua_tbl_get_integer(L, "timeSteppingType", GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
+      glua_tbl_get_integer(L, "timeSteppingType", GKYL_TIME_STEPPING_TYPE_DEFAULT);
     collisionless_type = glua_tbl_get_integer(L, "type", 0);
   }
 
@@ -588,7 +596,7 @@ gyrokinetic_species_lw_new(lua_State *L)
   with_lua_tbl_tbl(L, "collisions")
   {
     gk_species.collisions.time_stepping_type =
-      glua_tbl_get_integer(L, "timeSteppingType", GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
+      glua_tbl_get_integer(L, "timeSteppingType", GKYL_TIME_STEPPING_TYPE_DEFAULT);
     collision_id = glua_tbl_get_integer(L, "collisionID", 0);
 
     if (glua_tbl_get_func(L, "selfNu")) {
@@ -632,7 +640,7 @@ gyrokinetic_species_lw_new(lua_State *L)
   with_lua_tbl_tbl(L, "source")
   {
     gk_species.source.time_stepping_type =
-      glua_tbl_get_integer(L, "timeSteppingType", GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
+      glua_tbl_get_integer(L, "timeSteppingType", GKYL_TIME_STEPPING_TYPE_DEFAULT);
     source_id = glua_tbl_get_integer(L, "sourceID", 0);
     num_sources = glua_tbl_get_integer(L, "numSources", 0);
 
@@ -691,7 +699,7 @@ gyrokinetic_species_lw_new(lua_State *L)
   with_lua_tbl_tbl(L, "radiation")
   {
     gk_species.radiation.time_stepping_type =
-      glua_tbl_get_integer(L, "timeSteppingType", GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
+      glua_tbl_get_integer(L, "timeSteppingType", GKYL_TIME_STEPPING_TYPE_DEFAULT);
     radiation_id = glua_tbl_get_integer(L, "radiationID", GKYL_NO_RADIATION);
 
     radiation_num_cross_collisions = glua_tbl_get_integer(L, "numCrossCollisions", 0);
@@ -743,7 +751,7 @@ gyrokinetic_species_lw_new(lua_State *L)
   with_lua_tbl_tbl(L, "reaction")
   {
     gk_species.react.time_stepping_type =
-      glua_tbl_get_integer(L, "timeSteppingType", GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
+      glua_tbl_get_integer(L, "timeSteppingType", GKYL_TIME_STEPPING_TYPE_DEFAULT);
     num_react = glua_tbl_get_integer(L, "numReactions", 0);
 
     with_lua_tbl_tbl(L, "reactionTypes")
@@ -794,7 +802,7 @@ gyrokinetic_species_lw_new(lua_State *L)
   with_lua_tbl_tbl(L, "neutralReaction")
   {
     gk_species.react_neut.time_stepping_type =
-      glua_tbl_get_integer(L, "timeSteppingType", GKYL_TIME_STEPPING_TYPE_RKSSP_3_3);
+      glua_tbl_get_integer(L, "timeSteppingType", GKYL_TIME_STEPPING_TYPE_DEFAULT);
     num_neut_react = glua_tbl_get_integer(L, "numReactions", 0);
 
     with_lua_tbl_tbl(L, "reactionTypes")
@@ -1502,10 +1510,10 @@ gk_time_stepping_from_lua(lua_State *L)
     inp.splitting_method = gk_time_enum(L, -1, GKYL_OP_SPLITTING_COUNT, "splittingMethod");
   }
   lua_pop(L, 1);
-  lua_getfield(L, -1, "methods");
+  lua_getfield(L, -1, "steppingMethods");
   if (!lua_isnil(L, -1)) {
     if (!lua_istable(L, -1)) {
-      luaL_error(L, "timeIntegration.methods must be an array");
+      luaL_error(L, "timeIntegration.steppingMethods must be an array");
     }
     size_t num = lua_objlen(L, -1);
     if (num > GKYL_TIME_STEPPING_TYPE_COUNT) {
@@ -1526,7 +1534,8 @@ gk_time_stepping_from_lua(lua_State *L)
     }
     for (int i = 0; i < inp.num_methods; ++i) {
       lua_rawgeti(L, -1, i + 1);
-      inp.methods[i] = gk_time_enum(L, -1, GKYL_TIME_STEPPING_TYPE_COUNT, "time-stepping method");
+      inp.stepping_methods[i] =
+        gk_time_enum(L, -1, GKYL_TIME_STEPPING_METHOD_COUNT, "time-stepping method");
       lua_pop(L, 1);
     }
   }
@@ -2694,6 +2703,7 @@ gkyl_gyrokinetic_lw_openlibs(lua_State *L)
   gkyl_register_gyrokinetic_geometry_types(L);
   gkyl_register_gyrokinetic_position_map_types(L);
   register_types(L, gk_time_stepping_type, "TimeStepping");
+  register_types(L, gk_time_stepping_method, "TimeSteppingMethod");
   register_types(L, gk_op_splitting_method, "OpSplitting");
   gkyl_register_gyrokinetic_collisionless_types(L);
   register_types(L, gk_species_scaling_type, "GKSpeciesScaling");

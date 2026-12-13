@@ -77,8 +77,8 @@ gk_neut_species_source_init(
 
   gk_rhs_operator_init(
     &src->rhs_op, src, gkns - app->species, gkns->info.name, "gk_neut_species_source",
-    src->source_id, gkns->info.source.time_stepping_type, GK_RHS_EVAL_RATE,
-    gk_neut_species_source_rhs
+    src->source_id, gkns->info.source.time_stepping_type,
+    GKYL_TIME_STEPPING_TYPE_BIT(GKYL_TIME_STEPPING_TYPE_EXPLICIT), gk_neut_species_source_rhs
   );
 }
 

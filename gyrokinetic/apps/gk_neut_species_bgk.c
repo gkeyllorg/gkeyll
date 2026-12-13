@@ -213,7 +213,8 @@ gk_neut_species_bgk_init(
   gk_rhs_operator_init(
     &bgk->rhs_op, bgk, gkns - app->species, gkns->info.name, "gk_neut_species_bgk",
     bgk->collision_id == GKYL_BGK_COLLISIONS, gkns->info.collisions.time_stepping_type,
-    GK_RHS_EVAL_RATE | GK_RHS_EVAL_RATE_EFFECTIVE,
+    (GKYL_TIME_STEPPING_TYPE_BIT(GKYL_TIME_STEPPING_TYPE_EXPLICIT) |
+     GKYL_TIME_STEPPING_TYPE_BIT(GKYL_TIME_STEPPING_TYPE_IMPLICIT)),
     gkns->is_fluid || gkns->info.collisions.not_in_dfdt ? NULL : gk_neut_species_bgk_rhs
   );
 }
@@ -237,8 +238,9 @@ gk_neut_species_bgk_cross_init(
         "Neutral BGK cross collisions require distinct neutral BGK partners with matching velocity dimensions."
       );
     }
-    if (other->info.collisions.time_stepping_type != gkns->info.collisions.time_stepping_type) {
-      gkyl_exit("Neutral BGK cross collisions require matching time-stepping methods.");
+    if (gkyl_time_stepping_type_resolve(other->info.collisions.time_stepping_type) !=
+        gkyl_time_stepping_type_resolve(gkns->info.collisions.time_stepping_type)) {
+      gkyl_exit("Neutral BGK cross collisions require matching time-stepping types.");
     }
     for (int k = 0; k < i; ++k) {
       if (bgk->collide_with_neut[k] == other) {

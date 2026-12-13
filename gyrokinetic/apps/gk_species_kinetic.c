@@ -96,7 +96,7 @@ gk_species_kinetic_rhs_cfl(
   // Reduce CFL and get dt (local to this MPI process).
   double dt_out = gk_species_kinetic_cfl_dt(app, species, cflrate);
 
-  if (methods & species->collisionless.rhs_op.methods) {
+  if (methods & species->collisionless.rhs_op.types) {
     double dt_omegaH = gk_species_kinetic_omegaH_dt(app, species, fin);
     species->dt_omegaH = dt_omegaH;
     dt_out = fmin(dt_out, dt_omegaH);
@@ -225,8 +225,8 @@ static void
 gk_species_kinetic_release_dynamic(const gkyl_gyrokinetic_app *app, const struct gk_species *gks)
 {
   for (int m = 0; m < GKYL_TIME_STEPPING_TYPE_COUNT; ++m) {
-    if (gks->cflrate_method[m]) {
-      gkyl_array_release(gks->cflrate_method[m]);
+    if (gks->cflrate_stype[m]) {
+      gkyl_array_release(gks->cflrate_stype[m]);
     }
   }
   // Release various arrays and objects for a dynamic species.

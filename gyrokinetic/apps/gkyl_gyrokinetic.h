@@ -125,7 +125,7 @@ struct gkyl_phase_diagnostics_inp {
 
 // Parameters for collisionless terms.
 struct gkyl_gyrokinetic_collisionless {
-  enum gkyl_time_stepping_type time_stepping_type; // Method advancing this operator (default RKSSP).
+  enum gkyl_time_stepping_type time_stepping_type; // Operator group (default: explicit).
   enum gkyl_gk_collisionless_type type; // Type of collisionless terms.
   bool write_diagnostics; // Whether to output diagnostics.
   double scale_factor; // Factor multiplying collisionless terms (should be > 0).
@@ -137,7 +137,7 @@ struct gkyl_gyrokinetic_collisionless {
 
 // Parameters for species collisions
 struct gkyl_gyrokinetic_collisions {
-  enum gkyl_time_stepping_type time_stepping_type; // Method advancing this operator (default RKSSP).
+  enum gkyl_time_stepping_type time_stepping_type; // Operator group (default: explicit).
   enum gkyl_collision_id collision_id; // type of collisions (see gkyl_eqn_type.h)
   bool write_diagnostics; // Whether to output diagnostics.
   bool not_in_dfdt; // If true, the collision operator will not be added to df/dt.
@@ -190,7 +190,7 @@ struct gkyl_gyrokinetic_adapt_source {
 
 // Parameters for species source
 struct gkyl_gyrokinetic_source {
-  enum gkyl_time_stepping_type time_stepping_type; // Method advancing this operator (default RKSSP).
+  enum gkyl_time_stepping_type time_stepping_type; // Operator group (default: explicit).
   enum gkyl_source_id source_id; // Type of source.
   int num_sources;
   bool evolve; // Whether the source is time dependent.
@@ -206,7 +206,7 @@ struct gkyl_gyrokinetic_source {
 
 // Parameters for the anomalous diffusion term, d/dx D(x) df/dx.
 struct gkyl_gyrokinetic_anomalous_diffusion {
-  enum gkyl_time_stepping_type time_stepping_type; // Method advancing this operator (default RKSSP).
+  enum gkyl_time_stepping_type time_stepping_type; // Operator group (default: explicit).
   enum gkyl_gk_anomalous_diff_id anomalous_diff_id; // Type of diffusion term.
   void (*D_profile)(double t, const double *xn, double *fout, void *ctx); // D(x).
   void *D_profile_ctx;
@@ -224,7 +224,7 @@ struct gkyl_gyrokinetic_anomalous_diffusion {
 //    for static model, with F_eq the projection of feq_shape or, if feq_shape
 //    is not given, that specified by projection.
 struct gkyl_gyrokinetic_source_bgk {
-  enum gkyl_time_stepping_type time_stepping_type; // Method advancing this operator (default RKSSP).
+  enum gkyl_time_stepping_type time_stepping_type; // Operator group (default: explicit).
   enum gkyl_source_bgk_id source_bgk_id; // Type of BGK source  term.
   void (*rate_profile)(double t, const double *xn, double *fout, void *ctx); // nu_Q(x,y,z).
   void *rate_profile_ctx;
@@ -326,7 +326,7 @@ struct gkyl_gyrokinetic_geometry {
 
 // Parameters for species radiation.
 struct gkyl_gyrokinetic_radiation {
-  enum gkyl_time_stepping_type time_stepping_type; // Method advancing this operator (default RKSSP).
+  enum gkyl_time_stepping_type time_stepping_type; // Operator group (default: explicit).
   enum gkyl_radiation_id radiation_id; // Type of radiation.
 
   int num_cross_collisions; // Number of species to cross-collide with.
@@ -365,7 +365,7 @@ struct gkyl_gyrokinetic_react_type {
 
 // Parameters for species reaction
 struct gkyl_gyrokinetic_react {
-  enum gkyl_time_stepping_type time_stepping_type; // Method advancing this operator (default RKSSP).
+  enum gkyl_time_stepping_type time_stepping_type; // Operator group (default: explicit).
   int num_react; // number of reactions
   // 3 types of reactions supported currently
   // Ionization, Charge exchange, and Recombination
@@ -435,7 +435,7 @@ struct gkyl_gyrokinetic_positivity {
 enum gkyl_gyrokinetic_damping_type { GKYL_GK_DAMPING_NONE = 0, GKYL_GK_DAMPING_USER_INPUT };
 
 struct gkyl_gyrokinetic_damping {
-  enum gkyl_time_stepping_type time_stepping_type; // Method advancing this operator (default RKSSP).
+  enum gkyl_time_stepping_type time_stepping_type; // Operator group (default: explicit).
   // Add a damping term to the RHS of the gyrokinetic equation
   //   df/dt = - rate(z) * f
   // with the function rate(z) being:
@@ -606,7 +606,7 @@ struct gkyl_gyrokinetic_field {
 
 struct gkyl_gyrokinetic_eirene {
   enum gkyl_time_stepping_type
-    time_stepping_type[GKYL_MAX_SPECIES]; // Method for each coupled source.
+    time_stepping_type[GKYL_MAX_SPECIES]; // Operator group for each coupled source.
   char input_data_path[128]; // Path to EIRENE data
   char output_data_path[128]; // Path to EIRENE data
   double injection_time[GKYL_MAX_SPECIES]; // Injection time for each species
@@ -625,11 +625,11 @@ struct gkyl_gyrokinetic_metadata_inp {
   int num_attributes; // Number of attributes.
 };
 
-// Ordered time integration method groups; operator inputs determine group membership.
+// Ordered time integration methods; operator inputs select their stepping type.
 struct gkyl_gyrokinetic_time_integ {
   enum gkyl_op_splitting_method splitting_method; // Default: Lie-Trotter.
-  int num_methods; // Zero selects the active explicit method, then implicit.
-  enum gkyl_time_stepping_type methods[GKYL_TIME_STEPPING_TYPE_COUNT]; // Ordered unique methods.
+  int num_methods; // Zero selects RK SSP 3, then backward Euler if needed.
+  enum gkyl_time_stepping_method stepping_methods[GKYL_TIME_STEPPING_TYPE_COUNT]; // Ordered methods.
 };
 
 // Top-level app parameters

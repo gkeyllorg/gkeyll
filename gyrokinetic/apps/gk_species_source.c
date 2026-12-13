@@ -691,6 +691,7 @@ gk_species_source_init(
 
   gk_rhs_operator_init(
     &src->rhs_op, src, gks - app->species, gks->info.name, "gk_species_source", src->source_id,
-    gks->info.source.time_stepping_type, GK_RHS_EVAL_RATE, gk_species_source_rhs
+    gks->info.source.time_stepping_type,
+    GKYL_TIME_STEPPING_TYPE_BIT(GKYL_TIME_STEPPING_TYPE_EXPLICIT), gk_species_source_rhs
   );
 }

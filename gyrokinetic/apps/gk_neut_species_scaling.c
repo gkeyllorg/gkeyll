@@ -289,10 +289,11 @@ gk_neut_species_scaling_cross_init(
   enum gkyl_time_stepping_type method =
     sca->type == GKYL_GK_SPECIES_SCALING_RECYCLING_IZ_BALANCE ?
       app->species[sca->ion_idx].info.collisionless.time_stepping_type :
-      GKYL_TIME_STEPPING_TYPE_RKSSP_3_3;
+      GKYL_TIME_STEPPING_TYPE_EXPLICIT;
   gk_rhs_operator_init(
     &sca->rhs_op, sca, gkns - app->species, gkns->info.name, "gk_neut_species_scaling",
-    gkns->is_fluid && sca->type, method, GK_RHS_EVAL_RATE, gk_neut_species_scaling_rhs
+    gkns->is_fluid && sca->type, method,
+    GKYL_TIME_STEPPING_TYPE_BIT(GKYL_TIME_STEPPING_TYPE_EXPLICIT), gk_neut_species_scaling_rhs
   );
 }
 

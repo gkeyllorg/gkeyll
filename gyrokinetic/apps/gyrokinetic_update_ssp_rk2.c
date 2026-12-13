@@ -29,7 +29,7 @@ gyrokinetic_step_ssp_rk2(
         gyrokinetic_tinteg_ops_bind(app, idx_in, idx_out, fdot_args);
 
         gyrokinetic_tinteg_ops_forward_euler(
-          app, tcurr, dt, fdot_args, GKYL_TIME_STEPPING_TYPE_RKSSP_2_2, &st
+          app, tcurr, dt, fdot_args, GKYL_TIME_STEPPING_TYPE_EXPLICIT, &st
         );
         dt = st.dt_actual;
 
@@ -43,7 +43,7 @@ gyrokinetic_step_ssp_rk2(
         gyrokinetic_tinteg_ops_bind(app, idx_out, idx_buffer, fdot_args);
 
         gyrokinetic_tinteg_ops_forward_euler(
-          app, tcurr + dt, dt, fdot_args, GKYL_TIME_STEPPING_TYPE_RKSSP_2_2, &st
+          app, tcurr + dt, dt, fdot_args, GKYL_TIME_STEPPING_TYPE_EXPLICIT, &st
         );
 
         if (st.dt_actual < dt) {
