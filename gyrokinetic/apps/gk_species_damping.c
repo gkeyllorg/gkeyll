@@ -100,8 +100,7 @@ gk_species_damping_init(
   damp->evolve = false; // Whether the rate is time dependent.
 
   // Select the model once; the common RHS dispatch excludes disabled damping.
-  void (*rhs)(gkyl_gyrokinetic_app *, struct gk_rhs_operator *, const struct gkyl_gyrokinetic_fdot_args *, double, struct gkyl_array *) =
-    NULL;
+  gk_rhs_advance_func_t rhs = NULL;
   switch (damp->type) {
     case GKYL_GK_DAMPING_NONE:
       break;

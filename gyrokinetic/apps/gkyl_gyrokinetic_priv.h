@@ -224,16 +224,21 @@ struct gk_stepped_moms {
 
 #define GKYL_GK_NUM_RHS_OPS 10 // Maximum number of registered RHS operators per species.
 
+struct gk_rhs_operator;
+
+// Accumulate an operator's distribution, moment, and CFL rates.
+typedef void (*gk_rhs_advance_func_t)(
+  gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
+  const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
+);
+
 // A module's RHS method dispatch.
 struct gk_rhs_operator {
   void *ctx; // Pointer to app/module for this operator.
   int species_idx; // Index in the species array.
   uint64_t tstypes; // Selected type bit; zero when not contributing.
   uint64_t supported_tstypes; // Valid type selections for this operator.
-  void (*advance)(
-    gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
-    const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
-  );
+  gk_rhs_advance_func_t advance;
 };
 
 struct gk_time_stepper {
@@ -2325,8 +2330,7 @@ void gk_rhs_init(gkyl_gyrokinetic_app *app);
 void gk_rhs_operator_init(
   struct gk_rhs_operator *op, void *ctx, int species_idx, const char *species_name,
   const char *module_name, bool enabled, enum gkyl_time_stepping_type tstype_inp,
-  unsigned supported_tstypes,
-  void (*advance)(gkyl_gyrokinetic_app *, struct gk_rhs_operator *, const struct gkyl_gyrokinetic_fdot_args *, double, struct gkyl_array *)
+  unsigned supported_tstypes, gk_rhs_advance_func_t advance
 );
 
 /**

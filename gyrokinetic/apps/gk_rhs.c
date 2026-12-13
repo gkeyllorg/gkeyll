@@ -4,8 +4,7 @@ void
 gk_rhs_operator_init(
   struct gk_rhs_operator *op, void *ctx, int species_idx, const char *species_name,
   const char *module_name, bool enabled, enum gkyl_time_stepping_type tstype_inp,
-  unsigned supported_tstypes,
-  void (*advance)(gkyl_gyrokinetic_app *, struct gk_rhs_operator *, const struct gkyl_gyrokinetic_fdot_args *, double, struct gkyl_array *)
+  unsigned supported_tstypes, gk_rhs_advance_func_t advance
 )
 {
   *op = (struct gk_rhs_operator){
