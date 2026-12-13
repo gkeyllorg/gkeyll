@@ -539,6 +539,23 @@ void vm_pos_c2p(const double *xcomp, double *xphys, void *ctx);
  */
 bool vlasov_mapc2p_is_periodic(const struct gkyl_vlasov_app *app, int dir);
 
+/**
+ * Whether the mapping mapc2p repeats up to a rotation over the extent of a direction (a wedge),
+ * x(xi + L e_dir) = R x(xi) + t, and the rotation R. R takes the orthonormal frame of the
+ * differences of the map along the directions from the lower corner of the grid to that of the
+ * same differences one extent further along the direction; the map repeats when the positions of
+ * the centers of the cells of the local range one extent further are their rotated positions, to
+ * 1e-10 of the extent of the mapped cell centers. The geometry of the ghost cells of such a
+ * direction is that of the map beyond the domain, which is then the geometry of the cells of the
+ * opposite edge rotated by R (upper ghost cells) or by its transpose (lower ghost cells).
+ *
+ * @param app Vlasov app (with a mapping mapc2p, in 2x or 3x)
+ * @param dir Direction
+ * @param rot On output, the rotation R (the identity in the components beyond cdim)
+ * @return Whether the map repeats up to the rotation over the extent of dir
+ */
+bool vlasov_mapc2p_wedge_rotation(const struct gkyl_vlasov_app *app, int dir, double rot[3][3]);
+
 /** vm_fluid_em_coupling API */
 
 /**

@@ -81,6 +81,9 @@ struct gkyl_dg_calc_fluid_vars {
   const struct gkyl_dg_metric_records *records;
   const struct gkyl_array *vol_map;
   struct gkyl_array *phys;
+  // Direction whose dual vector gives the first tangent of the frame of the center of a cell of
+  // the mapped grid, by direction of the normal (the next direction, as the faces of the map).
+  int tan_dir[3];
 
   uint32_t flags;
   struct gkyl_dg_calc_fluid_vars *on_dev; // pointer to itself or device data
@@ -167,6 +170,10 @@ GKYL_CU_D static void
 fluid_vars_set_kernels(struct gkyl_dg_calc_fluid_vars *up, int cdim)
 {
   bool is_iso = up->eqn_type == GKYL_EQN_ISO_EULER;
+  int tan_dir_1x[3] = {1, 2, 0}, tan_dir_2x[3] = {1, 0, 0}, tan_dir_3x[3] = {1, 2, 0};
+  for (int d = 0; d < 3; ++d) {
+    up->tan_dir[d] = cdim == 1 ? tan_dir_1x[d] : (cdim == 2 ? tan_dir_2x[d] : tan_dir_3x[d]);
+  }
   up->to_nodal = fluid_to_nodal_kernels[cdim - 1];
   up->to_modal = fluid_to_modal_kernels[cdim - 1];
   up->pressure = is_iso ? fluid_vars_pressure_iso : fluid_vars_pressure_euler;
@@ -183,26 +190,27 @@ fluid_vars_set_kernels(struct gkyl_dg_calc_fluid_vars *up, int cdim)
 }
 
 /**
- * Characteristic limiter of one cell. The first direction limits the cell in place; every other
- * direction limits a copy of the unlimited cell and adds its change, so each direction sees the
- * same cell and the result does not depend on the order of the directions. The kernels read only
- * the cell averages of the neighbors, which the limiter does not change.
+ * Characteristic limiter of one cell with the frames geom of its directions. The first direction
+ * limits the cell in place; every other direction limits a copy of the unlimited cell and adds
+ * its change, so each direction sees the same cell and the result does not depend on the order of
+ * the directions. The kernels read only the cell averages of the neighbors, which the limiter
+ * does not change.
  *
  * @param up Updater.
+ * @param geom Frames of the directions of the cell (norm, tau1, tau2).
  * @param range Range of the state array.
  * @param idx Index of the cell.
  * @param fluid In/out state.
  */
 GKYL_CU_DH static inline void
-fluid_vars_limiter_cell(
-  const struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *range, const int *idx,
-  struct gkyl_array *fluid
+fluid_vars_limiter_cell_frames(
+  const struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_wave_cell_geom *geom,
+  const struct gkyl_range *range, const int *idx, struct gkyl_array *fluid
 )
 {
   int ncomp = fluid->ncomp, idx_nb[GKYL_MAX_DIM];
   double fluid_unlim[DG_CALC_FLUID_VARS_LIMITER_MAX_NCOMP];
   double fluid_dir[DG_CALC_FLUID_VARS_LIMITER_MAX_NCOMP];
-  const struct gkyl_wave_cell_geom *geom = gkyl_wave_geom_get(up->geom, idx);
   double *fluid_c = (double *)gkyl_array_fetch(fluid, gkyl_range_idx(range, idx));
   for (int k = 0; k < ncomp; ++k) {
     fluid_unlim[k] = fluid_c[k];
@@ -224,6 +232,71 @@ fluid_vars_limiter_cell(
         fluid_c[k] += fluid_dir[k] - fluid_unlim[k];
       }
     }
+  }
+}
+
+/**
+ * Characteristic limiter of one cell of a grid without the map mapc2p, with the frames of the wave
+ * geometry of the updater (those of the lower faces of the cell).
+ *
+ * @param up Updater.
+ * @param range Range of the state array.
+ * @param idx Index of the cell.
+ * @param fluid In/out state.
+ */
+GKYL_CU_DH static inline void
+fluid_vars_limiter_cell(
+  const struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_range *range, const int *idx,
+  struct gkyl_array *fluid
+)
+{
+  fluid_vars_limiter_cell_frames(up, gkyl_wave_geom_get(up->geom, idx), range, idx, fluid);
+}
+
+/**
+ * Frames of the center of a cell of a grid mapped by mapc2p, one per direction: the normal is
+ * along the sum over the volume nodes of J e^d, the first tangent along the sum of J e^t for the
+ * direction t that follows d, without its part along the normal, and the second their cross
+ * product, as the frames of the faces of the map. The frame of a cell that a reflection or a
+ * rotation takes to another cell is taken to the frame of that cell (up to the signs of the
+ * tangents).
+ *
+ * @param up Updater.
+ * @param vmap Terms of the map at the volume nodes of the cell.
+ * @param geom On output, norm, tau1 and tau2 of each direction.
+ */
+GKYL_CU_DH static inline void
+fluid_vars_center_frames(
+  const struct gkyl_dg_calc_fluid_vars *up, const struct gkyl_dg_map_vol *vmap,
+  struct gkyl_wave_cell_geom *geom
+)
+{
+  double dual[3][3] = {{0.0}};
+  for (int n = 0; n < up->num_nodes; ++n) {
+    for (int a = 0; a < 3; ++a) {
+      for (int i = 0; i < 3; ++i) {
+        dual[a][i] += vmap[n].jac_dual[a][i];
+      }
+    }
+  }
+  for (int d = 0; d < up->cdim; ++d) {
+    double *norm = geom->norm[d], *tau1 = geom->tau1[d], *tau2 = geom->tau2[d];
+    const double *nd = dual[d], *td = dual[up->tan_dir[d]];
+    double rnorm = 1.0 / sqrt(nd[0] * nd[0] + nd[1] * nd[1] + nd[2] * nd[2]);
+    for (int i = 0; i < 3; ++i) {
+      norm[i] = rnorm * nd[i];
+    }
+    double dot = td[0] * norm[0] + td[1] * norm[1] + td[2] * norm[2];
+    for (int i = 0; i < 3; ++i) {
+      tau1[i] = td[i] - dot * norm[i];
+    }
+    double rtau = 1.0 / sqrt(tau1[0] * tau1[0] + tau1[1] * tau1[1] + tau1[2] * tau1[2]);
+    for (int i = 0; i < 3; ++i) {
+      tau1[i] *= rtau;
+    }
+    tau2[0] = norm[1] * tau1[2] - norm[2] * tau1[1];
+    tau2[1] = norm[2] * tau1[0] - norm[0] * tau1[2];
+    tau2[2] = norm[0] * tau1[1] - norm[1] * tau1[0];
   }
 }
 
@@ -257,7 +330,8 @@ fluid_vars_physical_cell(
 
 /**
  * Characteristic limiter of one cell of a grid mapped by mapc2p: limits the physical state of the
- * cell in place (fluid_vars_limiter_cell on the physical states of the updater) and adds to the
+ * cell in place (the physical states of the updater, with the frames of the center of the cell,
+ * fluid_vars_center_frames) and adds to the
  * state the change J (Q_lim - Q - beta) at the nodes, with J the Jacobian of the map at the nodes
  * and the constant beta of each component keeping its cell average. Only the coefficients above
  * the cell average of the state change.
@@ -289,7 +363,9 @@ fluid_vars_limiter_mapped_cell(
   for (int k = 0; k < ne * nn; ++k) {
     phys_unlim[k] = phys_c[k];
   }
-  fluid_vars_limiter_cell(up, range, idx, up->phys);
+  struct gkyl_wave_cell_geom geom;
+  fluid_vars_center_frames(up, vmap, &geom);
+  fluid_vars_limiter_cell_frames(up, &geom, range, idx, up->phys);
   up->to_modal(jac, jac_modal);
   for (int m = 0; m < ne; ++m) {
     for (int k = 0; k < nn; ++k) {

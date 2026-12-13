@@ -1790,6 +1790,12 @@ vm_fluid_species_apply_bc_enabled(
   gkyl_comm_array_per_sync(
     app->comm, &app->local, &app->local_ext, num_periodic_dir, app->periodic_dirs, f
   );
+  // The ghost cells of the wedge directions take the periodic image too, whose momentum is
+  // rotated below.
+  gkyl_comm_array_per_sync(
+    app->comm, &app->local, &app->local_ext, fluid_species->num_wedge_dirs,
+    fluid_species->wedge_dirs, f
+  );
 
   int is_np_bc[3] = {1, 1, 1}; // flags to indicate if direction is not periodic
   for (int d = 0; d < num_periodic_dir; ++d) {
@@ -1821,7 +1827,9 @@ vm_fluid_species_apply_bc_enabled(
           );
           break;
         case GKYL_SPECIES_WEDGE:
-          assert(false);
+          if (fluid_species->wedge_lo[d]) {
+            gkyl_dg_bc_wedge_advance(fluid_species->wedge_lo[d], f);
+          }
           break;
         default:
           break;
@@ -1850,7 +1858,9 @@ vm_fluid_species_apply_bc_enabled(
           );
           break;
         case GKYL_SPECIES_WEDGE:
-          assert(false);
+          if (fluid_species->wedge_up[d]) {
+            gkyl_dg_bc_wedge_advance(fluid_species->wedge_up[d], f);
+          }
           break;
         default:
           break;
@@ -2166,7 +2176,8 @@ vm_fluid_species_physical_mapc2p(
 // field, without a position map, diffusion, sources, collisions, forces or a held background, and
 // not static. A direction is periodic (the map
 // repeats up to a translation over the period: the geometry of the ghost cells is that of the map
-// beyond the domain) or has copy, reflecting or absorbing edges.
+// beyond the domain), has wedge edges (both edges; the map repeats up to a rotation over the
+// extent of the direction) or has copy, reflecting or absorbing edges.
 static void
 vm_fluid_species_check_mapped(const struct gkyl_vlasov_app *app, const struct vm_fluid_species *f)
 {
@@ -2194,13 +2205,21 @@ vm_fluid_species_check_mapped(const struct gkyl_vlasov_app *app, const struct vm
     for (int i = 0; i < app->num_periodic_dir; ++i) {
       is_periodic = is_periodic || app->periodic_dirs[i] == d;
     }
+    bool is_wedge = bc[0] == GKYL_SPECIES_WEDGE || bc[1] == GKYL_SPECIES_WEDGE;
     for (int e = 0; e < 2; ++e) {
       bool is_allowed = bc[e] == GKYL_SPECIES_COPY || bc[e] == GKYL_SPECIES_REFLECT ||
-                        bc[e] == GKYL_SPECIES_ABSORB;
+                        bc[e] == GKYL_SPECIES_ABSORB || bc[e] == GKYL_SPECIES_WEDGE;
       if (!is_periodic && !is_allowed) {
         gkyl_exit("vm_fluid_species: with the mapping mapc2p the edges that are not periodic take "
-                  "GKYL_SPECIES_COPY, GKYL_SPECIES_REFLECT or GKYL_SPECIES_ABSORB.");
+                  "GKYL_SPECIES_COPY, GKYL_SPECIES_REFLECT, GKYL_SPECIES_ABSORB or "
+                  "GKYL_SPECIES_WEDGE.");
       }
+    }
+    double rot[3][3];
+    if (!is_periodic && is_wedge &&
+        (bc[0] != bc[1] || !vlasov_mapc2p_wedge_rotation(app, d, rot))) {
+      gkyl_exit("vm_fluid_species: GKYL_SPECIES_WEDGE is the boundary condition of both edges of a "
+                "direction over whose extent the mapping mapc2p repeats up to a rotation.");
     }
     if (is_periodic && !vlasov_mapc2p_is_periodic(app, d)) {
       gkyl_exit("vm_fluid_species: with the mapping mapc2p a periodic direction needs a map that "
@@ -2256,6 +2275,28 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   f->is_mapped = app->has_mapc2p;
   if (f->is_mapped) {
     vm_fluid_species_check_mapped(app, f);
+  }
+  // Wedge edges exist on the mapping mapc2p only.
+  f->num_wedge_dirs = 0;
+  for (int d = 0; d < GKYL_MAX_CDIM; ++d) {
+    f->wedge_dirs[d] = 0;
+    f->wedge_lo[d] = f->wedge_up[d] = 0;
+  }
+  for (int d = 0; d < cdim; ++d) {
+    const enum gkyl_species_bc_type *bc = d == 0 ? f->info.bcx :
+                                                   (d == 1 ? f->info.bcy : f->info.bcz);
+    bool is_periodic = false;
+    for (int i = 0; i < app->num_periodic_dir; ++i) {
+      is_periodic = is_periodic || app->periodic_dirs[i] == d;
+    }
+    bool is_wedge = !is_periodic && (bc[0] == GKYL_SPECIES_WEDGE || bc[1] == GKYL_SPECIES_WEDGE);
+    if (is_wedge && !f->is_mapped) {
+      gkyl_exit("vm_fluid_species: GKYL_SPECIES_WEDGE needs the mapping mapc2p (an Euler or "
+                "isothermal Euler fluid).");
+    }
+    if (is_wedge) {
+      f->wedge_dirs[f->num_wedge_dirs++] = d;
+    }
   }
   f->num_equations = f->info.equation->num_equations;
   f->equation = gkyl_wv_eqn_acquire(f->info.equation);
@@ -2672,6 +2713,41 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     );
   }
 
+  // Wedge edges: the momentum of the periodic image in the ghost cells of the edges this rank
+  // holds is rotated. The cells beyond the upper edge are those of the lower edge rotated by the
+  // rotation of the map over the extent of the direction, the cells beyond the lower edge those of
+  // the upper edge rotated by its transpose.
+  for (int i = 0; i < f->num_wedge_dirs; ++i) {
+    int d = f->wedge_dirs[i];
+    double rot[3][3];
+    vlasov_mapc2p_wedge_rotation(app, d, rot);
+    struct gkyl_dg_bc_wedge_inp wedge_inp = {
+      .num_comp = f->num_equations,
+      .num_basis = app->basis.num_basis,
+      .vec_comp = 1,
+      .range_ext = &app->local_ext,
+      .use_gpu = app->use_gpu,
+    };
+    if (app->local.upper[d] == app->global.upper[d]) {
+      for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+          wedge_inp.rot[r][c] = rot[r][c];
+        }
+      }
+      wedge_inp.ghost_r = &app->upper_ghost[d];
+      f->wedge_up[d] = gkyl_dg_bc_wedge_inew(&wedge_inp);
+    }
+    if (app->local.lower[d] == app->global.lower[d]) {
+      for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+          wedge_inp.rot[r][c] = rot[c][r];
+        }
+      }
+      wedge_inp.ghost_r = &app->lower_ghost[d];
+      f->wedge_lo[d] = gkyl_dg_bc_wedge_inew(&wedge_inp);
+    }
+  }
+
   // Ghost cell averages of the characteristic limiter (Euler-family fluids).
   f->num_lim_ghost = 0;
   if (is_euler || is_sr_euler || is_sr_ultra_rel_euler || is_gr_euler) {
@@ -2977,5 +3053,13 @@ vm_fluid_species_release(const gkyl_vlasov_app *app, struct vm_fluid_species *f)
   }
   for (int i = 0; i < f->num_lim_ghost; ++i) {
     gkyl_dg_limiter_ghost_release(f->lim_ghost[i]);
+  }
+  for (int d = 0; d < app->cdim; ++d) {
+    if (f->wedge_lo[d]) {
+      gkyl_dg_bc_wedge_release(f->wedge_lo[d]);
+    }
+    if (f->wedge_up[d]) {
+      gkyl_dg_bc_wedge_release(f->wedge_up[d]);
+    }
   }
 }

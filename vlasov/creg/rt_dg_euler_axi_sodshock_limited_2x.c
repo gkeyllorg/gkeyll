@@ -5,8 +5,8 @@
 // boundaries in r and periodic in theta, and the evolved state is J [rho, rho u, E], with J the
 // Jacobian of the map and the momentum in the Cartesian components. (rho, u, p) = (3, 0, 3)
 // inside r < 0.75 and (1, 0, 1) outside, gamma = 1.4, t_end = 0.1. The limiter acts on the state
-// without the Jacobian, in the frame of the faces of each cell, and keeps the cell averages of
-// the evolved state. Figures of merit (serendipity p1, 64 x 384 cells, 121 steps): the cell
+// without the Jacobian, in the frames of the centers of the cells, and keeps the cell averages
+// of the evolved state. Figures of merit (serendipity p1, 64 x 384 cells, 121 steps): the cell
 // values of the density at one radius differ over the angle by less than 1e-11 and lie in
 // [1.0000, 3.0002] ([0.951, 3.035] without the limiter); the shock (rho = 1.2) is at r = 0.9013;
 // mass and energy change by less than 1e-12 of their initial values through the copy boundaries.

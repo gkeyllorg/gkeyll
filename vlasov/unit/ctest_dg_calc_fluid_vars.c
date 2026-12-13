@@ -33,7 +33,10 @@
 //                the map, with the momentum rotated; with reflecting walls on the edges of
 //                direction 0, the ghost averages mirror the momentum along the normal of the wall
 //                faces of the mapped grid, and component 0 of the momentum without the map. On
-//                the device (limiter_mapped_dev) the wavy-map checks hold too.
+//                the device (limiter_mapped_dev) the wavy-map checks hold too. On a polar grid,
+//                an axisymmetric state with a jump along the radius keeps its symmetry: the
+//                limiter acts, and the cell averages of the momentum along the angle stay at
+//                round-off (the frames of the limiter are those of the centers of the cells).
 //   lax_flux   : the surface kernels with the Lax solver of the wave equation object leave the
 //                cell averages of a uniform state alone, and across a jump the rates of the cell
 //                averages on the two sides of an interface are those of the Lax-Friedrichs flux
@@ -1657,9 +1660,81 @@ test_limiter_mapped_affine(int cdim, bool is_iso, bool has_walls)
   gkyl_wv_eqn_release(wv_eqn);
 }
 
+// Polar map of (r, theta) onto an annulus.
+static void
+polar_map(double t, const double *xc, double *xp, void *ctx)
+{
+  xp[0] = xc[0] * cos(xc[1]);
+  xp[1] = xc[0] * sin(xc[1]);
+}
+
+// Axisymmetric state with a jump of the density and of the pressure at the radius 0.9 and a
+// radial flow (the num_eq components of ctx).
+static void
+axisymmetric_state(double t, const double *xn, double *fout, void *ctx)
+{
+  const int *num_eq = ctx;
+  double r = sqrt(xn[0] * xn[0] + xn[1] * xn[1]);
+  double rho = r < 0.9 ? 3.0 : 1.0, pr = r < 0.9 ? 3.0 : 1.0, ur = 0.5;
+  fout[0] = rho;
+  fout[1] = rho * ur * xn[0] / r;
+  fout[2] = rho * ur * xn[1] / r;
+  fout[3] = 0.0;
+  if (*num_eq == 5) {
+    fout[4] = pr / 0.4 + 0.5 * rho * ur * ur;
+  }
+}
+
+// The limiter keeps the axial symmetry of a state on the polar grid.
+static void
+test_limiter_mapped_polar(bool is_iso)
+{
+  struct mapped_limiter ml;
+  double lower[] = {0.5, 0.0}, upper[] = {1.5, 2.0 * M_PI};
+  struct gkyl_wv_eqn *wv_eqn = mapped_limiter_wv_eqn(is_iso);
+  mapped_limiter_init(&ml, 2, lower, upper, polar_map, 0, wv_eqn, false, false);
+  int nb = ml.num_basis, ncomp = ml.num_eq * nb;
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, ml.local_ext.volume);
+  struct gkyl_array *fluid0 = gkyl_array_new(GKYL_DOUBLE, ncomp, ml.local_ext.volume);
+  gkyl_dg_geom_proj_jac(
+    ml.dg_geom, &ml.basis, &ml.local_ext, 0.0, axisymmetric_state, &ml.num_eq, ml.num_eq, fluid
+  );
+  gkyl_array_copy(fluid0, fluid);
+  mapped_limiter_apply(&ml, fluid, false);
+
+  // Cell averages of the momentum along the angle of the cell center, and the largest change.
+  double max_change = 0.0, max_azimuthal = 0.0, max_radial = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &ml.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&ml.local, iter.idx);
+    const double *f = gkyl_array_cfetch(fluid, loc), *f0 = gkyl_array_cfetch(fluid0, loc);
+    double xc[2];
+    gkyl_rect_grid_cell_center(&ml.grid, iter.idx, xc);
+    max_azimuthal = fmax(max_azimuthal, fabs(-f[nb] * sin(xc[1]) + f[2 * nb] * cos(xc[1])));
+    max_radial = fmax(max_radial, fabs(f[nb] * cos(xc[1]) + f[2 * nb] * sin(xc[1])));
+    for (int k = 0; k < ncomp; ++k) {
+      max_change = fmax(max_change, fabs(f[k] - f0[k]));
+    }
+  }
+  TEST_CHECK(max_change > 1.0e-2);
+  TEST_CHECK(max_azimuthal < 1.0e-13 * max_radial);
+  TEST_MSG(
+    "%s: azimuthal momentum %.3e of %.3e (the limiter changes %.3e)", is_iso ? "iso" : "euler",
+    max_azimuthal, max_radial, max_change
+  );
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(fluid0);
+  mapped_limiter_release(&ml);
+  gkyl_wv_eqn_release(wv_eqn);
+}
+
 static void
 test_limiter_mapped(void)
 {
+  test_limiter_mapped_polar(false);
+  test_limiter_mapped_polar(true);
   for (int cdim = 1; cdim <= 3; ++cdim) {
     for (int iso = 0; iso < 2; ++iso) {
       test_limiter_mapped_wavy(cdim, iso == 1, false, false);

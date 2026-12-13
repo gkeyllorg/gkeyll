@@ -22,6 +22,7 @@
 #include <gkyl_dg_calc_canonical_pb_fluid_vars.h>
 #include <gkyl_dg_calc_em_vars.h>
 #include <gkyl_dg_calc_prim_vars.h>
+#include <gkyl_dg_bc_wedge.h>
 #include <gkyl_dg_calc_fluid_vars.h>
 #include <gkyl_dg_calc_gr_fluid_vars.h>
 #include <gkyl_dg_calc_sr_fluid_vars.h>
@@ -1510,6 +1511,12 @@ struct vm_fluid_species {
   // Flux boundary condition of each edge this rank holds ([d] lower, [d + cdim] upper edge of
   // d): the absorbing walls, and on the mapping mapc2p the copy and reflecting edges.
   enum gkyl_dg_fluid_flux_bc flux_bc[2 * GKYL_MAX_CDIM];
+  // Wedge directions of the mapping mapc2p (the map repeats up to a rotation over their extent):
+  // their ghost cells take the periodic image, and on the ranks that hold the edge the momentum
+  // there is rotated (0 for the edges this rank does not hold and for the other directions).
+  int num_wedge_dirs;
+  int wedge_dirs[GKYL_MAX_CDIM];
+  struct gkyl_dg_bc_wedge *wedge_lo[GKYL_MAX_CDIM], *wedge_up[GKYL_MAX_CDIM];
 
   struct vm_fluid_temp_source tsrc; // temperature source (Euler)
 

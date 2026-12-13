@@ -90,8 +90,9 @@ void gkyl_dg_calc_fluid_vars_limiter(
  * Limit slopes for fluid variables on a grid mapped by mapc2p (an updater with records), where the
  * state is J times the physical state, with J the Jacobian of the map. The limiter acts on the
  * physical state, the expansion of the state times the reciprocal of the projection of J at the
- * nodes, in the cells of the range and their neighbors, with the wave geometry of the updater for
- * the frames of the cells. It adds to the state the change J (Q_lim - Q - beta) at the nodes, where
+ * nodes, in the cells of the range and their neighbors, in the frames of the centers of the cells
+ * (for each direction d the normal along the sum over the nodes of J e^d), so that cells a
+ * reflection or a rotation of the grid takes to each other are limited alike. It adds to the state the change J (Q_lim - Q - beta) at the nodes, where
  * the constant beta of each component keeps the cell average of the state: the limiter conserves,
  * and a uniform physical state has no slope to limit.
  *

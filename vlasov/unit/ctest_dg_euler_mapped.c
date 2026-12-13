@@ -20,6 +20,13 @@
 //                   (metric A^-T A^-1, frames A n, J e^a and lenr times det A, reciprocals of J
 //                   over det A) and the momentum with the index down in that chart, A^-T S, the
 //                   right side is that of the Cartesian chart with the momentum rows times A^-T.
+//   wedge         : a sector of an annulus (a cylinder shell in 3x) whose map repeats up to a
+//                   rotation over the angle of the sector, with the periodic image in the ghost
+//                   cells of the angle and its momentum rotated there (gkyl_dg_bc_wedge, with the
+//                   rotation that takes the frames of the faces of the lower edge to those of the
+//                   upper edge, the same at every node), against the full annulus of four such
+//                   sectors with periodic ghost cells and the state of each sector rotated: the
+//                   right sides and the CFL rates of the cells of the sector are equal.
 //   positive_nodes: a state whose vertex values are admissible, with eight decades between the
 //                   vertices of a cell, gives finite right sides and positive finite CFL rates on
 //                   a wavy map (the node values are convex combinations of the vertex values
@@ -34,6 +41,7 @@
 #include <gkyl_array.h>
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
+#include <gkyl_dg_bc_wedge.h>
 #include <gkyl_dg_calc_fluid_vars.h>
 #include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_eqn.h>
@@ -168,19 +176,19 @@ struct fluid_solve {
   struct gkyl_hyper_dg *slvr;
 };
 
-// The geometry of a solve: the grid, the ranges, the position map (identity), and the wave
-// geometry or, with a map, the geometry of the map and its records.
+// The geometry of a solve on a grid of the given cells: the grid, the ranges, the position map
+// (identity), and the wave geometry or, with a map, the geometry of the map and its records.
 static void
-fluid_solve_geom_init(
-  struct fluid_solve *s, int cdim, const double *lower, const double *upper, evalf_t map,
-  void *map_ctx
+fluid_solve_geom_init_cells(
+  struct fluid_solve *s, int cdim, const double *lower, const double *upper, const int *cells,
+  evalf_t map, void *map_ctx
 )
 {
   s->cdim = cdim;
   s->is_mapped = map != 0;
   gkyl_cart_modal_serendip(&s->basis, cdim, 1);
   s->num_basis = s->basis.num_basis;
-  int cells[] = {6, 5, 4}, ghost[] = {1, 1, 1};
+  int ghost[] = {1, 1, 1};
   gkyl_rect_grid_init(&s->grid, cdim, lower, upper, cells);
   gkyl_create_grid_ranges(&s->grid, ghost, &s->local_ext, &s->local);
   struct gkyl_vlasov_position_map_inp inp_pmap[GKYL_MAX_CDIM] = {0};
@@ -207,6 +215,17 @@ fluid_solve_geom_init(
   } else {
     s->geom = gkyl_wave_geom_new(&s->grid, &s->local_ext, NULL, NULL, false);
   }
+}
+
+// The same on a grid of 6 x 5 x 4 cells.
+static void
+fluid_solve_geom_init(
+  struct fluid_solve *s, int cdim, const double *lower, const double *upper, evalf_t map,
+  void *map_ctx
+)
+{
+  int cells[] = {6, 5, 4};
+  fluid_solve_geom_init_cells(s, cdim, lower, upper, cells, map, map_ctx);
 }
 
 // The solver of a geometry, for the system of the wave equation object and the flux boundary
@@ -860,6 +879,222 @@ test_chart(void)
   }
 }
 
+// Map of (r, theta[, z]) onto a sector of an annulus (a cylinder shell) whose radius is perturbed
+// with four periods around the circle: it repeats up to the rotation by pi/2 over that angle.
+static void
+sector_map(double t, const double *xc, double *xp, void *ctx)
+{
+  const int *cdim = ctx;
+  double r = xc[0], th = xc[1];
+  double rad = r + 0.04 * sin(4.0 * th) * sin(M_PI * (r - 0.5));
+  xp[0] = rad * cos(th);
+  xp[1] = rad * sin(th);
+  if (*cdim == 3) {
+    xp[2] = xc[2] + 0.03 * sin(4.0 * th) * sin(2.0 * M_PI * xc[2]);
+  }
+}
+
+// Rotation that takes the frame of the lower face of direction 1 of a cell of the lower edge to
+// that of the upper edge (the lower face of the ghost cell beyond it), node by node, from the
+// records: R = sum_a f_up^a (f_lo^a)^T over the vectors (norm, tau1, tau2). Returns the largest
+// difference from the rotation of the first node over the nodes and the cells of the edge.
+static double
+sector_rotation(const struct fluid_solve *s, double rot[3][3])
+{
+  const struct gkyl_dg_metric_records *rec = s->records;
+  double max_diff = 0.0;
+  bool is_first = true;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s->local);
+  while (gkyl_range_iter_next(&iter)) {
+    if (iter.idx[1] != s->local.lower[1]) {
+      continue;
+    }
+    int idx_up[GKYL_MAX_DIM];
+    gkyl_copy_int_arr(s->cdim, iter.idx, idx_up);
+    idx_up[1] = s->local.upper[1] + 1;
+    const struct gkyl_gr_face_frame *f_lo = gkyl_dg_metric_records_face_frames(
+      rec->face, rec->stride, rec->num_face_rec, 1, gkyl_range_idx(&s->local_ext, iter.idx)
+    );
+    const struct gkyl_gr_face_frame *f_up = gkyl_dg_metric_records_face_frames(
+      rec->face, rec->stride, rec->num_face_rec, 1, gkyl_range_idx(&s->local_ext, idx_up)
+    );
+    for (int n = 0; n < rec->num_surf_nodes; ++n) {
+      const double *lo[3] = {f_lo[n].norm, f_lo[n].tau1, f_lo[n].tau2};
+      const double *up[3] = {f_up[n].norm, f_up[n].tau1, f_up[n].tau2};
+      for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+          double r = up[0][i] * lo[0][j] + up[1][i] * lo[1][j] + up[2][i] * lo[2][j];
+          if (is_first) {
+            rot[i][j] = r;
+          }
+          max_diff = fmax(max_diff, fabs(r - rot[i][j]));
+        }
+      }
+      is_first = false;
+    }
+  }
+  return max_diff;
+}
+
+// The sector against the full annulus.
+static void
+test_wedge_case(int cdim, bool is_iso, int rp)
+{
+  int num_sectors = 4, cells_sec[] = {5, 3, 4}, cells_full[] = {5, 12, 4};
+  double lower[] = {0.5, 0.0, 0.0}, upper_sec[] = {1.5, 0.5 * M_PI, 1.0};
+  double upper_full[] = {1.5, 2.0 * M_PI, 1.0};
+  struct gkyl_wv_eqn *wv_eqn = fluid_wv_eqn_new(is_iso, rp);
+  // Reflecting walls in r; the angle and z take ghost cells.
+  enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM] = {0};
+  bc[0] = bc[cdim] = GKYL_DG_FLUID_FLUX_BC_REFLECT;
+  enum ghost_kind ghost[3] = {GHOST_NAN, GHOST_PERIODIC, GHOST_PERIODIC};
+
+  struct fluid_solve sec, full;
+  fluid_solve_geom_init_cells(&sec, cdim, lower, upper_sec, cells_sec, sector_map, &cdim);
+  fluid_solve_eqn_init(&sec, wv_eqn, bc, sec.records, false);
+  fluid_solve_geom_init_cells(&full, cdim, lower, upper_full, cells_full, sector_map, &cdim);
+  fluid_solve_eqn_init(&full, wv_eqn, bc, full.records, false);
+  int nb = sec.num_basis, num_eq = sec.num_eq, ncomp = num_eq * nb;
+  struct gkyl_array *phys_sec = gkyl_array_new(GKYL_DOUBLE, ncomp, sec.local_ext.volume);
+  struct gkyl_array *fluid_sec = gkyl_array_new(GKYL_DOUBLE, ncomp, sec.local_ext.volume);
+  struct gkyl_array *rhs_sec = gkyl_array_new(GKYL_DOUBLE, ncomp, sec.local_ext.volume);
+  struct gkyl_array *phys_full = gkyl_array_new(GKYL_DOUBLE, ncomp, full.local_ext.volume);
+  struct gkyl_array *fluid_full = gkyl_array_new(GKYL_DOUBLE, ncomp, full.local_ext.volume);
+  struct gkyl_array *rhs_full = gkyl_array_new(GKYL_DOUBLE, ncomp, full.local_ext.volume);
+
+  // The rotation of the sector: the same at every node of the edge, the rotation by pi/2 about z.
+  double rot[3][3];
+  double rot_diff = sector_rotation(&sec, rot);
+  TEST_CHECK(rot_diff < 1.0e-12);
+  TEST_MSG("%dx: the rotation of the frames varies by %.3e along the edge", cdim, rot_diff);
+  double quarter[3][3] = {{0.0, -1.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}}, rot_err = 0.0;
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      rot_err = fmax(rot_err, fabs(rot[i][j] - quarter[i][j]));
+    }
+  }
+  TEST_CHECK(rot_err < 1.0e-12);
+  TEST_MSG("%dx: the rotation differs from that by pi/2 by %.3e", cdim, rot_err);
+
+  // The physical state of the sector, and in sector m of the full annulus the same state with the
+  // momentum rotated m times; the evolved states take the Jacobian of each geometry at the nodes.
+  gkyl_array_clear(phys_sec, 0.0);
+  gkyl_array_clear(phys_full, 0.0);
+  random_state(&sec, is_iso, 1.4, phys_sec);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &sec.local);
+  while (gkyl_range_iter_next(&iter)) {
+    const double *p_sec = gkyl_array_cfetch(phys_sec, gkyl_range_idx(&sec.local_ext, iter.idx));
+    double rot_m[3][3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
+    for (int m = 0; m < num_sectors; ++m) {
+      int idx_full[GKYL_MAX_DIM];
+      gkyl_copy_int_arr(cdim, iter.idx, idx_full);
+      idx_full[1] = iter.idx[1] + m * cells_sec[1];
+      double *p_full = gkyl_array_fetch(phys_full, gkyl_range_idx(&full.local_ext, idx_full));
+      for (int k = 0; k < ncomp; ++k) {
+        p_full[k] = p_sec[k];
+      }
+      for (int k = 0; k < nb; ++k) {
+        for (int i = 0; i < 3; ++i) {
+          p_full[(1 + i) * nb + k] = rot_m[i][0] * p_sec[nb + k] + rot_m[i][1] * p_sec[2 * nb + k] +
+                                     rot_m[i][2] * p_sec[3 * nb + k];
+        }
+      }
+      double next[3][3];
+      for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+          next[i][j] =
+            quarter[i][0] * rot_m[0][j] + quarter[i][1] * rot_m[1][j] + quarter[i][2] * rot_m[2][j];
+        }
+      }
+      for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+          rot_m[i][j] = next[i][j];
+        }
+      }
+    }
+  }
+  gkyl_dg_geom_rescale_jac(sec.dg_geom, &sec.basis, &sec.local, num_eq, phys_sec, fluid_sec);
+  gkyl_dg_geom_rescale_jac(full.dg_geom, &full.basis, &full.local, num_eq, phys_full, fluid_full);
+
+  // Ghost cells: periodic images, and in the sector the momentum of the ghost cells of the angle
+  // rotated (upper ghost cells by the rotation, lower ghost cells by its transpose).
+  fill_ghost(&full, ghost, fluid_full);
+  fill_ghost(&sec, ghost, fluid_sec);
+  int nghost[] = {1, 1, 1};
+  for (int e = 0; e < 2; ++e) {
+    struct gkyl_range skin_r, ghost_r;
+    gkyl_skin_ghost_ranges(
+      &skin_r, &ghost_r, 1, e == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE, &sec.local_ext, nghost
+    );
+    struct gkyl_dg_bc_wedge_inp inp = {
+      .num_comp = num_eq,
+      .num_basis = nb,
+      .vec_comp = 1,
+      .range_ext = &sec.local_ext,
+      .ghost_r = &ghost_r,
+    };
+    for (int i = 0; i < 3; ++i) {
+      for (int j = 0; j < 3; ++j) {
+        inp.rot[i][j] = e == 0 ? rot[j][i] : rot[i][j];
+      }
+    }
+    struct gkyl_dg_bc_wedge *wedge = gkyl_dg_bc_wedge_inew(&inp);
+    gkyl_dg_bc_wedge_advance(wedge, fluid_sec);
+    gkyl_dg_bc_wedge_release(wedge);
+  }
+
+  fluid_solve_rhs(&sec, fluid_sec, rhs_sec);
+  fluid_solve_rhs(&full, fluid_full, rhs_full);
+
+  double scale = max_abs(rhs_sec, &sec.local), max_err = 0.0, max_rate_err = 0.0;
+  gkyl_range_iter_init(&iter, &sec.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc_sec = gkyl_range_idx(&sec.local_ext, iter.idx);
+    long loc_full = gkyl_range_idx(&full.local_ext, iter.idx);
+    const double *r_sec = gkyl_array_cfetch(rhs_sec, loc_sec);
+    const double *r_full = gkyl_array_cfetch(rhs_full, loc_full);
+    for (int k = 0; k < ncomp; ++k) {
+      max_err = fmax(max_err, fabs(r_sec[k] - r_full[k]));
+    }
+    const double *rate_sec = gkyl_array_cfetch(sec.cflrate, loc_sec);
+    const double *rate_full = gkyl_array_cfetch(full.cflrate, loc_full);
+    max_rate_err = fmax(max_rate_err, fabs(rate_sec[0] / rate_full[0] - 1.0));
+  }
+  TEST_CHECK(scale > 0.0 && max_err < 1.0e-11 * scale);
+  TEST_MSG(
+    "%dx %s rp %d: largest difference %.3e of %.3e", cdim, is_iso ? "iso" : "euler", rp, max_err,
+    scale
+  );
+  TEST_CHECK(max_rate_err < 1.0e-11);
+  TEST_MSG(
+    "%dx %s rp %d: CFL rate difference %.3e", cdim, is_iso ? "iso" : "euler", rp, max_rate_err
+  );
+
+  gkyl_array_release(phys_sec);
+  gkyl_array_release(fluid_sec);
+  gkyl_array_release(rhs_sec);
+  gkyl_array_release(phys_full);
+  gkyl_array_release(fluid_full);
+  gkyl_array_release(rhs_full);
+  fluid_solve_eqn_release(&sec);
+  fluid_solve_geom_release(&sec);
+  fluid_solve_eqn_release(&full);
+  fluid_solve_geom_release(&full);
+  gkyl_wv_eqn_release(wv_eqn);
+}
+
+static void
+test_wedge(void)
+{
+  for (int cdim = 2; cdim <= 3; ++cdim) {
+    test_wedge_case(cdim, false, WV_EULER_RP_HLLC);
+    test_wedge_case(cdim, false, WV_EULER_RP_LAX);
+    test_wedge_case(cdim, true, WV_ISO_EULER_RP_LAX);
+  }
+}
+
 // A state at rest whose density and energy take, at each vertex of the grid, a value between
 // 1e-8 and 1 that depends on the vertex alone.
 struct vertex_state_ctx {
@@ -953,6 +1188,7 @@ TEST_LIST = {
   {"uniform", test_uniform},
   {"affine", test_affine},
   {"chart", test_chart},
+  {"wedge", test_wedge},
   {"positive_nodes", test_positive_nodes},
 #ifdef GKYL_HAVE_CUDA
   {"uniform_dev", test_uniform_dev},

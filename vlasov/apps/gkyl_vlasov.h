@@ -823,8 +823,10 @@ struct gkyl_vm {
   // function and output give the state with the momentum in the Cartesian components of the
   // physical space. The evolved state is the state times the Jacobian of the map; every frame is
   // written with it in <name>-<species>_restart_<frame>.gkyl, which a restart reads. A direction
-  // is periodic (a map that repeats up to a translation over the period) or has copy, reflecting or
-  // absorbing edges, each a boundary flux: at a copy edge that of the state of the boundary cell
+  // is periodic (a map that repeats up to a translation over the period), has wedge edges
+  // (GKYL_SPECIES_WEDGE on both edges: a map that repeats up to a rotation over the extent of the
+  // direction, the state beyond an edge being that of the opposite edge with its momentum rotated)
+  // or has copy, reflecting or absorbing edges, each a boundary flux: at a copy edge that of the state of the boundary cell
   // at the edge, at a reflecting wall that of the Riemann solver between that state and the same
   // state with the momentum along the normal of the face reversed. With limit_fluid the
   // characteristic slope limiter acts on the state without the Jacobian of the map and keeps the

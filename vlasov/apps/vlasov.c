@@ -830,6 +830,119 @@ vlasov_mapc2p_is_periodic(const struct gkyl_vlasov_app *app, int dir)
   return !(err > 1.0e-10 * scale);
 }
 
+// Orthonormal frame (rows) of cdim vectors (rows), in their order, completed in 2x by the cross
+// product of the two; returns whether the vectors are independent.
+static bool
+vlasov_wedge_frame(int cdim, double vec[3][3], double frame[3][3])
+{
+  for (int k = 0; k < cdim; ++k) {
+    double norm = 0.0;
+    for (int i = 0; i < 3; ++i) {
+      frame[k][i] = vec[k][i];
+    }
+    for (int j = 0; j < k; ++j) {
+      double dot = 0.0;
+      for (int i = 0; i < 3; ++i) {
+        dot += frame[k][i] * frame[j][i];
+      }
+      for (int i = 0; i < 3; ++i) {
+        frame[k][i] -= dot * frame[j][i];
+      }
+    }
+    for (int i = 0; i < 3; ++i) {
+      norm += frame[k][i] * frame[k][i];
+    }
+    if (!(norm > 0.0)) {
+      return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+      frame[k][i] /= sqrt(norm);
+    }
+  }
+  if (cdim == 2) {
+    frame[2][0] = frame[0][1] * frame[1][2] - frame[0][2] * frame[1][1];
+    frame[2][1] = frame[0][2] * frame[1][0] - frame[0][0] * frame[1][2];
+    frame[2][2] = frame[0][0] * frame[1][1] - frame[0][1] * frame[1][0];
+  }
+  return true;
+}
+
+bool
+vlasov_mapc2p_wedge_rotation(const struct gkyl_vlasov_app *app, int dir, double rot[3][3])
+{
+  int cdim = app->cdim;
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      rot[i][j] = i == j ? 1.0 : 0.0;
+    }
+  }
+  if (cdim < 2) {
+    return false;
+  }
+  double len = app->grid.upper[dir] - app->grid.lower[dir];
+  // Differences of the map from the lower corner of the grid along each direction (over its
+  // extent, half of it along dir), and the same one extent further along dir.
+  double xc0[3] = {0.0}, xc0_per[3] = {0.0}, x0[3] = {0.0}, x0_per[3] = {0.0};
+  for (int k = 0; k < cdim; ++k) {
+    xc0[k] = app->grid.lower[k];
+    xc0_per[k] = xc0[k] + (k == dir ? len : 0.0);
+  }
+  app->mapc2p(0.0, xc0, x0, app->c2p_ctx);
+  app->mapc2p(0.0, xc0_per, x0_per, app->c2p_ctx);
+  double vec[3][3] = {{0.0}}, vec_per[3][3] = {{0.0}};
+  for (int k = 0; k < cdim; ++k) {
+    double xc[3] = {0.0}, xc_per[3] = {0.0}, xp[3] = {0.0}, xp_per[3] = {0.0};
+    for (int i = 0; i < cdim; ++i) {
+      xc[i] = xc0[i];
+      xc_per[i] = xc0_per[i];
+    }
+    double step = (k == dir ? 0.5 : 1.0) * (app->grid.upper[k] - app->grid.lower[k]);
+    xc[k] += step;
+    xc_per[k] += step;
+    app->mapc2p(0.0, xc, xp, app->c2p_ctx);
+    app->mapc2p(0.0, xc_per, xp_per, app->c2p_ctx);
+    for (int i = 0; i < cdim; ++i) {
+      vec[k][i] = xp[i] - x0[i];
+      vec_per[k][i] = xp_per[i] - x0_per[i];
+    }
+  }
+  double frame[3][3] = {{0.0}}, frame_per[3][3] = {{0.0}};
+  if (!vlasov_wedge_frame(cdim, vec, frame) || !vlasov_wedge_frame(cdim, vec_per, frame_per)) {
+    return false;
+  }
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      rot[i][j] = 0.0;
+      for (int k = 0; k < 3; ++k) {
+        rot[i][j] += frame_per[k][i] * frame[k][j];
+      }
+    }
+  }
+
+  // The cell centers of the local range one extent further are their rotated positions.
+  double scale = 0.0, err = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &app->local);
+  while (gkyl_range_iter_next(&iter)) {
+    double xc[3] = {0.0}, xc_per[3] = {0.0}, xp[3] = {0.0}, xp_per[3] = {0.0};
+    gkyl_rect_grid_cell_center(&app->grid, iter.idx, xc);
+    for (int k = 0; k < cdim; ++k) {
+      xc_per[k] = xc[k] + (k == dir ? len : 0.0);
+    }
+    app->mapc2p(0.0, xc, xp, app->c2p_ctx);
+    app->mapc2p(0.0, xc_per, xp_per, app->c2p_ctx);
+    for (int i = 0; i < cdim; ++i) {
+      double rotated = 0.0;
+      for (int j = 0; j < cdim; ++j) {
+        rotated += rot[i][j] * (xp[j] - x0[j]);
+      }
+      scale = fmax(scale, fmax(fabs(xp[i] - x0[i]), fabs(xp_per[i] - x0_per[i])));
+      err = fmax(err, fabs(xp_per[i] - x0_per[i] - rotated));
+    }
+  }
+  return !(err > 1.0e-10 * scale);
+}
+
 void
 vm_apply_bc(
   gkyl_vlasov_app *app, double tcurr, struct gkyl_array *distf[], struct gkyl_array *fluid[],
