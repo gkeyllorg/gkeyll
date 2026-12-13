@@ -228,9 +228,9 @@ struct gk_stepped_moms {
 struct gk_rhs_operator {
   void *ctx; // Pointer to app/module for this operator.
   int species_idx; // Index in the species array.
-  uint64_t tstypes; // Selected operator type.
+  uint64_t tstypes; // Selected type bit; zero when not contributing.
   uint64_t supported_tstypes; // Valid type selections for this operator.
-  void (*advance[GKYL_TIME_STEPPING_TYPE_COUNT])(
+  void (*advance)(
     gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
     const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
   );

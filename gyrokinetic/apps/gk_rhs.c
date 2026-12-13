@@ -1,13 +1,5 @@
 #include <gkyl_gyrokinetic_priv.h>
 
-static void
-gk_rhs_disabled(
-  gkyl_gyrokinetic_app *app, struct gk_rhs_operator *op,
-  const struct gkyl_gyrokinetic_fdot_args *args, double dt, struct gkyl_array *cflrate
-)
-{
-}
-
 void
 gk_rhs_operator_init(
   struct gk_rhs_operator *op, void *ctx, int species_idx, const char *species_name,
@@ -22,9 +14,6 @@ gk_rhs_operator_init(
     .supported_tstypes = supported_tstypes,
   };
   // Start with no contributions; disabled physics ignores its unused type setting.
-  for (int tstype = 0; tstype < GKYL_TIME_STEPPING_TYPE_COUNT; ++tstype) {
-    op->advance[tstype] = gk_rhs_disabled;
-  }
   if (!enabled) {
     return;
   }
@@ -45,7 +34,7 @@ gk_rhs_operator_init(
   // A NULL callback keeps the module available for moments without contributing to df/dt.
   if (advance) {
     op->tstypes = GKYL_TIME_STEPPING_TYPE_BIT(tstype);
-    op->advance[tstype] = advance;
+    op->advance = advance;
   }
 }
 
@@ -58,10 +47,8 @@ gk_rhs_operator_advance(
 {
   // Honor species exclusions even for sources dispatched outside the species RHS.
   uint64_t selected_tstypes = tstypes & op->tstypes & app->species[op->species_idx].rhs_tstypes;
-  for (int tstype = 0; tstype < GKYL_TIME_STEPPING_TYPE_COUNT; ++tstype) {
-    if (selected_tstypes & GKYL_TIME_STEPPING_TYPE_BIT(tstype)) {
-      op->advance[tstype](app, op, args, dt, cflrate);
-    }
+  if (selected_tstypes) {
+    op->advance(app, op, args, dt, cflrate);
   }
 }
 
