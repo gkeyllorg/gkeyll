@@ -3,7 +3,7 @@
 #include <gkyl_dg_bc_wedge.h>
 #include <gkyl_dg_bc_wedge_priv.h>
 
-// Rotate the vector in the ghost cells of a host state.
+// Rotate the vectors in the ghost cells of a host state.
 static void
 dg_bc_wedge_advance_ho(const struct gkyl_dg_bc_wedge *up, struct gkyl_array *state)
 {

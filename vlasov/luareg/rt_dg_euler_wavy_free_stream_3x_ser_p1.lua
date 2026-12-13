@@ -3,7 +3,7 @@
 -- x = u + a sin(2 pi u) sin(2 pi v) sin(2 pi w), y = v + a sin(2 pi u) sin(4 pi v) sin(2 pi w),
 -- z = w + a sin(2 pi u) sin(2 pi v) sin(4 pi w), a = 0.03, periodic in every direction; the
 -- evolved state is J [rho, rho u, E], with J the Jacobian of the map and the momentum in the
--- Cartesian components, and the metric terms are the conservative curl form of the cubic
+-- Cartesian components, and the metric terms are the invariant curl form of the cubic
 -- expansion of the map. A uniform state, (rho, u, p) = (1, (0.6, -0.4, 0.3), 1) with
 -- gamma = 1.4, is a steady state that the discrete metric identities of the map keep to
 -- round-off; it is advanced to t = 1. Figures of merit (serendipity p1, 6 x 6 x 6 cells, 136

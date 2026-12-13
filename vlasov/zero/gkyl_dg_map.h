@@ -21,3 +21,15 @@ struct gkyl_dg_map_face {
   double rjac[2];
   double area;
 };
+
+// At a volume node of a cell of a grid in a chart whose metric varies, for the momentum source
+// of a Newtonian fluid: dmetric[i] = d_i gamma_jk, the gradient of the metric of the chart (jk in
+// the order xx, xy, xz, yy, yz, zz), and press_fac[i], the pressure factor g_i that stands for
+// J d_i sqrt(gamma): the expansion, at the node, of the weak divergence of J sqrt(gamma) e^a_i
+// taken with the quadrature of the fluxes of the solve (the volume nodes of the cell and the
+// surface nodes of its faces). The source p g_i then cancels the flux terms of a uniform
+// pressure p.
+struct gkyl_dg_chart_source {
+  double dmetric[3][6];
+  double press_fac[3];
+};

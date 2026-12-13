@@ -65,6 +65,7 @@ gkyl_dg_euler_cu_dev_inew(const struct gkyl_dg_euler_inp *inp)
     euler->face_map = records_ho->face_map->on_dev;
     euler->metric_vol = records_ho->vol->on_dev;
     euler->vol_map = records_ho->vol_map->on_dev;
+    euler->chart_src = records_ho->chart_src ? records_ho->chart_src->on_dev : 0;
   }
 
   euler->eqn.flags = 0;
@@ -92,6 +93,7 @@ gkyl_dg_euler_cu_dev_inew(const struct gkyl_dg_euler_inp *inp)
     euler->face_map = records_ho->face_map;
     euler->metric_vol = records_ho->vol;
     euler->vol_map = records_ho->vol_map;
+    euler->chart_src = records_ho->chart_src;
   }
 
   return &euler->eqn;

@@ -1,7 +1,8 @@
 // Tests of the updater of the ghost cells of a wedge edge (gkyl_dg_bc_wedge), in 2x and 3x:
-//   rotate     : in the ghost cells of the edge every coefficient of the three components of the
-//                vector is rotated, the other components keep their values, and no other cell
-//                changes.
+//   rotate     : in the ghost cells of the edge every coefficient of the three components of
+//                each vector is rotated, the other components keep their values, and no other
+//                cell changes; with one vector of a state of five components (a fluid) and with
+//                two vectors of a state of eight (the electric and magnetic fields).
 //   rotate_dev : the same on the device.
 #include <acutest.h>
 
@@ -17,11 +18,14 @@
 #include <gkyl_util.h>
 
 static void
-test_rotate_case(int cdim, int dir, enum gkyl_edge_loc edge, bool use_gpu)
+test_rotate_case(
+  int cdim, int dir, enum gkyl_edge_loc edge, int num_comp, int num_vec, const int *vec_comp,
+  bool use_gpu
+)
 {
   struct gkyl_basis basis;
   gkyl_cart_modal_serendip(&basis, cdim, 1);
-  int nb = basis.num_basis, num_comp = 5, ncomp = num_comp * nb;
+  int nb = basis.num_basis, ncomp = num_comp * nb;
   double lower[] = {0.0, 0.0, 0.0}, upper[] = {1.0, 1.0, 1.0};
   int cells[] = {4, 3, 5}, nghost[] = {1, 1, 1};
   struct gkyl_rect_grid grid;
@@ -48,11 +52,14 @@ test_rotate_case(int cdim, int dir, enum gkyl_edge_loc edge, bool use_gpu)
   struct gkyl_dg_bc_wedge_inp inp = {
     .num_comp = num_comp,
     .num_basis = nb,
-    .vec_comp = 1,
+    .num_vec = num_vec,
     .range_ext = &local_ext,
     .ghost_r = &ghost,
     .use_gpu = use_gpu,
   };
+  for (int v = 0; v < num_vec; ++v) {
+    inp.vec_comp[v] = vec_comp[v];
+  }
   for (int i = 0; i < 3; ++i) {
     for (int j = 0; j < 3; ++j) {
       inp.rot[i][j] = rot[i][j];
@@ -90,12 +97,16 @@ test_rotate_case(int cdim, int dir, enum gkyl_edge_loc edge, bool use_gpu)
     const double *s = gkyl_array_cfetch(state, loc), *s0 = gkyl_array_cfetch(state0, loc);
     bool is_ghost = gkyl_range_contains_idx(&ghost, iter.idx);
     for (int c = 0; c < num_comp; ++c) {
-      bool is_vec = c >= 1 && c <= 3;
+      // First component of the vector that component c belongs to, if any.
+      int vc = -1;
+      for (int v = 0; v < num_vec; ++v) {
+        vc = c >= vec_comp[v] && c < vec_comp[v] + 3 ? vec_comp[v] : vc;
+      }
       for (int k = 0; k < nb; ++k) {
-        if (is_ghost && is_vec) {
-          int i = c - 1;
-          double expected =
-            rot[i][0] * s0[nb + k] + rot[i][1] * s0[2 * nb + k] + rot[i][2] * s0[3 * nb + k];
+        if (is_ghost && vc >= 0) {
+          int i = c - vc;
+          double expected = rot[i][0] * s0[vc * nb + k] + rot[i][1] * s0[(vc + 1) * nb + k] +
+                            rot[i][2] * s0[(vc + 2) * nb + k];
           max_err = fmax(max_err, fabs(s[c * nb + k] - expected));
         } else {
           is_rest_same = is_rest_same && s[c * nb + k] == s0[c * nb + k];
@@ -104,7 +115,9 @@ test_rotate_case(int cdim, int dir, enum gkyl_edge_loc edge, bool use_gpu)
     }
   }
   TEST_CHECK(max_err < 1.0e-14);
-  TEST_MSG("%dx dir %d edge %d: largest difference %.3e", cdim, dir, edge, max_err);
+  TEST_MSG(
+    "%dx dir %d edge %d, %d vectors: largest difference %.3e", cdim, dir, edge, num_vec, max_err
+  );
   TEST_CHECK(is_rest_same);
 
   gkyl_array_release(state);
@@ -115,10 +128,13 @@ test_rotate_case(int cdim, int dir, enum gkyl_edge_loc edge, bool use_gpu)
 static void
 test_rotate(void)
 {
+  int fluid_vec[] = {1}, field_vec[] = {0, 3};
   for (int cdim = 2; cdim <= 3; ++cdim) {
     for (int dir = 0; dir < cdim; ++dir) {
-      test_rotate_case(cdim, dir, GKYL_LOWER_EDGE, false);
-      test_rotate_case(cdim, dir, GKYL_UPPER_EDGE, false);
+      test_rotate_case(cdim, dir, GKYL_LOWER_EDGE, 5, 1, fluid_vec, false);
+      test_rotate_case(cdim, dir, GKYL_UPPER_EDGE, 5, 1, fluid_vec, false);
+      test_rotate_case(cdim, dir, GKYL_LOWER_EDGE, 8, 2, field_vec, false);
+      test_rotate_case(cdim, dir, GKYL_UPPER_EDGE, 8, 2, field_vec, false);
     }
   }
 }
@@ -127,10 +143,13 @@ test_rotate(void)
 static void
 test_rotate_dev(void)
 {
+  int fluid_vec[] = {1}, field_vec[] = {0, 3};
   for (int cdim = 2; cdim <= 3; ++cdim) {
     for (int dir = 0; dir < cdim; ++dir) {
-      test_rotate_case(cdim, dir, GKYL_LOWER_EDGE, true);
-      test_rotate_case(cdim, dir, GKYL_UPPER_EDGE, true);
+      test_rotate_case(cdim, dir, GKYL_LOWER_EDGE, 5, 1, fluid_vec, true);
+      test_rotate_case(cdim, dir, GKYL_UPPER_EDGE, 5, 1, fluid_vec, true);
+      test_rotate_case(cdim, dir, GKYL_LOWER_EDGE, 8, 2, field_vec, true);
+      test_rotate_case(cdim, dir, GKYL_UPPER_EDGE, 8, 2, field_vec, true);
     }
   }
 }

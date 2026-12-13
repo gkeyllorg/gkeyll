@@ -71,8 +71,9 @@ struct gkyl_dg_geom_inp {
  * derivatives, from fourth-order central differences with step 0.1 dx. mapc2p is evaluated up to
  * 0.2 dx beyond the vertices of the range. The position x of a node is the cubic at the node,
  * and its tangents the derivatives of the cubic. In 1D and 2D, J e^i is the cross product of the
- * cubic's tangents; in 3D, it is the conservative curl form of Kopriva (2006), interpolated on
- * ncurl Gauss-Lobatto nodes in each direction (nquad + 1 if ncurl is 0). The face normal is
+ * cubic's tangents; in 3D, it is the invariant curl form of Kopriva (2006), interpolated on
+ * ncurl Gauss-Lobatto nodes in each direction (nquad + 1 if ncurl is 0), so that the geometry of
+ * a rotated map is the rotated geometry of the map in every dimension. The face normal is
  * J e^d / |J e^d| and its area element |J e^d|. The frame (norm, tau1, tau2) of a face is made as
  * gkyl_wave_geom makes it: tau1 is the tangent e_1 in 1D; e_1 and e_0 on the faces normal to
  * directions 0 and 1 in 2D; e_1, e_2 and e_0 on the faces normal to directions 0, 1 and 2 in 3D,

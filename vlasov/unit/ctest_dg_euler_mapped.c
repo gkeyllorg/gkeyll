@@ -27,6 +27,16 @@
 //                   upper edge, the same at every node), against the full annulus of four such
 //                   sectors with periodic ghost cells and the state of each sector rotated: the
 //                   right sides and the CFL rates of the cells of the sector are equal.
+//   flat_chart_*  : the solve in the cylindrical (r, z, phi) and spherical (r, theta, phi) charts
+//                   of flat space (gkyl_flat_chart), with the records of the chart whose terms of
+//                   the map carry sqrt(gamma), the momentum source of the chart and axis edges.
+//                   rest: a gas at rest with a uniform pressure has a right side that vanishes
+//                   to round-off, on affine and curved maps, with an axis, the origin and poles.
+//                   press_fac: the pressure factor of the records is J d_i sqrt(gamma), to
+//                   round-off in the cylindrical chart and at second order in the spherical one.
+//                   conserve: a flow between walls, an axis and poles conserves mass, energy and
+//                   the angular momentum about the axis to round-off. rotation: the rotating
+//                   equilibrium of the cylindrical chart is steady up to the truncation error.
 //   positive_nodes: a state whose vertex values are admissible, with eight decades between the
 //                   vertices of a cell, gives finite right sides and positive finite CFL rates on
 //                   a wavy map (the node values are convex combinations of the vertex values
@@ -44,6 +54,7 @@
 #include <gkyl_dg_bc_wedge.h>
 #include <gkyl_dg_calc_fluid_vars.h>
 #include <gkyl_dg_conf_flux_surf.h>
+#include <gkyl_flat_chart.h>
 #include <gkyl_dg_eqn.h>
 #include <gkyl_dg_euler.h>
 #include <gkyl_dg_geom.h>
@@ -1031,7 +1042,8 @@ test_wedge_case(int cdim, bool is_iso, int rp)
     struct gkyl_dg_bc_wedge_inp inp = {
       .num_comp = num_eq,
       .num_basis = nb,
-      .vec_comp = 1,
+      .num_vec = 1,
+      .vec_comp = {1},
       .range_ext = &sec.local_ext,
       .ghost_r = &ghost_r,
     };
@@ -1184,12 +1196,396 @@ test_uniform_dev(void)
 }
 #endif
 
+// The solve in a chart of flat space (gkyl_flat_chart): the geometry of a map into the
+// coordinates of the chart, and the records of the chart with the terms of the map times
+// sqrt(gamma) (map_with_sqrt_det).
+struct chart_solve {
+  struct fluid_solve s;
+  struct gkyl_flat_chart_ctx chart_ctx;
+  struct gkyl_dg_metric_records *records;
+};
+
+static void
+chart_solve_release(struct chart_solve *c)
+{
+  fluid_solve_eqn_release(&c->s);
+  gkyl_dg_metric_records_release(c->records);
+  fluid_solve_geom_release(&c->s);
+}
+
+// Maps of the unit box into the coordinates of a chart. Cylindrical (r, z): r = 1.2 u (1 + a
+// sin(2 pi v)), z = v + a sin(pi u), which keeps u = 0 on the axis; with a = 0 in the context
+// chart of the test it is affine. Spherical (r, theta): r = (r_min + u) (1 + a sin(2 pi v)),
+// which keeps u = 0 on the origin with r_min = 0, and theta = pi v + a sin(2 pi v) sin(pi u),
+// which keeps v = 0 and 1 on the poles.
+struct chart_map_ctx {
+  struct gkyl_flat_chart_ctx chart_ctx; // first member: the context of the records
+  double amp; // amplitude a
+  double r_min; // inner radius of the spherical shell
+};
+
+static void
+chart_map(double t, const double *xc, double *xp, void *ctx)
+{
+  // The context of the geometry is the chart_solve's chart context, the first member of a
+  // struct chart_map_ctx.
+  const struct chart_map_ctx *mc = ctx;
+  double u = xc[0], v = mc->chart_ctx.ndim > 1 ? xc[1] : 0.0, a = mc->amp;
+  if (mc->chart_ctx.chart == GKYL_FLAT_CHART_CYL) {
+    xp[0] = 1.2 * u * (1.0 + a * sin(2.0 * M_PI * v));
+    if (mc->chart_ctx.ndim > 1) {
+      xp[1] = v + a * sin(M_PI * u);
+    }
+  } else {
+    xp[0] = (mc->r_min + u) * (1.0 + a * sin(2.0 * M_PI * v));
+    if (mc->chart_ctx.ndim > 1) {
+      xp[1] = M_PI * v + a * sin(2.0 * M_PI * v) * sin(M_PI * u);
+    }
+  }
+  if (mc->chart_ctx.ndim > 2) {
+    xp[2] = xc[2];
+  }
+}
+
+// A physical state at the coordinates x of a chart, [rho, S_i, E] with the momentum with the
+// index down: kind 0, a gas at rest with rho = 1.3 and p = 0.7; kind 1, a smooth flow whose
+// velocity is regular on the axes; kind 2, in the cylindrical chart, the rotating equilibrium
+// v^phi = 0.6, p = 0.7 + rho (0.6 r)^2 / 2.
+struct chart_state_ctx {
+  enum gkyl_flat_chart chart;
+  int kind, num_eq;
+  double gas_gamma;
+};
+
+static void
+chart_state(const double *x, double *q, const struct chart_state_ctx *sc)
+{
+  double rho = 1.3, pr = 0.7, v_phys[3] = {0.0, 0.0, 0.0};
+  double r = x[0], scale[3] = {1.0, 1.0, r};
+  if (sc->chart == GKYL_FLAT_CHART_SPH) {
+    scale[1] = r;
+    scale[2] = r * sin(x[1]);
+  }
+  if (sc->kind == 1) {
+    rho = 1.3 + 0.2 * cos(1.7 * x[0]) * cos(2.3 * x[1]);
+    pr = 0.7 + 0.1 * cos(1.1 * x[0] + 0.4) * cos(1.9 * x[1]);
+    // Physical velocity components along the coordinate directions, vanishing with the scale
+    // factors of the angles.
+    v_phys[0] = 0.3 * r * cos(1.3 * x[1]);
+    v_phys[1] = sc->chart == GKYL_FLAT_CHART_SPH ? 0.2 * r * sin(x[1]) : 0.25 * sin(1.5 * x[0]);
+    v_phys[2] = 0.35 * scale[2];
+  } else if (sc->kind == 2) {
+    v_phys[2] = 0.6 * r;
+    pr = 0.7 + 0.5 * rho * 0.36 * r * r;
+  }
+  q[0] = rho;
+  double kin = 0.0;
+  for (int i = 0; i < 3; ++i) {
+    q[1 + i] = rho * v_phys[i] * scale[i];
+    kin += 0.5 * rho * v_phys[i] * v_phys[i];
+  }
+  if (sc->num_eq == 5) {
+    q[4] = pr / (sc->gas_gamma - 1.0) + kin;
+  }
+}
+
+// The evolved state of a physical state in the chart: its values at the volume nodes times
+// J sqrt(gamma) there (the reciprocal of rjac of the records), on the basis by the quadrature of
+// the nodes; the ghost cells take NaN.
+static void
+chart_project(
+  const struct chart_solve *c, const struct chart_state_ctx *sc, struct gkyl_array *fluid
+)
+{
+  const struct fluid_solve *s = &c->s;
+  const struct gkyl_dg_geom *dgg = s->dg_geom;
+  int cdim = s->cdim, nb = s->num_basis, nvn = c->records->num_vol_nodes;
+  gkyl_array_clear(fluid, NAN);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s->local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&s->local_ext, iter.idx);
+    const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
+    const struct gkyl_dg_map_vol *vmap = gkyl_array_cfetch(c->records->vol_map, loc);
+    double *f = gkyl_array_fetch(fluid, loc);
+    for (int k = 0; k < s->num_eq * nb; ++k) {
+      f[k] = 0.0;
+    }
+    for (int n = 0; n < nvn; ++n) {
+      double x[3] = {0.0, sc->chart == GKYL_FLAT_CHART_SPH ? 0.5 * M_PI : 0.0, 0.0}, q[5], phi[8];
+      for (int d = 0; d < cdim; ++d) {
+        x[d] = vg[n].x.x[d];
+      }
+      chart_state(x, q, sc);
+      s->basis.eval(&dgg->vol_ords[cdim * n], phi);
+      for (int m = 0; m < s->num_eq; ++m) {
+        for (int k = 0; k < nb; ++k) {
+          f[m * nb + k] += dgg->vol_weights[n] * q[m] / vmap[n].rjac * phi[k];
+        }
+      }
+    }
+  }
+}
+
+// Edges of a chart test: an axis on the lower edge of direction 0 (and both edges of direction 1
+// with poles), reflecting walls elsewhere.
+static void
+chart_edges(int cdim, bool has_axis, bool has_poles, enum gkyl_dg_fluid_flux_bc *bc)
+{
+  for (int e = 0; e < 2 * cdim; ++e) {
+    bc[e] = GKYL_DG_FLUID_FLUX_BC_REFLECT;
+  }
+  if (has_axis) {
+    bc[0] = GKYL_DG_FLUID_FLUX_BC_AXIS;
+  }
+  if (has_poles) {
+    bc[1] = bc[1 + cdim] = GKYL_DG_FLUID_FLUX_BC_AXIS;
+  }
+}
+
+// One chart configuration: the solve of a state, with the right side and the largest speed scale
+// of the state over the smallest cell length.
+static void
+chart_rhs_case(
+  enum gkyl_flat_chart chart, int cdim, double amp, double r_min, const int *cells, bool is_iso,
+  int rp, int kind, struct chart_solve *c, struct gkyl_array **fluid, struct gkyl_array **rhs
+)
+{
+  struct gkyl_wv_eqn *wv_eqn = fluid_wv_eqn_new(is_iso, rp);
+  enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM] = {0};
+  bool has_axis = chart == GKYL_FLAT_CHART_CYL || r_min == 0.0;
+  chart_edges(cdim, has_axis, chart == GKYL_FLAT_CHART_SPH && cdim > 1, bc);
+  double lower[] = {0.0, 0.0, 0.0}, upper[] = {1.0, 1.0, 1.0};
+  // The map reads the chart context of the solve, the first member of this context, which must
+  // outlive the constructor only.
+  struct chart_map_ctx mc = {
+    .chart_ctx = {.chart = chart, .ndim = cdim},
+    .amp = amp,
+    .r_min = r_min,
+  };
+  c->chart_ctx = mc.chart_ctx;
+  fluid_solve_geom_init_cells(&c->s, cdim, lower, upper, cells, chart_map, &mc);
+  c->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+    .grid = &c->s.grid,
+    .conf_basis = &c->s.basis,
+    .range = &c->s.local_ext,
+    .dg_geom = c->s.dg_geom,
+    .metric_func = gkyl_flat_chart_eval_metric_point,
+    .metric_ctx = &c->chart_ctx,
+    .map_with_sqrt_det = true,
+  });
+  fluid_solve_eqn_init(&c->s, wv_eqn, bc, c->records, false);
+  int ncomp = c->s.num_eq * c->s.num_basis;
+  *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, c->s.local_ext.volume);
+  *rhs = gkyl_array_new(GKYL_DOUBLE, ncomp, c->s.local_ext.volume);
+  struct chart_state_ctx sc = {
+    .chart = chart,
+    .kind = kind,
+    .num_eq = c->s.num_eq,
+    .gas_gamma = 1.4,
+  };
+  chart_project(c, &sc, *fluid);
+  fluid_solve_rhs(&c->s, *fluid, *rhs);
+  gkyl_wv_eqn_release(wv_eqn);
+}
+
+// A gas at rest with a uniform pressure in a chart stays at rest: the pressure factor of the
+// records cancels the pressure fluxes to round-off, with an axis (cylindrical chart, and the
+// spherical chart from the origin) and poles (spherical chart), on affine and curved maps.
+static void
+test_flat_chart_rest_case(
+  enum gkyl_flat_chart chart, int cdim, double amp, double r_min, bool is_iso, int rp
+)
+{
+  int cells[] = {6, 5, 4};
+  struct chart_solve c;
+  struct gkyl_array *fluid, *rhs;
+  chart_rhs_case(chart, cdim, amp, r_min, cells, is_iso, rp, 0, &c, &fluid, &rhs);
+  // The size of each term of the right side: the largest evolved energy (pressure) over the
+  // smallest cell length.
+  double scale = max_abs(fluid, &c.s.local) / fmin(c.s.grid.dx[0], c.s.grid.dx[cdim - 1]);
+  double max_rhs = max_abs(rhs, &c.s.local);
+  TEST_CHECK(scale > 0.0 && max_rhs < 1.0e-12 * scale);
+  TEST_MSG(
+    "chart %d %dx amp %g r_min %g %s rp %d: largest |rhs| %.3e, scale %.3e", chart, cdim, amp,
+    r_min, is_iso ? "iso" : "euler", rp, max_rhs, scale
+  );
+  gkyl_array_release(fluid);
+  gkyl_array_release(rhs);
+  chart_solve_release(&c);
+}
+
+static void
+test_flat_chart_rest(void)
+{
+  enum gkyl_flat_chart charts[2] = {GKYL_FLAT_CHART_CYL, GKYL_FLAT_CHART_SPH};
+  for (int ch = 0; ch < 2; ++ch) {
+    for (int cdim = 1; cdim <= 2; ++cdim) {
+      for (int w = 0; w < 2; ++w) {
+        double amp = w == 0 ? 0.0 : 0.08;
+        test_flat_chart_rest_case(charts[ch], cdim, amp, 0.5, false, WV_EULER_RP_HLLC);
+        test_flat_chart_rest_case(charts[ch], cdim, amp, 0.5, false, WV_EULER_RP_LAX);
+        test_flat_chart_rest_case(charts[ch], cdim, amp, 0.5, true, WV_ISO_EULER_RP_LAX);
+        test_flat_chart_rest_case(charts[ch], cdim, amp, 0.0, false, WV_EULER_RP_HLLC);
+      }
+    }
+  }
+}
+
+// The pressure factor of the records against J d_i sqrt(gamma): equal to round-off in the
+// cylindrical chart with an affine map, where the quadrature of the fluxes is exact (d_r
+// sqrt(gamma) = 1), and converging with the square of the cell length in the spherical chart.
+static double
+flat_chart_press_fac_err(enum gkyl_flat_chart chart, int num_cells)
+{
+  int cdim = 2, cells[] = {num_cells, num_cells, 1};
+  struct chart_solve c;
+  struct gkyl_array *fluid, *rhs;
+  chart_rhs_case(chart, cdim, 0.0, 0.5, cells, false, WV_EULER_RP_HLLC, 0, &c, &fluid, &rhs);
+  const struct gkyl_dg_geom *dgg = c.s.dg_geom;
+  double max_err = 0.0, max_fac = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &c.s.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&c.s.local_ext, iter.idx);
+    const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
+    const struct gkyl_dg_chart_source *src = gkyl_array_cfetch(c.records->chart_src, loc);
+    for (int n = 0; n < c.records->num_vol_nodes; ++n) {
+      double r = vg[n].x.x[0], th = vg[n].x.x[1];
+      // J d_i sqrt(gamma): sqrt(gamma) = r (cylindrical), r^2 sin(theta) (spherical).
+      double exact[3] = {vg[n].Jc, 0.0, 0.0};
+      if (chart == GKYL_FLAT_CHART_SPH) {
+        exact[0] = vg[n].Jc * 2.0 * r * sin(th);
+        exact[1] = vg[n].Jc * r * r * cos(th);
+      }
+      for (int i = 0; i < 3; ++i) {
+        max_err = fmax(max_err, fabs(src[n].press_fac[i] - exact[i]));
+        max_fac = fmax(max_fac, fabs(exact[i]));
+      }
+    }
+  }
+  gkyl_array_release(fluid);
+  gkyl_array_release(rhs);
+  chart_solve_release(&c);
+  return max_err / max_fac;
+}
+
+static void
+test_flat_chart_press_fac(void)
+{
+  double err_cyl = flat_chart_press_fac_err(GKYL_FLAT_CHART_CYL, 6);
+  TEST_CHECK(err_cyl < 1.0e-12);
+  TEST_MSG("cylindrical chart: pressure factor error %.3e", err_cyl);
+  double err_sph[2] = {
+    flat_chart_press_fac_err(GKYL_FLAT_CHART_SPH, 8),
+    flat_chart_press_fac_err(GKYL_FLAT_CHART_SPH, 16)
+  };
+  TEST_CHECK(err_sph[1] < 0.3 * err_sph[0] && err_sph[0] < 0.1);
+  TEST_MSG(
+    "spherical chart: pressure factor errors %.3e (8 cells), %.3e (16)", err_sph[0], err_sph[1]
+  );
+}
+
+// A flow in a chart with walls, an axis and poles conserves mass, energy and the angular momentum
+// about the axis (the momentum S_phi, which has no source) to round-off: the sums over the cells
+// of the rates of the cell integrals vanish.
+static void
+test_flat_chart_conserve_case(enum gkyl_flat_chart chart, double amp, double r_min, int rp)
+{
+  int cdim = 2, cells[] = {6, 5, 4};
+  struct chart_solve c;
+  struct gkyl_array *fluid, *rhs;
+  chart_rhs_case(chart, cdim, amp, r_min, cells, false, rp, 1, &c, &fluid, &rhs);
+  int nb = c.s.num_basis, comps[3] = {0, 3, 4};
+  double sum[3] = {0.0}, mag[3] = {0.0};
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &c.s.local);
+  while (gkyl_range_iter_next(&iter)) {
+    const double *r = gkyl_array_cfetch(rhs, gkyl_range_idx(&c.s.local_ext, iter.idx));
+    for (int m = 0; m < 3; ++m) {
+      sum[m] += r[comps[m] * nb];
+      mag[m] += fabs(r[comps[m] * nb]);
+    }
+  }
+  for (int m = 0; m < 3; ++m) {
+    TEST_CHECK(mag[m] > 0.0 && fabs(sum[m]) < 1.0e-12 * mag[m]);
+    TEST_MSG(
+      "chart %d amp %g r_min %g rp %d component %d: total rate %.3e, sum of magnitudes %.3e", chart,
+      amp, r_min, rp, comps[m], sum[m], mag[m]
+    );
+  }
+  gkyl_array_release(fluid);
+  gkyl_array_release(rhs);
+  chart_solve_release(&c);
+}
+
+static void
+test_flat_chart_conserve(void)
+{
+  int rps[2] = {WV_EULER_RP_HLLC, WV_EULER_RP_LAX};
+  for (int r = 0; r < 2; ++r) {
+    test_flat_chart_conserve_case(GKYL_FLAT_CHART_CYL, 0.0, 0.0, rps[r]);
+    test_flat_chart_conserve_case(GKYL_FLAT_CHART_CYL, 0.08, 0.0, rps[r]);
+    test_flat_chart_conserve_case(GKYL_FLAT_CHART_SPH, 0.0, 0.5, rps[r]);
+    test_flat_chart_conserve_case(GKYL_FLAT_CHART_SPH, 0.08, 0.5, rps[r]);
+    test_flat_chart_conserve_case(GKYL_FLAT_CHART_SPH, 0.0, 0.0, rps[r]);
+  }
+}
+
+// The rotating equilibrium of the cylindrical chart, v^phi uniform with the pressure gradient
+// that balances the centrifugal force, is steady up to the truncation error of the scheme: on
+// twice the cells the rates of the cell averages of the radial momentum and of the momentum S_phi
+// (mode 0) fall by the square of the cell length and those of the slopes of the radial momentum
+// (mode 1) by the cell length. err[0], err[1]: largest mode 0 and mode 1 rates of the radial
+// momentum; err[2]: largest mode 0 rate of S_phi.
+static void
+flat_chart_rotation_err(int num_cells, double *err)
+{
+  int cdim = 1, cells[] = {num_cells, 1, 1};
+  struct chart_solve c;
+  struct gkyl_array *fluid, *rhs;
+  chart_rhs_case(
+    GKYL_FLAT_CHART_CYL, cdim, 0.0, 0.0, cells, false, WV_EULER_RP_HLLC, 2, &c, &fluid, &rhs
+  );
+  int nb = c.s.num_basis;
+  err[0] = err[1] = err[2] = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &c.s.local);
+  while (gkyl_range_iter_next(&iter)) {
+    const double *r = gkyl_array_cfetch(rhs, gkyl_range_idx(&c.s.local_ext, iter.idx));
+    err[0] = fmax(err[0], fabs(r[nb]));
+    err[1] = fmax(err[1], fabs(r[nb + 1]));
+    err[2] = fmax(err[2], fabs(r[3 * nb]));
+  }
+  gkyl_array_release(fluid);
+  gkyl_array_release(rhs);
+  chart_solve_release(&c);
+}
+
+static void
+test_flat_chart_rotation(void)
+{
+  double err16[3], err32[3];
+  flat_chart_rotation_err(16, err16);
+  flat_chart_rotation_err(32, err32);
+  TEST_CHECK(err32[0] < 0.3 * err16[0]);
+  TEST_MSG("radial momentum, mode 0: %.3e (16 cells), %.3e (32)", err16[0], err32[0]);
+  TEST_CHECK(err32[1] < 0.6 * err16[1]);
+  TEST_MSG("radial momentum, mode 1: %.3e (16 cells), %.3e (32)", err16[1], err32[1]);
+  TEST_CHECK(err32[2] < 0.3 * err16[2]);
+  TEST_MSG("momentum S_phi, mode 0: %.3e (16 cells), %.3e (32)", err16[2], err32[2]);
+}
+
 TEST_LIST = {
   {"uniform", test_uniform},
   {"affine", test_affine},
   {"chart", test_chart},
   {"wedge", test_wedge},
   {"positive_nodes", test_positive_nodes},
+  {"flat_chart_rest", test_flat_chart_rest},
+  {"flat_chart_press_fac", test_flat_chart_press_fac},
+  {"flat_chart_conserve", test_flat_chart_conserve},
+  {"flat_chart_rotation", test_flat_chart_rotation},
 #ifdef GKYL_HAVE_CUDA
   {"uniform_dev", test_uniform_dev},
 #endif

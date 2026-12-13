@@ -8,6 +8,7 @@
 #include <gkyl_array.h>
 #include <gkyl_array_integrate.h>
 #include <gkyl_bc_basic.h>
+#include <gkyl_dg_bc_wedge.h>
 #include <gkyl_dg_calc_em_vars.h>
 #include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_eqn.h>
@@ -259,6 +260,12 @@ struct vm_field {
   // projection of the Jacobian at the nodes.
   bool is_mapped;
   struct gkyl_dg_geom *dg_geom;
+  // Wedge edges (GKYL_FIELD_WEDGE on both edges of a direction of the mapped grid): the
+  // directions, and the updaters that rotate E and B of the periodic image in the ghost cells of
+  // the edges this rank holds (0 elsewhere).
+  int num_wedge_dirs;
+  int wedge_dirs[GKYL_MAX_CDIM];
+  struct gkyl_dg_bc_wedge *wedge_lo[GKYL_MAX_CDIM], *wedge_up[GKYL_MAX_CDIM];
   struct gkyl_array *conf_flux_surf; // Modal expansions of the face fluxes of the Maxwell solve.
   struct gkyl_array *rate_surf; // time-step rate of each lower face, [dir]
 

@@ -746,6 +746,9 @@ struct gkyl_vlasov_field {
   // with ABSORB the outgoing waves leave and no wave enters; with OPEN (on the identity map) the
   // incoming waves are those of the initial condition; with OPEN_RELAX those of a held field that
   // starts as the initial condition and relaxes to the field of the boundary cells.
+  // GKYL_FIELD_WEDGE (the Maxwell field E_B on the mapping mapc2p, on both edges of a direction
+  // over whose extent the map repeats up to a rotation): the field beyond an edge is that of the
+  // opposite edge with E and B rotated.
   enum gkyl_field_bc_type bcx[2], bcy[2], bcz[2];
   // Time over which the held field of the GKYL_FIELD_OPEN_RELAX boundaries relaxes to the field
   // of the boundary cells (needed, and positive, with such a boundary). The held field is not

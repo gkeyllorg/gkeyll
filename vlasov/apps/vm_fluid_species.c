@@ -2331,9 +2331,10 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   f->physical_out_func = f->physical_func;
 
   // Mapping mapc2p: the geometry of the map at the p + 1 Gauss-Legendre nodes per direction of the
-  // solve, with the curl form of J e^i in 3D on p + 2 Gauss-Lobatto nodes per direction, and its
-  // records. The solver takes the state (J times the physical state) as it is; the output divides
-  // it by the projection of J.
+  // solve, with the curl form of J e^i in 3D on p + 2 Gauss-Lobatto nodes per direction (at the
+  // 2 Gauss-Legendre nodes per direction of p = 1 the geometry of a map moved rigidly is then the
+  // moved geometry, as the ghost cells of a wedge edge need), and its records. The solver takes
+  // the state (J times the physical state) as it is; the output divides it by the projection of J.
   f->dg_geom = 0;
   f->map_records = 0;
   f->fluid_no_J_host = 0;
@@ -2724,7 +2725,8 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     struct gkyl_dg_bc_wedge_inp wedge_inp = {
       .num_comp = f->num_equations,
       .num_basis = app->basis.num_basis,
-      .vec_comp = 1,
+      .num_vec = 1,
+      .vec_comp = {1},
       .range_ext = &app->local_ext,
       .use_gpu = app->use_gpu,
     };

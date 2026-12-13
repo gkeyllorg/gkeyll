@@ -73,8 +73,10 @@ vm_field_bc_is_open(enum gkyl_field_bc_type bc)
 // initialize field object
 // The Maxwell field on the grid mapped by mapc2p: the standard field (E_B) without species, with
 // perfect electrical conductor or symmetry walls or absorbing edges on the edges that are not
-// periodic. A periodic direction needs a map that repeats up to a translation over the period:
-// the geometry of the ghost cells is that of the map beyond the domain.
+// periodic, or wedge edges (both edges of a direction). A periodic direction needs a map that
+// repeats up to a translation over the period, a direction with wedge edges one that repeats up
+// to a rotation over its extent: the geometry of the ghost cells is that of the map beyond the
+// domain.
 static void
 vm_field_check_mapped(
   const struct gkyl_vm *vm, const struct gkyl_vlasov_app *app, const struct vm_field *f
@@ -101,12 +103,20 @@ vm_field_check_mapped(
     for (int i = 0; i < app->num_periodic_dir; ++i) {
       is_periodic = is_periodic || app->periodic_dirs[i] == d;
     }
+    bool is_wedge = bc[0] == GKYL_FIELD_WEDGE || bc[1] == GKYL_FIELD_WEDGE;
     for (int e = 0; e < 2; ++e) {
       bool is_wall = bc[e] == GKYL_FIELD_PEC_WALL || bc[e] == GKYL_FIELD_SYM_WALL;
-      if (!is_periodic && !is_wall && bc[e] != GKYL_FIELD_ABSORB) {
+      if (!is_periodic && !is_wall && bc[e] != GKYL_FIELD_ABSORB && bc[e] != GKYL_FIELD_WEDGE) {
         gkyl_exit("vm_field: with the mapping mapc2p the edges that are not periodic take "
-                  "GKYL_FIELD_PEC_WALL, GKYL_FIELD_SYM_WALL or GKYL_FIELD_ABSORB.");
+                  "GKYL_FIELD_PEC_WALL, GKYL_FIELD_SYM_WALL, GKYL_FIELD_ABSORB or "
+                  "GKYL_FIELD_WEDGE.");
       }
+    }
+    double rot[3][3];
+    if (!is_periodic && is_wedge &&
+        (bc[0] != bc[1] || !vlasov_mapc2p_wedge_rotation(app, d, rot))) {
+      gkyl_exit("vm_field: GKYL_FIELD_WEDGE is the boundary condition of both edges of a "
+                "direction over whose extent the mapping mapc2p repeats up to a rotation.");
     }
     if (is_periodic && !vlasov_mapc2p_is_periodic(app, d)) {
       gkyl_exit("vm_field: with the mapping mapc2p a periodic direction needs a map that repeats "
@@ -315,15 +325,72 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
   struct gkyl_dg_eqn *eqn;
 
   // The geometry of the grid mapped by mapc2p at the p + 2 Gauss-Legendre nodes per direction of
-  // the solve, with the curl form of J e^i in 3D on p + 2 Gauss-Lobatto nodes per direction.
+  // the solve, with the curl form of J e^i in 3D on 4 Gauss-Lobatto nodes per direction: these
+  // interpolate the derivatives of the cubic of the map exactly, so that the geometry of a map
+  // moved rigidly (the ghost cells of a wedge edge) is the moved geometry, and the quadrature of
+  // the solve stays exact for J e^i times the square of the fields at p = 1 and 2.
   f->dg_geom = 0;
   if (f->is_mapped) {
     vm_field_check_mapped(vm, app, f);
+  }
+  // Wedge edges exist on the mapping mapc2p only. The ghost cells of the edges this rank holds
+  // take the periodic image with E and B rotated: the cells beyond the upper edge are those of
+  // the lower edge rotated by the rotation of the map over the extent of the direction, the cells
+  // beyond the lower edge those of the upper edge rotated by its transpose.
+  f->num_wedge_dirs = 0;
+  for (int d = 0; d < GKYL_MAX_CDIM; ++d) {
+    f->wedge_dirs[d] = 0;
+    f->wedge_lo[d] = f->wedge_up[d] = 0;
+  }
+  for (int d = 0; d < app->cdim; ++d) {
+    const enum gkyl_field_bc_type *bc = d == 0 ? f->info.bcx : (d == 1 ? f->info.bcy : f->info.bcz);
+    bool is_periodic = false;
+    for (int i = 0; i < app->num_periodic_dir; ++i) {
+      is_periodic = is_periodic || app->periodic_dirs[i] == d;
+    }
+    bool is_wedge = !is_periodic && (bc[0] == GKYL_FIELD_WEDGE || bc[1] == GKYL_FIELD_WEDGE);
+    if (is_wedge && !f->is_mapped) {
+      gkyl_exit("vm_field: GKYL_FIELD_WEDGE needs the mapping mapc2p (the Maxwell field E_B "
+                "without species).");
+    }
+    if (is_wedge) {
+      f->wedge_dirs[f->num_wedge_dirs++] = d;
+      double rot[3][3];
+      vlasov_mapc2p_wedge_rotation(app, d, rot);
+      struct gkyl_dg_bc_wedge_inp wedge_inp = {
+        .num_comp = 8,
+        .num_basis = app->basis.num_basis,
+        .num_vec = 2,
+        .vec_comp = {0, 3},
+        .range_ext = &app->local_ext,
+        .use_gpu = app->use_gpu,
+      };
+      if (app->local.upper[d] == app->global.upper[d]) {
+        for (int r = 0; r < 3; ++r) {
+          for (int c = 0; c < 3; ++c) {
+            wedge_inp.rot[r][c] = rot[r][c];
+          }
+        }
+        wedge_inp.ghost_r = &app->upper_ghost[d];
+        f->wedge_up[d] = gkyl_dg_bc_wedge_inew(&wedge_inp);
+      }
+      if (app->local.lower[d] == app->global.lower[d]) {
+        for (int r = 0; r < 3; ++r) {
+          for (int c = 0; c < 3; ++c) {
+            wedge_inp.rot[r][c] = rot[c][r];
+          }
+        }
+        wedge_inp.ghost_r = &app->lower_ghost[d];
+        f->wedge_lo[d] = gkyl_dg_bc_wedge_inew(&wedge_inp);
+      }
+    }
+  }
+  if (f->is_mapped) {
     f->dg_geom = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
       .grid = &app->grid,
       .range = &app->local_ext,
       .nquad = app->poly_order + 2,
-      .ncurl = app->poly_order + 2,
+      .ncurl = 4,
       .mapc2p = app->mapc2p,
       .ctx = app->c2p_ctx,
     });
@@ -1176,6 +1243,11 @@ vm_field_apply_bc(gkyl_vlasov_app *app, const struct vm_field *field, struct gky
   gkyl_comm_array_per_sync(
     app->comm, &app->local, &app->local_ext, num_periodic_dir, app->periodic_dirs, f
   );
+  // The ghost cells of the wedge directions take the periodic image too, whose E and B are
+  // rotated below.
+  gkyl_comm_array_per_sync(
+    app->comm, &app->local, &app->local_ext, field->num_wedge_dirs, field->wedge_dirs, f
+  );
 
   int is_np_bc[3] = {1, 1, 1}; // flags to indicate if direction is not periodic
   for (int d = 0; d < num_periodic_dir; ++d) {
@@ -1202,6 +1274,12 @@ vm_field_apply_bc(gkyl_vlasov_app *app, const struct vm_field *field, struct gky
           );
           break;
 
+        case GKYL_FIELD_WEDGE:
+          if (field->wedge_lo[d]) {
+            gkyl_dg_bc_wedge_advance(field->wedge_lo[d], f);
+          }
+          break;
+
         default:
           break;
       }
@@ -1222,6 +1300,12 @@ vm_field_apply_bc(gkyl_vlasov_app *app, const struct vm_field *field, struct gky
           gkyl_bc_basic_advance(
             field->bc_up[d], vm_field_get_fixed_func_bc_buffer(field, d, GKYL_UPPER_EDGE), f
           );
+          break;
+
+        case GKYL_FIELD_WEDGE:
+          if (field->wedge_up[d]) {
+            gkyl_dg_bc_wedge_advance(field->wedge_up[d], f);
+          }
           break;
 
         default:
@@ -1520,6 +1604,14 @@ vm_field_release(const gkyl_vlasov_app *app, struct vm_field *f)
   }
   if (f->dg_geom) {
     gkyl_dg_geom_release(f->dg_geom);
+  }
+  for (int d = 0; d < app->cdim; ++d) {
+    if (f->wedge_lo[d]) {
+      gkyl_dg_bc_wedge_release(f->wedge_lo[d]);
+    }
+    if (f->wedge_up[d]) {
+      gkyl_dg_bc_wedge_release(f->wedge_up[d]);
+    }
   }
   if (f->field_id == GKYL_FIELD_GR_D_B) {
     gkyl_array_release(f->em_no_J);

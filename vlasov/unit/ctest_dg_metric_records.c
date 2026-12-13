@@ -340,7 +340,7 @@ make_grid_on(
 }
 
 // Geometry of a grid mapped by map (0: the identity) with poly_order + 2 nodes per direction, and
-// as many Gauss-Lobatto nodes per direction of the curl form in 3D.
+// 4 Gauss-Lobatto nodes per direction of the curl form in 3D.
 static struct gkyl_dg_geom *
 make_geom(
   const struct gkyl_rect_grid *grid, struct gkyl_range *local_ext, int poly_order, evalf_t map,
@@ -351,7 +351,7 @@ make_geom(
     .grid = grid,
     .range = local_ext,
     .nquad = poly_order + 2,
-    .ncurl = poly_order + 2,
+    .ncurl = 4,
     .mapc2p = map,
     .ctx = ctx,
   });

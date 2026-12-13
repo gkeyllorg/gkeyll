@@ -540,6 +540,145 @@ test_dg_geom_free_stream(void)
   );
 }
 
+// A map followed by a rigid motion of the physical space: a rotation, then a translation.
+struct rotated_map {
+  void (*map)(double t, const double *xc, double *xp, void *ctx);
+  double rot[3][3];
+  double shift[3];
+};
+
+static void
+rotated_map_eval(double t, const double *xc, double *xp, void *ctx)
+{
+  const struct rotated_map *rm = ctx;
+  double x[3] = {0.0, 0.0, 0.0};
+  rm->map(t, xc, x, 0);
+  for (int i = 0; i < 3; ++i) {
+    xp[i] = rm->rot[i][0] * x[0] + rm->rot[i][1] * x[1] + rm->rot[i][2] * x[2] + rm->shift[i];
+  }
+}
+
+// Largest difference between b and the rotation of a.
+static double
+rot_err(const double rot[3][3], struct gkyl_vec3 a, struct gkyl_vec3 b)
+{
+  double err = 0.0;
+  for (int i = 0; i < 3; ++i) {
+    double r = rot[i][0] * a.x[0] + rot[i][1] * a.x[1] + rot[i][2] * a.x[2];
+    err = fmax(err, fabs(b.x[i] - r));
+  }
+  return err;
+}
+
+// The geometry of a map moved rigidly is the moved geometry of the map, to round-off: tangents,
+// duals and the vectors of the face frames are rotated, positions rotated and translated, the
+// Jacobian and the area elements are the same. In 3D this needs the invariant curl form and
+// Gauss-Lobatto nodes of the curl form that differentiate the cubic of the map exactly at the
+// nodes of the geometry: 4 per direction, or 3 with 2 Gauss-Legendre nodes per direction.
+static void
+check_rotation(
+  int ndim, const double *lower, const double *upper, const int *cells, int nquad, int ncurl,
+  void (*map)(double, const double *, double *, void *), const double rot[3][3],
+  const double *shift, const char *name
+)
+{
+  struct rotated_map rm = {.map = map};
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      rm.rot[i][j] = rot[i][j];
+    }
+    rm.shift[i] = i < ndim ? shift[i] : 0.0;
+  }
+  struct gkyl_rect_grid grid;
+  struct gkyl_range local, local_ext;
+  struct gkyl_dg_geom *dgg =
+    mk_geom(ndim, lower, upper, cells, nquad, ncurl, map, 0, &grid, &local, &local_ext);
+  struct gkyl_dg_geom *dgg_rot = mk_geom(
+    ndim, lower, upper, cells, nquad, ncurl, rotated_map_eval, &rm, &grid, &local, &local_ext
+  );
+
+  double err = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
+    const struct gkyl_dg_vol_geom *vg_rot = gkyl_dg_geom_get_vol(dgg_rot, iter.idx);
+    for (long q = 0; q < dgg->vol_quad_range.volume; ++q) {
+      struct gkyl_vec3 x_rot = gkyl_vec3_new(
+        vg_rot[q].x.x[0] - rm.shift[0], vg_rot[q].x.x[1] - rm.shift[1],
+        vg_rot[q].x.x[2] - rm.shift[2]
+      );
+      err = fmax(err, rot_err(rot, vg[q].x, x_rot));
+      err = fmax(err, fabs(vg_rot[q].Jc - vg[q].Jc));
+      for (int k = 0; k < ndim; ++k) {
+        err = fmax(err, rot_err(rot, vg[q].tang[k], vg_rot[q].tang[k]));
+        err = fmax(err, rot_err(rot, vg[q].dual[k], vg_rot[q].dual[k]));
+      }
+    }
+    for (int d = 0; d < ndim; ++d) {
+      const struct gkyl_dg_surf_geom *sg = gkyl_dg_geom_get_surf(dgg, d, iter.idx);
+      const struct gkyl_dg_surf_geom *sg_rot = gkyl_dg_geom_get_surf(dgg_rot, d, iter.idx);
+      for (long q = 0; q < dgg->surf_quad_range.volume; ++q) {
+        struct gkyl_vec3 x_rot = gkyl_vec3_new(
+          sg_rot[q].x.x[0] - rm.shift[0], sg_rot[q].x.x[1] - rm.shift[1],
+          sg_rot[q].x.x[2] - rm.shift[2]
+        );
+        err = fmax(err, rot_err(rot, sg[q].x, x_rot));
+        err = fmax(err, fabs(sg_rot[q].area_elem - sg[q].area_elem));
+        err = fmax(err, rot_err(rot, sg[q].norm, sg_rot[q].norm));
+        err = fmax(err, rot_err(rot, sg[q].tau1, sg_rot[q].tau1));
+        err = fmax(err, rot_err(rot, sg[q].tau2, sg_rot[q].tau2));
+      }
+    }
+  }
+  TEST_CHECK(err < 1.0e-12);
+  TEST_MSG("%s, nquad %d, ncurl %d: largest error %.3e", name, nquad, ncurl, err);
+  gkyl_dg_geom_release(dgg);
+  gkyl_dg_geom_release(dgg_rot);
+}
+
+void
+test_dg_geom_rotation(void)
+{
+  // A rotation in the plane (2D), and one about an axis that is not a coordinate axis (3D).
+  double ang = 0.7,
+         rot2[3][3] = {{cos(ang), -sin(ang), 0.0}, {sin(ang), cos(ang), 0.0}, {0.0, 0.0, 1.0}};
+  double ax[3] = {0.3, -0.5, 0.8}, ax_len = sqrt(0.09 + 0.25 + 0.64), rot3[3][3];
+  for (int i = 0; i < 3; ++i) {
+    ax[i] /= ax_len;
+  }
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      int k = 3 - i - j;
+      double cross = i == j ? 0.0 : ((j - i + 3) % 3 == 1 ? -ax[k] : ax[k]);
+      rot3[i][j] =
+        cos(ang) * (i == j ? 1.0 : 0.0) + sin(ang) * cross + (1.0 - cos(ang)) * ax[i] * ax[j];
+    }
+  }
+  // The node counts of the fluid solve (2, with 3 Gauss-Lobatto nodes of the curl form in 3D) and
+  // of the Maxwell solve at p = 1 and 2 (p + 2, with 4 Gauss-Lobatto nodes of the curl form).
+  int nquad[3] = {2, 3, 4}, ncurl[3] = {3, 4, 4};
+  double shift[3] = {0.7, -1.3, 0.4};
+  for (int c = 0; c < 3; ++c) {
+    check_rotation(
+      2, (double[]){0.5, 0.0}, (double[]){1.5, 0.5 * M_PI}, (int[]){6, 5}, nquad[c], ncurl[c],
+      polar_map, rot2, shift, "polar"
+    );
+    check_rotation(
+      2, (double[]){0.0, 0.0}, (double[]){1.0, 1.0}, (int[]){7, 6}, nquad[c], ncurl[c], wavy2_map,
+      rot2, shift, "wavy 2D"
+    );
+    check_rotation(
+      3, (double[]){1.0, 0.6, 0.0}, (double[]){2.0, 1.4, 1.2}, (int[]){3, 4, 3}, nquad[c], ncurl[c],
+      sphere_map, rot3, shift, "spherical shell"
+    );
+    check_rotation(
+      3, (double[]){0.0, 0.0, 0.0}, (double[]){1.0, 1.0, 1.0}, (int[]){4, 3, 4}, nquad[c], ncurl[c],
+      wavy3_map, rot3, shift, "wavy 3D"
+    );
+  }
+}
+
 // Convergence against the exact geometry at the quadrature nodes, from 4 to 8 cells per
 // direction: polar map (2D) and spherical shell sector (3D), nquad 3.
 static void
@@ -736,6 +875,7 @@ TEST_LIST = {
   {"dg_geom_affine", test_dg_geom_affine},
   {"dg_geom_ordinates", test_dg_geom_ordinates},
   {"dg_geom_free_stream", test_dg_geom_free_stream},
+  {"dg_geom_rotation", test_dg_geom_rotation},
   {"dg_geom_convergence", test_dg_geom_convergence},
   {"dg_geom_proj_jac", test_dg_geom_proj_jac},
   {NULL, NULL},

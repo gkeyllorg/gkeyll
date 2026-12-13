@@ -54,6 +54,11 @@ typedef void (*euler_mapped_vol_t)(
   double param, const double *dxv, const struct gkyl_gr_node_metric *metric,
   const struct gkyl_dg_map_vol *map, const double *fluid, double *GKYL_RESTRICT out
 );
+// Momentum source of a chart.
+typedef void (*euler_mapped_source_t)(
+  double param, const struct gkyl_gr_node_metric *metric, const struct gkyl_dg_map_vol *map,
+  const struct gkyl_dg_chart_source *src, const double *fluid, double *GKYL_RESTRICT out
+);
 typedef double (*euler_mapped_wall_flux_t)(
   double param, const double *dx, const struct gkyl_gr_face_frame *frame,
   const struct gkyl_dg_map_face *map, int edge_sign, const double *fluid_skin,
@@ -94,6 +99,7 @@ struct dg_euler {
   // direction the interface flux, the flux of a face of an edge with an exterior state and the
   // flux of an absorbing wall.
   euler_mapped_vol_t mapped_vol;
+  euler_mapped_source_t mapped_source; // Momentum source of a chart.
   euler_mapped_flux_surf_t mapped_flux_surf[3];
   iso_euler_mapped_flux_surf_t iso_mapped_flux_surf[3];
   euler_mapped_edge_flux_surf_t mapped_edge_flux_surf[3];
@@ -121,6 +127,10 @@ struct dg_euler {
   const struct gkyl_array *face_map;
   const struct gkyl_array *metric_vol;
   const struct gkyl_array *vol_map;
+  // Gradient of the metric and pressure factor of a chart whose metric varies (records made with
+  // map_with_sqrt_det; 0 otherwise), and whether the records hold them.
+  const struct gkyl_array *chart_src;
+  bool is_chart;
   int num_face_rec;
   int num_face_map_rec;
   enum gkyl_eqn_type eqn_type; // Equation type
@@ -188,6 +198,9 @@ GKYL_CU_D static const euler_wall_flux_t dg_iso_euler_wall_flux_kernels[3][3] = 
 GKYL_CU_D static const euler_mapped_vol_t dg_euler_mapped_vol_kernels[3] = {
   euler_mapped_vol_1x_ser_p1, euler_mapped_vol_2x_ser_p1, euler_mapped_vol_3x_ser_p1
 };
+GKYL_CU_D static const euler_mapped_source_t dg_euler_mapped_source_kernels[3] = {
+  euler_mapped_source_1x_ser_p1, euler_mapped_source_2x_ser_p1, euler_mapped_source_3x_ser_p1
+};
 GKYL_CU_D static const euler_mapped_flux_surf_t dg_euler_mapped_flux_surf_kernels[3][3] = {
   {euler_mapped_flux_surfx_1x_ser_p1, euler_mapped_flux_surfx_2x_ser_p1,
    euler_mapped_flux_surfx_3x_ser_p1},
@@ -208,6 +221,10 @@ GKYL_CU_D static const euler_mapped_wall_flux_t dg_euler_mapped_wall_flux_kernel
 
 GKYL_CU_D static const euler_mapped_vol_t dg_iso_euler_mapped_vol_kernels[3] = {
   iso_euler_mapped_vol_1x_ser_p1, iso_euler_mapped_vol_2x_ser_p1, iso_euler_mapped_vol_3x_ser_p1
+};
+GKYL_CU_D static const euler_mapped_source_t dg_iso_euler_mapped_source_kernels[3] = {
+  iso_euler_mapped_source_1x_ser_p1, iso_euler_mapped_source_2x_ser_p1,
+  iso_euler_mapped_source_3x_ser_p1
 };
 GKYL_CU_D static const iso_euler_mapped_flux_surf_t dg_iso_euler_mapped_flux_surf_kernels[3][3] = {
   {iso_euler_mapped_flux_surfx_1x_ser_p1, iso_euler_mapped_flux_surfx_2x_ser_p1,
@@ -279,6 +296,28 @@ vol_mapped(
     euler->param, dx,
     (const struct gkyl_gr_node_metric *)gkyl_array_cfetch(euler->metric_vol, cidx),
     (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(euler->vol_map, cidx), qIn, qRhsOut
+  );
+  return 0.0;
+}
+
+// Volume term of a grid mapped by mapc2p in a chart whose metric varies: the volume term of the
+// fluxes and the momentum source of the chart.
+GKYL_CU_DH static double
+vol_mapped_chart(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_euler *euler = container_of(eqn, struct dg_euler, eqn);
+  long cidx = gkyl_range_idx(&euler->conf_range, idx);
+  const struct gkyl_gr_node_metric *metric =
+    (const struct gkyl_gr_node_metric *)gkyl_array_cfetch(euler->metric_vol, cidx);
+  const struct gkyl_dg_map_vol *map =
+    (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(euler->vol_map, cidx);
+  euler->mapped_vol(euler->param, dx, metric, map, qIn, qRhsOut);
+  euler->mapped_source(
+    euler->param, metric, map,
+    (const struct gkyl_dg_chart_source *)gkyl_array_cfetch(euler->chart_src, cidx), qIn, qRhsOut
   );
   return 0.0;
 }
@@ -449,6 +488,20 @@ dg_euler_mapped_absorb_face_flux(
   );
 }
 
+// Flux of a face on an axis of the chart (Euler, isothermal Euler): the face has no area, so its
+// flux and its CFL rate are zero.
+GKYL_CU_D static double
+dg_euler_mapped_axis_face_flux(
+  const struct gkyl_dg_eqn *eqn, int dir, int edge, const double *dx, const int *idx_face,
+  long loc_skin, long loc_ghost, const double *q_skin, double *GKYL_RESTRICT flux
+)
+{
+  for (int k = 0; k < eqn->num_face_flux; ++k) {
+    flux[k] = 0.0;
+  }
+  return 0.0;
+}
+
 // Set the face-flux terms and their kernels by the system, the grid and the flux boundary
 // conditions; host function called by the host constructor, device function called on the device
 // copy.
@@ -496,6 +549,8 @@ dg_euler_set_face_flux(struct dg_euler *euler)
   for (int e = 0; e < 2 * cdim; ++e) {
     if (euler->bc[e] == GKYL_DG_FLUID_FLUX_BC_ABSORB) {
       euler->eqn.boundary_face_flux_term[e] = absorb_term;
+    } else if (euler->bc[e] == GKYL_DG_FLUID_FLUX_BC_AXIS) {
+      euler->eqn.boundary_face_flux_term[e] = dg_euler_mapped_axis_face_flux;
     } else if (euler->bc[e] != GKYL_DG_FLUID_FLUX_BC_NONE) {
       euler->eqn.boundary_face_flux_term[e] = mapped_edge_term;
     }
@@ -510,7 +565,7 @@ dg_euler_set_kernels(struct dg_euler *euler)
   int cdim = euler->cdim;
   bool is_iso = euler->eqn_type == GKYL_EQN_ISO_EULER;
 
-  euler->eqn.vol_term = euler->is_mapped ? vol_mapped : vol;
+  euler->eqn.vol_term = euler->is_mapped ? (euler->is_chart ? vol_mapped_chart : vol_mapped) : vol;
   euler->eqn.surf_term = surf;
   // No boundary surface term: the faces with a flux boundary condition store its flux.
   euler->eqn.boundary_surf_term = 0;
@@ -518,6 +573,8 @@ dg_euler_set_kernels(struct dg_euler *euler)
   euler->vol = is_iso ? dg_iso_euler_vol_kernels[cdim - 1] : dg_euler_vol_kernels[cdim - 1];
   euler->mapped_vol = is_iso ? dg_iso_euler_mapped_vol_kernels[cdim - 1] :
                                dg_euler_mapped_vol_kernels[cdim - 1];
+  euler->mapped_source = is_iso ? dg_iso_euler_mapped_source_kernels[cdim - 1] :
+                                  dg_euler_mapped_source_kernels[cdim - 1];
   for (int d = 0; d < 3; ++d) {
     euler->surf[d] = 0;
   }

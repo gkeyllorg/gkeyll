@@ -82,7 +82,7 @@ check_divide(int cdim, int poly_order, bool use_tensor)
     .grid = &grid,
     .range = &local_ext,
     .nquad = poly_order + 2,
-    .ncurl = poly_order + 2,
+    .ncurl = 4,
     .mapc2p = wavy_map,
     .ctx = &cdim,
   });

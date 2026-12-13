@@ -264,7 +264,8 @@ dg_geom_lagrange(int n, const double *nodes, double t, double *l, double *dl)
 
 // 3D only. Curl potential at the Gauss-Lobatto nodes of the cell, the multi-indices of curl_range
 // (ordinates curl_ords): at the node of linear index L, curl_pot[(L * 3 + n) * 3 + j] =
-// X_l d X_m / d xi_j with (n, m, l) cyclic.
+// (1/2) (X_l d X_m / d xi_j - X_m d X_l / d xi_j) with (n, m, l) cyclic, component n of
+// -(1/2) X x d X / d xi_j: under a rotation of the map it rotates as a vector.
 static void
 dg_geom_curl_potential(
   const struct gkyl_range *corner_range, const struct gkyl_range *curl_range,
@@ -281,13 +282,13 @@ dg_geom_curl_potential(
     for (int n = 0; n < 3; ++n) {
       int m = (n + 1) % 3, l = (n + 2) % 3;
       for (int j = 0; j < 3; ++j) {
-        curl_pot[(L * 3 + n) * 3 + j] = x[l] * 2.0 / dx[j] * dxde[j][m];
+        curl_pot[(L * 3 + n) * 3 + j] = (x[l] * dxde[j][m] - x[m] * dxde[j][l]) / dx[j];
       }
     }
   }
 }
 
-// 3D only. J e^i at eta by the conservative curl form: (J e^i)_n = -(d_j I(G_nk) - d_k I(G_nj)),
+// 3D only. J e^i at eta by the invariant curl form: (J e^i)_n = -(d_j I(G_nk) - d_k I(G_nj)),
 // (i, j, k) cyclic, with G the curl potential (dg_geom_curl_potential), I the interpolant on the
 // Gauss-Lobatto nodes and d_j = d / d xi_j.
 static struct gkyl_vec3

@@ -8,6 +8,7 @@
 #include <gkyl_array_ops.h>
 #include <gkyl_basis.h>
 #include <gkyl_bc_basic.h>
+#include <gkyl_dg_bc_wedge.h>
 #include <gkyl_dg_conf_flux_surf.h>
 #include <gkyl_dg_eqn.h>
 #include <gkyl_dg_geom.h>
@@ -356,7 +357,7 @@ uniform_field(double t, const double *xn, double *fout, void *ctx)
 }
 
 // The Maxwell solve of a grid mapped by a periodic map (wavy1_map, wavy2_map or wavy3_map), every
-// direction periodic: the geometry of the map with p + 2 nodes per direction (and as many
+// direction periodic: the geometry of the map with p + 2 nodes per direction (and 4
 // Gauss-Lobatto nodes per direction of the curl form in 3D), its records, the face fluxes and the
 // equation object, with the speed of light 1.5 and the correction speeds 0.75 and 1.25 (in units
 // of the speed of light).
@@ -375,10 +376,14 @@ struct mapped_solve {
   struct gkyl_hyper_dg *slvr;
 };
 
+// The solve on the grid of the given extents and cells mapped by mapc2p, with the flux boundary
+// conditions bc of the edges ([dir + edge * cdim]; 0 for ghost cells).
 static void
-mapped_solve_init(
+mapped_solve_init_grid(
   struct mapped_solve *s, int cdim, int poly_order, bool use_tensor,
-  enum gkyl_maxwell_frame_rp rp_type, double tau
+  enum gkyl_maxwell_frame_rp rp_type, double tau, const double *lower, const double *upper,
+  const int *cells, void (*mapc2p)(double t, const double *xc, double *xp, void *ctx), void *ctx,
+  const enum gkyl_dg_maxwell_flux_bc *bc
 )
 {
   s->cdim = cdim;
@@ -389,8 +394,7 @@ mapped_solve_init(
   }
   s->num_basis = s->basis.num_basis;
 
-  double lower[] = {0.0, 0.0, 0.0}, upper[] = {1.0, 1.0, 1.0};
-  int cells[] = {6, 5, 4}, ghost[] = {1, 1, 1};
+  int ghost[] = {1, 1, 1};
   gkyl_rect_grid_init(&s->grid, cdim, lower, upper, cells);
   gkyl_create_grid_ranges(&s->grid, ghost, &s->crange_ext, &s->crange);
   struct gkyl_vlasov_position_map_inp inp_pmap[GKYL_MAX_CDIM] = {0};
@@ -401,8 +405,9 @@ mapped_solve_init(
     .grid = &s->grid,
     .range = &s->crange_ext,
     .nquad = poly_order + 2,
-    .ncurl = poly_order + 2,
-    .mapc2p = cdim == 1 ? wavy1_map : (cdim == 2 ? wavy2_map : wavy3_map),
+    .ncurl = 4,
+    .mapc2p = mapc2p,
+    .ctx = ctx,
   });
   s->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
     .grid = &s->grid,
@@ -417,7 +422,7 @@ mapped_solve_init(
   s->conf_flux_surf = gkyl_array_new(
     GKYL_DOUBLE, gkyl_dg_conf_flux_surf_num_comp(&s->basis, 8), s->crange_ext.volume
   );
-  s->eqn = gkyl_dg_maxwell_inew(&(struct gkyl_dg_maxwell_inp){
+  struct gkyl_dg_maxwell_inp inp_eqn = {
     .cbasis = &s->basis,
     .crange = &s->crange,
     .jacob_pos = s->pos_map->jacob_pos,
@@ -430,7 +435,11 @@ mapped_solve_init(
     .rp_type = rp_type,
     .tau = tau,
     .use_gpu = false,
-  });
+  };
+  for (int i = 0; i < 2 * cdim; ++i) {
+    inp_eqn.bc[i] = bc[i];
+  }
+  s->eqn = gkyl_dg_maxwell_inew(&inp_eqn);
   s->calc_flux = gkyl_dg_conf_flux_surf_new(&s->grid, s->eqn, false);
   int up_dirs[GKYL_MAX_DIM] = {0, 1, 2}, zero_flux_flags[2 * GKYL_MAX_DIM] = {0};
   s->slvr =
@@ -439,6 +448,23 @@ mapped_solve_init(
   s->rate_surf = gkyl_array_new(GKYL_DOUBLE, cdim, s->crange_ext.volume);
   s->cflrate = gkyl_array_new(GKYL_DOUBLE, 1, s->crange_ext.volume);
   s->em_no_J = gkyl_array_new(GKYL_DOUBLE, 8 * s->num_basis, s->crange_ext.volume);
+}
+
+// The solve on [0, 1]^cdim mapped by the periodic map of the dimension, every direction with
+// ghost cells.
+static void
+mapped_solve_init(
+  struct mapped_solve *s, int cdim, int poly_order, bool use_tensor,
+  enum gkyl_maxwell_frame_rp rp_type, double tau
+)
+{
+  double lower[] = {0.0, 0.0, 0.0}, upper[] = {1.0, 1.0, 1.0};
+  int cells[] = {6, 5, 4};
+  enum gkyl_dg_maxwell_flux_bc bc[2 * GKYL_MAX_CDIM] = {0};
+  mapped_solve_init_grid(
+    s, cdim, poly_order, use_tensor, rp_type, tau, lower, upper, cells,
+    cdim == 1 ? wavy1_map : (cdim == 2 ? wavy2_map : wavy3_map), 0, bc
+  );
 }
 
 // The right side of the state em (the fields times the Jacobian of the map, its ghost cells set):
@@ -622,6 +648,210 @@ test_dg_maxwell_mapped_energy_all(void)
   test_dg_maxwell_mapped_energy_conf(3, 1, false);
   test_dg_maxwell_mapped_energy_conf(3, 2, false);
   test_dg_maxwell_mapped_energy_conf(3, 2, true);
+}
+
+// Map of (r, theta[, z]) onto a sector of an annulus (a cylinder shell) whose radius is perturbed
+// with four periods around the circle: it repeats up to the rotation by pi/2 over that angle.
+static void
+sector_map(double t, const double *xc, double *xp, void *ctx)
+{
+  const int *cdim = ctx;
+  double r = xc[0], th = xc[1];
+  double rad = r + 0.04 * sin(4.0 * th) * sin(M_PI * (r - 0.5));
+  xp[0] = rad * cos(th);
+  xp[1] = rad * sin(th);
+  if (*cdim == 3) {
+    xp[2] = xc[2] + 0.03 * sin(4.0 * th) * sin(2.0 * M_PI * xc[2]);
+  }
+}
+
+// The ghost cells of the directions from 1 on take the periodic image of em, direction by
+// direction; those of direction 0 (walls, not read) take NaN.
+static void
+sector_fill_ghost(const struct mapped_solve *s, struct gkyl_array *em)
+{
+  int nghost[] = {1, 1, 1};
+  for (int d = 0; d < s->cdim; ++d) {
+    int num_cells = s->crange.upper[d] - s->crange.lower[d] + 1;
+    for (int e = 0; e < 2; ++e) {
+      struct gkyl_range skin_r, ghost_r;
+      gkyl_skin_ghost_ranges(
+        &skin_r, &ghost_r, d, e == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE, &s->crange_ext, nghost
+      );
+      struct gkyl_range_iter iter;
+      gkyl_range_iter_init(&iter, &ghost_r);
+      while (gkyl_range_iter_next(&iter)) {
+        int idx_per[GKYL_MAX_DIM];
+        gkyl_copy_int_arr(s->cdim, iter.idx, idx_per);
+        idx_per[d] += e == 0 ? num_cells : -num_cells;
+        double *g = gkyl_array_fetch(em, gkyl_range_idx(&s->crange_ext, iter.idx));
+        const double *p = gkyl_array_cfetch(em, gkyl_range_idx(&s->crange_ext, idx_per));
+        for (int k = 0; k < em->ncomp; ++k) {
+          g[k] = d == 0 ? NAN : p[k];
+        }
+      }
+    }
+  }
+}
+
+// A sector of an annulus (a cylinder shell in 3x) whose map repeats up to the rotation by pi/2
+// over the angle of the sector, with perfectly conducting walls in r, the periodic image in the
+// ghost cells of the angle and E and B rotated there (gkyl_dg_bc_wedge: upper ghost cells by the
+// rotation, lower ghost cells by its transpose), against the full annulus of four such sectors
+// with periodic ghost cells, the fields of sector m those of the sector rotated m times: the
+// right sides and the CFL rates of the cells of the sector are equal.
+static void
+test_dg_maxwell_mapped_wedge(
+  int cdim, int poly_order, bool use_tensor, enum gkyl_maxwell_frame_rp rp_type, double tau
+)
+{
+  int num_sectors = 4, cells_sec[] = {5, 3, 4}, cells_full[] = {5, 12, 4};
+  double lower[] = {0.5, 0.0, 0.0}, upper_sec[] = {1.5, 0.5 * M_PI, 1.0};
+  double upper_full[] = {1.5, 2.0 * M_PI, 1.0};
+  enum gkyl_dg_maxwell_flux_bc bc[2 * GKYL_MAX_CDIM] = {0};
+  bc[0] = bc[cdim] = GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL;
+
+  struct mapped_solve sec, full;
+  mapped_solve_init_grid(
+    &sec, cdim, poly_order, use_tensor, rp_type, tau, lower, upper_sec, cells_sec, sector_map,
+    &cdim, bc
+  );
+  mapped_solve_init_grid(
+    &full, cdim, poly_order, use_tensor, rp_type, tau, lower, upper_full, cells_full, sector_map,
+    &cdim, bc
+  );
+  int nb = sec.num_basis, ncomp = 8 * nb;
+  struct gkyl_array *em_sec = gkyl_array_new(GKYL_DOUBLE, ncomp, sec.crange_ext.volume);
+  struct gkyl_array *rhs_sec = gkyl_array_new(GKYL_DOUBLE, ncomp, sec.crange_ext.volume);
+  struct gkyl_array *em_full = gkyl_array_new(GKYL_DOUBLE, ncomp, full.crange_ext.volume);
+  struct gkyl_array *rhs_full = gkyl_array_new(GKYL_DOUBLE, ncomp, full.crange_ext.volume);
+  gkyl_array_clear(em_sec, 0.0);
+  gkyl_array_clear(em_full, 0.0);
+
+  // A different value in every coefficient of every cell of the sector; in sector m of the full
+  // annulus the same state with E and B rotated m times by pi/2 about z.
+  double quarter[3][3] = {{0.0, -1.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}};
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &sec.crange);
+  while (gkyl_range_iter_next(&iter)) {
+    long linc = gkyl_range_idx(&sec.crange, iter.idx);
+    double *q_sec = gkyl_array_fetch(em_sec, gkyl_range_idx(&sec.crange_ext, iter.idx));
+    for (int k = 0; k < ncomp; ++k) {
+      q_sec[k] = sin(1.0 + 0.7 * linc + 1.3 * k);
+    }
+    double rot_m[3][3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
+    for (int m = 0; m < num_sectors; ++m) {
+      int idx_full[GKYL_MAX_DIM];
+      gkyl_copy_int_arr(cdim, iter.idx, idx_full);
+      idx_full[1] = iter.idx[1] + m * cells_sec[1];
+      double *q_full = gkyl_array_fetch(em_full, gkyl_range_idx(&full.crange_ext, idx_full));
+      for (int k = 0; k < ncomp; ++k) {
+        q_full[k] = q_sec[k];
+      }
+      for (int v = 0; v < 6; v += 3) {
+        for (int k = 0; k < nb; ++k) {
+          for (int i = 0; i < 3; ++i) {
+            q_full[(v + i) * nb + k] = rot_m[i][0] * q_sec[v * nb + k] +
+                                       rot_m[i][1] * q_sec[(v + 1) * nb + k] +
+                                       rot_m[i][2] * q_sec[(v + 2) * nb + k];
+          }
+        }
+      }
+      double next[3][3];
+      for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+          next[i][j] =
+            quarter[i][0] * rot_m[0][j] + quarter[i][1] * rot_m[1][j] + quarter[i][2] * rot_m[2][j];
+        }
+      }
+      for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+          rot_m[i][j] = next[i][j];
+        }
+      }
+    }
+  }
+
+  sector_fill_ghost(&full, em_full);
+  sector_fill_ghost(&sec, em_sec);
+  int nghost[] = {1, 1, 1};
+  for (int e = 0; e < 2; ++e) {
+    struct gkyl_range skin_r, ghost_r;
+    gkyl_skin_ghost_ranges(
+      &skin_r, &ghost_r, 1, e == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE, &sec.crange_ext, nghost
+    );
+    struct gkyl_dg_bc_wedge_inp inp = {
+      .num_comp = 8,
+      .num_basis = nb,
+      .num_vec = 2,
+      .vec_comp = {0, 3},
+      .range_ext = &sec.crange_ext,
+      .ghost_r = &ghost_r,
+    };
+    for (int i = 0; i < 3; ++i) {
+      for (int j = 0; j < 3; ++j) {
+        inp.rot[i][j] = e == 0 ? quarter[j][i] : quarter[i][j];
+      }
+    }
+    struct gkyl_dg_bc_wedge *wedge = gkyl_dg_bc_wedge_inew(&inp);
+    gkyl_dg_bc_wedge_advance(wedge, em_sec);
+    gkyl_dg_bc_wedge_release(wedge);
+  }
+
+  mapped_solve_rhs(&sec, em_sec, rhs_sec);
+  mapped_solve_rhs(&full, em_full, rhs_full);
+
+  double scale = 0.0, max_err = 0.0, max_rate_err = 0.0;
+  gkyl_range_iter_init(&iter, &sec.crange);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc_sec = gkyl_range_idx(&sec.crange_ext, iter.idx);
+    long loc_full = gkyl_range_idx(&full.crange_ext, iter.idx);
+    const double *r_sec = gkyl_array_cfetch(rhs_sec, loc_sec);
+    const double *r_full = gkyl_array_cfetch(rhs_full, loc_full);
+    for (int k = 0; k < ncomp; ++k) {
+      scale = fmax(scale, fabs(r_sec[k]));
+      max_err = fmax(max_err, fabs(r_sec[k] - r_full[k]));
+    }
+    const double *rate_sec = gkyl_array_cfetch(sec.cflrate, loc_sec);
+    const double *rate_full = gkyl_array_cfetch(full.cflrate, loc_full);
+    max_rate_err = fmax(max_rate_err, fabs(rate_sec[0] / rate_full[0] - 1.0));
+  }
+  TEST_CHECK(scale > 0.0 && max_err < 1.0e-11 * scale);
+  TEST_MSG(
+    "%dx p%d %s rp %d tau %g: largest difference %.3e of %.3e", cdim, poly_order,
+    use_tensor ? "tensor" : "ser", rp_type, tau, max_err, scale
+  );
+  TEST_CHECK(max_rate_err < 1.0e-11);
+  TEST_MSG(
+    "%dx p%d %s rp %d tau %g: CFL rate difference %.3e", cdim, poly_order,
+    use_tensor ? "tensor" : "ser", rp_type, tau, max_rate_err
+  );
+
+  gkyl_array_release(em_sec);
+  gkyl_array_release(rhs_sec);
+  gkyl_array_release(em_full);
+  gkyl_array_release(rhs_full);
+  mapped_solve_release(&sec);
+  mapped_solve_release(&full);
+}
+
+static void
+test_dg_maxwell_mapped_wedge_conf(int cdim, int poly_order, bool use_tensor)
+{
+  test_dg_maxwell_mapped_wedge(cdim, poly_order, use_tensor, GKYL_MAXWELL_FRAME_RP_ROE, 0.0);
+  test_dg_maxwell_mapped_wedge(cdim, poly_order, use_tensor, GKYL_MAXWELL_FRAME_RP_ROE, 1.0);
+  test_dg_maxwell_mapped_wedge(cdim, poly_order, use_tensor, GKYL_MAXWELL_FRAME_RP_LAX, 0.0);
+}
+
+static void
+test_dg_maxwell_mapped_wedge_all(void)
+{
+  for (int p = 1; p <= 3; ++p) {
+    test_dg_maxwell_mapped_wedge_conf(2, p, false);
+  }
+  test_dg_maxwell_mapped_wedge_conf(2, 2, true);
+  test_dg_maxwell_mapped_wedge_conf(3, 1, false);
+  test_dg_maxwell_mapped_wedge_conf(3, 2, false);
 }
 
 #ifdef GKYL_HAVE_CUDA
@@ -2281,6 +2511,7 @@ TEST_LIST = {
   {"dg_maxwell_energy_3x", test_dg_maxwell_energy_3x},
   {"dg_maxwell_mapped_uniform", test_dg_maxwell_mapped_uniform_all},
   {"dg_maxwell_mapped_energy", test_dg_maxwell_mapped_energy_all},
+  {"dg_maxwell_mapped_wedge", test_dg_maxwell_mapped_wedge_all},
   {"dg_maxwell_flux_1x", test_dg_maxwell_flux_1x},
   {"dg_maxwell_flux_2x", test_dg_maxwell_flux_2x},
   {"dg_maxwell_flux_3x", test_dg_maxwell_flux_3x},

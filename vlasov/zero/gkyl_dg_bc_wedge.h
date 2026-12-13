@@ -3,6 +3,9 @@
 #include <gkyl_array.h>
 #include <gkyl_range.h>
 
+// Largest number of vectors of a state.
+#define GKYL_DG_BC_WEDGE_MAX_VEC 2
+
 // Object type
 typedef struct gkyl_dg_bc_wedge gkyl_dg_bc_wedge;
 
@@ -10,8 +13,9 @@ typedef struct gkyl_dg_bc_wedge gkyl_dg_bc_wedge;
 struct gkyl_dg_bc_wedge_inp {
   int num_comp; // Number of components of the state (num_basis coefficients each).
   int num_basis; // Number of basis functions.
-  int vec_comp; // First of the three components of the vector that is rotated.
-  double rot[3][3]; // Rotation applied to the vector in the ghost cells.
+  int num_vec; // Number of vectors that are rotated.
+  int vec_comp[GKYL_DG_BC_WEDGE_MAX_VEC]; // First of the three components of each vector.
+  double rot[3][3]; // Rotation applied to the vectors in the ghost cells.
   const struct gkyl_range *range_ext; // Extended range indexing the state.
   const struct gkyl_range *ghost_r; // Ghost range of the edge.
   bool use_gpu; // Whether to run on the GPU.
@@ -22,8 +26,9 @@ struct gkyl_dg_bc_wedge_inp {
  * rotation over the extent of a direction, the cells beyond an edge of that direction are the
  * cells of the opposite edge rotated: a state in the Cartesian components of the physical space
  * has, in the ghost cells, the scalars of the periodic image and its vectors rotated. The updater
- * applies the rotation to the three components of one vector, in every coefficient of the ghost
- * cells of the edge, which hold the periodic image.
+ * applies the rotation to the three components of each vector of the state (the momentum of a
+ * fluid, the electric and magnetic fields), in every coefficient of the ghost cells of the edge,
+ * which hold the periodic image.
  *
  * @param inp Input parameters.
  * @return New updater pointer.
@@ -36,7 +41,7 @@ struct gkyl_dg_bc_wedge *gkyl_dg_bc_wedge_inew(const struct gkyl_dg_bc_wedge_inp
 struct gkyl_dg_bc_wedge *gkyl_dg_bc_wedge_cu_dev_inew(const struct gkyl_dg_bc_wedge_inp *inp);
 
 /**
- * Rotate the vector of the state in the ghost cells of the edge.
+ * Rotate the vectors of the state in the ghost cells of the edge.
  *
  * @param up Updater.
  * @param state State whose ghost cells of the edge hold the periodic image.

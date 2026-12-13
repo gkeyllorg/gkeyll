@@ -24,7 +24,11 @@ enum gkyl_dg_fluid_flux_bc {
   // Reflecting wall (Euler and isothermal Euler on a grid mapped by mapc2p): the flux of the
   // Riemann solver between the trace of the boundary cell and its reflection, the trace with the
   // momentum along the normal of the face reversed.
-  GKYL_DG_FLUID_FLUX_BC_REFLECT
+  GKYL_DG_FLUID_FLUX_BC_REFLECT,
+  // Axis of the chart of the records (Euler and isothermal Euler on a grid mapped by mapc2p, in
+  // records with map_with_sqrt_det): an edge whose faces have no area. Its flux and its CFL rate
+  // are zero, and no state is formed there.
+  GKYL_DG_FLUID_FLUX_BC_AXIS
 };
 
 // Auxiliary arrays of the Euler equations as passed through the fluid updater (aux_inp of
@@ -56,7 +60,9 @@ struct gkyl_dg_euler_inp {
   // nodes per direction on the range of the arrays, or 0 on a grid without that map. With records
   // the state is J times the physical state, J the Jacobian of the map, with the momentum in the
   // basis of the chart of the records; the position map is the identity, and geom, u and p are
-  // not read.
+  // not read. With records made with map_with_sqrt_det, J is the Jacobian of the map times
+  // sqrt(gamma) of the chart, and the volume term adds the momentum source of the chart, from the
+  // gradient of the metric and the pressure factor of the records.
   const struct gkyl_dg_metric_records *records;
   // Numerical fluxes on the lower faces of each cell, filled by gkyl_dg_conf_flux_surf before the
   // surface terms are evaluated (REQUIRED).

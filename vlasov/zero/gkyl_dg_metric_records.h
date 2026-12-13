@@ -55,6 +55,9 @@ struct gkyl_dg_metric_records {
   // Frames of the center of a cell: cdim struct gkyl_gr_face_frame, direction by direction (a
   // device array on the GPU), with with_center; 0 otherwise.
   struct gkyl_array *center;
+  // Gradient of the metric and pressure factor at the volume nodes of a cell: num_vol_rec
+  // struct gkyl_dg_chart_source (a device array on the GPU), with map_with_sqrt_det; 0 otherwise.
+  struct gkyl_array *chart_src;
   struct gkyl_ref_count ref_count;
 };
 
@@ -90,6 +93,11 @@ struct gkyl_dg_metric_records_inp {
   // Whether the records hold the frames of the cell centers (on a grid without a map; with the
   // node arrays, metric_func is required).
   bool with_center;
+  // With a geometry and metric_func: whether the terms of the map carry sqrt(det gamma_ij) of the
+  // metric, for a state densitized by J sqrt(gamma) whose values at the nodes are then those of
+  // the state itself (a Newtonian fluid in a chart of flat space), and the records hold the
+  // gradient of the metric and the pressure factor at the volume nodes (chart_src).
+  bool map_with_sqrt_det;
   bool use_gpu; // Whether the records are read on the GPU.
 };
 
@@ -115,6 +123,13 @@ struct gkyl_dg_metric_records_inp {
  * face at the surface nodes, and the projection of J is that of the values Jc at the volume nodes
  * with their Gauss-Legendre weights. On the lower faces of the lowest cells of the range, rjac[0]
  * is the trace from the cell itself.
+ *
+ * With map_with_sqrt_det, J is everywhere the Jacobian of the map times sqrt(det gamma_ij) at the
+ * node: in J e^a_i, in the projection whose reciprocals are rjac, and in the lenr and shift of the
+ * frames (the area element times sqrt(gamma)). On a face where that projection is not positive,
+ * a face on an axis of the chart, where sqrt(gamma) vanishes, the reciprocal is set to 0: no state
+ * is formed there. The pressure factor of chart_src is computed in the cells of the range that
+ * have an upper neighbor in the range in every direction (0 in the others).
  *
  * @param inp Input parameters defined in gkyl_dg_metric_records_inp struct.
  * @return New records.
