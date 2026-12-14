@@ -9,6 +9,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 
 GROUPS = (
@@ -111,7 +112,8 @@ def prepare_dependencies(source, destination, mpiexec):
     for flag, names in GROUPS:
         if flag and values[flag] != '1':
             continue
-        if names[0] == 'LAPACK_INC_DIR' and values['USE_LAPACK_LITE'] == '1':
+        # The Darwin Makefile links Accelerate and overrides these config paths.
+        if names[0] == 'LAPACK_INC_DIR' and (values['USE_LAPACK_LITE'] == '1' or sys.platform == 'darwin'):
             continue
         paths.update((name, values[name]) for name in names if values[name])
     if values['CC'] == 'nvcc' and values['CUDAMATH_LIB_DIR']:

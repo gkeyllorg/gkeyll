@@ -72,7 +72,7 @@ def valid(entry, key):
         for flag, paths in GROUPS:
             if flag and values[flag] != '1':
                 continue
-            if paths[0] == 'LAPACK_INC_DIR' and values['USE_LAPACK_LITE'] == '1':
+            if paths[0] == 'LAPACK_INC_DIR' and (values['USE_LAPACK_LITE'] == '1' or sys.platform == 'darwin'):
                 continue
             if any(values[name] and not Path(values[name]).is_dir() for name in paths):
                 return False
