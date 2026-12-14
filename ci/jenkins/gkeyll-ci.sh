@@ -24,6 +24,8 @@ slurm_setup_python() {
         config="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["config"])' "$selected")"
     fi
     config="${config/#\~/$HOME}"
+    # Source the validated file even when a same-named file exists on PATH.
+    [[ "$config" == /* ]] || config="$PWD/$config"
     [[ -f "$config" && ! -L "$config" && -O "$config" ]] || die "invalid Slurm setup configuration: $config"
     mode="$(stat -c %a "$config" 2>/dev/null || stat -f %Lp "$config")"
     (( (8#$mode & 077) == 0 )) || die "Slurm setup configuration must be owner-only: $config"
