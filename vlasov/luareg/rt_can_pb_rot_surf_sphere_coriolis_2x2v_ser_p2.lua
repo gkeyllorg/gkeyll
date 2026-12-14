@@ -70,40 +70,25 @@ vlasovApp = Vlasov.App.new {
 
   -- Boundary conditions for configuration space.
   geometry = Vlasov.Geometry.new {
+    chart = "spherical",
+    coordinates = { "theta", "phi" },
+    held = { r = 1.0 },
+
     topology = { -- Kind of the edges of each direction.
       { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
       { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- y-direction.
     },
   },
 
+  -- Spacetime: flat space in the frame that turns with the sphere.
+  spacetime = Vlasov.Spacetime.new {
+    frameRotation = omega,
+  },
+
   -- Neutral species.
   neut = Vlasov.Species.new {
     modelID = G0.Model.CanonicalPB,
     charge = charge, mass = mass,
-    hamiltonian = function (t, xn)
-      local q_theta = xn[1]
-      local p_theta_dot, p_phi_dot = xn[3], xn[4]
-      local s2 = math.sin(q_theta) * math.sin(q_theta)
-
-      -- Rotating-frame Hamiltonian H = p_theta^2/2 + p_phi^2/(2 sin^2 theta) - omega p_phi.
-      return (0.5 * p_theta_dot * p_theta_dot) + (0.5 * p_phi_dot * p_phi_dot / s2) -
-        (omega * p_phi_dot)
-    end,
-    inverseMetric = function (t, xn)
-      local q_theta = xn[1]
-      -- Inverse metric tensor (aa, ab, bb components).
-      return 1.0, 0.0, 1.0 / (math.sin(q_theta) * math.sin(q_theta))
-    end,
-    metric = function (t, xn)
-      local q_theta = xn[1]
-      -- Metric tensor (aa, ab, bb components).
-      return 1.0, 0.0, math.sin(q_theta) * math.sin(q_theta)
-    end,
-    metricDeterminant = function (t, xn)
-      local q_theta = xn[1]
-      -- Metric tensor determinant (square root of det g).
-      return math.sin(q_theta)
-    end,
 
     -- Velocity space grid.
     lower = { ptheta_lo, pphi_lo },

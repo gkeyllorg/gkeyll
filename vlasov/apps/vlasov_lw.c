@@ -4,6 +4,7 @@
 #include <gkyl_bc_emission.h>
 #include <gkyl_eqn_type.h>
 #include <gkyl_gr_blackhole.h>
+#include <gkyl_gr_schwarzschild.h>
 #include <gkyl_gr_minkowski.h>
 #include <gkyl_lua_utils.h>
 #include <gkyl_lw_priv.h>
@@ -976,6 +977,8 @@ struct vlasov_species_lw {
   struct lua_func_ctx
     metric_determinant_func_ref; // Lua registry reference to metric determinant function.
   bool has_background_flows_func; // Is there a background flows function (extended Hamiltonian)?
+  // Extended Hamiltonian with the flows and the potential of the shift of the spacetime.
+  bool use_extended_hamil_def;
   struct lua_func_ctx
     background_flows_func_ref; // Lua registry reference to background flows function.
   bool
@@ -1280,6 +1283,7 @@ vlasov_species_lw_new(lua_State *L)
   bool has_metric_determinant_func = false;
   int metric_determinant_func_ref = LUA_NOREF;
   bool has_background_flows_func = false;
+  bool use_extended_hamil_def = glua_tbl_get_bool(L, "useExtendedHamilDef", false);
   int background_flows_func_ref = LUA_NOREF;
   bool has_effective_potential_func = false;
   int effective_potential_func_ref = LUA_NOREF;
@@ -1748,6 +1752,7 @@ vlasov_species_lw_new(lua_State *L)
   };
 
   vms_lw->has_background_flows_func = has_background_flows_func;
+  vms_lw->use_extended_hamil_def = use_extended_hamil_def;
   vms_lw->background_flows_func_ref = (struct lua_func_ctx){
     .func_ref = background_flows_func_ref,
     .ndim = 0, // This will be set later.
@@ -2016,6 +2021,9 @@ struct vlasov_geometry_lw {
   int magic; // This must be first element in the struct.
   enum gkyl_chart_kind chart; // Chart.
   double spheroidal_parameter; // Parameter of the spheroidal chart.
+  int coordinates[3]; // Coordinate of the chart of each direction of the app.
+  bool is_held[3]; // Coordinates of the chart held at a value.
+  double held[3]; // Values of the held coordinates.
   int num_topology_dirs; // Number of directions the topology lists.
   struct gkyl_topology_dir topology[GKYL_MAX_CDIM]; // Kind of the edges of each direction.
   int mapc2p_ref; // Lua registry reference to mapc2p (LUA_NOREF for none).
@@ -2045,6 +2053,68 @@ vlasov_geometry_lw_chart(lua_State *L)
   return GKYL_CHART_CART;
 }
 
+// Names of the coordinates of a chart, in its order.
+static void
+vlasov_geometry_lw_coord_names(enum gkyl_chart_kind chart, const char *names[3])
+{
+  const char *by_chart[5][3] = {
+    [GKYL_CHART_CART] = {"x", "y", "z"},
+    [GKYL_CHART_CYL] = {"r", "z", "phi"},
+    [GKYL_CHART_SPH] = {"r", "theta", "phi"},
+    [GKYL_CHART_POLAR] = {"r", "phi", "z"},
+    [GKYL_CHART_SPHEROIDAL] = {"r", "theta", "phi"},
+  };
+  for (int c = 0; c < 3; ++c) {
+    names[c] = by_chart[chart][c];
+  }
+}
+
+// Coordinates of the directions of the app and held coordinates of the geometry table on top of
+// the stack: coordinates = { "r", "phi" } names the coordinates of the chart of the directions
+// (the order of the chart without it), held = { r = 1.0 } the coordinates held at a value.
+static void
+vlasov_geometry_lw_coordinates(lua_State *L, struct vlasov_geometry_lw *geometry)
+{
+  const char *names[3];
+  vlasov_geometry_lw_coord_names(geometry->chart, names);
+  with_lua_tbl_tbl(L, "coordinates")
+  {
+    int num_named = glua_objlen(L);
+    if (num_named > 3) {
+      luaL_error(L, "Geometry: \"coordinates\" names at most three coordinates!");
+    }
+    bool is_named[3] = {false, false, false};
+    for (int i = 0; i < num_named; ++i) {
+      const char *name = glua_tbl_iget_string(L, i + 1, "");
+      int coord = -1;
+      for (int c = 0; c < 3; ++c) {
+        coord = strcmp(name, names[c]) == 0 ? c : coord;
+      }
+      if (coord < 0 || is_named[coord]) {
+        luaL_error(
+          L,
+          "Geometry: \"coordinates\" names each of \"%s\", \"%s\", \"%s\" at most once (got \"%s\")!",
+          names[0], names[1], names[2], name
+        );
+      }
+      is_named[coord] = true;
+      geometry->coordinates[i] = coord;
+    }
+    // The entries after the named ones repeat the first, which ends the list
+    // (gkyl_chart_dirs).
+    for (int i = num_named; i < 3 && num_named > 0; ++i) {
+      geometry->coordinates[i] = geometry->coordinates[0];
+    }
+  }
+  with_lua_tbl_tbl(L, "held")
+  {
+    for (int c = 0; c < 3; ++c) {
+      geometry->is_held[c] = glua_tbl_has_key(L, names[c]);
+      geometry->held[c] = glua_tbl_get_number(L, names[c], 0.0);
+    }
+  }
+}
+
 // Geometry.new {
 //   chart = "cylindrical",
 //   mapc2p = function (t, xc) ... end,
@@ -2052,7 +2122,8 @@ vlasov_geometry_lw_chart(lua_State *L)
 //   topology = { { lower = G0.Topology.Axis, upper = G0.Topology.Physical }, ... },
 // }
 // where chart (absent for Cartesian) is the chart whose coordinates the grid has ("cylindrical",
-// "polar", "spherical" or "spheroidal", the last with its parameter spheroidalParameter), mapc2p
+// "polar", "spherical" or "spheroidal", the last with its parameter spheroidalParameter),
+// coordinates and held (optional, vlasov_geometry_lw_coordinates), mapc2p
 // (optional) maps the computational coordinates to the coordinates of the chart, mapc2pPos (optional) holds a per-direction mapping "pmap" of the (scalar) computational
 // coordinate of each direction that has one, and topology gives the kind of the lower and of the
 // upper edge of every grid direction (G0.Topology.Physical, Periodic, Wedge, Axis or Origin).
@@ -2062,6 +2133,7 @@ vlasov_geometry_lw_new(lua_State *L)
   struct vlasov_geometry_lw geometry = {.magic = VLASOV_GEOMETRY_DEFAULT};
   geometry.chart = vlasov_geometry_lw_chart(L);
   geometry.spheroidal_parameter = glua_tbl_get_number(L, "spheroidalParameter", 0.0);
+  vlasov_geometry_lw_coordinates(L, &geometry);
   geometry.num_topology_dirs = gkyl_lw_get_topology(L, "Geometry", geometry.topology);
 
   geometry.mapc2p_ref = LUA_NOREF;
@@ -2152,7 +2224,8 @@ vlasov_spacetime_minkowski_lw_new(lua_State *L)
 }
 
 // Spacetime.BlackHole.new { mass = 1, spin = 0, posX = 0, posY = 0, posZ = 0 }: a black hole in
-// Cartesian Kerr-Schild coordinates.
+// Cartesian Kerr-Schild coordinates, or with coordinates = "schwarzschild" (default
+// "kerr-schild") a black hole without spin in Schwarzschild coordinates.
 static int
 vlasov_spacetime_blackhole_lw_new(lua_State *L)
 {
@@ -2161,14 +2234,31 @@ vlasov_spacetime_blackhole_lw_new(lua_State *L)
   double pos_x = glua_tbl_get_number(L, "posX", 0.0);
   double pos_y = glua_tbl_get_number(L, "posY", 0.0);
   double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
+  const char *coordinates = glua_tbl_get_string(L, "coordinates", "kerr-schild");
+  if (strcmp(coordinates, "schwarzschild") == 0) {
+    if (spin != 0.0) {
+      return luaL_error(L, "Spacetime.BlackHole: Schwarzschild coordinates take no spin!");
+    }
+    return vlasov_spacetime_metric_lw_push(
+      L, gkyl_gr_schwarzschild_new(false, mass, pos_x, pos_y, pos_z)
+    );
+  }
+  if (strcmp(coordinates, "kerr-schild") != 0) {
+    return luaL_error(
+      L, "Spacetime.BlackHole: \"coordinates\" is \"kerr-schild\" or \"schwarzschild\"!"
+    );
+  }
   return vlasov_spacetime_metric_lw_push(
     L, gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z)
   );
 }
 
 // Spacetime.new { metric = Vlasov.Spacetime.BlackHole.new { mass = 1, spin = 0 }, evolve = false }
-// where metric gives the lapse, shift and spatial metric of the GR fields and of the GR Euler
-// fluid species. The metric is fixed: evolve (default false) must be false.
+// where metric gives the lapse, shift and spatial metric of the GR fields, of the GR Euler
+// fluid species and of the kinetic species with the triad and canonical Poisson-bracket models.
+// The metric is fixed: evolve (default false) must be false. frameRotation (optional) is the
+// angular velocity of the frame of the chart about the Z axis; with it the metric may be left
+// out (flat space).
 static int
 vlasov_spacetime_lw_new(lua_State *L)
 {
@@ -2185,7 +2275,8 @@ vlasov_spacetime_lw_new(lua_State *L)
       }
     }
   }
-  if (!vm_spacetime.metric) {
+  vm_spacetime.frame_rotation = glua_tbl_get_number(L, "frameRotation", 0.0);
+  if (!vm_spacetime.metric && vm_spacetime.frame_rotation == 0.0) {
     return luaL_error(
       L, "Spacetime: \"metric\" is needed (Vlasov.Spacetime.Minkowski.new or "
          "Vlasov.Spacetime.BlackHole.new)!"
@@ -4331,6 +4422,11 @@ vm_app_new(lua_State *L)
   }
   vm.geometry.chart = geometry_lw->chart;
   vm.geometry.spheroidal_parameter = geometry_lw->spheroidal_parameter;
+  for (int c = 0; c < 3; c++) {
+    vm.geometry.coordinates[c] = geometry_lw->coordinates[c];
+    vm.geometry.is_held[c] = geometry_lw->is_held[c];
+    vm.geometry.held[c] = geometry_lw->held[c];
+  }
   for (int d = 0; d < cdim; d++) {
     vm.geometry.topology[d] = geometry_lw->topology[d];
   }
@@ -4474,6 +4570,7 @@ vm_app_new(lua_State *L)
         vm_app_ctx(app_lw, &species[s]->metric_determinant_func_ref, cdim);
     }
 
+    vm.species[s].kinetic.use_extended_hamil_def = species[s]->use_extended_hamil_def;
     if (species[s]->has_background_flows_func && species[s]->has_effective_potential_func) {
       vm.species[s].kinetic.use_extended_hamil_def = true;
       vm.species[s].kinetic.background_flows = gkyl_lw_eval_cb;

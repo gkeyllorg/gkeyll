@@ -79,6 +79,7 @@
 #include <gkyl_vlasov_lte_correct.h>
 #include <gkyl_vlasov_lte_moments.h>
 #include <gkyl_vlasov_lte_proj_on_basis.h>
+#include <gkyl_vlasov_chart_geom.h>
 #include <gkyl_vlasov_triad_geom.h>
 #include <gkyl_vlasov_velocity_map.h>
 #include <gkyl_vlasov_position_map.h>
@@ -1138,6 +1139,11 @@ struct vm_species {
 
   // Geometry
   struct vm_geom *geom; // Geometry structure for vm
+  // Whether the geometry of the species (triad and canonical Poisson-bracket models) is that of
+  // the chart and the spacetime of the app, and its context: the species gives no geometry
+  // function and the app has no preset geometry.
+  bool geom_from_chart;
+  struct gkyl_vlasov_chart_geom_ctx chart_geom_ctx;
 
   // Organization of the different equation objects and the required data.
   struct gkyl_range

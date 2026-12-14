@@ -1,0 +1,601 @@
+#include <acutest.h>
+
+#include <math.h>
+
+#include <gkyl_array.h>
+#include <gkyl_basis.h>
+#include <gkyl_eval_on_nodes.h>
+#include <gkyl_gr_blackhole.h>
+#include <gkyl_range.h>
+#include <gkyl_rect_decomp.h>
+#include <gkyl_rect_grid.h>
+#include <gkyl_util.h>
+#include <gkyl_vlasov_chart_geom.h>
+#include <gkyl_vlasov_triad_geom.h>
+#include <gkyl_vlasov_triad_geom_preset_priv.h>
+
+// A triad geometry written by hand (a preset: its vierbein, the gradient of the vierbein and,
+// with a spacetime, its Hamiltonian in closed form) and the chart and spacetime it is the
+// geometry of.
+struct geom_case {
+  const char *name;
+  enum gkyl_triad_preset_geom_type preset; // Geometry written by hand.
+  enum gkyl_chart_kind chart; // Kind of the chart.
+  int coords[3]; // Coordinates of the chart of the directions of the species.
+  int cdim, vdim; // Grid and velocity directions.
+  bool is_hole; // The spacetime is a Kerr-Schild black hole (flat space otherwise).
+  bool has_hamil; // The geometry written by hand has a Hamiltonian.
+  double lower[3], upper[3]; // Extents of the coordinates of the grid.
+};
+
+static const struct geom_case geom_cases[] = {
+  {"flat 1x1v", GKYL_TRIAD_FLAT, GKYL_CHART_CART, {0}, 1, 1, false, true, {-1.0}, {1.0}},
+  {"flat 1x2v", GKYL_TRIAD_FLAT, GKYL_CHART_CART, {0}, 1, 2, false, true, {-1.0}, {1.0}},
+  {"flat 2x3v", GKYL_TRIAD_FLAT, GKYL_CHART_CART, {0}, 2, 3, false, true, {-1.0, -1.0}, {1.0, 1.0}},
+  {"annulus 1x2v", GKYL_TRIAD_ANNULUS, GKYL_CHART_POLAR, {0}, 1, 2, false, false, {0.5}, {5.0}},
+  {"annulus 2x2v",
+   GKYL_TRIAD_ANNULUS,
+   GKYL_CHART_POLAR,
+   {0},
+   2,
+   2,
+   false,
+   false,
+   {0.5, 0.0},
+   {5.0, 6.0}},
+  {"cylindrical (r, z) 2x3v",
+   GKYL_TRIAD_CYLINDRICAL_RZ,
+   GKYL_CHART_CYL,
+   {0},
+   2,
+   3,
+   false,
+   false,
+   {0.5, -2.0},
+   {5.0, 2.0}},
+  {"spherical (r, theta) 2x3v",
+   GKYL_TRIAD_SPHERICAL_RTHETA,
+   GKYL_CHART_SPH,
+   {0},
+   2,
+   3,
+   false,
+   false,
+   {0.5, 0.3},
+   {5.0, 2.8}},
+  {"Kerr-Schild (r) 1x3v",
+   GKYL_TRIAD_GR_KERR_SCHILD_R,
+   GKYL_CHART_SPHEROIDAL,
+   {0},
+   1,
+   3,
+   true,
+   true,
+   {1.2},
+   {10.0}},
+  {"Kerr-Schild (r, theta) 2x3v",
+   GKYL_TRIAD_GR_KERR_SCHILD_RTHETA,
+   GKYL_CHART_SPHEROIDAL,
+   {0},
+   2,
+   3,
+   true,
+   true,
+   {1.2, 0.3},
+   {10.0, 2.8}},
+  {"Kerr-Schild (r, phi) 1x2v",
+   GKYL_TRIAD_GR_KERR_SCHILD_RPHI,
+   GKYL_CHART_SPHEROIDAL,
+   {0, 2},
+   1,
+   2,
+   true,
+   true,
+   {1.2},
+   {10.0}},
+  {"Kerr-Schild (r, phi) 2x2v",
+   GKYL_TRIAD_GR_KERR_SCHILD_RPHI,
+   GKYL_CHART_SPHEROIDAL,
+   {0, 2},
+   2,
+   2,
+   true,
+   true,
+   {1.2, 0.0},
+   {10.0, 6.0}}
+};
+#define NUM_GEOM_CASES ((int)(sizeof(geom_cases) / sizeof(geom_cases[0])))
+
+// Mass and Kerr parameter a = J / M of the holes of the cases with one (lengths in units of the
+// first mass).
+static const double hole_params[3][2] = {{1.0, 0.0}, {1.0, 0.9}, {1.7, 1.53}};
+
+// Contexts of case c with the hole p: that of the geometry written by hand and that of the chart
+// and spacetime (the spacetime is released by the caller when not 0).
+static void
+make_contexts(
+  const struct geom_case *gc, int p, struct gkyl_triad_geom_ctx *hand_ctx,
+  struct gkyl_vlasov_chart_geom_ctx *geom_ctx
+)
+{
+  double mass = hole_params[p][0], kerr_a = gc->is_hole ? hole_params[p][1] : 0.0;
+  *hand_ctx = (struct gkyl_triad_geom_ctx){.mass_bh = mass, .spin_bh = kerr_a};
+  *geom_ctx = (struct gkyl_vlasov_chart_geom_ctx){
+    .chart_ctx =
+      {
+        .chart = gc->chart,
+        .chart_param = kerr_a,
+        .ndim = gc->cdim,
+        .spacetime =
+          gc->is_hole ? gkyl_gr_blackhole_new(false, mass, kerr_a / mass, 0.0, 0.0, 0.0) : 0,
+        .coords = {gc->coords[0], gc->coords[1], gc->coords[2]},
+      },
+    .vdim = gc->vdim,
+  };
+}
+
+// Largest difference of two tuples over the largest magnitude of the second.
+static double
+tuple_diff(int num, const double *vals, const double *vals_ref)
+{
+  double diff = 0.0, scale = 0.0;
+  for (int k = 0; k < num; ++k) {
+    diff = fmax(diff, fabs(vals[k] - vals_ref[k]));
+    scale = fmax(scale, fabs(vals_ref[k]));
+  }
+  return scale > 0.0 ? diff / scale : diff;
+}
+
+// The vierbein, its gradient and the Hamiltonian from the chart and the spacetime against the
+// geometries written by hand, at points of their grids (lengths scaled by the mass of the hole).
+static void
+test_pointwise(void)
+{
+  for (int c = 0; c < NUM_GEOM_CASES; ++c) {
+    const struct geom_case *gc = &geom_cases[c];
+    int cdim = gc->cdim, vdim = gc->vdim;
+    for (int p = 0; p < (gc->is_hole ? 3 : 1); ++p) {
+      struct gkyl_triad_geom_ctx hand_ctx;
+      struct gkyl_vlasov_chart_geom_ctx geom_ctx;
+      make_contexts(gc, p, &hand_ctx, &geom_ctx);
+      double len = gc->is_hole ? hole_params[p][0] : 1.0;
+      evalf_t hand_vierbein = choose_vierbein_kern(gc->preset, vdim);
+      evalf_t hand_gradient = choose_vierbein_gradient_kern(gc->preset, vdim);
+      evalf_t hand_hamil = gc->has_hamil ? choose_hamil_kern(gc->preset, cdim, vdim) : 0;
+      double worst_vierbein = 0.0, worst_gradient = 0.0, worst_hamil = 0.0;
+      for (int n = 0; n < 500; ++n) {
+        double frac[6] = {fmod(n * 0.6180339887, 1.0), fmod(n * 0.7548776662, 1.0),
+                          fmod(n * 0.5698402910, 1.0), fmod(n * 0.8191725134, 1.0),
+                          fmod(n * 0.6710436067, 1.0), fmod(n * 0.5497004779, 1.0)};
+        double xn[6];
+        for (int d = 0; d < cdim; ++d) {
+          double scale = gc->is_hole && d == 0 ? len : 1.0;
+          xn[d] = scale * (gc->lower[d] + frac[d] * (gc->upper[d] - gc->lower[d]));
+        }
+        for (int a = 0; a < vdim; ++a) {
+          xn[cdim + a] = 6.0 * frac[3 + a] - 3.0;
+        }
+        double vierbein[9], gradient[27], vierbein_ref[9] = {0.0}, gradient_ref[27] = {0.0};
+        gkyl_vlasov_chart_geom_eval_vierbein(0.0, xn, vierbein, &geom_ctx);
+        gkyl_vlasov_chart_geom_eval_vierbein_gradient(0.0, xn, gradient, &geom_ctx);
+        hand_vierbein(0.0, xn, vierbein_ref, &hand_ctx);
+        hand_gradient(0.0, xn, gradient_ref, &hand_ctx);
+        worst_vierbein = fmax(worst_vierbein, tuple_diff(vdim * vdim, vierbein, vierbein_ref));
+        double vierbein_inv[9], vierbein_inv_ref[9] = {0.0};
+        gkyl_vlasov_chart_geom_eval_vierbein_inv(0.0, xn, vierbein_inv, &geom_ctx);
+        choose_vierbein_inv_preset_kern(gc->preset, vdim)(0.0, xn, vierbein_inv_ref, &hand_ctx);
+        worst_vierbein =
+          fmax(worst_vierbein, tuple_diff(vdim * vdim, vierbein_inv, vierbein_inv_ref));
+        // The gradient over the size of the vierbein per unit length.
+        double grad_diff = 0.0, vierbein_scale = 0.0;
+        for (int k = 0; k < vdim * vdim * vdim; ++k) {
+          grad_diff = fmax(grad_diff, fabs(gradient[k] - gradient_ref[k]));
+        }
+        for (int k = 0; k < vdim * vdim; ++k) {
+          vierbein_scale = fmax(vierbein_scale, fabs(vierbein_ref[k]));
+        }
+        worst_gradient = fmax(worst_gradient, grad_diff * len / vierbein_scale);
+        // The triad is lower triangular and, along the directions the grid does not carry, its
+        // gradient is zero.
+        for (int i = 0; i < vdim; ++i) {
+          for (int a = i + 1; a < vdim; ++a) {
+            TEST_CHECK(vierbein[i * vdim + a] == 0.0);
+          }
+        }
+        for (int k = vdim * vdim * cdim; k < vdim * vdim * vdim; ++k) {
+          TEST_CHECK(gradient[k] == 0.0);
+        }
+        if (hand_hamil) {
+          double hamil, hamil_ref, mom_sq = 0.0, lapse;
+          gkyl_vlasov_chart_geom_eval_triad_gr_hamil(0.0, xn, &hamil, &geom_ctx);
+          hand_hamil(0.0, xn, &hamil_ref, &hand_ctx);
+          for (int a = 0; a < vdim; ++a) {
+            mom_sq += xn[cdim + a] * xn[cdim + a];
+          }
+          gkyl_chart_eval_lapse(0.0, xn, &lapse, &geom_ctx.chart_ctx);
+          worst_hamil = fmax(worst_hamil, fabs(hamil - hamil_ref) / (lapse * sqrt(1.0 + mom_sq)));
+        }
+      }
+      TEST_CHECK(worst_vierbein < 2.0e-15);
+      TEST_MSG("%s, hole %d: vierbein %g", gc->name, p, worst_vierbein);
+      TEST_CHECK(worst_gradient < 5.0e-15);
+      TEST_MSG("%s, hole %d: gradient of the vierbein %g", gc->name, p, worst_gradient);
+      TEST_CHECK(worst_hamil < 5.0e-15);
+      TEST_MSG("%s, hole %d: Hamiltonian %g", gc->name, p, worst_hamil);
+      if (geom_ctx.chart_ctx.spacetime) {
+        gkyl_gr_spacetime_release(geom_ctx.chart_ctx.spacetime);
+      }
+    }
+  }
+}
+
+// Largest difference of two arrays over a range, over the largest magnitude of the second.
+static double
+array_diff(
+  const struct gkyl_range *range, const struct gkyl_array *arr, const struct gkyl_array *ref
+)
+{
+  double diff = 0.0, scale = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(range, iter.idx);
+    const double *vals = gkyl_array_cfetch(arr, loc), *vals_ref = gkyl_array_cfetch(ref, loc);
+    for (int k = 0; k < (int)ref->ncomp; ++k) {
+      diff = fmax(diff, fabs(vals[k] - vals_ref[k]));
+      scale = fmax(scale, fabs(vals_ref[k]));
+    }
+  }
+  return scale > 0.0 ? diff / scale : diff;
+}
+
+// What the triad solvers read, built from the chart and the spacetime and from the geometries
+// written by hand: the Poisson tensor at the Gauss-Legendre nodes (polynomial order 1: the
+// interior nodes and the face nodes), its expansion (serendipity order 2), and the expansion of
+// the Hamiltonian in phase space (tensor hybrid order 1 and serendipity order 2).
+static void
+test_discrete(void)
+{
+  const int num_pt_indices[3] = {1, 6, 18};
+  for (int c = 0; c < NUM_GEOM_CASES; ++c) {
+    const struct geom_case *gc = &geom_cases[c];
+    int cdim = gc->cdim, vdim = gc->vdim, pdim = cdim + vdim;
+    for (int p = 0; p < (gc->is_hole ? 2 : 1); ++p) {
+      struct gkyl_triad_geom_ctx hand_ctx;
+      struct gkyl_vlasov_chart_geom_ctx geom_ctx;
+      make_contexts(gc, p, &hand_ctx, &geom_ctx);
+
+      double lower[GKYL_MAX_DIM], upper[GKYL_MAX_DIM];
+      int cells[GKYL_MAX_DIM], ghost[GKYL_MAX_DIM] = {0};
+      for (int d = 0; d < pdim; ++d) {
+        lower[d] = d < cdim ? gc->lower[d] : -3.0;
+        upper[d] = d < cdim ? gc->upper[d] : 3.0;
+        cells[d] = d < cdim ? 6 : 2;
+        ghost[d] = d < cdim ? 1 : 0;
+      }
+      struct gkyl_rect_grid grid, conf_grid;
+      gkyl_rect_grid_init(&grid, pdim, lower, upper, cells);
+      gkyl_rect_grid_init(&conf_grid, cdim, lower, upper, cells);
+      struct gkyl_range conf_local, conf_local_ext, local, local_ext;
+      gkyl_create_grid_ranges(&conf_grid, ghost, &conf_local_ext, &conf_local);
+      gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+
+      struct gkyl_vlasov_triad_geom_inp inp_hand = {
+        .use_vierbein = true,
+        .use_preset_geom = true,
+        .triad_preset_geom_type = gc->preset,
+        .eval_vierbein_ctx = &hand_ctx,
+        .eval_vierbein_gradient_ctx = &hand_ctx,
+      };
+      struct gkyl_vlasov_triad_geom_inp inp_chart = {
+        .use_vierbein = true,
+        .eval_vierbein = gkyl_vlasov_chart_geom_eval_vierbein,
+        .eval_vierbein_gradient = gkyl_vlasov_chart_geom_eval_vierbein_gradient,
+        .eval_vierbein_ctx = &geom_ctx,
+        .eval_vierbein_gradient_ctx = &geom_ctx,
+      };
+
+      // Expansion of the Poisson tensor (serendipity order 2).
+      struct gkyl_basis basis, conf_basis;
+      gkyl_cart_modal_serendip(&basis, pdim, 2);
+      gkyl_cart_modal_serendip(&conf_basis, cdim, 2);
+      int num_comp = conf_basis.num_basis * num_pt_indices[vdim - 1];
+      struct gkyl_array *pt_hand = gkyl_array_new(GKYL_DOUBLE, num_comp, conf_local_ext.volume);
+      struct gkyl_array *pt_chart = gkyl_array_new(GKYL_DOUBLE, num_comp, conf_local_ext.volume);
+      gkyl_vlasov_triad_geom_new(
+        &conf_grid, &conf_local, conf_basis, &grid, &local, basis, inp_hand, pt_hand
+      );
+      gkyl_vlasov_triad_geom_new(
+        &conf_grid, &conf_local, conf_basis, &grid, &local, basis, inp_chart, pt_chart
+      );
+      double diff_modal = array_diff(&conf_local, pt_chart, pt_hand);
+      TEST_CHECK(diff_modal < 1.0e-13);
+      TEST_MSG("%s, hole %d: expansion of the Poisson tensor %g", gc->name, p, diff_modal);
+      gkyl_array_release(pt_hand);
+      gkyl_array_release(pt_chart);
+
+      // Poisson tensor at the nodes (polynomial order 1, two or three velocity directions).
+      if (vdim > 1) {
+        int num_nodes = 1, num_face_nodes = 1;
+        for (int d = 0; d < cdim; ++d) {
+          num_nodes *= 2;
+          num_face_nodes *= d > 0 ? 2 : 1;
+        }
+        int num_vol = num_nodes * num_pt_indices[vdim - 1];
+        int num_surf = cdim * 2 * num_face_nodes * vdim;
+        struct gkyl_array *vol_hand = gkyl_array_new(GKYL_DOUBLE, num_vol, conf_local_ext.volume);
+        struct gkyl_array *vol_chart = gkyl_array_new(GKYL_DOUBLE, num_vol, conf_local_ext.volume);
+        struct gkyl_array *surf_hand = gkyl_array_new(GKYL_DOUBLE, num_surf, conf_local_ext.volume);
+        struct gkyl_array *surf_chart =
+          gkyl_array_new(GKYL_DOUBLE, num_surf, conf_local_ext.volume);
+        gkyl_vlasov_triad_geom_nodal_new(
+          &conf_grid, &conf_local, vdim, inp_hand, vol_hand, surf_hand
+        );
+        gkyl_vlasov_triad_geom_nodal_new(
+          &conf_grid, &conf_local, vdim, inp_chart, vol_chart, surf_chart
+        );
+        double diff_vol = array_diff(&conf_local, vol_chart, vol_hand);
+        double diff_surf = array_diff(&conf_local, surf_chart, surf_hand);
+        TEST_CHECK(diff_vol < 1.0e-13);
+        TEST_MSG("%s, hole %d: Poisson tensor at the interior nodes %g", gc->name, p, diff_vol);
+        TEST_CHECK(diff_surf < 1.0e-13);
+        TEST_MSG("%s, hole %d: Poisson tensor at the face nodes %g", gc->name, p, diff_surf);
+        gkyl_array_release(vol_hand);
+        gkyl_array_release(vol_chart);
+        gkyl_array_release(surf_hand);
+        gkyl_array_release(surf_chart);
+      }
+
+      // Expansion of the Hamiltonian in phase space.
+      if (gc->has_hamil) {
+        for (int poly_order = 1; poly_order <= 2; ++poly_order) {
+          struct gkyl_basis hamil_basis;
+          if (poly_order == 1) {
+            gkyl_cart_modal_tensor_hybrid(&hamil_basis, cdim, vdim);
+          } else {
+            gkyl_cart_modal_serendip(&hamil_basis, pdim, 2);
+          }
+          struct gkyl_array *hamil_hand =
+            gkyl_array_new(GKYL_DOUBLE, hamil_basis.num_basis, local_ext.volume);
+          struct gkyl_array *hamil_chart =
+            gkyl_array_new(GKYL_DOUBLE, hamil_basis.num_basis, local_ext.volume);
+          struct gkyl_eval_on_nodes *proj_hand = gkyl_eval_on_nodes_new(
+            &grid, &hamil_basis, 1, choose_hamil_kern(gc->preset, cdim, vdim), &hand_ctx
+          );
+          struct gkyl_eval_on_nodes *proj_chart = gkyl_eval_on_nodes_new(
+            &grid, &hamil_basis, 1, gkyl_vlasov_chart_geom_eval_triad_gr_hamil, &geom_ctx
+          );
+          gkyl_eval_on_nodes_advance(proj_hand, 0.0, &local, hamil_hand);
+          gkyl_eval_on_nodes_advance(proj_chart, 0.0, &local, hamil_chart);
+          double diff_hamil = array_diff(&local, hamil_chart, hamil_hand);
+          TEST_CHECK(diff_hamil < 1.0e-13);
+          TEST_MSG(
+            "%s, hole %d: expansion of the Hamiltonian, order %d: %g", gc->name, p, poly_order,
+            diff_hamil
+          );
+          gkyl_eval_on_nodes_release(proj_hand);
+          gkyl_eval_on_nodes_release(proj_chart);
+          gkyl_array_release(hamil_hand);
+          gkyl_array_release(hamil_chart);
+        }
+      }
+      if (geom_ctx.chart_ctx.spacetime) {
+        gkyl_gr_spacetime_release(geom_ctx.chart_ctx.spacetime);
+      }
+    }
+  }
+}
+
+// The metric, its inverse, the volume element and the Hamiltonian of the canonical
+// Poisson-bracket solver against closed forms: the plane in polar coordinates (r, phi), space in
+// the polar chart (r, phi, z), and the surface of the sphere of radius 2 in (theta, phi).
+static void
+test_canonical(void)
+{
+  struct gkyl_vlasov_chart_geom_ctx plane = {
+    .chart_ctx = {.chart = GKYL_CHART_POLAR, .ndim = 2},
+    .vdim = 2,
+  };
+  struct gkyl_vlasov_chart_geom_ctx space = {
+    .chart_ctx = {.chart = GKYL_CHART_POLAR, .ndim = 1},
+    .vdim = 3,
+  };
+  struct gkyl_vlasov_chart_geom_ctx sphere = {
+    .chart_ctx =
+      {
+        .chart = GKYL_CHART_SPH,
+        .ndim = 2,
+        .coords = {1, 2},
+        .is_held = {true, false, false},
+        .held = {2.0, 0.0, 0.0},
+      },
+    .vdim = 2,
+  };
+  double worst = 0.0;
+  for (int n = 0; n < 500; ++n) {
+    double frac[5] = {
+      fmod(n * 0.6180339887, 1.0), fmod(n * 0.7548776662, 1.0), fmod(n * 0.5698402910, 1.0),
+      fmod(n * 0.8191725134, 1.0), fmod(n * 0.6710436067, 1.0)
+    };
+    double rad = 0.5 + 4.5 * frac[0], theta = 0.3 + 2.5 * frac[0], phi = 6.0 * frac[1];
+    double mom[3] = {6.0 * frac[2] - 3.0, 6.0 * frac[3] - 3.0, 6.0 * frac[4] - 3.0};
+    double sin_th = sin(theta);
+
+    // Plane, polar coordinates.
+    double xn_plane[4] = {rad, phi, mom[0], mom[1]}, vals[6], hamil;
+    double h_plane[3] = {1.0, 0.0, rad * rad}, h_inv_plane[3] = {1.0, 0.0, 1.0 / (rad * rad)};
+    gkyl_vlasov_chart_geom_eval_h_ij(0.0, xn_plane, vals, &plane);
+    worst = fmax(worst, tuple_diff(3, vals, h_plane));
+    gkyl_vlasov_chart_geom_eval_h_ij_inv(0.0, xn_plane, vals, &plane);
+    worst = fmax(worst, tuple_diff(3, vals, h_inv_plane));
+    gkyl_vlasov_chart_geom_eval_sqrt_det_h(0.0, xn_plane, vals, &plane);
+    worst = fmax(worst, fabs(vals[0] - rad) / rad);
+    gkyl_vlasov_chart_geom_eval_canonical_hamil(0.0, xn_plane, &hamil, &plane);
+    double hamil_ref = 0.5 * mom[0] * mom[0] + 0.5 * mom[1] * mom[1] / (rad * rad);
+    worst = fmax(worst, fabs(hamil - hamil_ref) / hamil_ref);
+
+    // Space, polar chart, on a grid of the radius.
+    double xn_space[4] = {rad, mom[0], mom[1], mom[2]};
+    double h_space[6] = {1.0, 0.0, 0.0, rad * rad, 0.0, 1.0};
+    double h_inv_space[6] = {1.0, 0.0, 0.0, 1.0 / (rad * rad), 0.0, 1.0};
+    gkyl_vlasov_chart_geom_eval_h_ij(0.0, xn_space, vals, &space);
+    worst = fmax(worst, tuple_diff(6, vals, h_space));
+    gkyl_vlasov_chart_geom_eval_h_ij_inv(0.0, xn_space, vals, &space);
+    worst = fmax(worst, tuple_diff(6, vals, h_inv_space));
+    gkyl_vlasov_chart_geom_eval_sqrt_det_h(0.0, xn_space, vals, &space);
+    worst = fmax(worst, fabs(vals[0] - rad) / rad);
+    gkyl_vlasov_chart_geom_eval_canonical_hamil(0.0, xn_space, &hamil, &space);
+    hamil_ref = 0.5 * (mom[0] * mom[0] + mom[1] * mom[1] / (rad * rad) + mom[2] * mom[2]);
+    worst = fmax(worst, fabs(hamil - hamil_ref) / hamil_ref);
+    gkyl_vlasov_chart_geom_eval_canonical_gr_hamil(0.0, xn_space, &hamil, &space);
+    worst = fmax(worst, fabs(hamil - sqrt(1.0 + 2.0 * hamil_ref)) / sqrt(1.0 + 2.0 * hamil_ref));
+
+    // Surface of the sphere of radius 2.
+    double xn_sphere[4] = {theta, phi, mom[0], mom[1]};
+    double h_sphere[3] = {4.0, 0.0, 4.0 * sin_th * sin_th};
+    double h_inv_sphere[3] = {0.25, 0.0, 0.25 / (sin_th * sin_th)};
+    gkyl_vlasov_chart_geom_eval_h_ij(0.0, xn_sphere, vals, &sphere);
+    worst = fmax(worst, tuple_diff(3, vals, h_sphere));
+    gkyl_vlasov_chart_geom_eval_h_ij_inv(0.0, xn_sphere, vals, &sphere);
+    worst = fmax(worst, tuple_diff(3, vals, h_inv_sphere));
+    gkyl_vlasov_chart_geom_eval_sqrt_det_h(0.0, xn_sphere, vals, &sphere);
+    worst = fmax(worst, fabs(vals[0] - 4.0 * sin_th) / (4.0 * sin_th));
+    gkyl_vlasov_chart_geom_eval_canonical_hamil(0.0, xn_sphere, &hamil, &sphere);
+    hamil_ref = 0.125 * (mom[0] * mom[0] + mom[1] * mom[1] / (sin_th * sin_th));
+    worst = fmax(worst, fabs(hamil - hamil_ref) / hamil_ref);
+
+    // Flat space: no shift.
+    gkyl_vlasov_chart_geom_eval_shift_cov(0.0, xn_sphere, vals, &sphere);
+    TEST_CHECK(vals[0] == 0.0 && vals[1] == 0.0);
+    gkyl_vlasov_chart_geom_eval_shift_potential(0.0, xn_sphere, vals, &sphere);
+    TEST_CHECK(vals[0] == 0.0);
+    TEST_CHECK(gkyl_vlasov_chart_geom_shift_off_surface(&sphere, 0.0, xn_sphere) == 0.0);
+  }
+  TEST_CHECK(worst < 1.0e-14);
+  TEST_MSG("canonical geometry against the closed forms: %g", worst);
+}
+
+// A frame that turns at the angular velocity omega: on the unit sphere in (theta, phi) the
+// shift is beta^phi = omega, the Hamiltonian of the canonical Poisson-bracket solver is
+// (p_theta^2 + p_phi^2 / sin^2(theta)) / 2 - omega p_phi, the covariant shift is
+// (0, omega sin^2(theta)) and the potential of the shift -omega^2 sin^2(theta) / 2; in the polar
+// chart the same shift along phi, with the covariant shift omega r^2.
+static void
+test_rotating_frame(void)
+{
+  double omega = 0.7;
+  struct gkyl_vlasov_chart_geom_ctx sphere = {
+    .chart_ctx =
+      {
+        .chart = GKYL_CHART_SPH,
+        .ndim = 2,
+        .coords = {1, 2},
+        .is_held = {true, false, false},
+        .held = {1.0, 0.0, 0.0},
+        .frame_rotation = omega,
+      },
+    .vdim = 2,
+  };
+  struct gkyl_vlasov_chart_geom_ctx plane = {
+    .chart_ctx = {.chart = GKYL_CHART_POLAR, .ndim = 2, .frame_rotation = omega},
+    .vdim = 2,
+  };
+  double worst = 0.0;
+  for (int n = 0; n < 500; ++n) {
+    double frac[4] = {
+      fmod(n * 0.6180339887, 1.0), fmod(n * 0.7548776662, 1.0), fmod(n * 0.5698402910, 1.0),
+      fmod(n * 0.8191725134, 1.0)
+    };
+    double theta = 0.3 + 2.5 * frac[0], phi = 6.0 * frac[1], rad = 0.5 + 4.5 * frac[0];
+    double mom[2] = {6.0 * frac[2] - 3.0, 6.0 * frac[3] - 3.0};
+    double sin_sq = sin(theta) * sin(theta);
+    double xn[4] = {theta, phi, mom[0], mom[1]}, vals[3], hamil;
+    gkyl_chart_eval_shift(0.0, xn, vals, &sphere.chart_ctx);
+    worst = fmax(worst, fabs(vals[0]) + fabs(vals[1] - omega) + fabs(vals[2]));
+    gkyl_vlasov_chart_geom_eval_canonical_hamil(0.0, xn, &hamil, &sphere);
+    double hamil_ref = 0.5 * mom[0] * mom[0] + 0.5 * mom[1] * mom[1] / sin_sq - omega * mom[1];
+    worst = fmax(
+      worst, fabs(hamil - hamil_ref) / (0.5 * mom[0] * mom[0] + 0.5 * mom[1] * mom[1] / sin_sq)
+    );
+    gkyl_vlasov_chart_geom_eval_shift_cov(0.0, xn, vals, &sphere);
+    worst = fmax(worst, fabs(vals[0]) + fabs(vals[1] - omega * sin_sq));
+    gkyl_vlasov_chart_geom_eval_shift_potential(0.0, xn, vals, &sphere);
+    worst = fmax(worst, fabs(vals[0] + 0.5 * omega * omega * sin_sq));
+    TEST_CHECK(gkyl_vlasov_chart_geom_shift_off_surface(&sphere, 0.0, xn) < 1.0e-15);
+    TEST_CHECK(gkyl_chart_symmetry_error_dirs(&sphere.chart_ctx, 2, 0.0, xn) == 0.0);
+
+    double xn_plane[4] = {rad, phi, mom[0], mom[1]};
+    gkyl_chart_eval_shift(0.0, xn_plane, vals, &plane.chart_ctx);
+    worst = fmax(worst, fabs(vals[0]) + fabs(vals[1] - omega) + fabs(vals[2]));
+    gkyl_vlasov_chart_geom_eval_shift_cov(0.0, xn_plane, vals, &plane);
+    worst = fmax(worst, (fabs(vals[0]) + fabs(vals[1] - omega * rad * rad)) / (rad * rad));
+  }
+  TEST_CHECK(worst < 1.0e-14);
+  TEST_MSG("rotating frame against the closed forms: %g", worst);
+}
+
+// Shear of the plane, x = z1, y = z2 + amp cos(pi z1).
+static void
+shear_map(double t, const double *xc, double *xp, void *ctx)
+{
+  double amp = *(const double *)ctx;
+  xp[0] = xc[0];
+  xp[1] = xc[1] + amp * cos(M_PI * xc[0]);
+}
+
+// Largest difference of the metric, its inverse, the volume element and the Hamiltonian of the
+// canonical Poisson-bracket solver on the sheared grid with num_cells cells along z1 from the
+// closed forms h = [[1 + s^2, s], [s, 1]], h^-1 = [[1, -s], [-s, 1 + s^2]], sqrt(det) = 1,
+// s = -amp pi sin(pi z1), at points of every cell.
+static double
+shear_error(int num_cells, double amp)
+{
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, 2, (double[]){-1.0, 0.0}, (double[]){1.0, 1.0}, (int[]){num_cells, 2});
+  struct gkyl_vlasov_chart_geom_ctx geom_ctx = {
+    .chart_ctx = {.chart = GKYL_CHART_CART, .ndim = 2},
+    .vdim = 2,
+    .map_grid = &grid,
+    .mapc2p = shear_map,
+    .mapc2p_ctx = &amp,
+  };
+  double worst = 0.0;
+  for (int n = 0; n < 40 * num_cells; ++n) {
+    double xn[4] = {
+      -1.0 + 2.0 * fmod(n * 0.6180339887, 1.0), fmod(n * 0.7548776662, 1.0),
+      6.0 * fmod(n * 0.5698402910, 1.0) - 3.0, 6.0 * fmod(n * 0.8191725134, 1.0) - 3.0
+    };
+    double slope = -amp * M_PI * sin(M_PI * xn[0]), vals[3], hamil;
+    double h_ref[3] = {1.0 + slope * slope, slope, 1.0};
+    double h_inv_ref[3] = {1.0, -slope, 1.0 + slope * slope};
+    gkyl_vlasov_chart_geom_eval_h_ij(0.0, xn, vals, &geom_ctx);
+    worst = fmax(worst, tuple_diff(3, vals, h_ref));
+    gkyl_vlasov_chart_geom_eval_h_ij_inv(0.0, xn, vals, &geom_ctx);
+    worst = fmax(worst, tuple_diff(3, vals, h_inv_ref));
+    gkyl_vlasov_chart_geom_eval_sqrt_det_h(0.0, xn, vals, &geom_ctx);
+    worst = fmax(worst, fabs(vals[0] - 1.0));
+    gkyl_vlasov_chart_geom_eval_canonical_hamil(0.0, xn, &hamil, &geom_ctx);
+    double hamil_ref =
+      0.5 * xn[2] * xn[2] - slope * xn[2] * xn[3] + 0.5 * (1.0 + slope * slope) * xn[3] * xn[3];
+    worst = fmax(worst, fabs(hamil - hamil_ref) / (0.5 * (xn[2] * xn[2] + xn[3] * xn[3])));
+  }
+  return worst;
+}
+
+// A grid mapped by mapc2p: the canonical geometry in the computational basis converges to the
+// closed forms of the map at the order of the tangents of its cubic interpolant.
+static void
+test_mapped(void)
+{
+  double err_coarse = shear_error(16, 0.2), err_fine = shear_error(32, 0.2);
+  double order = log2(err_coarse / err_fine);
+  TEST_CHECK(err_fine < 1.0e-4);
+  TEST_CHECK(order > 2.8);
+  TEST_MSG(
+    "sheared grid: errors %g (16 cells), %g (32 cells), order %g", err_coarse, err_fine, order
+  );
+}
+
+TEST_LIST = {{"pointwise", test_pointwise}, {"discrete", test_discrete},
+             {"canonical", test_canonical}, {"rotating_frame", test_rotating_frame},
+             {"mapped", test_mapped},       {NULL, NULL}};

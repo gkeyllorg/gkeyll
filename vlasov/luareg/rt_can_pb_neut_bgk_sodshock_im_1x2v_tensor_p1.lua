@@ -68,31 +68,6 @@ vlasovApp = Vlasov.App.new {
   neut = Vlasov.Species.new {
     modelID = G0.Model.CanonicalPB,
     charge = charge, mass = mass,
-    hamiltonian = function (t, xn)
-      local p_x_dot, p_y_dot = xn[2], xn[3]
-
-      local inv_metric_x_x = 1.0
-      local inv_metric_x_y = 0.0
-      local inv_metric_y_y = 1.0
-
-      local hamiltonian = (0.5 * inv_metric_x_x * p_x_dot * p_x_dot) +
-        (0.5 * (2.0 * inv_metric_x_y * p_x_dot * p_y_dot)) +
-        (0.5 * inv_metric_y_y * p_y_dot * p_y_dot) -- Canonical Hamiltonian.
-
-      return hamiltonian
-    end,
-    inverseMetric = function (t, xn)
-      -- Inverse metric tensor (xx, xy, yy components).
-      return 1.0, 0.0, 1.0
-    end,
-    metric = function (t, xn)
-      -- Metric tensor (xx, xy, yy components).
-      return 1.0, 0.0, 1.0
-    end,
-    metricDeterminant = function (t, xn)
-      -- Metric tensor determinant.
-      return 1.0
-    end,
 
     -- Velocity space grid.
     lower = { -vx_max, -vy_max },

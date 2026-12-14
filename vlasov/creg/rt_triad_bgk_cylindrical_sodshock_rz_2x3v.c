@@ -263,18 +263,8 @@ main(int argc, char **argv)
     .diag_moments = {GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_LTE, GKYL_F_MOMENT_ENERGY},
   };
 
-  // Preset geometry.
-  struct gkyl_vlasov_geom geom = {
-    .use_preset_geom = true,
-    .triad_preset_geom_type = GKYL_TRIAD_CYLINDRICAL_RZ,
-    .mass_bh = 0.0,
-    .spin_bh = 0.0,
-  };
-
   // Vlasov app (no field).
   struct gkyl_vm app_inp = {
-    .geom = geom,
-
     .cdim = 2,
     .vdim = 3,
     .lower = {0.5, 0.0},
@@ -287,6 +277,7 @@ main(int argc, char **argv)
 
     .geometry =
       {
+        .chart = GKYL_CHART_CYL,
         .topology =
           {
             {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},

@@ -342,6 +342,20 @@ struct gkyl_vlasov_geometry {
   // Parameter a of the spheroidal chart (the spin of a Kerr-Schild black hole whose horizons are
   // to be surfaces of constant r); 0 for the other charts.
   double spheroidal_parameter;
+  // Coordinate of the chart (0, 1 or 2 in its order) of each direction of the app, the grid
+  // directions first, then the velocity directions of the kinetic species that the grid does not
+  // carry: read up to the first repeated value and completed with the coordinates not named, in
+  // increasing order, so that zeros are the order of the chart ({0, 2} with the spheroidal chart:
+  // a grid of (r, phi), or of r with velocities along r and phi). Kinetic species with the triad
+  // and canonical Poisson-bracket models only.
+  int coordinates[3];
+  // Coordinates of the chart held at a value (by coordinate of the chart) and the values: for the
+  // coordinates beyond the velocity directions of a kinetic species, which then moves on the
+  // surface of its directions with the metric that surface inherits (the sphere of radius R:
+  // spherical chart, coordinates {1, 2}, r held at R). A coordinate that is not held takes the
+  // value of the symmetry (0; theta = pi/2).
+  bool is_held[3];
+  double held[3];
 
   void *c2p_ctx; // context for mapc2p function
   // pointer to mapc2p function: xc are the computational space
@@ -388,6 +402,12 @@ struct gkyl_vlasov_spacetime {
   // The coordinates of the grid are the first cdim coordinates of the spacetime, the remaining
   // ones being zero. Not with kinetic species.
   const struct gkyl_gr_spacetime *metric;
+  // Angular velocity of the frame of the chart about the Z axis of the Cartesian-like coordinates
+  // of the spacetime (0: none), for a metric that is stationary and symmetric about that axis: the
+  // coordinates turn with the frame, which adds the shift frame_rotation d/dphi to the metric and
+  // leaves its lapse and spatial metric as they are. Kinetic species with the canonical
+  // Poisson-bracket models only.
+  double frame_rotation;
 };
 
 // Which evolved quantities a species owns: a kinetic distribution function, a

@@ -155,83 +155,6 @@ evalVDriftInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT f
   fout[2] = 0.0;
 }
 
-void
-evalCovTangentBasis(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct cylindrical_freestream_ctx *app = ctx;
-  double q_r = xn[0];
-  double q_theta = 0.0;
-
-  // Covariant tangent basis e_i . sigma_j of polar coordinates (row i, column j).
-  fout[0] = cos(q_theta);
-  fout[1] = sin(q_theta);
-  fout[2] = 0.0;
-  fout[3] = -q_r * sin(q_theta);
-  fout[4] = q_r * cos(q_theta);
-  fout[5] = 0.0;
-  fout[6] = 0.0;
-  fout[7] = 0.0;
-  fout[8] = 1.0;
-}
-
-void
-evalTriadBasis(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct cylindrical_freestream_ctx *app = ctx;
-  double q_r = xn[0];
-  double q_theta = 0.0;
-
-  // Orthonormal triad sigma_a . sigma_j (unit radial and azimuthal vectors).
-  fout[0] = cos(q_theta);
-  fout[1] = sin(q_theta);
-  fout[2] = 0.0;
-  fout[3] = -sin(q_theta);
-  fout[4] = cos(q_theta);
-  fout[5] = 0.0;
-  fout[6] = 0.0;
-  fout[7] = 0.0;
-  fout[8] = 1.0;
-}
-
-void
-evalTriadBasisGradient(
-  double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx
-)
-{
-  struct cylindrical_freestream_ctx *app = ctx;
-  double q_r = xn[0];
-  double q_theta = 0.0;
-
-  // d(sigma_a . sigma_j)/dx^k for x^k = r, theta, z (nine components each).
-  fout[0] = 0.0;
-  fout[1] = 0.0;
-  fout[2] = 0.0;
-  fout[3] = 0.0;
-  fout[4] = 0.0;
-  fout[5] = 0.0;
-  fout[6] = 0.0;
-  fout[7] = 0.0;
-  fout[8] = 0.0;
-  fout[9] = -sin(q_theta);
-  fout[10] = cos(q_theta);
-  fout[11] = 0.0;
-  fout[12] = -cos(q_theta);
-  fout[13] = -sin(q_theta);
-  fout[14] = 0.0;
-  fout[15] = 0.0;
-  fout[16] = 0.0;
-  fout[17] = 0.0;
-  fout[18] = 0.0;
-  fout[19] = 0.0;
-  fout[20] = 0.0;
-  fout[21] = 0.0;
-  fout[22] = 0.0;
-  fout[23] = 0.0;
-  fout[24] = 0.0;
-  fout[25] = 0.0;
-  fout[26] = 0.0;
-}
-
 struct vel_map_ctx {
   double vmax; // Physical velocity-space extent.
   double s; // Cubic stretching of the map: v = vc (1 + s (vc/vmax)^2) / (1 + s).
@@ -290,14 +213,6 @@ main(int argc, char **argv)
         {.mapc2p_vel_func = mapc2p_vel_dir, .mapc2p_vel_ctx = &vmap_ctx_vz},
       },
 
-    // Geometry from the covariant tangent basis e_i and the orthonormal triad sigma_a.
-    .cov_tangent_basis = evalCovTangentBasis,
-    .cov_tangent_basis_ctx = &ctx,
-    .triad_basis = evalTriadBasis,
-    .triad_basis_ctx = &ctx,
-    .triad_basis_gradient = evalTriadBasisGradient,
-    .triad_basis_gradient_ctx = &ctx,
-
     .num_init = 1,
     .projection[0] =
       {
@@ -332,7 +247,11 @@ main(int argc, char **argv)
     .basis_type = app_args.basis_type,
     .cfl_frac = ctx.cfl_frac,
 
-    .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}}},
+    .geometry =
+      {
+        .chart = GKYL_CHART_POLAR,
+        .topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}},
+      },
 
     .num_species = 1,
     .species =

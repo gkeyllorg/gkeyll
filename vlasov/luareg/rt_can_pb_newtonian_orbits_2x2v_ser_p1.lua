@@ -12,7 +12,7 @@
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.
-charge = 0.0 -- Neutral charge.
+charge = 1.0 -- Charge: the potential acts with charge / mass.
 L_0 = 1.05 -- Central angular momentum of the ring (circular-orbit radius L^2 = 1.1).
 sigma_L = 0.04 -- Width of the Gaussian angular-momentum window.
 T0 = 0.02 -- Temperature of the Maxwell-Boltzmann factor around each circular orbit.
@@ -62,6 +62,8 @@ vlasovApp = Vlasov.App.new {
 
   -- Boundary conditions for configuration space.
   geometry = Vlasov.Geometry.new {
+    chart = "polar",
+
     topology = { -- Kind of the edges of each direction.
       { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
       { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- y-direction.
@@ -72,29 +74,6 @@ vlasovApp = Vlasov.App.new {
   neut = Vlasov.Species.new {
     modelID = G0.Model.CanonicalPB,
     charge = charge, mass = mass,
-    hamiltonian = function (t, xn)
-      local q_r = xn[1]
-      local p_r_dot, p_theta_dot = xn[3], xn[4]
-
-      -- Newtonian point-mass Hamiltonian: H = p_r^2/2 + p_theta^2/(2 r^2) - 1/r.
-      return (0.5 * p_r_dot * p_r_dot) + (0.5 * p_theta_dot * p_theta_dot / (q_r * q_r)) -
-        (1.0 / q_r)
-    end,
-    inverseMetric = function (t, xn)
-      local q_r = xn[1]
-      -- Inverse metric tensor (aa, ab, bb components).
-      return 1.0, 0.0, 1.0 / (q_r * q_r)
-    end,
-    metric = function (t, xn)
-      local q_r = xn[1]
-      -- Metric tensor (aa, ab, bb components).
-      return 1.0, 0.0, q_r * q_r
-    end,
-    metricDeterminant = function (t, xn)
-      local q_r = xn[1]
-      -- Metric tensor determinant (square root of det g).
-      return q_r
-    end,
 
     -- Velocity space grid.
     lower = { -vr_max, ptheta_lo },
@@ -136,7 +115,23 @@ vlasovApp = Vlasov.App.new {
     diagnostics = { G0.Moment.M0, G0.Moment.M1, G0.Moment.LTEMoments, G0.Moment.EnergyMoment }
   },
 
-  skipField = true,
+  -- Field: the fixed potential of the point mass (no potential is solved for: epsilon0 = 0).
+  field = Vlasov.Field.new {
+    fieldID = G0.FieldModel.Phi,
+    epsilon0 = 0.0,
+
+    poissonBcs = {
+      lowerType = { G0.PoissonBc.bcDirichlet, G0.PoissonBc.bcPeriodic },
+      upperType = { G0.PoissonBc.bcDirichlet, G0.PoissonBc.bcPeriodic },
+    },
+
+    -- External potentials (phi, A_x, A_y, A_z): phi = -1 / r.
+    externalPotentialInit = function (t, xn)
+      local q_r = xn[1]
+      return -1.0 / q_r, 0.0, 0.0, 0.0
+    end,
+    evolveExternalPotential = false,
+  },
 }
 
 vlasovApp:run()

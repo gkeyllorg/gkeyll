@@ -71,17 +71,18 @@ vlasovApp = Vlasov.App.new {
 
   -- Boundary conditions for configuration space.
   geometry = Vlasov.Geometry.new {
+    chart = "spheroidal",
+    spheroidalParameter = spin_bh,
+    coordinates = { "r", "phi" },
+
     topology = { -- Kind of the edges of each direction.
       { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
     },
   },
 
-  -- Preset geometry.
-  geom = Vlasov.Geom.new {
-    usePresetGeom = true,
-    triadPresetGeomType = G0.TriadGeom.GR_KS_rphi,
-    massBH = mass_bh,
-    spinBH = spin_bh,
+  -- Spacetime: a black hole in Kerr-Schild coordinates.
+  spacetime = Vlasov.Spacetime.new {
+    metric = Vlasov.Spacetime.BlackHole.new { mass = mass_bh, spin = spin_bh / mass_bh },
   },
 
   -- Neutral species.

@@ -298,19 +298,8 @@ main(int argc, char **argv)
     .ctx = &ctx,
   };
 
-  // Flat preset geometry makes the GR triad/GR-Maxwell system reduce to the
-  // standard Cartesian two-stream setup.
-  struct gkyl_vlasov_geom geom = {
-    .use_preset_geom = true,
-    .triad_preset_geom_type = GKYL_TRIAD_FLAT,
-    .mass_bh = 0.0,
-    .spin_bh = 0.0,
-  };
-
   // Vlasov-Maxwell app.
   struct gkyl_vm app_inp = {
-    .geom = geom,
-
     .cdim = 1,
     .vdim = 1,
     .lower = {-0.5 * ctx.Lx},

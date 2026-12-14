@@ -60,11 +60,22 @@ struct newtonian_orbits_ctx {
   int num_failures_max; // Maximum allowable number of consecutive small time-steps.
 };
 
+// External potential of the point mass, phi = -1 / r (and no vector potential).
+void
+evalExtPot(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
+{
+  double q_r = xn[0];
+  fout[0] = -1.0 / q_r;
+  fout[1] = 0.0;
+  fout[2] = 0.0;
+  fout[3] = 0.0;
+}
+
 struct newtonian_orbits_ctx
 create_ctx(void)
 {
   double mass = 1.0; // Neutral mass.
-  double charge = 0.0; // Neutral charge.
+  double charge = 1.0; // Charge: the potential acts with charge / mass.
   double L_0 = 1.05; // Central angular momentum of the ring (circular-orbit radius L^2 = 1.1).
   double sigma_L = 0.04; // Width of the Gaussian angular-momentum window.
   double T0 = 0.02; // Temperature of the Maxwell-Boltzmann factor around each circular orbit.
@@ -137,49 +148,6 @@ evalInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, v
   fout[0] = exp(-(H - H_circ) / app->T0) * exp(-(dL * dL) / (2.0 * app->sigma_L * app->sigma_L));
 }
 
-void
-evalHamiltonian(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct newtonian_orbits_ctx *app = ctx;
-  double q_r = xn[0];
-  double p_r_dot = xn[2], p_theta_dot = xn[3];
-
-  // Newtonian point-mass Hamiltonian: H = p_r^2/2 + p_theta^2/(2 r^2) - 1/r.
-  fout[0] =
-    (0.5 * p_r_dot * p_r_dot) + (0.5 * p_theta_dot * p_theta_dot / (q_r * q_r)) - (1.0 / q_r);
-}
-
-void
-evalInvMetric(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct newtonian_orbits_ctx *app = ctx;
-  double q_r = xn[0];
-  // Set inverse metric tensor (aa, ab, bb components).
-  fout[0] = 1.0;
-  fout[1] = 0.0;
-  fout[2] = 1.0 / (q_r * q_r);
-}
-
-void
-evalMetric(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct newtonian_orbits_ctx *app = ctx;
-  double q_r = xn[0];
-  // Set metric tensor (aa, ab, bb components).
-  fout[0] = 1.0;
-  fout[1] = 0.0;
-  fout[2] = q_r * q_r;
-}
-
-void
-evalMetricDet(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct newtonian_orbits_ctx *app = ctx;
-  double q_r = xn[0];
-  // Set metric tensor determinant (square root of det g).
-  fout[0] = q_r;
-}
-
 int
 main(int argc, char **argv)
 {
@@ -213,15 +181,6 @@ main(int argc, char **argv)
     .upper = {ctx.vr_max, ctx.ptheta_hi},
     .cells = {NVR, NVTHETA},
 
-    .hamil = evalHamiltonian,
-    .hamil_ctx = &ctx,
-    .h_ij = evalMetric,
-    .h_ij_ctx = &ctx,
-    .h_ij_inv = evalInvMetric,
-    .h_ij_inv_ctx = &ctx,
-    .det_h = evalMetricDet,
-    .det_h_ctx = &ctx,
-
     .num_init = 1,
     .projection[0] = {.proj_id = GKYL_PROJ_FUNC, .func = evalInit, .ctx_func = &ctx},
 
@@ -229,6 +188,20 @@ main(int argc, char **argv)
 
     .num_diag_moments = 4,
     .diag_moments = {GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_LTE, GKYL_F_MOMENT_ENERGY},
+  };
+
+  // Field: the fixed potential of the point mass (no potential is solved for: epsilon0 = 0).
+  struct gkyl_vlasov_field field = {
+    .field_id = GKYL_FIELD_PHI,
+    .epsilon0 = 0.0,
+    .poisson_bcs =
+      {
+        .lo_type = {GKYL_POISSON_DIRICHLET, GKYL_POISSON_PERIODIC},
+        .up_type = {GKYL_POISSON_DIRICHLET, GKYL_POISSON_PERIODIC},
+      },
+    .external_potentials = evalExtPot,
+    .external_potentials_ctx = &ctx,
+    .external_potentials_evolve = false,
   };
 
   // Vlasov app (no field).
@@ -246,6 +219,7 @@ main(int argc, char **argv)
 
     .geometry =
       {
+        .chart = GKYL_CHART_POLAR,
         .topology =
           {
             {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
@@ -265,7 +239,7 @@ main(int argc, char **argv)
         },
       },
 
-    .skip_field = true,
+    .field = field,
 
     .parallelism =
       {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0], app_args.cuts[1]}, .comm = comm},

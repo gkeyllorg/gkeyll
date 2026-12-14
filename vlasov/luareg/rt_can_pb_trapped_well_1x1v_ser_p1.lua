@@ -10,7 +10,7 @@
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.
-charge = 0.0 -- Neutral charge.
+charge = 1.0 -- Charge: the potential acts with charge / mass.
 vt = 1.0 -- Momentum scale.
 t_period = math.pi * math.sqrt(2.0) -- Oscillation period in the well, 2 pi / sqrt(2).
 
@@ -63,24 +63,6 @@ vlasovApp = Vlasov.App.new {
   neut = Vlasov.Species.new {
     modelID = G0.Model.CanonicalPB,
     charge = charge, mass = mass,
-    hamiltonian = function (t, xn)
-      local x, p_x_dot = xn[1], xn[2]
-
-      -- Canonical Hamiltonian with the harmonic well: H = p^2/2 + x^2.
-      return (0.5 * p_x_dot * p_x_dot) + (x * x)
-    end,
-    inverseMetric = function (t, xn)
-      -- Inverse metric tensor (xx component).
-      return 1.0
-    end,
-    metric = function (t, xn)
-      -- Metric tensor (xx component).
-      return 1.0
-    end,
-    metricDeterminant = function (t, xn)
-      -- Metric tensor determinant.
-      return 1.0
-    end,
 
     -- Velocity space grid.
     lower = { -vx_max },
@@ -117,7 +99,23 @@ vlasovApp = Vlasov.App.new {
     diagnostics = { G0.Moment.M0, G0.Moment.M1, G0.Moment.LTEMoments, G0.Moment.EnergyMoment }
   },
 
-  skipField = true,
+  -- Field: the fixed potential of the well (no potential is solved for: epsilon0 = 0).
+  field = Vlasov.Field.new {
+    fieldID = G0.FieldModel.Phi,
+    epsilon0 = 0.0,
+
+    poissonBcs = {
+      lowerType = { G0.PoissonBc.bcDirichlet },
+      upperType = { G0.PoissonBc.bcDirichlet },
+    },
+
+    -- External potentials (phi, A_x, A_y, A_z): phi = x^2.
+    externalPotentialInit = function (t, xn)
+      local x = xn[1]
+      return x * x, 0.0, 0.0, 0.0
+    end,
+    evolveExternalPotential = false,
+  },
 }
 
 vlasovApp:run()

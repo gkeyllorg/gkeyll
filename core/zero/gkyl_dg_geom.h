@@ -61,6 +61,46 @@ struct gkyl_dg_geom_inp {
   bool use_gpu; // does this live on the GPU?
 };
 
+// Cubic interpolant of mapc2p in one cell of a grid: the data of gkyl_dg_geom_map_cell_eval.
+struct gkyl_dg_geom_map_cell {
+  bool is_set; // Whether the data are those of the cell idx.
+  int idx[GKYL_MAX_CDIM]; // Cell.
+  double cvd[8 * 3 * 8]; // Vertex data of the cell: 2^3 vertices, 3 components, 2^3 derivatives.
+};
+
+/**
+ * Set the cubic interpolant of mapc2p in a cell of a grid: the C^1 tensor-product cubic Hermite
+ * interpolant that gkyl_dg_geom_new makes, from the same vertex data (mapc2p is evaluated up to
+ * 0.2 dx beyond the vertices of the cell). The cell may lie beyond the grid.
+ *
+ * @param cell On output, the cubic of the cell.
+ * @param grid Grid.
+ * @param mapc2p Mapping function.
+ * @param ctx Context of mapc2p.
+ * @param idx Cell.
+ */
+void gkyl_dg_geom_map_cell_set(
+  struct gkyl_dg_geom_map_cell *cell, const struct gkyl_rect_grid *grid, evalf_t mapc2p, void *ctx,
+  const int *idx
+);
+
+/**
+ * Position and tangent vectors of the cubic interpolant of mapc2p at a point of a cell: the
+ * position x of the cubic and tang[k] = d x / d xi_k along the computational coordinates xi (the
+ * unit vector of direction k for k beyond the dimension of the grid). The tangents are continuous
+ * from cell to cell.
+ *
+ * @param cell Cubic of the cell (gkyl_dg_geom_map_cell_set).
+ * @param grid Grid.
+ * @param eta Point in the reference coordinates of the cell, [-1, 1] in each direction.
+ * @param x On output, the position (components beyond the dimension of the grid 0).
+ * @param tang On output, the tangent vectors.
+ */
+void gkyl_dg_geom_map_cell_eval(
+  const struct gkyl_dg_geom_map_cell *cell, const struct gkyl_rect_grid *grid, const double *eta,
+  struct gkyl_vec3 *x, struct gkyl_vec3 tang[3]
+);
+
 /**
  * Create a new DG geometry object from mapc2p.
  *

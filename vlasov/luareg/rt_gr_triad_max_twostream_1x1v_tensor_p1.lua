@@ -52,15 +52,6 @@ num_failures_max = 20 -- Maximum allowable number of consecutive small time-step
 
 vlasovApp = Vlasov.App.new {
 
-  -- Flat preset geometry makes the GR triad/GR-Maxwell system reduce to the
-  -- standard Cartesian two-stream setup.
-  geom = Vlasov.Geom.new {
-    usePresetGeom = true,
-    triadPresetGeomType = G0.TriadGeom.Flat,
-    massBH = 0.0,
-    spinBH = 0.0,
-  },
-
   tEnd = t_end,
   nFrame = num_frames,
   fieldEnergyCalcs = field_energy_calcs,

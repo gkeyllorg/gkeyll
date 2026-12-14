@@ -63,47 +63,24 @@ vlasovApp = Vlasov.App.new {
 
   -- Boundary conditions for configuration space.
   geometry = Vlasov.Geometry.new {
+    chart = "spherical",
+    coordinates = { "r", "phi" },
+
     topology = { -- Kind of the edges of each direction.
       { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
       { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- y-direction.
     },
   },
 
+  -- Spacetime: a black hole in Schwarzschild coordinates.
+  spacetime = Vlasov.Spacetime.new {
+    metric = Vlasov.Spacetime.BlackHole.new { mass = bh_mass, coordinates = "schwarzschild" },
+  },
+
   -- Neutral species.
   neut = Vlasov.Species.new {
-    modelID = G0.Model.CanonicalPB,
+    modelID = G0.Model.CanonicalPBGR,
     charge = charge, mass = mass,
-    hamiltonian = function (t, xn)
-      local q_r = xn[1]
-      local p_r_dot, p_theta_dot = xn[3], xn[4]
-      local f = 1.0 - (2.0 * bh_mass / q_r)
-
-      -- Massive-particle Hamiltonian in the Schwarzschild equatorial plane, H = alpha gamma.
-      local gamma = math.sqrt(1.0 + (f * p_r_dot * p_r_dot) +
-        (p_theta_dot * p_theta_dot / (q_r * q_r)))
-      return math.sqrt(f) * gamma
-    end,
-    inverseMetric = function (t, xn)
-      local q_r = xn[1]
-      local f = 1.0 - (2.0 * bh_mass / q_r)
-
-      -- Inverse spatial metric (rr, rtheta, thetatheta components).
-      return f, 0.0, 1.0 / (q_r * q_r)
-    end,
-    metric = function (t, xn)
-      local q_r = xn[1]
-      local f = 1.0 - (2.0 * bh_mass / q_r)
-
-      -- Spatial metric (rr, rtheta, thetatheta components).
-      return 1.0 / f, 0.0, q_r * q_r
-    end,
-    metricDeterminant = function (t, xn)
-      local q_r = xn[1]
-      local f = 1.0 - (2.0 * bh_mass / q_r)
-
-      -- Metric determinant (square root of det g).
-      return q_r / math.sqrt(f)
-    end,
 
     -- Velocity space grid.
     lower = { -vr_max, ptheta_lo },
@@ -147,7 +124,7 @@ vlasovApp = Vlasov.App.new {
     },
 
     evolve = true, -- Evolve species?
-    diagnostics = { G0.Moment.M0, G0.Moment.M1, G0.Moment.LTEMoments, G0.Moment.EnergyMoment }
+    diagnostics = { G0.Moment.M0, G0.Moment.M1, G0.Moment.EnergyMoment }
   },
 
   skipField = true,

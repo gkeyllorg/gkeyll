@@ -164,58 +164,6 @@ evalNu(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, voi
   fout[0] = app->nu;
 }
 
-void
-evalHamiltonian(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct cylindrical_sodshock_ctx *app = ctx;
-  double q_r = xn[0];
-  double p_r_dot = xn[1], p_theta_dot = xn[2], p_z_dot = xn[3];
-
-  // Canonical Hamiltonian H = (1/2) g^ij p_i p_j with g = diag(1, r^2, 1).
-  fout[0] = (0.5 * p_r_dot * p_r_dot) + (0.5 * p_theta_dot * p_theta_dot / (q_r * q_r)) +
-            (0.5 * p_z_dot * p_z_dot);
-}
-
-void
-evalInvMetric(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct cylindrical_sodshock_ctx *app = ctx;
-  double q_r = xn[0];
-
-  // Set inverse metric tensor (rr, rtheta, rz, thetatheta, thetaz, zz components).
-  fout[0] = 1.0;
-  fout[1] = 0.0;
-  fout[2] = 0.0;
-  fout[3] = 1.0 / (q_r * q_r);
-  fout[4] = 0.0;
-  fout[5] = 1.0;
-}
-
-void
-evalMetric(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct cylindrical_sodshock_ctx *app = ctx;
-  double q_r = xn[0];
-
-  // Set metric tensor (rr, rtheta, rz, thetatheta, thetaz, zz components).
-  fout[0] = 1.0;
-  fout[1] = 0.0;
-  fout[2] = 0.0;
-  fout[3] = q_r * q_r;
-  fout[4] = 0.0;
-  fout[5] = 1.0;
-}
-
-void
-evalMetricDet(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct cylindrical_sodshock_ctx *app = ctx;
-  double q_r = xn[0];
-
-  // Set metric tensor determinant (square root of det g).
-  fout[0] = q_r;
-}
-
 int
 main(int argc, char **argv)
 {
@@ -248,15 +196,6 @@ main(int argc, char **argv)
     .lower = {-ctx.vr_max, -ctx.vtheta_max, -ctx.vz_max},
     .upper = {ctx.vr_max, ctx.vtheta_max, ctx.vz_max},
     .cells = {NVR, NVTHETA, NVZ},
-
-    .hamil = evalHamiltonian,
-    .hamil_ctx = &ctx,
-    .h_ij = evalMetric,
-    .h_ij_ctx = &ctx,
-    .h_ij_inv = evalInvMetric,
-    .h_ij_inv_ctx = &ctx,
-    .det_h = evalMetricDet,
-    .det_h_ctx = &ctx,
 
     .num_init = 1,
     .projection[0] =
@@ -304,7 +243,11 @@ main(int argc, char **argv)
     .basis_type = app_args.basis_type,
     .cfl_frac = ctx.cfl_frac,
 
-    .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}}},
+    .geometry =
+      {
+        .chart = GKYL_CHART_POLAR,
+        .topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}},
+      },
 
     .num_species = 1,
     .species =

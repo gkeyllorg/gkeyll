@@ -20,6 +20,7 @@
 #include <time.h>
 
 #include <gkyl_alloc.h>
+#include <gkyl_gr_blackhole.h>
 #include <gkyl_vlasov.h>
 #include <gkyl_vlasov_run.h>
 #include <gkyl_util.h>
@@ -335,18 +336,12 @@ main(int argc, char **argv)
     .diag_moments = {GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_LTE, GKYL_F_MOMENT_ENERGY},
   };
 
-  // Preset geometry.
-  struct gkyl_vlasov_geom geom = {
-    .use_preset_geom = true,
-    .triad_preset_geom_type = GKYL_TRIAD_GR_KERR_SCHILD_RTHETA,
-    .mass_bh = ctx.mass_bh,
-    .spin_bh = 0.0,
-  };
+  // Spacetime: a black hole in Kerr-Schild coordinates.
+  struct gkyl_gr_spacetime *spacetime =
+    gkyl_gr_blackhole_new(false, ctx.mass_bh, 0.0, 0.0, 0.0, 0.0);
 
   // Vlasov app (no field).
   struct gkyl_vm app_inp = {
-    .geom = geom,
-
     .cdim = 2,
     .vdim = 3,
     .lower = {ctx.r_min, (M_PI / 2.0) - (ctx.dtheta / 2.0)},
@@ -359,12 +354,15 @@ main(int argc, char **argv)
 
     .geometry =
       {
+        .chart = GKYL_CHART_SPHEROIDAL,
         .topology =
           {
             {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
             {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
           },
       },
+
+    .spacetime = {.metric = spacetime},
 
     .num_species = 1,
     .species =
@@ -405,6 +403,7 @@ main(int argc, char **argv)
   int status = gkyl_vlasov_run_simulation(&run_inp);
 
   gkyl_vlasov_comms_release(comm);
+  gkyl_gr_spacetime_release(spacetime);
 
 #ifdef GKYL_HAVE_MPI
   if (app_args.use_mpi) {

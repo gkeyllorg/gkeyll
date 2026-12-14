@@ -60,6 +60,8 @@ vlasovApp = Vlasov.App.new {
 
   -- Boundary conditions for configuration space.
   geometry = Vlasov.Geometry.new {
+    chart = "polar",
+
     topology = { -- Kind of the edges of each direction.
       { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
       { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- y-direction.
@@ -70,34 +72,6 @@ vlasovApp = Vlasov.App.new {
   neut = Vlasov.Species.new {
     modelID = G0.Model.CanonicalPB,
     charge = charge, mass = mass,
-    hamiltonian = function (t, xn)
-      local q_r = xn[1]
-      local p_r_dot, p_theta_dot = xn[3], xn[4]
-
-      local inv_metric_aa = 1.0
-      local inv_metric_ab = 0.0
-      local inv_metric_bb = 1.0 / (q_r * q_r)
-
-      -- Canonical Hamiltonian H = (1/2) g^ij p_i p_j.
-      return (0.5 * inv_metric_aa * p_r_dot * p_r_dot) +
-        (inv_metric_ab * p_r_dot * p_theta_dot) +
-        (0.5 * inv_metric_bb * p_theta_dot * p_theta_dot)
-    end,
-    inverseMetric = function (t, xn)
-      local q_r = xn[1]
-      -- Inverse metric tensor (aa, ab, bb components).
-      return 1.0, 0.0, 1.0 / (q_r * q_r)
-    end,
-    metric = function (t, xn)
-      local q_r = xn[1]
-      -- Metric tensor (aa, ab, bb components).
-      return 1.0, 0.0, q_r * q_r
-    end,
-    metricDeterminant = function (t, xn)
-      local q_r = xn[1]
-      -- Metric tensor determinant (square root of det g).
-      return q_r
-    end,
 
     -- Velocity space grid.
     lower = { -vr_max, -vtheta_max },

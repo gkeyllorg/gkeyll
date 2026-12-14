@@ -387,7 +387,7 @@ test_symmetry(void)
   struct gkyl_gr_spacetime *no_spin = gkyl_gr_blackhole_new(false, 1.0, 0.0, 0.0, 0.0, 0.0);
   struct gkyl_chart_metric_ctx ctx = {.chart = GKYL_CHART_SPH, .ndim = 1, .spacetime = no_spin};
   double x[3], xn[1] = {4.0};
-  gkyl_chart_coords(GKYL_CHART_SPH, 1, xn, x);
+  gkyl_chart_coords(&ctx, xn, x);
   TEST_CHECK(x[0] == 4.0 && x[1] == 0.5 * M_PI && x[2] == 0.0);
   double err_no_spin = gkyl_chart_symmetry_error(&ctx, 0.0, xn);
   ctx.spacetime = 0;
@@ -494,6 +494,105 @@ test_eval(void)
   gkyl_gr_spacetime_release(spacetime);
 }
 
+// Directions of a caller that are not the coordinates of the chart in their order, and held
+// coordinates: the completion of the named coordinates, the point of the chart, the metric in the
+// order of the directions against the members of the metric in the order of the chart (equal:
+// the same values in another order), the polar chart against the cylindrical chart with the angle
+// second, the unit sphere, and the symmetry measure over the directions of a state.
+static void
+test_dirs(void)
+{
+  const int named[5][3] = {{0, 0, 0}, {0, 2, 0}, {1, 2, 0}, {2, 0, 0}, {1, 1, 0}};
+  const int expected[5][3] = {{0, 1, 2}, {0, 2, 1}, {1, 2, 0}, {2, 0, 1}, {1, 0, 2}};
+  for (int n = 0; n < 5; ++n) {
+    int dirs[3];
+    gkyl_chart_dirs(named[n], dirs);
+    TEST_CHECK(dirs[0] == expected[n][0] && dirs[1] == expected[n][1] && dirs[2] == expected[n][2]);
+  }
+
+  // Kerr-Schild hole in the spheroidal chart on a grid of (r, phi): theta at pi/2.
+  double mass = 1.0, spin = 0.9;
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, mass, spin, 0.0, 0.0, 0.0);
+  struct gkyl_chart_metric_ctx ctx = {
+    .chart = GKYL_CHART_SPHEROIDAL,
+    .chart_param = spin * mass,
+    .ndim = 2,
+    .spacetime = spacetime,
+    .coords = {0, 2},
+  };
+  const int dirs[3] = {0, 2, 1};
+  for (int n = 0; n < 200; ++n) {
+    double x[3], x_ref[3];
+    sample_point(GKYL_CHART_SPHEROIDAL, n, 1.2, 8.0, x_ref);
+    x_ref[1] = 0.5 * M_PI;
+    double xn[2] = {x_ref[0], x_ref[2]};
+    gkyl_chart_coords(&ctx, xn, x);
+    TEST_CHECK(x[0] == x_ref[0] && x[1] == x_ref[1] && x[2] == x_ref[2]);
+    struct gkyl_gr_metric_point mp, mp_ref;
+    gkyl_chart_metric_point_dirs(&ctx, 0.0, xn, &mp);
+    gkyl_chart_metric_point(&ctx, 0.0, x_ref, &mp_ref);
+    bool is_same = mp.lapse == mp_ref.lapse;
+    for (int i = 0; i < 3; ++i) {
+      is_same = is_same && mp.shift[i] == mp_ref.shift[dirs[i]];
+      is_same = is_same && mp.dlapse[i] == mp_ref.dlapse[dirs[i]];
+      for (int j = 0; j < 3; ++j) {
+        is_same = is_same && mp.metric[i][j] == mp_ref.metric[dirs[i]][dirs[j]];
+        is_same = is_same && mp.dshift[i][j] == mp_ref.dshift[dirs[i]][dirs[j]];
+        for (int k = 0; k < 3; ++k) {
+          is_same = is_same && mp.dmetric[k][i][j] == mp_ref.dmetric[dirs[k]][dirs[i]][dirs[j]];
+        }
+      }
+    }
+    TEST_CHECK(is_same);
+    // A state of two directions on the equatorial surface depends on (r, phi) alone; one of three
+    // directions is symmetric about the surface (theta - pi/2 -> pi/2 - theta).
+    TEST_CHECK(gkyl_chart_symmetry_error_dirs(&ctx, 2, 0.0, xn) == 0.0);
+    TEST_CHECK(gkyl_chart_symmetry_error_dirs(&ctx, 3, 0.0, xn) < 1.0e-12);
+  }
+  gkyl_gr_spacetime_release(spacetime);
+
+  // The polar chart is the cylindrical chart with the angle second.
+  struct gkyl_chart_metric_ctx ctx_polar = {.chart = GKYL_CHART_POLAR, .ndim = 3};
+  struct gkyl_chart_metric_ctx ctx_cyl = {.chart = GKYL_CHART_CYL, .ndim = 3, .coords = {0, 2, 1}};
+  double worst = 0.0;
+  for (int n = 0; n < 200; ++n) {
+    double x[3];
+    sample_point(GKYL_CHART_POLAR, n, 0.5, 4.0, x);
+    struct gkyl_gr_metric_point mp, mp_ref;
+    gkyl_chart_metric_point_dirs(&ctx_cyl, 0.0, x, &mp);
+    gkyl_chart_metric_point_dirs(&ctx_polar, 0.0, x, &mp_ref);
+    worst = fmax(worst, max_rel_diff(&mp, &mp_ref));
+  }
+  TEST_CHECK(worst < 1.0e-15);
+  TEST_MSG("cylindrical chart with the angle second against the polar chart: %g", worst);
+
+  // The sphere of radius 2 on a grid of (theta, phi): the metric of its surface is
+  // diag(4, 4 sin^2(theta)), and the radius is not a direction of a state of two directions.
+  struct gkyl_chart_metric_ctx ctx_sphere = {
+    .chart = GKYL_CHART_SPH,
+    .ndim = 2,
+    .coords = {1, 2},
+    .is_held = {true, false, false},
+    .held = {2.0, 0.0, 0.0},
+  };
+  worst = 0.0;
+  for (int n = 0; n < 200; ++n) {
+    double x[3];
+    sample_point(GKYL_CHART_SPH, n, 1.0, 1.0, x);
+    double xn[2] = {x[1], x[2]}, sin_th = sin(x[1]);
+    struct gkyl_gr_metric_point mp;
+    gkyl_chart_metric_point_dirs(&ctx_sphere, 0.0, xn, &mp);
+    worst = fmax(worst, fabs(mp.metric[0][0] - 4.0) / 4.0);
+    worst = fmax(worst, fabs(mp.metric[1][1] - 4.0 * sin_th * sin_th) / 4.0);
+    worst = fmax(worst, fabs(mp.metric[0][1]) / 4.0);
+    worst = fmax(worst, fabs(mp.dmetric[0][1][1] - 8.0 * sin_th * cos(x[1])) / 4.0);
+    TEST_CHECK(gkyl_chart_symmetry_error_dirs(&ctx_sphere, 2, 0.0, xn) == 0.0);
+    TEST_CHECK(gkyl_chart_symmetry_error_dirs(&ctx_sphere, 3, 0.0, xn) > 0.1);
+  }
+  TEST_CHECK(worst < 1.0e-14);
+  TEST_MSG("surface of the sphere of radius 2: %g", worst);
+}
+
 TEST_LIST = {
   {"flat", test_flat},
   {"cart", test_cart},
@@ -503,5 +602,6 @@ TEST_LIST = {
   {"axis", test_axis},
   {"symmetry", test_symmetry},
   {"eval", test_eval},
+  {"dirs", test_dirs},
   {NULL, NULL}
 };

@@ -59,6 +59,8 @@ vlasovApp = Vlasov.App.new {
 
   -- Boundary conditions for configuration space.
   geometry = Vlasov.Geometry.new {
+    chart = "polar",
+
     topology = { -- Kind of the edges of each direction.
       { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
     },
@@ -68,19 +70,6 @@ vlasovApp = Vlasov.App.new {
   neut = Vlasov.Species.new {
     modelID = G0.Model.Triad,
     charge = charge, mass = mass,
-
-    -- Geometry from the vierbein e_i^a and its gradient.
-    useVierbein = true,
-    vierbein = function (t, xn)
-      local q_r = xn[1]
-
-      -- Vierbein e_i^a of polar coordinates: e_r = sigma_r, e_theta = r sigma_theta.
-      return 1.0, 0.0, 0.0, q_r
-    end,
-    vierbeinGradient = function (t, xn)
-      -- d(e_i^a)/dr (four components) and d(e_i^a)/dtheta (four components).
-      return 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0
-    end,
 
     -- Velocity space grid.
     lower = { -vr_max, -vtheta_max },

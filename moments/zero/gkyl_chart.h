@@ -8,7 +8,8 @@
 
 // Kinds of the coordinates of a chart, by their relation to the Cartesian-like coordinates
 // (X, Y, Z) in which the spacetimes are written. A grid carries the first coordinates of its
-// chart; the others are those of a symmetry of the solution.
+// chart unless the context names others (coords of struct gkyl_chart_metric_ctx); the coordinates
+// it does not carry are those of a symmetry of the solution, or are held at given values.
 enum gkyl_chart_kind {
   GKYL_CHART_CART = 0, // Cartesian (x, y, z): the identity.
   GKYL_CHART_CYL, // Cylindrical (r, z, phi): X = r cos(phi), Y = r sin(phi), Z = z.
@@ -30,7 +31,47 @@ struct gkyl_chart_metric_ctx {
   int ndim; // Number of coordinates in xn.
   // Spacetime, written in the Cartesian-like coordinates (0: flat space).
   const struct gkyl_gr_spacetime *spacetime;
+  // Coordinate of the chart of each direction of the caller, the directions of xn first: read up
+  // to the first repeated value and completed with the coordinates not named, in increasing order
+  // (gkyl_chart_dirs), so that zeros are the order of the chart. Vectors and tensors of the
+  // metric the context gives are in the order of the directions of the caller.
+  int coords[3];
+  // Coordinates of the chart held at a value (by coordinate of the chart), for the coordinates
+  // that xn does not carry; the others take the values of a symmetry of the solution.
+  bool is_held[3];
+  double held[3]; // Values of the held coordinates.
+  // Angular velocity of the frame of the chart about the Z axis of the Cartesian-like coordinates,
+  // for a spacetime that is stationary and symmetric about that axis: the coordinates turn with
+  // the frame, which adds the shift frame_rotation (-Y, X, 0) to that of the spacetime and leaves
+  // its lapse and spatial metric as they are.
+  double frame_rotation;
 };
+
+/**
+ * Coordinate of the chart of each of the three directions of a caller, from the coords of a
+ * context: its entries up to the first repeated value, then the coordinates of the chart that
+ * were not named, in increasing order.
+ *
+ * @param coords Coordinates named by the context (3 of them).
+ * @param dirs On output, the coordinate of the chart of each direction (a permutation of 0, 1, 2).
+ */
+GKYL_CU_DH static inline void
+gkyl_chart_dirs(const int *coords, int *dirs)
+{
+  bool is_named[3] = {false, false, false};
+  int num_named = 0;
+  while (num_named < 3 && !is_named[coords[num_named]]) {
+    dirs[num_named] = coords[num_named];
+    is_named[coords[num_named]] = true;
+    num_named += 1;
+  }
+  for (int c = 0; c < 3; ++c) {
+    if (!is_named[c]) {
+      dirs[num_named] = c;
+      num_named += 1;
+    }
+  }
+}
 
 /**
  * Cartesian-like coordinates of a point of a chart, with the first and second derivatives of the
@@ -233,30 +274,37 @@ gkyl_chart_pullback_metric_point(
 }
 
 /**
- * Coordinates of a point of a chart from the coordinates a grid carries: the coordinates beyond
- * ndim take the values of the symmetry of the solution, 0, and theta = pi/2 in the spherical and
- * spheroidal charts.
+ * Coordinates of a point of a chart from the coordinates a grid carries: the other coordinates
+ * take their held values or, when not held, the values of the symmetry of the solution, 0, and
+ * theta = pi/2 in the spherical and spheroidal charts.
  *
- * @param chart Kind of the chart.
- * @param ndim Number of coordinates in xn.
+ * @param chart_ctx Chart, coordinates of the directions of xn, held values and number of
+ *   coordinates in xn.
  * @param xn Coordinates the grid carries (ndim of them).
  * @param x On output, the coordinates of the point in the chart (3 of them).
  */
 GKYL_CU_DH static inline void
-gkyl_chart_coords(enum gkyl_chart_kind chart, int ndim, const double *xn, double *x)
+gkyl_chart_coords(const struct gkyl_chart_metric_ctx *chart_ctx, const double *xn, double *x)
 {
+  enum gkyl_chart_kind chart = chart_ctx->chart;
   x[0] = 0.0;
   x[1] = chart == GKYL_CHART_SPH || chart == GKYL_CHART_SPHEROIDAL ? 0.5 * M_PI : 0.0;
   x[2] = 0.0;
-  for (int i = 0; i < ndim; ++i) {
-    x[i] = xn[i];
+  int dirs[3];
+  gkyl_chart_dirs(chart_ctx->coords, dirs);
+  for (int c = 0; c < 3; ++c) {
+    x[c] = chart_ctx->is_held[c] ? chart_ctx->held[c] : x[c];
+  }
+  for (int i = 0; i < chart_ctx->ndim; ++i) {
+    x[dirs[i]] = xn[i];
   }
 }
 
 /**
  * Metric of a spacetime at a point, in the coordinates of a chart, with its first derivatives:
  * the metric of the spacetime at the Cartesian-like coordinates of the point (unit lapse, no
- * shift and the unit spatial metric in flat space), pulled back to the chart.
+ * shift and the unit spatial metric in flat space), with the shift of the rotation of the frame
+ * of the context, pulled back to the chart.
  *
  * @param chart_ctx Chart and spacetime.
  * @param t Time.
@@ -278,13 +326,56 @@ gkyl_chart_metric_point(
       chart_ctx->spacetime, t, x_cart[0], x_cart[1], x_cart[2], &mp_cart
     );
   }
+  if (chart_ctx->frame_rotation != 0.0) {
+    mp_cart.shift[0] -= chart_ctx->frame_rotation * x_cart[1];
+    mp_cart.shift[1] += chart_ctx->frame_rotation * x_cart[0];
+    mp_cart.dshift[1][0] -= chart_ctx->frame_rotation;
+    mp_cart.dshift[0][1] += chart_ctx->frame_rotation;
+  }
   gkyl_chart_pullback_metric_point(jac, jac_inv, hess, &mp_cart, mp);
+}
+
+/**
+ * Metric of a spacetime at a point of a chart given by the coordinates a grid carries, with its
+ * first derivatives, in the order of the directions of the caller (gkyl_chart_dirs): component i
+ * of the shift, of the metric and of the derivatives is along the coordinate dirs[i] of the chart.
+ *
+ * @param chart_ctx Chart, spacetime, coordinates of the directions and held values.
+ * @param t Time.
+ * @param xn Coordinates of the point (ndim of them).
+ * @param mp On output, the metric at the point.
+ */
+static inline void
+gkyl_chart_metric_point_dirs(
+  const struct gkyl_chart_metric_ctx *chart_ctx, double t, const double *xn,
+  struct gkyl_gr_metric_point *mp
+)
+{
+  double x[3];
+  gkyl_chart_coords(chart_ctx, xn, x);
+  struct gkyl_gr_metric_point mp_chart;
+  gkyl_chart_metric_point(chart_ctx, t, x, &mp_chart);
+  int dirs[3];
+  gkyl_chart_dirs(chart_ctx->coords, dirs);
+  mp->lapse = mp_chart.lapse;
+  for (int i = 0; i < 3; ++i) {
+    mp->shift[i] = mp_chart.shift[dirs[i]];
+    mp->dlapse[i] = mp_chart.dlapse[dirs[i]];
+    for (int j = 0; j < 3; ++j) {
+      mp->metric[i][j] = mp_chart.metric[dirs[i]][dirs[j]];
+      mp->dshift[i][j] = mp_chart.dshift[dirs[i]][dirs[j]];
+      for (int k = 0; k < 3; ++k) {
+        mp->dmetric[k][i][j] = mp_chart.dmetric[dirs[k]][dirs[i]][dirs[j]];
+      }
+    }
+  }
 }
 
 /**
  * Metric of a spacetime in the coordinates of a chart at a point, for updaters that take an
  * evalf_t. Sets the members of a struct gkyl_gr_metric_point in their order
- * (GKYL_GR_SPACETIME_EVAL_METRIC_POINT_NUM values). The coordinates beyond the ndim of the
+ * (GKYL_GR_SPACETIME_EVAL_METRIC_POINT_NUM values), in the order of the directions of the caller
+ * (gkyl_chart_metric_point_dirs). The coordinates beyond the ndim of the
  * context are those of a symmetry of the solution (gkyl_chart_coords), and the derivatives of the
  * metric along them are dropped (gkyl_gr_metric_point_slab).
  *
@@ -297,10 +388,8 @@ static inline void
 gkyl_chart_eval_metric_point(double t, const double *xn, double *fout, void *ctx)
 {
   const struct gkyl_chart_metric_ctx *chart_ctx = (const struct gkyl_chart_metric_ctx *)ctx;
-  double x[3];
-  gkyl_chart_coords(chart_ctx->chart, chart_ctx->ndim, xn, x);
   struct gkyl_gr_metric_point mp;
-  gkyl_chart_metric_point(chart_ctx, t, x, &mp);
+  gkyl_chart_metric_point_dirs(chart_ctx, t, xn, &mp);
   gkyl_gr_metric_point_slab(chart_ctx->ndim, &mp);
   const double *vals = (const double *)&mp;
   for (int k = 0; k < (int)(sizeof(mp) / sizeof(double)); ++k) {
@@ -309,12 +398,50 @@ gkyl_chart_eval_metric_point(double t, const double *xn, double *fout, void *ctx
 }
 
 /**
+ * Size of the dependence of the metric of a spacetime in a chart on the directions of a caller
+ * that its grid does not carry, at a point: the largest derivative of the lapse, of the shift and
+ * of the spatial metric along the directions from the ndim of the context up to num_dirs, of the
+ * components along the first num_dirs directions, each in orthonormal measure (the shift times
+ * the scale factor of its component, the metric over those of its two components). Zero when
+ * those directions are coordinates of a symmetry of the spacetime. The directions beyond num_dirs
+ * are not read: a state confined to the surface of the first num_dirs directions depends on the
+ * metric of that surface alone.
+ *
+ * @param chart_ctx Chart, spacetime, coordinates of the directions and number of coordinates in xn.
+ * @param num_dirs Number of directions of the state of the caller (at most 3).
+ * @param t Time.
+ * @param xn Coordinates of the point (ndim of them).
+ * @return Largest derivative along the directions the grid does not carry.
+ */
+static inline double
+gkyl_chart_symmetry_error_dirs(
+  const struct gkyl_chart_metric_ctx *chart_ctx, int num_dirs, double t, const double *xn
+)
+{
+  struct gkyl_gr_metric_point mp;
+  gkyl_chart_metric_point_dirs(chart_ctx, t, xn, &mp);
+  double scale[3], err = 0.0;
+  for (int i = 0; i < 3; ++i) {
+    scale[i] = sqrt(mp.metric[i][i]);
+  }
+  for (int k = chart_ctx->ndim; k < num_dirs; ++k) {
+    err = fmax(err, fabs(mp.dlapse[k]));
+    for (int i = 0; i < num_dirs; ++i) {
+      err = fmax(err, fabs(mp.dshift[k][i]) * scale[i]);
+      for (int j = 0; j < num_dirs; ++j) {
+        double norm = scale[i] * scale[j];
+        err = fmax(err, norm > 0.0 ? fabs(mp.dmetric[k][i][j]) / norm : 0.0);
+      }
+    }
+  }
+  return err;
+}
+
+/**
  * Size of the dependence of the metric of a spacetime in a chart on the coordinates a grid does
- * not carry, at a point: the largest derivative of the lapse, of the shift and of the spatial
- * metric along the coordinates beyond the ndim of the context, each in orthonormal measure (the
- * shift times the scale factor of its component, the metric over those of its two components).
- * Zero when those coordinates are coordinates of a symmetry of the spacetime, which
- * gkyl_chart_eval_metric_point assumes when it drops these derivatives.
+ * not carry, at a point, for a state with all three directions
+ * (gkyl_chart_symmetry_error_dirs). Zero when those coordinates are coordinates of a symmetry of
+ * the spacetime, which gkyl_chart_eval_metric_point assumes when it drops these derivatives.
  *
  * @param chart_ctx Chart, spacetime and number of coordinates in xn.
  * @param t Time.
@@ -324,25 +451,7 @@ gkyl_chart_eval_metric_point(double t, const double *xn, double *fout, void *ctx
 static inline double
 gkyl_chart_symmetry_error(const struct gkyl_chart_metric_ctx *chart_ctx, double t, const double *xn)
 {
-  double x[3];
-  gkyl_chart_coords(chart_ctx->chart, chart_ctx->ndim, xn, x);
-  struct gkyl_gr_metric_point mp;
-  gkyl_chart_metric_point(chart_ctx, t, x, &mp);
-  double scale[3], err = 0.0;
-  for (int i = 0; i < 3; ++i) {
-    scale[i] = sqrt(mp.metric[i][i]);
-  }
-  for (int k = chart_ctx->ndim; k < 3; ++k) {
-    err = fmax(err, fabs(mp.dlapse[k]));
-    for (int i = 0; i < 3; ++i) {
-      err = fmax(err, fabs(mp.dshift[k][i]) * scale[i]);
-      for (int j = 0; j < 3; ++j) {
-        double norm = scale[i] * scale[j];
-        err = fmax(err, norm > 0.0 ? fabs(mp.dmetric[k][i][j]) / norm : 0.0);
-      }
-    }
-  }
-  return err;
+  return gkyl_chart_symmetry_error_dirs(chart_ctx, 3, t, xn);
 }
 
 /**

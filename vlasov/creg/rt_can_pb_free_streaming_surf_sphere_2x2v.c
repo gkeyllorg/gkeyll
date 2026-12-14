@@ -142,54 +142,6 @@ evalVDriftInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT f
   fout[1] = 0.0;
 }
 
-void
-evalHamiltonian(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct surf_sphere_ctx *app = ctx;
-  double q_theta = xn[0];
-  double p_theta_dot = xn[2], p_phi_dot = xn[3];
-
-  double inv_metric_aa = 1.0;
-  double inv_metric_ab = 0.0;
-  double inv_metric_bb = 1.0 / (sin(q_theta) * sin(q_theta));
-
-  // Canonical Hamiltonian H = (1/2) g^ij p_i p_j.
-  fout[0] = (0.5 * inv_metric_aa * p_theta_dot * p_theta_dot) +
-            (inv_metric_ab * p_theta_dot * p_phi_dot) +
-            (0.5 * inv_metric_bb * p_phi_dot * p_phi_dot);
-}
-
-void
-evalInvMetric(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct surf_sphere_ctx *app = ctx;
-  double q_theta = xn[0];
-  // Set inverse metric tensor (aa, ab, bb components).
-  fout[0] = 1.0;
-  fout[1] = 0.0;
-  fout[2] = 1.0 / (sin(q_theta) * sin(q_theta));
-}
-
-void
-evalMetric(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct surf_sphere_ctx *app = ctx;
-  double q_theta = xn[0];
-  // Set metric tensor (aa, ab, bb components).
-  fout[0] = 1.0;
-  fout[1] = 0.0;
-  fout[2] = sin(q_theta) * sin(q_theta);
-}
-
-void
-evalMetricDet(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct surf_sphere_ctx *app = ctx;
-  double q_theta = xn[0];
-  // Set metric tensor determinant (square root of det g).
-  fout[0] = sin(q_theta);
-}
-
 int
 main(int argc, char **argv)
 {
@@ -222,15 +174,6 @@ main(int argc, char **argv)
     .lower = {-ctx.vtheta_max, -ctx.vphi_max},
     .upper = {ctx.vtheta_max, ctx.vphi_max},
     .cells = {NVTHETA, NVPHI},
-
-    .hamil = evalHamiltonian,
-    .hamil_ctx = &ctx,
-    .h_ij = evalMetric,
-    .h_ij_ctx = &ctx,
-    .h_ij_inv = evalInvMetric,
-    .h_ij_inv_ctx = &ctx,
-    .det_h = evalMetricDet,
-    .det_h_ctx = &ctx,
 
     .num_init = 1,
     .projection[0] =
@@ -269,6 +212,10 @@ main(int argc, char **argv)
 
     .geometry =
       {
+        .chart = GKYL_CHART_SPH,
+        .coordinates = {1, 2},
+        .is_held = {true},
+        .held = {1.0},
         .topology =
           {
             {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
