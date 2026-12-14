@@ -589,23 +589,52 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
 
   // A chart other than the Cartesian one takes the field (D, B) without species, in flat space or
   // in the spacetime of the app; general relativistic fluid species in the spacetime of the app,
-  // without a field; or Euler and isothermal Euler fluid species (vm_fluid_species_check_mapped)
-  // in flat space without a field. Deferred, not fundamental: the other field solvers, the other
-  // fluids and the kinetic species have no metric of a chart, and no test covers a general
-  // relativistic fluid with the field in a chart.
+  // without a field; Euler and isothermal Euler fluid species (vm_fluid_species_check_mapped)
+  // in flat space without a field; or kinetic species with the triad and canonical
+  // Poisson-bracket models, without a field. Deferred, not fundamental: the other field solvers,
+  // the other fluids and the other kinetic models have no metric of a chart, and no test covers a
+  // general relativistic fluid or a kinetic species with the field in a chart.
   if (vm->geometry.spheroidal_parameter != 0.0 && vm->geometry.chart != GKYL_CHART_SPHEROIDAL) {
     gkyl_exit("gkyl_vlasov_app_new: geometry.spheroidal_parameter is the parameter of the "
               "spheroidal chart.");
   }
   bool is_gr_field_alone = app->has_field && vm->field.field_id == GKYL_FIELD_GR_D_B && ntot == 0;
+  // A Poisson field that solves for no potential (no permittivity and no gravitational coupling)
+  // holds its external potentials alone: their force on the covariant momentum of a canonical
+  // Poisson-bracket species is minus the derivative of the potential along each coordinate, in
+  // any chart.
+  bool is_fixed_potential = app->has_field && vm->field.field_id == GKYL_FIELD_PHI &&
+                            vm->field.epsilon0 == 0.0 && vm->field.alpha_g == 0.0;
   if (vm->geometry.chart != GKYL_CHART_CART && !is_gr_field_alone) {
-    if (app->has_field) {
+    if (app->has_field && !is_fixed_potential) {
       gkyl_exit("gkyl_vlasov_app_new: a chart (geometry.chart) takes a field only as the field "
-                "(D, B) (GKYL_FIELD_GR_D_B) without species.");
+                "(D, B) (GKYL_FIELD_GR_D_B) without species, or as the Poisson field with "
+                "external potentials alone (epsilon0 = 0 and alpha_g = 0) with canonical "
+                "Poisson-bracket species.");
     }
     for (int i = 0; i < ntot; ++i) {
+      if (vm->species[i].type == GKYL_SPECIES_VLASOV) {
+        enum gkyl_model_id model_id = vm->species[i].kinetic.model_id;
+        if (model_id != GKYL_MODEL_TRIAD && model_id != GKYL_MODEL_TRIAD_GR &&
+            model_id != GKYL_MODEL_CANONICAL_PB && model_id != GKYL_MODEL_CANONICAL_PB_GR) {
+          gkyl_exit("gkyl_vlasov_app_new: a chart (geometry.chart) takes kinetic species with "
+                    "the triad and canonical Poisson-bracket models only.");
+        }
+        if (is_fixed_potential && model_id != GKYL_MODEL_CANONICAL_PB &&
+            model_id != GKYL_MODEL_CANONICAL_PB_GR) {
+          gkyl_exit("gkyl_vlasov_app_new: in a chart (geometry.chart) the external potentials "
+                    "of the Poisson field act on canonical Poisson-bracket species only "
+                    "(deferred, not fundamental: the force on a triad species is the gradient "
+                    "of the potential along the legs of its triad).");
+        }
+        continue;
+      }
       if (vm->species[i].type != GKYL_SPECIES_FLUID) {
-        gkyl_exit("gkyl_vlasov_app_new: a chart (geometry.chart) takes fluid species only.");
+        gkyl_exit("gkyl_vlasov_app_new: a chart (geometry.chart) takes no PKPM species.");
+      }
+      if (is_fixed_potential) {
+        gkyl_exit("gkyl_vlasov_app_new: in a chart (geometry.chart) the Poisson field takes "
+                  "kinetic species only.");
       }
       enum gkyl_eqn_type eqn_type = vm->species[i].fluid.equation->type;
       bool is_gr_fluid = eqn_type == GKYL_EQN_GR_EULER || eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER;
@@ -613,6 +642,29 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
         gkyl_exit("gkyl_vlasov_app_new: in a chart (geometry.chart) the general relativistic "
                   "fluid species need the spacetime of the app, and the other fluid species take "
                   "none.");
+      }
+    }
+  }
+  // The coordinates of the directions, the held coordinates and the rotation of the frame are
+  // read by the kinetic species with the triad and canonical Poisson-bracket models. Deferred,
+  // not fundamental: the fluids and the fields read the coordinates of the chart in its own order
+  // (axis edges, wedge turns and the factors of the chart follow that order).
+  bool has_dirs = vm->spacetime.frame_rotation != 0.0;
+  int chart_dirs[3];
+  gkyl_chart_dirs(vm->geometry.coordinates, chart_dirs);
+  for (int c = 0; c < 3; ++c) {
+    has_dirs = has_dirs || chart_dirs[c] != c || vm->geometry.is_held[c];
+  }
+  if (has_dirs) {
+    if (app->has_field && !is_fixed_potential) {
+      gkyl_exit("gkyl_vlasov_app_new: geometry.coordinates, geometry.held and "
+                "spacetime.frame_rotation take no field but the Poisson field with external "
+                "potentials alone.");
+    }
+    for (int i = 0; i < ntot; ++i) {
+      if (vm->species[i].type != GKYL_SPECIES_VLASOV) {
+        gkyl_exit("gkyl_vlasov_app_new: geometry.coordinates, geometry.held and "
+                  "spacetime.frame_rotation take kinetic species only.");
       }
     }
   }

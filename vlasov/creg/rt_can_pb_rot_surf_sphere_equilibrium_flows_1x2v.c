@@ -158,71 +158,6 @@ evalNu(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, voi
   fout[0] = app->nu;
 }
 
-void
-evalHamiltonian(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct sphere_rot_ctx *app = ctx;
-  double q_theta = xn[0];
-  double p_theta_dot = xn[1], p_phi_dot = xn[2];
-  double s2 = sin(q_theta) * sin(q_theta);
-
-  // Rotating-frame Hamiltonian H = p_theta^2/2 + p_phi^2/(2 sin^2 theta) - omega p_phi.
-  fout[0] = (0.5 * p_theta_dot * p_theta_dot) + (0.5 * p_phi_dot * p_phi_dot / s2) -
-            (app->omega * p_phi_dot);
-}
-
-void
-evalInvMetric(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct sphere_rot_ctx *app = ctx;
-  double q_theta = xn[0];
-  // Set inverse metric tensor (aa, ab, bb components).
-  fout[0] = 1.0;
-  fout[1] = 0.0;
-  fout[2] = 1.0 / (sin(q_theta) * sin(q_theta));
-}
-
-void
-evalMetric(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct sphere_rot_ctx *app = ctx;
-  double q_theta = xn[0];
-  // Set metric tensor (aa, ab, bb components).
-  fout[0] = 1.0;
-  fout[1] = 0.0;
-  fout[2] = sin(q_theta) * sin(q_theta);
-}
-
-void
-evalMetricDet(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct sphere_rot_ctx *app = ctx;
-  double q_theta = xn[0];
-  // Set metric tensor determinant (square root of det g).
-  fout[0] = sin(q_theta);
-}
-
-void
-evalFlows(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct sphere_rot_ctx *app = ctx;
-  double q_theta = xn[0];
-
-  // Background canonical flow of the rotating frame (theta and phi components).
-  fout[0] = 0.0;
-  fout[1] = app->omega * sin(q_theta) * sin(q_theta);
-}
-
-void
-evalEffectivePot(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct sphere_rot_ctx *app = ctx;
-  double q_theta = xn[0];
-
-  // Effective (centrifugal) potential of the rotating frame.
-  fout[0] = -0.5 * app->omega * app->omega * sin(q_theta) * sin(q_theta);
-}
-
 int
 main(int argc, char **argv)
 {
@@ -255,20 +190,7 @@ main(int argc, char **argv)
     .upper = {ctx.vtheta_max, ctx.vphi_max},
     .cells = {NVTHETA, NVPHI},
 
-    .hamil = evalHamiltonian,
-    .hamil_ctx = &ctx,
-    .h_ij = evalMetric,
-    .h_ij_ctx = &ctx,
-    .h_ij_inv = evalInvMetric,
-    .h_ij_inv_ctx = &ctx,
-    .det_h = evalMetricDet,
-    .det_h_ctx = &ctx,
-
     .use_extended_hamil_def = true,
-    .background_flows = evalFlows,
-    .background_flows_ctx = &ctx,
-    .effective_potential = evalEffectivePot,
-    .effective_potential_ctx = &ctx,
 
     .num_init = 1,
     .projection[0] =
@@ -316,7 +238,16 @@ main(int argc, char **argv)
     .basis_type = app_args.basis_type,
     .cfl_frac = ctx.cfl_frac,
 
-    .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}}},
+    .geometry =
+      {
+        .chart = GKYL_CHART_SPH,
+        .coordinates = {1, 2},
+        .is_held = {true},
+        .held = {1.0},
+        .topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}},
+      },
+
+    .spacetime = {.frame_rotation = ctx.omega},
 
     .num_species = 1,
     .species =

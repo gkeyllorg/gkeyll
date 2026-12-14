@@ -53,11 +53,22 @@ struct trapped_well_ctx {
   int num_failures_max; // Maximum allowable number of consecutive small time-steps.
 };
 
+// External potential of the harmonic well, phi = x^2 (and no vector potential).
+void
+evalExtPot(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
+{
+  double x = xn[0];
+  fout[0] = x * x;
+  fout[1] = 0.0;
+  fout[2] = 0.0;
+  fout[3] = 0.0;
+}
+
 struct trapped_well_ctx
 create_ctx(void)
 {
   double mass = 1.0; // Neutral mass.
-  double charge = 0.0; // Neutral charge.
+  double charge = 1.0; // Charge: the potential acts with charge / mass.
   double vt = 1.0; // Momentum scale.
   double t_period = M_PI * sqrt(2.0); // Oscillation period in the well, 2 pi / sqrt(2).
 
@@ -110,40 +121,6 @@ evalInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, v
   fout[0] = (fabs(p_x_dot) < sqrt(2.0) * (1.0 - fabs(x))) ? 1.0 : 1.0e-10;
 }
 
-void
-evalHamiltonian(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct trapped_well_ctx *app = ctx;
-  double x = xn[0], p_x_dot = xn[1];
-
-  // Canonical Hamiltonian with the harmonic well: H = p^2/2 + x^2.
-  fout[0] = (0.5 * p_x_dot * p_x_dot) + (x * x);
-}
-
-void
-evalInvMetric(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct trapped_well_ctx *app = ctx;
-  // Set inverse metric tensor (xx component).
-  fout[0] = 1.0;
-}
-
-void
-evalMetric(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct trapped_well_ctx *app = ctx;
-  // Set metric tensor (xx component).
-  fout[0] = 1.0;
-}
-
-void
-evalMetricDet(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct trapped_well_ctx *app = ctx;
-  // Set metric tensor determinant.
-  fout[0] = 1.0;
-}
-
 int
 main(int argc, char **argv)
 {
@@ -175,15 +152,6 @@ main(int argc, char **argv)
     .upper = {ctx.vx_max},
     .cells = {NVX},
 
-    .hamil = evalHamiltonian,
-    .hamil_ctx = &ctx,
-    .h_ij = evalMetric,
-    .h_ij_ctx = &ctx,
-    .h_ij_inv = evalInvMetric,
-    .h_ij_inv_ctx = &ctx,
-    .det_h = evalMetricDet,
-    .det_h_ctx = &ctx,
-
     .num_init = 1,
     .projection[0] = {.proj_id = GKYL_PROJ_FUNC, .func = evalInit, .ctx_func = &ctx},
 
@@ -191,6 +159,16 @@ main(int argc, char **argv)
 
     .num_diag_moments = 4,
     .diag_moments = {GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_LTE, GKYL_F_MOMENT_ENERGY},
+  };
+
+  // Field: the fixed potential of the well (no potential is solved for: epsilon0 = 0).
+  struct gkyl_vlasov_field field = {
+    .field_id = GKYL_FIELD_PHI,
+    .epsilon0 = 0.0,
+    .poisson_bcs = {.lo_type = {GKYL_POISSON_DIRICHLET}, .up_type = {GKYL_POISSON_DIRICHLET}},
+    .external_potentials = evalExtPot,
+    .external_potentials_ctx = &ctx,
+    .external_potentials_evolve = false,
   };
 
   // Vlasov app (no field).
@@ -220,7 +198,7 @@ main(int argc, char **argv)
         },
       },
 
-    .skip_field = true,
+    .field = field,
 
     .parallelism = {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0]}, .comm = comm},
   };

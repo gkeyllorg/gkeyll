@@ -5,6 +5,7 @@
 #include <gkyl_dg_gr_maxwell_geom.h>
 #include <gkyl_dg_gr_maxwell_surf_and_vol_nodes.h>
 #include <gkyl_gr_spacetime_eval.h>
+#include <gkyl_vlasov_chart_geom.h>
 #include <gkyl_vlasov_triad_geom.h>
 
 // Metric of the preset geometry of GR fields at a physical position, in the values of struct
@@ -282,6 +283,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
     // vdim needed for vierbein size
     int vdim = app->vdim;
     struct gkyl_triad_geom_ctx triad_ctx = {.mass_bh = vmg->mass_bh, .spin_bh = vmg->spin_bh};
+    // Without a preset geometry the vierbein is that of the chart and the spacetime of the app.
+    struct gkyl_vlasov_chart_geom_ctx chart_geom_ctx = {.chart_ctx = vmg->chart_ctx, .vdim = vdim};
 
     struct gkyl_dg_gr_maxwell_surf_and_vol_nodes *vierb_cov_proj =
       gkyl_dg_gr_maxwell_surf_and_vol_nodes_inew(&(struct gkyl_dg_gr_maxwell_surf_and_vol_nodes_inp
@@ -290,8 +293,10 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
         .basis = &app->basis,
         .num_ret_vals = vdim * vdim,
         .polyorder = vm_app_inp->poly_order,
-        .eval = gkyl_vlasov_triad_preset_vierbein(vdim, vmg->triad_preset_geom_type),
-        .ctx = &triad_ctx,
+        .eval = vmg->use_preset_geom ?
+                  gkyl_vlasov_triad_preset_vierbein(vdim, vmg->triad_preset_geom_type) :
+                  gkyl_vlasov_chart_geom_eval_vierbein,
+        .ctx = vmg->use_preset_geom ? (void *)&triad_ctx : (void *)&chart_geom_ctx,
         // Sample the GR geometry at physical conf coordinates on mapped meshes.
         .c2p_func = vm_pos_c2p,
         .c2p_func_ctx = app->pos_map,
@@ -315,8 +320,10 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
         .basis = &app->basis,
         .num_ret_vals = vdim * vdim,
         .polyorder = vm_app_inp->poly_order,
-        .eval = gkyl_vlasov_triad_preset_vierbein_inv(vdim, vmg->triad_preset_geom_type),
-        .ctx = &triad_ctx,
+        .eval = vmg->use_preset_geom ?
+                  gkyl_vlasov_triad_preset_vierbein_inv(vdim, vmg->triad_preset_geom_type) :
+                  gkyl_vlasov_chart_geom_eval_vierbein_inv,
+        .ctx = vmg->use_preset_geom ? (void *)&triad_ctx : (void *)&chart_geom_ctx,
         // Sample the GR geometry at physical conf coordinates on mapped meshes.
         .c2p_func = vm_pos_c2p,
         .c2p_func_ctx = app->pos_map,
@@ -415,11 +422,9 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
   if (vmg->has_gr_em_triad_coupling && app->poly_order != 1) {
     gkyl_exit("vm_geom: GR-Maxwell fields coupled to kinetic species need polyOrder = 1.");
   }
-  // The vierbeins and the Hamiltonian of kinetic species come from the preset geometry only.
-  if (vmg->spacetime && num_kinetic > 0) {
-    gkyl_exit(
-      "vm_geom: a spacetime object sets the geometry of GR fields only; kinetic species need the preset geometry."
-    );
+  // A preset geometry is its own spacetime.
+  if (vmg->spacetime && vmg->use_preset_geom) {
+    gkyl_exit("vm_geom: a preset triad geometry (geom.use_preset_geom) takes no spacetime.");
   }
 
   // Metric of the GR geometry at a physical position: that of the spacetime of the app in its
@@ -433,7 +438,13 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
     .chart_param = vmg->chart_param,
     .ndim = app->cdim,
     .spacetime = vmg->spacetime,
+    .frame_rotation = vm_app_inp->spacetime.frame_rotation,
   };
+  for (int c = 0; c < 3; ++c) {
+    vmg->chart_ctx.coords[c] = vm_app_inp->geometry.coordinates[c];
+    vmg->chart_ctx.is_held[c] = vm_app_inp->geometry.is_held[c];
+    vmg->chart_ctx.held[c] = vm_app_inp->geometry.held[c];
+  }
   vmg->use_chart = vmg->spacetime != 0 || !vmg->use_preset_geom;
   if (vmg->use_preset_geom && vmg->chart != GKYL_CHART_CART) {
     gkyl_exit("vm_geom: a preset triad geometry has its own coordinates; the chart of the "
@@ -442,7 +453,10 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
   vmg->metric_func = 0;
   vmg->metric_ctx = 0;
   if (vmg->use_chart && (vmg->spacetime || vmg->has_gr_fields)) {
-    vm_geom_check_chart_symmetry(app, &vmg->chart_ctx);
+    // The fluids and the field have all three directions; a kinetic species checks its own.
+    if (num_kinetic < vm_app_inp->num_species || vmg->has_gr_fields) {
+      vm_geom_check_chart_symmetry(app, &vmg->chart_ctx);
+    }
     vmg->metric_func = gkyl_chart_eval_metric_point;
     vmg->metric_ctx = &vmg->chart_ctx;
   } else if (vmg->has_gr_fields) {

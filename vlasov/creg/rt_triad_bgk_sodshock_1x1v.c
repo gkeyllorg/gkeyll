@@ -149,32 +149,6 @@ evalNu(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, voi
   fout[0] = app->nu;
 }
 
-void
-evalCovTangentBasis(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct sodshock_ctx *app = ctx;
-  // Cartesian coordinates: the tangent basis is the unit vector.
-  fout[0] = 1.0;
-}
-
-void
-evalTriadBasis(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct sodshock_ctx *app = ctx;
-  // Orthonormal triad: the unit vector.
-  fout[0] = 1.0;
-}
-
-void
-evalTriadBasisGradient(
-  double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx
-)
-{
-  struct sodshock_ctx *app = ctx;
-  // The triad is constant.
-  fout[0] = 0.0;
-}
-
 int
 main(int argc, char **argv)
 {
@@ -205,14 +179,6 @@ main(int argc, char **argv)
     .lower = {-ctx.vx_max},
     .upper = {ctx.vx_max},
     .cells = {NVX},
-
-    // Geometry from the covariant tangent basis e_i and the orthonormal triad sigma_a.
-    .cov_tangent_basis = evalCovTangentBasis,
-    .cov_tangent_basis_ctx = &ctx,
-    .triad_basis = evalTriadBasis,
-    .triad_basis_ctx = &ctx,
-    .triad_basis_gradient = evalTriadBasisGradient,
-    .triad_basis_gradient_ctx = &ctx,
 
     .num_init = 1,
     .projection[0] =

@@ -125,6 +125,30 @@ dg_geom_vertex_data(
   }
 }
 
+// Data vd of the vertex with linear index v of a cell (dg_geom_vertex_data) in units of the
+// reference cell [-1, 1]^ndim, each derivative in direction d scaled by dx[d] / 2, stored in the
+// cell data cvd at cvd[(v * ndim + c) * num_der + a].
+static void
+dg_geom_cell_vertex(
+  int ndim, const double *dx, const struct gkyl_range *corner_range, long v, const double *vd,
+  double *cvd
+)
+{
+  long num_der = corner_range->volume;
+  struct gkyl_range_iter der_iter;
+  gkyl_range_iter_init(&der_iter, corner_range);
+  while (gkyl_range_iter_next(&der_iter)) {
+    double scale = 1.0;
+    for (int d = 0; d < ndim; ++d) {
+      scale *= der_iter.idx[d] == 1 ? 0.5 * dx[d] : 1.0;
+    }
+    long a = gkyl_range_idx(corner_range, der_iter.idx);
+    for (int c = 0; c < ndim; ++c) {
+      cvd[(v * ndim + c) * num_der + a] = scale * vd[c * num_der + a];
+    }
+  }
+}
+
 // Vertex data of the cell idx in units of the reference cell [-1, 1]^ndim: each derivative in
 // direction d is scaled by dx[d] / 2. The vertices of the cell are the multi-indices of
 // corner_range (0 for the lower and 1 for the upper vertex in each direction): the data of the
@@ -136,8 +160,7 @@ dg_geom_cell_data(
   const struct gkyl_range *vrange, const struct gkyl_array *vdata, const int *idx, double *cvd
 )
 {
-  long num_der = corner_range->volume;
-  struct gkyl_range_iter vert_iter, der_iter;
+  struct gkyl_range_iter vert_iter;
   gkyl_range_iter_init(&vert_iter, corner_range);
   while (gkyl_range_iter_next(&vert_iter)) {
     int vidx[GKYL_MAX_CDIM];
@@ -146,18 +169,7 @@ dg_geom_cell_data(
     }
     const double *vd = gkyl_array_cfetch(vdata, gkyl_range_idx(vrange, vidx));
     long v = gkyl_range_idx(corner_range, vert_iter.idx);
-
-    gkyl_range_iter_init(&der_iter, corner_range);
-    while (gkyl_range_iter_next(&der_iter)) {
-      double scale = 1.0;
-      for (int d = 0; d < ndim; ++d) {
-        scale *= der_iter.idx[d] == 1 ? 0.5 * dx[d] : 1.0;
-      }
-      long a = gkyl_range_idx(corner_range, der_iter.idx);
-      for (int c = 0; c < ndim; ++c) {
-        cvd[(v * ndim + c) * num_der + a] = scale * vd[c * num_der + a];
-      }
-    }
+    dg_geom_cell_vertex(ndim, dx, corner_range, v, vd, cvd);
   }
 }
 
@@ -455,6 +467,47 @@ dg_geom_populate(struct gkyl_dg_geom *dgg, const struct gkyl_dg_geom_inp *inp)
 
   gkyl_free(curl_pot);
   gkyl_array_release(vdata);
+}
+
+void
+gkyl_dg_geom_map_cell_set(
+  struct gkyl_dg_geom_map_cell *cell, const struct gkyl_rect_grid *grid, evalf_t mapc2p, void *ctx,
+  const int *idx
+)
+{
+  int ndim = grid->ndim;
+  struct gkyl_range corner_range;
+  dg_geom_tensor_range_init(&corner_range, ndim, 2);
+
+  struct gkyl_range_iter vert_iter;
+  gkyl_range_iter_init(&vert_iter, &corner_range);
+  while (gkyl_range_iter_next(&vert_iter)) {
+    int vidx[GKYL_MAX_CDIM];
+    for (int d = 0; d < ndim; ++d) {
+      vidx[d] = idx[d] + vert_iter.idx[d];
+    }
+    double xv[GKYL_MAX_CDIM], vd[3 * 8];
+    gkyl_rect_grid_ll_node(grid, vidx, xv);
+    dg_geom_vertex_data(ndim, grid->dx, mapc2p, ctx, &corner_range, xv, vd);
+    long v = gkyl_range_idx(&corner_range, vert_iter.idx);
+    dg_geom_cell_vertex(ndim, grid->dx, &corner_range, v, vd, cell->cvd);
+  }
+  for (int d = 0; d < ndim; ++d) {
+    cell->idx[d] = idx[d];
+  }
+  cell->is_set = true;
+}
+
+void
+gkyl_dg_geom_map_cell_eval(
+  const struct gkyl_dg_geom_map_cell *cell, const struct gkyl_rect_grid *grid, const double *eta,
+  struct gkyl_vec3 *x, struct gkyl_vec3 tang[3]
+)
+{
+  struct gkyl_range corner_range;
+  dg_geom_tensor_range_init(&corner_range, grid->ndim, 2);
+  *x = (struct gkyl_vec3){{0.0, 0.0, 0.0}};
+  dg_geom_tangents(grid->ndim, grid->dx, &corner_range, cell->cvd, eta, x, tang);
 }
 
 struct gkyl_dg_geom *

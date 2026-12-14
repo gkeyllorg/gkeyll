@@ -63,18 +63,12 @@ vlasovApp = Vlasov.App.new {
 
   -- Boundary conditions for configuration space.
   geometry = Vlasov.Geometry.new {
+    chart = "cylindrical",
+
     topology = { -- Kind of the edges of each direction.
       { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
       { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- y-direction.
     },
-  },
-
-  -- Preset geometry.
-  geom = Vlasov.Geom.new {
-    usePresetGeom = true,
-    triadPresetGeomType = G0.TriadGeom.Cylindrical_rz,
-    massBH = 0.0,
-    spinBH = 0.0,
   },
 
   -- Neutral species.

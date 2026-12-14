@@ -151,54 +151,6 @@ evalNu(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, voi
   fout[0] = app->nu;
 }
 
-void
-evalCovTangentBasis(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct annulus_equilibrium_ctx *app = ctx;
-  double q_r = xn[0];
-  double q_theta = 0.0;
-
-  // Covariant tangent basis e_i . sigma_j of polar coordinates (row i, column j).
-  fout[0] = cos(q_theta);
-  fout[1] = sin(q_theta);
-  fout[2] = -q_r * sin(q_theta);
-  fout[3] = q_r * cos(q_theta);
-}
-
-void
-evalTriadBasis(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct annulus_equilibrium_ctx *app = ctx;
-  double q_r = xn[0];
-  double q_theta = 0.0;
-
-  // Orthonormal triad sigma_a . sigma_j (unit radial and azimuthal vectors).
-  fout[0] = cos(q_theta);
-  fout[1] = sin(q_theta);
-  fout[2] = -sin(q_theta);
-  fout[3] = cos(q_theta);
-}
-
-void
-evalTriadBasisGradient(
-  double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx
-)
-{
-  struct annulus_equilibrium_ctx *app = ctx;
-  double q_r = xn[0];
-  double q_theta = 0.0;
-
-  // d(sigma_a . sigma_j)/dx^k for x^k = r, theta (four components each).
-  fout[0] = 0.0;
-  fout[1] = 0.0;
-  fout[2] = 0.0;
-  fout[3] = 0.0;
-  fout[4] = -sin(q_theta);
-  fout[5] = cos(q_theta);
-  fout[6] = -cos(q_theta);
-  fout[7] = -sin(q_theta);
-}
-
 int
 main(int argc, char **argv)
 {
@@ -230,14 +182,6 @@ main(int argc, char **argv)
     .lower = {-ctx.vr_max, ctx.vtheta_lo},
     .upper = {ctx.vr_max, ctx.vtheta_hi},
     .cells = {NVR, NVTHETA},
-
-    // Geometry from the covariant tangent basis e_i and the orthonormal triad sigma_a.
-    .cov_tangent_basis = evalCovTangentBasis,
-    .cov_tangent_basis_ctx = &ctx,
-    .triad_basis = evalTriadBasis,
-    .triad_basis_ctx = &ctx,
-    .triad_basis_gradient = evalTriadBasisGradient,
-    .triad_basis_gradient_ctx = &ctx,
 
     .num_init = 1,
     .projection[0] =
@@ -284,7 +228,11 @@ main(int argc, char **argv)
     .basis_type = app_args.basis_type,
     .cfl_frac = ctx.cfl_frac,
 
-    .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}}},
+    .geometry =
+      {
+        .chart = GKYL_CHART_POLAR,
+        .topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}},
+      },
 
     .num_species = 1,
     .species =

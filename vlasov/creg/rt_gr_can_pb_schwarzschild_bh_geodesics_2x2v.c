@@ -17,6 +17,7 @@
 #include <time.h>
 
 #include <gkyl_alloc.h>
+#include <gkyl_gr_schwarzschild.h>
 #include <gkyl_vlasov.h>
 #include <gkyl_vlasov_run.h>
 #include <gkyl_util.h>
@@ -145,56 +146,6 @@ evalInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, v
   fout[0] = g;
 }
 
-void
-evalHamiltonian(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct schwarzschild_ctx *app = ctx;
-  double q_r = xn[0];
-  double p_r_dot = xn[2], p_theta_dot = xn[3];
-  double f = 1.0 - (2.0 * app->bh_mass / q_r);
-
-  // Massive-particle Hamiltonian in the Schwarzschild equatorial plane, H = alpha gamma (no shift).
-  double gamma = sqrt(1.0 + (f * p_r_dot * p_r_dot) + (p_theta_dot * p_theta_dot / (q_r * q_r)));
-  fout[0] = sqrt(f) * gamma;
-}
-
-void
-evalInvMetric(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct schwarzschild_ctx *app = ctx;
-  double q_r = xn[0];
-  double f = 1.0 - (2.0 * app->bh_mass / q_r);
-
-  // Set inverse spatial metric (rr, rtheta, thetatheta components).
-  fout[0] = f;
-  fout[1] = 0.0;
-  fout[2] = 1.0 / (q_r * q_r);
-}
-
-void
-evalMetric(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct schwarzschild_ctx *app = ctx;
-  double q_r = xn[0];
-  double f = 1.0 - (2.0 * app->bh_mass / q_r);
-
-  // Set spatial metric (rr, rtheta, thetatheta components).
-  fout[0] = 1.0 / f;
-  fout[1] = 0.0;
-  fout[2] = q_r * q_r;
-}
-
-void
-evalMetricDet(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct schwarzschild_ctx *app = ctx;
-  double q_r = xn[0];
-  double f = 1.0 - (2.0 * app->bh_mass / q_r);
-
-  // Set metric determinant (square root of det g).
-  fout[0] = q_r / sqrt(f);
-}
-
 int
 main(int argc, char **argv)
 {
@@ -223,28 +174,23 @@ main(int argc, char **argv)
 
   // Neutral species.
   struct gkyl_vlasov_kinetic_species neut = {
-    .model_id = GKYL_MODEL_CANONICAL_PB,
+    .model_id = GKYL_MODEL_CANONICAL_PB_GR,
     .lower = {-ctx.vr_max, ctx.ptheta_lo},
     .upper = {ctx.vr_max, ctx.ptheta_hi},
     .cells = {NVR, NVTHETA},
-
-    .hamil = evalHamiltonian,
-    .hamil_ctx = &ctx,
-    .h_ij = evalMetric,
-    .h_ij_ctx = &ctx,
-    .h_ij_inv = evalInvMetric,
-    .h_ij_inv_ctx = &ctx,
-    .det_h = evalMetricDet,
-    .det_h_ctx = &ctx,
 
     .num_init = 1,
     .projection[0] = {.proj_id = GKYL_PROJ_FUNC, .func = evalInit, .ctx_func = &ctx},
 
     .bcx = {.lower = {.type = GKYL_SPECIES_ABSORB}, .upper = {.type = GKYL_SPECIES_ABSORB}},
 
-    .num_diag_moments = 4,
-    .diag_moments = {GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_LTE, GKYL_F_MOMENT_ENERGY},
+    .num_diag_moments = 3,
+    .diag_moments = {GKYL_F_MOMENT_M0, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_ENERGY},
   };
+
+  // Spacetime: a black hole in Schwarzschild coordinates.
+  struct gkyl_gr_spacetime *spacetime =
+    gkyl_gr_schwarzschild_new(false, ctx.bh_mass, 0.0, 0.0, 0.0);
 
   // Vlasov app (no field).
   struct gkyl_vm app_inp = {
@@ -261,12 +207,16 @@ main(int argc, char **argv)
 
     .geometry =
       {
+        .chart = GKYL_CHART_SPH,
+        .coordinates = {0, 2},
         .topology =
           {
             {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
             {.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC},
           },
       },
+
+    .spacetime = {.metric = spacetime},
 
     .num_species = 1,
     .species =
@@ -307,6 +257,7 @@ main(int argc, char **argv)
   int status = gkyl_vlasov_run_simulation(&run_inp);
 
   gkyl_vlasov_comms_release(comm);
+  gkyl_gr_spacetime_release(spacetime);
 
 #ifdef GKYL_HAVE_MPI
   if (app_args.use_mpi) {

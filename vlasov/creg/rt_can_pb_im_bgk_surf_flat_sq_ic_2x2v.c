@@ -132,49 +132,6 @@ evalNu(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, voi
   fout[0] = app->nu;
 }
 
-void
-evalHamiltonian(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct flat_sq_ic_ctx *app = ctx;
-  double p_x_dot = xn[2], p_y_dot = xn[3];
-
-  double inv_metric_aa = 1.0;
-  double inv_metric_ab = 0.0;
-  double inv_metric_bb = 1.0;
-
-  // Canonical Hamiltonian H = (1/2) g^ij p_i p_j.
-  fout[0] = (0.5 * inv_metric_aa * p_x_dot * p_x_dot) + (inv_metric_ab * p_x_dot * p_y_dot) +
-            (0.5 * inv_metric_bb * p_y_dot * p_y_dot);
-}
-
-void
-evalInvMetric(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct flat_sq_ic_ctx *app = ctx;
-  // Set inverse metric tensor (aa, ab, bb components).
-  fout[0] = 1.0;
-  fout[1] = 0.0;
-  fout[2] = 1.0;
-}
-
-void
-evalMetric(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct flat_sq_ic_ctx *app = ctx;
-  // Set metric tensor (aa, ab, bb components).
-  fout[0] = 1.0;
-  fout[1] = 0.0;
-  fout[2] = 1.0;
-}
-
-void
-evalMetricDet(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct flat_sq_ic_ctx *app = ctx;
-  // Set metric tensor determinant (square root of det g).
-  fout[0] = 1.0;
-}
-
 int
 main(int argc, char **argv)
 {
@@ -207,15 +164,6 @@ main(int argc, char **argv)
     .lower = {-ctx.vx_max, -ctx.vy_max},
     .upper = {ctx.vx_max, ctx.vy_max},
     .cells = {NVX, NVY},
-
-    .hamil = evalHamiltonian,
-    .hamil_ctx = &ctx,
-    .h_ij = evalMetric,
-    .h_ij_ctx = &ctx,
-    .h_ij_inv = evalInvMetric,
-    .h_ij_inv_ctx = &ctx,
-    .det_h = evalMetricDet,
-    .det_h_ctx = &ctx,
 
     .num_init = 1,
     .projection[0] = {.proj_id = GKYL_PROJ_FUNC, .func = evalInit, .ctx_func = &ctx},

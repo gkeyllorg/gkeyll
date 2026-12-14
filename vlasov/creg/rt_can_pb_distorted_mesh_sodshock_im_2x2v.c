@@ -62,6 +62,15 @@ struct distorted_mesh_ctx {
   int num_failures_max; // Maximum allowable number of consecutive small time-steps.
 };
 
+// Mapping of the grid to the plane: x = z1, y = z2 + eps cos(pi z1).
+void
+mapc2p(double t, const double *GKYL_RESTRICT xc, double *GKYL_RESTRICT xp, void *ctx)
+{
+  struct distorted_mesh_ctx *app = ctx;
+  xp[0] = xc[0];
+  xp[1] = xc[1] + app->eps * cos(M_PI * xc[0]);
+}
+
 struct distorted_mesh_ctx
 create_ctx(void)
 {
@@ -167,57 +176,6 @@ evalNu(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, voi
   fout[0] = app->nu;
 }
 
-void
-evalHamiltonian(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct distorted_mesh_ctx *app = ctx;
-  double q_z1 = xn[0];
-  double hp = -app->eps * M_PI * sin(M_PI * q_z1);
-  double p_z1_dot = xn[2], p_z2_dot = xn[3];
-
-  double inv_metric_aa = 1.0;
-  double inv_metric_ab = -hp;
-  double inv_metric_bb = 1.0 + (hp * hp);
-
-  // Canonical Hamiltonian H = (1/2) g^ij p_i p_j.
-  fout[0] = (0.5 * inv_metric_aa * p_z1_dot * p_z1_dot) + (inv_metric_ab * p_z1_dot * p_z2_dot) +
-            (0.5 * inv_metric_bb * p_z2_dot * p_z2_dot);
-}
-
-void
-evalInvMetric(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct distorted_mesh_ctx *app = ctx;
-  double q_z1 = xn[0];
-  double hp = -app->eps * M_PI * sin(M_PI * q_z1);
-  // Set inverse metric tensor (aa, ab, bb components).
-  fout[0] = 1.0;
-  fout[1] = -hp;
-  fout[2] = 1.0 + (hp * hp);
-}
-
-void
-evalMetric(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct distorted_mesh_ctx *app = ctx;
-  double q_z1 = xn[0];
-  double hp = -app->eps * M_PI * sin(M_PI * q_z1);
-  // Set metric tensor (aa, ab, bb components).
-  fout[0] = 1.0 + (hp * hp);
-  fout[1] = hp;
-  fout[2] = 1.0;
-}
-
-void
-evalMetricDet(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
-{
-  struct distorted_mesh_ctx *app = ctx;
-  double q_z1 = xn[0];
-  double hp = -app->eps * M_PI * sin(M_PI * q_z1);
-  // Set metric tensor determinant (square root of det g).
-  fout[0] = 1.0;
-}
-
 int
 main(int argc, char **argv)
 {
@@ -250,15 +208,6 @@ main(int argc, char **argv)
     .lower = {-ctx.vz1_max, -ctx.vz2_max},
     .upper = {ctx.vz1_max, ctx.vz2_max},
     .cells = {NVZ1, NVZ2},
-
-    .hamil = evalHamiltonian,
-    .hamil_ctx = &ctx,
-    .h_ij = evalMetric,
-    .h_ij_ctx = &ctx,
-    .h_ij_inv = evalInvMetric,
-    .h_ij_inv_ctx = &ctx,
-    .det_h = evalMetricDet,
-    .det_h_ctx = &ctx,
 
     .num_init = 1,
     .projection[0] =
@@ -308,6 +257,8 @@ main(int argc, char **argv)
 
     .geometry =
       {
+        .mapc2p = mapc2p,
+        .c2p_ctx = &ctx,
         .topology =
           {
             {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},

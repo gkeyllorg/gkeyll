@@ -143,7 +143,7 @@ static const double wave_frame[3][3][3][3] = {
   {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {{0, 1, 0}, {1, 0, 0}, {0, 0, -1}}},
   {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}},
    {{0, 1, 0}, {0, 0, 1}, {1, 0, 0}},
-   {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}}},
+   {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}}}
 };
 
 // Direction k of the edge e_k of a face from which gkyl_wave_geom makes tau1:
@@ -870,6 +870,66 @@ test_dg_geom_proj_jac(void)
   }
 }
 
+// The cubic of the map in one cell (gkyl_dg_geom_map_cell_set, _eval): at the volume nodes of
+// every cell of the extended range the position and the tangents are those the geometry object
+// stores (the same cubic, bit for bit), and at a point of a face the tangents of the two cells
+// agree (the cubic is C^1).
+void
+test_dg_geom_map_cell(void)
+{
+  double lower[] = {0.5, 0.0}, upper[] = {1.5, 0.5 * M_PI};
+  int cells[] = {6, 5}, nquad = 2;
+  struct gkyl_rect_grid grid;
+  struct gkyl_range local, local_ext;
+  struct gkyl_dg_geom *dgg =
+    mk_geom(2, lower, upper, cells, nquad, 0, polar_map, 0, &grid, &local, &local_ext);
+
+  bool is_same = true;
+  double jump = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    struct gkyl_dg_geom_map_cell cell = {0};
+    gkyl_dg_geom_map_cell_set(&cell, &grid, polar_map, 0, iter.idx);
+    const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
+    for (long q = 0; q < dgg->vol_quad_range.volume; ++q) {
+      struct gkyl_vec3 x, tang[3];
+      gkyl_dg_geom_map_cell_eval(&cell, &grid, &dgg->vol_ords[2 * q], &x, tang);
+      for (int c = 0; c < 3; ++c) {
+        is_same = is_same && x.x[c] == vg[q].x.x[c];
+        for (int k = 0; k < 3; ++k) {
+          is_same = is_same && tang[k].x[c] == vg[q].tang[k].x[c];
+        }
+      }
+    }
+    // The upper face of this cell along each direction and the lower face of the next cell.
+    for (int d = 0; d < 2; ++d) {
+      if (iter.idx[d] < local_ext.upper[d]) {
+        int idx_up[2] = {iter.idx[0], iter.idx[1]};
+        idx_up[d] += 1;
+        struct gkyl_dg_geom_map_cell cell_up = {0};
+        gkyl_dg_geom_map_cell_set(&cell_up, &grid, polar_map, 0, idx_up);
+        double eta_lo[2] = {0.3, 0.3}, eta_up[2] = {0.3, 0.3};
+        eta_lo[d] = 1.0;
+        eta_up[d] = -1.0;
+        struct gkyl_vec3 x_lo, x_up, tang_lo[3], tang_up[3];
+        gkyl_dg_geom_map_cell_eval(&cell, &grid, eta_lo, &x_lo, tang_lo);
+        gkyl_dg_geom_map_cell_eval(&cell_up, &grid, eta_up, &x_up, tang_up);
+        for (int c = 0; c < 2; ++c) {
+          jump = fmax(jump, fabs(x_lo.x[c] - x_up.x[c]));
+          for (int k = 0; k < 2; ++k) {
+            jump = fmax(jump, fabs(tang_lo[k].x[c] - tang_up[k].x[c]));
+          }
+        }
+      }
+    }
+  }
+  TEST_CHECK(is_same);
+  TEST_CHECK(jump < 1.0e-13);
+  TEST_MSG("jump of the position and the tangents of the cubic across faces: %g", jump);
+  gkyl_dg_geom_release(dgg);
+}
+
 TEST_LIST = {
   {"dg_geom_identity", test_dg_geom_identity},
   {"dg_geom_affine", test_dg_geom_affine},
@@ -878,5 +938,6 @@ TEST_LIST = {
   {"dg_geom_rotation", test_dg_geom_rotation},
   {"dg_geom_convergence", test_dg_geom_convergence},
   {"dg_geom_proj_jac", test_dg_geom_proj_jac},
-  {NULL, NULL},
+  {"dg_geom_map_cell", test_dg_geom_map_cell},
+  {NULL, NULL}
 };

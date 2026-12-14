@@ -60,6 +60,8 @@ vlasovApp = Vlasov.App.new {
 
   -- Boundary conditions for configuration space.
   geometry = Vlasov.Geometry.new {
+    chart = "polar",
+
     topology = { -- Kind of the edges of each direction.
       { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
       { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- y-direction.
@@ -70,30 +72,6 @@ vlasovApp = Vlasov.App.new {
   neut = Vlasov.Species.new {
     modelID = G0.Model.Triad,
     charge = charge, mass = mass,
-
-    -- Geometry from the covariant tangent basis e_i and the orthonormal triad sigma_a.
-    covTangentBasis = function (t, xn)
-      local q_r = xn[1]
-      local q_theta = xn[2]
-
-      -- Covariant tangent basis e_i . sigma_j of polar coordinates (row i, column j).
-      return math.cos(q_theta), math.sin(q_theta), -q_r * math.sin(q_theta), q_r * math.cos(q_theta)
-    end,
-    triadBasis = function (t, xn)
-      local q_r = xn[1]
-      local q_theta = xn[2]
-
-      -- Orthonormal triad sigma_a . sigma_j (unit radial and azimuthal vectors).
-      return math.cos(q_theta), math.sin(q_theta), -math.sin(q_theta), math.cos(q_theta)
-    end,
-    triadBasisGradient = function (t, xn)
-      local q_r = xn[1]
-      local q_theta = xn[2]
-
-      -- d(sigma_a . sigma_j)/dx^k for x^k = r, theta (four components each).
-      return 0.0, 0.0, 0.0, 0.0, -math.sin(q_theta), math.cos(q_theta), -math.cos(q_theta),
-        -math.sin(q_theta)
-    end,
 
     -- Velocity space grid.
     lower = { -vr_max, -vtheta_max },

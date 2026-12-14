@@ -67,20 +67,6 @@ vlasovApp = Vlasov.App.new {
     modelID = G0.Model.Triad,
     charge = charge, mass = mass,
 
-    -- Geometry from the covariant tangent basis e_i and the orthonormal triad sigma_a.
-    covTangentBasis = function (t, xn)
-      -- Cartesian coordinates: the tangent basis is the unit vector.
-      return 1.0
-    end,
-    triadBasis = function (t, xn)
-      -- Orthonormal triad: the unit vector.
-      return 1.0
-    end,
-    triadBasisGradient = function (t, xn)
-      -- The triad is constant.
-      return 0.0
-    end,
-
     -- Velocity space grid.
     lower = { -vx_max },
     upper = { vx_max },

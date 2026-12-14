@@ -2,15 +2,13 @@
 
 #include <gkyl_chart.h>
 
-// Metric of the spacetime of the context in its chart at xn, with the coordinates the grid does
-// not carry at their symmetry values.
+// Metric of the spacetime of the context in its chart at xn, in the order of the directions of
+// the caller, with the coordinates the grid does not carry at their held or symmetry values.
 static void
 chart_eval_metric_point(double t, const double *xn, void *ctx, struct gkyl_gr_metric_point *mp)
 {
   const struct gkyl_chart_metric_ctx *chart_ctx = ctx;
-  double x[3];
-  gkyl_chart_coords(chart_ctx->chart, chart_ctx->ndim, xn, x);
-  gkyl_chart_metric_point(chart_ctx, t, x, mp);
+  gkyl_chart_metric_point_dirs(chart_ctx, t, xn, mp);
 }
 
 void
