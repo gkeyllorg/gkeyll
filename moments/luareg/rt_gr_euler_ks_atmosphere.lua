@@ -93,8 +93,7 @@ end
 -- Geometry: Schwarzschild in Cartesian Kerr-Schild coordinates.
 gr_euler = GREuler.new {
   gasGamma = gas_gamma,
-  rpType = "lax",
-  blackHoleParameters = { mass = mass_bh, spin = 0.0, posX = 0.0, posY = 0.0, posZ = 0.0 }
+  rpType = "lax"
 }
 
 momentApp = Moments.App.new {
@@ -114,7 +113,16 @@ momentApp = Moments.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction (x-direction only).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = {  }, -- Periodic directions (none).
+  geometry = Moments.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
+  },
+
+  -- Spacetime.
+  spacetime = Moments.Spacetime.new {
+    metric = Moments.Spacetime.BlackHole.new { mass = mass_bh, spin = 0.0, posX = 0.0, posY = 0.0, posZ = 0.0 },
+  },
 
   -- Fluid.
   gr_euler = Moments.Species.new {
@@ -124,7 +132,7 @@ momentApp = Moments.App.new {
     init = evalInit,
 
     evolve = true, -- Evolve species?
-    bcx = { G0.SpeciesBc.bcFixedFunc, G0.SpeciesBc.bcFixedFunc }, -- Lower and upper boundary conditions (x-direction).
+    bcx = { lower = { type = G0.SpeciesBc.bcFixedFunc }, upper = { type = G0.SpeciesBc.bcFixedFunc } }, -- Lower and upper boundary conditions (x-direction).
   },
 }
 

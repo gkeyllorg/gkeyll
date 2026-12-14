@@ -72,7 +72,11 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { 1 }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
+    },
+  },
 
   elc = Vlasov.FluidSpecies.new {
     charge = charge_elc, mass = mass_elc,

@@ -74,7 +74,7 @@ local fluid_species = Vlasov.FluidSpecies.new {
       return rho, mom_x, mom_y, mom_z, Etot
     end,
   
-    bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy } -- Copy boundary conditions (x-direction).
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } } -- Copy boundary conditions (x-direction).
 }
 
 collectgarbage("collect")
@@ -107,7 +107,11 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction (x-direction only).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
+  },
   
   -- Fluid.
   fluid = fluid_species,

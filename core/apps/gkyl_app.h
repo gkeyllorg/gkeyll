@@ -39,14 +39,42 @@ struct gkyl_app_parallelism_inp {
   struct gkyl_comm *comm; // Communicator to use.
 };
 
-// Boundary conditions on particles
+// Kind of an edge of the grid: what lies beyond it. The topology of an app gives one for the lower
+// and the upper edge of every grid direction.
+enum gkyl_topology_edge_type {
+  GKYL_TOPOLOGY_UNSET = 0, // Not given.
+  // Boundary of the domain: every species and the field give it a boundary condition.
+  GKYL_TOPOLOGY_PHYSICAL,
+  // Identified with the opposite edge of the direction (both edges): the mapping repeats up to a
+  // translation over the extent of the direction.
+  GKYL_TOPOLOGY_PERIODIC,
+  // Identified with the opposite edge of the direction (both edges) up to a rotation: the mapping
+  // repeats up to a rotation over the extent of the direction, and the vector components beyond an
+  // edge are those of the opposite edge rotated.
+  GKYL_TOPOLOGY_WEDGE,
+  // On the symmetry axis of the chart (r = 0 of the cylindrical chart, a pole of the spherical
+  // chart), where the faces have no area: no flux.
+  GKYL_TOPOLOGY_AXIS,
+  // The origin of the spherical chart (r = 0), where the faces have no area: no flux.
+  GKYL_TOPOLOGY_ORIGIN
+};
+
+// Kinds of the two edges of a grid direction.
+struct gkyl_topology_dir {
+  enum gkyl_topology_edge_type lower, upper;
+};
+
+// Boundary conditions on particles. Species give them on the edges the topology lists as physical
+// (GKYL_TOPOLOGY_PHYSICAL) and on no other edge.
 enum gkyl_species_bc_type {
-  GKYL_SPECIES_COPY = 0, // copy BCs
+  GKYL_SPECIES_BC_UNSET = 0, // Not given.
+  GKYL_SPECIES_COPY, // copy BCs
   GKYL_SPECIES_SKIP, // Do not apply any BCs to field
   GKYL_SPECIES_REFLECT, // perfect reflector
   GKYL_SPECIES_ABSORB, // Absorbing BCs
   GKYL_SPECIES_NO_SLIP, // no-slip boundary conditions
-  GKYL_SPECIES_WEDGE, // specialized "wedge" BCs for RZ-theta
+  // Edge of a wedge (GKYL_TOPOLOGY_WEDGE). Set by the app from the topology; not an input.
+  GKYL_SPECIES_WEDGE,
   GKYL_SPECIES_FUNC, // Function boundary conditions
   GKYL_SPECIES_FIXED_FUNC, // Fixed function, time-independent, boundary conditions
   GKYL_SPECIES_EMISSION, // Emission spectrum BCs
@@ -58,23 +86,29 @@ enum gkyl_species_bc_type {
   // Open BCs: inflow BCs where the boundary cell flows in, copy BCs where it flows out
   GKYL_SPECIES_OPEN,
   // Axis of a chart of flat space (r = 0, or a pole of the spherical chart), where the faces have
-  // no area: no flux
+  // no area: no flux. Set by the app from the topology (GKYL_TOPOLOGY_AXIS, GKYL_TOPOLOGY_ORIGIN);
+  // not an input.
   GKYL_SPECIES_AXIS
 };
 
-// Boundary conditions on fields
+// Boundary conditions on fields. The field gives them on the edges the topology lists as physical
+// (GKYL_TOPOLOGY_PHYSICAL) and on no other edge.
 enum gkyl_field_bc_type {
-  GKYL_FIELD_COPY = 0, // copy BCs
+  GKYL_FIELD_BC_UNSET = 0, // Not given.
+  GKYL_FIELD_COPY, // copy BCs
   GKYL_FIELD_SKIP, // Do not apply any BCs to field
   GKYL_FIELD_PEC_WALL, // Maxwell's perfect electrical conductor (zero normal B and zero tangent E)
   GKYL_FIELD_SYM_WALL, // Maxwell's symmetry BC (zero normal E and zero tangent B)
   GKYL_FIELD_RESERVOIR, // Reservoir Maxwell's BCs for heat flux problem
-  GKYL_FIELD_WEDGE, // specialized "wedge" BCs for RZ-theta
+  // Edge of a wedge (GKYL_TOPOLOGY_WEDGE). Set by the app from the topology; not an input.
+  GKYL_FIELD_WEDGE,
   GKYL_FIELD_FUNC, // Function boundary conditions
   GKYL_FIELD_FIXED_FUNC, // Fixed function, time-independent, boundary conditions
   GKYL_FIELD_DIRICHLET, // Dirichlet boundary conditions
   GKYL_FIELD_NEUMANN, // Nemann boundary conditions
-  GKYL_FIELD_THETA_POLE, // Specialized BCs for theta=0 and theta=pi in spherical and spherical-like coordinates
+  // Pole of spherical and spherical-like coordinates (theta = 0 and theta = pi). Set by the app
+  // from the topology (GKYL_TOPOLOGY_AXIS); not an input.
+  GKYL_FIELD_THETA_POLE,
   GKYL_FIELD_NONE, // Do not apply any boundary conditions
   // Maxwell's absorbing (outflow) BC: only the outgoing waves at the boundary face
   GKYL_FIELD_ABSORB,

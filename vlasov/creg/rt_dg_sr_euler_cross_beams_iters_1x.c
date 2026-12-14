@@ -247,8 +247,7 @@ main(int argc, char **argv)
 
     .coll_exchange_iters = 2, // Iterations of the exchange between the species.
 
-    .num_periodic_dir = 1,
-    .periodic_dirs = {0},
+    .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC}}},
 
     .num_species = 2,
     .species =

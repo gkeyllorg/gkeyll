@@ -185,8 +185,7 @@ main(int argc, char **argv)
     .scheme_type = GKYL_MOMENT_MP,
     .mp_recon = app_args.mp_recon,
 
-    .num_periodic_dir = 1,
-    .periodic_dirs = {0},
+    .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC}}},
     .cfl_frac = ctx.cfl_frac,
 
     .field = field,

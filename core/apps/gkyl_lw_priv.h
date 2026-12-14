@@ -2,6 +2,7 @@
 
 #ifdef GKYL_HAVE_LUA
 
+#include <gkyl_app.h>
 #include <gkyl_basis.h>
 #include <gkyl_util.h>
 
@@ -69,6 +70,38 @@ void gkyl_register_species_bc_types(lua_State *L);
  * @param L Lua state to use.
  */
 void gkyl_register_field_bc_types(lua_State *L);
+
+/**
+ * Add the kinds of the edges of the grid (G0.Topology) into Lua interpreter.
+ *
+ * @param L Lua state to use.
+ */
+void gkyl_register_topology_types(lua_State *L);
+
+/**
+ * Topology of the geometry table on top of the stack: topology = { { lower = G0.Topology.<kind>,
+ * upper = G0.Topology.<kind> }, ... }, one entry per grid direction. Raises a Lua error when the
+ * table is missing or an entry lacks a side.
+ *
+ * @param L Lua state to use.
+ * @param block Name of the geometry constructor, for the message.
+ * @param topology On output, the kinds of the edges of each direction (GKYL_MAX_CDIM entries).
+ * @return Number of directions the table lists.
+ */
+int gkyl_lw_get_topology(lua_State *L, const char *block, struct gkyl_topology_dir *topology);
+
+/**
+ * Boundary-condition types of the two edges of a direction, from the table `key` of the table on
+ * top of the stack: key = { lower = { type = ... }, upper = { type = ... } }, with a side for each
+ * physical edge only. Raises a Lua error for any other form.
+ *
+ * @param L Lua state to use.
+ * @param block Name of the species or field constructor, for the message.
+ * @param key Name of the table ("bcx", "bcy" or "bcz").
+ * @param lower On output, type of the lower edge (0 when the table has no lower side).
+ * @param upper On output, type of the upper edge (0 when the table has no upper side).
+ */
+void gkyl_lw_get_bc_types(lua_State *L, const char *block, const char *key, int *lower, int *upper);
 
 /**
  * Wrapper around Lua function for use in eval callbacks.

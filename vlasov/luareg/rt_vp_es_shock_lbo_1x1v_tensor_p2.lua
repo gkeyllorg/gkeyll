@@ -81,7 +81,11 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction (x-direction only).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
+  },
 
   -- Electrons.
   elc = Vlasov.Species.new {

@@ -2,7 +2,7 @@
 // HLLC flux and the characteristic slope limiter: the problem of rt_dg_euler_sedov_2x (Section 4.2
 // of X. Zhang and C.-W. Shu (2010), "On positivity-preserving high order discontinuous Galerkin
 // schemes for compressible Euler equations on rectangular meshes", Journal of Computational Physics
-// 229: 8918-8934) with the radius as the coordinate of the grid. The chart (geom.chart) has the
+// 229: 8918-8934) with the radius as the coordinate of the grid. The chart (geometry) has the
 // coordinates (r, z, phi); the state is [rho, S_r, S_z, S_phi, E] with the momentum covariant,
 // evolved with the volume element r. A gas at rest with density 1 and gamma = 1.4 fills r < 1.1;
 // the first cell, the disc r < dr, holds the blast energy per unit length of the axis E = 0.979264
@@ -189,7 +189,7 @@ main(int argc, char **argv)
     .ctx = &ctx,
     .limit_fluid = true,
 
-    .bcx = {GKYL_SPECIES_AXIS, GKYL_SPECIES_COPY},
+    .bcx = {.upper = {.type = GKYL_SPECIES_COPY}},
   };
 
   // Vlasov app (fluids and field).
@@ -205,11 +205,12 @@ main(int argc, char **argv)
     .basis_type = app_args.basis_type,
     .cfl_frac = ctx.cfl_frac,
 
-    .num_periodic_dir = 0,
-    .periodic_dirs = {},
-
-    // Chart of flat space: cylindrical, with the grid in r.
-    .geom = {.chart = GKYL_FLAT_CHART_CYL},
+    .geometry =
+      {
+        // Chart of flat space: cylindrical, with the grid in r.
+        .chart = GKYL_FLAT_CHART_CYL,
+        .topology = {{.lower = GKYL_TOPOLOGY_AXIS, .upper = GKYL_TOPOLOGY_PHYSICAL}},
+      },
 
     .num_species = 1,
     .species = {{.name = "euler", .type = GKYL_SPECIES_FLUID, .fluid = fluid}},

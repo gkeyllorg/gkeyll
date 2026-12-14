@@ -192,7 +192,7 @@ main(int argc, char **argv)
     .init = evalSREulerInit,
     .ctx = &ctx,
 
-    .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_REFLECT},
+    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_REFLECT}},
   };
 
   // Vlasov-Maxwell app.
@@ -209,8 +209,7 @@ main(int argc, char **argv)
     .basis_type = app_args.basis_type,
     .cfl_frac = ctx.cfl_frac,
 
-    .num_periodic_dir = 0,
-    .periodic_dirs = {},
+    .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}}},
 
     .num_species = 1,
     .species = {{.name = "sr_euler", .type = GKYL_SPECIES_FLUID, .fluid = fluid}},

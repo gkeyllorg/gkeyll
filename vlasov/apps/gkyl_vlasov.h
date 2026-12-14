@@ -226,6 +226,15 @@ struct gkyl_vlasov_bcs {
   struct gkyl_vlasov_bc lower, upper;
 };
 
+// Boundary condition of the field on an edge, and those of the two edges of a direction.
+struct gkyl_vlasov_field_bc {
+  enum gkyl_field_bc_type type;
+};
+
+struct gkyl_vlasov_field_bcs {
+  struct gkyl_vlasov_field_bc lower, upper;
+};
+
 // Source of a fluid species, added to the right-hand side of every stage.
 //   GKYL_FUNC_SOURCE: profile gives the rate of every component of the state (num_equations values).
 //   GKYL_PROJ_SOURCE (Euler and isothermal Euler): the fluid image of the LTE projections, with
@@ -298,17 +307,17 @@ struct vlasov_mapc2p_pos {
   void (*mapc2p_pos_func)(double t, const double *xc, double *xp, void *ctx);
 };
 
-// Parameters for Vlasov geometry.
+// Preset triad geometries of the kinetic species and of the GR field.
 struct gkyl_vlasov_geom {
   double spin_bh, mass_bh; // Black hole spin and mass.
   bool use_preset_geom; // Use the preset triad geometry given by triad_preset_geom_type.
   enum gkyl_triad_preset_geom_type
     triad_preset_geom_type; // geom type for preset geometries for triads
-  // Spacetime whose lapse, shift and spatial metric set the geometry of the GR fields, in place of
-  // the preset geometry (NULL to use the preset), and the geometry of the GR Euler fluid species.
-  // The coordinates of the grid are the first cdim coordinates of the spacetime, the remaining
-  // ones being zero. Not with kinetic species.
-  const struct gkyl_gr_spacetime *spacetime;
+};
+
+// Geometry of the app: the coordinates the grid carries, the mapping into them, and the kind of
+// every edge of the grid.
+struct gkyl_vlasov_geometry {
   // Chart of flat space whose coordinates the grid has, or with mapc2p the coordinates the map
   // gives (default: Cartesian): cylindrical (r, z, phi) or spherical (r, theta, phi). The
   // coordinates beyond cdim are those of a symmetry of the solution (theta = pi/2 in the spherical
@@ -318,6 +327,50 @@ struct gkyl_vlasov_geom {
   // at the coordinates of the chart and the output is [rho, S_i, E], with the velocity u^i of the
   // primitive variables contravariant. Not with kinetic species, a field or a spacetime.
   enum gkyl_flat_chart chart;
+
+  void *c2p_ctx; // context for mapc2p function
+  // pointer to mapc2p function: xc are the computational space
+  // coordinates and on output xp are the corresponding physical space
+  // coordinates.
+  // The standard field (GKYL_FIELD_E_B) without species is solved on the mapped grid: its init
+  // function takes the physical coordinates, and its init function and output give the fields in
+  // the Cartesian components of the physical space.
+  // An Euler or isothermal Euler fluid species in a run without a field is solved on the mapped
+  // grid, at polynomial order 1: its init function takes the physical coordinates, and its init
+  // function and output give the state with the momentum in the Cartesian components of the
+  // physical space. The evolved state is the state times the Jacobian of the map; every frame is
+  // written with it in <name>-<species>_restart_<frame>.gkyl, which a restart reads. The physical
+  // edges take copy, reflecting or absorbing boundary conditions, each a boundary flux: at a copy
+  // edge that of the state of the boundary cell at the edge, at a reflecting wall that of the
+  // Riemann solver between that state and the same state with the momentum along the normal of the
+  // face reversed. With limit_fluid the characteristic slope limiter acts on the state without the
+  // Jacobian of the map and keeps the cell averages of the evolved state. Such a species takes no
+  // position map, diffusion, sources, collisions or forces.
+  void (*mapc2p)(double t, const double *xc, double *xp, void *ctx);
+
+  // Per-direction non-uniform configuration-space mapping (C^0 piecewise
+  // linear). Each direction with a NULL func is the identity map. This is a
+  // diagonal coordinate stretch and is independent of the general curvilinear
+  // mapc2p above (which feeds the wave_geom object).
+  struct vlasov_mapc2p_pos mapc2p_pos[GKYL_MAX_CDIM];
+
+  // Kind of the lower and of the upper edge of every grid direction (cdim entries, all needed):
+  // physical edges, where each species and the field give a boundary condition, and edges that
+  // take none: a periodic direction (with mapc2p, a map that repeats up to a translation over the
+  // extent of the direction), a wedge direction (a map that repeats up to a rotation over the
+  // extent of the direction: the state beyond an edge is that of the opposite edge with the
+  // momentum of an Euler or isothermal Euler fluid, or E and B of the standard field, rotated), an
+  // axis or the origin of the chart (faces without area).
+  struct gkyl_topology_dir topology[GKYL_MAX_CDIM];
+};
+
+// Spacetime of the app.
+struct gkyl_vlasov_spacetime {
+  // Spacetime whose lapse, shift and spatial metric set the geometry of the GR fields, in place of
+  // the preset geometry (NULL to use the preset), and the geometry of the GR Euler fluid species.
+  // The coordinates of the grid are the first cdim coordinates of the spacetime, the remaining
+  // ones being zero. Not with kinetic species.
+  const struct gkyl_gr_spacetime *metric;
 };
 
 // Which evolved quantities a species owns: a kinetic distribution function, a
@@ -588,7 +641,7 @@ struct gkyl_vlasov_fluid_species {
   // boundary cell, at every node. An open boundary (GKYL_SPECIES_OPEN) of such a fluid does the
   // same in the cells whose mean momentum along the normal points into the domain and copies the
   // boundary cell elsewhere. Neither is available on a position map.
-  enum gkyl_species_bc_type bcx[2], bcy[2], bcz[2];
+  struct gkyl_vlasov_bcs bcx, bcy, bcz;
 };
 
 // A PKPM species (GKYL_SPECIES_PKPM) owns both blocks: the kinetic block holds the grid of the
@@ -756,10 +809,7 @@ struct gkyl_vlasov_field {
   // with ABSORB the outgoing waves leave and no wave enters; with OPEN (on the identity map) the
   // incoming waves are those of the initial condition; with OPEN_RELAX those of a held field that
   // starts as the initial condition and relaxes to the field of the boundary cells.
-  // GKYL_FIELD_WEDGE (the Maxwell field E_B on the mapping mapc2p, on both edges of a direction
-  // over whose extent the map repeats up to a rotation): the field beyond an edge is that of the
-  // opposite edge with E and B rotated.
-  enum gkyl_field_bc_type bcx[2], bcy[2], bcz[2];
+  struct gkyl_vlasov_field_bcs bcx, bcy, bcz;
   // Time over which the held field of the GKYL_FIELD_OPEN_RELAX boundaries relaxes to the field
   // of the boundary cells (needed, and positive, with such a boundary). The held field is not
   // part of a restart: it starts again from the initial condition.
@@ -824,41 +874,12 @@ struct gkyl_vm {
   int poly_order; // polynomial order (1: the hybrid basis, p=1 in conf. x p=2 in velocity space)
   enum gkyl_basis_type basis_type; // type of basis functions to use
 
-  void *c2p_ctx; // context for mapc2p function
-  // pointer to mapc2p function: xc are the computational space
-  // coordinates and on output xp are the corresponding physical space
-  // coordinates.
-  // The standard field (GKYL_FIELD_E_B) without species is solved on the mapped grid: its init
-  // function takes the physical coordinates, and its init function and output give the fields in
-  // the Cartesian components of the physical space.
-  // An Euler or isothermal Euler fluid species in a run without a field is solved on the mapped
-  // grid, at polynomial order 1: its init function takes the physical coordinates, and its init
-  // function and output give the state with the momentum in the Cartesian components of the
-  // physical space. The evolved state is the state times the Jacobian of the map; every frame is
-  // written with it in <name>-<species>_restart_<frame>.gkyl, which a restart reads. A direction
-  // is periodic (a map that repeats up to a translation over the period), has wedge edges
-  // (GKYL_SPECIES_WEDGE on both edges: a map that repeats up to a rotation over the extent of the
-  // direction, the state beyond an edge being that of the opposite edge with its momentum rotated)
-  // or has copy, reflecting or absorbing edges, each a boundary flux: at a copy edge that of the state of the boundary cell
-  // at the edge, at a reflecting wall that of the Riemann solver between that state and the same
-  // state with the momentum along the normal of the face reversed. With limit_fluid the
-  // characteristic slope limiter acts on the state without the Jacobian of the map and keeps the
-  // cell averages of the evolved state. Such a species takes no position map, diffusion, sources,
-  // collisions or forces.
-  void (*mapc2p)(double t, const double *xc, double *xp, void *ctx);
-
-  // Per-direction non-uniform configuration-space mapping (C^0 piecewise
-  // linear). Each direction with a NULL func is the identity map. This is a
-  // diagonal coordinate stretch and is independent of the general curvilinear
-  // mapc2p above (which feeds the wave_geom object).
-  struct vlasov_mapc2p_pos mapc2p_pos[GKYL_MAX_CDIM];
+  struct gkyl_vlasov_geometry geometry; // Geometry: chart, mapping and topology of the grid.
+  struct gkyl_vlasov_spacetime spacetime; // Spacetime (none: flat space).
 
   double cfl_frac; // CFL fraction to use (default 1.0)
 
-  int num_periodic_dir; // number of periodic directions
-  int periodic_dirs[3]; // list of periodic directions
-
-  struct gkyl_vlasov_geom geom; // geom object
+  struct gkyl_vlasov_geom geom; // Preset triad geometries.
 
   // Species list: kinetic and fluid species in any order, at most
   // GKYL_MAX_SPECIES in total. Declaration order sets the index used by the

@@ -54,22 +54,27 @@ vlasovApp = Vlasov.App.new {
   polyOrder = poly_order,
   timeStepper = time_stepper,
 
-  -- Power-law position map in r: finest cells at the inner boundary (the horizon side).
-  mapc2pPos = {
-    {
-      pmap = function (t, xn)
-        local xi = (xn[1] - r_lo) / (r_up - r_lo)
-
-        return r_lo + (r_up - r_lo) * math.pow(xi, 1.5)
-      end
-    },
-  },
-
   -- Decomposition for configuration space.
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = {  }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    -- Power-law position map in r: finest cells at the inner boundary (the horizon side).
+    mapc2pPos = {
+      {
+        pmap = function (t, xn)
+          local xi = (xn[1] - r_lo) / (r_up - r_lo)
+
+          return r_lo + (r_up - r_lo) * math.pow(xi, 1.5)
+        end
+      },
+    },
+
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Axis, upper = G0.Topology.Axis }, -- y-direction.
+    },
+  },
 
   -- Geometry.
   geom = Vlasov.Geom.new {
@@ -107,8 +112,7 @@ vlasovApp = Vlasov.App.new {
       return 0.0, 0.0, Dphi, Br, Btheta, 0.0, 0.0, 0.0
     end,
 
-    bcx = { G0.FieldBc.bcFixedFunc, G0.FieldBc.bcFixedFunc },
-    bcy = { G0.FieldBc.bcThetaPole, G0.FieldBc.bcThetaPole },
+    bcx = { lower = { type = G0.FieldBc.bcFixedFunc }, upper = { type = G0.FieldBc.bcFixedFunc } },
   }
 }
 

@@ -63,20 +63,6 @@ vlasovApp = Vlasov.App.new {
   upper = { Lx },
   cells = { Nx },
 
-  -- Position map clustering cells about the initial discontinuity at x = Lx/2:
-  -- x = Lx/2 + Lx/2 ((1 - a) s + a s^3), s = 2 xi/Lx - 1, with a set so that the
-  -- smallest cell is Lx/256 (about half a mean free path); the p = 1 bases need the
-  -- shock cell resolved on that scale to keep the stationary-frame temperature
-  -- positive through the first stage.
-  mapc2pPos = {
-    {
-      pmap = function (t, xn)
-        local a = 1.0 - Nx / 256.0
-        local s = 2.0 * xn[1] / Lx - 1.0
-        return 0.5 * Lx + 0.5 * Lx * ((1.0 - a) * s + a * s * s * s)
-      end
-    },
-  },
   cflFrac = cfl_frac,
 
   basis = basis_type,
@@ -87,7 +73,26 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction (x-direction only).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Vlasov.Geometry.new {
+    -- Position map clustering cells about the initial discontinuity at x = Lx/2:
+    -- x = Lx/2 + Lx/2 ((1 - a) s + a s^3), s = 2 xi/Lx - 1, with a set so that the
+    -- smallest cell is Lx/256 (about half a mean free path); the p = 1 bases need the
+    -- shock cell resolved on that scale to keep the stationary-frame temperature
+    -- positive through the first stage.
+    mapc2pPos = {
+      {
+        pmap = function (t, xn)
+          local a = 1.0 - Nx / 256.0
+          local s = 2.0 * xn[1] / Lx - 1.0
+          return 0.5 * Lx + 0.5 * Lx * ((1.0 - a) * s + a * s * s * s)
+        end
+      },
+    },
+
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
+  },
 
   -- Neutrals.
   neut = Vlasov.Species.new {
@@ -165,7 +170,9 @@ vlasovApp = Vlasov.App.new {
     },
 
     evolve = true, -- Evolve species?
-    diagnostics = { G0.Moment.M0, G0.Moment.M1, G0.Moment.LTEMoments }
+    diagnostics = { G0.Moment.M0, G0.Moment.M1, G0.Moment.LTEMoments },
+
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }
   },
 
   skipField = true,

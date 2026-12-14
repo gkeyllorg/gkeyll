@@ -89,7 +89,12 @@ momentApp = Moments.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction (x- and y-directions).
   
   -- Boundary conditions for configuration space.
-  periodicDirs = { 1 }, -- Periodic directions (x-direction only).
+  geometry = Moments.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+    },
+  },
 
   -- Electrons.
   elc = Moments.Species.new {
@@ -132,7 +137,7 @@ momentApp = Moments.App.new {
     end,
 
     evolve = true, -- Evolve species?
-    bcy = { G0.SpeciesBc.bcWall, G0.SpeciesBc.bcWall } -- Wall boundary conditions (y-direction).
+    bcy = { lower = { type = G0.SpeciesBc.bcWall }, upper = { type = G0.SpeciesBc.bcWall } } -- Wall boundary conditions (y-direction).
   },
 
   -- Ions.
@@ -176,7 +181,7 @@ momentApp = Moments.App.new {
     end,
 
     evolve = true, -- Evolve species?
-    bcy = { G0.SpeciesBc.bcWall, G0.SpeciesBc.bcWall } -- Wall boundary conditions (y-direction).
+    bcy = { lower = { type = G0.SpeciesBc.bcWall }, upper = { type = G0.SpeciesBc.bcWall } } -- Wall boundary conditions (y-direction).
   },
 
   -- Field.
@@ -202,7 +207,7 @@ momentApp = Moments.App.new {
     end,
 
     evolve = true, -- Evolve field?
-    bcy = { G0.FieldBc.bcWall, G0.FieldBc.bcWall } -- Wall boundary conditions (y-direction).
+    bcy = { lower = { type = G0.FieldBc.bcWall }, upper = { type = G0.FieldBc.bcWall } } -- Wall boundary conditions (y-direction).
   }
 }
 

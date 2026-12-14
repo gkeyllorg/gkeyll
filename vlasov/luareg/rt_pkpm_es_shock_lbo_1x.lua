@@ -89,7 +89,11 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coordinate direction (x-direction only).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
+  },
 
   -- Electrons.
   elc = Vlasov.PKPMSpecies.new {
@@ -147,7 +151,7 @@ vlasovApp = Vlasov.App.new {
       end,
 
       -- Reflecting wall at x = 0, the upstream state held fixed at x = Lx.
-      bcx = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcFixedFunc }
+      bcx = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcFixedFunc } }
     },
 
     evolve = true -- Evolve species?
@@ -209,7 +213,7 @@ vlasovApp = Vlasov.App.new {
       end,
 
       -- Reflecting wall at x = 0, the upstream state held fixed at x = Lx.
-      bcx = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcFixedFunc }
+      bcx = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcFixedFunc } }
     },
 
     evolve = true -- Evolve species?
@@ -228,7 +232,7 @@ vlasovApp = Vlasov.App.new {
       return 0.0, 0.0, 0.0, B0, 0.0, 0.0
     end,
 
-    bcx = { G0.FieldBc.bcSymWall, G0.FieldBc.bcCopy }, -- Symmetry boundary and open boundary (x-direction).
+    bcx = { lower = { type = G0.FieldBc.bcSymWall }, upper = { type = G0.FieldBc.bcCopy } }, -- Symmetry boundary and open boundary (x-direction).
 
     evolve = true, -- Evolve field?
     elcErrorSpeedFactor = 0.0,

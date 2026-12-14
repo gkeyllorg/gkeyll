@@ -74,14 +74,20 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1, 1, 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { 3 }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    -- Computational coordinates (r, theta, z) to physical coordinates (x, y, z).
+    mapc2p = function (t, zc)
+      local r, theta, z = zc[1], zc[2], zc[3]
 
-  -- Computational coordinates (r, theta, z) to physical coordinates (x, y, z).
-  mapc2p = function (t, zc)
-    local r, theta, z = zc[1], zc[2], zc[3]
+      return r * math.cos(theta), r * math.sin(theta), z
+    end,
 
-    return r * math.cos(theta), r * math.sin(theta), z
-  end,
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Wedge, upper = G0.Topology.Wedge }, -- y-direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- z-direction.
+    },
+  },
 
   -- Field (Maxwell).
   field = Vlasov.Field.new {
@@ -105,8 +111,7 @@ vlasovApp = Vlasov.App.new {
       return Er * x / r, Er * y / r, Ez, 0.0, 0.0, 0.0, 0.0, 0.0
     end,
 
-    bcx = { G0.FieldBc.bcPECWall, G0.FieldBc.bcPECWall },
-    bcy = { G0.FieldBc.bcWedge, G0.FieldBc.bcWedge },
+    bcx = { lower = { type = G0.FieldBc.bcPECWall }, upper = { type = G0.FieldBc.bcPECWall } },
   }
 }
 

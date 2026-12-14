@@ -243,7 +243,7 @@ main(int argc, char **argv)
     .equation = gr_ultra_rel_euler,
     .init = evalInit,
     .ctx = &ctx,
-    .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_FIXED_FUNC},
+    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_FIXED_FUNC}},
   };
 
   // Vlasov app (fluid only).
@@ -254,12 +254,13 @@ main(int argc, char **argv)
     .lower = {ctx.x_lo},
     .upper = {ctx.x_up},
     .cells = {NX},
+    .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}}},
 
     .poly_order = ctx.poly_order,
     .basis_type = app_args.basis_type,
     .cfl_frac = ctx.cfl_frac,
 
-    .geom = {.spacetime = spacetime},
+    .spacetime = {.metric = spacetime},
 
     .num_species = 1,
     .species = {{.name = "gr_ultra_rel_euler", .type = GKYL_SPECIES_FLUID, .fluid = fluid}},

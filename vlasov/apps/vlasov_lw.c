@@ -282,7 +282,10 @@ enum vlasov_magic_ids {
   VLASOV_PKPM_SPECIES_DEFAULT, // PKPM species.
   VLASOV_EQN_DEFAULT, // Equation object.
   VLASOV_EMISSION_DEFAULT, // Emission model or emitting-wall context object.
-  VLASOV_GEOM_DEFAULT // Vlasov Geometry.
+  VLASOV_GEOM_DEFAULT, // Preset triad geometries.
+  VLASOV_GEOMETRY_DEFAULT, // Geometry of the app.
+  VLASOV_SPACETIME_METRIC_DEFAULT, // Metric of a spacetime.
+  VLASOV_SPACETIME_DEFAULT // Spacetime of the app.
 };
 
 // Metatable name for equation object input struct.
@@ -325,26 +328,26 @@ wv_eqn_get(lua_State *L)
 
 static bool vm_lw_use_gpu(lua_State *L);
 
-// Check that the BC table on top of the stack is the array { lower, upper } of a field or a
-// fluid species; raise a Lua error if it has lower/upper keys or its length is not 2.
+// Boundary conditions of a fluid species on the two edges of a direction, from the table `key` of
+// the table on top of the stack (gkyl_lw_get_bc_types).
 static void
-vm_lw_check_bc_array(lua_State *L, const char *block, const char *key)
+vm_lw_get_species_bcs(lua_State *L, const char *block, const char *key, struct gkyl_vlasov_bcs *bcs)
 {
-  bool has_side = false;
-  with_lua_tbl_key(L, "lower")
-  {
-    has_side = true;
-  }
-  with_lua_tbl_key(L, "upper")
-  {
-    has_side = true;
-  }
-  if (has_side || glua_objlen(L) != 2) {
-    luaL_error(
-      L, "%s: \"%s\" must be { lower, upper }, the boundary-condition types of the two sides!",
-      block, key
-    );
-  }
+  int lower = 0, upper = 0;
+  gkyl_lw_get_bc_types(L, block, key, &lower, &upper);
+  bcs->lower.type = lower;
+  bcs->upper.type = upper;
+}
+
+// Boundary conditions of the field on the two edges of a direction, from the table `key` of the
+// table on top of the stack (gkyl_lw_get_bc_types).
+static void
+vm_lw_get_field_bcs(lua_State *L, const char *key, struct gkyl_vlasov_field_bcs *bcs)
+{
+  int lower = 0, upper = 0;
+  gkyl_lw_get_bc_types(L, "Field", key, &lower, &upper);
+  bcs->lower.type = lower;
+  bcs->upper.type = upper;
 }
 
 // Check that the BC table on top of the stack has no array part: a kinetic species takes
@@ -672,7 +675,7 @@ vm_gr_rp_type(
 // GREuler.new { gasGamma = 5/3, rpType = "hllc" }
 // where rpType is one of "hllc", "hll" (in the locally flat frame of each face node) or "lax"
 // (in the curved coordinates): the DG GR Euler fluid of an ideal gas, state
-// sqrt(gamma) [D, S_x, S_y, S_z, tau], on the spacetime of the app geometry (Geom.new).
+// sqrt(gamma) [D, S_x, S_y, S_z, tau], on the spacetime of the app (Spacetime.new).
 static int
 eqn_gr_euler_lw_new(lua_State *L)
 {
@@ -705,7 +708,7 @@ static struct luaL_Reg eqn_gr_euler_ctor[] = {{"new", eqn_gr_euler_lw_new}, {0, 
 // GRUltraRelEuler.new { gasGamma = 4/3, rpType = "hllc" }
 // where rpType is one of "hllc", "hll", "roe" (in the locally flat frame of each face node) or
 // "lax" (in the curved coordinates): the DG GR Euler fluid of an ultra-relativistic gas, state
-// sqrt(gamma) [E, S_x, S_y, S_z], on the spacetime of the app geometry (Geom.new).
+// sqrt(gamma) [E, S_x, S_y, S_z], on the spacetime of the app (Spacetime.new).
 static int
 eqn_gr_ultra_rel_euler_lw_new(lua_State *L)
 {
@@ -1949,78 +1952,29 @@ static struct luaL_Reg vm_species_ctor[] = {{"new", vlasov_species_lw_new}, {0, 
 // Metatable name for geometry input struct.
 #define VLASOV_GEOM_METATABLE_NM "GkeyllZero.App.Vlasov.Geom"
 
-// Lua userdata object for constructing geometry input.
+// Lua userdata object for constructing the preset triad geometries.
 struct vlasov_geom_lw {
   int magic; // This must be first element in the struct.
   struct gkyl_vlasov_geom vlasov_geom; // Input struct to construct geometry.
-  struct gkyl_gr_spacetime *spacetime; // Spacetime owned by this object (0 for none).
 };
 
-// Release the spacetime of a geometry object.
-static int
-vlasov_geom_lw_gc(lua_State *L)
-{
-  struct vlasov_geom_lw *geom_lw = luaL_checkudata(L, 1, VLASOV_GEOM_METATABLE_NM);
-  if (geom_lw->spacetime) {
-    gkyl_gr_spacetime_release(geom_lw->spacetime);
-  }
-  return 0;
-}
-
-// Spacetime of the geometry table on top of the stack: spacetime = "minkowski" or "blackHole"
-// (with blackHoleParameters = { mass = 1, spin = 0, posX = 0, posY = 0, posZ = 0 }); 0 when the
-// table has no spacetime.
-static struct gkyl_gr_spacetime *
-vlasov_geom_lw_spacetime(lua_State *L)
-{
-  const char *name = glua_tbl_get_string(L, "spacetime", "");
-  if (strcmp(name, "") == 0) {
-    return 0;
-  }
-  if (strcmp(name, "minkowski") == 0) {
-    return gkyl_gr_minkowski_new(false);
-  }
-  if (strcmp(name, "blackHole") != 0) {
-    luaL_error(L, "Geom: unknown spacetime \"%s\" (minkowski or blackHole).", name);
-  }
-  double mass = 1.0, spin = 0.0, pos[3] = {0.0, 0.0, 0.0};
-  with_lua_tbl_tbl(L, "blackHoleParameters")
-  {
-    mass = glua_tbl_get_number(L, "mass", 1.0);
-    spin = glua_tbl_get_number(L, "spin", 0.0);
-    pos[0] = glua_tbl_get_number(L, "posX", 0.0);
-    pos[1] = glua_tbl_get_number(L, "posY", 0.0);
-    pos[2] = glua_tbl_get_number(L, "posZ", 0.0);
-  }
-  return gkyl_gr_blackhole_new(false, mass, spin, pos[0], pos[1], pos[2]);
-}
-
-// Chart of flat space of the geometry table on top of the stack: chart = "cartesian" (the
-// default), "cylindrical" or "spherical".
-static enum gkyl_flat_chart
-vlasov_geom_lw_chart(lua_State *L)
-{
-  const char *name = glua_tbl_get_string(L, "chart", "cartesian");
-  if (strcmp(name, "cartesian") == 0) {
-    return GKYL_FLAT_CHART_CART;
-  }
-  if (strcmp(name, "cylindrical") == 0) {
-    return GKYL_FLAT_CHART_CYL;
-  }
-  if (strcmp(name, "spherical") != 0) {
-    luaL_error(L, "Geom: unknown chart \"%s\" (cartesian, cylindrical or spherical).", name);
-  }
-  return GKYL_FLAT_CHART_SPH;
-}
-
-// Geom.new { massBH = 1, spinBH = 0, usePresetGeom = false, triadPresetGeomType = 0,
-// spacetime = "blackHole", blackHoleParameters = { mass = 1, spin = 0 }, chart = "cylindrical" }
-// where spacetime (absent for none) gives geom.spacetime: the geometry of the GR fields and of
-// the GR Euler fluid species, and chart (absent for Cartesian) gives geom.chart: the chart of
-// flat space of the Euler and isothermal Euler fluid species.
+// Geom.new { massBH = 1, spinBH = 0, usePresetGeom = false, triadPresetGeomType = 0 }: the preset
+// triad geometries of the kinetic species and of the GR field.
 static int
 vlasov_geom_lw_new(lua_State *L)
 {
+  if (glua_tbl_has_key(L, "spacetime") || glua_tbl_has_key(L, "blackHoleParameters")) {
+    return luaL_error(
+      L, "Geom: the spacetime is the \"spacetime\" of the app (Vlasov.Spacetime.new { metric = "
+         "Vlasov.Spacetime.BlackHole.new { ... } })!"
+    );
+  }
+  if (glua_tbl_has_key(L, "chart")) {
+    return luaL_error(
+      L, "Geom: the chart is in the \"geometry\" of the app (Vlasov.Geometry.new { chart = ... })!"
+    );
+  }
+
   struct gkyl_vlasov_geom vm_geom = {};
 
   vm_geom.mass_bh = glua_tbl_get_number(L, "massBH", 1.0);
@@ -2031,14 +1985,9 @@ vlasov_geom_lw_new(lua_State *L)
   bool use_preset_geom = glua_tbl_get_bool(L, "usePresetGeom", false);
   vm_geom.use_preset_geom = use_preset_geom;
 
-  struct gkyl_gr_spacetime *spacetime = vlasov_geom_lw_spacetime(L);
-  vm_geom.spacetime = spacetime;
-  vm_geom.chart = vlasov_geom_lw_chart(L);
-
   struct vlasov_geom_lw *geom_lw = lua_newuserdata(L, sizeof(*geom_lw));
   geom_lw->magic = VLASOV_GEOM_DEFAULT;
   geom_lw->vlasov_geom = vm_geom;
-  geom_lw->spacetime = spacetime;
 
   // Set metatable.
   luaL_getmetatable(L, VLASOV_GEOM_METATABLE_NM);
@@ -2056,8 +2005,215 @@ vlasov_geom_lw_new(lua_State *L)
   return 1;
 }
 
-// Geometry constructor.
+// Preset geometry constructor.
 static struct luaL_Reg vm_geom_ctor[] = {{"new", vlasov_geom_lw_new}, {0, 0}};
+
+// Metatable name for the geometry input of the app.
+#define VLASOV_GEOMETRY_METATABLE_NM "GkeyllZero.App.Vlasov.Geometry"
+
+// Lua userdata object for constructing the geometry input of the app.
+struct vlasov_geometry_lw {
+  int magic; // This must be first element in the struct.
+  enum gkyl_flat_chart chart; // Chart of flat space.
+  int num_topology_dirs; // Number of directions the topology lists.
+  struct gkyl_topology_dir topology[GKYL_MAX_CDIM]; // Kind of the edges of each direction.
+  int mapc2p_ref; // Lua registry reference to mapc2p (LUA_NOREF for none).
+  // Lua registry references to the per-direction mappings (LUA_NOREF for none).
+  int mapc2p_pos_ref[GKYL_MAX_CDIM];
+};
+
+// Chart of flat space of the geometry table on top of the stack: chart = "cartesian" (the
+// default), "cylindrical" or "spherical".
+static enum gkyl_flat_chart
+vlasov_geometry_lw_chart(lua_State *L)
+{
+  const char *name = glua_tbl_get_string(L, "chart", "cartesian");
+  if (strcmp(name, "cartesian") == 0) {
+    return GKYL_FLAT_CHART_CART;
+  }
+  if (strcmp(name, "cylindrical") == 0) {
+    return GKYL_FLAT_CHART_CYL;
+  }
+  if (strcmp(name, "spherical") != 0) {
+    luaL_error(L, "Geometry: unknown chart \"%s\" (cartesian, cylindrical or spherical).", name);
+  }
+  return GKYL_FLAT_CHART_SPH;
+}
+
+// Geometry.new {
+//   chart = "cylindrical",
+//   mapc2p = function (t, xc) ... end,
+//   mapc2pPos = { { pmap = function (t, xc) ... end }, ... },
+//   topology = { { lower = G0.Topology.Axis, upper = G0.Topology.Physical }, ... },
+// }
+// where chart (absent for Cartesian) is the chart of flat space of the Euler and isothermal Euler
+// fluid species, mapc2p (optional) maps the computational coordinates to the coordinates of the
+// chart, mapc2pPos (optional) holds a per-direction mapping "pmap" of the (scalar) computational
+// coordinate of each direction that has one, and topology gives the kind of the lower and of the
+// upper edge of every grid direction (G0.Topology.Physical, Periodic, Wedge, Axis or Origin).
+static int
+vlasov_geometry_lw_new(lua_State *L)
+{
+  struct vlasov_geometry_lw geometry = {.magic = VLASOV_GEOMETRY_DEFAULT};
+  geometry.chart = vlasov_geometry_lw_chart(L);
+  geometry.num_topology_dirs = gkyl_lw_get_topology(L, "Geometry", geometry.topology);
+
+  geometry.mapc2p_ref = LUA_NOREF;
+  if (glua_tbl_get_func(L, "mapc2p")) {
+    geometry.mapc2p_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+  }
+  for (int d = 0; d < GKYL_MAX_CDIM; d++) {
+    geometry.mapc2p_pos_ref[d] = LUA_NOREF;
+  }
+  with_lua_tbl_tbl(L, "mapc2pPos")
+  {
+    for (int d = 0; d < GKYL_MAX_CDIM; d++) {
+      if (glua_tbl_iget_tbl(L, d + 1)) {
+        if (glua_tbl_get_func(L, "pmap")) {
+          geometry.mapc2p_pos_ref[d] = luaL_ref(L, LUA_REGISTRYINDEX);
+        }
+      }
+      lua_pop(L, 1);
+    }
+  }
+
+  struct vlasov_geometry_lw *geometry_lw = lua_newuserdata(L, sizeof(*geometry_lw));
+  *geometry_lw = geometry;
+
+  // Set metatable.
+  luaL_getmetatable(L, VLASOV_GEOMETRY_METATABLE_NM);
+  lua_setmetatable(L, -2);
+
+  // Anchor the constructor's input table (see vlasov_geom_lw_new).
+  if (lua_istable(L, 1)) {
+    lua_pushvalue(L, 1);
+    lua_setfenv(L, -2);
+  }
+
+  return 1;
+}
+
+// Geometry constructor.
+static struct luaL_Reg vm_geometry_ctor[] = {{"new", vlasov_geometry_lw_new}, {0, 0}};
+
+/* ****************** */
+/* Spacetime methods  */
+/* ****************** */
+
+// Metatable names for the metric of a spacetime and for the spacetime input of the app.
+#define VLASOV_SPACETIME_METRIC_METATABLE_NM "GkeyllZero.App.Vlasov.Spacetime.Metric"
+#define VLASOV_SPACETIME_METATABLE_NM "GkeyllZero.App.Vlasov.Spacetime"
+
+// Lua userdata object of the metric of a spacetime.
+struct vlasov_spacetime_metric_lw {
+  int magic; // This must be first element in the struct.
+  struct gkyl_gr_spacetime *spacetime; // Spacetime owned by this object.
+};
+
+// Lua userdata object for constructing the spacetime input of the app.
+struct vlasov_spacetime_lw {
+  int magic; // This must be first element in the struct.
+  struct gkyl_vlasov_spacetime vlasov_spacetime; // Input struct of the spacetime.
+};
+
+// Release the spacetime of a metric object.
+static int
+vlasov_spacetime_metric_lw_gc(lua_State *L)
+{
+  struct vlasov_spacetime_metric_lw *metric_lw =
+    luaL_checkudata(L, 1, VLASOV_SPACETIME_METRIC_METATABLE_NM);
+  gkyl_gr_spacetime_release(metric_lw->spacetime);
+  return 0;
+}
+
+// Push the metric object of a spacetime on the stack.
+static int
+vlasov_spacetime_metric_lw_push(lua_State *L, struct gkyl_gr_spacetime *spacetime)
+{
+  struct vlasov_spacetime_metric_lw *metric_lw = lua_newuserdata(L, sizeof(*metric_lw));
+  metric_lw->magic = VLASOV_SPACETIME_METRIC_DEFAULT;
+  metric_lw->spacetime = spacetime;
+  luaL_getmetatable(L, VLASOV_SPACETIME_METRIC_METATABLE_NM);
+  lua_setmetatable(L, -2);
+  return 1;
+}
+
+// Spacetime.Minkowski.new { }: flat spacetime in Cartesian coordinates.
+static int
+vlasov_spacetime_minkowski_lw_new(lua_State *L)
+{
+  return vlasov_spacetime_metric_lw_push(L, gkyl_gr_minkowski_new(false));
+}
+
+// Spacetime.BlackHole.new { mass = 1, spin = 0, posX = 0, posY = 0, posZ = 0 }: a black hole in
+// Cartesian Kerr-Schild coordinates.
+static int
+vlasov_spacetime_blackhole_lw_new(lua_State *L)
+{
+  double mass = glua_tbl_get_number(L, "mass", 1.0);
+  double spin = glua_tbl_get_number(L, "spin", 0.0);
+  double pos_x = glua_tbl_get_number(L, "posX", 0.0);
+  double pos_y = glua_tbl_get_number(L, "posY", 0.0);
+  double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
+  return vlasov_spacetime_metric_lw_push(
+    L, gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z)
+  );
+}
+
+// Spacetime.new { metric = Vlasov.Spacetime.BlackHole.new { mass = 1, spin = 0 }, evolve = false }
+// where metric gives the lapse, shift and spatial metric of the GR fields and of the GR Euler
+// fluid species. The metric is fixed: evolve (default false) must be false.
+static int
+vlasov_spacetime_lw_new(lua_State *L)
+{
+  if (glua_tbl_get_bool(L, "evolve", false)) {
+    return luaL_error(L, "Spacetime: \"evolve\" must be false; the metric is fixed!");
+  }
+  struct gkyl_vlasov_spacetime vm_spacetime = {};
+  with_lua_tbl_key(L, "metric")
+  {
+    if (lua_type(L, -1) == LUA_TUSERDATA) {
+      struct vlasov_spacetime_metric_lw *metric_lw = lua_touserdata(L, -1);
+      if (metric_lw->magic == VLASOV_SPACETIME_METRIC_DEFAULT) {
+        vm_spacetime.metric = metric_lw->spacetime;
+      }
+    }
+  }
+  if (!vm_spacetime.metric) {
+    return luaL_error(
+      L, "Spacetime: \"metric\" is needed (Vlasov.Spacetime.Minkowski.new or "
+         "Vlasov.Spacetime.BlackHole.new)!"
+    );
+  }
+
+  struct vlasov_spacetime_lw *spacetime_lw = lua_newuserdata(L, sizeof(*spacetime_lw));
+  spacetime_lw->magic = VLASOV_SPACETIME_DEFAULT;
+  spacetime_lw->vlasov_spacetime = vm_spacetime;
+
+  // Set metatable.
+  luaL_getmetatable(L, VLASOV_SPACETIME_METATABLE_NM);
+  lua_setmetatable(L, -2);
+
+  // Anchor the constructor's input table (see vlasov_geom_lw_new): the metric object lives as
+  // long as this object.
+  if (lua_istable(L, 1)) {
+    lua_pushvalue(L, 1);
+    lua_setfenv(L, -2);
+  }
+
+  return 1;
+}
+
+// Spacetime constructors.
+static struct luaL_Reg vm_spacetime_ctor[] = {{"new", vlasov_spacetime_lw_new}, {0, 0}};
+static struct luaL_Reg vm_spacetime_minkowski_ctor[] = {
+  {"new", vlasov_spacetime_minkowski_lw_new},
+  {0, 0}
+};
+static struct luaL_Reg vm_spacetime_blackhole_ctor[] = {
+  {"new", vlasov_spacetime_blackhole_lw_new},
+  {0, 0}
+};
 
 /* ********************* */
 /* Fluid Species methods */
@@ -2289,29 +2445,11 @@ vlasov_fluid_species_lw_new(lua_State *L)
     }
   }
 
-  with_lua_tbl_tbl(L, "bcx")
-  {
-    vm_lw_check_bc_array(L, "FluidSpecies", "bcx");
-    for (int i = 0; i < 2; i++) {
-      vm_fluid_species.bcx[i] = glua_tbl_iget_integer(L, i + 1, 0);
-    }
-  }
+  vm_lw_get_species_bcs(L, "FluidSpecies", "bcx", &vm_fluid_species.bcx);
 
-  with_lua_tbl_tbl(L, "bcy")
-  {
-    vm_lw_check_bc_array(L, "FluidSpecies", "bcy");
-    for (int i = 0; i < 2; i++) {
-      vm_fluid_species.bcy[i] = glua_tbl_iget_integer(L, i + 1, 0);
-    }
-  }
+  vm_lw_get_species_bcs(L, "FluidSpecies", "bcy", &vm_fluid_species.bcy);
 
-  with_lua_tbl_tbl(L, "bcz")
-  {
-    vm_lw_check_bc_array(L, "FluidSpecies", "bcz");
-    for (int i = 0; i < 2; i++) {
-      vm_fluid_species.bcz[i] = glua_tbl_iget_integer(L, i + 1, 0);
-    }
-  }
+  vm_lw_get_species_bcs(L, "FluidSpecies", "bcz", &vm_fluid_species.bcz);
 
   struct vlasov_fluid_species_lw *vmfs_lw = lua_newuserdata(L, sizeof(*vmfs_lw));
   vmfs_lw->magic = VLASOV_FLUID_SPECIES_DEFAULT;
@@ -2767,32 +2905,11 @@ vlasov_pkpm_species_lw_new(lua_State *L)
       pkpm_species.fluid.diffusion.order = glua_tbl_get_integer(L, "diffusionOrder", 2);
     }
 
-    with_lua_tbl_tbl(L, "bcx")
-    {
-      int nbc = glua_objlen(L);
+    vm_lw_get_species_bcs(L, "PKPMSpecies fluid", "bcx", &pkpm_species.fluid.bcx);
 
-      for (int i = 0; i < (nbc > 2 ? 2 : nbc); i++) {
-        pkpm_species.fluid.bcx[i] = glua_tbl_iget_integer(L, i + 1, 0);
-      }
-    }
+    vm_lw_get_species_bcs(L, "PKPMSpecies fluid", "bcy", &pkpm_species.fluid.bcy);
 
-    with_lua_tbl_tbl(L, "bcy")
-    {
-      int nbc = glua_objlen(L);
-
-      for (int i = 0; i < (nbc > 2 ? 2 : nbc); i++) {
-        pkpm_species.fluid.bcy[i] = glua_tbl_iget_integer(L, i + 1, 0);
-      }
-    }
-
-    with_lua_tbl_tbl(L, "bcz")
-    {
-      int nbc = glua_objlen(L);
-
-      for (int i = 0; i < (nbc > 2 ? 2 : nbc); i++) {
-        pkpm_species.fluid.bcz[i] = glua_tbl_iget_integer(L, i + 1, 0);
-      }
-    }
+    vm_lw_get_species_bcs(L, "PKPMSpecies fluid", "bcz", &pkpm_species.fluid.bcz);
   }
 
   struct vlasov_pkpm_species_lw *pkpm_s_lw = lua_newuserdata(L, sizeof(*pkpm_s_lw));
@@ -2972,29 +3089,11 @@ vlasov_field_lw_new(lua_State *L)
     init_ref = luaL_ref(L, LUA_REGISTRYINDEX);
   }
 
-  with_lua_tbl_tbl(L, "bcx")
-  {
-    vm_lw_check_bc_array(L, "Field", "bcx");
-    for (int i = 0; i < 2; i++) {
-      vm_field.bcx[i] = glua_tbl_iget_integer(L, i + 1, 0);
-    }
-  }
+  vm_lw_get_field_bcs(L, "bcx", &vm_field.bcx);
 
-  with_lua_tbl_tbl(L, "bcy")
-  {
-    vm_lw_check_bc_array(L, "Field", "bcy");
-    for (int i = 0; i < 2; i++) {
-      vm_field.bcy[i] = glua_tbl_iget_integer(L, i + 1, 0);
-    }
-  }
+  vm_lw_get_field_bcs(L, "bcy", &vm_field.bcy);
 
-  with_lua_tbl_tbl(L, "bcz")
-  {
-    vm_lw_check_bc_array(L, "Field", "bcz");
-    for (int i = 0; i < 2; i++) {
-      vm_field.bcz[i] = glua_tbl_iget_integer(L, i + 1, 0);
-    }
-  }
+  vm_lw_get_field_bcs(L, "bcz", &vm_field.bcz);
 
   with_lua_tbl_tbl(L, "poissonBcs")
   {
@@ -4191,64 +4290,90 @@ vm_app_new(lua_State *L)
     }
   }
 
-  // Per-direction non-uniform configuration-space mapping. Each entry of the
-  // mapc2pPos table is a per-direction table with a "pmap" function mapping the
-  // (scalar) computational coordinate to the physical coordinate in that
-  // direction. Directions without an entry use the identity map.
-  for (int d = 0; d < cdim; d++) {
-    app_lw->has_mapc2p_pos_func[d] = false;
+  // Geometry of the app: chart, mapping and topology of the grid.
+  const char *retired_keys[3] = {"mapc2p", "mapc2pPos", "periodicDirs"};
+  for (int k = 0; k < 3; ++k) {
+    if (glua_tbl_has_key(L, retired_keys[k])) {
+      return luaL_error(
+        L,
+        "App: \"%s\" is not an input of the app; the mapping and the topology (the periodic "
+        "directions) are in its \"geometry\" (Vlasov.Geometry.new)!",
+        retired_keys[k]
+      );
+    }
   }
-  with_lua_tbl_tbl(L, "mapc2pPos")
+  struct vlasov_geometry_lw *geometry_lw = 0;
+  with_lua_tbl_key(L, "geometry")
   {
-    for (int d = 0; d < cdim; d++) {
-      if (glua_tbl_iget_tbl(L, d + 1)) {
-        if (glua_tbl_get_func(L, "pmap")) {
-          app_lw->has_mapc2p_pos_func[d] = true;
-          app_lw->mapc2p_pos_func_ctx[d] = (struct lua_func_ctx){
-            .func_ref = luaL_ref(L, LUA_REGISTRYINDEX),
-            .ndim = 1, // per-direction map: one (scalar) computational coordinate
-            .nret = 1,
-            .L = L,
-          };
-          vm.mapc2p_pos[d].mapc2p_pos_func = gkyl_lw_eval_cb;
-          vm.mapc2p_pos[d].mapc2p_pos_ctx = &app_lw->mapc2p_pos_func_ctx[d];
-        }
+    if (lua_type(L, -1) == LUA_TUSERDATA) {
+      struct vlasov_geometry_lw *glw = lua_touserdata(L, -1);
+      if (glw->magic == VLASOV_GEOMETRY_DEFAULT) {
+        geometry_lw = glw;
       }
-      lua_pop(L, 1);
+    }
+  }
+  if (!geometry_lw) {
+    return luaL_error(
+      L, "App: \"geometry\" is needed (Vlasov.Geometry.new { topology = { ... } })!"
+    );
+  }
+  if (geometry_lw->num_topology_dirs != cdim) {
+    return luaL_error(
+      L, "App: the topology of the geometry lists %d directions and the grid has %d!",
+      geometry_lw->num_topology_dirs, cdim
+    );
+  }
+  vm.geometry.chart = geometry_lw->chart;
+  for (int d = 0; d < cdim; d++) {
+    vm.geometry.topology[d] = geometry_lw->topology[d];
+  }
+
+  // Per-direction non-uniform configuration-space mapping: the mapping of the (scalar)
+  // computational coordinate of each direction that has one. The other directions use the
+  // identity map.
+  for (int d = 0; d < cdim; d++) {
+    app_lw->has_mapc2p_pos_func[d] = geometry_lw->mapc2p_pos_ref[d] != LUA_NOREF;
+    if (app_lw->has_mapc2p_pos_func[d]) {
+      app_lw->mapc2p_pos_func_ctx[d] = (struct lua_func_ctx){
+        .func_ref = geometry_lw->mapc2p_pos_ref[d],
+        .ndim = 1, // per-direction map: one (scalar) computational coordinate
+        .nret = 1,
+        .L = L,
+      };
+      vm.geometry.mapc2p_pos[d].mapc2p_pos_func = gkyl_lw_eval_cb;
+      vm.geometry.mapc2p_pos[d].mapc2p_pos_ctx = &app_lw->mapc2p_pos_func_ctx[d];
     }
   }
 
   // mapc2p function.
-  vm.c2p_ctx = 0;
-  vm.mapc2p = 0;
-  if (glua_tbl_get_func(L, "mapc2p")) {
+  vm.geometry.c2p_ctx = 0;
+  vm.geometry.mapc2p = 0;
+  if (geometry_lw->mapc2p_ref != LUA_NOREF) {
     app_lw->mapc2p_ctx = (struct lua_func_ctx){
-      .func_ref = luaL_ref(L, LUA_REGISTRYINDEX),
+      .func_ref = geometry_lw->mapc2p_ref,
       .ndim = cdim,
       .nret = cdim,
       .L = L,
     };
-    vm.mapc2p = gkyl_lw_eval_cb;
-    vm.c2p_ctx = &app_lw->mapc2p_ctx;
+    vm.geometry.mapc2p = gkyl_lw_eval_cb;
+    vm.geometry.c2p_ctx = &app_lw->mapc2p_ctx;
+  }
+
+  // Spacetime of the app.
+  with_lua_tbl_key(L, "spacetime")
+  {
+    if (lua_type(L, -1) == LUA_TUSERDATA) {
+      struct vlasov_spacetime_lw *slw = lua_touserdata(L, -1);
+      if (slw->magic == VLASOV_SPACETIME_DEFAULT) {
+        vm.spacetime = slw->vlasov_spacetime;
+      }
+    }
   }
 
   vm.cfl_frac = glua_tbl_get_number(L, "cflFrac", 0.95);
   vm.poly_order = glua_tbl_get_integer(L, "polyOrder", 1);
 
   vm.basis_type = get_basis_type(glua_tbl_get_string(L, "basis", "serendipity"));
-
-  vm.num_periodic_dir = 0;
-  if (glua_tbl_has_key(L, "periodicDirs")) {
-    with_lua_tbl_tbl(L, "periodicDirs")
-    {
-      vm.num_periodic_dir = glua_objlen(L);
-
-      for (int d = 0; d < vm.num_periodic_dir; d++) {
-        // Indices are off by 1 between Lua and C.
-        vm.periodic_dirs[d] = glua_tbl_iget_integer(L, d + 1, 0) - 1;
-      }
-    }
-  }
 
   // Set all geom input.
   with_lua_tbl_key(L, "geom")
@@ -5845,13 +5970,29 @@ app_openlibs(lua_State *L)
 
   } while (0);
 
-  // Register Geometry input struct.
+  // Register the preset triad geometry input struct.
   do {
     luaL_newmetatable(L, VLASOV_GEOM_METATABLE_NM);
-    lua_pushstring(L, "__gc");
-    lua_pushcfunction(L, vlasov_geom_lw_gc);
-    lua_settable(L, -3);
     luaL_register(L, "G0.Vlasov.Geom", vm_geom_ctor);
+  } while (0);
+
+  // Register the geometry input struct of the app.
+  do {
+    luaL_newmetatable(L, VLASOV_GEOMETRY_METATABLE_NM);
+    luaL_register(L, "G0.Vlasov.Geometry", vm_geometry_ctor);
+  } while (0);
+
+  // Register the spacetime input struct of the app and the metrics of the spacetimes.
+  do {
+    luaL_newmetatable(L, VLASOV_SPACETIME_METATABLE_NM);
+    luaL_register(L, "G0.Vlasov.Spacetime", vm_spacetime_ctor);
+
+    luaL_newmetatable(L, VLASOV_SPACETIME_METRIC_METATABLE_NM);
+    lua_pushstring(L, "__gc");
+    lua_pushcfunction(L, vlasov_spacetime_metric_lw_gc);
+    lua_settable(L, -3);
+    luaL_register(L, "G0.Vlasov.Spacetime.Minkowski", vm_spacetime_minkowski_ctor);
+    luaL_register(L, "G0.Vlasov.Spacetime.BlackHole", vm_spacetime_blackhole_ctor);
   } while (0);
 
   // Register Species input struct.

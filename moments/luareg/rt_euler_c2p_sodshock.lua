@@ -46,18 +46,22 @@ momentApp = Moments.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction (x-direction only).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Moments.Geometry.new {
+    -- Computational coordinates (x) to physical coordinates (x).
+    mapc2p = function (t, zc)
+      local x = zc[1]
 
-  -- Computational coordinates (x) to physical coordinates (x).
-  mapc2p = function (t, zc)
-    local x = zc[1]
+      local xp = { }
+      xp[1] = (0.5 * x) + 0.5;
 
-    local xp = { }
-    xp[1] = (0.5 * x) + 0.5;
+      return xp[1]
+    end,
 
-    return xp[1]
-  end,
-  
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
+  },
+
   -- Fluid.
   fluid = Moments.Species.new {
     equation = Euler.new { gasGamma = gas_gamma, rpType = G0.EulerRP.HLLC },
@@ -89,7 +93,7 @@ momentApp = Moments.App.new {
     end,
   
     evolve = true, -- Evolve species?
-    bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy } -- Copy boundary conditions (x-direction).
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } } -- Copy boundary conditions (x-direction).
   }
 }
 

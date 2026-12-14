@@ -62,24 +62,29 @@ vlasovApp = Vlasov.App.new {
   polyOrder = poly_order,
   timeStepper = time_stepper,
 
-  -- Sinusoidal position map in r: cell size varies by +/- 40% with the endpoints fixed.
-  mapc2pPos = {
-    {
-      pmap = function (t, xn)
-        local rc = xn[1]
-        local A = 0.4
-        local L = r1 - r0
-
-        return rc - (A * L / (2.0 * pi)) * math.sin(2.0 * pi * (rc - r0) / L)
-      end
-    },
-  },
-
   -- Decomposition for configuration space.
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { 2 }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    -- Sinusoidal position map in r: cell size varies by +/- 40% with the endpoints fixed.
+    mapc2pPos = {
+      {
+        pmap = function (t, xn)
+          local rc = xn[1]
+          local A = 0.4
+          local L = r1 - r0
+
+          return rc - (A * L / (2.0 * pi)) * math.sin(2.0 * pi * (rc - r0) / L)
+        end
+      },
+    },
+
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- y-direction.
+    },
+  },
 
   -- Geometry.
   geom = Vlasov.Geom.new {
@@ -111,7 +116,7 @@ vlasovApp = Vlasov.App.new {
       return 0.0, 0.0, Dz, 0.0, 0.0, 0.0, 0.0, 0.0
     end,
 
-    bcx = { G0.FieldBc.bcPECWall, G0.FieldBc.bcPECWall },
+    bcx = { lower = { type = G0.FieldBc.bcPECWall }, upper = { type = G0.FieldBc.bcPECWall } },
   }
 }
 

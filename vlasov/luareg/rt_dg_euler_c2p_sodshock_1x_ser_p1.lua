@@ -60,14 +60,18 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = {  }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    -- Affine map of the computational interval [-1, 1] onto the physical interval [0, 1].
+    mapc2p = function (t, zc)
+      local x = zc[1]
 
-  -- Affine map of the computational interval [-1, 1] onto the physical interval [0, 1].
-  mapc2p = function (t, zc)
-    local x = zc[1]
+      return (0.5 * x) + 0.5
+    end,
 
-    return (0.5 * x) + 0.5
-  end,
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
+  },
 
   -- Fluid.
   fluid = Vlasov.FluidSpecies.new {
@@ -86,7 +90,7 @@ vlasovApp = Vlasov.App.new {
       return rho, 0.0, 0.0, 0.0, p / (gas_gamma - 1.0)
     end,
 
-    bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy },
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } },
   },
 
   skipField = true,

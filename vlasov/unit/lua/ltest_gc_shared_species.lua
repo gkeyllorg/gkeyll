@@ -30,7 +30,11 @@ vlasovApp = Vlasov.App.new {
   cells = { 8 },
   polyOrder = 1,
   basis = "serendipity",
-  periodicDirs = { 1 },
+  geometry = Vlasov.Geometry.new {
+    topology = {
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic },
+    },
+  },
   skipField = true,
   fluid = fluid,
 }
@@ -45,7 +49,12 @@ local app2d = Vlasov.App.new {
   cells = { 4, 4 },
   polyOrder = 1,
   basis = "serendipity",
-  periodicDirs = { 1, 2 },
+  geometry = Vlasov.Geometry.new {
+    topology = {
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic },
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic },
+    },
+  },
   skipField = true,
   fluid = fluid,
 }

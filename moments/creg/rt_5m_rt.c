@@ -325,7 +325,7 @@ main(int argc, char **argv)
     .app_accel = evalAppAccel,
     .app_accel_ctx = &ctx,
 
-    .bcx = {GKYL_SPECIES_REFLECT, GKYL_SPECIES_REFLECT},
+    .bcx = {.lower = {.type = GKYL_SPECIES_REFLECT}, .upper = {.type = GKYL_SPECIES_REFLECT}},
   };
 
   struct gkyl_moment_species ion = {
@@ -340,7 +340,7 @@ main(int argc, char **argv)
     .app_accel = evalAppAccel,
     .app_accel_ctx = &ctx,
 
-    .bcx = {GKYL_SPECIES_REFLECT, GKYL_SPECIES_REFLECT},
+    .bcx = {.lower = {.type = GKYL_SPECIES_REFLECT}, .upper = {.type = GKYL_SPECIES_REFLECT}},
   };
 
   struct gkyl_moment_field field = {
@@ -351,7 +351,7 @@ main(int argc, char **argv)
     .init = evalFieldInit,
     .ctx = &ctx,
 
-    .bcx = {GKYL_FIELD_PEC_WALL, GKYL_FIELD_PEC_WALL},
+    .bcx = {.lower = {.type = GKYL_FIELD_PEC_WALL}, .upper = {.type = GKYL_FIELD_PEC_WALL}},
   };
 
   struct gkyl_moment app_inp = {
@@ -360,8 +360,14 @@ main(int argc, char **argv)
     .upper = {ctx.Lx, ctx.Ly},
     .cells = {NX, NY},
 
-    .num_periodic_dir = 1,
-    .periodic_dirs = {1},
+    .geometry =
+      {
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+            {.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC},
+          },
+      },
     .cfl_frac = ctx.cfl_frac,
 
     .num_species = 2,

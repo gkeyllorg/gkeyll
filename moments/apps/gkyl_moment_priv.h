@@ -12,6 +12,7 @@
 
 #include <gkyl_alloc.h>
 #include <gkyl_app_priv.h>
+#include <gkyl_app_topology.h>
 #include <gkyl_array.h>
 #include <gkyl_array_ops.h>
 #include <gkyl_array_reduce.h>
@@ -311,6 +312,7 @@ struct gkyl_moment_app {
 
   int num_periodic_dir; // number of periodic directions
   int periodic_dirs[3]; // list of periodic directions
+  struct gkyl_topology_dir topology[3]; // Kind of each edge of the grid.
   int nghost[3]; // number of ghost-cells in each direction
 
   int is_dir_skipped[3]; // flags to tell if update in direction are skipped

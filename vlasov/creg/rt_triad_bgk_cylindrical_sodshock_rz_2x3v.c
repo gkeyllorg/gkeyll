@@ -285,8 +285,14 @@ main(int argc, char **argv)
     .basis_type = GKYL_BASIS_MODAL_TENSOR,
     .cfl_frac = ctx.cfl_frac,
 
-    .num_periodic_dir = 1,
-    .periodic_dirs = {1},
+    .geometry =
+      {
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+            {.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC},
+          },
+      },
 
     .num_species = 1,
     .species =

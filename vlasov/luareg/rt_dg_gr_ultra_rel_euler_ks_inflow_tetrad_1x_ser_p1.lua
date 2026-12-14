@@ -104,7 +104,7 @@ end
 gr_ultra_rel_euler = GRUltraRelEuler.new { gasGamma = gas_gamma, rpType = "hllc" }
 
 -- Geometry: Schwarzschild in Cartesian Kerr-Schild coordinates.
-geom = Vlasov.Geom.new { spacetime = "blackHole", blackHoleParameters = { mass = mass_bh, spin = 0.0 } }
+spacetime = Vlasov.Spacetime.new { metric = Vlasov.Spacetime.BlackHole.new { mass = mass_bh, spin = 0.0 } }
 
 vlasovApp = Vlasov.App.new {
 
@@ -124,13 +124,17 @@ vlasovApp = Vlasov.App.new {
   polyOrder = poly_order,
   timeStepper = time_stepper,
 
-  geom = geom,
+  spacetime = spacetime,
 
   -- Decomposition for configuration space.
   decompCuts = { 1 }, -- Cuts in each coodinate direction (x-direction only).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = {  }, -- Periodic directions (none).
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
+  },
 
   -- Fluid.
   gr_ultra_rel_euler = Vlasov.FluidSpecies.new {
@@ -138,7 +142,7 @@ vlasovApp = Vlasov.App.new {
 
     -- Initial conditions function.
     init = evalInit,
-    bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcFixedFunc }, -- Lower and upper boundary conditions (x-direction).
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcFixedFunc } }, -- Lower and upper boundary conditions (x-direction).
   },
 
   skipField = true,

@@ -81,17 +81,6 @@ vlasovApp = Vlasov.App.new {
   upper = { Lx },
   cells = { Nx },
 
-  -- Position map clustering the cells at the wall (x = Lx): the cell size goes from
-  -- (1 + A) * Lx / Nx at the symmetry boundary to (1 - A) * Lx / Nx at the wall.
-  mapc2pPos = {
-    {
-      pmap = function (t, xn)
-        local xc = xn[1]
-        local A = 0.8
-        return (1.0 + A) * xc - A * (xc * xc) / Lx
-      end
-    },
-  },
   cflFrac = cfl_frac,
 
   basis = basis_type,
@@ -102,7 +91,23 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction (x-direction only).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Vlasov.Geometry.new {
+    -- Position map clustering the cells at the wall (x = Lx): the cell size goes from
+    -- (1 + A) * Lx / Nx at the symmetry boundary to (1 - A) * Lx / Nx at the wall.
+    mapc2pPos = {
+      {
+        pmap = function (t, xn)
+          local xc = xn[1]
+          local A = 0.8
+          return (1.0 + A) * xc - A * (xc * xc) / Lx
+        end
+      },
+    },
+
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
+  },
 
   -- Electrons.
   elc = Vlasov.Species.new {
@@ -325,7 +330,7 @@ vlasovApp = Vlasov.App.new {
       return Ex, Ey, Ez, Bx, By, Bz, 0.0, 0.0
     end,
 
-    bcx = { G0.FieldBc.bcSymWall, G0.FieldBc.bcWall },
+    bcx = { lower = { type = G0.FieldBc.bcSymWall }, upper = { type = G0.FieldBc.bcWall } },
 
     evolve = true, -- Evolve field?
     elcErrorSpeedFactor = 0.0,

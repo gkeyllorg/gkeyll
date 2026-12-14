@@ -71,7 +71,12 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction (x- and y-directions).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { 1 }, -- Periodic directions (x-direction only).
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+    },
+  },
 
   -- Fluid.
   fluid = Vlasov.FluidSpecies.new {
@@ -91,7 +96,7 @@ vlasovApp = Vlasov.App.new {
       return SrEuler.consVars(sr_euler, rho, p / rho, W * vx, W * vy, 0.0)
     end,
 
-    bcy = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy } -- Copy boundary conditions (y-direction).
+    bcy = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } } -- Copy boundary conditions (y-direction).
   },
 
   skipField = true,

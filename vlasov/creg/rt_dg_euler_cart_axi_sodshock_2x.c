@@ -180,8 +180,8 @@ main(int argc, char **argv)
     .init = evalEulerInit,
     .ctx = &ctx,
 
-    .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
-    .bcy = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
+    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
+    .bcy = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
   };
 
   // Vlasov app (fluids and field).
@@ -197,8 +197,14 @@ main(int argc, char **argv)
     .basis_type = app_args.basis_type,
     .cfl_frac = ctx.cfl_frac,
 
-    .num_periodic_dir = 0,
-    .periodic_dirs = {},
+    .geometry =
+      {
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+          },
+      },
 
     .num_species = 1,
     .species = {{.name = "euler", .type = GKYL_SPECIES_FLUID, .fluid = fluid}},

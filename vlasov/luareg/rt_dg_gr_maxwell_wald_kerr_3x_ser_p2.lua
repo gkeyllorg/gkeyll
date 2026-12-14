@@ -39,7 +39,7 @@ dt_failure_tol = 1.0e-4 -- Minimum allowable fraction of initial time-step.
 num_failures_max = 20 -- Maximum allowable number of consecutive small time-steps.
 
 -- Geometry: Kerr in Cartesian Kerr-Schild coordinates.
-geom = Vlasov.Geom.new { spacetime = "blackHole", blackHoleParameters = { mass = mass_bh, spin = spin_bh } }
+spacetime = Vlasov.Spacetime.new { metric = Vlasov.Spacetime.BlackHole.new { mass = mass_bh, spin = spin_bh } }
 
 vlasovApp = Vlasov.App.new {
 
@@ -59,13 +59,19 @@ vlasovApp = Vlasov.App.new {
   polyOrder = poly_order,
   timeStepper = time_stepper,
 
-  geom = geom,
+  spacetime = spacetime,
 
   -- Decomposition for configuration space.
   decompCuts = { 1, 1, 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = {  }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- z-direction.
+    },
+  },
 
   -- Field (GR Maxwell, D and B).
   field = Vlasov.Field.new {
@@ -152,9 +158,9 @@ vlasovApp = Vlasov.App.new {
         curlA[1] / sqrt_gamma, curlA[2] / sqrt_gamma, curlA[3] / sqrt_gamma, 0.0, 0.0
     end,
 
-    bcx = { G0.FieldBc.bcFixedFunc, G0.FieldBc.bcFixedFunc },
-    bcy = { G0.FieldBc.bcFixedFunc, G0.FieldBc.bcFixedFunc },
-    bcz = { G0.FieldBc.bcFixedFunc, G0.FieldBc.bcFixedFunc },
+    bcx = { lower = { type = G0.FieldBc.bcFixedFunc }, upper = { type = G0.FieldBc.bcFixedFunc } },
+    bcy = { lower = { type = G0.FieldBc.bcFixedFunc }, upper = { type = G0.FieldBc.bcFixedFunc } },
+    bcz = { lower = { type = G0.FieldBc.bcFixedFunc }, upper = { type = G0.FieldBc.bcFixedFunc } },
   }
 }
 

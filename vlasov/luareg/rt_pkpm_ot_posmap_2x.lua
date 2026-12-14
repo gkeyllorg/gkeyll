@@ -82,25 +82,6 @@ vlasovApp = Vlasov.App.new {
   upper = { Lx, Ly },
   cells = { Nx, Ny },
 
-  -- Position maps x(eta) = eta - a (L/2 pi) sin(2 pi eta/L) clustering the cells at x = 0 and
-  -- y = 0: periodic with the domain, with the Jacobian dx/deta = 1 - a cos(2 pi eta/L), 1 - a at
-  -- the periodic boundary and 1 + a at the center of the domain.
-  mapc2pPos = {
-    {
-      pmap = function (t, xn)
-        local eta = xn[1]
-
-        return eta - map_amp_x * (Lx / (2.0 * pi)) * math.sin(2.0 * pi * eta / Lx)
-      end
-    },
-    {
-      pmap = function (t, xn)
-        local eta = xn[1]
-
-        return eta - map_amp_y * (Ly / (2.0 * pi)) * math.sin(2.0 * pi * eta / Ly)
-      end
-    },
-  },
   cflFrac = cfl_frac,
 
   basis = basis_type,
@@ -111,7 +92,32 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coordinate direction (x-direction, y-direction).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { 1, 2 }, -- Periodic directions (x-direction, y-direction).
+  geometry = Vlasov.Geometry.new {
+    -- Position maps x(eta) = eta - a (L/2 pi) sin(2 pi eta/L) clustering the cells at x = 0 and
+    -- y = 0: periodic with the domain, with the Jacobian dx/deta = 1 - a cos(2 pi eta/L), 1 - a at
+    -- the periodic boundary and 1 + a at the center of the domain.
+    mapc2pPos = {
+      {
+        pmap = function (t, xn)
+          local eta = xn[1]
+
+          return eta - map_amp_x * (Lx / (2.0 * pi)) * math.sin(2.0 * pi * eta / Lx)
+        end
+      },
+      {
+        pmap = function (t, xn)
+          local eta = xn[1]
+
+          return eta - map_amp_y * (Ly / (2.0 * pi)) * math.sin(2.0 * pi * eta / Ly)
+        end
+      },
+    },
+
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- y-direction.
+    },
+  },
 
   -- Electrons.
   elc = Vlasov.PKPMSpecies.new {

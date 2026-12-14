@@ -300,7 +300,7 @@ main(int argc, char **argv)
     .init = evalFieldInit,
     .ctx = &ctx,
 
-    .bcy = {GKYL_FIELD_PEC_WALL, GKYL_FIELD_PEC_WALL},
+    .bcy = {.lower = {.type = GKYL_FIELD_PEC_WALL}, .upper = {.type = GKYL_FIELD_PEC_WALL}},
   };
 
   // Construct communicator for use in app.
@@ -323,7 +323,7 @@ main(int argc, char **argv)
     .ctx = &ctx,
     .limit_fluid = true,
 
-    .bcy = {GKYL_SPECIES_REFLECT, GKYL_SPECIES_REFLECT},
+    .bcy = {.lower = {.type = GKYL_SPECIES_REFLECT}, .upper = {.type = GKYL_SPECIES_REFLECT}},
   };
 
   struct gkyl_vlasov_fluid_species ion = {
@@ -332,7 +332,7 @@ main(int argc, char **argv)
     .ctx = &ctx,
     .limit_fluid = true,
 
-    .bcy = {GKYL_SPECIES_REFLECT, GKYL_SPECIES_REFLECT},
+    .bcy = {.lower = {.type = GKYL_SPECIES_REFLECT}, .upper = {.type = GKYL_SPECIES_REFLECT}},
   };
 
   // Vlasov app (fluids and field).
@@ -348,8 +348,14 @@ main(int argc, char **argv)
     .basis_type = app_args.basis_type,
     .cfl_frac = ctx.cfl_frac,
 
-    .num_periodic_dir = 1,
-    .periodic_dirs = {0},
+    .geometry =
+      {
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC},
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+          },
+      },
 
     .num_species = 2,
     .species =

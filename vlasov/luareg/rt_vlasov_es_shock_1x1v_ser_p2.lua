@@ -77,7 +77,11 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction (x-direction only).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
+  },
 
   -- Electrons.
   elc = Vlasov.Species.new {
@@ -182,7 +186,7 @@ vlasovApp = Vlasov.App.new {
     elcErrorSpeedFactor = 0.0,
     mgnErrorSpeedFactor = 0.0,
 
-    bcx = { G0.FieldBc.bcSymWall, G0.FieldBc.bcCopy }
+    bcx = { lower = { type = G0.FieldBc.bcSymWall }, upper = { type = G0.FieldBc.bcCopy } }
   }
 }
 

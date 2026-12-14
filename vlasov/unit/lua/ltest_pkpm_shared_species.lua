@@ -62,7 +62,11 @@ local app1d = Vlasov.App.new {
   cells = { 4 },
   polyOrder = 1,
   basis = "serendipity",
-  periodicDirs = { 1 },
+  geometry = Vlasov.Geometry.new {
+    topology = {
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic },
+    },
+  },
   neut = neut,
   field = new_field()
 }
@@ -78,7 +82,12 @@ local app2d = Vlasov.App.new {
   cells = { 4, 4 },
   polyOrder = 1,
   basis = "serendipity",
-  periodicDirs = { 1, 2 },
+  geometry = Vlasov.Geometry.new {
+    topology = {
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic },
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic },
+    },
+  },
   neut = neut,
   field = new_field()
 }

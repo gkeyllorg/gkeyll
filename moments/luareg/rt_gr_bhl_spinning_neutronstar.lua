@@ -64,28 +64,37 @@ momentApp = Moments.App.new {
   upper = { Lx, Ly },
   cells = { Nx, Ny },
   cflFrac = cfl_frac,
-  spacetimeExcision = true, -- Excise the cells in the excision region of the spacetime.
   
   -- Decomposition for configuration space.
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction (x- and y-directions).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Moments.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+    },
+  },
+
+  -- Spacetime.
+  spacetime = Moments.Spacetime.new {
+    metric = Moments.Spacetime.NeutronStar.new {
+      mass = mass,
+      spin = spin,
+      massQuadrupole = mass_quadrupole,
+      spinOctupole = spin_octupole,
+      massHexadecapole = mass_hexadecapole,
+      posX = pos_x,
+      posY = pos_y,
+      posZ = pos_z
+    },
+    excision = true, -- Excise the cells in the excision region of the spacetime.
+  },
 
   -- Fluid.
   fluid = Moments.Species.new {
     equation = GREuler.new {
       gasGamma = gas_gamma,
-      neutronStarParameters = {
-        mass = mass,
-        spin = spin,
-        massQuadrupole = mass_quadrupole,
-        spinOctupole = spin_octupole,
-        massHexadecapole = mass_hexadecapole,
-        posX = pos_x,
-        posY = pos_y,
-        posZ = pos_z
-      },
       rpType = "lax"
     },
 
@@ -137,8 +146,8 @@ momentApp = Moments.App.new {
     end,
 
     evolve = true, -- Evolve species?
-    bcx = { G0.SpeciesBc.bcFixedFunc, G0.SpeciesBc.bcCopy }, -- The wind is held at the lower edge; copy at the upper edge (x-direction).
-    bcy = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy } -- Copy boundary conditions (y-direction).
+    bcx = { lower = { type = G0.SpeciesBc.bcFixedFunc }, upper = { type = G0.SpeciesBc.bcCopy } }, -- The wind is held at the lower edge; copy at the upper edge (x-direction).
+    bcy = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } } -- Copy boundary conditions (y-direction).
   }
 }
 

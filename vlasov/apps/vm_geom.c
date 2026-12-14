@@ -32,7 +32,7 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
 {
   // Geometry functions and their context: those of the spacetime object when one is given, the
   // preset ones otherwise.
-  bool use_spacetime = vmg->info.spacetime != 0;
+  bool use_spacetime = vmg->spacetime != 0;
   void *ctx = use_spacetime ? (void *)&vmg->spacetime_ctx : (void *)&vmg->preset_metric.ctx;
   evalf_t lapse_func = use_spacetime ? gkyl_gr_spacetime_eval_lapse : vmg->preset_metric.lapse_func;
   evalf_t shift_func = use_spacetime ? gkyl_gr_spacetime_eval_shift : vmg->preset_metric.shift_func;
@@ -55,9 +55,7 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
   // the boundary must use the theta-pole BC and lie on the global domain edge
   // (a rank boundary inside a decomposed theta direction is not a pole).
   for (int i = 0; i < app->cdim; ++i) {
-    const enum gkyl_field_bc_type *bc = i == 0 ? vm_app_inp->field.bcx :
-                                        i == 1 ? vm_app_inp->field.bcy :
-                                                 vm_app_inp->field.bcz;
+    const enum gkyl_field_bc_type *bc = app->field_bc[i];
 
     vmg->theta_pole_lo[i] = is_np[i] && bc[0] == GKYL_FIELD_THETA_POLE &&
                             app->local.lower[i] == app->global.lower[i];
@@ -276,6 +274,8 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
 {
   *vmg = (struct vm_geom){0};
   vmg->info = vm_app_inp->geom;
+  vmg->spacetime = vm_app_inp->spacetime.metric;
+  vmg->chart = vm_app_inp->geometry.chart;
 
   // Set the black hole parameters
   vmg->mass_bh = vmg->info.mass_bh;
@@ -318,7 +318,7 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
     gkyl_exit("vm_geom: GR-Maxwell fields coupled to kinetic species need polyOrder = 1.");
   }
   // The vierbeins and the Hamiltonian of kinetic species come from the preset geometry only.
-  if (vmg->info.spacetime && num_kinetic > 0) {
+  if (vmg->spacetime && num_kinetic > 0) {
     gkyl_exit(
       "vm_geom: a spacetime object sets the geometry of GR fields only; kinetic species need the preset geometry."
     );
@@ -327,12 +327,12 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
   // Metric of the GR geometry at a physical position: that of the spacetime when one is given, the
   // preset geometry of GR fields otherwise.
   vmg->spacetime_ctx =
-    (struct gkyl_gr_spacetime_eval_ctx){.spacetime = vmg->info.spacetime, .ndim = app->cdim};
+    (struct gkyl_gr_spacetime_eval_ctx){.spacetime = vmg->spacetime, .ndim = app->cdim};
   vmg->preset_metric =
     (struct vm_geom_preset_metric){.ctx = {.mass_bh = vmg->mass_bh, .spin_bh = vmg->spin_bh}};
   vmg->metric_func = 0;
   vmg->metric_ctx = 0;
-  if (vmg->info.spacetime) {
+  if (vmg->spacetime) {
     vmg->metric_func = gkyl_gr_spacetime_eval_metric_point;
     vmg->metric_ctx = &vmg->spacetime_ctx;
   } else if (vmg->has_gr_fields) {

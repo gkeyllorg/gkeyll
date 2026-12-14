@@ -97,7 +97,11 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction (x-direction only).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
+  },
 
   -- Ions (kinetic).
   ion = Vlasov.Species.new {
@@ -152,7 +156,7 @@ vlasovApp = Vlasov.App.new {
       return rho, -rho * u0, 0.0, 0.0, n0 * Te / (gas_gamma - 1.0) + 0.5 * rho * u0 * u0
     end,
 
-    bcx = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcFixedFunc },
+    bcx = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcFixedFunc } },
   },
 
   -- Field.
@@ -168,7 +172,7 @@ vlasovApp = Vlasov.App.new {
     evolve = true, -- Evolve field?
 
     -- Conducting wall, and the upstream state held at the upper boundary.
-    bcx = { G0.FieldBc.bcPECWall, G0.FieldBc.bcFixedFunc },
+    bcx = { lower = { type = G0.FieldBc.bcPECWall }, upper = { type = G0.FieldBc.bcFixedFunc } },
   }
 }
 

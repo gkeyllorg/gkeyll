@@ -113,26 +113,6 @@ vlasovApp = Vlasov.App.new {
   upper = { 0.5 * Lx, 0.5 * Ly },
   cells = { Nx, Ny },
 
-  -- Position maps x(eta) = eta - a (L/2 pi) sin(2 pi eta/L) clustering the cells at the X point
-  -- (x-direction) and at the current sheet (y-direction): they fix the end points and have the
-  -- Jacobian 1 - a cos(2 pi eta/L), 1 - a at the center and 1 + a at the boundary.
-  mapc2pPos = {
-    {
-      pmap = function (t, xn)
-        local eta = xn[1]
-
-        return eta - map_amp_x * (Lx / (2.0 * pi)) * math.sin(2.0 * pi * eta / Lx)
-      end
-    },
-    {
-      pmap = function (t, xn)
-        local eta = xn[1]
-
-        return eta - map_amp_y * (Ly / (2.0 * pi)) * math.sin(2.0 * pi * eta / Ly)
-      end
-    },
-  },
-
   cflFrac = cfl_frac,
 
   basis = basis_type,
@@ -143,7 +123,32 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coordinate direction (x-direction, y-direction).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { 1 }, -- Periodic directions (x-direction only).
+  geometry = Vlasov.Geometry.new {
+    -- Position maps x(eta) = eta - a (L/2 pi) sin(2 pi eta/L) clustering the cells at the X point
+    -- (x-direction) and at the current sheet (y-direction): they fix the end points and have the
+    -- Jacobian 1 - a cos(2 pi eta/L), 1 - a at the center and 1 + a at the boundary.
+    mapc2pPos = {
+      {
+        pmap = function (t, xn)
+          local eta = xn[1]
+
+          return eta - map_amp_x * (Lx / (2.0 * pi)) * math.sin(2.0 * pi * eta / Lx)
+        end
+      },
+      {
+        pmap = function (t, xn)
+          local eta = xn[1]
+
+          return eta - map_amp_y * (Ly / (2.0 * pi)) * math.sin(2.0 * pi * eta / Ly)
+        end
+      },
+    },
+
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+    },
+  },
 
   -- Electrons.
   elc = Vlasov.PKPMSpecies.new {
@@ -214,7 +219,7 @@ vlasovApp = Vlasov.App.new {
         return rho, mom_x, mom_y, mom_z, E
       end,
 
-      bcy = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcReflect } -- Reflecting walls (y-direction).
+      bcy = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcReflect } } -- Reflecting walls (y-direction).
     },
 
     evolve = true -- Evolve species?
@@ -289,7 +294,7 @@ vlasovApp = Vlasov.App.new {
         return rho, mom_x, mom_y, mom_z, E
       end,
 
-      bcy = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcReflect } -- Reflecting walls (y-direction).
+      bcy = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcReflect } } -- Reflecting walls (y-direction).
     },
 
     evolve = true -- Evolve species?
@@ -313,7 +318,7 @@ vlasovApp = Vlasov.App.new {
       return 0.0, 0.0, 0.0, Bx, By, Bz, 0.0, 0.0
     end,
 
-    bcy = { G0.FieldBc.bcPECWall, G0.FieldBc.bcPECWall }, -- Conducting walls (y-direction).
+    bcy = { lower = { type = G0.FieldBc.bcPECWall }, upper = { type = G0.FieldBc.bcPECWall } }, -- Conducting walls (y-direction).
 
     evolve = true, -- Evolve field?
     elcErrorSpeedFactor = 0.0,

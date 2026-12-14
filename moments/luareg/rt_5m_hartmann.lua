@@ -71,7 +71,11 @@ momentApp = Moments.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction (x-direction only).
     
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Moments.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
+  },
   
   -- Electrons.
   elc = Moments.Species.new {
@@ -100,7 +104,7 @@ momentApp = Moments.App.new {
     end,
   
     evolve = true, -- Evolve species?
-    bcx = { G0.SpeciesBc.bcNoSlip, G0.SpeciesBc.bcNoSlip } -- No-slip boundary conditions (x-direction).
+    bcx = { lower = { type = G0.SpeciesBc.bcNoSlip }, upper = { type = G0.SpeciesBc.bcNoSlip } } -- No-slip boundary conditions (x-direction).
   },
 
   -- Ions.
@@ -130,7 +134,7 @@ momentApp = Moments.App.new {
     end,
   
     evolve = true, -- Evolve species?
-    bcx = { G0.SpeciesBc.bcNoSlip, G0.SpeciesBc.bcNoSlip } -- No-slip boundary conditions (x-direction).
+    bcx = { lower = { type = G0.SpeciesBc.bcNoSlip }, upper = { type = G0.SpeciesBc.bcNoSlip } } -- No-slip boundary conditions (x-direction).
   },
     
   -- Field.
@@ -151,7 +155,7 @@ momentApp = Moments.App.new {
     end,
 
     evolve = false, -- Evolve field?
-    bcx = { G0.FieldBc.bcPECWall, G0.FieldBc.bcPECWall } -- PEC wall boundary conditions (x-direction).
+    bcx = { lower = { type = G0.FieldBc.bcPECWall }, upper = { type = G0.FieldBc.bcPECWall } } -- PEC wall boundary conditions (x-direction).
   }
 }
 

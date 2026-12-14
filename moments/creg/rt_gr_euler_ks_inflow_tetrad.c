@@ -263,7 +263,7 @@ main(int argc, char **argv)
     .init = evalInit,
     .ctx = &ctx,
 
-    .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_FIXED_FUNC},
+    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_FIXED_FUNC}},
   };
 
   // Moment app.
@@ -273,9 +273,10 @@ main(int argc, char **argv)
     .lower = {ctx.x_lo},
     .upper = {ctx.x_up},
     .cells = {NX},
+    .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}}},
 
     .cfl_frac = ctx.cfl_frac,
-    .spacetime = spacetime,
+    .spacetime = {.metric = spacetime},
 
     .num_species = 1,
     .species = {fluid},

@@ -67,7 +67,13 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1, 1, 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = {  }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- z-direction.
+    },
+  },
 
   -- Fluid.
   fluid = Vlasov.FluidSpecies.new {
@@ -88,9 +94,9 @@ vlasovApp = Vlasov.App.new {
       return rho, 0.0, 0.0, 0.0, p / (gas_gamma - 1.0)
     end,
 
-    bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy },
-    bcy = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy },
-    bcz = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcReflect },
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } },
+    bcy = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } },
+    bcz = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcReflect } },
   },
 
   skipField = true,

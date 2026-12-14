@@ -356,6 +356,9 @@ vlasov_kinetic_species_init(
   sp->kinetic = gkyl_malloc(sizeof(struct vm_species));
   *sp->kinetic = (struct vm_species){};
   sp->kinetic->info = inp->kinetic;
+  vlasov_species_edge_bcs(
+    app, inp->name, &sp->kinetic->info.bcx, &sp->kinetic->info.bcy, &sp->kinetic->info.bcz
+  );
   strcpy(sp->kinetic->name, inp->name);
   sp->kinetic->charge = inp->charge;
   sp->kinetic->mass = inp->mass;
@@ -410,6 +413,9 @@ vlasov_fluid_species_init(
   sp->fluid = gkyl_malloc(sizeof(struct vm_fluid_species));
   *sp->fluid = (struct vm_fluid_species){};
   sp->fluid->info = inp->fluid;
+  vlasov_species_edge_bcs(
+    app, inp->name, &sp->fluid->info.bcx, &sp->fluid->info.bcy, &sp->fluid->info.bcz
+  );
   strcpy(sp->fluid->name, inp->name);
   sp->fluid->charge = inp->charge;
   sp->fluid->mass = inp->mass;

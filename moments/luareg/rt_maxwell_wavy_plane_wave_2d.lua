@@ -58,18 +58,23 @@ momentApp = Moments.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction (x- and y-directions).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { 1, 2 }, -- Periodic directions (x- and y-directions only).
+  geometry = Moments.Geometry.new {
+    -- Computational coordinates (u, v) to physical coordinates (x, y): a non-orthogonal
+    -- sinusoidal map of the box onto itself.
+    mapc2p = function (t, zc)
+      local u, v = zc[1], zc[2]
+      local su = math.sin(2.0 * pi * u / Lx)
 
-  -- Computational coordinates (u, v) to physical coordinates (x, y): a non-orthogonal
-  -- sinusoidal map of the box onto itself.
-  mapc2p = function (t, zc)
-    local u, v = zc[1], zc[2]
-    local su = math.sin(2.0 * pi * u / Lx)
+      return u + map_amp * su * math.sin(2.0 * pi * v / Ly),
+        v - map_amp * su * math.sin(4.0 * pi * v / Ly)
+    end,
 
-    return u + map_amp * su * math.sin(2.0 * pi * v / Ly),
-      v - map_amp * su * math.sin(4.0 * pi * v / Ly)
-  end,
-      
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- y-direction.
+    },
+  },
+
   -- Field.
   field = Moments.Field.new {
     epsilon0 = epsilon0, mu0 = mu0,

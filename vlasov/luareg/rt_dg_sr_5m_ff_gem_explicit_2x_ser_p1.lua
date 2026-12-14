@@ -107,7 +107,12 @@ vlasovApp = Vlasov.App.new {
 
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction.
 
-  periodicDirs = { 1 }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+    },
+  },
 
   -- Electrons.
   elc = Vlasov.FluidSpecies.new {
@@ -118,7 +123,7 @@ vlasovApp = Vlasov.App.new {
       return species_init(charge_elc, xn)
     end,
 
-    bcy = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcReflect },
+    bcy = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcReflect } },
   },
 
   -- Positrons.
@@ -130,7 +135,7 @@ vlasovApp = Vlasov.App.new {
       return species_init(charge_pos, xn)
     end,
 
-    bcy = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcReflect },
+    bcy = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcReflect } },
   },
 
   -- Field.
@@ -151,7 +156,7 @@ vlasovApp = Vlasov.App.new {
       return 0.0, 0.0, 0.0, Bx, By, Bz, 0.0, 0.0
     end,
 
-    bcy = { G0.FieldBc.bcPECWall, G0.FieldBc.bcPECWall },
+    bcy = { lower = { type = G0.FieldBc.bcPECWall }, upper = { type = G0.FieldBc.bcPECWall } },
   },
 }
 

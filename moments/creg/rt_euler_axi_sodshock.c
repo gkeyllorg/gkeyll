@@ -212,7 +212,7 @@ main(int argc, char **argv)
     .init = evalEulerInit,
     .ctx = &ctx,
 
-    .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
+    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
   };
 
   // Create global range.
@@ -224,11 +224,16 @@ main(int argc, char **argv)
     .upper = {0.25 + ctx.Lr, 0.0 + ctx.Ltheta},
     .cells = {NR, NTHETA},
 
-    .mapc2p = mapc2p,
-    .c2p_ctx = &ctx,
-
-    .num_periodic_dir = 1,
-    .periodic_dirs = {1},
+    .geometry =
+      {
+        .mapc2p = mapc2p,
+        .c2p_ctx = &ctx,
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+            {.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC},
+          },
+      },
 
     .cfl_frac = ctx.cfl_frac,
 

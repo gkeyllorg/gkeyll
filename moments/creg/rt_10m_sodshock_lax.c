@@ -220,7 +220,7 @@ main(int argc, char **argv)
     .force_low_order_flux = true, // Use Lax fluxes.
     .ctx = &ctx,
 
-    .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
+    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
   };
 
   // Create global range.
@@ -231,6 +231,7 @@ main(int argc, char **argv)
     .lower = {0.25},
     .upper = {0.25 + ctx.Lx},
     .cells = {NX},
+    .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}}},
 
     .cfl_frac = ctx.cfl_frac,
 

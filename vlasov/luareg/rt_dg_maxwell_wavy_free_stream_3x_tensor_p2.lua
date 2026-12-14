@@ -55,17 +55,23 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1, 1, 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { 1, 2, 3 }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    -- Non-orthogonal sinusoidal map of the cube onto itself.
+    mapc2p = function (t, zc)
+      local u, v, w = zc[1], zc[2], zc[3]
+      local k = 2.0 * pi / L
+      local su, sv, sw = math.sin(k * u), math.sin(k * v), math.sin(k * w)
 
-  -- Non-orthogonal sinusoidal map of the cube onto itself.
-  mapc2p = function (t, zc)
-    local u, v, w = zc[1], zc[2], zc[3]
-    local k = 2.0 * pi / L
-    local su, sv, sw = math.sin(k * u), math.sin(k * v), math.sin(k * w)
+      return u + map_amp * su * sv * sw, v + map_amp * su * math.sin(2.0 * k * v) * sw,
+        w + map_amp * su * sv * math.sin(2.0 * k * w)
+    end,
 
-    return u + map_amp * su * sv * sw, v + map_amp * su * math.sin(2.0 * k * v) * sw,
-      w + map_amp * su * sv * math.sin(2.0 * k * w)
-  end,
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- y-direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- z-direction.
+    },
+  },
 
   -- Field (Maxwell).
   field = Vlasov.Field.new {

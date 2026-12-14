@@ -65,7 +65,12 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = {  }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Axis, upper = G0.Topology.Axis }, -- y-direction.
+    },
+  },
 
   -- Geometry.
   geom = Vlasov.Geom.new {
@@ -98,8 +103,7 @@ vlasovApp = Vlasov.App.new {
       return 0.0, 0.0, Dphi, 0.0, 0.0, 0.0, 0.0, 0.0
     end,
 
-    bcx = { G0.FieldBc.bcPECWall, G0.FieldBc.bcPECWall },
-    bcy = { G0.FieldBc.bcThetaPole, G0.FieldBc.bcThetaPole },
+    bcx = { lower = { type = G0.FieldBc.bcPECWall }, upper = { type = G0.FieldBc.bcPECWall } },
   }
 }
 

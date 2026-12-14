@@ -1,7 +1,7 @@
 -- Noh's spherical implosion in the spherical chart of flat space with the DG Euler solver (1x), the
 -- HLLC flux and the characteristic slope limiter: W. F. Noh (1987), "Errors for calculations of
 -- strong shocks using an artificial viscosity and an artificial heat flux", Journal of
--- Computational Physics 72 (1): 78-120, set up as rt_dg_euler_cyl_noh_1x. The chart (geom.chart)
+-- Computational Physics 72 (1): 78-120, set up as rt_dg_euler_cyl_noh_1x. The chart (geometry)
 -- has the coordinates (r, theta, phi), here at theta = pi/2; the state is [rho, S_r, S_theta,
 -- S_phi, E] with the momentum covariant, evolved with the volume element r^2. A gas of density 1
 -- with gamma = 5/3 and the pressure 1e-6 of rt_dg_euler_noh_2x moves toward the origin at unit
@@ -66,10 +66,14 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    -- Chart of flat space: spherical, with the grid in r.
+    chart = "spherical",
 
-  -- Chart of flat space: spherical, with the grid in r.
-  geom = Vlasov.Geom.new { chart = "spherical" },
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Origin, upper = G0.Topology.Physical }, -- r-direction.
+    },
+  },
 
   -- Fluid.
   fluid = Vlasov.FluidSpecies.new {
@@ -88,7 +92,7 @@ vlasovApp = Vlasov.App.new {
 
     limitFluid = true, -- Characteristic slope limiter.
 
-    bcx = { G0.SpeciesBc.bcAxis, G0.SpeciesBc.bcCopy },
+    bcx = { upper = { type = G0.SpeciesBc.bcCopy } },
   },
 
   skipField = true,

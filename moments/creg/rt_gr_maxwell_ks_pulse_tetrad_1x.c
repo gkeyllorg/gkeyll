@@ -138,7 +138,7 @@ main(int argc, char **argv)
     .init = evalFieldInit,
     .ctx = &ctx,
 
-    .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
+    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
   };
 
   // Moment app.
@@ -148,9 +148,10 @@ main(int argc, char **argv)
     .lower = {ctx.x_lo},
     .upper = {ctx.x_up},
     .cells = {NX},
+    .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}}},
 
     .cfl_frac = ctx.cfl_frac,
-    .spacetime = spacetime,
+    .spacetime = {.metric = spacetime},
 
     .num_species = 1,
     .species = {field},

@@ -231,35 +231,23 @@ moment_species_init(
     sp->upper_bc[i] = 0;
   }
 
+  // Boundary conditions of every edge: those the species gives on the physical edges, checked
+  // against the topology, and those the topology sets on the other edges.
+  const struct gkyl_moment_species_bcs *bcs[3] = {&mom_sp->bcx, &mom_sp->bcy, &mom_sp->bcz};
+  enum gkyl_species_bc_type edge_bc[3][2];
+  for (int dir = 0; dir < app->ndim; ++dir) {
+    edge_bc[dir][0] =
+      gkyl_app_topology_species_bc(mom_sp->name, app->topology, dir, 0, bcs[dir]->lower.type);
+    edge_bc[dir][1] =
+      gkyl_app_topology_species_bc(mom_sp->name, app->topology, dir, 1, bcs[dir]->upper.type);
+  }
+
   int nghost[3] = {2, 2, 2};
   for (int dir = 0; dir < app->ndim; ++dir) {
     if (is_np[dir]) {
-      const enum gkyl_species_bc_type *bc;
-      if (dir == 0) {
-        bc = mom_sp->bcx;
-      } else if (dir == 1) {
-        bc = mom_sp->bcy;
-      } else {
-        bc = mom_sp->bcz;
-      }
-
-      wv_bc_func_t bc_lower_func;
-      if (dir == 0) {
-        bc_lower_func = mom_sp->bcx_func[0];
-      } else if (dir == 1) {
-        bc_lower_func = mom_sp->bcy_func[0];
-      } else {
-        bc_lower_func = mom_sp->bcz_func[0];
-      }
-
-      wv_bc_func_t bc_upper_func;
-      if (dir == 0) {
-        bc_upper_func = mom_sp->bcx_func[1];
-      } else if (dir == 1) {
-        bc_upper_func = mom_sp->bcy_func[1];
-      } else {
-        bc_upper_func = mom_sp->bcz_func[1];
-      }
+      const enum gkyl_species_bc_type *bc = edge_bc[dir];
+      wv_bc_func_t bc_lower_func = bcs[dir]->lower.func;
+      wv_bc_func_t bc_upper_func = bcs[dir]->upper.func;
 
       sp->lower_bct[dir] = bc[0];
       sp->upper_bct[dir] = bc[1];
@@ -374,7 +362,7 @@ moment_species_init(
   }
 
   // Cells whose centre lies in the excision region of the spacetime are masked.
-  if (mom->spacetime && mom->use_spacetime_excision) {
+  if (mom->spacetime.metric && mom->spacetime.use_excision) {
     struct gkyl_range_iter iter;
     gkyl_range_iter_init(&iter, &app->local_ext);
     while (gkyl_range_iter_next(&iter)) {
@@ -390,8 +378,8 @@ moment_species_init(
         xp[i] = 0.0;
       }
       bool in_excision_region;
-      mom->spacetime->excision_region_func(
-        mom->spacetime, 0.0, xp[0], xp[1], xp[2], &in_excision_region
+      mom->spacetime.metric->excision_region_func(
+        mom->spacetime.metric, 0.0, xp[0], xp[1], xp[2], &in_excision_region
       );
       if (in_excision_region) {
         double *mask = gkyl_array_fetch(sp->embed_mask, gkyl_range_idx(&app->local_ext, iter.idx));
@@ -413,14 +401,14 @@ moment_species_init(
 
   // A general relativistic Euler species takes its geometric source from the spacetime of the app.
   sp->gr_euler_source = 0;
-  if (mom->spacetime && (mom_sp->equation->type == GKYL_EQN_GR_EULER ||
-                         mom_sp->equation->type == GKYL_EQN_GR_ULTRA_REL_EULER)) {
+  if (mom->spacetime.metric && (mom_sp->equation->type == GKYL_EQN_GR_EULER ||
+                                mom_sp->equation->type == GKYL_EQN_GR_ULTRA_REL_EULER)) {
     sp->gr_euler_source = gkyl_gr_euler_source_inew(&(struct gkyl_gr_euler_source_inp){
       .grid = &app->grid,
       .range = &app->local,
       .range_ext = &app->local_ext,
       .equation = mom_sp->equation,
-      .spacetime = mom->spacetime,
+      .spacetime = mom->spacetime.metric,
       .mask = sp->embed_mask,
     });
   }

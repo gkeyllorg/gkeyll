@@ -108,35 +108,27 @@ moment_field_init(
     fld->upper_bc[i] = 0;
   }
 
+  // Boundary conditions of every edge: those the field gives on the physical edges, checked
+  // against the topology, and those the topology sets on the other edges. Without a field every
+  // edge copies.
+  const struct gkyl_moment_field_bcs *bcs[3] = {&mom_fld->bcx, &mom_fld->bcy, &mom_fld->bcz};
+  enum gkyl_field_bc_type edge_bc[3][2];
+  for (int dir = 0; dir < app->ndim; ++dir) {
+    edge_bc[dir][0] = edge_bc[dir][1] = GKYL_FIELD_COPY;
+    if (app->has_field) {
+      edge_bc[dir][0] =
+        gkyl_app_topology_field_bc("field", app->topology, dir, 0, bcs[dir]->lower.type);
+      edge_bc[dir][1] =
+        gkyl_app_topology_field_bc("field", app->topology, dir, 1, bcs[dir]->upper.type);
+    }
+  }
+
   int nghost[3] = {2, 2, 2};
   for (int dir = 0; dir < app->ndim; ++dir) {
     if (is_np[dir]) {
-      const enum gkyl_field_bc_type *bc;
-      if (dir == 0) {
-        bc = mom_fld->bcx;
-      } else if (dir == 1) {
-        bc = mom_fld->bcy;
-      } else {
-        bc = mom_fld->bcz;
-      }
-
-      wv_bc_func_t bc_lower_func;
-      if (dir == 0) {
-        bc_lower_func = mom_fld->bcx_func[0];
-      } else if (dir == 1) {
-        bc_lower_func = mom_fld->bcy_func[0];
-      } else {
-        bc_lower_func = mom_fld->bcz_func[0];
-      }
-
-      wv_bc_func_t bc_upper_func;
-      if (dir == 0) {
-        bc_upper_func = mom_fld->bcx_func[1];
-      } else if (dir == 1) {
-        bc_upper_func = mom_fld->bcy_func[1];
-      } else {
-        bc_upper_func = mom_fld->bcz_func[1];
-      }
+      const enum gkyl_field_bc_type *bc = edge_bc[dir];
+      wv_bc_func_t bc_lower_func = bcs[dir]->lower.func;
+      wv_bc_func_t bc_upper_func = bcs[dir]->upper.func;
 
       fld->lower_bct[dir] = bc[0];
       fld->upper_bct[dir] = bc[1];

@@ -37,7 +37,11 @@ momentApp = Moments.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction (x-direction only).
     
   -- Boundary conditions for configuration space.
-  periodicDirs = { 1 }, -- Periodic directions (x-direction only).
+  geometry = Moments.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
+    },
+  },
   
   -- Advected quantity.
   fluid = Moments.Species.new {

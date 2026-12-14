@@ -55,27 +55,36 @@ momentApp = Moments.App.new {
   upper = { 0.5 * Lx, 0.5 * Ly },
   cells = { Nx, Ny },
   cflFrac = cfl_frac,
-  spacetimeExcision = true, -- Excise the cells in the excision region of the spacetime.
 
   -- Decomposition for configuration space.
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction (x- and y-directions).
   
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Moments.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+    },
+  },
+
+  -- Spacetime.
+  spacetime = Moments.Spacetime.new {
+    metric = Moments.Spacetime.BlackHole.new {
+      mass = mass,
+      spin = spin,
+      posX = pos_x,
+      posY = pos_y,
+      posZ = pos_z
+    },
+    excision = true, -- Excise the cells in the excision region of the spacetime.
+  },
 
   -- Field.
   field = Moments.Species.new {
     equation = GRMaxwell.new {
       elcErrorSpeedFactor = e_fact,
       mgnErrorSpeedFactor = b_fact,
-      rpType = "roe",
-      blackHoleParameters = {
-        mass = mass,
-        spin = spin,
-        posX = pos_x,
-        posY = pos_y,
-        posZ = pos_z
-      }
+      rpType = "roe"
     },
   
     -- Initial conditions function.
@@ -103,8 +112,8 @@ momentApp = Moments.App.new {
     end,
 
     evolve = true, -- Evolve species?
-    bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy }, -- Copy boundary conditions (x-direction).
-    bcy = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy } -- Copy boundary conditions (y-direction).
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }, -- Copy boundary conditions (x-direction).
+    bcy = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } } -- Copy boundary conditions (y-direction).
   }
 }
 

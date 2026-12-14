@@ -984,9 +984,9 @@ vm_fluid_species_gr_euler_init(
   if (app->use_gpu) {
     gkyl_exit("vm_fluid_species: GR Euler fluid species are not available on the GPU.");
   }
-  if (!app->vm_geom->info.spacetime) {
+  if (!app->vm_geom->spacetime) {
     gkyl_exit(
-      "vm_fluid_species: GR Euler fluid species need the spacetime of the app (geom.spacetime)."
+      "vm_fluid_species: GR Euler fluid species need the spacetime of the app (spacetime.metric)."
     );
   }
   if (app->poly_order != 1) {
@@ -2433,8 +2433,9 @@ vm_fluid_species_check_mapped(const struct gkyl_vlasov_app *app, const struct vm
               "an applied acceleration, a held background, a static species or eval_on_nodes.");
   }
   for (int d = 0; d < app->cdim; ++d) {
-    const enum gkyl_species_bc_type *bc = d == 0 ? f->info.bcx :
-                                                   (d == 1 ? f->info.bcy : f->info.bcz);
+    const struct gkyl_vlasov_bcs *bcs = d == 0 ? &f->info.bcx :
+                                                 (d == 1 ? &f->info.bcy : &f->info.bcz);
+    const enum gkyl_species_bc_type bc[2] = {bcs->lower.type, bcs->upper.type};
     bool is_periodic = false;
     for (int i = 0; i < app->num_periodic_dir; ++i) {
       is_periodic = is_periodic || app->periodic_dirs[i] == d;
@@ -2448,17 +2449,19 @@ vm_fluid_species_check_mapped(const struct gkyl_vlasov_app *app, const struct vm
                    (f->is_chart ? bc[e] == GKYL_SPECIES_AXIS :
                                   bc[e] == GKYL_SPECIES_ABSORB || bc[e] == GKYL_SPECIES_WEDGE);
       if (!is_periodic && !is_allowed) {
-        gkyl_exit("vm_fluid_species: with the mapping mapc2p the edges that are not periodic take "
-                  "GKYL_SPECIES_COPY, GKYL_SPECIES_REFLECT, GKYL_SPECIES_ABSORB, "
-                  "GKYL_SPECIES_WEDGE or GKYL_SPECIES_FIXED_FUNC; in a chart of flat space, "
-                  "GKYL_SPECIES_COPY, GKYL_SPECIES_REFLECT, GKYL_SPECIES_FIXED_FUNC or "
-                  "GKYL_SPECIES_AXIS.");
+        gkyl_exit("vm_fluid_species: with the mapping mapc2p the physical edges take "
+                  "GKYL_SPECIES_COPY, GKYL_SPECIES_REFLECT, GKYL_SPECIES_ABSORB or "
+                  "GKYL_SPECIES_FIXED_FUNC, and the other edges are periodic or wedge edges "
+                  "(GKYL_TOPOLOGY_WEDGE); in a chart of flat space the physical edges take "
+                  "GKYL_SPECIES_COPY, GKYL_SPECIES_REFLECT or GKYL_SPECIES_FIXED_FUNC, and the "
+                  "other edges are periodic or on an axis (GKYL_TOPOLOGY_AXIS, "
+                  "GKYL_TOPOLOGY_ORIGIN).");
       }
     }
     double rot[3][3];
     if (!is_periodic && is_wedge &&
         (bc[0] != bc[1] || !vlasov_mapc2p_wedge_rotation(app, d, rot))) {
-      gkyl_exit("vm_fluid_species: GKYL_SPECIES_WEDGE is the boundary condition of both edges of a "
+      gkyl_exit("vm_fluid_species: wedge edges (GKYL_TOPOLOGY_WEDGE) are the two edges of a "
                 "direction over whose extent the mapping mapc2p repeats up to a rotation.");
     }
     if (is_periodic && app->has_mapc2p && !vlasov_mapc2p_is_periodic(app, d)) {
@@ -2517,8 +2520,8 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     gkyl_exit("vm_fluid_species: isothermal Euler fluid species are not supported on the GPU.");
   }
   // The mapping mapc2p and the charts of flat space (Euler and isothermal Euler fluids).
-  f->is_chart = app->vm_geom->info.chart != GKYL_FLAT_CHART_CART;
-  f->chart_ctx = (struct gkyl_flat_chart_ctx){.chart = app->vm_geom->info.chart, .ndim = cdim};
+  f->is_chart = app->vm_geom->chart != GKYL_FLAT_CHART_CART;
+  f->chart_ctx = (struct gkyl_flat_chart_ctx){.chart = app->vm_geom->chart, .ndim = cdim};
   f->is_mapped = app->has_mapc2p || f->is_chart;
   if (f->is_mapped) {
     vm_fluid_species_check_mapped(app, f);
@@ -2530,16 +2533,17 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     f->wedge_lo[d] = f->wedge_up[d] = 0;
   }
   for (int d = 0; d < cdim; ++d) {
-    const enum gkyl_species_bc_type *bc = d == 0 ? f->info.bcx :
-                                                   (d == 1 ? f->info.bcy : f->info.bcz);
+    const struct gkyl_vlasov_bcs *bcs = d == 0 ? &f->info.bcx :
+                                                 (d == 1 ? &f->info.bcy : &f->info.bcz);
+    const enum gkyl_species_bc_type bc[2] = {bcs->lower.type, bcs->upper.type};
     bool is_periodic = false;
     for (int i = 0; i < app->num_periodic_dir; ++i) {
       is_periodic = is_periodic || app->periodic_dirs[i] == d;
     }
     bool is_wedge = !is_periodic && (bc[0] == GKYL_SPECIES_WEDGE || bc[1] == GKYL_SPECIES_WEDGE);
     if (is_wedge && !f->is_mapped) {
-      gkyl_exit("vm_fluid_species: GKYL_SPECIES_WEDGE needs the mapping mapc2p (an Euler or "
-                "isothermal Euler fluid).");
+      gkyl_exit("vm_fluid_species: wedge edges (GKYL_TOPOLOGY_WEDGE) need the mapping mapc2p (an "
+                "Euler or isothermal Euler fluid).");
     }
     if (is_wedge) {
       f->wedge_dirs[f->num_wedge_dirs++] = d;
@@ -2628,17 +2632,11 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   for (int dir = 0; dir < app->cdim; ++dir) {
     f->lower_bc[dir] = f->upper_bc[dir] = GKYL_SPECIES_COPY;
     if (is_np[dir]) {
-      const enum gkyl_species_bc_type *bc;
-      if (dir == 0) {
-        bc = f->info.bcx;
-      } else if (dir == 1) {
-        bc = f->info.bcy;
-      } else {
-        bc = f->info.bcz;
-      }
+      const struct gkyl_vlasov_bcs *bcs = dir == 0 ? &f->info.bcx :
+                                                     (dir == 1 ? &f->info.bcy : &f->info.bcz);
 
-      f->lower_bc[dir] = bc[0];
-      f->upper_bc[dir] = bc[1];
+      f->lower_bc[dir] = bcs->lower.type;
+      f->upper_bc[dir] = bcs->upper.type;
     }
   }
 
@@ -2684,7 +2682,8 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
       }
       f->flux_bc[d + e * cdim] = flux_bc;
       if (bc == GKYL_SPECIES_AXIS && !f->is_chart) {
-        gkyl_exit("vm_fluid_species: GKYL_SPECIES_AXIS needs a chart of flat space (geom.chart).");
+        gkyl_exit("vm_fluid_species: an axis or origin edge (GKYL_TOPOLOGY_AXIS, "
+                  "GKYL_TOPOLOGY_ORIGIN) needs a chart of flat space (geometry.chart).");
       }
       if (f->is_chart && is_np[d] && holds_edge) {
         bool is_coord, is_axis, has_state, is_point;
@@ -2697,9 +2696,9 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
                     "an edge on r = 0 (the solve of the cells that meet there is unstable).");
         }
         if (is_axis != (bc == GKYL_SPECIES_AXIS)) {
-          gkyl_exit("vm_fluid_species: GKYL_SPECIES_AXIS is the boundary condition of the edges "
-                    "on an axis of the chart (r = 0; the poles of the spherical chart), and of "
-                    "no other edge.");
+          gkyl_exit("vm_fluid_species: the axis and origin edges of the topology "
+                    "(GKYL_TOPOLOGY_AXIS, GKYL_TOPOLOGY_ORIGIN) are the edges on an axis of the "
+                    "chart (r = 0; the poles of the spherical chart), and no other edge.");
         }
         if (!is_axis && !has_state) {
           gkyl_exit("vm_fluid_species: the projection of the volume element of the chart is not "

@@ -56,7 +56,11 @@ momentApp = Moments.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction (x-direction only).
   
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Moments.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
+  },
 
   -- Fluid.
   fluid = Moments.Species.new {
@@ -234,7 +238,7 @@ momentApp = Moments.App.new {
     evolve = true, -- Evolve species?
     limiter = G0.WaveLimiter.MinMod,
     forceLowOrderFlux = false, -- Use HLL fluxes.
-    bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy }, -- Copy boundary conditions (x-direction).
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }, -- Copy boundary conditions (x-direction).
   }
 }
 

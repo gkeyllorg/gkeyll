@@ -78,26 +78,31 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = {  }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    -- Channel with a circular-arc bump on its lower wall, with the lines of constant x straight.
+    mapc2p = function (t, zc)
+      local x, y = zc[1], zc[2]
 
-  -- Channel with a circular-arc bump on its lower wall, with the lines of constant x straight.
-  mapc2p = function (t, zc)
-    local x, y = zc[1], zc[2]
+      local zeta_min = math.sqrt((R * R) - ((0.5 * bump_xlen) * (0.5 * bump_xlen)))
 
-    local zeta_min = math.sqrt((R * R) - ((0.5 * bump_xlen) * (0.5 * bump_xlen)))
+      local xp, yp = x, y
 
-    local xp, yp = x, y
+      if math.abs(x) < 0.5 * bump_xlen then
+        local eta = x
+        local zeta = math.sqrt((R * R) - (eta * eta))
+        local yb = zeta - zeta_min
 
-    if math.abs(x) < 0.5 * bump_xlen then
-      local eta = x
-      local zeta = math.sqrt((R * R) - (eta * eta))
-      local yb = zeta - zeta_min
+        yp = (height - yb) * y / height + yb
+      end
 
-      yp = (height - yb) * y / height + yb
-    end
+      return xp, yp
+    end,
 
-    return xp, yp
-  end,
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+    },
+  },
 
   -- Fluid.
   fluid = Vlasov.FluidSpecies.new {
@@ -118,8 +123,8 @@ vlasovApp = Vlasov.App.new {
 
     limitFluid = true, -- Characteristic slope limiter.
 
-    bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy },
-    bcy = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcCopy },
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } },
+    bcy = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcCopy } },
   },
 
   skipField = true,

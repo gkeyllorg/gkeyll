@@ -230,6 +230,8 @@ main(int argc, char **argv)
 
     .init = evalElcInit,
     .ctx = &ctx,
+
+    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
   };
 
   // Field.
@@ -243,6 +245,8 @@ main(int argc, char **argv)
     .app_current = evalAppCurrent,
     .app_current_ctx = &ctx,
     .app_current_evolve = true,
+
+    .bcx = {.lower = {.type = GKYL_FIELD_COPY}, .upper = {.type = GKYL_FIELD_COPY}},
   };
 
   // Create global range.
@@ -253,6 +257,7 @@ main(int argc, char **argv)
     .lower = {0.0},
     .upper = {ctx.Lx},
     .cells = {NX},
+    .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}}},
 
     .cfl_frac = ctx.cfl_frac,
 

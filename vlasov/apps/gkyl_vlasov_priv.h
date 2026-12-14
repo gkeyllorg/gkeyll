@@ -14,6 +14,7 @@
 // the dependencies of their own layers.
 #include <gkyl_alloc.h>
 #include <gkyl_app_priv.h>
+#include <gkyl_app_topology.h>
 #include <gkyl_array.h>
 #include <gkyl_array_ops.h>
 #include <gkyl_array_rio.h>
@@ -68,6 +69,8 @@ struct vm_geom_preset_metric {
 // geometry data
 struct vm_geom {
   struct gkyl_vlasov_geom info; // data for vlasov geometry
+  const struct gkyl_gr_spacetime *spacetime; // Spacetime of the app (0 for none).
+  enum gkyl_flat_chart chart; // Chart of flat space of the app.
   double spin_bh, mass_bh; // Black hole spin and mass.
   bool use_preset_geom; // bool to determine if we are using triad input geom
   enum gkyl_triad_preset_geom_type
@@ -91,7 +94,7 @@ struct vm_geom {
 
   // Metric of the GR geometry at a physical position, in the values of struct
   // gkyl_gr_metric_point, and its context (the metric_func of gkyl_dg_metric_records): that of
-  // the spacetime when there is one (geom.spacetime), otherwise for GR fields the lapse, shift
+  // the spacetime when there is one (spacetime.metric), otherwise for GR fields the lapse, shift
   // and spatial metric of the preset geometry with no gradient (the records read it only at the
   // cell centers, next to the node arrays above); 0 without either.
   evalf_t metric_func;
@@ -226,6 +229,10 @@ struct gkyl_vlasov_app {
 
   int num_periodic_dir; // number of periodic directions
   int periodic_dirs[3]; // list of periodic directions
+  struct gkyl_topology_dir topology[GKYL_MAX_CDIM]; // Kind of each edge of the grid.
+  // Boundary condition of the field on each edge: that of the input on a physical edge, the one
+  // the topology sets elsewhere.
+  enum gkyl_field_bc_type field_bc[GKYL_MAX_CDIM][2];
 
   struct gkyl_rect_grid grid; // config-space grid
   struct gkyl_range local, local_ext; // local, local-ext conf-space ranges
@@ -538,6 +545,22 @@ void vm_pos_c2p(const double *xcomp, double *xphys, void *ctx);
  * @return Whether the map repeats up to a translation over the period of dir
  */
 bool vlasov_mapc2p_is_periodic(const struct gkyl_vlasov_app *app, int dir);
+
+/**
+ * Boundary conditions of a species on every edge of the grid: those the species gives on the
+ * physical edges, checked against the topology of the app, and those the topology sets on the
+ * other edges (gkyl_app_topology_species_bc).
+ *
+ * @param app Vlasov app.
+ * @param name Name of the species.
+ * @param bcx Boundary conditions of the x edges; on output, those of both edges.
+ * @param bcy Boundary conditions of the y edges; on output, those of both edges.
+ * @param bcz Boundary conditions of the z edges; on output, those of both edges.
+ */
+void vlasov_species_edge_bcs(
+  const struct gkyl_vlasov_app *app, const char *name, struct gkyl_vlasov_bcs *bcx,
+  struct gkyl_vlasov_bcs *bcy, struct gkyl_vlasov_bcs *bcz
+);
 
 /**
  * Whether the mapping mapc2p repeats up to a rotation over the extent of a direction (a wedge),

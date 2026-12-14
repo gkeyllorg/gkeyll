@@ -403,8 +403,7 @@ main(int argc, char **argv)
     .num_species = 1,
     .species = {einstein},
 
-    .num_periodic_dir = 1,
-    .periodic_dirs = {0},
+    .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC}}},
 
     .parallelism = {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0]}, .comm = comm},
   };

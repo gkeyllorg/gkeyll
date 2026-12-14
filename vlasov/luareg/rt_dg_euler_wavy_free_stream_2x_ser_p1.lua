@@ -61,16 +61,21 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { 1, 2 }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    -- Non-orthogonal sinusoidal map of the box onto itself.
+    mapc2p = function (t, zc)
+      local u, v = zc[1], zc[2]
+      local k = 2.0 * pi / L
+      local su = math.sin(k * u)
 
-  -- Non-orthogonal sinusoidal map of the box onto itself.
-  mapc2p = function (t, zc)
-    local u, v = zc[1], zc[2]
-    local k = 2.0 * pi / L
-    local su = math.sin(k * u)
+      return u + map_amp * su * math.sin(k * v), v - map_amp * su * math.sin(2.0 * k * v)
+    end,
 
-    return u + map_amp * su * math.sin(k * v), v - map_amp * su * math.sin(2.0 * k * v)
-  end,
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- y-direction.
+    },
+  },
 
   -- Fluid.
   fluid = Vlasov.FluidSpecies.new {

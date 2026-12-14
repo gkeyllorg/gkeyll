@@ -2,7 +2,7 @@
 -- (1x), the HLLC flux and the characteristic slope limiter: the spherical uniform-density test of
 -- Section 4.1 of J. R. Kamm and F. X. Timmes (2007), "On efficient generation of numerically robust
 -- Sedov solutions", Los Alamos report LA-UR-07-2849, set up as rt_dg_euler_cyl_sedov_1x. The chart
--- (geom.chart) has the coordinates (r, theta, phi), here at theta = pi/2; the state is [rho, S_r,
+-- (geometry) has the coordinates (r, theta, phi), here at theta = pi/2; the state is [rho, S_r,
 -- S_theta, S_phi, E] with the momentum covariant, evolved with the volume element r^2. A gas at
 -- rest with density 1 and gamma = 1.4 fills r < 1.1; the first cell, the ball r < dr, holds the
 -- blast energy E = 0.851072 (theirs) as internal energy, so its energy density is E / (4 pi dr^3 /
@@ -69,10 +69,14 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    -- Chart of flat space: spherical, with the grid in r.
+    chart = "spherical",
 
-  -- Chart of flat space: spherical, with the grid in r.
-  geom = Vlasov.Geom.new { chart = "spherical" },
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Origin, upper = G0.Topology.Physical }, -- r-direction.
+    },
+  },
 
   -- Fluid.
   fluid = Vlasov.FluidSpecies.new {
@@ -98,7 +102,7 @@ vlasovApp = Vlasov.App.new {
 
     limitFluid = true, -- Characteristic slope limiter.
 
-    bcx = { G0.SpeciesBc.bcAxis, G0.SpeciesBc.bcCopy },
+    bcx = { upper = { type = G0.SpeciesBc.bcCopy } },
   },
 
   skipField = true,

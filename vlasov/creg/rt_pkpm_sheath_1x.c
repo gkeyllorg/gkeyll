@@ -461,7 +461,7 @@ main(int argc, char **argv)
     .init = evalElcFluidInit,
     .ctx = &ctx,
 
-    .bcx = {GKYL_SPECIES_REFLECT, GKYL_SPECIES_ABSORB},
+    .bcx = {.lower = {.type = GKYL_SPECIES_REFLECT}, .upper = {.type = GKYL_SPECIES_ABSORB}},
   };
 
   // Ions.
@@ -518,7 +518,7 @@ main(int argc, char **argv)
     .init = evalIonFluidInit,
     .ctx = &ctx,
 
-    .bcx = {GKYL_SPECIES_REFLECT, GKYL_SPECIES_ABSORB},
+    .bcx = {.lower = {.type = GKYL_SPECIES_REFLECT}, .upper = {.type = GKYL_SPECIES_ABSORB}},
   };
 
   // Field.
@@ -533,7 +533,7 @@ main(int argc, char **argv)
     .ext_em = evalExternalFieldInit,
     .ext_em_ctx = &ctx,
 
-    .bcx = {GKYL_FIELD_SYM_WALL, GKYL_FIELD_PEC_WALL},
+    .bcx = {.lower = {.type = GKYL_FIELD_SYM_WALL}, .upper = {.type = GKYL_FIELD_PEC_WALL}},
   };
 
   // PKPM app.
@@ -544,14 +544,16 @@ main(int argc, char **argv)
     .lower = {0.0},
     .upper = {ctx.Lx},
     .cells = {NX},
-    .mapc2p_pos[0] = {.mapc2p_pos_func = mapc2p_pos_x, .mapc2p_pos_ctx = &ctx},
 
     .poly_order = ctx.poly_order,
     .basis_type = app_args.basis_type,
     .cfl_frac = ctx.cfl_frac,
 
-    .num_periodic_dir = 0,
-    .periodic_dirs = {},
+    .geometry =
+      {
+        .mapc2p_pos[0] = {.mapc2p_pos_func = mapc2p_pos_x, .mapc2p_pos_ctx = &ctx},
+        .topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}},
+      },
 
     .num_species = 2,
     .species =

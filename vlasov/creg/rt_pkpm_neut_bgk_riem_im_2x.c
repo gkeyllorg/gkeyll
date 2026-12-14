@@ -332,9 +332,18 @@ main(int argc, char **argv)
         .self_nu_ctx = &ctx,
         .is_implicit = true,
       },
+
+    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
+    .bcy = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
   };
 
-  struct gkyl_vlasov_fluid_species neut_fluid = {.init = evalNeutFluidInit, .ctx = &ctx};
+  struct gkyl_vlasov_fluid_species neut_fluid = {
+    .init = evalNeutFluidInit,
+    .ctx = &ctx,
+
+    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
+    .bcy = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
+  };
 
   // Field.
   struct gkyl_vlasov_field field = {
@@ -347,6 +356,9 @@ main(int argc, char **argv)
     .ctx = &ctx,
 
     .is_static = true,
+
+    .bcx = {.lower = {.type = GKYL_FIELD_COPY}, .upper = {.type = GKYL_FIELD_COPY}},
+    .bcy = {.lower = {.type = GKYL_FIELD_COPY}, .upper = {.type = GKYL_FIELD_COPY}},
   };
 
   // PKPM app.
@@ -362,8 +374,14 @@ main(int argc, char **argv)
     .basis_type = app_args.basis_type,
     .cfl_frac = ctx.cfl_frac,
 
-    .num_periodic_dir = 0,
-    .periodic_dirs = {},
+    .geometry =
+      {
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+          },
+      },
 
     .num_species = 1,
     .species = {{

@@ -1499,7 +1499,7 @@ struct vm_fluid_species {
   // p + 1 Gauss-Legendre nodes per direction (dg_geom, on the host) through its records. The
   // physical state of the output is the state times the reciprocal of the projection of J at
   // those nodes (fluid_no_J, with its host array fluid_no_J_host).
-  // In a chart of flat space other than the Cartesian one (geom.chart; with or without mapc2p,
+  // In a chart of flat space other than the Cartesian one (geometry.chart; with or without mapc2p,
   // whose map then gives the coordinates of the chart) the solve is the same with the metric of
   // the chart in the records: the state is J sqrt(gamma) [rho, S_i, E], with the momentum
   // covariant in the basis of the chart and sqrt(gamma) its volume element.

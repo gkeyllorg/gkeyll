@@ -213,7 +213,7 @@ main(int argc, char **argv)
     .volume_U0 = ctx.U0,
     .volume_R0 = ctx.R0,
 
-    .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
+    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
   };
 
   // Moment app.
@@ -224,10 +224,15 @@ main(int argc, char **argv)
     .upper = {0.25 + ctx.Lr, ctx.Ltheta},
     .cells = {NR, NTHETA},
 
-    .mapc2p = mapc2p,
-
-    .num_periodic_dir = 1,
-    .periodic_dirs = {1},
+    .geometry =
+      {
+        .mapc2p = mapc2p,
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+            {.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC},
+          },
+      },
 
     .cfl_frac = ctx.cfl_frac,
 

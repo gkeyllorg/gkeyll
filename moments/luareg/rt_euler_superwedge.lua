@@ -66,27 +66,32 @@ momentApp = Moments.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction (x- and y-directions).
     
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Moments.Geometry.new {
+    -- Computational coordinates (x, y) to physical coordinates (x, y).
+    mapc2p = function (t, zc)
+      local x, y = zc[1], zc[2]
 
-  -- Computational coordinates (x, y) to physical coordinates (x, y).
-  mapc2p = function (t, zc)
-    local x, y = zc[1], zc[2]
+      local xp = { }
 
-    local xp = { }
+      xp[1] = x
+      xp[2] = y
 
-    xp[1] = x
-    xp[2] = y
-  
-    if x > 0.0 then
-      local yb = math.tan(theta) * x
-      local a = (Ly - yb) / Ly
-  
-      xp[2] = a * y + yb
-    end
+      if x > 0.0 then
+        local yb = math.tan(theta) * x
+        local a = (Ly - yb) / Ly
 
-    return xp[1], xp[2]
-  end,
-  
+        xp[2] = a * y + yb
+      end
+
+      return xp[1], xp[2]
+    end,
+
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+    },
+  },
+
   -- Fluid.
   fluid = Moments.Species.new {
     equation = Euler.new { gasGamma = gas_gamma, rpType = G0.EulerRP.HLLC },
@@ -118,8 +123,8 @@ momentApp = Moments.App.new {
     end,
   
     evolve = true, -- Evolve species?
-    bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy }, -- Copy boundary conditions (x-direction).
-    bcy = { G0.SpeciesBc.bcWall, G0.SpeciesBc.bcWall } -- Wall boundary conditions (y-direction).
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }, -- Copy boundary conditions (x-direction).
+    bcy = { lower = { type = G0.SpeciesBc.bcWall }, upper = { type = G0.SpeciesBc.bcWall } } -- Wall boundary conditions (y-direction).
   }
 }
 

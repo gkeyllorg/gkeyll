@@ -271,8 +271,8 @@ main(int argc, char **argv)
     .limiter = GKYL_MIN_MOD,
     .ctx = &ctx,
 
-    .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
-    .bcy = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
+    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
+    .bcy = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
   };
 
   // Create global range.
@@ -283,9 +283,17 @@ main(int argc, char **argv)
     .lower = {0.0, 0.0},
     .upper = {ctx.Lx, ctx.Ly},
     .cells = {NX, NY},
+    .geometry =
+      {
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+          },
+      },
 
     .cfl_frac = ctx.cfl_frac,
-    .spacetime = ctx.spacetime,
+    .spacetime = {.metric = ctx.spacetime},
 
     .num_species = 1,
     .species = {fluid},

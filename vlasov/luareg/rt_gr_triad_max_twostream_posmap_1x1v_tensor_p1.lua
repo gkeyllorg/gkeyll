@@ -73,18 +73,6 @@ vlasovApp = Vlasov.App.new {
   cells = { Nx },
   cflFrac = cfl_frac,
 
-  mapc2pPos = {
-    -- x mapping: sinusoidal stretching; Jacobian matches at the two periodic
-    -- endpoints (J = 1 + A at both), so the map is periodicity-consistent.
-    {
-      pmap = function (t, xn)
-        local xc = xn[1]
-        local A = 0.3
-        return xc - (A * Lx / (2.0 * pi)) * math.sin(2.0 * pi * xc / Lx)
-      end
-    },
-  },
-
   basis = basis_type,
   polyOrder = poly_order,
   timeStepper = time_stepper,
@@ -93,7 +81,23 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coordinate direction (x-direction only).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { 1 }, -- Periodic direction (x-direction only).
+  geometry = Vlasov.Geometry.new {
+    mapc2pPos = {
+      -- x mapping: sinusoidal stretching; Jacobian matches at the two periodic
+      -- endpoints (J = 1 + A at both), so the map is periodicity-consistent.
+      {
+        pmap = function (t, xn)
+          local xc = xn[1]
+          local A = 0.3
+          return xc - (A * Lx / (2.0 * pi)) * math.sin(2.0 * pi * xc / Lx)
+        end
+      },
+    },
+
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
+    },
+  },
 
   -- Electrons.
   elc = Vlasov.Species.new {

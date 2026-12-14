@@ -196,8 +196,7 @@ main(int argc, char **argv)
     .ctx = &ctx,
     .limit_fluid = true,
 
-    .bcx = {GKYL_SPECIES_REFLECT, GKYL_SPECIES_COPY},
-    .bcy = {GKYL_SPECIES_WEDGE, GKYL_SPECIES_WEDGE},
+    .bcx = {.lower = {.type = GKYL_SPECIES_REFLECT}, .upper = {.type = GKYL_SPECIES_COPY}},
   };
 
   // Vlasov app (fluids and field).
@@ -209,15 +208,20 @@ main(int argc, char **argv)
     .upper = {ctx.rmin + ctx.Lr, 0.5 * ctx.Ltheta},
     .cells = {NR, NTHETA},
 
-    .mapc2p = mapc2p,
-    .c2p_ctx = &ctx,
-
     .poly_order = ctx.poly_order,
     .basis_type = app_args.basis_type,
     .cfl_frac = ctx.cfl_frac,
 
-    .num_periodic_dir = 0,
-    .periodic_dirs = {},
+    .geometry =
+      {
+        .mapc2p = mapc2p,
+        .c2p_ctx = &ctx,
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+            {.lower = GKYL_TOPOLOGY_WEDGE, .upper = GKYL_TOPOLOGY_WEDGE},
+          },
+      },
 
     .num_species = 1,
     .species = {{.name = "euler", .type = GKYL_SPECIES_FLUID, .fluid = fluid}},

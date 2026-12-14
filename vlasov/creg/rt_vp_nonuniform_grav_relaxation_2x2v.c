@@ -272,20 +272,25 @@ main(int argc, char **argv)
     .upper = {1.0, 1.0},
     .cells = {NX, NX},
 
-    .mapc2p_pos =
-      {
-        {.mapc2p_pos_func = mapc2p_pos_x, .mapc2p_pos_ctx = &ctx},
-        {.mapc2p_pos_func = mapc2p_pos_x, .mapc2p_pos_ctx = &ctx},
-      },
-
     // Tensor p=1 is the hybrid basis: p=1 in configuration space, p=2 in velocity
     // space, which resolves the velocity tails of the relaxing distribution.
     .poly_order = ctx.poly_order,
     .basis_type = GKYL_BASIS_MODAL_TENSOR,
     .cfl_frac = ctx.cfl_frac,
 
-    .num_periodic_dir = 0,
-    .periodic_dirs = {},
+    .geometry =
+      {
+        .mapc2p_pos =
+          {
+            {.mapc2p_pos_func = mapc2p_pos_x, .mapc2p_pos_ctx = &ctx},
+            {.mapc2p_pos_func = mapc2p_pos_x, .mapc2p_pos_ctx = &ctx},
+          },
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+          },
+      },
 
     .num_species = 1,
     .species =

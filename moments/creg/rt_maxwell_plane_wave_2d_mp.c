@@ -210,8 +210,14 @@ main(int argc, char **argv)
     .mp_recon = app_args.mp_recon,
     .skip_mp_limiter = app_args.skip_limiters,
 
-    .num_periodic_dir = 2,
-    .periodic_dirs = {0, 1},
+    .geometry =
+      {
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC},
+            {.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC},
+          },
+      },
     .cfl_frac = ctx.cfl_frac,
 
     .field = field,

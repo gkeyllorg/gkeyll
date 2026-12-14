@@ -62,29 +62,34 @@ momentApp = Moments.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction (x- and y-directions).
     
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Moments.Geometry.new {
+    -- Computational coordinates (x, y) to physical coordinates (x, y).
+    mapc2p = function (t, zc)
+      local x, y = zc[1], zc[2]
 
-  -- Computational coordinates (x, y) to physical coordinates (x, y).
-  mapc2p = function (t, zc)
-    local x, y = zc[1], zc[2]
+      local xp = { }
+      local zeta_min = math.sqrt((R * R) - ((0.5 * bump_xlen) * (0.5 * bump_xlen)))
 
-    local xp = { }
-    local zeta_min = math.sqrt((R * R) - ((0.5 * bump_xlen) * (0.5 * bump_xlen)))
+      xp[1] = x
+      xp[2] = y
 
-    xp[1] = x
-    xp[2] = y
-  
-    if math.abs(x) < 0.5 * bump_xlen then
-      local eta = x
-      local zeta = math.sqrt((R * R) - (eta * eta))
-      local yb = zeta - zeta_min
-  
-      xp[2] = (height - yb) * y / height + yb
-    end
+      if math.abs(x) < 0.5 * bump_xlen then
+        local eta = x
+        local zeta = math.sqrt((R * R) - (eta * eta))
+        local yb = zeta - zeta_min
 
-    return xp[1], xp[2]
-  end,
-  
+        xp[2] = (height - yb) * y / height + yb
+      end
+
+      return xp[1], xp[2]
+    end,
+
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+    },
+  },
+
   -- Fluid.
   fluid = Moments.Species.new {
     equation = Euler.new { gasGamma = gas_gamma, rpType = G0.EulerRP.HLLC },
@@ -116,8 +121,8 @@ momentApp = Moments.App.new {
     end,
   
     evolve = true, -- Evolve species?
-    bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy }, -- Copy boundary conditions (x-direction).
-    bcy = { G0.SpeciesBc.bcWall, G0.SpeciesBc.bcCopy } -- Wall/copy boundary conditions (y-direction).
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }, -- Copy boundary conditions (x-direction).
+    bcy = { lower = { type = G0.SpeciesBc.bcWall }, upper = { type = G0.SpeciesBc.bcCopy } } -- Wall/copy boundary conditions (y-direction).
   }
 }
 

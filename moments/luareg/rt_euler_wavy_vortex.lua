@@ -59,12 +59,17 @@ momentApp = Moments.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { 1, 2 }, -- Periodic directions.
+  geometry = Moments.Geometry.new {
+    -- Computational coordinates to physical coordinates (x, y).
+    mapc2p = function (t, zc)
+      return map(zc)
+    end,
 
-  -- Computational coordinates to physical coordinates (x, y).
-  mapc2p = function (t, zc)
-    return map(zc)
-  end,
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- y-direction.
+    },
+  },
 
   -- Fluid.
   fluid = Moments.Species.new {

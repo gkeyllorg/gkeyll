@@ -60,15 +60,19 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = {  }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    -- Non-uniform configuration-space mesh.
+    mapc2pPos = {
+      { pmap = function (t, xn)
+        local xc = xn[1]
+        -- Monotone stretch of the radial mesh: r = xc - 0.1 sin(2 pi (xc - 0.5)).
+        return xc - 0.1 * math.sin(2.0 * math.pi * (xc - 0.5))
+      end },
+    },
 
-  -- Non-uniform configuration-space mesh.
-  mapc2pPos = {
-    { pmap = function (t, xn)
-      local xc = xn[1]
-      -- Monotone stretch of the radial mesh: r = xc - 0.1 sin(2 pi (xc - 0.5)).
-      return xc - 0.1 * math.sin(2.0 * math.pi * (xc - 0.5))
-    end },
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
   },
 
   -- Neutral species.

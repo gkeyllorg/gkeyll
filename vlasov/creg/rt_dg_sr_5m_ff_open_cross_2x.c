@@ -331,8 +331,8 @@ main(int argc, char **argv)
     .init = evalFieldInit,
     .ctx = &ctx,
 
-    .bcx = {GKYL_FIELD_OPEN_RELAX, GKYL_FIELD_OPEN_RELAX},
-    .bcy = {GKYL_FIELD_OPEN, GKYL_FIELD_OPEN},
+    .bcx = {.lower = {.type = GKYL_FIELD_OPEN_RELAX}, .upper = {.type = GKYL_FIELD_OPEN_RELAX}},
+    .bcy = {.lower = {.type = GKYL_FIELD_OPEN}, .upper = {.type = GKYL_FIELD_OPEN}},
     .bc_open_relax_time = ctx.t_relax,
   };
 
@@ -368,8 +368,8 @@ main(int argc, char **argv)
         .eps0 = ctx.epsilon0,
       },
 
-    .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
-    .bcy = {GKYL_SPECIES_OPEN, GKYL_SPECIES_OPEN},
+    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
+    .bcy = {.lower = {.type = GKYL_SPECIES_OPEN}, .upper = {.type = GKYL_SPECIES_OPEN}},
   };
 
   struct gkyl_vlasov_fluid_species pos = {
@@ -388,8 +388,8 @@ main(int argc, char **argv)
         .eps0 = ctx.epsilon0,
       },
 
-    .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
-    .bcy = {GKYL_SPECIES_OPEN, GKYL_SPECIES_OPEN},
+    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
+    .bcy = {.lower = {.type = GKYL_SPECIES_OPEN}, .upper = {.type = GKYL_SPECIES_OPEN}},
   };
 
   // Vlasov app (fluids and field).
@@ -405,8 +405,14 @@ main(int argc, char **argv)
     .basis_type = app_args.basis_type,
     .cfl_frac = ctx.cfl_frac,
 
-    .num_periodic_dir = 0,
-    .periodic_dirs = {},
+    .geometry =
+      {
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+          },
+      },
 
     .num_species = 2,
     .species =

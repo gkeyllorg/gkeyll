@@ -100,7 +100,12 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { 1 }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+    },
+  },
 
   -- The species collide with each other (Spitzer frequencies).
   elc = Vlasov.FluidSpecies.new {
@@ -122,7 +127,7 @@ vlasovApp = Vlasov.App.new {
       return rho, 0.0, 0.0, mom_z, n * T_tot * Te_frac / (gas_gamma - 1.0) + 0.5 * mom_z * mom_z / rho
     end,
 
-    bcy = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcReflect },
+    bcy = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcReflect } },
 
     collisions = {
       numCrossCollisions = 1,
@@ -151,7 +156,7 @@ vlasovApp = Vlasov.App.new {
       return rho, 0.0, 0.0, mom_z, n * T_tot * Ti_frac / (gas_gamma - 1.0) + 0.5 * mom_z * mom_z / rho
     end,
 
-    bcy = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcReflect },
+    bcy = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcReflect } },
 
     collisions = {
       numCrossCollisions = 1,
@@ -181,7 +186,7 @@ vlasovApp = Vlasov.App.new {
       return 0.0, 0.0, eta * Jz, Bx, By, 0.0, 0.0, 0.0
     end,
 
-    bcy = { G0.FieldBc.bcPECWall, G0.FieldBc.bcPECWall },
+    bcy = { lower = { type = G0.FieldBc.bcPECWall }, upper = { type = G0.FieldBc.bcPECWall } },
   },
 }
 

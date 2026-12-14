@@ -289,8 +289,11 @@ main(int argc, char **argv)
 
     .type_brag = GKYL_BRAG_UNMAG_FULL,
 
-    .bcx = {GKYL_SPECIES_FUNC, GKYL_SPECIES_FUNC},
-    .bcx_func = {evalElcLowerBC, evalElcUpperBC},
+    .bcx =
+      {
+        .lower = {.type = GKYL_SPECIES_FUNC, .func = evalElcLowerBC},
+        .upper = {.type = GKYL_SPECIES_FUNC, .func = evalElcUpperBC},
+      },
   };
 
   struct gkyl_moment_species ion = {
@@ -302,7 +305,7 @@ main(int argc, char **argv)
     .init = evalIonInit,
     .ctx = &ctx,
 
-    .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
+    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
   };
 
   // Field.
@@ -314,6 +317,8 @@ main(int argc, char **argv)
     .is_static = false,
     .init = evalFieldInit,
     .ctx = &ctx,
+
+    .bcx = {.lower = {.type = GKYL_FIELD_COPY}, .upper = {.type = GKYL_FIELD_COPY}},
   };
 
   // Moment app.
@@ -324,8 +329,7 @@ main(int argc, char **argv)
     .upper = {ctx.Lx},
     .cells = {NX},
 
-    .num_periodic_dir = 0,
-    .periodic_dirs = {},
+    .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}}},
     .cfl_frac = ctx.cfl_frac,
 
     .has_braginskii = true,

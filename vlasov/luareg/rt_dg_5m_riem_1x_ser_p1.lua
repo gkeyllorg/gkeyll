@@ -83,7 +83,11 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
+  },
 
   elc = Vlasov.FluidSpecies.new {
     charge = charge_elc, mass = mass_elc,
@@ -102,7 +106,7 @@ vlasovApp = Vlasov.App.new {
       return rho, 0.0, 0.0, 0.0, p / (gas_gamma - 1.0)
     end,
 
-    bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy },
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } },
   },
 
   ion = Vlasov.FluidSpecies.new {
@@ -122,7 +126,7 @@ vlasovApp = Vlasov.App.new {
       return rho, 0.0, 0.0, 0.0, p / (gas_gamma - 1.0)
     end,
 
-    bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy },
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } },
   },
 
   field = Vlasov.Field.new {
@@ -137,7 +141,7 @@ vlasovApp = Vlasov.App.new {
       return 0.0, 0.0, 0.0, Bx, 0.0, Bz, 0.0, 0.0
     end,
 
-    bcx = { G0.FieldBc.bcCopy, G0.FieldBc.bcCopy },
+    bcx = { lower = { type = G0.FieldBc.bcCopy }, upper = { type = G0.FieldBc.bcCopy } },
   },
 }
 

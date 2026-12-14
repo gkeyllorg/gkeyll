@@ -233,7 +233,9 @@ enum moment_magic_ids {
   MOMENT_SPECIES_DEFAULT = 100, // Fluid species.
   MOMENT_FIELD_DEFAULT, // Maxwell equations.
   MOMENT_EQN_DEFAULT, // Equation object.
-  MOMENT_SPACETIME_DEFAULT // Spacetime object.
+  MOMENT_SPACETIME_DEFAULT, // Metric of a spacetime.
+  MOMENT_GEOMETRY_DEFAULT, // Geometry of the app.
+  MOMENT_SPACETIME_INP_DEFAULT // Spacetime of the app.
 };
 
 // Edge-splitting -> enum map.
@@ -1016,8 +1018,7 @@ static const luaL_Reg eqn_iso_euler_mixture_ctor[] = {{"new", eqn_iso_euler_mixt
 
 // GRMaxwell.new { elcErrorSpeedFactor = 0.0, mgnErrorSpeedFactor = 0.0, rpType = "roe" }
 // where rpType is one of "roe" (the upwind flux of the Riemann problem in the frame of each face) or
-// "lax", and blackHoleParameters or neutronStarParameters give the spacetime (Minkowski without
-// them). The spacetime also sets the geometry of the app.
+// "lax". The spacetime is that of the app.
 static int
 eqn_gr_maxwell_lw_new(lua_State *L)
 {
@@ -1027,38 +1028,15 @@ eqn_gr_maxwell_lw_new(lua_State *L)
   enum gkyl_maxwell_frame_rp rp_type =
     moment_rp_type_by_name(L, gr_maxwell_rp_type, "lax", "GRMaxwell");
 
-  struct wv_eqn_lw *gr_maxwell_lw = gkyl_malloc(sizeof(*gr_maxwell_lw));
-
-  struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
-
-  with_lua_tbl_tbl(L, "blackHoleParameters")
-  {
-    double mass = glua_tbl_get_number(L, "mass", 1.0);
-    double spin = glua_tbl_get_number(L, "spin", 0.0);
-    double pos_x = glua_tbl_get_number(L, "posX", 0.0);
-    double pos_y = glua_tbl_get_number(L, "posY", 0.0);
-    double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
-
-    gkyl_gr_spacetime_release(spacetime);
-    spacetime = gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z);
-  }
-
-  with_lua_tbl_tbl(L, "neutronStarParameters")
-  {
-    double mass = glua_tbl_get_number(L, "mass", 1.0);
-    double spin = glua_tbl_get_number(L, "spin", 0.0);
-    double mass_quadrupole = glua_tbl_get_number(L, "massQuadrupole", 0.0);
-    double spin_octupole = glua_tbl_get_number(L, "spinOctupole", 0.0);
-    double mass_hexadecapole = glua_tbl_get_number(L, "massHexadecapole", 0.0);
-    double pos_x = glua_tbl_get_number(L, "posX", 0.0);
-    double pos_y = glua_tbl_get_number(L, "posY", 0.0);
-    double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
-
-    gkyl_gr_spacetime_release(spacetime);
-    spacetime = gkyl_gr_neutronstar_new(
-      false, mass, spin, mass_quadrupole, spin_octupole, mass_hexadecapole, pos_x, pos_y, pos_z
+  if (glua_tbl_has_key(L, "blackHoleParameters") || glua_tbl_has_key(L, "neutronStarParameters")) {
+    return luaL_error(
+      L,
+      "GRMaxwell: the spacetime is the \"spacetime\" of the app (Moments.Spacetime.new { metric = "
+      "Moments.Spacetime.BlackHole.new { ... } })!"
     );
   }
+
+  struct wv_eqn_lw *gr_maxwell_lw = gkyl_malloc(sizeof(*gr_maxwell_lw));
 
   gr_maxwell_lw->magic = MOMENT_EQN_DEFAULT;
   gr_maxwell_lw->eqn = gkyl_wv_gr_maxwell_inew(&(struct gkyl_wv_gr_maxwell_inp){
@@ -1069,8 +1047,8 @@ eqn_gr_maxwell_lw_new(lua_State *L)
   });
   gr_maxwell_lw->has_nn = false;
   gr_maxwell_lw->ann = 0;
-  gr_maxwell_lw->has_spacetime = true;
-  gr_maxwell_lw->spacetime = spacetime;
+  gr_maxwell_lw->has_spacetime = false;
+  gr_maxwell_lw->spacetime = 0;
 
   // Create Lua userdata.
   struct wv_eqn_lw **l_gr_maxwell_lw = lua_newuserdata(L, sizeof(struct wv_eqn_lw *));
@@ -1101,38 +1079,15 @@ eqn_gr_ultra_rel_euler_lw_new(lua_State *L)
   enum gkyl_wv_gr_ultra_rel_euler_rp rp_type =
     moment_rp_type_by_name(L, gr_ultra_rel_euler_rp_type, "hllc", "GRUltraRelEuler");
 
-  struct wv_eqn_lw *gr_ultra_rel_euler_lw = gkyl_malloc(sizeof(*gr_ultra_rel_euler_lw));
-
-  struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
-
-  with_lua_tbl_tbl(L, "blackHoleParameters")
-  {
-    double mass = glua_tbl_get_number(L, "mass", 1.0);
-    double spin = glua_tbl_get_number(L, "spin", 0.0);
-    double pos_x = glua_tbl_get_number(L, "posX", 0.0);
-    double pos_y = glua_tbl_get_number(L, "posY", 0.0);
-    double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
-
-    gkyl_gr_spacetime_release(spacetime);
-    spacetime = gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z);
-  }
-
-  with_lua_tbl_tbl(L, "neutronStarParameters")
-  {
-    double mass = glua_tbl_get_number(L, "mass", 1.0);
-    double spin = glua_tbl_get_number(L, "spin", 0.0);
-    double mass_quadrupole = glua_tbl_get_number(L, "massQuadrupole", 0.0);
-    double spin_octupole = glua_tbl_get_number(L, "spinOctupole", 0.0);
-    double mass_hexadecapole = glua_tbl_get_number(L, "massHexadecapole", 0.0);
-    double pos_x = glua_tbl_get_number(L, "posX", 0.0);
-    double pos_y = glua_tbl_get_number(L, "posY", 0.0);
-    double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
-
-    gkyl_gr_spacetime_release(spacetime);
-    spacetime = gkyl_gr_neutronstar_new(
-      false, mass, spin, mass_quadrupole, spin_octupole, mass_hexadecapole, pos_x, pos_y, pos_z
+  if (glua_tbl_has_key(L, "blackHoleParameters") || glua_tbl_has_key(L, "neutronStarParameters")) {
+    return luaL_error(
+      L,
+      "GRUltraRelEuler: the spacetime is the \"spacetime\" of the app (Moments.Spacetime.new { metric = "
+      "Moments.Spacetime.BlackHole.new { ... } })!"
     );
   }
+
+  struct wv_eqn_lw *gr_ultra_rel_euler_lw = gkyl_malloc(sizeof(*gr_ultra_rel_euler_lw));
 
   gr_ultra_rel_euler_lw->magic = MOMENT_EQN_DEFAULT;
   gr_ultra_rel_euler_lw->eqn =
@@ -1143,8 +1098,8 @@ eqn_gr_ultra_rel_euler_lw_new(lua_State *L)
     });
   gr_ultra_rel_euler_lw->has_nn = false;
   gr_ultra_rel_euler_lw->ann = 0;
-  gr_ultra_rel_euler_lw->has_spacetime = true;
-  gr_ultra_rel_euler_lw->spacetime = spacetime;
+  gr_ultra_rel_euler_lw->has_spacetime = false;
+  gr_ultra_rel_euler_lw->spacetime = 0;
 
   // Create Lua userdata.
   struct wv_eqn_lw **l_gr_ultra_rel_euler_lw = lua_newuserdata(L, sizeof(struct wv_eqn_lw *));
@@ -1177,38 +1132,14 @@ eqn_gr_euler_lw_new(lua_State *L)
 
   enum gkyl_wv_gr_euler_rp rp_type = moment_rp_type_by_name(L, gr_euler_rp_type, "hllc", "GREuler");
 
-  struct wv_eqn_lw *gr_euler_lw = gkyl_malloc(sizeof(*gr_euler_lw));
-
-  struct gkyl_gr_spacetime *spacetime = gkyl_gr_minkowski_new(false);
-
-  with_lua_tbl_tbl(L, "blackHoleParameters")
-  {
-    double mass = glua_tbl_get_number(L, "mass", 1.0);
-    double spin = glua_tbl_get_number(L, "spin", 0.0);
-    double pos_x = glua_tbl_get_number(L, "posX", 0.0);
-    double pos_y = glua_tbl_get_number(L, "posY", 0.0);
-    double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
-
-    gkyl_gr_spacetime_release(spacetime);
-    spacetime = gkyl_gr_blackhole_new(false, mass, spin, pos_x, pos_y, pos_z);
-  }
-
-  with_lua_tbl_tbl(L, "neutronStarParameters")
-  {
-    double mass = glua_tbl_get_number(L, "mass", 1.0);
-    double spin = glua_tbl_get_number(L, "spin", 0.0);
-    double mass_quadrupole = glua_tbl_get_number(L, "massQuadrupole", 0.0);
-    double spin_octupole = glua_tbl_get_number(L, "spinOctupole", 0.0);
-    double mass_hexadecapole = glua_tbl_get_number(L, "massHexadecapole", 0.0);
-    double pos_x = glua_tbl_get_number(L, "posX", 0.0);
-    double pos_y = glua_tbl_get_number(L, "posY", 0.0);
-    double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
-
-    gkyl_gr_spacetime_release(spacetime);
-    spacetime = gkyl_gr_neutronstar_new(
-      false, mass, spin, mass_quadrupole, spin_octupole, mass_hexadecapole, pos_x, pos_y, pos_z
+  if (glua_tbl_has_key(L, "blackHoleParameters") || glua_tbl_has_key(L, "neutronStarParameters")) {
+    return luaL_error(
+      L, "GREuler: the spacetime is the \"spacetime\" of the app (Moments.Spacetime.new { metric = "
+         "Moments.Spacetime.BlackHole.new { ... } })!"
     );
   }
+
+  struct wv_eqn_lw *gr_euler_lw = gkyl_malloc(sizeof(*gr_euler_lw));
 
   gr_euler_lw->magic = MOMENT_EQN_DEFAULT;
   gr_euler_lw->eqn = gkyl_wv_gr_euler_inew(&(struct gkyl_wv_gr_euler_inp){
@@ -1219,8 +1150,8 @@ eqn_gr_euler_lw_new(lua_State *L)
   });
   gr_euler_lw->has_nn = false;
   gr_euler_lw->ann = 0;
-  gr_euler_lw->has_spacetime = true;
-  gr_euler_lw->spacetime = spacetime;
+  gr_euler_lw->has_spacetime = false;
+  gr_euler_lw->spacetime = 0;
 
   // Create Lua userdata.
   struct wv_eqn_lw **l_gr_euler_lw = lua_newuserdata(L, sizeof(struct wv_eqn_lw *));
@@ -2449,11 +2380,12 @@ spacetime_blackhole_lw_new(lua_State *L)
 {
   struct gr_spacetime_lw *blackhole_lw = gkyl_malloc(sizeof(*blackhole_lw));
 
-  double mass = luaL_checknumber(L, 1);
-  double spin = luaL_checknumber(L, 2);
-  double pos_x = luaL_checknumber(L, 3);
-  double pos_y = luaL_checknumber(L, 4);
-  double pos_z = luaL_checknumber(L, 5);
+  // BlackHole.new { mass = 1, spin = 0, posX = 0, posY = 0, posZ = 0 }
+  double mass = glua_tbl_get_number(L, "mass", 1.0);
+  double spin = glua_tbl_get_number(L, "spin", 0.0);
+  double pos_x = glua_tbl_get_number(L, "posX", 0.0);
+  double pos_y = glua_tbl_get_number(L, "posY", 0.0);
+  double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
 
   blackhole_lw->magic = MOMENT_SPACETIME_DEFAULT;
   blackhole_lw->spacetime = gkyl_gr_blackhole_inew(&(struct gkyl_gr_blackhole_inp){
@@ -3209,14 +3141,16 @@ spacetime_neutronstar_lw_new(lua_State *L)
 {
   struct gr_spacetime_lw *neutronstar_lw = gkyl_malloc(sizeof(*neutronstar_lw));
 
-  double mass = luaL_checknumber(L, 1);
-  double spin = luaL_checknumber(L, 2);
-  double mass_quadrupole = luaL_checknumber(L, 3);
-  double spin_octupole = luaL_checknumber(L, 4);
-  double mass_hexadecapole = luaL_checknumber(L, 5);
-  double pos_x = luaL_checknumber(L, 6);
-  double pos_y = luaL_checknumber(L, 7);
-  double pos_z = luaL_checknumber(L, 8);
+  // NeutronStar.new { mass = 1, spin = 0, massQuadrupole = 0, spinOctupole = 0,
+  // massHexadecapole = 0, posX = 0, posY = 0, posZ = 0 }
+  double mass = glua_tbl_get_number(L, "mass", 1.0);
+  double spin = glua_tbl_get_number(L, "spin", 0.0);
+  double mass_quadrupole = glua_tbl_get_number(L, "massQuadrupole", 0.0);
+  double spin_octupole = glua_tbl_get_number(L, "spinOctupole", 0.0);
+  double mass_hexadecapole = glua_tbl_get_number(L, "massHexadecapole", 0.0);
+  double pos_x = glua_tbl_get_number(L, "posX", 0.0);
+  double pos_y = glua_tbl_get_number(L, "posY", 0.0);
+  double pos_z = glua_tbl_get_number(L, "posZ", 0.0);
 
   neutronstar_lw->magic = MOMENT_SPACETIME_DEFAULT;
   neutronstar_lw->spacetime = gkyl_gr_neutronstar_inew(&(struct gkyl_gr_neutronstar_inp){
@@ -3751,14 +3685,16 @@ spacetime_brill_lindquist_lw_new(lua_State *L)
 {
   struct gr_spacetime_lw *brill_lindquist_lw = gkyl_malloc(sizeof(*brill_lindquist_lw));
 
-  double mass1 = luaL_checknumber(L, 1);
-  double mass2 = luaL_checknumber(L, 2);
-  double pos_x1 = luaL_checknumber(L, 3);
-  double pos_y1 = luaL_checknumber(L, 4);
-  double pos_z1 = luaL_checknumber(L, 5);
-  double pos_x2 = luaL_checknumber(L, 6);
-  double pos_y2 = luaL_checknumber(L, 7);
-  double pos_z2 = luaL_checknumber(L, 8);
+  // BrillLindquist.new { mass1 = 1, mass2 = 1, posX1 = 0, posY1 = 0, posZ1 = 0, posX2 = 0,
+  // posY2 = 0, posZ2 = 0 }
+  double mass1 = glua_tbl_get_number(L, "mass1", 1.0);
+  double mass2 = glua_tbl_get_number(L, "mass2", 1.0);
+  double pos_x1 = glua_tbl_get_number(L, "posX1", 0.0);
+  double pos_y1 = glua_tbl_get_number(L, "posY1", 0.0);
+  double pos_z1 = glua_tbl_get_number(L, "posZ1", 0.0);
+  double pos_x2 = glua_tbl_get_number(L, "posX2", 0.0);
+  double pos_y2 = glua_tbl_get_number(L, "posY2", 0.0);
+  double pos_z2 = glua_tbl_get_number(L, "posZ2", 0.0);
 
   brill_lindquist_lw->magic = MOMENT_SPACETIME_DEFAULT;
   brill_lindquist_lw->spacetime =
@@ -4631,6 +4567,126 @@ spacetime_openlibs(lua_State *L)
   luaL_register(L, "G0.Moments.Spacetime.BrillLindquist", spacetime_brill_lindquist_ctor);
 }
 
+/* **************** */
+/* Geometry methods */
+/* **************** */
+
+// Metatable names for the geometry and the spacetime inputs of the app.
+#define MOMENT_GEOMETRY_METATABLE_NM "GkeyllZero.App.Moments.Geometry"
+#define MOMENT_SPACETIME_INP_METATABLE_NM "GkeyllZero.App.Moments.SpacetimeInp"
+
+// Lua userdata object for constructing the geometry input of the app.
+struct moment_geometry_lw {
+  int magic; // This must be first element in the struct.
+  int num_topology_dirs; // Number of directions the topology lists.
+  struct gkyl_topology_dir topology[3]; // Kind of the edges of each direction.
+  int mapc2p_ref; // Lua registry reference to mapc2p (LUA_NOREF for none).
+};
+
+// Geometry.new {
+//   mapc2p = function (t, xc) ... end,
+//   topology = { { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, ... },
+// }
+// where mapc2p (optional) maps the computational coordinates to the physical ones and topology
+// gives the kind of the lower and of the upper edge of every grid direction
+// (G0.Topology.Physical, Periodic or Wedge).
+static int
+moment_geometry_lw_new(lua_State *L)
+{
+  if (glua_tbl_has_key(L, "chart")) {
+    const char *chart = glua_tbl_get_string(L, "chart", "cartesian");
+    if (strcmp(chart, "cartesian") != 0) {
+      return luaL_error(
+        L, "Geometry: the grid of the Moments app is Cartesian (chart \"%s\")!", chart
+      );
+    }
+  }
+  struct moment_geometry_lw geometry = {.magic = MOMENT_GEOMETRY_DEFAULT};
+  geometry.num_topology_dirs = gkyl_lw_get_topology(L, "Geometry", geometry.topology);
+  geometry.mapc2p_ref = LUA_NOREF;
+  if (glua_tbl_get_func(L, "mapc2p")) {
+    geometry.mapc2p_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+  }
+
+  struct moment_geometry_lw *geometry_lw = lua_newuserdata(L, sizeof(*geometry_lw));
+  *geometry_lw = geometry;
+
+  // Set metatable.
+  luaL_getmetatable(L, MOMENT_GEOMETRY_METATABLE_NM);
+  lua_setmetatable(L, -2);
+
+  return 1;
+}
+
+// Geometry constructor.
+static struct luaL_Reg mom_geometry_ctor[] = {{"new", moment_geometry_lw_new}, {0, 0}};
+
+// Lua userdata object for constructing the spacetime input of the app.
+struct moment_spacetime_inp_lw {
+  int magic; // This must be first element in the struct.
+  struct gkyl_moment_spacetime mom_spacetime; // Input struct of the spacetime.
+};
+
+// Spacetime.new {
+//   metric = Moments.Spacetime.BlackHole.new { mass = 1, spin = 0 }, excision = false,
+//   evolve = false,
+// }
+// where metric sets the frames of the faces of the grid for the equations that are solved in the
+// frame of each face, and excision (default false) excises the cells whose centre lies in the
+// excision region of the metric. The metric is fixed: evolve (default false) must be false.
+static int
+moment_spacetime_inp_lw_new(lua_State *L)
+{
+  if (glua_tbl_get_bool(L, "evolve", false)) {
+    return luaL_error(L, "Spacetime: \"evolve\" must be false; the metric is fixed!");
+  }
+  struct gkyl_moment_spacetime mom_spacetime = {};
+  with_lua_tbl_key(L, "metric")
+  {
+    if (lua_type(L, -1) == LUA_TUSERDATA) {
+      mom_spacetime.metric = gr_spacetime_get(L);
+    }
+  }
+  if (!mom_spacetime.metric) {
+    return luaL_error(
+      L, "Spacetime: \"metric\" is needed (Moments.Spacetime.Minkowski.new, BlackHole.new, "
+         "NeutronStar.new or BrillLindquist.new)!"
+    );
+  }
+  mom_spacetime.use_excision = glua_tbl_get_bool(L, "excision", false);
+
+  struct moment_spacetime_inp_lw *spacetime_lw = lua_newuserdata(L, sizeof(*spacetime_lw));
+  spacetime_lw->magic = MOMENT_SPACETIME_INP_DEFAULT;
+  spacetime_lw->mom_spacetime = mom_spacetime;
+
+  // Set metatable.
+  luaL_getmetatable(L, MOMENT_SPACETIME_INP_METATABLE_NM);
+  lua_setmetatable(L, -2);
+
+  // Anchor the constructor's input table as this userdata's environment: the metric object lives
+  // as long as this object.
+  if (lua_istable(L, 1)) {
+    lua_pushvalue(L, 1);
+    lua_setfenv(L, -2);
+  }
+
+  return 1;
+}
+
+// Spacetime constructor.
+static struct luaL_Reg mom_spacetime_inp_ctor[] = {{"new", moment_spacetime_inp_lw_new}, {0, 0}};
+
+// Register the geometry and spacetime inputs of the app.
+static void
+geometry_openlibs(lua_State *L)
+{
+  luaL_newmetatable(L, MOMENT_GEOMETRY_METATABLE_NM);
+  luaL_register(L, "G0.Moments.Geometry", mom_geometry_ctor);
+
+  luaL_newmetatable(L, MOMENT_SPACETIME_INP_METATABLE_NM);
+  luaL_register(L, "G0.Moments.Spacetime", mom_spacetime_inp_ctor);
+}
+
 /* *************** */
 /* Species methods */
 /* *************** */
@@ -4710,31 +4766,25 @@ moment_species_lw_new(lua_State *L)
     return luaL_error(L, "Species must have an \"init\" function for initial conditions!");
   }
 
-  with_lua_tbl_tbl(L, "bcx")
   {
-    int nbc = glua_objlen(L);
-
-    for (int i = 0; i < (nbc > 2 ? 2 : nbc); i++) {
-      mom_species.bcx[i] = glua_tbl_iget_integer(L, i + 1, 0);
-    }
+    int bc_lower = 0, bc_upper = 0;
+    gkyl_lw_get_bc_types(L, "Species", "bcx", &bc_lower, &bc_upper);
+    mom_species.bcx.lower.type = bc_lower;
+    mom_species.bcx.upper.type = bc_upper;
   }
 
-  with_lua_tbl_tbl(L, "bcy")
   {
-    int nbc = glua_objlen(L);
-
-    for (int i = 0; i < (nbc > 2 ? 2 : nbc); i++) {
-      mom_species.bcy[i] = glua_tbl_iget_integer(L, i + 1, 0);
-    }
+    int bc_lower = 0, bc_upper = 0;
+    gkyl_lw_get_bc_types(L, "Species", "bcy", &bc_lower, &bc_upper);
+    mom_species.bcy.lower.type = bc_lower;
+    mom_species.bcy.upper.type = bc_upper;
   }
 
-  with_lua_tbl_tbl(L, "bcz")
   {
-    int nbc = glua_objlen(L);
-
-    for (int i = 0; i < (nbc > 2 ? 2 : nbc); i++) {
-      mom_species.bcz[i] = glua_tbl_iget_integer(L, i + 1, 0);
-    }
+    int bc_lower = 0, bc_upper = 0;
+    gkyl_lw_get_bc_types(L, "Species", "bcz", &bc_lower, &bc_upper);
+    mom_species.bcz.lower.type = bc_lower;
+    mom_species.bcz.upper.type = bc_upper;
   }
 
   bool has_applied_acceleration_func = false;
@@ -4916,31 +4966,25 @@ moment_field_lw_new(lua_State *L)
     return luaL_error(L, "Field must have an \"init\" function for initial conditions!");
   }
 
-  with_lua_tbl_tbl(L, "bcx")
   {
-    int nbc = glua_objlen(L);
-
-    for (int i = 0; i < (nbc > 2 ? 2 : nbc); i++) {
-      mom_field.bcx[i] = glua_tbl_iget_integer(L, i + 1, 0);
-    }
+    int bc_lower = 0, bc_upper = 0;
+    gkyl_lw_get_bc_types(L, "Field", "bcx", &bc_lower, &bc_upper);
+    mom_field.bcx.lower.type = bc_lower;
+    mom_field.bcx.upper.type = bc_upper;
   }
 
-  with_lua_tbl_tbl(L, "bcy")
   {
-    int nbc = glua_objlen(L);
-
-    for (int i = 0; i < (nbc > 2 ? 2 : nbc); i++) {
-      mom_field.bcy[i] = glua_tbl_iget_integer(L, i + 1, 0);
-    }
+    int bc_lower = 0, bc_upper = 0;
+    gkyl_lw_get_bc_types(L, "Field", "bcy", &bc_lower, &bc_upper);
+    mom_field.bcy.lower.type = bc_lower;
+    mom_field.bcy.upper.type = bc_upper;
   }
 
-  with_lua_tbl_tbl(L, "bcz")
   {
-    int nbc = glua_objlen(L);
-
-    for (int i = 0; i < (nbc > 2 ? 2 : nbc); i++) {
-      mom_field.bcz[i] = glua_tbl_iget_integer(L, i + 1, 0);
-    }
+    int bc_lower = 0, bc_upper = 0;
+    gkyl_lw_get_bc_types(L, "Field", "bcz", &bc_lower, &bc_upper);
+    mom_field.bcz.lower.type = bc_lower;
+    mom_field.bcz.upper.type = bc_upper;
   }
 
   bool has_external_field_func = false;
@@ -5022,6 +5066,8 @@ static struct luaL_Reg mom_field_ctor[] = {{"new", moment_field_lw_new}, {0, 0}}
 // Lua userdata object for holding Moment app and simulation parameters.
 struct moment_app_lw {
   gkyl_moment_app *app; // Moment app object.
+  struct gkyl_gr_spacetime
+    *spacetime; // Metric of the spacetime of the app, held for its lifetime (0 for none).
 
   struct lua_func_ctx mapc2p_ctx; // Function context for mapc2p.
 
@@ -5102,6 +5148,7 @@ static int
 mom_app_new(lua_State *L)
 {
   struct moment_app_lw *app_lw = gkyl_malloc(sizeof(*app_lw));
+  app_lw->spacetime = 0;
 
   // The output prefix to use is stored in the global
   // GKYL_OUT_PREFIX. If this is not found then "g0-moment" is used.
@@ -5166,41 +5213,75 @@ mom_app_new(lua_State *L)
   }
 
   mom.cfl_frac = glua_tbl_get_number(L, "cflFrac", 0.95);
-  mom.use_spacetime_excision = glua_tbl_get_bool(L, "spacetimeExcision", false);
 
   mom.scheme_type = glua_tbl_get_integer(L, "schemeType", 0);
-
-  mom.num_periodic_dir = 0;
-  if (glua_tbl_has_key(L, "periodicDirs")) {
-    with_lua_tbl_tbl(L, "periodicDirs")
-    {
-      mom.num_periodic_dir = glua_objlen(L);
-
-      for (int d = 0; d < mom.num_periodic_dir; d++) {
-        // Indices are off by 1 between Lua and C.
-        mom.periodic_dirs[d] = glua_tbl_iget_integer(L, d + 1, 0) - 1;
-      }
-    }
-  }
 
   mom.has_braginskii = glua_tbl_get_bool(L, "hasBraginskii", false);
   mom.coll_fac = glua_tbl_get_number(L, "collisionFactor", 0.0);
 
-  // mapc2p function.
-  mom.c2p_ctx = 0;
-  mom.mapc2p = 0;
-  bool has_mapc2p = false;
-  int mapc2p_ref = LUA_NOREF;
-  if (glua_tbl_get_func(L, "mapc2p")) {
-    has_mapc2p = true;
-    mapc2p_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+  // Geometry of the app: mapping and topology of the grid.
+  const char *retired_keys[3] = {"mapc2p", "periodicDirs", "spacetimeExcision"};
+  for (int k = 0; k < 3; ++k) {
+    if (glua_tbl_has_key(L, retired_keys[k])) {
+      return luaL_error(
+        L,
+        "App: \"%s\" is not an input of the app; the mapping and the topology (the periodic "
+        "directions) are in its \"geometry\" (Moments.Geometry.new), the excision in its "
+        "\"spacetime\" (Moments.Spacetime.new)!",
+        retired_keys[k]
+      );
+    }
+  }
+  struct moment_geometry_lw *geometry_lw = 0;
+  with_lua_tbl_key(L, "geometry")
+  {
+    if (lua_type(L, -1) == LUA_TUSERDATA) {
+      struct moment_geometry_lw *glw = lua_touserdata(L, -1);
+      if (glw->magic == MOMENT_GEOMETRY_DEFAULT) {
+        geometry_lw = glw;
+      }
+    }
+  }
+  if (!geometry_lw) {
+    return luaL_error(
+      L, "App: \"geometry\" is needed (Moments.Geometry.new { topology = { ... } })!"
+    );
+  }
+  if (geometry_lw->num_topology_dirs != cdim) {
+    return luaL_error(
+      L, "App: the topology of the geometry lists %d directions and the grid has %d!",
+      geometry_lw->num_topology_dirs, cdim
+    );
+  }
+  for (int d = 0; d < cdim; d++) {
+    mom.geometry.topology[d] = geometry_lw->topology[d];
   }
 
-  if (has_mapc2p) {
-    app_lw->mapc2p_ctx =
-      (struct lua_func_ctx){.func_ref = mapc2p_ref, .ndim = cdim, .nret = cdim, .L = L};
-    mom.mapc2p = gkyl_lw_eval_cb;
-    mom.c2p_ctx = &app_lw->mapc2p_ctx;
+  // mapc2p function.
+  mom.geometry.c2p_ctx = 0;
+  mom.geometry.mapc2p = 0;
+  if (geometry_lw->mapc2p_ref != LUA_NOREF) {
+    app_lw->mapc2p_ctx = (struct lua_func_ctx){
+      .func_ref = geometry_lw->mapc2p_ref,
+      .ndim = cdim,
+      .nret = cdim,
+      .L = L,
+    };
+    mom.geometry.mapc2p = gkyl_lw_eval_cb;
+    mom.geometry.c2p_ctx = &app_lw->mapc2p_ctx;
+  }
+
+  // Spacetime of the app.
+  with_lua_tbl_key(L, "spacetime")
+  {
+    if (lua_type(L, -1) == LUA_TUSERDATA) {
+      struct moment_spacetime_inp_lw *slw = lua_touserdata(L, -1);
+      if (slw->magic == MOMENT_SPACETIME_INP_DEFAULT) {
+        mom.spacetime = slw->mom_spacetime;
+        // The app holds the metric: the Lua objects of the input may be collected while it runs.
+        app_lw->spacetime = gkyl_gr_spacetime_acquire(mom.spacetime.metric);
+      }
+    }
   }
 
   struct moment_species_lw *species[GKYL_MAX_SPECIES];
@@ -5215,14 +5296,6 @@ mom_app_new(lua_State *L)
 
   for (int s = 0; s < mom.num_species; s++) {
     mom.species[s] = species[s]->mom_species;
-    // Equations solved in the frame of each face take the geometry of the app from their
-    // spacetime.
-    if (mom.species[s].equation->type == GKYL_EQN_GR_MAXWELL ||
-        mom.species[s].equation->type == GKYL_EQN_GR_EULER ||
-        mom.species[s].equation->type == GKYL_EQN_GR_ULTRA_REL_EULER) {
-      mom.spacetime = species[s]->spacetime;
-    }
-
     app_lw->species_init_ctx[s] = species[s]->init_ctx;
     mom.species[s].init = gkyl_lw_eval_cb;
     mom.species[s].ctx = &app_lw->species_init_ctx[s];
@@ -6152,6 +6225,9 @@ mom_app_gc(lua_State *L)
   struct moment_app_lw *app_lw = *l_app_lw;
 
   gkyl_moment_app_release(app_lw->app);
+  if (app_lw->spacetime) {
+    gkyl_gr_spacetime_release(app_lw->spacetime);
+  }
   gkyl_free(*l_app_lw);
 
   return 0;
@@ -6259,6 +6335,7 @@ gkyl_moment_lw_openlibs(lua_State *L)
 
   eqn_openlibs(L);
   spacetime_openlibs(L);
+  geometry_openlibs(L);
   app_openlibs(L);
 }
 

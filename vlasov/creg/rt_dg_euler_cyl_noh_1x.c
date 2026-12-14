@@ -2,7 +2,7 @@
 // the HLLC flux and the characteristic slope limiter: the problem of rt_dg_euler_noh_2x (W. F. Noh
 // (1987), "Errors for calculations of strong shocks using an artificial viscosity and an artificial
 // heat flux", Journal of Computational Physics 72 (1): 78-120) with the radius as the coordinate of
-// the grid. The chart (geom.chart) has the coordinates (r, z, phi); the state is [rho, S_r, S_z,
+// the grid. The chart (geometry) has the coordinates (r, z, phi); the state is [rho, S_r, S_z,
 // S_phi, E] with the momentum covariant, evolved with the volume element r. A gas of density 1 with
 // gamma = 5/3 and the pressure 1e-6 of rt_dg_euler_noh_2x moves toward the axis at unit speed on
 // r < 1; the edge r = 0 is the axis and the outer edge copies; t_end = 0.6. Exact solution: a shock
@@ -169,7 +169,7 @@ main(int argc, char **argv)
     .ctx = &ctx,
     .limit_fluid = true,
 
-    .bcx = {GKYL_SPECIES_AXIS, GKYL_SPECIES_COPY},
+    .bcx = {.upper = {.type = GKYL_SPECIES_COPY}},
   };
 
   // Vlasov app (fluids and field).
@@ -185,11 +185,12 @@ main(int argc, char **argv)
     .basis_type = app_args.basis_type,
     .cfl_frac = ctx.cfl_frac,
 
-    .num_periodic_dir = 0,
-    .periodic_dirs = {},
-
-    // Chart of flat space: cylindrical, with the grid in r.
-    .geom = {.chart = GKYL_FLAT_CHART_CYL},
+    .geometry =
+      {
+        // Chart of flat space: cylindrical, with the grid in r.
+        .chart = GKYL_FLAT_CHART_CYL,
+        .topology = {{.lower = GKYL_TOPOLOGY_AXIS, .upper = GKYL_TOPOLOGY_PHYSICAL}},
+      },
 
     .num_species = 1,
     .species = {{.name = "euler", .type = GKYL_SPECIES_FLUID, .fluid = fluid}},

@@ -1,6 +1,7 @@
 #ifdef GKYL_HAVE_LUA
 
 #include <gkyl_app.h>
+#include <gkyl_lua_utils.h>
 #include <gkyl_lw_priv.h>
 #include <gkyl_util.h>
 
@@ -37,7 +38,6 @@ static const struct gkyl_str_int_pair species_bcs[] = {
   {"bcReflect", GKYL_SPECIES_REFLECT},
   {"bcAbsorb", GKYL_SPECIES_ABSORB},
   {"bcNoSlip", GKYL_SPECIES_NO_SLIP},
-  {"bcWedge", GKYL_SPECIES_WEDGE},
   {"bcFunc", GKYL_SPECIES_FUNC},
   {"bcFixedFunc", GKYL_SPECIES_FIXED_FUNC},
   {"bcZeroFlux", GKYL_SPECIES_ZERO_FLUX},
@@ -45,7 +45,6 @@ static const struct gkyl_str_int_pair species_bcs[] = {
   {"bcEmission", GKYL_SPECIES_EMISSION},
   {"bcInflow", GKYL_SPECIES_INFLOW},
   {"bcOpen", GKYL_SPECIES_OPEN},
-  {"bcAxis", GKYL_SPECIES_AXIS},
   {0, 0}
 };
 
@@ -56,15 +55,21 @@ static const struct gkyl_str_int_pair field_bcs[] = {
   {"bcPECWall", GKYL_FIELD_PEC_WALL},
   {"bcSymWall", GKYL_FIELD_SYM_WALL},
   {"bcReservoir", GKYL_FIELD_RESERVOIR},
-  {"bcWedge", GKYL_FIELD_WEDGE},
   {"bcFunc", GKYL_FIELD_FUNC},
   {"bcFixedFunc", GKYL_FIELD_FIXED_FUNC},
-  {"bcThetaPole", GKYL_FIELD_THETA_POLE},
   {"bcAbsorb", GKYL_FIELD_ABSORB},
   {"bcOpen", GKYL_FIELD_OPEN},
   {"bcOpenRelax", GKYL_FIELD_OPEN_RELAX},
   {0, 0}
 };
+
+// Kinds of the edges of the grid -> enum map.
+static const struct gkyl_str_int_pair topology_edges[] = {{"Physical", GKYL_TOPOLOGY_PHYSICAL},
+                                                          {"Periodic", GKYL_TOPOLOGY_PERIODIC},
+                                                          {"Wedge", GKYL_TOPOLOGY_WEDGE},
+                                                          {"Axis", GKYL_TOPOLOGY_AXIS},
+                                                          {"Origin", GKYL_TOPOLOGY_ORIGIN},
+                                                          {0, 0}};
 
 void
 gkyl_register_distribution_moment_types(lua_State *L)
@@ -82,6 +87,81 @@ void
 gkyl_register_field_bc_types(lua_State *L)
 {
   register_types(L, field_bcs, "FieldBc");
+}
+
+void
+gkyl_register_topology_types(lua_State *L)
+{
+  register_types(L, topology_edges, "Topology");
+}
+
+int
+gkyl_lw_get_topology(lua_State *L, const char *block, struct gkyl_topology_dir *topology)
+{
+  int num_dirs = 0;
+  if (!glua_tbl_has_key(L, "topology")) {
+    luaL_error(
+      L,
+      "%s: \"topology\" is needed: one { lower = G0.Topology.<kind>, upper = G0.Topology.<kind> } "
+      "per grid direction (kinds: Physical, Periodic, Wedge, Axis, Origin)!",
+      block
+    );
+  }
+  with_lua_tbl_tbl(L, "topology")
+  {
+    num_dirs = glua_objlen(L);
+    if (num_dirs < 1 || num_dirs > GKYL_MAX_CDIM) {
+      luaL_error(L, "%s: \"topology\" takes one entry per grid direction (1 to 3)!", block);
+    }
+    for (int d = 0; d < num_dirs; ++d) {
+      bool is_table = glua_tbl_iget_tbl(L, d + 1);
+      if (is_table) {
+        topology[d].lower = glua_tbl_get_integer(L, "lower", GKYL_TOPOLOGY_UNSET);
+        topology[d].upper = glua_tbl_get_integer(L, "upper", GKYL_TOPOLOGY_UNSET);
+      }
+      lua_pop(L, 1);
+      if (!is_table || topology[d].lower == GKYL_TOPOLOGY_UNSET ||
+          topology[d].upper == GKYL_TOPOLOGY_UNSET) {
+        luaL_error(
+          L,
+          "%s: entry %d of \"topology\" must be { lower = G0.Topology.<kind>, upper = "
+          "G0.Topology.<kind> }!",
+          block, d + 1
+        );
+      }
+    }
+  }
+  return num_dirs;
+}
+
+void
+gkyl_lw_get_bc_types(lua_State *L, const char *block, const char *key, int *lower, int *upper)
+{
+  *lower = *upper = 0;
+  with_lua_tbl_tbl(L, key)
+  {
+    bool is_valid = glua_objlen(L) == 0;
+    int *types[2] = {lower, upper};
+    const char *sides[2] = {"lower", "upper"};
+    for (int e = 0; e < 2 && is_valid; ++e) {
+      with_lua_tbl_key(L, sides[e])
+      {
+        is_valid = lua_type(L, -1) == LUA_TTABLE;
+        if (is_valid) {
+          *types[e] = glua_tbl_get_integer(L, "type", 0);
+          is_valid = *types[e] != 0;
+        }
+      }
+    }
+    if (!is_valid) {
+      luaL_error(
+        L,
+        "%s: \"%s\" must be { lower = { type = ... }, upper = { type = ... } }, with a side for "
+        "each physical edge of the direction (see the topology of the geometry) and no other!",
+        block, key
+      );
+    }
+  }
 }
 
 void

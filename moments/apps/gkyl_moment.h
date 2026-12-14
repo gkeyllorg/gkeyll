@@ -13,6 +13,26 @@
 
 #include <time.h>
 
+// Boundary condition of a species on an edge, and those of the two edges of a direction.
+struct gkyl_moment_species_bc {
+  enum gkyl_species_bc_type type;
+  wv_bc_func_t func; // Function of a function boundary condition (GKYL_SPECIES_FUNC).
+};
+
+struct gkyl_moment_species_bcs {
+  struct gkyl_moment_species_bc lower, upper;
+};
+
+// Boundary condition of the field on an edge, and those of the two edges of a direction.
+struct gkyl_moment_field_bc {
+  enum gkyl_field_bc_type type;
+  wv_bc_func_t func; // Function of a function boundary condition (GKYL_FIELD_FUNC).
+};
+
+struct gkyl_moment_field_bcs {
+  struct gkyl_moment_field_bc lower, upper;
+};
+
 // Parameters for moment species
 struct gkyl_moment_species {
   char name[128]; // species name
@@ -100,10 +120,8 @@ struct gkyl_moment_species {
   void (*nT_source_func)(double t, const double *xn, double *fout, void *ctx);
   bool nT_source_set_only_once;
 
-  // boundary conditions
-  enum gkyl_species_bc_type bcx[2], bcy[2], bcz[2];
-  // for function BCs these should be set
-  wv_bc_func_t bcx_func[2], bcy_func[2], bcz_func[2];
+  // Boundary conditions of the physical edges (see the topology of the geometry).
+  struct gkyl_moment_species_bcs bcx, bcy, bcz;
 };
 
 // Parameter for EM field
@@ -141,10 +159,8 @@ struct gkyl_moment_field {
   double
     volume_R0; // Initial radial distance from expansion/contraction center for volume-based geometrical sources.
 
-  // boundary conditions
-  enum gkyl_field_bc_type bcx[2], bcy[2], bcz[2];
-  // for function BCs these should be set
-  wv_bc_func_t bcx_func[2], bcy_func[2], bcz_func[2];
+  // Boundary conditions of the physical edges (see the topology of the geometry).
+  struct gkyl_moment_field_bcs bcx, bcy, bcz;
 };
 
 // Choices of schemes to use in the fluid solver
@@ -152,6 +168,33 @@ enum gkyl_moment_scheme {
   GKYL_MOMENT_WAVE_PROP = 0, // default, 2nd-order FV
   GKYL_MOMENT_MP, // monotonicity-preserving Suresh-Huynh scheme
   GKYL_MOMENT_KEP // Kinetic-energy preserving scheme
+};
+
+// Geometry of the app: the mapping of the grid and the kind of every edge of the grid.
+struct gkyl_moment_geometry {
+  void *c2p_ctx; // context for mapc2p function
+  // pointer to mapc2p function: xc are the computational space
+  // coordinates and on output xp are the corresponding physical space
+  // coordinates.
+  void (*mapc2p)(double t, const double *xc, double *xp, void *ctx);
+
+  // Kind of the lower and of the upper edge of every grid direction (ndim entries, all needed):
+  // physical edges, where each species and the field give a boundary condition, and edges that
+  // take none: a periodic direction, or a wedge direction (a mapping that repeats up to a rotation
+  // over the extent of the direction).
+  struct gkyl_topology_dir topology[3];
+};
+
+// Spacetime of the app.
+struct gkyl_moment_spacetime {
+  // Spacetime whose metric sets the frames of the faces of the grid (see gkyl_wave_geom_inp), for
+  // equations that are solved in the frame of each face. NULL for flat space.
+  const struct gkyl_gr_spacetime *metric;
+  // Whether the cells whose centre lies in the excision region of the spacetime are excised: they
+  // are masked and left as they are. At a face between a masked and a live cell, the general
+  // relativistic fluids see the masked side as a copy of the live cell (an outflow boundary), and
+  // Maxwell's equations see it as empty (waves leave, none enter).
+  bool use_excision;
 };
 
 // Top-level app parameters
@@ -162,20 +205,8 @@ struct gkyl_moment {
   double lower[3], upper[3]; // lower, upper bounds
   int cells[3]; // config-space cells
 
-  void *c2p_ctx; // context for mapc2p function
-  // pointer to mapc2p function: xc are the computational space
-  // coordinates and on output xp are the corresponding physical space
-  // coordinates.
-  void (*mapc2p)(double t, const double *xc, double *xp, void *ctx);
-
-  // Spacetime whose metric sets the frames of the faces of the grid (see gkyl_wave_geom_inp), for
-  // equations that are solved in the frame of each face. NULL for flat space.
-  const struct gkyl_gr_spacetime *spacetime;
-  // Whether the cells whose centre lies in the excision region of the spacetime are excised: they
-  // are masked and left as they are. At a face between a masked and a live cell, the general
-  // relativistic fluids see the masked side as a copy of the live cell (an outflow boundary), and
-  // Maxwell's equations see it as empty (waves leave, none enter).
-  bool use_spacetime_excision;
+  struct gkyl_moment_geometry geometry; // Geometry: mapping and topology of the grid.
+  struct gkyl_moment_spacetime spacetime; // Spacetime (none: flat space).
 
   void (*embed_geo)(double t, const double *xn, double *phi, void *ctx);
   void *embed_ctx;
@@ -187,9 +218,6 @@ struct gkyl_moment {
   enum gkyl_mp_recon mp_recon; // reconstruction scheme to use
   bool skip_mp_limiter; // should MP limiter be skipped?
   bool use_hybrid_flux_kep; // should shock-hybrid scheme be used when using KEP?
-
-  int num_periodic_dir; // number of periodic directions
-  int periodic_dirs[3]; // list of periodic directions
 
   int num_skip_dirs; // number of directions to skip
   int skip_dirs[3]; // directions to skip

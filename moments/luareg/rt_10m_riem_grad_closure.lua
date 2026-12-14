@@ -72,7 +72,11 @@ momentApp = Moments.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction (x-direction only).
   
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Moments.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
+  },
 
   -- Electrons.
   elc = Moments.Species.new {
@@ -115,7 +119,9 @@ momentApp = Moments.App.new {
       return rho, mom_x, mom_y, mom_z, pr_xx, pr_xy, pr_xz, pr_yy, pr_yz, pr_zz
     end,
 
-    evolve = true -- Evolve species?
+    evolve = true, -- Evolve species?
+
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }
   },
 
   -- Ions.
@@ -159,7 +165,9 @@ momentApp = Moments.App.new {
         return rho, mom_x, mom_y, mom_z, pr_xx, pr_xy, pr_xz, pr_yy, pr_yz, pr_zz
       end,
 
-    evolve = true -- Evolve species?
+    evolve = true, -- Evolve species?
+
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }
   },
 
   -- Field.
@@ -187,7 +195,9 @@ momentApp = Moments.App.new {
       return Ex, Ey, Ez, Bx, By, Bz, 0.0, 0.0
     end,
 
-    evolve = true -- Evolve field?
+    evolve = true, -- Evolve field?
+
+    bcx = { lower = { type = G0.FieldBc.bcCopy }, upper = { type = G0.FieldBc.bcCopy } }
   }
 }
 

@@ -85,18 +85,6 @@ vlasovApp = Vlasov.App.new {
   upper = { Lx },
   cells = { Nx },
 
-  -- Position map clustering the cells at the wall (x = Lx): the cell size goes from
-  -- (1 + A) Lx/Nx at the symmetry boundary to (1 - A) Lx/Nx at the wall.
-  mapc2pPos = {
-    {
-      pmap = function (t, xn)
-        local xc = xn[1]
-
-        return (1.0 + map_A) * xc - map_A * (xc * xc) / Lx
-      end
-    },
-  },
-
   cflFrac = cfl_frac,
 
   basis = basis_type,
@@ -107,7 +95,23 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coordinate direction (x-direction only).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Vlasov.Geometry.new {
+    -- Position map clustering the cells at the wall (x = Lx): the cell size goes from
+    -- (1 + A) Lx/Nx at the symmetry boundary to (1 - A) Lx/Nx at the wall.
+    mapc2pPos = {
+      {
+        pmap = function (t, xn)
+          local xc = xn[1]
+
+          return (1.0 + map_A) * xc - map_A * (xc * xc) / Lx
+        end
+      },
+    },
+
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
+  },
 
   -- Electrons: an Euler fluid with the HLLC flux.
   elc = Vlasov.FluidSpecies.new {
@@ -179,7 +183,7 @@ vlasovApp = Vlasov.App.new {
       end
     },
 
-    bcx = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcAbsorb } -- Symmetry boundary and absorbing wall (x-direction).
+    bcx = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcAbsorb } } -- Symmetry boundary and absorbing wall (x-direction).
   },
 
   -- Ions.
@@ -304,7 +308,7 @@ vlasovApp = Vlasov.App.new {
         return rho, 0.0, 0.0, 0.0, E
       end,
 
-      bcx = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcAbsorb } -- Symmetry boundary and absorbing wall (x-direction).
+      bcx = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcAbsorb } } -- Symmetry boundary and absorbing wall (x-direction).
     },
 
     evolve = true -- Evolve species?

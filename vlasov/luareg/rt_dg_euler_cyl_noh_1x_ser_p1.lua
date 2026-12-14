@@ -2,7 +2,7 @@
 -- the HLLC flux and the characteristic slope limiter: the problem of rt_dg_euler_noh_2x (W. F. Noh
 -- (1987), "Errors for calculations of strong shocks using an artificial viscosity and an artificial
 -- heat flux", Journal of Computational Physics 72 (1): 78-120) with the radius as the coordinate of
--- the grid. The chart (geom.chart) has the coordinates (r, z, phi); the state is [rho, S_r, S_z,
+-- the grid. The chart (geometry) has the coordinates (r, z, phi); the state is [rho, S_r, S_z,
 -- S_phi, E] with the momentum covariant, evolved with the volume element r. A gas of density 1 with
 -- gamma = 5/3 and the pressure 1e-6 of rt_dg_euler_noh_2x moves toward the axis at unit speed on
 -- r < 1; the edge r = 0 is the axis and the outer edge copies; t_end = 0.6. Exact solution: a shock
@@ -68,10 +68,14 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    -- Chart of flat space: cylindrical, with the grid in r.
+    chart = "cylindrical",
 
-  -- Chart of flat space: cylindrical, with the grid in r.
-  geom = Vlasov.Geom.new { chart = "cylindrical" },
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Axis, upper = G0.Topology.Physical }, -- r-direction.
+    },
+  },
 
   -- Fluid.
   fluid = Vlasov.FluidSpecies.new {
@@ -90,7 +94,7 @@ vlasovApp = Vlasov.App.new {
 
     limitFluid = true, -- Characteristic slope limiter.
 
-    bcx = { G0.SpeciesBc.bcAxis, G0.SpeciesBc.bcCopy },
+    bcx = { upper = { type = G0.SpeciesBc.bcCopy } },
   },
 
   skipField = true,

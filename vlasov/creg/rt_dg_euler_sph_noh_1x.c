@@ -1,7 +1,7 @@
 // Noh's spherical implosion in the spherical chart of flat space with the DG Euler solver (1x), the
 // HLLC flux and the characteristic slope limiter: W. F. Noh (1987), "Errors for calculations of
 // strong shocks using an artificial viscosity and an artificial heat flux", Journal of
-// Computational Physics 72 (1): 78-120, set up as rt_dg_euler_cyl_noh_1x. The chart (geom.chart)
+// Computational Physics 72 (1): 78-120, set up as rt_dg_euler_cyl_noh_1x. The chart (geometry)
 // has the coordinates (r, theta, phi), here at theta = pi/2; the state is [rho, S_r, S_theta,
 // S_phi, E] with the momentum covariant, evolved with the volume element r^2. A gas of density 1
 // with gamma = 5/3 and the pressure 1e-6 of rt_dg_euler_noh_2x moves toward the origin at unit
@@ -167,7 +167,7 @@ main(int argc, char **argv)
     .ctx = &ctx,
     .limit_fluid = true,
 
-    .bcx = {GKYL_SPECIES_AXIS, GKYL_SPECIES_COPY},
+    .bcx = {.upper = {.type = GKYL_SPECIES_COPY}},
   };
 
   // Vlasov app (fluids and field).
@@ -183,11 +183,12 @@ main(int argc, char **argv)
     .basis_type = app_args.basis_type,
     .cfl_frac = ctx.cfl_frac,
 
-    .num_periodic_dir = 0,
-    .periodic_dirs = {},
-
-    // Chart of flat space: spherical, with the grid in r.
-    .geom = {.chart = GKYL_FLAT_CHART_SPH},
+    .geometry =
+      {
+        // Chart of flat space: spherical, with the grid in r.
+        .chart = GKYL_FLAT_CHART_SPH,
+        .topology = {{.lower = GKYL_TOPOLOGY_ORIGIN, .upper = GKYL_TOPOLOGY_PHYSICAL}},
+      },
 
     .num_species = 1,
     .species = {{.name = "euler", .type = GKYL_SPECIES_FLUID, .fluid = fluid}},

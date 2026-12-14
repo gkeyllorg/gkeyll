@@ -84,18 +84,6 @@ vlasovApp = Vlasov.App.new {
   upper = { 1.0, 1.0 },
   cells = { Nx, Nx },
 
-  mapc2pPos = {
-    {
-      pmap = function (t, xn)
-        return linExpMap(xn[1], dx_lin, x_exp, Nx)
-      end
-    },
-    {
-      pmap = function (t, xn)
-        return linExpMap(xn[1], dx_lin, x_exp, Nx)
-      end
-    },
-  },
   cflFrac = cfl_frac,
 
   basis = basis_type,
@@ -106,7 +94,25 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction (x- and y-directions).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Vlasov.Geometry.new {
+    mapc2pPos = {
+      {
+        pmap = function (t, xn)
+          return linExpMap(xn[1], dx_lin, x_exp, Nx)
+        end
+      },
+      {
+        pmap = function (t, xn)
+          return linExpMap(xn[1], dx_lin, x_exp, Nx)
+        end
+      },
+    },
+
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+    },
+  },
 
   -- Dark matter.
   dm = Vlasov.Species.new {

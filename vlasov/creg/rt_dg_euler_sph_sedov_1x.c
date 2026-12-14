@@ -2,7 +2,7 @@
 // (1x), the HLLC flux and the characteristic slope limiter: the spherical uniform-density test of
 // Section 4.1 of J. R. Kamm and F. X. Timmes (2007), "On efficient generation of numerically robust
 // Sedov solutions", Los Alamos report LA-UR-07-2849, set up as rt_dg_euler_cyl_sedov_1x. The chart
-// (geom.chart) has the coordinates (r, theta, phi), here at theta = pi/2; the state is [rho, S_r,
+// (geometry) has the coordinates (r, theta, phi), here at theta = pi/2; the state is [rho, S_r,
 // S_theta, S_phi, E] with the momentum covariant, evolved with the volume element r^2. A gas at
 // rest with density 1 and gamma = 1.4 fills r < 1.1; the first cell, the ball r < dr, holds the
 // blast energy E = 0.851072 (theirs) as internal energy, so its energy density is E / (4 pi dr^3 /
@@ -184,7 +184,7 @@ main(int argc, char **argv)
     .ctx = &ctx,
     .limit_fluid = true,
 
-    .bcx = {GKYL_SPECIES_AXIS, GKYL_SPECIES_COPY},
+    .bcx = {.upper = {.type = GKYL_SPECIES_COPY}},
   };
 
   // Vlasov app (fluids and field).
@@ -200,11 +200,12 @@ main(int argc, char **argv)
     .basis_type = app_args.basis_type,
     .cfl_frac = ctx.cfl_frac,
 
-    .num_periodic_dir = 0,
-    .periodic_dirs = {},
-
-    // Chart of flat space: spherical, with the grid in r.
-    .geom = {.chart = GKYL_FLAT_CHART_SPH},
+    .geometry =
+      {
+        // Chart of flat space: spherical, with the grid in r.
+        .chart = GKYL_FLAT_CHART_SPH,
+        .topology = {{.lower = GKYL_TOPOLOGY_ORIGIN, .upper = GKYL_TOPOLOGY_PHYSICAL}},
+      },
 
     .num_species = 1,
     .species = {{.name = "euler", .type = GKYL_SPECIES_FLUID, .fluid = fluid}},

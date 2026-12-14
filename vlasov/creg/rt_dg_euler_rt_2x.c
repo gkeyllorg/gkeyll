@@ -215,8 +215,8 @@ main(int argc, char **argv)
     .app_accel = evalAppAccel,
     .app_accel_ctx = &ctx,
 
-    .bcx = {GKYL_SPECIES_REFLECT, GKYL_SPECIES_REFLECT},
-    .bcy = {GKYL_SPECIES_REFLECT, GKYL_SPECIES_REFLECT},
+    .bcx = {.lower = {.type = GKYL_SPECIES_REFLECT}, .upper = {.type = GKYL_SPECIES_REFLECT}},
+    .bcy = {.lower = {.type = GKYL_SPECIES_REFLECT}, .upper = {.type = GKYL_SPECIES_REFLECT}},
   };
 
   // Vlasov app (fluids and field).
@@ -232,8 +232,14 @@ main(int argc, char **argv)
     .basis_type = app_args.basis_type,
     .cfl_frac = ctx.cfl_frac,
 
-    .num_periodic_dir = 0,
-    .periodic_dirs = {},
+    .geometry =
+      {
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+          },
+      },
 
     .num_species = 1,
     .species = {{.name = "euler", .type = GKYL_SPECIES_FLUID, .fluid = fluid}},

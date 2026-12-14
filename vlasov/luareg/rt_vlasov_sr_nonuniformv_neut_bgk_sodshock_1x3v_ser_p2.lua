@@ -76,7 +76,11 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction (x-direction only).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
+  },
 
   -- Neutrals.
   neut = Vlasov.Species.new {
@@ -168,7 +172,9 @@ vlasovApp = Vlasov.App.new {
     },
 
     evolve = true, -- Evolve species?
-    diagnostics = { G0.Moment.M0, G0.Moment.M1, G0.Moment.LTEMoments }
+    diagnostics = { G0.Moment.M0, G0.Moment.M1, G0.Moment.LTEMoments },
+
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }
   },
 
   skipField = true,

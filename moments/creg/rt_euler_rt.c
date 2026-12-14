@@ -207,8 +207,8 @@ main(int argc, char **argv)
     .app_accel = evalAppAccel,
     .app_accel_ctx = &ctx,
 
-    .bcx = {GKYL_SPECIES_REFLECT, GKYL_SPECIES_REFLECT},
-    .bcy = {GKYL_SPECIES_REFLECT, GKYL_SPECIES_REFLECT},
+    .bcx = {.lower = {.type = GKYL_SPECIES_REFLECT}, .upper = {.type = GKYL_SPECIES_REFLECT}},
+    .bcy = {.lower = {.type = GKYL_SPECIES_REFLECT}, .upper = {.type = GKYL_SPECIES_REFLECT}},
   };
 
   // Moment app.
@@ -218,6 +218,14 @@ main(int argc, char **argv)
     .lower = {0.0, 0.0},
     .upper = {ctx.Lx, ctx.Ly},
     .cells = {NX, NY},
+    .geometry =
+      {
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+          },
+      },
 
     .scheme_type = GKYL_MOMENT_WAVE_PROP,
 

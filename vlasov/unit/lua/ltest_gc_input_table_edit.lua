@@ -18,7 +18,11 @@ local inp = {
   cells = { 8 },
   polyOrder = 1,
   basis = "serendipity",
-  periodicDirs = { 1 },
+  geometry = Vlasov.Geometry.new {
+    topology = {
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic },
+    },
+  },
   skipField = true,
 
   fluid = Vlasov.FluidSpecies.new {

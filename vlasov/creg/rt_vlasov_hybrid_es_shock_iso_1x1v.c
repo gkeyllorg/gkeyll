@@ -271,7 +271,7 @@ main(int argc, char **argv)
     .init = evalElcInit,
     .ctx = &ctx,
 
-    .bcx = {GKYL_SPECIES_REFLECT, GKYL_SPECIES_FIXED_FUNC},
+    .bcx = {.lower = {.type = GKYL_SPECIES_REFLECT}, .upper = {.type = GKYL_SPECIES_FIXED_FUNC}},
   };
 
   // Ions (kinetic).
@@ -309,7 +309,7 @@ main(int argc, char **argv)
     .init = evalFieldInit,
     .ctx = &ctx,
 
-    .bcx = {GKYL_FIELD_SYM_WALL, GKYL_FIELD_COPY},
+    .bcx = {.lower = {.type = GKYL_FIELD_SYM_WALL}, .upper = {.type = GKYL_FIELD_COPY}},
   };
 
   // Vlasov-Maxwell app. The tensor basis at polynomial order 1 gives the kinetic species the
@@ -326,8 +326,7 @@ main(int argc, char **argv)
     .basis_type = GKYL_BASIS_MODAL_TENSOR,
     .cfl_frac = ctx.cfl_frac,
 
-    .num_periodic_dir = 0,
-    .periodic_dirs = {},
+    .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}}},
 
     .num_species = 2,
     .species =

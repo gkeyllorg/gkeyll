@@ -58,7 +58,11 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
+  },
 
   field = Vlasov.Field.new {
     epsilon0 = epsilon0, mu0 = mu0,
@@ -81,7 +85,7 @@ vlasovApp = Vlasov.App.new {
         (fr - fl) * pulse / c, (fr - fl) * pulse
     end,
 
-    bcx = { G0.FieldBc.bcAbsorb, G0.FieldBc.bcAbsorb },
+    bcx = { lower = { type = G0.FieldBc.bcAbsorb }, upper = { type = G0.FieldBc.bcAbsorb } },
   },
 }
 

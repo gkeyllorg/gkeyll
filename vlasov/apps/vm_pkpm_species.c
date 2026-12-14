@@ -329,6 +329,9 @@ vlasov_pkpm_species_init(
   sp->kinetic = gkyl_malloc(sizeof(struct vm_species));
   *sp->kinetic = (struct vm_species){};
   sp->kinetic->info = inp->kinetic;
+  vlasov_species_edge_bcs(
+    app, inp->name, &sp->kinetic->info.bcx, &sp->kinetic->info.bcy, &sp->kinetic->info.bcz
+  );
   strcpy(sp->kinetic->name, inp->name);
   sp->kinetic->charge = inp->charge;
   sp->kinetic->mass = inp->mass;
@@ -336,6 +339,9 @@ vlasov_pkpm_species_init(
   sp->fluid = gkyl_malloc(sizeof(struct vm_fluid_species));
   *sp->fluid = (struct vm_fluid_species){};
   sp->fluid->info = inp->fluid;
+  vlasov_species_edge_bcs(
+    app, inp->name, &sp->fluid->info.bcx, &sp->fluid->info.bcy, &sp->fluid->info.bcz
+  );
   strcpy(sp->fluid->name, inp->name);
   sp->fluid->charge = inp->charge;
   sp->fluid->mass = inp->mass;
@@ -900,23 +906,22 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
     s->kinetic->lower_bc[dir].type = s->kinetic->upper_bc[dir].type = GKYL_SPECIES_COPY;
     s->fluid->lower_bc[dir] = s->fluid->upper_bc[dir] = GKYL_SPECIES_COPY;
     if (is_np[dir]) {
-      const struct gkyl_vlasov_bcs *bc;
-      const enum gkyl_species_bc_type *bc_fluid;
+      const struct gkyl_vlasov_bcs *bc, *bc_fluid;
       if (dir == 0) {
         bc = &s->kinetic->info.bcx;
-        bc_fluid = s->fluid->info.bcx;
+        bc_fluid = &s->fluid->info.bcx;
       } else if (dir == 1) {
         bc = &s->kinetic->info.bcy;
-        bc_fluid = s->fluid->info.bcy;
+        bc_fluid = &s->fluid->info.bcy;
       } else {
         bc = &s->kinetic->info.bcz;
-        bc_fluid = s->fluid->info.bcz;
+        bc_fluid = &s->fluid->info.bcz;
       }
 
       s->kinetic->lower_bc[dir].type = bc->lower.type;
       s->kinetic->upper_bc[dir].type = bc->upper.type;
-      s->fluid->lower_bc[dir] = bc_fluid[0];
-      s->fluid->upper_bc[dir] = bc_fluid[1];
+      s->fluid->lower_bc[dir] = bc_fluid->lower.type;
+      s->fluid->upper_bc[dir] = bc_fluid->upper.type;
     }
     // Create local lower skin and ghost ranges for distribution function
     gkyl_skin_ghost_ranges(

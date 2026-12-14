@@ -135,6 +135,12 @@ singleb_app_new(
   }
 
   app_inp.ndim = ndim;
+  // Every edge of a block is a physical edge of its app: an edge shared with another block skips
+  // its boundary condition.
+  for (int d = 0; d < ndim; ++d) {
+    app_inp.geometry.topology[d] =
+      (struct gkyl_topology_dir){.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL};
+  }
   for (int i = 0; i < ndim; ++i) {
     app_inp.lower[i] = bgi->lower[i];
     app_inp.upper[i] = bgi->upper[i];
@@ -194,10 +200,11 @@ singleb_app_new(
     species_inp.nT_source_set_only_once = sp_pb->nT_source_set_only_once;
 
     // by default, skip BCs altogether
-    for (int e = 0; e < 2; ++e) {
-      species_inp.bcx[e] = GKYL_SPECIES_SKIP;
-      species_inp.bcy[e] = GKYL_SPECIES_SKIP;
-      species_inp.bcz[e] = GKYL_SPECIES_SKIP;
+    struct gkyl_moment_species_bcs *species_bcs[3] = {
+      &species_inp.bcx, &species_inp.bcy, &species_inp.bcz
+    };
+    for (int d = 0; d < 3; ++d) {
+      species_bcs[d]->lower.type = species_bcs[d]->upper.type = GKYL_SPECIES_SKIP;
     }
 
     // set species physical BCs: we need to search through the list of
@@ -205,13 +212,11 @@ singleb_app_new(
     // species inp
     for (int i = 0; i < sp->num_physical_bcs; ++i) {
       if (bid == sp->bcs[i].bidx) {
-        int e = sp->bcs[i].edge;
-        if (sp->bcs[i].dir == 0) {
-          species_inp.bcx[e] = sp->bcs[i].bc_type;
-        } else if (sp->bcs[i].dir == 1) {
-          species_inp.bcy[e] = sp->bcs[i].bc_type;
+        struct gkyl_moment_species_bcs *dir_bcs = species_bcs[sp->bcs[i].dir];
+        if (sp->bcs[i].edge == 0) {
+          dir_bcs->lower.type = sp->bcs[i].bc_type;
         } else {
-          species_inp.bcz[e] = sp->bcs[i].bc_type;
+          dir_bcs->upper.type = sp->bcs[i].bc_type;
         }
       }
     }
@@ -260,10 +265,9 @@ singleb_app_new(
     field_inp.use_explicit_em_coupling = fld_pb->use_explicit_em_coupling;
 
     // by default, skip BCs altogether
-    for (int e = 0; e < 2; ++e) {
-      field_inp.bcx[e] = GKYL_FIELD_SKIP;
-      field_inp.bcy[e] = GKYL_FIELD_SKIP;
-      field_inp.bcz[e] = GKYL_FIELD_SKIP;
+    struct gkyl_moment_field_bcs *field_bcs[3] = {&field_inp.bcx, &field_inp.bcy, &field_inp.bcz};
+    for (int d = 0; d < 3; ++d) {
+      field_bcs[d]->lower.type = field_bcs[d]->upper.type = GKYL_FIELD_SKIP;
     }
 
     // set field physical BCs: we need to search through the list of
@@ -271,13 +275,11 @@ singleb_app_new(
     // field inp
     for (int i = 0; i < fld->num_physical_bcs; ++i) {
       if (bid == fld->bcs[i].bidx) {
-        int e = fld->bcs[i].edge;
-        if (fld->bcs[i].dir == 0) {
-          field_inp.bcx[e] = fld->bcs[i].bc_type;
-        } else if (fld->bcs[i].dir == 1) {
-          field_inp.bcy[e] = fld->bcs[i].bc_type;
+        struct gkyl_moment_field_bcs *dir_bcs = field_bcs[fld->bcs[i].dir];
+        if (fld->bcs[i].edge == 0) {
+          dir_bcs->lower.type = fld->bcs[i].bc_type;
         } else {
-          field_inp.bcz[e] = fld->bcs[i].bc_type;
+          dir_bcs->upper.type = fld->bcs[i].bc_type;
         }
       }
     }

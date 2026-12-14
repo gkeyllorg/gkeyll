@@ -87,7 +87,12 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { 1 }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+    },
+  },
 
   -- Fluid-field coupling in the SSP-RK3 stages instead of the implicit operator split.
   useExplicitSources = true,
@@ -111,7 +116,7 @@ vlasovApp = Vlasov.App.new {
       return rho, 0.0, 0.0, mom_z, n * T_tot * Te_frac / (gas_gamma - 1.0) + 0.5 * mom_z * mom_z / rho
     end,
 
-    bcy = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcReflect },
+    bcy = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcReflect } },
   },
 
   ion = Vlasov.FluidSpecies.new {
@@ -133,7 +138,7 @@ vlasovApp = Vlasov.App.new {
       return rho, 0.0, 0.0, mom_z, n * T_tot * Ti_frac / (gas_gamma - 1.0) + 0.5 * mom_z * mom_z / rho
     end,
 
-    bcy = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcReflect },
+    bcy = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcReflect } },
   },
 
   field = Vlasov.Field.new {
@@ -152,7 +157,7 @@ vlasovApp = Vlasov.App.new {
       return 0.0, 0.0, 0.0, Bx, By, 0.0, 0.0, 0.0
     end,
 
-    bcy = { G0.FieldBc.bcPECWall, G0.FieldBc.bcPECWall },
+    bcy = { lower = { type = G0.FieldBc.bcPECWall }, upper = { type = G0.FieldBc.bcPECWall } },
   },
 }
 

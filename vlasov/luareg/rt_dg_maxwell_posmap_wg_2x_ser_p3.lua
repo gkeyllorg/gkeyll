@@ -48,23 +48,28 @@ vlasovApp = Vlasov.App.new {
   polyOrder = poly_order,
   timeStepper = time_stepper,
 
-  -- Symmetric position map in x: x(xi) = xi - (A Lx / 2 pi) sin(2 pi xi / Lx), A = 0.4.
-  mapc2pPos = {
-    {
-      pmap = function (t, xn)
-        local xi = xn[1]
-        local A = 0.4
-
-        return xi - (A * Lx / (2.0 * pi)) * math.sin(2.0 * pi * xi / Lx)
-      end
-    },
-  },
-
   -- Decomposition for configuration space.
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = {  }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    -- Symmetric position map in x: x(xi) = xi - (A Lx / 2 pi) sin(2 pi xi / Lx), A = 0.4.
+    mapc2pPos = {
+      {
+        pmap = function (t, xn)
+          local xi = xn[1]
+          local A = 0.4
+
+          return xi - (A * Lx / (2.0 * pi)) * math.sin(2.0 * pi * xi / Lx)
+        end
+      },
+    },
+
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+    },
+  },
 
   -- Field (Maxwell).
   field = Vlasov.Field.new {
@@ -83,8 +88,8 @@ vlasovApp = Vlasov.App.new {
       return 0.0, 0.0, Ez, 0.0, 0.0, Bz, 0.0, 0.0
     end,
 
-    bcx = { G0.FieldBc.bcPECWall, G0.FieldBc.bcPECWall },
-    bcy = { G0.FieldBc.bcPECWall, G0.FieldBc.bcPECWall },
+    bcx = { lower = { type = G0.FieldBc.bcPECWall }, upper = { type = G0.FieldBc.bcPECWall } },
+    bcy = { lower = { type = G0.FieldBc.bcPECWall }, upper = { type = G0.FieldBc.bcPECWall } },
   }
 }
 

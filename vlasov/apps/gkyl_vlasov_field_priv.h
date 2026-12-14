@@ -260,7 +260,7 @@ struct vm_field {
   // projection of the Jacobian at the nodes.
   bool is_mapped;
   struct gkyl_dg_geom *dg_geom;
-  // Wedge edges (GKYL_FIELD_WEDGE on both edges of a direction of the mapped grid): the
+  // Wedge edges (GKYL_TOPOLOGY_WEDGE on both edges of a direction of the mapped grid): the
   // directions, and the updaters that rotate E and B of the periodic image in the ghost cells of
   // the edges this rank holds (0 elsewhere).
   int num_wedge_dirs;

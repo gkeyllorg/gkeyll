@@ -134,7 +134,12 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { 1 }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+    },
+  },
 
   -- The upper and lower populations of each species.
   elc_lower = Vlasov.FluidSpecies.new {
@@ -146,7 +151,7 @@ vlasovApp = Vlasov.App.new {
       return population_init(xn, mass_elc, charge_elc, Te_frac, -1.0)
     end,
 
-    bcy = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcReflect },
+    bcy = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcReflect } },
   },
 
   elc_upper = Vlasov.FluidSpecies.new {
@@ -158,7 +163,7 @@ vlasovApp = Vlasov.App.new {
       return population_init(xn, mass_elc, charge_elc, Te_frac, 1.0)
     end,
 
-    bcy = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcReflect },
+    bcy = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcReflect } },
   },
 
   ion_lower = Vlasov.FluidSpecies.new {
@@ -170,7 +175,7 @@ vlasovApp = Vlasov.App.new {
       return population_init(xn, mass_ion, charge_ion, Ti_frac, -1.0)
     end,
 
-    bcy = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcReflect },
+    bcy = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcReflect } },
   },
 
   ion_upper = Vlasov.FluidSpecies.new {
@@ -182,7 +187,7 @@ vlasovApp = Vlasov.App.new {
       return population_init(xn, mass_ion, charge_ion, Ti_frac, 1.0)
     end,
 
-    bcy = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcReflect },
+    bcy = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcReflect } },
   },
 
   field = Vlasov.Field.new {
@@ -201,7 +206,7 @@ vlasovApp = Vlasov.App.new {
       return 0.0, 0.0, 0.0, Bx, By, 0.0, 0.0, 0.0
     end,
 
-    bcy = { G0.FieldBc.bcPECWall, G0.FieldBc.bcPECWall },
+    bcy = { lower = { type = G0.FieldBc.bcPECWall }, upper = { type = G0.FieldBc.bcPECWall } },
   },
 }
 

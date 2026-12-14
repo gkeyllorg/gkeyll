@@ -60,7 +60,7 @@ end
 gr_ultra_rel_euler = GRUltraRelEuler.new { gasGamma = gas_gamma, rpType = "hllc" }
 
 -- Geometry: Minkowski.
-geom = Vlasov.Geom.new { spacetime = "minkowski" }
+spacetime = Vlasov.Spacetime.new { metric = Vlasov.Spacetime.Minkowski.new { } }
 
 vlasovApp = Vlasov.App.new {
 
@@ -80,13 +80,17 @@ vlasovApp = Vlasov.App.new {
   polyOrder = poly_order,
   timeStepper = time_stepper,
 
-  geom = geom,
+  spacetime = spacetime,
 
   -- Decomposition for configuration space.
   decompCuts = { 1 }, -- Cuts in each coodinate direction (x-direction only).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { 1 }, -- Periodic directions (x-direction only).
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
+    },
+  },
 
   -- Fluid.
   gr_ultra_rel_euler = Vlasov.FluidSpecies.new {

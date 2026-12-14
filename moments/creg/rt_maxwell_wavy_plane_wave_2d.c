@@ -227,11 +227,16 @@ main(int argc, char **argv)
     .upper = {ctx.Lx, ctx.Ly},
     .cells = {NX, NY},
 
-    .mapc2p = mapc2p,
-    .c2p_ctx = &ctx,
-
-    .num_periodic_dir = 2,
-    .periodic_dirs = {0, 1},
+    .geometry =
+      {
+        .mapc2p = mapc2p,
+        .c2p_ctx = &ctx,
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC},
+            {.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC},
+          },
+      },
     .cfl_frac = ctx.cfl_frac,
 
     .field = field,

@@ -295,7 +295,7 @@ main(int argc, char **argv)
     .app_accel = evalElcAppAccel,
     .app_accel_ctx = &ctx,
 
-    .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
+    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
   };
 
   // Field.
@@ -309,7 +309,7 @@ main(int argc, char **argv)
     .app_current_ctx = &ctx,
     .app_current_evolve = true,
 
-    .bcx = {GKYL_FIELD_COPY, GKYL_FIELD_ABSORB},
+    .bcx = {.lower = {.type = GKYL_FIELD_COPY}, .upper = {.type = GKYL_FIELD_ABSORB}},
   };
 
   // Moment app.
@@ -319,6 +319,7 @@ main(int argc, char **argv)
     .lower = {0.0},
     .upper = {ctx.Lx},
     .cells = {NX},
+    .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}}},
 
     .cfl_frac = ctx.cfl_frac,
 

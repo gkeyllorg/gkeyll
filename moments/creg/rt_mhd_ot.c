@@ -182,8 +182,14 @@ main(int argc, char **argv)
     .upper = {0.5 * ctx.Lx, 0.5 * ctx.Ly},
     .cells = {NX, NY},
 
-    .num_periodic_dir = 2,
-    .periodic_dirs = {0, 1},
+    .geometry =
+      {
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC},
+            {.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC},
+          },
+      },
     .cfl_frac = ctx.cfl_frac,
 
     .num_species = 1,

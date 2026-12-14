@@ -1,5 +1,5 @@
 -- Rigid rotation about the axis in the cylindrical chart of flat space with the DG Euler solver
--- (2x) and the HLLC flux, without the slope limiter (the flow is smooth). The chart (geom.chart)
+-- (2x) and the HLLC flux, without the slope limiter (the flow is smooth). The chart (geometry)
 -- has the coordinates (r, z, phi), the grid being in (r, z); the state is [rho, S_r, S_z, S_phi, E]
 -- with the momentum covariant (S_phi = rho r^2 Omega, the density of angular momentum), evolved
 -- with the volume element r. A gas of density rho0 = 1 with gamma = 1.4 turns at the angular
@@ -72,10 +72,15 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    -- Chart of flat space: cylindrical, with the grid in (r, z).
+    chart = "cylindrical",
 
-  -- Chart of flat space: cylindrical, with the grid in (r, z).
-  geom = Vlasov.Geom.new { chart = "cylindrical" },
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Axis, upper = G0.Topology.Physical }, -- r-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- z-direction.
+    },
+  },
 
   -- Fluid.
   fluid = Vlasov.FluidSpecies.new {
@@ -95,8 +100,8 @@ vlasovApp = Vlasov.App.new {
       return rho, 0.0, 0.0, rho * r * vphi, p / (gas_gamma - 1.0) + 0.5 * rho * vphi * vphi
     end,
 
-    bcx = { G0.SpeciesBc.bcAxis, G0.SpeciesBc.bcReflect },
-    bcy = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcReflect },
+    bcx = { upper = { type = G0.SpeciesBc.bcReflect } },
+    bcy = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcReflect } },
   },
 
   skipField = true,

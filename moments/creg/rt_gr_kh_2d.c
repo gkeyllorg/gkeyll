@@ -228,7 +228,7 @@ main(int argc, char **argv)
     .limiter = GKYL_MIN_MOD,
     .ctx = &ctx,
 
-    .bcy = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
+    .bcy = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
   };
 
   // Create global range.
@@ -244,12 +244,18 @@ main(int argc, char **argv)
     .mp_recon = app_args.mp_recon,
 
     .cfl_frac = ctx.cfl_frac,
-    .spacetime = ctx.spacetime,
+    .spacetime = {.metric = ctx.spacetime},
 
     .num_species = 1,
     .species = {fluid},
-    .num_periodic_dir = 1,
-    .periodic_dirs = {0},
+    .geometry =
+      {
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC},
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+          },
+      },
 
     .parallelism =
       {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0], app_args.cuts[1]}, .comm = comm},

@@ -155,12 +155,12 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
   skin_ghost_ranges_init(&app->skin_ghost, &app->local_ext, ghost);
 
   app->c2p_ctx = app->mapc2p = 0;
-  app->has_mapc2p = mom->mapc2p ? true : false;
+  app->has_mapc2p = mom->geometry.mapc2p ? true : false;
 
   if (app->has_mapc2p) {
     // initialize computational to physical space mapping
-    app->c2p_ctx = mom->c2p_ctx;
-    app->mapc2p = mom->mapc2p;
+    app->c2p_ctx = mom->geometry.c2p_ctx;
+    app->mapc2p = mom->geometry.mapc2p;
 
     // we project mapc2p on p=1 basis functions
     struct gkyl_basis basis;
@@ -169,7 +169,7 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
     // initialize DG field representing mapping
     struct gkyl_array *c2p = mkarr(false, ndim * basis.num_basis, app->local_ext.volume);
     gkyl_eval_on_nodes *ev_c2p =
-      gkyl_eval_on_nodes_new(&app->grid, &basis, ndim, mom->mapc2p, mom->c2p_ctx);
+      gkyl_eval_on_nodes_new(&app->grid, &basis, ndim, mom->geometry.mapc2p, mom->geometry.c2p_ctx);
     gkyl_eval_on_nodes_advance(ev_c2p, 0.0, &app->local_ext, c2p);
 
     // write DG projection of mapc2p to file
@@ -187,8 +187,8 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
     .range = &app->local_ext,
     .mapc2p = app->mapc2p,
     .ctx = app->c2p_ctx,
-    .spacetime = mom->spacetime,
-    .use_excision = mom->use_spacetime_excision,
+    .spacetime = mom->spacetime.metric,
+    .use_excision = mom->spacetime.use_excision,
     .use_gpu = false,
   });
 
@@ -198,10 +198,21 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
     app->cfl = 0.4 * cfl_frac; // this should be 1/(1+alpha) = 0.2 but is set to a larger value
   }
 
-  app->num_periodic_dir = mom->num_periodic_dir;
+  // Topology of the grid: the kind of every edge, and the periodic directions.
+  gkyl_app_topology_check("gkyl_moment_app_new", ndim, mom->geometry.topology);
   for (int d = 0; d < ndim; ++d) {
-    app->periodic_dirs[d] = mom->periodic_dirs[d];
+    app->topology[d] = mom->geometry.topology[d];
+    if (app->topology[d].lower == GKYL_TOPOLOGY_AXIS ||
+        app->topology[d].lower == GKYL_TOPOLOGY_ORIGIN ||
+        app->topology[d].upper == GKYL_TOPOLOGY_AXIS ||
+        app->topology[d].upper == GKYL_TOPOLOGY_ORIGIN) {
+      gkyl_exit(
+        "gkyl_moment_app_new: the grid is Cartesian; its topology takes no axis or origin edge."
+      );
+    }
   }
+  app->num_periodic_dir =
+    gkyl_app_topology_dirs(ndim, app->topology, GKYL_TOPOLOGY_PERIODIC, app->periodic_dirs);
 
   // construct list of directions to skip
   for (int d = 0; d < 3; ++d) {

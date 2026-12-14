@@ -125,7 +125,6 @@ main(int argc, char **argv)
   // Geometry: Schwarzschild in Cartesian Kerr-Schild coordinates.
   struct gkyl_gr_spacetime *spacetime =
     gkyl_gr_blackhole_new(false, ctx.mass_bh, 0.0, 0.0, 0.0, 0.0);
-  struct gkyl_vlasov_geom geom = {.spacetime = spacetime};
 
   // Field (GR Maxwell, D and B).
   struct gkyl_vlasov_field field = {
@@ -139,7 +138,7 @@ main(int argc, char **argv)
 
     .init = evalFieldInit,
     .ctx = &ctx,
-    .bcx = {GKYL_FIELD_COPY, GKYL_FIELD_COPY},
+    .bcx = {.lower = {.type = GKYL_FIELD_COPY}, .upper = {.type = GKYL_FIELD_COPY}},
   };
 
   // Construct communicator for use in app.
@@ -158,12 +157,11 @@ main(int argc, char **argv)
     .basis_type = app_args.basis_type,
     .cfl_frac = ctx.cfl_frac,
 
-    .num_periodic_dir = 0,
-    .periodic_dirs = {},
+    .geometry = {.topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}}},
 
     .num_species = 0,
 
-    .geom = geom,
+    .spacetime = {.metric = spacetime},
     .field = field,
 
     .parallelism = {.use_gpu = app_args.use_gpu, .cuts = {app_args.cuts[0]}, .comm = comm},

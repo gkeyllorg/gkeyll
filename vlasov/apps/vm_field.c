@@ -98,7 +98,7 @@ vm_field_check_mapped(
   }
   int cdim = app->cdim;
   for (int d = 0; d < cdim; ++d) {
-    const enum gkyl_field_bc_type *bc = d == 0 ? f->info.bcx : (d == 1 ? f->info.bcy : f->info.bcz);
+    const enum gkyl_field_bc_type *bc = app->field_bc[d];
     bool is_periodic = false;
     for (int i = 0; i < app->num_periodic_dir; ++i) {
       is_periodic = is_periodic || app->periodic_dirs[i] == d;
@@ -107,16 +107,16 @@ vm_field_check_mapped(
     for (int e = 0; e < 2; ++e) {
       bool is_wall = bc[e] == GKYL_FIELD_PEC_WALL || bc[e] == GKYL_FIELD_SYM_WALL;
       if (!is_periodic && !is_wall && bc[e] != GKYL_FIELD_ABSORB && bc[e] != GKYL_FIELD_WEDGE) {
-        gkyl_exit("vm_field: with the mapping mapc2p the edges that are not periodic take "
-                  "GKYL_FIELD_PEC_WALL, GKYL_FIELD_SYM_WALL, GKYL_FIELD_ABSORB or "
-                  "GKYL_FIELD_WEDGE.");
+        gkyl_exit("vm_field: with the mapping mapc2p the physical edges take "
+                  "GKYL_FIELD_PEC_WALL, GKYL_FIELD_SYM_WALL or GKYL_FIELD_ABSORB, and the other "
+                  "edges are periodic or wedge edges (GKYL_TOPOLOGY_WEDGE).");
       }
     }
     double rot[3][3];
     if (!is_periodic && is_wedge &&
         (bc[0] != bc[1] || !vlasov_mapc2p_wedge_rotation(app, d, rot))) {
-      gkyl_exit("vm_field: GKYL_FIELD_WEDGE is the boundary condition of both edges of a "
-                "direction over whose extent the mapping mapc2p repeats up to a rotation.");
+      gkyl_exit("vm_field: wedge edges (GKYL_TOPOLOGY_WEDGE) are the two edges of a direction "
+                "over whose extent the mapping mapc2p repeats up to a rotation.");
     }
     if (is_periodic && !vlasov_mapc2p_is_periodic(app, d)) {
       gkyl_exit("vm_field: with the mapping mapc2p a periodic direction needs a map that repeats "
@@ -131,6 +131,12 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
   struct vm_field *f = gkyl_malloc(sizeof(struct vm_field));
 
   f->info = vm->field;
+  // The boundary conditions of every edge, those the topology sets included.
+  struct gkyl_vlasov_field_bcs *bcs[3] = {&f->info.bcx, &f->info.bcy, &f->info.bcz};
+  for (int d = 0; d < app->cdim; ++d) {
+    bcs[d]->lower.type = app->field_bc[d][0];
+    bcs[d]->upper.type = app->field_bc[d][1];
+  }
   f->field_id = f->info.field_id;
   for (int d = 0; d < 3; ++d) {
     f->bc_buffer_lo_fixed[d] = f->bc_buffer_up_fixed[d] = 0;
@@ -343,15 +349,15 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
     f->wedge_lo[d] = f->wedge_up[d] = 0;
   }
   for (int d = 0; d < app->cdim; ++d) {
-    const enum gkyl_field_bc_type *bc = d == 0 ? f->info.bcx : (d == 1 ? f->info.bcy : f->info.bcz);
+    const enum gkyl_field_bc_type *bc = app->field_bc[d];
     bool is_periodic = false;
     for (int i = 0; i < app->num_periodic_dir; ++i) {
       is_periodic = is_periodic || app->periodic_dirs[i] == d;
     }
     bool is_wedge = !is_periodic && (bc[0] == GKYL_FIELD_WEDGE || bc[1] == GKYL_FIELD_WEDGE);
     if (is_wedge && !f->is_mapped) {
-      gkyl_exit("vm_field: GKYL_FIELD_WEDGE needs the mapping mapc2p (the Maxwell field E_B "
-                "without species).");
+      gkyl_exit("vm_field: wedge edges (GKYL_TOPOLOGY_WEDGE) need the mapping mapc2p (the "
+                "Maxwell field E_B without species).");
     }
     if (is_wedge) {
       f->wedge_dirs[f->num_wedge_dirs++] = d;
@@ -459,7 +465,7 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
   };
   bool has_open = false, has_pole = false;
   for (int d = 0; d < app->cdim; ++d) {
-    const enum gkyl_field_bc_type *bc = d == 0 ? f->info.bcx : (d == 1 ? f->info.bcy : f->info.bcz);
+    const enum gkyl_field_bc_type *bc = app->field_bc[d];
     bool is_periodic = false;
     for (int i = 0; i < app->num_periodic_dir; ++i) {
       is_periodic = is_periodic || app->periodic_dirs[i] == d;
@@ -527,7 +533,7 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
 
   int up_dirs[GKYL_MAX_DIM] = {0, 1, 2}, zero_flux_flags[2 * GKYL_MAX_DIM] = {false};
   for (int d = 0; d < app->cdim; ++d) {
-    const enum gkyl_field_bc_type *bc = d == 0 ? f->info.bcx : (d == 1 ? f->info.bcy : f->info.bcz);
+    const enum gkyl_field_bc_type *bc = app->field_bc[d];
     bool is_periodic = false;
     for (int i = 0; i < app->num_periodic_dir; ++i) {
       is_periodic = is_periodic || app->periodic_dirs[i] == d;
@@ -615,14 +621,7 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
   for (int dir = 0; dir < app->cdim; ++dir) {
     f->lower_bc[dir] = f->upper_bc[dir] = GKYL_FIELD_COPY;
     if (is_np[dir]) {
-      const enum gkyl_field_bc_type *bc;
-      if (dir == 0) {
-        bc = f->info.bcx;
-      } else if (dir == 1) {
-        bc = f->info.bcy;
-      } else {
-        bc = f->info.bcz;
-      }
+      const enum gkyl_field_bc_type *bc = app->field_bc[dir];
 
       f->lower_bc[dir] = bc[0];
       f->upper_bc[dir] = bc[1];

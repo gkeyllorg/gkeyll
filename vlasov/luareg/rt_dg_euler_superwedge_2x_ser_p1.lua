@@ -79,23 +79,28 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = {  }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    -- Channel with a ramp on its lower wall from x = 0, with the lines of constant x straight.
+    mapc2p = function (t, zc)
+      local x, y = zc[1], zc[2]
 
-  -- Channel with a ramp on its lower wall from x = 0, with the lines of constant x straight.
-  mapc2p = function (t, zc)
-    local x, y = zc[1], zc[2]
+      local xp, yp = x, y
 
-    local xp, yp = x, y
+      if x > 0.0 then
+        local yb = math.tan(theta) * x
+        local a = (Ly - yb) / Ly
 
-    if x > 0.0 then
-      local yb = math.tan(theta) * x
-      local a = (Ly - yb) / Ly
+        yp = a * y + yb
+      end
 
-      yp = a * y + yb
-    end
+      return xp, yp
+    end,
 
-    return xp, yp
-  end,
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+    },
+  },
 
   -- Fluid.
   fluid = Vlasov.FluidSpecies.new {
@@ -116,8 +121,8 @@ vlasovApp = Vlasov.App.new {
 
     limitFluid = true, -- Characteristic slope limiter.
 
-    bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy },
-    bcy = { G0.SpeciesBc.bcReflect, G0.SpeciesBc.bcReflect },
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } },
+    bcy = { lower = { type = G0.SpeciesBc.bcReflect }, upper = { type = G0.SpeciesBc.bcReflect } },
   },
 
   skipField = true,

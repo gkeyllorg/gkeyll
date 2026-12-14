@@ -325,9 +325,38 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   app->use_gpu = false; // can't use GPUs if we don't have them!
 #endif
 
-  app->num_periodic_dir = vm->num_periodic_dir;
+  // Topology of the grid: the kind of every edge, and the periodic directions.
+  gkyl_app_topology_check("gkyl_vlasov_app_new", cdim, vm->geometry.topology);
   for (int d = 0; d < cdim; ++d) {
-    app->periodic_dirs[d] = vm->periodic_dirs[d];
+    app->topology[d] = vm->geometry.topology[d];
+  }
+  app->num_periodic_dir =
+    gkyl_app_topology_dirs(cdim, app->topology, GKYL_TOPOLOGY_PERIODIC, app->periodic_dirs);
+
+  // No field when it is skipped or its type is the null field (vlasov_field_new).
+  app->has_field = !(vm->skip_field || vm->field.field_id == GKYL_FIELD_NULL);
+  // Boundary conditions of the field on every edge. The Poisson field gives its own
+  // (poisson_bcs), periodic on the edges that are not physical.
+  const struct gkyl_vlasov_field_bcs *field_bcs[3] = {
+    &vm->field.bcx, &vm->field.bcy, &vm->field.bcz
+  };
+  for (int d = 0; d < cdim; ++d) {
+    app->field_bc[d][0] = app->field_bc[d][1] = GKYL_FIELD_COPY;
+    if (app->has_field && vm->field.field_id == GKYL_FIELD_PHI) {
+      gkyl_app_topology_check_bc(
+        "field (poisson_bcs)", app->topology, d, 0,
+        vm->field.poisson_bcs.lo_type[d] != GKYL_POISSON_PERIODIC
+      );
+      gkyl_app_topology_check_bc(
+        "field (poisson_bcs)", app->topology, d, 1,
+        vm->field.poisson_bcs.up_type[d] != GKYL_POISSON_PERIODIC
+      );
+    } else if (app->has_field) {
+      app->field_bc[d][0] =
+        gkyl_app_topology_field_bc("field", app->topology, d, 0, field_bcs[d]->lower.type);
+      app->field_bc[d][1] =
+        gkyl_app_topology_field_bc("field", app->topology, d, 1, field_bcs[d]->upper.type);
+    }
   }
 
   strcpy(app->name, vm->name);
@@ -473,12 +502,12 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   // Configuration space geometry initialization
   // The geometry has a p=1 DG representation.
   app->c2p_ctx = app->mapc2p = 0;
-  app->has_mapc2p = vm->mapc2p ? true : false;
+  app->has_mapc2p = vm->geometry.mapc2p ? true : false;
 
   if (app->has_mapc2p) {
     // initialize computational to physical space mapping
-    app->c2p_ctx = vm->c2p_ctx;
-    app->mapc2p = vm->mapc2p;
+    app->c2p_ctx = vm->geometry.c2p_ctx;
+    app->mapc2p = vm->geometry.mapc2p;
 
     // we project mapc2p on p=1 basis functions
     struct gkyl_basis basis;
@@ -487,7 +516,7 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
     // initialize DG field representing mapping
     struct gkyl_array *c2p = mkarr(false, cdim * basis.num_basis, app->local_ext.volume);
     gkyl_eval_on_nodes *ev_c2p =
-      gkyl_eval_on_nodes_new(&app->grid, &basis, cdim, vm->mapc2p, vm->c2p_ctx);
+      gkyl_eval_on_nodes_new(&app->grid, &basis, cdim, vm->geometry.mapc2p, vm->geometry.c2p_ctx);
     gkyl_eval_on_nodes_advance(ev_c2p, 0.0, &app->local_ext, c2p);
 
     // write DG projection of mapc2p to file
@@ -512,8 +541,8 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   // Shared by all species, which acquire a reference.
   struct gkyl_vlasov_position_map_inp inp_pmap[GKYL_MAX_CDIM] = {0};
   for (int d = 0; d < cdim; ++d) {
-    inp_pmap[d].eval_pmap = vm->mapc2p_pos[d].mapc2p_pos_func;
-    inp_pmap[d].ctx = vm->mapc2p_pos[d].mapc2p_pos_ctx;
+    inp_pmap[d].eval_pmap = vm->geometry.mapc2p_pos[d].mapc2p_pos_func;
+    inp_pmap[d].ctx = vm->geometry.mapc2p_pos[d].mapc2p_pos_ctx;
   }
   app->pos_map = gkyl_vlasov_position_map_new(
     &app->grid, &app->local, &app->local_ext, &app->basis, inp_pmap, app->use_gpu
@@ -558,21 +587,19 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   app->vm_geom = gkyl_malloc(sizeof(struct vm_geom));
   vm_geom_init(vm, app, app->vm_geom);
 
-  // No field when it is skipped or its type is the null field (vlasov_field_new).
-  app->has_field = !(vm->skip_field || vm->field.field_id == GKYL_FIELD_NULL);
   // A chart of flat space other than the Cartesian one takes Euler and isothermal Euler fluid
   // species (vm_fluid_species_check_mapped) in a run without a field or a spacetime. Deferred,
   // not fundamental: the field solvers of the mapping mapc2p and the kinetic species have no
   // metric of a chart.
-  if (vm->geom.chart != GKYL_FLAT_CHART_CART) {
-    if (app->has_field || vm->geom.spacetime) {
-      gkyl_exit("gkyl_vlasov_app_new: a chart of flat space (geom.chart) is not available with a "
-                "field or a spacetime.");
+  if (vm->geometry.chart != GKYL_FLAT_CHART_CART) {
+    if (app->has_field || vm->spacetime.metric) {
+      gkyl_exit("gkyl_vlasov_app_new: a chart of flat space (geometry.chart) is not available "
+                "with a field or a spacetime.");
     }
     for (int i = 0; i < ntot; ++i) {
       if (vm->species[i].type != GKYL_SPECIES_FLUID) {
-        gkyl_exit("gkyl_vlasov_app_new: a chart of flat space (geom.chart) takes fluid species "
-                  "only.");
+        gkyl_exit("gkyl_vlasov_app_new: a chart of flat space (geometry.chart) takes fluid "
+                  "species only.");
       }
     }
   }
@@ -812,6 +839,21 @@ void
 vm_pos_c2p(const double *xcomp, double *xphys, void *ctx)
 {
   gkyl_vlasov_position_map_eval_mc2p(ctx, xcomp, xphys);
+}
+
+void
+vlasov_species_edge_bcs(
+  const struct gkyl_vlasov_app *app, const char *name, struct gkyl_vlasov_bcs *bcx,
+  struct gkyl_vlasov_bcs *bcy, struct gkyl_vlasov_bcs *bcz
+)
+{
+  struct gkyl_vlasov_bcs *bcs[3] = {bcx, bcy, bcz};
+  for (int d = 0; d < app->cdim; ++d) {
+    bcs[d]->lower.type =
+      gkyl_app_topology_species_bc(name, app->topology, d, 0, bcs[d]->lower.type);
+    bcs[d]->upper.type =
+      gkyl_app_topology_species_bc(name, app->topology, d, 1, bcs[d]->upper.type);
+  }
 }
 
 bool

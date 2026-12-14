@@ -2,7 +2,7 @@
 -- HLLC flux and the characteristic slope limiter: the problem of rt_dg_euler_sedov_2x (Section 4.2
 -- of X. Zhang and C.-W. Shu (2010), "On positivity-preserving high order discontinuous Galerkin
 -- schemes for compressible Euler equations on rectangular meshes", Journal of Computational Physics
--- 229: 8918-8934) with the radius as the coordinate of the grid. The chart (geom.chart) has the
+-- 229: 8918-8934) with the radius as the coordinate of the grid. The chart (geometry) has the
 -- coordinates (r, z, phi); the state is [rho, S_r, S_z, S_phi, E] with the momentum covariant,
 -- evolved with the volume element r. A gas at rest with density 1 and gamma = 1.4 fills r < 1.1;
 -- the first cell, the disc r < dr, holds the blast energy per unit length of the axis E = 0.979264
@@ -74,10 +74,14 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    -- Chart of flat space: cylindrical, with the grid in r.
+    chart = "cylindrical",
 
-  -- Chart of flat space: cylindrical, with the grid in r.
-  geom = Vlasov.Geom.new { chart = "cylindrical" },
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Axis, upper = G0.Topology.Physical }, -- r-direction.
+    },
+  },
 
   -- Fluid.
   fluid = Vlasov.FluidSpecies.new {
@@ -103,7 +107,7 @@ vlasovApp = Vlasov.App.new {
 
     limitFluid = true, -- Characteristic slope limiter.
 
-    bcx = { G0.SpeciesBc.bcAxis, G0.SpeciesBc.bcCopy },
+    bcx = { upper = { type = G0.SpeciesBc.bcCopy } },
   },
 
   skipField = true,

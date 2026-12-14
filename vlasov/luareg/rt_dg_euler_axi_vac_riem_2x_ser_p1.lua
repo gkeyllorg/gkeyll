@@ -80,14 +80,19 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { 2 }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    -- Polar map: physical coordinates (x, y) from computational coordinates (r, theta).
+    mapc2p = function (t, zc)
+      local r, theta = zc[1], zc[2]
 
-  -- Polar map: physical coordinates (x, y) from computational coordinates (r, theta).
-  mapc2p = function (t, zc)
-    local r, theta = zc[1], zc[2]
+      return r * math.cos(theta), r * math.sin(theta)
+    end,
 
-    return r * math.cos(theta), r * math.sin(theta)
-  end,
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- y-direction.
+    },
+  },
 
   -- Fluid.
   fluid = Vlasov.FluidSpecies.new {
@@ -110,7 +115,7 @@ vlasovApp = Vlasov.App.new {
 
     limitFluid = true, -- Characteristic slope limiter.
 
-    bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy },
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } },
   },
 
   skipField = true,

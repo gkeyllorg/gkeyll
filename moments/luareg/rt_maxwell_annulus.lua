@@ -43,19 +43,24 @@ momentApp = Moments.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction (radial and angular directions).
       
   -- Boundary conditions for configuration space.
-  periodicDirs = { 2 }, -- Periodic directions (angular-direction only).
+  geometry = Moments.Geometry.new {
+    -- Computational coordinates (r, theta) to physical coordinates (x, y).
+    mapc2p = function (t, zc)
+      local r, theta = zc[1], zc[2]
 
-  -- Computational coordinates (r, theta) to physical coordinates (x, y).
-  mapc2p = function (t, zc)
-    local r, theta = zc[1], zc[2]
+      local xp = { }
+      xp[1] = r * math.cos(theta)
+      xp[2] = r * math.sin(theta)
 
-    local xp = { }
-    xp[1] = r * math.cos(theta)
-    xp[2] = r * math.sin(theta)
+      return xp[1], xp[2]
+    end,
 
-    return xp[1], xp[2]
-  end,
-      
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- y-direction.
+    },
+  },
+
   -- Field.
   field = Moments.Field.new {
     epsilon0 = epsilon0, mu0 = mu0,
@@ -80,7 +85,7 @@ momentApp = Moments.App.new {
 
     evolve = true, -- Evolve field?
     limiter = G0.WaveLimiter.NoLimiter,
-    bcx = { G0.FieldBc.bcPECWall, G0.FieldBc.bcPECWall } -- PEC wall boundary conditions (radial direction).
+    bcx = { lower = { type = G0.FieldBc.bcPECWall }, upper = { type = G0.FieldBc.bcPECWall } } -- PEC wall boundary conditions (radial direction).
   }
 }
   

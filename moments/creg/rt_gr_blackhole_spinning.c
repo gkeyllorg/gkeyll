@@ -264,8 +264,8 @@ main(int argc, char **argv)
     .init = evalGREulerInit,
     .ctx = &ctx,
 
-    .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
-    .bcy = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
+    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
+    .bcy = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
   };
 
   // Create global range.
@@ -276,13 +276,20 @@ main(int argc, char **argv)
     .lower = {0.0, 0.0},
     .upper = {ctx.Lx, ctx.Ly},
     .cells = {NX, NY},
+    .geometry =
+      {
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+          },
+      },
 
     .scheme_type = GKYL_MOMENT_WAVE_PROP,
     .mp_recon = app_args.mp_recon,
 
     .cfl_frac = ctx.cfl_frac,
-    .spacetime = ctx.spacetime,
-    .use_spacetime_excision = true,
+    .spacetime = {.metric = ctx.spacetime, .use_excision = true},
 
     .num_species = 1,
     .species = {fluid},

@@ -120,7 +120,11 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coordinate direction (x-direction only).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
+  },
 
   -- Electrons.
   elc = Vlasov.PKPMSpecies.new {
@@ -170,7 +174,7 @@ vlasovApp = Vlasov.App.new {
       background = elcFluid,
       evalOnNodes = true,
 
-      bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy }
+      bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }
     },
 
     evolve = true -- Evolve species?
@@ -202,7 +206,7 @@ vlasovApp = Vlasov.App.new {
     end,
     evolveAppliedCurrent = true,
 
-    bcx = { G0.FieldBc.bcCopy, G0.FieldBc.bcAbsorb }, -- Open boundary and absorbing boundary (x-direction).
+    bcx = { lower = { type = G0.FieldBc.bcCopy }, upper = { type = G0.FieldBc.bcAbsorb } }, -- Open boundary and absorbing boundary (x-direction).
 
     evolve = true, -- Evolve field?
     elcErrorSpeedFactor = 0.0,

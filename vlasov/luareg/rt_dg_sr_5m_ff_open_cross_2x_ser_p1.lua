@@ -153,7 +153,12 @@ vlasovApp = Vlasov.App.new {
 
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction.
 
-  periodicDirs = { }, -- Periodic directions.
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- y-direction.
+    },
+  },
 
   -- Electrons.
   elc = Vlasov.FluidSpecies.new {
@@ -171,8 +176,8 @@ vlasovApp = Vlasov.App.new {
       n0 = n0, T0 = T_ref, hbar = 1.0, epsilon0 = epsilon0,
     },
 
-    bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy },
-    bcy = { G0.SpeciesBc.bcOpen, G0.SpeciesBc.bcOpen },
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } },
+    bcy = { lower = { type = G0.SpeciesBc.bcOpen }, upper = { type = G0.SpeciesBc.bcOpen } },
   },
 
   -- Positrons.
@@ -191,8 +196,8 @@ vlasovApp = Vlasov.App.new {
       n0 = n0, T0 = T_ref, hbar = 1.0, epsilon0 = epsilon0,
     },
 
-    bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy },
-    bcy = { G0.SpeciesBc.bcOpen, G0.SpeciesBc.bcOpen },
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } },
+    bcy = { lower = { type = G0.SpeciesBc.bcOpen }, upper = { type = G0.SpeciesBc.bcOpen } },
   },
 
   -- Field.
@@ -223,8 +228,8 @@ vlasovApp = Vlasov.App.new {
       return resist * ux, 0.0, resist * uz, Bx, By, Bz, 0.0, 0.0
     end,
 
-    bcx = { G0.FieldBc.bcOpenRelax, G0.FieldBc.bcOpenRelax },
-    bcy = { G0.FieldBc.bcOpen, G0.FieldBc.bcOpen },
+    bcx = { lower = { type = G0.FieldBc.bcOpenRelax }, upper = { type = G0.FieldBc.bcOpenRelax } },
+    bcy = { lower = { type = G0.FieldBc.bcOpen }, upper = { type = G0.FieldBc.bcOpen } },
     bcOpenRelaxTime = t_relax,
   },
 }

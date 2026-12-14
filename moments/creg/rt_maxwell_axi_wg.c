@@ -210,8 +210,7 @@ main(int argc, char **argv)
     .init = evalFieldInit,
     .ctx = &ctx,
 
-    .bcx = {GKYL_FIELD_PEC_WALL, GKYL_FIELD_PEC_WALL},
-    .bcy = {GKYL_FIELD_WEDGE, GKYL_FIELD_WEDGE},
+    .bcx = {.lower = {.type = GKYL_FIELD_PEC_WALL}, .upper = {.type = GKYL_FIELD_PEC_WALL}},
   };
 
   // Create global range.
@@ -223,10 +222,16 @@ main(int argc, char **argv)
     .upper = {2.0 + ctx.Lr, 0.5 * ctx.Ltheta, ctx.Lz},
     .cells = {NR, NTHETA, NZ},
 
-    .mapc2p = mapc2p,
-
-    .num_periodic_dir = 1,
-    .periodic_dirs = {2},
+    .geometry =
+      {
+        .mapc2p = mapc2p,
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+            {.lower = GKYL_TOPOLOGY_WEDGE, .upper = GKYL_TOPOLOGY_WEDGE},
+            {.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC},
+          },
+      },
 
     .cfl_frac = ctx.cfl_frac,
 

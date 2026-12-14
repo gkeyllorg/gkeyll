@@ -180,7 +180,7 @@ main(int argc, char **argv)
     .init = evalSREulerInit,
     .ctx = &ctx,
 
-    .bcy = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
+    .bcy = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
   };
 
   // Moment app.
@@ -191,8 +191,14 @@ main(int argc, char **argv)
     .upper = {ctx.x_lower + ctx.Lx, ctx.y_lower + ctx.Ly},
     .cells = {NX, NY},
 
-    .num_periodic_dir = 1,
-    .periodic_dirs = {0},
+    .geometry =
+      {
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PERIODIC, .upper = GKYL_TOPOLOGY_PERIODIC},
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+          },
+      },
 
     .cfl_frac = ctx.cfl_frac,
 

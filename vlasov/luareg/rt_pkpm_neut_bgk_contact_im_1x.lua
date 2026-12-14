@@ -74,7 +74,11 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1 }, -- Cuts in each coordinate direction (x-direction only).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+    },
+  },
 
   -- Neutrals.
   neut = Vlasov.PKPMSpecies.new {
@@ -109,7 +113,9 @@ vlasovApp = Vlasov.App.new {
         selfNu = function (t, xn)
           return nu
         end
-      }
+      },
+
+      bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }
     },
 
     fluid = {
@@ -132,7 +138,9 @@ vlasovApp = Vlasov.App.new {
         local E = 0.5 * rho * vel * vel + 1.5 * pres -- Total energy density.
 
         return rho, rho * vel, 0.0, 0.0, E
-      end
+      end,
+
+      bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } }
     },
 
     evolve = true -- Evolve species?
@@ -149,7 +157,9 @@ vlasovApp = Vlasov.App.new {
 
     evolve = false, -- Evolve field?
     elcErrorSpeedFactor = 0.0,
-    mgnErrorSpeedFactor = 0.0
+    mgnErrorSpeedFactor = 0.0,
+
+    bcx = { lower = { type = G0.FieldBc.bcCopy }, upper = { type = G0.FieldBc.bcCopy } }
   }
 }
 

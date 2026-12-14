@@ -78,7 +78,11 @@ vlasovApp = Vlasov.App.new {
 
   decompCuts = { 1 }, -- Cuts in each coodinate direction (x-direction only).
 
-  periodicDirs = { 1 }, -- Periodic directions (x-direction only).
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
+    },
+  },
 
   elc_u = Vlasov.FluidSpecies.new {
     charge = charge_elc, mass = mass_elc,

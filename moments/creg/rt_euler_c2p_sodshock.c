@@ -189,7 +189,7 @@ main(int argc, char **argv)
     .init = evalEulerInit,
     .ctx = &ctx,
 
-    .bcx = {GKYL_SPECIES_COPY, GKYL_SPECIES_COPY},
+    .bcx = {.lower = {.type = GKYL_SPECIES_COPY}, .upper = {.type = GKYL_SPECIES_COPY}},
   };
 
   // Moment app.
@@ -200,7 +200,11 @@ main(int argc, char **argv)
     .upper = {0.5 * ctx.Lx},
     .cells = {NX},
 
-    .mapc2p = mapc2p,
+    .geometry =
+      {
+        .mapc2p = mapc2p,
+        .topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}},
+      },
 
     .cfl_frac = ctx.cfl_frac,
 

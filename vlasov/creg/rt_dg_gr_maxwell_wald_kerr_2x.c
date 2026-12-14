@@ -205,8 +205,7 @@ main(int argc, char **argv)
 
     .init = evalFieldInit,
     .ctx = &ctx,
-    .bcx = {GKYL_FIELD_FIXED_FUNC, GKYL_FIELD_FIXED_FUNC},
-    .bcy = {GKYL_FIELD_THETA_POLE, GKYL_FIELD_THETA_POLE},
+    .bcx = {.lower = {.type = GKYL_FIELD_FIXED_FUNC}, .upper = {.type = GKYL_FIELD_FIXED_FUNC}},
   };
 
   // Construct communicator for use in app.
@@ -226,8 +225,14 @@ main(int argc, char **argv)
     .basis_type = app_args.basis_type,
     .cfl_frac = ctx.cfl_frac,
 
-    .num_periodic_dir = 0,
-    .periodic_dirs = {},
+    .geometry =
+      {
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+            {.lower = GKYL_TOPOLOGY_AXIS, .upper = GKYL_TOPOLOGY_AXIS},
+          },
+      },
 
     .num_species = 0,
 

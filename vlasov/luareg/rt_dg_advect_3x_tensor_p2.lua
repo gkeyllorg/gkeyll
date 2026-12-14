@@ -56,7 +56,13 @@ vlasovApp = Vlasov.App.new {
   decompCuts = { 1, 1, 1 }, -- Cuts in each coordinate direction (x-, y- and z-directions).
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { 1, 2, 3 }, -- Periodic directions (x-, y- and z-directions).
+  geometry = Vlasov.Geometry.new {
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- x-direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- y-direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- z-direction.
+    },
+  },
   
   -- Fluid.
   fluid = Vlasov.FluidSpecies.new {

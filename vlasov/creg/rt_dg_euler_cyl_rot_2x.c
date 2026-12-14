@@ -1,5 +1,5 @@
 // Rigid rotation about the axis in the cylindrical chart of flat space with the DG Euler solver
-// (2x) and the HLLC flux, without the slope limiter (the flow is smooth). The chart (geom.chart)
+// (2x) and the HLLC flux, without the slope limiter (the flow is smooth). The chart (geometry)
 // has the coordinates (r, z, phi), the grid being in (r, z); the state is [rho, S_r, S_z, S_phi, E]
 // with the momentum covariant (S_phi = rho r^2 Omega, the density of angular momentum), evolved
 // with the volume element r. A gas of density rho0 = 1 with gamma = 1.4 turns at the angular
@@ -184,8 +184,8 @@ main(int argc, char **argv)
     .init = evalEulerInit,
     .ctx = &ctx,
 
-    .bcx = {GKYL_SPECIES_AXIS, GKYL_SPECIES_REFLECT},
-    .bcy = {GKYL_SPECIES_REFLECT, GKYL_SPECIES_REFLECT},
+    .bcx = {.upper = {.type = GKYL_SPECIES_REFLECT}},
+    .bcy = {.lower = {.type = GKYL_SPECIES_REFLECT}, .upper = {.type = GKYL_SPECIES_REFLECT}},
   };
 
   // Vlasov app (fluids and field).
@@ -201,11 +201,16 @@ main(int argc, char **argv)
     .basis_type = app_args.basis_type,
     .cfl_frac = ctx.cfl_frac,
 
-    .num_periodic_dir = 0,
-    .periodic_dirs = {},
-
-    // Chart of flat space: cylindrical, with the grid in (r, z).
-    .geom = {.chart = GKYL_FLAT_CHART_CYL},
+    .geometry =
+      {
+        // Chart of flat space: cylindrical, with the grid in (r, z).
+        .chart = GKYL_FLAT_CHART_CYL,
+        .topology =
+          {
+            {.lower = GKYL_TOPOLOGY_AXIS, .upper = GKYL_TOPOLOGY_PHYSICAL},
+            {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
+          },
+      },
 
     .num_species = 1,
     .species = {{.name = "euler", .type = GKYL_SPECIES_FLUID, .fluid = fluid}},

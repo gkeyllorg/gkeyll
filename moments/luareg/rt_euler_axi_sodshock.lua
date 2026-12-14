@@ -54,19 +54,24 @@ momentApp = Moments.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction (radial and angular directions).
     
   -- Boundary conditions for configuration space.
-  periodicDirs = { 2 }, -- Periodic directions (angular-direction only).
+  geometry = Moments.Geometry.new {
+    -- Computational coordinates (r, theta) to physical coordinates (x, y).
+    mapc2p = function (t, zc)
+      local r, theta = zc[1], zc[2]
 
-  -- Computational coordinates (r, theta) to physical coordinates (x, y).
-  mapc2p = function (t, zc)
-    local r, theta = zc[1], zc[2]
+      local xp = { }
+      xp[1] = r * math.cos(theta)
+      xp[2] = r * math.sin(theta)
 
-    local xp = { }
-    xp[1] = r * math.cos(theta)
-    xp[2] = r * math.sin(theta)
+      return xp[1], xp[2]
+    end,
 
-    return xp[1], xp[2]
-  end,
-  
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Periodic, upper = G0.Topology.Periodic }, -- y-direction.
+    },
+  },
+
   -- Fluid.
   fluid = Moments.Species.new {
     equation = Euler.new { gasGamma = gas_gamma, rpType = G0.EulerRP.HLLC },
@@ -98,7 +103,7 @@ momentApp = Moments.App.new {
     end,
   
     evolve = true, -- Evolve species?
-    bcx = { G0.SpeciesBc.bcCopy, G0.SpeciesBc.bcCopy } -- Copy boundary conditions (radial-direction).
+    bcx = { lower = { type = G0.SpeciesBc.bcCopy }, upper = { type = G0.SpeciesBc.bcCopy } } -- Copy boundary conditions (radial-direction).
   }
 }
 

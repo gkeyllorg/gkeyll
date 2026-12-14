@@ -58,14 +58,19 @@ momentApp = Moments.App.new {
   decompCuts = { 1, 1 }, -- Cuts in each coodinate direction.
 
   -- Boundary conditions for configuration space.
-  periodicDirs = { }, -- Periodic directions (none).
+  geometry = Moments.Geometry.new {
+    -- Polar map: physical coordinates (x, y) from computational coordinates (r, theta).
+    mapc2p = function (t, zc)
+      local r, theta = zc[1], zc[2]
 
-  -- Polar map: physical coordinates (x, y) from computational coordinates (r, theta).
-  mapc2p = function (t, zc)
-    local r, theta = zc[1], zc[2]
+      return r * math.cos(theta), r * math.sin(theta)
+    end,
 
-    return r * math.cos(theta), r * math.sin(theta)
-  end,
+    topology = { -- Kind of the edges of each direction.
+      { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.
+      { lower = G0.Topology.Wedge, upper = G0.Topology.Wedge }, -- y-direction.
+    },
+  },
 
   -- Fluid.
   fluid = Moments.Species.new {
@@ -83,8 +88,7 @@ momentApp = Moments.App.new {
     end,
 
     evolve = true, -- Evolve species?
-    bcx = { G0.SpeciesBc.bcWall, G0.SpeciesBc.bcCopy },
-    bcy = { G0.SpeciesBc.bcWedge, G0.SpeciesBc.bcWedge },
+    bcx = { lower = { type = G0.SpeciesBc.bcWall }, upper = { type = G0.SpeciesBc.bcCopy } },
   },
 }
 
