@@ -3,7 +3,7 @@
 #include <gkyl_app.h>
 #include <gkyl_comm.h>
 #include <gkyl_evalf_def.h>
-#include <gkyl_flat_chart.h>
+#include <gkyl_chart.h>
 #include <gkyl_moment_braginskii.h>
 #include <gkyl_mp_scheme.h>
 #include <gkyl_util.h>
@@ -175,7 +175,7 @@ enum gkyl_moment_scheme {
 struct gkyl_moment_geometry {
   // Chart of flat space whose coordinates the grid has, or with mapc2p the coordinates the map
   // gives: the Cartesian one (the default) only.
-  enum gkyl_flat_chart chart;
+  enum gkyl_chart_kind chart;
 
   void *c2p_ctx; // context for mapc2p function
   // pointer to mapc2p function: xc are the computational space

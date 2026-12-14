@@ -270,6 +270,36 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
 
 // Initialize geom object.
 void
+vm_geom_check_chart_symmetry(
+  const struct gkyl_vlasov_app *app, const struct gkyl_chart_metric_ctx *chart_ctx
+)
+{
+  if (chart_ctx->chart == GKYL_CHART_CART) {
+    return;
+  }
+  double err = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &app->local);
+  while (gkyl_range_iter_next(&iter)) {
+    double xc[3] = {0.0}, xp[3] = {0.0};
+    gkyl_rect_grid_cell_center(&app->grid, iter.idx, xc);
+    for (int k = 0; k < app->cdim; ++k) {
+      xp[k] = xc[k];
+    }
+    if (app->has_mapc2p) {
+      app->mapc2p(0.0, xc, xp, app->c2p_ctx);
+    }
+    err = fmax(err, gkyl_chart_symmetry_error(chart_ctx, 0.0, xp));
+  }
+  if (err > 1.0e-8) {
+    gkyl_exit("vm_geom: the metric depends on a coordinate of the chart that the grid does not "
+              "carry (a spacetime that is not symmetric about the axis of the chart): a grid of "
+              "fewer than three directions needs the coordinates it leaves out to be those of a "
+              "symmetry of the spacetime.");
+  }
+}
+
+void
 vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_geom *vmg)
 {
   *vmg = (struct vm_geom){0};
@@ -330,11 +360,17 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
     (struct gkyl_gr_spacetime_eval_ctx){.spacetime = vmg->spacetime, .ndim = app->cdim};
   vmg->preset_metric =
     (struct vm_geom_preset_metric){.ctx = {.mass_bh = vmg->mass_bh, .spin_bh = vmg->spin_bh}};
+  vmg->chart_ctx = (struct gkyl_chart_metric_ctx){
+    .chart = vmg->chart,
+    .ndim = app->cdim,
+    .spacetime = vmg->spacetime,
+  };
   vmg->metric_func = 0;
   vmg->metric_ctx = 0;
   if (vmg->spacetime) {
-    vmg->metric_func = gkyl_gr_spacetime_eval_metric_point;
-    vmg->metric_ctx = &vmg->spacetime_ctx;
+    vm_geom_check_chart_symmetry(app, &vmg->chart_ctx);
+    vmg->metric_func = gkyl_chart_eval_metric_point;
+    vmg->metric_ctx = &vmg->chart_ctx;
   } else if (vmg->has_gr_fields) {
     vmg->preset_metric.lapse_func = gkyl_dg_gr_maxwell_preset_lapse(vmg->triad_preset_geom_type);
     vmg->preset_metric.shift_func = gkyl_dg_gr_maxwell_preset_shift(vmg->triad_preset_geom_type);

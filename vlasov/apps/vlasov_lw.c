@@ -2014,7 +2014,7 @@ static struct luaL_Reg vm_geom_ctor[] = {{"new", vlasov_geom_lw_new}, {0, 0}};
 // Lua userdata object for constructing the geometry input of the app.
 struct vlasov_geometry_lw {
   int magic; // This must be first element in the struct.
-  enum gkyl_flat_chart chart; // Chart of flat space.
+  enum gkyl_chart_kind chart; // Chart of flat space.
   int num_topology_dirs; // Number of directions the topology lists.
   struct gkyl_topology_dir topology[GKYL_MAX_CDIM]; // Kind of the edges of each direction.
   int mapc2p_ref; // Lua registry reference to mapc2p (LUA_NOREF for none).
@@ -2024,20 +2024,20 @@ struct vlasov_geometry_lw {
 
 // Chart of flat space of the geometry table on top of the stack: chart = "cartesian" (the
 // default), "cylindrical" or "spherical".
-static enum gkyl_flat_chart
+static enum gkyl_chart_kind
 vlasov_geometry_lw_chart(lua_State *L)
 {
   const char *name = glua_tbl_get_string(L, "chart", "cartesian");
   if (strcmp(name, "cartesian") == 0) {
-    return GKYL_FLAT_CHART_CART;
+    return GKYL_CHART_CART;
   }
   if (strcmp(name, "cylindrical") == 0) {
-    return GKYL_FLAT_CHART_CYL;
+    return GKYL_CHART_CYL;
   }
   if (strcmp(name, "spherical") != 0) {
     luaL_error(L, "Geometry: unknown chart \"%s\" (cartesian, cylindrical or spherical).", name);
   }
-  return GKYL_FLAT_CHART_SPH;
+  return GKYL_CHART_SPH;
 }
 
 // Geometry.new {

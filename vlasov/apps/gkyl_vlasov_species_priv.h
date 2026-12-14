@@ -1505,7 +1505,7 @@ struct vm_fluid_species {
   // covariant in the basis of the chart and sqrt(gamma) its volume element.
   bool is_mapped; // the grid is mapped by mapc2p or has a chart of flat space
   bool is_chart; // the coordinates are those of a chart of flat space other than the Cartesian
-  struct gkyl_flat_chart_ctx chart_ctx; // context of the metric of the chart
+  struct gkyl_chart_metric_ctx chart_ctx; // context of the metric of the chart
   struct gkyl_dg_geom *dg_geom; // geometry of the map (0 without the map)
   struct gkyl_dg_metric_records *map_records; // its records (0 without the map)
   struct gkyl_array *fluid_no_J_host; // host array of fluid_no_J (0 without the map)

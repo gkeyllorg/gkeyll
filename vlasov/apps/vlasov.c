@@ -591,7 +591,7 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   // species (vm_fluid_species_check_mapped) in a run without a field or a spacetime. Deferred,
   // not fundamental: the field solvers of the mapping mapc2p and the kinetic species have no
   // metric of a chart.
-  if (vm->geometry.chart != GKYL_FLAT_CHART_CART) {
+  if (vm->geometry.chart != GKYL_CHART_CART) {
     if (app->has_field || vm->spacetime.metric) {
       gkyl_exit("gkyl_vlasov_app_new: a chart of flat space (geometry.chart) is not available "
                 "with a field or a spacetime.");

@@ -26,7 +26,7 @@
 #include <time.h>
 
 #include <gkyl_alloc.h>
-#include <gkyl_flat_chart.h>
+#include <gkyl_chart.h>
 #include <gkyl_vlasov.h>
 #include <gkyl_vlasov_run.h>
 #include <gkyl_util.h>
@@ -204,7 +204,7 @@ main(int argc, char **argv)
     .geometry =
       {
         // Chart of flat space: cylindrical, with the grid in (r, z).
-        .chart = GKYL_FLAT_CHART_CYL,
+        .chart = GKYL_CHART_CYL,
         .topology =
           {
             {.lower = GKYL_TOPOLOGY_AXIS, .upper = GKYL_TOPOLOGY_PHYSICAL},

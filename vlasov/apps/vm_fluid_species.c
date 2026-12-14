@@ -1545,10 +1545,10 @@ vm_fluid_species_can_pb_fluid_init(
 
 // Volume element sqrt(gamma) of a chart of flat space at the coordinates xn (those of the context).
 static double
-vm_fluid_species_chart_sqrt_det(const struct gkyl_flat_chart_ctx *chart_ctx, const double *xn)
+vm_fluid_species_chart_sqrt_det(const struct gkyl_chart_metric_ctx *chart_ctx, const double *xn)
 {
   struct gkyl_gr_metric_point mp;
-  gkyl_flat_chart_eval_metric_point(0.0, xn, (double *)&mp, (void *)chart_ctx);
+  gkyl_chart_eval_metric_point(0.0, xn, (double *)&mp, (void *)chart_ctx);
   const double(*g)[3] = mp.metric;
   double det = g[0][0] * (g[1][1] * g[2][2] - g[1][2] * g[2][1]) -
                g[0][1] * (g[1][0] * g[2][2] - g[1][2] * g[2][0]) +
@@ -1562,7 +1562,7 @@ struct vm_fluid_species_chart_func_ctx {
   evalf_t func; // The function.
   void *ctx; // Its context.
   int num_ret_vals; // Number of values it returns.
-  struct gkyl_flat_chart_ctx chart_ctx; // Chart.
+  struct gkyl_chart_metric_ctx chart_ctx; // Chart.
 };
 
 static void
@@ -2299,7 +2299,7 @@ vm_fluid_species_physical_chart(
 // of the local range (with mapc2p, at the coordinates of the chart the map gives).
 static bool
 vm_fluid_species_chart_is_periodic(
-  const struct gkyl_vlasov_app *app, const struct gkyl_flat_chart_ctx *chart_ctx, int dir
+  const struct gkyl_vlasov_app *app, const struct gkyl_chart_metric_ctx *chart_ctx, int dir
 )
 {
   int cdim = app->cdim;
@@ -2319,8 +2319,8 @@ vm_fluid_species_chart_is_periodic(
       app->mapc2p(0.0, xc_per, xp_per, app->c2p_ctx);
     }
     struct gkyl_gr_metric_point mp, mp_per;
-    gkyl_flat_chart_eval_metric_point(0.0, xp, (double *)&mp, (void *)chart_ctx);
-    gkyl_flat_chart_eval_metric_point(0.0, xp_per, (double *)&mp_per, (void *)chart_ctx);
+    gkyl_chart_eval_metric_point(0.0, xp, (double *)&mp, (void *)chart_ctx);
+    gkyl_chart_eval_metric_point(0.0, xp_per, (double *)&mp_per, (void *)chart_ctx);
     for (int i = 0; i < 3; ++i) {
       for (int j = 0; j < 3; ++j) {
         scale = fmax(scale, fabs(mp.metric[i][j]));
@@ -2410,8 +2410,8 @@ vm_fluid_species_chart_edge(
       double sqrt_det = vm_fluid_species_chart_sqrt_det(&f->chart_ctx, sg[s].x.x);
       *is_axis = *is_axis && !(sqrt_det > 1.0e-12 * sqrt_det_cell);
       struct gkyl_gr_metric_point mp, mp_cell;
-      gkyl_flat_chart_eval_metric_point(0.0, sg[s].x.x, (double *)&mp, (void *)&f->chart_ctx);
-      gkyl_flat_chart_eval_metric_point(0.0, vg[0].x.x, (double *)&mp_cell, (void *)&f->chart_ctx);
+      gkyl_chart_eval_metric_point(0.0, sg[s].x.x, (double *)&mp, (void *)&f->chart_ctx);
+      gkyl_chart_eval_metric_point(0.0, vg[0].x.x, (double *)&mp_cell, (void *)&f->chart_ctx);
       for (int k = 0; k < cdim; ++k) {
         *is_point = *is_point || (k != dir && !(mp.metric[k][k] > 1.0e-12 * mp_cell.metric[k][k]));
       }
@@ -2555,8 +2555,9 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     gkyl_exit("vm_fluid_species: isothermal Euler fluid species are not supported on the GPU.");
   }
   // The mapping mapc2p and the charts of flat space (Euler and isothermal Euler fluids).
-  f->is_chart = app->vm_geom->chart != GKYL_FLAT_CHART_CART;
-  f->chart_ctx = (struct gkyl_flat_chart_ctx){.chart = app->vm_geom->chart, .ndim = cdim};
+  f->is_chart = app->vm_geom->chart != GKYL_CHART_CART;
+  f->chart_ctx = (struct gkyl_chart_metric_ctx){.chart = app->vm_geom->chart, .ndim = cdim};
+  vm_geom_check_chart_symmetry(app, &f->chart_ctx);
   f->is_mapped = app->has_mapc2p || f->is_chart;
   if (f->is_mapped) {
     vm_fluid_species_check_mapped(app, f);
@@ -2643,7 +2644,7 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
       .conf_basis = &app->basis,
       .range = &app->local_ext,
       .dg_geom = f->dg_geom,
-      .metric_func = f->is_chart ? gkyl_flat_chart_eval_metric_point : 0,
+      .metric_func = f->is_chart ? gkyl_chart_eval_metric_point : 0,
       .metric_ctx = &f->chart_ctx,
       .map_with_sqrt_det = f->is_chart,
       .use_gpu = app->use_gpu,

@@ -238,7 +238,7 @@ gkyl_moment_app_new(struct gkyl_moment *mom)
   }
 
   // Topology of the grid: the kind of every edge, and the periodic directions.
-  if (mom->geometry.chart != GKYL_FLAT_CHART_CART) {
+  if (mom->geometry.chart != GKYL_CHART_CART) {
     gkyl_exit("gkyl_moment_app_new: the grid is Cartesian (geometry.chart).");
   }
   gkyl_app_topology_check("gkyl_moment_app_new", ndim, mom->geometry.topology);

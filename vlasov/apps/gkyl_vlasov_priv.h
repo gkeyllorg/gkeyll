@@ -70,7 +70,7 @@ struct vm_geom_preset_metric {
 struct vm_geom {
   struct gkyl_vlasov_geom info; // data for vlasov geometry
   const struct gkyl_gr_spacetime *spacetime; // Spacetime of the app (0 for none).
-  enum gkyl_flat_chart chart; // Chart of flat space of the app.
+  enum gkyl_chart_kind chart; // Chart of the app.
   double spin_bh, mass_bh; // Black hole spin and mass.
   bool use_preset_geom; // bool to determine if we are using triad input geom
   enum gkyl_triad_preset_geom_type
@@ -100,6 +100,8 @@ struct vm_geom {
   evalf_t metric_func;
   void *metric_ctx;
   struct gkyl_gr_spacetime_eval_ctx spacetime_ctx; // Context of the metric of the spacetime.
+  // Chart and spacetime of the app: context of the metric of the spacetime in the chart.
+  struct gkyl_chart_metric_ctx chart_ctx;
   struct vm_geom_preset_metric preset_metric; // Context of the metric of the preset geometry.
 
   // Geometry copy for initialization (for GPU only)
@@ -695,6 +697,20 @@ void vm_fluid_em_coupling_release(struct gkyl_vlasov_app *app, struct vm_fluid_e
  * @param s On output, initialized geom object
  */
 void vm_geom_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm_geom *s);
+
+/**
+ * Check that the metric of a spacetime in a chart does not depend on the coordinates of the chart
+ * that the grid does not carry (gkyl_chart_symmetry_error), at the cell centers of the local
+ * range: the solvers drop the derivatives of the metric along those coordinates. Exits with a
+ * message otherwise. Not for the Cartesian chart, where a grid of fewer than three directions
+ * solves the slab of the spacetime (gkyl_gr_metric_point_slab).
+ *
+ * @param app Vlasov app.
+ * @param chart_ctx Chart, spacetime and number of coordinates of the grid.
+ */
+void vm_geom_check_chart_symmetry(
+  const struct gkyl_vlasov_app *app, const struct gkyl_chart_metric_ctx *chart_ctx
+);
 
 /**
  * Delete resources used in geom.
