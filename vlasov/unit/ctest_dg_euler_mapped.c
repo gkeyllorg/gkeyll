@@ -482,6 +482,11 @@ test_uniform_case(int cdim, bool is_iso, int rp, bool use_gpu)
   struct gkyl_wv_eqn *wv_eqn = fluid_wv_eqn_new(is_iso, rp);
   struct gkyl_dg_metric_records *records = s.records;
   if (use_gpu) {
+    // The device equation object reads the position-map Jacobian on the device.
+    gkyl_vlasov_position_map_release(s.pos_map);
+    struct gkyl_vlasov_position_map_inp inp_pmap[GKYL_MAX_CDIM] = {0};
+    s.pos_map =
+      gkyl_vlasov_position_map_new(&s.grid, &s.local, &s.local_ext, &s.basis, inp_pmap, true);
     records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
       .grid = &s.grid,
       .conf_basis = &s.basis,
@@ -1200,6 +1205,118 @@ test_uniform_dev(void)
   for (int cdim = 1; cdim <= 3; ++cdim) {
     test_uniform_case(cdim, false, WV_EULER_RP_HLLC, true);
     test_uniform_case(cdim, false, WV_EULER_RP_LAX, true);
+  }
+}
+
+// The solve on the wavy map on the device against the same solve on the host: the right side and
+// the CFL rates of a state with a different value in every coefficient of every cell agree to
+// round-off, with the edges of direction 0 periodic (GKYL_DG_FLUID_FLUX_BC_NONE) or of the flux
+// boundary condition edge_bc (their ghost cells are then not a number: they must not be read).
+static void
+test_wavy_dev_case(int cdim, int rp, enum gkyl_dg_fluid_flux_bc edge_bc)
+{
+  double lower[] = {0.0, 0.0, 0.0}, upper[] = {1.0, 1.0, 1.0};
+  struct gkyl_wv_eqn *wv_eqn = fluid_wv_eqn_new(false, rp);
+  enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM] = {0};
+  enum ghost_kind ghost[3] = {GHOST_PERIODIC, GHOST_PERIODIC, GHOST_PERIODIC};
+  if (edge_bc != GKYL_DG_FLUID_FLUX_BC_NONE) {
+    bc[0] = bc[cdim] = edge_bc;
+    ghost[0] = GHOST_NAN;
+  }
+
+  struct fluid_solve s_ho, s_dev;
+  fluid_solve_geom_init(&s_ho, cdim, lower, upper, wavy_map(cdim), 0);
+  fluid_solve_eqn_init(&s_ho, wv_eqn, bc, s_ho.records, false);
+  // The device solve: the position map and the records of the geometry on the device.
+  fluid_solve_geom_init(&s_dev, cdim, lower, upper, wavy_map(cdim), 0);
+  gkyl_vlasov_position_map_release(s_dev.pos_map);
+  struct gkyl_vlasov_position_map_inp inp_pmap[GKYL_MAX_CDIM] = {0};
+  s_dev.pos_map = gkyl_vlasov_position_map_new(
+    &s_dev.grid, &s_dev.local, &s_dev.local_ext, &s_dev.basis, inp_pmap, true
+  );
+  struct gkyl_dg_metric_records *records_dev =
+    gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+      .grid = &s_dev.grid,
+      .conf_basis = &s_dev.basis,
+      .range = &s_dev.local_ext,
+      .dg_geom = s_dev.dg_geom,
+      .use_gpu = true,
+    });
+  fluid_solve_eqn_init(&s_dev, wv_eqn, bc, records_dev, true);
+
+  int ncomp = s_ho.num_eq * s_ho.num_basis;
+  long ncells = s_ho.local_ext.volume;
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, ncells);
+  struct gkyl_array *rhs = gkyl_array_new(GKYL_DOUBLE, ncomp, ncells);
+  struct gkyl_array *rhs_cmp = gkyl_array_new(GKYL_DOUBLE, ncomp, ncells);
+  struct gkyl_array *cflrate_cmp = gkyl_array_new(GKYL_DOUBLE, 1, ncells);
+  struct gkyl_array *fluid_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, ncomp, ncells);
+  struct gkyl_array *rhs_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, ncomp, ncells);
+
+  gkyl_array_clear(fluid, 0.0);
+  random_state(&s_ho, false, 1.4, fluid);
+  fill_ghost(&s_ho, ghost, fluid);
+  fluid_solve_rhs(&s_ho, fluid, rhs);
+  gkyl_array_copy(fluid_dev, fluid);
+  fluid_solve_rhs(&s_dev, fluid_dev, rhs_dev);
+  gkyl_array_copy(rhs_cmp, rhs_dev);
+  gkyl_array_copy(cflrate_cmp, s_dev.cflrate);
+
+  double max_rhs = 0.0, max_diff = 0.0, max_rate_diff = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s_ho.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&s_ho.local, iter.idx);
+    const double *rhs_d = gkyl_array_cfetch(rhs, loc);
+    const double *rhs_cmp_d = gkyl_array_cfetch(rhs_cmp, loc);
+    for (int k = 0; k < ncomp; ++k) {
+      TEST_CHECK(isfinite(rhs_d[k]) && isfinite(rhs_cmp_d[k]));
+      max_rhs = fmax(max_rhs, fabs(rhs_d[k]));
+      max_diff = fmax(max_diff, fabs(rhs_d[k] - rhs_cmp_d[k]));
+    }
+    const double *rate_d = gkyl_array_cfetch(s_ho.cflrate, loc);
+    const double *rate_cmp_d = gkyl_array_cfetch(cflrate_cmp, loc);
+    TEST_CHECK(rate_d[0] > 0.0);
+    max_rate_diff = fmax(max_rate_diff, fabs(rate_d[0] - rate_cmp_d[0]) / rate_d[0]);
+  }
+  TEST_CHECK(max_rhs > 0.0 && max_diff < 1.0e-12 * max_rhs);
+  TEST_MSG(
+    "%dx rp %d bc %d: device - host right side %.3e of %.3e", cdim, rp, edge_bc, max_diff, max_rhs
+  );
+  TEST_CHECK(max_rate_diff < 1.0e-12);
+  TEST_MSG(
+    "%dx rp %d bc %d: device - host CFL rate %.3e (relative)", cdim, rp, edge_bc, max_rate_diff
+  );
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(rhs);
+  gkyl_array_release(rhs_cmp);
+  gkyl_array_release(cflrate_cmp);
+  gkyl_array_release(fluid_dev);
+  gkyl_array_release(rhs_dev);
+  fluid_solve_eqn_release(&s_ho);
+  fluid_solve_eqn_release(&s_dev);
+  gkyl_dg_metric_records_release(records_dev);
+  gkyl_wv_eqn_release(wv_eqn);
+  fluid_solve_geom_release(&s_ho);
+  fluid_solve_geom_release(&s_dev);
+}
+
+static void
+test_wavy_dev(void)
+{
+  const int rps[4] = {WV_EULER_RP_ROE, WV_EULER_RP_HLLC, WV_EULER_RP_LAX, WV_EULER_RP_HLL};
+  const enum gkyl_dg_fluid_flux_bc bcs[4] = {
+    GKYL_DG_FLUID_FLUX_BC_NONE, GKYL_DG_FLUID_FLUX_BC_REFLECT, GKYL_DG_FLUID_FLUX_BC_COPY,
+    GKYL_DG_FLUID_FLUX_BC_ABSORB
+  };
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    for (int r = 0; r < 4; ++r) {
+      test_wavy_dev_case(cdim, rps[r], GKYL_DG_FLUID_FLUX_BC_NONE);
+    }
+    for (int b = 1; b < 4; ++b) {
+      test_wavy_dev_case(cdim, WV_EULER_RP_HLLC, bcs[b]);
+    }
   }
 }
 #endif
@@ -1988,6 +2105,7 @@ TEST_LIST = {
   {"flat_chart_vars", test_flat_chart_vars},
 #ifdef GKYL_HAVE_CUDA
   {"uniform_dev", test_uniform_dev},
+  {"wavy_dev", test_wavy_dev},
 #endif
   {NULL, NULL}
 };

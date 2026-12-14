@@ -68,10 +68,15 @@ void
 gkyl_tm_step_request(struct gkyl_tm_step *tms, double tcurr, double dt_suggested)
 {
   double t_left = tms->t_end - tcurr;
+  // The time left after the first of two half steps is the other half up to the round-off of
+  // tcurr, and the step suggested is then often that half step itself: the time left counts as
+  // fitting in one suggested step whichever way that round-off went (otherwise the run takes
+  // either the other half or two quarters by the last bit of tcurr).
+  double tol = 4.0 * DBL_EPSILON * fmax(fabs(tms->t_end), fabs(tcurr));
   tms->dt = dt_suggested;
   tms->is_clipped = false;
   tms->is_last = false;
-  if (t_left <= dt_suggested) {
+  if (t_left <= dt_suggested + tol) {
     tms->dt = t_left;
     tms->is_clipped = true;
     tms->is_last = true;

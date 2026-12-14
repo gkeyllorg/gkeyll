@@ -309,6 +309,16 @@ gkyl_vlasov_lte_proj_on_basis_advance_cu(
 {
   int vdim = up->pdim - up->cdim;
 
+  // The conversion from the nodal values to the expansion acts on whole arrays. In the range the
+  // updater was made for it overwrites f_lte everywhere (the cells outside that range are ghost
+  // cells, which the boundary conditions set). In any other range (the ghost cells of an edge,
+  // say) the cells outside the range keep their values, as on the host: the nodal values are
+  // zero outside the range and their conversion is added to f_lte, zeroed in the range.
+  bool is_updater_range = up->has_phase_range && gkyl_range_compare(phase_range, &up->phase_range);
+  if (!is_updater_range) {
+    gkyl_array_clear(up->f_lte_quad, 0.0);
+  }
+
   gkyl_array_clear(up->moms_lte_quad, 0.0);
   dim3 dimGrid_conf, dimBlock_conf;
   int tot_conf_quad = up->conf_basis_at_ords->size;
@@ -336,7 +346,12 @@ gkyl_vlasov_lte_proj_on_basis_advance_cu(
   );
 
   // Call cublas to do the matrix multiplication nodal to modal conversion
-  gkyl_mat_mm_array(up->phase_nodal_to_modal_mem, up->f_lte_quad, f_lte);
+  if (is_updater_range) {
+    gkyl_mat_mm_array(up->phase_nodal_to_modal_mem, up->f_lte_quad, f_lte);
+  } else {
+    gkyl_array_clear_range(f_lte, 0.0, phase_range);
+    gkyl_mat_mm_array(up->phase_nodal_to_modal_add_mem, up->f_lte_quad, f_lte);
+  }
 
   // Correct the density of the projected LTE distribution function through rescaling.
   // This correction is needed especially for the relativistic LTE, whose pre-factor
