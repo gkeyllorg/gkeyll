@@ -356,11 +356,13 @@ struct gkyl_vlasov_geometry {
 
   // Kind of the lower and of the upper edge of every grid direction (cdim entries, all needed):
   // physical edges, where each species and the field give a boundary condition, and edges that
-  // take none: a periodic direction (with mapc2p, a map that repeats up to a translation over the
-  // extent of the direction), a wedge direction (a map that repeats up to a rotation over the
-  // extent of the direction: the state beyond an edge is that of the opposite edge with the
-  // momentum of an Euler or isothermal Euler fluid, or E and B of the standard field, rotated), an
-  // axis or the origin of the chart (faces without area).
+  // take none: a periodic direction (a direction that closes on itself; with mapc2p, a map that
+  // repeats up to a translation over the extent of the direction; in a chart of flat space, a
+  // direction along phi covers the full turn), a wedge direction (a part of the full turn about
+  // an axis; with mapc2p, a map that repeats up to a rotation over the extent of the direction:
+  // the state beyond an edge is that of the opposite edge with the momentum of an Euler or
+  // isothermal Euler fluid, or E and B of the standard field, rotated; not in a chart of flat
+  // space other than the Cartesian one), an axis or the origin of the chart (faces without area).
   struct gkyl_topology_dir topology[GKYL_MAX_CDIM];
 };
 

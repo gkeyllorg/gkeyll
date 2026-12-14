@@ -2331,6 +2331,34 @@ vm_fluid_species_chart_is_periodic(
   return !(err > 1.0e-10 * scale);
 }
 
+// Largest difference from a full turn (2 pi) of the advance of the angle phi of the chart (its
+// third coordinate) over the extent of direction dir, at the cell centers of the local range
+// (with mapc2p, at the coordinates of the chart the map gives); 0 when phi does not advance.
+static double
+vm_fluid_species_chart_turn_error(const struct gkyl_vlasov_app *app, int dir)
+{
+  int cdim = app->cdim;
+  double len = app->grid.upper[dir] - app->grid.lower[dir], err = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &app->local);
+  while (gkyl_range_iter_next(&iter)) {
+    double xc[3] = {0.0}, xc_per[3] = {0.0}, xp[3] = {0.0}, xp_per[3] = {0.0};
+    gkyl_rect_grid_cell_center(&app->grid, iter.idx, xc);
+    for (int k = 0; k < cdim; ++k) {
+      xc_per[k] = xc[k] + (k == dir ? len : 0.0);
+      xp[k] = xc[k];
+      xp_per[k] = xc_per[k];
+    }
+    if (app->has_mapc2p) {
+      app->mapc2p(0.0, xc, xp, app->c2p_ctx);
+      app->mapc2p(0.0, xc_per, xp_per, app->c2p_ctx);
+    }
+    double advance = fabs(xp_per[2] - xp[2]);
+    err = fmax(err, advance > 0.0 ? fabs(advance - 2.0 * M_PI) : 0.0);
+  }
+  return err;
+}
+
 // Three properties of the faces of an edge of the global domain this rank holds, at their surface
 // nodes. Whether they are coordinate surfaces of the chart: the dual vector of the direction of
 // the edge, in the basis of the chart, has no part along the other coordinates. Whether they lie
@@ -2472,6 +2500,13 @@ vm_fluid_species_check_mapped(const struct gkyl_vlasov_app *app, const struct vm
       gkyl_exit("vm_fluid_species: in a chart of flat space a periodic direction needs a metric "
                 "that repeats over the period (z or phi of the cylindrical chart, phi of the "
                 "spherical chart).");
+    }
+    // Deferred, not fundamental: a wedge of a chart is the periodic image without a rotation of
+    // the components; no run of a chart with phi in the grid tests it.
+    if (is_periodic && f->is_chart && vm_fluid_species_chart_turn_error(app, d) > 1.0e-10) {
+      gkyl_exit("vm_fluid_species: in a chart of flat space a periodic direction along phi covers "
+                "the full turn (2 pi); a part of the turn is a wedge (GKYL_TOPOLOGY_WEDGE), which "
+                "a chart of flat space does not take yet.");
     }
   }
 }
@@ -2688,12 +2723,17 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
       if (f->is_chart && is_np[d] && holds_edge) {
         bool is_coord, is_axis, has_state, is_point;
         vm_fluid_species_chart_edge(app, f, d, e, &is_coord, &is_axis, &has_state, &is_point);
-        // Deferred, not fundamental: with theta in the grid the solve of the cells that meet at
-        // r = 0 of the spherical chart is unstable (it ends in NaN without limit_fluid at the
-        // usual CFL fraction and amplifies round-off with it); the cause is open.
+        // Deferred, not fundamental: an edge where the metric along another coordinate of the grid
+        // vanishes, so that cells of the grid meet in a point or a line (r = 0 of the spherical
+        // chart with theta in the grid; an axis of either chart with phi in the grid). With theta
+        // in the grid the solve of the cells that meet at r = 0 of the spherical chart is unstable
+        // (it ends in NaN without limit_fluid at the usual CFL fraction and amplifies round-off
+        // with it); the cause is open. No run tests an axis with phi in the grid.
         if (is_point) {
-          gkyl_exit("vm_fluid_species: the spherical chart with theta in the grid does not take "
-                    "an edge on r = 0 (the solve of the cells that meet there is unstable).");
+          gkyl_exit("vm_fluid_species: a chart of flat space does not take an edge where cells of "
+                    "the grid meet in a point or a line: r = 0 of the spherical chart with theta "
+                    "in the grid (the solve of the cells that meet there is unstable), or an axis "
+                    "with phi in the grid (untested).");
         }
         if (is_axis != (bc == GKYL_SPECIES_AXIS)) {
           gkyl_exit("vm_fluid_species: the axis and origin edges of the topology "

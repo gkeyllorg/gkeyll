@@ -3,6 +3,7 @@
 #include <gkyl_app.h>
 #include <gkyl_comm.h>
 #include <gkyl_evalf_def.h>
+#include <gkyl_flat_chart.h>
 #include <gkyl_moment_braginskii.h>
 #include <gkyl_mp_scheme.h>
 #include <gkyl_util.h>
@@ -172,6 +173,10 @@ enum gkyl_moment_scheme {
 
 // Geometry of the app: the mapping of the grid and the kind of every edge of the grid.
 struct gkyl_moment_geometry {
+  // Chart of flat space whose coordinates the grid has, or with mapc2p the coordinates the map
+  // gives: the Cartesian one (the default) only.
+  enum gkyl_flat_chart chart;
+
   void *c2p_ctx; // context for mapc2p function
   // pointer to mapc2p function: xc are the computational space
   // coordinates and on output xp are the corresponding physical space
@@ -180,8 +185,9 @@ struct gkyl_moment_geometry {
 
   // Kind of the lower and of the upper edge of every grid direction (ndim entries, all needed):
   // physical edges, where each species and the field give a boundary condition, and edges that
-  // take none: a periodic direction, or a wedge direction (a mapping that repeats up to a rotation
-  // over the extent of the direction).
+  // take none: a periodic direction (a direction that closes on itself), or a wedge direction (a
+  // part of the full turn about an axis: a mapping that repeats up to a rotation over the extent
+  // of the direction).
   struct gkyl_topology_dir topology[3];
 };
 

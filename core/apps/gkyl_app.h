@@ -45,12 +45,12 @@ enum gkyl_topology_edge_type {
   GKYL_TOPOLOGY_UNSET = 0, // Not given.
   // Boundary of the domain: every species and the field give it a boundary condition.
   GKYL_TOPOLOGY_PHYSICAL,
-  // Identified with the opposite edge of the direction (both edges): the mapping repeats up to a
-  // translation over the extent of the direction.
+  // The direction closes on itself (both edges): a period of a translation, or the full turn of an
+  // angle (0 to 2 pi). Beyond an edge is the state of the opposite edge.
   GKYL_TOPOLOGY_PERIODIC,
-  // Identified with the opposite edge of the direction (both edges) up to a rotation: the mapping
-  // repeats up to a rotation over the extent of the direction, and the vector components beyond an
-  // edge are those of the opposite edge rotated.
+  // The direction covers a part of the full turn of an angle about an axis, over which the
+  // solution repeats (both edges). Beyond an edge is the state of the opposite edge turned by the
+  // angle of the wedge: vector components in a Cartesian basis are rotated.
   GKYL_TOPOLOGY_WEDGE,
   // On the symmetry axis of the chart (r = 0 of the cylindrical chart, a pole of the spherical
   // chart), where the faces have no area: no flux.
