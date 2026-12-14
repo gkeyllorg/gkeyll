@@ -2556,6 +2556,13 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   }
   // The mapping mapc2p and the charts of flat space (Euler and isothermal Euler fluids).
   f->is_chart = app->vm_geom->chart != GKYL_CHART_CART;
+  // Deferred, not fundamental: the polar chart has no run of a fluid species to test it, and the
+  // spheroidal chart is not orthogonal, which the limiters and the primitive variables of a chart
+  // assume.
+  if (app->vm_geom->chart == GKYL_CHART_POLAR || app->vm_geom->chart == GKYL_CHART_SPHEROIDAL) {
+    gkyl_exit("vm_fluid_species: fluid species take the Cartesian, cylindrical and spherical "
+              "charts (geometry.chart).");
+  }
   f->chart_ctx = (struct gkyl_chart_metric_ctx){.chart = app->vm_geom->chart, .ndim = cdim};
   vm_geom_check_chart_symmetry(app, &f->chart_ctx);
   f->is_mapped = app->has_mapc2p || f->is_chart;

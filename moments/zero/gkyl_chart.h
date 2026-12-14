@@ -344,3 +344,69 @@ gkyl_chart_symmetry_error(const struct gkyl_chart_metric_ctx *chart_ctx, double 
   }
   return err;
 }
+
+/**
+ * Lapse of a spacetime in a chart at a point, for updaters that take an evalf_t. Sets 1 value.
+ * In this function and in the five below the coordinates beyond the ndim of the context are those
+ * of a symmetry of the solution (gkyl_chart_coords).
+ *
+ * @param t Time.
+ * @param xn Coordinates of the point (ndim of them).
+ * @param fout On output, the lapse.
+ * @param ctx Pointer to a struct gkyl_chart_metric_ctx.
+ */
+void gkyl_chart_eval_lapse(double t, const double *xn, double *fout, void *ctx);
+
+/**
+ * Shift of a spacetime in a chart at a point (contravariant components). Sets 3 values.
+ *
+ * @param t Time.
+ * @param xn Coordinates of the point (ndim of them).
+ * @param fout On output, the shift.
+ * @param ctx Pointer to a struct gkyl_chart_metric_ctx.
+ */
+void gkyl_chart_eval_shift(double t, const double *xn, double *fout, void *ctx);
+
+/**
+ * Spatial metric of a spacetime in a chart at a point. Sets 6 values: the components 11, 12, 13,
+ * 22, 23, 33.
+ *
+ * @param t Time.
+ * @param xn Coordinates of the point (ndim of them).
+ * @param fout On output, the metric.
+ * @param ctx Pointer to a struct gkyl_chart_metric_ctx.
+ */
+void gkyl_chart_eval_metric(double t, const double *xn, double *fout, void *ctx);
+
+/**
+ * Inverse spatial metric of a spacetime in a chart at a point. Sets 6 values: the components 11,
+ * 12, 13, 22, 23, 33.
+ *
+ * @param t Time.
+ * @param xn Coordinates of the point (ndim of them).
+ * @param fout On output, the inverse metric.
+ * @param ctx Pointer to a struct gkyl_chart_metric_ctx.
+ */
+void gkyl_chart_eval_metric_inv(double t, const double *xn, double *fout, void *ctx);
+
+/**
+ * Square root of the determinant of the spatial metric of a spacetime in a chart at a point.
+ * Sets 1 value.
+ *
+ * @param t Time.
+ * @param xn Coordinates of the point (ndim of them).
+ * @param fout On output, the square root of the determinant.
+ * @param ctx Pointer to a struct gkyl_chart_metric_ctx.
+ */
+void gkyl_chart_eval_sqrt_det(double t, const double *xn, double *fout, void *ctx);
+
+/**
+ * Divergence factor of the inverse metric of a spacetime in a chart at a point,
+ * d_j(sqrt(gamma) gamma^ij)/sqrt(gamma), from the derivatives of the metric. Sets 3 values.
+ *
+ * @param t Time.
+ * @param xn Coordinates of the point (ndim of them).
+ * @param fout On output, the factor.
+ * @param ctx Pointer to a struct gkyl_chart_metric_ctx.
+ */
+void gkyl_chart_eval_div_metric_inv(double t, const double *xn, double *fout, void *ctx);

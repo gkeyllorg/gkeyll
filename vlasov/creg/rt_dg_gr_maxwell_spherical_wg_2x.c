@@ -166,14 +166,6 @@ main(int argc, char **argv)
   int NR = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nr);
   int NTHETA = APP_ARGS_CHOOSE(app_args.xcells[1], ctx.Ntheta);
 
-  // Geometry.
-  struct gkyl_vlasov_geom geom = {
-    .mass_bh = 0.0,
-    .spin_bh = 0.0,
-    .use_preset_geom = true,
-    .triad_preset_geom_type = GKYL_TRIAD_SPHERICAL_RTHETA,
-  };
-
   // Field (GR Maxwell, D and B).
   struct gkyl_vlasov_field field = {
     .epsilon0 = ctx.epsilon0,
@@ -210,6 +202,7 @@ main(int argc, char **argv)
 
     .geometry =
       {
+        .chart = GKYL_CHART_SPH,
         .topology =
           {
             {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
@@ -219,7 +212,6 @@ main(int argc, char **argv)
 
     .num_species = 0,
 
-    .geom = geom,
     .field = field,
 
     .parallelism =

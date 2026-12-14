@@ -15,6 +15,7 @@
 #include <time.h>
 
 #include <gkyl_alloc.h>
+#include <gkyl_gr_blackhole.h>
 #include <gkyl_vlasov.h>
 #include <gkyl_vlasov_run.h>
 #include <gkyl_util.h>
@@ -156,13 +157,9 @@ main(int argc, char **argv)
   int NR = APP_ARGS_CHOOSE(app_args.xcells[0], ctx.Nr);
   int NTHETA = APP_ARGS_CHOOSE(app_args.xcells[1], ctx.Ntheta);
 
-  // Geometry.
-  struct gkyl_vlasov_geom geom = {
-    .mass_bh = ctx.mass_bh,
-    .spin_bh = ctx.spin_bh,
-    .use_preset_geom = true,
-    .triad_preset_geom_type = GKYL_TRIAD_GR_KERR_SCHILD_RTHETA,
-  };
+  // Spacetime: a Kerr-Schild black hole.
+  struct gkyl_gr_spacetime *spacetime =
+    gkyl_gr_blackhole_new(false, ctx.mass_bh, ctx.spin_bh, 0.0, 0.0, 0.0);
 
   // Field (GR Maxwell, D and B).
   struct gkyl_vlasov_field field = {
@@ -200,6 +197,8 @@ main(int argc, char **argv)
 
     .geometry =
       {
+        .chart = GKYL_CHART_SPHEROIDAL,
+        .spheroidal_parameter = ctx.spin_bh,
         .topology =
           {
             {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},
@@ -209,7 +208,7 @@ main(int argc, char **argv)
 
     .num_species = 0,
 
-    .geom = geom,
+    .spacetime = {.metric = spacetime},
     .field = field,
 
     .parallelism =
@@ -237,6 +236,7 @@ main(int argc, char **argv)
   int status = gkyl_vlasov_run_simulation(&run_inp);
 
   gkyl_vlasov_comms_release(comm);
+  gkyl_gr_spacetime_release(spacetime);
 
 #ifdef GKYL_HAVE_MPI
   if (app_args.use_mpi) {

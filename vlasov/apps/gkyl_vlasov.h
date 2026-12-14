@@ -318,15 +318,25 @@ struct gkyl_vlasov_geom {
 // Geometry of the app: the coordinates the grid carries, the mapping into them, and the kind of
 // every edge of the grid.
 struct gkyl_vlasov_geometry {
-  // Chart of flat space whose coordinates the grid has, or with mapc2p the coordinates the map
-  // gives (default: Cartesian): cylindrical (r, z, phi) or spherical (r, theta, phi). The
-  // coordinates beyond cdim are those of a symmetry of the solution (theta = pi/2 in the spherical
-  // chart). Euler and isothermal Euler fluid species then evolve J sqrt(gamma) [rho, S_i, E], with
-  // the momentum S_i covariant in the basis of the chart, sqrt(gamma) the volume element of the
-  // chart and J the Jacobian of mapc2p (1 without it); the initial condition gives [rho, S_i, E]
-  // at the coordinates of the chart and the output is [rho, S_i, E], with the velocity u^i of the
-  // primitive variables contravariant. Not with kinetic species, a field or a spacetime.
+  // Chart whose coordinates the grid has, or with mapc2p the coordinates the map gives (default:
+  // Cartesian): cylindrical (r, z, phi), polar (r, phi, z), spherical (r, theta, phi) or
+  // spheroidal (r, theta, phi; see gkyl_chart.h). The coordinates beyond cdim are those of a
+  // symmetry of the solution (theta = pi/2 in the spherical and spheroidal charts): the metric
+  // must not depend on them.
+  // A chart other than the Cartesian one takes one of:
+  // - Euler and isothermal Euler fluid species in flat space, without a field (cylindrical and
+  //   spherical charts). They evolve J sqrt(gamma) [rho, S_i, E], with the momentum S_i covariant
+  //   in the basis of the chart, sqrt(gamma) the volume element of the chart and J the Jacobian of
+  //   mapc2p (1 without it); the initial condition gives [rho, S_i, E] at the coordinates of the
+  //   chart and the output is [rho, S_i, E], with the velocity u^i of the primitive variables
+  //   contravariant.
+  // - The field (D, B) (GKYL_FIELD_GR_D_B) without species, in flat space or in the spacetime of
+  //   the app, whose metric is taken to the chart: the components of D and B are those of the
+  //   coordinate basis of the chart.
   enum gkyl_chart_kind chart;
+  // Parameter a of the spheroidal chart (the spin of a Kerr-Schild black hole whose horizons are
+  // to be surfaces of constant r); 0 for the other charts.
+  double spheroidal_parameter;
 
   void *c2p_ctx; // context for mapc2p function
   // pointer to mapc2p function: xc are the computational space

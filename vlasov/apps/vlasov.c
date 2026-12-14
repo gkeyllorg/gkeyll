@@ -587,14 +587,20 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   app->vm_geom = gkyl_malloc(sizeof(struct vm_geom));
   vm_geom_init(vm, app, app->vm_geom);
 
-  // A chart of flat space other than the Cartesian one takes Euler and isothermal Euler fluid
-  // species (vm_fluid_species_check_mapped) in a run without a field or a spacetime. Deferred,
-  // not fundamental: the field solvers of the mapping mapc2p and the kinetic species have no
-  // metric of a chart.
-  if (vm->geometry.chart != GKYL_CHART_CART) {
+  // A chart other than the Cartesian one takes the field (D, B) without species, in flat space or
+  // in the spacetime of the app, or Euler and isothermal Euler fluid species
+  // (vm_fluid_species_check_mapped) in flat space without a field. Deferred, not fundamental: the
+  // other field solvers, the general relativistic fluids and the kinetic species have no metric of
+  // a chart.
+  if (vm->geometry.spheroidal_parameter != 0.0 && vm->geometry.chart != GKYL_CHART_SPHEROIDAL) {
+    gkyl_exit("gkyl_vlasov_app_new: geometry.spheroidal_parameter is the parameter of the "
+              "spheroidal chart.");
+  }
+  bool is_gr_field_alone = app->has_field && vm->field.field_id == GKYL_FIELD_GR_D_B && ntot == 0;
+  if (vm->geometry.chart != GKYL_CHART_CART && !is_gr_field_alone) {
     if (app->has_field || vm->spacetime.metric) {
-      gkyl_exit("gkyl_vlasov_app_new: a chart of flat space (geometry.chart) is not available "
-                "with a field or a spacetime.");
+      gkyl_exit("gkyl_vlasov_app_new: a chart (geometry.chart) takes a field or a spacetime "
+                "only as the field (D, B) (GKYL_FIELD_GR_D_B) without species.");
     }
     for (int i = 0; i < ntot; ++i) {
       if (vm->species[i].type != GKYL_SPECIES_FLUID) {

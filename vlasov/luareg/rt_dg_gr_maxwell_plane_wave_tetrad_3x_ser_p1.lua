@@ -68,14 +68,6 @@ vlasovApp = Vlasov.App.new {
     },
   },
 
-  -- Geometry.
-  geom = Vlasov.Geom.new {
-    massBH = 0.0, -- Black-hole mass.
-    spinBH = 0.0, -- Black-hole spin parameter a = J / M (Kerr-Schild coordinates).
-    usePresetGeom = true,
-    triadPresetGeomType = G0.TriadGeom.Flat
-  },
-
   -- Field (GR Maxwell, D and B).
   field = Vlasov.Field.new {
     fieldID = G0.FieldModel.GR,

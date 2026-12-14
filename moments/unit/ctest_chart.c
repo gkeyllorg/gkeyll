@@ -7,6 +7,7 @@
 #include <gkyl_gr_metric_point.h>
 #include <gkyl_gr_minkowski.h>
 #include <gkyl_gr_spacetime.h>
+#include <gkyl_gr_spacetime_eval.h>
 
 #define NUM_VALS ((int)(sizeof(struct gkyl_gr_metric_point) / sizeof(double)))
 
@@ -401,6 +402,98 @@ test_symmetry(void)
   gkyl_gr_spacetime_release(off_axis);
 }
 
+// The lapse, shift, metric, inverse metric, volume element and divergence factor of the inverse
+// metric for updaters: in the Cartesian chart those of the spacetime itself (to round-off: the
+// same arithmetic compiled in another file); in the spherical
+// chart of flat space and in the spheroidal chart of a Kerr black hole the closed forms.
+static void
+test_eval(void)
+{
+  double mass = 1.0, spin = 0.9;
+  struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, mass, spin, 0.0, 0.0, 0.0);
+  evalf_t chart_funcs[6] = {gkyl_chart_eval_lapse,      gkyl_chart_eval_shift,
+                            gkyl_chart_eval_metric,     gkyl_chart_eval_sqrt_det,
+                            gkyl_chart_eval_metric_inv, gkyl_chart_eval_div_metric_inv};
+  evalf_t spacetime_funcs[6] = {gkyl_gr_spacetime_eval_lapse,
+                                gkyl_gr_spacetime_eval_shift,
+                                gkyl_gr_spacetime_eval_metric,
+                                gkyl_gr_spacetime_eval_sqrt_det,
+                                gkyl_gr_spacetime_eval_metric_inv,
+                                gkyl_gr_spacetime_eval_div_metric_inv};
+  int num_vals[6] = {1, 3, 6, 1, 6, 3};
+  double worst_cart = 0.0;
+  for (int ndim = 1; ndim <= 3; ++ndim) {
+    struct gkyl_chart_metric_ctx chart_ctx = {
+      .chart = GKYL_CHART_CART,
+      .ndim = ndim,
+      .spacetime = spacetime,
+    };
+    struct gkyl_gr_spacetime_eval_ctx spacetime_ctx = {.spacetime = spacetime, .ndim = ndim};
+    for (int n = 0; n < 50; ++n) {
+      double x[3];
+      sample_point(GKYL_CHART_CART, n, 3.0, 5.0, x);
+      for (int k = 0; k < 6; ++k) {
+        double vals[6], vals_ref[6];
+        chart_funcs[k](0.0, x, vals, &chart_ctx);
+        spacetime_funcs[k](0.0, x, vals_ref, &spacetime_ctx);
+        for (int i = 0; i < num_vals[k]; ++i) {
+          worst_cart = fmax(worst_cart, fabs(vals[i] - vals_ref[i]));
+        }
+      }
+    }
+  }
+  TEST_CHECK(worst_cart < 1.0e-14);
+  TEST_MSG("Cartesian chart against the spacetime: largest difference %g", worst_cart);
+
+  // Flat space, spherical chart, (r, theta) grid.
+  struct gkyl_chart_metric_ctx flat_ctx = {.chart = GKYL_CHART_SPH, .ndim = 2};
+  // A Kerr black hole, spheroidal chart of its spin, (r, theta) grid.
+  struct gkyl_chart_metric_ctx kerr_ctx = {
+    .chart = GKYL_CHART_SPHEROIDAL,
+    .chart_param = spin,
+    .ndim = 2,
+    .spacetime = spacetime,
+  };
+  double worst_flat = 0.0, worst_kerr = 0.0;
+  for (int n = 0; n < 200; ++n) {
+    double x[3];
+    sample_point(GKYL_CHART_SPH, n, 0.8, 10.0, x);
+    double r = x[0], sin_th = sin(x[1]), cos_th = cos(x[1]);
+    double lapse[1], shift[3], metric[6], metric_inv[6], sqrt_det[1], div[3];
+    gkyl_chart_eval_lapse(0.0, x, lapse, &flat_ctx);
+    gkyl_chart_eval_shift(0.0, x, shift, &flat_ctx);
+    gkyl_chart_eval_metric(0.0, x, metric, &flat_ctx);
+    gkyl_chart_eval_metric_inv(0.0, x, metric_inv, &flat_ctx);
+    gkyl_chart_eval_sqrt_det(0.0, x, sqrt_det, &flat_ctx);
+    gkyl_chart_eval_div_metric_inv(0.0, x, div, &flat_ctx);
+    double metric_ref[6] = {1.0, 0.0, 0.0, r * r, 0.0, r * r * sin_th * sin_th};
+    double div_ref[3] = {2.0 / r, cos_th / (sin_th * r * r), 0.0};
+    worst_flat = fmax(worst_flat, fabs(lapse[0] - 1.0));
+    worst_flat = fmax(worst_flat, fabs(sqrt_det[0] / (r * r * sin_th) - 1.0));
+    for (int i = 0; i < 3; ++i) {
+      worst_flat = fmax(worst_flat, fabs(shift[i]));
+      worst_flat = fmax(worst_flat, fabs(div[i] - div_ref[i]) * r);
+    }
+    for (int i = 0; i < 6; ++i) {
+      worst_flat = fmax(worst_flat, fabs(metric[i] - metric_ref[i]) / (r * r));
+    }
+    worst_flat = fmax(worst_flat, fabs(metric_inv[0] - 1.0));
+    worst_flat = fmax(worst_flat, fabs(metric_inv[3] * r * r - 1.0));
+    worst_flat = fmax(worst_flat, fabs(metric_inv[5] * r * r * sin_th * sin_th - 1.0));
+
+    // Volume element of spheroidal Kerr-Schild coordinates: rho^2 sin(theta) sqrt(1 + 2 M r/rho^2).
+    double rho_sq = r * r + spin * spin * cos_th * cos_th;
+    gkyl_chart_eval_sqrt_det(0.0, x, sqrt_det, &kerr_ctx);
+    double sqrt_det_ref = rho_sq * sin_th * sqrt(1.0 + 2.0 * mass * r / rho_sq);
+    worst_kerr = fmax(worst_kerr, fabs(sqrt_det[0] / sqrt_det_ref - 1.0));
+  }
+  TEST_CHECK(worst_flat < 1.0e-12);
+  TEST_MSG("flat space in the spherical chart: largest error %g", worst_flat);
+  TEST_CHECK(worst_kerr < 1.0e-12);
+  TEST_MSG("volume element of Kerr in the spheroidal chart: largest error %g", worst_kerr);
+  gkyl_gr_spacetime_release(spacetime);
+}
+
 TEST_LIST = {
   {"flat", test_flat},
   {"cart", test_cart},
@@ -409,5 +502,6 @@ TEST_LIST = {
   {"kerr_derivatives", test_kerr_derivatives},
   {"axis", test_axis},
   {"symmetry", test_symmetry},
+  {"eval", test_eval},
   {NULL, NULL}
 };

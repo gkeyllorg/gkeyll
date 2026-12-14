@@ -59,6 +59,11 @@ vlasovApp = Vlasov.App.new {
 
   -- Boundary conditions for configuration space.
   geometry = Vlasov.Geometry.new {
+    -- Chart: spheroidal (r, theta), the coordinates in which the horizon is a surface of
+    -- constant r.
+    chart = "spheroidal",
+    spheroidalParameter = spin_bh,
+
     -- Power-law position map in r: finest cells at the inner boundary (the horizon side).
     mapc2pPos = {
       {
@@ -76,12 +81,9 @@ vlasovApp = Vlasov.App.new {
     },
   },
 
-  -- Geometry.
-  geom = Vlasov.Geom.new {
-    massBH = mass_bh, -- Black-hole mass.
-    spinBH = spin_bh, -- Black-hole spin parameter a = J / M (Kerr-Schild coordinates).
-    usePresetGeom = true,
-    triadPresetGeomType = G0.TriadGeom.GR_KS_rtheta
+  -- Spacetime: a Kerr-Schild black hole.
+  spacetime = Vlasov.Spacetime.new {
+    metric = Vlasov.Spacetime.BlackHole.new { mass = mass_bh, spin = spin_bh },
   },
 
   -- Field (GR Maxwell, D and B).

@@ -71,6 +71,7 @@ struct vm_geom {
   struct gkyl_vlasov_geom info; // data for vlasov geometry
   const struct gkyl_gr_spacetime *spacetime; // Spacetime of the app (0 for none).
   enum gkyl_chart_kind chart; // Chart of the app.
+  double chart_param; // Parameter of the chart of the app.
   double spin_bh, mass_bh; // Black hole spin and mass.
   bool use_preset_geom; // bool to determine if we are using triad input geom
   enum gkyl_triad_preset_geom_type
@@ -102,6 +103,9 @@ struct vm_geom {
   struct gkyl_gr_spacetime_eval_ctx spacetime_ctx; // Context of the metric of the spacetime.
   // Chart and spacetime of the app: context of the metric of the spacetime in the chart.
   struct gkyl_chart_metric_ctx chart_ctx;
+  // Whether the GR geometry is the metric of the spacetime of the app in its chart (flat space
+  // without a spacetime), not a preset one.
+  bool use_chart;
   struct vm_geom_preset_metric preset_metric; // Context of the metric of the preset geometry.
 
   // Geometry copy for initialization (for GPU only)

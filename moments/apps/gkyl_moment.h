@@ -176,6 +176,7 @@ struct gkyl_moment_geometry {
   // Chart of flat space whose coordinates the grid has, or with mapc2p the coordinates the map
   // gives: the Cartesian one (the default) only.
   enum gkyl_chart_kind chart;
+  double spheroidal_parameter; // Parameter of the spheroidal chart: 0 (the chart is Cartesian).
 
   void *c2p_ctx; // context for mapc2p function
   // pointer to mapc2p function: xc are the computational space

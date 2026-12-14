@@ -2014,7 +2014,8 @@ static struct luaL_Reg vm_geom_ctor[] = {{"new", vlasov_geom_lw_new}, {0, 0}};
 // Lua userdata object for constructing the geometry input of the app.
 struct vlasov_geometry_lw {
   int magic; // This must be first element in the struct.
-  enum gkyl_chart_kind chart; // Chart of flat space.
+  enum gkyl_chart_kind chart; // Chart.
+  double spheroidal_parameter; // Parameter of the spheroidal chart.
   int num_topology_dirs; // Number of directions the topology lists.
   struct gkyl_topology_dir topology[GKYL_MAX_CDIM]; // Kind of the edges of each direction.
   int mapc2p_ref; // Lua registry reference to mapc2p (LUA_NOREF for none).
@@ -2022,22 +2023,26 @@ struct vlasov_geometry_lw {
   int mapc2p_pos_ref[GKYL_MAX_CDIM];
 };
 
-// Chart of flat space of the geometry table on top of the stack: chart = "cartesian" (the
-// default), "cylindrical" or "spherical".
+// Chart of the geometry table on top of the stack: chart = "cartesian" (the default),
+// "cylindrical", "polar", "spherical" or "spheroidal".
 static enum gkyl_chart_kind
 vlasov_geometry_lw_chart(lua_State *L)
 {
   const char *name = glua_tbl_get_string(L, "chart", "cartesian");
-  if (strcmp(name, "cartesian") == 0) {
-    return GKYL_CHART_CART;
+  const char *names[5] = {"cartesian", "cylindrical", "spherical", "polar", "spheroidal"};
+  enum gkyl_chart_kind kinds[5] = {
+    GKYL_CHART_CART, GKYL_CHART_CYL, GKYL_CHART_SPH, GKYL_CHART_POLAR, GKYL_CHART_SPHEROIDAL
+  };
+  for (int k = 0; k < 5; ++k) {
+    if (strcmp(name, names[k]) == 0) {
+      return kinds[k];
+    }
   }
-  if (strcmp(name, "cylindrical") == 0) {
-    return GKYL_CHART_CYL;
-  }
-  if (strcmp(name, "spherical") != 0) {
-    luaL_error(L, "Geometry: unknown chart \"%s\" (cartesian, cylindrical or spherical).", name);
-  }
-  return GKYL_CHART_SPH;
+  luaL_error(
+    L, "Geometry: unknown chart \"%s\" (cartesian, cylindrical, polar, spherical or spheroidal).",
+    name
+  );
+  return GKYL_CHART_CART;
 }
 
 // Geometry.new {
@@ -2046,9 +2051,9 @@ vlasov_geometry_lw_chart(lua_State *L)
 //   mapc2pPos = { { pmap = function (t, xc) ... end }, ... },
 //   topology = { { lower = G0.Topology.Axis, upper = G0.Topology.Physical }, ... },
 // }
-// where chart (absent for Cartesian) is the chart of flat space of the Euler and isothermal Euler
-// fluid species, mapc2p (optional) maps the computational coordinates to the coordinates of the
-// chart, mapc2pPos (optional) holds a per-direction mapping "pmap" of the (scalar) computational
+// where chart (absent for Cartesian) is the chart whose coordinates the grid has ("cylindrical",
+// "polar", "spherical" or "spheroidal", the last with its parameter spheroidalParameter), mapc2p
+// (optional) maps the computational coordinates to the coordinates of the chart, mapc2pPos (optional) holds a per-direction mapping "pmap" of the (scalar) computational
 // coordinate of each direction that has one, and topology gives the kind of the lower and of the
 // upper edge of every grid direction (G0.Topology.Physical, Periodic, Wedge, Axis or Origin).
 static int
@@ -2056,6 +2061,7 @@ vlasov_geometry_lw_new(lua_State *L)
 {
   struct vlasov_geometry_lw geometry = {.magic = VLASOV_GEOMETRY_DEFAULT};
   geometry.chart = vlasov_geometry_lw_chart(L);
+  geometry.spheroidal_parameter = glua_tbl_get_number(L, "spheroidalParameter", 0.0);
   geometry.num_topology_dirs = gkyl_lw_get_topology(L, "Geometry", geometry.topology);
 
   geometry.mapc2p_ref = LUA_NOREF;
@@ -4324,6 +4330,7 @@ vm_app_new(lua_State *L)
     );
   }
   vm.geometry.chart = geometry_lw->chart;
+  vm.geometry.spheroidal_parameter = geometry_lw->spheroidal_parameter;
   for (int d = 0; d < cdim; d++) {
     vm.geometry.topology[d] = geometry_lw->topology[d];
   }
