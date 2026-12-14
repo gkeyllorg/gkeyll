@@ -23,11 +23,12 @@ gk_stepped_moms_alloc_fstates(struct gk_stepped_moms *sm, bool use_gpu, int num_
   sm->num_fstates = num_fstates;
   sm->fstates = gkyl_malloc(sizeof(*sm->fstates) * num_fstates);
 
-  sm->fstates[0] = sm->f;
-  for (int fsi = 1; fsi < num_fstates; ++fsi) {
+  for (int fsi = 0; fsi < num_fstates; ++fsi) {
     sm->fstates[fsi] = sm->num ? gkyl_malloc(sizeof(*sm->fstates[fsi]) * sm->num) : NULL;
     for (int m = 0; m < sm->num; ++m) {
-      sm->fstates[fsi][m] = gkyl_array_clear(mkarr(use_gpu, sm->f[m]->ncomp, sm->f[m]->size), 0.0);
+      sm->fstates[fsi][m] =
+        fsi == 0 ? gkyl_array_acquire(sm->f[m]) :
+                   gkyl_array_clear(mkarr(use_gpu, sm->f[m]->ncomp, sm->f[m]->size), 0.0);
     }
   }
 
@@ -44,15 +45,18 @@ gk_stepped_moms_init_window(
 )
 {
   assert(!win->num && !win->fstates);
+
   win->num_fstates = num_fstates;
   for (int o = 0; o < num_owners; ++o) {
     win->num += owners[o]->num;
   }
+
   // Allocate the complete pointer tables once, then bind owners in their registered order.
   win->fstates = gkyl_malloc(sizeof(*win->fstates) * num_fstates);
   for (int fsi = 0; fsi < num_fstates; ++fsi) {
     win->fstates[fsi] = win->num ? gkyl_malloc(sizeof(*win->fstates[fsi]) * win->num) : NULL;
   }
+
   win->f = win->fstates[0];
   win->rate = win->num ? gkyl_malloc(sizeof(*win->rate) * win->num) : NULL;
   win->range = win->num ? gkyl_malloc(sizeof(*win->range) * win->num) : NULL;
@@ -136,26 +140,49 @@ gk_stepped_moms_copy(
 void
 gk_stepped_moms_release_window(const struct gk_stepped_moms *win)
 {
-  for (int fsi = 1; fsi < win->num_fstates; ++fsi) {
+  for (int fsi = 0; fsi < win->num_fstates; ++fsi) {
     gkyl_free(win->fstates[fsi]);
   }
-  gkyl_free(win->f);
   gkyl_free(win->fstates);
   gkyl_free(win->rate);
   gkyl_free(win->range);
 }
 
-void
-gk_stepped_moms_release(const struct gk_stepped_moms *sm)
+// Free storage allocated by alloc_fstates, leaving f and range with the module.
+static void
+gk_stepped_moms_free_fstates(const struct gk_stepped_moms *sm)
 {
-  for (int m = 0; m < sm->num; ++m) {
-    gkyl_array_release(sm->f[m]);
-    for (int fsi = 1; fsi < sm->num_fstates; ++fsi) {
+  for (int fsi = 0; fsi < sm->num_fstates; ++fsi) {
+    for (int m = 0; m < sm->num; ++m) {
       gkyl_array_release(sm->fstates[fsi][m]);
     }
-    if (sm->rate) {
+    gkyl_free(sm->fstates[fsi]);
+  }
+  if (sm->rate) {
+    for (int m = 0; m < sm->num; ++m) {
       gkyl_array_release(sm->rate[m]);
     }
   }
-  gk_stepped_moms_release_window(sm);
+  gkyl_free(sm->fstates);
+  gkyl_free(sm->rate);
+}
+
+void
+gk_stepped_moms_release_fstates(struct gk_stepped_moms *sm)
+{
+  gk_stepped_moms_free_fstates(sm);
+  sm->fstates = NULL;
+  sm->rate = NULL;
+  sm->num_fstates = 0;
+}
+
+void
+gk_stepped_moms_release(const struct gk_stepped_moms *sm)
+{
+  gk_stepped_moms_free_fstates(sm);
+  for (int m = 0; m < sm->num; ++m) {
+    gkyl_array_release(sm->f[m]);
+  }
+  gkyl_free(sm->f);
+  gkyl_free(sm->range);
 }

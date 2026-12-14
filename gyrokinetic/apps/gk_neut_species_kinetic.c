@@ -135,7 +135,6 @@ gk_neut_species_kinetic_release(const gkyl_gyrokinetic_app *app, const struct gk
 
   // Free boundary flux memory.
   gk_neut_species_bflux_release(app, gkns, &gkns->bflux);
-  gk_stepped_moms_release_window(&gkns->step_moms);
 
   gk_species_lte_release(app, &gkns->lte);
 

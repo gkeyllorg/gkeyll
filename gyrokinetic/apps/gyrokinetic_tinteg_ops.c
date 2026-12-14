@@ -1,6 +1,30 @@
 // Collections of operations common in time steppers.
 #include <gkyl_gyrokinetic_priv.h>
 
+static void
+gyrokinetic_fdot_args_init(struct gkyl_gyrokinetic_app *app)
+{
+  // Allocate the top-level pointer arrays; all data is owned by other modules.
+  struct gkyl_gyrokinetic_fdot_args *args = &app->fdot_args;
+
+  args->num_species = app->num_species;
+  size_t ns = app->num_species;
+  args->fin = ns ? gkyl_calloc(ns, sizeof(*args->fin)) : NULL;
+  args->fout = ns ? gkyl_calloc(ns, sizeof(*args->fout)) : NULL;
+  args->smom_in = ns ? gkyl_calloc(ns, sizeof(*args->smom_in)) : NULL;
+  args->smom_out = ns ? gkyl_calloc(ns, sizeof(*args->smom_out)) : NULL;
+}
+
+static void
+gyrokinetic_fdot_args_release(struct gkyl_gyrokinetic_fdot_args *args)
+{
+  // Release pointer storage without releasing any borrowed state arrays.
+  gkyl_free(args->fin);
+  gkyl_free(args->fout);
+  gkyl_free(args->smom_in);
+  gkyl_free(args->smom_out);
+}
+
 void
 gyrokinetic_tinteg_ops_check_indices(
   const gkyl_gyrokinetic_app *app, int idx_in, int idx_out, int num_buffers, const int idx_buffers[]
@@ -55,12 +79,25 @@ gyrokinetic_tinteg_ops_publish(
 }
 
 void
-gyrokinetic_tinteg_ops_release_species(const struct gk_species *species)
+gyrokinetic_tinteg_ops_release(gkyl_gyrokinetic_app *app)
 {
-  for (int fsi = 0; fsi < species->num_fstates; ++fsi) {
-    gkyl_array_release(species->fstates[fsi]);
+  gyrokinetic_fdot_args_release(&app->fdot_args);
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *species = &app->species[i];
+    gk_stepped_moms_release_window(&species->step_moms);
+    species->step_moms = (struct gk_stepped_moms){0};
+    gk_stepped_moms_release_fstates(&species->bflux.step_moms);
+    gk_stepped_moms_release_fstates(&species->bgk_src.step_moms);
+    for (int fsi = 0; fsi < species->num_fstates; ++fsi) {
+      gkyl_array_release(species->fstates[fsi]);
+    }
+    gkyl_free(species->fstates);
+    species->fstates = NULL;
+    species->num_fstates = 0;
   }
-  gkyl_free(species->fstates);
+  for (int c = 0; c < app->eirene->info.num_coupling_species; ++c) {
+    gk_stepped_moms_release_fstates(&app->eirene->bgk_src[c].step_moms);
+  }
 }
 
 // Allocate all fstates and bind aggregate moment windows after method selection.
@@ -79,7 +116,7 @@ gyrokinetic_tinteg_ops_alloc(gkyl_gyrokinetic_app *app)
     species->num_fstates = num_fstates;
     species->fstates = gkyl_malloc(num_fstates * sizeof(*species->fstates));
 
-    species->fstates[0] = species->f; // Adopt the existing allocation; f remains an alias.
+    species->fstates[0] = gkyl_array_acquire(species->f);
     for (int fsi = 1; fsi < num_fstates; ++fsi) {
       species->fstates[fsi] = species->info.is_static ?
                                 gkyl_array_acquire(species->f) :
@@ -224,6 +261,7 @@ gyrokinetic_tinteg_ops_init(gkyl_gyrokinetic_app *app, const struct gkyl_gyrokin
   for (int m = 0; m < app->num_step_tsmethods; ++m) {
     gyrokinetic_tinteg_ops_check_indices(app, 0, 1, app->step_tsmethods[m]->num_buffers, (int[]){2});
   }
+  gyrokinetic_fdot_args_init(app);
 }
 
 void

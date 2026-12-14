@@ -1260,7 +1260,7 @@ struct gk_species {
   // Kinetic: distribution. Fluid: model-specific conservative moments on the conf grid.
   int num_fstates; // Number of fstates (state/work arrays).
   struct gkyl_array **fstates; // Owned references to state/work arrays.
-  struct gkyl_array *f; // Non-owning alias of fstates[0].
+  struct gkyl_array *f; // Owned persistent state, also referenced by fstates[0].
   struct gkyl_array *cflrate; // Combined CFL rate in each cell.
   struct gkyl_array *cflrate_tstype[GKYL_TIME_STEPPING_TYPE_COUNT]; // Active explicit groups.
   struct gk_rhs_operator
@@ -2185,13 +2185,20 @@ void gk_integ_moms_release(const struct gkyl_gyrokinetic_app *app, const struct 
 /** gk_stepped_moms API */
 
 /**
- * Bind f to fstate index 0 and allocate the remaining fstates and rates, initially zero.
+ * Acquire f arrays for fstate index 0 and allocate the remaining fstates and rates, initially zero.
  *
  * @param sm Owned moments with f arrays and ranges already initialized.
  * @param use_gpu Whether to allocate arrays on the GPU.
  * @param num_fstates Number of fstates required by the selected schedule.
  */
 void gk_stepped_moms_alloc_fstates(struct gk_stepped_moms *sm, bool use_gpu, int num_fstates);
+
+/**
+ * Release time-integration work arrays and rates, retaining persistent moments and ranges.
+ *
+ * @param sm Owned stepped moments object.
+ */
+void gk_stepped_moms_release_fstates(struct gk_stepped_moms *sm);
 
 /**
  * Allocate a zeroed persistent moment and register its range before allocating fstates.
@@ -4646,15 +4653,15 @@ const struct gk_time_stepper *gyrokinetic_tinteg_ops_get_stepper(
 );
 
 /**
- * Release owned state/work references, including the allocation aliased by f.
+ * Release time-integration fstates, moment work arrays, rates, windows, and fdot argument storage.
  *
- * @param species Species whose storage is released.
+ * @param app Gyrokinetic app whose persistent species and module arrays remain owned.
  */
-void gyrokinetic_tinteg_ops_release_species(const struct gk_species *species);
+void gyrokinetic_tinteg_ops_release(gkyl_gyrokinetic_app *app);
 
 /**
  * Validate the schedule (of time integration methods) and select substep and
- * whole-step function pointers, then allocate fstates and moment windows.
+ * whole-step function pointers, then allocate fstates, moment windows, and fdot argument storage.
  *
  * @param app App with species, moment owners, EIRENE, and operator type masks initialized.
  * @param inp Requested splitting method and ordered method list.
