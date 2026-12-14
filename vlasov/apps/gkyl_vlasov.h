@@ -20,7 +20,9 @@ struct gkyl_vlasov_projection {
   enum gkyl_quad_type quad_type; // quadrature scheme to use: defaults to Gaussian
   enum gkyl_distribution_projection dist_id; // distribution selected for generalized projection.
   const double *param; // distribution specific parameter.
-
+  void *ctx_moments; // Context for the generalized moment callback.
+  void (*moments)(double t, const double *xn, double *fout, void *ctx);
+  
   union {
     struct {
       // pointer and context to initialization function

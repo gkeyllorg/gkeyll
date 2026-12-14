@@ -5,7 +5,7 @@
 #include <gkyl_alloc.h>
 #include <gkyl_const.h>
 #include <gkyl_dist_type.h>
-#include <gkyl_dist_type_priv.h>
+#include <gkyl_vlasov_dist_priv.h>
 
 
 struct gkyl_vlasov_multi_temp_max {

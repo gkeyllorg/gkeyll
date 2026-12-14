@@ -175,6 +175,7 @@ struct vm_proj {
 
       struct gkyl_dist_proj_type *dist_proj; // distribution projection object.
       struct gkyl_vlasov_dist_proj_on_basis *proj_dist; // generalized projection updater.
+      struct gkyl_proj_on_basis *proj_moments; // Projects all generalized distribution moments
       struct gkyl_vlasov_dist_correct *corr_dist; // Corrects distribution moments to match target moments.
 
       // Correction updater for ensuring LTE distribution has desired LTE (n, V_drift, T/m) moments

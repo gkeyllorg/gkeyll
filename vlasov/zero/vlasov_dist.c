@@ -1,4 +1,4 @@
-#include <gkyl_dist_type_priv.h>
+#include <gkyl_vlasov_dist_priv.h>
 #include <gkyl_vlasov_dist.h>
 #include <gkyl_vlasov_dist_moments_priv.h>
 

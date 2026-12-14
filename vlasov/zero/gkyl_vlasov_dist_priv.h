@@ -1,12 +1,6 @@
 #pragma once
 
-#include <gkyl_array.h>
-#include <gkyl_basis.h>
-#include <gkyl_dg_bin_ops.h>
-#include <gkyl_range.h>
-
-#include <gkyl_dist_type.h>
-#include <gkyl_eqn_type.h>
+#include <gkyl_vlasov_dist.h>
 
 
 /**

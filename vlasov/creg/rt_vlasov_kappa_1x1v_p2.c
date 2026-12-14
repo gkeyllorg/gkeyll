@@ -1,4 +1,4 @@
- // Initialize a Kappa distribution through the Vlasov app (1x1v, serendipity p2).
+// Initialize a Kappa distribution through the Vlasov app (1x1v, serendipity p2).
 // CPU, uniform grids, no field, no collisions, and no moment correction.
 
 #include <gkyl_null_comm.h>
@@ -11,24 +11,12 @@ struct kappa_ctx {
 };
 
 static void
-eval_density(double t, const double *xn, double *fout, void *ctx)
+eval_moments(double t, const double *xn, double *fout, void *ctx)
 {
   const struct kappa_ctx *params = ctx;
   fout[0] = params->density;
-}
-
-static void
-eval_drift(double t, const double *xn, double *fout, void *ctx)
-{
-  const struct kappa_ctx *params = ctx;
-  fout[0] = params->drift;
-}
-
-static void
-eval_temperature(double t, const double *xn, double *fout, void *ctx)
-{
-  const struct kappa_ctx *params = ctx;
-  fout[0] = params->temperature;
+  fout[1] = params->drift;
+  fout[2] = params->temperature; // T/m, since this input uses mass = 1.
 }
 
 int
@@ -60,12 +48,8 @@ main(int argc, char **argv)
       .dist_id = GKYL_DIST_TYPE_KAPPA,
       .param = param,
 
-      .density = eval_density,
-      .ctx_density = &ctx,
-      .V_drift = eval_drift,
-      .ctx_V_drift = &ctx,
-      .temp = eval_temperature,
-      .ctx_temp = &ctx,
+      .moments = eval_moments,
+      .ctx_moments = &ctx,
 
       .correct_all_moms = true,
       .iter_eps = 1e-10,

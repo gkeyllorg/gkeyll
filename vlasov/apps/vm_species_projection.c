@@ -64,54 +64,29 @@ vm_species_projection_init(
       proj->proj_host = mkarr(false, vms->basis.num_basis, vms->local_ext.volume);
     }
   } else if (proj->proj_id == GKYL_PROJ_VLASOV_DIST) {
-    int vdim = app->vdim;
     proj->dist_id = inp.dist_id;
     proj->param = inp.param;
     proj->dist_proj = gkyl_vlasov_dist_new(app->cdim, vms->basis.ndim, app->basis.poly_order,
       app->basis.num_basis, vms->basis.num_basis,vms->model_id, proj->dist_id);
 
-    proj->dens = mkarr(false, app->basis.num_basis, app->local_ext.volume);
-    proj->V_drift = mkarr(false, vdim * app->basis.num_basis, app->local_ext.volume);
-    proj->T_over_m = mkarr(false, app->basis.num_basis, app->local_ext.volume);
-    proj->vlasov_dist_moms_host = mkarr(false, (vdim + 2) * app->basis.num_basis, app->local_ext.volume);
-
     // Sample the moments at physical configuration coordinates on
     // non-uniform conf meshes (the conf c2p uses the position map).
-    proj->proj_dens = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
-      .grid = &app->grid,
-      .basis = &app->basis,
-      .qtype = GKYL_GAUSS_QUAD,
-      .num_quad = app->basis.poly_order + 1,
-      .num_ret_vals = 1,
-      .eval = inp.density,
-      .ctx = inp.ctx_density,
-      .c2p_func = vm_pos_c2p,
-      .c2p_func_ctx = vms->pos_map,
-    });
-    proj->proj_V_drift = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
-      .grid = &app->grid,
-      .basis = &app->basis,
-      .qtype = GKYL_GAUSS_QUAD,
-      .num_quad = app->basis.poly_order + 1,
-      .num_ret_vals = vdim,
-      .eval = inp.V_drift,
-      .ctx = inp.ctx_V_drift,
-      .c2p_func = vm_pos_c2p,
-      .c2p_func_ctx = vms->pos_map,
-    });
-    proj->proj_temp = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
-      .grid = &app->grid,
-      .basis = &app->basis,
-      .qtype = GKYL_GAUSS_QUAD,
-      .num_quad = app->basis.poly_order + 1,
-      .num_ret_vals = 1,
-      .eval = inp.temp,
-      .ctx = inp.ctx_temp,
-      .c2p_func = vm_pos_c2p,
-      .c2p_func_ctx = vms->pos_map,
-    });
+    int num_mom = gkyl_dist_proj_type_num_mom(proj->dist_proj);
 
-    proj->vlasov_dist_moms = mkarr(app->use_gpu, (vdim + 2) * app->basis.num_basis, app->local_ext.volume);
+    proj->vlasov_dist_moms_host = mkarr(false, num_mom * app->basis.num_basis, app->local_ext.volume);
+    proj->vlasov_dist_moms = mkarr(app->use_gpu, num_mom * app->basis.num_basis, app->local_ext.volume);
+
+    proj->proj_moments = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
+        .grid = &app->grid,
+        .basis = &app->basis,
+        .qtype = GKYL_GAUSS_QUAD,
+        .num_quad = app->basis.poly_order + 1,
+        .num_ret_vals = num_mom,
+        .eval = inp.moments,
+        .ctx = inp.ctx_moments,
+        .c2p_func = vm_pos_c2p,
+        .c2p_func_ctx = vms->pos_map,
+      });
 
     struct gkyl_vlasov_dist_proj_on_basis_inp inp_proj = {
       .phase_grid = &vms->grid,
@@ -212,16 +187,7 @@ vm_species_projection_calc(
       );
     }
   } else if (proj->proj_id == GKYL_PROJ_VLASOV_DIST) {
-    int vdim = app->vdim;
-    gkyl_proj_on_basis_advance(proj->proj_dens, tm, &app->local_ext, proj->dens);
-    gkyl_proj_on_basis_advance(proj->proj_V_drift, tm, &app->local_ext, proj->V_drift);
-    gkyl_proj_on_basis_advance(proj->proj_temp, tm, &app->local_ext, proj->T_over_m);
-    gkyl_array_scale(proj->T_over_m, 1.0 / vms->mass);
-
-    // Projection routines expect the moments as a single array.
-    gkyl_array_set_offset(proj->vlasov_dist_moms_host, 1.0, proj->dens, 0 * app->basis.num_basis);
-    gkyl_array_set_offset(proj->vlasov_dist_moms_host, 1.0, proj->V_drift, 1 * app->basis.num_basis);
-    gkyl_array_set_offset(proj->vlasov_dist_moms_host, 1.0, proj->T_over_m, (vdim + 1) * app->basis.num_basis);
+    gkyl_proj_on_basis_advance(proj->proj_moments, tm, &app->local_ext, proj->vlasov_dist_moms_host);
 
     // Copy the contents into the array we will use (potentially on GPUs).
     gkyl_array_copy(proj->vlasov_dist_moms, proj->vlasov_dist_moms_host);
@@ -258,15 +224,10 @@ vm_species_projection_release(const struct gkyl_vlasov_app *app, const struct vm
       gkyl_array_release(proj->proj_host);
     }
   } else if (proj->proj_id == GKYL_PROJ_VLASOV_DIST) {
-    gkyl_array_release(proj->dens);
-    gkyl_array_release(proj->V_drift);
-    gkyl_array_release(proj->T_over_m);
     gkyl_array_release(proj->vlasov_dist_moms_host);
     gkyl_array_release(proj->vlasov_dist_moms);
 
-    gkyl_proj_on_basis_release(proj->proj_dens);
-    gkyl_proj_on_basis_release(proj->proj_V_drift);
-    gkyl_proj_on_basis_release(proj->proj_temp);
+    gkyl_proj_on_basis_release(proj->proj_moments);
 
     gkyl_vlasov_dist_proj_on_basis_release(proj->proj_dist);
     gkyl_dist_proj_type_release(proj->dist_proj);
