@@ -44,6 +44,11 @@ Do not put build parameters such as `CANDIDATE_PR`, `BASELINE_REF`, or
 Unrecognized configuration settings are rejected. To set the build tool search
 path, use `GKEYLL_CI_SETUP_TOOLCHAIN_PATH`, rather than relying on an interactive
 shell's startup files.
+All CI Python commands use `python3` from this path. If the selected mkdeps
+script builds ADAS data, that interpreter must also have NumPy installed.
+Verify it with `python3 -c 'import numpy'` in the same toolchain environment
+before running setup. A Python 3 virtual environment placed first in
+`GKEYLL_CI_SETUP_TOOLCHAIN_PATH` can provide a consistent interpreter and packages.
 
 ## Controller, storage, and identity
 
