@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import sys
 
-from prebuilt_config import GROUPS, evaluate_config, write_config
+from prebuilt_config import GROUPS, evaluate_config, replace_file, write_config
 
 
 BUILD_FILES = ('install-deps/mkdeps.sh', 'install-deps/build-cudss.sh',
@@ -22,7 +22,7 @@ BUILD_FILES = ('install-deps/mkdeps.sh', 'install-deps/build-cudss.sh',
 
 
 def fingerprint(source, scripts, platform, trusted_scripts=(), trusted_root=None):
-    h = hashlib.sha256(b'dependency-cache-v2\0' + platform.encode())
+    h = hashlib.sha256(b'dependency-cache-v3\0' + platform.encode())
     for name in (*BUILD_FILES, *scripts):
         path = source / name
         h.update(name.encode() + b'\0' + path.read_bytes())
@@ -59,8 +59,10 @@ def valid(entry, key):
     try:
         data = json.loads((entry / 'manifest.json').read_text())
         config = entry / 'config.mak'
-        if (data != {'version': 2, 'key': key,
+        targets = entry / 'alltargets.mak'
+        if (data != {'version': 3, 'key': key,
                      'config_sha256': hashlib.sha256(config.read_bytes()).hexdigest(),
+                     'alltargets_sha256': hashlib.sha256(targets.read_bytes()).hexdigest(),
                      'installed_files': installed_files(entry)}
                 or not (entry / 'gkylsoft').is_dir()):
             return False
@@ -116,9 +118,11 @@ def main():
             try:
                 write_config(source / 'config.mak', entry / 'gkylsoft',
                              entry / 'dependencies', entry / 'config.mak')
+                shutil.copyfile(source / 'alltargets.mak', entry / 'alltargets.mak')
                 (entry / 'manifest.json').write_text(json.dumps({
-                    'version': 2, 'key': key,
+                    'version': 3, 'key': key,
                     'config_sha256': hashlib.sha256((entry / 'config.mak').read_bytes()).hexdigest(),
+                    'alltargets_sha256': hashlib.sha256((entry / 'alltargets.mak').read_bytes()).hexdigest(),
                     'installed_files': installed_files(entry)}))
                 args.report.write_text(f'status=built\nkey={key}\n')
             except Exception:
@@ -131,6 +135,7 @@ def main():
             prefix = args.prefix.resolve()
             destination = prefix.parent / 'dependencies'
             environment = write_config(entry / 'config.mak', prefix, destination, source / 'config.mak')
+            replace_file(source / 'alltargets.mak', (entry / 'alltargets.mak').read_bytes())
             if not valid(entry, key):
                 raise RuntimeError('Dependency cache changed while creating the private build snapshot')
             if b'--build-adas=yes' in (source / args.mkdeps).read_bytes():
@@ -139,8 +144,8 @@ def main():
                                 '--root', os.environ['GKEYLL_CI_ADAS_CACHE_ROOT'],
                                 '--prefix', str(prefix),
                                 '--report', os.environ['GKEYLL_CI_ADAS_REPORT']], check=True)
-            (source / 'ci-dependency-env.txt').write_text(''.join(
-                f'{name}={value}\n' for name, value in environment.items()))
+            replace_file(source / 'ci-dependency-env.txt', ''.join(
+                f'{name}={value}\n' for name, value in environment.items()).encode())
         state = ('built' if args.report.is_file() and
                  'status=built' in args.report.read_text() else 'hit')
         args.report.write_text(f'status={state}\nkey={key}\n')

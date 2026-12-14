@@ -23,6 +23,18 @@ VARIABLES = ('PREFIX', 'BUILD_APP', 'CC', 'USE_LAPACK_LITE', 'CUDAMATH_LIB_DIR')
     name for flag, paths in GROUPS for name in (flag, *paths) if name))
 
 
+def replace_file(path, content):
+    """Atomically replace a generated file without following its old symlink."""
+    descriptor, temporary = tempfile.mkstemp(prefix=f'.{path.name}.', dir=path.parent)
+    try:
+        with os.fdopen(descriptor, 'wb') as stream:
+            stream.write(content)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
 def evaluate_config(source):
     """Let Make evaluate expressions; do not approximate its assignment syntax."""
     with tempfile.TemporaryDirectory(prefix='gkeyll-config-values-') as directory:
@@ -230,7 +242,7 @@ def write_config(source, prefix, destination, output, mpiexec=''):
     # Generic dependency remapping points that at an excluded gkeyll tree;
     # compile against this build's data copy and revision-specific fits instead.
     config += f'override GKYL_SHARE_DIR := {prefix}/gkeyll/share\n'
-    output.write_text(config)
+    replace_file(output, config.encode())
     return runtime_environment(manifest, destination)
 
 
