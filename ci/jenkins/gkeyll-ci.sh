@@ -5,6 +5,59 @@ set -euo pipefail
 
 readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
+slurm_setup_python() {
+    local config='' cluster profile env_script module_name mode config_values
+    while (($#)); do
+        case "$1" in
+            --config)
+                (($# >= 2)) || die '--config requires a file'
+                config="$2"
+                shift
+                ;;
+            --config=*) config="${1#--config=}" ;;
+        esac
+        shift
+    done
+    if [[ -z "$config" ]]; then
+        local selected="$HOME/.config/gkeyll/jenkins/slurm.selection.json"
+        [[ -f "$selected" ]] || die 'first Slurm setup requires --config'
+        config="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["config"])' "$selected")"
+    fi
+    config="${config/#\~/$HOME}"
+    [[ -f "$config" && ! -L "$config" && -O "$config" ]] || die "invalid Slurm setup configuration: $config"
+    mode="$(stat -c %a "$config" 2>/dev/null || stat -f %Lp "$config")"
+    (( (8#$mode & 077) == 0 )) || die "Slurm setup configuration must be owner-only: $config"
+    # Keep unset distinct from empty, matching setup's environment > config > profile precedence.
+    # The trailing marker keeps command substitution from trimming empty fields.
+    config_values="$(env -u GKEYLL_CI_CLUSTER -u SLURM_CI_ENV_SCRIPT bash -e -c '
+        source "$1" >&2
+        printf "%s\n%s\n%s\n." "${GKEYLL_CI_CLUSTER:-}" "${SLURM_CI_ENV_SCRIPT+x}" "${SLURM_CI_ENV_SCRIPT:-}"
+    ' bash "$config")"
+    config_values="${config_values%$'\n.'}"
+    cluster="${GKEYLL_CI_CLUSTER-${config_values%%$'\n'*}}"
+    config_values="${config_values#*$'\n'}"
+    [[ "$cluster" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || die "invalid Slurm profile ID: $cluster"
+    profile="$SCRIPT_DIR/slurm-clusters/slurm_ci_profile_${cluster}.sh"
+    [[ -f "$profile" ]] || die "Slurm profile not found: $profile"
+    env_script="$(bash -c 'source "$1" >&2; printf "%s" "${SLURM_CI_ENV_SCRIPT:-}"' bash "$profile")"
+    if [[ "${config_values%%$'\n'*}" == x ]]; then
+        env_script="${config_values#*$'\n'}"
+    fi
+    env_script="${SLURM_CI_ENV_SCRIPT-$env_script}"
+    [[ "$env_script" =~ ^[A-Za-z0-9_./-]+$ && "$env_script" != /* && "/$env_script/" != *'/../'* ]] || die 'invalid Slurm environment script path'
+    env_script="$SCRIPT_DIR/../../$env_script"
+    [[ -f "$env_script" ]] || die "Slurm environment script not found: $env_script"
+    module_name="$(awk '$1 == "module" && $2 == "load" && $3 ~ /^(python[0-9]*|anaconda[0-9]*)\// {print $3}' "$env_script")"
+    [[ "$module_name" != *$'\n'* ]] || die "multiple Python modules in $env_script"
+    if [[ -n "$module_name" ]]; then
+        type module >/dev/null 2>&1 || die 'module command is unavailable for Slurm setup'
+        : "${PS1:=}"
+        module load "$module_name" || die "could not load Python module: $module_name"
+    fi
+    command -v python3 >/dev/null 2>&1 || die 'Slurm setup requires Python 3.9 or newer'
+    python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || die 'Slurm setup requires Python 3.9 or newer'
+}
+
 list_slurm_profiles() {
     local profile_file profile_name
     echo "Configured Slurm profiles:"
@@ -244,6 +297,13 @@ if (( $# >= 2 )) && [[ "$1" == personal || "$1" == slurm || "$1" == team ]]; the
     if [[ "$2" == setup ]]; then
         platform="$1"
         shift 2
+        for argument in "$@"; do
+            if [[ "$argument" == -h || "$argument" == --help ]]; then
+                command_usage setup
+                exit 0
+            fi
+        done
+        if [[ "$platform" == slurm ]]; then slurm_setup_python "$@"; fi
         exec python3 "$SCRIPT_DIR/jenkins_setup.py" "$platform" setup "$@"
     fi
     if [[ "${GKEYLL_CI_CLIENT_APPLIED:-}" != 1 ]]; then
