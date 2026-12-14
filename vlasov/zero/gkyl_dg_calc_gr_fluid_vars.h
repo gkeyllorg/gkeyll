@@ -26,6 +26,9 @@ struct gkyl_dg_calc_gr_fluid_vars_inp {
   // Factor of the differences of the neighboring cell averages in the characteristic limiter
   // (0: the default, 1/sqrt(3)).
   double limiter_fac;
+  // Edges of the range that lie on an axis of the chart ([dir] lower, [dir + cdim] upper): the
+  // positivity limiter leaves the nodes of their faces out.
+  bool axis[2 * GKYL_MAX_CDIM];
   bool use_gpu; // Must be false: the updater is host only.
 };
 
@@ -92,8 +95,9 @@ void gkyl_dg_calc_gr_fluid_vars_prim_out(
  * in every cell the slopes are scaled so that, at each interior and each surface Gauss-Legendre
  * node, the components of the state in the orthonormal frame of the node stay in the admissible
  * set of the special relativistic system, D (where the system has it) and the concave function q
- * above eps times their values at the cell average. The cell averages are untouched; a cell whose
- * average is inadmissible in the metric of one of its points is left as is.
+ * above eps times their values at the cell average. The nodes of a face on an axis of the chart
+ * (the axis of the input) are left out: no state is formed there. The cell averages are untouched;
+ * a cell whose average is inadmissible in the metric of one of its points is left as is.
  *
  * @param up Updater.
  * @param conf_range Configuration-space range: a sub-range of the range the arrays are defined
@@ -115,14 +119,17 @@ void gkyl_dg_calc_gr_fluid_vars_positivity(
  * of the cell average, for any equation of state: the two acoustic waves by their amplitudes and
  * the middle wave by the changes of the rest-frame density (with a rest-mass density only) and of
  * the two tangential velocities at fixed pressure and normal velocity. The limiter acts on q, the
- * state sqrt(gamma) q divided by sqrt(gamma) at the interior nodes, and its momentum is rebuilt
- * with the reciprocal triple of the frame. Each amplitude is limited by minmod, and the cell loses
- * the eigenvectors times the removed amplitudes; the mixed coefficients lose the same fraction of
- * their amplitudes. The state gains sqrt(gamma) (q_lim - q - beta) at the nodes, where the constant
- * beta of each component keeps its cell average: the cell averages of the state are untouched, and
- * a cell in which no amplitude is limited keeps its coefficients exactly. The ghost rules set the
- * cell averages of q (not of the state) in the ghost cells of their edges, from q of the boundary
- * cells.
+ * state divided by sqrt(gamma) at the interior nodes with the momentum by its components along the
+ * legs of the orthonormal frame of each node, so that the differences of the cell averages of q are
+ * those of the states the observers of the frames measure and carry no difference of the metric.
+ * Each amplitude is limited by minmod, and the cell loses the eigenvectors times the removed
+ * amplitudes; the mixed coefficients lose the same fraction of their amplitudes. The state gains
+ * the change of sqrt(gamma) (q_lim - beta) at the nodes, its momentum with the index down in the
+ * coordinate basis (the reciprocal triple of the frame of each node), where the constant beta of
+ * each component of q keeps the cell averages of the state: the cell averages of the state are
+ * untouched, and a cell in which no amplitude is limited keeps its coefficients exactly. The ghost
+ * rules set the cell averages of q (not of the state) in the ghost cells of their edges, from q of
+ * the boundary cells.
  *
  * @param up Updater (created with records that hold the frames of the cell centers).
  * @param conf_range Configuration-space range: every cell of it holds a cell average of q

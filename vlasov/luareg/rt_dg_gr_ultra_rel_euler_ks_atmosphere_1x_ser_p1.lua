@@ -1,18 +1,17 @@
--- Static atmosphere outside the horizon for the general relativistic Euler equations of an
--- ultra-relativistic gas, p = (gas_gamma - 1) e, gas_gamma = 4/3, with the DG solver (1x,
--- polynomial order 1, vertex positivity limiter, geometric source inside each stage) and the Lax
--- flux with the largest speed in the curved coordinates, on the slab through the x axis of a
--- Schwarzschild hole of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of the axis,
--- independent of y and z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H), gamma_xx =
--- 1 + 2H, sqrt(-g) = 1). The gas is at rest with respect to the static observers (u^i = 0, v^x =
--- beta^x/alpha) with e^((gas_gamma - 1)/gas_gamma) sqrt(1 - 2M/x) uniform; e = 1 at x = 10. Domain
--- [3, 10], 64 cells, both edges held (fixed function), to t = 20.
--- The state is sqrt(gamma) [E, S_x, S_y, S_z], momentum index down. Variant of
--- rt_dg_gr_ultra_rel_euler_ks_atmosphere_tetrad_1x with the other Riemann solver; DG twin of
--- moments/creg/rt_gr_ultra_rel_ks_atmosphere.c.
--- Figures of merit (64 cells, polynomial order 1, to t = 20): the cell averages of E differ from
--- the exact ones by 5.13e-3 in L1, relative to the L1 norm of the exact E; by the same measure S_x
--- 4.86e-3. The finite-volume twin on the same 64 cells gives 1.95e-1 for E.
+-- Static atmosphere outside the horizon for the general relativistic Euler equations of an ultra-
+-- relativistic gas, p = (gas_gamma - 1) e, gas_gamma = 4/3, with the DG solver (1x, polynomial
+-- order 1, vertex positivity limiter, geometric source inside each stage) and the Lax flux with the
+-- largest speed in the curved coordinates, on the slab through the x axis of a Schwarzschild hole
+-- of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of the axis, independent of y and
+-- z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H), gamma_xx = 1 + 2H, sqrt(-g) = 1).
+-- The gas is at rest with respect to the static observers (u^i = 0, v^x = beta^x/alpha) with
+-- e^((gas_gamma - 1)/gas_gamma) sqrt(1 - 2M/x) uniform; e = 1 at x = 10. Domain [3, 10], 64 cells,
+-- both edges held (fixed function), to t = 20. The state is sqrt(gamma) [E, S_x, S_y, S_z],
+-- momentum index down. Variant of rt_dg_gr_ultra_rel_euler_ks_atmosphere_tetrad_1x with the other
+-- Riemann solver; DG twin of moments/creg/rt_gr_ultra_rel_ks_atmosphere.c. Figures of merit (64
+-- cells, polynomial order 1, to t = 20): the cell averages of E differ from the exact ones by
+-- 5.11e-3 in L1, relative to the L1 norm of the exact E; by the same measure S_x 4.84e-3. The
+-- finite-volume twin on the same 64 cells gives 1.95e-1 for E.
 
 local Vlasov = G0.Vlasov
 local GRUltraRelEuler = G0.Vlasov.Eq.GRUltraRelEuler

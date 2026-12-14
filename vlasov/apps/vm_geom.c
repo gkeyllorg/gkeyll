@@ -26,10 +26,51 @@ vm_geom_preset_metric_point(double t, const double *xn, double *fout, void *ctx)
   memcpy(fout, &mp, sizeof(mp));
 }
 
-// Check the axis edges of the topology against the chart of the app, for the GR field: the axis
-// edges are the edges on which the volume element of the chart vanishes (checked at the centers
-// of the faces of the edges this rank holds), and they are the poles of the spherical and
-// spheroidal charts, whose faces take the pole flux. Exits with a message otherwise.
+void
+vm_geom_check_chart_axis_edge(
+  const struct gkyl_vlasov_app *app, const struct gkyl_chart_metric_ctx *chart_ctx, int dir,
+  int edge, bool is_axis
+)
+{
+  bool holds_edge = edge == 0 ? app->local.lower[dir] == app->global.lower[dir] :
+                                app->local.upper[dir] == app->global.upper[dir];
+  if (!holds_edge) {
+    return;
+  }
+  // The cells of the local range next to the edge.
+  struct gkyl_range edge_range;
+  if (edge == 0) {
+    gkyl_range_shorten_from_above(&edge_range, &app->local, dir, 1);
+  } else {
+    gkyl_range_shorten_from_below(&edge_range, &app->local, dir, 1);
+  }
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &edge_range);
+  while (gkyl_range_iter_next(&iter)) {
+    double xc[3] = {0.0}, xc_edge[3] = {0.0}, xp[3] = {0.0}, xp_edge[3] = {0.0};
+    gkyl_rect_grid_cell_center(&app->grid, iter.idx, xc);
+    for (int k = 0; k < app->cdim; ++k) {
+      xc_edge[k] = xc[k];
+    }
+    xc_edge[dir] = edge == 0 ? app->grid.lower[dir] : app->grid.upper[dir];
+    vm_pos_c2p(xc, xp, app->pos_map);
+    vm_pos_c2p(xc_edge, xp_edge, app->pos_map);
+    double sqrt_det, sqrt_det_edge;
+    gkyl_chart_eval_sqrt_det(0.0, xp, &sqrt_det, (void *)chart_ctx);
+    gkyl_chart_eval_sqrt_det(0.0, xp_edge, &sqrt_det_edge, (void *)chart_ctx);
+    bool vanishes = !(fabs(sqrt_det_edge) > 1.0e-10 * fabs(sqrt_det));
+    if (vanishes != is_axis) {
+      gkyl_exit("vm_geom: the axis edges of the topology (GKYL_TOPOLOGY_AXIS) are the edges on "
+                "which the volume element of the chart vanishes (the poles of the spherical and "
+                "spheroidal charts, r = 0 of the cylindrical and polar charts), and no other "
+                "edge.");
+    }
+  }
+}
+
+// Check the axis edges of the topology against the chart of the app, for the GR field
+// (vm_geom_check_chart_axis_edge): they are the poles of the spherical and spheroidal charts,
+// whose faces take the pole flux. Exits with a message otherwise.
 static void
 vm_geom_check_chart_axis_edges(const struct gkyl_vlasov_app *app, const struct vm_geom *vmg)
 {
@@ -44,39 +85,7 @@ vm_geom_check_chart_axis_edges(const struct gkyl_vlasov_app *app, const struct v
         gkyl_exit("vm_geom: the field takes an axis edge of the topology (GKYL_TOPOLOGY_AXIS) "
                   "only on the poles of the spherical and spheroidal charts (theta = 0, pi).");
       }
-      bool holds_edge = e == 0 ? app->local.lower[d] == app->global.lower[d] :
-                                 app->local.upper[d] == app->global.upper[d];
-      if (!holds_edge) {
-        continue;
-      }
-      // The cells of the local range next to the edge.
-      struct gkyl_range edge_range;
-      if (e == 0) {
-        gkyl_range_shorten_from_above(&edge_range, &app->local, d, 1);
-      } else {
-        gkyl_range_shorten_from_below(&edge_range, &app->local, d, 1);
-      }
-      struct gkyl_range_iter iter;
-      gkyl_range_iter_init(&iter, &edge_range);
-      while (gkyl_range_iter_next(&iter)) {
-        double xc[3] = {0.0}, xc_edge[3] = {0.0}, xp[3] = {0.0}, xp_edge[3] = {0.0};
-        gkyl_rect_grid_cell_center(&app->grid, iter.idx, xc);
-        for (int k = 0; k < app->cdim; ++k) {
-          xc_edge[k] = xc[k];
-        }
-        xc_edge[d] = e == 0 ? app->grid.lower[d] : app->grid.upper[d];
-        vm_pos_c2p(xc, xp, app->pos_map);
-        vm_pos_c2p(xc_edge, xp_edge, app->pos_map);
-        double sqrt_det, sqrt_det_edge;
-        gkyl_chart_eval_sqrt_det(0.0, xp, &sqrt_det, (void *)&vmg->chart_ctx);
-        gkyl_chart_eval_sqrt_det(0.0, xp_edge, &sqrt_det_edge, (void *)&vmg->chart_ctx);
-        bool vanishes = !(fabs(sqrt_det_edge) > 1.0e-10 * fabs(sqrt_det));
-        if (vanishes != is_axis) {
-          gkyl_exit("vm_geom: the axis edges of the topology (GKYL_TOPOLOGY_AXIS) are the edges "
-                    "on which the volume element of the chart vanishes (the poles of the "
-                    "spherical and spheroidal charts), and no other edge.");
-        }
-      }
+      vm_geom_check_chart_axis_edge(app, &vmg->chart_ctx, d, e, is_axis);
     }
   }
 }

@@ -717,6 +717,22 @@ void vm_geom_check_chart_symmetry(
 );
 
 /**
+ * Check an edge of the grid against the metric of a spacetime in a chart: an axis edge of the
+ * topology is an edge on which the volume element of the chart vanishes, at the centers of the
+ * faces of the edge this rank holds, and no other edge is. Exits with a message otherwise.
+ *
+ * @param app Vlasov app.
+ * @param chart_ctx Chart, spacetime and number of coordinates of the grid.
+ * @param dir Direction of the edge.
+ * @param edge Edge: 0 lower, 1 upper.
+ * @param is_axis Whether the topology lists the edge as an axis.
+ */
+void vm_geom_check_chart_axis_edge(
+  const struct gkyl_vlasov_app *app, const struct gkyl_chart_metric_ctx *chart_ctx, int dir,
+  int edge, bool is_axis
+);
+
+/**
  * Delete resources used in geom.
  *
  * @param app Vlasov app object

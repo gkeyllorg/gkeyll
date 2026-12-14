@@ -9,14 +9,15 @@
 // (B/h)^2 - Mdot^2/rho^2 - (1 - 2M/x), increasing below the sonic density rho_s (found by
 // bisection). Upstream state at x = 10: rho = 1, p = 0.05, u^x = -0.4. The flow is supersonic
 // everywhere and crosses the horizon x = 2; domain [1, 10], 64 cells, held at the inflow edge
-// (fixed function), copy at x = 1 (every characteristic leaves there), to t = 20.
-// The state is sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down; the slope limiter limits
-// it divided by sqrt(gamma) at the nodes. rt_dg_gr_euler_ks_inflow_tetrad_1x with the slope
-// limiter; variant of rt_dg_gr_euler_ks_inflow_limited_1x with the other Riemann solver.
-// Figures of merit (64 cells, polynomial order 1, to t = 20): the cell averages of D differ from
-// the exact ones by 2.98e-5 in L1, relative to the L1 norm of the exact D; by the same measure S_x
-// 7.79e-6 and tau 2.45e-6. They differ from those of rt_dg_gr_euler_ks_inflow_tetrad_1x by 1.87e-7
-// in L1, relative to the L1 norm of D there.
+// (fixed function), copy at x = 1 (every characteristic leaves there), to t = 20. The state is
+// sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down; the slope limiter limits it divided by
+// sqrt(gamma) at the nodes, with the momentum in the orthonormal frames of the nodes.
+// rt_dg_gr_euler_ks_inflow_tetrad_1x with the slope limiter; variant of
+// rt_dg_gr_euler_ks_inflow_limited_1x with the other Riemann solver. Figures of merit (64 cells,
+// polynomial order 1, to t = 20): the cell averages of D differ from the exact ones by 8.57e-5 in
+// L1, relative to the L1 norm of the exact D; by the same measure S_x 3.69e-5 and tau 6.09e-6. They
+// differ from those of rt_dg_gr_euler_ks_inflow_tetrad_1x by 5.63e-5 in L1, relative to the L1 norm
+// of D there.
 
 #include <math.h>
 #include <stdio.h>

@@ -14,12 +14,12 @@
 -- Gaussian filter; the cascade screens the gap into a sustained discharge. The momentum grid is
 -- linear (cell 0.36) at the origin and exponential out to p = 217. Figures of merit (tensor p3, 192
 -- x 128 cells): as the gap opens the field energy W_E = (epsilon_0/2) int E^2 dx (the field-energy
--- diagnostic) reaches 0.776, 2.96 and 8.54 at t = 10, 15 and 20; the cascade starts when the
+-- diagnostic) reaches 0.719, 2.90 and 8.43 at t = 10, 15 and 20; the cascade starts when the
 -- electron pair-source rate (integrated source M0) first exceeds 1e-3 per unit time, at t = 28.5;
 -- 333 pairs per unit area (the time integral of that rate) are created by t = 60, when the
--- discharge injects 22.3 pairs per unit time, the electron density above the threshold (p > 25
+-- discharge injects 22.7 pairs per unit time, the electron density above the threshold (p > 25
 -- after filtering, written as elc_source_M0_adapt) peaks at 1.89 and the gap field at x = 10 is
--- -2.28.
+-- -2.19.
 
 local Vlasov = G0.Vlasov
 

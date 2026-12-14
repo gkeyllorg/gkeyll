@@ -2,20 +2,19 @@
 // an ultra-relativistic gas, p = (gas_gamma - 1) e, gas_gamma = 4/3, with the DG solver (1x,
 // polynomial order 1, vertex positivity limiter, geometric source inside each stage) and the HLLC
 // flux in the locally flat frame of each face, on the slab through the x axis of a Schwarzschild
-// hole of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of the axis, independent of
-// y and z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H), gamma_xx = 1 + 2H,
-// sqrt(-g) = 1). With n = e^(1/gas_gamma), stationary flow conserves n u^x = -Ndot and
-// n^(gas_gamma - 1) u_t = -B, with u_t^2 = 1 - 2M/x + (u^x)^2; the state at x is the root n in (0,
-// n_s) of (B/n^(gas_gamma - 1))^2 - Ndot^2/n^2 - (1 - 2M/x), n_s the sonic value (bisection).
-// Upstream state at x = 10: e = 1, u^x = -0.8. The flow is supersonic everywhere and crosses the
-// horizon x = 2; domain [1, 10], 64 cells, held at the inflow edge (fixed function), copy at x = 1
-// (every characteristic leaves there), to t = 20.
-// The state is sqrt(gamma) [E, S_x, S_y, S_z], momentum index down. Variant of
+// hole of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of the axis, independent of y
+// and z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H), gamma_xx = 1 + 2H, sqrt(-g) =
+// 1). With n = e^(1/gas_gamma), stationary flow conserves n u^x = -Ndot and n^(gas_gamma - 1) u_t =
+// -B, with u_t^2 = 1 - 2M/x + (u^x)^2; the state at x is the root n in (0, n_s) of (B/n^(gas_gamma
+// - 1))^2 - Ndot^2/n^2 - (1 - 2M/x), n_s the sonic value (bisection). Upstream state at x = 10: e =
+// 1, u^x = -0.8. The flow is supersonic everywhere and crosses the horizon x = 2; domain [1, 10],
+// 64 cells, held at the inflow edge (fixed function), copy at x = 1 (every characteristic leaves
+// there), to t = 20. The state is sqrt(gamma) [E, S_x, S_y, S_z], momentum index down. Variant of
 // rt_dg_gr_ultra_rel_euler_ks_inflow_1x with the other Riemann solver; DG twin of
-// moments/creg/rt_gr_ultra_rel_ks_inflow_tetrad.c.
-// Figures of merit (64 cells, polynomial order 1, to t = 20): the cell averages of E differ from
-// the exact ones by 5.23e-6 in L1, relative to the L1 norm of the exact E; by the same measure S_x
-// 1.93e-6. The finite-volume twin on the same 64 cells gives 4.16e-4 for E.
+// moments/creg/rt_gr_ultra_rel_ks_inflow_tetrad.c. Figures of merit (64 cells, polynomial order 1,
+// to t = 20): the cell averages of E differ from the exact ones by 5.17e-6 in L1, relative to the
+// L1 norm of the exact E; by the same measure S_x 4.13e-6. The finite-volume twin on the same 64
+// cells gives 4.16e-4 for E.
 
 #include <math.h>
 #include <stdio.h>

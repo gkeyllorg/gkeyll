@@ -1,6 +1,7 @@
 #include <gkyl_gr_euler_kernels.h> 
 GKYL_CU_DH void gr_euler_vol_1x_ser_p1(const double *w, const double *dxv, const double *jacob_pos, 
-  const struct gkyl_gr_node_geom *geom, const double *prim, const double *fluid, double* GKYL_RESTRICT out) 
+  const struct gkyl_gr_node_geom *geom, const double *press_fac, const double *prim, const double *fluid, 
+  double* GKYL_RESTRICT out) 
 { 
   // w[NDIM]:   Cell-center coordinates.
   // dxv[NDIM]: Cell spacing (computational).
@@ -8,6 +9,9 @@ GKYL_CU_DH void gr_euler_vol_1x_ser_p1(const double *w, const double *dxv, const
   //            entries): the physical size of the cell in direction d is J_d dxv[d].
   // geom:      Metric, its gradient and an orthonormal frame at the 2 interior Gauss-Legendre
   //            nodes (node order of gkyl_dg_conf_nodal).
+  // press_fac: At each node, 3 values: for each momentum component, the weak derivative of
+  //            alpha sqrt(gamma) (nodes of the fluxes of the solve) minus its derivative at
+  //            the node, over sqrt(gamma).
   // prim:      Primitive variables at the same nodes, in blocks
   //            [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2].
   // fluid:     sqrt(gamma) [D, S_x, S_y, S_z, tau], Fluid input state vector.
@@ -34,9 +38,9 @@ GKYL_CU_DH void gr_euler_vol_1x_ser_p1(const double *w, const double *dxv, const
     double rate_mom[3]; 
     src[q] = 0.0; 
     src[8 + q] = gr_euler_source_node_rate(mp, fr->norm, fr->tau1, fr->tau2, &qv[1], qv[4] + qv[0], pv, rate_mom); 
-    src[2 + q] = rate_mom[0]; 
-    src[4 + q] = rate_mom[1]; 
-    src[6 + q] = rate_mom[2]; 
+    src[2 + q] = rate_mom[0] + pv[3]*press_fac[3*q + 0]; 
+    src[4 + q] = rate_mom[1] + pv[3]*press_fac[3*q + 1]; 
+    src[6 + q] = rate_mom[2] + pv[3]*press_fac[3*q + 2]; 
 
     double f[5], lm, lp; 
     // Direction x: gamma^xx = sum_a e_a^x e_a^x. 

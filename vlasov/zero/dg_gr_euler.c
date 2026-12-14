@@ -14,6 +14,8 @@ gkyl_dg_gr_euler_free(const struct gkyl_ref_count *ref)
   struct dg_gr_euler *gr_euler = container_of(base, struct dg_gr_euler, eqn);
   gkyl_array_release(gr_euler->node_geom);
   gkyl_array_release(gr_euler->face_frame);
+  gkyl_array_release(gr_euler->face_dens);
+  gkyl_array_release(gr_euler->press_fac);
   gkyl_array_release(gr_euler->prim);
   gkyl_array_release(gr_euler->conf_flux_surf);
   gkyl_vlasov_position_map_release(gr_euler->pos_map);
@@ -34,6 +36,7 @@ dg_gr_euler_setup(struct dg_gr_euler *gr_euler, const struct gkyl_dg_gr_euler_in
     inp->cbasis->b_type == GKYL_BASIS_MODAL_TENSOR
   );
   assert(inp->pos_map && inp->records->node_geom && inp->prim && inp->conf_flux_surf);
+  assert(inp->records->face_dens && inp->records->press_fac);
   int cdim = inp->cbasis->ndim;
 
   gr_euler->eqn.num_equations = inp->wv_eqn->num_equations;
@@ -53,6 +56,8 @@ dg_gr_euler_setup(struct dg_gr_euler *gr_euler, const struct gkyl_dg_gr_euler_in
   gr_euler->face_frame = gkyl_array_acquire(inp->records->face);
   gr_euler->face_stride = inp->records->stride;
   gr_euler->num_face_rec = inp->records->num_face_rec;
+  gr_euler->face_dens = gkyl_array_acquire(inp->records->face_dens);
+  gr_euler->press_fac = gkyl_array_acquire(inp->records->press_fac);
   gr_euler->par = (gkyl_gr_euler_inp){.rp_type = WV_GR_EULER_RP_LAX};
   gr_euler->ultra_rel_par =
     (gkyl_gr_ultra_rel_euler_inp){.rp_type = WV_GR_ULTRA_REL_EULER_RP_LAX, .gas_gamma = 0.0};
@@ -103,6 +108,11 @@ gkyl_dg_gr_euler_inew(const struct gkyl_dg_gr_euler_inp *inp)
   gr_euler->eqn.face_flux_term = sys == 1 ? dg_gr_ultra_rel_euler_face_flux : dg_gr_euler_face_flux;
   for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
     gr_euler->eqn.boundary_face_flux_term[e] = 0;
+  }
+  for (int e = 0; e < 2 * cdim; ++e) {
+    if (inp->axis[e]) {
+      gr_euler->eqn.boundary_face_flux_term[e] = dg_gr_euler_axis_face_flux;
+    }
   }
 
   gr_euler->eqn.vol_term = dg_gr_euler_vol;

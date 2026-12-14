@@ -7,6 +7,7 @@ GKYL_CU_DH int fluid_vars_gr_ultra_rel_positivity_2x_ser_p1(double eps, const st
   // geom:     Geometry of the 4 interior Gauss-Legendre nodes (node order of gkyl_dg_conf_nodal). 
   // frame_lo: [d] Frames of the 2 surface Gauss-Legendre nodes of the lower face of direction d. 
   // frame_up: [d] Frames of the 2 surface Gauss-Legendre nodes of the upper face of direction d. 
+  //           A face on an axis of the chart has frames with lenr = 0: its nodes are left out. 
   // fluid:    In/out fluid state sqrt(gamma) [E, S_x, S_y, S_z]; the slopes are scaled toward the cell averages. 
   // Returns -1 (cell average inadmissible at a point: nothing done), 2 (all slopes scaled for q), 
   // 0 when untouched. 
@@ -74,11 +75,15 @@ GKYL_CU_DH int fluid_vars_gr_ultra_rel_positivity_2x_ser_p1(double eps, const st
   pt[11][2] = (0.5)*Sy[0] + (0.5)*Sy[1] + (0.8660254037844386)*Sy[2] + (0.8660254037844386)*Sy[3]; 
   pt[11][3] = (0.5)*Sz[0] + (0.5)*Sz[1] + (0.8660254037844386)*Sz[2] + (0.8660254037844386)*Sz[3]; 
   const struct gkyl_gr_face_frame *fr[12] = {&geom[0].frame, &geom[1].frame, &geom[2].frame, &geom[3].frame, &frame_lo[0][0], &frame_lo[0][1], &frame_up[0][0], &frame_up[0][1], &frame_lo[1][0], &frame_lo[1][1], &frame_up[1][0], &frame_up[1][1]}; 
+  // The points the limiter reads: the interior nodes, and the nodes of the faces off the axes. 
+  int use[12]; 
+  for (int k = 0; k < 12; ++k) use[k] = k < 4 || fr[k]->lenr > 0.0; 
  
   // The cell average in the frame of each point, where it must be admissible. 
   double avg_local[12][4], q_avg[12]; 
   int is_adm = 1; 
   for (int k = 0; k < 12; ++k) { 
+    if (!use[k]) continue; 
     gr_ultra_rel_euler_frame_rot_to_local(fr[k]->tau1, fr[k]->tau2, fr[k]->norm, avg, avg_local[k]); 
     q_avg[k] = sr_ultra_rel_euler_q(avg_local[k]); 
     is_adm = is_adm && q_avg[k] > 0.0; 
@@ -95,6 +100,7 @@ GKYL_CU_DH int fluid_vars_gr_ultra_rel_positivity_2x_ser_p1(double eps, const st
   // the state, also where the quadratic loses digits (|S| close to E). 
   double theta = 1.0; 
   for (int k = 0; k < 12; ++k) { 
+    if (!use[k]) continue; 
     const double *avg_k = avg_local[k]; 
     const double q_min = eps*q_avg[k]; 
     double pt_local[4]; 

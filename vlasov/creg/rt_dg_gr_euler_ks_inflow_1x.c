@@ -3,19 +3,18 @@
 // polynomial order 1, vertex positivity limiter, geometric source inside each stage) and the Lax
 // flux with the largest speed in the curved coordinates, on the slab through the x axis of a
 // Schwarzschild hole of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of the axis,
-// independent of y and z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H), gamma_xx =
-// 1 + 2H, sqrt(-g) = 1). Stationary flow conserves rho u^x = -Mdot and h u_t = -B, with u_t^2 = 1
-// - 2M/x + (u^x)^2; the state at x is the root rho in (0, rho_s) of (B/h)^2 - Mdot^2/rho^2 - (1 -
+// independent of y and z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H), gamma_xx = 1
+// + 2H, sqrt(-g) = 1). Stationary flow conserves rho u^x = -Mdot and h u_t = -B, with u_t^2 = 1 -
+// 2M/x + (u^x)^2; the state at x is the root rho in (0, rho_s) of (B/h)^2 - Mdot^2/rho^2 - (1 -
 // 2M/x), increasing below the sonic density rho_s (found by bisection). Upstream state at x = 10:
 // rho = 1, p = 0.05, u^x = -0.4. The flow is supersonic everywhere and crosses the horizon x = 2;
 // domain [1, 10], 64 cells, held at the inflow edge (fixed function), copy at x = 1 (every
-// characteristic leaves there), to t = 20.
-// The state is sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down. Variant of
-// rt_dg_gr_euler_ks_inflow_tetrad_1x with the other Riemann solver; DG twin of
-// moments/creg/rt_gr_euler_ks_inflow.c.
-// Figures of merit (64 cells, polynomial order 1, to t = 20): the cell averages of D differ from
-// the exact ones by 9.34e-6 in L1, relative to the L1 norm of the exact D; by the same measure S_x
-// 5.91e-6 and tau 7.34e-7. The finite-volume twin on the same 64 cells gives 2.96e-3 for D.
+// characteristic leaves there), to t = 20. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau],
+// momentum index down. Variant of rt_dg_gr_euler_ks_inflow_tetrad_1x with the other Riemann solver;
+// DG twin of moments/creg/rt_gr_euler_ks_inflow.c. Figures of merit (64 cells, polynomial order 1,
+// to t = 20): the cell averages of D differ from the exact ones by 1.05e-5 in L1, relative to the
+// L1 norm of the exact D; by the same measure S_x 6.84e-6 and tau 7.53e-7. The finite-volume twin
+// on the same 64 cells gives 2.96e-3 for D.
 
 #include <math.h>
 #include <stdio.h>

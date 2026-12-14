@@ -327,9 +327,14 @@ struct gkyl_vlasov_geometry {
   // - Euler and isothermal Euler fluid species in flat space, without a field (cylindrical and
   //   spherical charts). They evolve J sqrt(gamma) [rho, S_i, E], with the momentum S_i covariant
   //   in the basis of the chart, sqrt(gamma) the volume element of the chart and J the Jacobian of
-  //   mapc2p (1 without it); the initial condition gives [rho, S_i, E] at the coordinates of the
-  //   chart and the output is [rho, S_i, E], with the velocity u^i of the primitive variables
-  //   contravariant.
+  //   mapc2p (1 without it); the initial condition gives sqrt(gamma) [rho, S_i, E] at the
+  //   coordinates of the chart and the output is the same, with the velocity u^i of the primitive
+  //   variables (written without sqrt(gamma)) contravariant.
+  // - General relativistic Euler fluid species in the spacetime of the app, whose metric is taken
+  //   to the chart, without a field. They evolve J sqrt(gamma) [D, S_i, tau] (or [E, S_i]), with
+  //   sqrt(gamma) the volume element of that metric and J the Jacobian of mapc2p_pos; the initial
+  //   condition gives sqrt(gamma) [D, S_i, tau] at the coordinates of the chart, and the output is
+  //   the same.
   // - The field (D, B) (GKYL_FIELD_GR_D_B) without species, in flat space or in the spacetime of
   //   the app, whose metric is taken to the chart: the components of D and B are those of the
   //   coordinate basis of the chart.
@@ -727,11 +732,12 @@ struct gkyl_vlasov_fluid_species {
 // The kinetic BC fills the ghost cells of the distributions: GKYL_SPECIES_COPY, GKYL_SPECIES_ABSORB
 // (empty ghost distributions; the wall losses are recorded and T_perp/T of the ghost cell is the
 // mirror image of the skin cell), GKYL_SPECIES_REFLECT (the field-aligned mirror image) or
-// GKYL_SPECIES_FIXED_FUNC (the initial condition). The fluid BC fills the
+// GKYL_SPECIES_FIXED_FUNC (the initial condition of the ghost cells). The fluid BC fills the
 // ghost cells of [rho, M, E], which set the frame (rho, u, xi) of the ghost cell: GKYL_SPECIES_COPY,
 // GKYL_SPECIES_ABSORB (the mirror image of the skin cell, even in the wall direction, so the
 // primitive variables and their gradients are one-sided at the wall), GKYL_SPECIES_REFLECT (the
-// mirror image with the momentum reflected) or GKYL_SPECIES_FIXED_FUNC. The same type in both
+// mirror image with the momentum reflected) or GKYL_SPECIES_FIXED_FUNC (the initial condition of
+// the ghost cells). The same type in both
 // blocks is the natural pair: an absorbing wall records its losses, and a reflecting wall passes
 // no mass and no energy.
 

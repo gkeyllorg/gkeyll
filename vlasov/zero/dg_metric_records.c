@@ -5,6 +5,7 @@
 #include <gkyl_alloc.h>
 #include <gkyl_array_ops.h>
 #include <gkyl_dg_metric_records.h>
+#include <gkyl_gauss_quad_data.h>
 #include <gkyl_gr_spacetime_eval.h>
 #include <gkyl_util.h>
 #include <gkyl_wave_geom.h>
@@ -25,6 +26,10 @@ dg_metric_records_free(const struct gkyl_ref_count *ref)
   }
   if (rec->chart_src) {
     gkyl_array_release(rec->chart_src);
+  }
+  if (rec->face_dens) {
+    gkyl_array_release(rec->face_dens);
+    gkyl_array_release(rec->press_fac);
   }
   gkyl_free(rec);
 }
@@ -494,7 +499,7 @@ static void
 dg_metric_records_unmapped_sampled(
   const struct gkyl_dg_metric_records_inp *inp, const struct gkyl_range *range,
   const struct gkyl_wave_geom *wg, int nsn, int nvn, struct gkyl_array *face_ho,
-  struct gkyl_array *vol_ho, struct gkyl_array *node_geom_ho
+  struct gkyl_array *vol_ho, struct gkyl_array *node_geom_ho, struct gkyl_array *face_val
 )
 {
   int cdim = inp->conf_basis->ndim;
@@ -530,6 +535,16 @@ dg_metric_records_unmapped_sampled(
         gkyl_gr_metric_point_face_frame(
           &mp, flat->norm[dir], flat->tau1[dir], flat->tau2[dir], &frame[dir * nsn + n]
         );
+        if (face_val) {
+          // sqrt(gamma) and the lapse of the node; the determinant vanishes on an axis of a chart.
+          double *val = gkyl_array_fetch(face_val, loc);
+          const double(*g)[3] = mp.metric;
+          double det = g[0][0] * (g[1][1] * g[2][2] - g[1][2] * g[2][1]) -
+                       g[0][1] * (g[1][0] * g[2][2] - g[1][2] * g[2][0]) +
+                       g[0][2] * (g[1][0] * g[2][1] - g[1][1] * g[2][0]);
+          val[(dir * nsn + n) * 2] = sqrt(fmax(det, 0.0));
+          val[(dir * nsn + n) * 2 + 1] = mp.lapse;
+        }
       }
     }
 
@@ -579,6 +594,182 @@ dg_metric_records_unmapped_center(
   }
 }
 
+// face_dens and press_fac (struct gkyl_dg_metric_records) of the cells of range, at polynomial
+// order 1, from sqrt(gamma) and the lapse at the surface nodes of the lower faces (face_val: per
+// cell, cdim blocks of nsn pairs) and the records of the volume nodes. The expansion of
+// sqrt(gamma) of a cell takes its values at the volume nodes, so its trace at a surface node is
+// trace_near times the value of the volume node next to the face plus trace_far times that of
+// the other node of the line. The right side of the momentum of index i for a unit pressure at
+// rest is, on basis function k,
+//   (2 / (J_i dx_i)) [sum_n A(n) d_i phi_k(n) - sum_s (A(up, s) phi_k(up, s) - A(lo, s) phi_k(lo, s))],
+// with A = alpha sqrt(gamma) at the volume nodes n and at the surface nodes s of the lower (lo)
+// and upper (up) faces of direction i (unit weights), and g_i is the expansion with minus these
+// coefficients at the volume nodes. A enters through its difference from its value at the first
+// volume node, which the sums of a constant cancel exactly. The pressure factor is set in the
+// cells that have an upper neighbor in range in every direction (0 in the others), and face_dens
+// of a face without a cell below it in range takes the cell itself on both sides.
+static void
+dg_metric_records_fluid_terms(
+  const struct gkyl_dg_metric_records_inp *inp, const struct gkyl_range *range, int nsn, int nvn,
+  const struct gkyl_array *face_val, const struct gkyl_array *vol,
+  const struct gkyl_array *node_geom, struct gkyl_array *face_dens, struct gkyl_array *press_fac
+)
+{
+  const struct gkyl_basis *basis = inp->conf_basis;
+  int cdim = basis->ndim, nb = basis->num_basis;
+  assert(basis->poly_order == 1);
+  const double *ords = gkyl_gauss_ordinates[2];
+  const double trace_near = 0.5 * (1.0 + sqrt(3.0)), trace_far = 1.0 - trace_near;
+
+  // Volume nodes: the tensor product of the nodes of each direction, the first direction
+  // slowest; surface nodes of direction d: the same without d.
+  int shape[GKYL_MAX_CDIM], shape_surf[GKYL_MAX_CDIM];
+  for (int d = 0; d < GKYL_MAX_CDIM; ++d) {
+    shape[d] = 2;
+    shape_surf[d] = cdim > 1 ? 2 : 1;
+  }
+  struct gkyl_range vol_nodes, surf_nodes;
+  gkyl_range_init_from_shape(&vol_nodes, cdim, shape);
+  gkyl_range_init_from_shape(&surf_nodes, cdim > 1 ? cdim - 1 : 1, shape_surf);
+  assert(vol_nodes.volume == nvn && surf_nodes.volume == nsn);
+
+  // Basis functions and their derivatives at the volume nodes; basis functions at the surface
+  // nodes of the lower (side 0) and upper (side 1) faces of each direction; and the volume nodes
+  // of the line of each surface node, next to the lower face (0) and next to the upper face (1).
+  double *phi_vol = gkyl_malloc(sizeof(double[nvn * nb]));
+  double *dphi_vol = gkyl_malloc(sizeof(double[cdim * nvn * nb]));
+  double *phi_surf = gkyl_malloc(sizeof(double[cdim * 2 * nsn * nb]));
+  int *line = gkyl_malloc(sizeof(int[cdim * nsn * 2]));
+  double *unit = gkyl_malloc(sizeof(double[nb]));
+  struct gkyl_range_iter node_iter;
+  gkyl_range_iter_init(&node_iter, &vol_nodes);
+  while (gkyl_range_iter_next(&node_iter)) {
+    long n = gkyl_range_idx(&vol_nodes, node_iter.idx);
+    double eta[GKYL_MAX_CDIM];
+    for (int k = 0; k < cdim; ++k) {
+      eta[k] = ords[node_iter.idx[k]];
+    }
+    basis->eval(eta, &phi_vol[n * nb]);
+    for (int a = 0; a < cdim; ++a) {
+      for (int k = 0; k < nb; ++k) {
+        for (int m = 0; m < nb; ++m) {
+          unit[m] = m == k ? 1.0 : 0.0;
+        }
+        dphi_vol[(a * nvn + n) * nb + k] = basis->eval_grad_expand(a, eta, unit);
+      }
+    }
+  }
+  for (int d = 0; d < cdim; ++d) {
+    gkyl_range_iter_init(&node_iter, &surf_nodes);
+    while (gkyl_range_iter_next(&node_iter)) {
+      long s = gkyl_range_idx(&surf_nodes, node_iter.idx);
+      for (int side = 0; side < 2; ++side) {
+        double eta[GKYL_MAX_CDIM];
+        int idx_vol[GKYL_MAX_CDIM];
+        for (int k = 0, count = 0; k < cdim; ++k) {
+          eta[k] = k == d ? 2.0 * side - 1.0 : ords[node_iter.idx[count]];
+          idx_vol[k] = k == d ? side : node_iter.idx[count];
+          count += k == d ? 0 : 1;
+        }
+        basis->eval(eta, &phi_surf[((d * 2 + side) * nsn + s) * nb]);
+        line[(d * nsn + s) * 2 + side] = (int)gkyl_range_idx(&vol_nodes, idx_vol);
+      }
+    }
+  }
+  gkyl_free(unit);
+
+  double *rhs = gkyl_malloc(sizeof(double[nb]));
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(range, iter.idx);
+    const struct gkyl_gr_node_metric *metric = gkyl_array_cfetch(vol, loc);
+    const struct gkyl_gr_node_geom *node = gkyl_array_cfetch(node_geom, loc);
+    const double *val_lo = gkyl_array_cfetch(face_val, loc);
+    double *dens = gkyl_array_fetch(face_dens, loc);
+    double *pfac = gkyl_array_fetch(press_fac, loc);
+    const double *jacob = inp->jacob_pos ? gkyl_array_cfetch(inp->jacob_pos, loc) : 0;
+
+    bool has_upper = true;
+    for (int d = 0; d < cdim; ++d) {
+      has_upper = has_upper && iter.idx[d] < range->upper[d];
+      int idx_nb[GKYL_MAX_CDIM];
+      gkyl_copy_int_arr(cdim, iter.idx, idx_nb);
+      idx_nb[d] -= 1;
+      const struct gkyl_gr_node_metric *metric_l =
+        gkyl_range_contains_idx(range, idx_nb) ?
+          gkyl_array_cfetch(vol, gkyl_range_idx(range, idx_nb)) :
+          0;
+      for (int s = 0; s < nsn; ++s) {
+        int n_lo = line[(d * nsn + s) * 2], n_up = line[(d * nsn + s) * 2 + 1];
+        double rtrace_c =
+          1.0 / (trace_near * metric[n_lo].sqrt_det + trace_far * metric[n_up].sqrt_det);
+        double rtrace_l = metric_l ? 1.0 / (trace_near * metric_l[n_up].sqrt_det +
+                                            trace_far * metric_l[n_lo].sqrt_det) :
+                                     rtrace_c;
+        double sqrt_det = val_lo[(d * nsn + s) * 2];
+        dens[(d * nsn + s) * 2] = rtrace_l > 0.0 && isfinite(rtrace_l) ? sqrt_det * rtrace_l : 0.0;
+        dens[(d * nsn + s) * 2 + 1] = rtrace_c > 0.0 && isfinite(rtrace_c) ? sqrt_det * rtrace_c :
+                                                                             0.0;
+      }
+    }
+
+    for (int m = 0; m < 3 * nvn; ++m) {
+      pfac[m] = 0.0;
+    }
+    if (!has_upper) {
+      continue;
+    }
+    double dens_ref = node[0].metric.lapse * metric[0].sqrt_det;
+    for (int i = 0; i < cdim; ++i) {
+      int idx_up[GKYL_MAX_CDIM];
+      gkyl_copy_int_arr(cdim, iter.idx, idx_up);
+      idx_up[i] += 1;
+      const double *val_up = gkyl_array_cfetch(face_val, gkyl_range_idx(range, idx_up));
+      double rdx = 2.0 / ((jacob ? jacob[2 * i] : 1.0) * inp->grid->dx[i]);
+      for (int k = 0; k < nb; ++k) {
+        rhs[k] = 0.0;
+      }
+      for (int n = 0; n < nvn; ++n) {
+        double dens_n = node[n].metric.lapse * metric[n].sqrt_det - dens_ref;
+        for (int k = 0; k < nb; ++k) {
+          rhs[k] += dens_n * dphi_vol[(i * nvn + n) * nb + k];
+        }
+      }
+      for (int s = 0; s < nsn; ++s) {
+        double dens_lo = val_lo[(i * nsn + s) * 2] * val_lo[(i * nsn + s) * 2 + 1] - dens_ref;
+        double dens_up = val_up[(i * nsn + s) * 2] * val_up[(i * nsn + s) * 2 + 1] - dens_ref;
+        const double *phi_lo = &phi_surf[((i * 2 + 0) * nsn + s) * nb];
+        const double *phi_up = &phi_surf[((i * 2 + 1) * nsn + s) * nb];
+        for (int k = 0; k < nb; ++k) {
+          rhs[k] -= dens_up * phi_up[k] - dens_lo * phi_lo[k];
+        }
+      }
+      for (int n = 0; n < nvn; ++n) {
+        // d_i (alpha sqrt(gamma)) / sqrt(gamma) at the node, as the source of the node has it:
+        // alpha gamma^jk d_i gamma_jk / 2 + d_i alpha, with gamma^jk from the legs of the frame.
+        const struct gkyl_gr_metric_point *mp = &node[n].metric;
+        const struct gkyl_gr_face_frame *fr = &node[n].frame;
+        double trace = 0.0;
+        for (int j = 0; j < 3; ++j) {
+          for (int k = 0; k < 3; ++k) {
+            double inv =
+              fr->norm[j] * fr->norm[k] + fr->tau1[j] * fr->tau1[k] + fr->tau2[j] * fr->tau2[k];
+            trace += inv * mp->dmetric[i][j][k];
+          }
+        }
+        double weak = -rdx * dg_metric_records_dot(nb, rhs, &phi_vol[n * nb]);
+        pfac[3 * n + i] = weak / metric[n].sqrt_det - (0.5 * mp->lapse * trace + mp->dlapse[i]);
+      }
+    }
+  }
+  gkyl_free(rhs);
+  gkyl_free(line);
+  gkyl_free(phi_surf);
+  gkyl_free(dphi_vol);
+  gkyl_free(phi_vol);
+}
+
 // Records of the grid without a map: uniform, or from the node arrays or the metric function of
 // the input in every cell of range, with the frames of the cell centers (center_ho, or 0); the
 // terms of the map are those of one element (unit reciprocals of the Jacobian and areas, and
@@ -588,7 +779,7 @@ dg_metric_records_unmapped(
   const struct gkyl_dg_metric_records_inp *inp, const struct gkyl_range *range, bool is_uniform,
   int nsn, int nvn, struct gkyl_array *face_ho, struct gkyl_array *vol_ho,
   struct gkyl_array *node_geom_ho, struct gkyl_array *center_ho, struct gkyl_array *face_map_ho,
-  struct gkyl_array *vol_map_ho
+  struct gkyl_array *vol_map_ho, struct gkyl_array *face_dens_ho, struct gkyl_array *press_fac_ho
 )
 {
   int cdim = inp->conf_basis->ndim;
@@ -628,7 +819,17 @@ dg_metric_records_unmapped(
     *metric = dg_metric_records_flat;
   } else {
     if (node_geom_ho) {
-      dg_metric_records_unmapped_sampled(inp, range, wg, nsn, nvn, face_ho, vol_ho, node_geom_ho);
+      struct gkyl_array *face_val =
+        face_dens_ho ? gkyl_array_new(GKYL_DOUBLE, cdim * nsn * 2, range->volume) : 0;
+      dg_metric_records_unmapped_sampled(
+        inp, range, wg, nsn, nvn, face_ho, vol_ho, node_geom_ho, face_val
+      );
+      if (face_dens_ho) {
+        dg_metric_records_fluid_terms(
+          inp, range, nsn, nvn, face_val, vol_ho, node_geom_ho, face_dens_ho, press_fac_ho
+        );
+        gkyl_array_release(face_val);
+      }
     } else {
       dg_metric_records_unmapped_nodes(inp, range, wg, nsn, nvn, face_ho, vol_ho);
     }
@@ -700,6 +901,13 @@ gkyl_dg_metric_records_new(const struct gkyl_dg_metric_records_inp *inp)
     inp->map_with_sqrt_det ?
       gkyl_array_new(GKYL_USER, rec->num_vol_rec * sizeof(struct gkyl_dg_chart_source), num_elem) :
       0;
+  // The terms of a fluid whose state carries sqrt(gamma) come from the metric function on a grid
+  // without a map.
+  assert(!inp->with_fluid_terms || is_sampled);
+  struct gkyl_array *face_dens_ho =
+    inp->with_fluid_terms ? gkyl_array_new(GKYL_DOUBLE, cdim * rec->num_face_rec * 2, num_elem) : 0;
+  struct gkyl_array *press_fac_ho =
+    inp->with_fluid_terms ? gkyl_array_new(GKYL_DOUBLE, rec->num_vol_rec * 3, num_elem) : 0;
 
   if (is_mapped) {
     dg_metric_records_mapped(
@@ -709,7 +917,7 @@ gkyl_dg_metric_records_new(const struct gkyl_dg_metric_records_inp *inp)
   } else {
     dg_metric_records_unmapped(
       inp, inp->range, is_uniform, rec->num_surf_nodes, rec->num_vol_nodes, face_ho, vol_ho,
-      node_geom_ho, center_ho, face_map_ho, vol_map_ho
+      node_geom_ho, center_ho, face_map_ho, vol_map_ho, face_dens_ho, press_fac_ho
     );
   }
 
@@ -720,6 +928,8 @@ gkyl_dg_metric_records_new(const struct gkyl_dg_metric_records_inp *inp)
   rec->node_geom = node_geom_ho ? dg_metric_records_to_dev(node_geom_ho, inp->use_gpu) : 0;
   rec->center = center_ho ? dg_metric_records_to_dev(center_ho, inp->use_gpu) : 0;
   rec->chart_src = chart_src_ho ? dg_metric_records_to_dev(chart_src_ho, inp->use_gpu) : 0;
+  rec->face_dens = face_dens_ho ? dg_metric_records_to_dev(face_dens_ho, inp->use_gpu) : 0;
+  rec->press_fac = press_fac_ho ? dg_metric_records_to_dev(press_fac_ho, inp->use_gpu) : 0;
   rec->ref_count = gkyl_ref_count_init(dg_metric_records_free);
   return rec;
 }

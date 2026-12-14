@@ -93,14 +93,20 @@ struct gkyl_dg_calc_gr_fluid_vars {
   int energy_comp;
   double rest_fac;
   // Geometry of the records, a record per node of every cell (acquired): the geometry of the
-  // interior nodes, their metric, the frames of the nodes of the lower faces, and the frames of
-  // the cell centers (or NULL).
+  // interior nodes, their metric, and the frames of the nodes of the lower faces.
   const struct gkyl_array *node_geom;
   const struct gkyl_array *vol;
   const struct gkyl_array *face_frame;
-  const struct gkyl_array *center_frame;
-  struct gkyl_array *q; // State divided by sqrt(gamma) at the interior nodes (with center_frame).
+  // Frames of the characteristic limiter, cdim per cell (with the frames of the cell centers in
+  // the records, or NULL): the legs of the frame of the center of the cell for each direction, by
+  // their components along the legs of its frame for the first direction.
+  struct gkyl_array *limiter_frame;
+  // State divided by sqrt(gamma) at the interior nodes, with the momentum by its components along
+  // the legs of the frame of each node (with limiter_frame).
+  struct gkyl_array *q;
   double limiter_fac; // Factor of the neighbor differences in the characteristic limiter.
+  // Edges of the range that lie on an axis of the chart ([dir] lower, [dir + cdim] upper).
+  bool axis[2 * GKYL_MAX_CDIM];
   gr_fluid_vars_nodal_t to_nodal; // Expansion to node values.
   gr_fluid_vars_nodal_t to_modal; // Node values to expansion.
   gr_fluid_vars_node_prim_t node_prim; // Primitive variables of a node.
@@ -175,7 +181,8 @@ gr_fluid_vars_limit_ultra_rel(
 }
 
 /**
- * Characteristic limiter of one cell, in the orthonormal frame of the cell center. The first
+ * Characteristic limiter of one cell of q (the state of struct gkyl_dg_calc_gr_fluid_vars), in the
+ * orthonormal frame of the cell center for each direction (limiter_frame). The first
  * direction limits the cell in place; every other direction limits a copy of the unlimited cell
  * and adds its change, so each direction sees the same cell and the result does not depend on the
  * order of the directions. The kernels read only the cell averages of the neighbors, which the
@@ -197,7 +204,7 @@ gr_fluid_vars_limiter_cell(
   double fluid_dir[DG_CALC_GR_FLUID_VARS_MAX_EQNS * DG_CALC_GR_FLUID_VARS_MAX_NODES];
   long loc = gkyl_range_idx(range, idx);
   const struct gkyl_gr_face_frame *frame =
-    (const struct gkyl_gr_face_frame *)gkyl_array_cfetch(up->center_frame, loc);
+    (const struct gkyl_gr_face_frame *)gkyl_array_cfetch(up->limiter_frame, loc);
   double *fluid_c = (double *)gkyl_array_fetch(fluid, loc);
   for (int k = 0; k < ncomp; ++k) {
     fluid_unlim[k] = fluid_c[k];
@@ -312,10 +319,44 @@ gr_fluid_vars_integrated_cell(
 }
 
 /**
- * Characteristic limiter of one cell of the state divided by sqrt(gamma) at the nodes (q): limits q
- * in place (gr_fluid_vars_limiter_cell) and adds to the state the change sqrt(gamma) (q_lim - q -
- * beta) at the nodes, where the constant beta of each component keeps its cell average. Only the
- * coefficients above the cell average of the state change.
+ * Node values of q (the state of struct gkyl_dg_calc_gr_fluid_vars) of a cell from its state: the
+ * state divided by sqrt(gamma), with the momentum S_i by its components S_i e_a^i along the legs
+ * of the frame of each node.
+ *
+ * @param up Updater.
+ * @param metric Metric of the interior nodes of the cell.
+ * @param geom Geometry of the interior nodes of the cell.
+ * @param fluid State of the cell.
+ * @param qnodal On output, node values of q: num_equations blocks of num_nodes.
+ */
+GKYL_CU_DH static inline void
+gr_fluid_vars_limiter_q_nodal(
+  const struct gkyl_dg_calc_gr_fluid_vars *up, const struct gkyl_gr_node_metric *metric,
+  const struct gkyl_gr_node_geom *geom, const double *fluid, double *qnodal
+)
+{
+  int nn = up->num_nodes, ne = up->num_equations;
+  gr_fluid_vars_cell_nodal(up, fluid, qnodal);
+  for (int n = 0; n < nn; ++n) {
+    const struct gkyl_gr_face_frame *frame = &geom[n].frame;
+    double mom[3] = {qnodal[nn + n], qnodal[2 * nn + n], qnodal[3 * nn + n]};
+    qnodal[nn + n] = mom[0] * frame->norm[0] + mom[1] * frame->norm[1] + mom[2] * frame->norm[2];
+    qnodal[2 * nn + n] =
+      mom[0] * frame->tau1[0] + mom[1] * frame->tau1[1] + mom[2] * frame->tau1[2];
+    qnodal[3 * nn + n] =
+      mom[0] * frame->tau2[0] + mom[1] * frame->tau2[1] + mom[2] * frame->tau2[2];
+    for (int m = 0; m < ne; ++m) {
+      qnodal[m * nn + n] = qnodal[m * nn + n] / metric[n].sqrt_det;
+    }
+  }
+}
+
+/**
+ * Characteristic limiter of one cell of q (the state of struct gkyl_dg_calc_gr_fluid_vars): limits
+ * q in place (gr_fluid_vars_limiter_cell) and adds to the state the change of sqrt(gamma) (q_lim -
+ * beta) at the nodes, its momentum with the index down in the coordinate basis (the reciprocal
+ * triple of the frame of each node), where the constant beta of each component of q keeps the cell
+ * averages of the state. Only the coefficients above the cell average of the state change.
  *
  * @param up Updater.
  * @param range Range of the arrays.
@@ -330,12 +371,15 @@ gr_fluid_vars_limiter_q_cell(
 {
   int nn = up->num_nodes, ne = up->num_equations;
   double q_unlim[DG_CALC_GR_FLUID_VARS_MAX_EQNS * DG_CALC_GR_FLUID_VARS_MAX_NODES];
-  double dq[DG_CALC_GR_FLUID_VARS_MAX_NODES], dq_nodal[DG_CALC_GR_FLUID_VARS_MAX_NODES];
+  double dq_nodal[DG_CALC_GR_FLUID_VARS_MAX_EQNS * DG_CALC_GR_FLUID_VARS_MAX_NODES];
+  double dq[DG_CALC_GR_FLUID_VARS_MAX_NODES], nodal[DG_CALC_GR_FLUID_VARS_MAX_NODES];
   double dfluid[DG_CALC_GR_FLUID_VARS_MAX_NODES], sqrt_det_modal[DG_CALC_GR_FLUID_VARS_MAX_NODES];
   double sqrt_det[DG_CALC_GR_FLUID_VARS_MAX_NODES];
   long loc = gkyl_range_idx(range, idx);
   const struct gkyl_gr_node_metric *metric =
     (const struct gkyl_gr_node_metric *)gkyl_array_cfetch(up->vol, loc);
+  const struct gkyl_gr_node_geom *geom =
+    (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(up->node_geom, loc);
   for (int n = 0; n < nn; ++n) {
     sqrt_det[n] = metric[n].sqrt_det;
   }
@@ -346,18 +390,72 @@ gr_fluid_vars_limiter_q_cell(
   }
   gr_fluid_vars_limiter_cell(up, range, idx, up->q);
   up->to_modal(sqrt_det, sqrt_det_modal);
+  // Change of q at the nodes.
   for (int m = 0; m < ne; ++m) {
     for (int k = 0; k < nn; ++k) {
       dq[k] = q_c[m * nn + k] - q_unlim[m * nn + k];
     }
-    up->to_nodal(dq, dq_nodal);
+    up->to_nodal(dq, &dq_nodal[m * nn]);
+  }
+
+  // The components that are not the momentum (the first one, and the energy where it is not the
+  // first): sqrt(gamma) (dq - beta).
+  int scalar_comp[2] = {0, up->energy_comp}, num_scalar = ne - 3;
+  for (int j = 0; j < num_scalar; ++j) {
+    int m = scalar_comp[j];
     for (int n = 0; n < nn; ++n) {
-      dq_nodal[n] = sqrt_det[n] * dq_nodal[n];
+      nodal[n] = sqrt_det[n] * dq_nodal[m * nn + n];
     }
-    up->to_modal(dq_nodal, dfluid);
+    up->to_modal(nodal, dfluid);
     double beta = dfluid[0] / sqrt_det_modal[0];
     for (int k = 1; k < nn; ++k) {
       fluid_c[m * nn + k] += dfluid[k] - beta * sqrt_det_modal[k];
+    }
+  }
+
+  // The momentum: S_i gains sqrt(gamma) sum_a e^a_i (dq_a - beta_a), with e^a_i the reciprocal
+  // triple of the frame of each node. leg_modal[a][i] is the expansion of sqrt(gamma) e^a_i and
+  // dmom[i] that of sqrt(gamma) sum_a e^a_i dq_a; beta_a solves sum_a beta_a leg_modal[a][i][0] =
+  // dmom[i][0].
+  double leg[3][3][DG_CALC_GR_FLUID_VARS_MAX_NODES],
+    leg_modal[3][3][DG_CALC_GR_FLUID_VARS_MAX_NODES];
+  double dmom[3][DG_CALC_GR_FLUID_VARS_MAX_NODES];
+  for (int n = 0; n < nn; ++n) {
+    const struct gkyl_gr_face_frame *frame = &geom[n].frame;
+    double recip[3][3];
+    gkyl_gr_metric_point_recip_triple(
+      frame->norm, frame->tau1, frame->tau2, recip[0], recip[1], recip[2]
+    );
+    for (int a = 0; a < 3; ++a) {
+      for (int i = 0; i < 3; ++i) {
+        leg[a][i][n] = sqrt_det[n] * recip[a][i];
+      }
+    }
+  }
+  double mat[3][3], rhs[3], mat_recip[3][3], beta[3];
+  for (int i = 0; i < 3; ++i) {
+    for (int n = 0; n < nn; ++n) {
+      nodal[n] = leg[0][i][n] * dq_nodal[nn + n] + leg[1][i][n] * dq_nodal[2 * nn + n] +
+                 leg[2][i][n] * dq_nodal[3 * nn + n];
+    }
+    up->to_modal(nodal, dmom[i]);
+    rhs[i] = dmom[i][0];
+    for (int a = 0; a < 3; ++a) {
+      up->to_modal(leg[a][i], leg_modal[a][i]);
+      mat[a][i] = leg_modal[a][i][0];
+    }
+  }
+  gkyl_gr_metric_point_recip_triple(
+    mat[0], mat[1], mat[2], mat_recip[0], mat_recip[1], mat_recip[2]
+  );
+  for (int a = 0; a < 3; ++a) {
+    beta[a] = mat_recip[a][0] * rhs[0] + mat_recip[a][1] * rhs[1] + mat_recip[a][2] * rhs[2];
+  }
+  for (int i = 0; i < 3; ++i) {
+    for (int k = 1; k < nn; ++k) {
+      fluid_c[(1 + i) * nn + k] +=
+        dmom[i][k] - (beta[0] * leg_modal[0][i][k] + beta[1] * leg_modal[1][i][k] +
+                      beta[2] * leg_modal[2][i][k]);
     }
   }
 }

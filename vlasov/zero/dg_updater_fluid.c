@@ -94,7 +94,7 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
     });
   } else if (up->eqn_id == GKYL_EQN_GR_EULER || up->eqn_id == GKYL_EQN_GR_ULTRA_REL_EULER) {
     struct gkyl_dg_gr_euler_auxfields *gr_euler_in = inp->aux_inp;
-    up->eqn_fluid = gkyl_dg_gr_euler_inew(&(struct gkyl_dg_gr_euler_inp){
+    struct gkyl_dg_gr_euler_inp gr_euler_inp = {
       .cbasis = inp->cbasis,
       .conf_range = inp->conf_range,
       .wv_eqn = inp->wv_eqn,
@@ -103,7 +103,11 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
       .prim = gr_euler_in->prim,
       .conf_flux_surf = up->conf_flux_surf,
       .use_gpu = up->use_gpu,
-    });
+    };
+    for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
+      gr_euler_inp.axis[e] = gr_euler_in->axis[e];
+    }
+    up->eqn_fluid = gkyl_dg_gr_euler_inew(&gr_euler_inp);
   } else {
     up->eqn_fluid =
       gkyl_dg_canonical_pb_fluid_new(inp->cbasis, inp->conf_range, inp->wv_eqn, up->use_gpu);

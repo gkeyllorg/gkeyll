@@ -1,25 +1,26 @@
 -- Rigid rotation about the axis in the cylindrical chart of flat space with the DG Euler solver
--- (2x) and the HLLC flux, without the slope limiter (the flow is smooth). The chart (geometry)
--- has the coordinates (r, z, phi), the grid being in (r, z); the state is [rho, S_r, S_z, S_phi, E]
+-- (2x) and the HLLC flux, without the slope limiter (the flow is smooth). The chart (geometry) has
+-- the coordinates (r, z, phi), the grid being in (r, z); the state is [rho, S_r, S_z, S_phi, E]
 -- with the momentum covariant (S_phi = rho r^2 Omega, the density of angular momentum), evolved
--- with the volume element r. A gas of density rho0 = 1 with gamma = 1.4 turns at the angular
--- velocity Omega = 0.5 on [0, 1] x [0, 1] with the pressure p = p_axis + rho0 Omega^2 r^2 / 2,
--- p_axis = 1 (values chosen for this test). The state is steady (derived): with v_r = v_z = 0 and
--- nothing depending on z and phi the equations of mass, axial momentum, angular momentum and energy
--- hold identically, and the radial one reduces to dp/dr = rho v_phi^2 / r = rho0 Omega^2 r. The
--- edge r = 0 is the axis and the other three edges are reflecting walls; t_end = 2 (2 pi / Omega),
--- two turns.
+-- with the volume element r; the initial condition and the output hold the state times r (the
+-- primitive variables are written without it). A gas of density rho0 = 1 with gamma = 1.4 turns at
+-- the angular velocity Omega = 0.5 on [0, 1] x [0, 1] with the pressure p = p_axis + rho0 Omega^2
+-- r^2 / 2, p_axis = 1 (values chosen for this test). The state is steady (derived): with v_r = v_z
+-- = 0 and nothing depending on z and phi the equations of mass, axial momentum, angular momentum
+-- and energy hold identically, and the radial one reduces to dp/dr = rho v_phi^2 / r = rho0 Omega^2
+-- r. The edge r = 0 is the axis and the other three edges are reflecting walls; t_end = 2 (2 pi /
+-- Omega), two turns.
 --
--- Figures of merit (serendipity p1, 32 x 32 cells, 6727 steps), a cell average being the integral
--- of the written expansion over the cell with the volume element r, over the volume of the cell:
--- between the first and the last frame the cell averages change by 2.0e-6 (density) and 1.9e-6
--- (S_phi) of their sums (L1, weighted with the cell volumes), the density by at most 2.0e-5, in the
--- cells on the axis; in the last frame the radial velocity is at most 6.0e-7 and the cell averages
--- are uniform in z to round-off (below 2e-13); the integrated mass, angular momentum (the integral
--- of S_phi) and energy, 1/2, 1/8 and 1.359375 per radian, change by less than 1e-12 of their
--- values. The angular velocity u^phi of the primitive variables is within 1.1% of Omega in its cell
--- averages of the last frame except in the cells on the axis, where it is 0.356. This Lua input
--- reproduces the C run bit for bit.
+-- Figures of merit (serendipity p1, 32 x 32 cells, 6727 steps), a cell average of the state being
+-- the integral of the written expansion over the cell, over the volume of the cell, and one of a
+-- primitive variable the same with the volume element r: between the first and the last frame the
+-- cell averages change by 2.0e-6 (density) and 1.9e-6 (S_phi) of their sums (L1, weighted with the
+-- cell volumes), the density by at most 2.0e-5, in the cells on the axis; in the last frame the
+-- radial velocity is at most 6.0e-7 and the cell averages are uniform in z to round-off (below
+-- 2e-13); the integrated mass, angular momentum (the integral of S_phi) and energy, 1/2, 1/8 and
+-- 1.359375 per radian, change by less than 1e-12 of their values. The angular velocity u^phi of the
+-- primitive variables is within 1.1% of Omega in its cell averages of the last frame except in the
+-- cells on the axis, where it is 0.356. This Lua input reproduces the C run bit for bit.
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
 
@@ -95,9 +96,11 @@ vlasovApp = Vlasov.App.new {
       local vphi = Omega * r -- Azimuthal speed.
       local p = p_axis + 0.5 * rho * vphi * vphi
 
-      -- Set fluid mass density, covariant momentum density (S_phi = rho r vphi) and total energy
-      -- density.
-      return rho, 0.0, 0.0, rho * r * vphi, p / (gas_gamma - 1.0) + 0.5 * rho * vphi * vphi
+      local vol = r -- Volume element of the chart.
+
+      -- Set the state times the volume element of the chart: fluid mass density, covariant momentum
+      -- density (S_phi = rho r vphi) and total energy density.
+      return vol * rho, 0.0, 0.0, vol * rho * r * vphi, vol * (p / (gas_gamma - 1.0) + 0.5 * rho * vphi * vphi)
     end,
 
     bcx = { upper = { type = G0.SpeciesBc.bcReflect } },

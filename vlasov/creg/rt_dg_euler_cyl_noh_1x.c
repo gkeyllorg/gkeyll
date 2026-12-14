@@ -3,23 +3,25 @@
 // (1987), "Errors for calculations of strong shocks using an artificial viscosity and an artificial
 // heat flux", Journal of Computational Physics 72 (1): 78-120) with the radius as the coordinate of
 // the grid. The chart (geometry) has the coordinates (r, z, phi); the state is [rho, S_r, S_z,
-// S_phi, E] with the momentum covariant, evolved with the volume element r. A gas of density 1 with
-// gamma = 5/3 and the pressure 1e-6 of rt_dg_euler_noh_2x moves toward the axis at unit speed on
-// r < 1; the edge r = 0 is the axis and the outer edge copies; t_end = 0.6. Exact solution: a shock
-// at r = (gamma - 1) t / 2 = 0.2, the gas at rest with density ((gamma + 1) / (gamma - 1))^2 = 16
-// and pressure 16/3 behind it and density 1 + t/r ahead of it. The copy edge is not the exact
-// inflow: what it changes moves inward at unit speed and stays in r > 0.4 (derived: 1 - t_end), so
-// the figures are taken in r < 0.35.
+// S_phi, E] with the momentum covariant, evolved with the volume element r; the initial condition
+// and the output hold the state times r (the primitive variables are written without it). A gas of
+// density 1 with gamma = 5/3 and the pressure 1e-6 of rt_dg_euler_noh_2x moves toward the axis at
+// unit speed on r < 1; the edge r = 0 is the axis and the outer edge copies; t_end = 0.6. Exact
+// solution: a shock at r = (gamma - 1) t / 2 = 0.2, the gas at rest with density ((gamma + 1) /
+// (gamma - 1))^2 = 16 and pressure 16/3 behind it and density 1 + t/r ahead of it. The copy edge is
+// not the exact inflow: what it changes moves inward at unit speed and stays in r > 0.4 (derived: 1
+// - t_end), so the figures are taken in r < 0.35.
 //
-// Figures of merit (serendipity p1, 128 cells, 290 steps), a cell average being the integral of the
-// written expansion over the cell with the volume element r, over the volume of the cell: over the
-// cells with centres in r < 0.15 the density cell averages have the mean 15.75 and lie in [13.77,
-// 16.64], except in the two cells next to the axis, which have 36.80 and 25.43 at the pressure
-// 5.290; the shock, where they fall through 10, is at r = 0.2022; over r < 0.35 they differ from
-// the exact cell averages by 2.6% of their mean (L1, weighted with the cell volumes), and between
-// r = 0.25 and 0.35 by up to 6.0e-5. The Cartesian quadrant run rt_dg_euler_noh_2x (128 x 128
-// cells) has the mean 16.06 in [13.03, 18.85], the shock at 0.2152 along its walls and 0.2045 on
-// its diagonal, an L1 difference of 9.2% and up to 0.49 between r = 0.25 and 0.35.
+// Figures of merit (serendipity p1, 128 cells, 290 steps), a cell average of the state being the
+// integral of the written expansion over the cell, over the volume of the cell, and one of a
+// primitive variable the same with the volume element r: over the cells with centres in r < 0.15
+// the density cell averages have the mean 15.75 and lie in [13.77, 16.64], except in the two cells
+// next to the axis, which have 36.80 and 25.43 at the pressure 5.290; the shock, where they fall
+// through 10, is at r = 0.2022; over r < 0.35 they differ from the exact cell averages by 2.6% of
+// their mean (L1, weighted with the cell volumes), and between r = 0.25 and 0.35 by up to 6.0e-5.
+// The Cartesian quadrant run rt_dg_euler_noh_2x (128 x 128 cells) has the mean 16.06 in [13.03,
+// 18.85], the shock at 0.2152 along its walls and 0.2045 on its diagonal, an L1 difference of 9.2%
+// and up to 0.49 between r = 0.25 and 0.35.
 
 #include <math.h>
 #include <stdio.h>
@@ -118,17 +120,22 @@ evalEulerInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fo
   struct euler_cyl_noh_ctx *app = ctx;
   double gas_gamma = app->gas_gamma;
 
+  double r = xn[0];
+
   // Uniform gas moving toward the axis at the speed u0.
   double rho = app->rho0;
   double ur = -app->u0;
   double p = app->p0;
 
-  // Set fluid mass density, covariant momentum density and total energy density.
-  fout[0] = rho;
-  fout[1] = rho * ur;
+  double vol = r; // Volume element of the chart.
+
+  // Set the state times the volume element of the chart: fluid mass density, covariant momentum
+  // density and total energy density.
+  fout[0] = vol * rho;
+  fout[1] = vol * rho * ur;
   fout[2] = 0.0;
   fout[3] = 0.0;
-  fout[4] = p / (gas_gamma - 1.0) + 0.5 * rho * ur * ur;
+  fout[4] = vol * (p / (gas_gamma - 1.0) + 0.5 * rho * ur * ur);
 }
 
 int

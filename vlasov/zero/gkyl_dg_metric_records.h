@@ -58,6 +58,19 @@ struct gkyl_dg_metric_records {
   // Gradient of the metric and pressure factor at the volume nodes of a cell: num_vol_rec
   // struct gkyl_dg_chart_source (a device array on the GPU), with map_with_sqrt_det; 0 otherwise.
   struct gkyl_array *chart_src;
+  // With with_fluid_terms (0 otherwise), for a fluid whose state carries sqrt(gamma), gamma the
+  // determinant of gamma_ij:
+  // - face_dens: at each surface node of the lower faces of a cell (cdim blocks of num_face_rec
+  //   pairs of doubles, direction by direction), sqrt(gamma) of the node over the trace there of
+  //   the expansion of sqrt(gamma) of the cell below the face ([0]) and of the cell ([1]); 0
+  //   where that trace is not positive.
+  // - press_fac: at each volume node of a cell (num_vol_rec triples of doubles), for each
+  //   momentum component i, (g_i - d_i (alpha sqrt(gamma))) / sqrt(gamma), with g_i the weak
+  //   derivative of alpha sqrt(gamma) along i taken with the volume nodes of the cell and the
+  //   surface nodes of its faces: a momentum source that gains sqrt(gamma) p times it cancels the
+  //   flux terms of a uniform pressure p.
+  struct gkyl_array *face_dens;
+  struct gkyl_array *press_fac;
   struct gkyl_ref_count ref_count;
 };
 
@@ -93,6 +106,12 @@ struct gkyl_dg_metric_records_inp {
   // Whether the records hold the frames of the cell centers (on a grid without a map; with the
   // node arrays, metric_func is required).
   bool with_center;
+  // With metric_func on a grid without a map and without node arrays, at polynomial order 1:
+  // whether the records hold face_dens and press_fac, and the position-map Jacobian per direction
+  // of each cell (cdim blocks of 2 entries, the first of each read; 0: the identity), which gives
+  // the physical size of a cell in direction d, jacob_pos[2 d] dx[d].
+  bool with_fluid_terms;
+  const struct gkyl_array *jacob_pos;
   // With a geometry and metric_func: whether the terms of the map carry sqrt(det gamma_ij) of the
   // metric, for a state densitized by J sqrt(gamma) whose values at the nodes are then those of
   // the state itself (a Newtonian fluid in a chart of flat space), and the records hold the

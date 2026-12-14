@@ -4,25 +4,27 @@
 // schemes for compressible Euler equations on rectangular meshes", Journal of Computational Physics
 // 229: 8918-8934) with the radius as the coordinate of the grid. The chart (geometry) has the
 // coordinates (r, z, phi); the state is [rho, S_r, S_z, S_phi, E] with the momentum covariant,
-// evolved with the volume element r. A gas at rest with density 1 and gamma = 1.4 fills r < 1.1;
-// the first cell, the disc r < dr, holds the blast energy per unit length of the axis E = 0.979264
-// (four times the 0.244816 of the corner cell of the quadrant of rt_dg_euler_sedov_2x) as internal
-// energy, so its energy density is E / (pi dr^2); the edge r = 0 is the axis and the outer edge
-// copies; t_end = 1. The ambient pressure is 1e-12, as in rt_dg_euler_sedov_2x. The exact solution
-// is the cylindrical similarity solution: a shock with the density jump (gamma + 1) / (gamma -
-// 1) = 6 at R = (E t^2 / (alpha rho0))^(1/4) = 0.9988, with alpha = 0.9840 (Eq. 12 and Table 4 of
-// J. R. Kamm and F. X. Timmes (2007), "On efficient generation of numerically robust Sedov
-// solutions", Los Alamos report LA-UR-07-2849).
+// evolved with the volume element r; the initial condition and the output hold the state times r
+// (the primitive variables are written without it). A gas at rest with density 1 and gamma = 1.4
+// fills r < 1.1; the first cell, the disc r < dr, holds the blast energy per unit length of the
+// axis E = 0.979264 (four times the 0.244816 of the corner cell of the quadrant of
+// rt_dg_euler_sedov_2x) as internal energy, so its energy density is E / (pi dr^2); the edge r = 0
+// is the axis and the outer edge copies; t_end = 1. The ambient pressure is 1e-12, as in
+// rt_dg_euler_sedov_2x. The exact solution is the cylindrical similarity solution: a shock with the
+// density jump (gamma + 1) / (gamma - 1) = 6 at R = (E t^2 / (alpha rho0))^(1/4) = 0.9988, with
+// alpha = 0.9840 (Eq. 12 and Table 4 of J. R. Kamm and F. X. Timmes (2007), "On efficient
+// generation of numerically robust Sedov solutions", Los Alamos report LA-UR-07-2849).
 //
-// Figures of merit (serendipity p1, 100 cells, 3651 steps), a cell average being the integral of
-// the written expansion over the cell with the volume element r, over the volume of the cell: the
-// shock, where the density cell averages fall through 3.5, is at r = 1.0012; the largest density
-// cell average is 4.656 and the smallest 1.03e-3, in the cell on the axis; the density cell
-// averages differ from those of the similarity solution by 5.3% of the mean density (L1, weighted
-// with the cell volumes); 2 pi times the integrated energy at t = 0 is 0.979264, the deposit; mass
-// and energy change by less than 5e-13 of their initial values. The Cartesian quadrant run
-// rt_dg_euler_sedov_2x (100 x 100 cells) has the shock at 1.0017 along its walls and 1.0052 on its
-// diagonal, a largest density of 4.942 and an L1 difference of 5.6%.
+// Figures of merit (serendipity p1, 100 cells, 3651 steps), a cell average of the state being the
+// integral of the written expansion over the cell, over the volume of the cell, and one of a
+// primitive variable the same with the volume element r: the shock, where the density cell averages
+// fall through 3.5, is at r = 1.0012; the largest density cell average is 4.656 and the smallest
+// 1.03e-3, in the cell on the axis; the density cell averages differ from those of the similarity
+// solution by 5.3% of the mean density (L1, weighted with the cell volumes); 2 pi times the
+// integrated energy at t = 0 is 0.979264, the deposit; mass and energy change by less than 5e-13 of
+// their initial values. The Cartesian quadrant run rt_dg_euler_sedov_2x (100 x 100 cells) has the
+// shock at 1.0017 along its walls and 1.0052 on its diagonal, a largest density of 4.942 and an L1
+// difference of 5.6%.
 
 #include <math.h>
 #include <stdio.h>
@@ -140,12 +142,15 @@ evalEulerInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fo
     p = (gas_gamma - 1.0) * app->E_blast / (app->pi * dr * dr);
   }
 
-  // Set fluid mass density, covariant momentum density and total energy density.
-  fout[0] = rho;
+  double vol = r; // Volume element of the chart.
+
+  // Set the state times the volume element of the chart: fluid mass density, covariant momentum
+  // density and total energy density.
+  fout[0] = vol * rho;
   fout[1] = 0.0;
   fout[2] = 0.0;
   fout[3] = 0.0;
-  fout[4] = p / (gas_gamma - 1.0);
+  fout[4] = vol * p / (gas_gamma - 1.0);
 }
 
 int

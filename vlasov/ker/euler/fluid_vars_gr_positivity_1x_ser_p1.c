@@ -7,6 +7,7 @@ GKYL_CU_DH int fluid_vars_gr_positivity_1x_ser_p1(double eps, const struct gkyl_
   // geom:     Geometry of the 2 interior Gauss-Legendre nodes (node order of gkyl_dg_conf_nodal). 
   // frame_lo: [d] Frames of the 1 surface Gauss-Legendre nodes of the lower face of direction d. 
   // frame_up: [d] Frames of the 1 surface Gauss-Legendre nodes of the upper face of direction d. 
+  //           A face on an axis of the chart has frames with lenr = 0: its nodes are left out. 
   // fluid:    In/out fluid state sqrt(gamma) [D, S_x, S_y, S_z, tau]; the slopes are scaled toward the cell averages. 
   // Returns -1 (cell average inadmissible at a point: nothing done), or the sum of 1 (D slopes 
   // scaled) and 2 (all slopes scaled for q), 0 when untouched. 
@@ -48,11 +49,15 @@ GKYL_CU_DH int fluid_vars_gr_positivity_1x_ser_p1(double eps, const struct gkyl_
   pt[3][3] = (0.7071067811865475)*Sz[0] + (1.224744871391589)*Sz[1]; 
   pt[3][4] = (0.7071067811865475)*tau[0] + (1.224744871391589)*tau[1]; 
   const struct gkyl_gr_face_frame *fr[4] = {&geom[0].frame, &geom[1].frame, &frame_lo[0][0], &frame_up[0][0]}; 
+  // The points the limiter reads: the interior nodes, and the nodes of the faces off the axes. 
+  int use[4]; 
+  for (int k = 0; k < 4; ++k) use[k] = k < 2 || fr[k]->lenr > 0.0; 
  
   // The cell average in the frame of each point, where it must be admissible. 
   double avg_local[4][5], q_avg[4]; 
   int is_adm = 1; 
   for (int k = 0; k < 4; ++k) { 
+    if (!use[k]) continue; 
     gr_euler_frame_rot_to_local(fr[k]->tau1, fr[k]->tau2, fr[k]->norm, avg, avg_local[k]); 
     q_avg[k] = sr_euler_q(avg_local[k]); 
     is_adm = is_adm && q_avg[k] > 0.0; 
@@ -64,7 +69,7 @@ GKYL_CU_DH int fluid_vars_gr_positivity_1x_ser_p1(double eps, const struct gkyl_
   double theta = 1.0; 
   const double d_min = eps*avg[0]; 
   for (int k = 0; k < 4; ++k) { 
-    if (pt[k][0] < d_min) theta = fmin(theta, (avg[0] - d_min)/(avg[0] - pt[k][0])); 
+    if (use[k] && pt[k][0] < d_min) theta = fmin(theta, (avg[0] - d_min)/(avg[0] - pt[k][0])); 
   } 
   if (theta < 1.0) { 
     for (int i = 1; i < 2; ++i) D[i] *= theta; 
@@ -82,6 +87,7 @@ GKYL_CU_DH int fluid_vars_gr_positivity_1x_ser_p1(double eps, const struct gkyl_
   // cells). 
   theta = 1.0; 
   for (int k = 0; k < 4; ++k) { 
+    if (!use[k]) continue; 
     const double *avg_k = avg_local[k]; 
     const double q_min = eps*q_avg[k]; 
     double pt_local[5]; 

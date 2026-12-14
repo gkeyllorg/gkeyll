@@ -110,6 +110,8 @@ gr_eqn_test_new(int cdim, bool is_ultra_rel, int rp, bool is_curved)
     .metric_func = gkyl_gr_spacetime_eval_metric_point,
     .metric_ctx = &eval_ctx,
     .with_center = true,
+    .with_fluid_terms = true,
+    .jacob_pos = et.pos_map->jacob_pos_host,
   });
   et.node_geom = et.records->node_geom;
   et.face_frame = et.records->face;
@@ -528,7 +530,8 @@ test_curved_vol(int cdim, bool is_ultra_rel)
 }
 
 // Kerr spacetime, each solver and direction. The interface flux of two cells with the same
-// uniform state is, at each surface node, the flux of that state in the coordinates with the
+// state per unit sqrt(gamma) (at each node, sqrt(gamma) of the node times it) is, at each surface
+// node, the flux in the coordinates of that state times sqrt(gamma) of the surface node, with the
 // metric of the node. The two cells of a face take opposite increments of their cell averages
 // from its stored flux.
 static void
@@ -546,15 +549,25 @@ test_curved_flux(int cdim, bool is_ultra_rel)
         idxl[dir] -= 1;
         long locl = gkyl_range_idx(&et.local_ext, idxl), locc = gkyl_range_idx(&et.local_ext, idxc);
 
-        // The same uniform state in the two cells.
-        double fu[40] = {0.0}, flux[40], q[5], zc[3] = {0.0, 0.0, 0.0};
+        // The same state per unit sqrt(gamma) in the two cells: at each node of a cell,
+        // sqrt(gamma) of the node times it.
+        double ful[40], fuc[40], flux[40], q[5], zc[3] = {0.0, 0.0, 0.0}, inv[3][3];
         struct gkyl_gr_metric_point mp;
         metric_at(&et, idxc, zc, &mp);
         random_state(&et, &mp, &st, q);
+        double sqrt_det_c = sqrt(gkyl_gr_metric_point_inv(&mp, inv));
+        const struct gkyl_gr_node_metric *metric_l = gkyl_array_cfetch(et.records->vol, locl);
+        const struct gkyl_gr_node_metric *metric_c = gkyl_array_cfetch(et.records->vol, locc);
         for (int m = 0; m < ne; ++m) {
-          fu[m * nb] = q[m] * sqrt((double)nb);
+          double nodal_l[8], nodal_c[8];
+          for (int k = 0; k < nb; ++k) {
+            nodal_l[k] = metric_l[k].sqrt_det * q[m] / sqrt_det_c;
+            nodal_c[k] = metric_c[k].sqrt_det * q[m] / sqrt_det_c;
+          }
+          gr_fluid_vars_to_modal_kernels[cdim - 1](nodal_l, &ful[m * nb]);
+          gr_fluid_vars_to_modal_kernels[cdim - 1](nodal_c, &fuc[m * nb]);
         }
-        et.eqn->face_flux_term(et.eqn, dir, et.grid.dx, idxc, locl, locc, fu, fu, flux);
+        et.eqn->face_flux_term(et.eqn, dir, et.grid.dx, idxc, locl, locc, ful, fuc, flux);
         for (int n = 0; n < nsurf; ++n) {
           // Surface node n of the lower face of the cell (the last direction fastest) and the
           // surface expansion of the flux there.
@@ -569,8 +582,14 @@ test_curved_flux(int cdim, bool is_ultra_rel)
               bit -= 1;
             }
           }
+          // The flux of the state with sqrt(gamma) of the surface node.
+          double q_face[5];
           metric_at(&et, idxc, z, &mp);
-          coord_flux(&et, &mp, dir, q, ref);
+          double sqrt_det_face = sqrt(gkyl_gr_metric_point_inv(&mp, inv));
+          for (int m = 0; m < ne; ++m) {
+            q_face[m] = sqrt_det_face * q[m] / sqrt_det_c;
+          }
+          coord_flux(&et, &mp, dir, q_face, ref);
           for (int m = 0; m < ne; ++m) {
             // Surface basis of p = 1: 1, then the transverse coordinates, then their product,
             // orthonormal on [-1, 1]^(cdim-1).
@@ -603,12 +622,101 @@ test_curved_flux(int cdim, bool is_ultra_rel)
       }
     }
     TEST_CHECK(worst_same < 1.0e-13);
-    TEST_MSG("flux of equal states, solver %d: %g", rp, worst_same);
+    TEST_MSG("flux of the same state per unit sqrt(gamma), solver %d: %g", rp, worst_same);
     TEST_CHECK(worst_cons < 1.0e-14);
     TEST_MSG("increments of the two cells, solver %d: %g", rp, worst_cons);
 
     gr_eqn_test_release(&et);
   }
+}
+
+// Kerr spacetime: a gas at rest for the Eulerian observers with a uniform pressure, the state of
+// every node being sqrt(gamma) of the node times the same state. The pressure terms of the fluxes
+// and of the source cancel: the momentum of a cell changes at the rate of the rest of its source,
+// -sqrt(gamma) (E + p) d_i alpha at the nodes, to round-off.
+static void
+test_curved_balance(int cdim, bool is_ultra_rel)
+{
+  struct gr_eqn_test et = gr_eqn_test_new(cdim, is_ultra_rel, 0, true);
+  int nb = et.basis.num_basis, ne = et.num_eq, ncomp = ne * nb, nsurf = 1 << (cdim - 1);
+  gr_fluid_vars_nodal_t to_nodal = gr_fluid_vars_to_nodal_kernels[cdim - 1];
+  gr_fluid_vars_nodal_t to_modal = gr_fluid_vars_to_modal_kernels[cdim - 1];
+  struct dg_gr_euler *gr_euler = container_of(et.eqn, struct dg_gr_euler, eqn);
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, et.local_ext.volume);
+
+  // The state per unit sqrt(gamma): at rest it does not depend on the metric.
+  int idxc[3] = {2, 2, 1};
+  double zc[3] = {0.0, 0.0, 0.0}, vel[3] = {0.0, 0.0, 0.0}, q0[5], inv[3][3];
+  struct gkyl_gr_metric_point mp;
+  metric_at(&et, idxc, zc, &mp);
+  if (is_ultra_rel) {
+    gkyl_wv_gr_ultra_rel_euler_cons_vars(et.wv, &mp, 1.2, vel, q0);
+  } else {
+    gkyl_wv_gr_euler_cons_vars(et.wv, &mp, 1.0, 0.3, vel, q0);
+  }
+  double sqrt_det0 = sqrt(gkyl_gr_metric_point_inv(&mp, inv));
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &et.local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&et.local_ext, iter.idx);
+    const struct gkyl_gr_node_metric *metric = gkyl_array_cfetch(et.records->vol, loc);
+    double *f = gkyl_array_fetch(fluid, loc);
+    for (int m = 0; m < ne; ++m) {
+      double nodal[8];
+      for (int n = 0; n < nb; ++n) {
+        nodal[n] = metric[n].sqrt_det * q0[m] / sqrt_det0;
+      }
+      to_modal(nodal, &f[m * nb]);
+    }
+  }
+  gkyl_dg_calc_gr_fluid_vars_advance(et.calc, &et.local, fluid, et.prim);
+
+  // Right side of the cell: the volume term and the fluxes of its faces.
+  long locc = gkyl_range_idx(&et.local_ext, idxc);
+  const double *fc = gkyl_array_cfetch(fluid, locc);
+  double rhs[40] = {0.0}, xc[3], jacob_pos[6] = {1.0, 1.0, 1.0, 1.0, 1.0, 1.0};
+  gkyl_rect_grid_cell_center(&et.grid, idxc, xc);
+  et.eqn->vol_term(et.eqn, xc, et.grid.dx, idxc, fc, rhs);
+  for (int dir = 0; dir < cdim; ++dir) {
+    int idxl[3] = {2, 2, 1}, idxu[3] = {2, 2, 1};
+    idxl[dir] -= 1;
+    idxu[dir] += 1;
+    long locl = gkyl_range_idx(&et.local_ext, idxl), locu = gkyl_range_idx(&et.local_ext, idxu);
+    double flux_lo[40], flux_up[40];
+    et.eqn->face_flux_term(
+      et.eqn, dir, et.grid.dx, idxc, locl, locc, gkyl_array_cfetch(fluid, locl), fc, flux_lo
+    );
+    et.eqn->face_flux_term(
+      et.eqn, dir, et.grid.dx, idxu, locc, locu, fc, gkyl_array_cfetch(fluid, locu), flux_up
+    );
+    gr_euler->surf[dir](xc, et.grid.dx, jacob_pos, flux_lo, flux_up, rhs);
+  }
+  TEST_CHECK(nsurf * ne <= 40);
+
+  // The rest of the source at the nodes: -sqrt(gamma) (E + p) d_i alpha.
+  const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(et.node_geom, locc);
+  const double *prim = gkyl_array_cfetch(et.prim, locc);
+  double energy[8], dens[8] = {0.0}, worst = 0.0, scale = 0.0;
+  to_nodal(&fc[(is_ultra_rel ? 0 : 4) * nb], energy);
+  if (!is_ultra_rel) {
+    to_nodal(&fc[0], dens);
+  }
+  for (int i = 0; i < 3; ++i) {
+    double nodal[8], ref[8];
+    for (int n = 0; n < nb; ++n) {
+      nodal[n] = -(energy[n] + dens[n] + prim[3 * nb + n]) * geom[n].metric.dlapse[i];
+    }
+    to_modal(nodal, ref);
+    for (int k = 0; k < nb; ++k) {
+      worst = fmax(worst, fabs(rhs[(1 + i) * nb + k] - ref[k]));
+      scale = fmax(scale, fabs(prim[3 * nb]) / et.grid.dx[0]);
+    }
+  }
+  TEST_CHECK(worst < 1.0e-12 * scale);
+  TEST_MSG("momentum rate minus the rest of the source: %g (scale %g)", worst, scale);
+
+  gkyl_array_release(fluid);
+  gr_eqn_test_release(&et);
 }
 
 // Inside the horizon of a Schwarzschild hole on the x axis every characteristic moves toward
@@ -659,6 +767,8 @@ test_horizon_flux(bool is_ultra_rel)
       gkyl_gr_spacetime_metric_point(et.spacetime, 0.0, 0.5 + rnd(&st), 0.0, 0.0, &mp);
       gkyl_gr_metric_point_face_frame(&mp, ex, ey, ez, &frame);
       double ql[5], qr[5], fl[10] = {0.0}, fr[10] = {0.0}, flux[5], ref[5];
+      // The states of the two sides carry sqrt(gamma) of the node: unit factors of the traces.
+      const double dens[2] = {1.0, 1.0};
       random_state(&et, &mp, &st, ql);
       random_state(&et, &mp, &st, qr);
       for (int m = 0; m < et.num_eq; ++m) {
@@ -667,11 +777,11 @@ test_horizon_flux(bool is_ultra_rel)
       }
       if (is_ultra_rel) {
         dg_gr_ultra_rel_euler_flux_surf_kernels[0].kernels[0](
-          &par_ultra_rel, dx, jacob_pos, jacob_pos, &frame, fl, fr, flux
+          &par_ultra_rel, dx, jacob_pos, jacob_pos, &frame, dens, fl, fr, flux
         );
       } else {
         dg_gr_euler_flux_surf_kernels[0].kernels[0](
-          &par_euler, dx, jacob_pos, jacob_pos, &frame, fl, fr, flux
+          &par_euler, dx, jacob_pos, jacob_pos, &frame, dens, fl, fr, flux
         );
       }
       coord_flux(&et, &mp, 0, qr, ref);
@@ -1020,6 +1130,36 @@ test_curved_flux_ultra_rel_3x(void)
   test_curved_flux(3, true);
 }
 void
+test_curved_balance_euler_1x(void)
+{
+  test_curved_balance(1, false);
+}
+void
+test_curved_balance_euler_2x(void)
+{
+  test_curved_balance(2, false);
+}
+void
+test_curved_balance_euler_3x(void)
+{
+  test_curved_balance(3, false);
+}
+void
+test_curved_balance_ultra_rel_1x(void)
+{
+  test_curved_balance(1, true);
+}
+void
+test_curved_balance_ultra_rel_2x(void)
+{
+  test_curved_balance(2, true);
+}
+void
+test_curved_balance_ultra_rel_3x(void)
+{
+  test_curved_balance(3, true);
+}
+void
 test_horizon_flux_euler(void)
 {
   test_horizon_flux(false);
@@ -1091,14 +1231,42 @@ test_curved_limiter_ultra_rel_3x(void)
   test_curved_limiter(3, true);
 }
 
+// Node values of q, the state W of a cell divided by sqrt(gamma) at the interior nodes with the
+// momentum by its components along the legs of the frame of each node.
+static void
+test_limiter_q_nodal(
+  const struct gr_eqn_test *et, const struct gkyl_gr_node_geom *geom, const double *fluid,
+  double qn[5][8]
+)
+{
+  int nb = et->basis.num_basis;
+  gr_fluid_vars_nodal_t to_nodal = gr_fluid_vars_to_nodal_kernels[et->cdim - 1];
+  double inv[3][3];
+  for (int m = 0; m < et->num_eq; ++m) {
+    to_nodal(&fluid[m * nb], qn[m]);
+  }
+  for (int n = 0; n < nb; ++n) {
+    const struct gkyl_gr_face_frame *frame = &geom[n].frame;
+    double sqrt_det = sqrt(gkyl_gr_metric_point_inv(&geom[n].metric, inv));
+    double mom[3] = {qn[1][n], qn[2][n], qn[3][n]};
+    qn[1][n] = mom[0] * frame->norm[0] + mom[1] * frame->norm[1] + mom[2] * frame->norm[2];
+    qn[2][n] = mom[0] * frame->tau1[0] + mom[1] * frame->tau1[1] + mom[2] * frame->tau1[2];
+    qn[3][n] = mom[0] * frame->tau2[0] + mom[1] * frame->tau2[1] + mom[2] * frame->tau2[2];
+    for (int m = 0; m < et->num_eq; ++m) {
+      qn[m][n] = qn[m][n] / sqrt_det;
+    }
+  }
+}
+
 // Kerr spacetime: the limiter of the updater acts on q, the state W divided by sqrt(gamma) at the
-// interior nodes. (1) A q linear in the coordinates about an admissible state of the center of the
-// grid: the limiter leaves W unchanged to round-off, while the limiter of W itself clips it.
+// interior nodes with the momentum by its components along the legs of the frame of each node.
+// (1) A q linear in the coordinates about an admissible state of the center of the
+// grid: the limiter leaves W unchanged to round-off.
 // (1b) The same q in the local cells, the ghost cells holding copies of their boundary cells, and
 // the ghost rules of the 2 cdim edges: the ghost rules set the ghost cell averages of q and W is
 // unchanged to round-off, while ghost rules that set those of W before the limiter clip it.
-// (2) Random cells: the cell averages of W are unchanged bitwise, and W/sqrt(gamma) at the nodes
-// differs from the limited q by a constant per cell and component.
+// (2) Random cells: the cell averages of W are unchanged bitwise, and q of the limited W at the
+// nodes differs from the limited q by a constant per cell and component.
 static void
 test_curved_limiter_q(int cdim, bool is_ultra_rel)
 {
@@ -1134,15 +1302,23 @@ test_curved_limiter_q(int cdim, bool is_ultra_rel)
     double *f = gkyl_array_fetch(fluid, loc), xc[3], wn[5][8];
     gkyl_rect_grid_cell_center(&et.grid, iter.idx, xc);
     for (int n = 0; n < nb; ++n) {
-      double sqrt_det = sqrt(gkyl_gr_metric_point_inv(&geom[n].metric, inv));
+      double sqrt_det = sqrt(gkyl_gr_metric_point_inv(&geom[n].metric, inv)), qn[5];
       for (int m = 0; m < ne; ++m) {
-        double qn = q0[m];
+        qn[m] = q0[m];
         for (int d = 0; d < cdim; ++d) {
           double z = ((n >> (cdim - 1 - d)) & 1) ? 1.0 / sqrt(3.0) : -1.0 / sqrt(3.0);
           double x = xc[d] + 0.5 * et.grid.dx[d] * z;
-          qn += (m % 2 ? -0.03 : 0.03) * q0[0] * (d + 1) * (x - xm[d]);
+          qn[m] += (m % 2 ? -0.03 : 0.03) * q0[0] * (d + 1) * (x - xm[d]);
         }
-        wn[m][n] = sqrt_det * qn;
+        wn[m][n] = sqrt_det * qn[m];
+      }
+      // The momentum of W: index down in the coordinate basis.
+      double recip[3][3];
+      gkyl_gr_metric_point_recip_triple(
+        geom[n].frame.norm, geom[n].frame.tau1, geom[n].frame.tau2, recip[0], recip[1], recip[2]
+      );
+      for (int i = 0; i < 3; ++i) {
+        wn[1 + i][n] = sqrt_det * (qn[1] * recip[0][i] + qn[2] * recip[1][i] + qn[3] * recip[2][i]);
       }
     }
     for (int m = 0; m < ne; ++m) {
@@ -1150,18 +1326,10 @@ test_curved_limiter_q(int cdim, bool is_ultra_rel)
     }
   }
   gkyl_array_copy(fluid0, fluid);
-  gkyl_array_copy(q, fluid);
   gkyl_dg_calc_gr_fluid_vars_limiter(et.calc, &et.local, 0, 0, fluid);
-  gkyl_range_iter_init(&iter, &et.local);
-  while (gkyl_range_iter_next(&iter)) {
-    gr_fluid_vars_limiter_cell(et.calc, &et.local, iter.idx, q);
-  }
   double change_linear = array_diff(&et.local, fluid, fluid0);
-  double change_w = array_diff(&et.local, q, fluid0);
   TEST_CHECK(change_linear < 1.0e-14);
   TEST_MSG("linear q: W changes by %g", change_linear);
-  TEST_CHECK(change_w > 1.0e-5);
-  TEST_MSG("linear q: the limiter of W changes it by %g", change_w);
 
   // (1b) Ghost cells: copies of their boundary cells, and the ghost rules of every edge.
   int ghost_w[3] = {1, 1, 1}, num_ghost = 0;
@@ -1223,14 +1391,10 @@ test_curved_limiter_q(int cdim, bool is_ultra_rel)
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&et.local_ext, iter.idx);
     const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(et.node_geom, loc);
-    const double *f = gkyl_array_cfetch(fluid, loc);
-    double *qc = gkyl_array_fetch(q, loc), nodal[8];
+    double *qc = gkyl_array_fetch(q, loc), qn[5][8];
+    test_limiter_q_nodal(&et, geom, gkyl_array_cfetch(fluid, loc), qn);
     for (int m = 0; m < ne; ++m) {
-      to_nodal(&f[m * nb], nodal);
-      for (int n = 0; n < nb; ++n) {
-        nodal[n] = nodal[n] / sqrt(gkyl_gr_metric_point_inv(&geom[n].metric, inv));
-      }
-      to_modal(nodal, &qc[m * nb]);
+      to_modal(qn[m], &qc[m * nb]);
     }
   }
   gkyl_dg_calc_gr_fluid_vars_limiter(et.calc, &et.local, 0, 0, fluid);
@@ -1246,13 +1410,14 @@ test_curved_limiter_q(int cdim, bool is_ultra_rel)
     const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(et.node_geom, loc);
     const double *f = gkyl_array_cfetch(fluid, loc), *f0 = gkyl_array_cfetch(fluid0, loc);
     const double *qc = gkyl_array_cfetch(q, loc);
+    double qwn[5][8];
+    test_limiter_q_nodal(&et, geom, f, qwn);
     for (int m = 0; m < ne; ++m) {
       avg_kept = avg_kept && f[m * nb] == f0[m * nb];
-      double wn[8], qn[8], lo = INFINITY, hi = -INFINITY;
-      to_nodal(&f[m * nb], wn);
+      double qn[8], lo = INFINITY, hi = -INFINITY;
       to_nodal(&qc[m * nb], qn);
       for (int n = 0; n < nb; ++n) {
-        double offset = wn[n] / sqrt(gkyl_gr_metric_point_inv(&geom[n].metric, inv)) - qn[n];
+        double offset = qwn[m][n] - qn[n];
         lo = fmin(lo, offset);
         hi = fmax(hi, offset);
         scale = fmax(scale, fabs(qn[n]));
@@ -1264,7 +1429,7 @@ test_curved_limiter_q(int cdim, bool is_ultra_rel)
   TEST_CHECK(avg_kept);
   TEST_CHECK(spread < 1.0e-14 * scale);
   TEST_MSG(
-    "random cells: W/sqrt(gamma) - q_lim varies by %g over the nodes (scale %g)", spread, scale
+    "random cells: q of the limited W - q_lim varies by %g over the nodes (scale %g)", spread, scale
   );
   TEST_CHECK(change > 1.0e-3);
   TEST_MSG("random cells: the limiter changes W by %g", change);
@@ -1331,6 +1496,12 @@ TEST_LIST = {
   {"curved_flux_ultra_rel_1x", test_curved_flux_ultra_rel_1x},
   {"curved_flux_ultra_rel_2x", test_curved_flux_ultra_rel_2x},
   {"curved_flux_ultra_rel_3x", test_curved_flux_ultra_rel_3x},
+  {"curved_balance_euler_1x", test_curved_balance_euler_1x},
+  {"curved_balance_euler_2x", test_curved_balance_euler_2x},
+  {"curved_balance_euler_3x", test_curved_balance_euler_3x},
+  {"curved_balance_ultra_rel_1x", test_curved_balance_ultra_rel_1x},
+  {"curved_balance_ultra_rel_2x", test_curved_balance_ultra_rel_2x},
+  {"curved_balance_ultra_rel_3x", test_curved_balance_ultra_rel_3x},
   {"horizon_flux_euler", test_horizon_flux_euler},
   {"horizon_flux_ultra_rel", test_horizon_flux_ultra_rel},
   {"flat_limiter_euler_1x", test_flat_limiter_euler_1x},

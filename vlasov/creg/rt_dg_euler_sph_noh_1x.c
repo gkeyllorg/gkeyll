@@ -1,23 +1,25 @@
 // Noh's spherical implosion in the spherical chart of flat space with the DG Euler solver (1x), the
 // HLLC flux and the characteristic slope limiter: W. F. Noh (1987), "Errors for calculations of
 // strong shocks using an artificial viscosity and an artificial heat flux", Journal of
-// Computational Physics 72 (1): 78-120, set up as rt_dg_euler_cyl_noh_1x. The chart (geometry)
-// has the coordinates (r, theta, phi), here at theta = pi/2; the state is [rho, S_r, S_theta,
-// S_phi, E] with the momentum covariant, evolved with the volume element r^2. A gas of density 1
-// with gamma = 5/3 and the pressure 1e-6 of rt_dg_euler_noh_2x moves toward the origin at unit
-// speed on r < 1; the edge r = 0 is the origin (an axis edge) and the outer edge copies;
-// t_end = 0.6. Exact solution: a shock at r = (gamma - 1) t / 2 = 0.2, the gas at rest with density
+// Computational Physics 72 (1): 78-120, set up as rt_dg_euler_cyl_noh_1x. The chart (geometry) has
+// the coordinates (r, theta, phi), here at theta = pi/2; the state is [rho, S_r, S_theta, S_phi, E]
+// with the momentum covariant, evolved with the volume element r^2; the initial condition and the
+// output hold the state times r^2 (the primitive variables are written without it). A gas of
+// density 1 with gamma = 5/3 and the pressure 1e-6 of rt_dg_euler_noh_2x moves toward the origin at
+// unit speed on r < 1; the edge r = 0 is the origin (an axis edge) and the outer edge copies; t_end
+// = 0.6. Exact solution: a shock at r = (gamma - 1) t / 2 = 0.2, the gas at rest with density
 // ((gamma + 1) / (gamma - 1))^3 = 64 and pressure 64/3 behind it and density (1 + t/r)^2 ahead of
 // it. The copy edge is not the exact inflow: what it changes moves inward at unit speed and stays
 // in r > 0.4 (derived: 1 - t_end), so the figures are taken in r < 0.35.
 //
-// Figures of merit (serendipity p1, 128 cells, 300 steps), a cell average being the integral of the
-// written expansion over the cell with the volume element r^2, over the volume of the cell: over
-// the cells with centres in r < 0.15 the density cell averages have the mean 61.58 and lie in
-// [57.38, 64.84], except in the two cells next to the origin, which have 166.5 and 97.33 at the
-// pressures 20.75 and 20.76; the shock, where they fall through 40, is at r = 0.2028; over r < 0.35
-// they differ from the exact cell averages by 3.7% of their mean (L1, weighted with the cell
-// volumes), and between r = 0.25 and 0.35 by up to 6.9e-4.
+// Figures of merit (serendipity p1, 128 cells, 300 steps), a cell average of the state being the
+// integral of the written expansion over the cell, over the volume of the cell, and one of a
+// primitive variable the same with the volume element r^2: over the cells with centres in r < 0.15
+// the density cell averages have the mean 61.58 and lie in [57.38, 64.84], except in the two cells
+// next to the origin, which have 166.5 and 97.33 at the pressures 20.75 and 20.76; the shock, where
+// they fall through 40, is at r = 0.2028; over r < 0.35 they differ from the exact cell averages by
+// 3.7% of their mean (L1, weighted with the cell volumes), and between r = 0.25 and 0.35 by up to
+// 6.9e-4.
 
 #include <math.h>
 #include <stdio.h>
@@ -116,17 +118,22 @@ evalEulerInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fo
   struct euler_sph_noh_ctx *app = ctx;
   double gas_gamma = app->gas_gamma;
 
+  double r = xn[0];
+
   // Uniform gas moving toward the origin at the speed u0.
   double rho = app->rho0;
   double ur = -app->u0;
   double p = app->p0;
 
-  // Set fluid mass density, covariant momentum density and total energy density.
-  fout[0] = rho;
-  fout[1] = rho * ur;
+  double vol = r * r; // Volume element of the chart.
+
+  // Set the state times the volume element of the chart: fluid mass density, covariant momentum
+  // density and total energy density.
+  fout[0] = vol * rho;
+  fout[1] = vol * rho * ur;
   fout[2] = 0.0;
   fout[3] = 0.0;
-  fout[4] = p / (gas_gamma - 1.0) + 0.5 * rho * ur * ur;
+  fout[4] = vol * (p / (gas_gamma - 1.0) + 0.5 * rho * ur * ur);
 }
 
 int

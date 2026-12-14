@@ -1,9 +1,10 @@
 -- Constant advection out of a box with a fixed-function boundary condition at the inflow, using
 -- a serendipity p2 DG discretization of the advection equation.
 -- The initial state 1 + sin(x)/2 leaves through the upper boundary (copy) at unit speed. The
--- lower boundary (fixed function) keeps the ghost cell at the initial state of the first cell,
--- so the inflow is steady at the value that cell has on its upper face, and after two crossing
--- times (t = 4 pi) the solution must be uniform at that value.
+-- lower boundary (fixed function) keeps the ghost cell at its initial condition, the projection
+-- of 1 + sin(x)/2 in the cell below x = 0, so the inflow is steady at the value that projection
+-- has on the boundary (1.000249; the initial state there is 1), and after two crossing times
+-- (t = 4 pi) the solution must be uniform at that value.
 -- Figure of merit (16 cells): maximum deviation from the inflow value below 5e-14.
 
 local Vlasov = G0.Vlasov

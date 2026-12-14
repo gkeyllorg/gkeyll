@@ -959,17 +959,17 @@ vm_pkpm_species_init(struct gkyl_vm *pkpm, struct gkyl_vlasov_app *app, struct v
     int nc_fluid = 5 * app->basis.num_basis;
     if (s->kinetic->lower_bc[d].type == GKYL_SPECIES_FIXED_FUNC) {
       s->kinetic->bc_buffer_lo_fixed[d] =
-        mkarr(app->use_gpu, s->kinetic->f->ncomp, s->kinetic->lower_skin[d].volume);
+        mkarr(app->use_gpu, s->kinetic->f->ncomp, s->kinetic->lower_ghost[d].volume);
     }
     if (s->kinetic->upper_bc[d].type == GKYL_SPECIES_FIXED_FUNC) {
       s->kinetic->bc_buffer_up_fixed[d] =
-        mkarr(app->use_gpu, s->kinetic->f->ncomp, s->kinetic->upper_skin[d].volume);
+        mkarr(app->use_gpu, s->kinetic->f->ncomp, s->kinetic->upper_ghost[d].volume);
     }
     if (s->fluid->lower_bc[d] == GKYL_SPECIES_FIXED_FUNC) {
-      s->fluid->bc_buffer_lo_fixed[d] = mkarr(app->use_gpu, nc_fluid, app->lower_skin[d].volume);
+      s->fluid->bc_buffer_lo_fixed[d] = mkarr(app->use_gpu, nc_fluid, app->lower_ghost[d].volume);
     }
     if (s->fluid->upper_bc[d] == GKYL_SPECIES_FIXED_FUNC) {
-      s->fluid->bc_buffer_up_fixed[d] = mkarr(app->use_gpu, nc_fluid, app->upper_skin[d].volume);
+      s->fluid->bc_buffer_up_fixed[d] = mkarr(app->use_gpu, nc_fluid, app->upper_ghost[d].volume);
     }
   }
 
@@ -1144,8 +1144,8 @@ vm_pkpm_kinetic_species_project(
   }
 }
 
-// Initial distributions of the kinetic aspect, copied into the buffers of the fixed-function
-// boundary conditions.
+// Initial distributions of the kinetic aspect; those of the ghost cells are copied into the
+// buffers of the fixed-function boundary conditions.
 static void
 vm_pkpm_kinetic_species_apply_ic(gkyl_vlasov_app *app, struct vm_species *kin, double t0)
 {
@@ -1153,13 +1153,14 @@ vm_pkpm_kinetic_species_apply_ic(gkyl_vlasov_app *app, struct vm_species *kin, d
     app, kin, kin->info.projection[0].func, kin->info.projection[0].ctx_func, t0
   );
 
-  // copy the initial conditions into the buffers of the fixed-function boundary conditions
+  // copy the initial conditions of the ghost cells into the buffers of the fixed-function
+  // boundary conditions
   for (int d = 0; d < app->cdim; ++d) {
     if (kin->lower_bc[d].type == GKYL_SPECIES_FIXED_FUNC) {
-      gkyl_bc_basic_buffer_fixed_func(kin->bc_lo[d], kin->bc_buffer_lo_fixed[d], kin->f);
+      gkyl_array_copy_to_buffer(kin->bc_buffer_lo_fixed[d]->data, kin->f, &kin->lower_ghost[d]);
     }
     if (kin->upper_bc[d].type == GKYL_SPECIES_FIXED_FUNC) {
-      gkyl_bc_basic_buffer_fixed_func(kin->bc_up[d], kin->bc_buffer_up_fixed[d], kin->f);
+      gkyl_array_copy_to_buffer(kin->bc_buffer_up_fixed[d]->data, kin->f, &kin->upper_ghost[d]);
     }
   }
 }
@@ -1213,8 +1214,8 @@ vm_pkpm_fluid_species_project(
   }
 }
 
-// Initial fluid state of a PKPM species, with the applied acceleration of the initial time, copied
-// into the buffers of the fixed-function boundary conditions.
+// Initial fluid state of a PKPM species, with the applied acceleration of the initial time; that
+// of the ghost cells is copied into the buffers of the fixed-function boundary conditions.
 static void
 vm_pkpm_fluid_species_project_ic(gkyl_vlasov_app *app, struct vm_fluid_species *fl, double t0)
 {
@@ -1223,13 +1224,14 @@ vm_pkpm_fluid_species_project_ic(gkyl_vlasov_app *app, struct vm_fluid_species *
   // pre-compute the applied acceleration (it is not recomputed when time-independent)
   vm_fluid_species_calc_app_accel(app, fl, t0);
 
-  // copy the initial conditions into the buffers of the fixed-function boundary conditions
+  // copy the initial conditions of the ghost cells into the buffers of the fixed-function
+  // boundary conditions
   for (int d = 0; d < app->cdim; ++d) {
     if (fl->lower_bc[d] == GKYL_SPECIES_FIXED_FUNC) {
-      gkyl_bc_basic_buffer_fixed_func(fl->bc_lo[d], fl->bc_buffer_lo_fixed[d], fl->fluid);
+      gkyl_array_copy_to_buffer(fl->bc_buffer_lo_fixed[d]->data, fl->fluid, &app->lower_ghost[d]);
     }
     if (fl->upper_bc[d] == GKYL_SPECIES_FIXED_FUNC) {
-      gkyl_bc_basic_buffer_fixed_func(fl->bc_up[d], fl->bc_buffer_up_fixed[d], fl->fluid);
+      gkyl_array_copy_to_buffer(fl->bc_buffer_up_fixed[d]->data, fl->fluid, &app->upper_ghost[d]);
     }
   }
 }

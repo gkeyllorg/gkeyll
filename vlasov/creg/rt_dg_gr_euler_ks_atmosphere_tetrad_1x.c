@@ -5,14 +5,13 @@
 // Cartesian Kerr-Schild coordinates (the metric of the axis, independent of y and z: with H = M/x,
 // alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H), gamma_xx = 1 + 2H, sqrt(-g) = 1). The gas is at
 // rest with respect to the static observers (u^i = 0, v^x = beta^x/alpha) with h sqrt(1 - 2M/x)
-// uniform and p = K rho^gas_gamma; rho = 1, p = 0.1 at x = 10. Domain [3, 10], 64 cells, both
-// edges held (fixed function), to t = 20.
-// The state is sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down. Variant of
-// rt_dg_gr_euler_ks_atmosphere_1x with the other Riemann solver; DG twin of
-// moments/creg/rt_gr_euler_ks_atmosphere_tetrad.c.
-// Figures of merit (64 cells, polynomial order 1, to t = 20): the cell averages of D differ from
-// the exact ones by 7.56e-3 in L1, relative to the L1 norm of the exact D; by the same measure S_x
-// 1.43e-2 and tau 8.35e-3. The finite-volume twin on the same 64 cells gives 3.83e-2 for D.
+// uniform and p = K rho^gas_gamma; rho = 1, p = 0.1 at x = 10. Domain [3, 10], 64 cells, both edges
+// held (fixed function), to t = 20. The state is sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum
+// index down. Variant of rt_dg_gr_euler_ks_atmosphere_1x with the other Riemann solver; DG twin of
+// moments/creg/rt_gr_euler_ks_atmosphere_tetrad.c. Figures of merit (64 cells, polynomial order 1,
+// to t = 20): the cell averages of D differ from the exact ones by 7.53e-3 in L1, relative to the
+// L1 norm of the exact D; by the same measure S_x 1.42e-2 and tau 8.32e-3. The finite-volume twin
+// on the same 64 cells gives 3.83e-2 for D.
 
 #include <math.h>
 #include <stdio.h>

@@ -134,8 +134,9 @@ vlasov_position_map_c0_linear(
       // sqrt(3/2) from the derivative of the 1D linear basis function. An
       // identity direction gets exactly 1 (that expression is only
       // 1 to round-off), so a uniform grid is bitwise unaffected by the map.
-      double jac = inp_pmap[i].eval_pmap == vlasov_pmap_identity
-        ? 1.0 : (2.0 / cgrid->dx[i]) * 1.224744871391589 * p[1];
+      double jac = inp_pmap[i].eval_pmap == vlasov_pmap_identity ?
+                     1.0 :
+                     (2.0 / cgrid->dx[i]) * 1.224744871391589 * p[1];
       jacob_tot *= jac;
       for (int q = 0; q < num_quad_vol; ++q) {
         jacob_pos_d[i * num_quad_vol + q] = jac;
@@ -313,13 +314,17 @@ gkyl_vlasov_position_map_eval_mc2p(
   struct gkyl_basis b1;
   gkyl_cart_modal_tensor(&b1, 1, 3);
 
-  // Find the (global) index of the cell containing xc, then clamp it to this
-  // rank's interior range: coordinates outside it (ghost cells, whose values the
-  // BCs and the sync overwrite) pick up the nearest local cell's map.
+  // Find the (global) index of the cell containing xc, then clamp it to the
+  // cells of the domain that the arrays of this rank hold (its interior cells
+  // and the cells of the neighboring ranks in its ghost layers, which carry the
+  // map of those cells): coordinates beyond the domain pick up the map of the
+  // nearest cell of the domain.
   int idx_xc[GKYL_MAX_CDIM];
   gkyl_rect_grid_coord_idx(&vpm->grid_pos, xc, idx_xc);
   for (int d = 0; d < cdim; ++d) {
-    idx_xc[d] = GKYL_MAX2(GKYL_MIN2(idx_xc[d], vpm->local_pos.upper[d]), vpm->local_pos.lower[d]);
+    int lower = GKYL_MAX2(vpm->local_ext_pos.lower[d], 1);
+    int upper = GKYL_MIN2(vpm->local_ext_pos.upper[d], vpm->grid_pos.cells[d]);
+    idx_xc[d] = GKYL_MAX2(GKYL_MIN2(idx_xc[d], upper), lower);
   }
 
   // Fetch DG coefficients of the position map in idx_xc.

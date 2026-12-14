@@ -454,17 +454,36 @@ vm_species_new_radiation(
   }
 }
 
+// One projection of the initial condition: in the cells of the rank and in the ghost cells of the
+// fixed-function edges, which hold it.
+static void
+vm_species_project_ic(
+  gkyl_vlasov_app *app, struct vm_species *vms, struct vm_proj *proj, struct gkyl_array *f,
+  double tm
+)
+{
+  vm_species_projection_calc(app, vms, proj, f, tm);
+  for (int d = 0; d < app->cdim; ++d) {
+    if (vms->lower_bc[d].type == GKYL_SPECIES_FIXED_FUNC) {
+      vm_species_projection_calc_ghost(app, vms, proj, d, GKYL_LOWER_EDGE, f);
+    }
+    if (vms->upper_bc[d].type == GKYL_SPECIES_FIXED_FUNC) {
+      vm_species_projection_calc_ghost(app, vms, proj, d, GKYL_UPPER_EDGE, f);
+    }
+  }
+}
+
 static void
 vm_species_apply_ic_dynamic(gkyl_vlasov_app *app, struct vm_species *vms, double tm)
 {
   if (vms->num_init > 1) {
     gkyl_array_clear(vms->f, 0.0);
     for (int k = 0; k < vms->num_init; k++) {
-      vm_species_projection_calc(app, vms, &vms->proj_init[k], vms->f1, tm);
+      vm_species_project_ic(app, vms, &vms->proj_init[k], vms->f1, tm);
       gkyl_array_accumulate(vms->f, 1.0, vms->f1);
     }
   } else {
-    vm_species_projection_calc(app, vms, &vms->proj_init[0], vms->f, tm);
+    vm_species_project_ic(app, vms, &vms->proj_init[0], vms->f, tm);
   }
 
   // Pre-compute applied acceleration in case it's time-independent
@@ -483,13 +502,13 @@ vm_species_apply_ic_dynamic(gkyl_vlasov_app *app, struct vm_species *vms, double
     vm_species_bgk_moms_fixed_temp(app, vms, &vms->bgk, vms->f);
   }
 
-  // Fill the fixed-function BC buffers from the initial condition.
+  // Fill the fixed-function BC buffers from the initial condition of the ghost cells.
   for (int d = 0; d < app->cdim; ++d) {
     if (vms->lower_bc[d].type == GKYL_SPECIES_FIXED_FUNC) {
-      gkyl_bc_basic_buffer_fixed_func(vms->bc_lo[d], vms->bc_buffer_lo_fixed[d], vms->f);
+      gkyl_array_copy_to_buffer(vms->bc_buffer_lo_fixed[d]->data, vms->f, &vms->lower_ghost[d]);
     }
     if (vms->upper_bc[d].type == GKYL_SPECIES_FIXED_FUNC) {
-      gkyl_bc_basic_buffer_fixed_func(vms->bc_up[d], vms->bc_buffer_up_fixed[d], vms->f);
+      gkyl_array_copy_to_buffer(vms->bc_buffer_up_fixed[d]->data, vms->f, &vms->upper_ghost[d]);
     }
   }
 }
@@ -1322,11 +1341,11 @@ vm_species_new_dynamic(
   for (int d = 0; d < cdim; ++d) {
     if (vms->lower_bc[d].type == GKYL_SPECIES_FIXED_FUNC) {
       vms->bc_buffer_lo_fixed[d] =
-        mkarr(app->use_gpu, vms->basis.num_basis, vms->lower_skin[d].volume);
+        mkarr(app->use_gpu, vms->basis.num_basis, vms->lower_ghost[d].volume);
     }
     if (vms->upper_bc[d].type == GKYL_SPECIES_FIXED_FUNC) {
       vms->bc_buffer_up_fixed[d] =
-        mkarr(app->use_gpu, vms->basis.num_basis, vms->upper_skin[d].volume);
+        mkarr(app->use_gpu, vms->basis.num_basis, vms->upper_ghost[d].volume);
     }
   }
 
@@ -1871,6 +1890,25 @@ vm_species_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct 
   vms->num_init = vms->info.num_init;
   for (int k = 0; k < vms->num_init; k++) {
     vm_species_projection_init(app, vms, vms->info.projection[k], &vms->proj_init[k]);
+  }
+  // A fixed-function edge holds the initial condition of its ghost cells. The LTE projection of a
+  // canonical Poisson-bracket species reads the metric, which is sampled in the cells of the rank
+  // only.
+  bool is_can_pb = vms->model_id == GKYL_MODEL_CANONICAL_PB ||
+                   vms->model_id == GKYL_MODEL_CANONICAL_PB_GR;
+  for (int k = 0; k < vms->num_init; k++) {
+    for (int d = 0; d < cdim; ++d) {
+      bool is_fixed = vms->lower_bc[d].type == GKYL_SPECIES_FIXED_FUNC ||
+                      vms->upper_bc[d].type == GKYL_SPECIES_FIXED_FUNC;
+      if (is_can_pb && is_fixed && vms->proj_init[k].proj_id == GKYL_PROJ_VLASOV_LTE) {
+        gkyl_exit(
+          "vm_species: a canonical Poisson-bracket species with an LTE initial condition "
+          "(GKYL_PROJ_VLASOV_LTE) has no fixed-function edges (GKYL_SPECIES_FIXED_FUNC): the "
+          "metric of the projection is not sampled in the ghost cells. Project the initial "
+          "condition as a function (GKYL_PROJ_FUNC)."
+        );
+      }
+    }
   }
 
   // Initialize empty structs. New methods will fill them if specified.

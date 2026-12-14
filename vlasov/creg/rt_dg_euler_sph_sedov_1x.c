@@ -3,21 +3,23 @@
 // Section 4.1 of J. R. Kamm and F. X. Timmes (2007), "On efficient generation of numerically robust
 // Sedov solutions", Los Alamos report LA-UR-07-2849, set up as rt_dg_euler_cyl_sedov_1x. The chart
 // (geometry) has the coordinates (r, theta, phi), here at theta = pi/2; the state is [rho, S_r,
-// S_theta, S_phi, E] with the momentum covariant, evolved with the volume element r^2. A gas at
-// rest with density 1 and gamma = 1.4 fills r < 1.1; the first cell, the ball r < dr, holds the
-// blast energy E = 0.851072 (theirs) as internal energy, so its energy density is E / (4 pi dr^3 /
-// 3); the edge r = 0 is the origin (an axis edge) and the outer edge copies; t_end = 1. The ambient
-// pressure is 1e-12, as in rt_dg_euler_sedov_2x. The exact solution is the spherical similarity
-// solution: a shock with the density jump (gamma + 1) / (gamma - 1) = 6 at R = (E t^2 / (alpha
-// rho0))^(1/5) = 1.0000, with alpha = 0.8511 (their Eq. 12 and Table 4).
+// S_theta, S_phi, E] with the momentum covariant, evolved with the volume element r^2; the initial
+// condition and the output hold the state times r^2 (the primitive variables are written without
+// it). A gas at rest with density 1 and gamma = 1.4 fills r < 1.1; the first cell, the ball r < dr,
+// holds the blast energy E = 0.851072 (theirs) as internal energy, so its energy density is E / (4
+// pi dr^3 / 3); the edge r = 0 is the origin (an axis edge) and the outer edge copies; t_end = 1.
+// The ambient pressure is 1e-12, as in rt_dg_euler_sedov_2x. The exact solution is the spherical
+// similarity solution: a shock with the density jump (gamma + 1) / (gamma - 1) = 6 at R = (E t^2 /
+// (alpha rho0))^(1/5) = 1.0000, with alpha = 0.8511 (their Eq. 12 and Table 4).
 //
-// Figures of merit (serendipity p1, 100 cells, 152300 steps), a cell average being the integral of
-// the written expansion over the cell with the volume element r^2, over the volume of the cell: the
-// shock, where the density cell averages fall through 3.5, is at r = 1.0022; the largest density
-// cell average is 4.407 and the smallest 7.5e-6, in the cell at the origin; the density cell
-// averages differ from those of the similarity solution by 9.7% of the mean density (L1, weighted
-// with the cell volumes); 4 pi times the integrated energy at t = 0 is 0.851072, the deposit; mass
-// and energy change by less than 2e-11 of their initial values.
+// Figures of merit (serendipity p1, 100 cells, 152300 steps), a cell average of the state being the
+// integral of the written expansion over the cell, over the volume of the cell, and one of a
+// primitive variable the same with the volume element r^2: the shock, where the density cell
+// averages fall through 3.5, is at r = 1.0022; the largest density cell average is 4.407 and the
+// smallest 7.5e-6, in the cell at the origin; the density cell averages differ from those of the
+// similarity solution by 9.7% of the mean density (L1, weighted with the cell volumes); 4 pi times
+// the integrated energy at t = 0 is 0.851072, the deposit; mass and energy change by less than
+// 2e-11 of their initial values.
 
 #include <math.h>
 #include <stdio.h>
@@ -135,12 +137,15 @@ evalEulerInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fo
     p = (gas_gamma - 1.0) * app->E_blast / (4.0 / 3.0 * app->pi * dr * dr * dr);
   }
 
-  // Set fluid mass density, covariant momentum density and total energy density.
-  fout[0] = rho;
+  double vol = r * r; // Volume element of the chart.
+
+  // Set the state times the volume element of the chart: fluid mass density, covariant momentum
+  // density and total energy density.
+  fout[0] = vol * rho;
   fout[1] = 0.0;
   fout[2] = 0.0;
   fout[3] = 0.0;
-  fout[4] = p / (gas_gamma - 1.0);
+  fout[4] = vol * p / (gas_gamma - 1.0);
 }
 
 int

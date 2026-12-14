@@ -588,24 +588,31 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
   vm_geom_init(vm, app, app->vm_geom);
 
   // A chart other than the Cartesian one takes the field (D, B) without species, in flat space or
-  // in the spacetime of the app, or Euler and isothermal Euler fluid species
-  // (vm_fluid_species_check_mapped) in flat space without a field. Deferred, not fundamental: the
-  // other field solvers, the general relativistic fluids and the kinetic species have no metric of
-  // a chart.
+  // in the spacetime of the app; general relativistic fluid species in the spacetime of the app,
+  // without a field; or Euler and isothermal Euler fluid species (vm_fluid_species_check_mapped)
+  // in flat space without a field. Deferred, not fundamental: the other field solvers, the other
+  // fluids and the kinetic species have no metric of a chart, and no test covers a general
+  // relativistic fluid with the field in a chart.
   if (vm->geometry.spheroidal_parameter != 0.0 && vm->geometry.chart != GKYL_CHART_SPHEROIDAL) {
     gkyl_exit("gkyl_vlasov_app_new: geometry.spheroidal_parameter is the parameter of the "
               "spheroidal chart.");
   }
   bool is_gr_field_alone = app->has_field && vm->field.field_id == GKYL_FIELD_GR_D_B && ntot == 0;
   if (vm->geometry.chart != GKYL_CHART_CART && !is_gr_field_alone) {
-    if (app->has_field || vm->spacetime.metric) {
-      gkyl_exit("gkyl_vlasov_app_new: a chart (geometry.chart) takes a field or a spacetime "
-                "only as the field (D, B) (GKYL_FIELD_GR_D_B) without species.");
+    if (app->has_field) {
+      gkyl_exit("gkyl_vlasov_app_new: a chart (geometry.chart) takes a field only as the field "
+                "(D, B) (GKYL_FIELD_GR_D_B) without species.");
     }
     for (int i = 0; i < ntot; ++i) {
       if (vm->species[i].type != GKYL_SPECIES_FLUID) {
-        gkyl_exit("gkyl_vlasov_app_new: a chart of flat space (geometry.chart) takes fluid "
-                  "species only.");
+        gkyl_exit("gkyl_vlasov_app_new: a chart (geometry.chart) takes fluid species only.");
+      }
+      enum gkyl_eqn_type eqn_type = vm->species[i].fluid.equation->type;
+      bool is_gr_fluid = eqn_type == GKYL_EQN_GR_EULER || eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER;
+      if (is_gr_fluid != (vm->spacetime.metric != 0)) {
+        gkyl_exit("gkyl_vlasov_app_new: in a chart (geometry.chart) the general relativistic "
+                  "fluid species need the spacetime of the app, and the other fluid species take "
+                  "none.");
       }
     }
   }

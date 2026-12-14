@@ -14,6 +14,9 @@ struct gkyl_dg_gr_euler_auxfields {
   const struct gkyl_array *prim; // Node primitive variables (see gkyl_dg_gr_euler_inp).
   // Records of the geometry (see gkyl_dg_gr_euler_inp).
   const struct gkyl_dg_metric_records *records;
+  // Edges of the range that lie on an axis of the chart ([dir] lower, [dir + cdim] upper): their
+  // faces have no area, take no flux, and no state is formed on them.
+  bool axis[2 * GKYL_MAX_CDIM];
 };
 
 // Input packaged as a struct
@@ -31,7 +34,8 @@ struct gkyl_dg_gr_euler_inp {
   // metric_func on the grid without a map; required): the metric, its gradient and an orthonormal
   // frame at the 2^cdim interior Gauss-Legendre nodes of each cell (node_geom), and the frames of
   // the faces at the surface Gauss-Legendre nodes of the lower faces of each cell, a record per
-  // node of every cell (face).
+  // node of every cell (face). With with_fluid_terms and the Jacobian of pos_map: the factors of
+  // the traces (face_dens) and the pressure factor (press_fac).
   const struct gkyl_dg_metric_records *records;
   // Primitive variables at the same nodes, in the node order of gkyl_dg_conf_nodal and in blocks
   // [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2], as computed by gkyl_dg_calc_gr_fluid_vars_advance
@@ -40,6 +44,9 @@ struct gkyl_dg_gr_euler_inp {
   // Numerical fluxes on the lower faces of each cell, filled by gkyl_dg_conf_flux_surf before the
   // surface terms are evaluated (required).
   const struct gkyl_array *conf_flux_surf;
+  // Edges of the range that lie on an axis of the chart ([dir] lower, [dir + cdim] upper): their
+  // faces have no area, take no flux, and no state is formed on them.
+  bool axis[2 * GKYL_MAX_CDIM];
   bool use_gpu; // Must be false: the object is host only.
 };
 
@@ -55,8 +62,13 @@ struct gkyl_dg_gr_euler_inp {
  * the face-flux term of the object: the Riemann solver of the wave equation object at each
  * surface node, in the orthonormal frame of the face and in the coordinates of the spacetime,
  * with the CFL rate (2p+1) s max(1/J_l, 1/J_r)/dx of the face (J the position-map Jacobian of its
- * two cells, s the largest coordinate speed of the solver over the nodes). There is no boundary
- * surface term.
+ * two cells, s the largest coordinate speed of the solver over the nodes). The state of a side of
+ * a face is the trace of the state of its cell over the trace of the expansion of sqrt(gamma) of
+ * that cell, and the flux carries sqrt(gamma) of the node (face_dens of the records); the pressure
+ * terms of the momentum source are those of the weak derivative of alpha sqrt(gamma) taken with
+ * the nodes of the fluxes (press_fac of the records). A uniform pressure at rest then gives no
+ * rate of change of the momentum, to round-off. A face on an axis of the chart has no flux and no
+ * CFL rate. There is no boundary surface term.
  *
  * @param inp Input parameters defined in gkyl_dg_gr_euler_inp struct.
  * @return Pointer to the equation object.

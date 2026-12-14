@@ -1,18 +1,17 @@
 // Static atmosphere outside the horizon for the general relativistic Euler equations of an ideal
 // gas, p = K rho^gas_gamma along the flow, gas_gamma = 5/3, with the DG solver (1x, polynomial
-// order 1, vertex positivity limiter, geometric source inside each stage) and the Lax flux with
-// the largest speed in the curved coordinates, on the slab through the x axis of a Schwarzschild
-// hole of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of the axis, independent of
-// y and z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H), gamma_xx = 1 + 2H,
-// sqrt(-g) = 1). The gas is at rest with respect to the static observers (u^i = 0, v^x =
-// beta^x/alpha) with h sqrt(1 - 2M/x) uniform and p = K rho^gas_gamma; rho = 1, p = 0.1 at x = 10.
-// Domain [3, 10], 64 cells, both edges held (fixed function), to t = 20.
-// The state is sqrt(gamma) [D, S_x, S_y, S_z, tau], momentum index down. Variant of
-// rt_dg_gr_euler_ks_atmosphere_tetrad_1x with the other Riemann solver; DG twin of
-// moments/creg/rt_gr_euler_ks_atmosphere.c.
-// Figures of merit (64 cells, polynomial order 1, to t = 20): the cell averages of D differ from
-// the exact ones by 4.46e-3 in L1, relative to the L1 norm of the exact D; by the same measure S_x
-// 8.50e-3 and tau 5.02e-3. The finite-volume twin on the same 64 cells gives 2.33e-1 for D.
+// order 1, vertex positivity limiter, geometric source inside each stage) and the Lax flux with the
+// largest speed in the curved coordinates, on the slab through the x axis of a Schwarzschild hole
+// of mass M = 1 in Cartesian Kerr-Schild coordinates (the metric of the axis, independent of y and
+// z: with H = M/x, alpha = (1 + 2H)^(-1/2), beta^x = 2H/(1 + 2H), gamma_xx = 1 + 2H, sqrt(-g) = 1).
+// The gas is at rest with respect to the static observers (u^i = 0, v^x = beta^x/alpha) with h
+// sqrt(1 - 2M/x) uniform and p = K rho^gas_gamma; rho = 1, p = 0.1 at x = 10. Domain [3, 10], 64
+// cells, both edges held (fixed function), to t = 20. The state is sqrt(gamma) [D, S_x, S_y, S_z,
+// tau], momentum index down. Variant of rt_dg_gr_euler_ks_atmosphere_tetrad_1x with the other
+// Riemann solver; DG twin of moments/creg/rt_gr_euler_ks_atmosphere.c. Figures of merit (64 cells,
+// polynomial order 1, to t = 20): the cell averages of D differ from the exact ones by 4.45e-3 in
+// L1, relative to the L1 norm of the exact D; by the same measure S_x 8.48e-3 and tau 5.00e-3. The
+// finite-volume twin on the same 64 cells gives 2.33e-1 for D.
 
 #include <math.h>
 #include <stdio.h>

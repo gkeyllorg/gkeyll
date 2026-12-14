@@ -1458,9 +1458,6 @@ struct vm_fluid_species {
   struct gkyl_bc_basic *bc_up[3];
   // buffers of the fixed-function BCs per direction (allocated for the edges that have one)
   struct gkyl_array *bc_buffer_lo_fixed[3], *bc_buffer_up_fixed[3];
-  // Whether a fixed-function BC holds the initial condition of its ghost cells (GR Euler) or that
-  // of the boundary cells.
-  bool fixed_bc_holds_ghost;
   // Held state of the inflow and open BCs: the initial condition, read in the ghost cells (NULL
   // without such an edge).
   struct gkyl_array *bc_inflow_fixed;
@@ -1512,6 +1509,12 @@ struct vm_fluid_species {
   // The physical state of a state for the output and its primitive variables: physical_func, or
   // on the mapping mapc2p the division into fluid_no_J (over the local range).
   const struct gkyl_array *(*physical_out_func)(
+    gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
+  );
+  // The state of the file of an Euler or isothermal Euler fluid: physical_out_func, or in a chart
+  // of flat space the state without the Jacobian of the map (the physical state times the volume
+  // element of the chart).
+  const struct gkyl_array *(*written_func)(
     gkyl_vlasov_app *app, struct vm_fluid_species *f, const struct gkyl_array *fluid
   );
   // Flow velocity and pressure of a state for the output and the diagnostics of an Euler or
@@ -2410,6 +2413,23 @@ void vm_species_projection_init(
 void vm_species_projection_calc(
   gkyl_vlasov_app *app, const struct vm_species *species, struct vm_proj *proj,
   struct gkyl_array *f, double tm
+);
+
+/**
+ * Complete the species projection in the ghost cells of an edge of the configuration space, the
+ * state a fixed-function boundary holds. Called after vm_species_projection_calc, which projects
+ * the function or the LTE moments there.
+ *
+ * @param app vlasov app object
+ * @param species Species object
+ * @param proj Species projection object
+ * @param dir Direction of the edge
+ * @param edge Edge (lower or upper)
+ * @param f Output distribution function from projection
+ */
+void vm_species_projection_calc_ghost(
+  gkyl_vlasov_app *app, const struct vm_species *species, struct vm_proj *proj, int dir,
+  enum gkyl_edge_loc edge, struct gkyl_array *f
 );
 
 /**
