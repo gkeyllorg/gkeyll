@@ -551,12 +551,14 @@ gk_neut_species_bflux_init(
     // velocity space only, so it has no configuration-space ghost cells.
 
     // Arrays storing moments of the boundary flux, stepped along with f.
+    gk_stepped_moms_init(&bflux->step_moms, bflux->num_boundaries * bflux->num_calc_moms);
     for (int b = 0; b < bflux->num_boundaries; ++b) {
       for (int m = 0; m < bflux->num_calc_moms; m++) {
         int num_mom_comp = bflux->moms_op[m].num_mom;
-        gk_stepped_moms_add(
-          &bflux->step_moms, app->use_gpu, num_mom_comp * app->basis.num_basis,
-          app->local_ext.volume, bflux->boundaries_conf_ghost[b]
+        gk_stepped_moms_init_mom(
+          &bflux->step_moms, b * bflux->num_calc_moms + m, app->use_gpu,
+          num_mom_comp * app->basis.num_basis, app->local_ext.volume,
+          bflux->boundaries_conf_ghost[b]
         );
       }
     }

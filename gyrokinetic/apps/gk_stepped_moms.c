@@ -1,18 +1,24 @@
 #include <gkyl_gyrokinetic_priv.h>
 
-int
-gk_stepped_moms_add(
-  struct gk_stepped_moms *sm, bool use_gpu, long ncomp, long size, const struct gkyl_range *range
+void
+gk_stepped_moms_init(struct gk_stepped_moms *sm, int num)
+{
+  assert(num >= 0 && !sm->f && !sm->range && !sm->fstates);
+  sm->num = num;
+  sm->f = num ? gkyl_calloc(num, sizeof(*sm->f)) : NULL;
+  sm->range = num ? gkyl_calloc(num, sizeof(*sm->range)) : NULL;
+}
+
+void
+gk_stepped_moms_init_mom(
+  struct gk_stepped_moms *sm, int idx, bool use_gpu, long ncomp, long size,
+  const struct gkyl_range *range
 )
 {
-  assert(!sm->fstates);
-  int idx = sm->num++;
+  assert(!sm->fstates && idx >= 0 && idx < sm->num && !sm->f[idx]);
   // Allocate the persistent moment now; remaining fstates follow method selection.
-  sm->f = gkyl_realloc(sm->f, sizeof(*sm->f) * sm->num);
-  sm->range = gkyl_realloc(sm->range, sizeof(*sm->range) * sm->num);
   sm->f[idx] = gkyl_array_clear(mkarr(use_gpu, ncomp, size), 0.0);
   sm->range[idx] = range;
-  return idx;
 }
 
 void

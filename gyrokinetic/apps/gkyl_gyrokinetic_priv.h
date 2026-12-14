@@ -2185,6 +2185,14 @@ void gk_integ_moms_release(const struct gkyl_gyrokinetic_app *app, const struct 
 /** gk_stepped_moms API */
 
 /**
+ * Allocate pointer tables for a fixed number of moments.
+ *
+ * @param sm Empty owned stepped moments object.
+ * @param num Number of moments to initialize with gk_stepped_moms_init_mom.
+ */
+void gk_stepped_moms_init(struct gk_stepped_moms *sm, int num);
+
+/**
  * Acquire f arrays for fstate index 0 and allocate the remaining fstates and rates, initially zero.
  *
  * @param sm Owned moments with f arrays and ranges already initialized.
@@ -2204,14 +2212,15 @@ void gk_stepped_moms_release_fstates(struct gk_stepped_moms *sm);
  * Allocate a zeroed persistent moment and register its range before allocating fstates.
  *
  * @param sm Owned stepped moments, with fstates not yet allocated.
+ * @param idx Moment index in the preallocated pointer tables.
  * @param use_gpu Whether to allocate the array on the GPU.
  * @param ncomp Number of components of the array.
  * @param size Number of cells of the array.
  * @param range Range the array is stepped on.
- * @return Moment index in each fstate and in the accepted rates.
  */
-int gk_stepped_moms_add(
-  struct gk_stepped_moms *sm, bool use_gpu, long ncomp, long size, const struct gkyl_range *range
+void gk_stepped_moms_init_mom(
+  struct gk_stepped_moms *sm, int idx, bool use_gpu, long ncomp, long size,
+  const struct gkyl_range *range
 );
 
 /**

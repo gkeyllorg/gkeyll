@@ -490,9 +490,12 @@ gk_species_source_bgk_init(
     gk_integ_moms_init(app, gks, &src->integ_moms, num_integ_moms, integ_mom_types);
     if (num_integ_moms > 0) {
       // Integrated moments of the source term, stepped along with f.
+      gk_stepped_moms_init(&src->step_moms, num_integ_moms);
       for (int m = 0; m < num_integ_moms; m++) {
         struct gkyl_array *marr = src->integ_moms.ops[m].marr;
-        gk_stepped_moms_add(&src->step_moms, app->use_gpu, marr->ncomp, marr->size, &app->local);
+        gk_stepped_moms_init_mom(
+          &src->step_moms, m, app->use_gpu, marr->ncomp, marr->size, &app->local
+        );
       }
 
       src->update_integrated_diags_rhs_func = gk_species_source_bgk_update_integrated_diags_enabled;
