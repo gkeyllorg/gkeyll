@@ -144,10 +144,7 @@ void
 evalFieldInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   struct plane_wave_2d_ctx *app = ctx;
-  // Physical coordinates of the computational coordinates xn.
-  double xp[2];
-  mapc2p(t, xn, xp, ctx);
-  double x = xp[0], y = xp[1];
+  double x = xn[0], y = xn[1];
 
   double pi = app->pi;
 

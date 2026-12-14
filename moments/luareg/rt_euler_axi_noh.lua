@@ -77,12 +77,13 @@ momentApp = Moments.App.new {
     equation = Euler.new { gasGamma = gas_gamma, rpType = G0.EulerRP.HLLC },
 
     -- Initial conditions function.
-    init = function (t, zc)
-      local theta = zc[2]
+    init = function (t, xn)
+      local x, y = xn[1], xn[2]
+      local r = math.sqrt(x * x + y * y)
 
       -- Uniform gas moving toward the axis.
       local rho, p = rho0, p0
-      local u, v = -u0 * math.cos(theta), -u0 * math.sin(theta)
+      local u, v = -u0 * x / r, -u0 * y / r
 
       return rho, rho * u, rho * v, 0.0, p / (gas_gamma - 1.0) + 0.5 * rho * (u * u + v * v)
     end,

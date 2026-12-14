@@ -57,6 +57,18 @@ enum {
 };
 
 // Species data
+// A user function of the physical coordinates, as the projections of the app evaluate it: at the
+// physical coordinates the mapping mapc2p gives for the computational ones of the grid. Without a
+// mapping eval is the function itself.
+struct moment_phys_func {
+  evalf_t eval; // Function the projection calls, with the computational coordinates.
+  void *eval_ctx; // Its context.
+  evalf_t func; // User function of the physical coordinates.
+  void *ctx; // Its context.
+  evalf_t mapc2p; // Mapping of the app.
+  void *c2p_ctx; // Its context.
+};
+
 struct moment_species {
   int ndim;
   char name[128]; // species name
@@ -139,6 +151,9 @@ struct moment_species {
   void *ctx; // context for initial condition init function
   // pointer to initialization function
   void (*init)(double t, const double *xn, double *fout, void *ctx);
+  // The initial condition, the applied acceleration and the density and temperature sources as
+  // the projections evaluate them.
+  struct moment_phys_func init_func, app_accel_func, nT_source_func;
 
   bool has_app_accel; // flag to indicate there is applied acceleration
   bool app_accel_evolve; // flag to indicate applied acceleration is time-dependent
@@ -202,6 +217,9 @@ struct moment_field {
   void *ctx; // context for initial condition init function
   // pointer to initialization function
   void (*init)(double t, const double *xn, double *fout, void *ctx);
+  // The initial condition, the external field and the applied current as the projections evaluate
+  // them.
+  struct moment_phys_func init_func, ext_em_func, app_current_func;
 
   struct gkyl_wv_eqn *maxwell; // pointer to Maxwell eqn obj
 
@@ -440,6 +458,33 @@ void gkyl_moment_app_nghost(gkyl_moment_app *app, int nghost[3]);
 /** moment_species API */
 
 // Initialize the moment species object
+/**
+ * Set a user function of the physical coordinates up for the projections of the app
+ * (struct moment_phys_func).
+ *
+ * @param app Moment app.
+ * @param func User function of the physical coordinates.
+ * @param ctx Context of the user function.
+ * @param phys_func On output, the function as the projections evaluate it. Its address is the
+ *   context of the projection: it must stay where it is while a projection uses it.
+ */
+void moment_phys_func_init(
+  const struct gkyl_moment_app *app, evalf_t func, void *ctx, struct moment_phys_func *phys_func
+);
+
+/**
+ * Mask of an embedded geometry: the projection of its mask function, a function of the physical
+ * coordinates, on the cells of the local range.
+ *
+ * @param app Moment app.
+ * @param embed_geo Embedded geometry.
+ * @param mask On output, the mask.
+ */
+void moment_embed_mask(
+  const struct gkyl_moment_app *app, const struct gkyl_wv_embed_geo *embed_geo,
+  struct gkyl_array *mask
+);
+
 void moment_species_init(
   const struct gkyl_moment *mom, const struct gkyl_moment_species *mom_sp,
   struct gkyl_moment_app *app, struct moment_species *sp

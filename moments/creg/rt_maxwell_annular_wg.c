@@ -108,9 +108,10 @@ create_ctx(void)
 }
 
 void
-evalFieldInit(double t, const double *GKYL_RESTRICT zc, double *GKYL_RESTRICT fout, void *ctx)
+evalFieldInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
-  double r = zc[0], theta = zc[1];
+  double x = xn[0], y = xn[1];
+  double r = sqrt(x * x + y * y), theta = atan2(y, x);
   struct annular_wg_ctx *app = ctx;
 
   double w_mode = app->w_mode;

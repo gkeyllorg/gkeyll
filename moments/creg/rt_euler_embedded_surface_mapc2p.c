@@ -179,9 +179,7 @@ mapc2p(double t, const double *GKYL_RESTRICT zc, double *GKYL_RESTRICT xp, void 
 void
 evalPhiInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT phi, void *ctx)
 {
-  double x = xn[0], y = xn[1];
-  double xp[2] = {0.0};
-  mapc2p(0.0, xn, xp, ctx);
+  double xp[2] = {xn[0], xn[1]};
 
   struct embedded_ctx *app = ctx;
 
@@ -204,9 +202,7 @@ evalPhiInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT phi,
 void
 evalEulerInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
-  double x = xn[0], y = xn[1];
-  double xp[2] = {0.0};
-  mapc2p(0.0, xn, xp, ctx);
+  double xp[2] = {xn[0], xn[1]};
 
   struct embedded_ctx *app = ctx;
 

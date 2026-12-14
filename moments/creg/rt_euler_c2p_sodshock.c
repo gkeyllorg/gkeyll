@@ -1,5 +1,5 @@
 // Sod-type shock tube problem, testing computational-to-physical coordinate transformation, for the Euler equations.
-// Input parameters match the initial conditions in Section 2.6.2, with the contact discontinuity placed at x = 0.5 in computational coordinates, from the thesis:
+// Input parameters match the initial conditions in Section 2.6.2, with the contact discontinuity placed at x = 0.75 (0.5 in computational coordinates), from the thesis:
 // A. Hakim (2006), "High Resolution Wave Propagation Schemes for Two-Fluid Plasma Simulations",
 // PhD Thesis, University of Washington.
 // https://www.aa.washington.edu/sites/aa/files/research/cpdlab/docs/PhDthesis_hakim.pdf
@@ -99,9 +99,9 @@ create_ctx(void)
 }
 
 void
-evalEulerInit(double t, const double *GKYL_RESTRICT zc, double *GKYL_RESTRICT fout, void *ctx)
+evalEulerInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
-  double x = zc[0];
+  double x = xn[0];
   struct c2p_sodshock_ctx *app = ctx;
 
   double gas_gamma = app->gas_gamma;
@@ -118,7 +118,7 @@ evalEulerInit(double t, const double *GKYL_RESTRICT zc, double *GKYL_RESTRICT fo
   double u = 0.0;
   double p = 0.0;
 
-  if (x < 0.5) {
+  if (x < 0.75) {
     rho = rhol; // Fluid mass density (left).
     u = ul; // Fluid velocity (left).
     p = pl; // Fluid pressure (left).

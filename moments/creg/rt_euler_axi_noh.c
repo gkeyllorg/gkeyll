@@ -110,16 +110,18 @@ create_ctx(void)
 }
 
 void
-evalEulerInit(double t, const double *GKYL_RESTRICT zc, double *GKYL_RESTRICT fout, void *ctx)
+evalEulerInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   struct axi_noh_ctx *app = ctx;
-  double theta = zc[1];
+  double x = xn[0], y = xn[1];
   double gas_gamma = app->gas_gamma;
+
+  double r = sqrt(x * x + y * y);
 
   // Uniform gas moving toward the axis.
   double rho = app->rho0;
-  double u = -app->u0 * cos(theta);
-  double v = -app->u0 * sin(theta);
+  double u = -app->u0 * x / r;
+  double v = -app->u0 * y / r;
   double p = app->p0;
 
   // Set fluid mass density, momentum density and total energy density.

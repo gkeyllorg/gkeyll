@@ -14,6 +14,7 @@ moment_field_init(
 
   fld->ctx = mom_fld->ctx;
   fld->init = mom_fld->init;
+  moment_phys_func_init(app, fld->init, fld->ctx, &fld->init_func);
 
   fld->scheme_type = mom->scheme_type;
 
@@ -219,7 +220,7 @@ moment_field_init(
   gkyl_array_clear(fld->embed_mask, 1.0);
 
   if (maxwell->embed_geo) {
-    gkyl_wv_embed_geo_new_mask(maxwell->embed_geo, &app->grid, &app->local, fld->embed_mask);
+    moment_embed_mask(app, maxwell->embed_geo, fld->embed_mask);
   }
 
   fld->ext_em = mkarr(false, 6, app->local_ext.volume);
@@ -237,8 +238,9 @@ moment_field_init(
     if (mom_fld->ext_em_evolve && mom_fld->t_ramp_E == 0.0) {
       fld->ext_em_evolve = mom_fld->ext_em_evolve;
     }
+    moment_phys_func_init(app, mom_fld->ext_em, mom_fld->ext_em_ctx, &fld->ext_em_func);
     fld->ext_em_proj = gkyl_fv_proj_new(
-      &app->grid, 2, GKYL_MOM_APP_NUM_EXT_EM, mom_fld->ext_em, mom_fld->ext_em_ctx
+      &app->grid, 2, GKYL_MOM_APP_NUM_EXT_EM, fld->ext_em_func.eval, fld->ext_em_func.eval_ctx
     );
   }
 
@@ -261,9 +263,12 @@ moment_field_init(
     if (mom_fld->app_current_evolve && mom_fld->t_ramp_curr == 0.0) {
       fld->app_current_evolve = mom_fld->app_current_evolve;
     }
+    moment_phys_func_init(
+      app, mom_fld->app_current, mom_fld->app_current_ctx, &fld->app_current_func
+    );
     fld->app_current_proj = gkyl_fv_proj_new(
-      &app->grid, 2, GKYL_MOM_APP_NUM_APPLIED_CURRENT, mom_fld->app_current,
-      mom_fld->app_current_ctx
+      &app->grid, 2, GKYL_MOM_APP_NUM_APPLIED_CURRENT, fld->app_current_func.eval,
+      fld->app_current_func.eval_ctx
     );
   }
 

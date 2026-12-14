@@ -81,11 +81,7 @@ momentApp = Moments.App.new {
 
     -- Initial conditions function.
     init = function (t, xn)
-      -- Physical coordinates of the computational coordinates xn.
-      local u, v = xn[1], xn[2]
-      local su = math.sin(2.0 * pi * u / Lx)
-      local x = u + map_amp * su * math.sin(2.0 * pi * v / Ly)
-      local y = v - map_amp * su * math.sin(4.0 * pi * v / Ly)
+      local x, y = xn[1], xn[2]
 
       local phi = (((2.0 * pi) / Lx) * (k_wave_x * x)) + (((2.0 * pi) / Ly) * (k_wave_y * y))
 

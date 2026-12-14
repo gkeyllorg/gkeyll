@@ -17,6 +17,7 @@ moment_species_init(
   sp->is_static = mom_sp->is_static;
   sp->ctx = mom_sp->ctx;
   sp->init = mom_sp->init;
+  moment_phys_func_init(app, sp->init, sp->ctx, &sp->init_func);
 
   sp->eqn_type = mom_sp->equation->type;
   sp->num_equations = mom_sp->equation->num_equations;
@@ -349,8 +350,10 @@ moment_species_init(
     if (mom_sp->app_accel_evolve) {
       sp->app_accel_evolve = mom_sp->app_accel_evolve;
     }
+    moment_phys_func_init(app, mom_sp->app_accel, mom_sp->app_accel_ctx, &sp->app_accel_func);
     sp->app_accel_proj = gkyl_fv_proj_new(
-      &app->grid, 2, GKYL_MOM_APP_NUM_APPLIED_ACCELERATION, mom_sp->app_accel, mom_sp->app_accel_ctx
+      &app->grid, 2, GKYL_MOM_APP_NUM_APPLIED_ACCELERATION, sp->app_accel_func.eval,
+      sp->app_accel_func.eval_ctx
     );
   }
 
@@ -358,7 +361,7 @@ moment_species_init(
   gkyl_array_clear(sp->embed_mask, 1.0);
 
   if (mom_sp->equation->embed_geo) {
-    gkyl_wv_embed_geo_new_mask(mom_sp->equation->embed_geo, &app->grid, &app->local, sp->embed_mask);
+    moment_embed_mask(app, mom_sp->equation->embed_geo, sp->embed_mask);
   }
 
   // Cells whose centre lies in the excision region of the spacetime are masked.
@@ -423,8 +426,11 @@ moment_species_init(
       ctx = mom_sp->nT_source_ctx;
     }
 
-    sp->proj_nT_source =
-      gkyl_fv_proj_new(&app->grid, 2, GKYL_MOM_APP_NUM_NT_SOURCE, mom_sp->nT_source_func, ctx);
+    moment_phys_func_init(app, mom_sp->nT_source_func, ctx, &sp->nT_source_func);
+    sp->proj_nT_source = gkyl_fv_proj_new(
+      &app->grid, 2, GKYL_MOM_APP_NUM_NT_SOURCE, sp->nT_source_func.eval,
+      sp->nT_source_func.eval_ctx
+    );
     sp->nT_source_set_only_once = mom_sp->nT_source_set_only_once;
   }
 

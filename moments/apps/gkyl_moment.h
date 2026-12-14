@@ -181,6 +181,11 @@ struct gkyl_moment_geometry {
   // pointer to mapc2p function: xc are the computational space
   // coordinates and on output xp are the corresponding physical space
   // coordinates.
+  // With a mapping, every function of position of the input (the initial conditions, the applied
+  // acceleration and the density and temperature sources of the species, the external field and
+  // the applied current of the field, the mask function of an embedded geometry) takes the
+  // physical coordinates, and the vector components they give are the Cartesian ones of the
+  // physical space.
   void (*mapc2p)(double t, const double *xc, double *xp, void *ctx);
 
   // Kind of the lower and of the upper edge of every grid direction (ndim entries, all needed):

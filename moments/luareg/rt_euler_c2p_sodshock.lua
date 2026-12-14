@@ -1,5 +1,5 @@
 -- Sod-type shock tube problem, testing computational-to-physical coordinate transformation, for the Euler equations.
--- Input parameters match the initial conditions in Section 2.6.2, with the contact discontinuity placed at x = 0.5 in computational coordinates, from the thesis:
+-- Input parameters match the initial conditions in Section 2.6.2, with the contact discontinuity placed at x = 0.75 (0.5 in computational coordinates), from the thesis:
 -- A. Hakim (2006), "High Resolution Wave Propagation Schemes for Two-Fluid Plasma Simulations",
 -- PhD Thesis, University of Washington.
 -- https://www.aa.washington.edu/sites/aa/files/research/cpdlab/docs/PhDthesis_hakim.pdf
@@ -67,14 +67,14 @@ momentApp = Moments.App.new {
     equation = Euler.new { gasGamma = gas_gamma, rpType = G0.EulerRP.HLLC },
     
     -- Initial conditions function.
-    init = function (t, zc)
-      local x = zc[1]
+    init = function (t, xn)
+      local x = xn[1]
 
       local rho = 0.0
       local u = 0.0
       local p = 0.0
     
-      if x < 0.5 then
+      if x < 0.75 then
         rho = rhol -- Fluid mass density (left).
         u = ul -- Fluid velocity (left).
         p = pl -- Fluid pressure (left).

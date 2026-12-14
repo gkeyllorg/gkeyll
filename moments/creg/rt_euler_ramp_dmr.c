@@ -145,10 +145,10 @@ create_ctx(void)
 }
 
 void
-evalEulerInit(double t, const double *GKYL_RESTRICT zc, double *GKYL_RESTRICT fout, void *ctx)
+evalEulerInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   struct ramp_dmr_ctx *app = ctx;
-  double x = zc[0];
+  double x = xn[0];
   double gas_gamma = app->gas_gamma;
 
   double rho = 0.0;

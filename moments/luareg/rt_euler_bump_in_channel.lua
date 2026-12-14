@@ -95,8 +95,8 @@ momentApp = Moments.App.new {
     equation = Euler.new { gasGamma = gas_gamma, rpType = G0.EulerRP.HLLC },
     
     -- Initial conditions function.
-    init = function (t, zc)
-      local x = zc[1]
+    init = function (t, xn)
+      local x = xn[1]
 
       local rho = 0.0
       local u = 0.0

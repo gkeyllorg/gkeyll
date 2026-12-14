@@ -71,6 +71,45 @@ moment_meta_from_mpack(struct gkyl_msgpack_data *mt)
   return meta;
 }
 
+// Evaluate a user function of the physical coordinates at the physical image of computational
+// coordinates (ctx: a struct moment_phys_func).
+static void
+moment_phys_func_eval(double t, const double *xc, double *fout, void *ctx)
+{
+  const struct moment_phys_func *phys_func = ctx;
+  double xp[3] = {0.0};
+  phys_func->mapc2p(t, xc, xp, phys_func->c2p_ctx);
+  phys_func->func(t, xp, fout, phys_func->ctx);
+}
+
+void
+moment_phys_func_init(
+  const struct gkyl_moment_app *app, evalf_t func, void *ctx, struct moment_phys_func *phys_func
+)
+{
+  *phys_func = (struct moment_phys_func){
+    .eval = app->has_mapc2p ? moment_phys_func_eval : func,
+    .eval_ctx = app->has_mapc2p ? (void *)phys_func : ctx,
+    .func = func,
+    .ctx = ctx,
+    .mapc2p = app->mapc2p,
+    .c2p_ctx = app->c2p_ctx,
+  };
+}
+
+void
+moment_embed_mask(
+  const struct gkyl_moment_app *app, const struct gkyl_wv_embed_geo *embed_geo,
+  struct gkyl_array *mask
+)
+{
+  struct moment_phys_func mask_func;
+  moment_phys_func_init(app, (evalf_t)embed_geo->mask_func, embed_geo->ctx, &mask_func);
+  gkyl_fv_proj *proj = gkyl_fv_proj_new(&app->grid, 1, 1, mask_func.eval, mask_func.eval_ctx);
+  gkyl_fv_proj_advance(proj, 0.0, &app->local, mask);
+  gkyl_fv_proj_release(proj);
+}
+
 gkyl_moment_app *
 gkyl_moment_app_new(struct gkyl_moment *mom)
 {
@@ -340,7 +379,9 @@ gkyl_moment_app_apply_ic_field(gkyl_moment_app *app, double t0)
 
   app->tcurr = t0;
   int num_quad = app->scheme_type == GKYL_MOMENT_MP ? 4 : 2;
-  gkyl_fv_proj *proj = gkyl_fv_proj_new(&app->grid, num_quad, 8, app->field.init, app->field.ctx);
+  gkyl_fv_proj *proj = gkyl_fv_proj_new(
+    &app->grid, num_quad, 8, app->field.init_func.eval, app->field.init_func.eval_ctx
+  );
 
   gkyl_fv_proj_advance(proj, t0, &app->local, app->field.fcurr);
   gkyl_fv_proj_release(proj);
@@ -363,8 +404,8 @@ gkyl_moment_app_apply_ic_species(gkyl_moment_app *app, int sidx, double t0)
   app->tcurr = t0;
   int num_quad = app->scheme_type == GKYL_MOMENT_MP ? 4 : 2;
   gkyl_fv_proj *proj = gkyl_fv_proj_new(
-    &app->grid, num_quad, app->species[sidx].num_equations, app->species[sidx].init,
-    app->species[sidx].ctx
+    &app->grid, num_quad, app->species[sidx].num_equations, app->species[sidx].init_func.eval,
+    app->species[sidx].init_func.eval_ctx
   );
 
   gkyl_fv_proj_advance(proj, t0, &app->local, app->species[sidx].fcurr);

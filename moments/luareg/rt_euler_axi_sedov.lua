@@ -79,8 +79,9 @@ momentApp = Moments.App.new {
     equation = Euler.new { gasGamma = gas_gamma, rpType = G0.EulerRP.HLLC },
 
     -- Initial conditions function.
-    init = function (t, zc)
-      local r = zc[1]
+    init = function (t, xn)
+      local x, y = xn[1], xn[2]
+      local r = math.sqrt(x * x + y * y)
 
       -- Area of the innermost ring of cells (straight-sided cells).
       local rout = rmin + Lr / Nr

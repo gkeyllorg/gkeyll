@@ -114,15 +114,12 @@ mapc2p(double t, const double *GKYL_RESTRICT zc, double *GKYL_RESTRICT xp, void 
 }
 
 void
-evalEulerInit(double t, const double *GKYL_RESTRICT zc, double *GKYL_RESTRICT fout, void *ctx)
+evalEulerInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   struct wavy_vortex_ctx *app = ctx;
   double gas_gamma = app->gas_gamma, beta = app->beta, pi = app->pi, L = app->L;
 
-  // Physical coordinates (x, y) of the computational coordinates.
-  double xp[2];
-  mapc2p(t, zc, xp, ctx);
-  double x = xp[0], y = xp[1];
+  double x = xn[0], y = xn[1];
 
   // Distance to the nearest image of the vortex center (the middle of the box).
   double dx = x - 0.5 * L - L * floor(x / L);

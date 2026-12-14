@@ -67,7 +67,8 @@ momentApp = Moments.App.new {
 
     -- Initial conditions function.
     init = function (t, xn)
-      local r, theta = xn[1], xn[2]
+      local x, y = xn[1], xn[2]
+      local r, theta = math.sqrt(x * x + y * y), math.atan2(y, x)
 
       local E_over_r = E0 / r
       local B_over_r = E0 / light_speed / r

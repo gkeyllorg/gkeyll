@@ -136,9 +136,10 @@ create_ctx(void)
 }
 
 void
-eval10mInit(double t, const double *GKYL_RESTRICT zc, double *GKYL_RESTRICT fout, void *ctx)
+eval10mInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
-  double r = zc[0];
+  double x = xn[0], y = xn[1];
+  double r = sqrt(x * x + y * y);
   struct expanding_axi_sodshock_ctx *app = ctx;
 
   double gas_gamma = app->gas_gamma;

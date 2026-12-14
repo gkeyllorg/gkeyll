@@ -76,9 +76,8 @@ momentApp = Moments.App.new {
     equation = Euler.new { gasGamma = gas_gamma, rpType = G0.EulerRP.HLLC },
 
     -- Initial conditions function.
-    init = function (t, zc)
-      -- Physical coordinates (x, y) of the computational coordinates.
-      local x, y = map(zc)
+    init = function (t, xn)
+      local x, y = xn[1], xn[2]
 
       -- Distance to the nearest image of the vortex center (the middle of the box).
       local dx = x - 0.5 * L - L * math.floor(x / L)

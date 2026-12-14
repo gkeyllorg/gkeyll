@@ -114,10 +114,11 @@ create_ctx(void)
 }
 
 void
-evalEulerInit(double t, const double *GKYL_RESTRICT zc, double *GKYL_RESTRICT fout, void *ctx)
+evalEulerInit(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   struct axi_sedov_ctx *app = ctx;
-  double r = zc[0];
+  double x = xn[0], y = xn[1];
+  double r = sqrt(x * x + y * y);
   double gas_gamma = app->gas_gamma;
 
   // Area of the innermost ring of cells (straight-sided cells).
