@@ -95,12 +95,7 @@ struct arc_length_ctx {
   double xpt_ray_psi0;
   bool xpt_ray_initialized, xpt_anchor_valid;
   bool xpt_ray_branch_valid, xpt_ray_on_right;
-  // Arc-length interval occupied by this block on the current complete contour.
-  // This makes the ray a shared poloidal origin on every radial surface, rather
-  // than overriding only the interface endpoint.
-  double xpt_map_arc_lo, xpt_map_arc_hi;
-  double xpt_map_darc_dtheta;
-  bool xpt_map_valid;
+  bool xpt_map_valid; // Whether the X-point ray's arc interval has been validated.
   // Orientation-adaptive, arc-length-ordered trace of this block's exact
   // separatrix segment.  The legacy R(Z)-only representation can skip a
   // segment when the contour turns in Z near an X-point.

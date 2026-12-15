@@ -1354,7 +1354,6 @@ tok_half_domain_sep_rz(
   tok_build_sep_trace(inp, arc_ctx, zfixed, rclose);
   int n = arc_ctx->sep_trace_n;
   double total = arc_ctx->sep_trace_s[n - 1];
-  arc_ctx->xpt_map_darc_dtheta = total / dtheta;
   if (frac <= 0.0) {
     *r = arc_ctx->sep_trace_r[0];
     *z = arc_ctx->sep_trace_z[0];

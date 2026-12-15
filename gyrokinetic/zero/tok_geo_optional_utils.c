@@ -1974,9 +1974,6 @@ tok_xpt_map_interval(
     );
     abort();
   }
-  arc_ctx->xpt_map_arc_lo = lo;
-  arc_ctx->xpt_map_arc_hi = hi;
-  arc_ctx->xpt_map_darc_dtheta = (hi - lo) / dtheta;
   arc_ctx->xpt_map_valid = true;
 }
 
