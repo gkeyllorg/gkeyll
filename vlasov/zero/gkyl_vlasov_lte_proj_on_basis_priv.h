@@ -61,6 +61,10 @@ struct gkyl_vlasov_lte_proj_on_basis {
   struct gkyl_range phase_qrange; // Range of Phase-space ordinates.
 
   struct gkyl_range vel_range;
+  // Phase-space range the updater was made for (on the GPU, the range whose projection may write
+  // the cells outside it), and whether the input gave one.
+  struct gkyl_range phase_range;
+  bool has_phase_range;
 
   // for quadrature in Phase-space
   int tot_quad; // total number of Phase-space quadrature points
@@ -107,4 +111,7 @@ struct gkyl_vlasov_lte_proj_on_basis {
   struct gkyl_mat_mm_array_mem *phase_nodal_to_modal_mem; // structure of data which converts
     // stores the info to convert phase
     // space nodal to modal gkyl arrays
+  // The same conversion added to its output (GPU): for a projection in a range other than that of
+  // the updater, which must leave the cells outside the range as they are.
+  struct gkyl_mat_mm_array_mem *phase_nodal_to_modal_add_mem;
 };

@@ -513,7 +513,7 @@ test_mapped_spacetime(void)
       gkyl_range_iter_init(&iter, &local_ext);
       while (gkyl_range_iter_next(&iter)) {
         long loc = gkyl_range_idx(&local_ext, iter.idx);
-        double xmid[3];
+        double xmid[3] = {0.0};
         gkyl_rect_grid_cell_center(&grid, iter.idx, xmid);
         for (int d = 0; d <= cdim; ++d) {
           int nn = d < cdim ? nsn : nvn;
@@ -1145,7 +1145,7 @@ test_sampled(void)
       gkyl_range_iter_init(&iter, &local_ext);
       while (gkyl_range_iter_next(&iter)) {
         long loc = gkyl_range_idx(&local_ext, iter.idx);
-        double xmid[3];
+        double xmid[3] = {0.0};
         gkyl_rect_grid_cell_center(&grid, iter.idx, xmid);
         for (int d = 0; d <= cdim; ++d) {
           int nn = d < cdim ? nsn : nvn;
@@ -1208,7 +1208,7 @@ test_sampled(void)
         const struct gkyl_gr_node_metric *metric = gkyl_array_cfetch(rec->vol, loc);
         const struct gkyl_gr_node_metric *metric_n = gkyl_array_cfetch(rec_n->vol, loc);
         const struct gkyl_gr_node_geom *node = gkyl_array_cfetch(rec->node_geom, loc);
-        double xmid[3];
+        double xmid[3] = {0.0};
         gkyl_rect_grid_cell_center(&grid, iter.idx, xmid);
         for (int n = 0; n < nvn; ++n) {
           err_rec = fmax(err_rec, fabs(metric[n].lapse - metric_n[n].lapse));

@@ -1,5 +1,7 @@
 #include <acutest.h>
 
+#include <math.h>
+
 #include <gkyl_array.h>
 #include <gkyl_array_ops.h>
 #include <gkyl_array_rio.h>
@@ -472,9 +474,202 @@ test_correct_density_vertex_1x1v_p1()
   }
 }
 
+#ifdef GKYL_HAVE_CUDA
+
+// Density, drift velocity and T/m that vary across the domain.
+static void
+eval_lte_moms_vary_1v(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  double x = xn[0];
+  fout[0] = 1.0 + 0.3 * x;
+  fout[1] = 0.5 - 0.2 * x;
+  fout[2] = 1.0 + 0.2 * x;
+}
+
+// The projection of the LTE distribution and the correction of its moments in a range other than
+// that of the updaters (the ghost cells of the upper edge), on the device against the host: the
+// cells of the range take the host values, and every cell outside the range keeps the value it
+// had (the distribution of the interior, projected and corrected before).
+static void
+test_sub_range_dev_1x1v(int poly_order)
+{
+  double lower[] = {0.1, -8.0}, upper[] = {1.0, 8.0};
+  int cells[] = {6, 32};
+  int vdim = 1, cdim = 1, ndim = 2;
+
+  struct gkyl_rect_grid grid, conf_grid, vel_grid;
+  gkyl_rect_grid_init(&grid, ndim, lower, upper, cells);
+  gkyl_rect_grid_init(&conf_grid, cdim, lower, upper, cells);
+  gkyl_rect_grid_init(&vel_grid, vdim, &lower[1], &upper[1], &cells[1]);
+
+  struct gkyl_basis basis, conf_basis, vel_basis;
+  if (poly_order == 1) {
+    gkyl_cart_modal_ser_hybrid(&basis, cdim, vdim);
+    gkyl_cart_modal_serendip(&vel_basis, vdim, 2);
+  } else {
+    gkyl_cart_modal_serendip(&basis, ndim, poly_order);
+    gkyl_cart_modal_serendip(&vel_basis, vdim, poly_order);
+  }
+  gkyl_cart_modal_serendip(&conf_basis, cdim, poly_order);
+
+  int vel_ghost[] = {0}, conf_ghost[] = {1}, ghost[] = {1, 0};
+  struct gkyl_range vel_local, vel_local_ext, conf_local, conf_local_ext, local, local_ext;
+  gkyl_create_grid_ranges(&vel_grid, vel_ghost, &vel_local_ext, &vel_local);
+  gkyl_create_grid_ranges(&conf_grid, conf_ghost, &conf_local_ext, &conf_local);
+  gkyl_create_grid_ranges(&grid, ghost, &local_ext, &local);
+  struct gkyl_range skin, ghost_r, conf_skin, conf_ghost_r;
+  gkyl_skin_ghost_ranges(&skin, &ghost_r, 0, GKYL_UPPER_EDGE, &local_ext, ghost);
+  gkyl_skin_ghost_ranges(&conf_skin, &conf_ghost_r, 0, GKYL_UPPER_EDGE, &conf_local_ext, conf_ghost);
+
+  // LTE moments (n, V_drift, T/m) in every cell, the ghost cells included.
+  struct gkyl_array *moms_ho = mkarr((vdim + 2) * conf_basis.num_basis, conf_local_ext.volume);
+  gkyl_proj_on_basis *proj_moms = gkyl_proj_on_basis_new(
+    &conf_grid, &conf_basis, poly_order + 1, vdim + 2, eval_lte_moms_vary_1v, NULL
+  );
+  gkyl_proj_on_basis_advance(proj_moms, 0.0, &conf_local_ext, moms_ho);
+  gkyl_proj_on_basis_release(proj_moms);
+  struct gkyl_array *moms_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, moms_ho->ncomp, moms_ho->size);
+  gkyl_array_copy(moms_dev, moms_ho);
+
+  struct gkyl_array *f[2], *hamil[2], *gamma_inv[2];
+  struct gkyl_vlasov_velocity_map *vel_map[2];
+  gkyl_vlasov_lte_proj_on_basis *proj_lte[2];
+  gkyl_vlasov_lte_correct *corr_lte[2];
+  struct gkyl_vlasov_velocity_map_inp inp_vmap[GKYL_MAX_CDIM] = {0};
+  for (int g = 0; g < 2; ++g) {
+    bool use_gpu = g == 1;
+    f[g] = use_gpu ? gkyl_array_cu_dev_new(GKYL_DOUBLE, basis.num_basis, local_ext.volume) :
+                     mkarr(basis.num_basis, local_ext.volume);
+    hamil[g] = use_gpu ? gkyl_array_cu_dev_new(GKYL_DOUBLE, vel_basis.num_basis, vel_local.volume) :
+                         mkarr(vel_basis.num_basis, vel_local.volume);
+    gamma_inv[g] = use_gpu ?
+                     gkyl_array_cu_dev_new(GKYL_DOUBLE, vel_basis.num_basis, vel_local.volume) :
+                     mkarr(vel_basis.num_basis, vel_local.volume);
+    vel_map[g] =
+      gkyl_vlasov_velocity_map_new(&vel_grid, &vel_local, &vel_basis, inp_vmap, false, use_gpu);
+    gkyl_dg_vlasov_calc_hamil(
+      &vel_grid, &vel_basis, &vel_local, GKYL_MODEL_DEFAULT, vel_map[g], hamil[g], gamma_inv[g],
+      use_gpu
+    );
+    struct gkyl_vlasov_lte_correct_inp inp = {
+      .phase_grid = &grid,
+      .vel_grid = &vel_grid,
+      .conf_basis = &conf_basis,
+      .vel_basis = &vel_basis,
+      .phase_basis = &basis,
+      .conf_range = &conf_local,
+      .conf_range_ext = &conf_local_ext,
+      .vel_range = &vel_local,
+      .phase_range = &local,
+      .hamil = hamil[g],
+      .hamil_range = &vel_local,
+      .model_id = GKYL_MODEL_DEFAULT,
+      .hamil_id = gkyl_hamil_id_from_model_id(GKYL_MODEL_DEFAULT),
+      .use_extended_hamil_def = false,
+      .use_gpu = use_gpu,
+      .max_iter = 100,
+      .eps = 1e-12,
+      .vel_map = vel_map[g],
+    };
+    corr_lte[g] = gkyl_vlasov_lte_correct_inew(&inp);
+    struct gkyl_vlasov_lte_proj_on_basis_inp inp_lte = {
+      .phase_grid = &grid,
+      .vel_grid = &vel_grid,
+      .conf_basis = &conf_basis,
+      .vel_basis = &vel_basis,
+      .phase_basis = &basis,
+      .conf_range = &conf_local,
+      .conf_range_ext = &conf_local_ext,
+      .vel_range = &vel_local,
+      .phase_range = &local,
+      .hamil = hamil[g],
+      .hamil_range = &vel_local,
+      .model_id = GKYL_MODEL_DEFAULT,
+      .hamil_id = gkyl_hamil_id_from_model_id(GKYL_MODEL_DEFAULT),
+      .use_extended_hamil_def = false,
+      .use_gpu = use_gpu,
+      .vel_map = vel_map[g],
+    };
+    proj_lte[g] = gkyl_vlasov_lte_proj_on_basis_inew(&inp_lte);
+  }
+
+  // The interior, then the ghost cells of the upper edge, on the host and on the device; the
+  // device distribution is saved between the two.
+  struct gkyl_array *f_dev_interior = mkarr(basis.num_basis, local_ext.volume);
+  struct gkyl_array *f_dev_final = mkarr(basis.num_basis, local_ext.volume);
+  for (int g = 0; g < 2; ++g) {
+    const struct gkyl_array *moms = g == 1 ? moms_dev : moms_ho;
+    gkyl_vlasov_lte_proj_on_basis_advance(proj_lte[g], &local, &conf_local, moms, f[g]);
+    gkyl_vlasov_lte_correct_all_moments(corr_lte[g], f[g], moms, &local, &conf_local);
+    if (g == 1) {
+      gkyl_array_copy(f_dev_interior, f[g]);
+    }
+    gkyl_vlasov_lte_proj_on_basis_advance(proj_lte[g], &ghost_r, &conf_ghost_r, moms, f[g]);
+    gkyl_vlasov_lte_correct_all_moments(corr_lte[g], f[g], moms, &ghost_r, &conf_ghost_r);
+  }
+  gkyl_array_copy(f_dev_final, f[1]);
+
+  double f_max = 0.0, err_interior = 0.0, err_ghost = 0.0, ghost_max = 0.0;
+  long num_changed = 0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&local_ext, iter.idx);
+    const double *f_ho = gkyl_array_cfetch(f[0], loc);
+    const double *f_before = gkyl_array_cfetch(f_dev_interior, loc);
+    const double *f_after = gkyl_array_cfetch(f_dev_final, loc);
+    bool in_ghost = iter.idx[0] > local.upper[0];
+    bool in_interior = iter.idx[0] >= local.lower[0] && iter.idx[0] <= local.upper[0];
+    for (int k = 0; k < basis.num_basis; ++k) {
+      if (in_ghost) {
+        ghost_max = fmax(ghost_max, fabs(f_ho[k]));
+        err_ghost = fmax(err_ghost, fabs(f_after[k] - f_ho[k]));
+      } else {
+        // every cell outside the range keeps its value
+        num_changed += f_after[k] != f_before[k] ? 1 : 0;
+      }
+      if (in_interior) {
+        f_max = fmax(f_max, fabs(f_ho[k]));
+        err_interior = fmax(err_interior, fabs(f_after[k] - f_ho[k]));
+      }
+    }
+  }
+  TEST_CHECK(num_changed == 0);
+  TEST_MSG("p%d: %ld coefficients outside the ghost range changed", poly_order, num_changed);
+  TEST_CHECK(f_max > 0.1 && err_interior < 1.0e-11 * f_max);
+  TEST_MSG("p%d: interior, device - host %.3e of %.3e", poly_order, err_interior, f_max);
+  TEST_CHECK(ghost_max > 0.1 && err_ghost < 1.0e-11 * ghost_max);
+  TEST_MSG("p%d: ghost cells, device - host %.3e of %.3e", poly_order, err_ghost, ghost_max);
+
+  for (int g = 0; g < 2; ++g) {
+    gkyl_vlasov_lte_proj_on_basis_release(proj_lte[g]);
+    gkyl_vlasov_lte_correct_release(corr_lte[g]);
+    gkyl_vlasov_velocity_map_release(vel_map[g]);
+    gkyl_array_release(f[g]);
+    gkyl_array_release(hamil[g]);
+    gkyl_array_release(gamma_inv[g]);
+  }
+  gkyl_array_release(f_dev_interior);
+  gkyl_array_release(f_dev_final);
+  gkyl_array_release(moms_ho);
+  gkyl_array_release(moms_dev);
+}
+
+void
+test_sub_range_dev()
+{
+  test_sub_range_dev_1x1v(1);
+  test_sub_range_dev_1x1v(2);
+}
+
+#endif
+
 TEST_LIST = {
   {"test_correct_maxwellian_1x1v_p1_ho", test_correct_maxwellian_1x1v_p1_ho},
   {"test_correct_maxwellian_1x1v_p2_ho", test_correct_maxwellian_1x1v_p2_ho},
   {"test_correct_density_vertex_1x1v_p1", test_correct_density_vertex_1x1v_p1},
+#ifdef GKYL_HAVE_CUDA
+  {"test_sub_range_dev", test_sub_range_dev},
+#endif
   {NULL, NULL}
 };

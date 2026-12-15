@@ -158,6 +158,49 @@ test_tm_trigger()
   TEST_CHECK(tmt.curr == 3);
 }
 
+// After the first of two half steps the time left is the other half up to round-off: when the
+// step suggested is the half step just taken, the next request is the time left and reaches t_end,
+// whichever way the round-off of the current time went.
+void
+test_tm_step_half()
+{
+  double t_end = 10.0;
+  // Current times a round-off apart (a CPU and a GPU run of the same simulation), then a sweep.
+  double tcurr[] = {9.86873970586416, 9.86873970586401, 9.8687397058643};
+  for (int i = 0; i < 2003; ++i) {
+    double tc = i < 3 ? tcurr[i] : 0.37 + 9.0 * i / 2003.0 + 1.0e-3 * sin(1.7 * i);
+    struct gkyl_tm_step tms = {.t_end = t_end};
+    double t_left = t_end - tc;
+    // a step suggested between half and all of the time left: two half steps
+    gkyl_tm_step_request(&tms, tc, 0.75 * t_left);
+    TEST_CHECK(tms.dt == 0.5 * t_left && tms.is_clipped && !tms.is_last);
+    TEST_CHECK(gkyl_tm_step_is_clipped(&tms, tms.dt));
+    double dt_half = tms.dt;
+    double tc_half = gkyl_tm_step_advance(&tms, tc, dt_half);
+    TEST_CHECK(tc_half == tc + dt_half);
+    // the update suggests the step it took, and the same a round-off below and above
+    double dts[] = {dt_half, nextafter(dt_half, 0.0), nextafter(dt_half, 1.0)};
+    for (int k = 0; k < 3; ++k) {
+      gkyl_tm_step_request(&tms, tc_half, dts[k]);
+      TEST_CHECK(tms.is_last && tms.is_clipped && tms.dt == t_end - tc_half);
+      TEST_MSG("tcurr %.17g: dt requested %.17g, time left %.17g", tc, tms.dt, t_end - tc_half);
+      TEST_CHECK(gkyl_tm_step_advance(&tms, tc_half, tms.dt) == t_end);
+    }
+  }
+
+  // The requests away from the end are unchanged: the step suggested when more than two of them
+  // are left, half of the time left when less than two are, the time left when it fits in one.
+  struct gkyl_tm_step tms = {.t_end = 1.0};
+  gkyl_tm_step_request(&tms, 0.0, 0.3);
+  TEST_CHECK(tms.dt == 0.3 && !tms.is_clipped && !tms.is_last);
+  gkyl_tm_step_request(&tms, 0.5, 0.3);
+  TEST_CHECK(tms.dt == 0.25 && tms.is_clipped && !tms.is_last);
+  gkyl_tm_step_request(&tms, 0.75, 0.3);
+  TEST_CHECK(tms.dt == 0.25 && tms.is_clipped && tms.is_last);
+  gkyl_tm_step_request(&tms, 0.4, 0.3);
+  TEST_CHECK(tms.dt == 0.3 && !tms.is_clipped && !tms.is_last);
+}
+
 void
 test_tm_trigger_anchor()
 {
@@ -461,6 +504,7 @@ TEST_LIST = {
   {"sgn_macro", test_sgn_macro},
   {"minmax_macros", test_minmax_macros},
   {"tm_trigger", test_tm_trigger},
+  {"tm_step_half", test_tm_step_half},
   {"tm_trigger_anchor", test_tm_trigger_anchor},
   {"search_str_int_pair", test_search_str_int_pair},
   {"constants", test_constants},

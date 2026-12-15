@@ -302,6 +302,10 @@ gkyl_vlasov_lte_proj_on_basis_inew(const struct gkyl_vlasov_lte_proj_on_basis_in
   up->phase_qrange = get_qrange(up->cdim, up->pdim, num_quad, num_quad_v, is_vdim_p2);
 
   up->vel_range = *inp->vel_range;
+  up->has_phase_range = inp->phase_range != 0;
+  if (up->has_phase_range) {
+    up->phase_range = *inp->phase_range;
+  }
 
 #ifdef GKYL_HAVE_CUDA
   if (up->use_gpu) {
@@ -346,6 +350,12 @@ gkyl_vlasov_lte_proj_on_basis_inew(const struct gkyl_vlasov_lte_proj_on_basis_in
       up->num_phase_basis, up->tot_quad, 1.0, 0.0, GKYL_NO_TRANS, GKYL_NO_TRANS, up->use_gpu
     );
     gkyl_mat_copy(up->phase_nodal_to_modal_mem->A, phase_nodal_to_modal_mem_ho->A);
+    // The same conversion added to the output, for a projection in a range other than that of
+    // the updater (see gkyl_vlasov_lte_proj_on_basis_advance_cu).
+    up->phase_nodal_to_modal_add_mem = gkyl_mat_mm_array_mem_new(
+      up->num_phase_basis, up->tot_quad, 1.0, 1.0, GKYL_NO_TRANS, GKYL_NO_TRANS, up->use_gpu
+    );
+    gkyl_mat_copy(up->phase_nodal_to_modal_add_mem->A, phase_nodal_to_modal_mem_ho->A);
     gkyl_mat_mm_array_mem_release(phase_nodal_to_modal_mem_ho);
 
     // Replace the host quadrature arrays with device ones.
@@ -774,6 +784,7 @@ gkyl_vlasov_lte_proj_on_basis_release(gkyl_vlasov_lte_proj_on_basis *up)
     gkyl_array_release(up->moms_lte_quad);
     gkyl_array_release(up->expamp_quad);
     gkyl_mat_mm_array_mem_release(up->phase_nodal_to_modal_mem);
+    gkyl_mat_mm_array_mem_release(up->phase_nodal_to_modal_add_mem);
   }
 
   gkyl_vlasov_lte_moments_release(up->moments_up);

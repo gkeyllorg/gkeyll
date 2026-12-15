@@ -69,6 +69,10 @@ struct gkyl_vlasov_lte_proj_on_basis *gkyl_vlasov_lte_proj_on_basis_inew(
  * Further note: We utilize the gkyl_correct_density_moment_vlasov_lte (see gkyl_correct_lte.h)
  * to correct the density moment of the projected distribution before we return f_lte.
  *
+ * Only the cells of the phase-space range are written, with one exception on the GPU: in the
+ * phase-space range the updater was made for (phase_range of its input), the cells outside the
+ * range are overwritten too (they are ghost cells, set by the boundary conditions).
+ *
  * @param up Project on basis updater to run
  * @param phase_rng Phase-space range
  * @param conf_rng Configuration-space range

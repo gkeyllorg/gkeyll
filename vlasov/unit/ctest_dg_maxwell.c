@@ -376,14 +376,28 @@ struct mapped_solve {
   struct gkyl_hyper_dg *slvr;
 };
 
+// Array of the solve: on the device with use_gpu.
+static struct gkyl_array *
+mapped_solve_mkarr(bool use_gpu, int ncomp, long size)
+{
+#ifdef GKYL_HAVE_CUDA
+  if (use_gpu) {
+    return gkyl_array_cu_dev_new(GKYL_DOUBLE, ncomp, size);
+  }
+#endif
+  return gkyl_array_new(GKYL_DOUBLE, ncomp, size);
+}
+
 // The solve on the grid of the given extents and cells mapped by mapc2p, with the flux boundary
-// conditions bc of the edges ([dir + edge * cdim]; 0 for ghost cells).
+// conditions bc of the edges ([dir + edge * cdim]; 0 for ghost cells), on the host or, with
+// use_gpu, on the device (the geometry of the map stays on the host; its records, the position
+// map, the arrays and the updaters live on the device).
 static void
-mapped_solve_init_grid(
+mapped_solve_init_grid_on(
   struct mapped_solve *s, int cdim, int poly_order, bool use_tensor,
   enum gkyl_maxwell_frame_rp rp_type, double tau, const double *lower, const double *upper,
   const int *cells, void (*mapc2p)(double t, const double *xc, double *xp, void *ctx), void *ctx,
-  const enum gkyl_dg_maxwell_flux_bc *bc
+  const enum gkyl_dg_maxwell_flux_bc *bc, bool use_gpu
 )
 {
   s->cdim = cdim;
@@ -398,8 +412,9 @@ mapped_solve_init_grid(
   gkyl_rect_grid_init(&s->grid, cdim, lower, upper, cells);
   gkyl_create_grid_ranges(&s->grid, ghost, &s->crange_ext, &s->crange);
   struct gkyl_vlasov_position_map_inp inp_pmap[GKYL_MAX_CDIM] = {0};
-  s->pos_map =
-    gkyl_vlasov_position_map_new(&s->grid, &s->crange, &s->crange_ext, &s->basis, inp_pmap, false);
+  s->pos_map = gkyl_vlasov_position_map_new(
+    &s->grid, &s->crange, &s->crange_ext, &s->basis, inp_pmap, use_gpu
+  );
 
   s->dg_geom = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
     .grid = &s->grid,
@@ -414,13 +429,14 @@ mapped_solve_init_grid(
     .conf_basis = &s->basis,
     .range = &s->crange_ext,
     .dg_geom = s->dg_geom,
+    .use_gpu = use_gpu,
   });
 
   s->light_speed = 1.5;
   s->chi = 0.75;
   s->gamma = 1.25;
-  s->conf_flux_surf = gkyl_array_new(
-    GKYL_DOUBLE, gkyl_dg_conf_flux_surf_num_comp(&s->basis, 8), s->crange_ext.volume
+  s->conf_flux_surf = mapped_solve_mkarr(
+    use_gpu, gkyl_dg_conf_flux_surf_num_comp(&s->basis, 8), s->crange_ext.volume
   );
   struct gkyl_dg_maxwell_inp inp_eqn = {
     .cbasis = &s->basis,
@@ -434,20 +450,34 @@ mapped_solve_init_grid(
     .mgnErrorSpeedFactor = s->gamma,
     .rp_type = rp_type,
     .tau = tau,
-    .use_gpu = false,
+    .use_gpu = use_gpu,
   };
   for (int i = 0; i < 2 * cdim; ++i) {
     inp_eqn.bc[i] = bc[i];
   }
   s->eqn = gkyl_dg_maxwell_inew(&inp_eqn);
-  s->calc_flux = gkyl_dg_conf_flux_surf_new(&s->grid, s->eqn, false);
+  s->calc_flux = gkyl_dg_conf_flux_surf_new(&s->grid, s->eqn, use_gpu);
   int up_dirs[GKYL_MAX_DIM] = {0, 1, 2}, zero_flux_flags[2 * GKYL_MAX_DIM] = {0};
   s->slvr =
-    gkyl_hyper_dg_new(&s->grid, &s->basis, s->eqn, cdim, up_dirs, zero_flux_flags, 1, false);
+    gkyl_hyper_dg_new(&s->grid, &s->basis, s->eqn, cdim, up_dirs, zero_flux_flags, 1, use_gpu);
 
-  s->rate_surf = gkyl_array_new(GKYL_DOUBLE, cdim, s->crange_ext.volume);
-  s->cflrate = gkyl_array_new(GKYL_DOUBLE, 1, s->crange_ext.volume);
-  s->em_no_J = gkyl_array_new(GKYL_DOUBLE, 8 * s->num_basis, s->crange_ext.volume);
+  s->rate_surf = mapped_solve_mkarr(use_gpu, cdim, s->crange_ext.volume);
+  s->cflrate = mapped_solve_mkarr(use_gpu, 1, s->crange_ext.volume);
+  s->em_no_J = mapped_solve_mkarr(use_gpu, 8 * s->num_basis, s->crange_ext.volume);
+}
+
+// The same on the host.
+static void
+mapped_solve_init_grid(
+  struct mapped_solve *s, int cdim, int poly_order, bool use_tensor,
+  enum gkyl_maxwell_frame_rp rp_type, double tau, const double *lower, const double *upper,
+  const int *cells, void (*mapc2p)(double t, const double *xc, double *xp, void *ctx), void *ctx,
+  const enum gkyl_dg_maxwell_flux_bc *bc
+)
+{
+  mapped_solve_init_grid_on(
+    s, cdim, poly_order, use_tensor, rp_type, tau, lower, upper, cells, mapc2p, ctx, bc, false
+  );
 }
 
 // The solve on [0, 1]^cdim mapped by the periodic map of the dimension, every direction with
@@ -855,6 +885,120 @@ test_dg_maxwell_mapped_wedge_all(void)
 }
 
 #ifdef GKYL_HAVE_CUDA
+
+// The mapped solve on the device against the same solve on the host: the right side and the CFL
+// rates of a state with a different value in every coefficient of every cell (the ghost cells hold
+// the periodic image) agree to round-off. The records of the geometry, the prepared faces, the
+// fields without the Jacobian of the map, the face fluxes and the volume and surface terms are
+// those of the device. With with_walls the edges of direction 0 are perfect electrical conductors
+// and, in 2x and 3x, those of direction 1 symmetry planes (flux boundary conditions).
+static void
+test_dg_maxwell_mapped_device_conf(
+  int cdim, int poly_order, bool use_tensor, enum gkyl_maxwell_frame_rp rp_type, double tau,
+  bool with_walls
+)
+{
+  double lower[] = {0.0, 0.0, 0.0}, upper[] = {1.0, 1.0, 1.0};
+  int cells[] = {6, 5, 4};
+  enum gkyl_dg_maxwell_flux_bc bc[2 * GKYL_MAX_CDIM] = {0};
+  if (with_walls) {
+    bc[0] = bc[cdim] = GKYL_DG_MAXWELL_FLUX_BC_PEC_WALL;
+    if (cdim > 1) {
+      bc[1] = bc[1 + cdim] = GKYL_DG_MAXWELL_FLUX_BC_SYM_WALL;
+    }
+  }
+  void (*map)(double t, const double *xc, double *xp, void *ctx) =
+    cdim == 1 ? wavy1_map : (cdim == 2 ? wavy2_map : wavy3_map);
+  struct mapped_solve s_ho, s_dev;
+  mapped_solve_init_grid_on(
+    &s_ho, cdim, poly_order, use_tensor, rp_type, tau, lower, upper, cells, map, 0, bc, false
+  );
+  mapped_solve_init_grid_on(
+    &s_dev, cdim, poly_order, use_tensor, rp_type, tau, lower, upper, cells, map, 0, bc, true
+  );
+  int ncomp = 8 * s_ho.num_basis;
+  long size = s_ho.crange_ext.volume;
+  struct gkyl_array *em = gkyl_array_new(GKYL_DOUBLE, ncomp, size);
+  struct gkyl_array *rhs = gkyl_array_new(GKYL_DOUBLE, ncomp, size);
+  struct gkyl_array *rhs_cmp = gkyl_array_new(GKYL_DOUBLE, ncomp, size);
+  struct gkyl_array *cflrate_cmp = gkyl_array_new(GKYL_DOUBLE, 1, size);
+  struct gkyl_array *em_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, ncomp, size);
+  struct gkyl_array *rhs_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, ncomp, size);
+
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s_ho.crange_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    int idx_per[GKYL_MAX_DIM];
+    for (int d = 0; d < cdim; ++d) {
+      int n = s_ho.crange.upper[d] - s_ho.crange.lower[d] + 1;
+      idx_per[d] = s_ho.crange.lower[d] + ((iter.idx[d] - s_ho.crange.lower[d]) % n + n) % n;
+    }
+    long linc = gkyl_range_idx(&s_ho.crange, idx_per);
+    double *em_d = gkyl_array_fetch(em, gkyl_range_idx(&s_ho.crange_ext, iter.idx));
+    for (int k = 0; k < ncomp; ++k) {
+      em_d[k] = sin(1.0 + 0.7 * linc + 1.3 * k);
+    }
+  }
+  mapped_solve_rhs(&s_ho, em, rhs);
+  gkyl_array_copy(em_dev, em);
+  mapped_solve_rhs(&s_dev, em_dev, rhs_dev);
+  gkyl_array_copy(rhs_cmp, rhs_dev);
+  gkyl_array_copy(cflrate_cmp, s_dev.cflrate);
+
+  double max_rhs = 0.0, max_diff = 0.0, max_rate_diff = 0.0;
+  gkyl_range_iter_init(&iter, &s_ho.crange);
+  while (gkyl_range_iter_next(&iter)) {
+    long linc = gkyl_range_idx(&s_ho.crange, iter.idx);
+    const double *rhs_d = gkyl_array_cfetch(rhs, linc);
+    const double *rhs_cmp_d = gkyl_array_cfetch(rhs_cmp, linc);
+    for (int k = 0; k < ncomp; ++k) {
+      max_rhs = fmax(max_rhs, fabs(rhs_d[k]));
+      max_diff = fmax(max_diff, fabs(rhs_d[k] - rhs_cmp_d[k]));
+    }
+    const double *rate_d = gkyl_array_cfetch(s_ho.cflrate, linc);
+    const double *rate_cmp_d = gkyl_array_cfetch(cflrate_cmp, linc);
+    TEST_CHECK(rate_d[0] > 0.0);
+    max_rate_diff = fmax(max_rate_diff, fabs(rate_d[0] - rate_cmp_d[0]) / rate_d[0]);
+  }
+  TEST_CHECK(max_rhs > 0.0 && max_diff < 1.0e-12 * max_rhs);
+  TEST_MSG(
+    "%dx p%d %s rp %d tau %g walls %d: device - host right side %.3e of %.3e", cdim, poly_order,
+    use_tensor ? "tensor" : "ser", rp_type, tau, with_walls, max_diff, max_rhs
+  );
+  TEST_CHECK(max_rate_diff < 1.0e-12);
+  TEST_MSG(
+    "%dx p%d %s rp %d tau %g walls %d: device - host CFL rate %.3e (relative)", cdim, poly_order,
+    use_tensor ? "tensor" : "ser", rp_type, tau, with_walls, max_rate_diff
+  );
+
+  gkyl_array_release(em);
+  gkyl_array_release(rhs);
+  gkyl_array_release(rhs_cmp);
+  gkyl_array_release(cflrate_cmp);
+  gkyl_array_release(em_dev);
+  gkyl_array_release(rhs_dev);
+  mapped_solve_release(&s_ho);
+  mapped_solve_release(&s_dev);
+}
+
+static void
+test_dg_maxwell_mapped_device(void)
+{
+  enum gkyl_maxwell_frame_rp roe = GKYL_MAXWELL_FRAME_RP_ROE, lax = GKYL_MAXWELL_FRAME_RP_LAX;
+  for (int walls = 0; walls < 2; ++walls) {
+    for (int p = 1; p <= 3; ++p) {
+      test_dg_maxwell_mapped_device_conf(1, p, false, roe, 1.0, walls);
+      test_dg_maxwell_mapped_device_conf(2, p, false, roe, 1.0, walls);
+      test_dg_maxwell_mapped_device_conf(2, p, false, lax, 0.0, walls);
+    }
+    test_dg_maxwell_mapped_device_conf(2, 2, true, roe, 0.0, walls);
+    test_dg_maxwell_mapped_device_conf(2, 3, true, roe, 1.0, walls);
+    test_dg_maxwell_mapped_device_conf(3, 1, false, roe, 1.0, walls);
+    test_dg_maxwell_mapped_device_conf(3, 1, false, lax, 0.0, walls);
+    test_dg_maxwell_mapped_device_conf(3, 2, false, roe, 0.6, walls);
+    test_dg_maxwell_mapped_device_conf(3, 2, true, roe, 1.0, walls);
+  }
+}
 
 int cu_maxwell_test(const struct gkyl_dg_eqn *eqn);
 
@@ -2522,6 +2666,7 @@ TEST_LIST = {
   {"dg_maxwell_wall_vs_ghost", test_dg_maxwell_wall_vs_ghost_all},
 #ifdef GKYL_HAVE_CUDA
   {"dg_max_dev", test_dg_max_dev},
+  {"dg_maxwell_mapped_device", test_dg_maxwell_mapped_device},
   {"dg_maxwell_flux_device_2x", test_dg_maxwell_flux_device_2x},
   {"dg_maxwell_flux_device_3x", test_dg_maxwell_flux_device_3x},
   {"dg_maxwell_gr_theta_pole_device", test_dg_maxwell_gr_theta_pole_device},

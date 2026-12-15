@@ -826,7 +826,9 @@ test_flat_limiter(int cdim, bool is_ultra_rel)
   }
   double diff = array_diff(&et.local, f_gr, f_sr);
   double change = array_diff(&et.local, f_gr, f_in);
-  TEST_CHECK(diff < 1.0e-15);
+  // The two limiters are different kernels: they agree to a few units of round-off (the compiler
+  // need not order their sums the same way).
+  TEST_CHECK(diff < 1.0e-14);
   TEST_MSG("GR - SR limiter: %g", diff);
   TEST_CHECK(change > 1.0e-2);
   TEST_MSG("largest change by the limiter: %g", change);
