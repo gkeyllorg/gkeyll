@@ -302,16 +302,20 @@ gk_species_write_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks, doub
   // Metadata from app and geo object.
   gkyl_msgpack_map_elem_set_double(gks->io_meta_phase_len, gks->io_meta_phase, "time", tm);
   gkyl_msgpack_map_elem_set_uint(gks->io_meta_phase_len, gks->io_meta_phase, "frame", frame);
+  bool is_deltaf = !gks->is_fluid && gk_collisionless_type_is_deltaf(gks->info.collisionless.type);
   struct gkyl_msgpack_map_elem io_meta_f[] = {
     {
       .key = "Description",
       .elem_type = GKYL_MP_STRING,
       .cval = gks->is_fluid ? "Fluid moments: J*rho, J*Mpar, J*E, J*pperp/B." :
+              is_deltaf     ? "Perturbed distribution function (delta-f) times Jacobians." :
                               "Distribution function times Jacobians.",
     },
     {.key = "is_fluid", .elem_type = GKYL_MP_BOOL, .bval = gks->is_fluid},
+    {.key = "is_deltaf", .elem_type = GKYL_MP_BOOL, .bval = is_deltaf},
   };
-  int io_meta_f_len = sizeof(io_meta_f) / sizeof(io_meta_f[0]);
+  // Species that evolve a perturbation also carry an is_deltaf entry.
+  int io_meta_f_len = is_deltaf ? 3 : 2;
   int io_meta_len[] = {gks->io_meta_phase_len, app->gk_geom->io_meta_basic_len, io_meta_f_len};
   const struct gkyl_msgpack_map_elem *io_meta[] = {
     gks->io_meta_phase, app->gk_geom->io_meta_basic, io_meta_f

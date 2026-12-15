@@ -363,6 +363,8 @@ struct gk_collisionless {
       // Static background distribution, with conf-space ghost cells filled (only for the
       // delta-f types, which evolve the perturbation around it).
       struct gkyl_array *f0;
+      double f0_dens_max; // Maximum of its number density (times Jacobian) in this MPI process.
+      double f0_int_m0; // Its number of particles (integrated over the global domain).
 
       // Methods chosen at runtime.
       void (*flux_func)(
@@ -372,6 +374,10 @@ struct gk_collisionless {
       void (*subtract_background_func)(
         const struct gk_collisionless *gkcls, struct gkyl_array *fin,
         const struct gkyl_range *phase_rng
+      );
+      double (*dens_max_func)(
+        gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
+        const struct gkyl_array *fin
       );
     };
     // Neutral (Vlasov) species ............................................ //
@@ -1267,6 +1273,9 @@ struct gk_species_balance {
   int integ_comp[GK_SPECIES_BALANCE_TERM_COUNT][GKYL_GK_BALANCE_COUNT];
   double
     mom[GKYL_GK_BALANCE_COUNT]; // Last value of each balanced quantity (for the sum over species).
+  // Amount of each balanced quantity in the static background of a delta-f species (0 otherwise),
+  // added to mom so the error is normalized to the whole distribution.
+  double mom_bg[GKYL_GK_BALANCE_COUNT];
   int num_comp; // Number of components in each balance diagnostic.
   gkyl_dynvec diag[GKYL_GK_BALANCE_COUNT]; // Balance diagnostic of each quantity.
   bool is_first_write
@@ -2927,6 +2936,22 @@ gk_collisionless_type_is_deltaf(enum gkyl_gk_collisionless_type type)
  */
 void gk_species_collisionless_subtract_background(
   const struct gk_collisionless *gkcls, struct gkyl_array *fin, const struct gkyl_range *phase_rng
+);
+
+/**
+ * Maximum (in this MPI process) of the number density, times the Jacobian, that sets the
+ * omega_H time step limit of a species: that of the distribution evolved or, for delta-f
+ * species (which evolve a perturbation), that of the static background.
+ *
+ * @param app Gyrokinetic app object.
+ * @param gks Pointer to species.
+ * @param gkcls Species collisionless object.
+ * @param fin Distribution function evolved.
+ * @return Maximum of the cell-average DG coefficient of the density.
+ */
+double gk_species_collisionless_dens_max(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_collisionless *gkcls,
+  const struct gkyl_array *fin
 );
 
 /**

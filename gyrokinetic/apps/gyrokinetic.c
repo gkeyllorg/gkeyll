@@ -1564,6 +1564,82 @@ gk_find_neut_species_idx(const gkyl_gyrokinetic_app *app, const char *nm)
   return -1;
 }
 
+static void
+gyrokinetic_check_deltaf_background(gkyl_gyrokinetic_app *app)
+{
+  // Species that evolve a perturbation (delta-f) only contribute the charge density of
+  // the perturbation to the field equation. That is, their backgrounds (and those of the
+  // adiabatic species, if any) are assumed to be quasineutral. Report by how much they
+  // are not, since a full-f simulation would respond to that charge.
+  int num_deltaf = 0;
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gks = &app->species[i];
+    if (!gks->is_fluid && gk_collisionless_type_is_deltaf(gks->info.collisionless.type)) {
+      num_deltaf += 1;
+    }
+  }
+  if (num_deltaf == 0) {
+    return;
+  }
+
+  if (app->eirene && app->eirene->info.num_coupling_species > 0) {
+    // The coupling uses Maxwellian moments of the distribution evolved.
+    gkyl_exit("Delta-f species do not support the coupling to EIRENE.");
+  }
+
+  struct gkyl_array *rho_bg = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+  gkyl_array_clear(rho_bg, 0.0);
+  double rho_species_max = 0.0; // Largest charge density of the background of one species.
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gks = &app->species[i];
+    if (!gks->is_fluid && gk_collisionless_type_is_deltaf(gks->info.collisionless.type)) {
+      gk_species_moment_calc(app, &gks->m0, gks->local, app->local, gks->collisionless.f0);
+      gkyl_array_accumulate_range(rho_bg, gks->info.charge, gks->m0.marr, &app->local);
+      rho_species_max =
+        fmax(rho_species_max, fabs(gks->info.charge) * gks->collisionless.f0_dens_max);
+    }
+  }
+  if (app->field->has_adiabatic_species) {
+    gkyl_array_accumulate_range(rho_bg, 1.0, app->field->gk_adiab.rho_bg, &app->local);
+  }
+
+  // Largest cell average (in absolute value) of the background charge density.
+  double *rho_red = gkyl_calloc_hodev(app->use_gpu, app->basis.num_basis, sizeof(double));
+  double rho_max_ho[1], rho_min_ho[1];
+  gkyl_array_reduce_range(rho_red, rho_bg, GKYL_MAX, &app->local);
+  if (app->use_gpu) {
+    gkyl_cu_memcpy(rho_max_ho, rho_red, sizeof(double), GKYL_CU_MEMCPY_D2H);
+  } else {
+    rho_max_ho[0] = rho_red[0];
+  }
+  gkyl_array_reduce_range(rho_red, rho_bg, GKYL_MIN, &app->local);
+  if (app->use_gpu) {
+    gkyl_cu_memcpy(rho_min_ho, rho_red, sizeof(double), GKYL_CU_MEMCPY_D2H);
+  } else {
+    rho_min_ho[0] = rho_red[0];
+  }
+  gkyl_free_hodev(app->use_gpu, rho_red);
+  gkyl_array_release(rho_bg);
+
+  double red_local[] = {fmax(fabs(rho_max_ho[0]), fabs(rho_min_ho[0])), rho_species_max};
+  double red_global[2];
+  gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_MAX, 2, red_local, red_global);
+
+  double rho_bg_rel = red_global[1] > 0.0 ? red_global[0] / red_global[1] : 0.0;
+  gkyl_gyrokinetic_app_cout(
+    app, stdout,
+    "Delta-f: charge density of the backgrounds relative to that of one species = %.3e\n",
+    rho_bg_rel
+  );
+  if (rho_bg_rel > 1.0e-8) {
+    gkyl_gyrokinetic_app_cout(
+      app, stderr,
+      "Warning: the backgrounds of the delta-f species are not quasineutral; the potential due to "
+      "their charge is neglected.\n"
+    );
+  }
+}
+
 void
 gkyl_gyrokinetic_app_apply_ic(gkyl_gyrokinetic_app *app, double t0)
 {
@@ -1577,6 +1653,9 @@ gkyl_gyrokinetic_app_apply_ic(gkyl_gyrokinetic_app *app, double t0)
   if (app->field->has_adiabatic_species) {
     gk_field_adiabatic_init(app, app->field);
   }
+
+  // Check the assumption of quasineutral backgrounds made by delta-f species.
+  gyrokinetic_check_deltaf_background(app);
 
   for (int i = 0; i < app->num_neut_species; ++i) {
     gkyl_gyrokinetic_app_apply_ic_neut_species(app, i, t0);

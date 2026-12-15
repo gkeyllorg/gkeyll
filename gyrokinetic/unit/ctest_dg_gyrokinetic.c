@@ -366,11 +366,10 @@ deltaf_test_velocity_map(double t, const double *vc, double *GKYL_RESTRICT vp, v
 // static background f0, against the full-f ones for pseudo-random geometry and fields
 // (the identities checked are algebraic, so they hold for any input).
 static void
-test_dg_gyrokinetic_deltaf(int cdim, int vdim, bool use_gpu)
+test_dg_gyrokinetic_deltaf_species(int cdim, int vdim, double charge, double mass, bool use_gpu)
 {
   int pdim = cdim + vdim;
   uint64_t rng_state = 7 + 10 * cdim + vdim;
-  double charge = 1.3, mass = 0.7;
 
   // Grids and ranges.
   double lower[GKYL_MAX_DIM], upper[GKYL_MAX_DIM];
@@ -628,6 +627,13 @@ test_dg_gyrokinetic_deltaf(int cdim, int vdim, bool use_gpu)
   gkyl_gk_geometry_release(gk_geom_ho);
 }
 
+// Ion-like species.
+static void
+test_dg_gyrokinetic_deltaf(int cdim, int vdim, bool use_gpu)
+{
+  test_dg_gyrokinetic_deltaf_species(cdim, vdim, 1.3, 0.7, use_gpu);
+}
+
 void
 test_dg_gyrokinetic_deltaf_1x1v_ho()
 {
@@ -652,7 +658,32 @@ test_dg_gyrokinetic_deltaf_3x2v_ho()
   test_dg_gyrokinetic_deltaf(3, 2, false);
 }
 
+// Electron-like species (negative charge, small mass).
+void
+test_dg_gyrokinetic_deltaf_elc_1x2v_ho()
+{
+  test_dg_gyrokinetic_deltaf_species(1, 2, -1.0, 0.01, false);
+}
+
+void
+test_dg_gyrokinetic_deltaf_elc_3x2v_ho()
+{
+  test_dg_gyrokinetic_deltaf_species(3, 2, -1.0, 0.01, false);
+}
+
 #ifdef GKYL_HAVE_CUDA
+
+void
+test_dg_gyrokinetic_deltaf_elc_1x2v_dev()
+{
+  test_dg_gyrokinetic_deltaf_species(1, 2, -1.0, 0.01, true);
+}
+
+void
+test_dg_gyrokinetic_deltaf_elc_3x2v_dev()
+{
+  test_dg_gyrokinetic_deltaf_species(3, 2, -1.0, 0.01, true);
+}
 
 void
 test_dg_gyrokinetic_deltaf_1x1v_dev()
@@ -687,11 +718,15 @@ TEST_LIST = {
   {"dg_gyrokinetic_deltaf_1x2v_ho", test_dg_gyrokinetic_deltaf_1x2v_ho},
   {"dg_gyrokinetic_deltaf_2x2v_ho", test_dg_gyrokinetic_deltaf_2x2v_ho},
   {"dg_gyrokinetic_deltaf_3x2v_ho", test_dg_gyrokinetic_deltaf_3x2v_ho},
+  {"dg_gyrokinetic_deltaf_elc_1x2v_ho", test_dg_gyrokinetic_deltaf_elc_1x2v_ho},
+  {"dg_gyrokinetic_deltaf_elc_3x2v_ho", test_dg_gyrokinetic_deltaf_elc_3x2v_ho},
 #ifdef GKYL_HAVE_CUDA
   {"dg_gyrokinetic_deltaf_1x1v_dev", test_dg_gyrokinetic_deltaf_1x1v_dev},
   {"dg_gyrokinetic_deltaf_1x2v_dev", test_dg_gyrokinetic_deltaf_1x2v_dev},
   {"dg_gyrokinetic_deltaf_2x2v_dev", test_dg_gyrokinetic_deltaf_2x2v_dev},
   {"dg_gyrokinetic_deltaf_3x2v_dev", test_dg_gyrokinetic_deltaf_3x2v_dev},
+  {"dg_gyrokinetic_deltaf_elc_1x2v_dev", test_dg_gyrokinetic_deltaf_elc_1x2v_dev},
+  {"dg_gyrokinetic_deltaf_elc_3x2v_dev", test_dg_gyrokinetic_deltaf_elc_3x2v_dev},
 #endif
   {NULL, NULL}
 };

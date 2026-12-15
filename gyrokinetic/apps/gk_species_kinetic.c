@@ -17,16 +17,10 @@ gk_species_kinetic_omegaH_dt(
   // the polarization weight in our field equation.
 
   if (!(gk_field_is_boltzmann(app->field->gkfield_id) || app->field->has_adiabatic_species)) {
-    // Obtain the maximum density (using cell centers).
-    gk_species_moment_calc(app, &gks->m0, gks->local, app->local, fin);
-    gkyl_array_reduce_range(gks->m0_max, gks->m0.marr, GKYL_MAX, &app->local);
-
+    // Obtain the maximum density (using cell centers): that of the distribution
+    // evolved, or that of the background if the species evolves a perturbation.
     double m0_max[1];
-    if (app->use_gpu) {
-      gkyl_cu_memcpy(m0_max, gks->m0_max, sizeof(double), GKYL_CU_MEMCPY_D2H);
-    } else {
-      m0_max[0] = gks->m0_max[0];
-    }
+    m0_max[0] = gk_species_collisionless_dens_max(app, gks, &gks->collisionless, fin);
     m0_max[0] *= 1.0 / pow(sqrt(2.0), app->cdim);
 
     double time_dilation_scale_const =
@@ -738,6 +732,12 @@ gk_species_kinetic_init_dynamic(
   if (gk_collisionless_type_is_deltaf(gks->collisionless.collisionless_id)) {
     // Needs the BC objects created above.
     gk_species_kinetic_fill_background_ghosts(app, gks);
+    // Normalize the particle balance to the particles in the background plus the perturbation.
+    for (int d = 0; d < gks->gksbal.num_diags; d++) {
+      if (gks->gksbal.diag_types[d] == GKYL_GK_BALANCE_PARTICLE) {
+        gks->gksbal.mom_bg[d] = gks->collisionless.f0_int_m0;
+      }
+    }
   }
 }
 

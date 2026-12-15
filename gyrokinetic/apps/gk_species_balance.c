@@ -140,6 +140,7 @@ gk_species_balance_calc_diag(
   enum gkyl_distribution_moments f_mom = gksbal->integ_mom[GK_SPECIES_BALANCE_TERM_F][d];
   int f_comp = gksbal->integ_comp[GK_SPECIES_BALANCE_TERM_F][d];
   double mom = gk_species_balance_getlast_integ_mom(&gks->integ_moms, f_mom, f_comp, tm);
+  mom += gksbal->mom_bg[d]; // Nonzero for species that evolve a perturbation (delta-f).
   gksbal->mom[d] = mom;
 
   if (dt > 0.0) {
@@ -300,6 +301,10 @@ gk_species_balance_pre_init(
 void
 gk_species_balance_init(struct gkyl_gyrokinetic_app *app, struct gk_species_balance *gksbal)
 {
+  for (int d = 0; d < GKYL_GK_BALANCE_COUNT; d++) {
+    gksbal->mom_bg[d] = 0.0;
+  }
+
   if (gksbal->num_diags == 0) {
     return;
   }
