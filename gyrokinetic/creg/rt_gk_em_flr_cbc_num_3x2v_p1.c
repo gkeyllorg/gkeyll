@@ -72,7 +72,8 @@ struct gk_app_ctx {
   double dt_failure_tol;
   struct gkyl_gen_miller_eqdsk_inp miller;
   const struct gk_geometry *geo; // Borrowed host geometry, owned by the app.
-  gkyl_gen_miller_eqdsk *equilibrium; // Miller equilibrium for B(R,Z) in the Pfirsch-Schlueter current.
+  gkyl_gen_miller_eqdsk
+    *equilibrium; // Miller equilibrium for B(R,Z) in the Pfirsch-Schlueter current.
   int fsa_lut_size; // Lookup table of the flux-surface average <B^2> on a uniform rminor grid.
   double fsa_rminor_min, fsa_drminor;
   double *fsa_Bsq_lut;
@@ -357,7 +358,8 @@ eval_upar_elc(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fo
   gkyl_gk_geometry_geo_int_comp2miller_coords(app->geo, xn, &app->miller, miller_coords);
   double rminor = miller_coords[0], rMr0 = rminor - app->rminor0, Rmajor;
   double Ti = init_profile(rMr0, app->Ti0, app->LTi, app->prof_width, app->const_grad);
-  double Te = init_profile(rMr0, app->Te0, app->LTi, app->prof_width, app->const_grad); // LTe = LTi.
+  double Te =
+    init_profile(rMr0, app->Te0, app->LTi, app->prof_width, app->const_grad); // LTe = LTi.
   double bmag = bmag_at_rtheta(app, rminor, miller_coords[1], &Rmajor);
   // <B^2> by linear interpolation in the lookup table.
   double s = (rminor - app->fsa_rminor_min) / app->fsa_drminor;
@@ -526,7 +528,8 @@ create_ctx(struct gk_app_ctx *ctx)
 
   // Configuration domain parameters
   // Target L_ylength in rho_s; the Miller extent resolver quantizes the wedge.
-  double L_ylength_rhos = 112.6; // Rounded to a toroidal wedge (n_tor = 2, ky*rho_s multiples of 0.0558).
+  double L_ylength_rhos =
+    112.6; // Rounded to a toroidal wedge (n_tor = 2, ky*rho_s multiples of 0.0558).
   double L_rMr0_rhos = 80.0; // r = 0.1a-0.9a.
   double L_rMr0 = L_rMr0_rhos * rho_s; // Domain size along rMr0.
   double L_thetaMiller = 2. * M_PI - 1e-10; // Reference Miller-angle extent [rad].
@@ -606,8 +609,10 @@ create_ctx(struct gk_app_ctx *ctx)
   double q0 = binormal.q0, Cy = binormal.Cy, L_ylength = binormal.Ly;
   int n_tor = binormal.n_tor;
   if (kappa != 1.0 || delta != 0.0 || a_shift != 0.0) {
-    gkyl_exit("KBM: the <B^2> average of the Pfirsch-Schlueter current assumes a circular, unshifted Miller "
-              "equilibrium.");
+    gkyl_exit(
+      "KBM: the <B^2> average of the Pfirsch-Schlueter current assumes a circular, unshifted Miller "
+      "equilibrium."
+    );
   }
 
   // Constant-gradient profiles f0 exp(-rMr0/L) (R/LT, R/Ln everywhere in the
@@ -625,7 +630,8 @@ create_ctx(struct gk_app_ctx *ctx)
   double kn = 2.22; // Rmajor_axis/Ln.
   double LTi = Rmajor_axis / kTi;
   double Ln = Rmajor_axis / kn;
-  double prof_width = 0.3 * rminor_LCFS; // tanh width of the n and T profiles (GKNET delta_r = 0.3a).
+  double prof_width =
+    0.3 * rminor_LCFS; // tanh width of the n and T profiles (GKNET delta_r = 0.3a).
   double delta_n = 1.0e-7;
   double pert_width = L_rMr0 / 4.0;
 
@@ -634,11 +640,11 @@ create_ctx(struct gk_app_ctx *ctx)
   double inv_asp_ratio = rminor0 / Rmajor_axis;
 
   // Grid parameters
-  int N_psi = 64/8; // L_rMr0/N_psi = 1.25 rho_s on average; the grid is uniform in psi.
-  int N_alpha = 32/8; // Controls the alpha grid and reference seed spectrum (dy = 3.5 rho_s).
-  int N_theta = 16/4;
-  int Nvpar = 12/3;
-  int Nmu = 8/4;
+  int N_psi = 64 / 8; // L_rMr0/N_psi = 1.25 rho_s on average; the grid is uniform in psi.
+  int N_alpha = 32 / 8; // Controls the alpha grid and reference seed spectrum (dy = 3.5 rho_s).
+  int N_theta = 16 / 4;
+  int Nvpar = 12 / 3;
+  int Nmu = 8 / 4;
   int poly_order = 1;
 
   // Velocity box dimensions
@@ -658,9 +664,9 @@ create_ctx(struct gk_app_ctx *ctx)
   int num_cell_krook_buff = 8; // Not used here: the buffers are 8 rho_s wide (see eval_krook_rate).
   double nu_krook = nu_krook_norm / t_unit;
 
-  double t_end = 100.0 * t_unit/1000.0;
-  int num_frames = 200/200; // 0.5 R/c_s per frame.
-  double write_phase_freq = 0.25/0.25; // f every 4 frames (2 R/c_s) for restarts.
+  double t_end = 100.0 * t_unit / 1000.0;
+  int num_frames = 200 / 200; // 0.5 R/c_s per frame.
+  double write_phase_freq = 0.25 / 0.25; // f every 4 frames (2 R/c_s) for restarts.
   int int_diag_calc_num = num_frames * 100;
   double dt_failure_tol = 1.0e-3; // Minimum allowable fraction of initial time-step.
   int num_failures_max = 20; // Maximum allowable number of consecutive small time-steps.
@@ -1055,11 +1061,7 @@ main(int argc, char **argv)
         .restart_frame = app_args.restart_frame,
         .num_steps = app_args.num_steps,
       },
-    .print_verbosity =
-      {
-        .enabled = true,
-        .frequency = 0.01,
-      },
+    .print_verbosity = {.enabled = true, .frequency = 0.01},
   };
 
   gkyl_gyrokinetic_run_simulation(&run_inp);
