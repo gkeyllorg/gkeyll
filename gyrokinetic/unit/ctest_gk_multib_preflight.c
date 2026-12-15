@@ -18,7 +18,11 @@ make_pair_dir(int dir, bool extended0, bool extended1)
         {
           .geometry_id = GKYL_GEOMETRY_TOKAMAK,
           .tok_grid_info =
-            {.ftype = GKYL_GEOMETRY_TOKAMAK_CORE_L, .straight_xpt_ray = b ? extended1 : extended0},
+            {
+              .ftype = GKYL_GEOMETRY_TOKAMAK_CORE_L,
+              .straight_xpt_ray = b ? extended1 : extended0,
+              .redistribute_theta = b ? extended1 : extended0,
+            },
           .is_verbose = true, // the tests read the preflight report
         },
     };
@@ -80,7 +84,7 @@ check_constructors_reject(struct gkyl_gk_block_geom *bgeom)
 }
 
 static void
-test_uniform(void)
+test_uniform_ho(void)
 {
   for (int extended = 0; extended < 2; ++extended) {
     struct gkyl_gk_block_geom *bgeom = make_pair(extended, extended);
@@ -97,7 +101,7 @@ test_uniform(void)
 // A mixed interface whose shared row is built twice is fatal. A THETA interface
 // joins two different rows, so nothing there can come from one trace builder.
 static void
-test_mixed_unshared(void)
+test_mixed_unshared_ho(void)
 {
   struct gkyl_gk_block_geom *bgeom = make_pair_dir(1, true, false);
   struct gkyl_gyrokinetic_multib inp = {.cdim = 2, .gk_block_geom = bgeom};
@@ -115,12 +119,14 @@ test_mixed_unshared(void)
 
 // A mixed declaration is only a defect when the two blocks build their shared
 // separatrix row SEPARATELY.  A radial interface takes that row from one trace
-// builder, so 3-of-6 straight_xpt_ray -- asdex's and tcv's deliberate
+// builder. Here extended participation is requested explicitly with
+// redistribute_theta; straight_xpt_ray alone uses main's reviewed construction.
+// Historically 3-of-6 straight_xpt_ray -- asdex's and tcv's deliberate
 // declaration -- is a supported configuration.  The measured stake: the same seam is 7.7e-05
 // (asdex) / 3.1e-03 (tcv) cells with the row shared and 0.83 / 2.04 cells
 // without it, against a 0.01 cell tolerance.
 static void
-test_mixed_shared_row(void)
+test_mixed_shared_row_ho(void)
 {
   struct gkyl_gk_block_geom *bgeom = make_pair(true, false);
   struct gkyl_gyrokinetic_multib inp = {.cdim = 2, .gk_block_geom = bgeom};
@@ -178,7 +184,7 @@ test_mixed_shared_row(void)
 }
 
 static void
-test_malformed(void)
+test_malformed_ho(void)
 {
   const struct gkyl_target_edge malformed[] = {
     {.bid = 1, .dir = 0, .edge = 0}, // unspecified
@@ -188,7 +194,7 @@ test_malformed(void)
     {.bid = 1, .dir = -1, .edge = GKYL_LOWER_POSITIVE},
     {.bid = 1, .dir = 1, .edge = GKYL_LOWER_POSITIVE}, // wrong valid direction
     {.bid = 1, .dir = 0, .edge = GKYL_PHYSICAL + 1}, // invalid enum
-    {.bid = 1, .dir = 0, .edge = GKYL_LOWER_NEGATIVE} // nonreciprocal
+    {.bid = 1, .dir = 0, .edge = GKYL_LOWER_NEGATIVE}, // nonreciprocal
   };
   for (size_t i = 0; i < sizeof(malformed) / sizeof(malformed[0]); ++i) {
     struct gkyl_gk_block_geom *bgeom = make_pair(false, false);
@@ -201,7 +207,7 @@ test_malformed(void)
 }
 
 static void
-test_orientation_and_rotated_restriction(void)
+test_orientation_and_rotated_restriction_ho(void)
 {
   struct gkyl_gk_block_geom *bgeom = make_pair(true, true);
   struct gkyl_gk_block_geom_info a = *gkyl_gk_block_geom_get_block(bgeom, 0);
@@ -229,7 +235,7 @@ test_orientation_and_rotated_restriction(void)
 }
 
 static void
-test_same_side_radial_edges(void)
+test_same_side_radial_edges_ho(void)
 {
   for (int side = 0; side < 2; ++side) {
     struct gkyl_gk_block_geom *bgeom = make_pair(true, true);
@@ -257,7 +263,7 @@ test_same_side_radial_edges(void)
 // Containment is one decision for the whole domain: blocks that disagree about
 // enforce_wall are rejected before any geometry is built.
 static void
-test_enforce_wall_agreement(void)
+test_enforce_wall_agreement_ho(void)
 {
   for (int disagree = 0; disagree < 2; ++disagree) {
     struct gkyl_gk_block_geom *bgeom = make_pair(true, true);
@@ -280,7 +286,7 @@ test_enforce_wall_agreement(void)
 }
 
 static void
-test_missing_or_dimension_mismatch(void)
+test_missing_or_dimension_mismatch_ho(void)
 {
   check_preflight_report(
     NULL, 0,
@@ -301,14 +307,25 @@ test_missing_or_dimension_mismatch(void)
   gkyl_gk_block_geom_release(bgeom);
 }
 
+static void
+test_main_straight_ray_dispatch_ho(void)
+{
+  struct gkyl_tok_geo_grid_inp inp = {.straight_xpt_ray = true};
+  TEST_CHECK(!gkyl_tok_geo_uses_extended_construction(&inp));
+
+  inp.redistribute_theta = true;
+  TEST_CHECK(gkyl_tok_geo_uses_extended_construction(&inp));
+}
+
 TEST_LIST = {
-  {"uniform", test_uniform},
-  {"mixed_unshared", test_mixed_unshared},
-  {"mixed_shared_row", test_mixed_shared_row},
-  {"malformed", test_malformed},
-  {"orientation_and_rotated_restriction", test_orientation_and_rotated_restriction},
-  {"same_side_radial_edges", test_same_side_radial_edges},
-  {"enforce_wall_agreement", test_enforce_wall_agreement},
-  {"missing_or_dimension_mismatch", test_missing_or_dimension_mismatch},
+  {"test_main_straight_ray_dispatch_ho", test_main_straight_ray_dispatch_ho},
+  {"uniform_ho", test_uniform_ho},
+  {"mixed_unshared_ho", test_mixed_unshared_ho},
+  {"mixed_shared_row_ho", test_mixed_shared_row_ho},
+  {"malformed_ho", test_malformed_ho},
+  {"orientation_and_rotated_restriction_ho", test_orientation_and_rotated_restriction_ho},
+  {"same_side_radial_edges_ho", test_same_side_radial_edges_ho},
+  {"enforce_wall_agreement_ho", test_enforce_wall_agreement_ho},
+  {"missing_or_dimension_mismatch_ho", test_missing_or_dimension_mismatch_ho},
   {NULL, NULL}
 };

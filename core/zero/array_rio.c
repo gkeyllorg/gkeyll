@@ -134,70 +134,50 @@ grid_sub_array_header_read_fp(
   struct gkyl_rect_grid *grid, struct gkyl_array_header_info *hdr, bool read_meta, FILE *fp
 )
 {
-  size_t frr;
-  hdr->meta_size = 0;
-
-  char g0[6];
-  frr = fread(g0, sizeof(char[5]), 1, fp); // no trailing '\0'
-  g0[5] = '\0'; // add the NULL
-  if (strcmp(g0, "gkyl0") != 0) {
-    return GKYL_ARRAY_RIO_BAD_VERSION;
-  }
-
-  uint64_t version;
-  frr = fread(&version, sizeof(uint64_t), 1, fp);
-  if (version != 1) {
-    return GKYL_ARRAY_RIO_BAD_VERSION;
-  }
-
-  uint64_t file_type;
-  frr = fread(&file_type, sizeof(uint64_t), 1, fp);
-  if (1 != frr) {
+  *hdr = (struct gkyl_array_header_info){0};
+  char magic[5];
+  uint64_t version, file_type, meta_size, real_type, esznc, tot_cells, nrange = 1;
+  if (fread(magic, 1, 5, fp) != 5 || memcmp(magic, "gkyl0", 5) != 0 ||
+      fread(&version, sizeof version, 1, fp) != 1 || version != 1 ||
+      fread(&file_type, sizeof file_type, 1, fp) != 1 || (file_type != 1 && file_type != 3) ||
+      fread(&meta_size, sizeof meta_size, 1, fp) != 1) {
     return GKYL_ARRAY_RIO_FREAD_FAILED;
   }
-
-  uint64_t meta_size;
-  frr = fread(&meta_size, sizeof(uint64_t), 1, fp);
-  if (1 != frr) {
+  long meta_position = ftell(fp);
+  if (meta_position < 0 || fseek(fp, 0, SEEK_END) != 0) {
     return GKYL_ARRAY_RIO_FREAD_FAILED;
   }
-
-  if (meta_size > 0) {
-    if (read_meta) {
-      hdr->meta = gkyl_malloc(meta_size);
-      if (1 != fread(hdr->meta, meta_size, 1, fp)) {
-        gkyl_free(hdr->meta);
-        return GKYL_ARRAY_RIO_FREAD_FAILED;
-      }
-    } else {
-      fseek(fp, meta_size, SEEK_CUR);
-    }
-  }
-
-  uint64_t real_type = 0;
-  if (1 != fread(&real_type, sizeof(uint64_t), 1, fp)) {
+  long end = ftell(fp);
+  if (end < meta_position || meta_size > (uint64_t)(end - meta_position) ||
+      fseek(fp, meta_position + (long)meta_size, SEEK_SET) != 0) {
     return GKYL_ARRAY_RIO_FREAD_FAILED;
   }
-
-  gkyl_rect_grid_read(grid, fp);
-
-  uint64_t esznc = 0;
-  if (1 != fread(&esznc, sizeof(uint64_t), 1, fp)) {
+  if (fread(&real_type, sizeof real_type, 1, fp) != 1 || (real_type > 4 && real_type != 32) ||
+      !gkyl_rect_grid_read(grid, fp) || fread(&esznc, sizeof esznc, 1, fp) != 1 ||
+      fread(&tot_cells, sizeof tot_cells, 1, fp) != 1 ||
+      (file_type == 3 && fread(&nrange, sizeof nrange, 1, fp) != 1)) {
     return GKYL_ARRAY_RIO_FREAD_FAILED;
-  };
-
-  uint64_t tot_cells = 0;
-  if (1 != fread(&tot_cells, sizeof(uint64_t), 1, fp)) {
+  }
+  size_t elemsz = gkyl_elem_type_size[gkyl_array_code_to_data_type[real_type]];
+  if (esznc == 0 || esznc % elemsz != 0 || tot_cells == 0 || tot_cells > SIZE_MAX / esznc ||
+      nrange == 0) {
+    return GKYL_ARRAY_RIO_DATA_MISMATCH;
+  }
+  long data_position = ftell(fp);
+  if (data_position < 0 || data_position > end ||
+      tot_cells * esznc > (uint64_t)(end - data_position)) {
     return GKYL_ARRAY_RIO_FREAD_FAILED;
-  };
-
-  uint64_t nrange = 1;
-  if (file_type == gkyl_file_type_int[GKYL_MULTI_RANGE_DATA_FILE]) {
-    if (1 != fread(&nrange, sizeof(uint64_t), 1, fp)) {
+  }
+  if (read_meta && meta_size) {
+    hdr->meta = gkyl_malloc(meta_size);
+    if (fseek(fp, meta_position, SEEK_SET) != 0 ||
+        fread(hdr->meta, 1, meta_size, fp) != meta_size ||
+        fseek(fp, data_position, SEEK_SET) != 0) {
+      gkyl_free(hdr->meta);
+      hdr->meta = 0;
       return GKYL_ARRAY_RIO_FREAD_FAILED;
     }
   }
-
   hdr->file_type = file_type;
   hdr->etype = gkyl_array_code_to_data_type[real_type];
   hdr->esznc = esznc;
@@ -325,57 +305,72 @@ grid_sub_array_read_ft_3(
   size_t rng_sz = gkyl_file_type_3_range_hrd_size(grid->ndim);
   size_t loc = gkyl_base_hdr_size(hdr->meta_size) + gkyl_file_type_3_hrd_size(grid->ndim);
 
-  gkyl_mem_buff buff = gkyl_mem_buff_new(10); // will be reallocated
+  gkyl_mem_buff buff = gkyl_mem_buff_new(10);
+  bool *covered = gkyl_calloc(arr->size, sizeof(bool));
+  size_t count = 0;
+  enum gkyl_array_rio_status status = GKYL_ARRAY_RIO_FREAD_FAILED;
+  if (fseek(fp, 0, SEEK_END) != 0) {
+    goto cleanup;
+  }
+  long end = ftell(fp);
+  if (end < 0) {
+    goto cleanup;
+  }
 
-  for (int r = 0; r < hdr->nrange; ++r) {
+  for (uint64_t r = 0; r < hdr->nrange; ++r) {
     uint64_t sz, loidx[GKYL_MAX_DIM], upidx[GKYL_MAX_DIM];
-    fseek(fp, loc, SEEK_SET);
-
-    // read lower, upper indices and number of elements stored
-    if (1 != fread(loidx, sizeof(uint64_t[grid->ndim]), 1, fp)) {
-      return GKYL_ARRAY_RIO_FREAD_FAILED;
+    if (loc > (size_t)end || fseek(fp, loc, SEEK_SET) != 0 ||
+        fread(loidx, sizeof(uint64_t), grid->ndim, fp) != grid->ndim ||
+        fread(upidx, sizeof(uint64_t), grid->ndim, fp) != grid->ndim ||
+        fread(&sz, sizeof sz, 1, fp) != 1) {
+      goto cleanup;
     }
-    if (1 != fread(upidx, sizeof(uint64_t[grid->ndim]), 1, fp)) {
-      return GKYL_ARRAY_RIO_FREAD_FAILED;
-    }
-    if (1 != fread(&sz, sizeof(uint64_t), 1, fp)) {
-      return GKYL_ARRAY_RIO_FREAD_FAILED;
-    }
-
-    // construct range of indices corresponding to data in block
-    int loidx_i[GKYL_MAX_DIM] = {0}, upidx_i[GKYL_MAX_DIM] = {0};
+    int loidx_i[GKYL_MAX_DIM], upidx_i[GKYL_MAX_DIM];
+    uint64_t volume = 1;
     for (int d = 0; d < grid->ndim; ++d) {
+      if (loidx[d] < 1 || upidx[d] < loidx[d] || upidx[d] > grid->cells[d]) {
+        goto cleanup;
+      }
       loidx_i[d] = loidx[d];
       upidx_i[d] = upidx[d];
+      volume *= upidx[d] - loidx[d] + 1;
     }
-    struct gkyl_range blk_rng; // block range
+    long position = ftell(fp);
+    if (sz != volume || position < 0 || position > end ||
+        sz > (uint64_t)(end - position) / hdr->esznc) {
+      goto cleanup;
+    }
+    struct gkyl_range blk_rng, inter;
     gkyl_range_init(&blk_rng, grid->ndim, loidx_i, upidx_i);
-
-    struct gkyl_range inter; // intersection
-    int not_empty = gkyl_range_intersect(&inter, &blk_rng, range);
-    if (not_empty) {
+    if (gkyl_range_intersect(&inter, &blk_rng, range)) {
       buff = gkyl_mem_buff_resize(buff, sz * hdr->esznc);
-      if (1 != fread(gkyl_mem_buff_data(buff), sz * hdr->esznc, 1, fp)) {
-        gkyl_mem_buff_release(buff);
-        return GKYL_ARRAY_RIO_FREAD_FAILED;
+      if (fread(gkyl_mem_buff_data(buff), hdr->esznc, sz, fp) != sz) {
+        goto cleanup;
       }
-
       struct gkyl_range_iter iter;
       gkyl_range_iter_init(&iter, &inter);
       while (gkyl_range_iter_next(&iter)) {
-        char *out = gkyl_array_fetch(arr, gkyl_range_idx(range, iter.idx));
+        long index = gkyl_range_idx(range, iter.idx);
+        if (index < 0 || index >= arr->size || covered[index]) {
+          goto cleanup;
+        }
+        covered[index] = true;
+        count++;
+        char *out = gkyl_array_fetch(arr, index);
         const char *inp =
           gkyl_mem_buff_data(buff) + hdr->esznc * gkyl_range_idx(&blk_rng, iter.idx);
         memcpy(out, inp, hdr->esznc);
       }
     }
-
     loc += rng_sz + sz * hdr->esznc;
   }
-
+  if (count == range->volume) {
+    status = GKYL_ARRAY_RIO_SUCCESS;
+  }
+cleanup:
+  gkyl_free(covered);
   gkyl_mem_buff_release(buff);
-
-  return GKYL_ARRAY_RIO_SUCCESS;
+  return status;
 }
 
 enum gkyl_array_rio_status
@@ -389,7 +384,14 @@ gkyl_grid_sub_array_read(
   FILE *fp = 0;
   with_file(fp, fname, "r")
   {
-    grid_sub_array_header_read_fp(grid, &hdr, false, fp);
+    status = grid_sub_array_header_read_fp(grid, &hdr, false, fp);
+    if (status != GKYL_ARRAY_RIO_SUCCESS) {
+      continue;
+    }
+    if (hdr.etype != arr->type || hdr.esznc != arr->esznc) {
+      status = GKYL_ARRAY_RIO_DATA_MISMATCH;
+      continue;
+    }
 
     if (hdr.file_type == 1) {
       status = grid_sub_array_read_ft_1(grid, &hdr, range, arr, fp);
@@ -412,6 +414,30 @@ gkyl_grid_array_new_from_file(struct gkyl_rect_grid *grid, const char *fname)
   with_file(fp, fname, "r")
   {
     status = grid_sub_array_header_read_fp(grid, &hdr, false, fp);
+    if (status != GKYL_ARRAY_RIO_SUCCESS) {
+      continue;
+    }
+    // Full-file validation must consume exactly the declared data. Keep this
+    // stricter check out of subarray reads: old MPI overwrites can leave a
+    // stale trailer, which restart readers historically ignored.
+    long data_position = ftell(fp);
+    if (data_position < 0 || fseek(fp, 0, SEEK_END) != 0) {
+      status = GKYL_ARRAY_RIO_FREAD_FAILED;
+      continue;
+    }
+    long end = ftell(fp);
+    uint64_t payload = hdr.tot_cells * hdr.esznc;
+    if (end < data_position || payload > (uint64_t)(end - data_position)) {
+      status = GKYL_ARRAY_RIO_FREAD_FAILED;
+      continue;
+    }
+    uint64_t remaining = (uint64_t)(end - data_position) - payload;
+    size_t range_header = gkyl_file_type_3_range_hrd_size(grid->ndim);
+    if ((hdr.file_type == 1 && remaining != 0) ||
+        (hdr.file_type == 3 &&
+         (remaining % range_header != 0 || remaining / range_header != hdr.nrange))) {
+      status = GKYL_ARRAY_RIO_DATA_MISMATCH;
+    }
   }
 
   if (status != GKYL_ARRAY_RIO_SUCCESS) {

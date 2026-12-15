@@ -17,6 +17,7 @@
 #include <gkyl_util.h>
 #include <gkyl_array_rio.h>
 #include <acutest.h>
+#include <string.h>
 
 // Allocate array (filled with zeros).
 static struct gkyl_array *
@@ -164,6 +165,19 @@ test_1x(const int *cells, const int *cells_tar, int poly_order, bool use_gpu)
     gkyl_dg_interpolate_new(ndim, &basis, &grid, &grid_tar, &local, &local_tar, ghost, use_gpu);
 
   gkyl_dg_interpolate_advance(interp, distf, distf_tar);
+
+#if defined(GKYL_HAVE_CUDA) && defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
+  if (use_gpu) {
+    struct gkyl_array *first = mkarr(false, distf_tar->ncomp, distf_tar->size);
+    struct gkyl_array *second = mkarr(false, distf_tar->ncomp, distf_tar->size);
+    gkyl_array_copy(first, distf_tar);
+    gkyl_dg_interpolate_advance(interp, distf, distf_tar);
+    gkyl_array_copy(second, distf_tar);
+    TEST_CHECK(memcmp(first->data, second->data, first->size * first->esznc) == 0);
+    gkyl_array_release(first);
+    gkyl_array_release(second);
+  }
+#endif
 
   // Calculate the integrated moments of the target.
   double int_moms_tar[num_mom];
@@ -2285,6 +2299,11 @@ test_1x_hodev(bool use_gpu)
   int cells_tar1[] = {8};
   test_1x(cells_do1, cells_tar1, 1, use_gpu);
   test_1x(cells_do1, cells_tar1, 2, use_gpu);
+
+  // Noninteger ratios with enough cells to span several CUDA blocks.
+  int cells_do2[] = {384}, cells_tar2[] = {512};
+  test_1x(cells_do2, cells_tar2, 1, use_gpu);
+  test_1x(cells_tar2, cells_do2, 1, use_gpu);
 }
 
 void

@@ -107,7 +107,7 @@ rfunc_3(double x, void *ctx)
 static const double r4_xl = -0.43429531917551045, r4_xr = -0.43016129743122128;
 static const double r4_fl = 7.2164496600635175e-16, r4_fr = -0.09410018320745378;
 
-double
+static double
 rfunc_4(double x, void *ctx)
 {
   double s = (x - r4_xl) / (r4_xr - r4_xl);
@@ -166,6 +166,15 @@ test_math_ridders_ho(void)
     //    show_qr_res(res, "rfunc_3");
     TEST_CHECK(gkyl_compare(res.res, 1.745528002740699, 1e-10));
   } while (0);
+
+  // Reject a missing bracket and nonfinite residuals before calling the function.
+  struct gkyl_qr_res invalid = gkyl_ridders(rfunc_1, 0, 1, 2, 1, 2, 100, 1e-12);
+  TEST_CHECK(invalid.status != 0 && invalid.nevals == 0);
+  uint64_t nan_bits = UINT64_C(0x7ff8000000000000);
+  double nonfinite;
+  memcpy(&nonfinite, &nan_bits, sizeof nonfinite);
+  invalid = gkyl_ridders(rfunc_1, 0, 1, 2, nonfinite, 2, 100, 1e-12);
+  TEST_CHECK(invalid.status != 0 && invalid.nevals == 0);
 
   do {
     // The first update lands an ulp outside the bracket.

@@ -710,11 +710,7 @@ gkyl_gk_geometry_cu_dev_new(struct gk_geometry *geo_host, struct gkyl_gk_geometr
     gkyl_array_copy(geo_surf_dev[dir]->bmag, geo_host->geo_surf[dir].bmag);
     gkyl_array_copy(geo_surf_dev[dir]->jacobgeo, geo_host->geo_surf[dir].jacobgeo);
     gkyl_array_copy(geo_surf_dev[dir]->jacobgeo_signed, geo_host->geo_surf[dir].jacobgeo_signed);
-    gkyl_array_copy(geo_surf_dev[dir]->jacobgeo_nodal, geo_host->geo_surf[dir].jacobgeo_nodal);
 
-    gkyl_array_copy(
-      geo_surf_dev[dir]->jacobgeo_signed_nodal, geo_host->geo_surf[dir].jacobgeo_signed_nodal
-    );
     gkyl_array_copy(geo_surf_dev[dir]->jacobgeo_ratio, geo_host->geo_surf[dir].jacobgeo_ratio);
     gkyl_array_copy(geo_surf_dev[dir]->b_i, geo_host->geo_surf[dir].b_i);
     gkyl_array_copy(geo_surf_dev[dir]->cmag, geo_host->geo_surf[dir].cmag);
@@ -737,6 +733,9 @@ gkyl_gk_geometry_cu_dev_new(struct gk_geometry *geo_host, struct gkyl_gk_geometr
     gkyl_array_copy(geo_surf_dev[dir]->ddtheta_nodal, geo_host->geo_surf[dir].ddtheta_nodal);
     gkyl_array_copy(geo_surf_dev[dir]->ddpsi_nodal, geo_host->geo_surf[dir].ddpsi_nodal);
     gkyl_array_copy(geo_surf_dev[dir]->jacobgeo_nodal, geo_host->geo_surf[dir].jacobgeo_nodal);
+    gkyl_array_copy(
+      geo_surf_dev[dir]->jacobgeo_signed_nodal, geo_host->geo_surf[dir].jacobgeo_signed_nodal
+    );
     gkyl_array_copy(geo_surf_dev[dir]->b_i_nodal, geo_host->geo_surf[dir].b_i_nodal);
     gkyl_array_copy(geo_surf_dev[dir]->b_i_nodal_fd, geo_host->geo_surf[dir].b_i_nodal_fd);
     gkyl_array_copy(geo_surf_dev[dir]->cmag_nodal, geo_host->geo_surf[dir].cmag_nodal);

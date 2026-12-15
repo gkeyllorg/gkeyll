@@ -158,30 +158,20 @@ singleb_app_new_geom_from_block(
     app_inp->cells[i] = bgi->cells[i];
   }
 
-  struct gkyl_tok_geo_grid_inp tok_grid_info_with_frac;
-  bool have_tok_grid_info = false;
-  // Set z dir grid extents based on tokamak global normalization
-  if (bgi->geometry.geometry_id == GKYL_GEOMETRY_TOKAMAK ||
-      bgi->geometry.geometry_id == GKYL_GEOMETRY_FROMFILE) {
-    // bgi is const, so take a copy: set_grid_extents now also records the
-    // block's separatrix arc fraction on it, and that has to survive into the
-    // geometry the app actually builds with.
-    tok_grid_info_with_frac = bgi->geometry.tok_grid_info;
+  // Store the arc interval on the geometry used to construct this block.
+  app_inp->geometry = bgi->geometry;
+  if (app_inp->geometry.geometry_id == GKYL_GEOMETRY_TOKAMAK ||
+      app_inp->geometry.geometry_id == GKYL_GEOMETRY_FROMFILE) {
     gkyl_gk_geometry_tok_set_grid_extents(
-      bgi->geometry.efit_info, &tok_grid_info_with_frac, &app_inp->lower[cdim - 1],
+      app_inp->geometry.efit_info, &app_inp->geometry.tok_grid_info, &app_inp->lower[cdim - 1],
       &app_inp->upper[cdim - 1]
     );
     gkyl_gk_block_geom_reset_block_extents(
       mbapp->gk_block_geom, bid, app_inp->lower, app_inp->upper
     );
-    have_tok_grid_info = true;
   }
 
-  app_inp->geometry = bgi->geometry;
-  if (have_tok_grid_info) {
-    app_inp->geometry.tok_grid_info = tok_grid_info_with_frac;
-  }
-  app_inp->num_species = mbinp->num_species;
+  int num_species = app_inp->num_species = mbinp->num_species;
   int num_neut_species = app_inp->num_neut_species = mbinp->num_neut_species;
   // The geometry needs to know which neutral species are kinetic (velocity cells).
   for (int i = 0; i < num_neut_species; ++i) {
@@ -399,6 +389,12 @@ singleb_app_new_solver(
 
     // Neutral species physics modules
     neut_species_inp.react_neut = nsp->react_neut;
+
+    neut_species_inp.time_rate_diagnostics = nsp->time_rate_diagnostics;
+    neut_species_inp.num_balance_diags = nsp->num_balance_diags;
+    for (int d = 0; d < nsp->num_balance_diags; d++) {
+      neut_species_inp.balance_diags[d] = nsp->balance_diags[d];
+    }
 
     // Neutral species diagnostics
     neut_species_inp.num_diag_moments = nsp->num_diag_moments;
@@ -3329,10 +3325,11 @@ pointwise_measure_xpt_mismatch(const double *local, const double *partner)
   double partner_etheta = hypot(partner[POINTWISE_ETHETA_R], partner[POINTWISE_ETHETA_Z]);
   double etheta_scale = hypot(local_etheta, partner_etheta) / sqrt(2.0);
   mismatch.objective_sample_valid =
-    isfinite(epsi_scale) && epsi_scale > 0.0 && isfinite(etheta_scale) && etheta_scale > 0.0 &&
-    isfinite(local_etheta) && local_etheta > 0.0 && isfinite(partner_etheta) &&
-    partner_etheta > 0.0 && isfinite(mismatch.local_abs_j) && mismatch.local_abs_j > 0.0 &&
-    isfinite(mismatch.partner_abs_j) && mismatch.partner_abs_j > 0.0;
+    gkyl_is_dfinite(epsi_scale) && epsi_scale > 0.0 && gkyl_is_dfinite(etheta_scale) &&
+    etheta_scale > 0.0 && gkyl_is_dfinite(local_etheta) && local_etheta > 0.0 &&
+    gkyl_is_dfinite(partner_etheta) && partner_etheta > 0.0 &&
+    gkyl_is_dfinite(mismatch.local_abs_j) && mismatch.local_abs_j > 0.0 &&
+    gkyl_is_dfinite(mismatch.partner_abs_j) && mismatch.partner_abs_j > 0.0;
   if (mismatch.objective_sample_valid) {
     double depsi_r = local[POINTWISE_EPSI_R] - partner[POINTWISE_EPSI_R];
     double depsi_z = local[POINTWISE_EPSI_Z] - partner[POINTWISE_EPSI_Z];
@@ -3357,9 +3354,9 @@ pointwise_measure_xpt_mismatch(const double *local, const double *partner)
     double log_j_ratio = log(mismatch.local_abs_j) - log(mismatch.partner_abs_j);
     mismatch.jacobian_magnitude = log_j_ratio * log_j_ratio;
     mismatch.objective_sample_valid =
-      isfinite(mismatch.epsi_rz) && isfinite(mismatch.epsi_phi_raw) &&
-      isfinite(mismatch.etheta_direction) && isfinite(mismatch.etheta_magnitude) &&
-      isfinite(mismatch.etheta_phi_raw) && isfinite(mismatch.jacobian_magnitude);
+      gkyl_is_dfinite(mismatch.epsi_rz) && gkyl_is_dfinite(mismatch.epsi_phi_raw) &&
+      gkyl_is_dfinite(mismatch.etheta_direction) && gkyl_is_dfinite(mismatch.etheta_magnitude) &&
+      gkyl_is_dfinite(mismatch.etheta_phi_raw) && gkyl_is_dfinite(mismatch.jacobian_magnitude);
   }
 
   double flux_scale =
@@ -3425,8 +3422,8 @@ pointwise_write_xpt_objective_node(
   double coefficient = local_inp->relaxed_xpt_seam_delta_s_coeff;
   double bound = local_inp->relaxed_xpt_seam_delta_s_bound;
   bool requested_nonzero = coefficient != 0.0;
-  bool parameter_valid = parameters_match && isfinite(coefficient) && isfinite(bound) &&
-                         local_inp->relaxed_xpt_seam &&
+  bool parameter_valid = parameters_match && gkyl_is_dfinite(coefficient) &&
+                         gkyl_is_dfinite(bound) && local_inp->relaxed_xpt_seam &&
                          ((!requested_nonzero && bound >= 0.0) ||
                           (bound > 0.0 && fabs(coefficient) <= bound * (1.0 + 64.0 * DBL_EPSILON) &&
                            local_inp->relaxed_xpt_seam_sweep));
@@ -4033,8 +4030,8 @@ xpt_optimizer_make_pair(const struct gkyl_gyrokinetic_multib_app *app, int bid, 
          )
   );
   bool bound_matches =
-    isfinite(local_inp->relaxed_xpt_seam_delta_s_bound) &&
-    isfinite(partner_inp->relaxed_xpt_seam_delta_s_bound) &&
+    gkyl_is_dfinite(local_inp->relaxed_xpt_seam_delta_s_bound) &&
+    gkyl_is_dfinite(partner_inp->relaxed_xpt_seam_delta_s_bound) &&
     local_inp->relaxed_xpt_seam_delta_s_bound > 0.0 &&
     fabs(local_inp->relaxed_xpt_seam_delta_s_bound - partner_inp->relaxed_xpt_seam_delta_s_bound) <=
       64.0 * DBL_EPSILON * bound_scale;
@@ -4173,7 +4170,7 @@ xpt_optimizer_same_position(const double *baseline, const double *trial, double 
   double difference = hypot(trial[0] - baseline[0], trial[1] - baseline[1]);
   double scale = fmax(1.0, fmax(hypot(baseline[0], baseline[1]), hypot(trial[0], trial[1])));
   *max_difference = fmax(*max_difference, difference);
-  return isfinite(difference) && difference <= 64.0 * DBL_EPSILON * scale;
+  return gkyl_is_dfinite(difference) && difference <= 64.0 * DBL_EPSILON * scale;
 }
 
 static bool
@@ -4335,7 +4332,7 @@ xpt_optimizer_check_local_block(
     double trial_distance = hypot(tdr, tdz);
     double dot = bdr * tdr + bdz * tdz;
     double position_scale = fmax(1.0, fmax(hypot(t0[0], t0[1]), hypot(t1[0], t1[1])));
-    bool ordered = isfinite(base_distance) && isfinite(trial_distance) &&
+    bool ordered = gkyl_is_dfinite(base_distance) && gkyl_is_dfinite(trial_distance) &&
                    trial_distance > 256.0 * DBL_EPSILON * position_scale &&
                    dot > 256.0 * DBL_EPSILON * base_distance * trial_distance;
     guard.radial_ordering_valid = guard.radial_ordering_valid && ordered;
@@ -4356,7 +4353,7 @@ xpt_optimizer_check_local_block(
       const double *trial_values = gkyl_array_cfetch(trial_j, i);
       double bj = base_values[0];
       double tj = trial_values[0];
-      bool node_valid = isfinite(bj) && bj > 0.0 && isfinite(tj) && tj > 0.0;
+      bool node_valid = gkyl_is_dfinite(bj) && bj > 0.0 && gkyl_is_dfinite(tj) && tj > 0.0;
       guard.jacobian_valid = guard.jacobian_valid && node_valid;
       guard.baseline_min_jacobian = fmin(guard.baseline_min_jacobian, bj);
       guard.trial_min_jacobian = fmin(guard.trial_min_jacobian, tj);
@@ -4387,7 +4384,7 @@ xpt_optimizer_check_local_block(
       if (guard.trial_jacobian_sign == 0) {
         guard.trial_jacobian_sign = tsign;
       }
-      bool node_valid = isfinite(bj) && bj != 0.0 && isfinite(tj) && tj != 0.0 &&
+      bool node_valid = gkyl_is_dfinite(bj) && bj > 0.0 && gkyl_is_dfinite(tj) && tj > 0.0 &&
                         bsign == guard.baseline_jacobian_sign && tsign == guard.trial_jacobian_sign;
       guard.jacobian_valid = guard.jacobian_valid && node_valid;
       guard.baseline_min_jacobian = fmin(guard.baseline_min_jacobian, fabs(bj));
@@ -4404,7 +4401,8 @@ xpt_optimizer_check_local_block(
   }
   guard.jacobian_valid = guard.jacobian_valid && guard.baseline_jacobian_sign != 0 &&
                          guard.trial_jacobian_sign == guard.baseline_jacobian_sign &&
-                         isfinite(guard.min_jacobian_ratio) && isfinite(guard.max_jacobian_ratio) &&
+                         gkyl_is_dfinite(guard.min_jacobian_ratio) &&
+                         gkyl_is_dfinite(guard.max_jacobian_ratio) &&
                          guard.min_jacobian_ratio >= XPT_OPTIMIZER_MIN_JACOBIAN_RATIO &&
                          guard.max_jacobian_ratio <= XPT_OPTIMIZER_MAX_JACOBIAN_RATIO &&
                          xpt_optimizer_array_finite(trial->gk_geom->geo_int.dxdz_nodal);
@@ -4546,7 +4544,7 @@ xpt_optimizer_measure_pair(
     candidate->reject_reason = XPT_OPT_INCOMPLETE_INTERFACE;
   } else if (global_invalid) {
     candidate->reject_reason = XPT_OPT_POINTWISE_CONSTRAINT_FAILED;
-  } else if (!isfinite(candidate->objective)) {
+  } else if (!gkyl_is_dfinite(candidate->objective)) {
     candidate->reject_reason = XPT_OPT_OBJECTIVE_INVALID;
   }
 }
@@ -4557,9 +4555,9 @@ xpt_optimizer_status_valid(const struct gkyl_tok_geo_xpt_seam_trial_status *stat
   return status->first_failure_reason == GKYL_XPT_SEAM_TRIAL_OK && status->contour_valid &&
          status->branch_valid && status->trace_ordering_valid && status->finite_map_valid &&
          status->cell_jacobian_valid && status->jacobian_valid && status->jacobian_sign != 0 &&
-         isfinite(status->min_cell_jacobian_margin) &&
+         gkyl_is_dfinite(status->min_cell_jacobian_margin) &&
          status->min_cell_jacobian_margin > 256.0 * DBL_EPSILON &&
-         isfinite(status->max_realized_displacement);
+         gkyl_is_dfinite(status->max_realized_displacement);
 }
 
 static struct xpt_optimizer_candidate
@@ -4587,7 +4585,7 @@ xpt_optimizer_evaluate_candidate(
   };
   result.at_bound = fabs(fabs(coefficient) - pair->bound) <=
                     64.0 * DBL_EPSILON * fmax(1.0, pair->bound);
-  if (!isfinite(coefficient) ||
+  if (!gkyl_is_dfinite(coefficient) ||
       fabs(coefficient) > pair->bound + 64.0 * DBL_EPSILON * fmax(1.0, pair->bound)) {
     result.reject_reason = XPT_OPT_INVALID_PARAMETERS;
     return result;
@@ -4710,7 +4708,7 @@ xpt_optimizer_evaluate_candidate(
   }
 
   result.valid = result.reject_reason == XPT_OPT_ACCEPTED && result.pointwise_constraints_valid &&
-                 isfinite(result.objective);
+                 gkyl_is_dfinite(result.objective);
   for (int b = 0; b < app->num_local_blocks; ++b) {
     if (owned[b]) {
       gkyl_gyrokinetic_app_release_geom(trial_apps[b]);
@@ -4841,7 +4839,8 @@ xpt_optimizer_run_search(
   bool have_live_nonzero = false;
   for (int i = 0; i < search.count; ++i) {
     const struct xpt_optimizer_candidate *c = &search.candidates[i];
-    if (c->reject_reason == XPT_OPT_ACCEPTED && c->coefficient != 0.0 && isfinite(c->objective)) {
+    if (c->reject_reason == XPT_OPT_ACCEPTED && c->coefficient != 0.0 &&
+        gkyl_is_dfinite(c->objective)) {
       have_live_nonzero = true;
       break;
     }
@@ -4902,8 +4901,8 @@ xpt_optimizer_write_candidate_row(
 {
   int ftype0 = bgi0->geometry.tok_grid_info.ftype;
   int ftype1 = bgi1 ? bgi1->geometry.tok_grid_info.ftype : -1;
-  double relative_improvement = isfinite(zero_objective) && zero_objective > 0.0 &&
-                                    isfinite(c->objective) ?
+  double relative_improvement = gkyl_is_dfinite(zero_objective) && zero_objective > 0.0 &&
+                                    gkyl_is_dfinite(c->objective) ?
                                   (zero_objective - c->objective) / zero_objective :
                                   0.0;
 
@@ -5020,7 +5019,7 @@ xpt_optimizer_apply_selection(
     production_inp->relaxed_xpt_seam_optimize = false;
     production_inp->relaxed_xpt_seam_optimizer_trial = true;
     production_inp->relaxed_xpt_seam_trial_status = &status[pair_side];
-    candidate_apps[b] = singleb_app_new_geom_from_block(mbinp, bid, app, &production_bgi, true);
+    candidate_apps[b] = singleb_app_new_geom_from_block(mbinp, bid, app, &production_bgi, false);
     owned[b] = true;
 
     bool status_valid = xpt_optimizer_status_valid(&status[pair_side]);
@@ -5057,6 +5056,22 @@ xpt_optimizer_apply_selection(
       continue;
     }
     if (success) {
+      // All ranks accepted the disposable candidate. Rebuild it with ordinary
+      // production guards before publishing any fields or replacing the app.
+      int bid = app->local_blocks[b];
+      const struct gkyl_gk_block_geom_info *base_bgi =
+        gkyl_gk_block_geom_get_block(app->gk_block_geom, bid);
+      struct gkyl_gk_block_geom_info production_bgi = *base_bgi;
+      struct gkyl_tok_geo_grid_inp *ginp = &production_bgi.geometry.tok_grid_info;
+      ginp->relaxed_xpt_seam = true;
+      ginp->relaxed_xpt_seam_sweep = true;
+      ginp->relaxed_xpt_seam_delta_s_coeff = coefficient;
+      ginp->relaxed_xpt_seam_delta_s_bound = pair->bound;
+      ginp->relaxed_xpt_seam_optimize = false;
+      ginp->relaxed_xpt_seam_optimizer_trial = false;
+      ginp->relaxed_xpt_seam_trial_status = NULL;
+      gkyl_gyrokinetic_app_release_geom(candidate_apps[b]);
+      candidate_apps[b] = singleb_app_new_geom_from_block(mbinp, bid, app, &production_bgi, true);
       gkyl_gyrokinetic_app_release_geom(app->singleb_apps[b]);
       app->singleb_apps[b] = candidate_apps[b];
     } else {
@@ -5669,6 +5684,18 @@ gkyl_gyrokinetic_multib_app_write_neut_species_integrated_mom(
 }
 
 void
+gkyl_gyrokinetic_multib_app_calc_neut_species_boundary_flux_integrated_mom(
+  gkyl_gyrokinetic_multib_app *app, int sidx, double tm
+)
+{
+  for (int b = 0; b < app->num_local_blocks; ++b) {
+    gkyl_gyrokinetic_app_calc_neut_species_boundary_flux_integrated_mom(
+      app->singleb_apps[b], sidx, tm
+    );
+  }
+}
+
+void
 gkyl_gyrokinetic_multib_app_calc_species_balance(
   gkyl_gyrokinetic_multib_app *app, int sidx, double tm, double dt
 )
@@ -5683,6 +5710,24 @@ gkyl_gyrokinetic_multib_app_write_species_balance(gkyl_gyrokinetic_multib_app *a
 {
   for (int b = 0; b < app->num_local_blocks; ++b) {
     gkyl_gyrokinetic_app_write_species_balance(app->singleb_apps[b], sidx);
+  }
+}
+
+void
+gkyl_gyrokinetic_multib_app_calc_neut_species_balance(
+  gkyl_gyrokinetic_multib_app *app, int sidx, double tm, double dt
+)
+{
+  for (int b = 0; b < app->num_local_blocks; b++) {
+    gkyl_gyrokinetic_app_calc_neut_species_balance(app->singleb_apps[b], sidx, tm, dt);
+  }
+}
+
+void
+gkyl_gyrokinetic_multib_app_write_neut_species_balance(gkyl_gyrokinetic_multib_app *app, int sidx)
+{
+  for (int b = 0; b < app->num_local_blocks; b++) {
+    gkyl_gyrokinetic_app_write_neut_species_balance(app->singleb_apps[b], sidx);
   }
 }
 
@@ -5709,6 +5754,16 @@ gkyl_gyrokinetic_multib_app_write_species_boundary_flux_integrated_mom(
 {
   for (int b = 0; b < app->num_local_blocks; ++b) {
     gkyl_gyrokinetic_app_write_species_boundary_flux_integrated_mom(app->singleb_apps[b], sidx);
+  }
+}
+
+void
+gkyl_gyrokinetic_multib_app_write_neut_species_boundary_flux_integrated_mom(
+  gkyl_gyrokinetic_multib_app *app, int sidx
+)
+{
+  for (int b = 0; b < app->num_local_blocks; ++b) {
+    gkyl_gyrokinetic_app_write_neut_species_boundary_flux_integrated_mom(app->singleb_apps[b], sidx);
   }
 }
 
@@ -5987,12 +6042,14 @@ gkyl_gyrokinetic_multib_app_calc_integrated_mom(
     gkyl_gyrokinetic_multib_app_calc_species_boundary_flux_integrated_mom(app, i, tm);
     gkyl_gyrokinetic_multib_app_calc_species_balance(app, i, tm, dt);
   }
-  gkyl_gyrokinetic_multib_app_calc_balance(app, tm, dt);
-
   for (int i = 0; i < app->num_neut_species; ++i) {
     gkyl_gyrokinetic_multib_app_calc_neut_species_integrated_mom(app, i, tm);
     gkyl_gyrokinetic_multib_app_calc_neut_species_source_integrated_mom(app, i, tm);
+    gkyl_gyrokinetic_multib_app_calc_neut_species_boundary_flux_integrated_mom(app, i, tm);
+    gkyl_gyrokinetic_multib_app_calc_neut_species_balance(app, i, tm, dt);
   }
+
+  gkyl_gyrokinetic_multib_app_calc_balance(app, tm, dt);
 
   gkyl_gyrokinetic_multib_app_calc_eirene_integrated_diagnostics(app, tm);
 }
@@ -6015,6 +6072,8 @@ gkyl_gyrokinetic_multib_app_write_integrated_mom(gkyl_gyrokinetic_multib_app *ap
     gkyl_gyrokinetic_multib_app_write_neut_species_integrated_mom(app, i);
     gkyl_gyrokinetic_multib_app_write_neut_species_source_integrated_mom(app, i);
     gkyl_gyrokinetic_multib_app_write_neut_species_lte_max_corr_status(app, i);
+    gkyl_gyrokinetic_multib_app_write_neut_species_boundary_flux_integrated_mom(app, i);
+    gkyl_gyrokinetic_multib_app_write_neut_species_balance(app, i);
   }
 
   gkyl_gyrokinetic_multib_app_write_eirene_integrated_diagnostics(app);

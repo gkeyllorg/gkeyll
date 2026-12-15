@@ -102,7 +102,7 @@ struct gkyl_tok_geo {
   double cocos_psi_factor; // sigma_RphiZ*sigma_Bp/(2*pi)^eBp.
   int theta_orientation; // Reference contour traversal relative to B_p (+1 or -1).
   double sibry; // psi of separatrix as given by EFIT
-  double psisep; // psi of separatrix as calculated from the DG psi(R,Z)
+  double psisep; // Separatrix flux of the selected psi(R,Z) reconstruction.
   double zmaxis; // z of magnetic axis
   // rleft : If you are in a circular kind of region (like a single null SOL or the core) and
   // theta is greater than theta of the upper turning point (so we have already traced the
@@ -152,8 +152,7 @@ struct gkyl_tok_geo {
 
   bool inexact_roots; // If true we will allow approximate roots when no root is found
   bool use_cubics; // If true will use the cubic rep of psi rather than the quadratic representation
-  bool
-    use_hyperbolic_numbers; // If true will use the hyperbolic numbers to do cubic root finding (much faster)
+  bool use_hyperbolic_numbers; // Select the hyperbolic radial solver instead of bracketed Newton.
   bool is_verbose; // Print construction diagnostics (gkyl_tok_geo_grid_inp.is_verbose).
 
   // pointer to root finder (depends on polyorder)
@@ -229,8 +228,9 @@ struct gkyl_tok_geo_grid_inp {
   double zmin_left, zmin_right; // for lower single null and PF cases diff b/t in and outboard side
   double zmax_left, zmax_right; // for upper single null and PF cases diff b/t in and outboard side
 
-  // Specifications for divertor plate
-  bool plate_spec;
+  // For a half-domain double-null SOL, supply either or both plate curves when plate_spec is true.
+  // A missing curve is the reflection of its partner about Z=zmaxis.
+  bool plate_spec; // whether a shape function is provided for divertor plates
   // Continue an insufficient plate on the actual EQDSK limiter. Default off.
   bool extend_to_limiter; // whether a shape function is provided for divertor plates
   // With extension enabled, explicit wall arcs replace the corresponding
@@ -254,21 +254,13 @@ struct gkyl_tok_geo_grid_inp {
 
   bool inexact_roots; // If true we will allow approximate roots when no root is found
   bool use_cubics; // If true will use the cubic rep of psi rather than the quadratic representation
-  bool
-    use_hyperbolic_numbers; // If true will use the hyperbolic numbers to do cubic root finding (much faster)
+  bool use_hyperbolic_numbers; // Select the hyperbolic radial solver instead of bracketed Newton.
   // Print construction diagnostics to stderr. Default off: only errors and
   // warnings are printed. The gyrokinetic app sets it from
   // gkyl_gyrokinetic_geometry.is_verbose.
   bool is_verbose;
-  bool straight_xpt_ray; // Align supported half-domain, full-domain double-null,
-    // and lower-single-null block interfaces on straight,
-    // flux-surface-intersecting rays from their X points to
-    // the requested far radial surface.
-  bool straight_core_xpt_ray; // Align the CORE_L/CORE_R interface on a straight,
-    // flux-surface-intersecting ray from the lower X-point
-    // to the nearest point on the innermost core surface.
-    // Retained for backward compatibility; straight_xpt_ray
-    // enables the same construction for every supported region.
+  bool
+    redistribute_theta; // Opt in to retained radial-row redistribution for straight_xpt_ray (components 4--6).
   bool relaxed_xpt_seam; // Route supported half-domain X-point seams through
     // the delta-s parameterization. The initial mode
     // enforces delta_s=0 and is exactly the straight ray.
@@ -298,15 +290,17 @@ struct gkyl_tok_geo_grid_inp {
     int max_levels; // typically 6-7
     double eps; // typically 1e-10
   } quad_param;
+  bool straight_core_xpt_ray; // Use the X-point ray mapping on CORE_L and CORE_R.
+  bool
+    straight_xpt_ray; // Use straight X-point rays for the LSN core seam and split core, PF and DN SOL blocks.
+  // Split core, DN SOL and PF blocks use the rays to trace each row and place their cuts at the separatrix arc fractions.
 
-  // The block's share of its chain's separatrix arc, as a fraction, captured by
-  // tok_geo_set_extent(). Historically this fraction was recoverable ONLY from
-  // the theta bounds -- (theta+pi)/(2pi) -- which is exactly what made the theta
-  // interval the block's geometric address and blocked any reallocation of it.
-  // Storing it here separates "which arc the block owns" from "how much theta it
-  // is allotted". See gate7/continuity/THETA_ARCHITECTURE.md.
+  // Normalized separatrix interval assigned by the extent query, ordered as for outward-increasing psi.
   double arc_frac_lo, arc_frac_hi;
-  bool arc_frac_valid;
+  bool arc_frac_valid; // True when the query returned a finite, increasing interval.
+  // Computational theta bounds of the complete block. Keep these when cropping the grid.
+  // To relabel the block, change these bounds and retain the assigned arc fractions.
+  double block_theta_lo, block_theta_up;
 };
 
 // A usable vessel outline: enough finite vertices to bound a region. This is the
@@ -497,28 +491,29 @@ void gkyl_tok_geo_calc_surface(
   struct gkyl_position_map *position_map
 );
 
-/*
- * Get grid extents for a block type based on a global normalization factor
- * and a cut at the arc length of the X-point on the separatrix
- * @param inp grid input
- * @param geo tokamak geometry object
- * @param theta_lo on output the lower grid extent
- * @param theta_up on output the upper grid extent
- * */
+/**
+ * Compute the poloidal bounds of a block and record the normalized separatrix interval they assign.
+ *
+ * @param inp Block configuration. Receives the arc fractions, their validity and the complete block theta bounds.
+ * @param geo Tokamak geometry supplying the active equilibrium and traversal direction.
+ * @param theta_lo Output lower computational poloidal bound [rad].
+ * @param theta_up Output upper computational poloidal bound [rad].
+ */
 void gkyl_tok_geo_set_extent(
   struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo, double *theta_up
 );
 
 /**
- * True arc length of the separatrix across a block's theta extent: the
- * block's share of its theta chain's separatrix row, measured as the X-point
- * cut measures it. For blocks on the extended construction (straight_xpt_ray)
- * only.
+ * Measure a complete block's poloidal separatrix arc, independent of its theta labels or grid crop.
+ * Supports split DN SOL, private-flux and split-core blocks, and the single-null closed core and
+ * three split LSN SOL blocks. Enable straight_xpt_ray, or straight_core_xpt_ray for a split core.
+ * Sizing either split-core branch requires both midplane crossings. Sizing either private-flux leg
+ * requires both strikes for that X-point.
  *
- * @param inp grid input
- * @param geo tokamak geometry object
- * @return the arc length [m]; negative for a block not on the extended
- *   construction, or whose separatrix row cannot be traced
+ * @param inp Block topology, search bounds and plates.
+ * @param geo Existing tokamak equilibrium supplying the active flux reconstruction.
+ * @return Length [m], or -1 for an unsupported block, disabled option, missing required X-points
+ *   or untraceable separatrix.
  */
 double gkyl_tok_geo_separatrix_arc(
   const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo

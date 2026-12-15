@@ -158,7 +158,7 @@ queue_state() {
     python3 -c '
 import json,sys
 item=json.load(sys.stdin); executable=item.get("executable") or {}
-print("{}\t{}\t{}".format(executable.get("number", ""), "true" if item.get("cancelled", False) else "false", " ".join((item.get("why") or "").split())))
+print("{}|{}|{}".format(executable.get("number", ""), "true" if item.get("cancelled", False) else "false", " ".join((item.get("why") or "").split())))
 ' <<< "$payload"
 }
 build_for_queue() {
@@ -177,7 +177,7 @@ wait_for_build_number() {
     while :; do
         if ! record="$(queue_state "$queue_id")"; then
             for attempt in {1..6}; do
-                if number="$(build_for_queue "$queue_id")" && [[ -n "$number" ]]; then
+                if number="$(build_for_queue "$queue_id")" && [[ "$number" =~ ^[1-9][0-9]*$ ]]; then
                     RESOLVED_BUILD_NUMBER="$number"
                     return 0
                 fi
@@ -185,10 +185,10 @@ wait_for_build_number() {
             done
             die "Queue item $queue_id is unavailable and no matching Jenkins build was found"
         fi
-        IFS=$'\t' read -r number cancelled why <<< "$record"
+        IFS='|' read -r number cancelled why <<< "$record"
         # Jenkins can report cancelled=true briefly while the item becomes a build.
         if [[ "$cancelled" == true ]]; then for attempt in {1..12}; do if number="$(build_for_queue "$queue_id")" && [[ "$number" =~ ^[1-9][0-9]*$ ]]; then RESOLVED_BUILD_NUMBER="$number"; return 0; fi; sleep 5; done; die "Queue item $queue_id was cancelled"; fi
-        if [[ -n "$number" ]]; then
+        if [[ "$number" =~ ^[1-9][0-9]*$ ]]; then
             RESOLVED_BUILD_NUMBER="$number"
             return 0
         fi
@@ -214,13 +214,13 @@ status_command() {
             local record number cancelled why
             if ! record="$(queue_state "$2")"; then
                 number="$(build_for_queue "$2")" || die "Queue item $2 is unavailable"
-                [[ -n "$number" ]] || die "Queue item $2 is unavailable"
+                [[ "$number" =~ ^[1-9][0-9]*$ ]] || die "Queue item $2 is unavailable"
                 echo "Queue item $2 is build #$number"
                 status_build "$number"
                 return
             fi
-            IFS=$'\t' read -r number cancelled why <<< "$record"
-            if [[ -n "$number" ]]; then
+            IFS='|' read -r number cancelled why <<< "$record"
+            if [[ "$number" =~ ^[1-9][0-9]*$ ]]; then
                 echo "Queue item $2 is build #$number"
                 status_build "$number"
             elif [[ "$cancelled" == true ]]; then
@@ -288,7 +288,7 @@ submit() {
     local pr="$1" candidate="$2" baseline="$3" allow_behind="$4" headers queue
     headers="$(mktemp "${TMPDIR:-/tmp}/gkeyll-jenkins-headers.XXXXXX")"
     curl_auth --dump-header "$headers" --output /dev/null --request POST \
-        --data-urlencode "CANDIDATE_PR=$pr" --data-urlencode "CANDIDATE_REF=$candidate" --data-urlencode "BASELINE_REF=$baseline" --data-urlencode "ALLOW_BEHIND_CANDIDATE=$allow_behind" \
+        ${CI_OK2FAIL_CURL_ARGS[@]+"${CI_OK2FAIL_CURL_ARGS[@]}"} --form-string "CANDIDATE_PR=$pr" --form-string "CANDIDATE_REF=$candidate" --form-string "BASELINE_REF=$baseline" --form-string "ALLOW_BEHIND_CANDIDATE=$allow_behind" \
         "${JENKINS_URL}$(job_path)/buildWithParameters" || { rm -f "$headers"; die 'Jenkins rejected the build'; }
     queue="$(awk 'BEGIN{IGNORECASE=1} /^Location:/{sub(/^[^:]*: /,""); sub(/\r$/,""); print; exit}' "$headers")"; rm -f "$headers"
     [[ "$queue" =~ /queue/item/([0-9]+)/ ]] || die 'Jenkins accepted the build but returned no queue ID'

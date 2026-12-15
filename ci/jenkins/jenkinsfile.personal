@@ -1,8 +1,17 @@
+import groovy.transform.Field
+
+// Trusted controller/Pipeline state, never reloaded from candidate-writable files.
+@Field String trustedReporterSource = ''
+@Field String trustedAcknowledgmentSource = ''
+@Field Map frozenAcknowledgments = [:]
+
 // Manually selected local CI. Configure this trusted Pipeline job from main.
 properties([
     buildDiscarder(logRotator(numToKeepStr: '20', artifactNumToKeepStr: '20')),
     disableConcurrentBuilds(),
     parameters([
+        base64File(name: 'GKEYLL_CI_OK2FAIL_FILE', description: 'Optional local acknowledgment file. Empty uploaded file acknowledges nothing; no upload uses GitHub comments.'),
+        text(name: 'GKEYLL_CI_OK2FAIL_SNAPSHOT', defaultValue: '', description: 'Reserved for frozen team-scan inputs; normally leave empty.'),
         string(name: 'CANDIDATE_PR', defaultValue: '', trim: true,
             description: 'GitHub PR number; set this, or both reference fields.'),
         string(name: 'CANDIDATE_REF', defaultValue: '', trim: true,
@@ -31,12 +40,31 @@ def prepareTrustedCacheTools(String root) {
             git -C "$CI_CONTROL_DIR" fetch --quiet --depth 1 https://github.com/gkeyllorg/gkeyll.git "$CI_TRUSTED_CACHE_REF"
             git -C "$CI_CONTROL_DIR" show FETCH_HEAD:ci/jenkins/cache_manager.py > "$CI_CONTROL_DIR/cache_manager.py"
             git -C "$CI_CONTROL_DIR" show FETCH_HEAD:ci/jenkins/baseline_cache.sh > "$CI_CONTROL_DIR/baseline_cache.sh"
+            git -C "$CI_CONTROL_DIR" show FETCH_HEAD:ci/jenkins/process_guard.py > "$CI_CONTROL_DIR/process_guard.py"
+            git -C "$CI_CONTROL_DIR" show FETCH_HEAD:ci/jenkins/github_report.py > "$CI_CONTROL_DIR/github_report.py"
+            git -C "$CI_CONTROL_DIR" show FETCH_HEAD:ci/jenkins/acknowledgments.py > "$CI_CONTROL_DIR/acknowledgments.py"
             chmod +x "$CI_CONTROL_DIR/baseline_cache.sh"
             rm -rf "$CI_CONTROL_DIR/.git"
         '''
     }
+    trustedReporterSource = readFile(file: "${control}/github_report.py", encoding: 'UTF-8')
+    trustedAcknowledgmentSource = readFile(file: "${control}/acknowledgments.py", encoding: 'UTF-8')
     env.CI_CACHE_MANAGER = "${control}/cache_manager.py"
     env.CI_BASELINE_CACHE_TOOL = "${control}/baseline_cache.sh"
+    env.GKYL_PROCESS_GUARD = "${control}/process_guard.py"
+    env.CI_OBSERVATION_REPORTER = "${control}/github_report.py"
+}
+
+def guardedSh(Object arguments) {
+    def options = [:]
+    if (arguments instanceof Map) options.putAll(arguments)
+    else options.script = arguments
+    def command = options.script.toString()
+    def flags = command.startsWith('#!') ? '' : '-xe '
+    // Preserve shell text literally, including credentials referenced as $VAR.
+    def quoted = "'" + command.replace("'", "'\"'\"'") + "'"
+    options.script = "#!/bin/bash\nexec python3 \"\$GKYL_PROCESS_GUARD\" --expected-parent \"\$PPID\" -- /bin/bash ${flags}-c ${quoted}\n"
+    sh(options)
 }
 
 def cacheManager(String command, String sha = '') {
@@ -46,7 +74,7 @@ def cacheManager(String command, String sha = '') {
             python3 "$CI_CACHE_MANAGER" "$CI_CACHE_COMMAND" \
                 --root "$GKEYLL_CI_ROOT" --platform "$CI_CACHE_PLATFORM" \
                 --tag "$BUILD_TAG" --job "$JOB_NAME" --number "$BUILD_NUMBER" \
-                --url "$BUILD_URL" --auth-file "${CI_JENKINS_READ_AUTH_FILE:-}" \
+                --url "$BUILD_URL" --controller-url "${CI_JENKINS_LOCAL_URL:-}" --auth-file "${CI_JENKINS_READ_AUTH_FILE:-}" \
                 --sha "${CI_CACHE_SHA:-}"
         ''').trim()
     }
@@ -92,37 +120,72 @@ def resolveRefCommit(String ref) {
     commit
 }
 
-def baselineBehindCount(String statusCredentialsId, String baseline, String candidate) {
-    withCredentials([usernamePassword(credentialsId: statusCredentialsId, usernameVariable: 'GITHUB_USERNAME', passwordVariable: 'GITHUB_TOKEN')]) {
-        withEnv(["CI_BASELINE_COMMIT=${baseline}", "CI_CANDIDATE_COMMIT=${candidate}"]) {
-            return sh(returnStdout: true, script: '''#!/bin/bash
+// Only trusted helper commands run inside the optional App-token binding.
+def githubRead(String credentialId, String command, List<String> arguments) {
+    withEnv(arguments + ["CI_REPORT_SCRIPT=${trustedReportScript()}",
+                         "CI_GITHUB_AUTH_ARG=${credentialId ? '--authenticated' : ''}"]) {
+        def read = {
+            sh(returnStdout: true, script: """#!/bin/bash
                 set -euo pipefail
-                curl --fail --silent --show-error --header 'Accept: application/vnd.github+json' --header "Authorization: Bearer $GITHUB_TOKEN" "https://api.github.com/repos/gkeyllorg/gkeyll/compare/$CI_BASELINE_COMMIT...$CI_CANDIDATE_COMMIT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["behind_by"])'
-            ''').trim().toInteger()
+                python3 -I \"\$CI_REPORT_SCRIPT\" ${command} \${CI_GITHUB_AUTH_ARG:-}
+            """).trim()
         }
+        if (credentialId) {
+            return withCredentials([usernamePassword(credentialsId: credentialId, usernameVariable: 'GITHUB_USERNAME', passwordVariable: 'GITHUB_TOKEN')]) { read() }
+        }
+        return read()
     }
+}
+
+def freezeAcknowledgments(String credential, String candidate, String baseline, String pr) {
+    sh 'rm -f -- ci-ok2fail-upload.txt ci-ok2fail-scheduled.json ci-ok2fail.json ci-ok2fail-input.txt ci-ok2fail-effective.txt'
+    def arguments = ["CI_ACK_CANDIDATE=${candidate}", "CI_ACK_BASELINE=${baseline}", "CI_ACK_PR=${pr ?: ''}"]
+    def command = 'acknowledgments freeze --candidate "$CI_ACK_CANDIDATE" --baseline "$CI_ACK_BASELINE" --pr "${CI_ACK_PR:-}"'
+    if (env.GKEYLL_CI_OK2FAIL_FILE_FILENAME) {
+        if ((params.GKEYLL_CI_OK2FAIL_FILE ?: '').length() > 43692) error('Acknowledgment upload exceeds 32 KiB.')
+        writeFile file: 'ci-ok2fail-upload.txt', text: params.GKEYLL_CI_OK2FAIL_FILE ?: '', encoding: 'Base64'
+        command += ' --file ci-ok2fail-upload.txt'
+    } else if (params.GKEYLL_CI_OK2FAIL_SNAPSHOT?.trim()) {
+        writeFile file: 'ci-ok2fail-scheduled.json', text: params.GKEYLL_CI_OK2FAIL_SNAPSHOT
+        command += ' --snapshot ci-ok2fail-scheduled.json'
+    }
+    echo githubRead(credential, command, arguments)
+    ['ci-ok2fail.json', 'ci-ok2fail-input.txt', 'ci-ok2fail-effective.txt'].each { name ->
+        frozenAcknowledgments[name] = readFile(file: name, encoding: 'UTF-8')
+    }
+    // Let the team scanner reconcile ordinary running builds before finalization.
+    archiveArtifacts artifacts: 'ci-ok2fail.json'
+}
+
+def restoreAcknowledgments() {
+    frozenAcknowledgments.each { name, contents ->
+        sh "rm -f -- ${name}"
+        writeFile file: name, text: contents, encoding: 'UTF-8'
+    }
+}
+
+def baselineBehindCount(String statusCredentialsId, String baseline, String candidate) {
+    return githubRead(statusCredentialsId, 'behind-count --baseline "$CI_BASELINE_COMMIT" --candidate "$CI_CANDIDATE_COMMIT"',
+        ["CI_BASELINE_COMMIT=${baseline}", "CI_CANDIDATE_COMMIT=${candidate}"]).toInteger()
 }
 
 def pullRequestBase(String statusCredentialsId, String number) {
-    def base = ''
-    withCredentials([usernamePassword(credentialsId: statusCredentialsId, usernameVariable: 'GITHUB_USERNAME', passwordVariable: 'GITHUB_TOKEN')]) {
-        base = sh(returnStdout: true, script: """#!/bin/bash
-            set -euo pipefail
-            curl --fail --silent --show-error --header 'Accept: application/vnd.github+json' --header \"Authorization: Bearer \$GITHUB_TOKEN\" https://api.github.com/repos/gkeyllorg/gkeyll/pulls/${number} | python3 -c 'import json,sys; print(json.load(sys.stdin)["base"]["ref"])'
-        """).trim()
-    }
-    validateBranchName('GitHub PR base branch', base)
+    def base = githubRead(statusCredentialsId, 'pr-base --pr "$CI_PR_NUMBER"', ["CI_PR_NUMBER=${number}"])
+    return validateBranchName('GitHub PR base branch', base)
 }
 
-def publishStatus(String statusCredentialsId, String context, String commit, String state, String description) {
-    withCredentials([usernamePassword(credentialsId: statusCredentialsId, usernameVariable: 'GITHUB_USERNAME', passwordVariable: 'GITHUB_TOKEN')]) {
-        withEnv(["CI_STATUS_CONTEXT=${context}", "CI_STATUS_COMMIT=${commit}", "CI_STATUS_STATE=${state}", "CI_STATUS_DESCRIPTION=${description.take(140)}"]) {
-            sh '''#!/bin/bash
-                set -euo pipefail
-                payload="$(python3 -c 'import json,os; print(json.dumps({"state":os.environ["CI_STATUS_STATE"],"context":os.environ["CI_STATUS_CONTEXT"],"description":os.environ["CI_STATUS_DESCRIPTION"]}))')"
-                curl --fail --silent --show-error --request POST --header 'Accept: application/vnd.github+json' --header "Authorization: Bearer $GITHUB_TOKEN" --header 'Content-Type: application/json' --data "$payload" "https://api.github.com/repos/gkeyllorg/gkeyll/statuses/$CI_STATUS_COMMIT"
-            '''
+def startGitHubCheck(String credentialId, String commit) {
+    if (!credentialId) return
+    try {
+        def script = trustedReportScript()
+        withEnv(["CI_CHECK_COMMIT=${commit}", "CI_CHECK_PLATFORM=${env.CI_PLATFORM ?: 'personal'}"]) {
+            withCredentials([usernamePassword(credentialsId: credentialId, usernameVariable: 'GITHUB_USERNAME', passwordVariable: 'GITHUB_TOKEN')]) {
+                sh "python3 -I ${script} start --commit \"\$CI_CHECK_COMMIT\" --platform \"\$CI_CHECK_PLATFORM\""
+            }
         }
+    } catch (err) {
+        if (err instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException) throw err
+        echo "WARNING: could not start GitHub Check: ${err}"
     }
 }
 
@@ -133,7 +196,7 @@ def timeCommand(String metricFile, String command) {
     def logFile = metricFile.replaceFirst(/-seconds\.txt$/, '') + '.log'
     def detailFile = metricFile.replaceFirst(/[^\/]*$/, '') + 'ci-failure-detail.txt'
     def logName = logFile.replaceFirst(/^\.\.\//, '')
-    sh """#!/bin/bash
+    guardedSh """#!/bin/bash
         set -euo pipefail
         started=\$(date +%s)
         if ! ( ${command} ) 2>&1 | tee '${logFile}'; then
@@ -154,19 +217,12 @@ def timeCommand(String metricFile, String command) {
 }
 
 def trustedReportScript() {
-    // The report tool must come from reviewed code, never from the candidate
-    // checkout, because 'publish' runs with the GitHub token bound.
-    // The team bootstrap pins the reviewed checkout to an exact commit.
-    def ref = validateRef('trusted CI ref', env.CI_TRUSTED_CI_COMMIT?.trim()
-        ?: env.GKEYLL_CI_TRUSTED_REF?.trim() ?: 'main')
-    withEnv(["CI_TRUSTED_REPORT_REF=${ref}"]) {
-        sh '''#!/bin/bash
-            set -euo pipefail
-            git fetch --quiet --depth 1 https://github.com/gkeyllorg/gkeyll.git "$CI_TRUSTED_REPORT_REF"
-            rm -f -- _trusted_github_report.py
-            git show FETCH_HEAD:ci/jenkins/github_report.py > _trusted_github_report.py
-        '''
-    }
+    if (!trustedReporterSource) error('Trusted reporter was not prepared before candidate execution.')
+    // Break candidate-created links and restore the pinned trusted contents just
+    // before use. Final reporting must not depend on another GitHub fetch.
+    sh 'rm -f -- _trusted_github_report.py acknowledgments.py'
+    writeFile file: 'acknowledgments.py', text: trustedAcknowledgmentSource, encoding: 'UTF-8'
+    writeFile file: '_trusted_github_report.py', text: trustedReporterSource, encoding: 'UTF-8'
     return '_trusted_github_report.py'
 }
 
@@ -192,29 +248,51 @@ def prepareTrustedRegressionChecker() {
 
 def publishReport(String statusCredentialsId, String context, String platform, String commit, String state, String candidatePr) {
     def script = trustedReportScript()
-    withEnv(["CI_REPORT_CONTEXT=${context}", "CI_REPORT_PLATFORM=${platform}", "CI_REPORT_RESULT=${state}",
-             "CI_REPORT_PR=${candidatePr ?: ''}", "CI_REPORT_COMMIT=${commit}"]) {
-        sh "python3 ${script} build --platform \"\$CI_REPORT_PLATFORM\" --context \"\$CI_REPORT_CONTEXT\" --result \"\$CI_REPORT_RESULT\" --pr \"\$CI_REPORT_PR\" --output ci-report.md"
-        withCredentials([usernamePassword(credentialsId: statusCredentialsId, usernameVariable: 'GITHUB_USERNAME', passwordVariable: 'GITHUB_TOKEN')]) {
-            sh "python3 ${script} publish --report ci-report.md --commit \"\$CI_REPORT_COMMIT\" --context \"\$CI_REPORT_CONTEXT\" --pr \"\$CI_REPORT_PR\""
+    withEnv(["CI_REPORT_GITHUB_FLAG=${statusCredentialsId ? '--github-reporting' : ''}",
+             "CI_REPORT_CONTEXT=${context}", "CI_REPORT_PLATFORM=${platform}", "CI_REPORT_RESULT=${state}",
+             "CI_REPORT_PR=${candidatePr ?: ''}", "CI_REPORT_COMMIT=${commit}", "CI_CHECK_CONCLUSION=${env.CI_CHECK_TIMEOUT == 'true' ? 'timed_out' : ((env.CI_CHECK_INTERRUPTED == 'true' || currentBuild.currentResult == 'ABORTED') ? 'cancelled' : (state == 'success' ? 'success' : 'failure'))}"]) {
+        sh "python3 -I ${script} build --platform \"\$CI_REPORT_PLATFORM\" --context \"\$CI_REPORT_CONTEXT\" --result \"\$CI_REPORT_RESULT\" --pr \"\$CI_REPORT_PR\" --output ci-report.md \$CI_REPORT_GITHUB_FLAG"
+        if (statusCredentialsId && commit) {
+            withCredentials([usernamePassword(credentialsId: statusCredentialsId, usernameVariable: 'GITHUB_USERNAME', passwordVariable: 'GITHUB_TOKEN')]) {
+                sh "python3 -I ${script} publish --report ci-report.md --commit \"\$CI_REPORT_COMMIT\" --context \"\$CI_REPORT_CONTEXT\" --pr \"\$CI_REPORT_PR\" --platform \"\$CI_REPORT_PLATFORM\" --result \"\$CI_CHECK_CONCLUSION\""
+            }
         }
     }
-    // One line naming the failing layer/tests, for the GitHub status description.
+    // Short diagnostic summary for Jenkins and archived artifacts.
     return fileExists('ci-status-description.txt') ? readFile('ci-status-description.txt').trim() : ''
 }
 
+def observationCommand(String root, String step, String workers, String command, String mpi = '') {
+    def quote = { value -> "'" + value.toString().replace("'", "'\"'\"'") + "'" }
+    return "python3 -I ${quote(env.CI_OBSERVATION_REPORTER)} observe --root ${quote(root)} --step ${quote(step)} --workers ${quote(workers)} --mpi ${quote(mpi)} -- bash -c ${quote(command)}"
+}
+
+def saveObservations(String root, String role = '', boolean reuse = false) {
+    if (!root) return
+    withEnv(["CI_OBS_ROOT=${root}", "CI_OBS_ROLE=${role}", "CI_OBS_REUSE=${reuse ? '--reuse' : ''}"]) {
+        sh '''#!/bin/bash
+            args=()
+            if [[ -n "$CI_OBS_ROLE" ]]; then
+                args=(--output "ci-$CI_OBS_ROLE-observations.json" --logs-dir "ci-observation-logs/$CI_OBS_ROLE")
+            fi
+            python3 -I "$CI_OBSERVATION_REPORTER" observations --root "$CI_OBS_ROOT" $CI_OBS_REUSE "${args[@]}" || echo 'WARNING: saved observations unavailable'
+        '''
+    }
+}
+
 def buildTree(String label, String prefix, String mkdeps, String configure, String jobs, String metricDirectory = '') {
+    def observationRoot = prefix.replaceFirst(/\/gkylsoft$/, '')
     def mpiHome = env.PERSONAL_MPI_HOME?.trim() ?: "${prefix}/openmpi"
     withEnv(["PREFIX=${prefix}", "MPI_HOME=${mpiHome}"]) {
-        sh """#!/bin/bash
+        guardedSh """#!/bin/bash
             set -euo pipefail
-            ./machines/${mkdeps}
-            ./machines/${configure}
+            bash "${mkdeps}"
+            bash "${configure}"
         """
-        timeCommand("${metricDirectory}${label}-unit-build-seconds.txt", "make -j${jobs} unit")
-        timeCommand("${metricDirectory}${label}-unit-test-seconds.txt", "GKYL_UNIT_RESULTS='${env.WORKSPACE}/${label}-unit-results.txt' make unit-run")
-        timeCommand("${metricDirectory}${label}-regression-build-seconds.txt", "make -j${jobs} regression")
-        timeCommand("${metricDirectory}${label}-install-seconds.txt", "make -j${jobs} install")
+        timeCommand("${metricDirectory}${label}-unit-build-seconds.txt", observationCommand(observationRoot, 'unit-build', jobs, "make -j${jobs} unit"))
+        timeCommand("${metricDirectory}${label}-unit-test-seconds.txt", "GKYL_UNIT_RESULTS='${env.WORKSPACE}/${label}-unit-results.txt' " + observationCommand(observationRoot, 'unit-test', '1', "make unit-run"))
+        timeCommand("${metricDirectory}${label}-regression-build-seconds.txt", observationCommand(observationRoot, 'regression-build', jobs, "make -j${jobs} regression"))
+        timeCommand("${metricDirectory}${label}-install-seconds.txt", observationCommand(observationRoot, 'install', jobs, "make -j${jobs} install"))
     }
 }
 
@@ -222,19 +300,19 @@ def createBaseline(String baseline, String baselineDir, String mkdeps, String co
     dir("${baselineDir}/gkeyll") {
         checkoutRef(baseline, 'baseline')
         buildTree('baseline', "${baselineDir}/gkylsoft", mkdeps, configure, jobs, "${env.WORKSPACE}/")
-        sh "\"${baselineDir}/gkylsoft/gkeyll/bin/gkeyll\" runregression configure --source-dir \"${baselineDir}/gkeyll\" --prefix \"${baselineDir}/gkylsoft\""
-        timeCommand("${env.WORKSPACE}/baseline-c-regression-create-seconds.txt", "\"${baselineDir}/gkylsoft/gkeyll/bin/gkeyll\" runregression run --c-only create --timeout 900 --jobs ${regressionJobs}")
+        guardedSh "\"${baselineDir}/gkylsoft/gkeyll/bin/gkeyll\" runregression configure --source-dir \"${baselineDir}/gkeyll\" --prefix \"${baselineDir}/gkylsoft\""
+        timeCommand("${env.WORKSPACE}/baseline-c-regression-create-seconds.txt", observationCommand(baselineDir, 'serial-regression', regressionJobs, "\"${baselineDir}/gkylsoft/gkeyll/bin/gkeyll\" runregression run --c-only create --timeout 900 --jobs ${regressionJobs}"))
         def baselineMpiExec = mpiExec ?: "${baselineDir}/gkylsoft/openmpi/bin/mpiexec"
-        sh """#!/bin/bash
+        guardedSh """#!/bin/bash
             set -euo pipefail
             test -x "${baselineMpiExec}"
             "${baselineDir}/gkylsoft/gkeyll/bin/gkeyll" runregression configure --source-dir "${baselineDir}/gkeyll" --prefix "${baselineDir}/gkylsoft" --results-subdir parallel-c-4 --mpiexec "${baselineMpiExec}"
             started=\$(date +%s)
-            "${baselineDir}/gkylsoft/gkeyll/bin/gkeyll" runregression run --c-only --parallel compile
+            ${observationCommand(baselineDir, 'parallel-compile', '1', "\"${baselineDir}/gkylsoft/gkeyll/bin/gkeyll\" runregression -v run --c-only --parallel compile", baselineMpiExec)}
             elapsed=\$(( \$(date +%s) - started ))
             printf '%s\\n' "\$elapsed" > "${env.WORKSPACE}/baseline-parallel-c-compile-seconds.txt"
             started=\$(date +%s)
-            "${baselineDir}/gkylsoft/gkeyll/bin/gkeyll" runregression run --c-only --parallel --execute-only create
+            ${observationCommand(baselineDir, 'parallel-regression', '1', "\"${baselineDir}/gkylsoft/gkeyll/bin/gkeyll\" runregression run --c-only --parallel --execute-only create", baselineMpiExec)}
             elapsed=\$(( \$(date +%s) - started ))
             printf '%s\\n' "\$elapsed" > "${env.WORKSPACE}/baseline-parallel-c-regression-create-seconds.txt"
         """
@@ -246,8 +324,8 @@ def runCandidateRegressions(String candidateDir, String baselineDir, String regr
     def baselineGkeyll = "${baselineDir}/gkylsoft/gkeyll/bin/gkeyll"
     def results = "${candidateDir}/gkylsoft/gkeyll-results"
     def baseline = "${baselineDir}/gkylsoft/gkeyll-results"
-    sh "\"${gkeyll}\" runregression configure --source-dir \"${candidateDir}/gkeyll\" --prefix \"${candidateDir}/gkylsoft\""
-    sh """set -euo pipefail
+    guardedSh "\"${gkeyll}\" runregression configure --source-dir \"${candidateDir}/gkeyll\" --prefix \"${candidateDir}/gkylsoft\""
+    guardedSh """set -euo pipefail
         for layer in moments vlasov gyrokinetic pkpm; do
             if [ -d \"${baseline}/\$layer/creg-accepted\" ]; then
                 rm -rf \"${results}/\$layer/creg-accepted\"
@@ -255,14 +333,14 @@ def runCandidateRegressions(String candidateDir, String baselineDir, String regr
             fi
         done
         started=\$(date +%s)
-        \"${gkeyll}\" runregression run --c-only check --timeout 900 --jobs ${regressionJobs}
+        ${observationCommand(candidateDir, 'serial-regression', regressionJobs, "\"${gkeyll}\" runregression run --c-only check --timeout 900 --jobs ${regressionJobs}")}
         elapsed=\$(( \$(date +%s) - started ))
         printf '%s\\n' "\$elapsed" > "${env.WORKSPACE}/candidate-c-regression-check-seconds.txt"
         echo "Candidate C-regression check runtime: \$elapsed seconds"
         cd \"${baselineDir}/gkeyll\"
         \"${baselineGkeyll}\" -S \"${checker}\" \\
-          \"${results}\" \"${candidateDir}/gkeyll/ci/jenkins/expected_regression_diffs.txt\" \"${env.WORKSPACE}/ci-regression-summary.txt\" \\
-          \"${baselineDir}/gkeyll/ci/jenkins/expected_regression_diffs.txt\" \"${baseline}\"
+          \"${results}\" \"${env.WORKSPACE}/ci-ok2fail-effective.txt\" \"${env.WORKSPACE}/ci-regression-summary.txt\" \\
+          \"${baseline}\"
     """
 }
 
@@ -275,14 +353,14 @@ def runParallelRegressions(String candidateDir, String baselineDir, String mpiEx
     def baselineGkeyll = "${baselineDir}/gkylsoft/gkeyll/bin/gkeyll"
     def results = "${candidateDir}/gkylsoft/gkeyll-results/parallel-c-4"
     def baselineResults = "${baselineDir}/gkylsoft/gkeyll-results/parallel-c-4"
-    sh """#!/bin/bash
+    guardedSh """#!/bin/bash
         set -euo pipefail
         test -x "${candidateMpiExec}"
         test -x "${baselineMpiExec}"
 
         "${gkeyll}" runregression configure --source-dir "${candidateDir}/gkeyll" --prefix "${candidateDir}/gkylsoft" --results-subdir parallel-c-4 --mpiexec "${candidateMpiExec}"
         started=\$(date +%s)
-        "${gkeyll}" runregression run --c-only --parallel compile
+        ${observationCommand(candidateDir, 'parallel-compile', '1', "\"${gkeyll}\" runregression -v run --c-only --parallel compile", candidateMpiExec)}
         elapsed=\$(( \$(date +%s) - started ))
         printf '%s\\n' "\$elapsed" > "${env.WORKSPACE}/candidate-parallel-c-compile-seconds.txt"
 
@@ -293,13 +371,13 @@ def runParallelRegressions(String candidateDir, String baselineDir, String mpiEx
             fi
         done
         started=\$(date +%s)
-        "${gkeyll}" runregression run --c-only --parallel --execute-only check
+        ${observationCommand(candidateDir, 'parallel-regression', '1', "\"${gkeyll}\" runregression run --c-only --parallel --execute-only check", candidateMpiExec)}
         elapsed=\$(( \$(date +%s) - started ))
         printf '%s\\n' "\$elapsed" > "${env.WORKSPACE}/candidate-parallel-c-regression-check-seconds.txt"
         cd "${baselineDir}/gkeyll"
         "${baselineGkeyll}" -S "${checker}" \\
-          "${results}" "${candidateDir}/gkeyll/ci/jenkins/expected_regression_diffs.txt" "${env.WORKSPACE}/ci-parallel-regression-summary.txt" \\
-          "${baselineDir}/gkeyll/ci/jenkins/expected_regression_diffs.txt" "${baselineResults}"
+          "${results}" "${env.WORKSPACE}/ci-ok2fail-effective.txt" "${env.WORKSPACE}/ci-parallel-regression-summary.txt" \\
+          "${baselineResults}"
     """
 }
 
@@ -370,7 +448,8 @@ def allowBehindCandidate = params.ALLOW_BEHIND_CANDIDATE || env.CI_ALLOW_BEHIND_
 def label = requireValue('PERSONAL_NODE_LABEL', env.PERSONAL_NODE_LABEL)
 def mkdeps = validateBranchName('PERSONAL_MKDEPS_SCRIPT', requireValue('PERSONAL_MKDEPS_SCRIPT', env.PERSONAL_MKDEPS_SCRIPT))
 def configure = validateBranchName('PERSONAL_CONFIGURE_SCRIPT', requireValue('PERSONAL_CONFIGURE_SCRIPT', env.PERSONAL_CONFIGURE_SCRIPT))
-def statusCredentialsId = requireValue('PERSONAL_GITHUB_CREDENTIAL_ID', env.PERSONAL_GITHUB_CREDENTIAL_ID)
+def statusCredentialsId = env.PERSONAL_GITHUB_CREDENTIAL_ID?.trim() ?: ''
+echo(statusCredentialsId ? 'Reporting: GitHub Checks enabled' : 'Reporting: local artifacts only')
 def jobs = (env.PERSONAL_BUILD_JOBS ?: '3').trim()
 def regressionJobs = (env.PERSONAL_REGRESSION_JOBS ?: '1').trim()
 def mpiExec = (env.PERSONAL_MPIEXEC ?: '').trim()
@@ -431,6 +510,7 @@ def runCi = {
                 writeFile file: 'ci-trusted-ci-commit.txt', text: "${env.CI_TRUSTED_CI_COMMIT.trim()}\n"
             }
         }
+        ciStage('Report pending') { startGitHubCheck(statusCredentialsId, commit) }
         ciStage('Verify candidate contains baseline') {
             baselineCommit = resolveRefCommit(requestedBaseline)
             def behind = baselineBehindCount(statusCredentialsId, baselineCommit, commit)
@@ -442,10 +522,10 @@ def runCi = {
             if (behind > 0) echo("WARNING: allowing candidate behind baseline by ${behind} commit(s).")
             requestedBaseline = baselineCommit
         }
+        ciStage('Freeze acknowledgments') { freezeAcknowledgments(statusCredentialsId, commit, baselineCommit, candidatePr) }
         ciStage('Prepare candidate build') {
             candidateDir = sh(returnStdout: true, script: "'${env.CI_BASELINE_CACHE_TOOL}' prepare-candidate '${gkeyllCiRoot}' '${cachePlatform}' '${commit}' '${env.WORKSPACE}' '${baselineCommit}'").trim()
         }
-        ciStage('Report pending') { publishStatus(statusCredentialsId, statusContext, commit, 'pending', 'Gkeyll CI is running.') }
         ciStage('Build candidate') { dir("${candidateDir}/gkeyll") { buildTree('candidate', "${candidateDir}/gkylsoft", mkdeps, configure, jobs, "${env.WORKSPACE}/") } }
         ciStage('Resolve baseline cache') {
             baselineDir = sh(returnStdout: true, script: "'${env.CI_BASELINE_CACHE_TOOL}' baseline-path '${gkeyllCiRoot}' '${cachePlatform}' '${baselineCommit}'").trim()
@@ -474,6 +554,7 @@ serial_c_results=present
 parallel_c_4_results=present
 EOF
                 """
+                saveObservations(baselineStage)
                 cacheManager('publish-baseline', baselineCommit)
                 baselinePublished = true
                 writeFile file: 'ci-baseline-cache.txt', text: "status=miss\nplatform=${cachePlatform}\nbaseline_commit=${baselineCommit}\npath=${baselineDir}\n"
@@ -481,57 +562,80 @@ EOF
         }
         ciStage('Record baseline cache') { sh "git -C '${baselineDir}/gkeyll' rev-parse HEAD | tee ci-baseline-commit.txt" }
         ciStage('Prepare trusted regression checker') { trustedChecker = prepareTrustedRegressionChecker() }
-        ciStage('C regressions') { dir("${candidateDir}/gkeyll") { runCandidateRegressions(candidateDir, baselineDir, regressionJobs, trustedChecker) } }
-        ciStage('Parallel C regressions') { dir("${candidateDir}/gkeyll") { runParallelRegressions(candidateDir, baselineDir, mpiExec, trustedChecker) }; status = 'success'; description = 'Personal CI passed.' }
+        ciStage('C regressions') { restoreAcknowledgments(); dir("${candidateDir}/gkeyll") { runCandidateRegressions(candidateDir, baselineDir, regressionJobs, trustedChecker) } }
+        ciStage('Parallel C regressions') { restoreAcknowledgments(); dir("${candidateDir}/gkeyll") { runParallelRegressions(candidateDir, baselineDir, mpiExec, trustedChecker) } }
+        ciStage('Validate acknowledgment names') { restoreAcknowledgments(); githubRead('', 'acknowledgments check-usage', []) }
+        status = 'success'; description = 'Personal CI passed.'
     } catch (err) {
+        if (err.toString().contains('FlowInterruptedException')) {
+            env.CI_CHECK_INTERRUPTED = 'true'
+            env.CI_CHECK_TIMEOUT = err.causes.any { it.class.simpleName == 'ExceededTimeout' } ? 'true' : 'false'
+        }
         failureMessage = err.toString()
         if (currentBuild.currentResult == 'ABORTED' || err.toString().contains('FlowInterruptedException')) { status = 'error'; description = 'Personal CI was aborted.' }
         throw err
     } finally {
-        try {
-            writeCiTimingSummary()
-        } catch (err) {
+        // Attempt every finalizer before publishing the authoritative conclusion.
+        def finalizationError = null
+        def recordFinalizationFailure = { String stageName, err ->
             status = 'error'
-            description = 'Personal CI timing summary failed.'
+            description = "Personal CI failed at ${stageName}."
             failureMessage = err.toString()
-            env.CI_FAILURE_STAGE = 'Write CI timing summary'
-            throw err
-        } finally {
-            try {
-                if (status != 'success') writeCiFailureSummary(status, env.CI_FAILURE_STAGE, failureMessage ?: description)
-                // Best effort: a GitHub outage must not turn a passing build red.
-                // The commit status below remains the authoritative signal.
-                def reportError = ''
-                if (commit) {
-                    try {
-                        def summaryLine = publishReport(statusCredentialsId, statusContext, platform, commit, status, candidatePr ?: '')
-                        if (summaryLine) description = summaryLine.take(140)
-                    } catch (err) {
-                        reportError = err.toString()
-                        echo "WARNING: could not publish the GitHub CI report: ${reportError}"
-                    }
-                }
-                if (candidateDir) sh "'${env.CI_BASELINE_CACHE_TOOL}' stage-candidate-artifacts '${gkeyllCiRoot}' '${cachePlatform}' '${commit}' '${env.WORKSPACE}'"
-                archiveArtifacts allowEmptyArchive: true, artifacts: 'ci-selection.txt,ci-baseline-preflight.txt,ci-baseline-cache.txt,ci-trusted-ci-commit.txt,ci-trusted-checker-commit.txt,ci-candidate-commit.txt,ci-baseline-commit.txt,*-seconds.txt,*-unit-results.txt,candidate-*.log,baseline-*.log,ci-failure-detail.txt,ci-report.md,ci-timing-summary.txt,ci-regression-summary.txt,ci-parallel-regression-summary.txt,ci-failure-summary.txt,build/**/*.log,gkylsoft/gkeyll-results/**/regressiondb,gkylsoft/gkeyll-results/**/_rr_failures.txt'
-                if (reportError) description = "${description} (report not posted)".take(140)
-            } finally {
+            env.CI_FAILURE_STAGE = stageName
+            if (err instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException) {
+                env.CI_CHECK_INTERRUPTED = 'true'
+                env.CI_CHECK_TIMEOUT = err.causes.any { it.class.simpleName == 'ExceededTimeout' } ? 'true' : 'false'
+            }
+            if (finalizationError == null) finalizationError = err
+            echo "WARNING: ${description} ${err}"
+        }
+        try { writeCiTimingSummary() }
+        catch (err) { recordFinalizationFailure('Write CI timing summary', err) }
+        try {
+            saveObservations(candidateDir, 'candidate')
+            saveObservations(baselineDir, 'baseline', true)
+        } catch (err) {
+            if (err instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException) recordFinalizationFailure('Export observations', err)
+            else echo "WARNING: observation export unavailable: ${err}"
+        }
+        try {
+            if (candidateDir) sh "'${env.CI_BASELINE_CACHE_TOOL}' stage-candidate-artifacts '${gkeyllCiRoot}' '${cachePlatform}' '${commit}' '${env.WORKSPACE}'"
+        } catch (err) { recordFinalizationFailure('Stage candidate artifacts', err) }
+        try {
+            if (cacheStarted && baselineStage && !baselinePublished) cacheManager('abort-baseline', baselineCommit)
+        } catch (err) { recordFinalizationFailure('Abort baseline cache', err) }
+        try {
+            if (candidateDir && baselineCommit) sh "'${env.CI_BASELINE_CACHE_TOOL}' finalize-candidate '${gkeyllCiRoot}' '${cachePlatform}' '${commit}' '${baselineCommit}' '${status}' '${env.CI_FAILURE_STAGE ?: ''}' '${env.WORKSPACE}'"
+        } catch (err) { recordFinalizationFailure('Finalize candidate cache', err) }
+        try { if (cacheStarted) cacheManager('finish') }
+        catch (err) { recordFinalizationFailure('Finish cache run', err) }
+        try {
+            restoreAcknowledgments()
+            if (status != 'success') writeCiFailureSummary(status, env.CI_FAILURE_STAGE, failureMessage ?: description)
+            if (!commit) writeFile file: 'ci-report.md', text: "# CI failed before resolving the candidate\n\nReporting: ${statusCredentialsId ? 'GitHub Checks enabled' : 'local artifacts only'}\n\n${failureMessage ?: description}\n"
+            if (commit) {
                 try {
-                    if (cacheStarted && baselineStage && !baselinePublished) cacheManager('abort-baseline', baselineCommit)
-                } finally {
-                    try {
-                        if (candidateDir && baselineCommit) {
-                            sh "'${env.CI_BASELINE_CACHE_TOOL}' finalize-candidate '${gkeyllCiRoot}' '${cachePlatform}' '${commit}' '${baselineCommit}' '${status}' '${env.CI_FAILURE_STAGE ?: ''}' '${env.WORKSPACE}'"
-                        }
-                    } finally {
-                        if (cacheStarted) cacheManager('finish')
-                    }
+                    def summaryLine = publishReport(statusCredentialsId, statusContext, platform, commit, status, candidatePr ?: '')
+                    if (summaryLine) description = summaryLine.take(140)
+                } catch (err) {
+                    if (err instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException) recordFinalizationFailure('Publish GitHub report', err)
+                    else echo "WARNING: could not publish the GitHub CI report: ${err}"
                 }
             }
-        }
-        if (commit) {
-            publishStatus(statusCredentialsId, statusContext, commit, status, description)
-        }
-        deleteDir()
+            try {
+                archiveArtifacts allowEmptyArchive: true, artifacts: 'ci-*-observations.json,ci-observation-logs/**/*,ci-report-details.md,ci-ok2fail*,ci-selection.txt,ci-baseline-preflight.txt,ci-baseline-cache.txt,ci-trusted-ci-commit.txt,ci-trusted-checker-commit.txt,ci-candidate-commit.txt,ci-baseline-commit.txt,*-seconds.txt,*-unit-results.txt,candidate-*.log,baseline-*.log,ci-failure-detail.txt,ci-report.md,ci-check-run.json,ci-timing-summary.txt,ci-regression-summary.txt,ci-parallel-regression-summary.txt,ci-failure-summary.txt,build/**/*.log,gkylsoft/gkeyll-results/**/regressiondb,gkylsoft/gkeyll-results/**/_rr_failures.txt'
+            } catch (err) {
+                recordFinalizationFailure('Archive CI artifacts', err)
+                writeCiFailureSummary(status, env.CI_FAILURE_STAGE, failureMessage)
+                if (commit) {
+                    try { publishReport(statusCredentialsId, statusContext, platform, commit, status, candidatePr ?: '') }
+                    catch (reportFailure) { echo "WARNING: could not publish archival failure: ${reportFailure}" }
+                }
+            }
+        } catch (err) { recordFinalizationFailure('Archive final report', err) }
+        // Retain workspace reports until the next checkout clears the workspace,
+        // matching Slurm and allowing inspection after a finalization failure.
+        if (finalizationError != null) throw finalizationError
     }
 }
 

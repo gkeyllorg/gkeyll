@@ -17,6 +17,19 @@
 #include <float.h>
 #include <ctype.h>
 
+void
+gk_geometry_set_position_map_bmag(struct gkyl_gk_geometry_inp *inp, struct gk_geometry *geo_3d)
+{
+  // Gather on the simulation grid, including when it is a slice of the 3D geometry.
+  struct gk_geometry *geo = inp->grid.ndim < 3 ? gkyl_gk_geometry_deflate(geo_3d, inp) :
+                                                 gkyl_gk_geometry_acquire(geo_3d);
+  // The numerical inverse needs a field continuous across cell faces.
+  struct gkyl_array *bmag =
+    inp->position_map->id == GKYL_PMAP_CONSTANT_DB_NUMERIC ? geo->geo_corn.bmag : geo->geo_int.bmag;
+  gkyl_position_map_set_bmag(inp->position_map, inp->comm, bmag);
+  gkyl_gk_geometry_release(geo);
+}
+
 struct gk_geometry *
 gkyl_gk_geometry_new(
   struct gk_geometry *geo_host, struct gkyl_gk_geometry_inp *geometry_inp, bool use_gpu
@@ -254,6 +267,10 @@ gkyl_gk_geometry_populate_nodal(struct gk_geometry *gk_geom)
     gkyl_nodal_ops_m2n_surface(
       n2m, &gk_geom->surf_basis, &gk_geom->grid, &gk_geom->nrange_surf[dir], &local_ext_in_dir, 1,
       up_surf.jacobgeo_nodal, up_surf.jacobgeo, dir
+    );
+    gkyl_nodal_ops_m2n_surface(
+      n2m, &gk_geom->surf_basis, &gk_geom->grid, &gk_geom->nrange_surf[dir], &local_ext_in_dir, 1,
+      up_surf.jacobgeo_signed_nodal, up_surf.jacobgeo_signed, dir
     );
     gkyl_nodal_ops_m2n_surface(
       n2m, &gk_geom->surf_basis, &gk_geom->grid, &gk_geom->nrange_surf[dir], &local_ext_in_dir, 3,
@@ -984,10 +1001,6 @@ gkyl_gk_geometry_deflate(const struct gk_geometry *up_3d, struct gkyl_gk_geometr
       );
       // Cartesian tangents and field direction at the face nodes (3D order), for
       // consumers that build frames on the faces (e.g. the kinetic-neutral triads).
-      gkyl_deflate_geo_surf_advance_nodal(
-        deflator_surf, &up_3d->nrange_surf[dir], &up->nrange_surf[count],
-        up_3d->geo_surf[dir].dxdz_nodal, up->geo_surf[count].dxdz_nodal, 9
-      );
       gkyl_deflate_geo_surf_advance_nodal(
         deflator_surf, &up_3d->nrange_surf[dir], &up->nrange_surf[count],
         up_3d->geo_surf[dir].bcart_nodal, up->geo_surf[count].bcart_nodal, 3
