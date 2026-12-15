@@ -15,13 +15,11 @@ An App key is optional. Start with local reports and
 
 ## Choose a profile
 
-Run on a permitted login-side host with Bash, Python 3, Git, curl, tmux, Linux
+Run on a permitted login-side host with Bash, Python 3.9 or newer, Git, curl, tmux, Linux
 `ss`, Slurm client tools and a Java installation compatible with your Jenkins
-release (the shipped setups use Java 21). For setup, the CLI loads only a
-`python/...` or `anaconda.../...` module listed in the selected profile's
-`SLURM_CI_ENV_SCRIPT` (environment overrides setup config, which overrides the
-profile); it then requires Python 3.9 or newer. Profiles without such a module
-use the current `python3`. Build and test jobs load the full machine environment
+release (the shipped setups use Java 21). Select a suitable `python3` before
+running setup or client commands; on module-based clusters, load the site's
+Python or Anaconda module first. Build and test jobs load the full machine environment
 separately; its Python must also be 3.9 or newer, with NumPy for ADAS cache access
 and downloads. The Jenkins agent must be able to submit jobs under your account.
 Use shared storage with filesystem locks: workspaces, installations and trusted

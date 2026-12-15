@@ -3,6 +3,9 @@
 # and then invoke this helper; the helper never chooses a process launcher.
 set -euo pipefail
 if [[ "${1:-}" != --guarded ]]; then
+    : "${CI_BUILD_SOURCE:?}" "${SLURM_CI_ENV_SCRIPT:?}"
+    cd "$CI_BUILD_SOURCE"
+    . "$SLURM_CI_ENV_SCRIPT"
     exec python3 "$CI_TRUSTED_DIR/ci/jenkins/process_guard.py" --expected-parent "$PPID" -- bash "$0" --guarded
 fi
 shift
