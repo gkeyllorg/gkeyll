@@ -72,6 +72,15 @@ struct gkyl_tok_geo {
   int num_rzbasis; // number of basis functions in RZ
   const struct gkyl_array *psiRZ; // psi(R,Z) DG representation
   const struct gkyl_array *psiRZ_cubic; // cubic psi(R,Z) DG representation
+  // Conservative enclosure of psi over each RZ cell (2 components, lo and
+  // hi). Lets the R-root scan skip cells that cannot hold the requested
+  // level set. NULL when the enclosure does not apply.
+  struct gkyl_array *psi_cell_bounds;
+  // Coarse enclosure over runs of psi_block_size neighbouring R cells, so a
+  // whole run can be rejected with one test. NULL when unavailable.
+  double *psi_block_bounds;
+  int psi_block_size;
+  int psi_num_blocks;
   struct gkyl_basis_ops_evalf *evf; // wrapper for cubic evaluation
 
   struct gkyl_rect_grid fgrid; // flux grid for fpol
@@ -117,8 +126,7 @@ struct gkyl_tok_geo {
 
   bool inexact_roots; // If true we will allow approximate roots when no root is found
   bool use_cubics; // If true will use the cubic rep of psi rather than the quadratic representation
-  bool
-    use_hyperbolic_numbers; // If true will use the hyperbolic numbers to do cubic root finding (much faster)
+  bool use_hyperbolic_numbers; // Select the hyperbolic radial solver instead of bracketed Newton.
 
   // pointer to root finder (depends on polyorder)
   struct RdRdZ_sol (*calc_roots)(
@@ -131,6 +139,20 @@ struct gkyl_tok_geo {
   struct gkyl_array *mc2p_nodal_fd;
   struct gkyl_range *nrange;
   double *dzc;
+
+  // The enclosures above (psi_cell_bounds, psi_block_*) for the cubic
+  // representation psiRZ_cubic on rzgrid_cubic. Built only with use_cubics;
+  // NULL otherwise.
+  struct gkyl_array *psi_cell_bounds_cubic;
+  double *psi_block_bounds_cubic;
+  int psi_block_size_cubic;
+  int psi_num_blocks_cubic;
+  // The cubic tensor basis under exchange of its coordinates:
+  // b_k(x, y) = b_{cubic_transpose[k]}(y, x). Lets the Z-root solve at fixed R
+  // reuse the R-root coefficients. cubic_transpose_ok is false if no such
+  // permutation was found, and the Z solve then keeps its sampling scan.
+  int cubic_transpose[16];
+  bool cubic_transpose_ok;
 };
 
 // Inputs to create a new GK geometry creation object
@@ -152,7 +174,8 @@ struct gkyl_tok_geo_grid_inp {
   double zmin_left, zmin_right; // for lower single null and PF cases diff b/t in and outboard side
   double zmax_left, zmax_right; // for upper single null and PF cases diff b/t in and outboard side
 
-  // Specifications for divertor plate
+  // For a half-domain double-null SOL, supply either or both plate curves when plate_spec is true.
+  // A missing curve is the reflection of its partner about Z=zmaxis.
   bool plate_spec; // whether a shape function is provided for divertor plates
   plate_func plate_func_lower; // lower plate specification. Gives R,Z in terms of s \in [0,1]
   plate_func plate_func_upper; // upper plate specification. Gives R,Z in terms of s \in [0,1]
@@ -161,8 +184,7 @@ struct gkyl_tok_geo_grid_inp {
 
   bool inexact_roots; // If true we will allow approximate roots when no root is found
   bool use_cubics; // If true will use the cubic rep of psi rather than the quadratic representation
-  bool
-    use_hyperbolic_numbers; // If true will use the hyperbolic numbers to do cubic root finding (much faster)
+  bool use_hyperbolic_numbers; // Select the hyperbolic radial solver instead of bracketed Newton.
 
   // Parameters for root finder: leave unset to use defaults
   struct {
@@ -174,6 +196,17 @@ struct gkyl_tok_geo_grid_inp {
     int max_levels; // typically 6-7
     double eps; // typically 1e-10
   } quad_param;
+  bool straight_core_xpt_ray; // Use the X-point ray mapping on CORE_L and CORE_R.
+  bool
+    straight_xpt_ray; // Use straight X-point rays for the LSN core seam and split core, PF and DN SOL blocks.
+  // Split core, DN SOL and PF blocks use the rays to trace each row and place their cuts at the separatrix arc fractions.
+
+  // Normalized separatrix interval assigned by the extent query, ordered as for outward-increasing psi.
+  double arc_frac_lo, arc_frac_hi;
+  bool arc_frac_valid; // True when the query returned a finite, increasing interval.
+  // Computational theta bounds of the complete block. Keep these when cropping the grid.
+  // To relabel the block, change these bounds and retain the assigned arc fractions.
+  double block_theta_lo, block_theta_up;
 };
 
 /**
@@ -315,16 +348,32 @@ void gkyl_tok_geo_calc_surface(
   struct gkyl_position_map *position_map
 );
 
-/*
- * Get grid extents for a block type based on a global normalization factor
- * and a cut at the arc length of the X-point on the separatrix
- * @param inp grid input
- * @param geo tokamak geometry object
- * @param theta_lo on output the lower grid extent
- * @param theta_up on output the upper grid extent
- * */
+/**
+ * Compute the poloidal bounds of a block and record the normalized separatrix interval they assign.
+ *
+ * @param inp Block configuration. Receives the arc fractions, their validity and the complete block theta bounds.
+ * @param geo Tokamak geometry supplying the active equilibrium and traversal direction.
+ * @param theta_lo Output lower computational poloidal bound [rad].
+ * @param theta_up Output upper computational poloidal bound [rad].
+ */
 void gkyl_tok_geo_set_extent(
   struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo, double *theta_lo, double *theta_up
+);
+
+/**
+ * Measure a complete block's poloidal separatrix arc, independent of its theta labels or grid crop.
+ * Supports split DN SOL, private-flux and split-core blocks, and the single-null closed core and
+ * three split LSN SOL blocks. Enable straight_xpt_ray, or straight_core_xpt_ray for a split core.
+ * Sizing either split-core branch requires both midplane crossings. Sizing either private-flux leg
+ * requires both strikes for that X-point.
+ *
+ * @param inp Block topology, search bounds and plates.
+ * @param geo Existing tokamak equilibrium supplying the active flux reconstruction.
+ * @return Length [m], or -1 for an unsupported block, disabled option, missing required X-points
+ *   or untraceable separatrix.
+ */
+double gkyl_tok_geo_separatrix_arc(
+  const struct gkyl_tok_geo_grid_inp *inp, struct gkyl_tok_geo *geo
 );
 
 /**
