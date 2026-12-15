@@ -537,6 +537,16 @@ def runCi = {
         statusContext = "continuous-integration/jenkins/personal-${host ?: 'unknown'}"
     }
     try {
+        ciStage('Check Python') {
+            sh '''#!/bin/bash
+                set -euo pipefail
+                if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))'; then
+                    echo 'ERROR: Jenkins agent requires Python 3.9 or newer; update GKEYLL_CI_SETUP_TOOLCHAIN_PATH and rerun setup.' >&2
+                    exit 2
+                fi
+                printf 'Jenkins Python: %s (%s)\n' "$(command -v python3)" "$(python3 --version 2>&1)"
+            '''
+        }
         ciStage('Prepare trusted cache tools') { prepareTrustedCacheTools(gkeyllCiRoot) }
         ciStage('Clean inactive CI caches') { cacheManager('begin'); cacheStarted = true }
         ciStage('Resolve candidate and baseline') {

@@ -25,8 +25,9 @@ if (env.CI_SLURM_BOOTSTRAPPED != 'true') {
                     refspec: "+${sha ? ref : 'refs/heads/' + ref}:refs/remotes/origin/trusted"]]])
             def revision = sh(returnStdout: true, script: 'git rev-parse HEAD').trim()
             withEnv(["GKEYLL_CI_CLUSTER=${cluster}", "CI_TRUSTED_CI_COMMIT=${revision}"]) {
-                sh '''#!/bin/bash
+                sh '''#!/bin/bash -l
                     set -euo pipefail
+                    . ci/jenkins/slurm-python.sh "$PWD" "$SLURM_CI_ENV_SCRIPT"
                     python3 ci/jenkins/slurm_config.py resolve "$GKEYLL_CI_CLUSTER" \
                         --revision "$CI_TRUSTED_CI_COMMIT" --output ci-slurm-profile.json --env-output ci-slurm-profile.env
                 '''
@@ -300,7 +301,11 @@ def startGitHubCheck(String credentialId, String commit) {
     try {
         withEnv(["CI_CHECK_COMMIT=${commit}", "CI_REPORT_SCRIPT=${trustedReportScript()}"]) {
             withCredentials([usernamePassword(credentialsId: credentialId, usernameVariable: 'GITHUB_USERNAME', passwordVariable: 'GITHUB_TOKEN')]) {
-                sh '''python3 -I "$CI_REPORT_SCRIPT" start --commit "$CI_CHECK_COMMIT" --platform slurm'''
+                sh '''#!/bin/bash -l
+                    set -euo pipefail
+                    . "$CI_TRUSTED_DIR/ci/jenkins/slurm-python.sh" "$CI_TRUSTED_DIR" "$SLURM_CI_ENV_SCRIPT"
+                    python3 -I "$CI_REPORT_SCRIPT" start --commit "$CI_CHECK_COMMIT" --platform slurm
+                '''
             }
         }
     } catch (err) {
@@ -371,7 +376,9 @@ def submitSlurmJob(String kind, String lane, List<String> extraExports = []) {
 def saveObservations(String root, String role = '', boolean reuse = false) {
     if (!root) return
     withEnv(["CI_OBS_ROOT=${root}", "CI_OBS_ROLE=${role}", "CI_OBS_REUSE=${reuse ? '--reuse' : ''}"]) {
-        sh '''#!/bin/bash
+        sh '''#!/bin/bash -l
+            set -euo pipefail
+            . "$CI_TRUSTED_DIR/ci/jenkins/slurm-python.sh" "$CI_TRUSTED_DIR" "$SLURM_CI_ENV_SCRIPT"
             args=()
             if [[ -n "$CI_OBS_ROLE" ]]; then
                 args=(--output "ci-$CI_OBS_ROLE-observations.json" --logs-dir "ci-observation-logs/$CI_OBS_ROLE")
