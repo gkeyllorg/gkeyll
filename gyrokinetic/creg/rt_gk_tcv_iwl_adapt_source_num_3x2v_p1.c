@@ -150,6 +150,24 @@ density_init_elc(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT
 }
 
 static void
+density_init_elc(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
+{
+  // Density fit at the minor radius corresponding to psi.
+  struct gk_app_ctx *app = ctx;
+  double x = rMrlo_at_psi(app, xn[0]);
+  double n0 = 5e19;
+  double x0 = -0.03;
+  double c1 = 0.5;
+  double c2 = 8.0;
+  double c3 = 0.005;
+  fout[0] = n0 * (c1 * (1. + tanh(c2 * (-10 * (x + x0)))) + c3);
+  // Add a small perturbation along y to break symmetry and test conservation.
+  double alpha = xn[1];
+  double ylength = app->Cy * alpha;
+  fout[0] *= 1.0 + 1e-3 * sin(2.0 * M_PI * ylength / app->Ly);
+}
+
+static void
 temp_elc(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   // Electron temperature fit at the minor radius corresponding to psi.
@@ -692,6 +710,8 @@ main(int argc, char **argv)
       },
 
     .time_rate_diagnostics = true,
+    .num_balance_diags = 2,
+    .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
   };
 
   // Ions
@@ -774,6 +794,8 @@ main(int argc, char **argv)
       },
 
     .time_rate_diagnostics = true,
+    .num_balance_diags = 2,
+    .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
   };
 
   struct gkyl_poisson_bias_line target_corner_bcs[] = {
@@ -857,6 +879,10 @@ main(int argc, char **argv)
         .num_attributes = sizeof(additional_metadata) / sizeof(additional_metadata[0]),
         .attributes = additional_metadata,
       },
+    .diagnostics = {
+      .num_balance_diags = 2,
+      .balance_diags = {GKYL_GK_BALANCE_PARTICLE, GKYL_GK_BALANCE_ENERGY},
+    }
   };
 
   // Set app output name from the executable name (argv[0]).

@@ -3,7 +3,8 @@ GKYL_CU_DH double gk_collisionless_flux_deltaf_surfy_2x2v_ser_p1(
     const double *w, const double *dxv,
     const double *vmap, const double *vmapSq, const double q_, const double m_,
     const struct gkyl_dg_surf_geom *dgs, const struct gkyl_gk_dg_surf_geom *gkdgs, 
-    const double *bmag, const double *jacobgeo_rat_surfL, const double *jacobgeo_rat_surfR, const double *phi,
+    const double *bmag, const double *jacobgeo_rat_surfL, const double *jacobgeo_rat_surfR, 
+    const double *phi, const double *apar, const double *apardot,
     const double nonlin_fac, const double *Jf0L, const double *Jf0R,
     const double *JfL, const double *JfR, double* GKYL_RESTRICT flux_surf) 
 { 
@@ -18,6 +19,8 @@ GKYL_CU_DH double gk_collisionless_flux_deltaf_surfy_2x2v_ser_p1(
   // jacobgeo_rat_surfL: Ratio of surface conf-space Jacobians in left cell.
   // jacobgeo_rat_surfR: Ratio of surface conf-space Jacobians in right cell.
   // phi: electrostatic potential.
+  // apar: parallel component of vector potential.
+  // apardot: time derivative of parallel component of vector potential.
   // nonlin_fac: =1 to include the nonlinear term, =0 for the linearized equation.
   // Jf0L: background distribution times total jacobian in left cell.
   // Jf0R: background distribution times total jacobian in right cell.
@@ -30,17 +33,21 @@ GKYL_CU_DH double gk_collisionless_flux_deltaf_surfy_2x2v_ser_p1(
   double rdz2 = 2.0/dxv[1];
   double rdvpar2 = 2.0/dxv[2];
 
-  double hamil0[24] = {0.}; 
+  double hamil0[6] = {0.}; 
   hamil0[0] = vmapSq[0]*m_+(bmag[0]-1.7320508075688772*bmag[2])*vmap[2]; 
   hamil0[1] = vmap[2]*(bmag[1]-1.7320508075688772*bmag[3]); 
   hamil0[2] = vmapSq[1]*m_; 
   hamil0[3] = (bmag[0]-1.7320508075688772*bmag[2])*vmap[3]; 
-  hamil0[5] = (bmag[1]-1.7320508075688772*bmag[3])*vmap[3]; 
-  hamil0[8] = vmapSq[2]*m_; 
+  hamil0[4] = (bmag[1]-1.7320508075688772*bmag[3])*vmap[3]; 
+  hamil0[5] = vmapSq[2]*m_; 
 
-  double hamil1[24] = {0.}; 
+  double hamil1[2] = {0.}; 
   hamil1[0] = (1.4142135623730951*phi[0]-2.4494897427831783*phi[2])*q_; 
   hamil1[1] = (1.4142135623730951*phi[1]-2.4494897427831783*phi[3])*q_; 
+
+  double apar_surf[12] = {0.}; 
+  apar_surf[0] = 1.4142135623730951*apar[0]-2.4494897427831783*apar[2]; 
+  apar_surf[1] = 1.4142135623730951*apar[1]-2.4494897427831783*apar[3]; 
 
   double *flux_surf_nodal = &flux_surf[12]; 
   double cfl = 0.0; 
@@ -62,14 +69,14 @@ GKYL_CU_DH double gk_collisionless_flux_deltaf_surfy_2x2v_ser_p1(
   double Jf0R_quad = 0.0; 
   double Jf0avg_quad = 0.0; 
   double Jf0jump_quad = 0.0; 
-  double mvpar_quad[3] = {0.0}; 
-  mvpar_quad[0] = (0.8164965809277261*(0.6123724356957944*hamil0[2]-1.837117307087383*hamil0[8]))/vmap[1]; 
-  mvpar_quad[1] = (0.49999999999999994*hamil0[2])/vmap[1]; 
-  mvpar_quad[2] = (0.8164965809277261*(1.837117307087383*hamil0[8]+0.6123724356957944*hamil0[2]))/vmap[1]; 
+  double dHdvpar_quad[3] = {0.0}; 
+  dHdvpar_quad[0] = (0.8164965809277261*(0.6123724356957944*hamil0[2]-1.837117307087383*hamil0[5]))/vmap[1]; 
+  dHdvpar_quad[1] = (0.49999999999999994*hamil0[2])/vmap[1]; 
+  dHdvpar_quad[2] = (0.8164965809277261*(1.837117307087383*hamil0[5]+0.6123724356957944*hamil0[2]))/vmap[1]; 
   double mvparsq_quad[3] = {0.0}; 
-  mvparsq_quad[0] = mvpar_quad[0]*mvpar_quad[0]/m_; 
-  mvparsq_quad[1] = mvpar_quad[1]*mvpar_quad[1]/m_; 
-  mvparsq_quad[2] = mvpar_quad[2]*mvpar_quad[2]/m_; 
+  mvparsq_quad[0] = dHdvpar_quad[0]*dHdvpar_quad[0]/m_; 
+  mvparsq_quad[1] = dHdvpar_quad[1]*dHdvpar_quad[1]/m_; 
+  mvparsq_quad[2] = dHdvpar_quad[2]*dHdvpar_quad[2]/m_; 
 
   bmag_quad = gkdgs[0].bmag; 
   Jc_quad = gkdgs[0].Jc; 
@@ -81,8 +88,15 @@ GKYL_CU_DH double gk_collisionless_flux_deltaf_surfy_2x2v_ser_p1(
   area_elem_quad = dgs[0].area_elem; 
 
 
-  alpha0_quad = (mvpar_quad[0]*B3_quad/(m_*bmag_quad) + mvparsq_quad[0]*normcurlbhat_quad/(bmag_quad*q_) + 1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*((0.6123724356957944*hamil0[1]-0.6123724356957944*hamil0[5])*rdx2))*area_elem_quad/Jc_quad; 
-  alpha1_quad = (1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2))*area_elem_quad/Jc_quad; 
+  alpha0_quad = (dHdvpar_quad[0]*B3_quad/(m_*bmag_quad)); 
+  alpha0_quad += mvparsq_quad[0]*normcurlbhat_quad/(bmag_quad*q_); 
+  alpha0_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*((0.6123724356957944*hamil0[1]-0.6123724356957944*hamil0[4])*rdx2); 
+  alpha0_quad = alpha0_quad * area_elem_quad/Jc_quad; 
+  alpha1_quad = 0.0; 
+  alpha1_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2); 
+  alpha1_quad += 1/m_ * (0.3535533905932737*apar_surf[0]-0.3535533905932737*apar_surf[1]) * normcurlbhat_quad/bmag_quad * dHdvpar_quad[0]; 
+  alpha1_quad += 1/(m_*bmag_quad*area_elem_quad) * (0.6123724356957944*apar_surf[1]*rdx2) * bhat_quad[1] * dHdvpar_quad[0]; 
+  alpha1_quad = alpha1_quad * area_elem_quad/Jc_quad; 
   alpha_quad = alpha0_quad + nonlin_fac*alpha1_quad; 
   upw0_quad = nonlin_fac*(fabs(alpha_quad) - fabs(alpha0_quad)) + (1.0 - nonlin_fac)*((alpha0_quad > 0.0) - (alpha0_quad < 0.0))*alpha1_quad; 
 
@@ -97,8 +111,15 @@ GKYL_CU_DH double gk_collisionless_flux_deltaf_surfy_2x2v_ser_p1(
   Jf0jump_quad = (Jf0R_quad - Jf0L_quad)/2.0; 
   flux_surf_nodal[0] = alpha_quad*Jfavg_quad - fabs(alpha_quad)*Jfjump_quad + alpha1_quad*Jf0avg_quad - upw0_quad*Jf0jump_quad; 
 
-  alpha0_quad = (mvpar_quad[1]*B3_quad/(m_*bmag_quad) + mvparsq_quad[1]*normcurlbhat_quad/(bmag_quad*q_) + 1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*((0.6123724356957944*hamil0[1]-0.6123724356957944*hamil0[5])*rdx2))*area_elem_quad/Jc_quad; 
-  alpha1_quad = (1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2))*area_elem_quad/Jc_quad; 
+  alpha0_quad = (dHdvpar_quad[1]*B3_quad/(m_*bmag_quad)); 
+  alpha0_quad += mvparsq_quad[1]*normcurlbhat_quad/(bmag_quad*q_); 
+  alpha0_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*((0.6123724356957944*hamil0[1]-0.6123724356957944*hamil0[4])*rdx2); 
+  alpha0_quad = alpha0_quad * area_elem_quad/Jc_quad; 
+  alpha1_quad = 0.0; 
+  alpha1_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2); 
+  alpha1_quad += 1/m_ * (0.3535533905932737*apar_surf[0]-0.3535533905932737*apar_surf[1]) * normcurlbhat_quad/bmag_quad * dHdvpar_quad[1]; 
+  alpha1_quad += 1/(m_*bmag_quad*area_elem_quad) * (0.6123724356957944*apar_surf[1]*rdx2) * bhat_quad[1] * dHdvpar_quad[1]; 
+  alpha1_quad = alpha1_quad * area_elem_quad/Jc_quad; 
   alpha_quad = alpha0_quad + nonlin_fac*alpha1_quad; 
   upw0_quad = nonlin_fac*(fabs(alpha_quad) - fabs(alpha0_quad)) + (1.0 - nonlin_fac)*((alpha0_quad > 0.0) - (alpha0_quad < 0.0))*alpha1_quad; 
 
@@ -113,8 +134,15 @@ GKYL_CU_DH double gk_collisionless_flux_deltaf_surfy_2x2v_ser_p1(
   Jf0jump_quad = (Jf0R_quad - Jf0L_quad)/2.0; 
   flux_surf_nodal[1] = alpha_quad*Jfavg_quad - fabs(alpha_quad)*Jfjump_quad + alpha1_quad*Jf0avg_quad - upw0_quad*Jf0jump_quad; 
 
-  alpha0_quad = (mvpar_quad[2]*B3_quad/(m_*bmag_quad) + mvparsq_quad[2]*normcurlbhat_quad/(bmag_quad*q_) + 1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*((0.6123724356957944*hamil0[1]-0.6123724356957944*hamil0[5])*rdx2))*area_elem_quad/Jc_quad; 
-  alpha1_quad = (1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2))*area_elem_quad/Jc_quad; 
+  alpha0_quad = (dHdvpar_quad[2]*B3_quad/(m_*bmag_quad)); 
+  alpha0_quad += mvparsq_quad[2]*normcurlbhat_quad/(bmag_quad*q_); 
+  alpha0_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*((0.6123724356957944*hamil0[1]-0.6123724356957944*hamil0[4])*rdx2); 
+  alpha0_quad = alpha0_quad * area_elem_quad/Jc_quad; 
+  alpha1_quad = 0.0; 
+  alpha1_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2); 
+  alpha1_quad += 1/m_ * (0.3535533905932737*apar_surf[0]-0.3535533905932737*apar_surf[1]) * normcurlbhat_quad/bmag_quad * dHdvpar_quad[2]; 
+  alpha1_quad += 1/(m_*bmag_quad*area_elem_quad) * (0.6123724356957944*apar_surf[1]*rdx2) * bhat_quad[1] * dHdvpar_quad[2]; 
+  alpha1_quad = alpha1_quad * area_elem_quad/Jc_quad; 
   alpha_quad = alpha0_quad + nonlin_fac*alpha1_quad; 
   upw0_quad = nonlin_fac*(fabs(alpha_quad) - fabs(alpha0_quad)) + (1.0 - nonlin_fac)*((alpha0_quad > 0.0) - (alpha0_quad < 0.0))*alpha1_quad; 
 
@@ -129,8 +157,15 @@ GKYL_CU_DH double gk_collisionless_flux_deltaf_surfy_2x2v_ser_p1(
   Jf0jump_quad = (Jf0R_quad - Jf0L_quad)/2.0; 
   flux_surf_nodal[2] = alpha_quad*Jfavg_quad - fabs(alpha_quad)*Jfjump_quad + alpha1_quad*Jf0avg_quad - upw0_quad*Jf0jump_quad; 
 
-  alpha0_quad = (mvpar_quad[0]*B3_quad/(m_*bmag_quad) + mvparsq_quad[0]*normcurlbhat_quad/(bmag_quad*q_) + 1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*((0.6123724356957944*hamil0[5]+0.6123724356957944*hamil0[1])*rdx2))*area_elem_quad/Jc_quad; 
-  alpha1_quad = (1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2))*area_elem_quad/Jc_quad; 
+  alpha0_quad = (dHdvpar_quad[0]*B3_quad/(m_*bmag_quad)); 
+  alpha0_quad += mvparsq_quad[0]*normcurlbhat_quad/(bmag_quad*q_); 
+  alpha0_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*((0.6123724356957944*hamil0[4]+0.6123724356957944*hamil0[1])*rdx2); 
+  alpha0_quad = alpha0_quad * area_elem_quad/Jc_quad; 
+  alpha1_quad = 0.0; 
+  alpha1_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2); 
+  alpha1_quad += 1/m_ * (0.3535533905932737*apar_surf[0]-0.3535533905932737*apar_surf[1]) * normcurlbhat_quad/bmag_quad * dHdvpar_quad[0]; 
+  alpha1_quad += 1/(m_*bmag_quad*area_elem_quad) * (0.6123724356957944*apar_surf[1]*rdx2) * bhat_quad[1] * dHdvpar_quad[0]; 
+  alpha1_quad = alpha1_quad * area_elem_quad/Jc_quad; 
   alpha_quad = alpha0_quad + nonlin_fac*alpha1_quad; 
   upw0_quad = nonlin_fac*(fabs(alpha_quad) - fabs(alpha0_quad)) + (1.0 - nonlin_fac)*((alpha0_quad > 0.0) - (alpha0_quad < 0.0))*alpha1_quad; 
 
@@ -145,8 +180,15 @@ GKYL_CU_DH double gk_collisionless_flux_deltaf_surfy_2x2v_ser_p1(
   Jf0jump_quad = (Jf0R_quad - Jf0L_quad)/2.0; 
   flux_surf_nodal[3] = alpha_quad*Jfavg_quad - fabs(alpha_quad)*Jfjump_quad + alpha1_quad*Jf0avg_quad - upw0_quad*Jf0jump_quad; 
 
-  alpha0_quad = (mvpar_quad[1]*B3_quad/(m_*bmag_quad) + mvparsq_quad[1]*normcurlbhat_quad/(bmag_quad*q_) + 1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*((0.6123724356957944*hamil0[5]+0.6123724356957944*hamil0[1])*rdx2))*area_elem_quad/Jc_quad; 
-  alpha1_quad = (1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2))*area_elem_quad/Jc_quad; 
+  alpha0_quad = (dHdvpar_quad[1]*B3_quad/(m_*bmag_quad)); 
+  alpha0_quad += mvparsq_quad[1]*normcurlbhat_quad/(bmag_quad*q_); 
+  alpha0_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*((0.6123724356957944*hamil0[4]+0.6123724356957944*hamil0[1])*rdx2); 
+  alpha0_quad = alpha0_quad * area_elem_quad/Jc_quad; 
+  alpha1_quad = 0.0; 
+  alpha1_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2); 
+  alpha1_quad += 1/m_ * (0.3535533905932737*apar_surf[0]-0.3535533905932737*apar_surf[1]) * normcurlbhat_quad/bmag_quad * dHdvpar_quad[1]; 
+  alpha1_quad += 1/(m_*bmag_quad*area_elem_quad) * (0.6123724356957944*apar_surf[1]*rdx2) * bhat_quad[1] * dHdvpar_quad[1]; 
+  alpha1_quad = alpha1_quad * area_elem_quad/Jc_quad; 
   alpha_quad = alpha0_quad + nonlin_fac*alpha1_quad; 
   upw0_quad = nonlin_fac*(fabs(alpha_quad) - fabs(alpha0_quad)) + (1.0 - nonlin_fac)*((alpha0_quad > 0.0) - (alpha0_quad < 0.0))*alpha1_quad; 
 
@@ -161,8 +203,15 @@ GKYL_CU_DH double gk_collisionless_flux_deltaf_surfy_2x2v_ser_p1(
   Jf0jump_quad = (Jf0R_quad - Jf0L_quad)/2.0; 
   flux_surf_nodal[4] = alpha_quad*Jfavg_quad - fabs(alpha_quad)*Jfjump_quad + alpha1_quad*Jf0avg_quad - upw0_quad*Jf0jump_quad; 
 
-  alpha0_quad = (mvpar_quad[2]*B3_quad/(m_*bmag_quad) + mvparsq_quad[2]*normcurlbhat_quad/(bmag_quad*q_) + 1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*((0.6123724356957944*hamil0[5]+0.6123724356957944*hamil0[1])*rdx2))*area_elem_quad/Jc_quad; 
-  alpha1_quad = (1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2))*area_elem_quad/Jc_quad; 
+  alpha0_quad = (dHdvpar_quad[2]*B3_quad/(m_*bmag_quad)); 
+  alpha0_quad += mvparsq_quad[2]*normcurlbhat_quad/(bmag_quad*q_); 
+  alpha0_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*((0.6123724356957944*hamil0[4]+0.6123724356957944*hamil0[1])*rdx2); 
+  alpha0_quad = alpha0_quad * area_elem_quad/Jc_quad; 
+  alpha1_quad = 0.0; 
+  alpha1_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2); 
+  alpha1_quad += 1/m_ * (0.3535533905932737*apar_surf[0]-0.3535533905932737*apar_surf[1]) * normcurlbhat_quad/bmag_quad * dHdvpar_quad[2]; 
+  alpha1_quad += 1/(m_*bmag_quad*area_elem_quad) * (0.6123724356957944*apar_surf[1]*rdx2) * bhat_quad[1] * dHdvpar_quad[2]; 
+  alpha1_quad = alpha1_quad * area_elem_quad/Jc_quad; 
   alpha_quad = alpha0_quad + nonlin_fac*alpha1_quad; 
   upw0_quad = nonlin_fac*(fabs(alpha_quad) - fabs(alpha0_quad)) + (1.0 - nonlin_fac)*((alpha0_quad > 0.0) - (alpha0_quad < 0.0))*alpha1_quad; 
 
@@ -187,8 +236,15 @@ GKYL_CU_DH double gk_collisionless_flux_deltaf_surfy_2x2v_ser_p1(
   area_elem_quad = dgs[1].area_elem; 
 
 
-  alpha0_quad = (mvpar_quad[0]*B3_quad/(m_*bmag_quad) + mvparsq_quad[0]*normcurlbhat_quad/(bmag_quad*q_) + 1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*((0.6123724356957944*hamil0[1]-0.6123724356957944*hamil0[5])*rdx2))*area_elem_quad/Jc_quad; 
-  alpha1_quad = (1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2))*area_elem_quad/Jc_quad; 
+  alpha0_quad = (dHdvpar_quad[0]*B3_quad/(m_*bmag_quad)); 
+  alpha0_quad += mvparsq_quad[0]*normcurlbhat_quad/(bmag_quad*q_); 
+  alpha0_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*((0.6123724356957944*hamil0[1]-0.6123724356957944*hamil0[4])*rdx2); 
+  alpha0_quad = alpha0_quad * area_elem_quad/Jc_quad; 
+  alpha1_quad = 0.0; 
+  alpha1_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2); 
+  alpha1_quad += 1/m_ * (0.3535533905932737*apar_surf[1]+0.3535533905932737*apar_surf[0]) * normcurlbhat_quad/bmag_quad * dHdvpar_quad[0]; 
+  alpha1_quad += 1/(m_*bmag_quad*area_elem_quad) * (0.6123724356957944*apar_surf[1]*rdx2) * bhat_quad[1] * dHdvpar_quad[0]; 
+  alpha1_quad = alpha1_quad * area_elem_quad/Jc_quad; 
   alpha_quad = alpha0_quad + nonlin_fac*alpha1_quad; 
   upw0_quad = nonlin_fac*(fabs(alpha_quad) - fabs(alpha0_quad)) + (1.0 - nonlin_fac)*((alpha0_quad > 0.0) - (alpha0_quad < 0.0))*alpha1_quad; 
 
@@ -203,8 +259,15 @@ GKYL_CU_DH double gk_collisionless_flux_deltaf_surfy_2x2v_ser_p1(
   Jf0jump_quad = (Jf0R_quad - Jf0L_quad)/2.0; 
   flux_surf_nodal[6] = alpha_quad*Jfavg_quad - fabs(alpha_quad)*Jfjump_quad + alpha1_quad*Jf0avg_quad - upw0_quad*Jf0jump_quad; 
 
-  alpha0_quad = (mvpar_quad[1]*B3_quad/(m_*bmag_quad) + mvparsq_quad[1]*normcurlbhat_quad/(bmag_quad*q_) + 1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*((0.6123724356957944*hamil0[1]-0.6123724356957944*hamil0[5])*rdx2))*area_elem_quad/Jc_quad; 
-  alpha1_quad = (1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2))*area_elem_quad/Jc_quad; 
+  alpha0_quad = (dHdvpar_quad[1]*B3_quad/(m_*bmag_quad)); 
+  alpha0_quad += mvparsq_quad[1]*normcurlbhat_quad/(bmag_quad*q_); 
+  alpha0_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*((0.6123724356957944*hamil0[1]-0.6123724356957944*hamil0[4])*rdx2); 
+  alpha0_quad = alpha0_quad * area_elem_quad/Jc_quad; 
+  alpha1_quad = 0.0; 
+  alpha1_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2); 
+  alpha1_quad += 1/m_ * (0.3535533905932737*apar_surf[1]+0.3535533905932737*apar_surf[0]) * normcurlbhat_quad/bmag_quad * dHdvpar_quad[1]; 
+  alpha1_quad += 1/(m_*bmag_quad*area_elem_quad) * (0.6123724356957944*apar_surf[1]*rdx2) * bhat_quad[1] * dHdvpar_quad[1]; 
+  alpha1_quad = alpha1_quad * area_elem_quad/Jc_quad; 
   alpha_quad = alpha0_quad + nonlin_fac*alpha1_quad; 
   upw0_quad = nonlin_fac*(fabs(alpha_quad) - fabs(alpha0_quad)) + (1.0 - nonlin_fac)*((alpha0_quad > 0.0) - (alpha0_quad < 0.0))*alpha1_quad; 
 
@@ -219,8 +282,15 @@ GKYL_CU_DH double gk_collisionless_flux_deltaf_surfy_2x2v_ser_p1(
   Jf0jump_quad = (Jf0R_quad - Jf0L_quad)/2.0; 
   flux_surf_nodal[7] = alpha_quad*Jfavg_quad - fabs(alpha_quad)*Jfjump_quad + alpha1_quad*Jf0avg_quad - upw0_quad*Jf0jump_quad; 
 
-  alpha0_quad = (mvpar_quad[2]*B3_quad/(m_*bmag_quad) + mvparsq_quad[2]*normcurlbhat_quad/(bmag_quad*q_) + 1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*((0.6123724356957944*hamil0[1]-0.6123724356957944*hamil0[5])*rdx2))*area_elem_quad/Jc_quad; 
-  alpha1_quad = (1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2))*area_elem_quad/Jc_quad; 
+  alpha0_quad = (dHdvpar_quad[2]*B3_quad/(m_*bmag_quad)); 
+  alpha0_quad += mvparsq_quad[2]*normcurlbhat_quad/(bmag_quad*q_); 
+  alpha0_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*((0.6123724356957944*hamil0[1]-0.6123724356957944*hamil0[4])*rdx2); 
+  alpha0_quad = alpha0_quad * area_elem_quad/Jc_quad; 
+  alpha1_quad = 0.0; 
+  alpha1_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2); 
+  alpha1_quad += 1/m_ * (0.3535533905932737*apar_surf[1]+0.3535533905932737*apar_surf[0]) * normcurlbhat_quad/bmag_quad * dHdvpar_quad[2]; 
+  alpha1_quad += 1/(m_*bmag_quad*area_elem_quad) * (0.6123724356957944*apar_surf[1]*rdx2) * bhat_quad[1] * dHdvpar_quad[2]; 
+  alpha1_quad = alpha1_quad * area_elem_quad/Jc_quad; 
   alpha_quad = alpha0_quad + nonlin_fac*alpha1_quad; 
   upw0_quad = nonlin_fac*(fabs(alpha_quad) - fabs(alpha0_quad)) + (1.0 - nonlin_fac)*((alpha0_quad > 0.0) - (alpha0_quad < 0.0))*alpha1_quad; 
 
@@ -235,8 +305,15 @@ GKYL_CU_DH double gk_collisionless_flux_deltaf_surfy_2x2v_ser_p1(
   Jf0jump_quad = (Jf0R_quad - Jf0L_quad)/2.0; 
   flux_surf_nodal[8] = alpha_quad*Jfavg_quad - fabs(alpha_quad)*Jfjump_quad + alpha1_quad*Jf0avg_quad - upw0_quad*Jf0jump_quad; 
 
-  alpha0_quad = (mvpar_quad[0]*B3_quad/(m_*bmag_quad) + mvparsq_quad[0]*normcurlbhat_quad/(bmag_quad*q_) + 1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*((0.6123724356957944*hamil0[5]+0.6123724356957944*hamil0[1])*rdx2))*area_elem_quad/Jc_quad; 
-  alpha1_quad = (1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2))*area_elem_quad/Jc_quad; 
+  alpha0_quad = (dHdvpar_quad[0]*B3_quad/(m_*bmag_quad)); 
+  alpha0_quad += mvparsq_quad[0]*normcurlbhat_quad/(bmag_quad*q_); 
+  alpha0_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*((0.6123724356957944*hamil0[4]+0.6123724356957944*hamil0[1])*rdx2); 
+  alpha0_quad = alpha0_quad * area_elem_quad/Jc_quad; 
+  alpha1_quad = 0.0; 
+  alpha1_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2); 
+  alpha1_quad += 1/m_ * (0.3535533905932737*apar_surf[1]+0.3535533905932737*apar_surf[0]) * normcurlbhat_quad/bmag_quad * dHdvpar_quad[0]; 
+  alpha1_quad += 1/(m_*bmag_quad*area_elem_quad) * (0.6123724356957944*apar_surf[1]*rdx2) * bhat_quad[1] * dHdvpar_quad[0]; 
+  alpha1_quad = alpha1_quad * area_elem_quad/Jc_quad; 
   alpha_quad = alpha0_quad + nonlin_fac*alpha1_quad; 
   upw0_quad = nonlin_fac*(fabs(alpha_quad) - fabs(alpha0_quad)) + (1.0 - nonlin_fac)*((alpha0_quad > 0.0) - (alpha0_quad < 0.0))*alpha1_quad; 
 
@@ -251,8 +328,15 @@ GKYL_CU_DH double gk_collisionless_flux_deltaf_surfy_2x2v_ser_p1(
   Jf0jump_quad = (Jf0R_quad - Jf0L_quad)/2.0; 
   flux_surf_nodal[9] = alpha_quad*Jfavg_quad - fabs(alpha_quad)*Jfjump_quad + alpha1_quad*Jf0avg_quad - upw0_quad*Jf0jump_quad; 
 
-  alpha0_quad = (mvpar_quad[1]*B3_quad/(m_*bmag_quad) + mvparsq_quad[1]*normcurlbhat_quad/(bmag_quad*q_) + 1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*((0.6123724356957944*hamil0[5]+0.6123724356957944*hamil0[1])*rdx2))*area_elem_quad/Jc_quad; 
-  alpha1_quad = (1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2))*area_elem_quad/Jc_quad; 
+  alpha0_quad = (dHdvpar_quad[1]*B3_quad/(m_*bmag_quad)); 
+  alpha0_quad += mvparsq_quad[1]*normcurlbhat_quad/(bmag_quad*q_); 
+  alpha0_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*((0.6123724356957944*hamil0[4]+0.6123724356957944*hamil0[1])*rdx2); 
+  alpha0_quad = alpha0_quad * area_elem_quad/Jc_quad; 
+  alpha1_quad = 0.0; 
+  alpha1_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2); 
+  alpha1_quad += 1/m_ * (0.3535533905932737*apar_surf[1]+0.3535533905932737*apar_surf[0]) * normcurlbhat_quad/bmag_quad * dHdvpar_quad[1]; 
+  alpha1_quad += 1/(m_*bmag_quad*area_elem_quad) * (0.6123724356957944*apar_surf[1]*rdx2) * bhat_quad[1] * dHdvpar_quad[1]; 
+  alpha1_quad = alpha1_quad * area_elem_quad/Jc_quad; 
   alpha_quad = alpha0_quad + nonlin_fac*alpha1_quad; 
   upw0_quad = nonlin_fac*(fabs(alpha_quad) - fabs(alpha0_quad)) + (1.0 - nonlin_fac)*((alpha0_quad > 0.0) - (alpha0_quad < 0.0))*alpha1_quad; 
 
@@ -267,8 +351,15 @@ GKYL_CU_DH double gk_collisionless_flux_deltaf_surfy_2x2v_ser_p1(
   Jf0jump_quad = (Jf0R_quad - Jf0L_quad)/2.0; 
   flux_surf_nodal[10] = alpha_quad*Jfavg_quad - fabs(alpha_quad)*Jfjump_quad + alpha1_quad*Jf0avg_quad - upw0_quad*Jf0jump_quad; 
 
-  alpha0_quad = (mvpar_quad[2]*B3_quad/(m_*bmag_quad) + mvparsq_quad[2]*normcurlbhat_quad/(bmag_quad*q_) + 1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*((0.6123724356957944*hamil0[5]+0.6123724356957944*hamil0[1])*rdx2))*area_elem_quad/Jc_quad; 
-  alpha1_quad = (1/(q_*bmag_quad*area_elem_quad) * -bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2))*area_elem_quad/Jc_quad; 
+  alpha0_quad = (dHdvpar_quad[2]*B3_quad/(m_*bmag_quad)); 
+  alpha0_quad += mvparsq_quad[2]*normcurlbhat_quad/(bmag_quad*q_); 
+  alpha0_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*((0.6123724356957944*hamil0[4]+0.6123724356957944*hamil0[1])*rdx2); 
+  alpha0_quad = alpha0_quad * area_elem_quad/Jc_quad; 
+  alpha1_quad = 0.0; 
+  alpha1_quad -= 1/(q_*bmag_quad*area_elem_quad) * bhat_quad[1]*(0.6123724356957944*hamil1[1]*rdx2); 
+  alpha1_quad += 1/m_ * (0.3535533905932737*apar_surf[1]+0.3535533905932737*apar_surf[0]) * normcurlbhat_quad/bmag_quad * dHdvpar_quad[2]; 
+  alpha1_quad += 1/(m_*bmag_quad*area_elem_quad) * (0.6123724356957944*apar_surf[1]*rdx2) * bhat_quad[1] * dHdvpar_quad[2]; 
+  alpha1_quad = alpha1_quad * area_elem_quad/Jc_quad; 
   alpha_quad = alpha0_quad + nonlin_fac*alpha1_quad; 
   upw0_quad = nonlin_fac*(fabs(alpha_quad) - fabs(alpha0_quad)) + (1.0 - nonlin_fac)*((alpha0_quad > 0.0) - (alpha0_quad < 0.0))*alpha1_quad; 
 

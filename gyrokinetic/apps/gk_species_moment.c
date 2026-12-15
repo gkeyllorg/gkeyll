@@ -53,7 +53,7 @@ gk_species_moment_calc_kinetic(
 {
   if (sm->is_integrated) {
     gkyl_mom_gyrokinetic_advance(
-      sm->mcalc, &phase_rng, &conf_rng, app->field->phi_smooth, fin, sm->marr
+      sm->mcalc, &phase_rng, &conf_rng, sm->species->gyro_phi, fin, sm->marr
     );
   } else {
     if (sm->type == GKYL_F_MOMENT_MAXWELLIAN) {
@@ -66,7 +66,7 @@ gk_species_moment_calc_kinetic(
       );
     } else {
       gkyl_mom_gyrokinetic_advance(
-        sm->mcalc, &phase_rng, &conf_rng, app->field->phi_smooth, fin, sm->marr
+        sm->mcalc, &phase_rng, &conf_rng, sm->species->gyro_phi, fin, sm->marr
       );
     }
   }
@@ -140,7 +140,7 @@ gk_species_moment_calc_kinetic_weighted(
 )
 {
   gkyl_mom_weighted_gyrokinetic_advance(
-    sm->mcalc_weighted, &phase_rng, &conf_rng, weight_range, weight, app->field->phi_smooth, fin,
+    sm->mcalc_weighted, &phase_rng, &conf_rng, weight_range, weight, sm->species->gyro_phi, fin,
     sm->marr
   );
 }
@@ -240,6 +240,9 @@ gk_species_moment_init_kinetic(
 {
   sm->calc_func = gk_species_moment_calc_kinetic;
   sm->release_func = gk_species_moment_release_kinetic;
+
+  // The gyroaveraged potential of this species enters the Hamiltonian moments.
+  sm->species = gks;
 
   if (weight_type != GKYL_F_MOMENT_WEIGHT_NONE) {
     sm->mcalc_weighted = gkyl_mom_weighted_gyrokinetic_new(

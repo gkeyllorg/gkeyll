@@ -14,20 +14,60 @@ gk_species_kinetic_omegaH_dt(
   //   - omegaH_gf = (cmag/(jacobgeo*B^_\parallel))*kpar_max /
   //                 min(sqrt(k_x^2*eps_xx+k_x*k_y*eps_xy+k_y^2*eps_yy+)).
   // and k_x,k_y,k_par are wavenumbers in computational space, and eps_ij is
-  // the polarization weight in our field equation.
+  // the polarization weight in our field equation. With EM fields omega_H is
+  // reduced by the inductive term (see gkyl_gyrokinetic_app_omegaH_init).
 
   if (!(gk_field_is_boltzmann(app->field->gkfield_id) || app->field->has_adiabatic_species)) {
-    // Obtain the maximum density (using cell centers): that of the distribution
-    // evolved, or that of the background if the species evolves a perturbation.
-    double m0_max[1];
-    m0_max[0] = gk_species_collisionless_dens_max(app, gks, &gks->collisionless, fin);
-    m0_max[0] *= 1.0 / pow(sqrt(2.0), app->cdim);
+    // Density of the species: that of the distribution evolved, including that of the
+    // background if the species evolves a perturbation.
+    gk_species_collisionless_total_dens(app, gks, &gks->collisionless, fin);
 
     double time_dilation_scale_const =
       gk_fdot_multiplier_get_time_dilation_scale_const(app, &gks->fdot_mult);
 
-    double omegaH = fabs(gks->info.charge) * sqrt(GKYL_MAX2(0.0, m0_max[0]) / gks->info.mass) *
-                    app->omegaH_gf * time_dilation_scale_const * gks->collisionless.scale_fac;
+    double omegaH;
+    if (app->omegaH_em) {
+      // Finite beta: evaluate, cell by cell,
+      //   omega_H^2 = (q_s^2/m_s)*jacobgeo*n_s * omegaH_gf^2 * A/(A + kSq),
+      // with A = k.w.k (w = jacobgeo*g^ij/mu0) and kSq = sum_s q_s^2*jacobgeo*n_s/m_s
+      // from the latest Ohm's law solve (zero before the first one, which gives
+      // the electrostatic bound).
+      double avg_fac = 1.0 / pow(sqrt(2.0), app->cdim);
+      struct gkyl_array *num = app->omegaH_num, *den = app->omegaH_den;
+      gkyl_array_clear(num, 0.0);
+      gkyl_array_set_offset_range(num, avg_fac, gks->m0.marr, 0, &app->local);
+      gkyl_array_scale_by_cell(num, app->omegaH_GA);
+      // dApartdtSlvr_kSq is stored as -sum_s q_s^2*jacobgeo*n_s/m_s.
+      gkyl_array_set(den, 1.0, app->omegaH_A);
+      gkyl_array_accumulate_offset_range(
+        den, -avg_fac, app->field->dApartdtSlvr_kSq, 0, &app->local
+      );
+      gkyl_array_divide_by_cell(num, den);
+      gkyl_array_reduce_range(app->omegaH_red, num, GKYL_MAX, &app->local);
+
+      double omegaH_sq[1];
+      if (app->use_gpu) {
+        gkyl_cu_memcpy(omegaH_sq, app->omegaH_red, sizeof(double), GKYL_CU_MEMCPY_D2H);
+      } else {
+        omegaH_sq[0] = app->omegaH_red[0];
+      }
+      omegaH = fabs(gks->info.charge) * sqrt(GKYL_MAX2(0.0, omegaH_sq[0]) / gks->info.mass) *
+               time_dilation_scale_const;
+    } else {
+      // Obtain the maximum density (using cell centers).
+      gkyl_array_reduce_range(gks->m0_max, gks->m0.marr, GKYL_MAX, &app->local);
+
+      double m0_max[1];
+      if (app->use_gpu) {
+        gkyl_cu_memcpy(m0_max, gks->m0_max, sizeof(double), GKYL_CU_MEMCPY_D2H);
+      } else {
+        m0_max[0] = gks->m0_max[0];
+      }
+      m0_max[0] *= 1.0 / pow(sqrt(2.0), app->cdim);
+
+      omegaH = fabs(gks->info.charge) * sqrt(GKYL_MAX2(0.0, m0_max[0]) / gks->info.mass) *
+               app->omegaH_gf * time_dilation_scale_const * gks->collisionless.scale_fac;
+    }
 
     return omegaH > 1e-20 ? app->cfl_omegaH / omegaH : DBL_MAX;
   } else {
@@ -35,24 +75,64 @@ gk_species_kinetic_omegaH_dt(
   }
 }
 
-static double
+static void
+gk_species_kinetic_bc_ts_flux_disabled(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+  struct gkyl_array *rhs
+)
+{
+  // Do nothing.
+}
+
+static void
+gk_species_kinetic_bc_ts_flux_enabled(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+  struct gkyl_array *rhs
+)
+{
+  // The skin cells of rhs carry the fluxes across processors, so this must be
+  // called while rhs is still empty (before the collisionless update).
+
+  // First compute the fluxes and copy them from ghost to skin.
+  for (int i = 0; i < species->bc_ts_num_edge; i++) {
+    int e = species->bc_ts_edge[i];
+    gkyl_boundary_flux_advance(species->bc_ts_flux_slvr[e], fin, rhs);
+    gkyl_array_copy_range_to_range(rhs, rhs, species->bc_ts_skin[e], species->bc_ts_ghost[e]);
+  }
+
+  // Now communicate the fluxes across processors.
+  int par_dir = app->cdim - 1;
+  gkyl_comm_array_per_sync(species->comm, &species->local, &species->local_ext, 1, &par_dir, rhs);
+
+  // Then twist-shift the fluxes and copy them from ghost to skin.
+  for (int i = 0; i < species->bc_ts_num_edge; i++) {
+    int e = species->bc_ts_edge[i];
+    gkyl_bc_twistshift_advance(species->bc_ts[e], rhs, rhs);
+    gkyl_array_copy_range_to_range(rhs, rhs, species->bc_ts_skin[e], species->bc_ts_ghost[e]);
+  }
+}
+
+// The RHS is built in several calls (see gyrokinetic_rhs): the configuration-space
+// surface fluxes and ES (+ Apar) volume terms, then, once dApar/dt is known from Ohm's law,
+// the EM terms, the boundary fluxes, and finally the stable time step.
+static void
 gk_species_kinetic_rhs_dynamic(
   gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
   struct gkyl_array *rhs, struct gkyl_array **step_moms_out
 )
 {
-  // Gyroaverage the potential if needed.
-  species->gyroaverage(app, species, app->field->phi_smooth, species->gyro_phi);
-
   gkyl_array_clear(species->cflrate, 0.0);
   gkyl_array_clear(rhs, 0.0);
+
+  // Gyroaverage A_parallel (at the current RK stage) if the FLR model does.
+  gk_species_flr_gyroaverage_apar(app, species, &species->flr, species->apar_in, species->gyro_apar);
 
   // Collisionless terms.
   gk_species_collisionless_rhs(app, species, &species->collisionless, fin, rhs);
 
   // Damping term.
   gk_species_damping_advance(
-    app, species, &species->damping, app->field->phi_smooth, fin, species->lte.f_lte, rhs,
+    app, species, &species->damping, species->gyro_phi, fin, species->lte.f_lte, rhs,
     species->cflrate
   );
 
@@ -76,16 +156,45 @@ gk_species_kinetic_rhs_dynamic(
 
   // BGK source.
   gk_species_source_bgk_rhs(app, species, &species->bgk_src, fin, rhs, step_moms_out);
+}
 
+static void
+gk_species_kinetic_rhs_em_complete_dynamic(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+  struct gkyl_array *rhs, struct gkyl_array **step_moms_out
+)
+{
+  // Gyroaverage dApar/dt (just computed by Ohm's law) if the FLR model does.
+  gk_species_flr_gyroaverage_apardot(
+    app, species, &species->flr, app->field->apardot, species->gyro_apardot
+  );
+
+  // Collisionless terms that need dApar/dt (vpar surface flux and Apardot volume term).
+  gk_species_collisionless_rhs_em_complete(app, species, &species->collisionless, fin, rhs);
+}
+
+static void
+gk_species_kinetic_update_bflux_dynamic(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+  struct gkyl_array *rhs, struct gkyl_array **step_moms_out
+)
+{
   // Compute and store (in the ghost cell of rhs and in an array in bflux) the boundary fluxes.
   gk_species_bflux_rhs(app, &species->bflux, fin, rhs);
 
   // Compute moments of the boundary fluxes.
   gk_species_bflux_calc_moms(app, &species->bflux, rhs, step_moms_out);
+}
 
+static double
+gk_species_kinetic_get_cfl_dynamic(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+  struct gkyl_array *rhs, struct gkyl_array **step_moms_out
+)
+{
   // Multiply CFL rate by the df/dt multiplier.
   gk_species_fdot_multiplier_advance_times_cfl(
-    app, species, &species->fdot_mult, app->field->phi_smooth, fin, species->cflrate
+    app, species, &species->fdot_mult, species->gyro_phi, fin, species->cflrate
   );
 
   // Reduce the CFL frequency and compute stable dt needed by this species.
@@ -161,8 +270,8 @@ gk_species_kinetic_apply_bc_dynamic(
         case GKYL_BC_GK_SPECIES_SHEATH_CONDUCTING:
           gk_species_phi_wall_advance(app, &species->phi_wall_lo, tm);
           gkyl_bc_sheath_gyrokinetic_advance(
-            species->bc_sheath_lo, app->field->phi_smooth, species->phi_wall_lo.phi, NULL, NULL,
-            NULL, NULL, f, &app->local
+            species->bc_sheath_lo, species->gyro_phi, species->phi_wall_lo.phi, NULL, NULL, NULL,
+            NULL, f, &app->local
           );
           break;
         case GKYL_BC_GK_SPECIES_SHEATH_SURROGATE:
@@ -179,13 +288,10 @@ gk_species_kinetic_apply_bc_dynamic(
             2 * app->basis.num_basis, &app->local
           );
           gkyl_bc_sheath_gyrokinetic_advance(
-            species->bc_sheath_lo, app->field->phi_smooth, species->phi_wall_lo.phi,
+            species->bc_sheath_lo, species->gyro_phi, species->phi_wall_lo.phi,
             species->dens_sheath, species->temp_sheath, app->gk_geom->geo_int.bmag,
             app->gk_geom->geo_surf[d].bimpactangle, f, &app->local
           );
-          break;
-        case GKYL_BC_GK_SPECIES_TWISTSHIFT:
-          gkyl_bc_twistshift_advance(species->bc_ts_lo, f, f);
           break;
         case GKYL_BC_GK_SPECIES_COPY:
         case GKYL_BC_GK_SPECIES_REFLECT:
@@ -205,8 +311,8 @@ gk_species_kinetic_apply_bc_dynamic(
         case GKYL_BC_GK_SPECIES_SHEATH_CONDUCTING:
           gk_species_phi_wall_advance(app, &species->phi_wall_up, tm);
           gkyl_bc_sheath_gyrokinetic_advance(
-            species->bc_sheath_up, app->field->phi_smooth, species->phi_wall_up.phi, NULL, NULL,
-            NULL, NULL, f, &app->local
+            species->bc_sheath_up, species->gyro_phi, species->phi_wall_up.phi, NULL, NULL, NULL,
+            NULL, f, &app->local
           );
           break;
         case GKYL_BC_GK_SPECIES_SHEATH_SURROGATE:
@@ -223,13 +329,10 @@ gk_species_kinetic_apply_bc_dynamic(
             2 * app->basis.num_basis, &app->local
           );
           gkyl_bc_sheath_gyrokinetic_advance(
-            species->bc_sheath_up, app->field->phi_smooth, species->phi_wall_up.phi,
+            species->bc_sheath_up, species->gyro_phi, species->phi_wall_up.phi,
             species->dens_sheath, species->temp_sheath, app->gk_geom->geo_int.bmag,
             app->gk_geom->geo_surf[d].bimpactangle, f, &app->local
           );
-          break;
-        case GKYL_BC_GK_SPECIES_TWISTSHIFT:
-          gkyl_bc_twistshift_advance(species->bc_ts_up, f, f);
           break;
         case GKYL_BC_GK_SPECIES_COPY:
         case GKYL_BC_GK_SPECIES_REFLECT:
@@ -247,10 +350,9 @@ gk_species_kinetic_apply_bc_dynamic(
     }
   }
 
-  if (app->gk_geom->has_LCFS && app->cdim == 3) {
-    // Apply twistshift.
-    gkyl_bc_twistshift_advance(species->bc_ts_lo, f, f);
-    gkyl_bc_twistshift_advance(species->bc_ts_up, f, f);
+  if (species->has_bc_ts) {
+    gkyl_array_clear_range(f, 0.0, species->bc_ts_ghost[0]);
+    gkyl_array_clear_range(f, 0.0, species->bc_ts_ghost[1]);
   }
 
   gkyl_comm_array_sync(species->comm, &species->local, &species->local_ext, f);
@@ -284,8 +386,6 @@ gk_species_kinetic_release_dynamic(const gkyl_gyrokinetic_app *app, const struct
       gkyl_bc_sheath_gyrokinetic_release(gks->bc_sheath_lo);
       gk_species_phi_wall_release(app, &gks->phi_wall_lo);
       release_surr_aux_var = true;
-    } else if (gks->lower_bc[d].type == GKYL_BC_GK_SPECIES_TWISTSHIFT) {
-      gkyl_bc_twistshift_release(gks->bc_ts_lo);
     } else if ((gks->lower_bc[d].type == GKYL_BC_GK_SPECIES_COPY) ||
                (gks->lower_bc[d].type == GKYL_BC_GK_SPECIES_ABSORB) ||
                (gks->lower_bc[d].type == GKYL_BC_GK_SPECIES_REFLECT) ||
@@ -300,8 +400,6 @@ gk_species_kinetic_release_dynamic(const gkyl_gyrokinetic_app *app, const struct
       gkyl_bc_sheath_gyrokinetic_release(gks->bc_sheath_up);
       gk_species_phi_wall_release(app, &gks->phi_wall_up);
       release_surr_aux_var = true;
-    } else if (gks->upper_bc[d].type == GKYL_BC_GK_SPECIES_TWISTSHIFT) {
-      gkyl_bc_twistshift_release(gks->bc_ts_up);
     } else if ((gks->upper_bc[d].type == GKYL_BC_GK_SPECIES_COPY) ||
                (gks->upper_bc[d].type == GKYL_BC_GK_SPECIES_ABSORB) ||
                (gks->upper_bc[d].type == GKYL_BC_GK_SPECIES_REFLECT) ||
@@ -315,10 +413,11 @@ gk_species_kinetic_release_dynamic(const gkyl_gyrokinetic_app *app, const struct
     gkyl_array_release(gks->temp_sheath);
   }
 
-  if (app->gk_geom->has_LCFS && app->cdim == 3) {
-    // Free twishift memory.
-    gkyl_bc_twistshift_release(gks->bc_ts_lo);
-    gkyl_bc_twistshift_release(gks->bc_ts_up);
+  if (gks->has_bc_ts) {
+    for (int e = 0; e < 2; e++) {
+      gkyl_bc_twistshift_release(gks->bc_ts[e]);
+      gkyl_boundary_flux_release(gks->bc_ts_flux_slvr[e]);
+    }
   }
 
   gkyl_free_hodev(app->use_gpu, gks->omega_cfl);
@@ -339,9 +438,11 @@ static void
 gk_species_kinetic_fill_background_ghosts(struct gkyl_gyrokinetic_app *app, struct gk_species *gks)
 {
   // Fill the conf-space ghost cells of the static background of a delta-f species,
-  // needed to compute the flux of the background due to the potential at domain
-  // boundaries. Periodic and twist-shift BCs are applied as to the distribution
-  // itself, and other boundaries are given the value of the background at the boundary.
+  // needed to compute the flux of the background due to the perturbed fields at domain
+  // boundaries. They are filled like those of the distribution itself: periodic
+  // directions are synced, the ghost cells of twist-shift boundaries are zero (the
+  // fluxes are twist-shifted instead), and other boundaries are given the value of the
+  // background at the boundary.
   struct gkyl_array *f0 = gks->collisionless.f0;
   int cdim = app->cdim;
 
@@ -360,13 +461,10 @@ gk_species_kinetic_fill_background_ghosts(struct gkyl_gyrokinetic_app *app, stru
     if (gks->bc_is_np[d]) {
       enum gkyl_edge_loc edges[] = {GKYL_LOWER_EDGE, GKYL_UPPER_EDGE};
       enum gkyl_gyrokinetic_bc_type bc_types[] = {gks->lower_bc[d].type, gks->upper_bc[d].type};
-      struct gkyl_bc_twistshift *bc_ts[] = {gks->bc_ts_lo, gks->bc_ts_up};
       struct gkyl_range *skin[] = {&gks->local_lower_skin[d], &gks->local_upper_skin[d]};
       struct gkyl_range *ghost[] = {&gks->local_lower_ghost[d], &gks->local_upper_ghost[d]};
       for (int e = 0; e < 2; ++e) {
-        if (bc_types[e] == GKYL_BC_GK_SPECIES_TWISTSHIFT) {
-          gkyl_bc_twistshift_advance(bc_ts[e], f0, f0);
-        } else {
+        if (bc_types[e] != GKYL_BC_GK_SPECIES_TWISTSHIFT) {
           struct gkyl_bc_basic_gyrokinetic *bc_op = gkyl_bc_basic_gyrokinetic_new(
             d, edges[e], GKYL_BC_GK_SPECIES_BOUNDARY_VALUE, gks->basis_on_dev, skin[e], ghost[e],
             f0->ncomp, cdim, app->use_gpu
@@ -378,6 +476,11 @@ gk_species_kinetic_fill_background_ghosts(struct gkyl_gyrokinetic_app *app, stru
     }
   }
   gkyl_array_release(bc_buffer);
+
+  if (gks->has_bc_ts) {
+    gkyl_array_clear_range(f0, 0.0, gks->bc_ts_ghost[0]);
+    gkyl_array_clear_range(f0, 0.0, gks->bc_ts_ghost[1]);
+  }
 
   gkyl_comm_array_sync(gks->comm, &gks->local, &gks->local_ext, f0);
 }
@@ -420,10 +523,27 @@ gk_species_kinetic_init_dynamic(
   gks->is_first_L2norm_write_call = true;
 
   int par_dir = app->cdim - 1; // Parallel direction index.
-  if (gk_app_inp->geometry.has_LCFS ||
-      (gks->lower_bc[par_dir].type == GKYL_BC_GK_SPECIES_TWISTSHIFT ||
-       gks->upper_bc[par_dir].type == GKYL_BC_GK_SPECIES_TWISTSHIFT)) {
-    // Make the parallel direction periodic so that we sync before applying TS BC.
+  // The twist-shift BC is applied to the fluxes through the parallel boundaries.
+  bool is_ts_lcfs = gk_app_inp->geometry.has_LCFS && cdim == 3;
+  bool is_ts_lower = gks->lower_bc[par_dir].type == GKYL_BC_GK_SPECIES_TWISTSHIFT;
+  bool is_ts_upper = gks->upper_bc[par_dir].type == GKYL_BC_GK_SPECIES_TWISTSHIFT;
+  assert(is_ts_lower == is_ts_upper || app->is_multib);
+
+  // Multiblock simulations are not supported yet, because the twist-shift boundary of
+  // a block connects to another block. To support them:
+  //   1. Split the species rhs in two parts: (a) clear rhs, compute the collisionless
+  //      fluxes and put those leaving through the twist-shift boundaries in the skin
+  //      cells of rhs; (b) twist-shift them and compute the rest of the rhs.
+  //   2. In the multiblock forward Euler do (a) for all blocks, transfer rhs between
+  //      blocks (gkyl_multib_comm_conn_array_transfer, in place of the periodic sync
+  //      in gk_species_kinetic_bc_ts_flux_enabled), then do (b) for all blocks.
+  //   3. Allow a block to have this BC on only one of its parallel boundaries.
+  if (app->is_multib && (is_ts_lower || is_ts_upper)) {
+    gkyl_exit("Twist-shift BCs are not supported in multiblock simulations yet.");
+  }
+
+  if (gk_app_inp->geometry.has_LCFS && cdim < 3) {
+    // Make the parallel direction periodic so that the core is synced along it.
     gks->periodic_dirs[gks->num_periodic_dir] = par_dir;
     gks->num_periodic_dir += 1;
   }
@@ -466,21 +586,6 @@ gk_species_kinetic_init_dynamic(
                               mkarr(app->use_gpu, gks->basis.num_basis, buff_sz) :
                               mkarr(app->use_gpu, 1, 1);
 
-  if (gks->lower_bc[par_dir].type == GKYL_BC_GK_SPECIES_TWISTSHIFT &&
-      gks->upper_bc[par_dir].type == GKYL_BC_GK_SPECIES_TWISTSHIFT) {
-    // Local range extended in the BC dir, on the coarse grid.
-    int lower_bcdir_ext[pdim], upper_bcdir_ext[pdim];
-    for (int i = 0; i < pdim; i++) {
-      lower_bcdir_ext[i] = gks->local.lower[i];
-      upper_bcdir_ext[i] = gks->local.upper[i];
-    }
-    lower_bcdir_ext[par_dir] = gks->local_ext.lower[par_dir];
-    upper_bcdir_ext[par_dir] = gks->local_ext.upper[par_dir];
-    gkyl_sub_range_init(
-      &gks->bc_ts_local_par_ext, &gks->local_ext, lower_bcdir_ext, upper_bcdir_ext
-    );
-  }
-
   for (int d = 0; d < cdim; ++d) {
     // Lower BC.
     if (gks->lower_bc[d].type == GKYL_BC_GK_SPECIES_SHEATH_CONDUCTING ||
@@ -496,33 +601,6 @@ gk_species_kinetic_init_dynamic(
         &gks->grid, &gks->local, gks->basis.poly_order, app->use_gpu
       );
       gk_species_phi_wall_init(app, &gks->lower_bc[d], &gks->phi_wall_lo);
-    } else if (gks->lower_bc[d].type == GKYL_BC_GK_SPECIES_TWISTSHIFT) {
-      assert(cdim == 3);
-      struct gkyl_bc_twistshift_inp tsinp = {
-        .bc_dir = d,
-        .shift_dir = 1, // y shift.
-        .shear_dir = 0, // shift varies with x.
-        .edge = GKYL_LOWER_EDGE,
-        .cdim = cdim,
-        .bcdir_ext_update_r = &gks->bc_ts_local_par_ext,
-        .num_ghost = num_ghost,
-        .basis = &gks->basis,
-        .grid = &gks->grid,
-        .use_gpu = app->use_gpu,
-        .upsample_factor = app->core_parallel_bcs.ts_upsample_factor,
-        .filter_half_width = app->core_parallel_bcs.ts_filter_half_width,
-        .filter_cutoff_wavelength = app->core_parallel_bcs.ts_filter_cutoff_wavelength,
-      };
-      // User shift functions are projected on the (possibly upsampled) twist-shift grid.
-      if (app->core_parallel_bcs.lower_shift_func) {
-        tsinp.shift_func = app->core_parallel_bcs.lower_shift_func;
-        tsinp.shift_func_ctx = app->core_parallel_bcs.lower_shift_ctx;
-      } else {
-        tsinp.shift_dg = app->delta_ts_x_lo;
-      }
-
-      gks->bc_ts_lo = gkyl_bc_twistshift_inew(&tsinp);
-
     } else if ((gks->lower_bc[d].type == GKYL_BC_GK_SPECIES_COPY) ||
                (gks->lower_bc[d].type == GKYL_BC_GK_SPECIES_ABSORB) ||
                (gks->lower_bc[d].type == GKYL_BC_GK_SPECIES_REFLECT) ||
@@ -574,32 +652,6 @@ gk_species_kinetic_init_dynamic(
         &gks->grid, &gks->local, gks->basis.poly_order, app->use_gpu
       );
       gk_species_phi_wall_init(app, &gks->upper_bc[d], &gks->phi_wall_up);
-    } else if (gks->upper_bc[d].type == GKYL_BC_GK_SPECIES_TWISTSHIFT) {
-      assert(cdim == 3);
-      struct gkyl_bc_twistshift_inp tsinp = {
-        .bc_dir = d,
-        .shift_dir = 1, // y shift.
-        .shear_dir = 0, // shift varies with x.
-        .edge = GKYL_UPPER_EDGE,
-        .cdim = cdim,
-        .bcdir_ext_update_r = &gks->bc_ts_local_par_ext,
-        .num_ghost = num_ghost,
-        .basis = &gks->basis,
-        .grid = &gks->grid,
-        .use_gpu = app->use_gpu,
-        .upsample_factor = app->core_parallel_bcs.ts_upsample_factor,
-        .filter_half_width = app->core_parallel_bcs.ts_filter_half_width,
-        .filter_cutoff_wavelength = app->core_parallel_bcs.ts_filter_cutoff_wavelength,
-      };
-      // User shift functions are projected on the (possibly upsampled) twist-shift grid.
-      if (app->core_parallel_bcs.upper_shift_func) {
-        tsinp.shift_func = app->core_parallel_bcs.upper_shift_func;
-        tsinp.shift_func_ctx = app->core_parallel_bcs.upper_shift_ctx;
-      } else {
-        tsinp.shift_dg = app->delta_ts_x_up;
-      }
-
-      gks->bc_ts_up = gkyl_bc_twistshift_inew(&tsinp);
     } else if ((gks->upper_bc[d].type == GKYL_BC_GK_SPECIES_COPY) ||
                (gks->upper_bc[d].type == GKYL_BC_GK_SPECIES_ABSORB) ||
                (gks->upper_bc[d].type == GKYL_BC_GK_SPECIES_REFLECT) ||
@@ -638,55 +690,69 @@ gk_species_kinetic_init_dynamic(
     }
   }
 
-  if (gk_app_inp->geometry.has_LCFS && app->cdim == 3) {
-    // Allocate a twistshift operator in the core.
-    struct gkyl_bc_twistshift_inp tsinp_lo = {
-      .bc_dir = par_dir,
-      .shift_dir = 1, // y shift.
-      .shear_dir = 0, // shift varies with x.
-      .edge = GKYL_LOWER_EDGE,
-      .cdim = cdim,
-      .bcdir_ext_update_r = &gks->local_par_ext_core,
-      .num_ghost = num_ghost,
-      .basis = &gks->basis,
-      .grid = &gks->grid,
-      .use_gpu = app->use_gpu,
-      .upsample_factor = app->core_parallel_bcs.ts_upsample_factor,
-      .filter_half_width = app->core_parallel_bcs.ts_filter_half_width,
-      .filter_cutoff_wavelength = app->core_parallel_bcs.ts_filter_cutoff_wavelength,
-    };
-    // User shift functions are projected on the (possibly upsampled) twist-shift grid.
-    if (app->core_parallel_bcs.lower_shift_func) {
-      tsinp_lo.shift_func = app->core_parallel_bcs.lower_shift_func;
-      tsinp_lo.shift_func_ctx = app->core_parallel_bcs.lower_shift_ctx;
-    } else {
-      tsinp_lo.shift_dg = app->delta_ts_x_lo;
+  gks->bc_ts_flux_func = gk_species_kinetic_bc_ts_flux_disabled;
+  gks->has_bc_ts = gks->collisionless.collisionless_id && (is_ts_lcfs || is_ts_lower);
+  if (gks->has_bc_ts) {
+    assert(cdim == 3);
+    // Twist-shift boundaries this MPI rank is on.
+    gks->bc_ts_num_edge = 0;
+    if (gkyl_range_is_on_lower_edge(par_dir, &gks->local, &gks->global)) {
+      gks->bc_ts_edge[gks->bc_ts_num_edge++] = 0;
     }
-    gks->bc_ts_lo = gkyl_bc_twistshift_inew(&tsinp_lo);
+    if (gkyl_range_is_on_upper_edge(par_dir, &gks->local, &gks->global)) {
+      gks->bc_ts_edge[gks->bc_ts_num_edge++] = 1;
+    }
+    // A rank on both boundaries needs their skin cells to be different cells.
+    assert(gks->bc_ts_num_edge < 2 || gks->local.upper[par_dir] > gks->local.lower[par_dir]);
+    gks->bc_ts_skin[0] = is_ts_lcfs ? &gks->local_lower_skin_par_core :
+                                      &gks->local_lower_skin[par_dir];
+    gks->bc_ts_skin[1] = is_ts_lcfs ? &gks->local_upper_skin_par_core :
+                                      &gks->local_upper_skin[par_dir];
+    gks->bc_ts_ghost[0] = is_ts_lcfs ? &gks->local_lower_ghost_par_core :
+                                       &gks->local_lower_ghost[par_dir];
+    gks->bc_ts_ghost[1] = is_ts_lcfs ? &gks->local_upper_ghost_par_core :
+                                       &gks->local_upper_ghost[par_dir];
 
-    struct gkyl_bc_twistshift_inp tsinp_up = {
-      .bc_dir = par_dir,
-      .shift_dir = 1, // y shift.
-      .shear_dir = 0, // shift varies with x.
-      .edge = GKYL_UPPER_EDGE,
-      .cdim = cdim,
-      .bcdir_ext_update_r = &gks->local_par_ext_core,
-      .num_ghost = num_ghost,
-      .basis = &gks->basis,
-      .grid = &gks->grid,
-      .use_gpu = app->use_gpu,
-      .upsample_factor = app->core_parallel_bcs.ts_upsample_factor,
-      .filter_half_width = app->core_parallel_bcs.ts_filter_half_width,
-      .filter_cutoff_wavelength = app->core_parallel_bcs.ts_filter_cutoff_wavelength,
+    const struct gkyl_dg_eqn *eqn =
+      gks->collisionless.collisionless_id == GKYL_GK_COLLISIONLESS_PASSIVE ?
+        gkyl_dg_updater_gyrokinetic_passive_acquire_eqn(gks->collisionless.passive_slvr) :
+        gkyl_dg_updater_gyrokinetic_acquire_eqn(gks->collisionless.slvr);
+    // A user shift function overrides the shift from the geometry.
+    evalf_t shift_func[] = {
+      app->core_parallel_bcs.lower_shift_func, app->core_parallel_bcs.upper_shift_func
     };
-    // User shift functions are projected on the (possibly upsampled) twist-shift grid.
-    if (app->core_parallel_bcs.upper_shift_func) {
-      tsinp_up.shift_func = app->core_parallel_bcs.upper_shift_func;
-      tsinp_up.shift_func_ctx = app->core_parallel_bcs.upper_shift_ctx;
-    } else {
-      tsinp_up.shift_dg = app->delta_ts_x_up;
+    void *shift_ctx[] = {
+      app->core_parallel_bcs.lower_shift_ctx, app->core_parallel_bcs.upper_shift_ctx
+    };
+    struct gkyl_array *shift_dg[] = {app->delta_ts_x_lo, app->delta_ts_x_up};
+    for (int e = 0; e < 2; e++) {
+      enum gkyl_edge_loc edge = e == 0 ? GKYL_LOWER_EDGE : GKYL_UPPER_EDGE;
+      struct gkyl_bc_twistshift_inp tsinp = {
+        .bc_dir = par_dir,
+        .shift_dir = 1, // y shift.
+        .shear_dir = 0, // shift varies with x.
+        .edge = edge,
+        .cdim = cdim,
+        .bcdir_ext_update_r = is_ts_lcfs ? &gks->local_par_ext_core : &gks->local_par_ext,
+        .num_ghost = num_ghost,
+        .basis = &gks->basis,
+        .grid = &gks->grid,
+        .shift_func = shift_func[e],
+        .shift_func_ctx = shift_ctx[e],
+        .shift_dg = shift_func[e] ? NULL : shift_dg[e],
+        .use_gpu = app->use_gpu,
+        .upsample_factor = app->core_parallel_bcs.ts_upsample_factor,
+        .filter_half_width = app->core_parallel_bcs.ts_filter_half_width,
+        .filter_cutoff_wavelength = app->core_parallel_bcs.ts_filter_cutoff_wavelength,
+      };
+      gks->bc_ts[e] = gkyl_bc_twistshift_inew(&tsinp);
+      gks->bc_ts_flux_slvr[e] = gkyl_boundary_flux_new(
+        par_dir, edge, &gks->grid, gks->bc_ts_skin[e], gks->bc_ts_ghost[e], 1, &eqn, app->use_gpu
+      );
     }
-    gks->bc_ts_up = gkyl_bc_twistshift_inew(&tsinp_up);
+    gkyl_dg_eqn_release(eqn);
+
+    gks->bc_ts_flux_func = gk_species_kinetic_bc_ts_flux_enabled;
   }
 
   bool alloc_surr_aux_var = false;
@@ -705,6 +771,13 @@ gk_species_kinetic_init_dynamic(
 
   // Set function pointers.
   gks->rhs_func = gk_species_kinetic_rhs_dynamic;
+  if (gks->info.collisionless.type == GKYL_GK_COLLISIONLESS_EM) {
+    gks->rhs_em_complete_func = gk_species_kinetic_rhs_em_complete_dynamic;
+  } else {
+    gks->rhs_em_complete_func = gk_species_rhs_static;
+  }
+  gks->bflux_update = gk_species_kinetic_update_bflux_dynamic;
+  gks->get_cfl = gk_species_kinetic_get_cfl_dynamic;
   gks->rhs_implicit_func = gk_species_kinetic_rhs_implicit_dynamic;
   gks->bc_func = gk_species_kinetic_apply_bc_dynamic;
   gks->release_func = gk_species_kinetic_release_dynamic;
@@ -729,7 +802,7 @@ gk_species_kinetic_init_dynamic(
     gks->calc_integ_mom_dt_func = gk_species_calc_integ_mom_dt_disabled;
   }
 
-  if (gk_collisionless_type_is_deltaf(gks->collisionless.collisionless_id)) {
+  if (gks->collisionless.deltaf_id != GKYL_GK_DELTAF_NONE) {
     // Needs the BC objects created above.
     gk_species_kinetic_fill_background_ghosts(app, gks);
     // Normalize the particle balance to the particles in the background plus the perturbation.
@@ -1218,83 +1291,13 @@ gk_species_kinetic_init(
 
   // Allocate data for density (for charge density or upar calculation).
   gk_species_moment_init(app, gks, &gks->m0, GKYL_F_MOMENT_M0, GKYL_F_MOMENT_WEIGHT_NONE, false);
+  // To compute current density for Ampere's law and current dot for Ohm's law.
+  gk_species_moment_init(app, gks, &gks->m1, GKYL_F_MOMENT_M1, GKYL_F_MOMENT_WEIGHT_NONE, false);
 
-  if (gks->info.flr.type) {
-    // Create operator needed for FLR effects.
-    assert(app->cdim > 1);
-    // Pointer to function performing the gyroaverage.
-    gks->gyroaverage = gk_species_gyroaverage_enabled;
-    // Gyroaveraged M0 and phi.
-    gks->m0_gyroavg = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
-    gks->gyro_phi = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
-
-    double gyroradius_bmag = gks->info.flr.bmag ? gks->info.flr.bmag : app->bmag_ref;
-
-    double flr_weight =
-      gks->info.flr.Tperp * gks->info.mass / (pow(gks->info.charge * gyroradius_bmag, 2.0));
-    // Initialize the weight in the Laplacian operator.
-    gks->flr_rhoSqD2 =
-      mkarr(app->use_gpu, (2 * (app->cdim - 1) - 1) * app->basis.num_basis, app->local_ext.volume);
-    gkyl_array_set_offset(
-      gks->flr_rhoSqD2, flr_weight, app->gk_geom->geo_int.gxxj, 0 * app->basis.num_basis
-    );
-    if (app->cdim > 2) {
-      gkyl_array_set_offset(
-        gks->flr_rhoSqD2, flr_weight, app->gk_geom->geo_int.gxyj, 1 * app->basis.num_basis
-      );
-      gkyl_array_set_offset(
-        gks->flr_rhoSqD2, flr_weight, app->gk_geom->geo_int.gyyj, 2 * app->basis.num_basis
-      );
-    }
-    // Initialize the factor multiplying the field in the FLR operator.
-    gks->flr_kSq = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
-    gkyl_array_shiftc(gks->flr_kSq, -pow(sqrt(2.0), app->cdim), 0); // Sets kSq=-1.
-
-    // Periodic along the periodic directions and Dirichlet otherwise, unless the field BCs say so.
-    struct gkyl_poisson_bc flr_bc = {};
-    for (int d = 0; d < app->cdim - 1; d++) {
-      enum gkyl_poisson_bc_type bc_default =
-        gkyl_gyrokinetic_translate_poisson_bc_type(GKYL_BC_GK_FIELD_DIRICHLET_VARYING);
-      for (int i = 0; i < app->num_periodic_dir; i++) {
-        if (app->periodic_dirs[i] == d) {
-          bc_default = gkyl_gyrokinetic_translate_poisson_bc_type(GKYL_BC_GK_FIELD_PERIODIC);
-        }
-      }
-      flr_bc.lo_type[d] = bc_default;
-      flr_bc.up_type[d] = bc_default;
-
-      struct gkyl_gyrokinetic_bc *bc_lo =
-        gk_fetch_bc_with_dir_edge(app->field->info.poisson_bcs, 2 * app->cdim, d, GKYL_LOWER_EDGE);
-      if (bc_lo != 0) {
-        if (bc_lo->type == GKYL_BC_GK_FIELD_PERIODIC) {
-          flr_bc.lo_type[d] = gkyl_gyrokinetic_translate_poisson_bc_type(GKYL_BC_GK_FIELD_PERIODIC);
-        } else {
-          flr_bc.lo_type[d] =
-            gkyl_gyrokinetic_translate_poisson_bc_type(GKYL_BC_GK_FIELD_DIRICHLET_VARYING);
-        }
-      }
-
-      struct gkyl_gyrokinetic_bc *bc_up =
-        gk_fetch_bc_with_dir_edge(app->field->info.poisson_bcs, 2 * app->cdim, d, GKYL_UPPER_EDGE);
-      if (bc_up != 0) {
-        if (bc_up->type == GKYL_BC_GK_FIELD_PERIODIC) {
-          flr_bc.up_type[d] = gkyl_gyrokinetic_translate_poisson_bc_type(GKYL_BC_GK_FIELD_PERIODIC);
-        } else {
-          flr_bc.up_type[d] =
-            gkyl_gyrokinetic_translate_poisson_bc_type(GKYL_BC_GK_FIELD_DIRICHLET_VARYING);
-        }
-      }
-    }
-    // Deflated Poisson solve is performed on range assuming decomposition is *only* in z.
-    gks->flr_op = gkyl_deflated_fem_poisson_new(
-      app->grid, app->basis_on_dev, app->basis, app->local, app->local, gks->flr_rhoSqD2,
-      gks->flr_kSq, flr_bc, NULL, app->use_gpu
-    );
-  } else {
-    gks->gyroaverage = gk_species_gyroaverage_disabled;
-    gks->m0_gyroavg = gkyl_array_acquire(gks->m0.marr);
-    gks->gyro_phi = gkyl_array_acquire(app->field->phi_smooth);
-  }
+  // FLR model: gyroaveraged potential and density, and fields of the Hamiltonian.
+  gk_species_flr_new(app, gks);
+  // Gyroaveraged particle flow, A_parallel and its time derivative.
+  gk_species_flr_em_new(app, gks);
 
   // Initialize the collisionless solver.
   gks->collisionless = (struct gk_collisionless){};
@@ -1591,6 +1594,7 @@ gk_species_kinetic_release(const gkyl_gyrokinetic_app *app, const struct gk_spec
 
   // Release moment data.
   gk_species_moment_release(app, &gks->m0);
+  gk_species_moment_release(app, &gks->m1);
   for (int i = 0; i < gks->info.num_diag_moments; ++i) {
     gk_species_moment_release(app, &gks->moms[i]);
   }
@@ -1622,13 +1626,11 @@ gk_species_kinetic_release(const gkyl_gyrokinetic_app *app, const struct gk_spec
 
   gk_species_lte_release(app, &gks->lte);
 
-  gkyl_array_release(gks->m0_gyroavg);
-  gkyl_array_release(gks->gyro_phi);
-  if (gks->info.flr.type) {
-    gkyl_array_release(gks->flr_rhoSqD2);
-    gkyl_array_release(gks->flr_kSq);
-    gkyl_deflated_fem_poisson_release(gks->flr_op);
-  }
+  gkyl_array_release(gks->m1_gyroavg);
+  gkyl_array_release(gks->apar_in);
+  gkyl_array_release(gks->gyro_apar);
+  gkyl_array_release(gks->gyro_apardot);
+  gk_species_flr_release(app, gks);
 
   gks->release_func(app, gks);
 }

@@ -164,8 +164,7 @@ gk_field_adiab_elc_init_2x3x(gkyl_gyrokinetic_app *app, struct gk_field *gkf)
   );
 }
 
-// Solve the field equation with the adiabatic response, then smooth phi along z and apply the
-// FLR correction.
+// Solve the field equation with the adiabatic response, then smooth phi along z.
 static void
 gk_field_adiab_elc_rhs_phi_2x3x(
   struct gkyl_gyrokinetic_app *app, struct gk_field *field, double tcurr,
@@ -177,8 +176,6 @@ gk_field_adiab_elc_rhs_phi_2x3x(
 
   // Smooth the potential along z.
   field->fem_projection_par_phi_func(app, field, field->phi_smooth, field->phi_smooth);
-
-  field->invert_flr(app, field, field->phi_smooth);
 }
 
 // Compute out = phi - <phi>, with <phi> the flux-surface average of phi.
@@ -248,7 +245,7 @@ gk_field_adiabatic_new(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf)
   bool is_deltaf = gkf->num_rhoc_species > 0;
   for (int k = 0; k < gkf->num_rhoc_species; k++) {
     const struct gkyl_gyrokinetic_species *info = &app->species[gkf->rhoc_species_idx[k]].info;
-    is_deltaf = is_deltaf && gk_collisionless_type_is_deltaf(info->collisionless.type);
+    is_deltaf = is_deltaf && gk_collisionless_is_deltaf(&info->collisionless);
   }
 
   if (!is_deltaf) {

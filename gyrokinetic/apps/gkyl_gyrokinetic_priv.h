@@ -137,6 +137,10 @@ struct gk_species_moment {
 
   enum gkyl_distribution_moments type; // Moment computed.
 
+  // Species the moments are of (kinetic species only). Its gyroaveraged potential, gyro_phi,
+  // enters the Hamiltonian moments.
+  const struct gk_species *species;
+
   // MF 2025/07/18: These two objects shouldn't be here. They are needed by
   // fluid neutral moments, and we should get them directly from app->basis or
   // species->info, but these are not passes to some of the methods. Should
@@ -339,6 +343,9 @@ struct gk_rad_drag {
 
 struct gk_collisionless {
   enum gkyl_gk_collisionless_type collisionless_id; // Type of collisionless terms.
+  // Whether the full distribution or its perturbation around a static background is evolved.
+  enum gkyl_gk_deltaf_type deltaf_id;
+  bool no_by; // Whether to neglect the toroidal field (b_y=0).
   bool write_diagnostics; // Whether to write diagnostics out.
   double scale_fac; // Factor multiplying collisionless terms.
 
@@ -348,11 +355,11 @@ struct gk_collisionless {
     struct {
       struct gkyl_array *flux_surf; // Array for surface phase space flux
       struct gkyl_array *flux_surf_ho; // Host array for surface phase space flux
-      struct gkyl_array *apar; // A_parallel.
-      struct gkyl_array *apardot; // d/dt A_parallel.
-
-      struct gkyl_gk_collisionless_flux *surf_flux_op; // Collisionless fluxes (GK/EM cases).
-      gkyl_dg_updater_gyrokinetic *slvr; // Collisionless solver (GK/EM cases).
+      struct gkyl_gk_collisionless_flux *surf_flux_op; // Collisionless fluxes.
+      struct gkyl_gk_collisionless_flux
+        *surf_flux_em_complete_op; // EM collisionless fluxes without Apardot contribution.
+      gkyl_dg_updater_gyrokinetic *slvr; // Collisionless solver.
+      gkyl_dg_updater_gyrokinetic *slvr_em_complete; // EM without Apardot contribution.
 
       // Passive advection (only for GKYL_GK_COLLISIONLESS_PASSIVE).
       struct gkyl_array *passive_speeds; // Conf-space passive speeds.
@@ -361,9 +368,9 @@ struct gk_collisionless {
       gkyl_dg_updater_gyrokinetic_passive *passive_slvr; // Passive collisionless solver.
 
       // Static background distribution, with conf-space ghost cells filled (only for the
-      // delta-f types, which evolve the perturbation around it).
+      // delta-f model, which evolves the perturbation around it).
       struct gkyl_array *f0;
-      double f0_dens_max; // Maximum of its number density (times Jacobian) in this MPI process.
+      struct gkyl_array *f0_m0; // Its number density (times Jacobian).
       double f0_int_m0; // Its number of particles (integrated over the global domain).
 
       // Methods chosen at runtime.
@@ -371,11 +378,19 @@ struct gk_collisionless {
         gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
         const struct gkyl_array *fin
       );
+      void (*flux_func_em_complete)(
+        gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
+        const struct gkyl_array *fin
+      );
       void (*subtract_background_func)(
         const struct gk_collisionless *gkcls, struct gkyl_array *fin,
         const struct gkyl_range *phase_rng
       );
-      double (*dens_max_func)(
+      void (*total_dens_func)(
+        gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
+        const struct gkyl_array *fin
+      );
+      void (*total_dens_gyroavg_func)(
         gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
         const struct gkyl_array *fin
       );
@@ -398,6 +413,10 @@ struct gk_collisionless {
     };
   };
   void (*rhs_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_collisionless *gkcls,
+    const struct gkyl_array *fin, struct gkyl_array *rhs
+  );
+  void (*rhs_em_complete_func)(
     gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_collisionless *gkcls,
     const struct gkyl_array *fin, struct gkyl_array *rhs
   );
@@ -650,6 +669,7 @@ struct gk_boundary_fluxes {
   int num_calc_moms; // Number of moments of boundary fluxes to compute.
   bool *is_hamiltonian_mom; // True if need Hamiltonian moments.
   bool a_hamiltonian_mom; // There is one Hamiltonian moment.
+  struct gkyl_array *phi; // Potential used by the Hamiltonian moments.
   struct gkyl_bc_basic_gyrokinetic *gfss_bc_op[BFLUX_MAX_BOUNDARIES]; // Applies BCs to bmag and phi.
   struct gkyl_array *bc_buffer; // Buffer used by gfss_bc_op;
   struct gk_stepped_moms step_moms; // Owned boundary-flux moments.
@@ -1259,6 +1279,7 @@ enum gk_species_balance_comp {
 enum gk_app_balance_comp {
   GK_APP_BALANCE_COMP_FIELD_DOT = GK_SPECIES_BALANCE_COMP_COUNT, // dE_field/dt.
   GK_APP_BALANCE_COMP_BG_DOT, // d/dt int rho_bg phi.
+  GK_APP_BALANCE_COMP_APAR_DOT, // d/dt of -int |grad_perp A_par|^2/(2 mu0) (EM only).
   GK_APP_BALANCE_COMP_COUNT // Number of components (for internal use).
 };
 
@@ -1304,6 +1325,84 @@ struct gk_species_wall_potential {
   );
 };
 
+// Smoother along z of the FLR model, applied in place.
+typedef void (*gk_species_flr_smooth_func)(gkyl_gyrokinetic_app *app, struct gkyl_array *arr);
+
+// Moment (M0 or M1) gyroaveraged by the Pade FLR model.
+struct gk_species_flr_pade_mu_mom {
+  struct gk_species_moment calc; // Computes the moment (times J) in one mu cell.
+  // Smoother along z of the moment of each mu cell, that of the field it is paired with.
+  gk_species_flr_smooth_func smooth_func;
+  struct gkyl_array *mom_mu; // Moment (times J) of each mu cell, from the last gyroaverage.
+  // Gyroaveraged minus gyrocenter moment (times J) of the initial condition (M0 only).
+  struct gkyl_array *offset;
+  // Applies the offset to the gyroaveraged moment, given the moment of the gyrocenters.
+  void (*offset_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species_flr_pade_mu_mom *pmom,
+    const struct gkyl_array *mom, struct gkyl_array *mom_gyroavg
+  );
+};
+
+// Pade FLR model of a species with the gyroradius of each magnetic moment.
+struct gk_species_flr_pade_mu {
+  int num_mu; // Number of mu cells.
+  double *mu_node; // Magnetic moment each mu cell is gyroaveraged at.
+  struct gkyl_range *mu_ranges; // Phase space range of each mu cell.
+  // Gyroaverage operator of each mu cell (a perpendicular Helmholtz solver).
+  struct gkyl_fem_poisson_perp **ops;
+  struct gkyl_array *buff, *buff_gyroavg; // Buffers: general, and a gyroaveraged field.
+  // Gyroaveraged moments: density (M0) and, with electromagnetic fields, particle flow (M1).
+  struct gk_species_flr_pade_mu_mom mom[2];
+  bool use_em; // Whether the particle flow is gyroaveraged (see gk_species_flr_em_new).
+  // Weight of each mu cell in the average over mu (its density fraction), and the memory of
+  // the division that computes it.
+  struct gkyl_array *mu_avg_weight;
+  // Density (times J) of each mu cell the weights are computed from: that of the last
+  // gyroaveraged distribution, or that of the static background of a delta-f species.
+  struct gkyl_array *mu_avg_dens;
+  gkyl_dg_bin_op_mem *div_mem;
+};
+
+// FLR model of a species, chosen in the field input (see gk_species_flr.c).
+struct gk_species_flr {
+  struct gk_species_flr_pade_mu pade_mu; // Pade model with the gyroradius of each mu cell.
+  // Whether the model removes the gyroaveraged minus gyrocenter density of the initial
+  // condition, which a restart then has to compute from the initial condition as well.
+  bool dens_offset_from_ic;
+  // Functions that gyroaverage the potential, A_parallel and its time derivative (nothing
+  // unless electromagnetic), and a moment of a distribution.
+  void (*gyroaverage_phi_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+    const struct gkyl_array *phi, struct gkyl_array *phi_mu, struct gkyl_array *phi_avg
+  );
+  void (*gyroaverage_apar_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+    const struct gkyl_array *apar, struct gkyl_array *apar_mu
+  );
+  void (*gyroaverage_apardot_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+    const struct gkyl_array *apardot, struct gkyl_array *apardot_mu
+  );
+  void (*gyroaverage_mom_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+    const struct gk_species_moment *mom, const struct gkyl_array *fin,
+    struct gkyl_array *mom_gyroavg
+  );
+  // Function scaling the distribution so its gyroaveraged density is a target.
+  void (*correct_density_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+    const struct gkyl_array *target
+  );
+  // Function adapting the model to a species that evolves a perturbation around a static
+  // background.
+  void (*use_background_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+    const struct gkyl_array *f0
+  );
+  // Pointer to function releasing the objects of the model.
+  void (*release_func)(const gkyl_gyrokinetic_app *app, const struct gk_species *gks);
+};
+
 // Species data.
 struct gk_species {
   struct gkyl_gyrokinetic_species info; // Input data.
@@ -1347,6 +1446,17 @@ struct gk_species {
   struct gkyl_array *f_host; // Host copy for IO and initialization.
 
   struct gkyl_array *gyro_phi; // Gyroaveraged electrostatic potential.
+  // Gyroaveraged parallel vector potential and its time derivative. Like hamil_phi, they have
+  // the coefficients of each of the hamil_num_mu mu cells, one after the other, when the
+  // gyroaverage depends on mu (FLR model with electromagnetic fields).
+  struct gkyl_array *gyro_apar;
+  struct gkyl_array *gyro_apardot;
+  struct gkyl_array *apar_in; // A_parallel that is gyroaveraged into gyro_apar.
+  // Potential in the Hamiltonian of the collisionless terms. It is gyro_phi, unless the
+  // gyroaverage depends on mu, in which case it has the coefficients of the gyroaveraged
+  // potential in each of the hamil_num_mu mu cells, one after the other.
+  struct gkyl_array *hamil_phi;
+  int hamil_num_mu;
 
   struct gk_species_moment
     sheath_moms; // Maxwellian moment array to get temperature and density for sheath BCs.
@@ -1355,6 +1465,7 @@ struct gk_species {
     *temp_sheath; // Third maxwellian moment times mass, at the sheath used for surrogate BCs.
 
   struct gk_species_moment m0; // Computes charge density.
+  struct gk_species_moment m1; // Computes current density.
   struct gk_species_moment *moms; // Diagnostic moments
   struct gk_integ_moms integ_moms; // Integrated moments (requested + needed by the balance).
 
@@ -1406,17 +1517,16 @@ struct gk_species {
   struct gkyl_range local_upper_skin_par_sol, local_upper_ghost_par_sol;
   // GK IWL sims need a core range extended in z, and a TS BC updater.
   struct gkyl_range local_par_ext_core; // Core range extended in parallel direction.
-  // Objects used in IWL simulations and TS BCs.
-  struct gkyl_rect_grid bc_ts_grid; // Higher resolution grid for TS BC.
-  struct gkyl_range bc_ts_local_ext, bc_ts_local; // Higher resolution ranges for TS BC.
-  struct gkyl_range bc_ts_local_lower_skin_par,
-    bc_ts_local_upper_skin_par; // Parallel skin for TS BC.
-  struct gkyl_range bc_ts_local_lower_ghost_par,
-    bc_ts_local_upper_ghost_par; // Parallel ghost for TS BC.
-  struct gkyl_dg_interpolate *bc_ts_prolong, *bc_ts_coarsen; // Interpolation operators for TS BC.
-  struct gkyl_array *bc_ts_buffer_fine, *bc_ts_buffer_coar; // Buffer for TS BCs.
-  struct gkyl_range bc_ts_local_par_ext; // Range extended in parallel direction for TS BC.
-  struct gkyl_bc_twistshift *bc_ts_lo, *bc_ts_up;
+  // Objects used for TS BCs.
+  struct gkyl_bc_twistshift *bc_ts[2]; // Twist-shift operators (lower and upper).
+  struct gkyl_range *bc_ts_skin[2], *bc_ts_ghost[2]; // Twist-shift skin and ghost ranges.
+  int bc_ts_num_edge, bc_ts_edge[2]; // Twist-shift boundaries this MPI rank is on.
+  struct gkyl_boundary_flux *bc_ts_flux_slvr[2]; // Fluxes leaving through the boundaries.
+  bool has_bc_ts; // Whether there are twist-shift BCs.
+  void (*bc_ts_flux_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+    struct gkyl_array *rhs
+  );
 
   struct gk_proj proj_init; // Projector for initial conditions.
 
@@ -1449,8 +1559,21 @@ struct gk_species {
 
   struct gk_positivity positivity; // Positivity enforcing operator.
 
-  // Pointer to various functions selected at runtime.
-  double (*rhs_func)(
+  // Pointer to full RHS (ES + [Apar + Apardot]).
+  void (*rhs_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+    struct gkyl_array *rhs, struct gkyl_array **bflux_moms
+  );
+  // Pointer to RHS star function (ES + [Apar]).
+  void (*rhs_em_complete_func)(
+    gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+    struct gkyl_array *rhs, struct gkyl_array **bflux_moms
+  );
+  void (*bflux_update)(
+    gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+    struct gkyl_array *rhs, struct gkyl_array **bflux_moms
+  );
+  double (*get_cfl)(
     gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
     struct gkyl_array *rhs, struct gkyl_array **bflux_moms
   );
@@ -1483,15 +1606,10 @@ struct gk_species {
   );
 
   // Quantities used for FLR model:
-  struct gkyl_array *m0_gyroavg; // Gyroaveraged particle density.
-  struct gkyl_array *flr_rhoSqD2; // Laplacian weight in FLR operator.
-  struct gkyl_array *flr_kSq; // Field multiplying phi in FLR operator.
-  struct gkyl_deflated_fem_poisson *flr_op; // Helmholtz solver to invert FLR operator.
-  // Pointer to function that performs the gyroaverage.
-  void (*gyroaverage)(
-    gkyl_gyrokinetic_app *app, struct gk_species *species, struct gkyl_array *field_in,
-    struct gkyl_array *field_gyroavg
-  );
+  struct gkyl_array *m0_gyroavg; // Gyroaveraged particle density (times J).
+  struct gkyl_array *m1_gyroavg; // Gyroaveraged particle flow (times J).
+  bool use_flr; // Whether this species is gyroaveraged.
+  struct gk_species_flr flr; // Objects of the FLR model of this species.
 
   double dt_omegaH; // Recorded at the end of the rhs evaluation.
   double dt_cfl_global_ho; // Global maximum Omega_CFL across all MPI processes.
@@ -1700,8 +1818,10 @@ struct gk_field_adiabatic {
 
 struct gk_field {
   struct gk_field_ts_fem_perpproj *ts_fem_perpproj; // Optional boundary projection resources.
+  struct gk_field_ts_fem_perpproj *ts_fem_perpproj_apar; // Same for A_parallel (EM only).
   void (*ts_fem_perpproj_func)(
-    const gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *potential
+    const gkyl_gyrokinetic_app *app, struct gk_field_ts_fem_perpproj *proj,
+    struct gkyl_array *potential
   );
   struct gkyl_gyrokinetic_field info; // Data for field.
 
@@ -1710,10 +1830,13 @@ struct gk_field {
 
   bool update_field; // Are we updating the field?.
   bool calc_init_field; // Whether to compute the t=0 field.
+  bool is_em; // Whether we solve the EM field equations.
+  bool calc_init_apar; // Whether to initialize A_parallel with Ampere's law solve.
 
   // Arrays for local charge density, global charge density, and global smoothed (in z) charge density.
   struct gkyl_array *rho_c;
-  struct gkyl_array *rho_c_global_dg;
+  struct gkyl_array
+    *rho_c_global_dg; // Auxiliary array for global charge density but also used in smoothing.
   struct gkyl_array *rho_c_global_smooth;
   struct gkyl_array *phi_fem, *phi_smooth; // Arrays for updates.
 
@@ -1725,18 +1848,39 @@ struct gk_field {
   struct gkyl_range global_sub_range; // sub range of intersection of global range and local range
   // for solving subset of Poisson solves with parallelization in z
 
-  // organization of the different equation objects and the required data and solvers
-  union {
-    struct gk_field_boltzmann *boltzmann; // Boltzmann field solver resources.
-    // EM GK model
-    struct {
-      struct gkyl_array *apar_fem; // array for A_parallel
-      struct gkyl_array *apardot_fem; // array for d/dt A_parallel
-    };
-  };
+  // Organization of the different equation objects and the required data and solvers.
+  struct gk_field_boltzmann *boltzmann; // Boltzmann field solver resources.
+  // EM GK model.
+  double mu0; // Magnetic permeability.
+  struct gkyl_array *apar, *apar1, *aparnew; // Array for A_parallel and RK stages.
+  struct gkyl_array *apar_curr; // A_parallel at current RK stage.
+  struct gkyl_array *apar_smooth_aux; // Auxiliary array for smoothing A_parallel in z.
+  struct gkyl_array *apar_host; // Host copy for use IO.
+  struct gkyl_array *apardot; // Array for d(A_parallel)/dt (solved through Ohm's law).
+  struct gkyl_array *apardot_host; // Host copy for use IO.
+  struct gkyl_array *amperesol; // Array for Ampere's law solution.
+  struct gkyl_array *amperesol_host; // Host copy for use IO.
+  struct gkyl_array *currentDens; // Current density.
+  struct gkyl_array *currentDens_global; // Current density.
+  struct gkyl_array *currentDensdot; // Time derivative of current density.
+  struct gkyl_array *dApartdtSlvr_kSq; // Contains sum_s q_s^2/m_s n_s.
+  struct gkyl_array
+    *dApartdtSlvr_lhs_factor; // Contains kperp^2/mu_0 + sum_s q_s^2/m_s n_s for 1D Ohm solve.
+  struct gkyl_array *dApartdtSlvr_rhs; // Contains sum_s q_s int dv vpar d/dt(F_s)*.
+  gkyl_dg_bin_op_mem *div_mem; // Memory for div operation in 1x Ohm's law.
+  struct gkyl_array
+    *lapWeightAmpere; // Factor in front of the laplacian operator (1/mu0 or kperp^2/mu0 for 1D).
+  struct gkyl_fem_parproj *fem_apar_parproj; // FEM smoother for Apar.
+  struct gkyl_fem_parproj *fem_apar_parproj_sol; // FEM smoother for Apar in the SOL.
+  struct gkyl_fem_poisson_perp *fem_apar_solver; // Solver for IC Apar.
+  struct gkyl_fem_poisson_perp *fem_apardot_solver; // Solver for d(Apar)/dt.
+  struct gkyl_poisson_bc ampere_bcs; // BCs for Apar and d(Apar)/dt.
+  enum gkyl_fem_parproj_bc_type fem_parproj_ampere_bc; // Type of BC for projecting onto FEM basis.
 
   double es_energy_fac_1d;
   struct gkyl_array *es_energy_fac;
+  double apar_energy_fac_1d;
+  struct gkyl_array *apar_energy_fac;
   bool is_dirichletvar; // Whether user provided spatially varying phi BCs.
   struct gkyl_array *phi_bc; // Spatially varying BC.
   struct gkyl_array *epsilon; // Polarization weight including geometric factors.
@@ -1758,19 +1902,12 @@ struct gk_field {
   struct gkyl_fem_poisson_perp
     *fem_poisson_perp; // Solves - nabla . (epsilon * nabla phi) - kSq * phi = rho.
 
-  // Objects needed for FLR effects.
-  bool use_flr; // Whether to apply FLR effects.
-  void (*invert_flr)(
-    gkyl_gyrokinetic_app *app, struct gk_field *field,
-    struct gkyl_array *phi
-  ); // Function inverting  FLR  operator.
-  struct gkyl_array *flr_rhoSq_sum; // Laplacian weight in FLR operator.
-  struct gkyl_array *flr_kSq; // Field multiplying phi in FLR operator.
-  struct gkyl_deflated_fem_poisson *flr_op; // Helmholtz solver to invert FLR operator.
-
   struct gkyl_array_integrate *calc_em_energy; // Operator computing EM energy.
   double *em_energy_red, *em_energy_red_global; // memory for use in GPU reduction of EM energy
   gkyl_dynvec integ_energy; // integrated energy components
+  gkyl_dynvec
+    integ_apar_energy; // integrated EM energy components (separate from electrostatic energy for debugging purposes)
+  gkyl_dynvec integ_apardot_energy; // time derivative of integrated EM energy components
   bool is_first_energy_write_call; // flag for energy dynvec written first time
 
   // Energies/dt at the beginning (old) and end (new) of a time step, for the
@@ -1782,22 +1919,33 @@ struct gk_field {
     *bg_energy_red_new; // memory for use in GPU reduction of the background-charge energy.
   gkyl_dynvec integ_energy_dot; // d/dt of integrated energy components.
   bool is_first_energy_dot_write_call; // flag for d(energy)/dt dynvec written first time
+  double *apar_energy_red_old,
+    *apar_energy_red_new; // memory for use in GPU reduction of old Apar energy.
+  gkyl_dynvec
+    integ_apar_energy_dot; // d/dt of integrated EM energy components (separate from electrostatic energy for debugging purposes)
+  bool is_first_apar_energy_dot_write_call; // flag for d(energy)/dt dynvec written first time
+
+  void (*remove_em_zonal_func)(
+    gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *phi
+  ); // Function to remove zonal component.
+  struct gkyl_array_average *fs_avg_op; // Updater for flux surface averaging.
+  struct gkyl_array *fs_avg; // Array for storing flux-surface averaged quantities.
+  struct gkyl_array
+    *fs_avg_conf_one; // Array of ones in configuration space for flux-surface averaging.
+  struct gkyl_range fs_avg_range; // Range for flux-surface average arrays.
+  struct gkyl_basis fs_avg_basis; // Basis for flux-surface average arrays.
+  struct gkyl_range fs_avg_range_ext; // Range for flux-surface average arrays.
+  int *fs_avg_subdir; // Subscript for flux-surface average direction.
 
   // Pointer to function that stores the energies/dt at the beginning or end of a time step.
   void (*calc_energy_dt_func)(
     gkyl_gyrokinetic_app *app, const struct gk_field *field, double dt, bool is_old
   );
+  void (*calc_apar_energy_dt_func)(
+    gkyl_gyrokinetic_app *app, const struct gk_field *field, double dt, bool is_old
+  );
 
   // Objects used in IWL simulations and TS BCs.
-  struct gkyl_rect_grid bc_ts_grid; // Higher resolution grid for TS BC.
-  struct gkyl_range bc_ts_global_ext, bc_ts_global; // Higher resolution ranges for TS BC.
-  struct gkyl_range bc_ts_global_lower_skin_par,
-    bc_ts_global_upper_skin_par; // Parallel skin for TS BC.
-  struct gkyl_range bc_ts_global_lower_ghost_par,
-    bc_ts_global_upper_ghost_par; // Parallel ghost for TS BC.
-  struct gkyl_dg_interpolate *bc_ts_prolong, *bc_ts_coarsen; // Interpolation operators for TS BC.
-  struct gkyl_array *bc_ts_buffer_fine, *bc_ts_buffer_coar; // Buffer for TS BCs.
-  struct gkyl_range bc_ts_global_par_ext; // Range extended in parallel direction for TS BC.
   struct gkyl_bc_twistshift *bc_ts_lo, *bc_ts_up; // Fills z-ghosts with TS BC.
   struct gkyl_bc_basic_gyrokinetic
     *gfss_bc_op_core_up; // Fills upper core  z-ghost with skin  boundary value.
@@ -1814,10 +1962,50 @@ struct gk_field {
     gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *arr_dg,
     struct gkyl_array *arr_fem
   );
+  void (*fem_projection_par_apar_func)(
+    gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *arr_dg,
+    struct gkyl_array *arr_fem
+  );
+  void (*twistshift_func)(
+    struct gkyl_bc_twistshift *up, struct gkyl_array *fdo, struct gkyl_array *ftar
+  );
+
+  // Pointer to function for electromagnetic field solve.
+  void (*accumulate_current)(
+    struct gkyl_gyrokinetic_app *app, struct gk_field *field, const struct gkyl_array *fin[]
+  );
+  void (*accumulate_ohms_kSq)(
+    struct gkyl_gyrokinetic_app *app, struct gk_field *field, const struct gkyl_array *fin[]
+  );
+  void (*accumulate_current_dot)(
+    struct gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *rhs_in[]
+  );
+  void (*ampere_solve)(
+    struct gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *out
+  );
+  void (*ohm_solve)(
+    struct gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *out
+  );
+  void (*step_apar)(
+    struct gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *out, double a,
+    const struct gkyl_array *inp
+  );
+  void (*em_combine_func)(
+    struct gkyl_array *out, double c1, const struct gkyl_array *arr1, double c2,
+    const struct gkyl_array *arr2, const struct gkyl_range *rng
+  );
+  void (*em_copy_func)(
+    struct gkyl_array *out, const struct gkyl_array *inp, const struct gkyl_range *range
+  );
   // Pointer to function to calculate the potential.
   void (*rhs_phi_func)(
     struct gkyl_gyrokinetic_app *app, struct gk_field *field, double tcurr,
     const struct gkyl_array *fin[]
+  );
+
+  void (*em_rhs_func)(
+    struct gkyl_gyrokinetic_app *app, struct gk_field *field, const struct gkyl_array *f_in[],
+    struct gkyl_array *rhs_in[]
   );
   // Pointer to function that calculates the field energy.
   void (*calc_energy_func)(gkyl_gyrokinetic_app *app, const struct gk_field *field, double tm);
@@ -1917,6 +2105,12 @@ struct gkyl_gyrokinetic_app {
   struct gkyl_gk_dg_geom *gk_dg_geom;
   struct gkyl_array *jacobtot_inv_weak; // 1/(J.B) computed via weak mul and div.
   double omegaH_gf; // Geometry and field model dependent part of omega_H.
+  bool omegaH_es_only; // Use the electrostatic omega_H bound even with EM fields.
+  bool omegaH_em; // Whether omega_H includes the inductive (finite beta) term.
+  struct gkyl_array *omegaH_GA; // Cell values of omegaH_gf^2 * kperp.w.kperp (0 in ghosts).
+  struct gkyl_array *omegaH_A; // Cell values of kperp.w.kperp, w = J g^ij/mu0 (1 in ghosts).
+  struct gkyl_array *omegaH_num, *omegaH_den; // Buffers for the EM omega_H^2 per cell.
+  double *omegaH_red; // Reduction buffer for the EM omega_H^2.
   // Shift (for TS BC) as a function of x, and objects associated with it.
   struct gkyl_range delta_ts_x_rng;
   struct gkyl_basis delta_ts_x_basis;
@@ -2682,7 +2876,8 @@ void gk_species_balance_release(
 );
 
 /**
- * Initialize the balance diagnostics of the app (summed over species).
+ * Initialize the balance diagnostics of the app (summed over species). Must be
+ * called after the field is created (the energy balance has an apar_dot column if EM).
  *
  * @param app Gyrokinetic app object.
  * @param gkbal App balance diagnostic object.
@@ -2914,16 +3109,30 @@ void gk_species_collisionless_rhs(
 );
 
 /**
- * Whether a type of collisionless terms evolves the perturbation around a static
- * background (delta-f) rather than the full distribution.
+ * Compute RHS star (ES + Aparallel).
  *
- * @param type Type of collisionless terms.
- * @return True for delta-f types.
+ * @param app Gyrokinetic app object.
+ * @param gks Pointer to species.
+ * @param gkcls Species collisionless object.
+ * @param fin Input distribution function.
+ * @param rhs collisionless contribution to df/dt.
+ */
+void gk_species_collisionless_rhs_em_complete(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_collisionless *gkcls,
+  const struct gkyl_array *fin, struct gkyl_array *rhs
+);
+
+/**
+ * Whether the collisionless terms evolve the perturbation around a static background
+ * (delta-f) rather than the full distribution.
+ *
+ * @param inp Input parameters of the collisionless terms.
+ * @return True for the delta-f model.
  */
 static inline bool
-gk_collisionless_type_is_deltaf(enum gkyl_gk_collisionless_type type)
+gk_collisionless_is_deltaf(const struct gkyl_gyrokinetic_collisionless *inp)
 {
-  return type == GKYL_GK_COLLISIONLESS_ES_DELTAF || type == GKYL_GK_COLLISIONLESS_ES_DELTAF_LINEAR;
+  return inp->deltaf != GKYL_GK_DELTAF_NONE;
 }
 
 /**
@@ -2939,17 +3148,34 @@ void gk_species_collisionless_subtract_background(
 );
 
 /**
- * Maximum (in this MPI process) of the number density, times the Jacobian, that sets the
- * omega_H time step limit of a species: that of the distribution evolved or, for delta-f
- * species (which evolve a perturbation), that of the static background.
+ * Compute the number density (times Jacobian) of the full distribution of a species into
+ * gks->m0.marr. It is that of the distribution evolved or, for delta-f species (which
+ * evolve a perturbation), that of the static background plus, with the nonlinear terms,
+ * that of the perturbation. It sets the omega_H time step limit.
  *
  * @param app Gyrokinetic app object.
  * @param gks Pointer to species.
  * @param gkcls Species collisionless object.
  * @param fin Distribution function evolved.
- * @return Maximum of the cell-average DG coefficient of the density.
  */
-double gk_species_collisionless_dens_max(
+void gk_species_collisionless_total_dens(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_collisionless *gkcls,
+  const struct gkyl_array *fin
+);
+
+/**
+ * Compute the number density (times Jacobian) of the full distribution of a species, as
+ * the FLR model of the species deposits it, into gks->m0_gyroavg. It weights the time
+ * derivative of A_parallel in Ohm's law. For delta-f species (see
+ * gk_species_collisionless_total_dens) only the density of the perturbation is
+ * gyroaveraged.
+ *
+ * @param app Gyrokinetic app object.
+ * @param gks Pointer to species.
+ * @param gkcls Species collisionless object.
+ * @param fin Distribution function evolved.
+ */
+void gk_species_collisionless_total_dens_gyroavg(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_collisionless *gkcls,
   const struct gkyl_array *fin
 );
@@ -3858,6 +4084,132 @@ void gk_species_source_write_integrated_mom(gkyl_gyrokinetic_app *app, struct gk
  */
 void gk_species_source_release(const struct gkyl_gyrokinetic_app *app, const struct gk_source *src);
 
+/** gk_species_flr API */
+
+/**
+ * Create the objects of the FLR model of a species (chosen in the field input), i.e. its
+ * gyroaveraged potential and density and the potential of its Hamiltonian. Call after the
+ * density moment of the species is created.
+ *
+ * @param app Gyrokinetic app.
+ * @param gks Species.
+ */
+void gk_species_flr_new(gkyl_gyrokinetic_app *app, struct gk_species *gks);
+
+/**
+ * Create the gyroaveraged particle flow (m1_gyroavg), A_parallel and its time derivative
+ * (gyro_apar, gyro_apardot) of a kinetic species, and the A_parallel they are computed from
+ * (apar_in). With electromagnetic fields the FLR model gyroaverages them in each mu cell;
+ * otherwise A_parallel and its time derivative are those of the field.
+ * Call after gk_species_flr_new and the M1 moment of the species, and before the collisionless
+ * terms are initialized.
+ *
+ * @param app Gyrokinetic app.
+ * @param gks Species.
+ */
+void gk_species_flr_em_new(gkyl_gyrokinetic_app *app, struct gk_species *gks);
+
+/**
+ * Gyroaverage the potential in each mu cell, and average it over mu weighting each mu cell with
+ * its density fraction.
+ *
+ * @param app Gyrokinetic app.
+ * @param gks Species.
+ * @param flr FLR model of the species.
+ * @param phi Potential.
+ * @param phi_mu Gyroaveraged potential of each mu cell, one after the other (unchanged if the
+ *   species has no FLR effects).
+ * @param phi_avg Gyroaveraged potential averaged over mu (unchanged if the species has no FLR
+ *   effects).
+ */
+void gk_species_flr_gyroaverage_phi(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+  const struct gkyl_array *phi, struct gkyl_array *phi_mu, struct gkyl_array *phi_avg
+);
+
+/**
+ * Gyroaverage A_parallel in each mu cell (nothing unless the field is electromagnetic).
+ *
+ * @param app Gyrokinetic app.
+ * @param gks Species.
+ * @param flr FLR model of the species.
+ * @param apar A_parallel.
+ * @param apar_mu Gyroaveraged A_parallel of each mu cell, one after the other.
+ */
+void gk_species_flr_gyroaverage_apar(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+  const struct gkyl_array *apar, struct gkyl_array *apar_mu
+);
+
+/**
+ * Gyroaverage the time derivative of A_parallel in each mu cell (nothing unless the field is
+ * electromagnetic).
+ *
+ * @param app Gyrokinetic app.
+ * @param gks Species.
+ * @param flr FLR model of the species.
+ * @param apardot Time derivative of A_parallel.
+ * @param apardot_mu Gyroaveraged time derivative of A_parallel of each mu cell, one after the
+ *   other.
+ */
+void gk_species_flr_gyroaverage_apardot(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+  const struct gkyl_array *apardot, struct gkyl_array *apardot_mu
+);
+
+/**
+ * Gyroaverage a moment (times J) of a distribution, adding up the mu cells.
+ *
+ * @param app Gyrokinetic app.
+ * @param gks Species.
+ * @param flr FLR model of the species.
+ * @param mom Moment (M0, or M1 with electromagnetic fields) of the species, computed from fin
+ *   beforehand.
+ * @param fin Distribution function.
+ * @param mom_gyroavg Gyroaveraged moment (unchanged if the species has no FLR effects).
+ */
+void gk_species_flr_gyroaverage_mom(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+  const struct gk_species_moment *mom, const struct gkyl_array *fin, struct gkyl_array *mom_gyroavg
+);
+
+/**
+ * Scale the distribution function of a species so its gyroaveraged density is a target, as far
+ * as the gyroaverage and the field solve see it. Used to make the initial condition quasineutral.
+ *
+ * @param app Gyrokinetic app.
+ * @param gks Species, whose f is scaled (with FLR effects f1 is used as a buffer and cleared).
+ * @param flr FLR model of the species.
+ * @param target Gyroaveraged density to reach.
+ */
+void gk_species_flr_correct_density(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+  const struct gkyl_array *target
+);
+
+/**
+ * Adapt the FLR model of a species to the evolution of a perturbation around a static
+ * background (delta-f): the background is not deposited, so no density offset of the
+ * initial condition is removed, and averages over mu are weighted with the background.
+ *
+ * @param app Gyrokinetic app.
+ * @param gks Species.
+ * @param flr FLR model of the species.
+ * @param f0 Static background distribution (times the Jacobians).
+ */
+void gk_species_flr_use_background(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_species_flr *flr,
+  const struct gkyl_array *f0
+);
+
+/**
+ * Release the objects of the FLR model of a species.
+ *
+ * @param app Gyrokinetic app.
+ * @param gks Species.
+ */
+void gk_species_flr_release(const gkyl_gyrokinetic_app *app, const struct gk_species *gks);
+
 /** gk_species_damping API */
 
 /**
@@ -4170,16 +4522,59 @@ void gk_species_apply_ic(gkyl_gyrokinetic_app *app, struct gk_species *species, 
 void gk_species_apply_ic_cross(gkyl_gyrokinetic_app *app, struct gk_species *species, double t0);
 
 /**
- * Compute RHS from species distribution function
+ * Compute RHS from species distribution function. 
+ * In EM simulation, this does not include contribution from Apardot and vpar surface flux.
  *
  * @param app gyrokinetic app object.
  * @param species Pointer to species.
  * @param fin Input distribution function.
  * @param rhs On output, the RHS from the species object.
  * @param bflux_moms Output boundary flux moments.
+ */
+void gk_species_rhs(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
+);
+
+/**
+ * Complete the EM RHS by adding the contribution from Apardot and vpar surface flux.
+ * 
+ * @param app gyrokinetic app object.
+ * @param species Pointer to species.
+ * @param fin Input distribution function.
+ * @param rhs On output, the RHS from the species object.
+ * @param bflux_moms Output boundary flux moments.
+ */
+void gk_species_rhs_em_complete(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
+);
+
+/**
+ * Update the boundary flux moments from species distribution function
+ *
+ * @param app gyrokinetic app object.
+ * @param species Pointer to species.
+ * @param fin Input distribution function.
+ * @param rhs On output, the RHS from the species object.
+ * @param bflux_moms Output boundary flux moments (for diagnostics, stepped in time).
+ */
+void gk_species_update_bflux(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
+);
+
+/**
+ * Reduce and return the CFL condition from species distribution function
+ *
+ * @param app gyrokinetic app object.
+ * @param species Pointer to species.
+ * @param fin Input distribution function.
+ * @param rhs On output, the RHS from the species object.
+ * @param bflux_moms Output boundary flux moments (for diagnostics, stepped in time).
  * @return Maximum stable time-step.
  */
-double gk_species_rhs(
+double gk_species_get_cfl(
   gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
   struct gkyl_array *rhs, struct gkyl_array **bflux_moms
 );
@@ -5349,6 +5744,97 @@ void gk_field_accumulate_rho_c(
 );
 
 /**
+ * Accumulate current density for Ampere solve.
+ *
+ * @param app gyrokinetic app object.
+ * @param field Pointer to field.
+ * @param fin[] Input distribution function (num_species size).
+ */
+void gk_field_accumulate_current_dens(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, const struct gkyl_array *fin[]
+);
+
+/**
+ * Accumulate time derivative of current density for Ohm solve.
+ *
+ * @param app gyrokinetic app object.
+ * @param field Pointer to field.
+ * @param rhs_in[] right-hand side of the ES GK equation for each species.
+ */
+void gk_field_accumulate_current_dens_dot(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *rhs_in[]
+);
+
+/**
+ * Accumulate kSq term for Ohm solve.
+ *
+ * @param app gyrokinetic app object.
+ * @param field Pointer to field.
+ * @param fin[] Input distribution function (num_species size).
+ */
+void gk_field_accumulate_ohms_kSq(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, const struct gkyl_array *fin[]
+);
+
+/**
+ * Compute initial magnetic vector parallel component
+ * 
+ * @param app gyrokinetic app object.
+ * @param field Pointer to field.
+ * @param out Output array. (apar)
+ */
+void gk_field_calc_apar_ic(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *out
+);
+
+/**
+ * Step the parallel component of the magnetic vector potential, apar, forward in time.
+ * 
+ * @param app gyrokinetic app object.
+ * @param field Pointer to field.
+ * @param out Output array. (apar)
+ * @param dt Timestep.
+ * @param inp Input array. (apardot from Ohm's law)
+ */
+void gk_field_step_apar(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *out, double dt,
+  const struct gkyl_array *inp
+);
+
+/**
+ * Combine method for Apar stepping, disabled if electrostatic.
+ *
+ * @param field Pointer to field.
+ * @param out Output array.
+ * @param c1 Scaling factor.
+ * @param arr1 Input array.
+ * @param c2 Scaling factor.
+ * @param arr2 Input array.
+ * @param rng Range.
+ */
+void gk_field_em_combine(
+  struct gk_field *field, struct gkyl_array *out, double c1, const struct gkyl_array *arr1,
+  double c2, const struct gkyl_array *arr2, const struct gkyl_range *rng
+);
+
+/**
+ * Copy method for Apar stepping, disabled if electrostatic.
+ *
+ * @param field Pointer to field.
+ * @param out Output array.
+ * @param inp Input array.
+ * @param range Range.
+ */
+void gk_field_em_copy_range(
+  struct gk_field *field, struct gkyl_array *out, const struct gkyl_array *inp,
+  const struct gkyl_range *range
+);
+
+/**
+ * Compute electrostatic potential, phi, from charge density and
+ * time derivative of the parallel component of the vector potential, apardot,
+ * from the m1 moment of the GK rhs computed in the last gyrokinetic_rhs call,
+ * and from the kSq term computed in the last gk_field_accumulate_rho_c call.
  * Compute the adiabatic response (K and the background charge density) from the t=0 moments
  * of the adiabatic species, and initialize the field solver that depends on it. Call once
  * the species initial conditions are applied.
@@ -5377,6 +5863,19 @@ void gk_field_rhs(
  * @param field Boltzmann field.
  */
 void gk_field_boltzmann_init(gkyl_gyrokinetic_app *app, struct gk_field *field);
+
+/**
+ * Compute Apardot from Ohm's law using the m1 moment of the GK electrostatic RHS.
+ *
+ * @param app gyrokinetic app object.
+ * @param field Pointer to field.
+ * @param fin[] Input distribution function (num_species size).
+ * @param rhs_in[] right-hand side of the ES GK equation for each species.
+ */
+void gk_field_em_rhs(
+  gkyl_gyrokinetic_app *app, struct gk_field *field, const struct gkyl_array *f_in[],
+  struct gkyl_array *rhs_in[]
+);
 
 /**
  * Read the field from a file.
@@ -5418,21 +5917,38 @@ void gk_field_calc_energy_dt(
 );
 
 /**
- * Field terms of the energy balance: the field energy and the background-charge
- * energy int rho_bg phi, and their rates of change over the last time step.
- * Uses the field energy diagnostics at time tm, which must be computed first.
+ * Field terms of the energy balance: the field energy, the A_parallel energy
+ * -int |grad_perp A_par|^2/(2 mu0) (zero if electrostatic) and the
+ * background-charge energy int rho_bg phi, and their rates of change over the
+ * last time step. Uses the field energy diagnostics at time tm, which must be
+ * computed first.
  *
  * @param app gyrokinetic app object.
  * @param field Pointer to field.
  * @param tm Time of the field energy diagnostics.
  * @param energy Field energy.
  * @param energy_dot Rate of change of the field energy.
+ * @param apar_energy A_parallel energy.
+ * @param apar_energy_dot Rate of change of the A_parallel energy.
  * @param bg_energy Background-charge energy.
  * @param bg_energy_dot Rate of change of the background-charge energy.
  */
 void gk_field_calc_energy_balance(
   gkyl_gyrokinetic_app *app, const struct gk_field *field, double tm, double *energy,
-  double *energy_dot, double *bg_energy, double *bg_energy_dot
+  double *energy_dot, double *apar_energy, double *apar_energy_dot, double *bg_energy,
+  double *bg_energy_dot
+);
+
+/**
+ * Compute Apar energy divided by dt for energy balance diagnostics.
+ *
+ * @param app gyrokinetic app object.
+ * @param field Pointer to field.
+ * @param dt Time step.
+ * @param is_old Whether this is the beginning of the time step.
+ */
+void gk_field_calc_apar_energy_dt(
+  gkyl_gyrokinetic_app *app, const struct gk_field *field, double dt, bool is_old
 );
 
 /**
@@ -5573,7 +6089,8 @@ void gyrokinetic_calc_field_and_apply_bc(
 );
 
 /**
- * Compute the combined gyrokinetic RHS and its rank-local CFL timestep.
+ * Compute the combined gyrokinetic RHS (and dA_parallel/dt into fdot_args->aparout
+ * in EM simulations) and its rank-local CFL timestep.
  * The caller must prepare the app-owned field and input boundary data for the
  * supplied state at tcurr, using gyrokinetic_calc_field_and_apply_bc (or its
  * multiblock counterpart).

@@ -2044,6 +2044,123 @@ test_3x_bias(const int poly_order, enum gkyl_fem_parproj_bc_type bctype, bool us
 }
 
 void
+evalFunc_repeated(double t, const double *xn, double *restrict fout, void *ctx)
+{
+  // A function with no periodicity or symmetry along the last dimension.
+  int dim = *((int *)ctx);
+  double z = xn[dim - 1];
+  double perp_fac = 1.0;
+  for (int d = 0; d < dim - 1; d++) {
+    perp_fac *= 1.0 + 0.3 * sin(0.7 * xn[d]);
+  }
+  fout[0] = perp_fac * (exp(z) + sin(3.0 * z));
+}
+
+void
+test_repeated(int dim, enum gkyl_fem_parproj_bc_type bctype, bool use_gpu)
+{
+  // Check that the operator is a projection: smoothing a field that is already
+  // smooth does not change it. The parallel direction is the last one.
+  int poly_order = 1;
+  double lower[] = {-2., -2., -2.}, upper[] = {2., 2., 2.};
+  int cells[] = {3, 3, 3};
+  lower[dim - 1] = -0.5;
+  upper[dim - 1] = 0.5;
+  cells[dim - 1] = 4;
+
+  // grids.
+  struct gkyl_rect_grid grid;
+  gkyl_rect_grid_init(&grid, dim, lower, upper, cells);
+
+  // basis functions.
+  struct gkyl_basis basis;
+  gkyl_cart_modal_serendip(&basis, dim, poly_order);
+
+  int ghost[] = {1, 1, 1};
+  struct gkyl_range localRange, localRange_ext; // local, local-ext ranges.
+  gkyl_create_grid_ranges(&grid, ghost, &localRange_ext, &localRange);
+  struct skin_ghost_ranges skin_ghost; // skin/ghost.
+  skin_ghost_ranges_init(&skin_ghost, &localRange_ext, ghost);
+
+  // DG field, and the fields obtained smoothing it once and twice.
+  struct gkyl_array *fld_dg = mkarr(use_gpu, basis.num_basis, localRange_ext.volume);
+  struct gkyl_array *fld_once = mkarr(use_gpu, basis.num_basis, localRange_ext.volume);
+  struct gkyl_array *fld_twice = mkarr(use_gpu, basis.num_basis, localRange_ext.volume);
+
+  struct gkyl_array *fld_dg_ho = use_gpu ? mkarr(false, fld_dg->ncomp, fld_dg->size) :
+                                           gkyl_array_acquire(fld_dg);
+  struct gkyl_array *fld_once_ho = use_gpu ? mkarr(false, fld_once->ncomp, fld_once->size) :
+                                             gkyl_array_acquire(fld_once);
+  struct gkyl_array *fld_twice_ho = use_gpu ? mkarr(false, fld_twice->ncomp, fld_twice->size) :
+                                              gkyl_array_acquire(fld_twice);
+
+  // Project the DG field onto the basis.
+  gkyl_proj_on_basis *projob =
+    gkyl_proj_on_basis_new(&grid, &basis, poly_order + 1, 1, evalFunc_repeated, &dim);
+  gkyl_proj_on_basis_advance(projob, 0.0, &localRange, fld_dg_ho);
+  gkyl_proj_on_basis_release(projob);
+  if (bctype == GKYL_FEM_PARPROJ_DIRICHLET_GHOST) {
+    // Fill the ghost cell so we can apply Dirichlet BCs.
+    ghost_from_skin_surf(false, dim, &skin_ghost, &basis, fld_dg_ho);
+  }
+  gkyl_array_copy(fld_dg, fld_dg_ho);
+
+  // Parallel FEM projection method.
+  struct gkyl_fem_parproj *parproj =
+    gkyl_fem_parproj_new(&localRange, &grid, &basis, bctype, 0, 0, 0, use_gpu);
+
+  // Smooth the DG field.
+  gkyl_fem_parproj_set_rhs(parproj, fld_dg, fld_dg);
+  gkyl_fem_parproj_solve(parproj, fld_once);
+  gkyl_array_copy(fld_once_ho, fld_once);
+
+  // Smooth the smooth field, with its own boundary values.
+  if (bctype == GKYL_FEM_PARPROJ_DIRICHLET_GHOST) {
+    ghost_from_skin_surf(false, dim, &skin_ghost, &basis, fld_once_ho);
+    gkyl_array_copy(fld_once, fld_once_ho);
+  }
+  gkyl_fem_parproj_set_rhs(parproj, fld_once, fld_once);
+  gkyl_fem_parproj_solve(parproj, fld_twice);
+  gkyl_array_copy(fld_twice_ho, fld_twice);
+
+  // Largest coefficient of the smooth field, and largest change made by the
+  // first and by the second application.
+  double max_once = 0.0, change_once = 0.0, change_twice = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &localRange);
+  while (gkyl_range_iter_next(&iter)) {
+    long linidx = gkyl_range_idx(&localRange, iter.idx);
+    const double *fld_dg_c = gkyl_array_cfetch(fld_dg_ho, linidx);
+    const double *fld_once_c = gkyl_array_cfetch(fld_once_ho, linidx);
+    const double *fld_twice_c = gkyl_array_cfetch(fld_twice_ho, linidx);
+    for (int k = 0; k < basis.num_basis; k++) {
+      max_once = fmax(max_once, fabs(fld_once_c[k]));
+      change_once = fmax(change_once, fabs(fld_once_c[k] - fld_dg_c[k]));
+      change_twice = fmax(change_twice, fabs(fld_twice_c[k] - fld_once_c[k]));
+    }
+  }
+
+  // The first application has to change the field for this test to check anything.
+  TEST_CHECK(change_once > 1e-6 * max_once);
+  TEST_MSG(
+    "dim=%d bctype=%d: first application changed the field by %g only", dim, bctype, change_once
+  );
+  TEST_CHECK(change_twice < 1e-12 * max_once);
+  TEST_MSG(
+    "dim=%d bctype=%d: second application changed the field by %g (largest coefficient %g)", dim,
+    bctype, change_twice, max_once
+  );
+
+  gkyl_fem_parproj_release(parproj);
+  gkyl_array_release(fld_dg);
+  gkyl_array_release(fld_once);
+  gkyl_array_release(fld_twice);
+  gkyl_array_release(fld_dg_ho);
+  gkyl_array_release(fld_once_ho);
+  gkyl_array_release(fld_twice_ho);
+}
+
+void
 test_fem_parproj_1x_p1_bcnone_ho()
 {
   test_1x(1, GKYL_FEM_PARPROJ_NONE, false);
@@ -2176,6 +2293,31 @@ void
 test_fem_parproj_3x_p2_bcperiodic_ho()
 {
   test_3x(2, GKYL_FEM_PARPROJ_PERIODIC, false);
+}
+
+void
+test_fem_parproj_1x_p1_repeated_ho()
+{
+  test_repeated(1, GKYL_FEM_PARPROJ_NONE, false);
+  test_repeated(1, GKYL_FEM_PARPROJ_PERIODIC, false);
+  test_repeated(1, GKYL_FEM_PARPROJ_DIRICHLET_GHOST, false);
+  test_repeated(1, GKYL_FEM_PARPROJ_DIRICHLET_SKIN, false);
+}
+void
+test_fem_parproj_2x_p1_repeated_ho()
+{
+  test_repeated(2, GKYL_FEM_PARPROJ_NONE, false);
+  test_repeated(2, GKYL_FEM_PARPROJ_PERIODIC, false);
+  test_repeated(2, GKYL_FEM_PARPROJ_DIRICHLET_GHOST, false);
+  test_repeated(2, GKYL_FEM_PARPROJ_DIRICHLET_SKIN, false);
+}
+void
+test_fem_parproj_3x_p1_repeated_ho()
+{
+  test_repeated(3, GKYL_FEM_PARPROJ_NONE, false);
+  test_repeated(3, GKYL_FEM_PARPROJ_PERIODIC, false);
+  test_repeated(3, GKYL_FEM_PARPROJ_DIRICHLET_GHOST, false);
+  test_repeated(3, GKYL_FEM_PARPROJ_DIRICHLET_SKIN, false);
 }
 
 #ifdef GKYL_HAVE_CUDA
@@ -2314,6 +2456,30 @@ test_fem_parproj_3x_p2_bcperiodic_dev()
   test_3x(2, GKYL_FEM_PARPROJ_PERIODIC, true);
 }
 
+void
+test_fem_parproj_1x_p1_repeated_dev()
+{
+  test_repeated(1, GKYL_FEM_PARPROJ_NONE, true);
+  test_repeated(1, GKYL_FEM_PARPROJ_PERIODIC, true);
+  test_repeated(1, GKYL_FEM_PARPROJ_DIRICHLET_GHOST, true);
+  test_repeated(1, GKYL_FEM_PARPROJ_DIRICHLET_SKIN, true);
+}
+void
+test_fem_parproj_2x_p1_repeated_dev()
+{
+  test_repeated(2, GKYL_FEM_PARPROJ_NONE, true);
+  test_repeated(2, GKYL_FEM_PARPROJ_PERIODIC, true);
+  test_repeated(2, GKYL_FEM_PARPROJ_DIRICHLET_GHOST, true);
+  test_repeated(2, GKYL_FEM_PARPROJ_DIRICHLET_SKIN, true);
+}
+void
+test_fem_parproj_3x_p1_repeated_dev()
+{
+  test_repeated(3, GKYL_FEM_PARPROJ_NONE, true);
+  test_repeated(3, GKYL_FEM_PARPROJ_PERIODIC, true);
+  test_repeated(3, GKYL_FEM_PARPROJ_DIRICHLET_GHOST, true);
+  test_repeated(3, GKYL_FEM_PARPROJ_DIRICHLET_SKIN, true);
+}
 #if defined(GKYL_HAVE_CUDSS) && defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
 static void
 test_fem_parproj_repeat_gpu()
@@ -2441,6 +2607,9 @@ TEST_LIST = {
   {"test_fem_parproj_3x_p2_bcnone_ho", test_fem_parproj_3x_p2_bcnone_ho},
   // { "test_fem_parproj_3x_p2_bcdirichlet_ho", test_fem_parproj_3x_p2_bcdirichlet_ho },
   {"test_fem_parproj_3x_p2_bcperiodic_ho", test_fem_parproj_3x_p2_bcperiodic_ho},
+  {"test_fem_parproj_1x_p1_repeated_ho", test_fem_parproj_1x_p1_repeated_ho},
+  {"test_fem_parproj_2x_p1_repeated_ho", test_fem_parproj_2x_p1_repeated_ho},
+  {"test_fem_parproj_3x_p1_repeated_ho", test_fem_parproj_3x_p1_repeated_ho},
 #ifdef GKYL_HAVE_CUDA
   {"test_fem_parproj_1x_p1_bcnone_dev", test_fem_parproj_1x_p1_bcnone_dev},
   {"test_fem_parproj_1x_p1_bcdirichlet_dev", test_fem_parproj_1x_p1_bcdirichlet_dev},
@@ -2466,6 +2635,9 @@ TEST_LIST = {
   {"test_fem_parproj_3x_p2_bcnone_dev", test_fem_parproj_3x_p2_bcnone_dev},
   // { "test_fem_parproj_3x_p2_bcdirichlet_dev", test_fem_parproj_3x_p2_bcdirichlet_dev },
   {"test_fem_parproj_3x_p2_bcperiodic_dev", test_fem_parproj_3x_p2_bcperiodic_dev},
+  {"test_fem_parproj_1x_p1_repeated_dev", test_fem_parproj_1x_p1_repeated_dev},
+  {"test_fem_parproj_2x_p1_repeated_dev", test_fem_parproj_2x_p1_repeated_dev},
+  {"test_fem_parproj_3x_p1_repeated_dev", test_fem_parproj_3x_p1_repeated_dev},
 #if defined(GKYL_HAVE_CUDSS) && defined(GKYL_DETERMINISTIC_REDUCTIONS_GPU)
   {"test_fem_parproj_repeat_gpu", test_fem_parproj_repeat_gpu},
 #endif

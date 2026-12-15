@@ -507,7 +507,7 @@ main(int argc, char **argv)
     .cells = {cells_v[0], cells_v[1]},
     .polarization_density = ctx.n0,
 
-    .flr = {.type = GKYL_GK_FLR_PADE_CONST, .Tperp = ctx.Te},
+    .flr = true,
 
     .projection =
       {
@@ -520,7 +520,7 @@ main(int argc, char **argv)
         .ctx_temp = &ctx,
       },
 
-    .collisionless = {.type = GKYL_GK_COLLISIONLESS_ES_NO_BY},
+    .collisionless = {.type = GKYL_GK_COLLISIONLESS_ES, .no_by = true},
 
     .collisions =
       {
@@ -579,7 +579,9 @@ main(int argc, char **argv)
     .cells = {cells_v[0], cells_v[1]},
     .polarization_density = ctx.n0,
 
-    .flr = {.type = GKYL_GK_FLR_PADE_CONST, .Tperp = ctx.Ti},
+    .flr = true,
+    // Quasineutral initial condition with the gyroaveraged densities.
+    .scale_with_polarization = true,
 
     .projection =
       {
@@ -592,7 +594,7 @@ main(int argc, char **argv)
         .ctx_temp = &ctx,
       },
 
-    .collisionless = {.type = GKYL_GK_COLLISIONLESS_ES_NO_BY},
+    .collisionless = {.type = GKYL_GK_COLLISIONLESS_ES, .no_by = true},
 
     .collisions =
       {
@@ -647,6 +649,7 @@ main(int argc, char **argv)
         {.dir = 0, .edge = GKYL_LOWER_EDGE, .type = GKYL_BC_GK_FIELD_DIRICHLET, .value = {0.0}},
         {.dir = 0, .edge = GKYL_UPPER_EDGE, .type = GKYL_BC_GK_FIELD_DIRICHLET, .value = {0.0}},
       },
+    .flr = {.type = GKYL_GK_FLR_PADE_MU},
   };
 
   // GK app.

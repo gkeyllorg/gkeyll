@@ -20,13 +20,22 @@ gk_species_fluid_file_import_init(
 }
 
 // No explicit fluid evolution equations are implemented yet: df/dt = 0.
-static double
+static void
 gk_species_fluid_rhs_dynamic(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_array *fin,
   struct gkyl_array *rhs, struct gkyl_array **bflux_moms
 )
 {
   gkyl_array_clear(rhs, 0.0);
+}
+
+// No fluid operators yet: no time-step restriction.
+static double
+gk_species_fluid_get_cfl_dynamic(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, const struct gkyl_array *fin,
+  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
+)
+{
   return DBL_MAX;
 }
 
@@ -62,6 +71,9 @@ gk_species_fluid_init_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks)
   gk_species_balance_init(app, &gks->gksbal);
 
   gks->rhs_func = gk_species_fluid_rhs_dynamic;
+  gks->rhs_em_complete_func = gk_species_rhs_static;
+  gks->bflux_update = gk_species_rhs_static;
+  gks->get_cfl = gk_species_fluid_get_cfl_dynamic;
   gks->rhs_implicit_func = gk_species_fluid_rhs_implicit_dynamic;
   gks->bc_func = gk_species_apply_bc_static; // No spatial fluid operators yet.
   gks->release_func = gk_species_fluid_release_dynamic;
@@ -101,8 +113,7 @@ gk_species_fluid_release(const gkyl_gyrokinetic_app *app, const struct gk_specie
   gk_species_bgk_release(app, &gks->bgk);
   gk_stepped_moms_release_view(&gks->step_moms);
 
-  gkyl_array_release(gks->m0_gyroavg);
-  gkyl_array_release(gks->gyro_phi);
+  gk_species_flr_release(app, gks);
   gkyl_array_release(gks->f);
   if (app->use_gpu) {
     gkyl_array_release(gks->f_host);
@@ -119,7 +130,7 @@ void
 gk_species_fluid_init(struct gkyl_gk *inp, gkyl_gyrokinetic_app *app, struct gk_species *gks)
 {
   // Fluid species currently have algebraic density closures, not transport equations.
-  if (gks->info.collisionless.type || gks->info.flr.type || gks->info.source.source_id ||
+  if (gks->info.collisionless.type || gks->info.flr || gks->info.source.source_id ||
       gks->info.source_bgk.source_bgk_id || gks->info.radiation.radiation_id ||
       gks->info.react.num_react || gks->info.react_neut.num_react || gks->info.positivity.type ||
       gks->info.positivity.quasineutrality_rescale || gks->info.damping.type ||
@@ -202,9 +213,8 @@ gk_species_fluid_init(struct gkyl_gk *inp, gkyl_gyrokinetic_app *app, struct gk_
     app, gks, &gks->lte.moms, GKYL_F_MOMENT_MAXWELLIAN, GKYL_F_MOMENT_WEIGHT_NONE, false
   );
 
-  gks->m0_gyroavg = gkyl_array_acquire(gks->m0.marr);
-  gks->gyro_phi = gkyl_array_acquire(app->field->phi_smooth);
-  gks->gyroaverage = gk_species_gyroaverage_disabled;
+  // Fluid species are not gyroaveraged (they provide no reference gyroradius).
+  gk_species_flr_new(app, gks);
 
   gks->moms = gkyl_malloc(sizeof(struct gk_species_moment) * gks->info.num_diag_moments);
   for (int m = 0; m < gks->info.num_diag_moments; ++m) {

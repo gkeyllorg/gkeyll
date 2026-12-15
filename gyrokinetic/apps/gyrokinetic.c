@@ -457,6 +457,7 @@ gyrokinetic_app_new_geom(struct gkyl_gk *gk, bool is_multib)
   // for fluid dynamics" textbook for a purely oscillatory mode and RK3.
   double cfl_frac_omegaH = fabs(gk->cfl_frac_omegaH) < 1e-16 ? 1.7 : gk->cfl_frac_omegaH;
   app->cfl_omegaH = cfl_frac_omegaH;
+  app->omegaH_es_only = gk->omegaH_es_only;
 
 #ifdef GKYL_HAVE_CUDA
   app->use_gpu = gk->parallelism.use_gpu;
@@ -1083,9 +1084,13 @@ gyrokinetic_app_new_geom(struct gkyl_gk *gk, bool is_multib)
       // Sync the numerical shift.
       int par_dir = app->cdim - 1;
       struct gkyl_array *delta_ts = gkyl_array_clone(app->gk_geom->geo_surf[par_dir].deltats);
-      gkyl_array_copy_range_to_range(
-        delta_ts, delta_ts, &app->local_upper_skin[par_dir], &app->local_upper_ghost[par_dir]
-      );
+      bool is_on_lower = gkyl_range_is_on_lower_edge(par_dir, &app->local, &app->global);
+      bool is_on_upper = gkyl_range_is_on_upper_edge(par_dir, &app->local, &app->global);
+      if (is_on_upper) {
+        gkyl_array_copy_range_to_range(
+          delta_ts, delta_ts, &app->local_upper_skin[par_dir], &app->local_upper_ghost[par_dir]
+        );
+      }
       int shift_periodic_dirs[] = {par_dir};
       int shift_num_periodic_dirs = 1;
       gkyl_comm_array_per_sync(
@@ -1094,18 +1099,20 @@ gyrokinetic_app_new_geom(struct gkyl_gk *gk, bool is_multib)
       );
 
       struct gkyl_array *buffer = mkarr(app->use_gpu, delta_ts->ncomp, delta_ts->size);
-
-      gkyl_array_copy_range_to_range(
-        buffer, delta_ts, &app->local_upper_skin[par_dir], &app->local_upper_ghost[par_dir]
-      );
-      gkyl_array_scale_range(delta_ts, -1.0, &app->local_upper_skin[par_dir]);
-      gkyl_array_accumulate_range(delta_ts, 1.0, buffer, &app->local_upper_skin[par_dir]);
-
-      gkyl_array_copy_range_to_range(
-        buffer, delta_ts, &app->local_lower_skin[par_dir], &app->local_lower_ghost[par_dir]
-      );
-      gkyl_array_scale_range(delta_ts, -1.0, &app->local_lower_skin[par_dir]);
-      gkyl_array_accumulate_range(delta_ts, 1.0, buffer, &app->local_lower_skin[par_dir]);
+      if (is_on_upper) {
+        gkyl_array_copy_range_to_range(
+          buffer, delta_ts, &app->local_upper_skin[par_dir], &app->local_upper_ghost[par_dir]
+        );
+        gkyl_array_scale_range(delta_ts, -1.0, &app->local_upper_skin[par_dir]);
+        gkyl_array_accumulate_range(delta_ts, 1.0, buffer, &app->local_upper_skin[par_dir]);
+      }
+      if (is_on_lower) {
+        gkyl_array_copy_range_to_range(
+          buffer, delta_ts, &app->local_lower_skin[par_dir], &app->local_lower_ghost[par_dir]
+        );
+        gkyl_array_scale_range(delta_ts, -1.0, &app->local_lower_skin[par_dir]);
+        gkyl_array_accumulate_range(delta_ts, 1.0, buffer, &app->local_lower_skin[par_dir]);
+      }
       gkyl_array_release(buffer);
 
       // Deflate delta_ts.
@@ -1142,6 +1149,14 @@ gyrokinetic_calc_field_enabled(
   // Solve the field equation.
   gk_field_rhs(app, app->field, tcurr, fin);
   app->stat.field_tm += gkyl_time_diff_now_sec(wtm);
+
+  // Gyroaverage the potential for each species (used by the Hamiltonian and the sheath BCs).
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gks = &app->species[i];
+    gk_species_flr_gyroaverage_phi(
+      app, gks, &gks->flr, app->field->phi_smooth, gks->hamil_phi, gks->gyro_phi
+    );
+  }
 }
 
 static void
@@ -1152,20 +1167,27 @@ gyrokinetic_calc_field_disabled(
   // Do nothing.
 }
 
+// Compute the geometric and field-model dependent part of omega_H.
+// Each species computes its own omega_H as:
+//   omega_H = q_e*sqrt(n_{s0}/m_s) * omegaH_gf
+// where
+//   - n_{s0} is either a reference, average or max density.
+//   - omegaH_gf = (cmag/(jacobgeo*B^_\parallel))*kpar_max /
+//                 min(sqrt(k_x^2*eps_xx+k_x*k_y*eps_xy+k_y^2*eps_yy+)).
+// and k_x,k_y,k_par are wavenumbers in computational space, and eps_ij is
+// the polarization weight in our field equation.
+//
+// With EM fields the inductive term in Ohm's law lowers this frequency to
+//   omega_H^2 = omega_H,ES^2 / (1 + kSq/(k_x^2*w_xx+k_x*k_y*w_xy+k_y^2*w_yy)),
+// with kSq = sum_s q_s^2*jacobgeo*n_s/m_s and w_ij = jacobgeo*g^ij/mu0, i.e.
+//   omega_H^2 = k_par^2 v_te^2 / (k_perp^2 rho_s^2 + beta_e m_i/(2 m_e)).
+// kSq evolves in time, so here we store the time-independent cell values and
+// the species evaluate omega_H cell by cell (see gk_species_omegaH_dt).
 static void
 gkyl_gyrokinetic_app_omegaH_init(gkyl_gyrokinetic_app *app)
 {
-  // Compute the geometric and field-model dependent part of omega_H.
-  // Each species computes its own omega_H as:
-  //   omega_H = q_e*sqrt(n_{s0}/m_s) * omegaH_gf
-  // where
-  //   - n_{s0} is either a reference, average or max density.
-  //   - omegaH_gf = (cmag/(jacobgeo*B^_\parallel))*kpar_max /
-  //                 min(sqrt(k_x^2*eps_xx+k_x*k_y*eps_xy+k_y^2*eps_yy+)).
-  // and k_x,k_y,k_par are wavenumbers in computational space, and eps_ij is
-  // the polarization weight in our field equation.
-
   app->omegaH_gf = 1.0 / DBL_MAX;
+  app->omegaH_em = false;
 
   if (!(gk_field_is_boltzmann(app->field->gkfield_id) || app->field->has_adiabatic_species)) {
     // Compute parfac = (cmag/(jacobgeo*B^_\parallel))*kpar_max.
@@ -1178,15 +1200,23 @@ gkyl_gyrokinetic_app_omegaH_init(gkyl_gyrokinetic_app *app)
     gkyl_array_scale_range(parfac, kpar_max, &app->local);
 
     // Compute perpfac_inv = 1/sqrt(k_x^2*eps_xx+k_x*k_y*eps_xy+k_y^2*eps_yy+)).
+    app->omegaH_em = app->field->is_em && !app->omegaH_es_only;
     struct gkyl_array *perpfac = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
     struct gkyl_array *perpfac_inv =
       mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+    struct gkyl_array *ampfac =
+      app->omegaH_em ? mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume) : 0;
     double kx_min = M_PI / (app->grid.upper[0] - app->grid.lower[0]);
     double kx_sq = app->cdim == 1 ? 1.0 :
                                     pow(kx_min, 2); // kperp_sq included in epsilon for cdim=1.
     gkyl_array_accumulate_offset_range(
       perpfac, kx_sq, app->field->epsilon, 0 * app->basis.num_basis, &app->local
     );
+    if (app->omegaH_em) {
+      gkyl_array_accumulate_offset_range(
+        ampfac, kx_sq, app->field->lapWeightAmpere, 0 * app->basis.num_basis, &app->local
+      );
+    }
     if (app->cdim > 2) {
       double ky_min = M_PI / (app->grid.upper[1] - app->grid.lower[1]);
       gkyl_array_accumulate_offset_range(
@@ -1195,6 +1225,15 @@ gkyl_gyrokinetic_app_omegaH_init(gkyl_gyrokinetic_app *app)
       gkyl_array_accumulate_offset_range(
         perpfac, pow(ky_min, 2), app->field->epsilon, 2 * app->basis.num_basis, &app->local
       );
+      if (app->omegaH_em) {
+        gkyl_array_accumulate_offset_range(
+          ampfac, kx_min * ky_min, app->field->lapWeightAmpere, 1 * app->basis.num_basis,
+          &app->local
+        );
+        gkyl_array_accumulate_offset_range(
+          ampfac, pow(ky_min, 2), app->field->lapWeightAmpere, 2 * app->basis.num_basis, &app->local
+        );
+      }
     }
     gkyl_proj_powsqrt_on_basis *proj_sqrt =
       gkyl_proj_powsqrt_on_basis_new(&app->basis, app->poly_order + 1, app->use_gpu);
@@ -1221,6 +1260,31 @@ gkyl_gyrokinetic_app_omegaH_init(gkyl_gyrokinetic_app *app)
     gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_MAX, 1, &omegaH_gf_local, &app->omegaH_gf);
 
     gkyl_free_hodev(app->use_gpu, omegaH_gf_red);
+
+    if (app->omegaH_em) {
+      double avg_fac = 1.0 / pow(sqrt(2.0), app->cdim); // DG coefficient 0 -> cell average.
+
+      // Cell values of A = ampfac (set to 1 in ghosts so dividing by A+kSq is safe everywhere).
+      app->omegaH_A = mkarr(app->use_gpu, 1, app->local_ext.volume);
+      gkyl_array_clear(app->omegaH_A, 1.0);
+      gkyl_array_set_offset_range(app->omegaH_A, avg_fac, ampfac, 0, &app->local);
+      gkyl_array_release(ampfac);
+
+      // Cell values of omegaH_gf^2 * A (0 in ghosts).
+      app->omegaH_GA = mkarr(app->use_gpu, 1, app->local_ext.volume);
+      gkyl_array_set_offset_range(app->omegaH_GA, avg_fac, omegaH_gf_grid, 0, &app->local);
+      gkyl_array_scale_by_cell(app->omegaH_GA, app->omegaH_GA);
+      gkyl_array_scale_by_cell(app->omegaH_GA, app->omegaH_A);
+
+      app->omegaH_num = mkarr(app->use_gpu, 1, app->local_ext.volume);
+      app->omegaH_den = mkarr(app->use_gpu, 1, app->local_ext.volume);
+      if (app->use_gpu) {
+        app->omegaH_red = gkyl_cu_malloc(sizeof(double));
+      } else {
+        app->omegaH_red = gkyl_malloc(sizeof(double));
+      }
+    }
+
     gkyl_array_release(omegaH_gf_grid);
     gkyl_array_release(perpfac_inv);
     gkyl_array_release(perpfac);
@@ -1354,17 +1418,14 @@ gkyl_gyrokinetic_app_new_solver(struct gkyl_gk *gk, gkyl_gyrokinetic_app *app)
     app->neut_species[i].info = gk->neut_species[i];
   }
 
+  app->field = gk_field_new(gk, app); // Initialize field, even if we are  skipping field updates.
+
   // Balance diagnostics summed over species, whose terms the species and the field compute.
   gk_app_balance_init(app, &app->gkbal, &gk->diagnostics);
 
-  app->field = gk_field_new(gk, app); // Initialize field, even if we are  skipping field updates.
-
   // Choose the function that updates the fields in time.
-  if (app->field->update_field) {
-    app->calc_field_func = gyrokinetic_calc_field_enabled;
-  } else {
-    app->calc_field_func = gyrokinetic_calc_field_disabled;
-  }
+  app->calc_field_func = app->field->update_field ? gyrokinetic_calc_field_enabled :
+                                                    gyrokinetic_calc_field_disabled;
 
   // Initialize the post-positivity quasineutrality enforcement.
   app->post_positivity_quasineut = false;
@@ -1564,17 +1625,37 @@ gk_find_neut_species_idx(const gkyl_gyrokinetic_app *app, const char *nm)
   return -1;
 }
 
+// Largest absolute value, in this MPI process, of the cell averages of a conf-space array.
+static double
+gyrokinetic_max_abs_cell_avg(gkyl_gyrokinetic_app *app, const struct gkyl_array *arr)
+{
+  double *red = gkyl_calloc_hodev(app->use_gpu, arr->ncomp, sizeof(double));
+  double red_ho[2];
+  enum gkyl_array_op ops[] = {GKYL_MAX, GKYL_MIN};
+  for (int k = 0; k < 2; ++k) {
+    gkyl_array_reduce_range(red, arr, ops[k], &app->local);
+    if (app->use_gpu) {
+      gkyl_cu_memcpy(&red_ho[k], red, sizeof(double), GKYL_CU_MEMCPY_D2H);
+    } else {
+      red_ho[k] = red[0];
+    }
+  }
+  gkyl_free_hodev(app->use_gpu, red);
+  return fmax(fabs(red_ho[0]), fabs(red_ho[1]));
+}
+
 static void
 gyrokinetic_check_deltaf_background(gkyl_gyrokinetic_app *app)
 {
-  // Species that evolve a perturbation (delta-f) only contribute the charge density of
-  // the perturbation to the field equation. That is, their backgrounds (and those of the
-  // adiabatic species, if any) are assumed to be quasineutral. Report by how much they
-  // are not, since a full-f simulation would respond to that charge.
+  // Species that evolve a perturbation (delta-f) only contribute the charge density and
+  // the parallel current of the perturbation to the field equations. That is, their
+  // backgrounds (and those of the adiabatic species, if any) are assumed to be
+  // quasineutral and, with electromagnetic fields, to carry no net parallel current.
+  // Report by how much they do not, since a full-f simulation would respond to them.
   int num_deltaf = 0;
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *gks = &app->species[i];
-    if (!gks->is_fluid && gk_collisionless_type_is_deltaf(gks->info.collisionless.type)) {
+    if (!gks->is_fluid && gk_collisionless_is_deltaf(&gks->info.collisionless)) {
       num_deltaf += 1;
     }
   }
@@ -1588,42 +1669,40 @@ gyrokinetic_check_deltaf_background(gkyl_gyrokinetic_app *app)
   }
 
   struct gkyl_array *rho_bg = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+  struct gkyl_array *cur_bg = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
   gkyl_array_clear(rho_bg, 0.0);
-  double rho_species_max = 0.0; // Largest charge density of the background of one species.
+  gkyl_array_clear(cur_bg, 0.0);
+  // Largest charge density of the background of one species, and largest parallel current
+  // one could carry (its charge density times the largest parallel speed of its grid).
+  double rho_species_max = 0.0, cur_species_max = 0.0;
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *gks = &app->species[i];
-    if (!gks->is_fluid && gk_collisionless_type_is_deltaf(gks->info.collisionless.type)) {
-      gk_species_moment_calc(app, &gks->m0, gks->local, app->local, gks->collisionless.f0);
-      gkyl_array_accumulate_range(rho_bg, gks->info.charge, gks->m0.marr, &app->local);
-      rho_species_max =
-        fmax(rho_species_max, fabs(gks->info.charge) * gks->collisionless.f0_dens_max);
+    if (!gks->is_fluid && gk_collisionless_is_deltaf(&gks->info.collisionless)) {
+      double charge = gks->info.charge;
+      const struct gkyl_array *f0 = gks->collisionless.f0;
+      gkyl_array_accumulate_range(rho_bg, charge, gks->collisionless.f0_m0, &app->local);
+      double rho_species =
+        fabs(charge) * gyrokinetic_max_abs_cell_avg(app, gks->collisionless.f0_m0);
+      rho_species_max = fmax(rho_species_max, rho_species);
+      gk_species_moment_calc(app, &gks->m1, gks->local, app->local, f0);
+      gkyl_array_accumulate_range(cur_bg, charge, gks->m1.marr, &app->local);
+      int vdim = gks->local_vel.ndim;
+      double vpar_max = fmax(fabs(gks->vel_map->vbounds[0]), fabs(gks->vel_map->vbounds[vdim]));
+      cur_species_max = fmax(cur_species_max, rho_species * vpar_max);
     }
   }
   if (app->field->has_adiabatic_species) {
     gkyl_array_accumulate_range(rho_bg, 1.0, app->field->gk_adiab.rho_bg, &app->local);
   }
 
-  // Largest cell average (in absolute value) of the background charge density.
-  double *rho_red = gkyl_calloc_hodev(app->use_gpu, app->basis.num_basis, sizeof(double));
-  double rho_max_ho[1], rho_min_ho[1];
-  gkyl_array_reduce_range(rho_red, rho_bg, GKYL_MAX, &app->local);
-  if (app->use_gpu) {
-    gkyl_cu_memcpy(rho_max_ho, rho_red, sizeof(double), GKYL_CU_MEMCPY_D2H);
-  } else {
-    rho_max_ho[0] = rho_red[0];
-  }
-  gkyl_array_reduce_range(rho_red, rho_bg, GKYL_MIN, &app->local);
-  if (app->use_gpu) {
-    gkyl_cu_memcpy(rho_min_ho, rho_red, sizeof(double), GKYL_CU_MEMCPY_D2H);
-  } else {
-    rho_min_ho[0] = rho_red[0];
-  }
-  gkyl_free_hodev(app->use_gpu, rho_red);
+  double red_local[] = {
+    gyrokinetic_max_abs_cell_avg(app, rho_bg), rho_species_max,
+    gyrokinetic_max_abs_cell_avg(app, cur_bg), cur_species_max
+  };
+  double red_global[4];
+  gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_MAX, 4, red_local, red_global);
   gkyl_array_release(rho_bg);
-
-  double red_local[] = {fmax(fabs(rho_max_ho[0]), fabs(rho_min_ho[0])), rho_species_max};
-  double red_global[2];
-  gkyl_comm_allreduce_host(app->comm, GKYL_DOUBLE, GKYL_MAX, 2, red_local, red_global);
+  gkyl_array_release(cur_bg);
 
   double rho_bg_rel = red_global[1] > 0.0 ? red_global[0] / red_global[1] : 0.0;
   gkyl_gyrokinetic_app_cout(
@@ -1636,6 +1715,15 @@ gyrokinetic_check_deltaf_background(gkyl_gyrokinetic_app *app)
       app, stderr,
       "Warning: the backgrounds of the delta-f species are not quasineutral; the potential due to "
       "their charge is neglected.\n"
+    );
+  }
+  if (app->field->gkfield_id == GKYL_GK_FIELD_EM) {
+    double cur_bg_rel = red_global[3] > 0.0 ? red_global[2] / red_global[3] : 0.0;
+    gkyl_gyrokinetic_app_cout(
+      app, stdout,
+      "Delta-f: parallel current of the backgrounds (neglected in Ampere's law) relative to "
+      "charge density times maximum parallel speed of one species = %.3e\n",
+      cur_bg_rel
     );
   }
 }
@@ -1672,10 +1760,12 @@ gkyl_gyrokinetic_app_apply_ic(gkyl_gyrokinetic_app *app, double t0)
 
   // Compute the fields and apply BCs.
   struct gkyl_array *distf[app->num_species];
+  struct gkyl_array *distfdot[app->num_species];
   struct gkyl_array **bflux[app->num_species];
   struct gkyl_array *distf_neut[app->num_neut_species];
   for (int i = 0; i < app->num_species; ++i) {
     distf[i] = app->species[i].f;
+    distfdot[i] = app->species[i].f1;
     bflux[i] = app->species[i].step_moms.rate;
   }
   for (int i = 0; i < app->num_neut_species; ++i) {
@@ -1687,6 +1777,18 @@ gkyl_gyrokinetic_app_apply_ic(gkyl_gyrokinetic_app *app, double t0)
       // MF 2024/09/27/: Need the cast here for consistency. Fixing
       // this may require removing 'const' from a lot of places.
       gyrokinetic_calc_field_enabled(app, t0, (const struct gkyl_array **)distf);
+
+      // This does not seem to work well when using multiple MPI processes.
+      // It benign because this will be overwritten by the first RHS calls.
+      if (app->field->is_em) {
+        gk_field_accumulate_current_dens(app, app->field, (const struct gkyl_array **)distf);
+        gk_field_calc_apar_ic(app, app->field, app->field->apar);
+        for (int i = 0; i < app->num_species; ++i) {
+          struct gk_species *gk_s = &app->species[i];
+          gk_species_rhs_em_complete(app, gk_s, distf[i], distfdot[i], bflux[i]);
+        }
+        gk_field_em_rhs(app, app->field, (const struct gkyl_array **)distf, distfdot);
+      }
     } else {
       if (app->field->info.init_field_profile == 0) {
         // Read the field.
@@ -1694,6 +1796,13 @@ gkyl_gyrokinetic_app_apply_ic(gkyl_gyrokinetic_app *app, double t0)
       } else {
         // Project the field.
         gk_field_project_init(app);
+      }
+      // Gyroaverage the potential for each species.
+      for (int i = 0; i < app->num_species; ++i) {
+        struct gk_species *gks = &app->species[i];
+        gk_species_flr_gyroaverage_phi(
+          app, gks, &gks->flr, app->field->phi_smooth, gks->hamil_phi, gks->gyro_phi
+        );
       }
     }
   }
@@ -1713,7 +1822,6 @@ gkyl_gyrokinetic_app_apply_ic(gkyl_gyrokinetic_app *app, double t0)
   // and recycling BCs need them. The surface fluxes use the ghost cells of f.
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *gks = &app->species[i];
-    gks->gyroaverage(app, gks, app->field->phi_smooth, gks->gyro_phi);
     gk_species_collisionless_flux(app, gks, &gks->collisionless, distf[i]);
     gk_species_bflux_rhs(app, &gks->bflux, distf[i], gks->f1);
     gk_species_bflux_calc_moms(app, &gks->bflux, gks->f1, bflux[i]);
@@ -2374,6 +2482,30 @@ gkyl_gyrokinetic_app_write_geometry(
 //
 // ............. Field outputs ............... //
 //
+static void
+write_field_with_metadata(
+  struct gkyl_gyrokinetic_app *app, int frame, const char *field_suffix, const char *description,
+  struct gkyl_array *field_host
+)
+{
+  struct gkyl_msgpack_map_elem custom_meta[] = {
+    {.key = "Description", .elem_type = GKYL_MP_STRING, .cval = description},
+  };
+  int io_meta_len[] = {app->io_meta_dg_len, app->gk_geom->io_meta_basic_len, 1};
+  const struct gkyl_msgpack_map_elem *io_meta[] = {
+    app->io_meta_dg, app->gk_geom->io_meta_basic, custom_meta
+  };
+
+  struct gkyl_msgpack_data *mt_data =
+    gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
+  const char *fmt = "%s-%s_%d.gkyl";
+  int sz = gkyl_calc_strlen(fmt, app->name, field_suffix, frame);
+  char fileNm[sz + 1];
+  snprintf(fileNm, sizeof(fileNm), fmt, app->name, field_suffix, frame);
+  gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt_data, field_host, fileNm);
+  gkyl_msgpack_data_release(mt_data);
+}
+
 void
 gkyl_gyrokinetic_app_write_field(gkyl_gyrokinetic_app *app, double tm, int frame)
 {
@@ -2384,9 +2516,13 @@ gkyl_gyrokinetic_app_write_field(gkyl_gyrokinetic_app *app, double tm, int frame
       gkyl_array_copy(app->field->phi_host, app->field->phi_smooth);
     }
 
-    // Package metadata.
+    // Update metadata for the fields being written out.
     gkyl_msgpack_map_elem_set_double(app->io_meta_dg_len, app->io_meta_dg, "time", tm);
     gkyl_msgpack_map_elem_set_uint(app->io_meta_dg_len, app->io_meta_dg, "frame", frame);
+
+    write_field_with_metadata(app, frame, "field", "Electrostatic potential.", app->field->phi_host);
+
+    // Package metadata.
     struct gkyl_msgpack_map_elem io_meta_phi[] = {
       {.key = "Description", .elem_type = GKYL_MP_STRING, .cval = "Electrostatic potential."},
     };
@@ -2403,8 +2539,38 @@ gkyl_gyrokinetic_app_write_field(gkyl_gyrokinetic_app *app, double tm, int frame
     snprintf(fileNm, sizeof fileNm, fmt, app->name, frame);
 
     gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, app->field->phi_host, fileNm);
-
     gkyl_msgpack_data_release(mt);
+
+    if (app->field->is_em) {
+      // Solve ampere to output it and compare with stepped apar.
+      struct gkyl_array *distf[app->num_species];
+      for (int i = 0; i < app->num_species; ++i) {
+        distf[i] = app->species[i].f;
+      }
+      gk_field_accumulate_current_dens(app, app->field, (const struct gkyl_array **)distf);
+      gk_field_calc_apar_ic(app, app->field, app->field->amperesol);
+      // Copy data from device to host before writing it out.
+      if (app->use_gpu) {
+        gkyl_array_copy(app->field->apar_host, app->field->apar);
+        gkyl_array_copy(app->field->apardot_host, app->field->apardot);
+        gkyl_array_copy(app->field->amperesol_host, app->field->amperesol);
+      }
+
+      write_field_with_metadata(
+        app, frame, "apar", "Stepped parallel component of the magnetic vector potential.",
+        app->field->apar_host
+      );
+
+      write_field_with_metadata(
+        app, frame, "apardot",
+        "Time derivative of the parallel component of the magnetic vector potential obtained with Ohm's law.",
+        app->field->apardot_host
+      );
+
+      write_field_with_metadata(
+        app, frame, "amperesol", "Solution of the Ampere's law.", app->field->amperesol_host
+      );
+    }
 
     app->stat.field_io_tm += gkyl_time_diff_now_sec(wtm);
     app->stat.n_field_io += 1;
@@ -2435,9 +2601,20 @@ gkyl_gyrokinetic_app_write_field_energy(gkyl_gyrokinetic_app *app)
     char fileNm0[sz0 + 1]; // ensures no buffer overflow
     snprintf(fileNm0, sizeof fileNm0, fmt0, app->name);
 
+    const char *fmt0_apar = "%s-apar_energy.gkyl";
+    int sz0_apar = gkyl_calc_strlen(fmt0_apar, app->name);
+    char fileNm0_apar[sz0_apar + 1]; // ensures no buffer overflow
+    snprintf(fileNm0_apar, sizeof fileNm0_apar, fmt0_apar, app->name);
+
+    const char *fmt0_apardot = "%s-apardot_energy.gkyl";
+    int sz0_apardot = gkyl_calc_strlen(fmt0_apardot, app->name);
+    char fileNm0_apardot[sz0_apardot + 1]; // ensures no buffer overflow
+    snprintf(fileNm0_apardot, sizeof fileNm0_apardot, fmt0_apardot, app->name);
+
     int rank;
     gkyl_comm_get_rank(app->comm, &rank);
 
+    bool write_em = app->field->is_em;
     if (rank == 0) {
       if (app->field->is_first_energy_write_call) {
         // Write to a new file (this ensure previous output is removed).
@@ -2456,15 +2633,28 @@ gkyl_gyrokinetic_app_write_field_energy(gkyl_gyrokinetic_app *app)
           gkyl_msgpack_create_union(sizeof(io_meta_len) / sizeof(int), io_meta_len, io_meta);
 
         gkyl_dynvec_write_wmeta(app->field->integ_energy, fileNm0, mt);
+
+        if (write_em) {
+          gkyl_dynvec_write(app->field->integ_apar_energy, fileNm0_apar);
+          gkyl_dynvec_write(app->field->integ_apardot_energy, fileNm0_apardot);
+        }
         app->field->is_first_energy_write_call = false;
         gkyl_msgpack_data_release(mt);
       } else {
         // Append to existing file.
         gkyl_dynvec_awrite(app->field->integ_energy, fileNm0);
+        if (write_em) {
+          gkyl_dynvec_awrite(app->field->integ_apar_energy, fileNm0_apar);
+          gkyl_dynvec_awrite(app->field->integ_apardot_energy, fileNm0_apardot);
+        }
       }
       app->stat.n_field_diag_io += 1;
     }
     gkyl_dynvec_clear(app->field->integ_energy);
+    if (write_em) {
+      gkyl_dynvec_clear(app->field->integ_apar_energy);
+      gkyl_dynvec_clear(app->field->integ_apardot_energy);
+    }
 
     if (app->field->time_rate_diags) {
       // Write out the time rate of change of the field energy.
@@ -2501,6 +2691,26 @@ gkyl_gyrokinetic_app_write_field_energy(gkyl_gyrokinetic_app *app)
         app->stat.n_field_diag_io += 1;
       }
       gkyl_dynvec_clear(app->field->integ_energy_dot);
+      if (write_em) {
+        // Write out the time rate of change of the field energy.
+        const char *fmt2 = "%s-apar_energy_dot.gkyl";
+        int sz2 = gkyl_calc_strlen(fmt2, app->name);
+        char fileNm2[sz2 + 1]; // ensures no buffer overflow
+        snprintf(fileNm2, sizeof fileNm2, fmt2, app->name);
+
+        if (rank == 0) {
+          if (app->field->is_first_apar_energy_dot_write_call) {
+            // Write to a new file (this ensure previous output is removed).
+            gkyl_dynvec_write(app->field->integ_apar_energy_dot, fileNm2);
+            app->field->is_first_apar_energy_dot_write_call = false;
+          } else {
+            // Append to existing file.
+            gkyl_dynvec_awrite(app->field->integ_apar_energy_dot, fileNm2);
+          }
+          app->stat.n_field_diag_io += 1;
+        }
+        gkyl_dynvec_clear(app->field->integ_apar_energy_dot);
+      }
     }
 
     app->stat.field_diag_io_tm += gkyl_time_diff_now_sec(wtm);
@@ -3225,12 +3435,24 @@ gyrokinetic_dfdt(
     gk_neut_species_scaling_cross_moms(app, gkns, &gkns->sca, fin, fin_neut);
   }
 
-  // Compute df/dt (not including sources).
+  // Build the GK RHS in two steps.
+  // 1. Configuration space surface fluxes and ES (+ Apar) volume terms.
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *gk_s = &app->species[i];
-    double dt1 = gk_species_rhs(app, gk_s, fin[i], fout[i], smom_out[i]);
-    dtmin = fmin(dtmin, dt1);
+    gk_species_rhs(app, gk_s, fin[i], fout[i], smom_out[i]);
   }
+  // Compute Apardot (solves Ohm's law using the current state of the RHS).
+  gk_field_em_rhs(app, app->field, fin, fout);
+  // Update aparout.
+  gk_field_em_copy_range(app->field, fdot_args->aparout, app->field->apardot, &app->local_ext);
+
+  // 2. Finish building the EM GK RHS (vpar surface flux and Apardot volume term).
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gk_s = &app->species[i];
+    gk_species_rhs_em_complete(app, gk_s, fin[i], fout[i], smom_out[i]);
+    gk_species_update_bflux(app, gk_s, fin[i], fout[i], smom_out[i]);
+  }
+
   for (int i = 0; i < app->num_neut_species; ++i) {
     struct gk_neut_species *gkns = &app->neut_species[i];
     double dt1 = gk_neut_species_rhs(app, gkns, fin_neut[i], fout_neut[i], smom_out_neut[i]);
@@ -3249,11 +3471,18 @@ gyrokinetic_dfdt(
     );
   }
 
+  // Compute the CFL condition. Done after Eirene, whose BGK source adds to the species cflrate.
+  for (int i = 0; i < app->num_species; ++i) {
+    struct gk_species *gk_s = &app->species[i];
+    double dt1 = gk_species_get_cfl(app, gk_s, fin[i], fout[i], smom_out[i]);
+    dtmin = fmin(dtmin, dt1);
+  }
+
   // Multiply dfdt (fout) by a factor.
   for (int i = 0; i < app->num_species; ++i) {
     struct gk_species *gks = &app->species[i];
     gk_species_fdot_multiplier_advance_times_rate(
-      app, gks, &gks->fdot_mult, app->field->phi_smooth, fin[i], fout[i]
+      app, gks, &gks->fdot_mult, gks->gyro_phi, fin[i], fout[i]
     );
   }
 
@@ -3371,7 +3600,8 @@ gkyl_gyrokinetic_app_stat(gkyl_gyrokinetic_app *app)
     stat->neut_species_collisionless_tm + stat->neut_species_coll_tm + stat->neut_species_react_tm +
     stat->neut_species_omega_cfl_tm + stat->neut_species_src_tm + stat->dfdt_dt_reduce_tm +
     stat->fwd_euler_step_f_tm;
-  stat->field_sum_tm = stat->field_phi_rhs_tm + stat->field_phi_solve_tm;
+  stat->field_sum_tm = stat->field_phi_rhs_tm + stat->field_phi_solve_tm + stat->field_apar_rhs_tm +
+                       stat->field_apar_solve_tm;
   stat->bc_sum_tm = stat->species_bc_tm + stat->neut_species_bc_tm;
   stat->time_rate_diags_sum_tm = stat->fdot_tm + stat->phidot_tm;
   stat->pos_shift_sum_tm =
@@ -3546,6 +3776,14 @@ gkyl_gyrokinetic_app_print_timings(gkyl_gyrokinetic_app *app, FILE *iostream)
   gkyl_gyrokinetic_app_cout(
     app, iostream, "      ^ Phi eqn solve:                 %.4e sec. / %4.2f %%.\n",
     stat->field_phi_solve_tm, ratio_to_percent(stat->field_phi_solve_tm, stat->field_tm, 0.0)
+  );
+  gkyl_gyrokinetic_app_cout(
+    app, iostream, "      ^ Apar eqn RHS:                  %.4e sec. / %4.2f %%.\n",
+    stat->field_apar_rhs_tm, ratio_to_percent(stat->field_apar_rhs_tm, stat->field_tm, 0.0)
+  );
+  gkyl_gyrokinetic_app_cout(
+    app, iostream, "      ^ Apar eqn solve:                %.4e sec. / %4.2f %%.\n",
+    stat->field_apar_solve_tm, ratio_to_percent(stat->field_apar_solve_tm, stat->field_tm, 0.0)
   );
   gkyl_gyrokinetic_app_cout(
     app, iostream, "      ^ Accounted for:                 %4.2f %%.\n",
@@ -4869,6 +5107,43 @@ gkyl_gyrokinetic_app_from_file_field(gkyl_gyrokinetic_app *app, const char *fnam
     if (app->use_gpu) {
       gkyl_array_copy(app->field->phi_smooth, app->field->phi_host);
     }
+    // Gyroaverage the potential for each species.
+    for (int i = 0; i < app->num_species; ++i) {
+      struct gk_species *gks = &app->species[i];
+      gk_species_flr_gyroaverage_phi(
+        app, gks, &gks->flr, app->field->phi_smooth, gks->hamil_phi, gks->gyro_phi
+      );
+    }
+  }
+
+  return rstat;
+}
+
+struct gkyl_app_restart_status
+gkyl_gyrokinetic_app_from_file_em(
+  gkyl_gyrokinetic_app *app, const char *fname_apar, const char *fname_apardot
+)
+{
+  struct gkyl_app_restart_status rstat;
+
+  rstat = header_from_file(app, fname_apar);
+
+  if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+    rstat.io_status =
+      gkyl_comm_array_read(app->comm, &app->grid, &app->local, app->field->apar_host, fname_apar);
+    if (app->use_gpu) {
+      gkyl_array_copy(app->field->apar, app->field->apar_host);
+    }
+  }
+
+  rstat = header_from_file(app, fname_apardot);
+  if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
+    rstat.io_status = gkyl_comm_array_read(
+      app->comm, &app->grid, &app->local, app->field->apardot_host, fname_apardot
+    );
+    if (app->use_gpu) {
+      gkyl_array_copy(app->field->apardot, app->field->apardot_host);
+    }
   }
 
   return rstat;
@@ -4928,6 +5203,21 @@ gkyl_gyrokinetic_app_from_frame_field(gkyl_gyrokinetic_app *app, int frame)
   app->field->is_first_energy_write_call = false; // Append to existing diagnostic.
   app->field->is_first_energy_dot_write_call = false; // Append to existing diagnostic.
   cstr_drop(&fileNm);
+
+  return rstat;
+}
+
+struct gkyl_app_restart_status
+gkyl_gyrokinetic_app_from_frame_em(gkyl_gyrokinetic_app *app, int frame)
+{
+  cstr fileNm_apar = cstr_from_fmt("%s-%s_%d.gkyl", app->name, "apar", frame);
+  cstr fileNm_apardot = cstr_from_fmt("%s-%s_%d.gkyl", app->name, "apardot", frame);
+  struct gkyl_app_restart_status rstat =
+    gkyl_gyrokinetic_app_from_file_em(app, fileNm_apar.str, fileNm_apardot.str);
+  app->field->is_first_energy_write_call = false; // Append to existing diagnostic.
+  app->field->is_first_energy_dot_write_call = false; // Append to existing diagnostic.
+  cstr_drop(&fileNm_apar);
+  cstr_drop(&fileNm_apardot);
 
   return rstat;
 }
@@ -5032,6 +5322,17 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
     gk_field_adiabatic_init(app, app->field);
   }
 
+  // Likewise for the FLR models that remove the gyroaveraged minus gyrocenter density of the
+  // initial condition: the first gyroaverage of the density stores it.
+  for (int i = 0; i < app->num_species; i++) {
+    struct gk_species *gks = &app->species[i];
+    if (gks->flr.dens_offset_from_ic) {
+      gk_species_apply_ic(app, gks, 0.0);
+      gk_species_moment_calc(app, &gks->m0, gks->local, app->local, gks->f);
+      gk_species_flr_gyroaverage_mom(app, gks, &gks->flr, &gks->m0, gks->f, gks->m0_gyroavg);
+    }
+  }
+
   for (int i = 0; i < app->num_species; ++i) {
     if (!app->species[i].info.is_static) {
       rstat = gkyl_gyrokinetic_app_from_frame_species(app, i, frame);
@@ -5049,10 +5350,12 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
   if (rstat.io_status == GKYL_ARRAY_RIO_SUCCESS) {
     // Compute the fields and apply BCs.
     struct gkyl_array *distf[app->num_species];
+    struct gkyl_array *distfdot[app->num_species];
     struct gkyl_array **bflux[app->num_species];
     struct gkyl_array *distf_neut[app->num_neut_species];
     for (int i = 0; i < app->num_species; ++i) {
       distf[i] = app->species[i].f;
+      distfdot[i] = app->species[i].f1;
       bflux[i] = app->species[i].step_moms.rate;
     }
     for (int i = 0; i < app->num_neut_species; ++i) {
@@ -5063,6 +5366,23 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
       // MF 2024/09/27/: Need the cast here for consistency. Fixing
       // this may require removing 'const' from a lot of places.
       gyrokinetic_calc_field(app, rstat.stime, (const struct gkyl_array **)distf);
+
+      if (app->field->is_em) {
+        if (app->field->calc_init_apar) {
+          // Compute Apar.
+          gk_field_accumulate_current_dens(app, app->field, (const struct gkyl_array **)distf);
+          gk_field_calc_apar_ic(app, app->field, app->field->apar);
+          // We also compute Apardot here to output the first frame.
+          for (int i = 0; i < app->num_species; ++i) {
+            struct gk_species *gk_s = &app->species[i];
+            gk_species_rhs_em_complete(app, gk_s, distf[i], distfdot[i], bflux[i]);
+          }
+          gk_field_em_rhs(app, app->field, (const struct gkyl_array **)distf, distfdot);
+        } else {
+          // Load Apar and Apardot from last frame.
+          gkyl_gyrokinetic_app_from_frame_em(app, frame);
+        }
+      }
     } else {
       // Read the t=0 field.
       gkyl_gyrokinetic_app_from_frame_field(app, 0);
@@ -5077,7 +5397,6 @@ gkyl_gyrokinetic_app_read_from_frame(gkyl_gyrokinetic_app *app, int frame)
     // and adapt the source. The surface fluxes use the ghost cells of f.
     for (int i = 0; i < app->num_species; ++i) {
       struct gk_species *gks = &app->species[i];
-      gks->gyroaverage(app, gks, app->field->phi_smooth, gks->gyro_phi);
       gk_species_collisionless_flux(app, gks, &gks->collisionless, distf[i]);
       gk_species_bflux_rhs(app, &gks->bflux, distf[i], gks->f1);
       gk_species_bflux_calc_moms(app, &gks->bflux, gks->f1, bflux[i]);
@@ -5144,6 +5463,17 @@ gkyl_gyrokinetic_app_release(gkyl_gyrokinetic_app *app)
   gyrokinetic_fdot_args_release(&app->fdot_args);
 
   gkyl_array_release(app->jacobtot_inv_weak);
+  if (app->omegaH_em) {
+    gkyl_array_release(app->omegaH_A);
+    gkyl_array_release(app->omegaH_GA);
+    gkyl_array_release(app->omegaH_num);
+    gkyl_array_release(app->omegaH_den);
+    if (app->use_gpu) {
+      gkyl_cu_free(app->omegaH_red);
+    } else {
+      gkyl_free(app->omegaH_red);
+    }
+  }
   gkyl_array_release(app->delta_ts_x_lo);
   gkyl_array_release(app->delta_ts_x_up);
   gkyl_gk_geometry_release(app->gk_geom);
@@ -5240,9 +5570,7 @@ gkyl_gyrokinetic_app_reset_field(
 {
   app->field->info.is_static = field_inp.is_static;
   app->field->update_field = !field_inp.is_static;
-  if (app->field->update_field) {
-    app->calc_field_func = gyrokinetic_calc_field_enabled;
-  } else {
-    app->calc_field_func = gyrokinetic_calc_field_disabled;
-  }
+
+  app->calc_field_func = app->field->update_field ? gyrokinetic_calc_field_enabled :
+                                                    gyrokinetic_calc_field_disabled;
 }

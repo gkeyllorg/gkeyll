@@ -96,11 +96,12 @@ struct gkyl_gyrokinetic_projection {
 // Balance diagnostics: time rate of change of a conserved quantity vs its
 // sources and boundary fluxes. The particle balance is that of the number of
 // particles, sum_s int f. The energy balance is that of the energy
-// sum_s int H f - E_field + int rho_bg phi, with E_field the field energy and
-// rho_bg the background charge density of the adiabatic species (both absent
-// with a static field). The energy balance of a single species omits the field
-// terms, so its error is the energy the species exchanges with the field.
-// App totals include dynamic charged and neutral species.
+// sum_s int H f - E_field + E_apar + int rho_bg phi, with E_field the field
+// energy, E_apar = int |grad_perp A_par|^2/(2 mu0) the A_parallel energy (if
+// electromagnetic) and rho_bg the background charge density of the adiabatic
+// species (all absent with a static field). The energy balance of a single
+// species omits the field terms, so its error is the energy the species
+// exchanges with the field. App totals include dynamic charged and neutral species.
 enum gkyl_gyrokinetic_balance_diag {
   GKYL_GK_BALANCE_PARTICLE = 0, // Particle balance.
   GKYL_GK_BALANCE_ENERGY, // Energy balance.
@@ -124,17 +125,22 @@ struct gkyl_phase_diagnostics_inp {
 // Parameters for collisionless terms.
 struct gkyl_gyrokinetic_collisionless {
   enum gkyl_gk_collisionless_type type; // Type of collisionless terms.
+  bool no_by; // Whether to neglect the toroidal field (b_y=0)
   bool write_diagnostics; // Whether to output diagnostics.
   double scale_factor; // Factor multiplying collisionless terms (should be > 0).
   // Passive advection speeds in x, y, z (for GKYL_GK_COLLISIONLESS_PASSIVE).
   // Assumes no advection/dependence on vpar/mu. Should return cdim values.
   evalf_t passive_speeds;
   void *passive_speeds_ctx; // Context for passive_speeds.
-  // Static background distribution F0 (for GKYL_GK_COLLISIONLESS_ES_DELTAF and
-  // GKYL_GK_COLLISIONLESS_ES_DELTAF_LINEAR), assumed to be an equilibrium in the absence
-  // of a potential. The species then evolves the perturbation df = f - F0. Other inputs
-  // (initial condition, fixed-function BCs, target of a static BGK source) are still given
-  // as full distributions, from which F0 is subtracted.
+  // Whether to evolve the full distribution (default) or its perturbation df = f - F0 around
+  // a static background F0 (delta-f), with or without the nonlinear terms. Available for
+  // GKYL_GK_COLLISIONLESS_ES and GKYL_GK_COLLISIONLESS_EM.
+  enum gkyl_gk_deltaf_type deltaf;
+  // Static background distribution F0 of the delta-f model, assumed to be an equilibrium
+  // in the absence of perturbed fields (its charge density and parallel current do not
+  // enter the field equations). Other inputs (initial condition, fixed-function BCs,
+  // target of a static BGK source) are still given as full distributions, from which F0 is
+  // subtracted.
   struct gkyl_gyrokinetic_projection background;
 };
 
@@ -281,7 +287,8 @@ struct gkyl_gyrokinetic_core_parallel_bcs {
   ); // Upper twist-shift function.
   void *lower_shift_ctx; // Context for lower twist-shift function.
   void *upper_shift_ctx; // Context for upper twist-shift function.
-  bool ts_field_dg; // Keep the shifted potential ghost field discontinuous in x-y (default false).
+  bool
+    ts_field_dg; // Keep the shifted phi (and Apar) ghost field discontinuous in x-y (default false).
   int ts_upsample_factor; // Twist-shift supersampling factor (default 4), set to -1 to disable filter.
   int ts_filter_half_width; // Twist-shift filter stencil half-width in cells of the simulation grid (default 1), set to -1 to disable filter.
   double
@@ -404,11 +411,9 @@ struct gkyl_gyrokinetic_scaling_inp {
 };
 
 // Parameters in FLR effects.
-struct gkyl_gyrokinetic_flr {
-  enum gkyl_gk_flr_type type;
-  double Tperp; // Perp temperature used to evaluate gyroradius.
-  double bmag; // Magnetic field used to evaluate gyroradius. If not provided
-  // it'll use B in the center of the domain.
+// Field FLR parameters.
+struct gkyl_gyrokinetic_field_flr {
+  enum gkyl_gk_flr_type type; // FLR model (GKYL_GK_FLR_NONE disables FLR effects).
 };
 
 struct gkyl_gyrokinetic_correct_inp {
@@ -515,7 +520,9 @@ struct gkyl_gyrokinetic_species {
 
   double polarization_density; // Density factor in LHS of quasineutrality eqn.
 
-  // Whether to scale the density using a polarization solve
+  // Whether to scale the initial density of this species so the charge density, with the
+  // gyroaveraged densities, is the polarization density of the field's polarization_potential,
+  // or zero without one (FLR effects only).
   bool scale_with_polarization;
 
   int num_diag_moments; // number of diagnostic moments
@@ -531,7 +538,7 @@ struct gkyl_gyrokinetic_species {
 
   struct gkyl_gyrokinetic_collisionless collisionless; // Collisionless terms.
 
-  struct gkyl_gyrokinetic_flr flr; // Options for FLR effects.
+  bool flr; // Whether this species has FLR effects.
 
   // Diagnostics of the fluxes of f at position-space boundaries.
   struct gkyl_phase_diagnostics_inp boundary_flux_diagnostics;
@@ -627,6 +634,8 @@ struct gkyl_gyrokinetic_field {
   enum gkyl_gkfield_id gkfield_id;
   bool is_static; // =true field does not change in time.
   bool zero_init_field; // =true doesn't compute the initial field.
+  bool
+    calc_init_apar; // Whether to calculate the initial Apar from the initial condition of the distribution function.
 
   double polarization_bmag; // B factor in the polarization density.
   double kperpSq; // kperp^2 parameter for 1D field equations
@@ -635,6 +644,12 @@ struct gkyl_gyrokinetic_field {
   double electron_mass, electron_charge, electron_temp;
 
   struct gkyl_gyrokinetic_bc poisson_bcs[2 * GKYL_MAX_CDIM];
+
+  // parameters for EMGK
+  struct gkyl_gyrokinetic_bc ampere_bcs[2 * GKYL_MAX_CDIM];
+  double mu0; // Magnetic permeability of free space.
+  bool remove_em_zonal; // Whether to remove zonal component.
+  bool is_apar_static; // =true Apar at initial time is used for all time steps.
 
   bool time_rate_diagnostics; // Writes the time rate of change of field energy.
 
@@ -651,6 +666,8 @@ struct gkyl_gyrokinetic_field {
   void *init_field_profile_ctx;
 
   struct gkyl_poisson_bias_line_list *bias_line_list; // Biased lines constraining the solution.
+
+  struct gkyl_gyrokinetic_field_flr flr; // Options for FLR effects.
 };
 
 struct gkyl_gyrokinetic_eirene {
@@ -685,7 +702,8 @@ struct gkyl_gk {
   struct gkyl_gyrokinetic_geometry geometry; // Geometry input struct.
 
   double cfl_frac; // CFL fraction to use (default 1.0).
-  double cfl_frac_omegaH; // CFL fraction used for the omega_H dt (default 1.0).
+  double cfl_frac_omegaH; // CFL fraction used for the omega_H dt (default 1.7).
+  bool omegaH_es_only; // Use the electrostatic omega_H dt bound also when solving EM fields.
 
   // App level diagnostics.
   struct gkyl_phase_diagnostics_inp diagnostics;
@@ -770,6 +788,8 @@ struct gkyl_gyrokinetic_stat {
   double field_tm; // Time to compute fields.
   double field_phi_rhs_tm; // Time spent on poisson eqn RHS.
   double field_phi_solve_tm; // Time spent to solve poisson eqn.
+  double field_apar_rhs_tm; // Time spent on parallel Ampere eqn RHS.
+  double field_apar_solve_tm; // Time spent to solve parallel Ampere eqn.
 
   double bc_tm; // Time to compute BCs.
   double species_bc_tm; // Time to compute species BCs.

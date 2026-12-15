@@ -14,14 +14,16 @@ typedef double (*gk_collisionless_flux_surf_t)(
   const double *w, const double *dxv, const double *vmap, const double *vmapSq, const double q_,
   const double m_, const struct gkyl_dg_surf_geom *dgs, const struct gkyl_gk_dg_surf_geom *gkdgs,
   const double *bmag, const double *jacobgeo_rat_surfL, const double *jacobgeo_rat_surfR,
-  const double *phi, const double *JfL, const double *JfR, double *GKYL_RESTRICT flux_surf
+  const double *phi, const double *apar, const double *apardot, const double *JfL,
+  const double *JfR, double *GKYL_RESTRICT flux_surf
 );
 
 typedef double (*gk_collisionless_flux_surfvpar_t)(
   const double *w, const double *dxv, const double *vmap_prime_l, const double *vmap_prime_r,
   const double *vmap, const double *vmapSq, const double q_, const double m_,
   const struct gkyl_dg_vol_geom *dgv, const struct gkyl_gk_dg_vol_geom *gkdgv, const double *bmag,
-  const double *phi, const double *JfL, const double *JfR, double *GKYL_RESTRICT flux_surf
+  const double *phi, const double *apar, const double *apardot, const double *JfL,
+  const double *JfR, double *GKYL_RESTRICT flux_surf
 );
 
 // Kernels that evolve the perturbation around a static background (delta-f).
@@ -29,16 +31,18 @@ typedef double (*gk_collisionless_flux_deltaf_surf_t)(
   const double *w, const double *dxv, const double *vmap, const double *vmapSq, const double q_,
   const double m_, const struct gkyl_dg_surf_geom *dgs, const struct gkyl_gk_dg_surf_geom *gkdgs,
   const double *bmag, const double *jacobgeo_rat_surfL, const double *jacobgeo_rat_surfR,
-  const double *phi, const double nonlin_fac, const double *Jf0L, const double *Jf0R,
-  const double *JfL, const double *JfR, double *GKYL_RESTRICT flux_surf
+  const double *phi, const double *apar, const double *apardot, const double nonlin_fac,
+  const double *Jf0L, const double *Jf0R, const double *JfL, const double *JfR,
+  double *GKYL_RESTRICT flux_surf
 );
 
 typedef double (*gk_collisionless_flux_deltaf_surfvpar_t)(
   const double *w, const double *dxv, const double *vmap_prime_l, const double *vmap_prime_r,
   const double *vmap, const double *vmapSq, const double q_, const double m_,
   const struct gkyl_dg_vol_geom *dgv, const struct gkyl_gk_dg_vol_geom *gkdgv, const double *bmag,
-  const double *phi, const double nonlin_fac, const double *Jf0L, const double *Jf0R,
-  const double *JfL, const double *JfR, double *GKYL_RESTRICT flux_surf
+  const double *phi, const double *apar, const double *apardot, const double nonlin_fac,
+  const double *Jf0L, const double *Jf0R, const double *JfL, const double *JfR,
+  double *GKYL_RESTRICT flux_surf
 );
 
 // The cv_index[cd].vdim[vd] is used to index the various list of
@@ -79,11 +83,11 @@ struct gkyl_gk_collisionless_flux {
   // at upper configuration space edge
   gk_collisionless_flux_surfvpar_t
     flux_surfvpar[1]; // kernel for computing surface expansion of phase space flux alpha
-  // Kernels for delta-f types, at lower cell surfaces and at the upper conf-space edge.
+  // Kernels of the delta-f model, at lower cell surfaces and at the upper conf-space edge.
   gk_collisionless_flux_deltaf_surf_t deltaf_flux_surf[GKYL_MAX_CDIM];
   gk_collisionless_flux_deltaf_surf_t deltaf_flux_surf_edge_up[GKYL_MAX_CDIM];
   gk_collisionless_flux_deltaf_surfvpar_t deltaf_flux_surfvpar[1];
-  double nonlin_fac; // Delta-f types: =1 to include the nonlinear term, =0 otherwise.
+  double nonlin_fac; // Delta-f model: =1 to include the nonlinear terms, =0 otherwise.
   double charge, mass;
   const struct gk_geometry *gk_geom; // Pointer to geometry struct.
   const struct gkyl_dg_geom *dg_geom; // Pointer to vol dg geometry struct.
@@ -606,7 +610,8 @@ choose_gk_collisionless_flux_deltaf_surf_vpar_kern(int cdim, int vdim, int poly_
 struct gkyl_gk_collisionless_flux *gkyl_gk_collisionless_flux_cu_dev_new(
   const struct gkyl_rect_grid *phase_grid, const struct gkyl_basis *conf_basis,
   const struct gkyl_basis *phase_basis, double charge, double mass,
-  enum gkyl_gk_collisionless_type collless_type, const struct gk_geometry *gk_geom,
+  enum gkyl_gk_collisionless_type type, const bool no_by, const bool complete_em,
+  enum gkyl_gk_deltaf_type deltaf, const struct gk_geometry *gk_geom,
   const struct gkyl_dg_geom *dg_geom, const struct gkyl_gk_dg_geom *gk_dg_geom,
   const struct gkyl_velocity_map *vel_map, const enum gkyl_gyrokinetic_bc_type *bctype_conf
 );
@@ -617,8 +622,9 @@ struct gkyl_gk_collisionless_flux *gkyl_gk_collisionless_flux_cu_dev_new(
 void gkyl_gk_collisionless_flux_surf_cu(
   struct gkyl_gk_collisionless_flux *up, const struct gkyl_range *conf_range,
   const struct gkyl_range *phase_range, const struct gkyl_range *conf_ext_range,
-  const struct gkyl_range *phase_ext_range, const struct gkyl_array *phi,
-  const struct gkyl_array *fin, struct gkyl_array *flux_surf, struct gkyl_array *cflrate
+  const struct gkyl_range *phase_ext_range, const struct gkyl_array *phi, int num_mu,
+  const struct gkyl_array *apar, const struct gkyl_array *apardot, const struct gkyl_array *fin,
+  struct gkyl_array *flux_surf, struct gkyl_array *cflrate
 );
 
 /**
@@ -628,8 +634,8 @@ void gkyl_gk_collisionless_flux_surf_cu(
 void gkyl_gk_collisionless_flux_surf_deltaf_cu(
   struct gkyl_gk_collisionless_flux *up, const struct gkyl_range *conf_range,
   const struct gkyl_range *phase_range, const struct gkyl_range *conf_ext_range,
-  const struct gkyl_range *phase_ext_range, const struct gkyl_array *phi,
-  const struct gkyl_array *f0, const struct gkyl_array *fin, struct gkyl_array *flux_surf,
-  struct gkyl_array *cflrate
+  const struct gkyl_range *phase_ext_range, const struct gkyl_array *phi, int num_mu,
+  const struct gkyl_array *apar, const struct gkyl_array *apardot, const struct gkyl_array *f0,
+  const struct gkyl_array *fin, struct gkyl_array *flux_surf, struct gkyl_array *cflrate
 );
 #endif

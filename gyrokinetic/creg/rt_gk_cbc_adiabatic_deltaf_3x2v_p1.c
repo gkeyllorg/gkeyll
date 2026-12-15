@@ -662,8 +662,8 @@ main(int argc, char **argv)
     // Evolve the perturbation around the equilibrium Maxwellian.
     .collisionless =
       {
-        .type = ctx.linear ? GKYL_GK_COLLISIONLESS_ES_DELTAF_LINEAR :
-                             GKYL_GK_COLLISIONLESS_ES_DELTAF,
+        .type = GKYL_GK_COLLISIONLESS_ES,
+        .deltaf = ctx.linear ? GKYL_GK_DELTAF_LINEAR : GKYL_GK_DELTAF_NONLINEAR,
         .background = ion_bc,
       },
 

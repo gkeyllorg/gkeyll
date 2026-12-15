@@ -228,7 +228,9 @@ enum gkyl_vel_edge {
 // Identifiers for FLR models (in gyrokinetics).
 enum gkyl_gk_flr_type {
   GKYL_GK_FLR_NONE = 0, // No FLR effects.
-  GKYL_GK_FLR_PADE_CONST // Pade-based approx. w/ const. rho_ts=sqrt(Tperp_s/m_s)
+  // Pade approximant of the gyroaverage with the gyroradius of each mu cell, and long
+  // wavelength polarization (Ishizawa et al., Phys. Plasmas 26, 082301 (2019)).
+  GKYL_GK_FLR_PADE_MU
 };
 
 // Gyrokinetic anomaous diffusion models.
@@ -241,13 +243,15 @@ enum gkyl_gk_anomalous_diff_id {
 enum gkyl_gk_collisionless_type {
   GKYL_GK_COLLISIONLESS_NONE = 0, // Turns off collisionless terms.
   GKYL_GK_COLLISIONLESS_ES, // Electrostatic.
-  GKYL_GK_COLLISIONLESS_ES_NO_BY, // Electrostatic, w/o toroidal field (b_y=0).
-  GKYL_GK_COLLISIONLESS_EM_BPERP, // Electromagnetic with B_perp fluctuations.
-  GKYL_GK_COLLISIONLESS_EM_BPAR, // Electromagnetic with B_par fluctuations.
   GKYL_GK_COLLISIONLESS_EM, // Electromagnetic with B_perp and B_par fluctuations.
   GKYL_GK_COLLISIONLESS_NEUTRAL, // Neutral collisionless terms.
-  GKYL_GK_COLLISIONLESS_PASSIVE, // Passive advection (for dev/debug).
-  // Electrostatic, evolving the perturbation around a static background (delta-f).
-  GKYL_GK_COLLISIONLESS_ES_DELTAF,
-  GKYL_GK_COLLISIONLESS_ES_DELTAF_LINEAR // Electrostatic delta-f w/o the nonlinear term.
+  GKYL_GK_COLLISIONLESS_PASSIVE // Passive advection (for dev/debug).
+};
+
+// Whether the gyrokinetic collisionless terms evolve the full distribution or its
+// perturbation around a static background (delta-f).
+enum gkyl_gk_deltaf_type {
+  GKYL_GK_DELTAF_NONE = 0, // Evolve the full distribution (full-f).
+  GKYL_GK_DELTAF_NONLINEAR, // Evolve the perturbation, keeping the nonlinear terms.
+  GKYL_GK_DELTAF_LINEAR // Evolve the perturbation with the linearized equation.
 };

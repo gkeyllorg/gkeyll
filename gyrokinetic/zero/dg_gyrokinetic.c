@@ -42,6 +42,7 @@ gkyl_gyrokinetic_set_auxfields(
   struct dg_gyrokinetic *gyrokinetic = container_of(eqn, struct dg_gyrokinetic, eqn);
   gyrokinetic->auxfields.flux_surf = auxin.flux_surf;
   gyrokinetic->auxfields.phi = auxin.phi;
+  gyrokinetic->auxfields.num_mu = auxin.num_mu > 1 ? auxin.num_mu : 1;
   gyrokinetic->auxfields.apar = auxin.apar;
   gyrokinetic->auxfields.apardot = auxin.apardot;
   gyrokinetic->auxfields.f0 = auxin.f0;
@@ -51,14 +52,16 @@ struct gkyl_dg_eqn *
 gkyl_dg_gyrokinetic_new(
   const struct gkyl_basis *cbasis, const struct gkyl_basis *pbasis,
   const struct gkyl_range *conf_range, const struct gkyl_range *phase_range, const double charge,
-  const double mass, enum gkyl_gk_collisionless_type collless_type,
-  const struct gk_geometry *gk_geom, const struct gkyl_velocity_map *vel_map, bool use_gpu
+  const double mass, enum gkyl_gk_collisionless_type collless_type, const bool no_by,
+  const bool complete_em, enum gkyl_gk_deltaf_type deltaf, const struct gk_geometry *gk_geom,
+  const struct gkyl_velocity_map *vel_map, bool use_gpu
 )
 {
 #ifdef GKYL_HAVE_CUDA
   if (use_gpu) {
     return gkyl_dg_gyrokinetic_cu_dev_new(
-      cbasis, pbasis, conf_range, phase_range, charge, mass, collless_type, gk_geom, vel_map
+      cbasis, pbasis, conf_range, phase_range, charge, mass, collless_type, no_by, complete_em,
+      deltaf, gk_geom, vel_map
     );
   }
 #endif
@@ -79,7 +82,12 @@ gkyl_dg_gyrokinetic_new(
   gyrokinetic->eqn.boundary_surf_term = boundary_surf;
   gyrokinetic->eqn.boundary_diag_term = boundary_diag;
 
-  const gkyl_dg_gyrokinetic_vol_kern_list *vol_kernels, *vol_no_by_kernels, *vol_deltaf_kernels;
+  const gkyl_dg_gyrokinetic_vol_es_kern_list *vol_kernels, *vol_no_by_kernels;
+  const gkyl_dg_gyrokinetic_vol_add_apar_kern_list *vol_add_apar_kernels;
+  const gkyl_dg_gyrokinetic_vol_add_apardot_kern_list *vol_add_apardot_kernels;
+  const gkyl_dg_gyrokinetic_deltaf_vol_es_kern_list *vol_deltaf_kernels;
+  const gkyl_dg_gyrokinetic_deltaf_vol_add_apar_kern_list *vol_deltaf_add_apar_kernels;
+  const gkyl_dg_gyrokinetic_deltaf_vol_add_apardot_kern_list *vol_deltaf_add_apardot_kernels;
   const gkyl_dg_gyrokinetic_surf_kern_list *surf_x_kernels;
   const gkyl_dg_gyrokinetic_surf_kern_list *surf_y_kernels;
   const gkyl_dg_gyrokinetic_surf_kern_list *surf_z_kernels;
@@ -91,7 +99,9 @@ gkyl_dg_gyrokinetic_new(
 
   switch (cbasis->b_type) {
     case GKYL_BASIS_MODAL_SERENDIPITY:
-      vol_kernels = ser_vol_kernels;
+      vol_kernels = ser_vol_es_kernels;
+      vol_add_apar_kernels = ser_add_apar_vol_kernels;
+      vol_add_apardot_kernels = ser_add_apardot_vol_kernels;
       surf_x_kernels = ser_surf_x_kernels;
       surf_y_kernels = ser_surf_y_kernels;
       surf_z_kernels = ser_surf_z_kernels;
@@ -101,8 +111,11 @@ gkyl_dg_gyrokinetic_new(
       boundary_surf_z_kernels = ser_boundary_surf_z_kernels;
       boundary_surf_vpar_kernels = ser_boundary_surf_vpar_kernels;
 
-      vol_no_by_kernels = ser_no_by_vol_kernels;
-      vol_deltaf_kernels = ser_deltaf_vol_kernels;
+      vol_no_by_kernels = ser_no_by_vol_es_kernels;
+
+      vol_deltaf_kernels = ser_deltaf_vol_es_kernels;
+      vol_deltaf_add_apar_kernels = ser_deltaf_add_apar_vol_kernels;
+      vol_deltaf_add_apardot_kernels = ser_deltaf_add_apardot_vol_kernels;
       break;
 
     default:
@@ -110,16 +123,52 @@ gkyl_dg_gyrokinetic_new(
       break;
   }
 
-  if (collless_type == GKYL_GK_COLLISIONLESS_ES) {
-    gyrokinetic->eqn.vol_term = CK(vol_kernels, cdim, vdim, poly_order);
-  } else if (collless_type == GKYL_GK_COLLISIONLESS_ES_NO_BY) {
-    gyrokinetic->eqn.vol_term = CK(vol_no_by_kernels, cdim, vdim, poly_order);
-  } else if (collless_type == GKYL_GK_COLLISIONLESS_ES_DELTAF ||
-             collless_type == GKYL_GK_COLLISIONLESS_ES_DELTAF_LINEAR) {
-    gyrokinetic->eqn.vol_term = CK(vol_deltaf_kernels, cdim, vdim, poly_order);
-    assert(gyrokinetic->eqn.vol_term);
+  gyrokinetic->eqn.vol_term = kernel_dg_gyrokinetic_vol;
+
+  if (no_by) {
+    gyrokinetic->vol_es_kernel = CK(vol_no_by_kernels, cdim, vdim, poly_order);
+  } else {
+    gyrokinetic->vol_es_kernel = CK(vol_kernels, cdim, vdim, poly_order);
   }
-  gyrokinetic->nonlin_fac = collless_type == GKYL_GK_COLLISIONLESS_ES_DELTAF ? 1.0 : 0.0;
+
+  // Setup electromagnetic terms if needed.
+  bool is_em = (collless_type == GKYL_GK_COLLISIONLESS_EM);
+  gyrokinetic->vol_add_apar_kernel = dg_gyrokinetic_add_apar_vol_none;
+  gyrokinetic->vol_add_apardot_kernel = dg_gyrokinetic_add_apardot_vol_none;
+  if (is_em) {
+    if (complete_em) {
+      // We complete with Apardot contribution to get the full GK RHS.
+      gyrokinetic->vol_es_kernel = dg_gyrokinetic_vol_none;
+      gyrokinetic->vol_add_apar_kernel = dg_gyrokinetic_add_apar_vol_none;
+      gyrokinetic->vol_add_apardot_kernel = CK(vol_add_apardot_kernels, cdim, vdim, poly_order);
+    } else {
+      // We build for Ohm's law RHS (no Apardot contribution).
+      gyrokinetic->vol_es_kernel = gyrokinetic->vol_es_kernel; // no change to ES kernel
+      gyrokinetic->vol_add_apar_kernel = CK(vol_add_apar_kernels, cdim, vdim, poly_order);
+      gyrokinetic->vol_add_apardot_kernel = dg_gyrokinetic_add_apardot_vol_none;
+    }
+  }
+
+  // Kernels evolving the perturbation around a static background (delta-f), with the
+  // same split of the electromagnetic terms.
+  gyrokinetic->nonlin_fac = deltaf == GKYL_GK_DELTAF_NONLINEAR ? 1.0 : 0.0;
+  gyrokinetic->vol_deltaf_es_kernel = dg_gyrokinetic_deltaf_vol_none;
+  gyrokinetic->vol_deltaf_add_apar_kernel = dg_gyrokinetic_deltaf_add_apar_vol_none;
+  gyrokinetic->vol_deltaf_add_apardot_kernel = dg_gyrokinetic_deltaf_add_apardot_vol_none;
+  if (deltaf != GKYL_GK_DELTAF_NONE) {
+    assert(!no_by); // There are no delta-f kernels without toroidal field.
+    gyrokinetic->eqn.vol_term = kernel_dg_gyrokinetic_deltaf_vol;
+    if (is_em && complete_em) {
+      gyrokinetic->vol_deltaf_add_apardot_kernel =
+        CK(vol_deltaf_add_apardot_kernels, cdim, vdim, poly_order);
+    } else {
+      gyrokinetic->vol_deltaf_es_kernel = CK(vol_deltaf_kernels, cdim, vdim, poly_order);
+      if (is_em) {
+        gyrokinetic->vol_deltaf_add_apar_kernel =
+          CK(vol_deltaf_add_apar_kernels, cdim, vdim, poly_order);
+      }
+    }
+  }
 
   gyrokinetic->surf[0] = CK(surf_x_kernels, cdim, vdim, poly_order);
   if (cdim > 1) {
@@ -154,6 +203,7 @@ gkyl_dg_gyrokinetic_new(
   gyrokinetic->vel_map = gkyl_velocity_map_acquire(vel_map);
   gyrokinetic->auxfields.flux_surf = 0;
   gyrokinetic->auxfields.phi = 0;
+  gyrokinetic->auxfields.num_mu = 1;
   gyrokinetic->auxfields.apar = 0;
   gyrokinetic->auxfields.apardot = 0;
   gyrokinetic->auxfields.f0 = 0;

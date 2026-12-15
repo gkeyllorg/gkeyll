@@ -31,7 +31,22 @@ gk_species_collisionless_flux_enabled(
   // where they are not defined.
   gkyl_gk_collisionless_flux_surf(
     gkcls->surf_flux_op, &app->local, &species->local, &app->local_ext, &species->local_ext,
-    species->gyro_phi, fin, gkcls->flux_surf, species->cflrate
+    species->hamil_phi, species->hamil_num_mu, species->gyro_apar, species->gyro_apardot, fin,
+    gkcls->flux_surf, species->cflrate
+  );
+}
+
+static void
+gk_species_collisionless_flux_em_enabled(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
+  const struct gkyl_array *fin
+)
+{
+  // Compute the surface expansion of the phase space flux for ES + Apar contributions.
+  gkyl_gk_collisionless_flux_surf(
+    gkcls->surf_flux_em_complete_op, &app->local, &species->local, &app->local_ext,
+    &species->local_ext, species->hamil_phi, species->hamil_num_mu, species->gyro_apar,
+    species->gyro_apardot, fin, gkcls->flux_surf, species->cflrate
   );
 }
 
@@ -42,40 +57,95 @@ gk_species_collisionless_flux_deltaf(
 )
 {
   // Compute the surface expansion of the phase space flux of the perturbation
-  // fin, including that of the background due to the potential.
+  // fin, including that of the background due to the perturbed fields.
   gkyl_gk_collisionless_flux_surf_deltaf(
     gkcls->surf_flux_op, &app->local, &species->local, &app->local_ext, &species->local_ext,
-    species->gyro_phi, gkcls->f0, fin, gkcls->flux_surf, species->cflrate
+    species->hamil_phi, species->hamil_num_mu, species->gyro_apar, species->gyro_apardot, gkcls->f0,
+    fin, gkcls->flux_surf, species->cflrate
   );
 }
 
-static double
-gk_species_collisionless_dens_max_evolved(
+static void
+gk_species_collisionless_flux_em_deltaf(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
   const struct gkyl_array *fin
 )
 {
-  // Maximum density of the distribution being evolved (using cell centers).
-  gk_species_moment_calc(app, &species->m0, species->local, app->local, fin);
-  gkyl_array_reduce_range(species->m0_max, species->m0.marr, GKYL_MAX, &app->local);
-
-  double m0_max[1];
-  if (app->use_gpu) {
-    gkyl_cu_memcpy(m0_max, species->m0_max, sizeof(double), GKYL_CU_MEMCPY_D2H);
-  } else {
-    m0_max[0] = species->m0_max[0];
-  }
-  return m0_max[0];
+  // Same as gk_species_collisionless_flux_em_enabled, for a perturbation.
+  gkyl_gk_collisionless_flux_surf_deltaf(
+    gkcls->surf_flux_em_complete_op, &app->local, &species->local, &app->local_ext,
+    &species->local_ext, species->hamil_phi, species->hamil_num_mu, species->gyro_apar,
+    species->gyro_apardot, gkcls->f0, fin, gkcls->flux_surf, species->cflrate
+  );
 }
 
-static double
-gk_species_collisionless_dens_max_background(
+static void
+gk_species_collisionless_total_dens_evolved(
   gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
   const struct gkyl_array *fin
 )
 {
-  // Maximum density of the static background (computed at initialization).
-  return gkcls->f0_dens_max;
+  // Density of the distribution being evolved.
+  gk_species_moment_calc(app, &species->m0, species->local, app->local, fin);
+}
+
+static void
+gk_species_collisionless_total_dens_deltaf_linear(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
+  const struct gkyl_array *fin
+)
+{
+  // Density of the static background (computed at initialization).
+  gkyl_array_set_range(species->m0.marr, 1.0, gkcls->f0_m0, &app->local);
+}
+
+static void
+gk_species_collisionless_total_dens_deltaf_nonlinear(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
+  const struct gkyl_array *fin
+)
+{
+  // Density of the static background plus that of the perturbation.
+  gk_species_moment_calc(app, &species->m0, species->local, app->local, fin);
+  gkyl_array_accumulate_range(species->m0.marr, 1.0, gkcls->f0_m0, &app->local);
+}
+
+static void
+gk_species_collisionless_total_dens_gyroavg_evolved(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
+  const struct gkyl_array *fin
+)
+{
+  // Gyroaveraged density of the distribution being evolved.
+  gk_species_moment_calc(app, &species->m0, species->local, app->local, fin);
+  gk_species_flr_gyroaverage_mom(
+    app, species, &species->flr, &species->m0, fin, species->m0_gyroavg
+  );
+}
+
+static void
+gk_species_collisionless_total_dens_gyroavg_deltaf_linear(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
+  const struct gkyl_array *fin
+)
+{
+  // Density of the static background (computed at initialization). It is not gyroaveraged:
+  // the gyroaveraged minus gyrocenter density of a background is not a physical FLR effect
+  // (models that gyroaverage the density of a full distribution remove that of its initial
+  // condition).
+  gkyl_array_set_range(species->m0_gyroavg, 1.0, gkcls->f0_m0, &app->local);
+}
+
+static void
+gk_species_collisionless_total_dens_gyroavg_deltaf_nonlinear(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
+  const struct gkyl_array *fin
+)
+{
+  // Density of the static background (see the linear case) plus the gyroaveraged density
+  // of the perturbation.
+  gk_species_collisionless_total_dens_gyroavg_evolved(app, species, gkcls, fin);
+  gkyl_array_accumulate_range(species->m0_gyroavg, 1.0, gkcls->f0_m0, &app->local);
 }
 
 static void
@@ -112,8 +182,30 @@ gk_species_collisionless_rhs_enabled(
 
   gkcls->flux_func(app, species, gkcls, fin);
 
+  species->bc_ts_flux_func(app, species, fin, rhs);
+
   gkyl_dg_updater_gyrokinetic_advance(gkcls->slvr, &species->local, fin, species->cflrate, rhs);
 
+  gkcls->fdot_scaling(app, species, gkcls, rhs, species->cflrate, &species->local);
+
+  app->stat.species_collisionless_tm += gkyl_time_diff_now_sec(wst);
+}
+
+static void
+gk_species_collisionless_rhs_em_complete_enabled(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
+  const struct gkyl_array *fin, struct gkyl_array *rhs
+)
+{
+  struct timespec wst = gkyl_wall_clock();
+
+  gkcls->flux_func_em_complete(app, species, gkcls, fin);
+
+  gkyl_dg_updater_gyrokinetic_advance(
+    gkcls->slvr_em_complete, &species->local, fin, species->cflrate, rhs
+  );
+
+  // AH Note: I'm not sure we need this here.
   gkcls->fdot_scaling(app, species, gkcls, rhs, species->cflrate, &species->local);
 
   app->stat.species_collisionless_tm += gkyl_time_diff_now_sec(wst);
@@ -140,6 +232,8 @@ gk_species_collisionless_passive_rhs(
   struct timespec wst = gkyl_wall_clock();
 
   gkcls->flux_func(app, species, gkcls, fin);
+
+  species->bc_ts_flux_func(app, species, fin, rhs);
 
   gkyl_dg_updater_gyrokinetic_passive_advance(
     gkcls->passive_slvr, &species->local, fin, species->cflrate, rhs
@@ -309,15 +403,24 @@ gk_species_collisionless_init_deltaf(
   // they are nonlinear in the distribution, they assume it is positive, or they would
   // need the background too.
   const struct gkyl_gyrokinetic_species *info = &gks->info;
-  if (app->field->gkfield_id != GKYL_GK_FIELD_ES) {
-    gkyl_exit("Delta-f species are only available with the electrostatic field solver.");
+  if (app->field->gkfield_id != GKYL_GK_FIELD_ES && app->field->gkfield_id != GKYL_GK_FIELD_EM) {
+    gkyl_exit("Delta-f species are only available with the electrostatic and electromagnetic field "
+              "solvers.");
+  }
+  if (gkcls->no_by) {
+    gkyl_exit("Delta-f species are not available without toroidal field (no_by).");
   }
   if (app->gk_geom->has_LCFS) {
     gkyl_exit("Delta-f species are not available in domains with an LCFS.");
   }
-  if (info->is_static || info->scale_with_polarization || info->scaling.type ||
-      info->init_from_file.type != GKYL_IC_IMPORT_NONE) {
+  if (info->is_static || info->scaling.type || info->init_from_file.type != GKYL_IC_IMPORT_NONE) {
     gkyl_exit("Delta-f species cannot be static, scaled or initialized from file.");
+  }
+  for (int i = 0; i < app->num_species; ++i) {
+    if (app->species[i].info.scale_with_polarization) {
+      // It scales a distribution with densities that here are those of perturbations.
+      gkyl_exit("Delta-f species do not support scale_with_polarization (of any species).");
+    }
   }
   if (info->positivity.type != GKYL_GK_POSITIVITY_NONE || info->collisions.collision_id ||
       info->source.source_id || info->radiation.radiation_id || info->react.num_react > 0 ||
@@ -428,32 +531,40 @@ gk_species_collisionless_init_deltaf(
   gkyl_msgpack_data_release(mt);
   app->stat.n_io += 1;
 
-  // Density of the background: its maximum sets the omega_H time step limit, and its
-  // integral normalizes the particle balance.
+  // Without the charge of the background in the field equation, the FLR model has no
+  // density offset to remove, and it weights averages over mu with the background.
+  gk_species_flr_use_background(app, gks, &gks->flr, gkcls->f0);
+
+  // Density of the background: it sets the omega_H time step limit, weights dApar/dt in
+  // Ohm's law and its integral normalizes the particle balance.
+  gkcls->f0_m0 = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
   gk_species_moment_calc(app, &gks->m0, gks->local, app->local, gkcls->f0);
-  double *m0_red = gkyl_calloc_hodev(app->use_gpu, app->basis.num_basis, sizeof(double));
+  gkyl_array_copy(gkcls->f0_m0, gks->m0.marr);
+
   double *m0_int = gkyl_calloc_hodev(app->use_gpu, 1, sizeof(double));
   double *m0_int_global = gkyl_calloc_hodev(app->use_gpu, 1, sizeof(double));
-  gkyl_array_reduce_range(m0_red, gks->m0.marr, GKYL_MAX, &app->local);
   struct gkyl_array_integrate *int_op = gkyl_array_integrate_new(
     &app->grid, &app->basis, 1, GKYL_ARRAY_INTEGRATE_OP_NONE, app->use_gpu
   );
-  gkyl_array_integrate_advance(int_op, gks->m0.marr, 1.0, NULL, &app->local, NULL, m0_int);
+  gkyl_array_integrate_advance(int_op, gkcls->f0_m0, 1.0, NULL, &app->local, NULL, m0_int);
   gkyl_comm_allreduce(app->comm, GKYL_DOUBLE, GKYL_SUM, 1, m0_int, m0_int_global);
   if (app->use_gpu) {
-    gkyl_cu_memcpy(&gkcls->f0_dens_max, m0_red, sizeof(double), GKYL_CU_MEMCPY_D2H);
     gkyl_cu_memcpy(&gkcls->f0_int_m0, m0_int_global, sizeof(double), GKYL_CU_MEMCPY_D2H);
   } else {
-    gkcls->f0_dens_max = m0_red[0];
     gkcls->f0_int_m0 = m0_int_global[0];
   }
   gkyl_array_integrate_release(int_op);
-  gkyl_free_hodev(app->use_gpu, m0_red);
   gkyl_free_hodev(app->use_gpu, m0_int);
   gkyl_free_hodev(app->use_gpu, m0_int_global);
 
   gkcls->subtract_background_func = gk_species_collisionless_subtract_background_enabled;
-  gkcls->dens_max_func = gk_species_collisionless_dens_max_background;
+  if (gkcls->deltaf_id == GKYL_GK_DELTAF_NONLINEAR) {
+    gkcls->total_dens_func = gk_species_collisionless_total_dens_deltaf_nonlinear;
+    gkcls->total_dens_gyroavg_func = gk_species_collisionless_total_dens_gyroavg_deltaf_nonlinear;
+  } else {
+    gkcls->total_dens_func = gk_species_collisionless_total_dens_deltaf_linear;
+    gkcls->total_dens_gyroavg_func = gk_species_collisionless_total_dens_gyroavg_deltaf_linear;
+  }
 }
 
 void
@@ -462,15 +573,23 @@ gk_species_collisionless_init(
 )
 {
   gkcls->collisionless_id = gks->info.collisionless.type;
+  gkcls->deltaf_id = gks->info.collisionless.deltaf;
+  gkcls->no_by = gks->info.collisionless.no_by;
   gkcls->write_diagnostics = gks->info.collisionless.write_diagnostics;
 
   gkcls->write_diags_func = gk_species_collisionless_write_diags_disabled;
   gkcls->flux_func = gk_species_collisionless_flux_disabled;
   gkcls->rhs_func = gk_species_collisionless_rhs_disabled;
+  gkcls->rhs_em_complete_func = gk_species_collisionless_rhs_disabled;
   gkcls->subtract_background_func = gk_species_collisionless_subtract_background_disabled;
-  gkcls->dens_max_func = gk_species_collisionless_dens_max_evolved;
+  gkcls->total_dens_func = gk_species_collisionless_total_dens_evolved;
+  gkcls->total_dens_gyroavg_func = gk_species_collisionless_total_dens_gyroavg_evolved;
   gkcls->f0_int_m0 = 0.0;
-  bool is_deltaf = gk_collisionless_type_is_deltaf(gkcls->collisionless_id);
+  bool is_deltaf = gk_collisionless_is_deltaf(&gks->info.collisionless);
+  if (is_deltaf && gkcls->collisionless_id != GKYL_GK_COLLISIONLESS_ES &&
+      gkcls->collisionless_id != GKYL_GK_COLLISIONLESS_EM) {
+    gkyl_exit("The delta-f model is only available for ES and EM collisionless terms.");
+  }
 
   if (gkcls->collisionless_id) {
     int cdim = app->cdim, vdim = gks->info.vdim;
@@ -517,43 +636,56 @@ gk_species_collisionless_init(
         app->use_gpu, cdim * surf_basis.num_basis + surf_vpar_basis.num_basis, gks->local_ext.volume
       );
 
-      if (gkcls->collisionless_id == GKYL_GK_COLLISIONLESS_EM_BPERP) {
-        // Parallel component of magnetic vector potential.
-        gkcls->apar = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
-        gkcls->apardot = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
-      } else {
-        gkcls->apar = gkyl_array_acquire(app->field->phi_smooth); // Not used.
-        gkcls->apardot = gkyl_array_acquire(app->field->phi_smooth); // Not used.
-      }
-
       gkcls->f0 = NULL;
       if (is_deltaf) {
         gk_species_collisionless_init_deltaf(app, gks, gkcls);
       }
 
+      bool complete_em = false;
       gkcls->surf_flux_op = gkyl_gk_collisionless_flux_new(
         &gks->grid, &app->basis, &gks->basis, gks->info.charge, gks->info.mass,
-        gkcls->collisionless_id, app->gk_geom, app->dg_geom, app->gk_dg_geom, gks->vel_map,
-        bctype_conf, app->use_gpu
+        gkcls->collisionless_id, gkcls->no_by, complete_em, gkcls->deltaf_id, app->gk_geom,
+        app->dg_geom, app->gk_dg_geom, gks->vel_map, bctype_conf, app->use_gpu
       );
 
       struct gkyl_dg_gyrokinetic_auxfields aux_inp = {
         .flux_surf = gkcls->flux_surf,
-        .phi = gks->gyro_phi,
-        .apar = gkcls->apar,
-        .apardot = gkcls->apardot,
+        .phi = gks->hamil_phi,
+        .num_mu = gks->hamil_num_mu,
+        .apar = gks->gyro_apar,
+        .apardot = gks->gyro_apardot,
         .f0 = gkcls->f0,
       };
       // Create solver.
       gkcls->slvr = gkyl_dg_updater_gyrokinetic_new(
         &gks->grid, &app->basis, &gks->basis, &app->local, &gks->local, is_zero_flux,
-        gks->info.charge, gks->info.mass, gkcls->collisionless_id, app->gk_geom, gks->vel_map,
-        &aux_inp, app->use_gpu
+        gks->info.charge, gks->info.mass, gkcls->collisionless_id, gkcls->no_by, complete_em,
+        gkcls->deltaf_id, app->gk_geom, gks->vel_map, &aux_inp, app->use_gpu
       );
 
       gkcls->flux_func = is_deltaf ? gk_species_collisionless_flux_deltaf :
                                      gk_species_collisionless_flux_enabled;
       gkcls->rhs_func = gk_species_collisionless_rhs_enabled;
+
+      // Electromagnetic set up.
+      if (gkcls->collisionless_id == GKYL_GK_COLLISIONLESS_EM) {
+        // Set up ES + Apar contributions to flux and solver.
+        complete_em = true;
+        gkcls->surf_flux_em_complete_op = gkyl_gk_collisionless_flux_new(
+          &gks->grid, &app->basis, &gks->basis, gks->info.charge, gks->info.mass,
+          gkcls->collisionless_id, gkcls->no_by, complete_em, gkcls->deltaf_id, app->gk_geom,
+          app->dg_geom, app->gk_dg_geom, gks->vel_map, bctype_conf, app->use_gpu
+        );
+        gkcls->slvr_em_complete = gkyl_dg_updater_gyrokinetic_new(
+          &gks->grid, &app->basis, &gks->basis, &app->local, &gks->local, is_zero_flux,
+          gks->info.charge, gks->info.mass, gkcls->collisionless_id, gkcls->no_by, complete_em,
+          gkcls->deltaf_id, app->gk_geom, gks->vel_map, &aux_inp, app->use_gpu
+        );
+        // Methods chosen at runtime.
+        gkcls->flux_func_em_complete = is_deltaf ? gk_species_collisionless_flux_em_deltaf :
+                                                   gk_species_collisionless_flux_em_enabled;
+        gkcls->rhs_em_complete_func = gk_species_collisionless_rhs_em_complete_enabled;
+      }
     }
 
     gkcls->scale_fac = 1.0; // Not used if scale_factor in input file is not given.
@@ -585,16 +717,26 @@ gk_species_collisionless_rhs(
   const struct gkyl_array *fin, struct gkyl_array *rhs
 )
 {
+  // gkyl_array_clear(gkcls->flux_surf, 0.0);
   gkcls->rhs_func(app, species, gkcls, fin, rhs);
 }
 
-double
-gk_species_collisionless_dens_max(
+void
+gk_species_collisionless_total_dens(
   gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_collisionless *gkcls,
   const struct gkyl_array *fin
 )
 {
-  return gkcls->dens_max_func(app, gks, gkcls, fin);
+  gkcls->total_dens_func(app, gks, gkcls, fin);
+}
+
+void
+gk_species_collisionless_total_dens_gyroavg(
+  gkyl_gyrokinetic_app *app, struct gk_species *gks, struct gk_collisionless *gkcls,
+  const struct gkyl_array *fin
+)
+{
+  gkcls->total_dens_gyroavg_func(app, gks, gkcls, fin);
 }
 
 void
@@ -603,6 +745,15 @@ gk_species_collisionless_subtract_background(
 )
 {
   gkcls->subtract_background_func(gkcls, fin, phase_rng);
+}
+
+void
+gk_species_collisionless_rhs_em_complete(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gk_collisionless *gkcls,
+  const struct gkyl_array *fin, struct gkyl_array *rhs
+)
+{
+  gkcls->rhs_em_complete_func(app, species, gkcls, fin, rhs);
 }
 
 void
@@ -628,13 +779,17 @@ gk_species_collisionless_release(
       gkyl_gk_collisionless_passive_flux_release(gkcls->passive_surf_flux_op);
       gkyl_dg_updater_gyrokinetic_passive_release(gkcls->passive_slvr);
     } else {
-      gkyl_array_release(gkcls->apar);
-      gkyl_array_release(gkcls->apardot);
       gkyl_gk_collisionless_flux_release(gkcls->surf_flux_op);
       gkyl_dg_updater_gyrokinetic_release(gkcls->slvr);
-      if (gk_collisionless_type_is_deltaf(gkcls->collisionless_id)) {
+      if (gkcls->deltaf_id != GKYL_GK_DELTAF_NONE) {
         gkyl_array_release(gkcls->f0);
+        gkyl_array_release(gkcls->f0_m0);
       }
+    }
+
+    if (gkcls->collisionless_id == GKYL_GK_COLLISIONLESS_EM) {
+      gkyl_gk_collisionless_flux_release(gkcls->surf_flux_em_complete_op);
+      gkyl_dg_updater_gyrokinetic_release(gkcls->slvr_em_complete);
     }
 
     if (gkcls->write_diagnostics) {

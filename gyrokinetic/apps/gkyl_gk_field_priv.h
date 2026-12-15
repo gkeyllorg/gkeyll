@@ -9,8 +9,8 @@
  *
  * This header contains forward declarations for internal field-related
  * functions used by the gyrokinetic application. These functions handle
- * FEM projections, field solves, boundary conditions, energy diagnostics,
- * FLR corrections and polarization potentials.
+ * FEM projections, field solves, boundary conditions, energy diagnostics
+ * and polarization potentials.
  */
 
 /** FEM Initialization Functions **/
@@ -20,12 +20,19 @@ void gk_field_ts_fem_perpproj_check_input(
   const gkyl_gyrokinetic_app *app, const struct gk_field *field
 );
 
-// Initialize the optional perpendicular FEM projection of the shifted potential boundary field.
+// Initialize the optional perpendicular FEM projection of the shifted potential boundary field
+// (and of the shifted A_parallel boundary field in electromagnetic simulations).
 void gk_field_ts_fem_perpproj_new(const gkyl_gyrokinetic_app *app, struct gk_field *field);
 
 // Project and replace only the lower global potential ghost slab; disabled is a no-op.
 void gk_field_ts_fem_perpproj_advance(
   const gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *potential
+);
+
+// Project and replace only the lower global A_parallel ghost slab, using the
+// A_parallel boundary conditions; disabled is a no-op.
+void gk_field_ts_fem_perpproj_apar_advance(
+  const gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *apar
 );
 
 // Release the optional boundary projection resources.
@@ -144,44 +151,3 @@ void gk_field_adiabatic_new(struct gkyl_gyrokinetic_app *app, struct gk_field *g
  * @param gkf Field object.
  */
 void gk_field_adiabatic_release(const struct gkyl_gyrokinetic_app *app, struct gk_field *gkf);
-
-/** Finite Larmor Radius (FLR) Correction Functions **/
-
-/**
- * Initialize FLR correction objects for the field solver.
- * Sets up machinery for gyroaveraging and FLR effects in the potential.
- *
- * @param app Gyrokinetic application object.
- * @param gkf Field object to initialize FLR corrections for.
- */
-void gk_field_flr_new(struct gkyl_gyrokinetic_app *app, struct gk_field *gkf);
-
-/**
- * Release FLR correction resources.
- *
- * @param app Gyrokinetic application object.
- * @param gkf Field object whose FLR resources are to be released.
- */
-void gk_field_flr_release(const struct gkyl_gyrokinetic_app *app, struct gk_field *gkf);
-
-/**
- * Apply FLR inversion to obtain the gyroaveraged potential.
- * Solves the FLR equation to compute the potential seen by particles.
- *
- * @param app Gyrokinetic application object.
- * @param field Field object containing solver state.
- * @param phi Electrostatic potential array (input/output).
- */
-void gk_field_invert_flr(gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *phi);
-
-/**
- * No-op function for FLR inversion (when FLR corrections are disabled).
- * Used when long-wavelength approximation is valid and FLR effects are negligible.
- *
- * @param app Gyrokinetic application object.
- * @param field Field object.
- * @param phi Electrostatic potential array (unchanged).
- */
-void gk_field_invert_flr_none(
-  gkyl_gyrokinetic_app *app, struct gk_field *field, struct gkyl_array *phi
-);

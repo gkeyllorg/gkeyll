@@ -79,30 +79,16 @@ gk_species_file_import_init(
 }
 
 void
-gk_species_gyroaverage_disabled(
-  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gkyl_array *field_in,
-  struct gkyl_array *field_gyroavg
+gk_species_rhs_static(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
 )
 {
-  struct timespec wst = gkyl_wall_clock();
-  // Don't perform gyroaveraging.
-  app->stat.species_gyroavg_tm += gkyl_time_diff_now_sec(wst);
-}
-
-void
-gk_species_gyroaverage_enabled(
-  gkyl_gyrokinetic_app *app, struct gk_species *species, struct gkyl_array *field_in,
-  struct gkyl_array *field_gyroavg
-)
-{
-  struct timespec wst = gkyl_wall_clock();
-  // Gyroaverage input field.
-  gkyl_deflated_fem_poisson_advance(species->flr_op, field_in, field_in, field_gyroavg);
-  app->stat.species_gyroavg_tm += gkyl_time_diff_now_sec(wst);
+  // Do nothing.
 }
 
 double
-gk_species_rhs_static(
+gk_species_get_cfl_static(
   gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
   struct gkyl_array *rhs, struct gkyl_array **bflux_moms
 )
@@ -302,7 +288,7 @@ gk_species_write_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks, doub
   // Metadata from app and geo object.
   gkyl_msgpack_map_elem_set_double(gks->io_meta_phase_len, gks->io_meta_phase, "time", tm);
   gkyl_msgpack_map_elem_set_uint(gks->io_meta_phase_len, gks->io_meta_phase, "frame", frame);
-  bool is_deltaf = !gks->is_fluid && gk_collisionless_type_is_deltaf(gks->info.collisionless.type);
+  bool is_deltaf = !gks->is_fluid && gk_collisionless_is_deltaf(&gks->info.collisionless);
   struct gkyl_msgpack_map_elem io_meta_f[] = {
     {
       .key = "Description",
@@ -339,18 +325,15 @@ gk_species_write_dynamic(gkyl_gyrokinetic_app *app, struct gk_species *gks, doub
   app->stat.species_io_tm += gkyl_time_diff_now_sec(wst);
   app->stat.n_io += 1;
 
-  // Write out the sheath BC velocity cutoff (vcutsq).
+  // Write out the sheath BC velocity cutoff (vcutsq) of the species that apply a sheath BC
+  // (static species do not).
   // Every rank has local skin ranges, but only physical boundary ranks may
   // write these serial files. Decomposition is only along the parallel direction.
   int par_dir = app->cdim - 1; // Sheath BC acts in the parallel direction.
-  if (gks->local.lower[par_dir] == gks->global.lower[par_dir] &&
-      (gks->lower_bc[par_dir].type == GKYL_BC_GK_SPECIES_SHEATH_SURROGATE ||
-       gks->lower_bc[par_dir].type == GKYL_BC_GK_SPECIES_SHEATH_CONDUCTING)) {
+  if (gks->bc_sheath_lo && gks->local.lower[par_dir] == gks->global.lower[par_dir]) {
     gk_species_write_vcutsq(app, gks, gks->bc_sheath_lo, "z", "lower", tm, frame);
   }
-  if (gks->local.upper[par_dir] == gks->global.upper[par_dir] &&
-      (gks->upper_bc[par_dir].type == GKYL_BC_GK_SPECIES_SHEATH_SURROGATE ||
-       gks->upper_bc[par_dir].type == GKYL_BC_GK_SPECIES_SHEATH_CONDUCTING)) {
+  if (gks->bc_sheath_up && gks->local.upper[par_dir] == gks->global.upper[par_dir]) {
     gk_species_write_vcutsq(app, gks, gks->bc_sheath_up, "z", "upper", tm, frame);
   }
 }
@@ -628,6 +611,9 @@ gk_species_init_static(
 
   // Set function pointers.
   gks->rhs_func = gk_species_rhs_static;
+  gks->rhs_em_complete_func = gk_species_rhs_static;
+  gks->bflux_update = gk_species_rhs_static;
+  gks->get_cfl = gk_species_get_cfl_static;
   gks->rhs_implicit_func = gk_species_rhs_implicit_static;
   gks->bc_func = gk_species_apply_bc_static;
   gks->release_func = gk_species_release_static;
@@ -664,60 +650,77 @@ void
 gk_species_apply_ic_cross(gkyl_gyrokinetic_app *app, struct gk_species *gks_self, double t0)
 {
   // IC setup step that depends on the IC of other species.
-  if (app->field->init_phi_pol && gks_self->info.scale_with_polarization) {
-    // Scale the distribution function so its guiding center density is computed
-    // given the polarization density and the guiding center density of other species.
+  // Without a polarization potential only FLR effects leave something to correct.
+  bool use_flr = false;
+  for (int i = 0; i < app->num_species; ++i) {
+    use_flr = use_flr || app->species[i].use_flr;
+  }
+  if (gks_self->info.scale_with_polarization && (app->field->init_phi_pol || use_flr)) {
+    // Scale the distribution function so the charge density, with the gyroaveraged densities, is
+    // the polarization density of the initial potential (zero without one).
+    struct gkyl_array *target = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+    gkyl_array_clear(target, 0.0);
+    if (app->field->init_phi_pol) {
+      struct gkyl_gyrokinetic_pol_density *npol_op =
+        gkyl_gyrokinetic_pol_density_new(app->basis, app->grid, app->use_gpu);
+      gkyl_gyrokinetic_pol_density_advance(
+        npol_op, &app->local, app->field->epsilon, app->field->phi_pol, target
+      );
+      gkyl_gyrokinetic_pol_density_release(npol_op);
+    }
 
-    // Compute the polarization density.
-    struct gkyl_array *npol = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
-
-    struct gkyl_gyrokinetic_pol_density *npol_op =
-      gkyl_gyrokinetic_pol_density_new(app->basis, app->grid, app->use_gpu);
-    gkyl_gyrokinetic_pol_density_advance(
-      npol_op, &app->local, app->field->epsilon, app->field->phi_pol, npol
-    );
-    gkyl_gyrokinetic_pol_density_release(npol_op);
-
-    // Calculate the guiding center density of this species: (npol - q_other*n^G_other)/q_self.
+    // Gyroaveraged density of this species: (npol - sum_other q_other*nbar_other)/q_self.
     for (int i = 0; i < app->num_species; ++i) {
       struct gk_species *gks = &app->species[i];
-      gk_species_moment_calc(app, &gks->m0, gks->local, app->local, gks->f);
       if (strcmp(gks->info.name, gks_self->info.name)) {
-        gkyl_array_accumulate(npol, -gks->info.charge, gks->m0.marr);
+        gk_species_moment_calc(app, &gks->m0, gks->local, app->local, gks->f);
+        gk_species_flr_gyroaverage_mom(app, gks, &gks->flr, &gks->m0, gks->f, gks->m0_gyroavg);
+        gkyl_array_accumulate(target, -gks->info.charge, gks->m0_gyroavg);
       }
     }
-    gkyl_array_scale(npol, 1. / gks_self->info.charge);
-
-    // Scale the distribution function so it has this guiding center density.
-    struct gkyl_dg_bin_op_mem *div_mem =
-      app->use_gpu ? gkyl_dg_bin_op_mem_cu_dev_new(app->local.volume, app->basis.num_basis) :
-                     gkyl_dg_bin_op_mem_new(app->local.volume, app->basis.num_basis);
-    struct gkyl_array *den_mod = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
-
-    gkyl_dg_div_op_range(
-      div_mem, &app->basis, 0, den_mod, 0, npol, 0, gks_self->m0.marr, &app->local
-    );
-    gkyl_dg_mul_conf_phase_op_range(
-      &app->basis, &gks_self->basis, gks_self->f, den_mod, gks_self->f, &app->local_ext,
-      &gks_self->local_ext
-    );
-
-    gkyl_array_release(den_mod);
-    gkyl_dg_bin_op_mem_release(div_mem);
-    gkyl_array_release(npol);
+    gkyl_array_scale(target, 1. / gks_self->info.charge);
+    gk_species_flr_correct_density(app, gks_self, &gks_self->flr, target);
+    gkyl_array_release(target);
   }
 
   // Store initial density in scaling operator.
   gk_species_scaling_apply_ic_cross(app, gks_self, &gks_self->sca);
 }
 
-double
+void
 gk_species_rhs(
   gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
   struct gkyl_array *rhs, struct gkyl_array **bflux_moms
 )
 {
-  return species->rhs_func(app, species, fin, rhs, bflux_moms);
+  species->rhs_func(app, species, fin, rhs, bflux_moms);
+}
+
+void
+gk_species_rhs_em_complete(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
+)
+{
+  species->rhs_em_complete_func(app, species, fin, rhs, bflux_moms);
+}
+
+void
+gk_species_update_bflux(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
+)
+{
+  species->bflux_update(app, species, fin, rhs, bflux_moms);
+}
+
+double
+gk_species_get_cfl(
+  gkyl_gyrokinetic_app *app, struct gk_species *species, const struct gkyl_array *fin,
+  struct gkyl_array *rhs, struct gkyl_array **bflux_moms
+)
+{
+  return species->get_cfl(app, species, fin, rhs, bflux_moms);
 }
 
 double

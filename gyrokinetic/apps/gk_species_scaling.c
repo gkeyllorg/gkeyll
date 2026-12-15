@@ -101,7 +101,7 @@ gk_species_scaling_boltzmann_density(
   copy_lower_z_ghost_to_all_z_conf(
     app, sca->sheath_val, nphi_ref, app->basis.num_basis, sca->buffer_conf
   );
-  gkyl_array_copy_range(sca->buffer_conf, app->field->phi_smooth, &app->local);
+  gkyl_array_copy_range(sca->buffer_conf, gks->gyro_phi, &app->local);
   gkyl_array_accumulate_range(sca->buffer_conf, -1.0, sca->sheath_val, &app->local);
 
   // Keep input and output separate for the CUDA exponential projector.
