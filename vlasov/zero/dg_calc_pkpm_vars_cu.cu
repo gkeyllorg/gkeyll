@@ -42,12 +42,13 @@ pkpm_closure_pow(int b, int e)
       pkpm_vars_closure_##c##x_ser_p1_trace_nodes(e, fblk, un);                              \
     }                                                                                        \
     __device__ static void wnode(                                                            \
-      int n, double w_lo, double w_up, double jlo_inv, double jup_inv, const double *wn,     \
-      const double *un, const double *fld, double *Kn, double *gn, double *kw_rest           \
+      int n, double w_lo, double w_up, double jlo_inv, double jup_inv, double s_cell,        \
+      const double *wn, const double *un, const double *fld, double *Kn, double *gn,         \
+      double *kw_rest                                                                        \
     )                                                                                        \
     {                                                                                        \
       pkpm_vars_closure_##c##x_ser_p1_wnode(                                                 \
-        n, w_lo, w_up, jlo_inv, jup_inv, wn, un, fld, Kn, gn, kw_rest                        \
+        n, w_lo, w_up, jlo_inv, jup_inv, s_cell, wn, un, fld, Kn, gn, kw_rest                \
       );                                                                                     \
     }                                                                                        \
     __device__ static void gauss(const double *h, double *hq)                                \
@@ -138,6 +139,7 @@ gkyl_dg_calc_pkpm_vars_closure_cu_kernel(
   // an edge trace is divided by the Jacobian of its own velocity cell
   const double jlo_inv = 1.0 / pkpm_vel_map_jacob(&vm, v_lo)[0];
   const double jup_inv = 1.0 / pkpm_vel_map_jacob(&vm, v_up)[0];
+  const double w_max = fmax(fabs(w_lo), fabs(w_up));
   int idx[GKYL_MAX_DIM];
   double kw_rest[4];
   for (long linc = blockIdx.x; linc < conf_range.volume; linc += gridDim.x) {
@@ -173,9 +175,11 @@ gkyl_dg_calc_pkpm_vars_closure_cu_kernel(
       }
     }
     __syncthreads();
-    // the edge fluxes' parts at the w-face nodes (K_e replaces the traces)
+    // the edge fluxes' parts at the w-face nodes (K_e replaces the traces), with the scale of the
+    // speeds of the new closures for the margin of the edge fans
     if (tid < nf) {
-      S::wnode(tid, w_lo, w_up, jlo_inv, jup_inv, wn, un, fld, un, gn, kw_rest);
+      const double s_cell = pkpm_vars_closure_speed_scale(nc, w_max, nm, rm);
+      S::wnode(tid, w_lo, w_up, jlo_inv, jup_inv, s_cell, wn, un, fld, un, gn, kw_rest);
     }
     __syncthreads();
     // their p=1 projections [K, g][e][block]

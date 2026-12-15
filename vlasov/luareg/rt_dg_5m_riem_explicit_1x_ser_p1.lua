@@ -11,14 +11,14 @@
 -- condition keeps omega_pe dt at 0.05, so the rate of the source does not set the time-step.
 --
 -- The fluids use the HLLC flux of the Riemann solver (rp_type) with the vertex positivity limiter,
--- and the field its slope limiter (limit_em).
+-- and the field the central flux plus a quarter of the upwind penalty of its Riemann solver
+-- (upwind_tau = 0.25), with no slope limiter.
 --
 -- Figures of merit at t = 10 (2048 cells, serendipity p1, 6207 steps), from the cell averages of
 -- the whole domain: the ion density lies between 0.122 and 1.03, the electron pressure between
--- 3.96e-6 and 5.28e-5, and B_y between -0.00706 and 0.00417; the run amplifies round-off, which
--- moves both B_y extremes in their third digit. The converged values, from the finite-volume
--- counterpart at 32768 cells (-x 32768), which 16384 cells and this input at 8192 cells reproduce
--- to 0.1%, are 0.122 and 1.03, 3.96e-6 and 5.36e-5, and -0.00708 and 0.00417.
+-- 3.97e-6 and 5.27e-5, and B_y between -0.00699 and 0.00411. The converged values, from the
+-- finite-volume counterpart at 32768 cells (-x 32768), which 16384 cells and this input at 8192
+-- cells reproduce to 0.1%, are 0.122 and 1.03, 3.96e-6 and 5.36e-5, and -0.00708 and 0.00417.
 
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
@@ -134,7 +134,7 @@ vlasovApp = Vlasov.App.new {
 
   field = Vlasov.Field.new {
     epsilon0 = epsilon0, mu0 = mu0,
-    limitField = true,
+    upwindTau = 0.25,
 
     init = function (t, xn)
       local x = xn[1]

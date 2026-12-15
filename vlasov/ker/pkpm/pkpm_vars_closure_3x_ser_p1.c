@@ -336,9 +336,10 @@ GKYL_CU_DH void pkpm_vars_closure_3x_ser_p1_trace_nodes(int e, const double *fbl
 // Kn, gn: output [e][block][node]; Kn may alias un (node n reads and writes only its own entries). 
 // kw_rest: output [4]: the coefficient -K of w in the w-flux speed and the coefficients of the 
 //          rest of its bound (pkpm_harm_node_speed_rest_coeffs). 
+// s_cell: the scale of the speeds of the new closures of the cell (pkpm_vars_closure_speed_scale). 
 GKYL_CU_DH void pkpm_vars_closure_3x_ser_p1_wnode(int n, double w_lo, double w_up, double jlo_inv, double jup_inv,
-  const double *wn, const double *un, const double *fld, double *Kn, double* GKYL_RESTRICT gn,
-  double* GKYL_RESTRICT kw_rest) 
+  double s_cell, const double *wn, const double *un, const double *fld, double *Kn,
+  double* GKYL_RESTRICT gn, double* GKYL_RESTRICT kw_rest) 
 { 
   const double *th_n = &fld[0], *b0_n = &fld[125], *b1_n = &fld[250], *b2_n = &fld[375]; 
   const double *a0_n = &fld[500], *ch_n = &fld[625]; 
@@ -350,6 +351,12 @@ GKYL_CU_DH void pkpm_vars_closure_3x_ser_p1_wnode(int n, double w_lo, double w_u
   pkpm_harm_node_spec(nv); 
   kw_rest[0] = nv[PKPM_HS_KW]; 
   pkpm_harm_node_speed_rest_coeffs(nv, &kw_rest[1]); 
+  // the margin of the edge fans: PKPM_CLOSURE_FAN_TOL of the speed scale of the node, the bound 
+  // of the w-flux speed at |w| <= max(|w_lo|, |w_up|) with the previous closures plus s_cell 
+  const double w_max = fmax(fabs(w_lo), fabs(w_up)); 
+  double rate_prev[3]; 
+  pkpm_vars_closure_node_rate(kw_rest, nv[PKPM_HS_NODE_A0], nv[PKPM_HS_NODE_CH], rate_prev); 
+  const double fan_margin = PKPM_CLOSURE_FAN_TOL*(s_cell + rate_prev[0] + (rate_prev[1] + rate_prev[2]*w_max)*w_max); 
   for (int e = 0; e < 2; ++e) { 
     const double w = e == 0 ? w_lo : w_up; 
     double U[8], T[8], lo, hi; 
@@ -358,7 +365,9 @@ GKYL_CU_DH void pkpm_vars_closure_3x_ser_p1_wnode(int n, double w_lo, double w_u
     pkpm_harm_node_bounds(nv, w, &lo, &hi); 
     const double k = pkpm_harm_node_alpha_k(nv, w); 
     const double ap = nv[PKPM_HS_NODE_A0] + nv[PKPM_HS_NODE_CH]*w + k; 
-    const double sl = ap + lo, sr = ap + hi; 
+    // the fan widened by the margin on both sides (still HLL bounds): speeds below the margin, 
+    // round-off of a degenerate fan, give wf -> 1/2 instead of a weight decided by round-off 
+    const double sl = ap + lo - fan_margin, sr = ap + hi + fan_margin; 
     // the HLL flux against the empty exterior (below the lower edge, above the upper one): 
     // wf (alpha U + T(U)) + wu U 
     double wf = 0.0, wu = 0.0; 
@@ -582,10 +591,12 @@ GKYL_CU_DH int pkpm_vars_closure_3x_ser_p1(double w_lo, double w_up, const doubl
   pkpm_vars_closure_3x_ser_p1_p1(&bvar[16], &fld[375]); 
   pkpm_vars_closure_3x_ser_p1_p1(alpha_0_prev, &fld[500]); 
   pkpm_vars_closure_3x_ser_p1_p1(c_h_prev, &fld[625]); 
+  // the scale of the speeds of the new closures (the margin of the edge fans) 
+  const double s_cell = pkpm_vars_closure_speed_scale(8, fmax(fabs(w_lo), fabs(w_up)), norm_moms, rhs_moms); 
   // the edge fluxes' parts at the w-face nodes and their p=1 projections [K, g][e][block] 
   double Kn[2000], gn[2000], kw_rest[125][4]; 
   for (int n = 0; n < 125; ++n) 
-    pkpm_vars_closure_3x_ser_p1_wnode(n, w_lo, w_up, jlo_inv, jup_inv, wn, un, fld, Kn, gn, kw_rest[n]); 
+    pkpm_vars_closure_3x_ser_p1_wnode(n, w_lo, w_up, jlo_inv, jup_inv, s_cell, wn, un, fld, Kn, gn, kw_rest[n]); 
   double KG[256]; 
   for (int j = 0; j < 16; ++j) { 
     pkpm_vars_closure_3x_ser_p1_prj(&Kn[j*125], &KG[j*8]); 
