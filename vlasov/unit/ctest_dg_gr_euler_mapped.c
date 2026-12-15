@@ -1,0 +1,712 @@
+// Tests of the DG equation object of the GR Euler equations (the gas with a rest-mass density and
+// the ultra-relativistic gas) on a grid mapped by mapc2p: the records of a gkyl_dg_geom with 2
+// nodes per direction and the metric of a spacetime at the mapped positions, the face fluxes
+// through gkyl_dg_conf_flux_surf and the volume and surface terms through gkyl_hyper_dg, at p = 1
+// in 1x, 2x and 3x, with every Riemann solver. The evolved state is J sqrt(gamma) [D, S_i, tau]
+// (J sqrt(gamma) [E, S_i] for the ultra-relativistic gas), with J the Jacobian of the map and the
+// momentum index down in the basis of the coordinates the map gives.
+//   uniform  : in Minkowski space on a periodic wavy map the right side of a uniform flow (the
+//              projection of the state times J) vanishes to round-off.
+//   identity : on the Kerr spacetime in Kerr-Schild coordinates with the identity map, the right
+//              side of a state with a different value in every coefficient is that of the solve
+//              without a map (the records of the position map), to round-off. The CFL rate of
+//              each face is that of the solve without a map times sqrt(gamma) of a surface node
+//              over the trace there of the projection of sqrt(gamma), within the range of that
+//              factor over the nodes of the face (equal to it in 1x).
+//   balance  : on the Kerr spacetime on a wavy map, a gas at rest for the Eulerian observers with
+//              a uniform pressure (at each node J sqrt(gamma) of the node times the same state)
+//              changes its momentum at the rate of the rest of its source, -J sqrt(gamma) (E + p)
+//              d_i alpha at the nodes: the pressure terms of the fluxes and of the source cancel
+//              to round-off.
+//   edges    : in Minkowski space on a wavy map with copy edges, a uniform flow has a right side
+//              that vanishes to round-off; with reflecting edges, so does a gas at rest, and no
+//              mass crosses the walls for a state with a different value in every coefficient.
+//              The ghost cells of the edges hold NaN.
+#include <acutest.h>
+
+#include <math.h>
+#include <stdint.h>
+
+#include <gkyl_array.h>
+#include <gkyl_array_ops.h>
+#include <gkyl_basis.h>
+#include <gkyl_dg_calc_gr_fluid_vars.h>
+#include <gkyl_dg_calc_gr_fluid_vars_priv.h>
+#include <gkyl_dg_conf_flux_surf.h>
+#include <gkyl_dg_geom.h>
+#include <gkyl_dg_gr_euler.h>
+#include <gkyl_dg_metric_records.h>
+#include <gkyl_gr_blackhole.h>
+#include <gkyl_gr_minkowski.h>
+#include <gkyl_gr_spacetime_eval.h>
+#include <gkyl_hyper_dg.h>
+#include <gkyl_range.h>
+#include <gkyl_rect_decomp.h>
+#include <gkyl_rect_grid.h>
+#include <gkyl_vlasov_position_map.h>
+#include <gkyl_wv_gr_euler.h>
+#include <gkyl_wv_gr_ultra_rel_euler.h>
+
+// Adiabatic indices of the two systems.
+static const double gas_gamma_euler = 5.0 / 3.0, gas_gamma_ultra_rel = 4.0 / 3.0;
+
+// Uniform random number in [0, 1) (linear congruential generator).
+static double
+rnd(uint64_t *s)
+{
+  *s = *s * 6364136223846793005ULL + 1442695040888963407ULL;
+  return (double)(*s >> 11) / 9007199254740992.0;
+}
+
+// A box of the coordinates [lower, upper] and the amplitude of the wavy perturbation of the map
+// of the unit cube onto it (0: the affine map).
+struct box_map_ctx {
+  double lower[3], upper[3], amp;
+};
+
+// The wavy map of the unit cube onto the box: periodic in the computational coordinates up to the
+// translation by the edges of the box.
+static void
+box_map(double t, const double *xc, double *xp, void *ctx)
+{
+  const struct box_map_ctx *bm = ctx;
+  double u = xc[0], v = xc[1], w = xc[2], a = bm->amp;
+  double su = sin(2 * M_PI * u), sv = sin(2 * M_PI * v), sw = sin(2 * M_PI * w);
+  double unit[3] = {
+    u + a * su * sv * sw,
+    v + a * su * sin(4 * M_PI * v) * sw,
+    w + a * su * sv * sin(4 * M_PI * w),
+  };
+  for (int d = 0; d < 3; ++d) {
+    xp[d] = bm->lower[d] + (bm->upper[d] - bm->lower[d]) * unit[d];
+  }
+}
+
+// The same in 1x and 2x: the transverse factors of the 3x map are 1.
+static void
+box_map_1x(double t, const double *xc, double *xp, void *ctx)
+{
+  const struct box_map_ctx *bm = ctx;
+  xp[0] = bm->lower[0] + (bm->upper[0] - bm->lower[0]) * (xc[0] + bm->amp * sin(2 * M_PI * xc[0]));
+}
+
+static void
+box_map_2x(double t, const double *xc, double *xp, void *ctx)
+{
+  const struct box_map_ctx *bm = ctx;
+  double u = xc[0], v = xc[1], a = bm->amp;
+  double unit[2] = {
+    u + a * sin(2 * M_PI * u) * sin(2 * M_PI * v),
+    v - a * sin(2 * M_PI * u) * sin(4 * M_PI * v),
+  };
+  for (int d = 0; d < 2; ++d) {
+    xp[d] = bm->lower[d] + (bm->upper[d] - bm->lower[d]) * unit[d];
+  }
+}
+
+static evalf_t
+box_map_func(int cdim)
+{
+  return cdim == 1 ? box_map_1x : (cdim == 2 ? box_map_2x : box_map);
+}
+
+// The identity map.
+static void
+identity_map(double t, const double *xc, double *xp, void *ctx)
+{
+  for (int d = 0; d < 3; ++d) {
+    xp[d] = xc[d];
+  }
+}
+
+// The GR solve of a p = 1 grid in a spacetime: mapped (the geometry of the map with 2 nodes per
+// direction and its records) or without a map (the records of the identity position map), with
+// the primitive variables, the face fluxes, the equation object and the solver of the volume and
+// surface terms.
+struct gr_solve {
+  int cdim, num_eq, num_basis;
+  bool is_ultra_rel, is_mapped;
+  struct gkyl_basis basis;
+  struct gkyl_rect_grid grid;
+  struct gkyl_range local, local_ext;
+  struct gkyl_vlasov_position_map *pos_map;
+  struct gkyl_gr_spacetime *spacetime;
+  struct gkyl_gr_spacetime_eval_ctx eval_ctx;
+  struct gkyl_dg_geom *dg_geom;
+  struct gkyl_dg_metric_records *records;
+  struct gkyl_wv_eqn *wv;
+  struct gkyl_array *prim, *conf_flux_surf, *rate_surf, *cflrate;
+  struct gkyl_dg_calc_gr_fluid_vars *calc;
+  struct gkyl_dg_conf_flux_surf *calc_flux;
+  struct gkyl_dg_eqn *eqn;
+  struct gkyl_hyper_dg *slvr;
+};
+
+// Solver rp of the system: 0 HLLC, 1 HLL, 2 Lax. The spacetime is Minkowski space or a Kerr hole
+// of mass 1 and spin 0.5 at the origin (Kerr-Schild coordinates). The grid of the given cells
+// spans [lower, upper]; map is the mapping mapc2p (0: none). The flux boundary conditions bc of
+// the edges (0: none).
+static void
+gr_solve_init(
+  struct gr_solve *s, int cdim, bool is_ultra_rel, int rp, bool is_curved, const double *lower,
+  const double *upper, const int *cells, evalf_t map, void *map_ctx,
+  const enum gkyl_dg_fluid_flux_bc *bc
+)
+{
+  s->cdim = cdim;
+  s->is_ultra_rel = is_ultra_rel;
+  s->is_mapped = map != 0;
+  s->num_eq = is_ultra_rel ? 4 : 5;
+  gkyl_cart_modal_serendip(&s->basis, cdim, 1);
+  s->num_basis = s->basis.num_basis;
+  gkyl_rect_grid_init(&s->grid, cdim, lower, upper, cells);
+  int ghost[3] = {1, 1, 1};
+  gkyl_create_grid_ranges(&s->grid, ghost, &s->local_ext, &s->local);
+  struct gkyl_vlasov_position_map_inp inp_pmap[GKYL_MAX_CDIM] = {0};
+  s->pos_map =
+    gkyl_vlasov_position_map_new(&s->grid, &s->local, &s->local_ext, &s->basis, inp_pmap, false);
+  s->spacetime = is_curved ? gkyl_gr_blackhole_new(false, 1.0, 0.5, 0.0, 0.0, 0.0) :
+                             gkyl_gr_minkowski_new(false);
+  s->eval_ctx = (struct gkyl_gr_spacetime_eval_ctx){.spacetime = s->spacetime, .ndim = cdim};
+  s->dg_geom = 0;
+  if (s->is_mapped) {
+    s->dg_geom = gkyl_dg_geom_new(&(struct gkyl_dg_geom_inp){
+      .grid = &s->grid,
+      .range = &s->local_ext,
+      .nquad = 2,
+      .ncurl = 3,
+      .mapc2p = map,
+      .ctx = map_ctx,
+    });
+  }
+  s->records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+    .grid = &s->grid,
+    .conf_basis = &s->basis,
+    .range = &s->local_ext,
+    .dg_geom = s->dg_geom,
+    .metric_func = gkyl_gr_spacetime_eval_metric_point,
+    .metric_ctx = &s->eval_ctx,
+    .with_fluid_terms = true,
+    .jacob_pos = s->is_mapped ? 0 : s->pos_map->jacob_pos_host,
+  });
+
+  if (is_ultra_rel) {
+    enum gkyl_wv_gr_ultra_rel_euler_rp rps[3] = {
+      WV_GR_ULTRA_REL_EULER_RP_HLLC, WV_GR_ULTRA_REL_EULER_RP_HLL, WV_GR_ULTRA_REL_EULER_RP_LAX
+    };
+    s->wv = gkyl_wv_gr_ultra_rel_euler_inew(&(struct gkyl_wv_gr_ultra_rel_euler_inp){
+      .gas_gamma = gas_gamma_ultra_rel,
+      .rp_type = rps[rp],
+    });
+  } else {
+    enum gkyl_wv_gr_euler_rp rps[3] = {WV_GR_EULER_RP_HLLC, WV_GR_EULER_RP_HLL, WV_GR_EULER_RP_LAX};
+    s->wv = gkyl_wv_gr_euler_inew(&(struct gkyl_wv_gr_euler_inp){
+      .eos = WV_SR_EULER_EOS_IDEAL,
+      .gas_gamma = gas_gamma_euler,
+      .rp_type = rps[rp],
+    });
+  }
+
+  int nb = s->num_basis;
+  long vol = s->local_ext.volume;
+  s->prim = gkyl_array_new(GKYL_DOUBLE, 6 * nb, vol);
+  s->conf_flux_surf =
+    gkyl_array_new(GKYL_DOUBLE, gkyl_dg_conf_flux_surf_num_comp(&s->basis, s->num_eq), vol);
+  s->rate_surf = gkyl_array_new(GKYL_DOUBLE, cdim, vol);
+  s->cflrate = gkyl_array_new(GKYL_DOUBLE, 1, vol);
+  struct gkyl_dg_gr_euler_inp eqn_inp = {
+    .cbasis = &s->basis,
+    .conf_range = &s->local_ext,
+    .wv_eqn = s->wv,
+    .pos_map = s->pos_map,
+    .records = s->records,
+    .prim = s->prim,
+    .conf_flux_surf = s->conf_flux_surf,
+  };
+  for (int e = 0; e < 2 * cdim; ++e) {
+    eqn_inp.bc[e] = bc ? bc[e] : GKYL_DG_FLUID_FLUX_BC_NONE;
+  }
+  s->eqn = gkyl_dg_gr_euler_inew(&eqn_inp);
+  s->calc = gkyl_dg_calc_gr_fluid_vars_inew(&(struct gkyl_dg_calc_gr_fluid_vars_inp){
+    .wv_eqn = s->wv,
+    .cbasis = &s->basis,
+    .records = s->records,
+  });
+  s->calc_flux = gkyl_dg_conf_flux_surf_new(&s->grid, s->eqn, false);
+  int up_dirs[GKYL_MAX_DIM] = {0, 1, 2}, zero_flux_flags[2 * GKYL_MAX_DIM] = {0};
+  s->slvr = gkyl_hyper_dg_new(&s->grid, &s->basis, s->eqn, cdim, up_dirs, zero_flux_flags, 1, false);
+}
+
+// The right side of the state fluid (its ghost cells set) and the CFL rates of the cells: the
+// primitive variables at the nodes, the face fluxes, and the volume and surface terms.
+static void
+gr_solve_rhs(struct gr_solve *s, const struct gkyl_array *fluid, struct gkyl_array *rhs)
+{
+  gkyl_dg_calc_gr_fluid_vars_advance(s->calc, &s->local, fluid, s->prim);
+  gkyl_array_clear(rhs, 0.0);
+  gkyl_array_clear(s->cflrate, 0.0);
+  gkyl_dg_conf_flux_surf_advance(
+    s->calc_flux, &s->local, fluid, s->rate_surf, s->cflrate, s->conf_flux_surf
+  );
+  gkyl_hyper_dg_advance(s->slvr, &s->local, fluid, s->cflrate, rhs);
+}
+
+static void
+gr_solve_release(struct gr_solve *s)
+{
+  gkyl_hyper_dg_release(s->slvr);
+  gkyl_dg_conf_flux_surf_release(s->calc_flux);
+  gkyl_dg_calc_gr_fluid_vars_release(s->calc);
+  gkyl_dg_eqn_release(s->eqn);
+  gkyl_array_release(s->prim);
+  gkyl_array_release(s->conf_flux_surf);
+  gkyl_array_release(s->rate_surf);
+  gkyl_array_release(s->cflrate);
+  gkyl_wv_eqn_release(s->wv);
+  gkyl_dg_metric_records_release(s->records);
+  if (s->dg_geom) {
+    gkyl_dg_geom_release(s->dg_geom);
+  }
+  gkyl_gr_spacetime_release(s->spacetime);
+  gkyl_vlasov_position_map_release(s->pos_map);
+}
+
+// Conserved state of the system from the rest-frame density (energy density for the
+// ultra-relativistic gas), the pressure of the gas with a rest-mass density and the velocity, in
+// the metric mp.
+static void
+cons_state(
+  const struct gr_solve *s, const struct gkyl_gr_metric_point *mp, double dens, double pr,
+  const double *vel, double *q
+)
+{
+  if (s->is_ultra_rel) {
+    gkyl_wv_gr_ultra_rel_euler_cons_vars(s->wv, mp, dens, vel, q);
+  } else {
+    gkyl_wv_gr_euler_cons_vars(s->wv, mp, dens, pr, vel, q);
+  }
+}
+
+// The state per unit sqrt(gamma) q0 times sqrt(gamma) of the spacetime at the position, for the
+// projection with the Jacobian of the map.
+struct dens_state_ctx {
+  const struct gr_solve *s;
+  double q0[5];
+};
+
+static void
+dens_state(double t, const double *xn, double *fout, void *ctx)
+{
+  const struct dens_state_ctx *ds = ctx;
+  struct gkyl_gr_metric_point mp;
+  double inv[3][3];
+  gkyl_gr_spacetime_metric_point(ds->s->spacetime, 0.0, xn[0], xn[1], xn[2], &mp);
+  double sqrt_det = sqrt(gkyl_gr_metric_point_inv(&mp, inv));
+  for (int m = 0; m < ds->s->num_eq; ++m) {
+    fout[m] = sqrt_det * ds->q0[m];
+  }
+}
+
+// A state with a different value in every coefficient of every cell of the extended range: the
+// cell average that of random primitive variables (density in [0.5, 1.5], temperature in
+// [0.1, 1.1], gamma_ij v^i v^j below 0.6 in the metric of the center of the cell, all with the
+// factor of the state at the center) plus slopes of relative size amp.
+static void
+random_fill(const struct gr_solve *s, double amp, uint64_t *st, struct gkyl_array *fluid)
+{
+  int nb = s->num_basis;
+  double norm = sqrt((double)nb);
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s->local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    double xc[3] = {0.0, 0.0, 0.0}, xp[3] = {0.0, 0.0, 0.0}, jac = 1.0;
+    gkyl_rect_grid_cell_center(&s->grid, iter.idx, xc);
+    if (s->is_mapped) {
+      // The position and the Jacobian of the map at the first volume node.
+      const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(s->dg_geom, iter.idx);
+      for (int d = 0; d < 3; ++d) {
+        xp[d] = vg[0].x.x[d];
+      }
+      jac = vg[0].Jc;
+    } else {
+      for (int d = 0; d < s->cdim; ++d) {
+        xp[d] = xc[d];
+      }
+    }
+    struct gkyl_gr_metric_point mp;
+    gkyl_gr_spacetime_metric_point(s->spacetime, 0.0, xp[0], xp[1], xp[2], &mp);
+    double vel[3], vel_sq = 0.0, q0[5];
+    for (int i = 0; i < 3; ++i) {
+      vel[i] = 2.0 * rnd(st) - 1.0;
+    }
+    for (int i = 0; i < 3; ++i) {
+      for (int j = 0; j < 3; ++j) {
+        vel_sq += mp.metric[i][j] * vel[i] * vel[j];
+      }
+    }
+    double fac = sqrt(0.6 * rnd(st) / vel_sq);
+    for (int i = 0; i < 3; ++i) {
+      vel[i] *= fac;
+    }
+    double dens = 0.5 + rnd(st);
+    cons_state(s, &mp, dens, dens * (0.1 + rnd(st)), vel, q0);
+    double *f = gkyl_array_fetch(fluid, gkyl_range_idx(&s->local_ext, iter.idx));
+    for (int m = 0; m < s->num_eq; ++m) {
+      f[m * nb] = jac * q0[m] * norm;
+      for (int k = 1; k < nb; ++k) {
+        f[m * nb + k] = amp * (2.0 * rnd(st) - 1.0) * jac * q0[0] * norm;
+      }
+    }
+  }
+}
+
+// Set the ghost cells of the two edges of direction dir to NaN.
+static void
+nan_ghost(const struct gr_solve *s, int dir, struct gkyl_array *fluid)
+{
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s->local_ext);
+  while (gkyl_range_iter_next(&iter)) {
+    if (iter.idx[dir] >= s->local.lower[dir] && iter.idx[dir] <= s->local.upper[dir]) {
+      continue;
+    }
+    double *f = gkyl_array_fetch(fluid, gkyl_range_idx(&s->local_ext, iter.idx));
+    for (int k = 0; k < fluid->ncomp; ++k) {
+      f[k] = NAN;
+    }
+  }
+}
+
+// Largest absolute value of the components of an array over the cells of a range.
+static double
+max_abs(const struct gkyl_array *arr, const struct gkyl_range *range)
+{
+  double max = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    const double *a = gkyl_array_cfetch(arr, gkyl_range_idx(range, iter.idx));
+    for (int k = 0; k < arr->ncomp; ++k) {
+      max = fmax(max, fabs(a[k]));
+    }
+  }
+  return max;
+}
+
+// Smallest cell length of a grid.
+static double
+dx_min(const struct gkyl_rect_grid *grid)
+{
+  double dx = grid->dx[0];
+  for (int d = 1; d < grid->ndim; ++d) {
+    dx = fmin(dx, grid->dx[d]);
+  }
+  return dx;
+}
+
+// A uniform flow in Minkowski space on the periodic wavy map of the unit cube.
+static void
+test_uniform_case(int cdim, bool is_ultra_rel, int rp)
+{
+  struct gr_solve s;
+  struct box_map_ctx bm = {.lower = {0.0, 0.0, 0.0}, .upper = {1.0, 1.0, 1.0}, .amp = 0.04};
+  int cells[3] = {6, 5, 4};
+  gr_solve_init(
+    &s, cdim, is_ultra_rel, rp, false, bm.lower, bm.upper, cells, box_map_func(cdim), &bm, 0
+  );
+  int ncomp = s.num_eq * s.num_basis;
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
+  struct gkyl_array *rhs = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
+
+  // The ghost cells take the projection too: the map repeats over the period.
+  struct gkyl_gr_metric_point mp;
+  gkyl_gr_spacetime_metric_point(s.spacetime, 0.0, 0.0, 0.0, 0.0, &mp);
+  double vel[3] = {0.4, -0.3, 0.2};
+  struct dens_state_ctx ds = {.s = &s};
+  cons_state(&s, &mp, 1.3, 0.9, vel, ds.q0);
+  gkyl_dg_geom_proj_jac(s.dg_geom, &s.basis, &s.local_ext, 0.0, dens_state, &ds, s.num_eq, fluid);
+  gr_solve_rhs(&s, fluid, rhs);
+
+  // Each term of the right side is of the size of the largest component over the cell length.
+  double qmax = 0.0;
+  for (int m = 0; m < s.num_eq; ++m) {
+    qmax = fmax(qmax, fabs(ds.q0[m]));
+  }
+  double scale = qmax / dx_min(&s.grid), max_rhs = max_abs(rhs, &s.local);
+  TEST_CHECK(max_rhs < 1.0e-12 * scale);
+  TEST_MSG(
+    "%dx %s rp %d: largest |rhs| %.3e, scale %.3e", cdim, is_ultra_rel ? "ultra_rel" : "euler", rp,
+    max_rhs, scale
+  );
+  // The CFL rate of every cell is positive and below the speed of light times its bound.
+  double rate_max = max_abs(s.cflrate, &s.local);
+  TEST_CHECK(rate_max > 0.0 && rate_max < 30.0 * cdim / dx_min(&s.grid));
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(rhs);
+  gr_solve_release(&s);
+}
+
+static void
+test_uniform(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    for (int rp = 0; rp < 3; ++rp) {
+      test_uniform_case(cdim, false, rp);
+      test_uniform_case(cdim, true, rp);
+    }
+  }
+}
+
+// The identity map against the solve without a map, on the Kerr spacetime.
+static void
+test_identity_case(int cdim, bool is_ultra_rel, int rp)
+{
+  struct gr_solve ref, map;
+  double lower[3] = {1.3, 0.4, -0.5}, upper[3] = {3.3, 1.3, 0.3};
+  int cells[3] = {4, 3, 2};
+  gr_solve_init(&ref, cdim, is_ultra_rel, rp, true, lower, upper, cells, 0, 0, 0);
+  gr_solve_init(&map, cdim, is_ultra_rel, rp, true, lower, upper, cells, identity_map, 0, 0);
+  int ncomp = ref.num_eq * ref.num_basis;
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, ref.local_ext.volume);
+  struct gkyl_array *rhs_ref = gkyl_array_new(GKYL_DOUBLE, ncomp, ref.local_ext.volume);
+  struct gkyl_array *rhs_map = gkyl_array_new(GKYL_DOUBLE, ncomp, ref.local_ext.volume);
+  uint64_t st = 29 + cdim;
+  random_fill(&ref, 0.02, &st, fluid);
+  gr_solve_rhs(&ref, fluid, rhs_ref);
+  gr_solve_rhs(&map, fluid, rhs_map);
+
+  // The CFL rate of a face of the mapped grid divides the speed of each node by the trace there of
+  // the projection of J sqrt(gamma) from the side where it is smaller, with lenr times sqrt(gamma)
+  // of the node; without a map the speed is that of lenr alone. The ratio of the rates of a face
+  // lies between the smallest and the largest over its nodes of sqrt(gamma) of the node over that
+  // trace (the larger of the two face_dens of the node without a map), and equals it in 1x.
+  int nsn = ref.records->num_face_rec;
+  double scale = max_abs(rhs_ref, &ref.local), max_err = 0.0, max_rate_err = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &ref.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&ref.local, iter.idx);
+    const double *r_ref = gkyl_array_cfetch(rhs_ref, loc), *r_map = gkyl_array_cfetch(rhs_map, loc);
+    for (int k = 0; k < ncomp; ++k) {
+      max_err = fmax(max_err, fabs(r_map[k] - r_ref[k]));
+    }
+    const double *rate_ref = gkyl_array_cfetch(ref.rate_surf, loc);
+    const double *rate_map = gkyl_array_cfetch(map.rate_surf, loc);
+    const double *dens = gkyl_array_cfetch(ref.records->face_dens, loc);
+    for (int d = 0; d < cdim; ++d) {
+      double fac_min = INFINITY, fac_max = 0.0;
+      for (int n = 0; n < nsn; ++n) {
+        double fac = fmax(dens[(d * nsn + n) * 2], dens[(d * nsn + n) * 2 + 1]);
+        fac_min = fmin(fac_min, fac);
+        fac_max = fmax(fac_max, fac);
+      }
+      double ratio = rate_map[d] / rate_ref[d];
+      double excess = fmax(fac_min - ratio, ratio - fac_max) / ratio;
+      max_rate_err = fmax(max_rate_err, fmax(excess, 0.0));
+    }
+  }
+  TEST_CHECK(max_err < 1.0e-12 * scale);
+  TEST_MSG(
+    "%dx %s rp %d: largest difference of the right side %.3e, scale %.3e", cdim,
+    is_ultra_rel ? "ultra_rel" : "euler", rp, max_err, scale
+  );
+  TEST_CHECK(max_rate_err < 1.0e-13);
+  TEST_MSG(
+    "%dx %s rp %d: largest relative excess of the ratio of the face CFL rates over its bounds %.3e",
+    cdim, is_ultra_rel ? "ultra_rel" : "euler", rp, max_rate_err
+  );
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(rhs_ref);
+  gkyl_array_release(rhs_map);
+  gr_solve_release(&ref);
+  gr_solve_release(&map);
+}
+
+static void
+test_identity(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    for (int rp = 0; rp < 3; ++rp) {
+      test_identity_case(cdim, false, rp);
+      test_identity_case(cdim, true, rp);
+    }
+  }
+}
+
+// A gas at rest with a uniform pressure on the Kerr spacetime on a wavy map.
+static void
+test_balance_case(int cdim, bool is_ultra_rel, int rp)
+{
+  struct gr_solve s;
+  struct box_map_ctx bm = {.lower = {1.3, 0.4, -0.5}, .upper = {3.3, 1.3, 0.3}, .amp = 0.04};
+  double lower[3] = {0.0, 0.0, 0.0}, upper[3] = {1.0, 1.0, 1.0};
+  int cells[3] = {5, 4, 3};
+  gr_solve_init(&s, cdim, is_ultra_rel, rp, true, lower, upper, cells, box_map_func(cdim), &bm, 0);
+  int nb = s.num_basis, ne = s.num_eq, ncomp = ne * nb;
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
+  struct gkyl_array *rhs = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
+
+  // The state per unit sqrt(gamma) of a gas at rest does not depend on the metric.
+  struct gkyl_gr_metric_point mp;
+  gkyl_gr_spacetime_metric_point(s.spacetime, 0.0, 2.0, 0.8, 0.0, &mp);
+  double vel[3] = {0.0, 0.0, 0.0}, q[5], inv[3][3];
+  cons_state(&s, &mp, 1.2, 0.3, vel, q);
+  double sqrt_det = sqrt(gkyl_gr_metric_point_inv(&mp, inv));
+  struct dens_state_ctx ds = {.s = &s};
+  for (int m = 0; m < ne; ++m) {
+    ds.q0[m] = q[m] / sqrt_det;
+  }
+  gkyl_dg_geom_proj_jac(s.dg_geom, &s.basis, &s.local_ext, 0.0, dens_state, &ds, ne, fluid);
+  gr_solve_rhs(&s, fluid, rhs);
+
+  // The rest of the source at the nodes: -J sqrt(gamma) (E + p) d_i alpha, with J sqrt(gamma) p
+  // the primitive variable of the nodes.
+  gr_fluid_vars_nodal_t to_nodal = gr_fluid_vars_to_nodal_kernels[cdim - 1];
+  gr_fluid_vars_nodal_t to_modal = gr_fluid_vars_to_modal_kernels[cdim - 1];
+  double worst = 0.0, scale = 0.0;
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, &s.local);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(&s.local, iter.idx);
+    const double *f = gkyl_array_cfetch(fluid, loc), *r = gkyl_array_cfetch(rhs, loc);
+    const double *prim = gkyl_array_cfetch(s.prim, loc);
+    const struct gkyl_gr_node_geom *geom = gkyl_array_cfetch(s.records->node_geom, loc);
+    double energy[8], dens[8] = {0.0};
+    to_nodal(&f[(is_ultra_rel ? 0 : 4) * nb], energy);
+    if (!is_ultra_rel) {
+      to_nodal(&f[0], dens);
+    }
+    for (int i = 0; i < 3; ++i) {
+      double nodal[8], ref[8];
+      for (int n = 0; n < nb; ++n) {
+        nodal[n] = -(energy[n] + dens[n] + prim[3 * nb + n]) * geom[n].metric.dlapse[i];
+      }
+      to_modal(nodal, ref);
+      for (int k = 0; k < nb; ++k) {
+        worst = fmax(worst, fabs(r[(1 + i) * nb + k] - ref[k]));
+      }
+    }
+    scale = fmax(scale, fabs(prim[3 * nb]) / dx_min(&s.grid));
+  }
+  TEST_CHECK(worst < 1.0e-12 * scale);
+  TEST_MSG(
+    "%dx %s rp %d: momentum rate minus the rest of the source %.3e (scale %.3e)", cdim,
+    is_ultra_rel ? "ultra_rel" : "euler", rp, worst, scale
+  );
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(rhs);
+  gr_solve_release(&s);
+}
+
+static void
+test_balance(void)
+{
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    for (int rp = 0; rp < 3; ++rp) {
+      test_balance_case(cdim, false, rp);
+      test_balance_case(cdim, true, rp);
+    }
+  }
+}
+
+// Copy or reflecting edges of direction 0 in Minkowski space on the wavy map of the unit cube (the
+// other directions periodic).
+static void
+test_edges_case(int cdim, bool is_ultra_rel, int rp, enum gkyl_dg_fluid_flux_bc edge_bc)
+{
+  struct gr_solve s;
+  struct box_map_ctx bm = {.lower = {0.0, 0.0, 0.0}, .upper = {1.0, 1.0, 1.0}, .amp = 0.04};
+  int cells[3] = {6, 5, 4};
+  enum gkyl_dg_fluid_flux_bc bc[6] = {GKYL_DG_FLUID_FLUX_BC_NONE};
+  bc[0] = bc[cdim] = edge_bc;
+  gr_solve_init(
+    &s, cdim, is_ultra_rel, rp, false, bm.lower, bm.upper, cells, box_map_func(cdim), &bm, bc
+  );
+  int nb = s.num_basis, ncomp = s.num_eq * nb;
+  struct gkyl_array *fluid = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
+  struct gkyl_array *rhs = gkyl_array_new(GKYL_DOUBLE, ncomp, s.local_ext.volume);
+  const char *name = is_ultra_rel ? "ultra_rel" : "euler";
+
+  // A uniform flow (copy edges) or a gas at rest (reflecting edges).
+  bool is_reflect = edge_bc == GKYL_DG_FLUID_FLUX_BC_REFLECT;
+  struct gkyl_gr_metric_point mp;
+  gkyl_gr_spacetime_metric_point(s.spacetime, 0.0, 0.0, 0.0, 0.0, &mp);
+  double vel[3] = {0.4, -0.3, 0.2};
+  for (int i = 0; is_reflect && i < 3; ++i) {
+    vel[i] = 0.0;
+  }
+  struct dens_state_ctx ds = {.s = &s};
+  cons_state(&s, &mp, 1.3, 0.9, vel, ds.q0);
+  gkyl_dg_geom_proj_jac(s.dg_geom, &s.basis, &s.local_ext, 0.0, dens_state, &ds, s.num_eq, fluid);
+  nan_ghost(&s, 0, fluid);
+  gr_solve_rhs(&s, fluid, rhs);
+  double qmax = 0.0;
+  for (int m = 0; m < s.num_eq; ++m) {
+    qmax = fmax(qmax, fabs(ds.q0[m]));
+  }
+  double scale = qmax / dx_min(&s.grid), max_rhs = max_abs(rhs, &s.local);
+  TEST_CHECK(max_rhs < 1.0e-12 * scale);
+  TEST_MSG(
+    "%dx %s rp %d bc %d: largest |rhs| %.3e, scale %.3e", cdim, name, rp, edge_bc, max_rhs, scale
+  );
+
+  // No mass crosses a reflecting wall: the mass flux stored on the wall faces (those of the
+  // lowest cells and of the upper ghost layer of direction 0), against the largest stored flux.
+  if (is_reflect && !is_ultra_rel) {
+    uint64_t st = 41 + cdim;
+    random_fill(&s, 0.05, &st, fluid);
+    nan_ghost(&s, 0, fluid);
+    gr_solve_rhs(&s, fluid, rhs);
+    TEST_CHECK(isfinite(max_abs(rhs, &s.local)));
+    int num_surf = gkyl_dg_conf_flux_surf_num_surf_basis(&s.basis);
+    double flux_scale = max_abs(s.conf_flux_surf, &s.local), max_mass = 0.0;
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &s.local);
+    while (gkyl_range_iter_next(&iter)) {
+      if (iter.idx[0] != s.local.lower[0]) {
+        continue;
+      }
+      for (int e = 0; e < 2; ++e) {
+        int idx_face[GKYL_MAX_DIM];
+        gkyl_copy_int_arr(cdim, iter.idx, idx_face);
+        idx_face[0] = e == 0 ? s.local.lower[0] : s.local.upper[0] + 1;
+        const double *flux =
+          gkyl_array_cfetch(s.conf_flux_surf, gkyl_range_idx(&s.local_ext, idx_face));
+        for (int k = 0; k < num_surf; ++k) {
+          max_mass = fmax(max_mass, fabs(flux[k]));
+        }
+      }
+    }
+    TEST_CHECK(max_mass < 1.0e-13 * flux_scale);
+    TEST_MSG("%dx rp %d: wall mass flux %.3e of %.3e", cdim, rp, max_mass, flux_scale);
+  }
+
+  gkyl_array_release(fluid);
+  gkyl_array_release(rhs);
+  gr_solve_release(&s);
+}
+
+static void
+test_edges(void)
+{
+  enum gkyl_dg_fluid_flux_bc bcs[2] = {GKYL_DG_FLUID_FLUX_BC_COPY, GKYL_DG_FLUID_FLUX_BC_REFLECT};
+  for (int cdim = 1; cdim <= 3; ++cdim) {
+    for (int b = 0; b < 2; ++b) {
+      for (int rp = 0; rp < 3; ++rp) {
+        test_edges_case(cdim, false, rp, bcs[b]);
+        test_edges_case(cdim, true, rp, bcs[b]);
+      }
+    }
+  }
+}
+
+TEST_LIST = {
+  {"uniform", test_uniform},
+  {"identity", test_identity},
+  {"balance", test_balance},
+  {"edges", test_edges},
+  {NULL, NULL},
+};

@@ -39,11 +39,12 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
   gkyl_array_clear(up->rate_surf, 0.0);
 
   // The equation object: its face-flux terms give the fluxes stored on the faces, which its
-  // surface term reads. Only the Euler and isothermal Euler equations have flux boundary
-  // conditions.
+  // surface term reads. Only the Euler, isothermal Euler and general relativistic Euler equations
+  // have flux boundary conditions.
   bool is_euler = up->eqn_id == GKYL_EQN_EULER || up->eqn_id == GKYL_EQN_ISO_EULER;
+  bool is_gr_euler = up->eqn_id == GKYL_EQN_GR_EULER || up->eqn_id == GKYL_EQN_GR_ULTRA_REL_EULER;
   for (int e = 0; e < 2 * cdim; ++e) {
-    assert(is_euler || inp->bc[e] == GKYL_DG_FLUID_FLUX_BC_NONE);
+    assert(is_euler || is_gr_euler || inp->bc[e] == GKYL_DG_FLUID_FLUX_BC_NONE);
   }
   if (up->eqn_id == GKYL_EQN_ADVECTION) {
     up->eqn_fluid = gkyl_dg_advection_new(inp->cbasis, inp->conf_range, up->use_gpu);
@@ -92,7 +93,7 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
       .conf_flux_surf = up->conf_flux_surf,
       .use_gpu = up->use_gpu,
     });
-  } else if (up->eqn_id == GKYL_EQN_GR_EULER || up->eqn_id == GKYL_EQN_GR_ULTRA_REL_EULER) {
+  } else if (is_gr_euler) {
     struct gkyl_dg_gr_euler_auxfields *gr_euler_in = inp->aux_inp;
     struct gkyl_dg_gr_euler_inp gr_euler_inp = {
       .cbasis = inp->cbasis,
@@ -105,7 +106,7 @@ gkyl_dg_updater_fluid_inew(const struct gkyl_dg_updater_fluid_inp *inp)
       .use_gpu = up->use_gpu,
     };
     for (int e = 0; e < 2 * GKYL_MAX_CDIM; ++e) {
-      gr_euler_inp.axis[e] = gr_euler_in->axis[e];
+      gr_euler_inp.bc[e] = e < 2 * cdim ? inp->bc[e] : GKYL_DG_FLUID_FLUX_BC_NONE;
     }
     up->eqn_fluid = gkyl_dg_gr_euler_inew(&gr_euler_inp);
   } else {

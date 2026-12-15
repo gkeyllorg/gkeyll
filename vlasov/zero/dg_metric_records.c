@@ -29,6 +29,8 @@ dg_metric_records_free(const struct gkyl_ref_count *ref)
   }
   if (rec->face_dens) {
     gkyl_array_release(rec->face_dens);
+  }
+  if (rec->press_fac) {
     gkyl_array_release(rec->press_fac);
   }
   gkyl_free(rec);
@@ -111,12 +113,21 @@ dg_metric_records_node_metric(
   metric->sqrt_det = sqrt(det);
 }
 
-// sqrt(det gamma_ij) of the metric function at the physical position x with map_with_sqrt_det,
-// 1 otherwise: the factor of the Jacobian of the map in the terms of the map.
+// Whether the terms of a mapped grid carry sqrt(det gamma_ij) of the metric: with
+// map_with_sqrt_det, and with with_fluid_terms on a mapped grid (a fluid whose state carries
+// sqrt(gamma)).
+static bool
+dg_metric_records_carries_sqrt_det(const struct gkyl_dg_metric_records_inp *inp)
+{
+  return inp->map_with_sqrt_det || (inp->dg_geom && inp->with_fluid_terms);
+}
+
+// sqrt(det gamma_ij) of the metric function at the physical position x when the terms of the map
+// carry it, 1 otherwise: the factor of the Jacobian of the map in the terms of the map.
 static double
 dg_metric_records_map_sqrt_det(const struct gkyl_dg_metric_records_inp *inp, const double *x)
 {
-  if (!inp->map_with_sqrt_det) {
+  if (!dg_metric_records_carries_sqrt_det(inp)) {
     return 1.0;
   }
   struct gkyl_gr_metric_point mp;
@@ -128,8 +139,9 @@ dg_metric_records_map_sqrt_det(const struct gkyl_dg_metric_records_inp *inp, con
 // Frame of a surface node of a mapped grid: that of the metric of the metric function at the
 // position of the node and the triple of the geometry (the triple itself, with lapse and lenr 1
 // and no shift, without a metric function), with lenr and shift times the area element (and
-// times sqrt(det gamma_ij) with map_with_sqrt_det). On an axis of the chart, where the inverse
-// metric is not finite, the frame is not: the face has lenr 0 and no state is formed there.
+// times sqrt(det gamma_ij) when the terms of the map carry it). On an axis of the chart, where
+// the inverse metric is not finite, the frame is not: the face has lenr 0 and no state is formed
+// there.
 static void
 dg_metric_records_mapped_face(
   const struct gkyl_dg_metric_records_inp *inp, const struct gkyl_dg_surf_geom *sg,
@@ -155,7 +167,7 @@ dg_metric_records_mapped_face(
     frame->shift[i] *= sg->area_elem;
     frame->shift[i] *= sqrt_det;
   }
-  if (inp->map_with_sqrt_det && !(sqrt_det > 0.0)) {
+  if (dg_metric_records_carries_sqrt_det(inp) && !(sqrt_det > 0.0)) {
     frame->lenr = 0.0;
   }
 }
@@ -187,43 +199,92 @@ dg_metric_records_dot(int n, const double *a, const double *b)
   return sum;
 }
 
-// Gradient of the metric and pressure factor at the volume nodes (struct gkyl_dg_chart_source)
-// of the cells of range, from the frames of the faces and the terms of the map of the records.
-// The right side of the momentum of index i for a unit pressure at rest is, on basis function k,
+// Right side of the weak divergence of a unit pressure at rest in a cell that has an upper
+// neighbor in range in every direction: for the momentum of index i, on basis function k,
 //   sum_a (2/dx_a) [sum_n w_n J e^a_i(n) d_a phi_k(n)
 //                   - sum_s w_s (F^a_i(up, s) phi_k(up, s) - F^a_i(lo, s) phi_k(lo, s))],
-// with J e^a_i the terms of the map at the volume nodes n and F^a_i = lenr conorm_i the flux of
-// the frame of the surface node s of the lower (lo) and upper (up) faces of direction a, conorm
-// the reciprocal of the normal of the frame. The pressure factor is the expansion with minus
-// these coefficients, at the volume nodes. phi_vol and phi_surf hold the basis functions at the
-// volume nodes and at the surface nodes of the lower and upper faces of each direction.
+// with J e^a_i the jac_dual of vmap (the terms of the map of the cell at its volume nodes, or
+// those times a factor of the nodes) and F^a_i = lenr conorm_i the flux of the frame of the
+// surface node s of the lower (lo) and upper (up) faces of direction a, conorm the reciprocal of
+// the normal of the frame. dphi_vol holds the derivatives of the basis functions along each
+// direction at the volume nodes, phi_surf the basis functions at the surface nodes of the lower
+// and upper faces of each direction. rhs has 3 blocks of num_basis coefficients.
 static void
-dg_metric_records_chart_source(
-  const struct gkyl_dg_metric_records_inp *inp, const struct gkyl_range *range, int nsn, int nvn,
-  const double *phi_vol, const double *phi_surf, const struct gkyl_array *face,
-  const struct gkyl_array *vol_map, struct gkyl_array *chart_src
+dg_metric_records_weak_div_cell(
+  const struct gkyl_dg_metric_records_inp *inp, const struct gkyl_range *range, const int *idx,
+  int nsn, int nvn, const double *dphi_vol, const double *phi_surf, const struct gkyl_array *face,
+  const struct gkyl_dg_map_vol *vmap, double *rhs
 )
 {
   const struct gkyl_dg_geom *dgg = inp->dg_geom;
-  const struct gkyl_basis *basis = inp->conf_basis;
-  int cdim = basis->ndim, nb = basis->num_basis;
-  const int comp[6][2] = {{0, 0}, {0, 1}, {0, 2}, {1, 1}, {1, 2}, {2, 2}};
-
-  // Derivatives of the basis functions along each direction at the volume nodes.
-  double *dphi_vol = gkyl_malloc(sizeof(double[cdim * nvn * nb]));
-  double *unit = gkyl_malloc(sizeof(double[nb]));
+  int cdim = inp->conf_basis->ndim, nb = inp->conf_basis->num_basis;
+  const struct gkyl_gr_face_frame *frame_lo = gkyl_array_cfetch(face, gkyl_range_idx(range, idx));
+  for (int m = 0; m < 3 * nb; ++m) {
+    rhs[m] = 0.0;
+  }
   for (int a = 0; a < cdim; ++a) {
+    double rdx = 2.0 / inp->grid->dx[a];
     for (int n = 0; n < nvn; ++n) {
-      for (int k = 0; k < nb; ++k) {
-        for (int m = 0; m < nb; ++m) {
-          unit[m] = m == k ? 1.0 : 0.0;
+      for (int i = 0; i < 3; ++i) {
+        for (int k = 0; k < nb; ++k) {
+          rhs[i * nb + k] +=
+            rdx * dgg->vol_weights[n] * vmap[n].jac_dual[a][i] * dphi_vol[(a * nvn + n) * nb + k];
         }
-        dphi_vol[(a * nvn + n) * nb + k] =
-          basis->eval_grad_expand(a, &dgg->vol_ords[cdim * n], unit);
+      }
+    }
+    int idx_up[GKYL_MAX_CDIM];
+    gkyl_copy_int_arr(cdim, idx, idx_up);
+    idx_up[a] += 1;
+    const struct gkyl_gr_face_frame *frame_up =
+      gkyl_array_cfetch(face, gkyl_range_idx(range, idx_up));
+    for (int side = 0; side < 2; ++side) {
+      const struct gkyl_gr_face_frame *frame = side == 0 ? frame_lo : frame_up;
+      double sign = side == 0 ? 1.0 : -1.0;
+      for (int s = 0; s < nsn; ++s) {
+        const struct gkyl_gr_face_frame *fr = &frame[a * nsn + s];
+        const double *phi = &phi_surf[((a * 2 + side) * nsn + s) * nb];
+        // A face on an axis of the chart (lenr 0, frame not finite) carries no flux.
+        double conorm[3] = {0.0, 0.0, 0.0}, cotau1[3], cotau2[3];
+        if (fr->lenr > 0.0) {
+          gkyl_gr_metric_point_recip_triple(fr->norm, fr->tau1, fr->tau2, conorm, cotau1, cotau2);
+        }
+        for (int i = 0; i < 3; ++i) {
+          double flux = fr->lenr * conorm[i];
+          for (int k = 0; k < nb; ++k) {
+            rhs[i * nb + k] += sign * rdx * dgg->surf_weights[s] * flux * phi[k];
+          }
+        }
       }
     }
   }
-  gkyl_free(unit);
+}
+
+// Whether a cell has an upper neighbor in range in every direction.
+static bool
+dg_metric_records_has_upper(const struct gkyl_range *range, const int *idx)
+{
+  bool has_upper = true;
+  for (int a = 0; a < range->ndim; ++a) {
+    has_upper = has_upper && idx[a] < range->upper[a];
+  }
+  return has_upper;
+}
+
+// Gradient of the metric and pressure factor at the volume nodes (struct gkyl_dg_chart_source)
+// of the cells of range, from the frames of the faces and the terms of the map of the records.
+// The pressure factor is the expansion, at the volume nodes, with minus the coefficients of the
+// weak divergence of a unit pressure at rest (dg_metric_records_weak_div_cell with the terms of
+// the map of the records). phi_vol holds the basis functions at the volume nodes.
+static void
+dg_metric_records_chart_source(
+  const struct gkyl_dg_metric_records_inp *inp, const struct gkyl_range *range, int nsn, int nvn,
+  const double *phi_vol, const double *dphi_vol, const double *phi_surf,
+  const struct gkyl_array *face, const struct gkyl_array *vol_map, struct gkyl_array *chart_src
+)
+{
+  const struct gkyl_dg_geom *dgg = inp->dg_geom;
+  int nb = inp->conf_basis->num_basis;
+  const int comp[6][2] = {{0, 0}, {0, 1}, {0, 2}, {1, 1}, {1, 2}, {2, 2}};
 
   double *rhs = gkyl_malloc(sizeof(double[3 * nb]));
   struct gkyl_range_iter iter;
@@ -242,55 +303,12 @@ dg_metric_records_chart_source(
         src[n].press_fac[i] = 0.0;
       }
     }
-
-    bool has_upper = true;
-    for (int a = 0; a < cdim; ++a) {
-      has_upper = has_upper && iter.idx[a] < range->upper[a];
-    }
-    if (!has_upper) {
+    if (!dg_metric_records_has_upper(range, iter.idx)) {
       continue;
     }
-
-    const struct gkyl_dg_map_vol *vmap = gkyl_array_cfetch(vol_map, loc);
-    const struct gkyl_gr_face_frame *frame_lo = gkyl_array_cfetch(face, loc);
-    for (int m = 0; m < 3 * nb; ++m) {
-      rhs[m] = 0.0;
-    }
-    for (int a = 0; a < cdim; ++a) {
-      double rdx = 2.0 / inp->grid->dx[a];
-      for (int n = 0; n < nvn; ++n) {
-        for (int i = 0; i < 3; ++i) {
-          for (int k = 0; k < nb; ++k) {
-            rhs[i * nb + k] +=
-              rdx * dgg->vol_weights[n] * vmap[n].jac_dual[a][i] * dphi_vol[(a * nvn + n) * nb + k];
-          }
-        }
-      }
-      int idx_up[GKYL_MAX_CDIM];
-      gkyl_copy_int_arr(cdim, iter.idx, idx_up);
-      idx_up[a] += 1;
-      const struct gkyl_gr_face_frame *frame_up =
-        gkyl_array_cfetch(face, gkyl_range_idx(range, idx_up));
-      for (int side = 0; side < 2; ++side) {
-        const struct gkyl_gr_face_frame *frame = side == 0 ? frame_lo : frame_up;
-        double sign = side == 0 ? 1.0 : -1.0;
-        for (int s = 0; s < nsn; ++s) {
-          const struct gkyl_gr_face_frame *fr = &frame[a * nsn + s];
-          const double *phi = &phi_surf[((a * 2 + side) * nsn + s) * nb];
-          // A face on an axis of the chart (lenr 0, frame not finite) carries no flux.
-          double conorm[3] = {0.0, 0.0, 0.0}, cotau1[3], cotau2[3];
-          if (fr->lenr > 0.0) {
-            gkyl_gr_metric_point_recip_triple(fr->norm, fr->tau1, fr->tau2, conorm, cotau1, cotau2);
-          }
-          for (int i = 0; i < 3; ++i) {
-            double flux = fr->lenr * conorm[i];
-            for (int k = 0; k < nb; ++k) {
-              rhs[i * nb + k] += sign * rdx * dgg->surf_weights[s] * flux * phi[k];
-            }
-          }
-        }
-      }
-    }
+    dg_metric_records_weak_div_cell(
+      inp, range, iter.idx, nsn, nvn, dphi_vol, phi_surf, face, gkyl_array_cfetch(vol_map, loc), rhs
+    );
     for (int n = 0; n < nvn; ++n) {
       for (int i = 0; i < 3; ++i) {
         src[n].press_fac[i] = -dg_metric_records_dot(nb, &rhs[i * nb], &phi_vol[n * nb]);
@@ -298,15 +316,112 @@ dg_metric_records_chart_source(
     }
   }
   gkyl_free(rhs);
-  gkyl_free(dphi_vol);
 }
 
-// Records of a mapped grid from its geometry and the spacetime, in every cell of range.
+// Geometry of the volume nodes of a mapped grid for a fluid that works at points (struct
+// gkyl_gr_node_geom): the metric of the metric function at the position of each node with the
+// gradient of the slab with cdim coordinates (gkyl_gr_metric_point_slab), and the frame of
+// gkyl_gr_metric_point_face_frame for the triple of the coordinate directions of the chart.
+static void
+dg_metric_records_mapped_node_geom(
+  const struct gkyl_dg_metric_records_inp *inp, const struct gkyl_range *range, int nvn,
+  struct gkyl_array *node_geom
+)
+{
+  int cdim = inp->conf_basis->ndim;
+  const double ex[3] = {1.0, 0.0, 0.0}, ey[3] = {0.0, 1.0, 0.0}, ez[3] = {0.0, 0.0, 1.0};
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(inp->dg_geom, iter.idx);
+    struct gkyl_gr_node_geom *node = gkyl_array_fetch(node_geom, gkyl_range_idx(range, iter.idx));
+    for (int n = 0; n < nvn; ++n) {
+      dg_metric_records_metric_at(inp, vg[n].x.x, &node[n].metric);
+      gkyl_gr_metric_point_slab(cdim, &node[n].metric);
+      gkyl_gr_metric_point_face_frame(&node[n].metric, ex, ey, ez, &node[n].frame);
+    }
+  }
+}
+
+// Pressure factor of a fluid whose state carries sqrt(gamma) on a mapped grid (press_fac of the
+// records), at the volume nodes of the cells of range: for each momentum component i,
+// G_i rjac - (alpha gamma^jk d_i gamma_jk / 2 + d_i alpha), with G_i the expansion, at the node,
+// with minus the coefficients of the weak divergence of a unit pressure at rest whose flux carries
+// the lapse (dg_metric_records_weak_div_cell with the terms of the map times the lapse at the
+// volume nodes; the frames of the faces carry it in lenr) and rjac the reciprocal of the projection
+// of J sqrt(gamma)
+// at the node. The momentum source that gains p/rjac times it cancels the flux terms of a uniform
+// pressure p. Set in the cells that have an upper neighbor in range in every direction (0 in the
+// others).
+static void
+dg_metric_records_mapped_fluid_terms(
+  const struct gkyl_dg_metric_records_inp *inp, const struct gkyl_range *range, int nsn, int nvn,
+  const double *phi_vol, const double *dphi_vol, const double *phi_surf,
+  const struct gkyl_array *face, const struct gkyl_array *vol_map,
+  const struct gkyl_array *node_geom, struct gkyl_array *press_fac
+)
+{
+  int nb = inp->conf_basis->num_basis;
+  double *rhs = gkyl_malloc(sizeof(double[3 * nb]));
+  // The terms of the map of a cell times the lapse at its volume nodes.
+  struct gkyl_dg_map_vol *vmap_lapse = gkyl_malloc(sizeof(struct gkyl_dg_map_vol[nvn]));
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    long loc = gkyl_range_idx(range, iter.idx);
+    const struct gkyl_gr_node_geom *node = gkyl_array_cfetch(node_geom, loc);
+    const struct gkyl_dg_map_vol *vmap = gkyl_array_cfetch(vol_map, loc);
+    double *pfac = gkyl_array_fetch(press_fac, loc);
+    for (int m = 0; m < 3 * nvn; ++m) {
+      pfac[m] = 0.0;
+    }
+    if (!dg_metric_records_has_upper(range, iter.idx)) {
+      continue;
+    }
+    for (int n = 0; n < nvn; ++n) {
+      vmap_lapse[n] = vmap[n];
+      for (int a = 0; a < 3; ++a) {
+        for (int i = 0; i < 3; ++i) {
+          vmap_lapse[n].jac_dual[a][i] *= node[n].metric.lapse;
+        }
+      }
+    }
+    dg_metric_records_weak_div_cell(
+      inp, range, iter.idx, nsn, nvn, dphi_vol, phi_surf, face, vmap_lapse, rhs
+    );
+    for (int n = 0; n < nvn; ++n) {
+      // d_i (alpha sqrt(gamma)) / sqrt(gamma) at the node, as the source of the node has it:
+      // alpha gamma^jk d_i gamma_jk / 2 + d_i alpha, with gamma^jk from the legs of the frame.
+      const struct gkyl_gr_metric_point *mp = &node[n].metric;
+      const struct gkyl_gr_face_frame *fr = &node[n].frame;
+      for (int i = 0; i < 3; ++i) {
+        double trace = 0.0;
+        for (int j = 0; j < 3; ++j) {
+          for (int k = 0; k < 3; ++k) {
+            double inv =
+              fr->norm[j] * fr->norm[k] + fr->tau1[j] * fr->tau1[k] + fr->tau2[j] * fr->tau2[k];
+            trace += inv * mp->dmetric[i][j][k];
+          }
+        }
+        double weak = -dg_metric_records_dot(nb, &rhs[i * nb], &phi_vol[n * nb]);
+        pfac[3 * n + i] = weak * vmap[n].rjac - (0.5 * mp->lapse * trace + mp->dlapse[i]);
+      }
+    }
+  }
+  gkyl_free(vmap_lapse);
+  gkyl_free(rhs);
+}
+
+// Records of a mapped grid from its geometry and the spacetime, in every cell of range, with the
+// gradient of the metric and the pressure factor of a chart (chart_src), and the geometry of the
+// volume nodes and the pressure factor of a fluid whose state carries sqrt(gamma) (node_geom and
+// press_fac), where those arrays are given (0 otherwise).
 static void
 dg_metric_records_mapped(
   const struct gkyl_dg_metric_records_inp *inp, const struct gkyl_range *range, int nsn, int nvn,
   struct gkyl_array *face, struct gkyl_array *vol, struct gkyl_array *face_map,
-  struct gkyl_array *vol_map, struct gkyl_array *chart_src
+  struct gkyl_array *vol_map, struct gkyl_array *chart_src, struct gkyl_array *node_geom,
+  struct gkyl_array *press_fac
 )
 {
   const struct gkyl_dg_geom *dgg = inp->dg_geom;
@@ -380,7 +495,7 @@ dg_metric_records_mapped(
                                                 rjac;
         fmap[d * nsn + s].area = sg[s].area_elem;
         for (int side = 0; side < 2; ++side) {
-          if (inp->map_with_sqrt_det &&
+          if (dg_metric_records_carries_sqrt_det(inp) &&
               !(fmap[d * nsn + s].rjac[side] > 0.0 && isfinite(fmap[d * nsn + s].rjac[side]))) {
             fmap[d * nsn + s].rjac[side] = 0.0;
           }
@@ -403,13 +518,38 @@ dg_metric_records_mapped(
     }
   }
 
+  // Derivatives of the basis functions along each direction at the volume nodes.
+  double *dphi_vol = gkyl_malloc(sizeof(double[cdim * nvn * nb]));
+  double *unit = gkyl_malloc(sizeof(double[nb]));
+  for (int a = 0; a < cdim; ++a) {
+    for (int n = 0; n < nvn; ++n) {
+      for (int k = 0; k < nb; ++k) {
+        for (int m = 0; m < nb; ++m) {
+          unit[m] = m == k ? 1.0 : 0.0;
+        }
+        dphi_vol[(a * nvn + n) * nb + k] =
+          basis->eval_grad_expand(a, &dgg->vol_ords[cdim * n], unit);
+      }
+    }
+  }
+  gkyl_free(unit);
+
   if (chart_src) {
     dg_metric_records_chart_source(
-      inp, range, nsn, nvn, phi_vol, phi_surf, face, vol_map, chart_src
+      inp, range, nsn, nvn, phi_vol, dphi_vol, phi_surf, face, vol_map, chart_src
+    );
+  }
+  if (node_geom) {
+    dg_metric_records_mapped_node_geom(inp, range, nvn, node_geom);
+  }
+  if (press_fac) {
+    dg_metric_records_mapped_fluid_terms(
+      inp, range, nsn, nvn, phi_vol, dphi_vol, phi_surf, face, vol_map, node_geom, press_fac
     );
   }
 
   gkyl_array_release(jac);
+  gkyl_free(dphi_vol);
   gkyl_free(phi_surf);
   gkyl_free(phi_vol);
 }
@@ -887,8 +1027,12 @@ gkyl_dg_metric_records_new(const struct gkyl_dg_metric_records_inp *inp)
   );
   struct gkyl_array *vol_map_ho =
     gkyl_array_new(GKYL_USER, rec->num_vol_map_rec * sizeof(struct gkyl_dg_map_vol), num_map_elem);
+  // The geometry of the volume nodes of a solver that works at points: from the metric function
+  // on a grid without a map and without node arrays, and for a fluid whose state carries
+  // sqrt(gamma) on a mapped grid.
+  bool is_mapped_fluid = is_mapped && inp->with_fluid_terms;
   struct gkyl_array *node_geom_ho =
-    is_sampled ?
+    is_sampled || is_mapped_fluid ?
       gkyl_array_new(GKYL_USER, rec->num_vol_rec * sizeof(struct gkyl_gr_node_geom), num_elem) :
       0;
   struct gkyl_array *center_ho =
@@ -901,18 +1045,21 @@ gkyl_dg_metric_records_new(const struct gkyl_dg_metric_records_inp *inp)
     inp->map_with_sqrt_det ?
       gkyl_array_new(GKYL_USER, rec->num_vol_rec * sizeof(struct gkyl_dg_chart_source), num_elem) :
       0;
-  // The terms of a fluid whose state carries sqrt(gamma) come from the metric function on a grid
-  // without a map.
-  assert(!inp->with_fluid_terms || is_sampled);
+  // The terms of a fluid whose state carries sqrt(gamma) come from the metric function, on a grid
+  // without a map (face_dens and press_fac) or on a mapped grid (press_fac; the reciprocals of the
+  // terms of the map take the place of face_dens).
+  assert(!inp->with_fluid_terms || is_sampled || (is_mapped && inp->metric_func));
   struct gkyl_array *face_dens_ho =
-    inp->with_fluid_terms ? gkyl_array_new(GKYL_DOUBLE, cdim * rec->num_face_rec * 2, num_elem) : 0;
+    inp->with_fluid_terms && !is_mapped ?
+      gkyl_array_new(GKYL_DOUBLE, cdim * rec->num_face_rec * 2, num_elem) :
+      0;
   struct gkyl_array *press_fac_ho =
     inp->with_fluid_terms ? gkyl_array_new(GKYL_DOUBLE, rec->num_vol_rec * 3, num_elem) : 0;
 
   if (is_mapped) {
     dg_metric_records_mapped(
       inp, inp->range, rec->num_surf_nodes, rec->num_vol_nodes, face_ho, vol_ho, face_map_ho,
-      vol_map_ho, chart_src_ho
+      vol_map_ho, chart_src_ho, node_geom_ho, press_fac_ho
     );
   } else {
     dg_metric_records_unmapped(

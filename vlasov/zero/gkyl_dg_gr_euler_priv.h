@@ -38,6 +38,33 @@ typedef double (*gr_ultra_rel_euler_flux_surf_t)(
   const double *fluid_l, const double *fluid_r, double *GKYL_RESTRICT flux
 );
 
+// Kernels of a grid mapped by mapc2p: volume term, interface fluxes and fluxes of a face of a copy
+// or reflecting edge (between the trace of the boundary cell and its exterior state).
+typedef void (*gr_euler_mapped_vol_t)(
+  const double *dxv, const struct gkyl_gr_node_geom *geom, const struct gkyl_dg_map_vol *map,
+  const double *press_fac, const double *prim, const double *fluid, double *GKYL_RESTRICT out
+);
+typedef double (*gr_euler_mapped_flux_surf_t)(
+  const gkyl_gr_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame,
+  const struct gkyl_dg_map_face *map, const double *fluid_l, const double *fluid_r,
+  double *GKYL_RESTRICT flux
+);
+typedef double (*gr_ultra_rel_euler_mapped_flux_surf_t)(
+  const gkyl_gr_ultra_rel_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame,
+  const struct gkyl_dg_map_face *map, const double *fluid_l, const double *fluid_r,
+  double *GKYL_RESTRICT flux
+);
+typedef double (*gr_euler_mapped_edge_flux_surf_t)(
+  const gkyl_gr_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame,
+  const struct gkyl_dg_map_face *map, int edge_sign, double ext_sign, const double *fluid_skin,
+  double *GKYL_RESTRICT flux
+);
+typedef double (*gr_ultra_rel_euler_mapped_edge_flux_surf_t)(
+  const gkyl_gr_ultra_rel_euler_inp *par, const double *dx, const struct gkyl_gr_face_frame *frame,
+  const struct gkyl_dg_map_face *map, int edge_sign, double ext_sign, const double *fluid_skin,
+  double *GKYL_RESTRICT flux
+);
+
 // For use in kernel tables: polynomial order 1 only (the serendipity and tensor bases coincide).
 typedef struct {
   gr_euler_vol_t kernels[3];
@@ -51,6 +78,21 @@ typedef struct {
 typedef struct {
   gr_ultra_rel_euler_flux_surf_t kernels[3];
 } gkyl_dg_gr_ultra_rel_euler_flux_surf_kern_list;
+typedef struct {
+  gr_euler_mapped_vol_t kernels[3];
+} gkyl_dg_gr_euler_mapped_vol_kern_list;
+typedef struct {
+  gr_euler_mapped_flux_surf_t kernels[3];
+} gkyl_dg_gr_euler_mapped_flux_surf_kern_list;
+typedef struct {
+  gr_ultra_rel_euler_mapped_flux_surf_t kernels[3];
+} gkyl_dg_gr_ultra_rel_euler_mapped_flux_surf_kern_list;
+typedef struct {
+  gr_euler_mapped_edge_flux_surf_t kernels[3];
+} gkyl_dg_gr_euler_mapped_edge_flux_surf_kern_list;
+typedef struct {
+  gr_ultra_rel_euler_mapped_edge_flux_surf_t kernels[3];
+} gkyl_dg_gr_ultra_rel_euler_mapped_edge_flux_surf_kern_list;
 
 struct dg_gr_euler {
   struct gkyl_dg_eqn eqn; // Base object.
@@ -61,6 +103,13 @@ struct dg_gr_euler {
   // gas).
   gr_euler_flux_surf_t flux_surf[3];
   gr_ultra_rel_euler_flux_surf_t ultra_rel_flux_surf[3];
+  // Kernels of a grid mapped by mapc2p (those of the system are set): volume term, and by
+  // direction the interface fluxes and the fluxes of a face of a copy or reflecting edge.
+  gr_euler_mapped_vol_t mapped_vol;
+  gr_euler_mapped_flux_surf_t mapped_flux_surf[3];
+  gr_ultra_rel_euler_mapped_flux_surf_t ultra_rel_mapped_flux_surf[3];
+  gr_euler_mapped_edge_flux_surf_t mapped_edge_flux_surf[3];
+  gr_ultra_rel_euler_mapped_edge_flux_surf_t ultra_rel_mapped_edge_flux_surf[3];
   gkyl_gr_euler_inp par;
   gkyl_gr_ultra_rel_euler_inp ultra_rel_par;
   // Frames of the nodes of the lower faces of each cell (face of the records), with the stride of
@@ -68,10 +117,22 @@ struct dg_gr_euler {
   const struct gkyl_array *face_frame;
   int face_stride;
   int num_face_rec;
-  // Factors of the traces of the two cells at the nodes of the lower faces of each cell, and
-  // pressure factor at the interior nodes (face_dens and press_fac of the records).
+  // Factors of the traces of the two cells at the nodes of the lower faces of each cell (face_dens
+  // of the records; 0 on a mapped grid), and pressure factor at the interior nodes (press_fac).
   const struct gkyl_array *face_dens;
   const struct gkyl_array *press_fac;
+  // Grid mapped by mapc2p: the terms of the map at the nodes of the faces and of the cells
+  // (face_map and vol_map of the records; 0 on a grid without a map), and the records per
+  // direction in an element of face_map.
+  bool is_mapped;
+  const struct gkyl_array *face_map;
+  const struct gkyl_array *vol_map;
+  int num_face_map_rec;
+  // Flux boundary condition of each edge ([d] lower, [d + cdim] upper), and the sign of the
+  // normal momentum of the exterior state of a copy (+1) or reflecting (-1) edge.
+  enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM];
+  double ext_sign[2 * GKYL_MAX_CDIM];
+  int cdim; // Configuration-space dimensions.
   struct gkyl_range conf_range; // Configuration-space range.
   const struct gkyl_array *node_geom; // Geometry of the interior nodes.
   // Node primitive variables [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2].
@@ -116,6 +177,45 @@ GKYL_CU_D static const gkyl_dg_gr_ultra_rel_euler_flux_surf_kern_list
      gr_ultra_rel_euler_flux_surfx_3x_ser_p1},
     {NULL, gr_ultra_rel_euler_flux_surfy_2x_ser_p1, gr_ultra_rel_euler_flux_surfy_3x_ser_p1},
     {NULL, NULL, gr_ultra_rel_euler_flux_surfz_3x_ser_p1}
+};
+
+// Kernels of a grid mapped by mapc2p: volume kernels by system, then by cdim; face kernels by
+// direction, then by cdim.
+GKYL_CU_D static const gkyl_dg_gr_euler_mapped_vol_kern_list dg_gr_euler_mapped_vol_kernels[2] = {
+  {gr_euler_mapped_vol_1x_ser_p1, gr_euler_mapped_vol_2x_ser_p1, gr_euler_mapped_vol_3x_ser_p1},
+  {gr_ultra_rel_euler_mapped_vol_1x_ser_p1, gr_ultra_rel_euler_mapped_vol_2x_ser_p1,
+   gr_ultra_rel_euler_mapped_vol_3x_ser_p1}
+};
+GKYL_CU_D static const gkyl_dg_gr_euler_mapped_flux_surf_kern_list
+  dg_gr_euler_mapped_flux_surf_kernels[3] = {
+    {gr_euler_mapped_flux_surfx_1x_ser_p1, gr_euler_mapped_flux_surfx_2x_ser_p1,
+     gr_euler_mapped_flux_surfx_3x_ser_p1},
+    {NULL, gr_euler_mapped_flux_surfy_2x_ser_p1, gr_euler_mapped_flux_surfy_3x_ser_p1},
+    {NULL, NULL, gr_euler_mapped_flux_surfz_3x_ser_p1}
+};
+GKYL_CU_D static const gkyl_dg_gr_ultra_rel_euler_mapped_flux_surf_kern_list
+  dg_gr_ultra_rel_euler_mapped_flux_surf_kernels[3] = {
+    {gr_ultra_rel_euler_mapped_flux_surfx_1x_ser_p1, gr_ultra_rel_euler_mapped_flux_surfx_2x_ser_p1,
+     gr_ultra_rel_euler_mapped_flux_surfx_3x_ser_p1},
+    {NULL, gr_ultra_rel_euler_mapped_flux_surfy_2x_ser_p1,
+     gr_ultra_rel_euler_mapped_flux_surfy_3x_ser_p1},
+    {NULL, NULL, gr_ultra_rel_euler_mapped_flux_surfz_3x_ser_p1}
+};
+GKYL_CU_D static const gkyl_dg_gr_euler_mapped_edge_flux_surf_kern_list
+  dg_gr_euler_mapped_edge_flux_surf_kernels[3] = {
+    {gr_euler_mapped_edge_flux_surfx_1x_ser_p1, gr_euler_mapped_edge_flux_surfx_2x_ser_p1,
+     gr_euler_mapped_edge_flux_surfx_3x_ser_p1},
+    {NULL, gr_euler_mapped_edge_flux_surfy_2x_ser_p1, gr_euler_mapped_edge_flux_surfy_3x_ser_p1},
+    {NULL, NULL, gr_euler_mapped_edge_flux_surfz_3x_ser_p1}
+};
+GKYL_CU_D static const gkyl_dg_gr_ultra_rel_euler_mapped_edge_flux_surf_kern_list
+  dg_gr_ultra_rel_euler_mapped_edge_flux_surf_kernels[3] = {
+    {gr_ultra_rel_euler_mapped_edge_flux_surfx_1x_ser_p1,
+     gr_ultra_rel_euler_mapped_edge_flux_surfx_2x_ser_p1,
+     gr_ultra_rel_euler_mapped_edge_flux_surfx_3x_ser_p1},
+    {NULL, gr_ultra_rel_euler_mapped_edge_flux_surfy_2x_ser_p1,
+     gr_ultra_rel_euler_mapped_edge_flux_surfy_3x_ser_p1},
+    {NULL, NULL, gr_ultra_rel_euler_mapped_edge_flux_surfz_3x_ser_p1}
 };
 
 /**
@@ -241,5 +341,99 @@ dg_gr_ultra_rel_euler_face_flux(
     (const double *)gkyl_array_cfetch(gr_euler->jacob_pos, loc_r),
     dg_gr_euler_face_frames(gr_euler, dir, loc_r), dg_gr_euler_face_dens(gr_euler, dir, loc_r), q_l,
     q_r, flux
+  );
+}
+
+// Volume term of a grid mapped by mapc2p: the kernel takes the geometry, the terms of the map, the
+// pressure factor and the primitive variables at the volume nodes of the cell. The CFL rate is
+// that of the faces (gkyl_dg_conf_flux_surf).
+GKYL_CU_DH static double
+dg_gr_euler_mapped_vol(
+  const struct gkyl_dg_eqn *eqn, const double *xc, const double *dx, const int *idx,
+  const double *qIn, double *GKYL_RESTRICT qRhsOut
+)
+{
+  struct dg_gr_euler *gr_euler = container_of(eqn, struct dg_gr_euler, eqn);
+  long cidx = gkyl_range_idx(&gr_euler->conf_range, idx);
+  gr_euler->mapped_vol(
+    dx, (const struct gkyl_gr_node_geom *)gkyl_array_cfetch(gr_euler->node_geom, cidx),
+    (const struct gkyl_dg_map_vol *)gkyl_array_cfetch(gr_euler->vol_map, cidx),
+    (const double *)gkyl_array_cfetch(gr_euler->press_fac, cidx),
+    (const double *)gkyl_array_cfetch(gr_euler->prim, cidx), qIn, qRhsOut
+  );
+  return 0.0;
+}
+
+// Terms of the map at the surface nodes of the face of the cell at the linear index loc_r and its
+// lower neighbor in direction dir: the terms of a cell are those of its lower faces.
+GKYL_CU_D static inline const struct gkyl_dg_map_face *
+dg_gr_euler_face_map(const struct dg_gr_euler *gr_euler, int dir, long loc_r)
+{
+  return gkyl_dg_metric_records_face_map(
+    gr_euler->face_map, 1, gr_euler->num_face_map_rec, dir, loc_r
+  );
+}
+
+// Riemann flux of an interface of a grid mapped by mapc2p in the frames of its surface nodes (the
+// gas with a rest-mass density).
+GKYL_CU_D static double
+dg_gr_euler_mapped_face_flux(
+  const struct gkyl_dg_eqn *eqn, int dir, const double *dx, const int *idx_r, long loc_l,
+  long loc_r, const double *q_l, const double *q_r, double *GKYL_RESTRICT flux
+)
+{
+  const struct dg_gr_euler *gr_euler = container_of(eqn, struct dg_gr_euler, eqn);
+  return gr_euler->mapped_flux_surf[dir](
+    &gr_euler->par, dx, dg_gr_euler_face_frames(gr_euler, dir, loc_r),
+    dg_gr_euler_face_map(gr_euler, dir, loc_r), q_l, q_r, flux
+  );
+}
+
+// The same (the ultra-relativistic gas).
+GKYL_CU_D static double
+dg_gr_ultra_rel_euler_mapped_face_flux(
+  const struct gkyl_dg_eqn *eqn, int dir, const double *dx, const int *idx_r, long loc_l,
+  long loc_r, const double *q_l, const double *q_r, double *GKYL_RESTRICT flux
+)
+{
+  const struct dg_gr_euler *gr_euler = container_of(eqn, struct dg_gr_euler, eqn);
+  return gr_euler->ultra_rel_mapped_flux_surf[dir](
+    &gr_euler->ultra_rel_par, dx, dg_gr_euler_face_frames(gr_euler, dir, loc_r),
+    dg_gr_euler_face_map(gr_euler, dir, loc_r), q_l, q_r, flux
+  );
+}
+
+// Riemann flux of a face of a copy or reflecting edge of a grid mapped by mapc2p (the gas with a
+// rest-mass density), between the trace of the boundary cell and its exterior state. edge = -1 on
+// a lower edge (the face is the lower face of the boundary cell), +1 on an upper edge (the lower
+// face of the ghost cell).
+GKYL_CU_D static double
+dg_gr_euler_mapped_edge_face_flux(
+  const struct gkyl_dg_eqn *eqn, int dir, int edge, const double *dx, const int *idx_face,
+  long loc_skin, long loc_ghost, const double *q_skin, double *GKYL_RESTRICT flux
+)
+{
+  const struct dg_gr_euler *gr_euler = container_of(eqn, struct dg_gr_euler, eqn);
+  int e = edge < 0 ? dir : dir + gr_euler->cdim;
+  long loc_face = edge < 0 ? loc_skin : loc_ghost;
+  return gr_euler->mapped_edge_flux_surf[dir](
+    &gr_euler->par, dx, dg_gr_euler_face_frames(gr_euler, dir, loc_face),
+    dg_gr_euler_face_map(gr_euler, dir, loc_face), edge, gr_euler->ext_sign[e], q_skin, flux
+  );
+}
+
+// The same (the ultra-relativistic gas).
+GKYL_CU_D static double
+dg_gr_ultra_rel_euler_mapped_edge_face_flux(
+  const struct gkyl_dg_eqn *eqn, int dir, int edge, const double *dx, const int *idx_face,
+  long loc_skin, long loc_ghost, const double *q_skin, double *GKYL_RESTRICT flux
+)
+{
+  const struct dg_gr_euler *gr_euler = container_of(eqn, struct dg_gr_euler, eqn);
+  int e = edge < 0 ? dir : dir + gr_euler->cdim;
+  long loc_face = edge < 0 ? loc_skin : loc_ghost;
+  return gr_euler->ultra_rel_mapped_edge_flux_surf[dir](
+    &gr_euler->ultra_rel_par, dx, dg_gr_euler_face_frames(gr_euler, dir, loc_face),
+    dg_gr_euler_face_map(gr_euler, dir, loc_face), edge, gr_euler->ext_sign[e], q_skin, flux
   );
 }

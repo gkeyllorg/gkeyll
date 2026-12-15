@@ -38,9 +38,9 @@ struct gkyl_dg_updater_fluid_inp {
   // components on the extended range): the updater fills it in every advance, before the surface
   // terms read it.
   struct gkyl_array *conf_flux_surf;
-  // Flux boundary condition of each edge (the Euler and isothermal Euler equations; none for the
-  // others): [d] the lower edge of direction d, [d + cdim] the upper one. Set only on the ranks
-  // whose range holds that edge of the global domain.
+  // Flux boundary condition of each edge (the Euler, isothermal Euler and general relativistic
+  // Euler equations; none for the others): [d] the lower edge of direction d, [d + cdim] the upper
+  // one. Set only on the ranks whose range holds that edge of the global domain.
   enum gkyl_dg_fluid_flux_bc bc[2 * GKYL_MAX_CDIM];
   bool use_gpu; // bool to determine if on GPU.
 };

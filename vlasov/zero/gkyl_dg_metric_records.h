@@ -22,10 +22,10 @@ typedef struct gkyl_dg_metric_records gkyl_dg_metric_records;
 // the nodes of the geometry on a grid mapped by mapc2p. In a uniform geometry all cells and nodes
 // share the records of the first element of the arrays: a reader takes element stride*loc of an
 // array for the cell loc, and record stride*n of a block for the node n. The terms of the map
-// have a stride of their own, map_stride, which is 0 on a grid without a map. On a grid without a
-// map the records may also hold, at the volume nodes, the metric with its gradient and the frame
-// of the coordinate directions (struct gkyl_gr_node_geom), and at the center of each cell the
-// frame of each direction (struct gkyl_gr_face_frame), with the stride of face and vol.
+// have a stride of their own, map_stride, which is 0 on a grid without a map. The records may also
+// hold, at the volume nodes, the metric with its gradient and the frame of the coordinate
+// directions (struct gkyl_gr_node_geom), and on a grid without a map, at the center of each cell,
+// the frame of each direction (struct gkyl_gr_face_frame), with the stride of face and vol.
 struct gkyl_dg_metric_records {
   int cdim; // Configuration-space dimensions.
   bool is_mapped; // Whether the grid is mapped by mapc2p (the records of a gkyl_dg_geom).
@@ -50,7 +50,8 @@ struct gkyl_dg_metric_records {
   struct gkyl_array *vol_map;
   // Metric, its gradient and the frame of the coordinate directions at the volume nodes of a cell:
   // num_vol_rec struct gkyl_gr_node_geom (a device array on the GPU), with the metric function of
-  // the input on a grid without a map and without node arrays; 0 otherwise.
+  // the input on a grid without a map and without node arrays, and with with_fluid_terms on a
+  // mapped grid; 0 otherwise.
   struct gkyl_array *node_geom;
   // Frames of the center of a cell: cdim struct gkyl_gr_face_frame, direction by direction (a
   // device array on the GPU), with with_center; 0 otherwise.
@@ -60,15 +61,19 @@ struct gkyl_dg_metric_records {
   struct gkyl_array *chart_src;
   // With with_fluid_terms (0 otherwise), for a fluid whose state carries sqrt(gamma), gamma the
   // determinant of gamma_ij:
-  // - face_dens: at each surface node of the lower faces of a cell (cdim blocks of num_face_rec
-  //   pairs of doubles, direction by direction), sqrt(gamma) of the node over the trace there of
-  //   the expansion of sqrt(gamma) of the cell below the face ([0]) and of the cell ([1]); 0
-  //   where that trace is not positive.
+  // - face_dens, on a grid without a map (0 on a mapped grid, where the reciprocals rjac of the
+  //   terms of the map take its place): at each surface node of the lower faces of a cell (cdim
+  //   blocks of num_face_rec pairs of doubles, direction by direction), sqrt(gamma) of the node
+  //   over the trace there of the expansion of sqrt(gamma) of the cell below the face ([0]) and
+  //   of the cell ([1]); 0 where that trace is not positive.
   // - press_fac: at each volume node of a cell (num_vol_rec triples of doubles), for each
-  //   momentum component i, (g_i - d_i (alpha sqrt(gamma))) / sqrt(gamma), with g_i the weak
-  //   derivative of alpha sqrt(gamma) along i taken with the volume nodes of the cell and the
-  //   surface nodes of its faces: a momentum source that gains sqrt(gamma) p times it cancels the
-  //   flux terms of a uniform pressure p.
+  //   momentum component i, g_i / J - (alpha gamma^jk d_i gamma_jk / 2 + d_i alpha), the second
+  //   term d_i (alpha sqrt(gamma)) / sqrt(gamma) at the node. Without a map, J = sqrt(gamma) of
+  //   the node and g_i is the weak derivative of alpha sqrt(gamma) along i; on a mapped grid,
+  //   1/J = rjac of the terms of the map at the node (J the Jacobian of the map times sqrt(gamma))
+  //   and g_i is the weak divergence of alpha J e^a_i. Both are taken with the volume nodes of the
+  //   cell and the surface nodes of its faces, so that a momentum source that gains J p times
+  //   press_fac cancels the flux terms of a uniform pressure p.
   struct gkyl_array *face_dens;
   struct gkyl_array *press_fac;
   struct gkyl_ref_count ref_count;
@@ -106,10 +111,13 @@ struct gkyl_dg_metric_records_inp {
   // Whether the records hold the frames of the cell centers (on a grid without a map; with the
   // node arrays, metric_func is required).
   bool with_center;
-  // With metric_func on a grid without a map and without node arrays, at polynomial order 1:
-  // whether the records hold face_dens and press_fac, and the position-map Jacobian per direction
-  // of each cell (cdim blocks of 2 entries, the first of each read; 0: the identity), which gives
-  // the physical size of a cell in direction d, jacob_pos[2 d] dx[d].
+  // With metric_func, at polynomial order 1, on a grid without a map and without node arrays or
+  // on a mapped grid: whether the records hold the terms of a fluid whose state carries
+  // sqrt(gamma) (face_dens without a map, node_geom on a mapped grid, and press_fac); on a mapped
+  // grid the terms of the map then carry sqrt(det gamma_ij) as with map_with_sqrt_det. Without a
+  // map, the position-map Jacobian per direction of each cell (cdim blocks of 2 entries, the
+  // first of each read; 0: the identity) gives the physical size of a cell in direction d,
+  // jacob_pos[2 d] dx[d].
   bool with_fluid_terms;
   const struct gkyl_array *jacob_pos;
   // With a geometry and metric_func: whether the terms of the map carry sqrt(det gamma_ij) of the
@@ -143,12 +151,16 @@ struct gkyl_dg_metric_records_inp {
  * with their Gauss-Legendre weights. On the lower faces of the lowest cells of the range, rjac[0]
  * is the trace from the cell itself.
  *
- * With map_with_sqrt_det, J is everywhere the Jacobian of the map times sqrt(det gamma_ij) at the
- * node: in J e^a_i, in the projection whose reciprocals are rjac, and in the lenr and shift of the
- * frames (the area element times sqrt(gamma)). On a face where that projection is not positive,
- * a face on an axis of the chart, where sqrt(gamma) vanishes, the reciprocal is set to 0: no state
- * is formed there. The pressure factor of chart_src is computed in the cells of the range that
- * have an upper neighbor in the range in every direction (0 in the others).
+ * With map_with_sqrt_det, or with with_fluid_terms on a mapped grid, J is everywhere the Jacobian
+ * of the map times sqrt(det gamma_ij) at the node: in J e^a_i, in the projection whose reciprocals
+ * are rjac, and in the lenr and shift of the frames (the area element times sqrt(gamma)). On a
+ * face where that projection is not positive, a face on an axis of the chart, where sqrt(gamma)
+ * vanishes, the reciprocal is set to 0: no state is formed there. The pressure factors of
+ * chart_src and of with_fluid_terms are computed in the cells of the range that have an upper
+ * neighbor in the range in every direction (0 in the others). With with_fluid_terms on a mapped
+ * grid, node_geom holds the metric of metric_func at the position of each volume node with the
+ * gradient of the slab with cdim coordinates and the frame of the coordinate directions, as on a
+ * grid without a map.
  *
  * @param inp Input parameters defined in gkyl_dg_metric_records_inp struct.
  * @return New records.

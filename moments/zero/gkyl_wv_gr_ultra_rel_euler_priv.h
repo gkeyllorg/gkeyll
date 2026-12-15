@@ -168,6 +168,34 @@ gr_ultra_rel_euler_numerical_flux(
 }
 
 /**
+ * Numerical flux through a face on an edge of a domain (gr_ultra_rel_euler_numerical_flux) between a state
+ * and its exterior state: the state with its normal momentum times ext_sign (+1: a copy of the
+ * state; -1: its mirror image in the frame of the face).
+ *
+ * @param rp_type Riemann solver.
+ * @param gas_gamma Adiabatic index.
+ * @param lenr lenr of the face.
+ * @param shift_n Shift through the face.
+ * @param edge_sign -1: the state is right of the face (the exterior state left of it); +1: the
+ *   state is left of the face.
+ * @param ext_sign Sign of the normal momentum of the exterior state.
+ * @param q State in the frame of the face.
+ * @param flux On output, the numerical flux in the frame.
+ * @return Largest absolute wave speed through the face, |lenr s_k - shift|.
+ */
+GKYL_CU_DH static inline double
+gr_ultra_rel_euler_edge_numerical_flux(
+  enum gkyl_wv_gr_ultra_rel_euler_rp rp_type, double gas_gamma, double lenr, double shift_n,
+  int edge_sign, double ext_sign, const double *q, double *flux
+)
+{
+  const double q_ext[4] = {q[0], ext_sign * q[1], q[2], q[3]};
+  const double *ql = edge_sign < 0 ? q_ext : q;
+  const double *qr = edge_sign < 0 ? q : q_ext;
+  return gr_ultra_rel_euler_numerical_flux(rp_type, gas_gamma, ql, qr, lenr, shift_n, flux);
+}
+
+/**
  * Primitive variables of a state at a point from its components in an orthonormal frame at the
  * point, for solvers that work at nodes: the velocity seen by the Eulerian observer with its
  * index up in the coordinate basis, the pressure (times sqrt(gamma), as the state), the sound
@@ -242,6 +270,40 @@ gr_ultra_rel_euler_node_flux(
   sr_ultra_rel_euler_speeds(1.0 + prim[4], &pv, &lm_frame, &lp_frame);
   *lm = lapse * len * lm_frame - shift[dir];
   *lp = lapse * len * lp_frame - shift[dir];
+}
+
+/**
+ * Flux of a state along a direction a of a grid mapped by mapc2p at a point, in the coordinates of
+ * the spacetime: rjac sum_i jac_dual[i] (lapse f^i - shift^i q), with jac_dual[i] = J e^a_i (J the
+ * Jacobian of the map times sqrt(gamma), e^a the dual vector of direction a) and rjac the
+ * reciprocal of the projection of J at the point. f^i is homogeneous of degree one in the state,
+ * so that a state densitized by 1/rjac gives the flux of the state densitized by J.
+ *
+ * @param lapse Lapse at the point.
+ * @param shift Shift at the point.
+ * @param rjac Reciprocal of the projection of J at the point.
+ * @param jac_dual J e^a_i at the point.
+ * @param q State.
+ * @param prim Its primitive variables (see gr_ultra_rel_euler_node_prim).
+ * @param flux On output, the flux.
+ */
+GKYL_CU_DH static inline void
+gr_ultra_rel_euler_node_flux_mapped(
+  double lapse, const double *shift, double rjac, const double *jac_dual, const double *q,
+  const double *prim, double *flux
+)
+{
+  double adv = 0.0, vel = 0.0;
+  for (int i = 0; i < 3; ++i) {
+    adv += jac_dual[i] * (lapse * prim[i] - shift[i]);
+    vel += jac_dual[i] * prim[i];
+  }
+  adv *= rjac;
+  double lapse_p = rjac * lapse * prim[3];
+  flux[0] = q[0] * adv + lapse_p * vel;
+  for (int i = 0; i < 3; ++i) {
+    flux[1 + i] = q[1 + i] * adv + lapse_p * jac_dual[i];
+  }
 }
 
 /**

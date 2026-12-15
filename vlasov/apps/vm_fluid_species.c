@@ -883,8 +883,8 @@ vm_fluid_species_gr_euler_calc_integrated(
   struct gkyl_vlasov_app *app, struct vm_fluid_species *f, double tm
 )
 {
-  // The integrals over the physical cells (J times the computational volume on a position map) of
-  // the components of the state, sqrt(gamma) [D, S_x, S_y, S_z, tau] or sqrt(gamma) [E, S_x, S_y, S_z],
+  // The integrals over the physical cells (J times the computational volume on a position map or
+  // the mapping mapc2p, whose state carries J) of the components of the state, sqrt(gamma) [D, S_x, S_y, S_z, tau] or sqrt(gamma) [E, S_x, S_y, S_z],
   // and of the energy at infinity sqrt(gamma) (alpha E - beta^i S_i), with E = tau + D for the gas
   // with a rest-mass density.
   int num_integ = gkyl_dg_calc_gr_fluid_vars_num_integrated(f->calc_gr_fluid_vars);
@@ -916,11 +916,19 @@ vm_fluid_species_gr_euler_write(
     .basis_type = app->basis.id,
   });
 
-  // The physical state (without the position-map Jacobian).
+  // The state times sqrt(gamma), without the Jacobian of the position map or of the mapping mapc2p.
   cstr fileNm = cstr_from_fmt("%s-%s_%d.gkyl", app->name, f->name, frame);
-  const struct gkyl_array *fluid_phys = f->physical_func(app, f, f->fluid);
+  const struct gkyl_array *fluid_phys = f->written_func(app, f, f->fluid);
   gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, fluid_phys, fileNm.str);
   cstr_drop(&fileNm);
+
+  if (f->is_mapped) {
+    // The evolved state of the frame, read by a restart (the state of the frame is its quotient by
+    // the Jacobian of the map, node by node).
+    cstr fileNm_restart = cstr_from_fmt("%s-%s_restart_%d.gkyl", app->name, f->name, frame);
+    gkyl_comm_array_write(app->comm, &app->grid, &app->local, mt, f->fluid, fileNm_restart.str);
+    cstr_drop(&fileNm_restart);
+  }
 
   // The primitive variables without the factor sqrt(gamma): [rho, v^x, v^y, v^z, p], or
   // [e, v^x, v^y, v^z] for the ultra-relativistic gas.
@@ -1003,20 +1011,26 @@ vm_fluid_species_gr_euler_init(
 
   // Geometry from the metric of the spacetime at the physical positions of the nodes, and of the
   // cell centers for the slope limiter, with the factors of the traces and the pressure factor of
-  // a state that carries sqrt(gamma).
-  f->gr_records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
-    .grid = &app->grid,
-    .conf_basis = &app->basis,
-    .range = &app->local_ext,
-    .metric_func = app->vm_geom->metric_func,
-    .metric_ctx = app->vm_geom->metric_ctx,
-    .c2p_func = vm_pos_c2p,
-    .c2p_func_ctx = app->pos_map,
-    .with_center = f->info.limit_fluid,
-    .with_fluid_terms = true,
-    .jacob_pos = app->pos_map->jacob_pos_host,
-    .use_gpu = app->use_gpu,
-  });
+  // a state that carries sqrt(gamma). On the mapping mapc2p, the records of the map (built with
+  // the metric of the spacetime and the fluid terms in vm_fluid_species_init): the state is J
+  // sqrt(gamma) times the physical state.
+  if (f->is_mapped) {
+    f->gr_records = gkyl_dg_metric_records_acquire(f->map_records);
+  } else {
+    f->gr_records = gkyl_dg_metric_records_new(&(struct gkyl_dg_metric_records_inp){
+      .grid = &app->grid,
+      .conf_basis = &app->basis,
+      .range = &app->local_ext,
+      .metric_func = app->vm_geom->metric_func,
+      .metric_ctx = app->vm_geom->metric_ctx,
+      .c2p_func = vm_pos_c2p,
+      .c2p_func_ctx = app->pos_map,
+      .with_center = f->info.limit_fluid,
+      .with_fluid_terms = true,
+      .jacob_pos = app->pos_map->jacob_pos_host,
+      .use_gpu = app->use_gpu,
+    });
+  }
 
   int nb = app->basis.num_basis;
   f->gr_prim = mkarr(false, 6 * nb, app->local_ext.volume);
@@ -1028,14 +1042,15 @@ vm_fluid_species_gr_euler_init(
     .limiter_fac = f->info.limiter_fac,
     .use_gpu = app->use_gpu,
   };
-  struct gkyl_dg_gr_euler_auxfields aux_inp = {.prim = f->gr_prim, .records = f->gr_records};
   // The edges this rank holds on an axis of the chart.
   for (int e = 0; e < 2 * app->cdim; ++e) {
-    vars_inp.axis[e] = aux_inp.axis[e] = f->flux_bc[e] == GKYL_DG_FLUID_FLUX_BC_AXIS;
+    vars_inp.axis[e] = f->flux_bc[e] == GKYL_DG_FLUID_FLUX_BC_AXIS;
   }
   f->calc_gr_fluid_vars = gkyl_dg_calc_gr_fluid_vars_inew(&vars_inp);
 
-  f->advect_slvr = gkyl_dg_updater_fluid_inew(&(struct gkyl_dg_updater_fluid_inp){
+  // The faces of the edges this rank holds with a flux boundary condition take its flux.
+  struct gkyl_dg_gr_euler_auxfields aux_inp = {.prim = f->gr_prim, .records = f->gr_records};
+  struct gkyl_dg_updater_fluid_inp up_inp = {
     .grid = &app->grid,
     .cbasis = &app->basis,
     .conf_range = &app->local,
@@ -1044,7 +1059,11 @@ vm_fluid_species_gr_euler_init(
     .aux_inp = &aux_inp,
     .conf_flux_surf = f->conf_flux_surf,
     .use_gpu = app->use_gpu,
-  });
+  };
+  for (int e = 0; e < 2 * app->cdim; ++e) {
+    up_inp.bc[e] = f->flux_bc[e];
+  }
+  f->advect_slvr = gkyl_dg_updater_fluid_inew(&up_inp);
 
   // Integrated quantities: the components of the state and the energy at infinity.
   int num_integ = gkyl_dg_calc_gr_fluid_vars_num_integrated(f->calc_gr_fluid_vars);
@@ -1625,8 +1644,10 @@ vm_fluid_species_project_state(
     );
   } else if (fluid_species->is_mapped) {
     // On the mapping mapc2p: the function at the positions of the nodes of the geometry, in the
-    // Cartesian components of the physical space, projected with the Jacobian of the map
-    // (extended range: the ghost cells have the geometry of the map beyond the domain).
+    // Cartesian components of the physical space (a general relativistic fluid: the state times
+    // sqrt(gamma) with the covariant momentum in the basis of the chart of the spacetime),
+    // projected with the Jacobian of the map (extended range: the ghost cells have the geometry of
+    // the map beyond the domain).
     gkyl_dg_geom_proj_jac(
       fluid_species->dg_geom, &app->basis, &app->local_ext, t0, func, ctx,
       fluid_species->num_equations, fluid_species->fluid_host
@@ -2459,17 +2480,31 @@ vm_fluid_species_chart_edge(
 // positions of the map beyond the domain). The same holds in a chart of flat space (with or
 // without mapc2p), with its own edges: an axis where the faces have no area, no wedge edges (the
 // angle of the chart is a periodic direction), no absorbing walls, no collisions and no field, and
-// a periodic direction over whose extent the metric of the chart repeats.
+// a periodic direction over whose extent the metric of the chart repeats. A general relativistic
+// fluid on the mapping mapc2p takes the edges of the Euler fluid without absorbing walls or wedge
+// edges, with the axis edges of its chart, and no limit_fluid (vm_fluid_species_gr_euler_init
+// checks its field).
 static void
 vm_fluid_species_check_mapped(const struct gkyl_vlasov_app *app, const struct vm_fluid_species *f)
 {
-  if (f->eqn_type != GKYL_EQN_EULER && f->eqn_type != GKYL_EQN_ISO_EULER) {
-    gkyl_exit("vm_fluid_species: the mapping mapc2p and the charts of flat space take Euler and "
-              "isothermal Euler fluid species (for the other fluid species use a position map).");
+  bool is_gr_fluid = f->eqn_type == GKYL_EQN_GR_EULER || f->eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER;
+  bool is_gr_chart = is_gr_fluid && app->vm_geom->chart != GKYL_CHART_CART;
+  if (f->eqn_type != GKYL_EQN_EULER && f->eqn_type != GKYL_EQN_ISO_EULER && !is_gr_fluid) {
+    gkyl_exit("vm_fluid_species: the mapping mapc2p and the charts of flat space take Euler, "
+              "isothermal Euler and general relativistic Euler fluid species (for the other fluid "
+              "species use a position map).");
+  }
+  // Deferred, not fundamental: the characteristic slope limiter of a general relativistic fluid
+  // works in the frames of the cell centers, which the geometry of the mapping (at the nodes)
+  // does not hold. Lifting it takes the frames of the centers in the records of a mapped grid
+  // and the mapped ghost averages of gkyl_dg_limiter_ghost in the metric of the spacetime.
+  if (is_gr_fluid && f->info.limit_fluid) {
+    gkyl_exit("vm_fluid_species: on the mapping mapc2p a general relativistic fluid takes no "
+              "limit_fluid (the positivity limiter acts).");
   }
   // Deferred, not fundamental: the Poisson field has no solve on the mapping, and in a chart the
   // forces of the field on the covariant momentum need the metric.
-  if (app->has_field && (f->is_chart || app->field->field_id != GKYL_FIELD_E_B)) {
+  if (!is_gr_fluid && app->has_field && (f->is_chart || app->field->field_id != GKYL_FIELD_E_B)) {
     gkyl_exit("vm_fluid_species: the mapping mapc2p takes fluid species without a field or with the "
               "standard Maxwell field (E_B); a chart of flat space takes them without a field.");
   }
@@ -2502,10 +2537,14 @@ vm_fluid_species_check_mapped(const struct gkyl_vlasov_app *app, const struct vm
     for (int e = 0; e < 2; ++e) {
       bool is_allowed = bc[e] == GKYL_SPECIES_COPY || bc[e] == GKYL_SPECIES_REFLECT ||
                         bc[e] == GKYL_SPECIES_FIXED_FUNC;
-      // Deferred, not fundamental: the flux of an absorbing wall has no test in a chart.
+      // Deferred, not fundamental: the flux of an absorbing wall has no test in a chart. A general
+      // relativistic fluid has no absorbing wall (its flux is that of the Newtonian Maxwellian)
+      // and no wedge edge (the rotation of the components of a wedge needs the chart of the
+      // spacetime).
       is_allowed = is_allowed ||
-                   (f->is_chart ? bc[e] == GKYL_SPECIES_AXIS :
-                                  bc[e] == GKYL_SPECIES_ABSORB || bc[e] == GKYL_SPECIES_WEDGE);
+                   (f->is_chart || is_gr_chart ? bc[e] == GKYL_SPECIES_AXIS :
+                                                 !is_gr_fluid && (bc[e] == GKYL_SPECIES_ABSORB ||
+                                                                  bc[e] == GKYL_SPECIES_WEDGE));
       if (!is_periodic && !is_allowed) {
         gkyl_exit("vm_fluid_species: with the mapping mapc2p the physical edges take "
                   "GKYL_SPECIES_COPY, GKYL_SPECIES_REFLECT, GKYL_SPECIES_ABSORB or "
@@ -2587,7 +2626,7 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   }
   // The mapping mapc2p and the charts of flat space (Euler and isothermal Euler fluids). The
   // general relativistic fluids take the metric of the spacetime of the app in its chart
-  // (vm_geom) and need neither.
+  // (vm_geom), on the mapping mapc2p at the coordinates of the chart the map gives.
   bool is_gr_fluid = f->eqn_type == GKYL_EQN_GR_EULER || f->eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER;
   f->is_chart = app->vm_geom->chart != GKYL_CHART_CART && !is_gr_fluid;
   // Deferred, not fundamental: the spheroidal chart is not orthogonal, which the limiters and the
@@ -2668,7 +2707,10 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   // the state (J times the physical state) as it is; the output divides it by the projection of J.
   // In a chart of flat space the map gives the coordinates of the chart (the identity without
   // mapc2p) and the records hold the metric of the chart at the nodes, with its volume element in
-  // the terms of the map.
+  // the terms of the map. A general relativistic fluid on the mapping mapc2p takes the metric of
+  // the spacetime of the app at the coordinates of the chart the map gives, with the terms of a
+  // state that carries sqrt(gamma) (the volume element in the terms of the map, the geometry of
+  // the volume nodes and the pressure factor).
   f->dg_geom = 0;
   f->map_records = 0;
   f->fluid_no_J_host = 0;
@@ -2686,9 +2728,12 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
       .conf_basis = &app->basis,
       .range = &app->local_ext,
       .dg_geom = f->dg_geom,
-      .metric_func = f->is_chart ? gkyl_chart_eval_metric_point : 0,
-      .metric_ctx = &f->chart_ctx,
+      .metric_func = is_gr_fluid ? app->vm_geom->metric_func :
+                     f->is_chart ? gkyl_chart_eval_metric_point :
+                                   0,
+      .metric_ctx = is_gr_fluid ? app->vm_geom->metric_ctx : &f->chart_ctx,
       .map_with_sqrt_det = f->is_chart,
+      .with_fluid_terms = is_gr_fluid,
       .use_gpu = app->use_gpu,
     });
     f->fluid_no_J =
@@ -2799,10 +2844,12 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
                   "GKYL_TOPOLOGY_ORIGIN) needs a chart other than the Cartesian one "
                   "(geometry.chart).");
       }
-      if (is_gr_chart && is_np[d]) {
+      // On the mapping mapc2p the edges of a general relativistic fluid in a chart take the checks
+      // of a chart of flat space, at the coordinates of the chart the map gives.
+      if (is_gr_chart && is_np[d] && !f->is_mapped) {
         vm_geom_check_chart_axis_edge(app, &app->vm_geom->chart_ctx, d, e, bc == GKYL_SPECIES_AXIS);
       }
-      if (f->is_chart && is_np[d] && holds_edge) {
+      if ((f->is_chart || (is_gr_chart && f->is_mapped)) && is_np[d] && holds_edge) {
         bool is_coord, is_axis, has_state, is_point;
         vm_fluid_species_chart_edge(app, f, d, e, &is_coord, &is_axis, &has_state, &is_point);
         // Deferred, not fundamental: an edge where the metric along another coordinate of the grid
