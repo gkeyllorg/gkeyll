@@ -1,13 +1,13 @@
 -- Sod shock tube of a neutral gas with implicit BGK collisions through the triad Vlasov solver on
--- an annulus (polar coordinates r, theta with the orthonormal triad of unit radial and azimuthal
--- vectors, jump at r = 1 on 0.5 < r < 1.5) (1x2v). The states (n, T) = (1, 1) and (0.125, 0.8) are
--- at rest on either side of the jump; with collision frequency 2000 the solution is the Euler one
--- with gamma = 2. The Lua variants give the same geometry through the vierbein, the preset annulus
--- and a non-uniform radial mesh and must reproduce this driver. The exact planar Riemann solution
--- is quoted for comparison. Figures of merit (serendipity p2, 64 x 12 x 12 cells, 340 steps):
--- density L1 error 0.0115 against the planar exact solution; shock at 1.1953, contact at 1.0755;
--- mass and energy conserved to round-off (below 1e-13). The vierbein and preset-geometry variants
--- reproduce this driver to round-off.
+-- an annulus (cylindrical chart on r and the azimuth theta, with the orthonormal triad of unit
+-- radial and azimuthal vectors, jump at r = 1 on 0.5 < r < 1.5) (1x2v). The states (n, T) = (1, 1)
+-- and (0.125, 0.8) are at rest on either side of the jump; with collision frequency 2000 the
+-- solution is the Euler one with gamma = 2. The input
+-- rt_triad_bgk_annulus_sodshock_1x2v_posmap_ser_p2.lua runs the same problem on a non-uniform
+-- radial mesh. The exact planar Riemann solution is quoted for comparison. Figures of merit
+-- (serendipity p2, 64 x 12 x 12 cells, 340 steps): density L1 error 0.0115 against the planar exact
+-- solution; shock at 1.1953, contact at 1.0755; mass and energy conserved to round-off (below
+-- 1e-13).
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.
@@ -62,7 +62,8 @@ vlasovApp = Vlasov.App.new {
 
   -- Boundary conditions for configuration space.
   geometry = Vlasov.Geometry.new {
-    chart = "polar",
+    chart = "cylindrical",
+    coordinates = { "r", "phi" },
 
     topology = { -- Kind of the edges of each direction.
       { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.

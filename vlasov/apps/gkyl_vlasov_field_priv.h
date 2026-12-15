@@ -260,6 +260,12 @@ struct vm_field {
   // projection of the Jacobian at the nodes.
   bool is_mapped;
   struct gkyl_dg_geom *dg_geom;
+  // The Jacobian of em: on the mapping mapc2p jacob, the projection of the Jacobian of the map with
+  // the quadrature of dg_geom (0 without the map); jacob_nodes, its values at the p + 1
+  // Gauss-Legendre nodes per direction of the node operators, otherwise those of the Jacobian of
+  // the position map (the standard field only).
+  struct gkyl_array *jacob;
+  struct gkyl_array *jacob_nodes;
   // Wedge edges (GKYL_TOPOLOGY_WEDGE on both edges of a direction of the mapped grid): the
   // directions, and the updaters that rotate E and B of the periodic image in the ghost cells of
   // the edges this rank holds (0 elsewhere).
@@ -716,6 +722,41 @@ void vm_field_calc_diag_vars(gkyl_vlasov_app *app, struct vm_field *field);
 double vm_field_update_bvar(
   gkyl_vlasov_app *app, int stage, double tcurr, const struct gkyl_array *fin[],
   const struct gkyl_array *fluidin[], const struct gkyl_array *emin, struct gkyl_array *emout
+);
+
+/**
+ * The physical fields of a state of the standard Maxwell field that carries the Jacobian of the
+ * grid, in the cells of a range: the state divided by the Jacobian of the position map, or on the
+ * mapping mapc2p the fields of the fluxes of the field (gkyl_dg_maxwell_divide_map_jac).
+ *
+ * @param app Vlasov app object
+ * @param field Pointer to field (with weight_by_pos_jacob or is_mapped)
+ * @param range Range of the cells
+ * @param em Input state of the field
+ * @param em_no_J Output physical fields
+ */
+void vm_field_physical(
+  gkyl_vlasov_app *app, const struct vm_field *field, const struct gkyl_range *range,
+  const struct gkyl_array *em, struct gkyl_array *em_no_J
+);
+
+/**
+ * Physical quantities of the standard Maxwell field on the mapping mapc2p weighted by the Jacobian
+ * of its state, in the cells of a range: the projection, by weak multiplication, of the product of
+ * the projection of the Jacobian of the map with the quadrature of the field (vm_field.jacob) and
+ * each component. A uniform physical current gives the current of a uniform field of the solve.
+ *
+ * @param app Vlasov app object
+ * @param field Pointer to field (with is_mapped)
+ * @param range Range of the cells
+ * @param num_comp Number of components to weight
+ * @param in Input physical quantities
+ * @param comp_in First component of in to weight
+ * @param out Output weighted quantities, components 0 to num_comp - 1
+ */
+void vm_field_weight_by_jacob(
+  gkyl_vlasov_app *app, const struct vm_field *field, const struct gkyl_range *range, int num_comp,
+  const struct gkyl_array *in, int comp_in, struct gkyl_array *out
 );
 
 /**

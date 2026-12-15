@@ -441,8 +441,10 @@ gkyl_vlasov_lte_proj_on_basis_inew(const struct gkyl_vlasov_lte_proj_on_basis_in
       gkyl_array_clear(up->background_flows_quad, 0.0);
       gkyl_array_clear(up->effective_potential_quad, 0.0);
     }
+    // The geometry at the quadrature points of the cells of the extended range, so that ghost
+    // cells can be projected too.
     gkyl_vlasov_lte_proj_on_basis_geom_quad_vars(
-      up, inp->conf_range, inp->h_ij, inp->h_ij_inv, inp->det_h,
+      up, inp->conf_range_ext, inp->h_ij, inp->h_ij_inv, inp->det_h,
       inp->use_extended_hamil_def ? inp->background_flows : 0,
       inp->use_extended_hamil_def ? inp->effective_potential : 0
     );

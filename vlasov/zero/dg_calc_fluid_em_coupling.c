@@ -44,6 +44,8 @@ dg_calc_fluid_em_coupling_setup(
   up->app_current = gkyl_array_acquire(inp->app_current);
   up->curl_current = gkyl_array_acquire(inp->curl_current);
   up->sigma = inp->sigma ? gkyl_array_acquire(inp->sigma) : 0;
+  up->jacob = inp->jacob ? gkyl_array_acquire(inp->jacob) : 0;
+  up->jacob_em = inp->jacob_em ? gkyl_array_acquire(inp->jacob_em) : 0;
   // Collisions with static species: Newtonian species only (the solve of a relativistic species
   // has no friction).
   up->has_fric = inp->fric != 0;
@@ -112,6 +114,12 @@ gkyl_dg_calc_fluid_em_coupling_release(gkyl_dg_calc_fluid_em_coupling *up)
   gkyl_array_release(up->curl_current);
   if (up->sigma) {
     gkyl_array_release(up->sigma);
+  }
+  if (up->jacob) {
+    gkyl_array_release(up->jacob);
+  }
+  if (up->jacob_em) {
+    gkyl_array_release(up->jacob_em);
   }
   for (int n = 0; n < (up->has_fric ? up->num_species : 0); ++n) {
     gkyl_array_release(up->fric[n]);

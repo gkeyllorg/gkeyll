@@ -1,13 +1,13 @@
-// Rotating equilibrium of a neutral gas in an annulus (polar coordinates, orthonormal triad) with
-// implicit BGK collisions through the triad Vlasov solver (1x2v). With uniform density, temperature
-// T = r^(3/2) and azimuthal velocity V_theta = sqrt(3 r^(3/2) / 2), the centrifugal force balances
-// the pressure gradient exactly, n V_theta^2 / r = d(nT)/dr, so the Euler state is stationary
-// between reflecting walls at r = 0.5 and 1.5; the kinetic solution must keep the density,
-// temperature and rotation profiles fixed over t = 0.5 (a sound crossing). Figures of merit
-// (serendipity p2, 32 x 12 x 12 cells, 995 steps): over t = 0.5 the density changes by at most
-// 5.0e-3 (relative), the temperature by 5.1e-3 and the rotation velocity by 8.0e-4; the projected
-// profiles match T = r^(3/2) and V_theta = sqrt(3 r^(3/2) / 2) to 2e-7; mass and energy conserved
-// to round-off (below 2e-13).
+// Rotating equilibrium of a neutral gas in an annulus (cylindrical chart on r and the azimuth
+// theta, orthonormal triad) with implicit BGK collisions through the triad Vlasov solver (1x2v).
+// With uniform density, temperature T = r^(3/2) and azimuthal velocity V_theta = sqrt(3 r^(3/2) /
+// 2), the centrifugal force balances the pressure gradient exactly, n V_theta^2 / r = d(nT)/dr, so
+// the Euler state is stationary between reflecting walls at r = 0.5 and 1.5; the kinetic solution
+// must keep the density, temperature and rotation profiles fixed over t = 0.5 (a sound crossing).
+// Figures of merit (serendipity p2, 32 x 12 x 12 cells, 995 steps): over t = 0.5 the density
+// changes by at most 5.0e-3 (relative), the temperature by 5.1e-3 and the rotation velocity by
+// 8.0e-4; the projected profiles match T = r^(3/2) and V_theta = sqrt(3 r^(3/2) / 2) to 2e-7; mass
+// and energy conserved to round-off (below 2e-13).
 
 #include <math.h>
 #include <stdio.h>
@@ -230,7 +230,8 @@ main(int argc, char **argv)
 
     .geometry =
       {
-        .chart = GKYL_CHART_POLAR,
+        .chart = GKYL_CHART_CYL,
+        .coordinates = {0, 2},
         .topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}},
       },
 

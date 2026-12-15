@@ -62,14 +62,15 @@ typedef void (*fluid_coll_cross_matrix_t)(
 
 // The step of one cell (see fluid_coll_cross_advance_cell_newton).
 typedef void (*fluid_coll_cross_cell_t)(
-  const struct gkyl_fluid_coll_cross *up, double dt, double jacob, double *const fluid[], long loc
+  const struct gkyl_fluid_coll_cross *up, double dt, const double *jacob, double *const fluid[],
+  long loc
 );
 
 // The step of one cell with the pair matrices of given states (see
 // fluid_coll_cross_advance_cell_newton_at).
 typedef void (*fluid_coll_cross_cell_at_t)(
-  const struct gkyl_fluid_coll_cross *up, double dt, double jacob, const double *const fluid_rate[],
-  double *const fluid[], long loc
+  const struct gkyl_fluid_coll_cross *up, double dt, const double *jacob,
+  const double *const fluid_rate[], double *const fluid[], long loc
 );
 
 // Solve the equations of the linear step, in place (see fluid_coll_cross_greene_solve_2).
@@ -140,7 +141,7 @@ struct gkyl_fluid_coll_cross *gkyl_fluid_coll_cross_cu_dev_inew(
  * @param up Updater.
  * @param conf_range Configuration-space range.
  * @param dt Time step.
- * @param jacob Position-map Jacobian.
+ * @param jacob Jacobian of the grid at the configuration-space nodes of each cell.
  * @param fluid Fluid states of the species.
  */
 void gkyl_fluid_coll_cross_advance_cu(
@@ -155,7 +156,7 @@ void gkyl_fluid_coll_cross_advance_cu(
  * @param up Updater.
  * @param conf_range Configuration-space range.
  * @param dt Time step.
- * @param jacob Position-map Jacobian (first component, constant in a cell).
+ * @param jacob Jacobian of the grid at the configuration-space nodes of each cell.
  * @param prim Node values [n, u (3), vtsq] of each species after the step.
  * @param transfer Output, for each species: four components for each of its partners.
  */
@@ -172,7 +173,7 @@ void gkyl_fluid_coll_cross_transfer_cu(
  * @param up Updater.
  * @param conf_range Configuration-space range.
  * @param dt Time step.
- * @param jacob Position-map Jacobian.
+ * @param jacob Jacobian of the grid at the configuration-space nodes of each cell.
  * @param fluid_rate Fluid states of the species at which the pair matrices are evaluated.
  * @param fluid Fluid states of the species.
  */
@@ -904,17 +905,16 @@ fluid_coll_cross_node_newton(
 // Node values of the fluid states of the species of one cell, without the Jacobian.
 GKYL_CU_DH static inline void
 fluid_coll_cross_cell_nodal(
-  const struct gkyl_fluid_coll_cross *up, double jacob, const double *const fluid[],
+  const struct gkyl_fluid_coll_cross *up, const double *jacob, const double *const fluid[],
   double nodal[FLUID_COLL_CROSS_NEWTON_MAX_SPECIES][5][FLUID_COLL_CROSS_MAX_NODES]
 )
 {
   int nn = up->num_nodes;
-  double rjacob = 1.0 / jacob;
   for (int s = 0; s < up->num_species; ++s) {
     for (int c = 0; c < 5; ++c) {
       up->conf_to_nodal(&fluid[s][c * nn], nodal[s][c]);
       for (int q = 0; q < nn; ++q) {
-        nodal[s][c][q] *= rjacob;
+        nodal[s][c][q] *= 1.0 / jacob[q];
       }
     }
   }
@@ -926,8 +926,8 @@ fluid_coll_cross_cell_nodal(
 // Jacobian). The updater must be the copy that lives where this runs.
 GKYL_CU_DH static inline void
 fluid_coll_cross_advance_cell_newton_at(
-  const struct gkyl_fluid_coll_cross *up, double dt, double jacob, const double *const fluid_rate[],
-  double *const fluid[], long loc
+  const struct gkyl_fluid_coll_cross *up, double dt, const double *jacob,
+  const double *const fluid_rate[], double *const fluid[], long loc
 )
 {
   int nn = up->num_nodes, ns = up->num_species;
@@ -948,7 +948,7 @@ fluid_coll_cross_advance_cell_newton_at(
     fluid_coll_cross_node_newton(up, dt, loc, q, state_rate, state);
     for (int s = 0; s < ns; ++s) {
       for (int c = 0; c < 4; ++c) {
-        incr[s][c][q] = jacob * (state[s][c + 1] - nodal[s][c + 1][q]);
+        incr[s][c][q] = jacob[q] * (state[s][c + 1] - nodal[s][c + 1][q]);
       }
     }
   }
@@ -966,7 +966,8 @@ fluid_coll_cross_advance_cell_newton_at(
 // The same with the pair matrices of the states before the step.
 GKYL_CU_DH static inline void
 fluid_coll_cross_advance_cell_newton(
-  const struct gkyl_fluid_coll_cross *up, double dt, double jacob, double *const fluid[], long loc
+  const struct gkyl_fluid_coll_cross *up, double dt, const double *jacob, double *const fluid[],
+  long loc
 )
 {
   fluid_coll_cross_advance_cell_newton_at(up, dt, jacob, (const double *const *)fluid, fluid, loc);
@@ -1098,7 +1099,8 @@ fluid_coll_cross_greene_solve(int num)
 // must be the copy that lives where this runs (the device copy in a kernel).
 GKYL_CU_DH static inline void
 fluid_coll_cross_advance_cell_greene(
-  const struct gkyl_fluid_coll_cross *up, double dt, double jacob, double *const fluid[], long loc
+  const struct gkyl_fluid_coll_cross *up, double dt, const double *jacob, double *const fluid[],
+  long loc
 )
 {
   int num_nodes = up->num_nodes;
@@ -1153,7 +1155,7 @@ fluid_coll_cross_advance_cell_greene(
         double step = flow_new[k][s] - flow[k][s];
         step_sq += step * step;
         kin_incr[s] += rho[s] * step * (flow[k][s] + 0.5 * step);
-        incr[s][k][q] = jacob * rho[s] * step;
+        incr[s][k][q] = jacob[q] * rho[s] * step;
       }
       diag[s] = 1.5 * dens[s];
       temp_new[0][s] = 1.5 * dens[s] * temp[s] + 0.5 * rho[s] * step_sq;
@@ -1175,7 +1177,7 @@ fluid_coll_cross_advance_cell_greene(
 
     for (int s = 0; s < num_species; ++s) {
       double *temp_ratio_d = (double *)gkyl_array_fetch(up->temp_ratio[s], loc);
-      incr[s][3][q] = jacob * (kin_incr[s] + 1.5 * dens[s] * (temp_new[0][s] - temp[s]));
+      incr[s][3][q] = jacob[q] * (kin_incr[s] + 1.5 * dens[s] * (temp_new[0][s] - temp[s]));
       temp_ratio_d[q] = temp[s] / temp_new[0][s];
     }
   }
@@ -1198,12 +1200,11 @@ fluid_coll_cross_advance_cell_greene(
 // (see gkyl_fluid_coll_cross_transfer). The updater must be the copy that lives where this runs.
 GKYL_CU_DH static inline void
 fluid_coll_cross_transfer_cell(
-  const struct gkyl_fluid_coll_cross *up, double dt, double jacob, const double *const prim[],
-  double *const transfer[], long loc
+  const struct gkyl_fluid_coll_cross *up, double dt, const double *jacob,
+  const double *const prim[], double *const transfer[], long loc
 )
 {
   int num_nodes = up->num_nodes;
-  double node_wgt = jacob / num_nodes;
   for (int s = 0; s < up->num_species; ++s) {
     for (int c = 0; c < 4 * up->num_partners[s]; ++c) {
       transfer[s][c] = 0.0;
@@ -1215,6 +1216,7 @@ fluid_coll_cross_transfer_cell(
       double rmass_sum = 1.0 / (up->mass[s] + up->mass[r]);
       for (int q = 0; q < num_nodes; ++q) {
         double rate = dt * coef_d[q];
+        double node_wgt = jacob[q] / num_nodes;
         double work = 0.0, du_sq = 0.0;
         for (int k = 0; k < 3; ++k) {
           double flow = prim[s][(1 + k) * num_nodes + q];
@@ -1236,8 +1238,8 @@ fluid_coll_cross_transfer_cell(
 // exchange coefficients and node values from the arrays of the species as they are.
 GKYL_CU_DH static inline void
 fluid_coll_cross_advance_cell_greene_at(
-  const struct gkyl_fluid_coll_cross *up, double dt, double jacob, const double *const fluid_rate[],
-  double *const fluid[], long loc
+  const struct gkyl_fluid_coll_cross *up, double dt, const double *jacob,
+  const double *const fluid_rate[], double *const fluid[], long loc
 )
 {
   fluid_coll_cross_advance_cell_greene(up, dt, jacob, fluid, loc);

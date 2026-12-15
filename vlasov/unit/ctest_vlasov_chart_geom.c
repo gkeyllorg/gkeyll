@@ -12,14 +12,15 @@
 #include <gkyl_util.h>
 #include <gkyl_vlasov_chart_geom.h>
 #include <gkyl_vlasov_triad_geom.h>
-#include <gkyl_vlasov_triad_geom_preset_priv.h>
+
+#include "ctest_triad_preset_ref.h"
 
 // A triad geometry written by hand (a preset: its vierbein, the gradient of the vierbein and,
 // with a spacetime, its Hamiltonian in closed form) and the chart and spacetime it is the
 // geometry of.
 struct geom_case {
   const char *name;
-  enum gkyl_triad_preset_geom_type preset; // Geometry written by hand.
+  enum triad_preset_type preset; // Geometry written by hand.
   enum gkyl_chart_kind chart; // Kind of the chart.
   int coords[3]; // Coordinates of the chart of the directions of the species.
   int cdim, vdim; // Grid and velocity directions.
@@ -29,14 +30,14 @@ struct geom_case {
 };
 
 static const struct geom_case geom_cases[] = {
-  {"flat 1x1v", GKYL_TRIAD_FLAT, GKYL_CHART_CART, {0}, 1, 1, false, true, {-1.0}, {1.0}},
-  {"flat 1x2v", GKYL_TRIAD_FLAT, GKYL_CHART_CART, {0}, 1, 2, false, true, {-1.0}, {1.0}},
-  {"flat 2x3v", GKYL_TRIAD_FLAT, GKYL_CHART_CART, {0}, 2, 3, false, true, {-1.0, -1.0}, {1.0, 1.0}},
-  {"annulus 1x2v", GKYL_TRIAD_ANNULUS, GKYL_CHART_POLAR, {0}, 1, 2, false, false, {0.5}, {5.0}},
+  {"flat 1x1v", TRIAD_PRESET_FLAT, GKYL_CHART_CART, {0}, 1, 1, false, true, {-1.0}, {1.0}},
+  {"flat 1x2v", TRIAD_PRESET_FLAT, GKYL_CHART_CART, {0}, 1, 2, false, true, {-1.0}, {1.0}},
+  {"flat 2x3v", TRIAD_PRESET_FLAT, GKYL_CHART_CART, {0}, 2, 3, false, true, {-1.0, -1.0}, {1.0, 1.0}},
+  {"annulus 1x2v", TRIAD_PRESET_ANNULUS, GKYL_CHART_CYL, {0, 2}, 1, 2, false, false, {0.5}, {5.0}},
   {"annulus 2x2v",
-   GKYL_TRIAD_ANNULUS,
-   GKYL_CHART_POLAR,
-   {0},
+   TRIAD_PRESET_ANNULUS,
+   GKYL_CHART_CYL,
+   {0, 2},
    2,
    2,
    false,
@@ -44,7 +45,7 @@ static const struct geom_case geom_cases[] = {
    {0.5, 0.0},
    {5.0, 6.0}},
   {"cylindrical (r, z) 2x3v",
-   GKYL_TRIAD_CYLINDRICAL_RZ,
+   TRIAD_PRESET_CYLINDRICAL_RZ,
    GKYL_CHART_CYL,
    {0},
    2,
@@ -54,7 +55,7 @@ static const struct geom_case geom_cases[] = {
    {0.5, -2.0},
    {5.0, 2.0}},
   {"spherical (r, theta) 2x3v",
-   GKYL_TRIAD_SPHERICAL_RTHETA,
+   TRIAD_PRESET_SPHERICAL_RTHETA,
    GKYL_CHART_SPH,
    {0},
    2,
@@ -64,7 +65,7 @@ static const struct geom_case geom_cases[] = {
    {0.5, 0.3},
    {5.0, 2.8}},
   {"Kerr-Schild (r) 1x3v",
-   GKYL_TRIAD_GR_KERR_SCHILD_R,
+   TRIAD_PRESET_GR_KERR_SCHILD_R,
    GKYL_CHART_SPHEROIDAL,
    {0},
    1,
@@ -74,7 +75,7 @@ static const struct geom_case geom_cases[] = {
    {1.2},
    {10.0}},
   {"Kerr-Schild (r, theta) 2x3v",
-   GKYL_TRIAD_GR_KERR_SCHILD_RTHETA,
+   TRIAD_PRESET_GR_KERR_SCHILD_RTHETA,
    GKYL_CHART_SPHEROIDAL,
    {0},
    2,
@@ -84,7 +85,7 @@ static const struct geom_case geom_cases[] = {
    {1.2, 0.3},
    {10.0, 2.8}},
   {"Kerr-Schild (r, phi) 1x2v",
-   GKYL_TRIAD_GR_KERR_SCHILD_RPHI,
+   TRIAD_PRESET_GR_KERR_SCHILD_RPHI,
    GKYL_CHART_SPHEROIDAL,
    {0, 2},
    1,
@@ -94,7 +95,7 @@ static const struct geom_case geom_cases[] = {
    {1.2},
    {10.0}},
   {"Kerr-Schild (r, phi) 2x2v",
-   GKYL_TRIAD_GR_KERR_SCHILD_RPHI,
+   TRIAD_PRESET_GR_KERR_SCHILD_RPHI,
    GKYL_CHART_SPHEROIDAL,
    {0, 2},
    2,
@@ -114,12 +115,12 @@ static const double hole_params[3][2] = {{1.0, 0.0}, {1.0, 0.9}, {1.7, 1.53}};
 // and spacetime (the spacetime is released by the caller when not 0).
 static void
 make_contexts(
-  const struct geom_case *gc, int p, struct gkyl_triad_geom_ctx *hand_ctx,
+  const struct geom_case *gc, int p, struct triad_preset_ctx *hand_ctx,
   struct gkyl_vlasov_chart_geom_ctx *geom_ctx
 )
 {
   double mass = hole_params[p][0], kerr_a = gc->is_hole ? hole_params[p][1] : 0.0;
-  *hand_ctx = (struct gkyl_triad_geom_ctx){.mass_bh = mass, .spin_bh = kerr_a};
+  *hand_ctx = (struct triad_preset_ctx){.mass_bh = mass, .spin_bh = kerr_a};
   *geom_ctx = (struct gkyl_vlasov_chart_geom_ctx){
     .chart_ctx =
       {
@@ -155,7 +156,7 @@ test_pointwise(void)
     const struct geom_case *gc = &geom_cases[c];
     int cdim = gc->cdim, vdim = gc->vdim;
     for (int p = 0; p < (gc->is_hole ? 3 : 1); ++p) {
-      struct gkyl_triad_geom_ctx hand_ctx;
+      struct triad_preset_ctx hand_ctx;
       struct gkyl_vlasov_chart_geom_ctx geom_ctx;
       make_contexts(gc, p, &hand_ctx, &geom_ctx);
       double len = gc->is_hole ? hole_params[p][0] : 1.0;
@@ -261,7 +262,7 @@ test_discrete(void)
     const struct geom_case *gc = &geom_cases[c];
     int cdim = gc->cdim, vdim = gc->vdim, pdim = cdim + vdim;
     for (int p = 0; p < (gc->is_hole ? 2 : 1); ++p) {
-      struct gkyl_triad_geom_ctx hand_ctx;
+      struct triad_preset_ctx hand_ctx;
       struct gkyl_vlasov_chart_geom_ctx geom_ctx;
       make_contexts(gc, p, &hand_ctx, &geom_ctx);
 
@@ -282,8 +283,8 @@ test_discrete(void)
 
       struct gkyl_vlasov_triad_geom_inp inp_hand = {
         .use_vierbein = true,
-        .use_preset_geom = true,
-        .triad_preset_geom_type = gc->preset,
+        .eval_vierbein = choose_vierbein_kern(gc->preset, vdim),
+        .eval_vierbein_gradient = choose_vierbein_gradient_kern(gc->preset, vdim),
         .eval_vierbein_ctx = &hand_ctx,
         .eval_vierbein_gradient_ctx = &hand_ctx,
       };
@@ -388,16 +389,17 @@ test_discrete(void)
 
 // The metric, its inverse, the volume element and the Hamiltonian of the canonical
 // Poisson-bracket solver against closed forms: the plane in polar coordinates (r, phi), space in
-// the polar chart (r, phi, z), and the surface of the sphere of radius 2 in (theta, phi).
+// the cylindrical chart in the order (r, phi, z), and the surface of the sphere of radius 2 in
+// (theta, phi).
 static void
 test_canonical(void)
 {
   struct gkyl_vlasov_chart_geom_ctx plane = {
-    .chart_ctx = {.chart = GKYL_CHART_POLAR, .ndim = 2},
+    .chart_ctx = {.chart = GKYL_CHART_CYL, .ndim = 2, .coords = {0, 2}},
     .vdim = 2,
   };
   struct gkyl_vlasov_chart_geom_ctx space = {
-    .chart_ctx = {.chart = GKYL_CHART_POLAR, .ndim = 1},
+    .chart_ctx = {.chart = GKYL_CHART_CYL, .ndim = 1, .coords = {0, 2}},
     .vdim = 3,
   };
   struct gkyl_vlasov_chart_geom_ctx sphere = {
@@ -434,7 +436,7 @@ test_canonical(void)
     double hamil_ref = 0.5 * mom[0] * mom[0] + 0.5 * mom[1] * mom[1] / (rad * rad);
     worst = fmax(worst, fabs(hamil - hamil_ref) / hamil_ref);
 
-    // Space, polar chart, on a grid of the radius.
+    // Space, cylindrical chart in the order (r, phi, z), on a grid of the radius.
     double xn_space[4] = {rad, mom[0], mom[1], mom[2]};
     double h_space[6] = {1.0, 0.0, 0.0, rad * rad, 0.0, 1.0};
     double h_inv_space[6] = {1.0, 0.0, 0.0, 1.0 / (rad * rad), 0.0, 1.0};
@@ -478,8 +480,8 @@ test_canonical(void)
 // A frame that turns at the angular velocity omega: on the unit sphere in (theta, phi) the
 // shift is beta^phi = omega, the Hamiltonian of the canonical Poisson-bracket solver is
 // (p_theta^2 + p_phi^2 / sin^2(theta)) / 2 - omega p_phi, the covariant shift is
-// (0, omega sin^2(theta)) and the potential of the shift -omega^2 sin^2(theta) / 2; in the polar
-// chart the same shift along phi, with the covariant shift omega r^2.
+// (0, omega sin^2(theta)) and the potential of the shift -omega^2 sin^2(theta) / 2; in the plane
+// in polar coordinates (r, phi) the same shift along phi, with the covariant shift omega r^2.
 static void
 test_rotating_frame(void)
 {
@@ -497,7 +499,7 @@ test_rotating_frame(void)
     .vdim = 2,
   };
   struct gkyl_vlasov_chart_geom_ctx plane = {
-    .chart_ctx = {.chart = GKYL_CHART_POLAR, .ndim = 2, .frame_rotation = omega},
+    .chart_ctx = {.chart = GKYL_CHART_CYL, .ndim = 2, .coords = {0, 2}, .frame_rotation = omega},
     .vdim = 2,
   };
   double worst = 0.0;

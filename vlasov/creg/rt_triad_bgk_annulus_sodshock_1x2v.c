@@ -1,13 +1,13 @@
 // Sod shock tube of a neutral gas with implicit BGK collisions through the triad Vlasov solver on
-// an annulus (polar coordinates r, theta with the orthonormal triad of unit radial and azimuthal
-// vectors, jump at r = 1 on 0.5 < r < 1.5) (1x2v). The states (n, T) = (1, 1) and (0.125, 0.8) are
-// at rest on either side of the jump; with collision frequency 2000 the solution is the Euler one
-// with gamma = 2. The Lua variants give the same geometry through the vierbein, the preset annulus
-// and a non-uniform radial mesh and must reproduce this driver. The exact planar Riemann solution
-// is quoted for comparison. Figures of merit (serendipity p2, 64 x 12 x 12 cells, 340 steps):
-// density L1 error 0.0115 against the planar exact solution; shock at 1.1953, contact at 1.0755;
-// mass and energy conserved to round-off (below 1e-13). The vierbein and preset-geometry variants
-// reproduce this driver to round-off.
+// an annulus (cylindrical chart on r and the azimuth theta, with the orthonormal triad of unit
+// radial and azimuthal vectors, jump at r = 1 on 0.5 < r < 1.5) (1x2v). The states (n, T) = (1, 1)
+// and (0.125, 0.8) are at rest on either side of the jump; with collision frequency 2000 the
+// solution is the Euler one with gamma = 2. The input
+// rt_triad_bgk_annulus_sodshock_1x2v_posmap_ser_p2.lua runs the same problem on a non-uniform
+// radial mesh. The exact planar Riemann solution is quoted for comparison. Figures of merit
+// (serendipity p2, 64 x 12 x 12 cells, 340 steps): density L1 error 0.0115 against the planar exact
+// solution; shock at 1.1953, contact at 1.0755; mass and energy conserved to round-off (below
+// 1e-13).
 
 #include <math.h>
 #include <stdio.h>
@@ -238,7 +238,8 @@ main(int argc, char **argv)
 
     .geometry =
       {
-        .chart = GKYL_CHART_POLAR,
+        .chart = GKYL_CHART_CYL,
+        .coordinates = {0, 2},
         .topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}},
       },
 

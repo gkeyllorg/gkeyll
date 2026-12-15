@@ -9,6 +9,13 @@
 #include <float.h>
 #include <time.h>
 
+// The function 1, projected with the Jacobian of the map to give the projection of the Jacobian.
+static void
+vm_field_unit_func(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
+{
+  fout[0] = 1.0;
+}
+
 static bool
 vm_field_is_fixed_func_bc(const struct vm_field *field, int d)
 {
@@ -71,12 +78,12 @@ vm_field_bc_is_open(enum gkyl_field_bc_type bc)
 }
 
 // initialize field object
-// The Maxwell field on the grid mapped by mapc2p: the standard field (E_B) without species, with
-// perfect electrical conductor or symmetry walls or absorbing edges on the edges that are not
-// periodic, or wedge edges (both edges of a direction). A periodic direction needs a map that
-// repeats up to a translation over the period, a direction with wedge edges one that repeats up
-// to a rotation over its extent: the geometry of the ghost cells is that of the map beyond the
-// domain.
+// The Maxwell field on the grid mapped by mapc2p: the standard field (E_B) without species or with
+// fluid species, with perfect electrical conductor or symmetry walls or absorbing edges on the
+// edges that are not periodic, or wedge edges (both edges of a direction). A periodic direction
+// needs a map that repeats up to a translation over the period, a direction with wedge edges one
+// that repeats up to a rotation over its extent: the geometry of the ghost cells is that of the
+// map beyond the domain.
 static void
 vm_field_check_mapped(
   const struct gkyl_vm *vm, const struct gkyl_vlasov_app *app, const struct vm_field *f
@@ -85,8 +92,12 @@ vm_field_check_mapped(
   if (f->field_id != GKYL_FIELD_E_B) {
     gkyl_exit("vm_field: the mapping mapc2p takes the standard Maxwell field (E_B).");
   }
-  if (vm->num_species > 0) {
-    gkyl_exit("vm_field: the mapping mapc2p takes the Maxwell field without species.");
+  // Deferred, not fundamental: the kinetic species of the mapping mapc2p (the canonical
+  // Poisson-bracket models) carry no current of the Maxwell field.
+  for (int i = 0; i < vm->num_species; ++i) {
+    if (vm->species[i].type != GKYL_SPECIES_FLUID) {
+      gkyl_exit("vm_field: the mapping mapc2p takes the Maxwell field with fluid species only.");
+    }
   }
   if (!app->pos_map->is_identity) {
     gkyl_exit("vm_field: the mapping mapc2p does not take a position map.");
@@ -400,6 +411,31 @@ vm_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
       .mapc2p = app->mapc2p,
       .ctx = app->c2p_ctx,
     });
+  }
+  // The Jacobian of the state: on the mapping mapc2p the projection of the Jacobian of the map with
+  // the quadrature of the geometry of the field, whose quotient is the argument of its fluxes
+  // (gkyl_dg_maxwell_divide_map_jac), and its values at the p + 1 Gauss-Legendre nodes per
+  // direction of the node operators (the fluid-field source solve); otherwise the values of the
+  // Jacobian of the position map at those nodes.
+  f->jacob = 0;
+  if (f->is_mapped) {
+    int num_nodes = (int)pow(app->poly_order + 1, app->cdim);
+    struct gkyl_array *jacob_ho = mkarr(false, app->basis.num_basis, app->local_ext.volume);
+    gkyl_dg_geom_proj_jac(
+      f->dg_geom, &app->basis, &app->local_ext, 0.0, vm_field_unit_func, 0, 1, jacob_ho
+    );
+    f->jacob = mkarr(app->use_gpu, app->basis.num_basis, app->local_ext.volume);
+    gkyl_array_copy(f->jacob, jacob_ho);
+    gkyl_array_release(jacob_ho);
+    struct gkyl_array *jacob_nodes_ho = mkarr(false, num_nodes, app->local_ext.volume);
+    gkyl_dg_geom_proj_jac_nodal(
+      f->dg_geom, &app->basis, &app->local_ext, app->poly_order + 1, jacob_nodes_ho
+    );
+    f->jacob_nodes = mkarr(app->use_gpu, num_nodes, app->local_ext.volume);
+    gkyl_array_copy(f->jacob_nodes, jacob_nodes_ho);
+    gkyl_array_release(jacob_nodes_ho);
+  } else {
+    f->jacob_nodes = gkyl_array_acquire(app->pos_map->jacob_pos_gauss);
   }
   // The Maxwell kernels, Newtonian and GR, exist for polyOrder = 1 to 3 in 1x and 2x, and
   // polyOrder = 1 and 2 in 3x.
@@ -985,6 +1021,30 @@ vm_field_update_split(
   double dt_out = vm_field_rhs(app, app->field, emin, emout);
   gkyl_array_set_offset(emout, 0.0, app->field->app_current, 0);
   return dt_out;
+}
+
+void
+vm_field_physical(
+  gkyl_vlasov_app *app, const struct vm_field *field, const struct gkyl_range *range,
+  const struct gkyl_array *em, struct gkyl_array *em_no_J
+)
+{
+  if (field->is_mapped) {
+    gkyl_dg_maxwell_divide_map_jac(&app->basis, range, field->records, em, em_no_J);
+  } else {
+    gkyl_vlasov_position_map_divide_jacobpos_conf(app->pos_map, range, em->ncomp, em, em_no_J);
+  }
+}
+
+void
+vm_field_weight_by_jacob(
+  gkyl_vlasov_app *app, const struct vm_field *field, const struct gkyl_range *range, int num_comp,
+  const struct gkyl_array *in, int comp_in, struct gkyl_array *out
+)
+{
+  for (int c = 0; c < num_comp; ++c) {
+    gkyl_dg_mul_op_range(&app->basis, c, out, 0, field->jacob, comp_in + c, in, range);
+  }
 }
 
 void
@@ -1604,6 +1664,10 @@ vm_field_release(const gkyl_vlasov_app *app, struct vm_field *f)
   if (f->dg_geom) {
     gkyl_dg_geom_release(f->dg_geom);
   }
+  if (f->jacob) {
+    gkyl_array_release(f->jacob);
+  }
+  gkyl_array_release(f->jacob_nodes);
   for (int d = 0; d < app->cdim; ++d) {
     if (f->wedge_lo[d]) {
       gkyl_dg_bc_wedge_release(f->wedge_lo[d]);

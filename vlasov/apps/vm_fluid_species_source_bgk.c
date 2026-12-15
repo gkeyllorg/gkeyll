@@ -62,9 +62,9 @@ fluid_temp_source_init_implicit(
   const struct gkyl_vlasov_source_bgk *info = &f->info.source_bgk;
   int nb = app->basis.num_basis;
   tsrc->rate =
-    vm_pkpm_species_coll_profile_new(app, info->rate_profile, info->rate_profile_ctx, 1.0);
+    vm_fluid_species_profile_new(app, f, info->rate_profile, info->rate_profile_ctx, 1.0);
   tsrc->vtsq =
-    vm_pkpm_species_coll_profile_new(app, info->temp_shape, info->temp_shape_ctx, 1.0 / f->mass);
+    vm_fluid_species_profile_new(app, f, info->temp_shape, info->temp_shape_ctx, 1.0 / f->mass);
   tsrc->shape = mkarr(app->use_gpu, nb, app->local_ext.volume);
   tsrc->temp_ratio = mkarr(app->use_gpu, nb, app->local_ext.volume);
   tsrc->up_temp = gkyl_pkpm_temp_source_inew(&(struct gkyl_pkpm_temp_source_inp){
@@ -89,6 +89,14 @@ vm_fluid_species_temp_source_init(
     gkyl_exit(
       "vm_fluid_species: a fluid temperature source (GKYL_SOURCE_BGK_HEATING, with rate_profile and temp_shape) needs an Euler fluid."
     );
+  }
+  // Deferred, not fundamental: in a chart the thermal energy needs the metric (the kinetic energy
+  // of the covariant momentum). On the mapping mapc2p the stages do not form the pressure, which
+  // the explicit form reads; the implicit step forms it at the nodes from the state, and is
+  // homogeneous in the Jacobian of the map.
+  if (f->is_chart || (f->is_mapped && !info->is_implicit)) {
+    gkyl_exit("vm_fluid_species: a fluid temperature source on the mapping mapc2p is implicit "
+              "(is_implicit), and a chart of flat space (geometry.chart) takes none.");
   }
   tsrc->is_on = true;
   tsrc->is_implicit = info->is_implicit;

@@ -32,12 +32,6 @@ sample_point(enum gkyl_chart_kind chart, int n, double r_min, double r_len, doub
       x[2] = phi;
       break;
 
-    case GKYL_CHART_POLAR:
-      x[0] = r;
-      x[1] = phi;
-      x[2] = 2.0 * frac[1] - 1.0;
-      break;
-
     default:
       x[0] = r;
       x[1] = 0.2 + 2.7 * frac[1];
@@ -59,16 +53,14 @@ max_rel_diff(const struct gkyl_gr_metric_point *mp, const struct gkyl_gr_metric_
   return diff / scale;
 }
 
-// Flat space in the cylindrical, polar, spherical and spheroidal charts against the closed forms
-// of the metric and of its derivatives.
+// Flat space in the cylindrical, spherical and spheroidal charts against the closed forms of the
+// metric and of its derivatives.
 static void
 test_flat(void)
 {
   double a_sph = 0.7;
-  enum gkyl_chart_kind charts[4] = {
-    GKYL_CHART_CYL, GKYL_CHART_POLAR, GKYL_CHART_SPH, GKYL_CHART_SPHEROIDAL
-  };
-  for (int c = 0; c < 4; ++c) {
+  enum gkyl_chart_kind charts[3] = {GKYL_CHART_CYL, GKYL_CHART_SPH, GKYL_CHART_SPHEROIDAL};
+  for (int c = 0; c < 3; ++c) {
     struct gkyl_chart_metric_ctx ctx = {.chart = charts[c], .chart_param = a_sph, .ndim = 3};
     double worst = 0.0;
     for (int n = 0; n < 500; ++n) {
@@ -76,11 +68,10 @@ test_flat(void)
       sample_point(charts[c], n, 0.05, 3.0, x);
       struct gkyl_gr_metric_point mp, mp_ref = {.lapse = 1.0};
       gkyl_chart_metric_point(&ctx, 0.0, x, &mp);
-      if (charts[c] == GKYL_CHART_CYL || charts[c] == GKYL_CHART_POLAR) {
-        int iz = charts[c] == GKYL_CHART_CYL ? 1 : 2, iphi = charts[c] == GKYL_CHART_CYL ? 2 : 1;
-        mp_ref.metric[0][0] = mp_ref.metric[iz][iz] = 1.0;
-        mp_ref.metric[iphi][iphi] = x[0] * x[0];
-        mp_ref.dmetric[0][iphi][iphi] = 2.0 * x[0];
+      if (charts[c] == GKYL_CHART_CYL) {
+        mp_ref.metric[0][0] = mp_ref.metric[1][1] = 1.0;
+        mp_ref.metric[2][2] = x[0] * x[0];
+        mp_ref.dmetric[0][2][2] = 2.0 * x[0];
       } else {
         double a_chart = charts[c] == GKYL_CHART_SPHEROIDAL ? a_sph : 0.0;
         double r = x[0], sin_th = sin(x[1]), cos_th = cos(x[1]);
@@ -227,17 +218,17 @@ test_kerr_derivatives(void)
 {
   double mass = 1.0, spin = 0.9;
   struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, mass, spin, 0.0, 0.0, 0.0);
-  enum gkyl_chart_kind charts[5] = {
-    GKYL_CHART_CART, GKYL_CHART_CYL, GKYL_CHART_POLAR, GKYL_CHART_SPH, GKYL_CHART_SPHEROIDAL
+  enum gkyl_chart_kind charts[4] = {
+    GKYL_CHART_CART, GKYL_CHART_CYL, GKYL_CHART_SPH, GKYL_CHART_SPHEROIDAL
   };
-  for (int c = 0; c < 5; ++c) {
+  for (int c = 0; c < 4; ++c) {
     struct gkyl_chart_metric_ctx ctx = {
       .chart = charts[c],
       .chart_param = spin,
       .ndim = 3,
       .spacetime = spacetime,
     };
-    int iphi = charts[c] == GKYL_CHART_POLAR ? 1 : 2;
+    int iphi = 2;
     double worst_diff = 0.0, worst_dphi = 0.0;
     for (int n = 0; n < 60; ++n) {
       double x[3];
@@ -296,16 +287,13 @@ static void
 test_axis(void)
 {
   struct gkyl_gr_spacetime *spacetime = gkyl_gr_blackhole_new(false, 1.0, 0.9, 0.0, 0.0, 0.0);
-  enum gkyl_chart_kind charts[4] = {
-    GKYL_CHART_CYL, GKYL_CHART_POLAR, GKYL_CHART_SPH, GKYL_CHART_SPHEROIDAL
-  };
-  double points[4][3][3] = {
+  enum gkyl_chart_kind charts[3] = {GKYL_CHART_CYL, GKYL_CHART_SPH, GKYL_CHART_SPHEROIDAL};
+  double points[3][3][3] = {
     {{0.0, 3.0, 1.3}, {0.0, -3.0, 0.2}, {0.0, 5.0, 0.0}},
-    {{0.0, 1.3, 3.0}, {0.0, 0.2, -3.0}, {0.0, 0.0, 5.0}},
     {{3.0, 0.0, 1.3}, {3.0, M_PI, 1.3}, {5.0, 0.0, 0.0}},
     {{3.0, 0.0, 1.3}, {3.0, M_PI, 1.3}, {5.0, 0.0, 0.0}}
   };
-  for (int c = 0; c < 4; ++c) {
+  for (int c = 0; c < 3; ++c) {
     for (int s = 0; s < 2; ++s) {
       struct gkyl_chart_metric_ctx ctx = {
         .chart = charts[c],
@@ -497,8 +485,9 @@ test_eval(void)
 // Directions of a caller that are not the coordinates of the chart in their order, and held
 // coordinates: the completion of the named coordinates, the point of the chart, the metric in the
 // order of the directions against the members of the metric in the order of the chart (equal:
-// the same values in another order), the polar chart against the cylindrical chart with the angle
-// second, the unit sphere, and the symmetry measure over the directions of a state.
+// the same values in another order), the cylindrical chart with the angle second against the
+// closed form of its metric, the sphere of radius 2, and the symmetry measure over the directions
+// of a state, without the held ones.
 static void
 test_dirs(void)
 {
@@ -551,23 +540,28 @@ test_dirs(void)
   }
   gkyl_gr_spacetime_release(spacetime);
 
-  // The polar chart is the cylindrical chart with the angle second.
-  struct gkyl_chart_metric_ctx ctx_polar = {.chart = GKYL_CHART_POLAR, .ndim = 3};
-  struct gkyl_chart_metric_ctx ctx_cyl = {.chart = GKYL_CHART_CYL, .ndim = 3, .coords = {0, 2, 1}};
+  // The cylindrical chart with the angle second, on a grid of (r, phi, z): metric diag(1, r^2, 1).
+  struct gkyl_chart_metric_ctx ctx_cyl = {.chart = GKYL_CHART_CYL, .ndim = 3, .coords = {0, 2}};
   double worst = 0.0;
   for (int n = 0; n < 200; ++n) {
-    double x[3];
-    sample_point(GKYL_CHART_POLAR, n, 0.5, 4.0, x);
-    struct gkyl_gr_metric_point mp, mp_ref;
+    double x[3], x_cyl[3];
+    sample_point(GKYL_CHART_CYL, n, 0.5, 4.0, x_cyl);
+    x[0] = x_cyl[0];
+    x[1] = x_cyl[2];
+    x[2] = x_cyl[1];
+    struct gkyl_gr_metric_point mp, mp_ref = {.lapse = 1.0};
+    mp_ref.metric[0][0] = mp_ref.metric[2][2] = 1.0;
+    mp_ref.metric[1][1] = x[0] * x[0];
+    mp_ref.dmetric[0][1][1] = 2.0 * x[0];
     gkyl_chart_metric_point_dirs(&ctx_cyl, 0.0, x, &mp);
-    gkyl_chart_metric_point_dirs(&ctx_polar, 0.0, x, &mp_ref);
     worst = fmax(worst, max_rel_diff(&mp, &mp_ref));
   }
   TEST_CHECK(worst < 1.0e-15);
-  TEST_MSG("cylindrical chart with the angle second against the polar chart: %g", worst);
+  TEST_MSG("cylindrical chart with the angle second against its closed form: %g", worst);
 
   // The sphere of radius 2 on a grid of (theta, phi): the metric of its surface is
-  // diag(4, 4 sin^2(theta)), and the radius is not a direction of a state of two directions.
+  // diag(4, 4 sin^2(theta)); the radius is not a direction of a state of two directions, and a
+  // state of three directions drops the derivatives along it, which is held.
   struct gkyl_chart_metric_ctx ctx_sphere = {
     .chart = GKYL_CHART_SPH,
     .ndim = 2,
@@ -587,7 +581,7 @@ test_dirs(void)
     worst = fmax(worst, fabs(mp.metric[0][1]) / 4.0);
     worst = fmax(worst, fabs(mp.dmetric[0][1][1] - 8.0 * sin_th * cos(x[1])) / 4.0);
     TEST_CHECK(gkyl_chart_symmetry_error_dirs(&ctx_sphere, 2, 0.0, xn) == 0.0);
-    TEST_CHECK(gkyl_chart_symmetry_error_dirs(&ctx_sphere, 3, 0.0, xn) > 0.1);
+    TEST_CHECK(gkyl_chart_symmetry_error_dirs(&ctx_sphere, 3, 0.0, xn) == 0.0);
   }
   TEST_CHECK(worst < 1.0e-14);
   TEST_MSG("surface of the sphere of radius 2: %g", worst);

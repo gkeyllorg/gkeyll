@@ -1,11 +1,11 @@
 -- Sod shock tube of a neutral gas with implicit BGK collisions through the canonical
--- Poisson-bracket Vlasov solver on an annulus (polar coordinates r, theta with metric diag(1, r^2),
--- jump at r = 1 on 0.5 < r < 1.5) (1x2v). The states (n, T) = (1, 1) and (0.125, 0.8) are at rest
--- on either side of the jump; with collision frequency 2000.0 the solution is the Euler one with
--- gamma = 2. The exact planar Riemann solution bounds the early-time profile. Figures of merit
--- (serendipity p2, 64 x 12 x 16 cells, 440 steps): L1 density error 0.0116 against the planar exact
--- solution, shock at r = 1.1953, contact at 1.0755; mass conserved to round-off (below 1e-13) and
--- energy to the moment-correction tolerance (1e-12).
+-- Poisson-bracket Vlasov solver on an annulus (cylindrical chart on r and the azimuth theta, metric
+-- diag(1, r^2), jump at r = 1 on 0.5 < r < 1.5) (1x2v). The states (n, T) = (1, 1) and (0.125, 0.8)
+-- are at rest on either side of the jump; with collision frequency 2000.0 the solution is the Euler
+-- one with gamma = 2. The exact planar Riemann solution bounds the early-time profile. Figures of
+-- merit (serendipity p2, 64 x 12 x 16 cells, 440 steps): L1 density error 0.0116 against the planar
+-- exact solution, shock at r = 1.1953, contact at 1.0755; mass conserved to round-off (below 1e-13)
+-- and energy to the moment-correction tolerance (1e-12).
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.
@@ -60,7 +60,8 @@ vlasovApp = Vlasov.App.new {
 
   -- Boundary conditions for configuration space.
   geometry = Vlasov.Geometry.new {
-    chart = "polar",
+    chart = "cylindrical",
+    coordinates = { "r", "phi" },
 
     topology = { -- Kind of the edges of each direction.
       { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.

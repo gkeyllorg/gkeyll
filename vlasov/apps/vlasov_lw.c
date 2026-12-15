@@ -89,21 +89,6 @@ static const struct gkyl_str_int_pair maxwell_rp_type[] = {
   {0, 0}
 };
 
-// Triad preset geometry type -> enum map.
-static const struct gkyl_str_int_pair triad_geom_type[] = {
-  {"None", GKYL_TRIAD_NONE},
-  {"Flat", GKYL_TRIAD_FLAT},
-  {"Annulus", GKYL_TRIAD_ANNULUS},
-  {"Cylindrical_rz", GKYL_TRIAD_CYLINDRICAL_RZ},
-  {"Spherical_rtheta", GKYL_TRIAD_SPHERICAL_RTHETA},
-  {"GR_KS_rphi", GKYL_TRIAD_GR_KERR_SCHILD_RPHI},
-  {"GR_KS_r", GKYL_TRIAD_GR_KERR_SCHILD_R},
-  {"GR_KS_rtheta", GKYL_TRIAD_GR_KERR_SCHILD_RTHETA},
-  {"GR_KS_3V", GKYL_TRIAD_GR_KERR_SCHILD_3V},
-  {"GR_KS_Cart_3V", GKYL_TRIAD_CART_GR_KERR_SCHILD_3V},
-  {0, 0}
-};
-
 // Vlasov collision type -> enum map.
 static const struct gkyl_str_int_pair collision_type[] = {
   {"None", GKYL_NO_COLLISIONS},
@@ -163,12 +148,6 @@ void
 gkyl_register_vlasov_maxwell_rp_types(lua_State *L)
 {
   register_types(L, maxwell_rp_type, "MaxwellRP");
-}
-
-void
-gkyl_register_vlasov_triad_geom_types(lua_State *L)
-{
-  register_types(L, triad_geom_type, "TriadGeom");
 }
 
 void
@@ -283,7 +262,6 @@ enum vlasov_magic_ids {
   VLASOV_PKPM_SPECIES_DEFAULT, // PKPM species.
   VLASOV_EQN_DEFAULT, // Equation object.
   VLASOV_EMISSION_DEFAULT, // Emission model or emitting-wall context object.
-  VLASOV_GEOM_DEFAULT, // Preset triad geometries.
   VLASOV_GEOMETRY_DEFAULT, // Geometry of the app.
   VLASOV_SPACETIME_METRIC_DEFAULT, // Metric of a spacetime.
   VLASOV_SPACETIME_DEFAULT // Spacetime of the app.
@@ -945,46 +923,8 @@ struct vlasov_species_lw {
   double charge, mass;
   int vdim; // Velocity space dimensions.
 
-  bool has_cov_tangent_basis_func; // Is there a covariant tangent basis function?
-  struct lua_func_ctx
-    cov_tangent_basis_func_ref; // Lua registry reference to covariant tangent basis function.
-
-  bool has_triad_basis_func; // Is there a triad basis function?
-  struct lua_func_ctx triad_basis_func_ref; // Lua registry reference to triad basis function.
-
-  bool has_triad_basis_gradient_func; // Is there a triad basis gradient function?
-  struct lua_func_ctx
-    triad_basis_gradient_func_ref; // Lua registry reference to triad basis gradient function.
-
-  bool has_vierbein_func; // Is there a vierbein function?
-  struct lua_func_ctx vierbein_func_ref; // Lua registry reference to vierbein function.
-
-  bool has_vierbein_gradient_func; // Is there a vierbein gradient function?
-  struct lua_func_ctx
-    vierbein_gradient_func_ref; // Lua registry reference to vierbein gradient function.
-
-  bool has_hamiltonian_func; // Is there a Hamiltonian function?
-  struct lua_func_ctx hamiltonian_func_ref; // Lua registry reference to Hamiltonian function.
-
-  bool has_metric_func; // Is there an metric tensor function?
-  struct lua_func_ctx metric_func_ref; // Lua registry reference to metric tensor function.
-
-  bool has_inverse_metric_func; // Is there an inverse metric tensor function?
-  struct lua_func_ctx
-    inverse_metric_func_ref; // Lua registry reference to inverse metric tensor function.
-
-  bool has_metric_determinant_func; // Is there a metric determinant function?
-  struct lua_func_ctx
-    metric_determinant_func_ref; // Lua registry reference to metric determinant function.
-  bool has_background_flows_func; // Is there a background flows function (extended Hamiltonian)?
   // Extended Hamiltonian with the flows and the potential of the shift of the spacetime.
   bool use_extended_hamil_def;
-  struct lua_func_ctx
-    background_flows_func_ref; // Lua registry reference to background flows function.
-  bool
-    has_effective_potential_func; // Is there an effective potential function (extended Hamiltonian)?
-  struct lua_func_ctx
-    effective_potential_func_ref; // Lua registry reference to effective potential function.
 
   int num_init; // Number of projection objects.
   enum gkyl_projection_id proj_id[GKYL_MAX_PROJ]; // Projection type.
@@ -1149,9 +1089,6 @@ vlasov_species_lw_new(lua_State *L)
   bool use_lo = glua_tbl_get_bool(L, "useLo", false);
   vm_species.use_lo = use_lo;
 
-  bool use_vierbein = glua_tbl_get_bool(L, "useVierbein", false);
-  vm_species.use_vierbein = use_vierbein;
-
   bool evolve = glua_tbl_get_bool(L, "evolve", true);
   vm_species.is_static = !evolve;
   vm_species.no_collisionless_terms = glua_tbl_get_bool(L, "noCollisionlessTerms", false);
@@ -1256,93 +1193,24 @@ vlasov_species_lw_new(lua_State *L)
     }
   }
 
-  bool has_cov_tangent_basis_func = false;
-  int cov_tangent_basis_func_ref = LUA_NOREF;
-
-  bool has_triad_basis_func = false;
-  int triad_basis_func_ref = LUA_NOREF;
-
-  bool has_triad_basis_gradient_func = false;
-  int triad_basis_gradient_func_ref = LUA_NOREF;
-
-  bool has_vierbein_func = false;
-  int vierbein_func_ref = LUA_NOREF;
-
-  bool has_vierbein_gradient_func = false;
-  int vierbein_gradient_func_ref = LUA_NOREF;
-
-  bool has_hamiltonian_func = false;
-  int hamiltonian_func_ref = LUA_NOREF;
-
-  bool has_metric_func = false;
-  int metric_func_ref = LUA_NOREF;
-
-  bool has_inverse_metric_func = false;
-  int inverse_metric_func_ref = LUA_NOREF;
-
-  bool has_metric_determinant_func = false;
-  int metric_determinant_func_ref = LUA_NOREF;
-  bool has_background_flows_func = false;
+  // The geometry of the triad and canonical Poisson-bracket models is that of the app.
+  const char *retired_geom_keys[] = {
+    "covTangentBasis", "triadBasis", "triadBasisGradient", "vierbein", "vierbeinGradient",
+    "useVierbein", "hamiltonian", "metric", "inverseMetric", "metricDeterminant",
+    "backgroundFlows", "effectivePotential"
+  };
+  for (int k = 0; k < sizeof(retired_geom_keys) / sizeof(retired_geom_keys[0]); ++k) {
+    if (glua_tbl_has_key(L, retired_geom_keys[k])) {
+      return luaL_error(
+        L,
+        "Species: \"%s\" is not an input of the species; the geometry and the Hamiltonian come "
+        "from the \"geometry\" (Vlasov.Geometry.new) and \"spacetime\" (Vlasov.Spacetime.new) "
+        "of the app and the model of the species!",
+        retired_geom_keys[k]
+      );
+    }
+  }
   bool use_extended_hamil_def = glua_tbl_get_bool(L, "useExtendedHamilDef", false);
-  int background_flows_func_ref = LUA_NOREF;
-  bool has_effective_potential_func = false;
-  int effective_potential_func_ref = LUA_NOREF;
-
-  if (glua_tbl_get_func(L, "covTangentBasis")) {
-    cov_tangent_basis_func_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    has_cov_tangent_basis_func = true;
-  }
-
-  if (glua_tbl_get_func(L, "triadBasis")) {
-    triad_basis_func_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    has_triad_basis_func = true;
-  }
-
-  if (glua_tbl_get_func(L, "triadBasisGradient")) {
-    triad_basis_gradient_func_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    has_triad_basis_gradient_func = true;
-  }
-
-  if (glua_tbl_get_func(L, "vierbein")) {
-    vierbein_func_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    has_vierbein_func = true;
-  }
-
-  if (glua_tbl_get_func(L, "vierbeinGradient")) {
-    vierbein_gradient_func_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    has_vierbein_gradient_func = true;
-  }
-
-  if (glua_tbl_get_func(L, "hamiltonian")) {
-    hamiltonian_func_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    has_hamiltonian_func = true;
-  }
-
-  if (glua_tbl_get_func(L, "metric")) {
-    metric_func_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    has_metric_func = true;
-  }
-
-  if (glua_tbl_get_func(L, "inverseMetric")) {
-    inverse_metric_func_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    has_inverse_metric_func = true;
-  }
-
-  if (glua_tbl_get_func(L, "metricDeterminant")) {
-    metric_determinant_func_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    has_metric_determinant_func = true;
-  }
-
-  // Extended Hamiltonian: background flows and effective potential (used together).
-  if (glua_tbl_get_func(L, "backgroundFlows")) {
-    background_flows_func_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    has_background_flows_func = true;
-  }
-
-  if (glua_tbl_get_func(L, "effectivePotential")) {
-    effective_potential_func_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    has_effective_potential_func = true;
-  }
 
   enum gkyl_projection_id proj_id[GKYL_MAX_PROJ];
 
@@ -1679,94 +1547,7 @@ vlasov_species_lw_new(lua_State *L)
     };
   }
 
-  vms_lw->has_cov_tangent_basis_func = has_cov_tangent_basis_func;
-  vms_lw->cov_tangent_basis_func_ref = (struct lua_func_ctx){
-    .func_ref = cov_tangent_basis_func_ref,
-    .ndim = 0, // This will be set later.
-    .nret = vdim * vdim,
-    .L = L,
-  };
-
-  vms_lw->has_triad_basis_func = has_triad_basis_func;
-  vms_lw->triad_basis_func_ref = (struct lua_func_ctx){
-    .func_ref = triad_basis_func_ref,
-    .ndim = 0, // This will be set later.
-    .nret = vdim * vdim,
-    .L = L,
-  };
-
-  vms_lw->has_triad_basis_gradient_func = has_triad_basis_gradient_func;
-  vms_lw->triad_basis_gradient_func_ref = (struct lua_func_ctx){
-    .func_ref = triad_basis_gradient_func_ref,
-    .ndim = 0, // This will be set later.
-    .nret = vdim * vdim * vdim,
-    .L = L,
-  };
-
-  vms_lw->has_vierbein_func = has_vierbein_func;
-  vms_lw->vierbein_func_ref = (struct lua_func_ctx){
-    .func_ref = vierbein_func_ref,
-    .ndim = 0, // This will be set later.
-    .nret = vdim * vdim,
-    .L = L,
-  };
-
-  vms_lw->has_vierbein_gradient_func = has_vierbein_gradient_func;
-  vms_lw->vierbein_gradient_func_ref = (struct lua_func_ctx){
-    .func_ref = vierbein_gradient_func_ref,
-    .ndim = 0, // This will be set later.
-    .nret = vdim * vdim * vdim,
-    .L = L,
-  };
-
-  vms_lw->has_hamiltonian_func = has_hamiltonian_func;
-  vms_lw->hamiltonian_func_ref = (struct lua_func_ctx){
-    .func_ref = hamiltonian_func_ref,
-    .ndim = 0, // This will be set later.
-    .nret = 1,
-    .L = L,
-  };
-
-  vms_lw->has_metric_func = has_metric_func;
-  vms_lw->metric_func_ref = (struct lua_func_ctx){
-    .func_ref = metric_func_ref,
-    .ndim = 0, // This will be set later.
-    .nret = (vdim * (vdim + 1)) / 2,
-    .L = L,
-  };
-
-  vms_lw->has_inverse_metric_func = has_inverse_metric_func;
-  vms_lw->inverse_metric_func_ref = (struct lua_func_ctx){
-    .func_ref = inverse_metric_func_ref,
-    .ndim = 0, // This will be set later.
-    .nret = (vdim * (vdim + 1)) / 2,
-    .L = L,
-  };
-
-  vms_lw->has_metric_determinant_func = has_metric_determinant_func;
-  vms_lw->metric_determinant_func_ref = (struct lua_func_ctx){
-    .func_ref = metric_determinant_func_ref,
-    .ndim = 0, // This will be set later.
-    .nret = 1,
-    .L = L,
-  };
-
-  vms_lw->has_background_flows_func = has_background_flows_func;
   vms_lw->use_extended_hamil_def = use_extended_hamil_def;
-  vms_lw->background_flows_func_ref = (struct lua_func_ctx){
-    .func_ref = background_flows_func_ref,
-    .ndim = 0, // This will be set later.
-    .nret = vdim,
-    .L = L,
-  };
-
-  vms_lw->has_effective_potential_func = has_effective_potential_func;
-  vms_lw->effective_potential_func_ref = (struct lua_func_ctx){
-    .func_ref = effective_potential_func_ref,
-    .ndim = 0, // This will be set later.
-    .nret = 1,
-    .L = L,
-  };
 
   vms_lw->num_init = num_init;
   vms_lw->background = background;
@@ -1954,65 +1735,6 @@ static struct luaL_Reg vm_species_ctor[] = {{"new", vlasov_species_lw_new}, {0, 
 /* Geometry methods */
 /* **************** */
 
-// Metatable name for geometry input struct.
-#define VLASOV_GEOM_METATABLE_NM "GkeyllZero.App.Vlasov.Geom"
-
-// Lua userdata object for constructing the preset triad geometries.
-struct vlasov_geom_lw {
-  int magic; // This must be first element in the struct.
-  struct gkyl_vlasov_geom vlasov_geom; // Input struct to construct geometry.
-};
-
-// Geom.new { massBH = 1, spinBH = 0, usePresetGeom = false, triadPresetGeomType = 0 }: the preset
-// triad geometries of the kinetic species and of the GR field.
-static int
-vlasov_geom_lw_new(lua_State *L)
-{
-  if (glua_tbl_has_key(L, "spacetime") || glua_tbl_has_key(L, "blackHoleParameters")) {
-    return luaL_error(
-      L, "Geom: the spacetime is the \"spacetime\" of the app (Vlasov.Spacetime.new { metric = "
-         "Vlasov.Spacetime.BlackHole.new { ... } })!"
-    );
-  }
-  if (glua_tbl_has_key(L, "chart")) {
-    return luaL_error(
-      L, "Geom: the chart is in the \"geometry\" of the app (Vlasov.Geometry.new { chart = ... })!"
-    );
-  }
-
-  struct gkyl_vlasov_geom vm_geom = {};
-
-  vm_geom.mass_bh = glua_tbl_get_number(L, "massBH", 1.0);
-  vm_geom.spin_bh = glua_tbl_get_number(L, "spinBH", 0.0);
-
-  vm_geom.triad_preset_geom_type = glua_tbl_get_integer(L, "triadPresetGeomType", 0);
-
-  bool use_preset_geom = glua_tbl_get_bool(L, "usePresetGeom", false);
-  vm_geom.use_preset_geom = use_preset_geom;
-
-  struct vlasov_geom_lw *geom_lw = lua_newuserdata(L, sizeof(*geom_lw));
-  geom_lw->magic = VLASOV_GEOM_DEFAULT;
-  geom_lw->vlasov_geom = vm_geom;
-
-  // Set metatable.
-  luaL_getmetatable(L, VLASOV_GEOM_METATABLE_NM);
-  lua_setmetatable(L, -2);
-
-  // Anchor the constructor's input table as this userdata's environment: any
-  // Lua-wrapped objects it contains then live exactly as long as this object.
-  // Composes with the App-level anchor, so inputs-of-inputs stay reachable for
-  // the app's lifetime.
-  if (lua_istable(L, 1)) {
-    lua_pushvalue(L, 1);
-    lua_setfenv(L, -2);
-  }
-
-  return 1;
-}
-
-// Preset geometry constructor.
-static struct luaL_Reg vm_geom_ctor[] = {{"new", vlasov_geom_lw_new}, {0, 0}};
-
 // Metatable name for the geometry input of the app.
 #define VLASOV_GEOMETRY_METATABLE_NM "GkeyllZero.App.Vlasov.Geometry"
 
@@ -2032,23 +1754,22 @@ struct vlasov_geometry_lw {
 };
 
 // Chart of the geometry table on top of the stack: chart = "cartesian" (the default),
-// "cylindrical", "polar", "spherical" or "spheroidal".
+// "cylindrical", "spherical" or "spheroidal".
 static enum gkyl_chart_kind
 vlasov_geometry_lw_chart(lua_State *L)
 {
   const char *name = glua_tbl_get_string(L, "chart", "cartesian");
-  const char *names[5] = {"cartesian", "cylindrical", "spherical", "polar", "spheroidal"};
-  enum gkyl_chart_kind kinds[5] = {
-    GKYL_CHART_CART, GKYL_CHART_CYL, GKYL_CHART_SPH, GKYL_CHART_POLAR, GKYL_CHART_SPHEROIDAL
+  const char *names[4] = {"cartesian", "cylindrical", "spherical", "spheroidal"};
+  enum gkyl_chart_kind kinds[4] = {
+    GKYL_CHART_CART, GKYL_CHART_CYL, GKYL_CHART_SPH, GKYL_CHART_SPHEROIDAL
   };
-  for (int k = 0; k < 5; ++k) {
+  for (int k = 0; k < 4; ++k) {
     if (strcmp(name, names[k]) == 0) {
       return kinds[k];
     }
   }
   luaL_error(
-    L, "Geometry: unknown chart \"%s\" (cartesian, cylindrical, polar, spherical or spheroidal).",
-    name
+    L, "Geometry: unknown chart \"%s\" (cartesian, cylindrical, spherical or spheroidal).", name
   );
   return GKYL_CHART_CART;
 }
@@ -2057,11 +1778,10 @@ vlasov_geometry_lw_chart(lua_State *L)
 static void
 vlasov_geometry_lw_coord_names(enum gkyl_chart_kind chart, const char *names[3])
 {
-  const char *by_chart[5][3] = {
+  const char *by_chart[4][3] = {
     [GKYL_CHART_CART] = {"x", "y", "z"},
     [GKYL_CHART_CYL] = {"r", "z", "phi"},
     [GKYL_CHART_SPH] = {"r", "theta", "phi"},
-    [GKYL_CHART_POLAR] = {"r", "phi", "z"},
     [GKYL_CHART_SPHEROIDAL] = {"r", "theta", "phi"},
   };
   for (int c = 0; c < 3; ++c) {
@@ -2122,7 +1842,7 @@ vlasov_geometry_lw_coordinates(lua_State *L, struct vlasov_geometry_lw *geometry
 //   topology = { { lower = G0.Topology.Axis, upper = G0.Topology.Physical }, ... },
 // }
 // where chart (absent for Cartesian) is the chart whose coordinates the grid has ("cylindrical",
-// "polar", "spherical" or "spheroidal", the last with its parameter spheroidalParameter),
+// "spherical" or "spheroidal", the last with its parameter spheroidalParameter),
 // coordinates and held (optional, vlasov_geometry_lw_coordinates), mapc2p
 // (optional) maps the computational coordinates to the coordinates of the chart, mapc2pPos (optional) holds a per-direction mapping "pmap" of the (scalar) computational
 // coordinate of each direction that has one, and topology gives the kind of the lower and of the
@@ -2162,7 +1882,8 @@ vlasov_geometry_lw_new(lua_State *L)
   luaL_getmetatable(L, VLASOV_GEOMETRY_METATABLE_NM);
   lua_setmetatable(L, -2);
 
-  // Anchor the constructor's input table (see vlasov_geom_lw_new).
+  // Anchor the constructor's input table as this userdata's environment: any Lua-wrapped objects
+  // it contains then live exactly as long as this object.
   if (lua_istable(L, 1)) {
     lua_pushvalue(L, 1);
     lua_setfenv(L, -2);
@@ -2291,8 +2012,8 @@ vlasov_spacetime_lw_new(lua_State *L)
   luaL_getmetatable(L, VLASOV_SPACETIME_METATABLE_NM);
   lua_setmetatable(L, -2);
 
-  // Anchor the constructor's input table (see vlasov_geom_lw_new): the metric object lives as
-  // long as this object.
+  // Anchor the constructor's input table as this userdata's environment: the metric object lives
+  // as long as this object.
   if (lua_istable(L, 1)) {
     lua_pushvalue(L, 1);
     lua_setfenv(L, -2);
@@ -4399,6 +4120,13 @@ vm_app_new(lua_State *L)
       );
     }
   }
+  if (glua_tbl_has_key(L, "geom")) {
+    return luaL_error(
+      L, "App: \"geom\" is not an input of the app; the chart and the mapping are in its "
+         "\"geometry\" (Vlasov.Geometry.new) and the black hole in its \"spacetime\" "
+         "(Vlasov.Spacetime.new)!"
+    );
+  }
   struct vlasov_geometry_lw *geometry_lw = 0;
   with_lua_tbl_key(L, "geometry")
   {
@@ -4478,18 +4206,6 @@ vm_app_new(lua_State *L)
 
   vm.basis_type = get_basis_type(glua_tbl_get_string(L, "basis", "serendipity"));
 
-  // Set all geom input.
-  with_lua_tbl_key(L, "geom")
-  {
-    if (lua_type(L, -1) == LUA_TUSERDATA) {
-      struct vlasov_geom_lw *glw = lua_touserdata(L, -1);
-
-      if (glw->magic == VLASOV_GEOM_DEFAULT) {
-        vm.geom = glw->vlasov_geom;
-      }
-    }
-  }
-
   struct vlasov_species_lw *species[GKYL_MAX_SPECIES];
 
   // Set all species input.
@@ -4518,68 +4234,7 @@ vm_app_new(lua_State *L)
       }
     }
 
-    if (species[s]->has_cov_tangent_basis_func) {
-      vm.species[s].kinetic.cov_tangent_basis = gkyl_lw_eval_cb;
-      vm.species[s].kinetic.cov_tangent_basis_ctx =
-        vm_app_ctx(app_lw, &species[s]->cov_tangent_basis_func_ref, cdim);
-    }
-
-    if (species[s]->has_triad_basis_func) {
-      vm.species[s].kinetic.triad_basis = gkyl_lw_eval_cb;
-      vm.species[s].kinetic.triad_basis_ctx =
-        vm_app_ctx(app_lw, &species[s]->triad_basis_func_ref, cdim);
-    }
-
-    if (species[s]->has_triad_basis_gradient_func) {
-      vm.species[s].kinetic.triad_basis_gradient = gkyl_lw_eval_cb;
-      vm.species[s].kinetic.triad_basis_gradient_ctx =
-        vm_app_ctx(app_lw, &species[s]->triad_basis_gradient_func_ref, cdim);
-    }
-
-    if (species[s]->has_vierbein_func) {
-      vm.species[s].kinetic.vierbein = gkyl_lw_eval_cb;
-      vm.species[s].kinetic.vierbein_ctx = vm_app_ctx(app_lw, &species[s]->vierbein_func_ref, cdim);
-    }
-
-    if (species[s]->has_vierbein_gradient_func) {
-      vm.species[s].kinetic.vierbein_gradient = gkyl_lw_eval_cb;
-      vm.species[s].kinetic.vierbein_gradient_ctx =
-        vm_app_ctx(app_lw, &species[s]->vierbein_gradient_func_ref, cdim);
-    }
-
-    if (species[s]->has_hamiltonian_func) {
-      vm.species[s].kinetic.hamil = gkyl_lw_eval_cb;
-      vm.species[s].kinetic.hamil_ctx =
-        vm_app_ctx(app_lw, &species[s]->hamiltonian_func_ref, cdim + species[s]->vdim);
-    }
-
-    if (species[s]->has_metric_func) {
-      vm.species[s].kinetic.h_ij = gkyl_lw_eval_cb;
-      vm.species[s].kinetic.h_ij_ctx = vm_app_ctx(app_lw, &species[s]->metric_func_ref, cdim);
-    }
-
-    if (species[s]->has_inverse_metric_func) {
-      vm.species[s].kinetic.h_ij_inv = gkyl_lw_eval_cb;
-      vm.species[s].kinetic.h_ij_inv_ctx =
-        vm_app_ctx(app_lw, &species[s]->inverse_metric_func_ref, cdim);
-    }
-
-    if (species[s]->has_metric_determinant_func) {
-      vm.species[s].kinetic.det_h = gkyl_lw_eval_cb;
-      vm.species[s].kinetic.det_h_ctx =
-        vm_app_ctx(app_lw, &species[s]->metric_determinant_func_ref, cdim);
-    }
-
     vm.species[s].kinetic.use_extended_hamil_def = species[s]->use_extended_hamil_def;
-    if (species[s]->has_background_flows_func && species[s]->has_effective_potential_func) {
-      vm.species[s].kinetic.use_extended_hamil_def = true;
-      vm.species[s].kinetic.background_flows = gkyl_lw_eval_cb;
-      vm.species[s].kinetic.background_flows_ctx =
-        vm_app_ctx(app_lw, &species[s]->background_flows_func_ref, cdim);
-      vm.species[s].kinetic.effective_potential = gkyl_lw_eval_cb;
-      vm.species[s].kinetic.effective_potential_ctx =
-        vm_app_ctx(app_lw, &species[s]->effective_potential_func_ref, cdim);
-    }
 
     vm.species[s].kinetic.num_init = species[s]->num_init;
     for (int i = 0; i < species[s]->num_init; i++) {
@@ -6074,12 +5729,6 @@ app_openlibs(lua_State *L)
 
   } while (0);
 
-  // Register the preset triad geometry input struct.
-  do {
-    luaL_newmetatable(L, VLASOV_GEOM_METATABLE_NM);
-    luaL_register(L, "G0.Vlasov.Geom", vm_geom_ctor);
-  } while (0);
-
   // Register the geometry input struct of the app.
   do {
     luaL_newmetatable(L, VLASOV_GEOMETRY_METATABLE_NM);
@@ -6137,7 +5786,6 @@ gkyl_vlasov_lw_openlibs(lua_State *L)
   gkyl_register_vlasov_model_types(L);
   gkyl_register_vlasov_field_types(L);
   gkyl_register_vlasov_maxwell_rp_types(L);
-  gkyl_register_vlasov_triad_geom_types(L);
   gkyl_register_vlasov_collision_types(L);
   gkyl_register_vlasov_source_types(L);
   gkyl_register_vlasov_radiation_types(L);

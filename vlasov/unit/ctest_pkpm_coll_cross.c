@@ -40,8 +40,9 @@ struct cross_data {
   struct gkyl_array *nu[NSPEC][NSPEC]; // frequency of species s on species r
 };
 
-// Fluid states (times the Jacobian) with flows of the order of the thermal speeds and
-// frequencies that do not satisfy m_s n_s nu_sr = m_r n_r nu_rs, all varying in the cell.
+// Fluid states (times a Jacobian that differs from node to node) with flows of the order of the
+// thermal speeds and frequencies that do not satisfy m_s n_s nu_sr = m_r n_r nu_rs, all varying in
+// the cell.
 static struct cross_data
 cross_data_new(int cdim, int num_species)
 {
@@ -71,7 +72,9 @@ cross_data_new(int cdim, int num_species)
   while (gkyl_range_iter_next(&iter)) {
     long loc = gkyl_range_idx(&dat.crange, iter.idx);
     double *jacob_d = gkyl_array_fetch(dat.jacob, loc);
-    jacob_d[0] = 1.5 + 0.4 * rnd();
+    for (int q = 0; q < nc; ++q) {
+      jacob_d[q] = 1.5 + 0.4 * rnd();
+    }
     for (int s = 0; s < num_species; ++s) {
       double *fluid_d = gkyl_array_fetch(dat.fluid[s], loc);
       double mass = dat.mass[s];
@@ -83,9 +86,6 @@ cross_data_new(int cdim, int num_species)
         }
         fluid_d[4 * nc + i] = (i == 0 ? (4.0 + 3.0 * s) * mass * mean : 0.0) + 0.1 * rnd();
       }
-      for (int i = 0; i < NFLUID * nc; ++i) {
-        fluid_d[i] *= jacob_d[0];
-      }
       for (int r = 0; r < num_species; ++r) {
         double *nu_d = gkyl_array_fetch(dat.nu[s][r], loc);
         for (int q = 0; q < nc; ++q) {
@@ -94,6 +94,30 @@ cross_data_new(int cdim, int num_species)
       }
     }
   }
+  // the states times the Jacobian, node by node
+  struct gkyl_dg_conf_nodal *conf_nodal = gkyl_dg_conf_nodal_inew(&(struct gkyl_dg_conf_nodal_inp){
+    .conf_basis = &dat.cbasis,
+    .phase_basis = 0,
+    .use_gpu = false,
+  });
+  struct gkyl_array *fluid_nodal = gkyl_array_new(GKYL_DOUBLE, NFLUID * nc, dat.crange.volume);
+  for (int s = 0; s < num_species; ++s) {
+    gkyl_dg_conf_nodal_conf_to_nodal(conf_nodal, &dat.crange, dat.fluid[s], fluid_nodal);
+    gkyl_range_iter_init(&iter, &dat.crange);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&dat.crange, iter.idx);
+      const double *jacob_d = gkyl_array_cfetch(dat.jacob, loc);
+      double *fluid_nodal_d = gkyl_array_fetch(fluid_nodal, loc);
+      for (int c = 0; c < NFLUID; ++c) {
+        for (int q = 0; q < nc; ++q) {
+          fluid_nodal_d[c * nc + q] *= jacob_d[q];
+        }
+      }
+    }
+    gkyl_dg_conf_nodal_conf_to_modal(conf_nodal, &dat.crange, fluid_nodal, dat.fluid[s]);
+  }
+  gkyl_array_release(fluid_nodal);
+  gkyl_dg_conf_nodal_release(conf_nodal);
   return dat;
 }
 
@@ -166,7 +190,7 @@ test_rate(int cdim, double heat_fac)
       const double *nu_kin_d = gkyl_array_cfetch(nu_kin[s], loc);
       for (int q = 0; q < nc; ++q) {
         // node values of both species from the node values of their fluid states
-        double rho_s = fs[q] / jacob_d[0], rho_r = fr[q] / jacob_d[0];
+        double rho_s = fs[q] / jacob_d[q], rho_r = fr[q] / jacob_d[q];
         double us[3], ur[3], ms_sq = 0.0, mr_sq = 0.0, du_sq = 0.0;
         for (int k = 0; k < 3; ++k) {
           us[k] = fs[(1 + k) * nc + q] / fs[q];

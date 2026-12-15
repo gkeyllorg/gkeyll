@@ -161,6 +161,10 @@ vlasov_check_sr_fluid_collisions(
         "gkyl_vlasov_app_new: a special relativistic Euler fluid collides with special relativistic Euler fluids only (collisions with Newtonian species are not available yet)."
       );
     }
+    if (inp->charge == 0.0 || other_inp->charge == 0.0) {
+      gkyl_exit("gkyl_vlasov_app_new: the Coulomb collisions of special relativistic Euler fluids "
+                "need two charged species (a neutral one has no Coulomb rate).");
+    }
     bool listed = false;
     for (int k = 0; k < other_inp->fluid.collisions.num_cross_collisions; ++k) {
       listed = listed || 0 == strcmp(other_inp->fluid.collisions.collide_with[k], inp->name);
@@ -297,6 +301,66 @@ vlasov_check_species_partners(const gkyl_vlasov_app *app, const struct gkyl_vm *
       }
     }
   }
+}
+
+// The Jacobian of the grid at the configuration-space nodes of each cell and the reciprocal of its
+// cell average (struct gkyl_vlasov_app): on the mapping mapc2p from the geometry of a fluid species
+// (the fluid species share the map), none without one; otherwise from the position map, whose
+// Jacobian is constant in a cell.
+static void
+vlasov_jacob_nodes_init(gkyl_vlasov_app *app)
+{
+  long num_cells = app->local_ext.volume;
+  app->jacob_nodes = 0;
+  app->jacob_inv_avg = 0;
+  const struct gkyl_dg_geom *dgg = 0;
+  for (int i = 0; i < app->num_species; ++i) {
+    const struct vlasov_species *s = &app->species[i];
+    dgg = s->type == GKYL_SPECIES_FLUID && s->fluid->dg_geom ? s->fluid->dg_geom : dgg;
+  }
+  if (app->has_mapc2p && !dgg) {
+    return;
+  }
+  struct gkyl_array *inv_avg_ho = mkarr(false, 1, num_cells);
+  gkyl_array_clear(inv_avg_ho, 0.0);
+  if (!app->has_mapc2p) {
+    app->jacob_nodes = gkyl_array_acquire(app->pos_map->jacob_pos_gauss);
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &app->local_ext);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&app->local_ext, iter.idx);
+      const double *jac = gkyl_array_cfetch(app->pos_map->jacob_pos_gauss_host, loc);
+      double *inv_avg = gkyl_array_fetch(inv_avg_ho, loc);
+      inv_avg[0] = 1.0 / jac[0];
+    }
+  } else {
+    long num_nodes = dgg->vol_quad_range.volume;
+    struct gkyl_array *jacob_ho = mkarr(false, num_nodes, num_cells);
+    int nquad = gkyl_range_shape(&dgg->vol_quad_range, 0);
+    gkyl_dg_geom_proj_jac_nodal(dgg, &app->basis, &app->local_ext, nquad, jacob_ho);
+    double wsum = 0.0;
+    for (long n = 0; n < num_nodes; ++n) {
+      wsum += dgg->vol_weights[n];
+    }
+    struct gkyl_range_iter iter;
+    gkyl_range_iter_init(&iter, &app->local_ext);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&app->local_ext, iter.idx);
+      const double *jac = gkyl_array_cfetch(jacob_ho, loc);
+      double avg = 0.0;
+      for (long n = 0; n < num_nodes; ++n) {
+        avg += dgg->vol_weights[n] * jac[n];
+      }
+      double *inv_avg = gkyl_array_fetch(inv_avg_ho, loc);
+      inv_avg[0] = wsum / avg;
+    }
+    app->jacob_nodes = mkarr(app->use_gpu, num_nodes, num_cells);
+    gkyl_array_copy(app->jacob_nodes, jacob_ho);
+    gkyl_array_release(jacob_ho);
+  }
+  app->jacob_inv_avg = mkarr(app->use_gpu, 1, num_cells);
+  gkyl_array_copy(app->jacob_inv_avg, inv_avg_ho);
+  gkyl_array_release(inv_avg_ho);
 }
 
 gkyl_vlasov_app *
@@ -645,27 +709,91 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
       }
     }
   }
-  // The coordinates of the directions, the held coordinates and the rotation of the frame are
-  // read by the kinetic species with the triad and canonical Poisson-bracket models. Deferred,
-  // not fundamental: the fluids and the fields read the coordinates of the chart in its own order
-  // (axis edges, wedge turns and the factors of the chart follow that order).
-  bool has_dirs = vm->spacetime.frame_rotation != 0.0;
+  // The spacetime of the app is read, in any chart, by the general relativistic fluid species,
+  // the kinetic species with the triad and canonical Poisson-bracket models and the field (D, B);
+  // a Poisson field with external potentials alone acts on those kinetic species. The other
+  // solvers are those of flat space.
+  if (vm->spacetime.metric) {
+    if (app->has_field && vm->field.field_id != GKYL_FIELD_GR_D_B && !is_fixed_potential) {
+      gkyl_exit("gkyl_vlasov_app_new: a spacetime (spacetime.metric) takes the field (D, B) "
+                "(GKYL_FIELD_GR_D_B) or the Poisson field with external potentials alone "
+                "(epsilon0 = 0 and alpha_g = 0).");
+    }
+    for (int i = 0; i < ntot; ++i) {
+      bool takes_spacetime = false;
+      if (vm->species[i].type == GKYL_SPECIES_VLASOV) {
+        enum gkyl_model_id model_id = vm->species[i].kinetic.model_id;
+        takes_spacetime = model_id == GKYL_MODEL_TRIAD || model_id == GKYL_MODEL_TRIAD_GR ||
+                          model_id == GKYL_MODEL_CANONICAL_PB ||
+                          model_id == GKYL_MODEL_CANONICAL_PB_GR;
+      } else if (vm->species[i].type == GKYL_SPECIES_FLUID) {
+        enum gkyl_eqn_type eqn_type = vm->species[i].fluid.equation->type;
+        takes_spacetime = eqn_type == GKYL_EQN_GR_EULER || eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER;
+      }
+      if (!takes_spacetime) {
+        gkyl_exit("gkyl_vlasov_app_new: a spacetime (spacetime.metric) takes the general "
+                  "relativistic fluid species and the kinetic species with the triad and "
+                  "canonical Poisson-bracket models.");
+      }
+    }
+  }
+  // The coordinates of the directions and the held coordinates are read by the solvers that take
+  // the metric of the chart: the kinetic species with the triad and canonical Poisson-bracket
+  // models, the general relativistic fluid species, the Euler and isothermal Euler fluid species
+  // in a chart other than the Cartesian one, and the field (D, B); the rotation of the frame by
+  // those kinetic species. Deferred, not fundamental: the rotation of the frame is a shift of the
+  // spacetime, which the general relativistic fluids and the field (D, B) take, but no test covers
+  // them.
+  bool has_dirs = false, has_rotation = vm->spacetime.frame_rotation != 0.0;
   int chart_dirs[3];
   gkyl_chart_dirs(vm->geometry.coordinates, chart_dirs);
   for (int c = 0; c < 3; ++c) {
     has_dirs = has_dirs || chart_dirs[c] != c || vm->geometry.is_held[c];
   }
-  if (has_dirs) {
-    if (app->has_field && !is_fixed_potential) {
-      gkyl_exit("gkyl_vlasov_app_new: geometry.coordinates, geometry.held and "
-                "spacetime.frame_rotation take no field but the Poisson field with external "
-                "potentials alone.");
+  bool is_gr_field = app->has_field && vm->field.field_id == GKYL_FIELD_GR_D_B;
+  if ((has_dirs && app->has_field && !is_fixed_potential && !is_gr_field) ||
+      (has_rotation && app->has_field && !is_fixed_potential)) {
+    gkyl_exit("gkyl_vlasov_app_new: geometry.coordinates and geometry.held take no field but the "
+              "field (D, B) (GKYL_FIELD_GR_D_B) and the Poisson field with external potentials "
+              "alone, and spacetime.frame_rotation no field but the latter.");
+  }
+  for (int i = 0; (has_dirs || has_rotation) && i < ntot; ++i) {
+    bool takes_dirs = false, takes_rotation = false;
+    if (vm->species[i].type == GKYL_SPECIES_VLASOV) {
+      enum gkyl_model_id model_id = vm->species[i].kinetic.model_id;
+      takes_dirs = model_id == GKYL_MODEL_TRIAD || model_id == GKYL_MODEL_TRIAD_GR ||
+                   model_id == GKYL_MODEL_CANONICAL_PB || model_id == GKYL_MODEL_CANONICAL_PB_GR;
+      takes_rotation = takes_dirs;
+    } else if (vm->species[i].type == GKYL_SPECIES_FLUID) {
+      enum gkyl_eqn_type eqn_type = vm->species[i].fluid.equation->type;
+      bool is_euler = eqn_type == GKYL_EQN_EULER || eqn_type == GKYL_EQN_ISO_EULER;
+      takes_dirs = eqn_type == GKYL_EQN_GR_EULER || eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER ||
+                   (is_euler && vm->geometry.chart != GKYL_CHART_CART);
     }
-    for (int i = 0; i < ntot; ++i) {
-      if (vm->species[i].type != GKYL_SPECIES_VLASOV) {
-        gkyl_exit("gkyl_vlasov_app_new: geometry.coordinates, geometry.held and "
-                  "spacetime.frame_rotation take kinetic species only.");
-      }
+    if ((has_dirs && !takes_dirs) || (has_rotation && !takes_rotation)) {
+      gkyl_exit("gkyl_vlasov_app_new: geometry.coordinates and geometry.held take the kinetic "
+                "species with the triad and canonical Poisson-bracket models, the general "
+                "relativistic fluid species and the Euler and isothermal Euler fluid species in a "
+                "chart other than the Cartesian one; spacetime.frame_rotation takes those kinetic "
+                "species only.");
+    }
+  }
+  // On the mapping mapc2p a kinetic species moves in the computational coordinates with their
+  // conjugate momenta, which the canonical Poisson-bracket models have; the other kinetic models
+  // and PKPM species take a position map.
+  for (int i = 0; app->has_mapc2p && i < ntot; ++i) {
+    enum gkyl_model_id model_id = vm->species[i].kinetic.model_id;
+    bool is_triad_or_canonical = model_id == GKYL_MODEL_TRIAD || model_id == GKYL_MODEL_TRIAD_GR ||
+                                 model_id == GKYL_MODEL_CANONICAL_PB ||
+                                 model_id == GKYL_MODEL_CANONICAL_PB_GR;
+    if (vm->species[i].type == GKYL_SPECIES_PKPM ||
+        (vm->species[i].type == GKYL_SPECIES_VLASOV && !is_triad_or_canonical)) {
+      gkyl_exit("gkyl_vlasov_app_new: the mapping mapc2p takes kinetic species with the canonical "
+                "Poisson-bracket models only (the other kinetic models and PKPM species take a "
+                "position map, geometry.mapc2p_pos).");
+    }
+    if (!app->pos_map->is_identity) {
+      gkyl_exit("gkyl_vlasov_app_new: the mapping mapc2p does not take a position map.");
     }
   }
   // A field object is always created: the null field when no field is present.
@@ -716,6 +844,7 @@ gkyl_vlasov_app_new(struct gkyl_vm *vm)
     gkyl_exit("gkyl_vlasov_app_new: coll_exchange_iters must not be negative.");
   }
   app->coll_exchange.num_iters = vm->coll_exchange_iters > 0 ? vm->coll_exchange_iters : 1;
+  vlasov_jacob_nodes_init(app);
   vm_coll_exchange_init(app);
   app->coll_exchange.num_rates_inp = 0;
   app->coll_exchange.rates_inp = 0;
@@ -1920,6 +2049,10 @@ gkyl_vlasov_app_release(gkyl_vlasov_app *app)
     vm_fluid_em_coupling_release(app, app->fl_em);
   }
   vm_coll_exchange_release(app);
+  if (app->jacob_nodes) {
+    gkyl_array_release(app->jacob_nodes);
+    gkyl_array_release(app->jacob_inv_avg);
+  }
   if (app->conf_nodal) {
     gkyl_dg_conf_nodal_release(app->conf_nodal);
   }

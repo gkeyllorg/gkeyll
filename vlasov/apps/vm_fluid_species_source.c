@@ -95,23 +95,46 @@ vm_fluid_species_source_init(
     gkyl_exit("vm_fluid_species: a fluid source is a function, projected or boundary-flux source.");
   }
 
-  // The rate of every component, sampled at the physical coordinates of the position map.
-  struct gkyl_proj_on_basis *proj = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
-    .grid = &app->grid,
-    .basis = &app->basis,
-    .qtype = GKYL_GAUSS_QUAD,
-    .num_quad = app->basis.poly_order + 1,
-    .num_ret_vals = fluid_species->num_equations,
-    .eval = eval,
-    .ctx = eval_ctx_ptr,
-    .c2p_func = vm_pos_c2p,
-    .c2p_func_ctx = app->pos_map,
-  });
-  gkyl_proj_on_basis_advance(proj, 0.0, &app->local_ext, src->source_host);
-  gkyl_proj_on_basis_release(proj);
-  gkyl_array_copy(src->source, src->source_host);
-  // The rate of the evolved state carries its position-map Jacobian.
-  fluid_species->weight_func(app, src->source, &app->local_ext);
+  // Deferred, not fundamental: in a chart the image of the LTE profiles needs the metric (the
+  // kinetic energy and the covariant momentum of the drift).
+  if (fluid_species->is_chart && info->source_id != GKYL_FUNC_SOURCE) {
+    gkyl_exit("vm_fluid_species: in a chart of flat space (geometry.chart) a fluid source is a "
+              "function source (GKYL_FUNC_SOURCE), given as the initial state is.");
+  }
+  if (fluid_species->is_mapped) {
+    // On the mapping mapc2p and in a chart of flat space: the rate of every component times the
+    // Jacobian of the map at the positions of the nodes of the geometry, as the initial state; the
+    // rate of the file is its quotient by the projection of the Jacobian.
+    struct gkyl_array *rate_jac = mkarr(false, ncomp, app->local_ext.volume);
+    gkyl_dg_geom_proj_jac(
+      fluid_species->dg_geom, &app->basis, &app->local_ext, 0.0, eval, eval_ctx_ptr,
+      fluid_species->num_equations, rate_jac
+    );
+    gkyl_array_copy(src->source, rate_jac);
+    gkyl_dg_geom_divide_jac(
+      fluid_species->dg_geom, &app->basis, &app->local_ext, fluid_species->num_equations, rate_jac,
+      src->source_host
+    );
+    gkyl_array_release(rate_jac);
+  } else {
+    // The rate of every component, sampled at the physical coordinates of the position map.
+    struct gkyl_proj_on_basis *proj = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
+      .grid = &app->grid,
+      .basis = &app->basis,
+      .qtype = GKYL_GAUSS_QUAD,
+      .num_quad = app->basis.poly_order + 1,
+      .num_ret_vals = fluid_species->num_equations,
+      .eval = eval,
+      .ctx = eval_ctx_ptr,
+      .c2p_func = vm_pos_c2p,
+      .c2p_func_ctx = app->pos_map,
+    });
+    gkyl_proj_on_basis_advance(proj, 0.0, &app->local_ext, src->source_host);
+    gkyl_proj_on_basis_release(proj);
+    gkyl_array_copy(src->source, src->source_host);
+    // The rate of the evolved state carries its position-map Jacobian.
+    fluid_species->weight_func(app, src->source, &app->local_ext);
+  }
 }
 
 void

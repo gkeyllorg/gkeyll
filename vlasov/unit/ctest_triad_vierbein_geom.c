@@ -116,7 +116,6 @@ test_triad_1x1v_flat_conf(int poly_order)
   // Construct the input map
   struct gkyl_vlasov_triad_geom_inp inp_triad_geom = {0};
   inp_triad_geom.use_vierbein = true;
-  inp_triad_geom.use_preset_geom = false;
   inp_triad_geom.eval_vierbein = eval_vierbein_1v;
   inp_triad_geom.eval_vierbein_gradient = eval_vierbein_gradient_1v;
   inp_triad_geom.eval_vierbein_ctx = 0;
@@ -220,7 +219,6 @@ test_triad_1x2v_flat_conf(int poly_order)
   // Construct the input map
   struct gkyl_vlasov_triad_geom_inp inp_triad_geom = {0};
   inp_triad_geom.use_vierbein = true;
-  inp_triad_geom.use_preset_geom = false;
   inp_triad_geom.eval_vierbein = eval_vierbein_2v;
   inp_triad_geom.eval_vierbein_gradient = eval_vierbein_gradient_2v;
   inp_triad_geom.eval_vierbein_ctx = 0;
@@ -374,7 +372,6 @@ test_triad_1x2v_annulus_conf(int poly_order)
   // Construct the input map
   struct gkyl_vlasov_triad_geom_inp inp_triad_geom = {0};
   inp_triad_geom.use_vierbein = true;
-  inp_triad_geom.use_preset_geom = false;
   inp_triad_geom.eval_vierbein = eval_vierbein_annulus_2v;
   inp_triad_geom.eval_vierbein_gradient = eval_vierbein_gradient_annulus_2v;
   inp_triad_geom.eval_vierbein_ctx = 0;
@@ -753,7 +750,6 @@ test_triad_2x2v_rphi_ks_pnt(int poly_order)
   // Construct the input map
   struct gkyl_vlasov_triad_geom_inp inp_triad_geom = {0};
   inp_triad_geom.use_vierbein = true;
-  inp_triad_geom.use_preset_geom = false;
   inp_triad_geom.eval_vierbein = eval_ks_rphi_vierbein_2v;
   inp_triad_geom.eval_vierbein_gradient = eval_ks_rphi_vierbein_gradient_2v;
   inp_triad_geom.eval_vierbein_ctx = 0;
@@ -1052,7 +1048,6 @@ test_triad_3v_obl_sph_conf(int poly_order)
   // Construct the input map
   struct gkyl_vlasov_triad_geom_inp inp_triad_geom = {0};
   inp_triad_geom.use_vierbein = true;
-  inp_triad_geom.use_preset_geom = false;
   inp_triad_geom.eval_vierbein = eval_vierbein_obl_sph_3v;
   inp_triad_geom.eval_vierbein_gradient = eval_vierbein_gradient_obl_sph_3v;
   inp_triad_geom.eval_vierbein_ctx = 0;
@@ -1193,7 +1188,6 @@ test_triad_3v_obl_sph_conf_pnt(int poly_order)
   // Construct the input map
   struct gkyl_vlasov_triad_geom_inp inp_triad_geom = {0};
   inp_triad_geom.use_vierbein = true;
-  inp_triad_geom.use_preset_geom = false;
   inp_triad_geom.eval_vierbein = eval_vierbein_obl_sph_3v;
   inp_triad_geom.eval_vierbein_gradient = eval_vierbein_gradient_obl_sph_3v;
   inp_triad_geom.eval_vierbein_ctx = 0;

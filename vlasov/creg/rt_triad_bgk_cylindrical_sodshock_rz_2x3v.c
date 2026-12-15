@@ -1,12 +1,12 @@
 // Sod shock tube of a neutral gas with implicit BGK collisions through the triad Vlasov solver on a
-// cylinder in (r, z) with a single periodic axial cell and the preset cylindrical geometry, jump at
-// r = 1 on 0.5 < r < 1.5, on cubic velocity maps (2x3v). The states (n, T) = (1, 1) and
-// (0.125, 0.8) are at rest on either side of the jump; with collision frequency 1000 the solution
-// is the Euler one with gamma = 5/3. The driver runs the tensor p = 1 hybrid basis (p = 2 in
-// velocity space) and must reproduce the 1x3v driver. The exact planar Riemann solution is quoted
-// for comparison. Figures of merit (tensor p1 hybrid, 16 x 1 x 6 x 6 x 6 cells on cubic velocity
-// maps, 62 steps): density L1 error 0.0341 against the planar exact solution; shock at 1.2031; mass
-// and energy conserved to round-off (below 5e-14).
+// cylinder in (r, z) in the cylindrical chart with a single periodic axial cell, jump at r = 1 on
+// 0.5 < r < 1.5, on cubic velocity maps (2x3v). The states (n, T) = (1, 1) and (0.125, 0.8) are at
+// rest on either side of the jump; with collision frequency 1000 the solution is the Euler one with
+// gamma = 5/3. The driver runs the tensor p = 1 hybrid basis (p = 2 in velocity space) and must
+// reproduce the 1x3v driver. The exact planar Riemann solution is quoted for comparison. Figures of
+// merit (tensor p1 hybrid, 16 x 1 x 6 x 6 x 6 cells on cubic velocity maps, 62 steps): density L1
+// error 0.0341 against the planar exact solution; shock at 1.2031; mass and energy conserved to
+// round-off (below 5e-14).
 
 #include <math.h>
 #include <stdio.h>

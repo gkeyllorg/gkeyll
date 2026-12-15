@@ -1,15 +1,15 @@
 -- Michel accretion of a Juttner gas onto a Schwarzschild black hole in ingoing Kerr-Schild
--- coordinates through the GR triad Vlasov solver with implicit BGK collisions (2x3v, r-theta preset
--- geometry with a single reflecting polar cell about the equator and cubic velocity maps). The
--- exact transonic Michel solution with sonic radius 8 M (temperature 0.037 at r = 15 M rising to
--- 0.15 inside the horizon, radial four-velocity U^r -0.14 to -0.80) is tabulated and projected as
--- the initial state; the outer boundary holds the Michel state and the inner boundary at r = 1.8 M,
--- inside the horizon, absorbs the inflow. The driver runs the tensor p = 1 hybrid basis on a
--- coarser grid and shorter run (t = 5 M) than the radial driver and must reproduce it at equal
--- resolution. The accretion rate r^2 n U^r computed from the rest-frame LTE moments must equal the
--- exact -16 M^2 at every radius, and the profile must stay stationary over the run. Figures of
--- merit (tensor p1 hybrid, 10 x 1 x 6 x 6 x 6 cells on cubic velocity maps, 96 steps): the
--- accretion rate r^2 n U^r from the rest-frame LTE moments is -16.006 at t = 0
+-- coordinates through the GR triad Vlasov solver with implicit BGK collisions (2x3v, the r and
+-- theta directions of the spheroidal chart with a single reflecting theta cell about the equator,
+-- on cubic velocity maps). The exact transonic Michel solution with sonic radius 8 M (temperature
+-- 0.037 at r = 15 M rising to 0.15 inside the horizon, radial four-velocity U^r -0.14 to -0.80) is
+-- tabulated and projected as the initial state; the outer boundary holds the Michel state and the
+-- inner boundary at r = 1.8 M, inside the horizon, absorbs the inflow. The driver runs the tensor p
+-- = 1 hybrid basis on a coarser grid and shorter run (t = 5 M) than the radial driver and must
+-- reproduce it at equal resolution. The accretion rate r^2 n U^r computed from the rest-frame LTE
+-- moments must equal the exact -16 M^2 at every radius, and the profile must stay stationary over
+-- the run. Figures of merit (tensor p1 hybrid, 10 x 1 x 6 x 6 x 6 cells on cubic velocity maps, 96
+-- steps): the accretion rate r^2 n U^r from the rest-frame LTE moments is -16.006 at t = 0
 -- (exact -16, constant in r to 3.0e-3) and -15.95 at t = 5 M (constant to 2.9e-2); over the run the
 -- density, temperature and drift profiles change by at most 4.7e-2, 4.0e-2 and 1.5e-2 inside r = 12
 -- M; the mass changes by -2.3e-3.

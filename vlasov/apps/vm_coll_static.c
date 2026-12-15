@@ -53,7 +53,7 @@ vm_coll_static_gains(
   struct vm_coll_exchange *exch = &app->coll_exchange;
   struct vm_coll_cross *cross = s->coll_cross;
   gkyl_fluid_coll_static_transfer(
-    cross->up_static, &app->local, dt, app->pos_map->jacob_pos_gauss, avg, cross->static_transfer
+    cross->up_static, &app->local, dt, app->jacob_nodes, avg, cross->static_transfer
   );
   int num_gains = 4 * cross->num_static;
   double gains[4 * GKYL_MAX_SPECIES];

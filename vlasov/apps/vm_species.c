@@ -61,37 +61,52 @@ vm_species_triad_poisson_tensor(
   }
 }
 
+// Triad geometry input of the triad models: the vierbein of the chart and the spacetime of the app
+// and its gradient, sampled at the physical coordinates of the position map.
+static struct gkyl_vlasov_triad_geom_inp
+vm_species_chart_triad_inp(struct vm_species *vms)
+{
+  return (struct gkyl_vlasov_triad_geom_inp){
+    .use_vierbein = true,
+    .eval_vierbein = gkyl_vlasov_chart_geom_eval_vierbein,
+    .eval_vierbein_gradient = gkyl_vlasov_chart_geom_eval_vierbein_gradient,
+    .eval_vierbein_ctx = &vms->chart_geom_ctx,
+    .eval_vierbein_gradient_ctx = &vms->chart_geom_ctx,
+    .c2p_func = vm_pos_c2p,
+    .c2p_func_ctx = vms->pos_map,
+  };
+}
+
 // Checks of a species whose geometry is that of the chart and the spacetime of the app, at the
-// cell centers of the local range: the metric of its directions does not depend on the velocity
-// directions the grid does not carry, the shift is tangent to the surface of its directions, and
-// the models that are not relativistic have a unit lapse (the triad one no shift either).
+// cell centers of the local range (vm_geom_chart_point): the metric of its directions does not
+// depend on the velocity directions the grid does not carry (vm_geom_check_chart_symmetry), the
+// shift is tangent to the surface of its directions, and the models that are not relativistic
+// have a unit lapse (the triad one no shift either).
 static void
 vm_species_check_chart_geom(const struct gkyl_vlasov_app *app, const struct vm_species *vms)
 {
-  const struct gkyl_vlasov_chart_geom_ctx *geom_ctx = &vms->chart_geom_ctx;
+  const struct gkyl_chart_metric_ctx *chart_ctx = &vms->chart_geom_ctx.chart_ctx;
+  int vdim = vms->chart_geom_ctx.vdim;
+  vm_geom_check_chart_symmetry(app, chart_ctx, vdim);
+  // The geometry of the chart at its coordinates (a mapping mixes the grid directions alone, and
+  // leaves the shift and the metric along the other directions as they are).
+  struct gkyl_vlasov_chart_geom_ctx chart_geom_ctx = {.chart_ctx = *chart_ctx, .vdim = vdim};
   bool is_rel = vms->model_id == GKYL_MODEL_TRIAD_GR || vms->model_id == GKYL_MODEL_CANONICAL_PB_GR;
-  double sym_err = 0.0, off_surface = 0.0, lapse_err = 0.0, shift_max = 0.0;
+  double off_surface = 0.0, lapse_err = 0.0, shift_max = 0.0;
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &app->local);
   while (gkyl_range_iter_next(&iter)) {
     double xc[GKYL_MAX_CDIM] = {0.0}, xp[GKYL_MAX_CDIM] = {0.0}, lapse, shift[3];
     gkyl_rect_grid_cell_center(&app->grid, iter.idx, xc);
-    vm_pos_c2p(xc, xp, vms->pos_map);
-    sym_err =
-      fmax(sym_err, gkyl_chart_symmetry_error_dirs(&geom_ctx->chart_ctx, geom_ctx->vdim, 0.0, xp));
-    off_surface = fmax(off_surface, gkyl_vlasov_chart_geom_shift_off_surface(geom_ctx, 0.0, xp));
-    gkyl_chart_eval_lapse(0.0, xp, &lapse, (void *)&geom_ctx->chart_ctx);
-    gkyl_chart_eval_shift(0.0, xp, shift, (void *)&geom_ctx->chart_ctx);
+    vm_geom_chart_point(app, xc, xp);
+    off_surface =
+      fmax(off_surface, gkyl_vlasov_chart_geom_shift_off_surface(&chart_geom_ctx, 0.0, xp));
+    gkyl_chart_eval_lapse(0.0, xp, &lapse, (void *)chart_ctx);
+    gkyl_chart_eval_shift(0.0, xp, shift, (void *)chart_ctx);
     lapse_err = fmax(lapse_err, fabs(lapse - 1.0));
-    for (int i = 0; i < geom_ctx->vdim; ++i) {
+    for (int i = 0; i < vdim; ++i) {
       shift_max = fmax(shift_max, fabs(shift[i]));
     }
-  }
-  if (sym_err > 1.0e-8) {
-    gkyl_exit("vm_species: the metric of the chart and the spacetime depends on a velocity "
-              "direction of the species that the grid does not carry: those directions must be "
-              "coordinates of a symmetry (geometry.coordinates names the coordinates of the "
-              "directions).");
   }
   if (off_surface > 1.0e-8) {
     gkyl_exit("vm_species: the shift of the spacetime is not tangent to the surface of the "
@@ -134,17 +149,13 @@ vm_species_new_hamil(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, st
   };
 
   // Geometry of the triad and canonical Poisson-bracket models from the chart and the spacetime of
-  // the app: when the species gives no geometry function and the app has no preset geometry.
+  // the app.
   bool is_triad_model = vms->model_id == GKYL_MODEL_TRIAD || vms->model_id == GKYL_MODEL_TRIAD_GR;
   bool is_canonical_model = vms->model_id == GKYL_MODEL_CANONICAL_PB ||
                             vms->model_id == GKYL_MODEL_CANONICAL_PB_GR;
-  bool has_geom_func = vms->info.hamil || vms->info.h_ij || vms->info.vierbein ||
-                       vms->info.cov_tangent_basis || vms->info.triad_basis;
-  vms->geom_from_chart = (is_triad_model || is_canonical_model) && !vms->geom->use_preset_geom &&
-                         !has_geom_func;
   vms->chart_geom_ctx =
     (struct gkyl_vlasov_chart_geom_ctx){.chart_ctx = vms->geom->chart_ctx, .vdim = vdim};
-  if (vms->geom_from_chart && app->has_mapc2p) {
+  if ((is_triad_model || is_canonical_model) && app->has_mapc2p) {
     // On the mapping mapc2p the canonical Poisson-bracket species have the computational
     // coordinates and their conjugate momenta, with the metric taken through the tangents of the
     // map.
@@ -156,7 +167,8 @@ vm_species_new_hamil(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, st
     vms->chart_geom_ctx.map_grid = &app->grid;
     vms->chart_geom_ctx.mapc2p = app->mapc2p;
     vms->chart_geom_ctx.mapc2p_ctx = app->c2p_ctx;
-  } else if (vms->geom_from_chart) {
+  }
+  if (is_triad_model || is_canonical_model) {
     vm_species_check_chart_geom(app, vms);
   }
 
@@ -209,48 +221,7 @@ vm_species_new_hamil(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, st
     vms->hamil_range = vms->mom_hamil_range;
     vms->hamil = gkyl_array_acquire(vms->mom_hamil);
 
-    // Triad geometry context if needed for preset geometries.
-    struct gkyl_triad_geom_ctx preset_geom_ctx = {
-      .mass_bh = vms->geom->mass_bh,
-      .spin_bh = vms->geom->spin_bh,
-    };
-
-    struct gkyl_vlasov_triad_geom_inp inp_triad_geom = {0};
-    inp_triad_geom.use_vierbein = vms->info.use_vierbein;
-    inp_triad_geom.use_preset_geom = vms->geom->use_preset_geom;
-    if (vms->geom_from_chart) {
-      inp_triad_geom.use_vierbein = true;
-      inp_triad_geom.eval_vierbein = gkyl_vlasov_chart_geom_eval_vierbein;
-      inp_triad_geom.eval_vierbein_gradient = gkyl_vlasov_chart_geom_eval_vierbein_gradient;
-      inp_triad_geom.eval_vierbein_ctx = &vms->chart_geom_ctx;
-      inp_triad_geom.eval_vierbein_gradient_ctx = &vms->chart_geom_ctx;
-    } else if ((vms->info.use_vierbein) && (vms->info.vierbein) && (vms->info.vierbein_gradient)) {
-      inp_triad_geom.eval_vierbein = vms->info.vierbein;
-      inp_triad_geom.eval_vierbein_gradient = vms->info.vierbein_gradient;
-      inp_triad_geom.eval_vierbein_ctx = vms->info.vierbein_ctx;
-      inp_triad_geom.eval_vierbein_gradient_ctx = vms->info.vierbein_gradient_ctx;
-    } else if (vms->geom->use_preset_geom) {
-      inp_triad_geom.triad_preset_geom_type = vms->geom->triad_preset_geom_type;
-      inp_triad_geom.eval_vierbein_ctx = &preset_geom_ctx;
-      inp_triad_geom.eval_vierbein_gradient_ctx = &preset_geom_ctx;
-    } else if ((vms->info.triad_basis) && (vms->info.triad_basis_gradient) &&
-               (vms->info.cov_tangent_basis)) {
-      inp_triad_geom.eval_cov_tangent_basis = vms->info.cov_tangent_basis;
-      inp_triad_geom.eval_triad_basis = vms->info.triad_basis;
-      inp_triad_geom.eval_triad_basis_gradient = vms->info.triad_basis_gradient;
-      inp_triad_geom.eval_cov_tangent_basis_ctx = vms->info.cov_tangent_basis_ctx;
-      inp_triad_geom.eval_triad_basis_ctx = vms->info.triad_basis_ctx;
-      inp_triad_geom.eval_triad_basis_gradient_ctx = vms->info.triad_basis_gradient_ctx;
-    } else {
-      // Missing valid geometry inputs for triads
-      assert(false);
-    }
-
-    // Sample the triad geometry at physical conf coordinates on non-uniform meshes.
-    inp_triad_geom.c2p_func = vm_pos_c2p;
-    inp_triad_geom.c2p_func_ctx = vms->pos_map;
-
-    vm_species_triad_poisson_tensor(app, vms, inp_triad_geom);
+    vm_species_triad_poisson_tensor(app, vms, vm_species_chart_triad_inp(vms));
 
   } else if (vms->model_id == GKYL_MODEL_TRIAD_GR) {
     int cdim = app->cdim;
@@ -284,12 +255,6 @@ vm_species_new_hamil(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, st
       vms->hamil_host = mkarr(false, vms->basis.num_basis, vms->local_ext.volume);
     }
 
-    // Triad geometry context if needed for preset geometries.
-    struct gkyl_triad_geom_ctx preset_geom_ctx = {
-      .mass_bh = vms->geom->mass_bh,
-      .spin_bh = vms->geom->spin_bh,
-    };
-
     // Evaluate specified hamiltonian function at nodes to ensure continuity of
     // hamiltonian. On non-uniform meshes H(x,p) is sampled at the physical
     // phase-space coordinates via the position/velocity maps (nodes shared by
@@ -299,10 +264,8 @@ vm_species_new_hamil(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, st
         .grid = &vms->grid,
         .basis = &vms->basis,
         .num_ret_vals = 1,
-        .eval = vms->geom_from_chart ?
-                  gkyl_vlasov_chart_geom_eval_triad_gr_hamil :
-                  gkyl_vlasov_triad_preset_hamil(cdim, vdim, vms->geom->triad_preset_geom_type),
-        .ctx = vms->geom_from_chart ? (void *)&vms->chart_geom_ctx : (void *)&preset_geom_ctx,
+        .eval = gkyl_vlasov_chart_geom_eval_triad_gr_hamil,
+        .ctx = &vms->chart_geom_ctx,
         .c2p_func = vm_proj_c2p_phase,
         .c2p_func_ctx = &c2p_ctx,
       });
@@ -312,29 +275,7 @@ vm_species_new_hamil(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, st
     }
     gkyl_eval_on_nodes_release(hamil_proj);
 
-    struct gkyl_vlasov_triad_geom_inp inp_triad_geom = {0};
-    inp_triad_geom.use_vierbein = vms->info.use_vierbein;
-    inp_triad_geom.use_preset_geom = vms->geom->use_preset_geom;
-    if (vms->geom_from_chart) {
-      inp_triad_geom.use_vierbein = true;
-      inp_triad_geom.eval_vierbein = gkyl_vlasov_chart_geom_eval_vierbein;
-      inp_triad_geom.eval_vierbein_gradient = gkyl_vlasov_chart_geom_eval_vierbein_gradient;
-      inp_triad_geom.eval_vierbein_ctx = &vms->chart_geom_ctx;
-      inp_triad_geom.eval_vierbein_gradient_ctx = &vms->chart_geom_ctx;
-    } else if (vms->geom->use_preset_geom) {
-      inp_triad_geom.triad_preset_geom_type = vms->geom->triad_preset_geom_type;
-      inp_triad_geom.eval_vierbein_ctx = &preset_geom_ctx;
-      inp_triad_geom.eval_vierbein_gradient_ctx = &preset_geom_ctx;
-    } else {
-      // Only Preset Geometries are allowed for GKYL_MODEL_TRIAD_GR
-      assert(false);
-    }
-
-    // Sample the triad geometry at physical conf coordinates on non-uniform meshes.
-    inp_triad_geom.c2p_func = vm_pos_c2p;
-    inp_triad_geom.c2p_func_ctx = vms->pos_map;
-
-    vm_species_triad_poisson_tensor(app, vms, inp_triad_geom);
+    vm_species_triad_poisson_tensor(app, vms, vm_species_chart_triad_inp(vms));
 
   } else {
     // Canonical-PB models carry a general phase-space Hamiltonian.
@@ -411,11 +352,10 @@ vm_species_new_hamil(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, st
         .grid = &vms->grid,
         .basis = &vms->basis,
         .num_ret_vals = 1,
-        .eval = vms->geom_from_chart ? (vms->model_id == GKYL_MODEL_CANONICAL_PB_GR ?
-                                          gkyl_vlasov_chart_geom_eval_canonical_gr_hamil :
-                                          gkyl_vlasov_chart_geom_eval_canonical_hamil) :
-                                       vms->info.hamil,
-        .ctx = vms->geom_from_chart ? (void *)&vms->chart_geom_ctx : vms->info.hamil_ctx,
+        .eval = vms->model_id == GKYL_MODEL_CANONICAL_PB_GR ?
+                  gkyl_vlasov_chart_geom_eval_canonical_gr_hamil :
+                  gkyl_vlasov_chart_geom_eval_canonical_hamil,
+        .ctx = &vms->chart_geom_ctx,
         .c2p_func = vm_proj_c2p_phase,
         .c2p_func_ctx = &c2p_ctx,
       });
@@ -425,17 +365,19 @@ vm_species_new_hamil(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, st
     }
     gkyl_eval_on_nodes_release(hamil_proj);
 
+    // The metric, its inverse and determinant, and the shift terms of the extended Hamiltonian are
+    // sampled in the ghost cells too, where the LTE projection of a fixed-function edge reads them.
     // Evaluate specified metric function at nodes to ensure continuity
     struct gkyl_eval_on_nodes *h_ij_proj = gkyl_eval_on_nodes_inew(&(struct gkyl_eval_on_nodes_inp){
       .grid = &app->grid,
       .basis = &app->basis,
       .num_ret_vals = vdim * (vdim + 1) / 2,
-      .eval = vms->geom_from_chart ? gkyl_vlasov_chart_geom_eval_h_ij : vms->info.h_ij,
-      .ctx = vms->geom_from_chart ? (void *)&vms->chart_geom_ctx : vms->info.h_ij_ctx,
+      .eval = gkyl_vlasov_chart_geom_eval_h_ij,
+      .ctx = &vms->chart_geom_ctx,
       .c2p_func = vm_pos_c2p,
       .c2p_func_ctx = vms->pos_map,
     });
-    gkyl_eval_on_nodes_advance(h_ij_proj, 0.0, &app->local, vms->h_ij_host);
+    gkyl_eval_on_nodes_advance(h_ij_proj, 0.0, &app->local_ext, vms->h_ij_host);
     if (app->use_gpu) {
       gkyl_array_copy(vms->h_ij, vms->h_ij_host);
     }
@@ -447,12 +389,12 @@ vm_species_new_hamil(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, st
         .grid = &app->grid,
         .basis = &app->basis,
         .num_ret_vals = vdim * (vdim + 1) / 2,
-        .eval = vms->geom_from_chart ? gkyl_vlasov_chart_geom_eval_h_ij_inv : vms->info.h_ij_inv,
-        .ctx = vms->geom_from_chart ? (void *)&vms->chart_geom_ctx : vms->info.h_ij_inv_ctx,
+        .eval = gkyl_vlasov_chart_geom_eval_h_ij_inv,
+        .ctx = &vms->chart_geom_ctx,
         .c2p_func = vm_pos_c2p,
         .c2p_func_ctx = vms->pos_map,
       });
-    gkyl_eval_on_nodes_advance(h_ij_inv_proj, 0.0, &app->local, vms->h_ij_inv_host);
+    gkyl_eval_on_nodes_advance(h_ij_inv_proj, 0.0, &app->local_ext, vms->h_ij_inv_host);
     if (app->use_gpu) {
       gkyl_array_copy(vms->h_ij_inv, vms->h_ij_inv_host);
     }
@@ -464,12 +406,12 @@ vm_species_new_hamil(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, st
         .grid = &app->grid,
         .basis = &app->basis,
         .num_ret_vals = 1,
-        .eval = vms->geom_from_chart ? gkyl_vlasov_chart_geom_eval_sqrt_det_h : vms->info.det_h,
-        .ctx = vms->geom_from_chart ? (void *)&vms->chart_geom_ctx : vms->info.det_h_ctx,
+        .eval = gkyl_vlasov_chart_geom_eval_sqrt_det_h,
+        .ctx = &vms->chart_geom_ctx,
         .c2p_func = vm_pos_c2p,
         .c2p_func_ctx = vms->pos_map,
       });
-    gkyl_eval_on_nodes_advance(det_h_proj, 0.0, &app->local, vms->det_h_host);
+    gkyl_eval_on_nodes_advance(det_h_proj, 0.0, &app->local_ext, vms->det_h_host);
     if (app->use_gpu) {
       gkyl_array_copy(vms->det_h, vms->det_h_host);
     }
@@ -486,15 +428,13 @@ vm_species_new_hamil(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, st
           .grid = &app->grid,
           .basis = &app->basis,
           .num_ret_vals = vdim,
-          .eval = vms->geom_from_chart ? gkyl_vlasov_chart_geom_eval_shift_cov :
-                                         vms->info.background_flows,
-          .ctx = vms->geom_from_chart ? (void *)&vms->chart_geom_ctx :
-                                        vms->info.background_flows_ctx,
+          .eval = gkyl_vlasov_chart_geom_eval_shift_cov,
+          .ctx = &vms->chart_geom_ctx,
           .c2p_func = vm_pos_c2p,
           .c2p_func_ctx = vms->pos_map,
         });
       gkyl_eval_on_nodes_advance(
-        background_flows_proj, 0.0, &app->local, vms->background_flows_host
+        background_flows_proj, 0.0, &app->local_ext, vms->background_flows_host
       );
       if (app->use_gpu) {
         gkyl_array_copy(vms->background_flows, vms->background_flows_host);
@@ -507,15 +447,13 @@ vm_species_new_hamil(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, st
           .grid = &app->grid,
           .basis = &app->basis,
           .num_ret_vals = 1,
-          .eval = vms->geom_from_chart ? gkyl_vlasov_chart_geom_eval_shift_potential :
-                                         vms->info.effective_potential,
-          .ctx = vms->geom_from_chart ? (void *)&vms->chart_geom_ctx :
-                                        vms->info.effective_potential_ctx,
+          .eval = gkyl_vlasov_chart_geom_eval_shift_potential,
+          .ctx = &vms->chart_geom_ctx,
           .c2p_func = vm_pos_c2p,
           .c2p_func_ctx = vms->pos_map,
         });
       gkyl_eval_on_nodes_advance(
-        effective_potential_proj, 0.0, &app->local, vms->effective_potential_host
+        effective_potential_proj, 0.0, &app->local_ext, vms->effective_potential_host
       );
       if (app->use_gpu) {
         gkyl_array_copy(vms->effective_potential, vms->effective_potential_host);
@@ -1985,25 +1923,6 @@ vm_species_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct 
   vms->num_init = vms->info.num_init;
   for (int k = 0; k < vms->num_init; k++) {
     vm_species_projection_init(app, vms, vms->info.projection[k], &vms->proj_init[k]);
-  }
-  // A fixed-function edge holds the initial condition of its ghost cells. The LTE projection of a
-  // canonical Poisson-bracket species reads the metric, which is sampled in the cells of the rank
-  // only.
-  bool is_can_pb = vms->model_id == GKYL_MODEL_CANONICAL_PB ||
-                   vms->model_id == GKYL_MODEL_CANONICAL_PB_GR;
-  for (int k = 0; k < vms->num_init; k++) {
-    for (int d = 0; d < cdim; ++d) {
-      bool is_fixed = vms->lower_bc[d].type == GKYL_SPECIES_FIXED_FUNC ||
-                      vms->upper_bc[d].type == GKYL_SPECIES_FIXED_FUNC;
-      if (is_can_pb && is_fixed && vms->proj_init[k].proj_id == GKYL_PROJ_VLASOV_LTE) {
-        gkyl_exit(
-          "vm_species: a canonical Poisson-bracket species with an LTE initial condition "
-          "(GKYL_PROJ_VLASOV_LTE) has no fixed-function edges (GKYL_SPECIES_FIXED_FUNC): the "
-          "metric of the projection is not sampled in the ghost cells. Project the initial "
-          "condition as a function (GKYL_PROJ_FUNC)."
-        );
-      }
-    }
   }
 
   // Initialize empty structs. New methods will fill them if specified.

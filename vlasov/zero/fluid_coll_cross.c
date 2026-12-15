@@ -132,7 +132,7 @@ gkyl_fluid_coll_cross_advance(
     for (int s = 0; s < up->num_species; ++s) {
       fluid_d[s] = gkyl_array_fetch(fluid[s], loc);
     }
-    up->advance_cell(up, dt, jacob_d[0], fluid_d, loc);
+    up->advance_cell(up, dt, jacob_d, fluid_d, loc);
   }
 }
 
@@ -159,7 +159,7 @@ gkyl_fluid_coll_cross_advance_at(
       fluid_d[s] = gkyl_array_fetch(fluid[s], loc);
       fluid_rate_d[s] = gkyl_array_cfetch(fluid_rate[s], loc);
     }
-    up->advance_cell_at(up, dt, jacob_d[0], fluid_rate_d, fluid_d, loc);
+    up->advance_cell_at(up, dt, jacob_d, fluid_rate_d, fluid_d, loc);
   }
 }
 
@@ -187,7 +187,7 @@ gkyl_fluid_coll_cross_transfer(
       prim_d[s] = gkyl_array_cfetch(prim[s], loc);
       transfer_d[s] = gkyl_array_fetch(transfer[s], loc);
     }
-    fluid_coll_cross_transfer_cell(up, dt, jacob_d[0], prim_d, transfer_d, loc);
+    fluid_coll_cross_transfer_cell(up, dt, jacob_d, prim_d, transfer_d, loc);
   }
 }
 

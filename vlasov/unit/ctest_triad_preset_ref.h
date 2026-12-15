@@ -1,5 +1,13 @@
+#pragma once
+
+// Closed-form triad geometries (vierbein, its inverse and gradient, and Hamiltonians) of the
+// annulus, cylindrical (r, z), spherical (r, theta) and Kerr-Schild coordinates, as reference
+// values for the geometry the app builds from its chart and spacetime.
+
 #include <gkyl_vlasov_triad_geom.h>
 #include <gkyl_vlasov_triad_geom_priv.h>
+
+#include "ctest_triad_preset_types.h"
 
 static void
 eval_vierbein_inv_from_vierbein(
@@ -351,7 +359,7 @@ eval_ks_rphi_hamil_1x2v(
 )
 {
   // Grab the geometry
-  const struct gkyl_triad_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -374,7 +382,7 @@ eval_ks_rphi_hamil_2x2v(
 )
 {
   // Grab the geometry
-  const struct gkyl_triad_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -396,7 +404,7 @@ void
 eval_ks_r_hamil_1x3v(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   // Grab the geometry
-  const struct gkyl_triad_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -421,7 +429,7 @@ eval_ks_rtheta_hamil_2x3v(
 )
 {
   // Grab the geometry
-  const struct gkyl_triad_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -447,7 +455,7 @@ eval_ks_rphi_vierbein_2v(
 )
 {
   // Parameters
-  const struct gkyl_triad_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -476,7 +484,7 @@ eval_ks_rphi_vierbein_gradient_2v(
   double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx
 )
 {
-  const struct gkyl_triad_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -503,7 +511,7 @@ void
 eval_ks_r_vierbein_3v(double t, const double *xn, double *restrict fout, void *ctx)
 {
   // Parameters
-  const struct gkyl_triad_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -534,7 +542,7 @@ eval_ks_r_vierbein_3v(double t, const double *xn, double *restrict fout, void *c
 void
 eval_ks_r_vierbein_gradient_3v(double t, const double *xn, double *restrict fout, void *ctx)
 {
-  const struct gkyl_triad_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -581,7 +589,7 @@ void
 eval_ks_rtheta_vierbein_3v(double t, const double *xn, double *restrict fout, void *ctx)
 {
   // Parameters
-  const struct gkyl_triad_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -614,7 +622,7 @@ eval_ks_rtheta_vierbein_3v(double t, const double *xn, double *restrict fout, vo
 void
 eval_ks_rtheta_vierbein_gradient_3v(double t, const double *xn, double *restrict fout, void *ctx)
 {
-  const struct gkyl_triad_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -671,7 +679,7 @@ void
 eval_ks_vierbein_3v(double t, const double *xn, double *restrict fout, void *ctx)
 {
   // Parameters
-  const struct gkyl_triad_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -706,7 +714,7 @@ void
 eval_ks_vierbein_cart_3v(double t, const double *xn, double *restrict fout, void *ctx)
 {
   // Parameters
-  const struct gkyl_triad_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -734,7 +742,7 @@ eval_ks_vierbein_cart_3v(double t, const double *xn, double *restrict fout, void
 void
 eval_ks_vierbein_gradient_3v(double t, const double *xn, double *restrict fout, void *ctx)
 {
-  const struct gkyl_triad_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -791,7 +799,7 @@ eval_ks_vierbein_gradient_3v(double t, const double *xn, double *restrict fout, 
 void
 eval_ks_vierbein_gradient_cart_3v(double t, const double *xn, double *restrict fout, void *ctx)
 {
-  const struct gkyl_triad_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -951,7 +959,7 @@ void
 eval_ks_hamil_3x3v(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   // Grab the geometry
-  const struct gkyl_triad_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -978,7 +986,7 @@ eval_ks_hamil_cart_3x3v(
 )
 {
   // Grab the geometry
-  const struct gkyl_triad_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -1161,34 +1169,34 @@ static const vierbein_gradient_kern_list spherical_rtheta_vierbein_gradient_list
   {{NULL}, {NULL}, {eval_spherical_rtheta_vierbein_gradient_3v}};
 
 static evalf_t
-choose_vierbein_kern(enum gkyl_triad_preset_geom_type type, int vdim)
+choose_vierbein_kern(enum triad_preset_type type, int vdim)
 {
   switch (type) {
-    case GKYL_TRIAD_FLAT:
+    case TRIAD_PRESET_FLAT:
       return flat_vierbein_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_ANNULUS:
+    case TRIAD_PRESET_ANNULUS:
       return annulus_vierbein_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_CYLINDRICAL_RZ:
+    case TRIAD_PRESET_CYLINDRICAL_RZ:
       return rz_cylindrical_vierbein_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_SPHERICAL_RTHETA:
+    case TRIAD_PRESET_SPHERICAL_RTHETA:
       return spherical_rtheta_vierbein_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_GR_KERR_SCHILD_RPHI:
+    case TRIAD_PRESET_GR_KERR_SCHILD_RPHI:
       return ks_rphi_vierbein_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_GR_KERR_SCHILD_R:
+    case TRIAD_PRESET_GR_KERR_SCHILD_R:
       return ks_r_vierbein_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_GR_KERR_SCHILD_RTHETA:
+    case TRIAD_PRESET_GR_KERR_SCHILD_RTHETA:
       return ks_rtheta_vierbein_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_GR_KERR_SCHILD_3V:
+    case TRIAD_PRESET_GR_KERR_SCHILD_3V:
       return ks_vierbein_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_CART_GR_KERR_SCHILD_3V:
+    case TRIAD_PRESET_CART_GR_KERR_SCHILD_3V:
       return ks_vierbein_cart_list[vdim - 1].kernels[0];
       break;
     default:
@@ -1197,34 +1205,34 @@ choose_vierbein_kern(enum gkyl_triad_preset_geom_type type, int vdim)
 }
 
 static evalf_t
-choose_vierbein_inv_preset_kern(enum gkyl_triad_preset_geom_type type, int vdim)
+choose_vierbein_inv_preset_kern(enum triad_preset_type type, int vdim)
 {
   switch (type) {
-    case GKYL_TRIAD_FLAT:
+    case TRIAD_PRESET_FLAT:
       return flat_vierbein_inv_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_ANNULUS:
+    case TRIAD_PRESET_ANNULUS:
       return annulus_vierbein_inv_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_CYLINDRICAL_RZ:
+    case TRIAD_PRESET_CYLINDRICAL_RZ:
       return rz_cylindrical_vierbein_inv_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_SPHERICAL_RTHETA:
+    case TRIAD_PRESET_SPHERICAL_RTHETA:
       return spherical_rtheta_vierbein_inv_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_GR_KERR_SCHILD_RPHI:
+    case TRIAD_PRESET_GR_KERR_SCHILD_RPHI:
       return ks_rphi_vierbein_inv_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_GR_KERR_SCHILD_R:
+    case TRIAD_PRESET_GR_KERR_SCHILD_R:
       return ks_r_vierbein_inv_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_GR_KERR_SCHILD_RTHETA:
+    case TRIAD_PRESET_GR_KERR_SCHILD_RTHETA:
       return ks_rtheta_vierbein_inv_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_GR_KERR_SCHILD_3V:
+    case TRIAD_PRESET_GR_KERR_SCHILD_3V:
       return ks_vierbein_inv_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_CART_GR_KERR_SCHILD_3V:
+    case TRIAD_PRESET_CART_GR_KERR_SCHILD_3V:
       return ks_vierbein_inv_cart_list[vdim - 1].kernels[0];
       break;
     default:
@@ -1233,34 +1241,34 @@ choose_vierbein_inv_preset_kern(enum gkyl_triad_preset_geom_type type, int vdim)
 }
 
 static evalf_t
-choose_vierbein_gradient_kern(enum gkyl_triad_preset_geom_type type, int vdim)
+choose_vierbein_gradient_kern(enum triad_preset_type type, int vdim)
 {
   switch (type) {
-    case GKYL_TRIAD_FLAT:
+    case TRIAD_PRESET_FLAT:
       return flat_vierbein_gradient_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_ANNULUS:
+    case TRIAD_PRESET_ANNULUS:
       return annulus_vierbein_gradient_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_CYLINDRICAL_RZ:
+    case TRIAD_PRESET_CYLINDRICAL_RZ:
       return rz_cylindrical_vierbein_gradient_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_SPHERICAL_RTHETA:
+    case TRIAD_PRESET_SPHERICAL_RTHETA:
       return spherical_rtheta_vierbein_gradient_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_GR_KERR_SCHILD_RPHI:
+    case TRIAD_PRESET_GR_KERR_SCHILD_RPHI:
       return ks_rphi_vierbein_gradient_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_GR_KERR_SCHILD_R:
+    case TRIAD_PRESET_GR_KERR_SCHILD_R:
       return ks_r_vierbein_gradient_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_GR_KERR_SCHILD_RTHETA:
+    case TRIAD_PRESET_GR_KERR_SCHILD_RTHETA:
       return ks_rtheta_vierbein_gradient_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_GR_KERR_SCHILD_3V:
+    case TRIAD_PRESET_GR_KERR_SCHILD_3V:
       return ks_vierbein_gradient_list[vdim - 1].kernels[0];
       break;
-    case GKYL_TRIAD_CART_GR_KERR_SCHILD_3V:
+    case TRIAD_PRESET_CART_GR_KERR_SCHILD_3V:
       return ks_vierbein_gradient_cart_list[vdim - 1].kernels[0];
       break;
     default:
@@ -1269,25 +1277,25 @@ choose_vierbein_gradient_kern(enum gkyl_triad_preset_geom_type type, int vdim)
 }
 
 static evalf_t
-choose_hamil_kern(enum gkyl_triad_preset_geom_type type, int cdim, int vdim)
+choose_hamil_kern(enum triad_preset_type type, int cdim, int vdim)
 {
   switch (type) {
-    case GKYL_TRIAD_FLAT:
+    case TRIAD_PRESET_FLAT:
       return flat_hamil_list[vdim - 1].kernels[cdim - 1];
       break;
-    case GKYL_TRIAD_GR_KERR_SCHILD_RPHI:
+    case TRIAD_PRESET_GR_KERR_SCHILD_RPHI:
       return ks_rphi_hamil_list[vdim - 1].kernels[cdim - 1];
       break;
-    case GKYL_TRIAD_GR_KERR_SCHILD_R:
+    case TRIAD_PRESET_GR_KERR_SCHILD_R:
       return ks_r_hamil_list[vdim - 1].kernels[cdim - 1];
       break;
-    case GKYL_TRIAD_GR_KERR_SCHILD_RTHETA:
+    case TRIAD_PRESET_GR_KERR_SCHILD_RTHETA:
       return ks_rtheta_hamil_list[vdim - 1].kernels[cdim - 1];
       break;
-    case GKYL_TRIAD_GR_KERR_SCHILD_3V:
+    case TRIAD_PRESET_GR_KERR_SCHILD_3V:
       return ks_hamil_3v_list[vdim - 1].kernels[cdim - 1];
       break;
-    case GKYL_TRIAD_CART_GR_KERR_SCHILD_3V:
+    case TRIAD_PRESET_CART_GR_KERR_SCHILD_3V:
       return ks_hamil_cart_3v_list[vdim - 1].kernels[cdim - 1];
       break;
     default:

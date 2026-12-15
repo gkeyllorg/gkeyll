@@ -22,7 +22,6 @@
 #include <gkyl_dg_calc_fluid_em_coupling.h>
 #include <gkyl_dg_calc_resistive_layer.h>
 #include <gkyl_eval_on_quad_nodes.h>
-#include <gkyl_dg_gr_maxwell_geom.h>
 #include <gkyl_dg_gr_maxwell_surf_and_vol_nodes.h>
 #include <gkyl_dynvec.h>
 #include <gkyl_elem_type.h>
@@ -59,23 +58,11 @@ struct vlasov_output_meta {
   int num_cdim, num_vdim;
 };
 
-// Metric of the preset geometry of GR fields: its lapse, shift and spatial metric functions and
-// their context.
-struct vm_geom_preset_metric {
-  evalf_t lapse_func, shift_func, h_ij_func;
-  struct gkyl_dg_gr_maxwell_geom_ctx ctx;
-};
-
 // geometry data
 struct vm_geom {
-  struct gkyl_vlasov_geom info; // data for vlasov geometry
   const struct gkyl_gr_spacetime *spacetime; // Spacetime of the app (0 for none).
   enum gkyl_chart_kind chart; // Chart of the app.
   double chart_param; // Parameter of the chart of the app.
-  double spin_bh, mass_bh; // Black hole spin and mass.
-  bool use_preset_geom; // bool to determine if we are using triad input geom
-  enum gkyl_triad_preset_geom_type
-    triad_preset_geom_type; // geom type for preset geometries for triads
   int theta_pole_lo[GKYL_MAX_CDIM]; // (lower bound) Determines if the theta pole BC is being used
   int theta_pole_up[GKYL_MAX_CDIM]; // (upper bound) Determines if the theta pole BC is being used
 
@@ -94,19 +81,14 @@ struct vm_geom {
   struct gkyl_surf_and_vol_node_arrays *vierb_con; // Contravariant vierbein components
 
   // Metric of the GR geometry at a physical position, in the values of struct
-  // gkyl_gr_metric_point, and its context (the metric_func of gkyl_dg_metric_records): that of
-  // the spacetime when there is one (spacetime.metric), otherwise for GR fields the lapse, shift
-  // and spatial metric of the preset geometry with no gradient (the records read it only at the
-  // cell centers, next to the node arrays above); 0 without either.
+  // gkyl_gr_metric_point, and its context (the metric_func of gkyl_dg_metric_records): that of the
+  // spacetime of the app in its chart (flat space without a spacetime), with a spacetime or GR
+  // fields; 0 otherwise.
   evalf_t metric_func;
   void *metric_ctx;
   struct gkyl_gr_spacetime_eval_ctx spacetime_ctx; // Context of the metric of the spacetime.
   // Chart and spacetime of the app: context of the metric of the spacetime in the chart.
   struct gkyl_chart_metric_ctx chart_ctx;
-  // Whether the GR geometry is the metric of the spacetime of the app in its chart (flat space
-  // without a spacetime), not a preset one.
-  bool use_chart;
-  struct vm_geom_preset_metric preset_metric; // Context of the metric of the preset geometry.
 
   // Geometry copy for initialization (for GPU only)
   struct gkyl_surf_and_vol_node_arrays *lapse_init; // lapse scalar (ADM \alpha)
@@ -140,16 +122,15 @@ struct vm_fluid_em_coupling {
   double qbym[GKYL_MAX_SPECIES]; // charge/mass ratio for each gathered species
   // The solver. It holds the arrays of the solve that are the same in every step: the applied
   // acceleration of each species (Maxwell: accel_zero; Poisson: the gravitational acceleration
-  // of the field), the external fields and the applied current at the nodes, curl_current and
-  // the resistive layer.
+  // of the field), the external fields and the applied current at the nodes, curl_current, the
+  // resistive layer and the Jacobian of the grid at the nodes, which the fluid states carry, and
+  // the Maxwell field and curl_current.
   struct gkyl_dg_calc_fluid_em_coupling *slvr;
 
   // Currents of the solve besides the species': the applied current and the effective current
   // -eps0 c^2 curl B of Ampere's law, whose E advances only in the source step.
   struct gkyl_array *curl_rhs; // Maxwell right-hand side of the field at the start of the source step
-  struct gkyl_array
-    *curl_rhs_no_J; // the physical one, of a field with the position-map Jacobian (NULL otherwise)
-  struct gkyl_array *curl_current; // -eps0 * (E rows of the physical curl_rhs)
+  struct gkyl_array *curl_current; // -eps0 * (E rows of curl_rhs)
 
   // The functions of position and time of the solve at its nodes (the Gauss-Legendre nodes of
   // each cell), sampled and not projected: the external fields [E, B] and the applied current of
@@ -160,8 +141,7 @@ struct vm_fluid_em_coupling {
   struct gkyl_array *app_current_nodal, *app_current_nodal_host;
   struct gkyl_eval_on_quad_nodes *ext_em_eval; // NULL without external fields
   struct gkyl_eval_on_quad_nodes *app_current_eval; // NULL without an applied current
-  struct gkyl_array
-    *em_solve; // field the solve advances: em_no_J of a J-weighted field, em otherwise
+  struct gkyl_array *em_solve; // field the solve advances: the evolved Maxwell field (NULL otherwise)
   // Resistive layer of the solve, the damping rate of E at the nodes (the field's; NULL without a
   // layer and for a static field).
   const struct gkyl_array *sigma;
@@ -186,6 +166,9 @@ struct vm_fluid_em_coupling {
   // source step, and the solve of the step (with or without the ghost current of the fluids).
   struct gkyl_array *fluid_ghost[GKYL_MAX_SPECIES];
   struct gkyl_array *em_ghost;
+  // the uniform current along x of unit strength, as the field carries it (with the position-map
+  // Jacobian)
+  struct gkyl_array *ghost_unit;
   void (*advance_func)(
     struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, double dt,
     struct gkyl_array *fluids[GKYL_MAX_SPECIES]
@@ -265,6 +248,13 @@ struct gkyl_vlasov_app {
 
   struct gkyl_vlasov_position_map *
     pos_map; // Configuration-space mapping object (owns all position map arrays); shared by all species.
+  // The Jacobian of the grid at the (p + 1)^cdim Gauss-Legendre nodes of each cell (in the order
+  // of gkyl_dg_conf_nodal), which the fluid states and the Maxwell field carry: that of the
+  // position map, or on the mapping mapc2p the node values of the projection of the Jacobian of
+  // the map (gkyl_dg_geom_proj_jac_nodal; NULL without fluid species). jacob_inv_avg: the
+  // reciprocal of its cell average, one value per cell.
+  struct gkyl_array *jacob_nodes;
+  struct gkyl_array *jacob_inv_avg;
 
   bool has_field; // has field
   struct vm_field *field; // pointer to field object (its dispatch methods are
@@ -703,17 +693,30 @@ void vm_fluid_em_coupling_release(struct gkyl_vlasov_app *app, struct vm_fluid_e
 void vm_geom_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm_geom *s);
 
 /**
- * Check that the metric of a spacetime in a chart does not depend on the coordinates of the chart
- * that the grid does not carry (gkyl_chart_symmetry_error), at the cell centers of the local
- * range: the solvers drop the derivatives of the metric along those coordinates. Exits with a
- * message otherwise. Not for the Cartesian chart, where a grid of fewer than three directions
- * solves the slab of the spacetime (gkyl_gr_metric_point_slab).
+ * Coordinates of the chart of a point of the grid: those the mapping mapc2p gives, or those of the
+ * position map.
  *
  * @param app Vlasov app.
- * @param chart_ctx Chart, spacetime and number of coordinates of the grid.
+ * @param xc Computational coordinates (cdim of them).
+ * @param xp On output, the coordinates of the chart (cdim of them).
+ */
+void vm_geom_chart_point(const struct gkyl_vlasov_app *app, const double *xc, double *xp);
+
+/**
+ * Check that the metric of a spacetime in a chart does not depend on the coordinates that the grid
+ * does not carry and that are not held, along the first num_dirs directions of a state
+ * (gkyl_chart_symmetry_error_dirs), at the cell centers of the local range
+ * (vm_geom_chart_point): the solvers drop the derivatives of the metric along those coordinates.
+ * Exits with a message otherwise.
+ *
+ * @param app Vlasov app.
+ * @param chart_ctx Chart, spacetime, coordinates of the directions, held coordinates and number of
+ *   coordinates of the grid.
+ * @param num_dirs Number of directions of the state (3 for the fluids and the field, vdim for a
+ *   kinetic species).
  */
 void vm_geom_check_chart_symmetry(
-  const struct gkyl_vlasov_app *app, const struct gkyl_chart_metric_ctx *chart_ctx
+  const struct gkyl_vlasov_app *app, const struct gkyl_chart_metric_ctx *chart_ctx, int num_dirs
 );
 
 /**

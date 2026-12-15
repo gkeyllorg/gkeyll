@@ -7,8 +7,9 @@
 // and 3 where the Boltzmann factor is below 2e-4. Figures of merit
 // (serendipity p2, 20 x 2 x 10 x 8 cells, 705 steps): at t = 2 the azimuthally averaged density
 // profile differs from its initial projection by 2.0e-3 in relative L1 (3.0e-3 at the peak) and
-// stays azimuthally uniform to round-off (below 5e-14); mass and energy change by 8e-5 and 4e-5
-// (absorption of the Boltzmann tail at the outer wall).
+// stays azimuthally uniform to round-off (below 5e-14); between the two frames mass falls by 8.0e-5
+// and the energy, the integral of the energy moment plus that of n phi (phi from the field_ext_pot
+// file), rises by 3.9e-5 as the outer wall absorbs the Boltzmann tail.
 
 #include <math.h>
 #include <stdio.h>
@@ -219,7 +220,8 @@ main(int argc, char **argv)
 
     .geometry =
       {
-        .chart = GKYL_CHART_POLAR,
+        .chart = GKYL_CHART_CYL,
+        .coordinates = {0, 2},
         .topology =
           {
             {.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL},

@@ -33,7 +33,7 @@ gkyl_fluid_coll_cross_greene_cu_kernel(
     for (int s = 0; s < up->num_species; ++s) {
       fluid_d[s] = (double *)gkyl_array_fetch(list.fluid[s], loc);
     }
-    fluid_coll_cross_advance_cell_greene(up, dt, jacob_d[0], fluid_d, loc);
+    fluid_coll_cross_advance_cell_greene(up, dt, jacob_d, fluid_d, loc);
   }
 }
 
@@ -57,7 +57,7 @@ gkyl_fluid_coll_cross_greene_at_cu_kernel(
       fluid_d[s] = (double *)gkyl_array_fetch(list.fluid[s], loc);
       fluid_rate_d[s] = (const double *)gkyl_array_cfetch(list_rate.fluid[s], loc);
     }
-    fluid_coll_cross_advance_cell_greene_at(up, dt, jacob_d[0], fluid_rate_d, fluid_d, loc);
+    fluid_coll_cross_advance_cell_greene_at(up, dt, jacob_d, fluid_rate_d, fluid_d, loc);
   }
 }
 
@@ -94,11 +94,10 @@ gkyl_fluid_coll_cross_newton_cu_kernel(
     unsigned long linc = first + cb;
     bool active = cb < cells_per_block && linc < conf_range.volume;
     long loc = 0;
-    double jac = 1.0;
     if (active) {
       gkyl_sub_range_inv_idx(&conf_range, linc, idx);
       loc = gkyl_range_idx(&conf_range, idx);
-      jac = ((const double *)gkyl_array_cfetch(jacob, loc))[0];
+      double jac = ((const double *)gkyl_array_cfetch(jacob, loc))[q];
       double rjacob = 1.0 / jac;
       double state[FLUID_COLL_CROSS_NEWTON_MAX_SPECIES][5];
       double state_rate[FLUID_COLL_CROSS_NEWTON_MAX_SPECIES][5];
@@ -219,7 +218,7 @@ gkyl_fluid_coll_cross_transfer_cu_kernel(
       prim_d[s] = (const double *)gkyl_array_cfetch(list_prim.fluid[s], loc);
       transfer_d[s] = (double *)gkyl_array_fetch(list_transfer.fluid[s], loc);
     }
-    fluid_coll_cross_transfer_cell(up, dt, jacob_d[0], prim_d, transfer_d, loc);
+    fluid_coll_cross_transfer_cell(up, dt, jacob_d, prim_d, transfer_d, loc);
   }
 }
 

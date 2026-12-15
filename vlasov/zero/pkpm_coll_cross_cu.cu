@@ -23,7 +23,7 @@ gkyl_pkpm_coll_cross_prim_cu_kernel(
     long loc = gkyl_range_idx(&conf_range, idx);
     const double *jacob_d = (const double *)gkyl_array_cfetch(jacob, loc);
     pkpm_coll_cross_prim_cell(
-      up, mass, jacob_d[0], (const double *)gkyl_array_cfetch(fluid, loc),
+      up, mass, jacob_d, (const double *)gkyl_array_cfetch(fluid, loc),
       (double *)gkyl_array_fetch(prim, loc)
     );
   }
@@ -54,7 +54,7 @@ gkyl_pkpm_coll_cross_kinetic_moms_cu_kernel(
     long loc = gkyl_range_idx(&conf_range, idx);
     const double *jacob_d = (const double *)gkyl_array_cfetch(jacob, loc);
     pkpm_coll_cross_kinetic_moms_cell(
-      up, jacob_d[0], (const double *)gkyl_array_cfetch(prim, loc),
+      up, jacob_d, (const double *)gkyl_array_cfetch(prim, loc),
       (double *)gkyl_array_fetch(moms, loc), (double *)gkyl_array_fetch(prim_moms, loc)
     );
   }
@@ -86,7 +86,7 @@ gkyl_pkpm_coll_cross_kinetic_prim_cu_kernel(
     long loc = gkyl_range_idx(&conf_range, idx);
     const double *jacob_d = (const double *)gkyl_array_cfetch(jacob, loc);
     pkpm_coll_cross_kinetic_prim_cell(
-      up, jacob_d[0], (const double *)gkyl_array_cfetch(moms, loc),
+      up, jacob_d, (const double *)gkyl_array_cfetch(moms, loc),
       (const double *)gkyl_array_cfetch(prim_moms, loc), (double *)gkyl_array_fetch(prim, loc)
     );
   }

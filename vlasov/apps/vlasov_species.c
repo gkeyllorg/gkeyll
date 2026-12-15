@@ -105,8 +105,8 @@ fluid_accumulate_poisson_sources(
 }
 
 // The square of a rate set by the density of a fluid species: weight times the cell average of
-// its mass density (on a position map the state carries the Jacobian, divided out here: it is
-// constant in a cell).
+// its mass density. The state carries the Jacobian of the grid: the cell average of the state over
+// that of the Jacobian is the average of the density over the physical cell.
 static void
 fluid_accumulate_omega_sq(
   gkyl_vlasov_app *app, struct vlasov_species *sp, const struct gkyl_array *fin,
@@ -115,9 +115,7 @@ fluid_accumulate_omega_sq(
 )
 {
   gkyl_dg_calc_average_range(&app->basis, 0, buffer, 0, fluidin, app->local);
-  if (sp->fluid->weight_by_pos_jacob) {
-    gkyl_vlasov_position_map_divide_jacobpos_conf(app->pos_map, &app->local, 1, buffer, buffer);
-  }
+  gkyl_array_comp_op_range(buffer, GKYL_PROD, 1.0, buffer, 0.0, app->jacob_inv_avg, &app->local);
   gkyl_array_accumulate_range(omega_sq, weight, buffer, &app->local);
 }
 

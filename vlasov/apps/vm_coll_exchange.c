@@ -53,8 +53,7 @@ vm_coll_cross_prim_nodal(
 )
 {
   gkyl_pkpm_coll_cross_prim(
-    s->coll_cross->up, &app->local, s->mass, app->pos_map->jacob_pos_gauss, fluid,
-    s->coll_cross->prim_fluid
+    s->coll_cross->up, &app->local, s->mass, app->jacob_nodes, fluid, s->coll_cross->prim_fluid
   );
 }
 
@@ -260,6 +259,18 @@ vm_coll_exchange_check_rates(const gkyl_vlasov_app *app)
   }
 }
 
+// The node values of a frequency profile func of a species with a fluid aspect, times scale (on
+// the mapping mapc2p, a fluid species samples it at the mapped positions).
+static struct gkyl_array *
+vm_coll_cross_profile_new(
+  gkyl_vlasov_app *app, const struct vlasov_species *s, evalf_t func, void *ctx, double scale
+)
+{
+  return s->type == GKYL_SPECIES_FLUID ?
+           vm_fluid_species_profile_new(app, s->fluid, func, ctx, scale) :
+           vm_pkpm_species_coll_profile_new(app, func, ctx, scale);
+}
+
 // Every partner must list this species. The rate of a pair is that of the cross_nu functions of
 // both species, of the entry of the collision rates of the app for the pair, or, for two charged
 // species without either, the Spitzer one.
@@ -279,6 +290,13 @@ vm_coll_cross_partners_init(gkyl_vlasov_app *app, struct vlasov_species *s, int 
   cross->num_kin_partners = 0;
   for (int j = 0; j < num_partners; ++j) {
     struct vlasov_species *other = vlasov_find_species(app, coll->collide_with[j]);
+    // Deferred, not fundamental: on the mapping mapc2p the moments of kinetic and PKPM species are
+    // not formed for the exchange (their states are not multiplied by the node Jacobian of the map).
+    if (app->has_mapc2p && (s->type != GKYL_SPECIES_FLUID || other->type != GKYL_SPECIES_FLUID)) {
+      gkyl_exit(
+        "vm_coll_exchange: on the mapping mapc2p the species that collide are fluid species."
+      );
+    }
     if (other->type == GKYL_SPECIES_VLASOV) {
       // A kinetic partner (frequencies given on both sides): the node values of its moments and
       // the two frequencies of the pair.
@@ -343,7 +361,7 @@ vm_coll_cross_partners_init(gkyl_vlasov_app *app, struct vlasov_species *s, int 
       );
     } else {
       cross->nu_ref[i] =
-        vm_pkpm_species_coll_profile_new(app, coll->cross_nu[j], coll->cross_nu_ctx[j], nu_frac);
+        vm_coll_cross_profile_new(app, s, coll->cross_nu[j], coll->cross_nu_ctx[j], nu_frac);
     }
     cross->coef[i] = mkarr(app->use_gpu, num_nodes, app->local_ext.volume);
     gkyl_array_clear(cross->coef[i], 0.0);
@@ -544,7 +562,7 @@ static void
 vm_coll_exchange_record_gains(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid_exch[])
 {
   struct vm_coll_exchange *exch = &app->coll_exchange;
-  const struct gkyl_array *jacob = app->pos_map->jacob_pos_gauss;
+  const struct gkyl_array *jacob = app->jacob_nodes;
   for (int e = 0; e < exch->num_species; ++e) {
     const struct vlasov_species *s = exch->species[e];
     gkyl_pkpm_coll_cross_prim(
@@ -704,9 +722,7 @@ vm_coll_exchange_nodal(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid
   for (int e = 0; e < exch->num_species; ++e) {
     fluid_exch[e] = fluid[exch->species[e] - app->species];
   }
-  gkyl_fluid_coll_cross_advance(
-    exch->up, &app->local, dt, app->pos_map->jacob_pos_gauss, fluid_exch
-  );
+  gkyl_fluid_coll_cross_advance(exch->up, &app->local, dt, app->jacob_nodes, fluid_exch);
   exch->record(app, dt, fluid_exch);
 
   // The step keeps the states admissible at the nodes, not at the vertices, so the vertex
@@ -727,7 +743,7 @@ static void
 vm_coll_exchange_nodal_iters(gkyl_vlasov_app *app, double dt, struct gkyl_array *fluid[])
 {
   struct vm_coll_exchange *exch = &app->coll_exchange;
-  const struct gkyl_array *jacob = app->pos_map->jacob_pos_gauss;
+  const struct gkyl_array *jacob = app->jacob_nodes;
   vm_coll_exchange_pair_coefs(app);
   struct gkyl_array *fluid_exch[GKYL_MAX_SPECIES];
   for (int e = 0; e < exch->num_species; ++e) {

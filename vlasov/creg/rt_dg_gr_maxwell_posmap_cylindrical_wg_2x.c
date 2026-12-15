@@ -209,7 +209,8 @@ main(int argc, char **argv)
 
     .geometry =
       {
-        .chart = GKYL_CHART_POLAR,
+        .chart = GKYL_CHART_CYL,
+        .coordinates = {0, 2},
         .mapc2p_pos[0] = {.mapc2p_pos_func = mapc2p_pos_r, .mapc2p_pos_ctx = &ctx},
         .topology =
           {

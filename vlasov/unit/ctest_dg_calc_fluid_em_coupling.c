@@ -1964,10 +1964,11 @@ test_fric_null(int cdim)
   double *plain[GKYL_MAX_SPECIES] = {fluid[0][0], fluid[0][1]};
   double *with[GKYL_MAX_SPECIES] = {fluid[1][0], fluid[1][1]};
   fric_plain_kernels[cdim - 1](
-    2, qbym, has_energy, eps0, false, dt, accels, ext_em, app, curl, sigma, plain, em[0]
+    2, qbym, has_energy, eps0, false, dt, accels, ext_em, app, curl, sigma, NULL, NULL, plain, em[0]
   );
   fric_kernels[cdim - 1](
-    2, qbym, has_energy, eps0, false, dt, accels, ext_em, app, curl, sigma, frics, avgs, with, em[1]
+    2, qbym, has_energy, eps0, false, dt, accels, ext_em, app, curl, sigma, NULL, NULL, frics, avgs,
+    with, em[1]
   );
   double err = 0.0;
   for (int s = 0; s < 2; ++s) {
@@ -1999,6 +2000,191 @@ static void
 test_fric_null_3x(void)
 {
   test_fric_null(3);
+}
+
+// Nodal values and expansions of one p = 1 expansion of a cell, by cdim.
+typedef void (*jacob_transform_t)(const double *in, double *out);
+static const jacob_transform_t jacob_to_nodal[3] = {
+  fluid_em_coupling_1x_ser_p1_nodal, fluid_em_coupling_2x_ser_p1_nodal,
+  fluid_em_coupling_3x_ser_p1_nodal
+};
+static const jacob_transform_t jacob_to_modal[3] = {
+  fluid_em_coupling_1x_ser_p1_modal, fluid_em_coupling_2x_ser_p1_modal,
+  fluid_em_coupling_3x_ser_p1_modal
+};
+
+// The expansions in of a cell (num_comp of them) times the node values jac, in out.
+static void
+cell_times_nodes(int cdim, int num_comp, const double *jac, const double *in, double *out)
+{
+  int nn = (int)pow(2.0, cdim);
+  for (int c = 0; c < num_comp; ++c) {
+    double q[8];
+    jacob_to_nodal[cdim - 1](&in[c * nn], q);
+    for (int n = 0; n < nn; ++n) {
+      q[n] *= jac[n];
+    }
+    jacob_to_modal[cdim - 1](q, &out[c * nn]);
+  }
+}
+
+// Largest difference of two arrays of n values.
+static double
+max_diff(int n, const double *a, const double *b)
+{
+  double err = 0.0;
+  for (int i = 0; i < n; ++i) {
+    err = fmax(err, fabs(a[i] - b[i]));
+  }
+  return err;
+}
+
+// The states of a mapped grid: the fluid states, the field and the other known currents times the
+// node values of the Jacobian, given to the kernel, give the physical solve times the Jacobian
+// (rho and B unchanged), and the time averages of the friction are those of the physical solve.
+// With jacob_em NULL the field and the currents are the physical ones. Two species with external
+// fields, currents, a layer and collisions with static species, with and without the friction.
+static void
+test_jacob(int cdim)
+{
+  int nn = (int)pow(2.0, cdim); // nodes and basis functions
+  double qbym[GKYL_MAX_SPECIES] = {-25.0, 1.0}, eps0 = 0.7, dt = 0.4;
+  bool has_energy[GKYL_MAX_SPECIES] = {true, true};
+  unsigned seed = 91u + cdim;
+  double fl_p[2][5 * 8], fl_j[2][5 * 8], fl_ref[2][5 * 8], accel[2][3 * 8];
+  double em_p[8 * 8], em_j[8 * 8], em_ref[8 * 8], ext_em[6 * 8], app[3 * 8];
+  double curl_p[3 * 8], curl_j[3 * 8], sigma[8], jac[8];
+  double fric[2][FLUID_EM_COUPLING_NUM_FRIC * 8];
+  double avg_p[2][FLUID_EM_COUPLING_NUM_FRIC_AVG * 8], avg_j[2][FLUID_EM_COUPLING_NUM_FRIC_AVG * 8];
+  double amp = pow(sqrt(2.0), cdim); // coefficient of a unit cell average
+  for (int s = 0; s < 2; ++s) {
+    for (int i = 0; i < 5 * nn; ++i) {
+      fl_p[s][i] = 0.1 * node_rand(&seed);
+    }
+    fl_p[s][0] += 1.5 * amp; // density
+    fl_p[s][4 * nn] += 3.0 * amp; // energy
+    for (int i = 0; i < 3 * nn; ++i) {
+      accel[s][i] = 0.3 * node_rand(&seed);
+    }
+    // [nu, V (3), lam, C, W_0, u_c (3), sum_n W_n |u_n - u_c|^2] at each node
+    for (int n = 0; n < nn; ++n) {
+      double *fr = &fric[s][FLUID_EM_COUPLING_NUM_FRIC * n];
+      fr[0] = 0.8 + 0.3 * node_rand(&seed);
+      fr[4] = 0.5 + 0.2 * node_rand(&seed);
+      fr[6] = 0.2 + 0.1 * node_rand(&seed);
+      fr[10] = 0.05 + 0.02 * node_rand(&seed);
+      for (int c = 0; c < 3; ++c) {
+        fr[1 + c] = 0.1 * node_rand(&seed);
+        fr[7 + c] = 0.1 * node_rand(&seed);
+      }
+      fr[5] = 0.1 * node_rand(&seed);
+    }
+  }
+  for (int i = 0; i < 8 * nn; ++i) {
+    em_p[i] = node_rand(&seed);
+  }
+  for (int i = 0; i < 6 * nn; ++i) {
+    ext_em[i] = node_rand(&seed);
+  }
+  for (int i = 0; i < 3 * nn; ++i) {
+    app[i] = node_rand(&seed);
+    curl_p[i] = node_rand(&seed);
+  }
+  for (int n = 0; n < nn; ++n) {
+    sigma[n] = 1.0 + node_rand(&seed);
+    jac[n] = 1.0 + 0.4 * node_rand(&seed);
+  }
+  const double *accels[GKYL_MAX_SPECIES] = {accel[0], accel[1]};
+  const double *frics[GKYL_MAX_SPECIES] = {fric[0], fric[1]};
+
+  for (int with_fric = 0; with_fric < 2; ++with_fric) {
+    for (int has_jacob_em = 0; has_jacob_em < 2; ++has_jacob_em) {
+      // the physical solve, times the Jacobian
+      double *phys[GKYL_MAX_SPECIES] = {fl_ref[0], fl_ref[1]};
+      double *avgs_p[GKYL_MAX_SPECIES] = {avg_p[0], avg_p[1]};
+      memcpy(fl_ref, fl_p, sizeof(fl_p));
+      memcpy(em_ref, em_p, sizeof(em_p));
+      if (with_fric) {
+        fric_kernels[cdim - 1](
+          2, qbym, has_energy, eps0, false, dt, accels, ext_em, app, curl_p, sigma, NULL, NULL,
+          frics, avgs_p, phys, em_ref
+        );
+      } else {
+        fric_plain_kernels[cdim - 1](
+          2, qbym, has_energy, eps0, false, dt, accels, ext_em, app, curl_p, sigma, NULL, NULL,
+          phys, em_ref
+        );
+      }
+      for (int s = 0; s < 2; ++s) {
+        cell_times_nodes(cdim, 5, jac, fl_ref[s], fl_ref[s]);
+      }
+      if (has_jacob_em) {
+        cell_times_nodes(cdim, 6, jac, em_ref, em_ref);
+      }
+
+      // the solve of the states with the Jacobian
+      double *mapped[GKYL_MAX_SPECIES] = {fl_j[0], fl_j[1]};
+      double *avgs_j[GKYL_MAX_SPECIES] = {avg_j[0], avg_j[1]};
+      for (int s = 0; s < 2; ++s) {
+        cell_times_nodes(cdim, 5, jac, fl_p[s], fl_j[s]);
+      }
+      memcpy(em_j, em_p, sizeof(em_p));
+      memcpy(curl_j, curl_p, sizeof(curl_p));
+      if (has_jacob_em) {
+        cell_times_nodes(cdim, 6, jac, em_p, em_j);
+        cell_times_nodes(cdim, 3, jac, curl_p, curl_j);
+      }
+      double em_in[8 * 8];
+      memcpy(em_in, em_j, sizeof(em_j));
+      const double *jacob_em = has_jacob_em ? jac : NULL;
+      if (with_fric) {
+        fric_kernels[cdim - 1](
+          2, qbym, has_energy, eps0, false, dt, accels, ext_em, app, curl_j, sigma, jac, jacob_em,
+          frics, avgs_j, mapped, em_j
+        );
+      } else {
+        fric_plain_kernels[cdim - 1](
+          2, qbym, has_energy, eps0, false, dt, accels, ext_em, app, curl_j, sigma, jac, jacob_em,
+          mapped, em_j
+        );
+      }
+
+      // (the states are of order one)
+      double err_fluid =
+        fmax(max_diff(5 * nn, fl_j[0], fl_ref[0]), max_diff(5 * nn, fl_j[1], fl_ref[1]));
+      double err_e = max_diff(3 * nn, em_j, em_ref);
+      double err_b = max_diff(5 * nn, &em_j[3 * nn], &em_in[3 * nn]);
+      double err_avg = 0.0;
+      for (int s = 0; s < 2 && with_fric; ++s) {
+        err_avg = fmax(err_avg, max_diff(FLUID_EM_COUPLING_NUM_FRIC_AVG * nn, avg_j[s], avg_p[s]));
+      }
+      TEST_CHECK(err_fluid < 2e-14 && err_e < 2e-14 && err_avg < 2e-14);
+      TEST_MSG(
+        "%dx, friction %d, jacob_em %d: differences of the fluids %g, of E %g, of the averages %g",
+        cdim, with_fric, has_jacob_em, err_fluid, err_e, err_avg
+      );
+      TEST_CHECK(err_b == 0.0);
+      TEST_MSG("%dx: B and the potentials changed by %g", cdim, err_b);
+    }
+  }
+}
+
+static void
+test_jacob_1x(void)
+{
+  test_jacob(1);
+}
+
+static void
+test_jacob_2x(void)
+{
+  test_jacob(2);
+}
+
+static void
+test_jacob_3x(void)
+{
+  test_jacob(3);
 }
 
 // One species in a 1x cell with a uniform state, for the kernel with collisions: the state
@@ -2033,7 +2219,8 @@ fric_cell_step(struct fric_cell *cell, double qbym_s, double dt)
   double *avgs[GKYL_MAX_SPECIES] = {avg};
   double *fluids[GKYL_MAX_SPECIES] = {fluid};
   fluid_em_coupling_fric_1x_ser_p1(
-    1, qbym, has_energy, 1.0, true, dt, accels, ext_em, app, curl, 0, frics, avgs, fluids, em
+    1, qbym, has_energy, 1.0, true, dt, accels, ext_em, app, curl, 0, NULL, NULL, frics, avgs,
+    fluids, em
   );
   cell->energy = fluid[8] / sqrt(2.0);
   for (int c = 0; c < 3; ++c) {
@@ -2410,6 +2597,9 @@ TEST_LIST = {
   {"fric_null_1x", test_fric_null_1x},
   {"fric_null_2x", test_fric_null_2x},
   {"fric_null_3x", test_fric_null_3x},
+  {"jacob_1x", test_jacob_1x},
+  {"jacob_2x", test_jacob_2x},
+  {"jacob_3x", test_jacob_3x},
   {"fric_decay", test_fric_decay},
   {"fric_steady", test_fric_steady},
   {"fric_order", test_fric_order},

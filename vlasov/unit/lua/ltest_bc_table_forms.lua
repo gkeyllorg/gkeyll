@@ -2,7 +2,8 @@
 -- The field, the fluid species and the kinetic species take the same boundary table,
 -- { lower = { type = ... }, upper = { type = ... } }, with a side for each physical edge only
 -- (either side may be absent); the array form { lower, upper } is an error. The geometry needs a
--- topology with both edges of every direction it lists, and the spacetime needs a metric.
+-- topology with both edges of every direction it lists, and the spacetime needs a metric. A kinetic
+-- species takes no geometry function.
 
 local Vlasov = G0.Vlasov
 local Euler = G0.Vlasov.Eq.Euler
@@ -150,7 +151,22 @@ assert(
   "Spacetime: evolve = true was accepted"
 )
 
--- The preset triad geometry no longer takes the chart or the spacetime.
-assert(pcall(Vlasov.Geom.new, { usePresetGeom = true }), "Geom: the preset keys were rejected")
-assert(not pcall(Vlasov.Geom.new, { chart = "cylindrical" }), "Geom: a chart was accepted")
-assert(not pcall(Vlasov.Geom.new, { spacetime = "blackHole" }), "Geom: a spacetime was accepted")
+-- The geometry of a kinetic species is that of the app: geometry functions are errors.
+local function species_with(key)
+  return function ()
+    local inp = {
+      modelID = G0.Model.CanonicalPB,
+      charge = 0.0, mass = 1.0,
+      lower = { -6.0 }, upper = { 6.0 }, cells = { 8 },
+      numInit = 1,
+      projections = { { projectionID = G0.Projection.Func, init = function (t, xn) return 1.0 end } },
+    }
+    inp[key] = function (t, xn) return 1.0 end
+    return Vlasov.Species.new(inp)
+  end
+end
+assert(pcall(species_with("unusedKey")), "Species: a canonical species was rejected")
+assert(not pcall(species_with("hamiltonian")), "Species: a Hamiltonian function was accepted")
+assert(not pcall(species_with("metric")), "Species: a metric function was accepted")
+assert(not pcall(species_with("vierbein")), "Species: a vierbein function was accepted")
+assert(Vlasov.Geom == nil, "Geom: the preset geometry object exists")

@@ -60,7 +60,8 @@ vlasovApp = Vlasov.App.new {
 
   -- Boundary conditions for configuration space.
   geometry = Vlasov.Geometry.new {
-    chart = "polar",
+    chart = "cylindrical",
+    coordinates = { "r", "phi" },
 
     topology = { -- Kind of the edges of each direction.
       { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.

@@ -1,6 +1,15 @@
-#include <gkyl_dg_gr_maxwell_geom.h>
-#include <gkyl_vlasov_triad_geom.h>
+#pragma once
+
+// Closed-form lapse, shift, spatial metric (and its inverse and determinant) and contravariant
+// geometric source factors of the triad preset geometries, as reference values for the geometry
+// of the GR field that the app builds from its chart and spacetime.
+
 #include <assert.h>
+
+#include <gkyl_evalf_def.h>
+#include <gkyl_util.h>
+
+#include "ctest_triad_preset_types.h"
 
 void
 eval_non_relativistic_lapse(
@@ -208,7 +217,7 @@ void
 eval_ks_lapse_r(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   // Grab the geometry
-  const struct gkyl_dg_gr_maxwell_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -226,7 +235,7 @@ void
 eval_ks_lapse_rtheta(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   // Grab the geometry
-  const struct gkyl_dg_gr_maxwell_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -244,7 +253,7 @@ void
 eval_ks_shift_r(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   // Grab the geometry
-  const struct gkyl_dg_gr_maxwell_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -264,7 +273,7 @@ void
 eval_ks_shift_rtheta(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   // Grab the geometry
-  const struct gkyl_dg_gr_maxwell_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -284,7 +293,7 @@ void
 eval_ks_h_ij_r(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   // Grab the geometry
-  const struct gkyl_dg_gr_maxwell_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -310,7 +319,7 @@ void
 eval_ks_h_ij_inv_r(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   // Grab the geometry
-  const struct gkyl_dg_gr_maxwell_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -344,7 +353,7 @@ eval_geom_factor_ks_r(
 )
 {
   // Grab the geometry
-  const struct gkyl_dg_gr_maxwell_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -361,7 +370,7 @@ void
 eval_ks_h_ij_rtheta(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   // Grab the geometry
-  const struct gkyl_dg_gr_maxwell_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -390,7 +399,7 @@ eval_ks_h_ij_inv_rtheta(
 )
 {
   // Grab the geometry
-  const struct gkyl_dg_gr_maxwell_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -425,7 +434,7 @@ eval_geom_factor_ks_rtheta(
 )
 {
   // Grab the geometry
-  const struct gkyl_dg_gr_maxwell_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -450,7 +459,7 @@ void
 eval_ks_det_h_r(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   // Grab the geometry
-  const struct gkyl_dg_gr_maxwell_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -468,7 +477,7 @@ void
 eval_ks_det_h_rtheta(double t, const double *GKYL_RESTRICT xn, double *GKYL_RESTRICT fout, void *ctx)
 {
   // Grab the geometry
-  const struct gkyl_dg_gr_maxwell_geom_ctx *geom = ctx;
+  const struct triad_preset_ctx *geom = ctx;
   double a = geom->spin_bh;
   double M = geom->mass_bh;
 
@@ -483,22 +492,22 @@ eval_ks_det_h_rtheta(double t, const double *GKYL_RESTRICT xn, double *GKYL_REST
 }
 
 static evalf_t
-choose_lapse_kern(enum gkyl_triad_preset_geom_type type)
+choose_lapse_kern(enum triad_preset_type type)
 {
   switch (type) {
-    case GKYL_TRIAD_FLAT:
-    case GKYL_TRIAD_ANNULUS:
-    case GKYL_TRIAD_SPHERICAL_RTHETA:
+    case TRIAD_PRESET_FLAT:
+    case TRIAD_PRESET_ANNULUS:
+    case TRIAD_PRESET_SPHERICAL_RTHETA:
       return eval_non_relativistic_lapse;
       break;
 
-    case GKYL_TRIAD_GR_KERR_SCHILD_RPHI:
-    case GKYL_TRIAD_GR_KERR_SCHILD_R:
+    case TRIAD_PRESET_GR_KERR_SCHILD_RPHI:
+    case TRIAD_PRESET_GR_KERR_SCHILD_R:
       return eval_ks_lapse_r;
       break;
 
-    case GKYL_TRIAD_GR_KERR_SCHILD_RTHETA:
-    case GKYL_TRIAD_GR_KERR_SCHILD_3V:
+    case TRIAD_PRESET_GR_KERR_SCHILD_RTHETA:
+    case TRIAD_PRESET_GR_KERR_SCHILD_3V:
       return eval_ks_lapse_rtheta;
       break;
 
@@ -508,22 +517,22 @@ choose_lapse_kern(enum gkyl_triad_preset_geom_type type)
 }
 
 static evalf_t
-choose_shift_kern(enum gkyl_triad_preset_geom_type type)
+choose_shift_kern(enum triad_preset_type type)
 {
   switch (type) {
-    case GKYL_TRIAD_FLAT:
-    case GKYL_TRIAD_ANNULUS:
-    case GKYL_TRIAD_SPHERICAL_RTHETA:
+    case TRIAD_PRESET_FLAT:
+    case TRIAD_PRESET_ANNULUS:
+    case TRIAD_PRESET_SPHERICAL_RTHETA:
       return eval_non_relativistic_shift;
       break;
 
-    case GKYL_TRIAD_GR_KERR_SCHILD_RPHI:
-    case GKYL_TRIAD_GR_KERR_SCHILD_R:
+    case TRIAD_PRESET_GR_KERR_SCHILD_RPHI:
+    case TRIAD_PRESET_GR_KERR_SCHILD_R:
       return eval_ks_shift_r;
       break;
 
-    case GKYL_TRIAD_GR_KERR_SCHILD_RTHETA:
-    case GKYL_TRIAD_GR_KERR_SCHILD_3V:
+    case TRIAD_PRESET_GR_KERR_SCHILD_RTHETA:
+    case TRIAD_PRESET_GR_KERR_SCHILD_3V:
       return eval_ks_shift_rtheta;
       break;
 
@@ -533,28 +542,28 @@ choose_shift_kern(enum gkyl_triad_preset_geom_type type)
 }
 
 static evalf_t
-choose_geom_factor_con_kern(enum gkyl_triad_preset_geom_type type)
+choose_geom_factor_con_kern(enum triad_preset_type type)
 {
   switch (type) {
-    case GKYL_TRIAD_FLAT:
+    case TRIAD_PRESET_FLAT:
       return eval_geom_factor_flat;
       break;
 
-    case GKYL_TRIAD_ANNULUS:
+    case TRIAD_PRESET_ANNULUS:
       return eval_geom_factor_annulus;
       break;
 
-    case GKYL_TRIAD_SPHERICAL_RTHETA:
+    case TRIAD_PRESET_SPHERICAL_RTHETA:
       return eval_geom_factor_sph_rtheta;
       break;
 
-    case GKYL_TRIAD_GR_KERR_SCHILD_RPHI:
-    case GKYL_TRIAD_GR_KERR_SCHILD_R:
+    case TRIAD_PRESET_GR_KERR_SCHILD_RPHI:
+    case TRIAD_PRESET_GR_KERR_SCHILD_R:
       return eval_geom_factor_ks_r;
       break;
 
-    case GKYL_TRIAD_GR_KERR_SCHILD_RTHETA:
-    case GKYL_TRIAD_GR_KERR_SCHILD_3V:
+    case TRIAD_PRESET_GR_KERR_SCHILD_RTHETA:
+    case TRIAD_PRESET_GR_KERR_SCHILD_3V:
       return eval_geom_factor_ks_rtheta;
       break;
 
@@ -564,28 +573,28 @@ choose_geom_factor_con_kern(enum gkyl_triad_preset_geom_type type)
 }
 
 static evalf_t
-choose_h_ij_kern(enum gkyl_triad_preset_geom_type type)
+choose_h_ij_kern(enum triad_preset_type type)
 {
   switch (type) {
-    case GKYL_TRIAD_FLAT:
+    case TRIAD_PRESET_FLAT:
       return eval_flat_h_ij;
       break;
 
-    case GKYL_TRIAD_ANNULUS:
+    case TRIAD_PRESET_ANNULUS:
       return eval_annulus_h_ij;
       break;
 
-    case GKYL_TRIAD_SPHERICAL_RTHETA:
+    case TRIAD_PRESET_SPHERICAL_RTHETA:
       return eval_spherical_h_ij_rtheta;
       break;
 
-    case GKYL_TRIAD_GR_KERR_SCHILD_RPHI:
-    case GKYL_TRIAD_GR_KERR_SCHILD_R:
+    case TRIAD_PRESET_GR_KERR_SCHILD_RPHI:
+    case TRIAD_PRESET_GR_KERR_SCHILD_R:
       return eval_ks_h_ij_r;
       break;
 
-    case GKYL_TRIAD_GR_KERR_SCHILD_RTHETA:
-    case GKYL_TRIAD_GR_KERR_SCHILD_3V:
+    case TRIAD_PRESET_GR_KERR_SCHILD_RTHETA:
+    case TRIAD_PRESET_GR_KERR_SCHILD_3V:
       return eval_ks_h_ij_rtheta;
       break;
 
@@ -595,28 +604,28 @@ choose_h_ij_kern(enum gkyl_triad_preset_geom_type type)
 }
 
 static evalf_t
-choose_h_ij_inv_kern(enum gkyl_triad_preset_geom_type type)
+choose_h_ij_inv_kern(enum triad_preset_type type)
 {
   switch (type) {
-    case GKYL_TRIAD_FLAT:
+    case TRIAD_PRESET_FLAT:
       return eval_flat_h_ij_inv;
       break;
 
-    case GKYL_TRIAD_ANNULUS:
+    case TRIAD_PRESET_ANNULUS:
       return eval_annulus_h_ij_inv;
       break;
 
-    case GKYL_TRIAD_SPHERICAL_RTHETA:
+    case TRIAD_PRESET_SPHERICAL_RTHETA:
       return eval_spherical_h_ij_inv_rtheta;
       break;
 
-    case GKYL_TRIAD_GR_KERR_SCHILD_RPHI:
-    case GKYL_TRIAD_GR_KERR_SCHILD_R:
+    case TRIAD_PRESET_GR_KERR_SCHILD_RPHI:
+    case TRIAD_PRESET_GR_KERR_SCHILD_R:
       return eval_ks_h_ij_inv_r;
       break;
 
-    case GKYL_TRIAD_GR_KERR_SCHILD_RTHETA:
-    case GKYL_TRIAD_GR_KERR_SCHILD_3V:
+    case TRIAD_PRESET_GR_KERR_SCHILD_RTHETA:
+    case TRIAD_PRESET_GR_KERR_SCHILD_3V:
       return eval_ks_h_ij_inv_rtheta;
       break;
 
@@ -626,28 +635,28 @@ choose_h_ij_inv_kern(enum gkyl_triad_preset_geom_type type)
 }
 
 static evalf_t
-choose_det_h_kern(enum gkyl_triad_preset_geom_type type)
+choose_det_h_kern(enum triad_preset_type type)
 {
   switch (type) {
-    case GKYL_TRIAD_FLAT:
+    case TRIAD_PRESET_FLAT:
       return eval_flat_det_h;
       break;
 
-    case GKYL_TRIAD_ANNULUS:
+    case TRIAD_PRESET_ANNULUS:
       return eval_annulus_det_h;
       break;
 
-    case GKYL_TRIAD_SPHERICAL_RTHETA:
+    case TRIAD_PRESET_SPHERICAL_RTHETA:
       return eval_spherical_det_h_rtheta;
       break;
 
-    case GKYL_TRIAD_GR_KERR_SCHILD_RPHI:
-    case GKYL_TRIAD_GR_KERR_SCHILD_R:
+    case TRIAD_PRESET_GR_KERR_SCHILD_RPHI:
+    case TRIAD_PRESET_GR_KERR_SCHILD_R:
       return eval_ks_det_h_r;
       break;
 
-    case GKYL_TRIAD_GR_KERR_SCHILD_RTHETA:
-    case GKYL_TRIAD_GR_KERR_SCHILD_3V:
+    case TRIAD_PRESET_GR_KERR_SCHILD_RTHETA:
+    case TRIAD_PRESET_GR_KERR_SCHILD_3V:
       return eval_ks_det_h_rtheta;
       break;
 

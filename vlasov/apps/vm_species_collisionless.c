@@ -150,18 +150,20 @@ vm_species_collisionless_init(
     // Host-side distribution function for projection on GPUs.
     cls->app_accel_host = app->use_gpu ? mkarr(false, cls->app_accel->ncomp, cls->app_accel->size) :
                                          gkyl_array_acquire(cls->app_accel);
-    // The acceleration enters the force as a physical quantity, sampled at physical coordinates.
-    cls->app_accel_proj = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
+    // The acceleration enters the force as a physical quantity, sampled at physical coordinates
+    // (on the mapping mapc2p: covariant components in the basis of the chart).
+    struct gkyl_proj_on_basis_inp inp_accel = {
       .grid = &app->grid,
       .basis = &app->basis,
       .qtype = GKYL_GAUSS_QUAD,
       .num_quad = app->basis.poly_order + 1,
       .num_ret_vals = 3,
-      .eval = vms->info.app_accel,
-      .ctx = vms->info.app_accel_ctx,
-      .c2p_func = vm_pos_c2p,
-      .c2p_func_ctx = vms->pos_map,
-    });
+    };
+    vm_species_proj_sampling(
+      vms, VM_MAP_EVAL_COVECTOR, vms->info.app_accel, vms->info.app_accel_ctx, 0,
+      &cls->app_accel_map, &inp_accel
+    );
+    cls->app_accel_proj = gkyl_proj_on_basis_inew(&inp_accel);
   }
 
   // Determine which forces we need based on combination of field ID and presence
@@ -214,18 +216,6 @@ vm_species_collisionless_init(
   cls->use_lo = false;
   if (vms->info.use_lo == true) {
     cls->use_lo = true;
-  }
-  cls->use_vierbein = false;
-  if (vms->info.use_vierbein == true) {
-    cls->use_vierbein = true;
-  }
-  cls->use_extended_hamil_def = false;
-  if (vms->info.use_extended_hamil_def == true) {
-    cls->use_extended_hamil_def = true;
-  }
-  cls->use_preset_geom = false;
-  if (vms->geom && vms->geom->use_preset_geom) {
-    cls->use_preset_geom = true;
   }
 
   // Configuration-space surface fluxes (modal surface expansion per

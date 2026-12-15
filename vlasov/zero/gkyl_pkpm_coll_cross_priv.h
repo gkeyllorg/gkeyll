@@ -25,10 +25,11 @@ struct gkyl_pkpm_coll_cross {
   struct gkyl_pkpm_coll_cross *on_dev; // pointer to itself or device data
 };
 
-// Node values [n, u (3), vtsq] of one cell from its fluid state (times the Jacobian jacob).
+// Node values [n, u (3), vtsq] of one cell from its fluid state (times the Jacobian, whose node
+// values are jacob).
 GKYL_CU_DH static inline void
 pkpm_coll_cross_prim_cell(
-  const struct gkyl_pkpm_coll_cross *up, double mass, double jacob, const double *fluid,
+  const struct gkyl_pkpm_coll_cross *up, double mass, const double *jacob, const double *fluid,
   double *GKYL_RESTRICT prim
 )
 {
@@ -39,7 +40,7 @@ pkpm_coll_cross_prim_cell(
   }
   for (int q = 0; q < num_nodes; ++q) {
     double rho = fluid_n[PKPM_FLUID_RHO][q], mom_sq = 0.0;
-    prim[q] = rho / (jacob * mass);
+    prim[q] = rho / (jacob[q] * mass);
     for (int k = 0; k < 3; ++k) {
       prim[(PKPM_PRIM_U + k) * num_nodes + q] = fluid_n[PKPM_FLUID_MOM + k][q] / rho;
       mom_sq += fluid_n[PKPM_FLUID_MOM + k][q] * fluid_n[PKPM_FLUID_MOM + k][q];
@@ -53,7 +54,7 @@ pkpm_coll_cross_prim_cell(
 // Expansions of [M0, M1 (3), M2] and of [u (3), vtsq] of one cell from its node values.
 GKYL_CU_DH static inline void
 pkpm_coll_cross_kinetic_moms_cell(
-  const struct gkyl_pkpm_coll_cross *up, double jacob, const double *prim,
+  const struct gkyl_pkpm_coll_cross *up, const double *jacob, const double *prim,
   double *GKYL_RESTRICT moms, double *GKYL_RESTRICT prim_moms
 )
 {
@@ -61,7 +62,7 @@ pkpm_coll_cross_kinetic_moms_cell(
   // node values of [M0, M1 (3), M2]
   double moms_n[PKPM_COLL_CROSS_NUM_KIN_MOMS][PKPM_MAX_CONF_BASIS];
   for (int q = 0; q < num_nodes; ++q) {
-    double den = jacob * prim[q], u_sq = 0.0;
+    double den = jacob[q] * prim[q], u_sq = 0.0;
     moms_n[0][q] = den;
     for (int k = 0; k < 3; ++k) {
       double u = prim[(PKPM_PRIM_U + k) * num_nodes + q];
@@ -82,14 +83,14 @@ pkpm_coll_cross_kinetic_moms_cell(
 // Node values [n, u (3), vtsq] of one cell from the expansions of M0 and of [u (3), vtsq].
 GKYL_CU_DH static inline void
 pkpm_coll_cross_kinetic_prim_cell(
-  const struct gkyl_pkpm_coll_cross *up, double jacob, const double *moms, const double *prim_moms,
-  double *GKYL_RESTRICT prim
+  const struct gkyl_pkpm_coll_cross *up, const double *jacob, const double *moms,
+  const double *prim_moms, double *GKYL_RESTRICT prim
 )
 {
   int num_nodes = up->num_nodes;
   up->conf_to_nodal(moms, prim);
   for (int q = 0; q < num_nodes; ++q) {
-    prim[q] /= jacob;
+    prim[q] /= jacob[q];
   }
   for (int c = 0; c < PKPM_COLL_CROSS_NUM_KIN_PRIM; ++c) {
     up->conf_to_nodal(&prim_moms[c * num_nodes], &prim[(PKPM_PRIM_U + c) * num_nodes]);
@@ -170,7 +171,7 @@ struct gkyl_pkpm_coll_cross *gkyl_pkpm_coll_cross_cu_dev_inew(
  * @param up Updater.
  * @param conf_range Configuration-space range.
  * @param mass Species mass.
- * @param jacob Position-map Jacobian (first component, constant in a cell).
+ * @param jacob Jacobian of the grid at the configuration-space nodes of each cell.
  * @param fluid Fluid state [rho, M (3), E] times the Jacobian (p=1 expansions).
  * @param prim Output node values [n, ux, uy, uz, vtsq].
  */
@@ -184,7 +185,7 @@ void gkyl_pkpm_coll_cross_prim_cu(
  *
  * @param up Updater.
  * @param conf_range Configuration-space range.
- * @param jacob Position-map Jacobian (first component, constant in a cell).
+ * @param jacob Jacobian of the grid at the configuration-space nodes of each cell.
  * @param prim Node values [n, ux, uy, uz, vtsq] of the species.
  * @param moms Output expansions of [M0, M1 (3), M2] (5 blocks).
  * @param prim_moms Output expansions of [u (3), vtsq] (4 blocks).
@@ -200,7 +201,7 @@ void gkyl_pkpm_coll_cross_kinetic_moms_cu(
  *
  * @param up Updater.
  * @param conf_range Configuration-space range.
- * @param jacob Position-map Jacobian (first component, constant in a cell).
+ * @param jacob Jacobian of the grid at the configuration-space nodes of each cell.
  * @param moms Expansions of the moments; only M0, the first block, is read.
  * @param prim_moms Expansions of [u (3), vtsq] (4 blocks).
  * @param prim Output node values [n, ux, uy, uz, vtsq].

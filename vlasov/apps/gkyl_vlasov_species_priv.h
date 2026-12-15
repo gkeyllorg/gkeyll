@@ -32,7 +32,6 @@
 #include <gkyl_dg_canonical_pb_fluid.h>
 #include <gkyl_dg_gr_maxwell_current_deposition.h>
 #include <gkyl_dg_gr_maxwell_divide_Jc.h>
-#include <gkyl_dg_gr_maxwell_geom.h>
 #include <gkyl_dg_gr_maxwell_lorentz_conf.h>
 #include <gkyl_dg_gr_maxwell_surf_and_vol_nodes.h>
 #include <gkyl_dg_euler.h>
@@ -168,11 +167,49 @@ struct vm_proj_c2p_ctx {
 // map for the velocity coordinates), shared by the projections and the emission BCs.
 void vm_proj_c2p_phase(const double *xcomp, double *xphys, void *ctx);
 
+// What the app applies to the values of a function of a kinetic species on the mapping mapc2p,
+// whose functions take the coordinates of the chart (the position of the cubic of the map).
+enum vm_map_eval_kind {
+  VM_MAP_EVAL_SCALAR = 0, // Values as given (a temperature, a collision frequency, a profile).
+  VM_MAP_EVAL_DENSITY, // A density times the volume element of the chart: times the Jacobian.
+  VM_MAP_EVAL_COVECTOR, // Covariant components in the basis of the chart: to the computational one.
+  VM_MAP_EVAL_PHASE // Function of position and of the covariant momentum in the chart basis.
+};
+
+// Context of vm_map_eval: a function of the user of the coordinates of the chart, evaluated at the
+// computational (phase-space) coordinates of a mapped grid.
+struct vm_map_eval_ctx {
+  enum vm_map_eval_kind kind;
+  int cdim, vdim; // Configuration and velocity dimensions.
+  evalf_t func; // Function of the user.
+  void *func_ctx; // Context of func.
+  const struct gkyl_vlasov_velocity_map *vel_map; // Velocity map (VM_MAP_EVAL_PHASE).
+  struct gkyl_vlasov_chart_geom_ctx geom; // Chart and mapping; keeps the cubic of the last cell.
+};
+
+// Value of the function of a struct vm_map_eval_ctx at the computational coordinates xn
+// (configuration, or phase space for VM_MAP_EVAL_PHASE).
+void vm_map_eval(double t, const double *xn, double *fout, void *ctx);
+
+// Evaluation function, context and coordinate map of a projection (inp->eval, ctx, c2p_func,
+// c2p_func_ctx) of a function of a kinetic species: the function at the physical coordinates of
+// the position map (and of the velocity map, with c2p_ctx, for VM_MAP_EVAL_PHASE), or on the
+// mapping mapc2p through map_ctx (filled here; it must outlive the projection), which takes it from
+// the coordinates of the chart.
+void vm_species_proj_sampling(
+  const struct vm_species *vms, enum vm_map_eval_kind kind, evalf_t func, void *ctx,
+  struct vm_proj_c2p_ctx *c2p_ctx, struct vm_map_eval_ctx *map_ctx,
+  struct gkyl_proj_on_basis_inp *inp
+);
+
 struct vm_proj {
   enum gkyl_projection_id proj_id; // type of projection
   enum gkyl_model_id model_id;
   struct vm_proj_c2p_ctx
     c2p_ctx; // coordinate-map context for projections (captured by proj_on_basis)
+  // On the mapping mapc2p: the functions of the projection (the function, or the density, drift
+  // and temperature of an LTE projection), taken from the coordinates of the chart.
+  struct vm_map_eval_ctx map_eval[3];
   // organization of the different projection objects and the required data and solvers
   union {
     // function projection
@@ -256,13 +293,10 @@ struct vm_collisionless {
   struct gkyl_array *app_accel; // applied acceleration: that of app_accel plus background_accel
   struct gkyl_array *app_accel_host; // host copy for projecting (NULL without app_accel)
   gkyl_proj_on_basis *app_accel_proj; // projector for acceleration (NULL without app_accel)
+  struct vm_map_eval_ctx app_accel_map; // app_accel on the mapping mapc2p (covariant components)
   struct gkyl_array *background_accel; // force of a held background (bg.accel; NULL if not held)
 
   bool use_lo; // bool to determine if using low-order kernels for non-canonical Hamiltonian models.
-  bool use_preset_geom; // bool to determine if we are using triad input geom
-  bool use_vierbein; // bool to determine if using vierbein inputs for triads.
-  bool
-    use_extended_hamil_def; // bool to determine if we are using the extended hamil definitions which includes potentials
 
   double qbym; // Charge (q) divided by mass (m).
   struct gkyl_array *qmem; // array for q/m*(E,B)
@@ -1121,8 +1155,6 @@ struct vm_species {
     // Differs from hamil_id for triad-GR: the equation Hamiltonian
     // is a phase-space expansion while moments use the dense
     // velocity-space (SR) Hamiltonian.
-  enum gkyl_triad_preset_geom_type
-    triad_preset_geom_type; // geom type for preset geometries for triads
 
   struct gkyl_vlasov_velocity_map
     *vel_map; // Velocity-space mapping object (owns all velocity map arrays).
@@ -1139,10 +1171,8 @@ struct vm_species {
 
   // Geometry
   struct vm_geom *geom; // Geometry structure for vm
-  // Whether the geometry of the species (triad and canonical Poisson-bracket models) is that of
-  // the chart and the spacetime of the app, and its context: the species gives no geometry
-  // function and the app has no preset geometry.
-  bool geom_from_chart;
+  // Geometry of the triad and canonical Poisson-bracket models: the chart and the spacetime of the
+  // app, with the velocity directions of the species.
   struct gkyl_vlasov_chart_geom_ctx chart_geom_ctx;
 
   // Organization of the different equation objects and the required data.
@@ -1551,6 +1581,9 @@ struct vm_fluid_species {
   struct gkyl_array *app_accel; // applied acceleration: that of app_accel plus bg.accel
   struct gkyl_array *app_accel_host; // host copy for projecting (NULL without app_accel)
   gkyl_proj_on_basis *app_accel_proj; // projector for acceleration (NULL without app_accel)
+  // applied acceleration times the Jacobian of the map, at the nodes of the geometry (host; on
+  // the mapping mapc2p with app_accel, else NULL)
+  struct gkyl_array *app_accel_jac;
   struct vm_background bg; // held background
 
   struct vm_coll_cross coll_cross; // collisions of a fluid species with other species (exchange)
@@ -2365,8 +2398,9 @@ void vm_species_moment_release(
 
 /**
  * Project a configuration-space function (e.g. a collision frequency) onto the
- * configuration-space basis, sampling it at physical coordinates so that it is
- * consistent with initial conditions and sources when a position map is used.
+ * configuration-space basis, sampling it where the initial conditions and sources
+ * are sampled: at physical coordinates on a position map, at the coordinates of
+ * the chart on the mapping mapc2p.
  *
  * @param app vlasov app object
  * @param vms Species object (provides the position map)
@@ -3841,6 +3875,42 @@ void vm_fluid_species_apply_ic(
  */
 void vm_fluid_species_project_state(
   gkyl_vlasov_app *app, struct vm_fluid_species *fluid_species, evalf_t func, void *ctx, double t0
+);
+
+/**
+ * Project a function of the position on the basis, sampled where the initial state is sampled:
+ * at the physical coordinates of the position map or, on the mapping mapc2p, at the positions of
+ * the nodes of the geometry (the projection of the function times the Jacobian of the map divided
+ * node by node by the projection of the Jacobian, which keeps the values at the nodes). Host
+ * arrays.
+ *
+ * @param app Vlasov app object
+ * @param f Fluid species object
+ * @param func Function of the time and the position
+ * @param ctx Context of func
+ * @param num_ret_vals Number of components of func
+ * @param tm Time of the evaluation
+ * @param out Output projection on the extended range (host)
+ */
+void vm_fluid_species_proj_conf_func(
+  gkyl_vlasov_app *app, const struct vm_fluid_species *f, evalf_t func, void *ctx, int num_ret_vals,
+  double tm, struct gkyl_array *out
+);
+
+/**
+ * A configuration-space profile of a fluid species, sampled as in vm_fluid_species_proj_conf_func
+ * and scaled, at the 2^cdim interior Gauss-Legendre nodes (vm_pkpm_species_coll_profile_new
+ * without the mapping mapc2p).
+ *
+ * @param app Vlasov app object
+ * @param f Fluid species object
+ * @param func Function of the time and the position
+ * @param ctx Context of func
+ * @param scale Factor of the profile
+ * @return New array (on the device in a GPU run) on the extended range
+ */
+struct gkyl_array *vm_fluid_species_profile_new(
+  gkyl_vlasov_app *app, const struct vm_fluid_species *f, evalf_t func, void *ctx, double scale
 );
 
 /**

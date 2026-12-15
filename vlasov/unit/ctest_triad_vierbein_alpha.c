@@ -12,12 +12,13 @@
 #include <gkyl_rect_grid.h>
 #include <gkyl_vlasov_triad_geom.h>
 #include <gkyl_vlasov_triad_geom_priv.h>
-#include <gkyl_vlasov_triad_geom_preset_priv.h>
 #include <gkyl_util.h>
 
 #include <gkyl_vlasov_kernels.h>
 #include <gkyl_flux_vlasov_kernels.h>
 #include <gkyl_nc_hamil_gen_vol_comps_kernels.h>
+
+#include "ctest_triad_preset_ref.h"
 
 // allocate array (filled with zeros)
 static struct gkyl_array *
@@ -34,7 +35,7 @@ test_triad_2x2v_rphi_ks_pnt_alpha_p2()
   int poly_order = 2;
 
   // Black hole parameters
-  struct gkyl_triad_geom_ctx geom;
+  struct triad_preset_ctx geom;
   geom.mass_bh = 0.7;
   geom.spin_bh = 0.2;
 
@@ -79,7 +80,6 @@ test_triad_2x2v_rphi_ks_pnt_alpha_p2()
   // Construct the input map
   struct gkyl_vlasov_triad_geom_inp inp_triad_geom = {0};
   inp_triad_geom.use_vierbein = true;
-  inp_triad_geom.use_preset_geom = false;
   inp_triad_geom.eval_vierbein = eval_ks_rphi_vierbein_2v;
   inp_triad_geom.eval_vierbein_gradient = eval_ks_rphi_vierbein_gradient_2v;
   inp_triad_geom.eval_vierbein_ctx = &geom;
@@ -411,7 +411,7 @@ test_triad_2x2v_rphi_ks_pnt_alpha_p2()
 
   // Evaluate specified hamiltonian function at nodes to ensure continuity of hamiltonian
   struct gkyl_eval_on_nodes *hamil_proj = gkyl_eval_on_nodes_new(
-    &grid, &basis, 1, gkyl_vlasov_triad_preset_hamil(cdim, vdim, GKYL_TRIAD_GR_KERR_SCHILD_RPHI),
+    &grid, &basis, 1, choose_hamil_kern(TRIAD_PRESET_GR_KERR_SCHILD_RPHI, cdim, vdim),
     &geom
   );
   gkyl_eval_on_nodes_advance(hamil_proj, 0.0, &local_ext, hamil);

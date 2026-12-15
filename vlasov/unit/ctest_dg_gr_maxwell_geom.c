@@ -13,7 +13,6 @@
 #include <gkyl_rect_grid.h>
 #include <gkyl_util.h>
 
-#include <gkyl_dg_gr_maxwell_geom.h>
 #include <gkyl_dg_gr_maxwell_surf_and_vol_nodes.h>
 #include <gkyl_dg_gr_maxwell_kernels.h>
 #include <gkyl_dg_gr_maxwell_divide_Jc.h>
@@ -25,6 +24,8 @@
 #include <gkyl_dg_gr_maxwell_lorentz_conf.h>
 #include <gkyl_dg_gr_maxwell_lorentz_conf_priv.h>
 #include <gkyl_vlasov_position_map.h>
+
+#include "ctest_gr_maxwell_preset_ref.h"
 
 // allocate array (filled with zeros)
 static struct gkyl_array *
@@ -82,7 +83,7 @@ apply_expected_theta_pole_bc_cell(const struct gkyl_basis *basis, const double *
 void
 field_init_func(double t, const double *xn, double *restrict fout, void *ctx)
 {
-  struct gkyl_dg_gr_maxwell_geom_ctx *app = ctx;
+  struct triad_preset_ctx *app = ctx;
   double r = xn[0];
   double theta = xn[1];
   double massBH = app->mass_bh;
@@ -198,7 +199,7 @@ test_ks_r_theta_2x_geom_p1()
 {
   // GR paramters
   // populate the geometry context struct with mass and spin
-  struct gkyl_dg_gr_maxwell_geom_ctx ctx = {.mass_bh = 1.0, .spin_bh = 0.0};
+  struct triad_preset_ctx ctx = {.mass_bh = 1.0, .spin_bh = 0.0};
   double Mass = ctx.mass_bh;
   double Spin = ctx.spin_bh;
 
@@ -235,14 +236,14 @@ test_ks_r_theta_2x_geom_p1()
   // Create the geometry alpha, \beta^i, h_ij, and J_c nodally
 
   // Record which configured field boundaries use the theta-pole BC.
-  enum gkyl_triad_preset_geom_type triad_preset_geom_type = GKYL_TRIAD_GR_KERR_SCHILD_RTHETA;
+  enum triad_preset_type triad_preset_geom_type = TRIAD_PRESET_GR_KERR_SCHILD_RTHETA;
   struct gkyl_surf_and_vol_node_arrays *lapse, *shift, *h_ij, *h_ij_inv, *det_h;
 
   // Evaluation of geometry at surface and volume nodal points.
   // Lapse - \alpha in the ADM split
   struct gkyl_dg_gr_maxwell_surf_and_vol_nodes *lapse_proj =
     gkyl_dg_gr_maxwell_surf_and_vol_nodes_new(
-      &confGrid, &confBasis, 1, poly_order, gkyl_dg_gr_maxwell_preset_lapse(triad_preset_geom_type),
+      &confGrid, &confBasis, 1, poly_order, choose_lapse_kern(triad_preset_geom_type),
       &ctx
     );
   lapse = gkyl_surf_and_vol_node_arrays_new(lapse_proj, confLocal_ext.volume, false);
@@ -252,7 +253,7 @@ test_ks_r_theta_2x_geom_p1()
   // shift - \beta^i components in the ADM split (contravariant)
   struct gkyl_dg_gr_maxwell_surf_and_vol_nodes *shift_proj =
     gkyl_dg_gr_maxwell_surf_and_vol_nodes_new(
-      &confGrid, &confBasis, 3, poly_order, gkyl_dg_gr_maxwell_preset_shift(triad_preset_geom_type),
+      &confGrid, &confBasis, 3, poly_order, choose_shift_kern(triad_preset_geom_type),
       &ctx
     );
   shift = gkyl_surf_and_vol_node_arrays_new(shift_proj, confLocal_ext.volume, false);
@@ -264,7 +265,7 @@ test_ks_r_theta_2x_geom_p1()
   // Allocate arrays for specified metric inverse
   struct gkyl_dg_gr_maxwell_surf_and_vol_nodes *h_ij_proj =
     gkyl_dg_gr_maxwell_surf_and_vol_nodes_new(
-      &confGrid, &confBasis, 6, poly_order, gkyl_dg_gr_maxwell_preset_h_ij(triad_preset_geom_type),
+      &confGrid, &confBasis, 6, poly_order, choose_h_ij_kern(triad_preset_geom_type),
       &ctx
     );
   h_ij = gkyl_surf_and_vol_node_arrays_new(h_ij_proj, confLocal_ext.volume, false);
@@ -276,7 +277,7 @@ test_ks_r_theta_2x_geom_p1()
   struct gkyl_dg_gr_maxwell_surf_and_vol_nodes *h_ij_inv_proj =
     gkyl_dg_gr_maxwell_surf_and_vol_nodes_new(
       &confGrid, &confBasis, 6, poly_order,
-      gkyl_dg_gr_maxwell_preset_h_ij_inv(triad_preset_geom_type), &ctx
+      choose_h_ij_inv_kern(triad_preset_geom_type), &ctx
     );
   h_ij_inv = gkyl_surf_and_vol_node_arrays_new(h_ij_inv_proj, confLocal_ext.volume, false);
   gkyl_dg_gr_maxwell_surf_and_vol_nodes_advance(h_ij_inv_proj, 0.0, &confLocal_ext, h_ij_inv);
@@ -285,7 +286,7 @@ test_ks_r_theta_2x_geom_p1()
   // Allocate arrays for the metric determinant (computed from J = sqrt(det(h_ij)))
   struct gkyl_dg_gr_maxwell_surf_and_vol_nodes *det_h_proj =
     gkyl_dg_gr_maxwell_surf_and_vol_nodes_new(
-      &confGrid, &confBasis, 1, poly_order, gkyl_dg_gr_maxwell_preset_det_h(triad_preset_geom_type),
+      &confGrid, &confBasis, 1, poly_order, choose_det_h_kern(triad_preset_geom_type),
       &ctx
     );
   det_h = gkyl_surf_and_vol_node_arrays_new(det_h_proj, confLocal_ext.volume, false);

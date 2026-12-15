@@ -3,6 +3,7 @@
 #include <gkyl_array.h>
 #include <gkyl_basis.h>
 #include <gkyl_dg_geom.h>
+#include <gkyl_gauss_quad_data.h>
 #include <gkyl_math.h>
 #include <gkyl_range.h>
 #include <gkyl_rect_decomp.h>
@@ -839,6 +840,53 @@ check_proj_jac(
     );
     gkyl_array_release(jac);
   }
+
+  // The node values of Pi(J) are the values of the projection of 1 at the Gauss-Legendre nodes of
+  // the volume (nquad of the geometry) and of one node fewer and one more per direction; at the
+  // volume nodes, with the tensor basis (as many nodes per direction as basis functions), those of
+  // the Jacobian.
+  struct gkyl_array *jac1 = gkyl_array_new(GKYL_DOUBLE, nb, local_ext.volume);
+  gkyl_dg_geom_proj_jac(dgg, &basis, &local, 0.0, unit_field, 0, 1, jac1);
+  int nquad = gkyl_range_shape(&dgg->vol_quad_range, 0);
+  for (int nq = nquad - 1; nq <= nquad + 1; ++nq) {
+    long num_nodes = (long)pow(nq, ndim);
+    struct gkyl_array *pj = gkyl_array_new(GKYL_DOUBLE, num_nodes, local_ext.volume);
+    gkyl_dg_geom_proj_jac_nodal(dgg, &basis, &local, nq, pj);
+    double ords[ndim * num_nodes], weights[num_nodes];
+    gkyl_ndim_ordinates_weights(ndim, ords, weights, nq);
+    double phi[nb];
+    double err_val = 0.0, err_jc = 0.0;
+    gkyl_range_iter_init(&iter, &local);
+    while (gkyl_range_iter_next(&iter)) {
+      long loc = gkyl_range_idx(&local, iter.idx);
+      const double *pj_c = gkyl_array_cfetch(pj, loc), *jac1_c = gkyl_array_cfetch(jac1, loc);
+      const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
+      for (long n = 0; n < num_nodes; ++n) {
+        basis.eval(&ords[ndim * n], phi);
+        double val = 0.0;
+        for (int k = 0; k < nb; ++k) {
+          val += jac1_c[k] * phi[k];
+        }
+        err_val = fmax(err_val, fabs(pj_c[n] - val) / fabs(val));
+        if (nq == nquad) {
+          err_jc = fmax(err_jc, fabs(pj_c[n] - vg[n].Jc) / fabs(vg[n].Jc));
+        }
+      }
+    }
+    TEST_CHECK(err_val < 1.0e-14);
+    TEST_MSG(
+      "%s, p %d, %d nodes per direction: node values of Pi(J), largest relative error %.3e", name,
+      poly_order, nq, err_val
+    );
+    if (tensor && nq == nquad) {
+      TEST_CHECK(err_jc < 1.0e-13);
+      TEST_MSG(
+        "%s, p %d: node values against J, largest relative error %.3e", name, poly_order, err_jc
+      );
+    }
+    gkyl_array_release(pj);
+  }
+  gkyl_array_release(jac1);
 
   gkyl_array_release(q);
   gkyl_array_release(jq);

@@ -433,6 +433,11 @@ vp_field_new(struct gkyl_vm *vm, struct gkyl_vlasov_app *app)
 
   vpf->info = vm->field;
   vpf->field_id = GKYL_FIELD_PHI;
+  if (app->has_mapc2p) {
+    gkyl_exit("vp_field: the mapping mapc2p takes no Poisson field (deferred, not fundamental: the "
+              "Poisson solver takes the diagonal metric of a position map, and the mapping needs "
+              "the full metric tensor of its tangents in the permittivity).");
+  }
 
   int cdim = app->cdim, nb = app->basis.num_basis;
   double dg0 = pow(sqrt(2.0), cdim); // 0th DG coeff representing a constant value.

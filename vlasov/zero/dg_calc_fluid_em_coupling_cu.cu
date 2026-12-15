@@ -84,6 +84,8 @@ gkyl_dg_calc_fluid_em_coupling_cu_dev_inew(const struct gkyl_dg_calc_fluid_em_co
   up_dev.app_current = up->app_current->on_dev;
   up_dev.curl_current = up->curl_current->on_dev;
   up_dev.sigma = up->sigma ? up->sigma->on_dev : 0;
+  up_dev.jacob = up->jacob ? up->jacob->on_dev : 0;
+  up_dev.jacob_em = up->jacob_em ? up->jacob_em->on_dev : 0;
   for (int n = 0; n < (up->has_fric ? up->num_species : 0); ++n) {
     up_dev.fric[n] = up->fric[n]->on_dev;
     up_dev.fric_avg[n] = up->fric_avg[n]->on_dev;

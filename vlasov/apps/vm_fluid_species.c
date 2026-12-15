@@ -1055,8 +1055,9 @@ vm_fluid_species_gr_euler_init(
   f->positivity_eps = f->info.positivity_eps > 0.0 ? f->info.positivity_eps : 1.0e-2;
   f->positivity_func = vm_fluid_species_gr_euler_positivity;
   f->slope_limiter_func = vm_fluid_species_gr_euler_slope_limiter;
-  f->limiter_func = !f->info.limit_fluid ? vm_fluid_species_euler_positivity_limiter :
-                                           vm_fluid_species_euler_limiter;
+  f->limiter_func = !f->info.limit_fluid   ? vm_fluid_species_euler_positivity_limiter :
+                    f->weight_by_pos_jacob ? vm_fluid_species_euler_limiter_mapped :
+                                             vm_fluid_species_euler_limiter;
   f->prim_vars_func = vm_fluid_species_gr_euler_prim_vars;
   f->calc_integrated_mom_func = vm_fluid_species_gr_euler_calc_integrated;
   f->write_func = vm_fluid_species_gr_euler_write;
@@ -1556,6 +1557,60 @@ vm_fluid_species_chart_sqrt_det(const struct gkyl_chart_metric_ctx *chart_ctx, c
 }
 
 void
+vm_fluid_species_proj_conf_func(
+  gkyl_vlasov_app *app, const struct vm_fluid_species *f, evalf_t func, void *ctx, int num_ret_vals,
+  double tm, struct gkyl_array *out
+)
+{
+  if (f->is_mapped) {
+    struct gkyl_array *func_jac =
+      mkarr(false, num_ret_vals * app->basis.num_basis, app->local_ext.volume);
+    gkyl_dg_geom_proj_jac(
+      f->dg_geom, &app->basis, &app->local_ext, tm, func, ctx, num_ret_vals, func_jac
+    );
+    gkyl_dg_geom_divide_jac(f->dg_geom, &app->basis, &app->local_ext, num_ret_vals, func_jac, out);
+    gkyl_array_release(func_jac);
+  } else {
+    gkyl_proj_on_basis *proj = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
+      .grid = &app->grid,
+      .basis = &app->basis,
+      .qtype = GKYL_GAUSS_QUAD,
+      .num_quad = app->basis.poly_order + 1,
+      .num_ret_vals = num_ret_vals,
+      .eval = func,
+      .ctx = ctx,
+      .c2p_func = vm_pos_c2p,
+      .c2p_func_ctx = app->pos_map,
+    });
+    gkyl_proj_on_basis_advance(proj, tm, &app->local_ext, out);
+    gkyl_proj_on_basis_release(proj);
+  }
+}
+
+struct gkyl_array *
+vm_fluid_species_profile_new(
+  gkyl_vlasov_app *app, const struct vm_fluid_species *f, evalf_t func, void *ctx, double scale
+)
+{
+  if (!f->is_mapped) {
+    return vm_pkpm_species_coll_profile_new(app, func, ctx, scale);
+  }
+  struct gkyl_array *modal_ho = mkarr(false, app->basis.num_basis, app->local_ext.volume);
+  vm_fluid_species_proj_conf_func(app, f, func, ctx, 1, 0.0, modal_ho);
+  gkyl_array_scale(modal_ho, scale);
+  struct gkyl_array *nodal_ho = mkarr(false, app->basis.num_basis, app->local_ext.volume);
+  gkyl_dg_conf_nodal_conf_to_nodal(app->conf_nodal, &app->local_ext, modal_ho, nodal_ho);
+  gkyl_array_release(modal_ho);
+  struct gkyl_array *nodal = nodal_ho;
+  if (app->use_gpu) {
+    nodal = mkarr(true, nodal_ho->ncomp, nodal_ho->size);
+    gkyl_array_copy(nodal, nodal_ho);
+    gkyl_array_release(nodal_ho);
+  }
+  return nodal;
+}
+
+void
 vm_fluid_species_project_state(
   gkyl_vlasov_app *app, struct vm_fluid_species *fluid_species, evalf_t func, void *ctx, double t0
 )
@@ -1684,11 +1739,9 @@ vm_fluid_species_rhs_force_em(
 )
 {
   double qbym = fluid_species->charge / fluid_species->mass;
-  // the physical field (a field on a position map carries its Jacobian)
+  // the physical field (a field on a position map or on the mapping mapc2p carries the Jacobian)
   if (fluid_species->em_no_J) {
-    gkyl_vlasov_position_map_divide_jacobpos_conf(
-      app->pos_map, &app->local, fluid_species->em_no_J->ncomp, em, fluid_species->em_no_J
-    );
+    vm_field_physical(app, app->field, &app->local, em, fluid_species->em_no_J);
     em = fluid_species->em_no_J;
   }
   gkyl_array_set_offset(fluid_species->qmem, qbym, em, 0);
@@ -1709,11 +1762,9 @@ vm_fluid_species_rhs_force_em_sr(
 )
 {
   double qbym = fluid_species->charge / fluid_species->mass;
-  // the physical field (a field on a position map carries its Jacobian)
+  // the physical field (a field on a position map or on the mapping mapc2p carries the Jacobian)
   if (fluid_species->em_no_J) {
-    gkyl_vlasov_position_map_divide_jacobpos_conf(
-      app->pos_map, &app->local, fluid_species->em_no_J->ncomp, em, fluid_species->em_no_J
-    );
+    vm_field_physical(app, app->field, &app->local, em, fluid_species->em_no_J);
     em = fluid_species->em_no_J;
   }
   gkyl_array_set_offset(fluid_species->qmem, qbym, em, 0);
@@ -2294,12 +2345,19 @@ vm_fluid_species_chart_is_periodic(
 }
 
 // Largest difference from a full turn (2 pi) of the advance of the angle phi of the chart (its
-// third coordinate) over the extent of direction dir, at the cell centers of the local range
-// (with mapc2p, at the coordinates of the chart the map gives); 0 when phi does not advance.
+// third coordinate, in the direction the coordinates of the geometry give it) over the extent of
+// direction dir, at the cell centers of the local range (with mapc2p, at the coordinates of the
+// chart the map gives); 0 when phi does not advance or the grid does not carry it.
 static double
-vm_fluid_species_chart_turn_error(const struct gkyl_vlasov_app *app, int dir)
+vm_fluid_species_chart_turn_error(
+  const struct gkyl_vlasov_app *app, const struct gkyl_chart_metric_ctx *chart_ctx, int dir
+)
 {
-  int cdim = app->cdim;
+  int cdim = app->cdim, dirs[3], iphi = 2;
+  gkyl_chart_dirs(chart_ctx->coords, dirs);
+  for (int k = 0; k < 3; ++k) {
+    iphi = dirs[k] == 2 ? k : iphi;
+  }
   double len = app->grid.upper[dir] - app->grid.lower[dir], err = 0.0;
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &app->local);
@@ -2315,7 +2373,7 @@ vm_fluid_species_chart_turn_error(const struct gkyl_vlasov_app *app, int dir)
       app->mapc2p(0.0, xc, xp, app->c2p_ctx);
       app->mapc2p(0.0, xc_per, xp_per, app->c2p_ctx);
     }
-    double advance = fabs(xp_per[2] - xp[2]);
+    double advance = fabs(xp_per[iphi] - xp[iphi]);
     err = fmax(err, advance > 0.0 ? fabs(advance - 2.0 * M_PI) : 0.0);
   }
   return err;
@@ -2391,17 +2449,17 @@ vm_fluid_species_chart_edge(
   }
 }
 
-// A fluid species on the mapping mapc2p: an Euler or isothermal Euler fluid in a run without a
-// field, without a position map, diffusion, sources, collisions, forces or a held background, and
-// not static. A direction is periodic (the map
-// repeats up to a translation over the period: the geometry of the ghost cells is that of the map
-// beyond the domain), has wedge edges (both edges; the map repeats up to a rotation over the
-// extent of the direction) or has copy, reflecting, absorbing or fixed-function edges (the ghost
-// cells of a fixed-function edge hold the initial condition at the positions of the map beyond
-// the domain). The same holds in a chart of flat space (with or without mapc2p), with its own
-// edges: an axis where the faces have no area, no wedge edges (the angle of the chart is a
-// periodic direction) and no absorbing walls, and a periodic direction over whose extent the
-// metric of the chart repeats.
+// A fluid species on the mapping mapc2p: an Euler or isothermal Euler fluid without a field or with
+// the standard Maxwell field, without a position map, diffusion or a held background, and not
+// static (sources, temperature sources and applied accelerations are checked where they are set
+// up). A direction is periodic (the map repeats up to a translation over the period: the geometry
+// of the ghost cells is that of the map beyond the domain), has wedge edges (both edges; the map
+// repeats up to a rotation over the extent of the direction) or has copy, reflecting, absorbing or
+// fixed-function edges (the ghost cells of a fixed-function edge hold the initial condition at the
+// positions of the map beyond the domain). The same holds in a chart of flat space (with or
+// without mapc2p), with its own edges: an axis where the faces have no area, no wedge edges (the
+// angle of the chart is a periodic direction), no absorbing walls, no collisions and no field, and
+// a periodic direction over whose extent the metric of the chart repeats.
 static void
 vm_fluid_species_check_mapped(const struct gkyl_vlasov_app *app, const struct vm_fluid_species *f)
 {
@@ -2409,18 +2467,28 @@ vm_fluid_species_check_mapped(const struct gkyl_vlasov_app *app, const struct vm
     gkyl_exit("vm_fluid_species: the mapping mapc2p and the charts of flat space take Euler and "
               "isothermal Euler fluid species (for the other fluid species use a position map).");
   }
-  if (app->has_field) {
-    gkyl_exit("vm_fluid_species: the mapping mapc2p takes fluid species in a run without a field.");
+  // Deferred, not fundamental: the Poisson field has no solve on the mapping, and in a chart the
+  // forces of the field on the covariant momentum need the metric.
+  if (app->has_field && (f->is_chart || app->field->field_id != GKYL_FIELD_E_B)) {
+    gkyl_exit("vm_fluid_species: the mapping mapc2p takes fluid species without a field or with the "
+              "standard Maxwell field (E_B); a chart of flat space takes them without a field.");
   }
   if (!app->pos_map->is_identity) {
     gkyl_exit("vm_fluid_species: the mapping mapc2p does not take a position map.");
   }
-  if (f->info.diffusion.D || f->info.diffusion.Dij || f->info.source.source_id ||
-      f->info.source_bgk.source_bgk_id != GKYL_NO_SOURCE_BGK ||
-      f->info.collisions.num_cross_collisions > 0 || f->info.app_accel || f->info.background ||
-      f->info.is_static || f->info.eval_on_nodes) {
-    gkyl_exit("vm_fluid_species: the mapping mapc2p does not take diffusion, sources, collisions, "
-              "an applied acceleration, a held background, a static species or eval_on_nodes.");
+  // Deferred, not fundamental: diffusion needs the metric in its second derivative, a held
+  // background the Poisson field, and a static species is a partner of collisions or of a field.
+  // The projection on the mapping is at the nodes of the geometry, which eval_on_nodes cannot
+  // change. In a chart the exchange of collisions needs the inverse metric for the kinetic energy
+  // of the covariant momentum.
+  if (f->info.diffusion.D || f->info.diffusion.Dij || f->info.background || f->info.is_static ||
+      f->info.eval_on_nodes) {
+    gkyl_exit("vm_fluid_species: the mapping mapc2p does not take diffusion, a held background, a "
+              "static species or eval_on_nodes.");
+  }
+  if (f->is_chart && f->info.collisions.num_cross_collisions > 0) {
+    gkyl_exit("vm_fluid_species: a chart of flat space (geometry.chart) takes no collisions of "
+              "fluid species.");
   }
   for (int d = 0; d < app->cdim; ++d) {
     const struct gkyl_vlasov_bcs *bcs = d == 0 ? &f->info.bcx :
@@ -2465,7 +2533,8 @@ vm_fluid_species_check_mapped(const struct gkyl_vlasov_app *app, const struct vm
     }
     // Deferred, not fundamental: a wedge of a chart is the periodic image without a rotation of
     // the components; no run of a chart with phi in the grid tests it.
-    if (is_periodic && f->is_chart && vm_fluid_species_chart_turn_error(app, d) > 1.0e-10) {
+    if (is_periodic && f->is_chart &&
+        vm_fluid_species_chart_turn_error(app, &f->chart_ctx, d) > 1.0e-10) {
       gkyl_exit("vm_fluid_species: in a chart of flat space a periodic direction along phi covers "
                 "the full turn (2 pi); a part of the turn is a wedge (GKYL_TOPOLOGY_WEDGE), which "
                 "a chart of flat space does not take yet.");
@@ -2521,16 +2590,20 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   // (vm_geom) and need neither.
   bool is_gr_fluid = f->eqn_type == GKYL_EQN_GR_EULER || f->eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER;
   f->is_chart = app->vm_geom->chart != GKYL_CHART_CART && !is_gr_fluid;
-  // Deferred, not fundamental: the polar chart has no run of a Newtonian fluid species to test it,
-  // and the spheroidal chart is not orthogonal, which the limiters and the primitive variables of
-  // a chart of flat space assume.
-  if (f->is_chart &&
-      (app->vm_geom->chart == GKYL_CHART_POLAR || app->vm_geom->chart == GKYL_CHART_SPHEROIDAL)) {
+  // Deferred, not fundamental: the spheroidal chart is not orthogonal, which the limiters and the
+  // primitive variables of a chart of flat space assume.
+  if (f->is_chart && app->vm_geom->chart == GKYL_CHART_SPHEROIDAL) {
     gkyl_exit("vm_fluid_species: Euler and isothermal Euler fluid species take the Cartesian, "
               "cylindrical and spherical charts (geometry.chart).");
   }
-  f->chart_ctx = (struct gkyl_chart_metric_ctx){.chart = app->vm_geom->chart, .ndim = cdim};
-  vm_geom_check_chart_symmetry(app, &f->chart_ctx);
+  // The chart of the app with the coordinates of its directions and its held coordinates, in flat
+  // space.
+  f->chart_ctx = app->vm_geom->chart_ctx;
+  f->chart_ctx.spacetime = 0;
+  f->chart_ctx.frame_rotation = 0.0;
+  if (f->is_chart) {
+    vm_geom_check_chart_symmetry(app, &f->chart_ctx, 3);
+  }
   f->is_mapped = app->has_mapc2p || f->is_chart;
   if (f->is_mapped) {
     vm_fluid_species_check_mapped(app, f);
@@ -2564,9 +2637,9 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   bool is_sr_euler = f->eqn_type == GKYL_EQN_SR_EULER;
   bool is_sr_ultra_rel_euler = f->eqn_type == GKYL_EQN_SR_ULTRA_REL_EULER;
   bool is_gr_euler = f->eqn_type == GKYL_EQN_GR_EULER || f->eqn_type == GKYL_EQN_GR_ULTRA_REL_EULER;
-  // Position map: an Euler, isothermal Euler, SR Euler or ultra-relativistic SR Euler fluid evolves
-  // J times its state (the map is separable and J constant in a cell), with the physical state in
-  // fluid_no_J. Not available for the advection and canonical Poisson-bracket fluids (their kernels
+  // Position map: an Euler, isothermal Euler, SR Euler, ultra-relativistic SR Euler or general
+  // relativistic fluid evolves J times its state (the map is separable and J constant in a cell),
+  // with the physical state in fluid_no_J. Not available for the advection and canonical Poisson-bracket fluids (their kernels
   // and the canonical-PB Poisson solve have no metric) or with fluid diffusion (its kernels take
   // the computational cell size and need the metric of the second derivative).
   f->weight_by_pos_jacob = !app->pos_map->is_identity;
@@ -2574,7 +2647,7 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
       (!(is_euler || is_sr_euler || is_sr_ultra_rel_euler || is_gr_euler) || f->info.diffusion.D ||
        f->info.diffusion.Dij)) {
     gkyl_exit(
-      "vm_fluid_species: on a position map a fluid species must be an Euler, isothermal Euler, SR Euler or ultra-relativistic SR Euler fluid without diffusion."
+      "vm_fluid_species: on a position map a fluid species must be an Euler, isothermal Euler, SR Euler, ultra-relativistic SR Euler or general relativistic fluid without diffusion."
     );
   }
   f->fluid_no_J = 0;
@@ -2646,6 +2719,20 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
 
       f->lower_bc[dir] = bcs->lower.type;
       f->upper_bc[dir] = bcs->upper.type;
+      const enum gkyl_species_bc_type bc[2] = {bcs->lower.type, bcs->upper.type};
+      for (int e = 0; e < 2; ++e) {
+        bool is_fluid_bc = bc[e] == GKYL_SPECIES_COPY || bc[e] == GKYL_SPECIES_REFLECT ||
+                           bc[e] == GKYL_SPECIES_ABSORB || bc[e] == GKYL_SPECIES_NO_SLIP ||
+                           bc[e] == GKYL_SPECIES_FIXED_FUNC || bc[e] == GKYL_SPECIES_INFLOW ||
+                           bc[e] == GKYL_SPECIES_OPEN || bc[e] == GKYL_SPECIES_WEDGE ||
+                           bc[e] == GKYL_SPECIES_AXIS;
+        if (!is_fluid_bc) {
+          gkyl_exit("vm_fluid_species: the physical edges of a fluid species take "
+                    "GKYL_SPECIES_COPY, GKYL_SPECIES_REFLECT, GKYL_SPECIES_ABSORB, "
+                    "GKYL_SPECIES_NO_SLIP, GKYL_SPECIES_FIXED_FUNC, GKYL_SPECIES_INFLOW or "
+                    "GKYL_SPECIES_OPEN.");
+        }
+      }
     }
   }
 
@@ -2768,10 +2855,16 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     vm_fluid_species_sr_ultra_rel_euler_init(vm, app, f);
   } else if (is_gr_euler) {
     vm_fluid_species_gr_euler_init(vm, app, f);
-  } else {
+  } else if (f->eqn_type == GKYL_EQN_CAN_PB_INCOMPRESS_EULER ||
+             f->eqn_type == GKYL_EQN_CAN_PB_HASEGAWA_MIMA ||
+             f->eqn_type == GKYL_EQN_CAN_PB_HASEGAWA_WAKATANI) {
     // Equation type is a Canonical Poisson Bracket (PB) fluid such as
     // incompressible Euler, Hasegawa-Mima, or Hasegawa-Wakatani.
     vm_fluid_species_can_pb_fluid_init(vm, app, f);
+  } else {
+    gkyl_exit("vm_fluid_species: a fluid species takes the advection, Euler, isothermal Euler, "
+              "SR Euler, ultra-relativistic SR Euler, GR Euler, ultra-relativistic GR Euler and "
+              "canonical Poisson-bracket fluid equations.");
   }
 
   // Time-stepping methods are common to all Vlasov fluid equation types (the
@@ -2878,12 +2971,19 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
   f->app_accel_evolve = false;
   f->app_accel_host = 0;
   f->app_accel_proj = 0;
+  f->app_accel_jac = 0;
   // setup applied acceleration
   if (f->info.app_accel) {
     if (f->eqn_type != GKYL_EQN_EULER && f->eqn_type != GKYL_EQN_ISO_EULER) {
       gkyl_exit(
         "vm_fluid_species: an applied acceleration needs an Euler or isothermal Euler fluid."
       );
+    }
+    // Deferred, not fundamental: in a chart the acceleration is a covector, whose work on the
+    // momentum needs the inverse metric in the source kernel.
+    if (f->is_chart) {
+      gkyl_exit("vm_fluid_species: a chart of flat space (geometry.chart) takes no applied "
+                "acceleration.");
     }
     f->has_app_accel = true;
     if (f->info.app_accel_evolve) {
@@ -2894,18 +2994,24 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     if (app->use_gpu) {
       f->app_accel_host = mkarr(false, 3 * app->basis.num_basis, app->local_ext.volume);
     }
-    // Sampled at the physical coordinates of the position map.
-    f->app_accel_proj = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
-      .grid = &app->grid,
-      .basis = &app->basis,
-      .qtype = GKYL_GAUSS_QUAD,
-      .num_quad = app->basis.poly_order + 1,
-      .num_ret_vals = 3,
-      .eval = f->info.app_accel,
-      .ctx = f->info.app_accel_ctx,
-      .c2p_func = vm_pos_c2p,
-      .c2p_func_ctx = app->pos_map,
-    });
+    // Sampled at the physical coordinates of the position map or, on the mapping mapc2p, at the
+    // positions of the nodes of the geometry (vm_fluid_species_proj_conf_func), in Cartesian
+    // components.
+    if (f->is_mapped) {
+      f->app_accel_jac = mkarr(false, 3 * app->basis.num_basis, app->local_ext.volume);
+    } else {
+      f->app_accel_proj = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
+        .grid = &app->grid,
+        .basis = &app->basis,
+        .qtype = GKYL_GAUSS_QUAD,
+        .num_quad = app->basis.poly_order + 1,
+        .num_ret_vals = 3,
+        .eval = f->info.app_accel,
+        .ctx = f->info.app_accel_ctx,
+        .c2p_func = vm_pos_c2p,
+        .c2p_func_ctx = app->pos_map,
+      });
+    }
   }
 
   // Forces in the RHS of the fluid: the Lorentz force of a momentum-carrying fluid when the
@@ -2919,15 +3025,16 @@ vm_fluid_species_init(struct gkyl_vm *vm, struct gkyl_vlasov_app *app, struct vm
     f->qmem = mkarr(app->use_gpu, 6 * app->basis.num_basis, app->local_ext.volume);
     f->mom = mkarr(app->use_gpu, 3 * app->basis.num_basis, app->local_ext.volume);
     f->rhs_force_func = vm_fluid_species_rhs_force_em;
-    // The evolved field of a position map carries the Jacobian: the force takes the physical one.
-    if (app->field->weight_by_pos_jacob) {
+    // The evolved field of a position map or of the mapping mapc2p carries the Jacobian: the force
+    // takes the physical one.
+    if (app->field->weight_by_pos_jacob || app->field->is_mapped) {
       f->em_no_J = mkarr(app->use_gpu, app->field->em->ncomp, app->local_ext.volume);
     }
   } else if (app->has_field && app->use_explicit_sources && f->eqn_type == GKYL_EQN_SR_EULER) {
     f->qmem = mkarr(app->use_gpu, 6 * app->basis.num_basis, app->local_ext.volume);
     f->mom = mkarr(app->use_gpu, 3 * app->basis.num_basis, app->local_ext.volume);
     f->rhs_force_func = vm_fluid_species_rhs_force_em_sr;
-    if (app->field->weight_by_pos_jacob) {
+    if (app->field->weight_by_pos_jacob || app->field->is_mapped) {
       f->em_no_J = mkarr(app->use_gpu, app->field->em->ncomp, app->local_ext.volume);
     }
   } else if (f->has_app_accel) {
@@ -3098,10 +3205,21 @@ vm_fluid_species_calc_app_accel(
   gkyl_vlasov_app *app, struct vm_fluid_species *fluid_species, double tm
 )
 {
-  if (fluid_species->app_accel_proj) {
-    gkyl_proj_on_basis_advance(
-      fluid_species->app_accel_proj, tm, &app->local_ext, fluid_species->app_accel_host
-    );
+  if (fluid_species->app_accel_proj || fluid_species->app_accel_jac) {
+    if (fluid_species->app_accel_jac) {
+      gkyl_dg_geom_proj_jac(
+        fluid_species->dg_geom, &app->basis, &app->local_ext, tm, fluid_species->info.app_accel,
+        fluid_species->info.app_accel_ctx, 3, fluid_species->app_accel_jac
+      );
+      gkyl_dg_geom_divide_jac(
+        fluid_species->dg_geom, &app->basis, &app->local_ext, 3, fluid_species->app_accel_jac,
+        fluid_species->app_accel_host
+      );
+    } else {
+      gkyl_proj_on_basis_advance(
+        fluid_species->app_accel_proj, tm, &app->local_ext, fluid_species->app_accel_host
+      );
+    }
     // note: app_accel_host is same as app_accel when not on GPUs
     if (app->use_gpu) {
       gkyl_array_copy(fluid_species->app_accel, fluid_species->app_accel_host);
@@ -3139,13 +3257,22 @@ vm_fluid_species_accumulate_current(
 )
 {
   // The fluid array is [rho, rho ux, rho uy, rho uz, E] (no E for isothermal Euler): its momentum
-  // block over the mass is the number flux.
+  // block over the mass is the number flux, which carries the Jacobian of the position map as the
+  // field does. On the mapping mapc2p the field takes the physical momentum (the quotient of the
+  // state by the Jacobian of the fluid at the nodes of the solve) weighted by its own Jacobian.
   // A special relativistic Euler fluid: D v from the node velocities of the stage.
   double qbymeps = fluid_species->charge / (fluid_species->mass * app->field->info.epsilon0);
   if (fluid_species->eqn_type == GKYL_EQN_SR_EULER) {
     gkyl_dg_calc_sr_fluid_vars_mass_flux(
       fluid_species->calc_sr_fluid_vars, &app->local, fluid, fluid_species->sr_prim,
       fluid_species->mom
+    );
+  } else if (fluid_species->is_mapped) {
+    gkyl_dg_calc_fluid_vars_physical(
+      fluid_species->calc_fluid_vars, &app->local, fluid, fluid_species->fluid_no_J
+    );
+    vm_field_weight_by_jacob(
+      app, app->field, &app->local, 3, fluid_species->fluid_no_J, 1, fluid_species->mom
     );
   } else {
     gkyl_array_set_offset(fluid_species->mom, 1.0, fluid, app->basis.num_basis);
@@ -3355,11 +3482,16 @@ vm_fluid_species_release(const gkyl_vlasov_app *app, struct vm_fluid_species *f)
   }
   vm_fluid_species_temp_source_release(app, &f->tsrc);
   gkyl_array_release(f->app_accel);
-  if (f->app_accel_proj) {
+  if (f->app_accel_proj || f->app_accel_jac) {
     if (app->use_gpu) {
       gkyl_array_release(f->app_accel_host);
     }
-    gkyl_proj_on_basis_release(f->app_accel_proj);
+    if (f->app_accel_proj) {
+      gkyl_proj_on_basis_release(f->app_accel_proj);
+    }
+    if (f->app_accel_jac) {
+      gkyl_array_release(f->app_accel_jac);
+    }
   }
   vm_fluid_species_background_release(app, &f->bg);
 

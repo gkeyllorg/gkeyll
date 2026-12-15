@@ -300,6 +300,25 @@ void gkyl_dg_geom_proj_jac(
 );
 
 /**
+ * Values of the projection of the Jacobian Pi(J) (gkyl_dg_geom_proj_jac with f = 1) at the nodes
+ * of the tensor Gauss-Legendre quadrature with nquad points in each direction: component n of out
+ * in a cell is Pi(J) at node n, the nodes in the row-major order of their index range (the last
+ * direction fastest). With the nquad of the geometry the nodes are its volume nodes, and the
+ * values are the factors of gkyl_dg_geom_divide_jac and gkyl_dg_geom_rescale_jac. Host function
+ * and host arrays.
+ *
+ * @param dgg DG geometry object (host).
+ * @param basis Basis functions (host).
+ * @param range Range of the cells: a sub-range of the range of out and of the geometry.
+ * @param nquad Number of nodes in each direction.
+ * @param out Output values, nquad^ndim components.
+ */
+void gkyl_dg_geom_proj_jac_nodal(
+  const struct gkyl_dg_geom *dgg, const struct gkyl_basis *basis, const struct gkyl_range *range,
+  int nquad, struct gkyl_array *out
+);
+
+/**
  * Divide fields densitized by the Jacobian by the projection of the Jacobian Pi(J)
  * (gkyl_dg_geom_proj_jac with f = 1), node by node: out is the projection, by the Gauss-Legendre
  * quadrature of the volume nodes of the geometry, of the values of in at the nodes times

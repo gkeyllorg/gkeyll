@@ -7,8 +7,9 @@
 -- and 3 where the Boltzmann factor is below 2e-4. Figures of merit
 -- (tensor p1, 20 x 2 x 10 x 8 cells): at t = 2 the azimuthally averaged density profile differs
 -- from its initial projection by 3.8e-2 in relative L1 (4.5e-2 at the peak) and stays azimuthally
--- uniform to round-off; mass and energy change by 9e-5 and 5e-5
--- (absorption of the Boltzmann tail at the outer wall).
+-- uniform to round-off; between the two frames mass falls by 9.1e-5 and the energy, the integral of
+-- the energy moment plus that of n phi (phi from the field_ext_pot file), rises by 4.6e-5 as the
+-- outer wall absorbs the Boltzmann tail.
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.
@@ -62,7 +63,8 @@ vlasovApp = Vlasov.App.new {
 
   -- Boundary conditions for configuration space.
   geometry = Vlasov.Geometry.new {
-    chart = "polar",
+    chart = "cylindrical",
+    coordinates = { "r", "phi" },
 
     topology = { -- Kind of the edges of each direction.
       { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.

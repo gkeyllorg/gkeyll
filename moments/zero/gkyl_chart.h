@@ -16,7 +16,6 @@ enum gkyl_chart_kind {
   // Spherical (r, theta, phi): X = r sin(theta) cos(phi), Y = r sin(theta) sin(phi),
   // Z = r cos(theta).
   GKYL_CHART_SPH,
-  GKYL_CHART_POLAR, // Polar (r, phi, z): the cylindrical chart with the angle second.
   // Spheroidal (r, theta, phi) with a parameter a: X + i Y = (r + i a) exp(i phi) sin(theta),
   // Z = r cos(theta), the coordinates in which the horizons of a Kerr-Schild black hole of spin a
   // are surfaces of constant r. The spherical chart for a = 0.
@@ -105,9 +104,8 @@ gkyl_chart_to_cart(
     case GKYL_CHART_CART:
       break;
 
-    case GKYL_CHART_CYL:
-    case GKYL_CHART_POLAR: {
-      int ir = 0, iz = chart == GKYL_CHART_CYL ? 1 : 2, iphi = chart == GKYL_CHART_CYL ? 2 : 1;
+    case GKYL_CHART_CYL: {
+      int ir = 0, iz = 1, iphi = 2;
       double r = x[ir], sin_ph = sin(x[iphi]), cos_ph = cos(x[iphi]);
       double r_inv = r != 0.0 ? 1.0 / r : 0.0;
       x_cart[0] = r * cos_ph;
@@ -400,12 +398,13 @@ gkyl_chart_eval_metric_point(double t, const double *xn, double *fout, void *ctx
 /**
  * Size of the dependence of the metric of a spacetime in a chart on the directions of a caller
  * that its grid does not carry, at a point: the largest derivative of the lapse, of the shift and
- * of the spatial metric along the directions from the ndim of the context up to num_dirs, of the
- * components along the first num_dirs directions, each in orthonormal measure (the shift times
- * the scale factor of its component, the metric over those of its two components). Zero when
- * those directions are coordinates of a symmetry of the spacetime. The directions beyond num_dirs
- * are not read: a state confined to the surface of the first num_dirs directions depends on the
- * metric of that surface alone.
+ * of the spatial metric along the directions from the ndim of the context up to num_dirs that are
+ * not held, of the components along the first num_dirs directions, each in orthonormal measure
+ * (the shift times the scale factor of its component, the metric over those of its two
+ * components). Zero when those directions are coordinates of a symmetry of the spacetime. The
+ * directions beyond num_dirs are not read: a state confined to the surface of the first num_dirs
+ * directions depends on the metric of that surface alone. A held direction is fixed at its value,
+ * where the derivatives along it are dropped as along a symmetry.
  *
  * @param chart_ctx Chart, spacetime, coordinates of the directions and number of coordinates in xn.
  * @param num_dirs Number of directions of the state of the caller (at most 3).
@@ -424,7 +423,12 @@ gkyl_chart_symmetry_error_dirs(
   for (int i = 0; i < 3; ++i) {
     scale[i] = sqrt(mp.metric[i][i]);
   }
+  int dirs[3];
+  gkyl_chart_dirs(chart_ctx->coords, dirs);
   for (int k = chart_ctx->ndim; k < num_dirs; ++k) {
+    if (chart_ctx->is_held[dirs[k]]) {
+      continue;
+    }
     err = fmax(err, fabs(mp.dlapse[k]));
     for (int i = 0; i < num_dirs; ++i) {
       err = fmax(err, fabs(mp.dshift[k][i]) * scale[i]);

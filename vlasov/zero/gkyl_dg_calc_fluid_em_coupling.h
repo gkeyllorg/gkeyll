@@ -39,6 +39,11 @@ struct gkyl_dg_calc_fluid_em_coupling_inp {
   const struct gkyl_array *curl_current;
   // Resistive layer, the damping rate of E at the nodes (NULL: none).
   const struct gkyl_array *sigma;
+  // The Jacobian of the grid at the nodes (one value per node), which the fluid states carry
+  // (jacob) and the field and the other known currents carry (jacob_em). NULL: 1, as for a static
+  // field given without it.
+  const struct gkyl_array *jacob;
+  const struct gkyl_array *jacob_em;
   // Collisions of the species with static species (NULL: none; not with a special relativistic
   // species). fric: for each species (num_species arrays) the 11 values per node
   // [nu, V (3), lam, C, W_0, u_c (3), sum_n W_n |u_n - u_c|^2] of its friction and temperature
@@ -86,6 +91,10 @@ struct gkyl_dg_calc_fluid_em_coupling_inp {
  * Newton's method on the secant inertia G_s of each such species, with rho_s -> D_s G_s and
  * q_s/m_s -> (q_s/m_s)/G_s, and tau gains the work of the field along the isentrope.
  *
+ * On a mapped grid the fluid states carry the Jacobian of the grid (jacob) and so do the field and
+ * the other known currents (jacob_em): the solve divides their node values by it, solves the
+ * physical system and multiplies the new momenta, energies and E by it.
+ *
  * @param inp Input parameters defined in gkyl_dg_calc_fluid_em_coupling_inp struct.
  * @return New updater pointer.
  */
@@ -105,9 +114,9 @@ struct gkyl_dg_calc_fluid_em_coupling *gkyl_dg_calc_fluid_em_coupling_inew(
  * @param up Updater for computing fluid-EM coupling.
  * @param dt Time step.
  * @param fluid Fluid state [rho, rho ux, rho uy, rho uz, E] of each species ([D, S, tau] of a
- *   relativistic species, no E without energy; num_species arrays, in the order of the creation):
- *   old time in, new time out.
- * @param em EM fields: electric field at the old time in, new time out.
+ *   relativistic species, no E without energy; num_species arrays, in the order of the creation),
+ *   times jacob: old time in, new time out.
+ * @param em EM fields times jacob_em: electric field at the old time in, new time out.
  */
 void gkyl_dg_calc_fluid_em_coupling_advance(
   const struct gkyl_dg_calc_fluid_em_coupling *up, double dt, struct gkyl_array *const fluid[],

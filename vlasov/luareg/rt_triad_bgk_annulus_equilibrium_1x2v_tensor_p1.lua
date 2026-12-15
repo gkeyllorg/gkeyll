@@ -1,12 +1,12 @@
--- Rotating equilibrium of a neutral gas in an annulus (polar coordinates, orthonormal triad) with
--- implicit BGK collisions through the triad Vlasov solver (1x2v). With uniform density, temperature
--- T = r^(3/2) and azimuthal velocity V_theta = sqrt(3 r^(3/2) / 2), the centrifugal force balances
--- the pressure gradient exactly, n V_theta^2 / r = d(nT)/dr, so the Euler state is stationary
--- between reflecting walls at r = 0.5 and 1.5; the kinetic solution must keep the density,
--- temperature and rotation profiles fixed over t = 0.5 (a sound crossing). Figures of merit
--- (tensor p1, 32 x 12 x 12 cells): over t = 0.5 the density changes by at most 3.9e-3 (relative),
--- the temperature by 3.9e-3 and the rotation velocity by 6.0e-4; mass and energy conserved to
--- round-off.
+-- Rotating equilibrium of a neutral gas in an annulus (cylindrical chart on r and the azimuth
+-- theta, orthonormal triad) with implicit BGK collisions through the triad Vlasov solver (1x2v).
+-- With uniform density, temperature T = r^(3/2) and azimuthal velocity V_theta = sqrt(3 r^(3/2) /
+-- 2), the centrifugal force balances the pressure gradient exactly, n V_theta^2 / r = d(nT)/dr, so
+-- the Euler state is stationary between reflecting walls at r = 0.5 and 1.5; the kinetic solution
+-- must keep the density, temperature and rotation profiles fixed over t = 0.5 (a sound crossing).
+-- Figures of merit (tensor p1, 32 x 12 x 12 cells): over t = 0.5 the density changes by at most
+-- 3.9e-3 (relative), the temperature by 3.9e-3 and the rotation velocity by 6.0e-4; mass and energy
+-- conserved to round-off.
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.
@@ -58,7 +58,8 @@ vlasovApp = Vlasov.App.new {
 
   -- Boundary conditions for configuration space.
   geometry = Vlasov.Geometry.new {
-    chart = "polar",
+    chart = "cylindrical",
+    coordinates = { "r", "phi" },
 
     topology = { -- Kind of the edges of each direction.
       { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.

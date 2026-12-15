@@ -1,7 +1,7 @@
 -- Relativistic Weibel instability of two cold counter-streaming electron beams through the GR triad
--- Vlasov solver and the GR-Maxwell field solver in the flat preset geometry (1x2v) on quadratic
--- velocity maps: the exact twin of the special-relativistic input rt_vlasov_sr_weibel_1x2v (beams
--- at +-0.9 c along y, T = 0.01 mc^2, filamentation mode k = 0.5 along x seeded by a magnetic field
+-- Vlasov solver and the GR-Maxwell field solver in flat spacetime (1x2v) on quadratic velocity
+-- maps: the exact twin of the special-relativistic input rt_vlasov_sr_weibel_1x2v (beams at +-0.9 c
+-- along y, T = 0.01 mc^2, filamentation mode k = 0.5 along x seeded by a magnetic field
 -- perturbation, ions as a neutralizing background), so the general-relativistic current coupling
 -- and field evolution must reduce to special relativity. Figures of merit (serendipity p1 (hybrid),
 -- 24 x 20 x 20 cells on quadratic velocity maps): magnetic-energy growth rate 0.5236 over t = 5-20

@@ -56,7 +56,7 @@ struct gkyl_pkpm_coll_cross *gkyl_pkpm_coll_cross_inew(const struct gkyl_pkpm_co
  * @param up Updater.
  * @param conf_range Configuration-space range.
  * @param mass Species mass.
- * @param jacob Position-map Jacobian (first component, constant in a cell).
+ * @param jacob Jacobian of the grid at the configuration-space nodes of each cell.
  * @param fluid Fluid state [rho, M (3), E] times the Jacobian (p=1 expansions).
  * @param prim Output node values [n, ux, uy, uz, vtsq].
  */
@@ -72,7 +72,7 @@ void gkyl_pkpm_coll_cross_prim(
  *
  * @param up Updater.
  * @param conf_range Configuration-space range.
- * @param jacob Position-map Jacobian (first component, constant in a cell).
+ * @param jacob Jacobian of the grid at the configuration-space nodes of each cell.
  * @param prim Node values [n, ux, uy, uz, vtsq] of the species.
  * @param moms Output expansions of [M0, M1 (3), M2] (5 blocks).
  * @param prim_moms Output expansions of [u (3), vtsq] (4 blocks).
@@ -90,7 +90,7 @@ void gkyl_pkpm_coll_cross_kinetic_moms(
  *
  * @param up Updater.
  * @param conf_range Configuration-space range.
- * @param jacob Position-map Jacobian (first component, constant in a cell).
+ * @param jacob Jacobian of the grid at the configuration-space nodes of each cell.
  * @param moms Expansions of the moments; only M0, the first block, is read.
  * @param prim_moms Expansions of [u (3), vtsq] (4 blocks).
  * @param prim Output node values [n, ux, uy, uz, vtsq].

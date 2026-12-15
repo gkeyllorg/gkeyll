@@ -16,7 +16,8 @@ typedef void (*fluid_em_coupling_t)(
   int num_species, const double qbym[GKYL_MAX_SPECIES], const bool has_energy[GKYL_MAX_SPECIES],
   double epsilon0, bool is_field_static, double dt, const double *app_accel[GKYL_MAX_SPECIES],
   const double *ext_em, const double *app_current, const double *curl_current, const double *sigma,
-  double *GKYL_RESTRICT fluid[GKYL_MAX_SPECIES], double *GKYL_RESTRICT em
+  const double *jacob, const double *jacob_em, double *GKYL_RESTRICT fluid[GKYL_MAX_SPECIES],
+  double *GKYL_RESTRICT em
 );
 
 typedef void (*fluid_em_coupling_sr_t)(
@@ -24,15 +25,17 @@ typedef void (*fluid_em_coupling_sr_t)(
   const bool is_sr[GKYL_MAX_SPECIES], const struct sr_euler_eos sr_eos[GKYL_MAX_SPECIES],
   double epsilon0, bool is_field_static, double dt, const double *app_accel[GKYL_MAX_SPECIES],
   const double *ext_em, const double *app_current, const double *curl_current, const double *sigma,
-  double *GKYL_RESTRICT fluid[GKYL_MAX_SPECIES], double *GKYL_RESTRICT em
+  const double *jacob, const double *jacob_em, double *GKYL_RESTRICT fluid[GKYL_MAX_SPECIES],
+  double *GKYL_RESTRICT em
 );
 
 typedef void (*fluid_em_coupling_fric_t)(
   int num_species, const double qbym[GKYL_MAX_SPECIES], const bool has_energy[GKYL_MAX_SPECIES],
   double epsilon0, bool is_field_static, double dt, const double *app_accel[GKYL_MAX_SPECIES],
   const double *ext_em, const double *app_current, const double *curl_current, const double *sigma,
-  const double *fric[GKYL_MAX_SPECIES], double *GKYL_RESTRICT fric_avg[GKYL_MAX_SPECIES],
-  double *GKYL_RESTRICT fluid[GKYL_MAX_SPECIES], double *GKYL_RESTRICT em
+  const double *jacob, const double *jacob_em, const double *fric[GKYL_MAX_SPECIES],
+  double *GKYL_RESTRICT fric_avg[GKYL_MAX_SPECIES], double *GKYL_RESTRICT fluid[GKYL_MAX_SPECIES],
+  double *GKYL_RESTRICT em
 );
 
 struct gkyl_dg_calc_fluid_em_coupling {
@@ -61,6 +64,8 @@ struct gkyl_dg_calc_fluid_em_coupling {
   const struct gkyl_array *app_current; // applied current at the nodes
   const struct gkyl_array *curl_current; // expansions of the other known currents of the step
   const struct gkyl_array *sigma; // resistive layer at the nodes (NULL: none)
+  const struct gkyl_array *jacob; // Jacobian the fluid states carry, at the nodes (NULL: 1)
+  const struct gkyl_array *jacob_em; // Jacobian the field and known currents carry (NULL: 1)
   bool has_fric; // whether species collide with static species
   // collisions of each species with static species at the nodes, and the time averages of the
   // step (output)
@@ -134,11 +139,14 @@ dg_calc_fluid_em_coupling_cell(
   const double *app_current = (const double *)gkyl_array_cfetch(up->app_current, loc);
   const double *curl_current = (const double *)gkyl_array_cfetch(up->curl_current, loc);
   const double *sigma = up->sigma ? (const double *)gkyl_array_cfetch(up->sigma, loc) : 0;
+  const double *jacob = up->jacob ? (const double *)gkyl_array_cfetch(up->jacob, loc) : 0;
+  const double *jacob_em = up->jacob_em ? (const double *)gkyl_array_cfetch(up->jacob_em, loc) : 0;
   double *em_d = (double *)gkyl_array_fetch(em, loc);
   if (up->num_sr > 0) {
     up->fluid_em_coupling_sr(
       up->num_species, up->qbym, up->has_energy, up->is_sr, up->sr_eos, up->epsilon0,
-      up->is_field_static, dt, app_accels, ext_em, app_current, curl_current, sigma, fluids, em_d
+      up->is_field_static, dt, app_accels, ext_em, app_current, curl_current, sigma, jacob,
+      jacob_em, fluids, em_d
     );
   } else if (up->has_fric) {
     const double *frics[GKYL_MAX_SPECIES];
@@ -149,12 +157,12 @@ dg_calc_fluid_em_coupling_cell(
     }
     up->fluid_em_coupling_fric(
       up->num_species, up->qbym, up->has_energy, up->epsilon0, up->is_field_static, dt, app_accels,
-      ext_em, app_current, curl_current, sigma, frics, fric_avgs, fluids, em_d
+      ext_em, app_current, curl_current, sigma, jacob, jacob_em, frics, fric_avgs, fluids, em_d
     );
   } else {
     up->fluid_em_coupling(
       up->num_species, up->qbym, up->has_energy, up->epsilon0, up->is_field_static, dt, app_accels,
-      ext_em, app_current, curl_current, sigma, fluids, em_d
+      ext_em, app_current, curl_current, sigma, jacob, jacob_em, fluids, em_d
     );
   }
 }

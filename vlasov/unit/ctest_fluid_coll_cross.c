@@ -15,7 +15,7 @@
 //     entropy, the temperature ratios, a common flow and temperature (to 1e-3) for the largest dt,
 //     and the explicit exchange rate for the smallest;
 //   * the updater with special relativistic species (1x and 2x; the Newton step), on states times
-//     a Jacobian that differs from cell to cell: the node solve of the states at every node of
+//     a Jacobian that differs from node to node: the node solve of the states at every node of
 //     every cell, times the Jacobian, and the temperature ratios; a further iteration of the step
 //     with the pair matrices at the states before the step (the step itself) and at the states
 //     the step gave (the node solve with these matrices);
@@ -29,8 +29,8 @@
 //     solutions to round-off of the largest flow before the step at every stiffness, where the
 //     factorization of the matrix (pivots as differences) loses the digits of the stiffness;
 //   * the updater with Newtonian species (two, three and four that all collide, the linear step
-//     with each of its solves, 1x and 2x, on states times a Jacobian that differs from cell to
-//     cell): the backward-Euler equations, the total momentum and energy at every node, the
+//     with each of its solves, 1x and 2x, on states times a Jacobian that differs from node to
+//     node): the backward-Euler equations, the total momentum and energy at every node, the
 //     temperature ratios, and for a large dt a common flow and temperature; the momentum and
 //     energy each species gained from each partner (gkyl_fluid_coll_cross_transfer), at the first
 //     dt: opposite for the two species of a pair, and summing to the change of every species.
@@ -666,14 +666,16 @@ test_updater(int cdim)
   int nn = up->num_nodes;
   struct gkyl_array *fluid[GKYL_MAX_SPECIES], *fluid0[GKYL_MAX_SPECIES];
   unsigned seed = 77u + cdim;
-  // A Jacobian that differs from cell to cell; the states are the random ones times it.
-  struct gkyl_array *jacob = gkyl_array_new(GKYL_DOUBLE, 1, local_ext.volume);
+  // A Jacobian that differs from node to node; the states are the random ones times it.
+  struct gkyl_array *jacob = gkyl_array_new(GKYL_DOUBLE, nn, local_ext.volume);
   gkyl_array_clear(jacob, 1.0);
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &local);
   while (gkyl_range_iter_next(&iter)) {
     double *jacob_d = gkyl_array_fetch(jacob, gkyl_range_idx(&local, iter.idx));
-    jacob_d[0] = 0.5 + 2.0 * test_rand(&seed);
+    for (int q = 0; q < nn; ++q) {
+      jacob_d[q] = 0.5 + 2.0 * test_rand(&seed);
+    }
   }
   for (int s = 0; s < num_species; ++s) {
     fluid[s] = gkyl_array_new(GKYL_DOUBLE, 5 * nn, local_ext.volume);
@@ -689,7 +691,7 @@ test_updater(int cdim)
         double state[5];
         test_random_state(up, s, &seed, 1.0, state);
         for (int c = 0; c < 5; ++c) {
-          nodal[c][q] = jacob_d[0] * state[c];
+          nodal[c][q] = jacob_d[q] * state[c];
         }
       }
       for (int c = 0; c < 5; ++c) {
@@ -720,7 +722,7 @@ test_updater(int cdim)
       double state[GKYL_MAX_SPECIES][5], ratio[GKYL_MAX_SPECIES];
       for (int s = 0; s < num_species; ++s) {
         for (int c = 0; c < 5; ++c) {
-          state[s][c] = nodal0[s][c][q] / jacob_d[0];
+          state[s][c] = nodal0[s][c][q] / jacob_d[q];
         }
       }
       fluid_coll_cross_node_solve(up, dt, coef, state, ratio);
@@ -732,7 +734,7 @@ test_updater(int cdim)
           for (int k = 0; k < 5; ++k) {
             mag += fabs(nodal0[0][k][q]) + fabs(nodal0[1][k][q]);
           }
-          state[s][c] *= jacob_d[0];
+          state[s][c] *= jacob_d[q];
           TEST_CHECK(fabs(nodal[s][c][q] - state[s][c]) <= 1.0e-13 * mag);
           TEST_MSG(
             "cell %ld node %d species %d component %d: %.16e, node solve %.16e", loc, q, s, c,
@@ -784,8 +786,8 @@ test_updater(int cdim)
       double state[GKYL_MAX_SPECIES][5], state_rate[GKYL_MAX_SPECIES][5], ratio[GKYL_MAX_SPECIES];
       for (int s = 0; s < num_species; ++s) {
         for (int c = 0; c < 5; ++c) {
-          state[s][c] = nodal0[s][c][q] / jacob_d[0];
-          state_rate[s][c] = nodal_rate[s][c][q] / jacob_d[0];
+          state[s][c] = nodal0[s][c][q] / jacob_d[q];
+          state_rate[s][c] = nodal_rate[s][c][q] / jacob_d[q];
         }
       }
       struct fluid_coll_cross_node_species species[GKYL_MAX_SPECIES];
@@ -799,11 +801,11 @@ test_updater(int cdim)
           for (int k = 0; k < 5; ++k) {
             mag += fabs(nodal0[0][k][q]) + fabs(nodal0[1][k][q]);
           }
-          TEST_CHECK(fabs(nodal_iter[s][c][q] - jacob_d[0] * state[s][c]) <= 1.0e-13 * mag);
+          TEST_CHECK(fabs(nodal_iter[s][c][q] - jacob_d[q] * state[s][c]) <= 1.0e-13 * mag);
           TEST_MSG(
             "cell %ld node %d species %d component %d: iteration %.16e, node solve %.16e "
             "(differs from the first step by %.1e)",
-            loc, q, s, c, nodal_iter[s][c][q], jacob_d[0] * state[s][c], diff
+            loc, q, s, c, nodal_iter[s][c][q], jacob_d[q] * state[s][c], diff
           );
         }
       }
@@ -943,13 +945,15 @@ test_updater_greene(int cdim, int num_species)
   const struct gkyl_fluid_coll_cross *up = set.up;
   int nn = up->num_nodes;
   unsigned seed = 311u + cdim + 10u * num_species;
-  struct gkyl_array *jacob = gkyl_array_new(GKYL_DOUBLE, 1, local_ext.volume);
+  struct gkyl_array *jacob = gkyl_array_new(GKYL_DOUBLE, nn, local_ext.volume);
   gkyl_array_clear(jacob, 1.0);
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &local);
   while (gkyl_range_iter_next(&iter)) {
     double *jacob_d = gkyl_array_fetch(jacob, gkyl_range_idx(&local, iter.idx));
-    jacob_d[0] = 0.5 + 2.0 * test_rand(&seed);
+    for (int q = 0; q < nn; ++q) {
+      jacob_d[q] = 0.5 + 2.0 * test_rand(&seed);
+    }
   }
   // Random node values [n, u (3), vtsq] of every species, and the states times the Jacobian.
   struct gkyl_array *fluid[GKYL_MAX_SPECIES], *fluid0[GKYL_MAX_SPECIES];
@@ -971,14 +975,14 @@ test_updater_greene(int cdim, int num_species)
         double flow_sq = 0.0;
         prim_d[q] = dens;
         prim_d[4 * nn + q] = vtsq;
-        nodal[0][q] = jacob_d[0] * mass[s] * dens;
+        nodal[0][q] = jacob_d[q] * mass[s] * dens;
         for (int k = 0; k < 3; ++k) {
           double flow = test_rand(&seed) - 0.5;
           flow_sq += flow * flow;
           prim_d[(1 + k) * nn + q] = flow;
-          nodal[1 + k][q] = jacob_d[0] * mass[s] * dens * flow;
+          nodal[1 + k][q] = jacob_d[q] * mass[s] * dens * flow;
         }
-        nodal[4][q] = jacob_d[0] * mass[s] * dens * (0.5 * flow_sq + 1.5 * vtsq);
+        nodal[4][q] = jacob_d[q] * mass[s] * dens * (0.5 * flow_sq + 1.5 * vtsq);
       }
       for (int c = 0; c < 5; ++c) {
         up->conf_to_modal(nodal[c], &fluid_d[c * nn]);
@@ -1019,10 +1023,10 @@ test_updater_greene(int cdim, int num_species)
           double rho = mass[s] * dens[s], flow_sq = 0.0;
           for (int k = 0; k < 3; ++k) {
             flow0[s][k] = prim_d[(1 + k) * nn + q];
-            flow[s][k] = nodal[1 + k][q] / (jacob_d[0] * rho);
+            flow[s][k] = nodal[1 + k][q] / (jacob_d[q] * rho);
             flow_sq += flow[s][k] * flow[s][k];
           }
-          temp[s] = (nodal[4][q] / jacob_d[0] - 0.5 * rho * flow_sq) / (1.5 * dens[s]);
+          temp[s] = (nodal[4][q] / jacob_d[q] - 0.5 * rho * flow_sq) / (1.5 * dens[s]);
           for (int c = 0; c < 4; ++c) {
             total[c] += nodal[1 + c][q] - nodal0[1 + c][q];
             total_mag[c] += fabs(nodal0[1 + c][q]);
@@ -1091,13 +1095,13 @@ test_updater_greene(int cdim, int num_species)
           up->conf_to_nodal(&fluid_d[c * nn], nodal[c]);
         }
         for (int q = 0; q < nn; ++q) {
-          double rho = nodal[0][q] / jacob_d[0], flow_sq = 0.0;
+          double rho = nodal[0][q] / jacob_d[q], flow_sq = 0.0;
           prim_d[q] = rho / mass[s];
           for (int k = 0; k < 3; ++k) {
             prim_d[(1 + k) * nn + q] = nodal[1 + k][q] / nodal[0][q];
             flow_sq += prim_d[(1 + k) * nn + q] * prim_d[(1 + k) * nn + q];
           }
-          prim_d[4 * nn + q] = (nodal[4][q] / jacob_d[0] - 0.5 * rho * flow_sq) / (1.5 * rho);
+          prim_d[4 * nn + q] = (nodal[4][q] / jacob_d[q] - 0.5 * rho * flow_sq) / (1.5 * rho);
         }
       }
     }
@@ -1224,7 +1228,7 @@ test_device_diff(
 
 // The updater on the device against the host: three special relativistic species that all
 // collide with each other (the Synge gas, RC, the Synge gas; the Newton step), random states
-// times a Jacobian that differs from cell to cell; the step, its temperature ratios, and a
+// times a Jacobian that differs from node to node; the step, its temperature ratios, and a
 // further iteration of the step with the pair matrices at the states the step gave. The node
 // solve stops at a relative tolerance of 1e-9 on the thermal energy density, and the two results
 // can stop one Newton step apart. The linear step of the Greene closure on the device is tested
@@ -1254,14 +1258,16 @@ test_device(int cdim)
 
   int nn = up_ho->num_nodes;
   unsigned seed = 4711u + cdim;
-  struct gkyl_array *jacob_ho = gkyl_array_new(GKYL_DOUBLE, 1, local_ext.volume);
-  struct gkyl_array *jacob_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, 1, local_ext.volume);
+  struct gkyl_array *jacob_ho = gkyl_array_new(GKYL_DOUBLE, nn, local_ext.volume);
+  struct gkyl_array *jacob_dev = gkyl_array_cu_dev_new(GKYL_DOUBLE, nn, local_ext.volume);
   gkyl_array_clear(jacob_ho, 1.0);
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &local);
   while (gkyl_range_iter_next(&iter)) {
     double *jacob_d = gkyl_array_fetch(jacob_ho, gkyl_range_idx(&local, iter.idx));
-    jacob_d[0] = 0.5 + 2.0 * test_rand(&seed);
+    for (int q = 0; q < nn; ++q) {
+      jacob_d[q] = 0.5 + 2.0 * test_rand(&seed);
+    }
   }
   gkyl_array_copy(jacob_dev, jacob_ho);
 
@@ -1287,7 +1293,7 @@ test_device(int cdim)
         double state[5];
         test_random_state(up_ho, s, &seed, 1.0, state);
         for (int c = 0; c < 5; ++c) {
-          nodal[c][q] = jacob_d[0] * state[c];
+          nodal[c][q] = jacob_d[q] * state[c];
         }
       }
       for (int c = 0; c < 5; ++c) {

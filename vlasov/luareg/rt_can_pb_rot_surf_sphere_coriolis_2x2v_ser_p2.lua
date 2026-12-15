@@ -8,9 +8,9 @@
 -- the drift in phi relative to the meridian is the Coriolis effect. Figures of merit (serendipity
 -- p2, 10 x 20 x 11 x 8 cells, 79 steps): at t = 0.3 the number-weighted centroid (int x M0 dtheta
 -- dphi / int M0 dtheta dphi) is at (theta, phi) = (1.1193, 3.1676) against the exact (1.1129,
--- 3.1673), errors +0.006 and +0.0004 rad with cells of 0.118 and 0.314 rad; mass changes by
--- -1.6e-2, through the boundaries in theta, which are open (absorbing): the grid of the polar
--- momentum is not symmetric about zero, as a reflecting wall requires.
+-- 3.1673), errors +0.006 and +0.0004 rad with cells of 0.118 and 0.314 rad; mass changes by -1.6e-2
+-- through the open (absorbing) boundaries in theta; a reflecting wall needs a polar-momentum grid
+-- symmetric about zero, and this one is not.
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

@@ -1,10 +1,10 @@
 -- Sod shock tube of a neutral gas with implicit BGK collisions through the triad Vlasov solver on a
--- cylinder in (r, z) with a single periodic axial cell and the preset cylindrical geometry, jump at
--- r = 1 on 0.5 < r < 1.5, on cubic velocity maps (2x3v). The states (n, T) = (1, 1) and
--- (0.125, 0.8) are at rest on either side of the jump; with collision frequency 1000 the solution
--- is the Euler one with gamma = 5/3. This variant runs the serendipity p = 1 basis and must
--- reproduce the 1x3v test. Figures of merit (serendipity p1, 16 x 1 x 6 x 6 x 6 cells on cubic
--- velocity maps): mass and energy conserved to round-off.
+-- cylinder in (r, z) in the cylindrical chart with a single periodic axial cell, jump at r = 1 on
+-- 0.5 < r < 1.5, on cubic velocity maps (2x3v). The states (n, T) = (1, 1) and (0.125, 0.8) are at
+-- rest on either side of the jump; with collision frequency 1000 the solution is the Euler one with
+-- gamma = 5/3. This variant runs the serendipity p = 1 basis and must reproduce the 1x3v test.
+-- Figures of merit (serendipity p1, 16 x 1 x 6 x 6 x 6 cells on cubic velocity maps): mass and
+-- energy conserved to round-off.
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

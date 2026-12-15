@@ -67,7 +67,8 @@ vlasovApp = Vlasov.App.new {
 
   -- Boundary conditions for configuration space.
   geometry = Vlasov.Geometry.new {
-    chart = "polar", -- Chart: polar (r, phi).
+    chart = "cylindrical", -- Chart: cylindrical (r, z, phi).
+    coordinates = { "r", "phi" }, -- Coordinates of the grid directions.
 
     topology = { -- Kind of the edges of each direction.
       { lower = G0.Topology.Physical, upper = G0.Topology.Physical }, -- x-direction.

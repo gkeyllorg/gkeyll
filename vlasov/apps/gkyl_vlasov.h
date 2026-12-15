@@ -12,7 +12,6 @@
 #include <gkyl_maxwell_frame.h>
 #include <gkyl_vlasov_comms.h>
 #include <gkyl_mom_type.h>
-#include <gkyl_vlasov_triad_geom.h>
 
 #include <stdbool.h>
 #include <gkyl_kann_net.h>
@@ -307,22 +306,14 @@ struct vlasov_mapc2p_pos {
   void (*mapc2p_pos_func)(double t, const double *xc, double *xp, void *ctx);
 };
 
-// Preset triad geometries of the kinetic species and of the GR field.
-struct gkyl_vlasov_geom {
-  double spin_bh, mass_bh; // Black hole spin and mass.
-  bool use_preset_geom; // Use the preset triad geometry given by triad_preset_geom_type.
-  enum gkyl_triad_preset_geom_type
-    triad_preset_geom_type; // geom type for preset geometries for triads
-};
-
 // Geometry of the app: the coordinates the grid carries, the mapping into them, and the kind of
 // every edge of the grid.
 struct gkyl_vlasov_geometry {
   // Chart whose coordinates the grid has, or with mapc2p the coordinates the map gives (default:
-  // Cartesian): cylindrical (r, z, phi), polar (r, phi, z), spherical (r, theta, phi) or
-  // spheroidal (r, theta, phi; see gkyl_chart.h). The coordinates beyond cdim are those of a
-  // symmetry of the solution (theta = pi/2 in the spherical and spheroidal charts): the metric
-  // must not depend on them.
+  // Cartesian): cylindrical (r, z, phi), spherical (r, theta, phi) or spheroidal (r, theta, phi;
+  // see gkyl_chart.h), in the order of the directions that coordinates gives. The coordinates
+  // the grid does not carry are those of a symmetry of the solution (theta = pi/2 in the
+  // spherical and spheroidal charts), on which the metric must not depend, or are held.
   // A chart other than the Cartesian one takes one of:
   // - Euler and isothermal Euler fluid species in flat space, without a field (cylindrical and
   //   spherical charts). They evolve J sqrt(gamma) [rho, S_i, E], with the momentum S_i covariant
@@ -343,17 +334,25 @@ struct gkyl_vlasov_geometry {
   // to be surfaces of constant r); 0 for the other charts.
   double spheroidal_parameter;
   // Coordinate of the chart (0, 1 or 2 in its order) of each direction of the app, the grid
-  // directions first, then the velocity directions of the kinetic species that the grid does not
-  // carry: read up to the first repeated value and completed with the coordinates not named, in
-  // increasing order, so that zeros are the order of the chart ({0, 2} with the spheroidal chart:
-  // a grid of (r, phi), or of r with velocities along r and phi). Kinetic species with the triad
-  // and canonical Poisson-bracket models only.
+  // directions first, then the directions of the state that the grid does not carry (the
+  // velocity directions of a kinetic species, the components of the momentum of a fluid and of
+  // the field): read up to the first repeated value and completed with the coordinates not named,
+  // in increasing order, so that zeros are the order of the chart ({0, 2} with the cylindrical
+  // chart: a grid of (r, phi), or of r with velocities along r and phi, and the components in the
+  // order (r, phi, z)). The user functions take the coordinates of the grid directions, and the
+  // vector components they give are in the order of the directions. Taken by the kinetic species
+  // with the triad and canonical Poisson-bracket models, the general relativistic fluid species,
+  // the Euler and isothermal Euler fluid species in a chart other than the Cartesian one and the
+  // field (D, B) (GKYL_FIELD_GR_D_B); the other solvers take the order of the chart.
   int coordinates[3];
-  // Coordinates of the chart held at a value (by coordinate of the chart) and the values: for the
-  // coordinates beyond the velocity directions of a kinetic species, which then moves on the
+  // Coordinates of the chart held at a value (by coordinate of the chart) and the values, for
+  // coordinates the grid does not carry; the derivatives along them are dropped, as along a
+  // symmetry. A kinetic species whose velocity directions do not include them moves on the
   // surface of its directions with the metric that surface inherits (the sphere of radius R:
-  // spherical chart, coordinates {1, 2}, r held at R). A coordinate that is not held takes the
-  // value of the symmetry (0; theta = pi/2).
+  // spherical chart, coordinates {1, 2}, r held at R); a fluid has the state of that surface,
+  // with its momentum along a held coordinate unforced. A coordinate that is neither carried nor
+  // held takes the value of the symmetry (0; theta = pi/2). Taken by the solvers that take
+  // coordinates.
   bool is_held[3];
   double held[3];
 
@@ -397,10 +396,10 @@ struct gkyl_vlasov_geometry {
 
 // Spacetime of the app.
 struct gkyl_vlasov_spacetime {
-  // Spacetime whose lapse, shift and spatial metric set the geometry of the GR fields, in place of
-  // the preset geometry (NULL to use the preset), and the geometry of the GR Euler fluid species.
-  // The coordinates of the grid are the first cdim coordinates of the spacetime, the remaining
-  // ones being zero. Not with kinetic species.
+  // Spacetime (NULL: flat space) whose lapse, shift and spatial metric, taken to the chart of the
+  // geometry, set the geometry of the GR fields, of the GR fluid species and of the kinetic species
+  // with the triad and canonical Poisson-bracket models. The geometry says which coordinates of
+  // the chart the grid carries (coordinates, held).
   const struct gkyl_gr_spacetime *metric;
   // Angular velocity of the frame of the chart about the Z axis of the Cartesian-like coordinates
   // of the spacetime (0: none), for a metric that is stationary and symmetric about that axis: the
@@ -461,10 +460,10 @@ struct gkyl_vlasov_kinetic_species {
   bool write_cell_avg; // Also write the cell average of f.
   bool use_lo; // bool to determine if using low-order kernels for non-canonical Hamiltonian models.
 
-  bool
-    use_vierbein; // bool to determine if we are using vierbein input or by default using tangent vectors/ triads
-  bool
-    use_extended_hamil_def; // bool to determine if we are using the extended hamil definitions which includes potentials
+  // Canonical Poisson-bracket models: LTE moments and projections relative to the shift of the
+  // spacetime (the covariant shift beta_i as background flow and -beta^i beta_i / 2 as effective
+  // potential), as in a rotating frame (spacetime.frame_rotation).
+  bool use_extended_hamil_def;
 
   // Phase-space density threshold for skipping cells in the Vlasov equation; by default no cells are skipped.
   double skip_cell_thresh;
@@ -476,50 +475,6 @@ struct gkyl_vlasov_kinetic_species {
   // Pointer to applied acceleration function.
   void (*app_accel)(double t, const double *xn, double *aout, void *ctx);
   bool app_accel_evolve; // Set to true if applied acceleration function is time dependent.
-
-  void *cov_tangent_basis_ctx; // Context for covariant tangent basis function.
-  // Pointer to covariant tangent basis function.
-  void (*cov_tangent_basis)(double t, const double *xn, double *aout, void *ctx);
-
-  void *triad_basis_ctx; // Context for triad basis function.
-  // Pointer to triad basis function.
-  void (*triad_basis)(double t, const double *xn, double *aout, void *ctx);
-
-  void *triad_basis_gradient_ctx; // Context for triad basis gradient function.
-  // Pointer to triad basis gradient function.
-  void (*triad_basis_gradient)(double t, const double *xn, double *aout, void *ctx);
-
-  void *vierbein_ctx; // Context for vierbein function.
-  // Pointer to vierbein function.
-  void (*vierbein)(double t, const double *xn, double *aout, void *ctx);
-
-  void *vierbein_gradient_ctx; // Context for vierbein gradient function.
-  // Pointer to vierbein gradient function.
-  void (*vierbein_gradient)(double t, const double *xn, double *aout, void *ctx);
-
-  void *hamil_ctx; // Context for general (phase space) Hamiltonian function.
-  // Pointer to general (phase space) Hamilonian function.
-  void (*hamil)(double t, const double *xn, double *aout, void *ctx);
-
-  void *h_ij_ctx; // Context for spatial metric function (covariant).
-  // Pointer to metric (covariant components) function.
-  void (*h_ij)(double t, const double *xn, double *aout, void *ctx);
-
-  void *h_ij_inv_ctx; // Context for spatial metric function (contravariant).
-  // Pointer to metric (contravariant components) function.
-  void (*h_ij_inv)(double t, const double *xn, double *aout, void *ctx);
-
-  void *det_h_ctx; // Context for determinant of the spatial metric.
-  // Pointer to the determinant of the spatial metric.
-  void (*det_h)(double t, const double *xn, double *aout, void *ctx);
-
-  void *background_flows_ctx; // Context for background flows in can-pb
-  // Pointer to the background flows.
-  void (*background_flows)(double t, const double *xn, double *aout, void *ctx);
-
-  void *effective_potential_ctx; // Context for effective potential in can-pb
-  // Pointer to the effective potential
-  void (*effective_potential)(double t, const double *xn, double *aout, void *ctx);
 
   // Input quantities used by LTE (local thermodynamic equilibrium) projection
   // This projection operator is used by BGK collisions.
@@ -916,8 +871,6 @@ struct gkyl_vm {
   struct gkyl_vlasov_spacetime spacetime; // Spacetime (none: flat space).
 
   double cfl_frac; // CFL fraction to use (default 1.0)
-
-  struct gkyl_vlasov_geom geom; // Preset triad geometries.
 
   // Species list: kinetic and fluid species in any order, at most
   // GKYL_MAX_SPECIES in total. Declaration order sets the index used by the

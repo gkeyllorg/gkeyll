@@ -249,7 +249,8 @@ main(int argc, char **argv)
 
     .geometry =
       {
-        .chart = GKYL_CHART_POLAR,
+        .chart = GKYL_CHART_CYL,
+        .coordinates = {0, 2},
         .topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}},
       },
 

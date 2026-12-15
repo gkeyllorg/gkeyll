@@ -12,7 +12,6 @@
 #include <gkyl_rect_decomp.h>
 #include <gkyl_vlasov_triad_geom.h>
 #include <gkyl_vlasov_triad_geom_priv.h>
-#include <gkyl_vlasov_triad_geom_preset_priv.h>
 
 void
 gkyl_vlasov_triad_geom_from_basis(
@@ -744,7 +743,7 @@ triad_pt_at_point(
   if (inp->c2p_func) {
     inp->c2p_func(xmu, xmu, inp->c2p_func_ctx);
   }
-  if (inp->use_vierbein || inp->use_preset_geom) {
+  if (inp->use_vierbein) {
     double vb[9], vb_inv[9], vb_grad[27];
     inp->eval_vierbein(0.0, xmu, vb, inp->eval_vierbein_ctx);
     inp->eval_vierbein_gradient(0.0, xmu, vb_grad, inp->eval_vierbein_gradient_ctx);
@@ -773,14 +772,6 @@ gkyl_vlasov_triad_geom_nodal_new(
   int num_nodes = 1 << cdim, num_face_nodes = 1 << (cdim - 1);
   assert(pt_vol->ncomp == num_nodes * num_pt);
   assert(pt_surf->ncomp == cdim * 2 * num_face_nodes * vdim);
-  if (inp_triad_geom.use_preset_geom) {
-    inp_triad_geom.eval_vierbein =
-      choose_vierbein_kern(inp_triad_geom.triad_preset_geom_type, vdim);
-    inp_triad_geom.eval_vierbein_gradient =
-      choose_vierbein_gradient_kern(inp_triad_geom.triad_preset_geom_type, vdim);
-    assert(inp_triad_geom.eval_vierbein);
-    assert(inp_triad_geom.eval_vierbein_gradient);
-  }
 
   const double glpt = 1.0 / sqrt(3.0);
   double xc[GKYL_MAX_DIM], xlog[GKYL_MAX_DIM], pt[18];
@@ -933,19 +924,7 @@ gkyl_vlasov_triad_geom_new(
 )
 {
   // Choose between constructing from Vierbeins or constructing from basis vectors
-  if (inp_triad_geom.use_preset_geom) {
-    inp_triad_geom.eval_vierbein =
-      choose_vierbein_kern(inp_triad_geom.triad_preset_geom_type, pgrid->ndim - cgrid->ndim);
-    inp_triad_geom.eval_vierbein_gradient = choose_vierbein_gradient_kern(
-      inp_triad_geom.triad_preset_geom_type, pgrid->ndim - cgrid->ndim
-    );
-
-    // ensure non-NULL pointers, requested triad geometry is not currently supported
-    assert(inp_triad_geom.eval_vierbein);
-    assert(inp_triad_geom.eval_vierbein_gradient);
-  }
-
-  if (inp_triad_geom.use_vierbein || inp_triad_geom.use_preset_geom) {
+  if (inp_triad_geom.use_vierbein) {
     gkyl_vlasov_triad_geom_from_vierbein(
       cgrid, crange, cbasis, pgrid, prange, pbasis, inp_triad_geom, conf_poisson_tensor
     );
@@ -954,26 +933,4 @@ gkyl_vlasov_triad_geom_new(
       cgrid, crange, cbasis, pgrid, prange, pbasis, inp_triad_geom, conf_poisson_tensor
     );
   }
-}
-
-evalf_t
-gkyl_vlasov_triad_preset_hamil(
-  const int cdim, const int vdim, enum gkyl_triad_preset_geom_type preset_geom_type
-)
-{
-  return choose_hamil_kern(preset_geom_type, cdim, vdim);
-}
-
-evalf_t
-gkyl_vlasov_triad_preset_vierbein(const int vdim, enum gkyl_triad_preset_geom_type preset_geom_type)
-{
-  return choose_vierbein_kern(preset_geom_type, vdim);
-}
-
-evalf_t
-gkyl_vlasov_triad_preset_vierbein_inv(
-  const int vdim, enum gkyl_triad_preset_geom_type preset_geom_type
-)
-{
-  return choose_vierbein_inv_preset_kern(preset_geom_type, vdim);
 }

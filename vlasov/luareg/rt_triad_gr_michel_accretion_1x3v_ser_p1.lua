@@ -1,14 +1,14 @@
 -- Michel accretion of a Juttner gas onto a Schwarzschild black hole in ingoing Kerr-Schild
--- coordinates through the GR triad Vlasov solver with implicit BGK collisions (1x3v, radial preset
--- geometry with cubic velocity maps). The exact transonic Michel solution with sonic radius 8 M
--- (temperature 0.037 at r = 15 M rising to 0.15 inside the horizon, radial four-velocity U^r -0.14
--- to -0.80) is tabulated and projected as the initial state; the outer boundary holds the Michel
--- state and the inner boundary at r = 1.8 M, inside the horizon, absorbs the inflow. The accretion
--- rate r^2 n U^r computed from the rest-frame LTE moments must equal the exact -16 M^2 at every
--- radius, and the profile must stay stationary over the run. Figures of merit (serendipity p1, 16 x
--- 6 x 6 x 6 cells on cubic velocity maps): accretion rate -16.006 at t = 0 (exact -16) and -15.99
--- at t = 20 M; the density, temperature and drift profiles change by at most 2.7e-2, 1.9e-2 and
--- 8.2e-3 inside r = 12 M.
+-- coordinates through the GR triad Vlasov solver with implicit BGK collisions (1x3v, the radial
+-- direction of the spheroidal chart, on cubic velocity maps). The exact transonic Michel solution
+-- with sonic radius 8 M (temperature 0.037 at r = 15 M rising to 0.15 inside the horizon, radial
+-- four-velocity U^r -0.14 to -0.80) is tabulated and projected as the initial state; the outer
+-- boundary holds the Michel state and the inner boundary at r = 1.8 M, inside the horizon, absorbs
+-- the inflow. The accretion rate r^2 n U^r computed from the rest-frame LTE moments must equal the
+-- exact -16 M^2 at every radius, and the profile must stay stationary over the run. Figures of
+-- merit (serendipity p1, 16 x 6 x 6 x 6 cells on cubic velocity maps): accretion rate -16.006 at t
+-- = 0 (exact -16) and -15.99 at t = 20 M; the density, temperature and drift profiles change by at
+-- most 2.7e-2, 1.9e-2 and 8.2e-3 inside r = 12 M.
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.

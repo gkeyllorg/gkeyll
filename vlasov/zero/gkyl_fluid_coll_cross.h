@@ -105,7 +105,7 @@ struct gkyl_fluid_coll_cross *gkyl_fluid_coll_cross_inew(const struct gkyl_fluid
  * @param up Updater.
  * @param conf_range Configuration-space range.
  * @param dt Time step.
- * @param jacob Position-map Jacobian (first component, constant in a cell).
+ * @param jacob Jacobian of the grid at the configuration-space nodes of each cell.
  * @param fluid Fluid state ([rho, M (3), E], or [D, S (3), tau] of a special relativistic
  *   species) times the Jacobian of each species, in the order of the creation of the updater (p=1
  *   expansions), updated in place.
@@ -124,7 +124,7 @@ void gkyl_fluid_coll_cross_advance(
  * @param up Updater.
  * @param conf_range Configuration-space range.
  * @param dt Time step.
- * @param jacob Position-map Jacobian (first component, constant in a cell).
+ * @param jacob Jacobian of the grid at the configuration-space nodes of each cell.
  * @param fluid_rate Fluid state times the Jacobian of each species at which the pair matrices are
  *   evaluated, in the order of the creation of the updater.
  * @param fluid Fluid state times the Jacobian of each species before the step, updated in place.
@@ -152,7 +152,7 @@ void gkyl_fluid_coll_cross_advance_at(
  * @param up Updater.
  * @param conf_range Configuration-space range.
  * @param dt Time step.
- * @param jacob Position-map Jacobian (first component, constant in a cell).
+ * @param jacob Jacobian of the grid at the configuration-space nodes of each cell.
  * @param prim Node values [n, u (3), vtsq] of each species after the step, in the order of the
  *   creation of the updater.
  * @param transfer Output, for each species: four components for each of its partners (in their

@@ -650,6 +650,26 @@ gkyl_dg_geom_proj_jac(
   gkyl_free(phi);
 }
 
+// Values pj at num_nodes nodes of the projection of the Jacobian, Pi(J), in the cell whose geometry
+// at the volume nodes is vg: the projection by the quadrature of the volume nodes (phi: the basis
+// at the volume nodes), evaluated with phi_out, the basis at the nodes of pj (jc: scratch of a
+// value per volume node, ones: 1 at every volume node, jac: scratch of an expansion).
+static void
+dg_geom_proj_jac_at_nodes(
+  const struct gkyl_dg_geom *dgg, int nb, const double *phi, const struct gkyl_dg_vol_geom *vg,
+  double *jc, const double *ones, double *jac, long num_nodes, const double *phi_out, double *pj
+)
+{
+  long nvn = dgg->vol_quad_range.volume;
+  for (long n = 0; n < nvn; ++n) {
+    jc[n] = vg[n].Jc;
+  }
+  dg_geom_proj_nodal(dgg, nb, phi, jc, ones, 1, jac);
+  for (long n = 0; n < num_nodes; ++n) {
+    pj[n] = dg_geom_eval_nodal(nb, phi_out, n, jac);
+  }
+}
+
 // Multiply (power = 1) or divide (power = -1) fields by the projection of the Jacobian at the
 // volume nodes.
 static void
@@ -674,13 +694,9 @@ dg_geom_scale_jac(
   gkyl_range_iter_init(&iter, range);
   while (gkyl_range_iter_next(&iter)) {
     const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
+    dg_geom_proj_jac_at_nodes(dgg, nb, phi, vg, jc, ones, jac, nvn, phi, fac);
     for (long n = 0; n < nvn; ++n) {
-      jc[n] = vg[n].Jc;
-    }
-    dg_geom_proj_nodal(dgg, nb, phi, jc, ones, 1, jac);
-    for (long n = 0; n < nvn; ++n) {
-      double pj = dg_geom_eval_nodal(nb, phi, n, jac);
-      fac[n] = power > 0 ? pj : 1.0 / pj;
+      fac[n] = power > 0 ? fac[n] : 1.0 / fac[n];
     }
     long loc = gkyl_range_idx(range, iter.idx);
     const double *in_c = gkyl_array_cfetch(in, loc);
@@ -698,6 +714,54 @@ dg_geom_scale_jac(
   gkyl_free(ones);
   gkyl_free(jc);
   gkyl_free(phi);
+}
+
+void
+gkyl_dg_geom_proj_jac_nodal(
+  const struct gkyl_dg_geom *dgg, const struct gkyl_basis *basis, const struct gkyl_range *range,
+  int nquad, struct gkyl_array *out
+)
+{
+  int ndim = basis->ndim, nb = basis->num_basis;
+  long nvn = dgg->vol_quad_range.volume;
+  // the nodes of the output: the tensor Gauss-Legendre nodes of nquad points per direction
+  int shape[GKYL_MAX_CDIM];
+  for (int d = 0; d < ndim; ++d) {
+    shape[d] = nquad;
+  }
+  struct gkyl_range out_quad_range;
+  gkyl_range_init_from_shape(&out_quad_range, ndim, shape);
+  long num_nodes = out_quad_range.volume;
+  assert(out->ncomp == num_nodes);
+  double *ords = gkyl_malloc(sizeof(double[ndim * num_nodes]));
+  double *weights = gkyl_malloc(sizeof(double[num_nodes]));
+  gkyl_ndim_ordinates_weights(ndim, ords, weights, nquad);
+  double *phi_out = gkyl_malloc(sizeof(double[num_nodes * nb]));
+  for (long n = 0; n < num_nodes; ++n) {
+    basis->eval(&ords[ndim * n], &phi_out[n * nb]);
+  }
+  double *phi = dg_geom_basis_at_vol_nodes(dgg, basis);
+  double *jc = gkyl_malloc(sizeof(double[nvn]));
+  double *ones = gkyl_malloc(sizeof(double[nvn]));
+  double *jac = gkyl_malloc(sizeof(double[nb]));
+  for (long n = 0; n < nvn; ++n) {
+    ones[n] = 1.0;
+  }
+
+  struct gkyl_range_iter iter;
+  gkyl_range_iter_init(&iter, range);
+  while (gkyl_range_iter_next(&iter)) {
+    const struct gkyl_dg_vol_geom *vg = gkyl_dg_geom_get_vol(dgg, iter.idx);
+    double *out_c = gkyl_array_fetch(out, gkyl_range_idx(range, iter.idx));
+    dg_geom_proj_jac_at_nodes(dgg, nb, phi, vg, jc, ones, jac, num_nodes, phi_out, out_c);
+  }
+  gkyl_free(jac);
+  gkyl_free(ones);
+  gkyl_free(jc);
+  gkyl_free(phi);
+  gkyl_free(phi_out);
+  gkyl_free(weights);
+  gkyl_free(ords);
 }
 
 void

@@ -1,11 +1,11 @@
 // Sod shock tube of a neutral gas with implicit BGK collisions through the canonical
-// Poisson-bracket Vlasov solver on an annulus (polar coordinates r, theta with metric diag(1, r^2),
-// jump at r = 1 on 0.5 < r < 1.5) (1x2v). The states (n, T) = (1, 1) and (0.125, 0.8) are at rest
-// on either side of the jump; with collision frequency 2000.0 the solution is the Euler one with
-// gamma = 2. The exact planar Riemann solution bounds the early-time profile. Figures of merit
-// (serendipity p2, 64 x 12 x 16 cells, 440 steps): L1 density error 0.0116 against the planar exact
-// solution, shock at r = 1.1953, contact at 1.0755; mass conserved to round-off (below 1e-13) and
-// energy to the moment-correction tolerance (1e-12).
+// Poisson-bracket Vlasov solver on an annulus (cylindrical chart on r and the azimuth theta, metric
+// diag(1, r^2), jump at r = 1 on 0.5 < r < 1.5) (1x2v). The states (n, T) = (1, 1) and (0.125, 0.8)
+// are at rest on either side of the jump; with collision frequency 2000.0 the solution is the Euler
+// one with gamma = 2. The exact planar Riemann solution bounds the early-time profile. Figures of
+// merit (serendipity p2, 64 x 12 x 16 cells, 440 steps): L1 density error 0.0116 against the planar
+// exact solution, shock at r = 1.1953, contact at 1.0755; mass conserved to round-off (below 1e-13)
+// and energy to the moment-correction tolerance (1e-12).
 
 #include <math.h>
 #include <stdio.h>
@@ -237,7 +237,8 @@ main(int argc, char **argv)
 
     .geometry =
       {
-        .chart = GKYL_CHART_POLAR,
+        .chart = GKYL_CHART_CYL,
+        .coordinates = {0, 2},
         .topology = {{.lower = GKYL_TOPOLOGY_PHYSICAL, .upper = GKYL_TOPOLOGY_PHYSICAL}},
       },
 

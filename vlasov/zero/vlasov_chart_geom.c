@@ -3,16 +3,13 @@
 
 #include <gkyl_vlasov_chart_geom.h>
 
-// Metric of the context at the computational coordinates xn of a mapped grid, in the basis of the
-// computational coordinates, without derivatives: the lapse, and the shift and the spatial metric
-// of the chart taken through the tangent vectors of the cubic interpolant of the map,
-// h_ij = t_i^k t_j^l gamma_kl and beta^k = beta^i t_i^k.
-static void
-chart_geom_mapped_metric_point(
-  struct gkyl_vlasov_chart_geom_ctx *geom_ctx, double t, const double *xn,
-  struct gkyl_gr_metric_point *mp
+void
+gkyl_vlasov_chart_geom_map_eval(
+  struct gkyl_vlasov_chart_geom_ctx *geom_ctx, const double *xn, struct gkyl_vec3 *x,
+  struct gkyl_vec3 tang[3]
 )
 {
+  assert(geom_ctx->mapc2p);
   const struct gkyl_rect_grid *grid = geom_ctx->map_grid;
   int ndim = grid->ndim;
 
@@ -33,8 +30,21 @@ chart_geom_mapped_metric_point(
   for (int d = 0; d < ndim; ++d) {
     eta[d] = 2.0 * (xn[d] - center[d]) / grid->dx[d];
   }
+  gkyl_dg_geom_map_cell_eval(&geom_ctx->map_cell, grid, eta, x, tang);
+}
+
+// Metric of the context at the computational coordinates xn of a mapped grid, in the basis of the
+// computational coordinates, without derivatives: the lapse, and the shift and the spatial metric
+// of the chart taken through the tangent vectors of the cubic interpolant of the map,
+// h_ij = t_i^k t_j^l gamma_kl and beta^k = beta^i t_i^k.
+static void
+chart_geom_mapped_metric_point(
+  struct gkyl_vlasov_chart_geom_ctx *geom_ctx, double t, const double *xn,
+  struct gkyl_gr_metric_point *mp
+)
+{
   struct gkyl_vec3 pos, tang[3];
-  gkyl_dg_geom_map_cell_eval(&geom_ctx->map_cell, grid, eta, &pos, tang);
+  gkyl_vlasov_chart_geom_map_eval(geom_ctx, xn, &pos, tang);
 
   struct gkyl_gr_metric_point mp_chart;
   gkyl_chart_metric_point_dirs(&geom_ctx->chart_ctx, t, pos.x, &mp_chart);

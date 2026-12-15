@@ -285,7 +285,8 @@ test_sr_kernel(int cdim)
     const bool is_sr[GKYL_MAX_SPECIES], const struct sr_euler_eos sr_eos[GKYL_MAX_SPECIES],
     double epsilon0, bool is_field_static, double dt, const double *app_accel[GKYL_MAX_SPECIES],
     const double *ext_em, const double *app_current, const double *curl_current,
-    const double *sigma, double *GKYL_RESTRICT fluid[GKYL_MAX_SPECIES], double *GKYL_RESTRICT em
+    const double *sigma, const double *jacob, const double *jacob_em,
+    double *GKYL_RESTRICT fluid[GKYL_MAX_SPECIES], double *GKYL_RESTRICT em
   );
   typedef void (*transform_t)(const double *in, double *out);
   kernel_t kernels[3] = {
@@ -346,7 +347,7 @@ test_sr_kernel(int cdim)
   const double *app_accel[GKYL_MAX_SPECIES] = {accel[0], accel[1], accel[2]};
   kernels[cdim - 1](
     ns, qbym, has_energy, is_sr, sr_eos, eps0, false, dt, app_accel, ext_em, app_current,
-    curl_current, NULL, fluid, em
+    curl_current, NULL, NULL, NULL, fluid, em
   );
   double max_node = 0.0, max_energy = 0.0, max_fixed = 0.0;
   double newq[3][5][8], newem[6][8];
@@ -396,6 +397,59 @@ test_sr_kernel(int cdim)
   TEST_MSG("change of D and B %.3e", max_fixed);
   TEST_CHECK(max_energy < 1.0e-11);
   TEST_MSG("energy exchange of a node %.3e", max_energy);
+
+  // The states of a mapped grid, the fluids and the field times the node values of a Jacobian
+  // given to the kernel, give the result above times the Jacobian, with B unchanged.
+  double jac[8], q[8], flj[3][40], emj[64] = {0.0}, newqj[8];
+  for (int n = 0; n < nn; ++n) {
+    jac[n] = 1.0 + 0.4 * node_rand(&seed);
+  }
+  for (int s = 0; s < ns; ++s) {
+    for (int c = 0; c < 5; ++c) {
+      to_nodal[cdim - 1](&fl_old[s][c * nn], q);
+      for (int n = 0; n < nn; ++n) {
+        q[n] *= jac[n];
+      }
+      to_modal[cdim - 1](q, &flj[s][c * nn]);
+    }
+  }
+  for (int c = 0; c < 6; ++c) {
+    for (int n = 0; n < nn; ++n) {
+      q[n] = jac[n] * emq[c][n];
+    }
+    to_modal[cdim - 1](q, &emj[c * nn]);
+  }
+  double emj_in[64];
+  memcpy(emj_in, emj, sizeof(emj));
+  double *fluidj[GKYL_MAX_SPECIES] = {flj[0], flj[1], flj[2]};
+  kernels[cdim - 1](
+    ns, qbym, has_energy, is_sr, sr_eos, eps0, false, dt, app_accel, ext_em, app_current,
+    curl_current, NULL, jac, jac, fluidj, emj
+  );
+  double max_jac = 0.0, max_b = 0.0;
+  for (int s = 0; s < ns; ++s) {
+    for (int c = 0; c < 5; ++c) {
+      to_nodal[cdim - 1](&flj[s][c * nn], newqj);
+      for (int n = 0; n < nn; ++n) {
+        double ref = jac[n] * newq[s][c][n];
+        max_jac = fmax(max_jac, fabs(newqj[n] - ref) / (fabs(ref) + jac[n] * newq[s][0][n]));
+      }
+    }
+  }
+  for (int c = 0; c < 3; ++c) {
+    to_nodal[cdim - 1](&emj[c * nn], newqj);
+    for (int n = 0; n < nn; ++n) {
+      double ref = jac[n] * newem[c][n];
+      max_jac = fmax(max_jac, fabs(newqj[n] - ref) / (fabs(ref) + jac[n]));
+    }
+  }
+  for (int k = 3 * nn; k < 8 * nn; ++k) {
+    max_b = fmax(max_b, fabs(emj[k] - emj_in[k]));
+  }
+  TEST_CHECK(max_jac < 1.0e-12);
+  TEST_MSG("states with the Jacobian against the physical result times it %.3e", max_jac);
+  TEST_CHECK(max_b == 0.0);
+  TEST_MSG("change of B with the Jacobian %.3e", max_b);
 }
 
 void
@@ -563,7 +617,7 @@ test_sr_updater(bool use_gpu, int eos_idx)
     }
     fluid_em_coupling_sr_2x_ser_p1(
       ns, qbym, has_energy, is_sr, sr_eos, eps0, false, dt, app_accel, zeros, zeros, zeros, NULL,
-      fl_ref, em_c
+      NULL, NULL, fl_ref, em_c
     );
     for (int k = 0; k < 6 * nn; ++k) {
       max_diff = fmax(max_diff, fabs(em_c[k] - em_new[k]));

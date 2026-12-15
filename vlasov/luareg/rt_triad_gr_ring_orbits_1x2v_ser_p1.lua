@@ -1,17 +1,18 @@
--- Ring of bound orbits around a Schwarzschild black hole in ingoing Kerr-Schild coordinates
--- (equatorial r-phi preset geometry) through the GR triad Vlasov solver (1x2v, collisionless). f =
--- sqrt(h) n0 exp(-(E - E_c(L))/T) exp(-(L - L_c)^2 / 2 sigma_L^2), with sqrt(h) the metric
--- determinant that the triad distribution carries as a density in the tetrad momenta, E = -p_t and
--- L = p_phi the integrals of motion, E_c(L) the energy of the circular orbit with angular momentum
--- L and L_c that of the circular orbit at r = 10 M, T = 1e-3 (the epicyclic frequency there is 0.63
--- of the orbital one, so this energy spread already makes the ring two M wide) and sigma_L = 0.1,
--- is an exact stationary state, the relativistic analogue of the Newtonian ring test; its density
--- profile must be unchanged after t = 50 M, a quarter of the orbital period, with absorbing walls
--- at r = 5 M and 15 M, beyond the pericentres and apocentres of the ring's eccentric edge orbits.
--- Figures of merit (serendipity p1, 25 x 16 x 36 cells): at t = 50 M the density n = M0 / sqrt(h),
--- sqrt(h) = r sqrt(1 + 2M/r), differs from its initial projection by 1.8e-2 in relative L1 (int |n
--- - n_0| dr / int n_0 dr) and by at most 2.8e-2 of the peak density (pointwise); mass and kinetic
--- energy change by -6.7e-3 and -2.3e-4 at the absorbing walls.
+-- Ring of bound orbits around a Schwarzschild black hole in ingoing Kerr-Schild coordinates (the r
+-- and phi directions of the spheroidal chart, in the equatorial plane) through the GR triad Vlasov
+-- solver (1x2v, collisionless). f = sqrt(h) n0 exp(-(E - E_c(L))/T) exp(-(L - L_c)^2 / 2
+-- sigma_L^2), with sqrt(h) the metric determinant that the triad distribution carries as a density
+-- in the tetrad momenta, E = -p_t and L = p_phi the integrals of motion, E_c(L) the energy of the
+-- circular orbit with angular momentum L and L_c that of the circular orbit at r = 10 M, T = 1e-3
+-- (the epicyclic frequency there is 0.63 of the orbital one, so this energy spread already makes
+-- the ring two M wide) and sigma_L = 0.1, is an exact stationary state, the relativistic analogue
+-- of the Newtonian ring test; its density profile must be unchanged after t = 50 M, a quarter of
+-- the orbital period, with absorbing walls at r = 5 M and 15 M, beyond the pericentres and
+-- apocentres of the ring's eccentric edge orbits. Figures of merit (serendipity p1, 25 x 16 x 36
+-- cells): at t = 50 M the density n = M0 / sqrt(h), sqrt(h) = r sqrt(1 + 2M/r), differs from its
+-- initial projection by 1.8e-2 in relative L1 (int |n - n_0| dr / int n_0 dr) and by at most 2.8e-2
+-- of the peak density (pointwise); mass and kinetic energy change by -6.7e-3 and -2.3e-4 at the
+-- absorbing walls.
 local Vlasov = G0.Vlasov
 
 mass = 1.0 -- Neutral mass.
@@ -104,7 +105,7 @@ vlasovApp = Vlasov.App.new {
           local r, p_r, p_phi = xn[1], xn[2], xn[3]
           local M = mass_bh
 
-          -- Kerr-Schild Hamiltonian of the equatorial r-phi preset (a = 0), E = -p_t, and the
+          -- Kerr-Schild Hamiltonian in the equatorial plane (a = 0), E = -p_t, and the
           -- angular momentum L = p_phi (covariant) = r p_phi (tetrad).
           local alpha = 1.0 / math.sqrt(1.0 + (2.0 * M / r))
           local E = alpha * (math.sqrt(1.0 + (p_r * p_r) + (p_phi * p_phi)) - ((2.0 * M / r) * p_r))

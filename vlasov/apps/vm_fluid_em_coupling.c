@@ -158,14 +158,14 @@ fluid_em_coupling_nodal_init(
   }
 }
 
-// The solve of a source step, on the physical fluids and field (without the position-map
-// Jacobian). It advances the momenta of the fluids and the electric field (with the resistive
-// layer, if any), and the energy of a fluid that has one by the work of the field, the change of
-// the bulk kinetic energy. The density is unchanged, and so is the internal energy at the nodes
-// unless the species collides with static species, whose friction and relaxation of the internal
-// energy the solve then takes as well (vm_coll_static.c). A special relativistic Euler fluid keeps
-// D and its entropy at the nodes: its tau gains the work of the field along the isentrope of the
-// old state.
+// The solve of a source step. The fluids and the field carry the Jacobians of their solvers, which
+// the solve divides out at its nodes, and each takes its own back. It advances the momenta of the
+// fluids and the electric field (with the resistive layer, if any), and the energy of a fluid that
+// has one by the work of the field, the change of the bulk kinetic energy. The density is
+// unchanged, and so is the internal energy at the nodes unless the species collides with static
+// species, whose friction and relaxation of the internal energy the solve then takes as well
+// (vm_coll_static.c). A special relativistic Euler fluid keeps D and its entropy at the nodes: its
+// tau gains the work of the field along the isentrope of the old state.
 static void
 fluid_em_coupling_advance(
   struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em, double dt,
@@ -175,20 +175,12 @@ fluid_em_coupling_advance(
   gkyl_dg_calc_fluid_em_coupling_advance(fl_em->slvr, dt, fluids, fl_em->em_solve);
 }
 
-// Domain mean of E_x of the field of the solve. On a J-weighted field the mean is taken of the
-// field with the position-map Jacobian, whose cell averages sum to the integral over the
-// physical domain; the evolved field is used as scratch for it (the update rescales into it at
-// the end).
+// Domain mean of E_x of the field of the solve, which carries the Jacobian of the grid: its cell
+// averages sum to the integral over the physical domain.
 static double
 fluid_em_coupling_ex_mean(struct gkyl_vlasov_app *app)
 {
-  struct vm_field *field = app->field;
-  if (field->weight_by_pos_jacob) {
-    gkyl_vlasov_position_map_rescale_jacobpos_conf(
-      app->pos_map, &app->local, field->em_no_J, field->em
-    );
-  }
-  return vm_field_ghost_current_mean(app, field, 1.0, field->em);
+  return vm_field_ghost_current_mean(app, app->field, 1.0, app->field->em);
 }
 
 // The solve with the ghost current (1x periodic): a uniform current along x whose strength keeps
@@ -219,7 +211,9 @@ fluid_em_coupling_advance_ghost(
     if (trial == 2) {
       ghost_current[2] = (ex_mean_start - ex_mean_trial[0]) / (ex_mean_trial[1] - ex_mean_trial[0]);
     }
-    gkyl_array_shiftc(fl_em->curl_current, ghost_current[trial] - ghost_current_prev, 0);
+    gkyl_array_accumulate_range(
+      fl_em->curl_current, ghost_current[trial] - ghost_current_prev, fl_em->ghost_unit, &app->local
+    );
     ghost_current_prev = ghost_current[trial];
     for (int i = 0; i < num_fluid; ++i) {
       gkyl_array_copy(fluids[i], fl_em->fluid_ghost[i]);
@@ -253,41 +247,25 @@ fluid_em_coupling_field_none(struct gkyl_vlasov_app *app, struct vm_fluid_em_cou
 {
 }
 
-// The physical fluid states of the solve: the fluid of a PKPM species, and that of a fluid species
-// on a position map, carry the position-map Jacobian, which is divided out (a PKPM species on the
-// identity map: a copy) and restored by fluid_em_coupling_restore_fluids.
+// The fluid states of the solve, which carry the Jacobian of the grid (the solve divides it out
+// at its nodes).
 static void
-fluid_em_coupling_physical_fluids(
+fluid_em_coupling_fluids(
   struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em,
   struct gkyl_array *fluids[GKYL_MAX_SPECIES]
 )
 {
   for (int i = 0; i < fl_em->num_fluid; ++i) {
-    struct vm_fluid_species *fs = fl_em->species[i]->fluid;
-    fluids[i] = fs->fluid;
-    struct gkyl_array *fluid_no_J =
-      fl_em->species[i]->type == GKYL_SPECIES_PKPM ? fs->pkpm.fluid_no_J : fs->fluid_no_J;
-    if (fluid_no_J) {
-      gkyl_vlasov_position_map_divide_jacobpos_conf(
-        app->pos_map, &app->local, fs->fluid->ncomp, fs->fluid, fluid_no_J
-      );
-      fluids[i] = fluid_no_J;
-    }
+    fluids[i] = fl_em->species[i]->fluid->fluid;
   }
 }
 
+// The boundary conditions of the fluids the solve has advanced.
 static void
-fluid_em_coupling_restore_fluids(struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em)
+fluid_em_coupling_apply_bc_fluids(struct gkyl_vlasov_app *app, struct vm_fluid_em_coupling *fl_em)
 {
   for (int i = 0; i < fl_em->num_fluid; ++i) {
     struct vm_fluid_species *fs = fl_em->species[i]->fluid;
-    struct gkyl_array *fluid_no_J =
-      fl_em->species[i]->type == GKYL_SPECIES_PKPM ? fs->pkpm.fluid_no_J : fs->fluid_no_J;
-    if (fluid_no_J) {
-      gkyl_vlasov_position_map_rescale_jacobpos_conf(
-        app->pos_map, &app->local, fluid_no_J, fs->fluid
-      );
-    }
     vm_fluid_species_apply_bc(app, fs, fs->fluid);
   }
 }
@@ -300,10 +278,7 @@ fluid_em_coupling_update_maxwell(
 {
   struct gkyl_array *fluids[GKYL_MAX_SPECIES];
 
-  // The solve acts on the physical state: the fluid of a PKPM species and a field with PKPM
-  // species carry the position-map Jacobian, which is divided out before and restored after
-  // (identity map: copies).
-  fluid_em_coupling_physical_fluids(app, fl_em, fluids);
+  fluid_em_coupling_fluids(app, fl_em, fluids);
 
   // Time-dependent external fields and applied current at the nodes of the solve.
   if (app->field->ext_em_evolve) {
@@ -322,11 +297,6 @@ fluid_em_coupling_update_maxwell(
   // none of them (no applied current at its nodes and curl_current stays zero), so its E does not
   // change.
   struct vm_field *field = app->field;
-  if (field->weight_by_pos_jacob) {
-    gkyl_vlasov_position_map_divide_jacobpos_conf(
-      app->pos_map, &app->local, field->em->ncomp, field->em, field->em_no_J
-    );
-  }
   if (!field->info.is_static) {
     // Stormer-Verlet in the curl terms: E advances only here, with c^2 curl B of the field at
     // the start of the step (B is not changed by the sources) entering as the effective current
@@ -343,15 +313,7 @@ fluid_em_coupling_update_maxwell(
         app, sp, sp->kinetic ? sp->kinetic->f : 0, sp->fluid ? sp->fluid->fluid : 0, fl_em->curl_rhs
       );
     }
-    // the physical current of the solve
-    const struct gkyl_array *curl_rhs = fl_em->curl_rhs;
-    if (field->weight_by_pos_jacob) {
-      gkyl_vlasov_position_map_divide_jacobpos_conf(
-        app->pos_map, &app->local, fl_em->curl_rhs->ncomp, fl_em->curl_rhs, fl_em->curl_rhs_no_J
-      );
-      curl_rhs = fl_em->curl_rhs_no_J;
-    }
-    gkyl_array_set_offset(fl_em->curl_current, -field->info.epsilon0, curl_rhs, 0);
+    gkyl_array_set_offset(fl_em->curl_current, -field->info.epsilon0, fl_em->curl_rhs, 0);
   }
 
   // Collisions with static species: their coefficients from the fluid states at the start of the
@@ -360,13 +322,8 @@ fluid_em_coupling_update_maxwell(
   fl_em->advance_func(app, fl_em, dt, fluids);
   vm_coll_static_source_record(app, dt);
 
-  // Restore the Jacobian and apply BCs to the updated fluids and field.
-  fluid_em_coupling_restore_fluids(app, fl_em);
-  if (field->weight_by_pos_jacob) {
-    gkyl_vlasov_position_map_rescale_jacobpos_conf(
-      app->pos_map, &app->local, field->em_no_J, field->em
-    );
-  }
+  // BCs of the updated fluids and field.
+  fluid_em_coupling_apply_bc_fluids(app, fl_em);
   vlasov_field_apply_bc(app, app->field->em);
 }
 
@@ -381,7 +338,7 @@ fluid_em_coupling_update_poisson(
 )
 {
   struct gkyl_array *fluids[GKYL_MAX_SPECIES];
-  fluid_em_coupling_physical_fluids(app, fl_em, fluids);
+  fluid_em_coupling_fluids(app, fl_em, fluids);
 
   // Time-dependent external fields (at the nodes of the solve) and potentials at the midpoint of
   // the source interval.
@@ -399,7 +356,7 @@ fluid_em_coupling_update_poisson(
   gkyl_dg_calc_fluid_em_coupling_advance(fl_em->slvr, dt, fluids, app->field->em_pot);
   vm_coll_static_source_record(app, dt);
 
-  fluid_em_coupling_restore_fluids(app, fl_em);
+  fluid_em_coupling_apply_bc_fluids(app, fl_em);
 }
 
 // The source step of a run without a field: the collisions with static species alone (the solve
@@ -410,13 +367,13 @@ fluid_em_coupling_update_null(
 )
 {
   struct gkyl_array *fluids[GKYL_MAX_SPECIES];
-  fluid_em_coupling_physical_fluids(app, fl_em, fluids);
+  fluid_em_coupling_fluids(app, fl_em, fluids);
 
   vm_coll_static_source_coefs(app);
   gkyl_dg_calc_fluid_em_coupling_advance(fl_em->slvr, dt, fluids, fl_em->em_null);
   vm_coll_static_source_record(app, dt);
 
-  fluid_em_coupling_restore_fluids(app, fl_em);
+  fluid_em_coupling_apply_bc_fluids(app, fl_em);
 }
 
 // The collisions of the gathered species with static species for the solver: the coefficients
@@ -496,7 +453,6 @@ fluid_em_coupling_init_poisson(
   // No currents: the applied current of the solve is zero.
   fluid_em_coupling_nodal_init(app, fl_em, false);
   fl_em->curl_rhs = 0;
-  fl_em->curl_rhs_no_J = 0;
   fl_em->curl_current = mkarr(app->use_gpu, 3 * num_basis, num_cells);
   gkyl_array_clear(fl_em->curl_current, 0.0);
   fl_em->em_solve = 0;
@@ -531,6 +487,7 @@ fluid_em_coupling_init_poisson(
     .app_current = fl_em->app_current_nodal,
     .curl_current = fl_em->curl_current,
     .sigma = 0,
+    .jacob = app->jacob_nodes,
     .fric = has_fric ? fric : 0,
     .fric_avg = has_fric ? fric_avg : 0,
     .epsilon0 = epsilon0,
@@ -592,7 +549,6 @@ fluid_em_coupling_init_null(
   fl_em->app_current_nodal_host = gkyl_array_acquire(fl_em->app_current_nodal);
   fl_em->app_current_eval = 0;
   fl_em->curl_rhs = 0;
-  fl_em->curl_rhs_no_J = 0;
   fl_em->curl_current = mkarr(app->use_gpu, 3 * num_basis, num_cells);
   gkyl_array_clear(fl_em->curl_current, 0.0);
   fl_em->em_solve = 0;
@@ -624,6 +580,7 @@ fluid_em_coupling_init_null(
     .app_current = fl_em->app_current_nodal,
     .curl_current = fl_em->curl_current,
     .sigma = 0,
+    .jacob = app->jacob_nodes,
     .fric = fric,
     .fric_avg = fric_avg,
     .epsilon0 = 1.0,
@@ -680,14 +637,12 @@ vm_fluid_em_coupling_new(struct gkyl_vlasov_app *app)
   fl_em->curl_rhs = mkarr(app->use_gpu, 8 * num_basis, num_cells);
   fl_em->curl_current = mkarr(app->use_gpu, 3 * num_basis, num_cells);
   gkyl_array_clear(fl_em->curl_current, 0.0);
-  // The solve works with the physical field: em_no_J of a field that carries the position-map
-  // Jacobian (divided out before the solve and restored after it), the evolved field otherwise.
+  // The solve advances the evolved field. On the mapping mapc2p its Jacobian at the nodes is the
+  // projection of the Jacobian of the map with the quadrature of the field (vm_field.jacob_nodes),
+  // which makes a uniform E of the solve a uniform field of the Maxwell solve, and the fluids carry
+  // that of their own quadrature (gkyl_vlasov_app.jacob_nodes); otherwise both are the Jacobian of
+  // the position map.
   fl_em->em_solve = app->field->em;
-  fl_em->curl_rhs_no_J = 0;
-  if (app->field->weight_by_pos_jacob) {
-    fl_em->em_solve = app->field->em_no_J;
-    fl_em->curl_rhs_no_J = mkarr(app->use_gpu, 8 * num_basis, num_cells);
-  }
   // The external fields and the applied current at the nodes of the solve; a static field takes
   // no current.
   fluid_em_coupling_nodal_init(
@@ -724,6 +679,8 @@ vm_fluid_em_coupling_new(struct gkyl_vlasov_app *app)
     .app_current = fl_em->app_current_nodal,
     .curl_current = fl_em->curl_current,
     .sigma = fl_em->sigma,
+    .jacob = app->jacob_nodes,
+    .jacob_em = app->field->jacob_nodes,
     .fric = has_fric ? fric : 0,
     .fric_avg = has_fric ? fric_avg : 0,
     .epsilon0 = app->field->info.epsilon0,
@@ -742,6 +699,11 @@ vm_fluid_em_coupling_new(struct gkyl_vlasov_app *app)
       fl_em->fluid_ghost[i] = mkarr(app->use_gpu, fluid->ncomp, fluid->size);
     }
     fl_em->em_ghost = mkarr(app->use_gpu, app->field->em->ncomp, app->field->em->size);
+    fl_em->ghost_unit = mkarr(app->use_gpu, 1, num_cells);
+    gkyl_array_clear(fl_em->ghost_unit, 1.0);
+    gkyl_vlasov_position_map_rescale_jacobpos_conf(
+      app->pos_map, &app->local, fl_em->ghost_unit, fl_em->ghost_unit
+    );
   }
 
   // The plasma frequency of the charged kinetic species sets the step (the fluids are implicit in
@@ -812,9 +774,6 @@ vm_fluid_em_coupling_release(struct gkyl_vlasov_app *app, struct vm_fluid_em_cou
   if (fl_em->curl_rhs) {
     gkyl_array_release(fl_em->curl_rhs);
   }
-  if (fl_em->curl_rhs_no_J) {
-    gkyl_array_release(fl_em->curl_rhs_no_J);
-  }
   gkyl_array_release(fl_em->curl_current);
   gkyl_array_release(fl_em->ext_em_nodal);
   gkyl_array_release(fl_em->ext_em_nodal_host);
@@ -845,6 +804,7 @@ vm_fluid_em_coupling_release(struct gkyl_vlasov_app *app, struct vm_fluid_em_cou
       gkyl_array_release(fl_em->fluid_ghost[i]);
     }
     gkyl_array_release(fl_em->em_ghost);
+    gkyl_array_release(fl_em->ghost_unit);
   }
   if (fl_em->omega_sq) {
     gkyl_array_release(fl_em->omega_sq);

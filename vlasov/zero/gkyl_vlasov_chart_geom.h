@@ -31,6 +31,24 @@ struct gkyl_vlasov_chart_geom_ctx {
 };
 
 /**
+ * Position and tangent vectors of the mapping of the context at a point: the cubic interpolant of
+ * mapc2p in the cell of the point (gkyl_dg_geom_map_cell_eval), which the metric of a mapped grid
+ * is taken through. A point on a face of a cell takes the cubic of the cell above it (the cubic
+ * is C^1, so the position and the tangents are those of either cell). The context must have a
+ * mapping.
+ *
+ * @param geom_ctx Context with a mapping (keeps the cubic of the cell of the point).
+ * @param xn Computational coordinates of the point (map_grid->ndim of them).
+ * @param x On output, the coordinates of the chart at the point.
+ * @param tang On output, tang[k] = d x / d xi_k along the computational coordinates xi (the unit
+ *   vector of direction k beyond the dimension of the grid).
+ */
+void gkyl_vlasov_chart_geom_map_eval(
+  struct gkyl_vlasov_chart_geom_ctx *geom_ctx, const double *xn, struct gkyl_vec3 *x,
+  struct gkyl_vec3 tang[3]
+);
+
+/**
  * Covariant vierbein e_i^a of the triad solvers: the triad made by Gram-Schmidt of the coordinate
  * basis in the order of the directions (the first leg along the first direction), which is the
  * lower triangular Cholesky factor of the spatial metric, h_ij = e_i^a e_j^a. Sets vdim * vdim

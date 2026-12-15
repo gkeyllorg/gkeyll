@@ -13,6 +13,81 @@ vm_proj_c2p_phase(const double *xcomp, double *xphys, void *ctx)
 }
 
 void
+vm_map_eval(double t, const double *xn, double *fout, void *ctx)
+{
+  struct vm_map_eval_ctx *mc = ctx;
+  int cdim = mc->cdim, vdim = mc->vdim;
+  struct gkyl_vec3 pos, tang[3];
+  gkyl_vlasov_chart_geom_map_eval(&mc->geom, xn, &pos, tang);
+  double jac = gkyl_vec3_triple(tang[0], tang[1], tang[2]);
+
+  double xp[GKYL_MAX_DIM];
+  for (int d = 0; d < cdim; ++d) {
+    xp[d] = pos.x[d];
+  }
+  if (mc->kind == VM_MAP_EVAL_PHASE) {
+    // The covariant momentum of the computational basis is p_i = t_i^a p_a, so that in the basis of
+    // the chart p_a = p_i (dual_i)_a / J, with dual_i the reciprocal vectors of the tangents times J.
+    struct gkyl_vec3 dual[3] = {
+      gkyl_vec3_cross(tang[1], tang[2]), gkyl_vec3_cross(tang[2], tang[0]),
+      gkyl_vec3_cross(tang[0], tang[1])
+    };
+    double p[3] = {0.0};
+    gkyl_vlasov_velocity_map_eval_c2p(mc->vel_map, &xn[cdim], p);
+    for (int a = 0; a < vdim; ++a) {
+      xp[cdim + a] = 0.0;
+      for (int i = 0; i < vdim; ++i) {
+        xp[cdim + a] += p[i] * dual[i].x[a] / jac;
+      }
+    }
+  }
+  mc->func(t, xp, fout, mc->func_ctx);
+  if (mc->kind == VM_MAP_EVAL_DENSITY) {
+    fout[0] *= fabs(jac);
+  } else if (mc->kind == VM_MAP_EVAL_COVECTOR) {
+    double v[3] = {0.0};
+    for (int a = 0; a < vdim; ++a) {
+      v[a] = fout[a];
+    }
+    for (int i = 0; i < vdim; ++i) {
+      fout[i] = 0.0;
+      for (int a = 0; a < vdim; ++a) {
+        fout[i] += tang[i].x[a] * v[a];
+      }
+    }
+  }
+}
+
+void
+vm_species_proj_sampling(
+  const struct vm_species *vms, enum vm_map_eval_kind kind, evalf_t func, void *ctx,
+  struct vm_proj_c2p_ctx *c2p_ctx, struct vm_map_eval_ctx *map_ctx,
+  struct gkyl_proj_on_basis_inp *inp
+)
+{
+  if (vms->chart_geom_ctx.mapc2p) {
+    *map_ctx = (struct vm_map_eval_ctx){
+      .kind = kind,
+      .cdim = vms->chart_geom_ctx.map_grid->ndim,
+      .vdim = vms->chart_geom_ctx.vdim,
+      .func = func,
+      .func_ctx = ctx,
+      .vel_map = vms->vel_map,
+      .geom = vms->chart_geom_ctx,
+    };
+    inp->eval = vm_map_eval;
+    inp->ctx = map_ctx;
+    inp->c2p_func = 0;
+    inp->c2p_func_ctx = 0;
+  } else {
+    inp->eval = func;
+    inp->ctx = ctx;
+    inp->c2p_func = kind == VM_MAP_EVAL_PHASE ? vm_proj_c2p_phase : vm_pos_c2p;
+    inp->c2p_func_ctx = kind == VM_MAP_EVAL_PHASE ? (void *)c2p_ctx : (void *)vms->pos_map;
+  }
+}
+
+void
 vm_species_proj_conf_func(
   struct gkyl_vlasov_app *app, struct vm_species *vms, evalf_t func, void *ctx,
   struct gkyl_array *fout_ho
@@ -20,17 +95,16 @@ vm_species_proj_conf_func(
 {
   // Sample the function at physical coordinates, as the initial conditions and
   // sources are, so that it means the same thing with and without a position map.
-  gkyl_proj_on_basis *proj = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
+  struct vm_map_eval_ctx map_ctx;
+  struct gkyl_proj_on_basis_inp inp = {
     .grid = &app->grid,
     .basis = &app->basis,
     .qtype = GKYL_GAUSS_QUAD,
     .num_quad = app->poly_order + 1,
     .num_ret_vals = 1,
-    .eval = func,
-    .ctx = ctx,
-    .c2p_func = vm_pos_c2p,
-    .c2p_func_ctx = vms->pos_map,
-  });
+  };
+  vm_species_proj_sampling(vms, VM_MAP_EVAL_SCALAR, func, ctx, 0, &map_ctx, &inp);
+  gkyl_proj_on_basis *proj = gkyl_proj_on_basis_inew(&inp);
   gkyl_proj_on_basis_advance(proj, 0.0, &app->local, fout_ho);
   gkyl_proj_on_basis_release(proj);
 }
@@ -48,18 +122,18 @@ vm_species_projection_init(
   proj->c2p_ctx =
     (struct vm_proj_c2p_ctx){.cdim = app->cdim, .pos_map = vms->pos_map, .vel_map = vms->vel_map};
   if (proj->proj_id == GKYL_PROJ_FUNC) {
-    proj->proj_func = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
+    // Sample the IC at physical phase-space coordinates on non-uniform meshes.
+    struct gkyl_proj_on_basis_inp inp_func = {
       .grid = &vms->grid,
       .basis = &vms->basis,
       .qtype = GKYL_GAUSS_QUAD,
       .num_quad = gkyl_basis_proj_num_quad(&vms->basis),
       .num_ret_vals = 1,
-      .eval = inp.func,
-      .ctx = inp.ctx_func,
-      // Sample the IC at physical phase-space coordinates on non-uniform meshes.
-      .c2p_func = vm_proj_c2p_phase,
-      .c2p_func_ctx = &proj->c2p_ctx,
-    });
+    };
+    vm_species_proj_sampling(
+      vms, VM_MAP_EVAL_PHASE, inp.func, inp.ctx_func, &proj->c2p_ctx, &proj->map_eval[0], &inp_func
+    );
+    proj->proj_func = gkyl_proj_on_basis_inew(&inp_func);
     if (app->use_gpu) {
       proj->proj_host = mkarr(false, vms->basis.num_basis, vms->local_ext.volume);
     }
@@ -73,39 +147,27 @@ vm_species_projection_init(
 
     // Sample the LTE moments at physical configuration coordinates on
     // non-uniform conf meshes (the conf c2p uses the position map).
-    proj->proj_dens = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
+    struct gkyl_proj_on_basis_inp inp_moms = {
       .grid = &app->grid,
       .basis = &app->basis,
       .qtype = GKYL_GAUSS_QUAD,
       .num_quad = app->basis.poly_order + 1,
       .num_ret_vals = 1,
-      .eval = inp.density,
-      .ctx = inp.ctx_density,
-      .c2p_func = vm_pos_c2p,
-      .c2p_func_ctx = vms->pos_map,
-    });
-    proj->proj_V_drift = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
-      .grid = &app->grid,
-      .basis = &app->basis,
-      .qtype = GKYL_GAUSS_QUAD,
-      .num_quad = app->basis.poly_order + 1,
-      .num_ret_vals = vdim,
-      .eval = inp.V_drift,
-      .ctx = inp.ctx_V_drift,
-      .c2p_func = vm_pos_c2p,
-      .c2p_func_ctx = vms->pos_map,
-    });
-    proj->proj_temp = gkyl_proj_on_basis_inew(&(struct gkyl_proj_on_basis_inp){
-      .grid = &app->grid,
-      .basis = &app->basis,
-      .qtype = GKYL_GAUSS_QUAD,
-      .num_quad = app->basis.poly_order + 1,
-      .num_ret_vals = 1,
-      .eval = inp.temp,
-      .ctx = inp.ctx_temp,
-      .c2p_func = vm_pos_c2p,
-      .c2p_func_ctx = vms->pos_map,
-    });
+    };
+    vm_species_proj_sampling(
+      vms, VM_MAP_EVAL_DENSITY, inp.density, inp.ctx_density, 0, &proj->map_eval[0], &inp_moms
+    );
+    proj->proj_dens = gkyl_proj_on_basis_inew(&inp_moms);
+    inp_moms.num_ret_vals = vdim;
+    vm_species_proj_sampling(
+      vms, VM_MAP_EVAL_COVECTOR, inp.V_drift, inp.ctx_V_drift, 0, &proj->map_eval[1], &inp_moms
+    );
+    proj->proj_V_drift = gkyl_proj_on_basis_inew(&inp_moms);
+    inp_moms.num_ret_vals = 1;
+    vm_species_proj_sampling(
+      vms, VM_MAP_EVAL_SCALAR, inp.temp, inp.ctx_temp, 0, &proj->map_eval[2], &inp_moms
+    );
+    proj->proj_temp = gkyl_proj_on_basis_inew(&inp_moms);
 
     proj->vlasov_lte_moms =
       mkarr(app->use_gpu, (vdim + 2) * app->basis.num_basis, app->local_ext.volume);

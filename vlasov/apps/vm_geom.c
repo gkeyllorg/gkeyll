@@ -2,30 +2,9 @@
 
 #include <gkyl_app.h>
 #include <gkyl_vlasov_priv.h>
-#include <gkyl_dg_gr_maxwell_geom.h>
 #include <gkyl_dg_gr_maxwell_surf_and_vol_nodes.h>
 #include <gkyl_gr_spacetime_eval.h>
 #include <gkyl_vlasov_chart_geom.h>
-#include <gkyl_vlasov_triad_geom.h>
-
-// Metric of the preset geometry of GR fields at a physical position, in the values of struct
-// gkyl_gr_metric_point: the lapse, shift and spatial metric of the preset functions, and a zero
-// gradient (the presets give none).
-static void
-vm_geom_preset_metric_point(double t, const double *xn, double *fout, void *ctx)
-{
-  struct vm_geom_preset_metric *preset = ctx;
-  const int comp[6][2] = {{0, 0}, {0, 1}, {0, 2}, {1, 1}, {1, 2}, {2, 2}};
-  struct gkyl_gr_metric_point mp = {0};
-  double h_ij[6];
-  preset->lapse_func(t, xn, &mp.lapse, &preset->ctx);
-  preset->shift_func(t, xn, mp.shift, &preset->ctx);
-  preset->h_ij_func(t, xn, h_ij, &preset->ctx);
-  for (int c = 0; c < 6; ++c) {
-    mp.metric[comp[c][0]][comp[c][1]] = mp.metric[comp[c][1]][comp[c][0]] = h_ij[c];
-  }
-  memcpy(fout, &mp, sizeof(mp));
-}
 
 void
 vm_geom_check_chart_axis_edge(
@@ -63,28 +42,30 @@ vm_geom_check_chart_axis_edge(
     if (vanishes != is_axis) {
       gkyl_exit("vm_geom: the axis edges of the topology (GKYL_TOPOLOGY_AXIS) are the edges on "
                 "which the volume element of the chart vanishes (the poles of the spherical and "
-                "spheroidal charts, r = 0 of the cylindrical and polar charts), and no other "
-                "edge.");
+                "spheroidal charts, r = 0 of the cylindrical chart), and no other edge.");
     }
   }
 }
 
 // Check the axis edges of the topology against the chart of the app, for the GR field
 // (vm_geom_check_chart_axis_edge): they are the poles of the spherical and spheroidal charts,
-// whose faces take the pole flux. Exits with a message otherwise.
+// whose faces take the pole flux, with theta the second direction. Exits with a message otherwise.
 static void
 vm_geom_check_chart_axis_edges(const struct gkyl_vlasov_app *app, const struct vm_geom *vmg)
 {
   bool has_poles = vmg->chart == GKYL_CHART_SPH || vmg->chart == GKYL_CHART_SPHEROIDAL;
+  int dirs[3];
+  gkyl_chart_dirs(vmg->chart_ctx.coords, dirs);
   for (int d = 0; d < app->cdim; ++d) {
     for (int e = 0; e < 2; ++e) {
       bool is_axis = app->field_bc[d][e] == GKYL_FIELD_THETA_POLE;
       // Deferred, not fundamental: the pole flux mirrors the field across a pole of the spherical
-      // and spheroidal charts; the axis r = 0 of the cylindrical and polar charts has no such
-      // flux for the field.
-      if (is_axis && !(has_poles && d == 1)) {
+      // and spheroidal charts with theta the second direction (the components along it change
+      // sign); the axis r = 0 of the cylindrical chart has no such flux for the field.
+      if (is_axis && !(has_poles && d == 1 && dirs[1] == 1)) {
         gkyl_exit("vm_geom: the field takes an axis edge of the topology (GKYL_TOPOLOGY_AXIS) "
-                  "only on the poles of the spherical and spheroidal charts (theta = 0, pi).");
+                  "only on the poles of the spherical and spheroidal charts (theta = 0, pi), with "
+                  "theta the second direction of the grid.");
       }
       vm_geom_check_chart_axis_edge(app, &vmg->chart_ctx, d, e, is_axis);
     }
@@ -96,20 +77,14 @@ static void
 vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_geom *vmg)
 {
   // Geometry functions and their context: those of the spacetime of the app in its chart (flat
-  // space without a spacetime), or the preset ones.
-  bool use_chart = vmg->use_chart;
-  void *ctx = use_chart ? (void *)&vmg->chart_ctx : (void *)&vmg->preset_metric.ctx;
-  evalf_t lapse_func = use_chart ? gkyl_chart_eval_lapse : vmg->preset_metric.lapse_func;
-  evalf_t shift_func = use_chart ? gkyl_chart_eval_shift : vmg->preset_metric.shift_func;
-  evalf_t geom_factor_con_func =
-    use_chart ? gkyl_chart_eval_div_metric_inv :
-                gkyl_dg_gr_maxwell_preset_geom_factor_con(vmg->triad_preset_geom_type);
-  evalf_t h_ij_func = use_chart ? gkyl_chart_eval_metric : vmg->preset_metric.h_ij_func;
-  evalf_t h_ij_inv_func = use_chart ?
-                            gkyl_chart_eval_metric_inv :
-                            gkyl_dg_gr_maxwell_preset_h_ij_inv(vmg->triad_preset_geom_type);
-  evalf_t det_h_func = use_chart ? gkyl_chart_eval_sqrt_det :
-                                   gkyl_dg_gr_maxwell_preset_det_h(vmg->triad_preset_geom_type);
+  // space without a spacetime).
+  void *ctx = &vmg->chart_ctx;
+  evalf_t lapse_func = gkyl_chart_eval_lapse;
+  evalf_t shift_func = gkyl_chart_eval_shift;
+  evalf_t geom_factor_con_func = gkyl_chart_eval_div_metric_inv;
+  evalf_t h_ij_func = gkyl_chart_eval_metric;
+  evalf_t h_ij_inv_func = gkyl_chart_eval_metric_inv;
+  evalf_t det_h_func = gkyl_chart_eval_sqrt_det;
 
   int is_np[3] = {1, 1, 1};
   for (int d = 0; d < app->num_periodic_dir; ++d) {
@@ -127,9 +102,7 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
     vmg->theta_pole_up[i] = is_np[i] && bc[1] == GKYL_FIELD_THETA_POLE &&
                             app->local.upper[i] == app->global.upper[i];
   }
-  if (use_chart) {
-    vm_geom_check_chart_axis_edges(app, vmg);
-  }
+  vm_geom_check_chart_axis_edges(app, vmg);
 
   // Evaluation of geometry at surface and volume nodal points.
   // Lapse - \alpha in the ADM split
@@ -282,8 +255,7 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
   if (vmg->has_gr_em_triad_coupling) {
     // vdim needed for vierbein size
     int vdim = app->vdim;
-    struct gkyl_triad_geom_ctx triad_ctx = {.mass_bh = vmg->mass_bh, .spin_bh = vmg->spin_bh};
-    // Without a preset geometry the vierbein is that of the chart and the spacetime of the app.
+    // Vierbein of the chart and the spacetime of the app.
     struct gkyl_vlasov_chart_geom_ctx chart_geom_ctx = {.chart_ctx = vmg->chart_ctx, .vdim = vdim};
 
     struct gkyl_dg_gr_maxwell_surf_and_vol_nodes *vierb_cov_proj =
@@ -293,10 +265,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
         .basis = &app->basis,
         .num_ret_vals = vdim * vdim,
         .polyorder = vm_app_inp->poly_order,
-        .eval = vmg->use_preset_geom ?
-                  gkyl_vlasov_triad_preset_vierbein(vdim, vmg->triad_preset_geom_type) :
-                  gkyl_vlasov_chart_geom_eval_vierbein,
-        .ctx = vmg->use_preset_geom ? (void *)&triad_ctx : (void *)&chart_geom_ctx,
+        .eval = gkyl_vlasov_chart_geom_eval_vierbein,
+        .ctx = &chart_geom_ctx,
         // Sample the GR geometry at physical conf coordinates on mapped meshes.
         .c2p_func = vm_pos_c2p,
         .c2p_func_ctx = app->pos_map,
@@ -320,10 +290,8 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
         .basis = &app->basis,
         .num_ret_vals = vdim * vdim,
         .polyorder = vm_app_inp->poly_order,
-        .eval = vmg->use_preset_geom ?
-                  gkyl_vlasov_triad_preset_vierbein_inv(vdim, vmg->triad_preset_geom_type) :
-                  gkyl_vlasov_chart_geom_eval_vierbein_inv,
-        .ctx = vmg->use_preset_geom ? (void *)&triad_ctx : (void *)&chart_geom_ctx,
+        .eval = gkyl_vlasov_chart_geom_eval_vierbein_inv,
+        .ctx = &chart_geom_ctx,
         // Sample the GR geometry at physical conf coordinates on mapped meshes.
         .c2p_func = vm_pos_c2p,
         .c2p_func_ctx = app->pos_map,
@@ -342,53 +310,48 @@ vm_dg_maxwell_geom_new(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, 
   }
 }
 
-// Initialize geom object.
+void
+vm_geom_chart_point(const struct gkyl_vlasov_app *app, const double *xc, double *xp)
+{
+  if (app->has_mapc2p) {
+    app->mapc2p(0.0, xc, xp, app->c2p_ctx);
+  } else {
+    vm_pos_c2p(xc, xp, app->pos_map);
+  }
+}
+
 void
 vm_geom_check_chart_symmetry(
-  const struct gkyl_vlasov_app *app, const struct gkyl_chart_metric_ctx *chart_ctx
+  const struct gkyl_vlasov_app *app, const struct gkyl_chart_metric_ctx *chart_ctx, int num_dirs
 )
 {
-  if (chart_ctx->chart == GKYL_CHART_CART) {
-    return;
-  }
   double err = 0.0;
   struct gkyl_range_iter iter;
   gkyl_range_iter_init(&iter, &app->local);
   while (gkyl_range_iter_next(&iter)) {
     double xc[3] = {0.0}, xp[3] = {0.0};
     gkyl_rect_grid_cell_center(&app->grid, iter.idx, xc);
-    for (int k = 0; k < app->cdim; ++k) {
-      xp[k] = xc[k];
-    }
-    if (app->has_mapc2p) {
-      app->mapc2p(0.0, xc, xp, app->c2p_ctx);
-    }
-    err = fmax(err, gkyl_chart_symmetry_error(chart_ctx, 0.0, xp));
+    vm_geom_chart_point(app, xc, xp);
+    err = fmax(err, gkyl_chart_symmetry_error_dirs(chart_ctx, num_dirs, 0.0, xp));
   }
   if (err > 1.0e-8) {
-    gkyl_exit("vm_geom: the metric depends on a coordinate of the chart that the grid does not "
-              "carry (a spacetime that is not symmetric about the axis of the chart): a grid of "
-              "fewer than three directions needs the coordinates it leaves out to be those of a "
-              "symmetry of the spacetime.");
+    gkyl_exit("vm_geom: the metric of the chart and the spacetime depends on a coordinate that the "
+              "grid does not carry and that is not held, along a direction of the state (a "
+              "velocity direction of a kinetic species, a component of the momentum of a fluid or "
+              "of the field): those coordinates must be coordinates of a symmetry "
+              "(geometry.coordinates names the coordinates of the directions, geometry.held the "
+              "held ones).");
   }
 }
 
+// Initialize geom object.
 void
 vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_geom *vmg)
 {
   *vmg = (struct vm_geom){0};
-  vmg->info = vm_app_inp->geom;
   vmg->spacetime = vm_app_inp->spacetime.metric;
   vmg->chart = vm_app_inp->geometry.chart;
   vmg->chart_param = vm_app_inp->geometry.spheroidal_parameter;
-
-  // Set the black hole parameters
-  vmg->mass_bh = vmg->info.mass_bh;
-  vmg->spin_bh = vmg->info.spin_bh;
-
-  // Set triad preset-geometry parameters (used by TRIAD/TRIAD_GR models).
-  vmg->use_preset_geom = vmg->info.use_preset_geom;
-  vmg->triad_preset_geom_type = vmg->info.triad_preset_geom_type;
 
   // Determine if gr-maxwell are used
   vmg->has_gr_fields = false;
@@ -422,17 +385,10 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
   if (vmg->has_gr_em_triad_coupling && app->poly_order != 1) {
     gkyl_exit("vm_geom: GR-Maxwell fields coupled to kinetic species need polyOrder = 1.");
   }
-  // A preset geometry is its own spacetime.
-  if (vmg->spacetime && vmg->use_preset_geom) {
-    gkyl_exit("vm_geom: a preset triad geometry (geom.use_preset_geom) takes no spacetime.");
-  }
-
   // Metric of the GR geometry at a physical position: that of the spacetime of the app in its
-  // chart (flat space without a spacetime), or the preset geometry of GR fields.
+  // chart (flat space without a spacetime).
   vmg->spacetime_ctx =
     (struct gkyl_gr_spacetime_eval_ctx){.spacetime = vmg->spacetime, .ndim = app->cdim};
-  vmg->preset_metric =
-    (struct vm_geom_preset_metric){.ctx = {.mass_bh = vmg->mass_bh, .spin_bh = vmg->spin_bh}};
   vmg->chart_ctx = (struct gkyl_chart_metric_ctx){
     .chart = vmg->chart,
     .chart_param = vmg->chart_param,
@@ -445,26 +401,16 @@ vm_geom_init(struct gkyl_vm *vm_app_inp, struct gkyl_vlasov_app *app, struct vm_
     vmg->chart_ctx.is_held[c] = vm_app_inp->geometry.is_held[c];
     vmg->chart_ctx.held[c] = vm_app_inp->geometry.held[c];
   }
-  vmg->use_chart = vmg->spacetime != 0 || !vmg->use_preset_geom;
-  if (vmg->use_preset_geom && vmg->chart != GKYL_CHART_CART) {
-    gkyl_exit("vm_geom: a preset triad geometry has its own coordinates; the chart of the "
-              "geometry (geometry.chart) is then the Cartesian one.");
-  }
   vmg->metric_func = 0;
   vmg->metric_ctx = 0;
-  if (vmg->use_chart && (vmg->spacetime || vmg->has_gr_fields)) {
-    // The fluids and the field have all three directions; a kinetic species checks its own.
-    if (num_kinetic < vm_app_inp->num_species || vmg->has_gr_fields) {
-      vm_geom_check_chart_symmetry(app, &vmg->chart_ctx);
+  if (vmg->spacetime || vmg->has_gr_fields) {
+    // The fluids and the field have all three directions; a kinetic species checks its own. In
+    // the Cartesian chart they solve the slab of the spacetime (gkyl_gr_metric_point_slab).
+    if (vmg->chart != GKYL_CHART_CART && (num_kinetic < vm_app_inp->num_species || vmg->has_gr_fields)) {
+      vm_geom_check_chart_symmetry(app, &vmg->chart_ctx, 3);
     }
     vmg->metric_func = gkyl_chart_eval_metric_point;
     vmg->metric_ctx = &vmg->chart_ctx;
-  } else if (vmg->has_gr_fields) {
-    vmg->preset_metric.lapse_func = gkyl_dg_gr_maxwell_preset_lapse(vmg->triad_preset_geom_type);
-    vmg->preset_metric.shift_func = gkyl_dg_gr_maxwell_preset_shift(vmg->triad_preset_geom_type);
-    vmg->preset_metric.h_ij_func = gkyl_dg_gr_maxwell_preset_h_ij(vmg->triad_preset_geom_type);
-    vmg->metric_func = vm_geom_preset_metric_point;
-    vmg->metric_ctx = &vmg->preset_metric;
   }
 
   // If the fields are included, and are GR, then build the gr maxwell geometry
